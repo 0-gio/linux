@@ -92,8 +92,7 @@ struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id
  *
  *   Returnwert:            NULL im Fehlerfall, andernfalls ein gueltiges Handle
 \*------------------------------------------------------------------------------------------*/
-extern void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
-					void (*notify)(void *, enum _avm_event_id), void *Context);
+extern void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask, void (*notify)(void *, enum _avm_event_id), void *Context);
 
 /*------------------------------------------------------------------------------------------*\
  *   Deregistrieren, anschliessend ist der Handle ungueltig
@@ -127,8 +126,7 @@ extern int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigne
  * button_type:        0 = Taster, 1 = Schalter
  * Returnwert: 0: ok und gesetzt 1 Schalter nicht gefunden
 \*------------------------------------------------------------------------------------------*/
-extern int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpio,
-					volatile unsigned int *register_addr, unsigned int button_type);
+extern int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpio, volatile unsigned int *register_addr, unsigned int button_type);
 
 /*--------------------------------------------------------------------------------*\
  * Eventsenke aus dem Kernelkontext
@@ -146,8 +144,7 @@ extern int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned 
  *                context           (siehe event_received)
  *  Reurnwert:    Handle 
 \*--------------------------------------------------------------------------------*/
-void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
-			void (*event_received)(void *context, unsigned char *buf, unsigned int len), void *context);
+void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask, void (*event_received)(void *context, unsigned char *buf, unsigned int len), void *context);
 
 /*------------------------------------------------------------------------------------------*\
  *   Deregistrieren, anschliessend ist der Handle ungueltig
@@ -168,8 +165,7 @@ extern int avm_event_source_check_id(void *handle, enum _avm_event_id id);
 #else
 #define ARM_MEM_OFFSET              0x0
 #endif
-int avm_event_node_established(void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2),
-				void *context, unsigned int param1, unsigned int param2);
+int avm_event_node_established(void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2), void *context, unsigned int param1, unsigned int param2);
 #define FLAG_REMOTELOG_REBOOT           0x1
 #define FLAG_REMOTELOG_APPEND           0x2
 #define FLAG_REMOTELOG_APPEND_FINISHED (0x4 | FLAG_REMOTELOG_APPEND)
@@ -195,31 +191,31 @@ void remotedev_net_exit(void);
  * Der Kontext der Callbacks ist fein saeuberlich serialisert ein rx-worker-thread
 \*-------------------------------------------------------------------------------------*/
 int remotedev_server_create(unsigned short h_proto,
-			/*--------------------------------------------------------------------------------*\
-			Callback Remotseite macht open() 
-			conn:    Connection-Handle
-			h_proto: ETH-Protokoll
-			ret: NULL Verbindung ablehnen, sonst rhandle
-			\*--------------------------------------------------------------------------------*/
-			void *(*remotedev_open)(unsigned short h_proto),
-			/*--------------------------------------------------------------------------------*\
-			* Callback RemoteSeite macht write()
-			* rhandle: Handle von remotedev_open()
-			* buf, len: die Daten
-			\*--------------------------------------------------------------------------------*/
-			void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len),
-			/*--------------------------------------------------------------------------------*\
-			* optional: Callback RemoteSeite macht read mit angeforderter Laenge
-			* rhandle: Handle von remotedev_open()
-			* len: die angeforderte Laenge
-			\*--------------------------------------------------------------------------------*/
-			void (*remotedev_demand)(void *rhandle, unsigned int len),
-			/*--------------------------------------------------------------------------------*\
-			* Callback RemoteSeite: macht close()
-			* internal_error: 0 von Gegenseite, sonst internes Problem
-			\*--------------------------------------------------------------------------------*/
-			void (*remotedev_close)(void *rhandle, int internal_error)
-			);
+							  /*--------------------------------------------------------------------------------*\
+							  Callback Remotseite macht open() 
+							  conn:    Connection-Handle
+							  h_proto: ETH-Protokoll
+							  ret: NULL Verbindung ablehnen, sonst rhandle
+							  \*--------------------------------------------------------------------------------*/
+							  void *(*remotedev_open)(unsigned short h_proto),
+							  /*--------------------------------------------------------------------------------*\
+							   * Callback RemoteSeite macht write()
+							   * rhandle: Handle von remotedev_open()
+							   * buf, len: die Daten
+						      \*--------------------------------------------------------------------------------*/
+							  void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len),
+							  /*--------------------------------------------------------------------------------*\
+							   * optional: Callback RemoteSeite macht read mit angeforderter Laenge
+							   * rhandle: Handle von remotedev_open()
+							   * len: die angeforderte Laenge
+						      \*--------------------------------------------------------------------------------*/
+							  void (*remotedev_demand)(void *rhandle, unsigned int len),
+							  /*--------------------------------------------------------------------------------*\
+							   * Callback RemoteSeite: macht close()
+							   * internal_error: 0 von Gegenseite, sonst internes Problem
+						      \*--------------------------------------------------------------------------------*/
+							  void (*remotedev_close)(void *rhandle, int internal_error)
+							  );
 
 /*--------------------------------------------------------------------------------*\
  * senden von Daten - koennen auf Remote-Seite dann per read aus Device geholt werden
@@ -262,13 +258,11 @@ void disable_remotecpu_irqhandler(int irq);
 \*--------------------------------------------------------------------------------*/
 void trigger_remotecpuirq(unsigned int irq);
 #else/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
-	/*--------------------------------------------------------------------------------*\
+    /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int avm_event_node_established(
-			void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2),
-			void *context, unsigned int param1, unsigned int param2) {
-	 if(event_established_cb)event_established_cb(context, param1, param2);
-	 return 0;
+static inline int avm_event_node_established(void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2), void *context, unsigned int param1, unsigned int param2) {
+     if(event_established_cb)event_established_cb(context, param1, param2);
+     return 0;
 }
 #endif
 /*------------------------------------------------------------------------------------------*\

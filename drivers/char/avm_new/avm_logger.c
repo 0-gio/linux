@@ -42,7 +42,7 @@ struct _logger_tag {
 #define LOGGER_TEXTBUF_SIZE (1024 - 32)
 #define LOGGER_MAGIC 0x15102009
 struct _logger_priv {
-	struct list_head list;
+    struct list_head list;
 	unsigned int magic;
 	atomic_t ref_count;
 	char *log_name;
@@ -201,7 +201,7 @@ static inline unsigned int set_logtag(struct _logger_priv *plogpriv, unsigned in
  * @return new relative pos
  */
 static inline unsigned int copy_to_ringbuf(struct _logger_priv *plogpriv, unsigned int pos, const char *src, 
-											unsigned int size) {
+										    unsigned int size) {
 	if((pos + size) > plogpriv->logbuf_size) {
 		unsigned int split; 
 		split = plogpriv->logbuf_size - pos;
@@ -232,7 +232,7 @@ static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv, unsi
 		memcpy(dst, &plogpriv->logbuf[pos], split);
 		dst		   += split;
 		size	   -= split; 
-		logtag_len -= split;
+	    logtag_len -= split;
 		pos = 0;
 	}
 	memcpy(dst, &plogpriv->logbuf[pos], size);
@@ -242,8 +242,8 @@ static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv, unsi
 /**
  */
 static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned int textlen, 
-						unsigned int cpu, 
-						unsigned long long ts_nsec) {
+													  unsigned int cpu, 
+													  unsigned long long ts_nsec) {
 	struct _logger_tag logtag;
 	unsigned int spos, epos;
 	unsigned int old_first;
@@ -275,7 +275,7 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned
 	spos    = set_logtag(plogpriv, spos, &logtag);
 	plogpriv->logbuf_write_pos = copy_to_ringbuf(plogpriv, spos, text, textlen);
 	DBG_TRC("%s: textlen=%u+(%lu) ts_ns=%llu, wpos=%u\n", __func__, textlen, sizeof(struct _logger_tag), 
-									logtag.ts_nsec, plogpriv->logbuf_write_pos);
+															logtag.ts_nsec, plogpriv->logbuf_write_pos);
 	logtag.len = 0;  /*--- 	marks the end of buffer ---*/
 	set_logtag(plogpriv, plogpriv->logbuf_write_pos , &logtag);
 
@@ -283,14 +283,14 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned
 /**
  */
 static unsigned int get_text(struct _logger_priv *plogpriv, unsigned int pos, 
-				char *text, unsigned int textlen, 
-				unsigned int *cpu, unsigned long long *ts_nsec, unsigned int marker) {
+							 char *text, unsigned int textlen, 
+							 unsigned int *cpu, unsigned long long *ts_nsec, unsigned int marker) {
 	struct _logger_tag logtag;
 	text[0] = 0;
 	for(;;) {
 		fill_logtagstruct(plogpriv, pos, &logtag);
 		DBG_TRC("%s: pos=%u ts_ns=%llu marker=%x taglen=%u\n", __func__, pos, logtag.ts_nsec, 
-										logtag.marker, logtag.len); 
+																		 logtag.marker, logtag.len); 
 		if(logtag.len == 0) {
 			/*--- empty log marks an eof ---*/
 			plogpriv->proc_read_eof = 1;
@@ -338,7 +338,7 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos __maybe_unused) {
 	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__, plogpriv->proc_read_pos, plogpriv->proc_read_eof);
 	if (plogpriv->proc_read_eof) {
 		return NULL;
-	}
+    }
 	return p;
 }
 /**
@@ -349,7 +349,7 @@ static void *s_start(struct seq_file *m, loff_t *pos __maybe_unused) {
 	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__, plogpriv->proc_read_pos, plogpriv->proc_read_eof);
 	if (plogpriv->proc_read_eof) {
 		return NULL;
-	}
+    }
 	return plogpriv;
 }
 /**
@@ -372,7 +372,7 @@ static int s_show(struct seq_file *m, void *p  __maybe_unused) {
 		lost = 1;
 	}
 	plogpriv->proc_read_pos = get_text(plogpriv, plogpriv->proc_read_pos, 
-					textbuf, sizeof(textbuf), &cpu, &ts_nsec, plogpriv->proc_marker);
+									textbuf, sizeof(textbuf), &cpu, &ts_nsec, plogpriv->proc_marker);
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
 	spin_unlock_irqrestore(&plogpriv->lock, flags);
 	if(lost) {
@@ -394,7 +394,7 @@ static const struct seq_operations avm_logger_op = {
 /**
  */
 static int proc_logger_open(struct inode *inode __attribute__((unused)), struct file *file) {
-	int ret = 0, cr = 0, found = 0;
+    int ret = 0, cr = 0, found = 0;
 	struct _logger_priv *plogpriv;
 	unsigned long flags;
 	char fullpath[512];
@@ -409,16 +409,16 @@ static int proc_logger_open(struct inode *inode __attribute__((unused)), struct 
 	snprintf(fullpath, sizeof(fullpath), "%s%s/%s", PROC_AVM_PREFIX, path, proc_name);
 	DBG_LOG_TRC("%s: '%s' '%s' -> '%s'\n", __func__, path, proc_name, fullpath);
 	spin_lock_irqsave(&avm_logger_lock, flags);
-	list_for_each_entry(plogpriv, &avm_logger_list, list){
-		if(strcmp(plogpriv->log_name, fullpath) == 0) {
+    list_for_each_entry(plogpriv, &avm_logger_list, list){
+        if(strcmp(plogpriv->log_name, fullpath) == 0) {
 			cr = 0, found = 1;
 			break;
 		}
-		if(strcmp(plogpriv->log_cr_name, fullpath) == 0) {
+        if(strcmp(plogpriv->log_cr_name, fullpath) == 0) {
 			cr = MARK_CR, found = 1;
 			break;
 		}
-		if(strcmp(plogpriv->log_sd_name, fullpath) == 0) {
+        if(strcmp(plogpriv->log_sd_name, fullpath) == 0) {
 			cr = MARK_SD, found = 1;
 			break;
 		}
@@ -539,7 +539,7 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name, enum _avm_
 		}
 	}
 	spin_lock_init(&plogpriv->lock);
-	sema_init(&plogpriv->sema, 1);
+    sema_init(&plogpriv->sema, 1);
 	list_add(&plogpriv->list, &avm_logger_list);
 	atomic_set(&plogpriv->ref_count, 1);
 	DBG_LOG_TRC("%s handle=%p done\n", __func__, plogpriv);
@@ -563,12 +563,12 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const cha
 	unsigned long long ts_nsec;
 	unsigned long flags;
 	unsigned int text_len;
-	const char *text;
+   	const char *text;
 	int cpu;
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) 
-	int nonlinux_context = is_yield_context();
+    int nonlinux_context = is_yield_context();
 #elif defined(CONFIG_AVM_FASTIRQ)
-	int nonlinux_context = is_fiq_context();
+    int nonlinux_context = is_fiq_context();
 #else 
 #define nonlinux_context 0
 #endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/

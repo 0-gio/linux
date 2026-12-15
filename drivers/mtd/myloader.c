@@ -14,8 +14,6 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/version.h>
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/vmalloc.h>
@@ -32,9 +30,9 @@ struct part_data {
 	char names[MYLO_MAX_PARTITIONS][PART_NAME_LEN];
 };
 
-static int myloader_parse_partitions(struct mtd_info *master,
-				     struct mtd_partition **pparts,
-				     struct mtd_part_parser_data *data)
+int myloader_parse_partitions(struct mtd_info *master,
+			struct mtd_partition **pparts,
+			unsigned long origin)
 {
 	struct part_data *buf;
 	struct mylo_partition_table *tab;
@@ -66,8 +64,8 @@ static int myloader_parse_partitions(struct mtd_info *master,
 		printk(KERN_DEBUG "%s: searching for MyLoader partition table"
 				" at offset 0x%lx\n", master->name, offset);
 
-		ret = mtd_read(master, offset, sizeof(*buf), &retlen,
-			       (void *)buf);
+		ret = master->read(master, offset, sizeof(*buf), &retlen,
+					(void *)buf);
 		if (ret)
 			goto out_free_buf;
 
@@ -164,9 +162,7 @@ static struct mtd_part_parser myloader_mtd_parser = {
 
 static int __init myloader_mtd_parser_init(void)
 {
-	register_mtd_parser(&myloader_mtd_parser);
-
-	return 0;
+	return register_mtd_parser(&myloader_mtd_parser);
 }
 
 static void __exit myloader_mtd_parser_exit(void)

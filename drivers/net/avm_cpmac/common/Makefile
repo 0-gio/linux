@@ -20,12 +20,12 @@ quiet_cmd_set_executable = CHMOD+x $@
 .INTERMEDIATE: $(obj)/.avmnet-version.new
 
 $(obj)/.avmnet-version.new: FORCE
-	@$(srctree)/$(src)/version.sh > $@
+	@$(src)/version.sh > $@
 
 $(obj)/.avmnet-version: $(obj)/.avmnet-version.new
 	@if ! test -e $@ ; then touch $@ ; fi
 	@if ! cmp -s $@ $< || \
-	    test `find $(srctree)/(src)/.. -newer $(obj)/.avmnet-version -and -name "*.[ch]" -and -not -name ".avmnet-version.c" | wc -l` -gt 0 ; then \
+	    test `find $(src)/.. -newer $(obj)/.avmnet-version -and -name "*.[ch]" -and -not -name ".avmnet-version.c" | wc -l` -gt 0 ; then \
 		echo "  REFRESH $@" ; \
 		mv $< $@ ; \
 	else \
@@ -46,7 +46,7 @@ export INSTALL_MOD_PATH = $(realpath $(srctree)/../../filesystem)
 $(info avmnet/common: Guessing INSTALL_MOD_PATH: $(INSTALL_MOD_PATH))
 endif
 
-$(INSTALL_MOD_PATH)/bin/supportdata.avmnet: $(srctree)/$(src)/supportdata.avmnet
+$(INSTALL_MOD_PATH)/bin/supportdata.avmnet: $(src)/supportdata.avmnet
 	$(call if_changed,install)
 	$(call if_changed,set_executable)
 

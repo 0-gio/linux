@@ -79,11 +79,11 @@ typedef int (*avm_debug_close_t)(struct inode *, struct file *);
 typedef long (*avm_debug_ioctl_t)(struct file *, unsigned, unsigned long);
 
 int avm_debug_register_minor(int minor, 
-							 avm_debug_open_t,
-							 avm_debug_close_t,
-							 avm_debug_write_t,
-							 avm_debug_read_t,
-							 avm_debug_ioctl_t);
+                             avm_debug_open_t,
+                             avm_debug_close_t,
+                             avm_debug_write_t,
+                             avm_debug_read_t,
+                             avm_debug_ioctl_t);
 
 int avm_debug_release_minor(int);
 
@@ -142,13 +142,13 @@ int avm_logger_printk(void *handle, const char *fmt, ...);
 int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *func);
 
 #define avm_logger_printk_ratelimited(handle, fmt, ...)				\
-({										\
-	static DEFINE_RATELIMIT_STATE(_avmlogger_rs,				\
-					  DEFAULT_RATELIMIT_INTERVAL,		\
-					  DEFAULT_RATELIMIT_BURST);		\
-										\
+({																	\
+	static DEFINE_RATELIMIT_STATE(_avmlogger_rs,					\
+				      DEFAULT_RATELIMIT_INTERVAL,					\
+				      DEFAULT_RATELIMIT_BURST);						\
+																	\
 	if (avm_logger_ratelimit(handle, &_avmlogger_rs, __func__))		\
-		avm_logger_printk(handle, fmt, ##__VA_ARGS__);			\
+		avm_logger_printk(handle, fmt, ##__VA_ARGS__);				\
 })
 #else/*--- #if defined(CONFIG_PROC_FS) ---*/
 static inline void *avm_logger_create(size_t ringbuf_size __maybe_unused, const char *logger_name __maybe_unused, 

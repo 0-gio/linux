@@ -143,7 +143,7 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
 		if(jiffies - ar7wdt_data.last_hw_wd_trigger > (default_time + default_time / 2) * HZ) {
 			int this_cpu = get_cpu();
 			printk(KERN_ERR"[%x][%s]Warning! last hw-trigger before %lu s (WDT_DEFAULT_TIME %lu s)\n",
-				this_cpu, __func__, (jiffies - ar7wdt_data.last_hw_wd_trigger) / HZ, default_time);
+					this_cpu, __func__, (jiffies - ar7wdt_data.last_hw_wd_trigger) / HZ, default_time);
 			put_cpu();
 		}
 		ar7wdt_data.last_hw_wd_trigger = jiffies;
@@ -231,10 +231,10 @@ void AVM_WATCHDOG_init(void) {
 	{
 	struct _avm_event_id_mask id_mask;
 	wdt_remote_event_sink_handle = avm_event_sink_register("avm_event_remotewatchdog_sink",
-						avm_event_build_id_mask(&id_mask, 1, avm_event_id_remotewatchdog),
-						avm_event_wdt_remote_sink,
-						NULL
-						);
+												avm_event_build_id_mask(&id_mask, 1, avm_event_id_remotewatchdog),
+												avm_event_wdt_remote_sink,
+												NULL
+														  );
 	if(wdt_remote_event_sink_handle == NULL) {
 		printk(KERN_ERR"%s not registered\n", __func__);
 	}

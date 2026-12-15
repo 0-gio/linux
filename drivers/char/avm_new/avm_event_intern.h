@@ -19,38 +19,38 @@ extern struct semaphore avm_event_sema;
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline int atomic_test_and_set(unsigned long *ptr, unsigned long value) {
-	int ret = 0;
-	unsigned long flags;
-	spin_lock_irqsave(&avm_event_lock, flags);
-	if(*ptr == 0) {
-		*ptr = value;
-		ret = 1;
-	}
-	spin_unlock_irqrestore(&avm_event_lock, flags);
-	return ret;
+    int ret = 0;
+    unsigned long flags;
+    spin_lock_irqsave(&avm_event_lock, flags);
+    if(*ptr == 0) {
+        *ptr = value;
+        ret = 1;
+    }
+    spin_unlock_irqrestore(&avm_event_lock, flags);
+    return ret;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline void atomic_add_value(unsigned int *addr, signed int value) {
 	unsigned long flags;
-	spin_lock_irqsave(&avm_event_lock, flags);
-	*addr += value;
-	spin_unlock_irqrestore(&avm_event_lock, flags);
+    spin_lock_irqsave(&avm_event_lock, flags);
+    *addr += value;
+    spin_unlock_irqrestore(&avm_event_lock, flags);
 }
 #if defined(__KERNEL__)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event {
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
-	dev_t               device;
-	struct cdev        *cdev;
+    dev_t               device;
+    struct cdev        *cdev;
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-	struct class *osclass;
+    struct class *osclass;
 #endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 	devfs_handle_t      devfs_handle;
-	unsigned int        major;
-	unsigned int        minor;
+    unsigned int        major;
+    unsigned int        minor;
 #endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 };
 #endif/*--- #if defined(__KERNEL__) ---*/
@@ -58,41 +58,41 @@ struct _avm_event {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_open_data {
-	volatile struct _avm_event_open_data *next;
-	volatile struct _avm_event_open_data *prev;
-	unsigned int registered;
-	struct _avm_event_id_mask event_mask_registered;
-	volatile struct _avm_event_item *item;
-	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
-	wait_queue_head_t wait_queue;
+    volatile struct _avm_event_open_data *next;
+    volatile struct _avm_event_open_data *prev;
+    unsigned int registered;
+    struct _avm_event_id_mask event_mask_registered;
+    volatile struct _avm_event_item *item;
+    char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
+    wait_queue_head_t wait_queue;
 #if defined(__KERNEL__)
-	struct fown_struct *pf_owner;
-	struct fasync_struct *fasync;
+    struct fown_struct *pf_owner;
+    struct fasync_struct *fasync;
 #endif/*--- #if defined(__KERNEL__) ---*/
-	void *event_source_handle;
-	unsigned int receive_count;
-	unsigned int queue_count;
-	/*--------------------------------------------------------------------------------*\
-	 * Senke aus dem Kernelkontext
-	\*--------------------------------------------------------------------------------*/
-	void (*event_received)(void *, unsigned char *buf, unsigned int len);
-	void *context;
-	atomic_t busy;
-	volatile struct workqueue_struct *pwq_sink_handle;
-	struct work_struct wq_sink;
+    void *event_source_handle;
+    unsigned int receive_count;
+    unsigned int queue_count;
+    /*--------------------------------------------------------------------------------*\
+     * Senke aus dem Kernelkontext
+    \*--------------------------------------------------------------------------------*/
+    void (*event_received)(void *, unsigned char *buf, unsigned int len);
+    void *context;
+    atomic_t busy;
+    volatile struct workqueue_struct *pwq_sink_handle;
+    struct work_struct wq_sink;
 };
 
 struct _avm_event_data {
-	struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
-	atomic_t link_count;
-	void *data;
-	unsigned int data_length;
+    struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
+    atomic_t link_count;
+    void *data;
+    unsigned int data_length;
 };
 
 struct _avm_event_item {
-	struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
-	volatile struct _avm_event_item *next;  /*--- -1 wenn objekt in free queue ---*/
-	volatile struct _avm_event_data *data;
+    struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
+    volatile struct _avm_event_item *next;  /*--- -1 wenn objekt in free queue ---*/
+    volatile struct _avm_event_data *data;
 };
 
 extern volatile struct _avm_event_item *avm_event_first_Item; /*--- verkettung zu debug zwecken ---*/
@@ -100,20 +100,20 @@ extern volatile struct _avm_event_data *avm_event_first_Data; /*--- verkettung z
 
 #define AVM_EVENT_SIGNATUR      (unsigned long long)(0x544E56455F4D5641ULL)
 struct _avm_event_source {
-	unsigned long long signatur;
-	struct _avm_event_id_mask event_mask;
+    unsigned long long signatur;
+    struct _avm_event_id_mask event_mask;
 	struct _avm_event_id_mask event_mask_registered;
-	char Name[MAX_EVENT_SOURCE_NAME_LEN + 1];
-	void (*notify)(void *, enum _avm_event_id);
-	void *Context;
-	unsigned int send_count;
+    char Name[MAX_EVENT_SOURCE_NAME_LEN + 1];
+    void (*notify)(void *, enum _avm_event_id);
+    void *Context;
+    unsigned int send_count;
 };
 
 struct _avm_event_node {
-	struct _avm_event_source *source_handle;        /*--- lokales event-Handle ---*/
-	uint32_t remote_node_handle;                    /*--- remote-Node-Handle (beim reply uebermittelt) ---*/
-	char name[MAX_EVENT_NODE_NAME_LEN];
-	unsigned int synced;
+    struct _avm_event_source *source_handle;        /*--- lokales event-Handle ---*/
+    uint32_t remote_node_handle;                    /*--- remote-Node-Handle (beim reply uebermittelt) ---*/
+    char name[MAX_EVENT_NODE_NAME_LEN];
+    unsigned int synced;
 };
 
 #define AVM_EVENT_MASK_BITS		 (sizeof(avm_event_mask_fieldentry) * 8)

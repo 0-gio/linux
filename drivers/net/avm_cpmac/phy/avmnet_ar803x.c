@@ -889,15 +889,13 @@ static int setup_phy(avmnet_module_t *this)
         mdelay(100);
 
         i = 0;
-        while (i < 10) {
-            unsigned short phyid = avmnet_mdio_read(this, MDIO_PHY_ID1);
-            if ((phyid != 0xFFFF) && (phyid != 0))
-                break;
-            i++;
+        while((avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF) && (i < 10)){
+            ++i;
+            AVMNET_WARN("[%s] Waiting for PHY %s\n", __func__, this->name);
             mdelay(1000);
         }
 
-        if (i >= 10) {
+        if((i >= 10) || ( ! avmnet_mdio_read(this, ATHR_PHY_ID1))) {
             AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
             return -EFAULT;
         }

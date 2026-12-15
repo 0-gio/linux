@@ -53,12 +53,6 @@
 #define AVM_EVENT_DEBUG
 
 /**
- * avm_factory_reset.c
- */
-void avm_factory_reset_init(void);
-
-
-/**
  * ar7wdt_main.c
  */
 void set_watchdog_in_progress(void);

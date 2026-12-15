@@ -1,12 +1,12 @@
+#ifndef _asm_vfp_h_
+#define _asm_vfp_h_
+
 /*
  * arch/arm/include/asm/vfp.h
  *
  * VFP register definitions.
  * First, the standard VFP set.
  */
-
-#ifndef __ASM_VFP_H
-#define __ASM_VFP_H
 
 #define FPSID			cr0
 #define FPSCR			cr1
@@ -25,7 +25,6 @@
 #define FPSID_NODOUBLE		(1<<20)
 #define FPSID_ARCH_BIT		(16)
 #define FPSID_ARCH_MASK		(0xF  << FPSID_ARCH_BIT)
-#define FPSID_CPUID_ARCH_MASK	(0x7F  << FPSID_ARCH_BIT)
 #define FPSID_PART_BIT		(8)
 #define FPSID_PART_MASK		(0xFF << FPSID_PART_BIT)
 #define FPSID_VARIANT_BIT	(4)
@@ -79,10 +78,6 @@
 /* MVFR0 bits */
 #define MVFR0_A_SIMD_BIT	(0)
 #define MVFR0_A_SIMD_MASK	(0xf << MVFR0_A_SIMD_BIT)
-#define MVFR0_SP_BIT		(4)
-#define MVFR0_SP_MASK		(0xf << MVFR0_SP_BIT)
-#define MVFR0_DP_BIT		(8)
-#define MVFR0_DP_MASK		(0xf << MVFR0_DP_BIT)
 
 /* Bit patterns for decoding the packaged operation descriptors */
 #define VFPOPDESC_LENGTH_BIT	(9)
@@ -92,7 +87,8 @@
 #define VFPOPDESC_OPDESC_MASK	(~(VFPOPDESC_LENGTH_MASK | VFPOPDESC_UNUSED_MASK))
 
 #ifndef __ASSEMBLY__
-void vfp_disable(void);
+int vfp_pm_suspend(void);
+void vfp_pm_resume(void);
 #endif
 
-#endif /* __ASM_VFP_H */
+#endif

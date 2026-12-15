@@ -88,7 +88,7 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int ar7wdt_hw_is_wdt_running(void) {
-	return WDT_DISABLE == 0x1;
+    return WDT_DISABLE == 0x1;
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -100,73 +100,73 @@ void ar7wdt_hw_secure_wdt_disable(void) {
 void ar7wdt_hw_init(void) {
 #ifdef CONFIG_MIPS_FUSIV
 #else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
-	unsigned int reg;
-	reg = WDT_DISABLE;
-	DBG("Watchdog disable reg = %08x\n", reg);
-	reg = WDT_CHANGE;
-	DBG("Watchdog change reg = %08x\n", reg);
-	reg = WDT_PRESCALE;
-	DBG("Watchdog prescale reg = %08x\n", reg);
-	DBG("setting WDT\n");
+    unsigned int reg;
+    reg = WDT_DISABLE;
+    DBG("Watchdog disable reg = %08x\n", reg);
+    reg = WDT_CHANGE;
+    DBG("Watchdog change reg = %08x\n", reg);
+    reg = WDT_PRESCALE;
+    DBG("Watchdog prescale reg = %08x\n", reg);
+    DBG("setting WDT\n");
 
-	WDT_CHANGE_LOCK = 0x6666;
-	WDT_CHANGE_LOCK = 0xBBBB;
-	WDT_CHANGE = 0xABCD;
-	WDT_PRESCALE_LOCK = 0x5A5A;
-	WDT_PRESCALE_LOCK = 0xA5A5;
-	WDT_PRESCALE = 0xAFFE;
-	reg = WDT_CHANGE;
-	DBG("Watchdog change reg = %08x\n", reg);
-	reg = WDT_PRESCALE;
-	DBG("Watchdog prescale reg = %08x\n", reg);
+    WDT_CHANGE_LOCK = 0x6666;
+    WDT_CHANGE_LOCK = 0xBBBB;
+    WDT_CHANGE = 0xABCD;
+    WDT_PRESCALE_LOCK = 0x5A5A;
+    WDT_PRESCALE_LOCK = 0xA5A5;
+    WDT_PRESCALE = 0xAFFE;
+    reg = WDT_CHANGE;
+    DBG("Watchdog change reg = %08x\n", reg);
+    reg = WDT_PRESCALE;
+    DBG("Watchdog prescale reg = %08x\n", reg);
 
-	DBG("starting WDT\n");
-	WDT_DISABLE_LOCK = 0x7777;
-	WDT_DISABLE_LOCK = 0xCCCC;
-	WDT_DISABLE_LOCK = 0xDDDD;
-	WDT_DISABLE = 0x1;
+    DBG("starting WDT\n");
+    WDT_DISABLE_LOCK = 0x7777;
+    WDT_DISABLE_LOCK = 0xCCCC;
+    WDT_DISABLE_LOCK = 0xDDDD;
+    WDT_DISABLE = 0x1;
 
-	reg = WDT_DISABLE;
-	DBG("Watchdog disable reg = %08x\n", reg);
+    reg = WDT_DISABLE;
+    DBG("Watchdog disable reg = %08x\n", reg);
 #endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 
-	return;
+    return;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-	DBG("stopping WDT\n");
+    DBG("stopping WDT\n");
 #ifdef CONFIG_MIPS_FUSIV
 #else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
-	WDT_DISABLE_LOCK = 0x7777;
-	WDT_DISABLE_LOCK = 0xCCCC;
-	WDT_DISABLE_LOCK = 0xDDDD;
-	WDT_DISABLE = 0x0;
+    WDT_DISABLE_LOCK = 0x7777;
+    WDT_DISABLE_LOCK = 0xCCCC;
+    WDT_DISABLE_LOCK = 0xDDDD;
+    WDT_DISABLE = 0x0;
 #endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
-	return;
+    return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void) {
-	DBG("ar7wdt_hw_reboot!!\n");
-	panic("ar7wdt_hw_reboot: watchdog expired\n");
+    DBG("ar7wdt_hw_reboot!!\n");
+    panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-	DBG("ar7wdt_hw_trigger !!\n");
+    DBG("ar7wdt_hw_trigger !!\n");
 
-	if(!ar7wdt_hw_is_wdt_running()) {
-		return;
-	}
+    if(!ar7wdt_hw_is_wdt_running()) {
+        return;
+    }
 #ifdef CONFIG_MIPS_FUSIV
 #else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
-	WDT_KICK_LOCK = 0x5555;
-	WDT_KICK_LOCK = 0xAAAA;
-	WDT_KICK      = 0xAAAA;
+    WDT_KICK_LOCK = 0x5555;
+    WDT_KICK_LOCK = 0xAAAA;
+    WDT_KICK      = 0xAAAA;
 #endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 }
 

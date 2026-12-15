@@ -75,18 +75,18 @@ static struct notifier_block nmi_nb[2] = {
 \*------------------------------------------------------------------------------------------*/
 static void wdt_prewarning_limit(int pwl)
 {
-	u32 wdt_cr=0;
-	
-	wdt_cr = *IFX_WDT_CR;
-	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
+    u32 wdt_cr=0;
+    
+    wdt_cr = *IFX_WDT_CR;
+    *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	wdt_cr &= 0xff00ffff;//(!IFX_WDT_CR_PW_SET(0xff));
-	wdt_cr &= 0xf3ffffff;//(!IFX_WDT_CR_PWL_SET(3));
-	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | 
-			   IFX_WDT_CR_PWL_SET(pwl));
+    wdt_cr &= 0xff00ffff;//(!IFX_WDT_CR_PW_SET(0xff));
+    wdt_cr &= 0xf3ffffff;//(!IFX_WDT_CR_PWL_SET(3));
+    wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) | 
+               IFX_WDT_CR_PWL_SET(pwl));
 
-	/* Set reload value in second password access */
-	*IFX_WDT_CR = wdt_cr;
+    /* Set reload value in second password access */
+    *IFX_WDT_CR = wdt_cr;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -98,18 +98,18 @@ static void wdt_prewarning_limit(int pwl)
 \*------------------------------------------------------------------------------------------*/
 static void wdt_set_clkdiv(int clkdiv)
 {
-	u32 wdt_cr=0;
+    u32 wdt_cr=0;
 
-	wdt_cr = *IFX_WDT_CR;
-	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
+    wdt_cr = *IFX_WDT_CR;
+    *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	wdt_cr &= 0xff00ffff; //(!IFX_WDT_CR_PW_SET(0xff));
-	wdt_cr &= 0xfcffffff; //(!IFX_WDT_CR_CLKDIV_SET(3));
-	wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) |
-			   IFX_WDT_CR_CLKDIV_SET(clkdiv));
+    wdt_cr &= 0xff00ffff; //(!IFX_WDT_CR_PW_SET(0xff));
+    wdt_cr &= 0xfcffffff; //(!IFX_WDT_CR_CLKDIV_SET(3));
+    wdt_cr |= (IFX_WDT_CR_PW_SET(IFX_WDT_PW2) |
+               IFX_WDT_CR_CLKDIV_SET(clkdiv));
 
-	/* Set reload value in second password access */
-	*IFX_WDT_CR = wdt_cr;
+    /* Set reload value in second password access */
+    *IFX_WDT_CR = wdt_cr;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -117,63 +117,62 @@ static void wdt_set_clkdiv(int clkdiv)
 \*------------------------------------------------------------------------------------------*/
 static int wdt_enable(unsigned int timeout)
 {
-	unsigned int wdt_cr=0;
-	unsigned int wdt_reload=0;
-	unsigned int wdt_clkdiv=0, clkdiv, wdt_pwl=0, pwl, ffpi;
-	
-	/* clock divider & prewarning limit */
-	clkdiv = IFX_WDT_CR_CLKDIV_GET(*IFX_WDT_CR);
-	switch(clkdiv)
-	{
-		case 0: wdt_clkdiv = 1; break;
-		case 1: wdt_clkdiv = 64; break;
-		case 2: wdt_clkdiv = 4096; break;
-		case 3: wdt_clkdiv = 262144; break;
-	}
-	
-	pwl = IFX_WDT_CR_PWL_GET(*IFX_WDT_CR);
-	switch(pwl)
-	{
-		case 0: wdt_pwl = 0x8000; break;
-		case 1: wdt_pwl = 0x4000; break;
-		case 2: wdt_pwl = 0x2000; break;
-		case 3: wdt_pwl = 0x1000; break;
-	}
+    unsigned int wdt_cr=0;
+    unsigned int wdt_reload=0;
+    unsigned int wdt_clkdiv=0, clkdiv, wdt_pwl=0, pwl, ffpi;
+    
+    /* clock divider & prewarning limit */
+    clkdiv = IFX_WDT_CR_CLKDIV_GET(*IFX_WDT_CR);
+    switch(clkdiv)
+    {
+        case 0: wdt_clkdiv = 1; break;
+        case 1: wdt_clkdiv = 64; break;
+        case 2: wdt_clkdiv = 4096; break;
+        case 3: wdt_clkdiv = 262144; break;
+    }
+    
+    pwl = IFX_WDT_CR_PWL_GET(*IFX_WDT_CR);
+    switch(pwl)
+    {
+        case 0: wdt_pwl = 0x8000; break;
+        case 1: wdt_pwl = 0x4000; break;
+        case 2: wdt_pwl = 0x2000; break;
+        case 3: wdt_pwl = 0x1000; break;
+    }
 
-	ffpi = ifx_get_fpi_hz();
+    ffpi = ifx_get_fpi_hz();
 
-	/* calculate reload value */
-	wdt_reload = (timeout * (ffpi / wdt_clkdiv)) + wdt_pwl;
+    /* calculate reload value */
+    wdt_reload = (timeout * (ffpi / wdt_clkdiv)) + wdt_pwl;
 
-	if (wdt_reload > 0xFFFF)
-	{
-		DBG_ERR("[ifx:watchdog] timeout too large %d\n", timeout);
+    if (wdt_reload > 0xFFFF)
+    {
+        DBG_ERR("[ifx:watchdog] timeout too large %d\n", timeout);
 
-		DBG_ERR("[ifx:watchdog] wdt_pwl=0x%x, wdt_clkdiv=%d, ffpi=%d, wdt_reload = 0x%x\n",
-					wdt_pwl, wdt_clkdiv, ffpi, wdt_reload);
+        DBG_ERR("[ifx:watchdog] wdt_pwl=0x%x, wdt_clkdiv=%d, ffpi=%d, wdt_reload = 0x%x\n", wdt_pwl, wdt_clkdiv, ffpi, wdt_reload);
 
-		return -EINVAL;
-	}
+        return -EINVAL;
+    }
  
-	/* Write first part of password access */
-	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
+    /* Write first part of password access */
+    *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	wdt_cr = *IFX_WDT_CR;
-	wdt_cr &= ( !IFX_WDT_CR_PW_SET(0xff) &
-				!IFX_WDT_CR_PWL_SET(0x3) &
-				!IFX_WDT_CR_CLKDIV_SET(0x3) &
-				!IFX_WDT_CR_RELOAD_SET(0xffff));
+    wdt_cr = *IFX_WDT_CR;
+    wdt_cr &= ( !IFX_WDT_CR_PW_SET(0xff) &
+                !IFX_WDT_CR_PWL_SET(0x3) &
+                !IFX_WDT_CR_CLKDIV_SET(0x3) &
+                !IFX_WDT_CR_RELOAD_SET(0xffff));
 
-	wdt_cr |= ( IFX_WDT_CR_PW_SET(IFX_WDT_PW2) |
-				IFX_WDT_CR_PWL_SET(pwl) |
-				IFX_WDT_CR_CLKDIV_SET(clkdiv) |
-				IFX_WDT_CR_RELOAD_SET(wdt_reload) |
-				IFX_WDT_CR_GEN);
+    wdt_cr |= ( IFX_WDT_CR_PW_SET(IFX_WDT_PW2) |
+                IFX_WDT_CR_PWL_SET(pwl) |
+                IFX_WDT_CR_CLKDIV_SET(clkdiv) |
+                IFX_WDT_CR_RELOAD_SET(wdt_reload) |
+                IFX_WDT_CR_GEN);
 
-	/* Set reload value in second password access */
-	*IFX_WDT_CR = wdt_cr;
+    /* Set reload value in second password access */
+    *IFX_WDT_CR = wdt_cr;
 
-	return 0 ;
+    return 0 ;
 }
 
 
@@ -183,44 +182,44 @@ static int wdt_enable(unsigned int timeout)
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
 	unsigned int i;
-	DBG_ERR( "[ifx:watchdog] start ...\n");
-	atomic_set(&nmi_trigger_once, 0);
-	/*--- Setting first Password part: ---*/
-	DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
-	wdt_set_clkdiv(3);       /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
-	wdt_prewarning_limit(3); /*--- 0x1000 Watchdog-Clock-Ticks => 5.5 Sekunden (bei 750 Hz Clock) ---*/
-	wdt_enable(WDT_TIMEOUT_SEC);
-	/*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xBE); ---*/   
-	/*--- Setting second Password part & configuring: ---*/
-	/*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xDC) | *IFX_WDT_CR  | IFX_WDT_CR_GEN; ---*/ 
-			 /*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
-	DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
-	DBG_ERR( "[ifx:watchdog] status: 0x%x ...\n", *IFX_WDT_SR);
+    DBG_ERR( "[ifx:watchdog] start ...\n");
+    atomic_set(&nmi_trigger_once, 0);
+    /*--- Setting first Password part: ---*/
+    DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
+    wdt_set_clkdiv(3);       /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
+    wdt_prewarning_limit(3); /*--- 0x1000 Watchdog-Clock-Ticks => 5.5 Sekunden (bei 750 Hz Clock) ---*/
+    wdt_enable(WDT_TIMEOUT_SEC);
+    /*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xBE); ---*/   
+    /*--- Setting second Password part & configuring: ---*/
+    /*--- *IFX_WDT_CR  = IFX_WDT_CR_PW_SET(0xDC) | *IFX_WDT_CR  | IFX_WDT_CR_GEN; ---*/ 
+             /*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
+    DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
+    DBG_ERR( "[ifx:watchdog] status: 0x%x ...\n", *IFX_WDT_SR);
 
 	for(i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
 	}
-	atomic_set(&wdt_active, 1);
-	return;
+    atomic_set(&wdt_active, 1);
+    return;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-	DBG_ERR( "[ifx:watchdog] stop ...\n");
+    DBG_ERR( "[ifx:watchdog] stop ...\n");
 
-	/* Write first part of password access */
-	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
+    /* Write first part of password access */
+    *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);
 
-	/* Disable the watchdog in second password access (GEN=0) */
-	*IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW2);
-	atomic_set(&wdt_active, 0);
-	return;
+    /* Disable the watchdog in second password access (GEN=0) */
+    *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW2);
+    atomic_set(&wdt_active, 0);
+    return;
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 int ar7wdt_hw_is_wdt_running(void) {
-	return atomic_read(&wdt_active);
+    return atomic_read(&wdt_active);
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -231,34 +230,34 @@ void ar7wdt_hw_secure_wdt_disable(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void) {
-	DBG_ERR("ar7wdt_hw_reboot!!\n");
-	panic("ar7wdt_hw_reboot: watchdog expired\n");
+    DBG_ERR("ar7wdt_hw_reboot!!\n");
+    panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-	unsigned int status;
-	if(!ar7wdt_hw_is_wdt_running()) {
-		return;
-	}
-	status = *IFX_WDT_SR;
-	DBG_ERR( "[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", 
-			status,
-			status & 0xFFFF,
-			status & IFX_WDT_SR_PRW   ? "warned "   : "",
-			!(status & IFX_WDT_SR_EN) ? "disabled " : "",
-			status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
+    unsigned int status;
+    if(!ar7wdt_hw_is_wdt_running()) {
+        return;
+    }
+    status = *IFX_WDT_SR;
+    DBG_ERR( "[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", 
+            status,
+            status & 0xFFFF,
+            status & IFX_WDT_SR_PRW   ? "warned "   : "",
+            !(status & IFX_WDT_SR_EN) ? "disabled " : "",
+            status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
 
-	wdt_enable(WDT_TIMEOUT_SEC);
+    wdt_enable(WDT_TIMEOUT_SEC);
 
-	status = *IFX_WDT_SR;
-	DBG_ERR( "[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", 
-			status,
-			status & 0xFFFF,
-			status & IFX_WDT_SR_PRW   ? "warned "   : "",
-			!(status & IFX_WDT_SR_EN) ? "disabled " : "",
-			status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
+    status = *IFX_WDT_SR;
+    DBG_ERR( "[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", 
+            status,
+            status & 0xFFFF,
+            status & IFX_WDT_SR_PRW   ? "warned "   : "",
+            !(status & IFX_WDT_SR_EN) ? "disabled " : "",
+            status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
 
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
@@ -276,29 +275,29 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused, unsigned
 	status &= ~(1 << 0);  /* disable all interrupts */
 	status &= ~(1 << 19); /* reset NMI status */
 	status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
-	/*--------------------------------------------------------------------------------*\
-	 * mbahr:
-	   Doku MIPS32 4KE Processor Cores Software User's Manual:
-		Operation:
-		// If StatusEXL is 1, all exceptions go through the general exception vector !!!
-		// and neither EPC nor CauseBD nor SRSCtl are modified
-			if StatusEXL = 1 then
-				vectorOffset ← 16#180
-			else
-				if InstructionInBranchDelaySlot then
-				EPC ← restartPC // PC of branch/jump
-				CauseBD ← 1
-			else
-				EPC ← restartPC //PC of instruction
-				CauseBD ← 0
-			endif
-			....
-			-> NMI setzt EXL!!!!!!
-	\*--------------------------------------------------------------------------------*/
+    /*--------------------------------------------------------------------------------*\
+     * mbahr:
+       Doku MIPS32 4KE Processor Cores Software User's Manual:
+        Operation:
+        // If StatusEXL is 1, all exceptions go through the general exception vector !!!
+        // and neither EPC nor CauseBD nor SRSCtl are modified
+            if StatusEXL = 1 then
+                vectorOffset ← 16#180
+            else
+                if InstructionInBranchDelaySlot then
+                EPC ← restartPC // PC of branch/jump
+                CauseBD ← 1
+            else
+                EPC ← restartPC //PC of instruction
+                CauseBD ← 0
+            endif
+            ....
+            -> NMI setzt EXL!!!!!!
+    \*--------------------------------------------------------------------------------*/
 	status &= ~(1 << 1);  /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher)*/
 	write_c0_status(status);
 	if(atomic_add_return(1, &nmi_trigger_once) > 1) {
-		for(;;);
+	  	for(;;);
 	}
 	avm_set_reset_status(RS_NMIWATCHDOG);
 	return NOTIFY_OK;
