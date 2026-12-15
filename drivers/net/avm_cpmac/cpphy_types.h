@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPPHY_TYPES_H_
 #define _CPPHY_TYPES_H_
 
@@ -27,9 +26,7 @@
 #include "cpmac_priority.h"
 #include "cpmac_product_conf.h"
 
-typedef unsigned char phy_number_t;
-
-typedef struct dev_desc_struct_t {
+typedef struct {
   struct net_device *p_dev;
   cpmac_phy_handle_t phy_handle;
   cpmac_service_funcs_t service_funcs;
@@ -62,6 +59,7 @@ struct avm_switch_struct {
     struct {
         unsigned char  written;           /* Flag, if info is already written */
         unsigned char  keep_tag_outgoing; /* Tag outgoing packets from this port */
+        unsigned char  use_tag_incoming;  /* Tag incoming packets into this port if untagged */
         unsigned short vid;               /* Tag untagged incoming packets with this VID */
         unsigned short port_vlan_mask;    /* Configured ports for port VLAN */
     } port[AVM_CPMAC_MAX_PORTS];
@@ -99,88 +97,90 @@ typedef enum {
     CPPHY_POWER_MODES
 } cpphy_switch_powermodes_t;
 
-typedef struct cpmac_power_struct_t {
-    unsigned int               timeout;
-    unsigned char              current_on;
-    unsigned char              current_mode;
-    unsigned char              is_mdix;
-    unsigned char              current_port;
-    unsigned char              use_EMV;
-    unsigned int               linked_ports;
-    unsigned int               powersaving_on_any_port;
-    unsigned int               roundrobin;
-    adm_phy_power_setup_t      setup;
-    void                      *power_module_handle;
-    cpmac_power_mode_t         global;
-    wait_queue_head_t          waitqueue;
-    unsigned short             global_portset;
-    unsigned char              port_on[AVM_CPMAC_MAX_PORTS];
-    unsigned char              port_modes_possible[AVM_CPMAC_MAX_PORTS];
-    cpphy_switch_powermodes_t  port_mode[AVM_CPMAC_MAX_PORTS];
-    unsigned char              port_throttle_req[AVM_CPMAC_MAX_PORTS];
-    unsigned char              port_throttle[AVM_CPMAC_MAX_PORTS];
-    unsigned long              time_to_wait_to[AVM_CPMAC_MAX_PORTS];
+typedef struct {
+    unsigned int   timeout;
+    unsigned char  current_on;
+    unsigned char  current_mode;
+    unsigned char  is_mdix;
+    unsigned char  current_port;
+    unsigned int   linked_ports;
+    unsigned int   powersaving_on_any_port;
+    unsigned int   roundrobin;
+    adm_phy_power_setup_t setup;
+    adm_phy_power_setup_t setup_asked_for;
+    unsigned short global_portset;
+    unsigned char             port_on[AVM_CPMAC_MAX_PORTS];
+    unsigned char             port_modes_possible[AVM_CPMAC_MAX_PORTS];
+    cpphy_switch_powermodes_t port_mode[AVM_CPMAC_MAX_PORTS];
+    unsigned char             port_throttle_req[AVM_CPMAC_MAX_PORTS];
+    unsigned char             port_throttle[AVM_CPMAC_MAX_PORTS];
+    unsigned long  time_to_wait_to[AVM_CPMAC_MAX_PORTS];
 } cpmac_power;
 
 typedef enum {
-    CPMAC_WORK_TOGGLE_VLAN = 0,
-    CPMAC_WORK_TICK,
+    CPMAC_WORK_TICK = 0,
     CPMAC_WORK_UPDATE_MAC_TABLE, 
     CPMAC_WORK_SWITCH_DUMP,
     CPMAC_WORK_TOGGLE_PPPOA,
+    CPMAC_WORK_TOGGLE_VLAN,
+    CPMAC_WORK_PORT_MIRROR,
+    CPMAC_WORK_DEBUG,
     CPMAC_WORK_MAX_ITEMS
 } cpmac_work_ident_t;
 
-typedef unsigned long (*cpmac_work_function) (void);
-typedef struct cpmac_work_item_struct_t {
+typedef struct cpphy_mdio_t_struct *cpphy_mdio_t_struct_ptr;
+typedef unsigned long (*cpmac_work_function) (cpphy_mdio_t_struct_ptr mdio);
+typedef struct {
     unsigned int        active;
-    cpmac_work_function function;
+    cpmac_work_function item;
     unsigned long       next_run;
     unsigned long       last_dump;
     unsigned int        number_of_calls;
 } cpmac_work_item_t;
-
-typedef struct cpmac_work_struct_t {
-    struct workqueue_struct *workqueue;
-    wait_queue_head_t        waitqueue;
-    cpmac_work_item_t        item[CPMAC_WORK_MAX_ITEMS];
-#   if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE)
-    struct delayed_work      cpmac_work;
-#   else /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
-    struct work_struct       cpmac_work;
-#   endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
-    volatile unsigned int    stop_work;
-    volatile unsigned int    work_to_do;
-} cpmac_work_t;
 
 typedef struct cpmac_funcs_struct cpmac_funcs_t;
 
 typedef struct cpphy_mdio_t_struct {
     cpmac_funcs_t                 *f;
     cpphy_mdio_state_t             state;
+    unsigned int                   high_phy;
+    unsigned int                   reset_bit;
     unsigned int                   nway_mode;
     unsigned int                   control;
     unsigned int                   timeout;
+    unsigned char                  phy_num;
     unsigned char                  inst;
-    phy_number_t                   phy_num;
     cpmac_priv_t                  *cpmac_priv;
+    cpmac_work_item_t              work[CPMAC_WORK_MAX_ITEMS];
+#   if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE)
+    struct delayed_work            cpmac_work;
+#   else /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
+    struct work_struct             cpmac_work;
+#   endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
+    volatile unsigned int          stop_work;
+    volatile unsigned int          work_to_do;
+    wait_queue_head_t              waitqueue;
     unsigned int                   switch_dump_value;
     volatile unsigned char         wan_tagging_enable;
     struct sk_buff_head            ar_waiting_list;
     int                            ar_waiting_list_count_at_update;
     unsigned int                   run_ar_queue_without_removal_counter;
     struct semaphore               semaphore;
+    struct semaphore               semaphore_switch;
     unsigned int                   switch_keep_tagging;
+    unsigned int                   linked;
     unsigned int                   half_duplex;
     unsigned int                   slow_speed;
     unsigned int                   mdix;
     unsigned int                   power_down;
+    void                          *power_handle;
     cpphy_switch_mode_t            Mode;
     unsigned int                   cpmac_irq;
     struct avm_switch_struct       switch_status;
     cpmac_switch_configuration_t  *switch_predefined_configs;
     t_cpphy_switch_config          switch_config;
     unsigned char                  mode_pppoa;
+    unsigned char                  event_update_needed;
 } cpphy_mdio_t;
 
 /* Defined in cpmac_priority.h */
@@ -202,6 +202,7 @@ typedef struct cpphy_cppi_struct {
     volatile cpphy_tcb_t   *TxFirstFree;
     volatile cpphy_tcb_t   *TxLastFree;
     cpphy_tcb_prio_queues_t TxPrioQueues;
+    unsigned long           TxLastCompleted;
     unsigned int            NeededDMAtcbs;
     struct {
         unsigned int        tcbs_alloced;
@@ -226,84 +227,18 @@ typedef struct cpphy_cppi_struct {
     cpphy_mdio_t           *mdio;
 } cpphy_cppi_t;
 
-#if defined(CONFIG_AR9)
-#define AR9_MODE_RGMII      (0 << 0)
-#define AR9_MODE_MII        (1 << 0)
-#define AR9_MODE_REV_MII    (1 << 1)
-#define AR9_MODE_RED_MII   ((1 << 0) | (1<<1))
-#endif /*--- #if defined(CONFIG_AR9) ---*/
-
-typedef struct {
-    unsigned char  phy; /* This instance is PHY <phy> */
-    cpmac_priv_t  *cpmac_priv;
-    unsigned char  instance;
-    unsigned char  is_open;
-    cpphy_cppi_t   cppi;
-    cpphy_mdio_t   mdio;
-    unsigned int   is_used;
-#   if defined(CONFIG_AR9)
-    unsigned int   mii_mode[2];
-#   endif /*--- #if defined(CONFIG_AR9) ---*/
-} cpphy_global_t;
-
-typedef struct cpmac_device_vlan_change_cb_struct {
-    struct cpmac_device_vlan_change_cb_struct *next;
-    char                                       devicename[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH + 1];
-    cpmac_device_vlan_change_cb                cb;
-    void                                      *context;
-} cpmac_device_vlan_change_cb_item_t;
-
-typedef struct {
-    unsigned int     is_used;
-    unsigned char    instance;
-    unsigned char    ports;        /* Number of ports of this PHY/switch */
-    unsigned char    port_offset;  /* This PHY starts at the offset ... in the global portmap */
-    unsigned char    port_map_int_to_ext[AVM_CPMAC_MAX_PORTS];
-    unsigned char    mdio_address; /* If the PHY is reachable via MDIO, this is its address */
-    /* FIXME Set the mdio_address!!! */
-    cpmac_funcs_t   *f;
-    signed int       reset_bit;
-    unsigned char    is_out_of_reset;
-    unsigned char    init_ran;
-    struct semaphore semaphore_switch;
-} phy_global_t;
-
-typedef struct {
-    cpmac_work_t              work;
-    cpphy_global_t            cpphy[AVM_CPMAC_MAX_INSTANCES];
-    phy_global_t              phy[AVM_CPMAC_MAX_PHYS];
-    unsigned char             instances;
-    unsigned char             phys;
-    unsigned char             ports;
-    unsigned int              linked;
-    struct {
-        int           handle;
-        unsigned char on;
-    } led[CPMAC_MAX_LED_HANDLES];
-    phy_number_t              map_port_to_phy[AVM_CPMAC_MAX_PORTS]; /* internal ports */
-    unsigned int              timer_count;
-    struct timer_list         timer;
-    cpmac_power               power;
-    cpmac_product_struct     *products;
-    unsigned int              product_id;
-    unsigned char             event_update_needed;
-    struct cpmac_event_struct event_data;
-    cpmac_device_vlan_change_cb_item_t *vlan_change_cb;
-} cpmac_global_t;
-
-typedef void           (*cpmac_function_init_phy_t)(phy_number_t phy_number);
+typedef void           (*cpmac_function_init_phy_t)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_deinit_phy_t)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_switch_dump_t)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_set_good_vid_bitshift)(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config);
 typedef void           (*cpmac_function_config_ports)(cpphy_mdio_t *mdio);
-typedef void           (*cpmac_function_set_port_power)(phy_global_t *phy, unsigned char port, unsigned char power_on);
-typedef void           (*cpmac_function_switch_port_power)(unsigned char port, unsigned char power_on);
+typedef void           (*cpmac_function_switch_port_power)(cpphy_mdio_t *mdio, unsigned char port, unsigned char power_on);
 typedef void           (*cpmac_function_power_on_boot)(cpphy_mdio_t *mdio, unsigned short portset);
 typedef void           (*cpmac_function_prepare_reboot)(cpphy_mdio_t *mdio);
-typedef unsigned char  (*cpmac_function_get_phy_port)(struct sk_buff *skb);
-typedef unsigned long  (*cpmac_function_ar_work_item)(void);
+typedef unsigned char  (*cpmac_function_get_phy_port)(cpphy_mdio_t *mdio, struct sk_buff *skb);
+typedef unsigned long  (*cpmac_function_ar_work_item)(cpphy_mdio_t *mdio);
 typedef unsigned int   (*cpmac_function_mgmt_check_link)(cpphy_mdio_t *mdio);
-typedef unsigned int   (*cpmac_function_check_link)(phy_number_t phy_number);
+typedef unsigned int   (*cpmac_function_check_link)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_config_vlan_group)(cpphy_mdio_t   *mdio,
                                                           unsigned short  vid,
                                                           unsigned short  portset,
@@ -320,18 +255,23 @@ typedef cpmac_err_t    (*cpmac_function_set_port_vid_mapping)(cpphy_mdio_t *mdio
                                                               unsigned char port);
 typedef void           (*cpmac_function_vlan_clear)(cpphy_mdio_t *mdio);
 typedef cpmac_err_t    (*cpmac_function_configure_special)(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config);
-typedef int            (*cpmac_function_set_switch_register)(unsigned int addr, unsigned int dat);
-typedef unsigned int   (*cpmac_function_get_switch_register)(unsigned int addr);
+typedef int            (*cpmac_function_set_switch_register)(cpphy_mdio_t *mdio, unsigned int addr, unsigned int dat);
+typedef unsigned int   (*cpmac_function_get_switch_register)(cpphy_mdio_t *mdio, unsigned int addr);
 typedef unsigned int   (*cpmac_function_check_external_tagging)(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb);
 typedef void           (*cpmac_function_update_hw_status)(cpphy_mdio_t *mdio, struct net_device_stats *stats);
-typedef unsigned long  (*cpmac_function_set_wan_keep_tagging)(void);
+typedef unsigned long  (*cpmac_function_set_wan_keep_tagging)(cpphy_mdio_t *mdio);
 typedef cpmac_err_t    (*cpmac_function_set_mode_pppoa)(cpphy_mdio_t *mdio, unsigned int enable_pppoa);
 typedef void           (*cpmac_function_switch_wan_keep_tagging)(cpphy_mdio_t *mdio, unsigned char port);
 typedef void           (*cpmac_function_print_mac_table)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_transfer_startstop)(unsigned int start);
-typedef void           (*cpmac_function_dump_counters)(void);
-typedef void           (*cpmac_function_switch_port_speed_throttle)(unsigned char port, unsigned char do_throttle);
+typedef void           (*cpmac_function_dump_counters)(cpphy_mdio_t *mdio);
+typedef void           (*cpmac_function_mirror_port_t)(cpphy_mdio_t *mdio);
+typedef void           (*cpmac_function_switch_port_speed_throttle)(cpphy_mdio_t *mdio,
+                                                                    unsigned char port,
+                                                                    unsigned char do_throttle);
 typedef cpmac_err_t    (*cpmac_function_add_port_to_wan)(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid);
+typedef void           (*cpmac_function_set_igmp_fwd)(cpphy_mdio_t *mdio, unsigned int fwd_portmap);
+
 
 struct cpmac_funcs_struct {
     cpmac_function_add_port_to_wan            add_port_to_wan;
@@ -354,18 +294,60 @@ struct cpmac_funcs_struct {
     cpmac_function_print_mac_table            print_mac_table;
     cpmac_function_set_default_vid            set_default_vid;
     cpmac_function_set_good_vid_bitshift      set_good_vid_bitshift;
+    cpmac_function_set_igmp_fwd               set_igmp_fwd;
     cpmac_function_set_mode_pppoa             set_mode_pppoa;
     cpmac_function_set_port_vid_mapping       set_port_vid_mapping;
     cpmac_function_set_switch_register        set_switch_register;
     cpmac_function_set_wan_keep_tagging       set_wan_keep_tagging;
+    cpmac_function_mirror_port_t              mirror_port;
     cpmac_function_switch_dump_t              switch_dump;
-    cpmac_function_set_port_power             set_port_power;
     cpmac_function_switch_port_power          switch_port_power;
     cpmac_function_switch_port_speed_throttle switch_port_speed_throttle;
     cpmac_function_switch_wan_keep_tagging    switch_wan_keep_tagging;
     cpmac_function_update_hw_status           update_hw_status;
     cpmac_function_vlan_clear                 vlan_clear;
 };
+
+typedef struct {
+    cpmac_funcs_t   *f;
+    cpmac_priv_t    *cpmac_priv;
+    unsigned char    instance;
+    unsigned char    ports;        /* Number of ports of this PHY/switch */
+    unsigned char    port_offset;  /* This PHY starts at the offset ... in the global portmap */
+    unsigned char    is_used;
+    unsigned char    is_open;
+    unsigned char    is_out_of_reset;
+    unsigned char    init_ran;
+    cpphy_cppi_t     cppi;
+    cpphy_mdio_t     mdio;
+    cpmac_product_config_phy_struct *config;
+} cpphy_global_t;
+
+typedef struct cpmac_device_vlan_change_cb_struct {
+    struct cpmac_device_vlan_change_cb_struct *next;
+    char                                       devicename[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH + 1];
+    cpmac_device_vlan_change_cb                cb;
+    void                                      *context;
+} cpmac_device_vlan_change_cb_item_t;
+
+typedef struct {
+    cpphy_global_t            cpphy[AVM_CPMAC_MAX_PHYS];
+    unsigned char             phys;
+    unsigned char             ports;
+    unsigned char             map_port_to_instance[AVM_CPMAC_MAX_PORTS];
+    struct workqueue_struct  *workqueue;
+    unsigned int              timer_count;
+    struct timer_list         timer;
+    cpmac_power               power;
+    cpmac_power_mode_t        global_power;
+    cpmac_product_struct     *products;
+    unsigned int              product_id;
+    struct cpmac_event_struct event_data;
+    volatile cpmac_fast_forward_rx_func_ptr  ffw_rx_ptr[AVM_CPMAC_MAX_PORTS];
+    cpmac_device_vlan_change_cb_item_t      *vlan_change_cb;
+    char                      device_name[AVM_CPMAC_MAX_PHYS][IFNAMSIZ];
+    unsigned int              device_name_length[AVM_CPMAC_MAX_PHYS];
+} cpmac_global_t;
 
 extern cpphy_global_t cpmac_cpphy_global[];
 extern cpmac_global_t cpmac_global;

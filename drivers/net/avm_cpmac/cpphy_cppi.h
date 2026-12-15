@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPPHY_CPPI_H_
 #define _CPPHY_CPPI_H_
 
@@ -34,4 +33,3 @@ void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi);
 void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi);
 
 #endif
-

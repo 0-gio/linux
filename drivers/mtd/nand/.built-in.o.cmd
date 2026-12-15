@@ -1,1 +1,1 @@
-cmd_drivers/mtd/nand/built-in.o :=  rm -f drivers/mtd/nand/built-in.o; /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7322-gcc_x86_64/usr/bin/mips-linux-ar rcs drivers/mtd/nand/built-in.o
+cmd_drivers/mtd/nand/built-in.o :=  rm -f drivers/mtd/nand/built-in.o; /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ar rcs drivers/mtd/nand/built-in.o
