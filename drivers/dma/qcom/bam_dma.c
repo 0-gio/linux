@@ -1,15 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
  */
 /*
  * QCOM BAM DMA engine driver
@@ -50,13 +41,6 @@
 #include <linux/clk.h>
 #include <linux/dmaengine.h>
 #include <linux/pm_runtime.h>
-#include <linux/dma/qcom_bam_dma.h>
-
-/* AVM/CMM JZ-108934 start */
-#if defined(CONFIG_ARCH_IPQ5018)
-#include <avm/rte/avm_tz.h>
-#endif /* CONFIG_ARCH_IPQ5018 */
-/* AVM/CMM JZ-108934 end */
 
 #include "../dmaengine.h"
 #include "../virt-dma.h"
@@ -68,8 +52,12 @@ struct bam_desc_hw {
 };
 
 #define BAM_DMA_AUTOSUSPEND_DELAY 100
-#define PIPE_TRUST_REG_MASK 0xFFFFFFF8
-#define BAM_TRUST_LOCK_EE_CTRL BIT(13)
+
+#define DESC_FLAG_INT BIT(15)
+#define DESC_FLAG_EOT BIT(14)
+#define DESC_FLAG_EOB BIT(13)
+#define DESC_FLAG_NWD BIT(12)
+#define DESC_FLAG_CMD BIT(11)
 
 struct bam_async_desc {
 	struct virt_dma_desc vd;
@@ -86,7 +74,7 @@ struct bam_async_desc {
 	struct list_head desc_node;
 	enum dma_transfer_direction dir;
 	size_t length;
-	struct bam_desc_hw desc[0];
+	struct bam_desc_hw desc[];
 };
 
 enum bam_reg {
@@ -116,8 +104,6 @@ enum bam_reg {
 	BAM_P_DESC_FIFO_ADDR,
 	BAM_P_EVNT_GEN_TRSHLD,
 	BAM_P_FIFO_SIZES,
-	BAM_TRUST_REG,
-	BAM_P_TRUST_REG,
 };
 
 struct reg_offset_data {
@@ -152,7 +138,6 @@ static const struct reg_offset_data bam_v1_3_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x101C, 0x00, 0x40, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1028, 0x00, 0x40, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1020, 0x00, 0x40, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_4_reg_info[] = {
@@ -182,7 +167,6 @@ static const struct reg_offset_data bam_v1_4_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x181C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1820, 0x00, 0x1000, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_7_reg_info[] = {
@@ -212,8 +196,6 @@ static const struct reg_offset_data bam_v1_7_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x1381C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x13828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x13820, 0x00, 0x1000, 0x00 },
-	[BAM_TRUST_REG]	= { 0x02000, 0x04, 0x00, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x02020, 0x04, 0x00, 0x00 },
 };
 
 /* BAM CTRL */
@@ -362,12 +344,6 @@ static const struct reg_offset_data bam_v1_7_reg_info[] = {
 #define IS_BUSY(chan)	(CIRC_SPACE(bchan->tail, bchan->head,\
 			 MAX_DESCRIPTORS + 1) == 0)
 
-/* AVM: Number of preallocated async descriptors in bam channel.
- * 22 allocates 244 bytes. That's 768 bytes in the end for 3 channels with
- * qcom nandc.
- */
-#define BAM_ASYNC_DESC_NUM_PREALLOC 22
-
 struct bam_chan {
 	struct virt_dma_chan vc;
 
@@ -394,10 +370,6 @@ struct bam_chan {
 	struct list_head desc_list;
 
 	struct list_head node;
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	/* AVM: Preallocated descriptor for panic use. */
-	struct bam_async_desc async_desc[BAM_ASYNC_DESC_NUM_PREALLOC];
-#endif
 };
 
 static inline struct bam_chan *to_bam_chan(struct dma_chan *common)
@@ -409,14 +381,13 @@ struct bam_device {
 	void __iomem *regs;
 	struct device *dev;
 	struct dma_device common;
-	struct device_dma_parameters dma_parms;
 	struct bam_chan *channels;
 	u32 num_channels;
+	u32 num_ees;
 
 	/* execution environment ID, from DT */
 	u32 ee;
-	u32 controlled_remotely;
-	u32 config_pipe_trust_reg;
+	bool controlled_remotely;
 
 	const struct reg_offset_data *layout;
 
@@ -425,10 +396,6 @@ struct bam_device {
 
 	/* dma start transaction tasklet */
 	struct tasklet_struct task;
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	bool panic;
-#endif
 };
 
 /**
@@ -474,6 +441,7 @@ static void bam_reset_channel(struct bam_chan *bchan)
 /**
  * bam_chan_init_hw - Initialize channel hardware
  * @bchan: bam channel
+ * @dir: DMA transfer direction
  *
  * This function resets and initializes the BAM channel
  */
@@ -503,16 +471,6 @@ static void bam_chan_init_hw(struct bam_chan *bchan,
 	val = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 	val |= BIT(bchan->id);
 	writel_relaxed(val, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
-
-	/* BAM Trusted configurations: set the configuration of the
-	 * pipe interrupt to the EE configured in the dts
-	 */
-	if ((bdev->config_pipe_trust_reg == 1) && !bdev->controlled_remotely) {
-		val = readl_relaxed(bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-		val &= 0xFFFFFFF8;
-		val |= bdev->ee;
-		writel_relaxed(val, bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-	}
 
 	/* don't allow cpu to reorder the channel enable done below */
 	wmb();
@@ -546,8 +504,8 @@ static int bam_alloc_chan(struct dma_chan *chan)
 		return 0;
 
 	/* allocate FIFO descriptor space, but only if necessary */
-	bchan->fifo_virt = dma_alloc_writecombine(bdev->dev, BAM_DESC_FIFO_SIZE,
-				&bchan->fifo_phys, GFP_KERNEL);
+	bchan->fifo_virt = dma_alloc_wc(bdev->dev, BAM_DESC_FIFO_SIZE,
+					&bchan->fifo_phys, GFP_KERNEL);
 
 	if (!bchan->fifo_virt) {
 		dev_err(bdev->dev, "Failed to allocate desc fifo\n");
@@ -587,8 +545,8 @@ static void bam_free_chan(struct dma_chan *chan)
 	bam_reset_channel(bchan);
 	spin_unlock_irqrestore(&bchan->vc.lock, flags);
 
-	dma_free_writecombine(bdev->dev, BAM_DESC_FIFO_SIZE, bchan->fifo_virt,
-				bchan->fifo_phys);
+	dma_free_wc(bdev->dev, BAM_DESC_FIFO_SIZE, bchan->fifo_virt,
+		    bchan->fifo_phys);
 	bchan->fifo_virt = NULL;
 
 	/* mask irq for pipe/channel */
@@ -659,30 +617,12 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 	for_each_sg(sgl, sg, sg_len, i)
 		num_alloc += DIV_ROUND_UP(sg_dma_len(sg), BAM_FIFO_SIZE);
 
-	/* allocate enough room to accommodate the number of entries */
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (unlikely(bdev->panic)) {
-		if (unlikely(num_alloc > BAM_ASYNC_DESC_NUM_PREALLOC)) {
-			dev_err(bdev->dev, "Requested %u descriptors don't fit "
-					"into preallocated space.\n",
-					num_alloc);
-			return NULL;
-		}
-		async_desc = bchan->async_desc;
-		memset(async_desc, 0, num_alloc * sizeof(struct bam_desc_hw));
-	} else {
-		async_desc = kzalloc(sizeof(*async_desc) +
-				(num_alloc * sizeof(struct bam_desc_hw)),
-				GFP_NOWAIT);
-	}
-#else
-	async_desc = kzalloc(sizeof(*async_desc) +
-			(num_alloc * sizeof(struct bam_desc_hw)), GFP_NOWAIT);
-#endif
+	/* allocate enough room to accomodate the number of entries */
+	async_desc = kzalloc(struct_size(async_desc, desc, num_alloc),
+			     GFP_NOWAIT);
 
 	if (!async_desc)
-		goto err_out;
+		return NULL;
 
 	if (flags & DMA_PREP_FENCE)
 		async_desc->flags |= DESC_FLAG_NWD;
@@ -701,152 +641,32 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 		unsigned int curr_offset = 0;
 
 		do {
+			if (flags & DMA_PREP_CMD)
+				desc->flags |= cpu_to_le16(DESC_FLAG_CMD);
+
 			desc->addr = cpu_to_le32(sg_dma_address(sg) +
 						 curr_offset);
 
 			if (remainder > BAM_FIFO_SIZE) {
 				desc->size = cpu_to_le16(BAM_FIFO_SIZE);
-				async_desc->length += BAM_FIFO_SIZE;
 				remainder -= BAM_FIFO_SIZE;
 				curr_offset += BAM_FIFO_SIZE;
 			} else {
 				desc->size = cpu_to_le16(remainder);
-				async_desc->length += remainder;
 				remainder = 0;
 			}
 
+			async_desc->length += le16_to_cpu(desc->size);
 			desc++;
 		} while (remainder > 0);
 	}
 
 	return vchan_tx_prep(&bchan->vc, &async_desc->vd, flags);
-
-err_out:
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (likely(!bdev->panic))
-		kfree(async_desc);
-#else
-	kfree(async_desc);
-#endif
-	return NULL;
-}
-
-/**
- * bam_prep_dma_custom_mapping - Prep DMA descriptor from custom data
- *
- * @chan: dma channel
- * @data: custom data
- * @flags: DMA flags
- */
-static struct dma_async_tx_descriptor *bam_prep_dma_custom_mapping(
-		struct dma_chan *chan,
-		void *data, unsigned long flags)
-{
-	struct bam_chan *bchan = to_bam_chan(chan);
-	struct bam_device *bdev = bchan->bdev;
-	struct bam_async_desc *async_desc;
-	struct qcom_bam_custom_data *desc_data = data;
-	u32 i;
-	struct bam_desc_hw *desc;
-	unsigned int num_alloc = 0;
-
-
-	if (!is_slave_direction(desc_data->dir)) {
-		dev_err(bdev->dev, "invalid dma direction\n");
-		return NULL;
-	}
-
-	/* calculate number of required entries */
-	for (i = 0; i < desc_data->sgl_cnt; i++)
-		num_alloc += DIV_ROUND_UP(
-			sg_dma_len(&desc_data->bam_sgl[i].sgl), BAM_FIFO_SIZE);
-
-	/* allocate enough room to accommodate the number of entries */
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (unlikely(bdev->panic)) {
-		if (unlikely(num_alloc > BAM_ASYNC_DESC_NUM_PREALLOC)) {
-			dev_err(bdev->dev, "Requested %u descriptors don't fit "
-					"into preallocated space.\n",
-					num_alloc);
-			return NULL;
-		}
-		async_desc = bchan->async_desc;
-		memset(async_desc, 0, num_alloc * sizeof(struct bam_desc_hw));
-	} else {
-		async_desc = kzalloc(sizeof(*async_desc) +
-				(num_alloc * sizeof(struct bam_desc_hw)),
-				GFP_NOWAIT);
-	}
-#else
-	async_desc = kzalloc(sizeof(*async_desc) +
-			(num_alloc * sizeof(struct bam_desc_hw)), GFP_NOWAIT);
-#endif
-
-	if (!async_desc)
-		goto err_out;
-
-	if (flags & DMA_PREP_FENCE)
-		async_desc->flags |= DESC_FLAG_NWD;
-
-	if (flags & DMA_PREP_INTERRUPT)
-		async_desc->flags |= DESC_FLAG_EOT;
-	else
-		async_desc->flags |= DESC_FLAG_INT;
-
-	async_desc->num_desc = num_alloc;
-	async_desc->curr_desc = async_desc->desc;
-	async_desc->dir = desc_data->dir;
-
-	/* fill in temporary descriptors */
-	desc = async_desc->desc;
-	for (i = 0; i < desc_data->sgl_cnt; i++) {
-		unsigned int remainder;
-		unsigned int curr_offset = 0;
-
-		remainder = sg_dma_len(&desc_data->bam_sgl[i].sgl);
-
-		do {
-			desc->addr = cpu_to_le32(
-				sg_dma_address(&desc_data->bam_sgl[i].sgl) +
-						 curr_offset);
-
-			if (desc_data->bam_sgl[i].dma_flags)
-				desc->flags |= cpu_to_le16(
-					desc_data->bam_sgl[i].dma_flags);
-
-			if (remainder > BAM_FIFO_SIZE) {
-				desc->size = cpu_to_le16(BAM_FIFO_SIZE);
-				async_desc->length += BAM_FIFO_SIZE;
-				remainder -= BAM_FIFO_SIZE;
-				curr_offset += BAM_FIFO_SIZE;
-			} else {
-				desc->size = cpu_to_le16(remainder);
-				async_desc->length += remainder;
-				remainder = 0;
-			}
-
-			desc++;
-		} while (remainder > 0);
-	}
-
-	return vchan_tx_prep(&bchan->vc, &async_desc->vd, flags);
-
-err_out:
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (likely(!bdev->panic))
-		kfree(async_desc);
-#else
-	kfree(async_desc);
-#endif
-	return NULL;
 }
 
 /**
  * bam_dma_terminate_all - terminate all transactions on a channel
- * @bchan: bam dma channel
+ * @chan: bam dma channel
  *
  * Dequeues and frees all transactions
  * No callbacks are done
@@ -874,10 +694,12 @@ static int bam_dma_terminate_all(struct dma_chan *chan)
 	 * this first so that the BAM hardware doesn't cause memory corruption
 	 * by accessing freed resources.
 	 */
-	async_desc = list_first_entry_or_null(&bchan->desc_list,
-			typeof(*async_desc), desc_node);
-	if (async_desc)
+	if (!list_empty(&bchan->desc_list)) {
+		async_desc = list_first_entry(&bchan->desc_list,
+					      struct bam_async_desc, desc_node);
 		bam_chan_init_hw(bchan, async_desc->dir);
+	}
+
 	list_for_each_entry_safe(async_desc, tmp,
 				 &bchan->desc_list, desc_node) {
 		list_add(&async_desc->vd.node, &bchan->vc.desc_issued);
@@ -983,6 +805,9 @@ static u32 process_channel_irqs(struct bam_device *bdev)
 		/* Number of bytes available to read */
 		avail = CIRC_CNT(offset, bchan->head, MAX_DESCRIPTORS + 1);
 
+		if (offset < bchan->head)
+			avail--;
+
 		list_for_each_entry_safe(async_desc, tmp,
 					 &bchan->desc_list, desc_node) {
 			/* Not enough data to read */
@@ -1003,35 +828,10 @@ static u32 process_channel_irqs(struct bam_device *bdev)
 			 * it gets restarted by the tasklet
 			 */
 			if (!async_desc->num_desc) {
-				/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-				if (unlikely(bdev->panic)) {
-					/* Contents of vchan_cookie_complete */
-					struct virt_dma_chan *vc = &bchan->vc;
-					struct virt_dma_desc *vd =
-						&async_desc->vd;
-					dma_cookie_t cookie;
-
-					cookie = vd->tx.cookie;
-					dma_cookie_complete(&vd->tx);
-					list_add_tail(&vd->node,
-							&vc->desc_completed);
-
-					/* Call tasklet directly (always static
-					 * vchan_complete in virt-dma.c ?)
-					 * Need to unlock vc first.
-					 */
-					spin_unlock_irqrestore(&bchan->vc.lock,
-							flags);
-					vc->task.func(vc->task.data);
-					spin_lock_irqsave(&bchan->vc.lock,
-							flags);
-				} else
-#endif
-					vchan_cookie_complete(&async_desc->vd);
+				vchan_cookie_complete(&async_desc->vd);
 			} else {
 				list_add(&async_desc->vd.node,
-					&bchan->vc.desc_issued);
+					 &bchan->vc.desc_issued);
 			}
 			list_del(&async_desc->desc_node);
 		}
@@ -1055,11 +855,6 @@ static irqreturn_t bam_dma_irq(int irq, void *data)
 	u32 clr_mask = 0, srcs = 0;
 	int ret;
 
-#if defined(CONFIG_TFFS_DEV_LEGACY)
-	/* AVM/AMY: Don't do anything in panic. */
-	if (unlikely(bdev->panic))
-		return IRQ_HANDLED;
-#endif
 	srcs |= process_channel_irqs(bdev);
 
 	/* kick off tasklet to start next dma transfer */
@@ -1068,7 +863,7 @@ static irqreturn_t bam_dma_irq(int irq, void *data)
 
 	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
-		return ret;
+		return IRQ_NONE;
 
 	if (srcs & BAM_IRQ) {
 		clr_mask = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_STTS));
@@ -1124,7 +919,8 @@ static enum dma_status bam_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 				continue;
 
 			for (i = 0; i < async_desc->num_desc; i++)
-				residue += async_desc->curr_desc[i].size;
+				residue += le16_to_cpu(
+						async_desc->curr_desc[i].size);
 		}
 	}
 
@@ -1149,19 +945,22 @@ static void bam_apply_new_config(struct bam_chan *bchan,
 	struct bam_device *bdev = bchan->bdev;
 	u32 maxburst;
 
-	if (dir == DMA_DEV_TO_MEM)
-		maxburst = bchan->slave.src_maxburst;
-	else
-		maxburst = bchan->slave.dst_maxburst;
+	if (!bdev->controlled_remotely) {
+		if (dir == DMA_DEV_TO_MEM)
+			maxburst = bchan->slave.src_maxburst;
+		else
+			maxburst = bchan->slave.dst_maxburst;
 
-	writel_relaxed(maxburst, bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+		writel_relaxed(maxburst,
+			       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+	}
 
 	bchan->reconfigure = 0;
 }
 
 /**
  * bam_start_dma - start next transaction
- * @bchan - bam dma channel
+ * @bchan: bam dma channel
  */
 static void bam_start_dma(struct bam_chan *bchan)
 {
@@ -1259,22 +1058,17 @@ static void bam_start_dma(struct bam_chan *bchan)
 
 /**
  * dma_tasklet - DMA IRQ tasklet
- * @data: tasklet argument (bam controller structure)
+ * @t: tasklet argument (bam controller structure)
  *
  * Sets up next DMA operation and then processes all completed transactions
  */
-static void dma_tasklet(unsigned long data)
+static void dma_tasklet(struct tasklet_struct *t)
 {
-	struct bam_device *bdev = (struct bam_device *)data;
+	struct bam_device *bdev = from_tasklet(bdev, t, task);
 	struct bam_chan *bchan;
 	unsigned long flags;
 	unsigned int i;
 
-#if defined(CONFIG_TFFS_DEV_LEGACY)
-	/* AVM/AMY: Don't do anything in panic. */
-	if (unlikely(bdev->panic))
-		return;
-#endif
 	/* go through the channels and kick off transactions */
 	for (i = 0; i < bdev->num_channels; i++) {
 		bchan = &bdev->channels[i];
@@ -1317,10 +1111,6 @@ static void bam_dma_free_desc(struct virt_dma_desc *vd)
 	struct bam_async_desc *async_desc = container_of(vd,
 			struct bam_async_desc, vd);
 
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (likely(to_bam_chan(vd->tx.chan)->async_desc != async_desc))
-#endif	
 	kfree(async_desc);
 }
 
@@ -1349,18 +1139,22 @@ static struct dma_chan *bam_dma_xlate(struct of_phandle_args *dma_spec,
  */
 static int bam_init(struct bam_device *bdev)
 {
-	u32 val, i, ee;
+	u32 val;
 
 	/* read revision and configuration information */
-	val = readl_relaxed(bam_addr(bdev, 0, BAM_REVISION)) >> NUM_EES_SHIFT;
-	val &= NUM_EES_MASK;
+	if (!bdev->num_ees) {
+		val = readl_relaxed(bam_addr(bdev, 0, BAM_REVISION));
+		bdev->num_ees = (val >> NUM_EES_SHIFT) & NUM_EES_MASK;
+	}
 
 	/* check that configured EE is within range */
-	if (bdev->ee >= val)
+	if (bdev->ee >= bdev->num_ees)
 		return -EINVAL;
 
-	val = readl_relaxed(bam_addr(bdev, 0, BAM_NUM_PIPES));
-	bdev->num_channels = val & BAM_NUM_PIPES_MASK;
+	if (!bdev->num_channels) {
+		val = readl_relaxed(bam_addr(bdev, 0, BAM_NUM_PIPES));
+		bdev->num_channels = val & BAM_NUM_PIPES_MASK;
+	}
 
 	if (bdev->controlled_remotely)
 		return 0;
@@ -1393,28 +1187,6 @@ static int bam_init(struct bam_device *bdev)
 
 	/* unmask global bam interrupt */
 	writel_relaxed(BAM_IRQ_MSK, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
-
-	if (bdev->config_pipe_trust_reg == 2) {
-		ee = bdev->ee;
-		val = readl_relaxed(bam_addr(bdev, 0, BAM_TRUST_REG));
-		val |= BAM_TRUST_LOCK_EE_CTRL;
-		writel_relaxed(val, bam_addr(bdev, 0, BAM_TRUST_REG));
-
-		for (i = 2; i < 8; i += 2) {
-			val = readl_relaxed(bam_addr(bdev, i, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-					bam_addr(bdev, i, BAM_P_TRUST_REG));
-
-			val = readl_relaxed(bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-				bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			++ee;
-		}
-	}
 
 	return 0;
 }
@@ -1475,35 +1247,30 @@ static int bam_dma_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	of_property_read_u32(pdev->dev.of_node, "qcom,controlled-remotely",
-						&bdev->controlled_remotely);
+	bdev->controlled_remotely = of_property_read_bool(pdev->dev.of_node,
+						"qcom,controlled-remotely");
 
-	of_property_read_u32(pdev->dev.of_node, "qti,config-pipe-trust-reg",
-						&bdev->config_pipe_trust_reg);
+	if (bdev->controlled_remotely) {
+		ret = of_property_read_u32(pdev->dev.of_node, "num-channels",
+					   &bdev->num_channels);
+		if (ret) {
+			dev_err(bdev->dev, "num-channels unspecified in dt\n");
+			return ret;
+		}
 
-	/* AVM/CMM JZ-108934 start
-	 * Check if an ATF-Patch is integrated which allows HW-Support for
-	 * IPSec on Maple via Feature Flag. We run into a bootloop otherwise.
-	 * The problematic config is config_pipe_trust_reg = 2. It should be
-	 * set in accordance with controlled_remotely -- so if the ATF
-	 * Feature Flag is not set use the old configuration for both.
-	 */
-#if defined(CONFIG_ARCH_IPQ5018)
-	if (bdev->config_pipe_trust_reg == 2 &&
-		!(avm_tz_supported_features() & AVM_TZ_FEAT_IPSEC_XPU_ENABLED)) {
-		bdev->config_pipe_trust_reg = 0;
-		bdev->controlled_remotely = 1;
-
-		/* Print configuration which was finally configured to make
-		 * directly visible if we configured correctly
-		 */
-		dev_info(bdev->dev,
-			 "Fallback to no IPSec HW Support\n");
+		ret = of_property_read_u32(pdev->dev.of_node, "qcom,num-ees",
+					   &bdev->num_ees);
+		if (ret) {
+			dev_err(bdev->dev, "num-ees unspecified in dt\n");
+			return ret;
+		}
 	}
-#endif /* CONFIG_ARCH_IPQ5018 */
-	/* AVM/CMM JZ-108934 end */
 
-	bdev->bamclk = devm_clk_get(bdev->dev, "bam_clk");
+	if (bdev->controlled_remotely)
+		bdev->bamclk = devm_clk_get_optional(bdev->dev, "bam_clk");
+	else
+		bdev->bamclk = devm_clk_get(bdev->dev, "bam_clk");
+
 	if (IS_ERR(bdev->bamclk))
 		return PTR_ERR(bdev->bamclk);
 
@@ -1517,7 +1284,7 @@ static int bam_dma_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_disable_clk;
 
-	tasklet_init(&bdev->task, dma_tasklet, (unsigned long)bdev);
+	tasklet_setup(&bdev->task, dma_tasklet);
 
 	bdev->channels = devm_kcalloc(bdev->dev, bdev->num_channels,
 				sizeof(*bdev->channels), GFP_KERNEL);
@@ -1540,7 +1307,6 @@ static int bam_dma_probe(struct platform_device *pdev)
 
 	/* set max dma segment size */
 	bdev->common.dev = bdev->dev;
-	bdev->common.dev->dma_parms = &bdev->dma_parms;
 	ret = dma_set_max_seg_size(bdev->common.dev, BAM_FIFO_SIZE);
 	if (ret) {
 		dev_err(bdev->dev, "cannot set maximum segment size\n");
@@ -1561,8 +1327,6 @@ static int bam_dma_probe(struct platform_device *pdev)
 	bdev->common.device_alloc_chan_resources = bam_alloc_chan;
 	bdev->common.device_free_chan_resources = bam_free_chan;
 	bdev->common.device_prep_slave_sg = bam_prep_slave_sg;
-	bdev->common.device_prep_dma_custom_mapping =
-		bam_prep_dma_custom_mapping;
 	bdev->common.device_config = bam_slave_config;
 	bdev->common.device_pause = bam_pause;
 	bdev->common.device_resume = bam_resume;
@@ -1604,72 +1368,6 @@ err_disable_clk:
 	return ret;
 }
 
-/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-/**
- * bam_set_panic - Enable synchronous panic mode for bam device
- * @chan: any dma channel on this bam device
- *
- * This is called by TFFS panic reinit function to switch BAM device
- * associated with the NAND the TFFS is on to synchronous operation mode.
- */
-void bam_set_panic(struct dma_chan *chan)
-{
-	struct bam_chan *bchan = to_bam_chan(chan);
-	struct bam_device *bdev = bchan->bdev;
-	uint32_t i;
-
-	/* mask all IRQs */
-	iowrite32(0, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
-	i = ioread32(bam_addr(bdev, 0, BAM_IRQ_EN));
-	iowrite32(i & ~(BAM_ERROR_EN | BAM_HRESP_ERR_EN),
-			bam_addr(bdev, 0, BAM_IRQ_EN));
-	/*--- devm_free_irq(bdev->dev, bdev->irq, bdev); ---*/
-
-	/* Stop all transfers ... cannot kill the tasklets though. */
-	for (i = 0; i < bdev->num_channels; i++)
-		bam_dma_terminate_all(&bdev->channels[i].vc.chan);
-
-	/* Set panic flag to signal all asynchronous work/tasklets to stop. */
-	bdev->panic = true;
-	mb();
-}
-EXPORT_SYMBOL(bam_set_panic);
-
-/**
- * bam_dma_irq_panic - stripped down IRQ handler for panic context
- * @chan: any dma channel on this bam device
- *
- * Derived from IRQ handler above, but works synchronously. Clears IRQ flags
- * and calls all tasklet functions accordingly.
- */
-void bam_dma_irq_panic(struct dma_chan *chan)
-{
-	struct bam_device *bdev = to_bam_chan(chan)->bdev;
-	u32 srcs, clr_mask;
-	
-	srcs = process_channel_irqs(bdev);
-	/* Call tasklet to start next dma transfer */
-	if (srcs & P_IRQ)
-		dma_tasklet((unsigned long)bdev);
-
-	if (srcs & BAM_IRQ) {
-		clr_mask = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_STTS));
-
-		/*
-		 * don't allow reorder of the various accesses to the BAM
-		 * registers
-		 */
-		mb();
-
-		writel_relaxed(clr_mask, bam_addr(bdev, 0, BAM_IRQ_CLR));
-	}
-
-	/* Don't care for any runtime marks: We don't sleep in panic. */
-}
-EXPORT_SYMBOL(bam_dma_irq_panic);
-#endif
-
 static int bam_dma_remove(struct platform_device *pdev)
 {
 	struct bam_device *bdev = platform_get_drvdata(pdev);
@@ -1692,9 +1390,9 @@ static int bam_dma_remove(struct platform_device *pdev)
 		if (!bdev->channels[i].fifo_virt)
 			continue;
 
-		dma_free_writecombine(bdev->dev, BAM_DESC_FIFO_SIZE,
-			bdev->channels[i].fifo_virt,
-			bdev->channels[i].fifo_phys);
+		dma_free_wc(bdev->dev, BAM_DESC_FIFO_SIZE,
+			    bdev->channels[i].fifo_virt,
+			    bdev->channels[i].fifo_phys);
 	}
 
 	tasklet_kill(&bdev->task);
@@ -1707,12 +1405,6 @@ static int bam_dma_remove(struct platform_device *pdev)
 static int __maybe_unused bam_dma_runtime_suspend(struct device *dev)
 {
 	struct bam_device *bdev = dev_get_drvdata(dev);
-
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	if (unlikely(bdev->panic))
-		return 0;
-#endif
 
 	clk_disable(bdev->bamclk);
 
@@ -1738,7 +1430,6 @@ static int __maybe_unused bam_dma_suspend(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 
 	pm_runtime_force_suspend(dev);
-
 	clk_unprepare(bdev->bamclk);
 
 	return 0;

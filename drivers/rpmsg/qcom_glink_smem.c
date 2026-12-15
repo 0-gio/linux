@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2016, Linaro Ltd
- * Copyright (c) 2019, The Linux Foundation, All rights reserved.
  */
 
 #include <linux/io.h>
@@ -34,6 +33,19 @@
 #define SMEM_GLINK_NATIVE_XPRT_FIFO_0		479
 #define SMEM_GLINK_NATIVE_XPRT_FIFO_1		480
 
+struct glink_smem_pipe {
+	struct qcom_glink_pipe native;
+
+	__le32 *tail;
+	__le32 *head;
+
+	void *fifo;
+
+	int remote_pid;
+};
+
+#define to_smem_pipe(p) container_of(p, struct glink_smem_pipe, native)
+
 static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 {
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
@@ -59,14 +71,9 @@ static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 	tail = le32_to_cpu(*pipe->tail);
 
 	if (head < tail)
-		len = pipe->native.length - tail + head;
+		return pipe->native.length - tail + head;
 	else
-		len = head - tail;
-
-	if (WARN_ON_ONCE(len > pipe->native.length))
-		len = 0;
-
-	return len;
+		return head - tail;
 }
 
 static void glink_smem_rx_peak(struct qcom_glink_pipe *np,
@@ -77,10 +84,6 @@ static void glink_smem_rx_peak(struct qcom_glink_pipe *np,
 	u32 tail;
 
 	tail = le32_to_cpu(*pipe->tail);
-
-	if (WARN_ON_ONCE(tail > pipe->native.length))
-		return;
-
 	tail += offset;
 	if (tail >= pipe->native.length)
 		tail -= pipe->native.length;
@@ -102,9 +105,8 @@ static void glink_smem_rx_advance(struct qcom_glink_pipe *np,
 	tail = le32_to_cpu(*pipe->tail);
 
 	tail += count;
-
 	if (tail >= pipe->native.length)
-		tail %= pipe->native.length;
+		tail -= pipe->native.length;
 
 	*pipe->tail = cpu_to_le32(tail);
 }
@@ -129,9 +131,6 @@ static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
 	else
 		avail -= FIFO_FULL_RESERVE + TX_BLOCKED_CMD_RESERVE;
 
-	if (WARN_ON_ONCE(avail > pipe->native.length))
-		avail = 0;
-
 	return avail;
 }
 
@@ -140,9 +139,6 @@ static unsigned int glink_smem_tx_write_one(struct glink_smem_pipe *pipe,
 					    const void *data, size_t count)
 {
 	size_t len;
-
-	if (WARN_ON_ONCE(head > pipe->native.length))
-		return head;
 
 	len = min_t(size_t, count, pipe->native.length - head);
 	if (len)
@@ -205,7 +201,7 @@ struct qcom_glink *qcom_glink_smem_register(struct device *parent,
 	dev->parent = parent;
 	dev->of_node = node;
 	dev->release = qcom_glink_smem_release;
-	dev_set_name(dev, "%pOFn:%pOFn", node->parent, node);
+	dev_set_name(dev, "%s:%pOFn", dev_name(parent->parent), node);
 	ret = device_register(dev);
 	if (ret) {
 		pr_err("failed to register glink edge\n");

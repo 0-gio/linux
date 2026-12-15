@@ -89,11 +89,11 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
 
 /**
  */
-enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
-			       unsigned int ApplId,
-			       unsigned int AnzahlMsgs __attribute__((unused)),
-			       unsigned int B3Connection,
-			       unsigned int B3Blocks, unsigned int SizeB3)
+void HOST_REGISTER(enum _capi_source CapiSource,
+		   unsigned int ApplId,
+		   unsigned int AnzahlMsgs __attribute__((unused)),
+		   unsigned int B3Connection,
+		   unsigned int B3Blocks, unsigned int SizeB3)
 {
 	unsigned int MapperId;
 	struct _NCCIData *N = NULL;
@@ -102,12 +102,13 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 
 	CA_MEM_SHOW();
 
-	SizeB3 = ALIGN(SizeB3, sizeof(unsigned int));
+	while (SizeB3 & (sizeof(unsigned int) - 1))
+		SizeB3++; /*--- word align ---*/
 
 	DEB_INFO("[%s] source %u ApplId %u AnzMsgs %u B3Conn %u WindowSize %u BlockSize %u\n",
 		 __func__, CapiSource, ApplId, AnzahlMsgs, B3Connection, B3Blocks, SizeB3);
 
-	/* Alle Release und Register Funktionen sind mit dieser Semaphore geschützt */
+	/*--- Alle Release und Register Funktionen sind mit dier Semaphore geschützt ---*/
 	spin_lock_bh(&Register_Release_Sema);
 
 	/*--- existiert die ApplId schon ? ---*/
@@ -116,7 +117,7 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 		DEB_ERR("[%s] source %u ApplId %u: already there (MapperId %u)\n",
 			__func__, CapiSource, ApplId, MapperId);
 		spin_unlock_bh(&Register_Release_Sema);
-		return ERR_InternalBusy;
+		return;
 	}
 	/*--- neuen Eintrag suchen ---*/
 	MapperId = Appl_Find_EmptyApplId();
@@ -124,7 +125,7 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 		DEB_ERR("[%s] source %u ApplId %u: no free entry\n",
 			__func__, CapiSource, ApplId);
 		spin_unlock_bh(&Register_Release_Sema);
-		return ERR_MaxLogicalConnections;
+		return;
 	}
 	DEB_INFO("[%s] MapperId=%u\n", __func__, MapperId);
 
@@ -146,7 +147,7 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 		DEB_ERR("[%s] no memory for CapiDataStruct\n", __func__);
 		appl_unlock(A);
 		spin_unlock_bh(&Register_Release_Sema);
-		return ERR_OS_Resource;
+		return;
 	}
 
 	/*--- NCCIs Verwaltungsstructur ---*/
@@ -156,7 +157,7 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 		CA_FREE(A->CapiDataStruct);
 		appl_unlock(A);
 		spin_unlock_bh(&Register_Release_Sema);
-		return ERR_OS_Resource;
+		return;
 	}
 
 	A->InUse = _entry_in_use_;
@@ -184,7 +185,6 @@ enum _CapiErrors HOST_REGISTER(enum _capi_source CapiSource,
 				 A->B3BlockSize,
 				 sizeof(unsigned int));
 	}
-	return ERR_NoError;
 }
 
 /**
@@ -385,6 +385,53 @@ unsigned char *HOST_NEW_DATA_B3_REQ(enum _capi_source CapiSource,
 	return CA_NEW_DATA_B3_REQ(MapperId, NCCI);  /*--- Buffer anfordern ---*/
 }
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
+
+/**
+ */
+/*--- #if !defined(ARM) && !defined(BLKFN) ---*/
+/*--- void HOST_DO_POLL(void) { ---*/
+	/*--- CA_POLL(); ---*/
+/*--- } ---*/
+/*--- #endif ---*/ /*--- #if !defined(ARM) && !defined(BLKFN) ---*/
+
+/**
+ */
+int HOST_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int ApplId,
+			    struct _adr_b3_ind_data *b3Buffers, unsigned int BufferAnzahl,
+			    void (*release_buffers)(void *buf), void *Context)
+{
+	unsigned int MapperId;
+	struct _ApplData *A;
+
+	DEB_INFO("[%s] %s ApplId %u B3Buffer=0x%p Anzahl=%u release_buffers=0x%p Context=0x%p\n",
+		 __func__, capi_source_name[capi_source], ApplId, b3Buffers, BufferAnzahl,
+		 release_buffers, Context);
+
+	MapperId = Appl_Find_ApplId(capi_source, ApplId);
+	DEB_INFO("[%s] MapperId=%u\n", __func__, MapperId);
+
+	if (MapperId) {
+		unsigned int index = 0;
+		int ncci, win;
+
+		A = &ApplData[MapperId - 1];
+		A->ApplContextRelease   = release_buffers;
+		A->ApplContext          = Context;
+
+		index = 0;
+		for (ncci = 0 ; ncci < (int)A->NCCIs ; ncci++) {
+			for (win = 0 ; (win < (int)A->WindowSize) && (index < BufferAnzahl); win++) {
+				A->NCCIData[ncci].RxBuffer[win].Buffer = b3Buffers[index++].Kernel_Buffer;
+			}
+			if ((win < (int)A->WindowSize) && (index == BufferAnzahl)) {
+				DEB_ERR("[%s] too little buffers\n", __func__);
+				return -ENOMEM;
+			}
+		}
+		return 0;
+	}
+	return -EFAULT;
+}
 
 /**
  */
