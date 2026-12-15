@@ -498,6 +498,8 @@ uint32_t avm_event_check_enum_range_fax_file_event_type(enum fax_file_event_type
 	switch(E) {
 		case FAX_FILE_EVENT_NEW_FILE:
 		case FAX_FILE_EVENT_REMOVED_FILE:
+		case FAX_FILE_EVENT_READ:
+		case FAX_FILE_EVENT_UNREAD:
 			return 0;
 		default:
 			return 1;

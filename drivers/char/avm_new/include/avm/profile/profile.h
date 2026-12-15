@@ -271,8 +271,12 @@ unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq);
 #endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#define avm_simple_profiling_sched()
 #define avm_simple_profiling_enter_irqcontext(epc) 0
 #define avm_simple_profiling_enter_irq_context(epc, lr) 0
+#define avm_simple_profiling_enter_irq(irq)
+#define avm_simple_profiling_leave_irq(irq)
+#define avm_simple_profiling_enter_idle(addr)
 #define avm_simple_profiling_log(type, addr, id)
 #define avm_simple_profiling(regs)
 #define avm_simple_profiling_enable(on, enable_perfcnt, mask, count, timediff, \

@@ -11,11 +11,7 @@
 #include <asm/ioctl.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
-#include <asm/mips-boards/prom.h>
-#else
 #include <asm/prom.h>
-#endif
 #include <linux/timer.h>
 #include <avm/watchdog/watchdog.h>
 #include "avm_sammel.h"

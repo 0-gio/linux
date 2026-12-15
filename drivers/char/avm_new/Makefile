@@ -60,12 +60,6 @@ endif
 obj-$(CONFIG_AVM_EVENT_20) += avm_dist_event/
 
 
-ccflags-$(IS_BRCM) += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
-
 avm-objs-$(IS_BRCM) += avm_dma_device.o
 
 ### AVM Watchdog
@@ -75,14 +69,10 @@ avm-objs-y += ar7wdt_file.o
 
 avm-objs-$(CONFIG_AVM_WATCHDOG_SHIM) += ar7wdt_hw_shim.o
 
-avm-objs-$(CONFIG_MIPS_UR8) += ar7wdt_hw_26.o
-avm-objs-$(CONFIG_ARCH_PUMA5) += ar7wdt_hw_26.o
 avm-objs-$(CONFIG_MACH_PUMA6) += ar7wdt_hw_puma.o checkpoint_proc.o
 
 # CONFIG_ARCH_AVALANCHE=y => Puma 7/ARM
 avm-objs-$(CONFIG_ARCH_AVALANCHE) += ar7wdt_hw_puma.o checkpoint_proc.o
-
-avm-objs-$(CONFIG_MIPS_FUSIV) += ikan_wdt.o
 
 ifeq ($(CONFIG_LANTIQ),y)
 avm-objs-$(CONFIG_SOC_GRX500) += grx_wdt.o
@@ -99,7 +89,6 @@ ccflags-$(CONFIG_SOC_QCA953X) += -DATH_NO_NMI
 ccflags-$(CONFIG_SOC_QCA955X) += -DATH_NO_NMI
 
 
-avm-objs-$(CONFIG_ARCH_DAVINCI) += davinci_watchdog_hw.o
 avm-objs-$(CONFIG_X86) += checkpoint_proc.o
 ifneq ($(CONFIG_MACH_PUMA7),y)
 avm-objs-$(CONFIG_X86) += ar7wdt_hw_wdtremote.o checkpoint_proc.o
@@ -121,16 +110,14 @@ avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 ### special compile flag handling
 ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
 
-ifeq ($(IS_BRCM),y)
-   # -Werror causes a lot of critical errors resulting from warnings when using standard macros, so switch it off
-   override BCM_KBUILD_CMDLINE_FLAGS := $(subst -Werror,,$(BCM_KBUILD_CMDLINE_FLAGS))
-endif
-
 ### AVM KPI
 # Test module wird nur gebaut und kann zum testen auf die box geladen werden
 avm-objs-$(CONFIG_AVM_KPI) += avm_kpi.o
 obj-$(if $(CONFIG_AVM_KPI),m) += avm_kpi_test.o
 
+ifeq ($(CONFIG_AVM_KPI),y)
+avm-objs-$(CONFIG_ARCH_IPQ40XX) += arch_dakota_kpi.o
+endif
 
 ### AVM Core Debug
 avm_core_debug-objs = avm_proc_call.o

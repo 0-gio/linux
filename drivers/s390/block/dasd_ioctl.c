@@ -1,10 +1,11 @@
 /*
+ * File...........: linux/drivers/s390/block/dasd_ioctl.c
  * Author(s)......: Holger Smolinski <Holger.Smolinski@de.ibm.com>
  *		    Horst Hummel <Horst.Hummel@de.ibm.com>
  *		    Carsten Otte <Cotte@de.ibm.com>
  *		    Martin Schwidefsky <schwidefsky@de.ibm.com>
  * Bugreports.to..: <Linux390@de.ibm.com>
- * Copyright IBM Corp. 1999, 2001
+ * (C) IBM Corporation, IBM Deutschland Entwicklung GmbH, 1999-2001
  *
  * i/o controls for the dasd driver.
  */
@@ -12,14 +13,12 @@
 #define KMSG_COMPONENT "dasd"
 
 #include <linux/interrupt.h>
-#include <linux/compat.h>
 #include <linux/major.h>
 #include <linux/fs.h>
 #include <linux/blkpg.h>
 #include <linux/slab.h>
 #include <asm/compat.h>
 #include <asm/ccwdev.h>
-#include <asm/schid.h>
 #include <asm/cmb.h>
 #include <asm/uaccess.h>
 
@@ -143,12 +142,12 @@ static int dasd_ioctl_resume(struct dasd_block *block)
 /*
  * performs formatting of _device_ according to _fdata_
  * Note: The discipline's format_function is assumed to deliver formatting
- * commands to format multiple units of the device. In terms of the ECKD
- * devices this means CCWs are generated to format multiple tracks.
+ * commands to format a single unit of the device. In terms of the ECKD
+ * devices this means CCWs are generated to format a single track.
  */
-static int
-dasd_format(struct dasd_block *block, struct format_data_t *fdata)
+static int dasd_format(struct dasd_block *block, struct format_data_t *fdata)
 {
+	struct dasd_ccw_req *cqr;
 	struct dasd_device *base;
 	int rc;
 
@@ -157,8 +156,8 @@ dasd_format(struct dasd_block *block, struct format_data_t *fdata)
 		return -EPERM;
 
 	if (base->state != DASD_STATE_BASIC) {
-		pr_warn("%s: The DASD cannot be formatted while it is enabled\n",
-			dev_name(&base->cdev->dev));
+		pr_warning("%s: The DASD cannot be formatted while it is "
+			   "enabled\n",  dev_name(&base->cdev->dev));
 		return -EBUSY;
 	}
 
@@ -178,10 +177,21 @@ dasd_format(struct dasd_block *block, struct format_data_t *fdata)
 		bdput(bdev);
 	}
 
-	rc = base->discipline->format_device(base, fdata);
-	if (rc)
-		return rc;
-
+	while (fdata->start_unit <= fdata->stop_unit) {
+		cqr = base->discipline->format_device(base, fdata);
+		if (IS_ERR(cqr))
+			return PTR_ERR(cqr);
+		rc = dasd_sleep_on_interruptible(cqr);
+		dasd_sfree_request(cqr, cqr->memdev);
+		if (rc) {
+			if (rc != -ERESTARTSYS)
+				pr_err("%s: Formatting unit %d failed with "
+				       "rc=%d\n", dev_name(&base->cdev->dev),
+				       fdata->start_unit, rc);
+			return rc;
+		}
+		fdata->start_unit++;
+	}
 	return 0;
 }
 
@@ -229,7 +239,7 @@ dasd_ioctl_format(struct block_device *bdev, void __user *argp)
  */
 static int dasd_ioctl_reset_profile(struct dasd_block *block)
 {
-	dasd_profile_reset(&block->profile);
+	memset(&block->profile, 0, sizeof(struct dasd_profile_info_t));
 	return 0;
 }
 
@@ -238,56 +248,22 @@ static int dasd_ioctl_reset_profile(struct dasd_block *block)
  */
 static int dasd_ioctl_read_profile(struct dasd_block *block, void __user *argp)
 {
-	struct dasd_profile_info_t *data;
-	int rc = 0;
-
-	data = kmalloc(sizeof(*data), GFP_KERNEL);
-	if (!data)
-		return -ENOMEM;
-
-	spin_lock_bh(&block->profile.lock);
-	if (block->profile.data) {
-		data->dasd_io_reqs = block->profile.data->dasd_io_reqs;
-		data->dasd_io_sects = block->profile.data->dasd_io_sects;
-		memcpy(data->dasd_io_secs, block->profile.data->dasd_io_secs,
-		       sizeof(data->dasd_io_secs));
-		memcpy(data->dasd_io_times, block->profile.data->dasd_io_times,
-		       sizeof(data->dasd_io_times));
-		memcpy(data->dasd_io_timps, block->profile.data->dasd_io_timps,
-		       sizeof(data->dasd_io_timps));
-		memcpy(data->dasd_io_time1, block->profile.data->dasd_io_time1,
-		       sizeof(data->dasd_io_time1));
-		memcpy(data->dasd_io_time2, block->profile.data->dasd_io_time2,
-		       sizeof(data->dasd_io_time2));
-		memcpy(data->dasd_io_time2ps,
-		       block->profile.data->dasd_io_time2ps,
-		       sizeof(data->dasd_io_time2ps));
-		memcpy(data->dasd_io_time3, block->profile.data->dasd_io_time3,
-		       sizeof(data->dasd_io_time3));
-		memcpy(data->dasd_io_nr_req,
-		       block->profile.data->dasd_io_nr_req,
-		       sizeof(data->dasd_io_nr_req));
-		spin_unlock_bh(&block->profile.lock);
-	} else {
-		spin_unlock_bh(&block->profile.lock);
-		rc = -EIO;
-		goto out;
-	}
-	if (copy_to_user(argp, data, sizeof(*data)))
-		rc = -EFAULT;
-out:
-	kfree(data);
-	return rc;
+	if (dasd_profile_level == DASD_PROFILE_OFF)
+		return -EIO;
+	if (copy_to_user(argp, &block->profile,
+			 sizeof(struct dasd_profile_info_t)))
+		return -EFAULT;
+	return 0;
 }
 #else
 static int dasd_ioctl_reset_profile(struct dasd_block *block)
 {
-	return -ENOTTY;
+	return -ENOSYS;
 }
 
 static int dasd_ioctl_read_profile(struct dasd_block *block, void __user *argp)
 {
-	return -ENOTTY;
+	return -ENOSYS;
 }
 #endif
 
@@ -298,12 +274,11 @@ static int dasd_ioctl_information(struct dasd_block *block,
 				  unsigned int cmd, void __user *argp)
 {
 	struct dasd_information2_t *dasd_info;
-	struct subchannel_id sch_id;
-	struct ccw_dev_id dev_id;
-	struct dasd_device *base;
-	struct ccw_device *cdev;
 	unsigned long flags;
 	int rc;
+	struct dasd_device *base;
+	struct ccw_device *cdev;
+	struct ccw_dev_id dev_id;
 
 	base = block->base;
 	if (!base->discipline || !base->discipline->fill_info)
@@ -321,10 +296,9 @@ static int dasd_ioctl_information(struct dasd_block *block,
 
 	cdev = base->cdev;
 	ccw_device_get_id(cdev, &dev_id);
-	ccw_device_get_schid(cdev, &sch_id);
 
 	dasd_info->devno = dev_id.devno;
-	dasd_info->schid = sch_id.sch_no;
+	dasd_info->schid = _ccw_device_get_subchannel_number(base->cdev);
 	dasd_info->cu_type = cdev->id.cu_type;
 	dasd_info->cu_model = cdev->id.cu_model;
 	dasd_info->dev_type = cdev->id.dev_type;
@@ -490,9 +464,12 @@ int dasd_ioctl(struct block_device *bdev, fmode_t mode,
 		break;
 	default:
 		/* if the discipline has an ioctl method try it. */
-		rc = -ENOTTY;
-		if (base->discipline->ioctl)
+		if (base->discipline->ioctl) {
 			rc = base->discipline->ioctl(block, cmd, argp);
+			if (rc == -ENOIOCTLCMD)
+				rc = -EINVAL;
+		} else
+			rc = -EINVAL;
 	}
 	dasd_put_device(base);
 	return rc;

@@ -46,7 +46,7 @@
 static char *fb_mode = "640x480-16@60";
 static unsigned long default_bpp = 16;
 
-static struct fb_videomode sm501_default_mode = {
+static struct fb_videomode __devinitdata sm501_default_mode = {
 	.refresh	= 60,
 	.xres		= 640,
 	.yres		= 480,
@@ -582,7 +582,7 @@ static int sm501fb_pan_crt(struct fb_var_screeninfo *var,
 {
 	struct sm501fb_par  *par = info->par;
 	struct sm501fb_info *fbi = par->info;
-	unsigned int bytes_pixel = info->var.bits_per_pixel / 8;
+	unsigned int bytes_pixel = var->bits_per_pixel / 8;
 	unsigned long reg;
 	unsigned long xoffs;
 
@@ -614,10 +614,10 @@ static int sm501fb_pan_pnl(struct fb_var_screeninfo *var,
 	struct sm501fb_info *fbi = par->info;
 	unsigned long reg;
 
-	reg = var->xoffset | (info->var.xres_virtual << 16);
+	reg = var->xoffset | (var->xres_virtual << 16);
 	smc501_writel(reg, fbi->regs + SM501_DC_PANEL_FB_WIDTH);
 
-	reg = var->yoffset | (info->var.yres_virtual << 16);
+	reg = var->yoffset | (var->yres_virtual << 16);
 	smc501_writel(reg, fbi->regs + SM501_DC_PANEL_FB_HEIGHT);
 
 	sm501fb_sync_regs(fbi);
@@ -1625,22 +1625,22 @@ static int sm501fb_start(struct sm501fb_info *info,
 	return 0; /* everything is setup */
 
  err_mem_res:
-	release_mem_region(info->fbmem_res->start,
-			   resource_size(info->fbmem_res));
+	release_resource(info->fbmem_res);
+	kfree(info->fbmem_res);
 
  err_regs2d_map:
 	iounmap(info->regs2d);
 
  err_regs2d_res:
-	release_mem_region(info->regs2d_res->start,
-			   resource_size(info->regs2d_res));
+	release_resource(info->regs2d_res);
+	kfree(info->regs2d_res);
 
  err_regs_map:
 	iounmap(info->regs);
 
  err_regs_res:
-	release_mem_region(info->regs_res->start,
-			   resource_size(info->regs_res));
+	release_resource(info->regs_res);
+	kfree(info->regs_res);
 
  err_release:
 	return ret;
@@ -1652,19 +1652,20 @@ static void sm501fb_stop(struct sm501fb_info *info)
 	sm501_unit_power(info->dev->parent, SM501_GATE_DISPLAY, 0);
 
 	iounmap(info->fbmem);
-	release_mem_region(info->fbmem_res->start,
-			   resource_size(info->fbmem_res));
+	release_resource(info->fbmem_res);
+	kfree(info->fbmem_res);
 
 	iounmap(info->regs2d);
-	release_mem_region(info->regs2d_res->start,
-			   resource_size(info->regs2d_res));
+	release_resource(info->regs2d_res);
+	kfree(info->regs2d_res);
 
 	iounmap(info->regs);
-	release_mem_region(info->regs_res->start,
-			   resource_size(info->regs_res));
+	release_resource(info->regs_res);
+	kfree(info->regs_res);
 }
 
-static int sm501fb_init_fb(struct fb_info *fb, enum sm501_controller head,
+static int sm501fb_init_fb(struct fb_info *fb,
+			   enum sm501_controller head,
 			   const char *fbname)
 {
 	struct sm501_platdata_fbsub *pd;
@@ -1849,8 +1850,8 @@ static struct sm501_platdata_fb sm501fb_def_pdata = {
 static char driver_name_crt[] = "sm501fb-crt";
 static char driver_name_pnl[] = "sm501fb-panel";
 
-static int sm501fb_probe_one(struct sm501fb_info *info,
-			     enum sm501_controller head)
+static int __devinit sm501fb_probe_one(struct sm501fb_info *info,
+				       enum sm501_controller head)
 {
 	unsigned char *name = (head == HEAD_CRT) ? "crt" : "panel";
 	struct sm501_platdata_fbsub *pd;
@@ -1891,8 +1892,9 @@ static void sm501_free_init_fb(struct sm501fb_info *info,
 	fb_dealloc_cmap(&fbi->cmap);
 }
 
-static int sm501fb_start_one(struct sm501fb_info *info,
-			     enum sm501_controller head, const char *drvname)
+static int __devinit sm501fb_start_one(struct sm501fb_info *info,
+				       enum sm501_controller head,
+				       const char *drvname)
 {
 	struct fb_info *fbi = info->fb[head];
 	int ret;
@@ -1920,7 +1922,7 @@ static int sm501fb_start_one(struct sm501fb_info *info,
 	return 0;
 }
 
-static int sm501fb_probe(struct platform_device *pdev)
+static int __devinit sm501fb_probe(struct platform_device *pdev)
 {
 	struct sm501fb_info *info;
 	struct device *dev = &pdev->dev;
@@ -2228,7 +2230,18 @@ static struct platform_driver sm501fb_driver = {
 	},
 };
 
-module_platform_driver(sm501fb_driver);
+static int __devinit sm501fb_init(void)
+{
+	return platform_driver_register(&sm501fb_driver);
+}
+
+static void __exit sm501fb_cleanup(void)
+{
+	platform_driver_unregister(&sm501fb_driver);
+}
+
+module_init(sm501fb_init);
+module_exit(sm501fb_cleanup);
 
 module_param_named(mode, fb_mode, charp, 0);
 MODULE_PARM_DESC(mode,

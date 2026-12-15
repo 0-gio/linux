@@ -27,7 +27,6 @@
 #include "transaction.h"
 #include "xattr.h"
 #include "disk-io.h"
-#include "locking.h"
 
 
 ssize_t __btrfs_getxattr(struct inode *inode, const char *name,
@@ -45,7 +44,7 @@ ssize_t __btrfs_getxattr(struct inode *inode, const char *name,
 		return -ENOMEM;
 
 	/* lookup the xattr by name */
-	di = btrfs_lookup_xattr(NULL, root, path, btrfs_ino(inode), name,
+	di = btrfs_lookup_xattr(NULL, root, path, inode->i_ino, name,
 				strlen(name), 0);
 	if (!di) {
 		ret = -ENODATA;
@@ -90,7 +89,7 @@ static int do_setxattr(struct btrfs_trans_handle *trans,
 		       struct inode *inode, const char *name,
 		       const void *value, size_t size, int flags)
 {
-	struct btrfs_dir_item *di = NULL;
+	struct btrfs_dir_item *di;
 	struct btrfs_root *root = BTRFS_I(inode)->root;
 	struct btrfs_path *path;
 	size_t name_len = strlen(name);
@@ -102,137 +101,49 @@ static int do_setxattr(struct btrfs_trans_handle *trans,
 	path = btrfs_alloc_path();
 	if (!path)
 		return -ENOMEM;
-	path->skip_release_on_error = 1;
 
-	if (!value) {
-		di = btrfs_lookup_xattr(trans, root, path, btrfs_ino(inode),
-					name, name_len, -1);
-		if (!di && (flags & XATTR_REPLACE))
-			ret = -ENODATA;
-		else if (di)
-			ret = btrfs_delete_one_dir_name(trans, root, path, di);
+	/* first lets see if we already have this xattr */
+	di = btrfs_lookup_xattr(trans, root, path, inode->i_ino, name,
+				strlen(name), -1);
+	if (IS_ERR(di)) {
+		ret = PTR_ERR(di);
 		goto out;
 	}
 
-	/*
-	 * For a replace we can't just do the insert blindly.
-	 * Do a lookup first (read-only btrfs_search_slot), and return if xattr
-	 * doesn't exist. If it exists, fall down below to the insert/replace
-	 * path - we can't race with a concurrent xattr delete, because the VFS
-	 * locks the inode's i_mutex before calling setxattr or removexattr.
-	 */
-	if (flags & XATTR_REPLACE) {
-		if(!mutex_is_locked(&inode->i_mutex)) {
-			pr_err("BTRFS: assertion failed: %s, file: %s, line: %d",
-			       "mutex_is_locked(&inode->i_mutex)", __FILE__,
-			       __LINE__);
-			BUG();
-		}
-		di = btrfs_lookup_xattr(NULL, root, path, btrfs_ino(inode),
-					name, name_len, 0);
-		if (!di) {
-			ret = -ENODATA;
-			goto out;
-		}
-		btrfs_release_path(path);
-		di = NULL;
-	}
-
-	ret = btrfs_insert_xattr_item(trans, root, path, btrfs_ino(inode),
-				      name, name_len, value, size);
-	if (ret == -EOVERFLOW) {
-		/*
-		 * We have an existing item in a leaf, split_leaf couldn't
-		 * expand it. That item might have or not a dir_item that
-		 * matches our target xattr, so lets check.
-		 */
-		ret = 0;
-		btrfs_assert_tree_locked(path->nodes[0]);
-		di = btrfs_match_dir_item_name(root, path, name, name_len);
-		if (!di && !(flags & XATTR_REPLACE)) {
-			ret = -ENOSPC;
-			goto out;
-		}
-	} else if (ret == -EEXIST) {
-		ret = 0;
-		di = btrfs_match_dir_item_name(root, path, name, name_len);
-		if(!di) { /* logic error */
-			pr_err("BTRFS: assertion failed: %s, file: %s, line: %d",
-			       "di", __FILE__, __LINE__);
-			BUG();
-		}
-	} else if (ret) {
-		goto out;
-	}
-
-	if (di && (flags & XATTR_CREATE)) {
-		ret = -EEXIST;
-		goto out;
-	}
-
+	/* ok we already have this xattr, lets remove it */
 	if (di) {
-		/*
-		 * We're doing a replace, and it must be atomic, that is, at
-		 * any point in time we have either the old or the new xattr
-		 * value in the tree. We don't want readers (getxattr and
-		 * listxattrs) to miss a value, this is specially important
-		 * for ACLs.
-		 */
-		const int slot = path->slots[0];
-		struct extent_buffer *leaf = path->nodes[0];
-		const u16 old_data_len = btrfs_dir_data_len(leaf, di);
-		const u32 item_size = btrfs_item_size_nr(leaf, slot);
-		const u32 data_size = sizeof(*di) + name_len + size;
-		struct btrfs_item *item;
-		unsigned long data_ptr;
-		char *ptr;
-
-		if (size > old_data_len) {
-			if (btrfs_leaf_free_space(root, leaf) <
-			    (size - old_data_len)) {
-				ret = -ENOSPC;
-				goto out;
-			}
+		/* if we want create only exit */
+		if (flags & XATTR_CREATE) {
+			ret = -EEXIST;
+			goto out;
 		}
 
-		if (old_data_len + name_len + sizeof(*di) == item_size) {
-			/* No other xattrs packed in the same leaf item. */
-			if (size > old_data_len)
-				btrfs_extend_item(root, path,
-						  size - old_data_len);
-			else if (size < old_data_len)
-				btrfs_truncate_item(root, path, data_size, 1);
-		} else {
-			/* There are other xattrs packed in the same item. */
-			ret = btrfs_delete_one_dir_name(trans, root, path, di);
-			if (ret)
-				goto out;
-			btrfs_extend_item(root, path, data_size);
-		}
+		ret = btrfs_delete_one_dir_name(trans, root, path, di);
+		BUG_ON(ret);
+		btrfs_release_path(root, path);
 
-		item = btrfs_item_nr(NULL, slot);
-		ptr = btrfs_item_ptr(leaf, slot, char);
-		ptr += btrfs_item_size(leaf, item) - data_size;
-		di = (struct btrfs_dir_item *)ptr;
-		btrfs_set_dir_data_len(leaf, di, size);
-		data_ptr = ((unsigned long)(di + 1)) + name_len;
-		write_extent_buffer(leaf, value, data_ptr, size);
-		btrfs_mark_buffer_dirty(leaf);
+		/* if we don't have a value then we are removing the xattr */
+		if (!value)
+			goto out;
 	} else {
-		/*
-		 * Insert, and we had space for the xattr, so path->slots[0] is
-		 * where our xattr dir_item is and btrfs_insert_xattr_item()
-		 * filled it.
-		 */
+		btrfs_release_path(root, path);
+
+		if (flags & XATTR_REPLACE) {
+			/* we couldn't find the attr to replace */
+			ret = -ENODATA;
+			goto out;
+		}
 	}
+
+	/* ok we have to create a completely new xattr */
+	ret = btrfs_insert_xattr_item(trans, root, path, inode->i_ino,
+				      name, name_len, value, size);
+	BUG_ON(ret);
 out:
 	btrfs_free_path(path);
 	return ret;
 }
 
-/*
- * @value: "" makes the attribute to empty, NULL removes it
- */
 int __btrfs_setxattr(struct btrfs_trans_handle *trans,
 		     struct inode *inode, const char *name,
 		     const void *value, size_t size, int flags)
@@ -247,17 +158,17 @@ int __btrfs_setxattr(struct btrfs_trans_handle *trans,
 	if (IS_ERR(trans))
 		return PTR_ERR(trans);
 
+	btrfs_set_trans_block_group(trans, inode);
+
 	ret = do_setxattr(trans, inode, name, value, size, flags);
 	if (ret)
 		goto out;
 
-	inode_inc_iversion(inode);
 	inode->i_ctime = CURRENT_TIME;
-	set_bit(BTRFS_INODE_COPY_EVERYTHING, &BTRFS_I(inode)->runtime_flags);
 	ret = btrfs_update_inode(trans, root, inode);
 	BUG_ON(ret);
 out:
-	btrfs_end_transaction(trans, root);
+	btrfs_end_transaction_throttle(trans, root);
 	return ret;
 }
 
@@ -279,7 +190,7 @@ ssize_t btrfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
 	 * NOTE: we set key.offset = 0; because we want to start with the
 	 * first xattr that we find and walk forward
 	 */
-	key.objectid = btrfs_ino(inode);
+	key.objectid = inode->i_ino;
 	btrfs_set_key_type(&key, BTRFS_XATTR_ITEM_KEY);
 	key.offset = 0;
 
@@ -321,7 +232,7 @@ ssize_t btrfs_listxattr(struct dentry *dentry, char *buffer, size_t size)
 
 		di = btrfs_item_ptr(leaf, slot, struct btrfs_dir_item);
 		if (verify_dir_item(root, leaf, di))
-			goto next;
+			continue;
 
 		name_len = btrfs_dir_name_len(leaf, di);
 		total_size += name_len + 1;
@@ -451,36 +362,36 @@ int btrfs_removexattr(struct dentry *dentry, const char *name)
 				XATTR_REPLACE);
 }
 
-static int btrfs_initxattrs(struct inode *inode,
-			    const struct xattr *xattr_array, void *fs_info)
-{
-	const struct xattr *xattr;
-	struct btrfs_trans_handle *trans = fs_info;
-	char *name;
-	int err = 0;
-
-	for (xattr = xattr_array; xattr->name != NULL; xattr++) {
-		name = kmalloc(XATTR_SECURITY_PREFIX_LEN +
-			       strlen(xattr->name) + 1, GFP_NOFS);
-		if (!name) {
-			err = -ENOMEM;
-			break;
-		}
-		strcpy(name, XATTR_SECURITY_PREFIX);
-		strcpy(name + XATTR_SECURITY_PREFIX_LEN, xattr->name);
-		err = __btrfs_setxattr(trans, inode, name,
-				       xattr->value, xattr->value_len, 0);
-		kfree(name);
-		if (err < 0)
-			break;
-	}
-	return err;
-}
-
 int btrfs_xattr_security_init(struct btrfs_trans_handle *trans,
 			      struct inode *inode, struct inode *dir,
 			      const struct qstr *qstr)
 {
-	return security_inode_init_security(inode, dir, qstr,
-					    &btrfs_initxattrs, trans);
+	int err;
+	size_t len;
+	void *value;
+	char *suffix;
+	char *name;
+
+	err = security_inode_init_security(inode, dir, qstr, &suffix, &value,
+					   &len);
+	if (err) {
+		if (err == -EOPNOTSUPP)
+			return 0;
+		return err;
+	}
+
+	name = kmalloc(XATTR_SECURITY_PREFIX_LEN + strlen(suffix) + 1,
+		       GFP_NOFS);
+	if (!name) {
+		err = -ENOMEM;
+	} else {
+		strcpy(name, XATTR_SECURITY_PREFIX);
+		strcpy(name + XATTR_SECURITY_PREFIX_LEN, suffix);
+		err = __btrfs_setxattr(trans, inode, name, value, len, 0);
+		kfree(name);
+	}
+
+	kfree(suffix);
+	kfree(value);
+	return err;
 }

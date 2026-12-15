@@ -896,12 +896,16 @@ struct enumInformation enum_table_ePLCState[] = {
 enum fax_file_event_type {
 	FAX_FILE_EVENT_NEW_FILE = 0,
 	FAX_FILE_EVENT_REMOVED_FILE = 1,
+	FAX_FILE_EVENT_READ = 2,
+	FAX_FILE_EVENT_UNREAD = 3,
 };
 
 #ifdef WIRESHARK_PLUGIN
 struct enumInformation enum_table_fax_file_event_type[] = {
 	{ .name = "FAX_FILE_EVENT_NEW_FILE", .value = 0 },
 	{ .name = "FAX_FILE_EVENT_REMOVED_FILE", .value = 1 },
+	{ .name = "FAX_FILE_EVENT_READ", .value = 2 },
+	{ .name = "FAX_FILE_EVENT_UNREAD", .value = 3 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/

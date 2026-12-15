@@ -30,24 +30,99 @@
 	(IS_ENABLED(CONFIG_HAVE_MEMBLOCK) && \
 	 !IS_ENABLED(CONFIG_ARCH_DISCARD_MEMBLOCK))
 
-static unsigned long module_alloc_size_list_base;
-static unsigned int module_alloc_size_list_size;
+/*
+ * Module mem basically consists of five main parts.
+ *
+ * 1) The early memory reservation code.
+ *
+ *    It tries to steal the required memory from the system
+ *    in an very early boot phase. This mostly works on phys addresses.
+ *
+ * 2) The module_mem-Allocator
+ *
+ *    This is a simple sbrk-style allocator which does not support freeing.
+ *    It is used to allocate space reserved at boot into module_spaces
+ *
+ * 3) The module_space-Allocator
+ *
+ *    The module_space allocator divides the module memory into spaces for
+ *    each module. It allows freeing and reusing with some restrictions.
+ *    The main restriction is that a reused space can not grow.
+ *
+ * 4) The module_mem_proc-Interface
+ *
+ *    The module_mem_proc interface provides a simple proc interface to read
+ *    out various information stored in avm_module_mem.
+ *
+ * 5) The avm_module_mem-API
+ *
+ *    This is the public api exposed to the rest of the system. It will access
+ *    the other three as needed and provides an consistent view to the outside.
+ *
+ */
 
-static DEFINE_SPINLOCK(kernel_module_lock);
+static struct resource mem_res;
 
-struct _module_alloc_size_list {
+static void *module_mem_free_next;
+static size_t module_mem_free_size;
+
+struct module_space {
 	atomic_t alloc;
-	unsigned long size;
-	unsigned long addr;
+	/*
+	 * This flag indicates that the following fields are valid and will not
+	 * change.
+	 *
+	 * This flag will only be set once upon the first allocation of this
+	 * space. It will never be cleared.
+	 *
+	 * This way this struct can be read safely without locks when valid=1.
+	 */
+	atomic_t valid;
+
+	size_t size;
+	void *base;
 	char name[64];
 	enum avm_module_mem_type type;
 };
 
-static struct _module_alloc_size_list *module_alloc_size_list;
-static unsigned int module_alloc_size_list_elements;
+static struct module_space *module_spaces;
+static unsigned int module_spaces_count;
+static int module_alloc_waste;
 
+/*
+ * Use this to serialize alloc/free operations, not needed for read-only access
+ */
+static DEFINE_SPINLOCK(module_mem_lock);
 
-static bool module_is_allowed(const char *name)
+/*
+ * Strict Mode
+ *
+ * To catch bugs early module_mem supports a strict mode to fail on problems
+ * that otherwise would be hard to detect.
+ *
+ * Mode   req > reserved      req > free
+ *   0        warn          warn, fallback
+ *   1        warn             fail
+ *   2        fail             fail
+ *
+ * The default mode will be 0 except when a whitelist is used, where it will be set to 1.
+ */
+static int strict_mode;
+module_param(strict_mode, int, 0644);
+
+static bool module_mem_has_whitelist(void)
+{
+	struct device_node *node;
+
+	node = of_find_compatible_node(NULL, NULL, "avm,module-mem");
+
+	if (!node)
+		return false;
+
+	return of_property_count_strings(node, "whitelist") > 0;
+}
+
+bool avm_module_is_allowed(const char *name)
 {
 	struct device_node *node;
 	int count_whitelist, count_blacklist, i;
@@ -103,42 +178,63 @@ static bool module_is_allowed(const char *name)
 	return count_blacklist > 0;
 }
 
-static struct resource mem_res;
+static size_t
+reserved_module_size(struct _avm_kernel_module_memory_config *CMod)
+{
+	if (IS_ENABLED(CONFIG_KALLSYMS_ALL))
+		return ALIGN(CMod->core_size + CMod->symbol_size, PAGE_SIZE);
+	else if (IS_ENABLED(CONFIG_KALLSYMS))
+		return ALIGN(CMod->core_size + CMod->symbol_text_size,
+			     PAGE_SIZE);
+
+	return ALIGN(CMod->core_size, PAGE_SIZE);
+}
+
+static unsigned long module_reserved_size(const char *name)
+{
+	struct _avm_kernel_module_memory_config *mod = avm_fw_module_sizes();
+
+	if (!mod)
+		return 0;
+
+	for (; mod->name; mod++) {
+		if (!strcmp(mod->name, name)) {
+			return reserved_module_size(mod);
+		}
+	}
+
+	return 0;
+}
 
 static bool avm_module_mem_available(void)
 {
 	return mem_res.flags & IORESOURCE_BUSY;
 }
 
-/**
+/*
+ * Module Mem-Allocator
+ *
+ * This is a very simple sbrk-style alloc-only allocator.
  */
-int is_kernel_module_addr(unsigned long addr)
+static void *module_mem_alloc(size_t size)
 {
-	unsigned int phys_addr = virt_to_phys((void *)addr);
+	void *ptr;
 
-	return (phys_addr >= mem_res.start) && (phys_addr < mem_res.end);
+	if (size > module_mem_free_size)
+		return NULL;
+
+	ptr = module_mem_free_next;
+	module_mem_free_next += size;
+	module_mem_free_size -= size;
+
+	return ptr;
 }
-/**
+
+/*
+ * The early memory reservation code.
+ *
+ * This code tries to steal memory during early boot from the linux system
  */
-static unsigned int size_special_page_aligned(unsigned int size)
-{
-	return ((size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1));
-}
-
-/**
- */
-static unsigned int
-reserved_module_size(struct _avm_kernel_module_memory_config *CMod)
-{
-	if (IS_ENABLED(CONFIG_KALLSYMS_ALL))
-		return size_special_page_aligned(CMod->core_size +
-						 CMod->symbol_size);
-	else if (IS_ENABLED(CONFIG_KALLSYMS))
-		return size_special_page_aligned(CMod->core_size +
-						 CMod->symbol_text_size);
-
-	return size_special_page_aligned(CMod->core_size);
-}
 
 #if IS_ENABLED(CONFIG_ARM)
 
@@ -232,7 +328,7 @@ static inline void __init mark_space_executable(void *start, unsigned long size)
  *
  * On some platforms that still provide bootmem memblock allocation may not
  * survive the boot process. This is indicated by CONFIG_ARCH_DISCARD_MEMBLOCK,
- * therefore we can not use this allocated and fall back to bootmem.
+ * therefore we can not use this allocator and fall back to bootmem.
  */
 #if USE_MEMBLOCK
 
@@ -342,7 +438,7 @@ static __init unsigned long calc_space_size(unsigned int *_module_count)
 		return calc_space_size_prom();
 	}
 	for (; mod->name; mod++) {
-		if (!module_is_allowed(mod->name))
+		if (!avm_module_is_allowed(mod->name))
 			continue;
 
 		size += reserved_module_size(mod);
@@ -363,15 +459,15 @@ static __init unsigned long calc_space_size(unsigned int *_module_count)
 void __init avm_module_mem_init(void)
 {
 	unsigned long base, size;
-	unsigned int i;
 	unsigned int array_size;
 
-	size = calc_space_size(&module_alloc_size_list_elements);
+	size = calc_space_size(&module_spaces_count);
 	if (!size) {
 		pr_info("No module information available\n");
 		return;
 	}
-	array_size = PAGE_ALIGN(module_alloc_size_list_elements * sizeof(struct _module_alloc_size_list));
+	array_size =
+		PAGE_ALIGN(module_spaces_count * sizeof(struct module_space));
 	size += array_size; /* include management-array */
 	base = alloc_space(size);
 	if (!base) {
@@ -395,22 +491,29 @@ void __init avm_module_mem_init(void)
 
 	mark_space_executable(phys_to_virt(base), size);
 
-	module_alloc_size_list_base = (unsigned long)phys_to_virt(base);
-	module_alloc_size_list_size = size;
+	module_mem_free_next = phys_to_virt(base);
+	module_mem_free_size = size;
 
-	pr_info("Use 0x%08lx-0x%08lx (mapped at 0x%08lx-0x%08lx) for %u modules\n", base,
-		base + size - 1, module_alloc_size_list_base,
-		module_alloc_size_list_base + module_alloc_size_list_size - 1,
-		module_alloc_size_list_elements);
+	pr_info("Use 0x%08lx-0x%08lx (mapped at %p-%p) for %u modules\n", base,
+		base + size - 1, module_mem_free_next,
+		module_mem_free_next + module_mem_free_size - 1,
+		module_spaces_count);
 
-	/*--- reserve place for managament-array: ---*/
-	module_alloc_size_list	    = (struct _module_alloc_size_list *)module_alloc_size_list_base;
-	module_alloc_size_list_size -= array_size;
-	module_alloc_size_list_base += array_size;
-	memset(module_alloc_size_list, 0, array_size);
+	// Allocate mem for module_spaces
+	module_spaces = module_mem_alloc(array_size);
+	memset(module_spaces, 0, array_size);
 
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		atomic_set(&module_alloc_size_list[i].alloc, 0);
+	/*
+	 * When using a whitelist, modules in there usually use avm_rte which
+	 * requires the use of module_mem. Otherwise hard to debug crashes will
+	 * occur later on.
+	 *
+	 * Therefore simply set strict_mode to one, to disallow loading
+	 * whitelisted modules in non-module_mem memory.
+	 */
+	if (module_mem_has_whitelist()) {
+		pr_info("Using whitelist, set default strict_mode=1\n");
+		strict_mode = 1;
 	}
 
 	return;
@@ -478,325 +581,218 @@ static int __init avm_module_mem_test(void)
 }
 late_initcall(avm_module_mem_test);
 
-/**
+/*
+ * Module Spaces
+ *
+ * The available module mem is divided into module spaces which correspond to a
+ * single module.
  */
-char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr)
-{
-	unsigned int i;
-	unsigned int len;
 
-	spin_lock_bh(&kernel_module_lock);
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		if (atomic_read(&module_alloc_size_list[i].alloc) == 0)
+#define for_each_module_space(i, space)                             \
+	for (i = 0, space = module_spaces; i < module_spaces_count; \
+	     i++, space++)
+
+static struct module_space *module_space_by_addr(const void *ptr)
+{
+	int i;
+	struct module_space *space;
+
+	for_each_module_space(i, space) {
+		if (!atomic_read(&space->valid))
 			continue;
-		if (addr < module_alloc_size_list[i].addr)
-			continue;
-		if (addr >= module_alloc_size_list[i].size +
-				    module_alloc_size_list[i].addr)
-			continue;
-		len = snprintf(buff, end - buff, "0x%08lx (%s + 0x%lx)   [%s]",
-			       addr, module_alloc_size_list[i].name,
-			       addr - module_alloc_size_list[i].addr,
-			       module_alloc_size_list[i].name);
-		spin_unlock_bh(&kernel_module_lock);
-		return buff + len;
+
+		if (space->base <= ptr && ptr < space->base + space->size)
+			return space;
 	}
-	spin_unlock_bh(&kernel_module_lock);
-	len = snprintf(buff, end - buff, "0x%08lx", addr);
-	return buff + len;
+
+	return NULL;
 }
 
-/**
- * ret: 0 addr-range freed for re-use
- */
-static int module_alloc_size_list_free(unsigned long addr)
+static struct module_space *module_space_by_name(const char *name,
+						 enum avm_module_mem_type type)
+{
+	int i;
+	struct module_space *space;
+
+	for_each_module_space(i, space) {
+		if (!atomic_read(&space->valid))
+			continue;
+
+		if (strcmp(space->name, name) == 0 && space->type == type)
+			return space;
+	}
+
+	return NULL;
+}
+
+static struct module_space *next_empty_module_space(void)
 {
 	unsigned int i;
+	struct module_space *space;
 
-	spin_lock_bh(&kernel_module_lock);
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		if (module_alloc_size_list[i].addr != addr)
-			continue;
+	for_each_module_space(i, space)
+		if (!atomic_read(&space->valid))
+			return space;
 
-		if (atomic_read(&module_alloc_size_list[i].alloc) != 1)
-			continue;
+	return NULL;
+}
 
-		pr_debug(
-			"module=%s pointer 0x%lx found in kernel-module-list -freed for re-use\n",
-			module_alloc_size_list[i].name, addr);
-		// TODO: should this use the kernel poisoning?
-		memset((void *)module_alloc_size_list[i].addr, 0xCC,
-		       module_alloc_size_list[i].size);
-		atomic_set(&module_alloc_size_list[i].alloc, 0);
-		kmemleak_free((void *)addr);
-		spin_unlock_bh(&kernel_module_lock);
-		return 0;
+static int module_space_free(const void *ptr)
+{
+	struct module_space *space;
+
+	spin_lock_bh(&module_mem_lock);
+	space = module_space_by_addr(ptr);
+
+	if (!space) {
+		pr_warn("Pointer %p is not in module_mem\n", ptr);
+		goto out_err;
 	}
-	pr_debug("pointer 0x%lx not found in kernel-module-list\n", addr);
-	spin_unlock_bh(&kernel_module_lock);
+
+	if (!atomic_read(&space->alloc)) {
+		pr_warn("Pointer %p is not allocated\n", ptr);
+		goto out_err;
+	}
+
+	// We refuse freeing when the provided address is not exactly the start
+	if (space->base != ptr) {
+		pr_warn("Pointer %p not at the start %p of %s\n", ptr,
+			 space->base, space->name);
+		goto out_err;
+	}
+
+	pr_debug(
+		"module=%s pointer %p found in kernel-module-list -freed for re-use\n",
+		space->name, ptr);
+	// TODO: should this use the kernel poisoning?
+	memset(space->base, 0xCC, space->size);
+	atomic_set(&space->alloc, 0);
+	spin_unlock_bh(&module_mem_lock);
+
+	kmemleak_free(ptr);
+	return 0;
+
+out_err:
+	spin_unlock_bh(&module_mem_lock);
 	return -EFAULT;
 }
 
-/**
+/*
+ * Allocates or reuses a module_space for a given name and type.
+ *
+ * @returns a valid ptr if the allocation succeeded
+ * @returns an ERR_PTR if the allocation failed
+ * @returns NULL when the normal allocation path should be used
  */
-#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
-int module_alloc_check_pointer(unsigned long addr, char **name)
+static void *module_space_alloc(size_t size, char *name,
+				enum avm_module_mem_type type)
 {
-	unsigned int i;
-
-	*name = NULL;
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		if (module_alloc_size_list[i].addr > addr) {
-			continue;
-		}
-		if (module_alloc_size_list[i].addr +
-			    module_alloc_size_list[i].size <=
-		    addr) {
-			continue;
-		}
-		if (atomic_read(&module_alloc_size_list[i].alloc) == 1) {
-			return 0;
-		}
-		*name = module_alloc_size_list[i].name;
-		return -1;
-	}
-	return 1;
-}
-#endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
-
-/**
- */
-static int find_module_area_by_addr(unsigned long addr)
-{
-	unsigned int i;
-
-	if (addr >= module_alloc_size_list_base) {
-		/*--- fast decision ---*/
-		return -1;
-	}
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		if (addr < module_alloc_size_list[i].addr) {
-			break;
-		}
-		if (addr >= module_alloc_size_list[i].addr + module_alloc_size_list[i].size) {
-			continue;
-		}
-		return i;
-	}
-	return -1;
-}
-
-/**
- * @brief get module-alloc-area-infos if addr in range
- * @return start (zero if out of range)
- */
-unsigned long get_modulealloc_area(unsigned long addr,
-				   char **module_name,
-				   unsigned int *allocated,
-				   unsigned long *size)
-{
-	int idx;
-	char *name = "";
-	unsigned int _allocated = 0;
-	unsigned long _size = 0;
-	unsigned long _addr = 0;
-
-	idx = find_module_area_by_addr(addr);
-	if (idx >= 0) {
-		name = module_alloc_size_list[idx].name;
-		_size = module_alloc_size_list[idx].size;
-		_allocated = atomic_read(&module_alloc_size_list[idx].alloc);
-		_addr = module_alloc_size_list[idx].addr;
-
-		pr_debug("%s: 0x%0lx - is idx=%d [%s] in range %0lx - %0lx allocated=%u\n",
-			 __func__, addr, idx, name, _addr, _addr + _size, _allocated);
-	} else if ((addr >= module_alloc_size_list_base) &&
-		   (addr < module_alloc_size_list_base + module_alloc_size_list_size)) {
-		/*--- reserved but now never allocated ---*/
-		_size = module_alloc_size_list_size;
-		_addr = module_alloc_size_list_base;
-	}
-	if (module_name)
-		*module_name = name;
-	if (size)
-		*size = _size;
-	if (allocated)
-		*allocated = _allocated;
-	return _addr;
-}
-
-/**
- */
-static unsigned long module_alloc_get_reserved_size_by_name(const char *name)
-{
-	struct _avm_kernel_module_memory_config *mod = avm_fw_module_sizes();
-
-	if (!mod)
-		return 0;
-
-	for (; mod->name; mod++) {
-		if (!strcmp(mod->name, name)) {
-			return reserved_module_size(mod);
-		}
-	}
-
-	return 0;
-}
-
-static int module_alloc_waste;
-/**
- */
-static unsigned long module_alloc_size_list_alloc(unsigned long size,
-						  char *name,
-						  enum avm_module_mem_type type)
-{
-	unsigned long aligned_module_size;
-	unsigned int i;
+	struct module_space *space;
+	void *ret;
 
 	if (!avm_module_mem_available())
-		return 0UL;
+		return NULL;
 
-	if (!module_is_allowed(name)) {
-		return 0UL;
+	if (!avm_module_is_allowed(name))
+		return NULL;
+
+	size = ALIGN(size, PAGE_SIZE);
+
+	spin_lock_bh(&module_mem_lock);
+	space = module_space_by_name(name, type);
+
+	if (!space)
+		space = next_empty_module_space();
+
+	if (!space) {
+		pr_warn("No more module spaces available\n");
+		ret = ERR_PTR(-ENOMEM);
+		goto out;
 	}
 
-	size = size_special_page_aligned(size);
+	if (atomic_read(&space->alloc)) {
+		pr_warn("Module '%s' already allocated\n", space->name);
+		ret = ERR_PTR(-EBUSY);
+		goto out;
+	}
 
-	spin_lock_bh(&kernel_module_lock);
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		if (!strcmp(module_alloc_size_list[i].name, name)) {
-			if (module_alloc_size_list[i].type == type) {
-				pr_debug("module '%s' addr %lx found\n", name,
-					 module_alloc_size_list[i].addr);
-				if (atomic_read(
-					    &module_alloc_size_list[i].alloc)) {
-					pr_debug(
-						"module '%s' already allocated\n",
-						name);
-					spin_unlock_bh(&kernel_module_lock);
-					return 0UL;
-				}
-				break;
-			}
+	// Space is empty, so allocate some memory
+	if (!atomic_read(&space->valid)) {
+		size_t reserved_size = module_reserved_size(name);
+
+		if (strict_mode >= 2 && size > reserved_size) {
+			panic("module '%s' requires more memory than reserved (%zu > %zu)", name, size, reserved_size);
+		} else if (reserved_size > size) {
+			module_alloc_waste += reserved_size - size;
+			pr_warn("module '%s' reserved size %zu is to great for demand size %zu - waste %zu (module_alloc_waste=%d)\n",
+				name, reserved_size, size, reserved_size - size,
+				module_alloc_waste);
+		} else if (reserved_size < size) {
+			module_alloc_waste -= size - reserved_size;
+			pr_err("module '%s' reserved size %zu too small for demand size %zu - need %zu more (module_alloc_waste=%d)\n",
+			       name, reserved_size, size, size - reserved_size,
+			       module_alloc_waste);
 		}
-		if (module_alloc_size_list[i].name[0] == '\0') {
-			snprintf(module_alloc_size_list[i].name,
-				 sizeof(module_alloc_size_list[i].name), "%s",
-				 name);
-			module_alloc_size_list[i].type = type;
-			pr_debug("new module '%s' will use entry %d\n", name,
-				 i);
-			break;
-		}
-	}
-	if (i == module_alloc_size_list_elements) {
-		pr_err("module alloc table full\n");
-		spin_unlock_bh(&kernel_module_lock);
-		return 0UL;
-	}
-	/*--- wenn noch keine addresse, dann festlegen ---*/
-	if (module_alloc_size_list[i].addr == 0) {
-		if (size > module_alloc_size_list_size) {
-			module_alloc_size_list[i].name[0] = '\0';
-			pr_err("no kernel-space for module '%s' (0x%lx bytes) -> use default\n",
-			       name, size);
-			spin_unlock_bh(&kernel_module_lock);
-			return 0UL;
-		}
-		module_alloc_size_list[i].size = size;
-		module_alloc_size_list[i].addr = module_alloc_size_list_base;
 
-		module_alloc_size_list_size -= size;
-		module_alloc_size_list_base += size;
+		space->base = module_mem_alloc(size);
+		space->size = size;
 
-		aligned_module_size = module_alloc_get_reserved_size_by_name(
-			module_alloc_size_list[i].name);
-
-		pr_info("give 0x%lx bytes at 0x%lx to module '%s' (0x%x bytes left)\n",
-			module_alloc_size_list[i].size,
-			module_alloc_size_list[i].addr,
-			module_alloc_size_list[i].name,
-			module_alloc_size_list_size);
-		if (aligned_module_size > size) {
-			module_alloc_waste += aligned_module_size - size;
-			pr_warn("%s: warning: module '%s' reserved size %lu is to great for demand size %lu - waste %lu (module_alloc_waste=%d)\n",
-				__func__, module_alloc_size_list[i].name,
-				aligned_module_size, size,
-				aligned_module_size - size, module_alloc_waste);
-		} else if (size > aligned_module_size) {
-			module_alloc_waste -= size - aligned_module_size;
-			pr_warn("%s: error: module '%s' reserved size %lu too small for demand size %lu - need %lu more (module_alloc_waste=%d)\n",
-				__func__, module_alloc_size_list[i].name,
-				aligned_module_size, size,
-				size - aligned_module_size, module_alloc_waste);
+		// No more space in module memory
+		if (!space->base) {
+			pr_err("module memory exhausted.\n");
+			ret = ERR_PTR(-ENOMEM);
+			goto out;
 		}
+
+		strlcpy(space->name, name, sizeof(space->name));
+
+		pr_info("give 0x%zx bytes at %p to module '%s' (0x%x bytes left)\n",
+			space->size, space->base, space->name,
+			module_mem_free_size);
+		atomic_set(&space->valid, 1);
 	}
-	/*--- segment groesse überprüfen ---*/
-	if (module_alloc_size_list[i].size < size) {
-		pr_err("invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n",
-		       module_alloc_size_list[i].size, size,
-		       module_alloc_size_list[i].name);
-		spin_unlock_bh(&kernel_module_lock);
-		return 0UL;
+	// The space we have is less that what is needed
+	else if (space->size < size) {
+		pr_err("invalid size change 0x%zx bytes < 0x%zx bytes (module '%s')\n",
+		       space->size, size, space->name);
+
+		ret = ERR_PTR(-EINVAL);
+		goto out;
 	}
-	atomic_set(&module_alloc_size_list[i].alloc, 1);
-	spin_unlock_bh(&kernel_module_lock);
-	kmemleak_alloc((void *)module_alloc_size_list[i].addr, size, 1, GFP_KERNEL);
-	return module_alloc_size_list[i].addr;
+
+	atomic_set(&space->alloc, 1);
+	ret = space->base;
+out:
+	spin_unlock_bh(&module_mem_lock);
+
+	if (!IS_ERR_OR_NULL(ret))
+		kmemleak_alloc(ret, size, 1, GFP_KERNEL);
+
+	return ret;
 }
 
-void *avm_module_mem_alloc(struct module *mod, unsigned long size,
-			   enum avm_module_mem_type type)
-{
-	void *ptr = NULL;
-
-	/*
-	 * We only allocate on the core type.
-	 *
-	 * TODO: the code also handles type_page which seems to be used nowhere.
-	 */
-	if (type == avm_module_mem_type_core)
-		ptr = (void *)module_alloc_size_list_alloc(size, mod->name,
-							   type);
-
-	if (!ptr)
-		ptr = module_alloc(size);
-
-	return ptr;
-}
-
-void avm_module_mem_free(void *ptr)
-{
-	if (is_kernel_module_addr((unsigned long)ptr))
-		WARN_ON(module_alloc_size_list_free((unsigned long)ptr));
-	else
-		module_memfree(ptr);
-}
 
 /**
  */
 static void module_alloc_proc_allocated(struct seq_file *file, void *ctx)
 {
-	unsigned int i;
+	const struct module_space *space;
 	unsigned long allocated = 0;
+	unsigned int i;
 
 	seq_printf(file, "%30s %15s %15s\n", "Module", "Allocated", "Reserved");
 
-	for (i = 0; i < module_alloc_size_list_elements; i++) {
-		struct _module_alloc_size_list *mod =
-			module_alloc_size_list + i;
+	for_each_module_space(i, space) {
 		unsigned long reserved;
 
-		// End of allocated list
-		if (!*mod->name) {
-			break;
-		}
+		if (!atomic_read(&space->valid))
+			continue;
 
-		allocated += mod->size;
+		allocated += space->size;
 
-		seq_printf(file, "%30s %15ld", mod->name, mod->size);
+		seq_printf(file, "%30s %15zd", space->name, space->size);
 
-		reserved = module_alloc_get_reserved_size_by_name(mod->name);
+		reserved = module_reserved_size(space->name);
 
 		if (reserved == 0) {
 			seq_printf(file, " %15s", "-");
@@ -807,10 +803,11 @@ static void module_alloc_proc_allocated(struct seq_file *file, void *ctx)
 		seq_puts(file, "\n");
 	}
 
-	seq_printf(file, "\n  Modules: %2u from %2u\n    Total: %8ld\nAllocated: %8ld\n Reserved: %8d\n",
-		   i, module_alloc_size_list_elements,
-		   module_alloc_size_list_size + allocated, allocated,
-		   module_alloc_size_list_size);
+	seq_puts(file, "\n");
+	seq_printf(file, "  Modules: %u/%u\n", i, module_spaces_count);
+	seq_printf(file, "    Total: %8ld\n", module_mem_free_size + allocated);
+	seq_printf(file, "Allocated: %8ld\n", allocated);
+	seq_printf(file, " Reserved: %8d\n", module_mem_free_size);
 }
 
 #define MODULE_MEM_PROC_SIZES_RESERVED (void *)0
@@ -831,7 +828,7 @@ static void module_alloc_proc_sizes(struct seq_file *file, void *ctx)
 	for (mod = avm_fw_module_sizes(); mod->name; mod++) {
 		unsigned int symbol_size;
 
-		if (!module_is_allowed(mod->name) &&
+		if (!avm_module_is_allowed(mod->name) &&
 		    ctx == MODULE_MEM_PROC_SIZES_RESERVED)
 			continue;
 
@@ -865,3 +862,133 @@ static __init int module_alloc_proc_init(void)
 	return 0;
 }
 late_initcall(module_alloc_proc_init);
+
+/*
+ * Public API
+ */
+void *avm_module_mem_alloc(struct module *mod, unsigned long size,
+			   enum avm_module_mem_type type)
+{
+	void *ptr = NULL;
+
+	/*
+	 * We only allocate on the core type.
+	 *
+	 * TODO: the code also handles type_page which seems to be used nowhere.
+	 */
+	if (type == avm_module_mem_type_core)
+		ptr = module_space_alloc(size, mod->name, type);
+
+	// We've got an actual error, so do not fallback
+	if (IS_ERR(ptr) && PTR_ERR(ptr) != -ENOMEM)
+		return NULL;
+
+	// There is no more memory available but we should allocate from there,
+	// abort if strict_mode >= 1
+	if (strict_mode >= 1 && IS_ERR(ptr))
+		panic("Could not allocate memory for module %s", mod->name);
+
+	if (IS_ERR_OR_NULL(ptr))
+		ptr = module_alloc(size);
+
+	return ptr;
+}
+
+void avm_module_mem_free(void *ptr)
+{
+	if (avm_module_mem_contains(ptr))
+		WARN_ON(module_space_free(ptr));
+	else
+		module_memfree(ptr);
+}
+
+int avm_module_mem_contains(void *ptr)
+{
+	phys_addr_t phys_addr = virt_to_phys(ptr);
+
+	return (phys_addr >= mem_res.start) && (phys_addr < mem_res.end);
+}
+
+/*
+ * Public legacy api
+ */
+
+char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr)
+{
+	struct module_space *space;
+	unsigned int len;
+
+	space = module_space_by_addr((void *)addr);
+
+	if (!space)
+		goto not_found;
+
+	if (!atomic_read(&space->alloc))
+		goto not_found;
+
+	len = snprintf(buff, end - buff, "0x%08lx (%s + 0x%lx)   [%s]", addr,
+		       space->name, addr - (unsigned int)space->base,
+		       space->name);
+
+out:
+	return buff + len;
+
+not_found:
+	len = snprintf(buff, end - buff, "0x%08lx", addr);
+	goto out;
+}
+
+/**
+ */
+#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
+int module_alloc_check_pointer(unsigned long addr, char **name)
+{
+	struct module_space *space = module_space_by_addr((void *)addr);
+
+	if (!space)
+		return 1;
+
+	if (atomic_read(&space->alloc))
+		return 0;
+
+	*name = space->name;
+	return -1;
+}
+#endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
+
+/**
+ * @brief get module-alloc-area-infos if addr in range
+ * @return start (zero if out of range)
+ */
+unsigned long get_modulealloc_area(unsigned long addr, char **module_name,
+				   unsigned int *allocated, unsigned long *size)
+{
+	char *name = "";
+	unsigned int _allocated = 0;
+	unsigned long _size = 0;
+	unsigned long _addr = 0;
+	const struct module_space *space;
+
+	space = module_space_by_addr((void *)addr);
+	if (space) {
+		name = (char *)space->name;
+		_size = space->size;
+		_allocated = atomic_read(&space->alloc);
+		_addr = (unsigned int)space->base;
+
+		pr_debug(
+			"%s: 0x%0lx - is [%s] in range %0lx - %0lx allocated=%u\n",
+			__func__, addr, name, _addr, _addr + _size, _allocated);
+	} else if (avm_module_mem_contains((void *)addr)) {
+		/*--- reserved but now never allocated ---*/
+		_size = module_mem_free_size;
+		_addr = (unsigned int)module_mem_free_next;
+	}
+	if (module_name)
+		*module_name = name;
+	if (size)
+		*size = _size;
+	if (allocated)
+		*allocated = _allocated;
+	return _addr;
+}

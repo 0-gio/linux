@@ -10,41 +10,72 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
+#include <linux/debugfs.h>
+#include <linux/compiler.h>
 #pragma GCC pop_options
 
 #include <avm/enh/prom_config.h>
 #include "prom_config_internal.h"
 
+#ifdef DEBUG
+#  define prom_config_debug 1
+#else
+#  define prom_config_debug 0
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
+static inline void *PDE_DATA(struct inode *inode)
+{
+	return PDE(inode)->data;
+}
+#endif
+
 static struct proc_dir_entry *calibprocdir;
+static struct dentry *debugfs_dir __maybe_unused;
 
 #define PROC_CALIBDIR "avm/calib"
 
-// clang-format off
-static struct _calib_list {
-	enum avm_prom_config_type type;
-	const char *proc_device;
-	struct proc_dir_entry *entry;
-} calib_list[] = {
-	{ .type = WLAN,   .proc_device = "wlan"},
-	{ .type = WLAN2,  .proc_device = "wlan2"},
-	{ .type = WLAN3,  .proc_device = "wlan3"},
-	{ .type = DECT,   .proc_device = "dect"},
-	{ .type = DOCSIS, .proc_device = "docsis"},
-	{ .type = DSL,    .proc_device = "dsl"},
-	{ .type = AVMZERTIFIKATE, .proc_device = "avmzertifikate"},
+const char *const avm_prom_config_type_name[] = {
+	[WLAN]			= "wlan",
+	[DECT]			= "dect",
+	[WLAN2]			= "wlan2",
+	[ZERTIFIKATE]		= "zertifikate",
+	[DOCSIS]		= "docsis",
+	[DSL]			= "dsl",
+	[PROLIFIC]		= "prolific",
+	[WLAN_ZIP]		= "wlan_zip",
+	[WLAN2_ZIP]		= "wlan2_zip",
+	[ZERTIFIKATE2]		= "zertifikate2",
+	[ZERTIFIKATE3]		= "zertifikate3",
+	[ZERTIFIKATE4]		= "zertifikate4",
+	[FINAL]			= "final",
+	[PRODCERT1]		= "prodcert1",
+	[PRODCERT2]		= "prodcert2",
+	[PRODCERT3]		= "prodcert3",
+	[PRODCERT4]		= "prodcert4",
+	[PRODENV]		= "prodenv",
+	[WLAN3_ZIP]		= "wlan3_zip",
+	[WLAN3]			= "wlan3",
+	[AVMZERTIFIKATE]	= "avmzertifikate",
 };
-// clang-format on
+
+static void compiletime_checks(void) __always_unused;
+static void compiletime_checks(void)
+{
+	BUILD_BUG_ON(ARRAY_SIZE(avm_prom_config_type_name) !=
+			AVM_PROM_NUM_TYPES);
+}
 
 struct private_data {
 	void *buffer;
 	size_t size;
 };
 
-static int avm_prom_config_open(struct inode *inode, struct file *file)
+static int __avm_prom_config_open(enum avm_prom_config_type type,
+		struct inode *inode, struct file *file)
 {
 	struct private_data *data;
 	ssize_t ret;
-	struct _calib_list *info = PDE_DATA(inode);
 
 	WARN_ON(file->private_data);
 
@@ -53,7 +84,7 @@ static int avm_prom_config_open(struct inode *inode, struct file *file)
 	if (!data)
 		return -ENOMEM;
 
-	ret = avm_prom_get_config_alloc(info->type, &data->buffer);
+	ret = avm_prom_get_config_alloc(type, &data->buffer);
 	if (ret < 0) {
 		kfree(data);
 		return ret;
@@ -66,22 +97,30 @@ static int avm_prom_config_open(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static int avm_prom_config_read(struct file *file, char __user *buf, size_t len, loff_t *ofs)
+static int avm_prom_config_open_procfs(struct inode *inode, struct file *file)
+{
+	enum avm_prom_config_type type =
+		(enum avm_prom_config_type)PDE_DATA(inode);
+
+	return __avm_prom_config_open(type, inode, file);
+}
+
+static int avm_prom_config_open_debugfs(struct inode *inode,
+					struct file *file) __maybe_unused;
+static int avm_prom_config_open_debugfs(struct inode *inode, struct file *file)
+{
+	enum avm_prom_config_type type =
+		(enum avm_prom_config_type)inode->i_private;
+
+	return __avm_prom_config_open(type, inode, file);
+}
+
+static ssize_t avm_prom_config_read(struct file *file, char __user *buf,
+				    size_t len, loff_t *ofs)
 {
 	struct private_data *data = file->private_data;
-	size_t read_len;
 
-	if (*ofs >= data->size)
-		return 0;
-
-	read_len = min_t(size_t, len, data->size - *ofs);
-
-	if (copy_to_user(buf, data->buffer + *ofs, read_len))
-		return -EFAULT;
-
-	*ofs += read_len;
-
-	return read_len;
+	return simple_read_from_buffer(buf, len, ofs, data->buffer, data->size);
 }
 
 static int avm_prom_config_release(struct inode *inode, struct file *file)
@@ -94,17 +133,20 @@ static int avm_prom_config_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations fops = {
-	.open = avm_prom_config_open,
+static const struct file_operations proc_fops = {
+	.open = avm_prom_config_open_procfs,
+	.read = avm_prom_config_read,
+	.release = avm_prom_config_release,
+};
+
+static const struct file_operations debugfs_fops __maybe_unused = {
+	.open = avm_prom_config_open_debugfs,
 	.read = avm_prom_config_read,
 	.release = avm_prom_config_release,
 };
 
 int avm_prom_create_config_proc(enum avm_prom_config_type type)
 {
-	struct _calib_list *c = NULL;
-	unsigned int i;
-
 	if (!calibprocdir)
 		calibprocdir = proc_mkdir(PROC_CALIBDIR, NULL);
 
@@ -113,25 +155,29 @@ int avm_prom_create_config_proc(enum avm_prom_config_type type)
 		return -ENOMEM;
 	}
 
-	for (i = 0; i < ARRAY_SIZE(calib_list); i++) {
-		if (calib_list[i].type == type) {
-			c = &calib_list[i];
-			break;
-		}
+	proc_create_data(avm_prom_config_type_name[type], 0, calibprocdir,
+			&proc_fops, (void *)type);
+
+	return 0;
+}
+
+int avm_prom_create_config_debugfs(enum avm_prom_config_type type)
+{
+	if (!prom_config_debug)
+		return 0;
+
+	if (!debugfs_dir) {
+		struct dentry *d;
+
+		d = debugfs_create_dir("avm-prom", NULL);
+		if (IS_ERR_OR_NULL(d))
+			return 0;
+
+		debugfs_dir = d;
 	}
 
-	// Don't want an entry, skip
-	if (!c)
-		return 0;
-
-	// Already have an entry, skip
-	if (c->entry)
-		return 0;
-
-	c->entry = proc_create_data(c->proc_device, 0, calibprocdir, &fops, c);
-
-	if (!c->entry)
-		return -EIO;
+	debugfs_create_file(avm_prom_config_type_name[type], 0444,
+			debugfs_dir, (void *)type, &debugfs_fops);
 
 	return 0;
 }

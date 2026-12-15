@@ -17,7 +17,6 @@
 #endif
 #pragma GCC pop_options
 
-#include <linux/avm_power.h>
 #include <avm/power/power.h>
 #include "avm_power.h"
 
@@ -28,8 +27,11 @@
 static struct _avm_pm_qos {
 	struct pm_qos_request latency_pm_qos_req_initial;
 	struct pm_qos_request latency_pm_qos_req;
+	struct mutex lock;
 	void *handle;
-} avm_pm_qos;
+} avm_pm_qos = {
+	.lock = __MUTEX_INITIALIZER(avm_pm_qos.lock),
+};
 #if defined(CONFIG_UBIK2_MSEC_PER_IRQ)
 /*--- die latency wirkt sehr restriktiv, aber es zeigt sich, dass cpuidle-state3 immer noch zu trigger-too-lates fuehrt ---*/
 #define INITIAL_LATENCY_REQ_USEC       ((CONFIG_UBIK2_MSEC_PER_IRQ * 1000) / 25)
@@ -46,7 +48,9 @@ static struct _avm_pm_qos {
  */
 static int avm_power_pm_qos_latency(int latency_req)
 {
-
+	mutex_lock(&avm_pm_qos.lock);
+	if (!avm_pm_qos.handle)
+		goto out;
 	if (pm_qos_request_active(&avm_pm_qos.latency_pm_qos_req)) {
 		pm_qos_remove_request(&avm_pm_qos.latency_pm_qos_req);
 	}
@@ -58,6 +62,8 @@ static int avm_power_pm_qos_latency(int latency_req)
 	} else {
 		DBG_TRC("[avm_power]%s: reset latency\n", __func__);
 	}
+out:
+	mutex_unlock(&avm_pm_qos.lock);
 	return 0;
 }
 /**
@@ -66,15 +72,19 @@ int avm_power_pm_qos_init(void)
 {
 	int usec_req = INITIAL_LATENCY_REQ_USEC;
 
-	pm_qos_add_request(&avm_pm_qos.latency_pm_qos_req_initial, PM_QOS_CPU_DMA_LATENCY, usec_req);
+	mutex_lock(&avm_pm_qos.lock);
+	pm_qos_add_request(&avm_pm_qos.latency_pm_qos_req_initial,
+			PM_QOS_CPU_DMA_LATENCY, usec_req);
 	DBG_TRC("[avm_power]%s: set initial latency to %u us\n", __func__, usec_req);
 	avm_pm_qos.handle = PowerManagmentRegister("pm_qos_latency", avm_power_pm_qos_latency);
+	mutex_unlock(&avm_pm_qos.lock);
 	return avm_pm_qos.handle ? 0 : -1;
 }
 /**
  */
 void avm_power_pm_qos_exit(void)
 {
+	mutex_lock(&avm_pm_qos.lock);
 	if (avm_pm_qos.handle) {
 		PowerManagmentRelease(avm_pm_qos.handle);
 		avm_pm_qos.handle =  NULL;
@@ -85,4 +95,5 @@ void avm_power_pm_qos_exit(void)
 	if (pm_qos_request_active(&avm_pm_qos.latency_pm_qos_req)) {
 		pm_qos_remove_request(&avm_pm_qos.latency_pm_qos_req);
 	}
+	mutex_unlock(&avm_pm_qos.lock);
 }
