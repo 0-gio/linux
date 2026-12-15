@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2013-2014, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
  */
 /*
  * QCOM BAM DMA engine driver
@@ -42,10 +42,6 @@
 #include <linux/dmaengine.h>
 #include <linux/pm_runtime.h>
 
-#if defined(CONFIG_ARCH_IPQ9574)
-#include <asm/avm_enh/avm_tz.h>
-#endif /* CONFIG_ARCH_IPQ9574 */
-
 #include "../dmaengine.h"
 #include "../virt-dma.h"
 
@@ -56,16 +52,12 @@ struct bam_desc_hw {
 };
 
 #define BAM_DMA_AUTOSUSPEND_DELAY 100
-#define PIPE_TRUST_REG_MASK 0xFFFFFFF8
-#define BAM_TRUST_LOCK_EE_CTRL BIT(13)
 
 #define DESC_FLAG_INT BIT(15)
 #define DESC_FLAG_EOT BIT(14)
 #define DESC_FLAG_EOB BIT(13)
 #define DESC_FLAG_NWD BIT(12)
 #define DESC_FLAG_CMD BIT(11)
-#define DESC_FLAG_LOCK BIT(10)
-#define DESC_FLAG_UNLOCK BIT(9)
 
 struct bam_async_desc {
 	struct virt_dma_desc vd;
@@ -82,7 +74,7 @@ struct bam_async_desc {
 	struct list_head desc_node;
 	enum dma_transfer_direction dir;
 	size_t length;
-	struct bam_desc_hw desc[0];
+	struct bam_desc_hw desc[];
 };
 
 enum bam_reg {
@@ -112,8 +104,6 @@ enum bam_reg {
 	BAM_P_DESC_FIFO_ADDR,
 	BAM_P_EVNT_GEN_TRSHLD,
 	BAM_P_FIFO_SIZES,
-	BAM_TRUST_REG,
-	BAM_P_TRUST_REG,
 };
 
 struct reg_offset_data {
@@ -148,7 +138,6 @@ static const struct reg_offset_data bam_v1_3_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x101C, 0x00, 0x40, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1028, 0x00, 0x40, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1020, 0x00, 0x40, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_4_reg_info[] = {
@@ -178,7 +167,6 @@ static const struct reg_offset_data bam_v1_4_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x181C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1820, 0x00, 0x1000, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_7_reg_info[] = {
@@ -208,8 +196,6 @@ static const struct reg_offset_data bam_v1_7_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x1381C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x13828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x13820, 0x00, 0x1000, 0x00 },
-	[BAM_TRUST_REG]		= { 0x02000, 0x04, 0x00, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x02020, 0x04, 0x00, 0x00 },
 };
 
 /* BAM CTRL */
@@ -395,19 +381,16 @@ struct bam_device {
 	void __iomem *regs;
 	struct device *dev;
 	struct dma_device common;
-	struct device_dma_parameters dma_parms;
 	struct bam_chan *channels;
 	u32 num_channels;
 	u32 num_ees;
 
 	/* execution environment ID, from DT */
 	u32 ee;
-	u32 controlled_remotely;
-	u32 config_pipe_trust_reg;
+	bool controlled_remotely;
 
 	const struct reg_offset_data *layout;
 
-	struct clk *iface_clk;
 	struct clk *bamclk;
 	int irq;
 
@@ -489,16 +472,6 @@ static void bam_chan_init_hw(struct bam_chan *bchan,
 	val |= BIT(bchan->id);
 	writel_relaxed(val, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 
-	/* BAM Trusted configurations: set the configuration of the
-	 * pipe interrupt to the EE configured in the dts
-	 */
-	if ((bdev->config_pipe_trust_reg == 1) && !bdev->controlled_remotely) {
-		val = readl_relaxed(bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-		val &= PIPE_TRUST_REG_MASK;
-		val |= bdev->ee;
-		writel_relaxed(val, bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-	}
-
 	/* don't allow cpu to reorder the channel enable done below */
 	wmb();
 
@@ -542,14 +515,6 @@ static int bam_alloc_chan(struct dma_chan *chan)
 	return 0;
 }
 
-static int bam_pm_runtime_get_sync(struct device *dev)
-{
-	if (pm_runtime_enabled(dev))
-		return pm_runtime_get_sync(dev);
-
-	return 0;
-}
-
 /**
  * bam_free_chan - Frees dma resources associated with specific channel
  * @chan: specified channel
@@ -565,7 +530,7 @@ static void bam_free_chan(struct dma_chan *chan)
 	unsigned long flags;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return;
 
@@ -654,10 +619,10 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 
 	/* allocate enough room to accomodate the number of entries */
 	async_desc = kzalloc(struct_size(async_desc, desc, num_alloc),
-			     GFP_ATOMIC);
+			     GFP_NOWAIT);
 
 	if (!async_desc)
-		goto err_out;
+		return NULL;
 
 	if (flags & DMA_PREP_FENCE)
 		async_desc->flags |= DESC_FLAG_NWD;
@@ -671,13 +636,6 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 
 	/* fill in temporary descriptors */
 	desc = async_desc->desc;
-	if (flags & DMA_PREP_CMD) {
-		if (flags & DMA_PREP_LOCK)
-			desc->flags |= cpu_to_le16(DESC_FLAG_LOCK);
-		if (flags & DMA_PREP_UNLOCK)
-			desc->flags |= cpu_to_le16(DESC_FLAG_UNLOCK);
-	}
-
 	for_each_sg(sgl, sg, sg_len, i) {
 		unsigned int remainder = sg_dma_len(sg);
 		unsigned int curr_offset = 0;
@@ -704,10 +662,6 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 	}
 
 	return vchan_tx_prep(&bchan->vc, &async_desc->vd, flags);
-
-err_out:
-	kfree(async_desc);
-	return NULL;
 }
 
 /**
@@ -772,7 +726,7 @@ static int bam_pause(struct dma_chan *chan)
 	unsigned long flag;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return ret;
 
@@ -798,7 +752,7 @@ static int bam_resume(struct dma_chan *chan)
 	unsigned long flag;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return ret;
 
@@ -907,9 +861,9 @@ static irqreturn_t bam_dma_irq(int irq, void *data)
 	if (srcs & P_IRQ)
 		tasklet_schedule(&bdev->task);
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
-		return ret;
+		return IRQ_NONE;
 
 	if (srcs & BAM_IRQ) {
 		clr_mask = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_STTS));
@@ -1025,7 +979,7 @@ static void bam_start_dma(struct bam_chan *bchan)
 	if (!vd)
 		return;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return;
 
@@ -1104,13 +1058,13 @@ static void bam_start_dma(struct bam_chan *bchan)
 
 /**
  * dma_tasklet - DMA IRQ tasklet
- * @data: tasklet argument (bam controller structure)
+ * @t: tasklet argument (bam controller structure)
  *
  * Sets up next DMA operation and then processes all completed transactions
  */
-static void dma_tasklet(unsigned long data)
+static void dma_tasklet(struct tasklet_struct *t)
 {
-	struct bam_device *bdev = (struct bam_device *)data;
+	struct bam_device *bdev = from_tasklet(bdev, t, task);
 	struct bam_chan *bchan;
 	unsigned long flags;
 	unsigned int i;
@@ -1185,7 +1139,7 @@ static struct dma_chan *bam_dma_xlate(struct of_phandle_args *dma_spec,
  */
 static int bam_init(struct bam_device *bdev)
 {
-	u32 val, i, ee;
+	u32 val;
 
 	/* read revision and configuration information */
 	if (!bdev->num_ees) {
@@ -1234,27 +1188,6 @@ static int bam_init(struct bam_device *bdev)
 	/* unmask global bam interrupt */
 	writel_relaxed(BAM_IRQ_MSK, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 
-	if (bdev->config_pipe_trust_reg == 2) {
-		ee = bdev->ee;
-		val = readl_relaxed(bam_addr(bdev, 0, BAM_TRUST_REG));
-		val |= BAM_TRUST_LOCK_EE_CTRL;
-		writel_relaxed(val, bam_addr(bdev, 0, BAM_TRUST_REG));
-
-		for (i = 2; i < 8; i+=2) {
-			val = readl_relaxed(bam_addr(bdev, i, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-					bam_addr(bdev, i, BAM_P_TRUST_REG));
-
-			val = readl_relaxed(bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-					bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			++ee;
-		}
-	}
 	return 0;
 }
 
@@ -1314,11 +1247,8 @@ static int bam_dma_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ret = of_property_read_u32(pdev->dev.of_node,
-				   "qcom,controlled-remotely",
-				   &bdev->controlled_remotely);
-	if (ret)
-		dev_err(bdev->dev, "qcom,controlled-remotely unspecified\n");
+	bdev->controlled_remotely = of_property_read_bool(pdev->dev.of_node,
+						"qcom,controlled-remotely");
 
 	if (bdev->controlled_remotely) {
 		ret = of_property_read_u32(pdev->dev.of_node, "num-channels",
@@ -1332,59 +1262,25 @@ static int bam_dma_probe(struct platform_device *pdev)
 			dev_err(bdev->dev, "num-ees unspecified in dt\n");
 	}
 
-	bdev->iface_clk = devm_clk_get_optional(bdev->dev, "iface_clk");
-	if (IS_ERR(bdev->iface_clk)) {
-		if (!bdev->controlled_remotely)
-			return PTR_ERR(bdev->iface_clk);
+	if (bdev->controlled_remotely)
+		bdev->bamclk = devm_clk_get_optional(bdev->dev, "bam_clk");
+	else
+		bdev->bamclk = devm_clk_get(bdev->dev, "bam_clk");
 
-		bdev->iface_clk = NULL;
-	}
-
-	ret = clk_prepare_enable(bdev->iface_clk);
-	if (ret) {
-		dev_err(bdev->dev, "failed to prepare/enable iface clock\n");
-		return ret;
-	}
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				   "qti,config-pipe-trust-reg",
-				   &bdev->config_pipe_trust_reg);
-
-#if defined(CONFIG_ARCH_IPQ9574)
-	if (bdev->config_pipe_trust_reg == 2 &&
-		!(avm_tz_supported_features() & AVM_TZ_FEAT_IPSEC_XPU_ENABLED)) {
-		bdev->config_pipe_trust_reg = 0;
-		bdev->controlled_remotely = 1;
-
-		/* Print configuration which was finally configured to make
-		 * directly visible if we configured correctly
-		 */
-		dev_info(bdev->dev,
-			 "Fallback to no IPSec HW Support\n");
-	}
-#endif /* CONFIG_ARCH_IPQ9574 */
-
-	bdev->bamclk = devm_clk_get_optional(bdev->dev, "bam_clk");
-	if (IS_ERR(bdev->bamclk)) {
-		if (!bdev->controlled_remotely) {
-			ret = PTR_ERR(bdev->bamclk);
-			goto err_disable_iface_clk;
-		}
-
-		bdev->bamclk = NULL;
-	}
+	if (IS_ERR(bdev->bamclk))
+		return PTR_ERR(bdev->bamclk);
 
 	ret = clk_prepare_enable(bdev->bamclk);
 	if (ret) {
 		dev_err(bdev->dev, "failed to prepare/enable clock\n");
-		goto err_disable_iface_clk;
+		return ret;
 	}
 
 	ret = bam_init(bdev);
 	if (ret)
 		goto err_disable_clk;
 
-	tasklet_init(&bdev->task, dma_tasklet, (unsigned long)bdev);
+	tasklet_setup(&bdev->task, dma_tasklet);
 
 	bdev->channels = devm_kcalloc(bdev->dev, bdev->num_channels,
 				sizeof(*bdev->channels), GFP_KERNEL);
@@ -1407,7 +1303,6 @@ static int bam_dma_probe(struct platform_device *pdev)
 
 	/* set max dma segment size */
 	bdev->common.dev = bdev->dev;
-	bdev->common.dev->dma_parms = &bdev->dma_parms;
 	ret = dma_set_max_seg_size(bdev->common.dev, BAM_FIFO_SIZE);
 	if (ret) {
 		dev_err(bdev->dev, "cannot set maximum segment size\n");
@@ -1447,11 +1342,6 @@ static int bam_dma_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_unregister_dma;
 
-	if (bdev->controlled_remotely) {
-		pm_runtime_disable(&pdev->dev);
-		return 0;
-	}
-
 	pm_runtime_irq_safe(&pdev->dev);
 	pm_runtime_set_autosuspend_delay(&pdev->dev, BAM_DMA_AUTOSUSPEND_DELAY);
 	pm_runtime_use_autosuspend(&pdev->dev);
@@ -1470,8 +1360,6 @@ err_tasklet_kill:
 	tasklet_kill(&bdev->task);
 err_disable_clk:
 	clk_disable_unprepare(bdev->bamclk);
-err_disable_iface_clk:
-	clk_disable_unprepare(bdev->iface_clk);
 
 	return ret;
 }
@@ -1506,7 +1394,6 @@ static int bam_dma_remove(struct platform_device *pdev)
 	tasklet_kill(&bdev->task);
 
 	clk_disable_unprepare(bdev->bamclk);
-	clk_disable_unprepare(bdev->iface_clk);
 
 	return 0;
 }
@@ -1516,7 +1403,6 @@ static int __maybe_unused bam_dma_runtime_suspend(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 
 	clk_disable(bdev->bamclk);
-	clk_disable(bdev->iface_clk);
 
 	return 0;
 }
@@ -1526,15 +1412,8 @@ static int __maybe_unused bam_dma_runtime_resume(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_enable(bdev->iface_clk);
-	if (ret < 0) {
-		dev_err(dev, "iface clk_enable failed: %d\n", ret);
-		return ret;
-	}
-
 	ret = clk_enable(bdev->bamclk);
 	if (ret < 0) {
-		clk_disable(bdev->iface_clk);
 		dev_err(dev, "clk_enable failed: %d\n", ret);
 		return ret;
 	}
@@ -1546,11 +1425,8 @@ static int __maybe_unused bam_dma_suspend(struct device *dev)
 {
 	struct bam_device *bdev = dev_get_drvdata(dev);
 
-	if (!bdev->controlled_remotely)
-		pm_runtime_force_suspend(dev);
-
+	pm_runtime_force_suspend(dev);
 	clk_unprepare(bdev->bamclk);
-	clk_unprepare(bdev->iface_clk);
 
 	return 0;
 }
@@ -1560,18 +1436,11 @@ static int __maybe_unused bam_dma_resume(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_prepare(bdev->iface_clk);
+	ret = clk_prepare(bdev->bamclk);
 	if (ret)
 		return ret;
 
-	ret = clk_prepare(bdev->bamclk);
-	if (ret) {
-		clk_unprepare(bdev->iface_clk);
-		return ret;
-	}
-
-	if (!bdev->controlled_remotely)
-		pm_runtime_force_resume(dev);
+	pm_runtime_force_resume(dev);
 
 	return 0;
 }

@@ -9,17 +9,13 @@
 #include <linux/device.h>
 #include <linux/dma-direction.h>
 #include <linux/mutex.h>
-#include <linux/rwlock_types.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
-#include <linux/spinlock_types.h>
+#include <linux/spinlock.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
 
 #define MHI_MAX_OEM_PK_HASH_SEGMENTS 16
-
-/* MHI client drivers to set this upper bound for tx buffer */
-#define MHI_MAX_MTU 0xffff
 
 struct mhi_chan;
 struct mhi_event;
@@ -58,9 +54,9 @@ enum mhi_callback {
  * @MHI_CHAIN: Linked transfer
  */
 enum mhi_flags {
-	MHI_EOB,
-	MHI_EOT,
-	MHI_CHAIN,
+	MHI_EOB = BIT(0),
+	MHI_EOT = BIT(1),
+	MHI_CHAIN = BIT(2),
 };
 
 /**
@@ -90,13 +86,15 @@ enum mhi_ch_type {
 };
 
 /**
- * struct image_info - Firmware and RDDM table table
- * @mhi_buf - Buffer for firmware and RDDM table
- * @entries - # of entries in table
+ * struct image_info - Firmware and RDDM table
+ * @mhi_buf: Buffer for firmware and RDDM table
+ * @entries: # of entries in table
  */
 struct image_info {
 	struct mhi_buf *mhi_buf;
+	/* private: from internal.h */
 	struct bhi_vec_entry *bhi_vec;
+	/* public: */
 	u32 entries;
 };
 
@@ -207,7 +205,7 @@ enum mhi_db_brst_mode {
  * @num: The number assigned to this channel
  * @num_elements: The number of elements that can be queued to this channel
  * @local_elements: The local ring length of the channel
- * @event_ring: The event rung index that services this channel
+ * @event_ring: The event ring index that services this channel
  * @dir: Direction that data may flow on this channel
  * @type: Channel type
  * @ee_mask: Execution Environment mask for this channel
@@ -218,7 +216,6 @@ enum mhi_db_brst_mode {
  * @offload_channel: The client manages the channel completely
  * @doorbell_mode_switch: Channel switches to doorbell mode on M0 transition
  * @auto_queue: Framework will automatically queue buffers for DL traffic
- * @auto_start: Automatically start (open) this channel
  * @wake-capable: Channel capable of waking up the system
  */
 struct mhi_channel_config {
@@ -236,7 +233,6 @@ struct mhi_channel_config {
 	bool offload_channel;
 	bool doorbell_mode_switch;
 	bool auto_queue;
-	bool auto_start;
 	bool wake_capable;
 };
 
@@ -285,7 +281,7 @@ struct mhi_controller_config {
 	u32 num_channels;
 	const struct mhi_channel_config *ch_cfg;
 	u32 num_events;
-	const struct mhi_event_config *event_cfg;
+	struct mhi_event_config *event_cfg;
 	bool use_bounce_buf;
 	bool m2_no_db;
 };
@@ -300,14 +296,14 @@ struct mhi_controller_config {
  * @bhi: Points to base of MHI BHI register space
  * @bhie: Points to base of MHI BHIe register space
  * @wake_db: MHI WAKE doorbell register address
- * @edl_db: MHI EDL channel 91 doorbell register address
  * @iova_start: IOMMU starting address for data (required)
  * @iova_stop: IOMMU stop address for data (required)
- * @fw_image: Firmware image name for normal booting (required)
+ * @fw_image: Firmware image name for normal booting (optional)
  * @edl_image: Firmware image name for emergency download mode (optional)
  * @rddm_size: RAM dump size that host should allocate for debugging purpose
  * @sbl_size: SBL image size downloaded through BHIe (optional)
  * @seg_len: BHIe vector size (optional)
+ * @reg_len: Length of the MHI MMIO region (required)
  * @fbc_image: Points to firmware image buffer
  * @rddm_image: Points to RAM dump buffer
  * @mhi_chan: Points to the channel configuration table
@@ -349,7 +345,7 @@ struct mhi_controller_config {
  * @wake_put: CB function to de-assert device wake (optional)
  * @wake_toggle: CB function to assert and de-assert device wake (optional)
  * @runtime_get: CB function to controller runtime resume (required)
- * @runtimet_put: CB function to decrement pm usage (required)
+ * @runtime_put: CB function to decrement pm usage (required)
  * @map_single: CB function to create TRE buffer
  * @unmap_single: CB function to destroy TRE buffer
  * @read_reg: Read a MHI register via the physical link (required)
@@ -359,8 +355,9 @@ struct mhi_controller_config {
  * @index: Index of the MHI controller instance
  * @bounce_buf: Use of bounce buffer
  * @fbc_download: MHI host needs to do complete image transfer (optional)
- * @pre_init: MHI host needs to do pre-initialization before power up
  * @wake_set: Device wakeup set flag
+ * @irq_flags: irq flags passed to request_irq (optional)
+ * @mru: the default MRU for the MHI device
  *
  * Fields marked as (required) need to be populated by the controller driver
  * before calling mhi_register_controller(). For the fields marked as (optional)
@@ -378,14 +375,11 @@ struct mhi_controller_config {
 struct mhi_controller {
 	struct device *cntrl_dev;
 	struct mhi_device *mhi_dev;
-	struct device_node *of_node;
-	phys_addr_t base_addr;
 	struct dentry *debugfs_dentry;
 	void __iomem *regs;
 	void __iomem *bhi;
 	void __iomem *bhie;
 	void __iomem *wake_db;
-	void __iomem *edl_db;
 
 	dma_addr_t iova_start;
 	dma_addr_t iova_stop;
@@ -394,6 +388,7 @@ struct mhi_controller {
 	size_t rddm_size;
 	size_t sbl_size;
 	size_t seg_len;
+	size_t reg_len;
 	struct image_info *fbc_image;
 	struct image_info *rddm_image;
 	struct mhi_chan *mhi_chan;
@@ -410,7 +405,6 @@ struct mhi_controller {
 	u32 minor_version;
 	u32 serial_number;
 	u32 oem_pk_hash[MHI_MAX_OEM_PK_HASH_SEGMENTS];
-	struct notifier_block mhi_panic_notifier;
 
 	struct mhi_event *mhi_event;
 	struct mhi_cmd *mhi_cmd;
@@ -455,19 +449,14 @@ struct mhi_controller {
 	int index;
 	bool bounce_buf;
 	bool fbc_download;
-	bool pre_init;
 	bool wake_set;
-	void *priv_data;
-	int disable_rddm_prealloc;
-	u32 rddm_seg_len;
-	u32 dev_id;
+	unsigned long irq_flags;
+	u32 mru;
 	u8 *bootargs_buf;
 	dma_addr_t bootargs_dma;
 	void *license_buf;
 	dma_addr_t license_dma_addr;
 	size_t license_buf_size;
-	void *nonce_buf;
-	dma_addr_t nonce_dma_addr;
 };
 
 /**
@@ -483,7 +472,6 @@ struct mhi_controller {
  * @ul_chan_id: MHI channel id for UL transfer
  * @dl_chan_id: MHI channel id for DL transfer
  * @dev_wake: Device wakeup counter
- * @mtu: Maximum # of bytes controller support
  */
 struct mhi_device {
 	const struct mhi_device_id *id;
@@ -492,12 +480,10 @@ struct mhi_device {
 	struct mhi_chan *ul_chan;
 	struct mhi_chan *dl_chan;
 	struct device dev;
-	void *priv_data;
 	enum mhi_device_type dev_type;
 	int ul_chan_id;
 	int dl_chan_id;
 	u32 dev_wake;
-	size_t mtu;
 };
 
 /**
@@ -528,7 +514,6 @@ struct mhi_buf {
 	const char *name;
 	dma_addr_t dma_addr;
 	size_t len;
-	struct page *page;
 };
 
 /**
@@ -611,22 +596,6 @@ int __mhi_driver_register(struct mhi_driver *mhi_drv, struct module *owner);
  */
 void mhi_driver_unregister(struct mhi_driver *mhi_drv);
 
-static inline void mhi_device_set_devdata(struct mhi_device *mhi_dev,
-                                          void *priv)
-{
-        mhi_dev->priv_data = priv;
-}
-
-static inline void *mhi_device_get_devdata(struct mhi_device *mhi_dev)
-{
-        return mhi_dev->priv_data;
-}
-
-static inline void *mhi_controller_get_devdata(struct mhi_controller *mhi_cntrl)
-{
-	return mhi_cntrl->priv_data;
-}
-
 /**
  * mhi_set_mhi_state - Set MHI device state
  * @mhi_cntrl: MHI controller
@@ -643,12 +612,12 @@ void mhi_set_mhi_state(struct mhi_controller *mhi_cntrl,
 void mhi_notify(struct mhi_device *mhi_dev, enum mhi_callback cb_reason);
 
 /**
- * mhi_get_no_free_descriptors - Get transfer ring length
+ * mhi_get_free_desc_count - Get transfer ring length
  * Get # of TD available to queue buffers
  * @mhi_dev: Device associated with the channels
  * @dir: Direction of the channel
  */
-int mhi_get_no_free_descriptors(struct mhi_device *mhi_dev,
+int mhi_get_free_desc_count(struct mhi_device *mhi_dev,
 				enum dma_data_direction dir);
 
 /**
@@ -669,7 +638,7 @@ int mhi_async_power_up(struct mhi_controller *mhi_cntrl);
 
 /**
  * mhi_sync_power_up - Start MHI power up sequence and wait till the device
- *                     device enters valid EE state
+ *                     enters valid EE state
  * @mhi_cntrl: MHI controller
  */
 int mhi_sync_power_up(struct mhi_controller *mhi_cntrl);
@@ -698,6 +667,19 @@ int mhi_pm_suspend(struct mhi_controller *mhi_cntrl);
  * @mhi_cntrl: MHI controller
  */
 int mhi_pm_resume(struct mhi_controller *mhi_cntrl);
+
+/**
+ * mhi_pm_resume_force - Force resume MHI from suspended state
+ * @mhi_cntrl: MHI controller
+ *
+ * Resume the device irrespective of its MHI state. As per the MHI spec, devices
+ * has to be in M3 state during resume. But some devices seem to be in a
+ * different MHI state other than M3 but they continue working fine if allowed.
+ * This API is intented to be used for such devices.
+ *
+ * Return: 0 if the resume succeeds, a negative error code otherwise
+ */
+int mhi_pm_resume_force(struct mhi_controller *mhi_cntrl);
 
 /**
  * mhi_download_rddm_image - Download ramdump image from device for
@@ -752,13 +734,27 @@ int mhi_device_get_sync(struct mhi_device *mhi_dev);
 void mhi_device_put(struct mhi_device *mhi_dev);
 
 /**
- * mhi_prepare_for_transfer - Setup channel for data transfer
+ * mhi_prepare_for_transfer - Setup UL and DL channels for data transfer.
+ *                            Allocate and initialize the channel context and
+ *                            also issue the START channel command to both
+ *                            channels. Channels can be started only if both
+ *                            host and device execution environments match and
+ *                            channels are in a DISABLED state.
  * @mhi_dev: Device associated with the channels
  */
 int mhi_prepare_for_transfer(struct mhi_device *mhi_dev);
 
 /**
- * mhi_unprepare_from_transfer - Unprepare the channels
+ * mhi_unprepare_from_transfer - Reset UL and DL channels for data transfer.
+ *                               Issue the RESET channel command and let the
+ *                               device clean-up the context so no incoming
+ *                               transfers are seen on the host. Free memory
+ *                               associated with the context on host. If device
+ *                               is unresponsive, only perform a host side
+ *                               clean-up. Channels can be reset only if both
+ *                               host and device execution environments match
+ *                               and channels are in an ENABLED, STOPPED or
+ *                               SUSPENDED state.
  * @mhi_dev: Device associated with the channels
  */
 void mhi_unprepare_from_transfer(struct mhi_device *mhi_dev);
@@ -806,37 +802,10 @@ int mhi_queue_skb(struct mhi_device *mhi_dev, enum dma_data_direction dir,
 		  struct sk_buff *skb, size_t len, enum mhi_flags mflags);
 
 /**
- * mhi_update_bhie_table_for_dyn_paging - Add the dynamic paging memory region
- * into the mhi_buf table.
- * @mhi_cntrl: MHI controller
- * @va: Virtual Address of the memory region
- * @pa: Physical Address of the memory region
- * @size: Size of the memory region
- */
-int mhi_update_bhie_table_for_dyn_paging(struct mhi_controller *mhi_cntrl,
-					 void *va, phys_addr_t pa,
-					 size_t size);
-/**
- * mhi_scan_rddm_cookie - Look for supplied cookie value in the BHI debug
- * registers set by device to indicate rddm readiness for debugging purposes.
- * @mhi_cntrl: MHI controller
- * @cookie: cookie/pattern value to match
- */
-bool mhi_scan_rddm_cookie(struct mhi_controller *mhi_cntrl, u32 cookie);
-
-/**
- * mhi_debug_reg_dump - dump MHI registers for debug purpose
- * @mhi_cntrl: MHI controller
- */
-void mhi_debug_reg_dump(struct mhi_controller *mhi_cntrl);
-
-/**
  * mhi_queue_is_full - Determine whether queueing new elements is possible
  * @mhi_dev: Device associated with the channels
  * @dir: DMA direction for the channel
  */
 bool mhi_queue_is_full(struct mhi_device *mhi_dev, enum dma_data_direction dir);
-
-void mhi_wdt_panic_handler(void);
 
 #endif /* _MHI_H_ */

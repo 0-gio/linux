@@ -6,7 +6,10 @@
 #include <linux/hpet.h>
 #include <linux/cpu.h>
 #include <linux/irq.h>
+#include <linux/acpi.h>
+#include <acpi/acpi_bus.h>
 
+#include <asm/irq_remapping.h>
 #include <asm/hpet.h>
 #include <asm/time.h>
 #include <asm/mwait.h>
@@ -51,7 +54,7 @@ unsigned long				hpet_address;
 u8					hpet_blockid; /* OS timer block num */
 bool					hpet_msi_disable;
 
-#ifdef CONFIG_PCI_MSI
+#ifdef CONFIG_GENERIC_MSI_IRQ
 static DEFINE_PER_CPU(struct hpet_channel *, cpu_hpet_channel);
 static struct irq_domain		*hpet_domain;
 #endif
@@ -85,7 +88,7 @@ static inline void hpet_writel(unsigned int d, unsigned int a)
 
 static inline void hpet_set_mapping(void)
 {
-	hpet_virt_address = ioremap_nocache(hpet_address, HPET_MMAP_SIZE);
+	hpet_virt_address = ioremap(hpet_address, HPET_MMAP_SIZE);
 }
 
 static inline void hpet_clear_mapping(void)
@@ -184,6 +187,143 @@ do {								\
  */
 #ifdef CONFIG_HPET
 
+#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
+#include <linux/jiffies.h>
+
+static void hpet_stop_counter(void);
+static void hpet_reset_counter(void);
+static void hpet_start_counter(void);
+
+#define AVM_TIMER_NR    2
+static int avm_timer_irq = -ENODEV;
+
+static unsigned int avm_ticks;
+
+static irqreturn_t dummy_interrupt_handler(int irq, void *data)
+{
+	return IRQ_HANDLED;
+}
+
+static int avm_nmi_timer_request_irq(int timer)
+{
+	unsigned long int_route_cap;
+	int irq, ret;
+
+	int_route_cap = hpet_readl(HPET_Tn_CFG(timer)+4);
+
+	/* Try legacy interrupts only, since we are edge-triggered */
+	int_route_cap &= 0xffff;
+
+	ret = -ENODEV;
+	for_each_set_bit(irq, &int_route_cap, HPET_MAX_IRQ) {
+		ret = request_irq(irq, dummy_interrupt_handler,
+				IRQF_TIMER | IRQF_NOBALANCING,
+				"HPET NMI dummy", NULL);
+		if (ret == 0)
+			return irq;
+	}
+
+	return ret;
+}
+
+static void avm_nmi_timer_init(void)
+{
+	unsigned int cfg;
+	int irq;
+
+	irq = avm_nmi_timer_request_irq(AVM_TIMER_NR);
+	if (irq < 0) {
+		pr_err("hpet: Failed to register irq for avm watchdog: %d\n", irq);
+		return;
+	}
+
+	/*
+	 * Program the timer from scratch so that we're independent of
+	 * changes in mainline code.
+	 */
+	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
+	cfg &= ~(HPET_TN_ENABLE | HPET_TN_LEVEL | HPET_TN_FSB
+			| (HPET_TN_ROUTE << HPET_TN_ROUTE_SHIFT));
+	cfg |= HPET_TN_32BIT | (irq << HPET_TN_ROUTE_SHIFT);
+	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
+
+	pr_info("Using HPET timer %d for AVM NMI watchdog, irq %d.\n",
+			AVM_TIMER_NR, irq);
+
+	hpet_print_config();
+	avm_timer_irq = irq;
+}
+
+void avm_nmi_timer_update(void)
+{
+	unsigned int cmp, now;
+
+	now = hpet_readl(HPET_COUNTER);
+	cmp = now + avm_ticks;
+
+	hpet_writel(cmp, HPET_Tn_CMP(AVM_TIMER_NR));
+}
+
+int avm_nmi_timer_start(unsigned int cpu, int seconds)
+{
+	unsigned long long ticks_per_sec;
+	unsigned int cfg, period;
+	int result;
+
+	result = 0;
+	if (seconds <= 0) {
+		result = -EINVAL;
+		goto err_out;
+	}
+
+	if (avm_timer_irq < 0)
+		return -ENODEV;
+
+	result = IO_APIC_enable_nmi_on(cpu, avm_timer_irq);
+	if (result != 0) {
+		pr_err("[%s] Enabling NMI failed.\n", __func__);
+		goto err_out;
+	}
+
+	period = hpet_readl(HPET_PERIOD);
+	ticks_per_sec = DIV_ROUND_CLOSEST_ULL(FSEC_PER_SEC, period);
+	avm_ticks = seconds * ticks_per_sec;
+
+	pr_info("[%s] Starting AVM NMI timer on cpu#%u. Period %d seconds, %d ticks\n",
+		__func__, cpu, seconds, avm_ticks);
+
+	avm_nmi_timer_update();
+	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
+	cfg |= HPET_TN_ENABLE;
+
+	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
+	hpet_start_counter();
+
+err_out:
+	return result;
+}
+
+void avm_nmi_timer_stop(void)
+{
+	unsigned int cfg;
+
+	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
+	cfg &= ~(HPET_TN_ENABLE);
+
+	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
+}
+
+bool avm_nmi_timer_expired(void)
+{
+	unsigned long cmp, now;
+
+	now = hpet_readl(HPET_COUNTER);
+	cmp = hpet_readl(HPET_Tn_CMP(AVM_TIMER_NR));
+
+	return time_after_eq(now, cmp);
+}
+#endif /* CONFIG_HPET_NMI_TIMER */
+
 static void __init hpet_reserve_platform_timers(void)
 {
 	struct hpet_data hd;
@@ -193,6 +333,10 @@ static void __init hpet_reserve_platform_timers(void)
 	hd.hd_phys_address	= hpet_address;
 	hd.hd_address		= hpet_virt_address;
 	hd.hd_nirqs		= hpet_base.nr_channels;
+
+#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
+	hpet_reserve_timer(&hd, AVM_TIMER_NR);
+#endif
 
 	/*
 	 * NOTE that hd_irq[] reflects IOAPIC input pins (LEGACY_8254
@@ -468,9 +612,8 @@ static void __init hpet_legacy_clockevent_register(struct hpet_channel *hc)
 /*
  * HPET MSI Support
  */
-#ifdef CONFIG_PCI_MSI
-
-void hpet_msi_unmask(struct irq_data *data)
+#ifdef CONFIG_GENERIC_MSI_IRQ
+static void hpet_msi_unmask(struct irq_data *data)
 {
 	struct hpet_channel *hc = irq_data_get_irq_handler_data(data);
 	unsigned int cfg;
@@ -480,7 +623,7 @@ void hpet_msi_unmask(struct irq_data *data)
 	hpet_writel(cfg, HPET_Tn_CFG(hc->num));
 }
 
-void hpet_msi_mask(struct irq_data *data)
+static void hpet_msi_mask(struct irq_data *data)
 {
 	struct hpet_channel *hc = irq_data_get_irq_handler_data(data);
 	unsigned int cfg;
@@ -490,10 +633,120 @@ void hpet_msi_mask(struct irq_data *data)
 	hpet_writel(cfg, HPET_Tn_CFG(hc->num));
 }
 
-void hpet_msi_write(struct hpet_channel *hc, struct msi_msg *msg)
+static void hpet_msi_write(struct hpet_channel *hc, struct msi_msg *msg)
 {
 	hpet_writel(msg->data, HPET_Tn_ROUTE(hc->num));
 	hpet_writel(msg->address_lo, HPET_Tn_ROUTE(hc->num) + 4);
+}
+
+static void hpet_msi_write_msg(struct irq_data *data, struct msi_msg *msg)
+{
+	hpet_msi_write(irq_data_get_irq_handler_data(data), msg);
+}
+
+static struct irq_chip hpet_msi_controller __ro_after_init = {
+	.name = "HPET-MSI",
+	.irq_unmask = hpet_msi_unmask,
+	.irq_mask = hpet_msi_mask,
+	.irq_ack = irq_chip_ack_parent,
+	.irq_set_affinity = msi_domain_set_affinity,
+	.irq_retrigger = irq_chip_retrigger_hierarchy,
+	.irq_write_msi_msg = hpet_msi_write_msg,
+	.flags = IRQCHIP_SKIP_SET_WAKE | IRQCHIP_AFFINITY_PRE_STARTUP,
+};
+
+static int hpet_msi_init(struct irq_domain *domain,
+			 struct msi_domain_info *info, unsigned int virq,
+			 irq_hw_number_t hwirq, msi_alloc_info_t *arg)
+{
+	irq_set_status_flags(virq, IRQ_MOVE_PCNTXT);
+	irq_domain_set_info(domain, virq, arg->hwirq, info->chip, NULL,
+			    handle_edge_irq, arg->data, "edge");
+
+	return 0;
+}
+
+static void hpet_msi_free(struct irq_domain *domain,
+			  struct msi_domain_info *info, unsigned int virq)
+{
+	irq_clear_status_flags(virq, IRQ_MOVE_PCNTXT);
+}
+
+static struct msi_domain_ops hpet_msi_domain_ops = {
+	.msi_init	= hpet_msi_init,
+	.msi_free	= hpet_msi_free,
+};
+
+static struct msi_domain_info hpet_msi_domain_info = {
+	.ops		= &hpet_msi_domain_ops,
+	.chip		= &hpet_msi_controller,
+	.flags		= MSI_FLAG_USE_DEF_DOM_OPS,
+};
+
+static struct irq_domain *hpet_create_irq_domain(int hpet_id)
+{
+	struct msi_domain_info *domain_info;
+	struct irq_domain *parent, *d;
+	struct fwnode_handle *fn;
+	struct irq_fwspec fwspec;
+
+	if (x86_vector_domain == NULL)
+		return NULL;
+
+	domain_info = kzalloc(sizeof(*domain_info), GFP_KERNEL);
+	if (!domain_info)
+		return NULL;
+
+	*domain_info = hpet_msi_domain_info;
+	domain_info->data = (void *)(long)hpet_id;
+
+	fn = irq_domain_alloc_named_id_fwnode(hpet_msi_controller.name,
+					      hpet_id);
+	if (!fn) {
+		kfree(domain_info);
+		return NULL;
+	}
+
+	fwspec.fwnode = fn;
+	fwspec.param_count = 1;
+	fwspec.param[0] = hpet_id;
+
+	parent = irq_find_matching_fwspec(&fwspec, DOMAIN_BUS_ANY);
+	if (!parent) {
+		irq_domain_free_fwnode(fn);
+		kfree(domain_info);
+		return NULL;
+	}
+	if (parent != x86_vector_domain)
+		hpet_msi_controller.name = "IR-HPET-MSI";
+
+	d = msi_create_irq_domain(fn, domain_info, parent);
+	if (!d) {
+		irq_domain_free_fwnode(fn);
+		kfree(domain_info);
+	}
+	return d;
+}
+
+static inline int hpet_dev_id(struct irq_domain *domain)
+{
+	struct msi_domain_info *info = msi_get_domain_info(domain);
+
+	return (int)(long)info->data;
+}
+
+static int hpet_assign_irq(struct irq_domain *domain, struct hpet_channel *hc,
+			   int dev_num)
+{
+	struct irq_alloc_info info;
+
+	init_irq_alloc_info(&info, NULL);
+	info.type = X86_IRQ_ALLOC_TYPE_HPET;
+	info.data = hc;
+	info.devid = hpet_dev_id(domain);
+	info.hwirq = dev_num;
+
+	return irq_domain_alloc_irqs(domain, 1, NUMA_NO_NODE, &info);
 }
 
 static int hpet_clkevt_msi_resume(struct clock_event_device *evt)
@@ -865,6 +1118,9 @@ static bool __init hpet_is_pc10_damaged(void)
 {
 	unsigned long long pcfg;
 
+	if (IS_ENABLED(CONFIG_HPET_TIMER_NONSTOP))
+		return false;
+
 	/* Check whether PC10 substates are supported */
 	if (!mwait_pc10_supported())
 		return false;
@@ -971,6 +1227,11 @@ int __init hpet_enable(void)
 		if (cfg)
 			pr_warn("Channel #%u config: Unknown bits %#x\n", i, cfg);
 	}
+
+#if defined(CONFIG_HPET_NMI_TIMER)
+	avm_nmi_timer_init();
+#endif
+
 	hpet_print_config();
 
 	/*
@@ -1325,8 +1586,12 @@ irqreturn_t hpet_rtc_interrupt(int irq, void *dev_id)
 	hpet_rtc_timer_reinit();
 	memset(&curr_time, 0, sizeof(struct rtc_time));
 
-	if (hpet_rtc_flags & (RTC_UIE | RTC_AIE))
-		mc146818_get_time(&curr_time);
+	if (hpet_rtc_flags & (RTC_UIE | RTC_AIE)) {
+		if (unlikely(mc146818_get_time(&curr_time) < 0)) {
+			pr_err_ratelimited("unable to read current time from RTC\n");
+			return IRQ_HANDLED;
+		}
+	}
 
 	if (hpet_rtc_flags & RTC_UIE &&
 	    curr_time.tm_sec != hpet_prev_update_sec) {

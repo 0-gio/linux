@@ -23,6 +23,7 @@
  * ('kernel address space start' >> KASAN_SHADOW_SCALE_SHIFT)
  */
 
+asmlinkage void kasan_early_init(void);
 extern void kasan_init(void);
 
 #else

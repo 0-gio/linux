@@ -12,8 +12,6 @@
 
 #define ERROR(s, args...)	pr_err("SQUASHFS error: "s, ## args)
 
-#define ERROR_RATELIMITED(s, args...)	pr_err_ratelimited("SQUASHFS error: "s, ## args)
-
 #define WARNING(s, args...)	pr_warn("SQUASHFS: "s, ## args)
 
 /* block.c */

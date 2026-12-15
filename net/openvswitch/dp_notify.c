@@ -3,6 +3,16 @@
  * Copyright (c) 2007-2012 Nicira, Inc.
  */
 
+/*
+ * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
+ * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
+ */
+
+/*
+  Includes MaxLinear's changes dated: 2021, 2022, 2023.
+  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
+*/
+
 #include <linux/netdevice.h>
 #include <net/genetlink.h>
 #include <net/netns/generic.h>
@@ -19,7 +29,6 @@ static void dp_detach_port_notify(struct vport *vport)
 	dp = vport->dp;
 	notify = ovs_vport_cmd_build_info(vport, ovs_dp_get_net(dp),
 					  0, 0, OVS_VPORT_CMD_DEL);
-	ovs_dp_port_del_notify(vport->dp, vport);
 	ovs_dp_detach_port(vport);
 	if (IS_ERR(notify)) {
 		genl_set_err(&dp_vport_genl_family, ovs_dp_get_net(dp), 0,
@@ -69,7 +78,28 @@ static int dp_device_event(struct notifier_block *unused, unsigned long event,
 
 	if (!vport)
 		return NOTIFY_DONE;
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+	switch (event) {
+	case NETDEV_UNREGISTER:
+		{
+			if (brc_handle_event_hook)
+				brc_handle_event_hook(dev, NETDEV_UNREGISTER);
+			/* upper_dev_unlink and decrement promisc immediately */
+			ovs_netdev_detach_dev(vport);
 
+			/* schedule vport destroy, dev_put and genl notification */
+			ovs_net = net_generic(dev_net(dev), ovs_net_id);
+			queue_work(system_wq, &ovs_net->dp_notify_work);
+		}
+		break;
+
+	case NETDEV_CHANGENAME:
+		if (vport->port_no != OVSP_LOCAL) {
+			ovs_dp_sysfs_del_if(vport);
+			ovs_dp_sysfs_add_if(vport, NULL);
+		}
+		break;
+#else
 	if (event == NETDEV_UNREGISTER) {
 		/* upper_dev_unlink and decrement promisc immediately */
 		ovs_netdev_detach_dev(vport);
@@ -77,6 +107,7 @@ static int dp_device_event(struct notifier_block *unused, unsigned long event,
 		/* schedule vport destroy, dev_put and genl notification */
 		ovs_net = net_generic(dev_net(dev), ovs_net_id);
 		queue_work(system_wq, &ovs_net->dp_notify_work);
+#endif
 	}
 
 	return NOTIFY_DONE;
