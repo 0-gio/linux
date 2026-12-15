@@ -3,7 +3,6 @@
  *
  * Copyright 2007-2009	Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014  Intel Mobile Communications GmbH
- * Copyright 2017	Intel Deutschland GmbH
  */
 #include <linux/export.h>
 #include <linux/bitops.h>
@@ -144,7 +143,6 @@ static void set_mandatory_flags_band(struct ieee80211_supported_band *sband,
 
 	switch (band) {
 	case NL80211_BAND_5GHZ:
-	case NL80211_BAND_6GHZ:
 		want = 3;
 		for (i = 0; i < sband->n_bitrates; i++) {
 			if (sband->bitrates[i].bitrate == 60 ||
@@ -220,12 +218,7 @@ int cfg80211_validate_key_settings(struct cfg80211_registered_device *rdev,
 				   struct key_params *params, int key_idx,
 				   bool pairwise, const u8 *mac_addr)
 {
-	int max_key_idx = 5;
-
-	if (wiphy_ext_feature_isset(&rdev->wiphy,
-				    NL80211_EXT_FEATURE_BEACON_PROTECTION))
-		max_key_idx = 7;
-	if (key_idx < 0 || key_idx > max_key_idx)
+	if (key_idx < 0 || key_idx > 5)
 		return -EINVAL;
 
 	if (!pairwise && mac_addr && !(rdev->wiphy.flags & WIPHY_FLAG_IBSS_RSN))
@@ -428,8 +421,7 @@ unsigned int ieee80211_get_mesh_hdrlen(struct ieee80211s_hdr *meshhdr)
 EXPORT_SYMBOL(ieee80211_get_mesh_hdrlen);
 
 int ieee80211_data_to_8023_exthdr(struct sk_buff *skb, struct ethhdr *ehdr,
-				  const u8 *addr, enum nl80211_iftype iftype,
-				  bool is_amsdu)
+				  const u8 *addr, enum nl80211_iftype iftype)
 {
 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *) skb->data;
 	struct {
@@ -517,7 +509,7 @@ int ieee80211_data_to_8023_exthdr(struct sk_buff *skb, struct ethhdr *ehdr,
 	skb_copy_bits(skb, hdrlen, &payload, sizeof(payload));
 	tmp.h_proto = payload.proto;
 
-	if (likely((!is_amsdu && ether_addr_equal(payload.hdr, rfc1042_header) &&
+	if (likely((ether_addr_equal(payload.hdr, rfc1042_header) &&
 		    tmp.h_proto != htons(ETH_P_AARP) &&
 		    tmp.h_proto != htons(ETH_P_IPX)) ||
 		   ether_addr_equal(payload.hdr, bridge_tunnel_header)))
@@ -776,9 +768,6 @@ void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
 		remaining = skb->len - offset;
 		if (subframe_len > remaining)
 			goto purge;
-		/* mitigate A-MSDU aggregation injection attacks */
-		if (ether_addr_equal(eth.h_dest, rfc1042_header))
-			goto purge;
 
 		offset += sizeof(struct ethhdr);
 		last = remaining <= subframe_len + padding;
@@ -944,6 +933,7 @@ void cfg80211_process_wdev_events(struct wireless_dev *wdev)
 {
 	struct cfg80211_event *ev;
 	unsigned long flags;
+	const u8 *bssid = NULL;
 
 	spin_lock_irqsave(&wdev->event_lock, flags);
 	while (!list_empty(&wdev->event_list)) {
@@ -955,10 +945,15 @@ void cfg80211_process_wdev_events(struct wireless_dev *wdev)
 		wdev_lock(wdev);
 		switch (ev->type) {
 		case EVENT_CONNECT_RESULT:
+			if (!is_zero_ether_addr(ev->cr.bssid))
+				bssid = ev->cr.bssid;
 			__cfg80211_connect_result(
-				wdev->netdev,
-				&ev->cr,
-				ev->cr.status == WLAN_STATUS_SUCCESS);
+				wdev->netdev, bssid,
+				ev->cr.req_ie, ev->cr.req_ie_len,
+				ev->cr.resp_ie, ev->cr.resp_ie_len,
+				ev->cr.status,
+				ev->cr.status == WLAN_STATUS_SUCCESS,
+				ev->cr.bss);
 			break;
 		case EVENT_ROAMED:
 			__cfg80211_roamed(wdev, ev->rm.bss, ev->rm.req_ie,
@@ -1051,9 +1046,6 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 		case NL80211_IFTYPE_MESH_POINT:
 			/* mesh should be handled? */
 			break;
-		case NL80211_IFTYPE_OCB:
-			cfg80211_leave_ocb(rdev, dev);
-			break;
 		default:
 			break;
 		}
@@ -1110,7 +1102,7 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 	return err;
 }
 
-static u32 cfg80211_calculate_bitrate_dmg(struct rate_info *rate)
+static u32 cfg80211_calculate_bitrate_60g(struct rate_info *rate)
 {
 	static const u32 __mcs2bitrate[] = {
 		/* control PHY */
@@ -1155,40 +1147,6 @@ static u32 cfg80211_calculate_bitrate_dmg(struct rate_info *rate)
 		return 0;
 
 	return __mcs2bitrate[rate->mcs];
-}
-
-static u32 cfg80211_calculate_bitrate_edmg(struct rate_info *rate)
-{
-	static const u32 __mcs2bitrate[] = {
-		/* control PHY */
-		[0] =   275,
-		/* SC PHY */
-		[1] =  3850,
-		[2] =  7700,
-		[3] =  9625,
-		[4] = 11550,
-		[5] = 12512, /* 1251.25 mbps */
-		[6] = 13475,
-		[7] = 15400,
-		[8] = 19250,
-		[9] = 23100,
-		[10] = 25025,
-		[11] = 26950,
-		[12] = 30800,
-		[13] = 38500,
-		[14] = 46200,
-		[15] = 50050,
-		[16] = 53900,
-		[17] = 57750,
-		[18] = 69300,
-		[19] = 75075,
-		[20] = 80850,
-	};
-
-	if (WARN_ON_ONCE(rate->mcs >= ARRAY_SIZE(__mcs2bitrate)))
-		return 0;
-
-	return __mcs2bitrate[rate->mcs] * rate->n_bonded_ch;
 }
 
 static u32 cfg80211_calculate_bitrate_vht(struct rate_info *rate)
@@ -1275,85 +1233,6 @@ static u32 cfg80211_calculate_bitrate_vht(struct rate_info *rate)
 	return (bitrate + 50000) / 100000;
 }
 
-static u32 cfg80211_calculate_bitrate_he(struct rate_info *rate)
-{
-#define SCALE 2048
-	u16 mcs_divisors[12] = {
-		34133, /* 16.666666... */
-		17067, /*  8.333333... */
-		11378, /*  5.555555... */
-		 8533, /*  4.166666... */
-		 5689, /*  2.777777... */
-		 4267, /*  2.083333... */
-		 3923, /*  1.851851... */
-		 3413, /*  1.666666... */
-		 2844, /*  1.388888... */
-		 2560, /*  1.250000... */
-		 2276, /*  1.111111... */
-		 2048, /*  1.000000... */
-	};
-	u32 rates_160M[3] = { 960777777, 907400000, 816666666 };
-	u32 rates_969[3] =  { 480388888, 453700000, 408333333 };
-	u32 rates_484[3] =  { 229411111, 216666666, 195000000 };
-	u32 rates_242[3] =  { 114711111, 108333333,  97500000 };
-	u32 rates_106[3] =  {  40000000,  37777777,  34000000 };
-	u32 rates_52[3]  =  {  18820000,  17777777,  16000000 };
-	u32 rates_26[3]  =  {   9411111,   8888888,   8000000 };
-	u64 tmp;
-	u32 result;
-
-	if (WARN_ON_ONCE(rate->mcs > 11))
-		return 0;
-
-	if (WARN_ON_ONCE(rate->he_gi > NL80211_RATE_INFO_HE_GI_3_2))
-		return 0;
-	if (WARN_ON_ONCE(rate->he_ru_alloc >
-			 NL80211_RATE_INFO_HE_RU_ALLOC_2x996))
-		return 0;
-	if (WARN_ON_ONCE(rate->nss < 1 || rate->nss > 8))
-		return 0;
-
-	if (rate->bw == RATE_INFO_BW_160)
-		result = rates_160M[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_80 ||
-		 (rate->bw == RATE_INFO_BW_HE_RU &&
-		  rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_996))
-		result = rates_969[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_40 ||
-		 (rate->bw == RATE_INFO_BW_HE_RU &&
-		  rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_484))
-		result = rates_484[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_20 ||
-		 (rate->bw == RATE_INFO_BW_HE_RU &&
-		  rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_242))
-		result = rates_242[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_HE_RU &&
-		 rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_106)
-		result = rates_106[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_HE_RU &&
-		 rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_52)
-		result = rates_52[rate->he_gi];
-	else if (rate->bw == RATE_INFO_BW_HE_RU &&
-		 rate->he_ru_alloc == NL80211_RATE_INFO_HE_RU_ALLOC_26)
-		result = rates_26[rate->he_gi];
-	else if (WARN(1, "invalid HE MCS: bw:%d, ru:%d\n",
-		      rate->bw, rate->he_ru_alloc))
-		return 0;
-
-	/* now scale to the appropriate MCS */
-	tmp = result;
-	tmp *= SCALE;
-	do_div(tmp, mcs_divisors[rate->mcs]);
-	result = tmp;
-
-	/* and take NSS, DCM into account */
-	result = (result * rate->nss) / 8;
-	if (rate->he_dcm)
-		result /= 2;
-
-	return result;
-}
-
 u32 cfg80211_calculate_bitrate(struct rate_info *rate)
 {
 	int modulation, streams, bitrate;
@@ -1361,14 +1240,10 @@ u32 cfg80211_calculate_bitrate(struct rate_info *rate)
 	if (!(rate->flags & RATE_INFO_FLAGS_MCS) &&
 	    !(rate->flags & RATE_INFO_FLAGS_VHT_MCS))
 		return rate->legacy;
-	if (rate->flags & RATE_INFO_FLAGS_DMG)
-		return cfg80211_calculate_bitrate_dmg(rate);
-	if (rate->flags & RATE_INFO_FLAGS_EDMG)
-		return cfg80211_calculate_bitrate_edmg(rate);
+	if (rate->flags & RATE_INFO_FLAGS_60G)
+		return cfg80211_calculate_bitrate_60g(rate);
 	if (rate->flags & RATE_INFO_FLAGS_VHT_MCS)
 		return cfg80211_calculate_bitrate_vht(rate);
-	if (rate->flags & RATE_INFO_FLAGS_HE_MCS)
-		return cfg80211_calculate_bitrate_he(rate);
 
 	/* the formula below does only work for MCS values smaller than 32 */
 	if (WARN_ON_ONCE(rate->mcs >= 32))
@@ -1538,9 +1413,6 @@ bool ieee80211_operating_class_to_band(u8 operating_class,
 	case 115 ... 127:
 	case 128 ... 130:
 		*band = NL80211_BAND_5GHZ;
-		return true;
-	case 131 ... 135:
-		*band = NL80211_BAND_6GHZ;
 		return true;
 	case 81:
 	case 82:
@@ -1766,20 +1638,29 @@ int cfg80211_iter_combinations(struct wiphy *wiphy,
 			}
 		}
 
-		if (radar_detect != (c->radar_detect_widths & radar_detect))
+		if (radar_detect != (c->radar_detect_widths & radar_detect)) {
+			pr_debug("combination %u, radar detect_widths 0x%02x",
+				 i, c->radar_detect_widths);
 			goto cont;
+		}
 
 		if (radar_detect && c->radar_detect_regions &&
-		    !(c->radar_detect_regions & BIT(region)))
+		    !(c->radar_detect_regions & BIT(region))) {
+			pr_debug("radar_detect_regions 0x%x, region %d)",
+				 c->radar_detect_regions, region);
 			goto cont;
+		}
 
 		/* Finally check that all iftypes that we're currently
 		 * using are actually part of this combination. If they
 		 * aren't then we can't use this combination and have
 		 * to continue to the next.
 		 */
-		if ((all_iftypes & used_iftypes) != used_iftypes)
+		if ((all_iftypes & used_iftypes) != used_iftypes) {
+			pr_debug("all_iftypes 0x%02x, used_iftypes 0x%02x",
+				 all_iftypes, used_iftypes);
 			goto cont;
+		}
 
 		/* This combination covered all interface types and
 		 * supported the requested numbers, so we're good.
@@ -1814,8 +1695,10 @@ int cfg80211_check_combinations(struct wiphy *wiphy,
 					 cfg80211_iter_sum_ifcombs, &num);
 	if (err)
 		return err;
-	if (num == 0)
+	if (num == 0) {
+		pr_debug("No suitable interface combination found\n");
 		return -EBUSY;
+	}
 
 	return 0;
 }

@@ -50,23 +50,6 @@
  *	SOL_IP control messages.
  */
 
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-static void ip_cmsg_recv_ti_pktinfo(struct msghdr *msg, struct sk_buff *skb)
-{
-	struct ti_pktinfo info;
-	struct ethhdr *ehdr;
-# ifdef CONFIG_TI_META_DATA
-	info.ifcpe_side = skb->ti_meta_info;
-# endif
-	ehdr = eth_hdr(skb);
-	memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
-# ifdef CONFIG_TI_META_DATA
-	skb->ti_meta_info=0;
-# endif
-	put_cmsg(msg, SOL_IP, TI_IP_PKTINFO, sizeof(info), &info);
-}
-#endif
-
 static void ip_cmsg_recv_pktinfo(struct msghdr *msg, struct sk_buff *skb)
 {
 	struct in_pktinfo info = *PKTINFO_SKB_CB(skb);
@@ -233,18 +216,8 @@ void ip_cmsg_recv_offset(struct msghdr *msg, struct sk_buff *skb,
 			return;
 	}
 
-	if (flags & IP_CMSG_CHECKSUM)  {
+	if (flags & IP_CMSG_CHECKSUM)
 		ip_cmsg_recv_checksum(msg, skb, tlen, offset);
-
-		flags &= ~IP_CMSG_CHECKSUM;
-		if (!flags)
-			return;
-	}
-
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	if (flags & TI_IP_CMSG_PKTINFO)
-		ip_cmsg_recv_ti_pktinfo(msg, skb);
-#endif
 }
 EXPORT_SYMBOL(ip_cmsg_recv_offset);
 
@@ -325,27 +298,7 @@ int ip_cmsg_send(struct sock *sk, struct msghdr *msg, struct ipcm_cookie *ipc,
 			ipc->tos = val;
 			ipc->priority = rt_tos2priority(ipc->tos);
 			break;
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-		case TI_IP_PKTINFO:
-		{
-			printk("TI_IP_PKTINFO option is off\n");
-			return -EINVAL;
-		}
-#endif
-#ifdef CONFIG_TI_META_DATA
-		case TI_IP_META_DATA:
-		{
-			unsigned int* ptr_meta_info;
-			if (cmsg->cmsg_len != CMSG_LEN(sizeof(unsigned int)))
-				return -EINVAL;
-			ptr_meta_info = (unsigned int *)CMSG_DATA(cmsg);
-			ipc->ti_meta_info = *ptr_meta_info;
-#ifdef CONFIG_TI_META_DATA_CONSOLE_DUMP
-			printk ("Received Meta-Data:0x%x\n", ipc->ti_meta_info);
-#endif /* CONFIG_TI_META_DATA_CONSOLE_DUMP */
-			break;
-		}
-#endif /* CONFIG_TI_META_DATA */
+
 		default:
 			return -EINVAL;
 		}
@@ -660,9 +613,6 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 	case IP_MULTICAST_LOOP:
 	case IP_RECVORIGDSTADDR:
 	case IP_CHECKSUM:
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	case TI_IP_PKTINFO:
-#endif
 		if (optlen >= sizeof(int)) {
 			if (get_user(val, (int __user *) optval))
 				return -EFAULT;
@@ -726,14 +676,6 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 		else
 			inet->cmsg_flags &= ~IP_CMSG_PKTINFO;
 		break;
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	case TI_IP_PKTINFO:
-		if (val)
-			inet->cmsg_flags |= TI_IP_CMSG_PKTINFO;
-		else
-			inet->cmsg_flags &= ~TI_IP_CMSG_PKTINFO;
-		break;
-#endif
 	case IP_RECVTTL:
 		if (val)
 			inet->cmsg_flags |=  IP_CMSG_TTL;
@@ -1028,7 +970,7 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 			mreq.imr_multiaddr.s_addr = mreqs.imr_multiaddr;
 			mreq.imr_address.s_addr = mreqs.imr_interface;
 			mreq.imr_ifindex = 0;
-			err = ip_mc_join_group(sk, &mreq);
+			err = ip_mc_join_group_ssm(sk, &mreq, MCAST_INCLUDE);
 			if (err && err != -EADDRINUSE)
 				break;
 			omode = MCAST_INCLUDE;
@@ -1105,7 +1047,7 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 			mreq.imr_multiaddr = psin->sin_addr;
 			mreq.imr_address.s_addr = 0;
 			mreq.imr_ifindex = greqs.gsr_interface;
-			err = ip_mc_join_group(sk, &mreq);
+			err = ip_mc_join_group_ssm(sk, &mreq, MCAST_INCLUDE);
 			if (err && err != -EADDRINUSE)
 				break;
 			greqs.gsr_interface = mreq.imr_ifindex;
@@ -1405,11 +1347,6 @@ static int do_ip_getsockopt(struct sock *sk, int level, int optname,
 	case IP_PKTINFO:
 		val = (inet->cmsg_flags & IP_CMSG_PKTINFO) != 0;
 		break;
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	case TI_IP_PKTINFO:
-		val = (inet->cmsg_flags & TI_IP_CMSG_PKTINFO) != 0;
-		break;
-#endif
 	case IP_RECVTTL:
 		val = (inet->cmsg_flags & IP_CMSG_TTL) != 0;
 		break;
@@ -1551,12 +1488,6 @@ static int do_ip_getsockopt(struct sock *sk, int level, int optname,
 			info.ipi_ifindex = inet->mc_index;
 			put_cmsg(&msg, SOL_IP, IP_PKTINFO, sizeof(info), &info);
 		}
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-		if (inet->cmsg_flags & TI_IP_CMSG_PKTINFO) {
-			printk("TI_IP_PKTINFO option is close in this mode\n");
-			return -ENOPROTOOPT;
-		}
-#endif
 		if (inet->cmsg_flags & IP_CMSG_TTL) {
 			int hlim = inet->mc_ttl;
 			put_cmsg(&msg, SOL_IP, IP_TTL, sizeof(hlim), &hlim);

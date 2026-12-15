@@ -149,6 +149,11 @@ void default_teardown_msi_irqs(struct pci_dev *dev)
 
 void __weak arch_teardown_msi_irqs(struct pci_dev *dev)
 {
+	struct msi_controller *chip = dev->bus->msi;
+
+	if (chip && chip->teardown_irqs)
+		return chip->teardown_irqs(chip, dev);
+
 	return default_teardown_msi_irqs(dev);
 }
 
@@ -1581,25 +1586,3 @@ struct irq_domain *pci_msi_get_device_domain(struct pci_dev *pdev)
 	return dom;
 }
 #endif /* CONFIG_PCI_MSI_IRQ_DOMAIN */
-
-#ifdef CONFIG_INTEL_PCI_MULTI_MSI
-void pci_enable_multi_msi_support(struct pci_dev *dev)
-{
-	dev->mmsi_support = 1;
-	dev_info(&dev->dev, "Multi MSI support enabled\n");
-}
-EXPORT_SYMBOL(pci_enable_multi_msi_support);
-
-void pci_disable_multi_msi_support(struct pci_dev *dev)
-{
-	dev->mmsi_support = 0;
-	dev_info(&dev->dev, "Multi MSI support disabled\n");
-}
-EXPORT_SYMBOL(pci_disable_multi_msi_support);
-
-int pci_multi_msi_support_enabled(struct pci_dev *dev)
-{
-	return dev->mmsi_support;
-}
-EXPORT_SYMBOL(pci_multi_msi_support_enabled);
-#endif /* CONFIG_INTEL_PCI_MULTI_MSI */

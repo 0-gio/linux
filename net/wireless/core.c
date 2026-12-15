@@ -3,8 +3,7 @@
  *
  * Copyright 2006-2010		Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014  Intel Mobile Communications GmbH
- * Copyright 2015-2017	Intel Deutschland GmbH
- * Copyright (C) 2018 Intel Corporation
+ * Copyright 2015	Intel Deutschland GmbH
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -40,6 +39,7 @@ MODULE_ALIAS_GENL_FAMILY(NL80211_GENL_NAME);
 
 /* RCU-protected (and RTNL for writers) */
 LIST_HEAD(cfg80211_rdev_list);
+EXPORT_SYMBOL(cfg80211_rdev_list);
 int cfg80211_rdev_list_generation;
 
 /* for debugfs */
@@ -361,38 +361,6 @@ static void cfg80211_sched_scan_stop_wk(struct work_struct *work)
 	rtnl_unlock();
 }
 
-static void cfg80211_propagate_radar_detect_wk(struct work_struct *work)
-{
-	struct cfg80211_registered_device *rdev;
-
-	rdev = container_of(work, struct cfg80211_registered_device,
-			    propagate_radar_detect_wk);
-
-	rtnl_lock();
-
-	regulatory_propagate_dfs_state(&rdev->wiphy, &rdev->radar_chandef,
-				       NL80211_DFS_UNAVAILABLE,
-				       NL80211_RADAR_DETECTED);
-
-	rtnl_unlock();
-}
-
-static void cfg80211_propagate_cac_done_wk(struct work_struct *work)
-{
-	struct cfg80211_registered_device *rdev;
-
-	rdev = container_of(work, struct cfg80211_registered_device,
-			    propagate_cac_done_wk);
-
-	rtnl_lock();
-
-	regulatory_propagate_dfs_state(&rdev->wiphy, &rdev->cac_done_chandef,
-				       NL80211_DFS_AVAILABLE,
-				       NL80211_RADAR_CAC_FINISHED);
-
-	rtnl_unlock();
-}
-
 /* exported functions */
 
 struct wiphy *wiphy_new_nm(const struct cfg80211_ops *ops, int sizeof_priv,
@@ -473,6 +441,8 @@ use_default_name:
 		}
 	}
 
+	rdev->scan_expire_time = IEEE80211_SCAN_RESULT_EXPIRE;
+
 	INIT_LIST_HEAD(&rdev->wiphy.wdev_list);
 	INIT_LIST_HEAD(&rdev->beacon_registrations);
 	spin_lock_init(&rdev->beacon_registrations_lock);
@@ -498,9 +468,6 @@ use_default_name:
 	spin_lock_init(&rdev->destroy_list_lock);
 	INIT_WORK(&rdev->destroy_work, cfg80211_destroy_iface_wk);
 	INIT_WORK(&rdev->sched_scan_stop_wk, cfg80211_sched_scan_stop_wk);
-	INIT_WORK(&rdev->propagate_radar_detect_wk,
-		  cfg80211_propagate_radar_detect_wk);
-	INIT_WORK(&rdev->propagate_cac_done_wk, cfg80211_propagate_cac_done_wk);
 
 #ifdef CONFIG_CFG80211_DEFAULT_PS
 	rdev->wiphy.flags |= WIPHY_FLAG_PS_ON_BY_DEFAULT;
@@ -574,9 +541,9 @@ static int wiphy_verify_combinations(struct wiphy *wiphy)
 				CFG80211_MAX_NUM_DIFFERENT_CHANNELS))
 			return -EINVAL;
 
-		/* DFS only works on one channel. */
+		/* Two different channels allowed by WLAN driver during CSA */
 		if (WARN_ON(c->radar_detect_widths &&
-			    (c->num_different_channels > 1)))
+			    (c->num_different_channels > 2)))
 			return -EINVAL;
 
 		if (WARN_ON(!c->n_limits))
@@ -654,34 +621,6 @@ int wiphy_register(struct wiphy *wiphy)
 		     !rdev->ops->add_nan_func || !rdev->ops->del_nan_func)))
 		return -EINVAL;
 
-	if (WARN_ON(wiphy->pmsr_capa && !wiphy->pmsr_capa->ftm.supported))
-		return -EINVAL;
-
-	if (wiphy->pmsr_capa && wiphy->pmsr_capa->ftm.supported) {
-		if (WARN_ON(!wiphy->pmsr_capa->ftm.asap &&
-			    !wiphy->pmsr_capa->ftm.non_asap))
-			return -EINVAL;
-		if (WARN_ON(!wiphy->pmsr_capa->ftm.preambles ||
-			    !wiphy->pmsr_capa->ftm.bandwidths))
-			return -EINVAL;
-		if (WARN_ON(wiphy->pmsr_capa->ftm.preambles &
-				~(BIT(NL80211_PREAMBLE_LEGACY) |
-				  BIT(NL80211_PREAMBLE_HT) |
-				  BIT(NL80211_PREAMBLE_VHT) |
-				  BIT(NL80211_PREAMBLE_DMG))))
-			return -EINVAL;
-		if (WARN_ON(wiphy->pmsr_capa->ftm.bandwidths &
-				~(BIT(NL80211_CHAN_WIDTH_20_NOHT) |
-				  BIT(NL80211_CHAN_WIDTH_20) |
-				  BIT(NL80211_CHAN_WIDTH_40) |
-				  BIT(NL80211_CHAN_WIDTH_80) |
-				  BIT(NL80211_CHAN_WIDTH_80P80) |
-				  BIT(NL80211_CHAN_WIDTH_160) |
-				  BIT(NL80211_CHAN_WIDTH_5) |
-				  BIT(NL80211_CHAN_WIDTH_10))))
-			return -EINVAL;
-	}
-
 	/*
 	 * if a wiphy has unsupported modes for regulatory channel enforcement,
 	 * opt-out of enforcement checking
@@ -753,8 +692,6 @@ int wiphy_register(struct wiphy *wiphy)
 
 	/* sanity check supported bands/channels */
 	for (band = 0; band < NUM_NL80211_BANDS; band++) {
-		u16 types = 0;
-
 		sband = wiphy->bands[band];
 		if (!sband)
 			continue;
@@ -797,23 +734,6 @@ int wiphy_register(struct wiphy *wiphy)
 			sband->channels[i].orig_mpwr =
 				sband->channels[i].max_power;
 			sband->channels[i].band = band;
-		}
-
-		for (i = 0; i < sband->n_iftype_data; i++) {
-			const struct ieee80211_sband_iftype_data *iftd;
-
-			iftd = &sband->iftype_data[i];
-
-			if (WARN_ON(!iftd->types_mask))
-				return -EINVAL;
-			if (WARN_ON(types & iftd->types_mask))
-				return -EINVAL;
-
-			/* at least one piece of information must be present */
-			if (WARN_ON(!iftd->he_cap.has_he))
-				return -EINVAL;
-
-			types |= iftd->types_mask;
 		}
 
 		have_band = true;
@@ -981,8 +901,6 @@ void wiphy_unregister(struct wiphy *wiphy)
 	flush_work(&rdev->destroy_work);
 	flush_work(&rdev->sched_scan_stop_wk);
 	flush_work(&rdev->mlme_unreg_wk);
-	flush_work(&rdev->propagate_radar_detect_wk);
-	flush_work(&rdev->propagate_cac_done_wk);
 
 #ifdef CONFIG_PM
 	if (rdev->wiphy.wowlan_config && rdev->ops->set_wakeup)
@@ -1051,6 +969,12 @@ void cfg80211_unregister_wdev(struct wireless_dev *wdev)
 }
 EXPORT_SYMBOL(cfg80211_unregister_wdev);
 
+struct workqueue_struct *cfg80211_get_cfg80211_wq(void)
+{
+	return cfg80211_wq;
+}
+EXPORT_SYMBOL(cfg80211_get_cfg80211_wq);
+
 static const struct device_type wiphy_type = {
 	.name	= "wlan",
 };
@@ -1073,8 +997,6 @@ void __cfg80211_leave(struct cfg80211_registered_device *rdev,
 
 	ASSERT_RTNL();
 	ASSERT_WDEV_LOCK(wdev);
-
-	cfg80211_pmsr_wdev_down(wdev);
 
 	switch (wdev->iftype) {
 	case NL80211_IFTYPE_ADHOC:
@@ -1183,9 +1105,6 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		spin_lock_init(&wdev->event_lock);
 		INIT_LIST_HEAD(&wdev->mgmt_registrations);
 		spin_lock_init(&wdev->mgmt_registrations_lock);
-		INIT_LIST_HEAD(&wdev->pmsr_list);
-		spin_lock_init(&wdev->pmsr_lock);
-		INIT_WORK(&wdev->pmsr_free_wk, cfg80211_pmsr_free_wk);
 
 		wdev->identifier = ++rdev->wdev_id;
 		list_add_rcu(&wdev->list, &rdev->wiphy.wdev_list);
@@ -1215,8 +1134,6 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		     wdev->iftype == NL80211_IFTYPE_P2P_CLIENT ||
 		     wdev->iftype == NL80211_IFTYPE_ADHOC) && !wdev->use_4addr)
 			dev->priv_flags |= IFF_DONT_BRIDGE;
-
-		INIT_WORK(&wdev->disconnect_wk, cfg80211_autodisconnect_wk);
 
 		nl80211_notify_iface(rdev, wdev, NL80211_CMD_NEW_INTERFACE);
 		break;
@@ -1306,7 +1223,6 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 #ifdef CONFIG_CFG80211_WEXT
 			kzfree(wdev->wext.keys);
 #endif
-			flush_work(&wdev->disconnect_wk);
 		}
 		/*
 		 * synchronise (so that we won't find this netdev
@@ -1411,7 +1327,7 @@ out_fail_sysfs:
 out_fail_pernet:
 	return err;
 }
-fs_initcall(cfg80211_init);
+subsys_initcall(cfg80211_init);
 
 static void __exit cfg80211_exit(void)
 {

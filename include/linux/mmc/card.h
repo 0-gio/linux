@@ -13,7 +13,6 @@
 #include <linux/device.h>
 #include <linux/mmc/core.h>
 #include <linux/mod_devicetable.h>
-#include <linux/genhd.h>
 
 struct mmc_cid {
 	unsigned int		manfid;
@@ -560,7 +559,4 @@ extern void mmc_unregister_driver(struct mmc_driver *);
 extern void mmc_fixup_device(struct mmc_card *card,
 			     const struct mmc_fixup *table);
 
-#ifdef CONFIG_TFFS_PANIC_LOG
-struct mmc_host *mmc_blk_get_host(struct gendisk *disk);
-#endif
 #endif /* LINUX_MMC_CARD_H */

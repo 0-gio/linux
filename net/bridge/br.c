@@ -23,10 +23,6 @@
 
 #include "br_private.h"
 
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
-
 /*
  * Handle changes in state of network devices enslaved to a bridge.
  *
@@ -40,13 +36,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_bridge *br;
 	bool changed_addr;
 	int err;
-
-#ifdef CONFIG_TI_UNMANAGED_BRIDGE
-	if (ti_unmanaged_bridge_handler(dev, event) == 0)
-	{
-		return NOTIFY_DONE;
-	}
-#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* register of bridge completed, add sysfs entries */
 	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
@@ -63,7 +52,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 
 	switch (event) {
 	case NETDEV_CHANGEMTU:
-		br_mtu_auto_adjust(br);
+		dev_set_mtu(br->dev, br_min_mtu(br));
 		break;
 
 	case NETDEV_CHANGEADDR:
@@ -242,16 +231,18 @@ static int __init br_init(void)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
+#ifdef CONFIG_MCAST_SNOOPING
+	br_mcast_snoop_init();
+#endif
+
 #if IS_MODULE(CONFIG_BRIDGE_NETFILTER)
 	pr_info("bridge: filtering via arp/ip/ip6tables is no longer available "
 		"by default. Update your scripts to load br_netfilter if you "
 		"need this.\n");
 #endif
 
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	br_mcast_snoop_init();
-#endif
 	return 0;
+
 err_out6:
 	br_netlink_fini();
 err_out5:
@@ -286,7 +277,7 @@ static void __exit br_deinit(void)
 	br_fdb_test_addr_hook = NULL;
 #endif
 	br_fdb_fini();
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
+#ifdef CONFIG_MCAST_SNOOPING
 	br_mcast_snoop_deinit();
 #endif
 }

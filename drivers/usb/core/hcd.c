@@ -1639,7 +1639,7 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
 #ifdef AVM_USB_TRACE
 	avm_usb_trace_submit(hcd, urb);
 #endif
-	
+
 	/* NOTE requirements on root-hub callers (usbfs and the hub
 	 * driver, for now):  URBs' urb->transfer_buffer must be
 	 * valid and usb_buffer_{sync,unmap}() not be needed, since

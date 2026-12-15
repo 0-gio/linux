@@ -150,16 +150,6 @@ struct qcom_smp2p {
 	struct list_head outbound;
 };
 
-#define SMP2PLOG_SIZE 256
-
-struct smp2p_log {
-	u64 timestamp;
-	u32 value;
-	u32 last_value;
-	u32 status;
-} smp2pintr[SMP2PLOG_SIZE];
-unsigned int smp2pintrindex;
-
 static void qcom_smp2p_kick(struct qcom_smp2p *smp2p)
 {
 	/* Make sure any updated data is written before the kick */
@@ -224,13 +214,6 @@ static irqreturn_t qcom_smp2p_intr(int irq, void *data)
 		val = readl(entry->value);
 
 		status = val ^ entry->last_value;
-		smp2pintr[smp2pintrindex].timestamp =
-				ktime_to_ms(ktime_get());
-		smp2pintr[smp2pintrindex].value = val;
-		smp2pintr[smp2pintrindex].last_value = entry->last_value;
-		smp2pintr[smp2pintrindex++].status = status;
-		smp2pintrindex &= (SMP2PLOG_SIZE - 1);
-
 		entry->last_value = val;
 
 		/* No changes of this entry? */
@@ -331,16 +314,15 @@ static int qcom_smp2p_inbound_entry(struct qcom_smp2p *smp2p,
 static int smp2p_update_bits(void *data, u32 mask, u32 value)
 {
 	struct smp2p_entry *entry = data;
-	unsigned long flags;
 	u32 orig;
 	u32 val;
 
-	spin_lock_irqsave(&entry->lock, flags);
+	spin_lock(&entry->lock);
 	val = orig = readl(entry->value);
 	val &= ~mask;
 	val |= value;
 	writel(val, entry->value);
-	spin_unlock_irqrestore(&entry->lock, flags);
+	spin_unlock(&entry->lock);
 
 	if (val != orig)
 		qcom_smp2p_kick(entry->smp2p);
@@ -573,8 +555,7 @@ static int qcom_smp2p_remove(struct platform_device *pdev)
 		qcom_smem_state_unregister(entry->state);
 
 	smp2p->out->valid_entries = 0;
-	memset(smp2pintr, 0, sizeof(struct smp2p_log) * SMP2PLOG_SIZE);
-	smp2pintrindex = 0;
+
 	return 0;
 }
 

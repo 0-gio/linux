@@ -202,10 +202,4 @@ source "drivers/hwtracing/intel_th/Kconfig"
 
 source "drivers/fpga/Kconfig"
 
-source "drivers/mrpc/Kconfig"
-
-source "drivers/avm-prom/Kconfig"
-
-source "drivers/avm-hw-config/Kconfig"
-
 endmenu

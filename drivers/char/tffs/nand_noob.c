@@ -2212,10 +2212,10 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 	offset		 = entry_offs + read_len;
 	// Always read to page boundaries.
 	while (offset < end_offs) {
-		read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 		if (bad_page_i < blk->num_bad_pages && offset == blk->bad_pages[bad_page_i]) {
 			offset += read_len;
 			end_offs += ctx->buffer_size;
+			read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 			bad_page_i++;
 			continue;
 		}
@@ -2228,6 +2228,7 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 		}
 		offset += read_len;
 		tmp_crc	 = crc32_be(tmp_crc, ctx->rw_buffer, read_len);
+		read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
 	};
 
 	if (result || tmp_crc != hdr_crc) {

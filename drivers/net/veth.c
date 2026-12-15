@@ -23,6 +23,9 @@
 #define DRV_NAME	"veth"
 #define DRV_VERSION	"1.0"
 
+#define MIN_MTU 68		/* Min L3 MTU */
+#define MAX_MTU 65535		/* Max L3 MTU (arbitrary) */
+
 struct pcpu_vstats {
 	u64			packets;
 	u64			bytes;
@@ -130,7 +133,18 @@ drop:
 	rcu_read_unlock();
 	return NETDEV_TX_OK;
 }
+#if IS_ENABLED(CONFIG_PPA)
+extern int32_t (*ppa_if_ops_veth_xmit_fn)(struct net_device *dev);
 
+static int32_t ppa_if_dev_is_veth(struct net_device *netdev)
+{
+	int ret = 0;
+
+	ret = (veth_xmit == netdev->netdev_ops->ndo_start_xmit) ? 1 : 0;
+
+	return ret;
+}
+#endif
 /*
  * general routines
  */
@@ -213,9 +227,17 @@ static int veth_close(struct net_device *dev)
 	return 0;
 }
 
-static int is_valid_veth_mtu(int mtu)
+static int is_valid_veth_mtu(int new_mtu)
 {
-	return mtu >= ETH_MIN_MTU && mtu <= ETH_MAX_MTU;
+	return new_mtu >= MIN_MTU && new_mtu <= MAX_MTU;
+}
+
+static int veth_change_mtu(struct net_device *dev, int new_mtu)
+{
+	if (!is_valid_veth_mtu(new_mtu))
+		return -EINVAL;
+	dev->mtu = new_mtu;
+	return 0;
 }
 
 static int veth_dev_init(struct net_device *dev)
@@ -289,6 +311,7 @@ static const struct net_device_ops veth_netdev_ops = {
 	.ndo_open            = veth_open,
 	.ndo_stop            = veth_close,
 	.ndo_start_xmit      = veth_xmit,
+	.ndo_change_mtu      = veth_change_mtu,
 	.ndo_get_stats64     = veth_get_stats64,
 	.ndo_set_rx_mode     = veth_set_multicast_list,
 	.ndo_set_mac_address = eth_mac_addr,
@@ -325,7 +348,6 @@ static void veth_setup(struct net_device *dev)
 			       NETIF_F_HW_VLAN_CTAG_RX |
 			       NETIF_F_HW_VLAN_STAG_RX);
 	dev->destructor = veth_dev_free;
-	dev->max_mtu = ETH_MAX_MTU;
 
 	dev->hw_features = VETH_FEATURES;
 	dev->hw_enc_features = VETH_FEATURES;
@@ -524,11 +546,17 @@ static struct rtnl_link_ops veth_link_ops = {
 
 static __init int veth_init(void)
 {
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_if_ops_veth_xmit_fn = ppa_if_dev_is_veth;
+#endif
 	return rtnl_link_register(&veth_link_ops);
 }
 
 static __exit void veth_exit(void)
 {
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_if_ops_veth_xmit_fn = NULL;
+#endif
 	rtnl_link_unregister(&veth_link_ops);
 }
 

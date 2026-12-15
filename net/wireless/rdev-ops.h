@@ -135,19 +135,6 @@ rdev_set_default_mgmt_key(struct cfg80211_registered_device *rdev,
 	return ret;
 }
 
-static inline int
-rdev_set_default_beacon_key(struct cfg80211_registered_device *rdev,
-			    struct net_device *netdev, u8 key_index)
-{
-	int ret;
-
-	trace_rdev_set_default_beacon_key(&rdev->wiphy, netdev, key_index);
-	ret = rdev->ops->set_default_beacon_key(&rdev->wiphy, netdev,
-						key_index);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
 static inline int rdev_start_ap(struct cfg80211_registered_device *rdev,
 				struct net_device *dev,
 				struct cfg80211_ap_settings *settings)
@@ -775,6 +762,14 @@ static inline int rdev_set_antenna(struct cfg80211_registered_device *rdev,
 	return ret;
 }
 
+static inline bool rdev_is_all_iface_idle(struct cfg80211_registered_device *rdev)
+{
+	if (!rdev->ops->is_all_iface_idle)
+		return true;
+
+	return rdev->ops->is_all_iface_idle(&rdev->wiphy);
+}
+
 static inline int rdev_get_antenna(struct cfg80211_registered_device *rdev,
 				   u32 *tx_ant, u32 *rx_ant)
 {
@@ -1104,19 +1099,6 @@ rdev_tdls_cancel_channel_switch(struct cfg80211_registered_device *rdev,
 }
 
 static inline int
-rdev_set_fils_aad(struct cfg80211_registered_device *rdev,
-		  struct net_device *dev, struct cfg80211_fils_aad *fils_aad)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_set_fils_aad(&rdev->wiphy, dev, fils_aad);
-	if (rdev->ops->set_fils_aad)
-		ret = rdev->ops->set_fils_aad(&rdev->wiphy, dev, fils_aad);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-
-	return ret;
-}
-static inline int
 rdev_start_radar_detection(struct cfg80211_registered_device *rdev,
 			   struct net_device *dev,
 			   struct cfg80211_chan_def *chandef,
@@ -1159,85 +1141,4 @@ rdev_set_coalesce(struct cfg80211_registered_device *rdev,
 	trace_rdev_return_int(&rdev->wiphy, ret);
 	return ret;
 }
-
-static inline int
-rdev_external_auth(struct cfg80211_registered_device *rdev,
-		   struct net_device *dev,
-		   struct cfg80211_external_auth_params *params)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_external_auth(&rdev->wiphy, dev, params);
-	if (rdev->ops->external_auth)
-		ret = rdev->ops->external_auth(&rdev->wiphy, dev, params);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline int
-rdev_get_ftm_responder_stats(struct cfg80211_registered_device *rdev,
-			     struct net_device *dev,
-			     struct cfg80211_ftm_responder_stats *ftm_stats)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_get_ftm_responder_stats(&rdev->wiphy, dev, ftm_stats);
-	if (rdev->ops->get_ftm_responder_stats)
-		ret = rdev->ops->get_ftm_responder_stats(&rdev->wiphy, dev,
-							ftm_stats);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline int
-rdev_start_pmsr(struct cfg80211_registered_device *rdev,
-		struct wireless_dev *wdev,
-		struct cfg80211_pmsr_request *request)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_start_pmsr(&rdev->wiphy, wdev, request->cookie);
-	if (rdev->ops->start_pmsr)
-		ret = rdev->ops->start_pmsr(&rdev->wiphy, wdev, request);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline void
-rdev_abort_pmsr(struct cfg80211_registered_device *rdev,
-		struct wireless_dev *wdev,
-		struct cfg80211_pmsr_request *request)
-{
-	trace_rdev_abort_pmsr(&rdev->wiphy, wdev, request->cookie);
-	if (rdev->ops->abort_pmsr)
-		rdev->ops->abort_pmsr(&rdev->wiphy, wdev, request);
-	trace_rdev_return_void(&rdev->wiphy);
-}
-
-static inline int rdev_update_owe_info(struct cfg80211_registered_device *rdev,
-				       struct net_device *dev,
-				       struct cfg80211_update_owe_info *oweinfo)
-{
-	int ret = -EOPNOTSUPP;
-
-	trace_rdev_update_owe_info(&rdev->wiphy, dev, oweinfo);
-	if (rdev->ops->update_owe_info)
-		ret = rdev->ops->update_owe_info(&rdev->wiphy, dev, oweinfo);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline int
-rdev_probe_mesh_link(struct cfg80211_registered_device *rdev,
-		     struct net_device *dev, const u8 *dest,
-		     const void *buf, size_t len)
-{
-	int ret;
-
-	trace_rdev_probe_mesh_link(&rdev->wiphy, dev, dest, buf, len);
-	ret = rdev->ops->probe_mesh_link(&rdev->wiphy, dev, buf, len);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
 #endif /* __CFG80211_RDEV_OPS */

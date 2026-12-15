@@ -150,14 +150,6 @@ extern struct task_group root_task_group;
 # define INIT_PERF_EVENTS(tsk)
 #endif
 
-#ifdef CONFIG_DEBUG_MUTEXES
-#define INIT_TRACK_MUTEX_OWNER(tsk)					\
-	.blocked_on = NULL,						\
-	.blocked_on_ptrlock = __SPIN_LOCK_UNLOCKED(tsk.blocked_on_ptrlock),
-#else
-#define INIT_TRACK_MUTEX_OWNER(tsk)
-#endif
-
 #ifdef CONFIG_VIRT_CPU_ACCOUNTING_GEN
 # define INIT_VTIME(tsk)						\
 	.vtime_seqcount = SEQCNT_ZERO(tsk.vtime_seqcount),	\
@@ -267,7 +259,6 @@ extern struct task_group root_task_group;
 	.thread_node	= LIST_HEAD_INIT(init_signals.thread_head),	\
 	INIT_IDS							\
 	INIT_PERF_EVENTS(tsk)						\
-	INIT_TRACK_MUTEX_OWNER(tsk)					\
 	INIT_TRACE_IRQFLAGS						\
 	INIT_LOCKDEP							\
 	INIT_FTRACE_GRAPH						\

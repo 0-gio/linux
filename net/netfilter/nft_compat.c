@@ -599,7 +599,7 @@ static int nfnl_compat_get(struct net *net, struct sock *nfnl,
 	}
 
 	ret = netlink_unicast(nfnl, skb2, NETLINK_CB(skb).portid,
-				MSG_DONTWAIT, 0);
+				MSG_DONTWAIT);
 	if (ret > 0)
 		ret = 0;
 

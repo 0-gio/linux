@@ -30,7 +30,6 @@
 #include <asm/bootinfo.h>
 #include <asm/reboot.h>
 #include <asm/mach-au1x00/au1000.h>
-#include <asm/mach-au1x00/gpio-au1000.h>
 #include <prom.h>
 
 const char *get_system_type(void)
@@ -71,7 +70,7 @@ static void xxs1500_power_off(void)
 {
 	while (1)
 		asm volatile (
-		"	.set	mips32					\n"
+		"	.set	mips32r2				\n"
 		"	wait						\n"
 		"	.set	mips0					\n");
 }

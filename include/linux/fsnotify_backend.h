@@ -280,10 +280,8 @@ static inline int fsnotify_inode_watches_children_recursivly(struct inode *inode
 	/* FS_EVENT_ON_CHILD is set if the inode may care */
 	if (!(inode->i_fsnotify_mask & FS_EVENT_ON_CHILD_RECURSIVLY))
 		return 0;
-	/*
-	 * this inode might care about child events, does it care about the
-	 * specific set of events that can happen on a child?
-	 */
+	/* this inode might care about child events, does it care about the
+	 * specific set of events that can happen on a child? */
 	return inode->i_fsnotify_mask & FS_EVENTS_POSS_ON_CHILD_RECURSIVLY;
 }
 
@@ -304,15 +302,14 @@ static inline void fsnotify_update_flags(struct dentry *dentry)
 	 * find our entry, so it will spin until we complete here, and update
 	 * us with the new state.
 	 */
-	parent = dentry->d_parent;
-	if (fsnotify_inode_watches_children(parent->d_inode))
+	if (fsnotify_inode_watches_children(dentry->d_parent->d_inode))
 		dentry->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
 	else
 		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
 
+	parent = dentry->d_parent;
 	if (parent->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY
-			|| (parent->d_inode &&
-			    fsnotify_inode_watches_children_recursivly(parent->d_inode)))
+			|| (parent->d_inode && fsnotify_inode_watches_children_recursivly(parent->d_inode)))
 		dentry->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 	else
 		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
@@ -423,13 +420,9 @@ static inline void fsnotify_unmount_inodes(struct super_block *sb)
 #endif	/* CONFIG_FSNOTIFY */
 
 #if defined(CONFIG_FSNOTIFY) && defined(CONFIG_FSNOTIFY_RECURSIVE)
-extern int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry,
-				       struct dentry *first_parent, const char* name,
-				       __u32 mask, u32 cookie);
+extern int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry, struct dentry *first_parent, const char* name, __u32 mask, u32 cookie);
 #else
-static inline int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry,
-					      struct dentry *first_parent,
-					      const char *name, __u32 mask, u32 cookie)
+static inline int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry, struct dentry *first_parent, const char *name, __u32 mask, u32 cookie)
 {
 	return 0;
 }

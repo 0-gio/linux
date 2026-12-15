@@ -3,7 +3,7 @@
 #
 config LTQ_ETHSW_API
     tristate "Lantiq Ethernet Switch API"
-    default n
+    default y
     help
     Support for Lantiq Ethernet Switch API.
 
