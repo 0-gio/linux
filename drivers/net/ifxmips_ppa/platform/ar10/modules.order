@@ -1,4 +1,0 @@
-kernel/drivers/net/ifxmips_ppa/platform/ar10/a5/ifxmips_ppa_datapath_ar10_a5.ko
-kernel/drivers/net/ifxmips_ppa/platform/ar10/a5/ifxmips_ppa_hal_ar10_a5.ko
-kernel/drivers/net/ifxmips_ppa/platform/ar10/d5/ifxmips_ppa_datapath_ar10_d5.ko
-kernel/drivers/net/ifxmips_ppa/platform/ar10/d5/ifxmips_ppa_hal_ar10_d5.ko

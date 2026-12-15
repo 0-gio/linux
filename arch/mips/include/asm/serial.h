@@ -17,7 +17,6 @@
  * clock, since the 16550A is capable of handling a top speed of 1.5
  * megabits/second; but this requires the faster clock.
  */
-//#define BASE_BAUD (1843200 / 16)
-#include <wave400_uart.h>
+#define BASE_BAUD (1843200 / 16)
 
 #endif /* _ASM_SERIAL_H */

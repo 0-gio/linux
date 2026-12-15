@@ -98,16 +98,6 @@ static inline int ebt_dev_check(char *entry, const struct net_device *device)
 	return (devname[i] != entry[i] && entry[i] != 1);
 }
 
-static inline unsigned compare_ether_addr_with_mask(const u8 *addr1, const u8 *addr2, const u8 *mask)
-{
-        const u16 *a = (const u16 *) addr1;
-        const u16 *b = (const u16 *) addr2;
-        const u16 *c = (const u16 *) mask;
-	
-        BUILD_BUG_ON(ETH_ALEN != 6);
-        return (((a[0] ^ b[0]) & mask[0]) | ((a[1] ^ b[1]) & mask[1]) | ((a[2] ^ b[2]) & mask[2])) != 0;
-}
-
 #define FWINV2(bool,invflg) ((bool) ^ !!(e->invflags & invflg))
 /* process standard matches */
 static inline int ebt_basic_match(struct ebt_entry *e, struct ethhdr *h,
@@ -134,12 +124,18 @@ static inline int ebt_basic_match(struct ebt_entry *e, struct ethhdr *h,
 		return 1;
 
 	if (e->bitmask & EBT_SOURCEMAC) {
-		verdict = compare_ether_addr_with_mask(h->h_source,e->sourcemac,e->sourcemsk);
+		verdict = 0;
+		for (i = 0; i < 6; i++)
+			verdict |= (h->h_source[i] ^ e->sourcemac[i]) &
+			   e->sourcemsk[i];
 		if (FWINV2(verdict != 0, EBT_ISOURCE) )
 			return 1;
 	}
 	if (e->bitmask & EBT_DESTMAC) {
-		verdict = compare_ether_addr_with_mask(h->h_dest,e->destmac,e->destmsk);
+		verdict = 0;
+		for (i = 0; i < 6; i++)
+			verdict |= (h->h_dest[i] ^ e->destmac[i]) &
+			   e->destmsk[i];
 		if (FWINV2(verdict != 0, EBT_IDEST) )
 			return 1;
 	}
@@ -153,7 +149,7 @@ struct ebt_entry *ebt_next_entry(const struct ebt_entry *entry)
 }
 
 /* Do some firewalling */
-unsigned int __ebt_optimized ebt_do_table (unsigned int hook, struct sk_buff *skb,
+unsigned int ebt_do_table (unsigned int hook, struct sk_buff *skb,
    const struct net_device *in, const struct net_device *out,
    struct ebt_table *table)
 {

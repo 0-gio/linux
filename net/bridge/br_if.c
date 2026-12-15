@@ -22,9 +22,7 @@
 #include <net/sock.h>
 
 #include "br_private.h"
-#ifdef CONFIG_TP_IGMP_SNOOPING
-#include "br_igmp.h"
-#endif
+
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -133,10 +131,6 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_mcast_port_cleanup(p);
-#endif
-
 	sysfs_remove_link(br->ifobj, dev->name);
 
 	dev_set_promiscuity(dev, -1);
@@ -167,15 +161,6 @@ static void del_br(struct net_bridge *br)
 	list_for_each_entry_safe(p, n, &br->port_list, list) {
 		del_nbp(p);
 	}
-
-#ifdef CONFIG_TP_IGMP_SNOOPING
-	br_igmp_mc_fdb_cleanup(br);
-	if (br->start_timer)
-	{
-		del_timer_sync(&br->igmp_timer);
-	}
-//Add by renjun: in order to resolove the iptv bug 62163!
-#endif
 
 	del_timer_sync(&br->gc_timer);
 
@@ -208,13 +193,6 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 	memcpy(br->group_addr, br_group_address, ETH_ALEN);
 
 	br->feature_mask = dev->features;
-#ifdef CONFIG_TP_IGMP_SNOOPING
-	spin_lock_init(&br->mcl_lock);
-	br->mcl_lock = SPIN_LOCK_UNLOCKED;
-	br->lock = SPIN_LOCK_UNLOCKED;
-	INIT_LIST_HEAD(&br->mc_list);
-	br->hash_lock = SPIN_LOCK_UNLOCKED;
-#endif
 	br->stp_enabled = BR_NO_STP;
 	br->designated_root = br->bridge_id;
 	br->root_path_cost = 0;
@@ -280,10 +258,6 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->port_no = index;
 	p->flags = 0;
 	br_init_port(p);
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_mcast_port_init(p);
-	spin_lock_init(&p->mghash_lock);
-#endif
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 
@@ -402,7 +376,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
-	bool bChangeAddr = false;
 
 	/* Don't allow bridging non-ethernet like devices */
 	if ((dev->flags & IFF_LOOPBACK) ||
@@ -444,9 +417,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	list_add_rcu(&p->list, &br->port_list);
 
 	spin_lock_bh(&br->lock);
-	
-	bChangeAddr = br_stp_recalculate_bridge_id(br);
-	
+	br_stp_recalculate_bridge_id(br);
 	br_features_recompute(br);
 
 	if ((dev->flags & IFF_UP) && netif_carrier_ok(dev) &&
@@ -456,15 +427,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
-	if (bChangeAddr == true)
-		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
-
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_ifinfo_notify(RTM_NEWLINK, p);
-#endif
 
 	return 0;
 err2:
@@ -484,7 +449,6 @@ put_back:
 int br_del_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p = dev->br_port;
-	bool bChangeAddr = false;
 
 	if (!p || p->br != br)
 		return -EINVAL;
@@ -492,15 +456,9 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	del_nbp(p);
 
 	spin_lock_bh(&br->lock);
-	bChangeAddr = br_stp_recalculate_bridge_id(br);
+	br_stp_recalculate_bridge_id(br);
 	br_features_recompute(br);
 	spin_unlock_bh(&br->lock);
-	if (bChangeAddr == true)
-		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
-	
-#ifdef CONFIG_IFX_IGMP_SNOOPING
-	br_ifinfo_notify(RTM_DELLINK, p);
-#endif
 
 	return 0;
 }

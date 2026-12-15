@@ -1,1 +1,0 @@
-cmd_drivers/net/ifxmips_ppa/platform/ar10/e5/built-in.o :=  rm -f drivers/net/ifxmips_ppa/platform/ar10/e5/built-in.o; mips-openwrt-linux-uclibc-ar rcs drivers/net/ifxmips_ppa/platform/ar10/e5/built-in.o

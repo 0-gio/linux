@@ -1,2 +1,0 @@
-drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api.ko
-drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_mfe.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_qos.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_mib.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_core.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_misc.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_netif.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_session.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_pwm.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_pwm_logic.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_directpath.o

@@ -1237,11 +1237,7 @@ NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
 	die("NMI", regs);
 }
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_HN1) || defined(CONFIG_AR10)
-#define VECTORSPACING 0x200     /* for EI/VI mode */
-#else
 #define VECTORSPACING 0x100	/* for EI/VI mode */
-#endif
 
 unsigned long ebase;
 unsigned long exception_handlers[32];

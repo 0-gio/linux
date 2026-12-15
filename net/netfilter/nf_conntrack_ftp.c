@@ -31,16 +31,6 @@ MODULE_DESCRIPTION("ftp connection tracking helper");
 MODULE_ALIAS("ip_conntrack_ftp");
 MODULE_ALIAS_NFCT_HELPER("ftp");
 
-#ifdef CONFIG_LTQ_ALG_QOS  // chandrav
-#include <net/netfilter/nf_conntrack_core.h>
-#if 0
-#define DEBUGP printk
-#else
-#define DEBUGP(format, args...)
-#endif
-#endif
-
-
 /* This is slow, but it's simple. --RR */
 static char *ftp_buffer;
 
@@ -317,25 +307,6 @@ static int find_pattern(const char *data, size_t dlen,
 	return 1;
 }
 
-
-#ifdef CONFIG_LTQ_ALG_QOS
-        /*
-         * The expect function for FTP ALG
-         * This will mark the ALG protocol family for the FTP data/control traffic.
-         */
-static void  ftp_expectfn(struct nf_conn *ct,struct nf_conntrack_expect *exp)
-{
-        spin_lock_bh(&nf_ftp_lock);
-       DEBUGP("\nMaster conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
-        ct->ifx_alg_qos_mark = IFX_ALG_APP_FTP | IFX_ALG_PROTO_DATA;
-       DEBUGP("\n Marked the Child conntrackeri with value: %x !!! \n",ct->ifx_alg_qos_mark );
-
-         spin_unlock_bh(&nf_ftp_lock);
-        //return NF_ACCEPT; /* unused */
-}
-#endif  /* __CONFIG_LTQ_ALG_QOS__ */
-
-
 /* Look up to see if we're just after a \n. */
 static int find_nl_seq(u32 seq, const struct nf_ct_ftp_master *info, int dir)
 {
@@ -464,12 +435,6 @@ static int help(struct sk_buff *skb,
 		goto out_update_nl;
 	}
 
-#if defined(CONFIG_IP_NF_MATCH_LTQATTACK) || defined(CONFIG_IP_NF_MATCH_LTQATTACK_MODULE)
-	if (search[dir][i].ftptype == NF_CT_FTP_PORT) {
-		pr_debug("Found FTP port command with port %d\n", cmd.u.tcp.port);
-		ct_ftp_info->active_ftp_port =  cmd.u.tcp.port;
-	}
-#endif
 	pr_debug("conntrack_ftp: match `%.*s' (%u bytes at %u)\n",
 		 matchlen, fb_ptr + matchoff,
 		 matchlen, ntohl(th->seq) + matchoff);
@@ -517,26 +482,6 @@ static int help(struct sk_buff *skb,
 	nf_ct_expect_init(exp, NF_CT_EXPECT_CLASS_DEFAULT, cmd.l3num,
 			  &ct->tuplehash[!dir].tuple.src.u3, daddr,
 			  IPPROTO_TCP, NULL, &cmd.u.tcp.port);
-
-#ifdef CONFIG_FTP_ALG_FIX
-//exp->mask.src.l3num = 0xFFFF;
-exp->mask.src.u.tcp.port  = 0;
-//exp->mask.dst.protonum = 0xFF;
-//exp->mask.dst.u.tcp.port = __constant_htons(0xFFFF);
-#endif
-#ifdef CONFIG_LTQ_ALG_QOS
-      /*  this is used to differentiate protocols in nf_nat_follow_master  */
-      exp->master->rtcp_expect_registered = 1;
-			   
-       DEBUGP("SRC PORT %d",exp->tuple.src.u.tcp.port);
-       DEBUGP("DST PORT %d",exp->tuple.dst.u.tcp.port);
-       /*
-        * Set the Expect Function for FTP ALG
-       */
-       exp->expectfn = ftp_expectfn;
-#else
-       exp->expectfn = NULL;
-#endif   /* __CONFIG_IFX_ALG_QOS__ */ 
 
 	/* Now, NAT might want to mangle the packet, and register the
 	 * (possibly changed) expectation itself. */
@@ -597,11 +542,7 @@ static int __init nf_conntrack_ftp_init(void)
 	int i, j = -1, ret = 0;
 	char *tmpname;
 
-#ifdef CONFIG_LTQ_OPTIMIZATION
-	ftp_buffer = kmalloc(32768, GFP_KERNEL);
-#else
 	ftp_buffer = kmalloc(65536, GFP_KERNEL);
-#endif
 	if (!ftp_buffer)
 		return -ENOMEM;
 

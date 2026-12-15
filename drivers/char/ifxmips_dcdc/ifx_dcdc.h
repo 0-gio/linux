@@ -1,1 +1,0 @@
-../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/char/ifxmips_dcdc/ifx_dcdc.h

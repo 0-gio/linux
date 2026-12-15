@@ -18,9 +18,7 @@
 
 #include <asm/uaccess.h>
 #include "br_private.h"
-#ifdef CONFIG_TP_IGMP_SNOOPING
-#include "br_igmp.h"
-#endif
+
 /* net device transmit always called with no BH (preempt_disabled) */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
@@ -35,14 +33,7 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb_pull(skb, ETH_HLEN);
 
 	if (dest[0] & 1)
-	{
-#ifdef CONFIG_TP_IGMP_SNOOPING
-		if (!br_igmp_mc_forward(br, skb, (unsigned char *) dest, 0, 0))		
-#endif		
-		{
 		br_flood_deliver(br, skb);
-		}
-	}
 	else if ((dst = __br_fdb_get(br, dest)) != NULL)
 		br_deliver(dst->dst, skb);
 	else

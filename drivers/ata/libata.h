@@ -28,9 +28,6 @@
 #ifndef __LIBATA_H__
 #define __LIBATA_H__
 
-#define __LQ_SATA__
-#define __LQ_SATA_AHCI_NONCQ__
-
 #define DRV_NAME	"libata"
 #define DRV_VERSION	"3.00"	/* must be exactly four chars */
 

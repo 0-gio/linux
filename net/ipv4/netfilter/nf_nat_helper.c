@@ -28,20 +28,6 @@
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_helper.h>
 
-
-#ifdef CONFIG_LTQ_ALG_QOS
-#if 0
-#define DEBUGP printk
-#define DUMP_OFFSET(x)	printk("offset_before=%d, offset_after=%d, correction_pos=%u\n", x->offset_before, x->offset_after, x->correction_pos);
-#else
-#define DEBUGP(format, args...)
-#define DUMP_OFFSET(x)
-#endif
-#endif
-
-
-
-
 #define DUMP_OFFSET(x) \
 	pr_debug("offset_before=%d, offset_after=%d, correction_pos=%u\n", \
 		 x->offset_before, x->offset_after, x->correction_pos);
@@ -458,41 +444,6 @@ void nf_nat_follow_master(struct nf_conn *ct,
 
 	/* This must be a fresh one. */
 	BUG_ON(ct->status & IPS_NAT_DONE_MASK);
-
-    #ifdef CONFIG_LTQ_ALG_QOS
-     if(exp->master->rtcp_expect_registered == 1)
-	 { 
-       DEBUGP("\nMaster conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
-        ct->ifx_alg_qos_mark = IFX_ALG_APP_FTP | IFX_ALG_PROTO_DATA;
-       DEBUGP("\n Marked the Child conntrackeri with value: %x !!! \n",ct->ifx_alg_qos_mark );
-     }
-	 
-	 else if(exp->master->rtcp_expect_registered == 2 )
-	 {
-	 DEBUGP("\nMaster conntracker ifx_alg_qos_mark(RTSP) is : %x \n",ct->ifx_alg_qos_mark ); 
-	 ct->ifx_alg_qos_mark = IFX_ALG_APP_RTSP | IFX_ALG_PROTO_RTP;
-	 }
-	
-	else if (exp->master->rtcp_expect_registered == 3 )
-	     {
-		      ct->ifx_alg_qos_mark = IFX_ALG_APP_H323 | IFX_ALG_PROTO_RTP;
-		 }
-		
-	else if (exp->master->rtcp_expect_registered == 4 )
-     {
-		      ct->ifx_alg_qos_mark = IFX_ALG_APP_H323 | IFX_ALG_PROTO_RTCP;
-      }
-				   
-	 else if (exp->master->rtcp_expect_registered == 5 )
-	 {
-	 
-	 ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
-	 
-	 }
-	 
-   #endif
-
-
 
 	/* Change src to where master sends to */
 	range.flags = IP_NAT_RANGE_MAP_IPS;

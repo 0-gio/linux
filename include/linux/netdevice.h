@@ -98,7 +98,7 @@ typedef enum netdev_tx netdev_tx_t;
  */
 
 #if defined(CONFIG_WLAN_80211) || defined(CONFIG_AX25) || defined(CONFIG_AX25_MODULE)
-# if 1 || defined(CONFIG_MAC80211_MESH)
+# if defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -156,14 +156,6 @@ struct net_device_stats
 	/* for cslip etc */
 	unsigned long	rx_compressed;
 	unsigned long	tx_compressed;
-
-#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
-	unsigned long   tx_multicast;
-	unsigned long   rx_broadcast;
-	unsigned long   tx_broadcast;
-	unsigned long   rx_unkprotpk;
-#endif
-
 };
 
 
@@ -815,7 +807,6 @@ struct net_device
 	void			*ax25_ptr;	/* AX.25 specific data */
 	struct wireless_dev	*ieee80211_ptr;	/* IEEE 802.11 specific data,
 						   assign before registering */
-	void			*phy_ptr; /* PHY device specific data */
 
 /*
  * Cache line mostly used on receive path (including eth_type_trans())
@@ -849,8 +840,6 @@ struct net_device
 /*
  * One part is mostly used on xmit path (device)
  */
-	void			*priv;	/* wzy: pointer to br2684_dev for SINGLE_PVC_MULTI_CONNECT, 28Apr12 */
-
 	/* These may be needed for future network-power-down code. */
 
 	/*
@@ -900,11 +889,6 @@ struct net_device
 	struct net_bridge_port	*br_port;
 	/* macvlan */
 	struct macvlan_port	*macvlan_port;
-	
-#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
-	/* lan port separation */
-	int lansep_port;
-#endif
 	/* GARP */
 	struct garp_port	*garp_port;
 
@@ -1130,7 +1114,6 @@ extern int		dev_alloc_name(struct net_device *dev, const char *name);
 extern int		dev_open(struct net_device *dev);
 extern int		dev_close(struct net_device *dev);
 extern void		dev_disable_lro(struct net_device *dev);
-extern struct netdev_queue *dev_pick_tx(struct net_device *dev, struct sk_buff *skb);
 extern int		dev_queue_xmit(struct sk_buff *skb);
 extern int		register_netdevice(struct net_device *dev);
 extern void		unregister_netdevice(struct net_device *dev);

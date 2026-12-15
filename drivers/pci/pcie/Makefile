@@ -11,5 +11,3 @@ obj-$(CONFIG_PCIEPORTBUS)	+= pcieportdrv.o
 
 # Build PCI Express AER if needed
 obj-$(CONFIG_PCIEAER)		+= aer/
-
--include $(srctree)/drivers/pci/pcie/Makefile.ifx

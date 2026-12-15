@@ -1,1 +1,0 @@
-cmd_drivers/usb/class/cdc-wdm.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o drivers/usb/class/cdc-wdm.ko drivers/usb/class/cdc-wdm.o drivers/usb/class/cdc-wdm.mod.o

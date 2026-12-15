@@ -52,8 +52,6 @@
 #include <linux/mtd/partitions.h>
 #endif
 
-#define isspace(c)      (c == ' ' || c == '\t' || c == 10 || c == 13 || c == 0)
-
 /* Define default oob placement schemes for large and small page devices */
 static struct nand_ecclayout nand_oob_8 = {
 	.eccbytes = 3,
@@ -1157,34 +1155,22 @@ static int nand_do_read_ops(struct mtd_info *mtd, loff_t from,
 	uint32_t readlen = ops->len;
 	uint32_t oobreadlen = ops->ooblen;
 	uint8_t *bufpoi, *oob, *buf;
-	
+
 	stats = mtd->ecc_stats;
 
 	chipnr = (int)(from >> chip->chip_shift);
 	chip->select_chip(mtd, chipnr);
 
-#if defined(CONFIG_MTD_MLC_EMBEDDED_MODE) && defined(CONFIG_MTD_IFX_MLCNAND)
-        /* To get the correct page number based on page shift
-         */
-        unsigned long offset = from;
-        offset = (unsigned long) from / mtd->writesize;
-        realpage = (int) offset;
-#else
 	realpage = (int)(from >> chip->page_shift);
-#endif
-
 	page = realpage & chip->pagemask;
 
 	col = (int)(from & (mtd->writesize - 1));
 
 	buf = ops->datbuf;
 	oob = ops->oobbuf;
+
 	while(1) {
-#if defined(CONFIG_MTD_MLC_EMBEDDED_MODE) && defined(CONFIG_MTD_IFX_MLCNAND)
-		bytes = readlen;
-#else
 		bytes = min(mtd->writesize - col, readlen);
-#endif
 		aligned = (bytes == mtd->writesize);
 
 		/* Is the current page in the buffer ? */
@@ -1883,16 +1869,6 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 	if (!writelen)
 		return 0;
 
-#if defined(CONFIG_MTD_MLC_EMBEDDED_MODE) && defined(CONFIG_MTD_IFX_MLCNAND)
-	if ((ops->len % mtd->writesize)) {
-                printk(KERN_NOTICE "%s: Write attempt to write not "
-                                "page aligned data\n", __func__);
-                return -EINVAL;
-	}
-	
-	column = to & (mtd->writesize - 1);
-        subpage = column + (writelen % mtd->writesize);
-#else
 	/* reject writes, which are not page aligned */
 	if (NOTALIGNED(to) || NOTALIGNED(ops->len)) {
 		printk(KERN_NOTICE "%s: Attempt to write not "
@@ -1902,7 +1878,6 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 
 	column = to & (mtd->writesize - 1);
 	subpage = column || (writelen & (mtd->writesize - 1));
-#endif
 
 	if (subpage && oob)
 		return -EINVAL;
@@ -1914,15 +1889,7 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 	if (nand_check_wp(mtd))
 		return -EIO;
 
-#if defined(CONFIG_MTD_MLC_EMBEDDED_MODE) && defined(CONFIG_MTD_IFX_MLCNAND)
-        /* To get the correct page number based on page shift
-         */
-        unsigned long offset = to;
-        offset = (unsigned long) to / mtd->writesize;
-        realpage = (int) offset;
-#else
 	realpage = (int)(to >> chip->page_shift);
-#endif
 	page = realpage & chip->pagemask;
 	blockmask = (1 << (chip->phys_erase_shift - chip->page_shift)) - 1;
 
@@ -1940,7 +1907,6 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 		int cached = writelen > bytes && page != blockmask;
 		uint8_t *wbuf = buf;
 
-#if !defined(CONFIG_MTD_MLC_EMBEDDED_MODE) 
 		/* Partial page write ? */
 		if (unlikely(column || writelen < (mtd->writesize - 1))) {
 			cached = 0;
@@ -1950,7 +1916,7 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 			memcpy(&chip->buffers->databuf[column], buf, bytes);
 			wbuf = chip->buffers->databuf;
 		}
-#endif
+
 		if (unlikely(oob))
 			oob = nand_fill_oob(chip, oob, ops);
 
@@ -2503,8 +2469,7 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 {
 	struct nand_flash_dev *type = NULL;
 	int i, dev_id, maf_idx;
-	int tmp_id, tmp_manf, ret;
-        int id_data[8];
+	int tmp_id, tmp_manf;
 
 	/* Select the device */
 	chip->select_chip(mtd, 0);
@@ -2521,6 +2486,7 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	/* Read manufacturer and device IDs */
 	*maf_id = chip->read_byte(mtd);
 	dev_id = chip->read_byte(mtd);
+
 	/* Try again to make sure, as some systems the bus-hold or other
 	 * interface concerns can cause random data which looks like a
 	 * possibly credible NAND flash to appear. If the two results do
@@ -2548,22 +2514,9 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 			break;
 		}
 	}
+
 	if (!type)
 		return ERR_PTR(-ENODEV);
-
-        chip->onfi_version = 0;
-        if (!type->name || !type->pagesize) {
-                printk("Checking if ONFI complient\n");
-                /* Check is chip is ONFI compliant */
-                ret = nand_flash_detect_onfi(mtd, chip, busw);
-                if (ret)
-                        goto ident_done;
-        }
-
-        chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
-
-        for (i = 0; i < 8; i++)
-	    id_data[i] = chip->read_byte(mtd);
 
 	if (!mtd->name)
 		mtd->name = type->name;
@@ -2574,72 +2527,20 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	if (!type->pagesize) {
 		int extid;
 		/* The 3rd id byte holds MLC / multichip data */
-		chip->cellinfo = id_data[2];
+		chip->cellinfo = chip->read_byte(mtd);
 		/* The 4th id byte is the important one */
-		extid = id_data[3];
-                /*
-                 * Field definitions are in the following datasheets:
-                 * Old style (4,5 byte ID): Samsung K9GAG08U0M (p.32)
-                 * New style   (6 byte ID): Samsung K9GBG08U0M (p.40)
-                 *
-                 * Check for wraparound + Samsung ID + nonzero 6th byte
-                 * to decide what to do.
-                 */
-                if (id_data[0] == id_data[6] && id_data[1] == id_data[7] &&
-                                (id_data[0] == NAND_MFR_SAMSUNG ||
-				 id_data[0] == NAND_MFR_HYNIX ) &&
-                                (chip->cellinfo & NAND_CI_CELLTYPE_MSK) &&
-                                id_data[5] != 0x00) {
-                        /* Calc pagesize */
-                        mtd->writesize = 2048 << (extid & 0x03);
-                        extid >>= 2;
-                        /* Calc oobsize */
-         		switch (extid & 0x03) {
-                	    case 1:
-                     		if (id_data[0] == NAND_MFR_HYNIX)
-                         	    mtd->oobsize = 224;
-                     		else
-                         	    mtd->oobsize = 128;
-                     		break;
-                	    case 2:
-                     		if (id_data[0] == NAND_MFR_HYNIX)
-                         	    mtd->oobsize = 448;
-                     	    	else
-                         	    mtd->oobsize = 218;
-                     	    	break;
-                	    case 3:
-                     	        mtd->oobsize = 400;
-                     		break;
-                	    default: /* 0 */
-                     		if (id_data[0] == NAND_MFR_HYNIX)
-                         	    mtd->oobsize = 128;
-                     		else
-                         	    mtd->oobsize = 436;
-                	}
-
-                        extid >>= 2;
-                        /* Calc blocksize */
-                        if (extid & 0x8)
-			    mtd->erasesize = (1024 * 1024) << ( extid & 0x1 );
- 			else
-                            mtd->erasesize = (128 * 1024) <<
-                                (((extid >> 1) & 0x04) | (extid & 0x03));
-
-                        busw = 0;
-                }
-                else {
-			/* Calc pagesize */
-			mtd->writesize = 1024 << (extid & 0x3);
-			extid >>= 2;
-			/* Calc oobsize */
-			mtd->oobsize = (8 << (extid & 0x01)) * (mtd->writesize >> 9);
-			extid >>= 2;
-			/* Calc blocksize. Blocksize is multiples of 64KiB */
-			mtd->erasesize = (64 * 1024) << (extid & 0x03);
-			extid >>= 2;
-			/* Get buswidth information */
-			busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
-		}
+		extid = chip->read_byte(mtd);
+		/* Calc pagesize */
+		mtd->writesize = 1024 << (extid & 0x3);
+		extid >>= 2;
+		/* Calc oobsize */
+		mtd->oobsize = (8 << (extid & 0x01)) * (mtd->writesize >> 9);
+		extid >>= 2;
+		/* Calc blocksize. Blocksize is multiples of 64KiB */
+		mtd->erasesize = (64 * 1024) << (extid & 0x03);
+		extid >>= 2;
+		/* Get buswidth information */
+		busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
 
 	} else {
 		/*
@@ -2650,8 +2551,6 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 		mtd->oobsize = mtd->writesize / 32;
 		busw = type->options & NAND_BUSWIDTH_16;
 	}
-
-ident_done:
 
 	/* Try to identify manufacturer */
 	for (maf_idx = 0; nand_manuf_ids[maf_idx].id != 0x0; maf_idx++) {
@@ -2697,38 +2596,6 @@ ident_done:
 	 * Set chip as a default. Board drivers can override it, if necessary
 	 */
 	chip->options |= NAND_NO_AUTOINCR;
-#if 0
-        /*
-         * Bad block marker is stored in the last page of each block
-         * on Samsung and Hynix MLC devices; stored in first two pages
-         * of each block on Micron devices with 2KiB pages and on
-         * SLC Samsung, Hynix, Toshiba and AMD/Spansion. All others scan
-         * only the first page.
-         */
-        if ((chip->cellinfo & NAND_CI_CELLTYPE_MSK) &&
-                        (*maf_id == NAND_MFR_SAMSUNG ||
-                         *maf_id == NAND_MFR_HYNIX))
-                chip->options |= NAND_BBT_SCANLASTPAGE;
-        else if ((!(chip->cellinfo & NAND_CI_CELLTYPE_MSK) &&
-                                (*maf_id == NAND_MFR_SAMSUNG ||
-                                 *maf_id == NAND_MFR_HYNIX ||
-                                 *maf_id == NAND_MFR_TOSHIBA ||
-                                 *maf_id == NAND_MFR_AMD)) ||
-                        (mtd->writesize == 2048 &&
-                         *maf_id == NAND_MFR_MICRON))
-                chip->options |= NAND_BBT_SCAN2NDPAGE;
-        /*
-         * Numonyx/ST 2K pages, x8 bus use BOTH byte 1 and 6
-         */
-
-        if (!(busw & NAND_BUSWIDTH_16) &&
-                        *maf_id == NAND_MFR_STMICRO &&
-                        mtd->writesize == 2048) {
-                chip->options |= NAND_BBT_SCANBYTE1AND6;
-                chip->badblockpos = 0;
-        }
-
-#endif
 
 	/* Check if chip is a not a samsung device. Do not clear the
 	 * options for chips which are not having an extended id.
@@ -2752,193 +2619,6 @@ ident_done:
 
 	return type;
 }
-
-/* Support for ONFI NAND flash attributes */
-/*
- * sanitize ONFI strings so we can safely print them
- */
-
-/**
- * skip_spaces - Removes leading whitespace from @str.
- * @str: The string to be stripped.
- *
- * Returns a pointer to the first non-whitespace character in @str.
- */
-char *skip_spaces(const char *str)
-{
-        while (isspace(*str))
-                ++str;
-        return (char *)str;
-}
-EXPORT_SYMBOL(skip_spaces);
-
-/**
- * strim - Removes leading and trailing whitespace from @s.
- * @s: The string to be stripped.
- *
- * Note that the first trailing whitespace is replaced with a %NUL-terminator
- * in the given string @s. Returns a pointer to the first non-whitespace
- * character in @s.
- */
-char *strim(char *s)
-{
-        size_t size;
-        char *end;
-
-        s = skip_spaces(s);
-        size = strlen(s);
-        if (!size)
-                return s;
-
-        end = s + size - 1;
-        while (end >= s && isspace(*end))
-                end--;
-        *(end + 1) = '\0';
-
-        return s;
-}
-EXPORT_SYMBOL(strim);
-
-
-void sanitize_string(uint8_t *s, size_t len)
-{
-        ssize_t i;
-
-        /* null terminate */
-        s[len - 1] = 0;
-
-        /* remove non printable chars */
-        for (i = 0; i < len - 1; i++) {
-                if (s[i] < ' ' || s[i] > 127)
-                        s[i] = '?';
-        }
-
-        /* remove trailing spaces */
-        strim(s);
-}
-
-u16 onfi_crc16(u16 crc, u8 const *p, size_t len)
-{
-        int i;
-        while (len--) {
-                crc ^= *p++ << 8;
-                for (i = 0; i < 8; i++)
-                        crc = (crc << 1) ^ ((crc & 0x8000) ? 0x8005 : 0);
-        }
-
-        return crc;
-}
-
-#define NAND_CMD_PARAM          0xec
-
-/*
- * Check if the NAND chip is ONFI compliant, returns 1 if it is, 0 otherwise
- */
-int nand_flash_detect_onfi(struct mtd_info *mtd, struct nand_chip *chip,
-                                        int busw)
-{
-        struct nand_onfi_params *p = &chip->onfi_params;
-        int i;
-        int val, blksize_mul = 1;
-    	char classification;
-	
-        /* try ONFI for unknow chip or LP */
-        chip->cmdfunc(mtd, NAND_CMD_READID, 0x20, -1);
-        if (chip->read_byte(mtd) != 'O' || chip->read_byte(mtd) != 'N' ||
-                chip->read_byte(mtd) != 'F' || chip->read_byte(mtd) != 'I')
-                return 0;
-
-        chip->cmdfunc(mtd, NAND_CMD_PARAM, 0, -1);
-        for (i = 0; i < 3; i++) {
-                chip->read_buf(mtd, (uint8_t *)p, sizeof(*p));
-                if (onfi_crc16(ONFI_CRC_BASE, (uint8_t *)p, 254) ==
-                                le16_to_cpu(p->crc)) {
-                        printk(KERN_INFO "ONFI param page %d valid\n", i);
-                        break;
-                }
-        }
-
-        printk(KERN_INFO "ONFI flash detected, val i = %d\n", i);
-
-        if (i == 3)
-                return 0;
-
-        /* check version */
-        val = le16_to_cpu(p->revision);
-        if (val & (1 << 5))
-                chip->onfi_version = 23;
-        else if (val & (1 << 4))
-                chip->onfi_version = 22;
-        else if (val & (1 << 3))
-                chip->onfi_version = 21;
-        else if (val & (1 << 2))
-                chip->onfi_version = 20;
-        else if (val & (1 << 1))
-                chip->onfi_version = 10;
-        else
-                chip->onfi_version = 0;
-
-        if (!chip->onfi_version) {
-                printk(KERN_INFO "%s: unsupported ONFI version: %d\n",
-                                                                __func__, val);
-                return 0;
-        }
-        sanitize_string(p->manufacturer, sizeof(p->manufacturer));
-        sanitize_string(p->model, sizeof(p->model));
-        if (!mtd->name)
-                mtd->name = p->model;
-
-	if (p->jedec_id == NAND_MFR_MICRON) {
-	    for (i = 0; i < 20; i++) {
-	        if (p->model[i] == 'C')
-		    break;
-	    }
-
-	    classification = p->model[++i];
-
-            switch (classification) {
-	        case 'B':
-		    blksize_mul = 1;
-		    break;
-	        case 'E':
-	        case 'F':
-	        /* two LUN instead of 4 seperate die */
-	        case 'J':
-	        case 'K':
-		    blksize_mul = 2;
-		    break;
-	        case 'M':
-	    	    blksize_mul = 4;
-		    break;
-	        /* two LUN instead of 8 seperate die */
-	        case 'U':
-		    blksize_mul = 4;
-		    break;
-	        default:
-		    blksize_mul = 1;
-		    printk("Unknown Classification?!?\n");
-	    }
-	}
-
-        mtd->writesize = le32_to_cpu(p->byte_per_page);
-        mtd->erasesize = le32_to_cpu(p->pages_per_block) * mtd->writesize;
-        mtd->oobsize = le16_to_cpu(p->spare_bytes_per_page);
-        chip->chipsize = (u64)le32_to_cpu(p->blocks_per_lun) * mtd->erasesize * (u64)(p->lun_count) * blksize_mul;
-        busw = 0;
-        if (le16_to_cpu(p->features) & 1)
-                busw = NAND_BUSWIDTH_16;
-
-        printk(KERN_INFO "writesize: %d, erasesize: %d, "
-		"chipsize: %llu\n", mtd->writesize, mtd->erasesize,chip->chipsize);
-
-        chip->options &= ~NAND_CHIPOPTIONS_MSK;
-        chip->options |= (NAND_NO_READRDY |
-                        NAND_NO_AUTOINCR) & NAND_CHIPOPTIONS_MSK;
-
-        return 1;
-}
-/* End of ONFI Support Changes */
-
 
 /**
  * nand_scan_ident - [NAND Interface] Scan for the NAND device

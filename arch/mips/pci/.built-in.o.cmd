@@ -1,1 +1,0 @@
-cmd_arch/mips/pci/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o arch/mips/pci/built-in.o arch/mips/pci/pci.o arch/mips/pci/ifxmips_pci_common.o arch/mips/pci/ifxmips_pci_drv.o arch/mips/pci/ifxmips_pcie_drv.o 

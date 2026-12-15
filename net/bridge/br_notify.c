@@ -34,8 +34,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_device *dev = ptr;
 	struct net_bridge_port *p = dev->br_port;
 	struct net_bridge *br;
-	bool bChangeAddr = false;
-	
+
 	/* not a port of a bridge */
 	if (p == NULL)
 		return NOTIFY_DONE;
@@ -50,10 +49,8 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_CHANGEADDR:
 		spin_lock_bh(&br->lock);
 		br_fdb_changeaddr(p, dev->dev_addr);
-		bChangeAddr = br_stp_recalculate_bridge_id(br);
+		br_stp_recalculate_bridge_id(br);
 		spin_unlock_bh(&br->lock);
-		if (bChangeAddr == true)
-			call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 		break;
 
 	case NETDEV_CHANGE:

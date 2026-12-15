@@ -1,1 +1,0 @@
-../../../../../../../../target/linux/ltqcpe/files-2.6.32/arch/mips/infineon/amazon_se/boards/amazon_se_admmod.h

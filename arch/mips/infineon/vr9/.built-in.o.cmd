@@ -1,1 +1,0 @@
-cmd_arch/mips/infineon/vr9/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o arch/mips/infineon/vr9/built-in.o arch/mips/infineon/vr9/vr9.o arch/mips/infineon/vr9/ifxmips_clk.o arch/mips/infineon/vr9/vr9_ref_board.o arch/mips/infineon/vr9/ifxmips_fill_icache.o 

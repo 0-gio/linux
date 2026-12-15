@@ -170,17 +170,6 @@ enum
 
 #define IFLA_VLAN_MAX	(__IFLA_VLAN_MAX - 1)
 
-#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
-/* ethsw section */
-enum
-{
-	IFLA_ETHSW_UNSPEC,
-	IFLA_ETHSW_PORTS,
-	__IFLA_ETHSW_MAX,
-};
-
-#define IFLA_ETHSW_MAX (__IFLA_ETHSW_MAX - 1) 
-#endif
 struct ifla_vlan_flags {
 	__u32	flags;
 	__u32	mask;

@@ -240,14 +240,6 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			status = PORT_OCC;
 			port_change_bit = "over-current";
 			break;
-#ifdef __LQ_XHCI__
-		case USB_PORT_FEAT_ENABLE:
-printk(KERN_INFO "xhci-hub:%s() %d USB_PORT_FEAT_ENABLE CALLED\n",__func__,__LINE__);
-			status = 0;
-			temp &= ~((u32)PORT_PE);
-			port_change_bit = "enable";
-			break;
-#endif //__LQ_XHCI__
 		default:
 			goto error;
 		}

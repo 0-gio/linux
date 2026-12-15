@@ -31,32 +31,3 @@ config BRIDGE
 	  will be called bridge.
 
 	  If unsure, say N.
-
-config LTQ_BR_OPT
-       bool "LTQ Bridge Optimizations"
-       depends on  BRIDGE && LTQ_ADDON
-       help
-         If selected, LTQ enhancements to the bridging code would be enabled.
-         This significantly enhances the bridging performance over that of vanilla kernel.
-         It is recommended to be alwyas on.
-
-config LTQ_HN_MAC_SNOOPING
-	boolean "LTQ bridge snooping support for HN special MAC"
-	depends on BRIDGE
-	---help---
-	  If you say Y here, then bridge snooping for HN special MAC will be enabled.
-
-config LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
-   	bool "Lantiq Route and bridge an interface simultaneously"
-    	depends on BRIDGE && LTQ_ADDON 
-   	default y
-    	help
-      	  Lantiq support for assigning MAC and IP addr to a bridge
-      	  member interface/port. So, eth0 can be part of br0, and
- 	  also be visible to upper layer protocols like routing
-	  stack or PPPoE layer
-
-config TP_IGMP_SNOOPING
-		bool "TP-LINK IGMP Snooping Support"
-		help
-			Say Y here if you want to have IGMP snooping support. Otherwise say N.

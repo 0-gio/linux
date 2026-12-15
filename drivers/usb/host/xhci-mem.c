@@ -88,18 +88,6 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 		return;
 	prev->next = next;
 	if (link_trbs) {
-#ifdef __LQ_XHCI__
-		prev->trbs[TRBS_PER_SEGMENT-1].link.segment_ptr = DescAdj32(xhci->is_axi,next->dma);
-
-		/* Set the last TRB in the segment to have a TRB type ID of Link TRB */
-		val = DescAdj32(xhci->is_axi,prev->trbs[TRBS_PER_SEGMENT-1].link.control);
-		val &= ~TRB_TYPE_BITMASK;
-		val |= TRB_TYPE(TRB_LINK);
-		/* Always set the chain bit with 0.95 hardware */
-		if (xhci_link_trb_quirk(xhci))
-			val |= TRB_CHAIN;
-		prev->trbs[TRBS_PER_SEGMENT-1].link.control = DescAdj32(xhci->is_axi,val);
-#else //__LQ_XHCI__
 		prev->trbs[TRBS_PER_SEGMENT-1].link.segment_ptr = next->dma;
 
 		/* Set the last TRB in the segment to have a TRB type ID of Link TRB */
@@ -110,7 +98,6 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 		if (xhci_link_trb_quirk(xhci))
 			val |= TRB_CHAIN;
 		prev->trbs[TRBS_PER_SEGMENT-1].link.control = val;
-#endif // __LQ_XHCI__
 	}
 	xhci_dbg(xhci, "Linking segment 0x%llx to segment 0x%llx (DMA)\n",
 			(unsigned long long)prev->dma,
@@ -181,11 +168,7 @@ static struct xhci_ring *xhci_ring_alloc(struct xhci_hcd *xhci,
 
 	if (link_trbs) {
 		/* See section 4.9.2.1 and 6.4.4.1 */
-#ifdef __LQ_XHCI__
-		prev->trbs[TRBS_PER_SEGMENT-1].link.control |= ConstAdj32(xhci->is_axi,(LINK_TOGGLE));
-#else //__LQ_XHCI__
 		prev->trbs[TRBS_PER_SEGMENT-1].link.control |= (LINK_TOGGLE);
-#endif //__LQ_XHCI__
 		xhci_dbg(xhci, "Wrote link toggle flag to"
 				" segment %p (virtual), 0x%llx (DMA)\n",
 				prev, (unsigned long long)prev->dma);
@@ -276,11 +259,7 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
 		return;
 
 	dev = xhci->devs[slot_id];
-#ifdef __LQ_XHCI__
-	xhci->dcbaa->dev_context_ptrs[slot_id].addr = 0;
-#else //__LQ_XHCI__
 	xhci->dcbaa->dev_context_ptrs[slot_id] = 0;
-#endif // __LQ_XHCI__
 	if (!dev)
 		return;
 
@@ -343,19 +322,11 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 	INIT_LIST_HEAD(&dev->cmd_list);
 
 	/* Point to output device context in dcbaa. */
-#ifdef __LQ_XHCI__
-	xhci->dcbaa->dev_context_ptrs[slot_id].addr = DescAdj32(xhci->is_axi,dev->out_ctx->dma);
-	xhci_dbg(xhci, "Set slot id %d dcbaa entry %p to 0x%8x\n",
-			slot_id,
-			&xhci->dcbaa->dev_context_ptrs[slot_id],
-			DescAdj32(xhci->is_axi,xhci->dcbaa->dev_context_ptrs[slot_id].addr));
-#else //__LQ_XHCI__
 	xhci->dcbaa->dev_context_ptrs[slot_id] = dev->out_ctx->dma;
 	xhci_dbg(xhci, "Set slot id %d dcbaa entry %p to 0x%llx\n",
 			slot_id,
 			&xhci->dcbaa->dev_context_ptrs[slot_id],
 			(unsigned long long) xhci->dcbaa->dev_context_ptrs[slot_id]);
-#endif //__LQ_XHCI__
 
 	return 1;
 fail:
@@ -384,45 +355,12 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 	slot_ctx = xhci_get_slot_ctx(xhci, dev->in_ctx);
 
 	/* 2) New slot context and endpoint 0 context are valid*/
-#ifdef __LQ_XHCI__
-	ctrl_ctx->add_flags = ConstAdj32(xhci->is_axi,SLOT_FLAG | EP0_FLAG);
-
-	/* 3) Only the control endpoint is valid - one endpoint context */
-	slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,LAST_CTX(1));
-
-	slot_ctx->dev_info |= DescAdj32(xhci->is_axi,(u32) udev->route);
-#else //__LQ_XHCI__
 	ctrl_ctx->add_flags = SLOT_FLAG | EP0_FLAG;
 
 	/* 3) Only the control endpoint is valid - one endpoint context */
 	slot_ctx->dev_info |= LAST_CTX(1);
 
 	slot_ctx->dev_info |= (u32) udev->route;
-#endif //__LQ_XHCI__
-
-#ifdef __LQ_XHCI__
-	switch (udev->speed) {
-	case USB_SPEED_SUPER:
-		slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,(u32) SLOT_SPEED_SS);
-		break;
-	case USB_SPEED_HIGH:
-		slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,(u32) SLOT_SPEED_HS);
-		break;
-	case USB_SPEED_FULL:
-		slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,(u32) SLOT_SPEED_FS);
-		break;
-	case USB_SPEED_LOW:
-		slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,(u32) SLOT_SPEED_LS);
-		break;
-	case USB_SPEED_VARIABLE:
-		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
-		return -EINVAL;
-		break;
-	default:
-		/* Speed was set earlier, this shouldn't happen. */
-		BUG();
-	}
-#else //__LQ_XHCI__
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
 		slot_ctx->dev_info |= (u32) SLOT_SPEED_SS;
@@ -444,68 +382,30 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 		/* Speed was set earlier, this shouldn't happen. */
 		BUG();
 	}
-#endif //__LQ_XHCI__
 	/* Find the root hub port this device is under */
 	for (top_dev = udev; top_dev->parent && top_dev->parent->parent;
 			top_dev = top_dev->parent)
 		/* Found device below root hub */;
-#ifdef __LQ_XHCI__
-	slot_ctx->dev_info2 |= DescAdj32(xhci->is_axi,(u32) ROOT_HUB_PORT(top_dev->portnum));
-#else // __LQ_XHCI__
 	slot_ctx->dev_info2 |= (u32) ROOT_HUB_PORT(top_dev->portnum);
-#endif // __LQ_XHCI__
 	xhci_dbg(xhci, "Set root hub portnum to %d\n", top_dev->portnum);
 
 	/* Is this a LS/FS device under a HS hub? */
 	if ((udev->speed == USB_SPEED_LOW || udev->speed == USB_SPEED_FULL) &&
 			udev->tt) {
-#ifdef __LQ_XHCI__
-		slot_ctx->tt_info  = DescAdj32(xhci->is_axi,udev->tt->hub->slot_id);
-		slot_ctx->tt_info |= DescAdj32(xhci->is_axi,udev->ttport << 8);
-		if (udev->tt->multi)
-			slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,DEV_MTT);
-#else // __LQ_XHCI__
 		slot_ctx->tt_info = udev->tt->hub->slot_id;
 		slot_ctx->tt_info |= udev->ttport << 8;
 		if (udev->tt->multi)
 			slot_ctx->dev_info |= DEV_MTT;
-#endif // __LQ_XHCI__
 	}
 	xhci_dbg(xhci, "udev->tt = %p\n", udev->tt);
 	xhci_dbg(xhci, "udev->ttport = 0x%x\n", udev->ttport);
 
 	/* Step 4 - ring already allocated */
 	/* Step 5 */
-#ifdef __LQ_XHCI__
-	ep0_ctx->ep_info2 = ConstAdj32(xhci->is_axi,EP_TYPE(CTRL_EP));
-#else // __LQ_XHCI__
 	ep0_ctx->ep_info2 = EP_TYPE(CTRL_EP);
-#endif // __LQ_XHCI__
 	/*
 	 * XXX: Not sure about wireless USB devices.
 	 */
-#ifdef __LQ_XHCI__
-	switch (udev->speed) {
-	case USB_SPEED_SUPER:
-		ep0_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,MAX_PACKET(512));
-		break;
-	case USB_SPEED_HIGH:
-	/* USB core guesses at a 64-byte max packet first for FS devices */
-	case USB_SPEED_FULL:
-		ep0_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,MAX_PACKET(64));
-		break;
-	case USB_SPEED_LOW:
-		ep0_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,MAX_PACKET(8));
-		break;
-	case USB_SPEED_VARIABLE:
-		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
-		return -EINVAL;
-		break;
-	default:
-		/* New speed? */
-		BUG();
-	}
-#else // __LQ_XHCI__
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
 		ep0_ctx->ep_info2 |= MAX_PACKET(512);
@@ -526,23 +426,13 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 		/* New speed? */
 		BUG();
 	}
-#endif // __LQ_XHCI__
 	/* EP 0 can handle "burst" sizes of 1, so Max Burst Size field is 0 */
-#ifdef __LQ_XHCI__
-	ep0_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,MAX_BURST(0));
-	ep0_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,ERROR_COUNT(3));
-
-	ep0_ctx->deq =
-		DescAdj32(xhci->is_axi,dev->eps[0].ring->first_seg->dma);
-	ep0_ctx->deq |= DescAdj32(xhci->is_axi,dev->eps[0].ring->cycle_state);
-#else // __LQ_XHCI__
 	ep0_ctx->ep_info2 |= MAX_BURST(0);
 	ep0_ctx->ep_info2 |= ERROR_COUNT(3);
 
 	ep0_ctx->deq =
 		dev->eps[0].ring->first_seg->dma;
 	ep0_ctx->deq |= dev->eps[0].ring->cycle_state;
-#endif // __LQ_XHCI__
 
 	/* Steps 7 and 8 were done in xhci_alloc_virt_device() */
 
@@ -672,11 +562,7 @@ static inline u32 xhci_get_endpoint_type(struct usb_device *udev,
 		struct usb_host_endpoint *ep)
 {
 	int in;
-#ifdef __LQ_XHCI__
-	u32 type=0;
-#else //__LQ_XHCI__
 	u32 type;
-#endif //__LQ_XHCI__
 
 	in = usb_endpoint_dir_in(&ep->desc);
 	if (usb_endpoint_xfer_control(&ep->desc)) {
@@ -754,76 +640,6 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	if (!virt_dev->eps[ep_index].new_ring)
 		return -ENOMEM;
 	ep_ring = virt_dev->eps[ep_index].new_ring;
-#ifdef __LQ_XHCI__
-	ep_ctx->deq = DescAdj32(xhci->is_axi,ep_ring->first_seg->dma | ep_ring->cycle_state);
-
-	ep_ctx->ep_info = DescAdj32(xhci->is_axi,xhci_get_endpoint_interval(udev, ep));
-	ep_ctx->ep_info |= DescAdj32(xhci->is_axi,EP_MULT(xhci_get_endpoint_mult(udev, ep)));
-
-	/* FIXME dig Mult and streams info out of ep companion desc */
-
-	/* Allow 3 retries for everything but isoc;
-	 * error count = 0 means infinite retries.
-	 */
-	if (!usb_endpoint_xfer_isoc(&ep->desc))
-		ep_ctx->ep_info2 = DescAdj32(xhci->is_axi,ERROR_COUNT(3));
-	else
-		ep_ctx->ep_info2 = DescAdj32(xhci->is_axi,ERROR_COUNT(1));
-
-	ep_ctx->ep_info2 |= DescAdj32(xhci->is_axi,xhci_get_endpoint_type(udev, ep));
-
-	/* Set the max packet size and max burst */
-	switch (udev->speed) {
-	case USB_SPEED_SUPER:
-		max_packet = le16_to_cpu(ep->desc.wMaxPacketSize);
-		ep_ctx->ep_info2 |= ConstAdj32(xhci->is_axi,MAX_PACKET(max_packet));
-		/* dig out max burst from ep companion desc */
-		if (!ep->ss_ep_comp) {
-			xhci_warn(xhci, "WARN no SS endpoint companion descriptor.\n");
-			max_packet = 0;
-		} else {
-			max_packet = ep->ss_ep_comp->desc.bMaxBurst;
-		}
-		ep_ctx->ep_info2 |= DescAdj32(xhci->is_axi,MAX_BURST(max_packet));
-		break;
-	case USB_SPEED_HIGH:
-		/* bits 11:12 specify the number of additional transaction
-		 * opportunities per microframe (USB 2.0, section 9.6.6)
-		 */
-		if (usb_endpoint_xfer_isoc(&ep->desc) ||
-				usb_endpoint_xfer_int(&ep->desc)) {
-			max_burst = (le16_to_cpu(ep->desc.wMaxPacketSize) & 0x1800) >> 11;
-			ep_ctx->ep_info2 |= DescAdj32(xhci->is_axi,MAX_BURST(max_burst));
-		}
-		/* Fall through */
-	case USB_SPEED_FULL:
-	case USB_SPEED_LOW:
-		max_packet = le16_to_cpu(ep->desc.wMaxPacketSize) & 0x3ff;
-		ep_ctx->ep_info2 |= DescAdj32(xhci->is_axi,MAX_PACKET(max_packet));
-		break;
-	default:
-		BUG();
-	}
-	max_esit_payload = xhci_get_max_esit_payload(xhci, udev, ep);
-	ep_ctx->tx_info = DescAdj32(xhci->is_axi,MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload));
-
-	/*
-	 * XXX no idea how to calculate the average TRB buffer length for bulk
-	 * endpoints, as the driver gives us no clue how big each scatter gather
-	 * list entry (or buffer) is going to be.
-	 *
-	 * For isochronous and interrupt endpoints, we set it to the max
-	 * available, until we have new API in the USB core to allow drivers to
-	 * declare how much bandwidth they actually need.
-	 *
-	 * Normally, it would be calculated by taking the total of the buffer
-	 * lengths in the TD and then dividing by the number of TRBs in a TD,
-	 * including link TRBs, No-op TRBs, and Event data TRBs.  Since we don't
-	 * use Event Data TRBs, and we don't chain in a link TRB on short
-	 * transfers, we're basically dividing by 1.
-	 */
-	ep_ctx->tx_info |= DescAdj32(xhci->is_axi,AVG_TRB_LENGTH_FOR_EP(max_esit_payload));
-#else //__LQ_XHCI__
 	ep_ctx->deq = ep_ring->first_seg->dma | ep_ring->cycle_state;
 
 	ep_ctx->ep_info = xhci_get_endpoint_interval(udev, ep);
@@ -892,7 +708,6 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	 * transfers, we're basically dividing by 1.
 	 */
 	ep_ctx->tx_info |= AVG_TRB_LENGTH_FOR_EP(max_esit_payload);
-#endif //__LQ_XHCI__
 
 	/* FIXME Debug endpoint context */
 	return 0;
@@ -992,11 +807,7 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 	if (!xhci->scratchpad->sp_dma_buffers)
 		goto fail_sp4;
 
-#ifdef __LQ_XHCI__
-	xhci->dcbaa->dev_context_ptrs[0].addr = DescAdj32(xhci->is_axi,xhci->scratchpad->sp_dma);
-#else //__LQ_XHCI__
 	xhci->dcbaa->dev_context_ptrs[0] = xhci->scratchpad->sp_dma;
-#endif //__LQ_XHCI__
 	for (i = 0; i < num_sp; i++) {
 		dma_addr_t dma;
 		void *buf = pci_alloc_consistent(to_pci_dev(dev),
@@ -1004,11 +815,7 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 		if (!buf)
 			goto fail_sp5;
 
-#ifdef __LQ_XHCI__
-		xhci->scratchpad->sp_array[i] = ((u64)(DescAdj32(xhci->is_axi,dma)))<<32;
-#else //__LQ_XHCI__
 		xhci->scratchpad->sp_array[i] = dma;
-#endif //__LQ_XHCI__
 		xhci->scratchpad->sp_buffers[i] = buf;
 		xhci->scratchpad->sp_dma_buffers[i] = dma;
 	}
@@ -1277,13 +1084,8 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	/* set ring base address and size for each segment table entry */
 	for (val = 0, seg = xhci->event_ring->first_seg; val < ERST_NUM_SEGS; val++) {
 		struct xhci_erst_entry *entry = &xhci->erst.entries[val];
-#ifdef __LQ_XHCI__
-		entry->seg_addr = DescAdj32(xhci->is_axi,seg->dma);
-		entry->seg_size = DescAdj32(xhci->is_axi,TRBS_PER_SEGMENT);
-#else //__LQ_XHCI__
 		entry->seg_addr = seg->dma;
 		entry->seg_size = TRBS_PER_SEGMENT;
-#endif //__LQ_XHCI__
 		entry->rsvd = 0;
 		seg = seg->next;
 	}

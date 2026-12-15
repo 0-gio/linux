@@ -4430,25 +4430,14 @@ static unsigned long ata_dev_blacklisted(const struct ata_device *dev)
 
 	while (ad->model_num) {
 		if (!strn_pattern_cmp(ad->model_num, model_num, '*')) {
-#ifdef __LQ_SATA_AHCI_NONCQ__
-			if (ad->model_rev == NULL)
-				return (ad->horkage | ATA_HORKAGE_NONCQ); //  Howard: Disable NCQ entirely
-			if (!strn_pattern_cmp(ad->model_rev, model_rev, '*'))
-				return (ad->horkage | ATA_HORKAGE_NONCQ); //  Howard: Disable NCQ entirely
-#else
 			if (ad->model_rev == NULL)
 				return ad->horkage;
 			if (!strn_pattern_cmp(ad->model_rev, model_rev, '*'))
 				return ad->horkage;
-#endif
 		}
 		ad++;
 	}
-#ifdef __LQ_SATA_AHCI_NONCQ__
-	return (0| ATA_HORKAGE_NONCQ); //  Howard: Disable NCQ entirely
-#else
 	return 0;
-#endif
 }
 
 static int ata_dma_blacklisted(const struct ata_device *dev)
@@ -5027,11 +5016,6 @@ static void ata_verify_xfer(struct ata_queued_cmd *qc)
 {
 	struct ata_device *dev = qc->dev;
 
-#ifdef __LQ_SATA__
-	if (ata_tag_internal(qc->tag))
-		return;
-#endif
-
 	if (ata_is_nodata(qc->tf.protocol))
 		return;
 
@@ -5075,7 +5059,6 @@ void ata_qc_complete(struct ata_queued_cmd *qc)
 		if (unlikely(qc->err_mask))
 			qc->flags |= ATA_QCFLAG_FAILED;
 
-#ifndef __LQ_SATA__
 		/*
 		 * Finish internal commands without any further processing
 		 * and always with the result TF filled.
@@ -5086,19 +5069,6 @@ void ata_qc_complete(struct ata_queued_cmd *qc)
 			return;
 		}
 
-#endif
-#ifdef __LQ_SATA__
-		if (unlikely(qc->flags & ATA_QCFLAG_FAILED)) {
-			/* always fill result TF for failed qc */
-			fill_result_tf(qc);
-
-			if (!ata_tag_internal(qc->tag))
-				ata_qc_schedule_eh(qc);
-			else
-				__ata_qc_complete(qc);
-			return;
-		}
-#else
 		/*
 		 * Non-internal qc has failed.  Fill the result TF and
 		 * summon EH.
@@ -5108,7 +5078,6 @@ void ata_qc_complete(struct ata_queued_cmd *qc)
 			ata_qc_schedule_eh(qc);
 			return;
 		}
-#endif
 
 		WARN_ON_ONCE(ap->pflags & ATA_PFLAG_FROZEN);
 
