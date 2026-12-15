@@ -35,14 +35,14 @@
 #include <asm/asm.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
+#include <asm/cacheflush.h>
+#include <asm/traps.h>
 
 #include <ifx_types.h>
 #include <ifx_regs.h>
 #include <ifx_pmu.h>
 #include <ifx_rcu.h>
-#include <ifx_gpio.h>
 
-#include <linux/avm_hw_config.h>
 
 
 extern void prom_printf(const char *, ...);
@@ -67,7 +67,7 @@ void __init bus_error_init(void)
 
 static inline long get_counter_resolution(void)
 {
-#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
     volatile long res;
     __asm__ __volatile__(
         ".set   push\n"
@@ -86,7 +86,7 @@ static inline long get_counter_resolution(void)
 #endif
 }
 
-void __init plat_time_init(void)
+static void platform_time_init(void)
 {
     u32 resolution = get_counter_resolution();
 
@@ -98,47 +98,42 @@ void __init plat_time_init(void)
     mips_hpt_frequency *= 25;
 #endif
 
-    /*--- prom_printf("mips_hpt_frequency = %d, counter_resolution = %d\n", mips_hpt_frequency, resolution); ---*/
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-    //  timer interrupt is wired to IP7
-    //  no matter what value is read by read_c0_intctl()
-    cp0_compare_irq = 7;
-#endif
+    prom_printf("mips_hpt_frequency = %d, counter_resolution = %d\n", mips_hpt_frequency, resolution);
 
 #ifdef CONFIG_MIPS_APSP_KSPD
     cpu_khz = ifx_get_cpu_hz() / 1000;
 #endif
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 /*
  * THe CPU counter for System timer, set to HZ
  * GPTU Timer 6 for high resolution timer, set to hr_time_resolution
  * Also misuse this routine to print out the CPU type and clock.
  */
+//void danube_timer_setup(struct irqaction *irq)
+#if 0
 void __init plat_timer_setup(struct irqaction *irq)
 {
     /* cpu counter for timer interrupts */
     setup_irq(MIPS_CPU_TIMER_IRQ, irq);
 }
-#else
-unsigned int __cpuinit get_c0_compare_int(void)
-{
-  return MIPS_CPU_TIMER_IRQ;
-}
 #endif
+
+void __init plat_time_init(void) {
+}
 
 void __init plat_mem_setup(void)
 {
     ifx_reboot_setup();
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    board_time_init = plat_time_init;
-#endif
+    platform_time_init();
 
+#ifdef CONFIG_KGDB
+    kgdb_serial_init();
+    prom_printf("\n===>Please connect GDB to console tty0\n");
+#endif
 }
 
-static int __init power_managment_setup(void) {
+void __init power_managment_setup(void) {
     prom_printf("[%s] reset 'DSL, DFE, AFE, VOICE, DSLTC, ARC'\n", __FUNCTION__);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLDFE, 0);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLAFE, 0);
@@ -156,53 +151,6 @@ static int __init power_managment_setup(void) {
     ifx_pmu_set(IFX_PMU_MODULE_DSL_DFE, 0);
     prom_printf("[%s] disable power domain 'DSL + DFE'\n", __FUNCTION__);
     ifx_pmu_pg_dsl_dfe_disable();
-
-    return 0;
 }
 
 core_initcall(power_managment_setup);
-
-/*------------------------------------------------------------------------------------------*\
- * If there is a Peacock on this board, get it out of reset
- * before the PCIE system gets initialised
-\*------------------------------------------------------------------------------------------*/
-static int __init peacock_setup(void)
-{
-    enum _avm_hw_param pin_param = avm_hw_param_no_param;
-    int reset_pin;
-    int result;
-
-    // check for Peacock and get its GPIO parameters
-    result = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
-                               "gpio_avm_peacock_reset",
-                               &reset_pin,
-                               &pin_param);
-
-    if(result == 0){
-        // Peacock found, do some sanity checks
-        if(pin_param != avm_hw_param_gpio_out_active_low
-           && pin_param != avm_hw_param_gpio_out_active_high)
-        {
-            printk(KERN_ERR "[%s]: Received bogus GPIO pin parameter from avm_hw_config: %x\n", __func__, pin_param);
-            return -1;
-        }
-
-        if(ifx_gpio_register(IFX_GPIO_MODULE_WLAN_PEACOCK_RESET)){
-            printk(KERN_ERR "[%s]: Could not register GPIO WLAN_PEACOCK_RESET\n", __func__);
-            return -1;
-        }
-
-        printk(KERN_INFO "[%s] Getting Peacock out of reset\n", __func__);
-//        printk(KERN_INFO "[%s] GPIO 0x%x, active-%s\n", __func__, reset_pin, pin_param == avm_hw_param_gpio_out_active_low ? "low" : "high");
-        if(pin_param == avm_hw_param_gpio_out_active_low){
-            ifx_gpio_output_set(reset_pin, IFX_GPIO_MODULE_WLAN_PEACOCK_RESET);
-        }else{
-            ifx_gpio_output_clear(reset_pin, IFX_GPIO_MODULE_WLAN_PEACOCK_RESET);
-        }
-
-        mdelay(100);
-    }
-
-    return 0;
-}
-postcore_initcall(peacock_setup);

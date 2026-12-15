@@ -23,8 +23,8 @@
 /* Local Macros & Definitions    */
 /* ============================= */
 
-#define SW_WRITE_REG32(data,addr)         IFX_REG_W32((data), (volatile unsigned  int *) (addr))
-#define SW_READ_REG32(addr)               IFX_REG_R32((volatile unsigned  int *) (addr))
+#define SW_WRITE_REG32(data,addr)         IFX_REG_W32((data), (volatile unsigned  int *)addr)
+#define SW_READ_REG32(addr)               IFX_REG_R32((volatile unsigned  int *)addr)
 
 /** Registers Description */
 
@@ -43,9 +43,6 @@
 /* Interface Clock Register									 */
 #define IF_CLK															(VR9_CGU_BASE_ADDR + 0x24)
 
-/* Chip Identification Register  */
-#define VR9_INT_BASE_ADDR                 (0xBF107000)
-#define MPS_CHIPID								                        (VR9_INT_BASE_ADDR + 0x344)
 
 #define VR9_RCU_BASE_ADDR                   (0xBF203000)
 
@@ -54,12 +51,8 @@
 /* GPHY0 Firmware Base Address Register			 */
 #define GFS_ADD0													  (VR9_RCU_BASE_ADDR + 0x20)
 /* GPHY1 Firmware Base Address Register			 */
-#if defined(CONFIG_VR9)
 #define GFS_ADD1													  (VR9_RCU_BASE_ADDR + 0x68)
-#elif defined(CONFIG_AR10)
-#define GFS_ADD1                                                      (VR9_RCU_BASE_ADDR + 0x58)
-#define GFS_ADD2                                                      (VR9_RCU_BASE_ADDR + 0xAC)
-#endif
+
 
 #define VR9_PMU_BASE_ADDR                   (0xBF102000)
 

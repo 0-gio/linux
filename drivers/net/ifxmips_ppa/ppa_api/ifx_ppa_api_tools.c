@@ -53,10 +53,6 @@
 #include "ifx_ppa_api_pwm_logic.h"
 #endif
 
-#include "ifx_ppe_drv_wrapper.h"
-#include <net/ifx_ppa_ppe_hal.h>
-#include "../platform/ifx_ppa_datapath.h"
-
 /*
 * exported hook table:
 */
@@ -71,7 +67,7 @@ int32_t ppa_hook_list_init(void)
 {
     if ( ppa_lock_init(&ppa_hook_list_lock) )
     {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "Failed in creating lock for ppa hook map list.\n");
+        ppa_printk("Failed in creating lock for ppa hook map list.\n");
         return IFX_EIO;
     }
     ppa_hook_list_init_flag = 1;
@@ -100,13 +96,13 @@ int32_t ppa_add_hook_map( int8_t *name, uint32_t hook_address, uint32_t real_fun
 
     if( ppa_strlen(name) >= MAX_HOOK_NAME_LEN)
     {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_add_hook_map fail:  hook name too long\n");
+        ppa_printk("ppa_add_hook_map fail:  hook name too long\n");
         return IFX_FAILURE;
     }
     tmp= ( PPA_HOOK_INFO_LIST *) ppa_malloc(sizeof(PPA_HOOK_INFO_LIST));
     if( tmp == NULL )
     {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_add_hook_map:  ppa_malloc fail\n");
+        ppa_printk("ppa_add_hook_map:  ppa_malloc fail\n");
         return IFX_FAILURE;
     }
     ppa_memset( (void *)tmp, 0, sizeof(*tmp) );
@@ -143,7 +139,7 @@ int32_t ppa_enable_hook( int8_t *name, uint32_t enable, uint32_t flag)
 
     ppa_lock_get(&ppa_hook_list_lock);
     tmp = ppa_hook_list;
-    while( tmp )
+    while( ppa_hook_list )
     {
         if( strcmp( tmp->info.hookname, name ) == 0 )
         {
@@ -368,42 +364,19 @@ int32_t ifx_ppa_api_mem_write(uint32_t reg_addr, uint32_t shift, uint32_t size, 
 int32_t ppa_ioctl_read_mem(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
 { /*note, arg is a pointer from ioctl, not normally pointer  */
     uint32_t value, i;
-    PPA_FPI_ADDR fpi_addr={0};
 
     if ( ppa_copy_from_user( &cmd_info->read_mem_info, (void *)arg, sizeof(cmd_info->read_mem_info)) != 0 )
         return IFX_FAILURE;
 
     if( cmd_info->read_mem_info.repeat == 0 ) return IFX_FAILURE;
 
-    fpi_addr.addr_orig = cmd_info->read_mem_info.addr;
-    if( ifx_ppa_drv_dp_sb_addr_to_fpi_addr_convert(&fpi_addr, 0) != 0 ) 
-    { 
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ifx_ppa_drv_dp_sb_addr_to_fpi_addr_convert failure\n");        
-        return IFX_FAILURE;
-    }
-    cmd_info->read_mem_info.addr_mapped= fpi_addr.addr_fpi;
-    if( cmd_info->read_mem_info.addr_mapped % 4 != 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "0x%x_%d not aligned to 4 bytes\n", cmd_info->read_mem_info.addr, cmd_info->read_mem_info.addr_mapped);
-        return IFX_FAILURE;
-    }
-    if ( ppa_copy_to_user( (void *)&(((PPA_CMD_READ_MEM_INFO*)arg)->addr_mapped), &cmd_info->read_mem_info.addr_mapped, sizeof(cmd_info->read_mem_info.addr_mapped)) != 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_copy_to_user failed 1 \n");
-        return IFX_FAILURE;
-    }
-
     for(i=0; i<cmd_info->read_mem_info.repeat;  i++ )
     {
         value = 0;
-        if ( ifx_ppa_api_mem_read( cmd_info->read_mem_info.addr_mapped + i * 4, cmd_info->read_mem_info.shift, cmd_info->read_mem_info.size, &value ) == IFX_FAILURE )
-        {
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ifx_ppa_api_mem_read failed\n");
+        if ( ifx_ppa_api_mem_read( cmd_info->read_mem_info.addr + i * 4, cmd_info->read_mem_info.shift, cmd_info->read_mem_info.size, &value ) == IFX_FAILURE )
             return IFX_FAILURE;
-        }
         if ( ppa_copy_to_user( (void *)&(((PPA_CMD_READ_MEM_INFO*)arg)->buffer[i]), &value, sizeof(value)) != 0 )
         {
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_copy_to_user failed 2\n");
             return IFX_FAILURE;
         }
     }
@@ -414,36 +387,16 @@ int32_t ppa_ioctl_read_mem(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * c
 int32_t ppa_ioctl_set_mem(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
 { /*note, arg is a pointer from ioctl, not normally pointer  */
     uint32_t i;
-    PPA_FPI_ADDR fpi_addr={0};
 
     if ( ppa_copy_from_user( &cmd_info->set_mem_info, (void *)arg, sizeof(cmd_info->set_mem_info)) != 0 )
         return IFX_FAILURE;
 
-    fpi_addr.addr_orig = cmd_info->set_mem_info.addr;
-    if( ifx_ppa_drv_dp_sb_addr_to_fpi_addr_convert(&fpi_addr, 0) != 0) 
-    {        
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ifx_ppa_drv_dp_sb_addr_to_fpi_addr_convert failure\n");        
-        return IFX_FAILURE;
-    }
-    cmd_info->set_mem_info.addr_mapped= fpi_addr.addr_fpi;
-    if( cmd_info->set_mem_info.addr_mapped % 4 != 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "0x%x_%d not aligned to 4 bytes\n", cmd_info->set_mem_info.addr_mapped, cmd_info->set_mem_info.addr_mapped);
-        return IFX_FAILURE;
-    }
-
     if( cmd_info->set_mem_info.repeat == 0 ) return IFX_SUCCESS;
     for(i=0; i<cmd_info->set_mem_info.repeat;  i++ )
     {
-        if( ifx_ppa_api_mem_write( cmd_info->set_mem_info.addr_mapped + i * 4, cmd_info->set_mem_info.shift, cmd_info->set_mem_info.size, cmd_info->set_mem_info.value ) == IFX_FAILURE )
+        if( ifx_ppa_api_mem_write( cmd_info->set_mem_info.addr + i * 4, cmd_info->set_mem_info.shift, cmd_info->set_mem_info.size, cmd_info->set_mem_info.value ) == IFX_FAILURE )
             return IFX_FAILURE;
     }
-     if ( ppa_copy_to_user( (void *)&(((PPA_CMD_SET_MEM_INFO*)arg)->addr_mapped), &cmd_info->set_mem_info.addr_mapped, sizeof(cmd_info->set_mem_info.addr_mapped)) != 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_copy_to_user failed \n");
-        return IFX_FAILURE;
-    }
-
 
     return IFX_SUCCESS;
 }

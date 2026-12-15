@@ -63,62 +63,10 @@
  * ####################################
  */
 
-#if defined(CONFIG_HN1)
-
-enum {
-    IFX_RCU_DOMAIN_HRST  = 0,   //  HRST output              (0: RD0)
-    IFX_RCU_DOMAIN_CPU0,        //  Main CPU                 (1: RD1)
-    IFX_RCU_DOMAIN_FPI,         //  FPI bus                  (2: RD2)
-    IFX_RCU_DOMAIN_DLLCORE,     //  HN DLL Core              (3: RD3)
-    IFX_RCU_DOMAIN_I2C,         //  I2C                      (4: RD4)
-    IFX_RCU_DOMAIN_AHB,         //  AHB bus                  (5: RD6)
-    IFX_RCU_DOMAIN_BULKSRAM,    //  BULK SRAM                (6: RD7)
-    IFX_RCU_DOMAIN_I2S,         //  I2S module               (7: RD8)
-    IFX_RCU_DOMAIN_DMA,         //  DMA module               (8: RD9)
-    IFX_RCU_DOMAIN_SDIO,        //  SDIO module              (9: RD10)
-    IFX_RCU_DOMAIN_PHYCORE,     //  PHY CORE                 (10:RD11)
-    IFX_RCU_DOMAIN_PCIEPHY,     //  PCIE PHY                 (12:RD12)
-    IFX_RCU_DOMAIN_MC,          //  Memory Controller module (13:RD14)
-    IFX_RCU_DOMAIN_HSNAND,      //  HSNAND                   (14:RD16)
-    IFX_RCU_DOMAIN_TDM,         //  TDM interface (Voice)    (15:RD19)
-    IFX_RCU_DOMAIN_SW,          //  ETHERNET SWITCH          (16:RD21)
-    IFX_RCU_DOMAIN_PCIE,        //  PCIE PART                (17:RD22)
-    IFX_RCU_DOMAIN_AHBDLL,      //  AHB DLL                  (18:RD23)
-    IFX_RCU_DOMAIN_GPHY0,       //  GPHY0                    (19: RD31)
-    //  add more component in the future
-    IFX_RCU_DOMAIN_MAX,
-};
-
-#define IFX_RCU_DECLARE_DOMAIN_NAME(var)    \
-    char *var[] = {                         \
-        "HRST",                             \
-        "Main CPU",                         \
-        "FPI bus",                          \
-        "DLL Core",                         \
-        "I2C",                              \
-        "AHB bus",                          \
-        "BULK SRAM",                        \
-        "I2S",                              \
-        "DMA",                              \
-        "SDIO",                             \
-        "PHY CORE",                         \
-        "PCIE PHY",                         \
-        "Memory Controller",                \
-        "High Speed NAND",                  \
-        "TDM interface",                    \
-        "Internal Switch",                  \
-        "PCIE",                             \
-        "AHB DLL",                          \
-        "GPHY0",                            \
-     }
-
-#else
-
 enum {
     IFX_RCU_DOMAIN_HRST  = 0,
     IFX_RCU_DOMAIN_CPU0,        //  Main CPU
     IFX_RCU_DOMAIN_FPI,         //  FPI bus
-    IFX_RCU_DOMAIN_DSLDSP,      //  DSL DSP
     IFX_RCU_DOMAIN_USB1,        //  USB1 & PHY
     IFX_RCU_DOMAIN_USB0,        //  USB0 & PHY
     IFX_RCU_DOMAIN_ETHMAC1,     //  2nd Ethernet MAC (Danube Only)
@@ -151,7 +99,6 @@ enum {
         "HRST",                             \
         "Main CPU",                         \
         "FPI bus",                          \
-        "DSL DSP",                          \
         "USB1 & PHY",                       \
         "USB0 & PHY",                       \
         "2nd MAC",                          \
@@ -176,8 +123,6 @@ enum {
         "PCIe core",                        \
         "High Speed NAND",                  \
     }
-
-#endif
 
 enum {
     IFX_RCU_MODULE_USB,

@@ -246,17 +246,13 @@ EXPORT_SYMBOL(strlcat);
 #undef strcmp
 int strcmp(const char *cs, const char *ct)
 {
-	unsigned char c1, c2;
+	signed char __res;
 
 	while (1) {
-		c1 = *cs++;
-		c2 = *ct++;
-		if (c1 != c2)
-			return c1 < c2 ? -1 : 1;
-		if (!c1)
+		if ((__res = *cs - *ct++) != 0 || !*cs++)
 			break;
 	}
-	return 0;
+	return __res;
 }
 EXPORT_SYMBOL(strcmp);
 #endif
@@ -270,18 +266,14 @@ EXPORT_SYMBOL(strcmp);
  */
 int strncmp(const char *cs, const char *ct, size_t count)
 {
-	unsigned char c1, c2;
+	signed char __res = 0;
 
 	while (count) {
-		c1 = *cs++;
-		c2 = *ct++;
-		if (c1 != c2)
-			return c1 < c2 ? -1 : 1;
-		if (!c1)
+		if ((__res = *cs - *ct++) != 0 || !*cs++)
 			break;
 		count--;
 	}
-	return 0;
+	return __res;
 }
 EXPORT_SYMBOL(strncmp);
 #endif
@@ -558,7 +550,7 @@ EXPORT_SYMBOL(memset);
  * You should not use this function to access IO space, use memcpy_toio()
  * or memcpy_fromio() instead.
  */
-inline void *memcpy(void *dest, const void *src, size_t count)
+void *memcpy(void *dest, const void *src, size_t count)
 {
 	char *tmp = dest;
 	const char *s = src;

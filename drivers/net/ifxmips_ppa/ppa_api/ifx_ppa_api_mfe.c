@@ -46,47 +46,122 @@
 #include "ifx_ppa_api_session.h"
 #include "ifx_ppa_stack_al.h"
 #include "ifx_ppa_api_mfe.h"
-#include "ifx_ppe_drv_wrapper.h"
+
+//#define PPA_TEST_MFE
+#ifdef PPA_TEST_MFE  // FOR test only
+/*!
+    \brief This is to enable/disable multiple field feature function
+    \param[in] enable,  1--enable/0--disable multiple field
+    \param[in] flag reserved for future
+    \return uint8_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+uint8_t ifx_ppe_drv_multifield_control(uint8_t enable, uint32_t flag)
+{
+    return IFX_SUCCESS;
+}aafadfs
+
+
+/*!
+    \brief This is get multiple field function status: enabled/disabled
+    \param[out] enable,  1--enable/0--disable multiple field
+    \param[in] flag reserved for future
+    \return uint8_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+uint8_t ifx_ppe_drv_get_multifield_status(uint8_t *enable, uint32_t flag)
+{
+    return IFX_SUCCESS;
+}
+
+/*!
+    \brief This is to get the maximum multiple field entry number
+    \param[in] flag reserved for future
+    \return int32_t, return the maximum multiple field entry number
+*/
+int32_t ifx_ppe_drv_get_multifield_max_entry(uint32_t flag)
+{
+    return 8;
+}
+
+
+/*!
+    \brief This is to add one multiple field entry/flow
+    \param[in] p_multifield_info the detail multiple field entry classification and its action
+    \param[out] index return the index of the newly added entry in the compare table, it's valid only if return IFX_SUCCESS
+    \param[in] flag reserved for future
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error \n
+    \note, as for p_multifield_info, only sub member
+*/
+int32_t ifx_ppe_drv_add_multifield_entry( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, int32_t *index, uint32_t flag)
+{
+    *index =2; //test only
+    return IFX_SUCCESS;
+}
+
+
+/*!
+    \brief This is to get one multiple field entry as specified via index
+    \param[in] index, the index of compare table to get
+    \param[in] multifield_info, the pointer to store the multiple field information
+    \return int32_t, return the bytes in the compare table. It can be any one of the following now: \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+int32_t ifx_ppe_drv_get_multifield_entry( int32_t index, PPA_MULTIFIELD_FLOW_INFO *multifield_info, uint32_t flag)
+{
+    return IFX_SUCCESS;
+}
+
+
+/*!
+    \brief This is to delete multiple field entry if compare/mask/key completely match
+    \param[in] multifield_info, the pointer to the compare/action table
+    \param[in] flag reserved for future
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error, like entry full already
+*/
+int32_t ifx_ppe_drv_del_multifield_entry( PPA_MULTIFIELD_FLOW_INFO *multifield_info, uint32_t flag )
+{
+    return IFX_SUCCESS;
+}
+
+/*!
+    \brief This is to delete multiple field entry as specified via index
+    \param[out] index, the index of compare table to delete
+    \param[in] flag reserved for future
+    \return int32_t, return the bytes in the compare table. It can be any one of the following now:  \n
+              \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+    \note if index is -1, it will delete all multiple field entries
+*/
+int32_t ifx_ppe_drv_del_multifield_entry_via_index( int32_t index, uint32_t flag)
+{
+    return IFX_SUCCESS;
+}
+
+#endif // end of PPA_TEST
 
 #ifdef CONFIG_IFX_PPA_MFE
-
 int32_t ifx_ppa_multifield_control(uint8_t enable, uint32_t flag)  //hook
 {
-    PPE_ENABLE_CFG mfe_cfg={0};
-    mfe_cfg.f_enable = enable;
-    mfe_cfg.flags = flag;
-    
-    return ifx_ppa_drv_multifield_control( &mfe_cfg, 0);
+    return ifx_ppe_drv_multifield_control(enable, flag);
 }
 
 int32_t ifx_ppa_get_multifield_status(uint8_t *enable, uint32_t flag)  //hook
 {
-    int32_t res;
-
-    PPE_ENABLE_CFG mfe_cfg={0};
-
-    res = ifx_ppa_drv_get_multifield_status( &mfe_cfg, 0);
-    if( enable)
-    {    
-        if( res == IFX_SUCCESS )
-            *enable = mfe_cfg.f_enable;
-        else *enable = 0;
-    }
-
-    return res;
+    return ifx_ppe_drv_get_multifield_status(enable, flag);
 }
 
 int32_t ifx_ppa_get_multifield_max_flow(uint32_t flag)   //hook
 {
-    int32_t res;
-    PPE_COUNT_CFG count={0};
-
-    count.flags = flag;
-    
-    res = ifx_ppa_drv_get_multifield_max_entry( &count, 0);
-
-    if( res ) return count.num;
-    else return 0;
+    return ifx_ppe_drv_get_multifield_max_entry(flag);
 }
 
 static void ppa_mf_flow_display(PPA_MULTIFIELD_FLOW_INFO *flow) //internal
@@ -137,7 +212,7 @@ static void ppa_mf_flow_display(PPA_MULTIFIELD_FLOW_INFO *flow) //internal
     ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch IPV6 flag: 0x%x/0x%x\n", flow->cfg0.ipv6, flow->cfg0.ipv6_mask);
     ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch L3 off0: 0x%x/0x%x\n", flow->cfg0.l3_off0, flow->cfg0.l3_off0_mask);
     ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch L3 off1: 0x%x/0x%x\n", flow->cfg0.l3_off1, flow->cfg0.l3_off1_mask);
-    ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch source ip: 0x%x(%u.%u.%u.%u)/0x%x\n", (unsigned int)flow->cfg0.s_ip, NIPQUAD(flow->cfg0.s_ip), (unsigned int)flow->cfg0.s_ip_mask);
+    ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch source ip: 0x%x(%u.%u.%u.%u)/0x%x\n", (unsigned int)flow->cfg0.s_ip, NIPQUAD((unsigned int)flow->cfg0.s_ip), (unsigned int)flow->cfg0.s_ip_mask);
     ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch packet length: 0x%x/0x%x\n", (unsigned int)flow->cfg0.pkt_length, (unsigned int)flow->cfg0.pkt_length_mask);
     ppa_debug(DBG_ENABLE_MASK_MFE,"\tMatch pppoe session: 0x%x/0x%x\n", (unsigned int)flow->cfg0.pppoe_session, (unsigned int)flow->cfg0.pppoe_session_mask);
 }
@@ -271,7 +346,7 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
             
             old_qid = p_multifield_info->cfg0.queue_id;
             fake_skb.priority = p_multifield_info->cfg0.queue_id;
-            qid = ifx_ppa_drv_get_netif_qid_with_pkt(&fake_skb, tx_ifinfo->vcc, 1);
+            qid = get_netif_qid_with_pkt(&fake_skb, tx_ifinfo->vcc, 1);
             if ( qid >= 0 )
                 p_multifield_info->cfg0.queue_id = qid;
             else
@@ -291,9 +366,6 @@ EXIT:
 int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, int32_t *index, uint32_t flag)   //hook
 {
     int32_t res;
-    PPE_MULTIFILED_FLOW flow;
-
-    ppa_memset( &flow, 0, sizeof(flow) );
 
      if ( p_multifield_info->cfg0.vlan_info.bfauto )
     {
@@ -303,10 +375,7 @@ int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
             return res;
         }
     }
-
-    flow.multifield_info = *p_multifield_info;
-    flow.flag = flag;
-    res = ifx_ppa_drv_add_multifield_entry( &flow, 0);
+    res = ifx_ppe_drv_add_multifield_entry(p_multifield_info, index, flag);
      if( res == IFX_SUCCESS )
     {
         ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: suceed to add below flow to index %d:\n", *index);
@@ -315,9 +384,6 @@ int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
     {
         ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: fail to add below flow \n");
     }
-    *p_multifield_info = flow.multifield_info;
-    if(index ) *index = flow.entry;
-    
     ppa_mf_flow_display(p_multifield_info);
 
     return res;
@@ -326,9 +392,7 @@ int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
 int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag )   //hook
 {
      int32_t res;
-     PPE_MULTIFILED_FLOW flow;
 
-    ppa_memset( &flow, 0, sizeof(flow) );
      if ( p_multifield_info->cfg0.vlan_info.bfauto )
     {
         if( (res = ifx_ppa_auto_learn_multifield_flow(p_multifield_info ) ) != IFX_SUCCESS )
@@ -337,10 +401,7 @@ int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
             return res;
         }
     }
-
-    flow.multifield_info = *p_multifield_info;
-    flow.flag = flag;
-    res = ifx_ppa_drv_del_multifield_entry( &flow, 0);
+    res = ifx_ppe_drv_del_multifield_entry(p_multifield_info, flag);
     if( res == IFX_SUCCESS )
     {
         ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_quick_del_multifield_flow: suceed to delete below flow:\n");
@@ -349,7 +410,6 @@ int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
     {
         ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_quick_del_multifield_flow: fail to delete below flow \n");
     }
-    *p_multifield_info = flow.multifield_info;
     ppa_mf_flow_display(p_multifield_info);
 
     return res;
@@ -358,9 +418,7 @@ int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
 int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hook
 {
     int32_t res=IFX_SUCCESS;
-    PPE_MULTIFILED_FLOW flow;
 
-    ppa_memset( &flow, 0, sizeof(flow) );
     if( index == - 1)  // delete all mfe flow
     {
         int32_t num = ifx_ppa_get_multifield_max_flow(0);
@@ -372,11 +430,7 @@ int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hoo
         }
     }
 
-    else 
-    {
-        flow.entry= index;
-        res = ifx_ppa_drv_del_multifield_entry_via_index( &flow, 0);
-    }
+    else res = ifx_ppe_drv_del_multifield_entry_via_index(index, flag);
     
     if( res == IFX_SUCCESS )
     {   
@@ -394,14 +448,7 @@ int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hoo
 int32_t ifx_ppa_get_multifield_flow( int32_t index, PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag )   //hook
 {
     int32_t res;
-    PPE_MULTIFILED_FLOW flow;
-    
-    ppa_memset( &flow, 0, sizeof(flow) );
-    flow.entry = index;
-    flow.flag = flag;
-    res = ifx_ppa_drv_get_multifield_entry( &flow, 0);
-
-    if( p_multifield_info ) *p_multifield_info = flow.multifield_info;
+    res = ifx_ppe_drv_get_multifield_entry(index, p_multifield_info, flag);
 
     if( res == IFX_SUCCESS )
     {

@@ -27,37 +27,27 @@
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <ctype.h>
-#include <linux/autoconf.h>
 
-//#include <arpa/inet.h> 
-/* note, we canot include this header file, otherwise uint32_t will conflicts with system defined.
-** So we have to define some macro here: */
-#define AF_INET       2
-#define AF_INET6        10
-extern int inet_aton(const char *cp, void *inp);
-extern int inet_pton(int af, const char *src, void *dst);
+#define CONFIG_IFX_PPA_MFE
+#define CONFIG_IFX_PPA_QOS_WFQ
+#define CONFIG_IFX_PPA_QOS_RATE_SHAPING
 
+#ifdef CONFIG_IFX_PPA_QOS_WFQ
+#define CONFIG_IFX_PPA_QOS
+#endif
 
-//#define CONFIG_IFX_PPA_MFE
-//#define CONFIG_IFX_PPA_QOS_WFQ
-//#define CONFIG_IFX_PPA_QOS_RATE_SHAPING
-
-//#ifdef CONFIG_IFX_PPA_QOS_WFQ
-//#define CONFIG_IFX_PPA_QOS
-//#endif
-
-//#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-//#define CONFIG_IFX_PPA_QOS
-//#endif
+#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
+#define CONFIG_IFX_PPA_QOS
+#endif
 
 #define PPACMD_VERION_MAJOR     2
 #define PPACMD_VERION_MID       3
-#define PPACMD_VERION_MINOR     5
+#define PPACMD_VERION_MINOR     0
 
 
-#undef CONFIG_IFX_PMCU  //for some macro is not defined in PPA, but PMCU, so here disabled it
+extern int inet_aton(const char *cp, void *inp);
+
 #include <net/ifx_ppa_api.h>
-
 
 #define PPA_DEVICE   "/dev/ifx_ppa"
 #define PPA_CMD_NAME "ppacmd"
@@ -97,20 +87,8 @@ extern int inet_pton(int af, const char *src, void *dst);
     ((unsigned char *)&addr)[2], \
     ((unsigned char *)&addr)[3]
 
-//#define ntohs 
-#undef NIP6
-extern uint16_t ntohs(uint16_t netshort);
-#define NIP6(addr) \
-         ntohs(((unsigned short *)addr)[0]), \
-         ntohs(((unsigned short *)addr)[1]), \
-         ntohs(((unsigned short *)addr)[2]), \
-         ntohs(((unsigned short *)addr)[3]), \
-         ntohs(((unsigned short *)addr)[4]), \
-         ntohs(((unsigned short *)addr)[5]), \
-         ntohs(((unsigned short *)addr)[6]), \
-         ntohs(((unsigned short *)addr)[7])         
 #define NUM_ENTITY(x)                           (sizeof(x) / sizeof(*(x)))
-//#define ENABLE_IPV6           1
+#define ENABLE_IPV6					1
 
 
 typedef struct ppa_cmd_opts_t
@@ -123,7 +101,7 @@ typedef struct ppa_cmd_t
 {
     const char   *name;                                             // command string
     int           ioctl_cmd;                                        // ioctl command value
-    void         (*print_help)(int);                                // function to print help for the command: 0 means first level, 1 mean 2nd level
+    void         (*print_help)(int);                                // function to print help for the command: 0 means detail, 1 mean simple one
     int          (*parse_options)(PPA_CMD_OPTS *,PPA_CMD_DATA *);   //
     int          (*do_command)(struct ppa_cmd_t *,PPA_CMD_DATA *);  // function to do error checking on options and fill out PPA_CMD_DATA
     void         (*print_data)(PPA_CMD_DATA *);                     // print any returned values from PPA driver
@@ -247,55 +225,27 @@ int stricmp(const char * p1, const char * p2)
     return *p1 - *p2;
 }
 
-#define STRING_TYPE_INTEGER 0
-#define STRING_TYPE_IP 1
+unsigned long my_strtoul( const char *nptr )
+{
+    unsigned long tmp;    
+    
+    if( nptr == NULL ) return 0;
 
-/*Note:
-    if type == STRING_TYPE_INTEGER, directly return the value 
-    if type == STRING_TYPE_IP, return value definition as below:
-                                             IP_NON_VALID(0): means non-valid IP
-                                             IP_VALID_V4(1): means valid IPV4 address
-                                             IP_VALID_V6(2) :means valid IPV6 address
-*/
-#define IP_NON_VALID 0
-#define IP_VALID_V4 1
-#define IP_VALID_V6 2
-uint32_t str_convert(int type, const char *nptr, void *buff )
-{    
-    uint32_t res;
-    if( nptr == NULL )    {
-        IFX_PPACMD_PRINT("str_convert: nptr is NULL ??\n");
-        return 0;
-    }
-    if( type == STRING_TYPE_IP )
-    {        
-        if( (res = inet_pton(AF_INET, nptr, buff) ) == 0 )  
-        {            
-            if( (res = inet_pton(AF_INET6, nptr, buff)) == 0 )  
-            {
-                return IP_NON_VALID;
-            }
-            else return IP_VALID_V6;
-        }
-        else return IP_VALID_V4;
-            
-        return 0;
-    }
-    else if( type == STRING_TYPE_INTEGER )
-    {   
-        if( strlen(nptr) >= 2 && nptr[0] == '0' && ( nptr[1] == 'x' || nptr[1] == 'X') ) /*hex value start with 0x */
-        {
-            return strtoul(nptr, NULL, 16);
-        }
-        else  /*by default it is decimal value */
-        {
-            return strtoul(nptr, NULL, 10);
-        }
-    }
-    else
+    if( nptr[0] == ':' ) /*dec value, like 3 */
+        return strtoul(nptr+1, NULL, 10);
+    else if( nptr[0] == '@' ) /*ip string format: like 192.168.1.1 */
     {
-        IFX_PPACMD_PRINT("str_convert: wrong type parameter(%d)\n", type);
-        return 0;
+        tmp = 0;
+        inet_aton(nptr+1, &tmp);        
+        return tmp;
+    }
+    else if( strlen(nptr) >= 2 && nptr[0] == '0' && ( nptr[1] == 'x' || nptr[1] == 'X') ) /*hex value start with 0x */
+    {
+        return strtoul(nptr, NULL, 16);
+    }
+    else  /*by default it is decimal value */
+    {
+        return strtoul(nptr, NULL, 10);
     }
 }
 
@@ -467,7 +417,7 @@ typedef enum {
 
 static void ppa_print_init_help(int summary)
 {    
-    if( summary )
+    if( !summary )
     {
         IFX_PPACMD_PRINT("init [-f <filename>] [-l <lan_num>] [-w <wan_num>] [-m <mc_num>] [-b <br_num>] [-c enable| disable> ]\n");
         IFX_PPACMD_PRINT("\t\t-l/w/m/b: to set maximum LAN/WAN/Multicast/Bridge Acceeration entries\n");
@@ -800,11 +750,11 @@ static int ppa_parse_init_cmd(PPA_CMD_OPTS *popts,PPA_CMD_DATA *pdata)
     pinfo->max_mc_entries         = max_entries.entries.max_mc_entries;
     pinfo->max_bridging_entries   = max_entries.entries.max_bridging_entries;
    
-    if( ver.ppe_fw_ver[0].family ||  ver.ppe_fw_ver[1].family ) f_incorrect_fw = 0;
+    if( ver.ppe_fw_ver.family ) f_incorrect_fw = 0;
     else f_incorrect_fw = 1;
     if( f_incorrect_fw ) 
     {
-        IFX_PPACMD_PRINT("Wrong PPE FW version:family-%u, itf-%u\n", (unsigned int)ver.ppe_fw_ver[0].family, (unsigned int)ver.ppe_fw_ver[0].itf);
+        IFX_PPACMD_PRINT("Wrong PPE FW version:family-%u, itf-%u\n", (unsigned int)ver.ppe_fw_ver.family, (unsigned int)ver.ppe_fw_ver.itf);
         return   PPA_CMD_ERR;    
     }
 
@@ -822,23 +772,23 @@ static int ppa_parse_init_cmd(PPA_CMD_OPTS *popts,PPA_CMD_DATA *pdata)
            break;
 
          case 'l':
-           if( str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL ) < pinfo->max_lan_source_entries, NULL )
-            pinfo->max_lan_source_entries = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL );
+           if( my_strtoul( popts->optarg ) < pinfo->max_lan_source_entries )
+            pinfo->max_lan_source_entries = my_strtoul( popts->optarg );
            break;
 
          case 'w':
-           if( str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL ) < pinfo->max_wan_source_entries, NULL )
-            pinfo->max_wan_source_entries = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL );
+           if( my_strtoul( popts->optarg ) < pinfo->max_wan_source_entries )
+            pinfo->max_wan_source_entries = my_strtoul( popts->optarg );
            break;
 
         case 'm':
-            if( str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL ) < pinfo->max_mc_entries, NULL )
-                pinfo->max_mc_entries = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL );
+            if( my_strtoul( popts->optarg ) < pinfo->max_mc_entries )
+                pinfo->max_mc_entries = my_strtoul( popts->optarg );
            break;
         
         case 'b':
-            if( str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL ) < pinfo->max_bridging_entries, NULL )
-                pinfo->max_bridging_entries = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL );
+            if( my_strtoul( popts->optarg ) < pinfo->max_bridging_entries )
+                pinfo->max_bridging_entries = my_strtoul( popts->optarg );
            break;          
 
          case 'c':
@@ -1409,14 +1359,20 @@ static const struct option ppa_set_vlan_if_cfg_long_opts[] =
 
 static void ppa_set_vlan_if_cfg_help(int summary)
 {
-    IFX_PPACMD_PRINT("setvif -i <ifname> -V <vlan-type> -c <inner-tag-control> -O <outer-tag-control> \n");
-    if( summary ) {
-        IFX_PPACMD_PRINT("\t\t<vlan-type>   := {src-ip-addr|eth-type|ingress-vid|port} \n");
-        IFX_PPACMD_PRINT("\t\t<tag-control> := {insert|remove|replace|none} \n");
-      
-        IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
-    }
-    return;
+   if (summary)
+   {
+      IFX_PPACMD_PRINT("setvif -i <ifname> -V <vlan-type> -c <inner-tag-control> -O <outer-tag-control> \n");
+      IFX_PPACMD_PRINT("\t\t<vlan-type>   := {src-ip-addr|eth-type|ingress-vid|port} \n");
+      IFX_PPACMD_PRINT("\t\t<tag-control> := {insert|remove|replace|none} \n");
+   }
+   else
+   {
+      IFX_PPACMD_PRINT("setvif -i <ifname> -V <vlan-type> -c <inner-tag-control> -O <outer-tag-control> \n");
+      IFX_PPACMD_PRINT("\t\t<vlan-type>   := {src-ip-addr|eth-type|ingress-vid|port} \n");
+      IFX_PPACMD_PRINT("\t\t<tag-control> := {insert|remove|replace|none} \n");
+   }
+   IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+   return;
 }
 
 static int ppa_parse_set_vlan_if_cfg_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
@@ -1537,7 +1493,7 @@ static int ppa_parse_set_vlan_if_cfg_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
 static void ppa_get_vlan_if_cfg_help(int summary)
 {
    IFX_PPACMD_PRINT("getvif -i <ifname> [-o outfile] \n");
-   if( summary ) IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+   IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
    return;
 }
 
@@ -1651,12 +1607,10 @@ static const struct option ppa_add_vlan_filter_long_opts[] =
 
 static void ppa_add_vlan_filter_help(int summary)
 {
-   IFX_PPACMD_PRINT("addvfilter  {-i <ifname>|-a <src-ip-addr>|-e <eth-type>|-V <vlan-id>}   -t <vlan-tag> -o <out_vlan_id> -q <queue_id> \n\t\t -d <member-list> -c <in-tag-control> -r <out-tag-control>\n");
-   if( summary ) {
-       IFX_PPACMD_PRINT("\t\tparameter c/r: for tag based vlan filter only\n");
-       IFX_PPACMD_PRINT("\t\t<tag-control: none | remove | insert | replace\n");
-       IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
-   }
+   IFX_PPACMD_PRINT("addvfilter  {-i <ifname>|-a <src-ip-addr>|-e <eth-type>|-V <vlan-id>}   -t <vlan-tag> -o <out_vlan_id> -q <queue_id> \n\t\t\t -d <member-list> -c <in-tag-control> -r <out-tag-control>\n");
+   IFX_PPACMD_PRINT("\t\tparameter c/r: for tag based vlan filter only\n");
+   IFX_PPACMD_PRINT("\t\t<tag-control: none | remove | insert | replace\n");
+   IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
    return;
 }
 
@@ -1671,7 +1625,7 @@ static int ppa_parse_add_vlan_filter_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
         switch(popts->opt)
        {
           case 't':  /*inner vlan: for all kinds of vlan filters */
-            pdata->vlan_filter.vlan_filter_cfg.vlan_info.vlan_vci = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->vlan_filter.vlan_filter_cfg.vlan_info.vlan_vci = my_strtoul(popts->optarg);
             tag_opts++;
             break;
 
@@ -1682,25 +1636,25 @@ static int ppa_parse_add_vlan_filter_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
             break;
 
           case 'a': /*ip based vlan filter: for comparing*/
-            inet_aton(popts->optarg,&pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ip_src);
+            inet_aton(popts->optarg, &pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ip_src);
             pdata->vlan_filter.vlan_filter_cfg.match_field.match_flags = PPA_F_VLAN_FILTER_IP_SRC;
             match_opts++;
             break;
 
           case 'e': /*protocol based vlan filter: for comparing */
-            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.eth_protocol = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.eth_protocol = my_strtoul(popts->optarg);
             pdata->vlan_filter.vlan_filter_cfg.match_field.match_flags = PPA_F_VLAN_FILTER_ETH_PROTO;
             match_opts++;
             break;
 
           case 'V': /*vlan tag based vlan filter: for comparing */
-            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ingress_vlan_tag = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ingress_vlan_tag = my_strtoul(popts->optarg);
             pdata->vlan_filter.vlan_filter_cfg.match_field.match_flags = PPA_F_VLAN_FILTER_VLAN_TAG;
             match_opts++;
             break;
 
             case 'o': /*outer vlan: for all kinds of vlan filters */
-             pdata->vlan_filter.vlan_filter_cfg.vlan_info.out_vlan_id= str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+             pdata->vlan_filter.vlan_filter_cfg.vlan_info.out_vlan_id= my_strtoul(popts->optarg);
              out_vlan_id_opts++;
              break;
             
@@ -1716,7 +1670,7 @@ static int ppa_parse_add_vlan_filter_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
              break;
             
             case 'q': /*qid: for all kinds of vlan filters */
-             pdata->vlan_filter.vlan_filter_cfg.vlan_info.qid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+             pdata->vlan_filter.vlan_filter_cfg.vlan_info.qid = my_strtoul(popts->optarg);
              qid_opts++;
              break;
 
@@ -1850,7 +1804,7 @@ static const struct option ppa_del_vlan_filter_long_opts[] =
 static void ppa_del_vlan_filter_help(int summary)
 {
     IFX_PPACMD_PRINT("delvfilter  {-i <ifname>|-a <src-ip-addr>|-e <eth-type>|-V <vlan-id>} \n");
-    if( summary )   IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+    IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
     return;
 }
 
@@ -1875,13 +1829,13 @@ static int ppa_parse_del_vlan_filter_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
             break;
 
           case 'e': /*protocol based vlan filter: for comparing */
-            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.eth_protocol = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.eth_protocol = my_strtoul(popts->optarg);
             pdata->vlan_filter.vlan_filter_cfg.match_field.match_flags = PPA_F_VLAN_FILTER_ETH_PROTO;
             match_opts++;
             break;
 
           case 'V': /*vlan tag based vlan filter: for comparing */
-            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ingress_vlan_tag = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->vlan_filter.vlan_filter_cfg.match_field.match_field.ingress_vlan_tag = my_strtoul(popts->optarg);
             pdata->vlan_filter.vlan_filter_cfg.match_field.match_flags = PPA_F_VLAN_FILTER_VLAN_TAG;
             match_opts++;
             break;
@@ -1925,7 +1879,7 @@ static int ppa_parse_del_vlan_filter_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdat
 static void ppa_get_vfilter_count_help(int summary)
 {
     IFX_PPACMD_PRINT("getvfilternum [-o file ]\n"); 
-    if( summary ) IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+    IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
     return;
 }
 
@@ -1954,7 +1908,7 @@ static int ppa_parse_get_vfilter_count(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 static void ppa_get_all_vlan_filter_help(int summary)
 {
    IFX_PPACMD_PRINT("getvfilters [-o file ]\n");
-   if( summary ) IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+   IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
    return;
 }
 
@@ -2080,10 +2034,8 @@ static const struct option ppa_mc_add_long_opts[] =
 static void ppa_add_mc_help( int summary)
 {
     IFX_PPACMD_PRINT("addmc  [-s <bridging_flag>]  -g ip-group -l <down interface> -w<up-interface>\n"); // [ -m <multicast-mac-address (for bridging only)>]  -t qid is for future only
-    if( summary ) {
-        IFX_PPACMD_PRINT("            option -s: must be 1 for multicast bridging. For multicast routing, it can be 0 or skipp this option \n");
-        IFX_PPACMD_PRINT("            option -l: if not set this parameter, it means to delete the multicast group \n");
-    }
+    IFX_PPACMD_PRINT("            option -s: must be 1 for multicast bridging. For multicast routing, it can be 0 or skipp this option \n");
+    IFX_PPACMD_PRINT("            option -l: if not set this parameter, it means to delete the multicast group \n");
     return;
 }
 
@@ -2098,7 +2050,7 @@ static int ppa_parse_add_mc_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
       switch(popts->opt)
       {
           case 's':
-            pdata->mc_add_info.bridging_flag = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->mc_add_info.bridging_flag = my_strtoul(popts->optarg);
             IFX_DBG("addmc  mode: %s\n", pdata->mc_add_info.bridging_flag ? "bridging":"routing" );
             break;
 
@@ -2132,7 +2084,7 @@ static int ppa_parse_add_mc_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 
          case 't':       //future only    
              pdata->mc_add_info.mc.mc_extra.dslwan_qid_remark = 1;
-             pdata->mc_add_info.mc.mc_extra.dslwan_qid = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL);
+             pdata->mc_add_info.mc.mc_extra.dslwan_qid = my_strtoul( popts->optarg);
              IFX_DBG("addmc qid:%d (flag=%d)\n",pdata->mc_add_info.mc.mc_extra.dslwan_qid, pdata->mc_add_info.mc.mc_extra.dslwan_qid_remark);
              break;
 
@@ -2397,7 +2349,7 @@ static void ppa_set_mc_extra_help( int summary)
 {
     IFX_PPACMD_PRINT("setmcextra -g <multicast group> [-q <new dscp_value>] [-i <insert:<vlan_tag>|remove>] [-o <insert:<vlan_tag>|remove] \n"); // [-t <qid>] for future only
 
-    if( summary )
+    if( !summary )
     {
         IFX_PPACMD_PRINT("            dscp: 4 bits ( Only for A5/D5)\n");
         IFX_PPACMD_PRINT("            vlan_tag:  16 bits: priority(3 bits), cfi(1 bit) and vlan id (10bits) \n");
@@ -2419,12 +2371,12 @@ static int ppa_parse_set_mc_extra_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
        case 'g': //multicast group 
-            inet_aton(popts->optarg, ( struct in_addr *)&pdata->mc_entry.mcast_addr);            
+            inet_aton(popts->optarg, &pdata->mc_entry.mcast_addr);            
             g_opt ++;
             break;
 
         case 'q': //dscp 
-            pdata->mc_entry.mc_extra.new_dscp = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);       
+            pdata->mc_entry.mc_extra.new_dscp = my_strtoul(popts->optarg);       
             pdata->mc_entry.mc_extra.dscp_remark = 1;       
             pdata->mc_entry.flags |= PPA_F_SESSION_NEW_DSCP;
             q_opt ++;
@@ -2434,7 +2386,7 @@ static int ppa_parse_set_mc_extra_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             if( strncmp( popts->optarg, insert_format, strlen(insert_format) ) == 0 )
             {   
                 char *p = popts->optarg +strlen(insert_format);
-                vlanid = str_convert(STRING_TYPE_INTEGER,  p, NULL);
+                vlanid = my_strtoul( p);
                 if( vlanid == 0 ) return PPA_CMD_ERR;
                               
                 pdata->mc_entry.mc_extra.vlan_insert= 1;
@@ -2454,7 +2406,7 @@ static int ppa_parse_set_mc_extra_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
            if( strncmp( popts->optarg, insert_format, strlen(insert_format) ) == 0 )
             {   
                  char *p = popts->optarg +strlen(insert_format);
-                vlanid = str_convert(STRING_TYPE_INTEGER,  p, NULL);
+                vlanid = my_strtoul( p);
                 if( vlanid == 0 ) return PPA_CMD_ERR;
                               
                 pdata->mc_entry.mc_extra.out_vlan_insert= 1;
@@ -2472,7 +2424,7 @@ static int ppa_parse_set_mc_extra_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
          case 't':   //future only
             {   
                  pdata->mc_entry.mc_extra.dslwan_qid_remark = 1;
-                 pdata->mc_entry.mc_extra.dslwan_qid = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL);
+                 pdata->mc_entry.mc_extra.dslwan_qid = my_strtoul( popts->optarg);
             }
             
         default:
@@ -2599,67 +2551,21 @@ static int ppa_parse_get_wan_session_count(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pd
    options:
 ====================================================================================
 */
-    
-static const char ppa_get_session_short_opts[] = "wnao:h";
+
 static void ppa_get_lan_sessions_help( int summary)
 {
-    IFX_PPACMD_PRINT("getlansessions [-w] [-a ] [-n ] [-o file ]\n"); 
-    if( summary )
-    {
-        IFX_PPACMD_PRINT("    -w: all accelerated sessions in PPA\n");
-        IFX_PPACMD_PRINT("    -n: all non-accelerated sessions in PPA\n");
-        IFX_PPACMD_PRINT("    -a: all sessions in PPA\n");
-    }
+    IFX_PPACMD_PRINT("getlansessions [-o file ]\n"); // [ -m <multicast-mac-address (for bridging only)>]
     return;
 }
 
 static void ppa_get_wan_sessions_help( int summary)
 {
-    IFX_PPACMD_PRINT("getwansessions [-w] [-a ] [-n ] [-o file ]\n"); 
-    if( summary )
-    {
-        IFX_PPACMD_PRINT("    -w: all accelerated sessions in PPA\n");
-        IFX_PPACMD_PRINT("    -n: all non-accelerated sessions in PPA\n");
-        IFX_PPACMD_PRINT("    -a: all sessions in PPA\n");
-    }
+    IFX_PPACMD_PRINT("getwansessions [-o file ]\n"); // [ -m <multicast-mac-address (for bridging only)>]
     return;
 }
 
-static int ppa_parse_get_session_cmd(PPA_CMD_OPTS *popts,PPA_CMD_DATA *pdata)
-{
-    pdata->session_info.count_info.flag = 0;  //default get all lan or wan sessions
-    
-    while(popts->opt)   {
-        switch(popts->opt)   {
-        case 'w': 
-           pdata->session_info.count_info.flag = SESSION_ADDED_IN_HW;
-           break;
 
-        case 'n': 
-           pdata->session_info.count_info.flag = SESSION_NON_ACCE_MASK;
-           break;
-           
-        case 'a':
-           pdata->session_info.count_info.flag = 0;
-           break;
-
-        case 'o':
-             g_output_to_file = 1;
-             strncpy(g_output_filename,popts->optarg,PPACMD_MAX_FILENAME);
-           break;
-       
-       default:
-           return PPA_CMD_ERR;
-      }
-      popts++;
-    }
-    
-    return PPA_CMD_OK;
-
-
-}
-
-static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t flag)
+static int ppa_get_sessions (PPA_COMMAND *pcmd, uint32_t flag)
 {
     PPA_CMD_SESSIONS_INFO *psession_buffer;
     PPA_CMD_DATA cmd_info;
@@ -2667,18 +2573,9 @@ static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t fl
     
   
     //get session count first before malloc memroy
-    //cmd_info.count_info.flag = pdata->session_info.session_list[0].flags;
-    cmd_info.count_info.flag = pdata->session_info.count_info.flag;
-    if( flag == PPA_CMD_GET_LAN_SESSIONS )
-    {
-        if( ppa_do_ioctl_cmd(PPA_CMD_GET_COUNT_LAN_SESSION, &cmd_info ) != PPA_CMD_OK )
-            return -EIO;
-    }
-    else if( flag == PPA_CMD_GET_WAN_SESSIONS )
-    {
-        if( ppa_do_ioctl_cmd(PPA_CMD_GET_COUNT_WAN_SESSION, &cmd_info ) != PPA_CMD_OK )
-            return -EIO;
-    }
+    cmd_info.count_info.flag = 0;
+    if( ppa_do_ioctl_cmd(PPA_CMD_GET_COUNT_LAN_SESSION, &cmd_info ) != PPA_CMD_OK )
+        return -EIO;
     
     if( cmd_info.count_info.count == 0 ) 
     {
@@ -2697,7 +2594,7 @@ static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t fl
     memset( psession_buffer, 0, sizeof(size) );
 
     psession_buffer->count_info.count = cmd_info.count_info.count;
-    psession_buffer->count_info.flag = pdata->session_info.count_info.flag;
+    psession_buffer->count_info.flag = flag;
 
     //get session information
     if( (res = ppa_do_ioctl_cmd(flag, psession_buffer ) != PPA_CMD_OK ) )
@@ -2708,7 +2605,16 @@ static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t fl
 
     if( !g_output_to_file )
     {
-        IFX_PPACMD_PRINT("\nSession Information: %u -------\n", (unsigned int)psession_buffer->count_info.count );
+        if( flag == PPA_CMD_GET_LAN_SESSIONS )
+            IFX_PPACMD_PRINT("\nLAN Session Information: %u -------\n", (unsigned int)psession_buffer->count_info.count );
+        else  if( flag == PPA_CMD_GET_WAN_SESSIONS )
+            IFX_PPACMD_PRINT("\nWAN Session Information: %u -------\n", (unsigned int)psession_buffer->count_info.count );
+        else 
+        {
+            IFX_PPACMD_PRINT("Wrong flag: 0x%x\n", (unsigned int)flag );
+            free(psession_buffer);
+            return -EIO;
+        }
 
         for(i=0; i<psession_buffer->count_info.count; i++ )
         {  //print format: <packet index> <packet-type>  <rx interface name> (source ip : port) -> <tx interface name> ( dst_ip : dst_port ) nat ( nat_ip: nat_port )
@@ -2720,22 +2626,11 @@ static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t fl
                 IFX_PPACMD_PRINT("tcp");
             else 
                 IFX_PPACMD_PRINT("---");
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE    
-          if( psession_buffer->session_list[i].flags & SESSION_IS_IPV6 )
-            IFX_PPACMD_PRINT(": %8s (%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d) -> %8s (%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d) NAT (%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d) (%llu:%llu(hw)) @session0x%08x\n", 
-                psession_buffer->session_list[i].rx_if_name, NIP6(psession_buffer->session_list[i].src_ip.ip6), psession_buffer->session_list[i].src_port, 
-                psession_buffer->session_list[i].tx_if_name, NIP6(psession_buffer->session_list[i].dst_ip.ip6), psession_buffer->session_list[i].dst_port, 
-                NIP6(psession_buffer->session_list[i].nat_ip.ip6), psession_buffer->session_list[i].nat_port,
-                (unsigned long long)psession_buffer->session_list[i].mips_bytes, (unsigned long long)psession_buffer->session_list[i].hw_bytes,
-                (unsigned int) psession_buffer->session_list[i].session);
-          else  
-#endif            
-            IFX_PPACMD_PRINT(": %8s (%3d.%3d.%3d.%3d/%5d) -> %8s (%3d.%3d.%3d.%3d/%5d) NAT (%3d.%3d.%3d.%3d/%5d) (%llu:%llu(hw))  @session0x%08x\n", 
+            
+            IFX_PPACMD_PRINT(": %8s (%3d.%3d.%3d.%3d:%5d) -> %8s (%3d.%3d.%3d.%3d:%5d) NAT (%3d.%3d.%3d.%3d:%5d)\n", 
                 psession_buffer->session_list[i].rx_if_name, NIPQUAD(psession_buffer->session_list[i].src_ip), psession_buffer->session_list[i].src_port, 
                 psession_buffer->session_list[i].tx_if_name, NIPQUAD(psession_buffer->session_list[i].dst_ip), psession_buffer->session_list[i].dst_port, 
-                NIPQUAD(psession_buffer->session_list[i].nat_ip), psession_buffer->session_list[i].nat_port,
-                (unsigned long long)psession_buffer->session_list[i].mips_bytes, (unsigned long long)psession_buffer->session_list[i].hw_bytes, 
-                (unsigned int) psession_buffer->session_list[i].session);
+                NIPQUAD(psession_buffer->session_list[i].nat_ip), psession_buffer->session_list[i].nat_port );
        }
     }      
     else 
@@ -2751,605 +2646,13 @@ static int ppa_get_sessions (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata, uint32_t fl
     
 static int ppa_get_lan_sessions_cmd (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 {
-    return ppa_get_sessions(pcmd, pdata, PPA_CMD_GET_LAN_SESSIONS);
+    return ppa_get_sessions(pcmd, PPA_CMD_GET_LAN_SESSIONS);
 }
 
 static int ppa_get_wan_sessions_cmd (PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 {
-    return ppa_get_sessions(pcmd, pdata, PPA_CMD_GET_WAN_SESSIONS);    
+    return ppa_get_sessions(pcmd, PPA_CMD_GET_WAN_SESSIONS);    
 }
-
-/*
-====================================================================================
-   command:     delsession
-   description: delete a routing session
-   options:
-====================================================================================
-*/
-static const char ppa_del_session_short_opts[] = "a:f:t:s:d:p:h";
-static const struct option ppa_del_session_long_opts[] =
-{
-   {"session address",   required_argument,  NULL, 'a'},
-   {"src-ip",   required_argument,  NULL, 'f'},
-   {"dst-ip",   required_argument,  NULL, 't'},
-   {"src-port",   required_argument,  NULL, 's'},
-   {"dst-port",   required_argument,  NULL, 'd'},
-   {"proto",   required_argument,  NULL, 'p'},
-   
-   { 0,0,0,0 }
-};
-
-static void ppa_del_session_help( int summary)
-{
-    IFX_PPACMD_PRINT("delsession [-a ppa-session-address] [-f src-ip] [-t dst-ip ] [-s src-port ] [-d dst-port] [-p proto]\n"); 
-    if( summary )
-    {
-        IFX_PPACMD_PRINT("    Note 1: source/destionation ip and port is named before NAT\n");
-        IFX_PPACMD_PRINT("    Note 2: below combination should be provided\n");
-        IFX_PPACMD_PRINT("        :     delsession -a xxxx \n");
-        IFX_PPACMD_PRINT("        :          if session address is -1, it means to match all related ppa sessionn\n");
-        IFX_PPACMD_PRINT("        : or\n");
-        IFX_PPACMD_PRINT("        :     delsession -f xxx -t xxx -s xxx -d xxx -p udp/tcp \n");
-        IFX_PPACMD_PRINT("        :          if src-ip/dst-ip is 0.0.0.0, it means to match all related ip\n");
-        IFX_PPACMD_PRINT("        :          if src-port/dst-port is 0, it means to match all related port\n");
-        IFX_PPACMD_PRINT("    Note 3: -p proto support udp/tcp/all. Default is udp only\n");
-    }
-    return;
-}
-
-static int ppa_parse_del_session_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{
-    unsigned int a_opt=0, f_opt=0, t_opt=0, s_opt=0,d_opt=0, p_opt=0;
-    unsigned int ip1_type=0, ip2_type=0;
-    
-    memset( &pdata->session_info, 0, sizeof(pdata->session_info) );
-    pdata->session_info.session_list[0].ip_proto = IFX_IPPROTO_UDP;
- 
-    while(popts->opt) {
-        switch(popts->opt) {
-        case 'a':
-            pdata->session_info.session_list[0].session = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            a_opt ++;
-            break;
-
-        case 'f':
-            if( (ip1_type = str_convert(STRING_TYPE_IP, popts->optarg, (void *)&pdata->session_info.session_list[0].src_ip)) == IP_NON_VALID ) {
-                IFX_PPACMD_PRINT("Wrong source ip:%s\n", popts->optarg);
-                return PPA_CMD_ERR;
-            };
-            if( ip1_type == IP_VALID_V6 ) 
-                pdata->session_info.session_list[0].flags |= SESSION_IS_IPV6;            
-            
-            f_opt ++;
-            break;     
-
-        case 't':
-            if( (ip2_type = str_convert(STRING_TYPE_IP, popts->optarg, (void *)&pdata->session_info.session_list[0].dst_ip)) == IP_NON_VALID ) {
-                IFX_PPACMD_PRINT("Wrong Dst ip:%s\n", popts->optarg);
-                return PPA_CMD_ERR;
-            };
-            if( ip2_type == IP_VALID_V6 ) 
-                pdata->session_info.session_list[0].flags |= SESSION_IS_IPV6;
-            t_opt ++;
-            break;     
-
-        case 's':         
-            pdata->session_info.session_list[0].src_port=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            s_opt ++;
-            break;
-            
-        case 'd':
-            pdata->session_info.session_list[0].dst_port=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            d_opt ++;            
-            break;     
-
-        case 'p':
-            if( stricmp(popts->optarg, "tcp") == 0 ) {
-                pdata->session_info.session_list[0].ip_proto= IFX_IPPROTO_TCP;
-            }
-            else if( stricmp(popts->optarg, "all") == 0 ) {
-                pdata->session_info.session_list[0].ip_proto= 0;
-            }
-            else {
-                pdata->session_info.session_list[0].ip_proto= IFX_IPPROTO_UDP;
-            }
-            p_opt ++;
-            break;
-            
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }  
-    if( a_opt == 0 && f_opt==0 && t_opt==0 && s_opt==0 &&d_opt ==0) {/*no parameter is provided */
-        IFX_PPACMD_PRINT("delsession [-a ppa-session-address] [-f src-ip] [-t dst-ip ] [-s src-port ] [-d dst-port] [-p proto]\n"); 
-        return PPA_CMD_ERR;
-    }
-    if( a_opt && (f_opt|t_opt|s_opt|d_opt) ) {
-        IFX_PPACMD_PRINT("wrong input: -a and -f/t/s/d canot be used together.\n");
-        return PPA_CMD_ERR;
-    }
-    if( a_opt > 1) {
-        IFX_PPACMD_PRINT("wrong input: -a.\n");
-        return PPA_CMD_ERR;
-    } 
-    if( f_opt > 1 || t_opt > 1 || s_opt > 1 || d_opt > 1 ) {
-        IFX_PPACMD_PRINT("wrong input: -f/t/s/d.\n");
-        return PPA_CMD_ERR;
-    }
-    if( ip1_type != ip2_type ) {
-        IFX_PPACMD_PRINT("srcip and dst-ip should match, ie, both are IPV4 or IPV6 address\n");
-        return PPA_CMD_ERR;
-    }
-#ifndef CONFIG_IFX_PPA_IPv6_ENABLE
-    if( ip1_type == IP_VALID_V6 ) {
-        IFX_PPACMD_PRINT("ppacmd not support IPV6. Pls recompile ppacmd\n");
-        return PPA_CMD_ERR;
-    }
-#endif
-
-    if( a_opt == 1) {
-        IFX_DBG("delete session via ppa session address: 0x%08x\n", (unsigned int) pdata->session_info.session_list[0].session );
-    }
-#if 1
-    else {
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE
-        if( pdata->session_info.session_list[0].flags & SESSION_IS_IPV6 ) {
-            IFX_DBG("delete session via ppa session tuple:%s from %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d to %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d\n", 
-                (pdata->session_info.session_list[0].ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-                NIP6(pdata->session_info.session_list[0].src_ip.ip6), pdata->session_info.session_list[0].src_port,
-                NIP6(pdata->session_info.session_list[0].dst_ip.ip6), pdata->session_info.session_list[0].dst_port);
-
-        }
-        else 
-#endif            
-        {
-            IFX_DBG("delete session via ppa session tuple:%s from %u.%u.%u.%u/%5d to %u.%u.%u.%u/%5d\n", 
-                (pdata->session_info.session_list[0].ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-                NIPQUAD(pdata->session_info.session_list[0].src_ip), pdata->session_info.session_list[0].src_port,
-                NIPQUAD(pdata->session_info.session_list[0].dst_ip), pdata->session_info.session_list[0].dst_port);
-        }
-    }
-#endif
-    return PPA_CMD_OK;
-
-}
-
-
-/*
-====================================================================================
-   command:     addsession
-   description: delete a routing session
-   options:
-====================================================================================
-*/
-static const char ppa_add_session_short_opts[] = "f:t:s:d:p:i:w:x:y:n:m:o:r:c:q:z:h";
-static const struct option ppa_add_session_long_opts[] =
-{
-   {"src-ip",   required_argument,  NULL, 'f'},
-   {"dst-ip",   required_argument,  NULL, 't'},
-   {"src-port",   required_argument,  NULL, 's'},
-   {"dst-port",   required_argument,  NULL, 'd'},
-   {"proto",   required_argument,  NULL, 'p'},
-   {"dest_ifid",   required_argument,  NULL, 'i'},
-   {"wan-flag",   required_argument,  NULL, 'w'},
-   {"src-mac",   required_argument,  NULL, 'x'},
-   {"dst-mac",   required_argument,  NULL, 'y'},
-   
-
-   {"nat-ip",   required_argument,  NULL, 'n'},
-   {"nat-port",   required_argument,  NULL, 'm'},
-   {"new_dscp",   required_argument,  NULL, 'o'},
-   
-   {"in_vlan_id",   required_argument,  NULL, 'r'},
-   {"out_vlan_tag",   required_argument,  NULL, 'c'},
-   {"qid",   required_argument,  NULL, 'q'},
-   {"pppoe-id",   required_argument,  NULL, 'z'},
-      
-   { 0,0,0,0 }
-};
-
-#define DEFAULT_SRC_IP "192.168.168.100"
-#define DEFAULT_DST_IP "192.168.0.100"
-#define DEFAULT_SRC_PORT "1024"
-#define DEFAULT_DST_PORT "1024"
-#define DEFAULT_SRC_MAC "00:11:22:33:44:11"
-#define DEFAULT_DST_MAC "00:11:22:33:44:22"
-static void ppa_add_session_help( int summary)
-{
-    IFX_PPACMD_PRINT("addsession [-f src-ip] [-t dst-ip ] [-s src-port ] [-d dst-port] [-p proto] [-i dest_ifid] [-w wan-flag] [-x src-mac] [-y dst-mac]\n"); 
-    IFX_PPACMD_PRINT("\t               [-n nat-ip] [-m nat-port ] [-o new_dscp ] \n"); 
-    IFX_PPACMD_PRINT("\t               [-r in_vlan_id] [-c out_vlan_tag ] [-q queue-id ] [-z pppoe-id] \n"); 
-    if( summary )
-    {
-        IFX_PPACMD_PRINT("    Note:  This commands is only for test purpose !!!\n");
-        IFX_PPACMD_PRINT("              a) [-f src-ip]: default is %s\n", DEFAULT_SRC_IP);
-        IFX_PPACMD_PRINT("              b) [-t dst-ip]: default is %s\n", DEFAULT_DST_IP);
-        IFX_PPACMD_PRINT("              c) [-s src-port ]: default is %s\n", DEFAULT_SRC_PORT);
-        IFX_PPACMD_PRINT("              d) [-d dst-port ]: default is %s\n", DEFAULT_DST_PORT);
-        IFX_PPACMD_PRINT("              e) [-p proto]: default is udp.  Supported value are  udp and tcp\n");
-        IFX_PPACMD_PRINT("              f) [-i dest_ifid]: default is 1, ie, eth1\n");
-        IFX_PPACMD_PRINT("              g) [-w wan-flag]: default is lan, supported value are lan and wan\n");
-        IFX_PPACMD_PRINT("              h) [-i dest_ifid]: default is 1, ie, eth1\n");
-        IFX_PPACMD_PRINT("              i) [-x src-mac]: default is %s\n", DEFAULT_SRC_MAC );
-        IFX_PPACMD_PRINT("              j) [-y dst_mac]: default is %s\n", DEFAULT_DST_MAC);
-        IFX_PPACMD_PRINT("              l) [-n nat-ip]: default is 0, ie no NAT\n");
-        IFX_PPACMD_PRINT("              l) [-m nat-port]: default is 0, ie, no NAT\n");
-        IFX_PPACMD_PRINT("              m) [-o new_dscp]: default is 0, ie, no dscp change\n");
-        IFX_PPACMD_PRINT("              n) [-r in_vlan_id]: default is 0, ie, no inner vlan change\n");
-        IFX_PPACMD_PRINT("              o) [-c out_vlan_id]: default is 0, ie, no out vlan change\n");
-        IFX_PPACMD_PRINT("              p) [-q queue-id]: default is 0\n");
-        IFX_PPACMD_PRINT("              q) [-q pppoe-id]: default is 0, ie, no pppoe header insert\n");
-    }
-    return;
-}
-
-static int ppa_parse_add_session_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{
-    unsigned int i_opt=0, f_opt=0, t_opt=0, s_opt=0,d_opt=0, p_opt=0, w_opt=0, x_opt=0, y_opt=0, n_opt=0,m_opt=0, o_opt=0, r_opt=0, c_opt=0,q_opt=0,z_opt=0;
-    unsigned int ip1_type=0, ip2_type=0, ip3_type=0;
-    
-    memset( &pdata->detail_session_info, 0, sizeof(pdata->detail_session_info) );
-    pdata->detail_session_info.ip_proto = IFX_IPPROTO_UDP;
-    pdata->detail_session_info.flags = SESSION_LAN_ENTRY | SESSION_VALID_OUT_VLAN_RM | SESSION_VALID_OUT_VLAN_RM | SESSION_VALID_MTU | SESSION_VALID_NEW_SRC_MAC;
-
-    ip1_type = str_convert(STRING_TYPE_IP, DEFAULT_SRC_IP, (void *)&pdata->detail_session_info.src_ip);
-    if( ip1_type == IP_VALID_V6) 
-        pdata->detail_session_info.flags |= SESSION_IS_IPV6;
-    ip2_type = str_convert(STRING_TYPE_IP, DEFAULT_DST_IP, (void *)&pdata->detail_session_info.dst_ip);
-    if( ip2_type == IP_VALID_V6 ) 
-        pdata->detail_session_info.flags |= SESSION_IS_IPV6;            
-    
-    pdata->detail_session_info.src_port= str_convert(STRING_TYPE_INTEGER, DEFAULT_SRC_PORT, NULL);
-    pdata->detail_session_info.dst_port = str_convert(STRING_TYPE_INTEGER, DEFAULT_DST_PORT, NULL);
-    stomac(DEFAULT_SRC_MAC, pdata->detail_session_info.src_mac );
-    stomac(DEFAULT_DST_MAC, pdata->detail_session_info.dst_mac );
-    
- 
-    while(popts->opt) {
-        switch(popts->opt) {
-        case 'f':
-            if( (ip1_type = str_convert(STRING_TYPE_IP, popts->optarg, (void *)&pdata->detail_session_info.src_ip)) == IP_NON_VALID ) {
-                IFX_PPACMD_PRINT("Wrong source ip:%s\n", popts->optarg);
-                return PPA_CMD_ERR;
-            };
-            if( ip1_type == IP_VALID_V6 )
-                pdata->detail_session_info.flags |= SESSION_IS_IPV6;
-            
-            f_opt ++;
-            break;     
-
-        case 't':
-            if( (ip2_type = str_convert(STRING_TYPE_IP, popts->optarg, (void *)&pdata->detail_session_info.dst_ip)) == IP_NON_VALID ) {
-                IFX_PPACMD_PRINT("Wrong Dst ip:%s\n", popts->optarg);
-                return PPA_CMD_ERR;
-            };
-            if( ip2_type == IP_VALID_V6 ) 
-                pdata->detail_session_info.flags |= SESSION_IS_IPV6;
-            t_opt ++;
-            break;     
-
-        case 's':         
-            pdata->detail_session_info.src_port=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            s_opt ++;
-            break;
-            
-        case 'd':
-            pdata->detail_session_info.dst_port=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            d_opt ++;            
-            break;     
-
-        case 'p':
-            if( stricmp(popts->optarg, "tcp") == 0 ) {
-                pdata->detail_session_info.ip_proto= IFX_IPPROTO_TCP;
-            }
-            else {
-                pdata->detail_session_info.ip_proto= IFX_IPPROTO_UDP;
-            }
-            p_opt ++;
-            break;
-        case 'i':
-            pdata->detail_session_info.dest_ifid=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            i_opt ++;
-            break;
-        case 'w':
-            if( stricmp(popts->optarg, "wan") == 0 )
-                pdata->detail_session_info.flags |= SESSION_WAN_ENTRY;
-            else
-                pdata->detail_session_info.flags |= SESSION_LAN_ENTRY;
-            w_opt ++;
-            break;
-        case 'x':  //src-mac
-            stomac(popts->optarg, pdata->detail_session_info.src_mac );
-            pdata->detail_session_info.flags |= SESSION_VALID_NEW_SRC_MAC;
-            x_opt ++;
-            break;
-        case 'y': //dst_mac
-            stomac(popts->optarg, pdata->detail_session_info.dst_mac );
-            y_opt ++;
-            break;   
-         case 'n': //nat-ip
-             if( (ip3_type = str_convert(STRING_TYPE_IP, popts->optarg, (void *)&pdata->detail_session_info.nat_ip)) == IP_NON_VALID ) {
-                IFX_PPACMD_PRINT("Wrong nat ip:%s\n", popts->optarg);
-                return PPA_CMD_ERR;
-            };
-            if( ip3_type == IP_VALID_V6 ) 
-                pdata->detail_session_info.flags |= SESSION_IS_IPV6;     
-            pdata->detail_session_info.flags |= SESSION_VALID_NAT_IP;
-            n_opt ++;
-            break;
-         case 'm': //nat-port
-            pdata->detail_session_info.nat_port=  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            pdata->detail_session_info.flags |= SESSION_VALID_NAT_PORT;
-            m_opt ++;
-            break;
-        case 'o': //new_dscp
-            pdata->detail_session_info.new_dscp =  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            pdata->detail_session_info.new_dscp = SESSION_VALID_NEW_DSCP;
-            o_opt ++;
-            break;
-        case 'r':  //in_vlan_id
-            pdata->detail_session_info.in_vci_vlanid =  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);   
-            pdata->detail_session_info.flags |= SESSION_VALID_VLAN_INS;
-            r_opt ++;            
-            break;
-        case 'c':  //out_vlan_tag
-            pdata->detail_session_info.out_vlan_tag =  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL); 
-            pdata->detail_session_info.flags |= SESSION_VALID_OUT_VLAN_INS;
-            c_opt ++;
-            break;
-        case 'q': //qid
-            pdata->detail_session_info.qid =  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL); 
-            q_opt ++;
-            break;
-        case 'z': //pppoe-id
-            pdata->detail_session_info.pppoe_session_id =  str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL); 
-            pdata->detail_session_info.flags |= SESSION_VALID_PPPOE;
-            z_opt ++;
-            break;
-            
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }  
- 
-    if( f_opt>1|| t_opt>1|| s_opt>1||d_opt>1|| p_opt>1|| w_opt>1|| x_opt>1||
-        y_opt>1|| n_opt>1||m_opt>1|| o_opt>1|| r_opt>1|| c_opt>1||q_opt>1||z_opt>1) {/*too many parameters are provided */
-        IFX_PPACMD_PRINT("too many same paramemter are provided\n"); 
-        return PPA_CMD_ERR;
-    }
-    if( f_opt==0&& t_opt==0&& s_opt==0&&d_opt==0&& p_opt==0&& w_opt==0&& x_opt==0&&
-        y_opt==0&& n_opt==0&&m_opt==0&& o_opt==0&& r_opt==0&& c_opt==0&&q_opt==0&&z_opt==0) {/*too many parameters are provided */
-        IFX_PPACMD_PRINT("At least provide one parameter\n"); 
-        return PPA_CMD_ERR;
-    }   
-    if( f_opt > 1 || t_opt > 1 || s_opt > 1 || d_opt > 1 ) {
-        IFX_PPACMD_PRINT("wrong input: -f/t/s/d.\n");
-        return PPA_CMD_ERR;
-    }
-    if( ip1_type != ip2_type || ( ip3_type && ip3_type != ip1_type )  ) {
-        IFX_PPACMD_PRINT("src-ip, dst-ip, nap-ip should match, ie, both are IPV4 or IPV6 address\n");
-        return PPA_CMD_ERR;
-    }
-    
-#ifndef CONFIG_IFX_PPA_IPv6_ENABLE
-    if( ip1_type == IP_VALID_V6 ) {
-        IFX_PPACMD_PRINT("ppacmd not support IPV6. Pls recompile ppacmd\n");
-        return PPA_CMD_ERR;
-    }
-#endif    
-
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE
-    if( pdata->detail_session_info.flags & SESSION_IS_IPV6 ) {
-        IFX_DBG("add session via ppa session tuple:%s from %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d to %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d\n", 
-            (pdata->detail_session_info.ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-            NIP6(pdata->detail_session_info.src_ip.ip6), pdata->detail_session_info.src_port,
-            NIP6(pdata->detail_session_info.dst_ip.ip6), pdata->detail_session_info.dst_port);
-
-    }
-    else 
-#endif            
-    {
-        IFX_DBG("add session via ppa session tuple:%s from %u.%u.%u.%u/%5d to %u.%u.%u.%u/%5d\n", 
-            (pdata->detail_session_info.ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-            NIPQUAD(pdata->detail_session_info.src_ip), pdata->detail_session_info.src_port,
-            NIPQUAD(pdata->detail_session_info.dst_ip), pdata->detail_session_info.dst_port);
-    }
-
-    return PPA_CMD_OK;
-
-}
-
-/**** addsession --- end */
-
-/*
-====================================================================================
-   command:     modifysession
-   description: modify a routing session
-   options:
-====================================================================================
-*/
-static const char ppa_modify_session_short_opts[] = "a:m:h";
-static const struct option ppa_modify_session_long_opts[] =
-{
-   {"session address",   required_argument,  NULL, 'a'},
-   {"acceleration mode",   required_argument,  NULL, 'm'},
-   {"help",   no_argument,  NULL, 'h'},
-   { 0,0,0,0 }
-};
-
-static void ppa_modify_session_help( int summary)
-{
-    IFX_PPACMD_PRINT("modifysession [-a ppa-session-address] [-m 0 | 1] \n"); 
-    if( summary )
-    {
-        IFX_PPACMD_PRINT("    Note 1: -m: 0 to disable acceleration for this specified session and 1 to enable acceleration\n");
-        
-    }
-    return;
-}
-
-static int ppa_parse_modify_session_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{
-    unsigned int a_opt=0, m_opt=0;
-    
-    memset( &pdata->session_extra_info, 0, sizeof(pdata->session_extra_info) );
-    
-    while(popts->opt) {
-        switch(popts->opt) {
-        case 'a':
-            pdata->session_extra_info.session = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            a_opt ++;
-            break;
-
-        case 'm':
-            pdata->session_extra_info.flags |= PPA_F_ACCEL_MODE;
-            if( str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL ) )
-                pdata->session_extra_info.session_extra.accel_enable = 1;
-            else
-                pdata->session_extra_info.session_extra.accel_enable = 0;            
-            m_opt ++;
-            break;
-            
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }  
-    
-    if( a_opt != 1 || m_opt !=1 )
-    {
-        ppa_modify_session_help(1);
-        return PPA_CMD_ERR;
-    }
-    
-    IFX_DBG("session address=%x\n", (unsigned int)pdata->session_extra_info.session  );
-    IFX_DBG("Flag=%x\n", (unsigned int)pdata->session_extra_info.flags );
-    if( pdata->session_extra_info.flags & PPA_F_ACCEL_MODE) {
-        IFX_DBG("\t%s\n", pdata->session_extra_info.session_extra.accel_enable ?"/s acceleration":"disable acceleration" );
-    }
-
-    return PPA_CMD_OK;
-}
-
-/*
-====================================================================================
-   command:     setsessiontimer
-   description: set routing session polling timer
-   options:
-====================================================================================
-*/
-static const char ppa_set_session_timer_short_opts[] = "a:t:h";
-static const struct option ppa_set_session_timer_long_opts[] =
-{
-   {"session address",   required_argument,  NULL, 'a'},
-   {"timter",   required_argument,  NULL, 't'},
-   {"help",   no_argument,  NULL, 'h'},
-   { 0,0,0,0 }
-};
-
-static void ppa_set_session_timer_help( int summary)
-{
-    if( summary ) 
-    {
-        IFX_PPACMD_PRINT("setsessiontimer [-a ppa-session-address] [-t polling_timer_in_seconds] \n"); 
-        IFX_PPACMD_PRINT("Note 1: by default, session address is 0, ie, to set ppa routing session polling timer only\n"); 
-    }
-    return;
-}
-
-static int ppa_parse_set_session_timer_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{
-    unsigned int a_opt=0, t_opt=0;
-    
-    memset( &pdata->session_timer_info, 0, sizeof(pdata->session_timer_info) );
-    
-    while(popts->opt) {
-        switch(popts->opt) {
-        case 'a':
-            pdata->session_timer_info.session = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            a_opt ++;
-            break;
-
-        case 't':
-            pdata->session_timer_info.timer_in_sec = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL );
-            t_opt ++;
-            break;
-            
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }  
-    
-    if( t_opt !=1 )
-    {
-        ppa_set_session_timer_help(1);
-        return PPA_CMD_ERR;
-    }
-    
-    IFX_DBG("session address=%x\n", (unsigned int) pdata->session_timer_info.session  );
-    IFX_DBG("timer=%d\n", (unsigned int)pdata->session_timer_info.timer_in_sec);
-
-    return PPA_CMD_OK;
-}
-
-
-/*
-====================================================================================
-   command:     getsessiontimer
-   description: get routing session polling timer
-   options:
-====================================================================================
-*/
-static const char ppa_get_session_timer_short_opts[] = "s:h";
-static const struct option ppa_get_session_timer_long_opts[] =
-{
-   {"save",   required_argument,  NULL, 'o'},
-   {"help",   no_argument,  NULL, 'h'},
-   { 0,0,0,0 }
-};
-
-static void ppa_get_session_timer_help( int summary)
-{
-    IFX_PPACMD_PRINT("getsessiontimer [-o save_file] \n"); 
-    return;
-}
-
-static int ppa_parse_get_session_timer_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{  
-    memset( &pdata->session_timer_info, 0, sizeof(pdata->session_timer_info) );
-    
-    while(popts->opt) {
-        switch(popts->opt) {        
-        case  'o':
-            g_output_to_file = 1;
-            strncpy(g_output_filename,popts->optarg,PPACMD_MAX_FILENAME);
-            break;
-            
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }      
-   
-    return PPA_CMD_OK;
-}
-
-
-static void ppa_print_get_session_timer(PPA_CMD_DATA *pdata)
-{    
-    if( !g_output_to_file )
-    {
-        IFX_PPACMD_PRINT("PPA Routing poll timer:%d\n", (unsigned int)pdata->session_timer_info.timer_in_sec );
-    }    
-    else 
-    {
-         SaveDataToFile(g_output_filename, (char *)(&pdata->session_timer_info),  sizeof(pdata->session_timer_info)  );
-    }    
-}
-
 
 /*
 ====================================================================================
@@ -3363,8 +2666,7 @@ static void ppa_print_get_session_timer(PPA_CMD_DATA *pdata)
 static void ppa_del_all_vfilter_help( int summary)
 {
     IFX_PPACMD_PRINT("delallvfilter\n"); // [ -m <multicast-mac-address (for bridging only)>]
-    if( summary ) 
-        IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
+    IFX_PPACMD_PRINT("\t\tThis command is for A4/D4 only at present\n");
     return;
 }
 
@@ -3383,170 +2685,35 @@ static void ppa_get_version_help( int summary)
     return;
 }
 
-PPA_VERSION ppa_api_ver;
-PPA_VERSION ppa_stack_al_ver;
-PPA_VERSION ppe_hal_ver;
-PPA_VERSION ppe_fw_ver;
-char *ppe_fw_ver_family_str[] = {
-    "Reserved",
-    "Danube",
-    "Twinpass",
-    "Amazon-SE",
-     "Reserved",
-    "AR9",
-    "GR9",
-    "VR9",
-    };
-char *ppe_fw_ver_interface_str[] = {
-    "D4", // 0
-    "D5", // 1
-    "A4", // 2
-    "E4", // 3
-    "A5", // 4
-    "E5"  // 5
-    };
-char *ppe_drv_ver_family_str[] = {
-    "Reserved",  //bit 0, ie, value 0x1       
-    "Danube",    //bit 1, ie, value 0x2      
-    "Twinpass",  //bit 2, ie, value 0x4       
-    "Amazon-SE", //bit 3, ie, value 0x8        
-     "Reserved",    //bit 4, ie, value 0x10 
-    "AR9",           //bit 5  , ie, value 0x20
-    "VR9",          //bit 6, ie, value 0x40
-    "AR10",         //bit 7, ie, value 080  
-    };
+    PPA_VERSION ppa_api_ver;
+    PPA_VERSION ppa_stack_al_ver;
+    PPA_VERSION ppe_hal_ver;
+    PPA_VERSION ppe_fw_ver;
 
-//get the non-zero high bit index ( from zero )
-static int ppa_get_platform_id(uint32_t family)
-{  /*very one bit repreents one platform */
-    int i;
-
-    for(i=31; i>=0; i--)
-        if( family & (1<<i) ) return i;
-
-    return 0;
-}
 static void ppa_print_get_version_cmd(PPA_CMD_DATA *pdata)
 {
-    int i;
-    int k, num,id;
+    char *dr_ver_family_str[] = {
+        "Reserved",
+        "Danube",
+        "Twinpass",
+        "Amazon-SE",
+         "Reserved",
+        "AR9",
+        "GR9"
+    };
     if( !g_output_to_file )
     {
         IFX_PPACMD_PRINT("PPA SubSystem version info:v%u.%u.%u\n", (unsigned int)pdata->ver.ppa_subsys_ver.major, (unsigned int)pdata->ver.ppa_subsys_ver.mid, (unsigned int)pdata->ver.ppa_subsys_ver.minor );
         IFX_PPACMD_PRINT("\tPPA ppacmd utility tool info:%u.%u.%u\n", PPACMD_VERION_MAJOR, PPACMD_VERION_MID, PPACMD_VERION_MINOR);
         IFX_PPACMD_PRINT("\tPPA API driver info:%u.%u.%u.%u.%u.%u.%u\n", (unsigned int)pdata->ver.ppa_api_ver.family, (unsigned int)pdata->ver.ppa_api_ver.type, (unsigned int)pdata->ver.ppa_api_ver.itf, (unsigned int)pdata->ver.ppa_api_ver.mode, (unsigned int)pdata->ver.ppa_api_ver.major, (unsigned int)pdata->ver.ppa_api_ver.mid, (unsigned int)pdata->ver.ppa_api_ver.minor);
         IFX_PPACMD_PRINT("\tPPA Stack Adaption Layer driver info:%u.%u.%u.%u.%u.%u.%u\n", (unsigned int)pdata->ver.ppa_stack_al_ver.family, (unsigned int)pdata->ver.ppa_stack_al_ver.type, (unsigned int)pdata->ver.ppa_stack_al_ver.itf, (unsigned int)pdata->ver.ppa_stack_al_ver.mode, (unsigned int)pdata->ver.ppa_stack_al_ver.major, (unsigned int)pdata->ver.ppa_stack_al_ver.mid, (unsigned int)pdata->ver.ppa_stack_al_ver.minor);
-        IFX_PPACMD_PRINT("\tPPE HAL driver info:%u.%u.%u.%u.%u.%u.%u\n", (unsigned int)pdata->ver.ppe_hal_ver.family, (unsigned int)pdata->ver.ppe_hal_ver.type, (unsigned int)pdata->ver.ppe_hal_ver.itf, (unsigned int)pdata->ver.ppe_hal_ver.mode, (unsigned int)pdata->ver.ppe_hal_ver.major, (unsigned int)pdata->ver.ppe_hal_ver.mid, (unsigned int)pdata->ver.ppe_hal_ver.minor);        
-        id=ppa_get_platform_id(pdata->ver.ppe_hal_ver.family);
-        if( id < NUM_ENTITY(ppe_drv_ver_family_str) )
-        {
-            IFX_PPACMD_PRINT("\tPPE Driver Platform:%s\n", ppe_drv_ver_family_str[id] );                                  
-        }
-        else
-        {
-                IFX_PPACMD_PRINT("PPE Driver Platform :unknown (0x%x)\n",  (unsigned int)pdata->ver.ppa_stack_al_ver.family);
-        }
-        num = 0;
-        for(k=0; k<2; k++ )
-        {
-                if( pdata->ver.ppe_fw_ver[k].family == 0 )
-                {
-                    if( k ==0 && pdata->ver.ppe_fw_ver[1].family != 0 )
-                    { //note, so fare only VR9 E5 are using two PPE. So here we harded some information here for E5 ethernet WAN mode
-                        IFX_PPACMD_PRINT("\tPPE0 FW Mode: %s family %s (not running now)\n", ppe_fw_ver_family_str[7], ppe_fw_ver_interface_str[5]);
-                    }
-                    continue;
-                }
-                IFX_PPACMD_PRINT("\tPPE%d FW version:%u.%u.%u.%u.%u.%u.%u\n", k, (unsigned int)pdata->ver.ppe_fw_ver[k].family, (unsigned int)pdata->ver.ppe_fw_ver[k].type, (unsigned int)pdata->ver.ppe_fw_ver[k].itf, (unsigned int)pdata->ver.ppe_fw_ver[k].mode, (unsigned int)pdata->ver.ppe_fw_ver[k].major, (unsigned int)pdata->ver.ppe_fw_ver[k].mid, (unsigned int)pdata->ver.ppe_fw_ver[k].minor);
-                
-                IFX_PPACMD_PRINT("\tPPE%d FW Mode:", k);
-                if( pdata->ver.ppe_fw_ver[k].family < NUM_ENTITY(ppe_fw_ver_family_str) )
-                {
-                    IFX_PPACMD_PRINT("%s family ", ppe_fw_ver_family_str[pdata->ver.ppe_fw_ver[k].family] );                                  
-                }
-                else
-                {
-                        IFX_PPACMD_PRINT("unknown (%d)",  (unsigned int)pdata->ver.ppe_fw_ver[k].family);
-                }
-                if( pdata->ver.ppe_fw_ver[k].itf < NUM_ENTITY(ppe_fw_ver_interface_str) )
-                {
-                    if( pdata->ver.ppe_fw_ver[k].itf == 1 && pdata->ver.ppe_fw_ver[k].family == 2) //twin pass
-                        IFX_PPACMD_PRINT(" %s", ppe_fw_ver_interface_str[0] );
-                    else
-                        IFX_PPACMD_PRINT(" %s", ppe_fw_ver_interface_str[pdata->ver.ppe_fw_ver[k].itf] );
-                }
-                else
-                    IFX_PPACMD_PRINT(" unknown(%d)", (unsigned int)pdata->ver.ppe_fw_ver[k].itf );
+        IFX_PPACMD_PRINT("\tPPE HAL driver info:%u.%u.%u.%u.%u.%u.%u\n", (unsigned int)pdata->ver.ppe_hal_ver.family, (unsigned int)pdata->ver.ppe_hal_ver.type, (unsigned int)pdata->ver.ppe_hal_ver.itf, (unsigned int)pdata->ver.ppe_hal_ver.mode, (unsigned int)pdata->ver.ppe_hal_ver.major, (unsigned int)pdata->ver.ppe_hal_ver.mid, (unsigned int)pdata->ver.ppe_hal_ver.minor);
+        IFX_PPACMD_PRINT("\tPPE FW info:%u.%u.%u.%u.%u.%u.%u", (unsigned int)pdata->ver.ppe_fw_ver.family, (unsigned int)pdata->ver.ppe_fw_ver.type, (unsigned int)pdata->ver.ppe_fw_ver.itf, (unsigned int)pdata->ver.ppe_fw_ver.mode, (unsigned int)pdata->ver.ppe_fw_ver.major, (unsigned int)pdata->ver.ppe_fw_ver.mid, (unsigned int)pdata->ver.ppe_fw_ver.minor);
 
-                 IFX_PPACMD_PRINT("\n");
-
-                if( num ) continue; //only print once for below messages
-                num ++;
-
-                IFX_DBG("\twan_port_map=%u mixed=%u\n", (unsigned int)pdata->ver.ppa_wan_info.wan_port_map, (unsigned int)pdata->ver.ppa_wan_info.mixed );
-                
-                //display wan interfaces in PPE FW
-                IFX_PPACMD_PRINT("\tPPE WAN interfaces: ");
-                for(i=0; i<8; i++)
-                {
-                    if( pdata->ver.ppa_wan_info.wan_port_map & (1<<i) )
-                    {
-                        if( i == 0 || i== 1 ) IFX_PPACMD_PRINT("eth%d ", i);
-                        else if( i >=2  && i<6 ) IFX_PPACMD_PRINT("ext%d ", i-2);
-                        else if( i ==6 || i==7 ) IFX_PPACMD_PRINT("DSL ");
-                    }
-                }
-                IFX_PPACMD_PRINT("\n");
-                
-                //display wan vlan range if it is mixed mode
-                if( pdata->ver.ppa_wan_info.mixed )
-                {  //get and display wan vlan range
-                    PPA_CMD_VLAN_RANGES *psession_buffer;
-                    PPA_CMD_DATA cmd_info;
-                    int res = PPA_CMD_OK, i, size;
-                    uint32_t flag = PPA_CMD_WAN_MII0_VLAN_RANGE_GET;
-                  
-                    //get session count first before malloc memroy
-                    cmd_info.count_info.flag = 0;
-                    if( ppa_do_ioctl_cmd(PPA_CMD_GET_COUNT_WAN_MII0_VLAN_RANGE, &cmd_info ) != PPA_CMD_OK )
-                        return ;
-
-                    if( cmd_info.count_info.count == 0 ) 
-                    {
-                         IFX_DBG("wan mii vlan range count=%d\n", (unsigned int)cmd_info.count_info.count);                     
-                         return ;
-                    }
-                    
-                    //malloc memory and set value correctly
-                    size = sizeof(PPA_CMD_COUNT_INFO) + sizeof(PPA_VLAN_RANGE) * ( 1 + cmd_info.count_info.count ) ; 
-                    psession_buffer = (PPA_CMD_VLAN_RANGES *) malloc( size );   
-                    if( psession_buffer == NULL ) 
-                    {
-                        IFX_PPACMD_PRINT("Malloc %d bytes failed\n", size );
-                        return ;
-                    }
-                    
-                    memset( psession_buffer, 0, sizeof(size) );                
-                    psession_buffer->count_info.count = cmd_info.count_info.count;
-                    psession_buffer->count_info.flag = 0;
-                    //get session information
-                    if( (res = ppa_do_ioctl_cmd(flag, psession_buffer ) != PPA_CMD_OK ) )
-                   {
-                        free( psession_buffer );
-                        return;
-                   }
-                    IFX_PPACMD_PRINT("\tMixed mode (WAN VLAN range): ");
-                    for(i=0; i<psession_buffer->count_info.count; i++ )
-                    {  
-                            IFX_PPACMD_PRINT("0x%03x to 0x%03x", (unsigned int)psession_buffer->ranges[i].start_vlan_range, (unsigned int)psession_buffer->ranges[i].end_vlan_range );
-                            if( i != psession_buffer->count_info.count - 1 ) //not last one
-                                IFX_PPACMD_PRINT(",");
-                    }
-                    IFX_PPACMD_PRINT("\n");
-                    
-                }
-        }
-    }
+        if( pdata->ver.ppe_fw_ver.family < NUM_ENTITY(dr_ver_family_str) )
+                IFX_PPACMD_PRINT("( for %s )", dr_ver_family_str[pdata->ver.ppe_fw_ver.family] );
+        IFX_PPACMD_PRINT("\n");
+    }      
     else 
     {
          SaveDataToFile(g_output_filename, (char *)(&pdata->ver),  sizeof(pdata->ver)  );
@@ -3672,7 +2839,6 @@ static void ppa_get_wan_mii0_vlan_range_count_help(int summary)
 static void ppa_add_wan_mii0_vlan_range_help( int summary)
 {
     IFX_PPACMD_PRINT("addvlanrange -s <start_vlan_id> -e <end_vlan_id>\n"); 
-    if( summary ) IFX_PPACMD_PRINT("addvlanrange is used to add wan interface's vlan range. At present only 1 range is supported\n"); 
     return;
 }
 
@@ -3687,12 +2853,12 @@ static int ppa_parse_add_wan_mii0_vlan_range_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DA
         switch(popts->opt)
         {
        case 's': //multicast group 
-            pdata->wan_vlanid_range.start_vlan_range = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->wan_vlanid_range.start_vlan_range = my_strtoul(popts->optarg);
             s_opt ++;
             break;
 
         case 'e': //dscp 
-            pdata->wan_vlanid_range.end_vlan_range = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->wan_vlanid_range.end_vlan_range = my_strtoul(popts->optarg);
             e_opt ++;
             break;
 
@@ -3813,7 +2979,7 @@ static void ppa_print_get_sizeof_cmd( PPA_CMD_DATA *pdata)
 /*ppacmd setbr: set bridge mac address learning hook enable/disable---begin*/    
 static void ppa_set_br_help( int summary)
 {
-    IFX_PPACMD_PRINT("setbr [-f 0/1]\n"); 
+    IFX_PPACMD_PRINT("ppa setbr [-f 0/1]\n"); 
     return;
 }
 static const char ppa_set_br_short_opts[] = "f:h"; 
@@ -3831,7 +2997,7 @@ static int ppa_set_br_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
          case  'f':
-            pdata->br_enable_info.bridge_enable= str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);;
+            pdata->br_enable_info.bridge_enable= my_strtoul(popts->optarg);;
             break;      
             
         default:
@@ -3914,7 +3080,7 @@ int get_portid(char *ifname)
 static void ppa_get_qnum_help( int summary)
 {
     IFX_PPACMD_PRINT("getqnum [-p portid] [-i ifname] [-o outfile]\n"); 
-    if (summary )
+    if (!summary )
         IFX_PPACMD_PRINT("note: one or only one of portid or ifname must be specified\n"); 
     return;
 }
@@ -3935,7 +3101,7 @@ static int ppa_parse_get_qnum_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA* pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qnum_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);\
+            pdata->qnum_info.portid = my_strtoul(popts->optarg);\
             p_opt ++;
             break;  
             
@@ -3990,7 +3156,7 @@ static void ppa_print_get_qnum_cmd(PPA_CMD_DATA *pdata)
 static void ppa_get_qmib_help( int summary)
 {
     IFX_PPACMD_PRINT("getqmib [-p portid] [-i ifname] <-q queuid> [-o outfile]\n"); 
-    if( summary )
+    if( !summary )
     {        
         IFX_PPACMD_PRINT("note: one or only one of portid or ifname must be specified\n"); 
         IFX_PPACMD_PRINT("      if queueid is not provided, then it will get all queue's mib coutners\n"); 
@@ -4017,7 +3183,7 @@ static int ppa_parse_get_qmib_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA* pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_mib_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_mib_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
 
@@ -4035,7 +3201,7 @@ static int ppa_parse_get_qmib_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA* pdata)
             break;   
             
         case 'q':
-            pdata->qos_mib_info.queueid= str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_mib_info.queueid= my_strtoul(popts->optarg);
             break;         
 
          case  'o':
@@ -4125,7 +3291,7 @@ static int ppa_get_qmib_do_cmd(PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 static void ppa_set_ctrl_wfq_help( int summary)
 {
     IFX_PPACMD_PRINT("setctrlwfq [-p portid] [-i ifname] <-c enable | disable> [-m manual_wfq]\n"); 
-    if( summary )
+    if( !summary )
     {
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");
         IFX_PPACMD_PRINT("note: manual_wfq 0          -- default weight\n");
@@ -4154,7 +3320,7 @@ static int ppa_parse_set_ctrl_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_ctrl_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_ctrl_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
 
@@ -4180,7 +3346,7 @@ static int ppa_parse_set_ctrl_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             break;
                       
         case 'm':
-            pdata->qos_ctrl_info.flags= str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL); //use manual set WFQ weight
+            pdata->qos_ctrl_info.flags= my_strtoul(popts->optarg); //use manual set WFQ weight
             break;
             
         default:
@@ -4211,7 +3377,7 @@ static int ppa_parse_set_ctrl_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 static void ppa_get_ctrl_wfq_help( int summary)
 {
     IFX_PPACMD_PRINT("getctrlwfq [-p portid] [-i ifname] [-o outfile]\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n"); 
     return;
 }
@@ -4232,7 +3398,7 @@ static int ppa_parse_get_ctrl_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_ctrl_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_ctrl_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
 
@@ -4288,7 +3454,7 @@ static void ppa_print_get_ctrl_wfq_cmd(PPA_CMD_DATA *pdata)
 static void ppa_set_wfq_help( int summary)
 {
     IFX_PPACMD_PRINT("setwfq [-p portid] [-i ifname] <-q queuid> <-w weight-level < its value from 0~ 100 in hex value) ]\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n"); 
     return;
 }
@@ -4312,7 +3478,7 @@ static int ppa_parse_set_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_wfq_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4328,11 +3494,11 @@ static int ppa_parse_set_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
             }
             break; 
         case 'q':
-            pdata->qos_wfq_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
         case 'w':
-            pdata->qos_wfq_info.weight = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.weight = my_strtoul(popts->optarg);
             w_opt = 1;
             break; 
         default:
@@ -4367,7 +3533,7 @@ static int ppa_parse_set_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
 static void ppa_reset_wfq_help( int summary)
 {
     IFX_PPACMD_PRINT("resetwfq [-p portid] [-i ifname] <-q queuid>\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
     return;
 }
@@ -4389,7 +3555,7 @@ static int ppa_parse_reset_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_wfq_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4405,7 +3571,7 @@ static int ppa_parse_reset_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             break;             
         case 'q':
-            pdata->qos_wfq_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
         default:
@@ -4436,7 +3602,7 @@ static int ppa_parse_reset_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 static void ppa_get_wfq_help( int summary)
 {
     IFX_PPACMD_PRINT("getwfq [-p portid] [-i ifname] <-q queuid> [-o outfile]\n"); 
-    if( summary )
+    if( !summary )
     {
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
         IFX_PPACMD_PRINT("      if queueid is not provided, then it will get all queue's wfq\n"); 
@@ -4464,7 +3630,7 @@ static int ppa_parse_get_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_wfq_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4480,7 +3646,7 @@ static int ppa_parse_get_wfq_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             break;             
         case 'q':
-            pdata->qos_wfq_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_wfq_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
          case  'o':
@@ -4565,7 +3731,7 @@ static int ppa_get_wfq_do_cmd(PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 static void ppa_set_ctrl_rate_help( int summary)
 {
     IFX_PPACMD_PRINT("setctrlrate [-p portid] [-i ifname] <-c enable | disable>\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
     return;
 }
@@ -4587,7 +3753,7 @@ static int ppa_parse_set_ctrl_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_ctrl_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_ctrl_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4636,7 +3802,7 @@ static int ppa_parse_set_ctrl_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 static void ppa_get_ctrl_rate_help( int summary)
 {
     IFX_PPACMD_PRINT("getctrlrate [-p portid] [-i ifname] [-o outfile]\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
     return;
 }
@@ -4658,7 +3824,7 @@ static int ppa_parse_get_ctrl_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_ctrl_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_ctrl_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4709,7 +3875,7 @@ static void ppa_print_get_ctrl_rate_cmd(PPA_CMD_DATA *pdata)
 static void ppa_set_rate_help( int summary)
 {
     IFX_PPACMD_PRINT("setrate [-p portid] [-i ifname] <-q queuid> <-r rate> <-b burst>\n");
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
     return;
 }
@@ -4736,7 +3902,7 @@ static int ppa_set_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_rate_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4752,15 +3918,15 @@ static int ppa_set_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
             }
             break; 
         case 'q':
-            pdata->qos_rate_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
         case 'r':
-            pdata->qos_rate_info.rate = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.rate = my_strtoul(popts->optarg);
             r_opt = 1;
             break;
         case 'b':
-            pdata->qos_rate_info.burst = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.burst = my_strtoul(popts->optarg);
             r_opt = 1;
             break; 
         default:
@@ -4794,7 +3960,7 @@ static int ppa_set_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA*pdata)
 static void ppa_reset_rate_help( int summary)
 {
     IFX_PPACMD_PRINT("resetrate [-p portid] [-i ifname] <-q queuid>\n"); 
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
     return;
 }
@@ -4817,7 +3983,7 @@ static int ppa_parse_reset_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_rate_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4833,7 +3999,7 @@ static int ppa_parse_reset_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             break; 
         case 'q':
-            pdata->qos_rate_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
         default:
@@ -4864,7 +4030,7 @@ static int ppa_parse_reset_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 static void ppa_get_rate_help( int summary)
 {
     IFX_PPACMD_PRINT("getrate [-p portid] [-i ifname] <-q queuid> [-o outfile]\n"); 
-    if( summary )
+    if( !summary )
     {
         IFX_PPACMD_PRINT("note: one or only one of portid and ifname must be specified\n");  
         IFX_PPACMD_PRINT("      if queueid is not provided, then get all queue's rate information\n"); 
@@ -4891,7 +4057,7 @@ static int ppa_parse_get_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'p':
-            pdata->qos_rate_info.portid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.portid = my_strtoul(popts->optarg);
             p_opt ++;
             break;
         case 'i':
@@ -4907,7 +4073,7 @@ static int ppa_parse_get_rate_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             break; 
         case 'q':
-            pdata->qos_rate_info.queueid = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->qos_rate_info.queueid = my_strtoul(popts->optarg);
             q_opt = 1;
             break;  
         case 'o':
@@ -5134,7 +4300,7 @@ static int ppa_get_hook_list_cmd(PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 /*ppacmd sethook: set hook to enable/dsiable  ---begin*/    
 static void ppa_set_hook_help( int summary)
 {
-    IFX_PPACMD_PRINT("sethook <-n hookname > <-c enable | disable >\n"); 
+    IFX_PPACMD_PRINT("setthook <-n hookname > <-c enable | disable > ]\n"); 
     return;
 }
 
@@ -5183,7 +4349,7 @@ static int ppa_parse_set_hook_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 /*ppacmd r ( getmem ) ---begin*/    
 static void ppa_get_mem_help( int summary)
 {
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("r <-a address> <-f offset> <-s size> <-p repeat> [-o outfile]\n"); 
     return;
 }
@@ -5212,23 +4378,23 @@ static int ppa_parse_get_mem_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'a':
-            pdata->read_mem_info.addr = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->read_mem_info.addr = my_strtoul(popts->optarg);
             a_opt ++;
             break;
         case 'f':
-            pdata->read_mem_info.shift = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->read_mem_info.shift = my_strtoul(popts->optarg);
             if( pdata->read_mem_info.size >= 32 - pdata->read_mem_info.shift )
                 pdata->read_mem_info.size = 32 - pdata->read_mem_info.shift;
             f_opt ++;
             break;  
         case 's':
-            pdata->read_mem_info.size = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->read_mem_info.size = my_strtoul(popts->optarg);
             if( pdata->read_mem_info.shift > 32 - pdata->read_mem_info.size ) 
                 pdata->read_mem_info.shift= 32 - pdata->read_mem_info.size;
             s_opt ++;
             break;
         case 'n':
-            pdata->read_mem_info.repeat = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->read_mem_info.repeat = my_strtoul(popts->optarg);
             n_opt ++;
             break;  
          case  'o':
@@ -5354,7 +4520,7 @@ static int ppa_get_mem_cmd(PPA_COMMAND *pcmd, PPA_CMD_DATA *pdata)
 /*ppacmd w ( setmem ) ---begin*/    
 static void ppa_set_mem_help( int summary)
 {
-    if( summary )
+    if( !summary )
         IFX_PPACMD_PRINT("w <-a address> <-f offset> <-s size> <-v value> <-p repeat> \n"); 
     return;
 }
@@ -5382,27 +4548,27 @@ static int ppa_parse_set_mem_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
         switch(popts->opt)
         {
         case 'a':
-            pdata->set_mem_info.addr = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->set_mem_info.addr = my_strtoul(popts->optarg);
             a_opt ++;
             break;
         case 'f':
-            pdata->set_mem_info.shift = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->set_mem_info.shift = my_strtoul(popts->optarg);
             if( pdata->set_mem_info.size > 32 - pdata->set_mem_info.shift )
                 pdata->set_mem_info.size = 32 - pdata->set_mem_info.shift;
             f_opt ++;
             break;  
         case 's':
-            pdata->set_mem_info.size = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->set_mem_info.size = my_strtoul(popts->optarg);
             if( pdata->set_mem_info.shift > 32 - pdata->set_mem_info.size )
                 pdata->set_mem_info.shift= 32 - pdata->set_mem_info.size;
             s_opt ++;
             break;
         case 'n':
-            pdata->set_mem_info.repeat = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->set_mem_info.repeat = my_strtoul(popts->optarg);
             n_opt ++;
             break;  
          case  'v':
-            pdata->set_mem_info.value = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->set_mem_info.value = my_strtoul(popts->optarg);
             v_opt ++;
             break;                  
         default:
@@ -5442,55 +4608,6 @@ static int ppa_parse_set_mem_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
 }
 
 /*ppacmd w ( setmem ) ---end*/    
-
-
-/*ppacmd sethal (  ) ---begin*/    
-static void ppa_set_hal_dbg_help( int summary)
-{
-    if( summary )
-        IFX_PPACMD_PRINT("sethal -f < 1 | 0> > \n"); 
-    return;
-}
-static const char ppa_set_hal_dbg_short_opts[] = "f:h"; 
-static const struct option ppa_set_hal_dbg_long_opts[] ={
-   {"flag",   required_argument,  NULL, 'f'},
-   { 0,0,0,0 }
-};
-static int ppa_parse_set_hal_flag_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
-{
-    unsigned int f_opt=0;
-
-    memset( &pdata->genernal_enable_info, 0, sizeof(pdata->genernal_enable_info) );
-        
-    while(popts->opt)
-    {
-        switch(popts->opt)
-        {
-        case 'f':
-            pdata->genernal_enable_info.enable = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
-            f_opt ++;
-            break;  
-
-        default:
-            return PPA_CMD_ERR;
-        }
-        popts++;
-    }  
-
-    if( f_opt != 1 )
-    {
-        IFX_PPACMD_PRINT("Wrong parameter\n");
-        return PPA_CMD_ERR;
-    }
-
-    IFX_DBG("sethal: enable=0x%x\n",  (unsigned int )  pdata->genernal_enable_info.enable);
-    
-    return PPA_CMD_OK;
-}
-
-/*ppacmd sethal ---end*/   
-
-#ifdef  CONFIG_IFX_PPA_MFE
 
 /*ppacmd controlmf: enable multiple field  ---begin*/    
 static void ppa_set_mf_help( int summary)
@@ -5638,7 +4755,7 @@ static void ppa_mf_flow_help( char *cmd, int summary)
     IFX_PPACMD_PRINT("\t             [-n vlan-number/mask] [-o match-out-vlan/mask] [-i match-in-vlan/mask]\n");
     IFX_PPACMD_PRINT("\t             [-c insert|remove outvlan ] [ -m insert|remove inner vlan] [-x new-out-vlan] [-g new-inner-vlan]\n"); 
 
-    if( summary )
+    if( !summary )
     {    
         IFX_PPACMD_PRINT("\t   Other supported optional parameters: \n");
         IFX_PPACMD_PRINT("\t       [-e ether-type(16bits)/mask] [-p pppoe-session(1bit)/mask] [-t dscp(tos)/maks] [-r  ipversion (4|6)] \n");
@@ -5650,7 +4767,6 @@ static void ppa_mf_flow_help( char *cmd, int summary)
         IFX_PPACMD_PRINT("\t       3. Out/in vlan id format: vlan priority (3 bits), cfi (1 bit) and vlan id (12 bits), over all 16 bits \n");
         IFX_PPACMD_PRINT("\t       4. Vlan-number: 2 bits \n");
         IFX_PPACMD_PRINT("\t       5. Packet length: less than and equal compare after L2 packet length divided 64 \n");
-        IFX_PPACMD_PRINT("\t       5. src-ip/mask: use hex value \n");
     }
         
     return;
@@ -5753,7 +4869,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             else
             {
-                 pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.rx_if_id = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+                 pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.rx_if_id = my_strtoul(popts->optarg);
                  if( pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.rx_if_id >=16 ) 
                  {
                     IFX_PPACMD_PRINT("Wrong src port id: %s\n", popts->optarg);
@@ -5770,7 +4886,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             }
             else
             {
-                 pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.tx_if_id = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+                 pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.tx_if_id = my_strtoul(popts->optarg);
                  if( pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.tx_if_id >= 16 ) 
                  {
                     IFX_PPACMD_PRINT("Wrong dst port id: %s\n", popts->optarg);
@@ -5786,11 +4902,11 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong vlan tag num/mask\n");
                 return IFX_FAILURE;
             }
-           pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.is_vlan = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.is_vlan = my_strtoul(value);
            if( mask  == NULL )
                 pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.is_vlan_mask = -1;
            else
-                pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.is_vlan_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.is_vlan_mask = my_strtoul(mask);
             n_opt ++;
             break;
         case 'o': //match out vlan ( prio 3 bits, cfi 1 bits and 12 bits vlan id )/and mask
@@ -5800,7 +4916,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong out vlan tag/mask\n");
                 return IFX_FAILURE;
             }           
-           temp = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           temp = my_strtoul(value);
            VLAN_ID_SPLIT(temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_pri, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_cfi, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_vid);
            if( mask  == NULL )
            {
@@ -5810,7 +4926,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
            }
            else
            {
-                temp = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                temp = my_strtoul(mask);
                 VLAN_ID_SPLIT(temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_pri_mask, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_cfi_mask, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.out_vlan_vid_mask );
            }
             o_opt ++;
@@ -5822,7 +4938,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong out vlan tag/mask\n");
                 return IFX_FAILURE;
             }           
-           temp = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           temp = my_strtoul(value);
            VLAN_ID_SPLIT(temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_pri , pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_cfi, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_vid );
            if( mask  == NULL )
            {
@@ -5832,7 +4948,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
            }
            else
            {
-                temp = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                temp = my_strtoul(mask);
                 VLAN_ID_SPLIT(temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_pri_mask, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_cfi_mask, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.in_vlan_vid_mask  );
            }
             i_opt ++;
@@ -5862,13 +4978,13 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             m_opt ++;
             break;
         case 'x': //new out vlan (rio 3 bits, cfi 1 bits and 12 bits vlan id)
-            temp = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL);
+            temp = my_strtoul( popts->optarg);
             VLAN_ID_SPLIT( temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_out_vlan_pri, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_out_vlan_cfi, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_out_vlan_vid );
             pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_out_vlan_tpid = temp >> 16;
             x_opt ++;
             break;
         case 'g': //new inner vlan (rio 3 bits, cfi 1 bits and 12 bits vlan id)
-            temp = str_convert(STRING_TYPE_INTEGER,  popts->optarg, NULL);
+            temp = my_strtoul( popts->optarg);
             VLAN_ID_SPLIT( temp, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_in_vlan_pri, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_in_vlan_cfi, pdata->mf_flow_info.flow.cfg0.vlan_info.vlan_info_manual.new_in_vlan_vid );
             g_opt ++;
             break;
@@ -5879,14 +4995,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong Ethernet type\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.ether_type = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.ether_type = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.ether_type_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.ether_type_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.ether_type_mask = my_strtoul(mask);
            }
             e_opt ++;
             break;
@@ -5897,14 +5013,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong pppoe-session flag type\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.pppoe_session = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.pppoe_session = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.pppoe_session_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.pppoe_session_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.pppoe_session_mask = my_strtoul(mask);
            }
             p_opt ++;
             break;
@@ -5915,14 +5031,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong DSCP/TOS/mask\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.dscp = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.dscp = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.dscp_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.dscp_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.dscp_mask = my_strtoul(mask);
            }
             t_opt ++;
             break;
@@ -5947,14 +5063,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong soruce ip/mask\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.s_ip = str_convert(STRING_TYPE_INTEGER, value, NULL);  
+           pdata->mf_flow_info.flow.cfg0.s_ip = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.s_ip_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.s_ip_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.s_ip_mask = my_strtoul(mask);
            }
             f_opt ++;
             break;
@@ -5965,14 +5081,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong l3_off0/mask\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.l3_off0 = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.l3_off0 = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.l3_off0_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.l3_off0_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.l3_off0_mask = my_strtoul(mask);
            }
             u_opt ++;
             break;
@@ -5983,14 +5099,14 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong l3_off1/mask\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.l3_off1 = str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.l3_off1 = my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.l3_off1_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.l3_off1_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.l3_off1_mask = my_strtoul(mask);
            }
             w_opt ++;
             break;
@@ -6001,19 +5117,19 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
                 IFX_PPACMD_PRINT("Wrong packet length\n");
                 return IFX_FAILURE;
             }                      
-           pdata->mf_flow_info.flow.cfg0.pkt_length= str_convert(STRING_TYPE_INTEGER, value, NULL);
+           pdata->mf_flow_info.flow.cfg0.pkt_length= my_strtoul(value);
            if( mask  == NULL )
            {
                 pdata->mf_flow_info.flow.cfg0.pkt_length_mask = 0;
            }
            else
            {
-                pdata->mf_flow_info.flow.cfg0.pkt_length_mask = str_convert(STRING_TYPE_INTEGER, mask, NULL);
+                pdata->mf_flow_info.flow.cfg0.pkt_length_mask = my_strtoul(mask);
            }
             w_opt ++;
             break;    
         case 'z': // whether keep original destionation or forward to CPU only
-           temp = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+           temp = my_strtoul(popts->optarg);
            if( temp ) 
                 pdata->mf_flow_info.flow.cfg0.fwd_cpu =1;
            else
@@ -6021,7 +5137,7 @@ static int ppa_parse_add_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             z_opt ++;
             break;
         case 'q': //destionantion queue id
-            pdata->mf_flow_info.flow.cfg0.queue_id = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->mf_flow_info.flow.cfg0.queue_id = my_strtoul(popts->optarg);
             q_opt ++;
             break;
         default:
@@ -6089,7 +5205,7 @@ static int ppa_parse_get_mf_flow_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pdata)
             strncpy(g_output_filename, popts->optarg, PPACMD_MAX_FILENAME);
             break;
         case 'i':            
-            pdata->mf_flow_info.index = str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->mf_flow_info.index = my_strtoul(popts->optarg);
             break;
         default:
             return PPA_CMD_ERR;
@@ -6181,7 +5297,7 @@ static int ppa_parse_del_mf_flow_index_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pd
         switch(popts->opt)
         {
         case 'i':
-            pdata->mf_flow_info.index= str_convert(STRING_TYPE_INTEGER, popts->optarg, NULL);
+            pdata->mf_flow_info.index= my_strtoul(popts->optarg);
             i_opt ++;
             break;
             
@@ -6204,7 +5320,7 @@ static int ppa_parse_del_mf_flow_index_cmd(PPA_CMD_OPTS *popts, PPA_CMD_DATA *pd
 }
 
 /*ppacmd delmfflowindex: enable multiple field  ---end*/ 
-#endif
+
 
 /*ppacmd ppa_get_portid ---begin */
 static const char ppa_get_portid_short_opts[] = "i:h"; 
@@ -6214,7 +5330,7 @@ static const struct option ppa_get_portid_long_opts[] ={
 };      
 static void ppa_get_portid_help( int summary)
 {
-    IFX_PPACMD_PRINT("getportid  <-i ifname>\n"); 
+    IFX_PPACMD_PRINT("getportid  <-i ifname> \n"); 
     return;
 }
 
@@ -6260,414 +5376,10 @@ static void ppa_print_get_portid_cmd( PPA_CMD_DATA *pdata)
   
    return;
 }
+
+
+
 /*ppacmd ppa_get_portid ---end */
-
-
-/*ppacmd ppa_get_dsl_mib ---begin */
-static void ppa_get_dsl_mib_help( int summary)
-{
-    IFX_PPACMD_PRINT("getdslmib\n"); 
-    return;
-}
-
-static void ppa_print_get_dsl_mib_cmd( PPA_CMD_DATA *pdata)
-{
-    int i;
-    
-    if( !g_output_to_file )
-    {
-        IFX_PPACMD_PRINT("The DSL MIB info\n");
-        IFX_PPACMD_PRINT("    DSL Queue DROP MIB\n");
-        for(i=0; i<pdata->dsl_mib_info.mib.queue_num; i++ )
-        {
-            IFX_PPACMD_PRINT("      queue%02d: %10u", i, (unsigned int)pdata->dsl_mib_info.mib.drop_mib[i]);
-            if( (i%4) == 3 ) IFX_PPACMD_PRINT("\n");
-        }
-        IFX_PPACMD_PRINT("\n");
-    }      
-    else 
-    {
-        SaveDataToFile(g_output_filename, (char *)(&pdata->dsl_mib_info), sizeof(pdata->dsl_mib_info) );
-    }
-  
-   return;
-}
-/****ppa_get_dsl_mib ----end */
-
-/*ppacmd ppa_clear_dsl_mib ---begin */
-static void ppa_clear_dsl_mib_help( int summary)
-{
-    IFX_PPACMD_PRINT("cleardslmib\n"); 
-    return;
-}
-/****ppa_clear_dsl_mib ----end */
-
-/*ppacmd ppa_port_mib ---begin */
-static void ppa_get_port_mib_help( int summary)
-{
-	if( summary ) 
-    {
-        IFX_PPACMD_PRINT("getportmib\n"); 
-    }
-    return;
-}
-
-void print_port_mib(PPA_PORT_MIB *mib)
-{
-#define PORT_MIB_TITLE_SAPCE   32
-#define PORT_MIB_NUMBER_SAPCE   10
-    int i;
-
-    if( !mib) return;
-
-    IFX_DBG("print_port_mib:%d\n", (int)mib->port_num);
-
-                      //print format       space      eth0    eth1     dsl        ext1    ext2    ext3 
-     IFX_PPACMD_PRINT("%28s %10s %10s %10s %10s %10s %10s\n", "MIB:", "ETH0", "ETH1", "DSL", "EXT1", "EXT2","EXT3");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_brg_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_brg_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_brg_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_brg_bytes);
-    }
-    IFX_PPACMD_PRINT("\n");
-    
-    IFX_PPACMD_PRINT("\n");
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv4_udp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_udp_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv4_tcp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_tcp_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv4_mc_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_mc_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-    
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv4_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_bytes);
-    }
-    IFX_PPACMD_PRINT("\n");
-    IFX_PPACMD_PRINT("\n");
-    
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv6_udp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv6_tcp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_fast_rt_ipv6_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_bytes);
-    }
-    IFX_PPACMD_PRINT("\n");
-    IFX_PPACMD_PRINT("\n");    
-
-    IFX_PPACMD_PRINT("%28s ", "ig_cpu_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_cpu_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_cpu_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_cpu_bytes);
-    }
-    IFX_PPACMD_PRINT("\n");
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_drop_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_drop_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "ig_drop_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].ig_drop_bytes);
-    }
-    IFX_PPACMD_PRINT("\n");
-    IFX_PPACMD_PRINT("\n");
-
-    IFX_PPACMD_PRINT("%28s ", "eg_fast_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_PPACMD_PRINT("%10u ", (unsigned int) mib->mib_info[i].eg_fast_pkts);
-    }
-    IFX_PPACMD_PRINT("\n");
-    
-}
-
-void print_port_mib_dbg(PPA_PORT_MIB *mib)
-{
-    int i;
-
-    if( !mib) return;
-
-    IFX_DBG("print_port_mib:%d\n", (int)mib->port_num);
-            
-    IFX_DBG("%28s ", "ig_fast_brg_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_brg_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_fast_brg_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_brg_bytes);
-    }
-    IFX_DBG("\n");
-    
-    IFX_DBG("\n");
-    IFX_DBG("%28s ", "ig_fast_rt_ipv4_udp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_udp_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_fast_rt_ipv4_tcp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_tcp_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_fast_rt_ipv4_mc_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_mc_pkts);
-    }
-    IFX_DBG("\n");
-    
-    IFX_DBG("%28s ", "ig_fast_rt_ipv4_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv4_bytes);
-    }
-    IFX_DBG("\n");
-    IFX_DBG("\n");
-    
-    IFX_DBG("%28s ", "ig_fast_rt_ipv6_udp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_fast_rt_ipv6_tcp_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_fast_rt_ipv6_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_fast_rt_ipv6_bytes);
-    }
-    IFX_DBG("\n");
-    IFX_DBG("\n");    
-
-    IFX_DBG("%28s ", "ig_cpu_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_cpu_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_cpu_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_cpu_bytes);
-    }
-    IFX_DBG("\n");
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_drop_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_drop_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "ig_drop_bytes:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].ig_drop_bytes);
-    }
-    IFX_DBG("\n");
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "eg_fast_pkts:");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        IFX_DBG("%10u ", (unsigned int) mib->mib_info[i].eg_fast_pkts);
-    }
-    IFX_DBG("\n");
-
-    IFX_DBG("%28s ", "port flag     :");
-    for(i=0; i<mib->port_num; i++ )
-    {        
-        if( mib->mib_info[i].port_flag == PPA_PORT_MODE_ETH ) 
-        {
-            IFX_DBG("%10s ", "ETH");
-        }
-        else if( mib->mib_info[i].port_flag == PPA_PORT_MODE_DSL) 
-        {
-            IFX_DBG("%10s ", "DSL");
-        }
-        else if( mib->mib_info[i].port_flag == PPA_PORT_MODE_EXT) 
-        {
-            IFX_DBG("%10s ", "EXT");
-        }
-        else if( mib->mib_info[i].port_flag == PPA_PORT_MODE_CPU) 
-        {
-            IFX_DBG("%10s ", "CPU");
-        }
-        else 
-        {
-            IFX_DBG("%10s ", "Unknown");
-        }
-    }
-    IFX_DBG("\n");
-    IFX_DBG("\n");
-    
-}
-
-static void ppa_print_get_port_mib_cmd( PPA_CMD_DATA *pdata)
-{
-    int i, k, num;
-    PPA_PORT_MIB tmp_info;
-
-    print_port_mib_dbg(&pdata->port_mib_info.mib);
-    
-    if( !g_output_to_file )
-    {
-        memset( &tmp_info, 0, sizeof(tmp_info));
-        IFX_DBG("ppa_print_get_port_mib_cmd: There are %d ports in PPE FW\n", (int)pdata->port_mib_info.mib.port_num);
-              
-        //Get first two ethernet port: for amazon_se and Danube A4, there is no eth1. But we still keep space for it
-        num = 0;
-        for(i=0, k=0; i<pdata->port_mib_info.mib.port_num; i++)
-        {
-            if( pdata->port_mib_info.mib.mib_info[i].port_flag == PPA_PORT_MODE_ETH )
-            {
-                tmp_info.mib_info[num] = pdata->port_mib_info.mib.mib_info[i];
-                k++;
-                num ++;
-
-                if( k == 2 ) break; //only accept 2 ethernet port
-            }
-        }
-        IFX_DBG("There are %d ethernet port in PPE FW\n", k);
-
-        //Get DSL port ( note, we only print all DSL mib's sum, esp for ATM IPOA/PPPOA and ATM EOA here
-        num = 2;
-        for(i=0, k=0; i<pdata->port_mib_info.mib.port_num; i++)
-        {
-            if( pdata->port_mib_info.mib.mib_info[i].port_flag == PPA_PORT_MODE_DSL )
-            {
-                tmp_info.mib_info[num].ig_fast_brg_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_brg_pkts;
-                tmp_info.mib_info[num].ig_fast_brg_bytes += pdata->port_mib_info.mib.mib_info[i].ig_fast_brg_bytes;
-                tmp_info.mib_info[num].ig_fast_rt_ipv4_udp_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv4_udp_pkts;
-                tmp_info.mib_info[num].ig_fast_rt_ipv4_tcp_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv4_tcp_pkts;
-                tmp_info.mib_info[num].ig_fast_rt_ipv4_mc_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv4_mc_pkts;
-                tmp_info.mib_info[num].ig_fast_rt_ipv4_bytes += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv4_bytes;
-                tmp_info.mib_info[num].ig_fast_rt_ipv6_udp_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv6_udp_pkts;
-                tmp_info.mib_info[num].ig_fast_rt_ipv6_tcp_pkts += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv6_tcp_pkts;
-                tmp_info.mib_info[num].ig_fast_rt_ipv6_bytes += pdata->port_mib_info.mib.mib_info[i].ig_fast_rt_ipv6_bytes;
-                tmp_info.mib_info[num].ig_cpu_pkts+= pdata->port_mib_info.mib.mib_info[i].ig_cpu_pkts;
-                tmp_info.mib_info[num].ig_cpu_bytes += pdata->port_mib_info.mib.mib_info[i].ig_cpu_bytes;
-                tmp_info.mib_info[num].ig_drop_pkts += pdata->port_mib_info.mib.mib_info[i].ig_drop_pkts;
-                tmp_info.mib_info[num].ig_drop_bytes += pdata->port_mib_info.mib.mib_info[i].ig_drop_bytes;
-                tmp_info.mib_info[num].eg_fast_pkts += pdata->port_mib_info.mib.mib_info[i].eg_fast_pkts;
-                
-                tmp_info.mib_info[num].port_flag = PPA_PORT_MODE_DSL;
-                k++;
-                if( k == 2 ) break; //at most only two DSL port
-            }
-        }
-        IFX_DBG("There are %d DSL port in PPE FW\n", k);
-  
-        //Get extension port
-        num=3;
-        for(i=0, k=0; i<pdata->port_mib_info.mib.port_num; i++)
-        {
-            if( pdata->port_mib_info.mib.mib_info[i].port_flag == PPA_PORT_MODE_EXT)
-            {
-                tmp_info.mib_info[num] = pdata->port_mib_info.mib.mib_info[i];
-                k++;
-                num ++;
-
-                if( k == 3) break; //at most accept three extension port/directpath 
-            }
-        }
-        IFX_DBG("There are %d extension port ( USB/WLAN) in PPE FW\n", k);
-
-        tmp_info.port_num = num;
-        IFX_DBG("There are %d port to be printed\n", (int)tmp_info.port_num);
-
-        print_port_mib( &tmp_info );        
-
-    }      
-    else 
-    {
-        SaveDataToFile(g_output_filename, (char *)(&pdata->dsl_mib_info), sizeof(pdata->dsl_mib_info) );
-    }
-  
-   return;
-}
-/****ppa_get_port_mib ----end */
-
-/*ppacmd ppa_clear_port_mib ---begin */
-static void ppa_clear_port_mib_help( int summary)
-{
-	if( summary ) 
-    {
-        IFX_PPACMD_PRINT("clearportmib\n"); 
-    }
-    return;
-}
-/****ppa_clear_port_mib ----end */
-
-
-
 
 
 /*
@@ -6942,11 +5654,11 @@ static PPA_COMMAND ppa_cmd[] =  {
     { "getlansessions",
       PPA_CMD_GET_LAN_SESSIONS,
       ppa_get_lan_sessions_help,
-      ppa_parse_get_session_cmd,
+      ppa_parse_simple_cmd,
       ppa_get_lan_sessions_cmd,
       NULL,
-      ppa_no_long_opts,
-      ppa_get_session_short_opts
+      ppa_get_simple_long_opts,
+      ppa_get_simple_short_opts
     },
     { "getwansessionnum",
       PPA_CMD_GET_COUNT_WAN_SESSION,
@@ -6960,48 +5672,12 @@ static PPA_COMMAND ppa_cmd[] =  {
     { "getwansessions",
       PPA_CMD_GET_WAN_SESSIONS,
       ppa_get_wan_sessions_help,
-      ppa_parse_get_session_cmd,
+      ppa_parse_simple_cmd,
       ppa_get_wan_sessions_cmd,
       NULL,
-      ppa_no_long_opts,
-      ppa_get_session_short_opts
+      ppa_get_simple_long_opts,
+      ppa_get_simple_short_opts
     },
-    { "addsession",    // get the dsl mib
-      PPA_CMD_ADD_SESSION,
-      ppa_add_session_help,
-      ppa_parse_add_session_cmd,
-      ppa_do_cmd, 
-      NULL,
-      ppa_add_session_long_opts,
-      ppa_add_session_short_opts
-    }, 
-    { "delsession",    // get the dsl mib
-       PPA_CMD_DEL_SESSION,
-       ppa_del_session_help,
-       ppa_parse_del_session_cmd,
-       ppa_do_cmd, 
-       NULL,
-       ppa_del_session_long_opts,
-       ppa_del_session_short_opts
-    },
-    { "modifysession",    // get the dsl mib
-       PPA_CMD_MODIFY_SESSION,
-       ppa_modify_session_help,
-       ppa_parse_modify_session_cmd,
-       ppa_do_cmd, 
-       NULL,
-       ppa_modify_session_long_opts,
-       ppa_modify_session_short_opts
-    }, 
-    { "getsessiontimer",    // get routing session polling timer
-       PPA_CMD_GET_SESSION_TIMER,
-       ppa_get_session_timer_help,
-       ppa_parse_get_session_timer_cmd,
-       ppa_do_cmd, 
-       ppa_print_get_session_timer,
-       ppa_get_session_timer_long_opts,
-       ppa_get_session_timer_short_opts
-    }, 
     { "getversion",
       PPA_CMD_GET_VERSION,
       ppa_get_version_help,
@@ -7200,6 +5876,24 @@ static PPA_COMMAND ppa_cmd[] =  {
       ppa_set_hook_long_opts,
       ppa_set_hook_short_opts,
     },
+    { "r",    // read memory value 
+      PPA_CMD_READ_MEM,
+      ppa_get_mem_help,
+      ppa_parse_get_mem_cmd,
+      ppa_get_mem_cmd, 
+      NULL,
+      ppa_get_mem_long_opts,
+      ppa_get_mem_short_opts,
+    },
+    { "w",    // //set memory value
+      PPA_CMD_SET_MEM,
+      ppa_set_mem_help,
+      ppa_parse_set_mem_cmd,
+      ppa_do_cmd, 
+      NULL,
+      ppa_set_mem_long_opts,
+      ppa_set_mem_short_opts,
+    },
 #ifdef CONFIG_IFX_PPA_MFE
     { "setmf",    //enable/disable multiple field feature
       PPA_CMD_ENABLE_MULTIFIELD,
@@ -7275,87 +5969,15 @@ static PPA_COMMAND ppa_cmd[] =  {
       ppa_get_portid_long_opts,
       ppa_get_portid_short_opts
     }, 
-    { "getdslmib",    // get the dsl mib
-      PPA_CMD_GET_DSL_MIB,
-      ppa_get_dsl_mib_help,
-      ppa_parse_simple_cmd,
-      ppa_do_cmd, 
-      ppa_print_get_dsl_mib_cmd,
-      ppa_get_simple_long_opts,
-      ppa_get_simple_short_opts
-    }, 
-    { "cleardslmib",    // get the dsl mib
-      PPA_CMD_CLEAR_DSL_MIB,
-      ppa_clear_dsl_mib_help,
-      ppa_parse_simple_cmd,
-      ppa_do_cmd, 
-      NULL,
-      ppa_get_simple_long_opts,
-      ppa_get_simple_short_opts
-    }, 
-    
-   /*Note, put all not discolsed command at the end of the array */   
-    { "setsessiontimer",    // set routing session polling timer
-       PPA_CMD_SET_SESSION_TIMER,
-       ppa_set_session_timer_help,
-       ppa_parse_set_session_timer_cmd,
-       ppa_do_cmd, 
-       NULL,
-       ppa_set_session_timer_long_opts,
-       ppa_set_session_timer_short_opts
-    }, 
-    { "r",    // read memory value  --hide the command
-      PPA_CMD_READ_MEM,
-      ppa_get_mem_help,
-      ppa_parse_get_mem_cmd,
-      ppa_get_mem_cmd, 
-      NULL,
-      ppa_get_mem_long_opts,
-      ppa_get_mem_short_opts,
-    },
-    { "w",    // //set memory value  --hide the command
-      PPA_CMD_SET_MEM,
-      ppa_set_mem_help,
-      ppa_parse_set_mem_cmd,
-      ppa_do_cmd, 
-      NULL,
-      ppa_set_mem_long_opts,
-      ppa_set_mem_short_opts,
-    },
-    { "sethal",    // //set memory value  --hide the command
-      PPA_CMD_SET_HAL_DBG_FLAG,
-      ppa_set_hal_dbg_help,
-      ppa_parse_set_hal_flag_cmd,
-      ppa_do_cmd, 
-      NULL,
-      ppa_set_hal_dbg_long_opts,
-      ppa_set_hal_dbg_short_opts,
-    },
 
-    { "size",    //hide the commands
+
+
+    { "size",    //we had better put this command at last since we hide the command usage.
       PPA_CMD_GET_SIZE,
       ppa_get_sizeof_help,
       ppa_parse_simple_cmd,
       ppa_do_cmd, 
       ppa_print_get_sizeof_cmd,
-      ppa_get_simple_long_opts,
-      ppa_get_simple_short_opts
-    }, 
-	{ "getportmib",    // get the port mib
-      PPA_CMD_GET_PORT_MIB,
-      ppa_get_port_mib_help,
-      ppa_parse_simple_cmd,
-      ppa_do_cmd, 
-      ppa_print_get_port_mib_cmd,
-      ppa_get_simple_long_opts,
-      ppa_get_simple_short_opts
-    }, 
-    { "clearportmib",    // get the dsl mib
-      PPA_CMD_CLEAR_PORT_MIB,
-      ppa_clear_port_mib_help,
-      ppa_parse_simple_cmd,
-      ppa_do_cmd, 
-      NULL,
       ppa_get_simple_long_opts,
       ppa_get_simple_short_opts
     }, 
@@ -7380,7 +6002,7 @@ static void ppa_print_help(void)
       if(pcmd->print_help)
       {
          IFX_PPACMD_PRINT("\t");
-         (*pcmd->print_help)(0);
+         (*pcmd->print_help)(1);
       }
 #if PPACMD_DEBUG
     IFX_PPACMD_PRINT("\tNote: Create a file %s will enable ppacmd debug mode !\n", debug_enable_file );
@@ -7401,7 +6023,7 @@ static void ppa_print_cmd_help(PPA_COMMAND *pcmd)
    if(pcmd->print_help)
    {
       IFX_PPACMD_PRINT("Usage: %s ", PPA_CMD_NAME);
-      (*pcmd->print_help)(1);
+      (*pcmd->print_help)(0);
    }
    return;
 }
@@ -7579,4 +6201,3 @@ int main(int argc, char** argv)
     }
     return ret;
 }
-

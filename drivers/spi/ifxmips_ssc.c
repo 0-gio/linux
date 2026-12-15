@@ -38,14 +38,11 @@
 #include <linux/string.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,38)
 #include <linux/smp_lock.h>
-#endif
 #include <asm/page.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sysctl.h>
-#include <linux/delay.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
 #else
@@ -74,25 +71,23 @@
 #endif
 
 #define IFX_SSC_VER_MAJOR          2
-#define IFX_SSC_VER_MID            4
-#define IFX_SSC_VER_MINOR          1
+#define IFX_SSC_VER_MID            2
+#define IFX_SSC_VER_MINOR          2
 
-/*--- #if defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10) ---*/
+/*--- #if defined(CONFIG_AMAZON_SE) ---*/
 #undef IFX_SSC_DMA_SUPPORT
 /*--- #else ---*/
 /*--- #define IFX_SSC_DMA_SUPPORT ---*/
-/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)  */
-
-#define IFX_SSC_SPLIT_BAUD_RATE   25000000
+/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) */
 
 #ifdef CONFIG_IFX_SPI_DEBUG
 #define INLINE 
 enum {
     SSC_MSG_TX_FIFO  = 0x00000001,
-    SSC_MSG_TX_DMA   = 0x00000002,
-    SSC_MSG_RX_FIFO  = 0x00000004,
-    SSC_MSG_RX_DMA   = 0x00000008,
-    SSC_MSG_INT      = 0x00000010, /* Interrupt msg */
+    SSC_MSG_TX_DMA   = 0x00000002,  
+    SSC_MSG_RX_FIFO  = 0x00000004,  
+    SSC_MSG_RX_DMA   = 0x00000008,  
+    SSC_MSG_INT      = 0x00000010,  /* Interrupt msg */
     SSC_MSG_CFG      = 0x00000020,
     SSC_MSG_THREAD   = 0x00000040,
     SSC_MSG_TASKLET  = 0x00000080,
@@ -102,11 +97,9 @@ enum {
     SSC_MSG_QUEUE    = 0x00000800,
     SSC_MSG_LOCK     = 0x00001000,
     SSC_MSG_CALLBACK = 0x00002000,
-    SSC_MSG_DUPLEX   = 0x00004000, /* duplex mode */
-    SSC_MSG_ANY      = 0xffffffff, /* anything */
+    SSC_MSG_ANY      = 0xffffffff,   /* anything */
 };
 static void ifx_ssc_debug(struct ifx_ssc_port *port, const char *fmt, ...);
-static void ifx_ssc_dump_register(void);
 
 #define IFX_SSC_PRINT(_port, _m, _fmt, args...) do { \
     if ((_port)->ssc_debug & (_m)) {                 \
@@ -148,23 +141,23 @@ typedef struct {
 
 
 static ifx_ssc_int_wrapper_t ifx_ssc_int_wrapper = {
-    .request  = request_irq,
-    .free     = free_irq,
+    .request  = request_irq,    
+    .free     = free_irq,         
 };
 
 /**
- * \fn static INLINE void ifx_ssc_raise_fake_irq(struct ifx_ssc_port *port, unsigned int irq)
+ * \fn static INLINE void ifx_ssc_raise_fake_irq(unsigned int irq)
  * \brief Set ICU request register bit to generate fake interrupt
  *
- * \param   port   Pointer to structure #ifx_ssc_port 
- * \param   irq    Fake interrupt irq number
+ * \param   irq    fake interrupt irq number
  * \return  none
  * \ingroup IFX_SSC_INTERNAL
  */
 static INLINE void 
-ifx_ssc_raise_fake_irq(struct ifx_ssc_port *port, unsigned int irq)
+ifx_ssc_raise_fake_irq(unsigned int irq)
 {
     unsigned long flags;
+    struct ifx_ssc_port *port = (struct ifx_ssc_port *) &ifx_ssc_isp[0];
 
     IFX_SSC_PRINT(port, SSC_MSG_INT, 
         "%s irq %d triggered \n", __func__, irq);
@@ -210,7 +203,7 @@ ifx_ssc_start_tasklet(struct ifx_ssc_port *port)
     }
     else { /* Process  context */
         IFX_SSC_PRINT(port, SSC_MSG_THREAD, "%s process schedule\n", __func__);
-        ifx_ssc_raise_fake_irq(port, port->ssc_fake_irq);
+        ifx_ssc_raise_fake_irq(port->ssc_fake_irq);
     }
 }
 
@@ -280,15 +273,8 @@ ifx_ssc_debug(struct ifx_ssc_port *port, const char *fmt, ...)
 static INLINE void 
 ifx_ssc_wait_finished(struct ifx_ssc_port *port)
 {
-    unsigned int cntdown = 1000 * 1000;
     while((IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_BUSY)){
-        udelay(1)
         ; /* Do nothing */
-        if(cntdown-- == 0) {
-            /*--- ifx_ssc_dump_register(); ---*/
-            printk(KERN_ERR"%s: in BUSY_STATE\n", __func__);
-            break;
-        }
     }
 }
 
@@ -355,30 +341,28 @@ ifx_ssc_stats_proc(char *page, char **start, off_t offset, int count, int *eof, 
         off += sprintf(page + off, "TX underflow errors %d\n", stats->txUnErr);
         off += sprintf(page + off, "Abort errors %d\n", stats->abortErr);
         off += sprintf(page + off, "Mode errors %d\n", stats->modeErr);
-        off += sprintf(page + off, "RX Bytes %llu\n", stats->rxBytes);
-        off += sprintf(page + off, "TX Bytes %llu\n", stats->txBytes);
-        off += sprintf(page + off, "TX FIFO transaction %llu\n", stats->txFifo);
-        off += sprintf(page + off, "TX DMA transaction %llu\n", stats->txDma);
-        off += sprintf(page + off, "TX DMA bytes %llu\n", stats->txDmaBytes);
-        off += sprintf(page + off, "RX FIFO transaction %llu\n", stats->rxFifo);
-        off += sprintf(page + off, "RX DMA transaction %llu\n", stats->rxDma);
-        off += sprintf(page + off, "RX DMA bytes %llu\n", stats->rxDmaBytes);
+        off += sprintf(page + off, "RX Bytes %d\n", stats->rxBytes);
+        off += sprintf(page + off, "TX Bytes %d\n", stats->txBytes);
+        off += sprintf(page + off, "TX FIFO transaction %d\n", stats->txFifo);
+        off += sprintf(page + off, "TX DMA transaction %d\n", stats->txDma);
+        off += sprintf(page + off, "TX DMA bytes %d\n", stats->txDmaBytes);
+        off += sprintf(page + off, "RX FIFO transaction %d\n", stats->rxFifo);
+        off += sprintf(page + off, "RX DMA transaction %d\n", stats->rxDma);
+        off += sprintf(page + off, "RX DMA bytes %d\n", stats->rxDmaBytes);
         off += sprintf(page + off, "SSC bus status %s\n", port->ssc_cs_locked ? "locked" : "unlocked");
         off += sprintf(page + off, "\n");
         /* Per device statistics */
         IFX_SSC_SEM_LOCK(port->dev_sem);
         TAILQ_FOREACH(dev, &port->ssc_devq, dev_entry){
-            off += sprintf(page + off, "Device %s duplex %s:\n", dev->dev_name, 
-                (dev->duplex == IFX_SSC_HALF_DUPLEX) ? "Half" : "Full");
-            off += sprintf(page + off, "Rx Bytes %llu\n", dev->stats.rxBytes);
-            off += sprintf(page + off, "Tx Bytes %llu\n", dev->stats.txBytes);
+            off += sprintf(page + off, "Device %s:\n", dev->dev_name);
+            off += sprintf(page + off, "Rx Bytes %d\n", dev->stats.rxBytes);
+            off += sprintf(page + off, "Tx Bytes %d\n", dev->stats.txBytes);
             off += sprintf(page + off, "Context errors %d\n", dev->stats.context_err);
             off += sprintf(page + off, "Duplicated qentry errors %d\n", dev->stats.dup_qentries);
             off += sprintf(page + off, "Fragment errors %d\n", dev->stats.frag_err);
             off += sprintf(page + off, "Handler errors %d\n", dev->stats.handler_err);
-            off += sprintf(page + off, "Duplex errors %d\n", dev->stats.dlx_err);
-            off += sprintf(page + off, "Enqueue %llu\n", dev->stats.enqueue);
-            off += sprintf(page + off, "Dequeue %llu\n", dev->stats.dequeue);            
+            off += sprintf(page + off, "Enqueue %d\n", dev->stats.enqueue);
+            off += sprintf(page + off, "Dequeue %d\n", dev->stats.dequeue);            
         }
         IFX_SSC_SEM_UNLOCK(port->dev_sem); 
     }
@@ -459,21 +443,14 @@ ifx_ssc_reg_read_proc(char *page, char **start, off_t offset, int count, int *eo
     return off;
 #undef IFX_SSC_REG_MAX
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void ifx_ssc_dump_register(void) {
-    char tmp[768];
-    int eof;
-    ifx_ssc_reg_read_proc(tmp, NULL, 0, 0, &eof, NULL);
-    printk(KERN_ERR"%s", tmp);
-}
+
 #ifdef IFX_SSC_DMA_SUPPORT
 /**
  * \fn static void ifx_ssc_dma_setup(struct ifx_ssc_port *port, int dir, int enabled)
  * \brief Setup dma direction and enable/disable
  * 
  * \param   port        Pointer to structure #ifx_ssc_port
- * \param   dir         DMA Direction, tx/rx, tx&rx
+ * \param   dir         DMA Direction, tx/rx
  * \param   enabled     DMA enable/disable
  * \return  none
  * \ingroup IFX_SSC_INTERNAL  
@@ -493,7 +470,7 @@ ifx_ssc_dma_setup(struct ifx_ssc_port *port, int dir, int enabled)
             reg &= ~IFX_SSC_DMACON_RXON;
         }
     }
-    else if (dir == IFX_SSC_DIR_TX){
+    else {
         if (enabled) {
             reg |= IFX_SSC_DMACON_TXON;
         }
@@ -501,20 +478,10 @@ ifx_ssc_dma_setup(struct ifx_ssc_port *port, int dir, int enabled)
             reg &= ~IFX_SSC_DMACON_TXON;
         }
     }
-    else {
-        if (enabled) {
-            reg |= (IFX_SSC_DMACON_TXON | IFX_SSC_DMACON_RXON);
-        }
-        else {
-            reg &= ~(IFX_SSC_DMACON_TXON | IFX_SSC_DMACON_RXON);
-        }
-    }
     IFX_SSC_SET_DMA_CON(reg, port);
     IFX_SSC_IRQ_UNLOCK(port);    
 }
-#endif/*--- #ifdef IFX_SSC_DMA_SUPPORT ---*/
 
-#ifdef IFX_SSC_DMA_SUPPORT
 /**
  * \fn static INLINE void ifx_ssc_dma_irq_finished(struct ifx_ssc_port *port)
  * \brief DMA<TX/RX> interrupt received, this function calls to reschedule or wake up sleep 
@@ -561,21 +528,17 @@ static int
 ifx_ssc_dma_int_handler(struct dma_device_info* dma_dev, int status)
 {
     int i;
-    struct ifx_ssc_port *port;  
-    u32 dma_burst_len;
-    u32 dma_burst_len_mask;
-    port = (struct ifx_ssc_port *) dma_dev->priv;
+    struct ifx_ssc_port *port;
 
+    port = (struct ifx_ssc_port *) dma_dev->priv;
     IFX_SSC_PRINT(port, SSC_MSG_INT, "Interrupt status %d\n", status);
     switch(status) {
         case RCV_INT:
             IFX_SSC_PRINT(port, SSC_MSG_INT, "RCV_INT\n");
-            dma_burst_len = (dma_dev->rx_burst_len << 2);
-            dma_burst_len_mask = dma_burst_len - 1;
             ifx_ssc_dma_setup(port, IFX_SSC_DIR_RX, IFX_SSC_DMA_DISABLE);
 
             /* 
-             * NB, we have to reset SPI DMA Rx channel every time, just it is not enough to
+             * NB, we have to disable SPI DMA Rx channel every time, just it is not enough to
              * clear the central DMA global dma status variable. Because we should clear the
              * DMA channel interrupt status bit at the same time. However, if we don't reset
              * DMA descriptor because upper layer application may not take the data yet. Therefore,
@@ -583,14 +546,30 @@ ifx_ssc_dma_int_handler(struct dma_device_info* dma_dev, int status)
              * goals, it is the most simple to close the channel. It will be openned again when
              * some data need to receive.
              */
-            (dma_dev->rx_chan[dma_dev->current_rx_chan])->reset(dma_dev->rx_chan[dma_dev->current_rx_chan]);
+            (dma_dev->rx_chan[dma_dev->current_rx_chan])->close(dma_dev->rx_chan[dma_dev->current_rx_chan]);
 
-            /* HW WAR, if packet length is indivisible by burst length, memory copy must be used */
-            if ((port->actual_rx_len & dma_burst_len_mask)) {
-                memcpy((char *)port->rxbuf_ptr, port->dma_rxbuf, port->actual_rx_len);
-                /* Reset these for FIFO usage */
-                port->rxbuf_ptr = NULL;
-                port->actual_rx_len = 0;
+            /*
+             * HW WAR, if packet length is indivisible by 4, last 1~3 bytes,
+             * special swapping and memcpy involved.
+             */
+            {
+                char *p;
+                int i, j, k; 
+
+                i = port->actual_rx_len >> 2;
+                j = port->actual_rx_len & 0x3;
+
+                if (j != 0) { /* Hit last 1~3 byte case */
+                    p = port->dma_rxbuf + (i << 2);
+                    for (k = 0; k < j; k++) {
+                        p[k] = p[4 - j + k];
+                    }
+                    memcpy((char *)port->rxbuf_ptr, port->dma_rxbuf, port->actual_rx_len);
+
+                    /* Reset these for FIFO usage */
+                    port->rxbuf_ptr = NULL;
+                    port->actual_rx_len = 0;
+                }
             }
             ifx_ssc_dma_irq_finished(port);
             break;
@@ -610,17 +589,12 @@ ifx_ssc_dma_int_handler(struct dma_device_info* dma_dev, int status)
             }
             IFX_SSC_PRINT(port, SSC_MSG_INT, "TRANSMIT_CPT_INT\n");
 
-            /* 1. XXX, where is the best place because of HW limitation 
+            /* XXX, where is the best place because of HW limitation 
              * NB, all cases should wait because it just indicates DMA has finished 
              * transfered data to SSC FIFO, but the data could be still in SSC FIFO.
-             * 2. If FDX is used, only RCV_INT will schedule the proccess/tasklet.
-             * HDX device may use FDX mode for RX operation. However, for TX, only HDX
-             * can be used for HDX device.
              */
-            if (port->dma_is_in_half_duplex == 1) {
-                ifx_ssc_wait_finished(port);
-                ifx_ssc_dma_irq_finished(port);
-            }
+            ifx_ssc_wait_finished(port);
+            ifx_ssc_dma_irq_finished(port);
             break;
             
         default:
@@ -809,7 +783,7 @@ ifx_ssc_sethwopts(struct ifx_ssc_port *port)
         return -EINVAL;
     }
     bits = IFX_SSC_ENCODE_DATA_WIDTH(opts->dataWidth);
-    bits |= IFX_SSC_CON_ENABLE_BYTE_VALID; /* TXB+2, TXB+3 trigger FPI Addr */
+    bits |= IFX_SSC_CON_ENABLE_BYTE_VALID;
 
     if (opts->rxOvErrDetect)
         bits |= IFX_SSC_CON_RX_OFL_CHECK;
@@ -856,10 +830,8 @@ ifx_ssc_sethwopts(struct ifx_ssc_port *port)
         reg = IFX_SSC_WHBSTATE_SLAVE_MODE; 
     }
     IFX_SSC_SET_WHBSTATE(reg, port);
-    port->tx_fifo_size_words = IFX_SSC_TX_FIFO_SIZE(port);
-    port->tx_fifo_size_bytes = port->tx_fifo_size_words << 2;
-    port->rx_fifo_size_words = IFX_SSC_RX_FIFO_SIZE(port);
-    port->rx_fifo_size_bytes = port->rx_fifo_size_words << 2;
+    port->tx_fifo_size = IFX_SSC_TX_FIFO_SIZE(port);
+    port->rx_fifo_size = IFX_SSC_RX_FIFO_SIZE(port);
     IFX_SSC_IRQ_UNLOCK(port); 
     /* set up the port pins */
     ifx_ssc_gpio_init();
@@ -883,8 +855,7 @@ ifx_ssc_cs_low(u32 pin)
     u32 reg;
 
     struct ifx_ssc_port *port = &ifx_ssc_isp[0];
-
-    IFX_SSC_IRQ_LOCK(port);
+    
     if (pin > IFX_SSC_MAX_GPO_OUT) {
         ret = -EINVAL;
     }
@@ -894,7 +865,6 @@ ifx_ssc_cs_low(u32 pin)
         smp_wmb(); 
         ret = 0;
     }
-    IFX_SSC_IRQ_UNLOCK(port); 
     return ret;
 }
 EXPORT_SYMBOL(ifx_ssc_cs_low);
@@ -916,98 +886,293 @@ ifx_ssc_cs_high(u32 pin)
     u32 reg;
     
     struct ifx_ssc_port *port = &ifx_ssc_isp[0];
-    IFX_SSC_IRQ_LOCK(port);
+
     if (pin > IFX_SSC_MAX_GPO_OUT) {
         ret = -EINVAL;
     }
     else {
-        udelay(1); /* XXX, at least half of cycle of baudrate delay is needed */
         reg = 1 << (pin + IFX_SSC_WHBGPOSTAT_SETOUT0_POS);
         IFX_SSC_SET_FGPO(reg, port);
         smp_wmb(); 
         ret = 0;
     }
-    IFX_SSC_IRQ_UNLOCK(port); 
     return ret;
 }
 EXPORT_SYMBOL(ifx_ssc_cs_high);
 
+/**
+ * \fn static void ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
+ * \brief Start FIFO data reception.
+ * This function processes received data. It will read data from the FIFO
+ *
+ * \param   port     Pointer to structure #ifx_ssc_port
+ * \return  none
+ * Description:
+ * In Tx/Rx mode, to void memory copy, where rx data starts must be determined
+ * To this end, rx_start_position will trace rx data starting position. It involves 
+ * several special cases
+ * 1) If txsize is divisable by 4, all tx data will be skipped.
+ * 2) If txsize is not divisable by 4,including less than 4 bytes. The remaining 1~3 bytes
+ *    have to do swap.
+ * \ingroup IFX_SSC_INTERNAL 
+ */
+static void
+ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
+{
+    int fifo_fill_lev, bytes_in_buf, i, j;
+    unsigned long tmp_val;
+    unsigned int rx_valid_cnt;
+    unsigned long tx_dummy = 0;
 
-/*--- #define SSC_TIMING_CHECK ---*/
-#if defined(SSC_TIMING_CHECK)
-#define CLK_TO_USEC(a) ((a) / 250)
-#define CLK_TO_NSEC(a) ((a * 1000) / 250)
-struct _generic_stat {
-    signed long cnt; 
-    signed long avg;
-    signed long min;
-    signed long max;
-} ssc_timestat_rx, ssc_timestat_tx, ssc_timestat_rxtx, ssc_cntstat_rx, ssc_cntstat_tx;
-static DEFINE_SPINLOCK(ssc_stat_lock);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void init_generic_stat(struct _generic_stat *pgstat) {
-    pgstat->min = LONG_MAX;
-    pgstat->max = LONG_MIN;
-    pgstat->cnt = 0;
-    pgstat->avg = 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void generic_stat(struct _generic_stat *pgstat, signed long val) {
-    unsigned long flags;
-    spin_lock_irqsave(&ssc_stat_lock, flags);
-    if(pgstat->cnt == 0) {
-        init_generic_stat(pgstat);
+    i = port->actual_tx_len & 0x3;
+    /* Number of words waiting in the RX FIFO */
+    fifo_fill_lev = IFX_SSC_RX_FIFO_FILL_LEVEL(port);
+    // Note: There are always 32 bits in a fifo-entry except for the last 
+    // word of a contigous transfer block and except for not in rx-only 
+    // mode and CON.ENBV set. But for this case it should be a convention 
+    // in software which helps:
+    // In tx or rx/tx mode all transfers from the buffer to the FIFO are 
+    // 32-bit wide, except for the last three bytes, which could be a 
+    // combination of 16- and 8-bit access.
+    // => The whole block is received as 32-bit words as a contigous stream, 
+    // even if there was a gap in tx which has the fifo run out of data! 
+    // Just the last fifo entry *may* be partially filled (0, 1, 2 or 3 bytes)!
+
+    bytes_in_buf = port->txrx_len;
+    /* transfer with 32 bits per entry */
+    while ((bytes_in_buf >= 4) && (fifo_fill_lev > 0)) {
+        /* Skip the first tx parts which are divisible by 4  */
+        if (port->tx_counter_for_rx > 0) {
+            tx_dummy = IFX_SSC_GET_RX_WORD(port);
+            port->tx_counter_for_rx--;
+            port->rx_start_position += 4;
+        }
+        else if (i != 0) { /* last 1 ~ 3 byte belongs to rx */
+            tmp_val = IFX_SSC_GET_RX_WORD(port);
+            for (j = 0; j < 4 - i;  j++) {
+                *port->rxbuf_ptr = (tmp_val >> (8 * ( 4 - i - j - 1))) & 0xff;
+                port->rxbuf_ptr++;
+            }
+            port->rx_start_position += i;
+        }
+        else {
+            *(u32 *) port->rxbuf_ptr = IFX_SSC_GET_RX_WORD(port);
+            port->rxbuf_ptr += 4;
+        }
+        fifo_fill_lev--;
+        bytes_in_buf -= 4;
+        port->txrx_len -= 4;
     }
-    if(val > pgstat->max) pgstat->max = val;
-    if(val < pgstat->min) pgstat->min = val;
-    pgstat->avg += val;
-    pgstat->cnt++;
-    spin_unlock_irqrestore(&ssc_stat_lock, flags);
-}
-/*--------------------------------------------------------------------------------*\
- * timebase: 0 unveraendert, 1: clk ->  usec, 2: clk -> nsec
- * reset: Statistik ruecksetzen
-\*--------------------------------------------------------------------------------*/
-void display_generic_stat(const char *prefix, struct _generic_stat *pgstat, unsigned int timebase, unsigned int reset) {
-    unsigned long flags;
-    struct _generic_stat gstat;
-    signed long cnt;
 
-    spin_lock_irqsave(&ssc_stat_lock, flags);
-    cnt = pgstat->cnt;
-    if(cnt == 0) {
-        spin_unlock_irqrestore(&ssc_stat_lock, flags);
+    /* now do the rest as mentioned in STATE.RXBV */
+    while ((bytes_in_buf > 0) && (fifo_fill_lev > 0)) {
+        rx_valid_cnt = IFX_SSC_RX_VALID_BYTES(port);
+        if (rx_valid_cnt == 0)
+            break;
+        if (rx_valid_cnt > bytes_in_buf) {
+            // ### TO DO: warning message: not block aligned data, other data 
+            // in this entry will be lost
+            rx_valid_cnt = bytes_in_buf;
+        }
+        tmp_val = IFX_SSC_GET_RX_WORD(port);
+        for (i = 0; i < rx_valid_cnt; i++) {
+            if (port->rx_start_position  >= port->actual_tx_len) {
+                *port->rxbuf_ptr = (tmp_val >> (8 * (rx_valid_cnt - i - 1))) & 0xff;
+                port->rxbuf_ptr++;
+            }
+            else {
+                port->rx_start_position++;
+            }
+            bytes_in_buf--;
+            port->txrx_len--;
+        }
+    }
+    if ((port->opts.modeRxTx == IFX_SSC_MODE_RX) &&
+        IFX_SSC_RX_TO_RECEIVED(port) == 0) {
+        u32 reg;
+        
+        if (port->txrx_len < IFX_SSC_RXREQ_BLOCK_SIZE) {
+            reg = SM(port->txrx_len, IFX_SSC_RXREQ_RXCOUNT);
+        }
+        else {
+            reg = SM(IFX_SSC_RXREQ_BLOCK_SIZE, IFX_SSC_RXREQ_RXCOUNT);
+        }
+        IFX_SSC_SET_RXREQ(reg, port);
+    }
+}
+
+/**
+ * \fn static void ifx_ssc_start_txfifo(struct ifx_ssc_port *port)
+ * \brief Start FIFO data transmision.
+ * This function copies remaining data in the transmit buffer into the FIFO 
+ *
+ * \param   port     Pointer to structure #ifx_ssc_port
+ * \return  none
+ * Description:
+ * If txsize is not equal to zero, ssc driver will generate dummy data according
+ * to different cases.
+ * If txsize is equal to zero, just send dummy data whose length is equal to 
+ * rxsize for clock generation.
+ * \ingroup IFX_SSC_INTERNAL 
+ */
+static void
+ifx_ssc_start_txfifo(struct ifx_ssc_port *port)
+{
+    int fifo_space, fill, i, j;
+    u32 tx_dummy = 0;
+
+    j = port->actual_tx_len & 0x3;
+
+    fifo_space = port->tx_fifo_size - IFX_SSC_TX_FIFO_FILL_LEVEL(port);
+    if (fifo_space == 0) {
         return;
     }
-    memcpy(&gstat,pgstat, sizeof(gstat));
-    if(reset) {
-        pgstat->cnt = 0;
+
+    fill = port->txbuf_end - port->txbuf_ptr;
+    if (fill > fifo_space * 4)
+        fill = fifo_space * 4;
+
+    for (i = 0; i < fill / 4; i++) {
+        if (port->tx_counter_for_tx > 0) {
+            /* at first 32 bit access */
+            IFX_SSC_TX_WORD(*(u32 *) port->txbuf_ptr, port);
+            port->tx_counter_for_tx--;
+            port->tx_end_position += 4;
+            port->txbuf_ptr += 4;
+        }
+        else if (j != 0) { /* 1~3 bytes, tmp buffer to generate dummy data */
+            int k;
+            u8 tbuf[4] = {0};
+            /* XXX, Seperate transmission doesn't work; combine data and dummy into 
+             * into one 32bit data.
+             */
+            for (k = 0; k < j; k++) {
+                tbuf[k] = *(u8*)port->txbuf_ptr;
+                port->txbuf_ptr ++;
+            }
+            IFX_SSC_TX_WORD(*(u32 *) tbuf, port);
+            port->txbuf_ptr += 4 - j; /* Totally move 4 bytes of address */
+            port->tx_end_position += j;
+        } 
+        else {
+            port->txbuf_ptr += 4;
+            IFX_SSC_TX_WORD(tx_dummy, port);
+        }
     }
-    spin_unlock_irqrestore(&ssc_stat_lock, flags);
-    switch(timebase) {
-        case 0: 
-            printk("%s[%ld] min=%ld max=%ld avg=%ld\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt);
-            break;
-        case 1: 
-            printk("%s[%ld] min=%ld max=%ld avg=%ld usec\n", prefix, cnt, CLK_TO_USEC(gstat.min), CLK_TO_USEC(gstat.max), CLK_TO_USEC(gstat.avg / cnt));
-            break;
-        case 2: 
-            printk("%s[%ld] min=%ld max=%ld avg=%ld nsec\n", prefix, cnt, CLK_TO_NSEC(gstat.min), CLK_TO_NSEC(gstat.max), CLK_TO_NSEC(gstat.avg / cnt));
-            break;
+
+    fifo_space -= fill / 4;
+    fill &= 0x3;
+    if ((fifo_space > 0) && (fill > 1)) {
+        if (port->tx_end_position < port->actual_tx_len) {
+            if ((port->actual_tx_len - port->tx_end_position) >= 2) {
+                /* trailing 16 bit access */
+                IFX_SSC_TX_HALFWORD(*(u16 *) port->txbuf_ptr, port);
+                port->tx_end_position += 2;
+            }
+            else {
+                u8 tbuf[2] = {0};
+                /* XXX, combine into 16 bit data */
+                tbuf[0] = *(u8 *) port->txbuf_ptr;
+                IFX_SSC_TX_HALFWORD(*(u16*)tbuf, port);
+                port->tx_end_position += 1;
+            }
+        }
+        else {
+            IFX_SSC_TX_HALFWORD((u16)tx_dummy, port); 
+        }
+        port->txbuf_ptr += 2;
+        fill -= 2;
+        fifo_space--; 
+    }
+
+    if ((fifo_space > 0) && (fill > 0)) {
+        if (port->tx_end_position < port->actual_tx_len) {
+            /* trailing 8 bit access */
+            IFX_SSC_TX_BYTE(*(u8 *) port->txbuf_ptr, port);
+            port->tx_end_position += 1;
+        }
+        else {
+            IFX_SSC_TX_BYTE((u8)tx_dummy, port);
+        }
+        port->txbuf_ptr++;
+        fifo_space--;
+        fill -= 1;
     }
 }
-#endif/*--- #else ---*//*--- #if defined(SSC_TIMING_CHECK) ---*/
 
-static void ifxssc_reset_rx_fifo(struct ifx_ssc_port *port) {
-    unsigned int reg;
+/**
+ * \fn static ssize_t ifx_ssc_rxfifo_prepare(struct ifx_ssc_port *port, char *rxbuf, size_t rxsize)
+ * \brief SSC Rx FIFO operation preparation.
+ *
+ * \param   port    Pointer to structure ## struct ifx_ssc_port
+ * \param   rxbuf   Pointer to receive buffer
+ * \param   rxsize  Length of receive buffer
+ * \return  >0      Number of bytes received
+ * \return  -EFAULT Invalid txrx mode
+ * \return  -EIO    RX over flow
+ * \ingroup IFX_SSC_INTERNAL 
+ */
+static ssize_t
+ifx_ssc_rxfifo_prepare(struct ifx_ssc_port *port, char *rxbuf, size_t rxsize)
+{
+    unsigned long flags;
+    ssize_t ret_val;
+
+    if (port->opts.modeRxTx == IFX_SSC_MODE_TX) {
+        return -EFAULT;
+    }
+    
+    spin_lock_irqsave(&port->ssc_irq_lock, flags);
+    port->rxbuf_ptr = rxbuf;
+    port->rxbuf_end = rxbuf + rxsize;
+    port->rx_start_position = 0; /* Every transaction, initialized once */
+    port->tx_end_position = 0;
+    /* TXRX in poll mode, rxsize and txsize determines when the transaction will end */
+    while (port->txrx_len > 0) {
+        if (port->txbuf_ptr < port->txbuf_end) {
+            ifx_ssc_start_txfifo(port);
+        }
+        ifx_ssc_start_rxfifo(port);
+        /* Check if any fatal error occurred */
+        if ((IFX_SSC_GET_STATE(port) & (IFX_SSC_STATE_RX_OFL))) {
+            spin_unlock_irqrestore(&port->ssc_irq_lock, flags);
+            printk(KERN_ERR "%s RX OverFlow, please reduce baudrate\n", __func__);
+            return -EIO; 
+        }        
+    }
+    ret_val = port->rxbuf_ptr - rxbuf;
+    spin_unlock_irqrestore(&port->ssc_irq_lock, flags);
+    
+    return (ret_val);
+}
+
+/**
+ * \fn static ssize_t ifx_ssc_txfifo_prepare (struct ifx_ssc_port *port, const char *txbuf, size_t txsize)
+ * \brief SSC Tx FIFO operation preparation.
+ * \param   port    Pointer to structure #ifx_ssc_port
+ * \param   txbuf  Pointer to receive buffer
+ * \param   txsize  Length of receive buffer
+ * \return  >0      Number of bytes received
+ * \return  -EFAULT Invalid txrx mode 
+ * \ingroup IFX_SSC_INTERNAL 
+ */
+static ssize_t
+ifx_ssc_txfifo_prepare (struct ifx_ssc_port *port, const char *txbuf, size_t txsize)
+{
+    if (port->opts.modeRxTx == IFX_SSC_MODE_RX) {
+        return -EFAULT;
+    }
+
     IFX_SSC_IRQ_LOCK(port);
-    printk("%s: rx-error occured, flush rx-fifo\n", __func__);
-    reg = IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE | SM((port->rx_fifo_size_words >> 1), IFX_SSC_XFCON_ITL);
-    IFX_SSC_RX_FIFO_CTRL(reg, port);
-    IFX_SSC_SET_WHBSTATE(IFX_SSC_WHBSTATE_CLR_RX_OFL_ERROR , port);
+    port->txbuf_ptr = (char *)txbuf;
+    port->txbuf_end = (char *)txbuf + txsize;
+
+    /* Start the transmission */
+    if (port->opts.modeRxTx == IFX_SSC_MODE_TX) {
+        ifx_ssc_start_txfifo(port);
+    }
     IFX_SSC_IRQ_UNLOCK(port);
+    return txsize;
 }
 
 /**
@@ -1023,45 +1188,32 @@ static void ifxssc_reset_rx_fifo(struct ifx_ssc_port *port) {
  * \ingroup IFX_SSC_INTERNAL 
  */
 static int
-ifx_ssc_set_baudrate(struct ifx_ssc_port *port, unsigned int baudrate)
+ifx_ssc_set_baudrate (struct ifx_ssc_port *port, unsigned int baudrate)
 {
 /*--- #define DBG_SET_BAUDRATE ---*/
     unsigned int ifx_ssc_clock;
     unsigned int br;
     int enabled;
+    unsigned long flags;
     
-    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
-    if (ifx_ssc_clock == 0) {
-        return -EINVAL;
-    }
-
     /* Baud rate or kernel clock change needs to calculate the new baud rate */
     if ((port->prev_baudrate == baudrate) && (port->prev_ssc_clk == ifx_ssc_clock)) 
         return 0;
 
+    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
 #ifdef DBG_SET_BAUDRATE
-    printk(KERN_ERR "[%x:%s/%d] baudrate=%u, ifx_ssc_clock=%u CPHY1=%x\n", smp_processor_id(), __FUNCTION__, __LINE__,
-            baudrate, ifx_ssc_clock, IFX_REG_R32(IFX_GPHY1_CFG));
+    printk(KERN_ERR "[%d:%s/%d] baudrate=%u, ifx_ssc_clock=%u\n", smp_processor_id(), __FUNCTION__, __LINE__,
+            baudrate, ifx_ssc_clock);
 #endif /*--- #ifdef DBG_SET_BAUDRATE ---*/
-#ifdef CONFIG_VR9
-    if (ifx_is_vr9_a21_chip()) {
-        /* VR9 A21 high baudrate support */
-        u32 reg;
-
-        if (baudrate > IFX_SSC_SPLIT_BAUD_RATE) {
-            reg = IFX_REG_R32(IFX_GPHY1_CFG);
-            reg &= ~IFX_SSC_HIGH_BAUD_DELAY_MASK;
-            reg |= IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK;
-            IFX_REG_W32(reg, IFX_GPHY1_CFG);
-        } else {
-            reg = IFX_REG_R32(IFX_GPHY1_CFG);
-            reg &= ~IFX_SSC_HIGH_BAUD_DELAY_MASK;
-            IFX_REG_W32(reg, IFX_GPHY1_CFG);
-        }
+    if (ifx_ssc_clock == 0) {
+        return -EINVAL;
     }
-#endif /* CONFIG_VR9 */
+    
+    /* Have to disable the SSC to set the baudrate */
+    enabled = (IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_ENABLED) ? 1: 0;
 
-    /* Compute divider */
+    IFX_SSC_CONFIG_MODE(port);
+    /* compute divider */
     br = (((ifx_ssc_clock >> 1) + baudrate / 2) / baudrate) - 1;
 #ifdef DBG_SET_BAUDRATE
     printk(KERN_ERR "[%d:%s/%d] br(divider)=%u\n", smp_processor_id(), __FUNCTION__, __LINE__,
@@ -1074,38 +1226,17 @@ ifx_ssc_set_baudrate(struct ifx_ssc_port *port, unsigned int baudrate)
         return -EINVAL;
     }    
     IFX_SSC_IRQ_LOCK(port);
-    /* Have to disable the SSC to set the baudrate */
-    enabled = (IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_ENABLED) ? 1: 0;
-
     IFX_SSC_CONFIG_MODE(port);
-
     IFX_SSC_SET_BR(br, port);
     smp_wmb();
-#ifdef CONFIG_AR10
-{   
-    u32 reg;
-    
-    if (baudrate > IFX_SSC_SPLIT_BAUD_RATE) {
-        reg = IFX_SSC_GET_CON(port);
-        reg &= ~IFX_SSC_CON_CLK_DELAY;
-        reg |= SM(IFX_SSC_CON_CLK_DELAY_DEFAULT, IFX_SSC_CON_CLK_DELAY);
-        IFX_SSC_SET_CON(reg, port);
-    }
-    else {
-        reg = IFX_SSC_GET_CON(port);
-        reg &= ~IFX_SSC_CON_CLK_DELAY;
-        IFX_SSC_SET_CON(reg, port);
-    }
-}
-#endif /* CONFIG_AR10 */
     if (enabled) {
         IFX_SSC_RUN_MODE(port);
     }
     IFX_SSC_IRQ_UNLOCK(port);
     port->prev_baudrate = baudrate;
-    port->baudrate = baudrate;
     port->prev_ssc_clk = ifx_ssc_clock;
     return 0;
+#undef DBG_SET_BAUDRATE
 }
 
 /**
@@ -1120,7 +1251,7 @@ ifx_ssc_set_baudrate(struct ifx_ssc_port *port, unsigned int baudrate)
  * \ingroup IFX_SSC_INTERNAL 
  */
 static int
-ifx_ssc_hwinit(struct ifx_ssc_port *port)
+ifx_ssc_hwinit (struct ifx_ssc_port *port)
 {
     u32 reg;
     int enabled;
@@ -1133,38 +1264,20 @@ ifx_ssc_hwinit(struct ifx_ssc_port *port)
         printk(KERN_ERR "%s: setting the hardware options failed\n", __func__);
         return -EINVAL;
     }
-
     if (ifx_ssc_set_baudrate(port, port->baudrate) < 0) {
         printk(KERN_ERR "%s: setting the baud rate failed\n", __func__);
         return -EINVAL;
     }
     IFX_SSC_IRQ_LOCK(port);
-    /*
-     * With this setting it is assured, that if the DMA stalls (RX cannot write 
-     * data and TX cannot read data) at a certain point in time, only one 
-     * additional TX burst (2 words) + one word from the burst that is just 
-     * processing at maximum will be forwarded by the SSC TX FIFO towards 
-     * the line side. In this case I assume that at maximum 4 words should be 
-     * available within the RX FIFO (2 words from ongoing TX burst + 2 additional 
-     * words from the last TX burst requested before the DMA stall (requested as 
-     * the TX FIFO level reached 1). In worst case timing may be 6 words remain 
-     * within the RX FIFO (I'm not 1000% sure here), but at least we should not 
-     * face any overflow.
-     */
     
     /* TX FIFO filling level, half of FIFO size */
-    reg = SM(1/*(port->tx_fifo_size_words >> 1)*/, IFX_SSC_XFCON_ITL) |
+    reg = SM((port->tx_fifo_size >> 1), IFX_SSC_XFCON_ITL) |
            IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
     IFX_SSC_TX_FIFO_CTRL(reg, port);
     
     /* RX FIFO filling level, half of FIFO size */
-#ifdef IFX_SSC_DMA_SUPPORT
-    /* Change to DMA RX trigger level to 2 to trigger DMA earlier */
-    reg = SM( 2 /*(port->rx_fifo_size_words - 2)*/, IFX_SSC_XFCON_ITL);
-#else
-    reg = SM((port->rx_fifo_size_words >> 1), IFX_SSC_XFCON_ITL);
-#endif
-    reg |= IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
+    reg = SM((port->rx_fifo_size >> 1), IFX_SSC_XFCON_ITL) |
+          IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
     IFX_SSC_RX_FIFO_CTRL(reg, port);
     if (enabled) {
         IFX_SSC_RUN_MODE(port);
@@ -1173,381 +1286,67 @@ ifx_ssc_hwinit(struct ifx_ssc_port *port)
     return 0;
 }
 
-
 /** 
- * \fn static int ifx_ssc_start_rx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
- * \brief Called to transmit last word <1 ~ 4> bytes for full duplex operation.  
- *
- * \param   port       Pointer to structure #ifx_ssc_port
- * \param   buf        Pointer to store the received data packet
- * \param   size       Amount of bytes to receive
- * \return  none       
- * \ingroup IFX_SSC_INTERNAL 
- */
-static void
-ifx_ssc_start_rx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
-{
-    int i;
-    char *p;
-    int rx_cnt = size;
-    ifx_ssc_rxd_t rxd_data;
-    
-    /* Last complete word or incomplete word */
-    rxd_data.rxd_word = IFX_SSC_GET_RX_WORD(port);
-    for (i = 4 - rx_cnt, p = (char *)buf; i < 4; i++, p++) {
-        *(u8 *)p = rxd_data.rxd_byte.byte[i];
-    }
-}
-
-/** 
- * \fn static int ifx_ssc_start_tx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
- * \brief Called to transmit last word <1 ~ 4> bytes for full duplex operation.  
- *
- * \param   port       Pointer to structure #ifx_ssc_port
- * \param   buf        Pointer to the data packet to transmit
- * \param   size       Amount of bytes to transmit
- * \return  none       
- * \ingroup IFX_SSC_INTERNAL 
- */
-static void
-ifx_ssc_start_tx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
-{
-    switch (size) {
-        case 1:
-            IFX_SSC_TX_BYTE(*(u8 *)buf, port);
-            break;
-        case 2:
-            IFX_SSC_TX_HALFWORD(*(u16 *)buf, port);
-            break;
-        case 3:
-            IFX_SSC_TX_HALFWORD(*(u16 *)buf, port);
-            IFX_SSC_TX_BYTE(*(u8 *)(buf + 2), port);
-            break;
-        case 4:
-            IFX_SSC_TX_WORD(*(u32 *)buf, port);
-            break;
-        default:
-            break;
-    }
-}
-
-/**
- * \fn static void ifx_ssc_start_txfifo(struct ifx_ssc_port *port)
- * \brief Start FIFO data transmision.
- * This function copies remaining data in the transmit buffer into the FIFO 
- *
- * \param   port     Pointer to structure #ifx_ssc_port
- * \return  number of bytes transmitted
- * Description:
- * If txsize is not equal to zero, ssc driver will generate dummy data according
- * to different cases.
- * If txsize is equal to zero, just send dummy data whose length is equal to 
- * rxsize for clock generation.
- * \ingroup IFX_SSC_INTERNAL 
- */
-
-static int
-ifx_ssc_start_txfifo(struct ifx_ssc_port *port, char *txbuf, size_t txsize)
-{
-    int i;
-    char *p;
-    u32 eff_bytes, eff_word;
-    u32 tx_cnt;
-    u32 *ptxbuf;
-    int total = txsize;
-#if defined(SSC_TIMING_CHECK)
-    unsigned long ssc_start_time;
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-
-#ifdef IFX_SSC_DMA_SUPPORT
-    ifx_ssc_dma_setup(port, IFX_SSC_DIR_TX, IFX_SSC_DMA_DISABLE);
-#endif/*--- #ifdef IFX_SSC_DMA_SUPPORT ---*/
-    IFX_SSC_IRQ_LOCK(port);
-#if defined(SSC_TIMING_CHECK)
-    ssc_start_time = get_cycles();
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    for (;;) {
-        /* Wait for TX FIFO empty */
-        while (IFX_SSC_TX_FIFO_FILL_LEVEL(port) != 0) {
-            ;
-        }
-        if (total <= 4) {
-            eff_bytes = total;
-            p = (char *)txbuf;
-            ifx_ssc_start_tx_last_word(port, p, eff_bytes);
-        }
-        else if (total > port->tx_fifo_size_bytes) {
-            eff_bytes = port->tx_fifo_size_bytes;
-            eff_word = port->tx_fifo_size_words;
-            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word; i++, ptxbuf++) {
-                IFX_SSC_TX_WORD(*ptxbuf, port);
-            }
-        }
-        else { /* 5 ~ 32 bytes */
-            eff_bytes = total; 
-            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
-            
-            /* Transmit the complete word */
-            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word - 1; i++, ptxbuf++) {
-                IFX_SSC_TX_WORD(*ptxbuf, port);
-            }
-
-            tx_cnt = (eff_bytes & 0x3);
-
-            /* Still one complete word */
-            if (tx_cnt == 0) {
-                tx_cnt = 4;
-            }
-            ifx_ssc_start_tx_last_word(port, (char *)ptxbuf, tx_cnt);
-        }
-        txbuf += eff_bytes;
-        total -= eff_bytes;
-        if (total == 0){
-            break;
-        }        
-    }
-#if defined(SSC_TIMING_CHECK)
-    {
-        static int cnt;
-        generic_stat(&ssc_timestat_tx, get_cycles() - ssc_start_time);
-        generic_stat(&ssc_cntstat_tx, txsize);
-        if(cnt++ > 1000) {
-            cnt = 0;
-            display_generic_stat(__func__, &ssc_timestat_tx, 1, 1);
-            display_generic_stat("txsize", &ssc_cntstat_tx, 0, 1);
-        }
-    }
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    IFX_SSC_IRQ_UNLOCK(port);
-    return txsize;
-}
-
-/**
- * \fn static void ifx_ssc_start_rxfifo(struct ifx_ssc_port *port)
- * \brief Start FIFO data reception.
- * This function processes received data. It will read data from the FIFO
- *
- * \param   port     Pointer to structure #ifx_ssc_port
- * \return  number of bytes received
- * Description:
- * In Tx/Rx mode, to void memory copy, where rx data starts must be determined
- * several special cases
- * 1) If txsize is divisable by 4, all tx data will be skipped.
- * 2) If txsize is not divisable by 4,including less than 4 bytes. The remaining 1~3 bytes
- *    have to do swap.
- * \ingroup IFX_SSC_INTERNAL 
- */
-static int
-ifx_ssc_start_rxfifo(struct ifx_ssc_port *port, char *rxbuf, size_t rxsize)
-{
-    int i;
-    int rx_cnt;  
-    u32 eff_word;
-    u32 eff_bytes;
-    u32 *prxbuf;
-    int total = rxsize;
-#if defined(SSC_TIMING_CHECK)
-    unsigned long ssc_start_time;
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-
-#ifdef IFX_SSC_DMA_SUPPORT
-    ifx_ssc_dma_setup(port, IFX_SSC_DIR_RX, IFX_SSC_DMA_DISABLE);  
-#endif/*--- #ifdef IFX_SSC_DMA_SUPPORT ---*/
-    IFX_SSC_IRQ_LOCK(port);
-#if defined(SSC_TIMING_CHECK)
-    ssc_start_time = get_cycles();
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    for (;;) {
-        /* In this case, no need to check last complete or incomplete word */
-        if (total >= port->rx_fifo_size_bytes) {
-            eff_bytes = port->rx_fifo_size_bytes;
-            eff_word = port->rx_fifo_size_words;
-            
-            /* Configure RX request number to start receiving */
-            IFX_SSC_SET_RXREQ(eff_bytes, port);
-
-            while(IFX_SSC_RX_FIFO_FILL_LEVEL(port) != eff_word) {
-                ;
-            }
-   
-            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word; i++, prxbuf++) {
-                *prxbuf = IFX_SSC_GET_RX_WORD(port);
-            }              
-        } else {
-            eff_bytes = total;
-            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
-
-            IFX_SSC_SET_RXREQ(eff_bytes, port);
-            
-            while(IFX_SSC_RX_FIFO_FILL_LEVEL(port) != eff_word) {
-                ;
-            }
-
-            /* Receive complete word */
-            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word - 1; i++, prxbuf++) {
-                *prxbuf = IFX_SSC_GET_RX_WORD(port);
-            }
-            
-            /* SPI Master know how many bytes to be received */
-            rx_cnt = total - ((eff_word - 1) << 2);
-            
-            ifx_ssc_start_rx_last_word(port, (char *)prxbuf, rx_cnt);
-        }
-        total -= eff_bytes;
-        rxbuf += eff_bytes;
-        if (total == 0){
-            break;
-        }
-    }
-    /* Check if any fatal error occurred */
-    if((IFX_SSC_GET_STATE(port) & IFX_SSC_STATE_RX_OFL)){
-        printk(KERN_ERR "[%x]%s RX OverFlow, please reduce baudrate(%d)\n", smp_processor_id(), __func__, port->baudrate);
-        ifxssc_reset_rx_fifo(port);
-        ifx_ssc_dump_register();
-        rxsize = -EIO; 
-    }
-#if defined(SSC_TIMING_CHECK)
-    {
-        static int cnt;
-        generic_stat(&ssc_timestat_rx, get_cycles() - ssc_start_time);
-        generic_stat(&ssc_cntstat_rx, rxsize);
-        if(cnt++ > 1000) {
-            cnt = 0;
-            display_generic_stat(__func__, &ssc_timestat_rx, 1, 1);
-            display_generic_stat("rxsize", &ssc_cntstat_rx, 0, 1);
-        }
-    }
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    IFX_SSC_IRQ_UNLOCK(port);
-    return rxsize;
-}
-/** 
- * \fn static int ifx_ssc_txrx_fifo_fdx(struct ifx_ssc_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
+ * \fn static int ifx_ssc_txrx_fifo(struct ifx_ssc_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
  * \brief Called to transmit/receive to/from SSC in one step using FIFO mode.  
  *
- * \param   port      Pointer to structure #ifx_ssc_port
+ * \param   port       Pointer to structure #ifx_ssc_port
  * \param   txbuf     Pointer to the data packet to transmit
- * \param   txsize    Amount of Bytes to transmit
+ * \param   txsize     Amount of Bytes to transmit
  * \param   rxbuf     Pointer to store the received data packet
- * \param   rxsize    Amount of Bytes to receive.
- * \return  >= 0      Number of bytes received (if rxbuf != 0) or transmitted
- * \return  < 0       error number 
+ * \param   rxsize     Amount of Bytes to receive.
+ * \return  >= 0       Number of bytes received (if rxbuf != 0) or transmitted
+ * \return  < 0        error number 
  * \ingroup IFX_SSC_INTERNAL 
  */
 static int
-ifx_ssc_txrx_fifo_fdx(struct ifx_ssc_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
+ifx_ssc_txrx_fifo(struct ifx_ssc_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
 {
-    int i;
-    int tx_fifo_space;
-    int rx_fill_space;
-    u32 txtotal = txsize;
-    u32 rxtotal = rxsize;
-    u32 eff_bytes, eff_word;
-    int tx_cnt, rx_cnt;
-    u32 *ptxbuf;
-    u32 *prxbuf;
-#if defined(SSC_TIMING_CHECK)
-    unsigned long ssc_start_time;
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
+    int ret = 0;
+    int eff_size = 0;
 
-#ifdef IFX_SSC_DMA_SUPPORT
-    ifx_ssc_dma_setup(port, IFX_SSC_DIR_TXRX, IFX_SSC_DMA_DISABLE);
-#endif/*--- #ifdef IFX_SSC_DMA_SUPPORT ---*/
-    
-    IFX_SSC_IRQ_LOCK(port);
-#if defined(SSC_TIMING_CHECK)
-    ssc_start_time = get_cycles();
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    while (1) {
-
-        tx_fifo_space = port->tx_fifo_size_words - IFX_SSC_TX_FIFO_FILL_LEVEL(port);
-        /* No space, wait */
-        if (tx_fifo_space == 0) {
-            continue;
-        }
-
-        /* Still have more data to transmit, whole words */
-        if (txtotal > (tx_fifo_space << 2)) {
-            eff_bytes = (tx_fifo_space << 2);
-            eff_word = tx_fifo_space;
-            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word; i++, ptxbuf++) {
-                IFX_SSC_TX_WORD(*ptxbuf, port);
-            }
-        }
-        else {
-            eff_bytes = txtotal; 
-            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
-            
-            /* Transmit the complete word */
-            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word - 1; i++, ptxbuf++) {
-                IFX_SSC_TX_WORD(*ptxbuf, port);
-            }
-
-            tx_cnt = (eff_bytes & 0x3);
-
-            /* Still one complete word */
-            if (tx_cnt == 0) {
-                tx_cnt = 4;
-            }
-        
-            ifx_ssc_start_tx_last_word(port, (char *)ptxbuf, tx_cnt);
-        }
-        txbuf += eff_bytes;
-        txtotal -= eff_bytes;
-        
-        /* NB, wait for data to come in, not efficient, but no RX overrun issue */
-        while (IFX_SSC_RX_FIFO_FILL_LEVEL(port) != eff_word) {
-            ;
-        }
-        rx_fill_space = IFX_SSC_RX_FIFO_FILL_LEVEL(port);
-
-        if (rxtotal > (rx_fill_space << 2)) {
-            eff_bytes = (rx_fill_space << 2);
-            eff_word = rx_fill_space;
-            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word; i++, prxbuf++) {
-                *prxbuf = IFX_SSC_GET_RX_WORD(port);
-            }            
-        }
-        else { /* At least one word */
-            eff_bytes = rxtotal;
-            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
-            /* Receive complete word */
-            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word - 1; i++, prxbuf++) {
-                *prxbuf = IFX_SSC_GET_RX_WORD(port);
-            }
-            /* SPI Master know how many bytes to be received */
-            rx_cnt = rxtotal - ((eff_word - 1) << 2);
-            ifx_ssc_start_rx_last_word(port, (char *)prxbuf, rx_cnt);
-        }
-        rxbuf += eff_bytes;
-        rxtotal -= eff_bytes;
-        
-        /* Both RX/TX finished, break */
-        if ((txtotal == 0) && (rxtotal == 0)) {
-            break;
-        }      
-    }
-#if defined(SSC_TIMING_CHECK)
-    {
-        static int cnt;
-        generic_stat(&ssc_timestat_rxtx, get_cycles() - ssc_start_time);
-        generic_stat(&ssc_cntstat_tx, txsize);
-        generic_stat(&ssc_cntstat_rx, rxsize);
-        if(cnt++ > 1000) {
-            cnt = 0;
-            display_generic_stat(__func__, &ssc_timestat_rxtx, 1, 1);
-            display_generic_stat("txsize", &ssc_cntstat_tx, 0, 1);
-            display_generic_stat("rxsize", &ssc_cntstat_rx, 0, 1);
+    if (txbuf == NULL || txsize == 0) {
+        if (rxbuf != NULL && rxsize != 0) {
+             eff_size = rxsize;
         }
     }
-#endif/*--- #if defined(SSC_TIMING_CHECK) ---*/
-    IFX_SSC_IRQ_UNLOCK(port);
-    return txsize;
+    else if (rxbuf == NULL || rxsize == 0) {
+        if (txbuf != NULL && txsize != 0) {
+             eff_size = txsize;
+        }
+    }
+    else {
+         eff_size = txsize + rxsize;
+    }
+
+    port->actual_tx_len = txsize;
+    port->actual_rx_len = rxsize;
+    port->tx_counter_for_rx = txsize >> 2;
+    port->tx_counter_for_tx = txsize >> 2;
+    port->txrx_len = eff_size;  
+    /* Both tx/rx transmitted or received the txrx_len for full duplex mode */
+    ret = ifx_ssc_txfifo_prepare(port, txbuf, eff_size);
+    if ( ret != eff_size ){
+        printk(KERN_ERR "ifx_ssc_txfifo_prepare return %d\n", ret); 
+        goto txrx_exit;
+    }
+
+    ret = ifx_ssc_rxfifo_prepare(port, rxbuf, eff_size);
+    if (ret != rxsize){
+        printk(KERN_ERR "ifx_ssc_rxfifo_prepare return %d\n", ret); 
+        goto txrx_exit;
+    }
+    ret = eff_size;
+txrx_exit:
+    if (ret < 0) {
+        printk(KERN_ERR "%s failed\n", __func__);
+    }
+    return ret;
 }
 
 /**
  * \fn static INLINE int ifx_ssc_txfifo(struct ifx_ssc_port *port, char *txbuf, u32 txsize)
- * \brief Called to transmit data to SSC using FIFO mode.
+ * \brief Called to transmit data to SSC using FIFO mode, wrapped from ifx_ssc_txrx_fifo.
  * \param   port       Pointer to structure #ifx_ssc_port  
  * \param   txbuf     Pointer to the data packet to transmit
  * \param   txsize     Amount of Bytes to transmit
@@ -1558,15 +1357,14 @@ ifx_ssc_txrx_fifo_fdx(struct ifx_ssc_port *port, char *txbuf, u32 txsize, char *
 static INLINE int 
 ifx_ssc_txfifo(struct ifx_ssc_port *port, char *txbuf, u32 txsize)
 {
-    IFX_KASSERT(port->opts.modeRxTx == IFX_SSC_MODE_TX, ("%s invalid txrx mode\n", __func__));
-    return ifx_ssc_start_txfifo(port, txbuf, txsize);
+    return ifx_ssc_txrx_fifo(port, txbuf, txsize, NULL, 0);
 }
 
 /**
  * \fn static INLINE int ifx_ssc_rxfifo(struct ifx_ssc_port *port, char *rxbuf, u32 rxsize)
- * \brief   Called to receive from SSC using FIFO mode.
+ * \brief   Called to receive from SSC using FIFO mode, wrapped from ifx_ssc_txrx_fifo
  * \param   port       Pointer to structure #ifx_ssc_port
- * \param   rxbuf      Pointer to store the received data packet
+ * \param   rxbuf     Pointer to store the received data packet
  * \param   rxsize     Amount of Bytes to receive.
  * \return  >= 0       Number of bytes received
  * \return  < 0        error number 
@@ -1575,8 +1373,7 @@ ifx_ssc_txfifo(struct ifx_ssc_port *port, char *txbuf, u32 txsize)
 static INLINE int 
 ifx_ssc_rxfifo(struct ifx_ssc_port *port, char *rxbuf, u32 rxsize)
 {
-    IFX_KASSERT(port->opts.modeRxTx == IFX_SSC_MODE_RX, ("%s invalid txrx mode\n", __func__));
-    return ifx_ssc_start_rxfifo(port, rxbuf, rxsize);
+    return ifx_ssc_txrx_fifo(port, NULL, 0, rxbuf, rxsize);
 }
 
 /**
@@ -1594,7 +1391,7 @@ static INLINE  int
 ifx_ssc_set_spi_mode(ssc_device_t *dev)
 {
     u32 reg;
-    int val = IFX_SSC_CON_PH;
+    int val = 0;
 
     IFX_SSC_CONFIGURE_t *ssc_cfg;
     struct ifx_ssc_port *port;
@@ -1658,11 +1455,20 @@ ifx_ssc_set_spi_mode(ssc_device_t *dev)
 static INLINE void 
 ifx_ssc_txrx_setup( struct ifx_ssc_port *port)
 {
+    u32 reg;
+    
+    /* Disable DMA for TX and RX */
+    IFX_SSC_IRQ_LOCK(port);
+    reg = IFX_SSC_GET_DMA_CON(port);
+    reg &= ~(IFX_SSC_DMACON_TXON | IFX_SSC_DMACON_RXON);
+    IFX_SSC_SET_DMA_CON(reg, port);
+    IFX_SSC_IRQ_UNLOCK(port);
     if (port->opts.modeRxTx != IFX_SSC_MODE_RXTX) {
         ifx_ssc_rxtx_mode_set(port, IFX_SSC_MODE_RXTX);
     }
 }
 
+#ifdef IFX_SSC_DMA_SUPPORT
 /**
  * \fn static INLINE void ifx_ssc_tx_setup( struct ifx_ssc_port *port)
  * \brief SSC set Tx mode 
@@ -1694,6 +1500,7 @@ ifx_ssc_rx_setup( struct ifx_ssc_port *port)
         ifx_ssc_rxtx_mode_set(port, IFX_SSC_MODE_RX);
     }
 }
+#endif /* IFX_SSC_DMA_SUPPORT */
 
 /**
  * \fn static void ifx_ssc_enqueue(IFX_SSC_QUEUE_t *queue)
@@ -1849,6 +1656,7 @@ int
 ifx_sscLock(IFX_SSC_HANDLE handler)
 {
     ssc_device_t *dev;
+    IFX_SSC_CONFIGURE_t *ssc_cfg;
     struct ifx_ssc_port *port;
     IFX_SSC_QUEUE_t     *pqueue;
 
@@ -1856,6 +1664,7 @@ ifx_sscLock(IFX_SSC_HANDLE handler)
 
     dev = (ssc_device_t *)handler;
     pqueue = &dev->queue;
+    ssc_cfg = &dev->conn_id;
     port = dev->port;
     
     if (port->lock_qentry == pqueue) {
@@ -1868,9 +1677,7 @@ ifx_sscLock(IFX_SSC_HANDLE handler)
      * but this request is not served yet. Every ConnId can only queue up one 
      * request at one time. 
      */
-
-    if(atomic_add_return(1, &pqueue->isqueued) > 1) {
-        printk(KERN_ERR"%s: error: isqueued\n", __func__);
+    if (atomic_read(&pqueue->isqueued) == 1) {
         return (-1);
     }
 
@@ -1883,6 +1690,8 @@ ifx_sscLock(IFX_SSC_HANDLE handler)
     /* Place a lock request in the queue */
     pqueue->request_lock = IFX_TRUE;
 
+    atomic_set(&pqueue->isqueued, 1);
+ 
     /* Add queue entry to priority queue */
     ifx_ssc_enqueue(pqueue);
  
@@ -1921,6 +1730,7 @@ int
 ifx_sscUnlock(IFX_SSC_HANDLE handler)
 {
     ssc_device_t *dev;
+    IFX_SSC_CONFIGURE_t *ssc_cfg = NULL;
     struct ifx_ssc_port *port = NULL;
     IFX_SSC_QUEUE_t     *pqueue;
     
@@ -1928,6 +1738,7 @@ ifx_sscUnlock(IFX_SSC_HANDLE handler)
 
     dev = (ssc_device_t *)handler;
     pqueue = &dev->queue;
+    ssc_cfg = &dev->conn_id;
     port = dev->port;
     
     if (port->lock_qentry != &dev->queue) {
@@ -2038,8 +1849,6 @@ ifx_ssc_txdma(struct ifx_ssc_port *port, char *txbuf, int txsize)
      */
     atomic_set(&port->dma_wait_state, 1);
     
-    /* TX DMA only half duplex is used */
-    port->dma_is_in_half_duplex = 1;
     /**
      * Run in tasklet or kernel thread, DMA tasklet may run the same function
      * Lock must be used.
@@ -2052,80 +1861,6 @@ ifx_ssc_txdma(struct ifx_ssc_port *port, char *txbuf, int txsize)
 
     return retval;
 }
-
-/**
- * \fn static int ifx_ssc_dma_fdx(struct ifx_ssc_port *port, char *txbuf, int txsize, char *rxbuf, int rxsize)
- * \brief Called to transmit/receive the data using DMA mode .
- *
- * \param   port       Pointer to structure #ifx_ssc_port
- * \param   txbuf      Pointer to the data packet to transmit
- * \param   txsize     Amount of Bytes to transmit
- * \param   rxbuf      Pointer to the data packet to be received
- * \param   rxsize     Amount of Bytes to be received
- * \return  >= 0       Number of bytes transmitted
- * \return  < 0        error number
- * \ingroup IFX_SSC_INTERNAL 
- */
-static int
-ifx_ssc_dma_fdx(struct ifx_ssc_port *port, char *txbuf, int txsize, char *rxbuf, int rxsize)
-{
-    int retval = 0;
-    struct dma_device_info* dma_dev;
-    dma_dev = port->dma_dev;
-
-    /* 
-     * FDX required TX/RX has the same amount of data and they must be a multiple of 
-     * of DMA burst length
-     */
-    if (((rxsize & ((dma_dev->rx_burst_len << 2) - 1)) != 0) || 
-        ((txsize & ((dma_dev->tx_burst_len << 2) - 1)) != 0)) {
-        printk(KERN_ERR "%s data length is not a multiple of DMA burst length %d\n", __func__, rxsize);
-        return -EINVAL;
-    }
-
-    /* 
-     * Backup original buffer, so that later we can find it in dma handler
-     * Borrow two variables from FIFO usage 
-     */
-    port->rxbuf_ptr = rxbuf;
-    port->actual_rx_len = rxsize;
-
-    /* Prepare RX descriptor */
-    dma_device_desc_setup(dma_dev, rxbuf, rxsize);
-
-    /* Enable SSC TX/RX DMA */
-    ifx_ssc_dma_setup(port, IFX_SSC_DIR_TXRX, IFX_SSC_DMA_ENABLE);
-
-    /*
-     * NB, Enable SPI DMA channel every time. There are two reasons as follow,
-     * 1. In synchronous DMA application, there is no pre-allocation memory for
-     *    SPI bus driver. When it registers with central DMA driver, it will not
-     *    open RX channel for reception. So at least, we need to open channel once
-     *    before we use it.
-     * 2. We have to close this channel after we receive the packet since we have only
-     *    one descriptor, and we can't clear the descriptor. This will be explained 
-     *    further in close channel part.
-     */
-    (dma_dev->rx_chan[dma_dev->current_rx_chan])->open(dma_dev->rx_chan[dma_dev->current_rx_chan]);
-
-    /* Set a flag that we are waiting for the DMA to complete. This flag
-     * will be reseted again in the DMA interrupt. 
-     */
-    atomic_set(&port->dma_wait_state, 1);
-
-    /* Full Duplex is used */
-    port->dma_is_in_half_duplex = 0;
-
-    /* TX real data sent, RX real data will come back */
-    IFX_SSC_IRQ_LOCK(port);
-    retval = dma_device_write(dma_dev, txbuf, txsize, NULL);  
-    IFX_SSC_IRQ_UNLOCK(port);
-    IFX_KASSERT(retval == txsize, ("%s retval %d != txsize %d\n", 
-        __func__, retval, txsize));
-
-    return retval;
-}
-
 
 /**
  * \fn static int ifx_ssc_rxdma(struct ifx_ssc_port *port, char *rxbuf, int rxsize)
@@ -2141,15 +1876,11 @@ ifx_ssc_dma_fdx(struct ifx_ssc_port *port, char *txbuf, int txsize, char *rxbuf,
 static int
 ifx_ssc_rxdma(struct ifx_ssc_port *port, char *rxbuf, int rxsize)
 {
+    u32 reg;
     char *pbuf;
-    int  dma_rxsize;
-    int retval = 0;
-    u32 dma_burst_len;
-    u32 dma_burst_len_mask;
+    int   dma_rxsize;
     struct dma_device_info* dma_dev;
     dma_dev = port->dma_dev;
-    dma_burst_len = (dma_dev->rx_burst_len << 2);
-    dma_burst_len_mask = dma_burst_len - 1;
 
     /* 
      * Backup original buffer, so that later we can find it in dma handler
@@ -2158,9 +1889,16 @@ ifx_ssc_rxdma(struct ifx_ssc_port *port, char *rxbuf, int rxsize)
     port->rxbuf_ptr = rxbuf;
     port->actual_rx_len = rxsize;
 
-    if ((rxsize & dma_burst_len_mask)){ /* Can't be divisible by burst length  */
+    /*
+     * HW WAR, last 1~3 byte must do swapping, but the wanted bytes could be 
+     * out of orignal rx buffer, so pre-allocated buffer used, and what's 
+     * more, memcpy involved.
+     * XXX, actually, potential issues include data length which is a multiple of DMA
+     * burst length.     
+     */
+    if ((rxsize & 0x3)){ /* Can't be divisible by 4 */
         pbuf = port->dma_rxbuf;
-        dma_rxsize = (rxsize & ~dma_burst_len_mask) + dma_burst_len; /* Round up burst length to make sure enough space */
+        dma_rxsize = (rxsize & ~0x3) + 4; /* Round up one dword to make sure enough space */
         IFX_KASSERT(dma_rxsize <= DEFAULT_SSC_FRAGMENT_SIZE, ("%s fragment %d out of range\n",
             __func__, dma_rxsize));
     }
@@ -2168,10 +1906,11 @@ ifx_ssc_rxdma(struct ifx_ssc_port *port, char *rxbuf, int rxsize)
         pbuf = rxbuf;
         dma_rxsize = rxsize;
     }
-   
+    
+    /* NB, DMA descriptoer must be setup before request counter */
     dma_device_desc_setup(dma_dev, pbuf, dma_rxsize);
 
-    ifx_ssc_dma_setup(port, IFX_SSC_DIR_TXRX, IFX_SSC_DMA_ENABLE);
+    ifx_ssc_dma_setup(port, IFX_SSC_DIR_RX, IFX_SSC_DMA_ENABLE);
 
     /*
      * NB, Enable SPI DMA channel every time. There are two reasons as follow,
@@ -2183,22 +1922,33 @@ ifx_ssc_rxdma(struct ifx_ssc_port *port, char *rxbuf, int rxsize)
      *    one descriptor, and we can't clear the descriptor. This will be explained 
      *    further in close channel part.
      */
-     
     (dma_dev->rx_chan[dma_dev->current_rx_chan])->open(dma_dev->rx_chan[dma_dev->current_rx_chan]);
 
     /* Set a flag that we are waiting for the DMA to complete. This flag
      * will be reseted again in the DMA interrupt. 
      */
     atomic_set(&port->dma_wait_state, 1);
-    port->dma_is_in_half_duplex = 0;
-
-    /* TX dummy data sent */
-    IFX_SSC_IRQ_LOCK(port);
-    retval = dma_device_write(dma_dev, port->dma_txbuf, dma_rxsize, NULL);  
-    IFX_SSC_IRQ_UNLOCK(port);
-    IFX_KASSERT(retval == dma_rxsize, ("%s retval %d != txsize %d\n", 
-        __func__, retval, dma_rxsize));
     
+    /* 
+     * Set up request counter after DMA setting is ready,
+     * Otherwise, receive overrun will happen.
+     */
+    IFX_SSC_IRQ_LOCK(port);
+    if (rxsize < IFX_SSC_RXREQ_BLOCK_SIZE) {
+        reg = SM(rxsize, IFX_SSC_RXREQ_RXCOUNT);
+        /* At least, rxsize will cause some issues, maybe 
+         * rxsize smaller than DMA burst len.
+         */
+    }
+    else {
+        reg = SM(IFX_SSC_RXREQ_BLOCK_SIZE, IFX_SSC_RXREQ_RXCOUNT);
+
+    }
+    smp_mb();
+    IFX_SSC_SET_RXREQ(reg, port);
+    
+    IFX_SSC_IRQ_UNLOCK(port);
+
     return rxsize;
 }
 #endif /* IFX_SSC_DMA_SUPPORT*/
@@ -2261,18 +2011,6 @@ ifx_sscTxRx(IFX_SSC_HANDLE handler, char *txbuf, u32 txsize, char *rxbuf, u32 rx
             __func__, txsize, rxsize, ssc_cfg->fragSize); 
         return 0;
     }
-
-    /* Full dupex mode sanity check  */
-    if ((txsize != 0) && (rxsize != 0)) {
-        if (ssc_cfg->duplex_mode == IFX_SSC_FULL_DUPLEX) {
-            if (txsize != rxsize) {
-                stats->dlx_err++;
-                printk(KERN_ERR "%s full duplex required TX/RX has the same amount of data tx %d rx %d\n", 
-                    __func__, txsize, rxsize); 
-                return 0;
-            }
-        }
-    }
     
    /*
     * Ensure that only asynchronous SSC Handles could enqueue a 
@@ -2290,9 +2028,9 @@ ifx_sscTxRx(IFX_SSC_HANDLE handler, char *txbuf, u32 txsize, char *rxbuf, u32 rx
      * but this request is not served yet. Every ConnId can only queue up one 
      * request at one time. 
      */
-    if(atomic_add_return(1, &pqueue->isqueued) > 1) {
+    if (atomic_read(&pqueue->isqueued) == 1) {
         stats->dup_qentries++;
-        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s same queue has queued more than once(%s)\n", __func__, current->comm);
+        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s same queue has queued more than once\n", __func__);
         return 0;
     }
     /* Add pointer and sizes to the queue entry of this SSC handle. */
@@ -2300,6 +2038,7 @@ ifx_sscTxRx(IFX_SSC_HANDLE handler, char *txbuf, u32 txsize, char *rxbuf, u32 rx
     pqueue->txsize         = txsize;
     pqueue->rxbuf          = rxbuf;
     pqueue->rxsize         = rxsize;
+    atomic_set(&pqueue->isqueued, 1);
     pqueue->exchange_bytes = 0;
     pqueue->request_lock   = IFX_FALSE;
     memset(&pqueue->callback, 0, sizeof (IFX_SSC_ASYNC_CALLBACK_t));
@@ -2391,10 +2130,8 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
 {
     IFX_SSC_QUEUE_t  *qentry = NULL;
     ssc_device_t     *dev;
-    IFX_SSC_CONFIGURE_t *ssc_cfg;
-#ifdef IFX_SSC_DMA_SUPPORT   
+    IFX_SSC_CONFIGURE_t *ssc_cfg = NULL;
     struct dma_device_info *dma_dev;    
-#endif
     
     /*
      * Don't serve the current or next queue entry in case we are currently 
@@ -2407,7 +2144,7 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
          */
         return 0;
     }
-
+ 
     /* Identify the queue entry to serve */
     if (port->serve_qentry != NULL) {
         /* Continues serving the queue that was served before */
@@ -2446,83 +2183,17 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
          * sequence. It may cause enqueue/dequeue mismatch
          */
     }
+ 
     /* No queue found that should be served */
     if (qentry == NULL) {
         return 0;
     }
+ 
     /* Get connection handle */
     dev = qentry->dev;
     ssc_cfg = &dev->conn_id;
-#ifdef IFX_SSC_DMA_SUPPORT   
     dma_dev = port->dma_dev;
-#endif /* IFX_SSC_DMA_SUPPORT */
-    if ((ssc_cfg->duplex_mode == IFX_SSC_FULL_DUPLEX) && (qentry->txbuf != NULL) 
-        && (qentry->rxbuf != NULL)) {
-    #ifdef IFX_SSC_DMA_SUPPORT
-        int tx_dma_aligned = ((((u32)qentry->txbuf) & ((dma_dev->tx_burst_len << 2) - 1)) == 0) ? 1 : 0;
-        int rx_dma_aligned = ((((u32) qentry->rxbuf) & ((dma_dev->rx_burst_len << 2) - 1)) == 0) ? 1 : 0;
-    #endif /* IFX_SSC_DMA_SUPPORT */
-        if ((port->ssc_cs_locked == IFX_FALSE) && (port->lock_qentry == NULL)) {
-            /* Call the Chipselect set callback of the SSC-Handle */
-            ifx_ssc_cs_lock(dev);
-        }
-        ifx_ssc_txrx_setup(port);
-   #ifdef IFX_SSC_DMA_SUPPORT
-        /* If buffer not aligned on DMA burst length, fall back to FIFO */
-        if ((qentry->txsize > ssc_cfg->maxFIFOSize) && (tx_dma_aligned == 1) &&
-            (qentry->rxsize > ssc_cfg->maxFIFOSize) && (rx_dma_aligned == 1)) {
-
-            IFX_SSC_PRINT(port, SSC_MSG_DUPLEX, "%s TX/RX DMA enter\n", __func__);
-            ifx_ssc_dma_fdx(port, qentry->txbuf, qentry->txsize, qentry->rxbuf, qentry->rxsize);
-
-            port->stats.txDma++;
-            port->stats.rxDma++;
-            /* 
-             * Reset the data pointer, because this data are done on the
-             * SSC hardware. 
-             */
-            qentry->txbuf = NULL;
-            /* Count the number of transmitted bytes for this queue entry */
-            qentry->exchange_bytes = qentry->txsize;   
-            
-            qentry->rxbuf = NULL;
-            qentry->exchange_bytes += qentry->rxsize;
-            
-            dev->stats.txBytes += qentry->txsize;
-            port->stats.txBytes += qentry->txsize;
-            port->stats.txDmaBytes += qentry->txsize;
-            dev->stats.rxBytes += qentry->rxsize;
-            port->stats.rxBytes += qentry->rxsize;
-            port->stats.rxDmaBytes += qentry->rxsize;
-            return 0;
-        }
-        else 
-    #endif /* IFX_SSC_DMA_SUPPORT */
-        {
-            ifx_ssc_txrx_fifo_fdx(port, qentry->txbuf, qentry->txsize, qentry->rxbuf, qentry->rxsize);
-            port->stats.txFifo++;
-            port->stats.rxFifo++;
-            IFX_SSC_PRINT(port, SSC_MSG_DUPLEX, "%s TX/RX FIFO enter\n", __func__);
-
-            /* 
-             * Reset the data pointer, because this data are done on the
-             * SSC hardware. 
-             */
-            qentry->txbuf = NULL;
-            /* Count the number of transmitted bytes for this queue entry */
-            qentry->exchange_bytes = qentry->txsize;
-            qentry->rxbuf = NULL;
-            qentry->exchange_bytes += qentry->rxsize;
-            
-            dev->stats.txBytes += qentry->txsize;
-            port->stats.txBytes += qentry->txsize;
-            dev->stats.rxBytes += qentry->rxsize;
-            port->stats.rxBytes += qentry->rxsize;
-            return 1;
-        }
-        
-    }
-    else if (qentry->txbuf != NULL) {
+    if (qentry->txbuf != NULL) {
     #ifdef IFX_SSC_DMA_SUPPORT   
         int tx_dma_aligned = ((((u32)qentry->txbuf) & ((dma_dev->tx_burst_len << 2) - 1)) == 0) ? 1 : 0;
     #endif /* IFX_SSC_DMA_SUPPORT */
@@ -2552,7 +2223,7 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
         else 
     #endif /* IFX_SSC_DMA_SUPPORT */
         {
-            ifx_ssc_tx_setup(port);
+            ifx_ssc_txrx_setup(port);
             ifx_ssc_txfifo(port, qentry->txbuf, qentry->txsize);
             port->stats.txFifo++;
             IFX_SSC_PRINT(port, SSC_MSG_TX_FIFO, "%s TX FIFO enter\n", __func__);
@@ -2583,9 +2254,8 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
         /* If buffer not aligned on DMA burst length, fall back to FIFO */
         if ((qentry->rxsize > ssc_cfg->maxFIFOSize) && (rx_dma_aligned == 1)) {
             IFX_SSC_PRINT(port, SSC_MSG_RX_DMA, "%s RX DMA enter\n", __func__);
-            ifx_ssc_txrx_setup(port);
+            ifx_ssc_rx_setup(port);
             ifx_ssc_rxdma(port, qentry->rxbuf, qentry->rxsize);
-            port->stats.txDma++;
             port->stats.rxDma++;
           
             /* Reset the data pointer, because this data are done on the
@@ -2597,15 +2267,12 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
             dev->stats.rxBytes += qentry->rxsize;
             port->stats.rxBytes += qentry->rxsize;
             port->stats.rxDmaBytes += qentry->rxsize;
-            dev->stats.txBytes += qentry->rxsize;
-            port->stats.txBytes += qentry->rxsize;
-            port->stats.txDmaBytes += qentry->rxsize;
             return 0;
         }
         else 
     #endif /* IFX_SSC_DMA_SUPPORT */
         {
-            ifx_ssc_rx_setup(port);
+            ifx_ssc_txrx_setup(port);
             ifx_ssc_rxfifo(port, qentry->rxbuf, qentry->rxsize);
             port->stats.rxFifo++;
             IFX_SSC_PRINT(port, SSC_MSG_RX_FIFO, "%s RX FIFO enter\n", __func__);
@@ -2696,6 +2363,10 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
             ifx_ssc_cs_unlock(dev);
         }
 
+        /* Wake up the pending thread */
+        IFX_SSC_WAKEUP_EVENT(dev->dev_thread_wait, IFX_SSC_DEV_THREAD_EVENT, dev->event_flags);
+        IFX_SSC_PRINT(port, SSC_MSG_THREAD, "%s wakeup SSC client kernel thread\n", __func__);
+
         /* Serving the current queue entry is done */
         port->serve_qentry = NULL;
         /* 
@@ -2705,11 +2376,6 @@ ifx_ssc_serve_qentry(struct ifx_ssc_port *port)
         atomic_set(&qentry->isqueued, 0);
         
         ifx_ssc_dequeue(qentry);
-
-        /* Wake up the pending thread */
-        IFX_SSC_WAKEUP_EVENT(dev->dev_thread_wait, IFX_SSC_DEV_THREAD_EVENT, dev->event_flags);
-        IFX_SSC_PRINT(port, SSC_MSG_THREAD, "%s wakeup SSC client kernel thread\n", __func__);
-
         /* syncAPI has no callback, we have to differentiate it */
         if (port->ssc_cs_locked == IFX_TRUE) {
             return 0;
@@ -2923,17 +2589,6 @@ ifx_sscAsyncTxRx(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback,
         return -1;
     }
 
-    if ((txsize != 0) && (rxsize != 0)) {
-        if (ssc_cfg->duplex_mode == IFX_SSC_FULL_DUPLEX) {
-            if (txsize != rxsize) {
-                stats->dlx_err++;
-                printk(KERN_ERR "%s full duplex required TX/RX has the same amount of data tx %d rx %d\n", 
-                    __func__, txsize, rxsize); 
-                return -1;
-            }
-        }
-    }
-
     /* 
      * Ensure that only asynchronous SSC Handles could enqueue an 
      * asynchronous request. The parameter 'sscHandleType' is set during the 
@@ -2950,9 +2605,8 @@ ifx_sscAsyncTxRx(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback,
      * but this request is not served yet. Every ConnId can only queue up one 
      * request at the time. 
      */
-    if(atomic_add_return(1, &pqueue->isqueued) > 1) {
+    if (atomic_read(&pqueue->isqueued) == 1) {
         stats->dup_qentries++;
-        dump_stack();
         IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s same queue has queued more than once\n", __func__);
         return (-1);
     }
@@ -2967,6 +2621,7 @@ ifx_sscAsyncTxRx(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback,
     }
     pqueue->request_lock   = IFX_FALSE;
     pqueue->exchange_bytes = 0;
+    atomic_set(&pqueue->isqueued, 1);
  
     /* Add queue entry to priority synchronous queue */
     ifx_ssc_enqueue(pqueue);
@@ -3070,6 +2725,7 @@ int
 ifx_sscAsyncLock(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback)
 {
     ssc_device_t *dev;
+    IFX_SSC_CONFIGURE_t *ssc_cfg;
     struct ifx_ssc_port *port;
     IFX_SSC_QUEUE_t     *pqueue;
 
@@ -3078,6 +2734,7 @@ ifx_sscAsyncLock(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback)
 
     dev = (ssc_device_t *)handler;
     pqueue = &dev->queue;
+    ssc_cfg = &dev->conn_id;
     port = dev->port;
     
     if (port->lock_qentry == pqueue) {
@@ -3090,8 +2747,7 @@ ifx_sscAsyncLock(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback)
      * but this request is not served yet. Every ConnId can only queue up one 
      * request at the time. 
      */
-    if(atomic_add_return(1, &pqueue->isqueued) > 1) {
-        printk(KERN_ERR"%s: error: isqueued\n", __func__);
+    if (atomic_read(&pqueue->isqueued) == 1) {
         return (-1);
     }
     pqueue->txbuf          = NULL;
@@ -3102,6 +2758,7 @@ ifx_sscAsyncLock(IFX_SSC_HANDLE handler, IFX_SSC_ASYNC_CALLBACK_t *pCallback)
     pqueue->request_lock = IFX_TRUE;
     pqueue->callback = *pCallback;
     pqueue->exchange_bytes = 0;
+    atomic_set(&pqueue->isqueued, 1);
     
     /* Add queue entry to priority synchronous queue */
     ifx_ssc_enqueue(pqueue);
@@ -3131,12 +2788,14 @@ int
 ifx_sscAsyncUnLock(IFX_SSC_HANDLE handler)
 {
     ssc_device_t *dev;
+    IFX_SSC_CONFIGURE_t *ssc_cfg = NULL;
     struct ifx_ssc_port *port = NULL;
     IFX_SSC_QUEUE_t     *pqueue;
     
     IFX_KASSERT((handler != NULL), ("%s Invalid parameter\n", __func__));
 
     dev = (ssc_device_t *)handler;
+    ssc_cfg = &dev->conn_id;
     pqueue  = &dev->queue;    
     port = dev->port;
     
@@ -3174,18 +2833,28 @@ EXPORT_SYMBOL(ifx_sscAsyncUnLock);
       void __user *buffer, size_t *lenp)
 #define SSC_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
     proc_dointvec(ctl, write, filp, buffer, lenp)
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+#define SSC_SYSCTL_PROC_DOSTRING(ctl, write, filp, buffer, lenp, ppos) \
+    proc_dostring(ctl, write, filp, buffer, lenp)
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(2,6,8)
 #define SSC_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
-    f(ctl_table *ctl, int write, struct file *filp, \
-      void __user *buffer, size_t *lenp, loff_t *ppos)
+    f(ctl_table *ctl, int write, struct file *filp, void *buffer,\
+        size_t *lenp, loff_t *ppos)
 #define SSC_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
     proc_dointvec(ctl, write, filp, buffer, lenp, ppos)
+#define SSC_SYSCTL_PROC_DOSTRING(ctl, write, filp, buffer, lenp, ppos) \
+    proc_dostring(ctl, write, filp, buffer, lenp, ppos)
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+#define	SSC_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
+	f(ctl_table *ctl, int write, struct file *filp, \
+	  void __user *buffer, size_t *lenp, loff_t *ppos)
+#define	SSC_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
+	proc_dointvec(ctl, write, filp, buffer, lenp, ppos)
 #else /* Linux 2.6.32+ */
-#define SSC_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
-    f(ctl_table *ctl, int write, \
-      void __user *buffer, size_t *lenp, loff_t *ppos)
-#define SSC_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
-    proc_dointvec(ctl, write, buffer, lenp, ppos)
+#define	SSC_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
+	f(ctl_table *ctl, int write, \
+	  void __user *buffer, size_t *lenp, loff_t *ppos)
+#define	SSC_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
+	proc_dointvec(ctl, write, buffer, lenp, ppos)
 #endif
 
 /* SSC Client driver proc entry for parameter configuration */
@@ -3295,6 +2964,7 @@ ctl_table ssc_sysctl_template[] = {
     { 0 }
 };
 
+#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE */
 static void
 ifx_ssc_sysctl_attach(ssc_device_t *dev)
 {
@@ -3408,6 +3078,7 @@ ctl_table port_sysctl_template[] = {
     { 0 }
 };
 
+#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE */
 static void
 ifx_ssc_port_sysctl_attach(struct ifx_ssc_port *port)
 {
@@ -3487,7 +3158,7 @@ ifx_ssc_port_sysctl_detach(struct ifx_ssc_port *port)
  * \ingroup IFX_SSC_FUNCTIONS
  */
 IFX_SSC_HANDLE 
-ifx_sscAllocConnection(char *dev_name, IFX_SSC_CONFIGURE_t *connid)
+ifx_sscAllocConnection (char *dev_name, IFX_SSC_CONFIGURE_t *connid)
 {
     struct ifx_ssc_port *port;
     ssc_device_t *p;
@@ -3537,21 +3208,15 @@ ifx_sscAllocConnection(char *dev_name, IFX_SSC_CONFIGURE_t *connid)
 
     if (connid->fragSize < IFX_SSC_MIN_FRAGSIZE 
         || connid->fragSize > IFX_SSC_MAX_FRAGSIZE) {
-        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s %d invalid fragment size <%d~%d>!\n", __func__,
-            connid->fragSize,IFX_SSC_MIN_FRAGSIZE, IFX_SSC_MAX_FRAGSIZE);
+        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s invalid fragment size <%d~%d>!\n", __func__,
+            IFX_SSC_MIN_FRAGSIZE, IFX_SSC_MAX_FRAGSIZE);
         return NULL;
     }
 
     if (connid->maxFIFOSize < IFX_SSC_FIFO_MIN_THRESHOULD 
         || connid->maxFIFOSize > IFX_SSC_FIFO_MAX_THRESHOULD) {
-        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s %d invalid fifo size <%d~%d>!\n", __func__,
-            connid->maxFIFOSize, IFX_SSC_FIFO_MIN_THRESHOULD, IFX_SSC_FIFO_MAX_THRESHOULD);
-        return NULL;
-    }
-
-    if (connid->duplex_mode != IFX_SSC_FULL_DUPLEX && connid->duplex_mode != IFX_SSC_HALF_DUPLEX) {
-        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s %d invalid duplex mode <%d~%d>!\n", __func__,
-            connid->duplex_mode, IFX_SSC_FULL_DUPLEX, IFX_SSC_HALF_DUPLEX);
+        IFX_SSC_PRINT(port, SSC_MSG_ERROR, "%s invalid fifo size <%d~%d>!\n", __func__,
+            IFX_SSC_FIFO_MIN_THRESHOULD, IFX_SSC_FIFO_MAX_THRESHOULD);
         return NULL;
     }
     /* If no name specified, will assign one name for identification */
@@ -3587,7 +3252,6 @@ ifx_sscAllocConnection(char *dev_name, IFX_SSC_CONFIGURE_t *connid)
 
     /* Follow net device driver name rule */
     memcpy(p->dev_name, pName, IFX_SSC_MAX_DEVNAME);
-    p->duplex = connid->duplex_mode;
     memcpy((char *)&p->conn_id, (char *)connid, sizeof (IFX_SSC_CONFIGURE_t));
 
     queue = &p->queue;
@@ -3619,10 +3283,6 @@ ifx_sscAllocConnection(char *dev_name, IFX_SSC_CONFIGURE_t *connid)
     TAILQ_INSERT_TAIL(&port->ssc_devq, p, dev_entry);
     IFX_SSC_SEM_UNLOCK(port->dev_sem);
 
-    /* Make sure very device CS in default state on registration */
-    if(connid->csset_cb != NULL) {
-        connid->csset_cb(IFX_SSC_CS_OFF, connid->cs_data);
-    }
     IFX_SSC_PRINT(port, SSC_MSG_INIT, 
         "%s: device %s register sucessfully!\n", __func__, p->dev_name);
     return (IFX_SSC_HANDLE)p;
@@ -3643,7 +3303,7 @@ EXPORT_SYMBOL(ifx_sscAllocConnection);
  * \ingroup IFX_SSC_FUNCTIONS
  */
 int  
-ifx_sscFreeConnection(IFX_SSC_HANDLE handler)
+ifx_sscFreeConnection (IFX_SSC_HANDLE handler)
 {
     ssc_device_t *p;
     struct ifx_ssc_port *port;  
@@ -3773,7 +3433,7 @@ ifx_ssc_proc_delete(void)
  * \ingroup IFX_SSC_INTERNAL  
  */
 static int __init
-ifx_ssc_init(void)
+ifx_ssc_init (void)
 {
     u32 reg;
     struct ifx_ssc_port *port;
@@ -3851,7 +3511,6 @@ ifx_ssc_init(void)
     #else
         port->ssc_debug = 0;
     #endif /* CONFIG_IFX_SPI_DEBUG */
-        port->dma_is_in_half_duplex = 1;
         atomic_set(&port->dma_wait_state, 0);
         /* Either SSC tasklet or SSC kernel thread support, not both */
     #ifdef CONFIG_IFX_SPI_ASYNCHRONOUS

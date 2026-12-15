@@ -35,29 +35,45 @@
 */
 /* @{ */ 
 
-#ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#include <linux/avm_pa_hw.h>
-#include <linux/avm_pa_intern.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
-#endif
-
 
 /*
  * ####################################
  *              Definition
  * ####################################
  */
- /*
- *  default settings
- */
-#define DEFAULT_TIMEOUT_IN_SEC                  3600    //  1 hour
-#define DEFAULT_BRIDGING_TIMEOUT_IN_SEC         60      //  1 minute
-#define DEFAULT_MTU                             1500    //  IP frame size (including IP header)
-#define DEFAULT_CH_ID                           0
-#define DEFAULT_HIT_POLLING_TIME                5      //  change to 5 seconds from original 1 minute for MIB Poll requirement
-#define DEFAULT_BRIDGING_HIT_POLLING_TIME       2       //  2 seconds
 
+/*
+ *  internal flag
+ */
+
+#define SESSION_INTERNAL_FLAG_BASE              0
+#define SESSION_IS_REPLY                        0x00000001
+#define SESSION_BRIDGING_VCI_CHECK              0x00000002
+#define SESSION_IS_TCP                          0x00000004
+#define SESSION_ADDED_IN_HW                     0x00000010
+#define SESSION_CAN_NOT_ACCEL                   0x00000020
+#define SESSION_STATIC                          0x00000040
+#define SESSION_DROP                            0x00000080
+#define SESSION_VALID_NAT_IP                    0x00000100
+#define SESSION_VALID_NAT_PORT                  0x00000200
+#define SESSION_VALID_NAT_SNAT                  0x00000400  //  src IP is replaced, otherwise dest IP is replaced
+#define SESSION_VALID_VLAN_INS                  0x00001000
+#define SESSION_VALID_VLAN_RM                   0x00002000
+#define SESSION_VALID_OUT_VLAN_INS              0x00004000
+#define SESSION_VALID_OUT_VLAN_RM               0x00008000
+#define SESSION_VALID_PPPOE                     0x00010000
+#define SESSION_VALID_NEW_SRC_MAC               0x00020000
+#define SESSION_VALID_SRC_MAC                   SESSION_VALID_NEW_SRC_MAC
+#define SESSION_VALID_MTU                       0x00040000
+#define SESSION_VALID_NEW_DSCP                  0x00080000
+#define SESSION_VALID_DSLWAN_QID                0x00100000
+#define SESSION_TX_ITF_IPOA                     0x00200000
+#define SESSION_TX_ITF_PPPOA                    0x00400000
+#define SESSION_TX_ITF_IPOA_PPPOA_MASK          (SESSION_TX_ITF_IPOA | SESSION_TX_ITF_PPPOA)
+#define SESSION_SRC_MAC_DROP_EN                 0x01000000
+#define SESSION_LAN_ENTRY                       0x10000000
+#define SESSION_WAN_ENTRY                       0x20000000
+#define SESSION_IS_IPV6							0x40000000
 
 #define PPA_IS_NAT_SESSION(flags)               ((flags) & (SESSION_VALID_NAT_IP | SESSION_VALID_NAT_PORT))
 
@@ -111,7 +127,8 @@
 struct session_list_item {
     struct session_list_item   *next;
 
-    uint16_t 					session_id;
+    PPA_SESSION                *session;
+    //PPA_SESSION_EXTRA           session_extra;
     uint16_t                    ip_proto;
     uint16_t                    ip_tos;
     PPA_IPADDR					src_ip;
@@ -120,7 +137,6 @@ struct session_list_item {
     PPA_IPADDR                  dst_ip;
     uint16_t                    dst_port;
     uint8_t                     dst_mac[PPA_ETH_ALEN];
-    uint8_t                     new_src_mac[PPA_ETH_ALEN]; // eingefuegt von avm
     PPA_IPADDR					nat_ip;         //  IP address to be replaced by NAT if NAT applies
     uint16_t                    nat_port;       //  Port to be replaced by NAT if NAT applies
     uint16_t                    num_adds;       //  Number of attempts to add session
@@ -135,7 +151,7 @@ struct session_list_item {
     uint32_t                    mtu;
     uint16_t                    dslwan_qid;
     uint16_t                    dest_ifid;
-    uint16_t                    dest_port_map;  // 6 bit Port-map Relevant fuer WAN->LAN Sessions (wird vom PPA in sw_eg_pkt_header->port_map eingetragen)
+
     uint32_t                    flags;          //  Internal flag : SESSION_IS_REPLY, SESSION_IS_TCP,
                                                 //                  SESSION_ADDED_IN_HW, SESSION_CAN_NOT_ACCEL
                                                 //                  SESSION_VALID_NAT_IP, SESSION_VALID_NAT_PORT,
@@ -158,18 +174,13 @@ struct session_list_item {
 #if defined(SKB_PRIORITY_DEBUG) && SKB_PRIORITY_DEBUG
     uint32_t                    priority;    //skb priority. for debugging only
 #endif
-    uint64_t                    mips_bytes; //bytes handled by mips
-    uint64_t                    acc_bytes; //bytes handled by PPE acceleration
-    uint32_t                    last_bytes; //last updated bytes handled by PPE acceleration
-    uint32_t                    tunnel_idx; //tunnel idx for PPE action table
-    PPA_IPADDR					tun_saddr;
-    PPA_IPADDR					tun_daddr;
+	uint32_t                    bytes; //session bytes
 };
 
 struct mc_group_list_item {
     struct mc_group_list_item  *next;
 
-    IP_ADDR_C                   ip_mc_group;
+    IPADDR                      ip_mc_group;
     uint32_t                    num_ifs;
     PPA_NETIF                  *netif[PPA_MAX_MC_IFS_NUM];
     uint32_t                    ttl[PPA_MAX_MC_IFS_NUM];
@@ -199,9 +210,6 @@ struct mc_group_list_item {
     uint32_t                    src_mac_entry;
     uint32_t                    out_vlan_entry;
     uint32_t                    bridging_flag;  //  sgh add: 0 - routing mode/igmp proxy, 1 - bring mode/igmp snooping.
-    uint8_t                      SSM_flag;   /*!< Set the flag if source specific forwarding is required default 0*/ 
-    PPA_IPADDR            source_ip;    /*!<  source ip address */
-    
 };
 
 struct bridging_session_list_item {
@@ -242,7 +250,10 @@ struct bridging_session_list_item {
  */
 
 //  routing session operation
-int32_t avm_lookup_session(uint16_t session_id, struct session_list_item **pp_item);
+int32_t ppa_lookup_session(PPA_SESSION *, uint32_t, struct session_list_item **);
+int32_t ppa_add_session(PPA_BUF *, PPA_SESSION *, struct session_list_item **, uint32_t);
+int32_t ppa_update_session(PPA_BUF *, struct session_list_item *, uint32_t);
+int32_t ppa_update_session_extra(PPA_SESSION_EXTRA *, struct session_list_item *, uint32_t);
 void ppa_remove_session(struct session_list_item *);
 void dump_list_item(struct session_list_item *, char *);
 
@@ -251,13 +262,12 @@ int32_t ppa_session_iterate_next(uint32_t *, struct session_list_item **);
 void ppa_session_stop_iteration(void);
 
 //  routing session hardware/firmware operation
-int32_t ppa_hw_add_session(struct session_list_item *, uint32_t);
+int32_t ppa_hw_add_session(struct session_list_item *);
 int32_t ppa_hw_update_session_extra(struct session_list_item *, uint32_t);
 void ppa_hw_del_session(struct session_list_item *);
 
 //  multicast routing operation
-int32_t ppa_lookup_mc_group(IP_ADDR_C, struct mc_group_list_item **);
-int32_t ppa_mc_group_checking(PPA_MC_GROUP *, struct mc_group_list_item *, uint32_t);
+int32_t ppa_lookup_mc_group(IPADDR, struct mc_group_list_item **);
 int32_t ppa_add_mc_group(PPA_MC_GROUP *, struct mc_group_list_item **, uint32_t);
 int32_t ppa_update_mc_group_extra(PPA_SESSION_EXTRA *, struct mc_group_list_item *, uint32_t);
 void ppa_remove_mc_group(struct mc_group_list_item *);
@@ -272,7 +282,7 @@ int32_t ppa_hw_update_mc_group_extra(struct mc_group_list_item *, uint32_t);
 void ppa_hw_del_mc_group(struct mc_group_list_item *);
 
 //  routing polling timer
-void ppa_set_polling_timer(uint32_t, uint32_t);
+void ppa_set_polling_timer(uint32_t);
 
 //  bridging session operation
 int32_t ppa_bridging_lookup_session(uint8_t *, PPA_NETIF *, struct bridging_session_list_item **);
@@ -293,7 +303,7 @@ void ppa_bridging_set_polling_timer(uint32_t);
 
 //  special function;
 void ppa_remove_sessions_on_netif(PPA_IFNAME *, int);
-void ppa_free_session_list_item(struct session_list_item *p_item);
+
 /*
  *  Init/Uninit Functions
  */
@@ -302,24 +312,7 @@ void ppa_api_session_manager_exit(void);
 int32_t ppa_api_session_manager_create(void);
 void ppa_api_session_manager_destroy(void);
 
-#ifdef CONFIG_AVM_PA
-void avm_pa_register_ifx_hw_ppa (void);
-void avm_pa_unregister_ifx_hw_ppa (void);
-#endif
-
-struct session_list_item *ppa_alloc_session_list_item(void);
-void ppa_insert_session_item(struct session_list_item *);
-uint32_t ppa_api_get_session_poll_timer(void);
 /* @} */
 
-void ppa_init_mc_group_list_item(struct mc_group_list_item *);
-
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-extern unsigned int *avm_session_hit_count_lan_table;
-extern unsigned int avm_sessionh_table_lan_size;
-
-extern unsigned int *avm_session_hit_count_wan_table;
-extern unsigned int avm_sessionh_table_wan_size;
-#endif
 
 #endif  //  __IFX_PPA_API_SESSION_H__20081104_1139__

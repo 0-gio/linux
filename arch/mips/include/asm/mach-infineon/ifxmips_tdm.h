@@ -263,9 +263,6 @@ struct _tdm_interface {
 #endif/*--- #else  ---*//*--- #ifdef CONFIG_CPU_LITTLE_ENDIAN ---*/
         } Bits;
     } pcm_cfgchan[16];
-#if defined(CONFIG_AR10)
-    unsigned int Reserved[6];
-#endif/*--- #if defined(CONFIG_AR10) ---*/
     /*--------------------------------------------------------------------------------*\
     PCM Data Register
     PDATA 15:0 rw PCM Receive/Transmit Data

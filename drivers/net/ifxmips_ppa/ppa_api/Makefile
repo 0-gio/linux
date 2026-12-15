@@ -1,4 +1,4 @@
-obj-y += ifx_ppa_hook.o ifx_ppe_drv_wrapper.o ifx_ppa_stack_al.o ifx_ppa_api_tools.o
+obj-y += ifx_ppa_hook.o ifx_ppa_stack_al.o ifx_ppa_api_tools.o
 obj-$(CONFIG_IFX_PPA_API) += ifx_ppa_api.o
 
 ifx_ppa_api-objs = 

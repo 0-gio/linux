@@ -12,7 +12,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/slab.h>
-#include <linux/smp_lock.h>
 #include <linux/init.h>
 #include <linux/list.h>
 #include <linux/fs.h>
@@ -54,28 +53,9 @@ static void jffs2_i_init_once(void *foo)
 	inode_init_once(&f->vfs_inode);
 }
 
-static void jffs2_write_super(struct super_block *sb)
-{
-	struct jffs2_sb_info *c = JFFS2_SB_INFO(sb);
-
-	lock_super(sb);
-	sb->s_dirt = 0;
-
-	if (!(sb->s_flags & MS_RDONLY)) {
-		D1(printk(KERN_DEBUG "jffs2_write_super()\n"));
-		jffs2_garbage_collect_trigger(c);
-		jffs2_erase_pending_blocks(c, 0);
-		jffs2_flush_wbuf_gc(c, 0);
-	}
-
-	unlock_super(sb);
-}
-
 static int jffs2_sync_fs(struct super_block *sb, int wait)
 {
 	struct jffs2_sb_info *c = JFFS2_SB_INFO(sb);
-
-	jffs2_write_super(sb);
 
 	mutex_lock(&c->alloc_sem);
 	jffs2_flush_wbuf_pad(c);
@@ -123,7 +103,7 @@ static struct dentry *jffs2_get_parent(struct dentry *child)
 	return d_obtain_alias(jffs2_iget(child->d_inode->i_sb, pino));
 }
 
-static const struct export_operations jffs2_export_ops = {
+static struct export_operations jffs2_export_ops = {
 	.get_parent = jffs2_get_parent,
 	.fh_to_dentry = jffs2_fh_to_dentry,
 	.fh_to_parent = jffs2_fh_to_parent,
@@ -194,11 +174,6 @@ static void jffs2_put_super (struct super_block *sb)
 
 	D2(printk(KERN_DEBUG "jffs2: jffs2_put_super()\n"));
 
-	lock_kernel();
-
-	if (sb->s_dirt)
-		jffs2_write_super(sb);
-
 	mutex_lock(&c->alloc_sem);
 	jffs2_flush_wbuf_pad(c);
 	mutex_unlock(&c->alloc_sem);
@@ -216,8 +191,6 @@ static void jffs2_put_super (struct super_block *sb)
 	jffs2_clear_xattr_subsystem(c);
 	if (c->mtd->sync)
 		c->mtd->sync(c->mtd);
-
-	unlock_kernel();
 
 	D1(printk(KERN_DEBUG "jffs2_put_super returning\n"));
 }
@@ -254,41 +227,14 @@ static int __init init_jffs2_fs(void)
 	BUILD_BUG_ON(sizeof(struct jffs2_raw_inode) != 68);
 	BUILD_BUG_ON(sizeof(struct jffs2_raw_summary) != 32);
 
-	printk(KERN_INFO "JFFS2 version 2.2"
+	printk(KERN_INFO "JFFS2 version 2.2."
 #ifdef CONFIG_JFFS2_FS_WRITEBUFFER
 	       " (NAND)"
 #endif
 #ifdef CONFIG_JFFS2_SUMMARY
-	       " (SUMMARY)"
+	       " (SUMMARY) "
 #endif
-#ifdef CONFIG_JFFS2_ZLIB
-	       " (ZLIB)"
-#endif
-#ifdef CONFIG_JFFS2_LZO
-	       " (LZO)"
-#endif
-#ifdef CONFIG_JFFS2_LZMA
-	       " (LZMA)"
-#endif
-#ifdef CONFIG_JFFS2_RTIME
-	       " (RTIME)"
-#endif
-#ifdef CONFIG_JFFS2_RUBIN
-	       " (RUBIN)"
-#endif
-#ifdef  CONFIG_JFFS2_CMODE_NONE
-	       " (CMODE_NONE)"
-#endif
-#ifdef CONFIG_JFFS2_CMODE_PRIORITY
-	       " (CMODE_PRIORITY)"
-#endif
-#ifdef CONFIG_JFFS2_CMODE_SIZE
-	       " (CMODE_SIZE)"
-#endif
-#ifdef CONFIG_JFFS2_CMODE_FAVOURLZO
-	       " (CMODE_FAVOURLZO)"
-#endif
-	       " (c) 2001-2006 Red Hat, Inc.\n");
+	       " © 2001-2006 Red Hat, Inc.\n");
 
 	jffs2_inode_cachep = kmem_cache_create("jffs2_i",
 					     sizeof(struct jffs2_inode_info),
