@@ -20,6 +20,11 @@
  ****************************************************************
  */
 
+/*
+Includes Intel Corporation's changes/modifications dated: 2017.
+Changed/modified portions - Copyright © 2017, Intel Corporation.
+*/
+
 #ifndef _UAPI_LINUX_SYSCTL_H
 #define _UAPI_LINUX_SYSCTL_H
 
@@ -572,6 +577,8 @@ enum {
 	NET_IPV6_ACCEPT_RA_FROM_LOCAL=26,
 	NET_IPV6_ACCEPT_RA_RT_INFO_MIN_PLEN=27,
 	NET_IPV6_RA_DEFRTR_METRIC=28,
+	NET_IPV6_ACCEPT_RA_TABLE=29,
+    NET_IPV6_ACCEPT_RA_PINFO_AUTOCONF=30,
 	__NET_IPV6_MAX
 };
 
@@ -773,13 +780,6 @@ enum {
 	NET_SCTP_SACK_TIMEOUT		 = 16,
 	NET_SCTP_RCVBUF_POLICY		 = 17,
 };
-
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-enum {
-	NET_BRIDGE_IGMP_SNOOPING = 1,
-	NET_BRIDGE_MLD_SNOOPING = 2,
-};
-#endif
 
 /* /proc/sys/net/bridge */
 enum {

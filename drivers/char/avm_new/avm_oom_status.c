@@ -24,6 +24,7 @@
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
+#include <avm/sammel/page-statistics.h>
 #include <avm/enh/semi_seq.h>
 #include "avm_sammel.h"
 

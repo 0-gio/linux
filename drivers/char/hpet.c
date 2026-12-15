@@ -276,13 +276,8 @@ static int hpet_open(struct inode *inode, struct file *file)
 			}
 
 	if (!devp) {
-		char comm[TASK_COMM_LEN];
-
 		spin_unlock_irq(&hpet_lock);
 		mutex_unlock(&hpet_mutex);
-		pr_warn("hpet: No free device for process %d (comm=%s)\n",
-				task_pid_nr(current),
-				get_task_comm(comm, current));
 		return -EBUSY;
 	}
 

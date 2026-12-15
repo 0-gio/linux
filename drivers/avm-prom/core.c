@@ -93,6 +93,7 @@ int copy_wlan_dect_config2user(char *buffer, size_t bufferlen)
 			ret = written;
 			break;
 		}
+		pos += written;
 	}
 
 	filp_close(file, NULL);
