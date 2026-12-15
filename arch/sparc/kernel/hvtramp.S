@@ -16,6 +16,7 @@
 #include <asm/asi.h>
 #include <asm/pil.h>
 
+	__CPUINIT
 	.align		8
 	.globl		hv_cpu_startup, hv_cpu_startup_end
 
@@ -110,6 +111,7 @@ hv_cpu_startup:
 	sllx		%g5, THREAD_SHIFT, %g5
 	sub		%g5, (STACKFRAME_SZ + STACK_BIAS), %g5
 	add		%g6, %g5, %sp
+	mov		0, %fp
 
 	call		init_irqwork_curcpu
 	 nop

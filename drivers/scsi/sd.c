@@ -132,8 +132,8 @@ static const char *sd_cache_types[] = {
 };
 
 static ssize_t
-cache_type_store(struct device *dev, struct device_attribute *attr,
-		 const char *buf, size_t count)
+sd_store_cache_type(struct device *dev, struct device_attribute *attr,
+		    const char *buf, size_t count)
 {
 	int i, ct = -1, rcd, wce, sp;
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
@@ -199,18 +199,8 @@ cache_type_store(struct device *dev, struct device_attribute *attr,
 }
 
 static ssize_t
-manage_start_stop_show(struct device *dev, struct device_attribute *attr,
-		       char *buf)
-{
-	struct scsi_disk *sdkp = to_scsi_disk(dev);
-	struct scsi_device *sdp = sdkp->device;
-
-	return snprintf(buf, 20, "%u\n", sdp->manage_start_stop);
-}
-
-static ssize_t
-manage_start_stop_store(struct device *dev, struct device_attribute *attr,
-			const char *buf, size_t count)
+sd_store_manage_start_stop(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	struct scsi_device *sdp = sdkp->device;
@@ -222,19 +212,10 @@ manage_start_stop_store(struct device *dev, struct device_attribute *attr,
 
 	return count;
 }
-static DEVICE_ATTR_RW(manage_start_stop);
 
 static ssize_t
-allow_restart_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct scsi_disk *sdkp = to_scsi_disk(dev);
-
-	return snprintf(buf, 40, "%d\n", sdkp->device->allow_restart);
-}
-
-static ssize_t
-allow_restart_store(struct device *dev, struct device_attribute *attr,
-		    const char *buf, size_t count)
+sd_store_allow_restart(struct device *dev, struct device_attribute *attr,
+		       const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	struct scsi_device *sdp = sdkp->device;
@@ -249,30 +230,47 @@ allow_restart_store(struct device *dev, struct device_attribute *attr,
 
 	return count;
 }
-static DEVICE_ATTR_RW(allow_restart);
 
 static ssize_t
-cache_type_show(struct device *dev, struct device_attribute *attr, char *buf)
+sd_show_cache_type(struct device *dev, struct device_attribute *attr,
+		   char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	int ct = sdkp->RCD + 2*sdkp->WCE;
 
 	return snprintf(buf, 40, "%s\n", sd_cache_types[ct]);
 }
-static DEVICE_ATTR_RW(cache_type);
 
 static ssize_t
-FUA_show(struct device *dev, struct device_attribute *attr, char *buf)
+sd_show_fua(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
 	return snprintf(buf, 20, "%u\n", sdkp->DPOFUA);
 }
-static DEVICE_ATTR_RO(FUA);
 
 static ssize_t
-protection_type_show(struct device *dev, struct device_attribute *attr,
-		     char *buf)
+sd_show_manage_start_stop(struct device *dev, struct device_attribute *attr,
+			  char *buf)
+{
+	struct scsi_disk *sdkp = to_scsi_disk(dev);
+	struct scsi_device *sdp = sdkp->device;
+
+	return snprintf(buf, 20, "%u\n", sdp->manage_start_stop);
+}
+
+static ssize_t
+sd_show_allow_restart(struct device *dev, struct device_attribute *attr,
+		      char *buf)
+{
+	struct scsi_disk *sdkp = to_scsi_disk(dev);
+
+	return snprintf(buf, 40, "%d\n", sdkp->device->allow_restart);
+}
+
+static ssize_t
+sd_show_protection_type(struct device *dev, struct device_attribute *attr,
+			char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
@@ -280,8 +278,8 @@ protection_type_show(struct device *dev, struct device_attribute *attr,
 }
 
 static ssize_t
-protection_type_store(struct device *dev, struct device_attribute *attr,
-		      const char *buf, size_t count)
+sd_store_protection_type(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	unsigned int val;
@@ -300,11 +298,10 @@ protection_type_store(struct device *dev, struct device_attribute *attr,
 
 	return count;
 }
-static DEVICE_ATTR_RW(protection_type);
 
 static ssize_t
-protection_mode_show(struct device *dev, struct device_attribute *attr,
-		     char *buf)
+sd_show_protection_mode(struct device *dev, struct device_attribute *attr,
+			char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	struct scsi_device *sdp = sdkp->device;
@@ -323,26 +320,24 @@ protection_mode_show(struct device *dev, struct device_attribute *attr,
 
 	return snprintf(buf, 20, "%s%u\n", dix ? "dix" : "dif", dif);
 }
-static DEVICE_ATTR_RO(protection_mode);
 
 static ssize_t
-app_tag_own_show(struct device *dev, struct device_attribute *attr, char *buf)
+sd_show_app_tag_own(struct device *dev, struct device_attribute *attr,
+		    char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
 	return snprintf(buf, 20, "%u\n", sdkp->ATO);
 }
-static DEVICE_ATTR_RO(app_tag_own);
 
 static ssize_t
-thin_provisioning_show(struct device *dev, struct device_attribute *attr,
-		       char *buf)
+sd_show_thin_provisioning(struct device *dev, struct device_attribute *attr,
+			  char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
 	return snprintf(buf, 20, "%u\n", sdkp->lbpme);
 }
-static DEVICE_ATTR_RO(thin_provisioning);
 
 static const char *lbp_mode[] = {
 	[SD_LBP_FULL]		= "full",
@@ -354,8 +349,8 @@ static const char *lbp_mode[] = {
 };
 
 static ssize_t
-provisioning_mode_show(struct device *dev, struct device_attribute *attr,
-		       char *buf)
+sd_show_provisioning_mode(struct device *dev, struct device_attribute *attr,
+			  char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
@@ -363,8 +358,8 @@ provisioning_mode_show(struct device *dev, struct device_attribute *attr,
 }
 
 static ssize_t
-provisioning_mode_store(struct device *dev, struct device_attribute *attr,
-			const char *buf, size_t count)
+sd_store_provisioning_mode(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	struct scsi_device *sdp = sdkp->device;
@@ -390,11 +385,10 @@ provisioning_mode_store(struct device *dev, struct device_attribute *attr,
 
 	return count;
 }
-static DEVICE_ATTR_RW(provisioning_mode);
 
 static ssize_t
-max_medium_access_timeouts_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
+sd_show_max_medium_access_timeouts(struct device *dev,
+				   struct device_attribute *attr, char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
@@ -402,9 +396,9 @@ max_medium_access_timeouts_show(struct device *dev,
 }
 
 static ssize_t
-max_medium_access_timeouts_store(struct device *dev,
-				 struct device_attribute *attr, const char *buf,
-				 size_t count)
+sd_store_max_medium_access_timeouts(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	int err;
@@ -416,11 +410,10 @@ max_medium_access_timeouts_store(struct device *dev,
 
 	return err ? err : count;
 }
-static DEVICE_ATTR_RW(max_medium_access_timeouts);
 
 static ssize_t
-max_write_same_blocks_show(struct device *dev, struct device_attribute *attr,
-			   char *buf)
+sd_show_write_same_blocks(struct device *dev, struct device_attribute *attr,
+			  char *buf)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
@@ -428,8 +421,8 @@ max_write_same_blocks_show(struct device *dev, struct device_attribute *attr,
 }
 
 static ssize_t
-max_write_same_blocks_store(struct device *dev, struct device_attribute *attr,
-			    const char *buf, size_t count)
+sd_store_write_same_blocks(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 	struct scsi_device *sdp = sdkp->device;
@@ -458,29 +451,35 @@ max_write_same_blocks_store(struct device *dev, struct device_attribute *attr,
 
 	return count;
 }
-static DEVICE_ATTR_RW(max_write_same_blocks);
 
-static struct attribute *sd_disk_attrs[] = {
-	&dev_attr_cache_type.attr,
-	&dev_attr_FUA.attr,
-	&dev_attr_allow_restart.attr,
-	&dev_attr_manage_start_stop.attr,
-	&dev_attr_protection_type.attr,
-	&dev_attr_protection_mode.attr,
-	&dev_attr_app_tag_own.attr,
-	&dev_attr_thin_provisioning.attr,
-	&dev_attr_provisioning_mode.attr,
-	&dev_attr_max_write_same_blocks.attr,
-	&dev_attr_max_medium_access_timeouts.attr,
-	NULL,
+static struct device_attribute sd_disk_attrs[] = {
+	__ATTR(cache_type, S_IRUGO|S_IWUSR, sd_show_cache_type,
+	       sd_store_cache_type),
+	__ATTR(FUA, S_IRUGO, sd_show_fua, NULL),
+	__ATTR(allow_restart, S_IRUGO|S_IWUSR, sd_show_allow_restart,
+	       sd_store_allow_restart),
+	__ATTR(manage_start_stop, S_IRUGO|S_IWUSR, sd_show_manage_start_stop,
+	       sd_store_manage_start_stop),
+	__ATTR(protection_type, S_IRUGO|S_IWUSR, sd_show_protection_type,
+	       sd_store_protection_type),
+	__ATTR(protection_mode, S_IRUGO, sd_show_protection_mode, NULL),
+	__ATTR(app_tag_own, S_IRUGO, sd_show_app_tag_own, NULL),
+	__ATTR(thin_provisioning, S_IRUGO, sd_show_thin_provisioning, NULL),
+	__ATTR(provisioning_mode, S_IRUGO|S_IWUSR, sd_show_provisioning_mode,
+	       sd_store_provisioning_mode),
+	__ATTR(max_write_same_blocks, S_IRUGO|S_IWUSR,
+	       sd_show_write_same_blocks, sd_store_write_same_blocks),
+	__ATTR(max_medium_access_timeouts, S_IRUGO|S_IWUSR,
+	       sd_show_max_medium_access_timeouts,
+	       sd_store_max_medium_access_timeouts),
+	__ATTR_NULL,
 };
-ATTRIBUTE_GROUPS(sd_disk);
 
 static struct class sd_disk_class = {
 	.name		= "scsi_disk",
 	.owner		= THIS_MODULE,
 	.dev_release	= scsi_disk_release,
-	.dev_groups	= sd_disk_groups,
+	.dev_attrs	= sd_disk_attrs,
 };
 
 static const struct dev_pm_ops sd_pm_ops = {
@@ -505,16 +504,6 @@ static struct scsi_driver sd_template = {
 	.done			= sd_done,
 	.eh_action		= sd_eh_action,
 };
-
-/*
- * Dummy kobj_map->probe function.
- * The default ->probe function will call modprobe, which is
- * pointless as this module is already loaded.
- */
-static struct kobject *sd_default_probe(dev_t devt, int *partno, void *data)
-{
-	return NULL;
-}
 
 /*
  * Device no to disk mapping:
@@ -1399,9 +1388,13 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 	retval = -ENODEV;
 
 	if (scsi_block_when_processing_errors(sdp)) {
-		sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
-		retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
-					      sshdr);
+		/* == 20150928 AVM/WKR - STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/ 
+		/* == 20170208 AVM/VGJ - TUR wakes up suspended devices. Do it only if there is no media ==*/
+		retval = 0;
+		if (!sdkp->media_present) {
+			sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
+			retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES, sshdr);
+		}
 	}
 
 	/* failed to execute TUR, assume media not present */
@@ -1585,7 +1578,6 @@ static unsigned int sd_completed_bytes(struct scsi_cmnd *scmd)
 {
 	u64 start_lba = blk_rq_pos(scmd->request);
 	u64 end_lba = blk_rq_pos(scmd->request) + (scsi_bufflen(scmd) / 512);
-	u64 factor = scmd->device->sector_size / 512;
 	u64 bad_lba;
 	int info_valid;
 	/*
@@ -1607,9 +1599,16 @@ static unsigned int sd_completed_bytes(struct scsi_cmnd *scmd)
 	if (scsi_bufflen(scmd) <= scmd->device->sector_size)
 		return 0;
 
-	/* be careful ... don't want any overflows */
-	do_div(start_lba, factor);
-	do_div(end_lba, factor);
+	if (scmd->device->sector_size < 512) {
+		/* only legitimate sector_size here is 256 */
+		start_lba <<= 1;
+		end_lba <<= 1;
+	} else {
+		/* be careful ... don't want any overflows */
+		u64 factor = scmd->device->sector_size / 512;
+		do_div(start_lba, factor);
+		do_div(end_lba, factor);
+	}
 
 	/* The bad lba was reported incorrectly, we have no idea where
 	 * the error is.
@@ -2192,7 +2191,8 @@ got_data:
 	if (sector_size != 512 &&
 	    sector_size != 1024 &&
 	    sector_size != 2048 &&
-	    sector_size != 4096) {
+	    sector_size != 4096 &&
+	    sector_size != 256) {
 		sd_printk(KERN_NOTICE, sdkp, "Unsupported sector size %d.\n",
 			  sector_size);
 		/*
@@ -2243,6 +2243,8 @@ got_data:
 		sdkp->capacity <<= 2;
 	else if (sector_size == 1024)
 		sdkp->capacity <<= 1;
+	else if (sector_size == 256)
+		sdkp->capacity >>= 1;
 
 	blk_queue_physical_block_size(sdp->request_queue,
 				      sdkp->physical_block_size);
@@ -2679,11 +2681,6 @@ static void sd_read_write_same(struct scsi_disk *sdkp, unsigned char *buffer)
 
 static int sd_try_extended_inquiry(struct scsi_device *sdp)
 {
-	/* Attempt VPD inquiry if the device blacklist explicitly calls
-	 * for it.
-	 */
-	if (sdp->try_vpd_pages)
-		return 1;
 	/*
 	 * Although VPD inquiries can go to SCSI-2 type devices,
 	 * some USB ones crash on receiving them, and the pages
@@ -2973,7 +2970,7 @@ static int sd_probe(struct device *dev)
 	device_initialize(&sdkp->dev);
 	sdkp->dev.parent = dev;
 	sdkp->dev.class = &sd_disk_class;
-	dev_set_name(&sdkp->dev, "%s", dev_name(dev));
+	dev_set_name(&sdkp->dev, dev_name(dev));
 
 	if (device_add(&sdkp->dev))
 		goto out_free_index;
@@ -3012,10 +3009,8 @@ static int sd_probe(struct device *dev)
 static int sd_remove(struct device *dev)
 {
 	struct scsi_disk *sdkp;
-	dev_t devt;
 
 	sdkp = dev_get_drvdata(dev);
-	devt = disk_devt(sdkp->disk);
 	scsi_autopm_get_device(sdkp->device);
 
 	async_synchronize_full_domain(&scsi_sd_probe_domain);
@@ -3024,9 +3019,6 @@ static int sd_remove(struct device *dev)
 	device_del(&sdkp->dev);
 	del_gendisk(sdkp->disk);
 	sd_shutdown(dev);
-
-	blk_register_region(devt, SD_MINORS, NULL,
-			    sd_default_probe, NULL, NULL);
 
 	mutex_lock(&sd_ref_mutex);
 	dev_set_drvdata(dev, NULL);
@@ -3174,13 +3166,9 @@ static int __init init_sd(void)
 
 	SCSI_LOG_HLQUEUE(3, printk("init_sd: sd driver entry point\n"));
 
-	for (i = 0; i < SD_MAJORS; i++) {
-		if (register_blkdev(sd_major(i), "sd") != 0)
-			continue;
-		majors++;
-		blk_register_region(sd_major(i), SD_MINORS, NULL,
-				    sd_default_probe, NULL, NULL);
-	}
+	for (i = 0; i < SD_MAJORS; i++)
+		if (register_blkdev(sd_major(i), "sd") == 0)
+			majors++;
 
 	if (!majors)
 		return -ENODEV;
@@ -3239,10 +3227,8 @@ static void __exit exit_sd(void)
 
 	class_unregister(&sd_disk_class);
 
-	for (i = 0; i < SD_MAJORS; i++) {
-		blk_unregister_region(sd_major(i), SD_MINORS);
+	for (i = 0; i < SD_MAJORS; i++)
 		unregister_blkdev(sd_major(i), "sd");
-	}
 }
 
 module_init(init_sd);

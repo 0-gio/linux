@@ -305,6 +305,8 @@ static struct device_type csrow_attr_type = {
  *
  */
 
+#define EDAC_NR_CHANNELS	6
+
 DEVICE_CHANNEL(ch0_dimm_label, S_IRUGO | S_IWUSR,
 	channel_dimm_label_show, channel_dimm_label_store, 0);
 DEVICE_CHANNEL(ch1_dimm_label, S_IRUGO | S_IWUSR,
@@ -367,6 +369,9 @@ static int edac_create_csrow_object(struct mem_ctl_info *mci,
 				    struct csrow_info *csrow, int index)
 {
 	int err, chan;
+
+	if (csrow->nr_channels >= EDAC_NR_CHANNELS)
+		return -ENODEV;
 
 	csrow->dev.type = &csrow_attr_type;
 	csrow->dev.bus = mci->bus;
@@ -677,7 +682,7 @@ static ssize_t mci_sdram_scrub_rate_store(struct device *dev,
 	unsigned long bandwidth = 0;
 	int new_bw = 0;
 
-	if (kstrtoul(data, 10, &bandwidth) < 0)
+	if (strict_strtoul(data, 10, &bandwidth) < 0)
 		return -EINVAL;
 
 	new_bw = mci->set_sdram_scrub_rate(mci, bandwidth);
@@ -906,7 +911,7 @@ int __init edac_debugfs_init(void)
 	return 0;
 }
 
-void edac_debugfs_exit(void)
+void __exit edac_debugfs_exit(void)
 {
 	debugfs_remove(edac_debugfs);
 }
@@ -1168,7 +1173,7 @@ int __init edac_mc_sysfs_init(void)
 	return err;
 }
 
-void edac_mc_sysfs_exit(void)
+void __exit edac_mc_sysfs_exit(void)
 {
 	device_unregister(mci_pdev);
 	edac_put_sysfs_subsys();

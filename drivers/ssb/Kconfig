@@ -138,7 +138,7 @@ config SSB_DRIVER_MIPS
 
 config SSB_SFLASH
 	bool "SSB serial flash support"
-	depends on SSB_DRIVER_MIPS
+	depends on SSB_DRIVER_MIPS && BROKEN
 	default y
 
 # Assumption: We are on embedded, if we compile the MIPS core.

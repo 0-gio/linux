@@ -14,6 +14,11 @@
     but WITHOUT ANY WARRANTY; without even the implied warranty of
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+
 */
 /*
 Driver: dt2817
@@ -33,8 +38,9 @@ Configuration options:
   [0] - I/O port base base address
 */
 
-#include <linux/module.h>
 #include "../comedidev.h"
+
+#include <linux/ioport.h>
 
 #define DT2817_SIZE 5
 
@@ -43,26 +49,28 @@ Configuration options:
 
 static int dt2817_dio_insn_config(struct comedi_device *dev,
 				  struct comedi_subdevice *s,
-				  struct comedi_insn *insn,
-				  unsigned int *data)
+				  struct comedi_insn *insn, unsigned int *data)
 {
-	unsigned int chan = CR_CHAN(insn->chanspec);
-	unsigned int oe = 0;
-	unsigned int mask;
-	int ret;
+	int mask;
+	int chan;
+	int oe = 0;
 
+	if (insn->n != 1)
+		return -EINVAL;
+
+	chan = CR_CHAN(insn->chanspec);
 	if (chan < 8)
-		mask = 0x000000ff;
+		mask = 0xff;
 	else if (chan < 16)
-		mask = 0x0000ff00;
+		mask = 0xff00;
 	else if (chan < 24)
-		mask = 0x00ff0000;
+		mask = 0xff0000;
 	else
 		mask = 0xff000000;
-
-	ret = comedi_dio_insn_config(dev, s, insn, data, mask);
-	if (ret)
-		return ret;
+	if (data[0])
+		s->io_bits |= mask;
+	else
+		s->io_bits &= ~mask;
 
 	if (s->io_bits & 0x000000ff)
 		oe |= 0x1;
@@ -75,7 +83,7 @@ static int dt2817_dio_insn_config(struct comedi_device *dev,
 
 	outb(oe, dev->iobase + DT2817_CR);
 
-	return insn->n;
+	return 1;
 }
 
 static int dt2817_dio_insn_bits(struct comedi_device *dev,

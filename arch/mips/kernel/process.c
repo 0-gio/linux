@@ -42,6 +42,9 @@
 #include <asm/inst.h>
 #include <asm/stacktrace.h>
 
+/*--- #define STACK_TRC(args...) printk(KERN_INFO args) ---*/
+#define STACK_TRC(args...)
+
 #ifdef CONFIG_HOTPLUG_CPU
 void arch_cpu_idle_dead(void)
 {
@@ -60,9 +63,6 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 
 	/* New thread loses kernel privileges. */
 	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
-#ifdef CONFIG_64BIT
-	status |= test_thread_flag(TIF_32BIT_REGS) ? 0 : ST0_FR;
-#endif
 	status |= KU_USER;
 	regs->cp0_status = status;
 	clear_used_math();
@@ -201,12 +201,9 @@ int dump_task_fpu(struct task_struct *t, elf_fpregset_t *fpr)
 	return 1;
 }
 
-#ifdef CONFIG_CC_STACKPROTECTOR
-#include <linux/stackprotector.h>
-unsigned long __stack_chk_guard __read_mostly;
-EXPORT_SYMBOL(__stack_chk_guard);
-#endif
-
+/*
+ *
+ */
 struct mips_frame_info {
 	void		*func;
 	unsigned long	func_size;
@@ -478,7 +475,7 @@ static int __init frame_info_init(void)
 	 * thread_saved_pc() and get_wchan() are not reliable.
 	 */
 	if (schedule_mfi.pc_offset < 0)
-		printk("Can't analyze schedule() prologue at %p\n", schedule);
+		printk(KERN_WARNING "Can't analyze schedule() prologue at %p\n", schedule);
 
 	return 0;
 }
@@ -565,11 +562,14 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 		 * same value.
 		 */
 		pc = pc != *ra ? *ra : 0;
-	else
+	else {
 		pc = ((unsigned long *)(*sp))[info.pc_offset];
+		STACK_TRC("%s %d: pc %lx pc_offset = %d\n", __FUNCTION__, __LINE__, pc, info.pc_offset);
+	}
 
 	*sp += info.frame_size;
 	*ra = 0;
+	STACK_TRC("%s %d: %lx %d\n", __FUNCTION__, __LINE__, pc, __kernel_text_address(pc));
 	return __kernel_text_address(pc) ? pc : 0;
 }
 EXPORT_SYMBOL(unwind_stack_by_address);

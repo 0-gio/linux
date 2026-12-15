@@ -306,51 +306,16 @@ static inline void skb_dst_force(struct sk_buff *skb)
 	}
 }
 
-/**
- * dst_hold_safe - Take a reference on a dst if possible
- * @dst: pointer to dst entry
- *
- * This helper returns false if it could not safely
- * take a reference on a dst.
- */
-static inline bool dst_hold_safe(struct dst_entry *dst)
-{
-	if (dst->flags & DST_NOCACHE)
-		return atomic_inc_not_zero(&dst->__refcnt);
-	dst_hold(dst);
-	return true;
-}
-
-/**
- * skb_dst_force_safe - makes sure skb dst is refcounted
- * @skb: buffer
- *
- * If dst is not yet refcounted and not destroyed, grab a ref on it.
- */
-static inline void skb_dst_force_safe(struct sk_buff *skb)
-{
-	if (skb_dst_is_noref(skb)) {
-		struct dst_entry *dst = skb_dst(skb);
-
-		if (!dst_hold_safe(dst))
-			dst = NULL;
-
-		skb->_skb_refdst = (unsigned long)dst;
-	}
-}
-
 
 /**
  *	__skb_tunnel_rx - prepare skb for rx reinsert
  *	@skb: buffer
  *	@dev: tunnel device
- *	@net: netns for packet i/o
  *
  *	After decapsulation, packet is going to re-enter (netif_rx()) our stack,
  *	so make some cleanups. (no accounting done)
  */
-static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
-				   struct net *net)
+static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev)
 {
 	skb->dev = dev;
 
@@ -362,7 +327,8 @@ static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
 	if (!skb->l4_rxhash)
 		skb->rxhash = 0;
 	skb_set_queue_mapping(skb, 0);
-	skb_scrub_packet(skb, !net_eq(net, dev_net(dev)));
+	skb_dst_drop(skb);
+	nf_reset(skb);
 }
 
 /**
@@ -374,13 +340,12 @@ static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
  *	so make some cleanups, and perform accounting.
  *	Note: this accounting is not SMP safe.
  */
-static inline void skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
-				 struct net *net)
+static inline void skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev)
 {
 	/* TODO : stats should be SMP safe */
 	dev->stats.rx_packets++;
 	dev->stats.rx_bytes += skb->len;
-	__skb_tunnel_rx(skb, dev, net);
+	__skb_tunnel_rx(skb, dev);
 }
 
 /* Children define the path of the packet through the
@@ -501,30 +466,22 @@ extern void		dst_init(void);
 /* Flags for xfrm_lookup flags argument. */
 enum {
 	XFRM_LOOKUP_ICMP = 1 << 0,
-	XFRM_LOOKUP_QUEUE = 1 << 1,
-	XFRM_LOOKUP_KEEP_DST_REF = 1 << 2,
 };
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline struct dst_entry *xfrm_lookup(struct net *net,
-					    struct dst_entry *dst_orig,
-					    const struct flowi *fl, struct sock *sk,
-					    int flags)
+static inline struct dst_entry *xfrm_lookup(
+					struct net *net __maybe_unused,
+					struct dst_entry *dst_orig,
+					const struct flowi *fl __maybe_unused,
+					struct sock *sk __maybe_unused,
+					int flags __maybe_unused)
 {
 	return dst_orig;
-}
+} 
 
-static inline struct dst_entry *xfrm_lookup_route(struct net *net,
-						  struct dst_entry *dst_orig,
-						  const struct flowi *fl,
-						  struct sock *sk,
-						  int flags)
-{
-	return dst_orig;
-}
-
-static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)
+static inline struct xfrm_state *dst_xfrm(
+				const struct dst_entry *dst __maybe_unused)
 {
 	return NULL;
 }
@@ -533,10 +490,6 @@ static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)
 extern struct dst_entry *xfrm_lookup(struct net *net, struct dst_entry *dst_orig,
 				     const struct flowi *fl, struct sock *sk,
 				     int flags);
-
-struct dst_entry *xfrm_lookup_route(struct net *net, struct dst_entry *dst_orig,
-				    const struct flowi *fl, struct sock *sk,
-				    int flags);
 
 /* skb attached with this dst needs transformation if dst->xfrm is valid */
 static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)

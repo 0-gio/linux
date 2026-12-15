@@ -60,9 +60,9 @@ extern pmd_t *page_check_address_pmd(struct page *page,
 #define HPAGE_PMD_NR (1<<HPAGE_PMD_ORDER)
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
-#define HPAGE_PMD_SHIFT PMD_SHIFT
-#define HPAGE_PMD_SIZE	((1UL) << HPAGE_PMD_SHIFT)
-#define HPAGE_PMD_MASK	(~(HPAGE_PMD_SIZE - 1))
+#define HPAGE_PMD_SHIFT HPAGE_SHIFT
+#define HPAGE_PMD_MASK HPAGE_MASK
+#define HPAGE_PMD_SIZE HPAGE_SIZE
 
 extern bool is_vma_temporary_stack(struct vm_area_struct *vma);
 
@@ -92,6 +92,13 @@ extern bool is_vma_temporary_stack(struct vm_area_struct *vma);
 #endif /* CONFIG_DEBUG_VM */
 
 extern unsigned long transparent_hugepage_flags;
+extern int copy_pte_range(struct mm_struct *dst_mm, struct mm_struct *src_mm,
+			  pmd_t *dst_pmd, pmd_t *src_pmd,
+			  struct vm_area_struct *vma,
+			  unsigned long addr, unsigned long end);
+extern int handle_pte_fault(struct mm_struct *mm,
+			    struct vm_area_struct *vma, unsigned long address,
+			    pte_t *pte, pmd_t *pmd, unsigned int flags);
 extern int split_huge_page_to_list(struct page *page, struct list_head *list);
 static inline int split_huge_page(struct page *page)
 {
@@ -116,7 +123,7 @@ extern void __split_huge_page_pmd(struct vm_area_struct *vma,
 	} while (0)
 extern void split_huge_page_pmd_mm(struct mm_struct *mm, unsigned long address,
 		pmd_t *pmd);
-#if HPAGE_PMD_ORDER >= MAX_ORDER
+#if HPAGE_PMD_ORDER > MAX_ORDER
 #error "hugepages can't be allocated by the buddy allocator"
 #endif
 extern int hugepage_madvise(struct vm_area_struct *vma,
@@ -167,11 +174,12 @@ extern int do_huge_pmd_numa_page(struct mm_struct *mm, struct vm_area_struct *vm
 
 #define transparent_hugepage_flags 0UL
 static inline int
-split_huge_page_to_list(struct page *page, struct list_head *list)
+split_huge_page_to_list(struct page *page __maybe_unused,
+			struct list_head *list __maybe_unused)
 {
 	return 0;
 }
-static inline int split_huge_page(struct page *page)
+static inline int split_huge_page(struct page *page __maybe_unused)
 {
 	return 0;
 }
@@ -181,26 +189,33 @@ static inline int split_huge_page(struct page *page)
 	do { } while (0)
 #define split_huge_page_pmd_mm(__mm, __address, __pmd)	\
 	do { } while (0)
-static inline int hugepage_madvise(struct vm_area_struct *vma,
-				   unsigned long *vm_flags, int advice)
+/*  #define compound_trans_head(page) compound_head(page)  bei patch von 3.10.28 auf 3.10.73 entfernt */
+static inline int hugepage_madvise(struct vm_area_struct *vma __maybe_unused,
+				   unsigned long *vm_flags __maybe_unused,
+				   int advice __maybe_unused)
 {
 	BUG();
 	return 0;
 }
-static inline void vma_adjust_trans_huge(struct vm_area_struct *vma,
-					 unsigned long start,
-					 unsigned long end,
-					 long adjust_next)
+static inline void vma_adjust_trans_huge(struct vm_area_struct *vma
+					 __maybe_unused,
+					 unsigned long start __maybe_unused,
+					 unsigned long end __maybe_unused,
+					 long adjust_next __maybe_unused)
 {
 }
-static inline int pmd_trans_huge_lock(pmd_t *pmd,
-				      struct vm_area_struct *vma)
+static inline int pmd_trans_huge_lock(pmd_t *pmd __maybe_unused,
+				      struct vm_area_struct *vma __maybe_unused)
 {
 	return 0;
 }
 
-static inline int do_huge_pmd_numa_page(struct mm_struct *mm, struct vm_area_struct *vma,
-					unsigned long addr, pmd_t pmd, pmd_t *pmdp)
+static inline int do_huge_pmd_numa_page(struct mm_struct *mm __maybe_unused,
+					struct vm_area_struct *vma
+					__maybe_unused,
+					unsigned long addr __maybe_unused,
+					pmd_t pmd __maybe_unused,
+					pmd_t *pmdp __maybe_unused)
 {
 	return 0;
 }

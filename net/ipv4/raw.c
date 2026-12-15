@@ -218,10 +218,8 @@ static void raw_err(struct sock *sk, struct sk_buff *skb, u32 info)
 
 	if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED)
 		ipv4_sk_update_pmtu(skb, sk, info);
-	else if (type == ICMP_REDIRECT) {
+	else if (type == ICMP_REDIRECT)
 		ipv4_sk_redirect(skb, sk);
-		return;
-	}
 
 	/* Report error on raw socket, if:
 	   1. User requested ip_recverr.
@@ -521,17 +519,10 @@ static int raw_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 	ipc.tx_flags = 0;
 	ipc.oif = sk->sk_bound_dev_if;
 
-#ifdef CONFIG_TI_META_DATA
-    /* Initialize the meta-data field */
-    ipc.ti_meta_info = 0;
-#endif 
-
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sock_net(sk), msg, &ipc);
-		if (unlikely(err)) {
-			kfree(ipc.opt);
+		if (err)
 			goto out;
-		}
 		if (ipc.opt)
 			free = 1;
 	}
@@ -995,7 +986,7 @@ static void raw_sock_seq_show(struct seq_file *seq, struct sock *sp, int i)
 	      srcp  = inet->inet_num;
 
 	seq_printf(seq, "%4d: %08X:%04X %08X:%04X"
-		" %02X %08X:%08X %02X:%08lX %08X %5u %8d %lu %d %pK %d\n",
+		" %02X %08X:%08X %02X:%08lX %08X %5d %8d %lu %d %pK %d\n",
 		i, src, srcp, dest, destp, sp->sk_state,
 		sk_wmem_alloc_get(sp),
 		sk_rmem_alloc_get(sp),

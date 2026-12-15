@@ -20,10 +20,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014, 2017.
-Changed/modified portions - Copyright (c) 2014-2017, Intel Corporation.
-*/
 #include <linux/module.h>
 #include <linux/tty.h>
 #include <linux/tty_flip.h>
@@ -53,6 +49,12 @@ static DEFINE_MUTEX(port_mutex);
 static struct lock_class_key port_lock_key;
 
 #define HIGH_BITS_OFFSET	((sizeof(long)-sizeof(int))*8)
+
+#ifdef CONFIG_SERIAL_CORE_CONSOLE
+#define uart_console(port)	((port)->cons && (port)->cons->index == (port)->line)
+#else
+#define uart_console(port)	(0)
+#endif
 
 static void uart_change_speed(struct tty_struct *tty, struct uart_state *state,
 					struct ktermios *old_termios);
@@ -493,6 +495,25 @@ static void uart_flush_chars(struct tty_struct *tty)
 {
 	uart_start(tty);
 }
+
+#if defined(CONFIG_AVM_ENHANCED) 
+static unsigned int enable_avm_console;
+static int uart_avm_console(struct tty_struct *tty) {
+
+	struct uart_state *state = tty->driver_data;
+	struct uart_port *port = state->uart_port;
+
+    if (port->cons) {
+        if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
+            if (enable_avm_console)
+                return 0;
+            else
+                return 1;
+        }
+    }
+    return 0;
+}
+#endif
 
 static int uart_write(struct tty_struct *tty,
 					const unsigned char *buf, int count)
@@ -1388,7 +1409,9 @@ static void uart_wait_until_sent(struct tty_struct *tty, int timeout)
 	struct uart_port *port = state->uart_port;
 	unsigned long char_time, expire;
 
-	if (port->type == PORT_UNKNOWN || port->fifosize == 0)
+	// AVM/TKL: Ikanos disabled timeout update for VX185. Workaround,
+	//          should be fixed in 8250_core
+	if (port->type == PORT_UNKNOWN || port->timeout < HZ/50 || port->fifosize == 0)
 		return;
 
 	/*
@@ -1626,7 +1649,6 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 	char stat_buf[32];
 	unsigned int status;
 	int mmio;
-	int j;
 
 	if (!uport)
 		return;
@@ -1694,14 +1716,6 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 		seq_puts(m, stat_buf);
 	}
 	seq_putc(m, '\n');
-    seq_printf(m, "Rx histogram (num of bytes read from fifo): \n");
-    if (uport->irq == 8)
-    {
-        for (j=0;j<16;j++)
-        {
-            seq_printf(m,"%d bytes: %d\n",j+1,uport->histogram_RX_stats[j]);
-        }
-    }
 #undef STATBIT
 #undef INFOBIT
 }
@@ -2100,6 +2114,7 @@ uart_report_port(struct uart_driver *drv, struct uart_port *port)
 			 "I/O 0x%lx offset 0x%x", port->iobase, port->hub6);
 		break;
 	case UPIO_MEM:
+	case UPIO_MEM16:
 	case UPIO_MEM32:
 	case UPIO_AU:
 	case UPIO_TSI:
@@ -2111,12 +2126,12 @@ uart_report_port(struct uart_driver *drv, struct uart_port *port)
 		break;
 	}
 
-	printk(KERN_INFO "%s%s%s%d at %s (irq = %d, base_baud = %d) is a %s\n",
+	printk(KERN_INFO "%s%s%s%d at %s (irq = %d) is a %s\n",
 	       port->dev ? dev_name(port->dev) : "",
 	       port->dev ? ": " : "",
 	       drv->dev_name,
 	       drv->tty_driver->name_base + port->line,
-	       address, port->irq, port->uartclk / 16, uart_type(port));
+	       address, port->irq, uart_type(port));
 }
 
 static void
@@ -2281,6 +2296,9 @@ static const struct tty_operations uart_ops = {
 	.poll_init	= uart_poll_init,
 	.poll_get_char	= uart_poll_get_char,
 	.poll_put_char	= uart_poll_put_char,
+#endif
+#if defined(CONFIG_AVM_ENHANCED)
+    .is_avm_console    = uart_avm_console,
 #endif
 };
 
@@ -2721,6 +2739,7 @@ int uart_match_port(struct uart_port *port1, struct uart_port *port2)
 		return (port1->iobase == port2->iobase) &&
 		       (port1->hub6   == port2->hub6);
 	case UPIO_MEM:
+	case UPIO_MEM16:
 	case UPIO_MEM32:
 	case UPIO_AU:
 	case UPIO_TSI:
@@ -2803,6 +2822,14 @@ void uart_insert_char(struct uart_port *port, unsigned int status,
 		 unsigned int overrun, unsigned int ch, unsigned int flag)
 {
 	struct tty_port *tport = &port->state->port;
+
+#if defined(CONFIG_AVM_ENHANCED) 
+    if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
+        if (ch == 0xD) {
+            enable_avm_console = 1;
+        }
+    }
+#endif
 
 	if ((status & port->ignore_status_mask & ~overrun) == 0)
 		if (tty_insert_flip_char(tport, ch, flag) == 0)

@@ -1,5 +1,3 @@
-# Includes Intel Corporation's changes/modifications dated: 2014.
-# Changed/modified portions - Copyright © 2014, Intel Corporation.
 #
 # Sensor device configuration
 #
@@ -9,56 +7,6 @@ menu "I2C Hardware Bus support"
 
 comment "PC SMBus host controller drivers"
 	depends on PCI
-
-config I2C_AVALANCHE
-	tristate "TI I2C Controller"
-	depends on  ARCH_AVALANCHE  && I2C 
-	default y
-	select I2C_ALGOAVALANCHE
-	help
-	  If you say yes to this option, support will be included for the
-	  built-in I2C interface on the Texas Instruments I2C controller.
-
-	  This driver can also be built as a module.  If so, the module
-	  will be called  avalanche-i2c-bus.
-
-config I2C_DMA_AVALANCHE
-	tristate "Intel I2C_DMA Controller"
-	depends on ARCH_AVALANCHE  && I2C_AVALANCHE && I2C 
-	default y
-	help
-	  If you say yes to this option, support will be included for the
-	  built-in I2C interface on the Intel I2C controller.
-
-	  This driver can also be built as a module.  If so, the module
-	  will be called  avalanche-i2c-dma-bus (P6 only, silicon stepping C0 and above). 
-
-config I2C_AVALANCHE_FORCE_POLLED_MODE
-    int "Force Polled Mode (0 or 1)"
-    default 0  
-    depends on I2C_AVALANCHE
-	help
-	  Set 1 for Polling mode
-	  Set 0 for Interrupt mode
-
-config I2C_AVALANCHE_CLOCK
-    int "Clock frequency (1000Hz to 400000Hz)"
-    default 400000
-    depends on I2C_AVALANCHE
-	help
-	  This Driver supports 100KHz(standard mode ),400KHz(Fast mode),
-	  Value as low as 1000Hz(1KHz) to 400000Hz(400KHz)is allowed to support
-	  the slower devices.
-
-config I2C_AVALANCHE_SPIKE_FILTER
-    int "Sampling  (0 to 7 clocks)"
-    default 0
-    depends on I2C_AVALANCHE
-	help
-	  For noisy environments, selectable spike filtering is available for 
-	  IIC data and clock signals.The spike filter evaluates the incoming 
-	  signal for a selected number of chip clocks Signal stability can be 
-	  evaluated for up to eight chip clock cycles <Range: 0 to 7>
 
 config I2C_ALI1535
 	tristate "ALI 1535"
@@ -161,19 +109,15 @@ config I2C_I801
 	    Avoton (SOC)
 	    Wellsburg (PCH)
 	    Coleto Creek (PCH)
-	    Wildcat Point (PCH)
 	    Wildcat Point-LP (PCH)
 	    BayTrail (SOC)
-	    Sunrise Point-H (PCH)
-	    Sunrise Point-LP (PCH)
-	    Lewisburg (PCH)
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-i801.
 
 config I2C_ISCH
 	tristate "Intel SCH SMBus 1.0"
-	depends on PCI
+	depends on PCI && GENERIC_HARDIRQS
 	select LPC_SCH
 	help
 	  Say Y here if you want to use SMBus controller on the Intel SCH
@@ -209,7 +153,6 @@ config I2C_PIIX4
 	    ATI SB700/SP5100
 	    ATI SB800
 	    AMD Hudson-2
-	    AMD ML
 	    AMD CZ
 	    Serverworks OSB4
 	    Serverworks CSB5
@@ -434,7 +377,7 @@ config I2C_CBUS_GPIO
 
 config I2C_CPM
 	tristate "Freescale CPM1 or CPM2 (MPC8xx/826x)"
-	depends on CPM1 || CPM2
+	depends on (CPM1 || CPM2) && OF_I2C
 	help
 	  This supports the use of the I2C interface on Freescale
 	  processors with CPM1 or CPM2.
@@ -444,7 +387,7 @@ config I2C_CPM
 
 config I2C_DAVINCI
 	tristate "DaVinci I2C driver"
-	depends on ARCH_DAVINCI || ARCH_KEYSTONE
+	depends on ARCH_DAVINCI
 	help
 	  Support for TI DaVinci I2C controller driver.
 
@@ -535,6 +478,16 @@ config I2C_IMX
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-imx.
 
+config I2C_INTEL_MID
+	tristate "Intel Moorestown/Medfield Platform I2C controller"
+	depends on PCI
+	help
+	  Say Y here if you have an Intel Moorestown/Medfield platform I2C
+	  controller.
+
+	  This support is also available as a module. If so, the module
+	  will be called i2c-intel-mid.
+
 config I2C_IOP3XX
 	tristate "Intel IOPx3xx and IXP4xx on-chip I2C interface"
 	depends on ARCH_IOP32X || ARCH_IOP33X || ARCH_IXP4XX || ARCH_IOP13XX
@@ -544,16 +497,6 @@ config I2C_IOP3XX
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-iop3xx.
-
-config I2C_KEMPLD
-	tristate "Kontron COM I2C Controller"
-	depends on MFD_KEMPLD
-	help
-	  This enables support for the I2C bus interface on some Kontron ETX
-	  and COMexpress (ETXexpress) modules.
-
-	  This driver can also be built as a module. If so, the module
-	  will be called i2c-kempld.
 
 config I2C_MPC
 	tristate "MPC107/824x/85xx/512x/52xx/83xx/86xx"
@@ -568,11 +511,10 @@ config I2C_MPC
 
 config I2C_MV64XXX
 	tristate "Marvell mv64xxx I2C Controller"
-	depends on (MV64X60 || PLAT_ORION || ARCH_SUNXI)
+	depends on (MV64X60 || PLAT_ORION)
 	help
 	  If you say yes to this option, support will be included for the
 	  built-in I2C interface on the Marvell 64xxx line of host bridges.
-	  This driver is also used for Allwinner SoCs I2C controllers.
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-mv64xxx.
@@ -605,6 +547,7 @@ config I2C_NUC900
 
 config I2C_OCORES
 	tristate "OpenCores I2C Controller"
+	depends on GENERIC_HARDIRQS
 	help
 	  If you say yes to this option, support will be included for the
 	  OpenCores I2C controller. For details see
@@ -746,7 +689,7 @@ config I2C_SIMTEC
 
 config I2C_SIRF
 	tristate "CSR SiRFprimaII I2C interface"
-	depends on ARCH_SIRF
+	depends on ARCH_PRIMA2
 	help
 	  If you say yes to this option, support will be included for the
 	  CSR SiRFprimaII I2C interface.
@@ -785,19 +728,9 @@ config I2C_VERSATILE
 	  This driver can also be built as a module.  If so, the module
 	  will be called i2c-versatile.
 
-config I2C_WMT
-	tristate "Wondermedia WM8xxx SoC I2C bus support"
-	depends on ARCH_VT8500
-	help
-	  Say yes if you want to support the I2C bus on Wondermedia 8xxx-series
-	  SoCs.
-
-	  This driver can also be built as a module. If so, the module will be
-	  called i2c-wmt.
-
 config I2C_OCTEON
 	tristate "Cavium OCTEON I2C bus support"
-	depends on CAVIUM_OCTEON_SOC
+	depends on CPU_CAVIUM_OCTEON
 	help
 	  Say yes if you want to support the I2C serial bus on Cavium
 	  OCTEON SOC.
@@ -849,7 +782,7 @@ config I2C_DIOLAN_U2C
 
 config I2C_PARPORT
 	tristate "Parallel port adapter"
-	depends on PARPORT
+	depends on PARPORT && GENERIC_HARDIRQS
 	select I2C_ALGOBIT
 	select I2C_SMBUS
 	help
@@ -874,6 +807,7 @@ config I2C_PARPORT
 
 config I2C_PARPORT_LIGHT
 	tristate "Parallel port adapter (light)"
+	depends on GENERIC_HARDIRQS
 	select I2C_ALGOBIT
 	select I2C_SMBUS
 	help

@@ -42,6 +42,8 @@ void disable_cpuidle(void)
 	off = 1;
 }
 
+static int __cpuidle_register_device(struct cpuidle_device *dev);
+
 /**
  * cpuidle_play_dead - cpu off-lining
  *
@@ -279,7 +281,7 @@ static void poll_idle_init(struct cpuidle_driver *drv) {}
  */
 int cpuidle_enable_device(struct cpuidle_device *dev)
 {
-	int ret;
+	int ret, i;
 	struct cpuidle_driver *drv;
 
 	if (!dev)
@@ -293,11 +295,14 @@ int cpuidle_enable_device(struct cpuidle_device *dev)
 	if (!drv || !cpuidle_curr_governor)
 		return -EIO;
 
-	if (!dev->registered)
-		return -EINVAL;
-
 	if (!dev->state_count)
 		dev->state_count = drv->state_count;
+
+	if (dev->registered == 0) {
+		ret = __cpuidle_register_device(dev);
+		if (ret)
+			return ret;
+	}
 
 	poll_idle_init(drv);
 
@@ -308,6 +313,12 @@ int cpuidle_enable_device(struct cpuidle_device *dev)
 	if (cpuidle_curr_governor->enable &&
 	    (ret = cpuidle_curr_governor->enable(drv, dev)))
 		goto fail_sysfs;
+
+	for (i = 0; i < dev->state_count; i++) {
+		dev->states_usage[i].usage = 0;
+		dev->states_usage[i].time = 0;
+	}
+	dev->last_residency = 0;
 
 	smp_wmb();
 
@@ -352,25 +363,6 @@ void cpuidle_disable_device(struct cpuidle_device *dev)
 
 EXPORT_SYMBOL_GPL(cpuidle_disable_device);
 
-static void __cpuidle_unregister_device(struct cpuidle_device *dev)
-{
-	struct cpuidle_driver *drv = cpuidle_get_cpu_driver(dev);
-
-	list_del(&dev->device_list);
-	per_cpu(cpuidle_devices, dev->cpu) = NULL;
-	module_put(drv->owner);
-
-	dev->registered = 0;
-}
-
-static int __cpuidle_device_init(struct cpuidle_device *dev)
-{
-	memset(dev->states_usage, 0, sizeof(dev->states_usage));
-	dev->last_residency = 0;
-
-	return 0;
-}
-
 /**
  * __cpuidle_register_device - internal register function called before register
  * and enable routines
@@ -388,15 +380,24 @@ static int __cpuidle_register_device(struct cpuidle_device *dev)
 
 	per_cpu(cpuidle_devices, dev->cpu) = dev;
 	list_add(&dev->device_list, &cpuidle_detected_devices);
+	ret = cpuidle_add_sysfs(dev);
+	if (ret)
+		goto err_sysfs;
 
 	ret = cpuidle_coupled_register_device(dev);
-	if (ret) {
-		__cpuidle_unregister_device(dev);
-		return ret;
-	}
+	if (ret)
+		goto err_coupled;
 
 	dev->registered = 1;
 	return 0;
+
+err_coupled:
+	cpuidle_remove_sysfs(dev);
+err_sysfs:
+	list_del(&dev->device_list);
+	per_cpu(cpuidle_devices, dev->cpu) = NULL;
+	module_put(drv->owner);
+	return ret;
 }
 
 /**
@@ -405,44 +406,25 @@ static int __cpuidle_register_device(struct cpuidle_device *dev)
  */
 int cpuidle_register_device(struct cpuidle_device *dev)
 {
-	int ret = -EBUSY;
+	int ret;
 
 	if (!dev)
 		return -EINVAL;
 
 	mutex_lock(&cpuidle_lock);
 
-	if (dev->registered)
-		goto out_unlock;
+	if ((ret = __cpuidle_register_device(dev))) {
+		mutex_unlock(&cpuidle_lock);
+		return ret;
+	}
 
-	ret = __cpuidle_device_init(dev);
-	if (ret)
-		goto out_unlock;
-
-	ret = __cpuidle_register_device(dev);
-	if (ret)
-		goto out_unlock;
-
-	ret = cpuidle_add_sysfs(dev);
-	if (ret)
-		goto out_unregister;
-
-	ret = cpuidle_enable_device(dev);
-	if (ret)
-		goto out_sysfs;
-
+	cpuidle_enable_device(dev);
 	cpuidle_install_idle_handler();
 
-out_unlock:
 	mutex_unlock(&cpuidle_lock);
 
-	return ret;
+	return 0;
 
-out_sysfs:
-	cpuidle_remove_sysfs(dev);
-out_unregister:
-	__cpuidle_unregister_device(dev);
-	goto out_unlock;
 }
 
 EXPORT_SYMBOL_GPL(cpuidle_register_device);
@@ -453,7 +435,9 @@ EXPORT_SYMBOL_GPL(cpuidle_register_device);
  */
 void cpuidle_unregister_device(struct cpuidle_device *dev)
 {
-	if (!dev || dev->registered == 0)
+	struct cpuidle_driver *drv = cpuidle_get_cpu_driver(dev);
+
+	if (dev->registered == 0)
 		return;
 
 	cpuidle_pause_and_lock();
@@ -461,12 +445,14 @@ void cpuidle_unregister_device(struct cpuidle_device *dev)
 	cpuidle_disable_device(dev);
 
 	cpuidle_remove_sysfs(dev);
-
-	__cpuidle_unregister_device(dev);
+	list_del(&dev->device_list);
+	per_cpu(cpuidle_devices, dev->cpu) = NULL;
 
 	cpuidle_coupled_unregister_device(dev);
 
 	cpuidle_resume_and_unlock();
+
+	module_put(drv->owner);
 }
 
 EXPORT_SYMBOL_GPL(cpuidle_unregister_device);
@@ -483,7 +469,7 @@ void cpuidle_unregister(struct cpuidle_driver *drv)
 	int cpu;
 	struct cpuidle_device *device;
 
-	for_each_cpu(cpu, drv->cpumask) {
+	for_each_possible_cpu(cpu) {
 		device = &per_cpu(cpuidle_dev, cpu);
 		cpuidle_unregister_device(device);
 	}
@@ -515,7 +501,7 @@ int cpuidle_register(struct cpuidle_driver *drv,
 		return ret;
 	}
 
-	for_each_cpu(cpu, drv->cpumask) {
+	for_each_possible_cpu(cpu) {
 		device = &per_cpu(cpuidle_dev, cpu);
 		device->cpu = cpu;
 

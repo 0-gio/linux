@@ -22,7 +22,10 @@
 #ifdef __KERNEL__
 
 #include <linux/rwsem.h>
-#include <linux/interrupt.h>
+
+#ifdef CONFIG_AVM_NET_TRACE
+#include "avmusbtrace.h"
+#endif
 
 #define MAX_TOPO_LEVEL		6
 
@@ -67,13 +70,6 @@
  */
 
 /*-------------------------------------------------------------------------*/
-
-struct giveback_urb_bh {
-	bool running;
-	spinlock_t lock;
-	struct list_head  head;
-	struct tasklet_struct bh;
-};
 
 struct usb_hcd {
 
@@ -140,16 +136,12 @@ struct usb_hcd {
 	unsigned		wireless:1;	/* Wireless USB HCD */
 	unsigned		authorized_default:1;
 	unsigned		has_tt:1;	/* Integrated TT in root hub */
-	unsigned		amd_resume_bug:1; /* AMD remote wakeup quirk */
 
 	unsigned int		irq;		/* irq allocated */
 	void __iomem		*regs;		/* device memory/io */
 	resource_size_t		rsrc_start;	/* memory/io resource start */
 	resource_size_t		rsrc_len;	/* memory/io resource length */
 	unsigned		power_budget;	/* in mA, 0 = no limit */
-
-	struct giveback_urb_bh  high_prio_bh;
-	struct giveback_urb_bh  low_prio_bh;
 
 	/* bandwidth_mutex should be taken before adding or removing
 	 * any new bus bandwidth constraints:
@@ -189,6 +181,10 @@ struct usb_hcd {
 	 * input size of periodic table to an interrupt scheduler.
 	 * (ohci 32, uhci 1024, ehci 256/512/1024).
 	 */
+
+#ifdef AVM_USB_TRACE
+	struct avm_net_trace_device *avm_ntd;
+#endif
 
 	/* The HC driver's private data is stored at the end of
 	 * this structure.
@@ -230,10 +226,8 @@ struct hc_driver {
 #define	HCD_SHARED	0x0004		/* Two (or more) usb_hcds share HW */
 #define	HCD_USB11	0x0010		/* USB 1.1 */
 #define	HCD_USB2	0x0020		/* USB 2.0 */
-#define	HCD_USB25	0x0030		/* Wireless USB 1.0 (USB 2.5)*/
 #define	HCD_USB3	0x0040		/* USB 3.0 */
 #define	HCD_MASK	0x0070
-#define	HCD_BH		0x0100		/* URB complete in BH context */
 
 	/* called to init HCD and root hub */
 	int	(*reset) (struct usb_hcd *hcd);
@@ -374,11 +368,6 @@ struct hc_driver {
 	int	(*find_raw_port_number)(struct usb_hcd *, int);
 };
 
-static inline int hcd_giveback_urb_in_bh(struct usb_hcd *hcd)
-{
-	return hcd->driver->flags & HCD_BH;
-}
-
 extern int usb_hcd_link_urb_to_ep(struct usb_hcd *hcd, struct urb *urb);
 extern int usb_hcd_check_unlink_urb(struct usb_hcd *hcd, struct urb *urb,
 		int status);
@@ -428,8 +417,6 @@ extern int usb_hcd_pci_probe(struct pci_dev *dev,
 				const struct pci_device_id *id);
 extern void usb_hcd_pci_remove(struct pci_dev *dev);
 extern void usb_hcd_pci_shutdown(struct pci_dev *dev);
-
-extern int usb_hcd_amd_remote_wakeup_quirk(struct pci_dev *dev);
 
 #ifdef CONFIG_PM
 extern const struct dev_pm_ops usb_hcd_pci_pm_ops;

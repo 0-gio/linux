@@ -5,11 +5,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * This function is used through-out the kernel (including mm and fs)
  * to indicate a major problem.
  */
@@ -20,7 +15,6 @@
 #include <linux/notifier.h>
 #include <linux/module.h>
 #include <linux/random.h>
-#include <linux/ftrace.h>
 #include <linux/reboot.h>
 #include <linux/delay.h>
 #include <linux/kexec.h>
@@ -33,13 +27,25 @@
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
 
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_TFFS_PANIC_LOG)
+#include <linux/tffs.h>
+#include <asm/mach_avm.h>
+
+int panic_on_oops = 1;
+#else
 int panic_on_oops = CONFIG_PANIC_ON_OOPS_VALUE;
+#endif /* AVM_ENHANCED && CONFIG_TFFS_PANIC_LOG */
+
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
 
+#ifdef CONFIG_AVM_ENHANCED
+int panic_timeout = 5;
+#else
 int panic_timeout;
+#endif
 EXPORT_SYMBOL_GPL(panic_timeout);
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
@@ -72,16 +78,11 @@ void __weak panic_smp_self_stop(void)
  *
  *	This function never returns.
  */
-#ifdef CONFIG_FULL_PANIC
 void panic(const char *fmt, ...)
 {
+	static DEFINE_SPINLOCK(panic_lock);
 	static char buf[1024];
 	va_list args;
-#else
-void tiny_panic(int a, ...)
-{
-#endif
-	static DEFINE_SPINLOCK(panic_lock);
 	long i, i_next = 0;
 	int state = 0;
 
@@ -108,16 +109,10 @@ void tiny_panic(int a, ...)
 
 	console_verbose();
 	bust_spinlocks(1);
-
-#ifdef CONFIG_FULL_PANIC
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	printk(KERN_EMERG "Kernel panic - not syncing: %s\n",buf);
-#else
-	printk(KERN_EMERG "Kernel panic - not syncing\n");
-#endif
-
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 	/*
 	 * Avoid nested stack-dumping if a panic occurs during oops processing
@@ -126,7 +121,6 @@ void tiny_panic(int a, ...)
 		dump_stack();
 #endif
 
-#ifndef CONFIG_AVM_DEBUG
 	/*
 	 * If we have crashed and we have a crash kernel loaded let it handle
 	 * everything else.
@@ -140,47 +134,18 @@ void tiny_panic(int a, ...)
 	 * situation.
 	 */
 	smp_send_stop();
-#endif
+
 
 	/*
 	 * Run any panic handlers, including those that might need to
 	 * add information to the kmsg dump output.
 	 */
-#ifdef CONFIG_FULL_PANIC
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
-#else
-	atomic_notifier_call_chain(&panic_notifier_list, 0, "");
-#endif
 
 	kmsg_dump(KMSG_DUMP_PANIC);
 
-#ifdef CONFIG_AVM_DEBUG
-	/*
-	 * Note smp_send_stop is the usual smp shutdown function, which
-	 * unfortunately means it may not be hardened to work in a panic
-	 * situation.
-	 */
-	smp_send_stop();
-
-	/*
-	 * If we have crashed and we have a crash kernel loaded let it handle
-	 * everything else.
-	 * Do we want to call this before we try to display a message?
-	 */
-	crash_kexec(NULL);
-#endif
-
 	bust_spinlocks(0);
 
-	/*
-	 * We may have ended up stopping the CPU holding the lock (in
-	 * smp_send_stop()) while still having some valuable data in the console
-	 * buffer.  Try to acquire the lock then release it regardless of the
-	 * result.  The release will also print the buffers out.  Locks debug
-	 * should be disabled to avoid reporting bad unlock balance when
-	 * panic() is not being callled from OOPS.
-	 */
-	debug_locks_off();
 	console_flush_on_panic();
 
 	if (!panic_blink)
@@ -226,7 +191,7 @@ void tiny_panic(int a, ...)
 		disabled_wait(caller);
 	}
 #endif
-	//local_irq_enable();
+	local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
 		if (i >= i_next) {
@@ -237,11 +202,8 @@ void tiny_panic(int a, ...)
 	}
 }
 
-#ifdef CONFIG_FULL_PANIC
 EXPORT_SYMBOL(panic);
-#else
-EXPORT_SYMBOL(tiny_panic);
-#endif
+
 
 struct tnt {
 	u8	bit;
@@ -457,11 +419,8 @@ struct slowpath_args {
 static void warn_slowpath_common(const char *file, int line, void *caller,
 				 unsigned taint, struct slowpath_args *args)
 {
-	disable_trace_on_warning();
-
-	pr_warn("------------[ cut here ]------------\n");
-	pr_warn("WARNING: CPU: %d PID: %d at %s:%d %pS()\n",
-		raw_smp_processor_id(), current->pid, file, line, caller);
+	printk(KERN_WARNING "------------[ cut here ]------------\n");
+	printk(KERN_WARNING "WARNING: at %s:%d %pS()\n", file, line, caller);
 
 	if (args)
 		vprintk(args->fmt, args->args);

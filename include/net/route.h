@@ -124,12 +124,10 @@ static inline struct rtable *ip_route_output_key(struct net *net, struct flowi4 
 static inline struct rtable *ip_route_output(struct net *net, __be32 daddr,
 					     __be32 saddr, u8 tos, int oif)
 {
-	struct flowi4 fl4 = {
-		.flowi4_oif = oif,
-		.flowi4_tos = tos,
-		.daddr = daddr,
-		.saddr = saddr,
-	};
+	struct flowi4 fl4;
+
+	flowi4_init_output(&fl4, oif, 0, tos, 0, 0, 0, daddr, saddr, 0, 0);
+
 	return ip_route_output_key(net, &fl4);
 }
 
@@ -315,14 +313,6 @@ static inline int ip4_dst_hoplimit(const struct dst_entry *dst)
 	if (hoplimit == 0)
 		hoplimit = sysctl_ip_default_ttl;
 	return hoplimit;
-}
-
-static inline int ip_skb_dst_mtu(struct sk_buff *skb)
-{
-	struct inet_sock *inet = skb->sk ? inet_sk(skb->sk) : NULL;
-
-	return (inet && inet->pmtudisc == IP_PMTUDISC_PROBE) ?
-	       skb_dst(skb)->dev->mtu : dst_mtu(skb_dst(skb));
 }
 
 #endif	/* _ROUTE_H */

@@ -1,7 +1,3 @@
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -123,7 +119,6 @@ struct irq_domain;
 
 /**
  * struct irq_data - per irq and irq chip data passed down to chip functions
- * @mask:		precomputed bitmask for accessing the chip registers
  * @irq:		interrupt number
  * @hwirq:		hardware interrupt number, local to the interrupt domain
  * @node:		node index useful for balancing
@@ -143,7 +138,6 @@ struct irq_domain;
  * irq_data.
  */
 struct irq_data {
-	u32			mask;
 	unsigned int		irq;
 	unsigned long		hwirq;
 	unsigned int		node;
@@ -300,7 +294,6 @@ static inline irq_hw_number_t irqd_to_hwirq(struct irq_data *d)
  * @irq_suspend:	function called from core code on suspend once per chip
  * @irq_resume:		function called from core code on resume once per chip
  * @irq_pm_shutdown:	function called from core code on shutdown once per chip
- * @irq_calc_mask:	Optional function to set irq_data.mask for special cases
  * @irq_print_chip:	optional to print special chip info in show_interrupts
  * @flags:		chip specific flags
  */
@@ -331,8 +324,6 @@ struct irq_chip {
 	void		(*irq_suspend)(struct irq_data *data);
 	void		(*irq_resume)(struct irq_data *data);
 	void		(*irq_pm_shutdown)(struct irq_data *data);
-
-	void		(*irq_calc_mask)(struct irq_data *data);
 
 	void		(*irq_print_chip)(struct irq_data *data, struct seq_file *p);
 
@@ -387,12 +378,14 @@ extern void irq_cpu_offline(void);
 extern int irq_set_affinity_locked(struct irq_data *data,
 				   const struct cpumask *cpumask, bool force);
 
+#ifdef CONFIG_GENERIC_HARDIRQS
+
 #if defined(CONFIG_SMP) && defined(CONFIG_GENERIC_PENDING_IRQ)
 void irq_move_irq(struct irq_data *data);
 void irq_move_masked_irq(struct irq_data *data);
 #else
-static inline void irq_move_irq(struct irq_data *data) { }
-static inline void irq_move_masked_irq(struct irq_data *data) { }
+static inline void irq_move_irq(struct irq_data *data __maybe_unused) { }
+static inline void irq_move_masked_irq(struct irq_data *data __maybe_unused) { }
 #endif
 
 extern int no_irq_affinity;
@@ -400,7 +393,8 @@ extern int no_irq_affinity;
 #ifdef CONFIG_HARDIRQS_SW_RESEND
 int irq_set_parent(int irq, int parent_irq);
 #else
-static inline int irq_set_parent(int irq, int parent_irq)
+static inline int irq_set_parent(int irq __maybe_unused,
+				 int parent_irq __maybe_unused)
 {
 	return 0;
 }
@@ -420,13 +414,12 @@ extern void handle_percpu_devid_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_bad_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_nested_irq(unsigned int irq);
 
-#define do_edge_IRQ      handle_edge_irq
-#define do_level_IRQ     handle_level_irq
-
 /* Handling of unhandled and spurious interrupts: */
 extern void note_interrupt(unsigned int irq, struct irq_desc *desc,
 			   irqreturn_t action_ret);
 
+/* Resending of interrupts :*/
+void check_irq_resend(struct irq_desc *desc, unsigned int irq);
 
 /* Enable/disable irq debugging output: */
 extern int noirqdebug_setup(char *str);
@@ -460,8 +453,6 @@ irq_set_handler(unsigned int irq, irq_flow_handler_t handle)
 	__irq_set_handler(irq, handle, 0, NULL);
 }
 
-
-#define set_irq_handler irq_set_handler
 /*
  * Set a highlevel chained flow handler for a given IRQ.
  * (a chained handler is automatically enabled and set to
@@ -592,12 +583,6 @@ static inline struct msi_desc *irq_data_get_msi(struct irq_data *d)
 	return d->msi_desc;
 }
 
-static inline u32 irq_get_trigger_type(unsigned int irq)
-{
-	struct irq_data *d = irq_get_irq_data(irq);
-	return d ? irqd_get_trigger_type(d) : 0;
-}
-
 int __irq_alloc_descs(int irq, unsigned int from, unsigned int cnt, int node,
 		struct module *owner);
 
@@ -663,8 +648,6 @@ struct irq_chip_regs {
  * @regs:		Register offsets for this chip
  * @handler:		Flow handler associated with this chip
  * @type:		Chip can handle these flow types
- * @mask_cache_priv:	Cached mask register private to the chip type
- * @mask_cache:		Pointer to cached mask register
  *
  * A irq_generic_chip can have several instances of irq_chip_type when
  * it requires different functions and register offsets for different
@@ -675,8 +658,6 @@ struct irq_chip_type {
 	struct irq_chip_regs	regs;
 	irq_flow_handler_t	handler;
 	u32			type;
-	u32			mask_cache_priv;
-	u32			*mask_cache;
 };
 
 /**
@@ -685,16 +666,13 @@ struct irq_chip_type {
  * @reg_base:		Register base address (virtual)
  * @irq_base:		Interrupt base nr for this chip
  * @irq_cnt:		Number of interrupts handled by this chip
- * @mask_cache:		Cached mask register shared between all chip types
+ * @mask_cache:		Cached mask register
  * @type_cache:		Cached type register
  * @polarity_cache:	Cached polarity register
  * @wake_enabled:	Interrupt can wakeup from suspend
  * @wake_active:	Interrupt is marked as an wakeup from suspend source
  * @num_ct:		Number of available irq_chip_type instances (usually 1)
  * @private:		Private data for non generic chip callbacks
- * @installed:		bitfield to denote installed interrupts
- * @unused:		bitfield to denote unused interrupts
- * @domain:		irq domain pointer
  * @list:		List head for keeping track of instances
  * @chip_types:		Array of interrupt irq_chip_types
  *
@@ -716,9 +694,6 @@ struct irq_chip_generic {
 	u32			wake_active;
 	unsigned int		num_ct;
 	void			*private;
-	unsigned long		installed;
-	unsigned long		unused;
-	struct irq_domain	*domain;
 	struct list_head	list;
 	struct irq_chip_type	chip_types[0];
 };
@@ -729,32 +704,10 @@ struct irq_chip_generic {
  * @IRQ_GC_INIT_NESTED_LOCK:	Set the lock class of the irqs to nested for
  *				irq chips which need to call irq_set_wake() on
  *				the parent irq. Usually GPIO implementations
- * @IRQ_GC_MASK_CACHE_PER_TYPE:	Mask cache is chip type private
- * @IRQ_GC_NO_MASK:		Do not calculate irq_data->mask
  */
 enum irq_gc_flags {
 	IRQ_GC_INIT_MASK_CACHE		= 1 << 0,
 	IRQ_GC_INIT_NESTED_LOCK		= 1 << 1,
-	IRQ_GC_MASK_CACHE_PER_TYPE	= 1 << 2,
-	IRQ_GC_NO_MASK			= 1 << 3,
-};
-
-/*
- * struct irq_domain_chip_generic - Generic irq chip data structure for irq domains
- * @irqs_per_chip:	Number of interrupts per chip
- * @num_chips:		Number of chips
- * @irq_flags_to_set:	IRQ* flags to set on irq setup
- * @irq_flags_to_clear:	IRQ* flags to clear on irq setup
- * @gc_flags:		Generic chip specific setup flags
- * @gc:			Array of pointers to generic interrupt chips
- */
-struct irq_domain_chip_generic {
-	unsigned int		irqs_per_chip;
-	unsigned int		num_chips;
-	unsigned int		irq_flags_to_clear;
-	unsigned int		irq_flags_to_set;
-	enum irq_gc_flags	gc_flags;
-	struct irq_chip_generic	*gc[0];
 };
 
 /* Generic chip callback functions */
@@ -780,14 +733,6 @@ int irq_setup_alt_chip(struct irq_data *d, unsigned int type);
 void irq_remove_generic_chip(struct irq_chip_generic *gc, u32 msk,
 			     unsigned int clr, unsigned int set);
 
-struct irq_chip_generic *irq_get_domain_generic_chip(struct irq_domain *d, unsigned int hw_irq);
-int irq_alloc_domain_generic_chips(struct irq_domain *d, int irqs_per_chip,
-				   int num_ct, const char *name,
-				   irq_flow_handler_t handler,
-				   unsigned int clr, unsigned int set,
-				   enum irq_gc_flags flags);
-
-
 static inline struct irq_chip_type *irq_data_get_chip_type(struct irq_data *d)
 {
 	return container_of(d->chip, struct irq_chip_type, chip);
@@ -806,8 +751,15 @@ static inline void irq_gc_unlock(struct irq_chip_generic *gc)
 	raw_spin_unlock(&gc->lock);
 }
 #else
-static inline void irq_gc_lock(struct irq_chip_generic *gc) { }
-static inline void irq_gc_unlock(struct irq_chip_generic *gc) { }
+static inline void irq_gc_lock(struct irq_chip_generic *gc __attribute__((unused))) { }
+static inline void irq_gc_unlock(struct irq_chip_generic *gc __attribute__((unused))) { }
 #endif
+
+#else /* !CONFIG_GENERIC_HARDIRQS */
+
+extern struct msi_desc *irq_get_msi_desc(unsigned int irq);
+extern int irq_set_msi_desc(unsigned int irq, struct msi_desc *entry);
+
+#endif /* CONFIG_GENERIC_HARDIRQS */
 
 #endif /* _LINUX_IRQ_H */

@@ -33,15 +33,10 @@ ENTRY(_start)
 jiffies = jiffies_64;
 #endif
 
-#ifdef CONFIG_SPARC64
-ASSERT((swapper_tsb == 0x0000000000408000), "Error: sparc64 early assembler too large")
-#endif
-
 SECTIONS
 {
-#ifdef CONFIG_SPARC64
-	swapper_pg_dir = 0x0000000000402000;
-#endif
+	/* swapper_low_pmd_dir is sparc64 only */
+	swapper_low_pmd_dir = 0x0000000000402000;
 	. = INITIAL_ADDRESS;
 	.text TEXTSTART :
 	{

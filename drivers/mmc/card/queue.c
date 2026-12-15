@@ -9,15 +9,6 @@
  * published by the Free Software Foundation.
  *
  */
-
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 07/2011.
- Changed/modified portions - Copyright(c) 2011-2014, Intel Corporation. 
-
-******************************************************************/
-
-
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/blkdev.h>
@@ -27,9 +18,6 @@
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
-#ifdef CONFIG_ARCH_GEN3
-#include <linux/mmc/bp.h>
-#endif
 #include "queue.h"
 
 #define MMC_QUEUE_BOUNCESZ	65536
@@ -185,7 +173,7 @@ static void mmc_queue_setup_discard(struct request_queue *q,
 	/* granularity must not be greater than max. discard */
 	if (card->pref_erase > max_discard)
 		q->limits.discard_granularity = 0;
-	if (mmc_can_secure_erase_trim(card))
+	if (mmc_can_secure_erase_trim(card) || mmc_can_sanitize(card))
 		queue_flag_set_unlocked(QUEUE_FLAG_SECDISCARD, q);
 }
 
@@ -298,12 +286,6 @@ int mmc_init_queue(struct mmc_queue *mq, struct mmc_card *card,
 			goto cleanup_queue;
 	}
 
-#ifdef CONFIG_ARCH_GEN3
-	mq->bp_sg = mmc_alloc_sg(host->max_segs, &ret);
-	if (ret)
-		goto cleanup_queue;
-#endif
-
 	sema_init(&mq->thread_sem, 1);
 
 	mq->thread = kthread_run(mmc_queue_thread, mq, "mmcqd/%d%s",
@@ -331,11 +313,6 @@ int mmc_init_queue(struct mmc_queue *mq, struct mmc_card *card,
 	mqrq_prev->sg = NULL;
 	kfree(mqrq_prev->bounce_buf);
 	mqrq_prev->bounce_buf = NULL;
-
-#ifdef CONFIG_ARCH_GEN3
-    kfree(mq->bp_sg);
-	mq->bp_sg = NULL;
-#endif
 
 	blk_cleanup_queue(mq->queue);
 	return ret;
@@ -377,11 +354,6 @@ void mmc_cleanup_queue(struct mmc_queue *mq)
 
 	kfree(mqrq_prev->bounce_buf);
 	mqrq_prev->bounce_buf = NULL;
-
-#ifdef CONFIG_ARCH_GEN3
-    kfree(mq->bp_sg);
-	mq->bp_sg = NULL;
-#endif
 
 	mq->card = NULL;
 }

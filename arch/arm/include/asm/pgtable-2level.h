@@ -156,13 +156,12 @@
 #define pud_clear(pudp)		do { } while (0)
 #define set_pud(pud,pudp)	do { } while (0)
 
-static inline pmd_t *pmd_offset(pud_t *pud, unsigned long addr __maybe_unused)
+static inline pmd_t *pmd_offset(pud_t * pud, unsigned long addr __maybe_unused)
 {
 	return (pmd_t *)pud;
 }
 
 #define pmd_bad(pmd)		(pmd_val(pmd) & 2)
-#define pmd_present(pmd)	(pmd_val(pmd))
 
 #define copy_pmd(pmdpd,pmdps)		\
 	do {				\

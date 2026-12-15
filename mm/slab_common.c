@@ -19,19 +19,16 @@
 #include <asm/tlbflush.h>
 #include <asm/page.h>
 #include <linux/memcontrol.h>
+
+#include "slab.h"
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 #include <linux/proc_fs.h>
 #include <linux/sizes.h>
 #include <linux/simple_proc.h>
 
-unsigned int flag_debug_slab_avm_lite;
+static unsigned int flag_debug_slab_avm_lite;
 static void show_debug_slab_avm_lite(void);
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
-#define CREATE_TRACE_POINTS
-#include <trace/events/kmem.h>
-
-#include "slab.h"
 
 enum slab_state slab_state;
 LIST_HEAD(slab_caches);
@@ -182,7 +179,17 @@ kmem_cache_create_memcg(struct mem_cgroup *memcg, const char *name, size_t size,
 {
 	struct kmem_cache *s = NULL;
 	int err = 0;
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+	unsigned int local_flags = flag_debug_slab_avm_lite;
 
+	if (flags & SLAB_DESTROY_BY_RCU) {
+		if( local_flags & (SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE)) {
+			pr_err("%s: no poisoning for %s (SLAB_DESTROY_BY_RCU)\n", __func__, name);
+			local_flags &= ~(SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE);
+		}
+	}
+	flags |= local_flags;
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	get_online_cpus();
 	mutex_lock(&slab_mutex);
 
@@ -386,7 +393,7 @@ struct kmem_cache *kmalloc_slab(size_t size, gfp_t flags)
 {
 	int index;
 
-	if (unlikely(size > KMALLOC_MAX_SIZE)) {
+	if (size > KMALLOC_MAX_SIZE) {
 		WARN_ON_ONCE(!(flags & __GFP_NOWARN));
 		return NULL;
 	}
@@ -508,24 +515,8 @@ void __init create_kmalloc_caches(unsigned long flags)
 }
 #endif /* !CONFIG_SLOB */
 
-#ifdef CONFIG_TRACING
-void *kmalloc_order_trace(size_t size, gfp_t flags, unsigned int order)
-{
-	void *ret = kmalloc_order(size, flags, order);
-	trace_kmalloc(_RET_IP_, ret, size, PAGE_SIZE << order, flags);
-	return ret;
-}
-EXPORT_SYMBOL(kmalloc_order_trace);
-#endif
 
 #ifdef CONFIG_SLABINFO
-
-#ifdef CONFIG_SLAB
-#define SLABINFO_RIGHTS (S_IWUSR | S_IRUSR)
-#else
-#define SLABINFO_RIGHTS S_IRUSR
-#endif
-
 void print_slabinfo_header(struct seq_file *m)
 {
 	/*
@@ -560,12 +551,12 @@ static void *s_start(struct seq_file *m, loff_t *pos)
 	return seq_list_start(&slab_caches, *pos);
 }
 
-void *slab_next(struct seq_file *m, void *p, loff_t *pos)
+static void *s_next(struct seq_file *m, void *p, loff_t *pos)
 {
 	return seq_list_next(p, &slab_caches, pos);
 }
 
-void slab_stop(struct seq_file *m, void *p)
+static void s_stop(struct seq_file *m, void *p)
 {
 	mutex_unlock(&slab_mutex);
 }
@@ -642,8 +633,8 @@ static int s_show(struct seq_file *m, void *p)
  */
 static const struct seq_operations slabinfo_op = {
 	.start = s_start,
-	.next = slab_next,
-	.stop = slab_stop,
+	.next = s_next,
+	.stop = s_stop,
 	.show = s_show,
 };
 
@@ -662,8 +653,7 @@ static const struct file_operations proc_slabinfo_operations = {
 
 static int __init slab_proc_init(void)
 {
-	proc_create("slabinfo", SLABINFO_RIGHTS, NULL,
-						&proc_slabinfo_operations);
+	proc_create("slabinfo", S_IRUSR | S_IWUSR, NULL, &proc_slabinfo_operations);
 	return 0;
 }
 module_init(slab_proc_init);
@@ -723,20 +713,23 @@ void show_slab(void) {
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#endif /* CONFIG_SLABINFO */
+#endif/*--- #ifdef CONFIG_SLABINFO ---*/
 
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 /**
  */
-static char *human_time(char *buf, int len, unsigned long secs) {
+static char *human_time(char *buf, int len, unsigned long secs)
+{
 	unsigned long seconds, minutes, hours;
 
-	seconds = secs % 60; secs /= 60;
-	minutes = secs % 60; secs /= 60; 
+	seconds = secs % 60;
+	secs /= 60;
+	minutes = secs % 60;
+	secs /= 60;
 	hours	= secs % 24;
 	if(hours) {
-		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes, seconds);
+		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes,
+			 seconds);
 	} else if(minutes) {
 		snprintf(buf, len, "%2lu min %2lu s", minutes, seconds);
 	} else {
@@ -749,70 +742,145 @@ static char *human_time(char *buf, int len, unsigned long secs) {
  * @brief show memory-usage-caller for cachepool
  * @param cachep cachepool
  * @param m seq-pointer
- * @param threshsize only cache-pool-memory-usage greater this 
+ * @param threshsize only cache-pool-memory-usage greater this
  * return void
  */
-#define local_print(seq, args ...) if(seq) { seq_printf(seq, args); } else { pr_err(args); }
-static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m, unsigned long threshsize) {
-	struct _slab_avm_enh_toplist toplist;
+#define local_print(seq, args...)                                              \
+	if (seq) {                                                             \
+		seq_printf(seq, args);                                         \
+	} else {                                                               \
+		pr_err(args);                                                  \
+	}
+static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m,
+			     unsigned long threshsize)
+{
+	struct _slab_avm_enh_toplist *toplist;
 	unsigned int i;
 	char tmp[128];
-	
-	debug_slab_avm_lite_toplist(&toplist, cachep, 0);
-	if((toplist.sum_count == 0) || ((toplist.sum_count * cachep->object_size) < threshsize)) {
+
+	toplist = kzalloc(sizeof(*toplist), GFP_ATOMIC);
+	if (!toplist)
+		return;
+
+	debug_slab_avm_lite_toplist(toplist, cachep, 0);
+	if ((toplist->sum_count == 0) ||
+	    ((toplist->sum_count * cachep->object_size) < threshsize)) {
+		kfree(toplist);
 		return;
 	}
-	for(i = 0; i < ARRAY_SIZE(toplist.entry); i++) {
-		struct _slab_avm_top_entry *p = &toplist.entry[i];
+	for (i = 0; i < ARRAY_SIZE(toplist->entry); i++) {
+		struct _slab_avm_top_entry *p = &toplist->entry[i];
 		unsigned long long avg = p->sum_time;
-		if((i == 0) || (p->count * cachep->object_size) > threshsize / 4) {
+		if ((i == 0) ||
+		    (p->count * cachep->object_size) > threshsize / 4) {
 			if(i == 0) {
-				local_print(m, "%s: %5lu KiB\n", cachep->name, (cachep->object_size * toplist.sum_count) >> 10);
+				local_print(m, "%s: %5lu KiB\n", cachep->name,
+					    (cachep->object_size *
+					     toplist->sum_count) >>
+						    10);
 			}
 			do_div(avg, (p->count * HZ));
-			local_print(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n", p->count, 
-															 (cachep->object_size * p->count) >> 10, 
-															 human_time(tmp, sizeof(tmp), (unsigned long)avg),
+			local_print(
+				m,
+				" \t%6u entries (%5u KiB - avg-time %s) %pS\n",
+				p->count,
+															 (cachep->object_size * p->count) >> 10,
+				human_time(tmp, sizeof(tmp),
+					   (unsigned long)avg),
 															 (void *)p->caller);
 		} else {
 			break;
 		}
 	}
-	if(toplist.ignored) {
+	if (toplist->ignored) {
 		if(i) {
-			local_print(m, "... but %d callers ignored (too much different callers)\n", toplist.ignored);
+			local_print(
+				m,
+				"... but %d callers ignored (too much different callers)\n",
+				toplist->ignored);
 		}
 	}
+
+	kfree(toplist);
 }
 static unsigned int thresh_allocsize = SZ_1M;
 
 /**
  * @brief switch on avm-specific  memory-usage-feature
  * (the original linux-code switched off if aligment > 8)
- * @param on 0/1
+ * @param name: NULL all
+ * @param flag_set, flag_unset
  * @return void
  */
-void slab_debug_avm_lite_on(unsigned int on) {
+static void slab_debug_avm_lite(const char *name, unsigned int flag_set,
+				unsigned int flag_unset)
+{
 	struct kmem_cache *cachep = NULL;
-
-	flag_debug_slab_avm_lite = on ? SLAB_STORE_USER_AND_TIME : 0; /*--- trace on/off for future pools ---*/
+	int changed = 0, entries = 0;
+	if(name == NULL) {
+		flag_debug_slab_avm_lite &=
+			~flag_unset; /*--- on/off for future pools ---*/
+		flag_debug_slab_avm_lite |=
+			flag_set; /*--- on/off for future pools ---*/
+	}
 	list_for_each_entry(cachep, &slab_caches, list) {
-		if(on)  {
-			/*--- pr_err("%s: %s trace on\n", __func__, cachep->name); ---*/
-			cachep->flags |= SLAB_STORE_USER_AND_TIME;
-		} else {
-			/*--- pr_err("%s: %s trace off\n", __func__, cachep->name); ---*/
-			cachep->flags &= ~SLAB_STORE_USER_AND_TIME;
+		if((name == NULL) || (strcmp(name, cachep->name) == 0)) {
+			unsigned int local_flag_set = flag_set;
+			unsigned int old_flags = cachep->flags;
+
+
+			if (old_flags & SLAB_DESTROY_BY_RCU) {
+				if (local_flag_set & (SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE)) {
+					pr_err("%s: no poisoning for %s (SLAB_DESTROY_BY_RCU)\n", __func__, cachep->name);
+					local_flag_set &= ~(SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE);
+				}
+			}
+			if(cachep->ctor &&
+		 	  (cachep->flags & SLAB_POISON) &&
+			  (flag_unset & SLAB_POISON)) {
+				/*--- if ctor exists: do not switch poison off, because nobody calls ctor() if poisoned ---*/
+				pr_err("%s: can't switch off poison for %s, because ctor() exist\n",
+						__func__, cachep->name);
+				cachep->flags &= ~(flag_unset & ~SLAB_POISON);
+				cachep->flags |= local_flag_set;
+			} else {
+			cachep->flags &= ~flag_unset;
+				cachep->flags |= local_flag_set;
+			}
+			entries++;
+			if(old_flags != cachep->flags) {
+				changed++;
+			}
+			if(name) {
+				pr_err("%s: %s new flags: %x\n", __func__, cachep->name, cachep->flags);
+				break;
+			}
 		}
+	}
+	if(entries == 0) {
+		pr_err("error: cachep %s found\n", name ? name : "all");
+	} else if(changed) {
+		pr_err("change cachep-flag from %s (%d): %s%s%s%s%s\n", name ? name : "all", changed,
+			(flag_set & SLAB_POISON_WRITE_AFTER_FREE)   ? "poison+ on (include write after free check) " :
+			(flag_set & SLAB_POISON)                    ? "poison on " : "",
+			(flag_set & SLAB_STORE_USER_AND_TIME)       ? "trace on " : "",
+			(flag_unset & SLAB_POISON)                  ? "poison off " : "",
+			(flag_unset & SLAB_POISON_WRITE_AFTER_FREE) ? "poison+ off " : "",
+			(flag_unset & SLAB_STORE_USER_AND_TIME)     ? "trace off" : ""
+			);
+	} else {
+		pr_err("no cachep %s changed (flags identical/locked)\n", name ? name : "all");
 	}
 }
 /**
  * @brief show all memory-usage-caller
  * @param m seq-pointer
- * @param threshsize only cachep greater this 
+ * @param threshsize only cachep greater this
  * return void
  */
-static void proc_show_debug_slab_avm_lite(struct seq_file *m, unsigned long threshsize) {
+static void proc_show_debug_slab_avm_lite(struct seq_file *m,
+					  unsigned long threshsize)
+{
 	struct kmem_cache *cachep = NULL;
 	struct slabinfo sinfo;
 
@@ -829,7 +897,8 @@ static void proc_show_debug_slab_avm_lite(struct seq_file *m, unsigned long thre
  * @brief show all heavy memory-usage-caller
  * use kernel-printk
  */
-static void show_debug_slab_avm_lite(void) {
+static void show_debug_slab_avm_lite(void)
+{
 	if (!mutex_trylock(&slab_mutex)) {
 		return;
 	}
@@ -842,7 +911,8 @@ static void show_debug_slab_avm_lite(void) {
  * @param priv
  * return void
  */
-static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused){
+static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
+{
 /*--- 	unsigned int threshsize = *((unsigned int *)priv); ---*/
 	mutex_lock(&slab_mutex);
 	proc_show_debug_slab_avm_lite(m, 0);
@@ -850,43 +920,80 @@ static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
 }
 /**
  */
-static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused) {
+static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused)
+{
+	char name[64];
+	unsigned int flag_set = 0, flag_unset = 0;
+	char *p;
+	int on = -1;
+	int mode = SLAB_STORE_USER_AND_TIME;
 
-    SKIP_SPACES(txt);
+	SKIP_SPACES(txt);
+	strcpy(name, "none");
+	if(txt == strstr(txt, "all")) {
+		name[0] = 0;
+	} else {
+		p = txt;
+		SKIP_NONSPACES(p);
+		strlcpy(name, txt, min(sizeof(name), (size_t)(p - txt + 1)));
+		txt = p;
+	}
+	if ((p = strstr(txt, "poison+"))) {
+		mode = SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE;
+		txt = p + sizeof("poison+") - 1;
+	} else if ((p = strstr(txt, "poison"))) {
+		mode = SLAB_POISON;
+		flag_unset = SLAB_POISON_WRITE_AFTER_FREE;
+		txt = p + sizeof("poison") - 1;
+	}
 	if(strstr(txt, "on")) {
-		pr_err("slab_allocator: trace on\n");
-		slab_debug_avm_lite_on(1);
+		on = 1;
 	} else if(strstr(txt, "off")) {
-		pr_err("slab_allocator: trace off\n");
-		slab_debug_avm_lite_on(0);
+		on = 0;
 	} else if(strstr(txt, "thresh")) {
 		txt += sizeof("thresh") - 1;
 		SKIP_SPACES(txt);
 		sscanf(txt, "%d", &thresh_allocsize);
-		pr_err("slab_allocator: new thresh_allocsize=%u\n", thresh_allocsize);
+		pr_err("slab_allocator: new thresh_allocsize=%u\n",
+		       thresh_allocsize);
 	} else {
-		pr_err("slab_allocator - invalid param: use on, off, thresh <size> (only oom)\n");
+		pr_err("slab_allocator - invalid param: use [<cachepool>]/[all] [poison]/[poison+] on/off\n\tthresh <size> (only oom)\n");
+	}
+	if(on >= 0) {
+		if(on) {
+			flag_set = mode;
+		} else {
+			flag_unset = mode;
+		}
+		mutex_lock(&slab_mutex);
+		slab_debug_avm_lite(name[0] ? name : NULL, flag_set,
+				    flag_unset);
+		mutex_unlock(&slab_mutex);
 	}
     return 0;
 }
 /**
  * @brief delayed slab_allocator-trace on timer-context
  */
-static void slab_allocator_on(unsigned long data __maybe_unused){
+static void slab_allocator_on(unsigned long data __maybe_unused)
+{
 	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
-	slab_debug_avm_lite_on(1);
+/*--- 	slab_debug_avm_lite(NULL, SLAB_STORE_USER_AND_TIME | SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE, 0); ---*/
+	slab_debug_avm_lite(NULL, SLAB_STORE_USER_AND_TIME, 0);
 }
 /**
  */
 static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
 /**
  * @brief install /proc/slab_allocators
- * return 0 
+ * return 0
  */
-int __init avm_proc_debug_slab_avm_lite_init(void) {
+int __init avm_proc_debug_slab_avm_lite_init(void)
+{
 /*--- 	pr_err("%s()\n", __func__); ---*/
 	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
-    add_simple_proc_file( "slab_allocators", lproc_slab_allocator_on, lproc_slab_allocators, &thresh_allocsize);
+	add_simple_proc_file("slab_allocators", lproc_slab_allocator_on,
+			     lproc_slab_allocators, &thresh_allocsize);
 	return 0;
 }
 late_initcall(avm_proc_debug_slab_avm_lite_init);

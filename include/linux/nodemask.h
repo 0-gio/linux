@@ -98,17 +98,8 @@
 typedef struct { DECLARE_BITMAP(bits, MAX_NUMNODES); } nodemask_t;
 extern nodemask_t _unused_nodemask_arg_;
 
-/*
- * The inline keyword gives the compiler room to decide to inline, or
- * not inline a function as it sees best.  However, as these functions
- * are called in both __init and non-__init functions, if they are not
- * inlined we will end up with a section mis-match error (of the type of
- * freeable items not being freed).  So we must use __always_inline here
- * to fix the problem.  If other functions in the future also end up in
- * this situation they will also need to be annotated as __always_inline
- */
 #define node_set(node, dst) __node_set((node), &(dst))
-static __always_inline void __node_set(int node, volatile nodemask_t *dstp)
+static inline void __node_set(int node, volatile nodemask_t *dstp)
 {
 	set_bit(node, dstp->bits);
 }
@@ -449,20 +440,22 @@ static inline void node_set_offline(int nid)
 
 #else
 
-static inline int node_state(int node, enum node_states state)
+static inline int node_state(int node, enum node_states state __maybe_unused)
 {
 	return node == 0;
 }
 
-static inline void node_set_state(int node, enum node_states state)
+static inline void node_set_state(int node __maybe_unused,
+				  enum node_states state __maybe_unused)
 {
 }
 
-static inline void node_clear_state(int node, enum node_states state)
+static inline void node_clear_state(int node __maybe_unused,
+				    enum node_states state __maybe_unused)
 {
 }
 
-static inline int num_node_state(enum node_states state)
+static inline int num_node_state(enum node_states state __maybe_unused)
 {
 	return 1;
 }
@@ -483,7 +476,7 @@ static inline int num_node_state(enum node_states state)
 #if defined(CONFIG_NUMA) && (MAX_NUMNODES > 1)
 extern int node_random(const nodemask_t *maskp);
 #else
-static inline int node_random(const nodemask_t *mask)
+static inline int node_random(const nodemask_t *mask __maybe_unused)
 {
 	return 0;
 }

@@ -10,12 +10,6 @@
  * Detailed information is available in Documentation/DocBook/genericirq
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2012.
- * Changed/modified portions - Copyright © 2012 , Intel Corporation.
- */
-
-
 #include <linux/irq.h>
 #include <linux/msi.h>
 #include <linux/module.h>
@@ -219,19 +213,6 @@ void irq_enable(struct irq_desc *desc)
 	irq_state_clr_masked(desc);
 }
 
-/**
- * irq_disable - Mark interupt disabled
- * @desc:	irq descriptor which should be disabled
- *
- * If the chip does not implement the irq_disable callback, we
- * use a lazy disable approach. That means we mark the interrupt
- * disabled, but leave the hardware unmasked. That's an
- * optimization because we avoid the hardware access for the
- * common case where no interrupt happens after we marked it
- * disabled. If an interrupt happens, then the interrupt flow
- * handler masks the line at the hardware level and marks it
- * pending.
- */
 void irq_disable(struct irq_desc *desc)
 {
 	irq_state_set_disabled(desc);
@@ -239,14 +220,6 @@ void irq_disable(struct irq_desc *desc)
 		desc->irq_data.chip->irq_disable(&desc->irq_data);
 		irq_state_set_masked(desc);
 	}
-}
-
-void irq_ack(struct irq_desc *desc)
-{
-    if (desc->irq_data.chip->irq_ack)
-    {
-        desc->irq_data.chip->irq_ack(&desc->irq_data);
-    }
 }
 
 void irq_percpu_enable(struct irq_desc *desc, unsigned int cpu)

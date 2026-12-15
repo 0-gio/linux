@@ -22,7 +22,8 @@
  * Authors: Ben Skeggs
  */
 
-#include "priv.h"
+#include <subdev/devinit.h>
+#include <subdev/vga.h>
 
 struct nv1a_devinit_priv {
 	struct nouveau_devinit base;
@@ -42,7 +43,6 @@ nv1a_devinit_ctor(struct nouveau_object *parent, struct nouveau_object *engine,
 	if (ret)
 		return ret;
 
-	priv->base.pll_set = nv04_devinit_pll_set;
 	return 0;
 }
 

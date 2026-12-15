@@ -18,6 +18,12 @@
  *		2 of the License, or (at your option) any later version.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/capability.h>
@@ -37,7 +43,6 @@
 #include <asm/uaccess.h>
 
 #include <linux/if_vlan.h>
-#include <linux/ti_hil.h>
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -88,13 +93,7 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-#ifdef CONFIG_TI_PACKET_PROCESSOR	
-    /* Send an event to HIL PP indicating that the VLAN
-     * device is being brought down. The HIL PP could 
-     * clean up any if existing references to this VLAN 
-     * device in its domain. */
-    ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
-#endif //CONFIG_TI_PACKET_PROCESSOR
+
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -217,7 +216,6 @@ out_vid_del:
 static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 {
 	struct net_device *new_dev;
-	struct vlan_dev_priv *vlan;
 	struct net *net = dev_net(real_dev);
 	struct vlan_net *vn = net_generic(net, vlan_net_id);
 	char name[IFNAMSIZ];
@@ -268,33 +266,89 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	new_dev->mtu = real_dev->mtu;
 	new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
 
-	vlan = vlan_dev_priv(new_dev);
-	vlan->vlan_proto = htons(ETH_P_8021Q);
-	vlan->vlan_id = vlan_id;
-	vlan->real_dev = real_dev;
-	vlan->dent = NULL;
-	vlan->flags = VLAN_FLAG_REORDER_HDR;
+	vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021Q);
+	vlan_dev_priv(new_dev)->vlan_id = vlan_id;
+	vlan_dev_priv(new_dev)->real_dev = real_dev;
+	vlan_dev_priv(new_dev)->dent = NULL;
+	vlan_dev_priv(new_dev)->flags = VLAN_FLAG_REORDER_HDR;
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	vlan_dev_priv(new_dev)->txAction = 1;
+#endif
 
 	new_dev->rtnl_link_ops = &vlan_link_ops;
 	err = register_vlan_dev(new_dev);
 	if (err < 0)
 		goto out_free_newdev;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Inheritance at work here. We copy the VPID Information block from the parent device
-     * to the new VLAN virtual device. */
-    ti_hil_clone_netdev_pp_info(new_dev, real_dev);
 
-    /* Send an event to HIL PP indicating that a new VLAN device
-     * is being created. The HIL may store the VLAN info and use it 
-     * later for PP session creation and acceleration decision making */
-    ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)new_dev);
-#endif
 	return 0;
 
 out_free_newdev:
 	free_netdev(new_dev);
 	return err;
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int avm_register_vlan_device(struct net_device *real_dev, u16 vlan_id, char *name, struct net_device **vlan_dev)
+{
+	struct net_device *new_dev;
+	struct net *net = dev_net(real_dev);
+	int err;
+
+    if(vlan_dev != NULL){
+        *vlan_dev = NULL;
+    }
+
+	if (vlan_id >= VLAN_VID_MASK)
+		return -ERANGE;
+
+#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
+	err = vlan_check_real_dev(real_dev, htons(ETH_P_8021Q), vlan_id);
+#else
+	err = vlan_check_real_dev(real_dev, htons(ETH_P_8021AD), vlan_id);
+#endif
+	if (err < 0)
+		return err;
+
+	new_dev = alloc_netdev(sizeof(struct vlan_dev_priv), name, vlan_setup);
+
+	if (new_dev == NULL)
+		return -ENOBUFS;
+
+	dev_net_set(new_dev, net);
+	/* need 4 bytes for extra VLAN header info,
+	 * hope the underlying device can handle it.
+	 */
+	new_dev->mtu = real_dev->mtu;
+	new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
+	new_dev->priv_flags |= IFF_AVM_INTERNAL_VLAN_DEV;
+
+#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
+	vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021Q);
+#else
+	vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021AD);
+#endif
+	vlan_dev_priv(new_dev)->vlan_id = vlan_id;
+	vlan_dev_priv(new_dev)->real_dev = real_dev;
+	vlan_dev_priv(new_dev)->dent = NULL;
+	vlan_dev_priv(new_dev)->flags = VLAN_FLAG_REORDER_HDR;
+
+	new_dev->rtnl_link_ops = &vlan_link_ops;
+	err = register_vlan_dev(new_dev);
+	if (err < 0)
+		goto out_free_newdev;
+
+    if(vlan_dev != NULL){
+        *vlan_dev = new_dev;
+    }
+
+	return 0;
+
+out_free_newdev:
+	free_netdev(new_dev);
+	return err;
+}
+
 
 static void vlan_sync_address(struct net_device *dev,
 			      struct net_device *vlandev)
@@ -361,7 +415,7 @@ static void __vlan_device_event(struct net_device *dev, unsigned long event)
 static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 			     void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct vlan_group *grp;
 	struct vlan_info *vlan_info;
 	int i, flgs;
@@ -479,7 +533,6 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 
 	case NETDEV_NOTIFY_PEERS:
 	case NETDEV_BONDING_FAILOVER:
-	case NETDEV_RESEND_IGMP:
 		/* Propagate to vlan devices */
 		vlan_group_for_each_dev(grp, i, vlandev)
 			call_netdevice_notifiers(event, vlandev);

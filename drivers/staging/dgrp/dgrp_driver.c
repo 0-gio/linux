@@ -52,12 +52,19 @@ MODULE_PARM_DESC(register_prdevices, "Turn on/off registering transparent print 
 module_param_named(pollrate, dgrp_poll_tick, int, 0644);
 MODULE_PARM_DESC(pollrate, "Poll interval in ms");
 
+/* Driver load/unload functions */
+static int dgrp_init_module(void);
+static void dgrp_cleanup_module(void);
+
+module_init(dgrp_init_module);
+module_exit(dgrp_cleanup_module);
+
 /*
  * init_module()
  *
  * Module load.  This is where it all starts.
  */
-static int __init dgrp_init_module(void)
+static int dgrp_init_module(void)
 {
 	int ret;
 
@@ -82,7 +89,7 @@ static int __init dgrp_init_module(void)
 /*
  *	Module unload.  This is where it all ends.
  */
-static void __exit dgrp_cleanup_module(void)
+static void dgrp_cleanup_module(void)
 {
 	struct nd_struct *nd, *next;
 
@@ -101,6 +108,3 @@ static void __exit dgrp_cleanup_module(void)
 		kfree(nd);
 	}
 }
-
-module_init(dgrp_init_module);
-module_exit(dgrp_cleanup_module);

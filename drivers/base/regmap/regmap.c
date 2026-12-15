@@ -65,8 +65,9 @@ bool regmap_reg_in_ranges(unsigned int reg,
 }
 EXPORT_SYMBOL_GPL(regmap_reg_in_ranges);
 
-bool regmap_check_range_table(struct regmap *map, unsigned int reg,
-			      const struct regmap_access_table *table)
+static bool _regmap_check_range_table(struct regmap *map,
+				      unsigned int reg,
+				      const struct regmap_access_table *table)
 {
 	/* Check "no ranges" first */
 	if (regmap_reg_in_ranges(reg, table->no_ranges, table->n_no_ranges))
@@ -79,7 +80,6 @@ bool regmap_check_range_table(struct regmap *map, unsigned int reg,
 	return regmap_reg_in_ranges(reg, table->yes_ranges,
 				    table->n_yes_ranges);
 }
-EXPORT_SYMBOL_GPL(regmap_check_range_table);
 
 bool regmap_writeable(struct regmap *map, unsigned int reg)
 {
@@ -90,7 +90,7 @@ bool regmap_writeable(struct regmap *map, unsigned int reg)
 		return map->writeable_reg(map->dev, reg);
 
 	if (map->wr_table)
-		return regmap_check_range_table(map, reg, map->wr_table);
+		return _regmap_check_range_table(map, reg, map->wr_table);
 
 	return true;
 }
@@ -107,7 +107,7 @@ bool regmap_readable(struct regmap *map, unsigned int reg)
 		return map->readable_reg(map->dev, reg);
 
 	if (map->rd_table)
-		return regmap_check_range_table(map, reg, map->rd_table);
+		return _regmap_check_range_table(map, reg, map->rd_table);
 
 	return true;
 }
@@ -121,12 +121,9 @@ bool regmap_volatile(struct regmap *map, unsigned int reg)
 		return map->volatile_reg(map->dev, reg);
 
 	if (map->volatile_table)
-		return regmap_check_range_table(map, reg, map->volatile_table);
+		return _regmap_check_range_table(map, reg, map->volatile_table);
 
-	if (map->cache_ops)
-		return false;
-	else
-		return true;
+	return true;
 }
 
 bool regmap_precious(struct regmap *map, unsigned int reg)
@@ -138,7 +135,7 @@ bool regmap_precious(struct regmap *map, unsigned int reg)
 		return map->precious_reg(map->dev, reg);
 
 	if (map->precious_table)
-		return regmap_check_range_table(map, reg, map->precious_table);
+		return _regmap_check_range_table(map, reg, map->precious_table);
 
 	return false;
 }
@@ -303,20 +300,15 @@ static void regmap_unlock_mutex(void *__map)
 }
 
 static void regmap_lock_spinlock(void *__map)
-__acquires(&map->spinlock)
 {
 	struct regmap *map = __map;
-	unsigned long flags;
-
-	spin_lock_irqsave(&map->spinlock, flags);
-	map->spinlock_flags = flags;
+	spin_lock(&map->spinlock);
 }
 
 static void regmap_unlock_spinlock(void *__map)
-__releases(&map->spinlock)
 {
 	struct regmap *map = __map;
-	spin_unlock_irqrestore(&map->spinlock, map->spinlock_flags);
+	spin_unlock(&map->spinlock);
 }
 
 static void dev_get_regmap_release(struct device *dev, void *res)
@@ -689,10 +681,6 @@ skip_format_initialization:
 			unsigned win_max = win_min +
 					   config->ranges[j].window_len - 1;
 
-			/* Allow data window inside its own virtual range */
-			if (j == i)
-				continue;
-
 			if (range_cfg->range_min <= sel_reg &&
 			    sel_reg <= range_cfg->range_max) {
 				dev_err(map->dev,
@@ -812,97 +800,6 @@ struct regmap *devm_regmap_init(struct device *dev,
 	return regmap;
 }
 EXPORT_SYMBOL_GPL(devm_regmap_init);
-
-#define RM_GENMASK(h, l) \
-	        (((~0UL) << (l)) & (~0UL >> (BITS_PER_LONG - 1 - (h))))
-
-static void regmap_field_init(struct regmap_field *rm_field,
-	struct regmap *regmap, struct reg_field reg_field)
-{
-	rm_field->regmap = regmap;
-	rm_field->reg = reg_field.reg;
-	rm_field->shift = reg_field.lsb;
-	rm_field->mask = RM_GENMASK(reg_field.msb, reg_field.lsb);
-}
-
-/**
- * devm_regmap_field_alloc(): Allocate and initialise a register field
- * in a register map.
- *
- * @dev: Device that will be interacted with
- * @regmap: regmap bank in which this register field is located.
- * @reg_field: Register field with in the bank.
- *
- * The return value will be an ERR_PTR() on error or a valid pointer
- * to a struct regmap_field. The regmap_field will be automatically freed
- * by the device management code.
- */
-struct regmap_field *devm_regmap_field_alloc(struct device *dev,
-		struct regmap *regmap, struct reg_field reg_field)
-{
-	struct regmap_field *rm_field = devm_kzalloc(dev,
-					sizeof(*rm_field), GFP_KERNEL);
-	if (!rm_field)
-		return ERR_PTR(-ENOMEM);
-
-	regmap_field_init(rm_field, regmap, reg_field);
-
-	return rm_field;
-
-}
-EXPORT_SYMBOL_GPL(devm_regmap_field_alloc);
-
-/**
- * devm_regmap_field_free(): Free register field allocated using
- * devm_regmap_field_alloc. Usally drivers need not call this function,
- * as the memory allocated via devm will be freed as per device-driver
- * life-cyle.
- *
- * @dev: Device that will be interacted with
- * @field: regmap field which should be freed.
- */
-void devm_regmap_field_free(struct device *dev,
-	struct regmap_field *field)
-{
-	devm_kfree(dev, field);
-}
-EXPORT_SYMBOL_GPL(devm_regmap_field_free);
-
-/**
- * regmap_field_alloc(): Allocate and initialise a register field
- * in a register map.
- *
- * @regmap: regmap bank in which this register field is located.
- * @reg_field: Register field with in the bank.
- *
- * The return value will be an ERR_PTR() on error or a valid pointer
- * to a struct regmap_field. The regmap_field should be freed by the
- * user once its finished working with it using regmap_field_free().
- */
-struct regmap_field *regmap_field_alloc(struct regmap *regmap,
-		struct reg_field reg_field)
-{
-	struct regmap_field *rm_field = kzalloc(sizeof(*rm_field), GFP_KERNEL);
-
-	if (!rm_field)
-		return ERR_PTR(-ENOMEM);
-
-	regmap_field_init(rm_field, regmap, reg_field);
-
-	return rm_field;
-}
-EXPORT_SYMBOL_GPL(regmap_field_alloc);
-
-/**
- * regmap_field_free(): Free register field allocated using regmap_field_alloc
- *
- * @field: regmap field which should be freed.
- */
-void regmap_field_free(struct regmap_field *field)
-{
-	kfree(field);
-}
-EXPORT_SYMBOL_GPL(regmap_field_free);
 
 /**
  * regmap_reinit_cache(): Reinitialise the current register cache
@@ -1269,9 +1166,6 @@ int _regmap_write(struct regmap *map, unsigned int reg,
 	int ret;
 	void *context = _regmap_map_get_context(map);
 
-	if (!regmap_writeable(map, reg))
-		return -EIO;
-
 	if (!map->cache_bypass && !map->defer_caching) {
 		ret = regcache_write(map, reg, val);
 		if (ret != 0)
@@ -1355,22 +1249,6 @@ int regmap_raw_write(struct regmap *map, unsigned int reg,
 }
 EXPORT_SYMBOL_GPL(regmap_raw_write);
 
-/**
- * regmap_field_write(): Write a value to a single register field
- *
- * @field: Register field to write to
- * @val: Value to be written
- *
- * A value of zero will be returned on success, a negative errno will
- * be returned in error cases.
- */
-int regmap_field_write(struct regmap_field *field, unsigned int val)
-{
-	return regmap_update_bits(field->regmap, field->reg,
-				field->mask, val << field->shift);
-}
-EXPORT_SYMBOL_GPL(regmap_field_write);
-
 /*
  * regmap_bulk_write(): Write multiple registers to the device
  *
@@ -1405,11 +1283,6 @@ int regmap_bulk_write(struct regmap *map, unsigned int reg, const void *val,
 	if (val_bytes == 1) {
 		wval = (void *)val;
 	} else {
-		if (!val_count) {
-			ret = -EINVAL;
-			goto out;
-		}
-
 		wval = kmemdup(val, val_count * val_bytes, GFP_KERNEL);
 		if (!wval) {
 			ret = -ENOMEM;
@@ -1659,31 +1532,6 @@ int regmap_raw_read(struct regmap *map, unsigned int reg, void *val,
 EXPORT_SYMBOL_GPL(regmap_raw_read);
 
 /**
- * regmap_field_read(): Read a value to a single register field
- *
- * @field: Register field to read from
- * @val: Pointer to store read value
- *
- * A value of zero will be returned on success, a negative errno will
- * be returned in error cases.
- */
-int regmap_field_read(struct regmap_field *field, unsigned int *val)
-{
-	int ret;
-	unsigned int reg_val;
-	ret = regmap_read(field->regmap, field->reg, &reg_val);
-	if (ret != 0)
-		return ret;
-
-	reg_val &= field->mask;
-	reg_val >>= field->shift;
-	*val = reg_val;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(regmap_field_read);
-
-/**
  * regmap_bulk_read(): Read multiple registers from the device
  *
  * @map: Register map to write to
@@ -1904,9 +1752,12 @@ EXPORT_SYMBOL_GPL(regmap_async_complete);
 int regmap_register_patch(struct regmap *map, const struct reg_default *regs,
 			  int num_regs)
 {
-	struct reg_default *p;
 	int i, ret;
 	bool bypass;
+
+	/* If needed the implementation can be extended to support this */
+	if (map->patch)
+		return -EBUSY;
 
 	map->lock(map->lock_arg);
 
@@ -1924,13 +1775,11 @@ int regmap_register_patch(struct regmap *map, const struct reg_default *regs,
 		}
 	}
 
-	p = krealloc(map->patch,
-		     sizeof(struct reg_default) * (map->patch_regs + num_regs),
-		     GFP_KERNEL);
-	if (p) {
-		memcpy(p + map->patch_regs, regs, num_regs * sizeof(*regs));
-		map->patch = p;
-		map->patch_regs += num_regs;
+	map->patch = kcalloc(num_regs, sizeof(struct reg_default), GFP_KERNEL);
+	if (map->patch != NULL) {
+		memcpy(map->patch, regs,
+		       num_regs * sizeof(struct reg_default));
+		map->patch_regs = num_regs;
 	} else {
 		ret = -ENOMEM;
 	}

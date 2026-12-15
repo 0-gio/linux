@@ -58,6 +58,12 @@ struct erase_info {
 	u_long priv;
 	u_char state;
 	struct erase_info *next;
+
+#ifdef CONFIG_AVM_ENHANCED
+	u8 *erase_buf;
+	u32 erase_buf_ofs;
+	bool partial_start;
+#endif
 };
 
 struct mtd_erase_region_info {
@@ -173,9 +179,6 @@ struct mtd_info {
 	/* ECC layout structure pointer - read only! */
 	struct nand_ecclayout *ecclayout;
 
-	/* the ecc step size. */
-	unsigned int ecc_step_size;
-
 	/* max number of correctible bit errors per ecc step */
 	unsigned int ecc_strength;
 
@@ -253,6 +256,11 @@ struct mtd_info {
 	struct module *owner;
 	struct device dev;
 	int usecount;
+
+#ifdef CONFIG_AVM_ENHANCED
+	int (*refresh_device)(struct mtd_info *mtd);
+	struct mtd_info *split;
+#endif
 };
 
 int mtd_erase(struct mtd_info *mtd, struct erase_info *instr);

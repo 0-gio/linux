@@ -5,7 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -22,8 +21,21 @@ menuconfig NET
 	  recommended to read the NET-HOWTO, available from
 	  <http://www.tldp.org/docs.html#howto>.
 
-
 if NET
+
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+    default n
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -47,6 +59,23 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	default y
+	help
+		AVM extension
+
+		Stores the lowest-level input device in skb, because iif gets overwritten as
+		the skb travels through the networking stack
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -54,8 +83,8 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	#select CRYPTO
-	#select CRYPTO_AES
+	select CRYPTO
+	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -82,6 +111,14 @@ source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
+
+config AVM_GENERIC_CONNTRACK
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -176,7 +213,7 @@ config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default n
+	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -220,7 +257,6 @@ source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
 source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
 
 config RPS
 	boolean
@@ -229,7 +265,7 @@ config RPS
 
 config RFS_ACCEL
 	boolean
-	depends on RPS
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
@@ -244,10 +280,6 @@ config NETPRIO_CGROUP
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
 	  a per-interface basis
-
-config NET_RX_BUSY_POLL
-	boolean
-	default y
 
 config BQL
 	boolean
@@ -266,23 +298,11 @@ config BPF_JIT
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
-config NET_FLOW_LIMIT
-	boolean
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
-
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -327,6 +347,10 @@ endmenu
 
 endmenu
 
+config AVM_NET_LINK_AUDIO
+        tristate "The AVM netlink-audio driver"
+        default n
+
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -335,10 +359,6 @@ source "net/rxrpc/Kconfig"
 
 config FIB_RULES
 	bool
-
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
-
 
 menuconfig WIRELESS
 	bool "Wireless"
@@ -360,8 +380,29 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+config AVM_SKB_CACHE_SPLIT
+	bool "dedicated skbuff_head_cache for every softirq."
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
+	  This can help to track down "use after free" issues.
+
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	Skbs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
+
+	Say y
 
 endif   # if NET
+
 
 # Used by archs to tell that they support BPF_JIT
 config HAVE_BPF_JIT

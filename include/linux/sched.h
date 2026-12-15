@@ -63,10 +63,6 @@ struct fs_struct;
 struct perf_event_context;
 struct blk_plug;
 
-#define VMACACHE_BITS 2
-#define VMACACHE_SIZE (1U << VMACACHE_BITS)
-#define VMACACHE_MASK (VMACACHE_SIZE - 1)
-
 /*
  * List of flags we want to share for kernel threads,
  * if only because they are not used by them anyway.
@@ -110,6 +106,14 @@ extern unsigned long this_cpu_load(void);
 
 extern void calc_global_load(unsigned long ticks);
 extern void update_cpu_load_nohz(void);
+
+/* Notifier for when a task gets migrated to a new CPU */
+struct task_migration_notifier {
+	struct task_struct *task;
+	int from_cpu;
+	int to_cpu;
+};
+extern void register_task_migration_notifier(struct notifier_block *n);
 
 extern unsigned long get_parent_ip(unsigned long addr);
 
@@ -232,7 +236,7 @@ extern void nohz_balance_enter_idle(int cpu);
 extern void set_cpu_sd_state_idle(void);
 extern int get_nohz_timer_target(void);
 #else
-static inline void nohz_balance_enter_idle(int cpu) { }
+static inline void nohz_balance_enter_idle(int cpu __attribute__((unused))) { }
 static inline void set_cpu_sd_state_idle(void) { }
 #endif
 
@@ -318,6 +322,8 @@ extern unsigned long
 arch_get_unmapped_area_topdown(struct file *filp, unsigned long addr,
 			  unsigned long len, unsigned long pgoff,
 			  unsigned long flags);
+extern void arch_unmap_area(struct mm_struct *, unsigned long);
+extern void arch_unmap_area_topdown(struct mm_struct *, unsigned long);
 #else
 static inline void arch_pick_mmap_layout(struct mm_struct *mm) {}
 #endif
@@ -891,12 +897,12 @@ bool cpus_share_cache(int this_cpu, int that_cpu);
 struct sched_domain_attr;
 
 static inline void
-partition_sched_domains(int ndoms_new, cpumask_var_t doms_new[],
-			struct sched_domain_attr *dattr_new)
+partition_sched_domains(int ndoms_new __attribute__((unused)), cpumask_var_t doms_new[] __attribute__((unused)),
+			struct sched_domain_attr *dattr_new __attribute__((unused)))
 {
 }
 
-static inline bool cpus_share_cache(int this_cpu, int that_cpu)
+static inline bool cpus_share_cache(int this_cpu __attribute__((unused)), int that_cpu __attribute__((unused)))
 {
 	return true;
 }
@@ -910,7 +916,7 @@ struct io_context;			/* See blkdev.h */
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t) { }
+static inline void prefetch_stack(struct task_struct *t __maybe_unused) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -925,7 +931,7 @@ struct load_weight {
 struct sched_avg {
 	/*
 	 * These sums represent an infinite geometric series and so are bound
-	 * above by 1024/(1-y).  Thus we only need a u32 to store them for all
+	 * above by 1024/(1-y).  Thus we only need a u32 to store them for for all
 	 * choices of y < 1-2^(-32)*1024.
 	 */
 	u32 runnable_avg_sum, runnable_avg_period;
@@ -995,7 +1001,12 @@ struct sched_entity {
 	struct cfs_rq		*my_q;
 #endif
 
-#ifdef CONFIG_SMP
+/*
+ * Load-tracking only depends on SMP, FAIR_GROUP_SCHED dependency below may be
+ * removed when useful for applications beyond shares distribution (e.g.
+ * load-balance).
+ */
+#if defined(CONFIG_SMP) && defined(CONFIG_FAIR_GROUP_SCHED)
 	/* Per-entity load-tracking */
 	struct sched_avg	avg;
 #endif
@@ -1037,9 +1048,6 @@ struct task_struct {
 #ifdef CONFIG_SMP
 	struct llist_node wake_entry;
 	int on_cpu;
-	struct task_struct *last_wakee;
-	unsigned long wakee_flips;
-	unsigned long wakee_flip_decay_ts;
 #endif
 	int on_rq;
 
@@ -1099,9 +1107,6 @@ struct task_struct {
 #ifdef CONFIG_COMPAT_BRK
 	unsigned brk_randomized:1;
 #endif
-	/* per-thread vma caching */
-	u32 vmacache_seqnum;
-	struct vm_area_struct *vmacache[VMACACHE_SIZE];
 #if defined(SPLIT_RSS_COUNTING)
 	struct task_rss_stat	rss_stat;
 #endif
@@ -1415,6 +1420,9 @@ struct task_struct {
 		unsigned int may_oom:1;
 	} memcg_oom;
 #endif
+#ifdef CONFIG_HAVE_HW_BREAKPOINT
+	atomic_t ptrace_bp_refcnt;
+#endif
 #ifdef CONFIG_UPROBES
 	struct uprobe_task *utask;
 #endif
@@ -1431,10 +1439,12 @@ struct task_struct {
 extern void task_numa_fault(int node, int pages, bool migrated);
 extern void set_numabalancing_state(bool enabled);
 #else
-static inline void task_numa_fault(int node, int pages, bool migrated)
+static inline void task_numa_fault(int node __maybe_unused,
+				   int pages __maybe_unused,
+				   bool migrated __maybe_unused)
 {
 }
-static inline void set_numabalancing_state(bool enabled)
+static inline void set_numabalancing_state(bool enabled __maybe_unused)
 {
 }
 #endif
@@ -1512,24 +1522,6 @@ static inline pid_t task_tgid_vnr(struct task_struct *tsk)
 }
 
 
-static inline int pid_alive(const struct task_struct *p);
-static inline pid_t task_ppid_nr_ns(const struct task_struct *tsk, struct pid_namespace *ns)
-{
-	pid_t pid = 0;
-
-	rcu_read_lock();
-	if (pid_alive(tsk))
-		pid = task_tgid_nr_ns(rcu_dereference(tsk->real_parent), ns);
-	rcu_read_unlock();
-
-	return pid;
-}
-
-static inline pid_t task_ppid_nr(const struct task_struct *tsk)
-{
-	return task_ppid_nr_ns(tsk, &init_pid_ns);
-}
-
 static inline pid_t task_pgrp_nr_ns(struct task_struct *tsk,
 					struct pid_namespace *ns)
 {
@@ -1566,10 +1558,8 @@ static inline pid_t task_pgrp_nr(struct task_struct *tsk)
  * Test if a process is not yet dead (at most zombie state)
  * If pid_alive fails, then pointers within the task structure
  * can be stale and must not be dereferenced.
- *
- * Return: 1 if the process is alive. 0 otherwise.
  */
-static inline int pid_alive(const struct task_struct *p)
+static inline int pid_alive(struct task_struct *p)
 {
 	return p->pids[PIDTYPE_PID].pid != NULL;
 }
@@ -1579,8 +1569,6 @@ static inline int pid_alive(const struct task_struct *p)
  * @tsk: Task structure to be checked.
  *
  * Check if a task structure is the first user space task the kernel created.
- *
- * Return: 1 if the task structure is init. 0 otherwise.
  */
 static inline int is_global_init(struct task_struct *tsk)
 {
@@ -1666,7 +1654,6 @@ extern void thread_group_cputime_adjusted(struct task_struct *p, cputime_t *ut, 
 #define PF_MEMPOLICY	0x10000000	/* Non-default NUMA mempolicy */
 #define PF_MUTEX_TESTER	0x20000000	/* Thread belongs to the rt mutex tester */
 #define PF_FREEZER_SKIP	0x40000000	/* Freezer should not count it as freezable */
-#define PF_SUSPEND_TASK 0x80000000      /* this thread called freeze_processes and should not be frozen */
 
 /*
  * Only the _current_ task can read/write to tsk->flags, but other
@@ -1765,7 +1752,7 @@ static inline void rcu_copy_process(struct task_struct *p)
 
 #else
 
-static inline void rcu_copy_process(struct task_struct *p)
+static inline void rcu_copy_process(struct task_struct *p __maybe_unused)
 {
 }
 
@@ -1785,11 +1772,11 @@ extern void do_set_cpus_allowed(struct task_struct *p,
 extern int set_cpus_allowed_ptr(struct task_struct *p,
 				const struct cpumask *new_mask);
 #else
-static inline void do_set_cpus_allowed(struct task_struct *p,
-				      const struct cpumask *new_mask)
+static inline void do_set_cpus_allowed(struct task_struct *p __attribute__((unused)),
+				      const struct cpumask *new_mask __attribute__((unused)))
 {
 }
-static inline int set_cpus_allowed_ptr(struct task_struct *p,
+static inline int set_cpus_allowed_ptr(struct task_struct *p __attribute__((unused)),
 				       const struct cpumask *new_mask)
 {
 	if (!cpumask_test_cpu(0, new_mask))
@@ -1841,7 +1828,7 @@ static inline void sched_clock_idle_sleep_event(void)
 {
 }
 
-static inline void sched_clock_idle_wakeup_event(u64 delta_ns)
+static inline void sched_clock_idle_wakeup_event(u64 delta_ns __maybe_unused)
 {
 }
 #else
@@ -1893,7 +1880,7 @@ static inline void idle_task_exit(void) {}
 #if defined(CONFIG_NO_HZ_COMMON) && defined(CONFIG_SMP)
 extern void wake_up_nohz_cpu(int cpu);
 #else
-static inline void wake_up_nohz_cpu(int cpu) { }
+static inline void wake_up_nohz_cpu(int cpu __attribute__((unused))) { }
 #endif
 
 #ifdef CONFIG_NO_HZ_FULL
@@ -1913,10 +1900,14 @@ extern void proc_sched_autogroup_show_task(struct task_struct *p, struct seq_fil
 extern int proc_sched_autogroup_set_nice(struct task_struct *p, int nice);
 #endif
 #else
-static inline void sched_autogroup_create_attach(struct task_struct *p) { }
-static inline void sched_autogroup_detach(struct task_struct *p) { }
-static inline void sched_autogroup_fork(struct signal_struct *sig) { }
-static inline void sched_autogroup_exit(struct signal_struct *sig) { }
+static inline void sched_autogroup_create_attach(struct task_struct *p
+						 __maybe_unused) { }
+static inline void sched_autogroup_detach(struct task_struct *p
+					  __maybe_unused) { }
+static inline void sched_autogroup_fork(struct signal_struct *sig
+					__maybe_unused) { }
+static inline void sched_autogroup_exit(struct signal_struct *sig
+					__maybe_unused) { }
 #endif
 
 extern bool yield_to(struct task_struct *p, bool preempt);
@@ -1934,8 +1925,6 @@ extern struct task_struct *idle_task(int cpu);
 /**
  * is_idle_task - is the specified task an idle task?
  * @p: the task in question.
- *
- * Return: 1 if @p is an idle task. 0 otherwise.
  */
 static inline bool is_idle_task(const struct task_struct *p)
 {
@@ -1988,6 +1977,8 @@ extern struct task_struct *find_task_by_vpid(pid_t nr);
 extern struct task_struct *find_task_by_pid_ns(pid_t nr,
 		struct pid_namespace *ns);
 
+extern void __set_special_pids(struct pid *pid);
+
 /* per-UID process charging. */
 extern struct user_struct * alloc_uid(kuid_t);
 static inline struct user_struct *get_uid(struct user_struct *u)
@@ -2007,7 +1998,7 @@ extern void wake_up_new_task(struct task_struct *tsk);
 #ifdef CONFIG_SMP
  extern void kick_process(struct task_struct *tsk);
 #else
- static inline void kick_process(struct task_struct *tsk) { }
+ static inline void kick_process(struct task_struct *tsk __attribute__((unused))) { }
 #endif
 extern void sched_fork(struct task_struct *p);
 extern void sched_dead(struct task_struct *p);
@@ -2169,8 +2160,8 @@ void scheduler_ipi(void);
 extern unsigned long wait_task_inactive(struct task_struct *, long match_state);
 #else
 static inline void scheduler_ipi(void) { }
-static inline unsigned long wait_task_inactive(struct task_struct *p,
-					       long match_state)
+static inline unsigned long wait_task_inactive(struct task_struct *p __attribute__((unused)),
+					       long match_state __attribute__((unused)))
 {
 	return 1;
 }
@@ -2326,10 +2317,12 @@ static inline void threadgroup_unlock(struct task_struct *tsk)
 	up_write(&tsk->signal->group_rwsem);
 }
 #else
-static inline void threadgroup_change_begin(struct task_struct *tsk) {}
-static inline void threadgroup_change_end(struct task_struct *tsk) {}
-static inline void threadgroup_lock(struct task_struct *tsk) {}
-static inline void threadgroup_unlock(struct task_struct *tsk) {}
+static inline void threadgroup_change_begin(struct task_struct *tsk
+					    __maybe_unused) {}
+static inline void threadgroup_change_end(struct task_struct *tsk
+					  __maybe_unused) {}
+static inline void threadgroup_lock(struct task_struct *tsk __maybe_unused) {}
+static inline void threadgroup_unlock(struct task_struct *tsk __maybe_unused) {}
 #endif
 
 #ifndef __HAVE_THREAD_FUNCTIONS
@@ -2485,21 +2478,12 @@ extern int __cond_resched_softirq(void);
 	__cond_resched_softirq();					\
 })
 
-static inline void cond_resched_rcu(void)
-{
-#if defined(CONFIG_DEBUG_ATOMIC_SLEEP) || !defined(CONFIG_PREEMPT_RCU)
-	rcu_read_unlock();
-	cond_resched();
-	rcu_read_lock();
-#endif
-}
-
 /*
  * Does a critical section need to be broken due to another
  * task waiting?: (technically does not depend on CONFIG_PREEMPT,
  * but a general need for low latency)
  */
-static inline int spin_needbreak(spinlock_t *lock)
+static inline int spin_needbreak(spinlock_t *lock __maybe_unused)
 {
 #ifdef CONFIG_PREEMPT
 	return spin_is_contended(lock);
@@ -2599,7 +2583,10 @@ static inline bool __must_check current_clr_polling_and_test(void)
 }
 
 #else
-static inline int tsk_is_polling(struct task_struct *p) { return 0; }
+static inline int tsk_is_polling(struct task_struct *p __maybe_unused)
+{
+	return 0;
+}
 static inline void __current_set_polling(void) { }
 static inline void __current_clr_polling(void) { }
 
@@ -2658,12 +2645,12 @@ extern void set_task_cpu(struct task_struct *p, unsigned int cpu);
 
 #else
 
-static inline unsigned int task_cpu(const struct task_struct *p)
+static inline unsigned int task_cpu(const struct task_struct *p __attribute__((unused)))
 {
 	return 0;
 }
 
-static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
+static inline void set_task_cpu(struct task_struct *p __attribute__((unused)), unsigned int cpu __attribute__((unused)))
 {
 }
 
@@ -2700,19 +2687,21 @@ static inline void inc_syscw(struct task_struct *tsk)
 	tsk->ioac.syscw++;
 }
 #else
-static inline void add_rchar(struct task_struct *tsk, ssize_t amt)
+static inline void add_rchar(struct task_struct *tsk __maybe_unused,
+			     ssize_t amt __maybe_unused)
 {
 }
 
-static inline void add_wchar(struct task_struct *tsk, ssize_t amt)
+static inline void add_wchar(struct task_struct *tsk __maybe_unused,
+			     ssize_t amt __maybe_unused)
 {
 }
 
-static inline void inc_syscr(struct task_struct *tsk)
+static inline void inc_syscr(struct task_struct *tsk __maybe_unused)
 {
 }
 
-static inline void inc_syscw(struct task_struct *tsk)
+static inline void inc_syscw(struct task_struct *tsk __maybe_unused)
 {
 }
 #endif
@@ -2725,11 +2714,12 @@ static inline void inc_syscw(struct task_struct *tsk)
 extern void mm_update_next_owner(struct mm_struct *mm);
 extern void mm_init_owner(struct mm_struct *mm, struct task_struct *p);
 #else
-static inline void mm_update_next_owner(struct mm_struct *mm)
+static inline void mm_update_next_owner(struct mm_struct *mm __maybe_unused)
 {
 }
 
-static inline void mm_init_owner(struct mm_struct *mm, struct task_struct *p)
+static inline void mm_init_owner(struct mm_struct *mm __maybe_unused,
+				 struct task_struct *p __maybe_unused)
 {
 }
 #endif /* CONFIG_MM_OWNER */

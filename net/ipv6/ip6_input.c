@@ -18,11 +18,6 @@
  * 	Mitsuru KANDA @USAGI and
  * 	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
- /*
-Includes Intel Corporation's changes/modifications dated: [2/3/2014]. 
-Changed/modified portions - Copyright © [2014], Intel Corporation. 
-*/
-
 
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -49,9 +44,8 @@ Changed/modified portions - Copyright © [2014], Intel Corporation.
 #include <net/ip6_route.h>
 #include <net/addrconf.h>
 #include <net/xfrm.h>
-#include <net/inet_ecn.h>
 
-extern int intel_ns_handler (struct net_device *dev,struct in6_addr* dst_addr,unsigned char banned_flags);
+
 
 int ip6_rcv_finish(struct sk_buff *skb)
 {
@@ -70,7 +64,7 @@ int ip6_rcv_finish(struct sk_buff *skb)
 
 int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
 {
-	struct ipv6hdr *hdr;
+	const struct ipv6hdr *hdr;
 	u32 		pkt_len;
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
@@ -94,6 +88,10 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 
 	memset(IP6CB(skb), 0, sizeof(struct inet6_skb_parm));
 
+#ifdef CONFIG_AVM_PA
+    AVM_PKT_INFO(skb)->ptype_pid_handle = AVM_PA_PTYPE_DEVINFO(pt)->pid_handle;
+#endif
+
 	/*
 	 * Store incoming device index. When the packet will
 	 * be queued, we cannot refer to skb->dev anymore.
@@ -115,10 +113,6 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	if (hdr->version != 6)
 		goto err;
 
-	IP6_ADD_STATS_BH(dev_net(dev), idev,
-			 IPSTATS_MIB_NOECTPKTS +
-				(ipv6_get_dsfield(hdr) & INET_ECN_MASK),
-			 max_t(unsigned short, 1, skb_shinfo(skb)->gso_segs));
 	/*
 	 * RFC4291 2.5.3
 	 * A packet received on an interface with a destination address
@@ -184,24 +178,10 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 		}
 	}
 
-#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
-/* filter neighbour solicit packets not targeted to the device*/
-    if (hdr->nexthdr == IPPROTO_ICMPV6)
-    {
-        struct icmp6hdr *icmpv6_hdr;
-        icmpv6_hdr = icmp6_hdr(skb);
-        if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
-        {
-			if (intel_ns_handler (skb->dev,&(hdr->daddr),IFA_F_TENTATIVE) == 0)
-				goto drop; 	 
-        }
-    }
-#endif
 	rcu_read_unlock();
 
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
-
 
 	return NF_HOOK(NFPROTO_IPV6, NF_INET_PRE_ROUTING, skb, dev, NULL,
 		       ip6_rcv_finish);

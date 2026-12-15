@@ -42,7 +42,7 @@ typedef unsigned char	__u8;
 
 /* This array collects all instances that use the generic do_table */
 struct devtable {
-	const char *device_id; /* name of table, __mod_<name>__*_device_table. */
+	const char *device_id; /* name of table, __mod_<name>_device_table. */
 	unsigned long id_size;
 	void *function;
 };
@@ -79,12 +79,10 @@ struct devtable **__start___devtable, **__stop___devtable;
 extern struct devtable *__start___devtable[], *__stop___devtable[];
 #endif /* __MACH__ */
 
-#if !defined(__used)
-# if __GNUC__ == 3 && __GNUC_MINOR__ < 3
-#  define __used			__attribute__((__unused__))
-# else
-#  define __used			__attribute__((__used__))
-# endif
+#if __GNUC__ == 3 && __GNUC_MINOR__ < 3
+# define __used			__attribute__((__unused__))
+#else
+# define __used			__attribute__((__used__))
 #endif
 
 /* Define a variable f that holds the value of field f of struct devid
@@ -146,8 +144,7 @@ static void device_id_check(const char *modname, const char *device_id,
 
 	if (size % id_size || size < id_size) {
 		fatal("%s: sizeof(struct %s_device_id)=%lu is not a modulo "
-		      "of the size of "
-		      "section __mod_%s__<identifier>_device_table=%lu.\n"
+		      "of the size of section __mod_%s_device_table=%lu.\n"
 		      "Fix definition of struct %s_device_id "
 		      "in mod_devicetable.h\n",
 		      modname, device_id, id_size, device_id, size, device_id);
@@ -1148,26 +1145,6 @@ static int do_mei_entry(const char *filename, void *symval,
 }
 ADD_TO_DEVTABLE("mei", mei_cl_device_id, do_mei_entry);
 
-/* Looks like: rapidio:vNdNavNadN */
-static int do_rio_entry(const char *filename,
-			void *symval, char *alias)
-{
-	DEF_FIELD(symval, rio_device_id, did);
-	DEF_FIELD(symval, rio_device_id, vid);
-	DEF_FIELD(symval, rio_device_id, asm_did);
-	DEF_FIELD(symval, rio_device_id, asm_vid);
-
-	strcpy(alias, "rapidio:");
-	ADD(alias, "v", vid != RIO_ANY_ID, vid);
-	ADD(alias, "d", did != RIO_ANY_ID, did);
-	ADD(alias, "av", asm_vid != RIO_ANY_ID, asm_vid);
-	ADD(alias, "ad", asm_did != RIO_ANY_ID, asm_did);
-
-	add_wildcard(alias);
-	return 1;
-}
-ADD_TO_DEVTABLE("rapidio", rio_device_id, do_rio_entry);
-
 /* Does namelen bytes of name exactly match the symbol? */
 static bool sym_is(const char *name, unsigned namelen, const char *symbol)
 {
@@ -1207,7 +1184,7 @@ void handle_moddevtable(struct module *mod, struct elf_info *info,
 {
 	void *symval;
 	char *zeros = NULL;
-	const char *name, *identifier;
+	const char *name;
 	unsigned int namelen;
 
 	/* We're looking for a section relative symbol */
@@ -1218,7 +1195,7 @@ void handle_moddevtable(struct module *mod, struct elf_info *info,
 	if (ELF_ST_TYPE(sym->st_info) != STT_OBJECT)
 		return;
 
-	/* All our symbols are of form <prefix>__mod_<name>__<identifier>_device_table. */
+	/* All our symbols are of form <prefix>__mod_XXX_device_table. */
 	name = strstr(symname, "__mod_");
 	if (!name)
 		return;
@@ -1228,10 +1205,7 @@ void handle_moddevtable(struct module *mod, struct elf_info *info,
 		return;
 	if (strcmp(name + namelen - strlen("_device_table"), "_device_table"))
 		return;
-	identifier = strstr(name, "__");
-	if (!identifier)
-		return;
-	namelen = identifier - name;
+	namelen -= strlen("_device_table");
 
 	/* Handle all-NULL symbols allocated into .bss */
 	if (info->sechdrs[get_secindex(info, sym)].sh_type & SHT_NOBITS) {

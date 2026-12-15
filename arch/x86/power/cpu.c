@@ -23,13 +23,12 @@
 #include <asm/debugreg.h>
 #include <asm/fpu-internal.h> /* pcntxt_mask */
 #include <asm/cpu.h>
-#include <asm/mmu_context.h>
 
 #ifdef CONFIG_X86_32
-__visible unsigned long saved_context_ebx;
-__visible unsigned long saved_context_esp, saved_context_ebp;
-__visible unsigned long saved_context_esi, saved_context_edi;
-__visible unsigned long saved_context_eflags;
+unsigned long saved_context_ebx;
+unsigned long saved_context_esp, saved_context_ebp;
+unsigned long saved_context_esi, saved_context_edi;
+unsigned long saved_context_eflags;
 #endif
 struct saved_context saved_context;
 
@@ -158,7 +157,7 @@ static void fix_processor_context(void)
 	syscall_init();				/* This sets MSR_*STAR and related */
 #endif
 	load_TR_desc();				/* This does ltr */
-	load_mm_ldt(current->active_mm);	/* This does lldt */
+	load_LDT(&current->active_mm->context);	/* This does lldt */
 }
 
 /**

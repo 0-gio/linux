@@ -7,10 +7,6 @@
  * Detailed information is available in Documentation/DocBook/genericirq
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <linux/irq.h>
 #include <linux/slab.h>
 #include <linux/export.h>
@@ -18,10 +14,7 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/kernel_stat.h>
 #include <linux/radix-tree.h>
 #include <linux/bitmap.h>
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-#include <linux/sched.h>
-#include <linux/sched/rt.h>
-#endif
+
 #include "internals.h"
 
 /*
@@ -98,10 +91,6 @@ static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
 	for_each_possible_cpu(cpu)
 		*per_cpu_ptr(desc->kstat_irqs, cpu) = 0;
 	desc_smp_init(desc, node);
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-	desc->sched_priority = MAX_USER_RT_PRIO/2;
-	desc->policy = SCHED_FIFO;
-#endif
 }
 
 int nr_irqs = NR_IRQS;
@@ -142,16 +131,6 @@ static void free_masks(struct irq_desc *desc)
 static inline void free_masks(struct irq_desc *desc) { }
 #endif
 
-void irq_lock_sparse(void)
-{
-	mutex_lock(&sparse_irq_lock);
-}
-
-void irq_unlock_sparse(void)
-{
-	mutex_unlock(&sparse_irq_lock);
-}
-
 static struct irq_desc *alloc_desc(int irq, int node, struct module *owner)
 {
 	struct irq_desc *desc;
@@ -188,12 +167,6 @@ static void free_desc(unsigned int irq)
 
 	unregister_irq_proc(irq, desc);
 
-	/*
-	 * sparse_irq_lock protects also show_interrupts() and
-	 * kstat_irq_usr(). Once we deleted the descriptor from the
-	 * sparse tree we can free it. Access in proc will fail to
-	 * lookup the descriptor.
-	 */
 	mutex_lock(&sparse_irq_lock);
 	delete_irq_desc(irq);
 	mutex_unlock(&sparse_irq_lock);
@@ -516,15 +489,6 @@ void dynamic_irq_cleanup(unsigned int irq)
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
 }
 
-/**
- * kstat_irqs_cpu - Get the statistics for an interrupt on a cpu
- * @irq:	The interrupt number
- * @cpu:	The cpu number
- *
- * Returns the sum of interrupt counts on @cpu since boot for
- * @irq. The caller must ensure that the interrupt is not removed
- * concurrently.
- */
 unsigned int kstat_irqs_cpu(unsigned int irq, int cpu)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
@@ -533,14 +497,6 @@ unsigned int kstat_irqs_cpu(unsigned int irq, int cpu)
 			*per_cpu_ptr(desc->kstat_irqs, cpu) : 0;
 }
 
-/**
- * kstat_irqs - Get the statistics for an interrupt
- * @irq:	The interrupt number
- *
- * Returns the sum of interrupt counts on all cpus since boot for
- * @irq. The caller must ensure that the interrupt is not removed
- * concurrently.
- */
 unsigned int kstat_irqs(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
@@ -551,24 +507,5 @@ unsigned int kstat_irqs(unsigned int irq)
 		return 0;
 	for_each_possible_cpu(cpu)
 		sum += *per_cpu_ptr(desc->kstat_irqs, cpu);
-	return sum;
-}
-
-/**
- * kstat_irqs_usr - Get the statistics for an interrupt
- * @irq:	The interrupt number
- *
- * Returns the sum of interrupt counts on all cpus since boot for
- * @irq. Contrary to kstat_irqs() this can be called from any
- * preemptible context. It's protected against concurrent removal of
- * an interrupt descriptor when sparse irqs are enabled.
- */
-unsigned int kstat_irqs_usr(unsigned int irq)
-{
-	int sum;
-
-	irq_lock_sparse();
-	sum = kstat_irqs(irq);
-	irq_unlock_sparse();
 	return sum;
 }

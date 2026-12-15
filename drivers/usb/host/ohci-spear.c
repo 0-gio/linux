@@ -53,7 +53,7 @@ static int ohci_spear_start(struct usb_hcd *hcd)
 	create_debug_files(ohci);
 
 #ifdef DEBUG
-	ohci_dump(ohci);
+	ohci_dump(ohci, 1);
 #endif
 	return 0;
 }
@@ -179,6 +179,8 @@ static int spear_ohci_hcd_drv_remove(struct platform_device *pdev)
 		spear_stop_ohci(ohci_p);
 
 	usb_put_hcd(hcd);
+
+	platform_set_drvdata(pdev, NULL);
 	return 0;
 }
 
@@ -230,7 +232,7 @@ static struct platform_driver spear_ohci_hcd_driver = {
 	.driver = {
 		.owner = THIS_MODULE,
 		.name = "spear-ohci",
-		.of_match_table = spear_ohci_id_table,
+		.of_match_table = of_match_ptr(spear_ohci_id_table),
 	},
 };
 

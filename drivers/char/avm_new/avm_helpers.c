@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
-
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -12,7 +10,7 @@ int avm_read_from_file(const char *filename, char *str, int maxlen)
 	mm_segment_t oldfs;
 	int bytesRead;
 
-	if (WARN_ON(!filename || !str || maxlen == 0))
+	if(WARN_ON(!filename || !str || maxlen == 0))
 		return -EINVAL;
 
 	fp = filp_open(filename, O_RDONLY, 00);
@@ -46,7 +44,7 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 	struct file *fp;
 	mm_segment_t oldfs;
 
-	if (WARN_ON(!filename || !str || len == 0))
+	if(WARN_ON(!filename || !str || len == 0))
 		return -EINVAL;
 
 	pr_debug("%s: write %s to %s\n", __func__, str, filename);
@@ -57,7 +55,8 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 
 	/* Schreibzugriff auf File(system) erlaubt? */
 	if (fp->f_op->write == NULL) {
-		pr_err("[avm_power]speedstep failed: write %s\n", filename);
+		pr_err("[avm_power]speedstep failed: write %s\n",
+			   filename);
 		filp_close(fp, NULL);
 		return -EPERM;
 	}

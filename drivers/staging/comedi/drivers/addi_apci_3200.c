@@ -1,4 +1,3 @@
-#include <linux/module.h>
 #include <linux/pci.h>
 
 #include <asm/i387.h>

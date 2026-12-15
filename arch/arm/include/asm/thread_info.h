@@ -14,9 +14,15 @@
 
 #include <linux/compiler.h>
 #include <asm/fpstate.h>
+#include <asm/page.h>
 
-#define THREAD_SIZE_ORDER	1
-#define THREAD_SIZE		8192
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER (CONFIG_THREAD_SIZE_ORDER)
+#else
+#define THREAD_SIZE_ORDER 1
+#endif
+
+#define THREAD_SIZE (PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_START_SP		(THREAD_SIZE - 8)
 
 #ifndef __ASSEMBLY__
@@ -58,7 +64,7 @@ struct thread_info {
 	struct cpu_context_save	cpu_context;	/* cpu context */
 	__u32			syscall;	/* syscall number */
 	__u8			used_cp[16];	/* thread used copro */
-	unsigned long		tp_value[2];	/* TLS registers */
+	unsigned long		tp_value;
 #ifdef CONFIG_CRUNCH
 	struct crunch_state	crunchstate;
 #endif

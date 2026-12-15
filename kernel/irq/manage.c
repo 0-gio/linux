@@ -7,10 +7,11 @@
  * This file contains driver APIs to the irq subsystem.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2012-2017.
- * Changed/modified portions - Copyright © 2012-2017 , Intel Corporation.
- */
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
 
 #define pr_fmt(fmt) "genirq: " fmt
 
@@ -25,6 +26,10 @@
 #include <linux/task_work.h>
 
 #include "internals.h"
+
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+#include <asm/mach-fusiv/vx185_int.h>
+#endif
 
 #ifdef CONFIG_IRQ_FORCED_THREADING
 __read_mostly bool force_irqthreads;
@@ -478,27 +483,6 @@ out:
 }
 EXPORT_SYMBOL(enable_irq);
 
-/**
- *  ack_irq - ACK handling of an irq
- *  @irq: Interrupt to ACK
- *
- *  ACKs the selected interrupt line.
- *
- */
-void ack_irq(unsigned int irq)
-{
-    struct irq_desc *desc = irq_to_desc(irq);
-
-    if (!desc)
-    {
-        return;
-    }
-
-    irq_ack(desc);
-}
-EXPORT_SYMBOL(ack_irq);
-
-
 static int set_irq_wake_real(unsigned int irq, unsigned int on)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
@@ -860,6 +844,9 @@ static void irq_thread_dtor(struct callback_head *unused)
 static int irq_thread(void *data)
 {
 	struct callback_head on_exit_work;
+	static const struct sched_param param = {
+		.sched_priority = MAX_USER_RT_PRIO/2,
+	};
 	struct irqaction *action = data;
 	struct irq_desc *desc = irq_to_desc(action->irq);
 	irqreturn_t (*handler_fn)(struct irq_desc *desc,
@@ -870,6 +857,8 @@ static int irq_thread(void *data)
 		handler_fn = irq_forced_thread_fn;
 	else
 		handler_fn = irq_thread_fn;
+
+	sched_setscheduler(current, SCHED_FIFO, &param);
 
 	init_task_work(&on_exit_work, irq_thread_dtor);
 	task_work_add(current, &on_exit_work, false);
@@ -965,13 +954,6 @@ __setup_irq(unsigned int irq, struct irq_desc *desc, struct irqaction *new)
 	 */
 	if (new->thread_fn && !nested) {
 		struct task_struct *t;
-#ifndef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-		static const struct sched_param param = {
-			.sched_priority = MAX_USER_RT_PRIO/2,
-		};
-#else
-		struct sched_param param = { 0, };
-#endif
 
 		t = kthread_create(irq_thread, new, "irq/%d-%s", irq,
 				   new->name);
@@ -979,21 +961,6 @@ __setup_irq(unsigned int irq, struct irq_desc *desc, struct irqaction *new)
 			ret = PTR_ERR(t);
 			goto out_mput;
 		}
-
-#ifndef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-		sched_setscheduler_nocheck(t, SCHED_FIFO, &param);
-#else
-		if (desc->policy == SCHED_NORMAL)
-		{
-			set_user_nice(t, desc->sched_priority);
-		}
-		else
-		{
-			param.sched_priority = desc->sched_priority;
-			sched_setscheduler_nocheck(t, desc->policy, &param);
-		}
-#endif
-
 		/*
 		 * We keep the reference to the task struct even if
 		 * the thread dies to avoid that the interrupt code
@@ -1257,61 +1224,6 @@ int setup_irq(unsigned int irq, struct irqaction *act)
 }
 EXPORT_SYMBOL_GPL(setup_irq);
 
-
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-
-/**
- *	irq_set_sched - set thread priority for an interrupt
- *	@irq:      Interrupt line to set.
- *  @policy:   irq thread policy for the interrupt (SCHED_NORMAL
- *         | SCHED_FIFO)
- *  @priority: irq thread priority for the interrupt
- *  For NORMAL: +19 - -20
- *  For FIFO:     1 -  99.
- *
- * Used to statically set the interrupt thread policy and
- * priority. 
- * 
- *  On failure, it returns MULL.
- *  On success, it return to IRQ thread task structure.
- */
-struct task_struct *irq_set_sched(unsigned int irq, int policy, unsigned int priority)
-{
-	unsigned long flags;
-    struct sched_param param;
-	struct irq_desc *desc = irq_get_desc_buslock(irq, &flags, IRQ_GET_DESC_CHECK_GLOBAL);
-
-	if (!desc)
-		return NULL;
-
-	if (WARN(!desc->irq_data.chip,KERN_ERR "irq_set_sched before setup/request_irq: irq %u\n", irq))
-    {
-		goto out;
-    }
-
-    desc->policy = policy;
-    desc->sched_priority = priority;
-
-    if (desc->policy == SCHED_NORMAL)
-    {
-        set_user_nice(desc->action->thread, desc->sched_priority); 
-    }
-    else
-    {
-        param.sched_priority = desc->sched_priority;
-        sched_setscheduler_nocheck(desc->action->thread, desc->policy, &param);
-    }
-
-    out:
-	irq_put_desc_busunlock(desc, flags);
-
-	return desc->action->thread;
-}
-EXPORT_SYMBOL_GPL(irq_set_sched);
-
-
-#endif
-
 /*
  * Internal function to unregister an irqaction - used to free
  * regular and special interrupts that are part of the architecture.
@@ -1439,6 +1351,19 @@ void free_irq(unsigned int irq, void *dev_id)
 #endif
 
 	kfree(__free_irq(irq, dev_id));
+#if defined (CONFIG_FUSIV_VX185) && defined(CONFIG_CPU_MIPSR2_IRQ_VI)
+        if(cpu_has_vint) {
+            struct irq_desc *idesc;
+            struct irq_data *idata;
+
+            idesc = irq_to_desc(((fusiv_irq_params_t *) dev_id)->ipc_src );
+            idata = irq_desc_get_irq_data(idesc);
+            if(dev_id != NULL)
+                shutdown_ipc_src(idata);
+            else
+                printk(KERN_ERR "%s: ERROR unable to free ipc source...\n", __FUNCTION__);
+    }
+#endif /* CONFIG_FUSIV_VX185 && CONFIG_CPU_MIPSR2_IRQ_VI */
 }
 EXPORT_SYMBOL(free_irq);
 
@@ -1551,6 +1476,18 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler,
 		enable_irq(irq);
 	}
 #endif
+#if defined(CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+            if(cpu_has_vint) {
+                struct irq_desc *idesc;
+                struct irq_data *idata;
+
+                printk("\nThe devId registered is %s ipc_src: %d \n",devname, ((fusiv_irq_params_t *) dev_id)->ipc_src);
+                idesc = irq_to_desc(((fusiv_irq_params_t *) dev_id)->ipc_src );
+                idata = irq_desc_get_irq_data(idesc);
+                if (!retval)
+                    startup_ipc_src(idata);
+            }
+#endif /* CONFIG_FUSIV_VX185 && CONFIG_CPU_MIPSR2_IRQ_VI */
 	return retval;
 }
 EXPORT_SYMBOL(request_threaded_irq);
@@ -1591,6 +1528,19 @@ int request_any_context_irq(unsigned int irq, irq_handler_t handler,
 	return !ret ? IRQC_IS_HARDIRQ : ret;
 }
 EXPORT_SYMBOL_GPL(request_any_context_irq);
+
+void irq_set_pending(unsigned int irq)
+{       
+	struct irq_desc *desc = irq_to_desc(irq);
+	unsigned long flags;
+
+	if (desc) {
+		raw_spin_lock_irqsave(&desc->lock, flags);
+		desc->istate |= IRQS_PENDING;
+		raw_spin_unlock_irqrestore(&desc->lock, flags);
+	}
+}
+EXPORT_SYMBOL_GPL(irq_set_pending);
 
 void enable_percpu_irq(unsigned int irq, unsigned int type)
 {

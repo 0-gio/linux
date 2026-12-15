@@ -1,6 +1,23 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
-
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -16,9 +33,9 @@
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
 
 #if defined(AVM_WATCHDOG_DEBUG)
-#define DBG(...) printk(KERN_INFO __VA_ARGS__)
+#define DBG(...)  printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG(...)
+#define DBG(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 #include <asm/arch/io.h>
@@ -30,45 +47,40 @@ static atomic_t wdt_active;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_init(void)
-{
+void ar7wdt_hw_init(void) {
 	unsigned int reg;
 
 	TIMER2->tcr.Register = 0;
 	TIMER2->tgcr.Register = 0;
 
-	TIMER2->tgcr.Register = 8; /* timer mode 64 Bit Watchdog */
+	TIMER2->tgcr.Register = 8;  /* timer mode 64 Bit Watchdog */
 	TIMER2->tgcr.Register = 0xb;
 
 	/* assume clock ist  27 MHz */
-	TIMER2->prd12 = 27000000 * 40;
-	TIMER2->prd34 = 0;
+	TIMER2->prd12         = 27000000 * 40;
+	TIMER2->prd34         = 0;
 
 	TIMER2->wdtcr.Register = 0x4000;
-	TIMER2->wdtcr.Register =
-		0xDA7E4000; /*--- watchdog to activate state ---*/
+	TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 
 	atomic_set(&wdt_active, 1);
 	return;
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
-int ar7wdt_hw_is_wdt_running(void)
-{
+int ar7wdt_hw_is_wdt_running(void) {
 	return atomic_read(&wdt_active);
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
 \**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void)
-{
+void ar7wdt_hw_secure_wdt_disable(void) {
 }
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_deinit(void)
-{
-	TIMER2->prd12 = (unsigned int)-1;
-	TIMER2->prd34 = (unsigned int)-1;
+void ar7wdt_hw_deinit(void) {
+	TIMER2->prd12         = (unsigned int)-1;
+	TIMER2->prd34         = (unsigned int)-1;
 	atomic_set(&wdt_active, 0);
 	DBG("stopping WDT (wait for long)\n");
 	return;
@@ -76,33 +88,28 @@ void ar7wdt_hw_deinit(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void davinci_watchdog_reset(void)
-{
+void davinci_watchdog_reset(void) {
 	printk("reboot by watchdog hardware ...\n");
 	/* illegal if watchdog enable */
-	TIMER2->wdtcr.Register = 0x00004000;
-	TIMER2->wdtcr.Register =
-		0xA5C64000; /*--- watchdog to pre-activate state ---*/
+	TIMER2->wdtcr.Register = 0x00004000; 
+	TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
 	TIMER2->wdtcr.Register = 0x00004000;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_reboot(void)
-{
+void ar7wdt_hw_reboot(void) {
 	panic("[ar7wdt_hw_reboot] soft reboot\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_trigger(void)
-{
-	if (!ar7wdt_hw_is_wdt_running()) {
+void ar7wdt_hw_trigger(void) {
+	if(!ar7wdt_hw_is_wdt_running()) {
 		return;
 	}
-	TIMER2->wdtcr.Register =
-		0xA5C64000; /*--- watchdog to pre-activate state ---*/
-	TIMER2->wdtcr.Register =
-		0xDA7E4000; /*--- watchdog to activate state ---*/
+	TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
+	TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
+

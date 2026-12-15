@@ -1,5 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
+/*
+ *
+ *   Copyright (C) 2018 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 
 #include <linux/kernel.h>
 #include <linux/mm.h>
@@ -16,8 +32,7 @@
 #include <linux/avm_helpers.h>
 #include "avm_sammel.h"
 
-static int oom_notify(struct notifier_block *self, unsigned long dummy,
-		      void *param);
+static int oom_notify(struct notifier_block *self, unsigned long dummy, void *param);
 extern void show_slab(void) __attribute__((weak));
 extern int sysctl_panic_on_oom;
 static unsigned long oom_show_jiffies;
@@ -38,16 +53,15 @@ EXPORT_SYMBOL(avm_oom_info_chain_unregister);
 
 static struct notifier_block oom_nb = {
 	.notifier_call = oom_notify,
-	.priority = 0,
+	.priority      = 0,
 };
 
 #if defined(TAINT_ALLOC_FAIL)
-static int panic_notify(struct notifier_block *self, unsigned long dummy,
-			void *param);
+static int panic_notify(struct notifier_block *self, unsigned long dummy, void *param);
 
 static struct notifier_block panic_nb = {
 	.notifier_call = panic_notify,
-	.priority = 0,
+	.priority      = 0,
 };
 #endif
 
@@ -65,7 +79,7 @@ static unsigned int oom_retry(void)
 	dt = (jiffies - oom_jiffies);
 	if (dt > (100 * CONFIG_HZ)) {
 		oom_jiffies = jiffies;
-		count_oom = 1;
+		count_oom   = 1;
 		pr_emerg("\nERROR: OOM [#%u] retry\n", count_oom);
 		show_avm_page_statistic(0);
 		return 1;
@@ -80,8 +94,9 @@ static unsigned int oom_retry(void)
 
 /**
  */
-static int oom_notify(struct notifier_block *self __always_unused,
-		      unsigned long dummy __always_unused, void *param)
+static int oom_notify(struct notifier_block *self __attribute__((unused)),
+					  unsigned long dummy __attribute__((unused)),
+					  void *param)
 {
 	unsigned long *freed = param;
 
@@ -92,8 +107,7 @@ static int oom_notify(struct notifier_block *self __always_unused,
 		return NOTIFY_OK;
 	}
 	*freed = 0;
-	if (sysctl_panic_on_oom ||
-	    ((jiffies - oom_show_jiffies) >= 10UL * HZ)) {
+	if (sysctl_panic_on_oom || ((jiffies - oom_show_jiffies) >= 10UL * HZ)) {
 		oom_show_jiffies = jiffies | 1;
 		mb();
 		if (sysctl_panic_on_oom) {
@@ -107,7 +121,7 @@ static int oom_notify(struct notifier_block *self __always_unused,
 			avm_stack_check(NULL);
 #if defined(CONFIG_AVM_WATCHDOG)
 			set_watchdog_in_progress();
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 			console_verbose();
 #if !defined(TAINT_ALLOC_FAIL)
 			avm_oom_show_memstat(0x1 | 0x2);
@@ -120,9 +134,9 @@ static int oom_notify(struct notifier_block *self __always_unused,
 }
 
 #if defined(TAINT_ALLOC_FAIL)
-static int panic_notify(struct notifier_block *self __always_unused,
-			unsigned long dummy __always_unused,
-			void *param __always_unused)
+static int panic_notify(struct notifier_block *self __attribute__((unused)),
+					  unsigned long dummy __attribute__((unused)),
+					  void *param)
 {
 	if (test_taint(TAINT_ALLOC_FAIL)) {
 		avm_oom_show_memstat(0x1 | 0x2);
@@ -199,7 +213,7 @@ static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk)
 }
 
 static int walk_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
-			  struct mm_walk *walk)
+			   struct mm_walk *walk)
 {
 	struct vm_area_struct *vma = WALK_GET_VMA(walk);
 	pte_t *pte;
@@ -232,8 +246,7 @@ unmap:
 	return ret;
 }
 
-static int collect_real_mem_info(struct mm_struct *mm,
-				 struct real_mem_info *mem_info, gfp_t flags)
+static int collect_real_mem_info(struct mm_struct *mm, struct real_mem_info *mem_info)
 {
 	struct vm_area_struct *vma;
 	struct walk_private data = {
@@ -247,8 +260,6 @@ static int collect_real_mem_info(struct mm_struct *mm,
 	if (mm == NULL)
 		goto out;
 
-	if (flags & __GFP_FS)
-		down_read(&mm->mmap_sem);
 	vma = mm->mmap;
 
 	while (vma != NULL && ret == 0) {
@@ -268,8 +279,7 @@ static int collect_real_mem_info(struct mm_struct *mm,
 
 		vma = vma->vm_next;
 	}
-	if (flags & __GFP_FS)
-		up_read(&mm->mmap_sem);
+
 out:
 	if (ret != 0)
 		return -EBUSY;
@@ -284,24 +294,20 @@ out:
 }
 
 /**
- * nicht komplett kontextfest:
- * Probleme wenn Aufruf aus non-kthread-context (irq, nmi, fast-irq, yield):
- * (a) wenn parallel auf andere CPU ein vorletztes mmput gemacht wird, so muss aktueller Kontext mm wegräumen
- *		-> might_sleep()-BUG
- * (b) kein mmap_sem-Schutz fuer walk_page_range()
- *
- * todo: access_process_vm() weiterhin disabled: liefert trotz kthread-context in_atomic-Bug -> unverstanden ?
+ * yield-context-fest
  */
-static int dump_task_memory(struct notifier_block *block __always_unused,
-			    unsigned long event __always_unused, void *_data)
+static int dump_task_memory(struct notifier_block *block, unsigned long event, void *_data)
 {
 	struct avm_oom_info_data *oom_data = _data;
 	struct task_struct *g, *task;
-	unsigned long no_mm = 0, child = 0;
+	unsigned long flags = 0, no_mm = 0, child = 0;
 	unsigned long totalpages = totalram_pages + total_swap_pages;
+
 #define pr(...) oom_data->printf(oom_data, __VA_ARGS__)
 
+	__BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);
 	if (!read_trylock(&tasklist_lock)) {
+		__BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
 		return NOTIFY_DONE;
 	}
 
@@ -343,34 +349,21 @@ static int dump_task_memory(struct notifier_block *block __always_unused,
 			unsigned int process_namelen;
 #endif
 			unsigned long oom_score = _oom_score(task, totalpages);
-			unsigned long code = (PAGE_ALIGN(mm->end_code) -
-					      (mm->start_code & PAGE_MASK)) >>
-					     10;
-			unsigned long lib =
-				(mm->exec_vm << (PAGE_SHIFT - 10)) - code;
-			unsigned long stack = mm->stack_vm << (PAGE_SHIFT - 10);
-			unsigned long vm_size = mm->total_vm
-						<< (PAGE_SHIFT - 10);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0)
-			unsigned long data =
-				(mm->total_vm - mm->shared_vm - mm->stack_vm)
-				<< (PAGE_SHIFT - 10);
-#else
-			unsigned long data = mm->data_vm << (PAGE_SHIFT - 10);
-#endif
+			unsigned long code		= (PAGE_ALIGN(mm->end_code) - (mm->start_code & PAGE_MASK)) >> 10;
+			unsigned long lib	    = (mm->exec_vm << (PAGE_SHIFT-10)) - code;
+			unsigned long stack		= mm->stack_vm << (PAGE_SHIFT-10);
+			unsigned long vm_size	= mm->total_vm << (PAGE_SHIFT-10);
+			unsigned long data		= (mm->total_vm - mm->shared_vm - mm->stack_vm) << (PAGE_SHIFT-10);
 #if IS_ENABLED(CONFIG_SWAP)
-			unsigned long swap = get_mm_counter(mm, MM_SWAPENTS)
-					     << (PAGE_SHIFT - 10);
+			unsigned long swap		= get_mm_counter(mm, MM_SWAPENTS) << (PAGE_SHIFT-10);
 #if defined(AVM_ENH_SWAP_STATS)
-			unsigned long swap_ins = get_mm_counter(mm, MM_SWAPINS);
-			unsigned long swap_outs =
-				get_mm_counter(mm, MM_SWAPOUTS);
+			unsigned long swap_ins	= get_mm_counter(mm, MM_SWAPINS);
+			unsigned long swap_outs	= get_mm_counter(mm, MM_SWAPOUTS);
 #endif
 #endif
 			struct real_mem_info real_mem_info = { 0 };
 
-			collect_real_mem_info(mm, &real_mem_info,
-					      oom_data->flags);
+			collect_real_mem_info(mm, &real_mem_info);
 
 #ifdef LOOKUP_PROCESS_NAME
 			/*
@@ -379,33 +372,32 @@ static int dump_task_memory(struct notifier_block *block __always_unused,
 			 */
 			memset(txtbuf, 0, sizeof(txtbuf));
 
-			if (oom_data->flags & __GFP_FS) {
+			if (!in_interrupt() && !is_yield_context()) {
+				read_unlock_irqrestore(&tasklist_lock, flags);
 				/*--- maybe sleep ---*/
-				access_process_vm(task, mm->arg_start, txtbuf,
-						  sizeof(txtbuf) - 1, 0);
+				access_process_vm(task, mm->arg_start, txtbuf, sizeof(txtbuf)-1, 0);
+				read_lock_irqsave(&tasklist_lock, flags);
 			}
 			process_name = txtbuf;
 			if (strstr(process_name, task->comm)) {
-				snprintf(txtbuf, sizeof(txtbuf), "%s",
-					 task->comm);
+				snprintf(txtbuf, sizeof(txtbuf), "%s", task->comm);
 				process_name = txtbuf;
-				thread_name = NULL;
+				thread_name  = NULL;
 			} else {
 				char *p = process_name;
 
 				while ((p = strstr(p, "/")))
 					p++, process_name = p;
-				thread_name = task->comm;
+				thread_name  = task->comm;
 			}
-			process_namelen = strlen(process_name);
-			if (process_namelen) {
-				if (process_name[process_namelen - 1] == '\n') {
-					process_name[process_namelen - 1] = 0;
+			if ((process_namelen = strlen(process_name))) {
+				if (process_name[process_namelen-1] == '\n') {
+					process_name[process_namelen-1] = 0;
 				}
 			}
 #else /* LOOKUP_PROCESS_NAME */
 			process_name = "";
-			thread_name = task->comm;
+			thread_name  = task->comm;
 #endif /* LOOKUP_PROCESS_NAME */
 
 			mmput_avm_context(mm);
@@ -445,13 +437,16 @@ static int dump_task_memory(struct notifier_block *block __always_unused,
 				// Process
 				thread_name ? "{" : "",
 				thread_name ? thread_name : "",
-				thread_name ? "}" : "", process_name);
+				thread_name ? "}" : "",
+				process_name
+			);
 		} else if (mm) {
 			mmput_avm_context(mm);
 		}
 	} while_each_thread(g, task);
 	pr("kthreads %lu childs %lu\n", no_mm, child);
 	read_unlock(&tasklist_lock);
+	__BUILD_AVM_CONTEXT_FUNC(local_irq_restore(flags));
 
 #undef pr
 	return NOTIFY_DONE;
@@ -468,8 +463,7 @@ static int watermark_under_low(void)
 	struct zone *zone;
 
 	for_each_populated_zone(zone) {
-		if (zone_page_state(zone, NR_FREE_PAGES) <
-		    low_wmark_pages(zone)) {
+		if (zone_page_state(zone, NR_FREE_PAGES) < low_wmark_pages(zone)) {
 			return 1;
 		}
 	}
@@ -477,8 +471,7 @@ static int watermark_under_low(void)
 }
 /**
  */
-static int critical_slabmem_consume(unsigned int slab_pages,
-				    unsigned int total_ram_pages)
+static int critical_slabmem_consume(unsigned int slab_pages, unsigned int total_ram_pages)
 {
 	if (total_ram_pages < 16000) {
 		/*--- 64 MByte ---*/
@@ -487,8 +480,7 @@ static int critical_slabmem_consume(unsigned int slab_pages,
 	return slab_pages > total_ram_pages / 2;
 }
 
-static int oom_printf(struct avm_oom_info_data *data __always_unused,
-		      const char *f, ...)
+static int oom_printf(struct avm_oom_info_data *data, const char *f, ...)
 {
 	int ret;
 	va_list args;
@@ -512,27 +504,25 @@ static int oom_printf(struct avm_oom_info_data *data __always_unused,
 void avm_oom_show_memstat(unsigned int force)
 {
 	static atomic_t print_one_time = ATOMIC_INIT(0);
-	int low_watermark = 0;
+	int low_watermark  = 0;
 	unsigned int slab_pages = 0;
 
 	if (atomic_add_return(force & 0x1, &print_one_time) > 1) {
 		return;
 	}
 	if (!(force & 0x2)) {
-		slab_pages = global_page_state(NR_SLAB_RECLAIMABLE) +
-			     global_page_state(NR_SLAB_UNRECLAIMABLE);
+		slab_pages	  = global_page_state(NR_SLAB_RECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE);
 		low_watermark = watermark_under_low();
 	} else {
 		low_watermark = 1;
 	}
-	/*--- pr_err("%s %u: slab_pages=%lu totalram_pages=%lu\n",  __func__, __LINE__, slab_pages, totalram_pages); ---*/
-	if (low_watermark ||
-	    critical_slabmem_consume(slab_pages, totalram_pages)) {
-		struct avm_oom_info_data data = { .printf = oom_printf,
-						  .flags = GFP_ATOMIC };
+/*--- pr_err("%s %u: slab_pages=%lu totalram_pages=%lu\n",  __func__, __LINE__, slab_pages, totalram_pages); ---*/
+	if (low_watermark || critical_slabmem_consume(slab_pages, totalram_pages)) {
+		struct avm_oom_info_data data = {
+			.printf = oom_printf
+		};
 
-		pr_debug(
-			"-------------------- memory-situation --------------------\n");
+		pr_debug("-------------------- memory-situation --------------------\n");
 		show_mem(0);
 		atomic_notifier_call_chain(&oom_info_chain, 0, &data);
 		if (!IS_ERR(&show_slab)) {
@@ -562,8 +552,7 @@ struct avm_oom_file_info_data {
 
 static int file_printf(struct avm_oom_info_data *_data, const char *f, ...)
 {
-	struct avm_oom_file_info_data *data =
-		(struct avm_oom_file_info_data *)_data;
+	struct avm_oom_file_info_data *data = (struct avm_oom_file_info_data *)_data;
 	va_list args;
 	struct va_format fmt;
 
@@ -577,37 +566,34 @@ static int file_printf(struct avm_oom_info_data *_data, const char *f, ...)
 	return 0;
 }
 
-static void avm_proc_mem_summary(struct seq_file *file,
-				 void *priv __always_unused)
+static void avm_proc_mem_summary(struct seq_file *file, void *priv)
 {
 	struct avm_oom_file_info_data data = {
 		.data.printf = file_printf,
-		.data.flags  = GFP_KERNEL,
 		.file = file
 	};
 
 	atomic_notifier_call_chain(&oom_info_chain, 0, &data);
 }
 
-static void avm_proc_mem_tasks(struct seq_file *file,
-			       void *priv __always_unused)
+static void avm_proc_mem_tasks(struct seq_file *file, void *priv)
 {
 	struct avm_oom_file_info_data data = {
 		.data.printf = file_printf,
-		.data.flags  = GFP_KERNEL,
 		.file = file
 	};
 
 	dump_task_memory(NULL, 0, &data.data);
 }
 
+
 static __init int avm_oom_lateinit(void)
 {
 	proc_mkdir("avm/mem", NULL);
-	add_simple_proc_file("avm/mem/summary", NULL, avm_proc_mem_summary,
-			     NULL);
+	add_simple_proc_file("avm/mem/summary", NULL, avm_proc_mem_summary, NULL);
 	add_simple_proc_file("avm/mem/tasks", NULL, avm_proc_mem_tasks, NULL);
 	return 0;
 }
 late_initcall(avm_oom_lateinit);
-#endif /* defined(CONFIG_PROC_FS) */
+#endif  /* defined(CONFIG_PROC_FS) */
+

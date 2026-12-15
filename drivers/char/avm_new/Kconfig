@@ -1,5 +1,5 @@
 #
-# AVM general functions
+# AVM general functions 
 #
 #
 menu "AVM Sammeltreiber"
@@ -22,7 +22,7 @@ config AVM_EVENT
 
 config AVM_EVENT_20
 	bool "AVM event support Version 2.0"
-	depends on AVM_EVENT
+	depends on AVM_SAMMEL && AVM_EVENT
 	default y
 	help
 	  This driver provides support for event handling.
@@ -43,7 +43,7 @@ config AVM_EVENTNODE_PUMA6
 
 config AVM_EVENTNODE_PUMA7
 	bool "Remote AVM events on Puma7"
-	depends on AVM_EVENT_20 && (MACH_PUMA7)
+	depends on AVM_EVENT_20 && (MACH_PUMA7) 
 	default n
 	help
 		This driver enables distribution of AVM events between Atom and ARM core on Puma7.
@@ -97,11 +97,6 @@ config ENABLE_SKB_PROFILING_HOOKS
 
 config ENABLE_SPINLOCK_PROFILING_HOOKS
 	bool "Enable Spinlock-Profiling"
-	depends on AVM_SIMPLE_PROFILING
-	default n
-
-config ENABLE_IRQ_PROFILING_HOOKS
-	bool "Enable IrqEnable/Disable-Profiling"
 	depends on AVM_SIMPLE_PROFILING
 	default n
 

@@ -680,6 +680,7 @@ BBuGetFrameTime(
     unsigned int uRate = 0;
 
     if (uRateIdx > RATE_54M) {
+        ASSERT(0);
         return 0;
     }
 
@@ -723,16 +724,16 @@ BBuGetFrameTime(
  *      cbFrameLength   - Tx Frame Length
  *      wRate           - Tx Rate
  *  Out:
- *	struct vnt_phy_field *phy
- * 			- pointer to Phy Length field
- *			- pointer to Phy Service field
- * 			- pointer to Phy Signal field
+ *      pwPhyLen        - pointer to Phy Length field
+ *      pbyPhySrv       - pointer to Phy Service field
+ *      pbyPhySgn       - pointer to Phy Signal field
  *
  * Return Value: none
  *
  */
 void BBvCalculateParameter(struct vnt_private *pDevice, u32 cbFrameLength,
-	u16 wRate, u8 byPacketType, struct vnt_phy_field *phy)
+	u16 wRate, u8 byPacketType, u16 *pwPhyLen, u8 *pbyPhySrv,
+		u8 *pbyPhySgn)
 {
 	u32 cbBitCount;
 	u32 cbUsCount = 0;
@@ -747,15 +748,15 @@ void BBvCalculateParameter(struct vnt_private *pDevice, u32 cbFrameLength,
     switch (wRate) {
     case RATE_1M :
         cbUsCount = cbBitCount;
-	phy->signal = 0x00;
+        *pbyPhySgn = 0x00;
         break;
 
     case RATE_2M :
         cbUsCount = cbBitCount / 2;
         if (byPreambleType == 1)
-		phy->signal = 0x09;
+            *pbyPhySgn = 0x09;
         else // long preamble
-		phy->signal = 0x01;
+            *pbyPhySgn = 0x01;
         break;
 
     case RATE_5M :
@@ -766,9 +767,9 @@ void BBvCalculateParameter(struct vnt_private *pDevice, u32 cbFrameLength,
         if (cbTmp != cbBitCount)
             cbUsCount ++;
         if (byPreambleType == 1)
-		phy->signal = 0x0a;
+            *pbyPhySgn = 0x0a;
         else // long preamble
-		phy->signal = 0x02;
+            *pbyPhySgn = 0x02;
         break;
 
     case RATE_11M :
@@ -783,102 +784,103 @@ void BBvCalculateParameter(struct vnt_private *pDevice, u32 cbFrameLength,
                 bExtBit = true;
         }
         if (byPreambleType == 1)
-		phy->signal = 0x0b;
+            *pbyPhySgn = 0x0b;
         else // long preamble
-		phy->signal = 0x03;
+            *pbyPhySgn = 0x03;
         break;
 
     case RATE_6M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9b;
+            *pbyPhySgn = 0x9B; //1001 1011
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8b;
+            *pbyPhySgn = 0x8B; //1000 1011
         }
         break;
 
     case RATE_9M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9f;
+            *pbyPhySgn = 0x9F; //1001 1111
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8f;
+            *pbyPhySgn = 0x8F; //1000 1111
         }
         break;
 
     case RATE_12M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9a;
+            *pbyPhySgn = 0x9A; //1001 1010
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8a;
+            *pbyPhySgn = 0x8A; //1000 1010
         }
         break;
 
     case RATE_18M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9e;
+            *pbyPhySgn = 0x9E; //1001 1110
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8e;
+            *pbyPhySgn = 0x8E; //1000 1110
         }
         break;
 
     case RATE_24M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x99;
+            *pbyPhySgn = 0x99; //1001 1001
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x89;
+            *pbyPhySgn = 0x89; //1000 1001
         }
         break;
 
     case RATE_36M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9d;
+            *pbyPhySgn = 0x9D; //1001 1101
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8d;
+            *pbyPhySgn = 0x8D; //1000 1101
         }
         break;
 
     case RATE_48M :
         if(byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x98;
+            *pbyPhySgn = 0x98; //1001 1000
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x88;
+            *pbyPhySgn = 0x88; //1000 1000
         }
         break;
 
     case RATE_54M :
         if (byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9c;
+            *pbyPhySgn = 0x9C; //1001 1100
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8c;
+            *pbyPhySgn = 0x8C; //1000 1100
         }
         break;
 
     default :
         if (byPacketType == PK_TYPE_11A) {//11a, 5GHZ
-		phy->signal = 0x9c;
+            *pbyPhySgn = 0x9C; //1001 1100
         }
         else {//11g, 2.4GHZ
-		phy->signal = 0x8c;
+            *pbyPhySgn = 0x8C; //1000 1100
         }
         break;
     }
 
-	if (byPacketType == PK_TYPE_11B) {
-		phy->service = 0x00;
-		if (bExtBit)
-			phy->service |= 0x80;
-		phy->len = cpu_to_le16((u16)cbUsCount);
-	} else {
-		phy->service = 0x00;
-		phy->len = cpu_to_le16((u16)cbFrameLength);
-	}
+    if (byPacketType == PK_TYPE_11B) {
+        *pbyPhySrv = 0x00;
+        if (bExtBit)
+            *pbyPhySrv = *pbyPhySrv | 0x80;
+        *pwPhyLen = (u16) cbUsCount;
+    }
+    else {
+        *pbyPhySrv = 0x00;
+        *pwPhyLen = (u16)cbFrameLength;
+    }
 }
 
 /*

@@ -329,8 +329,8 @@ static int __init ptp_init(void)
 		pr_err("ptp: failed to allocate device region\n");
 		goto no_region;
 	}
-//INANAGO_PORTING
-	//ptp_class->dev_groups = ptp_groups;
+
+	ptp_class->dev_attrs = ptp_dev_attrs;
 	pr_info("PTP clock support registered\n");
 	return 0;
 

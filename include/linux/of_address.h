@@ -53,7 +53,10 @@ extern const __be32 *of_get_address(struct device_node *dev, int index,
 			   u64 *size, unsigned int *flags);
 
 #ifndef pci_address_to_pio
-static inline unsigned long pci_address_to_pio(phys_addr_t addr) { return -1; }
+static inline unsigned long pci_address_to_pio(phys_addr_t addr __maybe_unused)
+{
+	return -1;
+}
 #define pci_address_to_pio pci_address_to_pio
 #endif
 
@@ -64,27 +67,31 @@ extern struct of_pci_range *of_pci_range_parser_one(
 					struct of_pci_range *range);
 #else /* CONFIG_OF_ADDRESS */
 #ifndef of_address_to_resource
-static inline int of_address_to_resource(struct device_node *dev, int index,
-					 struct resource *r)
+static inline int of_address_to_resource(struct device_node *dev __maybe_unused,
+					 int index __maybe_unused,
+					 struct resource *r __maybe_unused)
 {
 	return -EINVAL;
 }
 #endif
 static inline struct device_node *of_find_matching_node_by_address(
-					struct device_node *from,
-					const struct of_device_id *matches,
-					u64 base_address)
+					struct device_node *from __maybe_unused,
+					const struct of_device_id *matches __maybe_unused,
+					u64 base_address __maybe_unused)
 {
 	return NULL;
 }
 #ifndef of_iomap
-static inline void __iomem *of_iomap(struct device_node *device, int index)
+static inline void __iomem *of_iomap(struct device_node *device __maybe_unused,
+				     int index __maybe_unused)
 {
 	return NULL;
 }
 #endif
-static inline const __be32 *of_get_address(struct device_node *dev, int index,
-					u64 *size, unsigned int *flags)
+static inline const __be32 *of_get_address(struct device_node *dev __maybe_unused,
+					   int index __maybe_unused,
+					   u64 *size __maybe_unused,
+					   unsigned int *flags __maybe_unused)
 {
 	return NULL;
 }
@@ -110,14 +117,17 @@ extern const __be32 *of_get_pci_address(struct device_node *dev, int bar_no,
 extern int of_pci_address_to_resource(struct device_node *dev, int bar,
 				      struct resource *r);
 #else /* CONFIG_OF_ADDRESS && CONFIG_PCI */
-static inline int of_pci_address_to_resource(struct device_node *dev, int bar,
-				             struct resource *r)
+static inline int of_pci_address_to_resource(struct device_node *dev __maybe_unused,
+					     int bar __maybe_unused,
+				             struct resource *r __maybe_unused)
 {
 	return -ENOSYS;
 }
 
-static inline const __be32 *of_get_pci_address(struct device_node *dev,
-		int bar_no, u64 *size, unsigned int *flags)
+static inline const __be32 *of_get_pci_address(struct device_node *dev __maybe_unused,
+					       int bar_no __maybe_unused,
+					       u64 *size __maybe_unused,
+					       unsigned int *flags __maybe_unused)
 {
 	return NULL;
 }

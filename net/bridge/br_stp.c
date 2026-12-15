@@ -10,13 +10,15 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright © [2011], Intel Corporation.
- */
+ 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+  
 #include <linux/kernel.h>
 #include <linux/rculist.h>
-#include <linux/ti_hil.h>
 
 #include "br_private.h"
 #include "br_private_stp.h"
@@ -25,7 +27,11 @@
  * before sending, make sure that is at least one STP tick.
  */
 #define MESSAGE_AGE_INCR	((HZ / 256) + 1)
-
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+void (*ap2apDelAllMulticastEntries_ptr) (void) = NULL;
+#endif
+#endif
 static const char *const br_port_state_names[] = {
 	[BR_STATE_DISABLED] = "disabled",
 	[BR_STATE_LISTENING] = "listening",
@@ -126,6 +132,12 @@ static void br_root_selection(struct net_bridge *br)
 	struct net_bridge_port *p;
 	u16 root_port = 0;
 
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+	if(ap2apDelAllMulticastEntries_ptr)
+		(*ap2apDelAllMulticastEntries_ptr)();
+#endif
+#endif
 	list_for_each_entry(p, &br->port_list, list) {
 		if (!br_should_become_root_port(p, root_port))
 			continue;
@@ -412,9 +424,6 @@ static void br_make_forwarding(struct net_bridge_port *p)
 		p->state = BR_STATE_FORWARDING;
 		br_topology_change_detection(br);
 		del_timer(&p->forward_delay_timer);
-#ifdef CONFIG_TI_PACKET_PROCESSOR	
-		ti_hil_pp_event(TI_BRIDGE_PORT_FORWARD, (void *)p->dev);
-#endif //CONFIG_TI_PACKET_PROCESSOR
 	} else if (br->stp_enabled == BR_KERNEL_STP)
 		p->state = BR_STATE_LISTENING;
 	else
@@ -520,6 +529,11 @@ void br_received_tcn_bpdu(struct net_bridge_port *p)
 	}
 }
 
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+EXPORT_SYMBOL(ap2apDelAllMulticastEntries_ptr);
+#endif
+#endif
 /* Change bridge STP parameter */
 int br_set_hello_time(struct net_bridge *br, unsigned long val)
 {

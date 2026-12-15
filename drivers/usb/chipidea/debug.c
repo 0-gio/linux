@@ -18,7 +18,7 @@
  */
 static int ci_device_show(struct seq_file *s, void *data)
 {
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	struct usb_gadget *gadget = &ci->gadget;
 
 	seq_printf(s, "speed             = %d\n", gadget->speed);
@@ -58,15 +58,13 @@ static const struct file_operations ci_device_fops = {
  */
 static int ci_port_test_show(struct seq_file *s, void *data)
 {
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	unsigned long flags;
 	unsigned mode;
 
-	pm_runtime_get_sync(ci->dev);
 	spin_lock_irqsave(&ci->lock, flags);
 	mode = hw_port_test_get(ci);
 	spin_unlock_irqrestore(&ci->lock, flags);
-	pm_runtime_put_sync(ci->dev);
 
 	seq_printf(s, "mode = %u\n", mode);
 
@@ -80,27 +78,21 @@ static ssize_t ci_port_test_write(struct file *file, const char __user *ubuf,
 				  size_t count, loff_t *ppos)
 {
 	struct seq_file *s = file->private_data;
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	unsigned long flags;
 	unsigned mode;
 	char buf[32];
 	int ret;
 
-	count = min_t(size_t, sizeof(buf) - 1, count);
-	if (copy_from_user(buf, ubuf, count))
+	if (copy_from_user(buf, ubuf, min_t(size_t, sizeof(buf) - 1, count)))
 		return -EFAULT;
-
-	/* sscanf requires a zero terminated string */
-	buf[count] = '\0';
 
 	if (sscanf(buf, "%u", &mode) != 1)
 		return -EINVAL;
 
-	pm_runtime_get_sync(ci->dev);
 	spin_lock_irqsave(&ci->lock, flags);
 	ret = hw_port_test_set(ci, mode);
 	spin_unlock_irqrestore(&ci->lock, flags);
-	pm_runtime_put_sync(ci->dev);
 
 	return ret ? ret : count;
 }
@@ -123,7 +115,7 @@ static const struct file_operations ci_port_test_fops = {
  */
 static int ci_qheads_show(struct seq_file *s, void *data)
 {
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	unsigned long flags;
 	unsigned i, j;
 
@@ -134,15 +126,15 @@ static int ci_qheads_show(struct seq_file *s, void *data)
 
 	spin_lock_irqsave(&ci->lock, flags);
 	for (i = 0; i < ci->hw_ep_max/2; i++) {
-		struct ci_hw_ep *hweprx = &ci->ci_hw_ep[i];
-		struct ci_hw_ep *hweptx =
-			&ci->ci_hw_ep[i + ci->hw_ep_max/2];
+		struct ci13xxx_ep *mEpRx = &ci->ci13xxx_ep[i];
+		struct ci13xxx_ep *mEpTx =
+			&ci->ci13xxx_ep[i + ci->hw_ep_max/2];
 		seq_printf(s, "EP=%02i: RX=%08X TX=%08X\n",
-			   i, (u32)hweprx->qh.dma, (u32)hweptx->qh.dma);
-		for (j = 0; j < (sizeof(struct ci_hw_qh)/sizeof(u32)); j++)
+			   i, (u32)mEpRx->qh.dma, (u32)mEpTx->qh.dma);
+		for (j = 0; j < (sizeof(struct ci13xxx_qh)/sizeof(u32)); j++)
 			seq_printf(s, " %04X:    %08X    %08X\n", j,
-				   *((u32 *)hweprx->qh.ptr + j),
-				   *((u32 *)hweptx->qh.ptr + j));
+				   *((u32 *)mEpRx->qh.ptr + j),
+				   *((u32 *)mEpTx->qh.ptr + j));
 	}
 	spin_unlock_irqrestore(&ci->lock, flags);
 
@@ -166,12 +158,11 @@ static const struct file_operations ci_qheads_fops = {
  */
 static int ci_requests_show(struct seq_file *s, void *data)
 {
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	unsigned long flags;
 	struct list_head   *ptr = NULL;
-	struct ci_hw_req *req = NULL;
-	struct td_node *node, *tmpnode;
-	unsigned i, j, qsize = sizeof(struct ci_hw_td)/sizeof(u32);
+	struct ci13xxx_req *req = NULL;
+	unsigned i, j, qsize = sizeof(struct ci13xxx_td)/sizeof(u32);
 
 	if (ci->role != CI_ROLE_GADGET) {
 		seq_printf(s, "not in gadget mode\n");
@@ -180,20 +171,16 @@ static int ci_requests_show(struct seq_file *s, void *data)
 
 	spin_lock_irqsave(&ci->lock, flags);
 	for (i = 0; i < ci->hw_ep_max; i++)
-		list_for_each(ptr, &ci->ci_hw_ep[i].qh.queue) {
-			req = list_entry(ptr, struct ci_hw_req, queue);
+		list_for_each(ptr, &ci->ci13xxx_ep[i].qh.queue) {
+			req = list_entry(ptr, struct ci13xxx_req, queue);
 
-			list_for_each_entry_safe(node, tmpnode, &req->tds, td) {
-				seq_printf(s, "EP=%02i: TD=%08X %s\n",
-					   i % (ci->hw_ep_max / 2),
-					   (u32)node->dma,
-					   ((i < ci->hw_ep_max/2) ?
-					   "RX" : "TX"));
+			seq_printf(s, "EP=%02i: TD=%08X %s\n",
+				   i % (ci->hw_ep_max / 2), (u32)req->dma,
+				   ((i < ci->hw_ep_max/2) ? "RX" : "TX"));
 
-				for (j = 0; j < qsize; j++)
-					seq_printf(s, " %04X:    %08X\n", j,
-						   *((u32 *)node->ptr + j));
-			}
+			for (j = 0; j < qsize; j++)
+				seq_printf(s, " %04X:    %08X\n", j,
+					   *((u32 *)req->ptr + j));
 		}
 	spin_unlock_irqrestore(&ci->lock, flags);
 
@@ -214,7 +201,7 @@ static const struct file_operations ci_requests_fops = {
 
 static int ci_role_show(struct seq_file *s, void *data)
 {
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 
 	seq_printf(s, "%s\n", ci_role(ci)->name);
 
@@ -225,7 +212,7 @@ static ssize_t ci_role_write(struct file *file, const char __user *ubuf,
 			     size_t count, loff_t *ppos)
 {
 	struct seq_file *s = file->private_data;
-	struct ci_hdrc *ci = s->private;
+	struct ci13xxx *ci = s->private;
 	enum ci_role role;
 	char buf[8];
 	int ret;
@@ -242,10 +229,8 @@ static ssize_t ci_role_write(struct file *file, const char __user *ubuf,
 	if (role == CI_ROLE_END || role == ci->role)
 		return -EINVAL;
 
-	pm_runtime_get_sync(ci->dev);
 	ci_role_stop(ci);
 	ret = ci_role_start(ci, role);
-	pm_runtime_put_sync(ci->dev);
 
 	return ret ? ret : count;
 }
@@ -269,7 +254,7 @@ static const struct file_operations ci_role_fops = {
  *
  * This function returns an error code
  */
-int dbg_create_files(struct ci_hdrc *ci)
+int dbg_create_files(struct ci13xxx *ci)
 {
 	struct dentry *dent;
 
@@ -310,7 +295,7 @@ err:
  * dbg_remove_files: destroys the attribute interface
  * @ci: device
  */
-void dbg_remove_files(struct ci_hdrc *ci)
+void dbg_remove_files(struct ci13xxx *ci)
 {
 	debugfs_remove_recursive(ci->debugfs);
 }

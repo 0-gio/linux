@@ -17,9 +17,11 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: [10/03/2016].
- * Changed/modified portions - Copyright © [2016], Intel Corporation.
+
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -68,10 +70,6 @@
 #include <linux/atomic.h>
 
 #include "l2tp_core.h"
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #define L2TP_DRV_VERSION	"V2.0"
 
@@ -166,6 +164,13 @@ do {									\
 #else
 #define l2tp_tunnel_inc_refcount(t) l2tp_tunnel_inc_refcount_1(t)
 #define l2tp_tunnel_dec_refcount(t) l2tp_tunnel_dec_refcount_1(t)
+#endif
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+void (*buildL2TPFastPathInfo_ptr)(struct sk_buff *skb, struct l2tp_session *session,__u8 direction) = NULL;
+void (*ap2ap_deleteL2TPFlowEntries_ptr)(unsigned short tunnelId, unsigned short sessionID) = NULL;
+#endif
+unsigned char (*qosGetTosValue_ptr)(struct sk_buff *skb) = NULL;
 #endif
 
 /* Session hash global list for L2TPv3.
@@ -431,7 +436,10 @@ static void l2tp_recv_dequeue_skb(struct l2tp_session *session, struct sk_buff *
 	if (L2TP_SKB_CB(skb)->has_seq) {
 		/* Bump our Nr */
 		session->nr++;
-		session->nr &= session->nr_max;
+		if (tunnel->version == L2TP_HDR_VER_2)
+			session->nr &= 0xffff;
+		else
+			session->nr &= 0xffffff;
 
 		l2tp_dbg(session, L2TP_MSG_SEQ, "%s: updated nr to %hu\n",
 			 session->name, session->nr);
@@ -554,84 +562,6 @@ static inline int l2tp_verify_udp_checksum(struct sock *sk,
 	}
 
 	return __skb_checksum_complete(skb);
-}
-
-static int l2tp_seq_check_rx_window(struct l2tp_session *session, u32 nr)
-{
-	u32 nws;
-
-	if (nr >= session->nr)
-		nws = nr - session->nr;
-	else
-		nws = (session->nr_max + 1) - (session->nr - nr);
-
-	return nws < session->nr_window_size;
-}
-
-/* If packet has sequence numbers, queue it if acceptable. Returns 0 if
- * acceptable, else non-zero.
- */
-static int l2tp_recv_data_seq(struct l2tp_session *session, struct sk_buff *skb)
-{
-	if (!l2tp_seq_check_rx_window(session, L2TP_SKB_CB(skb)->ns)) {
-		/* Packet sequence number is outside allowed window.
-		 * Discard it.
-		 */
-		l2tp_dbg(session, L2TP_MSG_SEQ,
-			 "%s: pkt %u len %d discarded, outside window, nr=%u\n",
-			 session->name, L2TP_SKB_CB(skb)->ns,
-			 L2TP_SKB_CB(skb)->length, session->nr);
-		goto discard;
-	}
-
-	if (session->reorder_timeout != 0) {
-		/* Packet reordering enabled. Add skb to session's
-		 * reorder queue, in order of ns.
-		 */
-		l2tp_recv_queue_skb(session, skb);
-		goto out;
-	}
-
-	/* Packet reordering disabled. Discard out-of-sequence packets, while
-	 * tracking the number if in-sequence packets after the first OOS packet
-	 * is seen. After nr_oos_count_max in-sequence packets, reset the
-	 * sequence number to re-enable packet reception.
-	 */
-	if (L2TP_SKB_CB(skb)->ns == session->nr) {
-		skb_queue_tail(&session->reorder_q, skb);
-	} else {
-		u32 nr_oos = L2TP_SKB_CB(skb)->ns;
-		u32 nr_next = (session->nr_oos + 1) & session->nr_max;
-
-		if (nr_oos == nr_next)
-			session->nr_oos_count++;
-		else
-			session->nr_oos_count = 0;
-
-		session->nr_oos = nr_oos;
-		if (session->nr_oos_count > session->nr_oos_count_max) {
-			session->reorder_skip = 1;
-			l2tp_dbg(session, L2TP_MSG_SEQ,
-				 "%s: %d oos packets received. Resetting sequence numbers\n",
-				 session->name, session->nr_oos_count);
-		}
-		if (!session->reorder_skip) {
-			atomic_long_inc(&session->stats.rx_seq_discards);
-			l2tp_dbg(session, L2TP_MSG_SEQ,
-				 "%s: oos pkt %u len %d discarded, waiting for %u, reorder_q_len=%d\n",
-				 session->name, L2TP_SKB_CB(skb)->ns,
-				 L2TP_SKB_CB(skb)->length, session->nr,
-				 skb_queue_len(&session->reorder_q));
-			goto discard;
-		}
-		skb_queue_tail(&session->reorder_q, skb);
-	}
-
-out:
-	return 0;
-
-discard:
-	return 1;
 }
 
 /* Do receive processing of L2TP data frames. We handle both L2TPv2
@@ -849,8 +779,26 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 	 * enabled. Saved L2TP protocol info is stored in skb->sb[].
 	 */
 	if (L2TP_SKB_CB(skb)->has_seq) {
-		if (l2tp_recv_data_seq(session, skb))
-			goto discard;
+		if (session->reorder_timeout != 0) {
+			/* Packet reordering enabled. Add skb to session's
+			 * reorder queue, in order of ns.
+			 */
+			l2tp_recv_queue_skb(session, skb);
+		} else {
+			/* Packet reordering disabled. Discard out-of-sequence
+			 * packets
+			 */
+			if (L2TP_SKB_CB(skb)->ns != session->nr) {
+				atomic_long_inc(&session->stats.rx_seq_discards);
+				l2tp_dbg(session, L2TP_MSG_SEQ,
+					 "%s: oos pkt %u len %d discarded, waiting for %u, reorder_q_len=%d\n",
+					 session->name, L2TP_SKB_CB(skb)->ns,
+					 L2TP_SKB_CB(skb)->length, session->nr,
+					 skb_queue_len(&session->reorder_q));
+				goto discard;
+			}
+			skb_queue_tail(&session->reorder_q, skb);
+		}
 	} else {
 		/* No sequence numbers. Add the skb to the tail of the
 		 * reorder queue. This ensures that it will be
@@ -1144,6 +1092,21 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 
 	/* Queue the packet to IP for output */
 	skb->local_df = 1;
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+	if(buildL2TPFastPathInfo_ptr) {
+	        buildL2TPFastPathInfo_ptr(skb,session,PROCESS_L2TP_ENCAP);
+        } else {
+            skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
+        }
+#else
+        /* Below code is to avoid adding fast path entry 
+	 * when Fastpath l2tp support is disabled
+ 	 */
+	skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
+#endif
+#endif
+
 #if IS_ENABLED(CONFIG_IPV6)
 	if (skb->sk->sk_family == PF_INET6 && !tunnel->v4mapped)
 		error = inet6_csk_xmit(skb, NULL);
@@ -1228,8 +1191,12 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 	 * UDP and L2TP headers. If not enough, expand it to
 	 * make room. Adjust truesize.
 	 */
-	headroom = NET_SKB_PAD + sizeof(struct iphdr) +
-		uhlen + hdr_len;
+#if IS_ENABLED(CONFIG_IPV6)
+    if (sk->sk_family == PF_INET6) 
+	   headroom = NET_SKB_PAD + sizeof(struct ipv6hdr) + uhlen + hdr_len;
+	else
+#endif
+	   headroom = NET_SKB_PAD + sizeof(struct iphdr) + uhlen + hdr_len;
 	if (skb_cow_head(skb, headroom)) {
 		kfree_skb(skb);
 		return NET_XMIT_DROP;
@@ -1243,7 +1210,7 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 	memset(&(IPCB(skb)->opt), 0, sizeof(IPCB(skb)->opt));
 	IPCB(skb)->flags &= ~(IPSKB_XFRM_TUNNEL_SIZE | IPSKB_XFRM_TRANSFORMED |
 			      IPSKB_REROUTED);
-	nf_reset(skb);
+	nf_reset_no_generic_ct(skb);
 
 	bh_lock_sock(sk);
 	if (sock_owned_by_user(sk)) {
@@ -1265,6 +1232,14 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 		skb_reset_transport_header(skb);
 		uh = udp_hdr(skb);
 		uh->source = inet->inet_sport;
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+//		inet->inet_dport = session->tunnel_addr.addr.sin_port;
+//		inet->inet_daddr = session->tunnel_addr.addr.sin_addr.s_addr;
+		if(qosGetTosValue_ptr)
+			inet->tos =  qosGetTosValue_ptr(skb);
+#endif
+#endif
 		uh->dest = inet->inet_dport;
 		udp_len = uhlen + hdr_len + data_len;
 		uh->len = htons(udp_len);
@@ -1393,6 +1368,13 @@ again:
 				(*session->ref)(session);
 
 			write_unlock_bh(&tunnel->hlist_lock);
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+			if(ap2ap_deleteL2TPFlowEntries_ptr)
+            	ap2ap_deleteL2TPFlowEntries_ptr(session->tunnel->tunnel_id,
+                                                session->session_id);
+#endif
+#endif
 
 			__l2tp_session_unhash(session);
 			l2tp_session_queue_purge(session);
@@ -1802,11 +1784,14 @@ EXPORT_SYMBOL_GPL(l2tp_tunnel_create);
  */
 int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 {
-	l2tp_tunnel_inc_refcount(tunnel);
-	l2tp_tunnel_closeall(tunnel);
-	if (false == queue_work(l2tp_wq, &tunnel->del_work)) {
-		l2tp_tunnel_dec_refcount(tunnel);
-		return 1;
+	if (tunnel->deleted == 0) {
+		tunnel->deleted = 1;
+		l2tp_tunnel_inc_refcount(tunnel);
+		l2tp_tunnel_closeall(tunnel);
+		if (false == queue_work(l2tp_wq, &tunnel->del_work)) {
+			l2tp_tunnel_dec_refcount(tunnel);
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -1868,11 +1853,6 @@ EXPORT_SYMBOL_GPL(__l2tp_session_unhash);
  */
 int l2tp_session_delete(struct l2tp_session *session)
 {
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* For L2TPv3 - Generate the HIL Event indicating that the L2TPv3 session has been deleted. */
-	if (session->tunnel->version == L2TP_HDR_VER_3)
-		ti_hil_pp_event (TI_L2TP_ENTRY_DELETED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
 	if (session->ref)
 		(*session->ref)(session);
 	__l2tp_session_unhash(session);
@@ -1915,15 +1895,6 @@ struct l2tp_session *l2tp_session_create(int priv_size, struct l2tp_tunnel *tunn
 		session->session_id = session_id;
 		session->peer_session_id = peer_session_id;
 		session->nr = 0;
-		if (tunnel->version == L2TP_HDR_VER_2)
-			session->nr_max = 0xffff;
-		else
-			session->nr_max = 0xffffff;
-		session->nr_window_size = session->nr_max / 2;
-		session->nr_oos_count_max = 4;
-
-		/* Use NR of first received packet */
-		session->reorder_skip = 1;
 
 		sprintf(&session->name[0], "sess %u/%u",
 			tunnel->tunnel_id, session->session_id);
@@ -1987,14 +1958,8 @@ struct l2tp_session *l2tp_session_create(int priv_size, struct l2tp_tunnel *tunn
 		}
 
 		/* Ignore management session in session count value */
-		if (session->session_id != 0) {
+		if (session->session_id != 0)
 			atomic_inc(&l2tp_session_count);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-			/* For L2TPv3 (PP does not support send_seq option) - Generate the HIL Event indicating that the L2TPv3 session has been created. */
-			if ((tunnel->version == L2TP_HDR_VER_3) && (!session->send_seq))
-				ti_hil_pp_event (TI_L2TP_ENTRY_CREATED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
-		}
 	}
 
 	return session;
@@ -2077,4 +2042,11 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("L2TP core");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(L2TP_DRV_VERSION);
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+EXPORT_SYMBOL(ap2ap_deleteL2TPFlowEntries_ptr);
+EXPORT_SYMBOL(buildL2TPFastPathInfo_ptr);
+EXPORT_SYMBOL(qosGetTosValue_ptr);
+#endif
+#endif
 

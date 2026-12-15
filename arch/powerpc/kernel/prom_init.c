@@ -107,10 +107,10 @@ int of_workarounds;
 typedef u32 prom_arg_t;
 
 struct prom_args {
-        __be32 service;
-        __be32 nargs;
-        __be32 nret;
-        __be32 args[10];
+        u32 service;
+        u32 nargs;
+        u32 nret;
+        prom_arg_t args[10];
 };
 
 struct prom_t {
@@ -123,11 +123,11 @@ struct prom_t {
 };
 
 struct mem_map_entry {
-	__be64	base;
-	__be64	size;
+	u64	base;
+	u64	size;
 };
 
-typedef __be32 cell_t;
+typedef u32 cell_t;
 
 extern void __start(unsigned long r3, unsigned long r4, unsigned long r5,
 		    unsigned long r6, unsigned long r7, unsigned long r8,
@@ -196,8 +196,6 @@ static int __initdata mem_reserve_cnt;
 
 static cell_t __initdata regbuf[1024];
 
-static bool rtas_has_query_cpu_stopped;
-
 
 /*
  * Error results ... some OF calls will return "-1" on error, some
@@ -221,13 +219,13 @@ static int __init call_prom(const char *service, int nargs, int nret, ...)
 	struct prom_args args;
 	va_list list;
 
-	args.service = cpu_to_be32(ADDR(service));
-	args.nargs = cpu_to_be32(nargs);
-	args.nret = cpu_to_be32(nret);
+	args.service = ADDR(service);
+	args.nargs = nargs;
+	args.nret = nret;
 
 	va_start(list, nret);
 	for (i = 0; i < nargs; i++)
-		args.args[i] = cpu_to_be32(va_arg(list, prom_arg_t));
+		args.args[i] = va_arg(list, prom_arg_t);
 	va_end(list);
 
 	for (i = 0; i < nret; i++)
@@ -236,7 +234,7 @@ static int __init call_prom(const char *service, int nargs, int nret, ...)
 	if (enter_prom(&args, prom_entry) < 0)
 		return PROM_ERROR;
 
-	return (nret > 0) ? be32_to_cpu(args.args[nargs]) : 0;
+	return (nret > 0) ? args.args[nargs] : 0;
 }
 
 static int __init call_prom_ret(const char *service, int nargs, int nret,
@@ -246,13 +244,13 @@ static int __init call_prom_ret(const char *service, int nargs, int nret,
 	struct prom_args args;
 	va_list list;
 
-	args.service = cpu_to_be32(ADDR(service));
-	args.nargs = cpu_to_be32(nargs);
-	args.nret = cpu_to_be32(nret);
+	args.service = ADDR(service);
+	args.nargs = nargs;
+	args.nret = nret;
 
 	va_start(list, rets);
 	for (i = 0; i < nargs; i++)
-		args.args[i] = cpu_to_be32(va_arg(list, prom_arg_t));
+		args.args[i] = va_arg(list, prom_arg_t);
 	va_end(list);
 
 	for (i = 0; i < nret; i++)
@@ -263,9 +261,9 @@ static int __init call_prom_ret(const char *service, int nargs, int nret,
 
 	if (rets != NULL)
 		for (i = 1; i < nret; ++i)
-			rets[i-1] = be32_to_cpu(args.args[nargs+i]);
+			rets[i-1] = args.args[nargs+i];
 
-	return (nret > 0) ? be32_to_cpu(args.args[nargs]) : 0;
+	return (nret > 0) ? args.args[nargs] : 0;
 }
 
 
@@ -529,7 +527,7 @@ static int __init prom_setprop(phandle node, const char *nodename,
 #define islower(c)	('a' <= (c) && (c) <= 'z')
 #define toupper(c)	(islower(c) ? ((c) - 'a' + 'A') : (c))
 
-static unsigned long prom_strtoul(const char *cp, const char **endp)
+unsigned long prom_strtoul(const char *cp, const char **endp)
 {
 	unsigned long result = 0, base = 10, value;
 
@@ -554,7 +552,7 @@ static unsigned long prom_strtoul(const char *cp, const char **endp)
 	return result;
 }
 
-static unsigned long prom_memparse(const char *ptr, const char **retptr)
+unsigned long prom_memparse(const char *ptr, const char **retptr)
 {
 	unsigned long ret = prom_strtoul(ptr, retptr);
 	int shift = 0;
@@ -642,35 +640,25 @@ static void __init early_cmdline_parse(void)
 #define W(x)	((x) >> 24) & 0xff, ((x) >> 16) & 0xff, \
 		((x) >> 8) & 0xff, (x) & 0xff
 
-/* Firmware expects the value to be n - 1, where n is the # of vectors */
-#define NUM_VECTORS(n)		((n) - 1)
-
-/*
- * Firmware expects 1 + n - 2, where n is the length of the option vector in
- * bytes. The 1 accounts for the length byte itself, the - 2 .. ?
- */
-#define VECTOR_LENGTH(n)	(1 + (n) - 2)
-
 unsigned char ibm_architecture_vec[] = {
 	W(0xfffe0000), W(0x003a0000),	/* POWER5/POWER5+ */
 	W(0xffff0000), W(0x003e0000),	/* POWER6 */
 	W(0xffff0000), W(0x003f0000),	/* POWER7 */
-	W(0xffff0000), W(0x004b0000),	/* POWER8E */
-	W(0xffff0000), W(0x004d0000),	/* POWER8 */
+	W(0xffff0000), W(0x004b0000),	/* POWER8 */
 	W(0xffffffff), W(0x0f000004),	/* all 2.07-compliant */
 	W(0xffffffff), W(0x0f000003),	/* all 2.06-compliant */
 	W(0xffffffff), W(0x0f000002),	/* all 2.05-compliant */
 	W(0xfffffffe), W(0x0f000001),	/* all 2.04-compliant and earlier */
-	NUM_VECTORS(6),			/* 6 option vectors */
+	6 - 1,				/* 6 option vectors */
 
 	/* option vector 1: processor architectures supported */
-	VECTOR_LENGTH(2),		/* length */
+	3 - 2,				/* length */
 	0,				/* don't ignore, don't halt */
 	OV1_PPC_2_00 | OV1_PPC_2_01 | OV1_PPC_2_02 | OV1_PPC_2_03 |
 	OV1_PPC_2_04 | OV1_PPC_2_05 | OV1_PPC_2_06 | OV1_PPC_2_07,
 
 	/* option vector 2: Open Firmware options supported */
-	VECTOR_LENGTH(33),		/* length */
+	34 - 2,				/* length */
 	OV2_REAL_MODE,
 	0, 0,
 	W(0xffffffff),			/* real_base */
@@ -684,17 +672,17 @@ unsigned char ibm_architecture_vec[] = {
 	48,				/* max log_2(hash table size) */
 
 	/* option vector 3: processor options supported */
-	VECTOR_LENGTH(2),		/* length */
+	3 - 2,				/* length */
 	0,				/* don't ignore, don't halt */
 	OV3_FP | OV3_VMX | OV3_DFP,
 
 	/* option vector 4: IBM PAPR implementation */
-	VECTOR_LENGTH(2),		/* length */
+	3 - 2,				/* length */
 	0,				/* don't halt */
 	OV4_MIN_ENT_CAP,		/* minimum VP entitled capacity */
 
 	/* option vector 5: PAPR/OF options */
-	VECTOR_LENGTH(21),		/* length */
+	19 - 2,				/* length */
 	0,				/* don't ignore, don't halt */
 	OV5_FEAT(OV5_LPAR) | OV5_FEAT(OV5_SPLPAR) | OV5_FEAT(OV5_LARGE_PAGES) |
 	OV5_FEAT(OV5_DRCONF_MEMORY) | OV5_FEAT(OV5_DONATE_DEDICATE_CPU) |
@@ -718,28 +706,24 @@ unsigned char ibm_architecture_vec[] = {
 	 * must match by the macro below. Update the definition if
 	 * the structure layout changes.
 	 */
-#define IBM_ARCH_VEC_NRCORES_OFFSET	125
+#define IBM_ARCH_VEC_NRCORES_OFFSET	117
 	W(NR_CPUS),			/* number of cores supported */
 	0,
 	0,
 	0,
 	0,
 	OV5_FEAT(OV5_PFO_HW_RNG) | OV5_FEAT(OV5_PFO_HW_ENCR) |
-	OV5_FEAT(OV5_PFO_HW_842),				/* Byte 17 */
-	0,							/* Byte 18 */
-	0,							/* Byte 19 */
-	0,							/* Byte 20 */
-	OV5_FEAT(OV5_SUB_PROCESSORS),				/* Byte 21 */
-
+	OV5_FEAT(OV5_PFO_HW_842),
+	OV5_FEAT(OV5_SUB_PROCESSORS),
 	/* option vector 6: IBM PAPR hints */
-	VECTOR_LENGTH(3),		/* length */
+	4 - 2,				/* length */
 	0,
 	0,
 	OV6_LINUX,
+
 };
 
-/* Old method - ELF header with PT_NOTE sections only works on BE */
-#ifdef __BIG_ENDIAN__
+/* Old method - ELF header with PT_NOTE sections */
 static struct fake_elf {
 	Elf32_Ehdr	elfhdr;
 	Elf32_Phdr	phdr[2];
@@ -825,7 +809,6 @@ static struct fake_elf {
 		}
 	}
 };
-#endif /* __BIG_ENDIAN__ */
 
 static int __init prom_count_smt_threads(void)
 {
@@ -868,9 +851,9 @@ static int __init prom_count_smt_threads(void)
 
 static void __init prom_send_capabilities(void)
 {
-	ihandle root;
+	ihandle elfloader, root;
 	prom_arg_t ret;
-	__be32 *cores;
+	u32 *cores;
 
 	root = call_prom("open", 1, 1, ADDR("/"));
 	if (root != 0) {
@@ -880,15 +863,15 @@ static void __init prom_send_capabilities(void)
 		 * (we assume this is the same for all cores) and use it to
 		 * divide NR_CPUS.
 		 */
-		cores = (__be32 *)&ibm_architecture_vec[IBM_ARCH_VEC_NRCORES_OFFSET];
-		if (be32_to_cpup(cores) != NR_CPUS) {
+		cores = (u32 *)&ibm_architecture_vec[IBM_ARCH_VEC_NRCORES_OFFSET];
+		if (*cores != NR_CPUS) {
 			prom_printf("WARNING ! "
 				    "ibm_architecture_vec structure inconsistent: %lu!\n",
-				    be32_to_cpup(cores));
+				    *cores);
 		} else {
-			*cores = cpu_to_be32(DIV_ROUND_UP(NR_CPUS, prom_count_smt_threads()));
+			*cores = DIV_ROUND_UP(NR_CPUS, prom_count_smt_threads());
 			prom_printf("Max number of cores passed to firmware: %lu (NR_CPUS = %lu)\n",
-				    be32_to_cpup(cores), NR_CPUS);
+				    *cores, NR_CPUS);
 		}
 
 		/* try calling the ibm,client-architecture-support method */
@@ -909,24 +892,17 @@ static void __init prom_send_capabilities(void)
 		prom_printf(" not implemented\n");
 	}
 
-#ifdef __BIG_ENDIAN__
-	{
-		ihandle elfloader;
-
-		/* no ibm,client-architecture-support call, try the old way */
-		elfloader = call_prom("open", 1, 1,
-				      ADDR("/packages/elf-loader"));
-		if (elfloader == 0) {
-			prom_printf("couldn't open /packages/elf-loader\n");
-			return;
-		}
-		call_prom("call-method", 3, 1, ADDR("process-elf-header"),
-			  elfloader, ADDR(&fake_elf));
-		call_prom("close", 1, 0, elfloader);
+	/* no ibm,client-architecture-support call, try the old way */
+	elfloader = call_prom("open", 1, 1, ADDR("/packages/elf-loader"));
+	if (elfloader == 0) {
+		prom_printf("couldn't open /packages/elf-loader\n");
+		return;
 	}
-#endif /* __BIG_ENDIAN__ */
+	call_prom("call-method", 3, 1, ADDR("process-elf-header"),
+			elfloader, ADDR(&fake_elf));
+	call_prom("close", 1, 0, elfloader);
 }
-#endif /* #if defined(CONFIG_PPC_PSERIES) || defined(CONFIG_PPC_POWERNV) */
+#endif
 
 /*
  * Memory allocation strategy... our layout is normally:
@@ -1073,11 +1049,11 @@ static unsigned long __init prom_next_cell(int s, cell_t **cellp)
 		p++;
 		s--;
 	}
-	r = be32_to_cpu(*p++);
+	r = *p++;
 #ifdef CONFIG_PPC64
 	if (s > 1) {
 		r <<= 32;
-		r |= be32_to_cpu(*(p++));
+		r |= *(p++);
 	}
 #endif
 	*cellp = p;
@@ -1110,8 +1086,8 @@ static void __init reserve_mem(u64 base, u64 size)
 
 	if (cnt >= (MEM_RESERVE_MAP_SIZE - 1))
 		prom_panic("Memory reserve map exhausted !\n");
-	mem_reserve_map[cnt].base = cpu_to_be64(base);
-	mem_reserve_map[cnt].size = cpu_to_be64(size);
+	mem_reserve_map[cnt].base = base;
+	mem_reserve_map[cnt].size = size;
 	mem_reserve_cnt = cnt + 1;
 }
 
@@ -1125,7 +1101,6 @@ static void __init prom_init_mem(void)
 	char *path, type[64];
 	unsigned int plen;
 	cell_t *p, *endp;
-	__be32 val;
 	u32 rac, rsc;
 
 	/*
@@ -1133,14 +1108,12 @@ static void __init prom_init_mem(void)
 	 * 1) top of RMO (first node)
 	 * 2) top of memory
 	 */
-	val = cpu_to_be32(2);
-	prom_getprop(prom.root, "#address-cells", &val, sizeof(val));
-	rac = be32_to_cpu(val);
-	val = cpu_to_be32(1);
-	prom_getprop(prom.root, "#size-cells", &val, sizeof(rsc));
-	rsc = be32_to_cpu(val);
-	prom_debug("root_addr_cells: %x\n", rac);
-	prom_debug("root_size_cells: %x\n", rsc);
+	rac = 2;
+	prom_getprop(prom.root, "#address-cells", &rac, sizeof(rac));
+	rsc = 1;
+	prom_getprop(prom.root, "#size-cells", &rsc, sizeof(rsc));
+	prom_debug("root_addr_cells: %x\n", (unsigned long) rac);
+	prom_debug("root_size_cells: %x\n", (unsigned long) rsc);
 
 	prom_debug("scanning memory:\n");
 	path = prom_scratch;
@@ -1248,35 +1221,31 @@ static void __init prom_init_mem(void)
 
 static void __init prom_close_stdin(void)
 {
-	__be32 val;
-	ihandle stdin;
+	ihandle val;
 
-	if (prom_getprop(prom.chosen, "stdin", &val, sizeof(val)) > 0) {
-		stdin = be32_to_cpu(val);
-		call_prom("close", 1, 0, stdin);
-	}
+	if (prom_getprop(prom.chosen, "stdin", &val, sizeof(val)) > 0)
+		call_prom("close", 1, 0, val);
 }
 
 #ifdef CONFIG_PPC_POWERNV
+
+static u64 __initdata prom_opal_size;
+static u64 __initdata prom_opal_align;
+static int __initdata prom_rtas_start_cpu;
+static u64 __initdata prom_rtas_data;
+static u64 __initdata prom_rtas_entry;
 
 #ifdef CONFIG_PPC_EARLY_DEBUG_OPAL
 static u64 __initdata prom_opal_base;
 static u64 __initdata prom_opal_entry;
 #endif
 
-#ifdef __BIG_ENDIAN__
 /* XXX Don't change this structure without updating opal-takeover.S */
 static struct opal_secondary_data {
 	s64				ack;	/*  0 */
 	u64				go;	/*  8 */
 	struct opal_takeover_args	args;	/* 16 */
 } opal_secondary_data;
-
-static u64 __initdata prom_opal_align;
-static u64 __initdata prom_opal_size;
-static int __initdata prom_rtas_start_cpu;
-static u64 __initdata prom_rtas_data;
-static u64 __initdata prom_rtas_entry;
 
 extern char opal_secondary_entry;
 
@@ -1295,7 +1264,6 @@ static void __init prom_query_opal(void)
 	}
 
 	prom_printf("Querying for OPAL presence... ");
-
 	rc = opal_query_takeover(&prom_opal_size,
 				 &prom_opal_align);
 	prom_debug("(rc = %ld) ", rc);
@@ -1311,8 +1279,7 @@ static void __init prom_query_opal(void)
 		prom_opal_align = 0x10000;
 }
 
-static int __init prom_rtas_call(int token, int nargs, int nret,
-				 int *outputs, ...)
+static int prom_rtas_call(int token, int nargs, int nret, int *outputs, ...)
 {
 	struct rtas_args rtas_args;
 	va_list list;
@@ -1457,7 +1424,6 @@ static void __init prom_opal_takeover(void)
 	for (;;)
 		opal_do_takeover(args);
 }
-#endif /* __BIG_ENDIAN__ */
 
 /*
  * Allocate room for and instantiate OPAL
@@ -1468,7 +1434,6 @@ static void __init prom_instantiate_opal(void)
 	ihandle opal_inst;
 	u64 base, entry;
 	u64 size = 0, align = 0x10000;
-	__be64 val64;
 	u32 rets[2];
 
 	prom_debug("prom_instantiate_opal: start...\n");
@@ -1478,14 +1443,11 @@ static void __init prom_instantiate_opal(void)
 	if (!PHANDLE_VALID(opal_node))
 		return;
 
-	val64 = 0;
-	prom_getprop(opal_node, "opal-runtime-size", &val64, sizeof(val64));
-	size = be64_to_cpu(val64);
+	prom_getprop(opal_node, "opal-runtime-size", &size, sizeof(size));
 	if (size == 0)
 		return;
-	val64 = 0;
-	prom_getprop(opal_node, "opal-runtime-alignment", &val64,sizeof(val64));
-	align = be64_to_cpu(val64);
+	prom_getprop(opal_node, "opal-runtime-alignment", &align,
+		     sizeof(align));
 
 	base = alloc_down(size, align, 0);
 	if (base == 0) {
@@ -1542,7 +1504,6 @@ static void __init prom_instantiate_rtas(void)
 	phandle rtas_node;
 	ihandle rtas_inst;
 	u32 base, entry = 0;
-	__be32 val;
 	u32 size = 0;
 
 	prom_debug("prom_instantiate_rtas: start...\n");
@@ -1552,9 +1513,7 @@ static void __init prom_instantiate_rtas(void)
 	if (!PHANDLE_VALID(rtas_node))
 		return;
 
-	val = 0;
-	prom_getprop(rtas_node, "rtas-size", &val, sizeof(size));
-	size = be32_to_cpu(val);
+	prom_getprop(rtas_node, "rtas-size", &size, sizeof(size));
 	if (size == 0)
 		return;
 
@@ -1581,19 +1540,12 @@ static void __init prom_instantiate_rtas(void)
 
 	reserve_mem(base, size);
 
-	val = cpu_to_be32(base);
 	prom_setprop(rtas_node, "/rtas", "linux,rtas-base",
-		     &val, sizeof(val));
-	val = cpu_to_be32(entry);
+		     &base, sizeof(base));
 	prom_setprop(rtas_node, "/rtas", "linux,rtas-entry",
-		     &val, sizeof(val));
+		     &entry, sizeof(entry));
 
-	/* Check if it supports "query-cpu-stopped-state" */
-	if (prom_getprop(rtas_node, "query-cpu-stopped-state",
-			 &val, sizeof(val)) != PROM_ERROR)
-		rtas_has_query_cpu_stopped = true;
-
-#if defined(CONFIG_PPC_POWERNV) && defined(__BIG_ENDIAN__)
+#ifdef CONFIG_PPC_POWERNV
 	/* PowerVN takeover hack */
 	prom_rtas_data = base;
 	prom_rtas_entry = entry;
@@ -1667,7 +1619,6 @@ static void __init prom_instantiate_sml(void)
 /*
  * Allocate room for and initialize TCE tables
  */
-#ifdef __BIG_ENDIAN__
 static void __init prom_initialize_tce_table(void)
 {
 	phandle node;
@@ -1796,8 +1747,7 @@ static void __init prom_initialize_tce_table(void)
 	/* Flag the first invalid entry */
 	prom_debug("ending prom_initialize_tce_table\n");
 }
-#endif /* __BIG_ENDIAN__ */
-#endif /* CONFIG_PPC64 */
+#endif
 
 /*
  * With CHRP SMP we need to use the OF to start the other processors.
@@ -1826,6 +1776,7 @@ static void __init prom_initialize_tce_table(void)
 static void __init prom_hold_cpus(void)
 {
 	unsigned long i;
+	unsigned int reg;
 	phandle node;
 	char type[64];
 	unsigned long *spinloop
@@ -1833,18 +1784,6 @@ static void __init prom_hold_cpus(void)
 	unsigned long *acknowledge
 		= (void *) LOW_ADDR(__secondary_hold_acknowledge);
 	unsigned long secondary_hold = LOW_ADDR(__secondary_hold);
-
-	/*
-	 * On pseries, if RTAS supports "query-cpu-stopped-state",
-	 * we skip this stage, the CPUs will be started by the
-	 * kernel using RTAS.
-	 */
-	if ((of_platform == PLATFORM_PSERIES ||
-	     of_platform == PLATFORM_PSERIES_LPAR) &&
-	    rtas_has_query_cpu_stopped) {
-		prom_printf("prom_hold_cpus: skipped\n");
-		return;
-	}
 
 	prom_debug("prom_hold_cpus: start...\n");
 	prom_debug("    1) spinloop       = 0x%x\n", (unsigned long)spinloop);
@@ -1863,9 +1802,6 @@ static void __init prom_hold_cpus(void)
 
 	/* look for cpus */
 	for (node = 0; prom_next_node(&node); ) {
-		unsigned int cpu_no;
-		__be32 reg;
-
 		type[0] = 0;
 		prom_getprop(node, "device_type", type, sizeof(type));
 		if (strcmp(type, "cpu") != 0)
@@ -1876,11 +1812,10 @@ static void __init prom_hold_cpus(void)
 			if (strcmp(type, "okay") != 0)
 				continue;
 
-		reg = cpu_to_be32(-1); /* make sparse happy */
+		reg = -1;
 		prom_getprop(node, "reg", &reg, sizeof(reg));
-		cpu_no = be32_to_cpu(reg);
 
-		prom_debug("cpu hw idx   = %lu\n", cpu_no);
+		prom_debug("cpu hw idx   = %lu\n", reg);
 
 		/* Init the acknowledge var which will be reset by
 		 * the secondary cpu when it awakens from its OF
@@ -1888,24 +1823,24 @@ static void __init prom_hold_cpus(void)
 		 */
 		*acknowledge = (unsigned long)-1;
 
-		if (cpu_no != prom.cpu) {
+		if (reg != prom.cpu) {
 			/* Primary Thread of non-boot cpu or any thread */
-			prom_printf("starting cpu hw idx %lu... ", cpu_no);
+			prom_printf("starting cpu hw idx %lu... ", reg);
 			call_prom("start-cpu", 3, 0, node,
-				  secondary_hold, cpu_no);
+				  secondary_hold, reg);
 
 			for (i = 0; (i < 100000000) && 
 			     (*acknowledge == ((unsigned long)-1)); i++ )
 				mb();
 
-			if (*acknowledge == cpu_no)
+			if (*acknowledge == reg)
 				prom_printf("done\n");
 			else
 				prom_printf("failed: %x\n", *acknowledge);
 		}
 #ifdef CONFIG_SMP
 		else
-			prom_printf("boot cpu hw idx %lu\n", cpu_no);
+			prom_printf("boot cpu hw idx %lu\n", reg);
 #endif /* CONFIG_SMP */
 	}
 
@@ -1959,7 +1894,6 @@ static void __init prom_find_mmu(void)
 	prom.memory = call_prom("open", 1, 1, ADDR("/memory"));
 	prom_getprop(prom.chosen, "mmu", &prom.mmumap,
 		     sizeof(prom.mmumap));
-	prom.mmumap = be32_to_cpu(prom.mmumap);
 	if (!IHANDLE_VALID(prom.memory) || !IHANDLE_VALID(prom.mmumap))
 		of_workarounds &= ~OF_WA_CLAIM;		/* hmmm */
 }
@@ -1971,19 +1905,17 @@ static void __init prom_init_stdout(void)
 {
 	char *path = of_stdout_device;
 	char type[16];
-	phandle stdout_node;
-	__be32 val;
+	u32 val;
 
 	if (prom_getprop(prom.chosen, "stdout", &val, sizeof(val)) <= 0)
 		prom_panic("cannot find stdout");
 
-	prom.stdout = be32_to_cpu(val);
+	prom.stdout = val;
 
 	/* Get the full OF pathname of the stdout device */
 	memset(path, 0, 256);
 	call_prom("instance-to-path", 3, 1, prom.stdout, path, 255);
-	stdout_node = call_prom("instance-to-package", 1, 1, prom.stdout);
-	val = cpu_to_be32(stdout_node);
+	val = call_prom("instance-to-package", 1, 1, prom.stdout);
 	prom_setprop(prom.chosen, "/chosen", "linux,stdout-package",
 		     &val, sizeof(val));
 	prom_printf("OF stdout device is: %s\n", of_stdout_device);
@@ -1992,9 +1924,9 @@ static void __init prom_init_stdout(void)
 
 	/* If it's a display, note it */
 	memset(type, 0, sizeof(type));
-	prom_getprop(stdout_node, "device_type", type, sizeof(type));
+	prom_getprop(val, "device_type", type, sizeof(type));
 	if (strcmp(type, "display") == 0)
-		prom_setprop(stdout_node, path, "linux,boot-display", NULL, 0);
+		prom_setprop(val, path, "linux,boot-display", NULL, 0);
 }
 
 static int __init prom_find_machine_type(void)
@@ -2149,22 +2081,6 @@ static void __init prom_check_displays(void)
 					   clut[2]) != 0)
 				break;
 #endif /* CONFIG_LOGO_LINUX_CLUT224 */
-
-#ifdef CONFIG_PPC_EARLY_DEBUG_BOOTX
-		if (prom_getprop(node, "linux,boot-display", NULL, 0) !=
-		    PROM_ERROR) {
-			u32 width, height, pitch, addr;
-
-			prom_printf("Setting btext !\n");
-			prom_getprop(node, "width", &width, 4);
-			prom_getprop(node, "height", &height, 4);
-			prom_getprop(node, "linebytes", &pitch, 4);
-			prom_getprop(node, "address", &addr, 4);
-			prom_printf("W=%d H=%d LB=%d addr=0x%x\n",
-				    width, height, pitch, addr);
-			btext_setup_display(width, height, 8, pitch, addr);
-		}
-#endif /* CONFIG_PPC_EARLY_DEBUG_BOOTX */
 	}
 }
 
@@ -2200,10 +2116,8 @@ static void __init *make_room(unsigned long *mem_start, unsigned long *mem_end,
 	return ret;
 }
 
-#define dt_push_token(token, mem_start, mem_end) do { 			\
-		void *room = make_room(mem_start, mem_end, 4, 4);	\
-		*(__be32 *)room = cpu_to_be32(token);			\
-	} while(0)
+#define dt_push_token(token, mem_start, mem_end) \
+	do { *((u32 *)make_room(mem_start, mem_end, 4, 4)) = token; } while(0)
 
 static unsigned long __init dt_find_string(char *str)
 {
@@ -2376,7 +2290,7 @@ static void __init scan_dt_build_struct(phandle node, unsigned long *mem_start,
 			dt_push_token(4, mem_start, mem_end);
 			dt_push_token(soff, mem_start, mem_end);
 			valp = make_room(mem_start, mem_end, 4, 4);
-			*(__be32 *)valp = cpu_to_be32(node);
+			*(u32 *)valp = node;
 		}
 	}
 
@@ -2449,16 +2363,16 @@ static void __init flatten_device_tree(void)
 	dt_struct_end = PAGE_ALIGN(mem_start);
 
 	/* Finish header */
-	hdr->boot_cpuid_phys = cpu_to_be32(prom.cpu);
-	hdr->magic = cpu_to_be32(OF_DT_HEADER);
-	hdr->totalsize = cpu_to_be32(dt_struct_end - dt_header_start);
-	hdr->off_dt_struct = cpu_to_be32(dt_struct_start - dt_header_start);
-	hdr->off_dt_strings = cpu_to_be32(dt_string_start - dt_header_start);
-	hdr->dt_strings_size = cpu_to_be32(dt_string_end - dt_string_start);
-	hdr->off_mem_rsvmap = cpu_to_be32(((unsigned long)rsvmap) - dt_header_start);
-	hdr->version = cpu_to_be32(OF_DT_VERSION);
+	hdr->boot_cpuid_phys = prom.cpu;
+	hdr->magic = OF_DT_HEADER;
+	hdr->totalsize = dt_struct_end - dt_header_start;
+	hdr->off_dt_struct = dt_struct_start - dt_header_start;
+	hdr->off_dt_strings = dt_string_start - dt_header_start;
+	hdr->dt_strings_size = dt_string_end - dt_string_start;
+	hdr->off_mem_rsvmap = ((unsigned long)rsvmap) - dt_header_start;
+	hdr->version = OF_DT_VERSION;
 	/* Version 16 is not backward compatible */
-	hdr->last_comp_version = cpu_to_be32(0x10);
+	hdr->last_comp_version = 0x10;
 
 	/* Copy the reserve map in */
 	memcpy(rsvmap, mem_reserve_map, sizeof(mem_reserve_map));
@@ -2469,8 +2383,8 @@ static void __init flatten_device_tree(void)
 		prom_printf("reserved memory map:\n");
 		for (i = 0; i < mem_reserve_cnt; i++)
 			prom_printf("  %x - %x\n",
-				    be64_to_cpu(mem_reserve_map[i].base),
-				    be64_to_cpu(mem_reserve_map[i].size));
+				    mem_reserve_map[i].base,
+				    mem_reserve_map[i].size);
 	}
 #endif
 	/* Bump mem_reserve_cnt to cause further reservations to fail
@@ -2482,6 +2396,7 @@ static void __init flatten_device_tree(void)
 		    dt_string_start, dt_string_end);
 	prom_printf("Device tree struct  0x%x -> 0x%x\n",
 		    dt_struct_start, dt_struct_end);
+
 }
 
 #ifdef CONFIG_PPC_MAPLE
@@ -2814,19 +2729,18 @@ static void __init fixup_device_tree(void)
 
 static void __init prom_find_boot_cpu(void)
 {
-	__be32 rval;
+	u32 getprop_rval;
 	ihandle prom_cpu;
 	phandle cpu_pkg;
 
-	rval = 0;
-	if (prom_getprop(prom.chosen, "cpu", &rval, sizeof(rval)) <= 0)
+	prom.cpu = 0;
+	if (prom_getprop(prom.chosen, "cpu", &prom_cpu, sizeof(prom_cpu)) <= 0)
 		return;
-	prom_cpu = be32_to_cpu(rval);
 
 	cpu_pkg = call_prom("instance-to-package", 1, 1, prom_cpu);
 
-	prom_getprop(cpu_pkg, "reg", &rval, sizeof(rval));
-	prom.cpu = be32_to_cpu(rval);
+	prom_getprop(cpu_pkg, "reg", &getprop_rval, sizeof(getprop_rval));
+	prom.cpu = getprop_rval;
 
 	prom_debug("Booting CPU hw index = %lu\n", prom.cpu);
 }
@@ -2835,15 +2749,15 @@ static void __init prom_check_initrd(unsigned long r3, unsigned long r4)
 {
 #ifdef CONFIG_BLK_DEV_INITRD
 	if (r3 && r4 && r4 != 0xdeadbeef) {
-		__be64 val;
+		unsigned long val;
 
 		prom_initrd_start = is_kernel_addr(r3) ? __pa(r3) : r3;
 		prom_initrd_end = prom_initrd_start + r4;
 
-		val = cpu_to_be64(prom_initrd_start);
+		val = prom_initrd_start;
 		prom_setprop(prom.chosen, "/chosen", "linux,initrd-start",
 			     &val, sizeof(val));
-		val = cpu_to_be64(prom_initrd_end);
+		val = prom_initrd_end;
 		prom_setprop(prom.chosen, "/chosen", "linux,initrd-end",
 			     &val, sizeof(val));
 
@@ -3000,7 +2914,7 @@ unsigned long __init prom_init(unsigned long r3, unsigned long r4,
 	 */
 	prom_check_displays();
 
-#if defined(CONFIG_PPC64) && defined(__BIG_ENDIAN__)
+#ifdef CONFIG_PPC64
 	/*
 	 * Initialize IOMMU (TCE tables) on pSeries. Do that before anything else
 	 * that uses the allocator, we need to make sure we get the top of memory
@@ -3019,7 +2933,6 @@ unsigned long __init prom_init(unsigned long r3, unsigned long r4,
 		prom_instantiate_rtas();
 
 #ifdef CONFIG_PPC_POWERNV
-#ifdef __BIG_ENDIAN__
 	/* Detect HAL and try instanciating it & doing takeover */
 	if (of_platform == PLATFORM_PSERIES_LPAR) {
 		prom_query_opal();
@@ -3027,11 +2940,9 @@ unsigned long __init prom_init(unsigned long r3, unsigned long r4,
 			prom_opal_hold_cpus();
 			prom_opal_takeover();
 		}
-	} else
-#endif /* __BIG_ENDIAN__ */
-	if (of_platform == PLATFORM_OPAL)
+	} else if (of_platform == PLATFORM_OPAL)
 		prom_instantiate_opal();
-#endif /* CONFIG_PPC_POWERNV */
+#endif
 
 #ifdef CONFIG_PPC64
 	/* instantiate sml */
@@ -3042,8 +2953,6 @@ unsigned long __init prom_init(unsigned long r3, unsigned long r4,
 	 * On non-powermacs, put all CPUs in spin-loops.
 	 *
 	 * PowerMacs use a different mechanism to spin CPUs
-	 *
-	 * (This must be done after instanciating RTAS)
 	 */
 	if (of_platform != PLATFORM_POWERMAC &&
 	    of_platform != PLATFORM_OPAL)
@@ -3052,11 +2961,10 @@ unsigned long __init prom_init(unsigned long r3, unsigned long r4,
 	/*
 	 * Fill in some infos for use by the kernel later on
 	 */
-	if (prom_memory_limit) {
-		__be64 val = cpu_to_be64(prom_memory_limit);
+	if (prom_memory_limit)
 		prom_setprop(prom.chosen, "/chosen", "linux,memory-limit",
-			     &val, sizeof(val));
-	}
+			     &prom_memory_limit,
+			     sizeof(prom_memory_limit));
 #ifdef CONFIG_PPC64
 	if (prom_iommu_off)
 		prom_setprop(prom.chosen, "/chosen", "linux,iommu-off",

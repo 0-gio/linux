@@ -1,11 +1,3 @@
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 07/2011.
- Changed/modified portions - Copyright(c) 2011, Intel Corporation. 
-
-******************************************************************/
-
-
 #ifndef MMC_QUEUE_H
 #define MMC_QUEUE_H
 
@@ -32,7 +24,7 @@ enum mmc_packed_type {
 
 struct mmc_packed {
 	struct list_head	list;
-	__le32			cmd_hdr[1024];
+	u32			cmd_hdr[1024];
 	unsigned int		blocks;
 	u8			nr_entries;
 	u8			retries;
@@ -58,10 +50,6 @@ struct mmc_queue {
 	unsigned int		flags;
 #define MMC_QUEUE_SUSPENDED	(1 << 0)
 #define MMC_QUEUE_NEW_REQUEST	(1 << 1)
-#ifdef CONFIG_ARCH_GEN3
-	char			*bp_buf;
-	struct scatterlist	*bp_sg;
-#endif
 
 	int			(*issue_fn)(struct mmc_queue *, struct request *);
 	void			*data;

@@ -16,7 +16,9 @@
 #include <linux/io.h>
 #include <linux/delay.h>
 
-#include "ci_hdrc_imx.h"
+#include "ci13xxx_imx.h"
+
+#define USB_DEV_MAX 4
 
 #define MX25_USB_PHY_CTRL_OFFSET	0x08
 #define MX25_BM_EXTERNAL_VBUS_DIVIDER	BIT(23)
@@ -30,34 +32,51 @@
 
 #define MX6_BM_OVER_CUR_DIS		BIT(7)
 
-struct usbmisc_ops {
-	/* It's called once when probe a usb device */
-	int (*init)(struct imx_usbmisc_data *data);
-	/* It's called once after adding a usb device */
-	int (*post)(struct imx_usbmisc_data *data);
-};
-
 struct imx_usbmisc {
 	void __iomem *base;
 	spinlock_t lock;
 	struct clk *clk;
+	struct usbmisc_usb_device usbdev[USB_DEV_MAX];
 	const struct usbmisc_ops *ops;
 };
 
 static struct imx_usbmisc *usbmisc;
 
-static int usbmisc_imx25_post(struct imx_usbmisc_data *data)
+static struct usbmisc_usb_device *get_usbdev(struct device *dev)
 {
+	int i, ret;
+
+	for (i = 0; i < USB_DEV_MAX; i++) {
+		if (usbmisc->usbdev[i].dev == dev)
+			return &usbmisc->usbdev[i];
+		else if (!usbmisc->usbdev[i].dev)
+			break;
+	}
+
+	if (i >= USB_DEV_MAX)
+		return ERR_PTR(-EBUSY);
+
+	ret = usbmisc_get_init_data(dev, &usbmisc->usbdev[i]);
+	if (ret)
+		return ERR_PTR(ret);
+
+	return &usbmisc->usbdev[i];
+}
+
+static int usbmisc_imx25_post(struct device *dev)
+{
+	struct usbmisc_usb_device *usbdev;
 	void __iomem *reg;
 	unsigned long flags;
 	u32 val;
 
-	if (data->index > 2)
-		return -EINVAL;
+	usbdev = get_usbdev(dev);
+	if (IS_ERR(usbdev))
+		return PTR_ERR(usbdev);
 
 	reg = usbmisc->base + MX25_USB_PHY_CTRL_OFFSET;
 
-	if (data->evdo) {
+	if (usbdev->evdo) {
 		spin_lock_irqsave(&usbmisc->lock, flags);
 		val = readl(reg);
 		writel(val | MX25_BM_EXTERNAL_VBUS_DIVIDER, reg);
@@ -68,18 +87,20 @@ static int usbmisc_imx25_post(struct imx_usbmisc_data *data)
 	return 0;
 }
 
-static int usbmisc_imx53_init(struct imx_usbmisc_data *data)
+static int usbmisc_imx53_init(struct device *dev)
 {
+	struct usbmisc_usb_device *usbdev;
 	void __iomem *reg = NULL;
 	unsigned long flags;
 	u32 val = 0;
 
-	if (data->index > 3)
-		return -EINVAL;
+	usbdev = get_usbdev(dev);
+	if (IS_ERR(usbdev))
+		return PTR_ERR(usbdev);
 
-	if (data->disable_oc) {
+	if (usbdev->disable_oc) {
 		spin_lock_irqsave(&usbmisc->lock, flags);
-		switch (data->index) {
+		switch (usbdev->index) {
 		case 0:
 			reg = usbmisc->base + MX53_USB_OTG_PHY_CTRL_0_OFFSET;
 			val = readl(reg) | MX53_BM_OVER_CUR_DIS_OTG;
@@ -105,19 +126,22 @@ static int usbmisc_imx53_init(struct imx_usbmisc_data *data)
 	return 0;
 }
 
-static int usbmisc_imx6q_init(struct imx_usbmisc_data *data)
+static int usbmisc_imx6q_init(struct device *dev)
 {
+
+	struct usbmisc_usb_device *usbdev;
 	unsigned long flags;
 	u32 reg;
 
-	if (data->index > 3)
-		return -EINVAL;
+	usbdev = get_usbdev(dev);
+	if (IS_ERR(usbdev))
+		return PTR_ERR(usbdev);
 
-	if (data->disable_oc) {
+	if (usbdev->disable_oc) {
 		spin_lock_irqsave(&usbmisc->lock, flags);
-		reg = readl(usbmisc->base + data->index * 4);
+		reg = readl(usbmisc->base + usbdev->index * 4);
 		writel(reg | MX6_BM_OVER_CUR_DIS,
-			usbmisc->base + data->index * 4);
+			usbmisc->base + usbdev->index * 4);
 		spin_unlock_irqrestore(&usbmisc->lock, flags);
 	}
 
@@ -136,26 +160,6 @@ static const struct usbmisc_ops imx6q_usbmisc_ops = {
 	.init = usbmisc_imx6q_init,
 };
 
-int imx_usbmisc_init(struct imx_usbmisc_data *data)
-{
-	if (!usbmisc)
-		return -EPROBE_DEFER;
-	if (!usbmisc->ops->init)
-		return 0;
-	return usbmisc->ops->init(data);
-}
-EXPORT_SYMBOL_GPL(imx_usbmisc_init);
-
-int imx_usbmisc_init_post(struct imx_usbmisc_data *data)
-{
-	if (!usbmisc)
-		return -EPROBE_DEFER;
-	if (!usbmisc->ops->post)
-		return 0;
-	return usbmisc->ops->post(data);
-}
-EXPORT_SYMBOL_GPL(imx_usbmisc_init_post);
-
 static const struct of_device_id usbmisc_imx_dt_ids[] = {
 	{
 		.compatible = "fsl,imx25-usbmisc",
@@ -171,7 +175,6 @@ static const struct of_device_id usbmisc_imx_dt_ids[] = {
 	},
 	{ /* sentinel */ }
 };
-MODULE_DEVICE_TABLE(of, usbmisc_imx_dt_ids);
 
 static int usbmisc_imx_probe(struct platform_device *pdev)
 {
@@ -212,12 +215,19 @@ static int usbmisc_imx_probe(struct platform_device *pdev)
 		of_match_device(usbmisc_imx_dt_ids, &pdev->dev);
 	data->ops = (const struct usbmisc_ops *)tmp_dev->data;
 	usbmisc = data;
+	ret = usbmisc_set_ops(data->ops);
+	if (ret) {
+		usbmisc = NULL;
+		clk_disable_unprepare(data->clk);
+		return ret;
+	}
 
 	return 0;
 }
 
 static int usbmisc_imx_remove(struct platform_device *pdev)
 {
+	usbmisc_unset_ops(usbmisc->ops);
 	clk_disable_unprepare(usbmisc->clk);
 	usbmisc = NULL;
 	return 0;
@@ -233,7 +243,17 @@ static struct platform_driver usbmisc_imx_driver = {
 	 },
 };
 
-module_platform_driver(usbmisc_imx_driver);
+int usbmisc_imx_drv_init(void)
+{
+	return platform_driver_register(&usbmisc_imx_driver);
+}
+subsys_initcall(usbmisc_imx_drv_init);
+
+void usbmisc_imx_drv_exit(void)
+{
+	platform_driver_unregister(&usbmisc_imx_driver);
+}
+module_exit(usbmisc_imx_drv_exit);
 
 MODULE_ALIAS("platform:usbmisc-imx");
 MODULE_LICENSE("GPL v2");

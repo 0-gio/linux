@@ -399,7 +399,6 @@ static void qlcnic_83xx_idc_detach_driver(struct qlcnic_adapter *adapter)
 	struct net_device *netdev = adapter->netdev;
 
 	netif_device_detach(netdev);
-	qlcnic_83xx_detach_mailbox_work(adapter);
 
 	/* Disable mailbox interrupt */
 	qlcnic_83xx_disable_mbx_intr(adapter);
@@ -607,12 +606,9 @@ static int qlcnic_83xx_idc_check_fan_failure(struct qlcnic_adapter *adapter)
 	return 0;
 }
 
-int qlcnic_83xx_idc_reattach_driver(struct qlcnic_adapter *adapter)
+static int qlcnic_83xx_idc_reattach_driver(struct qlcnic_adapter *adapter)
 {
 	int err;
-
-	qlcnic_83xx_reinit_mbx_work(adapter->ahw->mailbox);
-	qlcnic_83xx_enable_mbx_interrupt(adapter);
 
 	/* register for NIC IDC AEN Events */
 	qlcnic_83xx_register_nic_idc_func(adapter, 1);
@@ -621,7 +617,7 @@ int qlcnic_83xx_idc_reattach_driver(struct qlcnic_adapter *adapter)
 	if (err)
 		return err;
 
-	qlcnic_83xx_enable_mbx_interrupt(adapter);
+	qlcnic_83xx_enable_mbx_intrpt(adapter);
 
 	if (qlcnic_83xx_configure_opmode(adapter)) {
 		qlcnic_83xx_idc_enter_failed_state(adapter, 1);
@@ -633,10 +629,6 @@ int qlcnic_83xx_idc_reattach_driver(struct qlcnic_adapter *adapter)
 		return -EIO;
 	}
 
-	if (adapter->portnum == 0)
-		qlcnic_set_drv_version(adapter);
-
-	qlcnic_dcb_get_info(adapter);
 	qlcnic_83xx_idc_attach_driver(adapter);
 
 	return 0;
@@ -647,6 +639,7 @@ static void qlcnic_83xx_idc_update_idc_params(struct qlcnic_adapter *adapter)
 	struct qlcnic_hardware_context *ahw = adapter->ahw;
 
 	qlcnic_83xx_idc_update_drv_presence_reg(adapter, 1, 1);
+	set_bit(QLC_83XX_MBX_READY, &adapter->ahw->idc.status);
 	qlcnic_83xx_idc_update_audit_reg(adapter, 0, 1);
 	set_bit(QLC_83XX_MODULE_LOADED, &adapter->ahw->idc.status);
 
@@ -656,7 +649,6 @@ static void qlcnic_83xx_idc_update_idc_params(struct qlcnic_adapter *adapter)
 	ahw->idc.collect_dump = 0;
 	ahw->reset_context = 0;
 	adapter->tx_timeo_cnt = 0;
-	ahw->idc.delay_reset = 0;
 
 	clear_bit(__QLCNIC_RESETTING, &adapter->state);
 }
@@ -797,6 +789,7 @@ static int qlcnic_83xx_idc_init_state(struct qlcnic_adapter *adapter)
 			ret = qlcnic_83xx_idc_restart_hw(adapter, 1);
 	} else {
 		ret = qlcnic_83xx_idc_check_timeout(adapter, timeout);
+		return ret;
 	}
 
 	return ret;
@@ -815,10 +808,9 @@ static int qlcnic_83xx_idc_init_state(struct qlcnic_adapter *adapter)
  **/
 static int qlcnic_83xx_idc_ready_state(struct qlcnic_adapter *adapter)
 {
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	struct qlcnic_mailbox *mbx = ahw->mailbox;
-	int ret = 0;
 	u32 val;
+	struct qlcnic_hardware_context *ahw = adapter->ahw;
+	int ret = 0;
 
 	/* Perform NIC configuration based ready state entry actions */
 	if (ahw->idc.state_entry(adapter))
@@ -830,7 +822,7 @@ static int qlcnic_83xx_idc_ready_state(struct qlcnic_adapter *adapter)
 			dev_err(&adapter->pdev->dev,
 				"Error: device temperature %d above limits\n",
 				adapter->ahw->temp);
-			clear_bit(QLC_83XX_MBX_READY, &mbx->status);
+			clear_bit(QLC_83XX_MBX_READY, &ahw->idc.status);
 			set_bit(__QLCNIC_RESETTING, &adapter->state);
 			qlcnic_83xx_idc_detach_driver(adapter);
 			qlcnic_83xx_idc_enter_failed_state(adapter, 1);
@@ -843,7 +835,7 @@ static int qlcnic_83xx_idc_ready_state(struct qlcnic_adapter *adapter)
 	if (ret) {
 		adapter->flags |= QLCNIC_FW_HANG;
 		if (!(val & QLC_83XX_IDC_DISABLE_FW_RESET_RECOVERY)) {
-			clear_bit(QLC_83XX_MBX_READY, &mbx->status);
+			clear_bit(QLC_83XX_MBX_READY, &ahw->idc.status);
 			set_bit(__QLCNIC_RESETTING, &adapter->state);
 			qlcnic_83xx_idc_enter_need_reset_state(adapter, 1);
 		}
@@ -851,8 +843,6 @@ static int qlcnic_83xx_idc_ready_state(struct qlcnic_adapter *adapter)
 	}
 
 	if ((val & QLC_83XX_IDC_GRACEFULL_RESET) || ahw->idc.collect_dump) {
-		clear_bit(QLC_83XX_MBX_READY, &mbx->status);
-
 		/* Move to need reset state and prepare for reset */
 		qlcnic_83xx_idc_enter_need_reset_state(adapter, 1);
 		return ret;
@@ -890,45 +880,24 @@ static int qlcnic_83xx_idc_ready_state(struct qlcnic_adapter *adapter)
  **/
 static int qlcnic_83xx_idc_need_reset_state(struct qlcnic_adapter *adapter)
 {
-	struct qlcnic_mailbox *mbx = adapter->ahw->mailbox;
 	int ret = 0;
 
 	if (adapter->ahw->idc.prev_state != QLC_83XX_IDC_DEV_NEED_RESET) {
+		qlcnic_83xx_idc_update_drv_ack_reg(adapter, 1, 1);
 		qlcnic_83xx_idc_update_audit_reg(adapter, 0, 1);
 		set_bit(__QLCNIC_RESETTING, &adapter->state);
-		clear_bit(QLC_83XX_MBX_READY, &mbx->status);
+		clear_bit(QLC_83XX_MBX_READY, &adapter->ahw->idc.status);
 		if (adapter->ahw->nic_mode == QLC_83XX_VIRTUAL_NIC_MODE)
 			qlcnic_83xx_disable_vnic_mode(adapter, 1);
-
-		if (qlcnic_check_diag_status(adapter)) {
-			dev_info(&adapter->pdev->dev,
-				 "%s: Wait for diag completion\n", __func__);
-			adapter->ahw->idc.delay_reset = 1;
-			return 0;
-		} else {
-			qlcnic_83xx_idc_update_drv_ack_reg(adapter, 1, 1);
-			qlcnic_83xx_idc_detach_driver(adapter);
-		}
+		qlcnic_83xx_idc_detach_driver(adapter);
 	}
 
-	if (qlcnic_check_diag_status(adapter)) {
+	/* Check ACK from other functions */
+	ret = qlcnic_83xx_idc_check_reset_ack_reg(adapter);
+	if (ret) {
 		dev_info(&adapter->pdev->dev,
-			 "%s: Wait for diag completion\n", __func__);
-		return  -1;
-	} else {
-		if (adapter->ahw->idc.delay_reset) {
-			qlcnic_83xx_idc_update_drv_ack_reg(adapter, 1, 1);
-			qlcnic_83xx_idc_detach_driver(adapter);
-			adapter->ahw->idc.delay_reset = 0;
-		}
-
-		/* Check for ACK from other functions */
-		ret = qlcnic_83xx_idc_check_reset_ack_reg(adapter);
-		if (ret) {
-			dev_info(&adapter->pdev->dev,
-				 "%s: Waiting for reset ACK\n", __func__);
-			return -1;
-		}
+			 "%s: Waiting for reset ACK\n", __func__);
+		return 0;
 	}
 
 	/* Transit to INIT state and restart the HW */
@@ -1088,6 +1057,7 @@ static void qlcnic_83xx_setup_idc_parameters(struct qlcnic_adapter *adapter)
 	adapter->ahw->idc.name = (char **)qlc_83xx_idc_states;
 
 	clear_bit(__QLCNIC_RESETTING, &adapter->state);
+	set_bit(QLC_83XX_MBX_READY, &adapter->ahw->idc.status);
 	set_bit(QLC_83XX_MODULE_LOADED, &adapter->ahw->idc.status);
 
 	/* Check if reset recovery is disabled */
@@ -1143,7 +1113,7 @@ qlcnic_83xx_idc_first_to_load_function_handler(struct qlcnic_adapter *adapter)
 	return 0;
 }
 
-int qlcnic_83xx_idc_init(struct qlcnic_adapter *adapter)
+static int qlcnic_83xx_idc_init(struct qlcnic_adapter *adapter)
 {
 	int ret = -EIO;
 
@@ -1197,9 +1167,6 @@ void qlcnic_83xx_idc_exit(struct qlcnic_adapter *adapter)
 void qlcnic_83xx_idc_request_reset(struct qlcnic_adapter *adapter, u32 key)
 {
 	u32 val;
-
-	if (qlcnic_sriov_vf_check(adapter))
-		return;
 
 	if (qlcnic_83xx_lock_driver(adapter)) {
 		dev_err(&adapter->pdev->dev,
@@ -1267,33 +1234,31 @@ static int qlcnic_83xx_copy_bootloader(struct qlcnic_adapter *adapter)
 
 static int qlcnic_83xx_copy_fw_file(struct qlcnic_adapter *adapter)
 {
-	struct qlc_83xx_fw_info *fw_info = adapter->ahw->fw_info;
-	const struct firmware *fw = fw_info->fw;
 	u32 dest, *p_cache;
-	int i, ret = -EIO;
+	u64 addr;
 	u8 data[16];
 	size_t size;
-	u64 addr;
+	int i, ret = -EIO;
 
 	dest = QLCRDX(adapter->ahw, QLCNIC_FW_IMAGE_ADDR);
-	size = (fw->size & ~0xF);
-	p_cache = (u32 *)fw->data;
+	size = (adapter->ahw->fw_info.fw->size & ~0xF);
+	p_cache = (u32 *)adapter->ahw->fw_info.fw->data;
 	addr = (u64)dest;
 
 	ret = qlcnic_83xx_ms_mem_write128(adapter, addr,
 					  (u32 *)p_cache, size / 16);
 	if (ret) {
 		dev_err(&adapter->pdev->dev, "MS memory write failed\n");
-		release_firmware(fw);
-		fw_info->fw = NULL;
+		release_firmware(adapter->ahw->fw_info.fw);
+		adapter->ahw->fw_info.fw = NULL;
 		return -EIO;
 	}
 
 	/* alignment check */
-	if (fw->size & 0xF) {
+	if (adapter->ahw->fw_info.fw->size & 0xF) {
 		addr = dest + size;
-		for (i = 0; i < (fw->size & 0xF); i++)
-			data[i] = fw->data[size + i];
+		for (i = 0; i < (adapter->ahw->fw_info.fw->size & 0xF); i++)
+			data[i] = adapter->ahw->fw_info.fw->data[size + i];
 		for (; i < 16; i++)
 			data[i] = 0;
 		ret = qlcnic_83xx_ms_mem_write128(adapter, addr,
@@ -1301,13 +1266,13 @@ static int qlcnic_83xx_copy_fw_file(struct qlcnic_adapter *adapter)
 		if (ret) {
 			dev_err(&adapter->pdev->dev,
 				"MS memory write failed\n");
-			release_firmware(fw);
-			fw_info->fw = NULL;
+			release_firmware(adapter->ahw->fw_info.fw);
+			adapter->ahw->fw_info.fw = NULL;
 			return -EIO;
 		}
 	}
-	release_firmware(fw);
-	fw_info->fw = NULL;
+	release_firmware(adapter->ahw->fw_info.fw);
+	adapter->ahw->fw_info.fw = NULL;
 
 	return 0;
 }
@@ -1316,11 +1281,8 @@ static void qlcnic_83xx_dump_pause_control_regs(struct qlcnic_adapter *adapter)
 {
 	int i, j;
 	u32 val = 0, val1 = 0, reg = 0;
-	int err = 0;
 
-	val = QLCRD32(adapter, QLC_83XX_SRE_SHIM_REG, &err);
-	if (err == -EIO)
-		return;
+	val = QLCRD32(adapter, QLC_83XX_SRE_SHIM_REG);
 	dev_info(&adapter->pdev->dev, "SRE-Shim Ctrl:0x%x\n", val);
 
 	for (j = 0; j < 2; j++) {
@@ -1334,9 +1296,7 @@ static void qlcnic_83xx_dump_pause_control_regs(struct qlcnic_adapter *adapter)
 			reg = QLC_83XX_PORT1_THRESHOLD;
 		}
 		for (i = 0; i < 8; i++) {
-			val = QLCRD32(adapter, reg + (i * 0x4), &err);
-			if (err == -EIO)
-				return;
+			val = QLCRD32(adapter, reg + (i * 0x4));
 			dev_info(&adapter->pdev->dev, "0x%x  ", val);
 		}
 		dev_info(&adapter->pdev->dev, "\n");
@@ -1353,10 +1313,8 @@ static void qlcnic_83xx_dump_pause_control_regs(struct qlcnic_adapter *adapter)
 			reg = QLC_83XX_PORT1_TC_MC_REG;
 		}
 		for (i = 0; i < 4; i++) {
-			val = QLCRD32(adapter, reg + (i * 0x4), &err);
-			if (err == -EIO)
-				return;
-			dev_info(&adapter->pdev->dev, "0x%x  ", val);
+			val = QLCRD32(adapter, reg + (i * 0x4));
+			 dev_info(&adapter->pdev->dev, "0x%x  ", val);
 		}
 		dev_info(&adapter->pdev->dev, "\n");
 	}
@@ -1372,25 +1330,17 @@ static void qlcnic_83xx_dump_pause_control_regs(struct qlcnic_adapter *adapter)
 			reg = QLC_83XX_PORT1_TC_STATS;
 		}
 		for (i = 7; i >= 0; i--) {
-			val = QLCRD32(adapter, reg, &err);
-			if (err == -EIO)
-				return;
+			val = QLCRD32(adapter, reg);
 			val &= ~(0x7 << 29);    /* Reset bits 29 to 31 */
 			QLCWR32(adapter, reg, (val | (i << 29)));
-			val = QLCRD32(adapter, reg, &err);
-			if (err == -EIO)
-				return;
+			val = QLCRD32(adapter, reg);
 			dev_info(&adapter->pdev->dev, "0x%x  ", val);
 		}
 		dev_info(&adapter->pdev->dev, "\n");
 	}
 
-	val = QLCRD32(adapter, QLC_83XX_PORT2_IFB_THRESHOLD, &err);
-	if (err == -EIO)
-		return;
-	val1 = QLCRD32(adapter, QLC_83XX_PORT3_IFB_THRESHOLD, &err);
-	if (err == -EIO)
-		return;
+	val = QLCRD32(adapter, QLC_83XX_PORT2_IFB_THRESHOLD);
+	val1 = QLCRD32(adapter, QLC_83XX_PORT3_IFB_THRESHOLD);
 	dev_info(&adapter->pdev->dev,
 		 "IFB-Pause Thresholds: Port 2:0x%x, Port 3:0x%x\n",
 		 val, val1);
@@ -1453,7 +1403,7 @@ static void qlcnic_83xx_take_eport_out_of_reset(struct qlcnic_adapter *adapter)
 static int qlcnic_83xx_check_heartbeat(struct qlcnic_adapter *p_dev)
 {
 	u32 heartbeat, peg_status;
-	int retries, ret = -EIO, err = 0;
+	int retries, ret = -EIO;
 
 	retries = QLCNIC_HEARTBEAT_CHECK_RETRY_COUNT;
 	p_dev->heartbeat = QLC_SHARED_REG_RD32(p_dev,
@@ -1481,11 +1431,11 @@ static int qlcnic_83xx_check_heartbeat(struct qlcnic_adapter *p_dev)
 			 "PEG_NET_2_PC: 0x%x, PEG_NET_3_PC: 0x%x,\n"
 			 "PEG_NET_4_PC: 0x%x\n", peg_status,
 			 QLC_SHARED_REG_RD32(p_dev, QLCNIC_PEG_HALT_STATUS2),
-			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_0, &err),
-			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_1, &err),
-			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_2, &err),
-			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_3, &err),
-			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_4, &err));
+			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_0),
+			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_1),
+			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_2),
+			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_3),
+			 QLCRD32(p_dev, QLC_83XX_CRB_PEG_NET_4));
 
 		if (QLCNIC_FWERROR_CODE(peg_status) == 0x67)
 			dev_err(&p_dev->pdev->dev,
@@ -1529,22 +1479,18 @@ int qlcnic_83xx_check_hw_status(struct qlcnic_adapter *p_dev)
 static int qlcnic_83xx_poll_reg(struct qlcnic_adapter *p_dev, u32 addr,
 				int duration, u32 mask, u32 status)
 {
-	int timeout_error, err = 0;
 	u32 value;
+	int timeout_error;
 	u8 retries;
 
-	value = QLCRD32(p_dev, addr, &err);
-	if (err == -EIO)
-		return err;
+	value = qlcnic_83xx_rd_reg_indirect(p_dev, addr);
 	retries = duration / 10;
 
 	do {
 		if ((value & mask) != status) {
 			timeout_error = 1;
 			msleep(duration / 10);
-			value = QLCRD32(p_dev, addr, &err);
-			if (err == -EIO)
-				return err;
+			value = qlcnic_83xx_rd_reg_indirect(p_dev, addr);
 		} else {
 			timeout_error = 0;
 			break;
@@ -1586,18 +1532,9 @@ static int qlcnic_83xx_reset_template_checksum(struct qlcnic_adapter *p_dev)
 
 int qlcnic_83xx_get_reset_instruction_template(struct qlcnic_adapter *p_dev)
 {
-	struct qlcnic_hardware_context *ahw = p_dev->ahw;
-	u32 addr, count, prev_ver, curr_ver;
 	u8 *p_buff;
-
-	if (ahw->reset.buff != NULL) {
-		prev_ver = p_dev->fw_version;
-		curr_ver = qlcnic_83xx_get_fw_version(p_dev);
-		if (curr_ver > prev_ver)
-			kfree(ahw->reset.buff);
-		else
-			return 0;
-	}
+	u32 addr, count;
+	struct qlcnic_hardware_context *ahw = p_dev->ahw;
 
 	ahw->reset.seq_error = 0;
 	ahw->reset.buff = kzalloc(QLC_83XX_RESTART_TEMPLATE_SIZE, GFP_KERNEL);
@@ -1638,12 +1575,9 @@ int qlcnic_83xx_get_reset_instruction_template(struct qlcnic_adapter *p_dev)
 static void qlcnic_83xx_read_write_crb_reg(struct qlcnic_adapter *p_dev,
 					   u32 raddr, u32 waddr)
 {
-	int err = 0;
-	u32 value;
+	int value;
 
-	value = QLCRD32(p_dev, raddr, &err);
-	if (err == -EIO)
-		return;
+	value = qlcnic_83xx_rd_reg_indirect(p_dev, raddr);
 	qlcnic_83xx_wrt_reg_indirect(p_dev, waddr, value);
 }
 
@@ -1652,16 +1586,12 @@ static void qlcnic_83xx_rmw_crb_reg(struct qlcnic_adapter *p_dev,
 				    u32 raddr, u32 waddr,
 				    struct qlc_83xx_rmw *p_rmw_hdr)
 {
-	int err = 0;
-	u32 value;
+	int value;
 
-	if (p_rmw_hdr->index_a) {
+	if (p_rmw_hdr->index_a)
 		value = p_dev->ahw->reset.array[p_rmw_hdr->index_a];
-	} else {
-		value = QLCRD32(p_dev, raddr, &err);
-		if (err == -EIO)
-			return;
-	}
+	else
+		value = qlcnic_83xx_rd_reg_indirect(p_dev, raddr);
 
 	value &= p_rmw_hdr->mask;
 	value <<= p_rmw_hdr->shl;
@@ -1714,7 +1644,7 @@ static void qlcnic_83xx_poll_list(struct qlcnic_adapter *p_dev,
 	long delay;
 	struct qlc_83xx_entry *entry;
 	struct qlc_83xx_poll *poll;
-	int i, err = 0;
+	int i;
 	unsigned long arg1, arg2;
 
 	poll = (struct qlc_83xx_poll *)((char *)p_hdr +
@@ -1738,12 +1668,10 @@ static void qlcnic_83xx_poll_list(struct qlcnic_adapter *p_dev,
 							 arg1, delay,
 							 poll->mask,
 							 poll->status)){
-					QLCRD32(p_dev, arg1, &err);
-					if (err == -EIO)
-						return;
-					QLCRD32(p_dev, arg2, &err);
-					if (err == -EIO)
-						return;
+					qlcnic_83xx_rd_reg_indirect(p_dev,
+								    arg1);
+					qlcnic_83xx_rd_reg_indirect(p_dev,
+								    arg2);
 				}
 			}
 		}
@@ -1809,7 +1737,7 @@ static void qlcnic_83xx_poll_read_list(struct qlcnic_adapter *p_dev,
 				       struct qlc_83xx_entry_hdr *p_hdr)
 {
 	long delay;
-	int index, i, j, err;
+	int index, i, j;
 	struct qlc_83xx_quad_entry *entry;
 	struct qlc_83xx_poll *poll;
 	unsigned long addr;
@@ -1829,10 +1757,7 @@ static void qlcnic_83xx_poll_read_list(struct qlcnic_adapter *p_dev,
 						  poll->mask, poll->status)){
 				index = p_dev->ahw->reset.array_index;
 				addr = entry->dr_addr;
-				j = QLCRD32(p_dev, addr, &err);
-				if (err == -EIO)
-					return;
-
+				j = qlcnic_83xx_rd_reg_indirect(p_dev, addr);
 				p_dev->ahw->reset.array[index++] = j;
 
 				if (index == QLC_83XX_MAX_RESET_SEQ_ENTRIES)
@@ -1953,11 +1878,10 @@ static void qlcnic_83xx_init_hw(struct qlcnic_adapter *p_dev)
 
 static int qlcnic_83xx_load_fw_image_from_host(struct qlcnic_adapter *adapter)
 {
-	struct qlc_83xx_fw_info *fw_info = adapter->ahw->fw_info;
 	int err = -EIO;
 
-	if (request_firmware(&fw_info->fw, fw_info->fw_file_name,
-			     &(adapter->pdev->dev))) {
+	if (request_firmware(&adapter->ahw->fw_info.fw,
+			     QLC_83XX_FW_FILE_NAME, &(adapter->pdev->dev))) {
 		dev_err(&adapter->pdev->dev,
 			"No file FW image, loading flash FW image.\n");
 		QLC_SHARED_REG_WR32(adapter, QLCNIC_FW_IMG_VALID,
@@ -2003,6 +1927,36 @@ static int qlcnic_83xx_restart_hw(struct qlcnic_adapter *adapter)
 	return 0;
 }
 
+/**
+* qlcnic_83xx_config_default_opmode
+*
+* @adapter: adapter structure
+*
+* Configure default driver operating mode
+*
+* Returns: Error code or Success(0)
+* */
+int qlcnic_83xx_config_default_opmode(struct qlcnic_adapter *adapter)
+{
+	u32 op_mode;
+	struct qlcnic_hardware_context *ahw = adapter->ahw;
+
+	qlcnic_get_func_no(adapter);
+	op_mode = QLCRDX(ahw, QLC_83XX_DRV_OP_MODE);
+
+	if (test_bit(__QLCNIC_SRIOV_CAPABLE, &adapter->state))
+		op_mode = QLC_83XX_DEFAULT_OPMODE;
+
+	if (op_mode == QLC_83XX_DEFAULT_OPMODE) {
+		adapter->nic_ops->init_driver = qlcnic_83xx_init_default_driver;
+		ahw->idc.state_entry = qlcnic_83xx_idc_ready_state_entry;
+	} else {
+		return -EIO;
+	}
+
+	return 0;
+}
+
 int qlcnic_83xx_get_nic_configuration(struct qlcnic_adapter *adapter)
 {
 	int err;
@@ -2022,26 +1976,26 @@ int qlcnic_83xx_get_nic_configuration(struct qlcnic_adapter *adapter)
 	ahw->max_mac_filters = nic_info.max_mac_filters;
 	ahw->max_mtu = nic_info.max_mtu;
 
-	/* eSwitch capability indicates vNIC mode.
-	 * vNIC and SRIOV are mutually exclusive operational modes.
-	 * If SR-IOV capability is detected, SR-IOV physical function
-	 * will get initialized in default mode.
-	 * SR-IOV virtual function initialization follows a
-	 * different code path and opmode.
-	 * SRIOV mode has precedence over vNIC mode.
+	/* VNIC mode is detected by BIT_23 in capabilities. This bit is also
+	 * set in case device is SRIOV capable. VNIC and SRIOV are mutually
+	 * exclusive. So in case of sriov capable device load driver in
+	 * default mode
 	 */
-	if (test_bit(__QLCNIC_SRIOV_CAPABLE, &adapter->state))
-		return QLC_83XX_DEFAULT_OPMODE;
+	if (test_bit(__QLCNIC_SRIOV_CAPABLE, &adapter->state)) {
+		ahw->nic_mode = QLC_83XX_DEFAULT_MODE;
+		return ahw->nic_mode;
+	}
 
-	if (ahw->capabilities & QLC_83XX_ESWITCH_CAPABILITY)
-		return QLC_83XX_VIRTUAL_NIC_MODE;
+	if (ahw->capabilities & BIT_23)
+		ahw->nic_mode = QLC_83XX_VIRTUAL_NIC_MODE;
+	else
+		ahw->nic_mode = QLC_83XX_DEFAULT_MODE;
 
-	return QLC_83XX_DEFAULT_OPMODE;
+	return ahw->nic_mode;
 }
 
 int qlcnic_83xx_configure_opmode(struct qlcnic_adapter *adapter)
 {
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
 	int ret;
 
 	ret = qlcnic_83xx_get_nic_configuration(adapter);
@@ -2049,16 +2003,11 @@ int qlcnic_83xx_configure_opmode(struct qlcnic_adapter *adapter)
 		return -EIO;
 
 	if (ret == QLC_83XX_VIRTUAL_NIC_MODE) {
-		ahw->nic_mode = QLC_83XX_VIRTUAL_NIC_MODE;
 		if (qlcnic_83xx_config_vnic_opmode(adapter))
 			return -EIO;
-
-	} else if (ret == QLC_83XX_DEFAULT_OPMODE) {
-		ahw->nic_mode = QLC_83XX_DEFAULT_MODE;
-		adapter->nic_ops->init_driver = qlcnic_83xx_init_default_driver;
-		ahw->idc.state_entry = qlcnic_83xx_idc_ready_state_entry;
-	} else {
-		return -EIO;
+	} else if (ret == QLC_83XX_DEFAULT_MODE) {
+		if (qlcnic_83xx_config_default_opmode(adapter))
+			return -EIO;
 	}
 
 	return 0;
@@ -2113,11 +2062,7 @@ static void qlcnic_83xx_clear_function_resources(struct qlcnic_adapter *adapter)
 	audit_mask = QLCRDX(adapter->ahw, QLC_83XX_IDC_DRV_AUDIT);
 
 	if (IS_QLC_83XX_USED(adapter, presence_mask, audit_mask)) {
-		status = qlcnic_alloc_mbx_args(&cmd, adapter,
-					       QLCNIC_CMD_STOP_NIC_FUNC);
-		if (status)
-			return;
-
+		qlcnic_alloc_mbx_args(&cmd, adapter, QLCNIC_CMD_STOP_NIC_FUNC);
 		cmd.req.arg[1] = BIT_31;
 		status = qlcnic_issue_cmd(adapter, &cmd);
 		if (status)
@@ -2127,173 +2072,43 @@ static void qlcnic_83xx_clear_function_resources(struct qlcnic_adapter *adapter)
 	}
 }
 
-static int qlcnic_83xx_get_fw_info(struct qlcnic_adapter *adapter)
-{
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	struct pci_dev *pdev = adapter->pdev;
-	struct qlc_83xx_fw_info *fw_info;
-	int err = 0;
-
-	ahw->fw_info = kzalloc(sizeof(*fw_info), GFP_KERNEL);
-	if (!ahw->fw_info) {
-		err = -ENOMEM;
-	} else {
-		fw_info = ahw->fw_info;
-		switch (pdev->device) {
-		case PCI_DEVICE_ID_QLOGIC_QLE834X:
-			strncpy(fw_info->fw_file_name, QLC_83XX_FW_FILE_NAME,
-				QLC_FW_FILE_NAME_LEN);
-			break;
-		case PCI_DEVICE_ID_QLOGIC_QLE844X:
-			strncpy(fw_info->fw_file_name, QLC_84XX_FW_FILE_NAME,
-				QLC_FW_FILE_NAME_LEN);
-			break;
-		default:
-			dev_err(&pdev->dev, "%s: Invalid device id\n",
-				__func__);
-			err = -EINVAL;
-			break;
-		}
-	}
-
-	return err;
-}
-
-
 int qlcnic_83xx_init(struct qlcnic_adapter *adapter, int pci_using_dac)
 {
 	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	int err = 0;
 
-	ahw->msix_supported = !!qlcnic_use_msi_x;
-	err = qlcnic_83xx_init_mailbox_work(adapter);
-	if (err)
-		goto exit;
+	if (qlcnic_sriov_vf_check(adapter))
+		return qlcnic_sriov_vf_init(adapter, pci_using_dac);
 
-	if (qlcnic_sriov_vf_check(adapter)) {
-		err = qlcnic_sriov_vf_init(adapter, pci_using_dac);
-		if (err)
-			goto detach_mbx;
-		else
-			return err;
-	}
+	if (qlcnic_83xx_check_hw_status(adapter))
+		return -EIO;
 
-	err = qlcnic_83xx_check_hw_status(adapter);
-	if (err)
-		goto detach_mbx;
+	/* Initilaize 83xx mailbox spinlock */
+	spin_lock_init(&ahw->mbx_lock);
 
-	if (!qlcnic_83xx_read_flash_descriptor_table(adapter))
-		qlcnic_83xx_read_flash_mfg_id(adapter);
-
-	err = qlcnic_83xx_get_fw_info(adapter);
-	if (err)
-		goto detach_mbx;
-
-	err = qlcnic_83xx_idc_init(adapter);
-	if (err)
-		goto clear_fw_info;
-
-	err = qlcnic_setup_intr(adapter, 0, 0);
-	if (err) {
-		dev_err(&adapter->pdev->dev, "Failed to setup interrupt\n");
-		goto disable_intr;
-	}
-
-	err = qlcnic_83xx_setup_mbx_intr(adapter);
-	if (err)
-		goto disable_mbx_intr;
-
+	set_bit(QLC_83XX_MBX_READY, &adapter->ahw->idc.status);
 	qlcnic_83xx_clear_function_resources(adapter);
-
-	INIT_DELAYED_WORK(&adapter->idc_aen_work, qlcnic_83xx_idc_aen_work);
 
 	/* register for NIC IDC AEN Events */
 	qlcnic_83xx_register_nic_idc_func(adapter, 1);
 
+	if (!qlcnic_83xx_read_flash_descriptor_table(adapter))
+		qlcnic_83xx_read_flash_mfg_id(adapter);
+
+	if (qlcnic_83xx_idc_init(adapter))
+		return -EIO;
+
 	/* Configure default, SR-IOV or Virtual NIC mode of operation */
-	err = qlcnic_83xx_configure_opmode(adapter);
-	if (err)
-		goto disable_mbx_intr;
+	if (qlcnic_83xx_configure_opmode(adapter))
+		return -EIO;
 
 	/* Perform operating mode specific initialization */
-	err = adapter->nic_ops->init_driver(adapter);
-	if (err)
-		goto disable_mbx_intr;
+	if (adapter->nic_ops->init_driver(adapter))
+		return -EIO;
 
-	if (adapter->dcb && qlcnic_dcb_attach(adapter))
-		qlcnic_clear_dcb_ops(adapter);
+	INIT_DELAYED_WORK(&adapter->idc_aen_work, qlcnic_83xx_idc_aen_work);
 
 	/* Periodically monitor device status */
 	qlcnic_83xx_idc_poll_dev_state(&adapter->fw_work.work);
-	return 0;
 
-disable_mbx_intr:
-	qlcnic_83xx_free_mbx_intr(adapter);
-
-disable_intr:
-	qlcnic_teardown_intr(adapter);
-
-clear_fw_info:
-	kfree(ahw->fw_info);
-
-detach_mbx:
-	qlcnic_83xx_detach_mailbox_work(adapter);
-	qlcnic_83xx_free_mailbox(ahw->mailbox);
-exit:
-	return err;
-}
-
-void qlcnic_83xx_aer_stop_poll_work(struct qlcnic_adapter *adapter)
-{
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	struct qlc_83xx_idc *idc = &ahw->idc;
-
-	clear_bit(QLC_83XX_MBX_READY, &idc->status);
-	cancel_delayed_work_sync(&adapter->fw_work);
-
-	if (ahw->nic_mode == QLC_83XX_VIRTUAL_NIC_MODE)
-		qlcnic_83xx_disable_vnic_mode(adapter, 1);
-
-	qlcnic_83xx_idc_detach_driver(adapter);
-	qlcnic_83xx_register_nic_idc_func(adapter, 0);
-
-	cancel_delayed_work_sync(&adapter->idc_aen_work);
-}
-
-int qlcnic_83xx_aer_reset(struct qlcnic_adapter *adapter)
-{
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	struct qlc_83xx_idc *idc = &ahw->idc;
-	int ret = 0;
-	u32 owner;
-
-	/* Mark the previous IDC state as NEED_RESET so
-	 * that state_entry() will perform the reattachment
-	 * and bringup the device
-	 */
-	idc->prev_state = QLC_83XX_IDC_DEV_NEED_RESET;
-	owner = qlcnic_83xx_idc_find_reset_owner_id(adapter);
-	if (ahw->pci_func == owner) {
-		ret = qlcnic_83xx_restart_hw(adapter);
-		if (ret < 0)
-			return ret;
-		qlcnic_83xx_idc_clear_registers(adapter, 0);
-	}
-
-	ret = idc->state_entry(adapter);
-	return ret;
-}
-
-void qlcnic_83xx_aer_start_poll_work(struct qlcnic_adapter *adapter)
-{
-	struct qlcnic_hardware_context *ahw = adapter->ahw;
-	struct qlc_83xx_idc *idc = &ahw->idc;
-	u32 owner;
-
-	idc->prev_state = QLC_83XX_IDC_DEV_READY;
-	owner = qlcnic_83xx_idc_find_reset_owner_id(adapter);
-	if (ahw->pci_func == owner)
-		qlcnic_83xx_idc_enter_ready_state(adapter, 0);
-
-	qlcnic_schedule_work(adapter, qlcnic_83xx_idc_poll_dev_state, 0);
+	return adapter->ahw->idc.err_code;
 }

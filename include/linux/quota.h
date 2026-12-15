@@ -328,7 +328,6 @@ struct quotactl_ops {
 	int (*set_dqblk)(struct super_block *, struct kqid, struct fs_disk_quota *);
 	int (*get_xstate)(struct super_block *, struct fs_quota_stat *);
 	int (*set_xstate)(struct super_block *, unsigned int, int);
-	int (*get_xstatev)(struct super_block *, struct fs_quota_statv *);
 };
 
 struct quota_format_type {
@@ -378,8 +377,9 @@ static inline unsigned int dquot_generic_flag(unsigned int flags, int type)
 extern void quota_send_warning(struct kqid qid, dev_t dev,
 			       const char warntype);
 #else
-static inline void quota_send_warning(struct kqid qid, dev_t dev,
-				      const char warntype)
+static inline void quota_send_warning(struct kqid qid __maybe_unused,
+				      dev_t dev __maybe_unused,
+				      const char warntype __maybe_unused)
 {
 	return;
 }

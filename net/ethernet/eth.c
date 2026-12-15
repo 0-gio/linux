@@ -37,6 +37,13 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
+ 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */  
+ 
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -59,6 +66,9 @@
 #include <net/ip.h>
 #include <net/dsa.h>
 #include <asm/uaccess.h>
+#if defined(CONFIG_MACH_FUSIV)
+#define MAX_ETH_DATA_LEN 1710
+#endif
 
 __setup("ether=", netdev_boot_setup);
 
@@ -333,7 +343,11 @@ EXPORT_SYMBOL(eth_mac_addr);
  */
 int eth_change_mtu(struct net_device *dev, int new_mtu)
 {
+#ifdef CONFIG_MACH_FUSIV
+    if (new_mtu < 68 || new_mtu > MAX_ETH_DATA_LEN)
+#else
 	if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
+#endif
 		return -EINVAL;
 	dev->mtu = new_mtu;
 	return 0;
@@ -401,8 +415,27 @@ struct net_device *alloc_etherdev_mqs(int sizeof_priv, unsigned int txqs,
 }
 EXPORT_SYMBOL(alloc_etherdev_mqs);
 
+static size_t _format_mac_addr(char *buf, int buflen,
+			       const unsigned char *addr, int len)
+{
+	int i;
+	char *cp = buf;
+
+	for (i = 0; i < len; i++) {
+		cp += scnprintf(cp, buflen - (cp - buf), "%02x", addr[i]);
+		if (i == len - 1)
+			break;
+		cp += scnprintf(cp, buflen - (cp - buf), ":");
+	}
+	return cp - buf;
+}
+
 ssize_t sysfs_format_mac(char *buf, const unsigned char *addr, int len)
 {
-	return scnprintf(buf, PAGE_SIZE, "%*phC\n", len, addr);
+	size_t l;
+
+	l = _format_mac_addr(buf, PAGE_SIZE, addr, len);
+	l += scnprintf(buf + l, PAGE_SIZE - l, "\n");
+	return (ssize_t)l;
 }
 EXPORT_SYMBOL(sysfs_format_mac);

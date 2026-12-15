@@ -7,14 +7,6 @@
  *
  *  Card driver specific definitions.
  */
-
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 07/2011.
- Changed/modified portions - Copyright(c) 2011-2014, Intel Corporation. 
-
-******************************************************************/
-
 #ifndef LINUX_MMC_CARD_H
 #define LINUX_MMC_CARD_H
 
@@ -102,11 +94,7 @@ struct mmc_ext_csd {
 	u8			raw_ext_csd_structure;	/* 194 */
 	u8			raw_card_type;		/* 196 */
 	u8			out_of_int_time;	/* 198 */
-	u8			raw_pwr_cl_52_195;	/* 200 */
-	u8			raw_pwr_cl_26_195;	/* 201 */
-	u8			raw_pwr_cl_52_360;	/* 202 */
-	u8			raw_pwr_cl_26_360;	/* 203 */
-	u8			raw_s_a_timeout;	/* 217 */
+	u8			raw_s_a_timeout;		/* 217 */
 	u8			raw_hc_erase_gap_size;	/* 221 */
 	u8			raw_erase_timeout_mult;	/* 223 */
 	u8			raw_hc_erase_grp_size;	/* 224 */
@@ -114,20 +102,11 @@ struct mmc_ext_csd {
 	u8			raw_sec_erase_mult;	/* 230 */
 	u8			raw_sec_feature_support;/* 231 */
 	u8			raw_trim_mult;		/* 232 */
-	u8			raw_pwr_cl_200_195;	/* 236 */
-	u8			raw_pwr_cl_200_360;	/* 237 */
-	u8			raw_pwr_cl_ddr_52_195;	/* 238 */
-	u8			raw_pwr_cl_ddr_52_360;	/* 239 */
 	u8			raw_bkops_status;	/* 246 */
 	u8			raw_sectors[4];		/* 212 - 4 bytes */
 
 	unsigned int            feature_support;
 #define MMC_DISCARD_FEATURE	BIT(0)                  /* CMD38 feature */
-#ifdef CONFIG_ARCH_GEN3
-	unsigned char		boot_size_mult;
-	unsigned char		boot_config;
-	unsigned long		gp_size[4];
-#endif
 };
 
 struct sd_scr {
@@ -533,7 +512,6 @@ struct mmc_driver {
 	void (*remove)(struct mmc_card *);
 	int (*suspend)(struct mmc_card *);
 	int (*resume)(struct mmc_card *);
-	void (*shutdown)(struct mmc_card *);
 };
 
 extern int mmc_register_driver(struct mmc_driver *);

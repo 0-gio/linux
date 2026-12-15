@@ -117,12 +117,6 @@ struct dm_cache_metadata {
 	unsigned policy_version[CACHE_POLICY_VERSION_SIZE];
 	size_t policy_hint_size;
 	struct dm_cache_statistics stats;
-
-	/*
-	 * Reading the space map root can fail, so we read it into this
-	 * buffer before the superblock is locked and updated.
-	 */
-	__u8 metadata_space_map_root[SPACE_MAP_ROOT_SIZE];
 };
 
 /*-------------------------------------------------------------------
@@ -251,31 +245,11 @@ static void __setup_mapping_info(struct dm_cache_metadata *cmd)
 	}
 }
 
-static int __save_sm_root(struct dm_cache_metadata *cmd)
-{
-	int r;
-	size_t metadata_len;
-
-	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
-	if (r < 0)
-		return r;
-
-	return dm_sm_copy_root(cmd->metadata_sm, &cmd->metadata_space_map_root,
-			       metadata_len);
-}
-
-static void __copy_sm_root(struct dm_cache_metadata *cmd,
-			   struct cache_disk_superblock *disk_super)
-{
-	memcpy(&disk_super->metadata_space_map_root,
-	       &cmd->metadata_space_map_root,
-	       sizeof(cmd->metadata_space_map_root));
-}
-
 static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 {
 	int r;
 	struct dm_block *sblock;
+	size_t metadata_len;
 	struct cache_disk_superblock *disk_super;
 	sector_t bdev_size = i_size_read(cmd->bdev->bd_inode) >> SECTOR_SHIFT;
 
@@ -283,16 +257,12 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	if (bdev_size > DM_CACHE_METADATA_MAX_SECTORS)
 		bdev_size = DM_CACHE_METADATA_MAX_SECTORS;
 
-	r = dm_tm_pre_commit(cmd->tm);
+	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
 	if (r < 0)
 		return r;
 
-	/*
-	 * dm_sm_copy_root() can fail.  So we need to do it before we start
-	 * updating the superblock.
-	 */
-	r = __save_sm_root(cmd);
-	if (r)
+	r = dm_tm_pre_commit(cmd->tm);
+	if (r < 0)
 		return r;
 
 	r = superblock_lock_zero(cmd, &sblock);
@@ -308,7 +278,10 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	memset(disk_super->policy_version, 0, sizeof(disk_super->policy_version));
 	disk_super->policy_hint_size = 0;
 
-	__copy_sm_root(cmd, disk_super);
+	r = dm_sm_copy_root(cmd->metadata_sm, &disk_super->metadata_space_map_root,
+			    metadata_len);
+	if (r < 0)
+		goto bad_locked;
 
 	disk_super->mapping_root = cpu_to_le64(cmd->root);
 	disk_super->hint_root = cpu_to_le64(cmd->hint_root);
@@ -325,6 +298,10 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	disk_super->write_misses = cpu_to_le32(0);
 
 	return dm_tm_commit(cmd->tm, sblock);
+
+bad_locked:
+	dm_bm_unlock(sblock);
+	return r;
 }
 
 static int __format_metadata(struct dm_cache_metadata *cmd)
@@ -576,6 +553,7 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 				flags_mutator mutator)
 {
 	int r;
+	size_t metadata_len;
 	struct cache_disk_superblock *disk_super;
 	struct dm_block *sblock;
 
@@ -593,8 +571,8 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 	if (r < 0)
 		return r;
 
-	r = __save_sm_root(cmd);
-	if (r)
+	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
+	if (r < 0)
 		return r;
 
 	r = superblock_lock(cmd, &sblock);
@@ -621,7 +599,13 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 	disk_super->read_misses = cpu_to_le32(cmd->stats.read_misses);
 	disk_super->write_hits = cpu_to_le32(cmd->stats.write_hits);
 	disk_super->write_misses = cpu_to_le32(cmd->stats.write_misses);
-	__copy_sm_root(cmd, disk_super);
+
+	r = dm_sm_copy_root(cmd->metadata_sm, &disk_super->metadata_space_map_root,
+			    metadata_len);
+	if (r < 0) {
+		dm_bm_unlock(sblock);
+		return r;
+	}
 
 	return dm_tm_commit(cmd->tm, sblock);
 }

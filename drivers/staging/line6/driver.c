@@ -83,7 +83,7 @@ static struct line6_properties line6_properties_table[] = {
 /*
 	This is Line6's MIDI manufacturer ID.
 */
-const unsigned char line6_midi_id[3] = {
+const unsigned char line6_midi_id[] = {
 	0x00, 0x01, 0x0c
 };
 
@@ -565,6 +565,15 @@ ssize_t line6_nop_read(struct device *dev, struct device_attribute *attr,
 		       char *buf)
 {
 	return 0;
+}
+
+/*
+	No operation (i.e., unsupported).
+*/
+ssize_t line6_nop_write(struct device *dev, struct device_attribute *attr,
+			const char *buf, size_t count)
+{
+	return count;
 }
 
 /*

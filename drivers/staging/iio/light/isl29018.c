@@ -550,10 +550,11 @@ static int isl29018_probe(struct i2c_client *client,
 	struct iio_dev *indio_dev;
 	int err;
 
-	indio_dev = devm_iio_device_alloc(&client->dev, sizeof(*chip));
+	indio_dev = iio_device_alloc(sizeof(*chip));
 	if (indio_dev == NULL) {
 		dev_err(&client->dev, "iio allocation fails\n");
-		return -ENOMEM;
+		err = -ENOMEM;
+		goto exit;
 	}
 	chip = iio_priv(indio_dev);
 
@@ -563,7 +564,6 @@ static int isl29018_probe(struct i2c_client *client,
 	mutex_init(&chip->lock);
 
 	chip->lux_scale = 1;
-	chip->lux_uscale = 0;
 	chip->range = 1000;
 	chip->adc_bit = 16;
 	chip->suspended = false;
@@ -572,12 +572,12 @@ static int isl29018_probe(struct i2c_client *client,
 	if (IS_ERR(chip->regmap)) {
 		err = PTR_ERR(chip->regmap);
 		dev_err(chip->dev, "regmap initialization failed: %d\n", err);
-		return err;
+		goto exit;
 	}
 
 	err = isl29018_chip_init(chip);
 	if (err)
-		return err;
+		goto exit_iio_free;
 
 	indio_dev->info = &isl29108_info;
 	indio_dev->channels = isl29018_channels;
@@ -588,10 +588,14 @@ static int isl29018_probe(struct i2c_client *client,
 	err = iio_device_register(indio_dev);
 	if (err) {
 		dev_err(&client->dev, "iio registration fails\n");
-		return err;
+		goto exit_iio_free;
 	}
 
 	return 0;
+exit_iio_free:
+	iio_device_free(indio_dev);
+exit:
+	return err;
 }
 
 static int isl29018_remove(struct i2c_client *client)
@@ -600,6 +604,7 @@ static int isl29018_remove(struct i2c_client *client)
 
 	dev_dbg(&client->dev, "%s()\n", __func__);
 	iio_device_unregister(indio_dev);
+	iio_device_free(indio_dev);
 
 	return 0;
 }

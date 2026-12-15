@@ -332,10 +332,31 @@ static int blkdev_write_end(struct file *file, struct address_space *mapping,
 static loff_t block_llseek(struct file *file, loff_t offset, int whence)
 {
 	struct inode *bd_inode = file->f_mapping->host;
+	loff_t size;
 	loff_t retval;
 
 	mutex_lock(&bd_inode->i_mutex);
-	retval = fixed_size_llseek(file, offset, whence, i_size_read(bd_inode));
+	size = i_size_read(bd_inode);
+
+	retval = -EINVAL;
+	switch (whence) {
+		case SEEK_END:
+			offset += size;
+			break;
+		case SEEK_CUR:
+			offset += file->f_pos;
+		case SEEK_SET:
+			break;
+		default:
+			goto out;
+	}
+	if (offset >= 0 && offset <= size) {
+		if (offset != file->f_pos) {
+			file->f_pos = offset;
+		}
+		retval = offset;
+	}
+out:
 	mutex_unlock(&bd_inode->i_mutex);
 	return retval;
 }
@@ -592,7 +613,7 @@ static struct block_device *bd_acquire(struct inode *inode)
 	return bdev;
 }
 
-int sb_is_blkdev_sb(struct super_block *sb)
+static inline int sb_is_blkdev_sb(struct super_block *sb)
 {
 	return sb == blockdev_superblock;
 }
@@ -1519,7 +1540,7 @@ ssize_t blkdev_aio_write(struct kiocb *iocb, const struct iovec *iov,
 
 	blk_start_plug(&plug);
 	ret = __generic_file_aio_write(iocb, iov, nr_segs, &iocb->ki_pos);
-	if (ret > 0) {
+	if (ret > 0 || ret == -EIOCBQUEUED) {
 		ssize_t err;
 
 		err = generic_write_sync(file, pos, ret);
@@ -1542,7 +1563,7 @@ static ssize_t blkdev_aio_read(struct kiocb *iocb, const struct iovec *iov,
 		return 0;
 
 	size -= pos;
-	if (size < iocb->ki_nbytes)
+	if (size < iocb->ki_left)
 		nr_segs = iov_shorten((struct iovec *)iov, nr_segs, size);
 	return generic_file_aio_read(iocb, iov, nr_segs, pos);
 }
@@ -1569,7 +1590,6 @@ static const struct address_space_operations def_blk_aops = {
 	.writepages	= generic_writepages,
 	.releasepage	= blkdev_releasepage,
 	.direct_IO	= blkdev_direct_IO,
-	.is_dirty_writeback = buffer_check_dirty_writeback,
 };
 
 const struct file_operations def_blk_fops = {

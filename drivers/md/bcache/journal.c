@@ -9,8 +9,6 @@
 #include "debug.h"
 #include "request.h"
 
-#include <trace/events/bcache.h>
-
 /*
  * Journal replay/recovery:
  *
@@ -42,11 +40,11 @@ static int journal_read_bucket(struct cache *ca, struct list_head *list,
 	int ret = 0;
 	sector_t bucket = bucket_to_sector(ca->set, ca->sb.d[bucket_index]);
 
-	pr_debug("reading %u", bucket_index);
+	pr_debug("reading %llu", (uint64_t) bucket);
 
 	while (offset < ca->sb.bucket_size) {
 reread:		left = ca->sb.bucket_size - offset;
-		len = min_t(unsigned, left, PAGE_SECTORS << JSET_BITS);
+		len = min_t(unsigned, left, PAGE_SECTORS * 8);
 
 		bio_reset(bio);
 		bio->bi_sector	= bucket + offset;
@@ -72,26 +70,17 @@ reread:		left = ca->sb.bucket_size - offset;
 			struct list_head *where;
 			size_t blocks, bytes = set_bytes(j);
 
-			if (j->magic != jset_magic(ca->set)) {
-				pr_debug("%u: bad magic", bucket_index);
+			if (j->magic != jset_magic(ca->set))
 				return ret;
-			}
 
-			if (bytes > left << 9 ||
-			    bytes > PAGE_SIZE << JSET_BITS) {
-				pr_info("%u: too big, %zu bytes, offset %u",
-					bucket_index, bytes, offset);
+			if (bytes > left << 9)
 				return ret;
-			}
 
 			if (bytes > len << 9)
 				goto reread;
 
-			if (j->csum != csum_set(j)) {
-				pr_info("%u: bad csum, %zu bytes, offset %u",
-					bucket_index, bytes, offset);
+			if (j->csum != csum_set(j))
 				return ret;
-			}
 
 			blocks = set_blocks(j, ca->set);
 
@@ -322,8 +311,7 @@ int bch_journal_replay(struct cache_set *s, struct list_head *list,
 		for (k = i->j.start;
 		     k < end(&i->j);
 		     k = bkey_next(k)) {
-			trace_bcache_journal_replay_key(k);
-
+			pr_debug("%s", pkey(k));
 			bkey_copy(op->keys.top, k);
 			bch_keylist_push(&op->keys);
 
@@ -407,7 +395,7 @@ out:
 		return;
 found:
 	if (btree_node_dirty(best))
-		bch_btree_node_write(best, NULL);
+		bch_btree_write(best, true, NULL);
 	rw_unlock(true, best);
 }
 
@@ -736,8 +724,7 @@ void bch_journal(struct closure *cl)
 	spin_lock(&c->journal.lock);
 
 	if (journal_full(&c->journal)) {
-		trace_bcache_journal_full(c);
-
+		/* XXX: tracepoint */
 		closure_wait(&c->journal.wait, cl);
 
 		journal_reclaim(c);
@@ -753,15 +740,13 @@ void bch_journal(struct closure *cl)
 
 	if (b * c->sb.block_size > PAGE_SECTORS << JSET_BITS ||
 	    b > c->journal.blocks_free) {
-		trace_bcache_journal_entry_full(c);
-
-		/*
-		 * XXX: If we were inserting so many keys that they won't fit in
+		/* XXX: If we were inserting so many keys that they won't fit in
 		 * an _empty_ journal write, we'll deadlock. For now, handle
 		 * this in bch_keylist_realloc() - but something to think about.
 		 */
 		BUG_ON(!w->data->keys);
 
+		/* XXX: tracepoint */
 		BUG_ON(!closure_wait(&w->wait, cl));
 
 		closure_flush(&c->journal.io);

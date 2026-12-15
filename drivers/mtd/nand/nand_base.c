@@ -29,6 +29,12 @@
  *
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+ 
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
@@ -45,6 +51,20 @@
 #include <linux/leds.h>
 #include <linux/io.h>
 #include <linux/mtd/partitions.h>
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+#include <fusiv_nand.h>
+#include <vx185_scu.h>
+#if defined(CONFIG_FUSIV_VX185)
+extern unsigned int reset_reg_val;
+#endif
+#endif
+
+// AVM/TKL: check if mtd has been switched into panic mode
+static int panic_nand_write(struct mtd_info *mtd, loff_t to, size_t len,
+                size_t *retlen, const uint8_t *buf);
+static void panic_nand_wait(struct mtd_info *mtd, struct nand_chip *chip,
+                unsigned long timeo);
+#define IS_PANIC_MODE(mtd) (unlikely((mtd)->_write == panic_nand_write))
 
 /* Define default oob placement schemes for large and small page devices */
 static struct nand_ecclayout nand_oob_8 = {
@@ -108,13 +128,13 @@ static int check_offs_len(struct mtd_info *mtd,
 	int ret = 0;
 
 	/* Start address must align on block boundary */
-	if (ofs & ((1ULL << chip->phys_erase_shift) - 1)) {
+	if (ofs & ((1 << chip->phys_erase_shift) - 1)) {
 		pr_debug("%s: unaligned address\n", __func__);
 		ret = -EINVAL;
 	}
 
 	/* Length must align on block boundary */
-	if (len & ((1ULL << chip->phys_erase_shift) - 1)) {
+	if (len & ((1 << chip->phys_erase_shift) - 1)) {
 		pr_debug("%s: length not block aligned\n", __func__);
 		ret = -EINVAL;
 	}
@@ -131,6 +151,12 @@ static int check_offs_len(struct mtd_info *mtd,
 static void nand_release_device(struct mtd_info *mtd)
 {
 	struct nand_chip *chip = mtd->priv;
+
+	if(IS_PANIC_MODE(mtd)){
+	    chip->controller->active = NULL;
+	    chip->state = FL_READY;
+	    return;
+	}
 
 	/* Release the controller and the chip */
 	spin_lock(&chip->controller->lock);
@@ -211,9 +237,11 @@ static void nand_select_chip(struct mtd_info *mtd, int chipnr)
  */
 static void nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
 {
+	int i;
 	struct nand_chip *chip = mtd->priv;
 
-	iowrite8_rep(chip->IO_ADDR_W, buf, len);
+	for (i = 0; i < len; i++)
+		writeb(buf[i], chip->IO_ADDR_W);
 }
 
 /**
@@ -226,9 +254,11 @@ static void nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
  */
 static void nand_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 {
+	int i;
 	struct nand_chip *chip = mtd->priv;
 
-	ioread8_rep(chip->IO_ADDR_R, buf, len);
+	for (i = 0; i < len; i++)
+		buf[i] = readb(chip->IO_ADDR_R);
 }
 
 /**
@@ -241,10 +271,14 @@ static void nand_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
  */
 static void nand_write_buf16(struct mtd_info *mtd, const uint8_t *buf, int len)
 {
+	int i;
 	struct nand_chip *chip = mtd->priv;
 	u16 *p = (u16 *) buf;
+	len >>= 1;
 
-	iowrite16_rep(chip->IO_ADDR_W, p, len >> 1);
+	for (i = 0; i < len; i++)
+		writew(p[i], chip->IO_ADDR_W);
+
 }
 
 /**
@@ -257,10 +291,13 @@ static void nand_write_buf16(struct mtd_info *mtd, const uint8_t *buf, int len)
  */
 static void nand_read_buf16(struct mtd_info *mtd, uint8_t *buf, int len)
 {
+	int i;
 	struct nand_chip *chip = mtd->priv;
 	u16 *p = (u16 *) buf;
+	len >>= 1;
 
-	ioread16_rep(chip->IO_ADDR_R, p, len >> 1);
+	for (i = 0; i < len; i++)
+		p[i] = readw(chip->IO_ADDR_R);
 }
 
 /**
@@ -324,88 +361,80 @@ static int nand_block_bad(struct mtd_info *mtd, loff_t ofs, int getchip)
 }
 
 /**
- * nand_default_block_markbad - [DEFAULT] mark a block bad via bad block marker
+ * nand_default_block_markbad - [DEFAULT] mark a block bad
  * @mtd: MTD device structure
  * @ofs: offset from device start
  *
  * This is the default implementation, which can be overridden by a hardware
- * specific driver. It provides the details for writing a bad block marker to a
- * block.
- */
+ * specific driver. We try operations in the following order, according to our
+ * bbt_options (NAND_BBT_NO_OOB_BBM and NAND_BBT_USE_FLASH):
+ *  (1) erase the affected block, to allow OOB marker to be written cleanly
+ *  (2) update in-memory BBT
+ *  (3) write bad block marker to OOB area of affected block
+ *  (4) update flash-based BBT
+ * Note that we retain the first error encountered in (3) or (4), finish the
+ * procedures, and dump the error in the end.
+*/
 static int nand_default_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
 	struct nand_chip *chip = mtd->priv;
-	struct mtd_oob_ops ops;
-	uint8_t buf[2] = { 0, 0 };
-	int ret = 0, res, i = 0;
+	uint8_t buf[2] = { 2, 2 }; // hbl: 2 == user bad marked (kernel, urlader nimmt die 1)
+	int block, res, ret = 0, i = 0;
+	int write_oob = !(chip->bbt_options & NAND_BBT_NO_OOB_BBM);
 
-	ops.datbuf = NULL;
-	ops.oobbuf = buf;
-	ops.ooboffs = chip->badblockpos;
-	if (chip->options & NAND_BUSWIDTH_16) {
-		ops.ooboffs &= ~0x01;
-		ops.len = ops.ooblen = 2;
-	} else {
-		ops.len = ops.ooblen = 1;
-	}
-	ops.mode = MTD_OPS_PLACE_OOB;
-
-	/* Write to first/last page(s) if necessary */
-	if (chip->bbt_options & NAND_BBT_SCANLASTPAGE)
-		ofs += mtd->erasesize - mtd->writesize;
-	do {
-		res = nand_do_write_oob(mtd, ofs, &ops);
-		if (!ret)
-			ret = res;
-
-		i++;
-		ofs += mtd->writesize;
-	} while ((chip->bbt_options & NAND_BBT_SCAN2NDPAGE) && i < 2);
-
-	return ret;
-}
-
-/**
- * nand_block_markbad_lowlevel - mark a block bad
- * @mtd: MTD device structure
- * @ofs: offset from device start
- *
- * This function performs the generic NAND bad block marking steps (i.e., bad
- * block table(s) and/or marker(s)). We only allow the hardware driver to
- * specify how to write bad block markers to OOB (chip->block_markbad).
- *
- * We try operations in the following order:
- *  (1) erase the affected block, to allow OOB marker to be written cleanly
- *  (2) write bad block marker to OOB area of affected block (unless flag
- *      NAND_BBT_NO_OOB_BBM is present)
- *  (3) update the BBT
- * Note that we retain the first error encountered in (2) or (3), finish the
- * procedures, and dump the error in the end.
-*/
-static int nand_block_markbad_lowlevel(struct mtd_info *mtd, loff_t ofs)
-{
-	struct nand_chip *chip = mtd->priv;
-	int res, ret = 0;
-
-	if (!(chip->bbt_options & NAND_BBT_NO_OOB_BBM)) {
+	if (write_oob) {
 		struct erase_info einfo;
 
 		/* Attempt erase before marking OOB */
 		memset(&einfo, 0, sizeof(einfo));
 		einfo.mtd = mtd;
 		einfo.addr = ofs;
-		einfo.len = 1ULL << chip->phys_erase_shift;
+		einfo.len = 1 << chip->phys_erase_shift;
 		nand_erase_nand(mtd, &einfo, 0);
+	}
 
-		/* Write bad block marker to OOB */
+	/* Get block number */
+	block = (int)(ofs >> chip->bbt_erase_shift);
+	/* Mark block bad in memory-based BBT */
+	if (chip->bbt)
+		chip->bbt[block >> 2] |= 0x01 << ((block & 0x03) << 1);
+
+	/* Write bad block marker to OOB */
+	if (write_oob) {
+		struct mtd_oob_ops ops;
+		loff_t wr_ofs = ofs;
+
 		nand_get_device(mtd, FL_WRITING);
-		ret = chip->block_markbad(mtd, ofs);
+
+		ops.datbuf = NULL;
+		ops.oobbuf = buf;
+		ops.ooboffs = chip->badblockpos;
+		if (chip->options & NAND_BUSWIDTH_16) {
+			ops.ooboffs &= ~0x01;
+			ops.len = ops.ooblen = 2;
+		} else {
+			ops.len = ops.ooblen = 1;
+		}
+		ops.mode = MTD_OPS_PLACE_OOB;
+
+		/* Write to first/last page(s) if necessary */
+		if (chip->bbt_options & NAND_BBT_SCANLASTPAGE)
+			wr_ofs += mtd->erasesize - mtd->writesize;
+		do {
+			res = nand_do_write_oob(mtd, wr_ofs, &ops);
+			if (!ret)
+				ret = res;
+
+			i++;
+			wr_ofs += mtd->writesize;
+		} while ((chip->bbt_options & NAND_BBT_SCAN2NDPAGE) && i < 2);
+
 		nand_release_device(mtd);
 	}
 
-	/* Mark block bad in BBT */
-	if (chip->bbt) {
-		res = nand_markbad_bbt(mtd, ofs);
+	/* Update flash-based bad block table */
+	if (chip->bbt_options & NAND_BBT_USE_FLASH) {
+		res = nand_update_bbt(mtd, ofs);
 		if (!ret)
 			ret = res;
 	}
@@ -433,7 +462,11 @@ static int nand_check_wp(struct mtd_info *mtd)
 
 	/* Check the WP bit */
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+	return (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_WP) ? 0 : 1;
+#else
 	return (chip->read_byte(mtd) & NAND_STATUS_WP) ? 0 : 1;
+#endif
 }
 
 /**
@@ -487,7 +520,7 @@ void nand_wait_ready(struct mtd_info *mtd)
 	unsigned long timeo = jiffies + msecs_to_jiffies(20);
 
 	/* 400ms timeout */
-	if (in_interrupt() || oops_in_progress)
+	if (in_interrupt() || oops_in_progress || IS_PANIC_MODE(mtd))
 		return panic_nand_wait_ready(mtd, 400);
 
 	led_trigger_event(nand_led_trigger, LED_FULL);
@@ -628,6 +661,11 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 	chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
 
 	if (column != -1 || page_addr != -1) {
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+			chip->cmd_ctrl(mtd, column | (page_addr << chip->page_shift),
+			       NAND_NCE | NAND_ALE);
+
+#else
 		int ctrl = NAND_CTRL_CHANGE | NAND_NCE | NAND_ALE;
 
 		/* Serially input address */
@@ -648,6 +686,7 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 				chip->cmd_ctrl(mtd, page_addr >> 16,
 					       NAND_NCE | NAND_ALE);
 		}
+#endif
 	}
 	chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
 
@@ -674,8 +713,11 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 			       NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
 		chip->cmd_ctrl(mtd, NAND_CMD_NONE,
 			       NAND_NCE | NAND_CTRL_CHANGE);
-		while (!(chip->read_byte(mtd) & NAND_STATUS_READY))
-				;
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+		while (!(fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY));
+#else
+		while (!(chip->read_byte(mtd) & NAND_STATUS_READY)) ;
+#endif
 		return;
 
 	case NAND_CMD_RNDOUT:
@@ -743,6 +785,18 @@ nand_get_device(struct mtd_info *mtd, int new_state)
 	spinlock_t *lock = &chip->controller->lock;
 	wait_queue_head_t *wq = &chip->controller->wq;
 	DECLARE_WAITQUEUE(wait, current);
+
+	// AVM/TKL: use non-blocking override when mtd is in panic mode
+	if(IS_PANIC_MODE(mtd)){
+
+	    /* Wait for the device to get ready */
+	    panic_nand_wait(mtd, chip, 400);
+
+	    chip->controller->active = chip;
+	    chip->state = new_state;
+	    return 0;
+	}
+
 retry:
 	spin_lock(lock);
 
@@ -789,8 +843,13 @@ static void panic_nand_wait(struct mtd_info *mtd, struct nand_chip *chip,
 			if (chip->dev_ready(mtd))
 				break;
 		} else {
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+		    if (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY)
+		        break;
+#else
 			if (chip->read_byte(mtd) & NAND_STATUS_READY)
 				break;
+#endif
 		}
 		mdelay(1);
 	}
@@ -821,7 +880,7 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
 
-	if (in_interrupt() || oops_in_progress)
+	if (in_interrupt() || oops_in_progress || IS_PANIC_MODE(mtd))
 		panic_nand_wait(mtd, chip, timeo);
 	else {
 		timeo = jiffies + msecs_to_jiffies(timeo);
@@ -830,17 +889,31 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 				if (chip->dev_ready(mtd))
 					break;
 			} else {
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+			    if (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY)
+			        break;
+#else
 				if (chip->read_byte(mtd) & NAND_STATUS_READY)
 					break;
+#endif
 			}
 			cond_resched();
 		}
 	}
 	led_trigger_event(nand_led_trigger, LED_OFF);
 
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+	/* IKANOS: issue status register read command, Read status */
+	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+	status = fusiv_nfc_readl(NFC_STATUS_0);
+	if (!(status & NAND_STATUS_TRUE_READY))
+		printk(KERN_ERR "nand status is %x \n", status);
+#else
 	status = (int)chip->read_byte(mtd);
+#endif	
 	/* This can happen if in case of timeout or buggy dev_ready */
-	WARN_ON(!(status & NAND_STATUS_READY));
+        // AVM/TKL: MERGE removed by Ikanos, check why 
+	//WARN_ON(!(status & NAND_STATUS_READY));
 	return status;
 }
 
@@ -1645,9 +1718,10 @@ static int nand_write_oob_std(struct mtd_info *mtd, struct nand_chip *chip,
 
 	chip->cmdfunc(mtd, NAND_CMD_SEQIN, mtd->writesize, page);
 	chip->write_buf(mtd, buf, length);
+#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
 	/* Send command to program the OOB data */
 	chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
-
+#endif
 	status = chip->waitfunc(mtd, chip);
 
 	return status & NAND_STATUS_FAIL ? -EIO : 0;
@@ -1723,6 +1797,7 @@ static int nand_write_oob_syndrome(struct mtd_info *mtd,
 static int nand_do_read_oob(struct mtd_info *mtd, loff_t from,
 			    struct mtd_oob_ops *ops)
 {
+	unsigned int max_bitflips = 0;
 	int page, realpage, chipnr;
 	struct nand_chip *chip = mtd->priv;
 	struct mtd_ecc_stats stats;
@@ -1783,6 +1858,8 @@ static int nand_do_read_oob(struct mtd_info *mtd, loff_t from,
 				nand_wait_ready(mtd);
 		}
 
+		max_bitflips = max_t(unsigned int, max_bitflips, ret);
+
 		readlen -= len;
 		if (!readlen)
 			break;
@@ -1808,7 +1885,7 @@ static int nand_do_read_oob(struct mtd_info *mtd, loff_t from,
 	if (mtd->ecc_stats.failed - stats.failed)
 		return -EBADMSG;
 
-	return  mtd->ecc_stats.corrected - stats.corrected ? -EUCLEAN : 0;
+	return max_bitflips;
 }
 
 /**
@@ -1902,7 +1979,7 @@ static int nand_write_page_raw_syndrome(struct mtd_info *mtd,
 			oob += chip->ecc.prepad;
 		}
 
-		chip->write_buf(mtd, oob, eccbytes);
+		chip->read_buf(mtd, oob, eccbytes);
 		oob += eccbytes;
 
 		if (chip->ecc.postpad) {
@@ -1980,14 +2057,13 @@ static int nand_write_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip,
  * nand_write_subpage_hwecc - [REPLACABLE] hardware ECC based subpage write
  * @mtd:	mtd info structure
  * @chip:	nand chip info structure
- * @offset:	column address of subpage within the page
+ * @column:	column address of subpage within the page
  * @data_len:	data length
- * @buf:	data buffer
  * @oob_required: must write chip->oob_poi to OOB
  */
 static int nand_write_subpage_hwecc(struct mtd_info *mtd,
 				struct nand_chip *chip, uint32_t offset,
-				uint32_t data_len, const uint8_t *buf,
+				uint32_t data_len, const uint8_t *data_buf,
 				int oob_required)
 {
 	uint8_t *oob_buf  = chip->oob_poi;
@@ -2006,20 +2082,20 @@ static int nand_write_subpage_hwecc(struct mtd_info *mtd,
 		chip->ecc.hwctl(mtd, NAND_ECC_WRITE);
 
 		/* write data (untouched subpages already masked by 0xFF) */
-		chip->write_buf(mtd, buf, ecc_size);
+		chip->write_buf(mtd, data_buf, ecc_size);
 
 		/* mask ECC of un-touched subpages by padding 0xFF */
 		if ((step < start_step) || (step > end_step))
 			memset(ecc_calc, 0xff, ecc_bytes);
 		else
-			chip->ecc.calculate(mtd, buf, ecc_calc);
+			chip->ecc.calculate(mtd, data_buf, ecc_calc);
 
 		/* mask OOB of un-touched subpages by padding 0xFF */
 		/* if oob_required, preserve OOB metadata of written subpage */
 		if (!oob_required || (step < start_step) || (step > end_step))
 			memset(oob_buf, 0xff, oob_bytes);
 
-		buf += ecc_size;
+		data_buf += ecc_size;
 		ecc_calc += ecc_bytes;
 		oob_buf  += oob_bytes;
 	}
@@ -2130,8 +2206,9 @@ static int nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 	cached = 0;
 
 	if (!cached || !NAND_HAS_CACHEPROG(chip)) {
-
+#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
 		chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
+#endif
 		status = chip->waitfunc(mtd, chip);
 		/*
 		 * See if operation failed and additional status checks are
@@ -2526,7 +2603,11 @@ static void single_erase_cmd(struct mtd_info *mtd, int page)
 {
 	struct nand_chip *chip = mtd->priv;
 	/* Send commands to erase a block */
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+	chip->cmdfunc(mtd, NAND_CMD_ERASE1, 0, page);
+#else
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page);
+#endif
 	chip->cmdfunc(mtd, NAND_CMD_ERASE2, -1, -1);
 }
 
@@ -2592,8 +2673,9 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 	while (len) {
 		/* Check if we have a bad block, we do not erase bad blocks! */
-		if (nand_block_checkbad(mtd, ((loff_t) page) <<
-					chip->page_shift, 0, allowbbt)) {
+		if ((instr->priv != 1) &&	/*--- 1 signals force to mtd->erase ---*/
+		    (nand_block_checkbad(mtd, ((loff_t) page) <<
+					 chip->page_shift, 0, allowbbt))) {
 			pr_warn("%s: attempt to erase a bad block at page 0x%08x\n",
 				    __func__, page);
 			instr->state = MTD_ERASE_FAILED;
@@ -2631,7 +2713,7 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 		}
 
 		/* Increment page address and decrement length */
-		len -= (1ULL << chip->phys_erase_shift);
+		len -= (1 << chip->phys_erase_shift);
 		page += pages_per_block;
 
 		/* Check, if we cross a chip boundary */
@@ -2692,6 +2774,7 @@ static int nand_block_isbad(struct mtd_info *mtd, loff_t offs)
  */
 static int nand_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
+	struct nand_chip *chip = mtd->priv;
 	int ret;
 
 	ret = nand_block_isbad(mtd, ofs);
@@ -2702,7 +2785,7 @@ static int nand_block_markbad(struct mtd_info *mtd, loff_t ofs)
 		return ret;
 	}
 
-	return nand_block_markbad_lowlevel(mtd, ofs);
+	return chip->block_markbad(mtd, ofs);
 }
 
 /**
@@ -2717,9 +2800,7 @@ static int nand_onfi_set_features(struct mtd_info *mtd, struct nand_chip *chip,
 {
 	int status;
 
-	if (!chip->onfi_version ||
-	    !(le16_to_cpu(chip->onfi_params.opt_cmd)
-	      & ONFI_OPT_CMD_SET_GET_FEATURES))
+	if (!chip->onfi_version)
 		return -EINVAL;
 
 	chip->cmdfunc(mtd, NAND_CMD_SET_FEATURES, addr, -1);
@@ -2740,9 +2821,7 @@ static int nand_onfi_set_features(struct mtd_info *mtd, struct nand_chip *chip,
 static int nand_onfi_get_features(struct mtd_info *mtd, struct nand_chip *chip,
 			int addr, uint8_t *subfeature_param)
 {
-	if (!chip->onfi_version ||
-	    !(le16_to_cpu(chip->onfi_params.opt_cmd)
-	      & ONFI_OPT_CMD_SET_GET_FEATURES))
+	if (!chip->onfi_version)
 		return -EINVAL;
 
 	/* clear the sub feature parameters */
@@ -2794,12 +2873,6 @@ static void nand_set_defaults(struct nand_chip *chip, int busw)
 
 	if (!chip->select_chip)
 		chip->select_chip = nand_select_chip;
-
-	/* set for ONFI nand */
-	if (!chip->onfi_set_features)
-		chip->onfi_set_features = nand_onfi_set_features;
-	if (!chip->onfi_get_features)
-		chip->onfi_get_features = nand_onfi_get_features;
 
 	/* If called twice, pointers that depend on busw may need to be reset */
 	if (!chip->read_byte || chip->read_byte == nand_read_byte)
@@ -2853,76 +2926,6 @@ static u16 onfi_crc16(u16 crc, u8 const *p, size_t len)
 	}
 
 	return crc;
-}
-
-/* Parse the Extended Parameter Page. */
-static int nand_flash_detect_ext_param_page(struct mtd_info *mtd,
-		struct nand_chip *chip, struct nand_onfi_params *p)
-{
-	struct onfi_ext_param_page *ep;
-	struct onfi_ext_section *s;
-	struct onfi_ext_ecc_info *ecc;
-	uint8_t *cursor;
-	int ret = -EINVAL;
-	int len;
-	int i;
-
-	len = le16_to_cpu(p->ext_param_page_length) * 16;
-	ep = kmalloc(len, GFP_KERNEL);
-	if (!ep)
-		return -ENOMEM;
-
-	/* Send our own NAND_CMD_PARAM. */
-	chip->cmdfunc(mtd, NAND_CMD_PARAM, 0, -1);
-
-	/* Use the Change Read Column command to skip the ONFI param pages. */
-	chip->cmdfunc(mtd, NAND_CMD_RNDOUT,
-			sizeof(*p) * p->num_of_param_pages , -1);
-
-	/* Read out the Extended Parameter Page. */
-	chip->read_buf(mtd, (uint8_t *)ep, len);
-	if ((onfi_crc16(ONFI_CRC_BASE, ((uint8_t *)ep) + 2, len - 2)
-		!= le16_to_cpu(ep->crc))) {
-		pr_debug("fail in the CRC.\n");
-		goto ext_out;
-	}
-
-	/*
-	 * Check the signature.
-	 * Do not strictly follow the ONFI spec, maybe changed in future.
-	 */
-	if (strncmp(ep->sig, "EPPS", 4)) {
-		pr_debug("The signature is invalid.\n");
-		goto ext_out;
-	}
-
-	/* find the ECC section. */
-	cursor = (uint8_t *)(ep + 1);
-	for (i = 0; i < ONFI_EXT_SECTION_MAX; i++) {
-		s = ep->sections + i;
-		if (s->type == ONFI_SECTION_TYPE_2)
-			break;
-		cursor += s->length * 16;
-	}
-	if (i == ONFI_EXT_SECTION_MAX) {
-		pr_debug("We can not find the ECC section.\n");
-		goto ext_out;
-	}
-
-	/* get the info we want. */
-	ecc = (struct onfi_ext_ecc_info *)cursor;
-
-	if (ecc->codeword_size) {
-		chip->ecc_strength_ds = ecc->ecc_bits;
-		chip->ecc_step_ds = 1 << ecc->codeword_size;
-	}
-
-	pr_info("ONFI extended param page detected.\n");
-	ret = 0;
-
-ext_out:
-	kfree(ep);
-	return ret;
 }
 
 /*
@@ -2997,31 +3000,9 @@ static int nand_flash_detect_onfi(struct mtd_info *mtd, struct nand_chip *chip,
 	/* See erasesize comment */
 	chip->chipsize = 1 << (fls(le32_to_cpu(p->blocks_per_lun)) - 1);
 	chip->chipsize *= (uint64_t)mtd->erasesize * p->lun_count;
-
-	if (onfi_feature(chip) & ONFI_FEATURE_16_BIT_BUS)
+	*busw = 0;
+	if (le16_to_cpu(p->features) & 1)
 		*busw = NAND_BUSWIDTH_16;
-	else
-		*busw = 0;
-
-	if (p->ecc_bits != 0xff) {
-		chip->ecc_strength_ds = p->ecc_bits;
-		chip->ecc_step_ds = 512;
-	} else if (chip->onfi_version >= 21 &&
-		(onfi_feature(chip) & ONFI_FEATURE_EXT_PARAM_PAGE)) {
-
-		/*
-		 * The nand_flash_detect_ext_param_page() uses the
-		 * Change Read Column command which maybe not supported
-		 * by the chip->cmdfunc. So try to update the chip->cmdfunc
-		 * now. We do not replace user supplied command function.
-		 */
-		if (mtd->writesize > 512 && chip->cmdfunc == nand_command)
-			chip->cmdfunc = nand_command_lp;
-
-		/* The Extended Parameter Page is supported since ONFI 2.1. */
-		if (nand_flash_detect_ext_param_page(mtd, chip, p))
-			pr_info("Failed to detect the extended param page.\n");
-	}
 
 	pr_info("ONFI flash detected\n");
 	return 1;
@@ -3198,22 +3179,23 @@ static void nand_decode_ext_id(struct mtd_info *mtd, struct nand_chip *chip,
 		extid >>= 2;
 		/* Get buswidth information */
 		*busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
-
-		/*
-		 * Toshiba 24nm raw SLC (i.e., not BENAND) have 32B OOB per
-		 * 512B page. For Toshiba SLC, we decode the 5th/6th byte as
-		 * follows:
-		 * - ID byte 6, bits[2:0]: 100b -> 43nm, 101b -> 32nm,
-		 *                         110b -> 24nm
-		 * - ID byte 5, bit[7]:    1 -> BENAND, 0 -> raw SLC
-		 */
-		if (id_len >= 6 && id_data[0] == NAND_MFR_TOSHIBA &&
-				!(chip->cellinfo & NAND_CI_CELLTYPE_MSK) &&
-				(id_data[5] & 0x7) == 0x6 /* 24nm */ &&
-				!(id_data[4] & 0x80) /* !BENAND */) {
-			mtd->oobsize = 32 * mtd->writesize >> 9;
-		}
-
+#if defined(CONFIG_FUSIV_VX185)
+            	if ((reset_reg_val & NAND_RESET_1GB_4KB_MASK)== NAND_RESET_1GB_4KB)
+            	{
+                	mtd->writesize  = NAND_PAGE_SIZE_4KB;
+	                mtd->oobsize    = NAND_OOB_224;
+         	      	mtd->erasesize  = NAND_BLOCKSIZE_512KB;
+               		busw = 0;
+             	}
+#endif  //VX185
+#if defined(CONFIG_FUSIV_VX585)
+    if (id_data[1] == 0xda || id_data[1] == 0xdc)
+    {
+        mtd->oobsize = 112;
+    } else if (id_data[1] == 0xd3) {
+        mtd->oobsize = 224;
+    }
+#endif
 	}
 }
 
@@ -3300,8 +3282,6 @@ static bool find_full_id_nand(struct mtd_info *mtd, struct nand_chip *chip,
 		chip->cellinfo = id_data[2];
 		chip->chipsize = (uint64_t)type->chipsize << 20;
 		chip->options |= type->options;
-		chip->ecc_strength_ds = NAND_ECC_STRENGTH(type);
-		chip->ecc_step_ds = NAND_ECC_STEP(type);
 
 		*busw = type->options & NAND_BUSWIDTH_16;
 
@@ -3331,6 +3311,7 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	 */
 	chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
 
+#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
 	/* Send the command for reading device ID */
 	chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
 
@@ -3350,7 +3331,15 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	/* Read entire ID string */
 	for (i = 0; i < 8; i++)
 		id_data[i] = chip->read_byte(mtd);
-
+#else
+	*maf_id = fusiv_nfc_readl(NFC_ID_0) & 0xFF;
+	*dev_id = fusiv_nfc_readl(NFC_ID_2) & 0xFF;
+	id_data[0] = fusiv_nfc_readl(NFC_ID_0) & 0xFF;
+	id_data[1] = fusiv_nfc_readl(NFC_ID_2) & 0xFF;
+	id_data[2] = fusiv_nfc_readl(NFC_ID_4) & 0xFF;
+	id_data[3] = fusiv_nfc_readl(NFC_ID_6) & 0xFF;
+	mdelay(1);
+#endif
 	if (id_data[0] != *maf_id || id_data[1] != *dev_id) {
 		pr_info("%s: second ID read did not match "
 			"%02x,%02x against %02x,%02x\n", __func__,
@@ -3410,7 +3399,7 @@ ident_done:
 		if (nand_manuf_ids[maf_idx].id == *maf_id)
 			break;
 	}
-
+#if !defined(CONFIG_FUSIV_VX585)
 	if (chip->options & NAND_BUSWIDTH_AUTO) {
 		WARN_ON(chip->options & NAND_BUSWIDTH_16);
 		chip->options |= busw;
@@ -3428,7 +3417,7 @@ ident_done:
 			   busw ? 16 : 8);
 		return ERR_PTR(-EINVAL);
 	}
-
+#endif  //VX585_PRESILICON
 	nand_decode_bbm_options(mtd, chip, id_data);
 
 	/* Calculate the address shift from the page size */
@@ -3502,6 +3491,12 @@ int nand_scan_ident(struct mtd_info *mtd, int maxchips,
 		chip->select_chip(mtd, i);
 		/* See comment in nand_get_flash_type for reset */
 		chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+		/* Read manufacturer and device IDs */
+		if (nand_maf_id != (fusiv_nfc_readl(NFC_ID_0) & 0xff) ||
+		    nand_dev_id != (fusiv_nfc_readl(NFC_ID_2) & 0xff))
+			break;
+#else
 		/* Send the command for reading device ID */
 		chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
 		/* Read manufacturer and device IDs */
@@ -3510,6 +3505,8 @@ int nand_scan_ident(struct mtd_info *mtd, int maxchips,
 			chip->select_chip(mtd, -1);
 			break;
 		}
+#endif			
+		
 		chip->select_chip(mtd, -1);
 	}
 	if (i > 1)
@@ -3576,6 +3573,12 @@ int nand_scan_tail(struct mtd_info *mtd)
 	if (!chip->write_page)
 		chip->write_page = nand_write_page;
 
+	/* set for ONFI nand */
+	if (!chip->onfi_set_features)
+		chip->onfi_set_features = nand_onfi_set_features;
+	if (!chip->onfi_get_features)
+		chip->onfi_get_features = nand_onfi_get_features;
+
 	/*
 	 * Check ECC mode, default to software if 3byte/512byte hardware ECC is
 	 * selected and we have 256 byte pagesize fallback to software ECC
@@ -3638,10 +3641,12 @@ int nand_scan_tail(struct mtd_info *mtd)
 			chip->ecc.write_oob = nand_write_oob_syndrome;
 
 		if (mtd->writesize >= chip->ecc.size) {
+#if !defined(CONFIG_MACH_FUSIV) // AVM/TKL: MERGE: deactivated by Ikanos, check why
 			if (!chip->ecc.strength) {
 				pr_warn("Driver must set ecc.strength when using hardware ECC\n");
 				BUG();
 			}
+#endif
 			break;
 		}
 		pr_warn("%d byte HW ECC not possible on "
@@ -3798,7 +3803,6 @@ int nand_scan_tail(struct mtd_info *mtd)
 	/* propagate ecc info to mtd_info */
 	mtd->ecclayout = chip->ecc.layout;
 	mtd->ecc_strength = chip->ecc.strength;
-	mtd->ecc_step_size = chip->ecc.size;
 	/*
 	 * Initialize bitflip_threshold to its default prior scan_bbt() call.
 	 * scan_bbt() might invoke mtd_read(), thus bitflip_threshold must be
@@ -3890,6 +3894,23 @@ static void __exit nand_base_exit(void)
 {
 	led_trigger_unregister_simple(nand_led_trigger);
 }
+
+/*
+ * AVM/TKL
+ * nand_base_panic_reinit
+ * function can be called to make the NAND base use only functions fit
+ * for using during kernel oops or panic.
+ * Currently just replace the standard nand_write() function pointer with
+ * pointer to panic_nand_write(). Critical sections will have to check if
+ * mtd->_write points to panic_nand_write() and act accordingly
+ */
+void nand_base_panic_reinit(struct mtd_info *mtd)
+{
+    if(mtd->_write == nand_write){
+        mtd->_write = panic_nand_write;
+    }
+}
+EXPORT_SYMBOL_GPL(nand_base_panic_reinit);
 
 module_init(nand_base_init);
 module_exit(nand_base_exit);

@@ -306,7 +306,6 @@ struct ahci_port_priv {
 	int			fbs_last_dev;	/* save FBS.DEV of last FIS */
 	/* enclosure management info per PM slot */
 	struct ahci_em_priv	em_priv[EM_MAX_SLOTS];
-	char			*irq_desc;	/* desc in /proc/interrupts */
 };
 
 struct ahci_host_priv {
@@ -322,13 +321,6 @@ struct ahci_host_priv {
 	u32			em_buf_sz;	/* EM buffer size in byte */
 	u32			em_msg_type;	/* EM message type */
 	struct clk		*clk;		/* Only for platforms supporting clk */
-	void			*plat_data;	/* Other platform data */
-	/*
-	 * Optional ahci_start_engine override, if not set this gets set to the
-	 * default ahci_start_engine during ahci_save_initial_config, this can
-	 * be overridden anytime before the host is activated.
-	 */
-	void			(*start_engine)(struct ata_port *ap);
 };
 
 extern int ahci_ignore_sss;

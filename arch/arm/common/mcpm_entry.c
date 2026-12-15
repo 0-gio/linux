@@ -51,8 +51,7 @@ void mcpm_cpu_power_down(void)
 {
 	phys_reset_t phys_reset;
 
-	if (WARN_ON_ONCE(!platform_ops || !platform_ops->power_down))
-		return;
+	BUG_ON(!platform_ops);
 	BUG_ON(!irqs_disabled());
 
 	/*
@@ -94,8 +93,7 @@ void mcpm_cpu_suspend(u64 expected_residency)
 {
 	phys_reset_t phys_reset;
 
-	if (WARN_ON_ONCE(!platform_ops || !platform_ops->suspend))
-		return;
+	BUG_ON(!platform_ops);
 	BUG_ON(!irqs_disabled());
 
 	/* Very similar to mcpm_cpu_power_down() */

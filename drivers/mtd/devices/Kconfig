@@ -224,52 +224,81 @@ config BCH_CONST_T
 	default 4
 endif
 
-config MTD_SFL
-	tristate "Generic Serial Flash MTD Driver Support"
-	depends on MTD && SPI
+config MTD_DOCPROBE
+	tristate
+	select MTD_DOCECC
+
+config MTD_DOCECC
+	tristate
+
+config MTD_DOCPROBE_ADVANCED
+	bool "Advanced detection options for DiskOnChip"
+	depends on MTD_DOCPROBE
+	help
+	  This option allows you to specify nonstandard address at which to
+	  probe for a DiskOnChip, or to change the detection options.  You
+	  are unlikely to need any of this unless you are using LinuxBIOS.
+	  Say 'N'.
+
+config MTD_DOCPROBE_ADDRESS
+	hex "Physical address of DiskOnChip" if MTD_DOCPROBE_ADVANCED
+	depends on MTD_DOCPROBE
+	default "0x0"
 	---help---
-	  This provides a MTD device driver for the most of the Serial Flash devices over SPI interface.	
+	  By default, the probe for DiskOnChip devices will look for a
+	  DiskOnChip at every multiple of 0x2000 between 0xC8000 and 0xEE000.
+	  This option allows you to specify a single address at which to probe
+	  for the device, which is useful if you have other devices in that
+	  range which get upset when they are probed.
 
-config SFL_SFI
-	int "Serial Flash mode (0/1)"
-	default 1
-    depends on MTD_SFL 
-    help
-      Set 0 for core SPI mode
-      Set 1 for SFI mode
+	  (Note that on PowerPC, the normal probe will only check at
+	  0xE4000000.)
 
-config SFL_FAST_READ
-        int
-        default 0 if SFL_NORMAL_READ_MODE
-        default 1 if SFL_FAST_READ_MODE
-        default 2 if SFL_DUAL_FAST_READ_MODE
-choice
-        prompt "Serial Flash read mode option"
-        depends on MTD_SFL 
-        default SFL_NORMAL_READ
+	  Normally, you should leave this set to zero, to allow the probe at
+	  the normal addresses.
 
-config SFL_NORMAL_READ_MODE
-        bool "Normal read"
+config MTD_DOCPROBE_HIGH
+	bool "Probe high addresses"
+	depends on MTD_DOCPROBE_ADVANCED
+	help
+	  By default, the probe for DiskOnChip devices will look for a
+	  DiskOnChip at every multiple of 0x2000 between 0xC8000 and 0xEE000.
+	  This option changes to make it probe between 0xFFFC8000 and
+	  0xFFFEE000.  Unless you are using LinuxBIOS, this is unlikely to be
+	  useful to you.  Say 'N'.
 
-config SFL_FAST_READ_MODE
-        bool "Fast read"
+config MTD_DOCPROBE_55AA
+	bool "Probe for 0x55 0xAA BIOS Extension Signature"
+	depends on MTD_DOCPROBE_ADVANCED
+	help
+	  Check for the 0x55 0xAA signature of a DiskOnChip, and do not
+	  continue with probing if it is absent.  The signature will always be
+	  present for a DiskOnChip 2000 or a normal DiskOnChip Millennium.
+	  Only if you have overwritten the first block of a DiskOnChip
+	  Millennium will it be absent.  Enable this option if you are using
+	  LinuxBIOS or if you need to recover a DiskOnChip Millennium on which
+	  you have managed to wipe the first block.
 
-config SFL_DUAL_FAST_READ_MODE
-        bool "Dual-Fast read"
-endchoice
+config MTD_AR7240_SPI_FLASH
+	bool "Support for ar7240 spi flash"
+	depends on MTD
 
-config AVALANCHE_SFL_CLK
-   int "Serial Flash Clock rate 50MHz (maximum)"
-   default 40000000
-   depends on MTD_SFL
-   help
-     Set the Clock rate for Serial Flash device
+config MTD_ATH_FLASH
+	bool "Support for Atheros spi flash"
+	depends on MTD
 
-config SFL_EXTENDED_FLASH
-        bool "Enable support for 32MB monolithic flash in kernel (Puma5)"
-        help
-          Select this option to compile the SPI flash driver with support of 32Mb monolithic flash.
-          The driver will use extended memory operations for flash to access higher addresses.
-        default n
+config MTD_AR7100_SPI_FLASH
+	bool "Support for ar7100 spi flash"
+	depends on MTD
+
+config MTD_AR9100_PARALLEL_FLASH
+	bool "Support for ar9100 parallel flash"
+	depends on MTD
+
+config MTD_VX185_SNOR
+	tristate "NOR flash on Ikanos  SPI-0"
+	depends on MTD && FUSIV_VX185
+	help
+	  This enables using SPI NOR flash on SPI-0 of the VX185.
 
 endmenu

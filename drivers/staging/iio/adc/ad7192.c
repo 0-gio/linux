@@ -236,7 +236,7 @@ static int ad7192_setup(struct ad7192_state *st,
 			st->mclk = pdata->ext_clk_Hz;
 		else
 			st->mclk = AD7192_INT_FREQ_MHz;
-		break;
+			break;
 	default:
 		ret = -EINVAL;
 		goto out;
@@ -326,7 +326,7 @@ static ssize_t ad7192_write_frequency(struct device *dev,
 	unsigned long lval;
 	int div, ret;
 
-	ret = kstrtoul(buf, 10, &lval);
+	ret = strict_strtoul(buf, 10, &lval);
 	if (ret)
 		return ret;
 	if (lval == 0)

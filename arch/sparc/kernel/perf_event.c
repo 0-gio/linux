@@ -1653,8 +1653,7 @@ static bool __init supported_pmu(void)
 		sparc_pmu = &niagara2_pmu;
 		return true;
 	}
-	if (!strcmp(sparc_pmu_type, "niagara4") ||
-	    !strcmp(sparc_pmu_type, "niagara5")) {
+	if (!strcmp(sparc_pmu_type, "niagara4")) {
 		sparc_pmu = &niagara4_pmu;
 		return true;
 	}
@@ -1663,12 +1662,9 @@ static bool __init supported_pmu(void)
 
 int __init init_hw_perf_events(void)
 {
-	int err;
-
 	pr_info("Performance events: ");
 
-	err = pcr_arch_init();
-	if (err || !supported_pmu()) {
+	if (!supported_pmu()) {
 		pr_cont("No support for PMU type '%s'\n", sparc_pmu_type);
 		return 0;
 	}
@@ -1680,7 +1676,7 @@ int __init init_hw_perf_events(void)
 
 	return 0;
 }
-pure_initcall(init_hw_perf_events);
+early_initcall(init_hw_perf_events);
 
 void perf_callchain_kernel(struct perf_callchain_entry *entry,
 			   struct pt_regs *regs)
