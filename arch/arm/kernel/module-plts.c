@@ -8,11 +8,10 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/sort.h>
+#include <linux/moduleloader.h>
 
 #include <asm/cache.h>
 #include <asm/opcodes.h>
-
-#include <avm/enh/module_mem.h>
 
 #ifdef CONFIG_THUMB2_KERNEL
 #define PLT_ENT_LDR		__opcode_to_mem_thumb32(0xf8dff000 | \
@@ -86,10 +85,7 @@ u32 get_module_plt(struct module *mod, unsigned long loc, Elf32_Addr val)
 	}
 
 	pltsec->plt_count++;
-
-	if (!avm_module_is_allowed(mod->name)) {
-		BUG_ON(pltsec->plt_count * PLT_ENT_SIZE > pltsec->plt->sh_size);
-	}
+	BUG_ON(pltsec->plt_count * PLT_ENT_SIZE > pltsec->plt->sh_size);
 
 	if (!idx)
 		/* Populate a new set of entries */
@@ -260,17 +256,12 @@ int module_frob_arch_sections(Elf_Ehdr *ehdr, Elf_Shdr *sechdrs,
 		/* sort by type and symbol index */
 		sort(rels, numrels, sizeof(Elf32_Rel), cmp_rel, NULL);
 
-		if (strncmp(secstrings + dstsec->sh_name, ".init", 5) != 0)
+		if (!module_init_layout_section(secstrings + dstsec->sh_name))
 			core_plts += count_plts(syms, dstsec->sh_addr, rels,
 						numrels, s->sh_info);
 		else
 			init_plts += count_plts(syms, dstsec->sh_addr, rels,
 						numrels, s->sh_info);
-	}
-
-	if (avm_module_is_allowed(mod->name)) {
-		pr_debug("[%s] no plts needed for core of module %s\n", __func__, mod->name);
-		core_plts = 0;
 	}
 
 	mod->arch.core.plt->sh_type = SHT_NOBITS;

@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #ifndef __LINUX_IF_PACKET_H
 #define __LINUX_IF_PACKET_H
 
+#include <asm/byteorder.h>
 #include <linux/types.h>
 
 struct sockaddr_pkt {
@@ -32,8 +38,6 @@ struct sockaddr_ll {
 #define PACKET_KERNEL		7		/* To kernel space	*/
 /* Unused, PACKET_FASTROUTE and PACKET_LOOPBACK are invisible to user space */
 #define PACKET_FASTROUTE	6		/* Fastrouted frame	*/
-#define PACKET_MASK_ANY		0xffffffff	/* mask for packet type bits */
-
 
 /* Packet socket options */
 
@@ -60,7 +64,14 @@ struct sockaddr_ll {
 #define PACKET_ROLLOVER_STATS		21
 #define PACKET_FANOUT_DATA		22
 #define PACKET_IGNORE_OUTGOING		23
-#define PACKET_RECV_TYPE		24
+
+/*
+*  Intel Extension:
+*  Data structure for passing auxilliary data for layer 2 packets
+*/ 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+#define TI_AUXDATA              24
+#endif
 
 #define PACKET_FANOUT_HASH		0
 #define PACKET_FANOUT_LB		1
@@ -105,6 +116,20 @@ struct tpacket_auxdata {
 	__u16		tp_vlan_tci;
 	__u16		tp_vlan_tpid;
 };
+
+/*
+*  Intel Extension:
+*   Data structure for passing auxilliary data for layer 2 packets
+*/ 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+struct ti_auxdata
+{
+#ifdef CONFIG_TI_META_DATA
+	int	ti_meta_info;
+    int	ti_meta_info2;
+#endif
+};
+#endif
 
 /* Rx ring - header status */
 #define TP_STATUS_KERNEL		      0
@@ -297,6 +322,17 @@ struct packet_mreq {
 	unsigned short	mr_type;
 	unsigned short	mr_alen;
 	unsigned char	mr_address[8];
+};
+
+struct fanout_args {
+#if defined(__LITTLE_ENDIAN_BITFIELD)
+	__u16		id;
+	__u16		type_flags;
+#else
+	__u16		type_flags;
+	__u16		id;
+#endif
+	__u32		max_num_members;
 };
 
 #define PACKET_MR_MULTICAST	0

@@ -10,39 +10,6 @@
 #include <asm/barrier.h>
 #include <asm/processor.h>
 
-#if defined(CONFIG_ENABLE_SPINLOCK_PROFILING_HOOKS)
-extern int avm_simple_profiling_is_enabled_func(void);
-extern unsigned int avm_get_cycles_func(void);
-
-#define avm_simple_profiling_spin_lock(lock) ({ \
-	if (avm_simple_profiling_is_enabled_func()) { \
-		unsigned long avm_simple_profiling_spinlock_endtime = avm_get_cycles_func(); \
-		__avm_simple_profiling_spinlock(_RET_IP_, (unsigned long)lock, avm_simple_profiling_spinlock_endtime - avm_simple_profiling_spinlock_starttime, 0); \
-	} \
-})
-
-#define avm_simple_profiling_spin_trylock(lock, success) ({ \
-	if (avm_simple_profiling_is_enabled_func()) { \
-		__avm_simple_profiling_spinlock(_RET_IP_, (unsigned long)lock, 0, success ? 1 : 2); \
-	} \
-})
-
-#define avm_simple_profiling_spin_unlock(lock) ({ \
-	if (avm_simple_profiling_is_enabled_func()) { \
-		__avm_simple_profiling_spinlock(_RET_IP_, (unsigned long)lock, 0, 3); \
-	} \
-})
-
-#define avm_simple_profiling_spin_gettime() unsigned int avm_simple_profiling_spinlock_starttime = avm_get_cycles_func()
-
-extern void __avm_simple_profiling_spinlock(unsigned long addr, unsigned long lock, unsigned long time, unsigned int id);
-
-#else
-static inline void avm_simple_profiling_spin_lock(void *lock __maybe_unused) { };
-static inline void avm_simple_profiling_spin_trylock(void *lock __maybe_unused, unsigned int success __maybe_unused) { };
-static inline void avm_simple_profiling_spin_unlock(void *lock __maybe_unused) { };
-static inline unsigned int avm_simple_profiling_spin_gettime(void) { return 0; }
-#endif
 /*
  * sev and wfe are ARMv6K extensions.  Uniprocessor ARMv6 may not have the K
  * extensions, so when running on UP, we have to patch these instructions away.
@@ -55,7 +22,7 @@ static inline unsigned int avm_simple_profiling_spin_gettime(void) { return 0; }
  * assembler to insert a extra (16-bit) IT instruction, depending on the
  * presence or absence of neighbouring conditional instructions.
  *
- * To avoid this unpredictableness, an approprite IT is inserted explicitly:
+ * To avoid this unpredictability, an appropriate IT is inserted explicitly:
  * the assembler won't change IT instructions which are explicitly present
  * in the input.
  */
@@ -92,7 +59,6 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 	u32 newval;
 	arch_spinlock_t lockval;
 
-	avm_simple_profiling_spin_gettime();
 	prefetchw(&lock->slock);
 	__asm__ __volatile__(
 "1:	ldrex	%0, [%3]\n"
@@ -110,7 +76,6 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 	}
 
 	smp_mb();
-	avm_simple_profiling_spin_lock(lock);
 }
 
 static inline int arch_spin_trylock(arch_spinlock_t *lock)
@@ -131,7 +96,6 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 		: "cc");
 	} while (res);
 
-	avm_simple_profiling_spin_trylock(lock, contended);
 	if (!contended) {
 		smp_mb();
 		return 1;
@@ -143,7 +107,6 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 static inline void arch_spin_unlock(arch_spinlock_t *lock)
 {
 	smp_mb();
-	avm_simple_profiling_spin_unlock(lock);
 	lock->tickets.owner++;
 	dsb_sev();
 }

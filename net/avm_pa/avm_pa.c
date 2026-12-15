@@ -542,7 +542,6 @@ static const char *rc2str(int rc)
       case AVM_PA_RX_ERROR_IPVERSION : return "illegal ip version";
       case AVM_PA_RX_ERROR_MATCH     : return "too much header";
       case AVM_PA_RX_ERROR_HDR       : return "too much ip header";
-      case AVM_PA_RX_ERROR_2BIG      : return "header stack too deep";
    }
    return "???";
 }
@@ -945,13 +944,16 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
    int full_hdrlen = 0;
    int rc = 0;
    int llc;
+   const uint hdr_max = AVM_PA_MAX_HEADER - AVM_PA_MAX_HDROFF;
+   uint len = skb_headlen(skb);
+   uint eof = min(len, hdr_max);
 
    pa_reset_match(info);
 
-   end = skb->data + skb_headlen(skb);
    switch (framing) {
    case avm_pa_framing_ip:
       p = data = skb->data + hstart;
+      end = skb->data + min(skb_headlen(skb), hdr_max);
       if ((data[0] & 0xf0) == 0x40)
          goto handle_ipv4;
       if ((data[0] & 0xf0) == 0x60)
@@ -960,16 +962,20 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
       goto err;
    case avm_pa_framing_ppp:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       goto handle_ppp;
    case avm_pa_framing_ether:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       goto handle_eth;
    case avm_pa_framing_dev:
       p = data = (u8 *)eth_hdr(skb);
+      end = skb->data + eof;
       goto handle_eth;
    case avm_pa_framing_ipdev:
    case avm_pa_framing_ptype:
       p = data = (u8 *)skb_network_header(skb);
+      end = skb->data + eof;
       if (skb->protocol == constant_htons(ETH_P_IP))
          goto handle_ipv4;
       if (skb->protocol == constant_htons(ETH_P_IPV6))
@@ -977,6 +983,7 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
       goto err_bypass;
    case avm_pa_framing_llcsnap:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       llc = data[0] | data[1] << 8 | data[2] << 16;
       /* not checking:
        * RFC1042_SNAP 0x00,0x00,0x00
@@ -991,9 +998,6 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
 
 handle_llc_snap:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct llc_snap_hdr) > end)
-      goto err_len;
-
    if (pa_add_match(info, p - data, AVM_PA_LLC_SNAP) < 0)
       goto err_match;
    eth_proto = get_unaligned(&hdr->llcsnap.type);
@@ -1003,9 +1007,6 @@ handle_llc_snap:
 inner_eth:
 handle_eth:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct ethhdr) > end)
-      goto err_len;
-
    if (hdr->ethh.h_dest[0] & 1) {
       if (hdr->ethh.h_dest[0] == 0xff) {
          rc = AVM_PA_RX_BROADCAST;
@@ -1038,9 +1039,6 @@ handle_eth_proto:
    case constant_htons(ETH_P_8021Q):
    case constant_htons(ETH_P_8021AD):
       hdr = (hdrunion_t *) p;
-      if (p + sizeof(struct vlanhdr) > end)
-         goto err_len;
-
       if (pa_add_match(info, p - data, AVM_PA_VLAN) < 0)
          goto err_match;
       eth_proto = hdr->vlanh.vlan_proto;
@@ -1058,9 +1056,6 @@ handle_pppoe:
 
 handle_ppp:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(hdr->pppproto) > end)
-      goto err_len;
-
    if (pa_add_match(info, p - data, AVM_PA_PPP) < 0)
       goto err_match;
    switch (hdr->pppproto) {
@@ -1106,6 +1101,9 @@ handle_ipv6:
    nexthdr = hdr->ipv6h.nexthdr;
    ep = p + sizeof(struct ipv6hdr);
 skip_exthdr:
+   if (ep > end)
+      goto err_len;
+
    switch (nexthdr) {
    /* Extension headers below (skip except fragment header). These cases must
     * update ep and nexthdr accordingly. hdr and p still point to the base header.
@@ -1116,9 +1114,6 @@ skip_exthdr:
       goto err;
    case NEXTHDR_FRAGMENT: {
       struct ipv6fraghdr *fragh = (struct ipv6fraghdr *) ep;
-
-      if ((u8 *)(fragh + 1) > end)
-         goto err_len;
 
       if (fragh->frag_off & constant_htons(IP6_OFFSET)) {
          rc = AVM_PA_RX_FRAGMENT;
@@ -1138,9 +1133,6 @@ skip_exthdr:
    case NEXTHDR_AUTH: {
       struct ipv6_opt_hdr *eh = (struct ipv6_opt_hdr *) ep;
 
-      if ((u8 *)(eh + 1) > end)
-         goto err_len;
-
       ep += ipv6_authlen(eh);
       nexthdr = eh->nexthdr;
       goto skip_exthdr;
@@ -1149,9 +1141,6 @@ skip_exthdr:
    case NEXTHDR_ROUTING:
    case NEXTHDR_DEST: {
       struct ipv6_opt_hdr *eh = (struct ipv6_opt_hdr *) ep;
-
-      if ((u8 *)(eh + 1) > end)
-         goto err_len;
 
       ep += ipv6_optlen(eh);
       nexthdr = eh->nexthdr;
@@ -1185,7 +1174,7 @@ skip_exthdr:
       info->ip_offset = p - data;
       /* hdroff is tied to the outer IP header */
       if (info->encap_offset == AVM_PA_OFFSET_NOT_SET)
-         info->hdroff = (4 - info->ip_offset) & 0x3;
+         info->hdroff = 4 - (info->ip_offset & 0x3);
 
       p = ep;
       ipproto = nexthdr;
@@ -1199,8 +1188,6 @@ inner_ipv4:
    }
 handle_ipv4:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct iphdr) > end)
-      goto err_len;
    if (p + PA_IPHLEN(&hdr->iph) > end)
       goto err_len;
 
@@ -1257,7 +1244,7 @@ handle_ipv4:
       info->ip_offset = p - data;
       /* hdroff is tied to the outer IP header */
       if (info->encap_offset == AVM_PA_OFFSET_NOT_SET)
-         info->hdroff = (4 - info->ip_offset) & 0x3;
+         info->hdroff = 4 - (info->ip_offset & 0x3);
 
       p += PA_IPHLEN(&hdr->iph);
       ipproto = hdr->iph.protocol;
@@ -1366,8 +1353,6 @@ handle_ip_proto:
       /* Avoid tunnel-in-tunnel */
       if (info->encap_offset != AVM_PA_OFFSET_NOT_SET)
          goto end;
-      if (p + sizeof(struct l2tp_datahdr) > end)
-         goto err_len;
       if (pa_add_match(info, p - data, AVM_PA_L2TP) < 0)
          goto err_match;
       {
@@ -1458,24 +1443,21 @@ handle_ip_proto:
    /* Assert that we reach this only via explicit goto, not by accident, */
    BUG_ON(1);
 end:
-   /* Ensure to not exceed hdrcopy, considering memcpy() targets
-    * a different alignment.
-    */
-   if ((p - data) > (sizeof(info->hdrcopy) - info->hdroff))
-      goto err_2big;
+   if ((p - data) > AVM_PA_MAX_HEADER) {
+      rc = AVM_PA_RX_ERROR_LEN;
+      goto err;
+   }
 
    info->hash = (info->hash >> 16) ^ (info->hash & 0xffff);
    info->protocol = skb->protocol;
    info->hdrlen = p - data;
    info->full_hdrlen = full_hdrlen ? full_hdrlen : info->hdrlen;
-
    memcpy(HDRCOPY(info), data, info->hdrlen);
    return AVM_PA_RX_OK;
 
 err_bypass:
    rc = AVM_PA_RX_BYPASS;
 err:
-   pa_reset_match(info);
    BUG_ON(rc == 0);
    return rc;
 err_match:
@@ -1483,9 +1465,6 @@ err_match:
    goto err;
 err_len:
    rc = AVM_PA_RX_ERROR_LEN;
-   goto err;
-err_2big:
-   rc = AVM_PA_RX_ERROR_2BIG;
    goto err;
 }
 
@@ -6710,15 +6689,10 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           */
          if (!test_bit(PA_S_HW_LOCAL, &session->flags) && test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
             if (ctx->hardware_pa.change_session) {
-               int rc = ctx->hardware_pa.change_session(session, pkt);
-
-               if (rc == AVM_HW_CHANGE_OK) {
+               if (ctx->hardware_pa.change_session(session, pkt) == AVM_HW_CHANGE_OK) {
                   set_bit(PA_S_HW_BOUND, &session->flags);
-               } else if (rc != AVM_HW_CHANGE_ERR_ASYNC) {
-                  /* remove later (on ERR_ASYNC only after
-                   * avm_pa_hw_async_unbind_complete())
-                   */
-                  set_bit(PA_S_HW_VOID, &session->flags);
+               } else {
+                  set_bit(PA_S_HW_VOID, &session->flags); /* remove later */
                   set_bit(PA_S_HW_UNBOUND, &session->flags);
                }
             } else {
