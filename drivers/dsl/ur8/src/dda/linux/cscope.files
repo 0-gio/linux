@@ -1,8 +1,0 @@
-./dda_common.c
-./dda_init_close.c
-./dda_input.c
-./dda_input.h
-./dda_ti_dsl.h
-./dda_txrx.c
-./dsldk_version.h
-./version.h
