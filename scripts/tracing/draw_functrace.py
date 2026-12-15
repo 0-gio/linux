@@ -1,4 +1,4 @@
-#!/usr/bin/python2
+#!/usr/bin/python
 
 """
 Copyright 2008 (c) Frederic Weisbecker <fweisbec@gmail.com>

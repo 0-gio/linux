@@ -4,10 +4,6 @@
 #ifndef _ENV_H_
 #define _ENV_H_
 
-#include <linux/types.h>
-#include <asm/prom.h>
-#include <avm/enh/prom_config_legacy.h>
-
 /*------------------------------------------------------------------------------------------*\
  * [0] : 123
  * [1] : 1=paged flash, 0 restricted flash
@@ -20,16 +16,27 @@ extern unsigned int davinci_revision[5];
 enum _env_location {
     ENV_LOCATION_FLASH = 0,
     ENV_LOCATION_PHY_RAM = 1,
-    ENV_LOCATION_VIRT_RAM = 2
+    ENV_LOCATION_VIRT_RAM = 2,
+    ENV_LOCATION_AVM_CONF = 3
 };
+
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
+
 extern void env_init(int *penv, enum _env_location );
-extern char *prom_getenv(char *name);
+extern char *prom_getenv(char *envname);
 extern char *getcmdline(void);
-extern char *prom_getmac(char *macenv, unsigned char *mac_out);
 
-extern int copy_wlan_dect_config2user(char *buffer, size_t bufferlen);
-extern int test_wlan_dect_config(char *buffer, size_t *bufferlen);
+#else
+#warning AVM PROM environment support is NOT enabled!
+#endif
 
-int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
+#include <avm/enh/prom_config_legacy.h>
+
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+#if IS_ENABLED(CONFIG_MIPS)
+#include <asm/prealloc_memory.h>
+#endif
+#endif
+
 #endif
 
