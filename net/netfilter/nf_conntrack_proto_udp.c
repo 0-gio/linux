@@ -26,17 +26,10 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
 static unsigned int udp_timeouts[UDP_CT_MAX] = {
 	[UDP_CT_UNREPLIED]	= 30*HZ,
 	[UDP_CT_REPLIED]	= 180*HZ,
 };
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-unsigned int *udp_timeout_blog_p = &udp_timeouts[UDP_CT_UNREPLIED];
-#endif
 
 static inline struct nf_udp_net *udp_pernet(struct net *net)
 {
@@ -45,6 +38,7 @@ static inline struct nf_udp_net *udp_pernet(struct net *net)
 
 static bool udp_pkt_to_tuple(const struct sk_buff *skb,
 			     unsigned int dataoff,
+			     struct net *net,
 			     struct nf_conntrack_tuple *tuple)
 {
 	const struct udphdr *hp;
@@ -95,18 +89,8 @@ static int udp_packet(struct nf_conn *ct,
 	/* If we've seen traffic both ways, this is some kind of UDP
 	   stream.  Extend timeout. */
 	if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-                unsigned timeout = udp_timeouts[UDP_CT_REPLIED];
-                if (ct->derived_timeout == 0xFFFFFFFF){
-                        timeout = 60*60*HZ;
-                } else if(ct->derived_timeout > 0) {
-                        timeout = ct->derived_timeout;
-                }
-                nf_ct_refresh_acct(ct, ctinfo, skb, timeout);
-#else
 		nf_ct_refresh_acct(ct, ctinfo, skb,
 				   timeouts[UDP_CT_REPLIED]);
-#endif
 		/* Also, more likely to be important, and not a probe */
 		if (!test_and_set_bit(IPS_ASSURED_BIT, &ct->status))
 			nf_conntrack_event_cache(IPCT_ASSURED, ct);
@@ -218,51 +202,19 @@ udp_timeout_nla_policy[CTA_TIMEOUT_UDP_MAX+1] = {
 };
 #endif /* CONFIG_NF_CT_NETLINK_TIMEOUT */
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-int udp_timeout_proc_hndlr(struct ctl_table *table, int write,
-		void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	int ret;
-	ret = proc_dointvec_jiffies(table, write, buffer, lenp, ppos);
-	/* on success update the blog time out to be same as udp_timeout */
-	if (!ret)
-		blog_nat_udp_def_idle_timeout = (unsigned int)*udp_timeout_blog_p;
-	return ret;
-}
-
-int udp_timeout_stream_proc_hndlr(struct ctl_table *table, int write,
-		void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-    int ret;
-    ret = proc_dointvec_jiffies(table, write, buffer, lenp, ppos);
-    /* on success update the blog time out to be same as udp_timeout */
-    if (!ret)
-        blog_nat_udp_def_idle_timeout_stream = udp_timeouts[UDP_CT_REPLIED];
-    return ret;
-}
-#endif
-
 #ifdef CONFIG_SYSCTL
 static struct ctl_table udp_sysctl_table[] = {
 	{
 		.procname	= "nf_conntrack_udp_timeout",
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-		.proc_handler	= udp_timeout_proc_hndlr,
-#else
 		.proc_handler	= proc_dointvec_jiffies,
-#endif
 	},
 	{
 		.procname	= "nf_conntrack_udp_timeout_stream",
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-        .proc_handler	= udp_timeout_stream_proc_hndlr,
-#else
-        .proc_handler	= proc_dointvec_jiffies,
-#endif
+		.proc_handler	= proc_dointvec_jiffies,
 	},
 	{ }
 };
@@ -272,21 +224,13 @@ static struct ctl_table udp_compat_sysctl_table[] = {
 		.procname	= "ip_conntrack_udp_timeout",
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-		.proc_handler	= udp_timeout_proc_hndlr,
-#else
 		.proc_handler	= proc_dointvec_jiffies,
-#endif
 	},
 	{
 		.procname	= "ip_conntrack_udp_timeout_stream",
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-        .proc_handler	= udp_timeout_stream_proc_hndlr,
-#else
-        .proc_handler	= proc_dointvec_jiffies,
-#endif
+		.proc_handler	= proc_dointvec_jiffies,
 	},
 	{ }
 };
@@ -305,9 +249,6 @@ static int udp_kmemdup_sysctl_table(struct nf_proto_net *pn,
 	if (!pn->ctl_table)
 		return -ENOMEM;
 	pn->ctl_table[0].data = &un->timeouts[UDP_CT_UNREPLIED];
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-    udp_timeout_blog_p = &un->timeouts[UDP_CT_UNREPLIED];
-#endif		
 	pn->ctl_table[1].data = &un->timeouts[UDP_CT_REPLIED];
 #endif
 	return 0;
@@ -325,9 +266,6 @@ static int udp_kmemdup_compat_sysctl_table(struct nf_proto_net *pn,
 		return -ENOMEM;
 
 	pn->ctl_compat_table[0].data = &un->timeouts[UDP_CT_UNREPLIED];
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-    udp_timeout_blog_p = &un->timeouts[UDP_CT_UNREPLIED];
-#endif		
 	pn->ctl_compat_table[1].data = &un->timeouts[UDP_CT_REPLIED];
 #endif
 #endif

@@ -1,6 +1,4 @@
 /*
- *  drivers/mtd/nandids.c
- *
  *  Copyright (C) 2002 Thomas Gleixner (tglx@linutronix.de)
  *
  * This program is free software; you can redistribute it and/or modify
@@ -31,6 +29,34 @@ struct nand_flash_dev nand_flash_ids[] = {
 	 * listed by full ID. We list them first so that we can easily identify
 	 * the most specific match.
 	 */
+	{"ATO25D1GA 128MiB 3.3V",
+		{ .id = {0x9b, 0x12} }, SZ_2K, 128, SZ_128K, 0, 2, 64},
+
+	{"GD5F4GQ4UC 512MiB 3.3V",
+		{ .id = {0xc8, 0xB4} }, SZ_4K, 512, SZ_256K, 0, 2, 256},
+
+	{"GD5F1GQ1UC 128MiB 3.3V",
+		{ .id = {0xc8, 0xB1} }, SZ_2K, 128, SZ_128K, 0, 2, 128},
+
+	{"GD5F1GQ1RC 128MiB 1.8V",
+		{ .id = {0xc8, 0xA1} }, SZ_2K, 128, SZ_128K, 0, 2, 128},
+
+	{"MX35LFxGE4AB 128MiB 3.3V",
+		{ .id = {0xc2, 0x12} }, SZ_2K, 128, SZ_128K, 0, 2, 64},
+
+	{"W25N01GV 128MiB 3.3V",
+		{ .id = {0xef, 0xaa} }, SZ_2K, 128, SZ_128K, 0, 2, 64},
+
+	{"W25M02GV 256MiB 3.3V(Dual die)",
+		{ .id = {0xef, 0xab} }, SZ_2K, 256, SZ_128K, 0, 2, 64},
+
+	{"TC58NVG0S3HTA00 1G 3.3V 8-bit",
+		{ .id = {0x98, 0xf1, 0x80, 0x15} },
+		  SZ_2K, SZ_128, SZ_128K, 0, 4, 128, NAND_ECC_INFO(8, SZ_512) },
+	{"TC58NVG0S3E 1G 3.3V 8-bit",
+		{ .id = {0x98, 0xd1, 0x90, 0x15, 0x76, 0x14, 0x01, 0x00} },
+		  SZ_2K, SZ_128, SZ_128K, 0, 8, 64, NAND_ECC_INFO(1, SZ_512),
+		  2 },
 	{"TC58NVG2S0F 4G 3.3V 8-bit",
 		{ .id = {0x98, 0xdc, 0x90, 0x26, 0x76, 0x15, 0x01, 0x08} },
 		  SZ_4K, SZ_512, SZ_256K, 0, 8, 224, NAND_ECC_INFO(4, SZ_512) },
@@ -50,20 +76,7 @@ struct nand_flash_dev nand_flash_ids[] = {
 		{ .id = {0xad, 0xde, 0x94, 0xda, 0x74, 0xc4} },
 		  SZ_8K, SZ_8K, SZ_2M, 0, 6, 640, NAND_ECC_INFO(40, SZ_1K),
 		  4 },
-#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
-	/* list all the NOP=1 SLC device here */
-	{"K9F1G08U0E 128MiB 3.3V 8-bit",
-		{ .id = {0xec, 0xf1, 0x00, 0x95, 0x41} },
-		  SZ_2K, SZ_128, SZ_128K, NAND_PAGE_NOP1, 5, 64, NAND_ECC_INFO(1, SZ_512) },
 
-	/* list all the device here with non default timing parameter */
-	{"HY27UF082G2A 256MiB 3.3V 8-bit",
-		{ .id = {0xad, 0xda, 0x80, 0x1d, 0x00} },
-		  SZ_2K, SZ_256, SZ_128K, 0, 5, 64, NAND_ECC_INFO(1, SZ_512), 0, 0x00420000, 0x00000005 },
-	{"HY27U4G8F2D ??512MiB?? 3.3V 8-bit", /* No datasheet available.. best guess */
-		{ .id = {0xad, 0xdc} },
-		  SZ_2K, SZ_512, SZ_128K, 0, 2, 64, NAND_ECC_INFO(1, SZ_512), 0, 0x00420000, 0x00000005 },
-#endif
 	LEGACY_ID_NAND("NAND 4MiB 5V 8-bit",   0x6B, 4, SZ_8K, SP_OPTIONS),
 	LEGACY_ID_NAND("NAND 4MiB 3,3V 8-bit", 0xE3, 4, SZ_8K, SP_OPTIONS),
 	LEGACY_ID_NAND("NAND 4MiB 3,3V 8-bit", 0xE5, 4, SZ_8K, SP_OPTIONS),
@@ -115,12 +128,6 @@ struct nand_flash_dev nand_flash_ids[] = {
 	EXTENDED_ID_NAND("NAND 128MiB 1,8V 8-bit",  0xA1, 128, LP_OPTIONS),
 	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0xF1, 128, LP_OPTIONS),
 	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0xD1, 128, LP_OPTIONS),
-#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
-	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0x12, 128, LP_OPTIONS), // Micron MT29F1G01AA SPI NAND
-	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0x14, 128, LP_OPTIONS), // Micron MT29F1G01AB SPI NAND
-	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0x21, 128, LP_OPTIONS), // ESMT F50L1G41A SPI NAND
-	EXTENDED_ID_NAND("NAND 128MiB 3,3V 8-bit",  0x11, 128, LP_OPTIONS), // Etron EM73C044 SPI NAND
-#endif
 	EXTENDED_ID_NAND("NAND 128MiB 1,8V 16-bit", 0xB1, 128, LP_OPTIONS16),
 	EXTENDED_ID_NAND("NAND 128MiB 3,3V 16-bit", 0xC1, 128, LP_OPTIONS16),
 	EXTENDED_ID_NAND("NAND 128MiB 1,8V 16-bit", 0xAD, 128, LP_OPTIONS16),
@@ -128,22 +135,12 @@ struct nand_flash_dev nand_flash_ids[] = {
 	/* 2 Gigabit */
 	EXTENDED_ID_NAND("NAND 256MiB 1,8V 8-bit",  0xAA, 256, LP_OPTIONS),
 	EXTENDED_ID_NAND("NAND 256MiB 3,3V 8-bit",  0xDA, 256, LP_OPTIONS),
-#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
-	EXTENDED_ID_NAND("NAND 256MiB 3,3V 8-bit",  0xD2, 256, LP_OPTIONS), // Gigadevice GD5F2GQ4UB SPI NAND
-	EXTENDED_ID_NAND("NAND 256MiB 3,3V 8-bit",  0x22, 256, LP_OPTIONS), // Micron MT29F2G01AA SPI NAND
-	EXTENDED_ID_NAND("NAND 256MiB 3,3V 8-bit",  0x24, 256, LP_OPTIONS), // Micron MT29F2G01AB SPI NAND
-	EXTENDED_ID_NAND("NAND 256MiB 3,3V 8-bit",  0xCB, 256, LP_OPTIONS), // Toshiba TC58CVG1S3 SPI NAND
-#endif
 	EXTENDED_ID_NAND("NAND 256MiB 1,8V 16-bit", 0xBA, 256, LP_OPTIONS16),
 	EXTENDED_ID_NAND("NAND 256MiB 3,3V 16-bit", 0xCA, 256, LP_OPTIONS16),
 
 	/* 4 Gigabit */
 	EXTENDED_ID_NAND("NAND 512MiB 1,8V 8-bit",  0xAC, 512, LP_OPTIONS),
 	EXTENDED_ID_NAND("NAND 512MiB 3,3V 8-bit",  0xDC, 512, LP_OPTIONS),
-#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
-	EXTENDED_ID_NAND("NAND 512MiB 3,3V 8-bit",  0xD4, 512, LP_OPTIONS), // Gigadevice GD5F4GQ4UB SPI NAND
-	EXTENDED_ID_NAND("NAND 512MiB 3,3V 8-bit",  0x32, 512, LP_OPTIONS), // Micron MT29F4G01AA SPI NAND
-#endif
 	EXTENDED_ID_NAND("NAND 512MiB 1,8V 16-bit", 0xBC, 512, LP_OPTIONS16),
 	EXTENDED_ID_NAND("NAND 512MiB 3,3V 16-bit", 0xCC, 512, LP_OPTIONS16),
 
@@ -208,9 +205,9 @@ struct nand_manufacturers nand_manuf_ids[] = {
 	{NAND_MFR_SANDISK, "SanDisk"},
 	{NAND_MFR_INTEL, "Intel"},
 	{NAND_MFR_ATO, "ATO"},
-#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
-	{NAND_MFR_GIGADEVICE, "Gigadevice"},
-#endif
+	{NAND_MFR_GIGA, "GigaDevice"},
+	{NAND_MFR_ATO, "ATO"},
+	{NAND_MFR_WINBOND, "Winbond"},
 	{0x0, "Unknown"}
 };
 

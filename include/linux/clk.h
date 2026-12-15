@@ -140,17 +140,17 @@ bool clk_is_match(const struct clk *p, const struct clk *q);
 
 #else
 
-static inline long clk_get_accuracy(struct clk *clk __maybe_unused)
+static inline long clk_get_accuracy(struct clk *clk)
 {
 	return -ENOTSUPP;
 }
 
-static inline long clk_set_phase(struct clk *clk __maybe_unused, int phase __maybe_unused)
+static inline long clk_set_phase(struct clk *clk, int phase)
 {
 	return -ENOTSUPP;
 }
 
-static inline long clk_get_phase(struct clk *clk __maybe_unused)
+static inline long clk_get_phase(struct clk *clk)
 {
 	return -ENOTSUPP;
 }
@@ -173,7 +173,7 @@ static inline bool clk_is_match(const struct clk *p, const struct clk *q)
 #ifdef CONFIG_HAVE_CLK_PREPARE
 int clk_prepare(struct clk *clk);
 #else
-static inline int clk_prepare(struct clk *clk __maybe_unused)
+static inline int clk_prepare(struct clk *clk)
 {
 	might_sleep();
 	return 0;
@@ -192,7 +192,7 @@ static inline int clk_prepare(struct clk *clk __maybe_unused)
 #ifdef CONFIG_HAVE_CLK_PREPARE
 void clk_unprepare(struct clk *clk);
 #else
-static inline void clk_unprepare(struct clk *clk __maybe_unused)
+static inline void clk_unprepare(struct clk *clk)
 {
 	might_sleep();
 }
@@ -305,6 +305,20 @@ void devm_clk_put(struct device *dev, struct clk *clk);
  * clk_round_rate - adjust a rate to the exact rate a clock can provide
  * @clk: clock source
  * @rate: desired clock rate in Hz
+ *
+ * This answers the question "if I were to pass @rate to clk_set_rate(),
+ * what clock rate would I end up with?" without changing the hardware
+ * in any way.  In other words:
+ *
+ *   rate = clk_round_rate(clk, r);
+ *
+ * and:
+ *
+ *   clk_set_rate(clk, r);
+ *   rate = clk_get_rate(clk);
+ *
+ * are equivalent except the former does not modify the clock hardware
+ * in any way.
  *
  * Returns rounded clock rate in Hz, or negative errno.
  */
@@ -471,19 +485,6 @@ static inline void clk_disable_unprepare(struct clk *clk)
 	clk_unprepare(clk);
 }
 
-/**
- * clk_add_alias - add a new clock alias
- * @alias: name for clock alias
- * @alias_dev_name: device name
- * @id: platform specific clock name
- * @dev: device
- *
- * Allows using generic clock names for drivers by adding a new alias.
- * Assumes clkdev, see clkdev.h for more info.
- */
-int clk_add_alias(const char *alias, const char *alias_dev_name, char *id,
-			struct device *dev);
-
 struct device_node;
 struct of_phandle_args;
 
@@ -492,12 +493,12 @@ struct clk *of_clk_get(struct device_node *np, int index);
 struct clk *of_clk_get_by_name(struct device_node *np, const char *name);
 struct clk *of_clk_get_from_provider(struct of_phandle_args *clkspec);
 #else
-static inline struct clk *of_clk_get(struct device_node *np __maybe_unused, int index __maybe_unused)
+static inline struct clk *of_clk_get(struct device_node *np, int index)
 {
 	return ERR_PTR(-ENOENT);
 }
-static inline struct clk *of_clk_get_by_name(struct device_node *np __maybe_unused,
-					     const char *name __maybe_unused)
+static inline struct clk *of_clk_get_by_name(struct device_node *np,
+					     const char *name)
 {
 	return ERR_PTR(-ENOENT);
 }

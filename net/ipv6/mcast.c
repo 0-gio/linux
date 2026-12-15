@@ -888,9 +888,6 @@ int ipv6_dev_mc_inc(struct net_device *dev, const struct in6_addr *addr)
 		return -ENOMEM;
 	}
 
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-	mc->mca_osfmode = MCAST_INCLUDE;
-#endif
 	mc->next = idev->mc_list;
 	idev->mc_list = mc;
 
@@ -1647,8 +1644,8 @@ static void mld_sendpack(struct sk_buff *skb)
 	payload_len = skb->len;
 
 	err = NF_HOOK(NFPROTO_IPV6, NF_INET_LOCAL_OUT,
-		      net->ipv6.igmp_sk, skb, NULL, skb->dev,
-		      dst_output_sk);
+		      net, net->ipv6.igmp_sk, skb, NULL, skb->dev,
+		      dst_output);
 out:
 	if (!err) {
 		ICMP6MSGOUT_INC_STATS(net, idev, ICMPV6_MLD2_REPORT);
@@ -1903,9 +1900,6 @@ static void mld_send_cr(struct inet6_dev *idev)
 	/* change recs */
 	for (pmc = idev->mc_list; pmc; pmc = pmc->next) {
 		spin_lock_bh(&pmc->mca_lock);
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-		if ( pmc->mca_osfmode == pmc->mca_sfmode ) {
-#endif
 		if (pmc->mca_sfcount[MCAST_EXCLUDE]) {
 			type = MLD2_BLOCK_OLD_SOURCES;
 			dtype = MLD2_ALLOW_NEW_SOURCES;
@@ -1915,29 +1909,15 @@ static void mld_send_cr(struct inet6_dev *idev)
 		}
 		skb = add_grec(skb, pmc, type, 0, 0, 0);
 		skb = add_grec(skb, pmc, dtype, 0, 1, 0);	/* deleted sources */
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-		}
-#endif
 
 		/* filter mode changes */
 		if (pmc->mca_crcount) {
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-			if ( pmc->mca_osfmode != pmc->mca_sfmode ) {
-#endif
 			if (pmc->mca_sfmode == MCAST_EXCLUDE)
 				type = MLD2_CHANGE_TO_EXCLUDE;
 			else
 				type = MLD2_CHANGE_TO_INCLUDE;
 			skb = add_grec(skb, pmc, type, 0, 0, 0);
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-			}
-#endif
 			pmc->mca_crcount--;
-#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
-			if ( pmc->mca_crcount == 0 ) {
-				pmc->mca_osfmode = pmc->mca_sfmode;
-			}
-#endif
 		}
 		spin_unlock_bh(&pmc->mca_lock);
 	}
@@ -2026,8 +2006,9 @@ static void igmp6_send(struct in6_addr *addr, struct net_device *dev, int type)
 	}
 
 	skb_dst_set(skb, dst);
-	err = NF_HOOK(NFPROTO_IPV6, NF_INET_LOCAL_OUT, sk, skb,
-		      NULL, skb->dev, dst_output_sk);
+	err = NF_HOOK(NFPROTO_IPV6, NF_INET_LOCAL_OUT,
+		      net, sk, skb, NULL, skb->dev,
+		      dst_output);
 out:
 	if (!err) {
 		ICMP6MSGOUT_INC_STATS(net, idev, type);

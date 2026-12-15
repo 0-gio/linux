@@ -36,10 +36,12 @@
 #include <linux/irq.h>
 
 #include <asm/mach_avm.h>
-#include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
+#include <asm/avm_enh/avm_fiq_groups.h>
+#include <mach/avm_gic_smc.h>
+#include <linux/qcom_scm.h>
 #include <linux/irqchip/arm-gic.h>
 
 #include <linux/string.h>
@@ -53,22 +55,8 @@
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
-#include <mach/avm_gic_smc.h>
-#include <linux/qcom_scm.h>
 #include <asm/avm_enh/avm_tz.h>
-
-#define avm_secmon_fiqhandler_install(r) (avm_tz_disable_fiq_handling_in_linux(&r))
-#define avm_secmon_fiqhandler_uninstall(r) (avm_tz_enable_fiq_handling_in_linux(&r))
-
 uint32_t version, modified;
-#else
-#include "../../../../../shared/opensource/include/bcm963xx/63138_intr.h"
-
-unsigned int avm_secmon_fiqhandler_prepare(void);
-void avm_secmon_fiqhandler_cleanup(unsigned int mvbar);
-
-#define avm_secmon_fiqhandler_install(r) (r = avm_secmon_fiqhandler_prepare())
-#define avm_secmon_fiqhandler_uninstall(r) (avm_secmon_fiqhandler_cleanup(r))
 #endif
 
 #define FASTIRQ_HANDLED         1
@@ -191,7 +179,7 @@ static char *fill_fiq_stat(char *txt, int txt_len, struct _fiq_stat *pgstat, uns
     do_div(l_avg, cnt);
     l_avg_us = CLK_TO_USEC((unsigned long)l_avg);
 
-    snprintf(txt, txt_len, "consum:min %6lu max %6lu avg %6lu dt:min %6lu max %6lu avg %6lu us",
+    snprintf(txt, txt_len, "\n - consum:min %6lu max %6lu avg %6lu dt:min %6lu max %6lu avg %6lu us",
                             CLK_TO_USEC(gstat.consumption_min), CLK_TO_USEC(gstat.consumption_max),
                             c_avg_us,
                             CLK_TO_USEC(gstat.dtrigger_min), CLK_TO_USEC(gstat.dtrigger_max),
@@ -314,8 +302,9 @@ int avm_request_fiq_on(int cpu, unsigned int irq, avm_fiq_cb_t handler, unsigned
 {
 	struct irq_desc *irq_desc = 0;
     avm_fiq_registration_entry_t *reg_entry;
-    int ret = 0, cpumask, mode;
+    int ret = 0, cpumask;
 #ifdef CONFIG_AVM_FASTIRQ_TZ
+    uint32_t version, modified;
     if(avm_get_tz_version(&version, &modified)){
         printk(KERN_ERR"%s warning fiq not supported - update urloader\n", __func__);
         return -EINVAL;
@@ -391,20 +380,15 @@ int avm_request_fiq_on(int cpu, unsigned int irq, avm_fiq_cb_t handler, unsigned
         (void)strncpy(reg_entry->name, devname, MAX_FIQ_NAME_SIZE);
         reg_entry->name[MAX_FIQ_NAME_SIZE] = '\0';
     }
-
-    mode = 0;
-    if(fiqflags & FIQ_EDGE) {
-      mode |= 2;
-    }
-    if(fiqflags & FIQ_1_N) {
-       mode |= 1;
-    }
-
-    avm_gic_fiq_setup(irq, cpumask, 0x40, mode, 0x00);
-
+    if(fiqflags & FIQ_EDGE){
+      avm_gic_fiq_setup(irq, cpumask, FIQ_PRIO_USER, 0x02, 0x00);
+   }
+   else{
+      avm_gic_fiq_setup(irq, cpumask, FIQ_PRIO_USER, 0x00, 0x00);
+   }
 request_exit:
-    mutex_unlock(&avm_fiq_lock);
-    return ret;
+   mutex_unlock(&avm_fiq_lock);
+   return ret;
 }
 EXPORT_SYMBOL(avm_request_fiq_on);
 
@@ -516,7 +500,7 @@ void avm_secmon_fiqhandler_cleanup(unsigned int mvbar);
 static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr, unsigned int userRef) {
     unsigned int mvbar = 0;
 //    unsigned long restore_PMR = 0;
-//    unsigned int cpu = raw_smp_processor_id();
+    unsigned int cpu = smp_processor_id();
 
     intNr = intNr & ~0x1c00;
 
@@ -529,10 +513,7 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 #endif/*--- #if defined(FIQ_STATISTIC) ---*/
           atomic_set(&reg_entry->busy, 1);
           if(likely(intNr < AVM_IRQ_MESSAGING_START)) {
-             /*--- Watchdog- und Sync-Trigger Handling (0x10 bzw. 0x00) beim Backtrace aussparen ---*/
-             if (get_ICDIPR(intNr, IS_ATOMIC) > FIQ_PRIO_WATCHDOG) {
-                set_fiq_regs(regs);
-             }
+             set_fiq_regs(regs);
           }
           atomic_inc(&reg_entry->count);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
@@ -546,14 +527,16 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
              {
                 __this_cpu_write(fiq_fiq_preemptions, (__this_cpu_read(fiq_fiq_preemptions) + 1));
              }
-
-#ifdef CONFIG_AVM_FASTIRQ_TZ
-             if (version >= 50000000/*50002000*/) // alte Trustzone ==> keine FIQ Preemption!
-#endif
+             if(intNr == AVM_IRQ_WD)
+             {
+                /* disable target routing */
+                set_ICDIPTR(AVM_IRQ_WD, get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) & ~(1 << cpu), IS_ATOMIC);
+             }
+             if (!(version <= 50100)) // alte Trustzone ==> keine FIQ Preemption!
              {
                 if( (__this_cpu_read(recursion_depth) - 1) == 0 )
                 {
-                   avm_secmon_fiqhandler_install(mvbar);
+                   mvbar = avm_secmon_fiqhandler_prepare();
                 }
                 if(!(intNr == AVM_IRQ_WD))
                    local_fiq_enable();
@@ -561,16 +544,19 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 
              (reg_entry->fiq_handler)((int)intNr, reg_entry->ref);
 
-#ifdef CONFIG_AVM_FASTIRQ_TZ
-             if (version >= 50000000) // alte Trustzone ==> keine FIQ Preemption!
-#endif
+             if (!(version <= 50100)) // alte Trustzone ==> keine FIQ Preemption!
              {
                 if(!(intNr == AVM_IRQ_WD))
                    local_fiq_disable();
                 if( (__this_cpu_read(recursion_depth) - 1) == 0 )
                 {
-                   avm_secmon_fiqhandler_uninstall(mvbar);
+                   avm_secmon_fiqhandler_cleanup(mvbar);
                 }
+             }
+             if(intNr == AVM_IRQ_WD)
+             {
+                /* enable target routing */
+                set_ICDIPTR(AVM_IRQ_WD, get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) | (1 << cpu), IS_ATOMIC);
              }
              __this_cpu_write(recursion_depth, (__this_cpu_read(recursion_depth) - 1));
           }
@@ -591,15 +577,11 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 	      /*--- avm_gic_fiq_raise_irq(intNr); ---*/
       }
    } else {
-        if(intNr <= 15) {
+        if(intNr < 1020) {
             dsb();
             printk(KERN_ERR"%s: inval IPI irq=%u\n", __func__, intNr);
             /*--- writel_relaxed( ((1 << ((intNr >> 10) & 0x7)) << 16) | (1 << 15) | (intNr & 0xF), DIST_BASE + GIC_DIST_SOFTINT ); ---*/
         } else {
-            // 1023 is the spurious interrupt number
-            if (intNr != 1023 && intNr != 1022) {
-                printk(KERN_ERR"%s: invalid firq=%u\n", __func__, intNr);
-            }
             __this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
 	}
    }
@@ -608,11 +590,6 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 /*------------------------------------------------------------------------------------------*/
 
 /* Initialisierung */
-
-#ifdef CONFIG_AVM_FASTIRQ_TZ
-extern void *jump_into_linux;
-extern void *avm_fiqhandler_regsave;
-#endif
 
 int avm_fiq_setup(void)
 {
@@ -669,8 +646,7 @@ int avm_fiq_setup(void)
 	avm_set_fiq_handler(avm_fiq_handler, &avm_fiq_handler_end - (unsigned char *)avm_fiq_handler);
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
-        avm_tz_set_fiq_handler(&jump_into_linux, virt_to_phys(&avm_fiqhandler_regsave));
-	on_each_cpu(avm_tz_enable_fiq_handling_in_linux, (void *) 0, 1);
+	on_each_cpu(setup_avm_fiq_tz, (void *) 0, 1);
 	if(modified){
 			printk("[AVM_FIQ] (Version %s)(TZ %dM)\n", "1.0", version);
 	}
@@ -768,7 +744,6 @@ static void avm_fiq_setup_helper(void *handler)
    *stackStart   = (unsigned int)registrationStart;
 
     taskStructStart->stack = __get_cpu_var(avm_fiq_stack); /*--- taskStruct enthaelt pointer auf stack-page! ---*/
-
     set_fiq_banked(stackStart, avm_gic_fiq_cpu_base(), registrationStart, avm_fiq_high_level_handler);
     avm_fiq_stack_array[CPU_NR] = stackStart;
     avm_fiq_registrations[CPU_NR] = registrationStart;
@@ -776,14 +751,11 @@ static void avm_fiq_setup_helper(void *handler)
 
 static void avm_set_fiq_handler(void *start, unsigned int length)
 {
-   /**
-    * FIQ location is at the end of the exception vector table (0x1C).
-    * If the FIQ handler code is placed directly at the end of the vector table,
-    * no branch is required - the code can execute directly from 0x1C.
-   */
    memcpy(vectors_page + 0x1c, start, length);
 
-   flush_icache_range((unsigned long)vectors_page + 0x1c, (unsigned long)vectors_page + 0x1c + length);
+   flush_icache_range(0xffff001c, 0xffff001c + length);
+   if (!vectors_high())
+      flush_icache_range(0x1c, 0x1c + length);
 }
 /*--------------------------------------------------------------------------------*\
  * DAKOTA hat Virtualisierungseinheit (Broadcom leider nicht)

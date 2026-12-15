@@ -40,19 +40,11 @@
 #include "vlan.h"
 #include "vlanproc.h"
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 #define DRV_VERSION "1.8"
 
 /* Global VLAN variables */
 
 int vlan_net_id __read_mostly;
-
-#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
-int vlan_dev_set_nfmark_to_priority(char *, int);
-#endif
 
 const char vlan_fullname[] = "802.1Q VLAN Support";
 const char vlan_version[] = DRV_VERSION;
@@ -129,112 +121,6 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 	/* Get rid of the vlan's reference to real_dev */
 	dev_put(real_dev);
 }
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-struct net_device_stats *vlan_dev_get_stats(struct net_device *dev)
-{
-	return &(dev->stats);
-}
-static inline BlogStats_t *vlan_dev_get_bstats(struct net_device *dev)
-{
-	return &(vlan_dev_priv(dev)->bstats);
-}
-static inline struct net_device_stats *vlan_dev_get_cstats(struct net_device *dev)
-{
-	return &(vlan_dev_priv(dev)->cstats);
-}
-
-struct net_device_stats * vlan_dev_collect_stats(struct net_device * dev_p)
-{
-	BlogStats_t bStats;
-	BlogStats_t * bStats_p;
-	struct net_device_stats *dStats_p;
-	struct net_device_stats *cStats_p;
-
-	if ( dev_p == (struct net_device *)NULL )
-		return (struct net_device_stats *)NULL;
-
-	dStats_p = vlan_dev_get_stats(dev_p);
-	cStats_p = vlan_dev_get_cstats(dev_p);
-	bStats_p = vlan_dev_get_bstats(dev_p);
-
-	memset(&bStats, 0, sizeof(BlogStats_t));
-
-	blog_lock();
-	blog_notify(FETCH_NETIF_STATS, (void*)dev_p,
-				(unsigned long)&bStats, BLOG_PARAM2_NO_CLEAR);
-	blog_unlock();
-
-	memcpy( cStats_p, dStats_p, sizeof(struct net_device_stats) );
-	cStats_p->rx_packets += ( bStats.rx_packets + bStats_p->rx_packets );
-	cStats_p->tx_packets += ( bStats.tx_packets + bStats_p->tx_packets );
-
-	/* set byte counts to 0 if the bstat packet counts are non 0 and the
-		octet counts are 0 */
-	if ( ((bStats.rx_bytes + bStats_p->rx_bytes) == 0) &&
-		  ((bStats.rx_packets + bStats_p->rx_packets) > 0) )
-	{
-		cStats_p->rx_bytes = 0;
-	}
-	else
-	{
-		cStats_p->rx_bytes   += ( bStats.rx_bytes   + bStats_p->rx_bytes );
-	}
-
-	if ( ((bStats.tx_bytes + bStats_p->tx_bytes) == 0) &&
-		  ((bStats.tx_packets + bStats_p->tx_packets) > 0) )
-	{
-		cStats_p->tx_bytes = 0;
-	}
-	else
-	{
-		cStats_p->tx_bytes   += ( bStats.tx_bytes   + bStats_p->tx_bytes );
-	}
-	cStats_p->multicast  += ( bStats.multicast  + bStats_p->multicast );
-
-	return cStats_p;
-}
-
-void vlan_dev_update_stats(struct net_device * dev_p, BlogStats_t *blogStats_p)
-{
-	BlogStats_t * bStats_p;
-
-	if ( dev_p == (struct net_device *)NULL )
-		return;
-	bStats_p = vlan_dev_get_bstats(dev_p);
-
-	bStats_p->rx_packets += blogStats_p->rx_packets;
-	bStats_p->tx_packets += blogStats_p->tx_packets;
-	bStats_p->rx_bytes   += blogStats_p->rx_bytes;
-	bStats_p->tx_bytes   += blogStats_p->tx_bytes;
-	bStats_p->multicast  += blogStats_p->multicast;
-	return;
-}
-
-void vlan_dev_clear_stats(struct net_device * dev_p)
-{
-	BlogStats_t * bStats_p;
-	struct net_device_stats *dStats_p;
-	struct net_device_stats *cStats_p;
-
-	if ( dev_p == (struct net_device *)NULL )
-		return;
-
-	dStats_p = vlan_dev_get_stats(dev_p);
-	cStats_p = vlan_dev_get_cstats(dev_p); 
-	bStats_p = vlan_dev_get_bstats(dev_p);
-
-	blog_lock();
-	blog_notify(FETCH_NETIF_STATS, (void*)dev_p, 0, BLOG_PARAM2_DO_CLEAR);
-	blog_unlock();
-
-	memset(bStats_p, 0, sizeof(BlogStats_t));
-	memset(dStats_p, 0, sizeof(struct net_device_stats));
-	memset(cStats_p, 0, sizeof(struct net_device_stats));
-
-	return;
-}
-#endif //CONFIG_BLOG
 
 int vlan_check_real_dev(struct net_device *real_dev,
 			__be16 protocol, u16 vlan_id)
@@ -369,11 +255,6 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 
 	if (new_dev == NULL)
 		return -ENOBUFS;
-
-#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
-    /* If real device is a hardware switch port, the vlan device must also be */
-    new_dev->priv_flags |= real_dev->priv_flags;
-#endif
 
 	dev_net_set(new_dev, net);
 	/* need 4 bytes for extra VLAN header info,
@@ -672,13 +553,6 @@ static int vlan_ioctl_handler(struct net *net, void __user *arg)
 						   args.vlan_qos);
 		break;
 
-#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
-	case SET_VLAN_NFMARK_TO_PRIORITY_CMD:
-		err = vlan_dev_set_nfmark_to_priority(args.device1,
-						   args.u.nfmark_to_priority);
-		break;
-#endif  
-
 	case SET_VLAN_FLAG_CMD:
 		err = -EPERM;
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
@@ -744,6 +618,92 @@ out:
 	return err;
 }
 
+static struct sk_buff **vlan_gro_receive(struct sk_buff **head,
+					 struct sk_buff *skb)
+{
+	struct sk_buff *p, **pp = NULL;
+	struct vlan_hdr *vhdr;
+	unsigned int hlen, off_vlan;
+	const struct packet_offload *ptype;
+	__be16 type;
+	int flush = 1;
+
+	off_vlan = skb_gro_offset(skb);
+	hlen = off_vlan + sizeof(*vhdr);
+	vhdr = skb_gro_header_fast(skb, off_vlan);
+	if (skb_gro_header_hard(skb, hlen)) {
+		vhdr = skb_gro_header_slow(skb, hlen, off_vlan);
+		if (unlikely(!vhdr))
+			goto out;
+	}
+
+	type = vhdr->h_vlan_encapsulated_proto;
+
+	rcu_read_lock();
+	ptype = gro_find_receive_by_type(type);
+	if (!ptype)
+		goto out_unlock;
+
+	flush = 0;
+
+	for (p = *head; p; p = p->next) {
+		struct vlan_hdr *vhdr2;
+
+		if (!NAPI_GRO_CB(p)->same_flow)
+			continue;
+
+		vhdr2 = (struct vlan_hdr *)(p->data + off_vlan);
+		if (compare_vlan_header(vhdr, vhdr2))
+			NAPI_GRO_CB(p)->same_flow = 0;
+	}
+
+	skb_gro_pull(skb, sizeof(*vhdr));
+	skb_gro_postpull_rcsum(skb, vhdr, sizeof(*vhdr));
+	pp = call_gro_receive(ptype->callbacks.gro_receive, head, skb);
+
+out_unlock:
+	rcu_read_unlock();
+out:
+	NAPI_GRO_CB(skb)->flush |= flush;
+
+	return pp;
+}
+
+static int vlan_gro_complete(struct sk_buff *skb, int nhoff)
+{
+	struct vlan_hdr *vhdr = (struct vlan_hdr *)(skb->data + nhoff);
+	__be16 type = vhdr->h_vlan_encapsulated_proto;
+	struct packet_offload *ptype;
+	int err = -ENOENT;
+
+	rcu_read_lock();
+	ptype = gro_find_complete_by_type(type);
+	if (ptype)
+		err = ptype->callbacks.gro_complete(skb, nhoff + sizeof(*vhdr));
+
+	rcu_read_unlock();
+	return err;
+}
+
+static struct packet_offload vlan_packet_offloads[] __read_mostly = {
+	{
+		.type = cpu_to_be16(ETH_P_8021Q),
+		.priority = 10,
+		.callbacks = {
+			.gro_receive = vlan_gro_receive,
+			.gro_complete = vlan_gro_complete,
+		},
+	},
+	{
+		.type = cpu_to_be16(ETH_P_8021AD),
+		.priority = 10,
+		.callbacks = {
+			.gro_receive = vlan_gro_receive,
+			.gro_complete = vlan_gro_complete,
+		},
+	},
+};
+
 static int __net_init vlan_init_net(struct net *net)
 {
 	struct vlan_net *vn = net_generic(net, vlan_net_id);
@@ -771,6 +731,7 @@ static struct pernet_operations vlan_net_ops = {
 static int __init vlan_proto_init(void)
 {
 	int err;
+	unsigned int i;
 
 	pr_info("%s v%s\n", vlan_fullname, vlan_version);
 
@@ -794,6 +755,9 @@ static int __init vlan_proto_init(void)
 	if (err < 0)
 		goto err5;
 
+	for (i = 0; i < ARRAY_SIZE(vlan_packet_offloads); i++)
+		dev_add_offload(&vlan_packet_offloads[i]);
+
 	vlan_ioctl_set(vlan_ioctl_handler);
 	return 0;
 
@@ -811,7 +775,13 @@ err0:
 
 static void __exit vlan_cleanup_module(void)
 {
+	unsigned int i;
+
 	vlan_ioctl_set(NULL);
+
+	for (i = 0; i < ARRAY_SIZE(vlan_packet_offloads); i++)
+		dev_remove_offload(&vlan_packet_offloads[i]);
+
 	vlan_netlink_fini();
 
 	unregister_netdevice_notifier(&vlan_notifier_block);

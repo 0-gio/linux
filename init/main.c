@@ -88,14 +88,16 @@
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
 
+#ifdef CONFIG_QCA_NMI_RESERVE
+#include <avm_atheros.h>
+#include <asm/tlbmisc.h>
+#endif
+
 static int kernel_init(void *);
 
 extern void init_IRQ(void);
 extern void fork_init(void);
 extern void radix_tree_init(void);
-#if defined(CONFIG_BCM_KF_LOG)
-extern void bcmLog_init(void);
-#endif
 #ifndef CONFIG_DEBUG_RODATA
 static inline void mark_rodata_ro(void) { }
 #endif
@@ -238,7 +240,8 @@ static int __init loglevel(char *str)
 early_param("loglevel", loglevel);
 
 /* Change NUL term back to "=", to make "param" the whole string. */
-static int __init repair_env_string(char *param, char *val, const char *unused)
+static int __init repair_env_string(char *param, char *val,
+				    const char *unused, void *arg)
 {
 	if (val) {
 		/* param=val or param="val"? */
@@ -255,14 +258,15 @@ static int __init repair_env_string(char *param, char *val, const char *unused)
 }
 
 /* Anything after -- gets handed straight to init. */
-static int __init set_init_arg(char *param, char *val, const char *unused)
+static int __init set_init_arg(char *param, char *val,
+			       const char *unused, void *arg)
 {
 	unsigned int i;
 
 	if (panic_later)
 		return 0;
 
-	repair_env_string(param, val, unused);
+	repair_env_string(param, val, unused, NULL);
 
 	for (i = 0; argv_init[i]; i++) {
 		if (i == MAX_INIT_ARGS) {
@@ -279,9 +283,10 @@ static int __init set_init_arg(char *param, char *val, const char *unused)
  * Unknown boot options get handed to init, unless they look like
  * unused parameters (modprobe will find them in /proc/cmdline).
  */
-static int __init unknown_bootoption(char *param, char *val, const char *unused)
+static int __init unknown_bootoption(char *param, char *val,
+				     const char *unused, void *arg)
 {
-	repair_env_string(param, val, unused);
+	repair_env_string(param, val, unused, NULL);
 
 	/* Handle obsolete-style parameters */
 	if (obsolete_checksetup(param))
@@ -355,6 +360,29 @@ static inline void setup_nr_cpu_ids(void) { }
 static inline void smp_prepare_cpus(unsigned int maxcpus) { }
 #endif
 
+#ifdef CONFIG_MANGLE_BOOTARGS
+static void __init mangle_bootargs(char *command_line)
+{
+	char *rootdev;
+	char *rootfs;
+
+	rootdev = strstr(command_line, "root=/dev/mtdblock");
+
+	if (rootdev)
+		strncpy(rootdev, "mangled_rootblock=", 18);
+
+	rootfs = strstr(command_line, "rootfstype");
+
+	if (rootfs)
+		strncpy(rootfs, "mangled_fs", 10);
+
+}
+#else
+static void __init mangle_bootargs(char *command_line)
+{
+}
+#endif
+
 /*
  * We need to store the untouched command line for future reference.
  * We also need to store the touched command line since the parameter
@@ -413,7 +441,8 @@ static noinline void __init_refok rest_init(void)
 }
 
 /* Check for early params. */
-static int __init do_early_param(char *param, char *val, const char *unused)
+static int __init do_early_param(char *param, char *val,
+				 const char *unused, void *arg)
 {
 	const struct obs_kernel_param *p;
 
@@ -432,7 +461,8 @@ static int __init do_early_param(char *param, char *val, const char *unused)
 
 void __init parse_early_options(char *cmdline)
 {
-	parse_args("early options", cmdline, NULL, 0, 0, 0, do_early_param);
+	parse_args("early options", cmdline, NULL, 0, 0, 0, NULL,
+		   do_early_param);
 }
 
 /* Arch code calls this early on, or if not, just before other parsing. */
@@ -468,11 +498,131 @@ void __init __weak smp_setup_processor_id(void)
 {
 }
 
-#if THREAD_SIZE >= PAGE_SIZE
+# if THREAD_SIZE >= PAGE_SIZE
 void __init __weak thread_info_cache_init(void)
 {
 }
 #endif
+
+#ifdef CONFIG_QCA_NMI_RESERVE
+/*
+ * WARNING:
+ *	This will turn off memory mapped SPI flash access.
+ */
+
+#define ENTRY_LO_MASK		(~((1ul << 26) - 1))
+#define ENTRY_LO_V		0x2
+#define ENTRY_LO_G		0x1
+#define ENTRY_LO_C(x)		(((x) & CONF_CM_CMASK) << 2)
+
+extern void local_flush_tlb_all(void);
+extern void except_vec_nmi(void);
+
+static void *nmi_reserve;
+
+static __init bool use_nmi_relocation(void) {
+	int ret;
+	u32 relocation;
+
+	ret = of_property_read_u32(of_root, "nmi-relocation", &relocation);
+
+	if (ret != 0) {
+		return false;
+	}
+
+	return relocation == 1;
+}
+
+static __init int copy_nmi_trampoline(void)
+{
+	mm_segment_t old_fs;
+	extern char except_vec_nmi_end;
+
+	if (!nmi_reserve)
+		return -1;
+
+	memset(nmi_reserve, 0, PAGE_SIZE);
+
+	memcpy(nmi_reserve, except_vec_nmi,
+		&except_vec_nmi_end - (char *)except_vec_nmi);
+
+	old_fs = get_fs();	/* refer load_module() */
+	set_fs(KERNEL_DS);
+
+	/*
+	 * This might not be needed as the region is marked as
+	 * CONF_CM_UNCACHED. Better safe than sorry! (if that gets changed)
+	 */
+	local_flush_icache_range((unsigned long)nmi_reserve, (unsigned long)nmi_reserve + 256);
+	local_flush_data_cache_page(nmi_reserve);
+
+	set_fs(old_fs);
+
+	pr_info("[nmi] %s done\n", __func__);
+
+	return 0;
+}
+
+static __init void nmi_reserve_memory(void)
+{
+	unsigned long pa, lo0;
+
+	nmi_reserve = vmalloc(PAGE_SIZE);
+
+	if (!nmi_reserve) {
+		pr_err("[nmi] %s: ENOMEM\n", __func__);
+		return;
+	}
+
+	if ((u32)nmi_reserve != (u32)VMALLOC_START) {
+		pr_err("[nmi] %s: NMI handler reserve area (%p) != %p\n",
+			__func__, nmi_reserve, (void*)VMALLOC_START);
+		vfree(nmi_reserve);
+		nmi_reserve = NULL;
+		return;
+	}
+
+	/*
+	 * When the CPU receives the NMI, it uses the reset TLB.
+	 * Hence the 'vmalloc' mapping would not be available
+	 * temporarily. Hence, wire that TLB entry
+	 */
+	pa = virt_to_phys(nmi_reserve);
+
+	lo0 = (pa >> 12) << 6;		// PFN
+	lo0 &= ~ENTRY_LO_MASK;
+
+	lo0 |= ENTRY_LO_V | ENTRY_LO_G;
+
+	lo0 |= ENTRY_LO_C(CONF_CM_UNCACHED);	// Caching attributes
+
+	/*
+	 * TLB could already have the mapping for VMALLOC_START. Ideally, only
+	 * that entry should be removed, but don't have the patience to figure
+	 * it out :( And, since this is a one time operation during early boot,
+	 * cleaning everything should be ok.
+	 */
+	local_flush_tlb_all();
+
+	add_wired_entry(lo0, lo0, (unsigned long)nmi_reserve, PM_4K);
+
+	pr_info("[nmi] VA:PA %p:%p wired at entry 0x%x\n",
+		nmi_reserve, (void*)pa, read_c0_wired());
+}
+
+/*
+ * Probably should use 'board_nmi_handler_setup', but this works
+ */
+late_initcall(copy_nmi_trampoline);
+
+#if !defined(CONFIG_MTD_ATH_FLASH)
+void ath_spi_disable_mm(void) {
+	ath_reg_wr_nf(ATH_SPI_FS, 1);
+}
+#endif
+
+#endif /* CONFIG_QCA_NMI_RESERVE */
+
 
 /*
  * Set up kernel memory allocators
@@ -489,6 +639,13 @@ static void __init mm_init(void)
 	percpu_init_late();
 	pgtable_init();
 	vmalloc_init();
+#ifdef CONFIG_QCA_NMI_RESERVE
+	if (use_nmi_relocation()) {
+		// Enable SPI soft access (and in turn disable memory mapped spi)
+		ath_spi_disable_mm();
+		nmi_reserve_memory();
+	}
+#endif
 	ioremap_huge_init();
 }
 
@@ -525,6 +682,7 @@ asmlinkage __visible void __init start_kernel(void)
 	pr_notice("%s", linux_banner);
 	setup_arch(&command_line);
 	mm_init_cpumask(&init_mm);
+	mangle_bootargs(command_line);
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
 	setup_per_cpu_areas();
@@ -538,10 +696,10 @@ asmlinkage __visible void __init start_kernel(void)
 	after_dashes = parse_args("Booting kernel",
 				  static_command_line, __start___param,
 				  __stop___param - __start___param,
-				  -1, -1, &unknown_bootoption);
+				  -1, -1, NULL, &unknown_bootoption);
 	if (!IS_ERR_OR_NULL(after_dashes))
 		parse_args("Setting init args", after_dashes, NULL, 0, -1, -1,
-			   set_init_arg);
+			   NULL, set_init_arg);
 
 	jump_label_init();
 
@@ -654,7 +812,7 @@ asmlinkage __visible void __init start_kernel(void)
 	key_init();
 	security_init();
 	dbg_late_init();
-	vfs_caches_init(totalram_pages);
+	vfs_caches_init();
 	signals_init();
 	/* rootfs populating might need page-writeback */
 	page_writeback_init();
@@ -676,9 +834,7 @@ asmlinkage __visible void __init start_kernel(void)
 	}
 
 	ftrace_init();
-#if defined(CONFIG_BCM_KF_LOG) && defined(CONFIG_BCM_LOG)
-	bcmLog_init();
-#endif
+
 	/* Do the rest non-__init'ed, we're now alive */
 	rest_init();
 }
@@ -853,7 +1009,7 @@ static void __init do_initcall_level(int level)
 		   initcall_command_line, __start___param,
 		   __stop___param - __start___param,
 		   level, level,
-		   &repair_env_string);
+		   NULL, &repair_env_string);
 
 	for (fn = initcall_levels[level]; fn < initcall_levels[level+1]; fn++)
 		do_one_initcall(*fn);
@@ -877,7 +1033,6 @@ static void __init do_initcalls(void)
 static void __init do_basic_setup(void)
 {
 	cpuset_init_smp();
-	usermodehelper_init();
 	shmem_init();
 	driver_init();
 	init_irq_proc();
@@ -965,7 +1120,8 @@ static int __ref kernel_init(void *unused)
 		panic("Requested init %s failed (error %d).",
 		      execute_command, ret);
 	}
-	if (!try_to_run_init_process("/sbin/init") ||
+	if (!try_to_run_init_process("/etc/preinit") ||
+	    !try_to_run_init_process("/sbin/init") ||
 	    !try_to_run_init_process("/etc/init") ||
 	    !try_to_run_init_process("/bin/init") ||
 	    !try_to_run_init_process("/bin/sh"))
@@ -1003,6 +1159,8 @@ static noinline void __init kernel_init_freeable(void)
 
 	smp_init();
 	sched_init_smp();
+
+	page_alloc_init_late();
 
 	do_basic_setup();
 

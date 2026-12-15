@@ -46,7 +46,7 @@ static __inline__ void unix_get_peersec_dgram(struct socket *sock, struct scm_co
 	security_socket_getpeersec_dgram(sock, NULL, &scm->secid);
 }
 #else
-static __inline__ void unix_get_peersec_dgram(struct socket *sock __maybe_unused, struct scm_cookie *scm __maybe_unused)
+static __inline__ void unix_get_peersec_dgram(struct socket *sock, struct scm_cookie *scm)
 { }
 #endif /* CONFIG_SECURITY_NETWORK */
 
@@ -73,7 +73,7 @@ static __inline__ void scm_destroy(struct scm_cookie *scm)
 }
 
 static __inline__ int scm_send(struct socket *sock, struct msghdr *msg,
-			       struct scm_cookie *scm, bool forcecreds __maybe_unused)
+			       struct scm_cookie *scm, bool forcecreds)
 {
 	memset(scm, 0, sizeof(*scm));
 	scm->creds.uid = INVALID_UID;
@@ -103,13 +103,12 @@ static inline void scm_passec(struct socket *sock, struct msghdr *msg, struct sc
 	}
 }
 #else
-static inline void scm_passec(struct socket *sock __maybe_unused, struct msghdr *msg __maybe_unused, struct scm_cookie *scm __maybe_unused)
+static inline void scm_passec(struct socket *sock, struct msghdr *msg, struct scm_cookie *scm)
 { }
 #endif /* CONFIG_SECURITY_NETWORK */
 
 static __inline__ void scm_recv(struct socket *sock, struct msghdr *msg,
-				struct scm_cookie *scm,
-				int flags __maybe_unused)
+				struct scm_cookie *scm, int flags)
 {
 	if (!msg->msg_control) {
 		if (test_bit(SOCK_PASSCRED, &sock->flags) || scm->fp)

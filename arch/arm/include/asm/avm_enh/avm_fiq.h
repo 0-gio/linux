@@ -23,7 +23,6 @@
 #define FIQ_EDGE    (0x1 << 0)
 #define FIQ_CPUMASK (0x1 << 1)
 #define FIQ_HWIRQ   (0x1 << 2)
-#define FIQ_1_N     (0x1 << 3)
 
 #ifndef CLIENT_FIQ_PRIO
 #define CLIENT_FIQ_PRIO 0x40

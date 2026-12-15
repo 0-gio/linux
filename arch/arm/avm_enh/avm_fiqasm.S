@@ -24,7 +24,6 @@
 #include <linux/const.h>
 #include <asm/thread_info.h>
 #include <asm/page.h>
-#include <asm/cache.h>
 
 #include <asm/avm_enh/avm_gic.h>
 
@@ -40,35 +39,7 @@
 	.global avm_secmon_fiqhandler_begin
 	.global avm_secmon_fiqhandler_end
 
-	.balign L1_CACHE_BYTES
-avm_fiqhandler_regsave:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu1:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu2:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu3:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
+	.balign 32
 avm_secmon_fiqhandler_begin:
 	.long	0x00000000
 	.long	0x00000000
@@ -79,9 +50,6 @@ avm_secmon_fiqhandler_begin:
 	.long	0x00000000
 	.long	0x00000000
 	.long	0x00000000
-
-#ifndef CONFIG_ARCH_IPQ40XX
-
 #if 0
 ENTRY(avm_secmon_fiqhandler)
 
@@ -189,7 +157,6 @@ ENTRY(avm_secmon_fiqhandler_cleanup)
 	bx	lr
 ENDPROC(avm_secmon_fiqhandler_cleanup)
 
-#endif
 
 /* ===   AVM FIQ   === */
 
@@ -200,14 +167,8 @@ avm_fiq_stacks:
 	.long	0
 
 	.text
-	.global avm_fiqhandler_regsave
-#ifdef CONFIG_ARCH_IPQ40XX
-	.global jump_into_linux
-#endif
 	.global avm_fiq_handler_begin
 	.global avm_fiq_handler_end
-
-#ifndef CONFIG_ARCH_IPQ40XX
 
 /* Secmon-FIQ Transition, ab hier im FIQ-Modus
     - R0: SPSR, R0_orig in avm_secmon_fiqhandler_begin
@@ -270,55 +231,6 @@ avm_fiq_stacks:
 	ldr	r0, [r0]
 
 	//subs	pc, lr, #4
-
-#else   // #ifndef CONFIG_ARCH_IPQ40XX
-
-/* Secmon-FIQ Transition, ab hier im FIQ-Modus
-   CPU MODE: FIRQ non-secure
-   FIRQ is already Acked and stored in R2
-
-    - R0: SPSR,   R0_orig in avm_fiqhandler_regsave + (CPUNr * 64)
-    - R1: LR,     R1_orig in avm_fiqhandler_regsave + (CPUNr * 64) +4
-    - R2: FIRQ-Nr R2_orig in avm_fiqhandler_regsave + (CPUNr * 64) +8
-    - R3: Garbage R3_orig in avm_fiqhandler_regsave + (CPUNr * 64) +12
-*/
-
-
-jump_into_linux:
-
-	@ Save original lr in its position in pt_regs structure on stack
-	str	lr, [sp, #-20]
-
-	@ Restore overwritten registers
-	msr    spsr_cxsf, r0
-	mov    lr, r1
-
-	@ Get CPU number to restore, used registers
-
-	push    {r4-r5,lr}
-	mrc     p15, 0, r4, c0, c0, 5   @ Current MPIDR.
-	and     r4, r4, #0xFF           @ AFFL0 is the CPU number
-
-	@ calculate base offset for each cpu
-	@ | cpu id 0   | r0, r1, r2 |
-	@ | cpu id n+1 | r0, r1, r2 |
-	lsl     r4, r4, #L1_CACHE_SHIFT
-	ldr     r5, =avm_fiqhandler_regsave
-	add     r5, r4
-
-	@ invalidate avm_fiqhandler_regsave area for actual cpu
-	mov	r0, r5
-	add	r1, r5, #L1_CACHE_BYTES
-	bl	v7_dma_inv_range
-
-	ldr     r0, [r5]
-	ldr     r1, [r5, #4]
-	ldr     r2, [r5, #8]
-	ldr     r3, [r5, #12]
-
-	pop     {r4-r5,lr}
-
-#endif
 
 /* Initial vorbereitetes Register:
  *  - SP : Stackpointer

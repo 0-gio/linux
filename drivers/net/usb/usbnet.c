@@ -42,13 +42,13 @@
 #include <linux/mii.h>
 #include <linux/usb.h>
 #include <linux/usb/usbnet.h>
+#include <linux/usb/cdc.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
-#include <linux/nbuff.h> 
-#include <linux/blog.h>
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
 #endif
 
 #define DRIVER_VERSION		"22-Aug-2005"
@@ -328,30 +328,6 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 		return;
 	}
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
-	if(skb->clone_fc_head == NULL)
-	{
-		/* Make sure fcache does not expand the skb->data if clone_fc_head
-		 * is not set by the dongle driver's(ex:rndis_host.c, asix.c etc..)
-		 * we expect dongle/class drivers using fcache to set minumun headroom
-		 * available for all packets in an aggregated skb by calling 
-		 * skb_clone_headers_set() before calling usbnet_skb_return.
-		 *
-		 * Ex:rndis based drivers have 8 bytes spacig between 2 packets in an
-		 * aggreated skb. we can call skb_clone_ headers_set(skb, 8) in
-		 * rndis_rx_fixup();
-		 * By setting this we are telling fcache or enet driver can expand
-		 * skb->data for upto 8 bytes. This is helpful to avoid packet
-		 * copy incase of LAN VLAN's, External Switch tag's  etc..
-		 *   
-		 */
-		skb_clone_headers_set(skb, 0);
-	}
-	if (PKT_DONE == blog_sinit(skb, skb->dev, TYPE_ETH, 0, BLOG_USBPHY)) {
-		return;
-	}
-#endif
-
 	skb->protocol = eth_type_trans (skb, dev->net);
 	dev->net->stats.rx_packets++;
 	dev->net->stats.rx_bytes += skb->len;
@@ -363,11 +339,13 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	if (skb_defer_rx_timestamp(skb))
 		return;
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
-	status = netif_receive_skb(skb);
-#else
+#if defined(CONFIG_AVM_PA)
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(dev->net), skb) == AVM_PA_RX_ACCELERATED) {
+		return;
+	}
+#endif //defined(CONFIG_AVM_PA)
+
 	status = netif_rx (skb);
-#endif
 	if (status != NET_RX_SUCCESS)
 		netif_dbg(dev, rx_err, dev->net,
 			  "netif_rx status %d\n", status);
@@ -461,12 +439,18 @@ static enum skb_state defer_bh(struct usbnet *dev, struct sk_buff *skb,
 	old_state = entry->state;
 	entry->state = state;
 	__skb_unlink(skb, list);
-	spin_unlock(&list->lock);
-	spin_lock(&dev->done.lock);
+
+	/* defer_bh() is never called with list == &dev->done.
+	 * spin_lock_nested() tells lockdep that it is OK to take
+	 * dev->done.lock here with list->lock held.
+	 */
+	spin_lock_nested(&dev->done.lock, SINGLE_DEPTH_NESTING);
+
 	__skb_queue_tail(&dev->done, skb);
 	if (dev->done.qlen == 1)
 		tasklet_schedule(&dev->bh);
-	spin_unlock_irqrestore(&dev->done.lock, flags);
+	spin_unlock(&dev->done.lock);
+	spin_unlock_irqrestore(&list->lock, flags);
 	return old_state;
 }
 
@@ -487,10 +471,6 @@ void usbnet_defer_kevent (struct usbnet *dev, int work)
 }
 EXPORT_SYMBOL_GPL(usbnet_defer_kevent);
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM96838))
-int bcm_usb_hw_align_size = 1024;
-#endif
-
 /*-------------------------------------------------------------------------*/
 
 static void rx_complete (struct urb *urb);
@@ -509,26 +489,13 @@ static int rx_submit (struct usbnet *dev, struct urb *urb, gfp_t flags)
 		return -ENOLINK;
 	}
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM96838))
-	skb = __netdev_alloc_skb_ip_align(dev->net, size + bcm_usb_hw_align_size, flags);
-#else
 	skb = __netdev_alloc_skb_ip_align(dev->net, size, flags);
-#endif
-
 	if (!skb) {
 		netif_dbg(dev, rx_err, dev->net, "no rx skb\n");
 		usbnet_defer_kevent (dev, EVENT_RX_MEMORY);
 		usb_free_urb (urb);
 		return -ENOMEM;
 	}
-
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM96838))
-    {
-        unsigned int aligned_len = (unsigned int)skb->data;
-        aligned_len = bcm_usb_hw_align_size - (aligned_len & (bcm_usb_hw_align_size - 1));
-		skb_reserve(skb, aligned_len);
-    }
-#endif
 
 	entry = (struct skb_data *) skb->cb;
 	entry->urb = urb;
@@ -799,6 +766,20 @@ EXPORT_SYMBOL_GPL(usbnet_unlink_rx_urbs);
 
 /*-------------------------------------------------------------------------*/
 
+static void wait_skb_queue_empty(struct sk_buff_head *q)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&q->lock, flags);
+	while (!skb_queue_empty(q)) {
+		spin_unlock_irqrestore(&q->lock, flags);
+		schedule_timeout(msecs_to_jiffies(UNLINK_TIMEOUT_MS));
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		spin_lock_irqsave(&q->lock, flags);
+	}
+	spin_unlock_irqrestore(&q->lock, flags);
+}
+
 // precondition: never called in_interrupt
 static void usbnet_terminate_urbs(struct usbnet *dev)
 {
@@ -812,14 +793,11 @@ static void usbnet_terminate_urbs(struct usbnet *dev)
 		unlink_urbs(dev, &dev->rxq);
 
 	/* maybe wait for deletions to finish. */
-	while (!skb_queue_empty(&dev->rxq)
-		&& !skb_queue_empty(&dev->txq)
-		&& !skb_queue_empty(&dev->done)) {
-			schedule_timeout(msecs_to_jiffies(UNLINK_TIMEOUT_MS));
-			set_current_state(TASK_UNINTERRUPTIBLE);
-			netif_dbg(dev, ifdown, dev->net,
-				  "waited for %d urb completions\n", temp);
-	}
+	wait_skb_queue_empty(&dev->rxq);
+	wait_skb_queue_empty(&dev->txq);
+	wait_skb_queue_empty(&dev->done);
+	netif_dbg(dev, ifdown, dev->net,
+		  "waited for %d urb completions\n", temp);
 	set_current_state(TASK_RUNNING);
 	remove_wait_queue(&dev->wait, &wait);
 }
@@ -1343,21 +1321,6 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 	unsigned long		flags;
 	int retval;
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
-	if(skb)
-	{
-		struct sk_buff *orig_skb = skb;
-		skb = nbuff_xlate((pNBuff_t )skb);
-		if (skb == NULL)
-		{
-			dev->net->stats.tx_dropped++;
-			nbuff_free((pNBuff_t) orig_skb);
-			return NETDEV_TX_OK;
-		}
-		blog_emit( skb, net, TYPE_ETH, 0, BLOG_USBPHY );
-	}
-#endif
-
 	if (skb)
 		skb_tx_timestamp(skb);
 
@@ -1373,33 +1336,6 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 			goto drop;
 		}
 	}
-
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM963268))
-	/* on 63268 if TX buffer is not 4 byte aligned then some times 
-	 * USB descriptors are corrupted beacuse of a BUG in hW
-	 * for unaligned buffers copy data to a new aligned buffer
-	 */
-	if (((unsigned int)skb->data & 0x3) ) {
-		struct sk_buff	*oskb = skb;
-		int newheadroom = skb_headroom(oskb);
-		/* create a new skb from an existing skb 
-		 * and adjust the data pointer to be word aligned
-		 */
-		newheadroom += newheadroom%4;  
-		skb = skb_copy_expand(oskb, newheadroom, 1, GFP_ATOMIC);
-		dev_kfree_skb_any(oskb);
-
-		if ( unlikely(!skb) )
-			goto drop;
-
-		if (unlikely((unsigned int)skb->data & 0x3))
-		{
-			printk(KERN_WARNING"%s: unaligned skb->data=%p \n", __func__,
-				 skb->data);
-			goto drop;
-		}
-	}
-#endif
 
 	if (!(urb = usb_alloc_urb (0, GFP_ATOMIC))) {
 		netif_dbg(dev, tx_err, dev->net, "no urb\n");
@@ -1665,6 +1601,60 @@ static struct device_type wwan_type = {
 	.name	= "wwan",
 };
 
+#ifdef CONFIG_AVM_PA
+static void pa_dev_transmit(void *arg, struct sk_buff *skb)
+{
+	int rc;
+	skb->dev = arg;
+	rc = dev_queue_xmit(skb);
+	if((rc & NETDEV_TX_MASK) != NETDEV_TX_OK) {
+		pr_warn("[%s] pa_dev_transmit(%s) %d",
+		        __func__,
+		        ((struct net_device *)arg)->name,
+		        rc);
+	}
+}
+static int setup_avm_pa_eth_dev( struct net_device *dev ) {
+	/* register avm_pa pid and set hw info */
+	struct usbnet *usbdev;
+	struct avm_pa_pid_cfg *cfg;
+	struct avm_pa_vpid_cfg *vcfg;
+	struct avm_pa_pid_hwinfo hwinfo;
+	int err;
+
+	usbdev = netdev_priv(dev);
+	pr_err("[%s] dev %s\n", __func__, dev->name);
+
+	cfg = &usbdev->pid_cfg;
+	memset(cfg, 0, sizeof(*cfg));
+	vcfg = &usbdev->vpid_cfg;
+	memset(vcfg, 0, sizeof(*vcfg));
+
+	strncpy(cfg->name, dev->name, sizeof(cfg->name));
+	cfg->tx_func = &pa_dev_transmit;
+	cfg->tx_arg = dev;
+	cfg->default_mtu = 1500;
+	cfg->framing = avm_pa_framing_dev;
+	err = avm_pa_dev_pid_register(&dev->avm_pa.devinfo, cfg);
+	if(err < 0) return err;
+
+	strncpy(vcfg->name, dev->name, sizeof(vcfg->name));
+	vcfg->v4_mtu = 1500;
+	vcfg->v6_mtu = 1500;
+	err = avm_pa_dev_vpid_register(&dev->avm_pa.devinfo, vcfg);
+	if (err < 0) goto undo;
+
+	memset(&hwinfo, 0, sizeof(hwinfo));
+	err = avm_pa_pid_set_hwinfo(
+				    dev->avm_pa.devinfo.pid_handle, &hwinfo);
+
+undo:
+	if (err < 0)
+		avm_pa_dev_unregister(&dev->avm_pa.devinfo);
+	return err;
+}
+#endif
+
 int
 usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 {
@@ -1736,20 +1726,11 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	 * bind() should set rx_urb_size in that case.
 	 */
 	dev->hard_mtu = net->mtu + net->hard_header_len;
-#if 0
-// dma_supported() is deeply broken on almost all architectures
-	// possible with some EHCI controllers
-	if (dma_supported (&udev->dev, DMA_BIT_MASK(64)))
-		net->features |= NETIF_F_HIGHDMA;
-#endif
 
 	net->netdev_ops = &usbnet_netdev_ops;
 	net->watchdog_timeo = TX_TIMEOUT_JIFFIES;
 	net->ethtool_ops = &usbnet_ethtool_ops;
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM96838))
-    printk("+++++ &bcm_usb_hw_align_size =%p \n", &bcm_usb_hw_align_size);
-#endif
 	// allow device-specific bind/init procedures
 	// NOTE net->name still not usable ...
 	if (info->bind) {
@@ -1757,6 +1738,11 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if (status < 0)
 			goto out1;
 
+/*--- 20180222 AVM/WKR - we need lte0 for LTE product ---*/
+#if defined (CONFIG_ATH79_MACH_AVM_HW214)
+		strcpy(net->name, "lte%d");
+#endif
+		
 /*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
 #if 0
 		// heuristic:  "usb%d" for links we know are two-host,
@@ -1771,9 +1757,13 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
 			strcpy(net->name, "wlan%d");
+
+/*--- 20160926 AVM/WKR - CHANGESET: AVM-TWEAK: use usb0 for cdc_ncm  ---*/
+#if 0
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strcpy(net->name, "wwan%d");
+#endif
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -1842,6 +1832,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+#ifdef CONFIG_AVM_PA
+	setup_avm_pa_eth_dev(dev->net);
+#endif
 
 	return 0;
 
@@ -2050,6 +2044,147 @@ static int __usbnet_write_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
 out:
 	return err;
 }
+
+int cdc_parse_cdc_header(struct usb_cdc_parsed_header *hdr,
+				struct usb_interface *intf,
+				u8 *buffer,
+				int buflen)
+{
+	/* duplicates are ignored */
+	struct usb_cdc_union_desc *union_header = NULL;
+
+	/* duplicates are not tolerated */
+	struct usb_cdc_header_desc *header = NULL;
+	struct usb_cdc_ether_desc *ether = NULL;
+	struct usb_cdc_mdlm_detail_desc *detail = NULL;
+	struct usb_cdc_mdlm_desc *desc = NULL;
+
+	unsigned int elength;
+	int cnt = 0;
+
+	memset(hdr, 0x00, sizeof(struct usb_cdc_parsed_header));
+	hdr->phonet_magic_present = false;
+	while (buflen > 0) {
+		elength = buffer[0];
+		if (!elength) {
+			dev_err(&intf->dev, "skipping garbage byte\n");
+			elength = 1;
+			goto next_desc;
+		}
+		if ((buflen < elength) || (elength < 3)) {
+			dev_err(&intf->dev, "invalid descriptor buffer length\n");
+			break;
+		}
+		if (buffer[1] != USB_DT_CS_INTERFACE) {
+			dev_err(&intf->dev, "skipping garbage\n");
+			goto next_desc;
+		}
+
+		switch (buffer[2]) {
+		case USB_CDC_UNION_TYPE: /* we've found it */
+			if (elength < sizeof(struct usb_cdc_union_desc))
+				goto next_desc;
+			if (union_header) {
+				dev_err(&intf->dev, "More than one union descriptor, skipping ...\n");
+				goto next_desc;
+			}
+			union_header = (struct usb_cdc_union_desc *)buffer;
+			break;
+		case USB_CDC_COUNTRY_TYPE:
+			if (elength < sizeof(struct usb_cdc_country_functional_desc))
+				goto next_desc;
+			hdr->usb_cdc_country_functional_desc =
+				(struct usb_cdc_country_functional_desc *)buffer;
+			break;
+		case USB_CDC_HEADER_TYPE:
+			if (elength != sizeof(struct usb_cdc_header_desc))
+				goto next_desc;
+			if (header)
+				return -EINVAL;
+			header = (struct usb_cdc_header_desc *)buffer;
+			break;
+		case USB_CDC_ACM_TYPE:
+			if (elength < sizeof(struct usb_cdc_acm_descriptor))
+				goto next_desc;
+			hdr->usb_cdc_acm_descriptor =
+				(struct usb_cdc_acm_descriptor *)buffer;
+			break;
+		case USB_CDC_ETHERNET_TYPE:
+			if (elength != sizeof(struct usb_cdc_ether_desc))
+				goto next_desc;
+			if (ether)
+				return -EINVAL;
+			ether = (struct usb_cdc_ether_desc *)buffer;
+			break;
+		case USB_CDC_CALL_MANAGEMENT_TYPE:
+			if (elength < sizeof(struct usb_cdc_call_mgmt_descriptor))
+				goto next_desc;
+			hdr->usb_cdc_call_mgmt_descriptor =
+				(struct usb_cdc_call_mgmt_descriptor *)buffer;
+			break;
+		case USB_CDC_DMM_TYPE:
+			if (elength < sizeof(struct usb_cdc_dmm_desc))
+				goto next_desc;
+			hdr->usb_cdc_dmm_desc =
+				(struct usb_cdc_dmm_desc *)buffer;
+			break;
+		case USB_CDC_MDLM_TYPE:
+			if (elength < sizeof(struct usb_cdc_mdlm_desc *))
+				goto next_desc;
+			if (desc)
+				return -EINVAL;
+			desc = (struct usb_cdc_mdlm_desc *)buffer;
+			break;
+		case USB_CDC_MDLM_DETAIL_TYPE:
+			if (elength < sizeof(struct usb_cdc_mdlm_detail_desc *))
+				goto next_desc;
+			if (detail)
+				return -EINVAL;
+			detail = (struct usb_cdc_mdlm_detail_desc *)buffer;
+			break;
+		case USB_CDC_NCM_TYPE:
+			if (elength < sizeof(struct usb_cdc_ncm_desc))
+				goto next_desc;
+			hdr->usb_cdc_ncm_desc = (struct usb_cdc_ncm_desc *)buffer;
+			break;
+		case USB_CDC_MBIM_TYPE:
+			if (elength < sizeof(struct usb_cdc_mbim_desc))
+				goto next_desc;
+
+			hdr->usb_cdc_mbim_desc = (struct usb_cdc_mbim_desc *)buffer;
+			break;
+		case USB_CDC_MBIM_EXTENDED_TYPE:
+			if (elength < sizeof(struct usb_cdc_mbim_extended_desc))
+				break;
+			hdr->usb_cdc_mbim_extended_desc =
+				(struct usb_cdc_mbim_extended_desc *)buffer;
+			break;
+		case CDC_PHONET_MAGIC_NUMBER:
+			hdr->phonet_magic_present = true;
+			break;
+		default:
+			/*
+			 * there are LOTS more CDC descriptors that
+			 * could legitimately be found here.
+			 */
+			dev_dbg(&intf->dev, "Ignoring descriptor: type %02x, length %ud\n",
+					buffer[2], elength);
+			goto next_desc;
+		}
+		cnt++;
+next_desc:
+		buflen -= elength;
+		buffer += elength;
+	}
+	hdr->usb_cdc_union_desc = union_header;
+	hdr->usb_cdc_header_desc = header;
+	hdr->usb_cdc_mdlm_detail_desc = detail;
+	hdr->usb_cdc_mdlm_desc = desc;
+	hdr->usb_cdc_ether_desc = ether;
+	return cnt;
+}
+
+EXPORT_SYMBOL(cdc_parse_cdc_header);
 
 /*
  * The function can't be called inside suspend/resume callback,

@@ -409,9 +409,13 @@ static __init int get_reboot_status(void) {
 			if (reboot_info[i].status == RS_SHORTREBOOT) {
 				int idx = get_fieldindex_by_status(RS_NMIWATCHDOG);
 				if(idx >= 0) {
+					char txt[128];
+					unsigned long error_epc = read_c0_errorepc();
 					i = idx;
 					reboot_info[i].reboot_count++;
-					TFFS3_panic_dummy_log("Maybe watchdog without log");
+					snprintf(txt, sizeof(txt), "Maybe watchdog without log\nerror-epc=%pS\n",
+							(void *)error_epc);
+					TFFS3_panic_dummy_log(txt);
 				}
 			}
 #endif/*--- #if defined(ATH_NO_NMI) ---*/
@@ -428,6 +432,9 @@ static __init int get_reboot_status(void) {
 		reboot_info[i].shortprintouttext ?  reboot_info[i].shortprintouttext : "",
 		reboot_info[i].shortprintouttext ?  ") " : " ",
 		avm_rebootcounter_string(Buffer, sizeof(Buffer)));
+#if defined(ATH_NO_NMI)
+	write_c0_errorepc(0x0);
+#endif
 	set_reboot_status(1, RS_SHORTREBOOT);
 	register_die_notifier(&die_nb);
 	atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier);

@@ -357,7 +357,7 @@
 
 		.macro	RESTORE_SP_AND_RET
 		LONG_L	sp, PT_R29(sp)
-		.set	arch=r4000
+		.set	mips64r2
 		eret
 		.set	mips0
 		.endm
