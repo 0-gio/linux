@@ -38,31 +38,13 @@
 #  endif
 #endif
 
-#if 0
+
+
 static ifx_asc_port_priv_t ifx_asc_port_priv[UART_NR] = {
-    {
-		base:(ifx_asc_reg_t*)IFX_ASC0, 
-		portwidth:32, 
-		tir:IFX_ASC0_TIR, 
-		tbir:IFX_ASC0_TBIR, 
-		rir:IFX_ASC0_RIR, 
-		eir:IFX_ASC0_EIR, 
-		tx_irq_name:"asc0_tx", 
-		rx_irq_name:"asc0_rx", 
-		err_irq_name:"asc0_err"
-	},
-    {
-		base:(ifx_asc_reg_t*)IFX_ASC1, 
-		portwidth: 8,
-		tir:IFX_ASC1_TIR,
-		tbir:IFX_ASC1_TBIR,
-		rir:IFX_ASC1_RIR, 
-		eir:IFX_ASC1_EIR, 
-		tx_irq_name:"asc1_tx", 
-		rx_irq_name:"asc1_rx", 
-		err_irq_name:"asc1_err"
-	}
+    {(ifx_asc_reg_t*)IFX_ASC0, 32, IFX_ASC0_TIR, IFX_ASC0_TBIR, IFX_ASC0_RIR, IFX_ASC0_EIR, "asc0_tx", "asc0_rx", "asc0_err", 0, 0, 0, 0, 0, 0},
+    {(ifx_asc_reg_t*)IFX_ASC1,  8, IFX_ASC1_TIR, IFX_ASC1_TBIR, IFX_ASC1_RIR, IFX_ASC1_EIR, "asc1_tx", "asc1_rx", "asc1_err", 0, 0, 0, 0, 0, 0}
 };
-#endif
+
+
 
 #endif  //  IFX_ASC_AR9_H

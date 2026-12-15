@@ -1,4 +1,4 @@
-#define AVM_PA_VERSION "4.3.12 2015-11-11"
+#define AVM_PA_VERSION "4.3.10 2014-09-21"
 /*
  * Packet Accelerator Interface
  *
@@ -83,16 +83,6 @@
  *   ACTIVE -> pa_kill_session()     -> DEAD
  *   DEAD   -> pa_session_gc()       -> FREE
  *
- * Changes for 4.3.12:
- * - New Funktions: avm_pa_register_recvhook(),
- *                  avm_pa_unregister_recvhook().
- *
- * Changes for 4.3.11:
- * - neues Feature: tget (turbo http-get). Hier werden die ersten 40 Pakete
- *   einer TCP-Session im Upstream mit erhöhter Prio versendet (Jazz 10051: Zafaco/1und1)
- *   Feature ist an Prioack gebunden. Prioack-Prio und tget-Prio werden jetzt sauber 
- *   vom dsld/kdsld konfiguriert. Prioack-Prio ist jetzt 5 und und tget-Prio 4.
- * 
  * Changes for 4.3.10:
  * - pa_session_get lieferte sessions mit session_id 0
  *   => alte Sessions in /proc/net/avm_pa/bessions
@@ -395,10 +385,6 @@ static DEFINE_RWLOCK(avm_pa_lock);
 
 /* ------------------------------------------------------------------------ */
 
-#define AVM_PA_MAX_RECVHOOK   8
-
-/* ------------------------------------------------------------------------ */
-
 struct avm_pa_pid {
    struct avm_pa_pid_cfg      cfg;
    struct avm_pa_pid_ecfg     ecfg;
@@ -414,17 +400,13 @@ struct avm_pa_pid {
                               tx_channel_activated:1,
                               rx_channel_stopped:1,
    /* prioack handling */
-   /* MDU: 05.05.15: New: tget (turbo-get) 
-    * 1und1/Zafaco: HTTP-Get-Response-Time (Jazz 10051): 
-    * To get shorter response time we set the priority up for the first tcp-packets.
-    * This feature is bounded to prioack feature.
-    */
                               prioack_enabled:1,
                               tget_enabled:1; /* tget = turbo HTTP-GET */
    unsigned int               prioack_priority;
    unsigned                   prioack_acks;
    unsigned                   prioack_accl_acks;
    unsigned int               tget_priority;
+   unsigned                   tgets;
    unsigned                   tget_accl;
    
    /* stats */
@@ -461,10 +443,6 @@ struct avm_pa_tbf
    long           tokens;
    long           ptokens;
    psched_time_t  t_c;
-};
-
-struct avm_pa_recvhook {
-   int (*cb_recvhook)(struct sk_buff *skb, int framing);
 };
 
 struct avm_pa_global {
@@ -551,9 +529,6 @@ struct avm_pa_global {
    unsigned                  prioack_ratio;
    struct avm_hardware_pa    hardware_pa;
    int                       hw_ppa_disabled;
-   
-   struct avm_pa_recvhook    recvhook[AVM_PA_MAX_RECVHOOK];
-   int                       recvhook_counter;
 } pa_glob = {
 #ifdef CONFIG_MIPS_UR8
    .disabled = 1,
@@ -1190,7 +1165,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
       }
    }
 out:
-   if (ret == AVM_PA_RX_OK && ttl == 0)
+   if (ret == AVM_PA_RX_OK && ttl <= 1)
       ret = AVM_PA_RX_TTL;
    if (ret == AVM_PA_RX_OK || pa_glob.dbgmatch) {
       info->hdrlen = p-data;
@@ -1949,13 +1924,6 @@ static u8 casttype2pkt_type[] = {
    PACKET_BROADCAST
 };
 
-/* we dont want 0 as a valid timestamp */
-static unsigned long NOT_ZERO(unsigned long n)
-{
-	if (!n) return 1;
-	return n;
-}
-
 static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_hw)
 {
    struct avm_pa_global *ctx = &pa_glob;
@@ -1973,7 +1941,6 @@ static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_h
                           pkt->uniq_id & 0xffffff, pid->cfg.name, pkt->priority);
 #endif
          } else if (pid->tget_enabled && (info->match.pkttype & AVM_PA_PKTTYPE_PROTO_MASK) == IPPROTO_TCP && egress->tx_pkts < ctx->prioack_thresh_packets) {
-            pid->tget_accl ++;
             pkt->priority =  pid->tget_priority;
 #if AVM_PA_TRACE
             if (ctx->dbgprioack)
@@ -2987,7 +2954,7 @@ static void pa_show_session(struct avm_pa_session *session,
          }
          if (pid->tget_enabled) {
             /*--- prompt = "ack prio pkts"; ---*/
-            snprintf(buf, sizeof(buf), "accl %u", pid->tget_accl);
+            snprintf(buf, sizeof(buf), "%u (accl %u)", pid->tgets, pid->tget_accl);
             (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
          }
       } else {
@@ -3874,102 +3841,11 @@ static inline void avm_pa_vpid_snoop_receive(avm_vpid_handle handle, PKT *pkt)
    AVM_PKT_INFO(pkt)->ingress_vpid_handle = handle;
 }
 
-inline int prepend_recvhook(int (*recvhook)(struct sk_buff *skb, int framing))
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   int pos;
-
-   for (pos = 0; pos < ctx->recvhook_counter; pos++) {
-      if (ctx->recvhook[pos].cb_recvhook == recvhook)
-         return -1;
-   }
-   
-   for (pos = ctx->recvhook_counter; pos > 0; pos--)
-      ctx->recvhook[pos].cb_recvhook = ctx->recvhook[pos-1].cb_recvhook;
-
-   ctx->recvhook[0].cb_recvhook = recvhook;
-   ctx->recvhook_counter++;
-   return 0;
-}
-
-inline int append_recvhook(int (*recvhook)(struct sk_buff *skb, int framing))
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   int pos;
-
-   for (pos = 0; pos < ctx->recvhook_counter; pos++) {
-      if (ctx->recvhook[pos].cb_recvhook == recvhook)
-         return -1;
-   }
-   ctx->recvhook[ctx->recvhook_counter].cb_recvhook = recvhook;
-   ctx->recvhook_counter++;
-   return 0;
-}
-
-inline void remove_recvhook(int (*recvhook)(struct sk_buff *skb, int framing))
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   int found = 0;
-   int pos;
-
-   if (ctx->recvhook_counter == 0) return;
-
-   for (pos = 0; pos < ctx->recvhook_counter; pos++) {
-      if (found == 0 && ctx->recvhook[pos].cb_recvhook != recvhook)
-         continue;
-      ctx->recvhook[pos].cb_recvhook = pos+1 < ctx->recvhook_counter ? ctx->recvhook[pos+1].cb_recvhook : 0;
-      found = 1;
-   }
-   if (found) ctx->recvhook_counter--;
-
-}
-
-int avm_pa_register_recvhook(int prepend, int (*recvhook)(struct sk_buff *skb, int framing))
-{
-   struct avm_pa_global *ctx = &pa_glob;
-
-   if (ctx->recvhook_counter >= AVM_PA_MAX_RECVHOOK)
-      return -1;
-
-   if (prepend) {
-      if (prepend_recvhook(recvhook) < 0)
-         return -1;
-   }  else {
-      if (append_recvhook(recvhook) < 0)
-         return -1;
-   }
-   return 0;
-
-}
-EXPORT_SYMBOL(avm_pa_register_recvhook);
-
-void avm_pa_unregister_recvhook(int (*recvhook)(struct sk_buff *skb, int framing))
-{
-   remove_recvhook(recvhook);
-}
-EXPORT_SYMBOL(avm_pa_unregister_recvhook);
-
-static int call_cb_recvhooks(PKT *pkt, int framing)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   int pos;
-
-   for (pos = 0; pos < ctx->recvhook_counter; pos++) {
-      if (likely((ctx->recvhook[pos].cb_recvhook(pkt, framing) == 0))) {
-         return AVM_PA_RX_STOLEN;
-      }
-   }
-   return -1;
-}
 
 int avm_pa_dev_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
 {
    int rc = AVM_PA_RX_OK;
    if (devinfo->pid_handle) {
-      struct avm_pa_global *ctx = &pa_glob;
-      struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
-      if (likely(call_cb_recvhooks(pkt, pid->ingress_framing) == AVM_PA_RX_STOLEN))
-         return AVM_PA_RX_STOLEN;
       rc = avm_pa_pid_receive(devinfo->pid_handle, pkt);
       if (rc == AVM_PA_RX_ACCELERATED)
          return rc;
@@ -3986,9 +3862,6 @@ int avm_pa_dev_pid_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
    int rc = AVM_PA_RX_OK;
    if (devinfo->pid_handle) {
       struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
-      struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
-      if (likely(call_cb_recvhooks(pkt, pid->ingress_framing) == AVM_PA_RX_STOLEN))
-         return AVM_PA_RX_STOLEN;
       if (!ctx->hw_ppa_disabled && hwpa && hwpa->try_to_accelerate) {
          struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
          if (pid->rx_channel_activated) {
@@ -4127,6 +4000,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
             } 
          } else if (is_tcp && epid->tget_enabled) {
             /* change TCP-GET priority */
+            //epid->tgets ++;
             if (info->can_be_accelerated && pkt->priority > epid->tget_priority) {
                set_tget_prio = epid->tget_priority;
                do_tget = 1;
@@ -4209,9 +4083,10 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
                    info->match.syn, info->match.ack_only, epid->tget_enabled, PKT_LEN(pkt), pkt->priority);
          }
          /* change TCP-GET priority */
+         epid->tgets ++;
          if (pkt->priority > set_tget_prio) {
             pkt->priority = set_tget_prio;
-            epid->tget_accl++;
+            //epid->tget_accl++;
             if (ctx->dbgprioack) {
                printk(KERN_DEBUG "avm_pa_pid_snoop_transmit: reset tget priority to=%x\n", pkt->priority);
             }
@@ -4803,24 +4678,11 @@ int avm_pa_pid_activate_tcpackprio(avm_pid_handle pid_handle, int enable, unsign
    }
    pid->prioack_enabled = enable ? 1 : 0;
    pid->prioack_priority = prio;
+   pid->tget_enabled = pid->prioack_enabled;
+   pid->tget_priority = prio-1;
    return 0;
 }
 EXPORT_SYMBOL(avm_pa_pid_activate_tcpackprio);
-
-int avm_pa_pid_activate_tgetprio(avm_pid_handle pid_handle, int enable, unsigned int prio)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-   if (pid_handle != pid->pid_handle) {
-      printk(KERN_ERR "avm_pa_pid_activate_tgetprio: pid %u not registered\n", 
-                      pid_handle);
-      return -1;
-   }
-   pid->tget_enabled = enable ? 1 : 0;
-   pid->tget_priority = prio;
-   return 0;
-}
-EXPORT_SYMBOL(avm_pa_pid_activate_tgetprio);
 
 void avm_pa_hardware_session_report(avm_session_handle session_handle,
                                     u32 pkts, u64 bytes)
@@ -4857,7 +4719,6 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
       vpid = PA_VPID(ctx, session->ingress_vpid_handle);
       ((u32 *)(&vpid->stats.rx_unicast_pkt))[session->ingress.casttype] += pkts;
       ((u64 *)(&vpid->stats.rx_bytes))[session->ingress.casttype] += bytes;
-      vpid->stats.hardware_report_timestamp = NOT_ZERO(jiffies);
    }
 
    for (i = 0; i < session->negress; i++) {
@@ -4870,7 +4731,6 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
          vpid = PA_VPID(ctx, egress->vpid_handle);
          ((u32 *)(&vpid->stats.tx_unicast_pkt))[egress->match.casttype] += pkts;
          vpid->stats.tx_bytes += bytes;
-         vpid->stats.hardware_report_timestamp = NOT_ZERO(jiffies);
          vpid->hwstats[prio].tx_pkts += pkts;
          vpid->hwstats[prio].tx_bytes += bytes;
       }
@@ -6320,6 +6180,7 @@ static int prioack_show(struct seq_file *seq, void *v)
       seq_printf(seq, "PID%d: Accelerated ACKs : %u\n",pid->pid_handle, pid->prioack_accl_acks);
       if (!pid->tget_enabled) continue;
       seq_printf(seq, "PID%d: TGET Priority    : %x\n",pid->pid_handle, pid->tget_priority);
+      seq_printf(seq, "PID%d: Detected GETs    : %u\n",pid->pid_handle, pid->tgets);
       seq_printf(seq, "PID%d: Accelerated GETs : %u\n",pid->pid_handle, pid->tget_accl);
    }
 
@@ -6765,6 +6626,8 @@ static ssize_t avm_pa_write_cmds(struct file *file,
                   struct avm_pa_pid *pid = PA_PID(ctx, AVM_PA_DEVINFO(dev)->pid_handle);
                   pid->prioack_enabled = 1;
                   pid->prioack_priority = simple_strtoul(argv[3], 0, 10);
+                  pid->tget_enabled = 1;
+                  pid->tget_priority = pid->prioack_priority-1;
                   dev_put(dev);
                }
             }
@@ -6775,6 +6638,8 @@ static ssize_t avm_pa_write_cmds(struct file *file,
                   struct avm_pa_pid *pid = PA_PID(ctx, AVM_PA_DEVINFO(dev)->pid_handle);
                   pid->prioack_enabled = 0;
                   pid->prioack_priority = 0;
+                  pid->tget_enabled = 0;
+                  pid->tget_priority = 0;
                   dev_put(dev);
                }
             } else {
@@ -6783,6 +6648,8 @@ static ssize_t avm_pa_write_cmds(struct file *file,
                   struct avm_pa_pid *pid = PA_PID(ctx, n);
                   pid->prioack_enabled = 0;
                   pid->prioack_priority = 0;
+                  pid->tget_enabled = 0;
+                  pid->tget_priority = 0;
                }
             }
          } else if (strcmp(argv[1], "tgetenable") == 0) {

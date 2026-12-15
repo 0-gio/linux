@@ -125,7 +125,8 @@ static inline void fill_sum(struct _tffs_stat *psum, struct _tffs_stat *pact) {
 static char *human_time(char *buf, long timediff) {
         if(timediff >= 0) {
             unsigned long sec, min, hour;
-            unsigned long time = timediff / HZ;
+            unsigned long time = (timediff * 1000) / HZ;
+            time /= 1000;
             sec = time % 60;
             time /= 60;
             min = time % 60;
@@ -268,15 +269,6 @@ static int tffsstat_open(struct inode *inode __attribute__((unused)), struct fil
     tffs_statistic(buf, bufsize, 0);
     return single_open(file, tffsstat_show, buf);
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int tffsstat_release(struct inode *inode, struct file *file) {
-    struct seq_file *seq = file->private_data;
-
-	kfree(seq->private);
-	seq->private = NULL;
-    return single_release(inode, file);
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static const struct file_operations tffsstat_fops = {
@@ -286,14 +278,12 @@ static const struct file_operations tffsstat_fops = {
    .open    = tffsstat_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = tffsstat_release,
+   .release = seq_release_private,
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int tffs_procstat_init(void) {
-    if(tffs2_active()){
-        proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
-    }
+    proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
     return 0;
 }
 late_initcall(tffs_procstat_init);

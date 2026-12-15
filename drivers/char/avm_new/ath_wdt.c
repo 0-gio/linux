@@ -66,7 +66,6 @@ void ar7wdt_hw_init(void) {
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
     {
         ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ahb_freq));
-        wmb();
 #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_SOC_AR724X)
         ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); 
 #else

@@ -4,14 +4,8 @@
 #include <linux/if.h>
 #include <linux/skbuff.h>
 #include <linux/avm_net_trace_ioctl.h>
-#include <linux/device.h>
-#include <linux/version.h>
 
-#define AVM_NET_TRACE_VERSION		4
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0)
-#define AVM_NET_TRACE_UDEV
-#endif
+#define AVM_NET_TRACE_VERSION		3
 
 #define AVM_NET_TRACE_USE_SKB		0
 #define AVM_NET_TRACE_CLONE_SKB		1
@@ -34,9 +28,6 @@ struct avm_net_trace_device;
 
 struct avm_net_trace {
 	struct avm_net_trace_device 	*ntd;
-#ifdef AVM_NET_TRACE_UDEV
-	struct device 			* udev_device;
-#endif
 	unsigned int			minor;
 	volatile int			is_open;
 	volatile int			do_trace;

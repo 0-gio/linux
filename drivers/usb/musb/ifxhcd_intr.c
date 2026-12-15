@@ -1660,8 +1660,7 @@ static int32_t chhltd_ctrlbulk_rx_ssplit(ifxhcd_hcd_t      *_ifxhcd,
 	{
 		_urbd->error_count=0;
 		_ifxhc->split=2;
-		/*== AVM/VGJ 20151126 - Do Complete Split after only 1 SOF instead of 8 for higher performance ==*/
-		_ifxhc->wait_for_sof   = 1;
+		_ifxhc->wait_for_sof   = 8;
 		_ifxhc->data_pid_start = read_data_toggle(_hc_regs);
 		ifxhcd_hc_start(&_ifxhcd->core_if, _ifxhc);
 		return 1;
@@ -1784,8 +1783,7 @@ static int first=0;
 		if (_ifxhc->ep_type == IFXUSB_EP_TYPE_BULK || _ifxhc->control_phase != IFXHCD_CONTROL_SETUP)
 			_ifxhc->ssplit_out_xfer_count = _ifxhc->xfer_len;
 		_ifxhc->split=2;
-		/*== AVM/VGJ 20151126 - Do Complete Split after only 1 SOF instead of 8 for higher performance ==*/
-		_ifxhc->wait_for_sof   =1;
+		_ifxhc->wait_for_sof   =8;
 		_ifxhc->data_pid_start =read_data_toggle(_hc_regs);
 		ifxhcd_hc_start(&_ifxhcd->core_if, _ifxhc);
 		return 1;
@@ -1900,8 +1898,7 @@ static int32_t chhltd_intr_rx_ssplit(ifxhcd_hcd_t      *_ifxhcd,
 
 		_urbd->error_count=0;
 		_ifxhc->split=2;
-		/*== AVM/VGJ 20151126 - Wait one extra SOF for Complete Split to avoid NYET handshake ==*/
-		_ifxhc->wait_for_sof   = 1;
+		_ifxhc->wait_for_sof   = 0;
 		_ifxhc->data_pid_start = read_data_toggle(_hc_regs);
 		ifxhcd_hc_start(&_ifxhcd->core_if, _ifxhc);
 		return 1;
@@ -2000,8 +1997,7 @@ static int32_t chhltd_intr_tx_ssplit(ifxhcd_hcd_t      *_ifxhcd,
 		_urbd->error_count=0;
 		_ifxhc->ssplit_out_xfer_count = _ifxhc->xfer_len;
 		_ifxhc->split=2;
-		/*== AVM/VGJ 20151126 - Wait one extra SOF for Complete Split to avoid NYET handshake ==*/
-		_ifxhc->wait_for_sof   = 1;
+		_ifxhc->wait_for_sof   = 0;
 		_ifxhc->data_pid_start = read_data_toggle(_hc_regs);
 		ifxhcd_hc_start(&_ifxhcd->core_if, _ifxhc);
 		return 1;

@@ -103,7 +103,8 @@ void avm_register_busmaster(char *name, int (*callback)(enum _avm_busmaster_cmd 
     }
     memset(bm, 0, sizeof(busmaster_key_t));
 
-    strncpy(bm->name, name, 31);
+    strncpy(bm->name, name, 32);
+    bm->name[31] = 0;
     bm->callback = callback;
 
     if(down_interruptible(&bm_mutex)) {

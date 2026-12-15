@@ -100,12 +100,12 @@ struct _debugstack {
 \*------------------------------------------------------------------------------------------*/
 static struct _avm_debug {
     unsigned int init;
-    spinlock_t con_lock;
+    spinlock_t write_lock;
+    /*--- spinlock_t read_lock; ---*/
     spinlock_t client_lock;
     spinlock_t synclock;
     atomic_t   open_flag;
              unsigned char *buffer;
-             unsigned char  tmpbuf[PAGE_SIZE];
     volatile unsigned int read;
     volatile unsigned int write;
     volatile unsigned int wrap;
@@ -184,7 +184,7 @@ struct file_operations avm_debug_fops = {
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags, unsigned int force) {
+static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags) {
 #if defined(CONFIG_SMP)
     int try = 0;
 #if defined(CONFIG_MIPS) 
@@ -198,10 +198,6 @@ static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags, unsigned
         return 1;
     }
 #endif/*--- #if defined(CONFIG_MIPS)  ---*/
-    if(force) {
-        spin_lock_irqsave(lock, *flags);
-        return 1;
-    }
     /*--- if interrupted with a fatal error on this vpe (and the other vpe is already disabled) ---*/
 	while(!spin_trylock_irqsave(lock, *flags)) {
         if(try++ > 20) {
@@ -309,7 +305,8 @@ int __init avm_debug_init(void) {
         return -ERESTARTSYS;
     }
     spin_lock_init(&avm_debug.client_lock);
-    spin_lock_init(&avm_debug.con_lock);
+    /*--- spin_lock_init(&avm_debug.read_lock); ---*/
+    spin_lock_init(&avm_debug.write_lock);
     spin_lock_init(&avm_debug.synclock);
     init_waitqueue_head(&avm_debug.recvwait);
 
@@ -396,7 +393,6 @@ static int avm_debug_open(struct inode *inode, struct file *filp) {
     if(avm_debug_open_minor[minor]) {
         return (*avm_debug_open_minor[minor])(inode, filp);
     }
-    /*--- printk_linux(KERN_ERR"[avm_debug]: avm_debug_open: %x %d\n", filp->f_mode, atomic_read(&avm_debug.open_flag)); ---*/
     if(filp->f_mode & FMODE_READ){
         if(atomic_add_return(1, &avm_debug.open_flag) > 1) {
             return -EBUSY;
@@ -414,9 +410,7 @@ static int avm_debug_close(struct inode *inode, struct file *filp) {
     if(avm_debug_close_minor[minor]) {
         return (*avm_debug_close_minor[minor])(inode, filp);
     }
-    if(filp->f_mode & FMODE_READ){
-        atomic_set(&avm_debug.open_flag, 0);
-    }
+    atomic_set(&avm_debug.open_flag, 0);
     return 0;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -606,6 +600,19 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
         SKIP_SPACES(p);
         val = (*p == '1') ? 1 : 0;
         avm_debug.eof_sync = val;
+        if(avm_debug.eof_sync) {
+            /*--- unsigned long flags; ---*/
+            /*--- Debugbuffer nochmal reaktivieren ---*/
+            /*--- read_lock nutzen weil der 'read' Poiner manipuliert werden soll ---*/
+            /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
+            if(avm_debug.written >= avm_debug.size) {
+                avm_debug.read = inc_idx(avm_debug.write, avm_debug.size);
+            } else {
+                avm_debug.read = 0;
+            }
+            /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
+            printk(KERN_ERR"---> reanimated debugbuffer: read=%d write=%d, written=%d <---\n", avm_debug.read, avm_debug.write, avm_debug.written);
+        }
         /*--- printk(KERN_ERR"\n[avm_debug]eofsync %d\n", avm_debug.eof_sync); ---*/
     } else if(!strncmp(AVM_DBG_SIGNAL, p, sizeof(AVM_DBG_SIGNAL) - 1)) {
         int val = -1;
@@ -663,7 +670,7 @@ static struct _debug_client *find_dbgclient_by_prefix(char *prefix){
     struct _debug_client *pdbg;
     unsigned long flags;
 
-    avmdebug_lock(&avm_debug.client_lock, &flags, 1);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(strncmp(prefix, pdbg->prefix, strlen(pdbg->prefix)) == 0) {
@@ -689,7 +696,7 @@ static struct _debug_client *add_dbgclient(char *prefix, void (*CallBackDebug)(c
     pdbg->prefix        = (char *)pdbg + sizeof(struct _debug_client);
     strcpy(pdbg->prefix, prefix);
     pdbg->next = NULL;
-    avmdebug_lock(&avm_debug.client_lock, &flags, 1);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg->next                = avm_debug.dbg_clientAnker;
     avm_debug.dbg_clientAnker = pdbg;
     avmdebug_unlock(&avm_debug.client_lock, flags);
@@ -728,7 +735,7 @@ void avm_DebugCallUnRegister(void *handle){
     struct _debug_client *pdbg, *prev = NULL;
     unsigned long flags;
     DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", handle);
-    avmdebug_lock(&avm_debug.client_lock, &flags, 1);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(pdbg == handle) {
@@ -766,59 +773,23 @@ static unsigned int avm_debug_poll(struct file *file, poll_table * wait) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
-    char *dst;
-    unsigned int copy_length = 0;
+    unsigned int copy_length = 0, wrap_length = 0;
     unsigned int local_read, local_write;
-    unsigned long flags;
+    /*--- unsigned long flags, locked = 0; ---*/
 
     if(filp) {
         unsigned int minor = (unsigned int)filp->private_data;
         if(avm_debug_read_minor[minor])
             return (*avm_debug_read_minor[minor])(filp, read_buffer, max_read_length, read_pos);
     }
-    if(filp) {
-        dst = avm_debug.tmpbuf;
-        if(max_read_length > sizeof(avm_debug.tmpbuf)) {
-            max_read_length = sizeof(avm_debug.tmpbuf);
-        }
-    } else {
-        dst = read_buffer;
-    }
     for( ;; ) {
-        if(avmdebug_lock(&avm_debug.con_lock, &flags, 0) == 0) {
-            /*--- printk_linux(KERN_ERR"%s: #no lock get\n\n", __func__); ---*/
+        if(avm_debug.read == avm_debug.write) {
             if(filp == NULL) {
-                return 0;
+                return copy_length;
             }
-            if (filp->f_flags & O_NONBLOCK) {
-                return -EAGAIN;
-            }
-            interruptible_sleep_on_timeout(&avm_debug.recvwait, HZ / 10);
-            if (signal_pending(current)) {
-                return -ERESTARTNOHAND;
-            }
-            continue;
-        }
-        local_read  = avm_debug.read;
-        local_write = avm_debug.write;
-        if(local_read == local_write) {
-            if(filp == NULL) {
-                avmdebug_unlock(&avm_debug.con_lock, flags);
-                return 0;
-            }
-            if(avm_debug.eof_sync == 1) {
-                avm_debug.eof_sync = 3;
-                /*--- Debugbuffer nochmal reaktivieren ---*/
-                if(avm_debug.written >= avm_debug.size) {
-                    avm_debug.read = inc_idx(avm_debug.write, avm_debug.size);
-                } else {
-                    avm_debug.read = 0;
-                }
-                printk(KERN_ERR"---> reanimated debugbuffer: read=%d write=%d, written=%d <---\n", avm_debug.read, avm_debug.write, avm_debug.written);
-            }
-            avmdebug_unlock(&avm_debug.con_lock, flags);
             if(avm_debug.eof_sync) {
                 /*--- erzwinge Beenden von cat etc. ---*/
+		/* printk_linux("avm_debug_read: end"); */
                 return -EPIPE;
             }
             if (filp->f_flags & O_NONBLOCK) {
@@ -830,39 +801,55 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
             }
             continue;
         }
-        if(unlikely(avm_debug.wrap)) {
-            if(max_read_length >= sizeof(AVM_DBGWRAP_STR) - 1) {
-                avm_debug.wrap = 0;
-                copy_length = sizeof(AVM_DBGWRAP_STR) - 1;
-                if(dst) memcpy(dst, AVM_DBGWRAP_STR, copy_length);
-                goto wrap_continue;
-            }
-        }
-        if(local_read <= local_write) {
+        /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
+        local_read = avm_debug.read;
+        local_write = avm_debug.write;
+
+        if(local_read < local_write) {
             copy_length = local_write - local_read;
         } else {
             copy_length = avm_debug.size - local_read;
         }
+        /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
+
+        if(avm_debug.wrap) {
+            avm_debug.wrap = 0;
+            if(max_read_length >= sizeof(AVM_DBGWRAP_STR) - 1) {
+                wrap_length      = sizeof(AVM_DBGWRAP_STR) - 1;
+                if(filp == NULL) {
+                    if(read_buffer)memcpy(read_buffer, AVM_DBGWRAP_STR, wrap_length);
+                } else {
+                    if(copy_to_user(read_buffer, AVM_DBGWRAP_STR, wrap_length)) {
+                        return -EFAULT;
+                    }
+                }
+                max_read_length -= wrap_length;
+                if(read_buffer)read_buffer     += wrap_length;
+            }
+        }
         if(copy_length > max_read_length) {
             copy_length = max_read_length;
         }
-        if(dst) memcpy(dst, avm_debug.buffer + local_read, copy_length);
-        if(avm_debug.read + copy_length >= avm_debug.size) {
-            avm_debug.read = 0;
+        if(filp == NULL) {
+            if (read_buffer) {
+                memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
+            }
         } else {
+            if(copy_to_user(read_buffer, avm_debug.buffer + local_read, copy_length)) {
+                /*--- DEB_ERR("[avm_debug]: copy_to_user failed (read_pos %llu / copy length %u)\n", read_pos ? *read_pos : 0, copy_length); ---*/
+                return -EFAULT;
+            }
+        }
+        /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
+        if(avm_debug.read + copy_length >= avm_debug.size)
+            avm_debug.read = 0;
+        else
             avm_debug.read += copy_length;
-        }
-wrap_continue:
-        avmdebug_unlock(&avm_debug.con_lock, flags);
-        /*--- copy_to_user() maybe sleep - tmpbuf needed ---*/
-        if(filp && copy_to_user(read_buffer, dst, copy_length)) {
-            /*--- DBG_ERR("[avm_debug]: copy_to_user failed (read_pos %llu / copy length %u)\n", read_pos ? *read_pos : 0, copy_length); ---*/
-            return -EFAULT;
-        }
+        /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
         break;
     }
-    if(read_pos)*read_pos += copy_length;
-    return copy_length;
+    if(read_pos)*read_pos += copy_length + wrap_length;
+    return copy_length + wrap_length;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -891,7 +878,7 @@ int DebugPrintf_Puts(char *DebugData, unsigned int length) {
        *(DebugData+length-1) == '\n' ) {
         ret = 1;
     }
-    if(avmdebug_lock(&avm_debug.con_lock, &flags, 0)) {
+    if(avmdebug_lock(&avm_debug.write_lock, &flags)) {
         local_write = avm_debug.write;
         local_read  = avm_debug.read;
         avm_debug.written += length;
@@ -907,7 +894,7 @@ int DebugPrintf_Puts(char *DebugData, unsigned int length) {
             avm_debug.wrap = wrap;
         }
         avm_debug.write = local_write;
-        avmdebug_unlock(&avm_debug.con_lock, flags);
+        avmdebug_unlock(&avm_debug.write_lock, flags);
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
         /*--- somit darf avmDebug_Printf auch im yield-context verwendet werden ---*/
         if(!is_yield_context())
@@ -1780,7 +1767,7 @@ static void avmdebug_sync(void) {
     if(avm_debug.init == 0) {
         return;
     }
-    avmdebug_lock(&avm_debug.synclock, &flags, 1);
+    avmdebug_lock(&avm_debug.synclock, &flags);
     actlen = avm_debugfill();
     if(actlen > OUTPUT_LASTBUFFER) {
         waste = actlen - OUTPUT_LASTBUFFER;
@@ -1793,19 +1780,20 @@ static void avmdebug_sync(void) {
     }
     for(;;) {
         int len;
-        len = avm_debug_read(NULL, syncbuf, sizeof(syncbuf) - 1, NULL);
+        len = avm_debug_read(NULL, syncbuf, sizeof(syncbuf) -1, NULL);
         if(len <= 0) {
             break;
         }
         if(start == 0) {
             start = 1;
-            printk_linux("\n---- start avmdebug(suppress %ld bytes) ----\n", mw);
+	    printk_linux("\n---- start avmdebug(suppress %ld bytes) ----\n",
+			 mw);
         }
         syncbuf[len] = 0;
-        printk_linux("%s", syncbuf);
+	printk_linux("%s", syncbuf);
     }
     if(start) {
-        printk_linux("\n---- eof avmdebug ----\n");
+	printk_linux("\n---- eof avmdebug ----\n");
     }
     avmdebug_unlock(&avm_debug.synclock, flags);
 }
@@ -1896,7 +1884,7 @@ void avm_DebugSignal(unsigned int signal){
         unsigned long flags;
         avm_DebugPrintf("%s: %x %s %d\n", __func__, signal & 0x1F, signal & 0x80000000 ? "user pid:" : "kernel info:", (signal & ~0x80000000) >> 8);
         signal &= 0x1F;
-        avmdebug_lock(&avm_debug.client_lock, &flags, 1);
+        avmdebug_lock(&avm_debug.client_lock, &flags);
         avm_debug.signal |= 0x1 << signal;
         avmdebug_unlock(&avm_debug.client_lock, flags);
         wake_up_interruptible(&avm_debug.wait_queue);
@@ -2027,7 +2015,7 @@ static int avmdebug_thread(void *data) {
 			/* interrupted by signal -> exit */
 			return ret;
 
-		avmdebug_lock(&avm_debug.client_lock, &flags, 1);
+		avmdebug_lock(&avm_debug.client_lock, &flags);
 		sig = pdbg->signal | timeoutsignal;
 		pdbg->signal = 0;
 		avmdebug_unlock(&avm_debug.client_lock, flags);

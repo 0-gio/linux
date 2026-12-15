@@ -88,9 +88,8 @@ static void ifx_irq_on_startup_work(struct work_struct *data) {
     switch(pwork->type) {
         case t_request_irq_on:
             /*--- printk(KERN_ERR "[%s %d irq: %d]\n", __func__, smp_processor_id(), pwork->param.param_request_irq_on.irq); ---*/
-            retval = request_threaded_irq(   pwork->param.param_request_irq_on.irq,
+            retval = request_irq(   pwork->param.param_request_irq_on.irq,
                                     pwork->param.param_request_irq_on.handler,
-									NULL,
                                     pwork->param.param_request_irq_on.irqflags,
                                     pwork->param.param_request_irq_on.devname,
                                     pwork->param.param_request_irq_on.dev_id
@@ -147,64 +146,40 @@ static inline int workprocess(int cpu, struct _ifx_irq_on_work *pwork, const cha
 #define SET_PARAM(_paramtype, _param) ifx_irq_on_work.param._paramtype._param = _param
 
 #endif /*--- #ifdef IFX_ENABLE_SMP ---*/
-
-#ifdef IFX_ENABLE_SMP
-/*--------------------------------------------------------------------------------*\
- * request_irq ruft diese Funktion auf (<linxu/interrupt.h>)
- *
- * mbahr: Fix: request_irq() -Aufruf erfolgt immer auf aktueller CPU.
- * In den chip-Functions wird zwar anhand von real_IFX_GET_CPU_ID() die fuer diese IRQ 
- * vorgesehene CPU (Affinitaets-Tabelle) ermittelt und die Register entsprechend 
- * gesetzt. Leider kann aber bei chip->startup() nicht das korrekte (pervpe-)c0_status
- * Register fuer IM-Enable angesprochen werden (set_c0_status(irq_hwmask[irq] & ST0_IM)
- * Somit kann u.U. das IRQ nicht enabled werden!
-\*--------------------------------------------------------------------------------*/
-int ifx_request_irq(unsigned int irq, irq_handler_t handler, unsigned long irqflags, const char *devname, void *dev_id) {
-	int vpe = real_IFX_GET_CPU_ID(irq);
-	if(vpe != smp_processor_id()) {
-		/*--- printk(KERN_ERR"%s request_irq(%d) on cpu%x != cpu%x from affinity-table -> use request_irq_on(%x)\n", __func__, irq, smp_processor_id(), vpe, vpe); ---*/
-		return request_irq_on(vpe, irq, handler, irqflags, devname, dev_id);
-	}
-	return request_threaded_irq(irq, handler, NULL, irqflags, devname, dev_id);
-}
-EXPORT_SYMBOL(ifx_request_irq);
-#endif
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int request_irq_on(int cpu, unsigned int irq, irq_handler_t handler, unsigned long irqflags, const char *devname, void *dev_id) {
 #ifdef IFX_ENABLE_SMP
-	if(cpu != smp_processor_id()) {
-		struct _ifx_irq_on_work ifx_irq_on_work;
-		ifx_irq_on_work.type  = t_request_irq_on;
-		SET_PARAM(param_request_irq_on, irq);
-		SET_PARAM(param_request_irq_on, handler);
-		SET_PARAM(param_request_irq_on, irqflags);
-		SET_PARAM(param_request_irq_on, devname);
-		SET_PARAM(param_request_irq_on, dev_id);
-		return workprocess(cpu, &ifx_irq_on_work, __func__);
-	}
-#endif
+    struct _ifx_irq_on_work ifx_irq_on_work;
+    ifx_irq_on_work.type  = t_request_irq_on;
+    SET_PARAM(param_request_irq_on, irq);
+    SET_PARAM(param_request_irq_on, handler);
+    SET_PARAM(param_request_irq_on, irqflags);
+    SET_PARAM(param_request_irq_on, devname);
+    SET_PARAM(param_request_irq_on, dev_id);
+    return workprocess(cpu, &ifx_irq_on_work, __func__);
+#else
     return request_irq(irq, handler, irqflags, devname, dev_id);
+#endif
 }
 EXPORT_SYMBOL(request_irq_on);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int free_irq_on(int cpu, unsigned int irq, void *dev_id) {
 #ifdef IFX_ENABLE_SMP
-	if(cpu != smp_processor_id()) {
-		struct _ifx_irq_on_work ifx_irq_on_work;
-		/*--------------------------------------------------------------------------------*\
-			mbahr: wichtiger Fix! Irq noch in diesem Kontext ausschalten:
-		\*--------------------------------------------------------------------------------*/
-		bsp_disable_irq_on(cpu, irq); 
-		ifx_irq_on_work.type  = t_free_irq_on;
-		SET_PARAM(param_free_irq_on, irq);
-		SET_PARAM(param_free_irq_on, dev_id);
-		return workprocess(cpu, &ifx_irq_on_work, __func__);
-	}
-#endif
+    struct _ifx_irq_on_work ifx_irq_on_work;
+    /*--------------------------------------------------------------------------------*\
+        mbahr: wichtiger Fix! Irq noch in diesem Kontext ausschalten:
+    \*--------------------------------------------------------------------------------*/
+    bsp_disable_irq_on(cpu, irq); 
+    ifx_irq_on_work.type  = t_free_irq_on;
+    SET_PARAM(param_free_irq_on, irq);
+    SET_PARAM(param_free_irq_on, dev_id);
+    return workprocess(cpu, &ifx_irq_on_work, __func__);
+#else
     free_irq(irq, dev_id);
     return 0;
+#endif
 }
 EXPORT_SYMBOL(free_irq_on);
 /*--------------------------------------------------------------------------------*\

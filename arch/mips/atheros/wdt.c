@@ -59,7 +59,7 @@ static inline uint32_t ath_get_wd_timer(void)
 /* Set the timeout value in the watchdog register */
 void ath_set_wd_timer(uint32_t usec /* micro seconds */)
 {
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA955x)  || defined(CONFIG_MACH_QCA956x) 
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
 	usec = usec * (ath_ref_freq / USEC_PER_SEC);
 #else
 	usec = usec * (ath_ahb_freq / USEC_PER_SEC);
@@ -263,7 +263,7 @@ int __init athwdt_init(void)
 	uint32_t	*sram = KSEG1ADDR(ATH_SRAM_BASE + 0x934);
 
 	extern void ath_gpio_config_input(int);
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
 	extern void athwdt_timer_init(void);
 #endif
 
@@ -284,7 +284,7 @@ int __init athwdt_init(void)
 	}
 
 
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
 	athwdt_timer_init();
 #endif
 	ath_gpio_config_input(ATH_GPIO_RESET);

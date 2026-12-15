@@ -68,16 +68,6 @@
 #define AVM_EVENT_TYPE_WLAN_ERROR           1
 
 /*------------------------------------------------------------------------------------------*\
- * 0x00002: 'avm_event_smarthome_switch_status': Umbenennung von 2 Feldern: 'name_length' -> 'ain_length', 'name' -> 'ain'
- * 0x00003: 'avm_event_telefony': Erweiterung des Telefonie-Events
-\*------------------------------------------------------------------------------------------*/
-#define AVM_DIST_EVENT_VERSION                  0x00003
-#define AVM_DIST_EVENT_VERSION__GET_MAJOR(v)    ((v >> 16) & 0xffff)
-#define AVM_DIST_EVENT_VERSION__GET_MINOR(v)    (v & 0xffff)
-#define AVM_DIST_EVENT_VERSION__MAJOR           AVM_DIST_EVENT_VERSION__GET_MAJOR(AVM_DIST_EVENT_VERSION)
-#define AVM_DIST_EVENT_VERSION__MINOR           AVM_DIST_EVENT_VERSION__GET_MINOR(AVM_DIST_EVENT_VERSION)
-
-/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _avm_event_id {
     avm_event_id_wlan_client_status      = 0,
@@ -108,20 +98,11 @@ enum _avm_event_id {
     avm_event_id_cpu_idle                = 29,
     avm_event_id_powermanagment_status   = 30,
 
-    avm_event_id_powerline_status        = 31,
+    /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
     avm_event_id_powermanagment_remote   = 34,   /*--- for internal communication between powermanager on many-CPU-Devices ---*/
 
     avm_event_id_pm_ressourceinfo_status = 40,
-    avm_event_id_telephony_missed_call   = 41,
-    avm_event_id_telephony_tam_call      = 42,
-    avm_event_id_telephony_fax_received  = 43,
-    avm_event_id_internet_new_ip         = 44,
-    avm_event_id_firmware_update_available = 45,
-    avm_event_id_smarthome_switch_status = 46,
-    avm_event_id_telephony_incoming_call = 47,
-	avm_event_id_mass_storage_mount      = 48,
-	avm_event_id_mass_storage_unmount    = 49,
 
     avm_event_id_user_source_notify      = 63,
     avm_event_last                       = 64
@@ -647,184 +628,5 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_dvbcact;      /*--- DVB-C-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_dvbccum;      /*--- kumulierter DVB-C-Leistungsverbrauch in Prozent ---*/
 };
-
-/*--------------------------------------------------------------------------------*\
-    avm_event_id_powerline_status        = 31
-\*--------------------------------------------------------------------------------*/
-enum ePLCState {
-	PLCStateRunningNotConnected = 0,		// powerline firmware is up and running, powerline is not connected
-	PLCStateRunningConnected    = 1,		// powerline firmware is up and running, powerline is connected
-	PLCStateNotRunning			= 2         // powerline firmware is not up and running (either chip is down or still in bootloader)
-};
-
-struct _avm_event_powerline_status {
-    struct _avm_event_header event_header; /* Header for the event structure */
-    enum ePLCState status; 
-};
-struct avm_event_powerline_status {
-    enum ePLCState status; 
-};
-
-
-/*-------------------------------------------------------------------------------------*\
-    avm_event_id_telephony_missed_call   = 41
-\*-------------------------------------------------------------------------------------*/
-enum avm_event_telephony_param_sel {
-	avm_event_telephony_params_name = 0,
-	avm_event_telephony_params_msn_name = 1,
-	avm_event_telephony_params_calling = 2,
-	avm_event_telephony_params_called = 3,
-	avm_event_telephony_params_duration = 4,
-	avm_event_telephony_params_port = 5,
-	avm_event_telephony_params_portname = 6,
-	avm_event_telephony_params_id = 7,
-	avm_event_telephony_params_tam_path = 8,
-};
-
-struct avm_event_telephony_string {
-	unsigned int length;
-	unsigned char string[0];
-} __attribute__((packed));
-
-union avm_event_telephony_call_params {
-	/*--- select by [select-variable] one of (avm_event_telephony_params_name avm_event_telephony_params_msn_name avm_event_telephony_params_portname avm_event_telephony_params_tam_path) ---*/
-	struct avm_event_telephony_string string;
-	/*--- select by [select-variable] one of (avm_event_telephony_params_calling avm_event_telephony_params_called) ---*/
-	unsigned char number[32];
-	/*--- select by [select-variable] one of (avm_event_telephony_params_duration) ---*/
-	unsigned int duration;
-	/*--- select by [select-variable] one of (avm_event_telephony_params_port) ---*/
-	unsigned char port;
-	/*--- select by [select-variable] one of (avm_event_telephony_params_id) ---*/
-	unsigned int id;
-} __attribute__((packed));
-
-struct _avm_event_telephony_missed_call_params {
-	enum avm_event_telephony_param_sel id;
-	union avm_event_telephony_call_params params;
-} __attribute__((packed));
-
-struct avm_event_telephony_missed_call {
-	unsigned int length;
-	struct _avm_event_telephony_missed_call_params p[0];
-} __attribute__((packed));
-
-struct _avm_event_telephony_missed_call {
-	struct _avm_event_header header;
-	unsigned int length;
-	struct _avm_event_telephony_missed_call_params p[0];
-} __attribute__((packed));
-
-
-/*-------------------------------------------------------------------------------------*\
-	avm_event_id_firmware_update_available = 45,
-\*-------------------------------------------------------------------------------------*/
-
-enum avm_event_firmware_type {
-	box_firmware = 0,
-	fritz_fon_firmware = 1,
-	fritz_dect_repeater = 2,
-	fritz_plug_switch = 3,
-	fritz_hkr = 4,
-};
-
-struct _avm_event_firmware_update_available {
-	struct _avm_event_header header;
-	enum avm_event_firmware_type type;
-	unsigned int version_length;
-	unsigned char version[0];
-} __attribute__((packed));
-
-struct avm_event_firmware_update_available {
-	enum avm_event_firmware_type type;
-	unsigned int version_length;
-	unsigned char version[0];
-} __attribute__((packed));
-
-/*-------------------------------------------------------------------------------------*\
-	avm_event_id_internet_new_ip = 44,
-\*-------------------------------------------------------------------------------------*/
-
-enum avm_event_internet_new_ip_param_sel {
-	avm_event_internet_new_ip_v4 = 0,
-	avm_event_internet_new_ip_v6 = 1,
-};
-
-union avm_event_internet_new_ip_param {
-	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v4) ---*/
-	unsigned char ipv4[4];
-	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v6) ---*/
-	unsigned char ipv6[16];
-} __attribute__((packed));
-
-struct avm_event_internet_new_ip {
-	enum avm_event_internet_new_ip_param_sel sel;
-	union avm_event_internet_new_ip_param params;
-} __attribute__((packed));
-
-struct _avm_event_internet_new_ip {
-	struct _avm_event_header header;
-	enum avm_event_internet_new_ip_param_sel sel;
-	union avm_event_internet_new_ip_param params;
-} __attribute__((packed));
-
-
-/*-------------------------------------------------------------------------------------*\
-	avm_event_id_smarthome_switch_status = 46,
-\*-------------------------------------------------------------------------------------*/
-
-enum avm_event_switch_type {
-	binary = 0,
-	percent = 1,
-};
-
-struct avm_event_smarthome_switch_status {
-	enum avm_event_switch_type type;
-	unsigned int value;
-	unsigned int ain_length;
-	unsigned char ain[0];
-} __attribute__((packed));
-
-struct _avm_event_smarthome_switch_status {
-	struct _avm_event_header header;
-	enum avm_event_switch_type type;
-	unsigned int value;
-	unsigned int ain_length;
-	unsigned char ain[0];
-} __attribute__((packed));
-
-/*-------------------------------------------------------------------------------------*\
-	avm_event_id_mass_storage_mount = 48,
-\*-------------------------------------------------------------------------------------*/
-
-struct avm_event_mass_storage_mount {
-	unsigned long long size;
-	unsigned long long free;
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-struct _avm_event_mass_storage_mount {
-	struct _avm_event_header header;
-	unsigned long long size;
-	unsigned long long free;
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-/*-------------------------------------------------------------------------------------*\
-	avm_event_id_mass_storage_unmount = 49,
-\*-------------------------------------------------------------------------------------*/
-
-struct avm_event_mass_storage_unmount {
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-struct _avm_event_mass_storage_unmount {
-	struct _avm_event_header header;
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

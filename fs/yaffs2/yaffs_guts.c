@@ -229,7 +229,7 @@ int yaffs_is_managed_tmp_buffer(struct yaffs_dev *dev, const u8 *buffer)
  * Functions for robustisizing TODO
  *
  */
-#if 0   /*--- für später mal ---*/
+
 static void yaffs_handle_chunk_wr_ok(struct yaffs_dev *dev, int nand_chunk,
 				     const u8 *data,
 				     const struct yaffs_ext_tags *tags)
@@ -247,7 +247,6 @@ static void yaffs_handle_chunk_update(struct yaffs_dev *dev, int nand_chunk,
 	nand_chunk = nand_chunk;
 	tags = tags;
 }
-#endif
 
 void yaffs_handle_chunk_error(struct yaffs_dev *dev,
                               struct yaffs_block_info *bi,
@@ -345,8 +344,9 @@ static int yaffs_check_chunk_erased(struct yaffs_dev *dev, int nand_chunk)
 	int retval = YAFFS_OK;
 	u8 *data = yaffs_get_temp_buffer(dev, __LINE__);
 	struct yaffs_ext_tags tags;
+	int result;
 
-	yaffs_rd_chunk_tags_nand(dev, nand_chunk, data, &tags);
+	result = yaffs_rd_chunk_tags_nand(dev, nand_chunk, data, &tags);
 
 	if (tags.ecc_result > YAFFS_ECC_RESULT_NO_ERROR)
 		retval = YAFFS_FAIL;
@@ -372,8 +372,9 @@ static int yaffs_verify_chunk_written(struct yaffs_dev *dev,
 	int retval = YAFFS_OK;
 	struct yaffs_ext_tags temp_tags;
 	u8 *buffer = yaffs_get_temp_buffer(dev, __LINE__);
+	int result;
 
-	yaffs_rd_chunk_tags_nand(dev, nand_chunk, buffer, &temp_tags);
+	result = yaffs_rd_chunk_tags_nand(dev, nand_chunk, buffer, &temp_tags);
 	if (memcmp(buffer, data, dev->data_bytes_per_chunk) ||
 	    temp_tags.obj_id != tags->obj_id ||
 	    temp_tags.chunk_id != tags->chunk_id ||
@@ -610,7 +611,7 @@ static int yaffs_write_new_chunk(struct yaffs_dev *dev,
 		bi->skip_erased_check = 1;
 
 		/* Copy the data into the robustification buffer */
-		/*--- yaffs_handle_chunk_wr_ok(dev, chunk, data, tags); ---*/
+		yaffs_handle_chunk_wr_ok(dev, chunk, data, tags);
 
 	} while (write_ok != YAFFS_OK &&
 		 (yaffs_wr_attempts <= 0 || attempts <= yaffs_wr_attempts));
@@ -826,7 +827,7 @@ u32 yaffs_get_group_base(struct yaffs_dev *dev, struct yaffs_tnode *tn,
  */
 
 /* FindLevel0Tnode finds the level 0 tnode, if one exists. */
-struct yaffs_tnode *yaffs_find_tnode_0(struct yaffs_dev *dev __attribute__((unused)),
+struct yaffs_tnode *yaffs_find_tnode_0(struct yaffs_dev *dev,
 				       struct yaffs_file_var *file_struct,
 				       u32 chunk_id)
 {
@@ -834,6 +835,8 @@ struct yaffs_tnode *yaffs_find_tnode_0(struct yaffs_dev *dev __attribute__((unus
 	u32 i;
 	int required_depth;
 	int level = file_struct->top_level;
+
+	dev = dev;
 
 	/* Check sane level and chunk Id */
 	if (level < 0 || level > YAFFS_TNODES_MAX_LEVEL)
@@ -1502,6 +1505,7 @@ static struct yaffs_cache *yaffs_grab_chunk_cache(struct yaffs_dev *dev)
 	struct yaffs_obj *the_obj;
 	int usage;
 	int i;
+	int pushout;
 
 	if (dev->param.n_caches < 1)
 		return NULL;
@@ -1522,6 +1526,7 @@ static struct yaffs_cache *yaffs_grab_chunk_cache(struct yaffs_dev *dev)
 		the_obj = dev->cache[0].object;
 		usage = -1;
 		cache = NULL;
+		pushout = -1;
 
 		for (i = 0; i < dev->param.n_caches; i++) {
 			if (dev->cache[i].object &&
@@ -1531,6 +1536,7 @@ static struct yaffs_cache *yaffs_grab_chunk_cache(struct yaffs_dev *dev)
 				usage = dev->cache[i].last_use;
 				the_obj = dev->cache[i].object;
 				cache = &dev->cache[i];
+				pushout = i;
 			}
 		}
 
@@ -2977,7 +2983,7 @@ void yaffs_chunk_del(struct yaffs_dev *dev, int chunk_id, int mark_flash,
 		yaffs_init_tags(&tags);
 		tags.is_deleted = 1;
 		yaffs_wr_chunk_tags_nand(dev, chunk_id, NULL, &tags);
-		/*--- yaffs_handle_chunk_update(dev, chunk_id, &tags); ---*/
+		yaffs_handle_chunk_update(dev, chunk_id, &tags);
 	} else {
 		dev->n_unmarked_deletions++;
 	}
@@ -3184,6 +3190,8 @@ static void yaffs_check_obj_details_loaded(struct yaffs_obj *in)
 	struct yaffs_obj_hdr *oh;
 	struct yaffs_dev *dev;
 	struct yaffs_ext_tags tags;
+	int result;
+	int alloc_failed = 0;
 
 	if (!in || !in->lazy_loaded || in->hdr_chunk < 1)
 		return;
@@ -3192,7 +3200,7 @@ static void yaffs_check_obj_details_loaded(struct yaffs_obj *in)
 	in->lazy_loaded = 0;
 	buf = yaffs_get_temp_buffer(dev, __LINE__);
 
-	yaffs_rd_chunk_tags_nand(dev, in->hdr_chunk, buf, &tags);
+	result = yaffs_rd_chunk_tags_nand(dev, in->hdr_chunk, buf, &tags);
 	oh = (struct yaffs_obj_hdr *)buf;
 
 	in->yst_mode = oh->yst_mode;
@@ -3200,7 +3208,10 @@ static void yaffs_check_obj_details_loaded(struct yaffs_obj *in)
 	yaffs_set_obj_name_from_oh(in, oh);
 
 	if (in->variant_type == YAFFS_OBJECT_TYPE_SYMLINK) {
-		in->variant.symlink_variant.alias = yaffs_clone_str(oh->alias);
+		in->variant.symlink_variant.alias =
+		    yaffs_clone_str(oh->alias);
+		if (!in->variant.symlink_variant.alias)
+			alloc_failed = 1;	/* Not returned */
 	}
 	yaffs_release_temp_buffer(dev, buf, __LINE__);
 }
@@ -3286,6 +3297,7 @@ int yaffs_update_oh(struct yaffs_obj *in, const YCHAR *name, int force,
 	struct yaffs_dev *dev = in->my_dev;
 	int prev_chunk_id;
 	int ret_val = 0;
+	int result = 0;
 	int new_chunk_id;
 	struct yaffs_ext_tags new_tags;
 	struct yaffs_ext_tags old_tags;
@@ -3308,7 +3320,8 @@ int yaffs_update_oh(struct yaffs_obj *in, const YCHAR *name, int force,
 	prev_chunk_id = in->hdr_chunk;
 
 	if (prev_chunk_id > 0) {
-		yaffs_rd_chunk_tags_nand(dev, prev_chunk_id, buffer, &old_tags);
+		result = yaffs_rd_chunk_tags_nand(dev, prev_chunk_id,
+						  buffer, &old_tags);
 
 		yaffs_verify_oh(in, oh, &old_tags, 0);
 		memcpy(old_name, oh->name, sizeof(oh->name));
@@ -4458,6 +4471,7 @@ int yaffs_get_obj_name(struct yaffs_obj *obj, YCHAR *name, int buffer_size)
 		strcpy(name, obj->short_name);
 #endif
 	else if (obj->hdr_chunk > 0) {
+		int result;
 		u8 *buffer = yaffs_get_temp_buffer(obj->my_dev, __LINE__);
 
 		struct yaffs_obj_hdr *oh = (struct yaffs_obj_hdr *)buffer;
@@ -4465,7 +4479,7 @@ int yaffs_get_obj_name(struct yaffs_obj *obj, YCHAR *name, int buffer_size)
 		memset(buffer, 0, obj->my_dev->data_bytes_per_chunk);
 
 		if (obj->hdr_chunk > 0) {
-			yaffs_rd_chunk_tags_nand(obj->my_dev,
+			result = yaffs_rd_chunk_tags_nand(obj->my_dev,
 							  obj->hdr_chunk,
 							  buffer, NULL);
 		}

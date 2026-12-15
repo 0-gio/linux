@@ -4,11 +4,10 @@
 #define __linux_pcmlink_ul_h__
 
 #include <linux/types.h> 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _logic_chan_ll {
-   logic_chan_isdn = 0
-};
+#include <linux/module.h> 
+#include <linux/sched.h> 
+#include <linux/interrupt.h>
+#include <linux/slab.h> 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -35,7 +34,7 @@ enum _logic_chan_ul {
 #define PCMLINK_MAX_DYNHW_CHAN      3
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-enum _chan_message_voip_config{
+enum _chan_message_voip_config {
     voip_chanx_off           = 0,
     voip_chanx_8khz          = 1,
     voip_chanx_8khz_only_rcv = 2
@@ -93,8 +92,8 @@ struct _chan_configmsg_dsptomips {
 #define PCMBUS_MAX_AUDIOCHAN(a) ((((a)->SupportFlag) >> 26) & 0x03)
 #define PCMBUS_MAX_ECCHAN(a)    ((((a)->SupportFlag) >> 22) & 0x0F)
 #define PCMBUS_MAX_CODECCHAN(a) ((((a)->SupportFlag) >> 17) & 0x1F)
-#define PCMBUS_MAX_TECHAN(a)    ((((a)->SupportFlag) >> 13) & 0x0F)
-#define PCMBUS_MAX_NTCHAN(a)    ((((a)->SupportFlag) >>  9) & 0x0F)
+#define PCMBUS_MAX_NTCHAN(a)    ((((a)->SupportFlag) >> 13) & 0x0F)
+#define PCMBUS_MAX_TECHAN(a)    ((((a)->SupportFlag) >>  9) & 0x0F)
 #define PCMBUS_MAX_DECTCHAN(a)  ((((a)->SupportFlag) >>  5) & 0x0F)
 #define PCMBUS_MAX_SLICCHAN(a)  ((((a)->SupportFlag) >>  2) & 0x07)
 #define PCMBUS_MAX_POTSCHAN(a)  ((((a)->SupportFlag) >>  1) & 0x01)
@@ -174,14 +173,21 @@ void pcmlink_ul_setslotparam_pcmrouter(unsigned char slot_idx, unsigned int RefC
 void pcmlink_ul_dspfwversion_pcmrouter(struct _chan_configmsg_dsptomips **fwversion);
 
 /*--------------------------------------------------------------------------------*\
+ * nur fuer ISDN-Treiber: liefere Codecnames (TDM-Bus abhaengig)
+\*--------------------------------------------------------------------------------*/
+int pcmlink_ul_codectdmbus(char *table[], unsigned int maxentries);
+
+/*--------------------------------------------------------------------------------*\
  * nur fuer dect-Treiber:
  * maxslotlen: liefert maximale Slotlaenge
  * p[maxdectslots] : Pointertabelle: hier Daten hineinschreiben/lesen - Pointer nicht modifizieren!
  * Achtung es muessen immer auch die (Dummy-)Daten fuer Tx komplett geschrieben werden!
  * Returnwert: Handle
+ *
+ * Returnwert der RxTxCallback: 0 success, 1 fehlerhafte Daten detektiert
 \*--------------------------------------------------------------------------------*/
 void *pcmlink_ul_register_dectcontrol(unsigned int *maxslotlen, unsigned int *maxdectslots,
-                                      void RxTxCallback(unsigned char **p_rx, unsigned char **p_tx));
+                                      int RxTxCallback(unsigned char **p_rx, unsigned char **p_tx));
 
 /*--------------------------------------------------------------------------------*\
  * nur fuer dect-Treiber:
@@ -204,12 +210,14 @@ void pcmlink_ul_release_dectcontrol(void *handle);
  *              ptxslottab[]: Slotzeigertabelle fuer zum PCM-Bus zu verschickende Daten - 
  *                            im Aufruf zu fuellen 
  *              slotlen:      Laenge der Daten pro Slot in Byte
+ *              flag:         0x0: alles ok
+ *                            0x1: trigger too late erkannt (CELT-Resync-notwendig)  
  *
  *  Returnparameter: Slothandle            
  *              NULL: falls Slots bereits belegt/Konflikte mit vergebenen Slots/der Isdn-Treiber nicht laeuft
 \*--------------------------------------------------------------------------------*/
 void *pcmlink_ul_openslots(void *linkhandle, void *ref, 
-                           void (*RxTxCallback)(void *ref, short slotentries, unsigned char *prxslottab[], unsigned char *ptxslottab[], size_t slotlen),
+                           void (*RxTxCallback)(void *ref, short slotentries, unsigned char *prxslottab[], unsigned char *ptxslottab[], size_t slotlen, unsigned int flag),
                            unsigned int transp_flag
                           );
 
@@ -279,5 +287,300 @@ void *pcmlink_ul_register_dynhwchannel_control(unsigned short *maxslotlen, unsig
  * Meldet HwChannel-Support am PCM-Router ab
 \*--------------------------------------------------------------------------------*/
 void pcmlink_ul_release_dynhwchannel_control(void *handle);
+
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+enum _pcmlink_status_operation {
+    slic_check,
+    slic_status,
+    slic_frequency,
+    slic_coefficients,
+    set_hw_cross,
+    unset_hw_cross,
+    hw_cross_noavail,
+	codecs_onoff,
+    dect_slotlen,
+    slot_mute,
+};
+/*--------------------------------------------------------------------------------*\
+ * slic_check:         ret: Anzahl der Slics (falls so ermittelbar)
+ * slic_status:        arg1: Slot
+ *                     arg2: veroderte Bits (s.u. SLIC_CODEC_... )
+ * slic_frequency:     Setze Slic-Klingelfrequenz arg1: Frequenz 
+ * slic_coefficients:  arg1: Koeffizienten-Index
+ * set_hw_cross: arg1 = ulchan1
+ *				 arg2 = ulchan2
+ *				 ret: -1 Hw-Cross Einstellungen muessen nach "alter" registerbasierter Loesung erfolgen
+ *				 0: ok
+ *				 1: dieser Channel kann nicht per HWCross geschaltet werden
+ * unset_hw_cross:   arg1 = ulchan1 (ret s.o.)
+ * hw_cross_noavail: ret: 0 Anbindung ist Hw-Cross-faehig
+ * codecs_onoff: arg1 ulchan arg2 veroderbar Bit0: rx Bit1 tx
+ * Hw-abhaengiger Support: 
+ * slic_check          pef
+ * slic_status         pef, adsp
+ * slic_frequency      pef( 25 Hz, 50 Hz), adsp (fast beliebige Frequenz)
+ * slic_coefficients:  pef (Koeffizienten-Index 0: 3 dB 1: 0 dB)
+\*--------------------------------------------------------------------------------*/
+#define SLIC_CODEC_POWERDOWN                                 0x0000
+#define SLIC_CODEC_POWERUP                                   0x0001
+#define SLIC_CODEC_RING                                      0x0002
+#define SLIC_CODEC_CLIP                                      0x0004
+#define SLIC_CODEC_POLREV                                    0x0008
+
+/*--------------------------------------------------------------------------------*\
+ * generelle Funktion fuer ISDN-Treiber um Stati abzufragen/setzen
+ * Diese Funktion soll langfristig das Setzen von Registern abloesen
+ * Returnwert: Operations-spezifisch
+ *			   generell: < 0 nicht supported 
+\*--------------------------------------------------------------------------------*/
+int pcmlink_ul_status(enum _pcmlink_status_operation operation, unsigned int arg1, unsigned int arg2);
+
+#include <linux/version.h>
+#include <linux/spinlock.h>
+#if defined(CONFIG_AVM_IPI_YIELD)
+#include <asm/yield_context.h>
+#include <linux/simple_mempool.h>
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
+#if defined(CONFIG_AVM_IPI_YIELD)
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_lock_init(spinlock_t *lock) {
+  yield_spin_lock_init(lock);
+}
+/*--------------------------------------------------------------------------------*\
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * (soweit von Hardware unterstuetzt)
+ * wenn flags == NULL: keine Irqs sperren
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_lock(spinlock_t *lock, unsigned long *flags) {
+    if(flags) {
+        yield_spin_lock_irqsave(lock, *flags);
+    } else {
+        yield_spin_lock(lock);
+    }
+}
+/*--------------------------------------------------------------------------------*\
+ * wenn flags == NULL: keine Irqs restoren 
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_unlock(spinlock_t *lock, unsigned long *flags) {
+    if(flags) {
+        yield_spin_unlock_irqrestore(lock, *flags);
+    } else {
+        yield_spin_unlock(lock);
+    }
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int pcmlink_ul_yieldcontext(void) {
+    return !yield_is_linux_context();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int pcmlink_ul_assert_on_yield_context(void) {
+    if(pcmlink_ul_yieldcontext()) {
+        printk(KERN_ERR"\nGREAT-ERROR: Do not use in Yield-Context pc=%pS ra=%pS\n", (void *)_THIS_IP_, (void *)_RET_IP_);
+        return 1;
+    }
+    return 0;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_malloc(void *memhandle, unsigned int size) {
+    return simplemempool_alloc(memhandle, size, 0, (void *)_RET_IP_);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_zalloc(void *memhandle, unsigned int size) {
+    return simplemempool_alloc(memhandle, size, 1, (void *)_RET_IP_);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_mfree(void *memhandle, void *ptr) {
+    simplemempool_free(memhandle, ptr, (void *)_RET_IP_);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_wake_up_interruptible(wait_queue_head_t *q){
+    yield_wake_up_interruptible(q);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_wake_up(wait_queue_head_t *q){
+    yield_wake_up(q);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_schedule_work(struct work_struct *work) {
+    return yield_schedule_work(work);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_queue_work_on(int cpu, struct workqueue_struct *wq, struct work_struct *work){
+    return yield_queue_work_on(cpu, wq, work);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_schedule_delayed_work(struct delayed_work *dwork, unsigned long delay) {
+    return yield_schedule_delayed_work(dwork, delay);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_tasklet_hi_schedule(struct tasklet_struct *t) {
+    yield_tasklet_hi_schedule(t);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_try_module_get(struct module *module) {
+    return yield_try_module_get(module);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_module_put(struct module *module) {
+    yield_module_put(module);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_alloc_init(char *pool_name, unsigned int pool_size){
+    return simplemempool_alloc_init(pool_name, pool_size);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_alloc_exit(void *pmp){
+    simplemempool_alloc_exit(pmp);
+}
+
+#else /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_lock_init(spinlock_t *lock) {
+  spin_lock_init(lock);
+}
+/*--------------------------------------------------------------------------------*\
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * (soweit von Hardware unterstuetzt)
+ * wenn flags == NULL: keine Irqs sperren
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_lock(spinlock_t *lock, unsigned long *flags) {
+    if(flags) {
+        spin_lock_irqsave(lock, *flags);
+    } else {
+        spin_lock(lock);
+    }
+}
+/*--------------------------------------------------------------------------------*\
+ * wenn flags == NULL: keine Irqs restoren 
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_unlock(spinlock_t *lock, unsigned long *flags) {
+    if(flags) {
+        spin_unlock_irqrestore(lock, *flags);
+    } else {
+        spin_unlock(lock);
+    }
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int pcmlink_ul_yieldcontext(void) {
+    return 0;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int pcmlink_ul_assert_on_yield_context(void) {
+    return 0;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_malloc(void *dummy __maybe_unused, unsigned int size) {
+    return kmalloc(size, GFP_ATOMIC);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_zalloc(void *dummy __maybe_unused, unsigned int size) {
+    return kzalloc(size, GFP_ATOMIC);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_mfree(void *dummy __maybe_unused, void *ptr) {
+    kfree(ptr);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_wake_up_interruptible(wait_queue_head_t *q){
+    wake_up_interruptible(q);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_wake_up(wait_queue_head_t *q){
+    wake_up(q);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_schedule_work(struct work_struct *work) {
+    return schedule_work(work);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_queue_work_on(int cpu, struct workqueue_struct *wq, struct work_struct *work){
+    return queue_work_on(cpu, wq, work);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_schedule_delayed_work(struct delayed_work *dwork, unsigned long delay) {
+    return schedule_delayed_work(dwork, delay);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_tasklet_hi_schedule(struct tasklet_struct *t) {
+    tasklet_hi_schedule(t);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline bool pcmlink_ul_try_module_get(struct module *module) {
+    return try_module_get(module);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_module_put(struct module *module) {
+    module_put(module);
+}
+/*--------------------------------------------------------------------------------*\
+ * nur dummy - aber handle zurueckliefern
+\*--------------------------------------------------------------------------------*/
+static inline void *pcmlink_ul_alloc_init(char *pool_name __maybe_unused, unsigned int pool_size __maybe_unused){
+    return kmalloc(4, GFP_KERNEL);
+}
+/*--------------------------------------------------------------------------------*\
+ * nur dummy
+\*--------------------------------------------------------------------------------*/
+static inline void pcmlink_ul_alloc_exit(void *pmp){
+    kfree(pmp);
+}
+#endif/*--- #else  ---*//*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
+/*--------------------------------------------------------------------------------*\
+ * Registriert die DECT-Slot-Callback fuer den DECT-Daten-Pfad (non-PCM)
+ * ref: private Data (!=NULL)
+ * DECTSlotIngressCallback: Callback Daten zum Stub
+ * DECTSlotEgressCallback:  Callback Daten vom Stub
+ *
+ * Return-Parameter: > = Laenge der Daten pro Slot in Byte
+ *                       sonst Fehler
+ * Callbacks mit folgenden Parametern:
+ *          ref:            private Data
+ *          slot:           beginnend mit 1 !
+ *          ingress_data:   Pointer auf Daten zum DECT-Stub (umkopieren erforderlich)
+ *          eggress_data:   hier die Daten reinkopieren
+ * 
+ * Format der Daten: bei G722 alle 16 Bit Werte verdoppelt ( 128 kBit)
+\*--------------------------------------------------------------------------------*/
+int Register_DECTSlot_Callback(void *ref,
+                               void (*DECTSlotIngressCallback)(void *ref, unsigned int dectslot, const unsigned short *ingress_data),
+                               void (*DECTSlotEgressCallback)(void *ref, unsigned int dectslot, const unsigned short *egress_data));
+
+/*--------------------------------------------------------------------------------*\
+ * DECT-Slot-Callbacks abmelden
+\*--------------------------------------------------------------------------------*/
+void Release_DECTSlot_Callback(void *ref);
 #endif/*--- #if defined(__KERNEL__) ---*/
 #endif/*--- #ifndef __linux_pcmlink_ul_h__ ---*/

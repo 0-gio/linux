@@ -818,7 +818,6 @@ static int proc_write_module(struct file *file, const char *buf, unsigned long c
             }
             printk("set P%x.%d: %s altsel=%x\n", port, pin, dir ? "out" : "in", altsel & 0x3);
         }
-        vfree(local_buf);
         return count;
     }
     while ( get_token(&p1, &p2, &len, &colon) )

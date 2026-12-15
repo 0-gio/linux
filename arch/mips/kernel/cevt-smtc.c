@@ -257,10 +257,9 @@ int __cpuinit smtc_clockevent_init(void)
 	 * get_c0_compare_int is a hook to allow a platform to return the
 	 * interrupt number of it's liking.
 	 */
+	irq = MIPS_CPU_IRQ_BASE + cp0_compare_irq;
 	if (get_c0_compare_int)
 		irq = get_c0_compare_int();
-    else
-	    irq = MIPS_CPU_IRQ_BASE + cp0_compare_irq;
 
 	cd = &per_cpu(mips_clockevent_device, cpu);
 

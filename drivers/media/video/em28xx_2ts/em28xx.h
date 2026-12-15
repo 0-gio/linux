@@ -184,7 +184,7 @@
 #define EM28XX_NUM_BUFS 5
 
 #define EM28XX_DVB_NUM_BUFS_BULK 10
-#define EM28XX_DVB_NUM_BUFS_ISOC 5
+#define EM28XX_DVB_NUM_BUFS_ISOC 6
 
 /* number of packets for each buffer
    windows requests only 40 packets .. so we better do the same
@@ -841,10 +841,8 @@ int em28xx_init_usb_xfer(struct em28xx *dev, enum em28xx_mode mode,
 			 int index,
 			 int (*urb_data_copy)
 					(struct em28xx *dev, struct urb *urb, int index));
-int em28xx_alloc_device(struct em28xx *dev);
-int em28xx_free_device(struct em28xx *dev);
 void em28xx_uninit_usb_xfer(struct em28xx *dev, enum em28xx_mode mode, int index);
-void em28xx_stop_urbs(struct em28xx *dev, enum em28xx_mode mode, int index);
+void em28xx_stop_urbs(struct em28xx *dev, int index);
 int em28xx_set_mode(struct em28xx *dev, enum em28xx_mode set_mode);
 int em28xx_gpio_set(struct em28xx *dev, struct em28xx_reg_seq *gpio);
 void em28xx_wake_i2c(struct em28xx *dev);

@@ -80,7 +80,7 @@ static int tffs_cache_env(unsigned char *dst){
 		pre		= pe;
 	}
     sum_length += sizeof(struct _tffs_cached_entry);
-    for(index = FLASH_FS_ID_CRASH2_LOG; index < FLASH_FS_ID_LAST; index++) {
+    for(index = FLASH_FS_ID_FIRMWARE_CONFIG_LAST + 1; index < FLASH_FS_ID_LAST; index++) {
         unsigned int length = (1 << 16) -1;
         unsigned int status = TFFS_Read(NULL, index, buf, &length);
         if((status == 0) && length) {
@@ -1230,7 +1230,7 @@ unsigned int TFFS_Info(void *handle, unsigned int *Fill) {
 
     DBG((KERN_INFO "TFFS_Info(handle=%x): ", (unsigned int)handle));
 
-    for(Count = 0 ; Count < FLASH_FS_ID_LAST ; Count++) {
+    for(Count = 0, E = 0 ; Count < FLASH_FS_ID_LAST ; Count++) {
         E = TFFS_Global_Index[Count];
         if(E != (struct _TFFS_Entry *)FLASH_FS_ID_FREE) {
             DBG((KERN_INFO "E = 0x%x", (unsigned int)E));

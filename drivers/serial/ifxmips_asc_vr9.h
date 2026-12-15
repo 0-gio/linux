@@ -34,23 +34,10 @@
 #  define IFX_ASC_CONSOLE_INDEX         0
 #endif
 
+
 #if 0
 static ifx_asc_port_priv_t ifx_asc_port_priv[UART_NR] = {
     {(ifx_asc_reg_t*)IFX_ASC1,  8, IFX_ASC1_TIR, IFX_ASC1_TBIR, IFX_ASC1_RIR, IFX_ASC1_EIR, "asc1_tx", "asc1_rx", "asc1_err", 0, 0, 0, 0, 0, 0, 0, 0}
-};
-#else
-static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
-    {
-        .base      /* Port base address */   = (ifx_asc_reg_t*)IFX_ASC1,  
-        .portwidth /* 8 or 32 */             = 8, 
-        .tir       /* TX interrupt */        = IFX_ASC1_TIR, 
-        .tbir      /* TX buffer interrupt */ = IFX_ASC1_TBIR, 
-        .rir       /* RX interrupt */        = IFX_ASC1_RIR, 
-        .eir       /* ERROR interrupt */     = IFX_ASC1_EIR, 
-        .tx_irq_name                         = "asc1_tx", 
-        .rx_irq_name                         = "asc1_rx", 
-        .err_irq_name                        = "asc1_err", 
-    }
 };
 #endif
 

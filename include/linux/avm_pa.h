@@ -41,7 +41,6 @@ struct sk_buff;
 
 /* ------------------------------------------------------------------------ */
 #define AVM_PA_HAS_LISP_SUPPORT
-#define AVM_PA_RECVHOOK_AVAILABLE
 /* ------------------------------------------------------------------------ */
 
 typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
@@ -185,9 +184,6 @@ struct avm_pa_vpid_stats
 	u64 tx_bytes;
 	u32 tx_error;
 	u32 tx_discard;
-
-#define AVM_PA_VIDSTATS_HAS_HARDWARE_REPORT_TIMESTAMP
-	unsigned long hardware_report_timestamp; /* jiffies, 0 if unknown */
 };
 
 #define AVM_PA_MAX_PRIOS       10
@@ -307,14 +303,14 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
  *    <0: pid not registered
  */
 
-#if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA)
-#define AVMNET_DEVICE_IFXPPA_ETH_WAN         (1 << 10)
-#define AVMNET_DEVICE_IFXPPA_ETH_LAN         (1 << 11)
-#define AVMNET_DEVICE_IFXPPA_PTM_WAN         (1 << 12)
-#define AVMNET_DEVICE_IFXPPA_ATM_WAN         (1 << 13)
-#define AVMNET_DEVICE_IFXPPA_VIRT_RX         (1 << 14)
-#define AVMNET_DEVICE_IFXPPA_VIRT_TX         (1 << 15)
-#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL  (1 << 16)
+#ifdef CONFIG_IFX_PPA
+#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
+#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
+#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
+#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
+#define AVMNET_DEVICE_IFXPPA_VIRT_RX 			     (1 << 14)
+#define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
+#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL         (1 << 16)
 #endif
 
 #ifdef CONFIG_MACH_FUSIV
@@ -329,11 +325,6 @@ struct avm_pa_pid_hwinfo {
    int mac_nr;
    int flags;
 #endif
-#if defined(CONFIG_AVM_CPMAC_ATH_PPA)
-   void *avmnet_switch_module;
-   int   port_number;
-   int   flags;
-#endif /*--- #if defined(CONFIG_AVM_CPMAC_ATH_PPA) ---*/
 #ifdef CONFIG_MACH_FUSIV
    unsigned char apId;
 #endif
@@ -365,16 +356,6 @@ int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle);
  */
 #define AVM_PA_PID_ACTIVATE_TCPACKPRIO
 int avm_pa_pid_activate_tcpackprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
-
-/*
- * avm_pa_pid_activate_tgetprio
- *    enable tget (turbo http-get) handling for a pid
- * returns:
- *       0: tget enabled
- *      -1: pid_handle not registered
- */
-#define AVM_PA_PID_ACTIVATE_TGETPRIO
-int avm_pa_pid_activate_tgetprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
 
 /*
  * avm_pa_dev_vpid_register()
@@ -759,21 +740,5 @@ int avm_pa_dev_get_hw_stats(struct avm_pa_dev_info *devinfo,
  *   state != 0, phone calls active or in progress
  */
 void avm_pa_telefon_state(int state);
-
-/*
- * avm_pa_register_recvhook()
- *   add a receive hook callback
- *   prepend != 0, prepend the callback
- *   prepend == 0, append the callback
- *   recvhook, callback function to add
- */
-int avm_pa_register_recvhook(int prepend, int (*recvhook)(struct sk_buff *skb, int framing));
-
-/*
- * avm_pa_unregister_recvhook()
- *   remove a receive hook callback
- *   recvhook, callback function remove
- */
-void avm_pa_unregister_recvhook(int (*recvhook)(struct sk_buff *skb, int framing));
 
 #endif /* _LINUX_AVM_PA_H */

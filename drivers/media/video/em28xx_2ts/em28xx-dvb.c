@@ -246,7 +246,7 @@ static int em28xx_stop_streaming(struct em28xx_dvb *dvb)
 {
 	struct em28xx *dev = dvb->adapter.priv;
 
-	em28xx_stop_urbs(dev, EM28XX_DIGITAL_MODE, dvb->index);
+	em28xx_stop_urbs(dev, dvb->index);
 
 	return 0;
 }

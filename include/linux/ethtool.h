@@ -654,7 +654,6 @@ struct ethtool_ops {
 #define ETH_TP_MDI_INVALID	0x00
 #define ETH_TP_MDI		0x01
 #define ETH_TP_MDI_X		0x02
-#define ETH_TP_MDI_AUTO		0x03
 
 /* Wake-On-Lan options. */
 #define WAKE_PHY		(1 << 0)

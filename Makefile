@@ -192,7 +192,6 @@ export KBUILD_BUILDHOST := $(SUBARCH)
 ARCH		?= $(SUBARCH)
 CROSS_COMPILE	?=
 
--include $(obj)/.kernelvariables
 $(warning use: CROSS_COMPILE=$(CROSS_COMPILE))
 
 # Architecture as present in compile.h
@@ -344,7 +343,7 @@ AFLAGS_KERNEL	=
 CFLAGS_GCOV	= -fprofile-arcs -ftest-coverage
 
 # Get GCC Version (using call to Preprocessor)
-KERNEL_GCC_VERSION  :=   $(shell echo $$((`echo "(__GNUC__ * 10000) + (__GNUC_MINOR__ * 100) + __GNUC_PATCHLEVEL__" | $(CROSS_COMPILE)gcc -E -P -`)))
+KERNEL_GCC_VERSION  :=   $(shell echo $$((`echo -e "(__GNUC__ * 10000) + (__GNUC_MINOR__ * 100) + __GNUC_PATCHLEVEL__" | $(CROSS_COMPILE)gcc -E -P -`)))
 # Test for GCC >= 4.6.0
 KBUILD_CFLAGS_GCC40600_ALLOWED := $(shell [ "$(KERNEL_GCC_VERSION)" -ge "40600" ] && echo 1)
 ifeq ($(KBUILD_CFLAGS_GCC40600_ALLOWED),1)
@@ -595,9 +594,9 @@ endif
 ifdef CONFIG_MIPS_24K_KERNEL_OPTIMIZATION
 KBUILD_CFLAGS	+= $(call cc-option,-funit-at-a-time)
 KBUILD_CFLAGS	+= $(call cc-option,-pipe)
-KBUILD_CFLAGS	+= $(call cc-option,-mtune=24kc)
-KBUILD_CFLAGS	+= $(call cc-option,-mdspr)
-KBUILD_CFLAGS	+= $(call cc-option,-mfix-24k)
+KBUILD_CFLAGS	+= $(call cc-option,-mips32r2)
+KBUILD_CFLAGS	+= $(call cc-option,-mtune=mips32r2)
+KBUILD_CFLAGS	+= $(call cc-option,-Os)
 endif
 
 # Advanced mips 74kc optimization
@@ -1255,7 +1254,6 @@ MRPROPER_FILES += .config .config.old include/asm .version .old_version \
                   include/linux/utsrelease.h                            \
                   include/linux/bounds.h include/asm*/asm-offsets.h     \
 		  Module.symvers Module.markers tags TAGS cscope*
-MRPROPER_FILES += $(patsubst %,% %.old,.kernelvariables .kernelshell .kernelshellrc)
 
 # clean - Delete most, but leave enough to build external modules
 #

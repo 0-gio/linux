@@ -26,18 +26,3 @@ endif
 ifdef CONFIG_AR10
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
 endif
-
-extra-y         += supportdata
-
-quiet_cmd_install = INSTALL $< -> $@
-	cmd_install = ( test -d $(dir $@) || mkdir -p $(dir $@) ) && cp -p $< $@
-
-quiet_cmd_set_executable = CHMOD+x $@
-	cmd_set_executable = chmod +x $@
-      
-$(INSTALL_MOD_PATH)/bin/supportdata.tffs: $(src)/supportdata.tffs
-	$(call if_changed,install)
-	$(call if_changed,set_executable)
-
-PHONY+=$(obj)/supportdata
-$(obj)/supportdata: $(INSTALL_MOD_PATH)/bin/supportdata.tffs

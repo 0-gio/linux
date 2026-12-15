@@ -154,7 +154,7 @@ static int proc_write_mtsched(struct file *file, const char *buffer,
 	char entity[1];   //, entity1[1];
 	int number[1];
 	unsigned long value[1];
-	int nparsed, index = 0;
+	int nparsed = 0 , index = 0;
 	unsigned long flags;
 	unsigned int mtflags;
 	unsigned int haltstate;
@@ -168,18 +168,12 @@ static int proc_write_mtsched(struct file *file, const char *buffer,
 	if(count >= TXTBUFSZ) len = TXTBUFSZ-1;
 	else len = count;
 	memset(mybuf,0,TXTBUFSZ);
-	if(copy_from_user(mybuf, buffer, len)) {
-        vfree(mybuf);
-        return -EFAULT;
-    }
+	if(copy_from_user(mybuf, buffer, len)) return -EFAULT;
 
 	nparsed = sscanf(mybuf, "%c%d %lx",
 		 &entity[0] ,&number[0], &value[0]);
 
     vfree(mybuf);
-
-    if (nparsed != 3)
-        return -EFAULT;
 
 	/* 
 	 * Having acquired the inputs, which might have
@@ -190,53 +184,53 @@ static int proc_write_mtsched(struct file *file, const char *buffer,
 	local_irq_save(flags);
 	mtflags = dvpe();
 	         	
-    if(entity[index] == 't' ) {
-        /* Set TCSchedule or TCScheFBack of specified TC */
-        if(number[index] > NTCS) goto skip;
-        /* If it's our own TC, do it direct */
-        if(number[index] ==
-                ((read_c0_tcbind() & TCBIND_CURTC)
-                 >> TCBIND_CURTC_SHIFT)) {
-            if(entity[index] == 't')
-                write_c0_tcschedule(value[index]);
-            else 
-                write_c0_tcschefback(value[index]);
-        } else {
-            /* Otherwise, we do it via MTTR */
-            settc(number[index]);
-            haltstate = read_tc_c0_tchalt();
-            write_tc_c0_tchalt(TCHALT_H);
-            mips_ihb();
-            if(entity[index] == 't')
-                write_tc_c0_tcschedule(value[index]);
-            else 
-                write_tc_c0_tcschefback(value[index]);
-            mips_ihb();
-            if(!haltstate) write_tc_c0_tchalt(0);
-        }
-    } else if(entity[index] == 'v') {
-        /* Set VPESchedule of specified VPE */
-        if(number[index] > NVPES) goto skip;
-        tcbindval = read_c0_tcbind();
-        /* Are we doing this to our current VPE? */
-        if((tcbindval & TCBIND_CURVPE) == number[index]) {
-            /* Then life is simple */
-            write_c0_vpeschedule(value[index]);
-        } else {
-            /*
-             * Bind ourselves to the other VPE long enough
-             * to program the bind value.
-             */
-            write_c0_tcbind((tcbindval & ~TCBIND_CURVPE)
-                    | number[index]);
-            mips_ihb();
-            write_c0_vpeschedule(value[index]);
-            mips_ihb();
-            /* Restore previous binding */
-            write_c0_tcbind(tcbindval);
-            mips_ihb();
-        }
-    }
+ 	if(entity[index] == 't' ) {
+                /* Set TCSchedule or TCScheFBack of specified TC */
+                if(number[index] > NTCS) goto skip;
+                /* If it's our own TC, do it direct */
+                if(number[index] ==
+                                ((read_c0_tcbind() & TCBIND_CURTC)
+                                >> TCBIND_CURTC_SHIFT)) {
+                        if(entity[index] == 't')
+				 write_c0_tcschedule(value[index]);
+                        else 
+				write_c0_tcschefback(value[index]);
+                } else {
+                /* Otherwise, we do it via MTTR */
+                        settc(number[index]);
+                        haltstate = read_tc_c0_tchalt();
+                        write_tc_c0_tchalt(TCHALT_H);
+                        mips_ihb();
+                        if(entity[index] == 't')
+				 write_tc_c0_tcschedule(value[index]);
+                        else 
+				write_tc_c0_tcschefback(value[index]);
+                        mips_ihb();
+                        if(!haltstate) write_tc_c0_tchalt(0);
+                }
+	} else if(entity[index] == 'v') {
+                /* Set VPESchedule of specified VPE */
+                if(number[index] > NVPES) goto skip;
+                tcbindval = read_c0_tcbind();
+                /* Are we doing this to our current VPE? */
+                if((tcbindval & TCBIND_CURVPE) == number[index]) {
+                        /* Then life is simple */
+                        write_c0_vpeschedule(value[index]);
+                } else {
+                        /*
+                         * Bind ourselves to the other VPE long enough
+                         * to program the bind value.
+                         */
+                        write_c0_tcbind((tcbindval & ~TCBIND_CURVPE)
+                                           | number[index]);
+                        mips_ihb();
+                        write_c0_vpeschedule(value[index]);
+                        mips_ihb();
+                        /* Restore previous binding */
+                        write_c0_tcbind(tcbindval);
+                        mips_ihb();
+                }
+	}
 
 	else if(entity[index] == 'r') {
 		unsigned int vpes_checked[2], vpe ,i , mytc;

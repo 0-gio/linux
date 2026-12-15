@@ -287,8 +287,6 @@ void epqh_list_free(ifxhcd_hcd_t *_ifxhcd, struct list_head *_epqh_list)
 {
 		struct list_head *item;
 		ifxhcd_epqh_t    *epqh;
-		/* 20151105 AVM/VGJ declare sysep */
-		struct usb_host_endpoint *sysep;
 
 		if (!_epqh_list)
 			return;
@@ -299,13 +297,8 @@ void epqh_list_free(ifxhcd_hcd_t *_ifxhcd, struct list_head *_epqh_list)
 	for (item = _epqh_list->next; item != _epqh_list; item = _epqh_list->next)
 	{
 		epqh = list_entry(item, ifxhcd_epqh_t, epqh_list_entry);
-		/* 20151105 AVM/VGJ init sysep */		
-		sysep = epqh->sysep;
 		kill_all_urbs_in_epqh(_ifxhcd, epqh, -ETIMEDOUT);
-		/* 20151105 AVM/VGJ if sysep->hcpriv is NULL, the epqh was already freed */		
-		if(sysep->hcpriv) {
-			ifxhcd_epqh_free(epqh);
-		}
+		ifxhcd_epqh_free(epqh);
 	}
 }
 
@@ -395,20 +388,12 @@ int32_t ifxhcd_disconnect(ifxhcd_hcd_t *_ifxhcd)
  */
 static void ifxhcd_freeextra(struct usb_hcd *_syshcd)
 {
-	/* 20151105 AVM/VGJ declare flags */
-	unsigned long flags;
 	ifxhcd_hcd_t 	*ifxhcd = syshcd_to_ifxhcd(_syshcd);
 
 	IFX_DEBUGPL(DBG_HCD, "IFXUSB HCD FREE\n");
 
-	/* 20151105 AVM/VGJ take lock and save intr */
-	SPIN_LOCK_IRQSAVE(&ifxhcd->lock, flags);
-	
 	/* Free memory for EPQH/URBD lists */
 	epqh_list_free_all(ifxhcd);
-	
-	/* 20151105 AVM/VGJ release lock and restore intr */
-	SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 
 	/* Free memory for the host channels. */
 	ifxusb_free_buf(ifxhcd->status_buf);
@@ -1046,12 +1031,8 @@ void ifxhcd_endpoint_disable( struct usb_hcd *_syshcd,
 
 			/* 20140917 AVM/WK giveback all urbs in complete list */
 			complete_all_deferred_urbs(ifxhcd);
-			/* 20151105 AVM/VGJ if _sysep->hcpriv is NULL, the epqh was already freed */		
-			if(_sysep->hcpriv) {
-				ifxhcd_epqh_free(epqh);
-				/* 20151105 AVM/VGJ sysep->hcpriv already set to NULL in epqh_free */		
-				//_sysep->hcpriv = NULL;
-			}
+			ifxhcd_epqh_free(epqh);
+			_sysep->hcpriv = NULL;
 		}
 	}
 	SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
@@ -2175,9 +2156,6 @@ void ifxhcd_hc_start(ifxusb_core_if_t *_core_if, ifxhcd_hc_t *_ifxhc)
 	uint16_t max_hc_pkt_count = _core_if->params.max_packet_count;
 	ifxusb_hc_regs_t *hc_regs = _core_if->hc_regs[_ifxhc->hc_num];
 	hfnum_data_t hfnum;
-	
-	/* == 20151127 AVM/VGJ Get ifxhcd from _core_if ==*/
-	ifxhcd_hcd_t *ifxhcd = container_of(_core_if, ifxhcd_hcd_t, core_if);
 
 	hctsiz.b.dopng = 0;
 //	if(_ifxhc->do_ping && !_ifxhc->is_in) hctsiz.b.dopng = 1;
@@ -2329,22 +2307,6 @@ void ifxhcd_hc_start(ifxusb_core_if_t *_core_if, ifxhcd_hc_t *_ifxhc)
 		hcsplt.b.xactpos = IFXUSB_HCSPLIT_XACTPOS_ALL;// if not ISO
 		ifxusb_wreg(&hc_regs->hcsplt, hcsplt.d32);
 		IFX_DEBUGPL(DBG_HCDV, "  SPLIT: XACT_POS:0x%08x\n", hcsplt.d32);
-		
-		/* == 20151127 AVM/VGJ Delay 2 SOFs bulk ssplit transfers if there is any control split transfer 
-			  TTs need to be freed in order to attend the control split transfer == */
-		if (_ifxhc->split == 1 && _ifxhc->ep_type == IFXUSB_EP_TYPE_BULK) {
-			int num_channels;
-			int i;
-			num_channels = _core_if->params.host_channels;
-			
-			for (i = 0; i < num_channels; i++) {
-				if(ifxhcd->ifxhc[i].ep_type == IFXUSB_EP_TYPE_CTRL && 
-						ifxhcd->ifxhc[i].xfer_started && ifxhcd->ifxhc[i].split > 0 ) {
-					_ifxhc->wait_for_sof = 2;
-					break;
-				}
-			}
-		}
 	}
 
 	hcchar.d32 = ifxusb_rreg(&hc_regs->hcchar);

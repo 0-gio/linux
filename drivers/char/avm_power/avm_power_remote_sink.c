@@ -71,14 +71,14 @@ static void avm_event_powermanagment_remote_sink(void *private __attribute__((un
 \*--------------------------------------------------------------------------------*/
 int avm_power_remote_sink_init(void) {
 #if defined(CONFIG_AVM_EVENT)
-	struct _avm_event_id_mask id_mask;
-
     if(powermanagment_remote_event_sink_handle) {
         printk(KERN_ERR"%s already registered\n", __func__);
         return 0;
     }
     powermanagment_remote_event_sink_handle = avm_event_sink_register("powermanagment_remote_sink",
-																	   avm_event_build_id_mask(&id_mask, 1, avm_event_id_powermanagment_remote),
+                                                                      (1ULL << avm_event_id_powermanagment_remote)|
+                                                                      /*--- (1ULL << avm_event_id_telefonprofile) | ---*/
+                                                                      0,
                                                                        avm_event_powermanagment_remote_sink,
                                                                       NULL
                                                                      );

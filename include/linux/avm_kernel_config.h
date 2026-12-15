@@ -3,9 +3,6 @@
 
 #include <linux/err.h>
 
-#define AVM_REBOOT_STRING_LOCATION  (0xa1000000 - AVM_REBOOT_STRING_SIZE)
-#define AVM_REBOOT_STRING_SIZE      512
-
 enum _avm_kernel_config_tags {
     avm_kernel_config_tags_undef,
     avm_kernel_config_tags_modulememory,

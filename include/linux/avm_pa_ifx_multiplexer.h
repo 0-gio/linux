@@ -22,8 +22,6 @@ struct avm_hardware_pa_instance {
     int (*add_session)(struct avm_pa_session *avm_session);
     int (*change_session)(struct avm_pa_session *avm_session);
     int (*remove_session)(struct avm_pa_session *avm_session);
-    int (*session_stats)(struct avm_pa_session *avm_session,
-                                struct avm_pa_session_stats *stats);
 };
 
 void avm_pa_multiplexer_register_instance( struct avm_hardware_pa_instance *hw_pa_instance );

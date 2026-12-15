@@ -23,8 +23,10 @@ int yaffs1_scan(struct yaffs_dev *dev)
 {
 	struct yaffs_ext_tags tags;
 	int blk;
+	int result;
 	int chunk;
 	int c;
+	int deleted;
 	enum yaffs_block_state state;
 	LIST_HEAD(hard_list);
 	struct yaffs_block_info *bi;
@@ -84,6 +86,8 @@ int yaffs1_scan(struct yaffs_dev *dev)
 		bi = yaffs_get_block_info(dev, blk);
 		state = bi->block_state;
 
+		deleted = 0;
+
 		/* For each chunk in each block that needs scanning.... */
 		for (c = 0;
 			!alloc_failed && c < dev->param.chunks_per_block &&
@@ -91,14 +95,17 @@ int yaffs1_scan(struct yaffs_dev *dev)
 			/* Read the tags and decide what to do */
 			chunk = blk * dev->param.chunks_per_block + c;
 
-			yaffs_rd_chunk_tags_nand(dev, chunk, NULL, &tags);
+			result = yaffs_rd_chunk_tags_nand(dev, chunk, NULL,
+							  &tags);
 
 			/* Let's have a good look at this chunk... */
 
-			if (tags.ecc_result == YAFFS_ECC_RESULT_UNFIXED || tags.is_deleted) {
+			if (tags.ecc_result == YAFFS_ECC_RESULT_UNFIXED ||
+			    tags.is_deleted) {
 				/* YAFFS1 only...
 				 * A deleted chunk
 				 */
+				deleted++;
 				dev->n_free_chunks++;
 			} else if (!tags.chunk_used) {
 				/* An unassigned chunk in the block
@@ -174,7 +181,9 @@ int yaffs1_scan(struct yaffs_dev *dev)
 				yaffs_set_chunk_bit(dev, blk, c);
 				bi->pages_in_use++;
 
-				yaffs_rd_chunk_tags_nand(dev, chunk, chunk_data, NULL);
+				result = yaffs_rd_chunk_tags_nand(dev, chunk,
+								  chunk_data,
+								  NULL);
 
 				oh = (struct yaffs_obj_hdr *)chunk_data;
 
@@ -188,6 +197,7 @@ int yaffs1_scan(struct yaffs_dev *dev)
 					 */
 
 					yaffs_del_obj(in);
+					in = NULL;
 				}
 
 				in = yaffs_find_or_create_by_number(dev,

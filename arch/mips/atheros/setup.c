@@ -216,22 +216,11 @@ unsigned int __cpuinit get_c0_compare_int(void)
 	return ATH_CPU_IRQ_TIMER;
 }
 
-#ifdef CONFIG_MACH_QCA956x
-static void __init fix_ev124229(void)
-{
-	ath_reg_rmw_set(RST_MISC_INTERRUPT_MASK_ADDRESS, RST_MISC_INTERRUPT_MASK_MIPS_SI_TimerInt_MASK_MASK);
-}
-#endif
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init plat_time_init(void)
 {
 	mips_hpt_frequency = ath_cpu_freq / 2;
-#ifdef CONFIG_MACH_QCA956x
-	late_time_init = fix_ev124229;
-#endif
-
 	printk("%s: plat time init done\n", __func__);
 }
 
@@ -239,7 +228,7 @@ void __init plat_time_init(void)
 \*------------------------------------------------------------------------------------------*/
 int ath_be_handler(struct pt_regs *regs, int is_fixup)
 {
-#if defined(CONFIG_MACH_AR934x)
+#ifdef CONFIG_MACH_AR934x
 	printk("ath data bus error: cause %#x epc %#lx\nrebooting...", read_c0_cause(), read_c0_epc());
 	ath_restart("bus_error");
 #else
@@ -248,7 +237,6 @@ int ath_be_handler(struct pt_regs *regs, int is_fixup)
 	return (is_fixup ? MIPS_BE_FIXUP : MIPS_BE_FATAL);
 }
 
-extern int ath_restore_log_from_dumpregister(char *txtbuf, unsigned int txtlen);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init plat_mem_setup(void)
@@ -258,7 +246,9 @@ void __init plat_mem_setup(void)
 
     /*--- serial_print("[plat_mem_setup]:\n"); ---*/
 
+#if 1
 	board_be_handler = ath_be_handler;
+#endif
 	_machine_restart = ath_restart;
 	_machine_halt = ath_halt;
 	pm_power_off = ath_power_off;
@@ -298,7 +288,6 @@ void __init plat_mem_setup(void)
 #ifdef CONFIG_SERIAL_8250
     ath_serial_setup();
 #endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
-    ath_restore_log_from_dumpregister(NULL, 0);
 }
 
 /*------------------------------------------------------------------------------------------*\

@@ -383,14 +383,14 @@ unsigned char *LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(enum _capi_source capi_source, 
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, void *Conn) {
+unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, struct work_struct *scheduler_rx_work) {
     struct _local_capi_appl *LA;
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
     if(LA->InUse != _entry_in_use_) {
         return ERR_IllegalApplId;
     }
-    LA->Pipe->Conn = Conn;
+    LA->Pipe->scheduler_rx_work = scheduler_rx_work;
     return ERR_NoError;
 }
 

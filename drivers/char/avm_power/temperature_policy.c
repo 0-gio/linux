@@ -194,26 +194,24 @@ static void machine_stopped(void) {
     local_irq_disable();
     dvpe();
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-    printk_avm_console_bend(0); /* force serial-output */
+	vprintk_restore();
 #else
 	restore_printk();
 #endif
-    /*--- printk_sync(KERN_ERR"%s cpu=%x\n", __func__, raw_smp_processor_id());  ---*/
+    /*--- printk_sync(KERN_ERR"%s cpu=%x\n", __func__, smp_processor_id());  ---*/
     init_leds();
     AVM_WATCHDOG_disable(0, NULL, 0);
     for(;;) {
         if((read_c0_count() - last_cycle) > MSEC_TO_CLK(1000U)) {
             last_cycle = read_c0_count();
             jiffies   += HZ;
-            if(ifx_ts_get_temp(&temperature)){
-                temperature = 0;
-            } 
+            ifx_ts_get_temp(&temperature);
             temperature /= 10;
             if(temperature < CHILLED_TEMPERATURE) {
                 panic("chilled: t%d\n", temperature);
             }
             if(abs(temperature - old_temperature) > 3) {
-                printk(KERN_ERR"[%x]<machine stopped:t%d>\n", raw_smp_processor_id(), temperature);
+                printk(KERN_ERR"[%x]<machine stopped:t%d>\n", smp_processor_id(), temperature);
                 old_temperature = temperature;
             }
             toogle_leds();

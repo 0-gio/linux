@@ -273,7 +273,7 @@ struct _avm_hw_config avm_hardware_config_hw206[] = {
     { .name = "gpio_avm_uart_tx",               .value = 10  },
 
     { .name = "gpio_avm_extphy1_reset",         .value = 11  },
-    { .name = "gpio_avm_mdio_clk",              .value = 12  },
+    { .name = "gpio_avm_mdio_clk",              .value = 12, },
     { .name = "gpio_avm_mdio_data",             .value = 19  },
 
     { .name = "gpio_avm_peregrine_reset",       .value = 17 },
@@ -287,107 +287,27 @@ EXPORT_SYMBOL(avm_hardware_config_hw206);
  * 6820 LTE
 \*------------------------------------------------------------------------------------------*/
 struct _avm_hw_config avm_hardware_config_hw214[] = {
-    { .name = "gpio_avm_led_power",             .value = 4 },
-    { .name = "gpio_avm_led_wlan",              .value = 11 },
-    { .name = "gpio_avm_led_lte1",              .value = 21 },
-    { .name = "gpio_avm_led_lte2",              .value = 23 },
-    { .name = "gpio_avm_led_lte3",              .value = 22 },
+    { .name = "gpio_avm_led_fsi0",              .value = 4 },
+    { .name = "gpio_avm_led_fsi1",              .value = 11 },
+    { .name = "gpio_avm_led_fsi2",              .value = 21 },
+    { .name = "gpio_avm_led_fsi3",              .value = 22 },
+    { .name = "gpio_avm_led_fsi4",              .value = 23 },
 
     { .name = "gpio_avm_uart_rx",               .value = 9  },
     { .name = "gpio_avm_uart_tx",               .value = 10 },
 
     { .name = "gpio_avm_button_wps",            .value = 19 },
-    { .name = "gpio_avm_button_wlan",           .value = 20 },
+    { .name = "gpio_avm_button_lan",            .value = 20 },
 
     { .name = "gpio_avm_lte_power",             .value = 12 },
     { .name = "gpio_avm_lte_wakeup",            .value = 13 },
     { .name = "gpio_avm_lte_disable",           .value = 16 },
     { .name = "gpio_avm_extphy1_reset",         .value = 17 },
     { .name = "gpio_avm_pcie_reset",            .value = 18 },
-    { .name = "usb_hub_available",              .value = 1  },
 
     { .name = NULL }
 };
 EXPORT_SYMBOL(avm_hardware_config_hw214);
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Repeater 310
-\*------------------------------------------------------------------------------------------*/
-struct _avm_hw_config avm_hardware_config_hw215[] = {
-    { .name = "gpio_avm_button_wlan",   .value = 17, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_fsi0",      .value = 4,  .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_fsi1",      .value = 11, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_fsi2",      .value = 12, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_fsi3",      .value = 13, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_fsi4",      .value = 14, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_wlan",      .value = 15, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_power",     .value = 16, .param = avm_hw_param_gpio_out_active_low },
-    { .name = NULL }
-};
-EXPORT_SYMBOL(avm_hardware_config_hw215);
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ! 4020 (alt, nicht produziert)
-\*------------------------------------------------------------------------------------------*/
-struct _avm_hw_config avm_hardware_config_hw217[] = {
-    { .name = "gpio_avm_led_info",              .value = 1 },
-    { .name = "gpio_avm_button_wps",            .value = 2 },
-    { .name = "gpio_avm_mdio_clk",              .value = 3 },
-    { .name = "gpio_avm_mdio_data",             .value = 4 },
-    { .name = "gpio_avm_usb_reset",             .value = 5 },
-    { .name = "gpio_avm_led_power",             .value = 7 },
-    { .name = "gpio_avm_led_lan",               .value = 8 },
-    { .name = "gpio_avm_led_wan",               .value = 9 },
-    { .name = "gpio_avm_extphy1_reset",         .value = 11 },
-    { .name = "gpio_avm_uart_rx",               .value = 18 },
-    { .name = "gpio_avm_led_wlan",              .value = 19 },
-    { .name = "gpio_avm_button_wlan",           .value = 21  },
-    { .name = "gpio_avm_uart_tx",               .value = 22 },
-    { .name = "usb_hub_available",              .value = 1 },
-    { .name = NULL }
-};
-EXPORT_SYMBOL(avm_hardware_config_hw217);
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ! 4020
-\*------------------------------------------------------------------------------------------*/
-struct _avm_hw_config avm_hardware_config_hw219[] = {
-    { .name = "gpio_avm_led_lan",               .value = 100 },
-    { .name = "gpio_avm_led_info_red",          .value = 101 },
-    { .name = "gpio_avm_led_power",             .value = 102 },
-    { .name = "gpio_avm_led_wlan",              .value = 103 },
-    { .name = "gpio_avm_led_wan",               .value = 104 },
-    { .name = "gpio_avm_usb_reset",             .value = 105 },
-    { .name = "gpio_avm_led_info",              .value = 106 },
-    { .name = "shift_register_size",            .value =   8 },
-    { .name = "gpio_avm_button_wps",            .value = 2   },
-    { .name = "gpio_avm_uart_rx",               .value = 18  },
-    { .name = "gpio_avm_shift_din",             .value = 19, .param = avm_hw_param_gpio_in_active_low  },
-    { .name = "gpio_avm_shift_clk",             .value = 20, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_button_wlan",           .value = 21  },
-    { .name = "gpio_avm_uart_tx",               .value = 22  },
-    { .name = "usb_hub_available",              .value = 1   },
-    { .name = NULL }
-};
-EXPORT_SYMBOL(avm_hardware_config_hw219);
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Powerline 1240
-\*------------------------------------------------------------------------------------------*/
-struct _avm_hw_config avm_hardware_config_hw222[] = {
-    { .name = "gpio_avm_extphy1_reset",     .value = 4, .param = avm_hw_param_gpio_out_active_low},
-    { .name = "gpio_avm_uart_rx",           .value = 9  },
-    { .name = "gpio_avm_uart_tx",           .value = 10 },
-    { .name = "gpio_avm_bbmdio_clk",        .value = 11, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_bbmdio_data",       .value = 12, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_reset_plc",         .value = 13, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_pairing",       .value = 14, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_plc",           .value = 15, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_led_wlan",          .value = 16, .param = avm_hw_param_gpio_out_active_low },
-    { .name = "gpio_avm_button_pairing",    .value = 17 },
-    { .name = NULL }
-};
-EXPORT_SYMBOL(avm_hardware_config_hw222);
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -408,11 +328,6 @@ struct _avm_hw_config_table avm_hw_config_tables[] = {
     { .hwrev = 206,                .table = avm_hardware_config_hw206 },          /*--- FRITZ!Repeater 11ac ---*/
     { .hwrev = 207,                .table = avm_hardware_config_hw195 },          /*--- FRITZ!Box AVM 6842 LTE ---*/
     { .hwrev = 214,                .table = avm_hardware_config_hw214 },          /*--- FRITZ!Box AVM 6820 LTE ---*/
-    { .hwrev = 215,                .table = avm_hardware_config_hw215 },          /*--- FRITZ!Repeater 310 II ---*/
-    { .hwrev = 216,                .table = avm_hardware_config_hw215 },          /*--- FRITZ!Repeater 1160 ---*/
-    { .hwrev = 217,                .table = avm_hardware_config_hw217 },          /*--- FRITZ! 4020 (alt, nicht produziert) ---*/
-    { .hwrev = 219,                .table = avm_hardware_config_hw219 },          /*--- FRITZ! 4020 ---*/
-    { .hwrev = 222,                .table = avm_hardware_config_hw222 },          /*--- FRITZ!Powerline 1240 ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 

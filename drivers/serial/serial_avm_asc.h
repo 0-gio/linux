@@ -167,12 +167,30 @@
 #define ASCRXFCON_RXFITLOFF             8
 
 /* FSTAT register's bits and bitfields */
+#ifdef CONFIG_VR9
+#define ASCFSTAT_RXFFLMASK              0x001F
+#define ASCFSTAT_TXFFLMASK              0x1F00
+#define ASCFSTAT_TXFFLOFF               8
+#define ASCFSTAT_RXFREEMASK             0x001F0000
+#define ASCFSTAT_TXFREEMASK             0x1F000000
+#define ASCFSTAT_TXFREEOFF              24
+#endif
+#ifdef CONFIG_AR10  /*--- kopie der VR9 Werte ---*/
+#define ASCFSTAT_RXFFLMASK              0x001F
+#define ASCFSTAT_TXFFLMASK              0x1F00
+#define ASCFSTAT_TXFFLOFF               8
+#define ASCFSTAT_RXFREEMASK             0x001F0000
+#define ASCFSTAT_TXFREEMASK             0x1F000000
+#define ASCFSTAT_TXFREEOFF              24
+#endif
+#ifdef CONFIG_AR9
 #define ASCFSTAT_RXFFLMASK              0x003F
 #define ASCFSTAT_TXFFLMASK              0x3F00
 #define ASCFSTAT_TXFFLOFF               8
 #define ASCFSTAT_RXFREEMASK             0x003F0000
 #define ASCFSTAT_TXFREEMASK             0x3F000000
 #define ASCFSTAT_TXFREEOFF              24
+#endif
 
 void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload);
 

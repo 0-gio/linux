@@ -1137,9 +1137,6 @@ ifx_pmu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned
         if (copy_from_user((void *)&clk, (void *)arg, sizeof(clk))) {
             return -EFAULT;
         }
-        if (clk.module >= IFX_PMU_MODULE_LAST_ENTRY) {
-            return -EFAULT;
-        }
         switch (cmd) {
             case IFX_PMU_IOC_CLK_GATING_ENABLE:
             case IFX_PMU_IOC_CLK_GATING_DISABLE:

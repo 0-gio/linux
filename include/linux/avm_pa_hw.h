@@ -97,15 +97,6 @@ struct avm_pa_macaddr {
    unsigned long          refcount;
 };
 
-#define AVM_PA_SESSION_STATS_VALID_HIT      0x01
-#define AVM_PA_SESSION_STATS_VALID_PKTS     0x02
-#define AVM_PA_SESSION_STATS_VALID_BYTES    0x04
-struct avm_pa_session_stats {
-   unsigned      validflags;
-   u32           tx_pkts;
-   u64           tx_bytes;
-};
-
 struct avm_pa_egress {
    struct avm_pa_pkt_match         match;
    avm_pid_handle                  pid_handle;

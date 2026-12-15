@@ -51,7 +51,7 @@ static inline int arch_get_temperature(void) {
         /*--- unter Null Grad wird der Chip sowieso nicht arbeiten ... ---*/
         rest = 0;
     }
-    /*--- printk(KERN_INFO"[avm_power]temp %d\n", temperature + rest); ---*/
+    /*--- printk("[avm_power]temp %d\n", temperature + rest); ---*/
     return temperature + rest; 
 }
 #elif defined(CONFIG_X86)
@@ -65,32 +65,6 @@ static inline int arch_get_temperature(void) {
         temperature /= 1000;
     }
     return temperature;
-}
-#elif defined(CONFIG_SOC_GRX500) 
-#include <asm/mach_avm.h>
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline int arch_get_temperature(void) {
-    int rest, chan;
-    int max_temperature = -40;
-
-    for(chan = 0; chan < 2; chan++) {
-        int temperature = grx_get_chip_temperature(chan);
-        if(max_temperature < temperature) {
-            max_temperature = temperature;
-        }
-    }
-    rest = max_temperature % 3;
-    max_temperature /= 4;
-    if(rest >= 2)  {
-        /*--- aufrunden ---*/
-        rest = 1;
-    } else {
-        /*--- unter Null Grad wird der Chip sowieso nicht arbeiten ... ---*/
-        rest = 0;
-    }
-    /*--- printk(KERN_INFO"[avm_power]temp %d\n", max_temperature + rest); ---*/
-    return max_temperature + rest;
 }
 #else
 /*--------------------------------------------------------------------------------*\
@@ -139,9 +113,8 @@ static void avmevent_temperature_notify(void *context __attribute__((unused)), e
 \*--------------------------------------------------------------------------------*/
 int avm_power_temperature_init(void){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-	struct _avm_event_id_mask id_mask;
-    temperature_eventhandle =  avm_event_source_register( "temperature",
-												   avm_event_build_id_mask(&id_mask, 1, avm_event_id_temperature),
+    temperature_eventhandle =  avm_event_source_register( "temperature", (
+                                                   (((unsigned long long) 1) << avm_event_id_temperature)),
                                                    avmevent_temperature_notify,
                                                    NULL
                                                    );

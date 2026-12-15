@@ -10,7 +10,6 @@
 #define AVM_NET_TRACE_TYPE_DSLIFACE 3 /* internet, voip, ... */
 #define AVM_NET_TRACE_TYPE_WLAN     4
 #define AVM_NET_TRACE_TYPE_USB      5
-#define AVM_NET_TRACE_TYPE_DSLFW    6
 
 #define AVM_NET_TRACE_IFNAMSIZ     32
 
@@ -34,8 +33,7 @@ struct ioctl_ant_device_list {
 #define u_dev u.u_dev /* array of structures */
 };
 
-#define ANT_IOCTL_GET_DEVICES      _IOR('C', 0x77, struct ioctl_ant_device_list)
-#define ANT_IOCTL_BUFFER_SIZE_SET  _IOW('C', 0x01, int                         )
-#define ANT_IOCTL_BUFFER_SIZE_GET  _IOW('C', 0x02, int                         )
+#define ANT_IOCTL_GET_DEVICES _IOR('C', 0x77, struct ioctl_ant_device_list)
 
 #endif /* _AVM_NET_TRACE_IOCTL_H */
+

@@ -63,12 +63,7 @@ static inline struct vlan_ethhdr *vlan_eth_hdr(const struct sk_buff *skb)
 	return (struct vlan_ethhdr *)skb_mac_header(skb);
 }
 
-#define VLAN_PRIO_MASK      0xe000 /* Priority Code Point */
-#define VLAN_PRIO_SHIFT     13
-#define VLAN_CFI_MASK       0x1000 /* Canonical Format Indicator */
-#define VLAN_TAG_PRESENT    VLAN_CFI_MASK
-#define VLAN_VID_MASK       0x0fff /* VLAN Identifier */
-#define VLAN_N_VID      4096
+#define VLAN_VID_MASK	0xfff
 
 /* found in socket.c */
 extern void vlan_ioctl_set(int (*hook)(struct net *, void __user *));
@@ -108,16 +103,6 @@ static inline void vlan_group_set_device(struct vlan_group *vg,
 		return;
 	array = vg->vlan_devices_arrays[vlan_id / VLAN_GROUP_ARRAY_PART_LEN];
 	array[vlan_id % VLAN_GROUP_ARRAY_PART_LEN] = dev;
-}
-
-/*
- * AVM: backport from 2.6.39, make is_vlan_dev public
- *
- * commit 6dcbbe25dcc9bd2bdeb4f685f8fb874ffc10e6be: net: move is_vlan_dev into public header file (v2)
- */
-static inline int is_vlan_dev(struct net_device *dev)
-{
-	return dev->priv_flags & IFF_802_1Q_VLAN;
 }
 
 #define vlan_tx_tag_present(__skb)	((__skb)->vlan_tci)

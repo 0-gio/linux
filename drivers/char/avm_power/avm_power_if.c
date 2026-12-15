@@ -656,53 +656,17 @@ static void convert_isdnpowerstate(unsigned int *SaveValue, unsigned int Value) 
 #define LOAD_INT(x) ((x) >> FSHIFT)
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
 /*--------------------------------------------------------------------------------*\
- * aktuell max. 4 CPU's
 \*--------------------------------------------------------------------------------*/
 static inline unsigned int cpusloadrate_to_powerrate(unsigned int cpuspowerrate) {
-    unsigned int cpu, norm = 0;
+    unsigned int i;
     unsigned int run = 0;
-
-    for(cpu = 0; cpu < NR_CPUS; cpu++) {
-        if (cpu_online(cpu)) {
-            norm++;
-            run += cpuspowerrate & 0xFF;
-        }
+    for(i = 0; i < NR_CPUS; i++) {
+        run += cpuspowerrate & 0xFF;
         cpuspowerrate >>= 8;
     }
-    if(norm == 0) {
-        return norm;
-    }
-    return run / norm;
+    return run / NR_CPUS;
 }
-/*--------------------------------------------------------------------------------*\
- * aktuell max. 4 CPU's
-\*--------------------------------------------------------------------------------*/
-static char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate) {
-    unsigned int cpu, len, run;
-    char idle_txt[64], *pidle_txt = idle_txt;
-    char run_txt[64], *prun_txt   = run_txt;
-    unsigned int idle_txt_len = sizeof(idle_txt);
-    unsigned int run_txt_len  = sizeof(run_txt);
 
-    idle_txt[0] = 0;
-    run_txt[0]  = 0;
-    for(cpu = 0; cpu < NR_CPUS; cpu++) {
-        if(cpu_online(cpu)) {
-            run = cpuspowerrate & 0xFF;
-            if(idle_txt_len) {
-                len = snprintf(pidle_txt, idle_txt_len, "%s%u", idle_txt[0] ? "/" : "", 100 - run);
-                idle_txt_len -= len, pidle_txt += len;
-            }
-            if(run_txt_len) {
-                len = snprintf(prun_txt, run_txt_len, "%s%u", run_txt[0] ? "/" : "", run);
-                run_txt_len -= len, prun_txt += len;
-            }
-        }
-        cpuspowerrate >>= 8;
-    }
-    snprintf(txt, txt_len, "idle: %s %% (%s %%)", idle_txt, run_txt);
-    return txt;
-}
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
@@ -714,7 +678,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         DEB_ERR("[avm_power]PowerManagmentRessourceInfo: unknown device: %d\n", device);
         return 0;
     }
-    ready =  pm_ressourceinfo.kthread ? 1 : 0;
+    ready =  pm_ressourceinfo.thread_pid ? 1 : 0;
 #if defined(DECTSYNC_PATCH)
     if(device == powerdevice_dectsync) {
         if(ready == 0) {
@@ -745,7 +709,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
     if(device == powerdevice_loadrate) {
         cpus_loadrate = power_rate;
-        power_rate    = cpusloadrate_to_powerrate(cpus_loadrate);
+        power_rate = cpusloadrate_to_powerrate(cpus_loadrate);
         pm_ressourceinfo.loadcntrl = avm_powermanager_load_control_handler(power_rate);
 #if defined(DECTSYNC_PATCH)
         {
@@ -767,16 +731,26 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 #if defined(DECTSYNC_PATCH)
             if(display_dectsync(pm_ressourceinfo.loadcntrl)) {
 #endif/*--- #else ---*//*--- #if defined(DECTSYNC_PATCH) ---*/
-                char txt[64];
                 unsigned long avnrun[3];
                 get_avenrun(avnrun, FIXED_1/200, 0);
-                printk(KERN_ERR"%s loadavg %lu.%lu %lu.%lu %lu.%lu loadcntrl 0x%x\n", 
-                                       display_per_cpurate(txt, sizeof(txt), cpus_loadrate),
+#if NR_CPUS == 2
+                printk(KERN_ERR"idle: %d/%d %%(%d/%d %%) loadavg %lu.%lu %lu.%lu %lu.%lu loadcntrl 0x%x\n", 
+                                       100 - ((cpus_loadrate >> 0) & 0xFF), 100 - ((cpus_loadrate >> 8) & 0xFF), 
+                                       (cpus_loadrate >> 0) & 0xFF, (cpus_loadrate >> 8) & 0xFF, 
                                        LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
                                        LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
                                        LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
                                        pm_ressourceinfo.loadcntrl
                                        );
+#else
+                printk(KERN_ERR"[%lu]idle: %d %%(%d %%) loadavg %lu.%lu %lu.%lu %lu.%lu loadcntrl 0x%x\n", jiffies, 
+                                    100 - power_rate, power_rate, 
+                                    LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
+                                    LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
+                                    LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
+                                    pm_ressourceinfo.loadcntrl);
+#endif
+
 #if defined(DECTSYNC_PATCH)
             }
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/

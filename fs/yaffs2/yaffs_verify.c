@@ -17,18 +17,22 @@
 #include "yaffs_getblockinfo.h"
 #include "yaffs_nand.h"
 
-int yaffs_skip_verification(struct yaffs_dev *dev __attribute__((unused)))
+int yaffs_skip_verification(struct yaffs_dev *dev)
 {
-	return !(yaffs_trace_mask & (YAFFS_TRACE_VERIFY | YAFFS_TRACE_VERIFY_FULL));
+	dev = dev;
+	return !(yaffs_trace_mask &
+		 (YAFFS_TRACE_VERIFY | YAFFS_TRACE_VERIFY_FULL));
 }
 
-static int yaffs_skip_full_verification(struct yaffs_dev *dev __attribute__((unused)))
+static int yaffs_skip_full_verification(struct yaffs_dev *dev)
 {
+	dev = dev;
 	return !(yaffs_trace_mask & (YAFFS_TRACE_VERIFY_FULL));
 }
 
-static int yaffs_skip_nand_verification(struct yaffs_dev *dev __attribute__((unused)))
+static int yaffs_skip_nand_verification(struct yaffs_dev *dev)
 {
+	dev = dev;
 	return !(yaffs_trace_mask & (YAFFS_TRACE_VERIFY_NAND));
 }
 
@@ -219,6 +223,7 @@ void yaffs_verify_oh(struct yaffs_obj *obj, struct yaffs_obj_hdr *oh,
 void yaffs_verify_file(struct yaffs_obj *obj)
 {
 	int required_depth;
+	int actual_depth;
 	u32 last_chunk;
 	u32 the_chunk;
 	u32 x;
@@ -246,6 +251,8 @@ void yaffs_verify_file(struct yaffs_obj *obj)
 		x >>= YAFFS_TNODES_INTERNAL_BITS;
 		required_depth++;
 	}
+
+	actual_depth = obj->variant.file_variant.top_level;
 
 	/* Check that the chunks in the tnode tree are all correct.
 	 * We do this by scanning through the tnode tree and
@@ -511,7 +518,8 @@ void yaffs_verify_free_chunks(struct yaffs_dev *dev)
 	}
 }
 
-int yaffs_verify_file_sane(struct yaffs_obj *in __attribute__((unused)))
+int yaffs_verify_file_sane(struct yaffs_obj *in)
 {
+	in = in;
 	return YAFFS_OK;
 }

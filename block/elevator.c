@@ -286,7 +286,6 @@ int elevator_init(struct request_queue *q, char *name)
 	data = elevator_init_queue(q, eq);
 	if (!data) {
 		kobject_put(&eq->kobj);
-        kfree(eq);
 		return -ENOMEM;
 	}
 
@@ -1042,7 +1041,6 @@ static int elevator_switch(struct request_queue *q, struct elevator_type *new_e)
 	data = elevator_init_queue(q, e);
 	if (!data) {
 		kobject_put(&e->kobj);
-        kfree(e);
 		return 0;
 	}
 

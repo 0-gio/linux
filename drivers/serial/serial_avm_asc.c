@@ -12,54 +12,65 @@
 #include <linux/serial_core.h>
 #include <linux/serial.h>
 
-
+#define WORKAROUND_ACK_TIR_ON_ENTRY
+#define WORKAROUND_ACK_RIR_ON_ENTRY
+#define WORKAROUND_GEN_MISSING_ENABLE_TX_IRQ
+#define WORKAROUND_GEN_MISSING_TX_IRQ
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/addrspace.h>
 #include <common_routines.h>
 #include "serial_avm_asc.h"
 
+static volatile int tx_bugfix_count_irq = 0;
+static volatile int tx_irq_correct_count = 0;
+static volatile int tx_bugfix_count_enable = 0;
 static volatile int err_irq_count = 0;
 
 static void uart_avm_asc_console_putchar(struct uart_port *port, int ch);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_asc_disable_tx_irq(struct avm_serial_priv *port_priv_data) {
-    struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
+	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
     asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_TIR;
 }
 
 /*--------------------------------------------------------------------------------*\
- * is called with spinlock from uart_avm_start_tx
 \*--------------------------------------------------------------------------------*/
+
+/*
+ * is called with spinlock from uart_avm_start_tx
+ */
 static void uart_avm_asc_enable_tx_irq(struct avm_serial_priv *port_priv_data) {
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
-    unsigned int fifofree;
+
+	unsigned int fifofree;
+	fifofree = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
 
     asc_reg->asc_irnen |= IFX_ASC_IRQ_LINE_TIR;
-    mb();
-    fifofree = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
-    if(fifofree){
+
+	if ( fifofree && !(asc_reg->asc_irnicr & IFX_ASC_IRQ_LINE_TIR) ){
+#if defined(WORKAROUND_GEN_MISSING_ENABLE_TX_IRQ)
         asc_reg->asc_irnicr |= IFX_ASC_IRQ_LINE_TIR;
-    }
+#endif
+        tx_bugfix_count_enable ++;
+	}
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_asc_disable_rx_irq(struct avm_serial_priv *port_priv_data) {
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
-    /*--- asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_RIR; ---*/
-    asc_reg->asc_whbstate = ASCWHBSTATE_CLRREN;
+    asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_RIR;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_asc_enable_rx_irq(struct avm_serial_priv *port_priv_data) {
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
-    /*--- asc_reg->asc_irnen |= IFX_ASC_IRQ_LINE_RIR; ---*/
-    asc_reg->asc_whbstate = ASCWHBSTATE_SETREN;
+    asc_reg->asc_irnen |= IFX_ASC_IRQ_LINE_RIR;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -73,6 +84,11 @@ void uart_avm_asc_rx_chars(struct uart_port *port, unsigned int *drop_char){
     unsigned int ch = 0, rsr = 0, fifocnt;
     char flag;
 
+#if defined(WORKAROUND_ACK_RIR_ON_ENTRY)
+    asc_reg->asc_irncr = IFX_ASC_IRQ_LINE_RIR;
+#endif
+
+    mb();
     fifocnt = asc_reg->asc_fstat & ASCFSTAT_RXFFLMASK;
 	if ( unlikely(priv->clear_be_in_next_irq) ) {
         asc_reg->asc_whbstate = ASCWHBSTATE_CLRBE;
@@ -144,6 +160,12 @@ void uart_avm_asc_rx_chars(struct uart_port *port, unsigned int *drop_char){
 ignore_char:
     if ( ch != 0 ) //  If the final ch == 0, we will not do tty_flip_buffer_push.
         tty_flip_buffer_push(tty);
+
+
+#if defined(WORKAROUND_ACK_RIR_ON_LEAVE)
+    asc_reg->asc_irncr = IFX_ASC_IRQ_LINE_RIR;
+    mb();
+#endif
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -152,13 +174,17 @@ static irqreturn_t uart_avm_asc_rx_irq(int irq, void *dev_id) {
 	struct uart_port *port;
 
 	port = (struct uart_port *)dev_id;
+	spin_lock(&port->lock);
 	uart_avm_asc_rx_chars(port, &ch);
+	spin_unlock(&port->lock);
 	return IRQ_HANDLED;
 }
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static irqreturn_t uart_avm_asc_err_irq(int irq, void *dev_id){
+
+static irqreturn_t uart_avm_asc_err_irq(int irq, void *dev_id)
+{
     struct uart_port *port;
     struct avm_serial_priv *port_priv_data;
 	struct ifx_asc_port_priv *priv;
@@ -177,49 +203,75 @@ static irqreturn_t uart_avm_asc_err_irq(int irq, void *dev_id){
 
 /*--------------------------------------------------------------------------------*\
  * sollte nur mit gehaltenem uart_port->lock aufgerufen werden
- *
- * SMP-fest auch ohne uart_port->lock:
- * um Raceconditions zu vermeiden, ist uart_avm_asc_tx_chars() so umgebaut, worden
- * das generell immer ERST tx disabled wird
- * Am Ende von uart_avm_asc_tx_chars() wird geschaut, ob circ-Buffer leer oder uart_tx_stopped() und dementsprechend
- * entschieden, ob tx wieder enabled werden soll
- *
- * Diese Loesung würden dann auch funktionieren, wenn KEIN (Port-)Lock um uart_avm_asc_tx_chars()
- * verwendet wird
- *
- * Zum Schutz der xmit-Manipulationen ist uart_port->lock trotzdem notwendig!!!
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_asc_tx_chars(struct uart_port *port){
     struct avm_serial_priv *port_priv_data = port->private_data;
-	struct circ_buf *xmit = &port->state->xmit;
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
+    struct uart_state *ustate = port->state; 
+	struct circ_buf *xmit = &ustate->xmit;
     ifx_asc_reg_t *asc_reg = priv->base;
 	int fifocnt;
 
-	if (uart_circ_empty(xmit) || uart_tx_stopped(port)) {
-        uart_avm_stop_tx(port);
+
+#if defined(WORKAROUND_ACK_TIR_ON_ENTRY)
+	asc_reg->asc_irncr = IFX_ASC_IRQ_LINE_TIR;
+	mb();
+#endif
+
+	if (port->x_char) {
+		uart_avm_asc_console_putchar(port, (int)(port->x_char));
+		port->icount.tx++;
+		port->x_char = 0;
         return;
 	}
-    if (port->x_char) {
-        uart_avm_asc_console_putchar(port, (int)(port->x_char));
-        port->icount.tx++;
-        port->x_char = 0;
-        return;
-    }
 
-    /*--- fifocnt = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF; ---*/
-    /*--- while (fifocnt--) { ---*/
-        uart_avm_asc_console_putchar(port, (int)(port->state->xmit.buf[port->state->xmit.tail]));
-        port->state->xmit.tail = (port->state->xmit.tail + 1) & (UART_XMIT_SIZE - 1);
-        port->icount.tx++;
-		/*--- if (uart_circ_empty(xmit)) ---*/
-			/*--- break; ---*/
-    /*--- } ---*/
+
+	if (uart_circ_empty(xmit) || uart_tx_stopped(port)) {
+		uart_avm_stop_tx(port);
+        return;
+	}
+
+    mb();
+	fifocnt = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
+	while(fifocnt--) {
+		if ( priv->portwidth == 8 ) {
+			asc_reg->asc_tbuf = xmit->buf[xmit->tail];
+		} else {
+			*(((char*)&asc_reg->asc_tbuf) + 3) = xmit->buf[xmit->tail];
+		}
+		xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
+		port->icount.tx++;
+		if (uart_circ_empty(xmit))
+			break;
+	} 
+
+    mb();
 
 	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
 		uart_write_wakeup(port);
-	if(uart_circ_empty(xmit) || uart_tx_stopped(port))
-	    uart_avm_stop_tx(port);
+
+	if (uart_circ_empty(xmit)) {
+		uart_avm_stop_tx(port);
+    } else if ((( asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK ) >> ASCFSTAT_TXFREEOFF )) {
+
+        mb();
+
+        if (!( asc_reg->asc_irnicr & IFX_ASC_IRQ_LINE_TIR )){
+#if defined(WORKAROUND_GEN_MISSING_TX_IRQ)
+            asc_reg->asc_irnicr |= IFX_ASC_IRQ_LINE_TIR;
+#endif
+            tx_bugfix_count_irq ++;
+        } else {
+            tx_irq_correct_count ++;
+        }
+
+	}
+
+#if defined(WORKAROUND_ACK_TIR_ON_LEAVE)
+    mb();
+	asc_reg->asc_irncr = IFX_ASC_IRQ_LINE_TIR;
+#endif
+
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -231,7 +283,10 @@ static irqreturn_t uart_avm_asc_tx_irq(int irq, void *dev_id) {
     port_priv_data = port->private_data;
 	port_priv_data->tx_enabled = jiffies;
 
+	spin_lock(&port->lock);
+
     uart_avm_asc_tx_chars(port);
+	spin_unlock(&port->lock);
 
 	return IRQ_HANDLED;
 }
@@ -302,6 +357,8 @@ static void uart_avm_asc_startup(struct uart_port *port) {
 
     /* disable ASC interrupts in module */
     asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_TBIR;
+    /* enable ASC interrupts in module */
+    asc_reg->asc_irnen = IFX_ASC_IRQ_LINE_RIR | IFX_ASC_IRQ_LINE_EIR | IFX_ASC_IRQ_LINE_TIR;
 
 	if ( priv->portwidth == 8){
 		/* setup fifos and timeout */
@@ -315,9 +372,8 @@ static void uart_avm_asc_startup(struct uart_port *port) {
 		asc_reg->asc_eomcon = 0x1040300;
 	}
 
-    /* enable ASC interrupts in module */
-    asc_reg->asc_irnen = IFX_ASC_IRQ_LINE_RIR | IFX_ASC_IRQ_LINE_EIR | IFX_ASC_IRQ_LINE_TIR;
-    asc_reg->asc_whbstate = ASCWHBSTATE_SETREN;
+	asc_reg->asc_irnicr  = 0x3; //trigger one RX and one TX IRQ
+	// asc_reg->asc_irncr = 0x3;
 
 }
 /*--------------------------------------------------------------------------------*\
@@ -423,9 +479,9 @@ static void uart_avm_asc_console_putchar(struct uart_port *port, int ch) {
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
 
-    while ( ! ((asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF)) {
-        mb();
-    }
+    while ( ( asc_reg->asc_fstat & ASCFSTAT_TXFFLMASK) == (IFX_ASC_TXFIFO_FULL << ASCFSTAT_TXFFLOFF) ){
+		mb();
+	}
 
     /* We have either portwidth = 8 or portwidth = 32 */
     if(priv->portwidth == 8) {
@@ -517,20 +573,18 @@ EXPORT_SYMBOL(ifx_update_asc_clock_settings);
  * Debugging Proc-Interface
 \*------------------------------------------------------------------------------------------*/
 static int uart_avm_asc_serial_avm_show(struct seq_file *seq, void *data ) {
-	struct uart_port *port = (struct uart_port *) seq->private;
-    struct avm_serial_priv *port_priv_data = (struct avm_serial_priv *)port->private_data;
+
+    struct avm_serial_priv *port_priv_data = (struct avm_serial_priv *)seq->private;
 	struct ifx_asc_port_priv *asc_priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
-    struct uart_state *ustate = port->state; 
-	struct circ_buf *xmit = &ustate->xmit;
 
 	ifx_asc_reg_t *asc_reg = asc_priv->base;
 
     seq_printf(seq, "--------------------------------------------------------\n");
-    seq_printf(seq, " err_irq_count=%d \n", err_irq_count );
+    seq_printf(seq, " tx_bugfix_count_irq=%d, tx_irq_correct_count=%d\n tx_bugfix_count_enable=%d\n err_irq_count=%d \n",
+            tx_bugfix_count_irq, tx_irq_correct_count, tx_bugfix_count_enable, err_irq_count );
     seq_printf(seq, " rx_enabled=%d, tx_enabled=%d, tx_irq_timeout=%d\n",
                 port_priv_data->rx_enabled, port_priv_data->tx_enabled, 
                 port_priv_data->tx_irq_timeout );
-    seq_printf(seq, " xmit_empty=%x stopped=%x\n", uart_circ_empty(xmit), uart_tx_stopped(port));
     seq_printf(seq, "--------------------------------------------------------\n\n");
 
     seq_printf( seq, "   base         = 0x%p \n", asc_reg               );

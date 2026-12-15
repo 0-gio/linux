@@ -387,12 +387,8 @@ struct cred *prepare_usermodehelper_creds(void)
 #endif
 
 	new = kmem_cache_alloc(cred_jar, GFP_ATOMIC);
-	if (!new) {
-#ifdef CONFIG_KEYS
-        kfree(tgcred);
-#endif
+	if (!new)
 		return NULL;
-    }
 
 	kdebug("prepare_usermodehelper_creds() alloc %p", new);
 

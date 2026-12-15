@@ -117,61 +117,6 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned char *tffs_env_cache[MAX_ENV_ENTRY][2];
-
-static void tffs_env_cache_clear(void) {
-
-    unsigned int i;
-
-    for (i = 0; i < MAX_ENV_ENTRY; i++) {
-        if (tffs_env_cache[i][0]) {
-            kfree(tffs_env_cache[i][0]);
-            kfree(tffs_env_cache[i][1]);
-            tffs_env_cache[i][0] = NULL;
-            tffs_env_cache[i][1] = NULL;
-        }
-    }
-}
-
-static int tffs_env_cache_get(unsigned int ID, char **variable, char **value) {
-
-    if (tffs_env_cache[ID][0]) {
-        *variable = tffs_env_cache[ID][0];
-        *value = tffs_env_cache[ID][1];
-        return 1;
-    }
-    return 0;
-} 
-
-static void tffs_env_cache_init(void) {
-
-    unsigned int i;
-    char *variable, *value;
-
-    for (i = 0; i < MAX_ENV_ENTRY; i++) {
-        variable = avm_urlader_env_get_variable(i);
-        if ( ! variable)
-            return;
-
-        value = avm_urlader_env_get_value(variable);
-        if (value) {
-            tffs_env_cache[i][0] = variable;
-            tffs_env_cache[i][1] = value;
-        } else {
-            kfree(variable);
-            kfree(value);
-        }
-    }
-}
-
-static void tffs_env_cache_reinit(void) {
-
-    tffs_env_cache_clear();
-    tffs_env_cache_init();
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
 			void *buffer, size_t *lenp, loff_t *ppos)
 {
@@ -202,11 +147,6 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
             return -EFAULT;
         }
 
-        if(tffs_lock()) {
-            printk(KERN_ERR "[%s]: lock() failed\n", __func__);
-            return -EINVAL;
-        }
-
         ptr = strpbrk(info, " \t");
         if(!ptr)	{
             /* We have no way to distinguish between unsetting a
@@ -226,27 +166,24 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
                     printk(KERN_WARNING "Failed to write %s to environment variable region.\n", info);
             }
         }
-		tffs_env_cache_reinit();
-        tffs_unlock();
     } else {
-        if(tffs_lock()) {
-            printk(KERN_ERR "[%s]: lock() failed\n", __func__);
-            return -EINVAL;
-        }
-
-        total = 0;
+        len = total = 0;
         /* Scan thru the flash, looking for each possible variable index */
         for(i = 0; i < MAX_ENV_ENTRY; i++) {
-            if(tffs_env_cache_get(i, &var, &val)) {
+            if( (var = avm_urlader_env_get_variable(i)) != NULL ) {
                 char info[ADAM2_ENV_STR_SIZE * 2];
-                len = snprintf(info, ( ADAM2_ENV_STR_SIZE * 2), "%s\t%s\n", var, val);
+                if( (val = avm_urlader_env_get_value(var)) != NULL) {
+                    len = snprintf(info, ( ADAM2_ENV_STR_SIZE * 2), "%s\t%s\n", var, val);
+                    kfree(val);
+                }
+
+                kfree(var);
 
                 if (len > *lenp - total)
                     len = *lenp - total;
 
                 if(len) {
                     if(copy_to_user(buffer + total, info, len)) {
-                        tffs_unlock();
                         return -EFAULT;
                     }
                 }
@@ -254,11 +191,11 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
 #error "no CONFIG_TFFS_ENV defined"
 #endif /*--- #if !defined(CONFIG_TFFS_ENV) ---*/
                 total += len;
+                len = 0;
             }
         }
         *lenp = total;
         *ppos += total;
-        tffs_unlock();
     }
 
     return 0;
@@ -417,7 +354,6 @@ static void avm_urlader_env_sysctl_unregister(void)
 
 int avm_urlader_env_init(void)
 {
-    tffs_env_cache_init();
 	avm_urlader_env_sysctl_register();
 	printk(KERN_INFO "Adam2 environment variables API installed.\n");
 	return 0;
@@ -427,7 +363,6 @@ int avm_urlader_env_init(void)
 void avm_urlader_env_exit(void)
 {
 	avm_urlader_env_sysctl_unregister();
-    tffs_env_cache_clear();
 }
 #endif /*--- #if defined(MODULE) ---*/
 
@@ -624,7 +559,6 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
                 break;
         }
         TFFS_Close(Handle);
-        tffs_env_cache_reinit();
         tffs_unlock();
     }
     return status == 0 ? count : -EFAULT;

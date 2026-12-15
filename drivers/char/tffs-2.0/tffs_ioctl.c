@@ -41,6 +41,7 @@
 int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv) {
     struct _tffs_cmd tffs_cmd;
     unsigned char *buffer;
+    unsigned int result_size = sizeof(tffs_cmd);
     unsigned int number = _IOC_NR(ioctl_param);
     struct _tffs_open *open_data = (struct _tffs_open *)filp->private_data;
 
@@ -87,6 +88,7 @@ int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
                     printk(KERN_ERR "%s: tffs_ioctl: copy_to_user failed\n", MODULE_NAME);
                     return -EFAULT;
                 }
+                result_size += tffs_cmd.size;
             }
             kfree(buffer);
             break;

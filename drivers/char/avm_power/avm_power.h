@@ -110,7 +110,6 @@ struct _power_managment_cum_info {
     unsigned long rate_battcharge;
     unsigned long rate_usbhost;
     unsigned long rate_lte;
-    unsigned long rate_dvbc;
     long messure_count; /*--- Anzahl der Messungen ---*/
     signed long rate_temp;
     signed char min_temp;
@@ -123,7 +122,7 @@ struct _power_managment_cum_info {
 struct _power_managment_ressource_info {
     struct _power_managment_device_info deviceinfo[powerdevice_maxdevices];
     unsigned int NormP;             /*--- Norm-Leistungsverbrauch (entspricht 100 %) ---*/
-    volatile struct task_struct *kthread;
+    struct task_struct *thread_pid;
     struct completion on_exit;
     wait_queue_head_t wait_queue;
     void *event_handle;
@@ -199,7 +198,7 @@ void avm_power_remote_sink_exit(void);
 /*--------------------------------------------------------------------------------*\
  * avm_power_file.c
 \*--------------------------------------------------------------------------------*/
-extern unsigned int avm_power_disp_loadrate; 
+extern int avm_power_disp_loadrate; 
 extern int avm_power_file_init(void);
 extern void avm_power_file_exit(void);
 unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen);
@@ -306,7 +305,6 @@ static inline const char *pm_name_device(enum  _powermanagment_device device) {
         case powerdevice_vdsp_loadrate: return "powerdevice_vdsp_loadrate";
         case powerdevice_lte:           return "powerdevice_lte";
         case powerdevice_loadrate2:     return "powerdevice_loadrate2";
-        case powerdevice_dvbc:          return "powerdevice_dvbc";
         case powerdevice_maxdevices:    return "powerdevice_maxdevices";
     }
     return "powerdevice_unknown";

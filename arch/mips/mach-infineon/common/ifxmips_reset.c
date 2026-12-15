@@ -37,7 +37,6 @@
 #include <ifx_gpio.h>
 
 #include <linux/avm_hw_config.h>
-#include <linux/avm_kernel_config.h>
 
 /*== AVM/BC 20120130 Workaround: Some USB devices need a short port-reset before system reboot ==*/
 
@@ -259,9 +258,9 @@ late_initcall(ifx_system_gpio_setup);
 unsigned int ifx_reboot_status;
 
 int get_reboot_status(void) {
-    char Buffer[AVM_REBOOT_STRING_SIZE];
-    volatile unsigned char *mailbox = (volatile unsigned char *)(AVM_REBOOT_STRING_LOCATION);
-    memcpy(Buffer, (void *)mailbox, AVM_REBOOT_STRING_SIZE);
+    char Buffer[512];
+    volatile unsigned char *mailbox = (volatile unsigned char *)(0xA1000000 - 512);
+    memcpy(Buffer, (void *)mailbox, 512);
     Buffer[511] = '\0';
     
     /*--- printk("Reboot Status: '%s'\n", filter_buf(Buffer)); ---*/
@@ -302,7 +301,7 @@ int get_reboot_status(void) {
 }
 
 static void set_reboot_status(char *text) {
-    volatile unsigned char *mailbox = (volatile unsigned char *)(AVM_REBOOT_STRING_LOCATION);
+    volatile unsigned char *mailbox = (volatile unsigned char *)(0xA1000000 - 512);
     int len;
     if((reboot_cause_written != NULL) && (reboot_cause_written != text)) {
         return;

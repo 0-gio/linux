@@ -1364,7 +1364,6 @@ struct device *__root_device_register(const char *name, struct module *owner)
 	err = device_register(&root->dev);
 	if (err) {
 		put_device(&root->dev);
-        kfree(root);
 		return ERR_PTR(err);
 	}
 

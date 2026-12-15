@@ -8,9 +8,8 @@ core-$(CONFIG_AMAZON_SE)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infin
 cflags-$(CONFIG_AMAZON_SE)	+= -Iarch/mips/include/asm/mach-infineon
 load-$(CONFIG_AMAZON_SE)	+= 0xFFFFFFFF80002000
 
-# AR9: no-dsp: lbux and friends might crash - if access via busmaster 
 core-$(CONFIG_AR9)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/ar9/
-cflags-$(CONFIG_AR9)	+= -Iarch/mips/include/asm/mach-infineon -mno-dsp
+cflags-$(CONFIG_AR9)	+= -Iarch/mips/include/asm/mach-infineon
 load-$(CONFIG_AR9)	+= 0xFFFFFFFF80002000
 
 core-$(CONFIG_VR9)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/vr9/

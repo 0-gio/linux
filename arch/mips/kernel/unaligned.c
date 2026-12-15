@@ -86,7 +86,6 @@
 #include <asm/uaccess.h>
 #include <asm/system.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include "unaligned.h"
 
 #define STR(x)  __STR(x)
@@ -108,25 +107,6 @@ int ai_kernelmode = UNALIGNED_ACTION_FIXUP
 #ifdef CONFIG_DEBUG_FS
 u32 unaligned_instructions;
 #endif
-
-#define UNALIGNED_MAX_SCORE_ENTRIES       8
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _unaligned_access_score_entry {
-    unsigned long unaligneds;
-    unsigned long ts;
-    unsigned short mips16;
-    unsigned short caddr_of; /*--- > 0: pc-offset in codetable in bytes---*/
-#define CODE_ENTRIES    5
-    unsigned int code[CODE_ENTRIES];    /*--- Code muss gesichert werden, da evtl. Virtual Memory ---*/
-    char shortcomm[8];                  /*--- Name mal sichern falls beendet ---*/
-    pid_t pid;
-    void *pc;
-};
-static void add_unaligned_access_to_table(void *pc, struct _unaligned_access_score_entry table[], unsigned int table_entries, unsigned int usermode);
-static struct _unaligned_access_score_entry user_score_table[UNALIGNED_MAX_SCORE_ENTRIES], sys_score_table[UNALIGNED_MAX_SCORE_ENTRIES];
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
 
 extern void show_registers(struct pt_regs *regs);
 
@@ -774,65 +754,27 @@ sigill:
 #define IS_MIPS16_EXTEND_OR_JAL(a) ((((a) >> (27 - 16)) == 30) | (((a) >> (27 - 16)) == 3))  /*--- Opcode EXTEND oder JAL ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int check_pc_adress(unsigned int __user *pc, unsigned int usermode) {
+int print_code_range(const char *prefix, unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr) {
 
-    if(((unsigned long)pc & (0xFF << 24)) == (PAGE_POISON << 24)) {
-       return 1;
-    }
-    if(((unsigned long)pc & (0xFF << 24)) == (POISON_INUSE	<< 24)) {
-        return 2;
-    }
-    if(((unsigned long)pc & (0xFF << 24)) == (POISON_FREE	<< 24)) {
-        return 3;
-    }
-    if(((unsigned long)pc & (0xFF << 24)) == (POISON_END	<< 24)) {
-        return 4;
-    }
-    if(((unsigned long)pc & (0xFF << 24)) == (POISON_FREE_INITMEM << 24)) {
-        return 5;
-    }
-    if(!usermode && ((unsigned long)pc < 0x80000000UL)) {
-        return 6;
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int print_code_range(struct seq_file *seq, const char *prefix, unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr) {
-    int ret;
-
-    if((ret = check_pc_adress(pc, usermode))) {
-        if(seq == NULL) printk(KERN_ERR "no code-dump, address could be %s (no memory at this address).\n", 
-                                            ret == 1 ? "PAGE_POISON" :
-                                            ret == 2 ? "POISON_INUSE" :
-                                            ret == 3 ? "POISON_FREE" :
-                                            ret == 4 ? "POISON_END" :
-                                            ret == 5 ? "POISON_FREE_INITMEM" : "INVAL_KSEGx");
-        return 0;
-    }
     if(!mips16) {
         signed int i;
         unsigned long access_addr = (unsigned long)pc + sizeof(unsigned int) * left_offset;
-        if(seq == NULL) printk(KERN_ERR"Code(0x%08lx):", access_addr);
+        printk(KERN_ERR"Code(0x%08lx):", access_addr);
         for(i = left_offset; i < right_offset; i++) {
             unsigned int pc_value;
 
             access_addr = (unsigned long)pc + sizeof(unsigned int) * i;
             if(usermode && !unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-                if(seq == NULL)printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -1; /*--- sigill; ---*/
             }
             if(__get_user(pc_value, (unsigned int __user *)access_addr)) {
-                if(seq == NULL)printk(KERN_ERR "[%s] load from address 0x%lx failed (sigbus)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] load from address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
-            if(seq) {
-                seq_printf(seq, "%s %s0x%08x%s", i == left_offset ? prefix : "", i == 0 ? "<" : "", pc_value, i == 0 ? ">" : "");
-            } else {
-                printk(" %s0x%08x%s", i == 0 ? "<" : "", pc_value, i == 0 ? ">" : "");
-            }
+            printk(" %s0x%08x%s", i == 0 ? "<" : "", pc_value, i == 0 ? ">" : "");
         }
     } else {
         /*--- wegen EXT-Code nur step by step vorhangeln: ---*/
@@ -843,17 +785,17 @@ int print_code_range(struct seq_file *seq, const char *prefix, unsigned int __us
     
         while(left_offset < 0) {
             if(usermode && !unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-                if(seq == NULL)printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -1; /*--- sigill; ---*/
             }
             if(__get_user(code1, (unsigned short __user *)(access_addr - sizeof(short)))) {
-                if(seq == NULL)printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
             if(__get_user(code0, (unsigned short __user *)(access_addr - 2 * sizeof(short)))) {
-                if(seq == NULL)printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
@@ -864,14 +806,10 @@ int print_code_range(struct seq_file *seq, const char *prefix, unsigned int __us
             }
             left_offset++;
         }
-        if(seq) {
-            seq_printf(seq, "%s", prefix);
-        } else {
-            printk(KERN_ERR"Code(0x%08lx):", access_addr);
-        }
+        printk(KERN_ERR"Code(0x%08lx):", access_addr);
         while(access_addr < end_addr) {
             if(__get_user(code0, (unsigned short __user *)(access_addr))) {
-                if(seq == NULL)printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
@@ -879,35 +817,24 @@ int print_code_range(struct seq_file *seq, const char *prefix, unsigned int __us
                 if(IS_MIPS16_EXTEND_OR_JAL(code0)) {
                     access_addr += sizeof(short);
                     if(__get_user(code1, (unsigned short __user *)(access_addr))) {
-                        if(seq == NULL)printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
+                        printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                         *badaddr = (unsigned long)access_addr;
                         return -2; /*--- sigbus; ---*/
                     }
-                    if(seq) {
-                        seq_printf(seq, " <0x%04x %04x>", code0, code1);
-                    } else {
-                        printk(" <0x%04x %04x>", code0, code1);
-                    }
+                    printk(" <0x%04x %04x>", code0, code1);
                 } else {
-                    if(seq) {
-                        seq_printf(seq, " <0x%04x>", code0);
-                    } else {
-                        printk(" <0x%04x>", code0);
-                    }
+                    printk(" <0x%04x>", code0);
                 }
             } else {
-                if(seq) {
-                    seq_printf(seq, " 0x%04x", code0);
-                } else {
-                    printk(" 0x%04x", code0);
-                }
+                printk(" 0x%04x", code0);
             }
             access_addr += sizeof(short);
         }
     }
-    if(seq == NULL) printk("\n");
+    printk("\n");
     return 0;
 }
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int print_mem_config(struct mm_struct *mmm, unsigned long addr) {
@@ -952,37 +879,27 @@ asmlinkage void do_ade(struct pt_regs *regs)
     /*--- } ---*/
     if (!user_mode(regs)) {
         ai_sys++;
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-        add_unaligned_access_to_table(pc, sys_score_table, ARRAY_SIZE(sys_score_table), 0);
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
         if(ai_kernelmode & UNALIGNED_WARN) {
             int ret;
             printk(KERN_ERR "[kernel-unaligned %lu] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
                   ai_sys, pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
                   regs->regs[31], (void *)regs->regs[31]
             );
-            ret = print_code_range(NULL, "kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+            ret = print_code_range("kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
             if(ret == -1) {
                 goto sigill;
             } else if(ret == -2) {
                 goto sigbus;
             }
-	        if(print_mem_config(current->active_mm, (unsigned long)pc)) 
+	        if(print_mem_config(current->active_mm, (unsigned long)pc))
 	            print_mem_config(current->mm, (unsigned long)pc);
-
-            if(ai_kernelmode & UNALIGNED_BACKTRACE) {
-                show_backtrace(current, regs);
-            }
         }
     } else {
         ai_user++;
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-        add_unaligned_access_to_table(pc, user_score_table, ARRAY_SIZE(user_score_table), 1 + (regs->cp0_epc & 0x1));
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
         if(unaligned_action & UNALIGNED_WARN) {
             int ret;
             printk(KERN_ERR"Alignment trap: %s (%d) PC=0x%p Address=0x%08lx\n", current->comm, task_pid_nr(current), pc, regs->cp0_badvaddr);
-            ret = print_code_range(NULL, "kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+            ret = print_code_range("kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
             if(ret == -1) {
                 goto sigill;
             } else if(ret == -2) {
@@ -1041,143 +958,6 @@ sigbus:
 	return;
 
 }
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-#define LEFT_CODE_OFFSET 2
-#define RIGHT_CODE_OFFSET(a) min((a), CODE_ENTRIES - LEFT_CODE_OFFSET)
-/*--------------------------------------------------------------------------------*\
- * 0: Fehler
- * sonst: liefert byte-offset zum pc
-\*--------------------------------------------------------------------------------*/
-static unsigned short cpy_code_range(unsigned int __user *pc, unsigned int usermode, unsigned int codetable[], unsigned int code_entries, int left_offset) {
-    signed int i;
-    unsigned int idx = 0;
-    int right_offset;
-    unsigned short ret = 0;
-    int mips16_offset = ((unsigned long)pc) & 0x2;
-    unsigned long access_addr = ((unsigned long)pc) & ~0x3;
-
-    right_offset = left_offset + code_entries;
-    if(check_pc_adress(pc, usermode)) {
-        memset(codetable, 0, code_entries * sizeof(unsigned int));
-        return ret; 
-    }
-    access_addr += sizeof(unsigned int) * left_offset;
-    for(i = left_offset; i < right_offset; i++) {
-        unsigned int pc_value;
-
-        if(usermode && !unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-            return ret;
-        }
-        if(__get_user(pc_value, (unsigned int __user *)access_addr)) {
-            return ret;
-        }
-        codetable[idx] = pc_value;
-        if(i == 0) {
-            ret = (unsigned char *)&codetable[idx] - (unsigned char *)&codetable[0] + mips16_offset;
-        }
-        idx++;
-        access_addr += sizeof(unsigned int);
-    }
-    return ret;
-}
-/*--------------------------------------------------------------------------------*\
- * usermode: 0 Kernel
- *           1 MIPS32 
- *           2 MIPS16
-\*--------------------------------------------------------------------------------*/
-static void add_unaligned_access_to_table(void *pc, struct _unaligned_access_score_entry table[], unsigned int table_entries, unsigned int usermode) {
-    unsigned int ts_idx = 0, ts_score = 0;
-    unsigned int i;
-    for(i = 0; i < table_entries; i++) {
-        if(table[i].unaligneds) {
-            if(usermode) {
-                if(task_pid_nr(current) != table[i].pid) {
-                    continue;
-                }
-            }
-            if(pc == table[i].pc) {
-                table[i].unaligneds++;
-                /*--- printk(KERN_ERR "%s:[%u]add %s %s pid=%u pc=%p %lu\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, table[i].pid, pc, table[i].unaligneds); ---*/
-                return;
-            }
-            continue;
-        }
-        /*--- printk(KERN_ERR "%s:[%u]initial %s %s pc=%p pid=%u\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, pc, table[i].pid); ---*/
-        ts_idx = i;
-        goto table_settings;
-    }
-    /*--- alle besetzt: bewerte per unaligneds / per time ---*/
-    for(i = 0; i < table_entries; i++) {
-        unsigned long diff = jiffies - table[i].ts;
-        unsigned int score = diff / (table[i].unaligneds | 0x1);
-        /*--- printk(KERN_ERR "%s:[%u]score %d diff %u unaligneds=%lu ts_score %u idx=%u\n", __func__,  i, score, diff, table[i].unaligneds, ts_score, ts_idx); ---*/
-        if(score > ts_score) {
-            ts_score = score;
-            ts_idx = i;
-        }
-    }
-    /*--- printk(KERN_ERR "%s:[%u]replace %s old: unaligneds=%lu pc=%p pid=%u ts_score=%u new=%s pc=%p\n", __func__, ts_idx, usermode ? "USER" : "KERNEL", table[ts_idx].unaligneds, table[ts_idx].pc, table[ts_idx].pid, ts_score, current->comm, pc); ---*/
-table_settings:
-    table[ts_idx].unaligneds = 1;
-    table[ts_idx].pc         = pc;
-    table[ts_idx].ts         = jiffies;
-    table[ts_idx].pid        = task_pid_nr(current);
-    table[ts_idx].mips16     = usermode & 0x2 ? 1 : 0;
-    table[ts_idx].caddr_of   = cpy_code_range(pc, usermode, table[ts_idx].code, ARRAY_SIZE(table[ts_idx].code), -LEFT_CODE_OFFSET);
-    strncpy(table[ts_idx].shortcomm, current->comm, sizeof(table[ts_idx].shortcomm));
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _unaligned_access_score_entry table[], unsigned int table_entries, unsigned int usermode) {
-    char comm[sizeof(table[0].shortcomm) + 1];
-    unsigned int i;
-    unsigned long sum = 0;
-    unsigned long address;
-
-    seq_printf(seq, "%s:\nunaligneds\t unaligneds/hour\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
-    for(i = 0; i < table_entries; i++) {
-        if(table[i].unaligneds) {
-            unsigned int diff_hour = (jiffies - table[i].ts) / HZ / 3600;
-            unsigned long unaligneds_per_hour = table[i].unaligneds;
-            sum += table[i].unaligneds;
-            if(diff_hour) {
-                unaligneds_per_hour /= diff_hour; 
-            }
-            if(usermode) {
-                struct pid *ppid;
-                struct task_struct *tsk;
-                char *pcomm; 
-                if((ppid = find_get_pid(table[i].pid)) && (tsk = get_pid_task(ppid, PIDTYPE_PID))) {
-                    pcomm = tsk->comm;
-                } else {
-                    memcpy(comm, table[i].shortcomm, sizeof(comm) - 1);
-                    comm[sizeof(comm) - 1] = 0;
-                    pcomm = comm;
-                    tsk = NULL;
-                }
-                seq_printf(seq, "%10lu \t%10lu \t %s(%u) pc=0x%p ", table[i].unaligneds, unaligneds_per_hour, pcomm, table[i].pid, table[i].pc);
-                if(table[i].caddr_of) {
-                    print_code_range(seq, ":", (unsigned int __user *)((unsigned long )&table[i].code + table[i].caddr_of), table[i].mips16, 0 /* use copy in kernel space */, -LEFT_CODE_OFFSET, RIGHT_CODE_OFFSET(2), &address);
-                }
-                if(tsk) {
-                    put_task_struct(tsk);
-                }
-                if(ppid) {
-                    put_pid(ppid);
-                }
-                seq_printf(seq, "\n");
-            } else {
-                seq_printf(seq, "%10lu \t%10lu \t 0x%p(%pF) ", table[i].unaligneds, unaligneds_per_hour, table[i].pc, table[i].pc);
-                if(table[i].caddr_of) {
-                    print_code_range(seq, ":", (unsigned int __user *)((unsigned long )&table[i].code + table[i].caddr_of), table[i].mips16, 0, -LEFT_CODE_OFFSET, RIGHT_CODE_OFFSET(2), &address);
-                }
-                seq_printf(seq, "\n");
-            }
-        }
-    }
-    return sum;
-}
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
 
 #ifdef CONFIG_DEBUG_FS
 extern struct dentry *mips_debugfs_dir;
@@ -1201,47 +981,43 @@ __initcall(debugfs_unaligned);
 #endif
 
 #ifdef CONFIG_PROC_FS
-static const char *map_mode(enum _unaligned_mode mode) {
-    switch(mode) {
-        case UNALIGNED_ACTION_IGNORED:          return "(ignored)     ";
-        case UNALIGNED_ACTION_IGNORED_WARN:     return "(ignored+warn)";
-        case UNALIGNED_ACTION_FIXUP:            return "(fixup)       ";
-        case UNALIGNED_ACTION_FIXUP_WARN:       return "(fixup+warn)  ";
-        case UNALIGNED_ACTION_SIGNAL:           return "(signal)      ";
-        case UNALIGNED_ACTION_SIGNAL_WARN:      return "(signal+warn) ";
-        case UNALIGNED_ACTION_FIXUP_WARN_BT:    return "(fixup+warn+backtrace)";
-    }
-    return "";
-}
-static int alignment_proc_read(struct seq_file *seq, void *ref __maybe_unused) {
+static const char *usermode_action[] = {
+	"ignored",
+	"warn",
+	"fixup",
+	"fixup+warn",
+	"signal",
+	"signal+warn"
+};
 
-	seq_printf(seq, "User:\t\t%lu\n", ai_user);
-	seq_printf(seq, "System:\t\t%lu\n", ai_sys);
-	seq_printf(seq, "Skipped:\t%lu\n", ai_skipped);
-	seq_printf(seq, "Word:\t\t%lu\n", ai_word);
-	seq_printf(seq, "DWord:\t\t%lu\n", ai_dword);
-	seq_printf(seq, "User faults:\t%i %s\n", ai_usermode, map_mode(ai_usermode));
-	seq_printf(seq, "Kernel faults:\t%i %s\n", ai_kernelmode, map_mode(ai_kernelmode));
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-    if(ai_user) {
-        if(show_unaligned_access_table(seq, user_score_table, ARRAY_SIZE(user_score_table), 1) != ai_user) {
-            seq_printf(seq, "... only the newest user-unaligneds shown\n");
-        }
-    }
-    if(ai_sys) {
-        if(show_unaligned_access_table(seq, sys_score_table, ARRAY_SIZE(sys_score_table), 0) != ai_sys) {
-            seq_printf(seq, "... only the newest kernel-unaligneds shown\n");
-        }
-    }
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
-    return 0;
+static int
+proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
+		    void *data)
+{
+	char *p = page;
+	int len;
+
+	p += sprintf(p, "User:\t\t%lu\n", ai_user);
+	p += sprintf(p, "System:\t\t%lu\n", ai_sys);
+	p += sprintf(p, "Skipped:\t%lu\n", ai_skipped);
+	p += sprintf(p, "Word:\t\t%lu\n", ai_word);
+	p += sprintf(p, "DWord:\t\t%lu\n", ai_dword);
+	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode, usermode_action[ai_usermode]);
+	p += sprintf(p, "Kernel faults:\t%i (%s)\n", ai_kernelmode, usermode_action[ai_kernelmode]);
+
+	len = (p - page) - off;
+	if (len < 0)
+		len = 0;
+
+	*eof = (len <= count) ? 1 : 0;
+	*start = page + off;
+
+	return len;
 }
 
-static int alignment_proc_open(struct inode *inode, struct file *file) {
-	return single_open(file, alignment_proc_read, NULL);
-}
-
-static ssize_t alignment_proc_write(struct file *file, const char __user *buffer, size_t count, loff_t *offset __maybe_unused) {
+static int proc_alignment_write(struct file *file, const char __user *buffer,
+				unsigned long count, void *data)
+{
 	char mode;
 
 	if (count > 0) {
@@ -1249,26 +1025,13 @@ static ssize_t alignment_proc_write(struct file *file, const char __user *buffer
 			return -EFAULT;
 		if (mode >= '0' && mode <= '5') {
 			ai_usermode = mode - '0';
-        	printk(KERN_ERR "set user unaligned-mode: %s\n", map_mode(ai_usermode));
-        } else if (mode >= '6' && mode <= '8') {
-		    ai_kernelmode = mode == '6' ? UNALIGNED_ACTION_FIXUP : 
-            mode == '7' ? UNALIGNED_ACTION_FIXUP_WARN : UNALIGNED_ACTION_FIXUP_WARN_BT;
-		printk(KERN_ERR "set kernel unaligned-mode: %s\n", map_mode(ai_kernelmode));
-        } else {
-            printk(KERN_ERR "parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(UNALIGNED_ACTION_FIXUP), map_mode(UNALIGNED_ACTION_FIXUP_WARN), map_mode(UNALIGNED_ACTION_SIGNAL), map_mode(UNALIGNED_ACTION_SIGNAL_WARN));
-            printk(KERN_ERR "           system '6' %s '7' %s '8' %s\n", map_mode(UNALIGNED_ACTION_FIXUP), map_mode(UNALIGNED_ACTION_FIXUP_WARN), map_mode(UNALIGNED_ACTION_FIXUP_WARN_BT));
+        } else if (mode >= '6' && mode <= '7') {
+            ai_kernelmode = (mode - '6') == 0 ? UNALIGNED_ACTION_FIXUP : UNALIGNED_ACTION_FIXUP_WARN;
         }
 	}
 	return count;
 }
 
-static struct file_operations alignment_proc_fops = {
-	.open    = alignment_proc_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
-	.release = single_release,
-    .write   = alignment_proc_write
-};
 /*
  * This needs to be done after sysctl_init, otherwise sys/ will be
  * overwritten.  Actually, this shouldn't be in sys/ at all since
@@ -1283,9 +1046,12 @@ static int __init alignment_init(void)
 	if (!res)
 		return -ENOMEM;
 
-	proc_create("alignment", 0, res, &alignment_proc_fops);
+	res = create_proc_entry("alignment", S_IWUSR | S_IRUGO, res);
 	if (!res)
 		return -ENOMEM;
+
+	res->read_proc = proc_alignment_read;
+	res->write_proc = proc_alignment_write;
 
 	return 0;
 }

@@ -1125,72 +1125,34 @@ config DEVPORT
 	default y
 
 config TFFS
-#    depends on !TFFS3
     select ZLIB_INFLATE
     select ZLIB_DEFLATE
     bool "AVM (T)iny (F)lash (F)ile (S)ystem"
     default y
 
+config TFFS_ENV
+    depends on TFFS
+    bool "AVM TFFS Enviorment support"
+    default y
+
+config TFFS_CRYPT
+    depends on TFFS
+    bool "AVM TFFS crypt support"
+    default y
+
 config TFFS_MTD_DEVICE_0
     int "MTD partition used for first TFFS buffer"
     default 3
-    depends on TFFS || TFFS3
+    depends on TFFS
 
 config TFFS_MTD_DEVICE_1
     int "MTD partition used for second TFFS buffer"
     default 4
     depends on TFFS
 
-config TFFS3
-    depends on TFFS
-    select ZLIB_INFLATE
-    select ZLIB_DEFLATE
-    bool "AVM (T)iny (F)lash (F)ile (S)ystem (V3)"
-    default n
-
-config TFFS_DEV_MTDNOR
-    bool "Enable support for NOR MTD as TFFS backing device"
-    default n
-    depends on TFFS3
-
-config TFFS_DEV_MTDNAND
-    bool "Enable support for NAND MTD as TFFS backing device"
-    default n
-    depends on TFFS3
-
-config TFFS_DEV_BDEV
-    bool "Enable support for block device as TFFS backing device"
-    default n
-    depends on TFFS3
-
-config TFFS_DEV_CACHE
-    bool "Enable support for caching only (dummy) TFFS backing device"
-    default n
-    depends on TFFS3
-
-config TFFS_DEV_REMOTE
-    bool "Enable support for limited access to TFFS on remote event node"
-    default n
-    depends on TFFS3 && AVM_EVENT_20
-    
-config TFFS_DEV_LEGACY
-    bool "Enable support for legacy TFFS 2.0"
-    default n
-    depends on TFFS3
-
-config TFFS_ENV
-    depends on TFFS || TFFS3
-    bool "AVM TFFS Environment support"
-    default y
-
-config TFFS_CRYPT
-    depends on TFFS || TFFS3
-    bool "AVM TFFS crypt support"
-    default y
-
 config TFFS_PANIC_LOG
     bool "Enable TFFS Panic Log"
-    depends on TFFS || TFFS3
+    depends on TFFS
 
 config TFFS_PANIC_LOG_ID
     int "TFFS ID for TFFS panic log"
@@ -1389,7 +1351,8 @@ config AVM_PIGLET_DECT
 	  This driver provides the DECT loader support in piglet
 
 config UBIK2
-	tristate "UBIK2/PCMLINK Driver Support (AVM)"
+	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8/Fusiv/Lantiq/Atheros (AVM)"
+    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8 || MIPS_FUSIV || LANTIQ || MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
 	default n
 
 config UBIK2_DEVELOPMENT_SUPPORT
@@ -1398,7 +1361,6 @@ config UBIK2_DEVELOPMENT_SUPPORT
 	default 0
 	help
 	  0x1 Touch-Datenerfassung/TDM-Rawdaten-Erfassung
-	  0x2 integrierter Ec-Generator
 
 config UBIK2_MSEC_PER_IRQ
 	int "interrupt-trigger"
@@ -1407,12 +1369,6 @@ config UBIK2_MSEC_PER_IRQ
 	help
         only 4 or 8 ms supported
 
-config UBIK2_ISDNSTACK_ON_CPU
-	int "interrupt on cpuX"
-	depends on UBIK2 && SMP
-	default 1
-	help
-	  ISDN-Stack have to bind on fixed cpu
 source "drivers/s390/char/Kconfig"
 
 source "drivers/char/Kconfig.ifx"

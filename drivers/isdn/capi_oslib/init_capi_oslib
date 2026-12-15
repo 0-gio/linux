@@ -35,10 +35,6 @@ done
 ln -vfs `pwd`/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
 ln -vfs `pwd`/linux_new_capi.h ../../../include/linux/new_capi.h 
 ln -vfs `pwd`/linux_zugriff.h ../../../include/linux/zugriff.h 
-
-ln -vfs `pwd`/linux_capi_oslib.h ../../../include/uapi/linux/capi_oslib.h 
-ln -vfs `pwd`/linux_new_capi.h ../../../include/uapi/linux/new_capi.h 
-ln -vfs `pwd`/linux_zugriff.h ../../../include/uapi/linux/zugriff.h 
 # ln -fs `pwd`/linux_avm_led.h ../../../include/linux/avm_led.h 
 # ln -fs `pwd`/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
 # ln -fs `pwd`/linux_avm_profile.h  ../../../include/linux/avm_profile.h 

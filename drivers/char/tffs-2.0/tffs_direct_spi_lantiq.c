@@ -68,6 +68,7 @@
 #error: unsupported platform
 #endif/*--- #else  ---*//*--- #elif defined(CONFIG_AR10) ---*//*--- #if defined(CONFIG_VR9) ---*/
 
+#define FLASH_BASE              0
 #define FLASH_BUFFER_SIZE       256
 
 
@@ -160,7 +161,7 @@ static void spi_cmd_simple(unsigned int cmd) {
 \*------------------------------------------------------------------------------------------*/
 unsigned int spi_read_byte(unsigned int address, unsigned int mtd_id, unsigned char *pdata) {
     unsigned long flags, cpuflags;
-    address = address + tffs_mtd_offset[mtd_id];
+    address = address - FLASH_BASE + tffs_mtd_offset[mtd_id];
 
     spi_lock(&flags, &cpuflags);
     SPI->CON.Bits.rxoff = 1;
@@ -201,7 +202,7 @@ unsigned int spi_read_block(unsigned int address, unsigned int mtd_id, unsigned 
     unsigned int len;
    
     len = datalen = datalen >> 2;
-    address = address + tffs_mtd_offset[mtd_id];
+    address = address - FLASH_BASE + tffs_mtd_offset[mtd_id];
 
     spi_lock(&flags, &cpuflags);
     SPI->CON.Bits.rxoff = 1;
@@ -286,10 +287,10 @@ static unsigned int spi_GetBlockSize(unsigned int address) {
     int i;
     unsigned int regions = 0;
 
-    if(address < tffs_spi_device.Size) {
+    if((address >= FLASH_BASE) && (address < (FLASH_BASE + tffs_spi_device.Size))) {
         for (i=0;i<tffs_spi_device.Geometry.num_erase_regions;i++) {
             regions += tffs_spi_device.Geometry.erase_regions[i].size; 
-            if (address < regions)
+            if (address < (FLASH_BASE + regions))
                 return tffs_spi_device.Geometry.erase_regions[i].blk_size;
         }
     }
@@ -316,7 +317,7 @@ static unsigned int tffs_spi_write_byte(unsigned int address, unsigned int mtd_i
     unsigned long flags, cpuflags;
     unsigned char status;
     unsigned char buffer;
-    unsigned int chip_address = address + tffs_mtd_offset[mtd_id];
+    unsigned int chip_address = address - FLASH_BASE + tffs_mtd_offset[mtd_id];
 
     if(tffs_mtd_offset[mtd_id] == 0) {
         /*--- falls tffs_mtd_offset noch nicht initialisiert: Urlader nicht ueberschreiben! ---*/
@@ -373,7 +374,7 @@ unsigned int spi_write_block(unsigned int address, unsigned int mtd_id, unsigned
     unsigned int  BufferSize, cnt = 10000;
     enum spi_cs   cs = IFX_SSC_CSx;
     int i, status = 0;
-    unsigned int chip_address = address + tffs_mtd_offset[mtd_id];
+    unsigned int chip_address = address - FLASH_BASE + tffs_mtd_offset[mtd_id];
 
     if(tffs_mtd_offset[mtd_id] == 0) {
         /*--- falls tffs_mtd_offset noch nicht initialisiert: Urlader nicht ueberschreiben! ---*/

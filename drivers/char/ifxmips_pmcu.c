@@ -1375,14 +1375,11 @@ static int ifx_pmcu_ioctl(struct inode *inode, struct file *file, unsigned int c
 			{
 				PMCU_FUNC(PMCU, "%s IFX_PMCU_STATE_GET is called\n",__FUNCTION__);
 				copy_from_user(&usrModuleState, (IFX_PMCU_MODULE_STATE_t *)arg, sizeof(IFX_PMCU_MODULE_STATE_t));
-                if (usrModuleState.pmcuModule >= IFX_PMCU_MODULE_ID_MAX)
-                    return IFX_ERROR;
-
 				down(&ifx_pmcu_map_mutex);
 				retValue = ifx_pmcu_get_state (&usrModuleState);
 				up(&ifx_pmcu_map_mutex);
-				if (retValue != IFX_PMCU_RETURN_SUCCESS) {
-					return IFX_ERROR;
+				if (retValue == IFX_PMCU_RETURN_SUCCESS) {
+					ret = IFX_SUCCESS;
 				}
 				copy_to_user((IFX_PMCU_MODULE_STATE_t *)arg, &usrModuleState, sizeof(IFX_PMCU_MODULE_STATE_t));
 				ret = IFX_SUCCESS;
@@ -1423,8 +1420,6 @@ static int ifx_pmcu_ioctl(struct inode *inode, struct file *file, unsigned int c
 				PMCU_FUNC(PMCU, "%s IFX_PMCU_PWR_FEATURE_SWITCH is called\n",__FUNCTION__);
 				copy_from_user(&pwrFeatureState, (IFX_PMCU_MODULE_PWR_FEATURE_STATE_t *)arg, sizeof(IFX_PMCU_MODULE_PWR_FEATURE_STATE_t));
 				down(&ifx_pmcu_map_mutex);
-                if (pwrFeatureState.pmcuModule > IFX_PMCU_MODULE_ID_MAX)
-                    return IFX_ERROR;
 				retValue = ifx_pmcu_pwr_feature_switch (pwrFeatureState);
 				up(&ifx_pmcu_map_mutex);
 				if (retValue == IFX_PMCU_RETURN_SUCCESS) {

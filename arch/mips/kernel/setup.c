@@ -590,6 +590,7 @@ static void __init resource_init(void)
                 }
 #endif/*--- #if defined(CONFIG_MIPS_VPE_LOADER) ---*/
 
+
                 {
                     extern unsigned long module_alloc_size_list_base;
                     extern unsigned int module_alloc_size_list_size;
@@ -625,15 +626,6 @@ static void __init resource_init(void)
                         }
                     }
                 }
-#if defined(CONFIG_LANTIQ)      /*--- bei Atheros nicht notwendig ---*/
-                {
-                    /*--- reserve memory for rebootstring ---*/
-                    if(reserve_bootmem(CPHYSADDR(AVM_REBOOT_STRING_LOCATION), AVM_REBOOT_STRING_SIZE, BOOTMEM_DEFAULT)) {
-                        printk(KERN_ERR "[%s] reserve memory for rebootstring failed (start 0x%x end 0x%x)\n", 
-                                __func__, CPHYSADDR(AVM_REBOOT_STRING_LOCATION), CPHYSADDR(AVM_REBOOT_STRING_LOCATION) + AVM_REBOOT_STRING_SIZE);
-                    }
-                }
-#endif
                 run_once = 1;
             }
         }
@@ -644,6 +636,7 @@ void __init setup_arch(char **cmdline_p)
 {
 	cpu_probe();
 	prom_init();
+
 
     init_avm_kernel_config();  /* init avm kernel config */
 

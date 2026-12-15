@@ -592,7 +592,6 @@ int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long ad
             if((ret = __get_userinfo(buf, maxbuflen, tsk->active_mm, addr))) {
                 ret = __get_userinfo(buf, maxbuflen, tsk->mm, addr);
             }
-            put_task_struct(tsk);
         }
         put_pid(ppid);
     }
@@ -652,7 +651,6 @@ unsigned int format_profile_line(char *p, struct _avm_profile_data *data, struct
                     tsk = get_pid_task(pid, PIDTYPE_PID);
                     if (tsk) {
                         strncpy(comm, tsk->comm, sizeof(act_pid_percpu[data->cpu_id].comm));
-                        put_task_struct(tsk);
                     }
                     put_pid(pid);
                 } else {
@@ -660,11 +658,7 @@ unsigned int format_profile_line(char *p, struct _avm_profile_data *data, struct
                 }
             }
             act_pid_percpu[data->cpu_id].pid = act_pid;
-            if(get_user_info(Symbols, sizeof(Symbols), act_pid, data->addr 
-#if defined(CONFIG_MIPS) || defined(CONFIG_ARM)
-                        & ~0x3  /*--- falls mips16/tumb-code: keine Unaligneds provozieren ---*/
-#endif/*--- #if defined(CONFIG_MIPS) || defined(CONFIG_ARM) ---*/
-                        )){
+            if(get_user_info(Symbols, sizeof(Symbols), act_pid, data->addr)){
                 sprint_symbol(Symbols, data->addr);
             }
             switch(mode) {
@@ -810,7 +804,7 @@ static void write_c0_perfctl(unsigned int ctl_reg, unsigned int tc, unsigned int
     unsigned long vpflags;
 
 #if 0
-    if (tc == raw_smp_processor_id() ) {
+    if (tc == smp_processor_id() ) {
 
        // printk(KERN_ERR "direct access for tc=%d\n", tc);
         switch(ctl_reg){
@@ -875,7 +869,7 @@ void write_c0_perfcnt(unsigned int count_reg, unsigned int tc, unsigned int val)
        // printk(KERN_ERR "store[%d][%d]=%#x\n", tc, count_reg, val);
     }
 #if 0
-    if (tc == raw_smp_processor_id() ){
+    if (tc == smp_processor_id() ){
        // printk(KERN_ERR "direct access for tc=%d\n", tc);
         switch(count_reg){
             case 0:
@@ -1073,7 +1067,7 @@ static void performance_counter_action(char *p __attribute__((unused))) {
         int new_perf_ctl = 0;
 
 #if defined(CONFIG_CPU_MIPS_34K)
-        unsigned int current_tc_mask = (1 << raw_smp_processor_id());
+        unsigned int current_tc_mask = (1 << smp_processor_id());
         int counting_tc_mask = current_tc_mask;
         int set_perf_irq = 0;
         int preset_count = 0;

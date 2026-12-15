@@ -563,7 +563,10 @@ static int __unregister(struct device *dev, void *master_dev)
  */
 void spi_unregister_master(struct spi_master *master)
 {
-	device_for_each_child(master->dev.parent, &master->dev, __unregister);
+	int dummy;
+
+	dummy = device_for_each_child(master->dev.parent, &master->dev,
+					__unregister);
 	device_unregister(&master->dev);
 }
 EXPORT_SYMBOL_GPL(spi_unregister_master);

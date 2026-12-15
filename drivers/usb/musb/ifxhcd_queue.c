@@ -182,19 +182,11 @@ void ifxhcd_epqh_free (ifxhcd_epqh_t *_epqh)
 {
 //	unsigned long     flags;
 
-	/* 20151105 AVM/VGJ check whether _epqh is not NULL first */		
-	if(!_epqh)
-		return;
-
-	/* 20151105 AVM/VGJ send warning if _epqh pointer is not coherent */
-	WARN_ON(_epqh != _epqh->sysep->hcpriv);
-
 	if(_epqh->sysep) _epqh->sysep->hcpriv=NULL;
 	_epqh->sysep=NULL;
 
-	/* 20151105 AVM/VGJ Now done first thing */
-	//if(!_epqh)
-	//	return;
+	if(!_epqh)
+		return;
 
 	/* Free each QTD in the QTD list */
 //	local_irq_save (flags);
@@ -397,9 +389,7 @@ int ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 
 		if (unlikely(retval)){
 			kfree(urbd);
-			/* 20151105 AVM/VGJ call epqh_free instead of directly freeing epqh */
-			//kfree(epqh);
-			ifxhcd_epqh_free(epqh);
+			kfree(epqh);
 			return retval;
 		}
 

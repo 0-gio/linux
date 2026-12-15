@@ -1088,7 +1088,7 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args) {
 
                 if (status != ERR_NoError) {
                     open_data->last_error = status;
-                    DEB_ERR("capi_installed failed status=0x%x\n", status);
+                    DEB_ERR("capi_installed failed status=%d\n", status);
                     return -EIO;
                 }
             }

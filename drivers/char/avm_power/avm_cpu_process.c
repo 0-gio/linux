@@ -16,7 +16,6 @@
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#include <asm/mach_avm.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
 /**
@@ -48,14 +47,30 @@ int avm_page_faultlink_max[NR_CPUS];
 unsigned int avm_page_faultlink_sum[NR_CPUS];
 unsigned int avm_page_faultlink_cnt[NR_CPUS];
 
-static unsigned long long gCycle_per_10sec = 250ULL * 1000ULL * 1000ULL * 10ULL;
+#if defined(CONFIG_AR9)
+#define CPU_TIMEOUT_10S (394 / 2)
+#elif defined(CONFIG_LANTIQ)
+#define CPU_TIMEOUT_10S (500 / 2)
+#elif defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
+#define CPU_TIMEOUT_10S (560 / 2)
+#elif defined(CONFIG_X86)
+#define CPU_TIMEOUT_1S (cpu_khz / 1000)  /*--- because wraparround 1.2 GHz after 3.5 Seconds ! ---*/
+#elif defined(CONFIG_ARCH_PUMA5)
+#define CPU_TIMEOUT_10S (400 / 2)
+#elif defined(CONFIG_MAC_PUMA6)
+#define CPU_TIMEOUT_10S (450 / 2)
+#else
+#define CPU_TIMEOUT_10S (360 / 2)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 static struct _cpu_idlecount {
     unsigned int last_value;
     unsigned long last_value_done;
+#if defined(CPU_TIMEOUT_1S) 
     unsigned long long run_summary;
+#endif/*--- #if defined(CPU_TIMEOUT_1S)  ---*/
     unsigned int wait_count;
     unsigned int run_count;
     unsigned int sum_count;
@@ -66,15 +81,20 @@ static struct _cpu_idlecount {
 } cpu_idlecount[NR_CPUS];
 
 #define COUNT_DIFF(act, last)   ((act) - (last))
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline unsigned check_10second_without_idle(unsigned long act_cycle, struct _cpu_idlecount *pcpuidle) {
+#if defined(CPU_TIMEOUT_10S) 
+    return COUNT_DIFF(act_cycle, pcpuidle->last_value) > (1000 * 1000 /* usec */ * CPU_TIMEOUT_10S);
+#else/*--- #if defined(CPU_TIMEOUT_10S)  ---*/
     pcpuidle->run_summary += COUNT_DIFF(act_cycle, pcpuidle->last_value);
-    if(pcpuidle->run_summary > gCycle_per_10sec) {
+    if(pcpuidle->run_summary > (unsigned long long)CPU_TIMEOUT_1S * 10ULL * 1000ULL * 1000ULL) {
         pcpuidle->run_summary = 0;
         return 1;
     }
     return 0;
+#endif/*--- #else ---*//*--- #if defined(CPU_TIMEOUT_10S)  ---*/
 }
 
 /*--------------------------------------------------------------------------------*\
@@ -88,12 +108,12 @@ unsigned int avm_cpu_idle_state(int vpe) {
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_start(void) {
     unsigned int count, tmp;
-    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[raw_smp_processor_id()];
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[smp_processor_id()];
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     avm_simple_profiling_enter_idle((unsigned int)avm_cpu_wait_start);
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-    count = avm_get_cycles();
+    count = get_cycles();
     if(pcpuidle->last_value) {
         tmp = COUNT_DIFF(count, pcpuidle->last_value) >> CPU_COUNT_SHIFT;
         pcpuidle->run_count += tmp;
@@ -101,7 +121,9 @@ void avm_cpu_wait_start(void) {
     }
     pcpuidle->last_value      = count;
     pcpuidle->last_value_done = 0;
+#if defined(CPU_TIMEOUT_1S) 
     pcpuidle->run_summary     = 0;
+#endif/*--- #if defined(CPU_TIMEOUT_1S)  ---*/
     if(pcpuidle->fulldisp_jiffies == 0) {
         pcpuidle->fulldisp_jiffies = jiffies;
     }
@@ -211,13 +233,13 @@ static void accumulate_time(struct _accumulate_output *ao) {
  * call at the end of idle in wait_irq_off-function or direct in the irq-function
 \*--------------------------------------------------------------------------------------*/
 int avm_cpu_wait_end(void) {
-    unsigned int cpu =  raw_smp_processor_id();
+    unsigned int cpu =  smp_processor_id();
     unsigned int cpu_run = 0;
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
 
     if(test_and_set_bit(0, &pcpuidle->last_value_done) == 0) {
         int count, tmp;
-        count = avm_get_cycles();
+        count = get_cycles();
         tmp = COUNT_DIFF(count, pcpuidle->last_value) >> CPU_COUNT_SHIFT;
         pcpuidle->wait_count += tmp;
         pcpuidle->sum_count  += tmp;
@@ -237,10 +259,10 @@ int avm_cpu_wait_end(void) {
 #ifdef CONFIG_AVM_POWERMETER
 #define LOAD_INT(x) ((x) >> FSHIFT)
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
-    if(check_10second_without_idle(avm_get_cycles(), pcpuidle)) {
+    if(check_10second_without_idle(get_cycles(), pcpuidle)) {
         register unsigned long j_diff;
         unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_avg, pg_fault_max; 
-        pcpuidle->last_value       = avm_get_cycles();
+        pcpuidle->last_value       = get_cycles();
         if(pcpuidle->fullrun == 0) {
             unsigned int i;
             pcpuidle->actrun = 100;
@@ -274,9 +296,10 @@ int avm_cpu_wait_end(void) {
             } else {
                 pg_fault_avg = 0;
             }
-            printk(KERN_WARNING"system-load %d %s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
+            printk(KERN_WARNING"[%u]system-load %d %s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
                     ", pgfault %lu/s (max %lu avg %lu.%lu)"
                     "\n", 
+                    cpu,
                     pcpuidle->fullrun >= 10 ? 100 : pcpuidle->fullrun,
                     pcpuidle->fullrun >= 10 ? "%" : "",
                     LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
@@ -305,7 +328,7 @@ int avm_cpu_wait_end(void) {
  * trigger powermanagment to inform about idle-rate
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_info(void) {
-    unsigned int cpu =  raw_smp_processor_id();
+    unsigned int cpu =  smp_processor_id();
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
     register unsigned int sum_count =  pcpuidle->sum_count;
     unsigned int cpu_run = 0;
@@ -333,10 +356,3 @@ void avm_cpu_wait_info(void) {
         pcpuidle->run_count  >>= 8;
     }
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int __init avm_cpu_process_init(void) {
-    gCycle_per_10sec = (unsigned long long)avm_get_cyclefreq() * 10ULL;
-    return 0;
-}
-__initcall(avm_cpu_process_init);
