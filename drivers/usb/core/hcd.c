@@ -45,11 +45,7 @@
 #include "hcd.h"
 #include "hub.h"
 
-extern struct usb_host_interface *usb_find_alt_setting(
-		struct usb_host_config *config,
-		unsigned int iface_num,
-		unsigned int alt_num);
-		
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -131,27 +127,6 @@ static inline int is_root_hub(struct usb_device *udev)
 
 #define KERNEL_REL	((LINUX_VERSION_CODE >> 16) & 0x0ff)
 #define KERNEL_VER	((LINUX_VERSION_CODE >> 8) & 0x0ff)
-
-/* usb 3.0 root hub device descriptor */
-static const u8 usb3_rh_dev_descriptor[18] = {
-	0x12,       /*  __u8  bLength; */
-	0x01,       /*  __u8  bDescriptorType; Device */
-	0x00, 0x03, /*  __le16 bcdUSB; v3.0 */
-
-	0x09,	    /*  __u8  bDeviceClass; HUB_CLASSCODE */
-	0x00,	    /*  __u8  bDeviceSubClass; */
-	0x03,       /*  __u8  bDeviceProtocol; USB 3.0 hub */
-	0x09,       /*  __u8  bMaxPacketSize0; 2^9 = 512 Bytes */
-
-	0x6b, 0x1d, /*  __le16 idVendor; Linux Foundation */
-	0x03, 0x00, /*  __le16 idProduct; device 0x0003 */
-	KERNEL_VER, KERNEL_REL, /*  __le16 bcdDevice */
-
-	0x03,       /*  __u8  iManufacturer; */
-	0x02,       /*  __u8  iProduct; */
-	0x01,       /*  __u8  iSerialNumber; */
-	0x01        /*  __u8  bNumConfigurations; */
-};
 
 /* usb 2.0 root hub device descriptor */
 static const u8 usb2_rh_dev_descriptor [18] = {
@@ -298,132 +273,74 @@ static const u8 hs_rh_config_descriptor [] = {
 	0x0c        /*  __u8  ep_bInterval; (256ms -- usb 2.0 spec) */
 };
 
-static const u8 ss_rh_config_descriptor[] = {
-	/* one configuration */
-	0x09,       /*  __u8  bLength; */
-	0x02,       /*  __u8  bDescriptorType; Configuration */
-	0x19, 0x00, /*  __le16 wTotalLength; FIXME */
-	0x01,       /*  __u8  bNumInterfaces; (1) */
-	0x01,       /*  __u8  bConfigurationValue; */
-	0x00,       /*  __u8  iConfiguration; */
-	0xc0,       /*  __u8  bmAttributes;
-				 Bit 7: must be set,
-				     6: Self-powered,
-				     5: Remote wakeup,
-				     4..0: resvd */
-	0x00,       /*  __u8  MaxPower; */
-
-	/* one interface */
-	0x09,       /*  __u8  if_bLength; */
-	0x04,       /*  __u8  if_bDescriptorType; Interface */
-	0x00,       /*  __u8  if_bInterfaceNumber; */
-	0x00,       /*  __u8  if_bAlternateSetting; */
-	0x01,       /*  __u8  if_bNumEndpoints; */
-	0x09,       /*  __u8  if_bInterfaceClass; HUB_CLASSCODE */
-	0x00,       /*  __u8  if_bInterfaceSubClass; */
-	0x00,       /*  __u8  if_bInterfaceProtocol; */
-	0x00,       /*  __u8  if_iInterface; */
-
-	/* one endpoint (status change endpoint) */
-	0x07,       /*  __u8  ep_bLength; */
-	0x05,       /*  __u8  ep_bDescriptorType; Endpoint */
-	0x81,       /*  __u8  ep_bEndpointAddress; IN Endpoint 1 */
-	0x03,       /*  __u8  ep_bmAttributes; Interrupt */
-		    /* __le16 ep_wMaxPacketSize; 1 + (MAX_ROOT_PORTS / 8)
-		     * see hub.c:hub_configure() for details. */
-	(USB_MAXCHILDREN + 1 + 7) / 8, 0x00,
-	0x0c        /*  __u8  ep_bInterval; (256ms -- usb 2.0 spec) */
-	/*
-	 * All 3.0 hubs should have an endpoint companion descriptor,
-	 * but we're ignoring that for now.  FIXME?
-	 */
-};
-
 /*-------------------------------------------------------------------------*/
 
-/**
- * ascii2desc() - Helper routine for producing UTF-16LE string descriptors
- * @s: Null-terminated ASCII (actually ISO-8859-1) string
- * @buf: Buffer for USB string descriptor (header + UTF-16LE)
- * @len: Length (in bytes; may be odd) of descriptor buffer.
- *
- * The return value is the number of bytes filled in: 2 + 2*strlen(s) or
- * buflen, whichever is less.
- *
- * USB String descriptors can contain at most 126 characters; input
- * strings longer than that are truncated.
+/*
+ * helper routine for returning string descriptors in UTF-16LE
+ * input can actually be ISO-8859-1; ASCII is its 7-bit subset
  */
-static unsigned
-ascii2desc(char const *s, u8 *buf, unsigned len)
+static unsigned ascii2utf(char *s, u8 *utf, int utfmax)
 {
-	unsigned n, t = 2 + 2*strlen(s);
+	unsigned retval;
 
-	if (t > 254)
-		t = 254;	/* Longest possible UTF string descriptor */
-	if (len > t)
-		len = t;
-
-	t += USB_DT_STRING << 8;	/* Now t is first 16 bits to store */
-
-	n = len;
-	while (n--) {
-		*buf++ = t;
-		if (!n--)
-			break;
-		*buf++ = t >> 8;
-		t = (unsigned char)*s++;
+	for (retval = 0; *s && utfmax > 1; utfmax -= 2, retval += 2) {
+		*utf++ = *s++;
+		*utf++ = 0;
 	}
-	return len;
+	if (utfmax > 0) {
+		*utf = *s;
+		++retval;
+	}
+	return retval;
 }
 
-/**
- * rh_string() - provides string descriptors for root hub
- * @id: the string ID number (0: langids, 1: serial #, 2: product, 3: vendor)
+/*
+ * rh_string - provides manufacturer, product and serial strings for root hub
+ * @id: the string ID number (1: serial number, 2: product, 3: vendor)
  * @hcd: the host controller for this root hub
- * @data: buffer for output packet
- * @len: length of the provided buffer
+ * @data: return packet in UTF-16 LE
+ * @len: length of the return packet
  *
  * Produces either a manufacturer, product or serial number string for the
  * virtual root hub device.
- * Returns the number of bytes filled in: the length of the descriptor or
- * of the provided buffer, whichever is less.
  */
-static unsigned
-rh_string(int id, struct usb_hcd const *hcd, u8 *data, unsigned len)
+static unsigned rh_string(int id, struct usb_hcd *hcd, u8 *data, unsigned len)
 {
-	char buf[100];
-	char const *s;
-	static char const langids[4] = {4, USB_DT_STRING, 0x09, 0x04};
+	char buf [100];
 
 	// language ids
-	switch (id) {
-	case 0:
-		/* Array of LANGID codes (0x0409 is MSFT-speak for "en-us") */
-		/* See http://www.usb.org/developers/docs/USB_LANGIDs.pdf */
-		if (len > 4)
-			len = 4;
-		memcpy(data, langids, len);
+	if (id == 0) {
+		buf[0] = 4;    buf[1] = 3;	/* 4 bytes string data */
+		buf[2] = 0x09; buf[3] = 0x04;	/* MSFT-speak for "en-us" */
+		len = min_t(unsigned, len, 4);
+		memcpy (data, buf, len);
 		return len;
-	case 1:
-		/* Serial number */
-		s = hcd->self.bus_name;
-		break;
-	case 2:
-		/* Product name */
-		s = hcd->product_desc;
-		break;
-	case 3:
-		/* Manufacturer */
+
+	// serial number
+	} else if (id == 1) {
+		strlcpy (buf, hcd->self.bus_name, sizeof buf);
+
+	// product description
+	} else if (id == 2) {
+		strlcpy (buf, hcd->product_desc, sizeof buf);
+
+ 	// id 3 == vendor description
+	} else if (id == 3) {
 		snprintf (buf, sizeof buf, "%s %s %s", init_utsname()->sysname,
 			init_utsname()->release, hcd->driver->description);
-		s = buf;
-		break;
-	default:
-		/* Can't happen; caller guarantees it */
-		return 0;
 	}
 
-	return ascii2desc(s, data, len);
+	switch (len) {		/* All cases fall through */
+	default:
+		len = 2 + ascii2utf (buf, data + 2, len - 2);
+	case 2:
+		data [1] = 3;	/* type == string */
+	case 1:
+		data [0] = 2 * (strlen (buf) + 1);
+	case 0:
+		;		/* Compiler wants a statement here */
+	}
+	return len;
 }
 
 
@@ -509,39 +426,23 @@ static int rh_call_control (struct usb_hcd *hcd, struct urb *urb)
 	case DeviceRequest | USB_REQ_GET_DESCRIPTOR:
 		switch (wValue & 0xff00) {
 		case USB_DT_DEVICE << 8:
-			switch (hcd->driver->flags & HCD_MASK) {
-			case HCD_USB3:
-				bufp = usb3_rh_dev_descriptor;
-				break;
-			case HCD_USB2:
+			if (hcd->driver->flags & HCD_USB2)
 				bufp = usb2_rh_dev_descriptor;
-				break;
-			case HCD_USB11:
+			else if (hcd->driver->flags & HCD_USB11)
 				bufp = usb11_rh_dev_descriptor;
-				break;
-			default:
+			else
 				goto error;
-			}
 			len = 18;
 			if (hcd->has_tt)
 				patch_protocol = 1;
 			break;
 		case USB_DT_CONFIG << 8:
-			switch (hcd->driver->flags & HCD_MASK) {
-			case HCD_USB3:
-				bufp = ss_rh_config_descriptor;
-				len = sizeof ss_rh_config_descriptor;
-				break;
-			case HCD_USB2:
+			if (hcd->driver->flags & HCD_USB2) {
 				bufp = hs_rh_config_descriptor;
 				len = sizeof hs_rh_config_descriptor;
-				break;
-			case HCD_USB11:
+			} else {
 				bufp = fs_rh_config_descriptor;
 				len = sizeof fs_rh_config_descriptor;
-				break;
-			default:
-				goto error;
 			}
 			if (device_can_wakeup(&hcd->self.root_hub->dev))
 				patch_wakeup = 1;
@@ -669,7 +570,7 @@ void usb_hcd_poll_rh_status(struct usb_hcd *hcd)
 	struct urb	*urb;
 	int		length;
 	unsigned long	flags;
-	char		buffer[6];	/* Any root hubs with > 31 ports? */
+	char		buffer[4];	/* Any root hubs with > 31 ports? */
 
 	if (unlikely(!hcd->rh_registered))
 		return;
@@ -854,6 +755,23 @@ static struct attribute_group usb_bus_attr_group = {
 
 /*-------------------------------------------------------------------------*/
 
+static struct class *usb_host_class;
+
+int usb_host_init(void)
+{
+	int retval = 0;
+
+	usb_host_class = class_create(THIS_MODULE, "usb_host");
+	if (IS_ERR(usb_host_class))
+		retval = PTR_ERR(usb_host_class);
+	return retval;
+}
+
+void usb_host_cleanup(void)
+{
+	class_destroy(usb_host_class);
+}
+
 /**
  * usb_bus_init - shared initialization code
  * @bus: the bus structure being initialized
@@ -900,6 +818,12 @@ static int usb_register_bus(struct usb_bus *bus)
 	set_bit (busnum, busmap.busmap);
 	bus->busnum = busnum;
 
+	bus->dev = device_create(usb_host_class, bus->controller, MKDEV(0, 0),
+				 bus, "usb_host%d", busnum);
+	result = PTR_ERR(bus->dev);
+	if (IS_ERR(bus->dev))
+		goto error_create_class_dev;
+
 	/* Add it to the local list of buses */
 	list_add (&bus->bus_list, &usb_bus_list);
 	mutex_unlock(&usb_bus_list_lock);
@@ -910,6 +834,8 @@ static int usb_register_bus(struct usb_bus *bus)
 		  "number %d\n", bus->busnum);
 	return 0;
 
+error_create_class_dev:
+	clear_bit(busnum, busmap.busmap);
 error_find_busnum:
 	mutex_unlock(&usb_bus_list_lock);
 	return result;
@@ -939,6 +865,8 @@ static void usb_deregister_bus (struct usb_bus *bus)
 	usb_notify_remove_bus(bus);
 
 	clear_bit (bus->busnum, busmap.busmap);
+
+	device_unregister(bus->dev);
 }
 
 /**
@@ -1271,8 +1199,7 @@ static int map_urb_for_dma(struct usb_hcd *hcd, struct urb *urb,
 
 	/* Map the URB's buffers for DMA access.
 	 * Lower level HCD code should use *_dma exclusively,
-	 * unless it uses pio or talks to another transport,
-	 * or uses the provided scatter gather list for bulk.
+	 * unless it uses pio or talks to another transport.
 	 */
 	if (is_root_hub(urb->dev))
 		return 0;
@@ -1379,9 +1306,6 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
 	atomic_inc(&urb->use_count);
 	atomic_inc(&urb->dev->urbnum);
 	usbmon_urb_submit(&hcd->self, urb);
-#ifdef AVM_USB_TRACE
-	avm_usb_trace_submit(hcd, urb);
-#endif	
 
 	/* NOTE requirements on root-hub callers (usbfs and the hub
 	 * driver, for now):  URBs' urb->transfer_buffer must be
@@ -1393,9 +1317,6 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
 	status = map_urb_for_dma(hcd, urb, mem_flags);
 	if (unlikely(status)) {
 		usbmon_urb_submit_error(&hcd->self, urb, status);
-#ifdef AVM_USB_TRACE
-		avm_usb_trace_error(hcd, urb, status);
-#endif	
 		goto error;
 	}
 
@@ -1406,9 +1327,6 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
 
 	if (unlikely(status)) {
 		usbmon_urb_submit_error(&hcd->self, urb, status);
-#ifdef AVM_USB_TRACE
-		avm_usb_trace_error(hcd, urb, status);
-#endif	
 		unmap_urb_for_dma(hcd, urb);
  error:
 		urb->hcpriv = NULL;
@@ -1513,10 +1431,6 @@ void usb_hcd_giveback_urb(struct usb_hcd *hcd, struct urb *urb, int status)
 
 	unmap_urb_for_dma(hcd, urb);
 	usbmon_urb_complete(&hcd->self, urb, status);
-#ifdef AVM_USB_TRACE
-	avm_usb_trace_complete(hcd, urb, status);
-#endif	
-	
 	usb_unanchor_urb(urb);
 
 	/* pass ownership to the completion handler */
@@ -1604,144 +1518,6 @@ rescan:
 			usb_put_urb (urb);
 		}
 	}
-}
-
-/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-/**
- * usb_hcd_alloc_bandwidth - check whether a new bandwidth setting exceeds
- *				the bus bandwidth
- * @udev: target &usb_device
- * @new_config: new configuration to install
- * @cur_alt: the current alternate interface setting
- * @new_alt: alternate interface setting that is being installed
- *
- * To change configurations, pass in the new configuration in new_config,
- * and pass NULL for cur_alt and new_alt.
- *
- * To reset a device's configuration (put the device in the ADDRESSED state),
- * pass in NULL for new_config, cur_alt, and new_alt.
- *
- * To change alternate interface settings, pass in NULL for new_config,
- * pass in the current alternate interface setting in cur_alt,
- * and pass in the new alternate interface setting in new_alt.
- *
- * Returns an error if the requested bandwidth change exceeds the
- * bus bandwidth or host controller internal resources.
- */
-int usb_hcd_alloc_bandwidth(struct usb_device *udev,
-		struct usb_host_config *new_config,
-		struct usb_host_interface *cur_alt,
-		struct usb_host_interface *new_alt)
-{
-	int num_intfs, i, j;
-	struct usb_host_interface *alt = NULL;
-	int ret = 0;
-	struct usb_hcd *hcd;
-	struct usb_host_endpoint *ep;
-
-	hcd = bus_to_hcd(udev->bus);
-	if (!hcd->driver->check_bandwidth)
-		return 0;
-
-	/* Configuration is being removed - set configuration 0 */
-	if (!new_config && !cur_alt) {
-		for (i = 1; i < 16; ++i) {
-			ep = udev->ep_out[i];
-			if (ep)
-				hcd->driver->drop_endpoint(hcd, udev, ep);
-			ep = udev->ep_in[i];
-			if (ep)
-				hcd->driver->drop_endpoint(hcd, udev, ep);
-		}
-		hcd->driver->check_bandwidth(hcd, udev);
-		return 0;
-	}
-	/* Check if the HCD says there's enough bandwidth.  Enable all endpoints
-	 * each interface's alt setting 0 and ask the HCD to check the bandwidth
-	 * of the bus.  There will always be bandwidth for endpoint 0, so it's
-	 * ok to exclude it.
-	 */
-	if (new_config) {
-		num_intfs = new_config->desc.bNumInterfaces;
-		/* Remove endpoints (except endpoint 0, which is always on the
-		 * schedule) from the old config from the schedule
-		 */
-		for (i = 1; i < 16; ++i) {
-			ep = udev->ep_out[i];
-			if (ep) {
-				ret = hcd->driver->drop_endpoint(hcd, udev, ep);
-				if (ret < 0)
-					goto reset;
-			}
-			ep = udev->ep_in[i];
-			if (ep) {
-				ret = hcd->driver->drop_endpoint(hcd, udev, ep);
-				if (ret < 0)
-					goto reset;
-			}
-		}
-		for (i = 0; i < num_intfs; ++i) {
-			struct usb_host_interface *first_alt;
-			int iface_num;
-
-			first_alt = &new_config->intf_cache[i]->altsetting[0];
-			iface_num = first_alt->desc.bInterfaceNumber;
-			/* Set up endpoints for alternate interface setting 0 */
-			alt = usb_find_alt_setting(new_config, iface_num, 0);
-			if (!alt)
-				/* No alt setting 0? Pick the first setting. */
-				alt = first_alt;
-
-			for (j = 0; j < alt->desc.bNumEndpoints; j++) {
-				ret = hcd->driver->add_endpoint(hcd, udev, &alt->endpoint[j]);
-				if (ret < 0)
-					goto reset;
-			}
-		}
-	}
-/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-	if (cur_alt && new_alt) {
-		struct usb_interface *iface = usb_ifnum_to_if(udev,
-				cur_alt->desc.bInterfaceNumber);
-				
-		if (!iface)
-			return -EINVAL;
-			
-		if (iface->resetting_device) {
-			/*
-			 * The USB core just reset the device, so the xHCI host
-			 * and the device will think alt setting 0 is installed.
-			 * However, the USB core will pass in the alternate
-			 * setting installed before the reset as cur_alt.  Dig
-			 * out the alternate setting 0 structure, or the first
-			 * alternate setting if a broken device doesn't have alt
-			 * setting 0.
-			 */
-			cur_alt = usb_altnum_to_altsetting(iface, 0);
-			if (!cur_alt)
-				cur_alt = &iface->altsetting[0];
-		}
-
-		/* Drop all the endpoints in the current alt setting */
-		for (i = 0; i < cur_alt->desc.bNumEndpoints; i++) {
-			ret = hcd->driver->drop_endpoint(hcd, udev,
-					&cur_alt->endpoint[i]);
-			if (ret < 0)
-				goto reset;
-		}
-		/* Add all the endpoints in the new alt setting */
-		for (i = 0; i < new_alt->desc.bNumEndpoints; i++) {
-			ret = hcd->driver->add_endpoint(hcd, udev,
-					&new_alt->endpoint[i]);
-			if (ret < 0)
-				goto reset;
-		}
-	}
-	ret = hcd->driver->check_bandwidth(hcd, udev);
-reset:
-	if (ret < 0)
-		hcd->driver->reset_bandwidth(hcd, udev);
-	return ret;
 }
 
 /* Disables the endpoint: synchronizes with the hcd to make sure all
@@ -2053,8 +1829,6 @@ struct usb_hcd *usb_create_hcd (const struct hc_driver *driver,
 #ifdef CONFIG_PM
 	INIT_WORK(&hcd->wakeup_work, hcd_resume_work);
 #endif
-/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-	mutex_init(&hcd->bandwidth_mutex);
 
 	hcd->driver = driver;
 	hcd->product_desc = (driver->product_desc) ? driver->product_desc :
@@ -2123,20 +1897,8 @@ int usb_add_hcd(struct usb_hcd *hcd,
 		retval = -ENOMEM;
 		goto err_allocate_root_hub;
 	}
-
-	switch (hcd->driver->flags & HCD_MASK) {
-	case HCD_USB11:
-		rhdev->speed = USB_SPEED_FULL;
-		break;
-	case HCD_USB2:
-		rhdev->speed = USB_SPEED_HIGH;
-		break;
-	case HCD_USB3:
-		rhdev->speed = USB_SPEED_SUPER;
-		break;
-	default:
-		goto err_allocate_root_hub;
-	}
+	rhdev->speed = (hcd->driver->flags & HCD_USB2) ? USB_SPEED_HIGH :
+			USB_SPEED_FULL;
 	hcd->self.root_hub = rhdev;
 
 	/* wakeup flag init defaults to "everything works" for root hubs,
@@ -2208,11 +1970,6 @@ int usb_add_hcd(struct usb_hcd *hcd,
 	}
 	if (hcd->uses_new_polling && hcd->poll_rh)
 		usb_hcd_poll_rh_status(hcd);
-
-#ifdef AVM_USB_TRACE
-	avm_usb_register_trace_device (hcd);
-#endif	
-	
 	return retval;
 
 error_create_attr_group:
@@ -2273,11 +2030,6 @@ void usb_remove_hcd(struct usb_hcd *hcd)
 
 	if (hcd->irq >= 0)
 		free_irq(hcd->irq, hcd);
-
-#ifdef AVM_USB_TRACE
-	avm_usb_deregister_trace_device (hcd);
-#endif
-
 	usb_deregister_bus(&hcd->self);
 	hcd_buffer_destroy(hcd);
 }

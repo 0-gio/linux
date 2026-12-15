@@ -38,14 +38,14 @@ static int conf_cnt;
 static char line[128];
 static struct menu *rootEntry;
 
-static void print_help(struct menu *menu)
+static char nohelp_text[] = N_("Sorry, no help available for this option yet.\n");
+
+static const char *get_help(struct menu *menu)
 {
-	struct gstr help = str_new();
-
-	menu_get_ext_help(menu, &help);
-
-	printf("\n%s\n", str_get(&help));
-	str_free(&help);
+	if (menu_has_help(menu))
+		return _(menu_get_help(menu));
+	else
+		return nohelp_text;
 }
 
 static void strip(char *str)
@@ -101,12 +101,9 @@ static int conf_askvalue(struct symbol *sym, const char *def)
 		}
 		check_stdin();
 	case ask_all:
-        fflush(stdout);
-        // hbl: remove fgets(...) warn_unused_result
-        if(!fgets(line, 128, stdin)) {
-            line[0] = '\0';
-        }
-        return 1;
+		fflush(stdout);
+		fgets(line, 128, stdin);
+		return 1;
 	default:
 		break;
 	}
@@ -124,7 +121,7 @@ static int conf_askvalue(struct symbol *sym, const char *def)
 	return 1;
 }
 
-static int conf_string(struct menu *menu)
+int conf_string(struct menu *menu)
 {
 	struct symbol *sym = menu->sym;
 	const char *def;
@@ -143,7 +140,7 @@ static int conf_string(struct menu *menu)
 		case '?':
 			/* print help */
 			if (line[1] == '\n') {
-				print_help(menu);
+				printf("\n%s\n", get_help(menu));
 				def = NULL;
 				break;
 			}
@@ -223,7 +220,7 @@ static int conf_sym(struct menu *menu)
 		if (sym_set_tristate_value(sym, newval))
 			return 0;
 help:
-		print_help(menu);
+		printf("\n%s\n", get_help(menu));
 	}
 }
 
@@ -306,25 +303,21 @@ static int conf_choice(struct menu *menu)
 			}
 			check_stdin();
 		case ask_all:
-            fflush(stdout);
-            // hbl: remove fgets(...) warn_unused_result
-            if(!fgets(line, 128, stdin)) {
-                line[0] = '\0';
-            }
-
-            strip(line);
-            if (line[0] == '?') {
-                print_help(menu);
-                continue;
-            }
-            if (!line[0])
-                cnt = def;
-            else if (isdigit(line[0]))
-                cnt = atoi(line);
-            else
-                continue;
-            break;
-        default:
+			fflush(stdout);
+			fgets(line, 128, stdin);
+			strip(line);
+			if (line[0] == '?') {
+				printf("\n%s\n", get_help(menu));
+				continue;
+			}
+			if (!line[0])
+				cnt = def;
+			else if (isdigit(line[0]))
+				cnt = atoi(line);
+			else
+				continue;
+			break;
+		default:
 			break;
 		}
 
@@ -337,8 +330,8 @@ static int conf_choice(struct menu *menu)
 		}
 		if (!child)
 			continue;
-		if (line[0] && line[strlen(line) - 1] == '?') {
-			print_help(child);
+		if (line[strlen(line) - 1] == '?') {
+			printf("\n%s\n", get_help(child));
 			continue;
 		}
 		sym_set_choice_value(sym, child->sym);
@@ -505,15 +498,14 @@ int main(int ac, char **av)
 	conf_parse(name);
 	//zconfdump(stdout);
 	if (sync_kconfig) {
-		name = conf_get_configname();
-		if (stat(name, &tmpstat)) {
+		if (stat(".config", &tmpstat)) {
 			fprintf(stderr, _("***\n"
 				"*** You have not yet configured your kernel!\n"
-				"*** (missing kernel config file \"%s\")\n"
+				"*** (missing kernel .config file)\n"
 				"***\n"
 				"*** Please run some configurator (e.g. \"make oldconfig\" or\n"
 				"*** \"make menuconfig\" or \"make xconfig\").\n"
-				"***\n"), name);
+				"***\n"));
 			exit(1);
 		}
 	}

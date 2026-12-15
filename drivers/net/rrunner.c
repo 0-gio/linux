@@ -1401,8 +1401,7 @@ static int rr_close(struct net_device *dev)
 }
 
 
-static netdev_tx_t rr_start_xmit(struct sk_buff *skb,
-				 struct net_device *dev)
+static int rr_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct rr_private *rrpriv = netdev_priv(dev);
 	struct rr_regs __iomem *regs = rrpriv->regs;
@@ -1426,7 +1425,7 @@ static netdev_tx_t rr_start_xmit(struct sk_buff *skb,
 		if (!(new_skb = dev_alloc_skb(len + 8))) {
 			dev_kfree_skb(skb);
 			netif_wake_queue(dev);
-			return NETDEV_TX_OK;
+			return -EBUSY;
 		}
 		skb_reserve(new_skb, 8);
 		skb_put(new_skb, len);
@@ -1467,7 +1466,7 @@ static netdev_tx_t rr_start_xmit(struct sk_buff *skb,
 	spin_unlock_irqrestore(&rrpriv->lock, flags);
 
 	dev->trans_start = jiffies;
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 
