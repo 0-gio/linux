@@ -33,12 +33,10 @@
 *.lzo
 *.patch
 *.gcno
-*.ll
 modules.builtin
 Module.symvers
 *.dwo
 *.su
-*.c.[012]*.*
 
 #
 # Top-level generic files
@@ -52,6 +50,7 @@ Module.symvers
 /vmlinuz
 /System.map
 /Module.markers
+/GNUmakefile
 
 #
 # Debian directory (make deb-pkg)
@@ -64,11 +63,10 @@ Module.symvers
 /tar-install/
 
 #
-# git files that we don't want to ignore even if they are dot-files
+# git files that we don't want to ignore even it they are dot-files
 #
 !.gitignore
 !.mailmap
-!.cocciconfig
 
 #
 # Generated include files
@@ -110,11 +108,12 @@ signing_key.priv
 signing_key.x509
 x509.genkey
 
-# AVM extension
-/GNUmakefile
-
 # Kconfig presets
 all.config
 
 # Kdevelop4
 *.kdev4
+
+/arx188_sdk/
+/atheros_sdk/
+/brcm_sdk/
