@@ -1,11 +1,3 @@
-/******************************************************************
- 
- Includes Intel Corporation's changes/modifications dated: 07/2011.
- Changed/modified portions - Copyright(c) 2011, Intel Corporation. 
-
-******************************************************************/
-
-
 #ifndef MMC_QUEUE_H
 #define MMC_QUEUE_H
 
@@ -65,10 +57,6 @@ struct mmc_queue {
 	unsigned int		flags;
 #define MMC_QUEUE_SUSPENDED	(1 << 0)
 #define MMC_QUEUE_NEW_REQUEST	(1 << 1)
-#ifdef CONFIG_ARCH_GEN3
-	char			*bp_buf;
-	struct scatterlist	*bp_sg;
-#endif
 	void			*data;
 	struct request_queue	*queue;
 	struct mmc_queue_req	mqrq[2];

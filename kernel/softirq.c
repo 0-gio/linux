@@ -7,10 +7,6 @@
  *
  *	Rewritten. Old one was good in 2.2, but in 2.3 it was immoral. --ANK (990903)
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2019.
- * Changed/modified portions - Copyright (c) 2019, Intel Corporation.
- */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -30,7 +26,9 @@
 #include <linux/smpboot.h>
 #include <linux/tick.h>
 #include <linux/irq.h>
+#include <avm/power/power.h>
 #include <avm/profile/profile.h>
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
 
@@ -81,7 +79,6 @@ static void wakeup_softirqd(void)
 		wake_up_process(tsk);
 }
 
-#if 0
 /*
  * If ksoftirqd is scheduled, we do not want to process pending softirqs
  * right now. Let ksoftirqd handle this at its own rate, to get fairness,
@@ -96,7 +93,6 @@ static bool ksoftirqd_running(unsigned long pending)
 		return false;
 	return tsk && (tsk->state == TASK_RUNNING);
 }
-#endif
 
 /*
  * preempt_count and SOFTIRQ_OFFSET usage:
@@ -270,6 +266,7 @@ asmlinkage __visible void __softirq_entry __do_softirq(void)
 
 	__local_bh_disable_ip(_RET_IP_, SOFTIRQ_OFFSET);
 	in_hardirq = lockdep_softirq_start();
+	avm_sum_softirq_enter();
 
 restart:
 	/* Reset the pending bitmask before enabling irqs */
@@ -280,6 +277,7 @@ restart:
 	h = softirq_vec;
 
 	while ((softirq_bit = ffs(pending))) {
+		struct _runtime_stat *pts;
 		unsigned int vec_nr;
 		int prev_count;
 
@@ -290,11 +288,15 @@ restart:
 
 		kstat_incr_softirqs_this_cpu(vec_nr);
 
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin,
+					 (unsigned long)(h->action), (unsigned int)h);
 		trace_softirq_entry(vec_nr);
-		avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
+		pts = avm_softirq_enter(vec_nr);
 		h->action(h);
-		avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
+		avm_softirq_leave(pts);
 		trace_softirq_exit(vec_nr);
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_end,
+					 (unsigned long)(h->action), (unsigned int)h);
 		if (unlikely(prev_count != preempt_count())) {
 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",
 			       vec_nr, softirq_to_name[vec_nr], h->action,
@@ -317,6 +319,7 @@ restart:
 		wakeup_softirqd();
 	}
 
+	avm_sum_softirq_leave();
 	lockdep_softirq_end(in_hardirq);
 	account_irq_exit_time(current);
 	__local_bh_enable(SOFTIRQ_OFFSET);
@@ -336,7 +339,7 @@ asmlinkage __visible void do_softirq(void)
 
 	pending = local_softirq_pending();
 
-	if (pending)
+	if (pending && !ksoftirqd_running(pending))
 		do_softirq_own_stack();
 
 	local_irq_restore(flags);
@@ -363,6 +366,9 @@ void irq_enter(void)
 
 static inline void invoke_softirq(void)
 {
+	if (ksoftirqd_running(local_softirq_pending()))
+		return;
+
 	if (!force_irqthreads) {
 #ifdef CONFIG_HAVE_IRQ_EXIT_ON_IRQ_STACK
 		/*
@@ -477,6 +483,8 @@ void __tasklet_schedule(struct tasklet_struct *t)
 	t->next = NULL;
 	*__this_cpu_read(tasklet_vec.tail) = t;
 	__this_cpu_write(tasklet_vec.tail, &(t->next));
+	avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin,
+				 (unsigned long)(t->func), TASKLET_SOFTIRQ);
 	raise_softirq_irqoff(TASKLET_SOFTIRQ);
 	local_irq_restore(flags);
 }
@@ -490,6 +498,8 @@ void __tasklet_hi_schedule(struct tasklet_struct *t)
 	t->next = NULL;
 	*__this_cpu_read(tasklet_hi_vec.tail) = t;
 	__this_cpu_write(tasklet_hi_vec.tail,  &(t->next));
+	avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin,
+				 (unsigned long)(t->func), HI_SOFTIRQ);
 	raise_softirq_irqoff(HI_SOFTIRQ);
 	local_irq_restore(flags);
 }
@@ -516,6 +526,7 @@ static __latent_entropy void tasklet_action(struct softirq_action *a)
 	local_irq_enable();
 
 	while (list) {
+		struct _runtime_stat *pfunc_stat;
 		struct tasklet_struct *t = list;
 
 		list = list->next;
@@ -525,11 +536,16 @@ static __latent_entropy void tasklet_action(struct softirq_action *a)
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED,
 							&t->state))
 					BUG();
-                avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), 
-                                                                              (unsigned int)(t->data));
+				avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end,
+							 (unsigned long)(t->func), TASKLET_SOFTIRQ);
+				avm_simple_profiling_log(avm_profile_data_type_tasklet_begin,
+						 (unsigned long)(t->func), (unsigned int)(t->data));
+				pfunc_stat = avm_taskletfunc_enter(t->func, TASKLET_SOFTIRQ);
 				t->func(t->data);
-                avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func),
-                                                                            (unsigned int)(t->data));
+				avm_taskletfunc_leave(pfunc_stat);
+				avm_simple_profiling_log(avm_profile_data_type_tasklet_end,
+							 (unsigned long)(t->func), (unsigned int)(t->data));
+
 				tasklet_unlock(t);
 				continue;
 			}
@@ -556,6 +572,7 @@ static __latent_entropy void tasklet_hi_action(struct softirq_action *a)
 	local_irq_enable();
 
 	while (list) {
+		struct _runtime_stat *pfunc_stat;
 		struct tasklet_struct *t = list;
 
 		list = list->next;
@@ -565,11 +582,15 @@ static __latent_entropy void tasklet_hi_action(struct softirq_action *a)
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED,
 							&t->state))
 					BUG();
-                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), 
-                                                                                 (unsigned int)(t->data));
+				avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end,
+							 (unsigned long)(t->func), HI_SOFTIRQ);
+				avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin,
+							 (unsigned long)(t->func), (unsigned int)(t->data));
+				pfunc_stat = avm_taskletfunc_enter(t->func, HI_SOFTIRQ);
 				t->func(t->data);
-                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), 
-                                                                               (unsigned int)(t->data));
+				avm_taskletfunc_leave(pfunc_stat);
+				avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end,
+							 (unsigned long)(t->func), (unsigned int)(t->data));
 				tasklet_unlock(t);
 				continue;
 			}

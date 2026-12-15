@@ -110,11 +110,11 @@ signing_key.priv
 signing_key.x509
 x509.genkey
 
-# AVM extension
-/GNUmakefile
-
 # Kconfig presets
 all.config
 
 # Kdevelop4
 *.kdev4
+#
+# AVM extension
+/GNUmakefile

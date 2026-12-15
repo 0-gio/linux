@@ -18,11 +18,6 @@
  * Author: Artem Bityutskiy (Битюцкий Артём)
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __UBI_DEBUG_H__
 #define __UBI_DEBUG_H__
 

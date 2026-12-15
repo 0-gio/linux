@@ -35,12 +35,11 @@
 #ifdef CONFIG_BLOCK
 #include <linux/blkdev.h>
 #endif
-
-#include "../mm/internal.h"	/* For the trace_print_flags arrays */
-
 #if defined(CONFIG_AVM_ENHANCED)
 #include	<asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif
+
+#include "../mm/internal.h"	/* For the trace_print_flags arrays */
 
 #include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/sections.h>	/* for dereference_function_descriptor() */
