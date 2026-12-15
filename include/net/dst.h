@@ -8,6 +8,7 @@
 #ifndef _NET_DST_H
 #define _NET_DST_H
 
+#include <net/dst_ops.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/rcupdate.h>
@@ -83,9 +84,18 @@ struct dst_entry
 	 * (L1_CACHE_SIZE would be too much)
 	 */
 #ifdef CONFIG_64BIT
-	long			__pad_to_align_refcnt[2];
+#ifdef CONFIG_MAPPING
+	long		mapping;
+	long		__pad_to_align_refcnt[1];
 #else
-	long			__pad_to_align_refcnt[1];
+	long		__pad_to_align_refcnt[2];
+#endif
+#else
+#ifdef CONFIG_MAPPING
+	long		mapping;
+#else
+	long		__pad_to_align_refcnt[1];
+#endif
 #endif
 	/*
 	 * __refcnt wants to be on a different cache line from
@@ -100,28 +110,6 @@ struct dst_entry
 		struct rt6_info   *rt6_next;
 		struct dn_route  *dn_next;
 	};
-};
-
-
-struct dst_ops
-{
-	unsigned short		family;
-	__be16			protocol;
-	unsigned		gc_thresh;
-
-	int			(*gc)(struct dst_ops *ops);
-	struct dst_entry *	(*check)(struct dst_entry *, __u32 cookie);
-	void			(*destroy)(struct dst_entry *);
-	void			(*ifdown)(struct dst_entry *,
-					  struct net_device *dev, int how);
-	struct dst_entry *	(*negative_advice)(struct dst_entry *);
-	void			(*link_failure)(struct sk_buff *);
-	void			(*update_pmtu)(struct dst_entry *dst, u32 mtu);
-	int			(*local_out)(struct sk_buff *skb);
-
-	atomic_t		entries;
-	struct kmem_cache 		*kmem_cachep;
-	struct net              *dst_net;
 };
 
 #ifdef __KERNEL__
@@ -297,13 +285,13 @@ enum {
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline int xfrm_lookup(struct net *net, struct dst_entry **dst_p,
-			      struct flowi *fl, struct sock *sk, int flags)
+static inline int xfrm_lookup(struct net *net __attribute__((unused)), struct dst_entry **dst_p __attribute__((unused)),
+			      struct flowi *fl __attribute__((unused)), struct sock *sk __attribute__((unused)), int flags __attribute__((unused)))
 {
 	return 0;
 } 
-static inline int __xfrm_lookup(struct net *net, struct dst_entry **dst_p,
-				struct flowi *fl, struct sock *sk, int flags)
+static inline int __xfrm_lookup(struct net *net __attribute__((unused)), struct dst_entry **dst_p __attribute__((unused)),
+				struct flowi *fl __attribute__((unused)), struct sock *sk __attribute__((unused)), int flags __attribute__((unused)))
 {
 	return 0;
 }

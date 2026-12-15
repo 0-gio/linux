@@ -39,6 +39,15 @@ struct pt_regs {
 	unsigned long cp0_status;
 	unsigned long hi;
 	unsigned long lo;
+#if defined(__mips_dsp)
+    unsigned long ac1hi;
+    unsigned long ac1lo;
+    unsigned long ac2hi;
+    unsigned long ac2lo;
+    unsigned long ac3hi;
+    unsigned long ac3lo;
+    unsigned long dspctrl;
+#endif/*--- #if defined(__mips_dsp) ---*/
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	unsigned long acx;
 #endif
