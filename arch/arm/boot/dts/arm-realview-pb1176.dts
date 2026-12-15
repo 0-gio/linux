@@ -323,7 +323,7 @@
 			      <0x10120000 0x100>;
 		};
 
-		L2: cache-controller {
+		L2: l2-cache {
 			compatible = "arm,l220-cache";
 			reg = <0x10110000 0x1000>;
 			interrupt-parent = <&intc_dc1176>;
@@ -435,7 +435,7 @@
 
 		/* Direct-mapped development chip ROM */
 		pb1176_rom@10200000 {
-			compatible = "mtd-rom";
+			compatible = "direct-mapped";
 			reg = <0x10200000 0x4000>;
 			bank-width = <1>;
 		};

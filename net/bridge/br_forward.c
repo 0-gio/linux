@@ -17,6 +17,8 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
+#include <avm/pa/avm_pa.h>
+
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
@@ -24,10 +26,29 @@ static inline int should_deliver(const struct net_bridge_port *p,
 	struct net_bridge_vlan_group *vg;
 
 	vg = nbp_vlan_group_rcu(p);
+
+	/* QCA introduces some weird hairpin handling code here. We do not need
+	 * that as we perfrom that configuration from userspace. So just use the
+	 * code from the vanilla upstream kernel. For more details see MR
+	 * linux!2159 or JZ-123646. */
+#ifdef CONFIG_AVM_ENHANCED
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		p->state == BR_STATE_FORWARDING && br_allowed_egress(vg, skb) &&
+		br_allowed_egress(vg, skb) && p->state == BR_STATE_FORWARDING &&
 		nbp_switchdev_allowed_egress(p, skb) &&
 		!br_skb_isolated(p, skb);
+#else
+	/*
+	 * When hairpin enabled, don't allow  multicast go back
+	 * to the original non-wireless device.
+	 * it could cause fdb learning issue to connected switch.
+	 */
+	return (((p->flags & BR_HAIRPIN_MODE)
+		&& (skb->dev->ieee80211_ptr != NULL || !is_multicast_ether_addr(eth_hdr(skb)->h_dest)))
+		|| (skb->dev != p->dev)) &&
+		br_allowed_egress(vg, skb) && (p->state == BR_STATE_FORWARDING) &&
+		nbp_switchdev_allowed_egress(p, skb) &&
+		!br_skb_isolated(p, skb);
+#endif
 }
 
 int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb)
@@ -43,7 +64,7 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 	     skb->protocol == htons(ETH_P_8021AD))) {
 		int depth;
 
-		if (!vlan_get_protocol_and_depth(skb, skb->protocol, &depth))
+		if (!__vlan_get_protocol(skb, skb->protocol, &depth))
 			goto drop;
 
 		skb_set_network_header(skb, depth);
@@ -62,7 +83,7 @@ EXPORT_SYMBOL_GPL(br_dev_queue_push_xmit);
 int br_forward_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	skb->tstamp = 0;
-	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING,
+	return BR_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING,
 		       net, sk, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
@@ -106,7 +127,7 @@ static void __br_forward(const struct net_bridge_port *to,
 		indev = NULL;
 	}
 
-	NF_HOOK(NFPROTO_BRIDGE, br_hook,
+	BR_HOOK(NFPROTO_BRIDGE, br_hook,
 		net, NULL, skb, indev, skb->dev,
 		br_forward_finish);
 }
@@ -118,7 +139,7 @@ static int deliver_clone(const struct net_bridge_port *prev,
 
 	skb = skb_clone(skb, GFP_ATOMIC);
 	if (!skb) {
-		DEV_STATS_INC(dev, tx_dropped);
+		dev->stats.tx_dropped++;
 		return -ENOMEM;
 	}
 
@@ -142,8 +163,7 @@ void br_forward(const struct net_bridge_port *to,
 		goto out;
 
 	/* redirect to backup link if the destination port is down */
-	if (rcu_access_pointer(to->backup_port) &&
-	    (!netif_carrier_ok(to->dev) || !netif_running(to->dev))) {
+	if (rcu_access_pointer(to->backup_port) && !netif_carrier_ok(to->dev)) {
 		struct net_bridge_port *backup_port;
 
 		backup_port = rcu_dereference(to->backup_port);
@@ -192,8 +212,14 @@ out:
 void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	      enum br_pkt_type pkt_type, bool local_rcv, bool local_orig)
 {
+	struct net_bridge_port *srcp = br_port_get_rcu(skb->dev);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
+
+	if (!br_flood_rl(br, skb, skb->dev))
+		goto out;
+
+	avm_pa_do_not_accelerate(skb);
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off, nor
@@ -221,6 +247,13 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		    BR_INPUT_SKB_CB(skb)->proxyarp_replied)
 			continue;
 
+		/* Do not flood to non-upstream port and to ports in different sub bridge */
+		if (srcp &&
+			!((p->flags & BR_UPSTREAM_PORT) || (srcp->flags & BR_UPSTREAM_PORT))
+			&& (p->sub_br_id != srcp->sub_br_id))
+			continue;
+
+
 		prev = maybe_deliver(prev, p, skb, local_orig);
 		if (IS_ERR(prev))
 			goto out;
@@ -246,7 +279,6 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 {
 	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
 	const unsigned char *src = eth_hdr(skb)->h_source;
-	struct sk_buff *nskb;
 
 	if (!should_deliver(p, skb))
 		return;
@@ -255,16 +287,12 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 	if (skb->dev == p->dev && ether_addr_equal(src, addr))
 		return;
 
-	__skb_push(skb, ETH_HLEN);
-	nskb = pskb_copy(skb, GFP_ATOMIC);
-	__skb_pull(skb, ETH_HLEN);
-	if (!nskb) {
-		DEV_STATS_INC(dev, tx_dropped);
+	skb = skb_copy(skb, GFP_ATOMIC);
+	if (!skb) {
+		dev->stats.tx_dropped++;
 		return;
 	}
 
-	skb = nskb;
-	__skb_pull(skb, ETH_HLEN);
 	if (!is_broadcast_ether_addr(addr))
 		memcpy(eth_hdr(skb)->h_dest, addr, ETH_ALEN);
 
@@ -280,23 +308,14 @@ void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port_group *p;
-	bool allow_mode_include = true;
 	struct hlist_node *rp;
 
 	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
-	if (mdst) {
-		p = rcu_dereference(mdst->ports);
-		if (br_multicast_should_handle_mode(br, mdst->addr.proto) &&
-		    br_multicast_is_star_g(&mdst->addr))
-			allow_mode_include = false;
-	} else {
-		p = NULL;
-	}
-
+	p = mdst ? rcu_dereference(mdst->ports) : NULL;
 	while (p || rp) {
 		struct net_bridge_port *port, *lport, *rport;
 
-		lport = p ? p->key.port : NULL;
+		lport = p ? p->port : NULL;
 		rport = hlist_entry_safe(rp, struct net_bridge_port, rlist);
 
 		if ((unsigned long)lport > (unsigned long)rport) {
@@ -307,10 +326,6 @@ void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 						   local_orig);
 				goto delivered;
 			}
-			if ((!allow_mode_include &&
-			     p->filter_mode == MCAST_INCLUDE) ||
-			    (p->flags & MDB_PG_FLAGS_BLOCKED))
-				goto delivered;
 		} else {
 			port = rport;
 		}

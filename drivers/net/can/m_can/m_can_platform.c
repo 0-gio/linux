@@ -6,7 +6,6 @@
 // Copyright (C) 2018-19 Texas Instruments Incorporated - http://www.ti.com/
 
 #include <linux/platform_device.h>
-#include <linux/phy/phy.h>
 
 #include "m_can.h"
 
@@ -61,7 +60,6 @@ static int m_can_plat_probe(struct platform_device *pdev)
 	struct resource *res;
 	void __iomem *addr;
 	void __iomem *mram_addr;
-	struct phy *transceiver;
 	int irq, ret = 0;
 
 	mcan_class = m_can_class_allocate_dev(&pdev->dev);
@@ -69,47 +67,33 @@ static int m_can_plat_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv) {
-		ret = -ENOMEM;
-		goto probe_fail;
-	}
+	if (!priv)
+		return -ENOMEM;
 
 	mcan_class->device_data = priv;
 
-	ret = m_can_class_get_clocks(mcan_class);
-	if (ret)
-		goto probe_fail;
+	m_can_class_get_clocks(mcan_class);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "m_can");
 	addr = devm_ioremap_resource(&pdev->dev, res);
 	irq = platform_get_irq_byname(pdev, "int0");
 	if (IS_ERR(addr) || irq < 0) {
 		ret = -EINVAL;
-		goto probe_fail;
+		goto failed_ret;
 	}
 
 	/* message ram could be shared */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "message_ram");
 	if (!res) {
 		ret = -ENODEV;
-		goto probe_fail;
+		goto failed_ret;
 	}
 
 	mram_addr = devm_ioremap(&pdev->dev, res->start, resource_size(res));
 	if (!mram_addr) {
 		ret = -ENOMEM;
-		goto probe_fail;
+		goto failed_ret;
 	}
-
-	transceiver = devm_phy_optional_get(&pdev->dev, NULL);
-	if (IS_ERR(transceiver)) {
-		ret = PTR_ERR(transceiver);
-		dev_err_probe(&pdev->dev, ret, "failed to get phy\n");
-		goto probe_fail;
-	}
-
-	if (transceiver)
-		mcan_class->can.bitrate_max = transceiver->attrs.max_link_rate;
 
 	priv->base = addr;
 	priv->mram_base = mram_addr;
@@ -118,7 +102,6 @@ static int m_can_plat_probe(struct platform_device *pdev)
 	mcan_class->pm_clock_support = 1;
 	mcan_class->can.clock.freq = clk_get_rate(mcan_class->cclk);
 	mcan_class->dev = &pdev->dev;
-	mcan_class->transceiver = transceiver;
 
 	mcan_class->ops = &m_can_plat_ops;
 
@@ -128,10 +111,9 @@ static int m_can_plat_probe(struct platform_device *pdev)
 
 	m_can_init_ram(mcan_class);
 
-	return m_can_class_register(mcan_class);
+	ret = m_can_class_register(mcan_class);
 
-probe_fail:
-	m_can_class_free_dev(mcan_class->net);
+failed_ret:
 	return ret;
 }
 
@@ -151,8 +133,6 @@ static int m_can_plat_remove(struct platform_device *pdev)
 	struct m_can_classdev *mcan_class = netdev_priv(dev);
 
 	m_can_class_unregister(mcan_class);
-
-	m_can_class_free_dev(mcan_class->net);
 
 	platform_set_drvdata(pdev, NULL);
 

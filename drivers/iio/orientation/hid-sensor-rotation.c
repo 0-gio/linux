@@ -14,6 +14,8 @@
 #include <linux/iio/iio.h>
 #include <linux/iio/sysfs.h>
 #include <linux/iio/buffer.h>
+#include <linux/iio/trigger_consumer.h>
+#include <linux/iio/triggered_buffer.h>
 #include "../common/hid-sensors/hid-sensor-trigger.h"
 
 struct dev_rot_state {
@@ -60,13 +62,6 @@ static int dev_rot_read_raw(struct iio_dev *indio_dev,
 				long mask)
 {
 	struct dev_rot_state *rot_state = iio_priv(indio_dev);
-	struct hid_sensor_hub_device *hsdev = rot_state->common_attributes.hsdev;
-	struct hid_sensor_hub_attribute_info *info = &rot_state->quaternion;
-	u32 usage_id = HID_USAGE_SENSOR_ORIENT_QUATERNION;
-	union {
-		s16 val16[4];
-		s32 val32[4];
-	} raw_buf;
 	int ret_type;
 	int i;
 
@@ -76,37 +71,8 @@ static int dev_rot_read_raw(struct iio_dev *indio_dev,
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
 		if (size >= 4) {
-			if (info->size <= 0 || info->size > sizeof(raw_buf))
-				return -EINVAL;
-
-			hid_sensor_power_state(&rot_state->common_attributes, true);
-
-			ret_type = sensor_hub_input_attr_read_values(hsdev,
-								     hsdev->usage,
-								     usage_id,
-								     info->report_id,
-								     SENSOR_HUB_SYNC,
-								     info->size,
-								     (u8 *)&raw_buf);
-
-			hid_sensor_power_state(&rot_state->common_attributes, false);
-
-			if (ret_type < 0)
-				return ret_type;
-
-			switch (info->size) {
-			case sizeof(raw_buf.val16):
-				for (i = 0; i < ARRAY_SIZE(raw_buf.val16); i++)
-					vals[i] = raw_buf.val16[i];
-				break;
-			case sizeof(raw_buf.val32):
-				for (i = 0; i < ARRAY_SIZE(raw_buf.val32); i++)
-					vals[i] = raw_buf.val32[i];
-				break;
-			default:
-				return -EINVAL;
-			}
-
+			for (i = 0; i < 4; ++i)
+				vals[i] = rot_state->sampled_vals[i];
 			ret_type = IIO_VAL_INT_MULTIPLE;
 			*val_len =  4;
 		} else
@@ -317,17 +283,23 @@ static int hid_dev_rot_probe(struct platform_device *pdev)
 	}
 
 	indio_dev->num_channels = ARRAY_SIZE(dev_rot_channels);
+	indio_dev->dev.parent = &pdev->dev;
 	indio_dev->info = &dev_rot_info;
 	indio_dev->name = name;
 	indio_dev->modes = INDIO_DIRECT_MODE;
 
+	ret = iio_triggered_buffer_setup(indio_dev, &iio_pollfunc_store_time,
+		NULL, NULL);
+	if (ret) {
+		dev_err(&pdev->dev, "failed to initialize trigger buffer\n");
+		return ret;
+	}
 	atomic_set(&rot_state->common_attributes.data_ready, 0);
-
 	ret = hid_sensor_setup_trigger(indio_dev, name,
 					&rot_state->common_attributes);
 	if (ret) {
 		dev_err(&pdev->dev, "trigger setup failed\n");
-		return ret;
+		goto error_unreg_buffer_funcs;
 	}
 
 	ret = iio_device_register(indio_dev);
@@ -351,7 +323,9 @@ static int hid_dev_rot_probe(struct platform_device *pdev)
 error_iio_unreg:
 	iio_device_unregister(indio_dev);
 error_remove_trigger:
-	hid_sensor_remove_trigger(indio_dev, &rot_state->common_attributes);
+	hid_sensor_remove_trigger(&rot_state->common_attributes);
+error_unreg_buffer_funcs:
+	iio_triggered_buffer_cleanup(indio_dev);
 	return ret;
 }
 
@@ -364,7 +338,8 @@ static int hid_dev_rot_remove(struct platform_device *pdev)
 
 	sensor_hub_remove_callback(hsdev, hsdev->usage);
 	iio_device_unregister(indio_dev);
-	hid_sensor_remove_trigger(indio_dev, &rot_state->common_attributes);
+	hid_sensor_remove_trigger(&rot_state->common_attributes);
+	iio_triggered_buffer_cleanup(indio_dev);
 
 	return 0;
 }

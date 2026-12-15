@@ -23,7 +23,7 @@ user space, however. This includes the difference between synchronous
 and asynchronous invocations. The user space API call is fully
 synchronous.
 
-[1] https://www.chronox.de/libkcapi.html
+[1] http://www.chronox.de/libkcapi.html
 
 User Space API General Remarks
 ------------------------------
@@ -296,16 +296,15 @@ follows:
 
     struct sockaddr_alg sa = {
         .salg_family = AF_ALG,
-        .salg_type = "rng", /* this selects the random number generator */
-        .salg_name = "drbg_nopr_sha256" /* this is the RNG name */
+        .salg_type = "rng", /* this selects the symmetric cipher */
+        .salg_name = "drbg_nopr_sha256" /* this is the cipher name */
     };
 
 
 Depending on the RNG type, the RNG must be seeded. The seed is provided
 using the setsockopt interface to set the key. For example, the
 ansi_cprng requires a seed. The DRBGs do not require a seed, but may be
-seeded. The seed is also known as a *Personalization String* in NIST SP 800-90A
-standard.
+seeded.
 
 Using the read()/recvmsg() system calls, random numbers can be obtained.
 The kernel generates at most 128 bytes in one call. If user space
@@ -315,23 +314,36 @@ WARNING: The user space caller may invoke the initially mentioned accept
 system call multiple times. In this case, the returned file descriptors
 have the same state.
 
-Following CAVP testing interfaces are enabled when kernel is built with
-CRYPTO_USER_API_RNG_CAVP option:
-
--  the concatenation of *Entropy* and *Nonce* can be provided to the RNG via
-   ALG_SET_DRBG_ENTROPY setsockopt interface. Setting the entropy requires
-   CAP_SYS_ADMIN permission.
-
--  *Additional Data* can be provided using the send()/sendmsg() system calls,
-   but only after the entropy has been set.
-
 Zero-Copy Interface
 -------------------
 
-AF_ALG used to have zero-copy support, but it was removed due to it being a
-frequent source of vulnerabilities.  For backwards compatibility the splice()
-and sendfile() system calls are still supported, but the kernel will make an
-internal copy of the data before passing it to the crypto code.
+In addition to the send/write/read/recv system call family, the AF_ALG
+interface can be accessed with the zero-copy interface of
+splice/vmsplice. As the name indicates, the kernel tries to avoid a copy
+operation into kernel space.
+
+The zero-copy operation requires data to be aligned at the page
+boundary. Non-aligned data can be used as well, but may require more
+operations of the kernel which would defeat the speed gains obtained
+from the zero-copy interface.
+
+The system-inherent limit for the size of one zero-copy operation is 16
+pages. If more data is to be sent to AF_ALG, user space must slice the
+input into segments with a maximum size of 16 pages.
+
+Zero-copy can be used with the following code example (a complete
+working example is provided with libkcapi):
+
+::
+
+    int pipes[2];
+
+    pipe(pipes);
+    /* input data in iov */
+    vmsplice(pipes[1], iov, iovlen, SPLICE_F_GIFT);
+    /* opfd is the file descriptor returned from accept() system call */
+    splice(pipes[0], NULL, opfd, NULL, ret, 0);
+    read(opfd, out, outlen);
 
 
 Setsockopt Interface
@@ -365,9 +377,6 @@ mentioned optname:
    provided ciphertext is assumed to contain an authentication tag of
    the given size (see section about AEAD memory layout below).
 
--  ALG_SET_DRBG_ENTROPY -- Setting the entropy of the random number generator.
-   This option is applicable to RNG cipher type only.
-
 User space API example
 ----------------------
 
@@ -375,4 +384,4 @@ Please see [1] for libkcapi which provides an easy-to-use wrapper around
 the aforementioned Netlink kernel interface. [1] also contains a test
 application that invokes all libkcapi API calls.
 
-[1] https://www.chronox.de/libkcapi.html
+[1] http://www.chronox.de/libkcapi.html

@@ -1,7 +1,8 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * QLogic qlcnic NIC Driver
  * Copyright (c)  2009-2013 QLogic Corporation
+ *
+ * See LICENSE.qlcnic for copyright and licensing details.
  */
 
 #ifndef __QLCNIC_DCBX_H
@@ -40,6 +41,11 @@ struct qlcnic_dcb {
 	struct qlcnic_dcb_cfg		*cfg;
 	unsigned long			state;
 };
+
+static inline void qlcnic_clear_dcb_ops(struct qlcnic_dcb *dcb)
+{
+	kfree(dcb);
+}
 
 static inline int qlcnic_dcb_get_hw_capability(struct qlcnic_dcb *dcb)
 {
@@ -107,8 +113,9 @@ static inline void qlcnic_dcb_init_dcbnl_ops(struct qlcnic_dcb *dcb)
 		dcb->ops->init_dcbnl_ops(dcb);
 }
 
-static inline int qlcnic_dcb_enable(struct qlcnic_dcb *dcb)
+static inline void qlcnic_dcb_enable(struct qlcnic_dcb *dcb)
 {
-	return dcb ? qlcnic_dcb_attach(dcb) : 0;
+	if (dcb && qlcnic_dcb_attach(dcb))
+		qlcnic_clear_dcb_ops(dcb);
 }
 #endif

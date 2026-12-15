@@ -183,7 +183,7 @@ static struct tty_driver *ttyprintk_driver;
 
 static int __init ttyprintk_init(void)
 {
-	int ret;
+	int ret = -ENOMEM;
 
 	spin_lock_init(&tpk_port.spinlock);
 

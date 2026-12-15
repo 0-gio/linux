@@ -227,7 +227,7 @@ static int ql_start_io(struct path_selector *ps, struct dm_path *path,
 }
 
 static int ql_end_io(struct path_selector *ps, struct dm_path *path,
-		     size_t nr_bytes, u64 start_time)
+		     size_t nr_bytes)
 {
 	struct path_info *pi = path->pscontext;
 
@@ -256,10 +256,8 @@ static int __init dm_ql_init(void)
 {
 	int r = dm_register_path_selector(&ql_ps);
 
-	if (r < 0) {
+	if (r < 0)
 		DMERR("register failed %d", r);
-		return r;
-	}
 
 	DMINFO("version " QL_VERSION " loaded");
 

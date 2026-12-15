@@ -20,11 +20,12 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-fh.h>
-#include <linux/most.h>
+
+#include "most/core.h"
 
 #define V4L2_CMP_MAX_INPUT  1
 
-static struct most_component comp;
+static struct core_component comp;
 
 struct most_video_dev {
 	struct most_interface *iface;
@@ -73,7 +74,7 @@ static int comp_vdev_open(struct file *filp)
 	struct comp_fh *fh;
 
 	switch (vdev->vfl_type) {
-	case VFL_TYPE_VIDEO:
+	case VFL_TYPE_GRABBER:
 		break;
 	default:
 		return -EINVAL;
@@ -416,7 +417,6 @@ static int comp_register_videodev(struct most_video_dev *mdev)
 
 	/* Fill the video capture device struct */
 	*mdev->vdev = comp_videodev_template;
-	mdev->vdev->release = video_device_release_empty;
 	mdev->vdev->v4l2_dev = &mdev->v4l2_dev;
 	mdev->vdev->lock = &mdev->lock;
 	snprintf(mdev->vdev->name, sizeof(mdev->vdev->name), "MOST: %s",
@@ -424,18 +424,14 @@ static int comp_register_videodev(struct most_video_dev *mdev)
 
 	/* Register the v4l2 device */
 	video_set_drvdata(mdev->vdev, mdev);
-	ret = video_register_device(mdev->vdev, VFL_TYPE_VIDEO, -1);
+	ret = video_register_device(mdev->vdev, VFL_TYPE_GRABBER, -1);
 	if (ret) {
 		v4l2_err(&mdev->v4l2_dev, "video_register_device failed (%d)\n",
 			 ret);
 		video_device_release(mdev->vdev);
-		return ret;
 	}
 
-	mdev->vdev->release = video_device_release;
-
-	return 0;
-
+	return ret;
 }
 
 static void comp_unregister_videodev(struct most_video_dev *mdev)
@@ -531,8 +527,7 @@ static int comp_disconnect_channel(struct most_interface *iface,
 	return 0;
 }
 
-static struct most_component comp = {
-	.mod = THIS_MODULE,
+static struct core_component comp = {
 	.name = "video",
 	.probe_channel = comp_probe_channel,
 	.disconnect_channel = comp_disconnect_channel,

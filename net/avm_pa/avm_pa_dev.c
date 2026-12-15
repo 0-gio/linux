@@ -200,7 +200,7 @@ static long pa_perf_ioctl(struct file *file,
 			test->method = PERF_METHOD_FORW;
 
 		/* Pre-allocate skb for the test */
-		test->skb = alloc_skb(th.h_len + 64 + NET_IP_ALIGN, GFP_KERNEL);
+		test->skb = alloc_skb(sizeof(th.h_len) + 64 + NET_IP_ALIGN, GFP_KERNEL);
 		if (!test->skb)
 			return -ENOMEM;
 		skb_reserve(test->skb, 64 + NET_IP_ALIGN);

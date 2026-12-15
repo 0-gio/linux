@@ -39,6 +39,7 @@
 #include <linux/spinlock.h>
 #include <linux/wait.h>
 #include <linux/pagemap.h>
+#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -161,7 +162,7 @@ out:
 		cache->name, i, entry->block, entry->refcount, entry->error);
 
 	if (entry->error)
-		ERROR("Unable to read %s cache entry [%llx]\n", cache->name,
+		ERROR_RATELIMITED("Unable to read %s cache entry [%llx]\n", cache->name,
 							block);
 	return entry;
 }
@@ -338,9 +339,6 @@ int squashfs_read_metadata(struct super_block *sb, void *buffer,
 	TRACE("Entered squashfs_read_metadata [%llx:%x]\n", *block, *offset);
 
 	if (unlikely(length < 0))
-		return -EIO;
-
-	if (unlikely(*offset < 0 || *offset >= SQUASHFS_METADATA_SIZE))
 		return -EIO;
 
 	while (length) {

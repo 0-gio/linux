@@ -72,7 +72,7 @@ v3d_overflow_mem_work(struct work_struct *work)
 	V3D_CORE_WRITE(0, V3D_PTB_BPOS, obj->size);
 
 out:
-	drm_gem_object_put(obj);
+	drm_gem_object_put_unlocked(obj);
 }
 
 static irqreturn_t
@@ -102,10 +102,7 @@ v3d_irq(int irq, void *arg)
 			to_v3d_fence(v3d->bin_job->base.irq_fence);
 
 		trace_v3d_bcl_irq(&v3d->drm, fence->seqno);
-
-		v3d->bin_job = NULL;
 		dma_fence_signal(&fence->base);
-
 		status = IRQ_HANDLED;
 	}
 
@@ -114,10 +111,7 @@ v3d_irq(int irq, void *arg)
 			to_v3d_fence(v3d->render_job->base.irq_fence);
 
 		trace_v3d_rcl_irq(&v3d->drm, fence->seqno);
-
-		v3d->render_job = NULL;
 		dma_fence_signal(&fence->base);
-
 		status = IRQ_HANDLED;
 	}
 
@@ -126,10 +120,7 @@ v3d_irq(int irq, void *arg)
 			to_v3d_fence(v3d->csd_job->base.irq_fence);
 
 		trace_v3d_csd_irq(&v3d->drm, fence->seqno);
-
-		v3d->csd_job = NULL;
 		dma_fence_signal(&fence->base);
-
 		status = IRQ_HANDLED;
 	}
 
@@ -137,7 +128,7 @@ v3d_irq(int irq, void *arg)
 	 * always-allowed mode.
 	 */
 	if (intsts & V3D_INT_GMPV)
-		dev_err(v3d->drm.dev, "GMP violation\n");
+		dev_err(v3d->dev, "GMP violation\n");
 
 	/* V3D 4.2 wires the hub and core IRQs together, so if we &
 	 * didn't see the common one then check hub for MMU IRQs.
@@ -165,10 +156,7 @@ v3d_hub_irq(int irq, void *arg)
 			to_v3d_fence(v3d->tfu_job->base.irq_fence);
 
 		trace_v3d_tfu_irq(&v3d->drm, fence->seqno);
-
-		v3d->tfu_job = NULL;
 		dma_fence_signal(&fence->base);
-
 		status = IRQ_HANDLED;
 	}
 
@@ -201,7 +189,7 @@ v3d_hub_irq(int irq, void *arg)
 				client = v3d41_axi_ids[axi_id];
 		}
 
-		dev_err(v3d->drm.dev, "MMU error from client %s (%d) at 0x%llx%s%s%s\n",
+		dev_err(v3d->dev, "MMU error from client %s (%d) at 0x%llx%s%s%s\n",
 			client, axi_id, (long long)vio_addr,
 			((intsts & V3D_HUB_INT_MMU_WRV) ?
 			 ", write violation" : ""),
@@ -218,7 +206,7 @@ v3d_hub_irq(int irq, void *arg)
 int
 v3d_irq_init(struct v3d_dev *v3d)
 {
-	int irq, ret, core;
+	int irq1, ret, core;
 
 	INIT_WORK(&v3d->overflow_mem_work, v3d_overflow_mem_work);
 
@@ -229,24 +217,16 @@ v3d_irq_init(struct v3d_dev *v3d)
 		V3D_CORE_WRITE(core, V3D_CTL_INT_CLR, V3D_CORE_IRQS);
 	V3D_WRITE(V3D_HUB_INT_CLR, V3D_HUB_IRQS);
 
-	irq = platform_get_irq(v3d_to_pdev(v3d), 1);
-	if (irq == -EPROBE_DEFER)
-		return irq;
-	if (irq > 0) {
-		v3d->irq[V3D_CORE_IRQ] = irq;
-
-		ret = devm_request_irq(v3d->drm.dev, v3d->irq[V3D_CORE_IRQ],
+	irq1 = platform_get_irq(v3d->pdev, 1);
+	if (irq1 == -EPROBE_DEFER)
+		return irq1;
+	if (irq1 > 0) {
+		ret = devm_request_irq(v3d->dev, irq1,
 				       v3d_irq, IRQF_SHARED,
 				       "v3d_core0", v3d);
 		if (ret)
 			goto fail;
-
-		irq = platform_get_irq(v3d_to_pdev(v3d), 0);
-		if (irq < 0)
-			return irq;
-		v3d->irq[V3D_HUB_IRQ] = irq;
-
-		ret = devm_request_irq(v3d->drm.dev, v3d->irq[V3D_HUB_IRQ],
+		ret = devm_request_irq(v3d->dev, platform_get_irq(v3d->pdev, 0),
 				       v3d_hub_irq, IRQF_SHARED,
 				       "v3d_hub", v3d);
 		if (ret)
@@ -254,12 +234,7 @@ v3d_irq_init(struct v3d_dev *v3d)
 	} else {
 		v3d->single_irq_line = true;
 
-		irq = platform_get_irq(v3d_to_pdev(v3d), 0);
-		if (irq < 0)
-			return irq;
-		v3d->irq[V3D_CORE_IRQ] = irq;
-
-		ret = devm_request_irq(v3d->drm.dev, v3d->irq[V3D_CORE_IRQ],
+		ret = devm_request_irq(v3d->dev, platform_get_irq(v3d->pdev, 0),
 				       v3d_irq, IRQF_SHARED,
 				       "v3d", v3d);
 		if (ret)
@@ -271,7 +246,7 @@ v3d_irq_init(struct v3d_dev *v3d)
 
 fail:
 	if (ret != -EPROBE_DEFER)
-		dev_err(v3d->drm.dev, "IRQ setup failed: %d\n", ret);
+		dev_err(v3d->dev, "IRQ setup failed: %d\n", ret);
 	return ret;
 }
 
@@ -294,18 +269,11 @@ void
 v3d_irq_disable(struct v3d_dev *v3d)
 {
 	int core;
-	int i;
 
 	/* Disable all interrupts. */
 	for (core = 0; core < v3d->cores; core++)
 		V3D_CORE_WRITE(core, V3D_CTL_INT_MSK_SET, ~0);
 	V3D_WRITE(V3D_HUB_INT_MSK_SET, ~0);
-
-	/* Finish any interrupt handler still in flight. */
-	for (i = 0; i < V3D_MAX_IRQS; i++) {
-		if (v3d->irq[i])
-			synchronize_irq(v3d->irq[i]);
-	}
 
 	/* Clear any pending interrupts we might have left. */
 	for (core = 0; core < v3d->cores; core++)

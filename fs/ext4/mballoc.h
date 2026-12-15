@@ -24,15 +24,19 @@
 #include "ext4.h"
 
 /*
- * mb_debug() dynamic printk msgs could be used to debug mballoc code.
  */
 #ifdef CONFIG_EXT4_DEBUG
-#define mb_debug(sb, fmt, ...)						\
-	pr_debug("[%s/%d] EXT4-fs (%s): (%s, %d): %s: " fmt,		\
-		current->comm, task_pid_nr(current), sb->s_id,		\
-	       __FILE__, __LINE__, __func__, ##__VA_ARGS__)
+extern ushort ext4_mballoc_debug;
+
+#define mb_debug(n, fmt, ...)	                                        \
+do {									\
+	if ((n) <= ext4_mballoc_debug) {				\
+		printk(KERN_DEBUG "(%s, %d): %s: " fmt,			\
+		       __FILE__, __LINE__, __func__, ##__VA_ARGS__);	\
+	}								\
+} while (0)
 #else
-#define mb_debug(sb, fmt, ...)	no_printk(fmt, ##__VA_ARGS__)
+#define mb_debug(n, fmt, ...)	no_printk(fmt, ##__VA_ARGS__)
 #endif
 
 #define EXT4_MB_HISTORY_ALLOC		1	/* allocation */
@@ -59,7 +63,7 @@
  * by the stream allocator, which purpose is to pack requests
  * as close each to other as possible to produce smooth I/O traffic
  * We use locality group prealloc space for stream request.
- * We can tune the same via /proc/fs/ext4/<partition>/stream_req
+ * We can tune the same via /proc/fs/ext4/<parition>/stream_req
  */
 #define MB_DEFAULT_STREAM_THRESHOLD	16	/* 64K */
 
@@ -73,10 +77,6 @@
  */
 #define MB_DEFAULT_GROUP_PREALLOC	512
 
-/*
- * maximum length of inode prealloc list
- */
-#define MB_DEFAULT_MAX_INODE_PREALLOC	512
 
 struct ext4_free_data {
 	/* this links the free block information from sb_info */
@@ -199,20 +199,6 @@ static inline ext4_fsblk_t ext4_grp_offs_to_block(struct super_block *sb,
 		(fex->fe_start << EXT4_SB(sb)->s_cluster_bits);
 }
 
-static inline loff_t extent_logical_end(struct ext4_sb_info *sbi,
-					struct ext4_free_extent *fex)
-{
-	/* Use loff_t to avoid end exceeding ext4_lblk_t max. */
-	return (loff_t)fex->fe_logical + EXT4_C2B(sbi, fex->fe_len);
-}
-
-static inline loff_t pa_logical_end(struct ext4_sb_info *sbi,
-				    struct ext4_prealloc_space *pa)
-{
-	/* Use loff_t to avoid end exceeding ext4_lblk_t max. */
-	return (loff_t)pa->pa_lstart + EXT4_C2B(sbi, pa->pa_len);
-}
-
 typedef int (*ext4_mballoc_query_range_fn)(
 	struct super_block		*sb,
 	ext4_group_t			agno,
@@ -226,7 +212,6 @@ ext4_mballoc_query_range(
 	ext4_group_t			agno,
 	ext4_grpblk_t			start,
 	ext4_grpblk_t			end,
-	ext4_mballoc_query_range_fn	meta_formatter,
 	ext4_mballoc_query_range_fn	formatter,
 	void				*priv);
 

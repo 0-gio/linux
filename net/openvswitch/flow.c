@@ -67,13 +67,13 @@ void ovs_flow_stats_update(struct sw_flow *flow, __be16 tcp_flags,
 
 	/* Check if already have CPU-specific stats. */
 	if (likely(stats)) {
-		spin_lock(&stats->lock);
+		spin_lock_bh(&stats->lock);
 		/* Mark if we write on the pre-allocated stats. */
 		if (cpu == 0 && unlikely(flow->stats_last_writer != cpu))
 			flow->stats_last_writer = cpu;
 	} else {
 		stats = rcu_dereference(flow->stats[0]); /* Pre-allocated. */
-		spin_lock(&stats->lock);
+		spin_lock_bh(&stats->lock);
 
 		/* If the current CPU is the only writer on the
 		 * pre-allocated stats keep using them.
@@ -118,7 +118,7 @@ void ovs_flow_stats_update(struct sw_flow *flow, __be16 tcp_flags,
 	stats->byte_count += len;
 	stats->tcp_flags |= tcp_flags;
 unlock:
-	spin_unlock(&stats->lock);
+	spin_unlock_bh(&stats->lock);
 }
 
 /* Must be called with rcu_read_lock or ovs_mutex. */
@@ -412,6 +412,7 @@ static int parse_icmpv6(struct sk_buff *skb, struct sw_flow_key *key,
 	 */
 	key->tp.src = htons(icmp->icmp6_type);
 	key->tp.dst = htons(icmp->icmp6_code);
+	memset(&key->ipv6.nd, 0, sizeof(key->ipv6.nd));
 
 	if (icmp->icmp6_code == 0 &&
 	    (icmp->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION ||
@@ -419,8 +420,6 @@ static int parse_icmpv6(struct sk_buff *skb, struct sw_flow_key *key,
 		int icmp_len = skb->len - skb_transport_offset(skb);
 		struct nd_msg *nd;
 		int offset;
-
-		memset(&key->ipv6.nd, 0, sizeof(key->ipv6.nd));
 
 		/* In order to process neighbor discovery options, we need the
 		 * entire packet.
@@ -638,35 +637,27 @@ static int key_extract_l3l4(struct sk_buff *skb, struct sw_flow_key *key)
 			memset(&key->ipv4, 0, sizeof(key->ipv4));
 		}
 	} else if (eth_p_mpls(key->eth.type)) {
-		size_t label_count = 1;
+		size_t stack_len = MPLS_HLEN;
 
-		memset(&key->mpls, 0, sizeof(key->mpls));
 		skb_set_inner_network_header(skb, skb->mac_len);
 		while (1) {
 			__be32 lse;
 
-			error = check_header(skb, skb->mac_len +
-					     label_count * MPLS_HLEN);
+			error = check_header(skb, skb->mac_len + stack_len);
 			if (unlikely(error))
 				return 0;
 
 			memcpy(&lse, skb_inner_network_header(skb), MPLS_HLEN);
 
-			if (label_count <= MPLS_LABEL_DEPTH)
-				memcpy(&key->mpls.lse[label_count - 1], &lse,
-				       MPLS_HLEN);
+			if (stack_len == MPLS_HLEN)
+				memcpy(&key->mpls.top_lse, &lse, MPLS_HLEN);
 
-			skb_set_inner_network_header(skb, skb->mac_len +
-						     label_count * MPLS_HLEN);
+			skb_set_inner_network_header(skb, skb->mac_len + stack_len);
 			if (lse & htonl(MPLS_LS_S_MASK))
 				break;
 
-			label_count++;
+			stack_len += MPLS_HLEN;
 		}
-		if (label_count > MPLS_LABEL_DEPTH)
-			label_count = MPLS_LABEL_DEPTH;
-
-		key->mpls.num_labels_mask = GENMASK(label_count - 1, 0);
 	} else if (key->eth.type == htons(ETH_P_IPV6)) {
 		int nh_len;             /* IPv6 Header + Extensions */
 
@@ -676,7 +667,7 @@ static int key_extract_l3l4(struct sk_buff *skb, struct sw_flow_key *key)
 			case -EINVAL:
 				memset(&key->ip, 0, sizeof(key->ip));
 				memset(&key->ipv6.addr, 0, sizeof(key->ipv6.addr));
-				fallthrough;
+				/* fall-through */
 			case -EPROTO:
 				skb->transport_header = skb->network_header;
 				error = 0;
@@ -891,7 +882,6 @@ int ovs_flow_key_extract(const struct ip_tunnel_info *tun_info,
 	if (static_branch_unlikely(&tc_recirc_sharing_support)) {
 		tc_ext = skb_ext_find(skb, TC_SKB_EXT);
 		key->recirc_id = tc_ext ? tc_ext->chain : 0;
-		OVS_CB(skb)->mru = tc_ext ? tc_ext->mru : 0;
 	} else {
 		key->recirc_id = 0;
 	}

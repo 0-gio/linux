@@ -161,10 +161,6 @@ struct smi_info {
 			     OEM2_DATA_AVAIL)
 	unsigned char       msg_flags;
 
-	/* When requesting events and messages, don't do it forever. */
-	unsigned int        num_requests_in_a_row;
-	bool		    last_was_flag_fetch;
-
 	/* Does the BMC have an event buffer? */
 	bool		    has_event_buffer;
 
@@ -269,10 +265,10 @@ static void cleanup_ipmi_si(void);
 #ifdef DEBUG_TIMING
 void debug_timestamp(char *msg)
 {
-	struct timespec64 t;
+	struct timespec t;
 
-	ktime_get_ts64(&t);
-	pr_debug("**%s: %lld.%9.9ld\n", msg, t.tv_sec, t.tv_nsec);
+	ktime_get_ts(&t);
+	pr_debug("**%s: %ld.%9.9ld\n", msg, (long) t.tv_sec, t.tv_nsec);
 }
 #else
 #define debug_timestamp(x)
@@ -396,10 +392,7 @@ static void start_getting_msg_queue(struct smi_info *smi_info)
 
 	start_new_msg(smi_info, smi_info->curr_msg->data,
 		      smi_info->curr_msg->data_size);
-	if (smi_info->si_state != SI_GETTING_MESSAGES) {
-		smi_info->num_requests_in_a_row = 0;
-		smi_info->si_state = SI_GETTING_MESSAGES;
-	}
+	smi_info->si_state = SI_GETTING_MESSAGES;
 }
 
 static void start_getting_events(struct smi_info *smi_info)
@@ -410,10 +403,7 @@ static void start_getting_events(struct smi_info *smi_info)
 
 	start_new_msg(smi_info, smi_info->curr_msg->data,
 		      smi_info->curr_msg->data_size);
-	if (smi_info->si_state != SI_GETTING_EVENTS) {
-		smi_info->num_requests_in_a_row = 0;
-		smi_info->si_state = SI_GETTING_EVENTS;
-	}
+	smi_info->si_state = SI_GETTING_EVENTS;
 }
 
 /*
@@ -479,19 +469,15 @@ retry:
 	} else if (smi_info->msg_flags & RECEIVE_MSG_AVAIL) {
 		/* Messages available. */
 		smi_info->curr_msg = alloc_msg_handle_irq(smi_info);
-		if (!smi_info->curr_msg) {
-			smi_info->si_state = SI_NORMAL;
+		if (!smi_info->curr_msg)
 			return;
-		}
 
 		start_getting_msg_queue(smi_info);
 	} else if (smi_info->msg_flags & EVENT_MSG_BUFFER_FULL) {
 		/* Events available. */
 		smi_info->curr_msg = alloc_msg_handle_irq(smi_info);
-		if (!smi_info->curr_msg) {
-			smi_info->si_state = SI_NORMAL;
+		if (!smi_info->curr_msg)
 			return;
-		}
 
 		start_getting_events(smi_info);
 	} else if (smi_info->msg_flags & OEM_DATA_AVAIL &&
@@ -591,7 +577,6 @@ static void handle_transaction_done(struct smi_info *smi_info)
 			smi_info->si_state = SI_NORMAL;
 		} else {
 			smi_info->msg_flags = msg[3];
-			smi_info->last_was_flag_fetch = true;
 			handle_flags(smi_info);
 		}
 		break;
@@ -627,13 +612,7 @@ static void handle_transaction_done(struct smi_info *smi_info)
 		 */
 		msg = smi_info->curr_msg;
 		smi_info->curr_msg = NULL;
-		/*
-		 * It appears some BMCs, with no event data, return no
-		 * data in the message and not a 0x80 error as the
-		 * spec says they should.  Shut down processing if
-		 * the data is not the right length.
-		 */
-		if (msg->rsp[2] != 0 || msg->rsp_size != 19) {
+		if (msg->rsp[2] != 0) {
 			/* Error getting event, probably done. */
 			msg->done(msg);
 
@@ -642,11 +621,6 @@ static void handle_transaction_done(struct smi_info *smi_info)
 			handle_flags(smi_info);
 		} else {
 			smi_inc_stat(smi_info, events);
-
-			smi_info->num_requests_in_a_row++;
-			if (smi_info->num_requests_in_a_row > 10)
-				/* Stop if we do this too many times. */
-				smi_info->msg_flags &= ~EVENT_MSG_BUFFER_FULL;
 
 			/*
 			 * Do this before we deliver the message
@@ -685,11 +659,6 @@ static void handle_transaction_done(struct smi_info *smi_info)
 			handle_flags(smi_info);
 		} else {
 			smi_inc_stat(smi_info, incoming_messages);
-
-			smi_info->num_requests_in_a_row++;
-			if (smi_info->num_requests_in_a_row > 10)
-				/* Stop if we do this too many times. */
-				smi_info->msg_flags &= ~RECEIVE_MSG_AVAIL;
 
 			/*
 			 * Do this before we deliver the message
@@ -819,26 +788,6 @@ restart:
 	}
 
 	/*
-	 * If we are currently idle, or if the last thing that was
-	 * done was a flag fetch and there is a message pending, try
-	 * to start the next message.
-	 *
-	 * We do the waiting message check to avoid a stuck flag
-	 * completely wedging the driver.  Let a message through
-	 * in between flag operations if that happens.
-	 */
-	if (si_sm_result == SI_SM_IDLE ||
-	    (si_sm_result == SI_SM_ATTN && smi_info->waiting_msg &&
-	     smi_info->last_was_flag_fetch)) {
-		smi_info->last_was_flag_fetch = false;
-		smi_inc_stat(smi_info, idles);
-
-		si_sm_result = start_next_msg(smi_info);
-		if (si_sm_result != SI_SM_IDLE)
-			goto restart;
-	}
-
-	/*
 	 * We prefer handling attn over new messages.  But don't do
 	 * this if there is not yet an upper layer to handle anything.
 	 */
@@ -869,6 +818,15 @@ restart:
 			smi_info->si_state = SI_GETTING_FLAGS;
 			goto restart;
 		}
+	}
+
+	/* If we are currently idle, try to start the next message. */
+	if (si_sm_result == SI_SM_IDLE) {
+		smi_inc_stat(smi_info, idles);
+
+		si_sm_result = start_next_msg(smi_info);
+		if (si_sm_result != SI_SM_IDLE)
+			goto restart;
 	}
 
 	if ((si_sm_result == SI_SM_IDLE)
@@ -977,25 +935,38 @@ static void set_run_to_completion(void *send_info, bool i_run_to_completion)
 }
 
 /*
- * Use -1 as a special constant to tell that we are spinning in kipmid
- * looking for something and not delaying between checks
+ * Use -1 in the nsec value of the busy waiting timespec to tell that
+ * we are spinning in kipmid looking for something and not delaying
+ * between checks
  */
-#define IPMI_TIME_NOT_BUSY ns_to_ktime(-1ull)
+static inline void ipmi_si_set_not_busy(struct timespec *ts)
+{
+	ts->tv_nsec = -1;
+}
+static inline int ipmi_si_is_busy(struct timespec *ts)
+{
+	return ts->tv_nsec != -1;
+}
+
 static inline bool ipmi_thread_busy_wait(enum si_sm_result smi_result,
 					 const struct smi_info *smi_info,
-					 ktime_t *busy_until)
+					 struct timespec *busy_until)
 {
 	unsigned int max_busy_us = 0;
 
 	if (smi_info->si_num < num_max_busy_us)
 		max_busy_us = kipmid_max_busy_us[smi_info->si_num];
 	if (max_busy_us == 0 || smi_result != SI_SM_CALL_WITH_DELAY)
-		*busy_until = IPMI_TIME_NOT_BUSY;
-	else if (*busy_until == IPMI_TIME_NOT_BUSY) {
-		*busy_until = ktime_get() + max_busy_us * NSEC_PER_USEC;
+		ipmi_si_set_not_busy(busy_until);
+	else if (!ipmi_si_is_busy(busy_until)) {
+		ktime_get_ts(busy_until);
+		timespec_add_ns(busy_until, max_busy_us * NSEC_PER_USEC);
 	} else {
-		if (unlikely(ktime_get() > *busy_until)) {
-			*busy_until = IPMI_TIME_NOT_BUSY;
+		struct timespec now;
+
+		ktime_get_ts(&now);
+		if (unlikely(timespec_compare(&now, busy_until) > 0)) {
+			ipmi_si_set_not_busy(busy_until);
 			return false;
 		}
 	}
@@ -1010,15 +981,16 @@ static inline bool ipmi_thread_busy_wait(enum si_sm_result smi_result,
  * that are not BT and do not have interrupts.  It starts spinning
  * when an operation is complete or until max_busy tells it to stop
  * (if that is enabled).  See the paragraph on kimid_max_busy_us in
- * Documentation/driver-api/ipmi.rst for details.
+ * Documentation/IPMI.txt for details.
  */
 static int ipmi_thread(void *data)
 {
 	struct smi_info *smi_info = data;
 	unsigned long flags;
 	enum si_sm_result smi_result;
-	ktime_t busy_until = IPMI_TIME_NOT_BUSY;
+	struct timespec busy_until = { 0, 0 };
 
+	ipmi_si_set_not_busy(&busy_until);
 	set_user_nice(current, MAX_NICE);
 	while (!kthread_should_stop()) {
 		int busy_wait;
@@ -1358,7 +1330,6 @@ static int try_get_dev_id(struct smi_info *smi_info)
 	unsigned char         *resp;
 	unsigned long         resp_len;
 	int                   rv = 0;
-	unsigned int          retry_count = 0;
 
 	resp = kmalloc(IPMI_MAX_MSG_LENGTH, GFP_KERNEL);
 	if (!resp)
@@ -1370,8 +1341,6 @@ static int try_get_dev_id(struct smi_info *smi_info)
 	 */
 	msg[0] = IPMI_NETFN_APP_REQUEST << 2;
 	msg[1] = IPMI_GET_DEVICE_ID_CMD;
-
-retry:
 	smi_info->handlers->start_transaction(smi_info->si_sm, msg, 2);
 
 	rv = wait_for_msg_done(smi_info);
@@ -1384,20 +1353,6 @@ retry:
 	/* Check and record info from the get device id, in case we need it. */
 	rv = ipmi_demangle_device_id(resp[0] >> 2, resp[1],
 			resp + 2, resp_len - 2, &smi_info->device_id);
-	if (rv) {
-		/* record completion code */
-		unsigned char cc = *(resp + 2);
-
-		if ((cc == IPMI_DEVICE_IN_FW_UPDATE_ERR
-		    || cc == IPMI_DEVICE_IN_INIT_ERR
-		    || cc == IPMI_NOT_IN_MY_STATE_ERR)
-		    && ++retry_count <= GET_DEVICE_ID_MAX_RETRY) {
-			dev_warn(smi_info->io.dev,
-			    "BMC returned 0x%2.2x, retry get bmc device id\n",
-			    cc);
-			goto retry;
-		}
-	}
 
 out:
 	kfree(resp);
@@ -2131,11 +2086,6 @@ static int try_smi_init(struct smi_info *new_smi)
 		new_smi->io.io_cleanup = NULL;
 	}
 
-	if (rv && new_smi->si_sm) {
-		kfree(new_smi->si_sm);
-		new_smi->si_sm = NULL;
-	}
-
 	return rv;
 }
 
@@ -2207,20 +2157,6 @@ skip_fallback_noirq:
 }
 module_init(init_ipmi_si);
 
-static void wait_msg_processed(struct smi_info *smi_info)
-{
-	unsigned long jiffies_now;
-	long time_diff;
-
-	while (smi_info->curr_msg || (smi_info->si_state != SI_NORMAL)) {
-		jiffies_now = jiffies;
-		time_diff = (((long)jiffies_now - (long)smi_info->last_timeout_jiffies)
-		     * SI_USEC_PER_JIFFY);
-		smi_event_handler(smi_info, time_diff);
-		schedule_timeout_uninterruptible(1);
-	}
-}
-
 static void shutdown_smi(void *send_info)
 {
 	struct smi_info *smi_info = send_info;
@@ -2255,13 +2191,16 @@ static void shutdown_smi(void *send_info)
 	 * in the BMC.  Note that timers and CPU interrupts are off,
 	 * so no need for locks.
 	 */
-	wait_msg_processed(smi_info);
-
+	while (smi_info->curr_msg || (smi_info->si_state != SI_NORMAL)) {
+		poll(smi_info);
+		schedule_timeout_uninterruptible(1);
+	}
 	if (smi_info->handlers)
 		disable_si_irq(smi_info);
-
-	wait_msg_processed(smi_info);
-
+	while (smi_info->curr_msg || (smi_info->si_state != SI_NORMAL)) {
+		poll(smi_info);
+		schedule_timeout_uninterruptible(1);
+	}
 	if (smi_info->handlers)
 		smi_info->handlers->cleanup(smi_info->si_sm);
 

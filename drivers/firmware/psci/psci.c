@@ -18,6 +18,7 @@
 #include <linux/reboot.h>
 #include <linux/slab.h>
 #include <linux/suspend.h>
+#include <linux/delay.h>
 
 #include <uapi/linux/psci.h>
 
@@ -46,12 +47,30 @@
  * require cooperation with a Trusted OS driver.
  */
 static int resident_cpu = -1;
-struct psci_operations psci_ops;
-static enum arm_smccc_conduit psci_conduit = SMCCC_CONDUIT_NONE;
 
 bool psci_tos_resident_on(int cpu)
 {
 	return cpu == resident_cpu;
+}
+
+struct psci_operations psci_ops = {
+	.conduit = PSCI_CONDUIT_NONE,
+	.smccc_version = SMCCC_VERSION_1_0,
+};
+
+enum arm_smccc_conduit arm_smccc_1_1_get_conduit(void)
+{
+	if (psci_ops.smccc_version < SMCCC_VERSION_1_1)
+		return SMCCC_CONDUIT_NONE;
+
+	switch (psci_ops.conduit) {
+	case PSCI_CONDUIT_SMC:
+		return SMCCC_CONDUIT_SMC;
+	case PSCI_CONDUIT_HVC:
+		return SMCCC_CONDUIT_HVC;
+	default:
+		return SMCCC_CONDUIT_NONE;
+	}
 }
 
 typedef unsigned long (psci_fn)(unsigned long, unsigned long,
@@ -86,7 +105,7 @@ static inline bool psci_has_ext_power_state(void)
 				PSCI_1_0_FEATURES_CPU_SUSPEND_PF_MASK;
 }
 
-bool psci_has_osi_support(void)
+static inline bool psci_has_osi_support(void)
 {
 	return psci_cpu_suspend_feature & PSCI_1_0_OS_INITIATED;
 }
@@ -151,18 +170,6 @@ static u32 psci_get_version(void)
 	return invoke_psci_fn(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0);
 }
 
-int psci_set_osi_mode(bool enable)
-{
-	unsigned long suspend_mode;
-	int err;
-
-	suspend_mode = enable ? PSCI_1_0_SUSPEND_MODE_OSI :
-			PSCI_1_0_SUSPEND_MODE_PC;
-
-	err = invoke_psci_fn(PSCI_1_0_FN_SET_SUSPEND_MODE, suspend_mode, 0, 0);
-	return psci_to_linux_errno(err);
-}
-
 static int psci_cpu_suspend(u32 state, unsigned long entry_point)
 {
 	int err;
@@ -221,20 +228,20 @@ static unsigned long psci_migrate_info_up_cpu(void)
 			      0, 0, 0);
 }
 
-static void set_conduit(enum arm_smccc_conduit conduit)
+static void set_conduit(enum psci_conduit conduit)
 {
 	switch (conduit) {
-	case SMCCC_CONDUIT_HVC:
+	case PSCI_CONDUIT_HVC:
 		invoke_psci_fn = __invoke_psci_fn_hvc;
 		break;
-	case SMCCC_CONDUIT_SMC:
+	case PSCI_CONDUIT_SMC:
 		invoke_psci_fn = __invoke_psci_fn_smc;
 		break;
 	default:
 		WARN(1, "Unexpected PSCI conduit %d\n", conduit);
 	}
 
-	psci_conduit = conduit;
+	psci_ops.conduit = conduit;
 }
 
 static int get_set_conduit_method(struct device_node *np)
@@ -249,9 +256,9 @@ static int get_set_conduit_method(struct device_node *np)
 	}
 
 	if (!strcmp("hvc", method)) {
-		set_conduit(SMCCC_CONDUIT_HVC);
+		set_conduit(PSCI_CONDUIT_HVC);
 	} else if (!strcmp("smc", method)) {
-		set_conduit(SMCCC_CONDUIT_SMC);
+		set_conduit(PSCI_CONDUIT_SMC);
 	} else {
 		pr_warn("invalid \"method\" property: %s\n", method);
 		return -EINVAL;
@@ -261,6 +268,31 @@ static int get_set_conduit_method(struct device_node *np)
 
 static void psci_sys_reset(enum reboot_mode reboot_mode, const char *cmd)
 {
+	/*
+	 * From kernel, psci_sys_reset function is called during reboot for
+	 * both warm and cold reset.
+	 *
+	 * QSEE differentiates between warm and cold reset by checking the
+	 * TZ_WONCE register, which is set by SBL based on CDT settings.
+	 *
+	 * During cold reset, QSEE communicates with RPM via glink and requests
+	 * RPM to reset and during warm reset, QSEE directly toggles PSHOLD
+	 * register.
+	 *
+	 * During warm reset case, the "Restarting system" print after reboot
+	 * command is given is not flushed from the serial driver to console
+	 * before which the board gets rebooted.
+	 *
+	 * The pr_emerg("Restarting system\n") is called after the reboot
+	 * notifier callbacks are finished, therefore even if we add a
+	 * reboot notifier in serial driver and flush the tx buffer, it still
+	 * wouldn't help.
+	 *
+	 * We have added this 100 ms delay before invoking psci call for the
+	 * serial driver to flush the tx buf contents to console before
+	 * rebooting.
+	 */
+	mdelay(100);
 	if ((reboot_mode == REBOOT_WARM || reboot_mode == REBOOT_SOFT) &&
 	    psci_system_reset2_supported) {
 		/*
@@ -276,6 +308,7 @@ static void psci_sys_reset(enum reboot_mode reboot_mode, const char *cmd)
 
 static void psci_sys_poweroff(void)
 {
+	mdelay(10);
 	invoke_psci_fn(PSCI_0_2_FN_SYSTEM_OFF, 0, 0, 0);
 }
 
@@ -403,8 +436,8 @@ static void __init psci_init_smccc(void)
 	if (feature != PSCI_RET_NOT_SUPPORTED) {
 		u32 ret;
 		ret = invoke_psci_fn(ARM_SMCCC_VERSION_FUNC_ID, 0, 0, 0);
-		if (ret >= ARM_SMCCC_VERSION_1_1) {
-			arm_smccc_version_init(ret, psci_conduit);
+		if (ret == ARM_SMCCC_VERSION_1_1) {
+			psci_ops.smccc_version = SMCCC_VERSION_1_1;
 			ver = ret;
 		}
 	}
@@ -545,12 +578,8 @@ static int __init psci_1_0_init(struct device_node *np)
 	if (err)
 		return err;
 
-	if (psci_has_osi_support()) {
+	if (psci_has_osi_support())
 		pr_info("OSI mode supported.\n");
-
-		/* Default to PC mode. */
-		psci_set_osi_mode(false);
-	}
 
 	return 0;
 }
@@ -571,10 +600,8 @@ int __init psci_dt_init(void)
 
 	np = of_find_matching_node_and_match(NULL, psci_of_match, &matched_np);
 
-	if (!np || !of_device_is_available(np)) {
-		of_node_put(np);
+	if (!np || !of_device_is_available(np))
 		return -ENODEV;
-	}
 
 	init_fn = (psci_initcall_t)matched_np->data;
 	ret = init_fn(np);
@@ -598,9 +625,9 @@ int __init psci_acpi_init(void)
 	pr_info("probing for conduit method from ACPI.\n");
 
 	if (acpi_psci_use_hvc())
-		set_conduit(SMCCC_CONDUIT_HVC);
+		set_conduit(PSCI_CONDUIT_HVC);
 	else
-		set_conduit(SMCCC_CONDUIT_SMC);
+		set_conduit(PSCI_CONDUIT_SMC);
 
 	return psci_probe();
 }

@@ -6,13 +6,8 @@
 
 #include <linux/prime_numbers.h>
 
-#include "intel_context.h"
-#include "intel_engine_heartbeat.h"
-#include "intel_engine_pm.h"
+#include "gem/i915_gem_pm.h"
 #include "intel_gt.h"
-#include "intel_gt_requests.h"
-#include "intel_ring.h"
-#include "selftest_engine_heartbeat.h"
 
 #include "../selftests/i915_random.h"
 #include "../i915_selftest.h"
@@ -39,7 +34,7 @@ static unsigned long hwsp_cacheline(struct intel_timeline *tl)
 #define CACHELINES_PER_PAGE (PAGE_SIZE / CACHELINE_BYTES)
 
 struct mock_hwsp_freelist {
-	struct intel_gt *gt;
+	struct drm_i915_private *i915;
 	struct radix_tree_root cachelines;
 	struct intel_timeline **history;
 	unsigned long count, max;
@@ -72,7 +67,7 @@ static int __mock_hwsp_timeline(struct mock_hwsp_freelist *state,
 		unsigned long cacheline;
 		int err;
 
-		tl = intel_timeline_create(state->gt);
+		tl = intel_timeline_create(&state->i915->gt, NULL);
 		if (IS_ERR(tl))
 			return PTR_ERR(tl);
 
@@ -110,7 +105,6 @@ static int __mock_hwsp_timeline(struct mock_hwsp_freelist *state,
 static int mock_hwsp_freelist(void *arg)
 {
 	struct mock_hwsp_freelist state;
-	struct drm_i915_private *i915;
 	const struct {
 		const char *name;
 		unsigned int flags;
@@ -122,14 +116,12 @@ static int mock_hwsp_freelist(void *arg)
 	unsigned int na;
 	int err = 0;
 
-	i915 = mock_gem_device();
-	if (!i915)
-		return -ENOMEM;
-
 	INIT_RADIX_TREE(&state.cachelines, GFP_KERNEL);
 	state.prng = I915_RND_STATE_INITIALIZER(i915_selftest.random_seed);
 
-	state.gt = &i915->gt;
+	state.i915 = mock_gem_device();
+	if (!state.i915)
+		return -ENOMEM;
 
 	/*
 	 * Create a bunch of timelines and check that their HWSP do not overlap.
@@ -144,6 +136,7 @@ static int mock_hwsp_freelist(void *arg)
 		goto err_put;
 	}
 
+	mutex_lock(&state.i915->drm.struct_mutex);
 	for (p = phases; p->name; p++) {
 		pr_debug("%s(%s)\n", __func__, p->name);
 		for_each_prime_number_from(na, 1, 2 * CACHELINES_PER_PAGE) {
@@ -156,9 +149,10 @@ static int mock_hwsp_freelist(void *arg)
 out:
 	for (na = 0; na < state.max; na++)
 		__mock_hwsp_record(&state, na, NULL);
+	mutex_unlock(&state.i915->drm.struct_mutex);
 	kfree(state.history);
 err_put:
-	mock_destroy_device(i915);
+	drm_dev_put(&state.i915->drm);
 	return err;
 }
 
@@ -427,12 +421,12 @@ static int emit_ggtt_store_dw(struct i915_request *rq, u32 addr, u32 value)
 	if (IS_ERR(cs))
 		return PTR_ERR(cs);
 
-	if (INTEL_GEN(rq->engine->i915) >= 8) {
+	if (INTEL_GEN(rq->i915) >= 8) {
 		*cs++ = MI_STORE_DWORD_IMM_GEN4 | MI_USE_GGTT;
 		*cs++ = addr;
 		*cs++ = 0;
 		*cs++ = value;
-	} else if (INTEL_GEN(rq->engine->i915) >= 4) {
+	} else if (INTEL_GEN(rq->i915) >= 4) {
 		*cs++ = MI_STORE_DWORD_IMM_GEN4 | MI_USE_GGTT;
 		*cs++ = 0;
 		*cs++ = addr;
@@ -455,24 +449,22 @@ tl_write(struct intel_timeline *tl, struct intel_engine_cs *engine, u32 value)
 	struct i915_request *rq;
 	int err;
 
-	err = intel_timeline_pin(tl, NULL);
+	lockdep_assert_held(&tl->gt->i915->drm.struct_mutex); /* lazy rq refs */
+
+	err = intel_timeline_pin(tl);
 	if (err) {
 		rq = ERR_PTR(err);
 		goto out;
 	}
 
-	rq = intel_engine_create_kernel_request(engine);
+	rq = i915_request_create(engine->kernel_context);
 	if (IS_ERR(rq))
 		goto out_unpin;
 
-	i915_request_get(rq);
-
 	err = emit_ggtt_store_dw(rq, tl->hwsp_offset, value);
 	i915_request_add(rq);
-	if (err) {
-		i915_request_put(rq);
+	if (err)
 		rq = ERR_PTR(err);
-	}
 
 out_unpin:
 	intel_timeline_unpin(tl);
@@ -483,15 +475,15 @@ out:
 }
 
 static struct intel_timeline *
-checked_intel_timeline_create(struct intel_gt *gt)
+checked_intel_timeline_create(struct drm_i915_private *i915)
 {
 	struct intel_timeline *tl;
 
-	tl = intel_timeline_create(gt);
+	tl = intel_timeline_create(&i915->gt, NULL);
 	if (IS_ERR(tl))
 		return tl;
 
-	if (READ_ONCE(*tl->hwsp_seqno) != tl->seqno) {
+	if (*tl->hwsp_seqno != tl->seqno) {
 		pr_err("Timeline created with incorrect breadcrumb, found %x, expected %x\n",
 		       *tl->hwsp_seqno, tl->seqno);
 		intel_timeline_put(tl);
@@ -504,10 +496,11 @@ checked_intel_timeline_create(struct intel_gt *gt)
 static int live_hwsp_engine(void *arg)
 {
 #define NUM_TIMELINES 4096
-	struct intel_gt *gt = arg;
+	struct drm_i915_private *i915 = arg;
 	struct intel_timeline **timelines;
 	struct intel_engine_cs *engine;
 	enum intel_engine_id id;
+	intel_wakeref_t wakeref;
 	unsigned long count, n;
 	int err = 0;
 
@@ -522,55 +515,55 @@ static int live_hwsp_engine(void *arg)
 	if (!timelines)
 		return -ENOMEM;
 
+	mutex_lock(&i915->drm.struct_mutex);
+	wakeref = intel_runtime_pm_get(&i915->runtime_pm);
+
 	count = 0;
-	for_each_engine(engine, gt, id) {
+	for_each_engine(engine, i915, id) {
 		if (!intel_engine_can_store_dword(engine))
 			continue;
-
-		intel_engine_pm_get(engine);
 
 		for (n = 0; n < NUM_TIMELINES; n++) {
 			struct intel_timeline *tl;
 			struct i915_request *rq;
 
-			tl = checked_intel_timeline_create(gt);
+			tl = checked_intel_timeline_create(i915);
 			if (IS_ERR(tl)) {
 				err = PTR_ERR(tl);
-				break;
+				goto out;
 			}
 
 			rq = tl_write(tl, engine, count);
 			if (IS_ERR(rq)) {
 				intel_timeline_put(tl);
 				err = PTR_ERR(rq);
-				break;
+				goto out;
 			}
 
 			timelines[count++] = tl;
-			i915_request_put(rq);
 		}
-
-		intel_engine_pm_put(engine);
-		if (err)
-			break;
 	}
 
-	if (igt_flush_test(gt->i915))
+out:
+	if (igt_flush_test(i915, I915_WAIT_LOCKED))
 		err = -EIO;
 
 	for (n = 0; n < count; n++) {
 		struct intel_timeline *tl = timelines[n];
 
-		if (!err && READ_ONCE(*tl->hwsp_seqno) != n) {
-			GEM_TRACE_ERR("Invalid seqno:%lu stored in timeline %llu @ %x, found 0x%x\n",
-				      n, tl->fence_context, tl->hwsp_offset, *tl->hwsp_seqno);
-			GEM_TRACE_DUMP();
+		if (!err && *tl->hwsp_seqno != n) {
+			pr_err("Invalid seqno stored in timeline %lu, found 0x%x\n",
+			       n, *tl->hwsp_seqno);
 			err = -EINVAL;
 		}
 		intel_timeline_put(tl);
 	}
 
+	intel_runtime_pm_put(&i915->runtime_pm, wakeref);
+	mutex_unlock(&i915->drm.struct_mutex);
+
 	kvfree(timelines);
+
 	return err;
 #undef NUM_TIMELINES
 }
@@ -578,10 +571,11 @@ static int live_hwsp_engine(void *arg)
 static int live_hwsp_alternate(void *arg)
 {
 #define NUM_TIMELINES 4096
-	struct intel_gt *gt = arg;
+	struct drm_i915_private *i915 = arg;
 	struct intel_timeline **timelines;
 	struct intel_engine_cs *engine;
 	enum intel_engine_id id;
+	intel_wakeref_t wakeref;
 	unsigned long count, n;
 	int err = 0;
 
@@ -597,24 +591,25 @@ static int live_hwsp_alternate(void *arg)
 	if (!timelines)
 		return -ENOMEM;
 
+	mutex_lock(&i915->drm.struct_mutex);
+	wakeref = intel_runtime_pm_get(&i915->runtime_pm);
+
 	count = 0;
 	for (n = 0; n < NUM_TIMELINES; n++) {
-		for_each_engine(engine, gt, id) {
+		for_each_engine(engine, i915, id) {
 			struct intel_timeline *tl;
 			struct i915_request *rq;
 
 			if (!intel_engine_can_store_dword(engine))
 				continue;
 
-			tl = checked_intel_timeline_create(gt);
+			tl = checked_intel_timeline_create(i915);
 			if (IS_ERR(tl)) {
 				err = PTR_ERR(tl);
 				goto out;
 			}
 
-			intel_engine_pm_get(engine);
 			rq = tl_write(tl, engine, count);
-			intel_engine_pm_put(engine);
 			if (IS_ERR(rq)) {
 				intel_timeline_put(tl);
 				err = PTR_ERR(rq);
@@ -622,37 +617,40 @@ static int live_hwsp_alternate(void *arg)
 			}
 
 			timelines[count++] = tl;
-			i915_request_put(rq);
 		}
 	}
 
 out:
-	if (igt_flush_test(gt->i915))
+	if (igt_flush_test(i915, I915_WAIT_LOCKED))
 		err = -EIO;
 
 	for (n = 0; n < count; n++) {
 		struct intel_timeline *tl = timelines[n];
 
-		if (!err && READ_ONCE(*tl->hwsp_seqno) != n) {
-			GEM_TRACE_ERR("Invalid seqno:%lu stored in timeline %llu @ %x, found 0x%x\n",
-				      n, tl->fence_context, tl->hwsp_offset, *tl->hwsp_seqno);
-			GEM_TRACE_DUMP();
+		if (!err && *tl->hwsp_seqno != n) {
+			pr_err("Invalid seqno stored in timeline %lu, found 0x%x\n",
+			       n, *tl->hwsp_seqno);
 			err = -EINVAL;
 		}
 		intel_timeline_put(tl);
 	}
 
+	intel_runtime_pm_put(&i915->runtime_pm, wakeref);
+	mutex_unlock(&i915->drm.struct_mutex);
+
 	kvfree(timelines);
+
 	return err;
 #undef NUM_TIMELINES
 }
 
 static int live_hwsp_wrap(void *arg)
 {
-	struct intel_gt *gt = arg;
+	struct drm_i915_private *i915 = arg;
 	struct intel_engine_cs *engine;
 	struct intel_timeline *tl;
 	enum intel_engine_id id;
+	intel_wakeref_t wakeref;
 	int err = 0;
 
 	/*
@@ -660,18 +658,22 @@ static int live_hwsp_wrap(void *arg)
 	 * foreign GPU references.
 	 */
 
-	tl = intel_timeline_create(gt);
-	if (IS_ERR(tl))
-		return PTR_ERR(tl);
+	mutex_lock(&i915->drm.struct_mutex);
+	wakeref = intel_runtime_pm_get(&i915->runtime_pm);
 
+	tl = intel_timeline_create(&i915->gt, NULL);
+	if (IS_ERR(tl)) {
+		err = PTR_ERR(tl);
+		goto out_rpm;
+	}
 	if (!tl->has_initial_breadcrumb || !tl->hwsp_cacheline)
 		goto out_free;
 
-	err = intel_timeline_pin(tl, NULL);
+	err = intel_timeline_pin(tl);
 	if (err)
 		goto out_free;
 
-	for_each_engine(engine, gt, id) {
+	for_each_engine(engine, i915, id) {
 		const u32 *hwsp_seqno[2];
 		struct i915_request *rq;
 		u32 seqno[2];
@@ -679,7 +681,7 @@ static int live_hwsp_wrap(void *arg)
 		if (!intel_engine_can_store_dword(engine))
 			continue;
 
-		rq = intel_engine_create_kernel_request(engine);
+		rq = i915_request_create(engine->kernel_context);
 		if (IS_ERR(rq)) {
 			err = PTR_ERR(rq);
 			goto out;
@@ -733,8 +735,7 @@ static int live_hwsp_wrap(void *arg)
 			goto out;
 		}
 
-		if (READ_ONCE(*hwsp_seqno[0]) != seqno[0] ||
-		    READ_ONCE(*hwsp_seqno[1]) != seqno[1]) {
+		if (*hwsp_seqno[0] != seqno[0] || *hwsp_seqno[1] != seqno[1]) {
 			pr_err("Bad timeline values: found (%x, %x), expected (%x, %x)\n",
 			       *hwsp_seqno[0], *hwsp_seqno[1],
 			       seqno[0], seqno[1]);
@@ -742,188 +743,29 @@ static int live_hwsp_wrap(void *arg)
 			goto out;
 		}
 
-		intel_gt_retire_requests(gt); /* recycle HWSP */
+		i915_retire_requests(i915); /* recycle HWSP */
 	}
 
 out:
-	if (igt_flush_test(gt->i915))
+	if (igt_flush_test(i915, I915_WAIT_LOCKED))
 		err = -EIO;
 
 	intel_timeline_unpin(tl);
 out_free:
 	intel_timeline_put(tl);
-	return err;
-}
-
-static int live_hwsp_rollover_kernel(void *arg)
-{
-	struct intel_gt *gt = arg;
-	struct intel_engine_cs *engine;
-	enum intel_engine_id id;
-	int err = 0;
-
-	/*
-	 * Run the host for long enough, and even the kernel context will
-	 * see a seqno rollover.
-	 */
-
-	for_each_engine(engine, gt, id) {
-		struct intel_context *ce = engine->kernel_context;
-		struct intel_timeline *tl = ce->timeline;
-		struct i915_request *rq[3] = {};
-		int i;
-
-		st_engine_heartbeat_disable(engine);
-		if (intel_gt_wait_for_idle(gt, HZ / 2)) {
-			err = -EIO;
-			goto out;
-		}
-
-		GEM_BUG_ON(i915_active_fence_isset(&tl->last_request));
-		tl->seqno = 0;
-		timeline_rollback(tl);
-		timeline_rollback(tl);
-		WRITE_ONCE(*(u32 *)tl->hwsp_seqno, tl->seqno);
-
-		for (i = 0; i < ARRAY_SIZE(rq); i++) {
-			struct i915_request *this;
-
-			this = i915_request_create(ce);
-			if (IS_ERR(this)) {
-				err = PTR_ERR(this);
-				goto out;
-			}
-
-			pr_debug("%s: create fence.seqnp:%d\n",
-				 engine->name,
-				 lower_32_bits(this->fence.seqno));
-
-			GEM_BUG_ON(rcu_access_pointer(this->timeline) != tl);
-
-			rq[i] = i915_request_get(this);
-			i915_request_add(this);
-		}
-
-		/* We expected a wrap! */
-		GEM_BUG_ON(rq[2]->fence.seqno > rq[0]->fence.seqno);
-
-		if (i915_request_wait(rq[2], 0, HZ / 5) < 0) {
-			pr_err("Wait for timeline wrap timed out!\n");
-			err = -EIO;
-			goto out;
-		}
-
-		for (i = 0; i < ARRAY_SIZE(rq); i++) {
-			if (!i915_request_completed(rq[i])) {
-				pr_err("Pre-wrap request not completed!\n");
-				err = -EINVAL;
-				goto out;
-			}
-		}
-
-out:
-		for (i = 0; i < ARRAY_SIZE(rq); i++)
-			i915_request_put(rq[i]);
-		st_engine_heartbeat_enable(engine);
-		if (err)
-			break;
-	}
-
-	if (igt_flush_test(gt->i915))
-		err = -EIO;
-
-	return err;
-}
-
-static int live_hwsp_rollover_user(void *arg)
-{
-	struct intel_gt *gt = arg;
-	struct intel_engine_cs *engine;
-	enum intel_engine_id id;
-	int err = 0;
-
-	/*
-	 * Simulate a long running user context, and force the seqno wrap
-	 * on the user's timeline.
-	 */
-
-	for_each_engine(engine, gt, id) {
-		struct i915_request *rq[3] = {};
-		struct intel_timeline *tl;
-		struct intel_context *ce;
-		int i;
-
-		ce = intel_context_create(engine);
-		if (IS_ERR(ce))
-			return PTR_ERR(ce);
-
-		err = intel_context_alloc_state(ce);
-		if (err)
-			goto out;
-
-		tl = ce->timeline;
-		if (!tl->has_initial_breadcrumb || !tl->hwsp_cacheline)
-			goto out;
-
-		timeline_rollback(tl);
-		timeline_rollback(tl);
-		WRITE_ONCE(*(u32 *)tl->hwsp_seqno, tl->seqno);
-
-		for (i = 0; i < ARRAY_SIZE(rq); i++) {
-			struct i915_request *this;
-
-			this = intel_context_create_request(ce);
-			if (IS_ERR(this)) {
-				err = PTR_ERR(this);
-				goto out;
-			}
-
-			pr_debug("%s: create fence.seqnp:%d\n",
-				 engine->name,
-				 lower_32_bits(this->fence.seqno));
-
-			GEM_BUG_ON(rcu_access_pointer(this->timeline) != tl);
-
-			rq[i] = i915_request_get(this);
-			i915_request_add(this);
-		}
-
-		/* We expected a wrap! */
-		GEM_BUG_ON(rq[2]->fence.seqno > rq[0]->fence.seqno);
-
-		if (i915_request_wait(rq[2], 0, HZ / 5) < 0) {
-			pr_err("Wait for timeline wrap timed out!\n");
-			err = -EIO;
-			goto out;
-		}
-
-		for (i = 0; i < ARRAY_SIZE(rq); i++) {
-			if (!i915_request_completed(rq[i])) {
-				pr_err("Pre-wrap request not completed!\n");
-				err = -EINVAL;
-				goto out;
-			}
-		}
-
-out:
-		for (i = 0; i < ARRAY_SIZE(rq); i++)
-			i915_request_put(rq[i]);
-		intel_context_put(ce);
-		if (err)
-			break;
-	}
-
-	if (igt_flush_test(gt->i915))
-		err = -EIO;
+out_rpm:
+	intel_runtime_pm_put(&i915->runtime_pm, wakeref);
+	mutex_unlock(&i915->drm.struct_mutex);
 
 	return err;
 }
 
 static int live_hwsp_recycle(void *arg)
 {
-	struct intel_gt *gt = arg;
+	struct drm_i915_private *i915 = arg;
 	struct intel_engine_cs *engine;
 	enum intel_engine_id id;
+	intel_wakeref_t wakeref;
 	unsigned long count;
 	int err = 0;
 
@@ -933,60 +775,57 @@ static int live_hwsp_recycle(void *arg)
 	 * want to confuse ourselves or the GPU.
 	 */
 
+	mutex_lock(&i915->drm.struct_mutex);
+	wakeref = intel_runtime_pm_get(&i915->runtime_pm);
+
 	count = 0;
-	for_each_engine(engine, gt, id) {
+	for_each_engine(engine, i915, id) {
 		IGT_TIMEOUT(end_time);
 
 		if (!intel_engine_can_store_dword(engine))
 			continue;
 
-		intel_engine_pm_get(engine);
-
 		do {
 			struct intel_timeline *tl;
 			struct i915_request *rq;
 
-			tl = checked_intel_timeline_create(gt);
+			tl = checked_intel_timeline_create(i915);
 			if (IS_ERR(tl)) {
 				err = PTR_ERR(tl);
-				break;
+				goto out;
 			}
 
 			rq = tl_write(tl, engine, count);
 			if (IS_ERR(rq)) {
 				intel_timeline_put(tl);
 				err = PTR_ERR(rq);
-				break;
+				goto out;
 			}
 
 			if (i915_request_wait(rq, 0, HZ / 5) < 0) {
 				pr_err("Wait for timeline writes timed out!\n");
-				i915_request_put(rq);
 				intel_timeline_put(tl);
 				err = -EIO;
-				break;
+				goto out;
 			}
 
-			if (READ_ONCE(*tl->hwsp_seqno) != count) {
-				GEM_TRACE_ERR("Invalid seqno:%lu stored in timeline %llu @ %x found 0x%x\n",
-					      count, tl->fence_context,
-					      tl->hwsp_offset, *tl->hwsp_seqno);
-				GEM_TRACE_DUMP();
+			if (*tl->hwsp_seqno != count) {
+				pr_err("Invalid seqno stored in timeline %lu, found 0x%x\n",
+				       count, *tl->hwsp_seqno);
 				err = -EINVAL;
 			}
 
-			i915_request_put(rq);
 			intel_timeline_put(tl);
 			count++;
 
 			if (err)
-				break;
+				goto out;
 		} while (!__igt_timeout(end_time, NULL));
-
-		intel_engine_pm_put(engine);
-		if (err)
-			break;
 	}
+
+out:
+	intel_runtime_pm_put(&i915->runtime_pm, wakeref);
+	mutex_unlock(&i915->drm.struct_mutex);
 
 	return err;
 }
@@ -998,12 +837,10 @@ int intel_timeline_live_selftests(struct drm_i915_private *i915)
 		SUBTEST(live_hwsp_engine),
 		SUBTEST(live_hwsp_alternate),
 		SUBTEST(live_hwsp_wrap),
-		SUBTEST(live_hwsp_rollover_kernel),
-		SUBTEST(live_hwsp_rollover_user),
 	};
 
 	if (intel_gt_is_wedged(&i915->gt))
 		return 0;
 
-	return intel_gt_live_subtests(tests, &i915->gt);
+	return i915_live_subtests(tests, i915);
 }

@@ -24,15 +24,6 @@ export KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_USER
 export KBUILD_BUILD_HOST
 
-# Copy definitions for abs_srctree and objtree from 6.14 kbuild.
-_kgw_this-makefile := $(lastword $(MAKEFILE_LIST))
-_kgw_abs_srctree := $(realpath $(dir $(_kgw_this-makefile)))
-ifeq ($(KBUILD_OUTPUT),)
-    _kgw_objtree := $(_kgw_abs_srctree)
-else
-    _kgw_objtree := $(realpath $(KBUILD_OUTPUT))
-endif
-
 -include scripts/Kbuild.include
 kernelvariables = $(sort $(realpath $(wildcard $(addsuffix /.kernelvariables,$(O) $(KBUILD_OUTPUT) $(CURDIR)))))
 ifneq ($(lastword $(kernelvariables)),$(kernelvariables))
@@ -137,6 +128,14 @@ kmod-move-files-to-dot-dir = \
 	$(foreach kmod-file,$(call filter-out-dirs,$(1)),\
 	  $(call move-to-dot-d-dir,$(kmod-file)) &&) true
 
+# Copy definitions for abs_srctree and objtree from 6.14 kbuild.
+_kgw_this-makefile := $(lastword $(MAKEFILE_LIST))
+_kgw_abs_srctree := $(realpath $(dir $(_kgw_this-makefile)))
+ifeq ($(KBUILD_OUTPUT),)
+    _kgw_objtree := $(_kgw_abs_srctree)
+else
+    _kgw_objtree := $(realpath $(KBUILD_OUTPUT))
+endif
 
 # When building external kmods, add all *.symvers files from other external
 # kmods to KBUILD_EXTRA_SYMBOLS to prevent modpost warnings and errors.  This

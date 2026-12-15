@@ -64,9 +64,7 @@ struct amdgpu_atif {
 	struct amdgpu_atif_notifications notifications;
 	struct amdgpu_atif_functions functions;
 	struct amdgpu_atif_notification_cfg notification_cfg;
-#if defined(CONFIG_BACKLIGHT_CLASS_DEVICE) || defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE)
-	struct backlight_device *bd;
-#endif
+	struct amdgpu_encoder *encoder_for_bl;
 	struct amdgpu_dm_backlight_caps backlight_caps;
 };
 
@@ -87,7 +85,6 @@ static union acpi_object *amdgpu_atif_call(struct amdgpu_atif *atif,
 					   struct acpi_buffer *params)
 {
 	acpi_status status;
-	union acpi_object *obj;
 	union acpi_object atif_arg_elements[2];
 	struct acpi_object_list atif_arg;
 	struct acpi_buffer buffer = { ACPI_ALLOCATE_BUFFER, NULL };
@@ -110,24 +107,16 @@ static union acpi_object *amdgpu_atif_call(struct amdgpu_atif *atif,
 
 	status = acpi_evaluate_object(atif->handle, NULL, &atif_arg,
 				      &buffer);
-	obj = (union acpi_object *)buffer.pointer;
 
-	/* Fail if calling the method fails */
-	if (ACPI_FAILURE(status)) {
+	/* Fail only if calling the method fails and ATIF is supported */
+	if (ACPI_FAILURE(status) && status != AE_NOT_FOUND) {
 		DRM_DEBUG_DRIVER("failed to evaluate ATIF got %s\n",
 				 acpi_format_exception(status));
-		kfree(obj);
+		kfree(buffer.pointer);
 		return NULL;
 	}
 
-	if (obj->type != ACPI_TYPE_BUFFER) {
-		DRM_DEBUG_DRIVER("bad object returned from ATIF: %d\n",
-				 obj->type);
-		kfree(obj);
-		return NULL;
-	}
-
-	return obj;
+	return buffer.pointer;
 }
 
 /**
@@ -455,28 +444,32 @@ static int amdgpu_atif_handler(struct amdgpu_device *adev,
 
 		DRM_DEBUG_DRIVER("ATIF: %d pending SBIOS requests\n", count);
 
-		if (req.pending & ATIF_PANEL_BRIGHTNESS_CHANGE_REQUEST) {
-#if defined(CONFIG_BACKLIGHT_CLASS_DEVICE) || defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE)
-			if (atif->bd) {
+		/* todo: add DC handling */
+		if ((req.pending & ATIF_PANEL_BRIGHTNESS_CHANGE_REQUEST) &&
+		    !amdgpu_device_has_dc_support(adev)) {
+			struct amdgpu_encoder *enc = atif->encoder_for_bl;
+
+			if (enc) {
+				struct amdgpu_encoder_atom_dig *dig = enc->enc_priv;
+
 				DRM_DEBUG_DRIVER("Changing brightness to %d\n",
 						 req.backlight_level);
-				/*
-				 * XXX backlight_device_set_brightness() is
-				 * hardwired to post BACKLIGHT_UPDATE_SYSFS.
-				 * It probably should accept 'reason' parameter.
-				 */
-				backlight_device_set_brightness(atif->bd, req.backlight_level);
-			}
-#endif
-		}
 
+				amdgpu_display_backlight_set_level(adev, enc, req.backlight_level);
+
+#if defined(CONFIG_BACKLIGHT_CLASS_DEVICE) || defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE)
+				backlight_force_update(dig->bl_dev,
+						       BACKLIGHT_UPDATE_HOTKEY);
+#endif
+			}
+		}
 		if (req.pending & ATIF_DGPU_DISPLAY_EVENT) {
 			if (adev->flags & AMD_IS_PX) {
-				pm_runtime_get_sync(adev_to_drm(adev)->dev);
+				pm_runtime_get_sync(adev->ddev->dev);
 				/* Just fire off a uevent and let userspace tell us what to do */
-				drm_helper_hpd_irq_event(adev_to_drm(adev));
-				pm_runtime_mark_last_busy(adev_to_drm(adev)->dev);
-				pm_runtime_put_autosuspend(adev_to_drm(adev)->dev);
+				drm_helper_hpd_irq_event(adev->ddev);
+				pm_runtime_mark_last_busy(adev->ddev->dev);
+				pm_runtime_put_autosuspend(adev->ddev->dev);
 			}
 		}
 		/* TODO: check other events */
@@ -815,33 +808,24 @@ int amdgpu_acpi_init(struct amdgpu_device *adev)
 	}
 	adev->atif = atif;
 
-#if defined(CONFIG_BACKLIGHT_CLASS_DEVICE) || defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE)
 	if (atif->notifications.brightness_change) {
-		if (amdgpu_device_has_dc_support(adev)) {
-#if defined(CONFIG_DRM_AMD_DC)
-			struct amdgpu_display_manager *dm = &adev->dm;
-			atif->bd = dm->backlight_dev;
-#endif
-		} else {
-			struct drm_encoder *tmp;
+		struct drm_encoder *tmp;
 
-			/* Find the encoder controlling the brightness */
-			list_for_each_entry(tmp, &adev_to_drm(adev)->mode_config.encoder_list,
-					    head) {
-				struct amdgpu_encoder *enc = to_amdgpu_encoder(tmp);
+		/* Find the encoder controlling the brightness */
+		list_for_each_entry(tmp, &adev->ddev->mode_config.encoder_list,
+				head) {
+			struct amdgpu_encoder *enc = to_amdgpu_encoder(tmp);
 
-				if ((enc->devices & (ATOM_DEVICE_LCD_SUPPORT)) &&
-				    enc->enc_priv) {
-					struct amdgpu_encoder_atom_dig *dig = enc->enc_priv;
-					if (dig->bl_dev) {
-						atif->bd = dig->bl_dev;
-						break;
-					}
+			if ((enc->devices & (ATOM_DEVICE_LCD_SUPPORT)) &&
+			    enc->enc_priv) {
+				struct amdgpu_encoder_atom_dig *dig = enc->enc_priv;
+				if (dig->bl_dev) {
+					atif->encoder_for_bl = enc;
+					break;
 				}
 			}
 		}
 	}
-#endif
 
 	if (atif->functions.sbios_requests && !atif->functions.system_params) {
 		/* XXX check this workraround, if sbios request function is

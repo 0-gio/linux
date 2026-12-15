@@ -40,9 +40,7 @@ MODULE_AUTHOR("Frederik Wenigwieser <frederik.wenigwieser@gmail.com>");
 MODULE_DESCRIPTION("Asus HID Keyboard and TouchPad");
 
 #define T100_TPAD_INTF 2
-#define MEDION_E1239T_TPAD_INTF 1
 
-#define E1239T_TP_TOGGLE_REPORT_ID 0x05
 #define T100CHI_MOUSE_REPORT_ID 0x06
 #define FEATURE_REPORT_ID 0x0d
 #define INPUT_REPORT_ID 0x5d
@@ -79,7 +77,6 @@ MODULE_DESCRIPTION("Asus HID Keyboard and TouchPad");
 #define QUIRK_G752_KEYBOARD		BIT(8)
 #define QUIRK_T101HA_DOCK		BIT(9)
 #define QUIRK_T90CHI			BIT(10)
-#define QUIRK_MEDION_E1239T		BIT(11)
 
 #define I2C_KEYBOARD_QUIRKS			(QUIRK_FIX_NOTEBOOK_REPORT | \
 						 QUIRK_NO_INIT_REPORTS | \
@@ -95,7 +92,6 @@ struct asus_kbd_leds {
 	struct hid_device *hdev;
 	struct work_struct work;
 	unsigned int brightness;
-	spinlock_t lock;
 	bool removed;
 };
 
@@ -106,14 +102,12 @@ struct asus_touchpad_info {
 	int res_y;
 	int contact_size;
 	int max_contacts;
-	int report_size;
 };
 
 struct asus_drvdata {
 	unsigned long quirks;
 	struct hid_device *hdev;
 	struct input_dev *input;
-	struct input_dev *tp_kbd_input;
 	struct asus_kbd_leds *kbd_backlight;
 	const struct asus_touchpad_info *tp;
 	bool enable_backlight;
@@ -132,7 +126,6 @@ static const struct asus_touchpad_info asus_i2c_tp = {
 	.max_y = 1758,
 	.contact_size = 5,
 	.max_contacts = 5,
-	.report_size = 28 /* 2 byte header + 5 * 5 + 1 byte footer */,
 };
 
 static const struct asus_touchpad_info asus_t100ta_tp = {
@@ -142,7 +135,6 @@ static const struct asus_touchpad_info asus_t100ta_tp = {
 	.res_y = 27, /* units/mm */
 	.contact_size = 5,
 	.max_contacts = 5,
-	.report_size = 28 /* 2 byte header + 5 * 5 + 1 byte footer */,
 };
 
 static const struct asus_touchpad_info asus_t100ha_tp = {
@@ -152,7 +144,6 @@ static const struct asus_touchpad_info asus_t100ha_tp = {
 	.res_y = 29, /* units/mm */
 	.contact_size = 5,
 	.max_contacts = 5,
-	.report_size = 28 /* 2 byte header + 5 * 5 + 1 byte footer */,
 };
 
 static const struct asus_touchpad_info asus_t200ta_tp = {
@@ -162,7 +153,6 @@ static const struct asus_touchpad_info asus_t200ta_tp = {
 	.res_y = 28, /* units/mm */
 	.contact_size = 5,
 	.max_contacts = 5,
-	.report_size = 28 /* 2 byte header + 5 * 5 + 1 byte footer */,
 };
 
 static const struct asus_touchpad_info asus_t100chi_tp = {
@@ -172,17 +162,6 @@ static const struct asus_touchpad_info asus_t100chi_tp = {
 	.res_y = 29, /* units/mm */
 	.contact_size = 3,
 	.max_contacts = 4,
-	.report_size = 15 /* 2 byte header + 3 * 4 + 1 byte footer */,
-};
-
-static const struct asus_touchpad_info medion_e1239t_tp = {
-	.max_x = 2640,
-	.max_y = 1380,
-	.res_x = 29, /* units/mm */
-	.res_y = 28, /* units/mm */
-	.contact_size = 5,
-	.max_contacts = 5,
-	.report_size = 32 /* 2 byte header + 5 * 5 + 5 byte footer */,
 };
 
 static void asus_report_contact_down(struct asus_drvdata *drvdat,
@@ -250,7 +229,7 @@ static int asus_report_input(struct asus_drvdata *drvdat, u8 *data, int size)
 	int i, toolType = MT_TOOL_FINGER;
 	u8 *contactData = data + 2;
 
-	if (size != drvdat->tp->report_size)
+	if (size != 3 + drvdat->tp->contact_size * drvdat->tp->max_contacts)
 		return 0;
 
 	for (i = 0; i < drvdat->tp->max_contacts; i++) {
@@ -278,34 +257,6 @@ static int asus_report_input(struct asus_drvdata *drvdat, u8 *data, int size)
 	return 1;
 }
 
-static int asus_e1239t_event(struct asus_drvdata *drvdat, u8 *data, int size)
-{
-	if (size != 3)
-		return 0;
-
-	/* Handle broken mute key which only sends press events */
-	if (!drvdat->tp &&
-	    data[0] == 0x02 && data[1] == 0xe2 && data[2] == 0x00) {
-		input_report_key(drvdat->input, KEY_MUTE, 1);
-		input_sync(drvdat->input);
-		input_report_key(drvdat->input, KEY_MUTE, 0);
-		input_sync(drvdat->input);
-		return 1;
-	}
-
-	/* Handle custom touchpad toggle key which only sends press events */
-	if (drvdat->tp_kbd_input &&
-	    data[0] == 0x05 && data[1] == 0x02 && data[2] == 0x28) {
-		input_report_key(drvdat->tp_kbd_input, KEY_F21, 1);
-		input_sync(drvdat->tp_kbd_input);
-		input_report_key(drvdat->tp_kbd_input, KEY_F21, 0);
-		input_sync(drvdat->tp_kbd_input);
-		return 1;
-	}
-
-	return 0;
-}
-
 static int asus_event(struct hid_device *hdev, struct hid_field *field,
 		      struct hid_usage *usage, __s32 value)
 {
@@ -330,13 +281,10 @@ static int asus_raw_event(struct hid_device *hdev,
 	if (drvdata->tp && data[0] == INPUT_REPORT_ID)
 		return asus_report_input(drvdata, data, size);
 
-	if (drvdata->quirks & QUIRK_MEDION_E1239T)
-		return asus_e1239t_event(drvdata, data, size);
-
 	return 0;
 }
 
-static int asus_kbd_set_report(struct hid_device *hdev, const u8 *buf, size_t buf_size)
+static int asus_kbd_set_report(struct hid_device *hdev, u8 *buf, size_t buf_size)
 {
 	unsigned char *dmabuf;
 	int ret;
@@ -355,7 +303,7 @@ static int asus_kbd_set_report(struct hid_device *hdev, const u8 *buf, size_t bu
 
 static int asus_kbd_init(struct hid_device *hdev)
 {
-	const u8 buf[] = { FEATURE_KBD_REPORT_ID, 0x41, 0x53, 0x55, 0x53, 0x20, 0x54,
+	u8 buf[] = { FEATURE_KBD_REPORT_ID, 0x41, 0x53, 0x55, 0x53, 0x20, 0x54,
 		     0x65, 0x63, 0x68, 0x2e, 0x49, 0x6e, 0x63, 0x2e, 0x00 };
 	int ret;
 
@@ -369,7 +317,7 @@ static int asus_kbd_init(struct hid_device *hdev)
 static int asus_kbd_get_functions(struct hid_device *hdev,
 				  unsigned char *kbd_func)
 {
-	const u8 buf[] = { FEATURE_KBD_REPORT_ID, 0x05, 0x20, 0x31, 0x00, 0x08 };
+	u8 buf[] = { FEATURE_KBD_REPORT_ID, 0x05, 0x20, 0x31, 0x00, 0x08 };
 	u8 *readbuf;
 	int ret;
 
@@ -398,42 +346,24 @@ static int asus_kbd_get_functions(struct hid_device *hdev,
 	return ret;
 }
 
-static void asus_schedule_work(struct asus_kbd_leds *led)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&led->lock, flags);
-	if (!led->removed)
-		schedule_work(&led->work);
-	spin_unlock_irqrestore(&led->lock, flags);
-}
-
 static void asus_kbd_backlight_set(struct led_classdev *led_cdev,
 				   enum led_brightness brightness)
 {
 	struct asus_kbd_leds *led = container_of(led_cdev, struct asus_kbd_leds,
 						 cdev);
-	unsigned long flags;
+	if (led->brightness == brightness)
+		return;
 
-	spin_lock_irqsave(&led->lock, flags);
 	led->brightness = brightness;
-	spin_unlock_irqrestore(&led->lock, flags);
-
-	asus_schedule_work(led);
+	schedule_work(&led->work);
 }
 
 static enum led_brightness asus_kbd_backlight_get(struct led_classdev *led_cdev)
 {
 	struct asus_kbd_leds *led = container_of(led_cdev, struct asus_kbd_leds,
 						 cdev);
-	enum led_brightness brightness;
-	unsigned long flags;
 
-	spin_lock_irqsave(&led->lock, flags);
-	brightness = led->brightness;
-	spin_unlock_irqrestore(&led->lock, flags);
-
-	return brightness;
+	return led->brightness;
 }
 
 static void asus_kbd_backlight_work(struct work_struct *work)
@@ -441,11 +371,11 @@ static void asus_kbd_backlight_work(struct work_struct *work)
 	struct asus_kbd_leds *led = container_of(work, struct asus_kbd_leds, work);
 	u8 buf[] = { FEATURE_KBD_REPORT_ID, 0xba, 0xc5, 0xc4, 0x00 };
 	int ret;
-	unsigned long flags;
 
-	spin_lock_irqsave(&led->lock, flags);
+	if (led->removed)
+		return;
+
 	buf[4] = led->brightness;
-	spin_unlock_irqrestore(&led->lock, flags);
 
 	ret = asus_kbd_set_report(led->hdev, buf, sizeof(buf));
 	if (ret < 0)
@@ -507,7 +437,6 @@ static int asus_kbd_register_leds(struct hid_device *hdev)
 	drvdata->kbd_backlight->cdev.brightness_set = asus_kbd_backlight_set;
 	drvdata->kbd_backlight->cdev.brightness_get = asus_kbd_backlight_get;
 	INIT_WORK(&drvdata->kbd_backlight->work, asus_kbd_backlight_work);
-	spin_lock_init(&drvdata->kbd_backlight->lock);
 
 	ret = devm_led_classdev_register(&hdev->dev, &drvdata->kbd_backlight->cdev);
 	if (ret < 0) {
@@ -686,21 +615,6 @@ static int asus_input_configured(struct hid_device *hdev, struct hid_input *hi)
 	    hi->report->id != T100CHI_MOUSE_REPORT_ID)
 		return 0;
 
-	/* Handle MULTI_INPUT on E1239T mouse/touchpad USB interface */
-	if (drvdata->tp && (drvdata->quirks & QUIRK_MEDION_E1239T)) {
-		switch (hi->report->id) {
-		case E1239T_TP_TOGGLE_REPORT_ID:
-			input_set_capability(input, EV_KEY, KEY_F21);
-			input->name = "Asus Touchpad Keys";
-			drvdata->tp_kbd_input = input;
-			return 0;
-		case INPUT_REPORT_ID:
-			break; /* Touchpad report, handled below */
-		default:
-			return 0; /* Ignore other reports */
-		}
-	}
-
 	if (drvdata->tp) {
 		int ret;
 
@@ -763,16 +677,24 @@ static int asus_input_mapping(struct hid_device *hdev,
 	 * This avoids a bunch of non-functional hid_input devices getting
 	 * created because of the T100CHI using HID_QUIRK_MULTI_INPUT.
 	 */
-	if ((drvdata->quirks & (QUIRK_T100CHI | QUIRK_T90CHI)) &&
-	    (field->application == (HID_UP_GENDESK | 0x0080) ||
-	     field->application == HID_GD_MOUSE ||
-	     usage->hid == (HID_UP_GENDEVCTRLS | 0x0024) ||
-	     usage->hid == (HID_UP_GENDEVCTRLS | 0x0025) ||
-	     usage->hid == (HID_UP_GENDEVCTRLS | 0x0026)))
-		return -1;
+	if (drvdata->quirks & (QUIRK_T100CHI | QUIRK_T90CHI)) {
+		if (field->application == (HID_UP_GENDESK | 0x0080) ||
+		    usage->hid == (HID_UP_GENDEVCTRLS | 0x0024) ||
+		    usage->hid == (HID_UP_GENDEVCTRLS | 0x0025) ||
+		    usage->hid == (HID_UP_GENDEVCTRLS | 0x0026))
+			return -1;
+		/*
+		 * We use the hid_input for the mouse report for the touchpad,
+		 * keep the left button, to avoid the core removing it.
+		 */
+		if (field->application == HID_GD_MOUSE &&
+		    usage->hid != (HID_UP_BUTTON | 1))
+			return -1;
+	}
 
 	/* ASUS-specific keyboard hotkeys */
 	if ((usage->hid & HID_USAGE_PAGE) == 0xff310000) {
+		set_bit(EV_REP, hi->input->evbit);
 		switch (usage->hid & HID_USAGE) {
 		case 0x10: asus_map_key_clear(KEY_BRIGHTNESSDOWN);	break;
 		case 0x20: asus_map_key_clear(KEY_BRIGHTNESSUP);		break;
@@ -815,11 +737,11 @@ static int asus_input_mapping(struct hid_device *hdev,
 		if (drvdata->quirks & QUIRK_USE_KBD_BACKLIGHT)
 			drvdata->enable_backlight = true;
 
-		set_bit(EV_REP, hi->input->evbit);
 		return 1;
 	}
 
 	if ((usage->hid & HID_USAGE_PAGE) == HID_UP_MSVENDOR) {
+		set_bit(EV_REP, hi->input->evbit);
 		switch (usage->hid & HID_USAGE) {
 		case 0xff01: asus_map_key_clear(BTN_1);	break;
 		case 0xff02: asus_map_key_clear(BTN_2);	break;
@@ -842,7 +764,6 @@ static int asus_input_mapping(struct hid_device *hdev,
 			return 0;
 		}
 
-		set_bit(EV_REP, hi->input->evbit);
 		return 1;
 	}
 
@@ -859,16 +780,6 @@ static int asus_input_mapping(struct hid_device *hdev,
 			 */
 			return -1;
 		}
-	}
-
-	/*
-	 * The mute button is broken and only sends press events, we
-	 * deal with this in our raw_event handler, so do not map it.
-	 */
-	if ((drvdata->quirks & QUIRK_MEDION_E1239T) &&
-	    usage->hid == (HID_UP_CONSUMER | 0xe2)) {
-		input_set_capability(hi->input, EV_KEY, KEY_MUTE);
-		return -1;
 	}
 
 	return 0;
@@ -899,25 +810,6 @@ static int asus_start_multitouch(struct hid_device *hdev)
 	}
 
 	return 0;
-}
-
-static int __maybe_unused asus_resume(struct hid_device *hdev)
-{
-	struct asus_drvdata *drvdata = hid_get_drvdata(hdev);
-	int ret = 0;
-
-	if (drvdata->kbd_backlight) {
-		const u8 buf[] = { FEATURE_KBD_REPORT_ID, 0xba, 0xc5, 0xc4,
-				drvdata->kbd_backlight->cdev.brightness };
-		ret = asus_kbd_set_report(hdev, buf, sizeof(buf));
-		if (ret < 0) {
-			hid_err(hdev, "Asus failed to set keyboard backlight: %d\n", ret);
-			goto asus_resume_err;
-		}
-	}
-
-asus_resume_err:
-	return ret;
 }
 
 static int __maybe_unused asus_reset_resume(struct hid_device *hdev)
@@ -985,18 +877,6 @@ static int asus_probe(struct hid_device *hdev, const struct hid_device_id *id)
 		drvdata->tp = &asus_t100chi_tp;
 	}
 
-	if ((drvdata->quirks & QUIRK_MEDION_E1239T) && hid_is_usb(hdev)) {
-		struct usb_host_interface *alt =
-			to_usb_interface(hdev->dev.parent)->altsetting;
-
-		if (alt->desc.bInterfaceNumber == MEDION_E1239T_TPAD_INTF) {
-			/* For separate input-devs for tp and tp toggle key */
-			hdev->quirks |= HID_QUIRK_MULTI_INPUT;
-			drvdata->quirks |= QUIRK_SKIP_INPUT_MAPPING;
-			drvdata->tp = &medion_e1239t_tp;
-		}
-	}
-
 	if (drvdata->quirks & QUIRK_NO_INIT_REPORTS)
 		hdev->quirks |= HID_QUIRK_NO_INIT_REPORTS;
 
@@ -1028,23 +908,22 @@ static int asus_probe(struct hid_device *hdev, const struct hid_device_id *id)
 		return ret;
 	}
 
-	/*
-	 * Check that input registration succeeded. Checking that
-	 * HID_CLAIMED_INPUT is set prevents a UAF when all input devices
-	 * were freed during registration due to no usages being mapped,
-	 * leaving drvdata->input pointing to freed memory.
-	 */
-	if (drvdata->input && (hdev->claimed & HID_CLAIMED_INPUT)) {
-		if (drvdata->tp)
-			drvdata->input->name = "Asus TouchPad";
-		else
-			drvdata->input->name = "Asus Keyboard";
+	if (!drvdata->input) {
+		hid_err(hdev, "Asus input not registered\n");
+		ret = -ENOMEM;
+		goto err_stop_hw;
+	}
 
-		if (drvdata->tp) {
-			ret = asus_start_multitouch(hdev);
-			if (ret)
-				goto err_stop_hw;
-		}
+	if (drvdata->tp) {
+		drvdata->input->name = "Asus TouchPad";
+	} else {
+		drvdata->input->name = "Asus Keyboard";
+	}
+
+	if (drvdata->tp) {
+		ret = asus_start_multitouch(hdev);
+		if (ret)
+			goto err_stop_hw;
 	}
 
 	return 0;
@@ -1056,13 +935,9 @@ err_stop_hw:
 static void asus_remove(struct hid_device *hdev)
 {
 	struct asus_drvdata *drvdata = hid_get_drvdata(hdev);
-	unsigned long flags;
 
 	if (drvdata->kbd_backlight) {
-		spin_lock_irqsave(&drvdata->kbd_backlight->lock, flags);
 		drvdata->kbd_backlight->removed = true;
-		spin_unlock_irqrestore(&drvdata->kbd_backlight->lock, flags);
-
 		cancel_work_sync(&drvdata->kbd_backlight->work);
 	}
 
@@ -1112,21 +987,14 @@ static __u8 *asus_report_fixup(struct hid_device *hdev, __u8 *rdesc,
 		 */
 		if (*rsize == rsize_orig &&
 			rdesc[offs] == 0x09 && rdesc[offs + 1] == 0x76) {
-			__u8 *new_rdesc;
-
-			new_rdesc = devm_kzalloc(&hdev->dev, rsize_orig + 1,
-						 GFP_KERNEL);
-			if (!new_rdesc)
-				return rdesc;
+			*rsize = rsize_orig + 1;
+			rdesc = kmemdup(rdesc, *rsize, GFP_KERNEL);
+			if (!rdesc)
+				return NULL;
 
 			hid_info(hdev, "Fixing up %s keyb report descriptor\n",
 				drvdata->quirks & QUIRK_T100CHI ?
 				"T100CHI" : "T90CHI");
-
-			memcpy(new_rdesc, rdesc, rsize_orig);
-			*rsize = rsize_orig + 1;
-			rdesc = new_rdesc;
-
 			memmove(rdesc + offs + 4, rdesc + offs + 2, 12);
 			rdesc[offs] = 0x19;
 			rdesc[offs + 1] = 0x00;
@@ -1188,8 +1056,7 @@ static const struct hid_device_id asus_devices[] = {
 	{ HID_USB_DEVICE(USB_VENDOR_ID_JESS, USB_DEVICE_ID_ASUS_MD_5112) },
 	{ HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_ASUSTEK,
 		USB_DEVICE_ID_ASUSTEK_T100CHI_KEYBOARD), QUIRK_T100CHI },
-	{ HID_USB_DEVICE(USB_VENDOR_ID_ITE, USB_DEVICE_ID_ITE_MEDION_E1239T),
-		QUIRK_MEDION_E1239T },
+
 	{ }
 };
 MODULE_DEVICE_TABLE(hid, asus_devices);
@@ -1204,7 +1071,6 @@ static struct hid_driver asus_driver = {
 	.input_configured       = asus_input_configured,
 #ifdef CONFIG_PM
 	.reset_resume           = asus_reset_resume,
-	.resume					= asus_resume,
 #endif
 	.event			= asus_event,
 	.raw_event		= asus_raw_event

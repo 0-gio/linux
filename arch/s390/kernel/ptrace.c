@@ -25,6 +25,8 @@
 #include <linux/compat.h>
 #include <trace/syscall.h>
 #include <asm/page.h>
+#include <asm/pgtable.h>
+#include <asm/pgalloc.h>
 #include <linux/uaccess.h>
 #include <asm/unistd.h>
 #include <asm/switch_to.h>
@@ -411,7 +413,6 @@ static int __poke_user(struct task_struct *child, addr_t addr, addr_t data)
 		/*
 		 * floating point control reg. is in the thread structure
 		 */
-		save_fpu_regs();
 		if ((unsigned int) data != 0 ||
 		    test_fp_ctl(data >> (BITS_PER_LONG - 32)))
 			return -EINVAL;
@@ -501,7 +502,9 @@ long arch_ptrace(struct task_struct *child, long request,
 		}
 		return 0;
 	case PTRACE_GET_LAST_BREAK:
-		return put_user(child->thread.last_break, (unsigned long __user *)data);
+		put_user(child->thread.last_break,
+			 (unsigned long __user *) data);
+		return 0;
 	case PTRACE_ENABLE_TE:
 		if (!MACHINE_HAS_TE)
 			return -EIO;
@@ -772,7 +775,6 @@ static int __poke_user_compat(struct task_struct *child,
 		/*
 		 * floating point control reg. is in the thread structure
 		 */
-		save_fpu_regs();
 		if (test_fp_ctl(tmp))
 			return -EINVAL;
 		child->thread.fpu.fpc = data;
@@ -854,7 +856,9 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		}
 		return 0;
 	case PTRACE_GET_LAST_BREAK:
-		return put_user(child->thread.last_break, (unsigned int __user *)data);
+		put_user(child->thread.last_break,
+			 (unsigned int __user *) data);
+		return 0;
 	}
 	return compat_ptrace_request(child, request, addr, data);
 }
@@ -864,9 +868,6 @@ asmlinkage long do_syscall_trace_enter(struct pt_regs *regs)
 {
 	unsigned long mask = -1UL;
 	long ret = -1;
-
-	if (is_compat_task())
-		mask = 0xffffffff;
 
 	/*
 	 * The sysc_tracesys code in entry.S stored the system
@@ -881,35 +882,17 @@ asmlinkage long do_syscall_trace_enter(struct pt_regs *regs)
 		goto skip;
 	}
 
-#ifdef CONFIG_SECCOMP
 	/* Do the secure computing check after ptrace. */
-	if (unlikely(test_thread_flag(TIF_SECCOMP))) {
-		struct seccomp_data sd;
-
-		if (is_compat_task()) {
-			sd.instruction_pointer = regs->psw.addr & 0x7fffffff;
-			sd.arch = AUDIT_ARCH_S390;
-		} else {
-			sd.instruction_pointer = regs->psw.addr;
-			sd.arch = AUDIT_ARCH_S390X;
-		}
-
-		sd.nr = regs->int_code & 0xffff;
-		sd.args[0] = regs->orig_gpr2 & mask;
-		sd.args[1] = regs->gprs[3] & mask;
-		sd.args[2] = regs->gprs[4] & mask;
-		sd.args[3] = regs->gprs[5] & mask;
-		sd.args[4] = regs->gprs[6] & mask;
-		sd.args[5] = regs->gprs[7] & mask;
-
-		if (__secure_computing(&sd) == -1)
-			goto skip;
+	if (secure_computing(NULL)) {
+		/* seccomp failures shouldn't expose any additional code. */
+		goto skip;
 	}
-#endif /* CONFIG_SECCOMP */
 
 	if (unlikely(test_thread_flag(TIF_SYSCALL_TRACEPOINT)))
 		trace_sys_enter(regs, regs->int_code & 0xffff);
 
+	if (is_compat_task())
+		mask = 0xffffffff;
 
 	audit_syscall_entry(regs->int_code & 0xffff, regs->orig_gpr2 & mask,
 			    regs->gprs[3] &mask, regs->gprs[4] &mask,
@@ -942,14 +925,28 @@ asmlinkage void do_syscall_trace_exit(struct pt_regs *regs)
 
 static int s390_regs_get(struct task_struct *target,
 			 const struct user_regset *regset,
-			 struct membuf to)
+			 unsigned int pos, unsigned int count,
+			 void *kbuf, void __user *ubuf)
 {
-	unsigned pos;
 	if (target == current)
 		save_access_regs(target->thread.acrs);
 
-	for (pos = 0; pos < sizeof(s390_regs); pos += sizeof(long))
-		membuf_store(&to, __peek_user(target, pos));
+	if (kbuf) {
+		unsigned long *k = kbuf;
+		while (count > 0) {
+			*k++ = __peek_user(target, pos);
+			count -= sizeof(*k);
+			pos += sizeof(*k);
+		}
+	} else {
+		unsigned long __user *u = ubuf;
+		while (count > 0) {
+			if (__put_user(__peek_user(target, pos), u++))
+				return -EFAULT;
+			count -= sizeof(*u);
+			pos += sizeof(*u);
+		}
+	}
 	return 0;
 }
 
@@ -990,8 +987,8 @@ static int s390_regs_set(struct task_struct *target,
 }
 
 static int s390_fpregs_get(struct task_struct *target,
-			   const struct user_regset *regset,
-			   struct membuf to)
+			   const struct user_regset *regset, unsigned int pos,
+			   unsigned int count, void *kbuf, void __user *ubuf)
 {
 	_s390_fp_regs fp_regs;
 
@@ -1001,7 +998,8 @@ static int s390_fpregs_get(struct task_struct *target,
 	fp_regs.fpc = target->thread.fpu.fpc;
 	fpregs_store(&fp_regs, &target->thread.fpu);
 
-	return membuf_write(&to, &fp_regs, sizeof(fp_regs));
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+				   &fp_regs, 0, -1);
 }
 
 static int s390_fpregs_set(struct task_struct *target,
@@ -1012,7 +1010,9 @@ static int s390_fpregs_set(struct task_struct *target,
 	int rc = 0;
 	freg_t fprs[__NUM_FPRS];
 
-	save_fpu_regs();
+	if (target == current)
+		save_fpu_regs();
+
 	if (MACHINE_HAS_VX)
 		convert_vx_to_fp(fprs, target->thread.fpu.vxrs);
 	else
@@ -1046,9 +1046,20 @@ static int s390_fpregs_set(struct task_struct *target,
 
 static int s390_last_break_get(struct task_struct *target,
 			       const struct user_regset *regset,
-			       struct membuf to)
+			       unsigned int pos, unsigned int count,
+			       void *kbuf, void __user *ubuf)
 {
-	return membuf_store(&to, target->thread.last_break);
+	if (count > 0) {
+		if (kbuf) {
+			unsigned long *k = kbuf;
+			*k = target->thread.last_break;
+		} else {
+			unsigned long  __user *u = ubuf;
+			if (__put_user(target->thread.last_break, u))
+				return -EFAULT;
+		}
+	}
+	return 0;
 }
 
 static int s390_last_break_set(struct task_struct *target,
@@ -1061,13 +1072,16 @@ static int s390_last_break_set(struct task_struct *target,
 
 static int s390_tdb_get(struct task_struct *target,
 			const struct user_regset *regset,
-			struct membuf to)
+			unsigned int pos, unsigned int count,
+			void *kbuf, void __user *ubuf)
 {
 	struct pt_regs *regs = task_pt_regs(target);
+	unsigned char *data;
 
 	if (!(regs->int_code & 0x200))
 		return -ENODATA;
-	return membuf_write(&to, target->thread.trap_tdb, 256);
+	data = target->thread.trap_tdb;
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf, data, 0, 256);
 }
 
 static int s390_tdb_set(struct task_struct *target,
@@ -1080,7 +1094,8 @@ static int s390_tdb_set(struct task_struct *target,
 
 static int s390_vxrs_low_get(struct task_struct *target,
 			     const struct user_regset *regset,
-			     struct membuf to)
+			     unsigned int pos, unsigned int count,
+			     void *kbuf, void __user *ubuf)
 {
 	__u64 vxrs[__NUM_VXRS_LOW];
 	int i;
@@ -1091,7 +1106,7 @@ static int s390_vxrs_low_get(struct task_struct *target,
 		save_fpu_regs();
 	for (i = 0; i < __NUM_VXRS_LOW; i++)
 		vxrs[i] = *((__u64 *)(target->thread.fpu.vxrs + i) + 1);
-	return membuf_write(&to, vxrs, sizeof(vxrs));
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf, vxrs, 0, -1);
 }
 
 static int s390_vxrs_low_set(struct task_struct *target,
@@ -1120,14 +1135,18 @@ static int s390_vxrs_low_set(struct task_struct *target,
 
 static int s390_vxrs_high_get(struct task_struct *target,
 			      const struct user_regset *regset,
-			      struct membuf to)
+			      unsigned int pos, unsigned int count,
+			      void *kbuf, void __user *ubuf)
 {
+	__vector128 vxrs[__NUM_VXRS_HIGH];
+
 	if (!MACHINE_HAS_VX)
 		return -ENODEV;
 	if (target == current)
 		save_fpu_regs();
-	return membuf_write(&to, target->thread.fpu.vxrs + __NUM_VXRS_LOW,
-			    __NUM_VXRS_HIGH * sizeof(__vector128));
+	memcpy(vxrs, target->thread.fpu.vxrs + __NUM_VXRS_LOW, sizeof(vxrs));
+
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf, vxrs, 0, -1);
 }
 
 static int s390_vxrs_high_set(struct task_struct *target,
@@ -1149,9 +1168,12 @@ static int s390_vxrs_high_set(struct task_struct *target,
 
 static int s390_system_call_get(struct task_struct *target,
 				const struct user_regset *regset,
-				struct membuf to)
+				unsigned int pos, unsigned int count,
+				void *kbuf, void __user *ubuf)
 {
-	return membuf_store(&to, target->thread.system_call);
+	unsigned int *data = &target->thread.system_call;
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+				   data, 0, sizeof(unsigned int));
 }
 
 static int s390_system_call_set(struct task_struct *target,
@@ -1166,7 +1188,8 @@ static int s390_system_call_set(struct task_struct *target,
 
 static int s390_gs_cb_get(struct task_struct *target,
 			  const struct user_regset *regset,
-			  struct membuf to)
+			  unsigned int pos, unsigned int count,
+			  void *kbuf, void __user *ubuf)
 {
 	struct gs_cb *data = target->thread.gs_cb;
 
@@ -1176,7 +1199,8 @@ static int s390_gs_cb_get(struct task_struct *target,
 		return -ENODATA;
 	if (target == current)
 		save_gs_cb(data);
-	return membuf_write(&to, data, sizeof(struct gs_cb));
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+				   data, 0, sizeof(struct gs_cb));
 }
 
 static int s390_gs_cb_set(struct task_struct *target,
@@ -1220,7 +1244,8 @@ static int s390_gs_cb_set(struct task_struct *target,
 
 static int s390_gs_bc_get(struct task_struct *target,
 			  const struct user_regset *regset,
-			  struct membuf to)
+			  unsigned int pos, unsigned int count,
+			  void *kbuf, void __user *ubuf)
 {
 	struct gs_cb *data = target->thread.gs_bc_cb;
 
@@ -1228,7 +1253,8 @@ static int s390_gs_bc_get(struct task_struct *target,
 		return -ENODEV;
 	if (!data)
 		return -ENODATA;
-	return membuf_write(&to, data, sizeof(struct gs_cb));
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+				   data, 0, sizeof(struct gs_cb));
 }
 
 static int s390_gs_bc_set(struct task_struct *target,
@@ -1278,7 +1304,8 @@ static bool is_ri_cb_valid(struct runtime_instr_cb *cb)
 
 static int s390_runtime_instr_get(struct task_struct *target,
 				const struct user_regset *regset,
-				struct membuf to)
+				unsigned int pos, unsigned int count,
+				void *kbuf, void __user *ubuf)
 {
 	struct runtime_instr_cb *data = target->thread.ri_cb;
 
@@ -1287,7 +1314,8 @@ static int s390_runtime_instr_get(struct task_struct *target,
 	if (!data)
 		return -ENODATA;
 
-	return membuf_write(&to, data, sizeof(struct runtime_instr_cb));
+	return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+				   data, 0, sizeof(struct runtime_instr_cb));
 }
 
 static int s390_runtime_instr_set(struct task_struct *target,
@@ -1347,7 +1375,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = sizeof(s390_regs) / sizeof(long),
 		.size = sizeof(long),
 		.align = sizeof(long),
-		.regset_get = s390_regs_get,
+		.get = s390_regs_get,
 		.set = s390_regs_set,
 	},
 	{
@@ -1355,7 +1383,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = sizeof(s390_fp_regs) / sizeof(long),
 		.size = sizeof(long),
 		.align = sizeof(long),
-		.regset_get = s390_fpregs_get,
+		.get = s390_fpregs_get,
 		.set = s390_fpregs_set,
 	},
 	{
@@ -1363,7 +1391,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = 1,
 		.size = sizeof(unsigned int),
 		.align = sizeof(unsigned int),
-		.regset_get = s390_system_call_get,
+		.get = s390_system_call_get,
 		.set = s390_system_call_set,
 	},
 	{
@@ -1371,7 +1399,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = 1,
 		.size = sizeof(long),
 		.align = sizeof(long),
-		.regset_get = s390_last_break_get,
+		.get = s390_last_break_get,
 		.set = s390_last_break_set,
 	},
 	{
@@ -1379,7 +1407,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = 1,
 		.size = 256,
 		.align = 1,
-		.regset_get = s390_tdb_get,
+		.get = s390_tdb_get,
 		.set = s390_tdb_set,
 	},
 	{
@@ -1387,7 +1415,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = __NUM_VXRS_LOW,
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_vxrs_low_get,
+		.get = s390_vxrs_low_get,
 		.set = s390_vxrs_low_set,
 	},
 	{
@@ -1395,7 +1423,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = __NUM_VXRS_HIGH,
 		.size = sizeof(__vector128),
 		.align = sizeof(__vector128),
-		.regset_get = s390_vxrs_high_get,
+		.get = s390_vxrs_high_get,
 		.set = s390_vxrs_high_set,
 	},
 	{
@@ -1403,7 +1431,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = sizeof(struct gs_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_gs_cb_get,
+		.get = s390_gs_cb_get,
 		.set = s390_gs_cb_set,
 	},
 	{
@@ -1411,7 +1439,7 @@ static const struct user_regset s390_regsets[] = {
 		.n = sizeof(struct gs_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_gs_bc_get,
+		.get = s390_gs_bc_get,
 		.set = s390_gs_bc_set,
 	},
 	{
@@ -1419,13 +1447,13 @@ static const struct user_regset s390_regsets[] = {
 		.n = sizeof(struct runtime_instr_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_runtime_instr_get,
+		.get = s390_runtime_instr_get,
 		.set = s390_runtime_instr_set,
 	},
 };
 
 static const struct user_regset_view user_s390_view = {
-	.name = "s390x",
+	.name = UTS_MACHINE,
 	.e_machine = EM_S390,
 	.regsets = s390_regsets,
 	.n = ARRAY_SIZE(s390_regsets)
@@ -1434,15 +1462,28 @@ static const struct user_regset_view user_s390_view = {
 #ifdef CONFIG_COMPAT
 static int s390_compat_regs_get(struct task_struct *target,
 				const struct user_regset *regset,
-				struct membuf to)
+				unsigned int pos, unsigned int count,
+				void *kbuf, void __user *ubuf)
 {
-	unsigned n;
-
 	if (target == current)
 		save_access_regs(target->thread.acrs);
 
-	for (n = 0; n < sizeof(s390_compat_regs); n += sizeof(compat_ulong_t))
-		membuf_store(&to, __peek_user_compat(target, n));
+	if (kbuf) {
+		compat_ulong_t *k = kbuf;
+		while (count > 0) {
+			*k++ = __peek_user_compat(target, pos);
+			count -= sizeof(*k);
+			pos += sizeof(*k);
+		}
+	} else {
+		compat_ulong_t __user *u = ubuf;
+		while (count > 0) {
+			if (__put_user(__peek_user_compat(target, pos), u++))
+				return -EFAULT;
+			count -= sizeof(*u);
+			pos += sizeof(*u);
+		}
+	}
 	return 0;
 }
 
@@ -1484,14 +1525,29 @@ static int s390_compat_regs_set(struct task_struct *target,
 
 static int s390_compat_regs_high_get(struct task_struct *target,
 				     const struct user_regset *regset,
-				     struct membuf to)
+				     unsigned int pos, unsigned int count,
+				     void *kbuf, void __user *ubuf)
 {
 	compat_ulong_t *gprs_high;
-	int i;
 
-	gprs_high = (compat_ulong_t *)task_pt_regs(target)->gprs;
-	for (i = 0; i < NUM_GPRS; i++, gprs_high += 2)
-		membuf_store(&to, *gprs_high);
+	gprs_high = (compat_ulong_t *)
+		&task_pt_regs(target)->gprs[pos / sizeof(compat_ulong_t)];
+	if (kbuf) {
+		compat_ulong_t *k = kbuf;
+		while (count > 0) {
+			*k++ = *gprs_high;
+			gprs_high += 2;
+			count -= sizeof(*k);
+		}
+	} else {
+		compat_ulong_t __user *u = ubuf;
+		while (count > 0) {
+			if (__put_user(*gprs_high, u++))
+				return -EFAULT;
+			gprs_high += 2;
+			count -= sizeof(*u);
+		}
+	}
 	return 0;
 }
 
@@ -1530,11 +1586,23 @@ static int s390_compat_regs_high_set(struct task_struct *target,
 
 static int s390_compat_last_break_get(struct task_struct *target,
 				      const struct user_regset *regset,
-				      struct membuf to)
+				      unsigned int pos, unsigned int count,
+				      void *kbuf, void __user *ubuf)
 {
-	compat_ulong_t last_break = target->thread.last_break;
+	compat_ulong_t last_break;
 
-	return membuf_store(&to, (unsigned long)last_break);
+	if (count > 0) {
+		last_break = target->thread.last_break;
+		if (kbuf) {
+			unsigned long *k = kbuf;
+			*k = last_break;
+		} else {
+			unsigned long  __user *u = ubuf;
+			if (__put_user(last_break, u))
+				return -EFAULT;
+		}
+	}
+	return 0;
 }
 
 static int s390_compat_last_break_set(struct task_struct *target,
@@ -1551,7 +1619,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(s390_compat_regs) / sizeof(compat_long_t),
 		.size = sizeof(compat_long_t),
 		.align = sizeof(compat_long_t),
-		.regset_get = s390_compat_regs_get,
+		.get = s390_compat_regs_get,
 		.set = s390_compat_regs_set,
 	},
 	{
@@ -1559,7 +1627,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(s390_fp_regs) / sizeof(compat_long_t),
 		.size = sizeof(compat_long_t),
 		.align = sizeof(compat_long_t),
-		.regset_get = s390_fpregs_get,
+		.get = s390_fpregs_get,
 		.set = s390_fpregs_set,
 	},
 	{
@@ -1567,7 +1635,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = 1,
 		.size = sizeof(compat_uint_t),
 		.align = sizeof(compat_uint_t),
-		.regset_get = s390_system_call_get,
+		.get = s390_system_call_get,
 		.set = s390_system_call_set,
 	},
 	{
@@ -1575,7 +1643,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = 1,
 		.size = sizeof(long),
 		.align = sizeof(long),
-		.regset_get = s390_compat_last_break_get,
+		.get = s390_compat_last_break_get,
 		.set = s390_compat_last_break_set,
 	},
 	{
@@ -1583,7 +1651,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = 1,
 		.size = 256,
 		.align = 1,
-		.regset_get = s390_tdb_get,
+		.get = s390_tdb_get,
 		.set = s390_tdb_set,
 	},
 	{
@@ -1591,7 +1659,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = __NUM_VXRS_LOW,
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_vxrs_low_get,
+		.get = s390_vxrs_low_get,
 		.set = s390_vxrs_low_set,
 	},
 	{
@@ -1599,7 +1667,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = __NUM_VXRS_HIGH,
 		.size = sizeof(__vector128),
 		.align = sizeof(__vector128),
-		.regset_get = s390_vxrs_high_get,
+		.get = s390_vxrs_high_get,
 		.set = s390_vxrs_high_set,
 	},
 	{
@@ -1607,7 +1675,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(s390_compat_regs_high) / sizeof(compat_long_t),
 		.size = sizeof(compat_long_t),
 		.align = sizeof(compat_long_t),
-		.regset_get = s390_compat_regs_high_get,
+		.get = s390_compat_regs_high_get,
 		.set = s390_compat_regs_high_set,
 	},
 	{
@@ -1615,7 +1683,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(struct gs_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_gs_cb_get,
+		.get = s390_gs_cb_get,
 		.set = s390_gs_cb_set,
 	},
 	{
@@ -1623,7 +1691,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(struct gs_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_gs_bc_get,
+		.get = s390_gs_bc_get,
 		.set = s390_gs_bc_set,
 	},
 	{
@@ -1631,7 +1699,7 @@ static const struct user_regset s390_compat_regsets[] = {
 		.n = sizeof(struct runtime_instr_cb) / sizeof(__u64),
 		.size = sizeof(__u64),
 		.align = sizeof(__u64),
-		.regset_get = s390_runtime_instr_get,
+		.get = s390_runtime_instr_get,
 		.set = s390_runtime_instr_set,
 	},
 };

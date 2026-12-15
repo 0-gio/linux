@@ -433,7 +433,7 @@ static void hidp_set_timer(struct hidp_session *session)
 static void hidp_del_timer(struct hidp_session *session)
 {
 	if (session->idle_to > 0)
-		del_timer_sync(&session->timer);
+		del_timer(&session->timer);
 }
 
 static void hidp_process_report(struct hidp_session *session, int type,
@@ -987,8 +987,7 @@ static void session_free(struct kref *ref)
 	skb_queue_purge(&session->intr_transmit);
 	fput(session->intr_sock->file);
 	fput(session->ctrl_sock->file);
-	if (session->conn)
-		l2cap_conn_put(session->conn);
+	l2cap_conn_put(session->conn);
 	kfree(session);
 }
 
@@ -1166,15 +1165,6 @@ static void hidp_session_remove(struct l2cap_conn *conn,
 
 	down_write(&hidp_session_sem);
 
-	/* Drop L2CAP reference immediately to indicate that
-	 * l2cap_unregister_user() shall not be called as it is already
-	 * considered removed.
-	 */
-	if (session->conn) {
-		l2cap_conn_put(session->conn);
-		session->conn = NULL;
-	}
-
 	hidp_session_terminate(session);
 
 	cancel_work_sync(&session->dev_init);
@@ -1289,7 +1279,7 @@ static int hidp_session_thread(void *arg)
 	add_wait_queue(sk_sleep(session->intr_sock->sk), &intr_wait);
 	/* This memory barrier is paired with wq_has_sleeper(). See
 	 * sock_poll_wait() for more information why this is needed. */
-	smp_mb__before_atomic();
+	smp_mb();
 
 	/* notify synchronous startup that we're ready */
 	atomic_inc(&session->state);
@@ -1312,12 +1302,10 @@ static int hidp_session_thread(void *arg)
 	 * Instead, this call has the same semantics as if user-space tried to
 	 * delete the session.
 	 */
-	if (session->conn)
-		l2cap_unregister_user(session->conn, &session->user);
-
+	l2cap_unregister_user(session->conn, &session->user);
 	hidp_session_put(session);
 
-	module_put_and_kthread_exit(0);
+	module_put_and_exit(0);
 	return 0;
 }
 

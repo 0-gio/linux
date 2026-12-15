@@ -162,8 +162,9 @@ static int slim_add_device(struct slim_controller *ctrl,
 	sbdev->ctrl = ctrl;
 	INIT_LIST_HEAD(&sbdev->stream_list);
 	spin_lock_init(&sbdev->stream_list_lock);
-	sbdev->dev.of_node = of_node_get(node);
-	sbdev->dev.fwnode = of_fwnode_handle(node);
+
+	if (node)
+		sbdev->dev.of_node = of_node_get(node);
 
 	dev_set_name(&sbdev->dev, "%x:%x:%x:%x",
 				  sbdev->e_addr.manf_id,
@@ -380,8 +381,6 @@ struct slim_device *slim_get_device(struct slim_controller *ctrl,
 		sbdev = slim_alloc_device(ctrl, e_addr, NULL);
 		if (!sbdev)
 			return ERR_PTR(-ENOMEM);
-
-		get_device(&sbdev->dev);
 	}
 
 	return sbdev;
@@ -440,8 +439,8 @@ static int slim_device_alloc_laddr(struct slim_device *sbdev,
 		if (ret < 0)
 			goto err;
 	} else if (report_present) {
-		ret = ida_alloc_max(&ctrl->laddr_ida,
-				    SLIM_LA_MANAGER - 1, GFP_KERNEL);
+		ret = ida_simple_get(&ctrl->laddr_ida,
+				     0, SLIM_LA_MANAGER - 1, GFP_KERNEL);
 		if (ret < 0)
 			goto err;
 
@@ -500,24 +499,21 @@ int slim_device_report_present(struct slim_controller *ctrl,
 	if (ctrl->sched.clk_state != SLIM_CLK_ACTIVE) {
 		dev_err(ctrl->dev, "slim ctrl not active,state:%d, ret:%d\n",
 				    ctrl->sched.clk_state, ret);
-		goto out_put_rpm;
+		goto slimbus_not_active;
 	}
 
 	sbdev = slim_get_device(ctrl, e_addr);
-	if (IS_ERR(sbdev)) {
-		ret = -ENODEV;
-		goto out_put_rpm;
-	}
+	if (IS_ERR(sbdev))
+		return -ENODEV;
 
 	if (sbdev->is_laddr_valid) {
 		*laddr = sbdev->laddr;
-		ret = 0;
-	} else {
-		ret = slim_device_alloc_laddr(sbdev, true);
+		return 0;
 	}
 
-	put_device(&sbdev->dev);
-out_put_rpm:
+	ret = slim_device_alloc_laddr(sbdev, true);
+
+slimbus_not_active:
 	pm_runtime_mark_last_busy(ctrl->dev);
 	pm_runtime_put_autosuspend(ctrl->dev);
 	return ret;

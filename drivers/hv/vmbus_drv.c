@@ -23,6 +23,7 @@
 #include <linux/cpu.h>
 #include <linux/sched/task_stack.h>
 
+#include <asm/mshyperv.h>
 #include <linux/delay.h>
 #include <linux/notifier.h>
 #include <linux/ptrace.h>
@@ -47,10 +48,6 @@ static struct completion probe_event;
 static int hyperv_cpuhp_online;
 
 static void *hv_panic_page;
-
-/* Values parsed from ACPI DSDT */
-static int vmbus_irq;
-int vmbus_interrupt;
 
 /*
  * Boolean to control whether to report panic messages over Hyper-V.
@@ -87,12 +84,8 @@ static int hyperv_panic_event(struct notifier_block *nb, unsigned long val,
 static int hyperv_die_event(struct notifier_block *nb, unsigned long val,
 			    void *args)
 {
-	struct die_args *die = args;
+	struct die_args *die = (struct die_args *)args;
 	struct pt_regs *regs = die->regs;
-
-	/* Don't notify Hyper-V if the die event is other than oops */
-	if (val != DIE_OOPS)
-		return NOTIFY_DONE;
 
 	/*
 	 * Hyper-V should be notified only once about a panic.  If we will be
@@ -114,7 +107,7 @@ static struct notifier_block hyperv_panic_block = {
 static const char *fb_mmio_name = "fb_range";
 static struct resource *fb_mmio;
 static struct resource *hyperv_mmio;
-static DEFINE_MUTEX(hyperv_mmio_lock);
+static DEFINE_SEMAPHORE(hyperv_mmio_lock);
 
 static int vmbus_exists(void)
 {
@@ -122,6 +115,14 @@ static int vmbus_exists(void)
 		return -ENODEV;
 
 	return 0;
+}
+
+#define VMBUS_ALIAS_LEN ((sizeof((struct hv_vmbus_device_id *)0)->guid) * 2)
+static void print_alias_name(struct hv_device *hv_dev, char *alias_name)
+{
+	int i;
+	for (i = 0; i < VMBUS_ALIAS_LEN; i += 2)
+		sprintf(&alias_name[i], "%02x", hv_dev->dev_type.b[i/2]);
 }
 
 static u8 channel_monitor_group(const struct vmbus_channel *channel)
@@ -200,7 +201,7 @@ static ssize_t class_id_show(struct device *dev,
 	if (!hv_dev->channel)
 		return -ENODEV;
 	return sprintf(buf, "{%pUl}\n",
-		       &hv_dev->channel->offermsg.offer.if_type);
+		       hv_dev->channel->offermsg.offer.if_type.b);
 }
 static DEVICE_ATTR_RO(class_id);
 
@@ -212,7 +213,7 @@ static ssize_t device_id_show(struct device *dev,
 	if (!hv_dev->channel)
 		return -ENODEV;
 	return sprintf(buf, "{%pUl}\n",
-		       &hv_dev->channel->offermsg.offer.if_instance);
+		       hv_dev->channel->offermsg.offer.if_instance.b);
 }
 static DEVICE_ATTR_RO(device_id);
 
@@ -220,8 +221,10 @@ static ssize_t modalias_show(struct device *dev,
 			     struct device_attribute *dev_attr, char *buf)
 {
 	struct hv_device *hv_dev = device_to_hv_device(dev);
+	char alias_name[VMBUS_ALIAS_LEN + 1];
 
-	return sprintf(buf, "vmbus:%*phN\n", UUID_SIZE, &hv_dev->dev_type);
+	print_alias_name(hv_dev, alias_name);
+	return sprintf(buf, "vmbus:%s\n", alias_name);
 }
 static DEVICE_ATTR_RO(modalias);
 
@@ -234,7 +237,7 @@ static ssize_t numa_node_show(struct device *dev,
 	if (!hv_dev->channel)
 		return -ENODEV;
 
-	return sprintf(buf, "%d\n", cpu_to_node(hv_dev->channel->target_cpu));
+	return sprintf(buf, "%d\n", hv_dev->channel->numa_node);
 }
 static DEVICE_ATTR_RO(numa_node);
 #endif
@@ -515,16 +518,17 @@ static ssize_t channel_vp_mapping_show(struct device *dev,
 {
 	struct hv_device *hv_dev = device_to_hv_device(dev);
 	struct vmbus_channel *channel = hv_dev->channel, *cur_sc;
+	unsigned long flags;
 	int buf_size = PAGE_SIZE, n_written, tot_written;
 	struct list_head *cur;
 
 	if (!channel)
 		return -ENODEV;
 
-	mutex_lock(&vmbus_connection.channel_mutex);
-
 	tot_written = snprintf(buf, buf_size, "%u:%u\n",
 		channel->offermsg.child_relid, channel->target_cpu);
+
+	spin_lock_irqsave(&channel->lock, flags);
 
 	list_for_each(cur, &channel->sc_list) {
 		if (tot_written >= buf_size - 1)
@@ -539,7 +543,7 @@ static ssize_t channel_vp_mapping_show(struct device *dev,
 		tot_written += n_written;
 	}
 
-	mutex_unlock(&vmbus_connection.channel_mutex);
+	spin_unlock_irqrestore(&channel->lock, flags);
 
 	return tot_written;
 }
@@ -689,9 +693,12 @@ __ATTRIBUTE_GROUPS(vmbus_dev);
 static int vmbus_uevent(struct device *device, struct kobj_uevent_env *env)
 {
 	struct hv_device *dev = device_to_hv_device(device);
-	const char *format = "MODALIAS=vmbus:%*phN";
+	int ret;
+	char alias_name[VMBUS_ALIAS_LEN + 1];
 
-	return add_uevent_var(env, format, UUID_SIZE, &dev->dev_type);
+	print_alias_name(dev, alias_name);
+	ret = add_uevent_var(env, "MODALIAS=vmbus:%s", alias_name);
+	return ret;
 }
 
 static const struct hv_vmbus_device_id *
@@ -984,8 +991,6 @@ static void vmbus_device_release(struct device *device)
 	struct hv_device *hv_dev = device_to_hv_device(device);
 	struct vmbus_channel *channel = hv_dev->channel;
 
-	hv_debug_rm_dev_dir(hv_dev);
-
 	mutex_lock(&vmbus_connection.channel_mutex);
 	hv_process_channel_removal(channel);
 	mutex_unlock(&vmbus_connection.channel_mutex);
@@ -1026,10 +1031,7 @@ static struct bus_type  hv_bus = {
 
 struct onmessage_work_context {
 	struct work_struct work;
-	struct {
-		struct hv_message_header header;
-		u8 payload[];
-	} msg;
+	struct hv_message msg;
 };
 
 static void vmbus_onmessage_work(struct work_struct *work)
@@ -1042,8 +1044,7 @@ static void vmbus_onmessage_work(struct work_struct *work)
 
 	ctx = container_of(work, struct onmessage_work_context,
 			   work);
-	vmbus_onmessage((struct vmbus_channel_message_header *)
-			&ctx->msg.payload);
+	vmbus_onmessage(&ctx->msg);
 	kfree(ctx);
 }
 
@@ -1058,13 +1059,6 @@ void vmbus_on_msg_dpc(unsigned long data)
 	struct onmessage_work_context *ctx;
 	u32 message_type = msg->header.message_type;
 
-	/*
-	 * 'enum vmbus_channel_message_type' is supposed to always be 'u32' as
-	 * it is being used in 'struct vmbus_channel_message_header' definition
-	 * which is supposed to match hypervisor ABI.
-	 */
-	BUILD_BUG_ON(sizeof(enum vmbus_channel_message_type) != sizeof(u32));
-
 	if (message_type == HVMSG_NONE)
 		/* no msg */
 		return;
@@ -1078,39 +1072,24 @@ void vmbus_on_msg_dpc(unsigned long data)
 		goto msg_handled;
 	}
 
-	if (msg->header.payload_size > HV_MESSAGE_PAYLOAD_BYTE_COUNT) {
-		WARN_ONCE(1, "payload size is too large (%d)\n",
-			  msg->header.payload_size);
-		goto msg_handled;
-	}
-
 	entry = &channel_message_table[hdr->msgtype];
 
 	if (!entry->message_handler)
 		goto msg_handled;
 
-	if (msg->header.payload_size < entry->min_payload_len) {
-		WARN_ONCE(1, "message too short: msgtype=%d len=%d\n",
-			  hdr->msgtype, msg->header.payload_size);
-		goto msg_handled;
-	}
-
 	if (entry->handler_type	== VMHT_BLOCKING) {
-		ctx = kmalloc(sizeof(*ctx) + msg->header.payload_size,
-			      GFP_ATOMIC);
+		ctx = kmalloc(sizeof(*ctx), GFP_ATOMIC);
 		if (ctx == NULL)
 			return;
 
 		INIT_WORK(&ctx->work, vmbus_onmessage_work);
-		memcpy(&ctx->msg, msg, sizeof(msg->header) +
-		       msg->header.payload_size);
+		memcpy(&ctx->msg, msg, sizeof(*msg));
 
 		/*
 		 * The host can generate a rescind message while we
 		 * may still be handling the original offer. We deal with
-		 * this condition by relying on the synchronization provided
-		 * by offer_in_progress and by channel_mutex.  See also the
-		 * inline comments in vmbus_onoffer_rescind().
+		 * this condition by ensuring the processing is done on the
+		 * same CPU.
 		 */
 		switch (hdr->msgtype) {
 		case CHANNELMSG_RESCIND_CHANNELOFFER:
@@ -1132,34 +1111,16 @@ void vmbus_on_msg_dpc(unsigned long data)
 			 * work queue: the RESCIND handler can not start to
 			 * run before the OFFER handler finishes.
 			 */
-			schedule_work(&ctx->work);
+			schedule_work_on(VMBUS_CONNECT_CPU,
+					 &ctx->work);
 			break;
 
 		case CHANNELMSG_OFFERCHANNEL:
-			/*
-			 * The host sends the offer message of a given channel
-			 * before sending the rescind message of the same
-			 * channel.  These messages are sent to the guest's
-			 * connect CPU; the guest then starts processing them
-			 * in the tasklet handler on this CPU:
-			 *
-			 * VMBUS_CONNECT_CPU
-			 *
-			 * [vmbus_on_msg_dpc()]
-			 * atomic_inc()  // CHANNELMSG_OFFERCHANNEL
-			 * queue_work()
-			 * ...
-			 * [vmbus_on_msg_dpc()]
-			 * schedule_work()  // CHANNELMSG_RESCIND_CHANNELOFFER
-			 *
-			 * We rely on the memory-ordering properties of the
-			 * queue_work() and schedule_work() primitives, which
-			 * guarantee that the atomic increment will be visible
-			 * to the CPUs which will execute the offer & rescind
-			 * works by the time these works will start execution.
-			 */
 			atomic_inc(&vmbus_connection.offer_in_progress);
-			fallthrough;
+			queue_work_on(VMBUS_CONNECT_CPU,
+				      vmbus_connection.work_queue,
+				      &ctx->work);
+			break;
 
 		default:
 			queue_work(vmbus_connection.work_queue, &ctx->work);
@@ -1184,11 +1145,10 @@ static void vmbus_force_channel_rescinded(struct vmbus_channel *channel)
 	WARN_ON(!is_hvsock_channel(channel));
 
 	/*
-	 * Allocation size is small and the allocation should really not fail,
+	 * sizeof(*ctx) is small and the allocation should really not fail,
 	 * otherwise the state of the hv_sock connections ends up in limbo.
 	 */
-	ctx = kzalloc(sizeof(*ctx) + sizeof(*rescind),
-		      GFP_KERNEL | __GFP_NOFAIL);
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL | __GFP_NOFAIL);
 
 	/*
 	 * So far, these are not really used by Linux. Just set them to the
@@ -1198,15 +1158,29 @@ static void vmbus_force_channel_rescinded(struct vmbus_channel *channel)
 	ctx->msg.header.payload_size = sizeof(*rescind);
 
 	/* These values are actually used by Linux. */
-	rescind = (struct vmbus_channel_rescind_offer *)ctx->msg.payload;
+	rescind = (struct vmbus_channel_rescind_offer *)ctx->msg.u.payload;
 	rescind->header.msgtype = CHANNELMSG_RESCIND_CHANNELOFFER;
 	rescind->child_relid = channel->offermsg.child_relid;
 
 	INIT_WORK(&ctx->work, vmbus_onmessage_work);
 
-	queue_work(vmbus_connection.work_queue, &ctx->work);
+	queue_work_on(VMBUS_CONNECT_CPU,
+		      vmbus_connection.work_queue,
+		      &ctx->work);
 }
 #endif /* CONFIG_PM_SLEEP */
+
+/*
+ * Direct callback for channels using other deferred processing
+ */
+static void vmbus_channel_isr(struct vmbus_channel *channel)
+{
+	void (*callback_fn)(void *);
+
+	callback_fn = READ_ONCE(channel->onchannel_callback);
+	if (likely(callback_fn != NULL))
+		(*callback_fn)(channel->channel_callback_context);
+}
 
 /*
  * Schedule all channels with events pending
@@ -1238,7 +1212,6 @@ static void vmbus_chan_sched(struct hv_per_cpu_context *hv_cpu)
 		return;
 
 	for_each_set_bit(relid, recv_int_page, maxbits) {
-		void (*callback_fn)(void *context);
 		struct vmbus_channel *channel;
 
 		if (!sync_test_and_clear_bit(relid, recv_int_page))
@@ -1248,54 +1221,33 @@ static void vmbus_chan_sched(struct hv_per_cpu_context *hv_cpu)
 		if (relid == 0)
 			continue;
 
-		/*
-		 * Pairs with the kfree_rcu() in vmbus_chan_release().
-		 * Guarantees that the channel data structure doesn't
-		 * get freed while the channel pointer below is being
-		 * dereferenced.
-		 */
 		rcu_read_lock();
 
 		/* Find channel based on relid */
-		channel = relid2channel(relid);
-		if (channel == NULL)
-			goto sched_unlock_rcu;
+		list_for_each_entry_rcu(channel, &hv_cpu->chan_list, percpu_list) {
+			if (channel->offermsg.child_relid != relid)
+				continue;
 
-		if (channel->rescind)
-			goto sched_unlock_rcu;
+			if (channel->rescind)
+				continue;
 
-		/*
-		 * Make sure that the ring buffer data structure doesn't get
-		 * freed while we dereference the ring buffer pointer.  Test
-		 * for the channel's onchannel_callback being NULL within a
-		 * sched_lock critical section.  See also the inline comments
-		 * in vmbus_reset_channel_cb().
-		 */
-		spin_lock(&channel->sched_lock);
+			trace_vmbus_chan_sched(channel);
 
-		callback_fn = channel->onchannel_callback;
-		if (unlikely(callback_fn == NULL))
-			goto sched_unlock;
+			++channel->interrupts;
 
-		trace_vmbus_chan_sched(channel);
+			switch (channel->callback_mode) {
+			case HV_CALL_ISR:
+				vmbus_channel_isr(channel);
+				break;
 
-		++channel->interrupts;
-
-		switch (channel->callback_mode) {
-		case HV_CALL_ISR:
-			(*callback_fn)(channel->channel_callback_context);
-			break;
-
-		case HV_CALL_BATCHED:
-			hv_begin_read(&channel->inbound);
-			fallthrough;
-		case HV_CALL_DIRECT:
-			tasklet_schedule(&channel->callback_event);
+			case HV_CALL_BATCHED:
+				hv_begin_read(&channel->inbound);
+				/* fallthrough */
+			case HV_CALL_DIRECT:
+				tasklet_schedule(&channel->callback_event);
+			}
 		}
 
-sched_unlock:
-		spin_unlock(&channel->sched_lock);
-sched_unlock_rcu:
 		rcu_read_unlock();
 	}
 }
@@ -1351,7 +1303,7 @@ static void vmbus_isr(void)
 			tasklet_schedule(&hv_cpu->msg_dpc);
 	}
 
-	add_interrupt_randomness(hv_get_vector());
+	add_interrupt_randomness(HYPERVISOR_CALLBACK_VECTOR);
 }
 
 /*
@@ -1374,7 +1326,7 @@ static void hv_kmsg_dump(struct kmsg_dumper *dumper,
 	 * Write dump contents to the page. No need to synchronize; panic should
 	 * be single-threaded.
 	 */
-	kmsg_dump_get_buffer(dumper, false, hv_panic_page, HV_HYP_PAGE_SIZE,
+	kmsg_dump_get_buffer(dumper, true, hv_panic_page, PAGE_SIZE,
 			     &bytes_written);
 	if (bytes_written)
 		hyperv_report_panic_msg(panic_pa, bytes_written);
@@ -1424,6 +1376,7 @@ static int vmbus_bus_init(void)
 {
 	int ret;
 
+	/* Hypervisor initialization...setup hypercall page..etc */
 	ret = hv_init();
 	if (ret != 0) {
 		pr_err("Unable to initialize the hypervisor - 0x%x\n", ret);
@@ -1434,12 +1387,14 @@ static int vmbus_bus_init(void)
 	if (ret)
 		return ret;
 
-	ret = hv_setup_vmbus_irq(vmbus_irq, vmbus_isr);
-	if (ret)
-		goto err_setup;
+	hv_setup_vmbus_irq(vmbus_isr);
 
 	ret = hv_synic_alloc();
 	if (ret)
+		goto err_alloc;
+
+	ret = hv_stimer_alloc(VMBUS_MESSAGE_SINT);
+	if (ret < 0)
 		goto err_alloc;
 
 	/*
@@ -1475,7 +1430,7 @@ static int vmbus_bus_init(void)
 		 */
 		hv_get_crash_ctl(hyperv_crash_ctl);
 		if (hyperv_crash_ctl & HV_CRASH_CTL_CRASH_NOTIFY_MSG) {
-			hv_panic_page = (void *)hv_alloc_hyperv_zeroed_page();
+			hv_panic_page = (void *)get_zeroed_page(GFP_KERNEL);
 			if (hv_panic_page) {
 				ret = kmsg_dump_register(&hv_kmsg_dumper);
 				if (ret) {
@@ -1508,10 +1463,11 @@ static int vmbus_bus_init(void)
 err_connect:
 	cpuhp_remove_state(hyperv_cpuhp_online);
 err_cpuhp:
-	hv_synic_free();
+	hv_stimer_free();
 err_alloc:
+	hv_synic_free();
 	hv_remove_vmbus_irq();
-err_setup:
+
 	bus_unregister(&hv_bus);
 	unregister_sysctl_table(hv_ctl_table_hdr);
 	hv_ctl_table_hdr = NULL;
@@ -1614,24 +1570,8 @@ static ssize_t vmbus_chan_attr_show(struct kobject *kobj,
 	return attribute->show(chan, buf);
 }
 
-static ssize_t vmbus_chan_attr_store(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
-	const struct vmbus_chan_attribute *attribute
-		= container_of(attr, struct vmbus_chan_attribute, attr);
-	struct vmbus_channel *chan
-		= container_of(kobj, struct vmbus_channel, kobj);
-
-	if (!attribute->store)
-		return -EIO;
-
-	return attribute->store(chan, buf, count);
-}
-
 static const struct sysfs_ops vmbus_chan_sysfs_ops = {
 	.show = vmbus_chan_attr_show,
-	.store = vmbus_chan_attr_store,
 };
 
 static ssize_t out_mask_show(struct vmbus_channel *channel, char *buf)
@@ -1702,108 +1642,11 @@ static ssize_t write_avail_show(struct vmbus_channel *channel, char *buf)
 }
 static VMBUS_CHAN_ATTR_RO(write_avail);
 
-static ssize_t target_cpu_show(struct vmbus_channel *channel, char *buf)
+static ssize_t show_target_cpu(struct vmbus_channel *channel, char *buf)
 {
 	return sprintf(buf, "%u\n", channel->target_cpu);
 }
-static ssize_t target_cpu_store(struct vmbus_channel *channel,
-				const char *buf, size_t count)
-{
-	u32 target_cpu, origin_cpu;
-	ssize_t ret = count;
-
-	if (vmbus_proto_version < VERSION_WIN10_V4_1)
-		return -EIO;
-
-	if (sscanf(buf, "%uu", &target_cpu) != 1)
-		return -EIO;
-
-	/* Validate target_cpu for the cpumask_test_cpu() operation below. */
-	if (target_cpu >= nr_cpumask_bits)
-		return -EINVAL;
-
-	/* No CPUs should come up or down during this. */
-	cpus_read_lock();
-
-	if (!cpu_online(target_cpu)) {
-		cpus_read_unlock();
-		return -EINVAL;
-	}
-
-	/*
-	 * Synchronizes target_cpu_store() and channel closure:
-	 *
-	 * { Initially: state = CHANNEL_OPENED }
-	 *
-	 * CPU1				CPU2
-	 *
-	 * [target_cpu_store()]		[vmbus_disconnect_ring()]
-	 *
-	 * LOCK channel_mutex		LOCK channel_mutex
-	 * LOAD r1 = state		LOAD r2 = state
-	 * IF (r1 == CHANNEL_OPENED)	IF (r2 == CHANNEL_OPENED)
-	 *   SEND MODIFYCHANNEL		  STORE state = CHANNEL_OPEN
-	 *   [...]			  SEND CLOSECHANNEL
-	 * UNLOCK channel_mutex		UNLOCK channel_mutex
-	 *
-	 * Forbids: r1 == r2 == CHANNEL_OPENED (i.e., CPU1's LOCK precedes
-	 * 		CPU2's LOCK) && CPU2's SEND precedes CPU1's SEND
-	 *
-	 * Note.  The host processes the channel messages "sequentially", in
-	 * the order in which they are received on a per-partition basis.
-	 */
-	mutex_lock(&vmbus_connection.channel_mutex);
-
-	/*
-	 * Hyper-V will ignore MODIFYCHANNEL messages for "non-open" channels;
-	 * avoid sending the message and fail here for such channels.
-	 */
-	if (channel->state != CHANNEL_OPENED_STATE) {
-		ret = -EIO;
-		goto cpu_store_unlock;
-	}
-
-	origin_cpu = channel->target_cpu;
-	if (target_cpu == origin_cpu)
-		goto cpu_store_unlock;
-
-	if (vmbus_send_modifychannel(channel->offermsg.child_relid,
-				     hv_cpu_number_to_vp_number(target_cpu))) {
-		ret = -EIO;
-		goto cpu_store_unlock;
-	}
-
-	/*
-	 * Warning.  At this point, there is *no* guarantee that the host will
-	 * have successfully processed the vmbus_send_modifychannel() request.
-	 * See the header comment of vmbus_send_modifychannel() for more info.
-	 *
-	 * Lags in the processing of the above vmbus_send_modifychannel() can
-	 * result in missed interrupts if the "old" target CPU is taken offline
-	 * before Hyper-V starts sending interrupts to the "new" target CPU.
-	 * But apart from this offlining scenario, the code tolerates such
-	 * lags.  It will function correctly even if a channel interrupt comes
-	 * in on a CPU that is different from the channel target_cpu value.
-	 */
-
-	channel->target_cpu = target_cpu;
-
-	/* See init_vp_index(). */
-	if (hv_is_perf_channel(channel))
-		hv_update_allocated_cpus(origin_cpu, target_cpu);
-
-	/* Currently set only for storvsc channels. */
-	if (channel->change_target_cpu_callback) {
-		(*channel->change_target_cpu_callback)(channel,
-				origin_cpu, target_cpu);
-	}
-
-cpu_store_unlock:
-	mutex_unlock(&vmbus_connection.channel_mutex);
-	cpus_read_unlock();
-	return ret;
-}
-static VMBUS_CHAN_ATTR(cpu, 0644, target_cpu_show, target_cpu_store);
+static VMBUS_CHAN_ATTR(cpu, S_IRUGO, show_target_cpu, NULL);
 
 static ssize_t channel_pending_show(struct vmbus_channel *channel,
 				    char *buf)
@@ -1965,7 +1808,6 @@ int vmbus_add_channel_kobj(struct hv_device *dev, struct vmbus_channel *channel)
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(vmbus_device_unregister);
 
 /*
  * vmbus_remove_channel_attr_group - remove the channel's attribute group
@@ -2008,7 +1850,7 @@ int vmbus_device_register(struct hv_device *child_device_obj)
 	int ret;
 
 	dev_set_name(&child_device_obj->device, "%pUl",
-		     &child_device_obj->channel->offermsg.offer.if_instance);
+		     child_device_obj->channel->offermsg.offer.if_instance.b);
 
 	child_device_obj->device.bus = &hv_bus;
 	child_device_obj->device.parent = &hv_acpi_dev->dev;
@@ -2021,7 +1863,6 @@ int vmbus_device_register(struct hv_device *child_device_obj)
 	ret = device_register(&child_device_obj->device);
 	if (ret) {
 		pr_err("Unable to register child device\n");
-		put_device(&child_device_obj->device);
 		return ret;
 	}
 
@@ -2038,7 +1879,6 @@ int vmbus_device_register(struct hv_device *child_device_obj)
 		pr_err("Unable to register primary channeln");
 		goto err_kset_unregister;
 	}
-	hv_debug_add_dev_dir(child_device_obj);
 
 	return 0;
 
@@ -2081,7 +1921,6 @@ static acpi_status vmbus_walk_resources(struct acpi_resource *res, void *ctx)
 	struct resource *new_res;
 	struct resource **old_res = &hyperv_mmio;
 	struct resource **prev_res = NULL;
-	struct resource r;
 
 	switch (res->type) {
 
@@ -2100,23 +1939,6 @@ static acpi_status vmbus_walk_resources(struct acpi_resource *res, void *ctx)
 		end = res->data.address64.address.maximum;
 		break;
 
-	/*
-	 * The IRQ information is needed only on ARM64, which Hyper-V
-	 * sets up in the extended format. IRQ information is present
-	 * on x86/x64 in the non-extended format but it is not used by
-	 * Linux. So don't bother checking for the non-extended format.
-	 */
-	case ACPI_RESOURCE_TYPE_EXTENDED_IRQ:
-		if (!acpi_dev_resource_interrupt(res, 0, &r)) {
-			pr_err("Unable to parse Hyper-V ACPI interrupt\n");
-			return AE_ERROR;
-		}
-		/* ARM64 INTID for VMbus */
-		vmbus_interrupt = res->data.extended_irq.interrupts[0];
-		/* Linux IRQ number */
-		vmbus_irq = r.start;
-		return AE_OK;
-
 	default:
 		/* Unused resource type */
 		return AE_OK;
@@ -2134,8 +1956,8 @@ static acpi_status vmbus_walk_resources(struct acpi_resource *res, void *ctx)
 		return AE_NO_MEMORY;
 
 	/* If this range overlaps the virtual TPM, truncate it. */
-	if (end >= VTPM_BASE_ADDRESS && start < VTPM_BASE_ADDRESS)
-		end = VTPM_BASE_ADDRESS - 1;
+	if (end > VTPM_BASE_ADDRESS && start < VTPM_BASE_ADDRESS)
+		end = VTPM_BASE_ADDRESS;
 
 	new_res->name = "hyperv mmio";
 	new_res->flags = IORESOURCE_MEM;
@@ -2202,52 +2024,26 @@ static int vmbus_acpi_remove(struct acpi_device *device)
 
 static void vmbus_reserve_fb(void)
 {
-	resource_size_t start = 0, size;
-	resource_size_t low_mmio_base;
-
-	if (efi_enabled(EFI_BOOT)) {
-		/* Gen2 VM: get FB base from EFI framebuffer */
-		start = screen_info.lfb_base;
-		size = max_t(__u32, screen_info.lfb_size, 0x800000);
-
-		low_mmio_base = hyperv_mmio->start;
-		if (!low_mmio_base || upper_32_bits(low_mmio_base) ||
-		    (start && start < low_mmio_base)) {
-			pr_warn("Unexpected low mmio base %pa\n", &low_mmio_base);
-		} else {
-			/*
-			 * If the kdump/kexec or CVM kernel's lfb_base
-			 * is 0, fall back to the low mmio base.
-			 */
-			if (!start)
-				start = low_mmio_base;
-			/*
-			 * Reserve half of the space below 4GB for high
-			 * resolutions, but cap the reservation to 128MB.
-			 */
-			size = min((SZ_4G - start) / 2, SZ_128M);
-		}
-	} else {
-		/* Gen1 VM: get FB base from screen_info */
-		start = screen_info.lfb_base;
-		size = max_t(__u32, screen_info.lfb_size, 0x4000000);
-	}
-
-	if (!start) {
-		pr_warn("Unexpected framebuffer mmio base of zero\n");
-		return;
-	}
-
+	int size;
 	/*
 	 * Make a claim for the frame buffer in the resource tree under the
 	 * first node, which will be the one below 4GB.  The length seems to
 	 * be underreported, particularly in a Generation 1 VM.  So start out
 	 * reserving a larger area and make it smaller until it succeeds.
 	 */
-	for (; !fb_mmio && (size >= 0x100000); size >>= 1)
-		fb_mmio = __request_region(hyperv_mmio, start, size, fb_mmio_name, 0);
 
-	pr_info("hv_mmio=%pR,%pR fb=%pR\n", hyperv_mmio, hyperv_mmio->sibling, fb_mmio);
+	if (screen_info.lfb_base) {
+		if (efi_enabled(EFI_BOOT))
+			size = max_t(__u32, screen_info.lfb_size, 0x800000);
+		else
+			size = max_t(__u32, screen_info.lfb_size, 0x4000000);
+
+		for (; !fb_mmio && (size >= 0x100000); size >>= 1) {
+			fb_mmio = __request_region(hyperv_mmio,
+						   screen_info.lfb_base, size,
+						   fb_mmio_name, 0);
+		}
+	}
 }
 
 /**
@@ -2279,12 +2075,12 @@ int vmbus_allocate_mmio(struct resource **new, struct hv_device *device_obj,
 			bool fb_overlap_ok)
 {
 	struct resource *iter, *shadow;
-	resource_size_t range_min, range_max, start, end;
+	resource_size_t range_min, range_max, start;
 	const char *dev_n = dev_name(&device_obj->device);
 	int retval;
 
 	retval = -ENXIO;
-	mutex_lock(&hyperv_mmio_lock);
+	down(&hyperv_mmio_lock);
 
 	/*
 	 * If overlaps with frame buffers are allowed, then first attempt to
@@ -2314,14 +2110,6 @@ int vmbus_allocate_mmio(struct resource **new, struct hv_device *device_obj,
 		range_max = iter->end;
 		start = (range_min + align - 1) & ~(align - 1);
 		for (; start + size - 1 <= range_max; start += align) {
-			end = start + size - 1;
-
-			/* Skip the whole fb_mmio region if not fb_overlap_ok */
-			if (!fb_overlap_ok && fb_mmio &&
-			    (((start >= fb_mmio->start) && (start <= fb_mmio->end)) ||
-			     ((end >= fb_mmio->start) && (end <= fb_mmio->end))))
-				continue;
-
 			shadow = __request_region(iter, start, size, NULL,
 						  IORESOURCE_BUSY);
 			if (!shadow)
@@ -2339,7 +2127,7 @@ int vmbus_allocate_mmio(struct resource **new, struct hv_device *device_obj,
 	}
 
 exit:
-	mutex_unlock(&hyperv_mmio_lock);
+	up(&hyperv_mmio_lock);
 	return retval;
 }
 EXPORT_SYMBOL_GPL(vmbus_allocate_mmio);
@@ -2356,28 +2144,15 @@ void vmbus_free_mmio(resource_size_t start, resource_size_t size)
 {
 	struct resource *iter;
 
-	mutex_lock(&hyperv_mmio_lock);
-
-	/*
-	 * If all bytes of the MMIO range to be released are within the
-	 * special case fb_mmio shadow region, skip releasing the shadow
-	 * region since no corresponding __request_region() was done
-	 * in vmbus_allocate_mmio().
-	 */
-	if (fb_mmio && start >= fb_mmio->start &&
-	    (start + size - 1 <= fb_mmio->end))
-		goto skip_shadow_release;
-
+	down(&hyperv_mmio_lock);
 	for (iter = hyperv_mmio; iter; iter = iter->sibling) {
 		if ((iter->start >= start + size) || (iter->end <= start))
 			continue;
 
 		__release_region(iter, start, size);
 	}
-
-skip_shadow_release:
 	release_mem_region(start, size);
-	mutex_unlock(&hyperv_mmio_lock);
+	up(&hyperv_mmio_lock);
 
 }
 EXPORT_SYMBOL_GPL(vmbus_free_mmio);
@@ -2423,6 +2198,7 @@ acpi_walk_err:
 static int vmbus_bus_suspend(struct device *dev)
 {
 	struct vmbus_channel *channel, *sc;
+	unsigned long flags;
 
 	while (atomic_read(&vmbus_connection.offer_in_progress) != 0) {
 		/*
@@ -2467,12 +2243,9 @@ static int vmbus_bus_suspend(struct device *dev)
 
 	list_for_each_entry(channel, &vmbus_connection.chn_list, listentry) {
 		/*
-		 * Remove the channel from the array of channels and invalidate
-		 * the channel's relid.  Upon resume, vmbus_onoffer() will fix
-		 * up the relid (and other fields, if necessary) and add the
-		 * channel back to the array.
+		 * Invalidate the field. Upon resume, vmbus_onoffer() will fix
+		 * up the field, and the other fields (if necessary).
 		 */
-		vmbus_channel_unmap_relid(channel);
 		channel->offermsg.child_relid = INVALID_RELID;
 
 		if (is_hvsock_channel(channel)) {
@@ -2483,10 +2256,12 @@ static int vmbus_bus_suspend(struct device *dev)
 			continue;
 		}
 
+		spin_lock_irqsave(&channel->lock, flags);
 		list_for_each_entry(sc, &channel->sc_list, sc_list) {
 			pr_err("Sub-channel not deleted!\n");
 			WARN_ON_ONCE(1);
 		}
+		spin_unlock_irqrestore(&channel->lock, flags);
 
 		atomic_inc(&vmbus_connection.nr_chan_fixup_on_resume);
 	}
@@ -2511,7 +2286,8 @@ static int vmbus_bus_resume(struct device *dev)
 	 * We only use the 'vmbus_proto_version', which was in use before
 	 * hibernation, to re-negotiate with the host.
 	 */
-	if (!vmbus_proto_version) {
+	if (vmbus_proto_version == VERSION_INVAL ||
+	    vmbus_proto_version == 0) {
 		pr_err("Invalid proto version = 0x%x\n", vmbus_proto_version);
 		return -EINVAL;
 	}
@@ -2594,6 +2370,7 @@ static void hv_kexec_handler(void)
 	/* Make sure conn_state is set as hv_synic_cleanup checks for it */
 	mb();
 	cpuhp_remove_state(hyperv_cpuhp_online);
+	hyperv_cleanup();
 };
 
 static void hv_crash_handler(struct pt_regs *regs)
@@ -2609,28 +2386,26 @@ static void hv_crash_handler(struct pt_regs *regs)
 	cpu = smp_processor_id();
 	hv_stimer_cleanup(cpu);
 	hv_synic_disable_regs(cpu);
+	hyperv_cleanup();
 };
 
 static int hv_synic_suspend(void)
 {
 	/*
-	 * When we reach here, all the non-boot CPUs have been offlined.
-	 * If we're in a legacy configuration where stimer Direct Mode is
-	 * not enabled, the stimers on the non-boot CPUs have been unbound
-	 * in hv_synic_cleanup() -> hv_stimer_legacy_cleanup() ->
+	 * When we reach here, all the non-boot CPUs have been offlined, and
+	 * the stimers on them have been unbound in hv_synic_cleanup() ->
 	 * hv_stimer_cleanup() -> clockevents_unbind_device().
 	 *
-	 * hv_synic_suspend() only runs on CPU0 with interrupts disabled.
-	 * Here we do not call hv_stimer_legacy_cleanup() on CPU0 because:
-	 * 1) it's unnecessary as interrupts remain disabled between
-	 * syscore_suspend() and syscore_resume(): see create_image() and
-	 * resume_target_kernel()
+	 * hv_synic_suspend() only runs on CPU0 with interrupts disabled. Here
+	 * we do not unbind the stimer on CPU0 because: 1) it's unnecessary
+	 * because the interrupts remain disabled between syscore_suspend()
+	 * and syscore_resume(): see create_image() and resume_target_kernel();
 	 * 2) the stimer on CPU0 is automatically disabled later by
 	 * syscore_suspend() -> timekeeping_suspend() -> tick_suspend() -> ...
-	 * -> clockevents_shutdown() -> ... -> hv_ce_shutdown()
-	 * 3) a warning would be triggered if we call
-	 * clockevents_unbind_device(), which may sleep, in an
-	 * interrupts-disabled context.
+	 * -> clockevents_shutdown() -> ... -> hv_ce_shutdown(); 3) a warning
+	 * would be triggered if we call clockevents_unbind_device(), which
+	 * may sleep, in an interrupts-disabled context. So, we intentionally
+	 * don't call hv_stimer_cleanup(0) here.
 	 */
 
 	hv_synic_disable_regs(0);
@@ -2677,7 +2452,6 @@ static int __init hv_acpi_init(void)
 		ret = -ETIMEDOUT;
 		goto cleanup;
 	}
-	hv_debug_init();
 
 	ret = vmbus_bus_init();
 	if (ret)
@@ -2714,10 +2488,7 @@ static void __exit vmbus_exit(void)
 
 		tasklet_kill(&hv_cpu->msg_dpc);
 	}
-	hv_debug_rm_all_dir();
-
 	vmbus_free_channels();
-	kfree(vmbus_connection.channels);
 
 	if (ms_hyperv.misc_features & HV_FEATURE_GUEST_CRASH_MSR_AVAILABLE) {
 		kmsg_dump_unregister(&hv_kmsg_dumper);

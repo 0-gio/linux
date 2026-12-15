@@ -214,11 +214,6 @@ static struct uvc_format_desc uvc_fmts[] = {
 		.guid		= UVC_GUID_FORMAT_CNF4,
 		.fcc		= V4L2_PIX_FMT_CNF4,
 	},
-	{
-		.name		= "HEVC",
-		.guid		= UVC_GUID_FORMAT_HEVC,
-		.fcc		= V4L2_PIX_FMT_HEVC,
-	},
 };
 
 /* ------------------------------------------------------------------------
@@ -253,10 +248,10 @@ static struct uvc_format_desc *uvc_format_by_guid(const u8 guid[16])
 	return NULL;
 }
 
-static enum v4l2_colorspace uvc_colorspace(const u8 primaries)
+static u32 uvc_colorspace(const u8 primaries)
 {
-	static const enum v4l2_colorspace colorprimaries[] = {
-		V4L2_COLORSPACE_DEFAULT,  /* Unspecified */
+	static const u8 colorprimaries[] = {
+		0,
 		V4L2_COLORSPACE_SRGB,
 		V4L2_COLORSPACE_470_SYSTEM_M,
 		V4L2_COLORSPACE_470_SYSTEM_BG,
@@ -267,61 +262,7 @@ static enum v4l2_colorspace uvc_colorspace(const u8 primaries)
 	if (primaries < ARRAY_SIZE(colorprimaries))
 		return colorprimaries[primaries];
 
-	return V4L2_COLORSPACE_DEFAULT;  /* Reserved */
-}
-
-static enum v4l2_xfer_func uvc_xfer_func(const u8 transfer_characteristics)
-{
-	/*
-	 * V4L2 does not currently have definitions for all possible values of
-	 * UVC transfer characteristics. If v4l2_xfer_func is extended with new
-	 * values, the mapping below should be updated.
-	 *
-	 * Substitutions are taken from the mapping given for
-	 * V4L2_XFER_FUNC_DEFAULT documented in videodev2.h.
-	 */
-	static const enum v4l2_xfer_func xfer_funcs[] = {
-		V4L2_XFER_FUNC_DEFAULT,    /* Unspecified */
-		V4L2_XFER_FUNC_709,
-		V4L2_XFER_FUNC_709,        /* Substitution for BT.470-2 M */
-		V4L2_XFER_FUNC_709,        /* Substitution for BT.470-2 B, G */
-		V4L2_XFER_FUNC_709,        /* Substitution for SMPTE 170M */
-		V4L2_XFER_FUNC_SMPTE240M,
-		V4L2_XFER_FUNC_NONE,
-		V4L2_XFER_FUNC_SRGB,
-	};
-
-	if (transfer_characteristics < ARRAY_SIZE(xfer_funcs))
-		return xfer_funcs[transfer_characteristics];
-
-	return V4L2_XFER_FUNC_DEFAULT;  /* Reserved */
-}
-
-static enum v4l2_ycbcr_encoding uvc_ycbcr_enc(const u8 matrix_coefficients)
-{
-	/*
-	 * V4L2 does not currently have definitions for all possible values of
-	 * UVC matrix coefficients. If v4l2_ycbcr_encoding is extended with new
-	 * values, the mapping below should be updated.
-	 *
-	 * Substitutions are taken from the mapping given for
-	 * V4L2_YCBCR_ENC_DEFAULT documented in videodev2.h.
-	 *
-	 * FCC is assumed to be close enough to 601.
-	 */
-	static const enum v4l2_ycbcr_encoding ycbcr_encs[] = {
-		V4L2_YCBCR_ENC_DEFAULT,  /* Unspecified */
-		V4L2_YCBCR_ENC_709,
-		V4L2_YCBCR_ENC_601,      /* Substitution for FCC */
-		V4L2_YCBCR_ENC_601,      /* Substitution for BT.470-2 B, G */
-		V4L2_YCBCR_ENC_601,
-		V4L2_YCBCR_ENC_SMPTE240M,
-	};
-
-	if (matrix_coefficients < ARRAY_SIZE(ycbcr_encs))
-		return ycbcr_encs[matrix_coefficients];
-
-	return V4L2_YCBCR_ENC_DEFAULT;  /* Reserved */
+	return 0;
 }
 
 /* Simplify a fraction using a simple continued fraction decomposition. The
@@ -343,7 +284,7 @@ void uvc_simplify_fraction(u32 *numerator, u32 *denominator,
 		return;
 
 	/* Convert the fraction to a simple continued fraction. See
-	 * https://mathforum.org/dr.math/faq/faq.fractions.html
+	 * http://mathforum.org/dr.math/faq/faq.fractions.html
 	 * Stop if the current term is bigger than or equal to the given
 	 * threshold.
 	 */
@@ -511,9 +452,6 @@ static int uvc_parse_format(struct uvc_device *dev,
 	unsigned int i, n;
 	u8 ftype;
 
-	if (buflen < 4)
-		return -EINVAL;
-
 	format->type = buffer[2];
 	format->index = buffer[3];
 
@@ -664,7 +602,7 @@ static int uvc_parse_format(struct uvc_device *dev,
 	/* Parse the frame descriptors. Only uncompressed, MJPEG and frame
 	 * based formats have frame descriptors.
 	 */
-	while (ftype && buflen > 2 && buffer[1] == USB_DT_CS_INTERFACE &&
+	while (buflen > 2 && buffer[1] == USB_DT_CS_INTERFACE &&
 	       buffer[2] == ftype) {
 		frame = &format->frame[format->nframes];
 		if (ftype != UVC_VS_FRAME_FRAME_BASED)
@@ -766,8 +704,6 @@ static int uvc_parse_format(struct uvc_device *dev,
 		}
 
 		format->colorspace = uvc_colorspace(buffer[3]);
-		format->xfer_func = uvc_xfer_func(buffer[4]);
-		format->ycbcr_enc = uvc_ycbcr_enc(buffer[5]);
 
 		buflen -= buffer[0];
 		buffer += buffer[0];
@@ -951,26 +887,16 @@ static int uvc_parse_streaming(struct uvc_device *dev,
 		goto error;
 	}
 
-	/*
-	 * Allocate memory for the formats, the frames and the intervals,
-	 * plus any required padding to guarantee that everything has the
-	 * correct alignment.
-	 */
-	size = nformats * sizeof(*format);
-	size = ALIGN(size, __alignof__(*frame)) + nframes * sizeof(*frame);
-	size = ALIGN(size, __alignof__(*interval))
+	size = nformats * sizeof(*format) + nframes * sizeof(*frame)
 	     + nintervals * sizeof(*interval);
-
 	format = kzalloc(size, GFP_KERNEL);
-	if (!format) {
+	if (format == NULL) {
 		ret = -ENOMEM;
 		goto error;
 	}
 
-	frame = (void *)format + nformats * sizeof(*format);
-	frame = PTR_ALIGN(frame, __alignof__(*frame));
-	interval = (void *)frame + nframes * sizeof(*frame);
-	interval = PTR_ALIGN(interval, __alignof__(*interval));
+	frame = (struct uvc_frame *)&format[nformats];
+	interval = (u32 *)&frame[nframes];
 
 	streaming->format = format;
 	streaming->nformats = nformats;
@@ -1032,7 +958,7 @@ error:
 	return ret;
 }
 
-static struct uvc_entity *uvc_alloc_entity(u16 type, u16 id,
+static struct uvc_entity *uvc_alloc_entity(u16 type, u8 id,
 		unsigned int num_pads, unsigned int extra_size)
 {
 	struct uvc_entity *entity;
@@ -1134,8 +1060,10 @@ static int uvc_parse_vendor_control(struct uvc_device *dev,
 					       + n;
 		memcpy(unit->extension.bmControls, &buffer[23+p], 2*n);
 
-		if (buffer[24+p+2*n] == 0 ||
-		    usb_string(udev, buffer[24+p+2*n], unit->name, sizeof(unit->name)) < 0)
+		if (buffer[24+p+2*n] != 0)
+			usb_string(udev, buffer[24+p+2*n], unit->name,
+				   sizeof(unit->name));
+		else
 			sprintf(unit->name, "Extension %u", buffer[3]);
 
 		list_add_tail(&unit->list, &dev->entities);
@@ -1260,15 +1188,15 @@ static int uvc_parse_standard_control(struct uvc_device *dev,
 			memcpy(term->media.bmTransportModes, &buffer[10+n], p);
 		}
 
-		if (buffer[7] == 0 ||
-		    usb_string(udev, buffer[7], term->name, sizeof(term->name)) < 0) {
-			if (UVC_ENTITY_TYPE(term) == UVC_ITT_CAMERA)
-				sprintf(term->name, "Camera %u", buffer[3]);
-			if (UVC_ENTITY_TYPE(term) == UVC_ITT_MEDIA_TRANSPORT_INPUT)
-				sprintf(term->name, "Media %u", buffer[3]);
-			else
-				sprintf(term->name, "Input %u", buffer[3]);
-		}
+		if (buffer[7] != 0)
+			usb_string(udev, buffer[7], term->name,
+				   sizeof(term->name));
+		else if (UVC_ENTITY_TYPE(term) == UVC_ITT_CAMERA)
+			sprintf(term->name, "Camera %u", buffer[3]);
+		else if (UVC_ENTITY_TYPE(term) == UVC_ITT_MEDIA_TRANSPORT_INPUT)
+			sprintf(term->name, "Media %u", buffer[3]);
+		else
+			sprintf(term->name, "Input %u", buffer[3]);
 
 		list_add_tail(&term->list, &dev->entities);
 		break;
@@ -1300,8 +1228,10 @@ static int uvc_parse_standard_control(struct uvc_device *dev,
 
 		memcpy(term->baSourceID, &buffer[7], 1);
 
-		if (buffer[8] == 0 ||
-		    usb_string(udev, buffer[8], term->name, sizeof(term->name)) < 0)
+		if (buffer[8] != 0)
+			usb_string(udev, buffer[8], term->name,
+				   sizeof(term->name));
+		else
 			sprintf(term->name, "Output %u", buffer[3]);
 
 		list_add_tail(&term->list, &dev->entities);
@@ -1323,8 +1253,10 @@ static int uvc_parse_standard_control(struct uvc_device *dev,
 
 		memcpy(unit->baSourceID, &buffer[5], p);
 
-		if (buffer[5+p] == 0 ||
-		    usb_string(udev, buffer[5+p], unit->name, sizeof(unit->name)) < 0)
+		if (buffer[5+p] != 0)
+			usb_string(udev, buffer[5+p], unit->name,
+				   sizeof(unit->name));
+		else
 			sprintf(unit->name, "Selector %u", buffer[3]);
 
 		list_add_tail(&unit->list, &dev->entities);
@@ -1354,8 +1286,10 @@ static int uvc_parse_standard_control(struct uvc_device *dev,
 		if (dev->uvc_version >= 0x0110)
 			unit->processing.bmVideoStandards = buffer[9+n];
 
-		if (buffer[8+n] == 0 ||
-		    usb_string(udev, buffer[8+n], unit->name, sizeof(unit->name)) < 0)
+		if (buffer[8+n] != 0)
+			usb_string(udev, buffer[8+n], unit->name,
+				   sizeof(unit->name));
+		else
 			sprintf(unit->name, "Processing %u", buffer[3]);
 
 		list_add_tail(&unit->list, &dev->entities);
@@ -1383,8 +1317,10 @@ static int uvc_parse_standard_control(struct uvc_device *dev,
 		unit->extension.bmControls = (u8 *)unit + sizeof(*unit);
 		memcpy(unit->extension.bmControls, &buffer[23+p], n);
 
-		if (buffer[23+p+n] == 0 ||
-		    usb_string(udev, buffer[23+p+n], unit->name, sizeof(unit->name)) < 0)
+		if (buffer[23+p+n] != 0)
+			usb_string(udev, buffer[23+p+n], unit->name,
+				   sizeof(unit->name));
+		else
 			sprintf(unit->name, "Extension %u", buffer[3]);
 
 		list_add_tail(&unit->list, &dev->entities);
@@ -1591,31 +1527,6 @@ static int uvc_scan_chain_forward(struct uvc_video_chain *chain,
 				return -EINVAL;
 			}
 
-			/*
-			 * Some devices reference an output terminal as the
-			 * source of extension units. This is incorrect, as
-			 * output terminals only have an input pin, and thus
-			 * can't be connected to any entity in the forward
-			 * direction. The resulting topology would cause issues
-			 * when registering the media controller graph. To
-			 * avoid this problem, connect the extension unit to
-			 * the source of the output terminal instead.
-			 */
-			if (UVC_ENTITY_IS_OTERM(entity)) {
-				struct uvc_entity *source;
-
-				source = uvc_entity_by_id(chain->dev,
-							  entity->baSourceID[0]);
-				if (!source) {
-					uvc_trace(UVC_TRACE_DESCR,
-						"Can't connect extension unit %u in chain\n",
-						forward->id);
-					break;
-				}
-
-				forward->baSourceID[0] = source->id;
-			}
-
 			list_add_tail(&forward->chain, &chain->entities);
 			if (uvc_trace_param & UVC_TRACE_PROBE) {
 				if (!found)
@@ -1634,13 +1545,6 @@ static int uvc_scan_chain_forward(struct uvc_video_chain *chain,
 				uvc_trace(UVC_TRACE_DESCR, "Unsupported input "
 					"terminal %u.\n", forward->id);
 				return -EINVAL;
-			}
-
-			if (UVC_ENTITY_IS_OTERM(entity)) {
-				uvc_trace(UVC_TRACE_DESCR,
-					"Unsupported connection between output terminals %u and %u\n",
-					entity->id, forward->id);
-				break;
 			}
 
 			list_add_tail(&forward->chain, &chain->entities);
@@ -2041,41 +1945,11 @@ static void uvc_unregister_video(struct uvc_device *dev)
 	struct uvc_streaming *stream;
 
 	list_for_each_entry(stream, &dev->streams, list) {
-		/* Nothing to do here, continue. */
 		if (!video_is_registered(&stream->vdev))
 			continue;
 
-		/*
-		 * For stream->vdev we follow the same logic as:
-		 * vb2_video_unregister_device().
-		 */
-
-		/* 1. Take a reference to vdev */
-		get_device(&stream->vdev.dev);
-
-		/* 2. Ensure that no new ioctls can be called. */
 		video_unregister_device(&stream->vdev);
-
-		/* 3. Wait for old ioctls to finish. */
-		mutex_lock(&stream->mutex);
-
-		/* 4. Stop streaming. */
-		uvc_queue_release(&stream->queue);
-
-		mutex_unlock(&stream->mutex);
-
-		put_device(&stream->vdev.dev);
-
-		/*
-		 * For stream->meta.vdev we can directly call:
-		 * vb2_video_unregister_device().
-		 */
-		vb2_video_unregister_device(&stream->meta.vdev);
-
-		/*
-		 * Now both vdevs are not streaming and all the ioctls will
-		 * return -ENODEV.
-		 */
+		video_unregister_device(&stream->meta.vdev);
 
 		uvc_debugfs_cleanup_stream(stream);
 	}
@@ -2143,7 +2017,7 @@ int uvc_register_video_device(struct uvc_device *dev,
 	 */
 	video_set_drvdata(vdev, stream);
 
-	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+	ret = video_register_device(vdev, VFL_TYPE_GRABBER, -1);
 	if (ret < 0) {
 		uvc_printk(KERN_ERR, "Failed to register %s device (%d).\n",
 			   v4l2_type_names[type], ret);
@@ -2551,8 +2425,6 @@ static const struct uvc_device_info uvc_quirk_force_y8 = {
  * The Logitech cameras listed below have their interface class set to
  * VENDOR_SPEC because they don't announce themselves as UVC devices, even
  * though they are compliant.
- *
- * Sort these by vendor/product ID.
  */
 static const struct usb_device_id uvc_ids[] = {
 	/* LogiLink Wireless Webcam */
@@ -2600,24 +2472,6 @@ static const struct usb_device_id uvc_ids[] = {
 	  .bInterfaceSubClass	= 1,
 	  .bInterfaceProtocol	= 0,
 	  .driver_info		= (kernel_ulong_t)&uvc_quirk_probe_minmax },
-	/* Logitech, Webcam C910 */
-	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
-				| USB_DEVICE_ID_MATCH_INT_INFO,
-	  .idVendor		= 0x046d,
-	  .idProduct		= 0x0821,
-	  .bInterfaceClass	= USB_CLASS_VIDEO,
-	  .bInterfaceSubClass	= 1,
-	  .bInterfaceProtocol	= 0,
-	  .driver_info		= UVC_INFO_QUIRK(UVC_QUIRK_WAKE_AUTOSUSPEND)},
-	/* Logitech, Webcam B910 */
-	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
-				| USB_DEVICE_ID_MATCH_INT_INFO,
-	  .idVendor		= 0x046d,
-	  .idProduct		= 0x0823,
-	  .bInterfaceClass	= USB_CLASS_VIDEO,
-	  .bInterfaceSubClass	= 1,
-	  .bInterfaceProtocol	= 0,
-	  .driver_info		= UVC_INFO_QUIRK(UVC_QUIRK_WAKE_AUTOSUSPEND)},
 	/* Logitech Quickcam Fusion */
 	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
 				| USB_DEVICE_ID_MATCH_INT_INFO,
@@ -3021,15 +2875,6 @@ static const struct usb_device_id uvc_ids[] = {
 	  .bInterfaceProtocol	= 0,
 	  .driver_info		= UVC_INFO_QUIRK(UVC_QUIRK_PROBE_MINMAX
 					| UVC_QUIRK_IGNORE_SELECTOR_UNIT) },
-	/* NXP Semiconductors IR VIDEO */
-	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
-				| USB_DEVICE_ID_MATCH_INT_INFO,
-	  .idVendor		= 0x1fc9,
-	  .idProduct		= 0x009b,
-	  .bInterfaceClass	= USB_CLASS_VIDEO,
-	  .bInterfaceSubClass	= 1,
-	  .bInterfaceProtocol	= 0,
-	  .driver_info		= (kernel_ulong_t)&uvc_quirk_probe_minmax },
 	/* Oculus VR Positional Tracker DK2 */
 	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
 				| USB_DEVICE_ID_MATCH_INT_INFO,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- *  HIDPP protocol for Logitech receivers
+ *  HIDPP protocol for Logitech Unifying receivers
  *
  *  Copyright (c) 2011 Logitech (c)
  *  Copyright (c) 2012-2013 Google (c)
@@ -31,6 +31,11 @@ MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Benjamin Tissoires <benjamin.tissoires@gmail.com>");
 MODULE_AUTHOR("Nestor Lopez Casado <nlopezcasad@logitech.com>");
 
+static bool disable_raw_mode;
+module_param(disable_raw_mode, bool, 0644);
+MODULE_PARM_DESC(disable_raw_mode,
+	"Disable Raw mode reporting for touchpads and keep firmware gestures.");
+
 static bool disable_tap_to_click;
 module_param(disable_tap_to_click, bool, 0644);
 MODULE_PARM_DESC(disable_tap_to_click,
@@ -43,10 +48,6 @@ MODULE_PARM_DESC(disable_tap_to_click,
 #define HIDPP_REPORT_SHORT_LENGTH		7
 #define HIDPP_REPORT_LONG_LENGTH		20
 #define HIDPP_REPORT_VERY_LONG_MAX_LENGTH	64
-
-#define HIDPP_REPORT_SHORT_SUPPORTED		BIT(0)
-#define HIDPP_REPORT_LONG_SUPPORTED		BIT(1)
-#define HIDPP_REPORT_VERY_LONG_SUPPORTED	BIT(2)
 
 #define HIDPP_SUB_ID_CONSUMER_VENDOR_KEYS	0x03
 #define HIDPP_SUB_ID_ROLLER			0x05
@@ -61,7 +62,7 @@ MODULE_PARM_DESC(disable_tap_to_click,
 /* bits 2..20 are reserved for classes */
 /* #define HIDPP_QUIRK_CONNECT_EVENTS		BIT(21) disabled */
 #define HIDPP_QUIRK_WTP_PHYSICAL_BUTTONS	BIT(22)
-#define HIDPP_QUIRK_DELAYED_INIT		BIT(23)
+#define HIDPP_QUIRK_NO_HIDINPUT			BIT(23)
 #define HIDPP_QUIRK_FORCE_OUTPUT_REPORTS	BIT(24)
 #define HIDPP_QUIRK_UNIFYING			BIT(25)
 #define HIDPP_QUIRK_HI_RES_SCROLL_1P0		BIT(26)
@@ -80,11 +81,12 @@ MODULE_PARM_DESC(disable_tap_to_click,
 					 HIDPP_QUIRK_HI_RES_SCROLL_X2120 | \
 					 HIDPP_QUIRK_HI_RES_SCROLL_X2121)
 
+#define HIDPP_QUIRK_DELAYED_INIT		HIDPP_QUIRK_NO_HIDINPUT
+
 #define HIDPP_CAPABILITY_HIDPP10_BATTERY	BIT(0)
 #define HIDPP_CAPABILITY_HIDPP20_BATTERY	BIT(1)
 #define HIDPP_CAPABILITY_BATTERY_MILEAGE	BIT(2)
 #define HIDPP_CAPABILITY_BATTERY_LEVEL_STATUS	BIT(3)
-#define HIDPP_CAPABILITY_BATTERY_VOLTAGE	BIT(4)
 
 #define lg_map_key_clear(c)  hid_map_usage_clear(hi, usage, bit, max, EV_KEY, (c))
 
@@ -135,21 +137,19 @@ struct hidpp_report {
 struct hidpp_battery {
 	u8 feature_index;
 	u8 solar_feature_index;
-	u8 voltage_feature_index;
 	struct power_supply_desc desc;
 	struct power_supply *ps;
 	char name[64];
 	int status;
 	int capacity;
 	int level;
-	int voltage;
-	int charge_type;
 	bool online;
 };
 
 /**
  * struct hidpp_scroll_counter - Utility class for processing high-resolution
  *                             scroll events.
+ * @dev: the input device for which events should be reported.
  * @wheel_multiplier: the scalar multiplier to be applied to each wheel event
  * @remainder: counts the number of high-resolution units moved since the last
  *             low-resolution event (REL_WHEEL or REL_HWHEEL) was sent. Should
@@ -185,12 +185,9 @@ struct hidpp_device {
 
 	unsigned long quirks;
 	unsigned long capabilities;
-	u8 supported_reports;
 
 	struct hidpp_battery battery;
 	struct hidpp_scroll_counter vertical_wheel_counter;
-
-	u8 wireless_feature_index;
 };
 
 /* HID++ 1.0 error codes */
@@ -345,11 +342,6 @@ static int hidpp_send_rap_command_sync(struct hidpp_device *hidpp_dev,
 	struct hidpp_report *message;
 	int ret, max_count;
 
-	/* Send as long report if short reports are not supported. */
-	if (report_id == REPORT_ID_HIDPP_SHORT &&
-	    !(hidpp_dev->supported_reports & HIDPP_REPORT_SHORT_SUPPORTED))
-		report_id = REPORT_ID_HIDPP_LONG;
-
 	switch (report_id) {
 	case REPORT_ID_HIDPP_SHORT:
 		max_count = HIDPP_REPORT_SHORT_LENGTH - 4;
@@ -403,13 +395,10 @@ static inline bool hidpp_match_error(struct hidpp_report *question,
 	    (answer->fap.params[0] == question->fap.funcindex_clientid);
 }
 
-static inline bool hidpp_report_is_connect_event(struct hidpp_device *hidpp,
-		struct hidpp_report *report)
+static inline bool hidpp_report_is_connect_event(struct hidpp_report *report)
 {
-	return (hidpp->wireless_feature_index &&
-		(report->fap.feature_index == hidpp->wireless_feature_index)) ||
-		((report->report_id == REPORT_ID_HIDPP_SHORT) &&
-		(report->rap.sub_id == 0x41));
+	return (report->report_id == REPORT_ID_HIDPP_SHORT) &&
+		(report->rap.sub_id == 0x41);
 }
 
 /**
@@ -820,7 +809,8 @@ static int hidpp_unifying_init(struct hidpp_device *hidpp)
 	if (ret)
 		return ret;
 
-	snprintf(hdev->uniq, sizeof(hdev->uniq), "%4phD", &serial);
+	snprintf(hdev->uniq, sizeof(hdev->uniq), "%04x-%4phD",
+		 hdev->product, &serial);
 	dbg_hid("HID++ Unifying: Got serial: %s\n", hdev->uniq);
 
 	name = hidpp_unifying_get_name(hidpp);
@@ -910,54 +900,6 @@ static int hidpp_root_get_protocol_version(struct hidpp_device *hidpp)
 print_version:
 	hid_info(hidpp->hid_dev, "HID++ %u.%u device connected.\n",
 		 hidpp->protocol_major, hidpp->protocol_minor);
-	return 0;
-}
-
-/* -------------------------------------------------------------------------- */
-/* 0x0003: Device Information                                                 */
-/* -------------------------------------------------------------------------- */
-
-#define HIDPP_PAGE_DEVICE_INFORMATION			0x0003
-
-#define CMD_GET_DEVICE_INFO				0x00
-
-static int hidpp_get_serial(struct hidpp_device *hidpp, u32 *serial)
-{
-	struct hidpp_report response;
-	u8 feature_type;
-	u8 feature_index;
-	int ret;
-
-	ret = hidpp_root_get_feature(hidpp, HIDPP_PAGE_DEVICE_INFORMATION,
-				     &feature_index,
-				     &feature_type);
-	if (ret)
-		return ret;
-
-	ret = hidpp_send_fap_command_sync(hidpp, feature_index,
-					  CMD_GET_DEVICE_INFO,
-					  NULL, 0, &response);
-	if (ret)
-		return ret;
-
-	/* See hidpp_unifying_get_serial() */
-	*serial = *((u32 *)&response.rap.params[1]);
-	return 0;
-}
-
-static int hidpp_serial_init(struct hidpp_device *hidpp)
-{
-	struct hid_device *hdev = hidpp->hid_dev;
-	u32 serial;
-	int ret;
-
-	ret = hidpp_get_serial(hidpp, &serial);
-	if (ret)
-		return ret;
-
-	snprintf(hdev->uniq, sizeof(hdev->uniq), "%4phD", &serial);
-	dbg_hid("HID++ DeviceInformation: Got serial: %s\n", hdev->uniq);
-
 	return 0;
 }
 
@@ -1282,144 +1224,6 @@ static int hidpp20_battery_event(struct hidpp_device *hidpp,
 	return 0;
 }
 
-/* -------------------------------------------------------------------------- */
-/* 0x1001: Battery voltage                                                    */
-/* -------------------------------------------------------------------------- */
-
-#define HIDPP_PAGE_BATTERY_VOLTAGE 0x1001
-
-#define CMD_BATTERY_VOLTAGE_GET_BATTERY_VOLTAGE 0x00
-
-#define EVENT_BATTERY_VOLTAGE_STATUS_BROADCAST 0x00
-
-static int hidpp20_battery_map_status_voltage(u8 data[3], int *voltage,
-						int *level, int *charge_type)
-{
-	int status;
-
-	long flags = (long) data[2];
-	*level = POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN;
-
-	if (flags & 0x80)
-		switch (flags & 0x07) {
-		case 0:
-			status = POWER_SUPPLY_STATUS_CHARGING;
-			break;
-		case 1:
-			status = POWER_SUPPLY_STATUS_FULL;
-			*level = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
-			break;
-		case 2:
-			status = POWER_SUPPLY_STATUS_NOT_CHARGING;
-			break;
-		default:
-			status = POWER_SUPPLY_STATUS_UNKNOWN;
-			break;
-		}
-	else
-		status = POWER_SUPPLY_STATUS_DISCHARGING;
-
-	*charge_type = POWER_SUPPLY_CHARGE_TYPE_STANDARD;
-	if (test_bit(3, &flags)) {
-		*charge_type = POWER_SUPPLY_CHARGE_TYPE_FAST;
-	}
-	if (test_bit(4, &flags)) {
-		*charge_type = POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
-	}
-	if (test_bit(5, &flags)) {
-		*level = POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
-	}
-
-	*voltage = get_unaligned_be16(data);
-
-	return status;
-}
-
-static int hidpp20_battery_get_battery_voltage(struct hidpp_device *hidpp,
-						 u8 feature_index,
-						 int *status, int *voltage,
-						 int *level, int *charge_type)
-{
-	struct hidpp_report response;
-	int ret;
-	u8 *params = (u8 *)response.fap.params;
-
-	ret = hidpp_send_fap_command_sync(hidpp, feature_index,
-					  CMD_BATTERY_VOLTAGE_GET_BATTERY_VOLTAGE,
-					  NULL, 0, &response);
-
-	if (ret > 0) {
-		hid_err(hidpp->hid_dev, "%s: received protocol error 0x%02x\n",
-			__func__, ret);
-		return -EPROTO;
-	}
-	if (ret)
-		return ret;
-
-	hidpp->capabilities |= HIDPP_CAPABILITY_BATTERY_VOLTAGE;
-
-	*status = hidpp20_battery_map_status_voltage(params, voltage,
-						     level, charge_type);
-
-	return 0;
-}
-
-static int hidpp20_query_battery_voltage_info(struct hidpp_device *hidpp)
-{
-	u8 feature_type;
-	int ret;
-	int status, voltage, level, charge_type;
-
-	if (hidpp->battery.voltage_feature_index == 0xff) {
-		ret = hidpp_root_get_feature(hidpp, HIDPP_PAGE_BATTERY_VOLTAGE,
-					     &hidpp->battery.voltage_feature_index,
-					     &feature_type);
-		if (ret)
-			return ret;
-	}
-
-	ret = hidpp20_battery_get_battery_voltage(hidpp,
-						  hidpp->battery.voltage_feature_index,
-						  &status, &voltage, &level, &charge_type);
-
-	if (ret)
-		return ret;
-
-	hidpp->battery.status = status;
-	hidpp->battery.voltage = voltage;
-	hidpp->battery.level = level;
-	hidpp->battery.charge_type = charge_type;
-	hidpp->battery.online = status != POWER_SUPPLY_STATUS_NOT_CHARGING;
-
-	return 0;
-}
-
-static int hidpp20_battery_voltage_event(struct hidpp_device *hidpp,
-					    u8 *data, int size)
-{
-	struct hidpp_report *report = (struct hidpp_report *)data;
-	int status, voltage, level, charge_type;
-
-	if (report->fap.feature_index != hidpp->battery.voltage_feature_index ||
-		report->fap.funcindex_clientid != EVENT_BATTERY_VOLTAGE_STATUS_BROADCAST)
-		return 0;
-
-	status = hidpp20_battery_map_status_voltage(report->fap.params, &voltage,
-						    &level, &charge_type);
-
-	hidpp->battery.online = status != POWER_SUPPLY_STATUS_NOT_CHARGING;
-
-	if (voltage != hidpp->battery.voltage || status != hidpp->battery.status) {
-		hidpp->battery.voltage = voltage;
-		hidpp->battery.status = status;
-		hidpp->battery.level = level;
-		hidpp->battery.charge_type = charge_type;
-		if (hidpp->battery.ps)
-			power_supply_changed(hidpp->battery.ps);
-	}
-	return 0;
-}
-
 static enum power_supply_property hidpp_battery_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_STATUS,
@@ -1429,7 +1233,6 @@ static enum power_supply_property hidpp_battery_props[] = {
 	POWER_SUPPLY_PROP_SERIAL_NUMBER,
 	0, /* placeholder for POWER_SUPPLY_PROP_CAPACITY, */
 	0, /* placeholder for POWER_SUPPLY_PROP_CAPACITY_LEVEL, */
-	0, /* placeholder for POWER_SUPPLY_PROP_VOLTAGE_NOW, */
 };
 
 static int hidpp_battery_get_property(struct power_supply *psy,
@@ -1467,34 +1270,10 @@ static int hidpp_battery_get_property(struct power_supply *psy,
 		case POWER_SUPPLY_PROP_SERIAL_NUMBER:
 			val->strval = hidpp->hid_dev->uniq;
 			break;
-		case POWER_SUPPLY_PROP_VOLTAGE_NOW:
-			/* hardware reports voltage in in mV. sysfs expects uV */
-			val->intval = hidpp->battery.voltage * 1000;
-			break;
-		case POWER_SUPPLY_PROP_CHARGE_TYPE:
-			val->intval = hidpp->battery.charge_type;
-			break;
 		default:
 			ret = -EINVAL;
 			break;
 	}
-
-	return ret;
-}
-
-/* -------------------------------------------------------------------------- */
-/* 0x1d4b: Wireless device status                                             */
-/* -------------------------------------------------------------------------- */
-#define HIDPP_PAGE_WIRELESS_DEVICE_STATUS			0x1d4b
-
-static int hidpp_get_wireless_feature_index(struct hidpp_device *hidpp, u8 *feature_index)
-{
-	u8 feature_type;
-	int ret;
-
-	ret = hidpp_root_get_feature(hidpp,
-				     HIDPP_PAGE_WIRELESS_DEVICE_STATUS,
-				     feature_index, &feature_type);
 
 	return ret;
 }
@@ -3175,7 +2954,7 @@ static int hidpp10_consumer_keys_raw_event(struct hidpp_device *hidpp,
 	memcpy(&consumer_report[1], &data[3], 4);
 	/* We are called from atomic context */
 	hid_report_raw_event(hidpp->hid_dev, HID_INPUT_REPORT,
-			     consumer_report, sizeof(consumer_report), 5, 1);
+			     consumer_report, 5, 1);
 
 	return 1;
 }
@@ -3337,7 +3116,7 @@ static int hidpp_raw_hidpp_event(struct hidpp_device *hidpp, u8 *data,
 		}
 	}
 
-	if (unlikely(hidpp_report_is_connect_event(hidpp, report))) {
+	if (unlikely(hidpp_report_is_connect_event(report))) {
 		atomic_set(&hidpp->connected,
 				!(report->rap.params[0] & (1 << 6)));
 		if (schedule_work(&hidpp->work) == 0)
@@ -3350,9 +3129,6 @@ static int hidpp_raw_hidpp_event(struct hidpp_device *hidpp, u8 *data,
 		if (ret != 0)
 			return ret;
 		ret = hidpp_solar_battery_event(hidpp, data, size);
-		if (ret != 0)
-			return ret;
-		ret = hidpp20_battery_voltage_event(hidpp, data, size);
 		if (ret != 0)
 			return ret;
 	}
@@ -3476,16 +3252,12 @@ static int hidpp_initialize_battery(struct hidpp_device *hidpp)
 
 	hidpp->battery.feature_index = 0xff;
 	hidpp->battery.solar_feature_index = 0xff;
-	hidpp->battery.voltage_feature_index = 0xff;
 
 	if (hidpp->protocol_major >= 2) {
 		if (hidpp->quirks & HIDPP_QUIRK_CLASS_K750)
 			ret = hidpp_solar_request_battery_event(hidpp);
-		else {
-			ret = hidpp20_query_battery_voltage_info(hidpp);
-			if (ret)
-				ret = hidpp20_query_battery_info(hidpp);
-		}
+		else
+			ret = hidpp20_query_battery_info(hidpp);
 
 		if (ret)
 			return ret;
@@ -3510,7 +3282,7 @@ static int hidpp_initialize_battery(struct hidpp_device *hidpp)
 	if (!battery_props)
 		return -ENOMEM;
 
-	num_battery_props = ARRAY_SIZE(hidpp_battery_props) - 3;
+	num_battery_props = ARRAY_SIZE(hidpp_battery_props) - 2;
 
 	if (hidpp->capabilities & HIDPP_CAPABILITY_BATTERY_MILEAGE)
 		battery_props[num_battery_props++] =
@@ -3519,10 +3291,6 @@ static int hidpp_initialize_battery(struct hidpp_device *hidpp)
 	if (hidpp->capabilities & HIDPP_CAPABILITY_BATTERY_LEVEL_STATUS)
 		battery_props[num_battery_props++] =
 				POWER_SUPPLY_PROP_CAPACITY_LEVEL;
-
-	if (hidpp->capabilities & HIDPP_CAPABILITY_BATTERY_VOLTAGE)
-		battery_props[num_battery_props++] =
-			POWER_SUPPLY_PROP_VOLTAGE_NOW;
 
 	battery = &hidpp->battery;
 
@@ -3664,13 +3432,6 @@ static void hidpp_connect_event(struct hidpp_device *hidpp)
 		}
 	}
 
-	if (hidpp->protocol_major >= 2) {
-		u8 feature_index;
-
-		if (!hidpp_get_wireless_feature_index(hidpp, &feature_index))
-			hidpp->wireless_feature_index = feature_index;
-	}
-
 	if (hidpp->name == hdev->name && hidpp->protocol_major >= 2) {
 		name = hidpp_get_device_name(hidpp);
 		if (name) {
@@ -3694,10 +3455,7 @@ static void hidpp_connect_event(struct hidpp_device *hidpp)
 		else
 			hidpp10_query_battery_status(hidpp);
 	} else if (hidpp->capabilities & HIDPP_CAPABILITY_HIDPP20_BATTERY) {
-		if (hidpp->capabilities & HIDPP_CAPABILITY_BATTERY_VOLTAGE)
-			hidpp20_query_battery_voltage_info(hidpp);
-		else
-			hidpp20_query_battery_info(hidpp);
+		hidpp20_query_battery_info(hidpp);
 	}
 	if (hidpp->battery.ps)
 		power_supply_changed(hidpp->battery.ps);
@@ -3705,7 +3463,7 @@ static void hidpp_connect_event(struct hidpp_device *hidpp)
 	if (hidpp->quirks & HIDPP_QUIRK_HI_RES_SCROLL)
 		hi_res_scroll_enable(hidpp);
 
-	if (!(hidpp->quirks & HIDPP_QUIRK_DELAYED_INIT) || hidpp->delayed_input)
+	if (!(hidpp->quirks & HIDPP_QUIRK_NO_HIDINPUT) || hidpp->delayed_input)
 		/* if the input nodes are already created, we can stop now */
 		return;
 
@@ -3742,17 +3500,16 @@ static int hidpp_get_report_length(struct hid_device *hdev, int id)
 
 	re = &(hdev->report_enum[HID_OUTPUT_REPORT]);
 	report = re->report_id_hash[id];
-	if (!report || !report->maxfield)
+	if (!report)
 		return 0;
 
 	return report->field[0]->report_count + 1;
 }
 
-static u8 hidpp_validate_device(struct hid_device *hdev)
+static bool hidpp_validate_device(struct hid_device *hdev)
 {
 	struct hidpp_device *hidpp = hid_get_drvdata(hdev);
-	int id, report_length;
-	u8 supported_reports = 0;
+	int id, report_length, supported_reports = 0;
 
 	id = REPORT_ID_HIDPP_SHORT;
 	report_length = hidpp_get_report_length(hdev, id);
@@ -3760,7 +3517,7 @@ static u8 hidpp_validate_device(struct hid_device *hdev)
 		if (report_length < HIDPP_REPORT_SHORT_LENGTH)
 			goto bad_device;
 
-		supported_reports |= HIDPP_REPORT_SHORT_SUPPORTED;
+		supported_reports++;
 	}
 
 	id = REPORT_ID_HIDPP_LONG;
@@ -3769,7 +3526,7 @@ static u8 hidpp_validate_device(struct hid_device *hdev)
 		if (report_length < HIDPP_REPORT_LONG_LENGTH)
 			goto bad_device;
 
-		supported_reports |= HIDPP_REPORT_LONG_SUPPORTED;
+		supported_reports++;
 	}
 
 	id = REPORT_ID_HIDPP_VERY_LONG;
@@ -3779,7 +3536,7 @@ static u8 hidpp_validate_device(struct hid_device *hdev)
 		    report_length > HIDPP_REPORT_VERY_LONG_MAX_LENGTH)
 			goto bad_device;
 
-		supported_reports |= HIDPP_REPORT_VERY_LONG_SUPPORTED;
+		supported_reports++;
 		hidpp->very_long_report_length = report_length;
 	}
 
@@ -3828,9 +3585,7 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 	/*
 	 * Make sure the device is HID++ capable, otherwise treat as generic HID
 	 */
-	hidpp->supported_reports = hidpp_validate_device(hdev);
-
-	if (!hidpp->supported_reports) {
+	if (!hidpp_validate_device(hdev)) {
 		hid_set_drvdata(hdev, NULL);
 		devm_kfree(&hdev->dev, hidpp);
 		return hid_hw_start(hdev, HID_CONNECT_DEFAULT);
@@ -3847,6 +3602,11 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 	if (id->group == HID_GROUP_LOGITECH_27MHZ_DEVICE &&
 	    hidpp_application_equals(hdev, HID_GD_KEYBOARD))
 		hidpp->quirks |= HIDPP_QUIRK_HIDPP_CONSUMER_VENDOR_KEYS;
+
+	if (disable_raw_mode) {
+		hidpp->quirks &= ~HIDPP_QUIRK_CLASS_WTP;
+		hidpp->quirks &= ~HIDPP_QUIRK_NO_HIDINPUT;
+	}
 
 	if (hidpp->quirks & HIDPP_QUIRK_CLASS_WTP) {
 		ret = wtp_allocate(hdev, id);
@@ -3869,10 +3629,8 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 			 hdev->name);
 
 	/*
-	 * First call hid_hw_start(hdev, 0) to allow IO without connecting any
-	 * hid subdrivers (hid-input, hidraw). This allows retrieving the dev's
-	 * name and serial number and store these in hdev->name and hdev->uniq,
-	 * before the hid-input and hidraw drivers expose these to userspace.
+	 * Plain USB connections need to actually call start and open
+	 * on the transport driver to allow incoming data.
 	 */
 	ret = hid_hw_start(hdev, 0);
 	if (ret) {
@@ -3884,6 +3642,7 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 	if (ret < 0) {
 		dev_err(&hdev->dev, "%s:hid_hw_open returned error:%d\n",
 			__func__, ret);
+		hid_hw_stop(hdev);
 		goto hid_hw_open_fail;
 	}
 
@@ -3892,8 +3651,6 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 
 	if (hidpp->quirks & HIDPP_QUIRK_UNIFYING)
 		hidpp_unifying_init(hidpp);
-	else if (hid_is_usb(hidpp->hid_dev))
-		hidpp_serial_init(hidpp);
 
 	connected = hidpp_root_get_protocol_version(hidpp) == 0;
 	atomic_set(&hidpp->connected, connected);
@@ -3917,17 +3674,21 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 			goto hid_hw_init_fail;
 	}
 
-	schedule_work(&hidpp->work);
-	flush_work(&hidpp->work);
+	hidpp_connect_event(hidpp);
 
-	if (hidpp->quirks & HIDPP_QUIRK_DELAYED_INIT)
+	/* Reset the HID node state */
+	hid_device_io_stop(hdev);
+	hid_hw_close(hdev);
+	hid_hw_stop(hdev);
+
+	if (hidpp->quirks & HIDPP_QUIRK_NO_HIDINPUT)
 		connect_mask &= ~HID_CONNECT_HIDINPUT;
 
 	/* Now export the actual inputs and hidraw nodes to the world */
-	ret = hid_connect(hdev, connect_mask);
+	ret = hid_hw_start(hdev, connect_mask);
 	if (ret) {
-		hid_err(hdev, "%s:hid_connect returned error %d\n", __func__, ret);
-		goto hid_hw_init_fail;
+		hid_err(hdev, "%s:hid_hw_start returned error\n", __func__);
+		goto hid_hw_start_fail;
 	}
 
 	if (hidpp->quirks & HIDPP_QUIRK_CLASS_G920) {
@@ -3938,11 +3699,6 @@ static int hidpp_probe(struct hid_device *hdev, const struct hid_device_id *id)
 				 ret);
 	}
 
-	/*
-	 * This relies on logi_dj_ll_close() being a no-op so that DJ connection
-	 * events will still be received.
-	 */
-	hid_hw_close(hdev);
 	return ret;
 
 hid_hw_init_fail:
@@ -3989,7 +3745,7 @@ static const struct hid_device_id hidpp_devices[] = {
 	{ /* wireless touchpad T651 */
 	  HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH,
 		USB_DEVICE_ID_LOGITECH_T651),
-	  .driver_data = HIDPP_QUIRK_CLASS_WTP | HIDPP_QUIRK_DELAYED_INIT },
+	  .driver_data = HIDPP_QUIRK_CLASS_WTP },
 	{ /* Mouse Logitech Anywhere MX */
 	  LDJ_DEVICE(0x1017), .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_1P0 },
 	{ /* Mouse Logitech Cube */
@@ -4022,8 +3778,6 @@ static const struct hid_device_id hidpp_devices[] = {
 	{ LDJ_DEVICE(0x4071), .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
 	{ /* Mouse Logitech MX Master 2S */
 	  LDJ_DEVICE(0x4069), .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
-	{ /* Mouse Logitech MX Master 3 */
-	  LDJ_DEVICE(0x4082), .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
 	{ /* Mouse Logitech Performance MX */
 	  LDJ_DEVICE(0x101a), .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_1P0 },
 	{ /* Keyboard logitech K400 */
@@ -4086,16 +3840,6 @@ static const struct hid_device_id hidpp_devices[] = {
 	{ /* MX5500 keyboard over Bluetooth */
 	  HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH, 0xb30b),
 	  .driver_data = HIDPP_QUIRK_HIDPP_CONSUMER_VENDOR_KEYS },
-	{ /* MX Master mouse over Bluetooth */
-	  HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH, 0xb012),
-	  .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
-	{ /* MX Ergo trackball over Bluetooth */
-	  HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH, 0xb01d) },
-	{ HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH, 0xb01e),
-	  .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
-	{ /* MX Master 3 mouse over Bluetooth */
-	  HID_BLUETOOTH_DEVICE(USB_VENDOR_ID_LOGITECH, 0xb023),
-	  .driver_data = HIDPP_QUIRK_HI_RES_SCROLL_X2121 },
 	{}
 };
 

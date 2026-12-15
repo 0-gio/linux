@@ -24,35 +24,20 @@
 
 #include "internal.h"
 #include "pnfs.h"
-#include "nfstrace.h"
 
 #define NFSDBG_FACILITY		NFSDBG_PAGECACHE
 
 static struct kmem_cache *nfs_page_cachep;
 static const struct rpc_call_ops nfs_pgio_common_ops;
 
-static struct nfs_pgio_mirror *
-nfs_pgio_get_mirror(struct nfs_pageio_descriptor *desc, u32 idx)
-{
-	if (desc->pg_ops->pg_get_mirror)
-		return desc->pg_ops->pg_get_mirror(desc, idx);
-	return &desc->pg_mirrors[0];
-}
-
 struct nfs_pgio_mirror *
 nfs_pgio_current_mirror(struct nfs_pageio_descriptor *desc)
 {
-	return nfs_pgio_get_mirror(desc, desc->pg_mirror_idx);
+	return nfs_pgio_has_mirroring(desc) ?
+		&desc->pg_mirrors[desc->pg_mirror_idx] :
+		&desc->pg_mirrors[0];
 }
 EXPORT_SYMBOL_GPL(nfs_pgio_current_mirror);
-
-static u32
-nfs_pgio_set_current_mirror(struct nfs_pageio_descriptor *desc, u32 idx)
-{
-	if (desc->pg_ops->pg_set_mirror)
-		return desc->pg_ops->pg_set_mirror(desc, idx);
-	return desc->pg_mirror_idx;
-}
 
 void nfs_pgheader_init(struct nfs_pageio_descriptor *desc,
 		       struct nfs_pgio_header *hdr,
@@ -81,7 +66,6 @@ void nfs_set_pgio_error(struct nfs_pgio_header *hdr, int error, loff_t pos)
 {
 	unsigned int new = pos - hdr->io_start;
 
-	trace_nfs_pgio_error(hdr, error, pos);
 	if (hdr->good_bytes > new) {
 		hdr->good_bytes = new;
 		clear_bit(NFS_IOHDR_EOF, &hdr->flags);
@@ -90,10 +74,10 @@ void nfs_set_pgio_error(struct nfs_pgio_header *hdr, int error, loff_t pos)
 	}
 }
 
-static inline struct nfs_page *nfs_page_alloc(void)
+static inline struct nfs_page *
+nfs_page_alloc(void)
 {
-	struct nfs_page *p =
-		kmem_cache_zalloc(nfs_page_cachep, nfs_io_gfp_mask());
+	struct nfs_page	*p = kmem_cache_zalloc(nfs_page_cachep, GFP_KERNEL);
 	if (p)
 		INIT_LIST_HEAD(&p->wb_list);
 	return p;
@@ -147,25 +131,6 @@ nfs_async_iocounter_wait(struct rpc_task *task, struct nfs_lock_context *l_ctx)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(nfs_async_iocounter_wait);
-
-/*
- * nfs_page_lock_head_request - page lock the head of the page group
- * @req: any member of the page group
- */
-struct nfs_page *
-nfs_page_group_lock_head(struct nfs_page *req)
-{
-	struct nfs_page *head = req->wb_head;
-
-	while (!nfs_lock_request(head)) {
-		int ret = nfs_wait_on_request(head);
-		if (ret < 0)
-			return ERR_PTR(ret);
-	}
-	if (head != req)
-		kref_get(&head->wb_kref);
-	return head;
-}
 
 /*
  * nfs_page_set_headlock - set the request PG_HEADLOCK
@@ -234,14 +199,13 @@ nfs_page_group_unlock(struct nfs_page *req)
 	nfs_page_clear_headlock(req);
 }
 
-/**
- * nfs_page_group_sync_on_bit_locked - Test if all requests have @bit set
- * @req: request in page group
- * @bit: PG_* bit that is used to sync page group
+/*
+ * nfs_page_group_sync_on_bit_locked
  *
  * must be called with page group lock held
  */
-bool nfs_page_group_sync_on_bit_locked(struct nfs_page *req, unsigned int bit)
+static bool
+nfs_page_group_sync_on_bit_locked(struct nfs_page *req, unsigned int bit)
 {
 	struct nfs_page *head = req->wb_head;
 	struct nfs_page *tmp;
@@ -418,23 +382,15 @@ nfs_create_request(struct nfs_open_context *ctx, struct page *page,
 }
 
 static struct nfs_page *
-nfs_create_subreq(struct nfs_page *req,
-		  unsigned int pgbase,
-		  unsigned int offset,
+nfs_create_subreq(struct nfs_page *req, struct nfs_page *last,
+		  unsigned int pgbase, unsigned int offset,
 		  unsigned int count)
 {
-	struct nfs_page *last;
 	struct nfs_page *ret;
 
 	ret = __nfs_create_request(req->wb_lock_context, req->wb_page,
 			pgbase, offset, count);
 	if (!IS_ERR(ret)) {
-		/* find the last request */
-		for (last = req->wb_head;
-		     last->wb_this_page != req->wb_head;
-		     last = last->wb_this_page)
-			;
-
 		nfs_lock_request(ret);
 		ret->wb_index = req->wb_index;
 		nfs_page_group_init(ret, last);
@@ -651,7 +607,7 @@ static void nfs_pgio_rpcsetup(struct nfs_pgio_header *hdr,
 	case FLUSH_COND_STABLE:
 		if (nfs_reqs_to_commit(cinfo))
 			break;
-		fallthrough;
+		/* fall through */
 	default:
 		hdr->args.stable = NFS_FILE_SYNC;
 	}
@@ -696,6 +652,7 @@ int nfs_initiate_pgio(struct rpc_clnt *clnt, struct nfs_pgio_header *hdr,
 		.workqueue = nfsiod_workqueue,
 		.flags = RPC_TASK_ASYNC | flags,
 	};
+	int ret = 0;
 
 	hdr->rw_ops->rw_initiate(hdr, &msg, rpc_ops, &task_setup_data, how);
 
@@ -707,10 +664,18 @@ int nfs_initiate_pgio(struct rpc_clnt *clnt, struct nfs_pgio_header *hdr,
 		(unsigned long long)hdr->args.offset);
 
 	task = rpc_run_task(&task_setup_data);
-	if (IS_ERR(task))
-		return PTR_ERR(task);
+	if (IS_ERR(task)) {
+		ret = PTR_ERR(task);
+		goto out;
+	}
+	if (how & FLUSH_SYNC) {
+		ret = rpc_wait_for_completion_task(task);
+		if (ret == 0)
+			ret = task->tk_status;
+	}
 	rpc_put_task(task);
-	return 0;
+out:
+	return ret;
 }
 EXPORT_SYMBOL_GPL(nfs_initiate_pgio);
 
@@ -794,6 +759,9 @@ static void nfs_pgio_result(struct rpc_task *task, void *calldata)
 	struct nfs_pgio_header *hdr = calldata;
 	struct inode *inode = hdr->inode;
 
+	dprintk("NFS: %s: %5u, (status %d)\n", __func__,
+		task->tk_pid, task->tk_status);
+
 	if (hdr->rw_ops->rw_done(task, hdr, inode) != 0)
 		return;
 	if (task->tk_status < 0)
@@ -822,7 +790,7 @@ int nfs_generic_pgio(struct nfs_pageio_descriptor *desc,
 	struct nfs_commit_info cinfo;
 	struct nfs_page_array *pg_array = &hdr->page_array;
 	unsigned int pagecount, pageused;
-	gfp_t gfp_flags = nfs_io_gfp_mask();
+	gfp_t gfp_flags = GFP_KERNEL;
 
 	pagecount = nfs_page_array_len(mirror->pg_base, mirror->pg_count);
 	pg_array->npages = pagecount;
@@ -889,8 +857,7 @@ static int nfs_generic_pg_pgios(struct nfs_pageio_descriptor *desc)
 					hdr->cred,
 					NFS_PROTO(hdr->inode),
 					desc->pg_rpc_callops,
-					desc->pg_ioflags,
-					RPC_TASK_CRED_NOREF);
+					desc->pg_ioflags, 0);
 	return ret;
 }
 
@@ -905,7 +872,7 @@ nfs_pageio_alloc_mirrors(struct nfs_pageio_descriptor *desc,
 	desc->pg_mirrors_dynamic = NULL;
 	if (mirror_count == 1)
 		return desc->pg_mirrors_static;
-	ret = kmalloc_array(mirror_count, sizeof(*ret), nfs_io_gfp_mask());
+	ret = kmalloc_array(mirror_count, sizeof(*ret), GFP_KERNEL);
 	if (ret != NULL) {
 		for (i = 0; i < mirror_count; i++)
 			nfs_pageio_mirror_init(&ret[i], desc->pg_bsize);
@@ -958,7 +925,7 @@ static bool nfs_match_lock_context(const struct nfs_lock_context *l1,
 }
 
 /**
- * nfs_coalesce_size - test two requests for compatibility
+ * nfs_can_coalesce_requests - test two requests for compatibility
  * @prev: pointer to nfs_page
  * @req: pointer to nfs_page
  * @pgio: pointer to nfs_pagio_descriptor
@@ -967,36 +934,41 @@ static bool nfs_match_lock_context(const struct nfs_lock_context *l1,
  * page data area they describe is contiguous, and that their RPC
  * credentials, NFSv4 open state, and lockowners are the same.
  *
- * Returns size of the request that can be coalesced
+ * Return 'true' if this is the case, else return 'false'.
  */
-static unsigned int nfs_coalesce_size(struct nfs_page *prev,
+static bool nfs_can_coalesce_requests(struct nfs_page *prev,
 				      struct nfs_page *req,
 				      struct nfs_pageio_descriptor *pgio)
 {
+	size_t size;
 	struct file_lock_context *flctx;
 
 	if (prev) {
 		if (!nfs_match_open_context(nfs_req_openctx(req), nfs_req_openctx(prev)))
-			return 0;
+			return false;
 		flctx = d_inode(nfs_req_openctx(req)->dentry)->i_flctx;
 		if (flctx != NULL &&
 		    !(list_empty_careful(&flctx->flc_posix) &&
 		      list_empty_careful(&flctx->flc_flock)) &&
 		    !nfs_match_lock_context(req->wb_lock_context,
 					    prev->wb_lock_context))
-			return 0;
+			return false;
 		if (req_offset(req) != req_offset(prev) + prev->wb_bytes)
-			return 0;
+			return false;
 		if (req->wb_page == prev->wb_page) {
 			if (req->wb_pgbase != prev->wb_pgbase + prev->wb_bytes)
-				return 0;
+				return false;
 		} else {
 			if (req->wb_pgbase != 0 ||
 			    prev->wb_pgbase + prev->wb_bytes != PAGE_SIZE)
-				return 0;
+				return false;
 		}
 	}
-	return pgio->pg_ops->pg_test(pgio, prev, req);
+	size = pgio->pg_ops->pg_test(pgio, prev, req);
+	WARN_ON_ONCE(size > req->wb_bytes);
+	if (size && size < req->wb_bytes)
+		req->wb_bytes = size;
+	return size > 0;
 }
 
 /**
@@ -1004,16 +976,15 @@ static unsigned int nfs_coalesce_size(struct nfs_page *prev,
  * @desc: destination io descriptor
  * @req: request
  *
- * If the request 'req' was successfully coalesced into the existing list
- * of pages 'desc', it returns the size of req.
+ * Returns true if the request 'req' was successfully coalesced into the
+ * existing list of pages 'desc'.
  */
-static unsigned int
-nfs_pageio_do_add_request(struct nfs_pageio_descriptor *desc,
-		struct nfs_page *req)
+static int nfs_pageio_do_add_request(struct nfs_pageio_descriptor *desc,
+				     struct nfs_page *req)
 {
 	struct nfs_pgio_mirror *mirror = nfs_pgio_current_mirror(desc);
+
 	struct nfs_page *prev = NULL;
-	unsigned int size;
 
 	if (list_empty(&mirror->pg_list)) {
 		if (desc->pg_ops->pg_init)
@@ -1034,12 +1005,11 @@ nfs_pageio_do_add_request(struct nfs_pageio_descriptor *desc,
 		return 0;
 	}
 
-	size = nfs_coalesce_size(prev, req, desc);
-	if (size < req->wb_bytes)
-		return size;
+	if (!nfs_can_coalesce_requests(prev, req, desc))
+		return 0;
 	nfs_list_move_request(req, &mirror->pg_list);
 	mirror->pg_count += req->wb_bytes;
-	return req->wb_bytes;
+	return 1;
 }
 
 /*
@@ -1078,8 +1048,7 @@ nfs_pageio_cleanup_request(struct nfs_pageio_descriptor *desc,
  * @req: request
  *
  * This may split a request into subrequests which are all part of the
- * same page group. If so, it will submit @req as the last one, to ensure
- * the pointer to @req is still valid in case of failure.
+ * same page group.
  *
  * Returns true if the request 'req' was successfully coalesced into the
  * existing list of pages 'desc'.
@@ -1088,56 +1057,61 @@ static int __nfs_pageio_add_request(struct nfs_pageio_descriptor *desc,
 			   struct nfs_page *req)
 {
 	struct nfs_pgio_mirror *mirror = nfs_pgio_current_mirror(desc);
+
 	struct nfs_page *subreq;
-	unsigned int size, subreq_size;
+	unsigned int bytes_left = 0;
+	unsigned int offset, pgbase;
 
 	nfs_page_group_lock(req);
 
 	subreq = req;
-	subreq_size = subreq->wb_bytes;
-	for(;;) {
-		size = nfs_pageio_do_add_request(desc, subreq);
-		if (size == subreq_size) {
-			/* We successfully submitted a request */
-			if (subreq == req)
-				break;
-			req->wb_pgbase += size;
-			req->wb_bytes -= size;
-			req->wb_offset += size;
-			subreq_size = req->wb_bytes;
-			subreq = req;
-			continue;
-		}
-		if (WARN_ON_ONCE(subreq != req)) {
-			nfs_page_group_unlock(req);
-			nfs_pageio_cleanup_request(desc, subreq);
-			subreq = req;
-			subreq_size = req->wb_bytes;
-			nfs_page_group_lock(req);
-		}
-		if (!size) {
-			/* Can't coalesce any more, so do I/O */
+	bytes_left = subreq->wb_bytes;
+	offset = subreq->wb_offset;
+	pgbase = subreq->wb_pgbase;
+
+	do {
+		if (!nfs_pageio_do_add_request(desc, subreq)) {
+			/* make sure pg_test call(s) did nothing */
+			WARN_ON_ONCE(subreq->wb_bytes != bytes_left);
+			WARN_ON_ONCE(subreq->wb_offset != offset);
+			WARN_ON_ONCE(subreq->wb_pgbase != pgbase);
+
 			nfs_page_group_unlock(req);
 			desc->pg_moreio = 1;
 			nfs_pageio_doio(desc);
 			if (desc->pg_error < 0 || mirror->pg_recoalesce)
-				return 0;
+				goto out_cleanup_subreq;
 			/* retry add_request for this subreq */
 			nfs_page_group_lock(req);
 			continue;
 		}
-		subreq = nfs_create_subreq(req, req->wb_pgbase,
-				req->wb_offset, size);
-		if (IS_ERR(subreq))
-			goto err_ptr;
-		subreq_size = size;
-	}
+
+		/* check for buggy pg_test call(s) */
+		WARN_ON_ONCE(subreq->wb_bytes + subreq->wb_pgbase > PAGE_SIZE);
+		WARN_ON_ONCE(subreq->wb_bytes > bytes_left);
+		WARN_ON_ONCE(subreq->wb_bytes == 0);
+
+		bytes_left -= subreq->wb_bytes;
+		offset += subreq->wb_bytes;
+		pgbase += subreq->wb_bytes;
+
+		if (bytes_left) {
+			subreq = nfs_create_subreq(req, subreq, pgbase,
+					offset, bytes_left);
+			if (IS_ERR(subreq))
+				goto err_ptr;
+		}
+	} while (bytes_left > 0);
 
 	nfs_page_group_unlock(req);
 	return 1;
 err_ptr:
 	desc->pg_error = PTR_ERR(subreq);
 	nfs_page_group_unlock(req);
+	return 0;
+out_cleanup_subreq:
+	if (req != subreq)
+		nfs_pageio_cleanup_request(desc, subreq);
 	return 0;
 }
 
@@ -1195,7 +1169,7 @@ static void nfs_pageio_error_cleanup(struct nfs_pageio_descriptor *desc)
 		return;
 
 	for (midx = 0; midx < desc->pg_mirror_count; midx++) {
-		mirror = nfs_pgio_get_mirror(desc, midx);
+		mirror = &desc->pg_mirrors[midx];
 		desc->pg_completion_ops->error_cleanup(&mirror->pg_list,
 				desc->pg_error);
 	}
@@ -1206,7 +1180,7 @@ int nfs_pageio_add_request(struct nfs_pageio_descriptor *desc,
 {
 	u32 midx;
 	unsigned int pgbase, offset, bytes;
-	struct nfs_page *dupreq;
+	struct nfs_page *dupreq, *lastreq;
 
 	pgbase = req->wb_pgbase;
 	offset = req->wb_offset;
@@ -1220,7 +1194,13 @@ int nfs_pageio_add_request(struct nfs_pageio_descriptor *desc,
 	for (midx = 1; midx < desc->pg_mirror_count; midx++) {
 		nfs_page_group_lock(req);
 
-		dupreq = nfs_create_subreq(req,
+		/* find the last request */
+		for (lastreq = req->wb_head;
+		     lastreq->wb_this_page != req->wb_head;
+		     lastreq = lastreq->wb_this_page)
+			;
+
+		dupreq = nfs_create_subreq(req, lastreq,
 				pgbase, offset, bytes);
 
 		nfs_page_group_unlock(req);
@@ -1229,12 +1209,12 @@ int nfs_pageio_add_request(struct nfs_pageio_descriptor *desc,
 			goto out_failed;
 		}
 
-		nfs_pgio_set_current_mirror(desc, midx);
+		desc->pg_mirror_idx = midx;
 		if (!nfs_pageio_add_request_mirror(desc, dupreq))
 			goto out_cleanup_subreq;
 	}
 
-	nfs_pgio_set_current_mirror(desc, 0);
+	desc->pg_mirror_idx = 0;
 	if (!nfs_pageio_add_request_mirror(desc, req))
 		goto out_failed;
 
@@ -1256,12 +1236,11 @@ out_failed:
 static void nfs_pageio_complete_mirror(struct nfs_pageio_descriptor *desc,
 				       u32 mirror_idx)
 {
-	struct nfs_pgio_mirror *mirror;
-	u32 restore_idx;
+	struct nfs_pgio_mirror *mirror = &desc->pg_mirrors[mirror_idx];
+	u32 restore_idx = desc->pg_mirror_idx;
 
-	restore_idx = nfs_pgio_set_current_mirror(desc, mirror_idx);
-	mirror = nfs_pgio_current_mirror(desc);
-
+	if (nfs_pgio_has_mirroring(desc))
+		desc->pg_mirror_idx = mirror_idx;
 	for (;;) {
 		nfs_pageio_doio(desc);
 		if (desc->pg_error < 0 || !mirror->pg_recoalesce)
@@ -1269,7 +1248,7 @@ static void nfs_pageio_complete_mirror(struct nfs_pageio_descriptor *desc,
 		if (!nfs_do_recoalesce(desc))
 			break;
 	}
-	nfs_pgio_set_current_mirror(desc, restore_idx);
+	desc->pg_mirror_idx = restore_idx;
 }
 
 /*
@@ -1343,7 +1322,7 @@ void nfs_pageio_cond_complete(struct nfs_pageio_descriptor *desc, pgoff_t index)
 	u32 midx;
 
 	for (midx = 0; midx < desc->pg_mirror_count; midx++) {
-		mirror = nfs_pgio_get_mirror(desc, midx);
+		mirror = &desc->pg_mirrors[midx];
 		if (!list_empty(&mirror->pg_list)) {
 			prev = nfs_list_entry(mirror->pg_list.prev);
 			if (index != prev->wb_index + 1) {

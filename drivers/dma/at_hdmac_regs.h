@@ -164,13 +164,13 @@
 /* LLI == Linked List Item; aka DMA buffer descriptor */
 struct at_lli {
 	/* values that are not changed by hardware */
-	u32 saddr;
-	u32 daddr;
+	dma_addr_t	saddr;
+	dma_addr_t	daddr;
 	/* value that may get written back: */
-	u32 ctrla;
+	u32		ctrla;
 	/* more values that are not changed by hardware */
-	u32 ctrlb;
-	u32 dscr;	/* chain to next lli */
+	u32		ctrlb;
+	dma_addr_t	dscr;	/* chain to next lli */
 };
 
 /**
@@ -243,6 +243,7 @@ enum atc_status {
  * @active_list: list of descriptors dmaengine is being running on
  * @queue: list of descriptors ready to be submitted to engine
  * @free_list: list of descriptors usable by the channel
+ * @descs_allocated: records the actual size of the descriptor pool
  */
 struct at_dma_chan {
 	struct dma_chan		chan_common;
@@ -263,6 +264,7 @@ struct at_dma_chan {
 	struct list_head	active_list;
 	struct list_head	queue;
 	struct list_head	free_list;
+	unsigned int		descs_allocated;
 };
 
 #define	channel_readl(atchan, name) \
@@ -331,7 +333,7 @@ struct at_dma {
 	struct dma_pool		*dma_desc_pool;
 	struct dma_pool		*memset_pool;
 	/* AT THE END channels table */
-	struct at_dma_chan	chan[];
+	struct at_dma_chan	chan[0];
 };
 
 #define	dma_readl(atdma, name) \

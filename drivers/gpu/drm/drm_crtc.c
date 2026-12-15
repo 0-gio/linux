@@ -205,33 +205,6 @@ struct dma_fence *drm_crtc_create_fence(struct drm_crtc *crtc)
 }
 
 /**
- * DOC: standard CRTC properties
- *
- * DRM CRTCs have a few standardized properties:
- *
- * ACTIVE:
- * 	Atomic property for setting the power state of the CRTC. When set to 1
- * 	the CRTC will actively display content. When set to 0 the CRTC will be
- * 	powered off. There is no expectation that user-space will reset CRTC
- * 	resources like the mode and planes when setting ACTIVE to 0.
- *
- * 	User-space can rely on an ACTIVE change to 1 to never fail an atomic
- * 	test as long as no other property has changed. If a change to ACTIVE
- * 	fails an atomic test, this is a driver bug. For this reason setting
- * 	ACTIVE to 0 must not release internal resources (like reserved memory
- * 	bandwidth or clock generators).
- *
- * 	Note that the legacy DPMS property on connectors is internally routed
- * 	to control this property for atomic drivers.
- * MODE_ID:
- * 	Atomic property for setting the CRTC display timings. The value is the
- * 	ID of a blob containing the DRM mode info. To disable the CRTC,
- * 	user-space must set this property to 0.
- *
- * 	Setting MODE_ID to 0 will release reserved resources for the CRTC.
- */
-
-/**
  * drm_crtc_init_with_planes - Initialise a new CRTC object with
  *    specified primary and cursor planes.
  * @dev: DRM device
@@ -562,7 +535,8 @@ int drm_mode_setcrtc(struct drm_device *dev, void *data,
 	struct drm_mode_set set;
 	uint32_t __user *set_connectors_ptr;
 	struct drm_modeset_acquire_ctx ctx;
-	int ret, i, num_connectors = 0;
+	int ret;
+	int i;
 
 	if (!drm_core_check_feature(dev, DRIVER_MODESET))
 		return -EOPNOTSUPP;
@@ -587,6 +561,7 @@ int drm_mode_setcrtc(struct drm_device *dev, void *data,
 	if (crtc_req->mode_valid && !drm_lease_held(file_priv, plane->base.id))
 		return -EACCES;
 
+	mutex_lock(&crtc->dev->mode_config.mutex);
 	DRM_MODESET_LOCK_ALL_BEGIN(dev, ctx,
 				   DRM_MODESET_ACQUIRE_INTERRUPTIBLE, ret);
 
@@ -654,7 +629,6 @@ int drm_mode_setcrtc(struct drm_device *dev, void *data,
 							   fb->modifier);
 			if (ret) {
 				struct drm_format_name_buf format_name;
-
 				DRM_DEBUG_KMS("Invalid pixel format %s, modifier 0x%llx\n",
 					      drm_get_format_name(fb->format->format,
 								  &format_name),
@@ -720,7 +694,6 @@ int drm_mode_setcrtc(struct drm_device *dev, void *data,
 					connector->name);
 
 			connector_set[i] = connector;
-			num_connectors++;
 		}
 	}
 
@@ -729,7 +702,7 @@ int drm_mode_setcrtc(struct drm_device *dev, void *data,
 	set.y = crtc_req->y;
 	set.mode = mode;
 	set.connectors = connector_set;
-	set.num_connectors = num_connectors;
+	set.num_connectors = crtc_req->count_connectors;
 	set.fb = fb;
 
 	if (drm_drv_uses_atomic_modeset(dev))
@@ -742,7 +715,7 @@ out:
 		drm_framebuffer_put(fb);
 
 	if (connector_set) {
-		for (i = 0; i < num_connectors; i++) {
+		for (i = 0; i < crtc_req->count_connectors; i++) {
 			if (connector_set[i])
 				drm_connector_put(connector_set[i]);
 		}
@@ -754,9 +727,9 @@ out:
 	connector_set = NULL;
 	fb = NULL;
 	mode = NULL;
-	num_connectors = 0;
 
-	DRM_MODESET_LOCK_ALL_END(dev, ctx, ret);
+	DRM_MODESET_LOCK_ALL_END(ctx, ret);
+	mutex_unlock(&crtc->dev->mode_config.mutex);
 
 	return ret;
 }

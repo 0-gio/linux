@@ -2,17 +2,17 @@
 /*
  *   S/390 debug facility
  *
- *    Copyright IBM Corp. 1999, 2020
+ *    Copyright IBM Corp. 1999, 2000
  */
-#ifndef _ASM_S390_DEBUG_H
-#define _ASM_S390_DEBUG_H
+#ifndef DEBUG_H
+#define DEBUG_H
 
 #include <linux/string.h>
 #include <linux/spinlock.h>
 #include <linux/kernel.h>
 #include <linux/time.h>
 #include <linux/refcount.h>
-#include <linux/fs.h>
+#include <uapi/asm/debug.h>
 
 #define DEBUG_MAX_LEVEL		   6  /* debug levels range from 0 to 6 */
 #define DEBUG_OFF_LEVEL		   -1 /* level where debug is switched off */
@@ -25,16 +25,6 @@
 
 #define DEBUG_DATA(entry) (char *)(entry + 1) /* data is stored behind */
 					      /* the entry information */
-
-#define __DEBUG_FEATURE_VERSION	   3  /* version of debug feature */
-
-struct __debug_entry {
-	unsigned long clock	: 60;
-	unsigned long exception	:  1;
-	unsigned long level	:  3;
-	void *caller;
-	unsigned short cpu;
-} __packed;
 
 typedef struct __debug_entry debug_entry_t;
 
@@ -92,6 +82,7 @@ struct debug_view {
 };
 
 extern struct debug_view debug_hex_ascii_view;
+extern struct debug_view debug_raw_view;
 extern struct debug_view debug_sprintf_view;
 
 /* do NOT use the _common functions */
@@ -425,4 +416,4 @@ int debug_unregister_view(debug_info_t *id, struct debug_view *view);
 #define PRINT_FATAL(x...)	printk(KERN_DEBUG PRINTK_HEADER x)
 #endif /* DASD_DEBUG */
 
-#endif /* _ASM_S390_DEBUG_H */
+#endif /* DEBUG_H */

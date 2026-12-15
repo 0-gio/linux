@@ -153,9 +153,10 @@
 #define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
 #define SIOCGHWTSTAMP	0x89b1		/* get config			*/
 
-//realtek
-#define SIOCETHTEST     0x89b2
-#define SIOCSPEEDTEST     0x89ba
+/* applicaton mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
+#define SIOCSET_TC_INDEX	0x89d0	/* set tc_index for socket */
+#define SIOCGET_TC_INDEX	0x89d1	/* get tc_index for socket */
+
 /* Device private ioctl calls */
 
 /*

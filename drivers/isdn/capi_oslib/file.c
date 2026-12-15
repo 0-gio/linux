@@ -829,7 +829,6 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 	unsigned int type = _IOC_TYPE(cmd);
 	unsigned int nr   = _IOC_NR(cmd);
 	unsigned int size = _IOC_SIZE(cmd);
-	unsigned int maxNCCIs;
 
 	/*--- DEB_ERR("[ioctl] cmd: 0x%04x\n", cmd); ---*/
 	/*--- DEB_ERR("[ioctl] args: %d\n", args); ---*/
@@ -868,12 +867,11 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 
 			BUG_ON(size != sizeof(capi_register_params));
 			open_data->mode = SOURCE_DEV_CAPI;
-			maxNCCIs = min(p_capi_register_params->level3cnt, CAPI_MAX_NCCI_LIMIT);
 			status = capi_oslib_capi_register(open_data,
-							  1024 + (1024 * maxNCCIs),            /* MessageBufferSize */
-							  maxNCCIs,                            /* MaxNCCIs */
-							  p_capi_register_params->datablkcnt,  /* WindowSize */
-							  p_capi_register_params->datablklen); /* B3BlockSize */
+							  1024 + (1024 * p_capi_register_params->level3cnt) /* MessageBufferSize */,
+							  p_capi_register_params->level3cnt  /* MaxNCCIs */,
+							  p_capi_register_params->datablkcnt /* WindowSize */,
+							  p_capi_register_params->datablklen /* B3BlockSize */);
 
 			if (status) {
 				open_data->last_error = status;

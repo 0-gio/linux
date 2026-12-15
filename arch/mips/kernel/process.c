@@ -42,7 +42,7 @@
 #include <asm/irq.h>
 #include <asm/mips-cps.h>
 #include <asm/msa.h>
-#include <asm/radiax.h>
+#include <asm/pgtable.h>
 #include <asm/mipsregs.h>
 #include <asm/processor.h>
 #include <asm/reg.h>
@@ -53,7 +53,6 @@
 #include <asm/inst.h>
 #include <asm/stacktrace.h>
 #include <asm/irq_regs.h>
-#include <asm/exec.h>
 
 #ifdef CONFIG_HOTPLUG_CPU
 void arch_cpu_idle_dead(void)
@@ -70,7 +69,7 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	unsigned long status;
 
 	/* New thread loses kernel privileges. */
-	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_CU2|ST0_FR|KU_MASK);
+	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
 	status |= KU_USER;
 	regs->cp0_status = status;
 	lose_fpu(0);
@@ -103,8 +102,6 @@ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
 	 * gets a chance to save the parent's live hardware registers to the
 	 * child context.
 	 */
-#if defined(CONFIG_CPU_HAS_MSA) || defined(CONFIG_MIPS_FP_SUPPORT) || \
-    defined(CONFIG_CPU_HAS_DSP) || defined(CONFIG_CPU_HAS_RADIAX)
 	preempt_disable();
 
 	if (is_msa_enabled())
@@ -112,14 +109,9 @@ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
 	else if (is_fpu_owner())
 		_save_fp(current);
 
-	if (cpu_has_dsp)
-		save_dsp(current);
-
-	if (cpu_has_radiax)
-		save_radiax(current);
+	save_dsp(current);
 
 	preempt_enable();
-#endif
 
 	*dst = *src;
 	return 0;
@@ -128,9 +120,8 @@ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
 /*
  * Copy architecture-specific thread state
  */
-int copy_thread(unsigned long clone_flags, unsigned long usp,
-		unsigned long kthread_arg, struct task_struct *p,
-		unsigned long tls)
+int copy_thread_tls(unsigned long clone_flags, unsigned long usp,
+	unsigned long kthread_arg, struct task_struct *p, unsigned long tls)
 {
 	struct thread_info *ti = task_thread_info(p);
 	struct pt_regs *childregs, *regs = current_pt_regs();
@@ -142,8 +133,8 @@ int copy_thread(unsigned long clone_flags, unsigned long usp,
 	childregs = (struct pt_regs *) childksp - 1;
 	/*  Put the stack after the struct pt_regs.  */
 	childksp = (unsigned long) childregs;
-	p->thread.cp0_status = (read_c0_status() & ~(ST0_CU2|ST0_CU1)) | ST0_KERNEL_CUMASK;
-	if (unlikely(p->flags & (PF_KTHREAD | PF_IO_WORKER))) {
+	p->thread.cp0_status = read_c0_status() & ~(ST0_CU2|ST0_CU1);
+	if (unlikely(p->flags & PF_KTHREAD)) {
 		/* kernel thread */
 		unsigned long status = p->thread.cp0_status;
 		memset(childregs, 0, sizeof(struct pt_regs));
@@ -152,7 +143,7 @@ int copy_thread(unsigned long clone_flags, unsigned long usp,
 		p->thread.reg17 = kthread_arg;
 		p->thread.reg29 = childksp;
 		p->thread.reg31 = (unsigned long) ret_from_kernel_thread;
-#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX) || defined(CONFIG_CPU_RLX)
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
 		status = (status & ~(ST0_KUP | ST0_IEP | ST0_IEC)) |
 			 ((status & (ST0_KUC | ST0_IEC)) << 2);
 #else
@@ -288,21 +279,7 @@ static inline int is_ra_save_ins(union mips_instruction *ip, int *poff)
 		*poff = ip->i_format.simmediate / sizeof(ulong);
 		return 1;
 	}
-#ifdef CONFIG_CPU_LOONGSON64
-	if ((ip->loongson3_lswc2_format.opcode == swc2_op) &&
-		      (ip->loongson3_lswc2_format.ls == 1) &&
-		      (ip->loongson3_lswc2_format.fr == 0) &&
-		      (ip->loongson3_lswc2_format.base == 29)) {
-		if (ip->loongson3_lswc2_format.rt == 31) {
-			*poff = ip->loongson3_lswc2_format.offset << 1;
-			return 1;
-		}
-		if (ip->loongson3_lswc2_format.rq == 31) {
-			*poff = (ip->loongson3_lswc2_format.offset << 1) + 1;
-			return 1;
-		}
-	}
-#endif
+
 	return 0;
 #endif
 }
@@ -388,6 +365,8 @@ static inline int is_sp_move_ins(union mips_instruction *ip, int *frame_size)
 
 	if (ip->i_format.opcode == addiu_op ||
 	    ip->i_format.opcode == daddiu_op) {
+		if (ip->i_format.simmediate > 0)
+			return 0;
 		*frame_size = -ip->i_format.simmediate;
 		return 1;
 	}
@@ -683,19 +662,17 @@ unsigned long mips_stack_top(void)
 	}
 
 	/* Space for the VDSO, data page & GIC user page */
-	if (current->thread.abi) {
-		top -= PAGE_ALIGN(current->thread.abi->vdso->size);
-		top -= PAGE_SIZE;
-		top -= mips_gic_present() ? PAGE_SIZE : 0;
-
-		/* Space to randomize the VDSO base */
-		if (current->flags & PF_RANDOMIZE)
-			top -= VDSO_RANDOMIZE_SIZE;
-	}
+	top -= PAGE_ALIGN(current->thread.abi->vdso->size);
+	top -= PAGE_SIZE;
+	top -= mips_gic_present() ? PAGE_SIZE : 0;
 
 	/* Space for cache colour alignment */
 	if (cpu_has_dc_aliases)
 		top -= shm_align_mask + 1;
+
+	/* Space to randomize the VDSO base */
+	if (current->flags & PF_RANDOMIZE)
+		top -= VDSO_RANDOMIZE_SIZE;
 
 	return top;
 }

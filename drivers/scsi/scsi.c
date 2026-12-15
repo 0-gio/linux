@@ -94,6 +94,20 @@ EXPORT_SYMBOL(scsi_logging_level);
 ASYNC_DOMAIN_EXCLUSIVE(scsi_sd_pm_domain);
 EXPORT_SYMBOL(scsi_sd_pm_domain);
 
+/**
+ * scsi_put_command - Free a scsi command block
+ * @cmd: command block to free
+ *
+ * Returns:	Nothing.
+ *
+ * Notes:	The command must not belong to any lists.
+ */
+void scsi_put_command(struct scsi_cmnd *cmd)
+{
+	scsi_del_cmd_from_list(cmd);
+	BUG_ON(delayed_work_pending(&cmd->abort_work));
+}
+
 #ifdef CONFIG_SCSI_LOGGING
 void scsi_log_send(struct scsi_cmnd *cmd)
 {
@@ -172,7 +186,7 @@ void scsi_finish_command(struct scsi_cmnd *cmd)
 	struct scsi_driver *drv;
 	unsigned int good_bytes;
 
-	scsi_device_unbusy(sdev, cmd);
+	scsi_device_unbusy(sdev);
 
 	/*
 	 * Clear the flags that say that the device/target/host is no longer
@@ -317,18 +331,11 @@ static int scsi_vpd_inquiry(struct scsi_device *sdev, unsigned char *buffer,
 	if (result)
 		return -EIO;
 
-	/*
-	 * Sanity check that we got the page back that we asked for and that
-	 * the page size is not 0.
-	 */
+	/* Sanity check that we got the page back that we asked for */
 	if (buffer[1] != page)
 		return -EIO;
 
-	result = get_unaligned_be16(&buffer[2]);
-	if (!result)
-		return -EIO;
-
-	return result + 4;
+	return get_unaligned_be16(&buffer[2]) + 4;
 }
 
 /**
@@ -427,8 +434,8 @@ static void scsi_update_vpd_page(struct scsi_device *sdev, u8 page,
 		return;
 
 	mutex_lock(&sdev->inquiry_mutex);
-	vpd_buf = rcu_replace_pointer(*sdev_vpd_buf, vpd_buf,
-				      lockdep_is_held(&sdev->inquiry_mutex));
+	rcu_swap_protected(*sdev_vpd_buf, vpd_buf,
+			   lockdep_is_held(&sdev->inquiry_mutex));
 	mutex_unlock(&sdev->inquiry_mutex);
 
 	if (vpd_buf)
@@ -759,10 +766,17 @@ MODULE_LICENSE("GPL");
 module_param(scsi_logging_level, int, S_IRUGO|S_IWUSR);
 MODULE_PARM_DESC(scsi_logging_level, "a bit mask of logging levels");
 
+/* This should go away in the future, it doesn't do anything anymore */
+bool scsi_use_blk_mq = true;
+module_param_named(use_blk_mq, scsi_use_blk_mq, bool, S_IWUSR | S_IRUGO);
+
 static int __init init_scsi(void)
 {
 	int error;
 
+	error = scsi_init_queue();
+	if (error)
+		return error;
 	error = scsi_init_procfs();
 	if (error)
 		goto cleanup_queue;

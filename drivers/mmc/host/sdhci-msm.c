@@ -10,16 +10,15 @@
 #include <linux/delay.h>
 #include <linux/mmc/mmc.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm_opp.h>
 #include <linux/slab.h>
 #include <linux/iopoll.h>
 #include <linux/regulator/consumer.h>
-#include <linux/interconnect.h>
-#include <linux/pinctrl/consumer.h>
-#include <linux/reset.h>
+#include <linux/mfd/syscon.h>
+#include <linux/regmap.h>
 
+#include "sdhci-msm.h"
+#include "sdhci-msm-ice.h"
 #include "sdhci-pltfm.h"
-#include "cqhci.h"
 
 #define CORE_MCI_VERSION		0x50
 #define CORE_VERSION_MAJOR_SHIFT	28
@@ -39,9 +38,7 @@
 #define CORE_PWRCTL_IO_LOW	BIT(2)
 #define CORE_PWRCTL_IO_HIGH	BIT(3)
 #define CORE_PWRCTL_BUS_SUCCESS BIT(0)
-#define CORE_PWRCTL_BUS_FAIL    BIT(1)
 #define CORE_PWRCTL_IO_SUCCESS	BIT(2)
-#define CORE_PWRCTL_IO_FAIL     BIT(3)
 #define REQ_BUS_OFF		BIT(0)
 #define REQ_BUS_ON		BIT(1)
 #define REQ_IO_LOW		BIT(2)
@@ -62,28 +59,19 @@
 #define CORE_FLL_CYCLE_CNT	BIT(18)
 #define CORE_DLL_CLOCK_DISABLE	BIT(21)
 
-#define DLL_USR_CTL_POR_VAL	0x10800
-#define ENABLE_DLL_LOCK_STATUS	BIT(26)
-#define FINE_TUNE_MODE_EN	BIT(27)
-#define BIAS_OK_SIGNAL		BIT(29)
-
-#define DLL_CONFIG_3_LOW_FREQ_VAL	0x08
-#define DLL_CONFIG_3_HIGH_FREQ_VAL	0x10
-
-#define CORE_VENDOR_SPEC_POR_VAL 0xa9c
+#define CORE_VENDOR_SPEC_POR_VAL 0xa1c
 #define CORE_CLK_PWRSAVE	BIT(1)
 #define CORE_HC_MCLK_SEL_DFLT	(2 << 8)
 #define CORE_HC_MCLK_SEL_HS400	(3 << 8)
 #define CORE_HC_MCLK_SEL_MASK	(3 << 8)
-#define CORE_IO_PAD_PWR_SWITCH_EN	BIT(15)
-#define CORE_IO_PAD_PWR_SWITCH	BIT(16)
+#define CORE_IO_PAD_PWR_SWITCH_EN	(1 << 15)
+#define CORE_IO_PAD_PWR_SWITCH  (1 << 16)
 #define CORE_HC_SELECT_IN_EN	BIT(18)
-#define CORE_HC_SELECT_IN_SDR50	(4 << 19)
 #define CORE_HC_SELECT_IN_HS400	(6 << 19)
 #define CORE_HC_SELECT_IN_MASK	(7 << 19)
 
-#define CORE_3_0V_SUPPORT	BIT(25)
-#define CORE_1_8V_SUPPORT	BIT(26)
+#define CORE_3_0V_SUPPORT	(1 << 25)
+#define CORE_1_8V_SUPPORT	(1 << 26)
 #define CORE_VOLT_SUPPORT	(CORE_3_0V_SUPPORT | CORE_1_8V_SUPPORT)
 
 #define CORE_CSR_CDC_CTLR_CFG0		0x130
@@ -132,27 +120,16 @@
 /* Timeout value to avoid infinite waiting for pwr_irq */
 #define MSM_PWR_IRQ_TIMEOUT_MS 5000
 
-/* Max load for eMMC Vdd supply */
-#define MMC_VMMC_MAX_LOAD_UA	570000
-
-/* Max load for eMMC Vdd-io supply */
-#define MMC_VQMMC_MAX_LOAD_UA	325000
-
-/* Max load for SD Vdd supply */
-#define SD_VMMC_MAX_LOAD_UA	800000
-
-/* Max load for SD Vdd-io supply */
-#define SD_VQMMC_MAX_LOAD_UA	22000
+#define SDHCI_ASYNC_INT_SUPPORT		BIT(29)
+#define SDHCI_MAX_BLK_LENGTH		BIT(16)
+#define SDHCI_BASE_SDCLK_FREQ		0xc800
+#define SDHCI_TIMEOUT_CLK_FREQ		0xb2
 
 #define msm_host_readl(msm_host, host, offset) \
 	msm_host->var_ops->msm_readl_relaxed(host, offset)
 
 #define msm_host_writel(msm_host, val, host, offset) \
 	msm_host->var_ops->msm_writel_relaxed(val, host, offset)
-
-/* CQHCI vendor specific registers */
-#define CQHCI_VENDOR_CFG1	0xA00
-#define CQHCI_VENDOR_DIS_RST_ON_CQ_EN	(0x3 << 13)
 
 struct sdhci_msm_offset {
 	u32 core_hc_mode;
@@ -183,7 +160,6 @@ struct sdhci_msm_offset {
 	u32 core_dll_config_3;
 	u32 core_ddr_config_old; /* Applicable to sdcc minor ver < 0x49 */
 	u32 core_ddr_config;
-	u32 core_dll_usr_ctl; /* Present on SDCC5.1 onwards */
 };
 
 static const struct sdhci_msm_offset sdhci_msm_v5_offset = {
@@ -213,7 +189,6 @@ static const struct sdhci_msm_offset sdhci_msm_v5_offset = {
 	.core_dll_config_2 = 0x254,
 	.core_dll_config_3 = 0x258,
 	.core_ddr_config = 0x25c,
-	.core_dll_usr_ctl = 0x388,
 };
 
 static const struct sdhci_msm_offset sdhci_msm_mci_offset = {
@@ -246,56 +221,6 @@ static const struct sdhci_msm_offset sdhci_msm_mci_offset = {
 	.core_ddr_config = 0x1bc,
 };
 
-struct sdhci_msm_variant_ops {
-	u32 (*msm_readl_relaxed)(struct sdhci_host *host, u32 offset);
-	void (*msm_writel_relaxed)(u32 val, struct sdhci_host *host,
-			u32 offset);
-};
-
-/*
- * From V5, register spaces have changed. Wrap this info in a structure
- * and choose the data_structure based on version info mentioned in DT.
- */
-struct sdhci_msm_variant_info {
-	bool mci_removed;
-	bool restore_dll_config;
-	bool uses_tassadar_dll;
-	const struct sdhci_msm_variant_ops *var_ops;
-	const struct sdhci_msm_offset *offset;
-};
-
-struct sdhci_msm_host {
-	struct platform_device *pdev;
-	void __iomem *core_mem;	/* MSM SDCC mapped address */
-	int pwr_irq;		/* power irq */
-	struct clk *bus_clk;	/* SDHC bus voter clock */
-	struct clk *xo_clk;	/* TCXO clk needed for FLL feature of cm_dll*/
-	struct clk_bulk_data bulk_clks[4]; /* core, iface, cal, sleep clocks */
-	unsigned long clk_rate;
-	struct mmc_host *mmc;
-	struct opp_table *opp_table;
-	bool use_14lpp_dll_reset;
-	bool tuning_done;
-	bool calibration_done;
-	u8 saved_tuning_phase;
-	bool use_cdclp533;
-	u32 curr_pwr_state;
-	u32 curr_io_level;
-	wait_queue_head_t pwr_irq_wait;
-	bool pwr_irq_flag;
-	u32 caps_0;
-	bool mci_removed;
-	bool restore_dll_config;
-	const struct sdhci_msm_variant_ops *var_ops;
-	const struct sdhci_msm_offset *offset;
-	bool use_cdr;
-	u32 transfer_mode;
-	bool updated_ddr_cfg;
-	bool uses_tassadar_dll;
-	u32 dll_config;
-	u32 ddr_config;
-	bool vqmmc_enabled;
-};
 
 static const struct sdhci_msm_offset *sdhci_priv_msm_offset(struct sdhci_host *host)
 {
@@ -367,7 +292,7 @@ static void msm_set_clock_rate_for_bus_mode(struct sdhci_host *host,
 	int rc;
 
 	clock = msm_get_clock_rate_for_bus_mode(host, clock);
-	rc = dev_pm_opp_set_rate(mmc_dev(host->mmc), clock);
+	rc = clk_set_rate(core_clk, clock);
 	if (rc) {
 		pr_err("%s: Failed to set clock at rate %u at timing %d\n",
 		       mmc_hostname(host->mmc), clock,
@@ -636,10 +561,6 @@ static int msm_init_cm_dll(struct sdhci_host *host)
 	config &= ~CORE_CLK_PWRSAVE;
 	writel_relaxed(config, host->ioaddr + msm_offset->core_vendor_spec);
 
-	if (msm_host->dll_config)
-		writel_relaxed(msm_host->dll_config,
-				host->ioaddr + msm_offset->core_dll_config);
-
 	if (msm_host->use_14lpp_dll_reset) {
 		config = readl_relaxed(host->ioaddr +
 				msm_offset->core_dll_config);
@@ -665,9 +586,7 @@ static int msm_init_cm_dll(struct sdhci_host *host)
 	config |= CORE_DLL_PDN;
 	writel_relaxed(config, host->ioaddr +
 			msm_offset->core_dll_config);
-
-	if (!msm_host->dll_config)
-		msm_cm_dll_set_freq(host);
+	msm_cm_dll_set_freq(host);
 
 	if (msm_host->use_14lpp_dll_reset &&
 	    !IS_ERR_OR_NULL(msm_host->xo_clk)) {
@@ -707,34 +626,12 @@ static int msm_init_cm_dll(struct sdhci_host *host)
 			msm_offset->core_dll_config);
 
 	if (msm_host->use_14lpp_dll_reset) {
-		if (!msm_host->dll_config)
-			msm_cm_dll_set_freq(host);
+		msm_cm_dll_set_freq(host);
 		config = readl_relaxed(host->ioaddr +
 				msm_offset->core_dll_config_2);
 		config &= ~CORE_DLL_CLOCK_DISABLE;
 		writel_relaxed(config, host->ioaddr +
 				msm_offset->core_dll_config_2);
-	}
-
-	/*
-	 * Configure DLL user control register to enable DLL status.
-	 * This setting is applicable to SDCC v5.1 onwards only.
-	 */
-	if (msm_host->uses_tassadar_dll) {
-		config = DLL_USR_CTL_POR_VAL | FINE_TUNE_MODE_EN |
-			ENABLE_DLL_LOCK_STATUS | BIAS_OK_SIGNAL;
-		writel_relaxed(config, host->ioaddr +
-				msm_offset->core_dll_usr_ctl);
-
-		config = readl_relaxed(host->ioaddr +
-				msm_offset->core_dll_config_3);
-		config &= ~0xFF;
-		if (msm_host->clk_rate < 150000000)
-			config |= DLL_CONFIG_3_LOW_FREQ_VAL;
-		else
-			config |= DLL_CONFIG_3_HIGH_FREQ_VAL;
-		writel_relaxed(config, host->ioaddr +
-			msm_offset->core_dll_config_3);
 	}
 
 	config = readl_relaxed(host->ioaddr +
@@ -1000,6 +897,8 @@ static int sdhci_msm_cm_dll_sdc4_calibration(struct sdhci_host *host)
 	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
 	const struct sdhci_msm_offset *msm_offset =
 					sdhci_priv_msm_offset(host);
+	struct device *dev = &msm_host->pdev->dev;
+	u32 ext_rclk_dly_val;
 
 	pr_debug("%s: %s: Enter\n", mmc_hostname(host->mmc), __func__);
 
@@ -1014,7 +913,13 @@ static int sdhci_msm_cm_dll_sdc4_calibration(struct sdhci_host *host)
 		ddr_cfg_offset = msm_offset->core_ddr_config;
 	else
 		ddr_cfg_offset = msm_offset->core_ddr_config_old;
-	writel_relaxed(msm_host->ddr_config, host->ioaddr + ddr_cfg_offset);
+	writel_relaxed(DDR_CONFIG_POR_VAL, host->ioaddr + ddr_cfg_offset);
+
+	if (!of_property_read_u32(dev->of_node, "qcom,ext_prg_rclk_dly_en",
+					&ext_rclk_dly_val)) {
+		writel_relaxed(ext_rclk_dly_val, host->ioaddr +
+						ddr_cfg_offset);
+	}
 
 	if (mmc->ios.enhanced_strobe) {
 		config = readl_relaxed(host->ioaddr +
@@ -1040,21 +945,9 @@ static int sdhci_msm_cm_dll_sdc4_calibration(struct sdhci_host *host)
 		goto out;
 	}
 
-	/*
-	 * Set CORE_PWRSAVE_DLL bit in CORE_VENDOR_SPEC3.
-	 * When MCLK is gated OFF, it is not gated for less than 0.5us
-	 * and MCLK must be switched on for at-least 1us before DATA
-	 * starts coming. Controllers with 14lpp and later tech DLL cannot
-	 * guarantee above requirement. So PWRSAVE_DLL should not be
-	 * turned on for host controllers using this DLL.
-	 */
-	if (!msm_host->use_14lpp_dll_reset) {
-		config = readl_relaxed(host->ioaddr +
-				msm_offset->core_vendor_spec3);
-		config |= CORE_PWRSAVE_DLL;
-		writel_relaxed(config, host->ioaddr +
-				msm_offset->core_vendor_spec3);
-	}
+	config = readl_relaxed(host->ioaddr + msm_offset->core_vendor_spec3);
+	config |= CORE_PWRSAVE_DLL;
+	writel_relaxed(config, host->ioaddr + msm_offset->core_vendor_spec3);
 
 	/*
 	 * Drain writebuffer to ensure above DLL calibration
@@ -1113,10 +1006,6 @@ out:
 static bool sdhci_msm_is_tuning_needed(struct sdhci_host *host)
 {
 	struct mmc_ios *ios = &host->mmc->ios;
-
-	if (ios->timing == MMC_TIMING_UHS_SDR50 &&
-	    host->flags & SDHCI_SDR50_NEEDS_TUNING)
-		return true;
 
 	/*
 	 * Tuning is required for SDR104, HS200 and HS400 cards and
@@ -1186,8 +1075,6 @@ static int sdhci_msm_execute_tuning(struct mmc_host *mmc, u32 opcode)
 	struct mmc_ios ios = host->mmc->ios;
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	const struct sdhci_msm_offset *msm_offset = msm_host->offset;
-	u32 config;
 
 	if (!sdhci_msm_is_tuning_needed(host)) {
 		msm_host->use_cdr = false;
@@ -1203,14 +1090,6 @@ static int sdhci_msm_execute_tuning(struct mmc_host *mmc, u32 opcode)
 	 * HS400 settings.
 	 */
 	msm_host->tuning_done = 0;
-
-	if (ios.timing == MMC_TIMING_UHS_SDR50 &&
-	    host->flags & SDHCI_SDR50_NEEDS_TUNING) {
-		config = readl_relaxed(host->ioaddr + msm_offset->core_vendor_spec);
-		config &= ~CORE_HC_SELECT_IN_MASK;
-		config |= CORE_HC_SELECT_IN_EN | CORE_HC_SELECT_IN_SDR50;
-		writel_relaxed(config, host->ioaddr + msm_offset->core_vendor_spec);
-	}
 
 	/*
 	 * For HS400 tuning in HS200 timing requires:
@@ -1394,147 +1273,6 @@ static void sdhci_msm_set_uhs_signaling(struct sdhci_host *host,
 		sdhci_msm_hs400(host, &mmc->ios);
 }
 
-static int sdhci_msm_set_pincfg(struct sdhci_msm_host *msm_host, bool level)
-{
-	struct platform_device *pdev = msm_host->pdev;
-	int ret;
-
-	if (level)
-		ret = pinctrl_pm_select_default_state(&pdev->dev);
-	else
-		ret = pinctrl_pm_select_sleep_state(&pdev->dev);
-
-	return ret;
-}
-
-static void msm_config_vmmc_regulator(struct mmc_host *mmc, bool hpm)
-{
-	int load;
-
-	if (!hpm)
-		load = 0;
-	else if (!mmc->card)
-		load = max(MMC_VMMC_MAX_LOAD_UA, SD_VMMC_MAX_LOAD_UA);
-	else if (mmc_card_mmc(mmc->card))
-		load = MMC_VMMC_MAX_LOAD_UA;
-	else if (mmc_card_sd(mmc->card))
-		load = SD_VMMC_MAX_LOAD_UA;
-	else
-		return;
-
-	regulator_set_load(mmc->supply.vmmc, load);
-}
-
-static void msm_config_vqmmc_regulator(struct mmc_host *mmc, bool hpm)
-{
-	int load;
-
-	if (!hpm)
-		load = 0;
-	else if (!mmc->card)
-		load = max(MMC_VQMMC_MAX_LOAD_UA, SD_VQMMC_MAX_LOAD_UA);
-	else if (mmc_card_sd(mmc->card))
-		load = SD_VQMMC_MAX_LOAD_UA;
-	else
-		return;
-
-	regulator_set_load(mmc->supply.vqmmc, load);
-}
-
-static int sdhci_msm_set_vmmc(struct sdhci_msm_host *msm_host,
-			      struct mmc_host *mmc, bool hpm)
-{
-	if (IS_ERR(mmc->supply.vmmc))
-		return 0;
-
-	msm_config_vmmc_regulator(mmc, hpm);
-
-	return mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, mmc->ios.vdd);
-}
-
-static int msm_toggle_vqmmc(struct sdhci_msm_host *msm_host,
-			      struct mmc_host *mmc, bool level)
-{
-	int ret;
-	struct mmc_ios ios;
-
-	if (msm_host->vqmmc_enabled == level)
-		return 0;
-
-	msm_config_vqmmc_regulator(mmc, level);
-
-	if (level) {
-		/* Set the IO voltage regulator to default voltage level */
-		if (msm_host->caps_0 & CORE_3_0V_SUPPORT)
-			ios.signal_voltage = MMC_SIGNAL_VOLTAGE_330;
-		else if (msm_host->caps_0 & CORE_1_8V_SUPPORT)
-			ios.signal_voltage = MMC_SIGNAL_VOLTAGE_180;
-
-		if (msm_host->caps_0 & CORE_VOLT_SUPPORT) {
-			ret = mmc_regulator_set_vqmmc(mmc, &ios);
-			if (ret < 0) {
-				dev_err(mmc_dev(mmc), "%s: vqmmc set volgate failed: %d\n",
-					mmc_hostname(mmc), ret);
-				goto out;
-			}
-		}
-		ret = regulator_enable(mmc->supply.vqmmc);
-	} else {
-		ret = regulator_disable(mmc->supply.vqmmc);
-	}
-
-	if (ret)
-		dev_err(mmc_dev(mmc), "%s: vqmm %sable failed: %d\n",
-			mmc_hostname(mmc), level ? "en":"dis", ret);
-	else
-		msm_host->vqmmc_enabled = level;
-out:
-	return ret;
-}
-
-static int msm_config_vqmmc_mode(struct sdhci_msm_host *msm_host,
-			      struct mmc_host *mmc, bool hpm)
-{
-	int load, ret;
-
-	load = hpm ? MMC_VQMMC_MAX_LOAD_UA : 0;
-	ret = regulator_set_load(mmc->supply.vqmmc, load);
-	if (ret)
-		dev_err(mmc_dev(mmc), "%s: vqmmc set load failed: %d\n",
-			mmc_hostname(mmc), ret);
-	return ret;
-}
-
-static int sdhci_msm_set_vqmmc(struct sdhci_msm_host *msm_host,
-			      struct mmc_host *mmc, bool level)
-{
-	int ret;
-	bool always_on;
-
-	if (IS_ERR(mmc->supply.vqmmc) ||
-			(mmc->ios.power_mode == MMC_POWER_UNDEFINED))
-		return 0;
-	/*
-	 * For eMMC don't turn off Vqmmc, Instead just configure it in LPM
-	 * and HPM modes by setting the corresponding load.
-	 *
-	 * Till eMMC is initialized (i.e. always_on == 0), just turn on/off
-	 * Vqmmc. Vqmmc gets turned off only if init fails and mmc_power_off
-	 * gets invoked. Once eMMC is initialized (i.e. always_on == 1),
-	 * Vqmmc should remain ON, So just set the load instead of turning it
-	 * off/on.
-	 */
-	always_on = !mmc_card_is_removable(mmc) &&
-			mmc->card && mmc_card_mmc(mmc->card);
-
-	if (always_on)
-		ret = msm_config_vqmmc_mode(msm_host, mmc, level);
-	else
-		ret = msm_toggle_vqmmc(msm_host, mmc, level);
-
-	return ret;
-}
-
 static inline void sdhci_msm_init_pwr_irq_wait(struct sdhci_msm_host *msm_host)
 {
 	init_waitqueue_head(&msm_host->pwr_irq_wait);
@@ -1546,20 +1284,37 @@ static inline void sdhci_msm_complete_pwr_irq_wait(
 	wake_up(&msm_host->pwr_irq_wait);
 }
 
+static void sdhci_msm_reset(struct sdhci_host *host, u8 mask)
+{
+	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+
+	/* Set ICE core to be reset in sync with SDHC core */
+	if (msm_host->ice.pdev) {
+		if (msm_host->ice_hci_support)
+			writel_relaxed(1, host->ioaddr +
+						HC_VENDOR_SPECIFIC_ICE_CTRL);
+		else
+			writel_relaxed(1,
+				host->ioaddr + CORE_VENDOR_SPEC_ICE_CTRL);
+	}
+
+	sdhci_reset(host, mask);
+}
+
 /*
  * sdhci_msm_check_power_status API should be called when registers writes
  * which can toggle sdhci IO bus ON/OFF or change IO lines HIGH/LOW happens.
  * To what state the register writes will change the IO lines should be passed
  * as the argument req_type. This API will check whether the IO line's state
  * is already the expected state and will wait for power irq only if
- * power irq is expected to be triggered based on the current IO line state
+ * power irq is expected to be trigerred based on the current IO line state
  * and expected IO line state.
  */
 static void sdhci_msm_check_power_status(struct sdhci_host *host, u32 req_type)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	struct mmc_host *mmc = host->mmc;
 	bool done = false;
 	u32 val = SWITCHABLE_SIGNALING_VOLTAGE;
 	const struct sdhci_msm_offset *msm_offset =
@@ -1617,12 +1372,6 @@ static void sdhci_msm_check_power_status(struct sdhci_host *host, u32 req_type)
 				 "%s: pwr_irq for req: (%d) timed out\n",
 				 mmc_hostname(host->mmc), req_type);
 	}
-
-	if ((req_type & REQ_BUS_ON) && mmc->card && !mmc->ops->get_cd(mmc)) {
-		sdhci_writeb(host, 0, SDHCI_POWER_CONTROL);
-		host->pwr = 0;
-	}
-
 	pr_debug("%s: %s: request %d done\n", mmc_hostname(host->mmc),
 			__func__, req_type);
 }
@@ -1645,9 +1394,8 @@ static void sdhci_msm_handle_pwr_irq(struct sdhci_host *host, int irq)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	struct mmc_host *mmc = host->mmc;
 	u32 irq_status, irq_ack = 0;
-	int retry = 10, ret;
+	int retry = 10;
 	u32 pwr_state = 0, io_level = 0;
 	u32 config;
 	const struct sdhci_msm_offset *msm_offset = msm_host->offset;
@@ -1681,57 +1429,25 @@ static void sdhci_msm_handle_pwr_irq(struct sdhci_host *host, int irq)
 		udelay(10);
 	}
 
-	if ((irq_status & CORE_PWRCTL_BUS_ON) && mmc->card &&
-	    !mmc->ops->get_cd(mmc)) {
-		msm_host_writel(msm_host, CORE_PWRCTL_BUS_FAIL, host,
-				msm_offset->core_pwrctl_ctl);
-		return;
-	}
-
 	/* Handle BUS ON/OFF*/
 	if (irq_status & CORE_PWRCTL_BUS_ON) {
 		pwr_state = REQ_BUS_ON;
 		io_level = REQ_IO_HIGH;
+		irq_ack |= CORE_PWRCTL_BUS_SUCCESS;
 	}
 	if (irq_status & CORE_PWRCTL_BUS_OFF) {
 		pwr_state = REQ_BUS_OFF;
 		io_level = REQ_IO_LOW;
+		irq_ack |= CORE_PWRCTL_BUS_SUCCESS;
 	}
-
-	if (pwr_state) {
-		ret = sdhci_msm_set_vmmc(msm_host, mmc,
-					 pwr_state & REQ_BUS_ON);
-		if (!ret)
-			ret = sdhci_msm_set_vqmmc(msm_host, mmc,
-					pwr_state & REQ_BUS_ON);
-		if (!ret)
-			ret = sdhci_msm_set_pincfg(msm_host,
-					pwr_state & REQ_BUS_ON);
-		if (!ret)
-			irq_ack |= CORE_PWRCTL_BUS_SUCCESS;
-		else
-			irq_ack |= CORE_PWRCTL_BUS_FAIL;
-	}
-
 	/* Handle IO LOW/HIGH */
-	if (irq_status & CORE_PWRCTL_IO_LOW)
+	if (irq_status & CORE_PWRCTL_IO_LOW) {
 		io_level = REQ_IO_LOW;
-
-	if (irq_status & CORE_PWRCTL_IO_HIGH)
-		io_level = REQ_IO_HIGH;
-
-	if (io_level)
 		irq_ack |= CORE_PWRCTL_IO_SUCCESS;
-
-	if (io_level && !IS_ERR(mmc->supply.vqmmc) && !pwr_state) {
-		ret = mmc_regulator_set_vqmmc(mmc, &mmc->ios);
-		if (ret < 0) {
-			dev_err(mmc_dev(mmc), "%s: IO_level setting failed(%d). signal_voltage: %d, vdd: %d irq_status: 0x%08x\n",
-					mmc_hostname(mmc), ret,
-					mmc->ios.signal_voltage, mmc->ios.vdd,
-					irq_status);
-			irq_ack |= CORE_PWRCTL_IO_FAIL;
-		}
+	}
+	if (irq_status & CORE_PWRCTL_IO_HIGH) {
+		io_level = REQ_IO_HIGH;
+		irq_ack |= CORE_PWRCTL_IO_SUCCESS;
 	}
 
 	/*
@@ -1780,7 +1496,7 @@ static void sdhci_msm_handle_pwr_irq(struct sdhci_host *host, int irq)
 	if (io_level)
 		msm_host->curr_io_level = io_level;
 
-	dev_dbg(mmc_dev(mmc), "%s: %s: Handled IRQ(%d), irq_status=0x%x, ack=0x%x\n",
+	pr_debug("%s: %s: Handled IRQ(%d), irq_status=0x%x, ack=0x%x\n",
 		mmc_hostname(msm_host->mmc), __func__, irq, irq_status,
 		irq_ack);
 }
@@ -1813,7 +1529,7 @@ static unsigned int sdhci_msm_get_min_clock(struct sdhci_host *host)
 	return SDHCI_MSM_MIN_CLOCK;
 }
 
-/*
+/**
  * __sdhci_msm_set_clock - sdhci_msm clock control.
  *
  * Description:
@@ -1864,55 +1580,6 @@ out:
 	__sdhci_msm_set_clock(host, clock);
 }
 
-/*****************************************************************************\
- *                                                                           *
- * MSM Command Queue Engine (CQE)                                            *
- *                                                                           *
-\*****************************************************************************/
-
-static u32 sdhci_msm_cqe_irq(struct sdhci_host *host, u32 intmask)
-{
-	int cmd_error = 0;
-	int data_error = 0;
-
-	if (!sdhci_cqe_irq(host, intmask, &cmd_error, &data_error))
-		return intmask;
-
-	cqhci_irq(host->mmc, intmask, cmd_error, data_error);
-	return 0;
-}
-
-static void sdhci_msm_cqe_disable(struct mmc_host *mmc, bool recovery)
-{
-	struct sdhci_host *host = mmc_priv(mmc);
-	unsigned long flags;
-	u32 ctrl;
-
-	/*
-	 * When CQE is halted, the legacy SDHCI path operates only
-	 * on 16-byte descriptors in 64bit mode.
-	 */
-	if (host->flags & SDHCI_USE_64_BIT_DMA)
-		host->desc_sz = 16;
-
-	spin_lock_irqsave(&host->lock, flags);
-
-	/*
-	 * During CQE command transfers, command complete bit gets latched.
-	 * So s/w should clear command complete interrupt status when CQE is
-	 * either halted or disabled. Otherwise unexpected SDCHI legacy
-	 * interrupt gets triggered when CQE is halted/disabled.
-	 */
-	ctrl = sdhci_readl(host, SDHCI_INT_ENABLE);
-	ctrl |= SDHCI_INT_RESPONSE;
-	sdhci_writel(host,  ctrl, SDHCI_INT_ENABLE);
-	sdhci_writel(host, SDHCI_INT_RESPONSE, SDHCI_INT_STATUS);
-
-	spin_unlock_irqrestore(&host->lock, flags);
-
-	sdhci_cqe_disable(mmc, recovery);
-}
-
 static void sdhci_msm_set_timeout(struct sdhci_host *host, struct mmc_command *cmd)
 {
 	u32 count, start = 15;
@@ -1928,78 +1595,6 @@ static void sdhci_msm_set_timeout(struct sdhci_host *host, struct mmc_command *c
 	    host->clock <= 50000000 &&
 	    ((1 << (count + start)) > (10 * host->clock)))
 		host->data_timeout = 22LL * NSEC_PER_SEC;
-}
-
-static const struct cqhci_host_ops sdhci_msm_cqhci_ops = {
-	.enable		= sdhci_cqe_enable,
-	.disable	= sdhci_msm_cqe_disable,
-};
-
-static int sdhci_msm_cqe_add_host(struct sdhci_host *host,
-				struct platform_device *pdev)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	struct cqhci_host *cq_host;
-	bool dma64;
-	u32 cqcfg;
-	int ret;
-
-	/*
-	 * When CQE is halted, SDHC operates only on 16byte ADMA descriptors.
-	 * So ensure ADMA table is allocated for 16byte descriptors.
-	 */
-	if (host->caps & SDHCI_CAN_64BIT)
-		host->alloc_desc_sz = 16;
-
-	ret = sdhci_setup_host(host);
-	if (ret)
-		return ret;
-
-	cq_host = cqhci_pltfm_init(pdev);
-	if (IS_ERR(cq_host)) {
-		ret = PTR_ERR(cq_host);
-		dev_err(&pdev->dev, "cqhci-pltfm init: failed: %d\n", ret);
-		goto cleanup;
-	}
-
-	msm_host->mmc->caps2 |= MMC_CAP2_CQE | MMC_CAP2_CQE_DCMD;
-	cq_host->ops = &sdhci_msm_cqhci_ops;
-
-	dma64 = host->flags & SDHCI_USE_64_BIT_DMA;
-
-	ret = cqhci_init(cq_host, host->mmc, dma64);
-	if (ret) {
-		dev_err(&pdev->dev, "%s: CQE init: failed (%d)\n",
-				mmc_hostname(host->mmc), ret);
-		goto cleanup;
-	}
-
-	/* Disable cqe reset due to cqe enable signal */
-	cqcfg = cqhci_readl(cq_host, CQHCI_VENDOR_CFG1);
-	cqcfg |= CQHCI_VENDOR_DIS_RST_ON_CQ_EN;
-	cqhci_writel(cq_host, cqcfg, CQHCI_VENDOR_CFG1);
-
-	/*
-	 * SDHC expects 12byte ADMA descriptors till CQE is enabled.
-	 * So limit desc_sz to 12 so that the data commands that are sent
-	 * during card initialization (before CQE gets enabled) would
-	 * get executed without any issues.
-	 */
-	if (host->flags & SDHCI_USE_64_BIT_DMA)
-		host->desc_sz = 12;
-
-	ret = __sdhci_add_host(host);
-	if (ret)
-		goto cleanup;
-
-	dev_info(&pdev->dev, "%s: CQE init: success\n",
-			mmc_hostname(host->mmc));
-	return ret;
-
-cleanup:
-	sdhci_cleanup_host(host);
-	return ret;
 }
 
 /*
@@ -2120,108 +1715,6 @@ static void sdhci_msm_set_regulator_caps(struct sdhci_msm_host *msm_host)
 	pr_debug("%s: supported caps: 0x%08x\n", mmc_hostname(mmc), caps);
 }
 
-static void sdhci_msm_reset(struct sdhci_host *host, u8 mask)
-{
-	if ((host->mmc->caps2 & MMC_CAP2_CQE) && (mask & SDHCI_RESET_ALL))
-		cqhci_deactivate(host->mmc);
-	sdhci_reset(host, mask);
-}
-
-static int sdhci_msm_register_vreg(struct sdhci_msm_host *msm_host)
-{
-	int ret;
-
-	ret = mmc_regulator_get_supply(msm_host->mmc);
-	if (ret)
-		return ret;
-
-	sdhci_msm_set_regulator_caps(msm_host);
-
-	return 0;
-}
-
-static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
-				      struct mmc_ios *ios)
-{
-	struct sdhci_host *host = mmc_priv(mmc);
-	u16 ctrl, status;
-
-	/*
-	 * Signal Voltage Switching is only applicable for Host Controllers
-	 * v3.00 and above.
-	 */
-	if (host->version < SDHCI_SPEC_300)
-		return 0;
-
-	ctrl = sdhci_readw(host, SDHCI_HOST_CONTROL2);
-
-	switch (ios->signal_voltage) {
-	case MMC_SIGNAL_VOLTAGE_330:
-		if (!(host->flags & SDHCI_SIGNALING_330))
-			return -EINVAL;
-
-		/* Set 1.8V Signal Enable in the Host Control2 register to 0 */
-		ctrl &= ~SDHCI_CTRL_VDD_180;
-		break;
-	case MMC_SIGNAL_VOLTAGE_180:
-		if (!(host->flags & SDHCI_SIGNALING_180))
-			return -EINVAL;
-
-		/* Enable 1.8V Signal Enable in the Host Control2 register */
-		ctrl |= SDHCI_CTRL_VDD_180;
-		break;
-
-	default:
-		return -EINVAL;
-	}
-
-	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
-
-	/* Wait for 5ms */
-	usleep_range(5000, 5500);
-
-	/* regulator output should be stable within 5 ms */
-	status = ctrl & SDHCI_CTRL_VDD_180;
-	ctrl = sdhci_readw(host, SDHCI_HOST_CONTROL2);
-	if ((ctrl & SDHCI_CTRL_VDD_180) == status)
-		return 0;
-
-	dev_warn(mmc_dev(mmc), "%s: Regulator output did not became stable\n",
-		mmc_hostname(mmc));
-
-	return -EAGAIN;
-}
-
-#define DRIVER_NAME "sdhci_msm"
-#define SDHCI_MSM_DUMP(f, x...) \
-	pr_err("%s: " DRIVER_NAME ": " f, mmc_hostname(host->mmc), ## x)
-
-static void sdhci_msm_dump_vendor_regs(struct sdhci_host *host)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	const struct sdhci_msm_offset *msm_offset = msm_host->offset;
-
-	SDHCI_MSM_DUMP("----------- VENDOR REGISTER DUMP -----------\n");
-
-	SDHCI_MSM_DUMP(
-			"DLL sts: 0x%08x | DLL cfg:  0x%08x | DLL cfg2: 0x%08x\n",
-		readl_relaxed(host->ioaddr + msm_offset->core_dll_status),
-		readl_relaxed(host->ioaddr + msm_offset->core_dll_config),
-		readl_relaxed(host->ioaddr + msm_offset->core_dll_config_2));
-	SDHCI_MSM_DUMP(
-			"DLL cfg3: 0x%08x | DLL usr ctl:  0x%08x | DDR cfg: 0x%08x\n",
-		readl_relaxed(host->ioaddr + msm_offset->core_dll_config_3),
-		readl_relaxed(host->ioaddr + msm_offset->core_dll_usr_ctl),
-		readl_relaxed(host->ioaddr + msm_offset->core_ddr_config));
-	SDHCI_MSM_DUMP(
-			"Vndr func: 0x%08x | Vndr func2 : 0x%08x Vndr func3: 0x%08x\n",
-		readl_relaxed(host->ioaddr + msm_offset->core_vendor_spec),
-		readl_relaxed(host->ioaddr +
-			msm_offset->core_vendor_spec_func2),
-		readl_relaxed(host->ioaddr + msm_offset->core_vendor_spec3));
-}
-
 static const struct sdhci_msm_variant_ops mci_var_ops = {
 	.msm_readl_relaxed = sdhci_msm_mci_variant_readl_relaxed,
 	.msm_writel_relaxed = sdhci_msm_mci_variant_writel_relaxed,
@@ -2250,26 +1743,19 @@ static const struct sdhci_msm_variant_info sdm845_sdhci_var = {
 	.offset = &sdhci_msm_v5_offset,
 };
 
-static const struct sdhci_msm_variant_info sm8250_sdhci_var = {
-	.mci_removed = true,
-	.uses_tassadar_dll = true,
-	.var_ops = &v5_var_ops,
-	.offset = &sdhci_msm_v5_offset,
-};
-
 static const struct of_device_id sdhci_msm_dt_match[] = {
 	{.compatible = "qcom,sdhci-msm-v4", .data = &sdhci_msm_mci_var},
 	{.compatible = "qcom,sdhci-msm-v5", .data = &sdhci_msm_v5_var},
-	{.compatible = "qcom,sdm670-sdhci", .data = &sdm845_sdhci_var},
 	{.compatible = "qcom,sdm845-sdhci", .data = &sdm845_sdhci_var},
-	{.compatible = "qcom,sm8250-sdhci", .data = &sm8250_sdhci_var},
-	{.compatible = "qcom,sc7180-sdhci", .data = &sdm845_sdhci_var},
 	{},
 };
 
 MODULE_DEVICE_TABLE(of, sdhci_msm_dt_match);
 
 static const struct sdhci_ops sdhci_msm_ops = {
+	.crypto_engine_cfg = sdhci_msm_ice_cfg,
+	.crypto_cfg_reset = sdhci_msm_ice_cfg_reset,
+	.crypto_engine_reset = sdhci_msm_ice_reset,
 	.reset = sdhci_msm_reset,
 	.set_clock = sdhci_msm_set_clock,
 	.get_min_clock = sdhci_msm_get_min_clock,
@@ -2278,9 +1764,6 @@ static const struct sdhci_ops sdhci_msm_ops = {
 	.set_uhs_signaling = sdhci_msm_set_uhs_signaling,
 	.write_w = sdhci_msm_writew,
 	.write_b = sdhci_msm_writeb,
-	.irq	= sdhci_msm_cqe_irq,
-	.dump_vendor_regs = sdhci_msm_dump_vendor_regs,
-	.set_power = sdhci_set_power_noreg,
 	.set_timeout = sdhci_msm_set_timeout,
 };
 
@@ -2294,59 +1777,127 @@ static const struct sdhci_pltfm_data sdhci_msm_pdata = {
 	.ops = &sdhci_msm_ops,
 };
 
-static inline void sdhci_msm_get_of_property(struct platform_device *pdev,
-		struct sdhci_host *host)
+static int sdhci_msm_setup_ice_clk(struct sdhci_msm_host *msm_host,
+						struct platform_device *pdev)
 {
-	struct device_node *node = pdev->dev.of_node;
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	int ret;
 
-	if (of_property_read_u32(node, "qcom,ddr-config",
-				&msm_host->ddr_config))
-		msm_host->ddr_config = DDR_CONFIG_POR_VAL;
+	if (!msm_host->ice.pdev)
+		return 0;
 
-	of_property_read_u32(node, "qcom,dll-config", &msm_host->dll_config);
+	/* Setup SDC ICE clock */
+	msm_host->ice_clk = devm_clk_get(&pdev->dev, "ice_core_clk");
+	if (IS_ERR(msm_host->ice_clk))
+		return 0;
 
-	if (of_device_is_compatible(node, "qcom,msm8916-sdhci"))
-		host->quirks2 |= SDHCI_QUIRK2_BROKEN_64_BIT_DMA;
-}
-
-static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
-{
-	struct reset_control *reset;
-	int ret = 0;
-
-	reset = reset_control_get_optional_exclusive(dev, NULL);
-	if (IS_ERR(reset))
-		return dev_err_probe(dev, PTR_ERR(reset),
-				"unable to acquire core_reset\n");
-
-	if (!reset)
+	/* ICE core has only one clock frequency for now */
+	ret = clk_set_rate(msm_host->ice_clk, msm_host->ice_clk_max);
+	if (ret) {
+		dev_err(&pdev->dev, "ICE_CLK rate set failed (%d) for %u\n",
+			ret, msm_host->ice_clk_max);
+		return ret;
+	}
+	ret = clk_prepare_enable(msm_host->ice_clk);
+	if (ret)
 		return ret;
 
-	ret = reset_control_assert(reset);
-	if (ret) {
-		reset_control_put(reset);
-		return dev_err_probe(dev, ret, "core_reset assert failed\n");
+	msm_host->ice_clk_rate = msm_host->ice_clk_max;
+
+	return 0;
+}
+
+static int sdhci_msm_get_ice_device_vops(struct sdhci_host *host,
+					struct platform_device *pdev)
+{
+	int ret;
+
+	ret = sdhci_msm_ice_get_dev(host);
+	if (ret == -EPROBE_DEFER) {
+		/*
+		 * SDHCI driver might be probed before ICE driver does.
+		 * In that case we would like to return EPROBE_DEFER code
+		 * in order to delay its probing.
+		 */
+		dev_err(&pdev->dev, "%s: required ICE device not probed yet err = %d\n",
+			__func__, ret);
+	} else if (ret == -ENODEV) {
+		/*
+		 * ICE device is not enabled in DTS file. No need for further
+		 * initialization of ICE driver.
+		 */
+		dev_warn(&pdev->dev, "%s: ICE device is not enabled\n",
+			__func__);
+		ret = 0;
+	} else if (ret) {
+		dev_err(&pdev->dev, "%s: sdhci_msm_ice_get_dev failed %d\n",
+			__func__, ret);
 	}
-
-	/*
-	 * The hardware requirement for delay between assert/deassert
-	 * is at least 3-4 sleep clock (32.7KHz) cycles, which comes to
-	 * ~125us (4/32768). To be on the safe side add 200us delay.
-	 */
-	usleep_range(200, 210);
-
-	ret = reset_control_deassert(reset);
-	if (ret) {
-		reset_control_put(reset);
-		return dev_err_probe(dev, ret, "core_reset deassert failed\n");
-	}
-
-	usleep_range(200, 210);
-	reset_control_put(reset);
 
 	return ret;
+}
+
+static int sdhci_msm_dt_get_array(struct device *dev, const char *prop_name,
+				 u32 **out, int *len, u32 size)
+{
+	int ret;
+	struct device_node *np = dev->of_node;
+	size_t sz;
+	u32 *arr;
+
+	*len = 0;
+	*out = NULL;
+
+	if (!of_get_property(np, prop_name, len))
+		return -EINVAL;
+
+	sz = *len = *len / sizeof(*arr);
+	if (sz <= 0 || (size > 0 && (sz > size))) {
+		dev_err(dev, "%s invalid size\n", prop_name);
+		return -EINVAL;
+	}
+
+	arr = devm_kzalloc(dev, sz * sizeof(*arr), GFP_KERNEL);
+	if (!arr) {
+		dev_err(dev, "%s failed allocating memory\n", prop_name);
+		return -ENOMEM;
+	}
+
+	ret = of_property_read_u32_array(np, prop_name, arr, sz);
+	if (ret < 0) {
+		dev_err(dev, "%s failed reading array %d\n", prop_name, ret);
+		return ret;
+	}
+
+	*out = arr;
+
+	return ret;
+}
+
+static void set_sdcc_hdrv_pull(struct platform_device *pdev,
+		struct device_node *syscon)
+{
+	struct regmap *regmap;
+	u32 base, regval;
+	int ret;
+
+	regmap = syscon_node_to_regmap(syscon);
+	if (IS_ERR(regmap))
+		return;
+
+	ret = of_property_read_u32_index(pdev->dev.of_node, "syscon", 1, &base);
+	if (ret < 0)
+		return;
+
+	ret = of_property_read_u32_index(pdev->dev.of_node, "syscon", 2, &regval);
+	if (ret < 0)
+		return;
+
+	/* write register TLMM_SDC1_HDRV_PULL_CTL for required drive strength
+	 * base on mask value
+	 */
+	ret = regmap_write(regmap, base, regval);
+	if (ret)
+		dev_err(&pdev->dev, "Failed to set SDCC drive strength:0x%08x\n", regval);
 }
 
 static int sdhci_msm_probe(struct platform_device *pdev)
@@ -2354,6 +1905,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	struct sdhci_host *host;
 	struct sdhci_pltfm_host *pltfm_host;
 	struct sdhci_msm_host *msm_host;
+	struct resource *core_memres;
 	struct clk *clk;
 	int ret;
 	u16 host_version, core_minor;
@@ -2361,7 +1913,9 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	u8 core_major;
 	const struct sdhci_msm_offset *msm_offset;
 	const struct sdhci_msm_variant_info *var_info;
-	struct device_node *node = pdev->dev.of_node;
+	u32 *ice_clk_table;
+	int ice_clk_table_len;
+	struct device_node *syscon_node;
 
 	host = sdhci_pltfm_init(pdev, &sdhci_msm_pdata, sizeof(*msm_host));
 	if (IS_ERR(host))
@@ -2382,23 +1936,28 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	 * the data associated with the version info.
 	 */
 	var_info = of_device_get_match_data(&pdev->dev);
+	if (!var_info)
+		goto pltfm_free;
 
 	msm_host->mci_removed = var_info->mci_removed;
 	msm_host->restore_dll_config = var_info->restore_dll_config;
 	msm_host->var_ops = var_info->var_ops;
 	msm_host->offset = var_info->offset;
-	msm_host->uses_tassadar_dll = var_info->uses_tassadar_dll;
 
 	msm_offset = msm_host->offset;
 
 	sdhci_get_of_property(pdev);
-	sdhci_msm_get_of_property(pdev, host);
 
-	msm_host->saved_tuning_phase = INVALID_TUNING_PHASE;
+	syscon_node = of_parse_phandle(pdev->dev.of_node, "syscon", 0);
+	if (syscon_node)
+		set_sdcc_hdrv_pull(pdev, syscon_node);
 
-	ret = sdhci_msm_gcc_reset(&pdev->dev, host);
+	/* get the ice device vops if present */
+	ret = sdhci_msm_get_ice_device_vops(host, pdev);
 	if (ret)
 		goto pltfm_free;
+
+	msm_host->saved_tuning_phase = INVALID_TUNING_PHASE;
 
 	/* Setup SDCC bus voter clock. */
 	msm_host->bus_clk = devm_clk_get(&pdev->dev, "bus");
@@ -2430,26 +1989,8 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	}
 	msm_host->bulk_clks[0].clk = clk;
 
-	 /* Check for optional interconnect paths */
-	ret = dev_pm_opp_of_find_icc_paths(&pdev->dev, NULL);
-	if (ret)
-		goto bus_clk_disable;
-
-	msm_host->opp_table = dev_pm_opp_set_clkname(&pdev->dev, "core");
-	if (IS_ERR(msm_host->opp_table)) {
-		ret = PTR_ERR(msm_host->opp_table);
-		goto bus_clk_disable;
-	}
-
-	/* OPP table is optional */
-	ret = dev_pm_opp_of_add_table(&pdev->dev);
-	if (ret && ret != -ENODEV) {
-		dev_err(&pdev->dev, "Invalid OPP table in Device tree\n");
-		goto opp_put_clkname;
-	}
-
 	/* Vote for maximum clock rate for maximum performance */
-	ret = dev_pm_opp_set_rate(&pdev->dev, INT_MAX);
+	ret = clk_set_rate(clk, INT_MAX);
 	if (ret)
 		dev_warn(&pdev->dev, "core clock boost failed\n");
 
@@ -2466,7 +2007,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	ret = clk_bulk_prepare_enable(ARRAY_SIZE(msm_host->bulk_clks),
 				      msm_host->bulk_clks);
 	if (ret)
-		goto opp_cleanup;
+		goto bus_clk_disable;
 
 	/*
 	 * xo clock is needed for FLL feature of cm_dll.
@@ -2478,8 +2019,35 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		dev_warn(&pdev->dev, "TCXO clk not present (%d)\n", ret);
 	}
 
+	if (msm_host->ice.pdev) {
+		if (sdhci_msm_dt_get_array(&pdev->dev, "qcom,ice-clk-rates",
+				&ice_clk_table, &ice_clk_table_len, 0)) {
+			dev_err(&pdev->dev, "failed parsing supported ice clock rates\n");
+			goto bus_clk_disable;
+		}
+		if (!ice_clk_table || !ice_clk_table_len) {
+			dev_err(&pdev->dev, "Invalid clock table\n");
+			goto bus_clk_disable;
+		}
+		if (ice_clk_table_len != 2) {
+			dev_err(&pdev->dev, "Need max and min frequencies in the table\n");
+			goto bus_clk_disable;
+		}
+		msm_host->ice_clk_max = ice_clk_table[0];
+		msm_host->ice_clk_min = ice_clk_table[1];
+		dev_dbg(&pdev->dev, "supported ICE clock rates (Hz): max: %u min: %u\n",
+				msm_host->ice_clk_max, msm_host->ice_clk_min);
+	}
+
+	ret = sdhci_msm_setup_ice_clk(msm_host, pdev);
+	if (ret)
+		goto bus_clk_disable;
+
 	if (!msm_host->mci_removed) {
-		msm_host->core_mem = devm_platform_ioremap_resource(pdev, 1);
+		core_memres = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+		msm_host->core_mem = devm_ioremap_resource(&pdev->dev,
+				core_memres);
+
 		if (IS_ERR(msm_host->core_mem)) {
 			ret = PTR_ERR(msm_host->core_mem);
 			goto clk_disable;
@@ -2500,6 +2068,24 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		msm_host_writel(msm_host, config, host,
 				msm_offset->core_hc_mode);
 	}
+
+	/* Enable SDCC supported capabilities */
+	host->caps = SDHCI_CAN_VDD_300 | SDHCI_CAN_VDD_180 |
+			SDHCI_ASYNC_INT_SUPPORT |
+			SDHCI_CAN_64BIT | SDHCI_CAN_DO_HISPD |
+			SDHCI_CAN_DO_ADMA2 | SDHCI_CAN_DO_8BIT |
+			SDHCI_MAX_BLK_LENGTH | SDHCI_TIMEOUT_CLK_UNIT |
+			SDHCI_BASE_SDCLK_FREQ | SDHCI_TIMEOUT_CLK_FREQ;
+	host->caps1 = SDHCI_SUPPORT_SDR104 | SDHCI_SUPPORT_SDR50 |
+			SDHCI_SUPPORT_DDR50;
+
+	if ((device_property_read_bool(&pdev->dev, "qcom,emulation")) &&
+			(device_property_read_bool(&pdev->dev, "cap-mmc-highspeed") ||
+			device_property_read_bool(&pdev->dev, "mmc-ddr-3_3v") ||
+			device_property_read_bool(&pdev->dev, "mmc-ddr-1_8v")))
+		host->caps1 &= ~SDHCI_SUPPORT_SDR104;
+
+	host->quirks  |= SDHCI_QUIRK_MISSING_CAPS;
 
 	host_version = readw_relaxed((host->ioaddr + SDHCI_HOST_VERSION));
 	dev_dbg(&pdev->dev, "Host Version: 0x%x Vendor Version 0x%x\n",
@@ -2538,9 +2124,8 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	if (core_major == 1 && core_minor >= 0x49)
 		msm_host->updated_ddr_cfg = true;
 
-	ret = sdhci_msm_register_vreg(msm_host);
-	if (ret)
-		goto clk_disable;
+	if (core_major == 1 && core_minor >= 0x6b)
+		msm_host->ice_hci_support = true;
 
 	/*
 	 * Power on reset state may trigger power irq if previous status of
@@ -2579,6 +2164,17 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	msm_host->mmc->caps |= MMC_CAP_WAIT_WHILE_BUSY | MMC_CAP_NEED_RSP_BUSY;
 
+	if (msm_host->ice.pdev) {
+		ret = sdhci_msm_ice_init(host);
+		if (ret) {
+			dev_err(&pdev->dev, "%s: SDHCi ICE init failed (%d)\n",
+					mmc_hostname(host->mmc), ret);
+			ret = -EINVAL;
+			goto clk_disable;
+		}
+		host->is_crypto_en = true;
+	}
+
 	pm_runtime_get_noresume(&pdev->dev);
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
@@ -2586,15 +2182,11 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 					 MSM_MMC_AUTOSUSPEND_DELAY_MS);
 	pm_runtime_use_autosuspend(&pdev->dev);
 
-	host->mmc_host_ops.start_signal_voltage_switch =
-		sdhci_msm_start_signal_voltage_switch;
 	host->mmc_host_ops.execute_tuning = sdhci_msm_execute_tuning;
-	if (of_property_read_bool(node, "supports-cqe"))
-		ret = sdhci_msm_cqe_add_host(host, pdev);
-	else
-		ret = sdhci_add_host(host);
+	ret = sdhci_add_host(host);
 	if (ret)
 		goto pm_runtime_disable;
+	sdhci_msm_set_regulator_caps(msm_host);
 
 	pm_runtime_mark_last_busy(&pdev->dev);
 	pm_runtime_put_autosuspend(&pdev->dev);
@@ -2608,10 +2200,6 @@ pm_runtime_disable:
 clk_disable:
 	clk_bulk_disable_unprepare(ARRAY_SIZE(msm_host->bulk_clks),
 				   msm_host->bulk_clks);
-opp_cleanup:
-	dev_pm_opp_of_remove_table(&pdev->dev);
-opp_put_clkname:
-	dev_pm_opp_put_clkname(msm_host->opp_table);
 bus_clk_disable:
 	if (!IS_ERR(msm_host->bus_clk))
 		clk_disable_unprepare(msm_host->bus_clk);
@@ -2630,8 +2218,6 @@ static int sdhci_msm_remove(struct platform_device *pdev)
 
 	sdhci_remove_host(host, dead);
 
-	dev_pm_opp_of_remove_table(&pdev->dev);
-	dev_pm_opp_put_clkname(msm_host->opp_table);
 	pm_runtime_get_sync(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_put_noidle(&pdev->dev);
@@ -2649,11 +2235,16 @@ static __maybe_unused int sdhci_msm_runtime_suspend(struct device *dev)
 	struct sdhci_host *host = dev_get_drvdata(dev);
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	int ret;
 
-	/* Drop the performance vote */
-	dev_pm_opp_set_rate(dev, 0);
-	clk_bulk_disable_unprepare(ARRAY_SIZE(msm_host->bulk_clks),
-				   msm_host->bulk_clks);
+	if (host->is_crypto_en) {
+		ret = sdhci_msm_ice_suspend(host);
+		if (ret < 0)
+			pr_err("%s: failed to suspend crypto engine %d\n",
+					mmc_hostname(host->mmc), ret);
+	} else
+		clk_bulk_disable_unprepare(ARRAY_SIZE(msm_host->bulk_clks),
+						msm_host->bulk_clks);
 
 	return 0;
 }
@@ -2669,16 +2260,30 @@ static __maybe_unused int sdhci_msm_runtime_resume(struct device *dev)
 				       msm_host->bulk_clks);
 	if (ret)
 		return ret;
+
+	if (host->is_crypto_en && !IS_ERR(msm_host->ice_clk)) {
+		ret = clk_prepare_enable(msm_host->ice_clk);
+		if (ret) {
+		        pr_err("%s: %s: failed to enable the ice-clk %d\n",
+				mmc_hostname(host->mmc), __func__, ret);
+		        goto skip_ice_resume;
+		}
+
+		ret = sdhci_msm_ice_resume(host);
+		if (ret)
+			pr_err("%s: failed to resume crypto engine %d\n",
+					mmc_hostname(host->mmc), ret);
+
+        }
+skip_ice_resume:
 	/*
 	 * Whenever core-clock is gated dynamically, it's needed to
 	 * restore the SDR DLL settings when the clock is ungated.
 	 */
 	if (msm_host->restore_dll_config && msm_host->clk_rate)
-		ret = sdhci_msm_restore_sdr_dll_config(host);
+		return sdhci_msm_restore_sdr_dll_config(host);
 
-	dev_pm_opp_set_rate(dev, msm_host->clk_rate);
-
-	return ret;
+	return 0;
 }
 
 static const struct dev_pm_ops sdhci_msm_pm_ops = {
@@ -2696,7 +2301,6 @@ static struct platform_driver sdhci_msm_driver = {
 		   .name = "sdhci_msm",
 		   .of_match_table = sdhci_msm_dt_match,
 		   .pm = &sdhci_msm_pm_ops,
-		   .probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 

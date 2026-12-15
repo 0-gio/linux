@@ -201,13 +201,6 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 	DEB_INFO("%s:%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u\n",
 		 __func__, capi_source_name[capi_source], MessageBufferSize, MaxNCCIs,
 		 WindowSize, B3BlockSize);
-
-	if (B3BlockSize == 0)
-		return ERR_BlockToSmall;
-
-	if (B3BlockSize > USHRT_MAX)
-		return ERR_Buffer64k;
-
 	LA = alloc_local_capi_appl(capi_source, ApplId,  &error);
 	if (LA == NULL) {
 		return error;
@@ -474,7 +467,6 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 	if (Status != 0) {
 		pr_err("[%s]receive from LA->Pipe failed %d", __func__, ERR_ResourceError);
-		put_local_capi_appl(LA);
 		return ERR_ResourceError;
 	}
 

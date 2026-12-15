@@ -126,7 +126,9 @@ static ssize_t stp_state_show(struct device *d,
 
 static int set_stp_state(struct net_bridge *br, unsigned long val)
 {
-	return br_stp_set_enabled(br, val, NULL);
+	br_stp_set_enabled(br, val);
+
+	return 0;
 }
 
 static ssize_t stp_state_store(struct device *d,
@@ -163,6 +165,30 @@ static ssize_t group_fwd_mask_store(struct device *d,
 	return store_bridge_parm(d, buf, len, set_group_fwd_mask);
 }
 static DEVICE_ATTR_RW(group_fwd_mask);
+
+static ssize_t disable_eap_hack_show(struct device *d,
+				   struct device_attribute *attr,
+				   char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+	return sprintf(buf, "%u\n", br->disable_eap_hack);
+}
+
+static int set_disable_eap_hack(struct net_bridge *br, unsigned long val)
+{
+	br->disable_eap_hack = !!val;
+
+	return 0;
+}
+
+static ssize_t disable_eap_hack_store(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf,
+				    size_t len)
+{
+	return store_bridge_parm(d, buf, len, set_disable_eap_hack);
+}
+static DEVICE_ATTR_RW(disable_eap_hack);
 
 static ssize_t priority_show(struct device *d, struct device_attribute *attr,
 			     char *buf)
@@ -842,6 +868,82 @@ static ssize_t vlan_stats_per_port_store(struct device *d,
 static DEVICE_ATTR_RW(vlan_stats_per_port);
 #endif
 
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
+
+static ssize_t avm_flood_ratelimit_show(struct device *d,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+
+	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
+			atomic_read(&br->avm_flood_credits));
+}
+
+static ssize_t avm_flood_ratelimit_store(struct device *d,
+					 struct device_attribute *attr,
+					 const char *buf, size_t len)
+{
+	/* Specify an initial amount of packets that are not rate limited */
+	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
+}
+
+static DEVICE_ATTR_RW(avm_flood_ratelimit);
+
+static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
+						     struct device_attribute *attr,
+						     char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+
+	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
+}
+
+static int set_rate(struct net_bridge *br, unsigned long v)
+{
+	if (v > INT_MAX)
+		return -EINVAL;
+
+	br->avm_flood_credits_recov_rate = v;
+	return 0;
+}
+
+static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
+						      struct device_attribute *attr,
+						      const char *buf,
+						      size_t len)
+{
+	/* Specify packets per seconds */
+	return store_bridge_parm(d, buf, len, set_rate);
+}
+
+static DEVICE_ATTR_RW(avm_flood_ratelimit_recover_rate);
+#endif
+
+static ssize_t avm_drop_own_packets_show(struct device *d,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+
+	return sprintf(buf, "%d\n", br->avm_drop_own_packets);
+}
+
+static int set_drop_own_packets(struct net_bridge *br, unsigned long v)
+{
+	WRITE_ONCE(br->avm_drop_own_packets, !!v);
+	return 0;
+}
+
+static ssize_t avm_drop_own_packets_store(struct device *d,
+					 struct device_attribute *attr,
+					 const char *buf, size_t len)
+{
+	return store_bridge_parm(d, buf, len, set_drop_own_packets);
+}
+
+static DEVICE_ATTR_RW(avm_drop_own_packets);
+
 static struct attribute *bridge_attrs[] = {
 	&dev_attr_forward_delay.attr,
 	&dev_attr_hello_time.attr,
@@ -849,6 +951,7 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_ageing_time.attr,
 	&dev_attr_stp_state.attr,
 	&dev_attr_group_fwd_mask.attr,
+	&dev_attr_disable_eap_hack.attr,
 	&dev_attr_priority.attr,
 	&dev_attr_bridge_id.attr,
 	&dev_attr_root_id.attr,
@@ -896,6 +999,11 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_vlan_stats_enabled.attr,
 	&dev_attr_vlan_stats_per_port.attr,
 #endif
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
+	&dev_attr_avm_flood_ratelimit.attr,
+	&dev_attr_avm_flood_ratelimit_recover_rate.attr,
+#endif
+	&dev_attr_avm_drop_own_packets.attr,
 	NULL
 };
 

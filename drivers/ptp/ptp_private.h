@@ -55,13 +55,9 @@ struct ptp_clock {
  * that a writer might concurrently increment the tail does not
  * matter, since the queue remains nonempty nonetheless.
  */
-static inline int queue_cnt(const struct timestamp_event_queue *q)
+static inline int queue_cnt(struct timestamp_event_queue *q)
 {
-	/*
-	 * Paired with WRITE_ONCE() in enqueue_external_timestamp(),
-	 * ptp_read(), extts_fifo_show().
-	 */
-	int cnt = READ_ONCE(q->tail) - READ_ONCE(q->head);
+	int cnt = q->tail - q->head;
 	return cnt < 0 ? PTP_MAX_TIMESTAMPS + cnt : cnt;
 }
 
@@ -73,18 +69,16 @@ static inline int queue_cnt(const struct timestamp_event_queue *q)
 int ptp_set_pinfunc(struct ptp_clock *ptp, unsigned int pin,
 		    enum ptp_pin_function func, unsigned int chan);
 
-long ptp_ioctl(struct posix_clock_context *pccontext, unsigned int cmd,
-	       unsigned long arg);
+long ptp_ioctl(struct posix_clock *pc,
+	       unsigned int cmd, unsigned long arg);
 
-int ptp_open(struct posix_clock_context *pccontext, fmode_t fmode);
+int ptp_open(struct posix_clock *pc, fmode_t fmode);
 
-int ptp_release(struct posix_clock_context *pccontext);
+ssize_t ptp_read(struct posix_clock *pc,
+		 uint flags, char __user *buf, size_t cnt);
 
-ssize_t ptp_read(struct posix_clock_context *pccontext, uint flags, char __user *buf,
-		 size_t cnt);
-
-__poll_t ptp_poll(struct posix_clock_context *pccontext, struct file *fp,
-		  poll_table *wait);
+__poll_t ptp_poll(struct posix_clock *pc,
+	      struct file *fp, poll_table *wait);
 
 /*
  * see ptp_sysfs.c

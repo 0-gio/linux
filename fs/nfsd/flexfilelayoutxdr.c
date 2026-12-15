@@ -54,7 +54,8 @@ nfsd4_ff_encode_layoutget(struct xdr_stream *xdr,
 	*p++ = cpu_to_be32(1);			/* single mirror */
 	*p++ = cpu_to_be32(1);			/* single data server */
 
-	p = svcxdr_encode_deviceid4(p, &fl->deviceid);
+	p = xdr_encode_opaque_fixed(p, &fl->deviceid,
+			sizeof(struct nfsd4_deviceid));
 
 	*p++ = cpu_to_be32(1);			/* efficiency */
 
@@ -83,15 +84,6 @@ nfsd4_ff_encode_getdeviceinfo(struct xdr_stream *xdr,
 	int ver_len;
 	int addr_len;
 	__be32 *p;
-
-	/*
-	 * See paragraph 5 of RFC 8881 S18.40.3.
-	 */
-	if (!gdp->gd_maxcount) {
-		if (xdr_stream_encode_u32(xdr, 0) != XDR_UNIT)
-			return nfserr_resource;
-		return nfs_ok;
-	}
 
 	/* len + padding for two strings */
 	addr_len = 16 + da->netaddr.netid_len + da->netaddr.addr_len;

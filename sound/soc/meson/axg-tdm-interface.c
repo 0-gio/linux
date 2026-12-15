@@ -12,9 +12,6 @@
 
 #include "axg-tdm.h"
 
-/* Maximum bit clock frequency according the datasheets */
-#define MAX_SCLK 100000000 /* Hz */
-
 enum {
 	TDM_IFACE_PAD,
 	TDM_IFACE_LOOPBACK,
@@ -61,17 +58,17 @@ int axg_tdm_set_tdm_slots(struct snd_soc_dai *dai, u32 *tx_mask,
 	switch (slot_width) {
 	case 0:
 		slot_width = 32;
-		fallthrough;
+		/* Fall-through */
 	case 32:
 		fmt |= SNDRV_PCM_FMTBIT_S32_LE;
-		fallthrough;
+		/* Fall-through */
 	case 24:
 		fmt |= SNDRV_PCM_FMTBIT_S24_LE;
 		fmt |= SNDRV_PCM_FMTBIT_S20_LE;
-		fallthrough;
+		/* Fall-through */
 	case 16:
 		fmt |= SNDRV_PCM_FMTBIT_S16_LE;
-		fallthrough;
+		/* Fall-through */
 	case 8:
 		fmt |= SNDRV_PCM_FMTBIT_S8;
 		break;
@@ -136,7 +133,7 @@ static int axg_tdm_iface_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 	case SND_SOC_DAIFMT_CBS_CFM:
 	case SND_SOC_DAIFMT_CBM_CFS:
 		dev_err(dai->dev, "only CBS_CFS and CBM_CFM are supported\n");
-		fallthrough;
+		/* Fall-through */
 	default:
 		return -EINVAL;
 	}
@@ -158,27 +155,19 @@ static int axg_tdm_iface_startup(struct snd_pcm_substream *substream,
 		return -EINVAL;
 	}
 
-	if (snd_soc_component_active(dai->component)) {
-		/* Apply component wide rate symmetry */
+	/* Apply component wide rate symmetry */
+	if (dai->component->active) {
 		ret = snd_pcm_hw_constraint_single(substream->runtime,
 						   SNDRV_PCM_HW_PARAM_RATE,
 						   iface->rate);
-
-	} else {
-		/* Limit rate according to the slot number and width */
-		unsigned int max_rate =
-			MAX_SCLK / (iface->slots * iface->slot_width);
-		ret = snd_pcm_hw_constraint_minmax(substream->runtime,
-						   SNDRV_PCM_HW_PARAM_RATE,
-						   0, max_rate);
+		if (ret < 0) {
+			dev_err(dai->dev,
+				"can't set iface rate constraint\n");
+			return ret;
+		}
 	}
 
-	if (ret < 0)
-		dev_err(dai->dev, "can't set iface rate constraint\n");
-	else
-		ret = 0;
-
-	return ret;
+	return 0;
 }
 
 static int axg_tdm_iface_set_stream(struct snd_pcm_substream *substream,
@@ -277,8 +266,8 @@ static int axg_tdm_iface_set_sclk(struct snd_soc_dai *dai,
 	srate = iface->slots * iface->slot_width * params_rate(params);
 
 	if (!iface->mclk_rate) {
-		/* If no specific mclk is requested, default to bit clock * 2 */
-		clk_set_rate(iface->mclk, 2 * srate);
+		/* If no specific mclk is requested, default to bit clock * 4 */
+		clk_set_rate(iface->mclk, 4 * srate);
 	} else {
 		/* Check if we can actually get the bit clock from mclk */
 		if (iface->mclk_rate % srate) {
@@ -528,13 +517,21 @@ static int axg_tdm_iface_probe(struct platform_device *pdev)
 
 	/* Bit clock provided on the pad */
 	iface->sclk = devm_clk_get(dev, "sclk");
-	if (IS_ERR(iface->sclk))
-		return dev_err_probe(dev, PTR_ERR(iface->sclk), "failed to get sclk\n");
+	if (IS_ERR(iface->sclk)) {
+		ret = PTR_ERR(iface->sclk);
+		if (ret != -EPROBE_DEFER)
+			dev_err(dev, "failed to get sclk: %d\n", ret);
+		return ret;
+	}
 
 	/* Sample clock provided on the pad */
 	iface->lrclk = devm_clk_get(dev, "lrclk");
-	if (IS_ERR(iface->lrclk))
-		return dev_err_probe(dev, PTR_ERR(iface->lrclk), "failed to get lrclk\n");
+	if (IS_ERR(iface->lrclk)) {
+		ret = PTR_ERR(iface->lrclk);
+		if (ret != -EPROBE_DEFER)
+			dev_err(dev, "failed to get lrclk: %d\n", ret);
+		return ret;
+	}
 
 	/*
 	 * mclk maybe be missing when the cpu dai is in slave mode and
@@ -545,10 +542,13 @@ static int axg_tdm_iface_probe(struct platform_device *pdev)
 	iface->mclk = devm_clk_get(dev, "mclk");
 	if (IS_ERR(iface->mclk)) {
 		ret = PTR_ERR(iface->mclk);
-		if (ret == -ENOENT)
+		if (ret == -ENOENT) {
 			iface->mclk = NULL;
-		else
-			return dev_err_probe(dev, ret, "failed to get mclk\n");
+		} else {
+			if (ret != -EPROBE_DEFER)
+				dev_err(dev, "failed to get mclk: %d\n", ret);
+			return ret;
+		}
 	}
 
 	return devm_snd_soc_register_component(dev,

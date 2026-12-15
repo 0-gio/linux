@@ -12,7 +12,6 @@
 #include "rmnet_handlers.h"
 #include "rmnet_vnd.h"
 #include "rmnet_private.h"
-#include "rmnet_map.h"
 
 /* Local Definitions and Declarations */
 
@@ -27,7 +26,7 @@ static int rmnet_is_real_dev_registered(const struct net_device *real_dev)
 }
 
 /* Needs rtnl lock */
-struct rmnet_port*
+static struct rmnet_port*
 rmnet_get_port_rtnl(const struct net_device *real_dev)
 {
 	return rtnl_dereference(real_dev->rx_handler_data);
@@ -39,8 +38,6 @@ static int rmnet_unregister_real_device(struct net_device *real_dev)
 
 	if (port->nr_rmnet_devs)
 		return -EINVAL;
-
-	rmnet_map_tx_aggregate_exit(port);
 
 	netdev_rx_handler_unregister(real_dev);
 
@@ -68,7 +65,7 @@ static int rmnet_register_real_device(struct net_device *real_dev,
 		return 0;
 	}
 
-	port = kzalloc(sizeof(*port), GFP_KERNEL);
+	port = kzalloc(sizeof(*port), GFP_ATOMIC);
 	if (!port)
 		return -ENOMEM;
 
@@ -81,8 +78,6 @@ static int rmnet_register_real_device(struct net_device *real_dev,
 
 	for (entry = 0; entry < RMNET_MAX_LOGICAL_EP; entry++)
 		INIT_HLIST_HEAD(&port->muxed_ep[entry]);
-
-	rmnet_map_tx_aggregate_init(port);
 
 	netdev_dbg(real_dev, "registered with rmnet\n");
 	return 0;
@@ -135,12 +130,13 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 	}
 
 	real_dev = __dev_get_by_index(src_net, nla_get_u32(tb[IFLA_LINK]));
-	if (!real_dev) {
-		NL_SET_ERR_MSG_MOD(extack, "link does not exist");
+	if (!real_dev || !dev)
 		return -ENODEV;
-	}
 
-	ep = kzalloc(sizeof(*ep), GFP_KERNEL);
+	if (!data[IFLA_RMNET_MUX_ID])
+		return -EINVAL;
+
+	ep = kzalloc(sizeof(*ep), GFP_ATOMIC);
 	if (!ep)
 		return -ENOMEM;
 
@@ -151,7 +147,7 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 		goto err0;
 
 	port = rmnet_get_port_rtnl(real_dev);
-	err = rmnet_vnd_newlink(mux_id, dev, port, real_dev, ep, extack);
+	err = rmnet_vnd_newlink(mux_id, dev, port, real_dev, ep);
 	if (err)
 		goto err1;
 
@@ -209,8 +205,8 @@ static void rmnet_dellink(struct net_device *dev, struct list_head *head)
 	ep = rmnet_get_endpoint(real_port, mux_id);
 	if (ep) {
 		hlist_del_init_rcu(&ep->hlnode);
-		real_port->nr_rmnet_devs--;
-		kfree_rcu(ep, rcu);
+		rmnet_vnd_dellink(mux_id, real_port, ep);
+		kfree(ep);
 	}
 
 	netdev_upper_dev_unlink(real_dev, dev);
@@ -234,9 +230,9 @@ static void rmnet_force_unassociate_device(struct net_device *real_dev)
 		hash_for_each_safe(port->muxed_ep, bkt_ep, tmp_ep, ep, hlnode) {
 			unregister_netdevice_queue(ep->egress_dev, &list);
 			netdev_upper_dev_unlink(real_dev, ep->egress_dev);
+			rmnet_vnd_dellink(ep->mux_id, port, ep);
 			hlist_del_init_rcu(&ep->hlnode);
-			port->nr_rmnet_devs--;
-			kfree_rcu(ep, rcu);
+			kfree(ep);
 		}
 		rmnet_unregister_real_device(real_dev);
 		unregister_netdevice_many(&list);
@@ -258,10 +254,7 @@ static int rmnet_config_notify_cb(struct notifier_block *nb,
 		netdev_dbg(real_dev, "Kernel unregister\n");
 		rmnet_force_unassociate_device(real_dev);
 		break;
-	case NETDEV_CHANGEMTU:
-		if (rmnet_vnd_validate_real_dev_mtu(real_dev))
-			return NOTIFY_BAD;
-		break;
+
 	default:
 		break;
 	}
@@ -278,16 +271,12 @@ static int rmnet_rtnl_validate(struct nlattr *tb[], struct nlattr *data[],
 {
 	u16 mux_id;
 
-	if (!data || !data[IFLA_RMNET_MUX_ID]) {
-		NL_SET_ERR_MSG_MOD(extack, "MUX ID not specified");
+	if (!data || !data[IFLA_RMNET_MUX_ID])
 		return -EINVAL;
-	}
 
 	mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
-	if (mux_id > (RMNET_MAX_LOGICAL_EP - 1)) {
-		NL_SET_ERR_MSG_MOD(extack, "invalid MUX ID");
+	if (mux_id > (RMNET_MAX_LOGICAL_EP - 1))
 		return -ERANGE;
-	}
 
 	return 0;
 }
@@ -337,17 +326,9 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 
 	if (data[IFLA_RMNET_FLAGS]) {
 		struct ifla_rmnet_flags *flags;
-		u32 old_data_format;
 
-		old_data_format = port->data_format;
 		flags = nla_data(data[IFLA_RMNET_FLAGS]);
 		port->data_format = flags->flags & flags->mask;
-
-		if (rmnet_vnd_update_dev_mtu(port, real_dev)) {
-			port->data_format = old_data_format;
-			NL_SET_ERR_MSG_MOD(extack, "Invalid MTU on real dev");
-			return -EINVAL;
-		}
 	}
 
 	return 0;
@@ -394,7 +375,7 @@ nla_put_failure:
 
 struct rtnl_link_ops rmnet_link_ops __read_mostly = {
 	.kind		= "rmnet",
-	.maxtype	= IFLA_RMNET_MAX,
+	.maxtype	= __IFLA_RMNET_MAX,
 	.priv_size	= sizeof(struct rmnet_priv),
 	.setup		= rmnet_vnd_setup,
 	.validate	= rmnet_rtnl_validate,
@@ -440,22 +421,11 @@ int rmnet_add_bridge(struct net_device *rmnet_dev,
 	/* If there is more than one rmnet dev attached, its probably being
 	 * used for muxing. Skip the briding in that case
 	 */
-	if (port->nr_rmnet_devs > 1) {
-		NL_SET_ERR_MSG_MOD(extack, "more than one rmnet dev attached");
+	if (port->nr_rmnet_devs > 1)
 		return -EINVAL;
-	}
 
-	if (port->rmnet_mode != RMNET_EPMODE_VND) {
-		NL_SET_ERR_MSG_MOD(extack, "more than one bridge dev attached");
-		return -EINVAL;
-	}
-
-	if (rmnet_is_real_dev_registered(slave_dev)) {
-		NL_SET_ERR_MSG_MOD(extack,
-				   "slave cannot be another rmnet dev");
-
+	if (rmnet_is_real_dev_registered(slave_dev))
 		return -EBUSY;
-	}
 
 	err = rmnet_register_real_device(slave_dev, extack);
 	if (err)
@@ -517,5 +487,4 @@ static void __exit rmnet_exit(void)
 
 module_init(rmnet_init)
 module_exit(rmnet_exit)
-MODULE_ALIAS_RTNL_LINK("rmnet");
 MODULE_LICENSE("GPL v2");

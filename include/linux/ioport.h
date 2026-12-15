@@ -58,10 +58,6 @@ struct resource {
 #define IORESOURCE_EXT_TYPE_BITS 0x01000000	/* Resource extended types */
 #define IORESOURCE_SYSRAM	0x01000000	/* System RAM (modifier) */
 
-/* IORESOURCE_SYSRAM specific bits. */
-#define IORESOURCE_SYSRAM_DRIVER_MANAGED	0x02000000 /* Always detected via a driver. */
-#define IORESOURCE_SYSRAM_MERGEABLE		0x04000000 /* Resource can be merged. */
-
 #define IORESOURCE_EXCLUSIVE	0x08000000	/* Userland may not map this resource */
 
 #define IORESOURCE_DISABLED	0x10000000
@@ -138,7 +134,6 @@ enum {
 	IORES_DESC_PERSISTENT_MEMORY_LEGACY	= 5,
 	IORES_DESC_DEVICE_PRIVATE_MEMORY	= 6,
 	IORES_DESC_RESERVED			= 7,
-	IORES_DESC_SOFT_RESERVED		= 8,
 };
 
 /*
@@ -182,6 +177,12 @@ enum {
 /* PC/ISA/whatever - the normal PC address spaces: IO and memory */
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
+
+#ifdef CONFIG_AVM_ENHANCED
+extern struct resource sflash_resource;
+extern struct resource nand_flash_resource;
+extern struct resource gpio_resource;
+#endif
 
 extern struct resource *request_resource_conflict(struct resource *root, struct resource *new);
 extern int request_resource(struct resource *root, struct resource *new);
@@ -251,10 +252,8 @@ extern struct resource * __request_region(struct resource *,
 extern void __release_region(struct resource *, resource_size_t,
 				resource_size_t);
 #ifdef CONFIG_MEMORY_HOTREMOVE
-extern void release_mem_region_adjustable(resource_size_t, resource_size_t);
-#endif
-#ifdef CONFIG_MEMORY_HOTPLUG
-extern void merge_system_ram_resource(struct resource *res);
+extern int release_mem_region_adjustable(struct resource *, resource_size_t,
+				resource_size_t);
 #endif
 
 /* Wrappers for managed devices */
@@ -306,13 +305,6 @@ struct resource *devm_request_free_mem_region(struct device *dev,
 		struct resource *base, unsigned long size);
 struct resource *request_free_mem_region(struct resource *base,
 		unsigned long size, const char *name);
-
-static inline void irqresource_disabled(struct resource *res, u32 irq)
-{
-	res->start = irq;
-	res->end = irq;
-	res->flags = IORESOURCE_IRQ | IORESOURCE_DISABLED | IORESOURCE_UNSET;
-}
 
 #ifdef CONFIG_IO_STRICT_DEVMEM
 void revoke_devmem(struct resource *res);

@@ -19,7 +19,6 @@
 #include <linux/net_namespace.h>
 #include <linux/sched/task.h>
 #include <linux/uidgid.h>
-#include <linux/cookie.h>
 
 #include <net/sock.h>
 #include <net/netlink.h>
@@ -70,31 +69,14 @@ EXPORT_SYMBOL_GPL(pernet_ops_rwsem);
 
 static unsigned int max_gen_ptrs = INITIAL_NET_GEN_PTRS;
 
-DEFINE_COOKIE(net_cookie);
-
-u64 __net_gen_cookie(struct net *net)
-{
-	while (1) {
-		u64 res = atomic64_read(&net->net_cookie);
-
-		if (res)
-			return res;
-		res = gen_cookie_next(&net_cookie);
-		atomic64_cmpxchg(&net->net_cookie, 0, res);
-	}
-}
-
 static struct net_generic *net_alloc_generic(void)
 {
-	unsigned int gen_ptrs = READ_ONCE(max_gen_ptrs);
-	unsigned int generic_size;
 	struct net_generic *ng;
-
-	generic_size = offsetof(struct net_generic, ptr[gen_ptrs]);
+	unsigned int generic_size = offsetof(struct net_generic, ptr[max_gen_ptrs]);
 
 	ng = kzalloc(generic_size, GFP_KERNEL);
 	if (ng)
-		ng->s.len = gen_ptrs;
+		ng->s.len = max_gen_ptrs;
 
 	return ng;
 }
@@ -113,7 +95,7 @@ static int net_assign_generic(struct net *net, unsigned int id, void *data)
 	}
 
 	ng = net_alloc_generic();
-	if (!ng)
+	if (ng == NULL)
 		return -ENOMEM;
 
 	/*
@@ -138,7 +120,6 @@ static int net_assign_generic(struct net *net, unsigned int id, void *data)
 
 static int ops_init(const struct pernet_operations *ops, struct net *net)
 {
-	struct net_generic *ng;
 	int err = -ENOMEM;
 	void *data = NULL;
 
@@ -157,17 +138,18 @@ static int ops_init(const struct pernet_operations *ops, struct net *net)
 	if (!err)
 		return 0;
 
-	if (ops->id && ops->size) {
-		ng = rcu_dereference_protected(net->gen,
-					       lockdep_is_held(&pernet_ops_rwsem));
-		ng->ptr[*ops->id] = NULL;
-	}
-
 cleanup:
 	kfree(data);
 
 out:
 	return err;
+}
+
+static void ops_free(const struct pernet_operations *ops, struct net *net)
+{
+	if (ops->id && ops->size) {
+		kfree(net_generic(net, *ops->id));
+	}
 }
 
 static void ops_pre_exit_list(const struct pernet_operations *ops,
@@ -201,7 +183,7 @@ static void ops_free_list(const struct pernet_operations *ops,
 	struct net *net;
 	if (ops->size && ops->id) {
 		list_for_each_entry(net, net_exit_list, exit_list)
-			kfree(net_generic(net, *ops->id));
+			ops_free(ops, net);
 	}
 }
 
@@ -231,10 +213,16 @@ static int net_eq_idr(int id, void *net, void *peer)
 	return 0;
 }
 
-/* Must be called from RCU-critical section or with nsid_lock held */
-static int __peernet2id(const struct net *net, struct net *peer)
+/* Must be called from RCU-critical section or with nsid_lock held. If
+ * a new id is assigned, the bool alloc is set to true, thus the
+ * caller knows that the new id must be notified via rtnl.
+ */
+static int __peernet2id_alloc(struct net *net, struct net *peer, bool *alloc)
 {
 	int id = idr_for_each(&net->netns_ids, net_eq_idr, peer);
+	bool alloc_it = *alloc;
+
+	*alloc = false;
 
 	/* Magic value for id 0. */
 	if (id == NET_ID_ZERO)
@@ -242,7 +230,21 @@ static int __peernet2id(const struct net *net, struct net *peer)
 	if (id > 0)
 		return id;
 
+	if (alloc_it) {
+		id = alloc_netid(net, peer, -1);
+		*alloc = true;
+		return id >= 0 ? id : NETNSA_NSID_NOT_ASSIGNED;
+	}
+
 	return NETNSA_NSID_NOT_ASSIGNED;
+}
+
+/* Must be called from RCU-critical section or with nsid_lock held */
+static int __peernet2id(struct net *net, struct net *peer)
+{
+	bool no = false;
+
+	return __peernet2id_alloc(net, peer, &no);
 }
 
 static void rtnl_net_notifyid(struct net *net, int cmd, int id, u32 portid,
@@ -252,43 +254,32 @@ static void rtnl_net_notifyid(struct net *net, int cmd, int id, u32 portid,
  */
 int peernet2id_alloc(struct net *net, struct net *peer, gfp_t gfp)
 {
+	bool alloc = false, alive = false;
 	int id;
 
 	if (refcount_read(&net->count) == 0)
 		return NETNSA_NSID_NOT_ASSIGNED;
-
 	spin_lock_bh(&net->nsid_lock);
-	id = __peernet2id(net, peer);
-	if (id >= 0) {
-		spin_unlock_bh(&net->nsid_lock);
-		return id;
-	}
-
-	/* When peer is obtained from RCU lists, we may race with
+	/*
+	 * When peer is obtained from RCU lists, we may race with
 	 * its cleanup. Check whether it's alive, and this guarantees
 	 * we never hash a peer back to net->netns_ids, after it has
 	 * just been idr_remove()'d from there in cleanup_net().
 	 */
-	if (!maybe_get_net(peer)) {
-		spin_unlock_bh(&net->nsid_lock);
-		return NETNSA_NSID_NOT_ASSIGNED;
-	}
-
-	id = alloc_netid(net, peer, -1);
+	if (maybe_get_net(peer))
+		alive = alloc = true;
+	id = __peernet2id_alloc(net, peer, &alloc);
 	spin_unlock_bh(&net->nsid_lock);
-
-	put_net(peer);
-	if (id < 0)
-		return NETNSA_NSID_NOT_ASSIGNED;
-
-	rtnl_net_notifyid(net, RTM_NEWNSID, id, 0, NULL, gfp);
-
+	if (alloc && id >= 0)
+		rtnl_net_notifyid(net, RTM_NEWNSID, id, 0, NULL, gfp);
+	if (alive)
+		put_net(peer);
 	return id;
 }
 EXPORT_SYMBOL_GPL(peernet2id_alloc);
 
 /* This function returns, if assigned, the id of a peer netns. */
-int peernet2id(const struct net *net, struct net *peer)
+int peernet2id(struct net *net, struct net *peer)
 {
 	int id;
 
@@ -303,12 +294,12 @@ EXPORT_SYMBOL(peernet2id);
 /* This function returns true is the peer netns has an id assigned into the
  * current netns.
  */
-bool peernet_has_id(const struct net *net, struct net *peer)
+bool peernet_has_id(struct net *net, struct net *peer)
 {
 	return peernet2id(net, peer) >= 0;
 }
 
-struct net *get_net_ns_by_id(const struct net *net, int id)
+struct net *get_net_ns_by_id(struct net *net, int id)
 {
 	struct net *peer;
 
@@ -331,9 +322,8 @@ static __net_init int setup_net(struct net *net, struct user_namespace *user_ns)
 {
 	/* Must be called with pernet_ops_rwsem held */
 	const struct pernet_operations *ops, *saved_ops;
-	LIST_HEAD(net_exit_list);
-	LIST_HEAD(dev_kill_list);
 	int error = 0;
+	LIST_HEAD(net_exit_list);
 
 	refcount_set(&net->count, 1);
 	refcount_set(&net->passive, 1);
@@ -365,15 +355,6 @@ out_undo:
 		ops_pre_exit_list(ops, &net_exit_list);
 
 	synchronize_rcu();
-
-	ops = saved_ops;
-	rtnl_lock();
-	list_for_each_entry_continue_reverse(ops, &pernet_list, list) {
-		if (ops->exit_batch_rtnl)
-			ops->exit_batch_rtnl(&net_exit_list, &dev_kill_list);
-	}
-	unregister_netdevice_many(&dev_kill_list);
-	rtnl_unlock();
 
 	ops = saved_ops;
 	list_for_each_entry_continue_reverse(ops, &pernet_list, list)
@@ -455,37 +436,17 @@ out_free:
 	goto out;
 }
 
-static LLIST_HEAD(defer_free_list);
-
-static void net_complete_free(void)
-{
-	struct llist_node *kill_list;
-	struct net *net, *next;
-
-	/* Get the list of namespaces to free from last round. */
-	kill_list = llist_del_all(&defer_free_list);
-
-	llist_for_each_entry_safe(net, next, kill_list, defer_free_list)
-		kmem_cache_free(net_cachep, net);
-
-}
-
 static void net_free(struct net *net)
 {
-	if (refcount_dec_and_test(&net->passive)) {
-		kfree(rcu_access_pointer(net->gen));
-
-		/* Wait for an extra rcu_barrier() before final free. */
-		llist_add(&net->defer_free_list, &defer_free_list);
-	}
+	kfree(rcu_access_pointer(net->gen));
+	kmem_cache_free(net_cachep, net);
 }
 
 void net_drop_ns(void *p)
 {
-	struct net *net = (struct net *)p;
-
-	if (net)
-		net_free(net);
+	struct net *ns = p;
+	if (ns && refcount_dec_and_test(&ns->passive))
+		net_free(ns);
 }
 
 struct net *copy_net_ns(unsigned long flags,
@@ -525,7 +486,7 @@ put_userns:
 		key_remove_domain(net->key_domain);
 #endif
 		put_user_ns(user_ns);
-		net_free(net);
+		net_drop_ns(net);
 dec_ucounts:
 		dec_net_namespaces(ucounts);
 		return ERR_PTR(rv);
@@ -596,7 +557,6 @@ static void cleanup_net(struct work_struct *work)
 	struct net *net, *tmp, *last;
 	struct llist_node *net_kill_list;
 	LIST_HEAD(net_exit_list);
-	LIST_HEAD(dev_kill_list);
 
 	/* Atomically snapshot the list of namespaces to cleanup */
 	net_kill_list = llist_del_all(&cleanup_list);
@@ -637,14 +597,6 @@ static void cleanup_net(struct work_struct *work)
 	 */
 	synchronize_rcu();
 
-	rtnl_lock();
-	list_for_each_entry_reverse(ops, &pernet_list, list) {
-		if (ops->exit_batch_rtnl)
-			ops->exit_batch_rtnl(&net_exit_list, &dev_kill_list);
-	}
-	unregister_netdevice_many(&dev_kill_list);
-	rtnl_unlock();
-
 	/* Run all of the network namespace exit methods */
 	list_for_each_entry_reverse(ops, &pernet_list, list)
 		ops_exit_list(ops, &net_exit_list);
@@ -660,8 +612,6 @@ static void cleanup_net(struct work_struct *work)
 	 */
 	rcu_barrier();
 
-	net_complete_free();
-
 	/* Finally it is safe to free my network namespace structure */
 	list_for_each_entry_safe(net, tmp, &net_exit_list, exit_list) {
 		list_del_init(&net->exit_list);
@@ -670,7 +620,7 @@ static void cleanup_net(struct work_struct *work)
 		key_remove_domain(net->key_domain);
 #endif
 		put_user_ns(net->user_ns);
-		net_free(net);
+		net_drop_ns(net);
 	}
 }
 
@@ -704,16 +654,11 @@ EXPORT_SYMBOL_GPL(__put_net);
  * get_net_ns - increment the refcount of the network namespace
  * @ns: common namespace (net)
  *
- * Returns the net's common namespace or ERR_PTR() if ref is zero.
+ * Returns the net's common namespace.
  */
 struct ns_common *get_net_ns(struct ns_common *ns)
 {
-	struct net *net;
-
-	net = maybe_get_net(container_of(ns, struct net, ns));
-	if (net)
-		return &net->ns;
-	return ERR_PTR(-EINVAL);
+	return &get_net(container_of(ns, struct net, ns))->ns;
 }
 EXPORT_SYMBOL_GPL(get_net_ns);
 
@@ -1170,10 +1115,6 @@ static int __init net_ns_init(void)
 
 	rcu_assign_pointer(init_net.gen, ng);
 
-	preempt_disable();
-	__net_gen_cookie(&init_net);
-	preempt_enable();
-
 	down_write(&pernet_ops_rwsem);
 	if (setup_net(&init_net, &init_user_ns))
 		panic("Could not setup the initial network namespace");
@@ -1193,24 +1134,6 @@ static int __init net_ns_init(void)
 }
 
 pure_initcall(net_ns_init);
-
-static void free_exit_list(struct pernet_operations *ops, struct list_head *net_exit_list)
-{
-	ops_pre_exit_list(ops, net_exit_list);
-	synchronize_rcu();
-
-	if (ops->exit_batch_rtnl) {
-		LIST_HEAD(dev_kill_list);
-
-		rtnl_lock();
-		ops->exit_batch_rtnl(net_exit_list, &dev_kill_list);
-		unregister_netdevice_many(&dev_kill_list);
-		rtnl_unlock();
-	}
-	ops_exit_list(ops, net_exit_list);
-
-	ops_free_list(ops, net_exit_list);
-}
 
 #ifdef CONFIG_NET_NS
 static int __register_pernet_operations(struct list_head *list,
@@ -1237,7 +1160,10 @@ static int __register_pernet_operations(struct list_head *list,
 out_undo:
 	/* If I have an error cleanup all namespaces I initialized */
 	list_del(&ops->list);
-	free_exit_list(ops, &net_exit_list);
+	ops_pre_exit_list(ops, &net_exit_list);
+	synchronize_rcu();
+	ops_exit_list(ops, &net_exit_list);
+	ops_free_list(ops, &net_exit_list);
 	return error;
 }
 
@@ -1250,8 +1176,10 @@ static void __unregister_pernet_operations(struct pernet_operations *ops)
 	/* See comment in __register_pernet_operations() */
 	for_each_net(net)
 		list_add_tail(&net->exit_list, &net_exit_list);
-
-	free_exit_list(ops, &net_exit_list);
+	ops_pre_exit_list(ops, &net_exit_list);
+	synchronize_rcu();
+	ops_exit_list(ops, &net_exit_list);
+	ops_free_list(ops, &net_exit_list);
 }
 
 #else
@@ -1274,7 +1202,10 @@ static void __unregister_pernet_operations(struct pernet_operations *ops)
 	} else {
 		LIST_HEAD(net_exit_list);
 		list_add(&init_net.exit_list, &net_exit_list);
-		free_exit_list(ops, &net_exit_list);
+		ops_pre_exit_list(ops, &net_exit_list);
+		synchronize_rcu();
+		ops_exit_list(ops, &net_exit_list);
+		ops_free_list(ops, &net_exit_list);
 	}
 }
 
@@ -1293,11 +1224,7 @@ static int register_pernet_operations(struct list_head *list,
 		if (error < 0)
 			return error;
 		*ops->id = error;
-		/* This does not require READ_ONCE as writers already hold
-		 * pernet_ops_rwsem. But WRITE_ONCE is needed to protect
-		 * net_alloc_generic.
-		 */
-		WRITE_ONCE(max_gen_ptrs, max(max_gen_ptrs, *ops->id + 1));
+		max_gen_ptrs = max(max_gen_ptrs, *ops->id + 1);
 	}
 	error = __register_pernet_operations(list, ops);
 	if (error) {
@@ -1438,13 +1365,12 @@ static void netns_put(struct ns_common *ns)
 	put_net(to_net_ns(ns));
 }
 
-static int netns_install(struct nsset *nsset, struct ns_common *ns)
+static int netns_install(struct nsproxy *nsproxy, struct ns_common *ns)
 {
-	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct net *net = to_net_ns(ns);
 
 	if (!ns_capable(net->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN))
+	    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
 		return -EPERM;
 
 	put_net(nsproxy->net_ns);

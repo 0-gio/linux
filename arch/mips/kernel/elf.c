@@ -11,7 +11,6 @@
 
 #include <asm/cpu-features.h>
 #include <asm/cpu-info.h>
-#include <asm/fpu.h>
 
 #ifdef CONFIG_MIPS_FP_SUPPORT
 
@@ -144,7 +143,7 @@ int arch_check_elf(void *_ehdr, bool has_interpreter, void *_interp_ehdr,
 		struct elf64_hdr e64;
 	} *iehdr = _interp_ehdr;
 	struct mode_req prog_req, interp_req;
-	int fp_abi, interp_fp_abi __maybe_unused, abi0, abi1, max_abi;
+	int fp_abi, interp_fp_abi, abi0, abi1, max_abi;
 	bool elf32;
 	u32 flags;
 
@@ -182,9 +181,6 @@ int arch_check_elf(void *_ehdr, bool has_interpreter, void *_interp_ehdr,
 
 	fp_abi = state->fp_abi;
 
-#if defined(CONFIG_CPU_RLX)
-	abi0 = abi1 = fp_abi;
-#else
 	if (has_interpreter) {
 		interp_fp_abi = state->interp_fp_abi;
 
@@ -193,7 +189,6 @@ int arch_check_elf(void *_ehdr, bool has_interpreter, void *_interp_ehdr,
 	} else {
 		abi0 = abi1 = fp_abi;
 	}
-#endif
 
 	if (elf32 && !(flags & EF_MIPS_ABI2)) {
 		/* Default to a mode capable of running code expecting FR=0 */
@@ -313,11 +308,6 @@ void mips_set_personality_nan(struct arch_elf_state *state)
 {
 	struct cpuinfo_mips *c = &boot_cpu_data;
 	struct task_struct *t = current;
-
-	/* Do this early so t->thread.fpu.fcr31 won't be clobbered in case
-	 * we are preempted before the lose_fpu(0) in start_thread.
-	 */
-	lose_fpu(0);
 
 	t->thread.fpu.fcr31 = c->fpu_csr31;
 	switch (state->nan_2008) {

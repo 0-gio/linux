@@ -149,6 +149,7 @@ struct spi_qup {
 	int			mode;
 	struct dma_slave_config	rx_conf;
 	struct dma_slave_config	tx_conf;
+	unsigned long transfer_timeout;
 };
 
 static int spi_qup_io_config(struct spi_device *spi, struct spi_transfer *xfer);
@@ -386,20 +387,20 @@ static void spi_qup_write(struct spi_qup *controller)
 	} while (remainder);
 }
 
-static int spi_qup_prep_sg(struct spi_controller *host, struct scatterlist *sgl,
+static int spi_qup_prep_sg(struct spi_master *master, struct scatterlist *sgl,
 			   unsigned int nents, enum dma_transfer_direction dir,
 			   dma_async_tx_callback callback)
 {
-	struct spi_qup *qup = spi_controller_get_devdata(host);
+	struct spi_qup *qup = spi_master_get_devdata(master);
 	unsigned long flags = DMA_PREP_INTERRUPT | DMA_PREP_FENCE;
 	struct dma_async_tx_descriptor *desc;
 	struct dma_chan *chan;
 	dma_cookie_t cookie;
 
 	if (dir == DMA_MEM_TO_DEV)
-		chan = host->dma_tx;
+		chan = master->dma_tx;
 	else
-		chan = host->dma_rx;
+		chan = master->dma_rx;
 
 	desc = dmaengine_prep_slave_sg(chan, sgl, nents, dir, flags);
 	if (IS_ERR_OR_NULL(desc))
@@ -413,13 +414,13 @@ static int spi_qup_prep_sg(struct spi_controller *host, struct scatterlist *sgl,
 	return dma_submit_error(cookie);
 }
 
-static void spi_qup_dma_terminate(struct spi_controller *host,
+static void spi_qup_dma_terminate(struct spi_master *master,
 				  struct spi_transfer *xfer)
 {
 	if (xfer->tx_buf)
-		dmaengine_terminate_all(host->dma_tx);
+		dmaengine_terminate_all(master->dma_tx);
 	if (xfer->rx_buf)
-		dmaengine_terminate_all(host->dma_rx);
+		dmaengine_terminate_all(master->dma_rx);
 }
 
 static u32 spi_qup_sgl_get_nents_len(struct scatterlist *sgl, u32 max,
@@ -446,8 +447,8 @@ static int spi_qup_do_dma(struct spi_device *spi, struct spi_transfer *xfer,
 			  unsigned long timeout)
 {
 	dma_async_tx_callback rx_done = NULL, tx_done = NULL;
-	struct spi_controller *host = spi->controller;
-	struct spi_qup *qup = spi_controller_get_devdata(host);
+	struct spi_master *master = spi->master;
+	struct spi_qup *qup = spi_master_get_devdata(master);
 	struct scatterlist *tx_sgl, *rx_sgl;
 	int ret;
 
@@ -482,20 +483,20 @@ static int spi_qup_do_dma(struct spi_device *spi, struct spi_transfer *xfer,
 			return ret;
 		}
 		if (rx_sgl) {
-			ret = spi_qup_prep_sg(host, rx_sgl, rx_nents,
+			ret = spi_qup_prep_sg(master, rx_sgl, rx_nents,
 					      DMA_DEV_TO_MEM, rx_done);
 			if (ret)
 				return ret;
-			dma_async_issue_pending(host->dma_rx);
+			dma_async_issue_pending(master->dma_rx);
 		}
 
 		if (tx_sgl) {
-			ret = spi_qup_prep_sg(host, tx_sgl, tx_nents,
+			ret = spi_qup_prep_sg(master, tx_sgl, tx_nents,
 					      DMA_MEM_TO_DEV, tx_done);
 			if (ret)
 				return ret;
 
-			dma_async_issue_pending(host->dma_tx);
+			dma_async_issue_pending(master->dma_tx);
 		}
 
 		if (!wait_for_completion_timeout(&qup->done, timeout))
@@ -514,8 +515,8 @@ static int spi_qup_do_dma(struct spi_device *spi, struct spi_transfer *xfer,
 static int spi_qup_do_pio(struct spi_device *spi, struct spi_transfer *xfer,
 			  unsigned long timeout)
 {
-	struct spi_controller *host = spi->controller;
-	struct spi_qup *qup = spi_controller_get_devdata(host);
+	struct spi_master *master = spi->master;
+	struct spi_qup *qup = spi_master_get_devdata(master);
 	int ret, n_words, iterations, offset = 0;
 
 	n_words = qup->n_words;
@@ -660,7 +661,7 @@ static irqreturn_t spi_qup_qup_irq(int irq, void *dev_id)
 /* set clock freq ... bits per word, determine mode */
 static int spi_qup_io_prep(struct spi_device *spi, struct spi_transfer *xfer)
 {
-	struct spi_qup *controller = spi_controller_get_devdata(spi->controller);
+	struct spi_qup *controller = spi_master_get_devdata(spi->master);
 	int ret;
 
 	if (spi->mode & SPI_LOOP && xfer->len > controller->in_fifo_sz) {
@@ -681,9 +682,9 @@ static int spi_qup_io_prep(struct spi_device *spi, struct spi_transfer *xfer)
 
 	if (controller->n_words <= (controller->in_fifo_sz / sizeof(u32)))
 		controller->mode = QUP_IO_M_MODE_FIFO;
-	else if (spi->controller->can_dma &&
-		 spi->controller->can_dma(spi->controller, spi, xfer) &&
-		 spi->controller->cur_msg_mapped)
+	else if (spi->master->can_dma &&
+		 spi->master->can_dma(spi->master, spi, xfer) &&
+		 spi->master->cur_msg_mapped)
 		controller->mode = QUP_IO_M_MODE_BAM;
 	else
 		controller->mode = QUP_IO_M_MODE_BLOCK;
@@ -694,7 +695,7 @@ static int spi_qup_io_prep(struct spi_device *spi, struct spi_transfer *xfer)
 /* prep qup for another spi transaction of specific type */
 static int spi_qup_io_config(struct spi_device *spi, struct spi_transfer *xfer)
 {
-	struct spi_qup *controller = spi_controller_get_devdata(spi->controller);
+	struct spi_qup *controller = spi_master_get_devdata(spi->master);
 	u32 config, iomode, control;
 	unsigned long flags;
 
@@ -842,13 +843,13 @@ static int spi_qup_io_config(struct spi_device *spi, struct spi_transfer *xfer)
 	return 0;
 }
 
-static int spi_qup_transfer_one(struct spi_controller *host,
+static int spi_qup_transfer_one(struct spi_master *master,
 			      struct spi_device *spi,
 			      struct spi_transfer *xfer)
 {
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	unsigned long timeout, flags;
-	int ret;
+	int ret = -EIO;
 
 	ret = spi_qup_io_prep(spi, xfer);
 	if (ret)
@@ -857,7 +858,7 @@ static int spi_qup_transfer_one(struct spi_controller *host,
 	timeout = DIV_ROUND_UP(xfer->speed_hz, MSEC_PER_SEC);
 	timeout = DIV_ROUND_UP(min_t(unsigned long, SPI_MAX_XFER,
 				     xfer->len) * 8, timeout);
-	timeout = 100 * msecs_to_jiffies(timeout);
+	timeout = controller->transfer_timeout * msecs_to_jiffies(timeout);
 
 	reinit_completion(&controller->done);
 
@@ -880,21 +881,21 @@ static int spi_qup_transfer_one(struct spi_controller *host,
 	spin_unlock_irqrestore(&controller->lock, flags);
 
 	if (ret && spi_qup_is_dma_xfer(controller->mode))
-		spi_qup_dma_terminate(host, xfer);
+		spi_qup_dma_terminate(master, xfer);
 
 	return ret;
 }
 
-static bool spi_qup_can_dma(struct spi_controller *host, struct spi_device *spi,
+static bool spi_qup_can_dma(struct spi_master *master, struct spi_device *spi,
 			    struct spi_transfer *xfer)
 {
-	struct spi_qup *qup = spi_controller_get_devdata(host);
+	struct spi_qup *qup = spi_master_get_devdata(master);
 	size_t dma_align = dma_get_cache_alignment();
 	int n_words;
 
 	if (xfer->rx_buf) {
 		if (!IS_ALIGNED((size_t)xfer->rx_buf, dma_align) ||
-		    IS_ERR_OR_NULL(host->dma_rx))
+		    IS_ERR_OR_NULL(master->dma_rx))
 			return false;
 		if (qup->qup_v1 && (xfer->len % qup->in_blk_sz))
 			return false;
@@ -902,7 +903,7 @@ static bool spi_qup_can_dma(struct spi_controller *host, struct spi_device *spi,
 
 	if (xfer->tx_buf) {
 		if (!IS_ALIGNED((size_t)xfer->tx_buf, dma_align) ||
-		    IS_ERR_OR_NULL(host->dma_tx))
+		    IS_ERR_OR_NULL(master->dma_tx))
 			return false;
 		if (qup->qup_v1 && (xfer->len % qup->out_blk_sz))
 			return false;
@@ -915,30 +916,30 @@ static bool spi_qup_can_dma(struct spi_controller *host, struct spi_device *spi,
 	return true;
 }
 
-static void spi_qup_release_dma(struct spi_controller *host)
+static void spi_qup_release_dma(struct spi_master *master)
 {
-	if (!IS_ERR_OR_NULL(host->dma_rx))
-		dma_release_channel(host->dma_rx);
-	if (!IS_ERR_OR_NULL(host->dma_tx))
-		dma_release_channel(host->dma_tx);
+	if (!IS_ERR_OR_NULL(master->dma_rx))
+		dma_release_channel(master->dma_rx);
+	if (!IS_ERR_OR_NULL(master->dma_tx))
+		dma_release_channel(master->dma_tx);
 }
 
-static int spi_qup_init_dma(struct spi_controller *host, resource_size_t base)
+static int spi_qup_init_dma(struct spi_master *master, resource_size_t base)
 {
-	struct spi_qup *spi = spi_controller_get_devdata(host);
+	struct spi_qup *spi = spi_master_get_devdata(master);
 	struct dma_slave_config *rx_conf = &spi->rx_conf,
 				*tx_conf = &spi->tx_conf;
 	struct device *dev = spi->dev;
 	int ret;
 
 	/* allocate dma resources, if available */
-	host->dma_rx = dma_request_chan(dev, "rx");
-	if (IS_ERR(host->dma_rx))
-		return PTR_ERR(host->dma_rx);
+	master->dma_rx = dma_request_slave_channel_reason(dev, "rx");
+	if (IS_ERR(master->dma_rx))
+		return PTR_ERR(master->dma_rx);
 
-	host->dma_tx = dma_request_chan(dev, "tx");
-	if (IS_ERR(host->dma_tx)) {
-		ret = PTR_ERR(host->dma_tx);
+	master->dma_tx = dma_request_slave_channel_reason(dev, "tx");
+	if (IS_ERR(master->dma_tx)) {
+		ret = PTR_ERR(master->dma_tx);
 		goto err_tx;
 	}
 
@@ -953,13 +954,13 @@ static int spi_qup_init_dma(struct spi_controller *host, resource_size_t base)
 	tx_conf->dst_addr = base + QUP_OUTPUT_FIFO;
 	tx_conf->dst_maxburst = spi->out_blk_sz;
 
-	ret = dmaengine_slave_config(host->dma_rx, rx_conf);
+	ret = dmaengine_slave_config(master->dma_rx, rx_conf);
 	if (ret) {
 		dev_err(dev, "failed to configure RX channel\n");
 		goto err;
 	}
 
-	ret = dmaengine_slave_config(host->dma_tx, tx_conf);
+	ret = dmaengine_slave_config(master->dma_tx, tx_conf);
 	if (ret) {
 		dev_err(dev, "failed to configure TX channel\n");
 		goto err;
@@ -968,12 +969,9 @@ static int spi_qup_init_dma(struct spi_controller *host, resource_size_t base)
 	return 0;
 
 err:
-	dma_release_channel(host->dma_tx);
-	host->dma_tx = NULL;
+	dma_release_channel(master->dma_tx);
 err_tx:
-	dma_release_channel(host->dma_rx);
-	host->dma_rx = NULL;
-
+	dma_release_channel(master->dma_rx);
 	return ret;
 }
 
@@ -983,7 +981,7 @@ static void spi_qup_set_cs(struct spi_device *spi, bool val)
 	u32 spi_ioc;
 	u32 spi_ioc_orig;
 
-	controller = spi_controller_get_devdata(spi->controller);
+	controller = spi_master_get_devdata(spi->master);
 	spi_ioc = readl_relaxed(controller->base + SPI_IO_CONTROL);
 	spi_ioc_orig = spi_ioc;
 	if (!val)
@@ -997,14 +995,15 @@ static void spi_qup_set_cs(struct spi_device *spi, bool val)
 
 static int spi_qup_probe(struct platform_device *pdev)
 {
-	struct spi_controller *host;
+	struct spi_master *master;
 	struct clk *iclk, *cclk;
 	struct spi_qup *controller;
 	struct resource *res;
 	struct device *dev;
 	void __iomem *base;
-	u32 max_freq, iomode, num_cs;
-	int ret, irq, size;
+	u32 max_freq, iomode, num_cs, cs_select;
+	int ret, irq, size, disable_force_cs = 0;
+	u32 transfer_timeout;
 
 	dev = &pdev->dev;
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
@@ -1033,32 +1032,55 @@ static int spi_qup_probe(struct platform_device *pdev)
 		return -ENXIO;
 	}
 
-	host = spi_alloc_master(dev, sizeof(struct spi_qup));
-	if (!host) {
-		dev_err(dev, "cannot allocate host\n");
+	/* Use cs-select dt-property to configure QUP SPI chip select.
+	 * Default chip select is 0.
+	 */
+	if (of_property_read_u32(pdev->dev.of_node, "cs-select", &cs_select)) {
+		dev_dbg(dev, "cs-select not found\n");
+		cs_select = 0;
+	}
+
+	ret = clk_prepare_enable(cclk);
+	if (ret) {
+		dev_err(dev, "cannot enable core clock\n");
+		return ret;
+	}
+
+	ret = clk_prepare_enable(iclk);
+	if (ret) {
+		clk_disable_unprepare(cclk);
+		dev_err(dev, "cannot enable iface clock\n");
+		return ret;
+	}
+
+	master = spi_alloc_master(dev, sizeof(struct spi_qup));
+	if (!master) {
+		clk_disable_unprepare(cclk);
+		clk_disable_unprepare(iclk);
+		dev_err(dev, "cannot allocate master\n");
 		return -ENOMEM;
 	}
 
 	/* use num-cs unless not present or out of range */
 	if (of_property_read_u32(dev->of_node, "num-cs", &num_cs) ||
 	    num_cs > SPI_NUM_CHIPSELECTS)
-		host->num_chipselect = SPI_NUM_CHIPSELECTS;
+		master->num_chipselect = SPI_NUM_CHIPSELECTS;
 	else
-		host->num_chipselect = num_cs;
+		master->num_chipselect = num_cs;
 
-	host->bus_num = pdev->id;
-	host->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | SPI_LOOP;
-	host->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
-	host->max_speed_hz = max_freq;
-	host->transfer_one = spi_qup_transfer_one;
-	host->dev.of_node = pdev->dev.of_node;
-	host->auto_runtime_pm = true;
-	host->dma_alignment = dma_get_cache_alignment();
-	host->max_dma_len = SPI_MAX_XFER;
+	master->bus_num = pdev->id;
+	master->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | SPI_LOOP;
+	master->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
+	master->max_speed_hz = max_freq;
+	master->transfer_one = spi_qup_transfer_one;
+	master->dev.of_node = pdev->dev.of_node;
+	master->auto_runtime_pm = true;
+	master->dma_alignment = dma_get_cache_alignment();
+	master->max_dma_len = SPI_MAX_XFER;
 
-	platform_set_drvdata(pdev, host);
+	platform_set_drvdata(pdev, master);
 
-	controller = spi_controller_get_devdata(host);
+	controller = spi_master_get_devdata(master);
 
 	controller->dev = dev;
 	controller->base = base;
@@ -1066,32 +1088,28 @@ static int spi_qup_probe(struct platform_device *pdev)
 	controller->cclk = cclk;
 	controller->irq = irq;
 
-	ret = spi_qup_init_dma(host, res->start);
+	ret = spi_qup_init_dma(master, res->start);
 	if (ret == -EPROBE_DEFER)
 		goto error;
 	else if (!ret)
-		host->can_dma = spi_qup_can_dma;
+		master->can_dma = spi_qup_can_dma;
 
 	controller->qup_v1 = (uintptr_t)of_device_get_match_data(dev);
 
+	if (of_find_property(dev->of_node, "qcom,disable-force-cs", NULL))
+		disable_force_cs = 1;
+
+	if (!of_property_read_u32(dev->of_node, "spi-transfer-timeout", &transfer_timeout))
+		controller->transfer_timeout = transfer_timeout;
+	else
+		controller->transfer_timeout = 200;
+
 	if (!controller->qup_v1)
-		host->set_cs = spi_qup_set_cs;
+		if (!disable_force_cs)
+			master->set_cs = spi_qup_set_cs;
 
 	spin_lock_init(&controller->lock);
 	init_completion(&controller->done);
-
-	ret = clk_prepare_enable(cclk);
-	if (ret) {
-		dev_err(dev, "cannot enable core clock\n");
-		goto error_dma;
-	}
-
-	ret = clk_prepare_enable(iclk);
-	if (ret) {
-		clk_disable_unprepare(cclk);
-		dev_err(dev, "cannot enable iface clock\n");
-		goto error_dma;
-	}
 
 	iomode = readl_relaxed(base + QUP_IO_M_MODES);
 
@@ -1122,7 +1140,7 @@ static int spi_qup_probe(struct platform_device *pdev)
 	ret = spi_qup_set_state(controller, QUP_STATE_RESET);
 	if (ret) {
 		dev_err(dev, "cannot set RESET state\n");
-		goto error_clk;
+		goto error_dma;
 	}
 
 	writel_relaxed(0, base + QUP_OPERATIONAL);
@@ -1141,19 +1159,20 @@ static int spi_qup_probe(struct platform_device *pdev)
 			base + QUP_ERROR_FLAGS_EN);
 
 	writel_relaxed(0, base + SPI_CONFIG);
-	writel_relaxed(SPI_IO_C_NO_TRI_STATE, base + SPI_IO_CONTROL);
+	writel_relaxed(SPI_IO_C_NO_TRI_STATE | SPI_IO_C_CS_SELECT(cs_select),
+		       base + SPI_IO_CONTROL);
 
 	ret = devm_request_irq(dev, irq, spi_qup_qup_irq,
 			       IRQF_TRIGGER_HIGH, pdev->name, controller);
 	if (ret)
-		goto error_clk;
+		goto error_dma;
 
 	pm_runtime_set_autosuspend_delay(dev, MSEC_PER_SEC);
 	pm_runtime_use_autosuspend(dev);
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 
-	ret = devm_spi_register_controller(dev, host);
+	ret = devm_spi_register_master(dev, master);
 	if (ret)
 		goto disable_pm;
 
@@ -1161,21 +1180,20 @@ static int spi_qup_probe(struct platform_device *pdev)
 
 disable_pm:
 	pm_runtime_disable(&pdev->dev);
-error_clk:
+error_dma:
+	spi_qup_release_dma(master);
+error:
 	clk_disable_unprepare(cclk);
 	clk_disable_unprepare(iclk);
-error_dma:
-	spi_qup_release_dma(host);
-error:
-	spi_controller_put(host);
+	spi_master_put(master);
 	return ret;
 }
 
 #ifdef CONFIG_PM
 static int spi_qup_pm_suspend_runtime(struct device *device)
 {
-	struct spi_controller *host = dev_get_drvdata(device);
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_master *master = dev_get_drvdata(device);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	u32 config;
 
 	/* Enable clocks auto gaiting */
@@ -1191,8 +1209,8 @@ static int spi_qup_pm_suspend_runtime(struct device *device)
 
 static int spi_qup_pm_resume_runtime(struct device *device)
 {
-	struct spi_controller *host = dev_get_drvdata(device);
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_master *master = dev_get_drvdata(device);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	u32 config;
 	int ret;
 
@@ -1201,10 +1219,8 @@ static int spi_qup_pm_resume_runtime(struct device *device)
 		return ret;
 
 	ret = clk_prepare_enable(controller->cclk);
-	if (ret) {
-		clk_disable_unprepare(controller->iclk);
+	if (ret)
 		return ret;
-	}
 
 	/* Disable clocks auto gaiting */
 	config = readl_relaxed(controller->base + QUP_CONFIG);
@@ -1217,8 +1233,8 @@ static int spi_qup_pm_resume_runtime(struct device *device)
 #ifdef CONFIG_PM_SLEEP
 static int spi_qup_suspend(struct device *device)
 {
-	struct spi_controller *host = dev_get_drvdata(device);
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_master *master = dev_get_drvdata(device);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	int ret;
 
 	if (pm_runtime_suspended(device)) {
@@ -1226,7 +1242,7 @@ static int spi_qup_suspend(struct device *device)
 		if (ret)
 			return ret;
 	}
-	ret = spi_controller_suspend(host);
+	ret = spi_master_suspend(master);
 	if (ret)
 		return ret;
 
@@ -1241,8 +1257,8 @@ static int spi_qup_suspend(struct device *device)
 
 static int spi_qup_resume(struct device *device)
 {
-	struct spi_controller *host = dev_get_drvdata(device);
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_master *master = dev_get_drvdata(device);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	int ret;
 
 	ret = clk_prepare_enable(controller->iclk);
@@ -1250,50 +1266,35 @@ static int spi_qup_resume(struct device *device)
 		return ret;
 
 	ret = clk_prepare_enable(controller->cclk);
-	if (ret) {
-		clk_disable_unprepare(controller->iclk);
+	if (ret)
 		return ret;
-	}
 
 	ret = spi_qup_set_state(controller, QUP_STATE_RESET);
 	if (ret)
-		goto disable_clk;
+		return ret;
 
-	ret = spi_controller_resume(host);
-	if (ret)
-		goto disable_clk;
-
-	return 0;
-
-disable_clk:
-	clk_disable_unprepare(controller->cclk);
-	clk_disable_unprepare(controller->iclk);
-	return ret;
+	return spi_master_resume(master);
 }
 #endif /* CONFIG_PM_SLEEP */
 
 static int spi_qup_remove(struct platform_device *pdev)
 {
-	struct spi_controller *host = dev_get_drvdata(&pdev->dev);
-	struct spi_qup *controller = spi_controller_get_devdata(host);
+	struct spi_master *master = dev_get_drvdata(&pdev->dev);
+	struct spi_qup *controller = spi_master_get_devdata(master);
 	int ret;
 
-	ret = pm_runtime_get_sync(&pdev->dev);
+	ret = pm_runtime_resume_and_get(&pdev->dev);
+	if (ret < 0)
+		return ret;
 
-	if (ret >= 0) {
-		ret = spi_qup_set_state(controller, QUP_STATE_RESET);
-		if (ret)
-			dev_warn(&pdev->dev, "failed to reset controller (%pe)\n",
-				 ERR_PTR(ret));
+	ret = spi_qup_set_state(controller, QUP_STATE_RESET);
+	if (ret)
+		return ret;
 
-		clk_disable_unprepare(controller->cclk);
-		clk_disable_unprepare(controller->iclk);
-	} else {
-		dev_warn(&pdev->dev, "failed to resume, skip hw disable (%pe)\n",
-			 ERR_PTR(ret));
-	}
+	spi_qup_release_dma(master);
 
-	spi_qup_release_dma(host);
+	clk_disable_unprepare(controller->cclk);
+	clk_disable_unprepare(controller->iclk);
 
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);

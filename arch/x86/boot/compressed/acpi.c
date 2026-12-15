@@ -280,24 +280,19 @@ acpi_physical_address get_rsdp_addr(void)
  */
 #define MAX_ADDR_LEN 19
 
-static unsigned long get_cmdline_acpi_rsdp(void)
+static acpi_physical_address get_cmdline_acpi_rsdp(void)
 {
-	unsigned long addr = 0;
+	acpi_physical_address addr = 0;
 
 #ifdef CONFIG_KEXEC
 	char val[MAX_ADDR_LEN] = { };
 	int ret;
 
-	ret = cmdline_find_option("acpi_rsdp", val, sizeof(val));
+	ret = cmdline_find_option("acpi_rsdp", val, MAX_ADDR_LEN);
 	if (ret < 0)
 		return 0;
 
-	if (ret >= sizeof(val)) {
-		warn("acpi_rsdp= value too long; ignoring");
-		return 0;
-	}
-
-	if (boot_kstrtoul(val, 16, &addr))
+	if (kstrtoull(val, 16, &addr))
 		return 0;
 #endif
 	return addr;
@@ -319,6 +314,7 @@ static unsigned long get_acpi_srat_table(void)
 	 * different ideas about whether to trust a command-line parameter.
 	 */
 	rsdp = (struct acpi_table_rsdp *)get_cmdline_acpi_rsdp();
+
 	if (!rsdp)
 		rsdp = (struct acpi_table_rsdp *)(long)
 			boot_params->acpi_rsdp_addr;

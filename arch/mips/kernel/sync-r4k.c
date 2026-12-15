@@ -17,13 +17,12 @@
 #include <linux/atomic.h>
 #include <asm/barrier.h>
 #include <asm/mipsregs.h>
-#include <asm/time.h>
 
 static unsigned int initcount = 0;
 static atomic_t count_count_start = ATOMIC_INIT(0);
 static atomic_t count_count_stop = ATOMIC_INIT(0);
 
-#define COUNTON (8 * mips_hpt_frequency / HZ)
+#define COUNTON 100
 #define NR_LOOPS 3
 
 void synchronise_count_master(int cpu)
@@ -91,9 +90,6 @@ void synchronise_count_master(int cpu)
 void synchronise_count_slave(int cpu)
 {
 	int i;
-	unsigned long flags;
-
-	local_irq_save(flags);
 
 	/*
 	 * Not every cpu is online at the time this gets called,
@@ -117,7 +113,5 @@ void synchronise_count_slave(int cpu)
 	}
 	/* Arrange for an interrupt in a short while */
 	write_c0_compare(read_c0_count() + COUNTON);
-
-	local_irq_restore(flags);
 }
 #undef NR_LOOPS

@@ -5,7 +5,6 @@
  * Copyright (C) 2009 Tom Zanussi <tzanussi@gmail.com>
  */
 
-#include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/ctype.h>
 #include <linux/mutex.h>
@@ -500,7 +499,7 @@ predicate_parse(const char *str, int nr_parens, int nr_preds,
 					ptr++;
 					break;
 				}
-				fallthrough;
+				/* fall through */
 			default:
 				parse_error(pe, FILT_ERR_TOO_MANY_PREDS,
 					    next - str);
@@ -655,52 +654,6 @@ DEFINE_EQUALITY_PRED(32);
 DEFINE_EQUALITY_PRED(16);
 DEFINE_EQUALITY_PRED(8);
 
-/* user space strings temp buffer */
-#define USTRING_BUF_SIZE	1024
-
-struct ustring_buffer {
-	char		buffer[USTRING_BUF_SIZE];
-};
-
-static __percpu struct ustring_buffer *ustring_per_cpu;
-
-static __always_inline char *test_string(char *str)
-{
-	struct ustring_buffer *ubuf;
-	char *kstr;
-
-	if (!ustring_per_cpu)
-		return NULL;
-
-	ubuf = this_cpu_ptr(ustring_per_cpu);
-	kstr = ubuf->buffer;
-
-	/* For safety, do not trust the string pointer */
-	if (strncpy_from_kernel_nofault(kstr, str, USTRING_BUF_SIZE) < 0)
-		return NULL;
-	return kstr;
-}
-
-static __always_inline char *test_ustring(char *str)
-{
-	struct ustring_buffer *ubuf;
-	char __user *ustr;
-	char *kstr;
-
-	if (!ustring_per_cpu)
-		return NULL;
-
-	ubuf = this_cpu_ptr(ustring_per_cpu);
-	kstr = ubuf->buffer;
-
-	/* user space address? */
-	ustr = (char __user *)str;
-	if (strncpy_from_user_nofault(kstr, ustr, USTRING_BUF_SIZE) < 0)
-		return NULL;
-
-	return kstr;
-}
-
 /* Filter predicate for fixed sized arrays of characters */
 static int filter_pred_string(struct filter_pred *pred, void *event)
 {
@@ -714,42 +667,18 @@ static int filter_pred_string(struct filter_pred *pred, void *event)
 	return match;
 }
 
-static __always_inline int filter_pchar(struct filter_pred *pred, char *str)
-{
-	int cmp, match;
-	int len;
-
-	len = strlen(str) + 1;	/* including tailing '\0' */
-	cmp = pred->regex.match(str, &pred->regex, len);
-
-	match = cmp ^ pred->not;
-
-	return match;
-}
 /* Filter predicate for char * pointers */
 static int filter_pred_pchar(struct filter_pred *pred, void *event)
 {
 	char **addr = (char **)(event + pred->offset);
-	char *str;
+	int cmp, match;
+	int len = strlen(*addr) + 1;	/* including tailing '\0' */
 
-	str = test_string(*addr);
-	if (!str)
-		return 0;
+	cmp = pred->regex.match(*addr, &pred->regex, len);
 
-	return filter_pchar(pred, str);
-}
+	match = cmp ^ pred->not;
 
-/* Filter predicate for char * pointers in user space*/
-static int filter_pred_pchar_user(struct filter_pred *pred, void *event)
-{
-	char **addr = (char **)(event + pred->offset);
-	char *str;
-
-	str = test_ustring(*addr);
-	if (!str)
-		return 0;
-
-	return filter_pchar(pred, str);
+	return match;
 }
 
 /*
@@ -865,9 +794,11 @@ static int regex_match_end(char *str, struct regex *r, int len)
 	return 0;
 }
 
-static int regex_match_glob(char *str, struct regex *r, int len)
+static int regex_match_glob(char *str, struct regex *r, int len __maybe_unused)
 {
-	return glob_match_len(r->pattern, str, len) ? 1 : 0;
+	if (glob_match(r->pattern, str))
+		return 1;
+	return 0;
 }
 
 /**
@@ -1227,7 +1158,6 @@ static int parse_pred(const char *str, void *data,
 	struct filter_pred *pred = NULL;
 	char num_buf[24];	/* Big enough to hold an address */
 	char *field_name;
-	bool ustring = false;
 	char q;
 	u64 val;
 	int len;
@@ -1260,12 +1190,6 @@ static int parse_pred(const char *str, void *data,
 	if (!field) {
 		parse_error(pe, FILT_ERR_FIELD_NOT_FOUND, pos + i);
 		return -EINVAL;
-	}
-
-	/* See if the field is a user space string */
-	if ((len = str_has_prefix(str + i, ".ustring"))) {
-		ustring = true;
-		i += len;
 	}
 
 	while (isspace(str[i]))
@@ -1349,7 +1273,7 @@ static int parse_pred(const char *str, void *data,
 		switch (op) {
 		case OP_NE:
 			pred->not = 1;
-			fallthrough;
+			/* Fall through */
 		case OP_GLOB:
 		case OP_EQ:
 			break;
@@ -1396,20 +1320,8 @@ static int parse_pred(const char *str, void *data,
 
 		} else if (field->filter_type == FILTER_DYN_STRING)
 			pred->fn = filter_pred_strloc;
-		else {
-
-			if (!ustring_per_cpu) {
-				/* Once allocated, keep it around for good */
-				ustring_per_cpu = alloc_percpu(struct ustring_buffer);
-				if (!ustring_per_cpu)
-					goto err_mem;
-			}
-
-			if (ustring)
-				pred->fn = filter_pred_pchar_user;
-			else
-				pred->fn = filter_pred_pchar;
-		}
+		else
+			pred->fn = filter_pred_pchar;
 		/* go past the last quote */
 		i++;
 
@@ -1475,9 +1387,6 @@ static int parse_pred(const char *str, void *data,
 err_free:
 	kfree(pred);
 	return -EINVAL;
-err_mem:
-	kfree(pred);
-	return -ENOMEM;
 }
 
 enum {
@@ -1890,9 +1799,6 @@ int apply_event_filter(struct trace_event_file *file, char *filter_string)
 	struct trace_event_call *call = file->event_call;
 	struct event_filter *filter = NULL;
 	int err;
-
-	if (file->flags & EVENT_FILE_FL_FREED)
-		return -ENODEV;
 
 	if (!strcmp(strstrip(filter_string), "0")) {
 		filter_disable(file);

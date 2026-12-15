@@ -86,7 +86,6 @@
 #define CP0_XCONTEXT $20
 #define CP0_FRAMEMASK $21
 #define CP0_DIAGNOSTIC $22
-#define CP0_DIAGNOSTIC1 $22, 1
 #define CP0_DEBUG $23
 #define CP0_DEPC $24
 #define CP0_PERFORMANCE $25
@@ -389,13 +388,6 @@
 #define ST0_CU3			0x80000000
 #define ST0_XX			0x80000000	/* MIPS IV naming */
 
-/* in-kernel enabled CUs */
-#ifdef CONFIG_CPU_LOONGSON64
-#define ST0_KERNEL_CUMASK      (ST0_CU0 | ST0_CU2)
-#else
-#define ST0_KERNEL_CUMASK      ST0_CU0
-#endif
-
 /*
  * Bitfields and bit numbers in the coprocessor 0 IntCtl register. (MIPSR2)
  */
@@ -476,13 +468,9 @@
 #define EXCCODE_THREAD		25	/* Thread exceptions (MT) */
 #define EXCCODE_DSPDIS		26	/* DSP disabled exception */
 #define EXCCODE_GE		27	/* Virtualized guest exception (VZ) */
-#define EXCCODE_CACHEERR	30	/* Parity/ECC occured on a core */
 
 /* Implementation specific trap codes used by MIPS cores */
 #define MIPS_EXCCODE_TLBPAR	16	/* TLB parity error exception */
-
-/* Implementation specific trap codes used by Loongson cores */
-#define LOONGSON_EXCCODE_GSEXC	16	/* Loongson-specific exception */
 
 /*
  * Bits in the coprocessor 0 config register.
@@ -575,17 +563,6 @@
 #define MIPS_CONF_MT_FTLB	(_ULCAST_(4) <<  7)
 #define MIPS_CONF_AR		(_ULCAST_(7) << 10)
 #define MIPS_CONF_AT		(_ULCAST_(3) << 13)
-#define MIPS_CONF_BE		(_ULCAST_(1) << 15)
-#define MIPS_CONF_BM		(_ULCAST_(1) << 16)
-#define MIPS_CONF_MM		(_ULCAST_(3) << 17)
-#define MIPS_CONF_MM_SYSAD	(_ULCAST_(1) << 17)
-#define MIPS_CONF_MM_FULL	(_ULCAST_(2) << 17)
-#define MIPS_CONF_SB		(_ULCAST_(1) << 21)
-#define MIPS_CONF_UDI		(_ULCAST_(1) << 22)
-#define MIPS_CONF_DSP		(_ULCAST_(1) << 23)
-#define MIPS_CONF_ISP		(_ULCAST_(1) << 24)
-#define MIPS_CONF_KU		(_ULCAST_(3) << 25)
-#define MIPS_CONF_K23		(_ULCAST_(3) << 28)
 #define MIPS_CONF_M		(_ULCAST_(1) << 31)
 
 /*
@@ -697,38 +674,13 @@
 #define MIPS_CONF5_CV		(_ULCAST_(1) << 29)
 #define MIPS_CONF5_K		(_ULCAST_(1) << 30)
 
-/* Config6 feature bits for proAptiv/P5600 */
-
-/* Jump register cache prediction disable */
-#define MTI_CONF6_JRCD		(_ULCAST_(1) << 0)
-/* MIPSr6 extensions enable */
-#define MTI_CONF6_R6		(_ULCAST_(1) << 2)
-/* IFU Performance Control */
-#define MTI_CONF6_IFUPERFCTL	(_ULCAST_(3) << 10)
-#define MTI_CONF6_SYND		(_ULCAST_(1) << 13)
-/* Sleep state performance counter disable */
-#define MTI_CONF6_SPCD		(_ULCAST_(1) << 14)
+#define MIPS_CONF6_SYND		(_ULCAST_(1) << 13)
 /* proAptiv FTLB on/off bit */
-#define MTI_CONF6_FTLBEN	(_ULCAST_(1) << 15)
-/* Disable load/store bonding */
-#define MTI_CONF6_DLSB		(_ULCAST_(1) << 21)
+#define MIPS_CONF6_FTLBEN	(_ULCAST_(1) << 15)
+/* Loongson-3 FTLB on/off bit */
+#define MIPS_CONF6_FTLBDIS	(_ULCAST_(1) << 22)
 /* FTLB probability bits */
-#define MTI_CONF6_FTLBP_SHIFT	(16)
-
-/* Config6 feature bits for Loongson-3 */
-
-/* Loongson-3 internal timer bit */
-#define LOONGSON_CONF6_INTIMER	(_ULCAST_(1) << 6)
-/* Loongson-3 external timer bit */
-#define LOONGSON_CONF6_EXTIMER	(_ULCAST_(1) << 7)
-/* Loongson-3 SFB on/off bit, STFill in manual */
-#define LOONGSON_CONF6_SFBEN	(_ULCAST_(1) << 8)
-/* Loongson-3's LL on exclusive cacheline */
-#define LOONGSON_CONF6_LLEXC	(_ULCAST_(1) << 16)
-/* Loongson-3's SC has a random delay */
-#define LOONGSON_CONF6_SCRAND	(_ULCAST_(1) << 17)
-/* Loongson-3 FTLB on/off bit, VTLBOnly in manual */
-#define LOONGSON_CONF6_FTLBDIS	(_ULCAST_(1) << 22)
+#define MIPS_CONF6_FTLBP_SHIFT	(16)
 
 #define MIPS_CONF7_WII		(_ULCAST_(1) << 31)
 
@@ -736,9 +688,6 @@
 
 #define MIPS_CONF7_IAR		(_ULCAST_(1) << 10)
 #define MIPS_CONF7_AR		(_ULCAST_(1) << 16)
-
-/* Ingenic HPTLB off bits */
-#define XBURST_PAGECTRL_HPTLB_DIS 0xa9000000
 
 /* Ingenic Config7 bits */
 #define MIPS_CONF7_BTB_LOOP_EN	(_ULCAST_(1) << 4)
@@ -805,14 +754,6 @@
 #define MIPS_MAAR_ADDR_SHIFT	12
 #define MIPS_MAAR_S		(_ULCAST_(1) << 1)
 #define MIPS_MAAR_VL		(_ULCAST_(1) << 0)
-#ifdef CONFIG_XPA
-#define MIPS_MAAR_V		(MIPS_MAAR_VH | MIPS_MAAR_VL)
-#else
-#define MIPS_MAAR_V		MIPS_MAAR_VL
-#endif
-#define MIPS_MAARX_VH		(_ULCAST_(1) << 31)
-#define MIPS_MAARX_ADDR		0xF
-#define MIPS_MAARX_ADDR_SHIFT	32
 
 /* MAARI bit definitions */
 #define MIPS_MAARI_INDEX	(_ULCAST_(0x3f) << 0)
@@ -1049,25 +990,14 @@
 /* Disable Branch Return Cache */
 #define R10K_DIAG_D_BRC		(_ULCAST_(1) << 22)
 
-/* Flush BTB */
-#define LOONGSON_DIAG_BTB	(_ULCAST_(1) << 1)
 /* Flush ITLB */
 #define LOONGSON_DIAG_ITLB	(_ULCAST_(1) << 2)
 /* Flush DTLB */
 #define LOONGSON_DIAG_DTLB	(_ULCAST_(1) << 3)
-/* Allow some CACHE instructions (CACHE0, 1, 3, 21 and 23) in user mode */
-#define LOONGSON_DIAG_UCAC	(_ULCAST_(1) << 8)
 /* Flush VTLB */
 #define LOONGSON_DIAG_VTLB	(_ULCAST_(1) << 12)
 /* Flush FTLB */
 #define LOONGSON_DIAG_FTLB	(_ULCAST_(1) << 13)
-
-/*
- * Diag1 (GSCause in Loongson-speak) fields
- */
-/* Loongson-specific exception code (GSExcCode) */
-#define LOONGSON_DIAG1_EXCCODE_SHIFT	2
-#define LOONGSON_DIAG1_EXCCODE		GENMASK(6, 2)
 
 /* CvmCtl register field definitions */
 #define CVMCTL_IPPCI_SHIFT	7
@@ -1168,12 +1098,9 @@
 /*
  * Bits 22:20 of the FPU Status Register will be read as 0,
  * and should be written as zero.
- * MAC2008 was removed in Release 5 so we still treat it as
- * reserved.
  */
 #define FPU_CSR_RSVD	(_ULCAST_(7) << 20)
 
-#define FPU_CSR_MAC2008	(_ULCAST_(1) << 20)
 #define FPU_CSR_ABS2008	(_ULCAST_(1) << 19)
 #define FPU_CSR_NAN2008	(_ULCAST_(1) << 18)
 
@@ -1232,19 +1159,12 @@
  * microMIPS instructions can be 16-bit or 32-bit in length. This
  * returns a 1 if the instruction is 16-bit and a 0 if 32-bit.
  */
-#ifdef CONFIG_CPU_HAS_MICROMIPS
 static inline int mm_insn_16bit(u16 insn)
 {
 	u16 opcode = (insn >> 10) & 0x7;
 
 	return (opcode >= 1 && opcode <= 3) ? 1 : 0;
 }
-#else
-static inline int mm_insn_16bit(u16 insn)
-{
-	return 0;
-}
-#endif
 
 /*
  * Helper macros for generating raw instruction encodings in inline asm.
@@ -1671,13 +1591,8 @@ do {									\
 #define readx_c0_entrylo0()	__readx_32bit_c0_register($2, 0)
 #define writex_c0_entrylo0(val)	__writex_32bit_c0_register($2, 0, val)
 
-#ifdef CONFIG_CPU_RLX
-#define read_c0_entrylo1()	do { } while (0)
-#define write_c0_entrylo1(val)	do { } while (0)
-#else
 #define read_c0_entrylo1()	__read_ulong_c0_register($3, 0)
 #define write_c0_entrylo1(val)	__write_ulong_c0_register($3, 0, val)
-#endif
 
 #define readx_c0_entrylo1()	__readx_32bit_c0_register($3, 0)
 #define writex_c0_entrylo1(val)	__writex_32bit_c0_register($3, 0, val)
@@ -1693,13 +1608,8 @@ do {									\
 #define read_c0_contextconfig()		__read_32bit_c0_register($4, 1)
 #define write_c0_contextconfig(val)	__write_32bit_c0_register($4, 1, val)
 
-#ifdef CONFIG_CPU_RLX
-#define read_c0_userlocal()	read_lxc0_userlocal()
-#define write_c0_userlocal(val)	write_lxc0_userlocal(val)
-#else
 #define read_c0_userlocal()	__read_ulong_c0_register($4, 2)
 #define write_c0_userlocal(val) __write_ulong_c0_register($4, 2, val)
-#endif
 
 #define read_c0_xcontextconfig()	__read_ulong_c0_register($4, 3)
 #define write_c0_xcontextconfig(val)	__write_ulong_c0_register($4, 3, val)
@@ -1730,10 +1640,14 @@ do {									\
 #define read_c0_count()		__read_32bit_c0_register($9, 0)
 #define write_c0_count(val)	__write_32bit_c0_register($9, 0, val)
 
+#define read_c0_count2()	__read_32bit_c0_register($9, 6) /* pnx8550 */
+#define write_c0_count2(val)	__write_32bit_c0_register($9, 6, val)
+
+#define read_c0_count3()	__read_32bit_c0_register($9, 7) /* pnx8550 */
+#define write_c0_count3(val)	__write_32bit_c0_register($9, 7, val)
+
 #define read_c0_entryhi()	__read_ulong_c0_register($10, 0)
 #define write_c0_entryhi(val)	__write_ulong_c0_register($10, 0, val)
-#define read_c0_entryhi_64()	__read_64bit_c0_register($10, 0)
-#define write_c0_entryhi_64(val) __write_64bit_c0_register($10, 0, val)
 
 #define read_c0_guestctl1()	__read_32bit_c0_register($10, 4)
 #define write_c0_guestctl1(val)	__write_32bit_c0_register($10, 4, val)
@@ -1749,6 +1663,12 @@ do {									\
 
 #define read_c0_guestctl0ext()	__read_32bit_c0_register($11, 4)
 #define write_c0_guestctl0ext(val) __write_32bit_c0_register($11, 4, val)
+
+#define read_c0_compare2()	__read_32bit_c0_register($11, 6) /* pnx8550 */
+#define write_c0_compare2(val)	__write_32bit_c0_register($11, 6, val)
+
+#define read_c0_compare3()	__read_32bit_c0_register($11, 7) /* pnx8550 */
+#define write_c0_compare3(val)	__write_32bit_c0_register($11, 7, val)
 
 #define read_c0_status()	__read_32bit_c0_register($12, 0)
 
@@ -1786,21 +1706,11 @@ do {									\
 #define write_c0_config5(val)	__write_32bit_c0_register($16, 5, val)
 #define write_c0_config6(val)	__write_32bit_c0_register($16, 6, val)
 #define write_c0_config7(val)	__write_32bit_c0_register($16, 7, val)
-#define read_c0_cctl0()		__read_32bit_c0_register($20, 0)
-#define read_c0_cctl1()		__read_32bit_c0_register($20, 1)
-#define read_c0_cctl2()		__read_32bit_c0_register($20, 2)
-#define read_c0_cctl3()		__read_32bit_c0_register($20, 3)
-#define write_c0_cctl0(val)	__write_32bit_c0_register($20, 0, val)
-#define write_c0_cctl1(val)	__write_32bit_c0_register($20, 1, val)
-#define write_c0_cctl2(val)	__write_32bit_c0_register($20, 2, val)
-#define write_c0_cctl3(val)	__write_32bit_c0_register($20, 3, val)
 
 #define read_c0_lladdr()	__read_ulong_c0_register($17, 0)
 #define write_c0_lladdr(val)	__write_ulong_c0_register($17, 0, val)
 #define read_c0_maar()		__read_ulong_c0_register($17, 1)
 #define write_c0_maar(val)	__write_ulong_c0_register($17, 1, val)
-#define readx_c0_maar()		__readx_32bit_c0_register($17, 1)
-#define writex_c0_maar(val)	__writex_32bit_c0_register($17, 1, val)
 #define read_c0_maari()		__read_32bit_c0_register($17, 2)
 #define write_c0_maari(val)	__write_32bit_c0_register($17, 2, val)
 
@@ -2060,9 +1970,6 @@ do {									\
 
 #define read_c0_brcm_sleepcount()	__read_32bit_c0_register($22, 7)
 #define write_c0_brcm_sleepcount(val)	__write_32bit_c0_register($22, 7, val)
-
-/* Ingenic page ctrl register */
-#define write_c0_page_ctrl(val)	__write_32bit_c0_register($5, 4, val)
 
 /*
  * Macros to access the guest system control coprocessor
@@ -2750,7 +2657,7 @@ static inline void tlb_probe(void)
 
 static inline void tlb_read(void)
 {
-#ifdef CONFIG_WAR_MIPS34K_MISSED_ITLB
+#if MIPS34K_MISSED_ITLB_WAR
 	int res = 0;
 
 	__asm__ __volatile__(
@@ -2772,7 +2679,7 @@ static inline void tlb_read(void)
 		"tlbr\n\t"
 		".set reorder");
 
-#ifdef CONFIG_WAR_MIPS34K_MISSED_ITLB
+#if MIPS34K_MISSED_ITLB_WAR
 	if ((res & _ULCAST_(1)))
 		__asm__ __volatile__(
 		"	.set	push				\n"
@@ -2909,9 +2816,7 @@ __BUILD_SET_C0(status)
 __BUILD_SET_C0(cause)
 __BUILD_SET_C0(config)
 __BUILD_SET_C0(config5)
-__BUILD_SET_C0(config6)
 __BUILD_SET_C0(config7)
-__BUILD_SET_C0(diag)
 __BUILD_SET_C0(intcontrol)
 __BUILD_SET_C0(intctl)
 __BUILD_SET_C0(srsmap)
@@ -2928,8 +2833,6 @@ __BUILD_SET_C0(brcm_cmt_intr)
 __BUILD_SET_C0(brcm_cmt_ctrl)
 __BUILD_SET_C0(brcm_config)
 __BUILD_SET_C0(brcm_mode)
-__BUILD_SET_C0(cctl0)
-__BUILD_SET_C0(cctl1)
 
 /*
  * Manipulate bits in a guest c0 register.
@@ -2950,215 +2853,6 @@ static inline unsigned int get_ebase_cpunum(void)
 {
 	return read_c0_ebase() & MIPS_EBASE_CPUNUM;
 }
-
-#endif /* !__ASSEMBLY__ */
-
-/*
- * RLX CP0 register names
- */
-#define LXCP0_ESTATUS		$0
-#define LXCP0_ECAUSE		$1
-#define LXCP0_INTVEC		$2
-#define LXCP0_CVSTAG		$3
-#define LXCP0_BPCTL		$4
-#define LXCP0_WMPCTL		$5
-#define LXCP0_WMPSTATUS		$6
-#define LXCP0_WMPVADDR		$7
-#define LXCP0_TLPTR		$8
-#define LXCP0_WMPEXTRAMASK	$19
-#define LXCP0_CCTL		$20
-#define LXCP0_TR1		$24
-#define LXCP0_TR2		$25
-
-#define CCTL_DInval		0x00000001
-#define CCTL_IInval		0x00000002
-#define CCTL_IMEM0FILL		0x00000010
-#define CCTL_IMEM0OFF		0x00000020
-#define CCTL_IMEM0ON		0x00000040
-#define CCTL_DWB		0x00000100
-#define CCTL_DWBInval		0x00000200
-#define CCTL_DMEM0ON		0x00000400
-#define CCTL_DMEM0OFF		0x00000800
-
-#define CCTL_L2COFF		0x02000000
-#define CCTL_L2CON		0x01000000
-
-/*
- * RLX status register bits
- */
-#define EST0_IM			0x00ff0000
-#define ESTATUSF_IP0		(_ULCAST_(1) << 16)
-#define ESTATUSF_IP1		(_ULCAST_(1) << 17)
-#define ESTATUSF_IP2		(_ULCAST_(1) << 18)
-#define ESTATUSF_IP3		(_ULCAST_(1) << 19)
-#define ESTATUSF_IP4		(_ULCAST_(1) << 20)
-#define ESTATUSF_IP5		(_ULCAST_(1) << 21)
-#define ESTATUSF_IP6		(_ULCAST_(1) << 22)
-#define ESTATUSF_IP7		(_ULCAST_(1) << 23)
-
-#define ECAUSEF_IP		(_ULCAST_(255) << 16)
-#define ECAUSEF_IP0		(_ULCAST_(1)   << 16)
-#define ECAUSEF_IP1		(_ULCAST_(1)   << 17)
-#define ECAUSEF_IP2		(_ULCAST_(1)   << 18)
-#define ECAUSEF_IP3		(_ULCAST_(1)   << 19)
-#define ECAUSEF_IP4		(_ULCAST_(1)   << 20)
-#define ECAUSEF_IP5		(_ULCAST_(1)   << 21)
-#define ECAUSEF_IP6		(_ULCAST_(1)   << 22)
-#define ECAUSEF_IP7		(_ULCAST_(1)   << 23)
-
-/*
- * WMPU CTRL register
- */
-#define WMPCTLF_MS		(_ULCAST_(1) << 0)
-#define WMPCTLF_KE		(_ULCAST_(1) << 1)
-
-#define WMPCTLF_EE0		(_ULCAST_(1) << 16)
-#define WMPCTLF_EE1		(_ULCAST_(1) << 17)
-#define WMPCTLF_EE2		(_ULCAST_(1) << 18)
-#define WMPCTLF_EE3		(_ULCAST_(1) << 19)
-#define WMPCTLF_EE4		(_ULCAST_(1) << 20)
-#define WMPCTLF_EE5		(_ULCAST_(1) << 21)
-#define WMPCTLF_EE6		(_ULCAST_(1) << 22)
-#define WMPCTLF_EE7		(_ULCAST_(1) << 23)
-
-/*
- * WMPU status register
- */
-#define WMPSTATUSF_II		(_ULCAST_(1) << 0)
-#define WMPSTATUSF_DR		(_ULCAST_(1) << 1)
-#define WMPSTATUSF_DW		(_ULCAST_(1) << 2)
-
-#define WMPSTATUSF_EM0		(_ULCAST_(1) << 16)
-#define WMPSTATUSF_EM1		(_ULCAST_(1) << 17)
-#define WMPSTATUSF_EM2		(_ULCAST_(1) << 18)
-#define WMPSTATUSF_EM3		(_ULCAST_(1) << 19)
-#define WMPSTATUSF_EM4		(_ULCAST_(1) << 20)
-#define WMPSTATUSF_EM5		(_ULCAST_(1) << 21)
-#define WMPSTATUSF_EM6		(_ULCAST_(1) << 22)
-#define WMPSTATUSF_EM7		(_ULCAST_(1) << 23)
-
-#ifndef __ASSEMBLY__
-
-/*
- * Realtek Taroko Processor
- *
- * Macros to access the system control coprocessor
- */
-
-#define __read_32bit_lxc0_register(source, sel)			\
-({ int __res;							\
-	if (sel == 0)						\
-		__asm__ __volatile__(				\
-			"mflxc0\t%0, " #source "\n\t"		\
-			: "=r" (__res));			\
-	else							\
-		__asm__ __volatile__(				\
-			"mflxc0\t%0, " #source ", " #sel "\n\t"	\
-			: "=r" (__res));			\
-	__res;							\
-})
-
-#define __write_32bit_lxc0_register(target, sel, value)		\
-do {								\
-	if (sel == 0)						\
-		__asm__ __volatile__(				\
-			"mtlxc0\t%z0, " #target "\n\t"		\
-			: : "Jr" ((unsigned int)(value)));	\
-	else							\
-		__asm__ __volatile__(				\
-			"mtlxc0\t%z0, " #target ", " #sel "\n"	\
-			: : "Jr" ((unsigned int)(value)));	\
-} while (0)
-
-
-/*
- * TLS register
- */
-#define read_lxc0_userlocal()		__read_32bit_lxc0_register($8, 0)
-#define write_lxc0_userlocal(val)	__write_32bit_lxc0_register($8, 0, val)
-
-#define read_lxc0_estatus()	__read_32bit_lxc0_register($0, 0)
-#define read_lxc0_ecause()	__read_32bit_lxc0_register($1, 0)
-#define read_lxc0_intvec()	__read_32bit_lxc0_register($2, 0)
-#define write_lxc0_estatus(val)	__write_32bit_lxc0_register($0, 0, val)
-#define write_lxc0_ecause(val)	__write_32bit_lxc0_register($1, 0, val)
-#define write_lxc0_intvec(val)	__write_32bit_lxc0_register($2, 0, val)
-
-/*
- * The WMPCTL, WMPSTATUS and WMPVADDR register
- */
-#define read_lxc0_wmpctl()	__read_32bit_lxc0_register($5, 0)
-#define write_lxc0_wmpctl(val)	__write_32bit_lxc0_register($5, 0, val)
-
-#define read_lxc0_wmpstatus()	__read_32bit_lxc0_register($6, 0)
-#define read_lxc0_wmpvaddr()	__read_32bit_lxc0_register($7, 0)
-
-/*
- * The WMPEXTRAMASK register.
- */
-#define read_lxc0_wmpxmask0()	__read_32bit_lxc0_register($19, 0)
-#define read_lxc0_wmpxmask1()	__read_32bit_lxc0_register($19, 1)
-#define read_lxc0_wmpxmask2()	__read_32bit_lxc0_register($19, 2)
-#define read_lxc0_wmpxmask3()	__read_32bit_lxc0_register($19, 3)
-#define read_lxc0_wmpxmask4()	__read_32bit_lxc0_register($19, 4)
-#define read_lxc0_wmpxmask5()	__read_32bit_lxc0_register($19, 5)
-#define read_lxc0_wmpxmask6()	__read_32bit_lxc0_register($19, 6)
-#define read_lxc0_wmpxmask7()	__read_32bit_lxc0_register($19, 7)
-
-#define write_lxc0_wmpxmask0(val) __write_32bit_lxc0_register($19, 0, val)
-#define write_lxc0_wmpxmask1(val) __write_32bit_lxc0_register($19, 1, val)
-#define write_lxc0_wmpxmask2(val) __write_32bit_lxc0_register($19, 2, val)
-#define write_lxc0_wmpxmask3(val) __write_32bit_lxc0_register($19, 3, val)
-#define write_lxc0_wmpxmask4(val) __write_32bit_lxc0_register($19, 4, val)
-#define write_lxc0_wmpxmask5(val) __write_32bit_lxc0_register($19, 5, val)
-#define write_lxc0_wmpxmask6(val) __write_32bit_lxc0_register($19, 6, val)
-#define write_lxc0_wmpxmask7(val) __write_32bit_lxc0_register($19, 7, val)
-
-/*
- * Manipulate bits in a lxc0 register.
- */
-#define __BUILD_SET_LXC0(name)					\
-static inline unsigned int					\
-set_lxc0_##name(unsigned int set)				\
-{								\
-	unsigned int res;					\
-								\
-	res = read_lxc0_##name();				\
-	res |= set;						\
-	write_lxc0_##name(res);					\
-								\
-	return res;						\
-}								\
-								\
-static inline unsigned int					\
-clear_lxc0_##name(unsigned int clear)				\
-{								\
-	unsigned int res;					\
-								\
-	res = read_lxc0_##name();				\
-	res &= ~clear;						\
-	write_lxc0_##name(res);					\
-								\
-	return res;						\
-}								\
-								\
-static inline unsigned int					\
-change_lxc0_##name(unsigned int change, unsigned int new)	\
-{								\
-	unsigned int res;					\
-								\
-	res = read_lxc0_##name();				\
-	res &= ~change;						\
-	res |= (new & change);					\
-	write_lxc0_##name(res);					\
-								\
-	return res;						\
-}
-
-__BUILD_SET_LXC0(intvec)
-__BUILD_SET_LXC0(estatus)
-__BUILD_SET_LXC0(ecause)
-__BUILD_SET_LXC0(wmpctl)
 
 #endif /* !__ASSEMBLY__ */
 

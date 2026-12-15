@@ -18,7 +18,6 @@
 #include <linux/pm_runtime.h>
 #include <linux/suspend.h>
 
-#include "fan.h"
 #include "internal.h"
 
 #define _COMPONENT	ACPI_POWER_COMPONENT
@@ -1068,7 +1067,7 @@ int acpi_subsys_suspend_late(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	ret = pm_generic_suspend_late(dev);
@@ -1084,8 +1083,10 @@ int acpi_subsys_suspend_noirq(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev)) {
+		dev->power.may_skip_resume = true;
 		return 0;
+	}
 
 	ret = pm_generic_suspend_noirq(dev);
 	if (ret)
@@ -1098,8 +1099,8 @@ int acpi_subsys_suspend_noirq(struct device *dev)
 	 * acpi_subsys_complete() to take care of fixing up the device's state
 	 * anyway, if need be.
 	 */
-	if (device_can_wakeup(dev) && !device_may_wakeup(dev))
-		dev->power.may_skip_resume = false;
+	dev->power.may_skip_resume = device_may_wakeup(dev) ||
+					!device_can_wakeup(dev);
 
 	return 0;
 }
@@ -1111,8 +1112,16 @@ EXPORT_SYMBOL_GPL(acpi_subsys_suspend_noirq);
  */
 static int acpi_subsys_resume_noirq(struct device *dev)
 {
-	if (dev_pm_skip_resume(dev))
+	if (dev_pm_may_skip_resume(dev))
 		return 0;
+
+	/*
+	 * Devices with DPM_FLAG_SMART_SUSPEND may be left in runtime suspend
+	 * during system suspend, so update their runtime PM status to "active"
+	 * as they will be put into D0 going forward.
+	 */
+	if (dev_pm_smart_suspend_and_suspended(dev))
+		pm_runtime_set_active(dev);
 
 	return pm_generic_resume_noirq(dev);
 }
@@ -1127,12 +1136,7 @@ static int acpi_subsys_resume_noirq(struct device *dev)
  */
 static int acpi_subsys_resume_early(struct device *dev)
 {
-	int ret;
-
-	if (dev_pm_skip_resume(dev))
-		return 0;
-
-	ret = acpi_dev_resume(dev);
+	int ret = acpi_dev_resume(dev);
 	return ret ? ret : pm_generic_resume_early(dev);
 }
 
@@ -1197,7 +1201,7 @@ static int acpi_subsys_poweroff_late(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	ret = pm_generic_poweroff_late(dev);
@@ -1213,7 +1217,7 @@ static int acpi_subsys_poweroff_late(struct device *dev)
  */
 static int acpi_subsys_poweroff_noirq(struct device *dev)
 {
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	return pm_generic_poweroff_noirq(dev);
@@ -1299,7 +1303,8 @@ int acpi_dev_pm_attach(struct device *dev, bool power_on)
 	 * with the generic ACPI PM domain.
 	 */
 	static const struct acpi_device_id special_pm_ids[] = {
-		ACPI_FAN_DEVICE_IDS,
+		{"PNP0C0B", }, /* Generic ACPI fan */
+		{"INT3404", }, /* Fan */
 		{}
 	};
 	struct acpi_device *adev = ACPI_COMPANION(dev);
@@ -1326,36 +1331,4 @@ int acpi_dev_pm_attach(struct device *dev, bool power_on)
 	return 1;
 }
 EXPORT_SYMBOL_GPL(acpi_dev_pm_attach);
-
-/**
- * acpi_storage_d3 - Check if D3 should be used in the suspend path
- * @dev: Device to check
- *
- * Return %true if the platform firmware wants @dev to be programmed
- * into D3hot or D3cold (if supported) in the suspend path, or %false
- * when there is no specific preference. On some platforms, if this
- * hint is ignored, @dev may remain unresponsive after suspending the
- * platform as a whole.
- *
- * Although the property has storage in the name it actually is
- * applied to the PCIe slot and plugging in a non-storage device the
- * same platform restrictions will likely apply.
- */
-bool acpi_storage_d3(struct device *dev)
-{
-	struct acpi_device *adev = ACPI_COMPANION(dev);
-	u8 val;
-
-	if (force_storage_d3())
-		return true;
-
-	if (!adev)
-		return false;
-	if (fwnode_property_read_u8(acpi_fwnode_handle(adev), "StorageD3Enable",
-			&val))
-		return false;
-	return val == 1;
-}
-EXPORT_SYMBOL_GPL(acpi_storage_d3);
-
 #endif /* CONFIG_PM */

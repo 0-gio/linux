@@ -7,7 +7,6 @@
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/jiffies.h>
-#include <linux/mdio/mdio-i2c.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -17,6 +16,7 @@
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 
+#include "mdio-i2c.h"
 #include "sfp.h"
 #include "swphy.h"
 
@@ -207,12 +207,6 @@ static const enum gpiod_flags gpio_flags[] = {
  */
 #define SFP_PHY_ADDR	22
 
-/* SFP_EEPROM_BLOCK_SIZE is the size of data chunk to read the EEPROM
- * at a time. Some SFP modules and also some Linux I2C drivers do not like
- * reads longer than 16 bytes.
- */
-#define SFP_EEPROM_BLOCK_SIZE	16
-
 struct sff_data {
 	unsigned int gpios;
 	bool (*module_supported)(const struct sfp_eeprom_id *id);
@@ -225,7 +219,6 @@ struct sfp {
 	struct sfp_bus *sfp_bus;
 	struct phy_device *mod_phy;
 	const struct sff_data *type;
-	size_t i2c_block_size;
 	u32 max_power_mW;
 
 	unsigned int (*get_state)(struct sfp *);
@@ -255,7 +248,6 @@ struct sfp {
 	struct sfp_eeprom_id id;
 	unsigned int module_power_mW;
 	unsigned int module_t_start_up;
-	bool tx_fault_ignore;
 
 #if IS_ENABLED(CONFIG_HWMON)
 	struct sfp_diag diag;
@@ -280,21 +272,8 @@ static const struct sff_data sff_data = {
 
 static bool sfp_module_supported(const struct sfp_eeprom_id *id)
 {
-	if (id->base.phys_id == SFF8024_ID_SFP &&
-	    id->base.phys_ext_id == SFP_PHYS_EXT_ID_SFP)
-		return true;
-
-	/* SFP GPON module Ubiquiti U-Fiber Instant has in its EEPROM stored
-	 * phys id SFF instead of SFP. Therefore mark this module explicitly
-	 * as supported based on vendor name and pn match.
-	 */
-	if (id->base.phys_id == SFF8024_ID_SFF_8472 &&
-	    id->base.phys_ext_id == SFP_PHYS_EXT_ID_SFP &&
-	    !memcmp(id->base.vendor_name, "UBNT            ", 16) &&
-	    !memcmp(id->base.vendor_pn, "UF-INSTANT      ", 16))
-		return true;
-
-	return false;
+	return id->base.phys_id == SFF8024_ID_SFP &&
+	       id->base.phys_ext_id == SFP_PHYS_EXT_ID_SFP;
 }
 
 static const struct sff_data sfp_data = {
@@ -357,7 +336,6 @@ static int sfp_i2c_read(struct sfp *sfp, bool a2, u8 dev_addr, void *buf,
 {
 	struct i2c_msg msgs[2];
 	u8 bus_addr = a2 ? 0x51 : 0x50;
-	size_t block_size = sfp->i2c_block_size;
 	size_t this_len;
 	int ret;
 
@@ -372,8 +350,8 @@ static int sfp_i2c_read(struct sfp *sfp, bool a2, u8 dev_addr, void *buf,
 
 	while (len) {
 		this_len = len;
-		if (this_len > block_size)
-			this_len = block_size;
+		if (this_len > 16)
+			this_len = 16;
 
 		msgs[1].len = this_len;
 
@@ -464,20 +442,13 @@ static unsigned int sfp_soft_get_state(struct sfp *sfp)
 {
 	unsigned int state = 0;
 	u8 status;
-	int ret;
 
-	ret = sfp_read(sfp, true, SFP_STATUS, &status, sizeof(status));
-	if (ret == sizeof(status)) {
+	if (sfp_read(sfp, true, SFP_STATUS, &status, sizeof(status)) ==
+		     sizeof(status)) {
 		if (status & SFP_STATUS_RX_LOS)
 			state |= SFP_F_LOS;
 		if (status & SFP_STATUS_TX_FAULT)
 			state |= SFP_F_TX_FAULT;
-	} else {
-		dev_err_ratelimited(sfp->dev,
-				    "failed to read SFP soft status: %d\n",
-				    ret);
-		/* Preserve the current state */
-		state = sfp->state;
 	}
 
 	return state & sfp->state_soft_mask;
@@ -574,7 +545,7 @@ static umode_t sfp_hwmon_is_visible(const void *data,
 		case hwmon_temp_crit:
 			if (!(sfp->id.ext.enhopts & SFP_ENHOPTS_ALARMWARN))
 				return 0;
-			fallthrough;
+			/* fall through */
 		case hwmon_temp_input:
 		case hwmon_temp_label:
 			return 0444;
@@ -593,7 +564,7 @@ static umode_t sfp_hwmon_is_visible(const void *data,
 		case hwmon_in_crit:
 			if (!(sfp->id.ext.enhopts & SFP_ENHOPTS_ALARMWARN))
 				return 0;
-			fallthrough;
+			/* fall through */
 		case hwmon_in_input:
 		case hwmon_in_label:
 			return 0444;
@@ -612,7 +583,7 @@ static umode_t sfp_hwmon_is_visible(const void *data,
 		case hwmon_curr_crit:
 			if (!(sfp->id.ext.enhopts & SFP_ENHOPTS_ALARMWARN))
 				return 0;
-			fallthrough;
+			/* fall through */
 		case hwmon_curr_input:
 		case hwmon_curr_label:
 			return 0444;
@@ -640,7 +611,7 @@ static umode_t sfp_hwmon_is_visible(const void *data,
 		case hwmon_power_crit:
 			if (!(sfp->id.ext.enhopts & SFP_ENHOPTS_ALARMWARN))
 				return 0;
-			fallthrough;
+			/* fall through */
 		case hwmon_power_input:
 		case hwmon_power_label:
 			return 0444;
@@ -1294,20 +1265,6 @@ static void sfp_hwmon_probe(struct work_struct *work)
 	struct sfp *sfp = container_of(work, struct sfp, hwmon_probe.work);
 	int err, i;
 
-	/* hwmon interface needs to access 16bit registers in atomic way to
-	 * guarantee coherency of the diagnostic monitoring data. If it is not
-	 * possible to guarantee coherency because EEPROM is broken in such way
-	 * that does not support atomic 16bit read operation then we have to
-	 * skip registration of hwmon device.
-	 */
-	if (sfp->i2c_block_size < 2) {
-		dev_info(sfp->dev,
-			 "skipping hwmon device registration due to broken EEPROM\n");
-		dev_info(sfp->dev,
-			 "diagnostic EEPROM area cannot be read atomically to guarantee data coherency\n");
-		return;
-	}
-
 	err = sfp_read(sfp, true, 0, &sfp->diag, sizeof(sfp->diag));
 	if (err < 0) {
 		if (sfp->hwmon_tries--) {
@@ -1508,19 +1465,15 @@ static void sfp_sm_link_down(struct sfp *sfp)
 
 static void sfp_sm_link_check_los(struct sfp *sfp)
 {
-	const __be16 los_inverted = cpu_to_be16(SFP_OPTIONS_LOS_INVERTED);
-	const __be16 los_normal = cpu_to_be16(SFP_OPTIONS_LOS_NORMAL);
-	__be16 los_options = sfp->id.ext.options & (los_inverted | los_normal);
-	bool los = false;
+	unsigned int los = sfp->state & SFP_F_LOS;
 
 	/* If neither SFP_OPTIONS_LOS_INVERTED nor SFP_OPTIONS_LOS_NORMAL
-	 * are set, we assume that no LOS signal is available. If both are
-	 * set, we assume LOS is not implemented (and is meaningless.)
+	 * are set, we assume that no LOS signal is available.
 	 */
-	if (los_options == los_inverted)
-		los = !(sfp->state & SFP_F_LOS);
-	else if (los_options == los_normal)
-		los = !!(sfp->state & SFP_F_LOS);
+	if (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_INVERTED))
+		los ^= SFP_F_LOS;
+	else if (!(sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_NORMAL)))
+		los = 0;
 
 	if (los)
 		sfp_sm_next(sfp, SFP_S_WAIT_LOS, 0);
@@ -1530,22 +1483,18 @@ static void sfp_sm_link_check_los(struct sfp *sfp)
 
 static bool sfp_los_event_active(struct sfp *sfp, unsigned int event)
 {
-	const __be16 los_inverted = cpu_to_be16(SFP_OPTIONS_LOS_INVERTED);
-	const __be16 los_normal = cpu_to_be16(SFP_OPTIONS_LOS_NORMAL);
-	__be16 los_options = sfp->id.ext.options & (los_inverted | los_normal);
-
-	return (los_options == los_inverted && event == SFP_E_LOS_LOW) ||
-	       (los_options == los_normal && event == SFP_E_LOS_HIGH);
+	return (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_INVERTED) &&
+		event == SFP_E_LOS_LOW) ||
+	       (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_NORMAL) &&
+		event == SFP_E_LOS_HIGH);
 }
 
 static bool sfp_los_event_inactive(struct sfp *sfp, unsigned int event)
 {
-	const __be16 los_inverted = cpu_to_be16(SFP_OPTIONS_LOS_INVERTED);
-	const __be16 los_normal = cpu_to_be16(SFP_OPTIONS_LOS_NORMAL);
-	__be16 los_options = sfp->id.ext.options & (los_inverted | los_normal);
-
-	return (los_options == los_inverted && event == SFP_E_LOS_HIGH) ||
-	       (los_options == los_normal && event == SFP_E_LOS_LOW);
+	return (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_INVERTED) &&
+		event == SFP_E_LOS_HIGH) ||
+	       (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_LOS_NORMAL) &&
+		event == SFP_E_LOS_LOW);
 }
 
 static void sfp_sm_fault(struct sfp *sfp, unsigned int next_state, bool warn)
@@ -1596,20 +1545,17 @@ static int sfp_sm_probe_for_phy(struct sfp *sfp)
 static int sfp_module_parse_power(struct sfp *sfp)
 {
 	u32 power_mW = 1000;
-	bool supports_a2;
 
 	if (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_POWER_DECL))
 		power_mW = 1500;
 	if (sfp->id.ext.options & cpu_to_be16(SFP_OPTIONS_HIGH_POWER_LEVEL))
 		power_mW = 2000;
 
-	supports_a2 = sfp->id.ext.sff8472_compliance !=
-				SFP_SFF8472_COMPLIANCE_NONE ||
-		      sfp->id.ext.diagmon & SFP_DIAGMON_DDM;
-
 	if (power_mW > sfp->max_power_mW) {
 		/* Module power specification exceeds the allowed maximum. */
-		if (!supports_a2) {
+		if (sfp->id.ext.sff8472_compliance ==
+			SFP_SFF8472_COMPLIANCE_NONE &&
+		    !(sfp->id.ext.diagmon & SFP_DIAGMON_DDM)) {
 			/* The module appears not to implement bus address
 			 * 0xa2, so assume that the module powers up in the
 			 * indicated mode.
@@ -1626,27 +1572,13 @@ static int sfp_module_parse_power(struct sfp *sfp)
 		}
 	}
 
-	if (power_mW <= 1000) {
-		/* Modules below 1W do not require a power change sequence */
-		sfp->module_power_mW = power_mW;
-		return 0;
-	}
-
-	if (!supports_a2) {
-		/* The module power level is below the host maximum and the
-		 * module appears not to implement bus address 0xa2, so assume
-		 * that the module powers up in the indicated mode.
-		 */
-		return 0;
-	}
-
 	/* If the module requires a higher power mode, but also requires
 	 * an address change sequence, warn the user that the module may
 	 * not be functional.
 	 */
-	if (sfp->id.ext.diagmon & SFP_DIAGMON_ADDRMODE) {
+	if (sfp->id.ext.diagmon & SFP_DIAGMON_ADDRMODE && power_mW > 1000) {
 		dev_warn(sfp->dev,
-			 "Address Change Sequence not supported but module requires %u.%uW, module may not be functional\n",
+			 "Address Change Sequence not supported but module requies %u.%uW, module may not be functional\n",
 			 power_mW / 1000, (power_mW / 100) % 10);
 		return 0;
 	}
@@ -1693,112 +1625,24 @@ static int sfp_sm_mod_hpower(struct sfp *sfp, bool enable)
 	return 0;
 }
 
-/* GPON modules based on Realtek RTL8672 and RTL9601C chips (e.g. V-SOL
- * V2801F, CarlitoxxPro CPGOS03-0490, Ubiquiti U-Fiber Instant, ...) do
- * not support multibyte reads from the EEPROM. Each multi-byte read
- * operation returns just one byte of EEPROM followed by zeros. There is
- * no way to identify which modules are using Realtek RTL8672 and RTL9601C
- * chips. Moreover every OEM of V-SOL V2801F module puts its own vendor
- * name and vendor id into EEPROM, so there is even no way to detect if
- * module is V-SOL V2801F. Therefore check for those zeros in the read
- * data and then based on check switch to reading EEPROM to one byte
- * at a time.
- */
-static bool sfp_id_needs_byte_io(struct sfp *sfp, void *buf, size_t len)
-{
-	size_t i, block_size = sfp->i2c_block_size;
-
-	/* Already using byte IO */
-	if (block_size == 1)
-		return false;
-
-	for (i = 1; i < len; i += block_size) {
-		if (memchr_inv(buf + i, '\0', min(block_size - 1, len - i)))
-			return false;
-	}
-	return true;
-}
-
-static int sfp_cotsworks_fixup_check(struct sfp *sfp, struct sfp_eeprom_id *id)
-{
-	u8 check;
-	int err;
-
-	if (id->base.phys_id != SFF8024_ID_SFF_8472 ||
-	    id->base.phys_ext_id != SFP_PHYS_EXT_ID_SFP ||
-	    id->base.connector != SFF8024_CONNECTOR_LC) {
-		dev_warn(sfp->dev, "Rewriting fiber module EEPROM with corrected values\n");
-		id->base.phys_id = SFF8024_ID_SFF_8472;
-		id->base.phys_ext_id = SFP_PHYS_EXT_ID_SFP;
-		id->base.connector = SFF8024_CONNECTOR_LC;
-		err = sfp_write(sfp, false, SFP_PHYS_ID, &id->base, 3);
-		if (err != 3) {
-			dev_err(sfp->dev, "Failed to rewrite module EEPROM: %d\n", err);
-			return err;
-		}
-
-		/* Cotsworks modules have been found to require a delay between write operations. */
-		mdelay(50);
-
-		/* Update base structure checksum */
-		check = sfp_check(&id->base, sizeof(id->base) - 1);
-		err = sfp_write(sfp, false, SFP_CC_BASE, &check, 1);
-		if (err != 1) {
-			dev_err(sfp->dev, "Failed to update base structure checksum in fiber module EEPROM: %d\n", err);
-			return err;
-		}
-	}
-	return 0;
-}
-
 static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 {
 	/* SFP module inserted - read I2C data */
 	struct sfp_eeprom_id id;
-	bool cotsworks_sfbg;
 	bool cotsworks;
 	u8 check;
 	int ret;
 
-	sfp->i2c_block_size = SFP_EEPROM_BLOCK_SIZE;
-
-	ret = sfp_read(sfp, false, 0, &id.base, sizeof(id.base));
+	ret = sfp_read(sfp, false, 0, &id, sizeof(id));
 	if (ret < 0) {
 		if (report)
 			dev_err(sfp->dev, "failed to read EEPROM: %d\n", ret);
 		return -EAGAIN;
 	}
 
-	if (ret != sizeof(id.base)) {
+	if (ret != sizeof(id)) {
 		dev_err(sfp->dev, "EEPROM short read: %d\n", ret);
 		return -EAGAIN;
-	}
-
-	/* Some SFP modules (e.g. Nokia 3FE46541AA) lock up if read from
-	 * address 0x51 is just one byte at a time. Also SFF-8472 requires
-	 * that EEPROM supports atomic 16bit read operation for diagnostic
-	 * fields, so do not switch to one byte reading at a time unless it
-	 * is really required and we have no other option.
-	 */
-	if (sfp_id_needs_byte_io(sfp, &id.base, sizeof(id.base))) {
-		dev_info(sfp->dev,
-			 "Detected broken RTL8672/RTL9601C emulated EEPROM\n");
-		dev_info(sfp->dev,
-			 "Switching to reading EEPROM to one byte at a time\n");
-		sfp->i2c_block_size = 1;
-
-		ret = sfp_read(sfp, false, 0, &id.base, sizeof(id.base));
-		if (ret < 0) {
-			if (report)
-				dev_err(sfp->dev, "failed to read EEPROM: %d\n",
-					ret);
-			return -EAGAIN;
-		}
-
-		if (ret != sizeof(id.base)) {
-			dev_err(sfp->dev, "EEPROM short read: %d\n", ret);
-			return -EAGAIN;
-		}
 	}
 
 	/* Cotsworks do not seem to update the checksums when they
@@ -1806,17 +1650,6 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 	 * serial number and date code.
 	 */
 	cotsworks = !memcmp(id.base.vendor_name, "COTSWORKS       ", 16);
-	cotsworks_sfbg = !memcmp(id.base.vendor_pn, "SFBG", 4);
-
-	/* Cotsworks SFF module EEPROM do not always have valid phys_id,
-	 * phys_ext_id, and connector bytes.  Rewrite SFF EEPROM bytes if
-	 * Cotsworks PN matches and bytes are not correct.
-	 */
-	if (cotsworks && cotsworks_sfbg) {
-		ret = sfp_cotsworks_fixup_check(sfp, &id);
-		if (ret < 0)
-			return ret;
-	}
 
 	/* Validate the checksum over the base structure */
 	check = sfp_check(&id.base, sizeof(id.base) - 1);
@@ -1833,18 +1666,6 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 				       16, 1, &id, sizeof(id), true);
 			return -EINVAL;
 		}
-	}
-
-	ret = sfp_read(sfp, false, SFP_CC_BASE + 1, &id.ext, sizeof(id.ext));
-	if (ret < 0) {
-		if (report)
-			dev_err(sfp->dev, "failed to read EEPROM: %d\n", ret);
-		return -EAGAIN;
-	}
-
-	if (ret != sizeof(id.ext)) {
-		dev_err(sfp->dev, "EEPROM short read: %d\n", ret);
-		return -EAGAIN;
 	}
 
 	check = sfp_check(&id.ext, sizeof(id.ext) - 1);
@@ -1896,12 +1717,6 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 	else
 		sfp->module_t_start_up = T_START_UP;
 
-	if (!memcmp(id.base.vendor_name, "HUAWEI          ", 16) &&
-	    !memcmp(id.base.vendor_pn, "MA5671A         ", 16))
-		sfp->tx_fault_ignore = true;
-	else
-		sfp->tx_fault_ignore = false;
-
 	return 0;
 }
 
@@ -1952,7 +1767,8 @@ static void sfp_sm_module(struct sfp *sfp, unsigned int event)
 
 	/* Handle remove event globally, it resets this state machine */
 	if (event == SFP_E_REMOVE) {
-		sfp_sm_mod_remove(sfp);
+		if (sfp->sm_mod_state > SFP_MOD_PROBE)
+			sfp_sm_mod_remove(sfp);
 		sfp_sm_mod_next(sfp, SFP_MOD_EMPTY, 0);
 		return;
 	}
@@ -2005,7 +1821,7 @@ static void sfp_sm_module(struct sfp *sfp, unsigned int event)
 			dev_warn(sfp->dev, "hwmon probe failed: %d\n", err);
 
 		sfp_sm_mod_next(sfp, SFP_MOD_WAITDEV, 0);
-		fallthrough;
+		/* fall through */
 	case SFP_MOD_WAITDEV:
 		/* Ensure that the device is attached before proceeding */
 		if (sfp->sm_dev_state < SFP_DEV_DOWN)
@@ -2023,7 +1839,7 @@ static void sfp_sm_module(struct sfp *sfp, unsigned int event)
 			goto insert;
 
 		sfp_sm_mod_next(sfp, SFP_MOD_HPOWER, 0);
-		fallthrough;
+		/* fall through */
 	case SFP_MOD_HPOWER:
 		/* Enable high power mode */
 		err = sfp_sm_mod_hpower(sfp, true);
@@ -2328,10 +2144,7 @@ static void sfp_check_state(struct sfp *sfp)
 	mutex_lock(&sfp->st_mutex);
 	state = sfp_get_state(sfp);
 	changed = state ^ sfp->state;
-	if (sfp->tx_fault_ignore)
-		changed &= SFP_F_PRESENT | SFP_F_LOS;
-	else
-		changed &= SFP_F_PRESENT | SFP_F_LOS | SFP_F_TX_FAULT;
+	changed &= SFP_F_PRESENT | SFP_F_LOS | SFP_F_TX_FAULT;
 
 	for (i = 0; i < GPIO_MAX; i++)
 		if (changed & BIT(i))
@@ -2386,7 +2199,6 @@ static struct sfp *sfp_alloc(struct device *dev)
 		return ERR_PTR(-ENOMEM);
 
 	sfp->dev = dev;
-	sfp->i2c_block_size = SFP_EEPROM_BLOCK_SIZE;
 
 	mutex_init(&sfp->sm_mutex);
 	mutex_init(&sfp->st_mutex);
@@ -2419,7 +2231,6 @@ static int sfp_probe(struct platform_device *pdev)
 {
 	const struct sff_data *sff;
 	struct i2c_adapter *i2c;
-	char *sfp_irq_name;
 	struct sfp *sfp;
 	int err, i;
 
@@ -2532,19 +2343,12 @@ static int sfp_probe(struct platform_device *pdev)
 			continue;
 		}
 
-		sfp_irq_name = devm_kasprintf(sfp->dev, GFP_KERNEL,
-					      "%s-%s", dev_name(sfp->dev),
-					      gpio_of_names[i]);
-
-		if (!sfp_irq_name)
-			return -ENOMEM;
-
 		err = devm_request_threaded_irq(sfp->dev, sfp->gpio_irq[i],
 						NULL, sfp_irq,
 						IRQF_ONESHOT |
 						IRQF_TRIGGER_RISING |
 						IRQF_TRIGGER_FALLING,
-						sfp_irq_name, sfp);
+						dev_name(sfp->dev), sfp);
 		if (err) {
 			sfp->gpio_irq[i] = 0;
 			sfp->need_poll = true;

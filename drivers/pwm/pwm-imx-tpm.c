@@ -18,8 +18,10 @@
 #include <linux/clk.h>
 #include <linux/err.h>
 #include <linux/io.h>
+#include <linux/log2.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/pwm.h>
 #include <linux/slab.h>
@@ -106,9 +108,7 @@ static int pwm_imx_tpm_round_state(struct pwm_chip *chip,
 	p->prescale = prescale;
 
 	period_count = (clock_unit + ((1 << prescale) >> 1)) >> prescale;
-	if (period_count == 0)
-		return -EINVAL;
-	p->mod = period_count - 1;
+	p->mod = period_count;
 
 	/* calculate real period HW can support */
 	tmp = (u64)period_count << prescale;
@@ -126,7 +126,7 @@ static int pwm_imx_tpm_round_state(struct pwm_chip *chip,
 		real_state->duty_cycle = state->duty_cycle;
 
 	tmp = (u64)p->mod * real_state->duty_cycle;
-	p->val = DIV64_U64_ROUND_CLOSEST(tmp, real_state->period);
+	p->val = DIV_ROUND_CLOSEST_ULL(tmp, real_state->period);
 
 	real_state->polarity = state->polarity;
 	real_state->enabled = state->enabled;
@@ -202,15 +202,6 @@ static int pwm_imx_tpm_apply_hw(struct pwm_chip *chip,
 		val |= FIELD_PREP(PWM_IMX_TPM_SC_PS, p->prescale);
 		writel(val, tpm->base + PWM_IMX_TPM_SC);
 
-		/*
-		 * if the counter is disabled (CMOD == 0), programming the new
-		 * period length (MOD) will not reset the counter (CNT). If
-		 * CNT.COUNT happens to be bigger than the new MOD value then
-		 * the counter will end up being reset way too late. Therefore,
-		 * manually reset it to 0.
-		 */
-		if (!cmod)
-			writel(0x0, tpm->base + PWM_IMX_TPM_CNT);
 		/*
 		 * set period count:
 		 * if the PWM is disabled (CMOD[1:0] = 2b00), then MOD register
@@ -413,13 +404,6 @@ static int __maybe_unused pwm_imx_tpm_suspend(struct device *dev)
 
 	if (tpm->enable_count > 0)
 		return -EBUSY;
-
-	/*
-	 * Force 'real_period' to be zero to force period update code
-	 * can be executed after system resume back, since suspend causes
-	 * the period related registers to become their reset values.
-	 */
-	tpm->real_period = 0;
 
 	clk_disable_unprepare(tpm->clk);
 

@@ -385,7 +385,8 @@ static int start_video_dma(struct cx8800_dev    *dev,
 	return 0;
 }
 
-static int __maybe_unused stop_video_dma(struct cx8800_dev    *dev)
+#ifdef CONFIG_PM
+static int stop_video_dma(struct cx8800_dev    *dev)
 {
 	struct cx88_core *core = dev->core;
 
@@ -401,8 +402,8 @@ static int __maybe_unused stop_video_dma(struct cx8800_dev    *dev)
 	return 0;
 }
 
-static int __maybe_unused restart_video_queue(struct cx8800_dev *dev,
-					      struct cx88_dmaqueue *q)
+static int restart_video_queue(struct cx8800_dev    *dev,
+			       struct cx88_dmaqueue *q)
 {
 	struct cx88_buffer *buf;
 
@@ -414,6 +415,7 @@ static int __maybe_unused restart_video_queue(struct cx8800_dev *dev,
 	}
 	return 0;
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 
@@ -431,7 +433,6 @@ static int queue_setup(struct vb2_queue *q,
 
 static int buffer_prepare(struct vb2_buffer *vb)
 {
-	int ret;
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
 	struct cx8800_dev *dev = vb->vb2_queue->drv_priv;
 	struct cx88_core *core = dev->core;
@@ -446,35 +447,35 @@ static int buffer_prepare(struct vb2_buffer *vb)
 
 	switch (core->field) {
 	case V4L2_FIELD_TOP:
-		ret = cx88_risc_buffer(dev->pci, &buf->risc,
-				       sgt->sgl, 0, UNSET,
-				       buf->bpl, 0, core->height);
+		cx88_risc_buffer(dev->pci, &buf->risc,
+				 sgt->sgl, 0, UNSET,
+				 buf->bpl, 0, core->height);
 		break;
 	case V4L2_FIELD_BOTTOM:
-		ret = cx88_risc_buffer(dev->pci, &buf->risc,
-				       sgt->sgl, UNSET, 0,
-				       buf->bpl, 0, core->height);
+		cx88_risc_buffer(dev->pci, &buf->risc,
+				 sgt->sgl, UNSET, 0,
+				 buf->bpl, 0, core->height);
 		break;
 	case V4L2_FIELD_SEQ_TB:
-		ret = cx88_risc_buffer(dev->pci, &buf->risc,
-				       sgt->sgl,
-				       0, buf->bpl * (core->height >> 1),
-				       buf->bpl, 0,
-				       core->height >> 1);
+		cx88_risc_buffer(dev->pci, &buf->risc,
+				 sgt->sgl,
+				 0, buf->bpl * (core->height >> 1),
+				 buf->bpl, 0,
+				 core->height >> 1);
 		break;
 	case V4L2_FIELD_SEQ_BT:
-		ret = cx88_risc_buffer(dev->pci, &buf->risc,
-				       sgt->sgl,
-				       buf->bpl * (core->height >> 1), 0,
-				       buf->bpl, 0,
-				       core->height >> 1);
+		cx88_risc_buffer(dev->pci, &buf->risc,
+				 sgt->sgl,
+				 buf->bpl * (core->height >> 1), 0,
+				 buf->bpl, 0,
+				 core->height >> 1);
 		break;
 	case V4L2_FIELD_INTERLACED:
 	default:
-		ret = cx88_risc_buffer(dev->pci, &buf->risc,
-				       sgt->sgl, 0, buf->bpl,
-				       buf->bpl, buf->bpl,
-				       core->height >> 1);
+		cx88_risc_buffer(dev->pci, &buf->risc,
+				 sgt->sgl, 0, buf->bpl,
+				 buf->bpl, buf->bpl,
+				 core->height >> 1);
 		break;
 	}
 	dprintk(2,
@@ -482,7 +483,7 @@ static int buffer_prepare(struct vb2_buffer *vb)
 		buf, buf->vb.vb2_buf.index, __func__,
 		core->width, core->height, dev->fmt->depth, dev->fmt->fourcc,
 		(unsigned long)buf->risc.dma);
-	return ret;
+	return 0;
 }
 
 static void buffer_finish(struct vb2_buffer *vb)
@@ -1384,9 +1385,9 @@ static int cx8800_initdev(struct pci_dev *pci_dev,
 		};
 
 		request_module("rtc-isl1208");
-		core->i2c_rtc = i2c_new_client_device(&core->i2c_adap, &rtc_info);
+		core->i2c_rtc = i2c_new_device(&core->i2c_adap, &rtc_info);
 	}
-		fallthrough;
+		/* fall-through */
 	case CX88_BOARD_DVICO_FUSIONHDTV_5_PCI_NANO:
 		request_module("ir-kbd-i2c");
 	}
@@ -1450,7 +1451,7 @@ static int cx8800_initdev(struct pci_dev *pci_dev,
 				     V4L2_CAP_VIDEO_CAPTURE;
 	if (core->board.tuner_type != UNSET)
 		dev->video_dev.device_caps |= V4L2_CAP_TUNER;
-	err = video_register_device(&dev->video_dev, VFL_TYPE_VIDEO,
+	err = video_register_device(&dev->video_dev, VFL_TYPE_GRABBER,
 				    video_nr[core->nr]);
 	if (err < 0) {
 		pr_err("can't register video device\n");
@@ -1550,9 +1551,10 @@ static void cx8800_finidev(struct pci_dev *pci_dev)
 	kfree(dev);
 }
 
-static int __maybe_unused cx8800_suspend(struct device *dev_d)
+#ifdef CONFIG_PM
+static int cx8800_suspend(struct pci_dev *pci_dev, pm_message_t state)
 {
-	struct cx8800_dev *dev = dev_get_drvdata(dev_d);
+	struct cx8800_dev *dev = pci_get_drvdata(pci_dev);
 	struct cx88_core *core = dev->core;
 	unsigned long flags;
 
@@ -1573,17 +1575,40 @@ static int __maybe_unused cx8800_suspend(struct device *dev_d)
 	/* FIXME -- shutdown device */
 	cx88_shutdown(core);
 
-	dev->state.disabled = 1;
+	pci_save_state(pci_dev);
+	if (pci_set_power_state(pci_dev,
+				pci_choose_state(pci_dev, state)) != 0) {
+		pci_disable_device(pci_dev);
+		dev->state.disabled = 1;
+	}
 	return 0;
 }
 
-static int __maybe_unused cx8800_resume(struct device *dev_d)
+static int cx8800_resume(struct pci_dev *pci_dev)
 {
-	struct cx8800_dev *dev = dev_get_drvdata(dev_d);
+	struct cx8800_dev *dev = pci_get_drvdata(pci_dev);
 	struct cx88_core *core = dev->core;
 	unsigned long flags;
+	int err;
 
-	dev->state.disabled = 0;
+	if (dev->state.disabled) {
+		err = pci_enable_device(pci_dev);
+		if (err) {
+			pr_err("can't enable device\n");
+			return err;
+		}
+
+		dev->state.disabled = 0;
+	}
+	err = pci_set_power_state(pci_dev, PCI_D0);
+	if (err) {
+		pr_err("can't set power state\n");
+		pci_disable_device(pci_dev);
+		dev->state.disabled = 1;
+
+		return err;
+	}
+	pci_restore_state(pci_dev);
 
 	/* FIXME: re-initialize hardware */
 	cx88_reset(core);
@@ -1606,6 +1631,7 @@ static int __maybe_unused cx8800_resume(struct device *dev_d)
 
 	return 0;
 }
+#endif
 
 /* ----------------------------------------------------------- */
 
@@ -1621,14 +1647,15 @@ static const struct pci_device_id cx8800_pci_tbl[] = {
 };
 MODULE_DEVICE_TABLE(pci, cx8800_pci_tbl);
 
-static SIMPLE_DEV_PM_OPS(cx8800_pm_ops, cx8800_suspend, cx8800_resume);
-
 static struct pci_driver cx8800_pci_driver = {
-	.name      = "cx8800",
-	.id_table  = cx8800_pci_tbl,
-	.probe     = cx8800_initdev,
-	.remove    = cx8800_finidev,
-	.driver.pm = &cx8800_pm_ops,
+	.name     = "cx8800",
+	.id_table = cx8800_pci_tbl,
+	.probe    = cx8800_initdev,
+	.remove   = cx8800_finidev,
+#ifdef CONFIG_PM
+	.suspend  = cx8800_suspend,
+	.resume   = cx8800_resume,
+#endif
 };
 
 module_pci_driver(cx8800_pci_driver);

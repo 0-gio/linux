@@ -353,7 +353,6 @@ struct avm_hardware_pa {
     */
    void (*debug)(int loc);
 #define DEBUG_LOC_PID_UNREGISTER 1 /**< BUG() in avm_pa_dev_unregister_sync() */
-#define DEBUG_LOC_PID_UNREGISTER_SHORT 2 /**< periodic before BUG() in avm_pa_dev_unregister_sync() */
 };
 
 #ifdef CONFIG_AVM_PA

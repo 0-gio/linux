@@ -8,7 +8,6 @@
  * Copyright (c) 2003-2004 IBM Corp.
  */
 
-#include <linux/device/class.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -192,11 +191,6 @@ int __class_register(struct class *cls, struct lock_class_key *key)
 	}
 	error = class_add_groups(class_get(cls), cls->class_groups);
 	class_put(cls);
-	if (error) {
-		kobject_del(&cp->subsys.kobj);
-		kfree_const(cp->subsys.kobj.name);
-		kfree(cp);
-	}
 	return error;
 }
 EXPORT_SYMBOL_GPL(__class_register);
@@ -483,7 +477,7 @@ ssize_t show_class_attr_string(struct class *class,
 	struct class_attribute_string *cs;
 
 	cs = container_of(attr, struct class_attribute_string, attr);
-	return sysfs_emit(buf, "%s\n", cs->str);
+	return snprintf(buf, PAGE_SIZE, "%s\n", cs->str);
 }
 
 EXPORT_SYMBOL_GPL(show_class_attr_string);

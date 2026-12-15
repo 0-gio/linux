@@ -37,7 +37,8 @@ xlog_cil_ticket_alloc(
 {
 	struct xlog_ticket *tic;
 
-	tic = xlog_ticket_alloc(log, 0, 1, XFS_TRANSACTION, 0);
+	tic = xlog_ticket_alloc(log, 0, 1, XFS_TRANSACTION, 0,
+				KM_NOFS);
 
 	/*
 	 * set the current reservation to zero so we know to steal the basic
@@ -178,7 +179,7 @@ xlog_cil_alloc_shadow_bufs(
 
 			/*
 			 * We free and allocate here as a realloc would copy
-			 * unnecessary data. We don't use kmem_zalloc() for the
+			 * unecessary data. We don't use kmem_zalloc() for the
 			 * same reason - we don't need to zero the data area in
 			 * the buffer, only the log vector header and the iovec
 			 * storage.
@@ -239,7 +240,7 @@ xfs_cil_prepare_item(
 	 * this CIL context and so we need to pin it. If we are replacing the
 	 * old_lv, then remove the space it accounts for and make it the shadow
 	 * buffer for later freeing. In both cases we are now switching to the
-	 * shadow buffer, so update the pointer to it appropriately.
+	 * shadow buffer, so update the the pointer to it appropriately.
 	 */
 	if (!old_lv) {
 		if (lv->lv_item->li_ops->iop_pin)
@@ -573,10 +574,10 @@ xlog_discard_busy_extents(
  */
 static void
 xlog_cil_committed(
-	struct xfs_cil_ctx	*ctx)
+	struct xfs_cil_ctx	*ctx,
+	bool			abort)
 {
 	struct xfs_mount	*mp = ctx->cil->xc_log->l_mp;
-	bool			abort = XLOG_FORCED_SHUTDOWN(ctx->cil->xc_log);
 
 	/*
 	 * If the I/O failed, we're aborting the commit and already shutdown.
@@ -612,38 +613,37 @@ xlog_cil_committed(
 
 void
 xlog_cil_process_committed(
-	struct list_head	*list)
+	struct list_head	*list,
+	bool			aborted)
 {
 	struct xfs_cil_ctx	*ctx;
 
 	while ((ctx = list_first_entry_or_null(list,
 			struct xfs_cil_ctx, iclog_entry))) {
 		list_del(&ctx->iclog_entry);
-		xlog_cil_committed(ctx);
+		xlog_cil_committed(ctx, aborted);
 	}
 }
 
 /*
- * Push the Committed Item List to the log.
- *
- * If the current sequence is the same as xc_push_seq we need to do a flush. If
- * xc_push_seq is less than the current sequence, then it has already been
+ * Push the Committed Item List to the log. If @push_seq flag is zero, then it
+ * is a background flush and so we can chose to ignore it. Otherwise, if the
+ * current sequence is the same as @push_seq we need to do a flush. If
+ * @push_seq is less than the current sequence, then it has already been
  * flushed and we don't need to do anything - the caller will wait for it to
  * complete if necessary.
  *
- * xc_push_seq is checked unlocked against the sequence number for a match.
- * Hence we can allow log forces to run racily and not issue pushes for the
- * same sequence twice.  If we get a race between multiple pushes for the same
- * sequence they will block on the first one and then abort, hence avoiding
- * needless pushes.
+ * @push_seq is a value rather than a flag because that allows us to do an
+ * unlocked check of the sequence number for a match. Hence we can allows log
+ * forces to run racily and not issue pushes for the same sequence twice. If we
+ * get a race between multiple pushes for the same sequence they will block on
+ * the first one and then abort, hence avoiding needless pushes.
  */
-static void
-xlog_cil_push_work(
-	struct work_struct	*work)
+STATIC int
+xlog_cil_push(
+	struct xlog		*log)
 {
-	struct xfs_cil		*cil =
-		container_of(work, struct xfs_cil, xc_push_work);
-	struct xlog		*log = cil->xc_log;
+	struct xfs_cil		*cil = log->l_cilp;
 	struct xfs_log_vec	*lv;
 	struct xfs_cil_ctx	*ctx;
 	struct xfs_cil_ctx	*new_ctx;
@@ -657,6 +657,9 @@ xlog_cil_push_work(
 	xfs_lsn_t		commit_lsn;
 	xfs_lsn_t		push_seq;
 
+	if (!cil)
+		return 0;
+
 	new_ctx = kmem_zalloc(sizeof(*new_ctx), KM_NOFS);
 	new_ctx->ticket = xlog_cil_ticket_alloc(log);
 
@@ -666,17 +669,6 @@ xlog_cil_push_work(
 	spin_lock(&cil->xc_push_lock);
 	push_seq = cil->xc_push_seq;
 	ASSERT(push_seq <= ctx->sequence);
-
-	/*
-	 * As we are about to switch to a new, empty CIL context, we no longer
-	 * need to throttle tasks on CIL space overruns. Wake any waiters that
-	 * the hard push throttle may have caught so they can start committing
-	 * to the new context. The ctx->xc_push_lock provides the serialisation
-	 * necessary for safely using the lockless waitqueue_active() check in
-	 * this context.
-	 */
-	if (waitqueue_active(&cil->xc_push_wait))
-		wake_up_all(&cil->xc_push_wait);
 
 	/*
 	 * Check if we've anything to push. If there is nothing, then we don't
@@ -690,7 +682,7 @@ xlog_cil_push_work(
 	}
 
 
-	/* check for a previously pushed sequence */
+	/* check for a previously pushed seqeunce */
 	if (push_seq < cil->xc_ctx->sequence) {
 		spin_unlock(&cil->xc_push_lock);
 		goto out_skip;
@@ -748,7 +740,7 @@ xlog_cil_push_work(
 
 	/*
 	 * initialise the new context and attach it to the CIL. Then attach
-	 * the current context to the CIL committing list so it can be found
+	 * the current context to the CIL committing lsit so it can be found
 	 * during log forces to extract the commit lsn of the sequence that
 	 * needs to be forced.
 	 */
@@ -777,7 +769,7 @@ xlog_cil_push_work(
 	 * that higher sequences will wait for us to write out a commit record
 	 * before they do.
 	 *
-	 * xfs_log_force_seq requires us to mirror the new sequence into the cil
+	 * xfs_log_force_lsn requires us to mirror the new sequence into the cil
 	 * structure atomically with the addition of this sequence to the
 	 * committing list. This also ensures that we can do unlocked checks
 	 * against the current sequence in log forces without risking
@@ -811,7 +803,7 @@ xlog_cil_push_work(
 	lvhdr.lv_iovecp = &lhdr;
 	lvhdr.lv_next = ctx->lv_chain;
 
-	error = xlog_write(log, &lvhdr, tic, &ctx->start_lsn, NULL, 0, true);
+	error = xlog_write(log, &lvhdr, tic, &ctx->start_lsn, NULL, 0);
 	if (error)
 		goto out_abort_free_ticket;
 
@@ -849,14 +841,13 @@ restart:
 	}
 	spin_unlock(&cil->xc_push_lock);
 
-	error = xlog_commit_record(log, tic, &commit_iclog, &commit_lsn);
-	if (error)
-		goto out_abort_free_ticket;
-
-	xfs_log_ticket_ungrant(log, tic);
+	/* xfs_log_done always frees the ticket on error. */
+	commit_lsn = xfs_log_done(log->l_mp, tic, &commit_iclog, false);
+	if (commit_lsn == -1)
+		goto out_abort;
 
 	spin_lock(&commit_iclog->ic_callback_lock);
-	if (commit_iclog->ic_state == XLOG_STATE_IOERROR) {
+	if (commit_iclog->ic_state & XLOG_STATE_IOERROR) {
 		spin_unlock(&commit_iclog->ic_callback_lock);
 		goto out_abort;
 	}
@@ -876,20 +867,28 @@ restart:
 	spin_unlock(&cil->xc_push_lock);
 
 	/* release the hounds! */
-	xfs_log_release_iclog(commit_iclog);
-	return;
+	return xfs_log_release_iclog(log->l_mp, commit_iclog);
 
 out_skip:
 	up_write(&cil->xc_ctx_lock);
 	xfs_log_ticket_put(new_ctx->ticket);
 	kmem_free(new_ctx);
-	return;
+	return 0;
 
 out_abort_free_ticket:
-	xfs_log_ticket_ungrant(log, tic);
+	xfs_log_ticket_put(tic);
 out_abort:
-	ASSERT(XLOG_FORCED_SHUTDOWN(log));
-	xlog_cil_committed(ctx);
+	xlog_cil_committed(ctx, true);
+	return -EIO;
+}
+
+static void
+xlog_cil_push_work(
+	struct work_struct	*work)
+{
+	struct xfs_cil		*cil = container_of(work, struct xfs_cil,
+							xc_push_work);
+	xlog_cil_push(cil->xc_log);
 }
 
 /*
@@ -901,7 +900,7 @@ out_abort:
  */
 static void
 xlog_cil_push_background(
-	struct xlog	*log) __releases(cil->xc_ctx_lock)
+	struct xlog	*log)
 {
 	struct xfs_cil	*cil = log->l_cilp;
 
@@ -912,46 +911,17 @@ xlog_cil_push_background(
 	ASSERT(!list_empty(&cil->xc_cil));
 
 	/*
-	 * Don't do a background push if we haven't used up all the
+	 * don't do a background push if we haven't used up all the
 	 * space available yet.
 	 */
-	if (cil->xc_ctx->space_used < XLOG_CIL_SPACE_LIMIT(log)) {
-		up_read(&cil->xc_ctx_lock);
+	if (cil->xc_ctx->space_used < XLOG_CIL_SPACE_LIMIT(log))
 		return;
-	}
 
 	spin_lock(&cil->xc_push_lock);
 	if (cil->xc_push_seq < cil->xc_current_sequence) {
 		cil->xc_push_seq = cil->xc_current_sequence;
 		queue_work(log->l_mp->m_cil_workqueue, &cil->xc_push_work);
 	}
-
-	/*
-	 * Drop the context lock now, we can't hold that if we need to sleep
-	 * because we are over the blocking threshold. The push_lock is still
-	 * held, so blocking threshold sleep/wakeup is still correctly
-	 * serialised here.
-	 */
-	up_read(&cil->xc_ctx_lock);
-
-	/*
-	 * If we are well over the space limit, throttle the work that is being
-	 * done until the push work on this context has begun. Enforce the hard
-	 * throttle on all transaction commits once it has been activated, even
-	 * if the committing transactions have resulted in the space usage
-	 * dipping back down under the hard limit.
-	 *
-	 * The ctx->xc_push_lock provides the serialisation necessary for safely
-	 * using the lockless waitqueue_active() check in this context.
-	 */
-	if (cil->xc_ctx->space_used >= XLOG_CIL_BLOCKING_SPACE_LIMIT(log) ||
-	    waitqueue_active(&cil->xc_push_wait)) {
-		trace_xfs_log_cil_wait(log, cil->xc_ctx->ticket);
-		ASSERT(cil->xc_ctx->space_used < log->l_logsize);
-		xlog_wait(&cil->xc_push_wait, &cil->xc_push_lock);
-		return;
-	}
-
 	spin_unlock(&cil->xc_push_lock);
 
 }
@@ -1020,14 +990,16 @@ xlog_cil_empty(
  * allowed again.
  */
 void
-xlog_cil_commit(
-	struct xlog		*log,
+xfs_log_commit_cil(
+	struct xfs_mount	*mp,
 	struct xfs_trans	*tp,
-	xfs_csn_t		*commit_seq,
+	xfs_lsn_t		*commit_lsn,
 	bool			regrant)
 {
+	struct xlog		*log = mp->m_log;
 	struct xfs_cil		*cil = log->l_cilp;
 	struct xfs_log_item	*lip, *next;
+	xfs_lsn_t		xc_commit_lsn;
 
 	/*
 	 * Do all necessary memory allocation before we lock the CIL.
@@ -1041,10 +1013,11 @@ xlog_cil_commit(
 
 	xlog_cil_insert_items(log, tp);
 
-	if (regrant && !XLOG_FORCED_SHUTDOWN(log))
-		xfs_log_ticket_regrant(log, tp->t_ticket);
-	else
-		xfs_log_ticket_ungrant(log, tp->t_ticket);
+	xc_commit_lsn = cil->xc_ctx->sequence;
+	if (commit_lsn)
+		*commit_lsn = xc_commit_lsn;
+
+	xfs_log_done(mp, tp->t_ticket, NULL, regrant);
 	tp->t_ticket = NULL;
 	xfs_trans_unreserve_and_mod_sb(tp);
 
@@ -1063,13 +1036,11 @@ xlog_cil_commit(
 	list_for_each_entry_safe(lip, next, &tp->t_items, li_trans) {
 		xfs_trans_del_item(lip);
 		if (lip->li_ops->iop_committing)
-			lip->li_ops->iop_committing(lip, cil->xc_ctx->sequence);
+			lip->li_ops->iop_committing(lip, xc_commit_lsn);
 	}
-	if (commit_seq)
-		*commit_seq = cil->xc_ctx->sequence;
-
-	/* xlog_cil_push_background() releases cil->xc_ctx_lock */
 	xlog_cil_push_background(log);
+
+	up_read(&cil->xc_ctx_lock);
 }
 
 /*
@@ -1083,9 +1054,9 @@ xlog_cil_commit(
  * iclog flush is necessary following this call.
  */
 xfs_lsn_t
-xlog_cil_force_seq(
+xlog_cil_force_lsn(
 	struct xlog	*log,
-	xfs_csn_t	sequence)
+	xfs_lsn_t	sequence)
 {
 	struct xfs_cil		*cil = log->l_cilp;
 	struct xfs_cil_ctx	*ctx;
@@ -1179,19 +1150,23 @@ out_shutdown:
  */
 bool
 xfs_log_item_in_current_chkpt(
-	struct xfs_log_item	*lip)
+	struct xfs_log_item *lip)
 {
-	struct xfs_cil		*cil = lip->li_mountp->m_log->l_cilp;
+	struct xfs_cil_ctx *ctx;
 
 	if (list_empty(&lip->li_cil))
 		return false;
+
+	ctx = lip->li_mountp->m_log->l_cilp->xc_ctx;
 
 	/*
 	 * li_seq is written on the first commit of a log item to record the
 	 * first checkpoint it is written to. Hence if it is different to the
 	 * current sequence, we're in a new checkpoint.
 	 */
-	return lip->li_seq == READ_ONCE(cil->xc_current_sequence);
+	if (XFS_LSN_CMP(lip->li_seq, ctx->sequence) != 0)
+		return false;
+	return true;
 }
 
 /*
@@ -1219,7 +1194,6 @@ xlog_cil_init(
 	INIT_LIST_HEAD(&cil->xc_committing);
 	spin_lock_init(&cil->xc_cil_lock);
 	spin_lock_init(&cil->xc_push_lock);
-	init_waitqueue_head(&cil->xc_push_wait);
 	init_rwsem(&cil->xc_ctx_lock);
 	init_waitqueue_head(&cil->xc_commit_wait);
 

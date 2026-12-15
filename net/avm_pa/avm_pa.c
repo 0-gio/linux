@@ -1077,9 +1077,6 @@ inner_ipv6:
    }
 handle_ipv6:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct ipv6hdr) > end)
-      goto err_len;
-
    rc = pa_validate_ipv6h(&hdr->ipv6h);
    if (rc != AVM_PA_RX_OK)
       goto err;
@@ -1101,9 +1098,6 @@ handle_ipv6:
    nexthdr = hdr->ipv6h.nexthdr;
    ep = p + sizeof(struct ipv6hdr);
 skip_exthdr:
-   if (ep > end)
-      goto err_len;
-
    switch (nexthdr) {
    /* Extension headers below (skip except fragment header). These cases must
     * update ep and nexthdr accordingly. hdr and p still point to the base header.
@@ -1188,9 +1182,6 @@ inner_ipv4:
    }
 handle_ipv4:
    hdr = (hdrunion_t *) p;
-   if (p + PA_IPHLEN(&hdr->iph) > end)
-      goto err_len;
-
    rc = pa_validate_iph(&hdr->iph);
    if (rc != AVM_PA_RX_OK)
       goto err;
@@ -7221,31 +7212,12 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
    /* Normally there is no way to block indefinitely, but mark killable
     * in case of a bug somewhere.
     */
-   ret = wait_for_completion_killable_timeout(&done, HZ * 5);
+   ret = wait_for_completion_killable_timeout(&done, HZ * 10);
    if (ret == 0) {
       /* Timeout. This is fatal. Maybe some session hangs? Lets print some for
        * crash reports.
        */
       int i, num_printed;
-      int hwparef = pa_hw_pa_get();
-      int retry_count = 0;
-
-      do {
-         pr_crit("ERROR in %s!\n  Waiting for PID %s removal. Refcount: %d\n",
-                 __func__, pid->cfg.name, kref_read(&pid->ref));
-         if (hwparef && ctx->hardware_pa.debug) {
-            pr_crit(">>> hardware_pa debug_unregister_short\n");
-            ctx->hardware_pa.debug(DEBUG_LOC_PID_UNREGISTER_SHORT);
-            pr_crit("<<< hardware_pa debug_unregister_short\n");
-         }
-         ret = wait_for_completion_killable_timeout(&done, HZ);
-      } while (ret == 0 && ++retry_count < 10);
-
-      if (ret != 0) {
-         if (hwparef)
-            pa_hw_pa_put();
-         goto out;
-      }
 
       /* avm_pa_dev_unregister() has decremented the control reference, therefore
        * the refcount equals the number of remaining sessions.
@@ -7282,7 +7254,7 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
       }
       pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
       pr_crit("next tick     : %ld\n", (long)(pa_glob.tick_timer.expires - jiffies));
-      if (hwparef) {
+      if (pa_hw_pa_get()) {
          if (ctx->hardware_pa.debug) {
             pr_crit(">>> hardware_pa debug_unregister\n");
             ctx->hardware_pa.debug(DEBUG_LOC_PID_UNREGISTER);
@@ -7291,10 +7263,7 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
          pa_hw_pa_put();
       }
       BUG();
-   }
-
-out:
-   if (ret < 0) {
+   } else if (ret < 0) {
       /* Apparently we can get here during reboot. We continue without completing.
        * The PID is not fully unregistered yet but we have an additional
        * safe guard at registration to prevent double registration.

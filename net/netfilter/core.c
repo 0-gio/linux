@@ -282,16 +282,6 @@ nf_hook_entry_head(struct net *net, int pf, unsigned int hooknum,
 			return NULL;
 		return net->nf.hooks_bridge + hooknum;
 #endif
-#ifdef CONFIG_NETFILTER_INGRESS
-	case NFPROTO_INET:
-		if (WARN_ON_ONCE(hooknum != NF_INET_INGRESS))
-			return NULL;
-		if (!dev || dev_net(dev) != net) {
-			WARN_ON_ONCE(1);
-			return NULL;
-		}
-		return &dev->nf_hooks_ingress;
-#endif
 	case NFPROTO_IPV4:
 		if (WARN_ON_ONCE(ARRAY_SIZE(net->nf.hooks_ipv4) <= hooknum))
 			return NULL;
@@ -300,6 +290,12 @@ nf_hook_entry_head(struct net *net, int pf, unsigned int hooknum,
 		if (WARN_ON_ONCE(ARRAY_SIZE(net->nf.hooks_ipv6) <= hooknum))
 			return NULL;
 		return net->nf.hooks_ipv6 + hooknum;
+#if IS_ENABLED(CONFIG_DECNET)
+	case NFPROTO_DECNET:
+		if (WARN_ON_ONCE(ARRAY_SIZE(net->nf.hooks_decnet) <= hooknum))
+			return NULL;
+		return net->nf.hooks_decnet + hooknum;
+#endif
 	default:
 		WARN_ON_ONCE(1);
 		return NULL;
@@ -315,80 +311,20 @@ nf_hook_entry_head(struct net *net, int pf, unsigned int hooknum,
 	return NULL;
 }
 
-static int nf_ingress_check(struct net *net, const struct nf_hook_ops *reg,
-			    int hooknum)
-{
-#ifndef CONFIG_NETFILTER_INGRESS
-	if (reg->hooknum == hooknum)
-		return -EOPNOTSUPP;
-#endif
-	if (reg->hooknum != hooknum ||
-	    !reg->dev || dev_net(reg->dev) != net)
-		return -EINVAL;
-
-	return 0;
-}
-
-static inline bool nf_ingress_hook(const struct nf_hook_ops *reg, int pf)
-{
-	if ((pf == NFPROTO_NETDEV && reg->hooknum == NF_NETDEV_INGRESS) ||
-	    (pf == NFPROTO_INET && reg->hooknum == NF_INET_INGRESS))
-		return true;
-
-	return false;
-}
-
-static void nf_static_key_inc(const struct nf_hook_ops *reg, int pf)
-{
-#ifdef CONFIG_JUMP_LABEL
-	int hooknum;
-
-	if (pf == NFPROTO_INET && reg->hooknum == NF_INET_INGRESS) {
-		pf = NFPROTO_NETDEV;
-		hooknum = NF_NETDEV_INGRESS;
-	} else {
-		hooknum = reg->hooknum;
-	}
-	static_key_slow_inc(&nf_hooks_needed[pf][hooknum]);
-#endif
-}
-
-static void nf_static_key_dec(const struct nf_hook_ops *reg, int pf)
-{
-#ifdef CONFIG_JUMP_LABEL
-	int hooknum;
-
-	if (pf == NFPROTO_INET && reg->hooknum == NF_INET_INGRESS) {
-		pf = NFPROTO_NETDEV;
-		hooknum = NF_NETDEV_INGRESS;
-	} else {
-		hooknum = reg->hooknum;
-	}
-	static_key_slow_dec(&nf_hooks_needed[pf][hooknum]);
-#endif
-}
-
 static int __nf_register_net_hook(struct net *net, int pf,
 				  const struct nf_hook_ops *reg)
 {
 	struct nf_hook_entries *p, *new_hooks;
 	struct nf_hook_entries __rcu **pp;
-	int err;
 
-	switch (pf) {
-	case NFPROTO_NETDEV:
-		err = nf_ingress_check(net, reg, NF_NETDEV_INGRESS);
-		if (err < 0)
-			return err;
-		break;
-	case NFPROTO_INET:
-		if (reg->hooknum != NF_INET_INGRESS)
-			break;
-
-		err = nf_ingress_check(net, reg, NF_INET_INGRESS);
-		if (err < 0)
-			return err;
-		break;
+	if (pf == NFPROTO_NETDEV) {
+#ifndef CONFIG_NETFILTER_INGRESS
+		if (reg->hooknum == NF_NETDEV_INGRESS)
+			return -EOPNOTSUPP;
+#endif
+		if (reg->hooknum != NF_NETDEV_INGRESS ||
+		    !reg->dev || dev_net(reg->dev) != net)
+			return -EINVAL;
 	}
 
 	pp = nf_hook_entry_head(net, pf, reg->hooknum, reg->dev);
@@ -410,11 +346,12 @@ static int __nf_register_net_hook(struct net *net, int pf,
 		return PTR_ERR(new_hooks);
 
 #ifdef CONFIG_NETFILTER_INGRESS
-	if (nf_ingress_hook(reg, pf))
+	if (pf == NFPROTO_NETDEV && reg->hooknum == NF_NETDEV_INGRESS)
 		net_inc_ingress_queue();
 #endif
-	nf_static_key_inc(reg, pf);
-
+#ifdef CONFIG_JUMP_LABEL
+	static_key_slow_inc(&nf_hooks_needed[pf][reg->hooknum]);
+#endif
 	BUG_ON(p == new_hooks);
 	nf_hook_entries_free(p);
 	return 0;
@@ -440,7 +377,7 @@ static bool nf_remove_net_hook(struct nf_hook_entries *old,
 		if (orig_ops[i] != unreg)
 			continue;
 		WRITE_ONCE(old->hooks[i].hook, accept_all);
-		WRITE_ONCE(orig_ops[i], (void *)&dummy_ops);
+		WRITE_ONCE(orig_ops[i], &dummy_ops);
 		return true;
 	}
 
@@ -467,10 +404,12 @@ static void __nf_unregister_net_hook(struct net *net, int pf,
 
 	if (nf_remove_net_hook(p, reg)) {
 #ifdef CONFIG_NETFILTER_INGRESS
-		if (nf_ingress_hook(reg, pf))
+		if (pf == NFPROTO_NETDEV && reg->hooknum == NF_NETDEV_INGRESS)
 			net_dec_ingress_queue();
 #endif
-		nf_static_key_dec(reg, pf);
+#ifdef CONFIG_JUMP_LABEL
+		static_key_slow_dec(&nf_hooks_needed[pf][reg->hooknum]);
+#endif
 	} else {
 		WARN_ONCE(1, "hook not found, pf %d num %d", pf, reg->hooknum);
 	}
@@ -487,12 +426,8 @@ static void __nf_unregister_net_hook(struct net *net, int pf,
 void nf_unregister_net_hook(struct net *net, const struct nf_hook_ops *reg)
 {
 	if (reg->pf == NFPROTO_INET) {
-		if (reg->hooknum == NF_INET_INGRESS) {
-			__nf_unregister_net_hook(net, NFPROTO_INET, reg);
-		} else {
-			__nf_unregister_net_hook(net, NFPROTO_IPV4, reg);
-			__nf_unregister_net_hook(net, NFPROTO_IPV6, reg);
-		}
+		__nf_unregister_net_hook(net, NFPROTO_IPV4, reg);
+		__nf_unregister_net_hook(net, NFPROTO_IPV6, reg);
 	} else {
 		__nf_unregister_net_hook(net, reg->pf, reg);
 	}
@@ -517,20 +452,14 @@ int nf_register_net_hook(struct net *net, const struct nf_hook_ops *reg)
 	int err;
 
 	if (reg->pf == NFPROTO_INET) {
-		if (reg->hooknum == NF_INET_INGRESS) {
-			err = __nf_register_net_hook(net, NFPROTO_INET, reg);
-			if (err < 0)
-				return err;
-		} else {
-			err = __nf_register_net_hook(net, NFPROTO_IPV4, reg);
-			if (err < 0)
-				return err;
+		err = __nf_register_net_hook(net, NFPROTO_IPV4, reg);
+		if (err < 0)
+			return err;
 
-			err = __nf_register_net_hook(net, NFPROTO_IPV6, reg);
-			if (err < 0) {
-				__nf_unregister_net_hook(net, NFPROTO_IPV4, reg);
-				return err;
-			}
+		err = __nf_register_net_hook(net, NFPROTO_IPV6, reg);
+		if (err < 0) {
+			__nf_unregister_net_hook(net, NFPROTO_IPV4, reg);
+			return err;
 		}
 	} else {
 		err = __nf_register_net_hook(net, reg->pf, reg);
@@ -608,26 +537,6 @@ int nf_hook_slow(struct sk_buff *skb, struct nf_hook_state *state,
 }
 EXPORT_SYMBOL(nf_hook_slow);
 
-void nf_hook_slow_list(struct list_head *head, struct nf_hook_state *state,
-		       const struct nf_hook_entries *e)
-{
-	struct sk_buff *skb, *next;
-	struct list_head sublist;
-	int ret;
-
-	INIT_LIST_HEAD(&sublist);
-
-	list_for_each_entry_safe(skb, next, head, list) {
-		skb_list_del_init(skb);
-		ret = nf_hook_slow(skb, state, e, 0);
-		if (ret == 1)
-			list_add_tail(&skb->list, &sublist);
-	}
-	/* Put passed packets back on main list */
-	list_splice(&sublist, head);
-}
-EXPORT_SYMBOL(nf_hook_slow_list);
-
 /* This needs to be compiled in any case to avoid dependencies between the
  * nfnetlink_queue code and nf_conntrack.
  */
@@ -668,11 +577,9 @@ void nf_conntrack_destroy(struct nf_conntrack *nfct)
 
 	rcu_read_lock();
 	ct_hook = rcu_dereference(nf_ct_hook);
-	if (ct_hook)
-		ct_hook->destroy(nfct);
+	BUG_ON(ct_hook == NULL);
+	ct_hook->destroy(nfct);
 	rcu_read_unlock();
-
-	WARN_ON(!ct_hook);
 }
 EXPORT_SYMBOL(nf_conntrack_destroy);
 
@@ -718,6 +625,10 @@ static int __net_init netfilter_net_init(struct net *net)
 #ifdef CONFIG_NETFILTER_FAMILY_BRIDGE
 	__netfilter_net_init(net->nf.hooks_bridge, ARRAY_SIZE(net->nf.hooks_bridge));
 #endif
+#if IS_ENABLED(CONFIG_DECNET)
+	__netfilter_net_init(net->nf.hooks_decnet, ARRAY_SIZE(net->nf.hooks_decnet));
+#endif
+
 #ifdef CONFIG_PROC_FS
 	net->nf.proc_netfilter = proc_net_mkdir(net, "netfilter",
 						net->proc_net);

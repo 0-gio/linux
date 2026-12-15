@@ -545,41 +545,43 @@ static int isofs_show_options(struct seq_file *m, struct dentry *root)
 
 static unsigned int isofs_get_last_session(struct super_block *sb, s32 session)
 {
-	struct cdrom_device_info *cdi = disk_to_cdi(sb->s_bdev->bd_disk);
-	unsigned int vol_desc_start = 0;
+	struct cdrom_multisession ms_info;
+	unsigned int vol_desc_start;
+	struct block_device *bdev = sb->s_bdev;
+	int i;
 
+	vol_desc_start=0;
+	ms_info.addr_format=CDROM_LBA;
 	if (session > 0) {
-		struct cdrom_tocentry te;
-
-		if (!cdi)
-			return 0;
-
-		te.cdte_track = session;
-		te.cdte_format = CDROM_LBA;
-		if (cdrom_read_tocentry(cdi, &te) == 0) {
+		struct cdrom_tocentry Te;
+		Te.cdte_track=session;
+		Te.cdte_format=CDROM_LBA;
+		i = ioctl_by_bdev(bdev, CDROMREADTOCENTRY, (unsigned long) &Te);
+		if (!i) {
 			printk(KERN_DEBUG "ISOFS: Session %d start %d type %d\n",
-				session, te.cdte_addr.lba,
-				te.cdte_ctrl & CDROM_DATA_TRACK);
-			if ((te.cdte_ctrl & CDROM_DATA_TRACK) == 4)
-				return te.cdte_addr.lba;
+				session, Te.cdte_addr.lba,
+				Te.cdte_ctrl&CDROM_DATA_TRACK);
+			if ((Te.cdte_ctrl&CDROM_DATA_TRACK) == 4)
+				return Te.cdte_addr.lba;
 		}
 
 		printk(KERN_ERR "ISOFS: Invalid session number or type of track\n");
 	}
-
-	if (cdi) {
-		struct cdrom_multisession ms_info;
-
-		ms_info.addr_format = CDROM_LBA;
-		if (cdrom_multisession(cdi, &ms_info) == 0) {
-#if WE_OBEY_THE_WRITTEN_STANDARDS
-			/* necessary for a valid ms_info.addr */
-			if (ms_info.xa_flag)
-#endif
-				vol_desc_start = ms_info.addr.lba;
-		}
+	i = ioctl_by_bdev(bdev, CDROMMULTISESSION, (unsigned long) &ms_info);
+	if (session > 0)
+		printk(KERN_ERR "ISOFS: Invalid session number\n");
+#if 0
+	printk(KERN_DEBUG "isofs.inode: CDROMMULTISESSION: rc=%d\n",i);
+	if (i==0) {
+		printk(KERN_DEBUG "isofs.inode: XA disk: %s\n",ms_info.xa_flag?"yes":"no");
+		printk(KERN_DEBUG "isofs.inode: vol_desc_start = %d\n", ms_info.addr.lba);
 	}
-
+#endif
+	if (i==0)
+#if WE_OBEY_THE_WRITTEN_STANDARDS
+		if (ms_info.xa_flag) /* necessary for a valid ms_info.addr */
+#endif
+			vol_desc_start=ms_info.addr.lba;
 	return vol_desc_start;
 }
 
@@ -613,6 +615,9 @@ static bool rootdir_empty(struct super_block *sb, unsigned long block)
 
 /*
  * Initialize the superblock and read the root inode.
+ *
+ * Note: a check_disk_change() has been done immediately prior
+ * to this call, so we don't need to check again.
  */
 static int isofs_fill_super(struct super_block *s, void *data, int silent)
 {
@@ -907,22 +912,8 @@ root_found:
 	 * we then decide whether to use the Joliet descriptor.
 	 */
 	inode = isofs_iget(s, sbi->s_firstdatazone, 0);
-
-	/*
-	 * Fix for broken CDs with a corrupt root inode but a correct Joliet
-	 * root directory.
-	 */
-	if (IS_ERR(inode)) {
-		if (joliet_level && sbi->s_firstdatazone != first_data_zone) {
-			printk(KERN_NOTICE
-			       "ISOFS: root inode is unusable. "
-			       "Disabling Rock Ridge and switching to Joliet.");
-			sbi->s_rock = 0;
-			inode = NULL;
-		} else {
-			goto out_no_root;
-		}
-	}
+	if (IS_ERR(inode))
+		goto out_no_root;
 
 	/*
 	 * Fix for broken CDs with Rock Ridge and empty ISO root directory but
@@ -1051,7 +1042,8 @@ static int isofs_statfs (struct dentry *dentry, struct kstatfs *buf)
 	buf->f_bavail = 0;
 	buf->f_files = ISOFS_SB(sb)->s_ninodes;
 	buf->f_ffree = 0;
-	buf->f_fsid = u64_to_fsid(id);
+	buf->f_fsid.val[0] = (u32)id;
+	buf->f_fsid.val[1] = (u32)(id >> 32);
 	buf->f_namelen = NAME_MAX;
 	return 0;
 }
@@ -1192,9 +1184,10 @@ static int isofs_readpage(struct file *file, struct page *page)
 	return mpage_readpage(page, isofs_get_block);
 }
 
-static void isofs_readahead(struct readahead_control *rac)
+static int isofs_readpages(struct file *file, struct address_space *mapping,
+			struct list_head *pages, unsigned nr_pages)
 {
-	mpage_readahead(rac, isofs_get_block);
+	return mpage_readpages(mapping, pages, nr_pages, isofs_get_block);
 }
 
 static sector_t _isofs_bmap(struct address_space *mapping, sector_t block)
@@ -1204,7 +1197,7 @@ static sector_t _isofs_bmap(struct address_space *mapping, sector_t block)
 
 static const struct address_space_operations isofs_aops = {
 	.readpage = isofs_readpage,
-	.readahead = isofs_readahead,
+	.readpages = isofs_readpages,
 	.bmap = _isofs_bmap
 };
 
@@ -1492,16 +1485,9 @@ static int isofs_read_inode(struct inode *inode, int relocated)
 		inode->i_op = &page_symlink_inode_operations;
 		inode_nohighmem(inode);
 		inode->i_data.a_ops = &isofs_symlink_aops;
-	} else if (S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode) ||
-		   S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)) {
+	} else
 		/* XXX - parse_rock_ridge_inode() had already set i_rdev. */
 		init_special_inode(inode, inode->i_mode, inode->i_rdev);
-	} else {
-		printk(KERN_DEBUG "ISOFS: Invalid file type 0%04o for inode %lu.\n",
-			inode->i_mode, inode->i_ino);
-		ret = -EIO;
-		goto fail;
-	}
 
 	ret = 0;
 out:

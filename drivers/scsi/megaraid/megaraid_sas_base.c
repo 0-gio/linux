@@ -77,11 +77,11 @@ unsigned int resetwaittime = MEGASAS_RESET_WAIT_TIME;
 module_param(resetwaittime, int, 0444);
 MODULE_PARM_DESC(resetwaittime, "Wait time in (1-180s) after I/O timeout before resetting adapter. Default: 180s");
 
-static int smp_affinity_enable = 1;
+int smp_affinity_enable = 1;
 module_param(smp_affinity_enable, int, 0444);
 MODULE_PARM_DESC(smp_affinity_enable, "SMP affinity feature enable/disable Default: enable(1)");
 
-static int rdpq_enable = 1;
+int rdpq_enable = 1;
 module_param(rdpq_enable, int, 0444);
 MODULE_PARM_DESC(rdpq_enable, "Allocate reply queue in chunks for large queue depth enable/disable Default: enable(1)");
 
@@ -89,7 +89,7 @@ unsigned int dual_qdepth_disable;
 module_param(dual_qdepth_disable, int, 0444);
 MODULE_PARM_DESC(dual_qdepth_disable, "Disable dual queue depth feature. Default: 0");
 
-static unsigned int scmd_timeout = MEGASAS_DEFAULT_CMD_TIMEOUT;
+unsigned int scmd_timeout = MEGASAS_DEFAULT_CMD_TIMEOUT;
 module_param(scmd_timeout, int, 0444);
 MODULE_PARM_DESC(scmd_timeout, "scsi command timeout (10-90s), default 90s. See megasas_reset_timer.");
 
@@ -201,9 +201,13 @@ static bool support_nvme_encapsulation;
 static bool support_pci_lane_margining;
 
 /* define lock for aen poll */
-static spinlock_t poll_aen_lock;
+spinlock_t poll_aen_lock;
 
 extern struct dentry *megasas_debugfs_root;
+extern void megasas_init_debugfs(void);
+extern void megasas_exit_debugfs(void);
+extern void megasas_setup_debugfs(struct megasas_instance *instance);
+extern void megasas_destroy_debugfs(struct megasas_instance *instance);
 
 void
 megasas_complete_cmd(struct megasas_instance *instance, struct megasas_cmd *cmd,
@@ -248,13 +252,13 @@ u32 megasas_readl(struct megasas_instance *instance,
 	 * Fusion registers could intermittently return all zeroes.
 	 * This behavior is transient in nature and subsequent reads will
 	 * return valid value. As a workaround in driver, retry readl for
-	 * up to thirty times until a non-zero value is read.
+	 * upto three times until a non-zero value is read.
 	 */
 	if (instance->adapter_type == AERO_SERIES) {
 		do {
 			ret_val = readl(addr);
 			i++;
-		} while (ret_val == 0 && i < 30);
+		} while (ret_val == 0 && i < 3);
 		return ret_val;
 	} else {
 		return readl(addr);
@@ -431,14 +435,14 @@ megasas_decode_evt(struct megasas_instance *instance)
 
 }
 
-/*
- * The following functions are defined for xscale
- * (deviceid : 1064R, PERC5) controllers
- */
+/**
+*	The following functions are defined for xscale
+*	(deviceid : 1064R, PERC5) controllers
+*/
 
 /**
  * megasas_enable_intr_xscale -	Enables interrupts
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_enable_intr_xscale(struct megasas_instance *instance)
@@ -454,7 +458,7 @@ megasas_enable_intr_xscale(struct megasas_instance *instance)
 
 /**
  * megasas_disable_intr_xscale -Disables interrupt
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_disable_intr_xscale(struct megasas_instance *instance)
@@ -470,7 +474,7 @@ megasas_disable_intr_xscale(struct megasas_instance *instance)
 
 /**
  * megasas_read_fw_status_reg_xscale - returns the current FW status value
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static u32
 megasas_read_fw_status_reg_xscale(struct megasas_instance *instance)
@@ -479,7 +483,7 @@ megasas_read_fw_status_reg_xscale(struct megasas_instance *instance)
 }
 /**
  * megasas_clear_interrupt_xscale -	Check & clear interrupt
- * @instance:	Adapter soft state
+ * @regs:				MFI register set
  */
 static int
 megasas_clear_intr_xscale(struct megasas_instance *instance)
@@ -513,10 +517,9 @@ megasas_clear_intr_xscale(struct megasas_instance *instance)
 
 /**
  * megasas_fire_cmd_xscale -	Sends command to the FW
- * @instance:		Adapter soft state
- * @frame_phys_addr :	Physical address of cmd
- * @frame_count :	Number of frames for the command
- * @regs :		MFI register set
+ * @frame_phys_addr :		Physical address of cmd
+ * @frame_count :		Number of frames for the command
+ * @regs :			MFI register set
  */
 static inline void
 megasas_fire_cmd_xscale(struct megasas_instance *instance,
@@ -534,8 +537,7 @@ megasas_fire_cmd_xscale(struct megasas_instance *instance,
 
 /**
  * megasas_adp_reset_xscale -  For controller reset
- * @instance:	Adapter soft state
- * @regs:	MFI register set
+ * @regs:                              MFI register set
  */
 static int
 megasas_adp_reset_xscale(struct megasas_instance *instance,
@@ -576,8 +578,7 @@ megasas_adp_reset_xscale(struct megasas_instance *instance,
 
 /**
  * megasas_check_reset_xscale -	For controller reset check
- * @instance:	Adapter soft state
- * @regs:	MFI register set
+ * @regs:				MFI register set
  */
 static int
 megasas_check_reset_xscale(struct megasas_instance *instance,
@@ -606,19 +607,19 @@ static struct megasas_instance_template megasas_instance_template_xscale = {
 	.issue_dcmd = megasas_issue_dcmd,
 };
 
-/*
- * This is the end of set of functions & definitions specific
- * to xscale (deviceid : 1064R, PERC5) controllers
- */
+/**
+*	This is the end of set of functions & definitions specific
+*	to xscale (deviceid : 1064R, PERC5) controllers
+*/
 
-/*
- * The following functions are defined for ppc (deviceid : 0x60)
- * controllers
- */
+/**
+*	The following functions are defined for ppc (deviceid : 0x60)
+*	controllers
+*/
 
 /**
  * megasas_enable_intr_ppc -	Enables interrupts
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_enable_intr_ppc(struct megasas_instance *instance)
@@ -636,7 +637,7 @@ megasas_enable_intr_ppc(struct megasas_instance *instance)
 
 /**
  * megasas_disable_intr_ppc -	Disable interrupt
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_disable_intr_ppc(struct megasas_instance *instance)
@@ -652,7 +653,7 @@ megasas_disable_intr_ppc(struct megasas_instance *instance)
 
 /**
  * megasas_read_fw_status_reg_ppc - returns the current FW status value
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static u32
 megasas_read_fw_status_reg_ppc(struct megasas_instance *instance)
@@ -662,7 +663,7 @@ megasas_read_fw_status_reg_ppc(struct megasas_instance *instance)
 
 /**
  * megasas_clear_interrupt_ppc -	Check & clear interrupt
- * @instance:	Adapter soft state
+ * @regs:				MFI register set
  */
 static int
 megasas_clear_intr_ppc(struct megasas_instance *instance)
@@ -695,10 +696,9 @@ megasas_clear_intr_ppc(struct megasas_instance *instance)
 
 /**
  * megasas_fire_cmd_ppc -	Sends command to the FW
- * @instance:		Adapter soft state
- * @frame_phys_addr:	Physical address of cmd
- * @frame_count:	Number of frames for the command
- * @regs:		MFI register set
+ * @frame_phys_addr :		Physical address of cmd
+ * @frame_count :		Number of frames for the command
+ * @regs :			MFI register set
  */
 static inline void
 megasas_fire_cmd_ppc(struct megasas_instance *instance,
@@ -716,8 +716,7 @@ megasas_fire_cmd_ppc(struct megasas_instance *instance,
 
 /**
  * megasas_check_reset_ppc -	For controller reset check
- * @instance:	Adapter soft state
- * @regs:	MFI register set
+ * @regs:				MFI register set
  */
 static int
 megasas_check_reset_ppc(struct megasas_instance *instance,
@@ -747,7 +746,7 @@ static struct megasas_instance_template megasas_instance_template_ppc = {
 
 /**
  * megasas_enable_intr_skinny -	Enables interrupts
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_enable_intr_skinny(struct megasas_instance *instance)
@@ -765,7 +764,7 @@ megasas_enable_intr_skinny(struct megasas_instance *instance)
 
 /**
  * megasas_disable_intr_skinny -	Disables interrupt
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static inline void
 megasas_disable_intr_skinny(struct megasas_instance *instance)
@@ -781,7 +780,7 @@ megasas_disable_intr_skinny(struct megasas_instance *instance)
 
 /**
  * megasas_read_fw_status_reg_skinny - returns the current FW status value
- * @instance:	Adapter soft state
+ * @regs:			MFI register set
  */
 static u32
 megasas_read_fw_status_reg_skinny(struct megasas_instance *instance)
@@ -791,7 +790,7 @@ megasas_read_fw_status_reg_skinny(struct megasas_instance *instance)
 
 /**
  * megasas_clear_interrupt_skinny -	Check & clear interrupt
- * @instance:	Adapter soft state
+ * @regs:				MFI register set
  */
 static int
 megasas_clear_intr_skinny(struct megasas_instance *instance)
@@ -834,10 +833,9 @@ megasas_clear_intr_skinny(struct megasas_instance *instance)
 
 /**
  * megasas_fire_cmd_skinny -	Sends command to the FW
- * @instance:		Adapter soft state
- * @frame_phys_addr:	Physical address of cmd
- * @frame_count:	Number of frames for the command
- * @regs:		MFI register set
+ * @frame_phys_addr :		Physical address of cmd
+ * @frame_count :		Number of frames for the command
+ * @regs :			MFI register set
  */
 static inline void
 megasas_fire_cmd_skinny(struct megasas_instance *instance,
@@ -857,8 +855,7 @@ megasas_fire_cmd_skinny(struct megasas_instance *instance,
 
 /**
  * megasas_check_reset_skinny -	For controller reset check
- * @instance:	Adapter soft state
- * @regs:	MFI register set
+ * @regs:				MFI register set
  */
 static int
 megasas_check_reset_skinny(struct megasas_instance *instance,
@@ -887,14 +884,14 @@ static struct megasas_instance_template megasas_instance_template_skinny = {
 };
 
 
-/*
- * The following functions are defined for gen2 (deviceid : 0x78 0x79)
- * controllers
- */
+/**
+*	The following functions are defined for gen2 (deviceid : 0x78 0x79)
+*	controllers
+*/
 
 /**
  * megasas_enable_intr_gen2 -  Enables interrupts
- * @instance:	Adapter soft state
+ * @regs:                      MFI register set
  */
 static inline void
 megasas_enable_intr_gen2(struct megasas_instance *instance)
@@ -913,7 +910,7 @@ megasas_enable_intr_gen2(struct megasas_instance *instance)
 
 /**
  * megasas_disable_intr_gen2 - Disables interrupt
- * @instance:	Adapter soft state
+ * @regs:                      MFI register set
  */
 static inline void
 megasas_disable_intr_gen2(struct megasas_instance *instance)
@@ -929,7 +926,7 @@ megasas_disable_intr_gen2(struct megasas_instance *instance)
 
 /**
  * megasas_read_fw_status_reg_gen2 - returns the current FW status value
- * @instance:	Adapter soft state
+ * @regs:                      MFI register set
  */
 static u32
 megasas_read_fw_status_reg_gen2(struct megasas_instance *instance)
@@ -939,7 +936,7 @@ megasas_read_fw_status_reg_gen2(struct megasas_instance *instance)
 
 /**
  * megasas_clear_interrupt_gen2 -      Check & clear interrupt
- * @instance:	Adapter soft state
+ * @regs:                              MFI register set
  */
 static int
 megasas_clear_intr_gen2(struct megasas_instance *instance)
@@ -972,13 +969,11 @@ megasas_clear_intr_gen2(struct megasas_instance *instance)
 
 	return mfiStatus;
 }
-
 /**
  * megasas_fire_cmd_gen2 -     Sends command to the FW
- * @instance:		Adapter soft state
- * @frame_phys_addr:	Physical address of cmd
- * @frame_count:	Number of frames for the command
- * @regs:		MFI register set
+ * @frame_phys_addr :          Physical address of cmd
+ * @frame_count :              Number of frames for the command
+ * @regs :                     MFI register set
  */
 static inline void
 megasas_fire_cmd_gen2(struct megasas_instance *instance,
@@ -996,8 +991,7 @@ megasas_fire_cmd_gen2(struct megasas_instance *instance,
 
 /**
  * megasas_adp_reset_gen2 -	For controller reset
- * @instance:	Adapter soft state
- * @reg_set:	MFI register set
+ * @regs:				MFI register set
  */
 static int
 megasas_adp_reset_gen2(struct megasas_instance *instance,
@@ -1057,8 +1051,7 @@ megasas_adp_reset_gen2(struct megasas_instance *instance,
 
 /**
  * megasas_check_reset_gen2 -	For controller reset check
- * @instance:	Adapter soft state
- * @regs:	MFI register set
+ * @regs:				MFI register set
  */
 static int
 megasas_check_reset_gen2(struct megasas_instance *instance,
@@ -1086,10 +1079,10 @@ static struct megasas_instance_template megasas_instance_template_gen2 = {
 	.issue_dcmd = megasas_issue_dcmd,
 };
 
-/*
- * This is the end of set of functions & definitions
- * specific to gen2 (deviceid : 0x78, 0x79) controllers
- */
+/**
+*	This is the end of set of functions & definitions
+*       specific to gen2 (deviceid : 0x78, 0x79) controllers
+*/
 
 /*
  * Template added for TB (Fusion)
@@ -1114,7 +1107,7 @@ megasas_issue_polled(struct megasas_instance *instance, struct megasas_cmd *cmd)
 	if (atomic_read(&instance->adprecovery) == MEGASAS_HW_CRITICAL_ERROR) {
 		dev_err(&instance->pdev->dev, "Failed from %s %d\n",
 			__func__, __LINE__);
-		return DCMD_INIT;
+		return DCMD_NOT_FIRED;
 	}
 
 	instance->instancet->issue_dcmd(instance, cmd);
@@ -1138,19 +1131,19 @@ megasas_issue_blocked_cmd(struct megasas_instance *instance,
 			  struct megasas_cmd *cmd, int timeout)
 {
 	int ret = 0;
-	cmd->cmd_status_drv = DCMD_INIT;
+	cmd->cmd_status_drv = MFI_STAT_INVALID_STATUS;
 
 	if (atomic_read(&instance->adprecovery) == MEGASAS_HW_CRITICAL_ERROR) {
 		dev_err(&instance->pdev->dev, "Failed from %s %d\n",
 			__func__, __LINE__);
-		return DCMD_INIT;
+		return DCMD_NOT_FIRED;
 	}
 
 	instance->instancet->issue_dcmd(instance, cmd);
 
 	if (timeout) {
 		ret = wait_event_timeout(instance->int_cmd_wait_q,
-		cmd->cmd_status_drv != DCMD_INIT, timeout * HZ);
+				cmd->cmd_status_drv != MFI_STAT_INVALID_STATUS, timeout * HZ);
 		if (!ret) {
 			dev_err(&instance->pdev->dev,
 				"DCMD(opcode: 0x%x) is timed out, func:%s\n",
@@ -1159,9 +1152,10 @@ megasas_issue_blocked_cmd(struct megasas_instance *instance,
 		}
 	} else
 		wait_event(instance->int_cmd_wait_q,
-				cmd->cmd_status_drv != DCMD_INIT);
+				cmd->cmd_status_drv != MFI_STAT_INVALID_STATUS);
 
-	return cmd->cmd_status_drv;
+	return (cmd->cmd_status_drv == MFI_STAT_OK) ?
+		DCMD_SUCCESS : DCMD_FAILED;
 }
 
 /**
@@ -1204,19 +1198,19 @@ megasas_issue_blocked_abort_cmd(struct megasas_instance *instance,
 		cpu_to_le32(upper_32_bits(cmd_to_abort->frame_phys_addr));
 
 	cmd->sync_cmd = 1;
-	cmd->cmd_status_drv = DCMD_INIT;
+	cmd->cmd_status_drv = MFI_STAT_INVALID_STATUS;
 
 	if (atomic_read(&instance->adprecovery) == MEGASAS_HW_CRITICAL_ERROR) {
 		dev_err(&instance->pdev->dev, "Failed from %s %d\n",
 			__func__, __LINE__);
-		return DCMD_INIT;
+		return DCMD_NOT_FIRED;
 	}
 
 	instance->instancet->issue_dcmd(instance, cmd);
 
 	if (timeout) {
 		ret = wait_event_timeout(instance->abort_cmd_wait_q,
-		cmd->cmd_status_drv != DCMD_INIT, timeout * HZ);
+				cmd->cmd_status_drv != MFI_STAT_INVALID_STATUS, timeout * HZ);
 		if (!ret) {
 			opcode = cmd_to_abort->frame->dcmd.opcode;
 			dev_err(&instance->pdev->dev,
@@ -1226,12 +1220,13 @@ megasas_issue_blocked_abort_cmd(struct megasas_instance *instance,
 		}
 	} else
 		wait_event(instance->abort_cmd_wait_q,
-		cmd->cmd_status_drv != DCMD_INIT);
+				cmd->cmd_status_drv != MFI_STAT_INVALID_STATUS);
 
 	cmd->sync_cmd = 0;
 
 	megasas_return_cmd(instance, cmd);
-	return cmd->cmd_status_drv;
+	return (cmd->cmd_status_drv == MFI_STAT_OK) ?
+		DCMD_SUCCESS : DCMD_FAILED;
 }
 
 /**
@@ -1624,7 +1619,7 @@ megasas_build_ldio(struct megasas_instance *instance, struct scsi_cmnd *scp,
 /**
  * megasas_cmd_type -		Checks if the cmd is for logical drive/sysPD
  *				and whether it's RW or non RW
- * @cmd:			SCSI command
+ * @scmd:			SCSI command
  *
  */
 inline int megasas_cmd_type(struct scsi_cmnd *cmd)
@@ -1764,8 +1759,8 @@ out_return_cmd:
 
 /**
  * megasas_queue_command -	Queue entry point
- * @shost:			adapter SCSI host
  * @scmd:			SCSI command to be queued
+ * @done:			Callback entry point
  */
 static int
 megasas_queue_command(struct Scsi_Host *shost, struct scsi_cmnd *scmd)
@@ -1905,10 +1900,6 @@ void megasas_set_dynamic_target_properties(struct scsi_device *sdev,
 
 		mr_device_priv_data->is_tm_capable =
 			raid->capability.tmCapable;
-
-		if (!raid->flags.isEPD)
-			sdev->no_write_same = 1;
-
 	} else if (instance->use_seqnum_jbod_fp) {
 		pd_index = (sdev->channel * MEGASAS_MAX_DEV_PER_CHANNEL) +
 			sdev->id;
@@ -2002,9 +1993,9 @@ static void megasas_set_fw_assisted_qd(struct scsi_device *sdev,
 
 	if (is_target_prop) {
 		tgt_device_qd = le32_to_cpu(instance->tgt_prop->device_qdepth);
-		if (tgt_device_qd)
-			device_qd = min(instance->host->can_queue,
-					(int)tgt_device_qd);
+		if (tgt_device_qd &&
+		    (tgt_device_qd <= instance->host->can_queue))
+			device_qd = tgt_device_qd;
 	}
 
 	if (instance->enable_sdev_max_qd && interface_type != UNKNOWN_DRIVE)
@@ -2200,12 +2191,6 @@ static void megasas_complete_outstanding_ioctls(struct megasas_instance *instanc
 
 void megaraid_sas_kill_hba(struct megasas_instance *instance)
 {
-	if (atomic_read(&instance->adprecovery) == MEGASAS_HW_CRITICAL_ERROR) {
-		dev_warn(&instance->pdev->dev,
-			 "Adapter already dead, skipping kill HBA\n");
-		return;
-	}
-
 	/* Set critical error to block I/O & ioctls in case caller didn't */
 	atomic_set(&instance->adprecovery, MEGASAS_HW_CRITICAL_ERROR);
 	/* Wait 1 second to ensure IO or ioctls in build have posted */
@@ -2782,7 +2767,7 @@ static int megasas_wait_for_outstanding(struct megasas_instance *instance)
 						"reset queue\n",
 						reset_cmd);
 
-				reset_cmd->cmd_status_drv = DCMD_INIT;
+				reset_cmd->cmd_status_drv = MFI_STAT_INVALID_STATUS;
 				instance->instancet->fire_cmd(instance,
 						reset_cmd->frame_phys_addr,
 						0, instance->reg_set);
@@ -2964,7 +2949,11 @@ megasas_dump(void *buf, int sz, int format)
 
 /**
  * megasas_dump_reg_set -	This function will print hexdump of register set
- * @reg_set:	Register set to be dumped
+ * @buf:			Buffer to be dumped
+ * @sz:				Size in bytes
+ * @format:			Different formats of dumping e.g. format=n will
+ *				cause only 'n' 32 bit words to be dumped in a
+ *				single line.
  */
 inline void
 megasas_dump_reg_set(void __iomem *reg_set)
@@ -3031,17 +3020,15 @@ megasas_dump_sys_regs(void __iomem *reg_set, char *buf)
 	u32 __iomem *reg = (u32 __iomem *)reg_set;
 
 	for (i = 0; i < sz / sizeof(u32); i++) {
-		bytes_wrote += scnprintf(loc + bytes_wrote,
-					 PAGE_SIZE - bytes_wrote,
-					 "%08x: %08x\n", (i * 4),
-					 readl(&reg[i]));
+		bytes_wrote += snprintf(loc + bytes_wrote, PAGE_SIZE,
+					"%08x: %08x\n", (i * 4),
+					readl(&reg[i]));
 	}
 	return bytes_wrote;
 }
 
 /**
  * megasas_reset_bus_host -	Bus & host reset handler entry point
- * @scmd:			Mid-layer SCSI command
  */
 static int megasas_reset_bus_host(struct scsi_cmnd *scmd)
 {
@@ -3221,13 +3208,14 @@ fw_crash_buffer_store(struct device *cdev,
 	struct megasas_instance *instance =
 		(struct megasas_instance *) shost->hostdata;
 	int val = 0;
+	unsigned long flags;
 
 	if (kstrtoint(buf, 0, &val) != 0)
 		return -EINVAL;
 
-	mutex_lock(&instance->crashdump_lock);
+	spin_lock_irqsave(&instance->crashdump_lock, flags);
 	instance->fw_crash_buffer_offset = val;
-	mutex_unlock(&instance->crashdump_lock);
+	spin_unlock_irqrestore(&instance->crashdump_lock, flags);
 	return strlen(buf);
 }
 
@@ -3242,23 +3230,24 @@ fw_crash_buffer_show(struct device *cdev,
 	unsigned long dmachunk = CRASH_DMA_BUF_SIZE;
 	unsigned long chunk_left_bytes;
 	unsigned long src_addr;
+	unsigned long flags;
 	u32 buff_offset;
 
-	mutex_lock(&instance->crashdump_lock);
+	spin_lock_irqsave(&instance->crashdump_lock, flags);
 	buff_offset = instance->fw_crash_buffer_offset;
-	if (!instance->crash_dump_buf ||
+	if (!instance->crash_dump_buf &&
 		!((instance->fw_crash_state == AVAILABLE) ||
 		(instance->fw_crash_state == COPYING))) {
 		dev_err(&instance->pdev->dev,
 			"Firmware crash dump is not available\n");
-		mutex_unlock(&instance->crashdump_lock);
+		spin_unlock_irqrestore(&instance->crashdump_lock, flags);
 		return -EINVAL;
 	}
 
 	if (buff_offset > (instance->fw_crash_buffer_size * dmachunk)) {
 		dev_err(&instance->pdev->dev,
 			"Firmware crash dump offset is out of range\n");
-		mutex_unlock(&instance->crashdump_lock);
+		spin_unlock_irqrestore(&instance->crashdump_lock, flags);
 		return 0;
 	}
 
@@ -3270,7 +3259,7 @@ fw_crash_buffer_show(struct device *cdev,
 	src_addr = (unsigned long)instance->crash_buf[buff_offset / dmachunk] +
 		(buff_offset % dmachunk);
 	memcpy(buf, (void *)src_addr, size);
-	mutex_unlock(&instance->crashdump_lock);
+	spin_unlock_irqrestore(&instance->crashdump_lock, flags);
 
 	return size;
 }
@@ -3295,6 +3284,7 @@ fw_crash_state_store(struct device *cdev,
 	struct megasas_instance *instance =
 		(struct megasas_instance *) shost->hostdata;
 	int val = 0;
+	unsigned long flags;
 
 	if (kstrtoint(buf, 0, &val) != 0)
 		return -EINVAL;
@@ -3308,9 +3298,9 @@ fw_crash_state_store(struct device *cdev,
 	instance->fw_crash_state = val;
 
 	if ((val == COPIED) || (val == COPY_ERROR)) {
-		mutex_lock(&instance->crashdump_lock);
+		spin_lock_irqsave(&instance->crashdump_lock, flags);
 		megasas_free_host_crash_buffer(instance);
-		mutex_unlock(&instance->crashdump_lock);
+		spin_unlock_irqrestore(&instance->crashdump_lock, flags);
 		if (val == COPY_ERROR)
 			dev_info(&instance->pdev->dev, "application failed to "
 				"copy Firmware crash dump\n");
@@ -3467,6 +3457,7 @@ static struct scsi_host_template megasas_template = {
 	.bios_param = megasas_bios_param,
 	.change_queue_depth = scsi_change_queue_depth,
 	.max_segment_size = 0xffffffff,
+	.no_write_same = 1,
 };
 
 /**
@@ -3482,11 +3473,7 @@ static void
 megasas_complete_int_cmd(struct megasas_instance *instance,
 			 struct megasas_cmd *cmd)
 {
-	if (cmd->cmd_status_drv == DCMD_INIT)
-		cmd->cmd_status_drv =
-		(cmd->frame->io.cmd_status == MFI_STAT_OK) ?
-		DCMD_SUCCESS : DCMD_FAILED;
-
+	cmd->cmd_status_drv = cmd->frame->io.cmd_status;
 	wake_up(&instance->int_cmd_wait_q);
 }
 
@@ -3505,7 +3492,7 @@ megasas_complete_abort(struct megasas_instance *instance,
 {
 	if (cmd->sync_cmd) {
 		cmd->sync_cmd = 0;
-		cmd->cmd_status_drv = DCMD_SUCCESS;
+		cmd->cmd_status_drv = 0;
 		wake_up(&instance->abort_cmd_wait_q);
 	}
 }
@@ -3576,7 +3563,7 @@ megasas_complete_cmd(struct megasas_instance *instance, struct megasas_cmd *cmd,
 			megasas_complete_int_cmd(instance, cmd);
 			break;
 		}
-		fallthrough;
+		/* fall through */
 
 	case MFI_CMD_LD_READ:
 	case MFI_CMD_LD_WRITE:
@@ -3801,7 +3788,7 @@ megasas_issue_pending_cmds_again(struct megasas_instance *instance)
 			dev_notice(&instance->pdev->dev, "%p synchronous cmd"
 						"on the internal reset queue,"
 						"issue it again.\n", cmd);
-			cmd->cmd_status_drv = DCMD_INIT;
+			cmd->cmd_status_drv = MFI_STAT_INVALID_STATUS;
 			instance->instancet->fire_cmd(instance,
 							cmd->frame_phys_addr,
 							0, instance->reg_set);
@@ -3839,7 +3826,7 @@ megasas_issue_pending_cmds_again(struct megasas_instance *instance)
 	megasas_register_aen(instance, seq_num, class_locale.word);
 }
 
-/*
+/**
  * Move the internal reset pending commands to a deferred queue.
  *
  * We move the commands pending at internal reset time to a
@@ -3847,7 +3834,7 @@ megasas_issue_pending_cmds_again(struct megasas_instance *instance)
  * completion of the internal reset sequence. if the internal reset
  * did not complete in time, the kernel reset handler would flush
  * these commands.
- */
+ **/
 static void
 megasas_internal_reset_defer_cmds(struct megasas_instance *instance)
 {
@@ -4025,11 +4012,8 @@ megasas_deplete_reply_queue(struct megasas_instance *instance,
 	tasklet_schedule(&instance->isr_tasklet);
 	return IRQ_HANDLED;
 }
-
 /**
  * megasas_isr - isr entry point
- * @irq:	IRQ number
- * @devp:	IRQ context address
  */
 static irqreturn_t megasas_isr(int irq, void *devp)
 {
@@ -4051,7 +4035,6 @@ static irqreturn_t megasas_isr(int irq, void *devp)
 /**
  * megasas_transition_to_ready -	Move the FW to READY state
  * @instance:				Adapter soft state
- * @ocr:				Adapter reset state
  *
  * During the initialization, FW passes can potentially be in any one of
  * several possible states. If the FW in operational, waiting-for-handshake
@@ -4809,7 +4792,7 @@ megasas_get_ld_list(struct megasas_instance *instance)
 /**
  * megasas_ld_list_query -	Returns FW's ld_list structure
  * @instance:				Adapter soft state
- * @query_type:				ld_list structure type
+ * @ld_list:				ld_list structure
  *
  * Issues an internal command (DCMD) to get the FW's controller PD
  * list structure.  This information is mainly used to find out SYSTEM
@@ -5625,11 +5608,9 @@ megasas_setup_irqs_ioapic(struct megasas_instance *instance)
 	pdev = instance->pdev;
 	instance->irq_context[0].instance = instance;
 	instance->irq_context[0].MSIxIndex = 0;
-	snprintf(instance->irq_context->name, MEGASAS_MSIX_NAME_LEN, "%s%u",
-		"megasas", instance->host->host_no);
 	if (request_irq(pci_irq_vector(pdev, 0),
 			instance->instancet->service_isr, IRQF_SHARED,
-			instance->irq_context->name, &instance->irq_context[0])) {
+			"megasas", &instance->irq_context[0])) {
 		dev_err(&instance->pdev->dev,
 				"Failed to register IRQ from %s %d\n",
 				__func__, __LINE__);
@@ -5661,10 +5642,8 @@ megasas_setup_irqs_msix(struct megasas_instance *instance, u8 is_probe)
 	for (i = 0; i < instance->msix_vectors; i++) {
 		instance->irq_context[i].instance = instance;
 		instance->irq_context[i].MSIxIndex = i;
-		snprintf(instance->irq_context[i].name, MEGASAS_MSIX_NAME_LEN, "%s%u-msix%u",
-			"megasas", instance->host->host_no, i);
 		if (request_irq(pci_irq_vector(pdev, i),
-			instance->instancet->service_isr, 0, instance->irq_context[i].name,
+			instance->instancet->service_isr, 0, "megasas",
 			&instance->irq_context[i])) {
 			dev_err(&instance->pdev->dev,
 				"Failed to register IRQ for vector %d.\n", i);
@@ -5726,6 +5705,7 @@ megasas_destroy_irqs(struct megasas_instance *instance) {
 /**
  * megasas_setup_jbod_map -	setup jbod map for FP seq_number.
  * @instance:				Adapter soft state
+ * @is_probe:				Driver probe check
  *
  * Return 0 on success.
  */
@@ -5960,7 +5940,7 @@ static int megasas_init_fw(struct megasas_instance *instance)
 	}
 
 	base_addr = pci_resource_start(instance->pdev, instance->bar);
-	instance->reg_set = ioremap(base_addr, 8192);
+	instance->reg_set = ioremap_nocache(base_addr, 8192);
 
 	if (!instance->reg_set) {
 		dev_printk(KERN_DEBUG, &instance->pdev->dev, "Failed to map IO mem\n");
@@ -6566,7 +6546,7 @@ dcmd_failed:
  * megasas_register_aen -	Registers for asynchronous event notification
  * @instance:			Adapter soft state
  * @seq_num:			The starting sequence number
- * @class_locale_word:		Class of the event
+ * @class_locale:		Class of the event
  *
  * This function subscribes for AEN for events beyond the @seq_num. It requests
  * to be notified if and only if the event is of type @class_locale
@@ -7086,9 +7066,8 @@ static inline void megasas_free_ctrl_mem(struct megasas_instance *instance)
  * megasas_alloc_ctrl_dma_buffers -	Allocate consistent DMA buffers during
  *					driver load time
  *
- * @instance:				Adapter soft instance
- *
- * @return:				O for SUCCESS
+ * @instance-				Adapter soft instance
+ * @return-				O for SUCCESS
  */
 static inline
 int megasas_alloc_ctrl_dma_buffers(struct megasas_instance *instance)
@@ -7322,7 +7301,7 @@ static inline void megasas_init_ctrl_params(struct megasas_instance *instance)
 	init_waitqueue_head(&instance->int_cmd_wait_q);
 	init_waitqueue_head(&instance->abort_cmd_wait_q);
 
-	mutex_init(&instance->crashdump_lock);
+	spin_lock_init(&instance->crashdump_lock);
 	spin_lock_init(&instance->mfi_pool_lock);
 	spin_lock_init(&instance->hba_lock);
 	spin_lock_init(&instance->stream_lock);
@@ -7691,7 +7670,7 @@ megasas_resume(struct pci_dev *pdev)
 	int rval;
 	struct Scsi_Host *host;
 	struct megasas_instance *instance;
-	u32 status_reg;
+	int irq_flags = PCI_IRQ_LEGACY;
 
 	instance = pci_get_drvdata(pdev);
 
@@ -7719,35 +7698,9 @@ megasas_resume(struct pci_dev *pdev)
 	/*
 	 * We expect the FW state to be READY
 	 */
+	if (megasas_transition_to_ready(instance, 0))
+		goto fail_ready_state;
 
-	if (megasas_transition_to_ready(instance, 0)) {
-		dev_info(&instance->pdev->dev,
-			 "Failed to transition controller to ready from %s!\n",
-			 __func__);
-		if (instance->adapter_type != MFI_SERIES) {
-			status_reg =
-				instance->instancet->read_fw_status_reg(instance);
-			if (!(status_reg & MFI_RESET_ADAPTER) ||
-				((megasas_adp_reset_wait_for_ready
-				(instance, true, 0)) == FAILED))
-				goto fail_ready_state;
-		} else {
-			atomic_set(&instance->fw_reset_no_pci_access, 1);
-			instance->instancet->adp_reset
-				(instance, instance->reg_set);
-			atomic_set(&instance->fw_reset_no_pci_access, 0);
-
-			/* waiting for about 30 seconds before retry */
-			ssleep(30);
-
-			if (megasas_transition_to_ready(instance, 0))
-				goto fail_ready_state;
-		}
-
-		dev_info(&instance->pdev->dev,
-			 "FW restarted successfully from %s!\n",
-			 __func__);
-	}
 	if (megasas_set_dma_mask(instance))
 		goto fail_set_dma_mask;
 
@@ -7759,15 +7712,16 @@ megasas_resume(struct pci_dev *pdev)
 	atomic_set(&instance->ldio_outstanding, 0);
 
 	/* Now re-enable MSI-X */
-	if (instance->msix_vectors)
-		megasas_alloc_irq_vectors(instance);
-
-	if (!instance->msix_vectors) {
-		rval = pci_alloc_irq_vectors(instance->pdev, 1, 1,
-					     PCI_IRQ_LEGACY);
-		if (rval < 0)
-			goto fail_reenable_msix;
+	if (instance->msix_vectors) {
+		irq_flags = PCI_IRQ_MSIX;
+		if (instance->smp_affinity_enable)
+			irq_flags |= PCI_IRQ_AFFINITY;
 	}
+	rval = pci_alloc_irq_vectors(instance->pdev, 1,
+				     instance->msix_vectors ?
+				     instance->msix_vectors : 1, irq_flags);
+	if (rval < 0)
+		goto fail_reenable_msix;
 
 	megasas_setup_reply_map(instance);
 
@@ -8017,7 +7971,7 @@ skip_firing_dcmds:
 
 /**
  * megasas_shutdown -	Shutdown entry point
- * @pdev:		Generic device structure
+ * @device:		Generic device structure
  */
 static void megasas_shutdown(struct pci_dev *pdev)
 {
@@ -8042,10 +7996,8 @@ skip_firing_dcmds:
 		pci_free_irq_vectors(instance->pdev);
 }
 
-/*
+/**
  * megasas_mgmt_open -	char node "open" entry point
- * @inode:	char node inode
- * @filep:	char node file
  */
 static int megasas_mgmt_open(struct inode *inode, struct file *filep)
 {
@@ -8058,11 +8010,8 @@ static int megasas_mgmt_open(struct inode *inode, struct file *filep)
 	return 0;
 }
 
-/*
+/**
  * megasas_mgmt_fasync -	Async notifier registration from applications
- * @fd:		char node file descriptor number
- * @filep:	char node file
- * @mode:	notifier on/off
  *
  * This function adds the calling process to a driver global queue. When an
  * event occurs, SIGIO will be sent to all processes in this queue.
@@ -8088,11 +8037,9 @@ static int megasas_mgmt_fasync(int fd, struct file *filep, int mode)
 	return rc;
 }
 
-/*
+/**
  * megasas_mgmt_poll -  char node "poll" entry point
- * @filep:	char node file
- * @wait:	Events to poll for
- */
+ * */
 static __poll_t megasas_mgmt_poll(struct file *file, poll_table *wait)
 {
 	__poll_t mask;
@@ -8150,8 +8097,7 @@ static int megasas_set_crash_dump_params_ioctl(struct megasas_cmd *cmd)
 /**
  * megasas_mgmt_fw_ioctl -	Issues management ioctls to FW
  * @instance:			Adapter soft state
- * @user_ioc:			User's ioctl packet
- * @ioc:			ioctl packet
+ * @argp:			User's ioctl packet
  */
 static int
 megasas_mgmt_fw_ioctl(struct megasas_instance *instance,
@@ -8168,7 +8114,6 @@ megasas_mgmt_fw_ioctl(struct megasas_instance *instance,
 	dma_addr_t sense_handle;
 	void *sense_ptr;
 	u32 opcode = 0;
-	int ret = DCMD_SUCCESS;
 
 	memset(kbuff_arr, 0, sizeof(kbuff_arr));
 
@@ -8313,18 +8258,13 @@ megasas_mgmt_fw_ioctl(struct megasas_instance *instance,
 	 * cmd to the SCSI mid-layer
 	 */
 	cmd->sync_cmd = 1;
-
-	ret = megasas_issue_blocked_cmd(instance, cmd, 0);
-	switch (ret) {
-	case DCMD_INIT:
-	case DCMD_BUSY:
+	if (megasas_issue_blocked_cmd(instance, cmd, 0) == DCMD_NOT_FIRED) {
 		cmd->sync_cmd = 0;
 		dev_err(&instance->pdev->dev,
 			"return -EBUSY from %s %d cmd 0x%x opcode 0x%x cmd->cmd_status_drv 0x%x\n",
-			 __func__, __LINE__, cmd->frame->hdr.cmd, opcode,
-			 cmd->cmd_status_drv);
-		error = -EBUSY;
-		goto out;
+			__func__, __LINE__, cmd->frame->hdr.cmd, opcode,
+			cmd->cmd_status_drv);
+		return -EBUSY;
 	}
 
 	cmd->sync_cmd = 0;
@@ -8495,9 +8435,6 @@ static int megasas_mgmt_ioctl_aen(struct file *file, unsigned long arg)
 
 /**
  * megasas_mgmt_ioctl -	char node ioctl entry point
- * @file:	char device file pointer
- * @cmd:	ioctl command
- * @arg:	ioctl command arguments address
  */
 static long
 megasas_mgmt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -8868,11 +8805,8 @@ megasas_aen_polling(struct work_struct *work)
 						   (ld_target_id / MEGASAS_MAX_DEV_PER_CHANNEL),
 						   (ld_target_id - MEGASAS_MAX_DEV_PER_CHANNEL),
 						   0);
-			if (sdev1) {
-				mutex_unlock(&instance->reset_mutex);
+			if (sdev1)
 				megasas_remove_scsi_device(sdev1);
-				mutex_lock(&instance->reset_mutex);
-			}
 
 			event_type = SCAN_VD_CHANNEL;
 			break;
