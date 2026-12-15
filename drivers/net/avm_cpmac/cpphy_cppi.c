@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #include <linux/interrupt.h>
 #include <linux/version.h>
 #include <linux/timer.h>
@@ -24,6 +23,7 @@
 #include <net/pkt_sched.h>
 #include <linux/delay.h>
 #include <asm/mach_avm.h>
+/*--- #include <asm/mach-ohio/led_hal.h> ---*/ /* FIXME Is this still needed? */
 
 #if defined(CONFIG_MIPS_UR8)
 
@@ -57,7 +57,7 @@
 /* swap mac addr with [5 - ()] */
 #define DA(a, bit) ((unsigned int)(((a)[5-((bit)>>3)] >> ((bit) & 7)) & 1))
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 /*------------------------------------------------------------------------------------------*\
  * according to cpmac manual
 \*------------------------------------------------------------------------------------------*/
@@ -89,22 +89,24 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
         cppi->hash2 |= HashBit;
     }
 }
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
-                                     unsigned int  multi,
-                                     unsigned int  promiscous) {
+void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused)),
+                                     unsigned int  multi __attribute__ ((unused)),
+                                     unsigned int  promiscous __attribute__ ((unused))) {
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, the FUSIV driver does this */
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
         DEB_WARN("[%s] illegal state %u\n", __FUNCTION__, cppi->hw_state);
     } else {
         int i;
-#       if defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
         unsigned int RxMbpEnable;
-#       endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
         cppi->hash1 = 0;
         cppi->hash2 = 0;
@@ -128,7 +130,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
                 }
             }
         }
-#       if defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
         RxMbpEnable = CPMAC_RX_MBP_ENABLE(p_dev->base_addr);
         RxMbpEnable &= ~(RX_CAF_EN | RX_MULT_EN);
         if(multi)
@@ -140,7 +142,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
         CPMAC_MACHASH2(p_dev->base_addr) = cppi->hash2;
         DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __FUNCTION__,
                 CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
-#       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
         /* Promiscous mode for channel 0 */
         cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Bits.rx_caf_en = promiscous ? 1 : 0;
         cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Bits.rx_prom_ch = 0;
@@ -153,8 +155,11 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
                 cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Reg,
                 promiscous ? "promiscous" : "not promiscous",
                 multi ? "multicast" : "no multicast");
-#       endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#       else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#       warning  "Multicast and promiscous mode needed for this architecture"
+#       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
@@ -163,12 +168,12 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
 \*----------------------------------------------------------------------------------*/
 void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
                                  struct net_device_stats *stats __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, this is done in the FUSIV driver */
     unsigned int rx_crc_errors, rx_frame_errors, rx_length_errors, rx_over_errors,
                  rx_fifo_errors, rx_missed_errors, tx_carrier_errors, tx_fifo_errors,
                  collisions;
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     stats->multicast += CPMAC_RXMULTICASTFRAMES(p_dev->base_addr);
@@ -205,7 +210,7 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
 
     collisions =   CPMAC_TXEXCESSIVECOLLISIONS(p_dev->base_addr)
                  + CPMAC_TXLATECOLLISIONS(p_dev->base_addr);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     stats->multicast += cppi->cpmac_priv->CPGMAC_F->STATISTIC.RxMulticastFrames;
 
     rx_crc_errors = cppi->cpmac_priv->CPGMAC_F->STATISTIC.RxCRCErrors;
@@ -262,7 +267,7 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
 
     stats->collisions += collisions;
     stats->tx_errors += tx_carrier_errors + tx_fifo_errors + collisions;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
@@ -284,7 +289,7 @@ void *cpphy_cppi_malloc_buffer(unsigned int size,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static void *cpphy_cppi_malloc_buffer_startup(unsigned int size,
                                               unsigned int tot_buf_size,
                                               unsigned int tot_reserve_bytes,
@@ -297,10 +302,9 @@ static void *cpphy_cppi_malloc_buffer_startup(unsigned int size,
     }
     return NULL;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 void cpphy_cppi_free_rcb(cpphy_cppi_t *cppi) {
@@ -329,12 +333,11 @@ void cpphy_cppi_free_tcb(cpphy_cppi_t *cppi) {
     kfree(cppi->TcbStart);
     cppi->TcbStart = 0;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static cpmac_err_t cpphy_cppi_rx_teardown_int(cpphy_cppi_t *cppi) {
     unsigned int base = ((struct net_device *)cppi->cpmac_priv->owner)->base_addr;
 
@@ -360,12 +363,12 @@ static cpmac_err_t cpphy_cppi_rx_teardown_int(cpphy_cppi_t *cppi) {
     }
     return CPMAC_ERR_NO_TEARDOWN;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static cpmac_err_t cpphy_cppi_tx_teardown_int(cpphy_cppi_t *cppi) {
     unsigned int base = cppi->cpmac_priv->owner->base_addr;
     cpphy_tcb_t *Curr;
@@ -410,12 +413,12 @@ static cpmac_err_t cpphy_cppi_tx_teardown_int(cpphy_cppi_t *cppi) {
     }
     return CPMAC_ERR_NO_TEARDOWN;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
     char *pBuf;
     cpmac_err_t ret = CPMAC_ERR_NOERR;
@@ -491,12 +494,12 @@ cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
 
     return ret;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 void cpphy_cppi_needs_check(cpphy_cppi_t *cppi) {
     cpmac_err_t ret;
 
@@ -513,13 +516,13 @@ void cpphy_cppi_needs_check(cpphy_cppi_t *cppi) {
         }
     }
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
   main handler of receive interrupts
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
 {
   cpphy_rcb_t *rcb, *rcb_last, *rcb_ack;
@@ -570,13 +573,13 @@ cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
   }
   return CPMAC_ERR_NOERR;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
   main handler of transmit complete interrupts
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb, *tcb_ack, *tcb_last;
     unsigned int mode;
@@ -635,13 +638,13 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
     }
     return CPMAC_ERR_NOERR;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     unsigned int i;
@@ -680,7 +683,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
         atomic_set(&cppi->dma_send_running, 0);
         atomic_set(&cppi->dequeue_running, 0);
 
-#       if defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
         /* design: descriptors as logical ring buffer (with HW next ptr NULL terminated) */
         /* TxPrevEnqueue: previously enqueued tx skb (dma active) */
         /* TxCurrDequeue: next tx skb to be send completed */
@@ -706,7 +709,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
             pTcb = (cpphy_tcb_t *)(((unsigned char *) pTcb) + tcbSize);
             cpphy_if_free_tcb(cppi, pTcb);
         }
-#       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
         cppi->TxFirstFree = (volatile cpphy_tcb_t *) AllTcb;
         cppi->TxLastFree = cppi->TxFirstFree;
 
@@ -715,18 +718,20 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
             pTcb = (cpphy_tcb_t *)(((unsigned char *) pTcb) + tcbSize);
             cpphy_if_free_tcb(cppi, pTcb);
         }
-#       endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#       else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#       warning "Missing init_tcb for this architecture!"
+#       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
     cppi->support.tcbs_freed = 0;
     return ret;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
  * Allocation of receive buffer descriptors and data buffers
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
     int i;
     cpphy_rcb_t *pRcb, *Next;
@@ -795,17 +800,17 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
     }
     return ret;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
-#   if defined(CONFIG_MIPS_OHIO)
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
     DEB_TRC("cpphy_channel_start_dma, init\n");
     if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
@@ -818,12 +823,14 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
         } else {
             /* Initialize buffer memory for the tx handling */
             if((ret = cpphy_cppi_init_tcb(cppi)) == CPMAC_ERR_NOERR) {
-#               if defined(CONFIG_MIPS_OHIO)
+#               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 CPMAC_TX_INTMASK_SET(p_dev->base_addr) = (1 << cppi->TxChannel);
-#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
                 DEB_TEST("Enable tx interrupts\n");
                 cppi->cpmac_priv->UR8_QUEUE->tx_int_enable_set.Bits.txcq0_int_enable = 1;
-#               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#               else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#               warning "Tx-IRQ-Setup for unknown architecture missing"
+#               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                 cppi->TxOpen = 1;
             } else {
                 DEB_ERR("[%s] failed!\n", __FUNCTION__);
@@ -834,13 +841,16 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
                 DEB_WARN("[%s] rx, already open\n", __FUNCTION__);
             } else {
                 /* Initialize buffer memory for the rx handling */
-#               if defined(CONFIG_MIPS_OHIO)
+#               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 if((ret = cpphy_cppi_init_rcb(cppi, CPPHY_MAX_RX_BUFFERS, CPPHY_MAX_RX_BUFFER_SIZE)) == CPMAC_ERR_NOERR) {
                     CPMAC_RX_INTMASK_SET(p_dev->base_addr) = (1 << 0);
-#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
                 if((ret = cpphy_if_g_init_rcb(cppi, CPPHY_MAX_RX_BUFFERS)) == CPMAC_ERR_NOERR) {
                     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
-#               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#               else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#               warning "Rx-IRQ-Setup for unknown architecture missing"
+                if(0) {
+#               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                     cppi->RxOpen = 1;
                 } else {
                     DEB_ERR("cpphy_cppi_init_rcb failed!\n");
@@ -852,7 +862,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
             }
         }
     }
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/ /* Not needed for this architecture */
     return ret;
 }
 
@@ -860,10 +870,10 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_CLEAR(p_dev->base_addr) = (1 << 0);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_clear.Register = (1 << UR8_RX_QUEUE);
 #   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
@@ -872,10 +882,10 @@ void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_SET(p_dev->base_addr) = (1 << 0);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
 #   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
@@ -886,9 +896,9 @@ void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 \*----------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
     int timeout = 0;
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
     if(Mode & CPPHY_TX_TEARDOWN) {
         if(cppi->TxTeardownPending) {
@@ -904,9 +914,9 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
                 cppi->TxTeardownPending = Mode;
 
                 /* request TX channel teardown */
-#               if defined(CONFIG_MIPS_OHIO)
+#               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 (CPMAC_TX_TEARDOWN(p_dev->base_addr)) = cppi->TxChannel;
-#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
                 /* if mode is blocking: wait until teardown has completed */
@@ -939,9 +949,9 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
                 cppi->RxTeardownPending = Mode;
 
                 /* request RX channel teardown */
-#               if defined(CONFIG_MIPS_OHIO)
+#               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 CPMAC_RX_TEARDOWN(p_dev->base_addr) = 0;
-#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
                 /* if mode is blocking: wait until teardown has completed */
@@ -961,5 +971,4 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
     }
     return CPMAC_ERR_NOERR;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 

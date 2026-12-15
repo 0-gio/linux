@@ -12,7 +12,6 @@
 
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/nf_conntrack_tuple_common.h>
-#include <linux/list_nulls.h>
 
 /* A `tuple' is a structure containing the information to uniquely
   identify a connection.  ie. if two packets have the same tuple, they
@@ -49,12 +48,6 @@ union nf_conntrack_man_proto
 	struct {
 		__be16 key;	/* GRE key is 32bit, PPtP only uses 16bit */
 	} gre;
-
-	struct {
-		__be16 spi;
-	} esp;
-
-
 };
 
 /* The manipulable part of the tuple. */
@@ -96,12 +89,6 @@ struct nf_conntrack_tuple
 			struct {
 				__be16 key;
 			} gre;
-		
-			struct {
-				__be16 spi;
-			} esp;
-
-
 		} u;
 
 		/* The protocol. */
@@ -125,20 +112,20 @@ struct nf_conntrack_tuple_mask
 static inline void nf_ct_dump_tuple_ip(const struct nf_conntrack_tuple *t)
 {
 #ifdef DEBUG
-	printk("tuple %p: %u %pI4:%hu -> %pI4:%hu\n",
+	printk("tuple %p: %u " NIPQUAD_FMT ":%hu -> " NIPQUAD_FMT ":%hu\n",
 	       t, t->dst.protonum,
-	       &t->src.u3.ip, ntohs(t->src.u.all),
-	       &t->dst.u3.ip, ntohs(t->dst.u.all));
+	       NIPQUAD(t->src.u3.ip), ntohs(t->src.u.all),
+	       NIPQUAD(t->dst.u3.ip), ntohs(t->dst.u.all));
 #endif
 }
 
 static inline void nf_ct_dump_tuple_ipv6(const struct nf_conntrack_tuple *t)
 {
 #ifdef DEBUG
-	printk("tuple %p: %u %pI6 %hu -> %pI6 %hu\n",
+	printk("tuple %p: %u " NIP6_FMT " %hu -> " NIP6_FMT " %hu\n",
 	       t, t->dst.protonum,
-	       t->src.u3.all, ntohs(t->src.u.all),
-	       t->dst.u3.all, ntohs(t->dst.u.all));
+	       NIP6(*(struct in6_addr *)t->src.u3.all), ntohs(t->src.u.all),
+	       NIP6(*(struct in6_addr *)t->dst.u3.all), ntohs(t->dst.u.all));
 #endif
 }
 
@@ -159,8 +146,9 @@ static inline void nf_ct_dump_tuple(const struct nf_conntrack_tuple *t)
 	((enum ip_conntrack_dir)(h)->tuple.dst.dir)
 
 /* Connections have two entries in the hash table: one for each way */
-struct nf_conntrack_tuple_hash {
-	struct hlist_nulls_node hnnode;
+struct nf_conntrack_tuple_hash
+{
+	struct hlist_node hnode;
 	struct nf_conntrack_tuple tuple;
 };
 

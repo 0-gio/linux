@@ -21,6 +21,9 @@
 *******************************************************************************/
 
 
+
+
+
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -60,7 +63,7 @@
 
 #define IFX_MTD_NOR_VER_MAJOR      1
 #define IFX_MTD_NOR_VER_MID        0
-#define IFX_MTD_NOR_VER_MINOR      5
+#define IFX_MTD_NOR_VER_MINOR      4
 
 #define IFX_MTD_NOR_BANK_NAME      "ifx_nor" /* cmd line bank name should be the same */
 #define IFX_MTD_NOR_NAME_LEN       16

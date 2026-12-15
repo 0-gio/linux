@@ -320,10 +320,10 @@ static int ipw_chars_in_buffer(struct tty_struct *linux_tty)
 	struct ipw_tty *tty = linux_tty->driver_data;
 
 	if (!tty)
-		return 0;
+		return -ENODEV;
 
 	if (!tty->open_count)
-		return 0;
+		return -EINVAL;
 
 	return tty->tx_bytes_queued;
 }

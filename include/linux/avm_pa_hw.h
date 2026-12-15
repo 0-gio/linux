@@ -1,6 +1,6 @@
 /*
- *     Definitions for AVM packet acceleration needed for 
- *     hardware support
+ * Definitions for AVM packet acceleration needed for 
+ * hardware support
  *
  * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
  * All rights reserved.

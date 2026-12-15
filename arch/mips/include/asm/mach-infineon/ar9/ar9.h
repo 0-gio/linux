@@ -50,9 +50,7 @@
    the program to operate with any other programs), even if such holder or
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
-#define MACH_GROUP_IFX MACH_GROUP_AR9
-#define MACH_TYPE_IFX  MACH_AR9
-
+#define MACH_GROUP_IFX MACH_GROUP_AR9 
 
 /***********************************************************************/
 /*  Module      :  WDT register address and bits                       */
@@ -1320,7 +1318,7 @@ enum {
 /*
  *  Routine for Voice
  */
-extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+//extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
 
 
 #endif /* AR9_H */

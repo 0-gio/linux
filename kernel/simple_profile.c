@@ -152,19 +152,6 @@ EXPORT_SYMBOL(avm_simple_profiling_skb);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_simple_profiling_irq_onoff(unsigned int switch_on, unsigned int addr, unsigned int id) {
-#if defined(CONFIG_AVM_SIMPLE_PROFILING_IRQ_ON_OFF)
-    if(!(simple_profiling.mask & ((1 << avm_profile_data_type_irq_on) | (1 << avm_profile_data_type_irq_off))))
-            return;
-
-    avm_simple_profiling_log(switch_on ? avm_profile_data_type_irq_on : avm_profile_data_type_irq_off, addr, id);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING_IRQ_ON_OFF) ---*/
-}
-EXPORT_SYMBOL(avm_simple_profiling_irq_onoff);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 unsigned int avm_simple_profiling_current_pos;
 
 void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
@@ -368,7 +355,7 @@ void avm_simple_profiling_restart(void) {
         avm_simple_profiling_enable(profile_current_start_handle, profile_current_mask, NULL, NULL);
     }
     else {
-        printk("[%s] Push-Button for profiling ignored (not initialized)\n", __func__);
+        printk("[%s] Push-Button for profiling ignored (not initialized)\n");
     }
     return;
 }
@@ -421,4 +408,3 @@ int avm_simple_profiling_init(void) {
 
 module_init(avm_simple_profiling_init);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-

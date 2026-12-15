@@ -415,8 +415,6 @@ static int dtl1_hci_send_frame(struct sk_buff *skb)
 		hdev->stat.sco_tx++;
 		nsh.type = 0x83;
 		break;
-	default:
-		return -EILSEQ;
 	};
 
 	nsh.zero = 0;
@@ -618,7 +616,7 @@ static int dtl1_config(struct pcmcia_device *link)
 
 	/* Look for a generic full-sized window */
 	link->io.NumPorts1 = 8;
-	if (pcmcia_loop_config(link, dtl1_confcheck, NULL) < 0)
+	if (!pcmcia_loop_config(link, dtl1_confcheck, NULL))
 		goto failed;
 
 	i = pcmcia_request_irq(link, &link->irq);

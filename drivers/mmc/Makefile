@@ -10,6 +10,4 @@ obj-$(CONFIG_MMC)		+= core/
 obj-$(CONFIG_MMC)		+= card/
 obj-$(CONFIG_MMC)		+= host/
 
-ifeq ($(CONFIG_LANTIQ),y)
--include $(srctree)/drivers/mmc/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)
+include $(TOPDIR)//drivers/mmc/Makefile.ifx

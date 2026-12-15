@@ -33,11 +33,7 @@
 #include <linux/interrupt.h>
 #include <linux/sched.h>
 #include <linux/completion.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
-#else
-#include <asm/semaphore.h>
-#endif
 #include <common_routines.h>
 #include <ifx_ssc.h>
 
@@ -305,22 +301,6 @@ typedef struct ssc_device {
 typedef TAILQ_HEAD( ,ssc_device) ssc_devq_t;
 
 typedef TAILQ_HEAD(, IFX_SSC_QUEUE) ssc_dataq_t;
-
-/* Structure for transmit word */
-typedef union ifx_ssc_txd {
-    struct {
-        u8 byte[4];
-    }txd_byte;
-    u32 txd_word;
-}ifx_ssc_txd_t;
-
-/* Structure for receive word */
-typedef union ifx_ssc_rxd {
-    struct {
-        unsigned char byte[4];
-    }rxd_byte;
-    unsigned int rxd_word;
-}ifx_ssc_rxd_t;
 
 /*!
   \brief SSC Hardware logical port

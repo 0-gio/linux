@@ -1,6 +1,6 @@
 config IFX_SPI
 	tristate "IFX SPI/SSC driver"
-	depends on SPI_MASTER && (AMAZON_SE || DANUBE || AR9 || VR9 || AR10)
+	depends on SPI_MASTER && (AMAZON_SE || DANUBE || AR9 || VR9)
 	default n
 
 config IFX_SPI_DEBUG
@@ -34,7 +34,7 @@ config IFX_SPI_AT45_FLASH
 
 config IFX_USIF_SPI
 	tristate "IFX USIF SPI driver"
-	depends on SPI_MASTER && (VR9 || AR10)
+	depends on SPI_MASTER && VR9
 	default n
 
 config IFX_USIF_SPI_DEBUG

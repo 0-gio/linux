@@ -3,6 +3,7 @@
 #include <linux/init.h>
 #include <asm/prom.h>
 
+/*--- #define DEBUG_IFX_DCDC(x) ---*/ 
 #define DEBUG_IFX_DCDC(x)   prom_printf(x)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -10,7 +11,7 @@ extern void prom_printf(const char * fmt, ...);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int __init final_setup_dcdc(void) {
+void final_setup_dcdc(void) {
     DEBUG_IFX_DCDC("[final_setup_dcdc] start\n");
     /*--- 1.  Set DUTY_MAX_SAT=90 and  DUTY_MIN_SAT= 70 ---*/
     *((volatile unsigned char *)0xBF106A17) = 0x5A;
@@ -42,18 +43,18 @@ static int __init final_setup_dcdc(void) {
     *((volatile unsigned char *)0xBf106a05) = 0x1B;
     DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a05) = 0x1B;\n");
 
-    *((volatile unsigned char *)0xBf106a15) = 0x8b; 
-    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a15) = 0x8b;\n");
+    *((volatile unsigned char *)0xBf106a06) = 0x52;
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a06) = 0x52;\n");
+
+    *((volatile unsigned char *)0xBf106a15) = 0x44;
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a15) = 0x44;\n");
 
     /*--- 4.  Set DUTY_MAX_SAT=128 and DUTY_MIN_SAT=40 ---*/	
     *((volatile unsigned char *)0xBf106a17) = 0x80;
-    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a17) = 0x80;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a17) = 0xC6;\n");
 
     *((volatile unsigned char *)0xBf106a18) = 0x28;
-    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a18) = 0x28;\n");
-
-    *((volatile unsigned char *)0xBf106a06) = 0x52;
-    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a06) = 0x52;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a18) = 0x3C;\n");
 
     /*--- 5.  Set FREEZE_PID=0 ---*/	
     *((volatile unsigned char *)0xBF106A11) = 0x03;
@@ -85,8 +86,6 @@ static int __init final_setup_dcdc(void) {
         prom_printf("[adjust core voltage done] done\n");
     }
 #endif
-
-    return 0;
 }
 
 core_initcall(final_setup_dcdc);

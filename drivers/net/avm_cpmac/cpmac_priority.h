@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPMAC_PRIORITY_H
 #define _CPMAC_PRIORITY_H
 
@@ -28,8 +27,6 @@ enum cpmac_enum_prio_queues {
     CPPHY_PRIO_QUEUES
 };
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
-#if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN)
 typedef union BUFFER {
     volatile unsigned int Dword;
     volatile struct _BUFF_PARAM {
@@ -60,42 +57,49 @@ typedef union PACKET_TAGS {
         volatile unsigned int port        :6;
     } Bits;
 } PACKET_TAGS;
-#endif /*--- #if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN) ---*/
 
 /* TODO Unite rcb and tcb? */
 typedef struct {
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
     volatile unsigned int   HNext;
     volatile unsigned int   BufPtr;
     volatile unsigned int   Off_BLen;
     volatile unsigned int   mode;
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
     volatile void          *NextPacket;
     volatile PACKET_TAGS    Tags;
     volatile PACKET         Packet;
     volatile unsigned int   pData;
     volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+    /* Nothing needed yet */
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   error "No rcb definition available!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     volatile void           *Next;
     volatile struct sk_buff *skb;
     volatile void           *KMallocPtr;
 } cpphy_rcb_t;
 
 typedef struct {
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
     volatile unsigned int HNext;
     volatile unsigned int BufPtr;
     volatile unsigned int Off_BLen;
     volatile unsigned int mode;
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
     volatile void          *NextPacket;
     volatile PACKET_TAGS    Tags;
     volatile PACKET         Packet;
     volatile unsigned int   pData;
 	volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+    /* Nothing needed yet */
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   error "No tcb definition available!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     volatile struct sk_buff *skb;
     volatile void           *Next;
     volatile void           *KMallocPtr;
@@ -103,7 +107,7 @@ typedef struct {
 } cpphy_tcb_t;
 
 typedef struct {
-    volatile unsigned int  Free;
+    atomic_t               Free;
     atomic_t               DMAFree;
     spinlock_t             lock;
              unsigned int  MaxSize;
@@ -117,10 +121,10 @@ typedef struct {
 } cpphy_tcb_queue_t;
 
 typedef struct {
-  unsigned int NumberOfPrioQueues;
-  cpphy_tcb_queue_t q[CPPHY_PRIO_QUEUES];
+    unsigned int      NumberOfPrioQueues;
+    atomic_t          SummedFree;
+    cpphy_tcb_queue_t q[CPPHY_PRIO_QUEUES];
 } cpphy_tcb_prio_queues_t;
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 
 #endif /*--- #ifndef _CPMAC_PRIORITY_H ---*/
 

@@ -28,7 +28,6 @@
 #include <linux/kallsyms.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
-#include <asm/prom.h>
 
 #include <ifx_regs.h>
 #include <ifx_types.h>
@@ -37,7 +36,6 @@
 #include <ifx_gpio.h>
 #include <ifx_ledc.h>
 #include <ifx_led.h>
-#include <ifx_si.h>
 
 
 struct ifx_si_eiu_config g_si_eiu_config = {
@@ -49,509 +47,126 @@ struct ifx_si_eiu_config g_si_eiu_config = {
     .active_high    = 0,
 };
 
+//  GPIO PIN to Module Mapping and default PIN configuration
+struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
+    /*
+     *  ASC0 (not used in refernce board, pin-9 is assigned to GPHY)
+     */
+//    {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0,  9), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+//    {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0, 10), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
+//    {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
+//    {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 
-#define MAX_DEFINED_GPIOS   40   /*--- XXX bei Bedarf erweitern ---*/
-#define FIRST_HWREV         161  /*--- Erstes AR9-Produkt ---*/
-#define LAST_HWREV          200  /*--- XXX bei Bedarf erweitern ---*/
-#define HWREV_COUNT         (LAST_HWREV - FIRST_HWREV + 2) 
-#define HWREV_INDEX(HWREV)  (HWREV - FIRST_HWREV + 1)
+    /*
+     *  SSC (SPI)
+     */
+    {IFX_GPIO_MODULE_SSC, IFX_GPIO_PIN_ID(1, 0), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
+    {IFX_GPIO_MODULE_SSC, IFX_GPIO_PIN_ID(1, 1), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    {IFX_GPIO_MODULE_SSC, IFX_GPIO_PIN_ID(1, 2), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 
+    {IFX_GPIO_MODULE_SPI_FLASH, IFX_GPIO_PIN_ID(0, 10), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+
+#ifdef CONFIG_IFX_LEDC
+    /*
+     *  IFX LED Controller
+     */
+    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+#else /*--- #ifdef CONFIG_IFX_LEDC ---*/
 /*------------------------------------------------------------------------------------------*\
- * GPIO PIN to Module Mapping and default PIN configuration for each Hardware
- * module_id of last item in each config must be IFX_GPIO_PIN_AVAILABLE
+    LED GPIO: 2,3 - 2,5 - 2,6 - 2,12 - 2,13 - 2,15  (alle aktive low)
+    Taster:   0,1 WLAN (aktive low) - 0,2 DECT (aktive low)
 \*------------------------------------------------------------------------------------------*/
-struct ifx_gpio_ioctl_pin_config hw_gpio_configs[HWREV_COUNT][MAX_DEFINED_GPIOS] = {
+    /* TEST PIN */
+    /*--- {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(0, 3),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET }, ---*/
+    /* LEDs */
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 3),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 5),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 6),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 15), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(2, 13), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_IFX_LEDC ---*/
 
-  /*------------------------------------------------------------------------------------------*\
-   * DEFAULT GPIO CONFIG
-  \*------------------------------------------------------------------------------------------*/
-    [0] = {
-            /*------------------------------------------------------------------------------------------*\
-              LEDs (alle aktive low)
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_led_power",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_internet",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 15),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_dect",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_wlan",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 5),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_info",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 3),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_info_red",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 13),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
+    /* Taster (WLAN & DECT) */
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(0, 1),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
+    {IFX_GPIO_MODULE_LED,  IFX_GPIO_PIN_ID(0, 2),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
+    /* EXT0 */
+    /*--- {IFX_GPIO_MODULE_EXIN,  IFX_GPIO_PIN_ID(1, 13), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET }, ---*/
+    /*--- {IFX_GPIO_MODULE_EXIN,  IFX_GPIO_PIN_ID(2, 4),  IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET }, ---*/
 
-        {
-            .name      = "gpio_button_dect",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(0, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET
-        },
-        {
-            .name      = "gpio_button_wlan",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(0, 1),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR 
-        },
+    /*
+     *  External Phy
+     */
+    // Use interrupt
+    {IFX_GPIO_MODULE_EXTPHY_INT, IFX_GPIO_PIN_ID(2, 7), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET },
+    // Use MDIO
+    {IFX_GPIO_MODULE_EXTPHY_MDIO, IFX_GPIO_PIN_ID(2, 10), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET },
+    {IFX_GPIO_MODULE_EXTPHY_MDIO, IFX_GPIO_PIN_ID(2, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET },
+    // Phy Reset
+    {IFX_GPIO_MODULE_EXTPHY_RESET, IFX_GPIO_PIN_ID(2, 2), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET },
+    {IFX_GPIO_MODULE_EXTPHY_RESET, IFX_GPIO_PIN_ID(2, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET },
+    // Use internal 25MHz clock
+    /*--- {IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK, IFX_GPIO_PIN_ID(0, 3), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET }, ---*/
+    // no 25MHz clock output on GPIO3
+    {IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK, IFX_GPIO_PIN_ID(0, 3), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET },
 
-        {
-            .name      = "gpio_dect_page_button",
-            .module_id = IFX_GPIO_MODULE_PAGE,
-            .pin       = IFX_GPIO_PIN_ID(2,6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
+    /*
+     *  TAPI - FXO
+     */
+    //  FXO rstQ
+    {IFX_GPIO_MODULE_TAPI_FXO, IFX_GPIO_PIN_ID(0, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET},
+    //  FXO CSQ
+    {IFX_GPIO_MODULE_TAPI_FXO, IFX_GPIO_PIN_ID(3, 2), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET},
 
-            /*--------------------------------------------------------------------------------*\
-              AVM DECT RESET  
-            \*--------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_avm_dect_reset",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(3, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-            /*--------------------------------------------------------------------------------*\
-              AVM DECT UART  
-            \*--------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_uart_rx",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(0, 11),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
-        {
-            .name      = "gpio_uart_tx",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(0, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
+    /*
+     *  EXIN5 - reserved by ICU driver when IRQ is requested, it will be reserved by FXO
+     */
+    //{IFX_GPIO_MODULE_EXIN, IFX_GPIO_PIN_ID(2, 14), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET},
 
+    /*
+     *  PAGE BUTTON DRIVER for DECT
+     */
+    {IFX_GPIO_MODULE_PAGE, IFX_GPIO_PIN_ID(2, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
 
-            /*--------------------------------------------------------------------------------*\
-              AVM PCMBUS
-            \*--------------------------------------------------------------------------------*/
-            
-        {
-            .name      = "gpio_tdm_fsc", // used as INPUT by default (FSC Slave)
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(0, 0),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET
-        },
-        {
-            .name      = "gpio_tdm_do",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(1, 9),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_tdm_di",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(2, 9),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET 
-        },
-        {
-            .name      = "gpio_tdm_dcl", // used as INPUT by default (DCL Slave)
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(2, 8),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET 
-        },
-        {
-            .name      = "gpio_spi_cs2",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(1, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR 
-        },
+    /*
+     * AVM DECT RESET  
+     */
+    {IFX_GPIO_MODULE_PIGLET, IFX_GPIO_PIN_ID(3, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    /*
+     * AVM DECT UART  
+     */
+    {IFX_GPIO_MODULE_PIGLET, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
+    {IFX_GPIO_MODULE_PIGLET, IFX_GPIO_PIN_ID(0, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    /*
+     *  AVM PCMBUS
+     */
+    //  TDM/FSC - used as INPUT by default (FSC Slave)
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(0, 0), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET},
+    //  TDM/DO
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(1, 9), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    //  TDM/DI
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(2, 9), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET },
+    //  TDM/DCL - used as INPUT by default (DCL Slave)
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(2, 8), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET },
+    // SPI_CS2
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(1, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
+    // ZERBERUS (EXIIN5)
+    {IFX_GPIO_MODULE_PCMLINK, IFX_GPIO_PIN_ID(0, 9), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET },
 
-        {
-            .name      = "gpio_spi_cs4",
-            .module_id = IFX_GPIO_MODULE_SPI_FLASH,
-            .pin       = IFX_GPIO_PIN_ID(0, 10),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_spi_din",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 0),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
-        {
-            .name      = "gpio_spi_dout",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 1),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_spi_clk",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
+    /*
+     *  USB
+     */
+#if defined(CONFIG_USB_HOST_IFX) || defined(CONFIG_USB_HOST_IFX_MODULE)
+    {IFX_GPIO_MODULE_USB, IFX_GPIO_USB_VBUS1, IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    {IFX_GPIO_MODULE_USB, IFX_GPIO_USB_VBUS2, IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+#endif
 
-        {
-            .name      = "gpio_tapi_fxo_rstq",
-            .module_id = IFX_GPIO_MODULE_TAPI_FXO,
-            .pin       = IFX_GPIO_PIN_ID(0, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET
-        },
-        {
-            .name      = "gpio_tapi_fxo_csq",
-            .module_id = IFX_GPIO_MODULE_TAPI_FXO,
-            .pin       = IFX_GPIO_PIN_ID(3, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-
-            /*------------------------------------------------------------------------------------------*\
-              USB:
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_usb_pwr_en_0",
-            .module_id = IFX_GPIO_MODULE_USB,
-            .pin       = IFX_GPIO_USB_VBUS1,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_usb_pwr_en_1",
-            .module_id = IFX_GPIO_MODULE_USB,
-            .pin       = IFX_GPIO_USB_VBUS2,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-            /*------------------------------------------------------------------------------------------*\
-              Ethernet + WLAN:
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_extphy_25mhz_clk",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
-            .pin       = IFX_GPIO_PIN_ID(0, 3),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_int",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_INT, 
-            .pin       = IFX_GPIO_PIN_ID(2, 7), 
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET
-        },
-        {
-            .name      = "gpio_extphy_mdio",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_MDIO,
-            .pin       = IFX_GPIO_PIN_ID(2, 10),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN|IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR|IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_mdc",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_MDIO,
-            .pin       = IFX_GPIO_PIN_ID(2, 11),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR|IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_reset_0",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_RESET,
-            .pin       = IFX_GPIO_PIN_ID(2, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_reset_1",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_RESET,
-            .pin       = IFX_GPIO_PIN_ID(2, 4),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-        //  module_id of last item must be IFX_GPIO_PIN_AVAILABLE
-        { .module_id = IFX_GPIO_PIN_AVAILABLE }
-    }, /*--- DEFAULT GPIO CONFIG ---*/
-
-
-  /*------------------------------------------------------------------------------------------*\
-  \*------------------------------------------------------------------------------------------*/
-    [1 ... (HWREV_COUNT-1)] = {
-        { .module_id = IFX_GPIO_PIN_AVAILABLE }
-    },
-    
-
-  /*------------------------------------------------------------------------------------------*\
-   * GPIO CONFIG 7312
-   * => Change in gpio_extphy_25mhz_clk
-  \*------------------------------------------------------------------------------------------*/
-    [HWREV_INDEX(189)] = {
-
-            /*------------------------------------------------------------------------------------------*\
-              LEDs (alle aktive low)
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_led_power",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_internet",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 15),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_dect",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_wlan",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 5),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_info",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 3),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-        {
-            .name      = "gpio_led_info_red",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(2, 13),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-
-        {
-            .name      = "gpio_button_wlan",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(0, 1),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR 
-        },
-        {
-            .name      = "gpio_button_dect",
-            .module_id = IFX_GPIO_MODULE_LED,
-            .pin       = IFX_GPIO_PIN_ID(0, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET
-        },
-
-        {
-            .name      = "gpio_dect_page_button",
-            .module_id = IFX_GPIO_MODULE_PAGE,
-            .pin       = IFX_GPIO_PIN_ID(2,6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
-
-            /*--------------------------------------------------------------------------------*\
-              AVM DECT RESET  
-            \*--------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_avm_dect_reset",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(3, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-            /*--------------------------------------------------------------------------------*\
-              AVM DECT UART  
-            \*--------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_uart_rx",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(0, 11),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
-        {
-            .name      = "gpio_uart_tx",
-            .module_id = IFX_GPIO_MODULE_PIGLET,
-            .pin       = IFX_GPIO_PIN_ID(0, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-
-            /*--------------------------------------------------------------------------------*\
-              AVM PCMBUS
-            \*--------------------------------------------------------------------------------*/
-            
-        {
-            .name      = "gpio_tdm_fsc", // used as INPUT by default (FSC Slave)
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(0, 0),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET
-        },
-        {
-            .name      = "gpio_tdm_do",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(1, 9),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_tdm_di",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(2, 9),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET 
-        },
-        {
-            .name      = "gpio_tdm_dcl", // used as INPUT by default (DCL Slave)
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(2, 8),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET 
-        },
-        {
-            .name      = "gpio_spi_cs2",
-            .module_id = IFX_GPIO_MODULE_PCMLINK,
-            .pin       = IFX_GPIO_PIN_ID(1, 6),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR 
-        },
-
-        {
-            .name      = "gpio_spi_cs4",
-            .module_id = IFX_GPIO_MODULE_SPI_FLASH,
-            .pin       = IFX_GPIO_PIN_ID(0, 10),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_spi_din",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 0),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
-        },
-        {
-            .name      = "gpio_spi_dout",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 1),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_spi_clk",
-            .module_id = IFX_GPIO_MODULE_SSC,
-            .pin       = IFX_GPIO_PIN_ID(1, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-        {
-            .name      = "gpio_tapi_fxo_rstq",
-            .module_id = IFX_GPIO_MODULE_TAPI_FXO,
-            .pin       = IFX_GPIO_PIN_ID(0, 12),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET
-        },
-        {
-            .name      = "gpio_tapi_fxo_csq",
-            .module_id = IFX_GPIO_MODULE_TAPI_FXO,
-            .pin       = IFX_GPIO_PIN_ID(3, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        },
-
-            /*------------------------------------------------------------------------------------------*\
-              USB:
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_usb_pwr_en_0",
-            .module_id = IFX_GPIO_MODULE_USB,
-            .pin       = IFX_GPIO_USB_VBUS1,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_usb_pwr_en_1",
-            .module_id = IFX_GPIO_MODULE_USB,
-            .pin       = IFX_GPIO_USB_VBUS2,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-            /*------------------------------------------------------------------------------------------*\
-              Ethernet + WLAN:
-            \*------------------------------------------------------------------------------------------*/
-        {
-            .name      = "gpio_extphy_25mhz_clk",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
-            .pin       = IFX_GPIO_PIN_ID(0, 3),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | 
-                         IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | 
-                         IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | 
-                         IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_int",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_INT, 
-            .pin       = IFX_GPIO_PIN_ID(2, 7), 
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET
-        },
-        {
-            .name      = "gpio_extphy_mdio",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_MDIO,
-            .pin       = IFX_GPIO_PIN_ID(2, 10),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN|IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR|IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_mdc",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_MDIO,
-            .pin       = IFX_GPIO_PIN_ID(2, 11),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET|IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR|IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_reset_0",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_RESET,
-            .pin       = IFX_GPIO_PIN_ID(2, 2),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-        {
-            .name      = "gpio_extphy_reset_1",
-            .module_id = IFX_GPIO_MODULE_EXTPHY_RESET,
-            .pin       = IFX_GPIO_PIN_ID(2, 4),
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
-        },
-
-        //  module_id of last item must be IFX_GPIO_PIN_AVAILABLE
-        { .module_id = IFX_GPIO_PIN_AVAILABLE }
-
-    } /*--- GPIO CONFIG 7312 ---*/
-
+    //  module_id of last item must be IFX_GPIO_PIN_AVAILABLE
+    {IFX_GPIO_PIN_AVAILABLE, 0, 0}
 };
-
-
-struct ifx_gpio_ioctl_pin_config *g_board_gpio_pin_map = hw_gpio_configs[0];
 EXPORT_SYMBOL(g_board_gpio_pin_map);
-
-void set_gpio_config(void) 
-{
-    unsigned int hwrev;
-    char *s, *p;
-    struct ifx_gpio_ioctl_pin_config *m = g_board_gpio_pin_map;
-
-    s = prom_getenv("HWRevision");
-    if (s) {
-		hwrev = simple_strtoul(s, &p, 10);
-	} else {
-	  printk("[%s] error: no HWRevision detected in environment variables\n",__FUNCTION__);
-	  BUG_ON(1);
-	}
-
-    if((hwrev <= LAST_HWREV) && hw_gpio_configs[HWREV_INDEX(hwrev)] && (hw_gpio_configs[HWREV_INDEX(hwrev)][0].module_id != IFX_GPIO_PIN_AVAILABLE)) {
-        g_board_gpio_pin_map = hw_gpio_configs[HWREV_INDEX(hwrev)];
-	  printk("[%s] Using specific gpio table for HW-Rev %d\n",__FUNCTION__, hwrev);
-    }
-    else {
-	  printk("[%s] Using default gpio table for HW-Rev %d\n",__FUNCTION__, hwrev);
-    }
-}
-
-
 
 struct ifx_ledc_config_param g_board_ledc_hw_config = {
     .operation_mask         = IFX_LEDC_CFG_OP_UPDATE_SOURCE | IFX_LEDC_CFG_OP_BLINK | IFX_LEDC_CFG_OP_UPDATE_CLOCK | IFX_LEDC_CFG_OP_STORE_MODE | IFX_LEDC_CFG_OP_SHIFT_CLOCK | IFX_LEDC_CFG_OP_DATA_OFFSET | IFX_LEDC_CFG_OP_NUMBER_OF_LED | IFX_LEDC_CFG_OP_DATA | IFX_LEDC_CFG_OP_MIPS0_ACCESS | IFX_LEDC_CFG_OP_DATA_CLOCK_EDGE,
