@@ -1,0 +1,13 @@
+--- # YAML format
+reference: '$File: //depot/CommEngine/release/REL_504L04A/patch.version $'
+version: '5'
+release: '04'
+extraversion: '04p3'
+
+platforms_in_use:
+# one row per platform starting with hiphen+space e.g. - 63138
+- to fill
+
+patches:
+# one row per patch starting with hiphen+space e.g.:
+- {csp: CSxx, ref: RNxx, chg: CLxx} # Mandatory Comment

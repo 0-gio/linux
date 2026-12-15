@@ -1,18 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Spanning tree protocol; timer-related code
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
- */
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright © [2011], Intel Corporation.
- */
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright © [2011], Intel Corporation.
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/kernel.h>

@@ -320,6 +320,8 @@ enum _tffs_id {
 	FLASH_FS_SWFEATURES	       = 0x01CC,
 	FLASH_FS_LINUX_FS_STATUS       = 0x01CD,
 	FLASH_FS_COMPANION_KERNEL_ARGS = 0x01CE,
+	FLASH_FS_DTBSUFFIX             = 0x01CF,
+	FLASH_FS_MESHSET_ID	       = 0x01D0,
 
 	FLASH_FS_URLADER_VERSION = 0x01FD,
 	FLASH_FS_TABLE_VERSION   = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -475,7 +477,7 @@ struct _TFFS_Name_Table {
 	/*--- !!! alphabetisch sortiert -> !!! ---*/					\
 	{										\
 		/*--- neuer Versionseintrag ---*/					\
-		{ FLASH_FS_TABLE_VERSION,		"@O"			},	\
+		{ FLASH_FS_TABLE_VERSION,		"@Q"			},	\
 											\
 		/*--- grosser erster Buchstaben ---*/	\
 		{ FLASH_FS_AUTO_MDIX,			"AutoMDIX"		},	\
@@ -498,6 +500,7 @@ struct _TFFS_Name_Table {
 		{ FLASH_FS_COUNTRY,			"country"		},	\
 		{ FLASH_FS_CPUFREQUENCY,		"cpufrequency"		},	\
 		{ FLASH_FS_CRASH,			"crash"			},	\
+		{ FLASH_FS_DTBSUFFIX,			"dtbsuffix"		},	\
 		/* { FLASH_FS_ETHADDR,		"ethaddr"			}, */	\
 		{ FLASH_FS_FIRSTFREEADDRESS,		"firstfreeaddress"	},	\
 		{ FLASH_FS_FIRMWARE_INFO,		"firmware_info"		},	\
@@ -520,6 +523,7 @@ struct _TFFS_Name_Table {
 		{ FLASH_FS_MAC_WLAN3,			"macwlan3"		},	\
 		{ FLASH_FS_MAC_DSL,			"macdsl"		},	\
 		{ FLASH_FS_MEMSIZE,			"memsize"		},	\
+		{ FLASH_FS_MESHSET_ID,			"mesh_id"		},	\
 		{ FLASH_FS_MODETTY0,			"modetty0"		},	\
 		{ FLASH_FS_MODETTY1,			"modetty1"		},	\
 		/* { FLASH_FS_MODULATION,		"modulation"		}, */	\

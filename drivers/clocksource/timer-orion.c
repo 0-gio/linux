@@ -114,6 +114,12 @@ static irqreturn_t orion_clkevt_irq_handler(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+static struct irqaction orion_clkevt_irq = {
+	.name		= "orion_event",
+	.flags		= IRQF_TIMER,
+	.handler	= orion_clkevt_irq_handler,
+};
+
 static int __init orion_timer_init(struct device_node *np)
 {
 	unsigned long rate;
@@ -123,13 +129,13 @@ static int __init orion_timer_init(struct device_node *np)
 	/* timer registers are shared with watchdog timer */
 	timer_base = of_iomap(np, 0);
 	if (!timer_base) {
-		pr_err("%pOFn: unable to map resource\n", np);
+		pr_err("%s: unable to map resource\n", np->name);
 		return -ENXIO;
 	}
 
 	clk = of_clk_get(np, 0);
 	if (IS_ERR(clk)) {
-		pr_err("%pOFn: unable to get clk\n", np);
+		pr_err("%s: unable to get clk\n", np->name);
 		return PTR_ERR(clk);
 	}
 
@@ -142,9 +148,8 @@ static int __init orion_timer_init(struct device_node *np)
 	/* we are only interested in timer1 irq */
 	irq = irq_of_parse_and_map(np, 1);
 	if (irq <= 0) {
-		pr_err("%pOFn: unable to parse timer1 irq\n", np);
-		ret = -EINVAL;
-		goto out_unprep_clk;
+		pr_err("%s: unable to parse timer1 irq\n", np->name);
+		return -EINVAL;
 	}
 
 	rate = clk_get_rate(clk);
@@ -161,17 +166,16 @@ static int __init orion_timer_init(struct device_node *np)
 				    clocksource_mmio_readl_down);
 	if (ret) {
 		pr_err("Failed to initialize mmio timer\n");
-		goto out_unprep_clk;
+		return ret;
 	}
 
 	sched_clock_register(orion_read_sched_clock, 32, rate);
 
 	/* setup timer1 as clockevent timer */
-	ret = request_irq(irq, orion_clkevt_irq_handler, IRQF_TIMER,
-			  "orion_event", NULL);
+	ret = setup_irq(irq, &orion_clkevt_irq);
 	if (ret) {
-		pr_err("%pOFn: unable to setup irq\n", np);
-		goto out_unprep_clk;
+		pr_err("%s: unable to setup irq\n", np->name);
+		return ret;
 	}
 
 	ticks_per_jiffy = (clk_get_rate(clk) + HZ/2) / HZ;
@@ -184,9 +188,5 @@ static int __init orion_timer_init(struct device_node *np)
 	orion_delay_timer_init(rate);
 
 	return 0;
-
-out_unprep_clk:
-	clk_disable_unprepare(clk);
-	return ret;
 }
 TIMER_OF_DECLARE(orion_timer, "marvell,orion-timer", orion_timer_init);

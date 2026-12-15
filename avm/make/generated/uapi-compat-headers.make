@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 
 genhdr-y += $(strip \
 	$(patsubst include/generated/uapi/linux/%,%,\

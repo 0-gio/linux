@@ -9,7 +9,8 @@
 #define WDT_DEFAULT_TIME 5
 #elif defined(CONFIG_MACH_PUMA7) ||              \
 	defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) ||               \
-	defined(CONFIG_BCM963178) || defined(CONFIG_ARCH_AVALANCHE)
+	defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) ||               \
+	defined(CONFIG_BCM96766) || defined(CONFIG_ARCH_AVALANCHE)
 #define WDT_DEFAULT_TIME 10
 #else
 #define WDT_DEFAULT_TIME 20

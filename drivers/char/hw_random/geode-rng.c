@@ -58,8 +58,7 @@ struct amd_geode_priv {
 
 static int geode_rng_data_read(struct hwrng *rng, u32 *data)
 {
-	struct amd_geode_priv *priv = (struct amd_geode_priv *)rng->priv;
-	void __iomem *mem = priv->membase;
+	void __iomem *mem = (void __iomem *)rng->priv;
 
 	*data = readl(mem + GEODE_RNG_DATA_REG);
 
@@ -68,8 +67,7 @@ static int geode_rng_data_read(struct hwrng *rng, u32 *data)
 
 static int geode_rng_data_present(struct hwrng *rng, int wait)
 {
-	struct amd_geode_priv *priv = (struct amd_geode_priv *)rng->priv;
-	void __iomem *mem = priv->membase;
+	void __iomem *mem = (void __iomem *)rng->priv;
 	int data, i;
 
 	for (i = 0; i < 20; i++) {
@@ -89,7 +87,7 @@ static struct hwrng geode_rng = {
 };
 
 
-static int __init geode_rng_init(void)
+static int __init mod_init(void)
 {
 	int err = -ENODEV;
 	struct pci_dev *pdev = NULL;
@@ -143,7 +141,7 @@ put_dev:
 	return err;
 }
 
-static void __exit geode_rng_exit(void)
+static void __exit mod_exit(void)
 {
 	struct amd_geode_priv *priv;
 
@@ -154,8 +152,8 @@ static void __exit geode_rng_exit(void)
 	kfree(priv);
 }
 
-module_init(geode_rng_init);
-module_exit(geode_rng_exit);
+module_init(mod_init);
+module_exit(mod_exit);
 
 MODULE_DESCRIPTION("H/W RNG driver for AMD Geode LX CPUs");
 MODULE_LICENSE("GPL");

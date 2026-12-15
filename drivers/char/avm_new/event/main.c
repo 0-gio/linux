@@ -593,59 +593,13 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 	DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
 	if (I) { /*--- wenn ein event item vorhanden ---*/
 		/**
-		 * geschuetztes manipulieren der Liste (erstes Element endfernen)
+		 * geschuetztes manipulieren der Liste (erstes Element entfernen)
 		 */
 		spin_lock_irqsave(&avm_event_lock, flags);
 		open_data->item = I->next; /*--- das naechste Element ---*/
 		spin_unlock_irqrestore(&avm_event_lock, flags);
 		/*--- avm_event_free_data(I->data); ---*/
 		avm_event_free_item(I);
-	}
-	/**
-	 */
-	{
-		int count = 0;
-		unsigned char iii[64];
-
-		memset(iii, 0, sizeof(iii));
-		I = (struct _avm_event_item *)open_data->item;
-		while (I) {
-			if (I->data) {
-				struct _avm_event_header *event_header;
-
-				event_header = (struct _avm_event_header
-							*)(I->data->data);
-				iii[event_header->id]++;
-			}
-			I = (struct _avm_event_item *)I->next;
-			count++;
-		}
-		DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
-		for (count = 0; count < 64; count++) {
-			if (iii[count]) { /*--- BUG FIX, Events ---*/
-#if 0
-				if (iii[count] > 20) {
-					struct _avm_event_item *II = (struct _avm_event_item *)open_data->item;
-					int i;
-
-					for (i = 0; i < 15; i++) {
-						spin_lock_irqsave(&avm_event_lock, flags);
-						open_data->item = II->next; /*--- das naechste Element ---*/
-						spin_unlock_irqrestore(&avm_event_lock, flags);
-						avm_event_free_item(II);
-					}
-					pr_err("WARNING: id: %d: %d events pending, 15 event dropped\n",
-					       count, iii[count]);
-					iii[count] -= 15;
-				} else {
-#endif
-				DBG_INFO("\tid: %d: %d events\n", count,
-					 iii[count]);
-#if 0
-				}
-#endif
-			}
-		}
 	}
 	open_data->receive_count++;
 }

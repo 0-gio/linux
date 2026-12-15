@@ -5,7 +5,7 @@
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 37
+#define LED_EVENT_SUBVERSION 39
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -348,7 +348,11 @@ enum _led_event {
 	event_zigbee_inaktiv = 481,
 	event_zigbee_error = 482,
 	event_lte_type_5g = 483,
-	LastEvent = 484
+        event_network_autodetect_start = 484,
+        event_network_autodetect_done = 485,
+        event_outdoor_mode_inactive = 486,
+        event_outdoor_mode_active = 487,
+	LastEvent = 488
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

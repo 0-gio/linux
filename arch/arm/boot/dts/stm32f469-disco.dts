@@ -60,8 +60,7 @@
 		stdout-path = "serial0:115200n8";
 	};
 
-	memory@0 {
-		device_type = "memory";
+	memory {
 		reg = <0x00000000 0x1000000>;
 	};
 
@@ -89,17 +88,17 @@
 
 	leds {
 		compatible = "gpio-leds";
-		led-green {
+		green {
 			gpios = <&gpiog 6 GPIO_ACTIVE_LOW>;
 			linux,default-trigger = "heartbeat";
 		};
-		led-orange {
+		orange {
 			gpios = <&gpiod 4 GPIO_ACTIVE_LOW>;
 		};
-		led-red {
+		red {
 			gpios = <&gpiod 5 GPIO_ACTIVE_LOW>;
 		};
-		led-blue {
+		blue {
 			gpios = <&gpiok 3 GPIO_ACTIVE_LOW>;
 		};
 	};
@@ -172,6 +171,7 @@
 };
 
 &ltdc {
+	dma-ranges;
 	status = "okay";
 
 	port {
@@ -216,7 +216,8 @@
 &sdio {
 	status = "okay";
 	vmmc-supply = <&mmc_vcard>;
-	cd-gpios = <&gpiog 2 GPIO_ACTIVE_LOW>;
+	cd-gpios = <&gpiog 2 GPIO_ACTIVE_HIGH>;
+	cd-inverted;
 	broken-cd;
 	pinctrl-names = "default", "opendrain";
 	pinctrl-0 = <&sdio_pins>;

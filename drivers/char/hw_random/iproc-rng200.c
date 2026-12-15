@@ -28,6 +28,7 @@
 #define RNG_CTRL_OFFSET					0x00
 #define RNG_CTRL_RNG_RBGEN_MASK				0x00001FFF
 #define RNG_CTRL_RNG_RBGEN_ENABLE			0x00000001
+#define RNG_CTRL_RNG_RBGEN_DISABLE			0x00000000
 
 #define RNG_SOFT_RESET_OFFSET				0x04
 #define RNG_SOFT_RESET					0x00000001
@@ -35,6 +36,11 @@
 #define RBG_SOFT_RESET_OFFSET				0x08
 #define RBG_SOFT_RESET					0x00000001
 
+#if defined(CONFIG_BCM_KF_HWRNG)
+#define RNG_REVID_OFFSET				0x14
+#define RNG_REVID_WRAPPER_REV_MASK			0x00FF0000
+#define RNG_REVID_REV_MASK				0x0000000F
+#endif
 #define RNG_INT_STATUS_OFFSET				0x18
 #define RNG_INT_STATUS_MASTER_FAIL_LOCKOUT_IRQ_MASK	0x80000000
 #define RNG_INT_STATUS_STARTUP_TRANSITIONS_MET_IRQ_MASK	0x00020000
@@ -53,24 +59,15 @@ struct iproc_rng200_dev {
 
 #define to_rng_priv(rng)	container_of(rng, struct iproc_rng200_dev, rng)
 
-static void iproc_rng200_enable_set(void __iomem *rng_base, bool enable)
-{
-	u32 val;
-
-	val = ioread32(rng_base + RNG_CTRL_OFFSET);
-	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
-
-	if (enable)
-		val |= RNG_CTRL_RNG_RBGEN_ENABLE;
-
-	iowrite32(val, rng_base + RNG_CTRL_OFFSET);
-}
-
 static void iproc_rng200_restart(void __iomem *rng_base)
 {
 	uint32_t val;
 
-	iproc_rng200_enable_set(rng_base, false);
+	/* Disable RBG */
+	val = ioread32(rng_base + RNG_CTRL_OFFSET);
+	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
+	val |= RNG_CTRL_RNG_RBGEN_DISABLE;
+	iowrite32(val, rng_base + RNG_CTRL_OFFSET);
 
 	/* Clear all interrupt status */
 	iowrite32(0xFFFFFFFFUL, rng_base + RNG_INT_STATUS_OFFSET);
@@ -92,7 +89,11 @@ static void iproc_rng200_restart(void __iomem *rng_base)
 	val &= ~RBG_SOFT_RESET;
 	iowrite32(val, rng_base + RBG_SOFT_RESET_OFFSET);
 
-	iproc_rng200_enable_set(rng_base, true);
+	/* Enable RBG */
+	val = ioread32(rng_base + RNG_CTRL_OFFSET);
+	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
+	val |= RNG_CTRL_RNG_RBGEN_ENABLE;
+	iowrite32(val, rng_base + RNG_CTRL_OFFSET);
 }
 
 static int iproc_rng200_read(struct hwrng *rng, void *buf, size_t max,
@@ -147,9 +148,12 @@ static int iproc_rng200_read(struct hwrng *rng, void *buf, size_t max,
 			if (!wait)
 				/* Cannot wait, return immediately */
 				return max - num_remaining;
-
+#if defined(CONFIG_BCM_KF_HWRNG)
+			udelay(20);
+#else			
 			/* Can wait, give others chance to run */
 			usleep_range(min(num_remaining * 10, 500U), 500);
+#endif			
 		}
 	}
 
@@ -159,8 +163,24 @@ static int iproc_rng200_read(struct hwrng *rng, void *buf, size_t max,
 static int iproc_rng200_init(struct hwrng *rng)
 {
 	struct iproc_rng200_dev *priv = to_rng_priv(rng);
+	uint32_t val;
 
-	iproc_rng200_enable_set(priv->base, true);
+#if defined(CONFIG_BCM_KF_HWRNG)
+	/* Check if we have revid populated */
+	val = ioread32(priv->base + RNG_REVID_OFFSET);
+	if (!(val & (RNG_REVID_WRAPPER_REV_MASK|RNG_REVID_REV_MASK)))
+		return -EFAULT;
+#endif
+	/* Setup RNG. */
+	val = ioread32(priv->base + RNG_CTRL_OFFSET);
+#if defined(CONFIG_BCM_KF_HWRNG)
+	/* Check if RNG CTRL is corrupted */
+	if ((val & RNG_CTRL_RNG_RBGEN_MASK) & ~RNG_CTRL_RNG_RBGEN_ENABLE)
+		return -EFAULT;
+#endif
+	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
+	val |= RNG_CTRL_RNG_RBGEN_ENABLE;
+	iowrite32(val, priv->base + RNG_CTRL_OFFSET);
 
 	return 0;
 }
@@ -168,13 +188,19 @@ static int iproc_rng200_init(struct hwrng *rng)
 static void iproc_rng200_cleanup(struct hwrng *rng)
 {
 	struct iproc_rng200_dev *priv = to_rng_priv(rng);
+	uint32_t val;
 
-	iproc_rng200_enable_set(priv->base, false);
+	/* Disable RNG hardware */
+	val = ioread32(priv->base + RNG_CTRL_OFFSET);
+	val &= ~RNG_CTRL_RNG_RBGEN_MASK;
+	val |= RNG_CTRL_RNG_RBGEN_DISABLE;
+	iowrite32(val, priv->base + RNG_CTRL_OFFSET);
 }
 
 static int iproc_rng200_probe(struct platform_device *pdev)
 {
 	struct iproc_rng200_dev *priv;
+	struct resource *res;
 	struct device *dev = &pdev->dev;
 	int ret;
 
@@ -183,19 +209,22 @@ static int iproc_rng200_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	/* Map peripheral */
-	priv->base = devm_platform_ioremap_resource(pdev, 0);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!res) {
+		dev_err(dev, "failed to get rng resources\n");
+		return -EINVAL;
+	}
+
+	priv->base = devm_ioremap_resource(dev, res);
 	if (IS_ERR(priv->base)) {
 		dev_err(dev, "failed to remap rng regs\n");
 		return PTR_ERR(priv->base);
 	}
 
-	dev_set_drvdata(dev, priv);
-
-	priv->rng.name = "iproc-rng200";
-	priv->rng.read = iproc_rng200_read;
-	priv->rng.init = iproc_rng200_init;
-	priv->rng.cleanup = iproc_rng200_cleanup;
-
+	priv->rng.name = "iproc-rng200",
+	priv->rng.read = iproc_rng200_read,
+	priv->rng.init = iproc_rng200_init,
+	priv->rng.cleanup = iproc_rng200_cleanup,
 	/* Register driver */
 	ret = devm_hwrng_register(dev, &priv->rng);
 	if (ret) {
@@ -208,31 +237,7 @@ static int iproc_rng200_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int __maybe_unused iproc_rng200_suspend(struct device *dev)
-{
-	struct iproc_rng200_dev *priv = dev_get_drvdata(dev);
-
-	iproc_rng200_cleanup(&priv->rng);
-
-	return 0;
-}
-
-static int __maybe_unused iproc_rng200_resume(struct device *dev)
-{
-	struct iproc_rng200_dev *priv =  dev_get_drvdata(dev);
-
-	iproc_rng200_init(&priv->rng);
-
-	return 0;
-}
-
-static const struct dev_pm_ops iproc_rng200_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(iproc_rng200_suspend, iproc_rng200_resume)
-};
-
 static const struct of_device_id iproc_rng200_of_match[] = {
-	{ .compatible = "brcm,bcm2711-rng200", },
-	{ .compatible = "brcm,bcm7211-rng200", },
 	{ .compatible = "brcm,bcm7278-rng200", },
 	{ .compatible = "brcm,iproc-rng200", },
 	{},
@@ -243,7 +248,6 @@ static struct platform_driver iproc_rng200_driver = {
 	.driver = {
 		.name		= "iproc-rng200",
 		.of_match_table = iproc_rng200_of_match,
-		.pm		= &iproc_rng200_pm_ops,
 	},
 	.probe		= iproc_rng200_probe,
 };

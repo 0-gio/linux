@@ -164,6 +164,69 @@ static void wd_timer_function(struct timer_list *t)
 }
 
 /**
+ * Mode-Umschaltung
+ */
+#define AVM_CHANGE_MODE(_mode)                                          \
+        do {                                                            \
+                asm volatile(                                           \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "isb                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "mrs    r0, cpsr                        \n"     \
+                        "bic    r0, r0, #0x1F                   \n"     \
+                        "orr    r0, r0, %[mode]                 \n"     \
+                        "bic    r0, r0, #0x1C0                  \n"     \
+                        "orr    r0, r0, #0xC0                   \n"     \
+                        "msr    cpsr_c, r0                      \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "isb                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        "nop                                    \n"     \
+                        :                                               \
+                        : [mode] "n"(_mode)                             \
+                        : "memory", "cc", "r0"                          \
+                );                                                      \
+        } while (0)
+
+/**
+ */
+static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
+{
+#if defined(CONFIG_AVM_FASTIRQ)
+	static char *priv_str;
+	static struct pt_regs *priv_regs;
+	static int priv_err;
+
+	priv_str = (char *)str;
+	priv_regs = regs;
+	priv_err = err;
+
+	dsb(0b1111);
+
+	barrier();
+
+	/* Mode-Umschaltung, um Memory-Classifier Auflösung zu ermöglichen. Im FIQ würden wir dabei abstürzen ... */
+	AVM_CHANGE_MODE(SVC_MODE);
+
+	barrier();
+
+	local_fiq_enable();
+#else
+#define priv_str str
+#define priv_regs regs
+#define priv_err err
+#endif
+	die(priv_str, priv_regs, priv_err);
+}
+
+/**
  * \brief: jede CPU per roundrobin triggern
  */
 unsigned int cancelled;
@@ -208,6 +271,7 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 	unsigned int cpu = raw_smp_processor_id();
 
+	console_verbose();
 	pr_err("[%s]\n", __func__);
 	if (!__raw_rte_spin_trylock(&wd_lock)) {
 		int wd_counter = 0;
@@ -294,11 +358,8 @@ irqreturn_t wdt_isr(int irq, void *arg)
 			bust_spinlocks(1);
 
 			avm_set_reset_status(RS_NMIWATCHDOG);
-			avm_stack_check(NULL);
-			raw_notifier_call_chain(&nmi_chain, 0, pregs);
 
-			flush_cache_all();
-			die("HardwareWatchDog - NMI taken", pregs, 0);
+			die_with_mode_switch("HardwareWatchDog - NMI taken", pregs, 0);
 
 			// Zur Sicherheit, wir kehren nicht zurueck, Reset wird durch WD gezogen ...
 			while (1) {
@@ -332,35 +393,35 @@ void register_wdt_irq(int irq)
 #endif
 
 /**
- */
-void ar7wdt_hw_init(void)
+  * Initialize global data scructures with values from device tree
+  */
+static int wdt_of_init(void)
 {
-	unsigned int cpu;
 	struct device_node *node;
 	struct clk *clk;
 	struct irq_desc *irq_desc = 0;
 	int virt_irq;
-
-	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
-	       __func__);
+	int ret = 0;
 
 	node = of_find_compatible_node(NULL, NULL, "brcm,bcm96xxx-wdt");
 	if (!node) {
 		pr_err("device_node not found!\n");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
 	virt_irq = of_irq_get(node, 0);
-	of_node_put(node);
 
 	if (virt_irq < 0) {
 		pr_err("unable to get irq!\n");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
 
 	irq_desc = irq_to_desc(virt_irq);
 	if (!irq_desc) {
 		pr_err("unable to determine hwirq\n");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
 
 	wd_irq = irq_desc->irq_data.hwirq;
@@ -368,20 +429,42 @@ void ar7wdt_hw_init(void)
 	WDTIMER0 = of_iomap(node, 0);
 	if (!WDTIMER0) {
 		pr_err("Failed to remap watchdog regs");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
 
 	clk = of_clk_get(node, 0);
 	if (IS_ERR(clk)) {
 		pr_err("of_clk_get failed\n");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
 
 	wdt_hz = clk_get_rate(clk);
 	if (wdt_hz == 0) {
 		pr_err("incorrect clock frequency\n");
-		return;
+		ret = -EINVAL;
+		goto err_out;
 	}
+
+err_out:
+	if (node)
+		of_node_put(node);
+	return ret;
+}
+
+/**
+ */
+void ar7wdt_hw_init(void)
+{
+	unsigned int cpu;
+
+	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
+	       __func__);
+
+
+	if (wdt_of_init())
+		return;
 
 	for (cpu = 0; cpu < num_possible_cpus(); cpu++)
 		timer_setup(&WDTimers[cpu], wd_timer_function, 0);
@@ -390,7 +473,7 @@ void ar7wdt_hw_init(void)
 	atomic_set(&wd_sync, 0);
 
 #ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
 	register_wdt_irq(wd_irq);
 #else
 #error "unknown chip"
@@ -413,10 +496,14 @@ int ar7wdt_hw_is_wdt_running(void)
 }
 
 /**
- * dummy
+ * Disable hardware watchdog when the ar7wdt_no_reboot=2 cmdline parameter is set.
+ * On 1200W7 this is required because u-boot enables the watchdog. On 7530 ax it's
+ * not needed but also doesn't cause an issue.
  */
 void ar7wdt_hw_secure_wdt_disable(void)
 {
+	wdt_of_init();
+	ar7wdt_hw_deinit();
 }
 
 /**

@@ -20,11 +20,6 @@
  ****************************************************************
  */
 
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
-
 #ifndef _UAPI_LINUX_SYSCTL_H
 #define _UAPI_LINUX_SYSCTL_H
 
@@ -158,7 +153,6 @@ enum
 	KERN_NMI_WATCHDOG=75, /* int: enable/disable nmi watchdog */
 	KERN_PANIC_ON_NMI=76, /* int: whether we will panic on an unrecovered */
 	KERN_PANIC_ON_WARN=77, /* int: call panic() in WARN() functions */
-	KERN_PANIC_PRINT=78, /* ulong: bitmask to print system info on panic */
 };
 
 
@@ -200,7 +194,7 @@ enum
 	VM_MIN_UNMAPPED=32,	/* Set min percent of unmapped pages */
 	VM_PANIC_ON_OOM=33,	/* panic at out-of-memory */
 	VM_VDSO_ENABLED=34,	/* map VDSO into new processes? */
-	VM_MIN_SLAB=35,		 /* Percent pages ignored by node reclaim */
+	VM_MIN_SLAB=35,		 /* Percent pages ignored by zone reclaim */
 };
 
 
@@ -576,9 +570,6 @@ enum {
 	NET_IPV6_ACCEPT_SOURCE_ROUTE=25,
 	NET_IPV6_ACCEPT_RA_FROM_LOCAL=26,
 	NET_IPV6_ACCEPT_RA_RT_INFO_MIN_PLEN=27,
-	NET_IPV6_RA_DEFRTR_METRIC=28,
-	NET_IPV6_ACCEPT_RA_TABLE=29,
-    NET_IPV6_ACCEPT_RA_PINFO_AUTOCONF=30,
 	__NET_IPV6_MAX
 };
 

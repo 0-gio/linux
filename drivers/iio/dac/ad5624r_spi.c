@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * AD5624R, AD5644R, AD5664R Digital to analog convertors spi driver
  *
  * Copyright 2010-2011 Analog Devices Inc.
+ *
+ * Licensed under the GPL-2.
  */
 
 #include <linux/interrupt.h>
@@ -17,8 +18,6 @@
 
 #include <linux/iio/iio.h>
 #include <linux/iio/sysfs.h>
-
-#include <asm/unaligned.h>
 
 #include "ad5624r.h"
 
@@ -37,9 +36,11 @@ static int ad5624r_spi_write(struct spi_device *spi,
 	 * for the AD5664R, AD5644R, and AD5624R, respectively.
 	 */
 	data = (0 << 22) | (cmd << 19) | (addr << 16) | (val << shift);
-	put_unaligned_be24(data, &msg[0]);
+	msg[0] = data >> 16;
+	msg[1] = data >> 8;
+	msg[2] = data;
 
-	return spi_write(spi, msg, sizeof(msg));
+	return spi_write(spi, msg, 3);
 }
 
 static int ad5624r_read_raw(struct iio_dev *indio_dev,
@@ -117,8 +118,8 @@ static ssize_t ad5624r_read_dac_powerdown(struct iio_dev *indio_dev,
 {
 	struct ad5624r_state *st = iio_priv(indio_dev);
 
-	return sysfs_emit(buf, "%d\n",
-			  !!(st->pwr_down_mask & (1 << chan->channel)));
+	return sprintf(buf, "%d\n",
+			!!(st->pwr_down_mask & (1 << chan->channel)));
 }
 
 static ssize_t ad5624r_write_dac_powerdown(struct iio_dev *indio_dev,
@@ -269,6 +270,7 @@ static int ad5624r_probe(struct spi_device *spi)
 
 	st->us = spi;
 
+	indio_dev->dev.parent = &spi->dev;
 	indio_dev->name = spi_get_device_id(spi)->name;
 	indio_dev->info = &ad5624r_info;
 	indio_dev->modes = INDIO_DIRECT_MODE;

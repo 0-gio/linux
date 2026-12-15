@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2016 Robert Jarzmik <robert.jarzmik@free.fr>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/module.h>
@@ -273,7 +276,7 @@ static struct attribute *ac97_controller_device_attrs[] = {
 	NULL
 };
 
-static const struct attribute_group ac97_adapter_attr_group = {
+static struct attribute_group ac97_adapter_attr_group = {
 	.name	= "ac97_operations",
 	.attrs	= ac97_controller_device_attrs,
 };
@@ -514,7 +517,7 @@ static int ac97_bus_probe(struct device *dev)
 	return ret;
 }
 
-static void ac97_bus_remove(struct device *dev)
+static int ac97_bus_remove(struct device *dev)
 {
 	struct ac97_codec_device *adev = to_ac97_device(dev);
 	struct ac97_codec_driver *adrv = to_ac97_driver(dev->driver);
@@ -522,7 +525,7 @@ static void ac97_bus_remove(struct device *dev)
 
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
-		return;
+		return ret;
 
 	ret = adrv->remove(adev);
 	pm_runtime_put_noidle(dev);
@@ -530,6 +533,8 @@ static void ac97_bus_remove(struct device *dev)
 		ac97_put_disable_clk(adev);
 
 	pm_runtime_disable(dev);
+
+	return ret;
 }
 
 static struct bus_type ac97_bus_type = {

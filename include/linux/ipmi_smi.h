@@ -28,7 +28,7 @@ struct device;
  */
 
 /* Structure for the low-level drivers. */
-struct ipmi_smi;
+typedef struct ipmi_smi *ipmi_smi_t;
 
 /*
  * Flags for set_check_watch() below.  Tells if the SMI should be

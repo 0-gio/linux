@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2004, 2007-2010, 2011-2012 Synopsys, Inc. (www.synopsys.com)
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/sched.h>
@@ -11,7 +14,6 @@
 #include <linux/ptrace.h>
 #include <asm/hardirq.h>
 #include <asm/page.h>
-
 
 int main(void)
 {
@@ -67,18 +69,7 @@ int main(void)
 
 	DEFINE(SZ_CALLEE_REGS, sizeof(struct callee_regs));
 	DEFINE(SZ_PT_REGS, sizeof(struct pt_regs));
-
-#ifdef CONFIG_ISA_ARCV2
-	OFFSET(PT_r12, pt_regs, r12);
-	OFFSET(PT_r30, pt_regs, r30);
-#endif
-#ifdef CONFIG_ARC_HAS_ACCL_REGS
-	OFFSET(PT_r58, pt_regs, r58);
-	OFFSET(PT_r59, pt_regs, r59);
-#endif
-#ifdef CONFIG_ARC_DSP_SAVE_RESTORE_REGS
-	OFFSET(PT_DSP_CTRL, pt_regs, DSP_CTRL);
-#endif
+	DEFINE(PT_user_r25, offsetof(struct pt_regs, user_r25));
 
 	return 0;
 }

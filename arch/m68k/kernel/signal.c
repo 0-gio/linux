@@ -47,6 +47,7 @@
 
 #include <asm/setup.h>
 #include <linux/uaccess.h>
+#include <asm/pgtable.h>
 #include <asm/traps.h>
 #include <asm/ucontext.h>
 #include <asm/cacheflush.h>
@@ -61,25 +62,25 @@
 #define	FMT4SIZE	0
 #else
 #define	FORMAT		0
-#define	FMT4SIZE	sizeof_field(struct frame, un.fmt4)
+#define	FMT4SIZE	sizeof(((struct frame *)0)->un.fmt4)
 #endif
 
 static const int frame_size_change[16] = {
-  [1]	= -1, /* sizeof_field(struct frame, un.fmt1), */
-  [2]	= sizeof_field(struct frame, un.fmt2),
-  [3]	= sizeof_field(struct frame, un.fmt3),
+  [1]	= -1, /* sizeof(((struct frame *)0)->un.fmt1), */
+  [2]	= sizeof(((struct frame *)0)->un.fmt2),
+  [3]	= sizeof(((struct frame *)0)->un.fmt3),
   [4]	= FMT4SIZE,
-  [5]	= -1, /* sizeof_field(struct frame, un.fmt5), */
-  [6]	= -1, /* sizeof_field(struct frame, un.fmt6), */
-  [7]	= sizeof_field(struct frame, un.fmt7),
-  [8]	= -1, /* sizeof_field(struct frame, un.fmt8), */
-  [9]	= sizeof_field(struct frame, un.fmt9),
-  [10]	= sizeof_field(struct frame, un.fmta),
-  [11]	= sizeof_field(struct frame, un.fmtb),
-  [12]	= -1, /* sizeof_field(struct frame, un.fmtc), */
-  [13]	= -1, /* sizeof_field(struct frame, un.fmtd), */
-  [14]	= -1, /* sizeof_field(struct frame, un.fmte), */
-  [15]	= -1, /* sizeof_field(struct frame, un.fmtf), */
+  [5]	= -1, /* sizeof(((struct frame *)0)->un.fmt5), */
+  [6]	= -1, /* sizeof(((struct frame *)0)->un.fmt6), */
+  [7]	= sizeof(((struct frame *)0)->un.fmt7),
+  [8]	= -1, /* sizeof(((struct frame *)0)->un.fmt8), */
+  [9]	= sizeof(((struct frame *)0)->un.fmt9),
+  [10]	= sizeof(((struct frame *)0)->un.fmta),
+  [11]	= sizeof(((struct frame *)0)->un.fmtb),
+  [12]	= -1, /* sizeof(((struct frame *)0)->un.fmtc), */
+  [13]	= -1, /* sizeof(((struct frame *)0)->un.fmtd), */
+  [14]	= -1, /* sizeof(((struct frame *)0)->un.fmte), */
+  [15]	= -1, /* sizeof(((struct frame *)0)->un.fmtf), */
 };
 
 static inline int frame_extra_sizes(int f)
@@ -622,11 +623,6 @@ static inline void siginfo_build_tests(void)
 	/* _sigfault._addr_pkey */
 	BUILD_BUG_ON(offsetof(siginfo_t, si_pkey) != 0x12);
 
-	/* _sigfault._perf */
-	BUILD_BUG_ON(offsetof(siginfo_t, si_perf_data) != 0x10);
-	BUILD_BUG_ON(offsetof(siginfo_t, si_perf_type) != 0x14);
-	BUILD_BUG_ON(offsetof(siginfo_t, si_perf_flags) != 0x18);
-
 	/* _sigpoll */
 	BUILD_BUG_ON(offsetof(siginfo_t, si_band)   != 0x0c);
 	BUILD_BUG_ON(offsetof(siginfo_t, si_fd)     != 0x10);
@@ -642,35 +638,55 @@ static inline void siginfo_build_tests(void)
 static int mangle_kernel_stack(struct pt_regs *regs, int formatvec,
 			       void __user *fp)
 {
-	int extra = frame_extra_sizes(formatvec >> 12);
-	char buf[sizeof_field(struct frame, un)];
-
-	if (extra < 0) {
+	int fsize = frame_extra_sizes(formatvec >> 12);
+	if (fsize < 0) {
 		/*
 		 * user process trying to return with weird frame format
 		 */
 		pr_debug("user process returning with weird frame format\n");
-		return -1;
+		return 1;
 	}
-	if (extra && copy_from_user(buf, fp, extra))
-		return -1;
-	regs->format = formatvec >> 12;
-	regs->vector = formatvec & 0xfff;
-	if (extra) {
-		void *p = (struct switch_stack *)regs - 1;
-		struct frame *new = (void *)regs - extra;
-		int size = sizeof(struct pt_regs)+sizeof(struct switch_stack);
+	if (!fsize) {
+		regs->format = formatvec >> 12;
+		regs->vector = formatvec & 0xfff;
+	} else {
+		struct switch_stack *sw = (struct switch_stack *)regs - 1;
+		unsigned long buf[fsize / 2]; /* yes, twice as much */
 
-		memmove(p - extra, p, size);
-		memcpy(p - extra + size, buf, extra);
-		current->thread.esp0 = (unsigned long)&new->ptregs;
-#ifdef CONFIG_M68040
-		/* on 68040 complete pending writebacks if any */
-		if (new->ptregs.format == 7) // bus error frame
-			berr_040cleanup(new);
+		/* that'll make sure that expansion won't crap over data */
+		if (copy_from_user(buf + fsize / 4, fp, fsize))
+			return 1;
+
+		/* point of no return */
+		regs->format = formatvec >> 12;
+		regs->vector = formatvec & 0xfff;
+#define frame_offset (sizeof(struct pt_regs)+sizeof(struct switch_stack))
+		__asm__ __volatile__ (
+#ifdef CONFIG_COLDFIRE
+			 "   movel %0,%/sp\n\t"
+			 "   bra ret_from_signal\n"
+#else
+			 "   movel %0,%/a0\n\t"
+			 "   subl %1,%/a0\n\t"     /* make room on stack */
+			 "   movel %/a0,%/sp\n\t"  /* set stack pointer */
+			 /* move switch_stack and pt_regs */
+			 "1: movel %0@+,%/a0@+\n\t"
+			 "   dbra %2,1b\n\t"
+			 "   lea %/sp@(%c3),%/a0\n\t" /* add offset of fmt */
+			 "   lsrl  #2,%1\n\t"
+			 "   subql #1,%1\n\t"
+			 /* copy to the gap we'd made */
+			 "2: movel %4@+,%/a0@+\n\t"
+			 "   dbra %1,2b\n\t"
+			 "   bral ret_from_signal\n"
 #endif
+			 : /* no outputs, it doesn't ever return */
+			 : "a" (sw), "d" (fsize), "d" (frame_offset/4-1),
+			   "n" (frame_offset), "a" (buf + fsize/4)
+			 : "a0");
+#undef frame_offset
 	}
-	return extra;
+	return 0;
 }
 
 static inline int
@@ -678,6 +694,7 @@ restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *usc, void __u
 {
 	int formatvec;
 	struct sigcontext context;
+	int err = 0;
 
 	siginfo_build_tests();
 
@@ -686,7 +703,7 @@ restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *usc, void __u
 
 	/* get previous context */
 	if (copy_from_user(&context, usc, sizeof(context)))
-		return -1;
+		goto badframe;
 
 	/* restore passed registers */
 	regs->d0 = context.sc_d0;
@@ -699,10 +716,15 @@ restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *usc, void __u
 	wrusp(context.sc_usp);
 	formatvec = context.sc_formatvec;
 
-	if (restore_fpu_state(&context))
-		return -1;
+	err = restore_fpu_state(&context);
 
-	return mangle_kernel_stack(regs, formatvec, fp);
+	if (err || mangle_kernel_stack(regs, formatvec, fp))
+		goto badframe;
+
+	return 0;
+
+badframe:
+	return 1;
 }
 
 static inline int
@@ -719,7 +741,7 @@ rt_restore_ucontext(struct pt_regs *regs, struct switch_stack *sw,
 
 	err = __get_user(temp, &uc->uc_mcontext.version);
 	if (temp != MCONTEXT_VERSION)
-		return -1;
+		goto badframe;
 	/* restore passed registers */
 	err |= __get_user(regs->d0, &gregs[0]);
 	err |= __get_user(regs->d1, &gregs[1]);
@@ -748,19 +770,24 @@ rt_restore_ucontext(struct pt_regs *regs, struct switch_stack *sw,
 	err |= restore_altstack(&uc->uc_stack);
 
 	if (err)
-		return -1;
+		goto badframe;
 
-	return mangle_kernel_stack(regs, temp, &uc->uc_extra);
+	if (mangle_kernel_stack(regs, temp, &uc->uc_extra))
+		goto badframe;
+
+	return 0;
+
+badframe:
+	return 1;
 }
 
-asmlinkage void *do_sigreturn(struct pt_regs *regs, struct switch_stack *sw)
+asmlinkage int do_sigreturn(struct pt_regs *regs, struct switch_stack *sw)
 {
 	unsigned long usp = rdusp();
 	struct sigframe __user *frame = (struct sigframe __user *)(usp - 4);
 	sigset_t set;
-	int size;
 
-	if (!access_ok(frame, sizeof(*frame)))
+	if (!access_ok(VERIFY_READ, frame, sizeof(*frame)))
 		goto badframe;
 	if (__get_user(set.sig[0], &frame->sc.sc_mask) ||
 	    (_NSIG_WORDS > 1 &&
@@ -770,38 +797,35 @@ asmlinkage void *do_sigreturn(struct pt_regs *regs, struct switch_stack *sw)
 
 	set_current_blocked(&set);
 
-	size = restore_sigcontext(regs, &frame->sc, frame + 1);
-	if (size < 0)
+	if (restore_sigcontext(regs, &frame->sc, frame + 1))
 		goto badframe;
-	return (void *)sw - size;
+	return regs->d0;
 
 badframe:
-	force_sig(SIGSEGV);
-	return sw;
+	force_sig(SIGSEGV, current);
+	return 0;
 }
 
-asmlinkage void *do_rt_sigreturn(struct pt_regs *regs, struct switch_stack *sw)
+asmlinkage int do_rt_sigreturn(struct pt_regs *regs, struct switch_stack *sw)
 {
 	unsigned long usp = rdusp();
 	struct rt_sigframe __user *frame = (struct rt_sigframe __user *)(usp - 4);
 	sigset_t set;
-	int size;
 
-	if (!access_ok(frame, sizeof(*frame)))
+	if (!access_ok(VERIFY_READ, frame, sizeof(*frame)))
 		goto badframe;
 	if (__copy_from_user(&set, &frame->uc.uc_sigmask, sizeof(set)))
 		goto badframe;
 
 	set_current_blocked(&set);
 
-	size = rt_restore_ucontext(regs, sw, &frame->uc);
-	if (size < 0)
+	if (rt_restore_ucontext(regs, sw, &frame->uc))
 		goto badframe;
-	return (void *)sw - size;
+	return regs->d0;
 
 badframe:
-	force_sig(SIGSEGV);
-	return sw;
+	force_sig(SIGSEGV, current);
+	return 0;
 }
 
 static inline struct pt_regs *rte_regs(struct pt_regs *regs)
@@ -910,8 +934,7 @@ static int setup_frame(struct ksignal *ksig, sigset_t *set,
 	err |= __put_user(0x70004e40 + (__NR_sigreturn << 16),
 			  (long __user *)(frame->retcode));
 #else
-	err |= __put_user((long) ret_from_user_signal,
-			  (long __user *) &frame->pretcode);
+	err |= __put_user((void *) ret_from_user_signal, &frame->pretcode);
 #endif
 
 	if (err)
@@ -990,8 +1013,7 @@ static int setup_rt_frame(struct ksignal *ksig, sigset_t *set,
 	err |= __put_user(0x4e40, (short __user *)(frame->retcode + 4));
 #endif
 #else
-	err |= __put_user((long) ret_from_user_rt_signal,
-			  (long __user *) &frame->pretcode);
+	err |= __put_user((void *) ret_from_user_rt_signal, &frame->pretcode);
 #endif /* CONFIG_MMU */
 
 	if (err)
@@ -1047,7 +1069,7 @@ handle_restart(struct pt_regs *regs, struct k_sigaction *ka, int has_handler)
 			regs->d0 = -EINTR;
 			break;
 		}
-		fallthrough;
+	/* fallthrough */
 	case -ERESTARTNOINTR:
 	do_restart:
 		regs->d0 = regs->orig_d0;
@@ -1111,10 +1133,9 @@ static void do_signal(struct pt_regs *regs)
 
 void do_notify_resume(struct pt_regs *regs)
 {
-	if (test_thread_flag(TIF_NOTIFY_SIGNAL) ||
-	    test_thread_flag(TIF_SIGPENDING))
+	if (test_thread_flag(TIF_SIGPENDING))
 		do_signal(regs);
 
-	if (test_thread_flag(TIF_NOTIFY_RESUME))
+	if (test_and_clear_thread_flag(TIF_NOTIFY_RESUME))
 		tracehook_notify_resume(regs);
 }

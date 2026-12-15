@@ -234,7 +234,8 @@ static struct vnet_port *vnet_tx_port_find(struct sk_buff *skb,
 }
 
 static u16 vnet_select_queue(struct net_device *dev, struct sk_buff *skb,
-			     struct net_device *sb_dev)
+			     struct net_device *sb_dev,
+			     select_queue_fallback_t fallback)
 {
 	struct vnet *vp = netdev_priv(dev);
 	struct vnet_port *port = __tx_port_find(vp, skb);
@@ -513,7 +514,7 @@ err_out_put_mdesc:
 	return err;
 }
 
-static void vnet_port_remove(struct vio_dev *vdev)
+static int vnet_port_remove(struct vio_dev *vdev)
 {
 	struct vnet_port *port = dev_get_drvdata(&vdev->dev);
 
@@ -536,6 +537,7 @@ static void vnet_port_remove(struct vio_dev *vdev)
 
 		kfree(port);
 	}
+	return 0;
 }
 
 static const struct vio_device_id vnet_port_match[] = {

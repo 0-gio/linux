@@ -1,6 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2008, Intel Corporation.
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms and conditions of the GNU General Public License,
+ * version 2, as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program; if not, see <http://www.gnu.org/licenses/>.
  *
  * Author: Alexander Duyck <alexander.h.duyck@intel.com>
  */
@@ -15,10 +26,13 @@
 #include <net/ip.h>
 #include <net/ipv6.h>
 #include <net/dsfield.h>
-#include <net/pkt_cls.h>
 
 #include <linux/tc_act/tc_skbedit.h>
 #include <net/tc_act/tc_skbedit.h>
+
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+#include <linux/netfilter/xt_FSMARK_sh.h>
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 
 static unsigned int skbedit_net_id;
 static struct tc_action_ops act_skbedit_ops;
@@ -64,6 +78,10 @@ static int tcf_skbedit_act(struct sk_buff *skb, const struct tc_action *a,
 		skb->mark &= ~params->mask;
 		skb->mark |= params->mark & params->mask;
 	}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (params->flags & SKBEDIT_F_FSMARKID)
+	    fsmark_update(skb, params->fsmark_id);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	if (params->flags & SKBEDIT_F_PTYPE)
 		skb->pkt_type = params->ptype;
 	return action;
@@ -73,17 +91,6 @@ err:
 	return TC_ACT_SHOT;
 }
 
-static void tcf_skbedit_stats_update(struct tc_action *a, u64 bytes,
-				     u64 packets, u64 drops,
-				     u64 lastuse, bool hw)
-{
-	struct tcf_skbedit *d = to_skbedit(a);
-	struct tcf_t *tm = &d->tcf_tm;
-
-	tcf_action_update_stats(a, bytes, packets, drops, hw);
-	tm->lastuse = max_t(u64, tm->lastuse, lastuse);
-}
-
 static const struct nla_policy skbedit_policy[TCA_SKBEDIT_MAX + 1] = {
 	[TCA_SKBEDIT_PARMS]		= { .len = sizeof(struct tc_skbedit) },
 	[TCA_SKBEDIT_PRIORITY]		= { .len = sizeof(u32) },
@@ -91,22 +98,26 @@ static const struct nla_policy skbedit_policy[TCA_SKBEDIT_MAX + 1] = {
 	[TCA_SKBEDIT_MARK]		= { .len = sizeof(u32) },
 	[TCA_SKBEDIT_PTYPE]		= { .len = sizeof(u16) },
 	[TCA_SKBEDIT_MASK]		= { .len = sizeof(u32) },
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	[TCA_SKBEDIT_FSMARKID]	= { .len = sizeof(u32) },
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	[TCA_SKBEDIT_FLAGS]		= { .len = sizeof(u64) },
 };
 
 static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 			    struct nlattr *est, struct tc_action **a,
-			    struct tcf_proto *tp, u32 act_flags,
+			    int ovr, int bind, bool rtnl_held,
 			    struct netlink_ext_ack *extack)
 {
 	struct tc_action_net *tn = net_generic(net, skbedit_net_id);
-	bool bind = act_flags & TCA_ACT_FLAGS_BIND;
-	struct tcf_skbedit_params *params_new;
+	struct tcf_skbedit_params *params_old, *params_new;
 	struct nlattr *tb[TCA_SKBEDIT_MAX + 1];
-	struct tcf_chain *goto_ch = NULL;
 	struct tc_skbedit *parm;
 	struct tcf_skbedit *d;
 	u32 flags = 0, *priority = NULL, *mark = NULL, *mask = NULL;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	u32 *fsmark_id = NULL;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	u16 *queue_mapping = NULL, *ptype = NULL;
 	bool exists = false;
 	int ret = 0, err;
@@ -115,8 +126,7 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 	if (nla == NULL)
 		return -EINVAL;
 
-	err = nla_parse_nested_deprecated(tb, TCA_SKBEDIT_MAX, nla,
-					  skbedit_policy, NULL);
+	err = nla_parse_nested(tb, TCA_SKBEDIT_MAX, nla, skbedit_policy, NULL);
 	if (err < 0)
 		return err;
 
@@ -150,6 +160,13 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 		mask = nla_data(tb[TCA_SKBEDIT_MASK]);
 	}
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (tb[TCA_SKBEDIT_FSMARKID] != NULL) {
+		flags |= SKBEDIT_F_FSMARKID;
+		fsmark_id = nla_data(tb[TCA_SKBEDIT_FSMARKID]);
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 	if (tb[TCA_SKBEDIT_FLAGS] != NULL) {
 		u64 *pure_flags = nla_data(tb[TCA_SKBEDIT_FLAGS]);
 
@@ -176,7 +193,7 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 
 	if (!exists) {
 		ret = tcf_idr_create(tn, index, est, a,
-				     &act_skbedit_ops, bind, true, act_flags);
+				     &act_skbedit_ops, bind, true);
 		if (ret) {
 			tcf_idr_cleanup(tn, index);
 			return ret;
@@ -186,19 +203,18 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 		ret = ACT_P_CREATED;
 	} else {
 		d = to_skbedit(*a);
-		if (!(act_flags & TCA_ACT_FLAGS_REPLACE)) {
+		if (!ovr) {
 			tcf_idr_release(*a, bind);
 			return -EEXIST;
 		}
 	}
-	err = tcf_action_check_ctrlact(parm->action, tp, &goto_ch, extack);
-	if (err < 0)
-		goto release_idr;
+
+	ASSERT_RTNL();
 
 	params_new = kzalloc(sizeof(*params_new), GFP_KERNEL);
 	if (unlikely(!params_new)) {
-		err = -ENOMEM;
-		goto put_chain;
+		tcf_idr_release(*a, bind);
+		return -ENOMEM;
 	}
 
 	params_new->flags = flags;
@@ -208,6 +224,10 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 		params_new->queue_mapping = *queue_mapping;
 	if (flags & SKBEDIT_F_MARK)
 		params_new->mark = *mark;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (flags & SKBEDIT_F_FSMARKID)
+		params_new->fsmark_id = *fsmark_id;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	if (flags & SKBEDIT_F_PTYPE)
 		params_new->ptype = *ptype;
 	/* default behaviour is to use all the bits */
@@ -215,23 +235,15 @@ static int tcf_skbedit_init(struct net *net, struct nlattr *nla,
 	if (flags & SKBEDIT_F_MASK)
 		params_new->mask = *mask;
 
-	spin_lock_bh(&d->tcf_lock);
-	goto_ch = tcf_action_set_ctrlact(*a, parm->action, goto_ch);
-	params_new = rcu_replace_pointer(d->params, params_new,
-					 lockdep_is_held(&d->tcf_lock));
-	spin_unlock_bh(&d->tcf_lock);
-	if (params_new)
-		kfree_rcu(params_new, rcu);
-	if (goto_ch)
-		tcf_chain_put_by_act(goto_ch);
+	d->tcf_action = parm->action;
+	params_old = rtnl_dereference(d->params);
+	rcu_assign_pointer(d->params, params_new);
+	if (params_old)
+		kfree_rcu(params_old, rcu);
 
+	if (ret == ACT_P_CREATED)
+		tcf_idr_insert(tn, *a);
 	return ret;
-put_chain:
-	if (goto_ch)
-		tcf_chain_put_by_act(goto_ch);
-release_idr:
-	tcf_idr_release(*a, bind);
-	return err;
 }
 
 static int tcf_skbedit_dump(struct sk_buff *skb, struct tc_action *a,
@@ -244,14 +256,12 @@ static int tcf_skbedit_dump(struct sk_buff *skb, struct tc_action *a,
 		.index   = d->tcf_index,
 		.refcnt  = refcount_read(&d->tcf_refcnt) - ref,
 		.bindcnt = atomic_read(&d->tcf_bindcnt) - bind,
+		.action  = d->tcf_action,
 	};
 	u64 pure_flags = 0;
 	struct tcf_t t;
 
-	spin_lock_bh(&d->tcf_lock);
-	params = rcu_dereference_protected(d->params,
-					   lockdep_is_held(&d->tcf_lock));
-	opt.action = d->tcf_action;
+	params = rtnl_dereference(d->params);
 
 	if (nla_put(skb, TCA_SKBEDIT_PARMS, sizeof(opt), &opt))
 		goto nla_put_failure;
@@ -264,6 +274,11 @@ static int tcf_skbedit_dump(struct sk_buff *skb, struct tc_action *a,
 	if ((params->flags & SKBEDIT_F_MARK) &&
 	    nla_put_u32(skb, TCA_SKBEDIT_MARK, params->mark))
 		goto nla_put_failure;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if ((params->flags & SKBEDIT_F_FSMARKID) &&
+	    nla_put_u32(skb, TCA_SKBEDIT_FSMARKID, params->fsmark_id))
+		goto nla_put_failure;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	if ((params->flags & SKBEDIT_F_PTYPE) &&
 	    nla_put_u16(skb, TCA_SKBEDIT_PTYPE, params->ptype))
 		goto nla_put_failure;
@@ -279,12 +294,9 @@ static int tcf_skbedit_dump(struct sk_buff *skb, struct tc_action *a,
 	tcf_tm_dump(&t, &d->tcf_tm);
 	if (nla_put_64bit(skb, TCA_SKBEDIT_TM, sizeof(t), &t, TCA_SKBEDIT_PAD))
 		goto nla_put_failure;
-	spin_unlock_bh(&d->tcf_lock);
-
 	return skb->len;
 
 nla_put_failure:
-	spin_unlock_bh(&d->tcf_lock);
 	nlmsg_trim(skb, b);
 	return -1;
 }
@@ -309,35 +321,23 @@ static int tcf_skbedit_walker(struct net *net, struct sk_buff *skb,
 	return tcf_generic_walker(tn, skb, cb, type, ops, extack);
 }
 
-static int tcf_skbedit_search(struct net *net, struct tc_action **a, u32 index)
+static int tcf_skbedit_search(struct net *net, struct tc_action **a, u32 index,
+			      struct netlink_ext_ack *extack)
 {
 	struct tc_action_net *tn = net_generic(net, skbedit_net_id);
 
 	return tcf_idr_search(tn, a, index);
 }
 
-static size_t tcf_skbedit_get_fill_size(const struct tc_action *act)
-{
-	return nla_total_size(sizeof(struct tc_skbedit))
-		+ nla_total_size(sizeof(u32)) /* TCA_SKBEDIT_PRIORITY */
-		+ nla_total_size(sizeof(u16)) /* TCA_SKBEDIT_QUEUE_MAPPING */
-		+ nla_total_size(sizeof(u32)) /* TCA_SKBEDIT_MARK */
-		+ nla_total_size(sizeof(u16)) /* TCA_SKBEDIT_PTYPE */
-		+ nla_total_size(sizeof(u32)) /* TCA_SKBEDIT_MASK */
-		+ nla_total_size_64bit(sizeof(u64)); /* TCA_SKBEDIT_FLAGS */
-}
-
 static struct tc_action_ops act_skbedit_ops = {
 	.kind		=	"skbedit",
-	.id		=	TCA_ID_SKBEDIT,
+	.type		=	TCA_ACT_SKBEDIT,
 	.owner		=	THIS_MODULE,
 	.act		=	tcf_skbedit_act,
-	.stats_update	=	tcf_skbedit_stats_update,
 	.dump		=	tcf_skbedit_dump,
 	.init		=	tcf_skbedit_init,
 	.cleanup	=	tcf_skbedit_cleanup,
 	.walk		=	tcf_skbedit_walker,
-	.get_fill_size	=	tcf_skbedit_get_fill_size,
 	.lookup		=	tcf_skbedit_search,
 	.size		=	sizeof(struct tcf_skbedit),
 };

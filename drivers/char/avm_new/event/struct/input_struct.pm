@@ -1259,7 +1259,7 @@ $struct{_avm_event_fax_file} = {
 	"struct" => [
         { "type" => "struct _avm_event_header", "name" => "header" },
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "__s64", "name" => "date" }
     ]
 };
 
@@ -1268,7 +1268,7 @@ $struct{avm_event_fax_file} = {
     "name" => "avm_event_fax_file",
 	"struct" => [
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "__s64", "name" => "date" }
     ]
 };
 

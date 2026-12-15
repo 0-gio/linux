@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * WL3501 Wireless LAN PCMCIA Card Driver for Linux
  * Written originally for Linux 2.0.30 by Fox Chen, mhchen@golf.ccl.itri.org.tw
@@ -1230,6 +1229,7 @@ fail:
 static int wl3501_close(struct net_device *dev)
 {
 	struct wl3501_card *this = netdev_priv(dev);
+	int rc = -ENODEV;
 	unsigned long flags;
 	struct pcmcia_device *link;
 	link = this->p_dev;
@@ -1244,9 +1244,10 @@ static int wl3501_close(struct net_device *dev)
 	/* Mask interrupts from the SUTRO */
 	wl3501_block_interrupt(this);
 
+	rc = 0;
 	printk(KERN_INFO "%s: WL3501 closed\n", dev->name);
 	spin_unlock_irqrestore(&this->lock, flags);
-	return 0;
+	return rc;
 }
 
 /**
@@ -1289,7 +1290,7 @@ out:
 	return rc;
 }
 
-static void wl3501_tx_timeout(struct net_device *dev, unsigned int txqueue)
+static void wl3501_tx_timeout(struct net_device *dev)
 {
 	struct net_device_stats *stats = &dev->stats;
 	int rc;

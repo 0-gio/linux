@@ -1,7 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *   Copyright (C) International Business Machines Corp., 2000-2004
  *   Portions Copyright (C) Tino Reichardt, 2012
+ *
+ *   This program is free software;  you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY;  without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See
+ *   the GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program;  if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
 #include <linux/fs.h>
@@ -63,10 +76,10 @@
  */
 static void dbAllocBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 			int nblocks);
-static void dbSplit(dmtree_t *tp, int leafno, int splitsz, int newval, bool is_ctl);
-static int dbBackSplit(dmtree_t *tp, int leafno, bool is_ctl);
-static int dbJoin(dmtree_t *tp, int leafno, int newval, bool is_ctl);
-static void dbAdjTree(dmtree_t *tp, int leafno, int newval, bool is_ctl);
+static void dbSplit(dmtree_t * tp, int leafno, int splitsz, int newval);
+static int dbBackSplit(dmtree_t * tp, int leafno);
+static int dbJoin(dmtree_t * tp, int leafno, int newval);
+static void dbAdjTree(dmtree_t * tp, int leafno, int newval);
 static int dbAdjCtl(struct bmap * bmp, s64 blkno, int newval, int alloc,
 		    int level);
 static int dbAllocAny(struct bmap * bmp, s64 nblocks, int l2nb, s64 * results);
@@ -87,7 +100,7 @@ static int dbAllocCtl(struct bmap * bmp, s64 nblocks, int l2nb, s64 blkno,
 static int dbExtend(struct inode *ip, s64 blkno, s64 nblocks, s64 addnblocks);
 static int dbFindBits(u32 word, int l2nb);
 static int dbFindCtl(struct bmap * bmp, int l2nb, int level, s64 * blkno);
-static int dbFindLeaf(dmtree_t *tp, int l2nb, int *leafidx, bool is_ctl);
+static int dbFindLeaf(dmtree_t * tp, int l2nb, int *leafidx);
 static int dbFreeBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 		      int nblocks);
 static int dbFreeDmap(struct bmap * bmp, struct dmap * dp, s64 blkno,
@@ -180,8 +193,7 @@ int dbMount(struct inode *ipbmap)
 	bmp->db_nfree = le64_to_cpu(dbmp_le->dn_nfree);
 
 	bmp->db_l2nbperpage = le32_to_cpu(dbmp_le->dn_l2nbperpage);
-	if (bmp->db_l2nbperpage > L2PSIZE - L2MINBLOCKSIZE ||
-		bmp->db_l2nbperpage < 0) {
+	if (bmp->db_l2nbperpage > L2PSIZE - L2MINBLOCKSIZE) {
 		err = -EINVAL;
 		goto err_release_metapage;
 	}
@@ -195,12 +207,6 @@ int dbMount(struct inode *ipbmap)
 	bmp->db_maxlevel = le32_to_cpu(dbmp_le->dn_maxlevel);
 	bmp->db_maxag = le32_to_cpu(dbmp_le->dn_maxag);
 	bmp->db_agpref = le32_to_cpu(dbmp_le->dn_agpref);
-	if (bmp->db_maxag >= MAXAG || bmp->db_maxag < 0 ||
-		bmp->db_agpref >= MAXAG || bmp->db_agpref < 0) {
-		err = -EINVAL;
-		goto err_release_metapage;
-	}
-
 	bmp->db_aglevel = le32_to_cpu(dbmp_le->dn_aglevel);
 	bmp->db_agheight = le32_to_cpu(dbmp_le->dn_agheight);
 	bmp->db_agwidth = le32_to_cpu(dbmp_le->dn_agwidth);
@@ -276,7 +282,6 @@ int dbUnmount(struct inode *ipbmap, int mounterror)
 
 	/* free the memory for the in-memory bmap. */
 	kfree(bmp);
-	JFS_SBI(ipbmap->i_sb)->bmap = NULL;
 
 	return (0);
 }
@@ -706,7 +711,7 @@ unlock:
  *		this does not succeed, we finally try to allocate anywhere
  *		within the aggregate.
  *
- *		we also try to allocate anywhere within the aggregate
+ *		we also try to allocate anywhere within the aggregate for
  *		for allocation requests larger than the allocation group
  *		size or requests that specify no hint value.
  *
@@ -1785,7 +1790,7 @@ static int dbFindCtl(struct bmap * bmp, int l2nb, int level, s64 * blkno)
 		 * dbFindLeaf() returns the index of the leaf at which
 		 * free space was found.
 		 */
-		rc = dbFindLeaf((dmtree_t *) dcp, l2nb, &leafidx, true);
+		rc = dbFindLeaf((dmtree_t *) dcp, l2nb, &leafidx);
 
 		/* release the buffer.
 		 */
@@ -2032,7 +2037,7 @@ dbAllocDmapLev(struct bmap * bmp,
 	 * free space.  if sufficient free space is found, dbFindLeaf()
 	 * returns the index of the leaf at which free space was found.
 	 */
-	if (dbFindLeaf((dmtree_t *) &dp->tree, l2nb, &leafidx, false))
+	if (dbFindLeaf((dmtree_t *) & dp->tree, l2nb, &leafidx))
 		return -ENOSPC;
 
 	if (leafidx < 0)
@@ -2171,7 +2176,7 @@ static int dbFreeDmap(struct bmap * bmp, struct dmap * dp, s64 blkno,
 		 * system.
 		 */
 		if (dp->tree.stree[word] == NOFREE)
-			dbBackSplit((dmtree_t *)&dp->tree, word, false);
+			dbBackSplit((dmtree_t *) & dp->tree, word);
 
 		dbAllocBits(bmp, dp, blkno, nblocks);
 	}
@@ -2257,7 +2262,7 @@ static void dbAllocBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 			 * the binary system of the leaves if need be.
 			 */
 			dbSplit(tp, word, BUDMIN,
-				dbMaxBud((u8 *)&dp->wmap[word]), false);
+				dbMaxBud((u8 *) & dp->wmap[word]));
 
 			word += 1;
 		} else {
@@ -2297,7 +2302,7 @@ static void dbAllocBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 				 * system of the leaves to reflect the current
 				 * allocation (size).
 				 */
-				dbSplit(tp, word, size, NOFREE, false);
+				dbSplit(tp, word, size, NOFREE);
 
 				/* get the number of dmap words handled */
 				nw = BUDSIZE(size, BUDMIN);
@@ -2404,7 +2409,7 @@ static int dbFreeBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 			/* update the leaf for this dmap word.
 			 */
 			rc = dbJoin(tp, word,
-				    dbMaxBud((u8 *)&dp->wmap[word]), false);
+				    dbMaxBud((u8 *) & dp->wmap[word]));
 			if (rc)
 				return rc;
 
@@ -2437,7 +2442,7 @@ static int dbFreeBits(struct bmap * bmp, struct dmap * dp, s64 blkno,
 
 				/* update the leaf.
 				 */
-				rc = dbJoin(tp, word, size, false);
+				rc = dbJoin(tp, word, size);
 				if (rc)
 					return rc;
 
@@ -2589,20 +2594,16 @@ dbAdjCtl(struct bmap * bmp, s64 blkno, int newval, int alloc, int level)
 		 * that it is at the front of a binary buddy system.
 		 */
 		if (oldval == NOFREE) {
-			rc = dbBackSplit((dmtree_t *)dcp, leafno, true);
-			if (rc) {
-				release_metapage(mp);
+			rc = dbBackSplit((dmtree_t *) dcp, leafno);
+			if (rc)
 				return rc;
-			}
 			oldval = dcp->stree[ti];
 		}
-		dbSplit((dmtree_t *) dcp, leafno, dcp->budmin, newval, true);
+		dbSplit((dmtree_t *) dcp, leafno, dcp->budmin, newval);
 	} else {
-		rc = dbJoin((dmtree_t *) dcp, leafno, newval, true);
-		if (rc) {
-			release_metapage(mp);
+		rc = dbJoin((dmtree_t *) dcp, leafno, newval);
+		if (rc)
 			return rc;
-		}
 	}
 
 	/* check if the root of the current dmap control page changed due
@@ -2629,7 +2630,7 @@ dbAdjCtl(struct bmap * bmp, s64 blkno, int newval, int alloc, int level)
 				 */
 				if (alloc) {
 					dbJoin((dmtree_t *) dcp, leafno,
-					       oldval, true);
+					       oldval);
 				} else {
 					/* the dbJoin() above might have
 					 * caused a larger binary buddy system
@@ -2639,9 +2640,9 @@ dbAdjCtl(struct bmap * bmp, s64 blkno, int newval, int alloc, int level)
 					 */
 					if (dcp->stree[ti] == NOFREE)
 						dbBackSplit((dmtree_t *)
-							    dcp, leafno, true);
+							    dcp, leafno);
 					dbSplit((dmtree_t *) dcp, leafno,
-						dcp->budmin, oldval, true);
+						dcp->budmin, oldval);
 				}
 
 				/* release the buffer and return the error.
@@ -2689,7 +2690,7 @@ dbAdjCtl(struct bmap * bmp, s64 blkno, int newval, int alloc, int level)
  *
  * serialization: IREAD_LOCK(ipbmap) or IWRITE_LOCK(ipbmap) held on entry/exit;
  */
-static void dbSplit(dmtree_t *tp, int leafno, int splitsz, int newval, bool is_ctl)
+static void dbSplit(dmtree_t * tp, int leafno, int splitsz, int newval)
 {
 	int budsz;
 	int cursz;
@@ -2711,7 +2712,7 @@ static void dbSplit(dmtree_t *tp, int leafno, int splitsz, int newval, bool is_c
 		while (cursz >= splitsz) {
 			/* update the buddy's leaf with its new value.
 			 */
-			dbAdjTree(tp, leafno ^ budsz, cursz, is_ctl);
+			dbAdjTree(tp, leafno ^ budsz, cursz);
 
 			/* on to the next size and buddy.
 			 */
@@ -2723,7 +2724,7 @@ static void dbSplit(dmtree_t *tp, int leafno, int splitsz, int newval, bool is_c
 	/* adjust the dmap tree to reflect the specified leaf's new
 	 * value.
 	 */
-	dbAdjTree(tp, leafno, newval, is_ctl);
+	dbAdjTree(tp, leafno, newval);
 }
 
 
@@ -2754,7 +2755,7 @@ static void dbSplit(dmtree_t *tp, int leafno, int splitsz, int newval, bool is_c
  *
  * serialization: IREAD_LOCK(ipbmap) or IWRITE_LOCK(ipbmap) held on entry/exit;
  */
-static int dbBackSplit(dmtree_t *tp, int leafno, bool is_ctl)
+static int dbBackSplit(dmtree_t * tp, int leafno)
 {
 	int budsz, bud, w, bsz, size;
 	int cursz;
@@ -2805,7 +2806,7 @@ static int dbBackSplit(dmtree_t *tp, int leafno, bool is_ctl)
 				 * system in two.
 				 */
 				cursz = leaf[bud] - 1;
-				dbSplit(tp, bud, cursz, cursz, is_ctl);
+				dbSplit(tp, bud, cursz, cursz);
 				break;
 			}
 		}
@@ -2833,7 +2834,7 @@ static int dbBackSplit(dmtree_t *tp, int leafno, bool is_ctl)
  *
  * RETURN VALUES: none
  */
-static int dbJoin(dmtree_t *tp, int leafno, int newval, bool is_ctl)
+static int dbJoin(dmtree_t * tp, int leafno, int newval)
 {
 	int budsz, buddy;
 	s8 *leaf;
@@ -2888,12 +2889,12 @@ static int dbJoin(dmtree_t *tp, int leafno, int newval, bool is_ctl)
 			if (leafno < buddy) {
 				/* leafno is the left buddy.
 				 */
-				dbAdjTree(tp, buddy, NOFREE, is_ctl);
+				dbAdjTree(tp, buddy, NOFREE);
 			} else {
 				/* buddy is the left buddy and becomes
 				 * leafno.
 				 */
-				dbAdjTree(tp, leafno, NOFREE, is_ctl);
+				dbAdjTree(tp, leafno, NOFREE);
 				leafno = buddy;
 			}
 
@@ -2906,7 +2907,7 @@ static int dbJoin(dmtree_t *tp, int leafno, int newval, bool is_ctl)
 
 	/* update the leaf value.
 	 */
-	dbAdjTree(tp, leafno, newval, is_ctl);
+	dbAdjTree(tp, leafno, newval);
 
 	return 0;
 }
@@ -2927,19 +2928,14 @@ static int dbJoin(dmtree_t *tp, int leafno, int newval, bool is_ctl)
  *
  * RETURN VALUES: none
  */
-static void dbAdjTree(dmtree_t *tp, int leafno, int newval, bool is_ctl)
+static void dbAdjTree(dmtree_t * tp, int leafno, int newval)
 {
 	int lp, pp, k;
-	int max, size;
-
-	size = is_ctl ? CTLTREESIZE : TREESIZE;
+	int max;
 
 	/* pick up the index of the leaf for this leafno.
 	 */
 	lp = leafno + le32_to_cpu(tp->dmt_leafidx);
-
-	if (WARN_ON_ONCE(lp >= size || lp < 0))
-		return;
 
 	/* is the current value the same as the old value ?  if so,
 	 * there is nothing to do.
@@ -3001,18 +2997,14 @@ static void dbAdjTree(dmtree_t *tp, int leafno, int newval, bool is_ctl)
  *	leafidx	- return pointer to be set to the index of the leaf
  *		  describing at least l2nb free blocks if sufficient
  *		  free blocks are found.
- *	is_ctl	- determines if the tree is of type ctl
  *
  * RETURN VALUES:
  *	0	- success
  *	-ENOSPC	- insufficient free blocks.
  */
-static int dbFindLeaf(dmtree_t *tp, int l2nb, int *leafidx, bool is_ctl)
+static int dbFindLeaf(dmtree_t * tp, int l2nb, int *leafidx)
 {
 	int ti, n = 0, k, x = 0;
-	int max_size;
-
-	max_size = is_ctl ? CTLTREESIZE : TREESIZE;
 
 	/* first check the root of the tree to see if there is
 	 * sufficient free space.
@@ -3033,8 +3025,6 @@ static int dbFindLeaf(dmtree_t *tp, int l2nb, int *leafidx, bool is_ctl)
 			/* sufficient free space found.  move to the next
 			 * level (or quit if this is the last level).
 			 */
-			if (x + n > max_size)
-				return -ENOSPC;
 			if (l2nb <= tp->dmt_stree[x + n])
 				break;
 		}
@@ -3712,7 +3702,7 @@ void dbFinalizeBmap(struct inode *ipbmap)
 	 * (the leftmost ag with average free space in it);
 	 */
 //agpref:
-	/* get the number of active ags and inactive ags */
+	/* get the number of active ags and inacitve ags */
 	actags = bmp->db_maxag + 1;
 	inactags = bmp->db_numag - actags;
 	ag_rem = bmp->db_mapsize & (bmp->db_agsize - 1);	/* ??? */
@@ -4083,6 +4073,7 @@ static int dbGetL2AGSize(s64 nblocks)
  */
 #define MAXL0PAGES	(1 + LPERCTL)
 #define MAXL1PAGES	(1 + LPERCTL * MAXL0PAGES)
+#define MAXL2PAGES	(1 + LPERCTL * MAXL1PAGES)
 
 /*
  * convert number of map pages to the zero origin top dmapctl level

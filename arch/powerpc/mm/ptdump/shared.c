@@ -5,7 +5,7 @@
  *
  */
 #include <linux/kernel.h>
-#include <linux/pgtable.h>
+#include <asm/pgtable.h>
 
 #include "ptdump.h"
 
@@ -21,20 +21,17 @@ static const struct flag_info flag_array[] = {
 		.set	= "r ",
 		.clear	= "rw",
 	}, {
+#ifndef CONFIG_PPC_BOOK3S_32
 		.mask	= _PAGE_EXEC,
 		.val	= _PAGE_EXEC,
 		.set	= " X ",
 		.clear	= "   ",
 	}, {
+#endif
 		.mask	= _PAGE_PRESENT,
 		.val	= _PAGE_PRESENT,
 		.set	= "present",
 		.clear	= "       ",
-	}, {
-		.mask	= _PAGE_COHERENT,
-		.val	= _PAGE_COHERENT,
-		.set	= "coherent",
-		.clear	= "        ",
 	}, {
 		.mask	= _PAGE_GUARDED,
 		.val	= _PAGE_GUARDED,
@@ -68,10 +65,8 @@ static const struct flag_info flag_array[] = {
 };
 
 struct pgtable_level pg_level[5] = {
-	{ /* pgd */
-		.flag	= flag_array,
-		.num	= ARRAY_SIZE(flag_array),
-	}, { /* p4d */
+	{
+	}, { /* pgd */
 		.flag	= flag_array,
 		.num	= ARRAY_SIZE(flag_array),
 	}, { /* pud */

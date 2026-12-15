@@ -22,8 +22,10 @@
  * and drives the real SSIF state machine.
  */
 
-#define pr_fmt(fmt) "ipmi_ssif: " fmt
-#define dev_fmt(fmt) "ipmi_ssif: " fmt
+/*
+ * TODO: Figure out how to use SMB alerts.  This will require a new
+ * interface into the I2C driver, I believe.
+ */
 
 #if defined(MODVERSIONS)
 #include <linux/modversions.h>
@@ -47,8 +49,10 @@
 #include <linux/acpi.h>
 #include <linux/ctype.h>
 #include <linux/time64.h>
+#include "ipmi_si_sm.h"
 #include "ipmi_dmi.h"
 
+#define PFX "ipmi_ssif: "
 #define DEVICE_NAME "ipmi_ssif"
 
 #define IPMI_GET_SYSTEM_INTERFACE_CAPABILITIES_CMD	0x57
@@ -56,7 +60,6 @@
 #define	SSIF_IPMI_REQUEST			2
 #define	SSIF_IPMI_MULTI_PART_REQUEST_START	6
 #define	SSIF_IPMI_MULTI_PART_REQUEST_MIDDLE	7
-#define	SSIF_IPMI_MULTI_PART_REQUEST_END	8
 #define	SSIF_IPMI_RESPONSE			3
 #define	SSIF_IPMI_MULTI_PART_RESPONSE_MIDDLE	9
 
@@ -74,8 +77,7 @@
 /*
  * Timer values
  */
-#define SSIF_MSG_USEC		60000	/* 60ms between message tries (T3). */
-#define SSIF_REQ_RETRY_USEC	60000	/* 60ms between send retries (T6). */
+#define SSIF_MSG_USEC		20000	/* 20ms between message tries. */
 #define SSIF_MSG_PART_USEC	5000	/* 5ms for a message part */
 
 /* How many times to we retry sending/receiving the message. */
@@ -83,9 +85,7 @@
 #define	SSIF_RECV_RETRIES	250
 
 #define SSIF_MSG_MSEC		(SSIF_MSG_USEC / 1000)
-#define SSIF_REQ_RETRY_MSEC	(SSIF_REQ_RETRY_USEC / 1000)
 #define SSIF_MSG_JIFFIES	((SSIF_MSG_USEC * 1000) / TICK_NSEC)
-#define SSIF_REQ_RETRY_JIFFIES	((SSIF_REQ_RETRY_USEC * 1000) / TICK_NSEC)
 #define SSIF_MSG_PART_JIFFIES	((SSIF_MSG_PART_USEC * 1000) / TICK_NSEC)
 
 /*
@@ -187,6 +187,8 @@ struct ssif_addr_info {
 	struct device *dev;
 	struct i2c_client *client;
 
+	struct i2c_client *added_client;
+
 	struct mutex clients_mutex;
 	struct list_head clients;
 
@@ -231,9 +233,6 @@ struct ssif_info {
 	 */
 	bool		    got_alert;
 	bool		    waiting_alert;
-
-	/* Used to inform the timeout that it should do a resend. */
-	bool		    do_resend;
 
 	/*
 	 * If set to true, this will request events the next time the
@@ -281,7 +280,6 @@ struct ssif_info {
 	/* Info from SSIF cmd */
 	unsigned char max_xmit_msg_size;
 	unsigned char max_recv_msg_size;
-	bool cmd8_works; /* See test_multipart_messages() for details. */
 	unsigned int  multi_support;
 	int           supports_pec;
 
@@ -301,7 +299,6 @@ struct ssif_info {
 	((unsigned int) atomic_read(&(ssif)->stats[SSIF_STAT_ ## stat]))
 
 static bool initialized;
-static bool platform_registered;
 
 static void return_hosed_msg(struct ssif_info *ssif_info,
 			     struct ipmi_smi_msg *msg);
@@ -312,7 +309,6 @@ static int start_send(struct ssif_info *ssif_info,
 
 static unsigned long *ipmi_ssif_lock_cond(struct ssif_info *ssif_info,
 					  unsigned long *flags)
-	__acquires(&ssif_info->lock)
 {
 	spin_lock_irqsave(&ssif_info->lock, *flags);
 	return flags;
@@ -320,7 +316,6 @@ static unsigned long *ipmi_ssif_lock_cond(struct ssif_info *ssif_info,
 
 static void ipmi_ssif_unlock_cond(struct ssif_info *ssif_info,
 				  unsigned long *flags)
-	__releases(&ssif_info->lock)
 {
 	spin_unlock_irqrestore(&ssif_info->lock, *flags);
 }
@@ -330,9 +325,9 @@ static void deliver_recv_msg(struct ssif_info *ssif_info,
 {
 	if (msg->rsp_size < 0) {
 		return_hosed_msg(ssif_info, msg);
-		dev_err(&ssif_info->client->dev,
-			"%s: Malformed message: rsp_size = %d\n",
-		       __func__, msg->rsp_size);
+		pr_err(PFX
+		       "Malformed message in deliver_recv_msg: rsp_size = %d\n",
+		       msg->rsp_size);
 	} else {
 		ipmi_smi_msg_received(ssif_info->intf, msg);
 	}
@@ -516,7 +511,7 @@ static int ipmi_ssif_thread(void *data)
 	return 0;
 }
 
-static void ssif_i2c_send(struct ssif_info *ssif_info,
+static int ssif_i2c_send(struct ssif_info *ssif_info,
 			ssif_i2c_done handler,
 			int read_write, int command,
 			unsigned char *data, unsigned int size)
@@ -528,6 +523,7 @@ static void ssif_i2c_send(struct ssif_info *ssif_info,
 	ssif_info->i2c_data = data;
 	ssif_info->i2c_size = size;
 	complete(&ssif_info->wake_thread);
+	return 0;
 }
 
 
@@ -536,38 +532,39 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 
 static void start_get(struct ssif_info *ssif_info)
 {
+	int rv;
+
 	ssif_info->rtc_us_timer = 0;
 	ssif_info->multi_pos = 0;
 
-	ssif_i2c_send(ssif_info, msg_done_handler, I2C_SMBUS_READ,
-		  SSIF_IPMI_RESPONSE,
-		  ssif_info->recv, I2C_SMBUS_BLOCK_DATA);
-}
+	rv = ssif_i2c_send(ssif_info, msg_done_handler, I2C_SMBUS_READ,
+			  SSIF_IPMI_RESPONSE,
+			  ssif_info->recv, I2C_SMBUS_BLOCK_DATA);
+	if (rv < 0) {
+		/* request failed, just return the error. */
+		if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
+			pr_info("Error from i2c_non_blocking_op(5)\n");
 
-static void start_resend(struct ssif_info *ssif_info);
+		msg_done_handler(ssif_info, -EIO, NULL, 0);
+	}
+}
 
 static void retry_timeout(struct timer_list *t)
 {
 	struct ssif_info *ssif_info = from_timer(ssif_info, t, retry_timer);
 	unsigned long oflags, *flags;
-	bool waiting, resend;
+	bool waiting;
 
 	if (ssif_info->stopping)
 		return;
 
 	flags = ipmi_ssif_lock_cond(ssif_info, &oflags);
-	resend = ssif_info->do_resend;
-	ssif_info->do_resend = false;
 	waiting = ssif_info->waiting_alert;
 	ssif_info->waiting_alert = false;
 	ipmi_ssif_unlock_cond(ssif_info, flags);
 
 	if (waiting)
 		start_get(ssif_info);
-	if (resend) {
-		start_resend(ssif_info);
-		ssif_inc_stat(ssif_info, send_retries);
-	}
 }
 
 static void watch_timeout(struct timer_list *t)
@@ -616,11 +613,14 @@ static void ssif_alert(struct i2c_client *client, enum i2c_alert_protocol type,
 		start_get(ssif_info);
 }
 
+static int start_resend(struct ssif_info *ssif_info);
+
 static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			     unsigned char *data, unsigned int len)
 {
 	struct ipmi_smi_msg *msg;
 	unsigned long oflags, *flags;
+	int rv;
 
 	/*
 	 * We are single-threaded here, so no need for a lock until we
@@ -645,8 +645,7 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		ssif_inc_stat(ssif_info, receive_errors);
 
 		if  (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
-			dev_dbg(&ssif_info->client->dev,
-				"%s: Error %d\n", __func__, result);
+			pr_info("Error in msg_done_handler: %d\n", result);
 		len = 0;
 		goto continue_op;
 	}
@@ -666,10 +665,16 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		ssif_info->multi_len = len;
 		ssif_info->multi_pos = 1;
 
-		ssif_i2c_send(ssif_info, msg_done_handler, I2C_SMBUS_READ,
-			 SSIF_IPMI_MULTI_PART_RESPONSE_MIDDLE,
-			 ssif_info->recv, I2C_SMBUS_BLOCK_DATA);
-		return;
+		rv = ssif_i2c_send(ssif_info, msg_done_handler, I2C_SMBUS_READ,
+				  SSIF_IPMI_MULTI_PART_RESPONSE_MIDDLE,
+				  ssif_info->recv, I2C_SMBUS_BLOCK_DATA);
+		if (rv < 0) {
+			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
+				pr_info("Error from i2c_non_blocking_op(1)\n");
+
+			result = -EIO;
+		} else
+			return;
 	} else if (ssif_info->multi_pos) {
 		/* Middle of multi-part read.  Start the next transaction. */
 		int i;
@@ -678,8 +683,7 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		if (len == 0) {
 			result = -EIO;
 			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
-				dev_dbg(&ssif_info->client->dev,
-					"Middle message with no data\n");
+				pr_info(PFX "Middle message with no data\n");
 
 			goto continue_op;
 		}
@@ -692,8 +696,7 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		    /* All blocks but the last must have 31 data bytes. */
 			result = -EIO;
 			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
-				dev_dbg(&ssif_info->client->dev,
-					"Received middle message <31\n");
+				pr_info("Received middle message <31\n");
 
 			goto continue_op;
 		}
@@ -702,8 +705,7 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			/* Received message too big, abort the operation. */
 			result = -E2BIG;
 			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
-				dev_dbg(&ssif_info->client->dev,
-					"Received message too big\n");
+				pr_info("Received message too big\n");
 
 			goto continue_op;
 		}
@@ -731,12 +733,19 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 
 			ssif_info->multi_pos++;
 
-			ssif_i2c_send(ssif_info, msg_done_handler,
-				  I2C_SMBUS_READ,
-				  SSIF_IPMI_MULTI_PART_RESPONSE_MIDDLE,
-				  ssif_info->recv,
-				  I2C_SMBUS_BLOCK_DATA);
-			return;
+			rv = ssif_i2c_send(ssif_info, msg_done_handler,
+					   I2C_SMBUS_READ,
+					   SSIF_IPMI_MULTI_PART_RESPONSE_MIDDLE,
+					   ssif_info->recv,
+					   I2C_SMBUS_BLOCK_DATA);
+			if (rv < 0) {
+				if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
+					pr_info(PFX
+						"Error from ssif_i2c_send\n");
+
+				result = -EIO;
+			} else
+				return;
 		}
 	}
 
@@ -749,8 +758,7 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 	}
 
 	if (ssif_info->ssif_debug & SSIF_DEBUG_STATE)
-		dev_dbg(&ssif_info->client->dev,
-			"DONE 1: state = %d, result=%d\n",
+		pr_info(PFX "DONE 1: state = %d, result=%d.\n",
 			ssif_info->ssif_state, result);
 
 	flags = ipmi_ssif_lock_cond(ssif_info, &oflags);
@@ -788,9 +796,8 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			 */
 			ssif_info->ssif_state = SSIF_IDLE;
 			ipmi_ssif_unlock_cond(ssif_info, flags);
-			dev_warn(&ssif_info->client->dev,
-				 "Error getting flags: %d %d, %x\n",
-				 result, len, (len >= 3) ? data[2] : 0);
+			pr_warn(PFX "Error getting flags: %d %d, %x\n",
+			       result, len, (len >= 3) ? data[2] : 0);
 		} else if (data[0] != (IPMI_NETFN_APP_REQUEST | 1) << 2
 			   || data[1] != IPMI_GET_MSG_FLAGS_CMD) {
 			/*
@@ -798,9 +805,8 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			 */
 			ssif_info->ssif_state = SSIF_IDLE;
 			ipmi_ssif_unlock_cond(ssif_info, flags);
-			dev_warn(&ssif_info->client->dev,
-				 "Invalid response getting flags: %x %x\n",
-				 data[0], data[1]);
+			pr_warn(PFX "Invalid response getting flags: %x %x\n",
+				data[0], data[1]);
 		} else {
 			ssif_inc_stat(ssif_info, flag_fetches);
 			ssif_info->msg_flags = data[3];
@@ -812,14 +818,12 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		/* We cleared the flags. */
 		if ((result < 0) || (len < 3) || (data[2] != 0)) {
 			/* Error clearing flags */
-			dev_warn(&ssif_info->client->dev,
-				 "Error clearing flags: %d %d, %x\n",
-				 result, len, (len >= 3) ? data[2] : 0);
+			pr_warn(PFX "Error clearing flags: %d %d, %x\n",
+			       result, len, (len >= 3) ? data[2] : 0);
 		} else if (data[0] != (IPMI_NETFN_APP_REQUEST | 1) << 2
 			   || data[1] != IPMI_CLEAR_MSG_FLAGS_CMD) {
-			dev_warn(&ssif_info->client->dev,
-				 "Invalid response clearing flags: %x %x\n",
-				 data[0], data[1]);
+			pr_warn(PFX "Invalid response clearing flags: %x %x\n",
+				data[0], data[1]);
 		}
 		ssif_info->ssif_state = SSIF_IDLE;
 		ipmi_ssif_unlock_cond(ssif_info, flags);
@@ -843,9 +847,8 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			handle_flags(ssif_info, flags);
 		} else if (msg->rsp[0] != (IPMI_NETFN_APP_REQUEST | 1) << 2
 			   || msg->rsp[1] != IPMI_READ_EVENT_MSG_BUFFER_CMD) {
-			dev_warn(&ssif_info->client->dev,
-				 "Invalid response getting events: %x %x\n",
-				 msg->rsp[0], msg->rsp[1]);
+			pr_warn(PFX "Invalid response getting events: %x %x\n",
+				msg->rsp[0], msg->rsp[1]);
 			msg->done(msg);
 			/* Take off the event flag. */
 			ssif_info->msg_flags &= ~EVENT_MSG_BUFFER_FULL;
@@ -875,9 +878,8 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 			handle_flags(ssif_info, flags);
 		} else if (msg->rsp[0] != (IPMI_NETFN_APP_REQUEST | 1) << 2
 			   || msg->rsp[1] != IPMI_GET_MSG_CMD) {
-			dev_warn(&ssif_info->client->dev,
-				 "Invalid response clearing flags: %x %x\n",
-				 msg->rsp[0], msg->rsp[1]);
+			pr_warn(PFX "Invalid response clearing flags: %x %x\n",
+				msg->rsp[0], msg->rsp[1]);
 			msg->done(msg);
 
 			/* Take off the msg flag. */
@@ -910,34 +912,42 @@ static void msg_done_handler(struct ssif_info *ssif_info, int result,
 		ipmi_ssif_unlock_cond(ssif_info, flags);
 
 	if (ssif_info->ssif_debug & SSIF_DEBUG_STATE)
-		dev_dbg(&ssif_info->client->dev,
-			"DONE 2: state = %d.\n", ssif_info->ssif_state);
+		pr_info(PFX "DONE 2: state = %d.\n", ssif_info->ssif_state);
 }
 
 static void msg_written_handler(struct ssif_info *ssif_info, int result,
 				unsigned char *data, unsigned int len)
 {
+	int rv;
+
 	/* We are single-threaded here, so no need for a lock. */
 	if (result < 0) {
 		ssif_info->retries_left--;
 		if (ssif_info->retries_left > 0) {
-			/*
-			 * Wait the retry timeout time per the spec,
-			 * then redo the send.
-			 */
-			ssif_info->do_resend = true;
-			mod_timer(&ssif_info->retry_timer,
-				  jiffies + SSIF_REQ_RETRY_JIFFIES);
+			if (!start_resend(ssif_info)) {
+				ssif_inc_stat(ssif_info, send_retries);
+				return;
+			}
+			/* request failed, just return the error. */
+			ssif_inc_stat(ssif_info, send_errors);
+
+			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
+				pr_info(PFX
+					"Out of retries in msg_written_handler\n");
+			msg_done_handler(ssif_info, -EIO, NULL, 0);
 			return;
 		}
 
 		ssif_inc_stat(ssif_info, send_errors);
 
+		/*
+		 * Got an error on transmit, let the done routine
+		 * handle it.
+		 */
 		if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
-			dev_dbg(&ssif_info->client->dev,
-				"%s: Out of retries\n", __func__);
+			pr_info("Error in msg_written_handler: %d\n", result);
 
-		msg_done_handler(ssif_info, -EIO, NULL, 0);
+		msg_done_handler(ssif_info, result, NULL, 0);
 		return;
 	}
 
@@ -947,33 +957,40 @@ static void msg_written_handler(struct ssif_info *ssif_info, int result,
 		 * in the SSIF_MULTI_n_PART case in the probe function
 		 * for details on the intricacies of this.
 		 */
-		int left, to_write;
+		int left;
 		unsigned char *data_to_send;
-		unsigned char cmd;
 
 		ssif_inc_stat(ssif_info, sent_messages_parts);
 
 		left = ssif_info->multi_len - ssif_info->multi_pos;
-		to_write = left;
-		if (to_write > 32)
-			to_write = 32;
+		if (left > 32)
+			left = 32;
 		/* Length byte. */
-		ssif_info->multi_data[ssif_info->multi_pos] = to_write;
+		ssif_info->multi_data[ssif_info->multi_pos] = left;
 		data_to_send = ssif_info->multi_data + ssif_info->multi_pos;
-		ssif_info->multi_pos += to_write;
-		cmd = SSIF_IPMI_MULTI_PART_REQUEST_MIDDLE;
-		if (ssif_info->cmd8_works) {
-			if (left == to_write) {
-				cmd = SSIF_IPMI_MULTI_PART_REQUEST_END;
-				ssif_info->multi_data = NULL;
-			}
-		} else if (to_write < 32) {
+		ssif_info->multi_pos += left;
+		if (left < 32)
+			/*
+			 * Write is finished.  Note that we must end
+			 * with a write of less than 32 bytes to
+			 * complete the transaction, even if it is
+			 * zero bytes.
+			 */
 			ssif_info->multi_data = NULL;
-		}
 
-		ssif_i2c_send(ssif_info, msg_written_handler,
-			  I2C_SMBUS_WRITE, cmd,
-			  data_to_send, I2C_SMBUS_BLOCK_DATA);
+		rv = ssif_i2c_send(ssif_info, msg_written_handler,
+				  I2C_SMBUS_WRITE,
+				  SSIF_IPMI_MULTI_PART_REQUEST_MIDDLE,
+				  data_to_send,
+				  I2C_SMBUS_BLOCK_DATA);
+		if (rv < 0) {
+			/* request failed, just return the error. */
+			ssif_inc_stat(ssif_info, send_errors);
+
+			if (ssif_info->ssif_debug & SSIF_DEBUG_MSG)
+				pr_info("Error from i2c_non_blocking_op(3)\n");
+			msg_done_handler(ssif_info, -EIO, NULL, 0);
+		}
 	} else {
 		/* Ready to request the result. */
 		unsigned long oflags, *flags;
@@ -1000,8 +1017,9 @@ static void msg_written_handler(struct ssif_info *ssif_info, int result,
 	}
 }
 
-static void start_resend(struct ssif_info *ssif_info)
+static int start_resend(struct ssif_info *ssif_info)
 {
+	int rv;
 	int command;
 
 	ssif_info->got_alert = false;
@@ -1023,8 +1041,11 @@ static void start_resend(struct ssif_info *ssif_info)
 		ssif_info->data[0] = ssif_info->data_len;
 	}
 
-	ssif_i2c_send(ssif_info, msg_written_handler, I2C_SMBUS_WRITE,
-		   command, ssif_info->data, I2C_SMBUS_BLOCK_DATA);
+	rv = ssif_i2c_send(ssif_info, msg_written_handler, I2C_SMBUS_WRITE,
+			  command, ssif_info->data, I2C_SMBUS_BLOCK_DATA);
+	if (rv && (ssif_info->ssif_debug & SSIF_DEBUG_MSG))
+		pr_info("Error from i2c_non_blocking_op(4)\n");
+	return rv;
 }
 
 static int start_send(struct ssif_info *ssif_info,
@@ -1039,8 +1060,7 @@ static int start_send(struct ssif_info *ssif_info,
 	ssif_info->retries_left = SSIF_SEND_RETRIES;
 	memcpy(ssif_info->data + 1, data, len);
 	ssif_info->data_len = len;
-	start_resend(ssif_info);
-	return 0;
+	return start_resend(ssif_info);
 }
 
 /* Must be called with the message lock held. */
@@ -1093,10 +1113,9 @@ static void sender(void                *send_info,
 		struct timespec64 t;
 
 		ktime_get_real_ts64(&t);
-		dev_dbg(&ssif_info->client->dev,
-			"**Enqueue %02x %02x: %lld.%6.6ld\n",
-			msg->data[0], msg->data[1],
-			(long long)t.tv_sec, (long)t.tv_nsec / NSEC_PER_USEC);
+		pr_info("**Enqueue %02x %02x: %lld.%6.6ld\n",
+		       msg->data[0], msg->data[1],
+		       (long long) t.tv_sec, (long) t.tv_nsec / NSEC_PER_USEC);
 	}
 }
 
@@ -1311,24 +1330,6 @@ static int ssif_remove(struct i2c_client *client)
 	return 0;
 }
 
-static int read_response(struct i2c_client *client, unsigned char *resp)
-{
-	int ret = -ENODEV, retry_cnt = SSIF_RECV_RETRIES;
-
-	while (retry_cnt > 0) {
-		ret = i2c_smbus_read_block_data(client, SSIF_IPMI_RESPONSE,
-						resp);
-		if (ret > 0)
-			break;
-		msleep(SSIF_MSG_MSEC);
-		retry_cnt--;
-		if (retry_cnt <= 0)
-			break;
-	}
-
-	return ret;
-}
-
 static int do_cmd(struct i2c_client *client, int len, unsigned char *msg,
 		  int *resp_len, unsigned char *resp)
 {
@@ -1340,23 +1341,31 @@ static int do_cmd(struct i2c_client *client, int len, unsigned char *msg,
 	ret = i2c_smbus_write_block_data(client, SSIF_IPMI_REQUEST, len, msg);
 	if (ret) {
 		retry_cnt--;
-		if (retry_cnt > 0) {
-			msleep(SSIF_REQ_RETRY_MSEC);
+		if (retry_cnt > 0)
 			goto retry1;
-		}
 		return -ENODEV;
 	}
 
-	ret = read_response(client, resp);
+	ret = -ENODEV;
+	retry_cnt = SSIF_RECV_RETRIES;
+	while (retry_cnt > 0) {
+		ret = i2c_smbus_read_block_data(client, SSIF_IPMI_RESPONSE,
+						resp);
+		if (ret > 0)
+			break;
+		msleep(SSIF_MSG_MSEC);
+		retry_cnt--;
+		if (retry_cnt <= 0)
+			break;
+	}
+
 	if (ret > 0) {
 		/* Validate that the response is correct. */
 		if (ret < 3 ||
 		    (resp[0] != (msg[0] | (1 << 2))) ||
 		    (resp[1] != msg[1]))
 			ret = -EINVAL;
-		else if (ret > IPMI_MAX_MSG_LENGTH) {
-			ret = -E2BIG;
-		} else {
+		else {
 			*resp_len = ret;
 			ret = 0;
 		}
@@ -1414,10 +1423,6 @@ static struct ssif_addr_info *ssif_info_find(unsigned short addr,
 restart:
 	list_for_each_entry(info, &ssif_infos, link) {
 		if (info->binfo.addr == addr) {
-			if (info->addr_src == SI_SMBIOS && !info->adapter_name)
-				info->adapter_name = kstrdup(adapter_name,
-							     GFP_KERNEL);
-
 			if (info->adapter_name || adapter_name) {
 				if (!info->adapter_name != !adapter_name) {
 					/* One is NULL and one is not */
@@ -1453,7 +1458,6 @@ static bool check_acpi(struct ssif_info *ssif_info, struct device *dev)
 	if (acpi_handle) {
 		ssif_info->addr_source = SI_ACPI;
 		ssif_info->addr_info.acpi_info.acpi_handle = acpi_handle;
-		request_module("acpi_ipmi");
 		return true;
 	}
 #endif
@@ -1473,187 +1477,11 @@ static int find_slave_address(struct i2c_client *client, int slave_addr)
 	return slave_addr;
 }
 
-static int start_multipart_test(struct i2c_client *client,
-				unsigned char *msg, bool do_middle)
-{
-	int retry_cnt = SSIF_SEND_RETRIES, ret;
-
-retry_write:
-	ret = i2c_smbus_write_block_data(client,
-					 SSIF_IPMI_MULTI_PART_REQUEST_START,
-					 32, msg);
-	if (ret) {
-		retry_cnt--;
-		if (retry_cnt > 0) {
-			msleep(SSIF_REQ_RETRY_MSEC);
-			goto retry_write;
-		}
-		dev_err(&client->dev, "Could not write multi-part start, though the BMC said it could handle it.  Just limit sends to one part.\n");
-		return ret;
-	}
-
-	if (!do_middle)
-		return 0;
-
-	ret = i2c_smbus_write_block_data(client,
-					 SSIF_IPMI_MULTI_PART_REQUEST_MIDDLE,
-					 32, msg + 32);
-	if (ret) {
-		dev_err(&client->dev, "Could not write multi-part middle, though the BMC said it could handle it.  Just limit sends to one part.\n");
-		return ret;
-	}
-
-	return 0;
-}
-
-static void test_multipart_messages(struct i2c_client *client,
-				    struct ssif_info *ssif_info,
-				    unsigned char *resp)
-{
-	unsigned char msg[65];
-	int ret;
-	bool do_middle;
-
-	if (ssif_info->max_xmit_msg_size <= 32)
-		return;
-
-	do_middle = ssif_info->max_xmit_msg_size > 63;
-
-	memset(msg, 0, sizeof(msg));
-	msg[0] = IPMI_NETFN_APP_REQUEST << 2;
-	msg[1] = IPMI_GET_DEVICE_ID_CMD;
-
-	/*
-	 * The specification is all messed up dealing with sending
-	 * multi-part messages.  Per what the specification says, it
-	 * is impossible to send a message that is a multiple of 32
-	 * bytes, except for 32 itself.  It talks about a "start"
-	 * transaction (cmd=6) that must be 32 bytes, "middle"
-	 * transaction (cmd=7) that must be 32 bytes, and an "end"
-	 * transaction.  The "end" transaction is shown as cmd=7 in
-	 * the text, but if that's the case there is no way to
-	 * differentiate between a middle and end part except the
-	 * length being less than 32.  But there is a table at the far
-	 * end of the section (that I had never noticed until someone
-	 * pointed it out to me) that mentions it as cmd=8.
-	 *
-	 * After some thought, I think the example is wrong and the
-	 * end transaction should be cmd=8.  But some systems don't
-	 * implement cmd=8, they use a zero-length end transaction,
-	 * even though that violates the SMBus specification.
-	 *
-	 * So, to work around this, this code tests if cmd=8 works.
-	 * If it does, then we use that.  If not, it tests zero-
-	 * byte end transactions.  If that works, good.  If not,
-	 * we only allow 63-byte transactions max.
-	 */
-
-	ret = start_multipart_test(client, msg, do_middle);
-	if (ret)
-		goto out_no_multi_part;
-
-	ret = i2c_smbus_write_block_data(client,
-					 SSIF_IPMI_MULTI_PART_REQUEST_END,
-					 1, msg + 64);
-
-	if (!ret)
-		ret = read_response(client, resp);
-
-	if (ret > 0) {
-		/* End transactions work, we are good. */
-		ssif_info->cmd8_works = true;
-		return;
-	}
-
-	ret = start_multipart_test(client, msg, do_middle);
-	if (ret) {
-		dev_err(&client->dev, "Second multipart test failed.\n");
-		goto out_no_multi_part;
-	}
-
-	ret = i2c_smbus_write_block_data(client,
-					 SSIF_IPMI_MULTI_PART_REQUEST_MIDDLE,
-					 0, msg + 64);
-	if (!ret)
-		ret = read_response(client, resp);
-	if (ret > 0)
-		/* Zero-size end parts work, use those. */
-		return;
-
-	/* Limit to 63 bytes and use a short middle command to mark the end. */
-	if (ssif_info->max_xmit_msg_size > 63)
-		ssif_info->max_xmit_msg_size = 63;
-	return;
-
-out_no_multi_part:
-	ssif_info->max_xmit_msg_size = 32;
-	return;
-}
-
 /*
  * Global enables we care about.
  */
 #define GLOBAL_ENABLES_MASK (IPMI_BMC_EVT_MSG_BUFF | IPMI_BMC_RCV_MSG_INTR | \
 			     IPMI_BMC_EVT_MSG_INTR)
-
-static void ssif_remove_dup(struct i2c_client *client)
-{
-	struct ssif_info *ssif_info = i2c_get_clientdata(client);
-
-	ipmi_unregister_smi(ssif_info->intf);
-	kfree(ssif_info);
-}
-
-static int ssif_add_infos(struct i2c_client *client)
-{
-	struct ssif_addr_info *info;
-
-	info = kzalloc(sizeof(*info), GFP_KERNEL);
-	if (!info)
-		return -ENOMEM;
-	info->addr_src = SI_ACPI;
-	info->client = client;
-	info->adapter_name = kstrdup(client->adapter->name, GFP_KERNEL);
-	if (!info->adapter_name) {
-		kfree(info);
-		return -ENOMEM;
-	}
-
-	info->binfo.addr = client->addr;
-	list_add_tail(&info->link, &ssif_infos);
-	return 0;
-}
-
-/*
- * Prefer ACPI over SMBIOS, if both are available.
- * So if we get an ACPI interface and have already registered a SMBIOS
- * interface at the same address, remove the SMBIOS and add the ACPI one.
- */
-static int ssif_check_and_remove(struct i2c_client *client,
-			      struct ssif_info *ssif_info)
-{
-	struct ssif_addr_info *info;
-
-	list_for_each_entry(info, &ssif_infos, link) {
-		if (!info->client)
-			return 0;
-		if (!strcmp(info->adapter_name, client->adapter->name) &&
-		    info->binfo.addr == client->addr) {
-			if (info->addr_src == SI_ACPI)
-				return -EEXIST;
-
-			if (ssif_info->addr_source == SI_ACPI &&
-			    info->addr_src == SI_SMBIOS) {
-				dev_info(&client->dev,
-					 "Removing %s-specified SSIF interface in favor of ACPI\n",
-					 ipmi_addr_src_to_str(info->addr_src));
-				ssif_remove_dup(info->client);
-				return 0;
-			}
-		}
-	}
-	return 0;
-}
 
 static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
@@ -1666,17 +1494,13 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	u8		  slave_addr = 0;
 	struct ssif_addr_info *addr_info = NULL;
 
-	mutex_lock(&ssif_infos_mutex);
 	resp = kmalloc(IPMI_MAX_MSG_LENGTH, GFP_KERNEL);
-	if (!resp) {
-		mutex_unlock(&ssif_infos_mutex);
+	if (!resp)
 		return -ENOMEM;
-	}
 
 	ssif_info = kzalloc(sizeof(*ssif_info), GFP_KERNEL);
 	if (!ssif_info) {
 		kfree(resp);
-		mutex_unlock(&ssif_infos_mutex);
 		return -ENOMEM;
 	}
 
@@ -1695,28 +1519,14 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		}
 	}
 
-	ssif_info->client = client;
-	i2c_set_clientdata(client, ssif_info);
-
-	rv = ssif_check_and_remove(client, ssif_info);
-	/* If rv is 0 and addr source is not SI_ACPI, continue probing */
-	if (!rv && ssif_info->addr_source == SI_ACPI) {
-		rv = ssif_add_infos(client);
-		if (rv) {
-			dev_err(&client->dev, "Out of memory!, exiting ..\n");
-			goto out;
-		}
-	} else if (rv) {
-		dev_err(&client->dev, "Not probing, Interface already present\n");
-		goto out;
-	}
-
 	slave_addr = find_slave_address(client, slave_addr);
 
-	dev_info(&client->dev,
-		 "Trying %s-specified SSIF interface at i2c address 0x%x, adapter %s, slave address 0x%x\n",
-		ipmi_addr_src_to_str(ssif_info->addr_source),
-		client->addr, client->adapter->name, slave_addr);
+	pr_info(PFX "Trying %s-specified SSIF interface at i2c address 0x%x, adapter %s, slave address 0x%x\n",
+	       ipmi_addr_src_to_str(ssif_info->addr_source),
+	       client->addr, client->adapter->name, slave_addr);
+
+	ssif_info->client = client;
+	i2c_set_clientdata(client, ssif_info);
 
 	/* Now check for system interface capabilities */
 	msg[0] = IPMI_NETFN_APP_REQUEST << 2;
@@ -1726,8 +1536,7 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	if (!rv && (len >= 3) && (resp[2] == 0)) {
 		if (len < 7) {
 			if (ssif_dbg_probe)
-				dev_dbg(&ssif_info->client->dev,
-					"SSIF info too short: %d\n", len);
+				pr_info(PFX "SSIF info too short: %d\n", len);
 			goto no_support;
 		}
 
@@ -1754,7 +1563,26 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 			break;
 
 		case SSIF_MULTI_n_PART:
-			/* We take whatever size given, but do some testing. */
+			/*
+			 * The specification is rather confusing at
+			 * this point, but I think I understand what
+			 * is meant.  At least I have a workable
+			 * solution.  With multi-part messages, you
+			 * cannot send a message that is a multiple of
+			 * 32-bytes in length, because the start and
+			 * middle messages are 32-bytes and the end
+			 * message must be at least one byte.  You
+			 * can't fudge on an extra byte, that would
+			 * screw up things like fru data writes.  So
+			 * we limit the length to 63 bytes.  That way
+			 * a 32-byte message gets sent as a single
+			 * part.  A larger message will be a 32-byte
+			 * start and the next message is always going
+			 * to be 1-31 bytes in length.  Not ideal, but
+			 * it should work.
+			 */
+			if (ssif_info->max_xmit_msg_size > 63)
+				ssif_info->max_xmit_msg_size = 63;
 			break;
 
 		default:
@@ -1764,9 +1592,8 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	} else {
  no_support:
 		/* Assume no multi-part or PEC support */
-		dev_info(&ssif_info->client->dev,
-			 "Error fetching SSIF: %d %d %2.2x, your system probably doesn't support this command so using defaults\n",
-			rv, len, resp[2]);
+		pr_info(PFX "Error fetching SSIF: %d %d %2.2x, your system probably doesn't support this command so using defaults\n",
+		       rv, len, resp[2]);
 
 		ssif_info->max_xmit_msg_size = 32;
 		ssif_info->max_recv_msg_size = 32;
@@ -1774,26 +1601,22 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		ssif_info->supports_pec = 0;
 	}
 
-	test_multipart_messages(client, ssif_info, resp);
-
 	/* Make sure the NMI timeout is cleared. */
 	msg[0] = IPMI_NETFN_APP_REQUEST << 2;
 	msg[1] = IPMI_CLEAR_MSG_FLAGS_CMD;
 	msg[2] = WDT_PRE_TIMEOUT_INT;
 	rv = do_cmd(client, 3, msg, &len, resp);
 	if (rv || (len < 3) || (resp[2] != 0))
-		dev_warn(&ssif_info->client->dev,
-			 "Unable to clear message flags: %d %d %2.2x\n",
-			 rv, len, resp[2]);
+		pr_warn(PFX "Unable to clear message flags: %d %d %2.2x\n",
+			rv, len, resp[2]);
 
 	/* Attempt to enable the event buffer. */
 	msg[0] = IPMI_NETFN_APP_REQUEST << 2;
 	msg[1] = IPMI_GET_BMC_GLOBAL_ENABLES_CMD;
 	rv = do_cmd(client, 2, msg, &len, resp);
 	if (rv || (len < 4) || (resp[2] != 0)) {
-		dev_warn(&ssif_info->client->dev,
-			 "Error getting global enables: %d %d %2.2x\n",
-			 rv, len, resp[2]);
+		pr_warn(PFX "Error getting global enables: %d %d %2.2x\n",
+			rv, len, resp[2]);
 		rv = 0; /* Not fatal */
 		goto found;
 	}
@@ -1811,9 +1634,8 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	msg[2] = ssif_info->global_enables | IPMI_BMC_EVT_MSG_BUFF;
 	rv = do_cmd(client, 3, msg, &len, resp);
 	if (rv || (len < 2)) {
-		dev_warn(&ssif_info->client->dev,
-			 "Error setting global enables: %d %d %2.2x\n",
-			 rv, len, resp[2]);
+		pr_warn(PFX "Error setting global enables: %d %d %2.2x\n",
+			rv, len, resp[2]);
 		rv = 0; /* Not fatal */
 		goto found;
 	}
@@ -1833,9 +1655,8 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	msg[2] = ssif_info->global_enables | IPMI_BMC_RCV_MSG_INTR;
 	rv = do_cmd(client, 3, msg, &len, resp);
 	if (rv || (len < 2)) {
-		dev_warn(&ssif_info->client->dev,
-			 "Error setting global enables: %d %d %2.2x\n",
-			 rv, len, resp[2]);
+		pr_warn(PFX "Error setting global enables: %d %d %2.2x\n",
+			rv, len, resp[2]);
 		rv = 0; /* Not fatal */
 		goto found;
 	}
@@ -1848,9 +1669,8 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 
  found:
 	if (ssif_dbg_probe) {
-		dev_dbg(&ssif_info->client->dev,
-		       "%s: i2c_probe found device at i2c address %x\n",
-		       __func__, client->addr);
+		pr_info("ssif_probe: i2c_probe found device at i2c address %x\n",
+			client->addr);
 	}
 
 	spin_lock_init(&ssif_info->lock);
@@ -1904,9 +1724,8 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 			       ssif_info,
 			       &ssif_info->client->dev,
 			       slave_addr);
-	if (rv) {
-		dev_err(&ssif_info->client->dev,
-			"Unable to register device: error %d\n", rv);
+	 if (rv) {
+		pr_err(PFX "Unable to register device: error %d\n", rv);
 		goto out_remove_attr;
 	}
 
@@ -1915,19 +1734,31 @@ static int ssif_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		if (addr_info)
 			addr_info->client = NULL;
 
-		dev_err(&ssif_info->client->dev,
-			"Unable to start IPMI SSIF: %d\n", rv);
-		i2c_set_clientdata(client, NULL);
+		dev_err(&client->dev, "Unable to start IPMI SSIF: %d\n", rv);
 		kfree(ssif_info);
 	}
 	kfree(resp);
-	mutex_unlock(&ssif_infos_mutex);
 	return rv;
 
 out_remove_attr:
 	device_remove_group(&ssif_info->client->dev, &ipmi_ssif_dev_attr_group);
 	dev_set_drvdata(&ssif_info->client->dev, NULL);
 	goto out;
+}
+
+static int ssif_adapter_handler(struct device *adev, void *opaque)
+{
+	struct ssif_addr_info *addr_info = opaque;
+
+	if (adev->type != &i2c_adapter_type)
+		return 0;
+
+	addr_info->added_client = i2c_new_device(to_i2c_adapter(adev),
+						 &addr_info->binfo);
+
+	if (!addr_info->adapter_name)
+		return 1; /* Only try the first I2C adapter by default. */
+	return 0;
 }
 
 static int new_ssif_client(int addr, char *adapter_name,
@@ -1973,7 +1804,9 @@ static int new_ssif_client(int addr, char *adapter_name,
 
 	list_add_tail(&addr_info->link, &ssif_infos);
 
-	/* Address list will get it */
+	if (initialized)
+		i2c_for_each_dev(addr_info, ssif_adapter_handler);
+	/* Otherwise address list will get it */
 
 out_unlock:
 	mutex_unlock(&ssif_infos_mutex);
@@ -1996,7 +1829,7 @@ static void free_ssif_clients(void)
 static unsigned short *ssif_address_list(void)
 {
 	struct ssif_addr_info *info;
-	unsigned int count = 0, i = 0;
+	unsigned int count = 0, i;
 	unsigned short *address_list;
 
 	list_for_each_entry(info, &ssif_infos, link)
@@ -2007,17 +1840,18 @@ static unsigned short *ssif_address_list(void)
 	if (!address_list)
 		return NULL;
 
+	i = 0;
 	list_for_each_entry(info, &ssif_infos, link) {
 		unsigned short addr = info->binfo.addr;
 		int j;
 
 		for (j = 0; j < i; j++) {
 			if (address_list[j] == addr)
-				/* Found a dup. */
-				break;
+				goto skip_addr;
 		}
-		if (j == i) /* Didn't find it in the list. */
-			address_list[i++] = addr;
+		address_list[i] = addr;
+skip_addr:
+		i++;
 	}
 	address_list[i] = I2C_CLIENT_END;
 
@@ -2044,13 +1878,13 @@ static int dmi_ipmi_probe(struct platform_device *pdev)
 
 	rv = device_property_read_u16(&pdev->dev, "i2c-addr", &i2c_addr);
 	if (rv) {
-		dev_warn(&pdev->dev, "No i2c-addr property\n");
+		dev_warn(&pdev->dev, PFX "No i2c-addr property\n");
 		return -ENODEV;
 	}
 
 	rv = device_property_read_u8(&pdev->dev, "slave-addr", &slave_addr);
 	if (rv)
-		slave_addr = 0x20;
+		dev_warn(&pdev->dev, "device has no slave-addr property");
 
 	return new_ssif_client(i2c_addr, NULL, 0,
 			       slave_addr, SI_SMBIOS, &pdev->dev);
@@ -2093,16 +1927,13 @@ static int ssif_platform_remove(struct platform_device *dev)
 		return 0;
 
 	mutex_lock(&ssif_infos_mutex);
+	i2c_unregister_device(addr_info->added_client);
+
 	list_del(&addr_info->link);
 	kfree(addr_info);
 	mutex_unlock(&ssif_infos_mutex);
 	return 0;
 }
-
-static const struct platform_device_id ssif_plat_ids[] = {
-    { "dmi-ipmi-ssif", 0 },
-    { }
-};
 
 static struct platform_driver ipmi_driver = {
 	.driver = {
@@ -2110,7 +1941,6 @@ static struct platform_driver ipmi_driver = {
 	},
 	.probe		= ssif_platform_probe,
 	.remove		= ssif_platform_remove,
-	.id_table       = ssif_plat_ids
 };
 
 static int init_ipmi_ssif(void)
@@ -2129,7 +1959,8 @@ static int init_ipmi_ssif(void)
 				     dbg[i], slave_addrs[i],
 				     SI_HARDCODED, NULL);
 		if (rv)
-			pr_err("Couldn't add hardcoded device at addr 0x%x\n",
+			pr_err(PFX
+			       "Couldn't add hardcoded device at addr 0x%x\n",
 			       addr[i]);
 	}
 
@@ -2140,9 +1971,7 @@ static int init_ipmi_ssif(void)
 	if (ssif_trydmi) {
 		rv = platform_driver_register(&ipmi_driver);
 		if (rv)
-			pr_err("Unable to register driver: %d\n", rv);
-		else
-			platform_registered = true;
+			pr_err(PFX "Unable to register driver: %d\n", rv);
 	}
 
 	ssif_i2c_driver.address_list = ssif_address_list();
@@ -2164,10 +1993,7 @@ static void cleanup_ipmi_ssif(void)
 
 	i2c_del_driver(&ssif_i2c_driver);
 
-	kfree(ssif_i2c_driver.address_list);
-
-	if (ssif_trydmi && platform_registered)
-		platform_driver_unregister(&ipmi_driver);
+	platform_driver_unregister(&ipmi_driver);
 
 	free_ssif_clients();
 }

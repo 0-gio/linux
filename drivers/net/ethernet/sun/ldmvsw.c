@@ -101,7 +101,8 @@ static struct vnet_port *vsw_tx_port_find(struct sk_buff *skb,
 }
 
 static u16 vsw_select_queue(struct net_device *dev, struct sk_buff *skb,
-			    struct net_device *sb_dev)
+			    struct net_device *sb_dev,
+			    select_queue_fallback_t fallback)
 {
 	struct vnet_port *port = netdev_priv(dev);
 
@@ -407,7 +408,7 @@ err_out_free_dev:
 	return err;
 }
 
-static void vsw_port_remove(struct vio_dev *vdev)
+static int vsw_port_remove(struct vio_dev *vdev)
 {
 	struct vnet_port *port = dev_get_drvdata(&vdev->dev);
 	unsigned long flags;
@@ -433,6 +434,8 @@ static void vsw_port_remove(struct vio_dev *vdev)
 
 		free_netdev(port->dev);
 	}
+
+	return 0;
 }
 
 static void vsw_cleanup(void)

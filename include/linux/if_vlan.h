@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * VLAN		An implementation of 802.1Q VLAN tagging.
  *
  * Authors:	Ben Greear <greearb@candelatech.com>
+ *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-
 #ifndef _LINUX_IF_VLAN_H_
 #define _LINUX_IF_VLAN_H_
 
@@ -17,8 +17,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/rtnetlink.h>
 #include <linux/bug.h>
 #include <uapi/linux/if_vlan.h>
-
-#include <mach/puma.h>
 
 #define VLAN_HLEN	4		/* The additional bytes required by VLAN
 					 * (in addition to the Ethernet header)
@@ -67,17 +65,10 @@ static inline struct vlan_ethhdr *vlan_eth_hdr(const struct sk_buff *skb)
 	return (struct vlan_ethhdr *)skb_mac_header(skb);
 }
 
-/* Prefer this version in TX path, instead of
- * skb_reset_mac_header() + vlan_eth_hdr()
- */
-static inline struct vlan_ethhdr *skb_vlan_eth_hdr(const struct sk_buff *skb)
-{
-	return (struct vlan_ethhdr *)skb->data;
-}
-
 #define VLAN_PRIO_MASK		0xe000 /* Priority Code Point */
 #define VLAN_PRIO_SHIFT		13
-#define VLAN_CFI_MASK		0x1000 /* Canonical Format Indicator / Drop Eligible Indicator */
+#define VLAN_CFI_MASK		0x1000 /* Canonical Format Indicator */
+#define VLAN_TAG_PRESENT	VLAN_CFI_MASK
 #define VLAN_VID_MASK		0x0fff /* VLAN Identifier */
 #define VLAN_N_VID		4096
 
@@ -89,11 +80,14 @@ static inline bool is_vlan_dev(const struct net_device *dev)
         return dev->priv_flags & IFF_802_1Q_VLAN;
 }
 
-#define skb_vlan_tag_present(__skb)	((__skb)->vlan_present)
-#define skb_vlan_tag_get(__skb)		((__skb)->vlan_tci)
+#define skb_vlan_tag_present(__skb)	((__skb)->vlan_tci & VLAN_TAG_PRESENT)
+#if defined(CONFIG_BCM_KF_VLAN_DEI) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+#define skb_vlan_tag_get(__skb)		(((__skb)->vlan_tci & ~VLAN_TAG_PRESENT) | skbuff_bcm_ext_vlan_get(__skb, cfi_save))
+#else
+#define skb_vlan_tag_get(__skb)		((__skb)->vlan_tci & ~VLAN_TAG_PRESENT)
+#endif
 #define skb_vlan_tag_get_id(__skb)	((__skb)->vlan_tci & VLAN_VID_MASK)
-#define skb_vlan_tag_get_cfi(__skb)	(!!((__skb)->vlan_tci & VLAN_CFI_MASK))
-#define skb_vlan_tag_get_prio(__skb)	(((__skb)->vlan_tci & VLAN_PRIO_MASK) >> VLAN_PRIO_SHIFT)
+#define skb_vlan_tag_get_prio(__skb)	((__skb)->vlan_tci & VLAN_PRIO_MASK)
 
 static inline int vlan_get_rx_ctag_filter_info(struct net_device *dev)
 {
@@ -139,15 +133,22 @@ struct vlan_pcpu_stats {
 	struct u64_stats_sync	syncp;
 	u32			rx_errors;
 	u32			tx_dropped;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+ /*
+ 	https://cwmp-data-models.broadband-forum.org/tr-181-2-11-0.html
+ */
+	u64			tx_multicast_packets;
+	u64			tx_broadcast_packets;
+	u64			rx_broadcast_packets;
+	u64			tx_multicast_bytes;
+	u64			rx_multicast_bytes;
+#endif
 };
 
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
 
 extern struct net_device *__vlan_find_dev_deep_rcu(struct net_device *real_dev,
 					       __be16 vlan_proto, u16 vlan_id);
-extern int vlan_for_each(struct net_device *dev,
-			 int (*action)(struct net_device *dev, int vid,
-				       void *arg), void *arg);
 extern struct net_device *vlan_dev_real_dev(const struct net_device *dev);
 extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern __be16 vlan_dev_vlan_proto(const struct net_device *dev);
@@ -199,6 +200,7 @@ struct vlan_dev_priv {
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll				*netpoll;
 #endif
+	unsigned int				nest_level;
 };
 
 static inline struct vlan_dev_priv *vlan_dev_priv(const struct net_device *dev)
@@ -207,39 +209,15 @@ static inline struct vlan_dev_priv *vlan_dev_priv(const struct net_device *dev)
 }
 
 static inline u16
-vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
+vlan_dev_get_egress_qos_mask(struct net_device *dev, u32 skprio)
 {
-#if defined(PUMA6_OR_NEWER_SOC_TYPE)
-	if (skb->ti_ds_traffic_prio)
-	{
-	    return ((VLAN_PRIO_MASK & (7)) << VLAN_PRIO_SHIFT);
-	}
-	else if (dev->priv_flags & IFF_BONDING)
-	{
-		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
-	}
-	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
-/* TODO: replace the above mapping with the following priority mapping:
-    if (IS_LACP(skb)) {
-	
-	} 
-	else if (skb->ti_ds_traffic_prio) {
-	    return ((VLAN_PRIO_MASK & (4)) << VLAN_PRIO_SHIFT);
-	}
-	else if (dev->priv_flags & IFF_BONDING) {
-		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
-	}
-	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
-*/
-#else
-
 	struct vlan_priority_tci_mapping *mp;
 
 	smp_rmb(); /* coupled with smp_wmb() in vlan_dev_set_egress_priority() */
 
-	mp = vlan_dev_priv(dev)->egress_priority_map[(skb->priority & 0xF)];
+	mp = vlan_dev_priv(dev)->egress_priority_map[(skprio & 0xF)];
 	while (mp) {
-		if (mp->priority == skb->priority) {
+		if (mp->priority == skprio) {
 			return mp->vlan_qos; /* This should already be shifted
 					      * to mask correctly with the
 					      * VLAN's TCI */
@@ -247,7 +225,6 @@ vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 		mp = mp->next;
 	}
 	return 0;
-#endif
 }
 
 extern bool vlan_do_receive(struct sk_buff **skb);
@@ -262,20 +239,17 @@ extern void vlan_vids_del_by_dev(struct net_device *dev,
 
 extern bool vlan_uses_dev(const struct net_device *dev);
 
+static inline int vlan_get_encap_level(struct net_device *dev)
+{
+	BUG_ON(!is_vlan_dev(dev));
+	return vlan_dev_priv(dev)->nest_level;
+}
 #else
 static inline struct net_device *
 __vlan_find_dev_deep_rcu(struct net_device *real_dev,
 		     __be16 vlan_proto, u16 vlan_id)
 {
 	return NULL;
-}
-
-static inline int
-vlan_for_each(struct net_device *dev,
-	      int (*action)(struct net_device *dev, int vid, void *arg),
-	      void *arg)
-{
-	return 0;
 }
 
 static inline struct net_device *vlan_dev_real_dev(const struct net_device *dev)
@@ -297,7 +271,7 @@ static inline __be16 vlan_dev_vlan_proto(const struct net_device *dev)
 }
 
 static inline u16 vlan_dev_get_egress_qos_mask(struct net_device *dev,
-					       struct sk_buff *skb)
+					       u32 skprio)
 {
 	return 0;
 }
@@ -330,6 +304,11 @@ static inline void vlan_vids_del_by_dev(struct net_device *dev,
 static inline bool vlan_uses_dev(const struct net_device *dev)
 {
 	return false;
+}
+static inline int vlan_get_encap_level(struct net_device *dev)
+{
+	BUG();
+	return 0;
 }
 #endif
 
@@ -498,31 +477,6 @@ static inline struct sk_buff *vlan_insert_tag_set_proto(struct sk_buff *skb,
 	return skb;
 }
 
-/**
- * __vlan_hwaccel_clear_tag - clear hardware accelerated VLAN info
- * @skb: skbuff to clear
- *
- * Clears the VLAN information from @skb
- */
-static inline void __vlan_hwaccel_clear_tag(struct sk_buff *skb)
-{
-	skb->vlan_present = 0;
-}
-
-/**
- * __vlan_hwaccel_copy_tag - copy hardware accelerated VLAN info from another skb
- * @dst: skbuff to copy to
- * @src: skbuff to copy from
- *
- * Copies VLAN information from @src to @dst (for branchless code)
- */
-static inline void __vlan_hwaccel_copy_tag(struct sk_buff *dst, const struct sk_buff *src)
-{
-	dst->vlan_present = src->vlan_present;
-	dst->vlan_proto = src->vlan_proto;
-	dst->vlan_tci = src->vlan_tci;
-}
-
 /*
  * __vlan_hwaccel_push_inside - pushes vlan tag to the payload
  * @skb: skbuff to tag
@@ -537,7 +491,14 @@ static inline struct sk_buff *__vlan_hwaccel_push_inside(struct sk_buff *skb)
 	skb = vlan_insert_tag_set_proto(skb, skb->vlan_proto,
 					skb_vlan_tag_get(skb));
 	if (likely(skb))
-		__vlan_hwaccel_clear_tag(skb);
+#if defined(CONFIG_BCM_KF_VLAN_DEI) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	{
+		skbuff_bcm_ext_vlan_get(skb, cfi_save) = 0;
+		skb->vlan_tci = 0;
+	}
+#else
+		skb->vlan_tci = 0;
+#endif
 	return skb;
 }
 
@@ -553,8 +514,10 @@ static inline void __vlan_hwaccel_put_tag(struct sk_buff *skb,
 					  __be16 vlan_proto, u16 vlan_tci)
 {
 	skb->vlan_proto = vlan_proto;
-	skb->vlan_tci = vlan_tci;
-	skb->vlan_present = 1;
+	skb->vlan_tci = VLAN_TAG_PRESENT | vlan_tci;
+#if defined(CONFIG_BCM_KF_VLAN_DEI) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+        skbuff_bcm_ext_vlan_get(skb, cfi_save) = vlan_tci & VLAN_CFI_MASK;
+#endif
 }
 
 /**
@@ -566,7 +529,7 @@ static inline void __vlan_hwaccel_put_tag(struct sk_buff *skb,
  */
 static inline int __vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
 {
-	struct vlan_ethhdr *veth = skb_vlan_eth_hdr(skb);
+	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)skb->data;
 
 	if (!eth_type_vlan(veth->h_vlan_proto))
 		return -EINVAL;
@@ -593,6 +556,8 @@ static inline int __vlan_hwaccel_get_tag(const struct sk_buff *skb,
 		return -EINVAL;
 	}
 }
+
+#define HAVE_VLAN_GET_TAG
 
 /**
  * vlan_get_tag - get the VLAN ID from the skb
@@ -664,23 +629,6 @@ static inline __be16 __vlan_get_protocol(const struct sk_buff *skb, __be16 type,
 static inline __be16 vlan_get_protocol(const struct sk_buff *skb)
 {
 	return __vlan_get_protocol(skb, skb->protocol, NULL);
-}
-
-/* This version of __vlan_get_protocol() also pulls mac header in skb->head */
-static inline __be16 vlan_get_protocol_and_depth(struct sk_buff *skb,
-						 __be16 type, int *depth)
-{
-	int maclen;
-
-	type = __vlan_get_protocol(skb, type, &maclen);
-
-	if (type) {
-		if (!pskb_may_pull(skb, maclen))
-			type = 0;
-		else if (depth)
-			*depth = maclen;
-	}
-	return type;
 }
 
 /* A getter for the SKB protocol field which will handle VLAN tags consistently
@@ -767,7 +715,7 @@ static inline bool skb_vlan_tagged_multi(struct sk_buff *skb)
 		if (unlikely(!pskb_may_pull(skb, VLAN_ETH_HLEN)))
 			return false;
 
-		veh = skb_vlan_eth_hdr(skb);
+		veh = (struct vlan_ethhdr *)skb->data;
 		protocol = veh->h_vlan_encapsulated_proto;
 	}
 
