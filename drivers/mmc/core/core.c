@@ -10,6 +10,14 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
+ /******************************************************************
+
+ Includes Intel Corporation's changes/modifications dated: 05/2012.
+ Changed/modified portions - Copyright(c) 2012-2017, Intel Corporation.
+
+******************************************************************/
+ 
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -48,9 +56,7 @@
 #include "mmc_ops.h"
 #include "sd_ops.h"
 #include "sdio_ops.h"
-
-#ifdef CONFIG_HW_MUTEXES
-#include <linux/hw_mutex.h>
+#if defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES)
 #include "../host/sdhci.h"
 #endif
 
@@ -206,7 +212,9 @@ void mmc_request_done(struct mmc_host *host, struct mmc_request *mrq)
 			pr_debug("%s:     %d bytes transferred: %d\n",
 				mmc_hostname(host),
 				mrq->data->bytes_xfered, mrq->data->error);
+#ifdef CONFIG_ARCH_GEN3
 			trace_mmc_blk_rw_end(cmd->opcode, cmd->arg, mrq->data);
+#endif
 		}
 
 		if (mrq->stop) {
@@ -581,7 +589,7 @@ void mmc_wait_for_req_done(struct mmc_host *host, struct mmc_request *mrq)
 
 		mmc_retune_recheck(host);
 
-		pr_info("%s: req failed (CMD%u): %d, retrying...\n",
+		pr_debug("%s: req failed (CMD%u): %d, retrying...\n",
 			 mmc_hostname(host), cmd->opcode, cmd->error);
 		cmd->retries--;
 		cmd->error = 0;
@@ -706,9 +714,11 @@ struct mmc_async_req *mmc_start_req(struct mmc_host *host,
 	}
 
 	if (!err && areq) {
+#ifdef CONFIG_ARCH_GEN3
 		trace_mmc_blk_rw_start(areq->mrq->cmd->opcode,
 				       areq->mrq->cmd->arg,
 				       areq->mrq->data);
+#endif
 		start_err = __mmc_start_data_req(host, areq->mrq);
 	}
 
@@ -792,7 +802,7 @@ int mmc_interrupt_hpi(struct mmc_card *card)
 		break;
 	default:
 		/* In all other states, it's illegal to issue HPI */
-		pr_info("%s: HPI cannot be sent. Card state=%d\n",
+		pr_debug("%s: HPI cannot be sent. Card state=%d\n",
 			mmc_hostname(card->host), R1_CURRENT_STATE(status));
 		err = -EINVAL;
 		goto out;
@@ -1065,21 +1075,23 @@ int __mmc_claim_host(struct mmc_host *host, atomic_t *abort)
 		wake_up(&host->wq);
 	spin_unlock_irqrestore(&host->lock, flags);
 	remove_wait_queue(&host->wq, &wait);
-
-#ifdef CONFIG_HW_MUTEXES
-
-	spin_lock_irqsave(&host->lock, flags);
-
-	if((host->claimer == current) && (host->claim_cnt == 1)) {
-	  spin_unlock_irqrestore(&host->lock, flags);
-      MMC_LOCK_HW_MUTEX(host);
-	}
-	else {
-	  spin_unlock_irqrestore(&host->lock, flags);
-	}
-
+#if defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES)
+    spin_lock_irqsave(&host->lock, flags);
+    /*
+    * mmc_claim_host is the start point of a set of MMC operations.
+    * Lock HW Mutex at the first time when a task owned the controller.
+    */
+    if ((host->claimer == current) &&
+        (host->claim_cnt == 1)     &&
+        ((host->caps2 & MMC_CAP2_RESCAN_ACTIVE) == 0)) {
+        spin_unlock_irqrestore(&host->lock, flags);
+        MMC_LOCK_HW_MUTEX(host);
+    }
+    else
+    {
+        spin_unlock_irqrestore(&host->lock, flags);
+    }
 #endif
-
 	if (pm)
 		pm_runtime_get_sync(mmc_dev(host));
 
@@ -1108,9 +1120,15 @@ void mmc_release_host(struct mmc_host *host)
 		host->claimed = 0;
 		host->claimer = NULL;
 		spin_unlock_irqrestore(&host->lock, flags);
-
-#ifdef CONFIG_HW_MUTEXES
-        MMC_UNLOCK_HW_MUTEX(host);
+#if defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES)
+        /*
+        * mmc_release_host is the end point of a set of MMC operations.
+        * Unlock the HW Mutex when a task doesn't own the controller
+        */
+        if ((host->caps2 & MMC_CAP2_RESCAN_ACTIVE) == 0)
+        {
+            MMC_UNLOCK_HW_MUTEX(host);
+        }
 #endif
 		wake_up(&host->wq);
 		pm_runtime_mark_last_busy(mmc_dev(host));
@@ -1767,7 +1785,7 @@ int mmc_set_signal_voltage(struct mmc_host *host, int signal_voltage, u32 ocr)
 
 power_cycle:
 	if (err) {
-		pr_info("%s: Signal voltage switch failed, "
+		pr_debug("%s: Signal voltage switch failed, "
 			"power cycling card\n", mmc_hostname(host));
 		mmc_power_cycle(host, ocr);
 	}
@@ -2184,12 +2202,7 @@ static int mmc_do_erase(struct mmc_card *card, unsigned int from,
 	unsigned int qty = 0, busy_timeout = 0;
 	bool use_r1b_resp = false;
 	unsigned long timeout;
-	unsigned int fr, nr;
 	int err;
-
-	fr = from;
-	nr = to - from + 1;
-	trace_mmc_blk_erase_start(arg, fr, nr);
 
 	mmc_retune_hold(card->host);
 
@@ -2318,7 +2331,6 @@ static int mmc_do_erase(struct mmc_card *card, unsigned int from,
 		 (R1_CURRENT_STATE(cmd.resp[0]) == R1_STATE_PRG));
 out:
 	mmc_retune_release(card->host);
-	trace_mmc_blk_erase_end(arg, fr, nr);
 	return err;
 }
 
@@ -2839,8 +2851,9 @@ void mmc_rescan(struct work_struct *work)
 		goto out;
 	}
 
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+    host->caps2 |= MMC_CAP2_RESCAN_ACTIVE; /* Prevent Release and re-take HW_Mutex during rescan */
 
-#ifdef CONFIG_HW_MUTEXES
     if (MMC_HOST_SUPPORTS_HW_MUTEX(host))
     {
 		// We disabled register writes during initialization and the host is not
@@ -2858,7 +2871,9 @@ void mmc_rescan(struct work_struct *work)
 		if (freqs[i] <= host->f_min)
 			break;
 	}
-
+#if defined(CONFIG_ARCH_GEN3)
+    host->caps2 &= ~MMC_CAP2_RESCAN_ACTIVE;
+#endif
 	mmc_release_host(host);
 
  out:
@@ -2871,13 +2886,17 @@ void mmc_start_host(struct mmc_host *host)
 	host->f_init = max(freqs[0], host->f_min);
 	host->rescan_disable = 0;
 	host->ios.power_mode = MMC_POWER_UNDEFINED;
-
+#ifndef CONFIG_ARCH_GEN3
+	/* To avoid deadlock */
 	mmc_claim_host(host);
+#endif
 	if (host->caps2 & MMC_CAP2_NO_PRESCAN_POWERUP)
 		mmc_power_off(host);
 	else
 		mmc_power_up(host, host->ocr_avail);
+#ifndef CONFIG_ARCH_GEN3
 	mmc_release_host(host);
+#endif
 
 	mmc_gpiod_request_cd_irq(host);
 	_mmc_detect_change(host, 0, false);
@@ -2914,10 +2933,14 @@ void mmc_stop_host(struct mmc_host *host)
 	mmc_bus_put(host);
 
 	BUG_ON(host->card);
-
+#ifndef CONFIG_ARCH_GEN3
+	/* To avoid deadlock */
 	mmc_claim_host(host);
+#endif
 	mmc_power_off(host);
+#ifndef CONFIG_ARCH_GEN3
 	mmc_release_host(host);
+#endif
 }
 
 int mmc_power_save_host(struct mmc_host *host)

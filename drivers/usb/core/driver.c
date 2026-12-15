@@ -302,13 +302,6 @@ static int usb_probe_interface(struct device *dev)
 		return error;
 	}
 
-#if 1 /* == 20170818 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
-	if (udev->noprobe) {
-		dev_err(&intf->dev, "Probing is disabled for this device\n");
-		return error;
-	}
-#endif
-
 	id = usb_match_dynamic_id(intf, driver);
 	if (!id)
 		id = usb_match_id(intf, driver->id_table);

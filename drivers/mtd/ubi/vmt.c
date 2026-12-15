@@ -19,6 +19,11 @@
  */
 
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * This file contains implementation of volume creation, deletion, updating and
  * resizing.
  */

@@ -580,22 +580,17 @@ static inline int nlmsg_multicast(struct sock *sk, struct sk_buff *skb,
 	return err;
 }
 
-/* AVM: work around extra gfp_t argument added by Intel, JZ-36233 */
-#define nlmsg_unicast(sk, skb, portid, ...) \
-	nlmsg_unicast_intel(sk, skb, portid, \
-			(MAYBE_UNUSED_VALUE(0), ##__VA_ARGS__))
 /**
  * nlmsg_unicast - unicast a netlink message
  * @sk: netlink socket to spread message to
  * @skb: netlink message as socket buffer
  * @portid: netlink portid of the destination socket
  */
-static inline int nlmsg_unicast_intel(struct sock *sk, struct sk_buff *skb,
-					u32 portid, gfp_t allocation)
+static inline int nlmsg_unicast(struct sock *sk, struct sk_buff *skb, u32 portid)
 {
 	int err;
 
-	err = netlink_unicast(sk, skb, portid, MSG_DONTWAIT, allocation);
+	err = netlink_unicast(sk, skb, portid, MSG_DONTWAIT);
 	if (err > 0)
 		err = 0;
 

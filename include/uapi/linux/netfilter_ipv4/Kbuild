@@ -1,3 +1,5 @@
+# Includes Intel Corporation's changes/modifications dated: 2014.
+# Changed/modified portions - Copyright © 2014, Intel Corporation.
 # UAPI Header export list
 header-y += ip_tables.h
 header-y += ipt_CLUSTERIP.h

@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * avm-prom config mrpc server
  *
  * Copyright 2017, 2019 AVM GmbH
  */
 #define pr_fmt(fmt) "avmcfg_server: " fmt
-#include <linux/mrpc.h>
+#include <linux/mrpc/mrpc.h>
 #include <linux/avmcfg_mrpc.h>
 
 /*
@@ -75,7 +75,7 @@ static struct mrpc_procinfo avmcfg_server_procs[] = {
 			 sizeof(struct avmcfg_read_reply)),
 };
 
-static int avmcfg_server_init(void)
+static int __init avmcfg_server_init(void)
 {
 	struct mrpc_server *server;
 
@@ -89,4 +89,4 @@ static int avmcfg_server_init(void)
 
 	return 0;
 }
-static_notifier_module_init(mrpc_ready, avmcfg_server_init);
+device_initcall(avmcfg_server_init);

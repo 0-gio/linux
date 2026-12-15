@@ -13,10 +13,8 @@
  * Modeled after usb's driverfs.c
  *
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
+
+
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/pci.h>
@@ -358,7 +356,7 @@ static ssize_t dev_rescan_store(struct device *dev,
 	return count;
 }
 static struct device_attribute dev_rescan_attr = __ATTR(rescan,
-							S_IWUSR,
+							(S_IWUSR|S_IWGRP),
 							NULL, dev_rescan_store);
 
 static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
@@ -374,7 +372,7 @@ static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 static struct device_attribute dev_remove_attr = __ATTR_IGNORE_LOCKDEP(remove,
-							S_IWUSR,
+							(S_IWUSR|S_IWGRP),
 							NULL, remove_store);
 
 static ssize_t dev_bus_rescan_store(struct device *dev,

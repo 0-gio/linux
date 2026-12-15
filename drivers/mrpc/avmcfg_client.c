@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * avm-prom config mrpc client
  *
  * Copyright 2017, 2019 AVM GmbH
  */
 #define pr_fmt(fmt) "avmcfg_client: " fmt
-#include <linux/mrpc.h>
+#include <linux/mrpc/mrpc.h>
 #include <linux/avmcfg_mrpc.h>
 
 #define AVMCFG_TIMEOUT 60000
@@ -124,4 +124,4 @@ err_unregister_client:
 
 	return ret;
 }
-device_initcall(avmcfg_client_init);
+late_initcall(avmcfg_client_init);

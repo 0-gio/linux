@@ -10,6 +10,13 @@
  * published by the Free Software Foundation.
  */
 
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 07/2011.
+ Changed/modified portions - Copyright(c) 2011-2017, Intel Corporation. 
+
+******************************************************************/
+
 #include <linux/err.h>
 #include <linux/of.h>
 #include <linux/slab.h>
@@ -336,12 +343,27 @@ static void mmc_manage_gp_partitions(struct mmc_card *card, u8 *ext_csd)
 					mmc_hostname(card->host));
 				break;
 			}
+#ifdef CONFIG_ARCH_GEN3
+				if (card->ext_csd.rev == 4) {
+					/* obsoleted standard JESD84-A44 */
+					part_size =
+					(ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3 + 2]
+						* 64) +
+					(ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3 + 1]
+						* 8) +
+					ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3];
+				} else {
+				/* standard JESD84-A441 */
+#endif
 			part_size =
 				(ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3 + 2]
 				<< 16) +
 				(ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3 + 1]
 				<< 8) +
 				ext_csd[EXT_CSD_GP_SIZE_MULT + idx * 3];
+#ifdef CONFIG_ARCH_GEN3
+				}
+#endif
 			part_size *= (size_t)(hc_erase_grp_sz *
 				hc_wp_grp_sz);
 			mmc_part_add(card, part_size << 19,

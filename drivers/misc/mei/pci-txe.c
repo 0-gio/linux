@@ -39,7 +39,7 @@
 static const struct pci_device_id mei_txe_pci_tbl[] = {
 	{PCI_VDEVICE(INTEL, 0x0F18)}, /* Baytrail */
 	{PCI_VDEVICE(INTEL, 0x2298)}, /* Cherrytrail */
-	{PCI_VDEVICE(INTEL, 0x2B98)}, /* Puma7 */
+
 	{0, }
 };
 MODULE_DEVICE_TABLE(pci, mei_txe_pci_tbl);
@@ -149,10 +149,6 @@ static int mei_txe_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 		goto release_irq;
 	}
 
-	err = mei_txe_dma_setup(dev);
-	if (err)
-		goto release_irq;
-
 	pm_runtime_set_autosuspend_delay(&pdev->dev, MEI_TXI_RPM_TIMEOUT);
 	pm_runtime_use_autosuspend(&pdev->dev);
 
@@ -177,8 +173,6 @@ static int mei_txe_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 stop:
 	mei_stop(dev);
 release_irq:
-
-	mei_txe_dma_unset(dev);
 
 	mei_cancel_work(dev);
 
@@ -234,8 +228,6 @@ static void mei_txe_remove(struct pci_dev *pdev)
 	free_irq(pdev->irq, dev);
 	pci_disable_msi(pdev);
 
-	mei_txe_dma_unset(dev);
-
 	pci_set_drvdata(pdev, NULL);
 
 	mei_txe_pci_iounmap(pdev, hw);
@@ -274,7 +266,6 @@ static int mei_txe_pci_resume(struct device *device)
 {
 	struct pci_dev *pdev = to_pci_dev(device);
 	struct mei_device *dev;
-	struct mei_txe_hw *hw;
 	int err;
 
 	dev = pci_get_drvdata(pdev);
@@ -301,12 +292,6 @@ static int mei_txe_pci_resume(struct device *device)
 				pdev->irq);
 		return err;
 	}
-
-	hw = to_txe_hw(dev);
-	err = mei_txe_setup_satt2(dev,
-		dma_to_phys(dev->dev, hw->pool_paddr), hw->pool_size);
-	if (err)
-		return err;
 
 	err = mei_restart(dev);
 

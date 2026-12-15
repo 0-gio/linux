@@ -38,6 +38,6 @@ choice AVM_HW_CONFIG_PLATFORM
 		bool "Puma 7 ARM"
 
 	config AVM_HW_CONFIG_PUMA7_ATOM
-		depends on X86
+		depends on ATOM
 		bool "Puma 7 Atom"
 endchoice

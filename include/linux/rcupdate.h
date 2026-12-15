@@ -1125,7 +1125,7 @@ static inline bool rcu_is_nocb_cpu(int cpu) { return true; }
 #elif defined(CONFIG_RCU_NOCB_CPU)
 bool rcu_is_nocb_cpu(int cpu);
 #else
-static inline bool rcu_is_nocb_cpu(int cpu) { return false; }
+static inline bool rcu_is_nocb_cpu(int cpu __maybe_unused) { return false; }
 #endif
 
 
