@@ -15,9 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
-#ifndef _CPMAC_ETH_H_
-#define _CPMAC_ETH_H_
 struct cpmac_devinfo {
     unsigned int             pseudo_device;
     int                      is_wan;
@@ -31,10 +28,13 @@ struct cpmac_devinfo {
 };
 
 void cpmac_unregister_device(struct net_device *dev);
+
 void cpmac_update_device(struct net_device *dev, unsigned short VID);
+
 struct net_device *find_or_register_device(cpphy_mdio_t   *mdio,
                                            char           *name,
                                            unsigned short  VID);
 
-#endif /*--- #ifndef _CPMAC_ETH_H_ ---*/
+/* cpphy_main.c */
+void cpmac_set_wan_keep_tagging(struct net_device *dev, unsigned char enable);
 

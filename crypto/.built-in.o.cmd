@@ -1,1 +1,1 @@
-cmd_crypto/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7322-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o crypto/built-in.o crypto/crypto.o 
+cmd_crypto/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o crypto/built-in.o crypto/crypto.o crypto/crypto_algapi.o crypto/pcompress.o crypto/aes_generic.o crypto/zlib.o 

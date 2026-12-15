@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPPHY_MAIN_H_
 #define _CPPHY_MAIN_H_
 
@@ -26,4 +25,3 @@ cpmac_err_t cpphy_main_register (cpphy_global_t *cpphy_global);
 int cpphy_entry_prepare_reboot(struct notifier_block *self, unsigned long kind, void *cmd);
 
 #endif
-
