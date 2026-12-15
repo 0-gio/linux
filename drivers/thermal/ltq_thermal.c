@@ -34,13 +34,16 @@ struct ltq_thermal_sensor;
 
 struct ltq_thermal_sensor_ops {
 	void (*init)(struct ltq_thermal_sensor *s);
-	int (*get_temp)(struct ltq_thermal_sensor *s);
+	int (*get_temp)(struct ltq_thermal_sensor *s, int *temp);
 };
 
 struct ltq_thermal_sensor {
 	int id;
+
 	struct thermal_zone_device *tzd;
+
 	const struct ltq_thermal_sensor_ops *ops;
+
 	int temp;
 	int last_temp;
 	int emul_temp;
@@ -91,26 +94,26 @@ struct ltq_thermal {
 #define CTRL_REG_ID(__X__) (CTRL_REG + ((__X__)*TS_REG_OFF))
 #define DATA_REG_ID(__X__) (DATA_REG + ((__X__)*TS_REG_OFF))
 #define TIMEOUT 1000
-#define ETEMPINVAL 255
+#define ETEMPINVAL -255
 
-static void ltq_prx300_init(struct ltq_thermal_sensor *sensor)
+void ltq_prx300_init(struct ltq_thermal_sensor *sensor)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 
 	regmap_write(priv->chiptop, CTRL_REG_ID(sensor->id), SOC_MASK);
 }
 
-static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
+static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor, int *temp)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 	u32 val;
-	int ts_val = -ETEMPINVAL;
+	int ts_val;
 	int a0 = -49;
 	int v1 = 10;
 	int v2 = 1000;
 
 	if (!priv)
-		return ts_val;
+		return -EINVAL;
 
 	/* configure to temp channel */
 	regmap_write(priv->chiptop, CTRL_REG_ID(sensor->id),
@@ -120,7 +123,7 @@ static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
 	if (regmap_read_poll_timeout(priv->chiptop, DATA_REG_ID(sensor->id),
 				     val, (val & TS_DV) == 0, 0, TIMEOUT)) {
 		dev_err(priv->dev, "Conversion data not available\n");
-		return ts_val;
+		return -EIO;
 	}
 
 	/* Starts the data conversion */
@@ -131,7 +134,7 @@ static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
 	if (regmap_read_poll_timeout(priv->chiptop, DATA_REG_ID(sensor->id),
 				     val, (val & TS_DV) > 0, 0, TIMEOUT)) {
 		dev_dbg(priv->dev, "ts code read failed\n");
-		return ts_val;
+		return -EIO;
 	}
 
 	/* Read ts code */
@@ -143,10 +146,11 @@ static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
 	ts_val = (int)(a0 * 1000000 + (185858 * (val - v1)) +
 		       (-92 * (val - v1) * (val - v2)) + 1);
 
-	return (ts_val / 1000); /* returns °mC */
+	*temp = (ts_val / 1000); /* returns °mC */
+	return 0;
 }
 
-static void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
+void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 
@@ -172,7 +176,7 @@ static void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
 			   SOC_NC | TS_EN_SHUNT);
 }
 
-static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
+int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor, int *temp)
 {
 	u32 reg;
 	int T, v;
@@ -183,7 +187,7 @@ static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 	struct ltq_thermal *priv = sensor->drvdata;
 
 	if (!priv)
-		return -ETEMPINVAL;
+		return -EINVAL;
 
 	/* Select a channel */
 	regmap_update_bits(priv->chiptop, CTRL_REG, CH_SEL_MASK,
@@ -202,7 +206,7 @@ static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 			   SOC_NC | TS_EN_SHUNT);
 
 	if (ret)
-		return -ETEMPINVAL; /* temp read timeout */
+		return -EIO; /* temp read timeouted */
 
 	v = reg & TS_CODE;
 
@@ -210,7 +214,8 @@ static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 	T = (int)(a0 * 1000000 + (-435356 * (v - v1)) +
 		  (-360 * (v - v1) * (v - v2)) + 1);
 
-	return T / 1000; /* returns °mC */
+	*temp = T / 1000; /* returns °mC */
+	return 0;
 }
 
 /* Temperature sensor specific data */
@@ -227,14 +232,18 @@ static struct ltq_thermal_sensor_ops ltq_prx300_ops = {
 static int ltq_thermal_get_temp(void *data, int *temp)
 {
 	struct ltq_thermal_sensor *sensor = data;
+	int ret = 0;
 
 	if (!sensor)
 		return -EINVAL;
 
 	if (!sensor->emul_temp)
-		*temp = sensor->ops->get_temp(sensor);
+		ret = sensor->ops->get_temp(sensor, temp);
 	else
 		*temp = sensor->emul_temp;
+
+	if (ret < 0)
+		return ret;
 
 	sensor->last_temp = sensor->temp;
 	sensor->temp = *temp;
@@ -269,6 +278,12 @@ static int ltq_thermal_get_trend(void *data, int trip,
 		*trend = THERMAL_TREND_RAISING;
 	else if (temp < last_temp && temp <= (trip_temp - trip_hyst))
 		*trend = THERMAL_TREND_DROPPING;
+	/*
+	else if (temp < last_temp && temp > (trip_temp - trip_hyst))
+		*trend = THERMAL_TREND_DROPPING;
+	else if (temp < last_temp && temp <= (trip_temp - trip_hyst))
+		*trend = THERMAL_TREND_DROP_FULL;
+*/
 	else
 		*trend = THERMAL_TREND_STABLE;
 

@@ -329,20 +329,13 @@ static void pa_sg_add_session_stats(struct avm_pa_session *session,
 				 struct avm_pa_sg_stats *counter,
 				 int adjust_per_packet)
 {
-	struct avm_pa_session_stats *stats;
 	u64 bytes;
 	u64 pkts;
 
 	if (ktime_after(session->stats_timestamp, counter->timestamp))
 		counter->timestamp = session->stats_timestamp;
-	stats = &session->ingress_sw_stats;
-	pkts = stats->tx_pkts;
-	bytes = stats->tx_bytes;
-	stats = &session->ingress_hw_stats;
-	if (stats->validflags & AVM_PA_SESSION_STATS_VALID_PKTS)
-		pkts += stats->tx_pkts;
-	if (stats->validflags & AVM_PA_SESSION_STATS_VALID_BYTES)
-		bytes += stats->tx_bytes;
+	bytes = session->ingress_sw_stats.tx_bytes + session->ingress_hw_stats.tx_bytes;
+	pkts = session->ingress_sw_stats.tx_pkts + session->ingress_hw_stats.tx_pkts;
 	bytes = pa_sg_adjust_bytes(bytes, pkts, adjust_per_packet);
 	counter->total_pkts += pkts;
 	counter->total_bytes += bytes;

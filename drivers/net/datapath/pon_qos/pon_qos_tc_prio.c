@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /******************************************************************************
  *
- * Copyright (c) 2021 MaxLinear, Inc.
  * Copyright (c) 2020 Intel Corporation
  *
  *****************************************************************************/
 #include <net/pkt_cls.h>
 #include <net/datapath_api.h>
 #include <net/datapath_api_qos.h>
-#include <linux/version.h>
 #include "pon_qos_tc_qos.h"
-#include "pon_qos_trace.h"
 
 /* create qdisc tree */
 
@@ -21,7 +18,7 @@ static int pon_qos_sched_update(struct net_device *dev,
 	enum pon_qos_qdisc_type type = PON_QOS_QDISC_PRIO;
 
 	if (!dev || !port || !p)
-		return -EINVAL;
+		return -1;
 
 	return pon_qos_add_child_qdisc(dev, port, type, p->parent, p->handle);
 }
@@ -35,7 +32,7 @@ static int pon_qos_queues_update(struct net_device *dev,
 	int ret, i;
 
 	if (!sch->use_cnt)
-		return -EINVAL;
+		return -1;
 
 	if (bands == sch->prio.bands)
 		/* TODO: nothing to do? */
@@ -46,7 +43,7 @@ static int pon_qos_queues_update(struct net_device *dev,
 			ret = pon_qos_queue_del(sch, i);
 			if (ret < 0) {
 				netdev_err(dev, "queue del failed\n");
-				return ret;
+				return -1;
 			}
 		}
 	}
@@ -56,15 +53,9 @@ static int pon_qos_queues_update(struct net_device *dev,
 	       sizeof(sch->prio.priomap));
 
 	for (i = 0; i < bands; i++) {
-		ret = pon_qos_queue_add(sch, PON_QOS_QDISC_PRIO, i, i);
+		ret = pon_qos_queue_add(sch, PON_QOS_QDISC_PRIO, priomap[i], i);
 		if (ret < 0)
 			netdev_err(dev, "queue add failed\n");
-	}
-
-	for (i = 0; i < TC_PRIO_MAX; i++) {
-		ret = pon_qos_lut_entry_add(sch, priomap[i], i);
-		if (ret < 0)
-			netdev_err(dev, "lut entry add failed\n");
 	}
 
 	return 0;
@@ -76,12 +67,13 @@ static int pon_qos_tc_prio_update_tree(struct pon_qos_qdisc *sch,
 	/* tree update requires grafting so skip it for now */
 
 	if (sch->num_children)
-		return -EINVAL;
+		return -1;
 
 	return 0;
 }
 
 static int pon_qos_tc_prio_replace(struct net_device *dev,
+				   u32 handle,
 				   struct tc_prio_qopt_offload *opt,
 				   int port_id,
 				   int deq_idx)
@@ -95,8 +87,8 @@ static int pon_qos_tc_prio_replace(struct net_device *dev,
 	if (!port) {
 		port = pon_qos_port_alloc(dev);
 		if (!port) {
-			netdev_err(dev, "tc-prio port alloc failed\n");
-			return -ENOMEM;
+			netdev_err(dev, "tc-drr port alloc failed\n");
+			return -1;
 		}
 		newp = true;
 	}
@@ -122,15 +114,12 @@ static int pon_qos_tc_prio_replace(struct net_device *dev,
 	qdisc = pon_qos_qdisc_find(port, opt->handle);
 	if (!qdisc) {
 		netdev_err(dev, "%s: radix tree broken\n", __func__);
-		ret = -ENODEV;
 		goto err_free_port;
 	}
 
 	ret = pon_qos_tc_prio_update_tree(qdisc, opt);
-	if (ret < 0) {
-		ret = -EOPNOTSUPP;
-		goto err_free_qdisc;
-	}
+	if (ret < 0)
+		return -EOPNOTSUPP;
 
 	ret = pon_qos_queues_update(dev, qdisc, opt);
 	if (ret < 0) {
@@ -149,10 +138,11 @@ err_free_qdisc:
 err_free_port:
 	if (newp)
 		pon_qos_port_delete(port);
-	return ret;
+	return -1;
 }
 
 static int pon_qos_tc_prio_destroy(struct net_device *dev,
+				   u32 handle,
 				   struct tc_prio_qopt_offload *opt)
 {
 	struct pon_qos_port *port = NULL;
@@ -177,71 +167,56 @@ static int pon_qos_tc_prio_destroy(struct net_device *dev,
 }
 
 int pon_qos_tc_prio_offload(struct net_device *dev,
-			    void *type_data,
+			    u32 handle,
+			    struct tc_to_netdev *tc,
 			    int port_id,
 			    int deq_idx)
 {
 	int err = 0;
-
-#if (KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE)
-	struct tc_prio_qopt_offload *opt =
-		((struct tc_to_netdev *)type_data)->sch_prio;
-#else
-	struct tc_prio_qopt_offload *opt =
-		(struct tc_prio_qopt_offload *)type_data;
-#endif
+	struct tc_prio_qopt_offload *opt = tc->sch_prio;
 
 	ASSERT_RTNL();
 	netdev_dbg(dev, "PRIO: offload starting\n");
-
-	trace_pon_qos_tc_prio_enter(dev, opt);
-
+	if (opt->replace_params.bands > PON_QOS_TC_MAX_Q) {
+		netdev_dbg(dev, "tc prio offload - out of range bands %d\n",
+			   opt->replace_params.bands);
+		return -EINVAL;
+	}
 	switch (opt->command) {
 	case TC_PRIO_REPLACE:
-		if (opt->replace_params.bands > PON_QOS_TC_MAX_Q) {
-			netdev_err(dev, "tc-prio - out of range bands %d\n",
-				   opt->replace_params.bands);
-			return -EINVAL;
-		}
 		netdev_dbg(dev, "replace pid:%#x class/handle:%#x bands:%#x\n",
 			   opt->parent, opt->handle, opt->replace_params.bands);
-		err = pon_qos_tc_prio_replace(dev, opt,
+		err = pon_qos_tc_prio_replace(dev, handle, opt,
 					      port_id, deq_idx);
 		if (err < 0) {
 			netdev_err(dev, "tc-prio replace failed\n");
-			return err;
+			return -EINVAL;
 		}
 		break;
 	case TC_PRIO_DESTROY:
-		netdev_dbg(dev, "destroy pid:%#x class/handle:%#x\n",
-			   opt->parent, opt->handle);
-		err = pon_qos_tc_prio_destroy(dev, opt);
+		netdev_dbg(dev, "destroy pid:%#x class/handle:%#x bands:%#x\n",
+			   opt->parent, opt->handle, opt->replace_params.bands);
+		err = pon_qos_tc_prio_destroy(dev, handle, opt);
 		if (err < 0) {
 			netdev_err(dev, "tc-prio destroy failed\n");
-			return err;
+			return -EINVAL;
 		}
 		break;
 	case TC_PRIO_STATS:
 		/* TODO */
-		netdev_dbg(dev, "stats pid:%#x class/handle:%#x\n",
-			   opt->parent, opt->handle);
+		netdev_dbg(dev, "stats pid:%#x class/handle:%#x bands:%#x\n",
+			   opt->parent, opt->handle, opt->replace_params.bands);
 		return -EOPNOTSUPP;
 	case TC_PRIO_GRAFT:
 		/* TODO */
-#if (KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE)
 		netdev_dbg(dev, "graft pid:%#x class/handle:%#x bands:%#x\n",
 			   opt->parent, opt->handle, opt->replace_params.bands);
-#else
-		netdev_dbg(dev, "graft pid:%#x class/handle:%#x band:%#x\n",
-			   opt->parent, opt->handle, opt->graft_params.band);
-#endif
 		return -EOPNOTSUPP;
 	default:
 		break;
 	}
 
-	trace_pon_qos_tc_prio_exit(dev, opt);
-
 	netdev_dbg(dev, "PRIO: offload end: %d\n", err);
 	return 0;
 }
+EXPORT_SYMBOL(pon_qos_tc_prio_offload);

@@ -15,12 +15,11 @@
  * Copyright (C) 2007 John Crispin <blogic@openwrt.org>
  * Copyright (C) 2010 Thomas Langer, <thomas.langer@lantiq.com>
  * Copyright (C) 2017 Intel Corporation.
- * Copyright (C) 2021 MaxLinear, Inc.
  */
 
 #if defined(CONFIG_MAGIC_SYSRQ_SERIAL)
 #define SUPPORT_SYSRQ
-#endif/*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#endif
 
 #include <linux/slab.h>
 #include <linux/ioport.h>
@@ -67,9 +66,6 @@ static enum ltq_cpufreq_state lqasc_pwm_state = LTQ_CPUFREQ_PS_D0;
 #define LTQ_ASC_CON		0x0010
 #define LTQ_ASC_BG		0x0050
 #define LTQ_ASC_FDV		0x0058
-#define LTQ_ASC_MODCON		0x0060
-#define LTQ_ASC_SFCC		0x0070
-#define LTQ_ASC_EOMCON		0x0080
 #define LTQ_ASC_IRNEN		0x00F4
 #define LTQ_ASC_IRNCR		0x00F8
 
@@ -83,7 +79,7 @@ static enum ltq_cpufreq_state lqasc_pwm_state = LTQ_CPUFREQ_PS_D0;
 
 #define ASCOPT_CSIZE		0x3
 #define TXFIFO_FL		1
-#define RXFIFO_FL		8
+#define RXFIFO_FL		1
 #define ASCCLC_DISR		0x1
 #define ASCCLC_DISS		0x2
 #define ASCCLC_RMCMASK		0x0000FF00
@@ -104,9 +100,9 @@ static enum ltq_cpufreq_state lqasc_pwm_state = LTQ_CPUFREQ_PS_D0;
 #define ASCSTATE_BE		0x00200000
 #if defined(CONFIG_MAGIC_SYSRQ_SERIAL)
 #define ASCSTATE_ANY		(ASCSTATE_ROE|ASCSTATE_PE|ASCSTATE_FE|ASCSTATE_BE)
-#else /*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#else
 #define ASCSTATE_ANY		(ASCSTATE_ROE|ASCSTATE_PE|ASCSTATE_FE)
-#endif /*--- #else  ---*//*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#endif
 
 #define ASCWHBSTATE_CLRREN	0x00000001
 #define ASCWHBSTATE_SETREN	0x00000002
@@ -137,21 +133,6 @@ static enum ltq_cpufreq_state lqasc_pwm_state = LTQ_CPUFREQ_PS_D0;
 #define ASCFSTAT_TXFFLMASK	0x3F00
 #define ASCFSTAT_TXFREEMASK	0x3F000000
 #define ASCFSTAT_TXFREEOFF	24
-
-#define ASCMODCON_SFCRX 0x1
-#define ASCMODCON_SFCRX_MASK 0x3
-#define ASCMODCON_SFCTX (0x1 << 2)
-#define ASCMODCON_SFCTX_MASK 0xC
-
-#define ASCSFCC_XON_MASK 0xFF
-#define ASCSFCC_XON_OFF 0
-#define ASCSFCC_XOFF_MASK 0xFF00
-#define ASCSFCC_XOFF_OFF 16
-
-#define ASCEOMCON_TOEN 0x01000000
-#define ASCEOMCON_TRV_MASK 0x00FF0000
-#define ASCEOMCON_TRV_OFF 16
-#define ASCEOMCON_RIEN 0x00000400
 
 #define asc_w32_mask(clear, set, reg) \
 	writel((readl(reg) & ~(clear)) | (set), reg)
@@ -241,7 +222,7 @@ static int lqasc_rx_chars(struct uart_port *port)
 				if(!uart_handle_break(port))
 					goto ignore_char;
 			}
-#endif/*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#endif
 
 			rsr &= port->read_status_mask;
 
@@ -254,7 +235,7 @@ static int lqasc_rx_chars(struct uart_port *port)
 #if defined(CONFIG_MAGIC_SYSRQ_SERIAL)
 		if (uart_handle_sysrq_char(port, ch))
 			goto ignore_char;
-#endif /*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#endif
 
 		if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
 			if (ch == '\r') {
@@ -276,7 +257,7 @@ static int lqasc_rx_chars(struct uart_port *port)
 
 #if defined(CONFIG_MAGIC_SYSRQ_SERIAL)
 ignore_char:
-#endif /*--- #if defined(CONFIG_MAGIC_SYSRQ_SERIAL) ---*/
+#endif
 	if (ch != 0)
 		tty_flip_buffer_push(tport);
 
@@ -459,11 +440,7 @@ static int lqasc_startup(struct uart_port *port)
 	writel(
 		((RXFIFO_FL << ASCRXFCON_RXFITLOFF) & ASCRXFCON_RXFITLMASK) | ASCRXFCON_RXFEN | ASCRXFCON_RXFFLU,
 		port->membase + LTQ_ASC_RXFCON);
-	writel(ASCEOMCON_TOEN | ASCEOMCON_RIEN |
-		       ((8 << ASCEOMCON_TRV_OFF) & ASCEOMCON_TRV_MASK),
-	       port->membase + LTQ_ASC_EOMCON);
 	asc_w32_mask(0, ASCWHBSTATE_CLRALL, port->membase + LTQ_ASC_WHBSTATE);
-
 	/* make sure other settings are written to hardware before
 	 * setting enable bits
 	 */
@@ -543,7 +520,6 @@ static void lqasc_set_termios(struct uart_port *port,
 	unsigned int iflag;
 	unsigned int baud;
 	unsigned int con = 0;
-	unsigned int modcon = 0;
 	unsigned long flags;
 	u32 fdv = 0;
 	u32 reload = 0;
@@ -595,12 +571,6 @@ static void lqasc_set_termios(struct uart_port *port,
 			port->ignore_status_mask |= ASCSTATE_ROE;
 	}
 
-	if (iflag & IXOFF)
-		modcon |= ASCMODCON_SFCRX;
-
-	if (iflag & IXON)
-		modcon |= ASCMODCON_SFCTX;
-
 	if ((cflag & CREAD) == 0)
 		port->ignore_status_mask |= UART_DUMMY_UER_RX;
 
@@ -612,7 +582,6 @@ static void lqasc_set_termios(struct uart_port *port,
 	if (baud) {
 		lqasc_fdv_and_reload_get(ltq_port, baud, &fdv, &reload);
 	} else {
-		spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 		dev_err(port->dev, "%s: baud rate is zero!\n!", __func__);
 		return;
 	}
@@ -639,15 +608,6 @@ static void lqasc_set_termios(struct uart_port *port,
 	wmb();
 	/* turn the baudrate generator back on */
 	asc_w32_mask(0, ASCCON_R, port->membase + LTQ_ASC_CON);
-
-	/* configure XON/XOFF settings */
-	asc_w32_mask(ASCMODCON_SFCRX_MASK | ASCMODCON_SFCTX_MASK,
-		     modcon, port->membase + LTQ_ASC_MODCON);
-	/* configure alternate character values */
-	if (iflag & (IXOFF | IXON))
-		writel((new->c_cc[VSTART] << ASCSFCC_XON_OFF) |
-			       (new->c_cc[VSTOP] << ASCSFCC_XOFF_OFF),
-		       port->membase + LTQ_ASC_SFCC);
 
 	/* enable rx */
 	writel(ASCWHBSTATE_SETREN, port->membase + LTQ_ASC_WHBSTATE);
@@ -730,6 +690,42 @@ static int lqasc_verify_port(struct uart_port *port, struct serial_struct *ser)
 }
 
 #ifdef CONFIG_CONSOLE_POLL
+static int lqasc_poll_init(struct uart_port *port)
+{
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+	// int retval;
+	unsigned long flags;
+
+	if (!IS_ERR(ltq_port->clk))
+		clk_prepare_enable(ltq_port->clk);
+	port->uartclk = clk_get_rate(ltq_port->freqclk);
+
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
+
+	asc_w32_mask(ASCCLC_DISS | ASCCLC_RMCMASK, (1 << ASCCLC_RMCOFFSET),
+		     port->membase + LTQ_ASC_CLC);
+
+	writel(0, port->membase + LTQ_ASC_PISEL);
+	writel(
+		((TXFIFO_FL << ASCTXFCON_TXFITLOFF) & ASCTXFCON_TXFITLMASK) |
+		ASCTXFCON_TXFEN | ASCTXFCON_TXFFLU,
+		port->membase + LTQ_ASC_TXFCON);
+	writel(
+		((RXFIFO_FL << ASCRXFCON_RXFITLOFF) & ASCRXFCON_RXFITLMASK) |
+		ASCRXFCON_RXFEN | ASCRXFCON_RXFFLU,
+		port->membase + LTQ_ASC_RXFCON);
+	asc_w32_mask(0, ASCWHBSTATE_CLRALL, port->membase + LTQ_ASC_WHBSTATE);
+	/* make sure other settings are written to hardware before
+	 * setting enable bits
+	 */
+	wmb();
+	asc_w32_mask(0, ASCCON_M_8ASYNC | ASCCON_FEN | ASCCON_TOEN |
+		     ASCCON_ROEN, port->membase + LTQ_ASC_CON);
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
+
+	return 0;
+}
+
 static int lqasc_get_poll_char(struct uart_port *port)
 {
 	int ret;
@@ -781,6 +777,7 @@ static const struct uart_ops lqasc_pops = {
 	.config_port = lqasc_config_port,
 	.verify_port = lqasc_verify_port,
 #ifdef CONFIG_CONSOLE_POLL
+	.poll_init = lqasc_poll_init,
 	.poll_get_char = lqasc_get_poll_char,
 	.poll_put_char = lqasc_put_poll_char,
 #endif
@@ -1048,10 +1045,10 @@ static int __init lqasc_probe(struct platform_device *pdev)
 	port = &ltq_port->port;
 
 	port->iotype	= SERIAL_IO_MEM;
-	port->flags = UPF_BOOT_AUTOCONF | UPF_IOREMAP | UPF_SOFT_FLOW;
+	port->flags	= UPF_BOOT_AUTOCONF | UPF_IOREMAP;
 	port->ops	= &lqasc_pops;
 	port->fifosize	= 16;
-	port->type = PORT_LTQ_ASC;
+	port->type	= PORT_LTQ_ASC,
 	port->line	= line;
 	port->dev	= &pdev->dev;
 	/* unused, just to be backward-compatible */

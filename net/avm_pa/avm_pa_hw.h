@@ -75,6 +75,13 @@ struct avm_pa_virt_tx_dev {
    unsigned long    hw_pkt_tx_session_lookup_failed;
 };
 
+struct avm_pa_session_hw_stats {
+   u64 bytes;     /** absolute count of hardware bytes for a session */
+   u64 pkts;      /** absolute count of hardware packets for a session */
+   u16 byte_bits; /** size of the byte counter to detect overflow (initialized to 64)*/
+   u16 pkt_bits;  /** size of the packet counter to detect overflow (initialized to 64) */
+};
+
 struct avm_hardware_pa {
 #define AVM_HW_F_NO_BSESSION (1<<0)
 #define AVM_HW_F_ALL         (AVM_HW_F_NO_BSESSION)
@@ -93,7 +100,7 @@ struct avm_hardware_pa {
     *
     * add_session is likely called following this but it can't be guaruanteed (see
     * discussion about possibly races above).You may use avm_pa_set_hw_session() to stash
-    * some data to add_session() but care must be taked to not leak resources if
+    * some data to add_session() but care must be taken to not leak resources if
     * add_session isn't called. If dynamic memory is needed here you may use RCU to free.
     *
     * @param session the session to be probed
@@ -103,7 +110,11 @@ struct avm_hardware_pa {
     * @retval AVM_PA_TX_SESSION_BUSY if the session is OK to offload but resource outage doesn't permit
     * @retval AVM_PA_TX_ERROR_SESSION if the session cannot be offloaded
     */
-   int (*probe_session)( struct avm_pa_session *avm_session );
+#if IS_ENABLED(CONFIG_AVM_PA_BLOG)
+   int (*probe_session)(struct avm_pa_session *avm_session, struct sk_buff *skb);
+#else
+   int (*probe_session)(struct avm_pa_session *avm_session); /* TODO: migrate to the skb variant for everyone */
+#endif
    int (*add_session)( struct avm_pa_session *avm_session );
    int (*change_session)( struct avm_pa_session *avm_session );
    int (*remove_session)( struct avm_pa_session *avm_session );
@@ -141,12 +152,44 @@ struct avm_hardware_pa {
    int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
 
    /* hardware statistic, values since last call */
-#define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS
+#define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS 1
    int  (*session_stats)(struct avm_pa_session *avm_session,
                          struct avm_pa_session_stats *ingress);
+
+   /** Retrieve counters for offloaded sessions
+    *
+    * The counters are assumed to correspond to ingress traffic, i.e. bytes are
+    * accounted for packets at the ingress. avm_pa will perform adjustment
+    * when egress counters are requested via session group counters
+    * (see @ref avm_pa_sg_set_count_egress() und @ref avm_pa_sg_get_stats()).
+    *
+    * Both flavors, relative and absolute counters are supported. To support
+    * relative counters, avm_pa fills the previous counter values in @a stats.
+    * Then the new counter values can be added. For absolute counters simply
+    * overwrite the values. Don't touch the counters if the they can't be provided.
+    *
+    * The return code indicates what avm_pa should do with the session. At the moment,
+    * AVM_HW_STAT_GONE can be returned to indicate that no traffic flows anymore
+    * (effectively the session will timoeut unless there are still matching packtes
+    * in software).
+    *
+    * Typically AVM_HW_STAT_OK to indicate that traffic is still ongoing, even
+    * if zero-statistics would suggest otherwise (due to hardware constraints).
+    *
+    * @note Once all implementations are migrated to session_stats2 it will be
+    * renamed to session_stats to supersede old session_stats().
+    *
+    * @retval AVM_HW_STAT_GONE if the session appears to have no traffic anymore
+    * @retval AVM_HW_STAT_OK if all is well and session is still actiive
+    */
+#define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS2 1
+   int  (*session_stats2)(struct avm_pa_session *avm_session,
+                          struct avm_pa_session_hw_stats *stats);
+#define AVM_HW_STAT_OK   0
+#define AVM_HW_STAT_GONE 1
+
 #define AVM_PA_HARDWARE_PA_HAS_ADD_SESSION_SKB
    int  (*add_session_skb)(struct avm_pa_session *avm_session, struct sk_buff *skb);
-
 #define AVM_PA_HARDWARE_PA_HAS_CHECK_SESSION
    /** Check if hardware session is still valid.
     *

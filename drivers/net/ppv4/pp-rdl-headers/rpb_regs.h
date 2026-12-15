@@ -4,13 +4,13 @@
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_RPB_H_
 #define _PP_RPB_H_
 
-#define PP_RPB_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_RPB_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_RPB_BASE (0xF0018000ULL)
 
 /**
@@ -90,27 +90,6 @@
 #define PP_RPB_GLPM_DMCTH_DMACRXT_LEN (10)
 #define PP_RPB_GLPM_DMCTH_DMACRXT_MSK (0x000003FF)
 #define PP_RPB_GLPM_DMCTH_DMACRXT_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_RPB_GLFCSTAT_REG
- * HW_REG_NAME : glrpb_fcstat_t
- * DESCRIPTION : Flow Control status, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:16][RO] - Reserved.
- *   [15: 0][RW] - 0b = Flow Control was asserted. 1b = Flow Control
- *                 was not asserted. Write one to clear status
- *
- */
-#define PP_RPB_GLFCSTAT_REG ((RPB_BASE_ADDR) + 0x7E8)
-#define PP_RPB_GLFCSTAT_RSVD_OFF (16)
-#define PP_RPB_GLFCSTAT_RSVD_LEN (16)
-#define PP_RPB_GLFCSTAT_RSVD_MSK (0xFFFF0000)
-#define PP_RPB_GLFCSTAT_RSVD_RST (0x0)
-#define PP_RPB_GLFCSTAT_FC_STAT_OFF (0)
-#define PP_RPB_GLFCSTAT_FC_STAT_LEN (16)
-#define PP_RPB_GLFCSTAT_FC_STAT_MSK (0x0000FFFF)
-#define PP_RPB_GLFCSTAT_FC_STAT_RST (0x0)
 
 /**
  * SW_REG_NAME : PP_RPB_GLDHWS_REG
@@ -2348,7 +2327,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDFC_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTDFC_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTDFC_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDFC_PRT1_REG
@@ -2375,7 +2354,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDFC_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTDFC_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTDFC_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDFC_PRT2_REG
@@ -2402,7 +2381,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDFC_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTDFC_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTDFC_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDFC_PRT3_REG
@@ -2429,7 +2408,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDFC_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTDFC_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTDFC_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDHW_PRT0_REG
@@ -2456,7 +2435,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDHW_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTDHW_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTDHW_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDHW_PRT1_REG
@@ -2483,7 +2462,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDHW_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTDHW_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTDHW_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDHW_PRT2_REG
@@ -2510,7 +2489,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDHW_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTDHW_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTDHW_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDHW_PRT3_REG
@@ -2537,7 +2516,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDHW_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTDHW_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTDHW_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDLW_PRT0_REG
@@ -2564,7 +2543,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDLW_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTDLW_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTDLW_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDLW_PRT1_REG
@@ -2591,7 +2570,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDLW_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTDLW_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTDLW_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDLW_PRT2_REG
@@ -2618,7 +2597,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDLW_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTDLW_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTDLW_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDLW_PRT3_REG
@@ -2645,7 +2624,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDLW_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTDLW_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTDLW_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDPS_PRT0_REG
@@ -2672,7 +2651,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDPS_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTDPS_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTDPS_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDPS_PRT1_REG
@@ -2699,7 +2678,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDPS_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTDPS_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTDPS_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDPS_PRT2_REG
@@ -2726,7 +2705,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDPS_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTDPS_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTDPS_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTDPS_PRT3_REG
@@ -2753,7 +2732,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTDPS_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTDPS_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTDPS_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSHT_PRT0_REG
@@ -2780,7 +2759,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSHT_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTSHT_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTSHT_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSHT_PRT1_REG
@@ -2807,7 +2786,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSHT_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTSHT_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTSHT_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSHT_PRT2_REG
@@ -2834,7 +2813,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSHT_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTSHT_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTSHT_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSHT_PRT3_REG
@@ -2861,7 +2840,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSHT_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTSHT_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTSHT_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSLT_PRT0_REG
@@ -2888,7 +2867,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSLT_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTSLT_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTSLT_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSLT_PRT1_REG
@@ -2915,7 +2894,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSLT_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTSLT_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTSLT_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSLT_PRT2_REG
@@ -2942,7 +2921,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSLT_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTSLT_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTSLT_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSLT_PRT3_REG
@@ -2969,7 +2948,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSLT_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTSLT_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTSLT_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSOC_PRT0_REG
@@ -2996,7 +2975,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSOC_PRT0_REG_IDX(idx) \
-	(PP_RPB_PRTSOC_PRT0_REG + ((idx) << 5))
+	(PP_RPB_PRTSOC_PRT0_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSOC_PRT1_REG
@@ -3023,7 +3002,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSOC_PRT1_REG_IDX(idx) \
-	(PP_RPB_PRTSOC_PRT1_REG + ((idx) << 5))
+	(PP_RPB_PRTSOC_PRT1_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSOC_PRT2_REG
@@ -3050,7 +3029,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSOC_PRT2_REG_IDX(idx) \
-	(PP_RPB_PRTSOC_PRT2_REG + ((idx) << 5))
+	(PP_RPB_PRTSOC_PRT2_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_PRTSOC_PRT3_REG
@@ -3077,7 +3056,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_RPB_PRTSOC_PRT3_REG_IDX(idx) \
-	(PP_RPB_PRTSOC_PRT3_REG + ((idx) << 5))
+	(PP_RPB_PRTSOC_PRT3_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_RPB_DATA_PIPE_MEM_CFG_REG

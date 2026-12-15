@@ -55,9 +55,6 @@ obj-$(CONFIG_TCG_TPM)		+= tpm/
 obj-$(CONFIG_TFFS)		+= tffs/
 obj-$(CONFIG_AVM_POWER)		+= avm_power/
 obj-y				+= avm_new/
-obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
-
-obj-$(CONFIG_AVM_SAMMEL)        += avm_new/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 
@@ -67,5 +64,3 @@ js-rtc-y = rtc.o
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
-
-obj-$(CONFIG_LTQ_SYSTEM_RESET)		+= ltq_reset/

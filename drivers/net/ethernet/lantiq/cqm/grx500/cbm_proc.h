@@ -57,6 +57,9 @@
 
 #define cbm_memset memset
 
+#define CPU_IGP_REG_OFFSET 0x1000
+#define CPU_EGP_REG_OFFSET 0x1000
+
 typedef void (*proc_single_callback_t)(struct seq_file *);
 typedef int (*proc_callback_t)(struct seq_file *, int);
 typedef int (*proc_init_callback_t)(void);

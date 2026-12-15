@@ -2,7 +2,7 @@
  * Description: PP field vector definitions
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #ifndef __PP_FV_H__
@@ -279,25 +279,24 @@ __packed;
 	 proto_info == PP_FV_IPV6_UDP || \
 	 proto_info == PP_FV_OTHER_L3_UDP)
 
-#define PP_FV_ETHTYPE_STR(h_proto)                                                                                                             \
+#define PP_FV_L2_ETHERTYPE_STR(h_proto)                                                                                                        \
 	(ntohs(h_proto) == ETH_P_IP ? "IPv4" :                                                                                                 \
 				      (ntohs(h_proto) == ETH_P_IPV6 ? "IPv6" :                                                                 \
 								      (ntohs(h_proto) == PPP_IP ? "PPPoE IPv4" :                               \
 												  (ntohs(h_proto) == PPP_IPV6 ? "PPPoE IPv6" : \
 																("Other")))))
 
-#define PP_FV_L3_PROTOCOL_STR(proto)                                                                                                                                                                                                                                     \
-	(proto == IPPROTO_ICMP ? "ICMP" :                                                                                                                                                                                                                                \
-				 (proto == IPPROTO_ICMPV6 ? "ICMPv6" :                                                                                                                                                                                                   \
-							    (proto == IPPROTO_TCP ? "TCP" :                                                                                                                                                                              \
-										    (proto == IPPROTO_UDP ? "UDP" :                                                                                                                                                      \
-													    (proto == IPPROTO_ESP ? "ESP" :                                                                                                                              \
-																    (proto == IPPROTO_SCTP ? "SCTP" :                                                                                                    \
-																			     (proto == IPPROTO_L2TP ? "L2TP" :                                                                           \
-																						      (proto == IPPROTO_GRE ? "GRE" :                                                    \
-																									      (proto == IPPROTO_IGMP ? "IGMP" :                          \
-																												       (proto == IPPROTO_SCTP ? "SCTP" : \
-																																("Other")))))))))))
+#define PP_FV_L3_PROTOCOL_STR(proto)                                                                                                                                                                                                            \
+	(proto == IPPROTO_ICMP ? "ICMP" :                                                                                                                                                                                                       \
+				 (proto == IPPROTO_ICMPV6 ? "ICMPv6" :                                                                                                                                                                          \
+							    (proto == IPPROTO_TCP ? "TCP" :                                                                                                                                                     \
+										    (proto == IPPROTO_UDP ? "UDP" :                                                                                                                             \
+													    (proto == IPPROTO_ESP ? "ESP" :                                                                                                     \
+																    (proto == IPPROTO_SCTP ? "SCTP" :                                                                           \
+																			     (proto == IPPROTO_L2TP ? "L2TP" :                                                  \
+																						      (proto == IPPROTO_GRE ? "GRE" :                           \
+																									      (proto == IPPROTO_IGMP ? "IGMP" : \
+																												       ("Other"))))))))))
 
 #define PP_FV_PROTOCOL_STR(proto)                                                                                                                                                                                                                                                                                                                                                                                                                                                             \
 	(proto == PP_FV_UNKNOWN_L3 ? "UNKNOWN_L3" :                                                                                                                                                                                                                                                                                                                                                                                                                                           \
@@ -317,18 +316,23 @@ __packed;
 																																																									("Other")))))))))))))))
 
 /**
- * @brief Convert packet parser structure to PP field vector structure
- * @param pkt packet headers
+ * @brief Convert learning packet structure to PP field vector
+ *        structure form
+ * @param pkt learning packet
  * @param pp pp field vector
  * @return s32 0 on success, error code otherwise
  */
-s32 pp_fv_build(struct pktprs_hdr *pkt, struct pp_fv *pp);
+s32 pp_learn_pkt_to_pp_fv(struct fv_pkt_info *pkt, struct pp_fv *pp);
 
 /**
- * @brief Convert packet parser to pp field vector oob protocol info
- * @param pkt packet headers
- * @param lvl headers level (outer/inner)
+ * @brief Convert learning packet layers and tunnels bitmaps to pp
+ *        field vector oob protocol info, usually when using inner
+ *        layers bitmap, tunnels bitmap should be 0
+ * @param pkt_bmap packet's layers bitmap
+ * @param tunn_bmap packet's tunnels bitmap
+ * @note refer to 'struct fv_pkt_info' for more info regarding the
+ *       bitmaps
  * @return u8
  */
-u8 pp_fv_proto_set(struct pktprs_hdr *pkt, u8 lvl);
+u8 pp_learn_pkt_to_pp_fv_proto(u32 pkt_bmap, u32 tunn_bmap);
 #endif /* __PP_FV_H__ */

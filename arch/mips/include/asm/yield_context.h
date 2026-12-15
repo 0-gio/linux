@@ -25,7 +25,7 @@
 #if defined(CONFIG_AVM_IPI_YIELD)
 #if defined(CONFIG_LANTIQ)
 #include <lantiq_yield-avm.h>
-#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif
 #include <linux/sched.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -395,7 +395,7 @@ static inline void __yield_wake_up(wait_queue_head_t *q, unsigned int mode,
 	if (is_yield == 0) {
 		local_irq_restore(flags);
 	}
-#endif /*--- #if defined(TEST_YIELD_IP) ---*/
+#endif
 }
 
 #define yield_wake_up(x) __yield_wake_up(x, TASK_NORMAL, 1, NULL)
@@ -441,15 +441,13 @@ static inline bool yield_queue_work_on(int cpu, struct workqueue_struct *wq,
 	if (yield_is_linux_context()) {
 		return queue_work_on(cpu, wq, work);
 	}
-#if 0
-    if((WORK_STRUCT_PENDING & *work_data_bits(work))) {
-        return false;
-    }
-#endif
 	params.ipi_func_type = queue_work_on_type;
 	params.u.queue_work_on_param.cpu = cpu;
 	params.u.queue_work_on_param.wq = wq;
 	params.u.queue_work_on_param.work = work;
+
+	if (cpu >= nr_cpu_ids || !cpu_online(cpu))
+		cpu = raw_smp_processor_id();
 	yield_trigger_linux_ipi(cpu, &params);
 	return true;
 }
@@ -488,8 +486,7 @@ static inline bool yield_try_module_get(struct module *module)
 	}
 	params.ipi_func_type = try_module_get_type;
 	params.u.module_param.module = module;
-	/*--- gleiche CPU wie yield_module_put() um Nebenlaeufigkeiten zu verhindern! ---*/
-	yield_trigger_linux_ipi(0, &params);
+	yield_trigger_linux_ipi(raw_smp_processor_id(), &params);
 	return true;
 }
 /*--------------------------------------------------------------------------------*\
@@ -505,8 +502,7 @@ static inline void yield_module_put(struct module *module)
 	}
 	params.ipi_func_type = module_put_type;
 	params.u.module_param.module = module;
-	/*--- gleiche CPU wie yield_module_put() um Nebenlaeufigkeiten zu verhindern! ---*/
-	yield_trigger_linux_ipi(0, &params);
+	yield_trigger_linux_ipi(raw_smp_processor_id(), &params);
 }
 /*--------------------------------------------------------------------------------*\
  * aus beliebigen Kontext verwendbar
@@ -590,6 +586,8 @@ static inline void yield_call(int cpu, void (*call_func)(void *func_param),
 	is_linux_context = yield_is_linux_context();
 	if (is_linux_context)
 		local_irq_save(flags);
+	if (cpu >= nr_cpu_ids || !cpu_online(cpu))
+		cpu = raw_smp_processor_id();
 	yield_trigger_linux_ipi(cpu, &params);
 	if (is_linux_context)
 		local_irq_restore(flags);
@@ -669,7 +667,8 @@ static inline void yield_stop_critical_timings(void)
 		stop_critical_timings();
 }
 
-#else /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+#else /* CONFIG_AVM_IPI_YIELD */
+
 #define yield_up(sema)                                                         \
 	if (yield_is_linux_context())                                          \
 		up(sema)
@@ -703,5 +702,5 @@ static inline void yield_stop_critical_timings(void)
 #define yield_stop_critical_timings()  stop_critical_timings()
 #define yield_local_clock()	       local_clock()
 
-#endif /* --- #else --- */ /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
-#endif /*--- #ifndef __yield_context_h__ ---*/
+#endif /* CONFIG_AVM_IPI_YIELD */
+#endif /* __yield_context_h__ */

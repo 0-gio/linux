@@ -5,9 +5,6 @@
  * SPDX-License-Identifier: GPL-2.0-only
  * Copyright (C) 2018-2020 Intel Corporation
  */
-
-#define pr_fmt(fmt) "[PP_BMGR_DBG]:%s:%d: " fmt, __func__, __LINE__
-
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/debugfs.h>
@@ -43,7 +40,7 @@ PP_DEFINE_DEBUGFS(conf_set, __dbg_conf_set_help, __dbg_conf_set);
 void __dbg_pool_add_help(struct seq_file *f)
 {
 	seq_puts(f,
-		 "<flags> <num_buffs> <buff_size> <base addr - 0 allocating memory>\n");
+		 "<flags> <num_buffs> <buff_size> <base addr - 0 for fpga>\n");
 }
 
 void __dbg_pool_add(char *cmd_buf, void *data)
@@ -61,6 +58,11 @@ void __dbg_pool_add(char *cmd_buf, void *data)
 	}
 
 	cfg.base_addr_high = 0;
+
+	if (cfg.base_addr_low == 0) {
+		pr_err("Pool address is 0\n");
+		return;
+	}
 
 	if (pp_bmgr_pool_configure(&cfg, &pool_id)) {
 		pr_err("pp_bmgr_pool_configure failed\n");
@@ -104,29 +106,6 @@ void __dbg_pool_rem(char *cmd_buf, void *data)
 }
 
 PP_DEFINE_DEBUGFS(pool_rem, __dbg_pool_rem_help, __dbg_pool_rem);
-
-void pool_verify_help(struct seq_file *f)
-{
-	seq_puts(f, "<pool_id>\n");
-}
-
-void pool_verify(char *buf, void *data)
-{
-	int ret;
-	u32 id;
-
-	ret = kstrtouint(buf, 0, &id);
-	if (ret) {
-		pr_err("unable to parse %s, ret %d\n", buf, ret);
-		return;
-	}
-
-	ret = pp_bmgr_pool_verification(id);
-	if (ret)
-		pr_info("Pool verification failed, ret %d\n", ret);
-}
-
-PP_DEFINE_DEBUGFS(pool_verify, pool_verify_help, pool_verify);
 
 void __dbg_policy_add_help(struct seq_file *f)
 {
@@ -239,20 +218,18 @@ PP_DEFINE_DEBUGFS(conf_get, __dbg_conf_get, NULL);
 
 static void dump_pools(struct seq_file *f)
 {
-	u8 idx, flag;
+	u8 idx;
 	struct bmgr_pool_db_entry *pool;
 	struct bmgr_driver_db *db = f->private;
-	ulong flags;
-	const char *flags_str[BMGR_NUM_FLAGS] = {
-		"MIN GUARANTEE",
-		"ISOLATED",
-	};
 
 	/* Dump all pools */
 	seq_puts(f, "============= POOLS =============\n");
-	for_each_set_bit (idx, db->pools_bmap, db->cfg.max_pools) {
+	BM_FOR_EACH_POOL(db, idx)
+	{
 		pool = &db->pools[idx];
-		flags = pool->params.flags;
+
+		if (!pool->is_busy)
+			continue;
 
 		seq_printf(f, "Active pool %d:\n", idx);
 		seq_printf(f, "\t\tNum allocated buffers: %d\n",
@@ -262,45 +239,38 @@ static void dump_pools(struct seq_file *f)
 		seq_printf(f, "\t\tInternal table address: %p\n",
 			   pool->internal_ptrs_virt);
 		seq_printf(f, "\t\tNum buffers: %d\n",
-			   pool->params.num_buffers);
+			   pool->pool_params.num_buffers);
 		seq_printf(f, "\t\tSize of buffer: %d\n",
-			   pool->params.size_of_buffer);
-		seq_printf(f, "\t\tBase address : 0x%llx\n",
-			   PP_BUILD_64BIT_WORD(pool->params.base_addr_low,
-					       pool->params.base_addr_high));
-		seq_printf(f, "\t\tFlags: %#x ", pool->params.flags);
-		for_each_set_bit (flag, &flags, BMGR_NUM_FLAGS)
-			seq_printf(f, "[%s]", flags_str[flag]);
-		seq_puts(f, "\n");
-
-		seq_printf(f, "\t\t%u Policies: %*pbl\n",
-			   pool->policy_ref_cnt, PP_BM_MAX_POLICIES,
-			   pool->policies_bmap);
+			   pool->pool_params.size_of_buffer);
+		seq_printf(f, "\t\tBase address low: 0x%x\n",
+			   pool->pool_params.base_addr_low);
+		seq_printf(f, "\t\tBase address high: 0x%x\n",
+			   pool->pool_params.base_addr_high);
+		seq_printf(f, "\t\tFlags: %d\n",
+			   pool->pool_params.flags);
 	}
 }
 
 static void dump_groups(struct seq_file *f)
 {
-	struct bmgr_driver_db *db = f->private;
 	struct bmgr_group_db_entry *group;
-	u32 idx, num_policies, num_pools;
+	struct bmgr_driver_db *db = f->private;
+	u8 idx;
 
 	/* Dump all groups */
 	seq_puts(f, "============= GROUPS ============\n");
 
-	for_each_set_bit (idx, db->groups_bmap, db->cfg.max_groups) {
+	BM_FOR_EACH_GROUP(db, idx)
+	{
+		if (!db->groups[idx].is_busy)
+			continue;
+
 		group = &db->groups[idx];
-		num_policies =
-			bitmap_weight(group->policies_bmap, PP_BM_MAX_POLICIES);
-		num_pools =
-			bitmap_weight(group->pools_bmap, PP_BM_MAX_POOLS);
 		seq_printf(f, "Active group %d:\n", idx);
-		seq_printf(f, "\t\tAvailable buffers: %d\n", group->available);
-		seq_printf(f, "\t\tReserved buffers: %d\n", group->reserved);
-		seq_printf(f, "\t\t%u Policies: %*pbl\n", num_policies,
-			   PP_BM_MAX_POLICIES, group->policies_bmap);
-		seq_printf(f, "\t\t%u Pools   : %*pbl\n", num_pools,
-			   PP_BM_MAX_POOLS, group->pools_bmap);
+		seq_printf(f, "\t\tAvailable buffers: %d\n",
+			   group->available_buffers);
+		seq_printf(f, "\t\tReserved buffers: %d\n",
+			   group->reserved_buffers);
 		seq_puts(f, "\n");
 	}
 }
@@ -318,8 +288,12 @@ static void dump_policies(struct seq_file *f)
 
 	/* Dump all policies */
 	seq_puts(f, "============= POLICIES ==========\n");
-	for_each_set_bit (idx, db->policies_bmap, db->cfg.max_policies) {
+	BM_FOR_EACH_POLICY(db, idx)
+	{
 		policy = &db->policies[idx];
+
+		if (!policy->is_busy)
+			continue;
 
 		seq_printf(f, "Active policy %d:\n", idx);
 		seq_printf(f, "\t\tNum allocated buffers: %d\n",
@@ -327,14 +301,14 @@ static void dump_policies(struct seq_file *f)
 		seq_printf(f, "\t\tNum deallocated buffers: %d\n",
 			   policy->num_deallocated_buffers);
 		seq_printf(f, "\t\tMax allowed: %d\n",
-			   policy->params.max_allowed);
+			   policy->policy_params.max_allowed);
 		seq_printf(f, "\t\tMin guaranteed: %d\n",
-			   policy->params.min_guaranteed);
+			   policy->policy_params.min_guaranteed);
 		seq_puts(f, "\t\tPools in policy:\n");
-		num = policy->params.num_pools_in_policy;
+		num = policy->policy_params.num_pools_in_policy;
 		for (idx2 = 0; idx2 < num; idx2++) {
 			pool_in_policy =
-				&policy->params.pools_in_policy[idx2];
+				&policy->policy_params.pools_in_policy[idx2];
 			pool_id = pool_in_policy->pool_id;
 			max_allowed = pool_in_policy->max_allowed;
 
@@ -354,12 +328,10 @@ static void __dump_db(struct seq_file *f)
 
 	/* Dump all DB general counters */
 	seq_puts(f, "======= GENERAL COUNTERS ========\n");
-	seq_printf(f, "%u Active pools   : %*pbl\n",
-		   db->num_pools, db->cfg.max_pools, db->pools_bmap);
-	seq_printf(f, "%u Active policies: %*pbl\n",
-		   db->num_policies, db->cfg.max_policies, db->policies_bmap);
-	seq_printf(f, "%u Active groups  : %*pbl\n",
-		   db->num_groups, db->cfg.max_groups, db->groups_bmap);
+	seq_printf(f, "Number of active pools:    %d\n",
+		   db->num_pools);
+	seq_printf(f, "Number of active policies: %d\n",
+		   db->num_policies);
 
 	dump_pools(f);
 	dump_groups(f);
@@ -379,8 +351,7 @@ void __dbg_dump_hw_stats(struct seq_file *f)
 	struct bmgr_group_stats group_stats;
 	struct pp_bmgr_policy_params *policy_params;
 	bool pool_isolated;
-	u16 i, j, n;
-	char pools[64], group[32];
+	u16 i, j;
 
 	bmgr_get_cfg_regs(&cfg_regs);
 
@@ -404,9 +375,13 @@ void __dbg_dump_hw_stats(struct seq_file *f)
 	seq_puts(f, "+======+======+================+===========+================+===============+====================+==========+\n");
 	seq_puts(f, "| Pool | Size | FIFO Base Addr | FIFO Size | Prog Empty Thr | Prog Full Thr | Ext FIFO Base Addr | Isolated |\n");
 	seq_puts(f, "+------+------+----------------+-----------+----------------+---------------+--------------------+----------+\n");
-	for_each_set_bit (i, db->pools_bmap, db->cfg.max_pools) {
+	BM_FOR_EACH_POOL(db, i)
+	{
+		if (!db->pools[i].is_busy)
+			continue;
+
 		pool_isolated =
-			db->pools[i].params.flags &
+			db->pools[i].pool_params.flags &
 			POOL_ISOLATED;
 
 		pp_bmgr_pool_stats_get(&pool_stats, i);
@@ -427,7 +402,11 @@ void __dbg_dump_hw_stats(struct seq_file *f)
 	seq_puts(f, "+======+==========+==============+=========+===========+============+==========+==========+=========+=========+\n");
 	seq_puts(f, "| Pool | FIFO Occ | Ext FIFO Occ |  Alloc  |    Pop    |    Push    | Burst wr | Burst rd | Wm lthr | Wm lctr |\n");
 	seq_puts(f, "+------+----------+--------------+---------+-----------+------------+----------+----------+---------+---------+\n");
-	for_each_set_bit (i, db->pools_bmap, db->cfg.max_pools) {
+	BM_FOR_EACH_POOL(db, i)
+	{
+		if (!db->pools[i].is_busy)
+			continue;
+
 		pp_bmgr_pool_stats_get(&pool_stats, i);
 		seq_printf(f, "|%-6d|%-10d|%-14d|%-9d|%-11d|%-12d|%-10d|%-10d|%-9d|%-9d|\n",
 			   i,
@@ -448,51 +427,55 @@ void __dbg_dump_hw_stats(struct seq_file *f)
 	seq_puts(f, "+=======+===================+==================+\n");
 	seq_puts(f, "| Group | Available Buffers | Reserved Buffers |\n");
 	seq_puts(f, "+-------+-------------------+------------------+\n");
-	for_each_set_bit (i, db->groups_bmap, db->cfg.max_groups) {
+	BM_FOR_EACH_GROUP(db, i)
+	{
+		if (!db->groups[i].is_busy)
+			continue;
+
 		bmgr_group_stats_get(&group_stats, i);
 		seq_printf(f, "|%-7d|%-19d|%-18d|\n",
 			   i,
 			   group_stats.grp_avail_buff,
 			   group_stats.grp_rsrvd_buff);
 	}
-	seq_puts(f, "+=======+===================+==================+\n\n");
+	seq_puts(f, "+=======+===================+==================+\n");
 
-	seq_puts(f, "+==========================================================================================================+\n");
+	seq_puts(f, "\n+==========================================================================================================+\n");
 	seq_puts(f, "|------------------------------------------  Policy Statistics  -------------------------------------------+\n");
 	seq_puts(f, "+========+==========+=============+================+===================+===============+===================+\n");
 	seq_puts(f, "| Policy | Null ctr | Max Allowed | Min Guaranteed | Group Association | Pools Mapping | Allocated Buffers |\n");
 	seq_puts(f, "+--------+----------+-------------+----------------+-------------------+---------------+-------------------+\n");
-	for_each_set_bit (i, db->policies_bmap, db->cfg.max_policies) {
+	BM_FOR_EACH_POLICY(db, i)
+	{
+		if (!db->policies[i].is_busy)
+			continue;
+
 		pp_bmgr_policy_stats_get(&policy_stats, i);
-
-		pr_buf(pools, sizeof(pools), n, "%*pbl", PP_BM_MAX_POOLS,
-		       policy_stats.pools_bmap);
-
-		if (policy_stats.policy_grp_association ==
-		    PP_BM_INVALID_GROUP_ID)
-			pr_buf(group, sizeof(group), n, "Invalid");
-		else
-			pr_buf(group, sizeof(group), n, "%u",
-			       policy_stats.policy_grp_association);
-
-		seq_printf(f, "|%-8d|%-10d|%-13d|%-16d|%-19s|%-15s|%-19u|\n",
+		seq_printf(f, "|%-8d|%-10d|%-13d|%-16d|%-19d|  %-2d %-2d %-2d %-2d  |%-19d|\n",
 			   i,
 			   policy_stats.policy_null_ctr,
 			   policy_stats.policy_max_allowed,
 			   policy_stats.policy_min_guaranteed,
-			   group,
-			   pools,
+			   policy_stats.policy_grp_association,
+			   policy_stats.policy_pools[0],
+			   policy_stats.policy_pools[1],
+			   policy_stats.policy_pools[2],
+			   policy_stats.policy_pools[3],
 			   policy_stats.policy_alloc_buff);
 	}
-	seq_puts(f, "+==========================================================================================================+\n");
+	seq_puts(f, "+========+==========+=============+================+===================+===============+===================+\n");
 
 	seq_puts(f, "\n+=================================================+\n");
 	seq_puts(f, "|------------  Policy/Pool Statistics  -----------+\n");
 	seq_puts(f, "+========+======+=============+===================+\n");
 	seq_puts(f, "| Policy | Pool | Max Allowed | Allocated Buffers |\n");
 	seq_puts(f, "+--------+------+-------------+-------------------+\n");
-	for_each_set_bit (i, db->policies_bmap, db->cfg.max_policies) {
-		policy_params = &db->policies[i].params;
+	BM_FOR_EACH_POLICY(db, i)
+	{
+		if (!db->policies[i].is_busy)
+			continue;
+
+		policy_params = &db->policies[i].policy_params;
 
 		pp_bmgr_policy_stats_get(&policy_stats, i);
 		for (j = 0; j < policy_params->num_pools_in_policy; j++) {
@@ -510,14 +493,6 @@ PP_DEFINE_DEBUGFS(hw_stats, __dbg_dump_hw_stats, NULL);
 void __dbg_dump_sw_stats(struct seq_file *f)
 {
 	__dump_db(f);
-	seq_printf(f, "\nbm successful pop  requests  : %-10u\n",
-		   bmgr_get_succ_pop_req());
-	seq_printf(f, "bm successful push requests  : %-10u\n",
-		   bmgr_get_succ_push_req());
-	seq_printf(f, "bm failed     pop  requests  : %-10u\n",
-		   bmgr_get_fail_pop_req());
-	seq_printf(f, "bm failed     push requests  : %-10u\n\n",
-		   bmgr_get_fail_push_req());
 }
 
 PP_DEFINE_DEBUGFS(sw_stats, __dbg_dump_sw_stats, NULL);
@@ -531,23 +506,24 @@ void pop_help(struct seq_file *f)
 
 void pop(char *cmd_buf, void *data)
 {
-	u32 policy, pool, n, i;
-	u64 buff = 0;
+	struct bmgr_buff_info buff_info;
+	u32 policy, num_buff, buff_idx;
 
-	if (sscanf(cmd_buf, "%u %u", &policy, &n) != 2)
+	if (sscanf(cmd_buf, "%u %u", &policy, &num_buff) != 2)
 		return;
 
-	if (!n)
-		n = BM_MAX_BUFFER_POPS;
+	buff_info.policy_id = policy;
 
-	for (i = 0; i < n; i++) {
-		pp_bmgr_pop_buffer(policy, &pool, &buff);
-		if (!buff)
+	if (!num_buff)
+		num_buff = BM_MAX_BUFFER_POPS;
+
+	for (buff_idx = 0; buff_idx < num_buff; buff_idx++) {
+		if (bm_pop_buffer(&buff_info))
 			break;
 
-		pr_info("POP ==> %#llx (pool %u)\n", buff, pool);
+		pr_info("POP ==> %#llx (pool %u)\n", buff_info.address,
+			buff_info.pool_id);
 	}
-	pr_info("POP total of %u buffers\n", i);
 }
 
 PP_DEFINE_DEBUGFS(pop, pop_help, pop);
@@ -559,14 +535,17 @@ void push_help(struct seq_file *f)
 
 void push(char *cmd_buf, void *data)
 {
-	u32 policy, pool;
-	u64 buff;
+	struct bmgr_buff_info buff_info;
 
-	if (sscanf(cmd_buf, "%llx %u %u", &buff, &pool, &policy) != 3)
+	if (sscanf(cmd_buf, "%llx %hhu %hu", &buff_info.address,
+		   &buff_info.pool_id, &buff_info.policy_id) != 3) {
 		return;
+	}
 
-	pr_info("<== PUSH %#llx (pool %u, policy %u)\n", buff, pool, policy);
-	pp_bmgr_push_buffer(policy, pool, buff);
+	pr_info("<== PUSH %#llx (pool %u, policy %u)\n", buff_info.address,
+		buff_info.pool_id, buff_info.policy_id);
+
+	bm_push_buffer(&buff_info);
 }
 
 PP_DEFINE_DEBUGFS(push, push_help, push);
@@ -580,7 +559,6 @@ static struct debugfs_file bm_debugfs_files[] = {
 	{ "conf_set", &PP_DEBUGFS_FOPS(conf_set) },
 	{ "pool_add", &PP_DEBUGFS_FOPS(pool_add) },
 	{ "pool_rem", &PP_DEBUGFS_FOPS(pool_rem) },
-	{ "pool_verify", &PP_DEBUGFS_FOPS(pool_verify) },
 	{ "policy_add", &PP_DEBUGFS_FOPS(policy_add) },
 	{ "policy_rem", &PP_DEBUGFS_FOPS(policy_rem) },
 	{ "policy_reset", &PP_DEBUGFS_FOPS(policy_reset) },

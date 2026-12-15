@@ -74,14 +74,14 @@ static struct tffs_cache_entry *fetch_entry(struct tffs_cache_ctx *ctx, enum _tf
 	}
 
 	if (ctx->buf != NULL && ksize(ctx->buf) < core_handle.max_segment_size) {
-		pr_warn("[TFFS_Cache] cached segment buffer is to small (needed=%d, provided=%d). Reallocating\n",
+		pr_warn("[TFFS_Cache] cached segment buffer is to small (needed=%zd, provided=%zd). Reallocating\n",
 			core_handle.max_segment_size, ksize(ctx->buf));
 		kfree(ctx->buf);
 		ctx->buf = NULL;
 	}
 
 	if (ctx->buf == NULL) {
-		pr_info("[TFFS_Cache] Allocate segement buffer cache (size=%d)\n",
+		pr_info("[TFFS_Cache] Allocate segement buffer cache (size=%zd)\n",
 			core_handle.max_segment_size);
 		ctx->buf = kmalloc(core_handle.max_segment_size, GFP_KERNEL);
 	}
@@ -525,7 +525,7 @@ static int TFFS3_CACHE_Read(struct tffs_module *this, void *handle, uint8_t *rea
 	while (total_read < *rlen && my_handle->segment != NULL) {
 		// sanity check
 		if (my_handle->seg_offset > my_handle->segment->len) {
-			pr_err("[%s] invalid handle state, segment offset 0x%x > segment size 0x%x\n",
+			pr_err("[%s] invalid handle state, segment offset 0x%zx > segment size 0x%zx\n",
 			       __func__, my_handle->seg_offset, my_handle->segment->len);
 			result = -EIO;
 			break;

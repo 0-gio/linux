@@ -16,7 +16,7 @@
 /******************************************************************************
  ** Board configuration: Enable CoC power management board feature
  ******************************************************************************/
-&i2c_gpio {
+&i2c0 {
 	/* power monitor */
 	ina219@40 {
 		compatible = "ina219";

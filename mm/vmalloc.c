@@ -1526,7 +1526,7 @@ static void __vunmap(const void *addr, int deallocate_pages)
 	kfree(area);
 	return;
 }
- 
+
 /**
  *	vfree  -  release memory allocated by vmalloc()
  *	@addr:		memory base address
@@ -2836,5 +2836,5 @@ int get_used_vmalloc_mem(void)
 	spin_unlock_irqrestore(&vmap_area_lock, flags);
 	return size;
 }
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif /* CONFIG_AVM_ENHANCED */
 

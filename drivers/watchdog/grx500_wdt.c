@@ -30,9 +30,7 @@
 #include "watchdog_core.h"
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
-#include <linux/nmi.h>
 #include <asm/yield_context.h>
-#include <linux/reboot.h>
 
 /* RCU MACROs */
 static struct regmap *ltq_rcu_base;
@@ -69,12 +67,7 @@ struct grx500wdt_device {
 	 * individual modules.
 	 */
 	int reset_count;
-	struct reset_prop {
-		u32 offset;
-		u32 bit;
-	} * resets;
-	unsigned char warning_flag;
-	struct notifier_block restart_handler;
+	struct reset_control **resets;
 };
 #define to_grx500_wdt(wdd) ((struct grx500wdt_device *)(wdd))
 
@@ -275,31 +268,19 @@ static irqreturn_t grx500wdt_irq(int irqno, void *param)
 	/* Certain platform (e.g. prx300) does not reset gphy RCU during
 	 * global reset. We then explicitly add reset here for workaround.
 	 */
-	for (i = 0; i < grx500_wdt->reset_count; i++)
-		regmap_update_bits(ltq_rcu_base, grx500_wdt->resets[i].offset,
-				   BIT(grx500_wdt->resets[i].bit),
-				   BIT(grx500_wdt->resets[i].bit));
+	for (i = 0; i < grx500_wdt->reset_count; i++) {
+		if (!reset_control_status(grx500_wdt->resets[i]))
+			reset_control_assert(grx500_wdt->resets[i]);
+	}
 
 	/* enable this for dump data */
 	/*	grx500wdt_start(grx500_wdt);*/
-	if (grx500_wdt->warning_flag == 0) {
-		grx500wdt_stop(&grx500_wdt->wdd);
-		grx500wdt_start(&grx500_wdt->wdd);
-		grx500_wdt->warning_flag = 1;
+	WARN_ONCE(1, " IRQ %d triggered as WDT%d Timer Overflow on CPU %d!\n",
+		  irqno, grx500_wdt->wdd.id, smp_processor_id());
+
+	if (flag == 0) {
+		show_state();
 		flag = 1;
-		dump_stack();
-		show_regs(get_irq_regs());
-		printk("## IRQ %d perform all-CPU dump!!!\n", irqno);
-		trigger_allbutself_cpu_backtrace();
-	} else {
-		if (flag) {
-			WARN(1, "IRQ %d triggered as WDT%d Timer Overflow on CPU %d!\n",
-			     irqno, grx500_wdt->wdd.id, smp_processor_id());
-			dump_stack();
-			show_regs(get_irq_regs());
-			trigger_allbutself_cpu_backtrace();
-			flag = 0;
-		}
 	}
 	return IRQ_HANDLED;
 }
@@ -338,7 +319,6 @@ static void grx500wdt_init(struct grx500wdt_device *grxdev, int cpu,
 
 	grxdev->reset_count = proto->reset_count;
 	grxdev->resets = proto->resets;
-	grxdev->warning_flag = 0;
 }
 
 static void grx500wdt_init_wdd(struct watchdog_device *wdd, struct device *dev)
@@ -382,19 +362,6 @@ static void grx500wdt_init_hw(void *smp_call_arg)
 	grx500wdt_enable_percpu_irq(setup->irq);
 }
 
-extern void gic_wd_setup_off(int cpu);
-
-static int grx500_wdt_restart_notify(struct notifier_block *self,
-				     unsigned long cmd, void *ptr)
-{
-	struct grx500wdt_device *grx500_wdt;
-
-	grx500_wdt = container_of(self, struct grx500wdt_device,
-				  restart_handler);
-	gic_wd_setup_off(grx500_wdt->cpu);
-	return NOTIFY_DONE;
-}
-
 static int grx500wdt_probe(struct platform_device *pdev)
 {
 	/* struct resource *wdt_res; */
@@ -402,8 +369,6 @@ static int grx500wdt_probe(struct platform_device *pdev)
 	struct grx500wdt_device proto_wdt;
 	int ret, cpu, irq, resetcause;
 	int i;
-	u32 idx;
-	bool handle_restart;
 
 	/*
 	 * I/O memory need not be taken from Device Tree as WDT is part of
@@ -423,12 +388,9 @@ static int grx500wdt_probe(struct platform_device *pdev)
 		return irq;
 	}
 
-	proto_wdt.reset_count =
-		of_property_count_elems_of_size(pdev->dev.of_node, "mxl,resets",
-						sizeof(struct reset_prop));
-	if (proto_wdt.reset_count < 0)
-		proto_wdt.reset_count = 0;
-
+	proto_wdt.reset_count = of_count_phandle_with_args(pdev->dev.of_node,
+						       "resets",
+						       "#reset-cells");
 	if (proto_wdt.reset_count) {
 		proto_wdt.resets =
 			devm_kzalloc(&pdev->dev,
@@ -439,12 +401,13 @@ static int grx500wdt_probe(struct platform_device *pdev)
 	}
 
 	for (i = 0; i < proto_wdt.reset_count; i++) {
-		idx = i * (sizeof(struct reset_prop) / sizeof(u32));
-
-		of_property_read_u32_index(pdev->dev.of_node, "mxl,resets",
-					   idx, &proto_wdt.resets[i].offset);
-		of_property_read_u32_index(pdev->dev.of_node, "mxl,resets",
-					   idx + 1, &proto_wdt.resets[i].bit);
+		proto_wdt.resets[i] =
+			devm_reset_control_get_shared_by_index(&pdev->dev, i);
+		if (IS_ERR(proto_wdt.resets[i])) {
+			dev_err(&pdev->dev, "fail to get reset control %d\n",
+				i);
+			return PTR_ERR(proto_wdt.resets[i]);
+		}
 	}
 
 	/* set up per-cpu IRQ */
@@ -482,9 +445,6 @@ static int grx500wdt_probe(struct platform_device *pdev)
 	/* FIXME: We ignore the "timeout" module parameter */
 	timeout = 0;
 
-	handle_restart = of_property_read_bool(pdev->dev.of_node,
-					       "avm,stop-on-restart");
-
 	for_each_possible_cpu (cpu) {
 		struct grx500wdt_setup_info setup;
 		struct grx500wdt_device *grx500_wdt;
@@ -492,17 +452,6 @@ static int grx500wdt_probe(struct platform_device *pdev)
 
 		grx500_wdt = &per_cpu(grx500wdt, cpu);
 		grx500wdt_init(grx500_wdt, cpu, &proto_wdt);
-
-		if (handle_restart) {
-			grx500_wdt->restart_handler = (struct notifier_block) {
-				.notifier_call = grx500_wdt_restart_notify,
-				.priority = 256,
-			};
-
-			ret = register_restart_handler(&grx500_wdt->restart_handler);
-			if (ret < 0)
-				goto exit;
-		}
 
 		wdd = &grx500_wdt->wdd;
 		grx500wdt_init_wdd(wdd, &pdev->dev);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2015-2019 AVM GmbH <fritzbox_info@avm.de> */
 
+#define pr_fmt(fmt) "[brcm:watchdog] " fmt
+
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -11,8 +13,6 @@
 #endif
 
 #include <linux/cpumask.h>
-#include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/types.h>
 #include <linux/smp.h>
 #include <linux/init.h>
@@ -20,17 +20,17 @@
 #include <linux/err.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
-#include <linux/clk.h>
 #include <linux/delay.h>
-#include <linux/reboot.h>
-#include <linux/sched.h>
 #include <asm/cacheflush.h>
 #include <linux/nmi.h>
 #include <asm/irq_regs.h>
-#include <linux/kmsg_dump.h>
-#include <linux/cpumask.h>
-
 #include <asm/mach_avm.h>
+
+#include <linux/platform_device.h>
+#include <linux/of_address.h>
+#include <linux/of_irq.h>
+#include <linux/irq.h>
+
 #include <avm/rte/rte.h>
 
 #ifdef CONFIG_AVM_FASTIRQ
@@ -45,53 +45,36 @@
 #include <mach/avm_fiq.h>
 #include <mach/avm_fiq_os.h>
 #endif
-#else
-#include <bcm_intr.h>
 #endif
 
 #include "avm_sammel.h"
 
-#include <bcm_map_part.h>
-
-#if defined(CONFIG_BCM_EXT_TIMER)
-#include "bcm_ext_timer.h"
-#endif
 #include "ar7wdt_private.h"
 
-#define WDT_HZ				50000000U /* Fclk */
-#define SECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * WDT_HZ))
-#define MICROSECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * (WDT_HZ/1000000)))
-#define WDOG_TICKS_TO_SECS(x) ((uint32_t)((x) / WDT_HZ))
-
-#if !defined(WDTIMR0_OFFSET)
-#define WDTIMR0_OFFSET              0x0480
-#define WDTIMR1_OFFSET              0x04c0
-#define WDTIMR0_PHYS_BASE           (PERF_PHYS_BASE + WDTIMR0_OFFSET)
-#define WDTIMR1_PHYS_BASE           (PERF_PHYS_BASE + WDTIMR1_OFFSET)
-#define WDTIMR0_BASE                BCM_IO_MAP(PERF_IDX, PERF_PHYS_BASE, WDTIMR0_OFFSET)
-#define WDTIMR1_BASE                BCM_IO_MAP(PERF_IDX, PERF_PHYS_BASE, WDTIMR1_OFFSET)
+static unsigned int wdt_hz;
+#define SECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * wdt_hz))
+#define MICROSECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * (wdt_hz/1000000)))
+#define WDOG_TICKS_TO_SECS(x) ((uint32_t)((x) / wdt_hz))
 
 typedef struct WDTimer {
-	uint32        WatchDogDefCount;/* Write 0xff00 0x00ff to Start timer
+	uint32_t        WatchDogDefCount;/* Write 0xff00 0x00ff to Start timer
 	* Write 0xee00 0x00ee to Stop and re-load default count
 	* Read from this register returns current watch dog count
 	* */
-	uint32        WatchDogCtl;
+	uint32_t        WatchDogCtl;
 
 	/* Number of 50-MHz ticks for WD Reset pulse to last */
-	uint32        WDResetCount;
+	uint32_t        WDResetCount;
 
 #define SOFT_RESET              0x00000001
-	uint32        WDTimerCtl;
+	uint32_t        WDTimerCtl;
 
-	uint32        WDAccessCtl;
+	uint32_t        WDAccessCtl;
 } WDTimer;
 
 
-#define WDTIMER0 ((WDTimer * const) WDTIMR0_BASE)
-#define WDTIMER1 ((WDTimer * const) WDTIMR1_BASE)
-#endif
-
+static WDTimer *WDTIMER0;
+static int wd_irq;
 static struct timer_list WDTimers[NR_CPUS];
 
 static atomic_t wdt_active;
@@ -165,6 +148,11 @@ int bcmbca_wd_start(unsigned int timeout)
 }
 EXPORT_SYMBOL(bcmbca_wd_start);
 
+int is_wdt_int(int intNr)
+{
+	return intNr == wd_irq;
+}
+
 /**
  */
 static void wd_timer_function(struct timer_list *t)
@@ -211,17 +199,6 @@ void ar7wdt_hw_trigger(void)
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
-extern unsigned int bcm_gpio_get_data(unsigned int gpio_num);
-extern void bcm_gpio_set_data(unsigned int gpio_num, unsigned int data);
-
-void bcm_intclear_watchdog(void);
-
-extern void avm_mask_all_fiqs_down(unsigned int fiq_prio,
-				   unsigned long *restore_PMR,
-				   unsigned long flags);
-extern void avm_unmask_all_fiqs_up(unsigned long restore_PMR,
-				   unsigned long flags);
-
 irqreturn_t wdt_isr(int irq, void *arg)
 {
 	struct pt_regs regs, *pregs;
@@ -248,8 +225,8 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 #ifdef CONFIG_AVM_FASTIRQ
 			/* disable target routing */
-			set_ICDIPTR(AVM_IRQ_WD,
-				    get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) &
+			set_ICDIPTR(wd_irq,
+				    get_ICDIPTR(wd_irq, IS_ATOMIC) &
 					    ~(1 << cpu),
 				    IS_ATOMIC);
 
@@ -293,9 +270,9 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 #ifdef CONFIG_AVM_FASTIRQ
 		/* Interrupt Pending löschen */
-		set_ICDICPR(AVM_IRQ_WD, 1, IS_ATOMIC);
+		set_ICDICPR(wd_irq, 1, IS_ATOMIC);
 		/* Interrupt beenden */
-		set_ICCEOIR(AVM_IRQ_WD, IS_ATOMIC);
+		set_ICCEOIR(wd_irq, IS_ATOMIC);
 #endif
 
 		/*Master-Slave Lock zuruecksetzen */
@@ -313,12 +290,12 @@ irqreturn_t wdt_isr(int irq, void *arg)
 #ifdef CONFIG_AVM_FASTIRQ
 			prepare_register_for_trap(&regs, &pregs);
 #endif
+			console_verbose();
+			bust_spinlocks(1);
+
 			avm_set_reset_status(RS_NMIWATCHDOG);
 			avm_stack_check(NULL);
 			raw_notifier_call_chain(&nmi_chain, 0, pregs);
-
-			console_verbose();
-			bust_spinlocks(1);
 
 			flush_cache_all();
 			die("HardwareWatchDog - NMI taken", pregs, 0);
@@ -359,9 +336,52 @@ void register_wdt_irq(int irq)
 void ar7wdt_hw_init(void)
 {
 	unsigned int cpu;
+	struct device_node *node;
+	struct clk *clk;
+	struct irq_desc *irq_desc = 0;
+	int virt_irq;
 
 	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
 	       __func__);
+
+	node = of_find_compatible_node(NULL, NULL, "brcm,bcm96xxx-wdt");
+	if (!node) {
+		pr_err("device_node not found!\n");
+		return;
+	}
+	virt_irq = of_irq_get(node, 0);
+	of_node_put(node);
+
+	if (virt_irq < 0) {
+		pr_err("unable to get irq!\n");
+		return;
+	}
+
+	irq_desc = irq_to_desc(virt_irq);
+	if (!irq_desc) {
+		pr_err("unable to determine hwirq\n");
+		return;
+	}
+
+	wd_irq = irq_desc->irq_data.hwirq;
+
+	WDTIMER0 = of_iomap(node, 0);
+	if (!WDTIMER0) {
+		pr_err("Failed to remap watchdog regs");
+		return;
+	}
+
+	clk = of_clk_get(node, 0);
+	if (IS_ERR(clk)) {
+		pr_err("of_clk_get failed\n");
+		return;
+	}
+
+	wdt_hz = clk_get_rate(clk);
+	if (wdt_hz == 0) {
+		pr_err("incorrect clock frequency\n");
+		return;
+	}
 
 	for (cpu = 0; cpu < num_possible_cpus(); cpu++)
 		timer_setup(&WDTimers[cpu], wd_timer_function, 0);
@@ -370,8 +390,8 @@ void ar7wdt_hw_init(void)
 	atomic_set(&wd_sync, 0);
 
 #ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963178)
-	register_wdt_irq(AVM_IRQ_WD);
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
+	register_wdt_irq(wd_irq);
 #else
 #error "unknown chip"
 #endif

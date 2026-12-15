@@ -2,7 +2,7 @@
  * Description: PP Infrastructure Driver Debug FS Interface
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #define pr_fmt(fmt) "[PP_PARSER_DBG]: %s:%d: " fmt, __func__, __LINE__
@@ -95,8 +95,8 @@ const char *const err_flag_str[PRSR_NUM_ERR_FLAGS] = {
 	"Abort on Payload Timeout",
 	"Abort on L3 Processing Timeout",
 	"Abort on IP Len Error",
-	"Abort on IMEM protocol Overflow",
-	"Abort on L3 hdr len longer than cfg",
+	"Abort on Header Len Overflow",
+	"Abort on Max Header Len Exceeded",
 	"Abort on Unknown Last Ethertype",
 	NULL,
 	NULL,
@@ -104,9 +104,9 @@ const char *const err_flag_str[PRSR_NUM_ERR_FLAGS] = {
 	"Error on Payload Timeout",
 	"Error on L3 Processing Timeout",
 	"Error on IP Len Error",
-	"Error on IMEM protocol Overflow",
-	"Error on L3 hdr len longer than cfg",
-	"Error on L3 hdr len exceeds min-max",
+	"Error on Header Len Overflow",
+	"Error on Max Header Len Exceeded",
+	"Error on IMEM Header Len",
 	"Error on Unknown Last Ethertype",
 	"Error on RPB Zero Len",
 	"Error on RPB Error",
@@ -114,9 +114,9 @@ const char *const err_flag_str[PRSR_NUM_ERR_FLAGS] = {
 	"Drop on Payload Timeout",
 	"Drop on L3 Processing Timeout",
 	"Drop on IP Len Error",
-	"Drop on IMEM protocol Overflow",
-	"Drop on L3 hdr len longer than cfg",
-	"Drop on L3 hdr len exceeds min-max",
+	"Drop on Header Len Overflow",
+	"Drop on Max Header Len Exceeded",
+	"Drop on IMEM Header Len Error",
 	"Drop on Unknown Last Ethertype",
 	"Drop on RPB Zero Len",
 	"Drop on RPB Error",
@@ -215,10 +215,10 @@ void __prsr_stats_show(struct seq_file *f)
 	seq_printf(f, " | %-25s | %10u |\n", "No Last ETH Type",
 		   st.last_eth_err);
 	seq_puts(f, " +---------------------------+------------+\n");
-	seq_printf(f, " | %-25s | %10u |\n", "L3 Hdr Exceeds Min-Max",
+	seq_printf(f, " | %-25s | %10u |\n", "Protocol length Error",
 		   st.proto_len_err);
 	seq_puts(f, " +---------------------------+------------+\n");
-	seq_printf(f, " | %-25s | %10u |\n", "L3 Hdr Longer Than Cfg",
+	seq_printf(f, " | %-25s | %10u |\n", "Header Length Error",
 		   st.hdr_len_err);
 	seq_puts(f, " +---------------------------+------------+\n");
 	seq_printf(f, " | %-25s | %10u |\n", "Protocol Overflow",
@@ -2113,7 +2113,7 @@ static void __prsr_fv_l2_show(struct seq_file *f, struct pp_fv_l2 *l2)
 	seq_printf(f, "|         | INT VLAN         | %-39u |\n",
 		   l2->int_vlan);
 	seq_printf(f, "|         | Ether Type       | %-31s(0x%04x) |\n",
-		   PP_FV_ETHTYPE_STR(l2->h_prot), ntohs(l2->h_prot));
+		   PP_FV_L2_ETHERTYPE_STR(l2->h_prot), ntohs(l2->h_prot));
 	seq_printf(f, "|         | PPPoE id         | %-39u |\n", l2->pppoe_id);
 }
 
@@ -2260,7 +2260,7 @@ static void __prsr_fv_tunn_show(struct seq_file *f, union pp_fv_tunnel *tunn,
 				u16 udp_dst_port)
 {
 	if (PP_FV_IS_L4_UDP(pinfo)) {
-		switch (ntohs(udp_dst_port)) {
+		switch (udp_dst_port) {
 		case VXLAN_UDP_DPORT:
 			seq_printf(f, "| Tunnel  | VNI              | %-39x |\n",
 				   ntohl(tunn->vxlan.vni));

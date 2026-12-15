@@ -13,34 +13,15 @@
  * the version here
  */
 #define EGRESS_VER_MAJOR 1
-#define EGRESS_VER_MINOR 20
+#define EGRESS_VER_MINOR 11
 
 #define INGRESS_VER_MAJOR 1
-#define INGRESS_VER_MINOR 3
-
+#define INGRESS_VER_MINOR 2
 /**
  * @define CMD_DONE_REG_IDX
- * @brief CCU GP register index for the mailbox command done
- *        signal
+ * @brief GP register index for the mailbox command done signal
  */
 #define CMD_DONE_REG_IDX 2
-/**
- * @define CLS_LOCK_REG_IDX
- * @brief CCU GP register index for A step classifier interface
- *        lock
- */
-#define CLS_LOCK_REG_IDX 7
-
-/**
- * @define BUFF_EX_FLAG, to be used with struct buffer_ex_info.flags si_ud_reass_info.flags
- */
-#define BUFF_EX_FLAG_WR_DESC (BIT(0))
-#define BUFF_EX_FLAG_PREL2_EN (BIT(1))
-/**
- * @define BUFF_EX_FLAG, to be used with struct si_ud_reass_info.flags
- * NOTE - si_ud_reass_info.flags also includes buffer_ex_info.flags!
- */
-#define REASS_INFO_FLAG_MEMORY_PORT (BIT(2))
 
 /**
  * @enum uc_mbox_cmd_type
@@ -64,20 +45,24 @@ enum uc_mbox_cmd_type {
 	UC_CMD_MCAST_QUEUE,
 	/*! set the multicast group bitmap */
 	UC_CMD_MCAST_DST,
-	/*! Set the multicast uc to work in session mirroring mode */
-	UC_CMD_MCAST_SESS_MIRRORING,
+	/*! get the multicast packets stats */
+	UC_CMD_MCAST_STATS,
 	/*! set the ipsec pp port id */
 	UC_CMD_IPSEC_PID,
 	/*! set the ipsec pp rx queue id (second cycle) */
 	UC_CMD_IPSEC_QUEUE,
 	/*! set the reassembly info */
 	UC_CMD_REASSEMBLY_INFO,
+	/*! get reassembly stats in SRAM */
+	UC_CMD_REASSEMBLY_STATS_OFF,
 	/*! set reassembly context timeout */
 	UC_CMD_REASSEMBLY_TIMEOUT_THR,
 	/* read UC AUX register value */
 	UC_CMD_AUX_REG_RD,
 	/* write UC AUX register value */
 	UC_CMD_AUX_REG_WR,
+	/*! get the fragmentation stats */
+	UC_CMD_FRAG_STATS,
 	/*! Get Tdox configuration */
 	UC_CMD_TDOX_CONF_GET,
 	/*! Create Tdox record */
@@ -88,10 +73,8 @@ enum uc_mbox_cmd_type {
 	UC_CMD_TDOX_STATS,
 	/*! Checker mailbox */
 	UC_CMD_CHK_MBX,
-	/*! Classifier mailbox */
-	UC_CMD_CLS_MBX,
 
-	UC_CMD_LAST = UC_CMD_CLS_MBX,
+	UC_CMD_LAST = UC_CMD_CHK_MBX,
 	UC_CMD_MAX = U32_MAX,
 };
 
@@ -128,13 +111,10 @@ struct uc_log_msg {
 	u32 val;
 	u32 ts;
 	u8 level;
-	u8 cid : 3,
-		tid : 5;
+	u8 rsrv;
 	char str[38];
 	char func[16];
 };
-
-#define _RX_DMA_MAX_POOLS (5)
 
 /**
  * @struct eg_uc_init_info
@@ -151,12 +131,6 @@ struct eg_uc_init_info {
 	u32 chk_ctrs_cache_base;
 	/* checker dsi ddr base */
 	u32 chk_dsi_ddr_base;
-	/* classifier base address */
-	u32 cls_base;
-	/*! Policy buffer sizes */
-	u16 buffer_size[_RX_DMA_MAX_POOLS];
-	/*! Reserved */
-	u16 res;
 };
 
 /**
@@ -182,45 +156,17 @@ struct uc_chk_cmd {
 };
 
 /**
- * @brief SI size in 32bit words granularity
- */
-#define _PP_SI_WORDS_CNT (64)
-
-/**
- * @struct uc_cls_cmd
- * @brief UC Mailbox command intended to classifier
- */
-struct uc_cls_cmd {
-	/*! classifier mailbox command */
-	u32 cmd_id;
-	/*! Hash1 */
-	u32 h1;
-	/*! hash2 */
-	u32 h2;
-	/*! sig */
-	u32 sig;
-	/*! session id + bucket offset + hash table + flags */
-	u32 cmd_info;
-	/*! DSI update info */
-	u32 dsi_info;
-	/*! SI (optional) */
-	u32 si[_PP_SI_WORDS_CNT];
-};
-
-/**
  * @struct mcast_stats
  */
 struct mcast_stats {
 	/*! RX packet counter */
-	u64 rx_pkt;
+	u32 rx_pkt;
 	/*! TX packet counter */
-	u64 tx_pkt;
+	u32 tx_pkt;
 	/*! drop packet counter */
-	u64 drop_pkt;
-	/*! Mirror TX packet counter */
-	u64 mirror_tx_pkt;
-	/*! Mirror drop packet counter */
-	u64 mirror_drop_pkt;
+	u32 drop_pkt;
+	/*! reserved */
+	u32 reserved;
 };
 
 /**
@@ -228,90 +174,26 @@ struct mcast_stats {
  */
 struct ipsec_stats {
 	/*! RX packet counter */
-	u64 rx_pkt;
+	u32 rx_pkt;
 	/*! TX packet counter */
-	u64 tx_pkt;
+	u32 tx_pkt;
 	/*! error packet counter */
-	u64 error_pkt;
-};
-
-/**
- * @struct smgr_reass_uc_cpu_stats
- * @brief reassembly UC cpu statistics
- */
-struct reassembly_stats {
-	u64 rx_pkts;
-	u64 tx_pkts;
-	u64 reassembled;
-	u64 accelerated;
-	u64 diverted;
-	u64 early_diverted;
-	u64 matched;
-	u64 not_matched;
-	struct {
-		u64 cntxs_starv;
-		u64 cntxs_busy;
-		u64 cntx_overflow;
-		u64 timedout;
-		u64 timeout_err;
-		u64 frags_starv;
-		u64 duplicates;
-		u64 unsupported_frag;
-		u64 unsupported_ext;
-		u64 unsupported_proto;
-		u64 unsupported_pmac;
-		u64 unsupported_pre_l2;
-		u64 ext_overflow;
-		u64 invalid_len;
-		u64 dropped;
-		u64 bm_null_buff;
-	} err;
-};
-
-/**
- * @struct frag_stats
- */
-struct frag_stats {
-	/*! RX packet counter */
-	u64 rx_pkt;
-	/*! TX packet counter */
-	u64 tx_pkt;
-	/*! Drop packet counter */
-	u64 total_drops;
-	/*! bmgr drops */
-	u64 bmgr_drops;
-	/*! don't frag drops */
-	u64 df_drops;
-	/*! More frags required than supported */
-	u64 max_frags_drops;
-};
-
-/**
- * @struct consolidated statistics for egress uc
- */
-struct egress_stats {
-	struct mcast_stats mcast;
-	struct ipsec_stats ipsec;
-	struct reassembly_stats reass;
-	struct frag_stats frag;
+	u32 error_pkt;
+	/*! reserved */
+	u32 reserved;
 };
 
 /**
  * @brief Reassembly network function parameters for the FW
  */
 struct reassembly_info {
-	/*! Host port headroom */
-	u16 host_port_hr;
-	/*! Host port tailroom */
-	u16 host_port_tr;
 	/*! host base policy */
 	u8 host_base_policy;
 	/*! host policies bitmap */
 	u8 host_policies_bmap;
 	/*! host pid */
 	u8 host_pid;
-	/*! host port flags. To be used with struct si_ud_reass_info.flags */
-	u8 host_port_flags;
+	u8 reserved;
 	/*! host queue to send packets to host upon failure */
 	u16 host_q;
 	/*! 2nd round queue */
@@ -321,7 +203,52 @@ struct reassembly_info {
 	/*! rxdma regs base for calculating buffer size */
 	u32 rxdma_base;
 	/*! si base address */
-	u64 si_base;
+	u32 si_base;
+};
+
+/**
+ * @struct smgr_reass_uc_cpu_stats
+ * @brief reassembly UC cpu statistics
+ */
+struct reassembly_stats {
+	u32 rx_pkts;
+	u32 tx_pkts;
+	u32 reassembled;
+	u32 accelerated;
+	u32 diverted;
+	u32 matched;
+	u32 not_matched;
+	u32 cntxs_starv;
+	u32 cntx_overflow;
+	u32 timedout;
+	u32 frags_starv;
+	u32 duplicates;
+	u32 unsupported;
+	u32 invalid_len;
+	u32 dropped;
+	u32 res;
+};
+
+/**
+ * @struct frag_stats
+ */
+struct frag_stats {
+	/*! RX packet counter */
+	u32 rx_pkt;
+	/*! TX packet counter */
+	u32 tx_pkt;
+	/*! Drop packet counter */
+	u32 total_drops;
+	/*! bmgr drops */
+	u32 bmgr_drops;
+	/*! don't frag drops */
+	u32 df_drops;
+	/*! More frags required than supported */
+	u32 max_frags_drops;
+	/*! Reserved */
+	u32 reserved1;
+	/*! Reserved */
+	u32 reserved2;
 };
 
 /**
@@ -356,23 +283,6 @@ struct tdox_record_create_cmd {
  */
 struct tdox_record_remove_cmd {
 	u32 tdox_id;
-};
-
-/**
- * @brief mcast uc session mirroring
- */
-struct mcast_sess_mirroring_cmd {
-	u16 enable;
-	u16 orig_q;
-	u16 q;
-	u16 gpid;
-	u32 ps0;
-	u16 ps_valid;
-	u16 eg_port_hr;
-	u16 eg_port_tr;
-	u16 flags;
-	u16 base_policy;
-	u8 policies_map;
 };
 
 #endif /* __PP_UC_COMMON_H__ */

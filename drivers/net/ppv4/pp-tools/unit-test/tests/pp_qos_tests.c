@@ -69,7 +69,7 @@ static bool syncq_enabled;
 /* #define QOS_TEST_ADVANCED_DBG */
 
 #ifdef QOS_TEST_ADVANCED_DBG
-#define DUMP_QOS_TREE(qdev) (qos_dbg_tree_show(qdev, true, NULL))
+#define DUMP_QOS_TREE(qdev) (qos_dbg_tree_show(qdev, NULL))
 #else
 #define DUMP_QOS_TREE(qdev)
 #endif
@@ -101,7 +101,6 @@ static int test_cmd_queue(void *data);
 static int dual_rate_shaper_test(void *data);
 static int same_priority_test(void *data);
 static int arbitration_test(void *data);
-static int enhanced_wsp_test(void *data);
 
 static struct pp_qos_init_param conf;
 static bool restore_config;
@@ -269,14 +268,6 @@ static struct pp_test_t pp_qos_tests[] = {
 				PP_UT_LEVEL_MUST_PASS,
 		.test_data = NULL,
 		.fn = bw_reconfiguration_test,
-	},
-	{
-		.component = PP_QOS_TESTS,
-		.test_name = "enhanced_wsp_test",
-		.level_bitmap = PP_UT_LEVEL_REGRESSION |
-				PP_UT_LEVEL_MUST_PASS,
-		.test_data = NULL,
-		.fn = enhanced_wsp_test,
 	},
 	{
 		.component = PP_QOS_TESTS,
@@ -2583,8 +2574,7 @@ static int qos_pre_test(void *data)
 		ring_addr_virt[ring_idx] =
 			pp_dma_alloc(PPV4_QOS_DESC_SIZE *
 					     QOS_NUM_RING_DESCRIPTORS,
-				     GFP_KERNEL, &ring_addr_phys[ring_idx],
-				     true);
+				     GFP_KERNEL, &ring_addr_phys[ring_idx]);
 		if (!ring_addr_virt[ring_idx]) {
 			pr_err("Could not allocate %u bytes for ring\n",
 			       PPV4_QOS_DESC_SIZE * QOS_NUM_RING_DESCRIPTORS);
@@ -2633,7 +2623,7 @@ static int qos_post_test(void *data)
 		pp_dma_free(PPV4_QOS_DESC_SIZE *
 				    QOS_NUM_RING_DESCRIPTORS,
 			    ring_addr_virt[ring_idx],
-			    &ring_addr_phys[ring_idx], true);
+			    &ring_addr_phys[ring_idx]);
 	}
 
 #ifdef FW_CHECK_SYNC
@@ -3959,148 +3949,6 @@ done:
 		pr_err("check_consistency_with_resources failed\n");
 		return PP_UT_FAIL;
 	}
-
-#ifdef FW_CHECK_SYNC
-	if (check_sync_with_fw(qdev, true)) {
-		pr_err("DB not consistent with fw\n");
-		test_ret = PP_UT_FAIL;
-	}
-#endif
-
-	return test_ret;
-}
-
-#define EWSP_PORT_NUM 3
-#define EWSP_QUEUES_NUM 8
-static int enhanced_wsp_test(void *data)
-{
-	struct pp_qos_dev *qdev;
-	struct pp_qos_port_conf confp;
-	struct pp_qos_queue_conf confq;
-	u32 port, queue, ports[EWSP_PORT_NUM],
-		queues[EWSP_PORT_NUM][EWSP_QUEUES_NUM];
-	u32 test_ret = PP_UT_FAIL;
-
-	qdev = qos_restart(PP_QOS_INSTANCE_ID);
-	if (!qdev)
-		return PP_UT_FAIL;
-
-	if (!qdev->init_params.enhanced_wsp)
-		return PP_UT_PASS;
-
-	pp_qos_port_conf_set_default(&confp);
-	confp.port_parent_prop.arbitration = PP_QOS_ARBITRATION_WSP;
-	confp.ring_size = 1;
-	confp.enhanced_wsp = 1;
-
-	pp_qos_queue_conf_set_default(&confq);
-	confq.wred_max_allowed = 0x400;
-
-	/* add 3 ports, each has 8 queues */
-	for (port = 0; port < ARRAY_SIZE(ports); port++) {
-		pp_qos_port_allocate(qdev, ALLOC_PORT_ID, &ports[port]);
-		confp.ring_address = ring_addr_phys[port];
-		pp_qos_port_set(qdev, ports[port], &confp);
-
-		confq.queue_child_prop.parent = ports[port];
-		for (queue = 0; queue < EWSP_QUEUES_NUM; queue++) {
-			pp_qos_queue_allocate(qdev, &queues[port][queue]);
-			confq.queue_child_prop.priority = queue;
-			pp_qos_queue_set(qdev, queues[port][queue], &confq);
-		}
-	}
-
-	/* Make sure only maximum ewsp queues are allocated */
-	PPUT_FAIL_RETURN(
-		qdev->ewsp_cfg.num_queues == QOS_ENHANCED_WSP_MAX_QUEUES,
-		"expected %u ewsp queues, found %u\n",
-		QOS_ENHANCED_WSP_MAX_QUEUES, qdev->ewsp_cfg.num_queues);
-
-	/* Make sure only first 2 ports are assigned with 6 ewsp queues each */
-	for (port = 0; port < ARRAY_SIZE(ports); port++) {
-		for (queue = 0; queue < EWSP_QUEUES_NUM; queue++) {
-			if ((port == 0 && (queue >= 0 && queue <= 5)) ||
-			    (port == 1 && (queue >= 0 && queue <= 5))) {
-				PPUT_FAIL_RETURN(is_q_ewsp(qdev,
-							   queues[port][queue]),
-						 "P%u.Q%u should be ewsp\n",
-						 port, queue);
-			} else {
-				PPUT_FAIL_RETURN(
-					!is_q_ewsp(qdev, queues[port][queue]),
-					"P%u.Q%u should not be ewsp\n", port,
-					queue);
-			}
-		}
-	}
-
-	/* Remove port0 queue0, verify port2 is assigned with 1 ewsp queue */
-	pp_qos_queue_remove(qdev, queues[0][0]);
-	for (port = 0; port < ARRAY_SIZE(ports); port++) {
-		for (queue = 0; queue < EWSP_QUEUES_NUM; queue++) {
-			if (port == 0 && queue == 0)
-				continue;
-			if ((port == 0 && (queue >= 1 && queue <= 5)) ||
-			    (port == 1 && (queue >= 0 && queue <= 5)) ||
-			    (port == 2 && queue == 0)) {
-				PPUT_FAIL_RETURN(is_q_ewsp(qdev,
-							   queues[port][queue]),
-						 "P%u.Q%u should be ewsp\n",
-						 port, queue);
-			} else {
-				PPUT_FAIL_RETURN(
-					!is_q_ewsp(qdev, queues[port][queue]),
-					"P%u.Q%u should not be ewsp\n", port,
-					queue);
-			}
-		}
-	}
-
-	/* Remove port0 queue7, verify port2 is assigned with 2 ewsp queue */
-	pp_qos_queue_remove(qdev, queues[0][7]);
-	port = 2;
-	for (queue = 0; queue < EWSP_QUEUES_NUM; queue++) {
-		if (queue >= 0 && queue <= 1) {
-			PPUT_FAIL_RETURN(is_q_ewsp(qdev, queues[port][queue]),
-					 "P%u.Q%u should be ewsp\n", port,
-					 queue);
-		} else {
-			PPUT_FAIL_RETURN(!is_q_ewsp(qdev, queues[port][queue]),
-					 "P%u.Q%u should not be ewsp\n", port,
-					 queue);
-		}
-	}
-
-	/* Move port2 queue7 to port1 */
-	pp_qos_queue_conf_get(qdev, queues[2][7], &confq);
-	confq.blocked = 1;
-	confq.queue_child_prop.parent = ports[0];
-	queues[0][7] = queues[2][7];
-	pp_qos_queue_set(qdev, queues[0][7], &confq);
-	for (port = 0; port < ARRAY_SIZE(ports); port++) {
-		for (queue = 0; queue < EWSP_QUEUES_NUM; queue++) {
-			if (port == 0 && queue == 0)
-				continue;
-			if ((port == 0 && (queue >= 1 && queue <= 5)) ||
-			    (port == 1 && (queue >= 0 && queue <= 5)) ||
-			    (port == 2 && queue == 0)) {
-				PPUT_FAIL_RETURN(is_q_ewsp(qdev,
-							   queues[port][queue]),
-						 "P%u.Q%u should be ewsp\n",
-						 port, queue);
-			} else {
-				PPUT_FAIL_RETURN(
-					!is_q_ewsp(qdev, queues[port][queue]),
-					"P%u.Q%u should not be ewsp\n", port,
-					queue);
-			}
-		}
-	}
-	test_ret = PP_UT_PASS;
-
-	DUMP_QOS_TREE(qdev);
-	for (port = 0; port < 3; port++)
-		pp_qos_port_remove(qdev, ports[port]);
 
 #ifdef FW_CHECK_SYNC
 	if (check_sync_with_fw(qdev, true)) {

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-/*****************************************************************************
- * Copyright (c) 2020 - 2021, MaxLinear, Inc.
- * Copyright 2016 - 2020 Intel Corporation
- * Copyright 2015 - 2016 Lantiq Beteiligungs-GmbH & Co. KG
- * Copyright 2012 - 2014 Lantiq Deutschland GmbH
- *
- *****************************************************************************/
+/* Copyright (C) Intel Corporation
+ * Author: Shao Guohua <guohua.shao@intel.com>
+ */
 
 #include <net/datapath_api.h>
 #include "datapath.h"
@@ -18,16 +14,11 @@ u32 dp_max_print_num = -1, dp_print_num_en = 0;
 #endif
 
 u32 dp_rx_test_mode = DP_RX_MODE_NORMAL;
-u32 rx_desc_mask[4];
-u32 tx_desc_mask[4];
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
 struct dma_rx_desc_1 dma_rx_desc_mask1;
 struct dma_rx_desc_2 dma_rx_desc_mask2;
 struct dma_rx_desc_3 dma_rx_desc_mask3;
 struct dma_rx_desc_0 dma_tx_desc_mask0;
 struct dma_rx_desc_1 dma_tx_desc_mask1;
-#endif
-
 u32 dp_drop_all_tcp_err;
 u32 dp_pkt_size_check;
 
@@ -58,17 +49,13 @@ char *dp_port_status_str[] = {
 	"Invalid"
 };
 
-int dp_init_ok;
-int dp_cpu_init_ok;
+int dp_init_ok = -2;
 atomic_t dp_status = ATOMIC_INIT(0);
 DP_DEFINE_LOCK(dp_lock);
 u32 dp_dbg_err = 1; /*print error */
 EXPORT_SYMBOL(dp_dbg_err);
-
-/* saving Globally, reinsert cqm deqport, to retrieve info later */
-u32 reinsert_deq_port = 0;
-
 static int dp_register_dc(int inst, u32 port_id,
+			  struct cbm_dp_alloc_complete_data *cbm_data,
 			  struct dp_dev_data *data, u32 flags);
 
 static int dp_build_cqm_data(int inst, u32 port_id,
@@ -83,13 +70,12 @@ struct inst_property dp_port_prop[DP_MAX_INST];
 /* Keep all subif information per instance/LPID/subif */
 struct pmac_port_info *dp_port_info[DP_MAX_INST];
 
-/* dp_bp_tbl[] is mainly for PON case.
+/* bp_mapper_dev[] is mainly for PON case
  * Only if multiple gem port are attached to same bridge port,
- * ie, both dev and data->ctp_dev are provided when calling dp_register_subif_ext API
- * This bridge port device will be recorded into this dp_bp_tbl[].
+ * This bridge port device will be recorded into this bp_mapper_dev[].
  * later other information, like pmapper ID/mapping table will be put here also
  */
-struct bp_pmapper dp_bp_tbl[DP_MAX_INST][DP_MAX_BP_NUM];
+struct bp_pmapper_dev dp_bp_dev_tbl[DP_MAX_INST][DP_MAX_BP_NUM];
 /* q_tbl[] is mainly for the queue created/used during dp_register_subif_ext
  */
 struct q_info dp_q_tbl[DP_MAX_INST][DP_MAX_QUEUE_NUM];
@@ -103,6 +89,8 @@ struct cqm_port_info dp_deq_port_tbl[DP_MAX_INST][DP_MAX_CQM_DEQ];
 /* DMA TX CH info*/
 struct dma_chan_info *dp_dma_chan_tbl[DP_MAX_INST];
 
+struct list_head evt_notif_list[DP_MAX_INST];
+
 struct parser_info pinfo[4];
 int dp_print_len;
 
@@ -114,41 +102,10 @@ int aca_portid = -1;
 
 static void *dp_ops[DP_MAX_INST][DP_OPS_CNT];
 
-/* Per CPU gobal Rx and Tx counters for DPM */
-DEFINE_PER_CPU_SHARED_ALIGNED(struct mib_global_stats, mib_g_stats);
-
 void (*dp_dev_get_ethtool_stats_fn)(struct net_device *dev,
 				    struct ethtool_stats *stats,
 				    u64 *data) = NULL;
 EXPORT_SYMBOL(dp_dev_get_ethtool_stats_fn);
-
-void dp_set_ethtool_stats_fn(int inst, void (*cb)(struct net_device *dev,
-						  struct ethtool_stats *stats, u64 *data))
-{
-	dp_dev_get_ethtool_stats_fn = cb;
-}
-EXPORT_SYMBOL(dp_set_ethtool_stats_fn);
-
-int (*dp_get_dev_stat_strings_count_fn)(struct net_device *dev) = NULL;
-EXPORT_SYMBOL(dp_get_dev_stat_strings_count_fn);
-
-void dp_set_ethtool_stats_strings_cnt_fn(int inst,
-					 int (*cb)(struct net_device *dev))
-{
-	dp_get_dev_stat_strings_count_fn = cb;
-}
-EXPORT_SYMBOL(dp_set_ethtool_stats_strings_cnt_fn);
-
-void (*dp_get_dev_ss_stat_strings_fn)(struct net_device *dev,
-				      u8 *data) = NULL;
-EXPORT_SYMBOL(dp_get_dev_ss_stat_strings_fn);
-
-void dp_set_ethtool_stats_strings_fn(int inst, void (*cb)(struct net_device *dev,
-							  u8 *data))
-{
-	dp_get_dev_ss_stat_strings_fn = cb;
-}
-EXPORT_SYMBOL(dp_set_ethtool_stats_strings_fn);
 
 int dp_register_ops(int inst, enum DP_OPS_TYPE type, void *ops)
 {
@@ -248,36 +205,6 @@ int parser_enabled(int ep, struct dma_rx_desc_1 *desc_1)
 	return 0;
 }
 
-void dp_print_err_info(int res)
-{
-	switch (res) {
-	case DP_ERR_SUBIF_NOT_FOUND:
-		pr_err("DPM subif not found\n");
-		break;
-	case DP_ERR_INIT_FAIL:
-		pr_err("DPM init not done\n");
-		break;
-	case DP_ERR_INVALID_PORT_ID:
-		pr_err("DPM invalid port id\n");
-		break;
-	case DP_ERR_MEM:
-		pr_err("DPM memory allocation failure\n");
-		break;
-	case DP_ERR_NULL_DATA:
-		pr_err("DPM exp data info is NULL\n");
-		break;
-	case DP_ERR_INVALID_SUBIF:
-		pr_err("DPM invalid subif\n");
-		break;
-	case DP_ERR_DEFAULT:
-		pr_err("DPM other generic error\n");
-		break;
-	default:
-		pr_err("DPM why come to here??(%s)\n", __func__);
-		break;
-	}
-}
-
 u32 *get_port_flag(int inst, int index)
 {
 	if (unlikely(dp_late_init() <= 0)) {
@@ -310,27 +237,34 @@ struct pmac_port_info *get_port_info_via_dp_port(int inst, int dp_port)
 	return NULL;
 }
 
+struct pmac_port_info *get_port_info_via_dev(struct net_device *dev)
+{
+	int i;
+	int inst = dp_get_inst_via_dev(dev, NULL, 0);
+
+	for (i = 0; i < dp_port_prop[inst].info.cap.max_num_dp_ports; i++) {
+		struct pmac_port_info *port = get_dp_port_info(inst, i);
+
+		if ((port->status & PORT_DEV_REGISTERED) && port->dev == dev)
+			return port;
+	}
+	return NULL;
+}
+
 int8_t parser_size(int8_t v)
 {
-	int ret;
+	if (v == DP_PARSER_F_DISABLE)
+		return 0;
 
-	switch (v) {
-	case DP_PARSER_F_DISABLE:
-		ret = 0;
-		break;
-	case DP_PARSER_F_HDR_ENABLE:
-		ret = PASAR_OFFSETS_NUM;
-		break;
-	case DP_PARSER_F_HDR_OFFSETS_ENABLE:
-		ret = PASAR_OFFSETS_NUM + PASAR_FLAGS_NUM;
-		break;
-	default:
-		pr_err("Wrong parser setting: %d\n", v);
-		ret = -1;
-		break;
-	}
+	if (v == DP_PARSER_F_HDR_ENABLE)
+		return PASAR_OFFSETS_NUM;
 
-	return ret;
+	if (v == DP_PARSER_F_HDR_OFFSETS_ENABLE)
+		return PASAR_OFFSETS_NUM + PASAR_FLAGS_NUM;
+
+	pr_err("Wrong parser setting: %d\n", v);
+	/*error */
+	return -1;
 }
 
 /*Only for SOC side, not for peripheral device side */
@@ -345,6 +279,7 @@ int dp_set_gsw_parser(u8 flag, u8 cpu, u8 mpe1, u8 mpe2, u8 mpe3)
 	}
 
 	dp_info = get_dp_prop_info(inst);
+
 	if (!dp_info->dp_set_gsw_parser)
 		return -1;
 
@@ -363,6 +298,7 @@ int dp_get_gsw_parser(u8 *cpu, u8 *mpe1, u8 *mpe2, u8 *mpe3)
 	}
 
 	dp_info = get_dp_prop_info(inst);
+
 	if (!dp_info->dp_get_gsw_parser)
 		return -1;
 
@@ -441,13 +377,15 @@ static int32_t dp_alloc_port_private(int inst,
 	int i;
 	struct cbm_dp_alloc_data cbm_data = { 0 };
 	struct pmac_port_info *port;
-	struct inst_info *dp_info;
+	struct dp_evt_notif_data notif_data;
+	struct inst_info *dp_info = get_dp_prop_info(inst);
+
 	if (!owner) {
 		pr_err("Allocate port failed for owner NULL\n");
 		return DP_FAILURE;
 	}
 
-	if (is_invalid_port(port_id) || is_invalid_inst(inst))
+	if (is_invalid_port(port_id))
 		return DP_FAILURE;
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
@@ -460,28 +398,30 @@ static int32_t dp_alloc_port_private(int inst,
 		DP_DEBUG(DP_DBG_FLAG_REG, "\n");
 	}
 #endif
-
-	dp_info = get_dp_prop_info(inst);
+	notif_data.inst = inst;
+	notif_data.dev = dev;
+	notif_data.mod = owner;
+	notif_data.dev_port = dev_port;
 	cbm_data.dp_inst = inst;
 	cbm_data.cbm_inst = dp_port_prop[inst].cbm_inst;
+	port = get_dp_port_info(inst, port_id);
 
 	if (flags & DP_F_DEREGISTER) { /*De-register */
-		port = get_dp_port_info(inst, port_id);
 		if (port->status != PORT_ALLOCATED) {
 			pr_err("No Deallocate for module %s w/o deregistered\n",
 			       owner->name);
 			return DP_FAILURE;
 		}
 
-		dp_notifier_invoke(inst, dev, port_id, 0,
-				   DP_EVENT_DE_ALLOC_PORT);
-
+		atomic_notifier_call_chain(&dp_evt_notif_list,
+					   DP_EVENT_DE_ALLOC_PORT,
+					   &notif_data);
 		cbm_data.deq_port = port->deq_port_base;
 		cbm_data.dma_chan = port->dma_chan;
-
-		dp_dealloc_cqm_port(owner, dev_port, port, &cbm_data,
-				    port->alloc_flags | flags);
-		dp_inst_del_mod(owner, port_id, 0);
+		cbm_dp_port_dealloc(owner, dev_port, port_id,
+				    &cbm_data, port->alloc_flags | flags);
+		dp_inst_insert_mod(owner, port_id, inst, 0);
+		DP_DEBUG(DP_DBG_FLAG_REG, "de-alloc port %d\n", port_id);
 		DP_CB(inst, port_platform_set)
 		(inst, port_id, data, flags);
 		/* Only clear those fields we need to clear */
@@ -489,7 +429,6 @@ static int32_t dp_alloc_port_private(int inst,
 		return DP_SUCCESS;
 	}
 	if (port_id) { /*with specified port_id */
-		port = get_dp_port_info(inst, port_id);
 		if (port->status != PORT_FREE) {
 			pr_err("%s %s(%s %d) fail: port %d used by %s %d\n",
 			       "module", owner->name,
@@ -499,14 +438,28 @@ static int32_t dp_alloc_port_private(int inst,
 			return DP_FAILURE;
 		}
 	}
-	if (dp_alloc_cqm_port(owner, dev, dev_port, port_id, &cbm_data, flags))
+	if (cbm_dp_port_alloc(owner, dev, dev_port, port_id,
+			      &cbm_data, flags)) {
+		pr_err("cbm_dp_port_alloc fail for %s/dev_port %d: %d\n",
+		       owner->name, dev_port, port_id);
 		return DP_FAILURE;
+	} else if (!(cbm_data.flags & CBM_PORT_DP_SET) &&
+		   !(cbm_data.flags & CBM_PORT_DQ_SET)) {
+		pr_err("%s NO DP_SET/DQ_SET(%x):%s/dev_port %d\n",
+		       "cbm_dp_port_alloc",
+		       cbm_data.flags,
+		       owner->name, dev_port);
+		return DP_FAILURE;
+	}
+	DP_DEBUG(DP_DBG_FLAG_REG,
+		 "cbm alloc dpport:%d deq:%d dmachan=0x%x deq_num:%d\n",
+		 cbm_data.dp_port, cbm_data.deq_port, cbm_data.dma_chan,
+		 cbm_data.deq_port_num);
 
 	port_id = cbm_data.dp_port;
 	/* Only clear those fields we need to clear */
 	port = get_dp_port_info(inst, port_id);
 	memset(port, 0, offsetof(struct pmac_port_info, tail));
-	port->type = DP_DATA_PORT_LINUX;
 	/*save info from caller */
 	port->owner = owner;
 	port->dev = dev;
@@ -518,22 +471,29 @@ static int32_t dp_alloc_port_private(int inst,
 	port->port_id = cbm_data.dp_port;
 	port->deq_port_base = cbm_data.deq_port;
 	port->deq_port_num = cbm_data.deq_port_num;
+	DP_DEBUG(DP_DBG_FLAG_REG,
+		 "cbm alloc dp_port:%d deq:%d deq_num:%d\n",
+		 cbm_data.dp_port, cbm_data.deq_port, cbm_data.deq_port_num);
 
 	port->num_dma_chan = cbm_data.num_dma_chan;
-
+#if 1 /* TODO: Hardcorded currently, later need to align with CQM */
+	port->policy_base = 0;
+	port->policy_num = 4;
+#endif
 	if (cbm_data.num_dma_chan) {
-		int dma_ch_base;
+		u16 dma_ch_base;
 
 		dma_ch_base = get_dma_chan_idx(inst, cbm_data.num_dma_chan);
 		if (dma_ch_base == DP_FAILURE) {
 			pr_err("Failed get_dma_chan_idx!!\n");
-			dp_dealloc_cqm_port(owner, dev_port, port, &cbm_data,
-					    flags);
+			cbm_dp_port_dealloc(owner, dev_port, port_id, &cbm_data,
+					    flags | DP_F_DEREGISTER);
 			/* Only clear those fields we need to clear */
-			memset(port, 0, offsetof(struct pmac_port_info, tail));
+			memset(port, 0,
+			       offsetof(struct pmac_port_info, tail));
 			return DP_FAILURE;
 		}
-		port->dma_chan_tbl_idx = dma_ch_base;
+		port->dma_ch_base = dma_ch_base;
 	}
 	/*save info to port data*/
 	data->deq_port_base = port->deq_port_base;
@@ -562,7 +522,8 @@ static int32_t dp_alloc_port_private(int inst,
 	if (dp_info->port_platform_set(inst, port_id, data, flags)) {
 		pr_err("Failed port_platform_set for port_id=%d(%s)\n",
 		       port_id, owner ? owner->name : "");
-		dp_dealloc_cqm_port(owner, dev_port, port, &cbm_data, flags);
+		cbm_dp_port_dealloc(owner, dev_port, port_id, &cbm_data,
+				    flags | DP_F_DEREGISTER);
 		/* Only clear those fields we need to clear */
 		memset(port, 0, offsetof(struct pmac_port_info, tail));
 		return DP_FAILURE;
@@ -580,7 +541,9 @@ static int32_t dp_alloc_port_private(int inst,
 		 "Port %d allocation succeed for module %s with dev_port %d\n",
 		 port_id, owner->name, dev_port);
 
-	dp_notifier_invoke(inst, dev, port_id, 0, DP_EVENT_ALLOC_PORT);
+	atomic_notifier_call_chain(&dp_evt_notif_list,
+				   DP_EVENT_ALLOC_PORT,
+				   &notif_data);
 
 	return port_id;
 }
@@ -631,16 +594,20 @@ int dp_cbm_deq_port_enable(struct module *owner, int inst, int port_id,
 int32_t dp_register_subif_private(int inst, struct module *owner,
 				  struct net_device *dev,
 				  char *subif_name, dp_subif_t *subif_id,
+				  /*device related info*/
 				  struct dp_subif_data *data, u32 flags)
 {
+	int res = DP_FAILURE;
+
 	int i, port_id, start, end, j;
 	struct pmac_port_info *port_info;
 	struct cbm_dp_en_data cbm_data = { 0 };
 	struct subif_platform_data platfrm_data = { 0 };
 	struct dp_subif_info *sif;
+	struct dp_evt_notif_data notif_data;
 	u32 cqm_deq_port;
 	u32 dma_ch_offset;
-	u32 dma_ch_ref_curr;
+	u32 dma_ch_ref, dma_ch_ref_curr;
 	struct inst_info *dp_info = get_dp_prop_info(inst);
 
 	port_id = subif_id->port_id;
@@ -654,7 +621,7 @@ int32_t dp_register_subif_private(int inst, struct module *owner,
 		DP_DEBUG(DP_DBG_FLAG_REG,
 			 "register subif failed:%s is not a registered dev!\n",
 			 subif_name);
-		return DP_FAILURE;
+		return res;
 	}
 	if (!dp_dma_chan_tbl[inst]) {
 		pr_err("dp_dma_chan_tbl[%d] NULL\n", inst);
@@ -667,15 +634,16 @@ int32_t dp_register_subif_private(int inst, struct module *owner,
 				DP_DEBUG(DP_DBG_FLAG_REG,
 					 "reg subif fail:%s not support dev\n",
 					 subif_name);
-				return DP_FAILURE;
+				return res;
 			}
 			if (!(flags & DP_F_ALLOC_EXPLICIT_SUBIFID)) {
 				/*Share same subif with its base device
 				 *For GRX350: nothing need except save it
 				 *For PRX300: it need to allocate BP for it
 				 */
-				return add_logic_dev(inst, port_id, dev,
-						     subif_id, data, flags);
+				res = add_logic_dev(inst, port_id, dev,
+						    subif_id, flags);
+				return res;
 			}
 		}
 		start = 0;
@@ -687,132 +655,169 @@ int32_t dp_register_subif_private(int inst, struct module *owner,
 		end = start + 1;
 	}
 
+	/*pr_info("search range: start=%d end=%d\n",start, end);*/
 	/*allocate a free subif */
 	for (i = start; i < end; i++) {
 		sif = get_dp_port_subif(port_info, i);
-		if (!sif->flags)
-			break;
-		if ((subif_id->subif > 0) && (start == i))
-			pr_err("subifid(%d) is duplicated! vap(%d)\n",
-			       subif_id->subif, start);
-	}
-	if (i >= end) {
-		pr_err("register subif failed for no matched vap(%s)\n",
-		       dev->name ? dev->name : "NULL");
-		return DP_FAILURE;
-	}
-	if (data->num_deq_port == 0)
-		data->num_deq_port = 1;
-
-	if (data->flag_ops & DP_SUBIF_PREL2)
-		sif->prel2_len = 1;
-
-	cbm_data.dp_inst = inst;
-	cbm_data.num_dma_chan = dp_get_dma_ch_num(inst, port_id,
-						  data->num_deq_port);
-	cbm_data.cbm_inst = dp_port_prop[inst].cbm_inst;
-	cbm_data.f_policy = data->f_policy;
-	cbm_data.bm_policy_res_id = data->bm_policy_res_id;
-
-	for (j = 0; j < data->num_deq_port; j++) {
-		cbm_data.deq_port = port_info->deq_port_base +
-				    data->deq_port_idx + j;
-		sif->cqm_deq_port[j] = (s16)cqm_data.deq_port;
-
-		if (get_dp_deqport_info(inst, cbm_data.deq_port)->ref_cnt)
+		if (sif->flags) /*used already & not free*/
 			continue;
-		/* No need to enable DMA if multiple DEQ->single DMA */
-		if (j != 0)
-			cbm_data.dma_chnl_init = 0;
-		else
-			/* PPA Directpath/LitePath don't have DMA CH */
-			if (dma_ch_ref_curr == 0 && !is_directpath(port_info))
-			cbm_data.dma_chnl_init = 1;
-		if (dp_enable_cqm_port(owner, port_info, &cbm_data, 0))
-			return DP_FAILURE;
-	}
 
-	if (data->f_policy) {
-		sif->tx_policy_num = cbm_data.tx_policy_num;
-		sif->tx_policy_base = cbm_data.tx_policy_base;
-		sif->rx_policy_num = cbm_data.rx_policy_num;
-		sif->rx_policy_base = cbm_data.rx_policy_base;
-	} else {
-		sif->tx_policy_num = port_info->tx_policy_num;
-		sif->tx_policy_base = port_info->tx_policy_base;
-		sif->rx_policy_num = port_info->rx_policy_num;
-		sif->rx_policy_base = port_info->rx_policy_base;
-	}
-
-	if (dp_info->subif_platform_set(inst, port_id, i, &platfrm_data,
-					flags)) {
-		pr_err("subif_platform_set fail\n");
-		return DP_FAILURE;
-	}
-	DP_DEBUG(DP_DBG_FLAG_REG, "subif_platform_set succeed\n");
-
-	sif->flags = 1;
-	sif->netif = dev;
-	port_info->port_id = port_id;
-
-	/* currently this field is used for EPON case. Later can enhance */
-	sif->num_qid = data->num_deq_port;
-	sif->deq_port_idx = data->deq_port_idx;
-
-	if (subif_id->subif < 0)
-		sif->subif = SET_VAP(i, port_info->vap_offset,
-				     port_info->vap_mask);
-	else /* provided by caller since it is alerady shifted properly */
-		sif->subif = subif_id->subif;
-	strncpy(sif->device_name, subif_name, sizeof(sif->device_name) - 1);
-	sif->subif_flag = flags;
-	sif->spl_conn_type = DP_SPL_INVAL;
-	sif->data_flag_ops = data->flag_ops;
-	if (data->flag_ops & DP_SUBIF_RX_FLAG)
-		STATS_SET(sif->rx_flag, !!data->rx_en_flag);
-	else
-		STATS_SET(sif->rx_flag, 1);
-
-	if (!data->rx_fn)
-		sif->rx_fn = port_info->cb.rx_fn;
-	else
-		sif->rx_fn = data->rx_fn;
-
-	sif->get_subifid_fn = data->get_subifid_fn;
-	if (!sif->get_subifid_fn)
-		sif->get_subifid_fn = port_info->cb.get_subifid_fn;
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
-	if (data->flag_ops & DP_SUBIF_SWDEV)
-		sif->swdev_en = data->swdev_en_flag;
-	else
-		sif->swdev_en = port_info->swdev_en;
-#endif
-	port_info->status = PORT_SUBIF_REGISTERED;
-	/* to disable CPU bridge port from bp member list */
-	if (data->flag_ops & DP_SUBIF_BP_CPU_DISABLE)
-		sif->cpu_port_en = 0;
-	else
-		sif->cpu_port_en = 1;
-	subif_id->port_id = port_id;
-	subif_id->subif = sif->subif;
-	sif->subif_groupid = i;
-	/* set port as LCT port */
-	if (data->flag_ops & DP_F_DATA_LCT_SUBIF) {
-		port_info->lct_idx = i;
-		/* ignore a failure here, this will only result in missing
-		 * counter corrections, but is not a critical problem
-		 * we allocate two buffers for unicast/multicast counters
+		if (data->num_deq_port == 0)
+			data->num_deq_port = 1;
+		cqm_deq_port = port_info->deq_port_base + data->deq_port_idx;
+		dma_ch_offset = DP_DEQ(inst, cqm_deq_port).dma_ch_offset;
+		dma_ch_ref_curr = atomic_read(&(dp_dma_chan_tbl[inst] +
+						dma_ch_offset)
+						       ->ref_cnt);
+		/*now find a free subif or valid subif
+		 *need to do configuration HW
 		 */
-		port_info->lct_rx_cnt =
-			kzalloc(2 * sizeof(*port_info->lct_rx_cnt), GFP_ATOMIC);
-	}
-	port_info->num_subif++;
+		if (port_info->status) {
+			if (dp_port_prop[inst].info.subif_platform_set(
+				    inst, port_id, i, &platfrm_data, flags)) {
+				pr_err("subif_platform_set fail\n");
+				goto EXIT;
+			} else {
+				DP_DEBUG(DP_DBG_FLAG_REG,
+					 "subif_platform_set succeed\n");
+			}
+		} else {
+			pr_err("port info status fail for 0\n");
+			return res;
+		}
+		sif->flags = 1;
+		sif->netif = dev;
+		port_info->port_id = port_id;
+		/*currently this field is used for EPON case. Later can further
+		 * enhance
+		 */
+		sif->num_qid = data->num_deq_port;
+		sif->deq_port_idx = data->deq_port_idx;
 
-	if (get_dp_bp_info(inst, sif->bp)->ref_cnt > 1)
-		return DP_SUCCESS;
-	dp_inst_add_dev(dev, subif_id->inst, subif_id->port_id,
-			sif->bp, subif_id->subif, flags);
-	return DP_SUCCESS;
+		if (subif_id->subif < 0) /*dynamic:shift bits as HW defined*/
+			sif->subif = SET_VAP(i, port_info->vap_offset,
+					     port_info->vap_mask);
+		else /*provided by caller since it is alerady shifted properly*/
+			sif->subif = subif_id->subif;
+		strncpy(sif->device_name, subif_name,
+			sizeof(sif->device_name) - 1);
+		sif->subif_flag = flags;
+		sif->data_flag_ops = data->flag_ops;
+		if (data->flag_ops & DP_SUBIF_RX_FLAG)
+			STATS_SET(sif->rx_flag, !!data->rx_en_flag);
+		else
+			STATS_SET(sif->rx_flag, 1);
+
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
+		if (data->flag_ops & DP_SUBIF_SWDEV)
+			sif->swdev_en = data->swdev_en_flag;
+		else
+			sif->swdev_en = port_info->swdev_en;
+#endif
+		port_info->status = PORT_SUBIF_REGISTERED;
+		subif_id->port_id = port_id;
+		subif_id->subif = sif->subif;
+		/* set port as LCT port */
+		if (data->flag_ops & DP_F_DATA_LCT_SUBIF)
+			port_info->lct_idx = i;
+		port_info->num_subif++;
+		if ((port_info->num_subif == 1) ||
+		    (platfrm_data.act & TRIGGER_CQE_DP_ENABLE)) {
+			cbm_data.dp_inst = inst;
+			cbm_data.num_dma_chan = port_info->num_dma_chan;
+			cbm_data.cbm_inst = dp_port_prop[inst].cbm_inst;
+			cbm_data.deq_port = port_info->deq_port_base +
+					    data->deq_port_idx;
+			if ((cbm_data.deq_port == 0) ||
+			    (cbm_data.deq_port >= DP_MAX_CQM_DEQ)) {
+				pr_err("Wrong deq_port: %d\n",
+				       cbm_data.deq_port);
+				return res;
+			}
+			if (!dp_dma_chan_tbl[inst]) {
+				pr_err("dp_dma_chan_tbl[%d] NULL\n", inst);
+				return res;
+			}
+			for (j = 0; j < data->num_deq_port; j++) {
+				cqm_deq_port = sif->cqm_deq_port[j];
+				dma_ch_offset =
+					DP_DEQ(inst, cqm_deq_port).dma_ch_offset;
+				dma_ch_ref =
+					atomic_read(&(dp_dma_chan_tbl[inst] +
+						      dma_ch_offset)
+							     ->ref_cnt);
+				cbm_data.deq_port = port_info->deq_port_base +
+						    data->deq_port_idx + j;
+				/* No need to enable DMA if multiple DEQ->single
+				 * DMA
+				 */
+				if (j != 0)
+					cbm_data.dma_chnl_init = 0;
+				else
+					/* PPA Directpath/LitePath don't have DMA CH */
+					if (dma_ch_ref_curr == 0 &&
+					    !(port_info->alloc_flags &
+					      DP_F_DIRECT))
+					/*to enable DMA*/
+					cbm_data.dma_chnl_init = 1;
+				DP_DEBUG(DP_DBG_FLAG_REG,
+					 "%s%d%s%d%s%d%s%d%d\n",
+					 "cbm_dp_enable: dp_port=", port_id,
+					 " deq_port=", cbm_data.deq_port,
+					 " dma_chnl_init=",
+					 cbm_data.dma_chnl_init,
+					 " tx_dma_chan ref=",
+					 dma_ch_ref, dma_ch_ref_curr);
+				if (cbm_dp_enable(owner, port_id, &cbm_data, 0,
+						  port_info->alloc_flags)) {
+					DP_DEBUG(DP_DBG_FLAG_REG,
+						 "cbm_dp_enable fail\n");
+					return res;
+				}
+			}
+			DP_DEBUG(DP_DBG_FLAG_REG, "cbm_dp_enable ok\n");
+		} else {
+			DP_DEBUG(DP_DBG_FLAG_REG,
+				 "No need cbm_dp_enable:dp_port=%d subix=%d\n",
+				 port_id, i);
+		}
+		break;
+	}
+
+	if (i < end) {
+		res = DP_SUCCESS;
+
+		notif_data.inst = inst;
+		notif_data.dpid = subif_id->port_id;
+		notif_data.subif = subif_id->subif;
+
+		if (get_dp_bp_info(inst, sif->bp)->ref_cnt <= 1) {
+			notif_data.dev = dev;
+			atomic_notifier_call_chain(&dp_evt_notif_list,
+						   DP_EVENT_REGISTER_SUBIF,
+						   &notif_data);
+		}
+
+		if (data->ctp_dev) {
+			notif_data.dev = data->ctp_dev;
+			atomic_notifier_call_chain(&dp_evt_notif_list,
+						   DP_EVENT_REGISTER_SUBIF,
+						   &notif_data);
+		}
+
+		if (get_dp_bp_info(inst, sif->bp)->ref_cnt > 1)
+			return res;
+		dp_inst_add_dev(dev, subif_name,
+				subif_id->inst, subif_id->port_id,
+				sif->bp,
+				subif_id->subif, flags);
+	} else {
+		DP_DEBUG(DP_DBG_FLAG_REG,
+			 "register subif failed for no matched vap\n");
+	}
+EXIT:
+
+	return res;
 }
 
 int32_t dp_deregister_subif_private(int inst, struct module *owner,
@@ -828,8 +833,10 @@ int32_t dp_deregister_subif_private(int inst, struct module *owner,
 	struct cbm_dp_en_data cbm_data = { 0 };
 	struct subif_platform_data platfrm_data = { 0 };
 	struct dp_subif_info *sif;
+	struct dp_evt_notif_data notif_data;
 	u32 dma_ch_offset, dma_ch_ref;
 	struct inst_info *dp_info = get_dp_prop_info(inst);
+	struct dp_node_alloc port_node;
 
 	port_id = subif_id->port_id;
 	port_info = get_dp_port_info(inst, port_id);
@@ -864,20 +871,15 @@ int32_t dp_deregister_subif_private(int inst, struct module *owner,
 	DP_DEBUG(DP_DBG_FLAG_REG,
 		 "Found matched subif: port_id=%d subif=%x vap=%d\n",
 		 subif_id->port_id, subif_id->subif, i);
-
-	/* device not match. Maybe it is unexplicit logical dev */
-	if (sif->netif != dev)
-		return del_logic_dev(inst, &sif->logic_dev, dev, flags);
-
-	/* reset LCT port and free counter corrections */
-	if (data->flag_ops & DP_F_DATA_LCT_SUBIF) {
-		port_info->lct_idx = 0;
-		/* take mib_cnt_lock to avoid access to freed memory */
-		spin_lock_bh(&port_info->mib_cnt_lock);
-		kfree(port_info->lct_rx_cnt);
-		port_info->lct_rx_cnt = NULL;
-		spin_unlock_bh(&port_info->mib_cnt_lock);
+	if (sif->netif != dev) {
+		/* device not match. Maybe it is unexplicit logical dev */
+		res = del_logic_dev(inst, &sif->logic_dev,
+				    dev, flags);
+		return res;
 	}
+	/* reset LCT port */
+	if (data->flag_ops & DP_F_DATA_LCT_SUBIF)
+		port_info->lct_idx = 0;
 	if (!list_empty(&sif->logic_dev)) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
 			 "Unregister fail: logic_dev of %s not empty yet!\n",
@@ -886,36 +888,28 @@ int32_t dp_deregister_subif_private(int inst, struct module *owner,
 	}
 	bp = sif->bp;
 
-	if (sif->ctp_dev)
-		dp_notifier_invoke(inst, sif->ctp_dev, port_id, subif_id->subif,
-				   DP_EVENT_DE_REGISTER_SUBIF);
+	if (sif->ctp_dev) {
+		notif_data.inst = inst;
+		notif_data.dev = sif->ctp_dev;
+		notif_data.dpid = subif_id->port_id;
+		notif_data.subif = subif_id->subif;
 
-	/* subif_hw_reset */
-	if (dp_info->subif_platform_set(inst, port_id, i, &platfrm_data,
-					flags)) {
-		pr_err("subif_hw_reset fail\n");
+		atomic_notifier_call_chain(&dp_evt_notif_list,
+					   DP_EVENT_DE_REGISTER_SUBIF,
+					   &notif_data);
 	}
 
-	/* for pmapper and non-pmapper both
-	 *  1)for PRX300, dev is managed at its HAL level
-	 *  2)for GRX350, bp/dev should be always zero/NULL at present
-	 *        before adapting to new datapath framework
-	 */
-	if (!get_dp_bp_info(inst, bp)->dev) {
-		DP_DEBUG(DP_DBG_FLAG_REG, "%s for %s inst=%d bp=%d\n",
-			 "dp_inst_del_dev", dev->name, inst, bp);
-
-		dp_inst_del_dev(dev, inst, port_id, subif_id->subif, 0);
-
-		dp_notifier_invoke(inst, dev, port_id, subif_id->subif,
-				   DP_EVENT_DE_REGISTER_SUBIF);
-	}
 	/* reset mib, flag, and others */
 	memset(&sif->mib, 0, sizeof(sif->mib));
 	sif->flags = 0;
 	sif->netif = NULL;
 	port_info->num_subif--;
 
+	if (dp_info->subif_platform_set(inst, port_id, i, &platfrm_data,
+					flags)) {
+		pr_err("subif_platform_set fail\n");
+		/*return res;*/
+	}
 	if (!port_info->num_subif)
 		port_info->status = PORT_DEV_REGISTERED;
 	for (j = 0; j < sif->num_qid; j++) {
@@ -924,12 +918,17 @@ int32_t dp_deregister_subif_private(int inst, struct module *owner,
 		if (get_dp_deqport_info(inst, cqm_port)->ref_cnt)
 			continue;
 
+		/* delete all queues which may created by PPA or other apps */
+
+		port_node.inst = inst;
+		port_node.dp_port = port_id;
+		port_node.type = DP_NODE_PORT;
+		port_node.id.cqm_deq_port = cqm_port;
+		dp_node_children_free(&port_node, 0);
 		/*disable cqm port */
 		cbm_data.dp_inst = inst;
 		cbm_data.cbm_inst = dp_port_prop[inst].cbm_inst;
 		cbm_data.deq_port = cqm_port;
-		cbm_data.num_dma_chan =
-			dp_get_dma_ch_num(inst, port_id, sif->num_qid);
 		dma_ch_offset = DP_DEQ(inst, cqm_port).dma_ch_offset;
 		dma_ch_ref = atomic_read(&(dp_dma_chan_tbl[inst] +
 					   dma_ch_offset)
@@ -946,6 +945,27 @@ int32_t dp_deregister_subif_private(int inst, struct module *owner,
 		DP_DEBUG(DP_DBG_FLAG_REG,
 			 "cbm_dp_enable ok:port=%d subix=%d cqm_port=%d\n",
 			 port_id, i, cqm_port);
+	}
+	/* for pmapper and non-pmapper both
+	 *  1)for PRX300, dev is managed at its HAL level
+	 *  2)for GRX350, bp/dev should be always zero/NULL at present
+	 *        before adapting to new datapath framework
+	 */
+	if (!get_dp_bp_info(inst, bp)->dev) {
+		DP_DEBUG(DP_DBG_FLAG_REG, "%s for %s inst=%d bp=%d\n",
+			 "dp_inst_del_dev", dev->name, inst, bp);
+
+		dp_inst_del_dev(dev, subif_name, inst, port_id,
+				subif_id->subif, 0);
+
+		notif_data.inst = inst;
+		notif_data.dev = dev;
+		notif_data.dpid = subif_id->port_id;
+		notif_data.subif = subif_id->subif;
+
+		atomic_notifier_call_chain(&dp_evt_notif_list,
+					   DP_EVENT_DE_REGISTER_SUBIF,
+					   &notif_data);
 	}
 
 	DP_DEBUG(DP_DBG_FLAG_REG, "  dp_port=%d subif=%d cqm_port=%d\n",
@@ -981,7 +1001,7 @@ static int dp_cbm_deq_update(int inst, struct dp_subif_upd_info *info)
 }
 
 static int dp_alloc_bp_priv(int inst, int port_id, int subif_ix,
-			    int fid, int bp_member, int flags)
+			    int fid, int bp_member)
 {
 	struct inst_info *inst_info;
 
@@ -991,7 +1011,7 @@ static int dp_alloc_bp_priv(int inst, int port_id, int subif_ix,
 		return DP_FAILURE;
 	}
 	return inst_info->dp_alloc_bridge_port(inst, port_id, subif_ix,
-					       fid, bp_member, flags);
+					       fid, bp_member);
 }
 
 static int dp_free_bp_priv(int inst, int bp)
@@ -1011,17 +1031,15 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 	struct pmac_port_info *port_info;
 	struct dp_subif_info *sif;
 	struct dp_dev *dp_dev;
+	u32 idx;
 	int vap, bp = 0, fid = 0, res = DP_FAILURE;
 	int f_new_subif = -1, f_old_subif = -1, f_rem_old_dev = 0;
-	int f_rem_old_ctp_dev = 0, f_notif = 1;
 	struct net_device *old_dev, *old_ctp_dev;
-	struct bp_pmapper *bp_info;
+	struct dp_evt_notif_data notif_data;
+	struct bp_pmapper_dev *bp_info;
 	dp_subif_t *new_subif_id_sync, *old_subif_id_sync;
 	dp_get_netif_subifid_fn_t subifid_fn = NULL;
 	struct dp_subif_data old_data = { 0 }, new_data = { 0 };
-	int flags = 0; /*to set CPU BP member */
-	struct subif_platform_data platfrm_data = { 0 };
-	struct dp_subif_data data = { 0 };
 
 	if (unlikely(dp_late_init() <= 0)) {
 		pr_err("%s failed: datapath not initialized yet\n", __func__);
@@ -1037,7 +1055,9 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 		pr_err("dp_update_subif failed, info->new_dev NULL\n");
 		return res;
 	}
-
+	notif_data.inst = info->inst;
+	notif_data.dpid = info->dp_port;
+	notif_data.subif = info->subif;
 	port_info = get_dp_port_info(info->inst, info->dp_port);
 	vap = GET_VAP(info->subif, port_info->vap_offset,
 		      port_info->vap_mask);
@@ -1048,23 +1068,23 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 	old_ctp_dev = sif->ctp_dev;
 	DP_DEBUG(DP_DBG_FLAG_REG, "%s:%s%s %s%s %s=0x%x(%d)\n",
 		 "update_subif", "new_dev=", info->new_dev->name,
-		 "new_ctp_dev=", info->new_ctp_dev->name, "subif",
+		 "net_ctp_dev=", info->new_ctp_dev->name, "subif",
 		 info->subif, vap);
 
 	DP_LIB_LOCK(&dp_lock);
 	/* update the master device info to subif */
 	if (info->new_dev != old_dev) {
 		/* check if exists in DP dev_list */
-		dp_dev = dp_dev_lookup(info->new_dev);
+		idx = dp_dev_hash(info->new_dev, NULL);
+		dp_dev = dp_dev_lookup(&dp_dev_list[idx],
+				       info->new_dev, NULL, 0);
 		if (!dp_dev) {
 			DP_DEBUG(DP_DBG_FLAG_REG,
 				 "new master dev(%s) not exists\n",
 				 info->new_dev->name);
-			if (!(sif->cpu_port_en))
-				flags = DP_SUBIF_BP_CPU_DISABLE;
 			/* Allocate new bp */
 			bp = dp_alloc_bp_priv(info->inst, info->dp_port, vap,
-					      0, 0, flags);
+					      0, 0);
 			if (bp < 0) {
 				pr_err("Fail to alloc bridge port\n");
 				goto exit;
@@ -1077,11 +1097,19 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 				bp_info->dev = info->new_dev;
 				bp_info->ref_cnt = 1;
 				bp_info->flag = 1;
-				INIT_LIST_HEAD(&bp_info->ctp_dev);
-				dp_ctp_dev_list_add(&bp_info->ctp_dev,
-						    info->new_ctp_dev, bp, vap);
+				notif_data.dev = info->new_dev;
+				atomic_notifier_call_chain(
+					&dp_evt_notif_list,
+					DP_EVENT_REGISTER_SUBIF,
+					&notif_data);
+				/* call notifier for ctp_dev */
+				notif_data.dev = info->new_ctp_dev;
+				atomic_notifier_call_chain(
+					&dp_evt_notif_list,
+					DP_EVENT_REGISTER_SUBIF,
+					&notif_data);
 			}
-			dp_inst_add_dev(info->new_dev, info->inst,
+			dp_inst_add_dev(info->new_dev, NULL, info->inst,
 					info->dp_port, bp, vap, 0);
 		} else {
 			DP_DEBUG(DP_DBG_FLAG_REG,
@@ -1097,12 +1125,14 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 			}
 			if (info->new_ctp_dev) {
 				bp_info->ref_cnt++;
-
+				notif_data.dev = info->new_ctp_dev;
+				atomic_notifier_call_chain(
+					&dp_evt_notif_list,
+					DP_EVENT_REGISTER_SUBIF,
+					&notif_data);
 				DP_DEBUG(DP_DBG_FLAG_REG,
 					 "update bp refcnt:%d\n",
 					 bp_info->ref_cnt);
-				dp_ctp_dev_list_add(&bp_info->ctp_dev,
-						    info->new_ctp_dev, bp, vap);
 			}
 		}
 		/* flag set to clear old dp dev information */
@@ -1110,23 +1140,13 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 		DP_DEBUG(DP_DBG_FLAG_REG, "update bp(%d) into GSWIP CTP tbl\n",
 			 bp);
 		/* update GSWIP CtpPortconfig table */
-		platfrm_data.dev = info->new_dev;
-		data.ctp_dev = info->new_ctp_dev;
-		platfrm_data.subif_data = &data;
-		res = dp_config_ctp(info->inst, vap, info->dp_port, bp,
-				    &platfrm_data);
-		if (res) {
-			if (info->new_ctp_dev)
-				dp_ctp_dev_list_del(&bp_info->ctp_dev,
-						    info->new_ctp_dev);
+		res = dp_config_ctp(info->inst, vap, info->dp_port, bp, NULL);
+		if (res)
 			goto exit;
-		}
 	}
 	bp_info = get_dp_bp_info(info->inst, sif->bp);
 	if (old_ctp_dev) {
 		if (old_ctp_dev != info->new_ctp_dev) {
-			/* remove the CTP dev from pmapper */
-			dp_ctp_dev_list_del(&bp_info->ctp_dev, old_ctp_dev);
 			bp_info->ref_cnt--;
 			if (!bp_info->ref_cnt) {
 				bp_info->dev = NULL;
@@ -1134,45 +1154,39 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 			}
 			DP_DEBUG(DP_DBG_FLAG_REG,
 				 "reduce old bp refcnt:%d\n", bp_info->ref_cnt);
-			dp_notifier_invoke(info->inst,
-					   old_ctp_dev, info->dp_port,
-					   info->subif,
-					   DP_EVENT_DE_REGISTER_SUBIF);
-			f_rem_old_ctp_dev = 1;
+			notif_data.dev = old_ctp_dev;
+			atomic_notifier_call_chain(&dp_evt_notif_list,
+						   DP_EVENT_DE_REGISTER_SUBIF,
+						   &notif_data);
 		}
+		/* added to make the subif_sync info similar to de-register
+		 * subif to force update rcu link list for old_dev/old_ctp_dev
+		 * Later will set this flag correctly
+		 */
+		sif->flags = 0;
 		old_data.ctp_dev = old_ctp_dev;
 	}
-	if ((!f_rem_old_dev) && (!f_rem_old_ctp_dev))
-		f_notif = 0;
 	/* remove old dev */
-	if ((!bp_info->ref_cnt) && (f_rem_old_dev)) {
+	if ((!bp_info->dev) && (f_rem_old_dev)) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
 			 "del old master dev(%s) from dp_dev list\n",
 			 old_dev->name);
-		dp_inst_del_dev(old_dev, info->inst, info->dp_port, vap, 0);
-
-		dp_notifier_invoke(info->inst, old_dev, info->dp_port,
-				   info->subif, DP_EVENT_DE_REGISTER_SUBIF);
+		dp_inst_del_dev(old_dev, NULL, info->inst, info->dp_port,
+				vap, 0);
+		notif_data.dev = old_dev;
+		atomic_notifier_call_chain(&dp_evt_notif_list,
+					   DP_EVENT_DE_REGISTER_SUBIF,
+					   &notif_data);
 		dp_free_bp_priv(info->inst, sif->bp);
 	}
-
-	/* added to make the subif_sync info similar to de-register
-	 * subif to force update rcu link list for old_dev/old_ctp_dev
-	 * Later will set this flag correctly
-	 */
-	sif->flags = 0;
 	/* collect old subif info to update rcu list */
 	old_subif_id_sync = devm_kzalloc(&g_dp_dev->dev,
 					 sizeof(*old_subif_id_sync) * 2,
 					 GFP_ATOMIC);
-	if (!old_subif_id_sync) {
-		res = DP_ERR_MEM;
+	if (!old_subif_id_sync)
 		goto exit;
-	}
-	old_subif_id_sync->port_id = info->dp_port;
-	old_subif_id_sync->inst = info->inst;
-	res = dp_sync_subifid(old_dev, NULL, old_subif_id_sync, &old_data,
-			      DP_F_DEREGISTER, &f_old_subif);
+	dp_sync_subifid(old_dev, NULL, old_subif_id_sync, &old_data,
+			DP_F_DEREGISTER, &f_old_subif);
 	/* no need any DQ port modification if prev & new tcont are same */
 	if (sif->cqm_port_idx == info->new_cqm_deq_idx) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
@@ -1201,48 +1215,22 @@ int32_t dp_update_subif_info(struct dp_subif_upd_info *info)
 					 GFP_ATOMIC);
 	if (!new_subif_id_sync) {
 		devm_kfree(&g_dp_dev->dev, old_subif_id_sync);
-		res = DP_ERR_MEM;
 		goto exit;
 	}
-	new_subif_id_sync->port_id = info->dp_port;
-	new_subif_id_sync->inst = info->inst;
-	res = dp_sync_subifid(sif->netif, NULL, new_subif_id_sync, &new_data, 0,
-			      &f_new_subif);
-	if (res) {
-		devm_kfree(&g_dp_dev->dev, old_subif_id_sync);
-		devm_kfree(&g_dp_dev->dev, new_subif_id_sync);
-		goto exit;
-	}
+	dp_sync_subifid(sif->netif, NULL, new_subif_id_sync, &new_data, 0,
+			&f_new_subif);
 	DP_LIB_UNLOCK(&dp_lock);
 
 	/* remove old rcu info based on collected subif info */
-	res = dp_sync_subifid_priv(old_dev, NULL, old_subif_id_sync, &old_data,
-				   DP_F_DEREGISTER, subifid_fn, &f_old_subif,
-				   f_notif);
-	if (res) {
-		pr_err("remove old dev from rcu fail(%s)\n",
-		       old_dev->name ? old_dev->name : "NULL");
-		devm_kfree(&g_dp_dev->dev, old_subif_id_sync);
-		devm_kfree(&g_dp_dev->dev, new_subif_id_sync);
-		return DP_FAILURE;
-	}
+	dp_sync_subifid_priv(old_dev, NULL, old_subif_id_sync, &old_data,
+			     DP_F_DEREGISTER, subifid_fn, &f_old_subif);
 	/* update rcu info based on new subif info */
-	res = dp_sync_subifid_priv(info->new_dev, NULL, new_subif_id_sync,
-				   &new_data, 0, subifid_fn, &f_new_subif,
-				   f_notif);
-	if (res) {
-		pr_err("update new dev into rcu fail(%s)\n",
-		       info->new_dev->name ? info->new_dev->name : "NULL");
-		devm_kfree(&g_dp_dev->dev, old_subif_id_sync);
-		devm_kfree(&g_dp_dev->dev, new_subif_id_sync);
-		return DP_FAILURE;
-	}
+	dp_sync_subifid_priv(info->new_dev, NULL, new_subif_id_sync, &new_data,
+			     0, subifid_fn, &f_new_subif);
 	devm_kfree(&g_dp_dev->dev, new_subif_id_sync);
 	devm_kfree(&g_dp_dev->dev, old_subif_id_sync);
 	return DP_SUCCESS;
 exit:
-	if (unlikely(res))
-		dp_print_err_info(res);
 	res = DP_FAILURE;
 	DP_LIB_UNLOCK(&dp_lock);
 	return res;
@@ -1269,10 +1257,15 @@ bool dp_late_init(void)
 {
 	void *p;
 
-	if (dp_init_ok < 0) {
-		pr_err("dp_alloc_port fail: Initialization failed before.\n");
+	switch (dp_init_ok) {
+	case -1:
+		pr_err_ratelimited("dp_alloc_port fail: Initialization failed before.\n");
+		return 0;
+	case -2:
+		pr_err_ratelimited("%s: dp_basic_proc not called yet.\n", __func__);
 		return 0;
 	}
+
 	if (!dp_init_ok) {
 		p = (void *)atomic_cmpxchg(&dp_status, NULL, current);
 		if (!p) {
@@ -1408,79 +1401,9 @@ static int remove_umt(int inst, const struct dp_umt_port *umt)
 	if (ops->umt_enable(ops->umt_dev, umt->ctl.id, 0))
 		return DP_FAILURE;
 
-	/* Release UMT port */
 	return ops->umt_release(ops->umt_dev, umt->ctl.id);
 }
 #endif
-
-static int32_t dp_deregister_dev(int inst, struct module *owner,
-				 u32 port_id, struct dp_dev_data *data,
-				 u32 flags)
-{
-	struct pmac_port_info *port_info = get_dp_port_info(inst, port_id);
-	struct cbm_dp_alloc_complete_data *cbm_data;
-#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
-	struct cqm_port_info *deq;
-#endif
-	int i, ret;
-
-	if (port_info->status != PORT_DEV_REGISTERED) {
-		DP_DEBUG(DP_DBG_FLAG_REG,
-			 "%s de-register dev failed due to wrong state %d\n",
-			 owner->name, port_info->status);
-		return DP_FAILURE;
-	}
-	cbm_data = kzalloc(sizeof(*cbm_data), GFP_ATOMIC);
-	if (!cbm_data)
-		return DP_FAILURE;
-
-	dp_notifier_invoke(inst, port_info->dev, port_id, 0,
-			   DP_EVENT_DE_REGISTER_DEV);
-
-	port_info->status = PORT_ALLOCATED;
-	cbm_data->deq_port = port_info->deq_port_base;
-	cbm_data->num_rx_ring = port_info->num_rx_ring;
-	for (i = 0; i < port_info->num_rx_ring; i++) {
-		cbm_data->rx_ring[i] = &data->rx_ring[i];
-		cbm_data->rx_ring[i]->out_enq_port_id =
-			port_info->rx_ring[i].out_enq_port_id;
-		cbm_data->rx_ring[i]->out_dma_ch_to_gswip =
-			port_info->rx_ring[i].out_dma_ch_to_gswip;
-		cbm_data->rx_ring[i]->out_cqm_deq_port_id =
-			port_info->rx_ring[i].out_cqm_deq_port_id;
-		cbm_data->rx_ring[i]->rx_policy_base =
-			port_info->rx_ring[i].rx_policy_base;
-		cbm_data->rx_ring[i]->policy_num =
-			port_info->rx_ring[i].policy_num;
-	}
-	cbm_data->num_tx_ring = port_info->num_tx_ring;
-	for (i = 0; i < port_info->num_tx_ring; i++) {
-		cbm_data->tx_ring[i] = &data->tx_ring[i];
-		cbm_data->tx_ring[i]->txout_policy_base =
-			port_info->tx_ring[i].txout_policy_base;
-		cbm_data->tx_ring[i]->policy_num =
-			port_info->tx_ring[i].policy_num;
-	}
-	/* Free CQM resources allocated during dev register */
-	ret = dp_cqm_port_alloc_complete(owner, port_info, port_id,
-					 cbm_data, DP_F_DEREGISTER);
-	kfree(cbm_data);
-	if (ret == DP_FAILURE)
-		return ret;
-
-	DP_CB(inst, dev_platform_set)
-	(inst, port_id, data, flags);
-
-#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
-	for (i = 0; i < port_info->num_umt_port; i++) {
-		deq = get_dp_deqport_info(inst, port_info->deq_port_base + i);
-		if (deq->ref_cnt_umt && !(--deq->ref_cnt_umt))
-			remove_umt(inst, &port_info->umt[i]);
-	}
-#endif
-
-	return DP_SUCCESS;
-}
 
 int32_t dp_register_dev_ext(int inst, struct module *owner, u32 port_id,
 			    dp_cb_t *dp_cb, struct dp_dev_data *data,
@@ -1490,72 +1413,108 @@ int32_t dp_register_dev_ext(int inst, struct module *owner, u32 port_id,
 	struct pmac_port_info *port_info;
 	struct dp_dev_data tmp_data = { 0 };
 	struct cbm_dp_alloc_complete_data *cbm_data = NULL;
+	struct dp_evt_notif_data notif_data;
 
 	if (unlikely(dp_late_init() <= 0)) {
 		pr_err("dp_register_dev failed for datapath not init yet\n");
-		return res;
+		return DP_FAILURE;
 	}
-
 	if (!data)
 		data = &tmp_data;
 
 	if (is_invalid_port(port_id) || is_invalid_inst(inst))
-		return res;
+		return DP_FAILURE;
 
 	if (!owner) {
 		pr_err("owner NULL\n");
-		return res;
+		return DP_FAILURE;
 	}
 
 	port_info = get_dp_port_info(inst, port_id);
 
+	notif_data.inst = inst;
+	notif_data.dev = port_info->dev;
+	notif_data.dpid = port_info->port_id;
+	notif_data.mod = port_info->owner;
+
 	DP_LIB_LOCK(&dp_lock);
 	if (flags & DP_F_DEREGISTER) { /*de-register */
-		res = dp_deregister_dev(inst, owner, port_id, data,
-					flags);
-		goto exit;
+		if (port_info->status != PORT_DEV_REGISTERED) {
+			DP_DEBUG(DP_DBG_FLAG_REG,
+				 "No or %s to de-register for num_subif=%d\n",
+				 owner->name, port_info->num_subif);
+		} else if (port_info->status == PORT_DEV_REGISTERED) {
+			atomic_notifier_call_chain(&dp_evt_notif_list,
+						   DP_EVENT_DE_REGISTER_DEV,
+						   &notif_data);
+			port_info->status = PORT_ALLOCATED;
+			DP_CB(inst, dev_platform_set)
+			(inst, port_id, data,
+			 flags);
+#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
+			remove_umt(inst, &port_info->umt);
+#endif
+			res = DP_SUCCESS;
+		} else {
+			DP_DEBUG(DP_DBG_FLAG_REG,
+				 "No for %s to de-register for unknown status:%d\n",
+				 owner->name, port_info->status);
+		}
+
+		DP_LIB_UNLOCK(&dp_lock);
+		return res;
 	}
 
 	/*register a device */
 	if (port_info->status != PORT_ALLOCATED) {
-		pr_err("register dev fail for %s for unknown status:%d\n",
-		       owner->name, port_info->status);
-		goto exit;
+		DP_DEBUG(DP_DBG_FLAG_REG,
+			 "No de-register for %s for unknown status:%d\n",
+			 owner->name, port_info->status);
+		DP_LIB_UNLOCK(&dp_lock);
+		return DP_FAILURE;
 	}
 
 	if (port_info->owner != owner) {
-		pr_err("No matched owner(%s):%px->%px\n",
-		       owner->name, owner, port_info->owner);
-		goto exit;
+		DP_DEBUG(DP_DBG_FLAG_REG, "No matched owner(%s):%px->%px\n",
+			 owner->name, owner, port_info->owner);
+		DP_LIB_UNLOCK(&dp_lock);
+		return res;
 	}
-
-	port_info->res_qid_base = data->qos_resv_q_base;
-	port_info->num_resv_q = data->num_resv_q;
-
-	cbm_data = kzalloc(sizeof(*cbm_data), GFP_ATOMIC);
-	if (!cbm_data)
-		goto exit;
-
-	if (dp_build_cqm_data(inst, port_id, cbm_data, data))
-		goto exit;
-
-	/* Register device to CQM */
-	if (dp_cqm_port_alloc_complete(owner, port_info, port_id, cbm_data,
-				       flags))
-		goto exit;
-
-	/* For Streaming port save the policy base/num from CQM
-	 * For DC port, dp_register_dc will overwrite from ring info
-	 */
-	port_info->tx_policy_base = cbm_data->tx_policy_base;
-	port_info->tx_policy_num = cbm_data->tx_policy_num;
-
-	res = dp_register_dc(inst, port_id, data, flags);
-	if (res)
-		goto exit;
 
 	DP_CB(inst, dev_platform_set)
 	(inst, port_id, data, flags);
+	port_info->res_qid_base = data->qos_resv_q_base;
+	port_info->num_resv_q = data->num_resv_q;
+
+	cbm_data = devm_kzalloc(&g_dp_dev->dev, sizeof(*cbm_data), GFP_ATOMIC);
+	if (!cbm_data) {
+		DP_LIB_UNLOCK(&dp_lock);
+		return res;
+	}
+
+	res = dp_build_cqm_data(inst, port_id, cbm_data, data);
+	if (res == DP_FAILURE) {
+		devm_kfree(&g_dp_dev->dev, cbm_data);
+		DP_LIB_UNLOCK(&dp_lock);
+		return res;
+	}
+
+	/* Register device to CQM */
+	if (dp_cqm_port_alloc_complete(owner, port_info, port_id, cbm_data,
+				       flags)) {
+		devm_kfree(&g_dp_dev->dev, cbm_data);
+		DP_LIB_UNLOCK(&dp_lock);
+		return DP_FAILURE;
+	}
+
+	if (data->num_rx_ring || data->num_tx_ring) {
+		res = dp_register_dc(inst, port_id, cbm_data, data, flags);
+		if (res == DP_FAILURE) {
+			devm_kfree(&g_dp_dev->dev, cbm_data);
+			DP_LIB_UNLOCK(&dp_lock);
+			return res;
+		}
+	}
 
 	/* TODO: Need a HAL layer API for CQM and DMA Setup for CQM QoS path
 	 * especially for LGM 4 Ring case
@@ -1564,15 +1523,13 @@ int32_t dp_register_dev_ext(int inst, struct module *owner, u32 port_id,
 	if (dp_cb)
 		port_info->cb = *dp_cb;
 
-	dp_notifier_invoke(inst, port_info->dev, port_id, 0,
-			   DP_EVENT_REGISTER_DEV);
+	atomic_notifier_call_chain(&dp_evt_notif_list, DP_EVENT_REGISTER_DEV,
+				   &notif_data);
 
-	res = DP_SUCCESS;
-
-exit:
-	kfree(cbm_data);
 	DP_LIB_UNLOCK(&dp_lock);
-	return res;
+	devm_kfree(&g_dp_dev->dev, cbm_data);
+
+	return DP_SUCCESS;
 }
 EXPORT_SYMBOL(dp_register_dev_ext);
 
@@ -1590,7 +1547,7 @@ int32_t dp_register_subif_ext(int inst, struct module *owner,
 			      struct dp_subif_data *data, u32 flags)
 {
 	int res = DP_FAILURE;
-	int n, port_id, f_subif = -1;
+	int port_id, f_subif = -1;
 	struct pmac_port_info *port_info;
 	struct dp_subif_data tmp_data = { 0 };
 	dp_subif_t *subif_id_sync;
@@ -1599,25 +1556,15 @@ int32_t dp_register_subif_ext(int inst, struct module *owner,
 	if (unlikely(dp_late_init() <= 0)) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
 			 "dp_register_subif fail for datapath not init yet\n");
-		res = DP_ERR_INIT_FAIL;
-		goto EXIT;
+		return DP_FAILURE;
 	}
-
-	if (!subif_id || !owner) {
-		DP_DEBUG(DP_DBG_FLAG_REG, "%s Failed subif_id %px owner %px\n",
-			 __func__, subif_id, owner);
-		res = DP_ERR_INVALID_SUBIF;
-		goto EXIT;
-	}
-
 	DP_DEBUG(DP_DBG_FLAG_REG,
-		 "%s:owner=%s dev=%s(px=%px p=%p) %s=%s port_id=%d subif=%d(%s) %s%s\n",
+		 "%s:owner=%s dev=%s %s=%s port_id=%d subif=%d(%s) %s%s\n",
 		 (flags & DP_F_DEREGISTER) ?
 			 "unregister subif:" :
 			 "register subif",
 		 owner ? owner->name : "NULL",
 		 dev ? dev->name : "NULL",
-		 dev, dev,
 		 "subif_name",
 		 subif_name,
 		 subif_id->port_id,
@@ -1628,10 +1575,14 @@ int32_t dp_register_subif_ext(int inst, struct module *owner,
 			 "Explicit" :
 			 "Non-Explicit");
 
-	if (is_invalid_port(subif_id->port_id) || is_invalid_inst(inst)) {
-		res = DP_ERR_INVALID_PORT_ID;
-		goto EXIT;
+	if (!subif_id || !owner) {
+		DP_DEBUG(DP_DBG_FLAG_REG, "%s Failed subif_id %px owner %px\n",
+			 __func__, subif_id, owner);
+		return DP_FAILURE;
 	}
+
+	if (is_invalid_port(subif_id->port_id) || is_invalid_inst(inst))
+		return DP_FAILURE;
 
 	port_id = subif_id->port_id;
 	port_info = get_dp_port_info(inst, port_id);
@@ -1659,43 +1610,21 @@ int32_t dp_register_subif_ext(int inst, struct module *owner,
 	else /*register */
 		res = dp_register_subif_private(inst, owner, dev, subif_name,
 						subif_id, data, flags);
-	if (res) {
-		DP_LIB_UNLOCK(&dp_lock);
-		goto EXIT;
-	}
+	if (!(flags & DP_F_SUBIF_LOGICAL))
+		subifid_fn = port_info->cb.get_subifid_fn;
 
-	if (!(flags & DP_F_SUBIF_LOGICAL)) {
-		n = GET_VAP(subif_id->subif, port_info->vap_offset,
-			    port_info->vap_mask);
-		subifid_fn = get_dp_port_subif(port_info, n)->get_subifid_fn;
-	}
 	subif_id_sync = devm_kzalloc(&g_dp_dev->dev,
 				     sizeof(*subif_id_sync) * 2, GFP_ATOMIC);
-
 	if (!subif_id_sync) {
 		DP_LIB_UNLOCK(&dp_lock);
-		res = DP_ERR_MEM;
-		goto EXIT;
+		return DP_FAILURE;
 	}
-	subif_id_sync->port_id = port_id;
-	subif_id_sync->inst = inst;
-	res = dp_sync_subifid(dev, subif_name, subif_id_sync, data, flags,
-			      &f_subif);
-	if (res) {
-		DP_LIB_UNLOCK(&dp_lock);
-		devm_kfree(&g_dp_dev->dev, subif_id_sync);
-		goto EXIT;
-	}
+	dp_sync_subifid(dev, subif_name, subif_id_sync, data, flags, &f_subif);
 	DP_LIB_UNLOCK(&dp_lock);
 	if (!res)
-		res = dp_sync_subifid_priv(dev, subif_name, subif_id_sync, data,
-					   flags, subifid_fn, &f_subif, 1);
+		dp_sync_subifid_priv(dev, subif_name, subif_id_sync, data,
+				     flags, subifid_fn, &f_subif);
 	devm_kfree(&g_dp_dev->dev, subif_id_sync);
-EXIT:
-	if (unlikely(res)) {
-		dp_print_err_info(res);
-		res = DP_FAILURE;
-	}
 	return res;
 }
 EXPORT_SYMBOL(dp_register_subif_ext);
@@ -1740,9 +1669,7 @@ int32_t dp_get_netif_subifid(struct net_device *netif, struct sk_buff *skb,
 	int res = DP_FAILURE;
 
 	if (unlikely(dp_late_init() <= 0)) {
-		DP_DEBUG(DP_DBG_FLAG_DBG,
-			 "%s failed: datapath not initialized yet\n",
-			 __func__);
+		pr_err("%s failed: datapath not initialized yet\n", __func__);
 		return res;
 	}
 
@@ -1751,8 +1678,8 @@ int32_t dp_get_netif_subifid(struct net_device *netif, struct sk_buff *skb,
 	rcu_read_lock_bh();
 	dp_subif = dp_subif_lookup_safe(&dp_subif_list[idx], netif, subif_data);
 	if (!dp_subif) {
-		DP_DEBUG(DP_DBG_FLAG_DBG, "Failed dp_subif_lookup: %s\n",
-			 netif ? netif->name : "NULL");
+		pr_err("Failed dp_subif_lookup: %s\n",
+		       netif ? netif->name : "NULL");
 		rcu_read_unlock_bh();
 		return res;
 	}
@@ -1772,8 +1699,7 @@ int32_t dp_get_netif_subifid(struct net_device *netif, struct sk_buff *skb,
 		res = subifid_fn_t(netif, skb, subif_data, dst_mac, subif,
 				   flags);
 		if (res != 0)
-			DP_DEBUG(DP_DBG_FLAG_DBG,
-				 "get_netif_subifid callback function fail\n");
+			pr_err("get_netif_subifid callback function failed\n");
 	} else {
 		res = DP_SUCCESS;
 	}
@@ -1781,166 +1707,189 @@ int32_t dp_get_netif_subifid(struct net_device *netif, struct sk_buff *skb,
 }
 EXPORT_SYMBOL(dp_get_netif_subifid);
 
-bool dp_is_pmapper_check(struct net_device *dev)
-{
-	dp_subif_t subif = { 0 };
-	int ret;
-
-	ret = dp_get_netif_subifid(dev, NULL, NULL, NULL, &subif, 0);
-	if (ret != DP_SUCCESS) {
-		netdev_err(dev, "can not get subif\n");
-		return false;
-	}
-
-	if (subif.flag_pmapper)
-		return true;
-
-	return false;
-}
-EXPORT_SYMBOL(dp_is_pmapper_check);
-
 /*Note:
- * get subif according to netif.
- * Use subif->port_id passed by caller to get port_info
+ * try to get subif according to netif, skb,vcc,dst_mac.
+ * For DLS nas interface, must provide valid subif_data, otherwise set to NULL.
+ * Note: subif_data is mainly used for DSL WAN mode, esp ATM.
+ * If subif->port_id valid, take it, otherwise search all to get the port_id
  */
-int32_t dp_get_subifid_for_update(int inst, struct net_device *netif,
+int32_t dp_get_netif_subifid_priv(struct net_device *netif,
+				  struct sk_buff *skb, void *subif_data,
+				  u8 dst_mac[DP_MAX_ETH_ALEN],
 				  dp_subif_t *subif, u32 flags)
 {
-	int res = DP_FAILURE;
-	int i;
-	int port_id;
+	int res = -1;
+	int i, k;
+	int port_id = -1;
+	u16 bport = 0;
+	int inst, start, end;
+	u8 match = 0;
 	u8 num = 0;
 	u16 *subifs = NULL;
 	u32 *subif_flag = NULL;
 	struct logic_dev *tmp = NULL;
-	struct pmac_port_info *p_info;
+	u16 gpid = 0;
 
-	port_id = subif->port_id;
-	if (port_id < 0) {
-		DP_DEBUG(DP_DBG_FLAG_DBG,
-			 "%s failed: %s\n", __func__,
-			 netif ? netif->name : "NULL");
-		res = DP_ERR_SUBIF_NOT_FOUND;
-		goto EXIT;
+	subifs = devm_kzalloc(&g_dp_dev->dev,
+			      sizeof(*subifs) * DP_MAX_CTP_PER_DEV,
+			      GFP_ATOMIC);
+	if (!subifs)
+		return res;
+	subif_flag = devm_kzalloc(&g_dp_dev->dev,
+				  sizeof(*subif_flag) * DP_MAX_CTP_PER_DEV,
+				  GFP_ATOMIC);
+	if (!subif_flag) {
+		devm_kfree(&g_dp_dev->dev, subifs);
+		return res;
 	}
-
-	p_info = get_dp_port_info(inst, port_id);
-	if (p_info->status != PORT_SUBIF_REGISTERED)
-		goto EXIT;
-
-	/* For DSL ATM case netif will be NULL with valid port id */
-	if ((!netif) && (!is_dsl(p_info))) {
+	if (!netif && !subif_data) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
-			 "%s failed: netif null\n", __func__);
-		return DP_ERR_NULL_DATA;
+			 "%s failed: netif=%px subif_data=%px\n", __func__,
+			 netif, subif_data);
+		goto EXIT;
 	}
 	if (!subif) {
 		DP_DEBUG(DP_DBG_FLAG_REG,
-			 "%s failed:subif is NULL\n", __func__);
-		return DP_ERR_NULL_DATA;
-	}
-
-	subifs = kzalloc(sizeof(*subifs) * DP_MAX_CTP_PER_DEV,
-			 GFP_ATOMIC);
-	if (!subifs)
-		return DP_ERR_MEM;
-
-	subif_flag = kzalloc(sizeof(*subif_flag) * DP_MAX_CTP_PER_DEV,
-			     GFP_ATOMIC);
-	if (!subif_flag) {
-		res = DP_ERR_MEM;
+			 "%s failed:subif=%px\n", __func__, subif);
 		goto EXIT;
 	}
-
+	if (!netif && subif_data)
+		inst = 0;
+	else
+		inst = dp_get_inst_via_dev(netif, NULL, 0);
+	start = 0;
+	end = dp_port_prop[inst].info.cap.max_num_dp_ports;
+#ifdef DP_FAST_SEARCH /* Don't enable since need to be back-compatible */
+	if (subif->port_id < MAX_DP_PORTS && subif->port_id > 0) {
+		start = subif->port_id;
+		end = start + 1;
+	}
+#endif
 	subif->flag_pmapper = 0;
+	for (k = start; k < end; k++) {
+		struct pmac_port_info *port = get_dp_port_info(inst, k);
 
-	/*search sub-interfaces/VAP */
-	for (i = 0; i < p_info->subif_max; i++) {
-		struct dp_subif_info *sif = get_dp_port_subif(p_info, i);
-
-		/* FOR DSL ATM case when netif is NULL, no need subif info */
-		if (is_dsl(p_info) && (!netif))
-			break;
-
-		if (!sif->flags)
+		if (port->status != PORT_SUBIF_REGISTERED)
 			continue;
 
-#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
-		if (sif->ctp_dev == netif) { /*for PON pmapper case*/
-			if (num > 0) {
-				pr_err("Multiple same ctp_dev exist\n");
-				goto EXIT;
-			}
-			subifs[num] = sif->subif;
-			subif_flag[num] = sif->subif_flag;
-			subif->flag_bp = 0;
-			memcpy(&subif->subif_common, &sif->subif_common,
-			       sizeof(struct dp_subif_common));
-			res = DP_SUCCESS;
-			num++;
+		/*Workaround for VRX318 */
+		if (subif_data && is_dsl(port)) {
+			/*VRX318 should overwritten them later if necessary */
+			port_id = k;
 			break;
 		}
-#endif
-		if (sif->netif == netif) {
-			subif->flag_bp = 1;
-			if (num >= DP_MAX_CTP_PER_DEV) {
-				pr_err("%s: Why CTP over %d\n",
-				       netif->name,
-				       DP_MAX_CTP_PER_DEV);
-				goto EXIT;
-			}
-			/* some dev may have multiple
-			 * subif,like pon
-			 */
-			subifs[num] = sif->subif;
-			memcpy(&subif->subif_common, &sif->subif_common,
-			       sizeof(struct dp_subif_common));
-			subif_flag[num] = sif->subif_flag;
-			if (sif->ctp_dev)
-				subif->flag_pmapper = 1;
-			if (num && subif->bport != sif->bp) {
-				pr_err("%s:Why many bp:%d %d\n",
-				       netif->name, sif->bp,
-				       subif->bport);
-				goto EXIT;
-			}
-			res = DP_SUCCESS;
-			num++;
-		}
-		/*continue search non-explicate logical device */
-		list_for_each_entry (tmp, &sif->logic_dev, list) {
-			if (tmp->dev == netif) {
-				memcpy(&subif->subif_common,
-				       &sif->subif_common,
-				       sizeof(struct dp_subif_common));
-				subif->subif_num = 1;
-				subif->inst = inst;
-				subif->subif_list[0] = tmp->ctp;
-				subif->bport = tmp->bp;
-				subif->port_id = port_id;
+
+		/*search sub-interfaces/VAP */
+		for (i = 0; i < port->subif_max; i++) {
+			struct dp_subif_info *sif = get_dp_port_subif(port, i);
+
+			if (!sif->flags)
+				continue;
+			if (sif->ctp_dev == netif) { /*for PON pmapper case*/
+				match = 1;
+				port_id = k;
+				if (num > 0) {
+					pr_err("Multiple same ctp_dev exist\n");
+					goto EXIT;
+				}
+				subifs[num] = sif->subif;
 				subif_flag[num] = sif->subif_flag;
-				res = DP_SUCCESS;
-				/*note: logical device no callback */
-				goto EXIT;
+				subif->data_flag = sif->data_flag_ops;
+				bport = sif->bp;
+				subif->flag_bp = 0;
+				gpid = sif->gpid;
+				subif->num_q = sif->num_qid;
+				memcpy(subif->def_qlist, sif->qid_list,
+				       sizeof(sif->qid_list));
+				num++;
+				break;
+			}
+
+			if (sif->netif == netif) {
+				if (subif->port_id > 0 && subif->port_id != k) {
+					DP_DEBUG(DP_DBG_FLAG_REG,
+						 "%s %d not match expect %d\n",
+						 __func__, subif->port_id, k);
+				} else {
+					match = 1;
+					subif->flag_bp = 1;
+					port_id = k;
+					if (num >= DP_MAX_CTP_PER_DEV) {
+						pr_err("%s: Why CTP over %d\n",
+						       netif ? netif->name : "",
+						       DP_MAX_CTP_PER_DEV);
+						goto EXIT;
+					}
+					/* some dev may have multiple
+					 * subif,like pon
+					 */
+					subifs[num] = sif->subif;
+					gpid = sif->gpid;
+					subif->num_q = sif->num_qid;
+					memcpy(subif->def_qlist, sif->qid_list,
+					       sizeof(sif->qid_list));
+					subif_flag[num] = sif->subif_flag;
+					subif->data_flag = sif->data_flag_ops;
+					if (sif->ctp_dev)
+						subif->flag_pmapper = 1;
+					bport = sif->bp;
+					if (num && bport != sif->bp) {
+						pr_err("%s:Why many bp:%d %d\n",
+						       netif ? netif->name : "",
+						       sif->bp, bport);
+						goto EXIT;
+					}
+					num++;
+				}
+			}
+			/*continue search non-explicate logical device */
+			list_for_each_entry (tmp, &sif->logic_dev, list) {
+				if (tmp->dev == netif) {
+					subif->subif_num = 1;
+					subif->subif_list[0] = tmp->ctp;
+					subif->inst = inst;
+					subif->port_id = k;
+					subif->bport = tmp->bp;
+					subif->gpid = sif->gpid;
+					subif->num_q = sif->num_qid;
+					subif->data_flag = sif->data_flag_ops;
+					memcpy(subif->def_qlist, sif->qid_list,
+					       sizeof(sif->qid_list));
+					res = 0;
+					/*note: logical device no callback */
+					goto EXIT;
+				}
 			}
 		}
+		if (match)
+			break;
 	}
 
-	if (flags & DP_F_DEREGISTER)
-		goto EXIT;
+	if (port_id < 0) {
+		if (subif_data)
+			DP_DEBUG(DP_DBG_FLAG_DBG,
+				 "%s failed with subif_data %px\n", __func__,
+				 subif_data);
+		else /*netif must should be valid */
+			DP_DEBUG(DP_DBG_FLAG_DBG,
+				 "%s failed: %s\n", __func__, netif->name);
 
+		goto EXIT;
+	}
 	subif->inst = inst;
-	memcpy(&subif->subif_port_cmn, &p_info->subif_port_cmn,
-	       sizeof(struct dp_subif_port_common));
+	subif->port_id = port_id;
+	subif->bport = bport;
+	subif->gpid = gpid;
+	subif->alloc_flag = get_dp_port_info(inst, port_id)->alloc_flags;
 	subif->subif_num = num;
 	for (i = 0; i < num; i++) {
 		subif->subif_list[i] = subifs[i];
 		subif->subif_flag[i] = subif_flag[i];
 	}
-	res = DP_SUCCESS;
+	res = 0;
 EXIT:
-	kfree(subifs);
-	kfree(subif_flag);
+	devm_kfree(&g_dp_dev->dev, subifs);
+	devm_kfree(&g_dp_dev->dev, subif_flag);
 	return res;
 }
 
@@ -1962,9 +1911,11 @@ static int dp_build_cqm_data(int inst, u32 port_id,
 	/* For PRX300 No: of Tx Ring is 1 */
 	cbm_data->num_tx_ring = data->num_tx_ring;
 
-	/* Pass TX ring info to CQM */
-	for (i = 0; i < data->num_tx_ring; i++)
-		cbm_data->tx_ring[i] = &data->tx_ring[i];
+	/* TX Ring */
+	for (i = 0; i < data->num_tx_ring; i++) {
+		memcpy(&cbm_data->tx_ring[i], &data->tx_ring[i],
+		       sizeof(struct dp_tx_ring));
+	}
 
 	cbm_data->deq_port = port->deq_port_base;
 
@@ -1972,23 +1923,102 @@ static int dp_build_cqm_data(int inst, u32 port_id,
 	/* For PRX300 No: of Rx Ring is 1 */
 	cbm_data->num_rx_ring = data->num_rx_ring;
 
-	/* Pass RX ring info to CQM */
-	for (i = 0; i < data->num_rx_ring; i++)
-		cbm_data->rx_ring[i] = &data->rx_ring[i];
+	/* RX ring */
+	for (i = 0; i < data->num_rx_ring; i++) {
+		memcpy(&cbm_data->rx_ring[i], &data->rx_ring[i],
+		       sizeof(struct dp_rx_ring));
+	}
 
 	cbm_data->num_qid = data->num_resv_q;
 	cbm_data->qid_base = data->qos_resv_q_base;
-	cbm_data->alloc_flags = port->alloc_flags;
-	cbm_data->bm_policy_res_id = data->bm_policy_res_id;
-	cbm_data->opt_param = data->opt_param;
 
 	return 0;
 }
 
 static int dp_register_dc(int inst, u32 port_id,
+			  struct cbm_dp_alloc_complete_data *cbm_data,
 			  struct dp_dev_data *data, u32 flags)
 {
-	return DP_SUCCESS;
+	struct pmac_port_info *port = get_dp_port_info(inst, port_id);
+#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
+	struct umt_port_res *res;
+	struct umt_ops *ops = dp_get_umt_ops(inst);
+#endif
+	int i, ret = DP_SUCCESS;
+
+	/* Fill in the output data to the the DCDP driver for the RX rings
+	 * and Save Info for debugging
+	 */
+	for (i = 0; i < data->num_rx_ring; i++) {
+		memcpy(&data->rx_ring[i], &cbm_data->rx_ring[i],
+		       sizeof(struct dp_rx_ring));
+		memcpy(&port->rx_ring[i], &cbm_data->rx_ring[i],
+		       sizeof(struct dp_rx_ring));
+	}
+
+	for (i = 0; i < data->num_tx_ring; i++) {
+		memcpy(&data->tx_ring[i], &cbm_data->tx_ring[i],
+		       sizeof(struct dp_tx_ring));
+		memcpy(&port->tx_ring[i], &cbm_data->tx_ring[i],
+		       sizeof(struct dp_tx_ring));
+	}
+
+	/* Save info for debugging */
+	port->num_rx_ring = data->num_rx_ring;
+	port->num_tx_ring = data->num_tx_ring;
+
+	/* UMT Interface is not supported for old products */
+#if !IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
+	res = &data->umt->res;
+	/* For PRX300, RXOUT is to DMA Channel,
+	 * For LGM, RXOUT is to CQEM Deq port
+	 */
+	res->rx_src = UMT_RX_SRC_DMA;
+	res->dma_id = data->rx_ring[0].out_dma_ch_to_gswip;
+	res->dma_ch_num = data->rx_ring[0].num_out_tx_dma_ch;
+	res->cqm_dq_pid = port->deq_port_base;
+
+	if (!ops) {
+		pr_err("No UMT driver registered\n");
+		return -ENODEV;
+	}
+
+	ret = ops->umt_request(ops->umt_dev, data->umt);
+	memcpy(&port->umt, data->umt, sizeof(struct dp_umt_port));
+	return ret;
+#endif
+	return ret;
+}
+
+/* return DP_SUCCESS -- found
+ * return DP_FAILURE -- not found
+ */
+int dp_get_port_subitf_via_dev_private(struct net_device *dev,
+				       dp_subif_t *subif)
+{
+	int i, j;
+	int inst;
+
+	inst = dp_get_inst_via_dev(dev, NULL, 0);
+	for (i = 0; i < get_dp_prop_info(inst)->cap.max_num_dp_ports; i++) {
+		struct pmac_port_info *port = get_dp_port_info(inst, i);
+
+		for (j = 0; j < port->subif_max; j++) {
+			struct dp_subif_info *sif = get_dp_port_subif(port, j);
+
+			if (!sif->flags)
+				continue;
+			if (sif->netif != dev)
+				continue;
+			subif->port_id = i;
+			subif->subif = SET_VAP(j, port->vap_offset,
+					       port->vap_mask);
+			subif->inst = inst;
+			subif->bport = sif->bp;
+			return DP_SUCCESS;
+		}
+	}
+	return DP_FAILURE;
 }
 
 int dp_get_port_subitf_via_dev(struct net_device *dev, dp_subif_t *subif)
@@ -2000,7 +2030,9 @@ int dp_get_port_subitf_via_dev(struct net_device *dev, dp_subif_t *subif)
 		return DP_FAILURE;
 	}
 
-	res = dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0);
+	DP_LIB_LOCK(&dp_lock);
+	res = dp_get_port_subitf_via_dev_private(dev, subif);
+	DP_LIB_UNLOCK(&dp_lock);
 	return res;
 }
 EXPORT_SYMBOL(dp_get_port_subitf_via_dev);
@@ -2068,13 +2100,14 @@ int32_t dp_check_if_netif_fastpath_fn(struct net_device *netif,
 	DP_LIB_LOCK(&dp_lock);
 	if (unlikely(dp_late_init() <= 0)) {
 		pr_err("%s fail: dp not ready\n", __func__);
-		return DP_FAILURE;
+		res = DP_FAILURE;
+		goto EXIT;
 	}
 	if (subif) {
 		tmp_subif = *subif;
 		tmp_subif.inst = 0;
 	} else if (netif) {
-		dp_get_netif_subifid(netif, NULL, NULL, NULL, &tmp_subif, 0);
+		dp_get_port_subitf_via_dev_private(netif, &tmp_subif);
 	} else if (ifname) {
 		dp_get_port_subitf_via_ifname_private(ifname, &tmp_subif);
 	}
@@ -2324,7 +2357,7 @@ int dp_set_pmapper(struct net_device *dev, struct dp_pmapper *mapper, u32 flag)
 	dp_subif_t subif = { 0 };
 	struct dp_pmapper *map = NULL;
 	int res = DP_FAILURE;
-	struct bp_pmapper *bp_info;
+	struct bp_pmapper_dev *bp_info;
 	struct inst_info *dp_info;
 
 	if (!dev || !mapper) {
@@ -2366,19 +2399,15 @@ int dp_set_pmapper(struct net_device *dev, struct dp_pmapper *mapper, u32 flag)
 	if (!map)
 		return DP_FAILURE;
 	memcpy(map, mapper, sizeof(*map));
-
-	switch (mapper->mode) {
-	case DP_PMAP_PCP:
-	case DP_PMAP_DSCP:
+	if (mapper->mode == DP_PMAP_PCP || mapper->mode == DP_PMAP_DSCP) {
 		map->mode = GSW_PMAPPER_MAPPING_PCP;
-		break;
-	case DP_PMAP_DSCP_ONLY:
+	} else if (mapper->mode == DP_PMAP_DSCP_ONLY) {
 		map->mode = GSW_PMAPPER_MAPPING_DSCP;
-		break;
-	default:
+	} else {
 		pr_err("Unknown mapper mode: %d\n", map->mode);
 		goto EXIT;
 	}
+
 	/* workaround in case caller forget to set to default ctp */
 	if (mapper->mode == DP_PMAP_PCP)
 		for (i = 0; i < DP_PMAP_DSCP_NUM; i++)
@@ -2472,7 +2501,7 @@ int32_t dp_rx(struct sk_buff *skb, u32 flags)
 	int inst = 0;
 	struct inst_info *dp_info = get_dp_prop_info(inst);
 
-	if (unlikely(dp_late_init() <= 0)) {
+	if (unlikely(dp_init_ok != 1)) {
 		while (skb) {
 			next = skb->next;
 			skb->next = 0;
@@ -2497,7 +2526,7 @@ int dp_lan_wan_bridging(int port_id, struct sk_buff *skb)
 	dp_subif_t subif;
 	struct net_device *dev;
 	static int lan_port = 4;
-	int inst = 0, ret = DP_SUCCESS;
+	int inst = 0;
 	struct dp_subif_info *sif;
 
 	if (!skb)
@@ -2531,8 +2560,8 @@ int dp_lan_wan_bridging(int port_id, struct sk_buff *skb)
 	((struct dma_tx_desc_0 *)&skb->DW0)->field.dest_sub_if_id =
 		subif.subif;
 
-	ret = dp_xmit(dev, &subif, skb, skb->len, 0);
-	return ret;
+	dp_xmit(dev, &subif, skb, skb->len, 0);
+	return DP_SUCCESS;
 }
 
 void set_chksum(struct pmac_tx_hdr *pmac, u32 tcp_type,
@@ -2547,110 +2576,12 @@ void set_chksum(struct pmac_tx_hdr *pmac, u32 tcp_type,
 int32_t dp_xmit(struct net_device *rx_if, dp_subif_t *rx_subif,
 		struct sk_buff *skb, int32_t len, u32 flags)
 {
+	s32 res;
 	int inst = 0;
-	struct dp_tx_common_ex ex = {
-		.cmn = {
-			.inst = 0,
-			.flags = flags,
-			.subif = rx_subif->subif,
-			.tx_portid = rx_subif->port_id,
-		},
-	};
-	struct pmac_port_info *port;
-	u32 vap;
-	struct inst_info *dp_info = get_dp_prop_info(inst);
-	enum DP_TX_FN_RET ret = DP_TX_FN_DROPPED;
 
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
-	ex.dev = rx_if;
-	ex.rx_subif = rx_subif;
-	ret = dp_info->dp_tx(skb, &ex.cmn);
+	res = dp_port_prop[inst].info.dp_tx(rx_if, rx_subif, skb, len, flags);
 
-	return ret ? DP_FAILURE : DP_SUCCESS;
-#endif
-
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_EXTRA_DEBUG)
-	if (unlikely(!dp_init_ok)) {
-		printk_ratelimited("%s failed for dp no init yet\n", __func__);
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-
-	if (unlikely(!rx_subif)) {
-		printk_ratelimited("%s failed for rx_subif null\n", __func__);
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-
-	if (unlikely(!skb)) {
-		printk_ratelimited("%s skb NULL\n", __func__);
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-
-	if (unlikely(in_irq())) {
-		printk_ratelimited("%s not allowed in interrupt context\n",
-				   __func__);
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-#endif
-
-	if (unlikely(rx_subif->port_id >=
-		     dp_info->cap.max_num_dp_ports)) {
-		printk_ratelimited("rx_subif->port_id >= max_ports");
-		UP_STATS(get_dp_port_info(0, 0)->tx_err_drop);
-		MIB_G_STATS_INC(tx_drop);
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_MPE_FASTHOOK_TEST)
-	if (unlikely(ltq_mpe_fasthook_tx_fn))
-		ltq_mpe_fasthook_tx_fn(skb, 0, NULL);
-#endif
-
-	port = get_dp_port_info(inst, rx_subif->port_id);
-	if (unlikely(!rx_if && !is_dsl(port))) {
-		printk_ratelimited("null dev but not DSL\n");
-		dev_kfree_skb_any(skb);
-		goto exit;
-	}
-
-	ex.dev = rx_if;
-	ex.rx_subif = rx_subif;
-	ex.port = port;
-	vap = GET_VAP(ex.cmn.subif, port->vap_offset, port->vap_mask);
-	ex.sif = get_dp_port_subif(port, vap);
-	ex.mib = get_dp_port_subif_mib(ex.sif);
-	ex.cmn.alloc_flags = port->alloc_flags;
-	ret = dp_info->dp_tx(skb, &ex.cmn);
-	if (likely(ret == DP_TX_FN_CONSUMED)) {
-		MIB_G_STATS_INC(tx_pkts);
-	} else if (ret != DP_TX_FN_BUSY) {
-		if (ret == DP_TX_FN_CONTINUE)
-			ret = DP_TX_FN_DROPPED;
-
-		UP_STATS(ex.mib->tx_pkt_dropped);
-		MIB_G_STATS_INC(tx_drop);
-
-		/* In LGM Fail case DPM free skb, Success case CQM Free
-		 * In PRX Fail and Success case CQM free
-		 */
-		if (is_soc_lgm(ex.cmn.inst))
-			dev_kfree_skb_any(skb);
-	}
-
-	if (flags & DP_TX_NEWRET)
-		return ret;
-
-	if (ret == DP_TX_FN_BUSY) {
-		UP_STATS(ex.mib->tx_pkt_dropped);
-		MIB_G_STATS_INC(tx_drop);
-		dev_kfree_skb_any(skb);
-	}
-exit:
-	return ret ? DP_FAILURE : DP_SUCCESS;
+	return res;
 }
 EXPORT_SYMBOL(dp_xmit);
 
@@ -2677,7 +2608,9 @@ int dp_get_cap(struct dp_cap *cap, int flag)
 		return DP_FAILURE;
 	}
 
-	if (!cap || is_invalid_inst(cap->inst))
+	if (!cap)
+		return DP_FAILURE;
+	if (is_invalid_inst(cap->inst))
 		return DP_FAILURE;
 	if (!hw_cap_list[cap->inst].valid)
 		return DP_FAILURE;
@@ -2722,13 +2655,51 @@ int dp_rx_enable(struct net_device *netif, char *ifname, u32 flags)
 }
 EXPORT_SYMBOL(dp_rx_enable);
 
+int dp_vlan_set(struct dp_tc_vlan *vlan, int flags)
+{
+	dp_subif_t subif = { 0 };
+	struct dp_tc_vlan_info info = { 0 };
+	struct pmac_port_info *port_info;
+
+	if (dp_get_netif_subifid(vlan->dev, NULL, NULL, NULL, &subif, 0))
+		return DP_FAILURE;
+	port_info = get_dp_port_info(subif.inst, subif.port_id);
+	info.subix = GET_VAP(subif.subif, port_info->vap_offset,
+			     port_info->vap_mask);
+	info.bp = subif.bport;
+	info.dp_port = subif.port_id;
+	info.inst = subif.inst;
+
+	if (vlan->def_apply == DP_VLAN_APPLY_CTP && subif.flag_pmapper == 1) {
+		pr_err("cannot apply VLAN rule for pmapper device\n");
+		return DP_FAILURE;
+	} else if (vlan->def_apply == DP_VLAN_APPLY_CTP) {
+		info.dev_type = 0;
+	} else {
+		info.dev_type |= subif.flag_bp;
+	}
+	switch (vlan->mcast_flag) {
+	case DP_MULTICAST_SESSION:
+		info.dev_type |= BIT(1);
+		break;
+	case DP_NON_MULTICAST_SESSION:
+		info.dev_type |= BIT(2);
+		break;
+	}
+	DP_DEBUG(DP_DBG_FLAG_PAE, "dev_type:0x%x\n", info.dev_type);
+	if (DP_CB(subif.inst, dp_tc_vlan_set))
+		return DP_CB(subif.inst, dp_tc_vlan_set)(dp_port_prop[subif.inst].ops[0],
+							 vlan, &info, flags);
+	return DP_FAILURE;
+}
+EXPORT_SYMBOL(dp_vlan_set);
+
 int dp_set_bp_attr(struct dp_bp_attr *conf, u32 flag)
 {
 	struct pmac_port_info *port_info;
 	dp_subif_t subif = { 0 };
 	int ret = DP_SUCCESS;
 	struct inst_info *dp_info;
-	int vap;
 
 	if (unlikely(dp_late_init() <= 0)) {
 		pr_err("%s failed: datapath not initialized yet\n", __func__);
@@ -2743,15 +2714,14 @@ int dp_set_bp_attr(struct dp_bp_attr *conf, u32 flag)
 
 	DP_LIB_LOCK(&dp_lock);
 
-	if (dp_get_netif_subifid(conf->dev, NULL, NULL, NULL, &subif, 0)) {
+	if (dp_get_netif_subifid_priv(conf->dev, NULL, NULL, NULL, &subif, 0)) {
 		DP_LIB_UNLOCK(&dp_lock);
 		return DP_FAILURE;
 	}
 
 	port_info = get_dp_port_info(conf->inst, subif.port_id);
-	vap = GET_VAP(subif.subif, port_info->vap_offset,
-		      port_info->vap_mask);
-	get_dp_port_subif(port_info, vap)->cpu_port_en = conf->en;
+	port_info->subif_info->cpu_port_en = conf->en;
+
 	DP_LIB_UNLOCK(&dp_lock);
 
 	dp_info = get_dp_prop_info(subif.inst);
@@ -2766,58 +2736,18 @@ int dp_set_bp_attr(struct dp_bp_attr *conf, u32 flag)
 }
 EXPORT_SYMBOL(dp_set_bp_attr);
 
-int dp_lookup_mode_cfg(int inst, u32 lu_mode, struct dp_q_map *map,
-		       u32 flag)
-{
-	cbm_queue_map_entry_t entry = { 0 };
-	int ret = DP_SUCCESS;
-	struct pmac_port_info *port_info;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	if (is_invalid_port(map->dp_port))
-		return DP_FAILURE;
-
-	port_info = get_dp_port_info(inst, map->dp_port);
-	if (!port_info)
-		return DP_FAILURE;
-
-	DP_LIB_LOCK(&dp_lock);
-	entry.ep = map->dp_port;
-	if (!is_soc_lgm(inst)) {
-		entry.mpe1 = map->mpe1;
-		entry.mpe2 = map->mpe2;
-	}
-	if (flag & DP_CQM_LU_MODE_GET) {
-		ret = cqm_mode_table_get(inst, &lu_mode, &entry, 0);
-	} else {
-		ret = cqm_mode_table_set(inst, &entry, lu_mode,
-					 CBM_QUEUE_MAP_F_MPE1_DONTCARE |
-						 CBM_QUEUE_MAP_F_MPE2_DONTCARE);
-
-		port_info->cqe_lu_mode = lu_mode;
-	}
-	DP_LIB_UNLOCK(&dp_lock);
-
-	return ret;
-}
-EXPORT_SYMBOL(dp_lookup_mode_cfg);
-
 /*Return the table entry index based on dev:
  *success: >=0
  *fail: DP_FAILURE
  */
-int bp_pmapper_get(int inst, struct net_device *dev)
+int bp_pmapper_dev_get(int inst, struct net_device *dev)
 {
 	int i;
-	struct bp_pmapper *bp_info;
+	struct bp_pmapper_dev *bp_info;
 
 	if (!dev)
 		return -1;
-	for (i = 0; i < ARRAY_SIZE(dp_bp_tbl[inst]); i++) {
+	for (i = 0; i < ARRAY_SIZE(dp_bp_dev_tbl[inst]); i++) {
 		bp_info = get_dp_bp_info(inst, i);
 		if (!bp_info->flag)
 			continue;
@@ -2832,231 +2762,50 @@ int bp_pmapper_get(int inst, struct net_device *dev)
 /* ethtool statistics support */
 void dp_net_dev_get_ss_stat_strings(struct net_device *dev, u8 *data)
 {
-	/* This is for the Mib counter wraparound module */
-	if (dp_get_dev_ss_stat_strings_fn) {
-		DP_DEBUG(DP_DBG_FLAG_MIB,
-			 "MIB call dp_get_dev_ss_stat_strings_fn callback\n");
-		dp_get_dev_ss_stat_strings_fn(dev, data);
-	}
+	dp_subif_t subif = { 0 };
+	struct inst_info *pinfo = &dp_port_prop[subif.inst].info;
 
-	return;
+	if (!pinfo->dp_net_dev_get_ss_stat_strings)
+		return;
+
+	pinfo->dp_net_dev_get_ss_stat_strings(dev, data);
 }
 EXPORT_SYMBOL(dp_net_dev_get_ss_stat_strings);
 
 int dp_net_dev_get_ss_stat_strings_count(struct net_device *dev)
 {
-	/* This is for the Mib counter wraparound module */
-	if (dp_get_dev_stat_strings_count_fn) {
-		DP_DEBUG(DP_DBG_FLAG_MIB,
-			 "MIB call dp_get_dev_stat_strings_count_fn callback\n");
-		return dp_get_dev_stat_strings_count_fn(dev);
-	}
+	dp_subif_t subif = { 0 };
+	struct inst_info *pinfo = &dp_port_prop[subif.inst].info;
 
-	return 0;
+	if (!pinfo->dp_net_dev_get_ss_stat_strings_count)
+		return -EOPNOTSUPP;
+
+	return pinfo->dp_net_dev_get_ss_stat_strings_count(dev);
 }
 EXPORT_SYMBOL(dp_net_dev_get_ss_stat_strings_count);
 
 void dp_net_dev_get_ethtool_stats(struct net_device *dev,
 				  struct ethtool_stats *stats, u64 *data)
 {
-	/* This is for the Mib counter wraparound module */
-	if (dp_dev_get_ethtool_stats_fn) {
-		DP_DEBUG(DP_DBG_FLAG_MIB,
-			 "MIB call dp_dev_get_ethtool_stats_fn callback\n");
-		return dp_dev_get_ethtool_stats_fn(dev, stats, data);
-	}
+	dp_subif_t subif = { 0 };
+	struct inst_info *pinfo = &dp_port_prop[subif.inst].info;
 
-	return;
+	/* This is for the Mib counter wraparound module */
+	if (dp_dev_get_ethtool_stats_fn)
+		return dp_dev_get_ethtool_stats_fn(dev, stats, data);
+
+	if (!pinfo->dp_net_dev_get_ethtool_stats)
+		return;
+
+	pinfo->dp_net_dev_get_ethtool_stats(dev, stats, data);
 }
 EXPORT_SYMBOL(dp_net_dev_get_ethtool_stats);
-
-int dp_spl_conn(int inst, struct dp_spl_cfg *conn)
-{
-	struct inst_info *dp_info = get_dp_prop_info(inst);
-
-	if (is_invalid_inst(inst))
-		return DP_FAILURE;
-
-	if (!dp_late_init())
-		return DP_FAILURE;
-
-	if (!dp_info->dp_spl_conn)
-		return DP_FAILURE;
-
-	return dp_info->dp_spl_conn(inst, conn);
-}
-EXPORT_SYMBOL(dp_spl_conn);
-
-int dp_spl_conn_get(int inst, enum DP_SPL_TYPE type,
-		    struct dp_spl_cfg *conns, u8 cnt)
-{
-	struct inst_info *dp_info;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	if (is_invalid_inst(inst))
-		return DP_FAILURE;
-
-	if (!cnt || !conns) {
-		pr_err("Wrong parameter\n");
-		return DP_FAILURE;
-	}
-
-	dp_info = get_dp_prop_info(inst);
-
-	if (!dp_info->dp_spl_conn_get)
-		return DP_FAILURE;
-
-	return dp_info->dp_spl_conn_get(inst, type, conns, cnt);
-}
-EXPORT_SYMBOL(dp_spl_conn_get);
-
-int dp_get_io_port_info(struct dp_io_port_info *info, u32 flag)
-{
-	struct dp_dpdk_io_per_core *core_info;
-	struct pmac_port_info *port_info;
-	struct dp_subif_info *subif_info;
-	int i, j, k = 0, vap;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	if (!info || is_invalid_inst(info->inst))
-		return DP_FAILURE;
-
-	DP_LIB_LOCK(&dp_lock);
-
-	port_info = get_dp_port_info(info->inst, PMAC_CPU_ID);
-
-	memset(info, 0, sizeof(*info));
-	for (i = 0; i < DP_MAX_CORE; i++) {
-		vap = 2 * i;
-		subif_info = get_dp_port_subif(port_info, vap);
-		if (!subif_info || subif_info->type != DP_DATA_PORT_DPDK)
-			continue;
-
-		core_info = &info->info.info.info[k++];
-		core_info->core_id = i;
-		info->info.info.num++;
-		core_info->num_policy = subif_info->tx_policy_num;
-		core_info->policy_base = subif_info->tx_policy_base;
-		core_info->num_tx_push = subif_info->tx_pkt_credit;
-		core_info->num_igp = 2;
-		core_info->num_egp = 1;
-		core_info->egp_id[0] = subif_info->cqm_deq_port[0];
-		core_info->num_subif = 1;
-		core_info->f_igp_qos[0] = 1;
-		core_info->f_igp_qos[1] = 0;
-
-		for (j = 0; j < 2; j++) {
-			core_info->subif[j] = subif_info->subif + j;
-			core_info->gpid[j] = subif_info->gpid + j;
-			core_info->igp_id[j] = subif_info->igp_id + j;
-		}
-	}
-
-	DP_LIB_UNLOCK(&dp_lock);
-
-	return 0;
-}
-EXPORT_SYMBOL(dp_get_io_port_info);
-
-int dp_set_datapath_io_port(struct dp_port_conf *conf, u32 flag)
-{
-	struct pmac_port_info *port_info;
-	struct dp_subif_info *subif_info;
-	struct inst_info *info = NULL;
-	int i, dpid, max_subif;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	if (!conf || is_invalid_inst(conf->inst))
-		return DP_FAILURE;
-
-	dpid = conf->info.info.dpid;
-
-	if (is_invalid_port(dpid))
-		return DP_FAILURE;
-
-	info = get_dp_prop_info(conf->inst);
-	max_subif = info->cap.max_num_subif_per_port;
-
-	DP_LIB_LOCK(&dp_lock);
-
-	port_info = get_dp_port_info(conf->inst, dpid);
-	if (!port_info) {
-		DP_LIB_UNLOCK(&dp_lock);
-		pr_err("Wrong dpid %d\n", dpid);
-		return DP_FAILURE;
-	}
-
-	if (port_info->type == conf->info.info.type) {
-		DP_LIB_UNLOCK(&dp_lock);
-		return 0;
-	}
-
-	for (i = 0; i < max_subif; i++) {
-		subif_info = &port_info->subif_info[i];
-		if (subif_info->flags) {
-			if (info->dp_set_io_port(conf->inst, dpid, i,
-						 conf->info.info.type)) {
-				DP_LIB_UNLOCK(&dp_lock);
-				return DP_FAILURE;
-			}
-			subif_info->type = conf->info.info.type;
-		}
-	}
-
-	port_info->type = conf->info.info.type;
-
-	DP_LIB_UNLOCK(&dp_lock);
-
-	return 0;
-}
-EXPORT_SYMBOL(dp_set_datapath_io_port);
-
-int dp_get_datapath_io_port(struct dp_port_conf *conf, u32 flag)
-{
-	struct pmac_port_info *port_info;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	if (!conf || is_invalid_inst(conf->inst))
-		return DP_FAILURE;
-
-	DP_LIB_LOCK(&dp_lock);
-
-	port_info = get_dp_port_info(conf->inst, conf->info.info.dpid);
-	if (!port_info) {
-		DP_LIB_UNLOCK(&dp_lock);
-		pr_err("Wrong dpid %d\n", conf->info.info.dpid);
-		return DP_FAILURE;
-	}
-
-	conf->info.info.type = port_info->type;
-
-	DP_LIB_UNLOCK(&dp_lock);
-
-	return 0;
-}
-EXPORT_SYMBOL(dp_get_datapath_io_port);
 
 int dp_register_event_cb(struct dp_event *info, u32 flag)
 {
 	int ret;
 
-	if (!info || is_invalid_inst(info->inst))
+	if (is_invalid_inst(info->inst))
 		return DP_FAILURE;
 
 	if (flag & DP_F_DEREGISTER)
@@ -3096,8 +2845,10 @@ int dp_free_buffer_by_policy(struct dp_buffer_info *info, u32 flag)
 }
 EXPORT_SYMBOL(dp_free_buffer_by_policy);
 
-int dp_pre_init(void)
+int dp_basic_proc(void)
 {
+	struct dentry *p_node;
+
 	/*mask to reset some field as SWAS required  all others try to keep */
 	memset(dp_port_prop, 0, sizeof(dp_port_prop));
 	memset(dp_port_info, 0, sizeof(dp_port_info));
@@ -3106,19 +2857,20 @@ int dp_pre_init(void)
 		pr_err("register DP platform device fail\n");
 		return -1;
 	}
-	dp_proc_install();
+	p_node = dp_proc_install();
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_LOOPETH)
+	dp_loop_eth_dev_init(p_node);
+#endif
 	dp_inst_init(0);
 	dp_subif_list_init();
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
 	dp_switchdev_init();
 #endif
-	if (dp_init_pce()) {
-		pr_err("%s: Datapath Init PCE Failed\n", __func__);
-		return -1;
-	}
-
-	if (dp_tx_ctx_init(0))
+	if (dp_tx_init(0))
 		return -ENOMEM;
+
+	dp_init_ok = 0;
+
 	return 0;
 }
 
@@ -3154,6 +2906,9 @@ void dp_cleanup_module(void)
 
 	if (dp_init_ok > 0) {
 		DP_LIB_LOCK(&dp_lock);
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_MIB)
+		dp_mib_exit();
+#endif
 		for (i = 0; i < dp_inst_num; i++) {
 			DP_CB(i, dp_platform_set)
 			(i, DP_PLATFORM_DE_INIT);
@@ -3161,7 +2916,9 @@ void dp_cleanup_module(void)
 			free_dp_port_subif_info(i);
 		}
 		dp_init_ok = 0;
-
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_LOOPETH)
+		dp_loop_eth_dev_exit();
+#endif
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_CPUFREQ)
 		dp_cpufreq_notify_exit();
 #endif
@@ -3174,139 +2931,24 @@ void dp_cleanup_module(void)
 /*!
  * @brief get network device's MTU
  * @param[in] dev: network device pointer
- * @param[out] mtu_size: return the maximum MTU can be supported
- *                       for this device based on current HW configuration
- * @return DP_SUCCESS on succeed and DP_FAILURE on failure
+ * @param[out] mtu_size: return the MTU value in the specified memory if valid.
+ * @Returns DP_SUCCESS on succeed and DP_FAILURE on failure
  */
+/* This API will be enhanced later based on netdevice */
 int dp_get_mtu_size(struct net_device *dev, u32 *mtu_size)
 {
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
-	dp_subif_t subif;
-	struct cbm_mtu mtu;
-	struct pmac_port_info *port;
-	struct dp_subif_info *sif;
-#endif
-
 	if (unlikely(dp_late_init() <= 0)) {
 		pr_err("%s failed: datapath not initialized yet\n", __func__);
 		return DP_FAILURE;
 	}
 
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP31)
-	if (unlikely(cbm_get_mtu_size(mtu_size)))
-		return DP_FAILURE;
-
-	*mtu_size -= ETH_HLEN;
-#endif
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
-	if (unlikely(dp_get_netif_subifid(dev, NULL, NULL, NULL, &subif, 0)))
-		return DP_FAILURE;
-
-	port = get_dp_port_info(subif.inst, subif.port_id);
-	sif = get_dp_port_subif(port, GET_VAP(subif.subif, port->vap_offset,
-					      port->vap_mask));
-
-	mtu.cbm_inst = dp_port_prop[subif.inst].cbm_inst;
-	mtu.dp_port = subif.port_id;
-	mtu.policy_map = cqm_get_policy_map(subif.inst, sif->tx_policy_base,
-					    sif->tx_policy_num,
-					    port->alloc_flags,
-					    TX_POLICYMAP);
-	mtu.alloc_flag = port->alloc_flags;
-	mtu.subif_flag = sif->flags;
-
-	if (unlikely(cbm_get_mtu_size(&mtu)))
-		return DP_FAILURE;
-	mtu.mtu -= ETH_HLEN;
-	if (is_stream_port(port->alloc_flags))
-		mtu.mtu -= sizeof(struct pmac_tx_hdr);
-	if (likely(mtu_size))
-		*mtu_size = mtu.mtu;
-#endif
-	return DP_SUCCESS;
+	return cbm_get_mtu_size(mtu_size);
 }
 EXPORT_SYMBOL(dp_get_mtu_size);
 
-int dp_set_mtu_size(struct net_device *dev, u32 mtu_size)
-{
-	dp_subif_t subif;
-	struct inst_info *dp_info;
-	struct pmac_port_info *port;
-	int vap, rc;
-
-	rc = dp_get_netif_subifid(dev, NULL, NULL, NULL, &subif, 0);
-	if (unlikely(rc))
-		return rc;
-	DP_LIB_LOCK(&dp_lock);
-	dp_info = get_dp_prop_info(subif.inst);
-	port = get_dp_port_info(subif.inst, subif.port_id);
-	vap = GET_VAP(subif.subif, port->vap_offset, port->vap_mask);
-	if (unlikely(!dp_info->subif_platform_change_mtu))
-		goto EXIT;
-	rc = dp_info->subif_platform_change_mtu(subif.inst, subif.port_id,
-						vap, mtu_size + ETH_HLEN);
-EXIT:
-	DP_LIB_UNLOCK(&dp_lock);
-	return rc;
-}
-EXPORT_SYMBOL(dp_set_mtu_size);
-
-int dp_set_net_dev_ops(struct net_device *dev, void *ops_cb, int ops_offset,
-		       u32 flag)
-{
-	int res;
-
-	if (unlikely(!dp_init_ok)) {
-		pr_err("%s failed: datapath not initialized yet\n", __func__);
-		return DP_FAILURE;
-	}
-
-	DP_LIB_LOCK(&dp_lock);
-
-	res = dp_set_net_dev_ops_priv(dev, ops_cb, ops_offset,
-				      flag | DP_OPS_OWNER_EXT);
-
-	DP_LIB_UNLOCK(&dp_lock);
-
-	return res;
-}
-EXPORT_SYMBOL(dp_set_net_dev_ops);
-
-int dp_get_dc_config(struct dp_dc_res *res, int flag)
-{
-	struct cbm_dc_res r;
-
-	if (!res)
-		return DP_FAILURE;
-
-	r.cqm_inst = res->inst;
-	r.dp_port = res->dp_port;
-	r.res_id = res->res_id;
-	r.alloc_flags = get_dp_port_info(res->inst, res->dp_port)->alloc_flags;
-
-	if (cbm_dp_get_dc_config(&r, flag)) {
-		pr_err("%s: %s failed, inst=%d, dp_port=%d, res_id=%d\n, alloc_flags=0x%x",
-		       __func__, "cbm_dp_get_dc_config",
-		       r.cqm_inst, r.dp_port, r.res_id, r.alloc_flags);
-		return DP_FAILURE;
-	}
-	res->rx_res = r.rx_res;
-	res->tx_res = r.tx_res;
-	return DP_SUCCESS;
-}
-EXPORT_SYMBOL(dp_get_dc_config);
-
-bool dp_is_ready(void)
-{
-	if (dp_init_ok > 0)
-		return true;
-	return false;
-}
-EXPORT_SYMBOL(dp_is_ready);
-
 static int __init dp_init(void)
 {
-	return dp_pre_init();
+	return dp_basic_proc();
 }
 
 static void __exit dp_exit(void)

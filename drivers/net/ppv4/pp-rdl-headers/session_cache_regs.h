@@ -1,16 +1,16 @@
 /**
- * session_cache_regs.h
+ * sess_cache_regs.h
  * Description: session_cache_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_SESS_CACHE_H_
 #define _PP_SESS_CACHE_H_
 
-#define PP_SESS_CACHE_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_SESS_CACHE_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_SESS_CACHE_BASE (0xF1D00000ULL)
 
 /**

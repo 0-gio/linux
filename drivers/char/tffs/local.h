@@ -9,6 +9,7 @@
 #include <avm/tffs/tffs.h>
 #include <linux/version.h>
 #include <linux/completion.h>
+#include <linux/wait.h>
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -24,10 +25,7 @@
 \*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME   "tffs"
 #define MAX_ENV_ENTRY TFFS_MAX_ENV_ENTRY
-#if defined(FLASH_ENV_ENTRY_SIZE)
-	#undef FLASH_ENV_ENTRY_SIZE
-#endif
-#define FLASH_ENV_ENTRY_SIZE 256
+#define FLASH_ENV_ENTRY_SIZE URLADER_ENV_VALUE_MAX
 
 #ifdef CONFIG_TFFS_AUTO_INIT
 #  define __tffs_init __init
@@ -53,9 +51,9 @@
 #define TFFS_EVENT_BIT_TRIGGER (BITS_PER_LONG - 1)
 #define TFFS_EVENT_BIT_CLEANUP 0
 #define TFFS_EVENT_BIT_PANIC   1
-#define TFFS_EVENT_TRIGGER     (1 << TFFS_EVENT_BIT_TRIGGER)
-#define TFFS_EVENT_CLEANUP     (1 << TFFS_EVENT_BIT_CLEANUP)
-#define TFFS_EVENT_PANIC       (1 << TFFS_EVENT_BIT_PANIC)
+#define TFFS_EVENT_TRIGGER     (1UL << TFFS_EVENT_BIT_TRIGGER)
+#define TFFS_EVENT_CLEANUP     (1UL << TFFS_EVENT_BIT_CLEANUP)
+#define TFFS_EVENT_PANIC       (1UL << TFFS_EVENT_BIT_PANIC)
 
 enum tffs3_types {
 	tffs3_type_legacy,
@@ -104,15 +102,17 @@ struct tffs_cdev {
 	volatile struct task_struct *kthread;
 	enum _tffs3_thread_state     thread_state;
 	unsigned int                 request_count;
+	struct class                *osclass;
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern void tffs_send_event(unsigned int event);
+extern void tffs_send_event(unsigned long event);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_urlader_env_defrag(void);
+int avm_urlader_env_set_variable_by_id(int id, const char *val);
+int avm_urlader_env_unset_variable_by_id(unsigned int id);
 char *avm_urlader_env_get_value_by_id(unsigned int id);
 char *avm_urlader_env_get_variable(int idx);
 char *avm_urlader_env_get_id_name(unsigned int id);
@@ -122,12 +122,12 @@ size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 \*------------------------------------------------------------------------------------------*/
 extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode);
 extern int TFFS3_Close(struct tffs_core_handle *);
-extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
-extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, unsigned int, unsigned int);
+extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, size_t *);
+extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, size_t, unsigned int);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern struct file_operations tffs_fops;
+extern const struct file_operations tffs_fops;
 
 struct tffs_fops_handle;
 ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffer,
@@ -240,7 +240,7 @@ extern int TFFS3_Cleanup(struct tffs_core_handle *);
 extern int TFFS3_Create_Index(void);
 extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
 extern void TFFS3_Panic_Lock(void);
-extern void tffs_send_event(unsigned int event);
+extern void tffs_send_event(unsigned long event);
 
 extern char *__avm_urlader_env_get_value(const char *var);
 
@@ -260,8 +260,10 @@ extern int TFFS3_BDEV_Configure(struct tffs_module *this, char *path);
 extern int TFFS3_CACHE_Configure(struct tffs_module *this, struct tffs_module *backend);
 #endif
 
-#if defined(CONFIG_TFFS_DEV_REMOTE)
+#if defined(CONFIG_TFFS_DEV_CLIENT)
 extern int TFFS3_REMOTE_Configure(struct tffs_module *this, unsigned int node_id);
+#endif
+#if defined(CONFIG_TFFS_DEV_SERVER)
 extern int TFFS3_SERVER_Configure(struct tffs_server *this, unsigned int node_id);
 #endif
 
@@ -277,7 +279,7 @@ extern int TFFS3_EFI_Configure(struct tffs_module *this);
 extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #endif
 
-#ifdef CONFIG_TFFS_DEV_REMOTE /* Puma only */
+#if defined(CONFIG_TFFS_DEV_SERVER) || defined(CONFIG_TFFS_DEV_CLIENT) /* Puma only */
 #  define AVM_EVENT_TFFS_NODE_PRIMARY   AVM_EVENT_TFFS_NODE_ATOM
 #  define AVM_EVENT_TFFS_NODE_SECONDARY AVM_EVENT_TFFS_NODE_ARM
 #  if defined(TFFS_X86_PUMA7) || defined(TFFS_X86_PUMA6)
@@ -301,24 +303,6 @@ extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #  define _FLASH_FS_ID_USER_LOG FLASH_FS_ID_USER2_LOG
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 1, 0)
-#define mtd_read(mtd, from, len, retlen, buf) (mtd)->read((mtd), (from), (len), (retlen), (buf))
-#define mtd_write(mtd, to, len, retlen, buf)  (mtd)->write((mtd), (to), (len), (retlen), (buf))
-#define mtd_read_oob(mtd, from, ops)          (mtd)->read_oob((mtd), (from), (ops))
-#define mtd_write_oob(mtd, to, ops)           (mtd)->write_oob((mtd), (to), (ops))
-#define mtd_block_isbad(mtd, addr)            (mtd)->block_isbad((mtd), (addr))
-#define mtd_block_markbad(mtd, addr)          (mtd)->block_markbad((mtd), (addr))
-#define mtd_erase(mtd, erase)                 (mtd)->erase((mtd), (erase))
-
-static inline void mtd_sync(struct mtd_info *mtd)
-{
-	if (mtd->sync)
-		mtd->sync(mtd);
-}
-
-#endif // LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
 static inline void smp_mb__before_clear_bit(void)
 {
 	smp_mb__before_atomic();
@@ -328,6 +312,5 @@ static inline void smp_mb__after_clear_bit(void)
 {
 	smp_mb__after_atomic();
 }
-#endif // LINUX_VERSION_CODE >= KERNEL_VERSION(3,18,0)
 
 #endif /*--- #ifndef _local.h_ ---*/

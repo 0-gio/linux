@@ -108,7 +108,7 @@ void mips_mt_regdump(unsigned long mvpctl)
 			tcreg[tc][6] = read_tc_gpr_gp();
 			tcreg[tc][7] = read_tc_gpr_ra();
 		}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif
 		if (!haltval) {
 			write_tc_c0_tchalt(0);
 		}
@@ -155,7 +155,7 @@ void mips_mt_regdump(unsigned long mvpctl)
 			printk(KERN_EMERG "   RA:    %08lx %pS\n", tcreg[tc][7],
 			       (void *)tcreg[tc][7]);
 		}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif
 	}
 	printk(KERN_EMERG "===========================\n");
 	local_irq_restore(flags);

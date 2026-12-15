@@ -142,6 +142,7 @@ Where as CLEAR_FILL_CTRL_REG takes care of clear then fill.
 /*Applicable only for GSWIP 3.1*/
 #define RMON_COUNTER_OFFSET_GSWIP3_1 22
 #define RMON_TFLOW_DIR_MAX 2
+#define GSW_TREG_OFFSET 0xC40
 #define MAX_PACKET_LENGTH 9600
 #define V31_MAX_PACKET_LENGTH 10000
 #define PCE_PKG_LNG_TBL_SIZE 16
@@ -155,17 +156,14 @@ Where as CLEAR_FILL_CTRL_REG takes care of clear then fill.
 #define PCE_PPPOE_TBL_SIZE 16
 #define PCE_VLAN_ACT_TBL_SIZE 64
 #define PCE_TABLE_SIZE 512
-#define PCE_OAM_LOSS_SIZE 16
-#define PCE_OAM_DELAY_SIZE 16
-#define PCE_OAM_COMP_SIZE 4
 /*256 -- GSWIP3.0*/ /* 64 -- GSWIP2.2*/
 #define PCE_MICRO_TABLE_SIZE 256
 /* Pore redirect PCE rules set or port 0 (30), port 1 (31),*/
 /* port 2 (32), port 3(33), port 4(34) and port 5(35) */
 #define PRD_PRULE_INDEX 30
-#define EAPOL_PCE_RULE_INDEX 8
-#define BPDU_PCE_RULE_INDEX 9
-#define MPCE_RULES_INDEX 0
+#define EAPOL_PCE_RULE_INDEX 60
+#define BPDU_PCE_RULE_INDEX 61
+#define MPCE_RULES_INDEX 10
 #define LTQ_GSWIP_2_0 0x100
 #define LTQ_GSWIP_2_1 0x021
 #define LTQ_GSWIP_2_2 0x122
@@ -340,7 +338,7 @@ enum {
 	FLAG_GRE_PPPOE,
 	FLAG_IPV4MC,
 	FLAG_ETYPE_888E,
-	FLAG_ICMPV6,
+	FLAG_NN15,
 	FLAG_NN16,
 	FLAG_NN17, /* 40 */
 	FLAG_NN18,
@@ -352,7 +350,7 @@ enum {
 	FLAG_NN24,
 	FLAG_DHCPV4,
 	FLAG_DHCPV6,
-	FLAG_IPMC, /* 50 */
+	FLAG_NN27, /* 50 */
 	FLAG_NN28,
 	FLAG_NN29,
 	FLAG_NN30,
@@ -553,9 +551,7 @@ typedef struct {
 typedef struct {
 	u16 appl_data;
 	u16 mask_range;
-	u8 mask_range_type; /* 0 - nibble mask
-				 * 1 - range
-				 * 2 - bit mask (GSWIP3.x) */
+	u8 mask_range_type;
 } app_tbl_t;
 
 typedef struct {
@@ -624,9 +620,6 @@ typedef struct {
 	u16 parse_msb_idx : 8;
 	u16 parse1_lsb_idx : 8;
 	u16 parse1_msb_idx : 8;
-	u16 oam_loss_idx : 8;
-	u16 oam_delay_idx : 8;
-	u16 oam_comp_idx : 8;
 } pce_table_t;
 
 typedef struct {
@@ -653,9 +646,6 @@ typedef struct {
 	pce_dasa_lsb_t ip_dasa_lsb_tbl[IP_DASA_PC_LSIZE];
 	prtcol_tbl_t ptcl_tbl[PCE_PTCL_TBL_SIZE];
 	pce_ppoe_tbl_t pppoe_tbl[PCE_PPPOE_TBL_SIZE];
-	u16 oam_loss_cnt[PCE_OAM_LOSS_SIZE];
-	u16 oam_delay_cnt[PCE_OAM_DELAY_SIZE];
-	u8 oam_comp_cnt[PCE_OAM_COMP_SIZE];
 } pcetbl_prog_t /*pce_table_handle_t*/;
 
 typedef struct {
@@ -925,17 +915,7 @@ typedef struct {
 	u32 nIndex;
 } GSW_PCE_RuleManage_t;
 
-/* \brief Bitmap used Global PCE Rules */
 typedef struct {
-	/** Number of Global PCE rules map size. */
-	u32 global_rule_map_size;
-	/** Bitmap for used Global PCE Rules. */
-	unsigned long *global_rule_idx_map;
-} GSW_Global_PCE_RuleMap;
-
-typedef struct {
-	/**Switch Opertations**/
-	struct core_ops ops;
 	gsw_devtype_t sdev;
 	port_config_t pconfig[MAX_PORT_NUMBER];
 	avlan_tbl_t avtable[VLAN_ACTIVE_TABLE_SIZE];
@@ -1015,7 +995,6 @@ typedef struct {
 	void *gswr_base; /*Base address GSWIP-R */
 	u32 gswex_base; /*Base address GSWIP External switch */
 	u32 gswex_sgmiibase; /*Base address GSWIP External switch-SGMII */
-	u32 gswex_phyportmask;
 
 	void *gsw_base; /*Base address GSWITCH */
 	u32 gsw_mode; /* GSWIP Mode 0 "short_cut", 1 "full_qos" */
@@ -1024,9 +1003,6 @@ typedef struct {
 	u16 hitstatus_idx;
 	u16 hitstatus_mask;
 	u32 ext_switch; /* External Switch or Internal Switch */
-	u32 devid; /* Device id, device instance number */
-	u32 eg_sptag; /*Special Tag Insertion Enable/Disable */
-	u32 prod_id; /* Product id, get each SOC ID */
 
 #ifdef __KERNEL__
 	spinlock_t lock_pce;
@@ -1039,10 +1015,9 @@ typedef struct {
 	spinlock_t lock_mdio;
 	spinlock_t lock_mmd;
 	spinlock_t lock_pce_tbl; /* lock of PCE Table register */
-	spinlock_t lock_gswex;
 	struct tasklet_struct gswip_tasklet;
-	struct mii_bus *master_mii_bus; /* MII bus for Master MDIO */
-	struct mii_bus *gswex_slave_mii_bus; /* MII bus for Slave MDIO of external GSWIP external switch */
+	struct device_node *master_mii_node; /* MDIO node for Master MDIO */
+	struct mii_bus *master_mii_bus; /* MII bus for Mater MDIO */
 	struct device *dev;
 	struct regmap *chiptop_base;
 #endif
@@ -1053,8 +1028,11 @@ typedef struct {
 	/*IRQ*/
 	struct pce_irq_linklist *PceIrqList;
 	u32 irq_num;
-	GSW_Global_PCE_RuleMap Global_Rule_BitMap;
+	/**Switch Opertations**/
+	struct core_ops ops;
 } ethsw_api_dev_t;
+
+int gsw_pmicro_code_init_f24s(void *cdev);
 
 u8 find_active_vlan_index(void *cdev, u16 vid);
 int find_msb_tbl_entry(pcetbl_prog_t *ptbl,

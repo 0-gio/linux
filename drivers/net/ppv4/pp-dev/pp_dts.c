@@ -3,7 +3,7 @@
  * Description: PP Device Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 #include <linux/platform_device.h>
 #include <linux/of_device.h>
@@ -11,6 +11,7 @@
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/clk.h>
 #include <linux/pp_api.h>
 #include <linux/pp_qos_api.h>
 #include "pp_dev.h"
@@ -75,8 +76,7 @@ static inline s32 __dts_u32_param_get(struct platform_device *pdev,
  * @return s32 0 on success, non-zero value otherwise
  */
 static s32 __dts_virt_addr_remap(struct platform_device *pdev,
-				 const char *name, u64 *addr,
-				 enum pp_hw_module mod_id)
+				 const char *name, u64 *addr)
 {
 	struct pp_io_region region;
 	struct resource *res;
@@ -103,7 +103,6 @@ static s32 __dts_virt_addr_remap(struct platform_device *pdev,
 	region.virt = virt;
 	region.phys = res->start;
 	region.sz = resource_size(res);
-	region.mod_id = mod_id;
 	err = pp_region_add(&region);
 	if (unlikely(err))
 		return err;
@@ -177,15 +176,13 @@ static s32 __dts_infra_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch infra boot base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-boot",
-				    &dts_cfg->infra_params.bootcfg_base,
-				    HW_MOD_INFRA);
+				    &dts_cfg->infra_params.bootcfg_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch infra clock control base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-clk",
-				    &dts_cfg->infra_params.clk_ctrl_base,
-				    HW_MOD_INFRA);
+				    &dts_cfg->infra_params.clk_ctrl_base);
 
 	if (!ret)
 		dts_cfg->infra_params.valid = true;
@@ -204,8 +201,7 @@ static s32 __dts_parser_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch parser base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->parser_params.parser_base,
-				    HW_MOD_PARSER);
+				    &dts_cfg->parser_params.parser_base);
 	if (unlikely(ret))
 		return ret;
 
@@ -229,13 +225,13 @@ static s32 __dts_rpb_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch rpb drop base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-drop",
-				    &dts_cfg->rpb_params.rpb_drop_base, HW_MOD_RPB);
+				    &dts_cfg->rpb_params.rpb_drop_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch rpb base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->rpb_params.rpb_base, HW_MOD_RPB);
+				    &dts_cfg->rpb_params.rpb_base);
 	if (unlikely(ret))
 		return ret;
 
@@ -269,8 +265,7 @@ static s32 __dts_port_dist_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch port dist base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->port_dist_params.port_dist_base,
-				    HW_MOD_PORT_DIST);
+				    &dts_cfg->port_dist_params.port_dist_base);
 
 	if (!ret)
 		dts_cfg->port_dist_params.valid = true;
@@ -289,20 +284,17 @@ static s32 __dts_chk_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch checker base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->chk_param.chk_base,
-				    HW_MOD_CHECKER);
+				    &dts_cfg->chk_param.chk_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch checker ram base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-ram",
-				    &dts_cfg->chk_param.chk_ram_base,
-				    HW_MOD_CHECKER);
+				    &dts_cfg->chk_param.chk_ram_base);
 
 	/* Fetch checker counters cache (DSI) address */
 	ret = __dts_virt_addr_remap(pdev, "reg-cache",
-				    &dts_cfg->chk_param.chk_cache_base,
-				    HW_MOD_CHECKER);
+				    &dts_cfg->chk_param.chk_cache_base);
 
 	/* Fetch checker number of supported syncqs in HW */
 	ret = __dts_u32_param_get(pdev, np, "num-hw-syncqs",
@@ -325,15 +317,13 @@ static s32 __dts_cls_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch classifier base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->cls_param.cls_base,
-				    HW_MOD_CLASSIFER);
+				    &dts_cfg->cls_param.cls_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch sessions cache (SI) base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-cache",
-				    &dts_cfg->cls_param.cls_cache_base,
-				    HW_MOD_CLASSIFER);
+				    &dts_cfg->cls_param.cls_cache_base);
 	if (unlikely(ret))
 		return ret;
 
@@ -358,15 +348,13 @@ static s32 __dts_mod_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch modifier base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->mod_param.mod_base,
-				    HW_MOD_MODIFIER);
+				    &dts_cfg->mod_param.mod_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch modifier ram base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-ram",
-				    &dts_cfg->mod_param.mod_ram_base,
-				    HW_MOD_MODIFIER);
+				    &dts_cfg->mod_param.mod_ram_base);
 
 	if (!ret)
 		dts_cfg->mod_param.valid = true;
@@ -462,8 +450,7 @@ static s32 __dts_rxdma_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch rx-dma base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->rx_dma_params.rx_dma_base,
-				    HW_MOD_RXDMA);
+				    &dts_cfg->rx_dma_params.rx_dma_base);
 
 	if (!ret)
 		dts_cfg->rx_dma_params.valid = true;
@@ -541,14 +528,13 @@ static s32 __dts_bmgr_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch bm base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-config",
-				    &dts_cfg->bm_params.bm_base, HW_MOD_BMNGR);
+				    &dts_cfg->bm_params.bm_base);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch bm ram base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-ram",
-				    &dts_cfg->bm_params.bm_ram_base,
-				    HW_MOD_BMNGR);
+				    &dts_cfg->bm_params.bm_ram_base);
 
 	if (likely(!ret)) {
 		dts_cfg->bm_params.valid = true;
@@ -572,7 +558,6 @@ static s32 __dts_qos_cfg(struct pp_dts_cfg *dts_cfg)
 
 	ret |= __dts_u32_param_get(pdev, np, "max-ports", &p->max_ports);
 	ret |= __dts_u32_param_get(pdev, np, "max-queues", &p->max_queues);
-	ret |= __dts_u32_param_get(pdev, np, "enhanced-wsp", &p->enhanced_wsp);
 	ret |= __dts_u32_param_get(pdev, np, "wred-prioritize-pop",
 				   &p->wred_prioritize_pop);
 	ret |= __dts_u32_param_get(pdev, np, "wred-total-resources",
@@ -619,15 +604,7 @@ static s32 __dts_qos_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch qos uc base address */
 	ret = __dts_virt_addr_remap(pdev, "reg-uc",
-				    &dts_cfg->qos_params.qos_uc_base,
-				    HW_MOD_QOS);
-	if (unlikely(ret))
-		return ret;
-
-	/* Fetch qos wred base address */
-	ret = __dts_virt_addr_remap(pdev, "reg-wred",
-				    &dts_cfg->qos_params.qos_wred_base,
-				    HW_MOD_QOS_WRED);
+				    &dts_cfg->qos_params.qos_uc_base);
 	if (unlikely(ret))
 		return ret;
 
@@ -644,14 +621,13 @@ static s32 __dts_qos_cfg(struct pp_dts_cfg *dts_cfg)
 
 	/* Fetch qos wake uc address */
 	ret = __dts_virt_addr_remap(pdev, "reg-wake-uc",
-				    &dts_cfg->qos_params.wakeuc, HW_MOD_QOS);
+				    &dts_cfg->qos_params.wakeuc);
 	if (unlikely(ret))
 		return ret;
 
 	/* Fetch qos wake uc address */
 	ret = __dts_virt_addr_remap(pdev, "reg-mbx-to-uc",
-				    &dts_cfg->qos_params.fwcom.mbx_to_uc,
-				    HW_MOD_QOS);
+				    &dts_cfg->qos_params.fwcom.mbx_to_uc);
 	if (unlikely(ret))
 		return ret;
 
@@ -698,8 +674,7 @@ static s32 __dts_egr_uc_cfg(struct pp_dts_cfg *dts_cfg)
 		goto done;
 
 	/* Fetch uc base address */
-	ret = __dts_virt_addr_remap(pdev, "reg-config", &ucp->uc_base,
-				    HW_MOD_EG_UC);
+	ret = __dts_virt_addr_remap(pdev, "reg-config", &ucp->uc_base);
 	if (unlikely(ret))
 		goto done;
 
@@ -742,11 +717,6 @@ static s32 __dts_egr_uc_cfg(struct pp_dts_cfg *dts_cfg)
 	/* Get TX-manager credit physical base */
 	ret = __dts_phys_addr_get(pdev, "txm-cred-base-addr",
 				  &ucp->txm_cred_base);
-	if (unlikely(ret))
-		goto done;
-
-	/* Get classifier physical base */
-	ret = __dts_phys_addr_get(pdev, "cls-base-addr", &ucp->cls_base);
 
 	if (!ret)
 		ucp->valid = true;
@@ -771,8 +741,7 @@ static s32 __dts_ing_uc_cfg(struct pp_dts_cfg *dts_cfg)
 		goto done;
 
 	/* Fetch uc base address */
-	ret = __dts_virt_addr_remap(pdev, "reg-config", &ucp->uc_base,
-				    HW_MOD_IN_UC);
+	ret = __dts_virt_addr_remap(pdev, "reg-config", &ucp->uc_base);
 
 	if (!ret)
 		ucp->valid = true;
@@ -840,6 +809,16 @@ error:
 
 void pp_dts_cfg_dump(struct pp_dts_cfg *cfg)
 {
+	if (cfg->ext_clk.ppv4_freq_clk) {
+		pr_debug("PPv4 External Clock %#lx\n",
+			 (ulong)cfg->ext_clk.ppv4_freq_clk);
+	}
+
+	if (cfg->ext_clk.ppv4_gate_clk) {
+		pr_debug("PPv4 Gate Clock %#lx\n",
+			 (ulong)cfg->ext_clk.ppv4_gate_clk);
+	}
+
 #ifdef CONFIG_PPV4_LGM
 	pr_info("Num sessions %u\n", cfg->cls_param.num_sessions);
 	pr_info("Num syncqs   %u\n", cfg->smgr_params.num_syncqs);
@@ -910,8 +889,6 @@ void pp_dts_cfg_dump(struct pp_dts_cfg *cfg)
 	pr_info("Bmgr groups %u\n", cfg->bm_params.max_groups);
 	pr_info("Qos uC Base 0x%llx\n",
 		pp_virt_to_phys((void *)cfg->qos_params.qos_uc_base));
-	pr_info("Qos WRED Base 0x%llx\n",
-		pp_virt_to_phys((void *)cfg->qos_params.qos_wred_base));
 	pr_info("Qos CoDel BM Base 0x%llx\n", cfg->qos_params.bm_base);
 	pr_info("Qos ports %u\n", cfg->qos_params.max_ports);
 	pr_info("Qos queues %u\n", cfg->qos_params.max_queues);
@@ -940,7 +917,6 @@ void pp_dts_cfg_dump(struct pp_dts_cfg *cfg)
 		cfg->uc_params.egr.client_base);
 	pr_info("Egress uC TXM credit Base 0x%llx\n",
 		cfg->uc_params.egr.txm_cred_base);
-	pr_info("Egress uC CLS Base 0x%llx\n", cfg->uc_params.egr.cls_base);
 	pr_info("Ingress uC Base 0x%llx\n",
 		pp_virt_to_phys((void *)cfg->uc_params.ing.uc_base));
 	pr_info("Ingress uC max-cpus %u\n", cfg->uc_params.ing.cpus.max_cpu);
@@ -1011,9 +987,27 @@ s32 pp_dts_cfg_get(struct platform_device *pdev, struct pp_dts_cfg *cfg)
 		 cfg->misc_params.ppv4_regs_sz);
 	cfg->misc_params.valid = true;
 
+	/* Fetch external clock */
+	cfg->ext_clk.ppv4_freq_clk = devm_clk_get(&pdev->dev, "freq");
+	if (IS_ERR(cfg->ext_clk.ppv4_freq_clk))
+		cfg->ext_clk.ppv4_freq_clk = NULL;
+
+	cfg->ext_clk.ppv4_gate_clk = devm_clk_get(&pdev->dev, "ppv4");
+	if (IS_ERR(cfg->ext_clk.ppv4_gate_clk))
+		cfg->ext_clk.ppv4_gate_clk = NULL;
+
+	if (cfg->ext_clk.ppv4_freq_clk && cfg->ext_clk.ppv4_gate_clk)
+		cfg->ext_clk.valid = true;
+
 	ret = __dts_cfg_get(cfg);
 	if (ret) {
 		dev_err(&pdev->dev, "__dts_cfg_get failed (%d)\n", ret);
+		return -ENODEV;
+	}
+
+	/* Verify we have a clock source */
+	if (!cfg->ext_clk.valid && !cfg->infra_params.valid) {
+		pr_err("No clock source available\n");
 		return -ENODEV;
 	}
 

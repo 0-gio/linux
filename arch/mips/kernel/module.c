@@ -34,7 +34,10 @@
 #include <linux/jump_label.h>
 
 #include <asm/pgtable.h>	/* MODULE_START */
-#include <asm/unaligned.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <avm/capi_oslib/zugriff.h>
+#include <asm/avm_enh/avm_enh.h>
+#endif
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -63,8 +66,14 @@ int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	put_unaligned(get_unaligned(location) + v, location);
-
+#if defined(CONFIG_AVM_ENHANCED)
+	if ((u32)location & 0x3) {
+		/*--- supress unaligned trap-handling ---*/
+		u32 tmp = extract_unaligned_dword(location);
+		set_unaligned_dword(location, tmp + v);
+	} else
+#endif
+		*location += v;
 	return 0;
 }
 

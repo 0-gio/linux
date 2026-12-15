@@ -1926,4 +1926,4 @@ static int __init dma_init(void)
 {
 	return platform_driver_register(&dma_driver);
 }
-arch_initcall(dma_init);
+postcore_initcall(dma_init);

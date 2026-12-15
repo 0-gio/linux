@@ -14,8 +14,7 @@
 #include <linux/slab.h>
 #ifdef CONFIG_PPV4_LGM
 #include <linux/skb_extension.h>
-#include <linux/platform_data/intel_epu.h>
-#include <linux/pktprs.h>
+#include <linux/learning_layer_api.h>
 #endif
 #include <linux/pp_qos_api.h>
 #include <linux/pp_api.h>
@@ -54,19 +53,12 @@ struct pp_misc_db {
 
 	/*! max prints for brief command */
 	u32 dbg_print_cnt;
-
-	/*! Ingore clock freq' updates */
-	u32 dbg_ignore_clock_freq_updates;
 };
 
 static inline void __desc_free(skb_cookie c);
 
 /* Driver Database */
 static struct pp_misc_db *db;
-
-static int pm_notifier(struct notifier_block *nb, unsigned long e, void *data);
-
-static struct notifier_block nb = { .notifier_call = pm_notifier };
 
 s32 misc_stats_get(struct misc_stats *stats)
 {
@@ -210,8 +202,7 @@ s32 pp_nf_set(enum pp_nf_type type, struct pp_nf_info *nf)
 	struct pp_qos_queue_info q_info;
 	struct pp_qos_dev *qdev;
 	s32 ret = 0;
-	u16 uc_qos_port;
-	u16 uc_q;
+	u16 qos_port;
 
 	if (unlikely(!pp_is_ready()))
 		return -EPERM;
@@ -246,27 +237,25 @@ s32 pp_nf_set(enum pp_nf_type type, struct pp_nf_info *nf)
 		goto out;
 	}
 
-	uc_qos_port = q_info.port_id;
-	uc_q = q_info.physical_id;
+	/* update checker */
+	ret = chk_nf_set(q_info.physical_id, type);
+	if (unlikely(ret)) {
+		pr_err("Failed Setting queue %hu for nf %d\n",
+		       q_info.physical_id, type);
+		goto out;
+	}
 
+	qos_port = q_info.port_id;
 	ret = pp_qos_queue_info_get(qdev, nf->cycl2_q, &q_info);
 	if (unlikely(ret)) {
 		pr_err("Failed getting queue %u info\n", nf->cycl2_q);
 		goto out;
 	}
 
-	ret = uc_nf_set(type, nf->pid, uc_qos_port, q_info.physical_id,
+	ret = uc_nf_set(type, nf->pid, qos_port, q_info.physical_id,
 			PMGR_HIF_DFLT_DP_IDX);
 	if (unlikely(ret)) {
 		pr_err("Failed Setting NF %d in uc\n", type);
-		goto out;
-	}
-
-	/* update checker */
-	ret = chk_nf_set(uc_q, type);
-	if (unlikely(ret)) {
-		pr_err("Failed Setting queue %hu for nf %d\n",
-		       uc_q, type);
 		goto out;
 	}
 
@@ -344,10 +333,6 @@ void pp_rx_pkt_hook(struct sk_buff *skb)
 		return;
 	}
 
-	/* Count last slow path packets received for debug */
-	if (desc->lsp_pkt)
-		atomic_inc(&db->stats.rx_hook_lspp_pkt_cnt);
-
 	/* attach PP descriptor cookie to the SKB pointer */
 	if (skb_cookie_attach(skb, db->pp_cookie_hnd, (skb_cookie)desc,
 			      __desc_free)) {
@@ -390,9 +375,8 @@ s32 pp_resource_stats_show(char *buf, size_t sz, size_t *n)
 	struct pp_bmgr_pool_stats pool_stats;
 	struct rpb_hw_stats rpb_hw_stats;
 	struct pp_bmgr_init_param bmgr_cfg;
-	u32 i, rpb_mem_sz, tmp;
+	u32 i, rpb_mem_sz;
 	s32 ret;
-	char pools[64];
 
 	if (unlikely(ptr_is_null(buf) || ptr_is_null(n)))
 		return -EINVAL;
@@ -435,14 +419,15 @@ s32 pp_resource_stats_show(char *buf, size_t sz, size_t *n)
 			continue;
 
 		pp_bmgr_policy_stats_get(&policy_stats, i);
-		pr_buf(pools, sizeof(pools), tmp, "%*pbl", PP_BM_MAX_POOLS,
-		       policy_stats.pools_bmap);
-
 		pr_buf_cat(buf, sz, *n,
-			   "| %-6d | %11d | %11d | %13d | %-13s | %17d |\n", i,
-			   policy_stats.policy_null_ctr,
+			   "| %-6d | %11d | %11d | %13d | %2d %2d %2d %2d   | %17d |\n",
+			   i, policy_stats.policy_null_ctr,
 			   policy_stats.policy_max_allowed,
-			   policy_stats.policy_min_guaranteed, pools,
+			   policy_stats.policy_min_guaranteed,
+			   policy_stats.policy_pools[0],
+			   policy_stats.policy_pools[1],
+			   policy_stats.policy_pools[2],
+			   policy_stats.policy_pools[3],
 			   policy_stats.policy_alloc_buff);
 	}
 
@@ -500,7 +485,6 @@ void pp_global_stats_reset(void)
 	qdev = pp_qos_dev_open(PP_QOS_INSTANCE_ID);
 	pp_qos_stats_reset(qdev);
 	smgr_sq_dbg_stats_get(NULL, true);
-	uc_stats_reset();
 }
 
 void pp_driver_stats_reset(void)
@@ -590,21 +574,21 @@ s32 pp_global_stats_get(void *stats, u32 num_stats, void *data)
 	if (unlikely(ret))
 		pr_err("pp_qos_stats_get failed\n");
 
-	ret = uc_mcast_stats_get(&__stats->mcast_stats);
+	ret = pp_smgr_mcast_stats_get(&__stats->mcast_stats);
 	if (unlikely(ret))
-		pr_err("uc_mcast_stats_get failed\n");
+		pr_err("pp_smgr_mcast_stats_get failed\n");
 
-	ret = uc_frag_stats_get(&__stats->frag_stats);
+	ret = pp_smgr_frag_stats_get(&__stats->frag_stats);
 	if (unlikely(ret))
-		pr_err("uc_frag_stats_get failed\n");
+		pr_err("pp_smgr_frag_stats_get failed\n");
 
 	ret = smgr_sq_dbg_stats_get(&__stats->syncq_stats, false);
 	if (unlikely(ret))
 		pr_err("smgr_sq_dbg_stats_get failed\n");
 
-	ret = uc_reass_stats_get(&__stats->reass_stats);
+	ret = pp_smgr_reassembly_stats_get(&__stats->reass_stats);
 	if (unlikely(ret))
-		pr_err("uc_reassembly_stats_get failed\n");
+		pr_err("pp_smgr_reassembly_stats_get failed\n");
 
 	return 0;
 }
@@ -725,9 +709,9 @@ s32 pp_brief_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 			}
 
 	pr_buf(buf, sz, *n,
-	       " +--------+----------+--------+---------+----------+---------+---------+\n");
+	       " +--------+--------+--------+---------+----------+---------+---------+\n");
 	pr_buf_cat(buf, sz, *n,
-		   " | id     |  PPS     | Mbps   | In GPID | Out GPID | L3 Type | L4 Prot |\n");
+		   " | id     | PPS    | Mbps   | In GPID | Out GPID | L3 Type | L4 Prot |\n");
 
 	/* Print only active sessions */
 	j = min(db->dbg_print_cnt, num_stats);
@@ -738,9 +722,9 @@ s32 pp_brief_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		if (smgr_session_info_get(sess_stats[i].id, &info))
 			continue;
 #ifdef CONFIG_DEBUG_FS
-		if (PKTPRS_IS_IPV4(&info.rx, PKTPRS_HDR_LEVEL0))
+		if (info.ingress.fv_outer_bitmap & FV_L3_IPV4)
 			strcpy(l3Type, "IPv4");
-		else if (PKTPRS_IS_IPV6(&info.rx, PKTPRS_HDR_LEVEL0))
+		else if (info.ingress.fv_outer_bitmap & FV_L3_IPV6)
 			strcpy(l3Type, "IPv6");
 		else
 #endif
@@ -749,9 +733,9 @@ s32 pp_brief_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		}
 
 #ifdef CONFIG_DEBUG_FS
-		if (PKTPRS_IS_TCP(&info.rx, PKTPRS_HDR_LEVEL0))
+		if (info.ingress.fv_outer_bitmap & FV_L4_TCP)
 			strcpy(l4Prot, "TCP");
-		else if (PKTPRS_IS_UDP(&info.rx, PKTPRS_HDR_LEVEL0))
+		else if (info.ingress.fv_outer_bitmap & FV_L4_UDP)
 			strcpy(l4Prot, "UDP");
 		else
 #endif
@@ -760,16 +744,16 @@ s32 pp_brief_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		}
 
 		pr_buf_cat(buf, sz, *n,
-			   " +--------+----------+--------+---------+----------+---------+---------+\n");
+			   " +--------+--------+--------+---------+----------+---------+---------+\n");
 		pr_buf_cat(buf, sz, *n,
-			   " | %-6u | %-8llu | %-6llu | %-7u | %-8u | %-8s| %-8s|\n",
+			   " | %-6u | %-6llu | %-6llu | %-7u | %-8u | %-8s| %-8s|\n",
 			   sess_stats[i].id, sess_stats[i].stats.packets,
 			   sess_stats[i].stats.bytes * 8 / 1000 / 1000,
 			   info.in_port, info.eg_port, l3Type, l4Prot);
 	}
 
 	pr_buf_cat(buf, sz, *n,
-		   " +--------+----------+--------+---------+----------+---------+---------+\n");
+		   " +--------+--------+--------+---------+----------+---------+---------+\n");
 	return 0;
 }
 
@@ -921,14 +905,10 @@ s32 pp_driver_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		   "RX Hook SKBs", atomic_read(&misc->rx_hook_skb_cnt),
 		   "TX Hook SKBs", atomic_read(&misc->tx_hook_skb_cnt));
 
-	pr_buf_cat(buf, sz, *n, " | %-28s | %-10u | %-28s | %-10s |\n",
-		   "RX Hook SKBs with LSPP Mark",
-		   atomic_read(&misc->rx_hook_lspp_pkt_cnt), "", "");
-
 	pr_buf_cat(buf, sz, *n,
 		   " +------------------------------+------------+------------------------------+------------+\n");
 	pr_buf_cat(buf, sz, *n,
-		   " |                                         Errors                                        |\n");
+		   " |                          Errors                                                       |\n");
 	pr_buf_cat(buf, sz, *n,
 		   " +------------------------------+------------+------------------------------+------------+\n");
 	pr_buf_cat(buf, sz, *n, " | %-28s | %-10u | %-28s | %-10u |\n",
@@ -962,10 +942,9 @@ s32 pp_hal_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 	struct mod_stats *mod;
 	struct rx_dma_stats *rx_dma;
 	struct pp_qos_stats *qos;
-	struct mcast_stats *mcast;
-	struct reassembly_stats *reass;
-	struct frag_stats *frag;
-	u64 reass_err = 0, *it;
+	struct smgr_mcast_pkt_stats *mcast;
+	struct smgr_reass_stats *reass;
+	struct smgr_frag_stats *frag;
 
 	if (unlikely(ptr_is_null(buf) || ptr_is_null(n) || ptr_is_null(stats)))
 		return -EINVAL;
@@ -982,9 +961,6 @@ s32 pp_hal_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 	reass = &st->reass_stats;
 	frag = &st->frag_stats;
 
-	for_each_struct_mem(&reass->err, it)
-		reass_err += *it;
-
 	/* prints all statistics */
 	pr_buf(buf, sz, *n,
 	       "+---------------------------+-------------------------+----------------------+------------------------+\n");
@@ -997,18 +973,10 @@ s32 pp_hal_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		   (u32)port_dist->packets, (u32)rpb->pkts_rcvd_from_port_dist,
 		   parser->rx_valid_pkts,
 		   cls->pkts_rcvd_from_parser + cls->pkts_rcvd_from_uc);
-	if (pp_silicon_step_get() == PP_SSTEP_A) {
-		pr_buf_cat(buf, sz, *n,
-			   "|                           | Drop        %10u  | Tx       %10s  | Rx(Parser) %10u  |\n",
-			   (u32)rpb->total_packets_dropped, "n/a",
-			   cls->pkts_rcvd_from_parser);
-	} else {
-		pr_buf_cat(buf, sz, *n,
-			   "|                           | Drop        %10u  | Tx       %10u  | Rx(Parser) %10u  |\n",
-			   (u32)rpb->total_packets_dropped, parser->tx_pkts,
-			   cls->pkts_rcvd_from_parser);
-	}
-
+	pr_buf_cat(buf, sz, *n,
+		   "|                           | Drop        %10u  | Tx       %10u  | Rx(Parser) %10u  |\n",
+		   (u32)rpb->total_packets_dropped, parser->tx_pkts,
+		   cls->pkts_rcvd_from_parser);
 	pr_buf_cat(buf, sz, *n,
 		   "|                           |                         | Tx(Cls)  %10u  | Rx(uC)     %10u  |\n",
 		   parser->tx_pkts_to_cls, cls->pkts_rcvd_from_uc);
@@ -1032,26 +1000,14 @@ s32 pp_hal_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		   chk->pkts_rcvd_from_cls,
 		   mod->pkts_rcvd_from_chk + mod->pkts_rcvd_from_uc,
 		   (u32)rx_dma->rx_pkts, (u32)qos->pkts_rcvd);
-
-	if (pp_silicon_step_get() == PP_SSTEP_A) {
-		pr_buf_cat(buf, sz, *n,
-			   "| Exception Cnt %10s  | Rx(Checker) %10u  | Tx       %10u  | Tx         %10u  |\n",
-			   "n/a", mod->pkts_rcvd_from_chk, (u32)rx_dma->tx_pkts,
-			   (u32)qos->pkts_transmit);
-		pr_buf_cat(buf, sz, *n,
-			   "| Dflt session  %10s  | Rx(uC)      %10u  | Drop     %10u  | Drop       %10u  |\n",
-			   "n/a", mod->pkts_rcvd_from_uc, (u32)rx_dma->drop_pkts,
-			   (u32)qos->pkts_dropped);
-	} else {
-		pr_buf_cat(buf, sz, *n,
-			   "| Exception Cnt %10u  | Rx(Checker) %10u  | Tx       %10u  | Tx         %10u  |\n",
-			   chk->exception_pkt_cnt, mod->pkts_rcvd_from_chk,
-			   (u32)rx_dma->tx_pkts, (u32)qos->pkts_transmit);
-		pr_buf_cat(buf, sz, *n,
-			   "| Dflt session  %10u  | Rx(uC)      %10u  | Drop     %10u  | Drop       %10u  |\n",
-			   chk->dflt_session_pkt_cnt, mod->pkts_rcvd_from_uc,
-			   (u32)rx_dma->drop_pkts, (u32)qos->pkts_dropped);
-	}
+	pr_buf_cat(buf, sz, *n,
+		   "| Exception Cnt %10u  | Rx(Checker) %10u  | Tx       %10u  | Tx         %10u  |\n",
+		   chk->exception_pkt_cnt, mod->pkts_rcvd_from_chk,
+		   (u32)rx_dma->tx_pkts, (u32)qos->pkts_transmit);
+	pr_buf_cat(buf, sz, *n,
+		   "| Dflt session  %10u  | Rx(uC)      %10u  | Drop     %10u  | Drop       %10u  |\n",
+		   chk->dflt_session_pkt_cnt, mod->pkts_rcvd_from_uc,
+		   (u32)rx_dma->drop_pkts, (u32)qos->pkts_dropped);
 	pr_buf_cat(buf, sz, *n,
 		   "|                           | Modified    %10u  | Recycled %10u  |                        |\n",
 		   mod->pkts_modified, (u32)rpb->total_packets_rx_dma_recycled);
@@ -1066,28 +1022,28 @@ s32 pp_hal_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		   "+---------------------------+-------------------------+-------------------------+\n");
 	pr_buf_cat(buf, sz, *n,
 		   "| Rx            %10llu  | Rx          %10llu  | Rx          %10llu  |\n",
-		   mcast->rx_pkt, reass->rx_pkts, frag->rx_pkt);
+		   mcast->rx, reass->rx_pkts, frag->rx_pkt);
 	pr_buf_cat(buf, sz, *n,
 		   "| Tx            %10llu  | Tx          %10llu  | Tx          %10llu  |\n",
-		   mcast->tx_pkt, reass->tx_pkts, frag->tx_pkt);
+		   mcast->tx, reass->tx_pkts, frag->tx_pkt);
 	pr_buf_cat(buf, sz, *n,
 		   "| Drop          %10llu  | Drop        %10llu  | Drop        %10llu  |\n",
-		   mcast->drop_pkt, reass->err.dropped, frag->total_drops);
+		   mcast->drop, reass->dropped_pkts, frag->total_drops);
 	pr_buf_cat(buf, sz, *n,
-		   "| Mirror TX     %10llu  | Reassembled %10llu  | bmgr drops  %10llu  |\n",
-		   mcast->mirror_tx_pkt, reass->reassembled, frag->bmgr_drops);
+		   "|                           | Reassembled %10llu  | bmgr drops  %10llu  |\n",
+		   reass->reassembled_pkts, frag->bmgr_drops);
 	pr_buf_cat(buf, sz, *n,
-		   "| Mirror Drop   %10llu  | Accelerated %10llu  | df drops    %10llu  |\n",
-		   mcast->mirror_drop_pkt, reass->accelerated, frag->df_drops);
+		   "|                           | Accelerated %10llu  | df drops    %10llu  |\n",
+		   reass->accelerated_pkts, frag->df_drops);
 	pr_buf_cat(buf, sz, *n,
 		   "|                           | Diverted    %10llu  | max frags dr%10llu  |\n",
-		   reass->diverted, frag->max_frags_drops);
+		   reass->diverted_pkts, frag->max_frags_drops);
 	pr_buf_cat(buf, sz, *n,
 		   "|                           | Starvation  %10llu  |                         |\n",
-		   reass->err.frags_starv);
+		   reass->starvation_pkts);
 	pr_buf_cat(buf, sz, *n,
 		   "|                           | Errors      %10llu  |                         |\n",
-		   reass_err);
+		   reass->errors);
 	pr_buf_cat(buf, sz, *n,
 		   "+---------------------------+-------------------------+-------------------------+\n\n");
 
@@ -1106,9 +1062,9 @@ s32 pp_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 	struct mod_stats *mod;
 	struct rx_dma_stats *rx_dma;
 	struct pp_qos_stats *qos;
-	struct mcast_stats *mcast;
+	struct smgr_mcast_pkt_stats *mcast;
 	struct smgr_sq_stats *syncq;
-	struct frag_stats *frag;
+	struct smgr_frag_stats *frag;
 
 	if (unlikely(ptr_is_null(buf) || ptr_is_null(n) || ptr_is_null(stats)))
 		return -EINVAL;
@@ -1159,11 +1115,11 @@ s32 pp_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 		   chk->pkts_rcvd_from_cls - chk->accelerated_pkts,
 		   "TX   Syncq Packets", syncq->packets_accepted);
 	pr_buf_cat(buf, sz, *n, "| %-25s | %-20llu | %-25s | %-20u |\n",
-		   "RX Multicast Packets", mcast->rx_pkt,
+		   "RX Multicast Packets", mcast->rx,
 		   "Drop Syncq Packets", syncq->packets_dropped);
 	pr_buf_cat(buf, sz, *n, "| %-25s | %-20llu | %-25s | %-20llu |\n",
-		   "TX Multicast Packets", mcast->tx_pkt,
-		   "Drop Multicast Packets", mcast->drop_pkt);
+		   "TX Multicast Packets", mcast->tx,
+		   "Drop Multicast Packets", mcast->drop);
 	pr_buf_cat(buf, sz, *n,
 		   "+---------------------------+----------------------+---------------------------+----------------------+\n");
 	pr_buf_cat(buf, sz, *n, "| %-99s |\n", "          Drop Reasons");
@@ -1214,18 +1170,6 @@ s32 pp_global_stats_show(char *buf, size_t sz, size_t *n, void *stats,
 	return 0;
 }
 
-#ifdef CONFIG_DEBUG_FS
-u32 ignore_clk_updates_get(void)
-{
-	return db->dbg_ignore_clock_freq_updates;
-}
-
-void ignore_clk_updates_set(u32 ignore_updates)
-{
-	db->dbg_ignore_clock_freq_updates = ignore_updates;
-}
-#endif
-
 /**
  * @brief PP SKB cookie destructor
  * @param c skb cookie to free
@@ -1267,46 +1211,7 @@ static s32 __pp_misc_db_init(struct pp_misc_init_param *init_param)
 	}
 
 	db->hw_clk = init_param->hw_clk;
-	/* Limit max printout to 10 lines by default */
 	db->dbg_print_cnt = 10;
-	/* Do not ignore updates by default */
-	db->dbg_ignore_clock_freq_updates = 0;
-	return 0;
-}
-
-static u32 convert_event_to_hw_clk(unsigned long e)
-{
-	if (e == EPU_ADP_DFS_LVL_H)
-		return HIGH_CLOCK;
-	else if (e == EPU_ADP_DFS_LVL_M)
-		return MED_CLOCK;
-	else if (e == EPU_ADP_DFS_LVL_L)
-		return LOW_CLOCK;
-
-	pr_err("Invalid event received [%lu]\n", e);
-	return HIGH_CLOCK;
-}
-
-/**
- * @brief Called to update upon clock freq' changes
- * @param nb notifier block
- * @param e new clock EPU_ADP_DFS_LVL_H | EPU_ADP_DFS_LVL_M | EPU_ADP_DFS_LVL_L
- * @param data not relevant
- * @return s32
- */
-static int pm_notifier(struct notifier_block *nb, unsigned long e, void *data)
-{
-	u32 hw_clk;
-
-	/* in case we would like to ignore updates, then just return */
-	if (db->dbg_ignore_clock_freq_updates) {
-		pr_info("DBG: PPv4 driver ignores clock freq update\n");
-		return 0;
-	}
-
-	hw_clk = convert_event_to_hw_clk(e);
-	if (pp_hw_clock_freq_set(hw_clk))
-		pr_err("Failed to run pp_hw_clock_freq_set(%u)\n", hw_clk);
 	return 0;
 }
 #endif /* CONFIG_PPV4_LGM */
@@ -1347,10 +1252,7 @@ s32 pp_misc_init(struct pp_misc_init_param *init_param)
 		pr_err("Failed to init sysfs stuff, ret %d\n", ret);
 		return ret;
 	}
-
-	ret = epu_adp_lvl_notify_register(&nb);
-	if (unlikely(ret))
-		pr_err("Failed to epu_adp_lvl_notify_register\n");
+	pr_debug("done\n");
 
 #endif /* CONFIG_PPV4_LGM */
 
@@ -1381,7 +1283,6 @@ void pp_misc_exit(void)
 		kfree(db);
 		db = NULL;
 	}
-	epu_adp_lvl_notify_unregister(&nb);
 #endif
 
 	pr_debug("done\n");

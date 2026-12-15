@@ -58,10 +58,6 @@ void get_avenrun(unsigned long *loads, unsigned long offset, int shift)
 }
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/
 
-#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
-#define global_page_state(a) global_zone_page_state(a)
-#endif
-
 #if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
 #define cputime_t u64
 #define jiffies_to_cputime(j) jiffies_to_nsecs(j)
@@ -77,6 +73,18 @@ void get_avenrun(unsigned long *loads, unsigned long offset, int shift)
 
 #if KERNEL_VERSION(3, 5, 0) > LINUX_VERSION_CODE
 #define sprint_symbol_no_offset(symname, addr)   lookup_symbol_name(addr, symname)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define avm_compat_totalram_pages() totalram_pages()
+#else
+#define avm_compat_totalram_pages() (totalram_pages)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+#define avm_compat_free_pages() global_zone_page_state(NR_FREE_PAGES)
+#else
+#define avm_compat_free_pages() global_page_state(NR_FREE_PAGES)
 #endif
 
 #if defined(CONFIG_X86)
@@ -207,12 +215,12 @@ void avm_cpu_wait_start(void)
 }
 
 static struct _hist_process_times {
-	unsigned long last_runtime;
+	cputime_t last_runtime;
 	unsigned int pid;
 	unsigned int mark;
 } hist_process_times[200];
 
-static unsigned long last_process_cputime;
+static cputime_t last_process_cputime;
 
 /**
  */
@@ -381,8 +389,11 @@ static char *page_allocfault_statistic(char *txt, int txt_len, int cpu, unsigned
 	return txt;
 }
 
+/* These are available from linux/sched/loadavg.h on kernels >= 4.20 */
+#ifndef LOAD_FRAC
 #define LOAD_INT(x) ((x) >> FSHIFT)
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1 - 1)) * 100)
+#endif
 /**
  * j_diff:    measure time
  * run_percent: load since last measure
@@ -395,7 +406,7 @@ static void display_systemload(int cpu, unsigned long j_diff, unsigned long run_
 	char txt_pgallocfault[64];
 	struct _avm_pagefault *pgf = per_cpu_ptr(&avm_pagefault, cpu);
 	unsigned long avnrun[3];
-	unsigned long sum_pages, pg_fault_max;
+	unsigned long pg_fault_max;
 
 	if (j_diff == 0) {
 		return;
@@ -403,26 +414,6 @@ static void display_systemload(int cpu, unsigned long j_diff, unsigned long run_
 	get_avenrun(avnrun, FIXED_1 / 200, 0);
 	pg_fault_max = pgf->faultlink_max;
 	pgf->faultlink_max = 0;
-
-	sum_pages = global_page_state(NR_ACTIVE_ANON)+
-		    global_page_state(NR_INACTIVE_ANON)+
-		    global_page_state(NR_ACTIVE_FILE)+
-		    global_page_state(NR_INACTIVE_FILE)+
-#if KERNEL_VERSION(2, 6, 32) <= LINUX_VERSION_CODE
-		    global_page_state(NR_ISOLATED_ANON)+
-		    global_page_state(NR_ISOLATED_FILE)+
-		    global_page_state(NR_SHMEM)+
-#endif
-		    global_page_state(NR_UNEVICTABLE)+
-		    global_page_state(NR_FILE_DIRTY)+
-		    global_page_state(NR_WRITEBACK)+
-		    global_page_state(NR_UNSTABLE_NFS)+
-		    global_page_state(NR_FREE_PAGES)+
-		    global_page_state(NR_SLAB_RECLAIMABLE)+
-		    global_page_state(NR_SLAB_UNRECLAIMABLE)+
-		    global_page_state(NR_FILE_MAPPED)+
-		    global_page_state(NR_PAGETABLE)+
-		    global_page_state(NR_BOUNCE);
 
 	pr_warn("[%x]system-load %3lu%% loadavg %lu.%lu %lu.%lu %lu.%lu -%s%s"\
 		" pgstat: sum=%lu free=%lu slab=%lu%s%s%s (sleep %lu)\n",
@@ -433,9 +424,18 @@ static void display_systemload(int cpu, unsigned long j_diff, unsigned long run_
 		LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
 		process_runtime(txt_process, sizeof(txt_process)),
 		softirq_runtime(txt_softirq, sizeof(txt_softirq), cpu),
-		sum_pages,
-		global_page_state(NR_FREE_PAGES),
-		global_page_state(NR_SLAB_RECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE),
+		avm_compat_totalram_pages(),
+		avm_compat_free_pages(),
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+		global_node_page_state_pages(NR_SLAB_RECLAIMABLE_B) +
+		global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B),
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
+		global_node_page_state(NR_SLAB_RECLAIMABLE) +
+		global_node_page_state(NR_SLAB_UNRECLAIMABLE),
+#else
+		global_page_state(NR_SLAB_RECLAIMABLE) +
+		global_page_state(NR_SLAB_UNRECLAIMABLE),
+#endif
 		page_allocfault_statistic(txt_pgallocfault, sizeof(txt_pgallocfault), cpu, j_diff),
 		print_ai_info(txt[0], sizeof(txt[0]), j_diff / HZ, 0),
 		print_ai_info(txt[1], sizeof(txt[1]), j_diff / HZ, 1),

@@ -1300,4 +1300,4 @@ void avm_tick_jiffies_update(void)
 {
     tick_do_update_jiffies64(ktime_get());
 }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif

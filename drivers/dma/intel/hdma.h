@@ -141,7 +141,8 @@ struct dmax_chan {
 	int pkt_size;
 	int p2pcpy;
 	int global_buffer_len; /* Used for peri_to_peri */
-	struct mutex ch_lock;
+	spinlock_t ch_lock;
+	spinlock_t ch_req; /* spin lock for request or free */
 	const char *device_id;
 	spinlock_t irq_lock; /* sahred resource exclusive in irq context */
 	void **opt; /* Dynamic allocate */
@@ -200,7 +201,6 @@ struct dma_ctrl {
 	u32 arb_type;
 	u32 labcnt; /* Look ahead buffer counter */
 	u32 pollcnt;
-	u32 pollcnt_arb;
 	u32 orrc; /* Outstanding read count */
 	spinlock_t ctrl_lock; /* DMA controller register execlusive */
 	struct tasklet_struct dma_tasklet;

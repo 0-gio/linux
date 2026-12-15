@@ -142,7 +142,7 @@ void capi_oslib_trigger_scheduler(void)
 
 	if (p_local_scheduler_workqueue) {
 		/* yield/firq-context asynchron: see special handling before destroy_workqueue() */
-		rte_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU,
+		rte_queue_work_on(WORK_CPU_UNBOUND,
 				  p_local_scheduler_workqueue,
 				  &scheduler_work);
 	}
@@ -257,6 +257,7 @@ static void capi_oslib_scheduler(struct work_struct *work)
 
 	if (trigger_cycle) {
 		unsigned long trigger_diff = avm_get_cycles() - trigger_cycle;
+
 		trigger_cycle = 0;
 		generic_stat(&sched_trigger_latency, CLK_TO_USEC(trigger_diff));
 	}
@@ -309,7 +310,7 @@ static irqreturn_t capi_oslib_irq_handler(int irq __attribute__((unused)), void 
 	p_local_scheduler_workqueue = READ_ONCE(p_scheduler_workqueue);
 
 	if (p_local_scheduler_workqueue)
-		queue_work_on(PCMLINK_TASKLET_CONTROL_CPU,
+		queue_work_on(WORK_CPU_UNBOUND,
 			      p_local_scheduler_workqueue, &scheduler_work);
 
 	/* ensure consistency of in-use counter vs. use of

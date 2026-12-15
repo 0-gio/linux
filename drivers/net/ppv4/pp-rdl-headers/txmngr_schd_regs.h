@@ -1,16 +1,16 @@
 /**
- * txmngr_schd_regs.h
+ * tx_mgr_sched_regs.h
  * Description: txmngr_schd_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_TX_MGR_SCHED_H_
 #define _PP_TX_MGR_SCHED_H_
 
-#define PP_TX_MGR_SCHED_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_TX_MGR_SCHED_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_TX_MGR_SCHED_BASE (0xF1200800ULL)
 
 /**

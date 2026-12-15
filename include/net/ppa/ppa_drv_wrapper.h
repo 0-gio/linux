@@ -87,17 +87,4 @@ extern int ppa_drv_get_netif_qid_with_pkt(struct sk_buff *skb, void *arg, int is
 extern int ppa_drv_ppe_clk_change(unsigned int arg, unsigned int flags);
 extern int ppa_drv_ppe_pwm_change(unsigned int arg, unsigned int flags); /*  arg - parameter, flags - 1: clock gating on/off, 2: power gating on/off*/
 extern struct ppe_directpath_data *ppa_drv_g_ppe_directpath_data;
-extern struct proc_dir_entry *g_ppa_proc_dir;
-struct dentry *ppa_debugfs_dir_get(void);
-struct dentry *ppa_hal_debugfs_dir_get(void);
-struct ppa_debugfs_files {
-	const char *name;
-	umode_t perm;
-	const struct file_operations *fops;
-	struct dentry *file;
-};
-int32_t ppa_debugfs_create(struct dentry *root, const char *dname,
-			   struct dentry **parent, struct ppa_debugfs_files *files, uint32_t count);
-void ppa_debugfs_remove(struct dentry *parent,
-			struct ppa_debugfs_files *files, uint32_t count);
 #endif /*end of PPA_DRV_WRAPPER_2011_03_14*/

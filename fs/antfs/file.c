@@ -564,6 +564,27 @@ out:
 	return err;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+static void antfs_readahead(struct readahead_control *rac)
+{
+	struct address_space *mapping = rac->mapping;
+	struct ntfs_inode *ni = ANTFS_NI(mapping->host);
+
+	if ((ANTFS_NA(ni)->data_flags & ATTR_COMPRESSION_MASK) ||
+	    !NAttrNonResident(ANTFS_NA(ni)) ||
+	    (ni->vol->efs_raw &&
+	    (ANTFS_NA(ni)->data_flags & ATTR_IS_ENCRYPTED)) ||
+	    (ANTFS_NA(ni)->initialized_size < ANTFS_NA(ni)->data_size)) {
+		// no readahead for compressed/encrypted/resident/partially initialized files
+		return;
+	} else {
+		mpage_readahead(rac, antfs_get_block);
+	}
+
+	return;
+}
+
+#else
 /**
  * @brief reads multiple pages from the disk
  *
@@ -584,6 +605,7 @@ out:
  * @mapping. For every other @file generic @ref mpage_readpages with
  * @ref antfs_get_block() is used.
  */
+
 static int antfs_readpages(struct file *file, struct address_space *mapping,
 			   struct list_head *pages, unsigned nr_pages)
 {
@@ -626,18 +648,6 @@ static int antfs_readpages(struct file *file, struct address_space *mapping,
 		pgoff_t page_idx_to_init;
 		bool do_init_page = false;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
-		DEFINE_READAHEAD(rac, file, NULL, mapping, 0);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-		DEFINE_READAHEAD(rac, file, mapping, 0);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-		struct readahead_control rac = {
-		.file = file,
-		.mapping = mapping,
-		._index = 0,
-	};
-#endif
-
 		if (page_offs & (buffer_len - 1)) {
 			/* If initialized size is not on buffer boundary, walk
 			 * all requested pages and check if there is a page
@@ -672,13 +682,8 @@ static int antfs_readpages(struct file *file, struct address_space *mapping,
 			}
 		}
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 		err = mpage_readpages(mapping, pages, nr_pages,
 				antfs_get_block);
-#else
-		mpage_readahead(&rac, antfs_get_block);
-		err = 0;
-#endif
 		if (!err && do_init_page) {
 			/* Initialize stuff past initialized_size with zero. */
 			page = grab_cache_page(mapping, page_idx_to_init);
@@ -705,6 +710,7 @@ static int antfs_readpages(struct file *file, struct address_space *mapping,
 
 	return err;
 }
+#endif
 
 /**
  * @brief performs the actual writing back to the disk
@@ -1540,8 +1546,17 @@ static const struct file_operations antfs_file_operations = {
 };
 
 static const struct address_space_operations antfs_file_aops = {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0)
+	.dirty_folio	= block_dirty_folio,
+#else
+	.set_page_dirty = __set_page_dirty_buffers,
+#endif
 	.readpage = antfs_readpage,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+	.readahead = antfs_readahead,
+#else
 	.readpages = antfs_readpages,
+#endif
 	.writepage = antfs_writepage,
 	.writepages = antfs_writepages,
 	.write_begin = antfs_write_begin,

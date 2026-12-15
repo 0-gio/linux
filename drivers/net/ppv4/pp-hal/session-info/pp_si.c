@@ -736,6 +736,8 @@ static s32 __pp_si_bce_encode(struct pp_hw_si *hw_si, struct pp_si *si)
  */
 static s32 __pp_si_fv_encode(struct pp_hw_si *hw_si, struct pp_si *si)
 {
+	si->fv_sz = roundup(si->fv_sz, 16);
+
 	/* make sure fv doesn't overlap bce */
 	if ((sizeof(*hw_si) - si->fv_sz) < (si->bce_start + si->bce_sz)) {
 		pr_err("FV overlap bce region, fv sz %u, bce start %u, bce sz %u",

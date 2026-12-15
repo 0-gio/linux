@@ -467,9 +467,9 @@ static void uc_dbg_log_show(struct seq_file *f)
 	{
 		if (strlen(msg->str) == 0)
 			continue;
-		seq_printf(f, "[%8x]:[%-5s]:[%u.%02u][%s]: %s %u, %#x\n",
-			   msg->ts, level_str[msg->level], msg->cid, msg->tid,
-			   msg->func, msg->str, msg->val, msg->val);
+		seq_printf(f, "[%8x]:[%-5s]:[%s]: %s %u, %#x\n",
+			   msg->ts, level_str[msg->level], msg->func,
+			   msg->str, msg->val, msg->val);
 	}
 	seq_puts(f, "\n");
 
@@ -776,64 +776,15 @@ static void uc_task_show(bool uc_is_egr, struct seq_file *f)
 
 static void uc_egr_task_show(struct seq_file *f)
 {
-	uc_task_show(UC_IS_EGR, f);
+	uc_task_show(true, f);
 }
 PP_DEFINE_DEBUGFS(egr_task, uc_egr_task_show, uc_task_set);
 
 static void uc_ing_task_show(struct seq_file *f)
 {
-	uc_task_show(UC_IS_ING, f);
+	uc_task_show(true, f);
 }
 PP_DEFINE_DEBUGFS(ing_task, uc_ing_task_show, uc_task_set);
-
-static void uc_egr_writer_show(struct seq_file *f)
-{
-	u32 port, cid, queue, credits;
-	bool en;
-	u8 num_cpu;
-	static const char *const port_str[UC_EGR_MAX_PORT] = {
-		"MULTICAST",
-		"REASSEMBLY",
-		"FRAGMENTATION",
-		"TURBODOX",
-		"IPSEC",
-	};
-
-	uc_ccu_maxcpus_get(UC_IS_EGR, &num_cpu);
-
-	seq_puts(f,
-		 " +---------------------------------------------------------------+\n");
-	seq_printf(f, " | %-16s", "Port");
-	seq_printf(f, " | %-7s", "Enable");
-	seq_printf(f, " | %-6s", "Credit");
-	seq_printf(f, " | %-8s", "Mapping");
-	seq_printf(f, " | %12s |\n", "Queue Credit");
-	seq_puts(f,
-		 " +------------------+---------+--------+----------+--------------+\n");
-
-	for (port = 0; port < UC_EGR_MAX_PORT; port++) {
-		uc_egr_writer_port_en_get(port, &en);
-		uc_egr_writer_port_credit_get(port, &credits);
-		seq_puts(f, " |");
-		seq_printf(f, " %-2u-%-13s |", port, port_str[port]);
-		seq_printf(f, " %-7s |", BOOL2EN(en));
-		seq_printf(f, " %-6u |", credits);
-
-		for (cid = 0; cid < (u32)num_cpu; cid++) {
-			if (cid != 0)
-				seq_puts(f,
-					 " |                  |         |        |");
-			uc_egr_writer_map_get(cid, port, &queue);
-			uc_egr_writer_queue_credit_get(cid, port, &credits);
-			seq_printf(f, " CPU%u: Q%u |", cid, queue);
-			seq_printf(f, " %-12u |\n", credits);
-		}
-		seq_puts(f,
-			 " |------------------+---------+--------+----------+--------------|\n");
-	}
-}
-
-PP_DEFINE_DEBUGFS(egr_writer, uc_egr_writer_show, NULL);
 
 static struct debugfs_file uc_dbg_files[] = {
 	{ "nf_cfg", &PP_DEBUGFS_FOPS(nf_cfg) },
@@ -850,7 +801,6 @@ static struct debugfs_file uc_dbg_files[] = {
 	{ "egr_task", &PP_DEBUGFS_FOPS(egr_task) },
 	{ "ing_tasks", &PP_DEBUGFS_FOPS(ing_tasks) },
 	{ "ing_task", &PP_DEBUGFS_FOPS(ing_task) },
-	{ "egr_writer", &PP_DEBUGFS_FOPS(egr_writer) },
 };
 
 s32 uc_dbg_init(struct dentry *parent)

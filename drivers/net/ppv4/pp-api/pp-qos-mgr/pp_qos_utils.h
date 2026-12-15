@@ -3,7 +3,7 @@
  * Description: Packet Processor QoS Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2017-2020 Intel Corporation
+ * Copyright (C) 2017-2019 Intel Corporation
  */
 #ifndef PP_QOS_UTILS_H
 #define PP_QOS_UTILS_H
@@ -13,13 +13,6 @@
 #include <linux/range.h>
 #include "pp_qos_uc_defs.h"
 #include "pp_qos_common.h"
-
-extern u64 qos_wred_base_addr;
-#define QOS_WRED_BASE_ADDR qos_wred_base_addr
-#ifdef WRED_REG_BASE
-#undef WRED_REG_BASE
-#define WRED_REG_BASE qos_wred_base_addr
-#endif
 
 /******************************************************************************/
 /*                              CONF                                          */
@@ -44,31 +37,14 @@ extern u64 qos_wred_base_addr;
 #define PPV4_QOS_LOGGER_BUF_SIZE (PPV4_QOS_LOGGER_HEADROOM_SIZE + \
 				  (PPV4_QOS_LOGGER_MSG_SIZE * 4096))
 
-#define PPV4_QOS_DMA_BUFF_SIZE 4096
-
 #define FIRMWARE_FILE "ppv4-qos-fw.elf"
 /******************************************************************************/
 /*                              DEFINES                                       */
 /******************************************************************************/
 
-/**
- * @define non allocated octet is marked as invalid
- */
 #define QOS_INVALID_OCTET 0xFFFFU
-
-/**
- * @define non allocated phy is marked as invalid
- */
 #define QOS_INVALID_PHY 0xFFFFU
-
-/**
- * @define non allocated rlm is marked as invalid
- */
 #define QOS_INVALID_RLM (QOS_INVALID_PHY)
-
-/**
- * @define allocated logical id is marked as unmapped until actual mapping
- */
 #define QOS_UNMAPPED_PHY 0xFFFEU
 
 #define QOS_CHILD_UNLIMITED_WEIGHT 127
@@ -110,10 +86,8 @@ extern u64 qos_wred_base_addr;
 #define QOS_MODIFIED_CODEL BIT(28)
 #define QOS_MODIFIED_PORT_GREEN_THRESHOLD BIT(29)
 #define QOS_MODIFIED_PORT_YELLOW_THRESHOLD BIT(30)
-#define QOS_MODIFIED_PORT_ENHANCED_WSP BIT(31)
 
 #define MAX_MOVING_NODES 8
-#define MAX_WSP_CHILDREN 8
 
 /******************************************************************************/
 /*                              TYPES                                         */
@@ -141,12 +115,10 @@ struct fw_sec_info {
  * @struct pp_qos_init_param - qos subsystem initialization struct
  * @valid                 params valid
  * @qos_uc_base           UC base address
- * @qos_wred_base         WRED base address
  * @wakeuc                wkae uC register base address
  * @max_ports             Maximum supported ports
  * @max_queues            Maximum supported queues
  * @num_syncqs            Maximum supported sync queues (user)
- * @enhanced_wsp          When set enhanced WSP feature is enabled
  * @wred_prioritize_pop   set to 1 to prioritize pop
  * @wred_total_avail_resources upper bound for the sum of bytes on all queues
  * @wred_p_const          WRED algorithm p, used for calculating
@@ -176,12 +148,10 @@ struct fw_sec_info {
 struct pp_qos_init_param {
 	bool valid;
 	u64 qos_uc_base;
-	u64 qos_wred_base;
 	u64 wakeuc;
 	u32 max_ports;
 	u32 max_queues;
 	u32 num_syncqs;
-	u32 enhanced_wsp;
 	u32 wred_prioritize_pop;
 	u32 wred_total_avail_resources;
 	u32 wred_p_const;
@@ -254,24 +224,15 @@ struct pp_pool {
 };
 
 /* Additional 4 bytes for the validation signature */
-#define PPV4_QOS_STAT_SIZE                    \
-	(max(sizeof(struct qm_info),          \
-	     sizeof(struct system_stats_s)) + \
+#define PPV4_QOS_STAT_SIZE                                    \
+	(max(sizeof(struct queue_stat_info) * NUM_Q_ON_QUERY, \
+	     sizeof(struct system_stats_s)) +                 \
 	 4)
 
-/**
- * @struct pp_mapping
- * @brief Holds mapping between a logical id and a physical id. Used for:
- * 	  1. Logical id to physical node id mapping
- * 	  2. Logical id to physical queue id (rlm) mapping
- */
 struct pp_mapping {
-	/* phyical id mapped to a logical id */
 	u16 id2phy[NUM_OF_NODES];
-	/* logical id mapped to a physical id */
 	u16 phy2id[NUM_OF_NODES];
-	/* replication tree id's */
-	u16 id2rep_id[NUM_OF_NODES];
+	u16 id2rep_id[NUM_OF_NODES]; /* replication tree id's */
 };
 
 struct octet_info {
@@ -319,23 +280,12 @@ struct parent_node_properties {
 #define WRED_MAX_ALLOWED_DEFAULT (0x400)
 
 struct qos_node {
-	/* Port / Sched / Queue */
 	enum node_type type;
-	/* Configured BW limit by user */
 	u32 bandwidth_limit;
-	/* Actual configured BW limit */
 	u32 actual_bandwidth_limit;
 	u16 shared_bw_group;
-	/* Max quantas that can be accumulated
-	 * num quantas = 1 << (max_burst)
-	 * Max value is 7
-	 */
-	u16 max_burst;
-	/* child properties, relevant for sched and queue */
 	struct child_node_properties child_prop;
-	/* parent properties, relevant for port and sched */
 	struct parent_node_properties parent_prop;
-	/* Dual rate shaper scheduler logical id */
 	u16 dr_sched_id;
 	union _data {
 		struct {
@@ -360,6 +310,7 @@ struct qos_node {
 			u32 min_guaranteed;
 			u32 fixed_green_prob;
 			u32 fixed_yellow_prob;
+			u16 max_burst;
 			u16 rlm;
 			u8 green_slope;
 			u8 yellow_slope;
@@ -367,25 +318,23 @@ struct qos_node {
 			u8 codel_en;
 			u16 is_alias;
 			u32 eir;
-			u16 ebs;
 			u16 last_active_port_phy;
 		} queue;
 	} data;
 
-#define NODE_FLAGS_USED BIT(0) /* Active node */
-#define NODE_FLAGS_INTERNAL BIT(1) /* Internal node */
-#define NODE_FLAGS_QUEUE_NEW_SYNCQ BIT(2) /* SQ allocated */
-#define NODE_FLAGS_QUEUE_CONNECTED_SYNCQ BIT(3) /* SQ connected to tree */
-#define NODE_FLAGS_PARENT_BEST_EFFORT_EN BIT(4) /* Best effort */
-#define NODE_FLAGS_REPLICATION_NODE BIT(5) /* Dual rate shaper replica */
-#define NODE_FLAGS_SCHED_SYNCQ BIT(6) /* Sched for SQ */
-#define NODE_FLAGS_PORT_PACKET_CREDIT_EN BIT(7) /* Packet credit mode */
-#define NODE_FLAGS_PORT_BYTE_CREDIT_EN BIT(8) /* Byte credit - DEPRECATED */
-#define NODE_FLAGS_QUEUE_WRED_EN BIT(10) /* WRED algorithm enabled */
-#define NODE_FLAGS_QUEUE_BLOCKED BIT(11) /* Queue is blocked */
-#define NODE_FLAGS_QUEUE_WRED_FIXED_DROP_PROB_EN BIT(12) /* Fixed drop prob */
-#define NODE_FLAGS_QUEUE_AQM BIT(13) /* Connected to AQM context */
-#define NODE_FLAGS_ENHANCED_WSP BIT(14) /* Enhanced WSP Port */
+#define NODE_FLAGS_USED BIT(0)
+#define NODE_FLAGS_INTERNAL BIT(1)
+#define NODE_FLAGS_QUEUE_NEW_SYNCQ BIT(2)
+#define NODE_FLAGS_QUEUE_CONNECTED_SYNCQ BIT(3)
+#define NODE_FLAGS_PARENT_BEST_EFFORT_EN BIT(4)
+#define NODE_FLAGS_REPLICATION_NODE BIT(5)
+#define NODE_FLAGS_SCHED_SYNCQ BIT(6)
+#define NODE_FLAGS_PORT_PACKET_CREDIT_EN BIT(7)
+#define NODE_FLAGS_PORT_BYTE_CREDIT_EN BIT(8)
+#define NODE_FLAGS_QUEUE_WRED_EN BIT(10)
+#define NODE_FLAGS_QUEUE_BLOCKED BIT(11)
+#define NODE_FLAGS_QUEUE_WRED_FIXED_DROP_PROB_EN BIT(12)
+#define NODE_FLAGS_QUEUE_AQM BIT(13)
 	u16 flags;
 };
 
@@ -394,7 +343,7 @@ struct pp_nodes {
 };
 
 struct shared_bw_group {
-	u32 max_burst;
+	u32 limit;
 	u8 used;
 	u8 reserved;
 };
@@ -408,9 +357,6 @@ struct driver_cmds {
 
 /* HW configuration */
 struct hw_conf {
-	void *dma_buff_virt;
-	dma_addr_t dma_buff_phys;
-	size_t dma_buff_sz;
 	void *qm_ddr_virt;
 	dma_addr_t qm_ddr_phys;
 	u32 qm_num_pages;
@@ -430,9 +376,6 @@ struct hw_conf {
 	void *sbwl_ddr_virt;
 	dma_addr_t sbwl_ddr_phys;
 	size_t sbwl_sz;
-	void *wsp_queues_ddr_virt;
-	dma_addr_t wsp_queues_ddr_phys;
-	size_t wsp_queues_sz;
 	void *api_str_buf;
 	u16 *rlms_container;
 	u32 max_bw_limit_kbps; /* @todo remove this workaround */
@@ -465,18 +408,11 @@ enum rlm_range {
 	RLM_RANGES_MAX,
 };
 
-struct wsp_helper_cfg {
-	bool enable;
-	u32 timeout_microseconds;
-	u32 byte_threshold;
-	u32 num_queues;
-};
 struct pp_qos_dev {
 	LOCK lock;
 	u32 id;
 	bool initialized;
 	struct qos_aqm_sf_entry sf_entry[PP_QOS_AQM_MAX_SERVICE_FLOWS];
-	struct wsp_helper_cfg ewsp_cfg;
 	struct pp_qos_init_param init_params;
 	struct shared_bw_group groups[QOS_MAX_SHARED_BW_GRP + 1];
 	struct pp_pool *ids;
@@ -486,8 +422,8 @@ struct pp_qos_dev {
 	struct range rlm_ranges[RLM_RANGES_MAX];
 	struct pp_pool *portsphys;
 	struct pp_nodes *nodes;
-	struct pp_mapping *mapping; /* logical id/phy id mapping */
-	struct pp_mapping *rlm_mapping; /* logical id/rlm mapping*/
+	struct pp_mapping *mapping;
+	struct pp_mapping *rlm_mapping;
 	struct pp_octets *octets;
 	struct pp_queue *queue;
 	struct pp_syncq *syncq;
@@ -598,15 +534,6 @@ s32 qos_clk_depend_nodes_list_get(struct pp_qos_dev *qdev, ulong *bmap, u32 n);
 s32 pp_qos_dev_init(struct pp_qos_dev *qos_dev, struct pp_qos_init_param *conf);
 
 /**
- * @brief Init WRED HW registers to prevent packets
- *        to queued into the queues before the uC
- *        was initialized
- * @param qdev
- * @return int 0 on success, error code otherwise
- */
-int qos_init_wred_hw(struct pp_qos_dev *qdev);
-
-/**
  * pp_qos_dev_clean() - clean resources.
  * @qos_dev: handle to qos device instance obtained from pp_qos_dev_open
  *
@@ -634,8 +561,6 @@ void qos_dbg_tree_show(struct pp_qos_dev *qdev, bool user_tree,
 		       struct seq_file *s);
 void qos_dbg_tree_show_locked(struct pp_qos_dev *qdev, bool user_tree,
 			      struct seq_file *s);
-void qos_dbg_format_tree_show_locked(struct pp_qos_dev *qdev, bool user_tree,
-				     struct seq_file *s);
 s32 qos_dbg_qm_stat_show(struct pp_qos_dev *qdev, struct seq_file *s);
 
 /* Phy octet mapping */
@@ -708,14 +633,6 @@ static inline bool node_port(const void *_node)
 	const struct qos_node *node = (const struct qos_node *)_node;
 
 	return node_used(node) && (node->type == TYPE_PORT);
-}
-
-static inline bool node_enhanced_wsp_port(const void *_node)
-{
-	const struct qos_node *node = (const struct qos_node *)_node;
-
-	return node_used(node) && (node->type == TYPE_PORT) &&
-	       QOS_BITS_IS_SET(node->flags, NODE_FLAGS_ENHANCED_WSP);
 }
 
 static inline bool node_sched(const void *_node)
@@ -821,7 +738,7 @@ u32 get_phy_from_id(const struct pp_mapping *map, u32 id);
 /* Map id <==> phy */
 void map_id_phy(struct pp_mapping *map, u32 id, u32 phy);
 
-/* Map id ==>  QOS_UNMAPPED_PHY */
+/* Map id ==>  QOS_UNKNOWN_PHY */
 void map_id_reserved(struct pp_mapping *map, u32 id);
 
 /* Invalidate id */
@@ -842,12 +759,10 @@ void map_invalidate_phy(struct pp_mapping *map, u32 phy);
 /* Invalidate both the id and the phy that is currently mapped to it */
 void map_invalidate_id_phy(struct pp_mapping *map, u32 id);
 
-/* Get db node structure from physical node id */
+/* Phy node mapping */
 struct qos_node *get_node_from_phy(struct pp_nodes *nodes, u32 phy);
 const struct qos_node *get_const_node_from_phy(const struct pp_nodes *nodes,
 					       u32 phy);
-
-/* Get physical node id from db node structure */
 u32 get_phy_from_node(const struct pp_nodes *nodes,
 		      const struct qos_node *node);
 
@@ -1070,16 +985,6 @@ void get_user_queues(struct pp_qos_dev *qdev, u32 phy, u16 *queue_ids, u32 size,
  */
 void get_node_queues(struct pp_qos_dev *qdev, u32 phy, u16 *queue_ids, u32 size,
 		     u32 *queues_num);
-
-/**
- * get_dr_sched_id() - Retrieves the port's dual rate scheduler.
- * @qdev: handle to qos device instance obtained previously from qos_dev_init
- * @id:   Node id. Can be any id in the tree
- *
- * Return: dual rate scheduler ID
- */
-u32 get_dr_sched_id(const struct pp_qos_dev *qdev, u32 id);
-
 /**
  * update_bwl_buffer() - Update all bw limit node values in temp
  *        buffer
@@ -1098,17 +1003,6 @@ void update_bwl_buffer(struct pp_qos_dev *qdev, u32 phy);
  */
 void get_active_port_rlms(struct pp_qos_dev *qdev, u32 phy, u16 *rlms, u32 size,
 			  u32 *queues_num);
-
-/**
- * update_wsp_info() - Update enhanced WSP buffer
- * @qdev:
- */
-void update_wsp_info(struct pp_qos_dev *qdev);
-
-/**
- * is_q_ewsp() - Return true if queue is ewsp
- */
-bool is_q_ewsp(struct pp_qos_dev *qdev, u32 id);
 
 /**
  * get_num_blocked_queues() - Return ammount of non-blocked
@@ -1240,26 +1134,14 @@ void __qos_ddr_free(struct pp_qos_dev *qdev);
 s32 allocate_ddr_for_qm_on_platform(struct pp_qos_dev *qdev);
 
 /**
- * @brief Copy from pp hw address using qos mcdma engine
+ * @brief Copy using qos uC mcdma (8 bytes transaction)
  * @param qdev
  * @param src_phy physical source address
- * @param dst_phy destination address
- * @param size number of bytes to copy
- * @return 0 on success, error code otherwise
- */
-s32 qos_uc_mcdma_copy_from_hw(struct pp_qos_dev *qdev, u32 src_phy, void *dst,
-			      u32 size);
-
-/**
- * @brief Copy to pp hw address using qos uC mcdma
- * @param qdev
- * @param src source address
  * @param dst_phy physical destination address
  * @param size number of bytes to copy
- * @return 0 on success, error code otherwise
  */
-s32 qos_uc_mcdma_copy_to_hw(struct pp_qos_dev *qdev, void *src, u32 dst_phy,
-			    u32 size);
+void qos_uc_mcdma_copy(struct pp_qos_dev *qdev, u32 src_phy, u32 dst_phy,
+		       u32 size);
 
 /**
  * @brief Push qos descriptor to queue

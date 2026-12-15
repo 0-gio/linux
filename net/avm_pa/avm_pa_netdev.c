@@ -1,5 +1,5 @@
 /*
- * Packet Accelerator Fragmentation
+ * AVM packet accelerator - struct net_device support
  *
  * SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
  *
@@ -24,20 +24,26 @@ static int pa_notifier_event(struct notifier_block *notifier,
 #else
 	struct net_device *dev = netdev_notifier_info_to_dev((const struct netdev_notifier_info *) ptr);
 #endif
-	struct avm_pa_pid *pid;
 
 	switch (event) {
 	case NETDEV_CHANGEMTU:
 		/* Must observe MTU changes to avoid passing oversized frames to the
 		 * drivers. Smaller MTU invalidates existing sessions.
 		 */
-		pid = avm_pa_pid_get_pid(AVM_PA_DEVINFO(dev)->pid_handle);
-		if (pid) {
-			if (dev->mtu < pid->cfg.default_mtu)
-				avm_pa_flush_sessions_for_pid(pid->pid_handle);
-			pid->cfg.default_mtu = dev->mtu;
-			avm_pa_pid_put(pid->pid_handle);
+		avm_pa_dev_set_mtu(AVM_PA_DEVINFO(dev), dev->mtu, dev->mtu);
+		break;
+	case NETDEV_REGISTER:
+		if (netif_is_bridge_master(dev)) {
+			struct avm_pa_node_cfg cfg;
+
+			cfg.v4_mtu = dev->mtu;
+			cfg.v6_mtu = dev->mtu;
+			avm_pa_dev_node_register(AVM_PA_DEVINFO(dev), dev->name, &cfg, GFP_KERNEL);
 		}
+		break;
+	case NETDEV_UNREGISTER:
+		if (netif_is_bridge_master(dev))
+			avm_pa_dev_node_unregister(AVM_PA_DEVINFO(dev));
 		break;
 	}
 

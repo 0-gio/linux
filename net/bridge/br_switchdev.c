@@ -58,12 +58,8 @@ bool nbp_switchdev_allowed_egress(const struct net_bridge_port *p,
 }
 
 /* Flags that can be offloaded to hardware */
-#define BR_PORT_FLAGS_HW_OFFLOAD (BR_LEARNING | BR_FLOOD |                \
-				  BR_MCAST_FLOOD | BR_MCAST_DEST_LOOKUP | \
-				  BR_MCAST_SRC_LOOKUP | BR_ISOLATED | \
-				  BR_HAIRPIN_MODE | BR_MULTICAST_TO_UNICAST | \
-				  BR_MCAST_FLOOD | BR_BCAST_FLOOD | \
-				  BR_SOFTWARE_FWD)
+#define BR_PORT_FLAGS_HW_OFFLOAD (BR_LEARNING | BR_FLOOD | \
+				  BR_MCAST_FLOOD | BR_SOFTWARE_FWD)
 
 int br_switchdev_set_port_flag(struct net_bridge_port *p,
 			       unsigned long flags,
@@ -99,24 +95,6 @@ int br_switchdev_set_port_flag(struct net_bridge_port *p,
 			(unsigned int)p->port_no, p->dev->name);
 		return err;
 	}
-
-	return 0;
-}
-
-int nbp_switchdev_avm_flood_ratelimit_set(struct net_bridge *br,
-					  int val)
-{
-	struct switchdev_attr attr = {
-		.orig_dev = br->dev,
-		.id = SWITCHDEV_ATTR_ID_BRIDGE_AVM_FLOOD_RATELIMIT,
-		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP | SWITCHDEV_F_DEFER,
-		.u.avm_flood_ratelimit = val,
-	};
-	int err;
-
-	err = switchdev_port_attr_set(br->dev, &attr);
-	if (err && err != -EOPNOTSUPP)
-		return err;
 
 	return 0;
 }

@@ -708,11 +708,6 @@ int GSW_ROUTE_SessionEntryAdd(void *cdev, GSW_ROUTE_Entry_t *rpar)
 #endif
 
 	if ((ethdev->gipver == LTQ_GSWIP_3_0) && ((ethdev->gsw_dev == LTQ_FLOW_DEV_INT_R))) {
-		if (rthandler->rstbl.nuentries >= RT_SESSION_TABLE_SIZE) {
-			retval = GSW_ROUTE_ERROR_RT_SESS_FULL;
-			goto UNLOCK_AND_RETURN;
-		}
-
 		if (rpar->nHashVal < 0) {
 			/* calculate hash index */
 			hindex = pae_hash_index(rpar);
@@ -1264,9 +1259,11 @@ int GSW_ROUTE_SessionEntryAdd(void *cdev, GSW_ROUTE_Entry_t *rpar)
 
 					rpar->nRtIndex = index;
 					retval = success;
+					goto UNLOCK_AND_RETURN;
 				}
 			}
 		}
+		retval = GSW_statusOk;
 		goto UNLOCK_AND_RETURN;
 
 	errexit:

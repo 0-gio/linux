@@ -14,13 +14,7 @@
 #define UC_VER_MAJOR(t) (t##_VER_MAJOR)
 #define UC_VER_MINOR(t) (t##_VER_MINOR)
 
-/* Ingress configuration. Must be aligned with the gdb structure in uc */
-#define INGRESS_GDB_SSRAM_OFF (0x4000)
-#define INGRESS_VER_SSRAM_OFF (INGRESS_GDB_SSRAM_OFF)
-#define INGRESS_HOST_INFO_PORT_SSRAM_OFF (INGRESS_GDB_SSRAM_OFF + 0x4)
-#define INGRESS_HOST_INFO_QUEUE_SSRAM_OFF (INGRESS_GDB_SSRAM_OFF + 0x8)
-#define INGRESS_HOST_INFO_BASE_POLICY_SSRAM_OFF (INGRESS_GDB_SSRAM_OFF + 0xc)
-#define INGRESS_HOST_INFO_POLICY_BMAP_SSRAM_OFF (INGRESS_GDB_SSRAM_OFF + 0x10)
+#define INGRESS_VER_SSRAM_OFF (0x4000)
 
 /* UC Egress SW implementation for A-STEP */
 /* CPU 3 DCCM address for the port credit inc address */
@@ -64,42 +58,6 @@ s32 uc_egr_mbox_init(void);
  * @brief exit the uc egress mailbox module
  */
 void uc_egr_mbox_exit(void);
-
-/**
- * @brief Get egress writter port enable
- * @param port port id
- * @param en
- * @return s32 0 on success, error code otherwise
- */
-s32 uc_egr_writer_port_en_get(u32 port, bool *en);
-
-/**
- * @brief Get the writer port and queue mapping
- *        for a specific CPU
- * @param cid cpu id
- * @param port port id
- * @param queue the mapped queue
- * @return s32 0 on success, error code otherwise
- */
-s32 uc_egr_writer_map_get(u32 cid, u32 port, u32 *queue);
-
-/**
- * @brief Get the writer credits for a the queue
- *        which is mapped to 'port' on CPU 'cid'
- * @param cid cpu id
- * @param port port id
- * @param credit the credits count
- * @return s32 0 on success, error code otherwise
- */
-s32 uc_egr_writer_queue_credit_get(u32 cid, u32 port, u32 *credit);
-
-/**
- * @brief Get the writer credits for a specific port
- * @param port port id
- * @param credit the credits count
- * @return s32 0 on success, error code otherwise
- */
-s32 uc_egr_writer_port_credit_get(u32 port, u32 *credit);
 
 /**
  * @brief Get the program counter register of CPU's task
@@ -186,6 +144,24 @@ void uc_ccu_enable_set(bool uc_is_egr, u32 cid, bool enable);
  * @return s32 0 on success, error code otherwise
  */
 s32 uc_ccu_irr_get(bool uc_is_egr, u32 *irr_bitmap);
+
+/**
+ * @brief get ccu GP register value
+ * @param uc_is_egr select the uc cluster
+ * @param idx gp register index
+ * @param gpreg gp register value
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ccu_gpreg_get(bool uc_is_egr, u32 idx, u32 *gpreg);
+
+/**
+ * @brief set ccu GP register value
+ * @param uc_is_egr select the uc cluster
+ * @param idx gp register index
+ * @param gpreg gp register value
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ccu_gpreg_set(bool uc_is_egr, u32 idx, u32 gpreg_val);
 
 /**
  * @brief get the maximum supported cpus in cluster

@@ -22,8 +22,6 @@
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/regmap.h>
-#include <linux/of_gpio.h>
-#include <linux/gpio.h>
 
 #ifndef CONFIG_X86_INTEL_CE2700
 
@@ -512,12 +510,11 @@ void gsw_ext_r32(void *cdev, short offset, short shift, short size, u32 *value)
 	else
 		addr = (offset | pethdev->gswex_base);
 
-	spin_lock(&pethdev->lock_gswex);
-	pethdev->gswex_slave_mii_bus->write(pethdev->gswex_slave_mii_bus,
-					    pethdev->ext_phyid, 0x1F, addr);
-	rvalue = pethdev->gswex_slave_mii_bus->read(pethdev->gswex_slave_mii_bus,
-						    pethdev->ext_phyid, 0);
-	spin_unlock(&pethdev->lock_gswex);
+	/*TODO mdiobus_read/mdiobus_write failing using switch_cli */
+	pethdev->master_mii_bus->write(pethdev->master_mii_bus,
+				       pethdev->ext_phyid, pethdev->ext_phyid, addr);
+	rvalue = pethdev->master_mii_bus->read(pethdev->master_mii_bus,
+					       pethdev->ext_phyid, 0);
 
 	mask = (1 << size) - 1;
 	rvalue = (rvalue >> shift);
@@ -528,7 +525,7 @@ void gsw_ext_r32(void *cdev, short offset, short shift, short size, u32 *value)
 void gsw_ext_w32(void *cdev, short offset, short shift, short size, u32 value)
 {
 	u16 data;
-	u32 mask, rvalue = 0;
+	u32 rvalue, mask;
 	ethsw_api_dev_t *pethdev = GSW_PDATA_GET(cdev);
 
 	if (pethdev == NULL) {
@@ -536,25 +533,23 @@ void gsw_ext_w32(void *cdev, short offset, short shift, short size, u32 value)
 		return;
 	}
 
+	gsw_ext_r32(cdev, offset, 0, 16, &rvalue);
 
 	mask = (1 << size) - 1;
 	mask = (mask << shift);
-	if (0xffff & ~mask)
-		gsw_ext_r32(cdev, offset, 0, 16, &rvalue);
 	value = ((value << shift) & mask);
 	value = ((rvalue & ~mask) | value);
 
-	if ((offset & pethdev->gswex_sgmiibase) == pethdev->gswex_sgmiibase)
+	if ((offset & pethdev->gswex_sgmiibase) == 0xD000)
 		data = (offset);
 	else
 		data = (offset | pethdev->gswex_base);
 
-	spin_lock(&pethdev->lock_gswex);
-	pethdev->gswex_slave_mii_bus->write(pethdev->gswex_slave_mii_bus,
-					    pethdev->ext_phyid, 0x1F, data);
-	pethdev->gswex_slave_mii_bus->write(pethdev->gswex_slave_mii_bus,
-					    pethdev->ext_phyid, 0, value);
-	spin_unlock(&pethdev->lock_gswex);
+	/*TODO mdiobus_read/mdiobus_write failing using switch_cli */
+	pethdev->master_mii_bus->write(pethdev->master_mii_bus,
+				       pethdev->ext_phyid, pethdev->ext_phyid, data);
+	pethdev->master_mii_bus->write(pethdev->master_mii_bus,
+				       pethdev->ext_phyid, 0, value);
 }
 
 #endif
@@ -895,18 +890,17 @@ int ltq_gsw_api_register(struct platform_device *pdev)
 	ethsw_core_init_t core_init;
 	struct clk *clk;
 	struct gswss *gswdev = dev_get_drvdata(pdev->dev.parent);
-	u32 device_id;
+	u32 device_id = pdev->dev.parent->id;
 	struct device *dev = &pdev->dev;
 	struct device_node *mdio_node, *node = dev->of_node;
 	struct core_ops *ops = platform_get_drvdata(pdev);
 	ethsw_api_dev_t *prvdata = container_of(ops, ethsw_api_dev_t, ops);
 
-	device_id = prvdata->devid;
 	if (device_id >= LTQ_FLOW_DEV_MAX)
 		return -EINVAL;
 
 	/*Initialize global array*/
-	gswdev->core_dev[device_id] = pdev;
+	gswdev->core_dev = pdev;
 	/** Clear core_init */
 	memset(&core_init, 0, sizeof(ethsw_core_init_t));
 
@@ -984,7 +978,7 @@ int ltq_gsw_api_register(struct platform_device *pdev)
 		pEDev0->gsw_base = addr_gswl;
 	}
 
-	if (device_id == LTQ_FLOW_DEV_INT_R && (!prvdata->ext_switch)) {
+	if (device_id == LTQ_FLOW_DEV_INT_R) {
 		/* Init FLOW Switch Core Layer */
 		core_init.sdev = LTQ_FLOW_DEV_INT_R;
 		core_init.gsw_base_addr = addr_gswr;
@@ -1002,58 +996,33 @@ int ltq_gsw_api_register(struct platform_device *pdev)
 		pEDev1->gswr_base = addr_gswr;
 		pEDev1->gsw_base = addr_gswr;
 	}
+	result = gsw_mdio_alloc(pdev);
+	if (result != 0)
+		pr_debug("\nFailed to create mdio interface\n");
 
 	if (prvdata->ext_switch) {
-		enum of_gpio_flags gpio_flags;
-		int gpio;
-
-		mdio_node = of_parse_phandle(node, "slave-mdio", 0);
+		mdio_node = of_parse_phandle(node, "master-mdio", 0);
 		if (mdio_node)
-			prvdata->gswex_slave_mii_bus = of_mdio_find_bus(mdio_node);
-		if (!prvdata->gswex_slave_mii_bus) {
-			dev_err(prvdata->dev, "\ncannot get Slave MDIO bus\n");
+			prvdata->master_mii_bus = of_mdio_find_bus(mdio_node);
+		if (!prvdata->master_mii_bus) {
+			dev_err(prvdata->dev, "\ncannot get Master MDIO bus\n");
 			return -EPROBE_DEFER;
 		}
-		get_device(&prvdata->gswex_slave_mii_bus->dev);
-		gpio = of_get_named_gpio_flags(node, "avm,gsw_ext-reset-gpio", 0, &gpio_flags);
-		if (gpio >= 0) {
-			if (gpio_request(gpio, "gswex-reset") < 0)
-				return -ENODEV;
-			gpio_direction_output(gpio, !(gpio_flags & OF_GPIO_ACTIVE_LOW));
-			msleep(200);
-			gpio_set_value_cansleep(gpio, !!(gpio_flags & OF_GPIO_ACTIVE_LOW));
-			msleep(100);
-		}
-
+		get_device(&prvdata->master_mii_bus->dev);
+		prvdata->master_mii_node = mdio_node;
 		/* if external switch , try to get misc info */
 		get_gsw_ext_handle(prvdata, node);
-	}
-
-	if (device_id == LTQ_FLOW_DEV_INT_R && prvdata->ext_switch) {
-		core_init.gsw_base_addr = NULL;
-		core_init.sdev = LTQ_FLOW_DEV_INT_R;
-		core_init.pdev = (void *)pdev;
-		pEDev1 = ethsw_api_core_init(&core_init);
-
-		if (!pEDev1) {
-			pr_err("%s:%s:%d (Init Failed)\n",
-			       __FILE__, __func__, __LINE__);
-			return -1;
-		}
-		pEDev1->cport = GSW_3X_SOC_CPU_PORT;
-		pEDev1->gsw_dev = LTQ_FLOW_DEV_INT_R;
 	}
 
 	if (device_id == LTQ_FLOW_DEV_EXT_AX3000_F24S) {
 		prvdata->cport = GSW_2X_SOC_CPU_PORT;
 		prvdata->gsw_dev = LTQ_FLOW_DEV_EXT_AX3000_F24S;
 		prvdata->parent_devid = LTQ_FLOW_DEV_INT_R;
-		grx550_misc_config(prvdata);
 
 		/* Init External Switch Core Layer */
 		core_init.sdev = LTQ_FLOW_DEV_EXT_AX3000_F24S;
 		core_init.gsw_base_addr = NULL;
-		core_init.pdev = (void *)pdev;
+		core_init.pdev = (void *)prvdata;
 		pEDevExt = ethsw_api_core_init(&core_init);
 
 		if (pEDevExt == NULL) {
@@ -1062,10 +1031,6 @@ int ltq_gsw_api_register(struct platform_device *pdev)
 			return -1;
 		}
 	}
-
-	result = gsw_mdio_alloc(pdev);
-	if (result != 0)
-		pr_debug("\nFailed to create mdio interface\n");
 
 	if (device_id == 0) {
 		ioct_cmd_start_node = gsw_create_ioctl_cmd_linklist(&pEDev0->ops);

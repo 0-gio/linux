@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-/*****************************************************************************
- * Copyright (c) 2020 - 2021, MaxLinear, Inc.
- * Copyright 2016 - 2020 Intel Corporation
- * Copyright 2015 - 2016 Lantiq Beteiligungs-GmbH & Co. KG
- * Copyright 2012 - 2014 Lantiq Deutschland GmbH
- *
- *****************************************************************************/
+/* Copyright (C) Intel Corporation
+ * Author: Shao Guohua <guohua.shao@intel.com>
+ */
 
 #include <linux/types.h>
 #include <linux/ip.h>
@@ -26,8 +22,6 @@ static int dp_coc_cpufreq_policy_notifier(struct notifier_block *nb,
 #endif
 
 struct hlist_head dp_subif_list[DP_SUBIF_LIST_HASH_SIZE];
-static struct kmem_cache *cache_subif_list;
-
 char *parser_flags_str[] = {
 	"PARSER_FLAGS_NO",
 	"PARSER_FLAGS_END",
@@ -134,11 +128,13 @@ void dump_parser_flag(char *buf)
 	for (i = 0; i < 8; i++)
 		len += sprintf(p + len, "%02x ", *(pflags - 7 + i));
 	pr_info("%s\n", p);
-	pr_info("parser flag: ");
+#if 1
+	pr_info("paser flag: ");
 	len = 0;
 	for (i = 0; i < 8; i++)
 		len += sprintf(p + len, "%02x ", *(pflags - i));
 	pr_info("%s(reverse)\n", p);
+#endif
 
 	for (i = 0; i < PASAR_FLAGS_NUM; i++) { /*8 flags per byte */
 		for (j = 0; j < 8; j++) { /*8 bits per byte */
@@ -170,9 +166,11 @@ void dp_dump_raw_data(const void *buf, int len, char *prefix_str)
 	int bytes = line_num * 8 + 100;
 	char *s;
 
-	if (!p)
+	if (!p) {
+		pr_err("dp_dump_raw_data: p NULL ?\n");
 		return;
-	s = kzalloc(bytes, GFP_ATOMIC);
+	}
+	s = devm_kzalloc(&g_dp_dev->dev, bytes, GFP_ATOMIC);
 	if (!s)
 		return;
 	sprintf(s, "%s in hex at 0x%px\n",
@@ -180,86 +178,15 @@ void dp_dump_raw_data(const void *buf, int len, char *prefix_str)
 	pr_info("%s", s);
 
 	for (i = 0; i < len; i += line_num) {
-		l = sprintf(s, " %06x ", i);
+		l = sprintf(s, " %06d: ", i);
 		for (j = 0; (j < line_num) && (i + j < len); j++)
 			l += sprintf(s + l, "%02x ", p[i + j]);
 		sprintf(s + l, "\n");
 		pr_info("%s", s);
 	}
-	kfree(s);
+	devm_kfree(&g_dp_dev->dev, s);
 }
 EXPORT_SYMBOL(dp_dump_raw_data);
-
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
-/* parse packet and get ip_offset/tcp_h_offset/type based on skb kernel APIs
- * return: 0 - found udp/tcp header, -1 - not found or not supported
- *   Note: skb->data points to pmac header, not L2 MAC header
- */
-int ip_offset_hw_adjust;
-
-int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
-			    u32 *tcp_h_offset, u32 *tcp_type)
-{
-	struct iphdr *iph;
-	struct ipv6hdr *ip6h;
-
-	if (skb->encapsulation) {
-		if (skb->inner_protocol_type != ENCAP_TYPE_IPPROTO)
-			return -1;
-		switch (skb->inner_ipproto) {
-		case IPPROTO_IPIP:
-			iph = inner_ip_hdr(skb);
-			goto ipv4;
-		case IPPROTO_IPV6:
-			ip6h = inner_ipv6_hdr(skb);
-			goto ipv6;
-		}
-	} else {
-		switch (skb->protocol) {
-		case htons(ETH_P_IP):
-			iph = ip_hdr(skb);
-			goto ipv4;
-		case htons(ETH_P_IPV6):
-			ip6h = ipv6_hdr(skb);
-			goto ipv6;
-		}
-	}
-	return -1;
-ipv4:
-	if (ip_is_fragment(iph))
-		return -1;
-	if (iph->protocol == IPPROTO_TCP)
-		*tcp_type = TCP_OVER_IPV4;
-	else if (iph->protocol == IPPROTO_UDP)
-		*tcp_type = UDP_OVER_IPV4;
-	else
-		return -1;
-	goto out;
-ipv6:
-	if (ip6h->nexthdr == NEXTHDR_TCP)
-		*tcp_type = TCP_OVER_IPV6;
-	else if (ip6h->nexthdr == NEXTHDR_UDP)
-		*tcp_type = UDP_OVER_IPV6;
-	else
-		return -1;
-out:
-	if (skb->encapsulation) {
-		*ip_offset = (u32)skb_inner_network_offset(skb);
-		*tcp_h_offset = skb_inner_network_header_len(skb);
-	} else {
-		*ip_offset = (u32)skb_network_offset(skb);
-		*tcp_h_offset = skb_network_header_len(skb);
-	}
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG_PROTOCOL_PARSE)
-	DP_DEBUG(DP_DBG_FLAG_DUMP_TX_SUM,
-		 "%s: tcp_type=%u ip_offset=%u tcp_h_offset=%u encap=%s\n",
-		 __func__, *tcp_type, *ip_offset, *tcp_h_offset,
-		 skb->encapsulation ? "yes" : "no");
-#endif
-	return 0;
-}
-
-#else /* CONFIG_INTEL_DATAPATH_HAL_GSWIP31 or GRX500 */
 
 #define PROTOCOL_IPIP 4
 #define PROTOCOL_TCP 6
@@ -458,12 +385,11 @@ int ip_offset_hw_adjust = 8;
  * Note: skb->data points to pmac header, not L2 MAC header;
  */
 int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
-			    u32 *tcp_h_offset, u16 *l3_csum_off,
-			    u16 *l4_csum_off, u32 *tcp_type)
+			    u32 *tcp_h_offset, u32 *tcp_type)
 {
 	u8 *p_l2_mac = skb->data;
 	u8 *p = p_l2_mac + TWO_MAC_SIZE;
-	struct ip_hdr_info pkt_info[3];
+	struct ip_hdr_info pkt_info[2];
 	u8 ip_num = 0;
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
 	int i;
@@ -552,23 +478,23 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 			if (pkt_info[0].proto == PROTOCOL_UDP) {
 				*tcp_type = UDP_OVER_IPV4;
-
+				/*clear original udp checksum */
 				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       UDP_CHKSUM_OFFSET;
+					*(uint16_t *)(p_l2_mac + *ip_offset +
+						      *tcp_h_offset +
+						      UDP_CHKSUM_OFFSET) = 0;
 			} else {
 				*tcp_type = TCP_OVER_IPV4;
-
-				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       TCP_CHKSUM_OFFSET;
+				/*clear original TCP checksum */
+				*(uint16_t *)(p_l2_mac + *ip_offset +
+					      *tcp_h_offset +
+					      TCP_CHKSUM_OFFSET) = 0;
 			}
 
 			if (!pkt_info[0].is_fragment) {
-				*l3_csum_off =
-					*ip_offset + IP_CHKSUM_OFFSET_IPV4;
+				/*clear original ip4 checksum */
+				*(uint16_t *)(p_l2_mac + *ip_offset +
+					      IP_CHKSUM_OFFSET_IPV4) = 0;
 			} else {
 				return 1;
 			}
@@ -580,25 +506,25 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 			if (pkt_info[0].proto == PROTOCOL_UDP) {
 				*tcp_type = UDP_OVER_IPV6;
-
 				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       UDP_CHKSUM_OFFSET;
-
+					/*clear original udp checksum */
+					*(uint16_t *)(p_l2_mac + *ip_offset +
+						      *tcp_h_offset +
+						      UDP_CHKSUM_OFFSET) = 0;
 			} else {
 				*tcp_type = TCP_OVER_IPV6;
-
-				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       TCP_CHKSUM_OFFSET;
-				else
+				/*clear original TCP checksum */
+				if (!pkt_info[0].is_fragment) {
+					*(uint16_t *)(p_l2_mac + *ip_offset +
+						      *tcp_h_offset +
+						      TCP_CHKSUM_OFFSET) = 0;
+				} else {
 					return 1;
+				}
 			}
-		}
 
-		return 0;
+			return 0;
+		}
 	} else if (ip_num == 2) {
 		/*for tunnels:current for 6rd/dslite only */
 		if ((pkt_info[0].ip_ver == DP_IP_VER4) &&
@@ -611,24 +537,23 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 			if (pkt_info[1].proto == PROTOCOL_UDP) {
 				*tcp_type = UDP_OVER_IPV6_IPV4;
-
+				/*clear original udp checksum */
 				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       UDP_CHKSUM_OFFSET;
-
+					*(uint16_t *)(p_l2_mac + *ip_offset +
+						      *tcp_h_offset +
+						      UDP_CHKSUM_OFFSET) = 0;
 			} else {
 				*tcp_type = TCP_OVER_IPV6_IPV4;
-
-				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = *ip_offset +
-						       *tcp_h_offset +
-						       TCP_CHKSUM_OFFSET;
+				/*clear original udp checksum */
+				*(uint16_t *)(p_l2_mac + *ip_offset +
+					      *tcp_h_offset +
+					      TCP_CHKSUM_OFFSET) = 0;
 			}
 
 			if (!pkt_info[0].is_fragment) {
-				*l3_csum_off =
-					*ip_offset + IP_CHKSUM_OFFSET_IPV4;
+				/*clear original ip4 checksum */
+				*(uint16_t *)(p_l2_mac + *ip_offset +
+					      IP_CHKSUM_OFFSET_IPV4) = 0;
 			} else {
 				return 1;
 			}
@@ -644,21 +569,26 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 			if (pkt_info[1].proto == PROTOCOL_UDP) {
 				*tcp_type = UDP_OVER_IPV4_IPV6;
-
 				if (!pkt_info[0].is_fragment)
-					*l4_csum_off = pkt_info[1].ip_offset +
-						       *tcp_h_offset +
-						       UDP_CHKSUM_OFFSET;
+					/*clear original udp checksum */
+					*(uint16_t *)(p_l2_mac +
+						      pkt_info[1].ip_offset +
+						      *tcp_h_offset +
+						      UDP_CHKSUM_OFFSET) = 0;
 			} else {
 				*tcp_type = TCP_OVER_IPV4_IPV6;
-				*l4_csum_off = pkt_info[1].ip_offset +
-					       pkt_info[1].udp_tcp_offset +
-					       TCP_CHKSUM_OFFSET;
+				/*clear original udp checksum */
+				*(uint16_t *)(p_l2_mac +
+					      pkt_info[1].ip_offset +
+					      pkt_info[1].udp_tcp_offset +
+					      TCP_CHKSUM_OFFSET) = 0;
 			}
 
 			if (!pkt_info[0].is_fragment) {
-				*l3_csum_off = pkt_info[1].ip_offset +
-					       IP_CHKSUM_OFFSET_IPV4;
+				/*clear original ip4 checksum */
+				*(uint16_t *)(p_l2_mac +
+					      pkt_info[1].ip_offset +
+					      IP_CHKSUM_OFFSET_IPV4) = 0;
 			} else {
 				return 1;
 			}
@@ -679,8 +609,7 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
  */
 int ip_offset_hw_adjust = 8;
 int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
-			    u32 *tcp_h_offset, u16 *l3_csum_off,
-			    u16 *l4_csum_off, u32 *tcp_type)
+			    u32 *tcp_h_offset, u32 *tcp_type)
 {
 	struct iphdr *inner, *outer;
 	struct tcphdr *tcph;
@@ -700,10 +629,6 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 	};
 
 	if (skb->ip_summed != CHECKSUM_PARTIAL) {
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG_PROTOCOL_PARSE)
-		DP_DEBUG(DP_DBG_FLAG_DUMP_TX_SUM,
-			 "No need HW checksum Support\n");
-#endif
 		return -2;
 	}
 
@@ -726,17 +651,17 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 	*ip_offset = skb_network_offset(skb);
 	*tcp_h_offset =
-		(uint32_t)(skb_inner_transport_header(skb) - outer);
+		(uint32_t)(skb_inner_transport_header(skb) - skb_network_header(skb));
 
 	/*
-	 * get IPv4 csum offset, set IP version and determine ipproto
+	 * clear IPv4 csums, set IP version and determine ipproto
 	 */
 	switch (inner->version) {
 		uint16_t frag_off;
 		int exthdr_start;
 
 	case DP_IP_VER4:
-		*l3_csum_off = (uint16_t)(&inner->check - outer);
+		inner->check = 0;
 		if (skb->encapsulation) {
 			*tcp_type |= TCP_OVER_IPV6 & type_network_mask;
 		} else {
@@ -747,7 +672,7 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 
 	case DP_IP_VER6:
 		if (skb->encapsulation) {
-			*l3_csum_off = (uint16_t)(&outer->check - outer);
+			outer->check = 0;
 			*tcp_type |= TCP_OVER_IPV4 & type_network_mask;
 		} else {
 			*tcp_type |= TCP_OVER_IPV6 & type_network_mask;
@@ -766,17 +691,17 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 	}
 
 	/*
-	 * get transport csum offset and set transport protocol
+	 * clear transport csums and set transport protocol
 	 */
 	switch (ipproto) {
 	case IPPROTO_TCP:
 		tcph = (void *)skb_inner_transport_header(skb);
-		*l4_csum_off = (uint16_t)(&tcph->check - outer);
+		tcph->check = 0;
 		*tcp_type |= TCP_OVER_IPV4 & type_transport_mask;
 		break;
 	case IPPROTO_UDP:
 		udph = (void *)skb_inner_transport_header(skb);
-		*l4_csum_off = (uint16_t)(&udph->check - outer);
+		udph->check = 0;
 		*tcp_type |= UDP_OVER_IPV4 & type_transport_mask;
 		break;
 	default:
@@ -787,7 +712,6 @@ int get_offset_clear_chksum(struct sk_buff *skb, u32 *ip_offset,
 	return 0;
 }
 #endif /* CONFIG_INTEL_DATAPATH_MANUAL_PARSE */
-#endif
 
 char *dp_skb_csum_str(struct sk_buff *skb)
 {
@@ -909,7 +833,7 @@ int dp_meter_add(struct net_device *dev, struct dp_meter_cfg *meter, int flag)
 		}
 		mtr_subif.inst = mtr_subif.subif.inst;
 	} else if (flag & DP_METER_ATTACH_BRIDGE) {
-		mtr_subif.fid = dp_get_fid_by_dev(dev, &mtr_subif.inst);
+		mtr_subif.fid = dp_get_fid_by_brname(dev, &mtr_subif.inst);
 		if (mtr_subif.fid < 0) {
 			pr_err("fid less then 0\n");
 			return DP_FAILURE;
@@ -954,7 +878,7 @@ int dp_meter_del(struct net_device *dev, struct dp_meter_cfg *meter, int flag)
 		}
 		mtr_subif.inst = mtr_subif.subif.inst;
 	} else if (flag & DP_METER_ATTACH_BRIDGE) {
-		mtr_subif.fid = dp_get_fid_by_dev(dev, &mtr_subif.inst);
+		mtr_subif.fid = dp_get_fid_by_brname(dev, &mtr_subif.inst);
 		if (mtr_subif.fid < 0) {
 			pr_err("fid less then 0\n");
 			return DP_FAILURE;
@@ -972,7 +896,7 @@ int dp_meter_del(struct net_device *dev, struct dp_meter_cfg *meter, int flag)
 EXPORT_SYMBOL(dp_meter_del);
 
 #if (!IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV))
-int dp_get_fid_by_dev(struct net_device *dev, int *inst)
+int dp_get_fid_by_brname(struct net_device *dev, int *inst)
 {
 	pr_err("API not support when SWDEV disabled\n");
 	return -1;
@@ -984,7 +908,7 @@ void dp_subif_reclaim(struct rcu_head *rp)
 	struct dp_subif_cache *dp_subif =
 		container_of(rp, struct dp_subif_cache, rcu);
 
-	kmem_cache_free(cache_subif_list, dp_subif);
+	devm_kfree(&g_dp_dev->dev, dp_subif);
 }
 
 u32 dp_subif_hash(struct net_device *dev)
@@ -1005,17 +929,7 @@ int dp_subif_list_init(void)
 	for (i = 0; i < DP_SUBIF_LIST_HASH_SIZE; i++)
 		INIT_HLIST_HEAD(&dp_subif_list[i]);
 
-	cache_subif_list = kmem_cache_create("dp_subif_list",
-					     sizeof(struct dp_subif_cache),
-					     0, SLAB_HWCACHE_ALIGN, NULL);
-	if (!cache_subif_list)
-		return -ENOMEM;
 	return 0;
-}
-
-void dp_subif_list_free(void)
-{
-	kmem_cache_destroy(cache_subif_list);
 }
 
 struct dp_subif_cache *dp_subif_lookup_safe(struct hlist_head *head,
@@ -1025,8 +939,10 @@ struct dp_subif_cache *dp_subif_lookup_safe(struct hlist_head *head,
 	struct hlist_node *n;
 
 	hlist_for_each_entry_safe (item, n, head, hlist) {
-		if (item->dev == dev)
-			return item;
+		if (dev) {
+			if (item->dev == dev)
+				return item;
+		}
 	}
 	return NULL;
 }
@@ -1040,16 +956,13 @@ int32_t dp_del_subif(struct net_device *netif, void *data, dp_subif_t *subif,
 	idx = dp_subif_hash(netif);
 	dp_subif = dp_subif_lookup_safe(&dp_subif_list[idx], netif, data);
 	if (!dp_subif) {
-		pr_err("%s:Failed dp_subif_lookup: %s\n", __func__,
+		pr_err("Failed dp_subif_lookup: %s\n",
 		       netif ? netif->name : "NULL");
 		return -1;
 	}
 	hlist_del_rcu(&dp_subif->hlist);
 	call_rcu_bh(&dp_subif->rcu, dp_subif_reclaim);
-	DP_DEBUG(DP_DBG_FLAG_REG,
-		 "%s:deleted dev %s from rcu subif\n", __func__,
-		 netif ? netif->name : "NULL");
-	return 0;
+	return 1;
 }
 
 int32_t dp_update_subif(struct net_device *netif, void *data,
@@ -1062,7 +975,8 @@ int32_t dp_update_subif(struct net_device *netif, void *data,
 	idx = dp_subif_hash(netif);
 	dp_subif = dp_subif_lookup_safe(&dp_subif_list[idx], netif, data);
 	if (!dp_subif) { /*alloc new */
-		dp_subif = kmem_cache_zalloc(cache_subif_list, GFP_ATOMIC);
+		dp_subif = devm_kzalloc(&g_dp_dev->dev, sizeof(*dp_subif),
+					GFP_ATOMIC);
 		if (!dp_subif)
 			return -1;
 		memcpy(&dp_subif->subif, subif, sizeof(dp_subif_t));
@@ -1073,11 +987,9 @@ int32_t dp_update_subif(struct net_device *netif, void *data,
 				sizeof(dp_subif->name) - 1);
 		dp_subif->subif_fn = subifid_fn_t;
 		hlist_add_head_rcu(&dp_subif->hlist, &dp_subif_list[idx]);
-		DP_DEBUG(DP_DBG_FLAG_REG,
-			 "%s:added dev %s to rcu subif\n", __func__,
-			 netif ? netif->name : "NULL");
 	} else {
-		dp_subif_new = kmem_cache_zalloc(cache_subif_list, GFP_ATOMIC);
+		dp_subif_new = devm_kzalloc(&g_dp_dev->dev, sizeof(*dp_subif),
+					    GFP_ATOMIC);
 		if (!dp_subif_new)
 			return -1;
 		memcpy(&dp_subif_new->subif, subif, sizeof(dp_subif_t));
@@ -1090,9 +1002,6 @@ int32_t dp_update_subif(struct net_device *netif, void *data,
 		hlist_replace_rcu(&dp_subif->hlist,
 				  &dp_subif_new->hlist);
 		call_rcu_bh(&dp_subif->rcu, dp_subif_reclaim);
-		DP_DEBUG(DP_DBG_FLAG_REG,
-			 "%s:updated dev %s to rcu subif\n", __func__,
-			 netif ? netif->name : "NULL");
 	}
 	return 0;
 }
@@ -1101,54 +1010,8 @@ int32_t dp_sync_subifid(struct net_device *dev, char *subif_name,
 			dp_subif_t *subif_id, struct dp_subif_data *data,
 			u32 flags, int *f_subif_up)
 {
-	struct pmac_port_info *port;
-	int res = DP_FAILURE;
-
-	port = get_dp_port_info(subif_id->inst, subif_id->port_id);
-
-	/*check flag for register / deregister to update/del */
-	if (flags & DP_F_DEREGISTER) {
-		/* subif info not required for data->ctp_dev */
-		res = dp_get_subifid_for_update(subif_id->inst, dev,
-						&subif_id[0], flags);
-		if (res)
-			*f_subif_up = 0;
-		else
-			*f_subif_up = 1;
-	} else {
-		res = dp_get_subifid_for_update(subif_id->inst, dev,
-						&subif_id[0], 0);
-		if (res) {
-			pr_err("%s:dp_get_subifid fail (%s)(err:%d)\n",
-			       __func__, dev->name ? dev->name : "NULL", res);
-			return res;
-		}
-		if (data && data->ctp_dev) {
-			subif_id[1].port_id = subif_id[0].port_id;
-			res = dp_get_subifid_for_update(subif_id->inst,
-							data->ctp_dev,
-							&subif_id[1], 0);
-			if (res) {
-				pr_err("%s:get_subifid fail(%s)err:%d\n",
-				       __func__, data->ctp_dev->name, res);
-				return res;
-			}
-		}
-		*f_subif_up = 1;
-	}
-	res = DP_SUCCESS;
-	return res;
-}
-
-int32_t dp_sync_subifid_priv(struct net_device *dev, char *subif_name,
-			     dp_subif_t *subif_id, struct dp_subif_data *data,
-			     u32 flags, dp_get_netif_subifid_fn_t subifid_fn,
-			     int *f_subif_up, int f_notif)
-{
 	void *subif_data = NULL;
 	struct pmac_port_info *port;
-
-	port = get_dp_port_info(0, subif_id->port_id);
 
 	/* Note: workaround to set dummy subif_data via subif_name for DSL case.
 	 *       During dp_get_netif_subifID, subif_data is used to get its PVC
@@ -1156,50 +1019,78 @@ int32_t dp_sync_subifid_priv(struct net_device *dev, char *subif_name,
 	 * Later VRX518/618 need to provide valid subif_data in order to support
 	 * multiple DSL instances during dp_register_subif_ext
 	 */
+	port = get_dp_port_info(0, subif_id->port_id);
+	if (!port)
+		return DP_FAILURE;
+	if (is_dsl(port) && !dev)
+		subif_data = (void *)subif_name;
+	/*check flag for register / deregister to update/del */
+	if (flags & DP_F_DEREGISTER) {
+		/* subif info not required for data->ctp_dev */
+		if (dp_get_netif_subifid_priv(dev, NULL, subif_data, NULL,
+					      &subif_id[0], 0))
+			*f_subif_up = 0;
+		else
+			*f_subif_up = 1;
+	} else {
+		if (dp_get_netif_subifid_priv(dev, NULL, subif_data,
+					      NULL, &subif_id[0], 0)) {
+			pr_err("DP subif synchronization fail\n");
+			return DP_FAILURE;
+		}
+		if (data && data->ctp_dev) {
+			if (dp_get_netif_subifid_priv(data->ctp_dev, NULL,
+						      subif_data, NULL,
+						      &subif_id[1], 0))
+				return DP_FAILURE;
+		}
+		*f_subif_up = 1;
+	}
+	return 0;
+}
+
+int32_t dp_sync_subifid_priv(struct net_device *dev, char *subif_name,
+			     dp_subif_t *subif_id, struct dp_subif_data *data,
+			     u32 flags, dp_get_netif_subifid_fn_t subifid_fn,
+			     int *f_subif_up)
+{
+	void *subif_data = NULL;
+	struct pmac_port_info *port;
+
+	/* Note: workaround to set dummy subif_data via subif_name for DSL case.
+	 *       During dp_get_netif_subifID, subif_data is used to get its PVC
+	 *       information.
+	 * Later VRX518/618 need to provide valid subif_data in order to support
+	 * multiple DSL instances during dp_register_subif_ext
+	 */
+	port = get_dp_port_info(0, subif_id->port_id);
+	if (!port)
+		return DP_FAILURE;
 	if (is_dsl(port) && !dev)
 		subif_data = (void *)subif_name;
 	/*check flag for register / deregister to update/del */
 	if (flags & DP_F_DEREGISTER) {
 		if (data && data->ctp_dev)
-			if (dp_del_subif(data->ctp_dev, subif_data,
-					 &subif_id[1], NULL, flags))
-				return DP_FAILURE;
+			dp_del_subif(data->ctp_dev, subif_data, &subif_id[1],
+				     NULL, flags);
 
-		if (*f_subif_up == 1) {
-			if (dp_update_subif(dev, subif_data, &subif_id[0],
-					    subif_name, flags, subifid_fn))
-				return DP_FAILURE;
-		} else {
-			if (dp_del_subif(dev, subif_data, &subif_id[0],
-					 subif_name, flags))
-				return DP_FAILURE;
-		}
+		if (*f_subif_up == 0)
+			dp_del_subif(dev, subif_data, &subif_id[0], subif_name,
+				     flags);
+		else if (*f_subif_up == 1)
+			dp_update_subif(dev, subif_data, &subif_id[0],
+					subif_name, flags, subifid_fn);
 	} else {
 		if (*f_subif_up == 1) {
 			dp_update_subif(dev, subif_data, &subif_id[0],
 					subif_name, flags, subifid_fn);
-
-			if ((get_dp_bp_info(0, subif_id->bport)->ref_cnt <= 1) && (f_notif))
-				dp_notifier_invoke(0, dev, subif_id->port_id,
-						   subif_id->subif,
-						   DP_EVENT_REGISTER_SUBIF);
-
-			if (data && data->ctp_dev) {
-				if (dp_update_subif(data->ctp_dev, subif_data,
-						    &subif_id[1], NULL, flags,
-						    subifid_fn))
-					return DP_FAILURE;
-				if (!f_notif)
-					goto exit;
-				dp_notifier_invoke(0, data->ctp_dev,
-						   subif_id->port_id,
-						   subif_id[1].subif,
-						   DP_EVENT_REGISTER_SUBIF);
-			}
+			if (data && data->ctp_dev)
+				dp_update_subif(data->ctp_dev, subif_data,
+						&subif_id[1], NULL, flags,
+						subifid_fn);
 		}
 	}
-exit:
-	return DP_SUCCESS;
+	return 0;
 }
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_CPUFREQ)
@@ -1282,7 +1173,7 @@ int dp_cpufreq_notify_exit(void)
  * Description: Find free dma channel index from dp_dma_chan_tbl.
  * Return: Base idx on success DP_FAILURE on failure.
  */
-int get_dma_chan_idx(int inst, int num_dma_chan)
+u32 get_dma_chan_idx(int inst, int num_dma_chan)
 {
 	u32 base, match;
 
@@ -1352,15 +1243,11 @@ u32 alloc_dp_port_subif_info(int inst)
 	if (!dp_port_info[inst])
 		return DP_FAILURE;
 	for (port_id = 0; port_id < max_dp_ports; port_id++) {
-		struct dp_subif_info *sifs;
-		int i;
-
-		sifs = devm_kzalloc(&g_dp_dev->dev,
-				    sizeof(struct dp_subif_info) * max_subif,
-				    GFP_ATOMIC);
-		for (i = 0; i < max_subif; i++)
-			INIT_LIST_HEAD(&sifs[i].logic_dev);
-		if (!sifs) {
+		get_dp_port_info(inst, port_id)->subif_info =
+			devm_kzalloc(&g_dp_dev->dev,
+				     sizeof(struct dp_subif_info) * max_subif,
+				     GFP_ATOMIC);
+		if (!get_dp_port_info(inst, port_id)->subif_info) {
 			pr_err("Failed for kmalloc: %zu bytes\n",
 			       max_subif * sizeof(struct dp_subif_info));
 			while (--port_id >= 0)
@@ -1370,8 +1257,6 @@ u32 alloc_dp_port_subif_info(int inst)
 						   ->subif_info);
 			return DP_FAILURE;
 		}
-		get_dp_port_info(inst, port_id)->subif_info = sifs;
-		spin_lock_init(&get_dp_port_info(inst, port_id)->mib_cnt_lock);
 	}
 	return DP_SUCCESS;
 }
@@ -1408,227 +1293,4 @@ void free_dp_port_subif_info(int inst)
 		}
 		devm_kfree(&g_dp_dev->dev, dp_port_info[inst]);
 	}
-}
-
-int do_tx_hwtstamp(int inst, int dpid, struct sk_buff *skb)
-{
-	struct mac_ops *ops;
-	int rec_id = 0;
-
-	if (!(skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP))
-		return 0;
-	ops = dp_port_prop[inst].mac_ops[dpid];
-	if (!ops) {
-		pr_err("%s: mac_ops is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	rec_id = ops->do_tx_hwts(ops, skb);
-	if (rec_id < 0) {
-		pr_err("%s: do_tx_hwts failed\n", __func__);
-		return -EINVAL;
-	}
-
-	return rec_id;
-}
-
-/**
- * dp_get_dma_chan_num - Get number of dma_channel
- * @inst: DP instance.
- * @ep: DP portid.
- * Return: number of dma_channel valid for each subif
- * By default dma_ch_num is 1, dma_ch_offset is same for
- * all DEQ port
- */
-int dp_get_dma_ch_num(int inst, int ep, int num_deq_port)
-{
-	int idx, i;
-	struct pmac_port_info *port_info = get_dp_port_info(inst, ep);
-	struct cqm_port_info *deq_pinfo;
-	u32 dma_ch_num = 0, dma_ch = 0;
-
-	idx = port_info->deq_port_base;
-	for (i = 0; i < num_deq_port; i++) {
-		deq_pinfo = get_dp_deqport_info(inst, (i + idx));
-		if (deq_pinfo->dma_chan) {
-			if (i == 0) {
-				dma_ch = deq_pinfo->dma_chan;
-				dma_ch_num++;
-			} else {
-				if (dma_ch != deq_pinfo->dma_chan) {
-					/* if dma_ch_offset is diff then
-					 * each DEQ port map to 1 DMA
-					 * (for example G.INT case)
-					 */
-					dma_ch = deq_pinfo->dma_chan;
-					dma_ch_num++;
-				}
-			}
-		}
-	}
-	return dma_ch_num;
-}
-
-u32 dp_get_tx_cbm_pkt(int inst, int port_id, int subif_id_grp)
-{
-	struct dp_subif_info *sif;
-	struct dev_mib *mib;
-	struct pmac_port_info *port;
-	s32 cnt_tx_cbm_pkt;
-
-	if (inst >= dp_inst_num)
-		return 0;
-
-	port = get_dp_port_info(inst, port_id);
-	if (!port)
-		return 0;
-	if (port->status == PORT_FREE)
-		return 0;
-
-	if (subif_id_grp >= port->num_subif)
-		return 0;
-
-	sif = get_dp_port_subif(port, subif_id_grp);
-	mib = get_dp_port_subif_mib(sif);
-
-	if (!sif->flags)
-		return 0;
-
-	cnt_tx_cbm_pkt = STATS_GET(mib->tx_cbm_pkt);
-
-	return cnt_tx_cbm_pkt;
-}
-EXPORT_SYMBOL(dp_get_tx_cbm_pkt);
-
-int dp_strncmpi(const char *s1, const char *s2, size_t n)
-{
-	if (!s1 || !s2)
-		return 1;
-	return strncasecmp(s1, s2, n);
-}
-EXPORT_SYMBOL(dp_strncmpi);
-
-void dp_replace_ch(char *p, int len, char orig_ch, char new_ch)
-{
-	int i;
-
-	if (p)
-		for (i = 0; i < len; i++) {
-			if (p[i] == orig_ch)
-				p[i] = new_ch;
-		}
-}
-EXPORT_SYMBOL(dp_replace_ch);
-
-int dp_atoi(unsigned char *str)
-{
-	long long v = 0;
-	char *p = NULL;
-	int res;
-
-	if (!str)
-		return v;
-	dp_replace_ch(str, strlen(str), '.', 0);
-	dp_replace_ch(str, strlen(str), ' ', 0);
-	dp_replace_ch(str, strlen(str), '\r', 0);
-	dp_replace_ch(str, strlen(str), '\n', 0);
-	if (str[0] == 0)
-		return v;
-	if (str[0] == 'b' || str[0] == 'B') {
-		p = str + 1;
-		res = kstrtoll(p, 2, &v); /* binary */
-	} else if ((str[0] == '0') && ((str[1] == 'x') || (str[1] == 'X'))) {
-		p = str + 2;
-		res = kstrtoll(p, 16, &v); /* hex */
-	} else {
-		p = str;
-		res = kstrtoll(p, 10, &v); /* dec */
-	}
-	if (res)
-		v = 0;
-	return v;
-}
-EXPORT_SYMBOL(dp_atoi);
-
-/*Split buffer to multiple segment with seperater space.
- *And put pointer to array[].
- *By the way, original buffer will be overwritten with '\0' at some place.
- */
-int dp_split_buffer(char *buffer, char *array[], int max_param_num)
-{
-	int i = 0;
-
-	if (!array)
-		return 0;
-	memset(array, 0, sizeof(array[0]) * max_param_num);
-	if (!buffer)
-		return 0;
-	while ((array[i] = strsep(&buffer, " ")) != NULL) {
-		size_t len = strlen(array[i]);
-
-		dp_replace_ch(array[i], len, ' ', 0);
-		dp_replace_ch(array[i], len, '\r', 0);
-		dp_replace_ch(array[i], len, '\n', 0);
-		len = strlen(array[i]);
-		if (!len)
-			continue;
-		i++;
-		if (i == max_param_num)
-			break;
-	}
-
-	return i;
-}
-EXPORT_SYMBOL(dp_split_buffer);
-
-static struct ctp_dev *dp_ctp_dev_list_lookup(struct list_head *head,
-					      struct net_device *dev)
-{
-	struct ctp_dev *pos;
-
-	list_for_each_entry (pos, head, list) {
-		if (pos->dev == dev)
-			return pos;
-	}
-	return NULL;
-}
-
-int dp_ctp_dev_list_add(struct list_head *head, struct net_device *dev, int bp,
-			int vap)
-{
-	struct ctp_dev *ctp_dev_list;
-
-	ctp_dev_list = dp_ctp_dev_list_lookup(head, dev);
-	if (!ctp_dev_list) {
-		ctp_dev_list = kzalloc(sizeof(*ctp_dev_list), GFP_ATOMIC);
-		if (!ctp_dev_list) {
-			pr_err("%s alloc ctp_dev_list fail\n", __func__);
-			return DP_FAILURE;
-		}
-		ctp_dev_list->dev = dev;
-		ctp_dev_list->bp = bp;
-		ctp_dev_list->ctp = vap;
-		DP_DEBUG(DP_DBG_FLAG_DBG, "add ctp dev list\n");
-		list_add(&ctp_dev_list->list, head);
-	} else {
-		DP_DEBUG(DP_DBG_FLAG_DBG, "ctp dev list exist: %s\n",
-			 ctp_dev_list->dev ? ctp_dev_list->dev->name : "NULL");
-	}
-	return DP_SUCCESS;
-}
-
-int dp_ctp_dev_list_del(struct list_head *head, struct net_device *dev)
-{
-	struct ctp_dev *ctp_dev_list;
-
-	ctp_dev_list = dp_ctp_dev_list_lookup(head, dev);
-	if (!ctp_dev_list) {
-		pr_err("%s ctp dev(%s) not found\n", __func__,
-		       dev ? dev->name : "NULL");
-		return DP_FAILURE;
-	}
-	DP_DEBUG(DP_DBG_FLAG_DBG, "del ctp dev list\n");
-	list_del(&ctp_dev_list->list);
-	kfree(ctp_dev_list);
-	return DP_SUCCESS;
 }

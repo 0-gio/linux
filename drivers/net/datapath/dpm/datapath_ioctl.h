@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-/*****************************************************************************
- * Copyright (c) 2020 - 2021, MaxLinear, Inc.
- * Copyright 2016 - 2020 Intel Corporation
- *
- *****************************************************************************/
+/* Copyright (C) Intel Corporation
+ * Author: Shao Guohua <guohua.shao@intel.com>
+ */
 
 #ifndef DATAPATH_IOCTL_H
 #define DATAPATH_IOCTL_H
@@ -12,7 +10,10 @@
 #include "datapath.h"
 #include "datapath_instance.h"
 
-int dp_register_ptp_ioctl(struct net_device *dev, int reset);
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_PTP1588)
+int dp_register_ptp_ioctl(struct dp_dev *dp_dev,
+			  struct net_device *dp_port, int inst);
+#endif
 int dp_ops_reset(struct dp_dev *dp_dev,
 		 struct net_device *dev);
 int dp_ops_set(void **dev_ops, int ops_cb_offset,

@@ -3,7 +3,7 @@
  * Description: PP session information (SI) definitions
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #ifndef __PP_SI_H__
@@ -51,7 +51,6 @@
  * @brief SI top size in 32bit words granularity
  */
 #define PP_SI_TOP_WORDS_CNT (8)
-#define PP_SI_TOP_SZ (PP_SI_TOP_WORDS_CNT * sizeof(u32))
 
 /**
  * @brief SI size in 32bit words granularity
@@ -79,18 +78,6 @@
  *        required
  */
 #define SI_NO_TRIM_VALUE (0x7)
-
-/**
- * @brief SI protocol specific region size in bytes
- */
-#define PP_PS_REGION_SZ (6)
-
-/**
- * @brief Value defines an invalid value to specify the PP not
- *        to copy the UD from SI to the STW PS (protocol
- *        specific) region
- */
-#define PP_INVALID_PS_OFF (6)
 
 /**
  * @brief SI fields enumeration
@@ -615,20 +602,15 @@ struct pp_dsi {
 	bool valid;
 };
 
-/**
- * DF MASK bits in HW SI means:
- * 0 - MASK the DF bit in packet (ignore DF)
- * 1 - don't MASK the DF bit in packet (use packet DF)
- */
 #define SI_DF_MASK_BUILD(ext_mask, int_mask) \
-	(PP_FIELD_PREP(BIT(0), !ext_mask) |  \
-	 PP_FIELD_PREP(BIT(1), !int_mask))
+	(PP_FIELD_PREP(BIT(0), ext_mask) |   \
+	 PP_FIELD_PREP(BIT(1), int_mask))
 
 #define SI_DF_MASK_GET_EXT(df_mask) \
-	(!PP_FIELD_GET(BIT(0), df_mask))
+	PP_FIELD_GET(BIT(0), df_mask)
 
 #define SI_DF_MASK_GET_INT(df_mask) \
-	(!PP_FIELD_GET(BIT(1), df_mask))
+	PP_FIELD_GET(BIT(1), df_mask)
 
 #define SI_IS_DPU_EXIST(si) ((si)->dpu.nat_sz || (si)->dpu.nhdr_sz)
 #define SI_IS_BCE_EXIST(si) (SI_IS_DPU_EXIST(si))

@@ -85,11 +85,25 @@ comment "TFFS EFI variable support requires CONFIG_AVM_EFIVAR"
 #	bool "Enable support for block device as TFFS backing device"
 #	default n
 
-config TFFS_DEV_REMOTE
-	bool "Enable support for accessing TFFS on remote event node"
-	default n
-	depends on AVM_EVENT_20 && (AVM_EVENTNODE_PUMA6 || AVM_EVENTNODE_PUMA7)
-	select TFFS_AUTO_INIT if (MACH_PUMA7 && ARCH_AVALANCHE) || X86_PUMA6
+if AVM_EVENT_20 && AVM_EVENTNODE_PUMA7
+choice
+	prompt "Remote TFFS support"
+	optional
+	help
+	  Support remote TFFS, either as a client or as a server.
+
+config TFFS_DEV_SERVER
+	bool "TFFS server"
+	help
+	  TFFS server which exposes TFFS to a remote TFFS client.
+
+config TFFS_DEV_CLIENT
+	bool "TFFS client"
+	select TFFS_AUTO_INIT
+	help
+	  TFFS client for access to a remote TFFS server.
+endchoice
+endif
 
 config TFFS_AUTO_INIT
 	bool
@@ -97,7 +111,7 @@ config TFFS_AUTO_INIT
 config AVM_TFFS_REMOTE_RESET_STATUS_HACK
 	bool "Set AVM reboot_status when remote tffs panic log is written"
 	default n
-	depends on TFFS_DEV_REMOTE && MACH_PUMA7
+	depends on TFFS_DEV_SERVER
 	help
 	  If a paniclog is written per remote tffs, automatically set the AVM
 	  reset status to "panic".  This guarantees that if e.g. a hardware
@@ -120,10 +134,10 @@ config TFFS_USERLOG_TMPBUF_PSTORE
 	  This affects only the temporary buffer, when preparing crashreports
 	  the data is always saved to tffs.
 
-config TFFS_DEV_REMOTE_LIMITED
+config TFFS_DEV_SERVER_RESTRICTED
 	bool "Limit remote write access to bootloader environment"
 	default y
-	depends on TFFS_DEV_REMOTE
+	depends on TFFS_DEV_SERVER
 
 config TFFS_MTD_DEVICE_0
 	int "MTD partition used for first TFFS buffer"
@@ -159,7 +173,7 @@ config TFFS_USER_LOG
 
 config TFFS_REMOTE_CRASHLOG_WRITER
 	bool "Support remote system creating additional crashlogs"
-	depends on TFFS_DEV_REMOTE
+	depends on TFFS_DEV_SERVER
 	help
 	  Support a second kernel writing crashlogs through the TFFS remote
 	  mechanism. These crashlogs are made available locally to the crash
@@ -167,15 +181,11 @@ config TFFS_REMOTE_CRASHLOG_WRITER
 
 config TFFS_REMOTE_CRASHLOG_READER
 	bool "Crashlogs are read on a remote system instead of locally"
-	depends on TFFS_DEV_REMOTE
+	depends on TFFS_DEV_CLIENT
 	help
 	  Support writing crashlogs through the TFFS remote mechanism.
 	  These crashlogs will be read by the crash reporter on the other
 	  system instead of being read locally.
-
-config TFFS_DUMMY_PANIC_LOG_AFTER_RESET
-	def_bool y
-	depends on AVM_ARCH_NMI_BROKEN
 
 endif
 

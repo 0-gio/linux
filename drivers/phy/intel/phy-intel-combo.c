@@ -362,8 +362,7 @@ static int intel_phy_clk_freq_set(struct phy_ctx *iphy)
 {
 	enum intel_phy_mode phy_mode = iphy->phy_mode;
 
-	if (iphy->phy_freq_clk && phy_mode < PHY_MAX_MODE &&
-	    iphy->phy_clk_rate[phy_mode]) {
+	if (iphy->phy_freq_clk && iphy->phy_clk_rate[phy_mode]) {
 		if (clk_set_rate(iphy->phy_freq_clk,
 				 iphy->phy_clk_rate[phy_mode]))
 			return -EINVAL;
@@ -841,7 +840,11 @@ static int intel_phy_dt_parse(struct intel_combo_phy *priv,
 		return -EINVAL;
 	}
 
-	intel_combo_phy_get_reset(iphy);
+	if (intel_combo_phy_get_reset(iphy)) {
+		dev_err(dev, "Get phy(%u:%u) resets failed!\n",
+			COMBO_PHY_ID(iphy), PHY_ID(iphy));
+		return -EINVAL;
+	}
 
 	iphy->enable = of_device_is_available(np);
 	priv->enable[idx] = iphy->enable;
@@ -1058,7 +1061,6 @@ intel_combo_phy_serdes_write(struct file *s, const char __user *buffer,
 	u32 main_cur = 0, pre_cur = 0, post_cur = 0;
 	char buf[32] = { 0 };
 	size_t buf_size;
-	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
@@ -1068,9 +1070,7 @@ intel_combo_phy_serdes_write(struct file *s, const char __user *buffer,
 
 	memset(buf, 0, sizeof(buf));
 	buf_size = min(count, sizeof(buf) - 1);
-
-	ret = copy_from_user(buf, buffer, buf_size);
-	if (ret)
+	if (copy_from_user(buf, buffer, buf_size))
 		return -EFAULT;
 
 	if (strcmp(buf, "help") == 0)

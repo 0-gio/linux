@@ -334,6 +334,7 @@ static int ngi_ta_info_read_proc(struct seq_file *s, void *v)
 	seq_printf(s, "Reg. Offset                  = 0x%08x\n", (unsigned int)(pta->offset));
 	seq_printf(s, "Number of Protection Regions = %d\n", pta->num_pr);
 	seq_puts(s, "-----------------------------------------\n");
+
 	return 0;
 }
 
@@ -395,7 +396,7 @@ static const struct file_operations ngi_ta_pm_info_proc_fops = {
 	.open = ngi_ta_pm_info_proc_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
-	.release = single_release
+	.release = single_release,
 };
 
 static int ngi_rt_pm_info_proc_read(struct seq_file *s, void *v)
@@ -415,7 +416,7 @@ static const struct file_operations ngi_rt_pm_info_proc_fops = {
 	.open = ngi_rt_pm_info_proc_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
-	.release = single_release
+	.release = single_release,
 };
 
 static int ngi_proc_init(struct ngi_inst *pinst)
@@ -647,9 +648,7 @@ static int ltq_ngi_enumerate(struct ngi_inst *pinst)
 			/* Set the default REQ_TIMEOUT to be 4 */
 			pr_debug("request timeout for TA: %s BEFORE is : %x \n",
 				 ta->name, ltq_ngi_r32(pinst, initial_comp_addr + NGI_REGION_SIZE));
-#ifndef CONFIG_USE_WAVE600_2_EMULATOR
 			ltq_ngi_w32_mask(pinst, 0, 4 << TSSB_TA_AGENT_CONTROL_REQ_TIMEOUT_POS, (initial_comp_addr + NGI_REGION_SIZE));
-#endif
 			pr_debug("request timeout for TA: %s AFTER is : %x \n",
 				 ta->name, ltq_ngi_r32(pinst, initial_comp_addr + NGI_REGION_SIZE));
 			ta_count++;
@@ -772,7 +771,7 @@ static int ltq_ngi_probe(struct platform_device *pdev)
 	if (IS_ERR(pinstance->membase))
 		panic("Failed to remap NGI resource");
 
-	pr_debug("NGI membase: %x\n", (unsigned int)(pinstance->membase));
+	pr_debug("NGI membase: %x \n", (unsigned int)(pinstance->membase));
 
 	/* Enumerate the bus */
 	ltq_ngi_enumerate(pinstance);

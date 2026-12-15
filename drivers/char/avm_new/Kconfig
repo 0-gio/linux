@@ -37,14 +37,6 @@ config AVM_DEBUG_BUF_SHIFT
     help
       Selects the debug buffer size
 
-config AVM_DEBUG_CONSOLE
-	bool "support for AVM Debug console"
-	depends on AVM_DEBUG
-	default n
-	help
-	  Implements the console bending via a console driver and
-	  CON_MUTED (avm-only) support.
-
 config AVM_LED_EVENTS
 	bool "support for AVM Led event based version"
 	depends on AVM_SAMMEL
@@ -138,7 +130,6 @@ config AVM_MODULE_MEM
 config AVM_PROMCONFIG_FORCE_WORDALIGNED_ACCESS
 	bool "Word-align all prom config flash access"
 	depends on AVM_SAMMEL
-	default y
 	help
 	    Force word-alignment for all reads of the prom-config flash area.
 	    You should not need this on new F!Boxen.
@@ -163,4 +154,81 @@ config AVM_DT_URLADER_ENV
            "/proc/sys/urlader" path. Enabling this driver at runtime
            disables and replaces TFFS, which would otherwise provide
            "/proc/sys/urlader"
+
+config AVM_OF_OVERLAY_CMDLINE
+	bool "Device Tree overlays passed on the kernel cmdline"
+	depends on OF_OVERLAY
+	help
+	  Adds a command line option causing specified physical memory
+	  location to be interpreted as device tree overlay and applied
+	  on top of the current device tree before the first devices
+	  are probed.
+
+	  This command line option follows the format
+	  avm,fdt-overlay=<phys_addr>,<size>.
+
+config AVM_OF_OVERLAY_CMDLINE_MAX
+	int "Maximum number of overlays supported"
+	depends on AVM_OF_OVERLAY_CMDLINE
+	default 8
+	range 1 1024
+	help
+	  Sets the maximum supported overlays on the command line with
+	  avm,fdt-overlay=<phys_addr>,<size>.
+
+config AVM_REBOOT_STATUS
+	bool "AVM Reboot Status"
+	depends on AVM_SAMMEL
+	default y
+
+config AVM_PLATFORM_RESET_STATUS
+	bool
+	depends on AVM_REBOOT_STATUS
+
+config AVM_PROM_CONFIG
+	bool "AVM prom config"
+	depends on AVM_SAMMEL
+	default y
+	help
+	  Provides an interface to access calibration data from flash.
+
+config AVM_OF_OVERLAY_EXPORT
+	bool "Expose cmdline dtbo to other drivers"
+	depends on AVM_OF_OVERLAY_CMDLINE
+	help
+	 Saves read devicetree overlays and exposes them to other drivers.
+
+menuconfig AVM_CORE_DEBUG
+	tristate "AVM kernel debugging interface"
+	depends on AVM_SAMMEL && m
+	default m
+	help
+	 Enables the AVM kernel interface in /proc/avm/simulate, which
+	 can be used to test several kernel failure cases and behaviours.
+
+if AVM_CORE_DEBUG
+
+config AVM_CORE_DEBUG_WASTE_TIME
+	bool "Enable a debug command to waste CPU time"
+	default y
+	help
+	 Adds the "timer" command to /proc/avm/simulate to waste a
+	 specified amount of CPU time in sw-irq for a specified CPU.
+
+config AVM_CORE_DEBUG_ALLOC_STRESS
+	bool "Enable a debug command to stress test the allocator"
+	default y
+	help
+	 Adds the "alloc" command to /proc/avm/simulate to stress test
+	 the allocator.
+
+config AVM_CORE_DEBUG_FIQ_COMMANDS
+	bool "Enable debug commands to test rte/fiq related functionality"
+	depends on AVM_FASTIRQ_TZ
+	default y
+	help
+	 Adds the "bug_on_firq", "kcrash_firq", "panic_firq" and "deadlock"
+	 commands to /proc/avm/simulate.
+
+endif
 endmenu

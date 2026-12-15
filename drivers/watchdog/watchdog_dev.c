@@ -166,14 +166,6 @@ static int __watchdog_ping(struct watchdog_device *wdd)
 	return err;
 }
 
-#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
-#  define WATCHDOG_SHIM_API
-#  define EXPORT_WATCHDOG_SHIM_SYMBOL(symbol) EXPORT_SYMBOL(symbol)
-#else
-#  define WATCHDOG_SHIM_API static
-#  define EXPORT_WATCHDOG_SHIM_SYMBOL(symbol)
-#endif
-
 /*
  *	watchdog_ping: ping the watchdog.
  *	@wdd: the watchdog device to ping
@@ -225,8 +217,7 @@ static void watchdog_ping_work(struct work_struct *work)
  *	failure.
  */
 
-WATCHDOG_SHIM_API
-int watchdog_start(struct watchdog_device *wdd)
+static int watchdog_start(struct watchdog_device *wdd)
 {
 	struct watchdog_core_data *wd_data = wdd->wd_data;
 	unsigned long started_at;
@@ -251,7 +242,6 @@ int watchdog_start(struct watchdog_device *wdd)
 
 	return err;
 }
-EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_start);
 
 /*
  *	watchdog_stop: wrapper to stop the watchdog.
@@ -265,8 +255,7 @@ EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_start);
  *	If the 'nowayout' feature was set, the watchdog cannot be stopped.
  */
 
-WATCHDOG_SHIM_API
-int watchdog_stop(struct watchdog_device *wdd)
+static int watchdog_stop(struct watchdog_device *wdd)
 {
 	int err = 0;
 
@@ -293,7 +282,6 @@ int watchdog_stop(struct watchdog_device *wdd)
 
 	return err;
 }
-EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_stop);
 
 /*
  *	watchdog_get_status: wrapper to get the watchdog status
@@ -910,7 +898,6 @@ static struct miscdevice watchdog_miscdev = {
 #endif
 
 static struct class watchdog_class = {
-	.name =		"watchdog",
 	.name =		WATCHDOG_NAME,
 	.owner =	THIS_MODULE,
 	.dev_groups =	wdt_groups,
@@ -1080,6 +1067,32 @@ void watchdog_dev_unregister(struct watchdog_device *wdd)
 	watchdog_cdev_unregister(wdd);
 }
 
+#ifdef CONFIG_AVM_WATCHDOG_SHIM_SUPPORT
+int avm_watchdog_start(struct watchdog_device *wdd)
+{
+	struct watchdog_core_data *wd_data = wdd->wd_data;
+	int ret;
+
+	mutex_lock(&wd_data->lock);
+	ret = watchdog_start(wdd);
+	mutex_unlock(&wd_data->lock);
+
+	return ret;
+}
+
+int avm_watchdog_stop(struct watchdog_device *wdd)
+{
+	struct watchdog_core_data *wd_data = wdd->wd_data;
+	int ret;
+
+	mutex_lock(&wd_data->lock);
+	ret = watchdog_stop(wdd);
+	mutex_unlock(&wd_data->lock);
+
+	return ret;
+}
+#endif
+
 /*
  *	watchdog_dev_init: init dev part of watchdog core
  *
@@ -1129,9 +1142,7 @@ err_register:
 
 void __exit watchdog_dev_exit(void)
 {
-	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
-		unregister_chrdev_region(watchdog_devt, MAX_DOGS);
-		class_unregister(&watchdog_class);
-	}
+	unregister_chrdev_region(watchdog_devt, MAX_DOGS);
+	class_unregister(&watchdog_class);
 	destroy_workqueue(watchdog_wq);
 }

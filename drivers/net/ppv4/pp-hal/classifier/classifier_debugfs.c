@@ -3,7 +3,7 @@
  * Description: Packet Processor Classifier Debug FS Interface
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -770,36 +770,6 @@ static int cls_dbg_ver_get(void *data, u64 *val)
 }
 
 PP_DEFINE_DBGFS_ATT(cls_dbg_ver_show, cls_dbg_ver_get, NULL);
-
-/**
- * @brief Set the classifier polling num retries
- * @param data unused
- * @param val value to set
- * @return 0 on success
- */
-static int cls_dbg_n_retries_set(void *data, u64 val)
-{
-	cls_n_retries_set(val);
-	return 0;
-}
-
-/**
- * @brief Get the classifier polling num retries
- * @param data unused
- * @param val value to set
- * @return 0 on success
- */
-static int cls_dbg_n_retries_get(void *data, u64 *val)
-{
-	u32 n = 0;
-
-	cls_n_retries_get(&n);
-	*val = (u64)n;
-	return 0;
-}
-
-PP_DEFINE_DBGFS_ATT(cls_dbg_n_retries, cls_dbg_n_retries_get,
-		    cls_dbg_n_retries_set);
 
 /**
  * @brief Set the signature cache mode
@@ -1610,8 +1580,7 @@ PP_DEFINE_DEBUGFS(stw_show, __cls_stw_show, NULL);
 
 static struct debugfs_file cls_root_files[] = {
 	{ "version", &PP_DEBUGFS_FOPS(cls_dbg_ver_show) },
-	{ "stw_show", &PP_DEBUGFS_FOPS(stw_show) },
-	{ "poll_n_retries", &PP_DEBUGFS_FOPS(cls_dbg_n_retries) },
+	{ "stw_show", &PP_DEBUGFS_FOPS(stw_show) }
 };
 
 static struct debugfs_file session_dbg_files[] = {

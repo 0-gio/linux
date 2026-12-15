@@ -35,26 +35,6 @@ extern u64 rx_dma_base_addr;
 #define STW_RX_DMA_WORD_CNT (3 + STW_COMMON_WORD_CNT)
 
 /**
- * @brief Rx-dma global config
- * @ddr_align: ddr_align_enable- the DMA will deivide the
- *             transaction to burst which align to DDR line
- * @wnp_disable: WNP disable at end of the packet ; DMA will not
- *               wait for response before send descriptor to Q-mng
- * @buffer_exchange: do buffer-exchange if the policies are identical
- * @max_burst: max burst - the DMA will deivide the transaction
- *             to several burst with mac burst size
- * @max_npend: set the max nPendingTransaction (outstanding)
- *             support by the RX_DMA , can be setbetween 1-16
- */
-struct rx_dma_global_cfg {
-	bool ddr_align;
-	bool wnp_disable;
-	bool buffer_exchange;
-	u16 max_burst;
-	u8 max_npend;
-};
-
-/**
  * @brief STW rx dma fields enumaration
  * @STW_RX_DMA_FLD_ERR_IND
  * @STW_RX_DMA_FLD_RPB_CLID
@@ -159,17 +139,6 @@ struct rx_dma_database {
  */
 s32 rx_dma_hw_stats_get(struct rx_dma_hw_stats *stats);
 
-/**
- * @brief Set global rx-dma config
- * @param cfg rx-dma global config
- */
-void rx_dma_global_config_set(struct rx_dma_global_cfg *cfg);
-
-/**
- * @brief Get global rx-dma config
- * @param cfg rx-dma global config placeholder
- */
-void rx_dma_global_config_get(struct rx_dma_global_cfg *cfg);
 #ifdef CONFIG_DEBUG_FS
 /**
  * @brief rx dma debug init

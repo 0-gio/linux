@@ -1197,6 +1197,20 @@ static void wp_enable_local(struct _avm_wp *wp)
 	spin_unlock_irqrestore(&wp->wp_lock, flags);
 }
 
+void local_wp_off(int watch_nr)
+{
+	write_c0_watchhiX(watch_nr, read_c0_watchhiX(watch_nr));
+	write_c0_watchloX(watch_nr, 0);
+}
+EXPORT_SYMBOL(local_wp_off);
+
+void local_wp_on(int watch_nr, unsigned long addr, enum _wp_type type)
+{
+	write_c0_watchhiX(watch_nr, read_c0_watchhiX(watch_nr));
+	write_c0_watchloX(watch_nr, (addr & 0XFFFFFFF8) | (type & 0x7));
+}
+EXPORT_SYMBOL(local_wp_on);
+
 /**
  * workaround_for_data - Emulate a data load / store to avoid executing the faulting
  * instruction again.

@@ -13,4 +13,4 @@ int tdm_clk_enable(unsigned int enable);
  */
 int tdm_get_irqdata(unsigned int idx,
 		    unsigned int *irq_nr, unsigned int *irq_type);
-#endif/*--- #ifndef __ltq_tdm_h__ ---*/
+#endif

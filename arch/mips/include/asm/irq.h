@@ -14,7 +14,7 @@
 #include <linux/irqdomain.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif
 
 #include <asm/mipsmtregs.h>
 

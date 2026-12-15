@@ -44,4 +44,4 @@ struct _avm_hw_config_table {
 int avm_get_hw_config(unsigned int version, const char *name, int *p_value,
 		enum _avm_hw_param *p_param);
 
-#endif /*--- #ifndef _AVM_HW_CONFIG_H_ ---*/
+#endif /* _AVM_HW_CONFIG_H_ */

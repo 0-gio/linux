@@ -7,6 +7,7 @@
 #include <avm/event/event.h>
 #include <linux/slab.h>
 #include <asm/cacheflush.h>
+#include <asm/io.h>
 
 #if defined(CONFIG_ARM)
 #include <mach/system.h>
@@ -19,15 +20,61 @@
 /*--- #define DBG_INFO(args...)    pr_info("[avm_event_remote]" args) ---*/
 #define DBG_INFO(args...) no_printk(args)
 
+/* These events are never sent to the remote. */
+static const enum _avm_event_id local_only_ids[] = {
+	avm_event_id_wlan_power,
+	avm_event_id_wlan_client_status,
+	avm_event_id_wlan_event,
+};
+
+static bool event_is_local_only(enum _avm_event_id id)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(local_only_ids); ++i) {
+		if (id == local_only_ids[i])
+			return true;
+	}
+	return false;
+}
+
+static int clear_local_only_ids(struct _avm_event_id_mask *id_mask)
+{
+	int i, cnt;
+
+	for (i = cnt = 0; i < ARRAY_SIZE(local_only_ids); ++i) {
+		enum _avm_event_id id = local_only_ids[i];
+
+		if (avm_event_mask_test_id(id, id_mask)) {
+			avm_event_mask_clear_id(id, id_mask);
+			cnt++;
+		}
+	}
+	return cnt;
+}
+
 /**
  */
 int avm_event_remote_source_register(struct _avm_event_source *source_handle,
 				     char *name,
 				     struct _avm_event_id_mask *id_mask)
 {
+	struct _avm_event_id_mask remote_id_mask;
+	int nsuppressed;
+
+	avm_event_mask_copy(&remote_id_mask, id_mask);
+	nsuppressed = clear_local_only_ids(&remote_id_mask);
+	if (nsuppressed) {
+		if (avm_event_mask_empty(&remote_id_mask)) {
+			pr_info("Ignoring avm event source \"%s\" for remote events\n", name);
+			return 0;
+		}
+		pr_info("Suppressing %d remote avm events for source \"%s\"\n",
+			  nsuppressed, name);
+	}
 	DBG_INFO("[%s]: event_source=%p %llx\n", __func__, source_handle,
-		 id_mask->mask[0]);
-	return node_source_register(source_handle, name, id_mask);
+		 remote_id_mask.mask[0]);
+	return node_source_register(source_handle, name, &remote_id_mask);
 }
 
 /**
@@ -62,6 +109,11 @@ int avm_event_remote_source_trigger(struct _avm_event_source *event_source,
 	int ret;
 	void *node_handle;
 
+	if (event_is_local_only(id)) {
+		pr_debug_ratelimited("Discarding event %s for remote\n",
+				     get_enum__avm_event_id_name(id));
+		return 0;
+	}
 	node_handle = node_findhandle_by_source(event_source);
 	DBG_INFO("%s: event_source=%p node_handle=%p, id=%d, data_length=%u\n",
 		 __func__, event_source, node_handle, id, data_length);

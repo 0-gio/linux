@@ -48,8 +48,10 @@ struct tffs3_cfg_funcs cfg_funcs = {
 #if defined(CONFIG_TFFS_EFI_SYNC)
 	.efi_sync = TFFS3_EFI_SYNC_Configure,
 #endif
-#if defined(CONFIG_TFFS_DEV_REMOTE)
+#if defined(CONFIG_TFFS_DEV_CLIENT)
 	.remote = TFFS3_REMOTE_Configure,
+#endif
+#if defined(CONFIG_TFFS_DEV_SERVER)
 	.server = TFFS3_SERVER_Configure,
 #endif
 #if defined(CONFIG_TFFS_DEV_MTDNOR)
@@ -133,11 +135,11 @@ static void __maybe_unused notify_cb(void *priv __maybe_unused, unsigned int id,
 		 event == tffs3_notify_update ? "update" :
 		 event == tffs3_notify_reinit ? "reinit" :
 						      "unknown");
-#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
+#if IS_ENABLED(CONFIG_TFFS_DEV_SERVER)
 	if (TFFS_device.server_state == tffs3_module_running && TFFS_device.server.notify != NULL) {
 		TFFS_device.server.notify(TFFS_device.server.priv, id, event);
 	}
-#endif /* CONFIG_TFFS_DEV_REMOTE */
+#endif
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -379,14 +381,11 @@ int __tffs_init TFFS3_Init(void)
 	}
 #endif
 
-#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
-#if defined(CONFIG_MACH_PUMA7)
-#if defined(CONFIG_X86_PUMA7)
+#ifdef CONFIG_TFFS_DEV_SERVER
 	TFFS3_Register_SERVER(AVM_EVENT_TFFS_NODE_ATOM);
-#else //PUMA7_arm
+#endif
+#ifdef CONFIG_TFFS_DEV_CLIENT
 	TFFS3_Register_REMOTE(AVM_EVENT_TFFS_NODE_ARM);
-#endif
-#endif
 #endif
 	down(&TFFS_device.inner_lock);
 
@@ -435,7 +434,7 @@ int __tffs_init TFFS3_Init(void)
 		TFFS_device.backend_state = tffs3_module_running;
 		TFFS_device.cache_state	  = tffs3_module_running;
 
-#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
+#if IS_ENABLED(CONFIG_TFFS_DEV_SERVER)
 		// backend device is up. Try starting server if configured
 		if (TFFS_device.server_state == tffs3_module_configured) {
 			if (TFFS_device.server.setup) {
@@ -456,11 +455,7 @@ int __tffs_init TFFS3_Init(void)
 			// don't abort if server setup fails
 			result = 0;
 		}
-#elif defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-		/* Register this cb if either if DEV_REMOTE (see above) or
-		 * for atomp7. */
-		TFFS_device.cache.register_notify(&TFFS_device.cache, NULL, notify_cb);
-#endif // defined(CONFIG_TFFS_DEV_REMOTE)
+#endif // CONFIG_TFFS_DEV_SERVER
 	} else {
 		pr_err("[%s] Backing device either not configured or already set up.\n", __func__);
 		result = -EINVAL;

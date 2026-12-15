@@ -21,11 +21,6 @@ extern u64 chk_cache_base_addr;
 #define CNTR_CACHE_BASE_ADDR chk_cache_base_addr
 
 /**
- * @define define the offset to an exception SI base address
- */
-#define CHK_EXCEPTION_SI_OFF(id) ((id) << 5)
-
-/**
  * @define Sync Queue - session id
  */
 #define CHK_SYNCQ_SESSION_RAM_BASE (CHK_RAM_BASE_ADDR)
@@ -62,7 +57,7 @@ extern u64 chk_cache_base_addr;
  */
 #define CHK_ALT_SI_RAM_BASE (CHK_RAM_BASE_ADDR + 0x40000)
 #define CHK_ALT_SI_RAM(exception_session) \
-	(CHK_ALT_SI_RAM_BASE + CHK_EXCEPTION_SI_OFF(exception_session))
+	(CHK_ALT_SI_RAM_BASE + ((exception_session) << 5))
 
 /**
  * @define Exception session counter read

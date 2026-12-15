@@ -96,11 +96,6 @@ enum mcpy_port_status {
 	MCPY_PORT_RESERVED = 4,
 };
 
-#define UMT_PORT_LOCK_T struct mutex
-#define UMT_PORT_LOCK_INIT(lock) mutex_init(lock)
-#define UMT_PORT_LOCK(lock) mutex_lock(lock)
-#define UMT_PORT_UNLOCK(lock) mutex_unlock(lock)
-
 struct umt_port {
 	struct mcpy_umt *pctrl;
 	u32 umt_pid;
@@ -113,7 +108,7 @@ struct umt_port {
 	u32 cbm_pid; /* CBM WLAN ID (0 - 3) */
 	u32 dma_cid; /* DMA Chan ID */
 	enum umt_status suspend;
-	UMT_PORT_LOCK_T umt_port_lock;
+	spinlock_t umt_port_lock;
 #if IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE)
 	u32 dq_idx;
 	u32 umt_ep_dst;
@@ -129,8 +124,9 @@ struct mcpy_umt {
 	u32 dma_ctrlid;
 	enum umt_status status;
 	struct proc_dir_entry *proc;
-	UMT_PORT_LOCK_T umt_lock;
+	spinlock_t umt_lock;
 	struct clk *clk;
+	u32 rate;
 };
 
 struct mcpy_port {

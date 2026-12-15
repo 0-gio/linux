@@ -28,8 +28,6 @@
 
 #include <linux/atomic.h>
 
-struct macsec_ops;
-
 #define PHY_DEFAULT_FEATURES	(SUPPORTED_Autoneg | \
 				 SUPPORTED_TP | \
 				 SUPPORTED_MII)
@@ -444,10 +442,6 @@ struct phy_device {
 	u8 mdix_ctrl;
 
 	void (*adjust_link)(struct net_device *dev);
-
-#if IS_ENABLED(CONFIG_MACSEC_HW_OFFLOAD)
-	const struct macsec_ops *macsec_ops;
-#endif
 };
 #define to_phy_device(d) container_of(to_mdio_device(d), \
 				      struct phy_device, mdio)

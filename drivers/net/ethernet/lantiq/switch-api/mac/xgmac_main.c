@@ -88,29 +88,18 @@ int xgmac_wr_reg(void *pdev, u32 reg_off, u32 reg_val)
 {
 	struct mac_prv_data *pdata = GET_MAC_PDATA(pdev);
 
-	if (reg_off >= 0x4000)
-		return -EFAULT;
-
-	reg_off &= 0x3FFC;
 	XGMAC_RGWR(pdata, reg_off, reg_val);
 
 	return 0;
 }
 
-int xgmac_rd_reg(void *pdev, u32 reg_off, u32 *pval)
+int xgmac_rd_reg(void *pdev, u32 reg_off)
 {
 	struct mac_prv_data *pdata = GET_MAC_PDATA(pdev);
 
-	if (!pval)
-		return -EINVAL;
+	pdata->mac_cli->val[0] = XGMAC_RGRD(pdata, reg_off);
 
-	if (reg_off >= 0x4000)
-		return -EFAULT;
-
-	reg_off &= 0x3FFC;
-	*pval = XGMAC_RGRD(pdata, reg_off);
-
-	return 0;
+	return pdata->mac_cli->val[0];
 }
 
 u8 mac_addr[6] = { 0x00, 0x00, 0x94, 0x00, 0x00, 0x08 };

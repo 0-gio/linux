@@ -34,7 +34,7 @@
 #include <linux/ftrace.h>
 #if defined(CONFIG_AVM_IPI_YIELD)
 #include <asm/yield_context.h>
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+#endif
 
 static noinline void __down(struct semaphore *sem);
 static noinline int __down_interruptible(struct semaphore *sem);
@@ -163,7 +163,7 @@ int yield_down_trylock(struct semaphore *sem)
 	return (count < 0);
 }
 EXPORT_SYMBOL(yield_down_trylock);
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+#endif /* CONFIG_AVM_IPI_YIELD */
 
 /**
  * down_timeout - acquire the semaphore within a specified time
@@ -242,7 +242,7 @@ void yield_up(struct semaphore *sem)
 	}
 	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
 }
-#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+#endif /* CONFIG_AVM_IPI_YIELD */
 
 /*
  * Because this function is inlined, the 'state' parameter will be

@@ -413,6 +413,8 @@ static struct phy_driver lantiq_phy[] = {
 		.ack_interrupt = vr9_gphy_ack_interrupt,
 		.did_interrupt = vr9_gphy_did_interrupt,
 		.config_intr = vr9_gphy_config_intr,
+		.suspend = genphy_suspend,
+		.resume = genphy_resume,
 	},
 	{
 		.phy_id = 0xd565a408,
@@ -426,6 +428,8 @@ static struct phy_driver lantiq_phy[] = {
 		.ack_interrupt = vr9_gphy_ack_interrupt,
 		/*.did_interrupt	= vr9_gphy_did_interrupt,*/
 		.config_intr = vr9_gphy_config_intr,
+		.suspend = genphy_suspend,
+		.resume = genphy_resume,
 	},
 	{
 		.phy_id = 0xd565a418,
@@ -451,6 +455,8 @@ static struct phy_driver lantiq_phy[] = {
 		.read_status = p31g_gphy_read_status,
 		.ack_interrupt = vr9_gphy_ack_interrupt,
 		.config_intr = vr9_gphy_config_intr,
+		.suspend = genphy_suspend,
+		.resume = genphy_resume,
 	},
 };
 

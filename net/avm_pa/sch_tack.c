@@ -118,10 +118,11 @@ static bool tack_candidate(struct sk_buff *skb)
 #endif
 
 #ifdef CONFIG_AVM_PA
-	/* mark skb to prevent avm_pa from creating
-	 * a hardware session for this flow
+	/* avm_pa stores the prioack result within the skb's pkt_info to
+	 * signal the priority of the new session to the transmit hook.
+	 * Prevent avm_pa from creating a hardware session from ACK flows.
 	 */
-	if (tcp_flag_word(tcph) & TCP_FLAG_ACK)
+	if (AVM_PKT_INFO(skb)->prioack_result == PRIOACK_ACK)
 		AVM_PKT_INFO(skb)->no_hw = 1;
 #endif
 

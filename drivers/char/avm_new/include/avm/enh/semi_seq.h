@@ -49,4 +49,21 @@ extern void sseq_flush(struct seq_file *seq);
 		sseq_flush(seq);              \
 	} while (0)
 
+#define DEFINE_SEMI_SEQ_SIZ(ssseq, level, bufsiz)	\
+struct {						\
+	struct semi_seq sseq;				\
+	char buf[bufsiz];				\
+} ssseq = {						\
+	.sseq = {					\
+		.file = {				\
+			.buf = ssseq.buf,		\
+			.size = sizeof(ssseq.buf),	\
+			.private = sseq_create,		\
+		},					\
+		.lvl = level,				\
+	}						\
+}
+#define DEFINE_SEMI_SEQ(ssseq, level) \
+	DEFINE_SEMI_SEQ_SIZ(ssseq, level, 128)
+#define ssseq_to_seq(ssseq) (&ssseq.sseq.file)
 #endif

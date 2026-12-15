@@ -122,124 +122,58 @@ static uint32_t cbm_eqm_addr_base_d = KSEG1ADDR(CBM_EQM_MODULE_BASE);
 
 void cbm_enqueue_dump(struct seq_file *s)
 {
+	int i;
 	if (!capable(CAP_SYS_ADMIN))
 		return;
 
-	seq_printf(s, "CBM_ENQ_BASEe=0x%x\n", CBM_ENQ_BASE_D);
+	seq_printf(s, "CBM_ENQ_BASE=0x%x\n", CBM_ENQ_BASE_D);
 
-	seq_printf(s, "%8s,%8s,%8s,%8s,%8s,%8s\n", "portno :", "pocc", "eqpc",
-		   "disc_desc1", "disc_desc2", "disc_desc3");
-	seq_printf(s, "cpu_p0: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_0),
-		   REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_0),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_0),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_0),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_0));
+	seq_printf(s, "%7s: %10s, %10s, %10s, %10s, %10s, %10s, %10s, "
+		      "%10s, %10s\n",
+		      "portno", "pocc", "eqpc", "disc_desc0", "disc_desc1",
+		      "disc_desc2", "disc_desc3", "DICC", "NSBPC", "NJBPC");
 
-	seq_printf(s, "cpu_p1: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_1),
-		   REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_1),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_1),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_1),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_1));
+	for (i = 0; i < 4; i++) {
+		seq_printf(s, "cpu_p%.2i: 0x%08x, 0x%08x, 0x%08x, 0x%08x, "
+				"0x%08x, 0x%08x, 0x%08x, 0x%08x, 0x%08x\n", i,
+				REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC0_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DICC_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + NSBPC_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + NJBPC_CPU_IGP_0 +
+				      (CPU_IGP_REG_OFFSET * i)));
+	}
 
-	seq_printf(s, "cpu_p2: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_2),
-		   REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_2),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_2),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_2),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_2));
-
-	seq_printf(s, "cpu_p3: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_3),
-		   REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_3),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_3),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_3),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_3));
-
-	seq_printf(s, "cpu_p4: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_CPU_IGP_4),
-		   REG32(CBM_ENQ_BASE_D + EQPC_CPU_IGP_4),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_CPU_IGP_4),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_CPU_IGP_4),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_CPU_IGP_4));
-
-	seq_printf(s, "dma_p5: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_5),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_5),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_5),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_5),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_5));
-
-	seq_printf(s, "dma_p6: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_6),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_6),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_6),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_6),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_6));
-
-	seq_printf(s, "dma_p7: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_7),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_7),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_7),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_7),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_7));
-
-	seq_printf(s, "dma_p8: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_8),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_8),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_8),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_8),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_8));
-
-	seq_printf(s, "dma_p9: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_9),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_9),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_9),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_9),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_9));
-
-	seq_printf(s, "dma_p10: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_10),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_10),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_10),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_10),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_10));
-
-	seq_printf(s, "dma_p11: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_11),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_11),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_11),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_11),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_11));
-
-	seq_printf(s, "dma_p12: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_12),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_12),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_12),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_12),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_12));
-
-	seq_printf(s, "dma_p13: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_13),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_13),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_13),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_13),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_13));
-
-	seq_printf(s, "dma_p14: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_14),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_14),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_14),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_14),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_14));
-
-	seq_printf(s, "dma_p15: 0x%08x,0x%08x,0x%08x,0x%08x,0x%08x\n",
-		   REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_15),
-		   REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_15),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_15),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_15),
-		   REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_15));
+	for (i = 0; i < 11; i++) {
+		seq_printf(s, "dma_p%.2i: 0x%08x, 0x%08x, 0x%08x, 0x%08x, "
+				"0x%08x, 0x%08x, 0x%08x\n", i+5,
+				REG32(CBM_ENQ_BASE_D + POCC_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + EQPC_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC0_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC1_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC2_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DISC_DESC3_DMA_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)),
+				REG32(CBM_ENQ_BASE_D + DICC_IGP_5 +
+				      (CPU_IGP_REG_OFFSET * i)));
+	}
 }
 
 static uint32_t cbm_deqm_addr_base_d = KSEG1ADDR(CBM_DQM_MODULE_BASE);
@@ -247,82 +181,43 @@ static uint32_t cbm_deqm_addr_base_d = KSEG1ADDR(CBM_DQM_MODULE_BASE);
 
 void cbm_dequeue_dump(struct seq_file *s)
 {
+	int i;
 	if (!capable(CAP_SYS_ADMIN))
 		return;
 
-	seq_printf(s, "CBM_DEQ_BASEe=0x%x\n", CBM_DEQ_BASE_D);
+	seq_printf(s, "CBM_DEQ_BASE=0x%x\n", CBM_DEQ_BASE_D);
 
-	seq_printf(s, "%8s\n", "cpu_p0_dqpc");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_0));
+	for (i = 0; i < 4; i++) {
+		seq_printf(s, "cpu_p%.2i_DQPC 0x%08x\n", i,
+			   REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_0 +
+				 (CPU_EGP_REG_OFFSET * i)));
+		seq_printf(s, "cpu_p%.2i_BPRC 0x%08x\n", i,
+			   REG32(CBM_DEQ_BASE_D + BPRC_CPU_EGP_0 +
+				 (CPU_EGP_REG_OFFSET * i)));
+	}
 
-	seq_printf(s, "%8s\n", "cpu_p1_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_1));
+	seq_printf(s, "cpu_p4_WLAN_DQPC 0x%08x\n", i,
+		   REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_4));
+	seq_printf(s, "cpu_p4_WLAN_BPRC 0x%08x\n", i,
+		   REG32(CBM_DEQ_BASE_D + BPRC_CPU_EGP_4));
 
-	seq_printf(s, "%8s\n", "cpu_p2_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_2));
+	seq_printf(s, "special_cpu_p5_DQPC 0x%08x\n", i,
+		   REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_5));
 
-	seq_printf(s, "%8s\n", "cpu_p3_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_3));
+	for (i = 0; i < 18; i++) {
+		seq_printf(s, "dma_p%.2i_DQPC 0x%08x\n", i+6,
+			   REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_6 +
+				 (CPU_EGP_REG_OFFSET * i)));
+	}
 
-	seq_printf(s, "%8s\n", "cpu_p4_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_4));
-
-	seq_printf(s, "%8s\n", "cpu_p5_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_5));
-
-	seq_printf(s, "%8s\n", "dma_p6_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_6));
-
-	seq_printf(s, "%8s\n", "dma_p7_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_7));
-
-	seq_printf(s, "%8s\n", "dma_p8_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_8));
-
-	seq_printf(s, "%8s\n", "dma_p9_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_9));
-
-	seq_printf(s, "%8s\n", "dma_p10_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_10));
-
-	seq_printf(s, "%8s\n", "dma_p11_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_11));
-
-	seq_printf(s, "%8s\n", "dma_p12_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_12));
-
-	seq_printf(s, "%8s\n", "dma_p13_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_13));
-
-	seq_printf(s, "%8s\n", "dma_p14_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_14));
-
-	seq_printf(s, "%8s\n", "dma_p15_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_15));
-
-	seq_printf(s, "%8s\n", "dma_p16_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_16));
-
-	seq_printf(s, "%8s\n", "dma_p17_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_17));
-
-	seq_printf(s, "%8s\n", "dma_p18_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_18));
-
-	seq_printf(s, "%8s\n", "dma_p19_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_19));
-
-	seq_printf(s, "%8s\n", "dma_p20_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_20));
-
-	seq_printf(s, "%8s\n", "dma_p21_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_21));
-
-	seq_printf(s, "%8s\n", "dma_p22_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_22));
-
-	seq_printf(s, "%8s\n", "dma_p23_DQPC");
-	seq_printf(s, "0x%08x\n", REG32(CBM_DEQ_BASE_D + DQPC_DMA_EGP_23));
+	for (i = 0; i < 3; i++) {
+		seq_printf(s, "cpu_p%.2i_WLAN_DQPC 0x%08x\n", i+24,
+			   REG32(CBM_DEQ_BASE_D + DQPC_CPU_EGP_24 +
+				 (CPU_EGP_REG_OFFSET * i)));
+		seq_printf(s, "cpu_p%.2i_WLAN_BPRC 0x%08x\n", i+24,
+			   REG32(CBM_DEQ_BASE_D + BPRC_CPU_EGP_24 +
+				 (CPU_EGP_REG_OFFSET * i)));
+	}
 }
 
 static uint32_t cbm_ls_status_port0_base_d =
@@ -1019,11 +914,11 @@ ssize_t cbm_qocc_test_steps(struct file *file, const char *buf,
 			cbm_queue_map_get(0, 28, &num_entries, &temp_entry, 0);
 			pr_info("num entries 28 %d\n", num_entries);
 			if (num_entries)
-				cbm_queue_map_buf_free(temp_entry);
+				kfree(temp_entry);
 			cbm_queue_map_get(0, 100, &num_entries, &temp_entry, 0);
 			pr_info("num entries 100 %d\n", num_entries);
 			if (num_entries)
-				cbm_queue_map_buf_free(temp_entry);
+				kfree(temp_entry);
 			break;
 		case 16:
 			cbm_dp_q_enable(0, 15, -1, 19, -1, 100000, 0, (CBM_Q_F_DISABLE | CBM_Q_F_FLUSH));

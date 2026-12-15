@@ -28,13 +28,10 @@ static int gic_next_event(unsigned long delta, struct clock_event_device *evt)
 {
 	u64 cnt;
 	int res;
-	unsigned long flags;
 
-	local_irq_save(flags);
 	cnt = gic_read_count();
 	cnt += (u64)delta;
 	gic_write_cpu_compare(cnt, cpumask_first(evt->cpumask));
-	local_irq_restore(flags);
 	res = ((int)(gic_read_count() - cnt) >= 0) ? -ETIME : 0;
 	return res;
 }
@@ -58,9 +55,6 @@ struct irqaction gic_compare_irqaction = {
 static void gic_clockevent_cpu_init(unsigned int cpu,
 				    struct clock_event_device *cd)
 {
-	unsigned long max_d = 0x7fffffff;
-	unsigned long min_d = 0x600;
-
 	cd->name		= "MIPS GIC";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT |
 				  CLOCK_EVT_FEAT_C3STOP;
@@ -70,15 +64,8 @@ static void gic_clockevent_cpu_init(unsigned int cpu,
 	cd->cpumask		= cpumask_of(cpu);
 	cd->set_next_event	= gic_next_event;
 
-	/*
-	 * The min_delta is sensitive to the number of hardware threads in
-	 * the core. With more threads each thread will, on average, get
-	 * less instructions executed per clock. To account for this, we
-	 * scale the min delta based on the number of threads per core.
-	 */
-	min_d *= smp_num_siblings;
+	clockevents_config_and_register(cd, gic_frequency, 0x3000, 0x7fffffff);
 
-	clockevents_config_and_register(cd, gic_frequency, min_d, max_d);
 	enable_percpu_irq(gic_timer_irq, IRQ_TYPE_NONE);
 }
 

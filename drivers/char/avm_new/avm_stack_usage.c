@@ -18,6 +18,7 @@
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
 #include <linux/mm.h>
+#include <avm/rte/rte.h>
 #include "avm_sammel.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0) && \
@@ -30,11 +31,6 @@ static inline void *try_get_task_stack(struct task_struct *tsk)
 static inline void put_task_stack(struct task_struct *tsk)
 {
 }
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
-#define task_stack_end_corrupted(task)                                         \
-	(*(end_of_stack(task)) != STACK_END_MAGIC)
 #endif
 
 /**
@@ -59,6 +55,22 @@ static int check_task_stack_consistence(struct task_struct *task)
 	return 0;
 }
 
+static int rte_tasklist_read_trylock(void)
+{
+	if (rte_rcu_read_lock_is_unsafe())
+		return read_trylock(&tasklist_lock);
+	rcu_read_lock();
+	return 1;
+}
+
+static void rte_tasklist_read_unlock(void)
+{
+	if (rte_rcu_read_lock_is_unsafe())
+		read_unlock(&tasklist_lock);
+	else
+		rcu_read_unlock();
+}
+
 /**
  * @brief get the task where consumed most of stack
  *	      stackusage only valid if CONFIG_DEBUG_STACK_USAGE set
@@ -72,7 +84,6 @@ static int check_task_stack_consistence(struct task_struct *task)
 static int get_taskstack_minfree(char *comm, int *pid,
 				 struct seq_file *seq)
 {
-	unsigned long flags = 0;
 	int err;
 	int stack_free __maybe_unused, min_stack_free = THREAD_SIZE,
 				       min_pid = 0;
@@ -81,12 +92,11 @@ static int get_taskstack_minfree(char *comm, int *pid,
 	if (comm) {
 		comm[0] = 0;
 	}
-	rte_local_irq_save(flags);
-	if (!read_trylock(&tasklist_lock)) {
-		rte_local_irq_restore(flags);
+
+	if (!rte_tasklist_read_trylock())
 		return -EBUSY;
-	}
-	do_each_thread(g, task) {
+
+	for_each_process_thread(g, task) {
 		if (!virt_addr_valid(task)) {
 			min_stack_free = -EFAULT;
 			err_task = task;
@@ -118,15 +128,14 @@ static int get_taskstack_minfree(char *comm, int *pid,
 			min_pid = task_pid_nr(task);
 		}
 		prev_task = task;
-		put_task_stack(task);
 #endif /*--- #if defined(CONFIG_DEBUG_STACK_USAGE) ---*/
-	} while_each_thread(g, task);
+		put_task_stack(task);
+	}
 stackfree_return:
 	if (min_task && comm) {
 		strlcpy(comm, min_task->comm, TASK_COMM_LEN);
 	}
-	read_unlock(&tasklist_lock);
-	rte_local_irq_restore(flags);
+	rte_tasklist_read_unlock();
 	if (pid)
 		*pid = min_pid;
 	if (err_task) {
@@ -220,7 +229,6 @@ static unsigned long check_stack_area(struct task_struct *task,
 unsigned long get_taskstack_area(unsigned long addr, char *comm,
 				 unsigned int commlen, int only_current)
 {
-	unsigned long flags = 0;
 	unsigned long start = 0;
 	struct task_struct *g, *task, *prev_task = NULL, *err_task = NULL;
 
@@ -231,12 +239,11 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
 		}
 		return check_stack_area(current, addr, comm, commlen);
 	}
-	rte_local_irq_save(flags);
-	if (!read_trylock(&tasklist_lock)) {
-		rte_local_irq_restore(flags);
+
+	if (!rte_tasklist_read_trylock())
 		return 0;
-	}
-	do_each_thread(g, task) {
+
+	for_each_process_thread(g, task) {
 		if (!virt_addr_valid(task)) {
 			err_task = task;
 			goto end_task;
@@ -248,10 +255,9 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
 		if (start)
 			goto end_task;
 		prev_task = task;
-	} while_each_thread(g, task);
+	}
 end_task:
-	read_unlock(&tasklist_lock);
-	rte_local_irq_restore(flags);
+	rte_tasklist_read_unlock();
 	if (err_task) {
 		pr_emerg("%s: FATAL ERROR: bad task-pointer %p\n", __func__, err_task);
 		if (prev_task)

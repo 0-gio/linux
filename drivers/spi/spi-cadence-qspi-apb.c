@@ -89,7 +89,7 @@ static unsigned int cadence_qspi_apb_cmd2addr(const unsigned char *addr_buf,
 
 	for (i = 0; i < addr_width; i++) {
 		addr = addr << 8;
-		addr |= (unsigned int)addr_buf[i];
+		addr |= addr_buf[i];
 	}
 
 	return addr;
@@ -498,7 +498,6 @@ static int cadence_qspi_apb_indirect_read_execute(
 	int remaining = (int)rxlen;
 	int ret = 0;
 	unsigned char *buf = rxbuf;
-	unsigned long flags;
 
 	debug_print("%s rxlen %d rxbuf %p\n", __func__, rxlen, rxbuf);
 	CQSPI_WRITEL(0, reg_base + CQSPI_REG_INDIRECTRDWATERMARK);
@@ -514,7 +513,7 @@ static int cadence_qspi_apb_indirect_read_execute(
 		     reg_base + CQSPI_REG_SRAMPARTITION);
 	/* Clear all interrupts. */
 	CQSPI_WRITEL(CQSPI_IRQ_STATUS_MASK, reg_base + CQSPI_REG_IRQSTATUS);
-	CQSPI_WRITEL(0, reg_base + CQSPI_REG_IRQMASK);
+	CQSPI_WRITEL(CQSPI_IRQ_MASK_RD, reg_base + CQSPI_REG_IRQMASK);
 
 	/* Start the indirect read transfer */
 	CQSPI_WRITEL(CQSPI_REG_INDIRECTRD_START_MASK, reg_base + CQSPI_REG_INDIRECTRD);
@@ -526,9 +525,7 @@ static int cadence_qspi_apb_indirect_read_execute(
 		reg = reg > remaining ? remaining : reg;
 
 		/* Read data from FIFO in page burst */
-		spin_lock_irqsave(&cadence_qspi->lock, flags);
 		memcpy_fromio(buf, ahb_base, reg);
-		spin_unlock_irqrestore(&cadence_qspi->lock, flags);
 
 		buf += reg;
 		remaining -= reg;
@@ -566,7 +563,6 @@ failrd:
 		     reg_base + CQSPI_REG_INDIRECTRD);
 	return ret;
 }
-
 static int cadence_qspi_apb_indirect_write_setup(void *reg_base,
 						 unsigned int ahb_phy_addr, unsigned txlen, const unsigned char *txbuf,
 						 unsigned addrlen, const unsigned char *addrbuf, unsigned int flash_type,
@@ -618,13 +614,14 @@ static int cadence_qspi_apb_indirect_write_setup(void *reg_base,
 	CQSPI_WRITEL(reg, reg_base + CQSPI_REG_WRITE_COMPLETION_CTRL);
 	return 0;
 }
-
 static int cadence_qspi_apb_indirect_write_execute(
 	struct struct_cqspi *cadence_qspi, unsigned txlen,
 	const unsigned char *txbuf, unsigned int flash_type)
 {
 	int ret = 0;
+	unsigned int timeout;
 	unsigned int reg = 0;
+	unsigned int *irq_status = &(cadence_qspi->irq_status);
 	void *reg_base = cadence_qspi->iobase;
 	void __iomem *ahb_base = cadence_qspi->qspi_ahb_virt;
 	struct platform_device *pdev = cadence_qspi->pdev;
@@ -633,10 +630,8 @@ static int cadence_qspi_apb_indirect_write_execute(
 		&(pdata->f_pdata[cadence_qspi->current_cs]);
 	unsigned int page_size = f_pdata->page_size;
 	int remaining = (int)txlen;
-	u32 val;
 	unsigned int write_bytes;
 	uint16_t fill_level = 0;
-	unsigned long flags;
 
 	debug_print("%s txlen %d txbuf %p\n", __func__, txlen, txbuf);
 #ifdef DEBUG
@@ -653,41 +648,24 @@ static int cadence_qspi_apb_indirect_write_execute(
 	reg |= (f_pdata->block_size << CQSPI_REG_SIZE_BLOCK_LSB);
 	CQSPI_WRITEL(reg, reg_base + CQSPI_REG_SIZE);
 
+	CQSPI_WRITEL(remaining, reg_base + CQSPI_REG_INDIRECTWRBYTES);
 	CQSPI_WRITEL(CQSPI_REG_SRAM_PARTITION_WR,
 		     reg_base + CQSPI_REG_SRAMPARTITION);
+	/* Clear all interrupts. */
+	CQSPI_WRITEL(CQSPI_IRQ_STATUS_MASK, reg_base + CQSPI_REG_IRQSTATUS);
+	CQSPI_WRITEL(CQSPI_IRQ_MASK_WR, reg_base + CQSPI_REG_IRQMASK);
+	CQSPI_WRITEL(CQSPI_REG_INDIRECTWR_START_MASK,
+		     reg_base + CQSPI_REG_INDIRECTWR);
 
 	while (remaining > 0) {
 		/* Calculate number of bytes to write. */
 		write_bytes = remaining > page_size ? page_size : remaining;
 
-		CQSPI_WRITEL(write_bytes, reg_base + CQSPI_REG_INDIRECTWRBYTES);
-
-		/* Clear all interrupts. */
-		CQSPI_WRITEL(CQSPI_IRQ_STATUS_MASK, reg_base + CQSPI_REG_IRQSTATUS);
-		CQSPI_WRITEL(CQSPI_IRQ_MASK_WR, reg_base + CQSPI_REG_IRQMASK);
-
-		/* Ensure everything is ready before starting */
-		wmb();
-
-		reinit_completion(&cadence_qspi->transfer_complete);
-
-		/* In case of QSPI write, even if CPU(600/800MHz) is much
-		 * faster than SPI baudrate (50MHz), without lock, QSPI write
-		 * could be pre-empted by other interrupts and tasklets/timers,
-		 * it may cause QSPI write underrun. When QSPI write underrun occurs,
-		 * SRAM somehow stalls. Once QSPI reads SRAM content, it will hang up.
-		*/
-		spin_lock_irqsave(&cadence_qspi->lock, flags);
-		/* Start Write */
-		CQSPI_WRITEL(CQSPI_REG_INDIRECTWR_START_MASK,
-			     reg_base + CQSPI_REG_INDIRECTWR);
-
 		/* Write in page burst */
 		memcpy_toio(ahb_base, txbuf, write_bytes);
-		spin_unlock_irqrestore(&cadence_qspi->lock, flags);
-
-		ret = wait_for_completion_timeout(&cadence_qspi->transfer_complete,
-						  msecs_to_jiffies(CQSPI_TIMEOUT_MS));
+		ret = wait_event_interruptible_timeout(cadence_qspi->waitqueue,
+						       *irq_status & CQSPI_IRQ_MASK_WR,
+						       CQSPI_TIMEOUT_MS);
 		if (!ret) {
 			pr_err("QSPI: Indirect write timeout\n");
 			ret = -ETIMEDOUT;
@@ -695,16 +673,32 @@ static int cadence_qspi_apb_indirect_write_execute(
 		} else {
 			ret = 0;
 		}
-		txbuf += write_bytes;
-		remaining -= write_bytes;
 
-		ret = readl_poll_timeout(reg_base + CQSPI_REG_INDIRECTWR, val,
-					 val & CQSPI_REG_INDIRECTWR_DONE_MASK,
-					 10, 1000 * USEC_PER_MSEC);
-		if (ret) {
-			pr_err("QSPI: Indirect write completion status error with  0x%08x\n", val);
+		if (*irq_status & CQSPI_IRQ_STATUS_ERR) {
+			/* Error occurred */
+			pr_err("QSPI: Indirect write error IRQ status 0x%08x\n",
+			       *irq_status);
+			ret = -EPERM;
 			goto failwr;
 		}
+
+		txbuf += write_bytes;
+		remaining -= write_bytes;
+	}
+
+	/* Check indirect done status */
+	timeout = cadence_qspi_init_timeout(CQSPI_TIMEOUT_MS);
+	while (cadence_qspi_check_timeout(timeout)) {
+		reg = CQSPI_READL(reg_base + CQSPI_REG_INDIRECTWR);
+		if (reg & CQSPI_REG_INDIRECTWR_DONE_MASK)
+			break;
+	}
+	if (!(reg & CQSPI_REG_INDIRECTWR_DONE_MASK)) {
+		pr_err("QSPI: Indirect write completion status error with "
+		       "reg 0x%08x\n",
+		       reg);
+		ret = -ETIMEDOUT;
+		goto failwr;
 	}
 
 	/* We observe issues in underrun condition (i.e. in high SPI clock
@@ -745,7 +739,6 @@ failwr:
 
 	return ret;
 }
-
 void cadence_qspi_apb_controller_enable(void *reg_base)
 {
 	unsigned int reg;

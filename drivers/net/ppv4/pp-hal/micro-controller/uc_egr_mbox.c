@@ -22,31 +22,29 @@
 #include "infra.h"
 
 /**
+ * @brief the offset of the command buffer inside the uc job
+ */
+#define UC_MBOX_CMD_BUFF_OFF 32
+
+/**
  * @brief the size of the command buffer inside the uc job
  */
-#define UC_MBOX_CMD_BUFF_SZ (1024)
+#define UC_MBOX_CMD_BUFF_SZ (256 - UC_MBOX_CMD_BUFF_OFF)
 
 /**
  * @brief the command buffer pointer from the uc point of view
  */
-#define UC_MBOX_CMD_BUFF_ADR_UC(q_off, in_q_off) (0xF0000000 + q_off + in_q_off)
+#define UC_MBOX_CMD_BUFF_UCV (0xF1000000 + UC_MBOX_CMD_BUFF_OFF)
 
 /**
  * @brief the command buffer pointer from the host point of view
  */
-#define UC_MBOX_CMD_BUFF_ADR_HOST(q_off, in_q_off) \
-	(UC_DCCM(EGRESS, 0, in_q_off) + q_off)
+#define UC_MBOX_CMD_BUFF_ADR (UC_DCCM(EGRESS, 0, UC_MBOX_CMD_BUFF_OFF))
 
 /**
  * @brief the mailbox command job index mask
  */
 #define UC_MBOX_CMD_IDX_MSK 0x7
-
-/**
- * @brief If job < 4, cmd will be copied to offset 1k in the queue.
- *        Else, cmd will be copied to the start of the queue.
- */
-#define UC_MBOX_JOB_IDX_2_Q_OFFSET(job) (job < 4 ? 1024 : 0)
 
 /**
  * @brief uc internal memory queue offset
@@ -187,24 +185,21 @@ static bool __cmd_is_buff_len_valid(u16 len)
 	return true;
 }
 
+static inline u16 __cmd_next_buf_off(void)
+{
+	return (((cmd_idx++ & UC_MBOX_CMD_IDX_MSK) << 8) + cmd_q_off);
+}
+
 s32 uc_egr_mbox_cmd_send(enum uc_mbox_cmd_type type, u32 param,
 			 const void *in_buf, u16 in_len,
 			 void *out_buf, u16 out_len)
 {
 	s32 ret;
-	void *cmd_buff;
-	u16 in_q_off = 0;
-	u32 uc_addr;
-	u8 next_idx = cmd_idx + 1;
+	u16 cmd_buf_off = __cmd_next_buf_off();
+	void *cmd_buff = (void *)(UC_MBOX_CMD_BUFF_ADR + cmd_buf_off);
 
 	pr_debug("uc mbox cmd %u, param %u, in_buf %ps, in_len %hu, out_buf %ps, out_len %hu\n",
 		 (u32)type, param, in_buf, in_len, out_buf, out_len);
-
-	/* Calc the offset inside the queue */
-	in_q_off = UC_MBOX_JOB_IDX_2_Q_OFFSET((next_idx & UC_MBOX_CMD_IDX_MSK));
-
-	uc_addr = UC_MBOX_CMD_BUFF_ADR_UC(cmd_q_off, in_q_off);
-	cmd_buff = (void *)UC_MBOX_CMD_BUFF_ADR_HOST(cmd_q_off, in_q_off);
 
 	if (!uc_is_cluster_valid(UC_IS_EGR))
 		return -EPERM;
@@ -222,12 +217,9 @@ s32 uc_egr_mbox_cmd_send(enum uc_mbox_cmd_type type, u32 param,
 		memcpy(cmd_buff, in_buf, in_len);
 
 	/* send the command */
-	ret = __cmd_send(type, param, uc_addr, in_len);
+	ret = __cmd_send(type, param, UC_MBOX_CMD_BUFF_UCV, in_len);
 	if (ret)
 		goto unlock;
-
-	/* Increase the cmd idx only if no error to keep the host-fw sync */
-	cmd_idx++;
 
 	/* copy data to caller buffer */
 	if (out_buf && out_len)

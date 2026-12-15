@@ -449,7 +449,6 @@ void infra_dynamic_clk_init(void)
 		case DCLK_MOD_QOS_WRED:
 		case DCLK_MOD_QOS_TSCD:
 		case DCLK_MOD_QOS_UC:
-		case DCLK_MOD_QOS_TX_MGR:
 			continue;
 		default:
 			break;

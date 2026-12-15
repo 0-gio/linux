@@ -2,7 +2,7 @@
  * Description: PP Parser Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #define pr_fmt(fmt) "[PP_PARSER]: %s:%d: " fmt, __func__, __LINE__
@@ -21,7 +21,6 @@
 #include "pp_fv.h"
 #include "parser.h"
 #include "parser_internal.h"
-#include "infra.h"
 
 /* local struct/enum */
 /**
@@ -1028,130 +1027,85 @@ u32 prsr_hw_err_flags_get(void)
 	return PP_REG_RD32(PP_PRSR_ABORT_CFG_REG);
 }
 
-static void prsr_hw_drop_flags_init_astep(u32 *flags)
-{
-	/* don't drop packets if rbp mark it for discard */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_DISCARD_MSK, 0);
-	/* don't drop packet if rbp mark it with error */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_ERROR_MSK, 0);
-	/* don't drop zero len (reported by RPB in stw) packets */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ZERO_LEN_MSK, 0);
-	/* don't drop if l3 len exceeds min/max header (from imem) */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_LENGTH_ERR_MSK, 0);
-	/* don't drop in case l3 len exceeds max header len
-	 * configured in ly3_config register
-	 */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_MAX_HEADER_LEN_ERR_MSK,
-				0);
-	/* don't drop in case l3 len exceeds max imem header length
-	 * configured in ly3_config register
-	 */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_OVERFLOW_ERR_MSK,
-				0);
-	/* don't drop if last ethertype wasn't identified */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_NO_LAST_ETH_TYPE_ERR_MSK,
-				0);
-	/* don't drop if l3 packet len doesn't match stw length */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_IP_LEN_ERR_MSK, 0);
-
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ABORT_CNT_ERR_MSK, 0);
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_EOF_NO_PAYLOAD_ERR_MSK,
-				0);
-}
-
-static void prsr_hw_drop_flags_init(u32 *flags)
-{
-	/* drop packets if rbp mark it for discard */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_DISCARD_MSK, 1);
-	/* drop packet if rbp mark it with error */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_ERROR_MSK, 1);
-	/* drop zero len (reported by RPB in stw) packets */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ZERO_LEN_MSK, 1);
-	/* drop if l3 len exceeds min/max header (from imem) */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_LENGTH_ERR_MSK, 1);
-	/* drop in case l3 len exceeds max header len
-	 * configured in ly3_config register
-	 */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_MAX_HEADER_LEN_ERR_MSK,
-				1);
-	/* drop in case l3 len exceeds max imem header length
-	 * configured in ly3_config register
-	 */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_OVERFLOW_ERR_MSK,
-				1);
-	/* don't drop if last ethertype wasn't identified */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_NO_LAST_ETH_TYPE_ERR_MSK,
-				0);
-	/* don't drop if l3 packet len doesn't match stw length */
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_IP_LEN_ERR_MSK, 0);
-
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ABORT_CNT_ERR_MSK, 1);
-	*flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_EOF_NO_PAYLOAD_ERR_MSK,
-				1);
-}
-
 void prsr_hw_err_flags_init(void)
 {
 	u32 flags = 0;
 
-	/* for A-step we must send all traffic through the parser uc
-	 * 1. we must send also all the error packets to uc
-	 * 2. drop packets will not go to the uc flow so we disable all drop
-	 *    bits and the drop will be set by the uc on any error packet
+	/* don't forward to FW in case of error */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_EN_ERR_FALLBACK_MSK, 0);
+	/* drop packets in case rbp mark it for discard */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_DISCARD_MSK, 1);
+	/* drop packet in case rbp mark it with error */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_RPB_ERROR_MSK, 1);
+	/* drop zero length (reported by RPB in status word) packets */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ZERO_LEN_MSK, 1);
+	/* do not drop in case last ethertype wasn't identified */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_NO_LAST_ETH_TYPE_ERR_MSK,
+			       0);
+	/* do not drop in case l3 length exceeds min or max
+	 * header configure in the imem entry
 	 */
-	if (pp_silicon_step_get() == PP_SSTEP_A) {
-		/* forward to FW in case of error */
-		flags |=
-			PP_FIELD_PREP(PP_PRSR_ABORT_CFG_EN_ERR_FALLBACK_MSK, 1);
-		prsr_hw_drop_flags_init_astep(&flags);
-	} else {
-		/* don't forward to FW in case of error */
-		flags |=
-			PP_FIELD_PREP(PP_PRSR_ABORT_CFG_EN_ERR_FALLBACK_MSK, 0);
-		prsr_hw_drop_flags_init(&flags);
-	}
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_LENGTH_ERR_MSK, 0);
+	/* do not drop in case l3 length exceeds max header length
+	 * configured in ly3_config register
+	 */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_MAX_HEADER_LEN_ERR_MSK,
+			       0);
+	/* do not drop in case l3 length exceeds max imem header length
+	 * configured in ly3_config register
+	 */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_PROTO_OVERFLOW_ERR_MSK,
+			       0);
+	/* do not drop in case l3 packet length doesn't match rpb length */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_IP_LEN_ERR_MSK, 0);
 
 	/* set error flag for packets received with discard flag on */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_RPB_DISCARD_MSK, 1);
 	/* set error flag for packets received with error flag on */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_RPB_ERROR_MSK, 1);
-	/* set error flag for zero length (reported in status word) packets */
+	/* set error flag for length (reported in status word) packets */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_ZERO_LEN_MSK, 1);
 	/* do not set error flag in case last ethertype wasn't identified */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_NO_LAST_ETH_TYPE_ERR_MSK,
 			       0);
-	/* set error flag if l3 len exceeds min/max header (from imem) */
-	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_PROTO_LENGTH_ERR_MSK, 1);
-	/* set error flag if l3 len exceeds max header length
+	/* set error flag in case l3 length exceeds min or max
+	 * header configure in the imem entry
+	 */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_PROTO_LENGTH_ERR_MSK,
+			       1);
+	/* set error flag in case l3 length exceeds max header length
 	 * configured in ly3_config register
 	 */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_MAX_HEADER_LEN_ERR_MSK,
 			       1);
-	/* set error flag if l3 length exceeds max imem header length
+	/* set error flag in case l3 length exceeds max imem header length
 	 * configured in ly3_config register
 	 */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_PROTO_OVERFLOW_ERR_MSK,
 			       1);
-	/* don't set error flag if l3 packet length doesn't match stw len */
+	/* set error flag in case l3 packet length doesn't match rpb length */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_IP_LEN_ERR_MSK, 0);
-
-	/* do not abort if last ethertype wasn't identified */
+	/* do not abort in case last ethertype wasn't identified */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_NO_LAST_ETH_TYPE_ABORT_EN_MSK,
 			       0);
-	/* abort parsing if l3 length exceeds max header length
+	/* abort parsing in case l3 length exceeds max header length
 	 * configured in ly3_config register
 	 */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_MAX_HEADER_LEN_ABORT_EN_MSK,
 			       1);
-	/* abort parsing if l3 length exceeds max imem header length
+	/* abort parsing in case l3 length exceeds max imem header length
 	 * configured in ly3_config register
 	 */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_PROTO_OVERFLOW_ABORT_EN_MSK,
 			       1);
-	/* don't abort parsing if l3 packet length doesn't match stw len */
+	/* abort parsing in case l3 packet length doesn't match rpb length */
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_IP_LEN_ABORT_EN_MSK, 0);
 
 	/* use reset values */
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_ABORT_CNT_ERR_MSK,
+			       PP_PRSR_ABORT_CFG_DROP_ABORT_CNT_ERR_RST);
+	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_DROP_EOF_NO_PAYLOAD_ERR_MSK,
+			       PP_PRSR_ABORT_CFG_DROP_EOF_NO_PAYLOAD_ERR_RST);
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_ABORT_CNT_ERR_MSK,
 			       PP_PRSR_ABORT_CFG_ERROR_ABORT_CNT_ERR_RST);
 	flags |= PP_FIELD_PREP(PP_PRSR_ABORT_CFG_ERROR_EOF_NO_PAYLOAD_ERR_MSK,
@@ -1524,7 +1478,7 @@ static bool __prsr_imem_entry_is_valid(u16 idx, const struct imem_entry *ent)
 
 	/* if header check is enable but max and min are wrong */
 	if (unlikely(ent->hdr_len_chck) &&
-	    unlikely(ent->hdr_len_max < ent->hdr_len_min)) {
+	    unlikely(ent->hdr_len_max <= ent->hdr_len_min)) {
 		prsr_err("invalid hdr_len_min %u and hdr_len_max %u\n",
 			 ent->hdr_len_min, ent->hdr_len_max);
 		res = false;
@@ -2750,8 +2704,7 @@ __prsr_up_params_to_imem_entry(const struct prsr_up_layer_proto_params *params,
 	ent->hdr_len_im1 = params->skip.hdr_len_im;
 	ent->skip_logic = params->skip.logic;
 	ent->skip_op = params->skip.op;
-	if ((params->skip.hdr_len_min <= params->skip.hdr_len_max) &&
-	    (params->skip.hdr_len_min)) {
+	if (params->skip.hdr_len_min < params->skip.hdr_len_max) {
 		ent->hdr_len_chck = true;
 		ent->hdr_len_max = params->skip.hdr_len_max;
 		ent->hdr_len_min = params->skip.hdr_len_min;
@@ -3270,9 +3223,6 @@ static void __prsr_hw_init(void)
 	/* init ports table */
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.skip_l2_pc = PRSR_PORT_NO_L2_SKIP_VAL;
-	/* for A-step, sending all ip packets to the ingress uc */
-	if (pp_silicon_step_get() == PP_SSTEP_A)
-		cfg.fallback = true;
 	for (i = 0; i < PP_MAX_PORT; i++)
 		prsr_port_cfg_entry_set(i, &cfg);
 	/* init all tables entries */

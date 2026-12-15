@@ -17,14 +17,11 @@
 
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/mach_avm.h>
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif
 
 #define RCU_RST_STAT 0x0024
 #define RCU_RST_REQ 0x0048
 #define STR_MAX_LEN 20
-
-#define GPHY_PWR_DOWN_BIT 27
-#define GPHY_PWR_DOWN_ID ((RCU_RST_REQ << 8) | GPHY_PWR_DOWN_BIT)
 
 /* reset platform data */
 #define to_reset_data(x) container_of(x, struct intel_reset_data, rcdev)
@@ -107,8 +104,8 @@ static u32 intel_stat_reg_off(struct intel_reset_data *data, u32 req_off)
 		return req_off + 0x4;
 }
 
-static int intel_assert_device_timeout(struct reset_controller_dev *rcdev,
-				       unsigned long id, unsigned long sleep_us)
+static int intel_assert_device(struct reset_controller_dev *rcdev,
+			       unsigned long id)
 {
 	int ret;
 	u32 val;
@@ -124,24 +121,9 @@ static int intel_assert_device_timeout(struct reset_controller_dev *rcdev,
 		return ret;
 	}
 
-	if (id == GPHY_PWR_DOWN_ID)
-		/*
-		 * GPHY_POWER_DOWN bit is not a reset request bit. So it does
-		 * not have a corresponding reset status bit. This is unlike
-		 * other reset request bits in these registers. No need to check
-		 * reset status for GPHY_POWER_DOWN assertion.
-		 */
-		return 0;
-
 	regstoff = intel_stat_reg_off(data, regoff);
 	return regmap_read_poll_timeout(data->regmap, regstoff, val,
-					!!(val & BIT(regbit)), sleep_us, 200);
-}
-
-static int intel_assert_device(struct reset_controller_dev *rcdev,
-			       unsigned long id)
-{
-	return intel_assert_device_timeout(rcdev, id, 20);
+					!!(val & BIT(regbit)), 20, 200);
 }
 
 static int intel_deassert_device(struct reset_controller_dev *rcdev,
@@ -161,10 +143,6 @@ static int intel_deassert_device(struct reset_controller_dev *rcdev,
 			"Failed to set reset deassert bit %d\n", ret);
 		return ret;
 	}
-
-	if (id == GPHY_PWR_DOWN_ID) /* no status bit for this */
-		return 0;
-
 	regstoff = intel_stat_reg_off(data, regoff);
 	return regmap_read_poll_timeout(data->regmap, regstoff, val,
 					!(val & BIT(regbit)), 20, 200);
@@ -234,10 +212,8 @@ static int intel_reset_restart_handler(struct notifier_block *nb,
 
 	for (cnt = 0; cnt < reset_data->rst_num; cnt++) {
 		if (reset_data->rst_ids[cnt]) {
-			/* This is called in atomic context, do not sleep */
-			intel_assert_device_timeout(&reset_data->rcdev,
-						    reset_data->rst_ids[cnt],
-						    0);
+			intel_assert_device(&reset_data->rcdev,
+					    reset_data->rst_ids[cnt]);
 		}
 	}
 

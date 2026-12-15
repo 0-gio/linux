@@ -2,8 +2,8 @@
 #ifndef _debug_h_
 #define _debug_h_
 
-/*--- #define OSLIB_DEBUG ---*/
-/*--- #define OSLIB_MSGDEBUG ---*/
+/* #define OSLIB_DEBUG */
+/* #define OSLIB_MSGDEBUG */
 
 #ifdef DEB_ERR
 #undef DEB_ERR

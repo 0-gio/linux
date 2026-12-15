@@ -24,6 +24,6 @@
  *
  * Context: Any Context
  */
-#if defined(CONFIG_SOC_GRX500_BOOTCORE) || defined(CONFIG_SOC_PRX300_BOOTCORE)
+#ifdef CONFIG_SOC_GRX500_BOOTCORE
 void ngi_surrender_eip123(void);
 #endif

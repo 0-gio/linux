@@ -4,9 +4,10 @@
 #define WDT_DEFAULT_TIME 2
 #elif defined(CONFIG_LANTIQ) ||                                                \
 	defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX) ||               \
-	defined(CONFIG_ARCH_IPQ5018)
+	defined(CONFIG_ARCH_IPQ5018) || defined(CONFIG_ARCH_IPQ8074)		\
+	|| defined(CONFIG_ARCH_IPQ9574) || defined(CONFIG_ARCH_IPQ5332)
 #define WDT_DEFAULT_TIME 5
-#elif defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7) ||              \
+#elif defined(CONFIG_MACH_PUMA7) ||              \
 	defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) ||               \
 	defined(CONFIG_BCM963178) || defined(CONFIG_ARCH_AVALANCHE)
 #define WDT_DEFAULT_TIME 10
@@ -23,7 +24,6 @@ extern int AVM_WATCHDOG_disable(int handle, char *name, int len);
 extern int AVM_WATCHDOG_read(int handle, char *name, int len);
 extern int AVM_WATCHDOG_init_start(int handle, char *name, int len);
 extern int AVM_WATCHDOG_init_done(int handle, char *name, int len);
-extern int AVM_WATCHDOG_reboot(int handle);
 extern int AVM_WATCHDOG_poll(int handle);
 extern void AVM_WATCHDOG_ungraceful_release(int handle);
 extern void AVM_WATCHDOG_emergency_retrigger(void);

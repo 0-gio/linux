@@ -101,7 +101,7 @@ static void generic_stat(struct _generic_stat *pgstat, unsigned long val)
 	pgstat->cnt++;
 	arch_spin_unlock(&(pgstat->lock.rlock.raw_lock));
 }
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif /* YIELD_STAT */
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _yield_handler {
@@ -119,7 +119,7 @@ struct _yield_handler {
 	unsigned int last_access;
 	struct _generic_stat consumption;
 	struct _generic_stat trigger;
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -305,7 +305,7 @@ int request_yield_handler_on(int cpu, int tc, int signal,
 	pyield_per_tc->handler[signal].last_access = 0;
 	init_generic_stat(&pyield_per_tc->handler[signal].consumption, 1);
 	init_generic_stat(&pyield_per_tc->handler[signal].trigger, 1);
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif
 	yield_spin_unlock_irqrestore(&pyield_per_tc->handler[signal].progress,
 				     flags);
 	return signal;
@@ -430,7 +430,7 @@ static void yield_context_thread(void)
 	unsigned int yield_predefmask;
 #if defined(YIELD_STAT)
 	unsigned int start_time;
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif
 	init_dsp();
 	for (i = 0; i < YIELD_MAX_TC; i++) {
 		if (pyield_ctrl->per_tc[i] &&
@@ -486,7 +486,7 @@ static void yield_context_thread(void)
 					     start_time - pyieldh->last_access);
 			}
 			pyieldh->last_access = start_time;
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif
 			pyield_tc->act_yh = pyieldh;
 			if (pyieldh->yield_handler(signal, pyieldh->ref) !=
 			    YIELD_HANDLED) {
@@ -496,7 +496,7 @@ static void yield_context_thread(void)
 #if defined(YIELD_STAT)
 			generic_stat(&pyieldh->consumption,
 				     avm_get_cycles() - start_time);
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif
 			arch_spin_unlock(&pyieldh->progress.rlock.raw_lock);
 			signal++;
 			settings >>= 1;
@@ -608,7 +608,7 @@ static void _yield_proc_stat(struct seq_file *m, void *data __maybe_unused)
 							cnt, min, max,
 							(unsigned long)avg64);
 					}
-#endif /*--- #if defined(YIELD_STAT) ---*/
+#endif /* YIELD_STAT */
 				}
 			}
 		}
@@ -891,7 +891,7 @@ static void print_lines(const char *p)
 			}
 			memcpy(buf, start, len);
 			buf[len] = 0;
-			printk_avm(KERN_ERR "%s", buf);
+			pr_err("%s", buf);
 			start = p;
 		} else {
 			p++;
@@ -1124,7 +1124,7 @@ static void yield_context_init(int cpu, int yield_tc,
 	/*--- printk(KERN_INFO"[%s] tc=%d mask=0x%x done\n", __func__, yield_tc, yield_mask); ---*/
 #if defined(CONFIG_PROC_FS)
 	yield_proc_init();
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
+#endif
 	pyield_ctrl->yield_all_init++;
 	local_irq_restore(flags);
 }
@@ -1432,7 +1432,7 @@ struct _yield_to_linux_ipi_queue {
 #if defined(DEBUG_EXTENDED_IPI)
 	struct _generic_stat stat_value[max_ipi_type];
 	void *stat_func[max_ipi_type];
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 	spinlock_t qlock;
 };
 /*--------------------------------------------------------------------------------*\
@@ -1528,7 +1528,7 @@ static void display_pending_ipi(int cpu, struct seq_file *m,
 	}
 	yield_spin_unlock_irqrestore(&pq->qlock, flags);
 }
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif /* DEBUG_EXTENDED_IPI */
 
 struct _yield_to_linux_ipi_queue __percpu *gYield_to_linux_ipi_queue;
 
@@ -1575,11 +1575,11 @@ static void yield_to_linux_stat(struct seq_file *m)
 			if (pq->trigger_cnt) {
 				display_extended_ipi_infos(cpu, m, pq);
 			}
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 		}
 #if defined(DEBUG_EXTENDED_IPI)
 		display_pending_ipi(cpu, m, pq);
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 		/*--------------------------------------------------------------------------------*\
 		  erst im Irq-Kontext reseten
 		  (somit geht Statistik im CRV nicht verloren falls IPI-Irq blockiert ist)
@@ -1596,7 +1596,7 @@ static void yield_to_linux_reset_stat(struct _yield_to_linux_ipi_queue *pq)
 	for (i = 0; i < max_ipi_type; i++) {
 		init_generic_stat(&pq->stat_value[i], 0);
 	}
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 	pq->reset_stat = 0;
 	pq->trigger_cycle_sum = 0;
 	pq->trigger_cnt = 0;
@@ -1611,7 +1611,7 @@ static void yield_queue_init(struct _yield_to_linux_ipi_queue *pq, int ipi_irq)
 	for (i = 0; i < max_ipi_type; i++) {
 		init_generic_stat(&pq->stat_value[i], 1);
 	}
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 	yield_spin_lock_init(&pq->qlock);
 	atomic_set(&pq->read_idx, 0);
 	atomic_set(&pq->write_idx, 0);
@@ -1691,7 +1691,7 @@ static int yield_dequeue(struct _yield_to_linux_ipi_queue *pq,
 			act_time;
 		pq->stat_func[param->ipi_func_type] = (void *)param->ret_ip;
 	}
-#endif /*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
+#endif
 	atomic_set(&pq->read_idx, yield_queue_inc_idx(read_idx));
 	spin_unlock(&pq->qlock);
 	return 1;
@@ -1947,4 +1947,4 @@ builtin_platform_driver(yield_driver);
 \*--------------------------------------------------------------------------------*/
 EXPORT_SYMBOL(do_raw_spin_lock);
 EXPORT_SYMBOL(do_raw_spin_unlock);
-#endif /*--- #if defined(YIELD_MAX_TC) && (YIELD_MAX_TC > 0) ---*/
+#endif /* YIELD_MAX_TC && YIELD_MAX_TC > 0 */

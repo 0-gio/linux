@@ -80,7 +80,6 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 #define priv_err err
 #endif
 	console_verbose();
-	printk_avm_console_bend(0);
 	pr_emerg("continuing in SVC\n");
 	die(priv_str, priv_regs, priv_err);
 }
@@ -105,6 +104,7 @@ static irqreturn_t avm_wdt_bark (int irq, void *ref)
 		// stop timer
 		PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 
+		bust_spinlocks(1);
 		avm_set_reset_status(RS_NMIWATCHDOG);
 		str = "HardwareWatchDog - NMI taken";
 

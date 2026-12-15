@@ -1204,7 +1204,7 @@ unsigned int kmem_cache_active_objects(struct kmem_cache *s)
 	memcg_accumulate_slabinfo(s, &sinfo);
 	return sinfo.active_objs;
 }
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
+#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */
 
 static void cache_show(struct kmem_cache *s, struct seq_file *m)
 {
@@ -1592,7 +1592,7 @@ static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
 	kfree(ptoplist);
 }
 
-
+#define SLAB_ALLOCATORS_NAME "slab_allocators"
 /**
  * @brief delayed slab_allocator-trace on timer-context
  */
@@ -1610,11 +1610,12 @@ static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
 int __init avm_proc_slaballocator(void)
 {
 	/*--- pr_err("%s()\n", __func__); ---*/
-	add_simple_proc_file("slab_allocators", NULL,
+	add_simple_proc_file(SLAB_ALLOCATORS_NAME, NULL,
 			     lproc_slab_allocators, NULL);
+	simple_proc_file_setup_expected_output_size(SLAB_ALLOCATORS_NAME, SZ_64K);
 
 	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
 	return 0;
 }
 late_initcall(avm_proc_slaballocator);
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
+#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */

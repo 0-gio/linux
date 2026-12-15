@@ -25,7 +25,7 @@
 #ifdef CONFIG_AVM_POWERMETER
 #include <avm/power/power.h>
 #include <linux/avm_hw_config.h>
-#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+#endif
 
 static inline const char *plural(int n)
 {

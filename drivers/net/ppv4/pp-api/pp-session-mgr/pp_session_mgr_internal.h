@@ -14,12 +14,12 @@
 #include <linux/bitops.h>
 #include <linux/pp_api.h>
 #ifdef CONFIG_DEBUG_FS
-#include <linux/pktprs.h>
+#include <linux/learning_layer_api.h>
 #endif
 
 #include "pp_si.h"
 #include "pp_fv.h"
-#include "uc.h"
+#include "uc_common.h"
 #include "pp_session_mgr.h"
 
 /**
@@ -63,6 +63,35 @@ enum smgr_sess_flags {
 };
 
 /**
+ * @define Defines the learning packet info flags which specify if L2
+ *        exist in a learning field vector
+ */
+#define LEARN_FV_L2_FLAGS \
+	(FV_L2_BASE | FV_L2_PPPOE | FV_L2_EXT_VLAN | FV_L2_INT_VLAN)
+
+/**
+ * @define Defines the learning packet info flags which specify if L3
+ *        exist in a learning field vector
+ */
+#define LEARN_FV_L3_FLAGS \
+	(FV_L3_IPV4 | FV_L3_IPV6)
+
+/**
+ * @define Defines the learning packet info flags which specify if L4
+ *        exist in a learning field vector
+ */
+#define LEARN_FV_L4_FLAGS \
+	(FV_L4_TCP | FV_L4_UDP | FV_L4_SCTP | FV_L4_ICMP4 | FV_L4_ICMP6)
+
+/**
+ * @define Defines the learning packet info flags which specify if a
+ *        tunnel exist in a learning field vector
+ */
+#define LEARN_FV_TUNN_FLAGS                \
+	(FV_TUNNEL_VXLAN | FV_TUNNEL_GNV | \
+	 FV_TUNNEL_L2TPV2_UDP | FV_TUNNEL_L2TPV3_UDP)
+
+/**
  * @brief Shortcuts for session entry flags operations
  * @param e session db entry pointer (struct sess_db_entry)
  * @param f flag
@@ -86,143 +115,51 @@ enum smgr_sess_flags {
 #define SESS_ARGS_IS_FLAG_ON(s, f) test_bit(f, &(s)->args->flags)
 #define SESS_ARGS_IS_FLAG_OFF(s, f) !test_bit(f, &(s)->args->flags)
 
-#define HDR_OUTER PKTPRS_HDR_LEVEL0
-#define HDR_INNER PKTPRS_HDR_LEVEL1
+/**
+ * @brief Shortcuts for accessing the session's ingress outer and
+ *        inner packets
+ * @param sess session info pointer
+ */
+#define SESS_INGRS_PKT(s) ((struct fv_pkt_info *)(s)->args->in_pkt)
+#define SESS_INGRS_HDR_LEN(s) SESS_INGRS_OFFSETS(s).pkt_hdr_len
+#define SESS_INGRS_OFFSETS(s) SESS_INGRS_PKT(s)->fv_offsets
+#define SESS_INGRS_OUTER_HDRS(s) (&SESS_INGRS_PKT(s)->fv.outer)
+#define SESS_INGRS_OUTER_L2(s) SESS_INGRS_OUTER_HDRS(s)->l2
+#define SESS_INGRS_OUTER_L3(s) SESS_INGRS_OUTER_HDRS(s)->l3
+#define SESS_INGRS_OUTER_L4(s) SESS_INGRS_OUTER_HDRS(s)->l4
+#define SESS_INGRS_OUTER_BMAP(s) SESS_INGRS_PKT(s)->fv_outer_bitmap
+#define SESS_INGRS_OUTER_OFFSETS(s) SESS_INGRS_OFFSETS(s).outer_offsets
+#define SESS_INGRS_TUNN(s) SESS_INGRS_PKT(s)->fv.tunnel
+#define SESS_INGRS_TUNN_BMAP(s) SESS_INGRS_PKT(s)->fv_tunnel_bitmap
+#define SESS_INGRS_INNER_HDRS(s) (&SESS_INGRS_PKT(s)->fv.inner)
+#define SESS_INGRS_INNER_L2(s) SESS_INGRS_INNER_HDRS(s)->l2
+#define SESS_INGRS_INNER_L3(s) SESS_INGRS_INNER_HDRS(s)->l3
+#define SESS_INGRS_INNER_L4(s) SESS_INGRS_INNER_HDRS(s)->l4
+#define SESS_INGRS_INNER_BMAP(s) SESS_INGRS_PKT(s)->fv_inner_bitmap
+#define SESS_INGRS_INNER_OFFSETS(s) SESS_INGRS_OFFSETS(s).inner_offsets
 
 /**
- * @brief Shortcut for accessing the session's rx packet header
- * @param s session info pointer
+ * @brief Shortcuts for accessing the session's egress outer and inner
+ *        packets
+ * @param s session info pointer (struct sess_info)
  */
-#define SESS_RX_PKT(s) ((struct pktprs_hdr *)(s)->args->rx)
-
-/**
- * @brief Shortcut for accessing the session's tx packet header
- * @param s session info pointer
- */
-#define SESS_TX_PKT(s) ((struct pktprs_hdr *)(s)->args->tx)
-
-/**
- * @brief Shortcuts for checking if session is pppoe
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_PPPOE(s) PKTPRS_IS_PPPOE(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_PPPOE(s) PKTPRS_IS_PPPOE(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_PPPOE(s) PKTPRS_IS_PPPOE(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_PPPOE(s) PKTPRS_IS_PPPOE(SESS_TX_PKT(s), HDR_INNER)
-
-/**
- * @brief Shortcuts for checking if session is ipv4
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_V4(s) PKTPRS_IS_IPV4(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_V4(s) PKTPRS_IS_IPV4(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_V4(s) PKTPRS_IS_IPV4(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_V4(s) PKTPRS_IS_IPV4(SESS_TX_PKT(s), HDR_INNER)
-#define SESS_RX_IS_OUTER_V6(s) PKTPRS_IS_IPV6(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_V6(s) PKTPRS_IS_IPV6(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_V6(s) PKTPRS_IS_IPV6(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_V6(s) PKTPRS_IS_IPV6(SESS_TX_PKT(s), HDR_INNER)
-
-#define SESS_TX_OUTER_V4_NEXT(s) \
-	PKTPRS_PROTO_NEXT(SESS_TX_PKT(s), PKTPRS_PROTO_IPV4, HDR_OUTER)
-
-/**
- * @brief Shortcuts for checking if session is ip
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_IP(s) \
-	(SESS_RX_IS_OUTER_V4(s) || SESS_RX_IS_OUTER_V6(s))
-#define SESS_TX_IS_OUTER_IP(s) \
-	(SESS_TX_IS_OUTER_V4(s) || SESS_TX_IS_OUTER_V6(s))
-#define SESS_RX_IS_INNER_IP(s) \
-	(SESS_RX_IS_INNER_V4(s) || SESS_RX_IS_INNER_V6(s))
-#define SESS_TX_IS_INNER_IP(s) \
-	(SESS_TX_IS_INNER_V4(s) || SESS_TX_IS_INNER_V6(s))
-
-/**
- * @brief Shortcuts for checking if session is udp
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_UDP(s) PKTPRS_IS_UDP(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_UDP(s) PKTPRS_IS_UDP(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_UDP(s) PKTPRS_IS_UDP(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_UDP(s) PKTPRS_IS_UDP(SESS_TX_PKT(s), HDR_INNER)
-
-/**
- * @brief Shortcuts for checking if session is tcp
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_TCP(s) PKTPRS_IS_TCP(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_TCP(s) PKTPRS_IS_TCP(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_TCP(s) PKTPRS_IS_TCP(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_TCP(s) PKTPRS_IS_TCP(SESS_TX_PKT(s), HDR_INNER)
-
-/**
- * @brief Shortcuts for checking if session is esp
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_ESP(s) PKTPRS_IS_ESP(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_OUTER_ESP(s) PKTPRS_IS_ESP(SESS_TX_PKT(s), HDR_OUTER)
-#define SESS_RX_IS_INNER_ESP(s) PKTPRS_IS_ESP(SESS_RX_PKT(s), HDR_INNER)
-#define SESS_TX_IS_INNER_ESP(s) PKTPRS_IS_ESP(SESS_TX_PKT(s), HDR_INNER)
-
-#define SESS_TX_ESP_NEXT(s) \
-	PKTPRS_PROTO_NEXT(SESS_TX_PKT(s), PKTPRS_PROTO_ESP, HDR_OUTER)
-
-/**
- * @brief Shortcuts for checking if session is supported L4
- * @param s session info pointer
- */
-#define SESS_RX_IS_OUTER_L4(s) \
-	(SESS_RX_IS_OUTER_UDP(s) || SESS_RX_IS_OUTER_TCP(s) || SESS_RX_IS_OUTER_ESP(s))
-#define SESS_TX_IS_OUTER_L4(s) \
-	(SESS_TX_IS_OUTER_UDP(s) || SESS_TX_IS_OUTER_TCP(s) || SESS_TX_IS_OUTER_ESP(s))
-#define SESS_RX_IS_INNER_L4(s) \
-	(SESS_RX_IS_INNER_UDP(s) || SESS_RX_IS_INNER_TCP(s) || SESS_RX_IS_INNER_ESP(s))
-#define SESS_TX_IS_INNER_L4(s) \
-	(SESS_TX_IS_INNER_UDP(s) || SESS_TX_IS_INNER_TCP(s) || SESS_TX_IS_INNER_ESP(s))
-
-/**
- * @brief Shortcuts for checking if session is l2 gre
- * @param s session info pointer
- */
-#define SESS_RX_IS_L2_GRE(s) PKTPRS_IS_L2_GRE(SESS_RX_PKT(s))
-#define SESS_TX_IS_L2_GRE(s) PKTPRS_IS_L2_GRE(SESS_TX_PKT(s))
-
-/**
- * @brief Shortcuts for checking if session is ip gre
- * @param s session info pointer
- */
-#define SESS_RX_IS_IP_GRE(s) PKTPRS_IS_IP_GRE(SESS_RX_PKT(s))
-#define SESS_TX_IS_IP_GRE(s) PKTPRS_IS_IP_GRE(SESS_TX_PKT(s))
-
-/**
- * @brief Shortcuts for checking if session is dslite
- * @param s session info pointer
- */
-#define SESS_RX_IS_DSLITE(s) PKTPRS_IS_DSLITE(SESS_RX_PKT(s))
-#define SESS_TX_IS_DSLITE(s) PKTPRS_IS_DSLITE(SESS_TX_PKT(s))
-
-/**
- * @brief Shortcuts for checking if session is sixrd
- * @param s session info pointer
- */
-#define SESS_RX_IS_SIXRD(s) PKTPRS_IS_SIXRD(SESS_RX_PKT(s))
-#define SESS_TX_IS_SIXRD(s) PKTPRS_IS_SIXRD(SESS_TX_PKT(s))
-
-/**
- * @brief Shortcuts for checking if session is l2tp over udp
- * @param s session info pointer
- */
-#define SESS_RX_IS_L2TP_OUDP(s) PKTPRS_IS_L2TP_OUDP(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_L2TP_OUDP(s) PKTPRS_IS_L2TP_OUDP(SESS_TX_PKT(s), HDR_OUTER)
-
-/**
- * @brief Shortcuts for checking if session is ppp
- * @param s session info pointer
- */
-#define SESS_RX_IS_PPP(s) PKTPRS_IS_PPP(SESS_RX_PKT(s), HDR_OUTER)
-#define SESS_TX_IS_PPP(s) PKTPRS_IS_PPP(SESS_TX_PKT(s), HDR_OUTER)
+#define SESS_EGRS_PKT(s) ((struct fv_pkt_info *)(s)->args->eg_pkt)
+#define SESS_EGRS_HDR_LEN(s) SESS_EGRS_OFFSETS(s).pkt_hdr_len
+#define SESS_EGRS_OFFSETS(s) SESS_EGRS_PKT(s)->fv_offsets
+#define SESS_EGRS_OUTER_HDRS(s) (&SESS_EGRS_PKT(s)->fv.outer)
+#define SESS_EGRS_OUTER_L2(s) SESS_EGRS_OUTER_HDRS(s)->l2
+#define SESS_EGRS_OUTER_L3(s) SESS_EGRS_OUTER_HDRS(s)->l3
+#define SESS_EGRS_OUTER_L4(s) SESS_EGRS_OUTER_HDRS(s)->l4
+#define SESS_EGRS_OUTER_BMAP(s) SESS_EGRS_PKT(s)->fv_outer_bitmap
+#define SESS_EGRS_OUTER_OFFSETS(s) SESS_EGRS_OFFSETS(s).outer_offsets
+#define SESS_EGRS_TUNN(s) SESS_EGRS_PKT(s)->fv.tunnel
+#define SESS_EGRS_TUNN_BMAP(s) SESS_EGRS_PKT(s)->fv_tunnel_bitmap
+#define SESS_EGRS_INNER_HDRS(s) (&SESS_EGRS_PKT(s)->fv.inner)
+#define SESS_EGRS_INNER_L2(s) SESS_EGRS_INNER_HDRS(s)->l2
+#define SESS_EGRS_INNER_L3(s) SESS_EGRS_INNER_HDRS(s)->l3
+#define SESS_EGRS_INNER_L4(s) SESS_EGRS_INNER_HDRS(s)->l4
+#define SESS_EGRS_INNER_BMAP(s) SESS_EGRS_PKT(s)->fv_inner_bitmap
+#define SESS_EGRS_INNER_OFFSETS(s) SESS_EGRS_OFFSETS(s).inner_offsets
 
 /**
  * @enum Session manager mode
@@ -302,9 +239,14 @@ struct sess_info {
 	ulong *mod_flags;
 	/*! Struct defines the info required for nat modifications */
 	struct {
-		u8 rx_lvl;
-		u8 tx_lvl;
-		u16 res;
+		u32 ingrs_bmap;
+		u32 egrs_bmap;
+		struct fv_l2 *ingrs_l2;
+		union fv_l3 *ingrs_l3;
+		union fv_l4 *ingrs_l4;
+		struct fv_l2 *egrs_l2;
+		union fv_l3 *egrs_l3;
+		union fv_l4 *egrs_l4;
 	} nat;
 };
 
@@ -321,100 +263,79 @@ struct sess_info {
 
 /**
  * struct si_ud_frag_info - Fragmentation info
+ * @l3_off: l3 offset. In case of inner fragmentation,
+ * 	    the offset will be to the inner l3 hdr
+ * @flags: Fragmentation flags
+ * @dst_q: Destination queue
+ * @max_pkt_size: Port's max_pkt_size
  *
  * This structure defines the fragmentation information saved in the si ud
  * right after the ps (Starts at si.ud + PP_PS_REGION_SZ).
  * Used in the fragmenter uc
  */
 struct si_ud_frag_info {
-	/*! Fragmentation flags */
 	u8 flags;
-
-	/*! l3 offset. In case of inner fragmentation,
-	 *  the offset will be to the inner l3 hdr */
 	u8 l3_off;
-
-	/*! Destination queue */
 	u16 dst_q;
-
-	/*! Port's max_pkt_size */
 	u16 max_pkt_size;
-} __packed;
-
-/**
- * struct si_ud_reass_info - Reassembly info
- *
- * This structure defines the reassembly information saved in the si ud
- * right after the ps (Starts at si.ud + PP_PS_REGION_SZ).
- * Used in the egress uc for reassembly
- */
-struct si_ud_reass_info {
-	/*! egress port headroom */
-	u16 eg_port_hr;
-
-	/*! egress port tailroom */
-	u16 eg_port_tr;
-
-	/*! flags */
-	u8 flags;
 } __packed;
 
 /**
  * @brief Test whether a session is routed session.<br>
  *        Routed session is a session where the ingress destination
  *        mac address is different then the egress one.
- * @param s the session to test
+ * @param sess the session to test
  * @return bool true if the session is routed, false otherwise
  */
-static inline bool smgr_is_sess_routed(const struct sess_db_info *s)
+static inline bool smgr_is_sess_routed(const struct sess_db_info *sess)
 {
-	if (ptr_is_null(s))
+	if (ptr_is_null(sess))
 		return false;
 
-	return test_bit(SESS_FLAG_ROUTED, &s->flags);
+	return test_bit(SESS_FLAG_ROUTED, &sess->flags);
 }
 
 /**
  * @brief Test whether a session is bridged session.<br>
  *        Bridged session is a session where the ingress destination
  *        mac address is equal to the egress one
- * @param s the session to test
+ * @param sess the session to test
  * @return bool true if the session is bridged, false otherwise
  */
-static inline bool smgr_is_sess_bridged(const struct sess_db_info *s)
+static inline bool smgr_is_sess_bridged(const struct sess_db_info *sess)
 {
-	if (ptr_is_null(s))
+	if (ptr_is_null(sess))
 		return false;
 
-	return !test_bit(SESS_FLAG_ROUTED, &s->flags);
+	return !test_bit(SESS_FLAG_ROUTED, &sess->flags);
 }
 
 /**
  * @brief Test whether a session is multicast group session
- * @param s the session to test
+ * @param sess the session to test
  * @return bool true if the session is multicast group, false
  *         otherwise
  */
-static inline bool smgr_is_sess_mcast_grp(const struct sess_db_info *s)
+static inline bool smgr_is_sess_mcast_grp(const struct sess_db_info *sess)
 {
-	if (ptr_is_null(s))
+	if (ptr_is_null(sess))
 		return false;
 
-	return test_bit(SESS_FLAG_MCAST_GRP, &s->flags);
+	return test_bit(SESS_FLAG_MCAST_GRP, &sess->flags);
 }
 
 /**
  * @brief Test whether a session is multicast dst session
- * @param s the session to test
+ * @param sess the session to test
  * @return bool true if the session is multicast dst, false
  *         otherwise
  */
-static inline bool smgr_is_sess_mcast_dst(const struct sess_db_info *s)
+static inline bool smgr_is_sess_mcast_dst(const struct sess_db_info *sess)
 {
-	if (ptr_is_null(s))
+	if (ptr_is_null(sess))
 		return false;
 
-	return test_bit(SESS_FLAG_MCAST_DST, &s->flags);
+	return test_bit(SESS_FLAG_MCAST_DST, &sess->flags);
 }
 
 /**
@@ -424,19 +345,6 @@ static inline bool smgr_is_sess_mcast_dst(const struct sess_db_info *s)
  * @return bool true if the id is a valid session id
  */
 bool smgr_is_sess_id_valid(u32 id);
-
-/**
- * @brief Get inactive sessions scan state (enable/disable)
- * @return bool true in case it is enabled, false otherwise
- */
-bool smgr_sessions_scan_state_get(void);
-
-/**
- * @brief Set the inactive sessions scan state
- * @param en enable/disable scan
- * @return s32 0 on success, error code otherwise
- */
-s32 smgr_sessions_scan_state_set(bool en);
 
 /**
  * @brief Get session SI
@@ -648,6 +556,22 @@ void smgr_mcast_sess_ent_prepare(struct sess_info *sess);
  *         found, error code otherwise
  */
 s32 smgr_mcast_sess_lookup(struct sess_info *sess);
+
+/**
+ * @brief get the nf multicast packet counters
+ * @param cid cpu index
+ * @param stats multicast packet statistics
+ * @return s32 0 on success, error code otherwise
+ */
+s32 smgr_mcast_uc_cpu_stats_get(u32 cid, struct mcast_stats *stats);
+
+/**
+ * @brief get the nf frag packet counters
+ * @param cid cpu index
+ * @param stats fragmentation statistics
+ * @return s32 0 on success, error code otherwise
+ */
+s32 smgr_frag_uc_cpu_stats_get(u32 cid, struct frag_stats *stats);
 
 /**
  * @brief Helper function to initialize multicast info

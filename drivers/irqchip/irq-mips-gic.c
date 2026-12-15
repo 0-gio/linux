@@ -28,12 +28,8 @@
 #include <linux/proc_fs.h>
 #include <avm/sammel/simple_proc.h>
 #include <linux/kernel_stat.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#if defined(CONFIG_AVM_POWER)
+#endif
 #include <avm/power/power.h>
-#else
-#define avm_cpu_wait_end()
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
 
 /* The following defintions must match the static interrupt routing table */
 #define GIC_VI2_NUM_INTRS 64
@@ -1582,20 +1578,6 @@ static int __init gic_of_init(struct device_node *node,
 }
 IRQCHIP_DECLARE(mips_gic, "mti,gic", gic_of_init);
 
-void gic_wd_setup_off(int cpu)
-{
-	unsigned long flags;
-	uint32_t config0;
-
-	spin_lock_irqsave(&gic_lock, flags);
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_OTHER_ADDR), cpu);
-	config0 = gic_read_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_CONFIG0));
-	config0 &= ~GIC_VPE_WD_START;
-	gic_write_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_CONFIG0), config0);
-	spin_unlock_irqrestore(&gic_lock, flags);
-}
-EXPORT_SYMBOL(gic_wd_setup_off);
-
 #if defined(CONFIG_AVM_ENHANCED)
 /**
  */
@@ -1991,4 +1973,4 @@ static int __init small_irq_statistic_init(void)
 }
 
 late_initcall(small_irq_statistic_init);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif /* CONFIG_AVM_ENHANCED */

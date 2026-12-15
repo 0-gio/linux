@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-/*****************************************************************************
- * Copyright (c) 2020 - 2021, MaxLinear, Inc.
- * Copyright 2016 - 2020 Intel Corporation
- *
- *****************************************************************************/
+/* Copyright (C) Intel Corporation
+ * Author: Shao Guohua <guohua.shao@intel.com>
+ */
 
 #include <linux/kernel.h>
 #include <linux/types.h>
@@ -23,8 +21,8 @@ void print_cbm_alloc_data(struct cbm_dp_alloc_data *data)
 	pr_info("dma_chan               = %08x\n", data->dma_chan);
 	pr_info("tx_pkt_credit          = %d\n", data->tx_pkt_credit);
 	pr_info("tx_b_credit            = %d\n", data->tx_b_credit);
-	pr_info("txpush_addr_qos        = %px\n", (void *)data->txpush_addr_qos);
-	pr_info("txpush_addr            = %px\n", (void *)data->txpush_addr);
+	pr_info("txpush_addr_qos        = %p\n", (void *)data->txpush_addr_qos);
+	pr_info("txpush_addr            = %p\n", (void *)data->txpush_addr);
 	pr_info("tx_ring_size           = %d\n", data->tx_ring_size);
 	pr_info("tx_ring_offset         = %d\n", data->tx_ring_offset);
 	pr_info("num_dma_chan           = %d\n", data->num_dma_chan);
@@ -38,13 +36,8 @@ void print_cbm_en_data(struct cbm_dp_en_data *data)
 	pr_info("cbm_inst               = %d\n", data->cbm_inst);
 	pr_info("deq_port               = %d\n", data->deq_port);
 	pr_info("dma_chnl_init          = %d\n", data->dma_chnl_init);
-	pr_info("f_policy               = %d\n", data->f_policy);
-	pr_info("tx_max_pkt_size        = %d\n", data->tx_max_pkt_size[0]);
-	pr_info("tx_policy_base         = %d\n", data->tx_policy_base);
-	pr_info("tx_policy_num          = %d\n", data->tx_policy_num);
 	pr_info("tx_ring_size           = %d\n", data->tx_ring_size);
-	pr_info("rx_policy_base         = %d\n", data->rx_policy_base);
-	pr_info("rx_policy_num          = %d\n", data->rx_policy_num);
+
 	pr_info("num_dma_chan           = %d\n", data->num_dma_chan);
 	pr_info("\n\n");
 }
@@ -58,60 +51,54 @@ int dump_ring_info(struct cbm_dp_alloc_complete_data *data)
 	for (i = 0; i < data->num_tx_ring; i++) {
 		pr_info("    DC TxRing:         %d\n", i);
 
-		if (data->tx_ring[i]) {
-			pr_info("      TXIN  DeqRingSize/paddr:     %d/0x%px\n",
-				data->tx_ring[i]->in_deq_ring_size,
-				data->tx_ring[i]->in_deq_paddr);
-			pr_info("      TXOUT FreeRingSize/paddr:    %d/0x%px\n",
-				data->tx_ring[i]->out_free_ring_size,
-				data->tx_ring[i]->out_free_paddr);
-			pr_info("      TXOUT PolicyBase/Poolid:     %d/%d\n",
-				data->tx_ring[i]->txout_policy_base,
-				data->tx_ring[i]->tx_poolid);
-			pr_info("      PolicyNum:                   %d\n",
-				data->tx_ring[i]->policy_num);
-			pr_info("      NumOfTxPkt/TxPktSize:        %d/%d\n",
-				data->tx_ring[i]->num_tx_pkt,
-				data->tx_ring[i]->tx_pkt_size);
-		}
+		pr_info("      TXIN  DeqRingSize/paddr:     %d/0x%px\n",
+			data->tx_ring[i].in_deq_ring_size,
+			data->tx_ring[i].in_deq_paddr);
+		pr_info("      TXOUT FreeRingSize/paddr:    %d/0x%px\n",
+			data->tx_ring[i].out_free_ring_size,
+			data->tx_ring[i].out_free_paddr);
+		pr_info("      TXOUT PolicyBase/Poolid:     %d/%d\n",
+			data->tx_ring[i].txout_policy_base,
+			data->tx_ring[i].tx_poolid);
+		pr_info("      PolicyNum:                   %d\n",
+			data->tx_ring[i].policy_num);
+		pr_info("      NumOfTxPkt/TxPktSize:        %d/%d\n",
+			data->tx_ring[i].num_tx_pkt,
+			data->tx_ring[i].tx_pkt_size);
 	}
 
 	for (i = 0; i < data->num_rx_ring; i++) {
 		pr_info("    DC RxRing:         %d\n", i);
 
-		if (data->rx_ring[i]) {
-			pr_info("      %s:  %d/0x%px/%d\n",
-				"RXOUT EnqRingSize/paddr/pid",
-				data->rx_ring[i]->out_enq_ring_size,
-				data->rx_ring[i]->out_enq_paddr,
-				data->rx_ring[i]->out_enq_port_id);
-			pr_info("      %s:             %d\n",
-				"RXOUT NumOfDmaCh",
-				data->rx_ring[i]->num_out_tx_dma_ch);
-			dp_dma_parse_id(data->rx_ring[i]->out_dma_ch_to_gswip,
-					&cid, &pid, &nid);
-			pr_info("      %s:     %d/%d/%d\n",
-				"RXOUT dma-ctrl/port/chan",
-				cid, pid, nid);
-			pr_info("      RXOUT NumOfCqmDqPort/pid:     %d/%d\n",
-				data->rx_ring[i]->num_out_cqm_deq_port,
-				data->rx_ring[i]->out_cqm_deq_port_id);
-			pr_info("      RXOUT Poolid:		    %d\n",
-				data->rx_ring[i]->rx_poolid);
-			pr_info("      %s:  %d/0x%px\n",
-				"RXIN  InAllocRingSize/Paddr",
-				data->rx_ring[i]->in_alloc_ring_size,
-				data->rx_ring[i]->in_alloc_paddr);
-			pr_info("      %s:    %d/%d/%d\n",
-				"NumPkt/Pktsize/Policybase",
-				data->rx_ring[i]->num_pkt,
-				data->rx_ring[i]->rx_pkt_size,
-				data->rx_ring[i]->rx_policy_base);
-			pr_info("      %s:        %d/0x%px\n",
-				"PreFillPktNum/PktBase",
-				data->rx_ring[i]->prefill_pkt_num,
-				data->rx_ring[i]->pkt_base_paddr);
-		}
+		pr_info("      %s:  %d/0x%px/%d\n",
+			"RXOUT EnqRingSize/paddr/pid",
+			data->rx_ring[i].out_enq_ring_size,
+			data->rx_ring[i].out_enq_paddr,
+			data->rx_ring[i].out_enq_port_id);
+		pr_info("      %s:             %d\n",
+			"RXOUT NumOfDmaCh",
+			data->rx_ring[i].num_out_tx_dma_ch);
+		dp_dma_parse_id(data->rx_ring[i].out_dma_ch_to_gswip,
+				&cid, &pid, &nid);
+		pr_info("      %s:     %d/%d/%d\n",
+			"RXOUT dma-ctrl/port/chan",
+			cid, pid, nid);
+		pr_info("      RXOUT NumOfCqmDqPort/pid:     %d/%d\n",
+			data->rx_ring[i].num_out_cqm_deq_port,
+			data->rx_ring[i].out_cqm_deq_port_id);
+		pr_info("      %s:  %d/0x%px\n",
+			"RXIN  InAllocRingSize/Paddr",
+			data->rx_ring[i].in_alloc_ring_size,
+			data->rx_ring[i].in_alloc_paddr);
+		pr_info("      %s:    %d/%d/%d\n",
+			"NumPkt/Pktsize/Policybase",
+			data->rx_ring[i].num_pkt,
+			data->rx_ring[i].rx_pkt_size,
+			data->rx_ring[i].rx_policy_base);
+		pr_info("      %s:        %d/0x%px\n",
+			"PreFillPktNum/PktBase",
+			data->rx_ring[i].prefill_pkt_num,
+			data->rx_ring[i].pkt_base_paddr);
 	}
 
 	return 0;
@@ -128,11 +115,6 @@ void print_cqm_alloc_comp_data(struct cbm_dp_alloc_complete_data *data)
 	pr_info("deq_port                   = %d\n", data->deq_port);
 	pr_info("qid_base                   = %d\n", data->qid_base);
 	pr_info("num_qid                    = %d\n", data->num_qid);
-	pr_info("f_min_pkt_len              = %d\n",
-		data->gpid_info.f_min_pkt_len);
-	pr_info("seg_en                     = %d\n", data->gpid_info.seg_en);
-	pr_info("min_pkt_len                = %d\n",
-		data->gpid_info.min_pkt_len);
 	pr_info("\n\n");
 	dump_ring_info(data);
 	pr_info("\n\n");
@@ -190,6 +172,9 @@ int dp_dealloc_cqm_port(struct module *owner, u32 dev_port,
 		return DP_FAILURE;
 	}
 
+	/* Only clear those fields we need to clear */
+	memset(port, 0, offsetof(struct pmac_port_info, tail));
+
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
 	if (dp_dbg_flag & DP_DBG_FLAG_REG)
 		pr_info("%s : Successful\n", __func__);
@@ -199,8 +184,8 @@ int dp_dealloc_cqm_port(struct module *owner, u32 dev_port,
 }
 
 int dp_alloc_cqm_port(struct module *owner, struct net_device *dev,
-		      u32 dev_port, s32 port_id, struct cbm_dp_alloc_data *cbm_data,
-		      u32 flags)
+		      u32 dev_port, struct pmac_port_info *port,
+		      struct cbm_dp_alloc_data *cbm_data, u32 flags)
 {
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
 	if (dp_dbg_flag & DP_DBG_FLAG_REG) {
@@ -209,20 +194,20 @@ int dp_alloc_cqm_port(struct module *owner, struct net_device *dev,
 			"owner", owner,
 			"dev_name", dev ? dev->name : "NULL",
 			"dev_port", dev_port,
-			"cbm_port_id", port_id,
+			"cbm_port_id", port->port_id,
 			"flags", flags);
 		print_cbm_alloc_data(cbm_data);
 	}
 #endif
 
-	if (cbm_dp_port_alloc(owner, dev, dev_port, port_id, cbm_data,
+	if (cbm_dp_port_alloc(owner, dev, dev_port, port->port_id, cbm_data,
 			      flags)) {
 		pr_info("%s : %s :%px %s :%s %s :%d %s :%d %s :%d\n",
 			__func__,
 			"owner", owner,
 			"dev_name", dev ? dev->name : "NULL",
 			"dev_port", dev_port,
-			"cbm_port_id", port_id,
+			"cbm_port_id", port->port_id,
 			"flags", flags);
 		print_cbm_alloc_data(cbm_data);
 		return DP_FAILURE;
@@ -351,37 +336,3 @@ int dp_cqm_deq_port_res_get(u32 dp_port, cbm_dq_port_res_t *res,
 
 	return DP_SUCCESS;
 }
-
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
-int dp_cqm_gpid_lpid_map(struct cbm_gpid_lpid *map)
-{
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
-	if (dp_dbg_flag & DP_DBG_FLAG_REG) {
-		pr_info("%s : %s :%d %s (%d) <-> %s (%d) %s :%d\n",
-			__func__,
-			"cbm_inst", map->cbm_inst,
-			"gpid", map->gpid,
-			"lpid", map->lpid,
-			"flag", map->flag);
-	}
-#endif
-
-	if (cbm_gpid_lpid_map(map)) {
-		pr_err("%s : %s :%d %s (%d) <-> %s (%d) %s :%d\n",
-		       "cbm_gpid_lpid_map Failed",
-		       "cbm_inst", map->cbm_inst,
-		       "gpid", map->gpid,
-		       "lpid", map->lpid,
-		       "flag", map->flag);
-
-		return DP_FAILURE;
-	}
-
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_DBG)
-	if (dp_dbg_flag & DP_DBG_FLAG_REG)
-		pr_info("%s : Successful\n", __func__);
-#endif
-
-	return DP_SUCCESS;
-}
-#endif

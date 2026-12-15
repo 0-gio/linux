@@ -274,4 +274,4 @@ enum _avm_kernel_config_tags {
 	(avm_kernel_config_tags_device_tree_subrev_last -                      \
 	 avm_kernel_config_tags_device_tree_subrev_0 + 1)
 
-#endif /*--- #ifndef __avm_kernel_config_device_tree_h__ ---*/
+#endif /* __avm_kernel_config_device_tree_h__ */

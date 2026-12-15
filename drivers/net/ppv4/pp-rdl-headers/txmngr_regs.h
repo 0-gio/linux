@@ -1,16 +1,16 @@
 /**
- * txmngr_regs.h
+ * tx_mgr_regs.h
  * Description: txmngr_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_TX_MGR_H_
 #define _PP_TX_MGR_H_
 
-#define PP_TX_MGR_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_TX_MGR_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_TX_MGR_BASE (0xF1010000ULL)
 
 /**
@@ -1270,7 +1270,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_TXPORT_RSZ_ADDRH_REG_IDX(idx) \
-	(PP_TX_MGR_TXPORT_RSZ_ADDRH_REG + ((idx) << 3))
+	(PP_TX_MGR_TXPORT_RSZ_ADDRH_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_TXPORT_ADDRL_REG
@@ -1291,7 +1291,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_TXPORT_ADDRL_REG_IDX(idx) \
-	(PP_TX_MGR_TXPORT_ADDRL_REG + ((idx) << 3))
+	(PP_TX_MGR_TXPORT_ADDRL_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_PKT_OVERHEAD_REG
@@ -1379,7 +1379,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_BYTE_CTR_CTRL_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_BYTE_CTR_CTRL_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_BYTE_CTR_CTRL_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_BYTE_CTRH_REG
@@ -1401,7 +1401,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_BYTE_CTRH_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_BYTE_CTRH_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_BYTE_CTRH_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_BYTE_CTRL_REG
@@ -1423,7 +1423,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_BYTE_CTRL_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_BYTE_CTRL_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_BYTE_CTRL_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_QM_POP_DLY_CTRL_REG
@@ -1465,7 +1465,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_QM_POP_DLY_CTRL_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_QM_POP_DLY_CTRL_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_QM_POP_DLY_CTRL_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_QM_POPDLYH_REG
@@ -1486,7 +1486,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_QM_POPDLYH_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_QM_POPDLYH_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_QM_POPDLYH_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_QM_POPDLYL_REG
@@ -1507,7 +1507,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_QM_POPDLYL_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_QM_POPDLYL_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_QM_POPDLYL_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_QM_POPDLY_DESC_CNT_REG
@@ -1528,7 +1528,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_QM_POPDLY_DESC_CNT_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_QM_POPDLY_DESC_CNT_REG + ((idx) << 4))
+	(PP_TX_MGR_DBG_QM_POPDLY_DESC_CNT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_TXPORT_ACT_PKT_CRDT_REG
@@ -1536,8 +1536,7 @@
  * DESCRIPTION : Debug TXport Actual Packet credit
  *
  *  Register Fields :
- *   [31: 0][RO] - Actual packet credit of port. The amount of packet
- *                 credits the port currently has
+ *   [31: 0][RO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_DBG_TXPORT_ACT_PKT_CRDT_REG ((TX_MGR_BASE_ADDR) + 0x950)
@@ -1550,7 +1549,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_DBG_TXPORT_ACT_PKT_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_TXPORT_ACT_PKT_CRDT_REG + ((idx) << 3))
+	(PP_TX_MGR_DBG_TXPORT_ACT_PKT_CRDT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_TXPORT_ACT_BYTE_CRDT_REG
@@ -1558,8 +1557,7 @@
  * DESCRIPTION : Debug TXport Actual Byte credit
  *
  *  Register Fields :
- *   [31: 0][RO] - Actual byte credit of port. The amount of byte
- *                 credits the port currently has
+ *   [31: 0][RO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_DBG_TXPORT_ACT_BYTE_CRDT_REG ((TX_MGR_BASE_ADDR) + 0x954)
@@ -1572,7 +1570,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_DBG_TXPORT_ACT_BYTE_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_TXPORT_ACT_BYTE_CRDT_REG + ((idx) << 3))
+	(PP_TX_MGR_DBG_TXPORT_ACT_BYTE_CRDT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_TXPORT_BCKPRSH_REG
@@ -1593,7 +1591,7 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_TXPORT_BCKPRSH_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_TXPORT_BCKPRSH_REG + ((idx) << 3))
+	(PP_TX_MGR_DBG_TXPORT_BCKPRSH_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_DBG_TXPORT_BCKPRSL_REG
@@ -1614,6 +1612,6 @@
  * NUM OF REGISTERS : 4
  */
 #define PP_TX_MGR_DBG_TXPORT_BCKPRSL_REG_IDX(idx) \
-	(PP_TX_MGR_DBG_TXPORT_BCKPRSL_REG + ((idx) << 3))
+	(PP_TX_MGR_DBG_TXPORT_BCKPRSL_REG + ((idx) << 2))
 
 #endif

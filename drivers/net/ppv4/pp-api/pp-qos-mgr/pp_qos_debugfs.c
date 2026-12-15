@@ -1,19 +1,9 @@
 /*
- * Copyright (C) 2020-2021 MaxLinear, Inc.
- * Copyright (C) 2017-2020 Intel Corporation
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2, as published by the Free Software Foundation.
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR APARTICULARPURPOSE.See the
- * GNU General Public License for more details.
- * You should have received a copy of the GNU General Public
- * License along with this program; if not,see
- * <http://www.gnu.org/licenses/>.
- * SPDX-License-Identifier: GPL-2.0-only
- *
+ * pp_qos_debugfs.c
  * Description: Packet Processor QoS Driver
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ * Copyright (C) 2017-2020 Intel Corporation
  */
 
 #define pr_fmt(fmt) "[PP_QOS_DBG]:%s:%d: " fmt, __func__, __LINE__
@@ -170,24 +160,24 @@ PP_DEFINE_DEBUGFS(flush, queue_flush_help, queue_flush);
 void add_shared_bwl_group(char *cmd_buf, void *data)
 {
 	struct pp_qos_dev *qdev;
-	u32 max_burst;
+	u32 limit;
 	u32 id = 0;
 
 	qdev = pp_qos_dev_open((unsigned long)data);
 
-	if (kstrtou32(cmd_buf, 10, &max_burst)) {
+	if (kstrtou32(cmd_buf, 10, &limit)) {
 		QOS_LOG_ERR("kstrtou32 err\n");
 		return;
 	}
 
-	pp_qos_shared_limit_group_add(qdev, max_burst, &id);
+	pp_qos_shared_limit_group_add(qdev, limit, &id);
 
-	QOS_LOG_INFO("id %u, max_burst %u\n", id, max_burst);
+	QOS_LOG_INFO("id %u, limit %u\n", id, limit);
 }
 
 void add_shared_bwl_group_help(struct seq_file *f)
 {
-	seq_puts(f, "<max_burst>\n");
+	seq_puts(f, "<limit>\n");
 }
 
 PP_DEFINE_DEBUGFS(shared_grp_add, add_shared_bwl_group_help,
@@ -424,9 +414,6 @@ static u16 create_port_props(struct dbg_prop *props, u16 size,
 	dbg_add_prop(props, &num, size, "shared",
 		     "Shared bw group: 1-511 (0 for remove group)",
 		     &pconf->common_prop.shared_bw_group);
-	dbg_add_prop(props, &num, size, "max_burst",
-		     "Defines the max quantas that can be accumulated (1 << shift)",
-		     &pconf->common_prop.max_burst);
 	dbg_add_prop(props, &num, size, "arb",
 		     "Arbitration: 0 - WSP, 1 - WRR",
 		     &pconf->port_parent_prop.arbitration);
@@ -448,9 +435,6 @@ static u16 create_port_props(struct dbg_prop *props, u16 size,
 	dbg_add_prop(props, &num, size, "yellow_threshold",
 		     "Egress bytes yellow threshold",
 		     &pconf->yellow_threshold);
-	dbg_add_prop(props, &num, size, "enhanced_wsp",
-		     "Enhanced WSP",
-		     &pconf->enhanced_wsp);
 
 	return num;
 }
@@ -542,9 +526,6 @@ static u16 create_sched_props(struct dbg_prop *props, u16 size,
 	dbg_add_prop(props, &num, size, "shared",
 		     "Shared bw group: 1-511 (0 for remove group)",
 		     &pconf->common_prop.shared_bw_group);
-	dbg_add_prop(props, &num, size, "max_burst",
-		     "Defines the max quantas that can be accumulated (1 << shift)",
-		     &pconf->common_prop.max_burst);
 	dbg_add_prop(props, &num, size, "arb",
 		     "Arbitration: 0 - WSP, 1 - WRR",
 		     &pconf->sched_parent_prop.arbitration);
@@ -650,9 +631,6 @@ static u16 create_queue_props(struct dbg_prop *props, u16 size,
 	dbg_add_prop(props, &num, size, "shared",
 		     "Shared bw group: 1-511 (0 for remove group)",
 		     &pconf->common_prop.shared_bw_group);
-	dbg_add_prop(props, &num, size, "max_burst",
-		     "Defines the max quantas that can be accumulated (1 << shift)",
-		     &pconf->common_prop.max_burst);
 	dbg_add_prop(props, &num, size, "parent", "logical parent id",
 		     &pconf->queue_child_prop.parent);
 	dbg_add_prop(props, &num, size, "priority",
@@ -660,6 +638,8 @@ static u16 create_queue_props(struct dbg_prop *props, u16 size,
 		     &pconf->queue_child_prop.priority);
 	dbg_add_prop(props, &num, size, "wrr_weight", "percentage from parent",
 		     &pconf->queue_child_prop.wrr_weight);
+	dbg_add_prop(props, &num, size, "max_burst", "in kbps (4KB steps)",
+		     &pconf->max_burst);
 	dbg_add_prop(props, &num, size, "blocked", "drop enqueued packets",
 		     &pconf->blocked);
 	dbg_add_prop(props, &num, size, "wred_enable", "enable wred drops",
@@ -701,9 +681,6 @@ static u16 create_queue_props(struct dbg_prop *props, u16 size,
 	dbg_add_prop(props, &num, size, "eir",
 		     "Excess Information Rate",
 		     &pconf->eir);
-	dbg_add_prop(props, &num, size, "ebs",
-		     "Excess Burst Size",
-		     &pconf->ebs);
 
 	return num;
 }
@@ -1170,27 +1147,6 @@ void pp_qos_dbg_queues_pps_show(struct seq_file *s)
 
 PP_DEFINE_DEBUGFS(queues_pps, pp_qos_dbg_queues_pps_show, NULL);
 
-void pp_qos_dbg_format_tree_show(struct seq_file *s)
-{
-	struct pp_qos_dev *qdev;
-
-	qdev = pp_qos_dev_open((unsigned long)s->private);
-	QOS_LOG_INFO("format_tree_show called\n");
-	if (unlikely(!qdev)) {
-		QOS_LOG_ERR("qdev Null\n");
-		return;
-	}
-
-	if (unlikely(!qos_device_ready(qdev))) {
-		QOS_LOG_ERR("Device is not ready\n");
-		return;
-	}
-
-	qos_dbg_format_tree_show_locked(qdev, true, s);
-}
-
-PP_DEFINE_DEBUGFS(format_tree, pp_qos_dbg_format_tree_show, NULL);
-
 /**
  * @brief dump complete qos tree
  */
@@ -1239,12 +1195,7 @@ void pp_qos_dbg_full_tree_show(struct seq_file *s)
 
 PP_DEFINE_DEBUGFS(full_tree, pp_qos_dbg_full_tree_show, NULL);
 
-void pp_qos_dbg_tree_remove_help(struct seq_file *s)
-{
-	seq_puts(s, "echo 0 > destroy_tree\n");
-}
-
-void pp_qos_dbg_tree_remove(char *cmd_buf, void *data)
+void pp_qos_dbg_tree_remove(struct seq_file *s)
 {
 	u32 node_id, total_occupancy;
 	struct qos_node *node;
@@ -1253,9 +1204,9 @@ void pp_qos_dbg_tree_remove(char *cmd_buf, void *data)
 	u32 idx;
 	s32 node_phy;
 
-	qdev = pp_qos_dev_open((unsigned long)data);
+	qdev = pp_qos_dev_open((unsigned long)s->private);
 	if (unlikely(!qos_device_ready(qdev))) {
-		QOS_LOG_ERR("Device is not ready\n");
+		seq_puts(s, "Device is not ready\n");
 		return;
 	}
 
@@ -1267,8 +1218,6 @@ void pp_qos_dbg_tree_remove(char *cmd_buf, void *data)
 			pp_qos_queue_block(qdev, node_id);
 		}
 	}
-
-	memset(&stats, 0, sizeof(stats));
 
 	/* Read stats */
 	for (idx = 0; idx < 100; ++idx) {
@@ -1331,8 +1280,7 @@ void pp_qos_dbg_tree_remove(char *cmd_buf, void *data)
 		       qdev->init_params.num_syncqs);
 }
 
-PP_DEFINE_DEBUGFS(destroy_tree, pp_qos_dbg_tree_remove_help,
-		  pp_qos_dbg_tree_remove);
+PP_DEFINE_DEBUGFS(destroy_tree, pp_qos_dbg_tree_remove, NULL);
 
 /**
  * @brief dump complete qos tree
@@ -1825,167 +1773,6 @@ void mcdma_copy_help(struct seq_file *f)
 PP_DEFINE_DEBUGFS(mcdma_copy, mcdma_copy_help, mcdma_copy);
 
 /**
- * @brief wsp helper, set enhanced WSP parameters
- */
-void ewsp_helper(char *cmd_buf, void *data)
-{
-	struct pp_qos_dev *qdev;
-	u32 enable, timeout, threshold;
-	s32 ret;
-
-	qdev = pp_qos_dev_open((unsigned long)data);
-	if (unlikely(!qdev)) {
-		QOS_LOG_ERR("Error: qdev NULL\n");
-		return;
-	}
-
-	if (sscanf(cmd_buf, "%u %u %u",
-		   &enable, &timeout, &threshold) != 3) {
-		QOS_LOG_ERR("sscanf err\n");
-		goto ewsp_helper_done;
-	}
-
-	if (timeout > 255) {
-		QOS_LOG_ERR("Timeout value is up to 255 uS\n");
-		goto ewsp_helper_done;
-	}
-
-	qdev->ewsp_cfg.enable = enable;
-	qdev->ewsp_cfg.timeout_microseconds = timeout;
-	qdev->ewsp_cfg.byte_threshold = threshold;
-
-	create_set_wsp_helper_cmd(qdev, enable, timeout, threshold);
-	update_cmd_id(&qdev->drvcmds);
-	ret = transmit_cmds(qdev);
-	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
-
-ewsp_helper_done:
-	return;
-}
-
-void ewsp_helper_help(struct seq_file *f)
-{
-	seq_puts(f, "<enable> <microseconds timeout> <byte threshold>\n");
-}
-
-PP_DEFINE_DEBUGFS(ewsp_helper, ewsp_helper_help, ewsp_helper);
-
-/**
- * @brief wsp helper reset, reset Enhanced WSP statistics
- */
-void ewsp_helper_reset(char *cmd_buf, void *data)
-{
-	struct pp_qos_dev *qdev;
-	struct wsp_stats_t stats;
-	s32 ret;
-
-	qdev = pp_qos_dev_open((unsigned long)data);
-	if (unlikely(!qdev)) {
-		QOS_LOG_ERR("Error: qdev NULL\n");
-		return;
-	}
-
-	create_get_wsp_helper_stats_cmd(qdev, qdev->hwconf.fw_stats_ddr_phys,
-					true, &stats);
-	update_cmd_id(&qdev->drvcmds);
-	ret = transmit_cmds(qdev);
-	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
-
-	return;
-}
-
-/**
- * @brief wsp helper stats, dump Enhanced WSP statistics
- */
-void ewsp_helper_stats(struct seq_file *f)
-{
-	struct pp_qos_dev *qdev;
-	struct wsp_stats_t stats;
-	s32 ret;
-
-	qdev = pp_qos_dev_open(PP_QOS_INSTANCE_ID);
-	if (unlikely(!qdev)) {
-		QOS_LOG_ERR("Error: qdev NULL\n");
-		return;
-	}
-
-	create_get_wsp_helper_stats_cmd(qdev, qdev->hwconf.fw_stats_ddr_phys,
-					false, &stats);
-	update_cmd_id(&qdev->drvcmds);
-	ret = transmit_cmds(qdev);
-	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
-
-	seq_puts(f, "Wsp helper cfg:\n");
-	seq_puts(f, "===========================\n");
-	seq_printf(f, "enable: %u\n", qdev->ewsp_cfg.enable);
-	seq_printf(f, "timeout_microseconds: %u\n",
-		   qdev->ewsp_cfg.timeout_microseconds);
-	seq_printf(f, "byte_threshold: %u\n", qdev->ewsp_cfg.byte_threshold);
-	seq_printf(f, "num_queues: %u\n", qdev->ewsp_cfg.num_queues);
-
-	seq_puts(f, "\n--------------------------\n");
-
-	seq_puts(f, "Wsp helper stats:\n");
-	seq_puts(f, "===========================\n");
-	seq_printf(f, "num_timeouts: %u\n", stats.num_timeouts);
-	seq_printf(f, "num_toggles: %u\n", stats.num_toggles_wm);
-	seq_printf(f, "num_iterations: %u\n", stats.num_iterations_wm);
-	seq_printf(f, "num_queues: %u\n", stats.num_queues);
-}
-
-PP_DEFINE_DEBUGFS(ewsp_helper_stats, ewsp_helper_stats, ewsp_helper_reset);
-
-/**
- * @brief Set Qos modules registers write logs on/off
- */
-static s32 mod_reg_log_en_set(void *data, u64 val)
-{
-	struct pp_qos_dev *qdev;
-	s32 ret;
-
-	qdev = pp_qos_dev_open((unsigned long)data);
-	if (ptr_is_null(qdev))
-		return -EINVAL;
-
-	create_mod_log_bmap_set_cmd(qdev, (u32)val);
-	update_cmd_id(&qdev->drvcmds);
-	ret = transmit_cmds(qdev);
-	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
-
-	return ret;
-}
-
-/**
- * @brief Get Qos modules registers write logs status
- */
-static s32 mod_reg_log_en_get(void *data, u64 *val)
-{
-	u32 bmap;
-	struct pp_qos_dev *qdev;
-	s32 ret;
-
-	qdev = pp_qos_dev_open((unsigned long)data);
-	if (ptr_is_null(qdev))
-		return -EINVAL;
-
-	create_mod_log_bmap_get_cmd(qdev, &bmap);
-	update_cmd_id(&qdev->drvcmds);
-	ret = transmit_cmds(qdev);
-	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
-	*val = (u64)bmap;
-
-	return ret;
-}
-
-PP_DEFINE_DBGFS_ATT_FMT(mod_reg_log_en, mod_reg_log_en_get, mod_reg_log_en_set,
-			"%llx\n");
-
-/**
  * @brief add sf
  */
 void sf_add(char *cmd_buf, void *data)
@@ -2361,25 +2148,6 @@ void pp_qos_dbg_system_stats_show(struct seq_file *s)
 			   sys_stats.wred_last_pop_info_pkt_size);
 	}
 #endif
-
-	seq_printf(s, "txmgr_bp_status_ports_0_31: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_0_31);
-	seq_printf(s, "txmgr_bp_status_ports_32_63: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_32_63);
-	seq_printf(s, "txmgr_bp_status_ports_64_95: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_64_95);
-	seq_printf(s, "txmgr_bp_status_ports_96_127: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_96_127);
-#if IS_ENABLED(CONFIG_PPV4_LGM)
-	seq_printf(s, "txmgr_bp_status_ports_128_159: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_128_159);
-	seq_printf(s, "txmgr_bp_status_ports_160_191: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_160_191);
-	seq_printf(s, "txmgr_bp_status_ports_192_223: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_192_223);
-	seq_printf(s, "txmgr_bp_status_ports_224_255: %#x\n",
-		   sys_stats.txmgr_bp_status_ports_224_255);
-#endif
 }
 
 PP_DEFINE_DEBUGFS(system_stats, pp_qos_dbg_system_stats_show, NULL);
@@ -2394,7 +2162,6 @@ static struct debugfs_file qos_debugfs_files[] = {
 	{ "queues_pps", &PP_DEBUGFS_FOPS(queues_pps) },
 	{ "stat", &PP_DEBUGFS_FOPS(stats) },
 	{ "tree", &PP_DEBUGFS_FOPS(tree) },
-	{ "format_tree", &PP_DEBUGFS_FOPS(format_tree) },
 	{ "full_tree", &PP_DEBUGFS_FOPS(full_tree) },
 	{ "destroy_tree", &PP_DEBUGFS_FOPS(destroy_tree) },
 	{ "fw_logger", &dbg_fw_logger_fops },
@@ -2417,9 +2184,6 @@ static struct debugfs_file qos_debugfs_files[] = {
 	{ "remove", &PP_DEBUGFS_FOPS(remove) },
 	{ "flush", &PP_DEBUGFS_FOPS(flush) },
 	{ "quanta", &PP_DEBUGFS_FOPS(quanta) },
-	{ "mod_reg_log_en", &PP_DEBUGFS_FOPS(mod_reg_log_en) },
-	{ "ewsp_helper", &PP_DEBUGFS_FOPS(ewsp_helper) },
-	{ "ewsp_helper_stats", &PP_DEBUGFS_FOPS(ewsp_helper_stats) },
 	{ "system_stats", &PP_DEBUGFS_FOPS(system_stats) },
 #ifndef PP_QOS_DISABLE_CMDQ
 	{ "cmd", &PP_DEBUGFS_FOPS(cmd) },

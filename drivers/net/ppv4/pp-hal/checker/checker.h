@@ -77,6 +77,7 @@
 	 BIT(SI_CHCK_FLAG_DVRT_TTL_EXP) |  \
 	 BIT(SI_CHCK_FLAG_DVRT_TCP_CTRL) | \
 	 BIT(SI_CHCK_FLAG_UPDT_SESS_CNT) | \
+	 BIT(SI_CHCK_FLAG_DVRT_FRAG) |     \
 	 BIT(SI_CHCK_FLAG_DYN_SESS))
 
 /**
@@ -114,7 +115,6 @@ struct pp_chk_init_param {
  * @color color to set on descriptor
  * @sgc optional, sgc id's
  * @tbm optional, tbm id's
- * @flags checker flags
  */
 struct exception_session_cfg {
 	u8 id;
@@ -123,7 +123,6 @@ struct exception_session_cfg {
 	u8 color;
 	u16 *sgc;
 	u16 *tbm;
-	u16 flags;
 };
 
 struct chk_stats {
@@ -260,24 +259,6 @@ s32 chk_exception_session_map_set(u16 port, u8 tc, u8 hoh, u8 id);
  * @return s32 0 on success, error code otherwise
  */
 s32 chk_exception_session_map_get(u16 port, u8 tc, u8 hoh, u8 *id);
-
-/**
- * @brief Set all exception mappings for port
- * @param port ingress port
- * @param id array of exception id's
- * @return s32 0 on success, error code otherwise
- */
-s32 chk_exception_session_port_map_set(u16 port,
-				       u8 id[PP_MAX_TC][CHK_HOH_MAX]);
-
-/**
- * @brief Get all exception mappings for port
- * @param port ingress port
- * @param id array of exception id's
- * @return s32 0 on success, error code otherwise
- */
-s32 chk_exception_session_port_map_get(u16 port,
-				       u8 id[PP_MAX_TC][CHK_HOH_MAX]);
 
 /**
  * @brief Get session DSI info
@@ -605,12 +586,6 @@ s32 chk_crawler_get(struct crawler_cfg *crawler);
  * @return dma_addr_t
  */
 dma_addr_t chk_excp_si_phys_base_get(void);
-
-/**
- * @brief Get exception SI shadow DB base address
- * @return dma_addr_t
- */
-dma_addr_t chk_sh_excp_si_phys_base_get(void);
 
 /**
  * @brief Get DSI base address

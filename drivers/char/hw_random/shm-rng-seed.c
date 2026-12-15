@@ -291,7 +291,7 @@ static int late_shm_rng_seed_read(struct device *dev, struct region *region)
 struct cb_data {
 	struct device *dev;
 	struct region region;
-	struct random_ready_callback ready_cb;
+	struct notifier_block ready_nb;
 	struct delayed_work ready_work;
 };
 
@@ -370,12 +370,15 @@ static void shm_rng_seed_ready_work(struct work_struct *work)
 	kfree(data);
 }
 
-static void shm_rng_seed_ready_cb(struct random_ready_callback *rdy)
+static int shm_rng_seed_ready_cb(struct notifier_block *nb,
+				  unsigned long action, void *data)
 {
-	struct cb_data *data = container_of(rdy, struct cb_data, ready_cb);
+	struct cb_data *container_data = container_of(nb, struct cb_data, ready_nb);
 
 	/* Get out of a potential IRQ context. */
-	schedule_delayed_work(&data->ready_work, 0);
+	schedule_delayed_work(&container_data->ready_work, 0);
+
+	return 0;
 }
 
 static int shm_rng_seed_random_wait_and_write(struct device *dev, struct region *region)
@@ -389,12 +392,11 @@ static int shm_rng_seed_random_wait_and_write(struct device *dev, struct region 
 
 	cb_data->dev = dev;
 	cb_data->region = *region;
-	cb_data->ready_cb.func = shm_rng_seed_ready_cb;
-	cb_data->ready_cb.owner = THIS_MODULE;
+	cb_data->ready_nb.notifier_call = shm_rng_seed_ready_cb;
 	INIT_DELAYED_WORK(&cb_data->ready_work, &shm_rng_seed_ready_work);
 
 	atomic_inc(&write_ctr);
-	ret = add_random_ready_callback(&cb_data->ready_cb);
+	ret = register_random_ready_notifier(&cb_data->ready_nb);
 	if (ret == -EALREADY) {
 		shm_rng_seed_ready_work(&cb_data->ready_work.work);
 		ret = 0;

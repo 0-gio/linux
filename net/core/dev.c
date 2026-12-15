@@ -3920,6 +3920,12 @@ static int netif_rx_internal(struct sk_buff *skb)
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	trace_netif_rx(skb);
+#if IS_ENABLED(CONFIG_PPA_API_SW_FASTPATH)
+	if (ppa_hook_sw_fastpath_send_fn) {
+		if (ppa_hook_sw_fastpath_send_fn(skb) == 0)
+			return NET_RX_SUCCESS;
+	}
+#endif
 #ifdef CONFIG_RPS
 	if (static_key_false(&rps_needed)) {
 		struct rps_dev_flow voidflow, *rflow = &voidflow;
@@ -5044,12 +5050,7 @@ static int process_backlog(struct napi_struct *napi, int quota)
 
 		while ((skb = __skb_dequeue(&sd->process_queue))) {
 			rcu_read_lock();
-#if IS_ENABLED(CONFIG_PPA_API_SW_FASTPATH)
-			/* Try for PPA software acceleration, if possible */
-			if (!ppa_hook_sw_fastpath_send_fn ||
-			    ppa_hook_sw_fastpath_send_fn(skb))
-#endif
-				__netif_receive_skb(skb);
+			__netif_receive_skb(skb);
 			rcu_read_unlock();
 			input_queue_head_incr(sd);
 			if (++work >= quota)

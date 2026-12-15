@@ -1,16 +1,16 @@
 /**
- * qos_uc_misc_regs.h
+ * qos_misc_regs.h
  * Description: qos_uc_misc_regs_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_QOS_MISC_H_
 #define _PP_QOS_MISC_H_
 
-#define PP_QOS_MISC_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_QOS_MISC_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_QOS_MISC_BASE (0xF1051000ULL)
 
 /**
@@ -607,6 +607,130 @@
 #define PP_QOS_MISC_UC_MSC_EVNT_DEC_CNTR_RST (0x0)
 
 /**
+ * SW_REG_NAME : PP_QOS_MISC_UC_BP4_STAT_REG
+ * HW_REG_NAME : qos_uc_bp4_stat
+ * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 159-128
+ *
+ *  Register Fields :
+ *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 159-128
+ *
+ */
+#define PP_QOS_MISC_UC_BP4_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x64)
+#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_OFF (0)
+#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_LEN (32)
+#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_MSK (0xFFFFFFFF)
+#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QOS_MISC_UC_BP5_STAT_REG
+ * HW_REG_NAME : qos_uc_bp5_stat
+ * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 191-160
+ *
+ *  Register Fields :
+ *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 191-160
+ *
+ */
+#define PP_QOS_MISC_UC_BP5_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x68)
+#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_OFF (0)
+#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_LEN (32)
+#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_MSK (0xFFFFFFFF)
+#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QOS_MISC_UC_BP6_STAT_REG
+ * HW_REG_NAME : qos_uc_bp6_stat
+ * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 223-192
+ *
+ *  Register Fields :
+ *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 223-192
+ *
+ */
+#define PP_QOS_MISC_UC_BP6_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x6C)
+#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_OFF (0)
+#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_LEN (32)
+#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_MSK (0xFFFFFFFF)
+#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QOS_MISC_UC_BP7_STAT_REG
+ * HW_REG_NAME : qos_uc_bp7_stat
+ * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 255-224
+ *
+ *  Register Fields :
+ *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 255-224
+ *
+ */
+#define PP_QOS_MISC_UC_BP7_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x70)
+#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_OFF (0)
+#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_LEN (32)
+#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_MSK (0xFFFFFFFF)
+#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QOS_MISC_UC_AT2_CTRL_REG
+ * HW_REG_NAME : qos_uc_at2_ctrl
+ * DESCRIPTION : ARC uC Address Translation Table (Part2). Each
+ *               nibble is a new value of UC_M_MAddr[35:28] bits
+ *               goes outside the ARC SS
+ *
+ *  Register Fields :
+ *   [31:24][RW] - New value over original UC_M_MAddr[35:28] = B
+ *   [23:16][RW] - New value over original UC_M_MAddr[35:28] = A
+ *   [15: 8][RW] - New value over original UC_M_MAddr[35:28] = 9
+ *   [ 7: 0][RW] - New value over original UC_M_MAddr[35:28] = 8
+ *
+ */
+#define PP_QOS_MISC_UC_AT2_CTRL_REG ((QOS_MISC_BASE_ADDR) + 0x74)
+#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_OFF (24)
+#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_MSK (0xFF000000)
+#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_RST (0xb)
+#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_OFF (16)
+#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_MSK (0x00FF0000)
+#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_RST (0xa)
+#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_OFF (8)
+#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_MSK (0x0000FF00)
+#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_RST (0x9)
+#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_OFF (0)
+#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_MSK (0x000000FF)
+#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_RST (0x8)
+
+/**
+ * SW_REG_NAME : PP_QOS_MISC_UC_AT3_CTRL_REG
+ * HW_REG_NAME : qos_uc_at3_ctrl
+ * DESCRIPTION : ARC uC Address Translation Table (Part3). Each
+ *               nibble is a new value of UC_M_MAddr[35:28] bits
+ *               goes outside the ARC SS
+ *
+ *  Register Fields :
+ *   [31:24][RW] - New value over original UC_M_MAddr[35:28] = F
+ *   [23:16][RW] - New value over original UC_M_MAddr[35:28] = E
+ *   [15: 8][RW] - New value over original UC_M_MAddr[35:28] = D
+ *   [ 7: 0][RW] - New value over original UC_M_MAddr[35:28] = C
+ *
+ */
+#define PP_QOS_MISC_UC_AT3_CTRL_REG ((QOS_MISC_BASE_ADDR) + 0x78)
+#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_OFF (24)
+#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_MSK (0xFF000000)
+#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_RST (0xf)
+#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_OFF (16)
+#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_MSK (0x00FF0000)
+#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_RST (0xe)
+#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_OFF (8)
+#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_MSK (0x0000FF00)
+#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_RST (0xd)
+#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_OFF (0)
+#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_LEN (8)
+#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_MSK (0x000000FF)
+#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_RST (0xc)
+
+/**
  * SW_REG_NAME : PP_QOS_MISC_UC_MSC_STAT1_REG
  * HW_REG_NAME : qos_uc_msc_stat1
  * DESCRIPTION : QOS uC SS Miscellaneous Status 1
@@ -624,7 +748,7 @@
  *   [ 2: 0][RO] - ppv4_hw_dfs_lvl_notify [2:0]
  *
  */
-#define PP_QOS_MISC_UC_MSC_STAT1_REG ((QOS_MISC_BASE_ADDR) + 0x64)
+#define PP_QOS_MISC_UC_MSC_STAT1_REG ((QOS_MISC_BASE_ADDR) + 0x7C)
 #define PP_QOS_MISC_UC_MSC_STAT1_RESERVED1_OFF (21)
 #define PP_QOS_MISC_UC_MSC_STAT1_RESERVED1_LEN (11)
 #define PP_QOS_MISC_UC_MSC_STAT1_RESERVED1_MSK (0xFFE00000)
@@ -665,129 +789,5 @@
 #define PP_QOS_MISC_UC_MSC_STAT1_PPV4_HW_DFS_LVL_NOTIFY_LEN (3)
 #define PP_QOS_MISC_UC_MSC_STAT1_PPV4_HW_DFS_LVL_NOTIFY_MSK (0x00000007)
 #define PP_QOS_MISC_UC_MSC_STAT1_PPV4_HW_DFS_LVL_NOTIFY_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_BP4_STAT_REG
- * HW_REG_NAME : qos_uc_bp4_stat
- * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 159-128
- *
- *  Register Fields :
- *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 159-128
- *
- */
-#define PP_QOS_MISC_UC_BP4_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x68)
-#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_OFF (0)
-#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_LEN (32)
-#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_MSK (0xFFFFFFFF)
-#define PP_QOS_MISC_UC_BP4_STAT_BP_PORT159_128_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_BP5_STAT_REG
- * HW_REG_NAME : qos_uc_bp5_stat
- * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 191-160
- *
- *  Register Fields :
- *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 191-160
- *
- */
-#define PP_QOS_MISC_UC_BP5_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x6C)
-#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_OFF (0)
-#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_LEN (32)
-#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_MSK (0xFFFFFFFF)
-#define PP_QOS_MISC_UC_BP5_STAT_BP_PORT191_160_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_BP6_STAT_REG
- * HW_REG_NAME : qos_uc_bp6_stat
- * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 223-192
- *
- *  Register Fields :
- *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 223-192
- *
- */
-#define PP_QOS_MISC_UC_BP6_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x70)
-#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_OFF (0)
-#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_LEN (32)
-#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_MSK (0xFFFFFFFF)
-#define PP_QOS_MISC_UC_BP6_STAT_BP_PORT223_192_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_BP7_STAT_REG
- * HW_REG_NAME : qos_uc_bp7_stat
- * DESCRIPTION : TXMGR CMD IF Back Pressure Status on Ports 255-224
- *
- *  Register Fields :
- *   [31: 0][RO] - TXMGR CMD IF Back Pressure Status on Ports 255-224
- *
- */
-#define PP_QOS_MISC_UC_BP7_STAT_REG ((QOS_MISC_BASE_ADDR) + 0x74)
-#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_OFF (0)
-#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_LEN (32)
-#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_MSK (0xFFFFFFFF)
-#define PP_QOS_MISC_UC_BP7_STAT_BP_PORT255_224_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_AT2_CTRL_REG
- * HW_REG_NAME : qos_uc_at2_ctrl
- * DESCRIPTION : ARC uC Address Translation Table (Part2). Each
- *               nibble is a new value of UC_M_MAddr[35:28] bits
- *               goes outside the ARC SS
- *
- *  Register Fields :
- *   [31:24][RW] - New value over original UC_M_MAddr[35:28] = B
- *   [23:16][RW] - New value over original UC_M_MAddr[35:28] = A
- *   [15: 8][RW] - New value over original UC_M_MAddr[35:28] = 9
- *   [ 7: 0][RW] - New value over original UC_M_MAddr[35:28] = 8
- *
- */
-#define PP_QOS_MISC_UC_AT2_CTRL_REG ((QOS_MISC_BASE_ADDR) + 0x78)
-#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_OFF (24)
-#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_MSK (0xFF000000)
-#define PP_QOS_MISC_UC_AT2_CTRL_NBLUVAL_RST (0xb)
-#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_OFF (16)
-#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_MSK (0x00FF0000)
-#define PP_QOS_MISC_UC_AT2_CTRL_NALUVAL_RST (0xa)
-#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_OFF (8)
-#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_MSK (0x0000FF00)
-#define PP_QOS_MISC_UC_AT2_CTRL_N9LUVAL_RST (0x9)
-#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_OFF (0)
-#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_MSK (0x000000FF)
-#define PP_QOS_MISC_UC_AT2_CTRL_N8LUVAL_RST (0x8)
-
-/**
- * SW_REG_NAME : PP_QOS_MISC_UC_AT3_CTRL_REG
- * HW_REG_NAME : qos_uc_at3_ctrl
- * DESCRIPTION : ARC uC Address Translation Table (Part3). Each
- *               nibble is a new value of UC_M_MAddr[35:28] bits
- *               goes outside the ARC SS
- *
- *  Register Fields :
- *   [31:24][RW] - New value over original UC_M_MAddr[35:28] = F
- *   [23:16][RW] - New value over original UC_M_MAddr[35:28] = E
- *   [15: 8][RW] - New value over original UC_M_MAddr[35:28] = D
- *   [ 7: 0][RW] - New value over original UC_M_MAddr[35:28] = C
- *
- */
-#define PP_QOS_MISC_UC_AT3_CTRL_REG ((QOS_MISC_BASE_ADDR) + 0x7C)
-#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_OFF (24)
-#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_MSK (0xFF000000)
-#define PP_QOS_MISC_UC_AT3_CTRL_NFLUVAL_RST (0xf)
-#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_OFF (16)
-#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_MSK (0x00FF0000)
-#define PP_QOS_MISC_UC_AT3_CTRL_NELUVAL_RST (0xe)
-#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_OFF (8)
-#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_MSK (0x0000FF00)
-#define PP_QOS_MISC_UC_AT3_CTRL_NDLUVAL_RST (0xd)
-#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_OFF (0)
-#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_LEN (8)
-#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_MSK (0x000000FF)
-#define PP_QOS_MISC_UC_AT3_CTRL_NCLUVAL_RST (0xc)
 
 #endif

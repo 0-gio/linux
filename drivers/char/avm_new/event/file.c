@@ -26,7 +26,6 @@
 #include "struct/avm_event_gen_types.h"
 
 #include <linux/cdev.h>
-#include <asm/mach_avm.h>
 
 /**
  */
@@ -113,7 +112,7 @@ int __init avm_event_init(void)
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avm_event.osclass = class_create(THIS_MODULE, "avm_event");
-	device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
+	device_create(avm_event.osclass, NULL, avm_event.device, NULL, "avm_event");
 
 	avm_event_proc_init();
 	return 0;
@@ -131,7 +130,7 @@ void avm_event_cleanup(void)
 	avm_event_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 	avm_event_deinit2();
-	device_destroy(avm_event.osclass, 1);
+	device_destroy(avm_event.osclass, avm_event.device);
 	class_destroy(avm_event.osclass);
 	cdev_del(avm_event.cdev); /* Delete char device */
 	avm_event_deinit2();
@@ -289,11 +288,11 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 	struct _avm_event_open_data *open_data =
 		(struct _avm_event_open_data *)filp->private_data;
 
-	DBG_TRC("%s: write_length = %u *write_pos = 0x%llx\n", __func__,
+	DBG_TRC("%s: write_length = %zu *write_pos = 0x%llx\n", __func__,
 		write_length, *write_pos);
 
 	if (write_length < sizeof(Buffer)) {
-		DBG_ERR("%s: write_lengh < %u\n", __func__, sizeof(Buffer));
+		DBG_ERR("%s: write_lengh < %zu\n", __func__, sizeof(Buffer));
 		return -EINVAL;
 	}
 	if (copy_from_user(&Buffer, write_buffer, sizeof(Buffer))) {

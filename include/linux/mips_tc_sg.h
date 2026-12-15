@@ -305,7 +305,7 @@ extern int mips_tc_get_shared_mem(struct mips_tc_sg_mem **shared_mem);
 extern void mips_tc_init(u32 *);
 extern int mips_tc_sg(struct mips_tc_sg_mem *shared_vir_mem);
 
-#if USE_CACHED_MECHANISM
+#ifdef USE_CACHED_MECHANISM
 int mips_tc_cache_flush(u32 start_addr, u32 size);
 int mips_tc_cache_invalidate(u32 start_addr, u32 size);
 #endif /* USE_CACHED_MECHANISM */

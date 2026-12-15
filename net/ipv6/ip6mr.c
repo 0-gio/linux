@@ -123,11 +123,9 @@ static int ip6mr_rtm_dumproute(struct sk_buff *skb,
 static void mroute_clean_tables(struct mr6_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
 
-#if IS_ENABLED(CONFIG_MCAST_SNOOPING)
 #if IS_ENABLED(CONFIG_MCAST_HELPER)
-void (*five_tuple_info6_ptr)(struct sk_buff *skb, char name[IFNAMSIZ]) = NULL;
+void (*five_tuple_info6_ptr)(struct sk_buff *skb, char iface_name[20]) = NULL;
 EXPORT_SYMBOL(five_tuple_info6_ptr);
-#endif
 #endif
 
 #ifdef CONFIG_IPV6_MROUTE_MULTIPLE_TABLES
@@ -260,7 +258,9 @@ static int __net_init ip6mr_rules_init(struct net *net)
 	return 0;
 
 err2:
+	rtnl_lock();
 	ip6mr_free_table(mrt);
+	rtnl_unlock();
 err1:
 	fib_rules_unregister(ops);
 	return err;
@@ -1187,12 +1187,12 @@ static int ip6mr_cache_report(struct mr6_table *mrt, struct sk_buff *pkt,
 	} else
 #endif
 	{
-#if IS_ENABLED(CONFIG_MCAST_SNOOPING)
+
 #if IS_ENABLED(CONFIG_MCAST_HELPER)
 		/* Send five tuple info to mcast helper */
-		if (five_tuple_info6_ptr && (ipv6_hdr(pkt)->nexthdr == IPPROTO_UDP))
-			five_tuple_info6_ptr(pkt, mrt->vif6_table[mifi].dev->name);
-#endif
+		if (ipv6_hdr(pkt)->nexthdr == 17)
+			if (five_tuple_info6_ptr != NULL)
+				five_tuple_info6_ptr(pkt, mrt->vif6_table[mifi].dev->name);
 #endif
 		/*
 	 *	Copy the IP header

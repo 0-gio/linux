@@ -31,6 +31,7 @@
 #include "struct/endian.h"
 
 #include <avm/enh/fw_info.h>
+#include <avm/compat/proc_fs.h>
 
 static unsigned int avm_check_event_msg;
 
@@ -102,8 +103,8 @@ avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
 		}
 		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |=
 			(avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id);
-		DBG_TRC("%s: set idx=%u bit=%d (%llx)\n", __func__,
-			AVM_EVENT_MASK_IDX(id), AVM_EVENT_MASK_BIT(id),
+		DBG_TRC("%s: set idx=%lu bit=%ld (%llx)\n", __func__,
+			(unsigned long)AVM_EVENT_MASK_IDX(id), (long)AVM_EVENT_MASK_BIT(id),
 			id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
 	}
 	va_end(listPointer);
@@ -705,7 +706,7 @@ avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
 		DBG_ERR("[%s]: out of resources\n", __func__);
 		return NULL;
 	}
-	DBG_INFO("[%s]: handle=0x%X success\n", __func__, (unsigned int)S);
+	DBG_INFO("[%s]: handle=0x%p success\n", __func__, S);
 	return (void *)S;
 }
 
@@ -794,8 +795,7 @@ int avm_event_source_check_id(void *handle, enum _avm_event_id id)
 	unsigned long flags;
 	int ret = 0;
 
-	DBG_INFO("[%s]: handle=0x%x id=%u\n", __func__, (unsigned int)handle,
-		 id);
+	DBG_INFO("[%s]: handle=0x%p id=%u\n", __func__, handle, id);
 	if (handle == NULL) {
 		DBG_ERR("[%s]: not registered\n", __func__);
 		return 0;
@@ -862,8 +862,8 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	int status;
 	unsigned long flags;
 
-	DBG_TRC("[%s]: handle=0x%x id=%u data=%p len=%u (%s)\n", __func__,
-		(unsigned int)handle, id, data, data_length, current->comm);
+	DBG_TRC("[%s]: handle=0x%p id=%u data=%p len=%u (%s)\n", __func__,
+		handle, id, data, data_length, current->comm);
 
 	if (unlikely(avm_check_event_msg)) {
 		if (check_event_msg(id, data, data_length)) {
@@ -1059,7 +1059,7 @@ static int source_show(struct seq_file *seq, void *data)
 			continue;
 
 		seq_printf(seq,
-			   "Source: %-*.s sent:%5d notify: %-60pF: Function: ",
+			   "Source: %-*.s sent:%5d notify: %-60ps: Function: ",
 			   MAX_EVENT_SOURCE_NAME_LEN, S->Name, S->send_count,
 			   S->notify);
 
@@ -1289,34 +1289,33 @@ static int stats_open(struct inode *inode, struct file *file)
 	return single_open(file, stats_show, NULL);
 }
 
-static const struct file_operations stats_fops = {
-	.open = stats_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+
+static const struct proc_ops stats_fops = {
+	.proc_open = stats_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
-/**
- */
-static const struct file_operations source_fops = {
-	.open = source_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+static const struct proc_ops source_fops = {
+	.proc_open = source_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
-static const struct file_operations sink_fops = {
-	.open = sink_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+static const struct proc_ops sink_fops = {
+	.proc_open = sink_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
-static const struct file_operations events_fops = {
-	.open = events_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+static const struct proc_ops events_fops = {
+	.proc_open = events_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
 /**
@@ -1324,13 +1323,7 @@ static const struct file_operations events_fops = {
 static struct proc_dir_entry *event_dir;
 void avm_event_proc_init(void)
 {
-	if (IS_ENABLED(CONFIG_MIPS) && avm_fw_is_internal()) {
-		avm_check_event_msg = 1; /*--- nur bei der Entwicklerversion checken ---*/
-	}
-
-#if defined(DEBUG_AVM_EVENT_MAIN)
-	avm_check_event_msg = 1;
-#endif /*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
+	avm_check_event_msg = 0; // Checks are disabled -- see JZ-111023 comment 30
 	event_dir = proc_mkdir("avm/event", NULL);
 	proc_create("source", 0, event_dir, &source_fops);
 	proc_create("sink", 0, event_dir, &sink_fops);

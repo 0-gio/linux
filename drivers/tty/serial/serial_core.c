@@ -34,6 +34,7 @@
 #include <linux/serial_core.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
+#include <linux/pm_runtime.h>
 
 #include <asm/irq.h>
 #include <asm/uaccess.h>
@@ -209,7 +210,11 @@ static int uart_port_startup(struct tty_struct *tty, struct uart_state *state,
 	if (retval == 0) {
 		if (uart_console(uport) && uport->cons->cflag) {
 			tty->termios.c_cflag = uport->cons->cflag;
+			tty->termios.c_ispeed = uport->cons->ispeed;
+			tty->termios.c_ospeed = uport->cons->ospeed;
 			uport->cons->cflag = 0;
+			uport->cons->ispeed = 0;
+			uport->cons->ospeed = 0;
 		}
 		/*
 		 * Initialise the hardware port settings.
@@ -277,8 +282,11 @@ static void uart_shutdown(struct tty_struct *tty, struct uart_state *state)
 		/*
 		 * Turn off DTR and RTS early.
 		 */
-		if (uport && uart_console(uport) && tty)
+		if (uport && uart_console(uport) && tty) {
 			uport->cons->cflag = tty->termios.c_cflag;
+			uport->cons->ispeed = tty->termios.c_ispeed;
+			uport->cons->ospeed = tty->termios.c_ospeed;
+		}
 
 		if (!tty || C_HUPCL(tty))
 			uart_clear_mctrl(uport, TIOCM_DTR | TIOCM_RTS);
@@ -1547,6 +1555,7 @@ static void uart_tty_port_shutdown(struct tty_port *port)
 {
 	struct uart_state *state = container_of(port, struct uart_state, port);
 	struct uart_port *uport = uart_port_check(state);
+	char *buf;
 
 	/*
 	 * At this point, we stop accepting input.  To do this, we
@@ -1568,8 +1577,18 @@ static void uart_tty_port_shutdown(struct tty_port *port)
 	 */
 	tty_port_set_suspended(port, 0);
 
-	uart_change_pm(state, UART_PM_STATE_OFF);
+	/*
+	 * Free the transmit buffer.
+	 */
+	spin_lock_irq(&uport->lock);
+	buf = state->xmit.buf;
+	state->xmit.buf = NULL;
+	spin_unlock_irq(&uport->lock);
 
+	if (buf)
+		free_page((unsigned long)buf);
+
+	uart_change_pm(state, UART_PM_STATE_OFF);
 }
 
 static void uart_wait_until_sent(struct tty_struct *tty, int timeout)
@@ -2052,8 +2071,10 @@ uart_set_options(struct uart_port *port, struct console *co,
 	 * early.
 	 * If this port is a console, then the spinlock is already
 	 * initialised.
+	 * AVM: This should also hold true for devices used with tty polling.
 	 */
-	if (!(uart_console(port) && (port->cons->flags & CON_ENABLED))) {
+	if (!((uart_console(port) && (port->cons->flags & CON_ENABLED))
+			|| (port->flags & UPF_AVM_POLLING))) {
 		spin_lock_init(&port->lock);
 		lockdep_set_class(&port->lock, &port_lock_key);
 	}
@@ -2091,8 +2112,11 @@ uart_set_options(struct uart_port *port, struct console *co,
 	 * Allow the setting of the UART parameters with a NULL console
 	 * too:
 	 */
-	if (co)
+	if (co) {
 		co->cflag = termios.c_cflag;
+		co->ispeed = termios.c_ispeed;
+		co->ospeed = termios.c_ospeed;
+	}
 
 	return 0;
 }
@@ -2230,6 +2254,8 @@ int uart_resume_port(struct uart_driver *drv, struct uart_port *uport)
 		 */
 		memset(&termios, 0, sizeof(struct ktermios));
 		termios.c_cflag = uport->cons->cflag;
+		termios.c_ispeed = uport->cons->ispeed;
+		termios.c_ospeed = uport->cons->ospeed;
 
 		/*
 		 * If that's unset, use the tty termios setting.
@@ -2358,7 +2384,8 @@ uart_configure_port(struct uart_driver *drv, struct uart_state *state,
 		 * We probably don't need a spinlock around this, but
 		 */
 		spin_lock_irqsave(&port->lock, flags);
-		port->ops->set_mctrl(port, port->mctrl & TIOCM_DTR);
+		port->mctrl &= TIOCM_DTR;
+		port->ops->set_mctrl(port, port->mctrl);
 		spin_unlock_irqrestore(&port->lock, flags);
 
 		/*
@@ -2448,7 +2475,7 @@ static void uart_poll_put_char(struct tty_driver *driver, int line, char ch)
 	if (!port)
 		return;
 
-	if (ch == '\n')
+	if (ch == '\n' && !(port->flags & UPF_AVM_POLLING))
 		port->ops->poll_put_char(port, '\r');
 	port->ops->poll_put_char(port, ch);
 	uart_port_deref(port);
@@ -2507,6 +2534,188 @@ static const struct tty_port_operations uart_port_ops = {
 	.shutdown	= uart_tty_port_shutdown,
 };
 
+#ifdef CONFIG_AVM_TTY_POLLING
+struct polling_tty_port {
+	struct tty_driver *driver;
+	int                line;
+};
+
+struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname)
+{
+	struct polling_tty_port *pport;
+	struct tty_driver *ttydrv;
+	struct uart_driver *drv;
+	struct uart_state *state;
+	struct uart_port *uport;
+	struct tty_port *port;
+	int line, err;
+	char name[40];
+
+	pr_debug("Acquiring polling tty port %s\n", ttyname);
+
+	strscpy(name, ttyname, sizeof(name));
+	ttydrv = tty_find_polling_driver(name, &line);
+	if (!ttydrv) {
+		err = -ENODEV;
+		goto err_out;
+	}
+
+	drv = ttydrv->driver_state;
+	state = drv->state + line;
+	if (!state)
+		goto noport;
+	port = &state->port;
+
+	mutex_lock(&port->mutex);
+
+	uport = state->uart_port;
+	if (!uport) {
+		mutex_unlock(&port->mutex);
+		goto noport;
+	}
+
+	pport = kmalloc(sizeof(*pport), GFP_KERNEL);
+	if (!pport) {
+		err = -ENOMEM;
+		mutex_unlock(&port->mutex);
+		goto put_driver;
+	}
+
+	if (uport->irq)
+		disable_irq(uport->irq);
+	pm_runtime_get_sync(uport->dev);
+	uport->flags |= UPF_AVM_POLLING;
+
+	mutex_unlock(&port->mutex);
+
+	pport->driver = ttydrv;
+	pport->line = line;
+
+	return pport;
+noport:
+	pr_err("No port state for %s\n", ttyname);
+	err = -EL3HLT;
+put_driver:
+	put_tty_driver(ttydrv);
+err_out:
+	pr_err("Error acquiring polling tty port %s: %d\n", ttyname, err);
+
+	return ERR_PTR(err);
+}
+EXPORT_SYMBOL(avm_tty_poll_acquire);
+
+int avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
+		int parity, int bits, int flow)
+{
+	struct tty_driver *ttydrv = pport->driver;
+	struct uart_driver *drv;
+	struct uart_state *state;
+	struct uart_port *uport;
+	struct tty_port *port;
+
+	pr_debug("Setting polling tty port %s%d to %u baud\n",
+			ttydrv->name, pport->line, baud);
+
+	drv = ttydrv->driver_state;
+	state = drv->state + pport->line;
+	if (!state)
+		goto noport;
+	port = &state->port;
+
+	mutex_lock(&port->mutex);
+	uport = state->uart_port;
+	if (!uport) {
+		mutex_unlock(&port->mutex);
+		goto noport;
+	}
+	uart_set_options(uport, NULL, baud, parity, bits, flow);
+	mutex_unlock(&port->mutex);
+
+	return 0;
+noport:
+	pr_err("Error setting baudrate of polling tty port %s%d: no port state\n",
+			ttydrv->name, pport->line);
+	return -EL3HLT;
+}
+EXPORT_SYMBOL(avm_tty_poll_configure);
+
+void avm_tty_poll_release(struct polling_tty_port *pport)
+{
+	struct tty_driver *ttydrv = pport->driver;
+	struct uart_driver *drv;
+	struct uart_state *state;
+	struct uart_port *uport;
+	struct tty_port *port;
+
+	pr_debug("Releasing polling tty port %s%d\n",
+			ttydrv->name, pport->line);
+
+	drv = ttydrv->driver_state;
+	state = drv->state + pport->line;
+	if (!state)
+		goto out;
+
+	port = &state->port;
+	mutex_lock(&port->mutex);
+
+	uport = state->uart_port;
+	if (!uport) {
+		mutex_unlock(&port->mutex);
+		goto out;
+	}
+
+	if (uport->irq)
+		enable_irq(uport->irq);
+
+	uport->flags &= ~UPF_AVM_POLLING;
+
+	pm_runtime_put(uport->dev);
+	mutex_unlock(&port->mutex);
+out:
+	put_tty_driver(ttydrv);
+	kfree(pport);
+}
+EXPORT_SYMBOL(avm_tty_poll_release);
+
+int avm_tty_poll_get_char(struct polling_tty_port *pport)
+{
+	return pport->driver->ops->poll_get_char(pport->driver, pport->line);
+}
+EXPORT_SYMBOL(avm_tty_poll_get_char);
+
+void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c)
+{
+	pport->driver->ops->poll_put_char(pport->driver, pport->line, c);
+}
+EXPORT_SYMBOL(avm_tty_poll_put_char);
+#endif /* CONFIG_AVM_TTY_POLLING */
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+static ssize_t uart_get_attr_enable_ctrl(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	int enable;
+
+	if (intel_ce2700_read_atom_uartctrl(&enable) != IOCNFG_OK)
+		pr_err("Unable to read AtomUartCtrl status\n");
+
+	return sprintf(buf, "%d\n", enable);
+}
+
+static ssize_t uart_set_attr_enable_ctrl(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int enable;
+
+	enable = (int)(buf[0] - '0');
+	if ((enable == 0) || (enable == 1))
+		intel_ce2700_config_atom_uartctrl(enable);
+	else
+		pr_info("uart_enable_ctrl: 0(disable) / 1(enable) UART\n");
+
+	return count;
+}
+#endif
 /**
  *	uart_register_driver - register a driver with the uart core layer
  *	@drv: low level driver structure
