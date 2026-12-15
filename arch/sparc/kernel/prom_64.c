@@ -19,8 +19,9 @@
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/mm.h>
-#include <linux/memblock.h>
-#include <linux/of.h>
+#include <linux/module.h>
+#include <linux/lmb.h>
+#include <linux/of_device.h>
 
 #include <asm/prom.h>
 #include <asm/oplib.h>
@@ -33,11 +34,11 @@
 
 void * __init prom_early_alloc(unsigned long size)
 {
-	unsigned long paddr = memblock_alloc(size, SMP_CACHE_BYTES);
+	unsigned long paddr = lmb_alloc(size, SMP_CACHE_BYTES);
 	void *ret;
 
 	if (!paddr) {
-		prom_printf("prom_early_alloc(%lu) failed\n", size);
+		prom_printf("prom_early_alloc(%lu) failed\n");
 		prom_halt();
 	}
 
@@ -80,7 +81,7 @@ static void __init sun4v_path_component(struct device_node *dp, char *tmp_buf)
 		return;
 
 	regs = rprop->value;
-	if (!of_node_is_root(dp->parent)) {
+	if (!is_root_node(dp->parent)) {
 		sprintf(tmp_buf, "%s@%x,%x",
 			dp->name,
 			(unsigned int) (regs->phys_addr >> 32UL),
@@ -120,7 +121,7 @@ static void __init sun4u_path_component(struct device_node *dp, char *tmp_buf)
 		return;
 
 	regs = prop->value;
-	if (!of_node_is_root(dp->parent)) {
+	if (!is_root_node(dp->parent)) {
 		sprintf(tmp_buf, "%s@%x,%x",
 			dp->name,
 			(unsigned int) (regs->phys_addr >> 32UL),
@@ -373,79 +374,75 @@ static const char *get_mid_prop(void)
 	return (tlb_type == spitfire ? "upa-portid" : "portid");
 }
 
-bool arch_find_n_match_cpu_physical_id(struct device_node *cpun,
-				       int cpu, unsigned int *thread)
+struct device_node *of_find_node_by_cpuid(int cpuid)
 {
+	struct device_node *dp;
 	const char *mid_prop = get_mid_prop();
-	int this_cpu_id;
 
-	/* On hypervisor based platforms we interrogate the 'reg'
-	 * property.  On everything else we look for a 'upa-portis',
-	 * 'portid', or 'cpuid' property.
-	 */
+	for_each_node_by_type(dp, "cpu") {
+		int id = of_getintprop_default(dp, mid_prop, -1);
+		const char *this_mid_prop = mid_prop;
 
-	if (tlb_type == hypervisor) {
-		struct property *prop = of_find_property(cpun, "reg", NULL);
-		u32 *regs;
-
-		if (!prop) {
-			pr_warn("CPU node missing reg property\n");
-			return false;
+		if (id < 0) {
+			this_mid_prop = "cpuid";
+			id = of_getintprop_default(dp, this_mid_prop, -1);
 		}
-		regs = prop->value;
-		this_cpu_id = regs[0] & 0x0fffffff;
-	} else {
-		this_cpu_id = of_getintprop_default(cpun, mid_prop, -1);
 
-		if (this_cpu_id < 0) {
-			mid_prop = "cpuid";
-			this_cpu_id = of_getintprop_default(cpun, mid_prop, -1);
+		if (id < 0) {
+			prom_printf("OF: Serious problem, cpu lacks "
+				    "%s property", this_mid_prop);
+			prom_halt();
 		}
-		if (this_cpu_id < 0) {
-			pr_warn("CPU node missing cpu ID property\n");
-			return false;
-		}
+		if (cpuid == id)
+			return dp;
 	}
-	if (this_cpu_id == cpu) {
-		if (thread) {
-			int proc_id = cpu_data(cpu).proc_id;
-
-			/* On sparc64, the cpu thread information is obtained
-			 * either from OBP or the machine description.  We've
-			 * actually probed this information already long before
-			 * this interface gets called so instead of interrogating
-			 * both the OF node and the MDESC again, just use what
-			 * we discovered already.
-			 */
-			if (proc_id < 0)
-				proc_id = 0;
-			*thread = proc_id;
-		}
-		return true;
-	}
-	return false;
+	return NULL;
 }
 
-static void *of_iterate_over_cpus(void *(*func)(struct device_node *, int, int), int arg)
+void __init of_fill_in_cpu_data(void)
 {
 	struct device_node *dp;
 	const char *mid_prop;
 
+	if (tlb_type == hypervisor)
+		return;
+
 	mid_prop = get_mid_prop();
+	ncpus_probed = 0;
 	for_each_node_by_type(dp, "cpu") {
 		int cpuid = of_getintprop_default(dp, mid_prop, -1);
 		const char *this_mid_prop = mid_prop;
-		void *ret;
+		struct device_node *portid_parent;
+		int portid = -1;
 
+		portid_parent = NULL;
 		if (cpuid < 0) {
 			this_mid_prop = "cpuid";
 			cpuid = of_getintprop_default(dp, this_mid_prop, -1);
+			if (cpuid >= 0) {
+				int limit = 2;
+
+				portid_parent = dp;
+				while (limit--) {
+					portid_parent = portid_parent->parent;
+					if (!portid_parent)
+						break;
+					portid = of_getintprop_default(portid_parent,
+								       "portid", -1);
+					if (portid >= 0)
+						break;
+				}
+			}
 		}
+
 		if (cpuid < 0) {
 			prom_printf("OF: Serious problem, cpu lacks "
 				    "%s property", this_mid_prop);
 			prom_halt();
 		}
+
+		ncpus_probed++;
+
 #ifdef CONFIG_SMP
 		if (cpuid >= NR_CPUS) {
 			printk(KERN_WARNING "Ignoring CPU %d which is "
@@ -453,141 +450,78 @@ static void *of_iterate_over_cpus(void *(*func)(struct device_node *, int, int),
 			       cpuid, NR_CPUS);
 			continue;
 		}
-#endif
-		ret = func(dp, cpuid, arg);
-		if (ret)
-			return ret;
-	}
-	return NULL;
-}
-
-static void *check_cpu_node(struct device_node *dp, int cpuid, int id)
-{
-	if (id == cpuid)
-		return dp;
-	return NULL;
-}
-
-struct device_node *of_find_node_by_cpuid(int cpuid)
-{
-	return of_iterate_over_cpus(check_cpu_node, cpuid);
-}
-
-static void *record_one_cpu(struct device_node *dp, int cpuid, int arg)
-{
-	ncpus_probed++;
-#ifdef CONFIG_SMP
-	set_cpu_present(cpuid, true);
-	set_cpu_possible(cpuid, true);
-#endif
-	return NULL;
-}
-
-void __init of_populate_present_mask(void)
-{
-	if (tlb_type == hypervisor)
-		return;
-
-	ncpus_probed = 0;
-	of_iterate_over_cpus(record_one_cpu, 0);
-}
-
-static void *fill_in_one_cpu(struct device_node *dp, int cpuid, int arg)
-{
-	struct device_node *portid_parent = NULL;
-	int portid = -1;
-
-	if (of_find_property(dp, "cpuid", NULL)) {
-		int limit = 2;
-
-		portid_parent = dp;
-		while (limit--) {
-			portid_parent = portid_parent->parent;
-			if (!portid_parent)
-				break;
-			portid = of_getintprop_default(portid_parent,
-						       "portid", -1);
-			if (portid >= 0)
-				break;
-		}
-	}
-
-#ifndef CONFIG_SMP
-	/* On uniprocessor we only want the values for the
-	 * real physical cpu the kernel booted onto, however
-	 * cpu_data() only has one entry at index 0.
-	 */
-	if (cpuid != real_hard_smp_processor_id())
-		return NULL;
-	cpuid = 0;
+#else
+		/* On uniprocessor we only want the values for the
+		 * real physical cpu the kernel booted onto, however
+		 * cpu_data() only has one entry at index 0.
+		 */
+		if (cpuid != real_hard_smp_processor_id())
+			continue;
+		cpuid = 0;
 #endif
 
-	cpu_data(cpuid).clock_tick =
-		of_getintprop_default(dp, "clock-frequency", 0);
+		cpu_data(cpuid).clock_tick =
+			of_getintprop_default(dp, "clock-frequency", 0);
 
-	if (portid_parent) {
-		cpu_data(cpuid).dcache_size =
-			of_getintprop_default(dp, "l1-dcache-size",
-					      16 * 1024);
-		cpu_data(cpuid).dcache_line_size =
-			of_getintprop_default(dp, "l1-dcache-line-size",
-					      32);
-		cpu_data(cpuid).icache_size =
-			of_getintprop_default(dp, "l1-icache-size",
-					      8 * 1024);
-		cpu_data(cpuid).icache_line_size =
-			of_getintprop_default(dp, "l1-icache-line-size",
-					      32);
-		cpu_data(cpuid).ecache_size =
-			of_getintprop_default(dp, "l2-cache-size", 0);
-		cpu_data(cpuid).ecache_line_size =
-			of_getintprop_default(dp, "l2-cache-line-size", 0);
-		if (!cpu_data(cpuid).ecache_size ||
-		    !cpu_data(cpuid).ecache_line_size) {
+		if (portid_parent) {
+			cpu_data(cpuid).dcache_size =
+				of_getintprop_default(dp, "l1-dcache-size",
+						      16 * 1024);
+			cpu_data(cpuid).dcache_line_size =
+				of_getintprop_default(dp, "l1-dcache-line-size",
+						      32);
+			cpu_data(cpuid).icache_size =
+				of_getintprop_default(dp, "l1-icache-size",
+						      8 * 1024);
+			cpu_data(cpuid).icache_line_size =
+				of_getintprop_default(dp, "l1-icache-line-size",
+						      32);
 			cpu_data(cpuid).ecache_size =
-				of_getintprop_default(portid_parent,
-						      "l2-cache-size",
+				of_getintprop_default(dp, "l2-cache-size", 0);
+			cpu_data(cpuid).ecache_line_size =
+				of_getintprop_default(dp, "l2-cache-line-size", 0);
+			if (!cpu_data(cpuid).ecache_size ||
+			    !cpu_data(cpuid).ecache_line_size) {
+				cpu_data(cpuid).ecache_size =
+					of_getintprop_default(portid_parent,
+							      "l2-cache-size",
+							      (4 * 1024 * 1024));
+				cpu_data(cpuid).ecache_line_size =
+					of_getintprop_default(portid_parent,
+							      "l2-cache-line-size", 64);
+			}
+
+			cpu_data(cpuid).core_id = portid + 1;
+			cpu_data(cpuid).proc_id = portid;
+#ifdef CONFIG_SMP
+			sparc64_multi_core = 1;
+#endif
+		} else {
+			cpu_data(cpuid).dcache_size =
+				of_getintprop_default(dp, "dcache-size", 16 * 1024);
+			cpu_data(cpuid).dcache_line_size =
+				of_getintprop_default(dp, "dcache-line-size", 32);
+
+			cpu_data(cpuid).icache_size =
+				of_getintprop_default(dp, "icache-size", 16 * 1024);
+			cpu_data(cpuid).icache_line_size =
+				of_getintprop_default(dp, "icache-line-size", 32);
+
+			cpu_data(cpuid).ecache_size =
+				of_getintprop_default(dp, "ecache-size",
 						      (4 * 1024 * 1024));
 			cpu_data(cpuid).ecache_line_size =
-				of_getintprop_default(portid_parent,
-						      "l2-cache-line-size", 64);
+				of_getintprop_default(dp, "ecache-line-size", 64);
+
+			cpu_data(cpuid).core_id = 0;
+			cpu_data(cpuid).proc_id = -1;
 		}
 
-		cpu_data(cpuid).core_id = portid + 1;
-		cpu_data(cpuid).proc_id = portid;
 #ifdef CONFIG_SMP
-		sparc64_multi_core = 1;
+		set_cpu_present(cpuid, true);
+		set_cpu_possible(cpuid, true);
 #endif
-	} else {
-		cpu_data(cpuid).dcache_size =
-			of_getintprop_default(dp, "dcache-size", 16 * 1024);
-		cpu_data(cpuid).dcache_line_size =
-			of_getintprop_default(dp, "dcache-line-size", 32);
-
-		cpu_data(cpuid).icache_size =
-			of_getintprop_default(dp, "icache-size", 16 * 1024);
-		cpu_data(cpuid).icache_line_size =
-			of_getintprop_default(dp, "icache-line-size", 32);
-
-		cpu_data(cpuid).ecache_size =
-			of_getintprop_default(dp, "ecache-size",
-					      (4 * 1024 * 1024));
-		cpu_data(cpuid).ecache_line_size =
-			of_getintprop_default(dp, "ecache-line-size", 64);
-
-		cpu_data(cpuid).core_id = 0;
-		cpu_data(cpuid).proc_id = -1;
 	}
-
-	return NULL;
-}
-
-void __init of_fill_in_cpu_data(void)
-{
-	if (tlb_type == hypervisor)
-		return;
-
-	of_iterate_over_cpus(fill_in_one_cpu, 0);
 
 	smp_fill_in_sib_core_maps();
 }

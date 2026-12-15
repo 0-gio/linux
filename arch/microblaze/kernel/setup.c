@@ -22,14 +22,12 @@
 #include <linux/io.h>
 #include <linux/bug.h>
 #include <linux/param.h>
-#include <linux/pci.h>
 #include <linux/cache.h>
-#include <linux/of_platform.h>
-#include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
 #include <asm/entry.h>
 #include <asm/cpuinfo.h>
 
+#include <asm/system.h>
 #include <asm/prom.h>
 #include <asm/pgtable.h>
 
@@ -40,36 +38,36 @@ DEFINE_PER_CPU(unsigned int, R11_SAVE);	/* Temp variable for entry */
 DEFINE_PER_CPU(unsigned int, CURRENT_SAVE);	/* Saved current pointer */
 
 unsigned int boot_cpuid;
-/*
- * Placed cmd_line to .data section because can be initialized from
- * ASM code. Default position is BSS section which is cleared
- * in machine_early_init().
- */
-char cmd_line[COMMAND_LINE_SIZE] __attribute__ ((section(".data")));
+char cmd_line[COMMAND_LINE_SIZE];
 
 void __init setup_arch(char **cmdline_p)
 {
+#ifdef CONFIG_CMDLINE_FORCE
+	strlcpy(cmd_line, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
+	strlcpy(boot_command_line, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
+#endif
 	*cmdline_p = cmd_line;
 
 	console_verbose();
 
 	unflatten_device_tree();
 
+	/* NOTE I think that this function is not necessary to call */
+	/* irq_early_init(); */
 	setup_cpuinfo();
 
-	microblaze_cache_init();
+	__invalidate_icache_all();
+	__enable_icache();
+
+	__invalidate_dcache_all();
+	__enable_dcache();
+
+	panic_timeout = 120;
 
 	setup_memory();
 
-#ifdef CONFIG_EARLY_PRINTK
-	/* remap early console to virtual address */
-	remap_early_printk();
-#endif
-
-	xilinx_pci_init();
-
 #if defined(CONFIG_SELFMOD_INTC) || defined(CONFIG_SELFMOD_TIMER)
-	pr_notice("Self modified code enable\n");
+	printk(KERN_NOTICE "Self modified code enable\n");
 #endif
 
 #ifdef CONFIG_VT
@@ -99,43 +97,23 @@ inline unsigned get_romfs_len(unsigned *addr)
 }
 #endif	/* CONFIG_MTD_UCLINUX_EBSS */
 
-unsigned long kernel_tlb;
-
 void __init machine_early_init(const char *cmdline, unsigned int ram,
-		unsigned int fdt, unsigned int msr, unsigned int tlb0,
-		unsigned int tlb1)
+		unsigned int fdt)
 {
-	unsigned long *src, *dst;
-	unsigned int offset = 0;
-
-	/* If CONFIG_MTD_UCLINUX is defined, assume ROMFS is at the
-	 * end of kernel. There are two position which we want to check.
-	 * The first is __init_end and the second __bss_start.
-	 */
-#ifdef CONFIG_MTD_UCLINUX
-	int romfs_size;
-	unsigned int romfs_base;
-	char *old_klimit = klimit;
-
-	romfs_base = (ram ? ram : (unsigned int)&__init_end);
-	romfs_size = PAGE_ALIGN(get_romfs_len((unsigned *)romfs_base));
-	if (!romfs_size) {
-		romfs_base = (unsigned int)&__bss_start;
-		romfs_size = PAGE_ALIGN(get_romfs_len((unsigned *)romfs_base));
-	}
-
-	/* Move ROMFS out of BSS before clearing it */
-	if (romfs_size > 0) {
-		memmove(&__bss_stop, (int *)romfs_base, romfs_size);
-		klimit += romfs_size;
-	}
-#endif
+	unsigned long *src, *dst = (unsigned long *)0x0;
 
 /* clearing bss section */
 	memset(__bss_start, 0, __bss_stop-__bss_start);
 	memset(_ssbss, 0, _esbss-_ssbss);
 
-	lockdep_init();
+	/*
+	 * Copy command line passed from bootloader, or use default
+	 * if none provided, or forced
+	 */
+#ifndef CONFIG_CMDLINE_BOOL
+	if (cmdline && cmdline[0] != '\0')
+		strlcpy(cmd_line, cmdline, COMMAND_LINE_SIZE);
+#endif
 
 /* initialize device tree for usage in early_printk */
 	early_init_devtree((void *)_fdt_start);
@@ -144,51 +122,34 @@ void __init machine_early_init(const char *cmdline, unsigned int ram,
 	setup_early_printk(NULL);
 #endif
 
-	/* setup kernel_tlb after BSS cleaning
-	 * Maybe worth to move to asm code */
-	kernel_tlb = tlb0 + tlb1;
-	/* printk("TLB1 0x%08x, TLB0 0x%08x, tlb 0x%x\n", tlb0,
-							tlb1, kernel_tlb); */
-
-	pr_info("Ramdisk addr 0x%08x, ", ram);
-	if (fdt)
-		pr_info("FDT at 0x%08x\n", fdt);
-	else
-		pr_info("Compiled-in FDT at 0x%08x\n",
-					(unsigned int)_fdt_start);
+	early_printk("Ramdisk addr 0x%08x, FDT 0x%08x\n", ram, fdt);
+	printk(KERN_NOTICE "Found FDT at 0x%08x\n", fdt);
 
 #ifdef CONFIG_MTD_UCLINUX
-	pr_info("Found romfs @ 0x%08x (0x%08x)\n",
-			romfs_base, romfs_size);
-	pr_info("#### klimit %p ####\n", old_klimit);
-	BUG_ON(romfs_size < 0); /* What else can we do? */
+	{
+		int size;
+		unsigned int romfs_base;
+		romfs_base = (ram ? ram : (unsigned int)&__init_end);
+		/* if CONFIG_MTD_UCLINUX_EBSS is defined, assume ROMFS is at the
+		 * end of kernel, which is ROMFS_LOCATION defined above. */
+		size = PAGE_ALIGN(get_romfs_len((unsigned *)romfs_base));
+		early_printk("Found romfs @ 0x%08x (0x%08x)\n",
+				romfs_base, size);
+		early_printk("#### klimit %p ####\n", klimit);
+		BUG_ON(size < 0); /* What else can we do? */
 
-	pr_info("Moved 0x%08x bytes from 0x%08x to 0x%08x\n",
-			romfs_size, romfs_base, (unsigned)&__bss_stop);
+		/* Use memmove to handle likely case of memory overlap */
+		early_printk("Moving 0x%08x bytes from 0x%08x to 0x%08x\n",
+			size, romfs_base, (unsigned)&_ebss);
+		memmove(&_ebss, (int *)romfs_base, size);
 
-	pr_info("New klimit: 0x%08x\n", (unsigned)klimit);
-#endif
-
-#if CONFIG_XILINX_MICROBLAZE0_USE_MSR_INSTR
-	if (msr) {
-		pr_info("!!!Your kernel has setup MSR instruction but ");
-		pr_cont("CPU don't have it %x\n", msr);
+		/* update klimit */
+		klimit += PAGE_ALIGN(size);
+		early_printk("New klimit: 0x%08x\n", (unsigned)klimit);
 	}
-#else
-	if (!msr) {
-		pr_info("!!!Your kernel not setup MSR instruction but ");
-		pr_cont"CPU have it %x\n", msr);
-	}
 #endif
 
-	/* Do not copy reset vectors. offset = 0x2 means skip the first
-	 * two instructions. dst is pointer to MB vectors which are placed
-	 * in block ram. If you want to copy reset vector setup offset to 0x0 */
-#if !CONFIG_MANUAL_RESET_VECTOR
-	offset = 0x2;
-#endif
-	dst = (unsigned long *) (offset * sizeof(u32));
-	for (src = __ivt_start + offset; src < __ivt_end; src++, dst++)
+	for (src = __ivt_start; src < __ivt_end; src++, dst++)
 		*dst = *src;
 
 	/* Initialize global data */
@@ -206,49 +167,33 @@ static int microblaze_debugfs_init(void)
 	return of_debugfs_root == NULL;
 }
 arch_initcall(microblaze_debugfs_init);
-
-# ifdef CONFIG_MMU
-static int __init debugfs_tlb(void)
-{
-	struct dentry *d;
-
-	if (!of_debugfs_root)
-		return -ENODEV;
-
-	d = debugfs_create_u32("tlb_skip", S_IRUGO, of_debugfs_root, &tlb_skip);
-	if (!d)
-		return -ENOMEM;
-
-	return 0;
-}
-device_initcall(debugfs_tlb);
-# endif
 #endif
 
-static int dflt_bus_notify(struct notifier_block *nb,
-				unsigned long action, void *data)
+void machine_restart(char *cmd)
 {
-	struct device *dev = data;
-
-	/* We are only intereted in device addition */
-	if (action != BUS_NOTIFY_ADD_DEVICE)
-		return 0;
-
-	set_dma_ops(dev, &dma_direct_ops);
-
-	return NOTIFY_DONE;
+	printk(KERN_NOTICE "Machine restart...\n");
+	dump_stack();
+	while (1)
+		;
 }
 
-static struct notifier_block dflt_plat_bus_notifier = {
-	.notifier_call = dflt_bus_notify,
-	.priority = INT_MAX,
-};
-
-static int __init setup_bus_notifier(void)
+void machine_shutdown(void)
 {
-	bus_register_notifier(&platform_bus_type, &dflt_plat_bus_notifier);
-
-	return 0;
+	printk(KERN_NOTICE "Machine shutdown...\n");
+	while (1)
+		;
 }
 
-arch_initcall(setup_bus_notifier);
+void machine_halt(void)
+{
+	printk(KERN_NOTICE "Machine halt...\n");
+	while (1)
+		;
+}
+
+void machine_power_off(void)
+{
+	printk(KERN_NOTICE "Machine power off...\n");
+	while (1)
+		;
+}

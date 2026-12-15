@@ -22,9 +22,6 @@
 #include <linux/crc32.h>
 #include <linux/buffer_head.h>
 #include <linux/bitops.h>
-#include <linux/debugfs.h>
-#include <linux/module.h>
-#include <linux/fs.h>
 #include <asm/byteorder.h>
 
 #include <cluster/masklog.h>
@@ -47,7 +44,7 @@
  * Calculate the bit offset in the hamming code buffer based on the bit's
  * offset in the data buffer.  Since the hamming code reserves all
  * power-of-two bits for parity, the data bit number and the code bit
- * number are offset by all the parity bits beforehand.
+ * number are offest by all the parity bits beforehand.
  *
  * Recall that bit numbers in hamming code are 1-based.  This function
  * takes the 0-based data bit from the caller.
@@ -225,155 +222,6 @@ void ocfs2_hamming_fix_block(void *data, unsigned int blocksize,
 	ocfs2_hamming_fix(data, blocksize * 8, 0, fix);
 }
 
-
-/*
- * Debugfs handling.
- */
-
-#ifdef CONFIG_DEBUG_FS
-
-static int blockcheck_u64_get(void *data, u64 *val)
-{
-	*val = *(u64 *)data;
-	return 0;
-}
-DEFINE_SIMPLE_ATTRIBUTE(blockcheck_fops, blockcheck_u64_get, NULL, "%llu\n");
-
-static struct dentry *blockcheck_debugfs_create(const char *name,
-						struct dentry *parent,
-						u64 *value)
-{
-	return debugfs_create_file(name, S_IFREG | S_IRUSR, parent, value,
-				   &blockcheck_fops);
-}
-
-static void ocfs2_blockcheck_debug_remove(struct ocfs2_blockcheck_stats *stats)
-{
-	if (stats) {
-		debugfs_remove(stats->b_debug_check);
-		stats->b_debug_check = NULL;
-		debugfs_remove(stats->b_debug_failure);
-		stats->b_debug_failure = NULL;
-		debugfs_remove(stats->b_debug_recover);
-		stats->b_debug_recover = NULL;
-		debugfs_remove(stats->b_debug_dir);
-		stats->b_debug_dir = NULL;
-	}
-}
-
-static int ocfs2_blockcheck_debug_install(struct ocfs2_blockcheck_stats *stats,
-					  struct dentry *parent)
-{
-	int rc = -EINVAL;
-
-	if (!stats)
-		goto out;
-
-	stats->b_debug_dir = debugfs_create_dir("blockcheck", parent);
-	if (!stats->b_debug_dir)
-		goto out;
-
-	stats->b_debug_check =
-		blockcheck_debugfs_create("blocks_checked",
-					  stats->b_debug_dir,
-					  &stats->b_check_count);
-
-	stats->b_debug_failure =
-		blockcheck_debugfs_create("checksums_failed",
-					  stats->b_debug_dir,
-					  &stats->b_failure_count);
-
-	stats->b_debug_recover =
-		blockcheck_debugfs_create("ecc_recoveries",
-					  stats->b_debug_dir,
-					  &stats->b_recover_count);
-	if (stats->b_debug_check && stats->b_debug_failure &&
-	    stats->b_debug_recover)
-		rc = 0;
-
-out:
-	if (rc)
-		ocfs2_blockcheck_debug_remove(stats);
-	return rc;
-}
-#else
-static inline int ocfs2_blockcheck_debug_install(struct ocfs2_blockcheck_stats *stats,
-						 struct dentry *parent)
-{
-	return 0;
-}
-
-static inline void ocfs2_blockcheck_debug_remove(struct ocfs2_blockcheck_stats *stats)
-{
-}
-#endif  /* CONFIG_DEBUG_FS */
-
-/* Always-called wrappers for starting and stopping the debugfs files */
-int ocfs2_blockcheck_stats_debugfs_install(struct ocfs2_blockcheck_stats *stats,
-					   struct dentry *parent)
-{
-	return ocfs2_blockcheck_debug_install(stats, parent);
-}
-
-void ocfs2_blockcheck_stats_debugfs_remove(struct ocfs2_blockcheck_stats *stats)
-{
-	ocfs2_blockcheck_debug_remove(stats);
-}
-
-static void ocfs2_blockcheck_inc_check(struct ocfs2_blockcheck_stats *stats)
-{
-	u64 new_count;
-
-	if (!stats)
-		return;
-
-	spin_lock(&stats->b_lock);
-	stats->b_check_count++;
-	new_count = stats->b_check_count;
-	spin_unlock(&stats->b_lock);
-
-	if (!new_count)
-		mlog(ML_NOTICE, "Block check count has wrapped\n");
-}
-
-static void ocfs2_blockcheck_inc_failure(struct ocfs2_blockcheck_stats *stats)
-{
-	u64 new_count;
-
-	if (!stats)
-		return;
-
-	spin_lock(&stats->b_lock);
-	stats->b_failure_count++;
-	new_count = stats->b_failure_count;
-	spin_unlock(&stats->b_lock);
-
-	if (!new_count)
-		mlog(ML_NOTICE, "Checksum failure count has wrapped\n");
-}
-
-static void ocfs2_blockcheck_inc_recover(struct ocfs2_blockcheck_stats *stats)
-{
-	u64 new_count;
-
-	if (!stats)
-		return;
-
-	spin_lock(&stats->b_lock);
-	stats->b_recover_count++;
-	new_count = stats->b_recover_count;
-	spin_unlock(&stats->b_lock);
-
-	if (!new_count)
-		mlog(ML_NOTICE, "ECC recovery count has wrapped\n");
-}
-
-
-
-/*
- * These are the low-level APIs for using the ocfs2_block_check structure.
- */
-
 /*
  * This function generates check information for a block.
  * data is the block to be checked.  bc is a pointer to the
@@ -403,7 +251,7 @@ void ocfs2_block_check_compute(void *data, size_t blocksize,
 	 * No ecc'd ocfs2 structure is larger than 4K, so ecc will be no
 	 * larger than 16 bits.
 	 */
-	BUG_ON(ecc > USHRT_MAX);
+	BUG_ON(ecc > USHORT_MAX);
 
 	bc->bc_crc32e = cpu_to_le32(crc);
 	bc->bc_ecc = cpu_to_le16((u16)ecc);
@@ -418,50 +266,43 @@ void ocfs2_block_check_compute(void *data, size_t blocksize,
  * Again, the data passed in should be the on-disk endian.
  */
 int ocfs2_block_check_validate(void *data, size_t blocksize,
-			       struct ocfs2_block_check *bc,
-			       struct ocfs2_blockcheck_stats *stats)
+			       struct ocfs2_block_check *bc)
 {
 	int rc = 0;
-	u32 bc_crc32e;
-	u16 bc_ecc;
+	struct ocfs2_block_check check;
 	u32 crc, ecc;
 
-	ocfs2_blockcheck_inc_check(stats);
-
-	bc_crc32e = le32_to_cpu(bc->bc_crc32e);
-	bc_ecc = le16_to_cpu(bc->bc_ecc);
+	check.bc_crc32e = le32_to_cpu(bc->bc_crc32e);
+	check.bc_ecc = le16_to_cpu(bc->bc_ecc);
 
 	memset(bc, 0, sizeof(struct ocfs2_block_check));
 
 	/* Fast path - if the crc32 validates, we're good to go */
 	crc = crc32_le(~0, data, blocksize);
-	if (crc == bc_crc32e)
+	if (crc == check.bc_crc32e)
 		goto out;
 
-	ocfs2_blockcheck_inc_failure(stats);
 	mlog(ML_ERROR,
-	     "CRC32 failed: stored: 0x%x, computed 0x%x. Applying ECC.\n",
-	     (unsigned int)bc_crc32e, (unsigned int)crc);
+	     "CRC32 failed: stored: %u, computed %u.  Applying ECC.\n",
+	     (unsigned int)check.bc_crc32e, (unsigned int)crc);
 
 	/* Ok, try ECC fixups */
 	ecc = ocfs2_hamming_encode_block(data, blocksize);
-	ocfs2_hamming_fix_block(data, blocksize, ecc ^ bc_ecc);
+	ocfs2_hamming_fix_block(data, blocksize, ecc ^ check.bc_ecc);
 
 	/* And check the crc32 again */
 	crc = crc32_le(~0, data, blocksize);
-	if (crc == bc_crc32e) {
-		ocfs2_blockcheck_inc_recover(stats);
+	if (crc == check.bc_crc32e)
 		goto out;
-	}
 
-	mlog(ML_ERROR, "Fixed CRC32 failed: stored: 0x%x, computed 0x%x\n",
-	     (unsigned int)bc_crc32e, (unsigned int)crc);
+	mlog(ML_ERROR, "Fixed CRC32 failed: stored: %u, computed %u\n",
+	     (unsigned int)check.bc_crc32e, (unsigned int)crc);
 
 	rc = -EIO;
 
 out:
-	bc->bc_crc32e = cpu_to_le32(bc_crc32e);
-	bc->bc_ecc = cpu_to_le16(bc_ecc);
+	bc->bc_crc32e = cpu_to_le32(check.bc_crc32e);
+	bc->bc_ecc = cpu_to_le16(check.bc_ecc);
 
 	return rc;
 }
@@ -509,7 +350,7 @@ void ocfs2_block_check_compute_bhs(struct buffer_head **bhs, int nr,
 	 * No ecc'd ocfs2 structure is larger than 4K, so ecc will be no
 	 * larger than 16 bits.
 	 */
-	BUG_ON(ecc > USHRT_MAX);
+	BUG_ON(ecc > USHORT_MAX);
 
 	bc->bc_crc32e = cpu_to_le32(crc);
 	bc->bc_ecc = cpu_to_le16((u16)ecc);
@@ -525,12 +366,10 @@ void ocfs2_block_check_compute_bhs(struct buffer_head **bhs, int nr,
  * Again, the data passed in should be the on-disk endian.
  */
 int ocfs2_block_check_validate_bhs(struct buffer_head **bhs, int nr,
-				   struct ocfs2_block_check *bc,
-				   struct ocfs2_blockcheck_stats *stats)
+				   struct ocfs2_block_check *bc)
 {
 	int i, rc = 0;
-	u32 bc_crc32e;
-	u16 bc_ecc;
+	struct ocfs2_block_check check;
 	u32 crc, ecc, fix;
 
 	BUG_ON(nr < 0);
@@ -538,23 +377,20 @@ int ocfs2_block_check_validate_bhs(struct buffer_head **bhs, int nr,
 	if (!nr)
 		return 0;
 
-	ocfs2_blockcheck_inc_check(stats);
-
-	bc_crc32e = le32_to_cpu(bc->bc_crc32e);
-	bc_ecc = le16_to_cpu(bc->bc_ecc);
+	check.bc_crc32e = le32_to_cpu(bc->bc_crc32e);
+	check.bc_ecc = le16_to_cpu(bc->bc_ecc);
 
 	memset(bc, 0, sizeof(struct ocfs2_block_check));
 
 	/* Fast path - if the crc32 validates, we're good to go */
 	for (i = 0, crc = ~0; i < nr; i++)
 		crc = crc32_le(crc, bhs[i]->b_data, bhs[i]->b_size);
-	if (crc == bc_crc32e)
+	if (crc == check.bc_crc32e)
 		goto out;
 
-	ocfs2_blockcheck_inc_failure(stats);
 	mlog(ML_ERROR,
 	     "CRC32 failed: stored: %u, computed %u.  Applying ECC.\n",
-	     (unsigned int)bc_crc32e, (unsigned int)crc);
+	     (unsigned int)check.bc_crc32e, (unsigned int)crc);
 
 	/* Ok, try ECC fixups */
 	for (i = 0, ecc = 0; i < nr; i++) {
@@ -567,7 +403,7 @@ int ocfs2_block_check_validate_bhs(struct buffer_head **bhs, int nr,
 						bhs[i]->b_size * 8,
 						bhs[i]->b_size * 8 * i);
 	}
-	fix = ecc ^ bc_ecc;
+	fix = ecc ^ check.bc_ecc;
 	for (i = 0; i < nr; i++) {
 		/*
 		 * Try the fix against each buffer.  It will only affect
@@ -580,19 +416,17 @@ int ocfs2_block_check_validate_bhs(struct buffer_head **bhs, int nr,
 	/* And check the crc32 again */
 	for (i = 0, crc = ~0; i < nr; i++)
 		crc = crc32_le(crc, bhs[i]->b_data, bhs[i]->b_size);
-	if (crc == bc_crc32e) {
-		ocfs2_blockcheck_inc_recover(stats);
+	if (crc == check.bc_crc32e)
 		goto out;
-	}
 
 	mlog(ML_ERROR, "Fixed CRC32 failed: stored: %u, computed %u\n",
-	     (unsigned int)bc_crc32e, (unsigned int)crc);
+	     (unsigned int)check.bc_crc32e, (unsigned int)crc);
 
 	rc = -EIO;
 
 out:
-	bc->bc_crc32e = cpu_to_le32(bc_crc32e);
-	bc->bc_ecc = cpu_to_le16(bc_ecc);
+	bc->bc_crc32e = cpu_to_le32(check.bc_crc32e);
+	bc->bc_ecc = cpu_to_le16(check.bc_ecc);
 
 	return rc;
 }
@@ -614,11 +448,9 @@ int ocfs2_validate_meta_ecc(struct super_block *sb, void *data,
 			    struct ocfs2_block_check *bc)
 {
 	int rc = 0;
-	struct ocfs2_super *osb = OCFS2_SB(sb);
 
-	if (ocfs2_meta_ecc(osb))
-		rc = ocfs2_block_check_validate(data, sb->s_blocksize, bc,
-						&osb->osb_ecc_stats);
+	if (ocfs2_meta_ecc(OCFS2_SB(sb)))
+		rc = ocfs2_block_check_validate(data, sb->s_blocksize, bc);
 
 	return rc;
 }
@@ -636,11 +468,9 @@ int ocfs2_validate_meta_ecc_bhs(struct super_block *sb,
 				struct ocfs2_block_check *bc)
 {
 	int rc = 0;
-	struct ocfs2_super *osb = OCFS2_SB(sb);
 
-	if (ocfs2_meta_ecc(osb))
-		rc = ocfs2_block_check_validate_bhs(bhs, nr, bc,
-						    &osb->osb_ecc_stats);
+	if (ocfs2_meta_ecc(OCFS2_SB(sb)))
+		rc = ocfs2_block_check_validate_bhs(bhs, nr, bc);
 
 	return rc;
 }

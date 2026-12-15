@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2013, Intel Corp.
+ * Copyright (C) 2000 - 2008, Intel Corp.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -47,8 +47,6 @@
 #include "acnamesp.h"
 #include "actables.h"
 #include "acdispat.h"
-#include "acevents.h"
-#include "amlcode.h"
 
 #define _COMPONENT          ACPI_EXECUTER
 ACPI_MODULE_NAME("exconfig")
@@ -59,15 +57,11 @@ acpi_ex_add_table(u32 table_index,
 		  struct acpi_namespace_node *parent_node,
 		  union acpi_operand_object **ddb_handle);
 
-static acpi_status
-acpi_ex_region_read(union acpi_operand_object *obj_desc,
-		    u32 length, u8 *buffer);
-
 /*******************************************************************************
  *
  * FUNCTION:    acpi_ex_add_table
  *
- * PARAMETERS:  table               - Pointer to raw table
+ * PARAMETERS:  Table               - Pointer to raw table
  *              parent_node         - Where to load the table (scope)
  *              ddb_handle          - Where to return the table handle.
  *
@@ -83,9 +77,8 @@ acpi_ex_add_table(u32 table_index,
 		  struct acpi_namespace_node *parent_node,
 		  union acpi_operand_object **ddb_handle)
 {
-	union acpi_operand_object *obj_desc;
 	acpi_status status;
-	acpi_owner_id owner_id;
+	union acpi_operand_object *obj_desc;
 
 	ACPI_FUNCTION_TRACE(ex_add_table);
 
@@ -98,7 +91,6 @@ acpi_ex_add_table(u32 table_index,
 
 	/* Init the table handle */
 
-	obj_desc->common.flags |= AOPOBJ_DATA_VALID;
 	obj_desc->reference.class = ACPI_REFCLASS_TABLE;
 	*ddb_handle = obj_desc;
 
@@ -112,26 +104,9 @@ acpi_ex_add_table(u32 table_index,
 	if (ACPI_FAILURE(status)) {
 		acpi_ut_remove_reference(obj_desc);
 		*ddb_handle = NULL;
-		return_ACPI_STATUS(status);
 	}
 
-	/* Execute any module-level code that was found in the table */
-
-	acpi_ex_exit_interpreter();
-	acpi_ns_exec_module_code_list();
-	acpi_ex_enter_interpreter();
-
-	/*
-	 * Update GPEs for any new _Lxx/_Exx methods. Ignore errors. The host is
-	 * responsible for discovering any new wake GPEs by running _PRW methods
-	 * that may have been loaded by this table.
-	 */
-	status = acpi_tb_get_owner_id(table_index, &owner_id);
-	if (ACPI_SUCCESS(status)) {
-		acpi_ev_update_gpes(owner_id);
-	}
-
-	return_ACPI_STATUS(AE_OK);
+	return_ACPI_STATUS(status);
 }
 
 /*******************************************************************************
@@ -162,12 +137,12 @@ acpi_ex_load_table_op(struct acpi_walk_state *walk_state,
 
 	ACPI_FUNCTION_TRACE(ex_load_table_op);
 
-	/* Validate lengths for the Signature, oem_id, and oem_table_id strings */
+	/* Validate lengths for the signature_string, OEMIDString, OEMtable_iD */
 
 	if ((operand[0]->string.length > ACPI_NAME_SIZE) ||
 	    (operand[1]->string.length > ACPI_OEM_ID_SIZE) ||
 	    (operand[2]->string.length > ACPI_OEM_TABLE_ID_SIZE)) {
-		return_ACPI_STATUS(AE_AML_STRING_LIMIT);
+		return_ACPI_STATUS(AE_BAD_PARAMETER);
 	}
 
 	/* Find the ACPI table in the RSDT/XSDT */
@@ -182,12 +157,14 @@ acpi_ex_load_table_op(struct acpi_walk_state *walk_state,
 
 		/* Table not found, return an Integer=0 and AE_OK */
 
-		ddb_handle = acpi_ut_create_integer_object((u64) 0);
+		ddb_handle = acpi_ut_create_internal_object(ACPI_TYPE_INTEGER);
 		if (!ddb_handle) {
 			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
 
+		ddb_handle->integer.value = 0;
 		*return_desc = ddb_handle;
+
 		return_ACPI_STATUS(AE_OK);
 	}
 
@@ -214,8 +191,8 @@ acpi_ex_load_table_op(struct acpi_walk_state *walk_state,
 	/* parameter_path (optional parameter) */
 
 	if (operand[4]->string.length > 0) {
-		if ((operand[4]->string.pointer[0] != AML_ROOT_PREFIX) &&
-		    (operand[4]->string.pointer[0] != AML_PARENT_PREFIX)) {
+		if ((operand[4]->string.pointer[0] != '\\') &&
+		    (operand[4]->string.pointer[0] != '^')) {
 			/*
 			 * Path is not absolute, so it will be relative to the node
 			 * referenced by the root_path_string (or the NS root if omitted)
@@ -252,16 +229,16 @@ acpi_ex_load_table_op(struct acpi_walk_state *walk_state,
 				       walk_state);
 		if (ACPI_FAILURE(status)) {
 			(void)acpi_ex_unload_table(ddb_handle);
-
-			acpi_ut_remove_reference(ddb_handle);
 			return_ACPI_STATUS(status);
 		}
 	}
 
 	status = acpi_get_table_by_index(table_index, &table);
 	if (ACPI_SUCCESS(status)) {
-		ACPI_INFO((AE_INFO, "Dynamic OEM Table Load:"));
-		acpi_tb_print_table_header(0, table);
+		ACPI_INFO((AE_INFO,
+			   "Dynamic OEM Table Load - [%.4s] OemId [%.6s] OemTableId [%.8s]",
+			   table->signature, table->oem_id,
+			   table->oem_table_id));
 	}
 
 	/* Invoke table handler if present */
@@ -277,52 +254,11 @@ acpi_ex_load_table_op(struct acpi_walk_state *walk_state,
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_region_read
- *
- * PARAMETERS:  obj_desc        - Region descriptor
- *              length          - Number of bytes to read
- *              buffer          - Pointer to where to put the data
- *
- * RETURN:      Status
- *
- * DESCRIPTION: Read data from an operation region. The read starts from the
- *              beginning of the region.
- *
- ******************************************************************************/
-
-static acpi_status
-acpi_ex_region_read(union acpi_operand_object *obj_desc, u32 length, u8 *buffer)
-{
-	acpi_status status;
-	u64 value;
-	u32 region_offset = 0;
-	u32 i;
-
-	/* Bytewise reads */
-
-	for (i = 0; i < length; i++) {
-		status =
-		    acpi_ev_address_space_dispatch(obj_desc, NULL, ACPI_READ,
-						   region_offset, 8, &value);
-		if (ACPI_FAILURE(status)) {
-			return (status);
-		}
-
-		*buffer = (u8)value;
-		buffer++;
-		region_offset++;
-	}
-
-	return (AE_OK);
-}
-
-/*******************************************************************************
- *
  * FUNCTION:    acpi_ex_load_op
  *
  * PARAMETERS:  obj_desc        - Region or Buffer/Field where the table will be
  *                                obtained
- *              target          - Where a handle to the table will be stored
+ *              Target          - Where a handle to the table will be stored
  *              walk_state      - Current state
  *
  * RETURN:      Status
@@ -378,23 +314,18 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 			}
 		}
 
-		/* Get the table header first so we can get the table length */
-
-		table = ACPI_ALLOCATE(sizeof(struct acpi_table_header));
+		/*
+		 * Map the table header and get the actual table length. The region
+		 * length is not guaranteed to be the same as the table length.
+		 */
+		table = acpi_os_map_memory(obj_desc->region.address,
+					   sizeof(struct acpi_table_header));
 		if (!table) {
 			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
 
-		status =
-		    acpi_ex_region_read(obj_desc,
-					sizeof(struct acpi_table_header),
-					ACPI_CAST_PTR(u8, table));
 		length = table->length;
-		ACPI_FREE(table);
-
-		if (ACPI_FAILURE(status)) {
-			return_ACPI_STATUS(status);
-		}
+		acpi_os_unmap_memory(table, sizeof(struct acpi_table_header));
 
 		/* Must have at least an ACPI table header */
 
@@ -403,19 +334,10 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 		}
 
 		/*
-		 * The original implementation simply mapped the table, with no copy.
-		 * However, the memory region is not guaranteed to remain stable and
-		 * we must copy the table to a local buffer. For example, the memory
-		 * region is corrupted after suspend on some machines. Dynamically
-		 * loaded tables are usually small, so this overhead is minimal.
-		 *
-		 * The latest implementation (5/2009) does not use a mapping at all.
-		 * We use the low-level operation region interface to read the table
-		 * instead of the obvious optimization of using a direct mapping.
-		 * This maintains a consistent use of operation regions across the
-		 * entire subsystem. This is important if additional processing must
-		 * be performed in the (possibly user-installed) operation region
-		 * handler. For example, acpi_exec and ASLTS depend on this.
+		 * The memory region is not guaranteed to remain stable and we must
+		 * copy the table to a local buffer. For example, the memory region
+		 * is corrupted after suspend on some machines. Dynamically loaded
+		 * tables are usually small, so this overhead is minimal.
 		 */
 
 		/* Allocate a buffer for the table */
@@ -425,15 +347,16 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
 
-		/* Read the entire table */
+		/* Map the entire table and copy it */
 
-		status = acpi_ex_region_read(obj_desc, length,
-					     ACPI_CAST_PTR(u8,
-							   table_desc.pointer));
-		if (ACPI_FAILURE(status)) {
+		table = acpi_os_map_memory(obj_desc->region.address, length);
+		if (!table) {
 			ACPI_FREE(table_desc.pointer);
-			return_ACPI_STATUS(status);
+			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
+
+		ACPI_MEMCPY(table_desc.pointer, table, length);
+		acpi_os_unmap_memory(table, length);
 
 		table_desc.address = obj_desc->region.address;
 		break;
@@ -500,11 +423,7 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 
 	status = acpi_tb_add_table(&table_desc, &table_index);
 	if (ACPI_FAILURE(status)) {
-
-		/* Delete allocated table buffer */
-
-		acpi_tb_delete_table(&table_desc);
-		return_ACPI_STATUS(status);
+		goto cleanup;
 	}
 
 	/*
@@ -535,13 +454,6 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 		return_ACPI_STATUS(status);
 	}
 
-	ACPI_INFO((AE_INFO, "Dynamic OEM Table Load:"));
-	acpi_tb_print_table_header(0, table_desc.pointer);
-
-	/* Remove the reference by added by acpi_ex_store above */
-
-	acpi_ut_remove_reference(ddb_handle);
-
 	/* Invoke table handler if present */
 
 	if (acpi_gbl_table_handler) {
@@ -550,6 +462,13 @@ acpi_ex_load_op(union acpi_operand_object *obj_desc,
 					     acpi_gbl_table_handler_context);
 	}
 
+      cleanup:
+	if (ACPI_FAILURE(status)) {
+
+		/* Delete allocated table buffer */
+
+		acpi_tb_delete_table(&table_desc);
+	}
 	return_ACPI_STATUS(status);
 }
 
@@ -576,30 +495,19 @@ acpi_status acpi_ex_unload_table(union acpi_operand_object *ddb_handle)
 
 	/*
 	 * Validate the handle
-	 * Although the handle is partially validated in acpi_ex_reconfiguration()
+	 * Although the handle is partially validated in acpi_ex_reconfiguration(),
 	 * when it calls acpi_ex_resolve_operands(), the handle is more completely
 	 * validated here.
-	 *
-	 * Handle must be a valid operand object of type reference. Also, the
-	 * ddb_handle must still be marked valid (table has not been previously
-	 * unloaded)
 	 */
 	if ((!ddb_handle) ||
 	    (ACPI_GET_DESCRIPTOR_TYPE(ddb_handle) != ACPI_DESC_TYPE_OPERAND) ||
-	    (ddb_handle->common.type != ACPI_TYPE_LOCAL_REFERENCE) ||
-	    (!(ddb_handle->common.flags & AOPOBJ_DATA_VALID))) {
+	    (ddb_handle->common.type != ACPI_TYPE_LOCAL_REFERENCE)) {
 		return_ACPI_STATUS(AE_BAD_PARAMETER);
 	}
 
 	/* Get the table index from the ddb_handle */
 
 	table_index = table_desc->reference.value;
-
-	/* Ensure the table is still loaded */
-
-	if (!acpi_tb_is_table_loaded(table_index)) {
-		return_ACPI_STATUS(AE_NOT_EXIST);
-	}
 
 	/* Invoke table handler if present */
 
@@ -622,10 +530,8 @@ acpi_status acpi_ex_unload_table(union acpi_operand_object *ddb_handle)
 	(void)acpi_tb_release_owner_id(table_index);
 	acpi_tb_set_table_loaded_flag(table_index, FALSE);
 
-	/*
-	 * Invalidate the handle. We do this because the handle may be stored
-	 * in a named object and may not be actually deleted until much later.
-	 */
-	ddb_handle->common.flags &= ~AOPOBJ_DATA_VALID;
+	/* Table unloaded, remove a reference to the ddb_handle object */
+
+	acpi_ut_remove_reference(ddb_handle);
 	return_ACPI_STATUS(AE_OK);
 }

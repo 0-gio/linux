@@ -5,6 +5,7 @@
 menuconfig TCG_TPM
 	tristate "TPM Hardware Support"
 	depends on HAS_IOMEM
+	depends on EXPERIMENTAL
 	select SECURITYFS
 	---help---
 	  If you have a TPM security chip in your system, which
@@ -16,37 +17,22 @@ menuconfig TCG_TPM
 	  obtained at: <http://sourceforge.net/projects/trousers>.  To 
 	  compile this driver as a module, choose M here; the module 
 	  will be called tpm. If unsure, say N.
-	  Notes:
-	  1) For more TPM drivers enable CONFIG_PNP, CONFIG_ACPI
+	  Note: For more TPM drivers enable CONFIG_PNP, CONFIG_ACPI
 	  and CONFIG_PNPACPI.
-	  2) Without ACPI enabled, the BIOS event log won't be accessible,
-	  which is required to validate the PCR 0-7 values.
 
 if TCG_TPM
 
 config TCG_TIS
 	tristate "TPM Interface Specification 1.2 Interface"
-	depends on X86
+	depends on PNP
 	---help---
 	  If you have a TPM security chip that is compliant with the
 	  TCG TIS 1.2 TPM specification say Yes and it will be accessible
 	  from within Linux.  To compile this driver as a module, choose
 	  M here; the module will be called tpm_tis.
 
-config TCG_TIS_I2C_INFINEON
-	tristate "TPM Interface Specification 1.2 Interface (I2C - Infineon)"
-	depends on I2C
-	---help---
-	  If you have a TPM security chip that is compliant with the
-	  TCG TIS 1.2 TPM specification and Infineon's I2C Protocol Stack
-	  Specification 0.20 say Yes and it will be accessible from within
-	  Linux.
-	  To compile this driver as a module, choose M here; the module
-	  will be called tpm_tis_i2c_infineon.
-
 config TCG_NSC
 	tristate "National Semiconductor TPM Interface"
-	depends on X86
 	---help---
 	  If you have a TPM security chip from National Semiconductor 
 	  say Yes and it will be accessible from within Linux.  To 
@@ -55,7 +41,6 @@ config TCG_NSC
 
 config TCG_ATMEL
 	tristate "Atmel TPM Interface"
-	depends on PPC64 || HAS_IOPORT
 	---help---
 	  If you have a TPM security chip from Atmel say Yes and it 
 	  will be accessible from within Linux.  To compile this driver 
@@ -71,24 +56,6 @@ config TCG_INFINEON
 	  To compile this driver as a module, choose M here; the module
 	  will be called tpm_infineon.
 	  Further information on this driver and the supported hardware
-	  can be found at http://www.trust.rub.de/projects/linux-device-driver-infineon-tpm/ 
-
-config TCG_IBMVTPM
-	tristate "IBM VTPM Interface"
-	depends on PPC_PSERIES
-	---help---
-	  If you have IBM virtual TPM (VTPM) support say Yes and it
-	  will be accessible from within Linux.  To compile this driver
-	  as a module, choose M here; the module will be called tpm_ibmvtpm.
-
-config TCG_ST33_I2C
-        tristate "STMicroelectronics ST33 I2C TPM"
-        depends on I2C
-        depends on GPIOLIB
-        ---help---
-        If you have a TPM security chip from STMicroelectronics working with
-        an I2C bus say Yes and it will be accessible from within Linux.
-        To compile this driver as a module, choose M here; the module will be
-        called tpm_stm_st33_i2c.
+	  can be found at http://www.prosec.rub.de/tpm
 
 endif # TCG_TPM
