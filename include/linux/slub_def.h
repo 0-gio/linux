@@ -137,7 +137,8 @@ kmem_cache_alloc_trace(struct kmem_cache *s, gfp_t gfpflags, size_t size);
 extern void *kmalloc_order_trace(size_t size, gfp_t flags, unsigned int order);
 #else
 static __always_inline void *
-kmem_cache_alloc_trace(struct kmem_cache *s, gfp_t gfpflags, size_t size)
+kmem_cache_alloc_trace(struct kmem_cache *s, gfp_t gfpflags,
+		       size_t size __maybe_unused)
 {
 	return kmem_cache_alloc(s, gfpflags);
 }

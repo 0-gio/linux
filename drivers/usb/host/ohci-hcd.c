@@ -20,6 +20,12 @@
  * This file is licenced under the GPL.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/pci.h>
@@ -1195,6 +1201,15 @@ MODULE_LICENSE ("GPL");
 #include "ohci-platform.c"
 #define PLATFORM_DRIVER		ohci_platform_driver
 #endif
+
+
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+#include "ohci-ikf71xx.c"
+#define PLATFORM_DRIVER		ohci_hcd_ikf71xx_driver
+#endif
+
+
+
 
 #if	!defined(PCI_DRIVER) &&		\
 	!defined(PLATFORM_DRIVER) &&	\
