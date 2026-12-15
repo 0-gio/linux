@@ -1,4 +1,4 @@
-#! /bin/sh
+#! /bin/bash
 KERNEL_CLASS=$1
 DRIVER_NAME=$2
 
@@ -15,4 +15,4 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     cat $source >>$dest
 done
 
-exit 0 
+exit 0

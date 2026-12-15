@@ -1,4 +1,4 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -53,6 +53,14 @@ unsigned int CAPI_RELEASE(unsigned int ApplId) {
     return LOCAL_CAPI_RELEASE(SOURCE_KERNEL_CAPI, ApplId);
 }
 EXPORT_SYMBOL(CAPI_RELEASE);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int CAPI_GET_MESSAGE_WAIT_QUEUE(unsigned int ApplId, wait_queue_head_t *rx_wait_queue,
+                                     wait_queue_head_t *tx_wait_queue) {
+    return LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(SOURCE_KERNEL_CAPI, ApplId, rx_wait_queue, tx_wait_queue) != 0;
+}
+EXPORT_SYMBOL(CAPI_GET_MESSAGE_WAIT_QUEUE);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -140,22 +148,23 @@ EXPORT_SYMBOL(CAPI_GET_VERSION);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_GET_SERIAL_NUMBER(unsigned int Controller, char *Buffer) {
+    unsigned char *pSerial;
 	if(capi_oslib_stack == NULL) {
-		memcpy(Buffer, "NoCAPI ",8); 
+		memcpy(Buffer, "NoCAPI ",8);
         return ERR_IllegalController;
 	}
     if(Controller == 0) {
-        memcpy(Buffer, "0004711",8); 
+        memcpy(Buffer, "0004711",8);
         return ERR_IllegalController;
 	} else {
     	Controller -= Karte;
     	Controller--; /*--- intern wird ab 0 gezaehlt ---*/
 		if(Controller >= capi_oslib_stack->controllers) {
-			memcpy(Buffer, "Illegal",8); 
+			memcpy(Buffer, "Illegal",8);
    	    	return ERR_IllegalController;
 		}
 	}
-    unsigned char *pSerial = LOCAL_CAPI_GET_VERSION_WORD(Controller, VERSION_STRING_WORD_SERIAL_NUMBER);
+    pSerial = LOCAL_CAPI_GET_VERSION_WORD(Controller, VERSION_STRING_WORD_SERIAL_NUMBER);
     memcpy(Buffer, pSerial + 1, min((unsigned int)8, (unsigned int)*pSerial));
     return 0x0000;
 }

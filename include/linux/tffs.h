@@ -32,6 +32,7 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Minor ID's  (0x0001 - 0x00FF)
     \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
     FLASH_FS_ID_TEL_DEFAULT       = 0x0063,
@@ -227,7 +228,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@9" },
+    { FLASH_FS_TABLE_VERSION,     "@D" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -240,33 +241,33 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_ANNEX,             "annex" },
     { FLASH_FS_AUTOLOAD,          "autoload" },
     { FLASH_FS_BOOTLOADERvERSION, "bootloaderVersion" },
-    { FLASH_FS_BOOTSERPORT,       "bootserport" },
+    /*--- { FLASH_FS_BOOTSERPORT,       "bootserport" }, ---*/
     { FLASH_FS_BLUETOOTH_KEY,     "bluetooth_key" },
     { FLASH_FS_MAC_BLUETOOTH,     "bluetooth" },
     { FLASH_FS_COUNTRY,           "country" },
     { FLASH_FS_CPUFREQUENCY,      "cpufrequency" },
     { FLASH_FS_CRASH,             "crash" },
-    { FLASH_FS_ETHADDR,           "ethaddr" },
+    /*--- { FLASH_FS_ETHADDR,           "ethaddr" }, ---*/
     { FLASH_FS_FIRSTFREEADDRESS,  "firstfreeaddress" },
     { FLASH_FS_FIRMWARE_VERSION,  "firmware_version" },
     { FLASH_FS_FIRMWARE_INFO,     "firmware_info" },
     { FLASH_FS_FLASHSIZE,         "flashsize" },
-    { FLASH_FS_HTTP_KEY,          "http_key" },
+    /*--- { FLASH_FS_HTTP_KEY,          "http_key" }, ---*/
     { FLASH_FS_JFFS2_SIZE,        "jffs2_size" },
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
-    { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
-    { FLASH_FS_LINUXIP,           "linuxip" },
+    /*--- { FLASH_FS_LINUX_FS_START,    "linux_fs_start" }, ---*/
+    /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },
-    { FLASH_FS_MAC_C,             "macc" },
+    /*--- { FLASH_FS_MAC_C,             "macc" }, ---*/
     { FLASH_FS_MAC_WLAN,          "macwlan" },
     { FLASH_FS_MAC_DSL,           "macdsl" },
     { FLASH_FS_MEMSIZE,           "memsize" },
     { FLASH_FS_MODETTY0,          "modetty0" },
     { FLASH_FS_MODETTY1,          "modetty1" },
-    { FLASH_FS_MODULATION,        "modulation" },
+    /*--- { FLASH_FS_MODULATION,        "modulation" }, ---*/
     { FLASH_FS_MTD_0,             "mtd0" },
     { FLASH_FS_MTD_1,             "mtd1" },
     { FLASH_FS_MTD_2,             "mtd2" },
@@ -278,13 +279,13 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MY_IPADDRESS,      "my_ipaddress" },
     { FLASH_FS_NFS,               "nfs" },
     { FLASH_FS_NFSROOT,           "nfsroot" },
-    { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" },
+    /*--- { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" }, ---*/
     { FLASH_FS_PROMPT,            "prompt" },
     { FLASH_FS_PTEST,             "ptest" },
     { FLASH_FS_MAC_RES,           "reserved" },
     { FLASH_FS_REQ_FULLRATE_FREQ, "req_fullrate_freq" },
     { FLASH_FS_SYSFREQUENCY,      "sysfrequency" },
-    { FLASH_FS_SYSTYPE,           "systype" },
+    /*--- { FLASH_FS_SYSTYPE,           "systype" }, ---*/
     { FLASH_FS_TR069_PASSPHRASE,  "tr069_passphrase" },
     { FLASH_FS_TR069_SERIAL,      "tr069_serial" },
     { FLASH_FS_URLADER_VERSION,   "urlader-version" },
@@ -396,6 +397,9 @@ extern unsigned int TFFS_Cleanup(void *);
 extern unsigned int TFFS_Info(void *, unsigned int *);
 extern unsigned char *TFFS_Read_Buffer(void *, unsigned int **);
 extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
+void tffs_panic_log_open(void);
+void tffs_panic_log_close(void);
+extern void tffs_panic_log_write(char *buffer, unsigned int len);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #if defined(CONFIG_TFFS2)

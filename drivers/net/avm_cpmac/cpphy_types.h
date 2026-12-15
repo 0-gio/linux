@@ -60,6 +60,7 @@ typedef struct {
 
 typedef struct {
     cpphy_mdio_state_t             state;
+    unsigned int                   pad_on; /* FIXME for testing */
     unsigned int                   nway_mode;
     unsigned int                   control;
     unsigned int                   timeout;
@@ -139,6 +140,7 @@ typedef struct {
     cpphy_cppi_t  cppi;
     cpphy_mdio_t  mdio;
     unsigned int  is_used;
+    unsigned int  is_nqos;
 } cpphy_global_t;
 
 typedef struct {

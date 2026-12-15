@@ -19,3 +19,4 @@ obj-$(CONFIG_TFFS2)	+= tffs_init.o tffs_open.o \
                        tffs_mtd.o tffs_intern.o tffs_proc.o \
 					   tffs_ioctl.o
 
+obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o

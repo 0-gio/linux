@@ -1,6 +1,7 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/sched.h>
 #include <linux/net.h>
 #include <linux/types.h>
@@ -18,90 +19,361 @@
 #include "capi_pipe.h"
 #include "local_capi.h"
 #include "zugriff.h"
+#include <linux/smp_lock.h>
+#include <linux/poll.h>
+#include <linux/netdevice.h>
+#include <linux/utsname.h>
+#include <linux/init.h>
 
-static struct socket *capi_socket=NULL;
 
 struct _capi_connections {
     struct list_head list;
-    struct socket *sock;
     unsigned ApplId;
+    u8 conindex;
+    u16 send_seqnr;
+    u16 recv_seqnr;
+    struct work_struct rx_work;
+    struct work_struct tx_work;
+    struct work_struct remove;
+    struct sk_buff_head recvqueue;  /* pakets without headers */
+    u8 *recombine_buffer;           /* Buffer for recombining messages */
+    unsigned recombine_len;
+    unsigned B3BlockSize;
 };
 
+static struct workqueue_struct *capi_remote_put_workqueue;
+
+struct rcapihdr {
+   u8 type;                     /* RCAPI_TYPE_APPL */
+   u8 conindex;                 /* application identifier */
+   u16 seqnr;                   /* Sequence Number */
+   u16 len;                     /* Payload length */
+};
+
+#define RCAPI_RESERVE   16      /* reserve for cpmac */
+#define RCAPI_HEADROOM	(sizeof(struct ethhdr)+sizeof(struct rcapihdr))
+#define ETH_P_RCAPI		0x8888
+
+#define RCAPI_TYPE_RESERVED	    0
+#define RCAPI_TYPE_APPL		    1       /* vollst. Message */
+#define RCAPI_TYPE_APPL_CONT    2       /* unvollst. Message */
+#define RCAPI_TYPE_APPL_END     3       /* Abschluss einer Message */
+#define RCAPI_TYPE_PING         4
+#define RCAPI_SEND_BUFSIZ       (128+2048)
+#define RCAPI_MAX_FRAME_SIZE    1500
+
 LIST_HEAD(capi_conn_list);
+static struct net_device *capi_netdev;   /* interface "cpmac0", if it is there */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
+#else
+#define get_fast_time(x) do_gettimeofday(x)
+#endif
 
+static void capi_oslib_socket_get(void* arg);
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static int capi_oslib_socket_write(struct socket *sock, unsigned char* buffer, unsigned length, int wait) {
-    struct msghdr        msg;
-    struct iovec        iov;
-    
-    mm_segment_t oldfs;
-
-    if (sock->sk == NULL) {
-        return 0;
-    }
-
-    iov.iov_base = (void *)buffer;
-    iov.iov_len = length;
-
-    msg.msg_name =      NULL;
-    msg.msg_namelen =   0;
-    msg.msg_iov =       &iov;
-    msg.msg_iovlen      = 1;
-    msg.msg_control     = NULL;
-    msg.msg_controllen  = 0;
-    msg.msg_flags       = wait ? 0 : MSG_DONTWAIT;
-
-    oldfs = get_fs(); set_fs(KERNEL_DS);
-    length = sock_sendmsg(sock, &msg, length);
-    set_fs(oldfs);
-    DEB_INFO("capi_oslib_socket_write: %d bytes written\n", length);
-    return length;
+static inline struct net_device *capi_device(void)
+{
+   if (capi_netdev)
+      return capi_netdev;
+   capi_netdev = dev_get_by_name("cpmac0");
+   if (capi_netdev)
+      printk(KERN_NOTICE "capi_oslib: device %s now there.\n",
+             capi_netdev->name);
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static int capi_oslib_socket_read(struct socket *sock, unsigned char* buffer, unsigned length, int wait)
+static void capi_oslib_remove_conn(void* arg)
 {
-    struct msghdr   msg;
-    struct iovec    iov;
-    int ret;
+    struct _capi_connections *conn = (struct _capi_connections*)arg;
 
-    mm_segment_t    oldfs;
-    
-    if (sock->sk == NULL) {
-        return 0;
+    /*--- printk(KERN_DEBUG "capi_oslib_remove_conn for conn %d\n", conn->conindex); ---*/
+    skb_queue_purge(&conn->recvqueue);
+    list_del(&conn->list);
+    if (conn->ApplId != (unsigned)-1) {
+        LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, NULL);
+        LOCAL_CAPI_RELEASE(SOURCE_SOCKET_CAPI, conn->ApplId);
+        conn->ApplId = (unsigned)-1;
     }
-
-    iov.iov_base        = (void *)buffer;
-    iov.iov_len         = length;
-    msg.msg_name        = 0;
-    msg.msg_namelen     = 0;
-    msg.msg_iov         = &iov;
-    msg.msg_iovlen      = 1;
-    msg.msg_control     = NULL;
-    msg.msg_controllen  = 0;
-    msg.msg_flags       = MSG_DONTWAIT;
-
-    oldfs = get_fs(); set_fs(KERNEL_DS);
-    ret = sock_recvmsg(sock, &msg, length, wait ? 0 : MSG_DONTWAIT);
-    set_fs(oldfs);
-    return ret;
+    if (conn->recombine_buffer) {
+        kfree(conn->recombine_buffer);
+    }
+    kfree(conn);
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static unsigned int capi_oslib_socket_put(unsigned short ApplId, unsigned char* buffer)
+static struct sk_buff* capi_oslib_allocskb(unsigned size, unsigned char type, unsigned char connindex, unsigned int seqnr, struct net_device *dev, unsigned char** dataptr, int priority)
 {
+    struct sk_buff* skb;
+    struct ethhdr *ethh;
+    struct rcapihdr *rhdr;
+    u8 *data;
+
+    skb = alloc_skb(RCAPI_RESERVE + RCAPI_HEADROOM + size, priority);
+    if (unlikely(!skb)) return NULL;
+
+    skb_reserve(skb, RCAPI_RESERVE);                        /* reserve headroom for cpmac */
+    (void)skb_put(skb, RCAPI_HEADROOM + size);              /* set length */
+    ethh = (struct ethhdr *)skb->data;
+    memset(ethh->h_dest, 0xff, ETH_ALEN);
+    memcpy(ethh->h_source, dev->dev_addr, ETH_ALEN);
+    ethh->h_proto = __constant_htons(ETH_P_RCAPI);
+    rhdr = (struct rcapihdr *) (ethh + 1);
+    rhdr->type = type;
+    rhdr->conindex = connindex;
+    rhdr->seqnr = seqnr;
+    rhdr->len = size;
+    data = (u8 *) (rhdr + 1);
+    skb->dev = dev;
+    skb->protocol = ethh->h_proto;
+    skb->pkt_type = PACKET_OUTGOING;
+    skb->nh.raw = skb->data;
+
+    if (dataptr) {
+        *dataptr = data;
+    }
+
+    return skb;
+}
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static void capi_oslib_send_too_big_conf(unsigned char* msg, struct _capi_connections *conn)
+{
+    struct sk_buff *skb;
+    int rc;
+    struct net_device *dev;
+    unsigned char* data;
+
+    dev = capi_device();
+    if (unlikely(!dev)) {
+        printk(KERN_WARNING "capi_oslib: send data conf but no dev!\n");
+        return;
+    }
+    
+    skb = capi_oslib_allocskb(17, RCAPI_TYPE_APPL, conn->conindex, conn->send_seqnr, dev, &data, GFP_KERNEL);
+    if (unlikely(!skb)) {
+        printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+        return;
+    } else {
+        *data++ = 1;    /* CAPI Message */
+        memcpy(data, msg, 16);
+        *(unsigned short*)&data[0] = 16;
+        data[5] = 0x81;
+        *(unsigned short*)&data[12] = *(unsigned short*)&data[18];
+        *(unsigned short*)&data[14] = 0x300c;       /* Data Length not supported by current protocol */
+
+        rc = dev_queue_xmit(skb); /* queue paket for transmitting */
+
+        if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+            printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+            return;
+        }
+        conn->send_seqnr++;
+    }
+}
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static void capi_oslib_socket_put(void* arg)
+{
+    struct _capi_connections *conn = (struct _capi_connections*)arg;
     unsigned int status = ERR_SendBusy;
+    struct sk_buff *skb;
+    unsigned short ApplId;
+    struct rcapihdr *rhdr;
     
-    while (status == ERR_SendBusy) {
-        status = LOCAL_CAPI_PUT_MESSAGE(SOURCE_SOCKET_CAPI, ApplId, buffer);
-        DEB_INFO("LOCAL_CAPI_PUT_MESSAGE(%d, %p) -> %d\n", ApplId, buffer, status);
+    while ((skb = skb_dequeue(&conn->recvqueue))) {
+        /*--- printk(KERN_DEBUG "capi_oslib_socket_put: skb %p\n", skb); ---*/
+        rhdr = (struct rcapihdr *) skb->data;
+        if ((rhdr->type == RCAPI_TYPE_APPL) || (rhdr->type == RCAPI_TYPE_APPL_END)) {
+            unsigned msg_len = 0;
+            struct __attribute__ ((packed)) _capi_message *C;
+            unsigned char* buffer;
+    
+            if (rhdr->type == RCAPI_TYPE_APPL_END) {
+                /*--- printk(KERN_DEBUG "capi_oslib_socket_put: got RCAPI_TYPE_APPL_END\n"); ---*/
+                skb_pull(skb, sizeof(struct rcapihdr)); /* strip headers */
+                /*--- printk(KERN_DEBUG "capi_oslib: appending to recombine buffer\n"); ---*/
+                if (conn->recombine_len + rhdr->len < RCAPI_SEND_BUFSIZ) {
+                    memcpy(&conn->recombine_buffer[conn->recombine_len], skb->data, rhdr->len);
+                    conn->recombine_len = 0;
+                    buffer = conn->recombine_buffer;
+                } else {
+                    __printk(KERN_ERR "capi_oslib: recombine_buffer too small!\n");
+                    conn->recombine_len = 0;
+                    break;
+                }
+            } else {
+                /*--- printk(KERN_DEBUG "capi_oslib_socket_put: got RCAPI_TYPE_APPL\n"); ---*/
+                skb_pull(skb, sizeof(struct rcapihdr) + 1); /* strip headers */
+                buffer = (unsigned char*)skb->data;
+            }
+            C = (struct __attribute__ ((packed)) _capi_message *)buffer;
+            msg_len = C->capi_message_header.Length;
+  
+            switch (buffer[4])
+            {
+                case 0x86:    /* DATA_B3_REQ */
+                    if (buffer[5] == 0x80) {
+                        struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)buffer;
+                        unsigned char* data_buffer = NULL;
+      
+                        if (conn->B3BlockSize >= C->capi_message_part.data_b3_req.DataLen) {
+                            data_buffer = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(SOURCE_SOCKET_CAPI, 
+                                    C->capi_message_header.ApplId, C->capi_message_part.data_b3_req.NCCI);
+                            if (data_buffer) {
+                                memcpy(data_buffer, &buffer[msg_len], C->capi_message_part.data_b3_req.DataLen);
+                                C->capi_message_part.data_b3_req.Data = data_buffer;
+                            }
+                        } else {
+                            printk(KERN_ERR "capi_oslib: received B3Msg of len=%d too big, dropping.\n", C->capi_message_part.data_b3_req.DataLen);
+                            capi_oslib_send_too_big_conf(buffer, conn);
+                            goto next_message;
+                        }
+                    }
+                    /* TODO Länge im skb ggf. setzen */
+                    break;
+                case 0xFD:
+                    {
+                        unsigned maxNCCIs;
+                        unsigned windowsize;
+                        unsigned b3_blocksize;
+                        unsigned result;
+                        struct sk_buff *response_skb;
+                        u8 *data;
+                        int rc;
+                        struct net_device *dev;
+
+                        /*--- printk(KERN_DEBUG "capi_oslib: got register\n"); ---*/
+                        dev = capi_device();
+                        if (unlikely(!dev)) {
+                            printk(KERN_WARNING "capi_oslib: send register response but no dev!\n");
+                            goto next_message;
+                        }
+      
+                        if (conn->ApplId != (unsigned)-1) {
+                            printk(KERN_WARNING "capi_oslib: register but conn %d already has ApplId %d\n", conn->conindex, conn->ApplId);
+                            LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, NULL);
+                            LOCAL_CAPI_RELEASE(SOURCE_SOCKET_CAPI, conn->ApplId);
+                            conn->ApplId = (unsigned)-1;
+                            skb_queue_purge(&conn->recvqueue);
+                        }
+                        maxNCCIs = buffer[8] | (buffer[9] << 8) | (buffer[10] << 16) | (buffer[11] << 24);
+                        windowsize = buffer[12] | (buffer[13] << 8) | (buffer[14] << 16) | (buffer[15] << 24);
+                        b3_blocksize = buffer[16] | (buffer[17] << 8) | (buffer[18] << 16) | (buffer[19] << 24);
+                        conn->B3BlockSize = b3_blocksize;
+                        result = LOCAL_CAPI_REGISTER(SOURCE_SOCKET_CAPI, 1024 + (1024 * maxNCCIs), maxNCCIs, windowsize, b3_blocksize, &conn->ApplId);
+                        /*--- printk(KERN_DEBUG "register result: %d\n", result); ---*/
+                        if (result == ERR_NoError) {
+                            unsigned char response[10];
+                            /*--- list_add(&conn->list, &capi_conn_list); ---*/
+                            
+                            /* Antwort mit ApplID schicken */
+                            memcpy((void*)response, buffer, 10);
+                            response[2] = (conn->ApplId & 0xFF);         /* ApplID einsetzen */
+                            response[3] = (conn->ApplId >> 8) & 0xFF;
+                            response[8] = 0;
+                            response[9] = 0;
+
+                            response_skb = capi_oslib_allocskb(11, RCAPI_TYPE_APPL, conn->conindex, conn->send_seqnr, dev, &data, GFP_KERNEL);
+                            if (unlikely(!response_skb)) {
+                                printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+                                goto next_message;
+                            } else {
+                                *data++ = 1;    /* CAPI Message */
+                                memcpy(data, response, 11);
+
+                                rc = dev_queue_xmit(response_skb); /* queue paket for transmitting */
+
+                                if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+                                    printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+                                    goto next_message;
+                                }
+                                conn->send_seqnr++;
+                            }
+      
+                            /*--- printk(KERN_DEBUG "register success result sent\n"); ---*/
+                            /* workqueue item erzeugen und einhängen */
+                            INIT_WORK(&conn->rx_work, capi_oslib_socket_get, (void*)conn);
+                            result = LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, &conn->rx_work);
+                        } else {
+                            unsigned char response[10];
+      
+                            conn->ApplId = (unsigned)-1;
+                            /* Fehlerwert zurückschicken */
+                            memcpy((void*)response, buffer, 10);
+                            response[8] = (result & 0xFF);
+                            response[9] = (result >> 8) & 0xFF;
+      
+                            response_skb = capi_oslib_allocskb(11, RCAPI_TYPE_APPL, conn->conindex, conn->send_seqnr, dev, &data, GFP_KERNEL);
+                            if (unlikely(!response_skb)) {
+                                printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+                                goto next_message;
+                            } else {
+                                *data++ = 1;    /* CAPI Message */
+                                memcpy(data, response, 11);
+
+                                rc = dev_queue_xmit(response_skb); /* queue paket for transmitting */
+
+                                if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+                                    printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+                                    goto next_message;
+                                }
+                                conn->send_seqnr++;
+                            }
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+            ApplId = buffer[2] | (buffer[3] << 8);
+            status = LOCAL_CAPI_PUT_MESSAGE(SOURCE_SOCKET_CAPI, ApplId, buffer);
+            if ((status == ERR_SendBusy) || (status == ERR_QueueFull)) {
+                if (rhdr->type == RCAPI_TYPE_APPL_END) {
+                    conn->recombine_len -= rhdr->len;
+                }
+                skb_queue_head(&conn->recvqueue, skb);
+                return;
+            }
+            if (status == ERR_OS_Resource) {
+                unsigned short len;
+                len = buffer[0] | (buffer[1] << 8);
+                printk(KERN_ERR "capi_oslib_socket_put got ERR_OS_Resource for ApplId %d, Len=%d!\n", ApplId, len);
+            }
+        } else if (rhdr->type == RCAPI_TYPE_APPL_CONT) {
+            /*--- printk(KERN_DEBUG "got RCAPI_TYPE_APPL_CONT\n"); ---*/
+            if (conn->recombine_len == 0) {
+                /*--- printk(KERN_DEBUG "erster Block buffer=%p len=%d\n", conn->recombine_buffer, rhdr->len); ---*/
+                skb_pull(skb, sizeof(struct rcapihdr) + 1); /* strip headers */
+                rhdr->len -= 1;
+            } else {
+                /*--- printk(KERN_DEBUG "weiterer Block len=%d\n", rhdr->len); ---*/
+                skb_pull(skb, sizeof(struct rcapihdr)); /* strip headers */
+            }
+            if (conn->recombine_buffer == NULL) {
+                conn->recombine_buffer = kmalloc(RCAPI_SEND_BUFSIZ, GFP_KERNEL);
+                if (conn->recombine_buffer == NULL) {
+                    printk(KERN_ERR "capi_oslib: kmalloc failed\n");
+                    goto next_message;
+                } else {
+                    /*--- printk(KERN_DEBUG "capi_oslib: buffer %p alloced\n", conn->recombine_buffer); ---*/
+                }
+            }
+            if (conn->recombine_len + rhdr->len <= RCAPI_SEND_BUFSIZ) {
+                memcpy(&conn->recombine_buffer[conn->recombine_len], skb->data, rhdr->len);
+                conn->recombine_len += rhdr->len;
+            } else {
+                printk(KERN_ERR "capi_oslib: recombine buffer too small!\n");
+            }
+        }
+next_message:
+        kfree_skb(skb);
     }
-    
-    return status;
 }
  
 /*-------------------------------------------------------------------------------------*\
@@ -112,8 +384,9 @@ static void capi_oslib_socket_get(void* arg)
     unsigned char* buffer = NULL;
     struct _capi_connections *conn = (struct _capi_connections*)arg;
 
+    /*--- printk(KERN_DEBUG "capi_oslib_socket_get %p\n", arg); ---*/
     if (conn == NULL) return;
-    DEB_INFO("capi_oslib_socket_get for Appl %d\n", conn->ApplId);
+    /*--- printk(KERN_DEBUG "capi_oslib_socket_get for Appl %d\n", conn->ApplId); ---*/
     if (conn->ApplId == (unsigned)-1) return;
 
 
@@ -123,343 +396,372 @@ static void capi_oslib_socket_get(void* arg)
         if (status == ERR_NoError) {
             struct __attribute__ ((packed)) _capi_message *C = 
                 (struct __attribute__ ((packed)) _capi_message *)buffer;
-            unsigned written = 0;
+            unsigned total_msg_len;
+            struct sk_buff *skb;
+            u8 *data;
+            int rc;
+            struct net_device *dev;
+            unsigned left;
+            unsigned done;
 
-            while (written < C->capi_message_header.Length) {
-                int err;
-                err = capi_oslib_socket_write(conn->sock, &buffer[written], C->capi_message_header.Length - written, 1);
-                if (err <= 0) return;
-                written += err;
-            }
-
-            if (written < C->capi_message_header.Length) return;
-
-            if (CA_IS_DATA_B3_IND(buffer)) {
-                unsigned char* data;
-
-                data = C->capi_message_part.data_b3_ind.Data;
-                written = 0;
-
-                while (written < C->capi_message_part.data_b3_ind.DataLen) {
-                    int err;
-                    err = capi_oslib_socket_write(conn->sock, &data[written], C->capi_message_part.data_b3_ind.DataLen - written, 1);
-                    if (err <= 0) return;
-                    written += err;
+            dev = capi_device();
+            if (likely(dev)) {
+                total_msg_len = C->capi_message_header.Length + 1;
+                if (CA_IS_DATA_B3_IND(buffer)) {
+                    total_msg_len += C->capi_message_part.data_b3_ind.DataLen;
                 }
-            }
-        }
-        DEB_INFO("get done\n");
-    }
-}
+                left = total_msg_len;
+                done = 0;
+                while (left) {
+                    unsigned int thissize;
+                    unsigned int tocopy = 0;
+                    unsigned char type;
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static int capi_oslib_socket_conn_thread(void* args)
-{
-    struct socket* sock = (struct socket*)args;
-    unsigned char* buffer = NULL;
-    unsigned buflen = 128 + 2048;
-    struct __attribute__ ((packed)) _capi_message *C;
-    struct _capi_connections conn;
-    struct work_struct rx_work;
-    
-    if (args == NULL) {
-        DEB_INFO("capi_oslib_socket_conn_thread called with NULL socket\n");
-        return -1;
-    }
-    DEB_INFO("capi_oslib_socket_conn_thread started...\n");
-    conn.ApplId = (unsigned)-1;
-    conn.sock = sock;
-
-    buffer = kmalloc(buflen, GFP_KERNEL);
-    if (buffer == NULL) goto exit_reader_thread;
-    C = (struct __attribute__ ((packed)) _capi_message *)buffer;
-
-    daemonize("capiconn");
-
-    /*-------------------------------------------------------------------------------------*\
-     * CAPI Profile etc.pp rüberschicken
-     *
-     * 4 Bytes Num. Controllers
-     *      64 Bytes Manufacturer
-     *      4  Bytes CAPI Major
-     *      4  Bytes CAPI Minor
-     *      4  Bytes Manu Major
-     *      4  Bytes Manu Minor
-     *      8  Bytes Serial No.
-     *      64 Bytes Profile
-    \*-------------------------------------------------------------------------------------*/
-    {
-        unsigned char info[64];
-        unsigned written;
-        unsigned int num_controllers, i;
-
-        CAPI_GET_PROFILE(info, 0);
-        num_controllers = EXTRACT_DWORD(info);
-
-        written = 0;
-        while (written < 4)
-        {
-            int err;
-            err = capi_oslib_socket_write(sock, &info[written], 4 - written, 1);
-            if (err <= 0) break;
-            written += err;
-        }
-        if (written < 4) goto exit_reader_thread;
-
-        for (i = 1; i <= num_controllers; i++) {
-            written = 0;
-            CAPI_GET_MANUFACTURER(info);
-            DEB_INFO("start info controller %d\n", i);
-            while (written < 64)
-            {
-                int err;
-                err = capi_oslib_socket_write(sock, &info[written], 64 - written, 1);
-                if (err <= 0) break;
-                written += err;
-            }
-            if (written < 64) goto exit_reader_thread;
-
-            CAPI_GET_VERSION((unsigned int*)&info[0], (unsigned int*)&info[4], (unsigned int*)&info[8],
-                             (unsigned int*)&info[12]);
-            written = 0;
-            while (written < 16)
-            {
-                int err;
-                err = capi_oslib_socket_write(sock, &info[written], 16 - written, 1);
-                if (err <= 0) break;
-                written += err;
-            }
-            if (written < 16) goto exit_reader_thread;
-
-            CAPI_GET_SERIAL_NUMBER(i, info);
-            written = 0;
-            while (written < 8)
-            {
-                int err;
-                err = capi_oslib_socket_write(sock, &info[written], 8 - written, 1);
-                if (err <= 0) break;
-                written += err;
-            }
-            if (written < 8) goto exit_reader_thread;
-
-            CAPI_GET_PROFILE(info, i);
-            written = 0;
-            while (written < 64)
-            {
-                int err;
-                err = capi_oslib_socket_write(sock, &info[written], 64 - written, 1);
-                if (err <= 0) break;
-                written += err;
-            }
-            if (written < 64) goto exit_reader_thread;
-            DEB_INFO("done info controller %d\n", i);
-        }
-    }
-
-    
-    /*-------------------------------------------------------------------------------------*\
-    \*-------------------------------------------------------------------------------------*/
-    for (;;)
-    {
-        int err;
-        unsigned length_read = 0;
-        unsigned msg_len = 0;
-        
-        /* von socket lesen */
-        err = capi_oslib_socket_read(sock, buffer, 2, 1);
-        if (err <= 0) {
-            break;
-        }
-
-        msg_len = buffer[0] | (buffer[1] << 8);
-        length_read = 2;
-
-        if ((msg_len < 8) || (msg_len > buflen)) {
-            DEB_ERR("capi_oslib_socket_read: Message Length %d looks fishy!\n", msg_len);
-            if (msg_len > buflen) {
-                msg_len = buflen;
-            }
-        }
-
-        while (length_read < msg_len) {
-            err = capi_oslib_socket_read(sock, &buffer[length_read], msg_len - length_read, 1);
-            if (err <= 0) {
-                DEB_ERR("err reading msg\n");
-                break;
-            }
-            length_read += err;
-        }
-
-        /* fehler? */
-        if (err <= 0) break;
-        DEB_INFO("capi_oslib: read message of %d bytes len\n", msg_len);
-
-#if 0
-        {
-            unsigned i, len;
-            len = 0;
-            while (i + len < msg_len) {
-                printk(KERN_INFO);
-                for (i = 0; i < 8 && i < msg_len; i++)
-                {
-                    printk("%02x ", buffer[len + i]);
-                }
-                printk("\n");
-                len += 8;
-            }
-        }
-#endif
-        
-        switch (buffer[4])
-        {
-            case 0x86:    /* DATA_B3_REQ */
-                if (buffer[5] == 0x80) {
-                    struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)buffer;
-                    unsigned char* data_buffer = NULL;
-                    unsigned data_read;
-
-                    data_buffer = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(SOURCE_SOCKET_CAPI, 
-                            C->capi_message_header.ApplId, C->capi_message_part.data_b3_req.NCCI);
-                    if (data_buffer) {
-                        data_read = 0;
-                        while (data_read < C->capi_message_part.data_b3_req.DataLen) {
-                            int err;
-                            err = capi_oslib_socket_read(sock, &data_buffer[data_read], C->capi_message_part.data_b3_req.DataLen - data_read, 1);
-                            if (err < 0) break;
-                            data_read += err;
-                        }
-                        if (data_read < C->capi_message_part.data_b3_req.DataLen) break;
-                        C->capi_message_part.data_b3_req.Data = data_buffer;
-                    }
-                }
-                capi_oslib_socket_put(C->capi_message_header.ApplId, buffer);
-                break;
-            case 0xFD:
-                {
-                    unsigned maxNCCIs;
-                    unsigned windowsize;
-                    unsigned b3_blocksize;
-                    unsigned result;
-
-                    if (conn.ApplId != (unsigned)-1) {
-                        list_del(&conn.list);
-                        LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn.ApplId, NULL);
-                        LOCAL_CAPI_RELEASE(SOURCE_SOCKET_CAPI, conn.ApplId);
-                        conn.ApplId = (unsigned)-1;
-                    }
-                    maxNCCIs = buffer[8] | (buffer[9] << 8) | (buffer[10] << 16) | (buffer[11] << 24);
-                    windowsize = buffer[12] | (buffer[13] << 8) | (buffer[14] << 16) | (buffer[15] << 24);
-                    b3_blocksize = buffer[16] | (buffer[17] << 8) | (buffer[18] << 16) | (buffer[19] << 24);
-                    result = LOCAL_CAPI_REGISTER(SOURCE_SOCKET_CAPI, 1024 + (1024 * maxNCCIs), maxNCCIs, windowsize, b3_blocksize, &conn.ApplId);
-                    DEB_INFO("register result: %d\n", result);
-                    if (result == ERR_NoError) {
-                        unsigned char response[10];
-                        unsigned sent;
-                        list_add(&conn.list, &capi_conn_list);
-                        
-                        /* Antwort mit ApplID schicken */
-                        memcpy((void*)response, buffer, 10);
-                        response[2] = (conn.ApplId & 0xFF);         /* ApplID einsetzen */
-                        response[3] = (conn.ApplId >> 8) & 0xFF;
-                        response[8] = 0;
-                        response[9] = 0;
-
-                        sent = 0;
-                        while (sent < 10) {
-                            int err;
-                            err = capi_oslib_socket_write(sock, &response[sent], 10 - sent, 1);
-                            if (err <= 0) break;
-                            sent += err;
-                        }
-                        if (sent < 10) {
-                            DEB_ERR("err sending register result\n");
-                            goto exit_reader_thread;
-                        }
-
-                        DEB_INFO("register success result sent\n");
-                        /* workqueue item erzeugen und einhängen */
-                        INIT_WORK(&rx_work, capi_oslib_socket_get, (void*)&conn);
-                        result = LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn.ApplId, &rx_work);
+                    thissize = min((unsigned int)left, (unsigned int)(RCAPI_MAX_FRAME_SIZE - RCAPI_HEADROOM));
+                    if (thissize == total_msg_len) {
+                        type = RCAPI_TYPE_APPL;
+                    } else if (left > thissize) {
+                        type = RCAPI_TYPE_APPL_CONT;
                     } else {
-                        unsigned char response[10];
-                        unsigned sent;
-
-                        conn.ApplId = (unsigned)-1;
-                        /* Fehlerwert zurückschicken */
-                        memcpy((void*)response, buffer, 10);
-                        response[8] = (result & 0xFF);
-                        response[9] = (result >> 8) & 0xFF;
-
-                        sent = 0;
-                        while (sent < 10) {
-                            int err;
-                            err = capi_oslib_socket_write(sock, &response[sent], 10 - sent, 1);
-                            if (err <= 0) break;
-                            sent += err;
+                        type = RCAPI_TYPE_APPL_END;
+                    }
+                    skb = capi_oslib_allocskb(thissize, type, conn->conindex, conn->send_seqnr, dev, &data, GFP_KERNEL);
+                    if (unlikely(!skb)) {
+                        printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+                        break;
+                    } else {
+                        if (left == total_msg_len) {
+                            *data++ = 1;    /* normal CAPI Message */
                         }
-                        if (sent < 10) {
-                            DEB_ERR("err sending register result(2)\n");
-                            goto exit_reader_thread;
+
+                        if (done < C->capi_message_header.Length) {
+                            /* noch Message übrig */
+                            tocopy = min((unsigned int)thissize, (unsigned int)(C->capi_message_header.Length - done));
+                            memcpy(data, buffer, tocopy);
+                            done += tocopy;
                         }
+                        
+                        if (CA_IS_DATA_B3_IND(buffer)) {
+                            if ((done >= C->capi_message_header.Length) && (thissize - tocopy > 0)) {
+                                /* Message komplett && noch Platz für Daten übrig */
+                                memcpy(&data[tocopy], C->capi_message_part.data_b3_ind.Data, thissize - tocopy);
+                                done += (thissize - tocopy);
+                            }
+                        }
+
+                        rc = dev_queue_xmit(skb); /* queue paket for transmitting */
+
+                        if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+                            printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+                        }
+                        conn->send_seqnr++;
+                        left -= thissize;
                     }
                 }
-                break;
-            default:
-                capi_oslib_socket_put(C->capi_message_header.ApplId, buffer);
-                break;
+            } else {
+                printk(KERN_WARNING "capi_oslib: drop msg, no dev\n");
+            }
         }
+        /*--- printk(KERN_DEBUG "get done\n"); ---*/
     }
-exit_reader_thread:
-    if (buffer) kfree(buffer);
-    sock_release(sock);
-    if (conn.ApplId != (unsigned)-1) {
-        list_del(&conn.list);
-        LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn.ApplId, NULL);
-        LOCAL_CAPI_RELEASE(SOURCE_SOCKET_CAPI, conn.ApplId);
-        conn.ApplId = (unsigned)-1;
-    }
-    DEB_INFO("capi_oslib_socket_conn_thread stopped...\n");
-    return 0;
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static int capi_oslib_socket_accept_thread(void* args)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
+static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device* orig_dev)
+#else
+static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
+#endif
 {
-    daemonize("capisock");
+   struct rcapihdr *rhdr;
+   struct _capi_connections *conn = NULL;
+   struct list_head *lp;
 
-    for (;capi_socket != NULL;)
-    {
-        struct socket* sock;
-        int err;
-
-        if (sock_create(PF_INET, SOCK_STREAM, IPPROTO_TCP, &sock) < 0)
-        {
-            DEB_INFO("capi_oslib_socket_accept_thread: socket_alloc failed\n");
-            sock_release(capi_socket);
-            capi_socket = NULL;
-            continue;
-        }
-
-        DEB_INFO("capi oslib accept\n");
-        err = capi_socket->ops->accept(capi_socket, sock, 0);
-        if (err < 0) {
-            DEB_INFO("capi oslib accept failed with %d\n", err);
-            sock_release(sock);
-            continue;
-        }
-
-        kernel_thread(capi_oslib_socket_conn_thread, (void*)sock, 0);
+    if (dev != capi_device())
+        goto freeskb;
+ 
+#ifndef this_checks_are_not_really_needed_in_our_environment
+    if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL) {
+        printk(KERN_ERR "capi_oslib: recv: skb_share_check failed\n");
+        goto out_of_mem;
     }
-    DEB_INFO("capi_oslib_socket_accept_thread() complete_and_exit() ?!\n");
-    return 0;
+ 
+    if (skb_is_nonlinear(skb)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
+        if (skb_linearize(skb) != 0) {
+#else
+        if (skb_linearize(skb, GFP_ATOMIC) != 0) {
+#endif
+            printk(KERN_ERR "capi_oslib: recv: skb_linearize failed\n");
+            goto freeskb;
+        }
+    }
+    if (skb_cloned(skb) && !skb->sk) {
+        struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
+ 
+        if (!nskb) {
+            printk(KERN_ERR "capi_oslib: recv: skb_copy failed\n");
+            goto freeskb;
+        }
+        kfree_skb(skb);
+        skb = nskb;
+    }
+#endif
+
+    if (unlikely(skb->len < sizeof(struct rcapihdr))) {
+        printk(KERN_ERR "capi_oslib: recv: packet too small\n");
+        goto freeskb;
+    }
+    rhdr = (struct rcapihdr *) skb->data;
+
+    switch (rhdr->type)
+    {
+        case RCAPI_TYPE_APPL:
+        case RCAPI_TYPE_APPL_CONT:
+        case RCAPI_TYPE_APPL_END:
+            list_for_each(lp, &capi_conn_list) {
+                conn = list_entry(lp, struct _capi_connections, list);
+                if (conn->conindex == rhdr->conindex) break;
+            }
+            if ((conn == NULL) || (conn->conindex != rhdr->conindex)) {
+                if (rhdr->type == RCAPI_TYPE_APPL) {
+                    /*--- printk(KERN_WARNING "capi_oslib: recv: conindex %d not in use\n", rhdr->conindex); ---*/
+
+                    conn = kmalloc(sizeof(struct _capi_connections), GFP_KERNEL);
+                    if (conn == NULL) {
+                        goto freeskb;
+                    }
+                    conn->conindex = rhdr->conindex;
+                    conn->send_seqnr = 0;
+                    conn->recv_seqnr = 0;
+                    conn->ApplId = (unsigned)-1;
+                    conn->recombine_buffer = NULL;
+                    conn->recombine_len = 0;
+                    conn->B3BlockSize = 0;
+                    skb_queue_head_init(&conn->recvqueue);
+                    list_add(&conn->list, &capi_conn_list);
+                    INIT_WORK(&conn->tx_work, capi_oslib_socket_put, (void*)conn);
+                } else {
+                    printk(KERN_ERR "capi_oslib: got APPL_CONT or _END w/o conn!\n");
+                    goto freeskb;
+                }
+            }
+        default:
+            break;
+    }
+
+    switch (rhdr->type) {
+        case RCAPI_TYPE_APPL:
+#if 0
+            if (unlikely(rhdr->conindex >= RCAPIMAXAPPL)) {
+                printk(KERN_ERR "capi_oslib: recv: illegal conindex %d\n", rhdr->conindex);
+                goto freeskb;
+            }
+#endif
+            if (rhdr->seqnr != conn->recv_seqnr) {
+                printk(KERN_WARNING "capi_oslib: recv: conn %d lost packet(s)!\n", conn->conindex);
+            }
+            conn->recv_seqnr = rhdr->seqnr + 1;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19)
+            if (skb->tstamp.off_sec == 0) {
+                struct timeval tv;
+                do_gettimeofday(&tv);
+                skb->tstamp.off_sec = tv.tv_sec;
+                skb->tstamp.off_usec = tv.tv_usec;
+            }
+#else
+            if (skb->stamp.tv_sec == 0) {
+                get_fast_time(&skb->stamp);
+            }
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19) ---*/
+
+            /*--- printk(KERN_DEBUG "skb->len now %d\n", skb->len); ---*/
+
+            if (skb->len > 0) {
+                unsigned char type = skb->data[sizeof(struct rcapihdr)];
+                switch (type) {
+                    case 0:
+                        skb_pull(skb, sizeof(struct rcapihdr)); /* strip headers */
+                        if (rhdr->type != RCAPI_TYPE_APPL) {
+                            printk(KERN_ERR "capi_oslib: non-msg type only supported for RCAPI_TYPE_APPL!\n");
+                            goto freeskb;
+                        }
+                        if ((skb->len >= 4) && (memcmp(skb->data, "\0Bye", 4) == 0)) {
+                            /*--- printk(KERN_DEBUG "capi_oslib: client %d waves good-bye\n", conn->conindex); ---*/
+                            goto exit_reader_thread;
+                        } else
+                        if ((skb->len >= 6) && (memcmp(skb->data, "\0Hallo", 6) == 0)) {
+                            /*--- printk(KERN_DEBUG "capi_oslib: got greetings, send profile\n"); ---*/
+                            /*-------------------------------------------------------------------------------------*\
+                             * CAPI Profile etc.pp rüberschicken
+                             *
+                             * 4 Bytes Num. Controllers
+                             *      64 Bytes Manufacturer
+                             *      4  Bytes CAPI Major
+                             *      4  Bytes CAPI Minor
+                             *      4  Bytes Manu Major
+                             *      4  Bytes Manu Minor
+                             *      8  Bytes Serial No.
+                             *      64 Bytes Profile
+                            \*-------------------------------------------------------------------------------------*/
+                            unsigned char info[64];
+                            unsigned int num_controllers, i;
+                            struct sk_buff *skb;
+                            unsigned total_msg_len;
+                            u8 *data;
+                            int rc;
+                            struct net_device *dev;
+
+                            dev = capi_device();
+                            if (unlikely(!dev)) {
+                                printk(KERN_WARNING "capi_oslib: send profile but no dev!\n");
+                                break;
+                            }
+                            CAPI_GET_PROFILE(info, 0);
+                            num_controllers = EXTRACT_DWORD(info);
+
+                            total_msg_len = 4 + (num_controllers * 152) + 1;
+                            skb = capi_oslib_allocskb(total_msg_len, RCAPI_TYPE_APPL, conn->conindex, conn->send_seqnr, dev, &data, GFP_ATOMIC);
+                            if (unlikely(!skb)) {
+                                printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+                                goto exit_reader_thread;
+                            } else {
+                                *data++ = 0;    /* keine CAPI Message */
+                                memcpy(data, info, sizeof(unsigned int));
+                                data += sizeof(unsigned int);
+                                for (i = 1; i <= num_controllers; i++) {
+                                    CAPI_GET_MANUFACTURER(info);
+                                    DEB_INFO("start info controller %d\n", i);
+                                    memcpy(data, info, 64);
+                                    data += 64;
+
+                                    CAPI_GET_VERSION((unsigned int*)&info[0], (unsigned int*)&info[4], (unsigned int*)&info[8],
+                                                     (unsigned int*)&info[12]);
+                                    memcpy(data, info, 16);
+                                    data += 16;
+
+                                    CAPI_GET_SERIAL_NUMBER(i, info);
+                                    memcpy(data, info, 8);
+                                    data += 8;
+
+                                    CAPI_GET_PROFILE(info, i);
+                                    memcpy(data, info, 64);
+                                    data += 64;
+                                }
+
+                                rc = dev_queue_xmit(skb); /* queue paket for transmitting */
+
+                                if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+                                    printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+                                }
+                                conn->send_seqnr++;
+                            }
+                        }
+                        kfree_skb(skb);
+                        return NET_RX_SUCCESS;
+                        break;
+                    case 1:
+                        skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
+                        queue_work(capi_remote_put_workqueue, &conn->tx_work);
+                        return NET_RX_SUCCESS;
+                        break;
+                    default:
+                        printk(KERN_ERR "capi_oslib: unknown type2 %d\n", type);
+                        goto freeskb;
+                        break;
+                }
+            } else {
+                goto freeskb;
+            }
+            break;
+
+        case RCAPI_TYPE_APPL_CONT:
+        case RCAPI_TYPE_APPL_END:
+            skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
+            queue_work(capi_remote_put_workqueue, &conn->tx_work);
+            return NET_RX_SUCCESS;
+        case RCAPI_TYPE_RESERVED:
+            printk(KERN_WARNING "capi_oslib: got msg of type RCAPI_TYPE_RESERVED\n");
+            goto freeskb;
+        case RCAPI_TYPE_PING:
+            /*--- printk(KERN_DEBUG "capi_oslib: got PING!\n"); ---*/
+            {
+                struct sk_buff *pong_skb;
+                int rc;
+                struct net_device *dev;
+
+                dev = capi_device();
+                if (unlikely(!dev)) {
+                    printk(KERN_WARNING "capi_oslib: got ping but have no dev!\n");
+                    goto freeskb;
+                }
+                pong_skb = capi_oslib_allocskb(0, RCAPI_TYPE_PING, 0, 0, dev, NULL, GFP_ATOMIC);
+                if (unlikely(!pong_skb)) {
+                    printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
+                } else {
+                    rc = dev_queue_xmit(pong_skb); /* queue paket for transmitting */
+
+                    if (unlikely(!(rc == NET_XMIT_SUCCESS || rc == NET_XMIT_CN))) {
+                        printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
+                    }
+                }
+            }
+            kfree_skb(skb);
+            return NET_RX_SUCCESS;
+            break;
+        default:
+            printk(KERN_ERR "capi_oslib: recv: type %d not implemented\n", rhdr->type);
+            goto freeskb;
+   }
+
+exit_reader_thread:
+    INIT_WORK(&conn->remove, capi_oslib_remove_conn, (void*)conn);
+    queue_work(capi_remote_put_workqueue, &conn->remove);
+freeskb:
+   kfree_skb(skb);
+out_of_mem:
+   return NET_RX_DROP;
 }
+
+static struct packet_type rcapi_packet_type = {
+ type:__constant_htons(ETH_P_RCAPI),
+ func:capi_oslib_recv,
+};
+
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static int capi_oslib_netdev_notifier_event(struct notifier_block *notifier,
+                                       unsigned long event, void *ptr)
+{
+   struct net_device *dev = (struct net_device *) ptr;
+
+   switch (event) {
+      case NETDEV_UNREGISTER:
+         if (dev == capi_netdev) {
+            printk(KERN_NOTICE "capi_oslib: device %s gone.\n", dev->name);
+            capi_netdev = 0;
+         }
+         break;
+
+      case NETDEV_REGISTER:
+         (void) capi_device();
+         break;
+   }
+   return NOTIFY_DONE;
+}
+
+static struct notifier_block capi_oslib_netdev_notifier = {
+   .notifier_call = capi_oslib_netdev_notifier_event
+};
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void capi_oslib_socket_init(void)
 {
+#if 0
     struct sockaddr_in addr;
     
     if (sock_create(PF_INET, SOCK_STREAM, IPPROTO_TCP, &capi_socket) < 0)
@@ -487,18 +789,26 @@ void capi_oslib_socket_init(void)
         capi_socket = NULL;
         return;
     }
+#endif
 
-    /* Socket erzeugen und listen() erfolgreich, Thread starten für accept() */
     LOCAL_CAPI_INIT(SOURCE_SOCKET_CAPI);
-    kernel_thread(capi_oslib_socket_accept_thread, NULL, 0);
+
+    register_netdevice_notifier(&capi_oslib_netdev_notifier);
+    dev_add_pack(&rcapi_packet_type);
+    /*--- kernel_thread(capi_oslib_socket_accept_thread, NULL, 0); ---*/
+    capi_remote_put_workqueue = create_workqueue("capi_remote_put");
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void capi_oslib_socket_release(void)
 {
+#if 0
     if (capi_socket) {
         sock_release(capi_socket);
         capi_socket = NULL;
     }
+#endif
+    unregister_netdevice_notifier(&capi_oslib_netdev_notifier);
+    dev_remove_pack(&rcapi_packet_type);
 }

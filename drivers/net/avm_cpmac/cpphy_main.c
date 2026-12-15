@@ -205,7 +205,6 @@ cpmac_err_t cpphy_main_open (cpphy_global_t *cpphy_global, struct net_device *p_
 cpmac_err_t cpphy_main_close (cpphy_cppi_t *cppi)
 {
   cpmac_err_t ret = CPMAC_ERR_NOERR;
-/*--- # if defined(CONFIG_AVM_CPMAC_MODULE) ---*/
   struct net_device *p_dev = (struct net_device *)cppi->cpmac_priv->owner;
 
   DEB_INFO("cpphy_main_close, init\n");
@@ -222,8 +221,8 @@ cpmac_err_t cpphy_main_close (cpphy_cppi_t *cppi)
     if(cppi->mdio->cpmac_switch) {
       /* FIXME */
     } else {
-      if(cppi->cpmac_priv->led_handle[cppi->cpmac_priv->inst] != 0) {
-        avm_led_free_handle (cppi->cpmac_priv->led_handle[cppi->cpmac_priv->inst]);
+      if(cppi->cpmac_priv->led[cppi->cpmac_priv->inst].handle != 0) {
+        avm_led_free_handle (cppi->cpmac_priv->led[cppi->cpmac_priv->inst].handle);
       }
     }
 
@@ -233,7 +232,6 @@ cpmac_err_t cpphy_main_close (cpphy_cppi_t *cppi)
 
     cppi->hw_state = CPPHY_HW_ST_INITIALIZED;
   }
-/*--- # endif ---*/ /*--- #if defined(CONFIG_AVM_CPMAC_MODULE) ---*/
 
   return ret;
 }
@@ -255,4 +253,12 @@ cpmac_err_t cpphy_main_register (cpphy_global_t *cpphy_global)
   return cpmac_if_register (cpphy_global, &service_funcs);
 }
 EXPORT_SYMBOL(cpphy_main_register);
+
+
+void cpmac_set_wan_keep_tagging(struct net_device *dev, unsigned char enable)
+{
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(dev);
+	cpphy_mdio_t *mdio = cpmac_priv->cppi->mdio;
+    adm_set_wan_keep_tagging(mdio, enable);
+}
 

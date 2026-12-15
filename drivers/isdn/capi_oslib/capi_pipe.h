@@ -46,6 +46,7 @@ struct capi_pipe {
 #define CAPI_PIPE_TIMEOUT           -4
 #define CAPI_PIPE_DELETED           -5
 #define CAPI_PIPE_BUFFER_TO_SMALL   -6
+#define CAPI_PIPE_INTERRUPTED       -7
 
 int Capi_Receive_From_Pipe(struct capi_pipe *, unsigned char *, unsigned int, unsigned long *, unsigned int);
 int Capi_Send_To_Pipe(struct capi_pipe *, unsigned char *, unsigned int, unsigned int);

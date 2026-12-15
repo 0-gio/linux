@@ -232,6 +232,8 @@ static void r4k_wait_idle(void) {
  *  0x40x Abfrage ob diese entsprechende Speedup erlaubt     
  *  0x801 kein speedup/down       (USB-Treiber)
  *  0x800 speed-down entlocken
+ *  0x1001 kein speedup/down       (ATM-Treiber)
+ *  0x1000 speed-down entlocken
  * Initial sind Änderungen an der Clock nicht freigeschaltet
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_AVM_POWER
@@ -250,8 +252,21 @@ int speedup_CallBackPowerManagmentControl (int state) {
         return 0;
     }
     if(state & 0x800) {
-        avm_idle_timestamp     = jiffies;
-        avm_idle_lock_speedup2 = state & 1; /*--- speed-up/down verboten ---*/
+        avm_idle_timestamp      = jiffies;
+        if(state & 1) {
+            avm_idle_lock_speedup2 |= 0x800; /*--- speed-up/down verboten ---*/
+        } else {
+            avm_idle_lock_speedup2 &= ~0x800; /*--- speed-up/down an ---*/
+        }
+        return 0;
+    }
+    if(state & 0x1000) {
+        avm_idle_timestamp      = jiffies;
+        if(state & 1) {
+            avm_idle_lock_speedup2 |= 0x1000; /*--- speed-up/down verboten ---*/
+        } else {
+            avm_idle_lock_speedup2 &= ~0x1000; /*--- speed-up/down an ---*/
+        }
         return 0;
     }
     if(state & 0x100) {

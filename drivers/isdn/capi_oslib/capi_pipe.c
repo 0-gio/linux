@@ -1,4 +1,4 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/wait.h>
@@ -22,12 +22,17 @@ struct workqueue_struct *pipe_workqueue;
 \*------------------------------------------------------------------------------------------*/
 int Capi_Receive_From_Pipe(struct capi_pipe *P, unsigned char *RxBuffer, unsigned int RxBufferLen, unsigned long *received, unsigned int Suspend) {
     unsigned int Len, CopyLength;
+    int status;
+
     if(P->delete_pending) {
         return CAPI_PIPE_DELETED;
     }
 
-    if(P->with_lock)
-        down_interruptible(&(P->Lock));
+    if(P->with_lock) {
+        status = down_interruptible(&(P->Lock));
+        if(status)
+            return CAPI_PIPE_INTERRUPTED;
+    }
 
 Capi_Receive_From_Pipe_restart:
     /*--- if(RxBuffer) ---*/
@@ -40,9 +45,14 @@ Capi_Receive_From_Pipe_restart:
         if(P->with_lock)
             up(&(P->Lock));
         if(Suspend == CAPI_SUSPEND) {
-            down_interruptible(&(P->rx_Wait));
-            if(P->with_lock)
-                down_interruptible(&(P->Lock));
+            status = down_interruptible(&(P->rx_Wait));
+            if(status)
+                return CAPI_PIPE_INTERRUPTED;
+            if(P->with_lock) {
+                status = down_interruptible(&(P->Lock));
+                if(status)
+                    return CAPI_PIPE_INTERRUPTED;
+            }
             atomic_dec(&(P->rx_waiting));
             if(P->delete_pending) {
                 if(P->with_lock)
@@ -114,13 +124,17 @@ Capi_Receive_From_Pipe_restart:
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int Capi_Send_To_Pipe(struct capi_pipe *P, unsigned char *TxBuffer, unsigned int TxBufferLen, unsigned int Suspend) {
+    int status;
 
     if(P->delete_pending) {
         return CAPI_PIPE_DELETED;
     }
 
-    if(P->with_lock)
-        down_interruptible(&(P->Lock));
+    if(P->with_lock) {
+        status = down_interruptible(&(P->Lock));
+        if(status)
+            return CAPI_PIPE_INTERRUPTED;
+    }
 
 Capi_Send_To_Pipe_restart:
 
@@ -135,9 +149,14 @@ Capi_Send_To_Pipe_restart:
         if(P->with_lock)
             up(&(P->Lock));
         if(Suspend == CAPI_SUSPEND) {
-            down_interruptible(&(P->tx_Wait));
-            if(P->with_lock)
-                down_interruptible(&(P->Lock));
+            status = down_interruptible(&(P->tx_Wait));
+            if(status)
+                return CAPI_PIPE_INTERRUPTED;
+            if(P->with_lock) {
+                status = down_interruptible(&(P->Lock));
+                if(status)
+                    return CAPI_PIPE_INTERRUPTED;
+            }
             atomic_dec(&(P->tx_waiting));
             if(P->delete_pending) {
                 if(P->with_lock)
@@ -223,7 +242,9 @@ int Capi_Create_Pipe(struct capi_pipe *P, char *Name, unsigned char *Buffer, uns
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int Capi_Delete_Pipe(struct capi_pipe *P) {
-    down_interruptible(&(P->Lock));
+    int status = down_interruptible(&(P->Lock));
+    if(status)
+        return CAPI_PIPE_INTERRUPTED;
     P->delete_pending = 1;
     init_completion(&P->complete);
     up(&(P->Lock));

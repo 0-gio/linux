@@ -64,7 +64,8 @@ struct avm_new_switch_struct {
         unsigned short vid;               /* Tag untagged incoming packets with this VID */
     } port[AVM_CPMAC_MAX_PORTS];
     struct {
-        unsigned char  written;           /* Flag, if info is already written */
+        unsigned char  written : 1;       /* Flag, if info is already written */
+        unsigned char  active  : 1;       /* Flag, if info is already written */
         unsigned char  target_mask;       /* Mask for the ports that should receive tagged packets */
         unsigned short vid;               /* ID of the VLAN group (preferrably 2-15) */
     } vlan[AVM_CPMAC_MAX_VLAN_GROUPS];
@@ -118,7 +119,6 @@ struct avm_cpmac_config_struct {
 
 /*------------------------------------------------------------------------------------------*\
  * Structure to define switch configuration                                                 *
- *  *** to be used temporarily! ***                                                         *
  *                                                                                          *
  *  number_of_devices - Number of devices defined in this structure                         *
  *  wanport           - Port that is used for WAN; 0xff means that no ethernet port is WAN  *
@@ -172,6 +172,10 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07
 #define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08
 #define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0a
+#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0b
+#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0c
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0d
 
 
 struct avm_cpmac_ioctl_struct {
@@ -184,6 +188,8 @@ struct avm_cpmac_ioctl_struct {
             unsigned int reg, value;
         } switch_register;                          /* SET_SWITCH_REGISTER, GET_SWITCH_REGISTER */
         adm_phy_power_setup_t phy_power_setup;      /* SET_PHY_POWER, GET_PHY_POWER */
+        unsigned int result;                        /* GET_WAN_KEEPTAG */
+        unsigned short port_out_vid_map[4];         /* GET_PORT_OUT_VID_MAP */
     } u;
 };
 
@@ -192,6 +198,8 @@ struct avm_cpmac_ioctl_struct {
 #ifdef __KERNEL__
 void cpmac_register_wan_receive(void (*wan_receive)(struct sk_buff *skb));
 void cpmac_unregister_wan_receive(void);
+#define CPMACWAN_SET_WAN_KEEP_TAGGING_AVAILABLE
+void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable);
 #endif
 
 #endif /*--- #if !defined(AVM_CPMAC_H) ---*/

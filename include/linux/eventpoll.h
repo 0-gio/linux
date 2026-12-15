@@ -32,11 +32,11 @@
  * On x86-64 make the 64bit structure have the same alignment as the
  * 32bit structure. This makes 32bit emulation easier.
  */
-#ifdef __x86_64__
+/*--- #ifdef __x86_64__ ---*/
 #define EPOLL_PACKED __attribute__((packed))
-#else
-#define EPOLL_PACKED
-#endif
+/*--- #else ---*/
+/*--- #define EPOLL_PACKED ---*/
+/*--- #endif ---*/
 
 struct epoll_event {
 	__u32 events;

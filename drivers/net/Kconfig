@@ -1431,59 +1431,12 @@ config AVM_CPMAC_NUM_RX_BUFFERS
     depends on AVM_CPMAC
     default 256
 
-config AVM_CPMAC_PORTS
-    int "Number of ports"
-    depends on AVM_CPMAC
-    help
-      Number of ports at the cpmac device
-      (To be removed after CeBit)
-
 config AVM_CPMAC_SWITCH
     bool "Support for switches (currently ADM6996 family)"
-    depends on AVM_CPMAC && MIPS_UR8
+    depends on AVM_CPMAC
     default y
     help
       Code for the ADMtek switch family ADM6996 (L, LC, FC)
-      (UR8 dependency to be removed after CeBit)
-
-config AVM_CPMAC_ADM6996
-    bool "Support for ADM6996L and ADM6996LC switch"
-    depends on AVM_CPMAC
-    help
-      Code for support of the ADMtek switches ADM6996L and ADM6996LC
-      (To be removed after CeBit)
-
-config AVM_CPPHY_LOW
-	tristate "AVM CPPHY internal phy on low cpmac support"
-	depends on AVM_CPMAC
-    default m
-	help
-	  This driver is developed for the FRITZ!Box network hardware using internal phy on low cpmac.
-	  (To be removed after CeBit)
-
-config AVM_CPPHY_LOW_SWITCH
-	tristate "AVM CPPHY ohio with switch support"
-	depends on AVM_CPMAC
-    default m
-	help
-	  This driver is developed for the FRITZ!Box ohio network hardware with ADM6996L switch.
-	  (To be removed after CeBit)
-
-config AVM_CPPHY_HIGH
-	tristate "AVM CPPHY internal phy on high cpmac support"
-	depends on AVM_CPMAC
-    default m
-	help
-	  This driver is developed for the FRITZ!Box network hardware using internal phy on high cpmac.
-	  (To be removed after CeBit)
-
-config AVM_CPPHY_HIGH_SWITCH
-	tristate "AVM CPPHY switch on high cpmac support"
-	depends on AVM_CPMAC
-    default m
-	help
-	  This driver is developed for the FRITZ!Box network hardware with ADM6996L switch on high cpmac.
-	  (To be removed after CeBit)
 
 config LNE390
 	tristate "Mylex EISA LNE390A/B support (EXPERIMENTAL)"

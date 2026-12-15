@@ -198,19 +198,21 @@ void ur8_pre_init(void) {
     volatile struct _hw_gpio *G = (struct _hw_gpio *)UR8_GPIO_BASE;
     volatile union _hw_non_reset *R = (union _hw_non_reset *)UR8_RESET_BASE;
     volatile struct _hw_clock *C = (struct _hw_clock *)UR8_CLOCK_BASE;
+    volatile struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
     unsigned int baud = ((ur8_get_clock(avm_clock_id_peripheral) / 38400) + 8) >> 4;
 
     prom_printf("[ur8_pre_init] System Clk = %u Hz               \n", ur8_get_clock(avm_clock_id_peripheral));
     
-
     C->PDCR.Bits.uartp = 0;
     C->PDCR.Bits.gpiop = 0;
     C->PDCR.Bits.pcip = 0;
-
+    C->PDCR.Bits.mcbspp = 0;
+    prom_printf("PDCR %p: %x\n", &C->PDCR.Register, C->PDCR.Register);
 
     R->Bits.uart0_unreset = 1;
     R->Bits.gpio_unreset = 1;
-    R->Bits.mcsp_unreset = 1;
+    /*--- R->Bits.tdm_unreset = 1; ---*/
+    prom_printf("RESET_PRCR %p: %x\n", &R->Reg, R->Reg);
 
     G->Direction.Bits.uart0_rd = 0;  /*--- output ---*/
     G->Direction.Bits.uart0_td = 0;  /*--- output ---*/
@@ -248,8 +250,22 @@ void ur8_pre_init(void) {
     G->Enable.Bits.pgnt2 = 0;  /*--- function ---*/
     G->Direction.Bits.pintb = 0; /*--- output ---*/
     G->Enable.Bits.pintb = 0;  /*--- function ---*/
+#if 0 
+    /*--- for PCM-bus (pcmlink): ---*/
+    /*--- prom_printf("[pcmlink: set tdm-pins]\n"); ---*/
+    R->Bits.mcsp_unreset = 1;
+    G->Direction.Bits.tdmrd  = GPIO_INPUT_PIN;
+    G->Enable.Bits.tdmrd     = FUNCTION_PIN;
+    G->Direction.Bits.tdmtd  = GPIO_OUTPUT_PIN;
+    G->Enable.Bits.tdmtd     = FUNCTION_PIN;
+    G->Direction.Bits.tdmclk = GPIO_INPUT_PIN;
+    G->Enable.Bits.tdmclk    = FUNCTION_PIN;
+    G->Direction.Bits.tdmfs  = GPIO_INPUT_PIN;
+    G->Enable.Bits.tdmfs     = FUNCTION_PIN;
 
-
+    BOOT->tdmselreg          = 0; /*--- MCSP ---*/   
+    prom_printf("TDM_SEL %p: %x\n", &BOOT->tdmselreg, BOOT->tdmselreg);
+#endif
     U->lc.Bits.ws = 3;   /*--- 8 Bit ---*/
     U->lc.Bits.dlab = 1;
     U->data.tx.data = baud;

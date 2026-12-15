@@ -44,6 +44,7 @@ struct _capi_oslib_open_data {
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     unsigned int B3BlockSize;
+    unsigned int AllocB3BlockSize;
     unsigned int B3WindowSize;
     unsigned int MaxNCCIs;
     unsigned int MessageBufferSize;

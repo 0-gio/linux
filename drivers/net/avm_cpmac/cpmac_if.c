@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -13,7 +13,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 #include <stdarg.h>
 #include <linux/interrupt.h>
@@ -21,7 +21,6 @@
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
-#include <linux/if_vlan.h>
 #include <linux/proc_fs.h>
 #include <asm/io.h>
 #if !defined(CONFIG_NETCHIP_ADM69961)
@@ -89,16 +88,16 @@ cpmac_err_t cpmac_if_control_ind(cpmac_priv_t *cpmac_priv, cpmac_control_ind_t c
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     if(cpmac_if_check_mac_handle(cpmac_priv) != CPMAC_ERR_NOERR) {
-        DEB_ERR("cpmac_if_control_ind, ill mac_handle %p\n", cpmac_priv);
+        DEB_ERR("[cpmac_if_control_ind] ill mac_handle %p\n", cpmac_priv);
     } else {
-        DEB_INFO("cpmac_if_control_ind, got %u\n", control);
+        DEB_INFO("[cpmac_if_control_ind] got %u\n", control);
         switch(control) {
             case CPMAC_CONTROL_IND_MDIO_STATUS:
                 {
                     unsigned int linked;
 
                     va_start(param, control);
-                    linked = va_arg(param, unsigned int); 
+                    linked = va_arg(param, unsigned int);
                     cpmac_main_handle_mdio_status_ind(cpmac_priv, linked);
                     va_end(param);
                 }
@@ -110,7 +109,7 @@ cpmac_err_t cpmac_if_control_ind(cpmac_priv_t *cpmac_priv, cpmac_control_ind_t c
                 ret = (cpmac_err_t) cpmac_devices_installed;
                 break;
             default:
-                DEB_WARN("cpmac_if_control_ind, unknown control %u\n", control);
+                DEB_WARN("[cpmac_if_control_ind] unknown control %u\n", control);
                 break;
         }
     }
@@ -142,42 +141,49 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb
     int is_wan = 0;
 
     if(cpmac_if_check_mac_handle(cpmac_priv) != CPMAC_ERR_NOERR) {
-        DEB_ERR("cpmac_if_data_from_phy, ill mac_handle %p\n", cpmac_priv);
+        DEB_ERR("[cpmac_if_data_from_phy] ill mac_handle %p\n", cpmac_priv);
         ret = CPMAC_ERR_ILL_HANDLE;
     } else {
         struct net_device *p_dev = cpmac_priv->owner;
 
-        DEB_TRC("cpmac_if_data_from_phy, rcv %u bytes\n", length);
+        /* Strip potential padding */
         __skb_trim(skb, length);
+        DEB_TRC("[cpmac_if_data_from_phy] %u %:24B ... \n", skb->len, skb->data);
 
         /* invalidate the cache: data written by dma */
-        dma_cache_inv((unsigned long) skb->data, skb->len);    
+        dma_cache_inv((unsigned long) skb->data, skb->len);
 
         /* 802.1q vlan stuff, discard received packet if: */
         /* port is not setup for VLAN but frame is vlan tagged or */
         /* is not vlan tagged but exceeds 1518 bytes or */
         /* port is setup for VLAN but frame is not vlan tagged and exceeds 1518 bytes */
-        if(   (!cpmac_priv->enable_vlan && (   (   (length > CPMAC_VLAN_TCI_END_OFFSET) 
-                                                && CPMAC_VLAN_IS_802_1Q_FRAME(skb->data))
-                                            || (length > 1518)))
-           || (   cpmac_priv->enable_vlan && (length > 1518) 
-               && !CPMAC_VLAN_IS_802_1Q_FRAME(skb->data))) {
-            dev_kfree_skb_any(skb);
-            if(length > 1518) {
-                cpmac_priv->local_stats_rx_length_errors++;
+        if(   (!cpmac_priv->enable_vlan && (   (   (length > CPMAC_VLAN_TCI_END_OFFSET)
+                                                && CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)
+                                               )
+                                            || (length > 1518)
+                                           )
+              )
+           || (   cpmac_priv->enable_vlan && (length > 1518)
+               && !CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)
+              )
+           || CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)
+          ) {
+                dev_kfree_skb_any(skb);
+                if(length > 1518) {
+                    cpmac_priv->local_stats_rx_length_errors++;
             }
             cpmac_priv->local_stats_rx_errors++;
-            DEB_WARN("cpmac_if_data_from_phy, drop pkt len %u\n", length);
+            DEB_WARN("[cpmac_if_data_from_phy] drop pkt len %u\n", length);
             ret = CPMAC_ERR_DROPPED;
         } else {
             /* Got VLAN packet. Relabel it. */
             if(CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)) {
-                unsigned short vid = (CPMAC_VLAN_GET_VLAN_ID(skb->data)) & 0xf;
-                int devoffset = cpmac_priv->map_devoffset_in[vid];
-                int port = cpmac_priv->map_port_in[vid];
+                unsigned short vid = CPMAC_VLAN_GET_VLAN_ID(skb->data);
+                int devoffset = cpmac_priv->map_in[vid].dev;
+                int port = cpmac_priv->map_in[vid].port;
 
                 if((p_dev = cpmac_priv->devs[devoffset]) == 0) {
-                    DEB_ERR("cpmac: packet dropped, device disappeared\n");
+                    DEB_ERR("[cpmac_if_data_from_phy] packet dropped, device disappeared\n");
                     /* FIXME Dropped-Counter */
                     dev_kfree_skb_any(skb);
                     return CPMAC_ERR_DROPPED;
@@ -189,7 +195,9 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb
 #               if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG)
                 log_from_dmaqueue(is_wan);
 #               endif/*--- #if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG) ---*/
-                if(!is_wan || cpmac_priv->wanport_keeptags == 0) {
+                if(   !is_wan
+				   || cpmac_priv->wanport_keeptags == 0
+				   || cpmac_priv->wanport_default_vid == vid) {
                     memmove(skb->data+VLAN_HLEN, skb->data, 12);
                     skb_pull(skb, VLAN_HLEN);
                 }
@@ -213,7 +221,7 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb
                 }
 #               endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
             } else if(cpmac_priv->enable_vlan) {
-                DEB_INFO("cpmac_if_data_from_phy, no 802.1, %u\n", skb->len);
+                DEB_INFO("[cpmac_if_data_from_phy] no 802.1, %u\n", skb->len);
             } else {
                 /***************\
                  * HW 94.0.0.0 *
@@ -232,10 +240,10 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb
                 }
 #               endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
             }
-            DEB_TRC("cpmac_if_data_from_phy, %u %18B ... \n", skb->len, skb->data);
             skb->protocol = eth_type_trans(skb, p_dev);
             skb->ip_summed = CHECKSUM_NONE;
             skb->dev = p_dev;
+            /*--- DEB_TRC("[cpmac_if_data_from_phy] last data was received for device %s\n", skb->dev); ---*/
             if(is_wan && cpmac_wan_receive) {
                 (*cpmac_wan_receive)(skb);
             } else {
@@ -253,7 +261,7 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb
 \*------------------------------------------------------------------------------------------*/
 #if defined(CPMAC_TX_TIMEOUT)
 cpmac_err_t cpmac_if_teardown_complete(cpmac_priv_t *cpmac_priv) {
-    DEB_WARN("cpmac_if_teardown_complete, init\n");
+    DEB_WARN("[cpmac_if_teardown_complete] init\n");
     netif_wake_queue(cpmac_priv->owner);
     return CPMAC_ERR_NOERR;
 }
@@ -271,10 +279,10 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
     char DevName[16];
 
     if(phy->instance >= CPMAC_MAX_PHY) {
-        DEB_ERR("cpmac_if_register, phy_id %u exceeds limit\n", phy->instance);
+        DEB_ERR("[cpmac_if_register] phy_id %u exceeds limit\n", phy->instance);
         ret = CPMAC_ERR_EXCEEDS_LIMIT;
     } else if(g_dev_array[phy->instance].p_dev) {
-        DEB_ERR("cpmac_if_register, phy_id %u already registered\n", phy->instance);
+        DEB_ERR("[cpmac_if_register] phy_id %u already registered\n", phy->instance);
         ret = CPMAC_ERR_ALREADY_REGISTERED;
     } else {
         if(!phy->cpmac_switch) {
@@ -283,7 +291,7 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
             sprintf(DevName, "cpmac%u", phy->instance); /* Switch */
         }
         if(!(p_dev = alloc_netdev(sizeof(cpmac_priv_t), DevName, cpmac_main_dev_init))) {
-            DEB_ERR("cpmac_if_register, no mem for device.\n");
+            DEB_ERR("[cpmac_if_register] no mem for device.\n");
             ret = CPMAC_ERR_NOMEM;
         } else {
             cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
@@ -291,8 +299,8 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
             cpmac_priv->inst = phy->instance;
             /*--- cpmac_priv->cpu_freq = avalanche_clkc_get_freq(CLKC_MIPS); ---*/
             g_dev_array[cpmac_priv->inst].p_dev = p_dev;
-            memcpy(&g_dev_array[cpmac_priv->inst].service_funcs, 
-                   service_funcs, 
+            memcpy(&g_dev_array[cpmac_priv->inst].service_funcs,
+                   service_funcs,
                    sizeof(cpmac_service_funcs_t));
             g_dev_array[cpmac_priv->inst].phy_handle = phy_handle;
 
@@ -301,24 +309,27 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
             cpmac_devices_installed++;
 
             /* Initialize procfs entries */
+#if defined(CONFIG_PROC_FS)
             cpmac_priv->procfs_dir = proc_mkdir("driver/avm_cpmac", NULL);
             cpmac_priv->procfs_dir = proc_mkdir(p_dev->name, cpmac_priv->procfs_dir);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
             /* init PHY */
-            g_dev_array[cpmac_priv->inst].service_funcs.init(g_dev_array[cpmac_priv->inst].phy_handle, 
+            g_dev_array[cpmac_priv->inst].service_funcs.init(g_dev_array[cpmac_priv->inst].phy_handle,
                                                              (void *)cpmac_priv);
-            tasklet_init(&cpmac_priv->tasklet, g_dev_array[cpmac_priv->inst].service_funcs.isr_tasklet, 
+            tasklet_init(&cpmac_priv->tasklet, g_dev_array[cpmac_priv->inst].service_funcs.isr_tasklet,
                          (unsigned long)phy_handle);
 
             failed = register_netdev(p_dev);
             if(failed) {
-                DEB_ERR("Could not register device for inst %d because of reason code %d.\n", 
+                DEB_ERR("[cpmac_if_register] Could not register device for inst %d because of reason code %d.\n",
                         phy->instance, failed);
                 free_netdev(p_dev);
                 ret = CPMAC_ERR_REGISTER_FAILED;
             } else {
-                DEB_ERR("cpmac_if_register, dev %s (phy_id %u) registered\n", DevName, phy->instance);
-                (void) cpmac_set_queue(p_dev);
+                DEB_ERR("[cpmac_if_register] dev %s (phy_id %u) registered\n", DevName, phy->instance);
+				if (p_dev->tx_queue_len)
+                   (void) cpmac_set_queue(p_dev);
             }
         }
     }
@@ -332,13 +343,13 @@ cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     if((ret = cpmac_if_check_mac_handle(cpmac_priv)) != CPMAC_ERR_NOERR) {
-        DEB_ERR("cpmac_if_release, ill mac_handle, %p\n", cpmac_priv);
+        DEB_ERR("[cpmac_if_release] ill mac_handle, %p\n", cpmac_priv);
     } else {
         cpphy_func_deinit_t deinit;
         cpmac_phy_handle_t *phy_handle;
         struct net_device *p_dev = cpmac_priv->owner;
 
-        DEB_INFO("cpmac_if_release, %s\n", p_dev->name);
+        DEB_INFO("[cpmac_if_release] %s\n", p_dev->name);
 
         cpmac_main_stop_timer();
 
@@ -349,7 +360,7 @@ cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv) {
         unregister_netdev(p_dev);   /* this will invoke cpmac_main_dev_close(): teardown */
 
         /* leave int working until teardown has completed */
-        set_bit(0, &cpmac_priv->set_to_close); 
+        set_bit(0, &cpmac_priv->set_to_close);
         tasklet_kill(&cpmac_priv->tasklet);
 
         g_dev_array[cpmac_priv->inst].p_dev = NULL;

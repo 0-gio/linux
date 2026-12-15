@@ -27,6 +27,7 @@
 #include <linux/vmalloc.h>
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
+#include <linux/delay.h>
 
 #include <asm/cpu.h>
 #include <asm/bootinfo.h>
@@ -49,8 +50,8 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/* #define OHIO_CLK_DEBUG  */ 
-/* #define OHIO_CLK_SWITCH_EMULATE  */ 
+/*--- #define OHIO_CLK_DEBUG   ---*/
+/*--- #define OHIO_CLK_SWITCH_EMULATE  ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -88,7 +89,9 @@ struct _ohio_clk_notify_system_clock_change {
 
 static spinlock_t ohio_clock_switch_spinlock;
 static struct _ohio_clk_notify_system_clock_change *ohio_system_clock_notify_first;
+#if defined(CONFIG_PROC_FS)
 static struct proc_dir_entry *ohio_change_clock_entry;
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 #define MAX_CLK_LISTENTRY       10
 static struct _clk_listentry  {
@@ -137,7 +140,9 @@ static void free_clk_listentry(struct _ohio_clk_notify_system_clock_change *entr
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_PROC_FS)
 static int __init ohio_clk_switch_init(void);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 static unsigned int ohio_call_clock_notifier(enum _avm_clock_id clock_id, unsigned int clk);
 static unsigned int ohio_set_mips_clock(unsigned int clk, unsigned int force);
 static unsigned int ohio_set_system_clock(unsigned int clk, unsigned int dspclock, unsigned int force);
@@ -159,7 +164,7 @@ struct _valid_clk {
     unsigned int freq;
     unsigned int dspfreq;     /*--- falls die DSP-Clock von diesem Takt abgeleitet wird ---*/
     unsigned int startup;
-    unsigned int prefer;      /*--- preferierter Systemclock falls DSP-Clock einzustellen ---*/  
+    unsigned int prefer;      /*--- preferierter Systemclock falls DSP-Clock einzustellen ---*/
 };
 
 struct _valid_clk valid_system_clk[] = {
@@ -172,8 +177,8 @@ struct _valid_clk valid_system_clk[] = {
     { freq:125000000, dspfreq: 250000000, pre_div: 1, mult: 10, post_div: 2,  post_div2: 1, prefer: 1, startup: 1},
     { freq:137500000, dspfreq: 137500000, pre_div: 1, mult: 11, post_div: 2,  post_div2: 2 },
     { freq:137500000, dspfreq: 275000000, pre_div: 1, mult: 11, post_div: 2,  post_div2: 1 },
-    { freq:150000000, dspfreq: 150000000, pre_div: 1, mult: 12, post_div: 2,  post_div2: 2, prefer: 1 },
-    { freq:150000000, dspfreq: 300000000, pre_div: 1, mult: 12, post_div: 2,  post_div2: 1 },
+    { freq:150000000, dspfreq: 150000000, pre_div: 1, mult: 12, post_div: 2,  post_div2: 2,},
+    { freq:150000000, dspfreq: 300000000, pre_div: 1, mult: 12, post_div: 2,  post_div2: 1, prefer: 1 },
     { freq:162500000, dspfreq: 162500000, pre_div: 2, mult: 13, post_div: 1,  post_div2: 1 },
     { 0, 0, 0, 0 }
 };
@@ -188,18 +193,18 @@ struct _valid_clk valid_mips_clk_with_dsp_xtal[] = {
     { freq: default_ohio_dsp_xtal * 7, pre_div: 1, mult:  7, post_div: 1 },  /* 247296000 Hz */
     { 0, 0, 0, 0 }
 };
-
+/*--- kein hoch- und runtertakten erlauben ! ---*/
 struct _valid_clk valid_mips_clk_with_lan_xtal[] = {
     { freq: default_ohio_lan_xtal * 1, pre_div: 1, mult:  1, post_div: 1 },  /* 25 Mhz */
     { freq: default_ohio_lan_xtal * 2, pre_div: 1, mult:  2, post_div: 1 },
     { freq: default_ohio_lan_xtal * 3, pre_div: 1, mult:  3, post_div: 1 },
     { freq: default_ohio_lan_xtal * 4, pre_div: 1, mult:  4, post_div: 1 },
-    { freq: default_ohio_lan_xtal * 5, pre_div: 1, mult:  5, post_div: 1 },
+    /*--- { freq: default_ohio_lan_xtal * 5, pre_div: 1, mult:  5, post_div: 1 }, ---*/
     { freq: default_ohio_lan_xtal * 6, pre_div: 1, mult:  6, post_div: 1 },  /* 150 MHz */
     { freq: default_ohio_lan_xtal * 7, pre_div: 1, mult:  7, post_div: 1 },  /* 175 MHz */
     { freq: default_ohio_lan_xtal * 8, pre_div: 1, mult:  8, post_div: 1 },  /* 200 MHz */
     { startup: 1, freq: default_ohio_lan_xtal * 9, pre_div: 1, mult:  9, post_div: 1 },  /* 225 MHz */
-    { freq: default_ohio_lan_xtal * 10, pre_div: 1, mult:  10, post_div: 1 },  /* 250 MHz */
+    /*--- { freq: default_ohio_lan_xtal * 10, pre_div: 1, mult:  10, post_div: 1 },   ---*//* 250 MHz */
     { 0, 0, 0, 0 }
 };
 
@@ -209,7 +214,7 @@ union EMIF_SDRAMTimingReg ohio_SDRAM_config[3] = {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifdef USE_CL2_RAMS
-    { 
+    {
         /*--- 125 MHz CS2 ---*/
 #define EMIF_SDRAM_TIMING_125MHZ    0
         Bits: {
@@ -251,7 +256,7 @@ union EMIF_SDRAMTimingReg ohio_SDRAM_config[3] = {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #else
-    { 
+    {
         /*--- 125 MHz CS2 ---*/
 #define EMIF_SDRAM_TIMING_125MHZ    0
         Bits: {
@@ -296,7 +301,7 @@ union EMIF_SDRAMTimingReg ohio_SDRAM_config[3] = {
 /*------------------------------------------------------------------------------------------*\
  * HWRevision die keinen DSP Quarz besetzen mit Space getrennt
 \*------------------------------------------------------------------------------------------*/
-char *AVM_LAN_CLK_HWREV_LIST = " 105 B104 B103 ";
+char *AVM_LAN_CLK_HWREV_LIST = " 134 105 B104 B103 ";
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -308,18 +313,17 @@ static struct _valid_clk *ohio_get_valid_mips_clk_table(void) {
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
     struct _hw_boot *BOOT = (struct _hw_boot *)OHIO_DEVICE_CONFIG_BASE;
 
-    if(V) { 
+    if(V) {
 #if defined(OHIO_CLK_DEBUG)
         DEB_ERR("[ohio_get_valid_mips_clk_table] use: %s\n", table_name);
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
         return V;
     }
-
     prom_init();
+    hwrev = prom_getenv("HWRevision");
 #if defined(OHIO_CLK_DEBUG)
     prom_printf("[ohio_get_valid_mips_clk_table] HWRevision=\"%s\"\n", hwrev);
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
-    hwrev = prom_getenv("HWRevision");
     if(hwrev) {
         char _buff[20];
         char *buff = _buff;
@@ -335,7 +339,7 @@ static struct _valid_clk *ohio_get_valid_mips_clk_table(void) {
         prom_printf("[ohio_get_valid_mips_clk_table] %s\n", p);
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
         /*----------------------------------------------------------------------------------*\
-         * ist 2. CPU Profi-VoIP syncron haben wir nur einen 25MHz Quarz
+         * ist 2. CPU Profi-VoIP synchron haben wir nur einen 25MHz Quarz
         \*----------------------------------------------------------------------------------*/
         if(p && (BOOT->hw_boot_config.Bits.mips_async == 0)) {
             p += sizeof("CPU_NR=") - 1;
@@ -383,13 +387,13 @@ unsigned int ohio_clk_get_pll_factor2(struct _ohio_clock_pll *pll, unsigned int 
         if(pll->PLL_pre_div.Bits.diven == 1) {
             count /= pll->PLL_pre_div.Bits.ratio + 1;
         }
-        
+
         count *= pll->PLL_mult.Bits.pllm + 1;
-        
+
         if(pll->PLL_post_div2.Bits.diven == 1) {
             count /= pll->PLL_post_div2.Bits.ratio + 1;
         }
-    } 
+    }
     return count;
 }
 
@@ -405,10 +409,21 @@ unsigned int ohio_clk_get_pll_factor(struct _ohio_clock_pll *pll, unsigned int c
         if(pll->PLL_post_div.Bits.diven == 1) {
             count /= pll->PLL_post_div.Bits.ratio + 1;
         }
-    } 
+    }
     return count;
 }
-
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ohio_wait_for_gostat(struct _ohio_clock_pll *PLL) {
+#if 1
+    unsigned int Count = 0;
+    while(PLL->PLL_stat.Bits.gostat && (Count < 1000)) {
+        Count++;
+    }
+#else
+    udelay(1);
+#endif
+}
 /*------------------------------------------------------------------------------------------*\
  * Fässt nur die PLL-Werte an, die unterschiedlich sind (nur möglich für post-divider)
  * Setzt voraus, das PLL läuft, und kein einzelner Wert disabled/enabled werden muss
@@ -416,10 +431,10 @@ unsigned int ohio_clk_get_pll_factor(struct _ohio_clock_pll *pll, unsigned int c
  * RetVal: 0 ok (nur post_div & post_div2 anfassbar) sonst komplettes Umprogrammieren notwendig
  * (mult und pre setzen Auschalten der PLL vorraus)
 \*------------------------------------------------------------------------------------------*/
-static int ohio_clk_setpost_div_by_runningpll(struct _ohio_clock_pll *PLL, 
-                             unsigned int enable, 
-                             unsigned int mult, 
-                             unsigned int pre_div, 
+static int ohio_clk_setpost_div_by_runningpll(struct _ohio_clock_pll *PLL,
+                             unsigned int enable,
+                             unsigned int mult,
+                             unsigned int pre_div,
                              unsigned int post_div,
                              unsigned int post_div2) {
     int flags;
@@ -460,38 +475,41 @@ static int ohio_clk_setpost_div_by_runningpll(struct _ohio_clock_pll *PLL,
     }
     if(post_div && (post_div != PLL->PLL_post_div.Bits.ratio + 1)) {
         DEB_TRACE("ohio_clk_setpost_div_by_runningpll: reconfig pll post_div %u\n", post_div);
-        PLL->PLL_cmd_en.Bits.goset  = 1;
+        ohio_wait_for_gostat(PLL);
+        PLL->PLL_cmd_en.Bits.goset = 1;
         PLL->PLL_post_div.Bits.ratio = post_div - 1;
-        PLL->PLL_cmd.Bits.goset     = 1;
+        PLL->PLL_cmd.Bits.goset    = 1;
     }
     if(post_div2 && (post_div2 != PLL->PLL_post_div2.Bits.ratio + 1)) {
+        ohio_wait_for_gostat(PLL);
         DEB_TRACE("ohio_clk_setpost_div_by_runningpll: reconfig pll post_div2 %u\n", post_div2);
-        PLL->PLL_cmd_en.Bits.goset  = 1;
+        PLL->PLL_cmd_en.Bits.goset = 2;
         PLL->PLL_post_div2.Bits.ratio = post_div2 - 1;
         PLL->PLL_cmd.Bits.goset     = 1;
     }
+    ohio_wait_for_gostat(PLL);
     spin_unlock_irqrestore(&ohio_clock_spinlock, flags);
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ohio_clk_set_pll(struct _ohio_clock_pll *PLL, 
-                             unsigned int enable, 
-                             unsigned int mult, 
-                             unsigned int pre_div, 
+static void ohio_clk_set_pll(struct _ohio_clock_pll *PLL,
+                             unsigned int enable,
+                             unsigned int mult,
+                             unsigned int pre_div,
                              unsigned int post_div,
                              unsigned int post_div2) {
 
     int flags;
-#if defined(OHIO_CLK_SWITCH_EMULATE)
     struct _hw_clock *ohio_clock = (struct _hw_clock *)OHIO_CLOCK_BASE;
+#if defined(OHIO_CLK_SWITCH_EMULATE)
     DEB_ERR("[ohio_clk_set_pll] ignore PLL-SWITCH %s mult=%u pre_div=%u post_div=%u post_div2=%u\n",
              PLL == &(ohio_clock->SYSTEM_PLL) ? "system" :
              PLL == &(ohio_clock->MIPS_PLL) ? "mips" :
              PLL == &(ohio_clock->USB_PLL) ? "usb" : "unknown",
              mult, pre_div, post_div, post_div2);
-    return 0;
+    return;
 #endif /*--- #if defined(OHIO_CLK_SWITCH_EMULATE) ---*/
     spin_lock_irqsave(&ohio_clock_spinlock, flags);
     PLL->PLL_ctrl.Bits.pllen = 0; /*--- PLL Off ---*/
@@ -499,28 +517,35 @@ static void ohio_clk_set_pll(struct _ohio_clock_pll *PLL,
         spin_unlock_irqrestore(&ohio_clock_spinlock, flags);
         return;
     }
-
     PLL->PLL_ctrl.Bits.pllpwdn = 0; /*--- Power up ---*/
-    PLL->PLL_mult.Bits.pllm = mult - 1;
     if(pre_div) {
         PLL->PLL_pre_div.Bits.ratio = pre_div - 1;
         PLL->PLL_pre_div.Bits.diven = 1;
     } else {
         PLL->PLL_pre_div.Bits.diven = 1;
     }
-    if(post_div) {
-        PLL->PLL_cmd_en.Bits.goset = 1;
-        PLL->PLL_post_div.Bits.ratio = post_div - 1;
-        PLL->PLL_post_div.Bits.diven = 1;
+    PLL->PLL_mult.Bits.pllm = mult - 1;
+    udelay(1); 
+    ohio_wait_for_gostat(PLL);
+    if(post_div || post_div2) {
+        if(PLL == &(ohio_clock->SYSTEM_PLL)) {
+            PLL->PLL_cmd_en.Bits.goset = 3;
+        } else {
+            PLL->PLL_cmd_en.Bits.goset = 1;
+        }
+        if(post_div) {
+            PLL->PLL_post_div.Bits.ratio = post_div - 1;
+            PLL->PLL_post_div.Bits.diven = 1;
+        } else {
+            PLL->PLL_pre_div.Bits.diven = 1;
+        }
+        if(post_div2) {
+            PLL->PLL_post_div2.Bits.ratio = post_div2 - 1;
+            PLL->PLL_post_div2.Bits.diven = 1;
+        }
         PLL->PLL_cmd.Bits.goset = 1;
-    } else {
-        PLL->PLL_pre_div.Bits.diven = 1;
-    }
-    if(post_div2) {
-        PLL->PLL_cmd_en.Bits.goset = 1;
-        PLL->PLL_post_div2.Bits.ratio = post_div2 - 1;
-        PLL->PLL_post_div2.Bits.diven = 1;
-        PLL->PLL_cmd.Bits.goset = 1;
+        udelay(1);
+        ohio_wait_for_gostat(PLL);
     }
     PLL->PLL_ctrl.Bits.pllen = 1; /*--- PLL On ---*/
     spin_unlock_irqrestore(&ohio_clock_spinlock, flags);
@@ -544,7 +569,7 @@ int ohio_change_clock_read(char* buf, char **start, off_t offset, int count, int
             system_clk / 1000000, (system_clk % 1000000) / 1000,
             usb_clk / 1000000, (usb_clk % 1000000) / 1000,
             dsp_clk / 1000000, (dsp_clk % 1000000) / 1000);
-        
+
     len = strlen(buf);
     return len;
 }
@@ -564,7 +589,7 @@ int ohio_change_clock_write(struct file *file, const char __user *buff, unsigned
 
     if((p = strstr(buff, "CPU:"))) {
         p += sizeof("CPU:") - 1;
-        while(*p && (*p == ' ' || *p == '\t')) p++; 
+        while(*p && (*p == ' ' || *p == '\t')) p++;
 		clk *= simple_strtol(p, NULL, 0);
         DEB_TRACE("[ohio_change_clock_write] CPU: p=\"%s\" set to %uHz ", p, clk);
         if(ohio_set_mips_clock(clk, 0)) {
@@ -574,7 +599,7 @@ int ohio_change_clock_write(struct file *file, const char __user *buff, unsigned
         }
     } else if((p = strstr(buff, "System:"))) {
         p += sizeof("System:") - 1;
-        while(*p && (*p == ' ' || *p == '\t')) p++; 
+        while(*p && (*p == ' ' || *p == '\t')) p++;
 		clk *= simple_strtol(p, NULL, 0);
         DEB_TRACE("[ohio_change_clock_write] System: p=\"%s\" set to %uHz ", p, clk);
         if(ohio_set_system_clock(clk, 0, 0)) {
@@ -584,7 +609,7 @@ int ohio_change_clock_write(struct file *file, const char __user *buff, unsigned
         }
     } else if((p = strstr(buff, "USB:"))) {
         p += sizeof("USB:") - 1;
-        while(*p && (*p == ' ' || *p == '\t')) p++; 
+        while(*p && (*p == ' ' || *p == '\t')) p++;
 		clk *= simple_strtol(p, NULL, 0);
         DEB_TRACE("[ohio_change_clock_write] USB: p=\"%s\" set to %uHz (%u) ", p, clk, (int)simple_strtol(p, NULL, 0));
         if(ohio_set_usb_clock(clk)) {
@@ -594,7 +619,7 @@ int ohio_change_clock_write(struct file *file, const char __user *buff, unsigned
         }
     } else if((p = strstr(buff, "DSP:"))) {
         p += sizeof("DSP:") - 1;
-        while(*p && (*p == ' ' || *p == '\t')) p++; 
+        while(*p && (*p == ' ' || *p == '\t')) p++;
 		clk *= simple_strtol(p, NULL, 0);
         DEB_TRACE("[ohio_change_clock_write] DSP: p=\"%s\" set to %uHz ", p, clk);
         if(ohio_set_dsp_clock(clk)) {
@@ -634,11 +659,11 @@ int __init ohio_clk_init(void) {
     }
     /* Initialisiere Systemclock auf 125MHz mit 250MHz fuer DSP */
 
-    DEB_NOTE("[ohio_clk_init]: clockmode=%s clock ratio %s", 
+    DEB_NOTE("[ohio_clk_init]: clockmode=%s clock ratio %s",
             BOOT->hw_boot_config.Bits.mips_async ? "async":"sync",
             BOOT->hw_boot_config.Bits.mips_2to1 ? "2:1":"1:1");
 
-    /*--- if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 1)) { ---*/ 
+    /*--- if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 1)) { ---*/
         /*--- return 0; ---*/ /* system clock nicht setzen */
     /*--- } ---*/
     V = valid_system_clk;
@@ -655,6 +680,7 @@ int __init ohio_clk_init(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_OHIO_CLOCK_SWITCH)
+#if defined(CONFIG_PROC_FS)
 static int __init ohio_clk_switch_init(void) {
     ohio_change_clock_entry = create_proc_entry("clocks", 06666, NULL);
     if(ohio_change_clock_entry) {
@@ -666,6 +692,7 @@ static int __init ohio_clk_switch_init(void) {
 };
 
 late_initcall(ohio_clk_switch_init);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -771,12 +798,12 @@ static unsigned int ohio_set_mips_clock(unsigned int clk, unsigned int force) {
     unsigned int mult, post_div, pre_div;
     struct _valid_clk *V, *VStart;
     struct _hw_boot *BOOT = (struct _hw_boot *)OHIO_DEVICE_CONFIG_BASE;
-    
+
     VStart = V = ohio_get_valid_mips_clk_table();
 
     /*--- hardware is in synchrone mode 2 ---*/
     if(force == 0) {
-        if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 0)) { 
+        if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 0)) {
             int ret = ohio_set_system_clock(clk, 0, 0);
             if(ret) return ret;
 #ifdef CONFIG_AVM_POWERMETER
@@ -801,19 +828,21 @@ static unsigned int ohio_set_mips_clock(unsigned int clk, unsigned int force) {
         PowerManagmentRessourceInfo(powerdevice_cpuclock, FREQUENZ_TO_PERCENT(V->freq, 212000000));
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
     } else {
+#if 0
         DEB_ERR("[ohio_set_mips_clock]: possible value are:");
         while(VStart->freq) {
             printk(" %u.%u KHz", VStart->freq / 1000, VStart->freq % 1000);
             VStart++;
         }
         printk("\n");
+#endif
         return 1;
     }
 
     ohio_clk_set_pll(&(ohio_clock->MIPS_PLL), 1 /* enable */, mult, pre_div /* pre div */, post_div /* post div */, 0 /* post div2 */);
 
     /*--------------------------------------------------------------------------------------*\
-     * Da im Synchon mode die Systemfrequenz mit beeinflusst wird muessen alle die diese
+     * Da im Synchron mode die Systemfrequenz mit beeinflusst wird muessen alle die diese
      * Information benoetigen auch informiert werden.
     \*--------------------------------------------------------------------------------------*/
     if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 1)) { /*--- hardware is in synchrone mode ---*/
@@ -835,7 +864,7 @@ ohio_cpu_clk_set_notify_new_clk:
 
 /*------------------------------------------------------------------------------------------*\
  * dsp_clk: 0: versuche die aktuelle DSP-Clock beizubehalten, aber keine Fehlermeldung falls
- *            nicht möglich  
+ *            nicht möglich
  *          sonst: gewünschte DSP-Clock mit dieser Systemfrequenz (Aufruf von set_dsp_clock)
 \*------------------------------------------------------------------------------------------*/
 static unsigned int ohio_set_system_clock(unsigned int clk, unsigned int dsp_clk, unsigned int force) {
@@ -906,7 +935,7 @@ static unsigned int ohio_set_system_clock(unsigned int clk, unsigned int dsp_clk
         struct EMIF_register_memory_map *EMIF = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
 #ifdef USE_CL2_RAMS
-        DEB_TRACE("[speedup] (pre) (0x%x) CL%d -> CL2 Timing 0x%x -> 0x%x\n", 
+        DEB_TRACE("[speedup] (pre) (0x%x) CL%d -> CL2 Timing 0x%x -> 0x%x\n",
                 EMIF->SDRAMBankCR.i,
                 EMIF->SDRAMBankCR.Bits.cl ? 3 : 2, EMIF->SDRAMTimingReg.i, sdram_timing);
         EMIF->SDRAMBankCR.i = EMIF->SDRAMBankCR.i & ~(1 << 13);
@@ -916,7 +945,7 @@ static unsigned int ohio_set_system_clock(unsigned int clk, unsigned int dsp_clk
         /*--- EMIF->SDRAMTimingReg.i    = sdram_timing; ---*/
         sdram_timing = 0;
     }
-    
+
     if(valid_system_clk[i].freq) {
         mult      = valid_system_clk[i].mult;
         pre_div   = valid_system_clk[i].pre_div;
@@ -933,18 +962,18 @@ static unsigned int ohio_set_system_clock(unsigned int clk, unsigned int dsp_clk
         printk("\n");
         return 1;
     }
-    
+
     DEB_TRACE("[ohio_set_system_clock] clk=%d, multi=%d, pre_div=%d, post_div=%d, post_div2=%d\n", clk, mult, pre_div, post_div, post_div2);
     if(ohio_clk_setpost_div_by_runningpll( &(ohio_clock->SYSTEM_PLL), 1 /* enable */, mult, pre_div , post_div , post_div2)) {
         /*--- ging nicht im laufenden PLL-Betrieb: komplett umprogrammieren ---*/
         ohio_clk_set_pll(&(ohio_clock->SYSTEM_PLL), 1 /* enable */, mult, pre_div /* pre div */, post_div /* post div */, post_div2 /* post div2 */);
     }
-    if(sdram_timing) {  
+    if(sdram_timing) {
 #if defined(OHIO_CLK_DEBUG)
         struct EMIF_register_memory_map *EMIF = (struct EMIF_register_memory_map *)OHIO_EMIF_BASE;
 #endif /*--- #if defined(OHIO_CLK_DEBUG) ---*/
 #ifdef USE_CL2_RAMS
-        DEB_TRACE("[speedup] (post) (0x%x) CL%d -> CL2 Timing 0x%x -> 0x%x\n", 
+        DEB_TRACE("[speedup] (post) (0x%x) CL%d -> CL2 Timing 0x%x -> 0x%x\n",
                 EMIF->SDRAMBankCR.i,
                 EMIF->SDRAMBankCR.Bits.cl ? 3 : 2, EMIF->SDRAMTimingReg.i, sdram_timing);
         EMIF->SDRAMBankCR.i = EMIF->SDRAMBankCR.i & ~(1 << 13);
@@ -998,15 +1027,17 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
 #endif /*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) ---*/
 
     switch(clk) {
-        case 25000000:
-        case 48000000:
+        case  25000000:
+        case  48000000:
+        case  50000000:
+        case 100000000:
             break;
         default:
             return 1;
     }
 
     system = ohio_clk_get_pll_factor(&(ohio_clock->SYSTEM_PLL), ohio_lan_xtal);
-    DEB_TRACE("[ohio_set_usb_clock] usb pll input %u Hz\n", system);
+    DEB_TRACE("[ohio_set_usb_clock] usb pll input %u Hz want %u Hz\n", system, clk);
 
     switch(system) {
         case  25000000:
@@ -1019,18 +1050,30 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
         case 150000000:
             if(clk == 25000000)
                 pre_div = 6, post_div = 1, mul = 1;
+            else if(clk == 100000000)
+                pre_div = 6, post_div = 1, mul = 4;
+            else if(clk == 50000000)
+                pre_div = 3, post_div = 1, mul = 1;
             else
                 pre_div = 25, post_div = 1, mul = 8;
             break;
         case 125000000:
             if(clk == 25000000)
                 pre_div = 5, post_div = 1, mul = 1;
+            else if(clk == 100000000)
+                pre_div = 5, post_div = 1, mul = 4;
+            else if(clk == 50000000)
+                pre_div = 5, post_div = 1, mul = 2;
             else
                 pre_div = 26, post_div = 1, mul = 10;
             break;
         case 62500000:
             if(clk == 25000000)
                 pre_div = 1, post_div = 5, mul = 2;
+            else if(clk == 100000000)
+                pre_div = 1, post_div = 5, mul = 8;
+            else if(clk == 50000000)
+                pre_div = 1, post_div = 5, mul = 4;
             else
                 pre_div = 13, post_div = 1, mul = 10;
             break;
@@ -1052,7 +1095,7 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
  * Vorrausetzung ist, das die Frequenz der MIPS-Frequenz oder den DSP-Frequenzwerten in valid_system_clk
  * entspricht
  * Es wird zuerst versucht, ob sich die Frequenz:
- *  a) von der aktuellen Systemfrequenz ableiten lässt -> nein 
+ *  a) von der aktuellen Systemfrequenz ableiten lässt -> nein
  *      b)  von einer prefererierten Systemfrequenz ableiten lässt -> nein
  *          c) nehme passenden Eintrag ->nein
  *              d) checke ob mit MIPS-Frequenz identisch -> nein
@@ -1065,9 +1108,8 @@ static unsigned int ohio_set_dsp_clock(unsigned int clk) {
     struct _valid_clk *Vdsp = valid_system_clk, *Vdspprefer = NULL, *VdspMatch = NULL;
     unsigned int test_clk;
 
-    if(BOOT->hw_boot_config.Bits.pll_byp == 0) {
+    if(BOOT->hw_boot_config.Bits.pll_byp == 0)  {
         if(BOOT->hw_boot_adsl_vserclksel.Bits.ohio_250_mode == 1) {
-            /*--- checke ob vielleicht PLL schon so eingestellt  ---*/
             test_clk = ohio_clk_get_pll_factor2(&(ohio_clock->SYSTEM_PLL), ohio_lan_xtal);
             if(test_clk == clk) {
                 DEB_INFO("[ohio_set_dsp_clock] (system pll), clk = %d (no change)\n", clk);
@@ -1134,7 +1176,7 @@ static unsigned int ohio_get_system_clock(void) {
     unsigned int clk = 0;
 
     /*--- hardware is in synchrone mode 1 ---*/
-    if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 1)) { 
+    if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 1)) {
         DEB_WARN("[ohio_get_system_clock]: sync mode 1:2\n");
         clk = ohio_get_mips_clock() / 2;
     } else {
@@ -1151,7 +1193,7 @@ static unsigned int ohio_get_mips_clock(void) {
     struct _hw_boot *BOOT = (struct _hw_boot *)OHIO_DEVICE_CONFIG_BASE;
     unsigned int clk;
 
-    if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 0)) { 
+    if((BOOT->hw_boot_config.Bits.mips_async == 0) && (BOOT->hw_boot_config.Bits.mips_2to1 == 0)) {
         DEB_WARN("[ohio_get_mips_clock, sync mode 1:1]: \n");
         return ohio_get_system_clock();
     }
@@ -1186,7 +1228,7 @@ static unsigned int ohio_get_usb_clock(void) {
     struct _hw_clock *ohio_clock = (struct _hw_clock *)OHIO_CLOCK_BASE;
     unsigned int clk;
 
-    if(BOOT->hw_boot_config.Bits.pll_byp == 0) { 
+    if(BOOT->hw_boot_config.Bits.pll_byp == 0) {
         clk = ohio_clk_get_pll_factor(&(ohio_clock->SYSTEM_PLL), ohio_lan_xtal);
     } else {
         clk = ohio_lan_xtal;
@@ -1196,7 +1238,7 @@ static unsigned int ohio_get_usb_clock(void) {
 
     return clk;
 }
-            
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ohio_get_clock(enum _avm_clock_id clock_id) {
@@ -1222,6 +1264,14 @@ unsigned int ohio_get_clock(enum _avm_clock_id clock_id) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ohio_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
+
+    DEB_TRACE(KERN_ERR "[ohio_set_clock]: %s clk = %u \n",
+                            clock_id == avm_clock_id_cpu    ? "cpu"     :
+                            clock_id == avm_clock_id_system ? "system"  :
+                            clock_id == avm_clock_id_usb    ? "usb"     :
+                            clock_id == avm_clock_id_dsp    ? "dsp"     :
+                            clock_id == avm_clock_id_vbus   ? "vbus"    : "?",
+                            clk);
     switch(clock_id) {
         case avm_clock_id_cpu:
             return ohio_set_mips_clock(clk, 0);
@@ -1237,11 +1287,10 @@ unsigned int ohio_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
     }
     return 1;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_OHIO_CLOCK_SWITCH)
-unsigned int ohio_get_clock_notify(enum _avm_clock_id clock_id, 
+unsigned int ohio_get_clock_notify(enum _avm_clock_id clock_id,
                                    unsigned int (*handler)(enum _avm_clock_id, unsigned int new_clk)) {
     ohio_set_clock_notify(clock_id, handler, 0); /*--- deinstall ---*/
     ohio_set_clock_notify(clock_id, handler, 1); /*--- install ---*/

@@ -17,6 +17,8 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/kernel.h>
 #include <linux/version.h>
 
@@ -73,3 +75,4 @@ int SuspendXILINX(int state){
     DBG_TRC(("Suspend XILINX\n"));
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

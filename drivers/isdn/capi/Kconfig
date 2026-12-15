@@ -42,14 +42,6 @@ config ISDN_CAPI_CAPIFS
 	  middleware extension above. If you want to use pppd with
 	  pppdcapiplugin to dial up to your ISP, say Y here.
 
-config ISDN_CAPI_CAPICONN
-	tristate "CAPI2.0 connection utility"
-	depends on ISDN_CAPI
-	help
-	  This option provides a state machine for CAPI20.
-	  It make it easy to use CAPI20 to setup an isdn connection
-	  over capi inside the kernel.
-
 config ISDN_CAPI_CAPIDRV
 	tristate "CAPI2.0 capidrv interface support"
 	depends on ISDN_CAPI && ISDN_I4L

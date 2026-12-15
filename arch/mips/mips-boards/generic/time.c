@@ -90,116 +90,227 @@ static unsigned int timer_tick_count=0;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_MIPS_PROFILING) 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #include <linux/skbuff.h>
 
-#if CONFIG_AVM_PROFILING_TRACE_MODE == 10
-# define PROFILE_BUFFER_LEN (0x80000 / sizeof(struct _avm_profile_data)) /* 512K */
-#else
-# define PROFILE_BUFFER_LEN (HZ*60*2) /* 2 min */
-#endif
+#define PROFILE_BUFFER_LEN (CONFIG_AVM_PROFILING_TRACE_MODE * 1024)
 
 struct _simple_profiling {
     struct _avm_profile_data data[PROFILE_BUFFER_LEN];
     atomic_t pos;
     unsigned int len;
     unsigned int enabled;
+    unsigned long start_time;
+    unsigned long end_time;
 } simple_profiling;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+/*--- #define REALTIME_LOG ---*/
+#if defined(REALTIME_LOG)
+#define TIME_DIFF(act, old) ((old) > (act)) ? ((0xFFFFFFFFUL - (old)) + (act)) : ((act) - (old))
+#define CLK_TO_USEC(a) ((a) / 211 / 2)      /*--- 212 MHz CPU-Takt ---*/
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void ohio_simple_profiling(struct pt_regs *regs) {
-    unsigned int pos, epc;
-    if(simple_profiling.enabled == 0) return;
-    epc = regs->cp0_epc;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void real_timelog(unsigned int time, enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
+    static struct _actvalue {
+        unsigned int peak;
+        unsigned int id;
+        unsigned int time;
+        unsigned int addr;
+    } actlist[avm_profile_data_type_unknown];
+    unsigned int timediff;
 
-    switch(epc & 0xE0000000) {
-        case KERNEL_PERFOMANCE_USR_TRACE:
-        case KERNEL_PERFOMANCE_TRACE_SHARE:
-        case KERNEL_PERFOMANCE_TRACE_KERNEL:
-        case KERNEL_PERFOMANCE_TRACE_VM:
-            pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
-            if(pos >= simple_profiling.len - 1) {
-                simple_profiling.enabled = 0;
-                printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    switch(type) {
+        case avm_profile_data_type_hw_irq_begin:
+         case avm_profile_data_type_timer_begin:
+        case avm_profile_data_type_tasklet_begin:
+        case avm_profile_data_type_hi_tasklet_begin:
+        case avm_profile_data_type_sw_irq_begin:
+        case avm_profile_data_type_func_begin:
+            actlist[type].addr = addr;
+            actlist[type].id   = id;
+            actlist[type].time = time;
+            break;
+        case avm_profile_data_type_hw_irq_end:
+        case avm_profile_data_type_sw_irq_end:
+        case avm_profile_data_type_timer_end:
+        case avm_profile_data_type_tasklet_end:
+        case avm_profile_data_type_hi_tasklet_end:
+        case avm_profile_data_type_func_end:
+            type--;
+            if(actlist[type].addr == addr) {
+                timediff = TIME_DIFF(time,  actlist[type].time);
+                if((timediff > actlist[type].peak) || (CLK_TO_USEC(timediff) > 2000)) {
+                    actlist[type].peak = timediff;
+                    printk("PEAK: %s addr=%08x id=%08x(%08x) %d usec\n",  
+                            type == avm_profile_data_type_hw_irq_begin      ? "hw_irq" :
+                            type == avm_profile_data_type_timer_begin       ? "timer" :
+                            type == avm_profile_data_type_tasklet_begin     ? "tasklet" :
+                            type == avm_profile_data_type_hi_tasklet_begin  ? "hi_tasklet" :
+                            type == avm_profile_data_type_sw_irq_begin      ? "sw_irq" :
+                            type == avm_profile_data_type_func_begin        ? "func" : "?",
+                            addr, id, actlist[type].id, CLK_TO_USEC(timediff));
+                }
             }
-            simple_profiling.data[pos].addr = epc;
-            simple_profiling.data[pos].time = read_c0_count();
             break;
         default:
             break;
     }
-    return;
 }
-EXPORT_SYMBOL(ohio_simple_profiling);
+#endif/*--- #if defined(REALTIME_LOG) ---*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
+    unsigned int pos, epc, time;
+    if(simple_profiling.enabled == 0) return 0;
+#if defined(CONFIG_ARM)
+    epc = regs->ARM_pc;
+#endif /*--- #if defined(CONFIG_ARM) ---*/
+#if defined(CONFIG_MIPS)
+    epc = regs->cp0_epc;
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
+
+    time = avm_profile_counter();
+    pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+    if(pos >= simple_profiling.len - 1) {
+        simple_profiling.enabled = 0;
+        simple_profiling.end_time = jiffies | 1;
+        printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    }
+    simple_profiling.data[pos].type = avm_profile_data_type_code_address_info;
+    simple_profiling.data[pos].curr = current;
+    simple_profiling.data[pos].id   = irq_num;
+    simple_profiling.data[pos].addr = epc;
+    simple_profiling.data[pos].time = time;
+    simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
+    simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
+    return time;
+}
+EXPORT_SYMBOL(avm_simple_profiling);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ohio_simple_profiling_log(unsigned int addr, unsigned int id) {
-    unsigned int pos;
+void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
+    unsigned int pos, time;
     struct sk_buff *skb;
+#if defined(REALTIME_LOG)
+    real_timelog(avm_profile_counter(), type, addr, id);
+#endif/*--- #if defined(REALTIME_LOG) ---*/
     if(simple_profiling.enabled == 0) return;
+
+    time = avm_profile_counter();
     pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
     if(pos >= simple_profiling.len - 1) {
         simple_profiling.enabled = 0;
+        simple_profiling.end_time = jiffies | 1;
         printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
     }
-    switch(id & 0xE0000000) {
-        case KERNEL_PERFOMANCE_TRACE_SKB:
-            skb = (struct sk_buff *)addr;
-            simple_profiling.data[pos].addr = ((skb->uniq_id) & ~0xFF800000) | id;
-            simple_profiling.data[pos].time = read_c0_count();
-            return;
-        case KERNEL_PERFOMANCE_TRACE_SHARE:
-        case KERNEL_PERFOMANCE_TRACE_KERNEL:
-        case KERNEL_PERFOMANCE_TRACE_VM:
-        case KERNEL_PERFOMANCE_USR_TRACE:
+    switch(type) {
+        default:
+        case avm_profile_data_type_free:
+        case avm_profile_data_type_unknown:
             break;
-        case KERNEL_PERFOMANCE_TRACE_RESERVED1:
-        case KERNEL_PERFOMANCE_TRACE_RESERVED2:
-        case KERNEL_PERFOMANCE_TRACE_RESERVED3:
+
+        case avm_profile_data_type_text:
+        case avm_profile_data_type_code_address_info:
+        case avm_profile_data_type_data_address_info:
+            simple_profiling.data[pos].type = type;
+            simple_profiling.data[pos].addr = addr;
+            simple_profiling.data[pos].time = time;
+            simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
+            simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
+            break;
+
+        case avm_profile_data_type_trace_skb:
+            skb = (struct sk_buff *)addr;
+            simple_profiling.data[pos].type = type;
+            simple_profiling.data[pos].id   = id;
+            simple_profiling.data[pos].addr = skb->uniq_id;
+            simple_profiling.data[pos].time = time;
+            simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
+            simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
+            break;
+
+        case avm_profile_data_type_hw_irq_begin:
+        case avm_profile_data_type_hw_irq_end:
+        case avm_profile_data_type_sw_irq_begin:
+        case avm_profile_data_type_sw_irq_end:
+        case avm_profile_data_type_timer_begin:
+        case avm_profile_data_type_timer_end:
+        case avm_profile_data_type_tasklet_begin:
+        case avm_profile_data_type_tasklet_end:
+        case avm_profile_data_type_hi_tasklet_begin:
+        case avm_profile_data_type_hi_tasklet_end:
+        case avm_profile_data_type_workitem_begin:
+        case avm_profile_data_type_workitem_end:
+        case avm_profile_data_type_cpphytx_begin:
+        case avm_profile_data_type_cpphytx_end:
+        case avm_profile_data_type_cpphyrx_begin:
+        case avm_profile_data_type_cpphyrx_end:
+        case avm_profile_data_type_func_begin:
+        case avm_profile_data_type_func_end:
+            simple_profiling.data[pos].type = type;
+            simple_profiling.data[pos].id   = id;
+            simple_profiling.data[pos].addr = addr;
+            simple_profiling.data[pos].time = time;
+            simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
+            simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
             break;
     }
 }
-EXPORT_SYMBOL(ohio_simple_profiling_log);
+EXPORT_SYMBOL(avm_simple_profiling_log);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CPU_PROFILE_LOG)
-void ohio_simple_profiling_text(const  char *text) {
+void avm_simple_profiling_text(const  char *text) {
     unsigned int pos;
     if(simple_profiling.enabled == 0) return;
     pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
     if(pos >= simple_profiling.len - 1) {
         simple_profiling.enabled = 0;
+        simple_profiling.end_time = jiffies | 1;
         printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
     }
-    simple_profiling.data[pos].addr = ((unsigned int)text & ~0xE0000000) | KERNEL_TIMELOG_STRING;
-    simple_profiling.data[pos].time = read_c0_count();
+    simple_profiling.data[pos].type = avm_profile_data_type_text;
+    simple_profiling.data[pos].time = avm_profile_counter();
+    simple_profiling.data[pos].addr = (unsigned int)text;
+    simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
+    simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
     return;
 }
-EXPORT_SYMBOL(ohio_simple_profiling_text);
-#endif /*--- #if defined(CPU_PROFILE_LOG) ---*/
+EXPORT_SYMBOL(avm_simple_profiling_text);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct _avm_profile_data *ohio_simple_profiling_enable(unsigned int on, unsigned int *count) {
+struct _avm_profile_data *avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff) {
     if(on) {
         simple_profiling.enabled = 1;
+        simple_profiling.start_time = jiffies;
+        simple_profiling.end_time   = 0;
         atomic_set(&(simple_profiling.pos), 0);
         if(count) *count = 0;
+        if(timediff)*timediff = 0;
         return NULL;
     }
     simple_profiling.enabled = 0;
+    if(simple_profiling.end_time  == 0) simple_profiling.end_time = jiffies;
     if(count) *count = simple_profiling.pos.counter;
     printk("[simple_profiling] off: %u entries\n", simple_profiling.pos.counter);
+    if(timediff) {
+        if(time_after(simple_profiling.start_time, simple_profiling.end_time)) {
+            *timediff = simple_profiling.end_time + 0xFFFFFFFF - simple_profiling.start_time;
+        } else { 
+            *timediff = simple_profiling.end_time - simple_profiling.start_time;
+        }
+    }
     return simple_profiling.data;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int ohio_simple_profiling_init(void) {
+int avm_simple_profiling_init(void) {
     simple_profiling.len = PROFILE_BUFFER_LEN;
     simple_profiling.enabled = 0;
     atomic_set(&(simple_profiling.pos), 0);
@@ -207,8 +318,8 @@ int ohio_simple_profiling_init(void) {
     return 0;
 }
 
-module_init(ohio_simple_profiling_init);
-#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
+module_init(avm_simple_profiling_init);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -216,10 +327,6 @@ void mips_timer_interrupt(struct pt_regs *regs)
 {
     extern void r4k_wait_end(void);
     r4k_wait_end();
-#if defined(CONFIG_AVM_MIPS_PROFILING) && CONFIG_AVM_PROFILING_TRACE_MODE != 10
-    ohio_simple_profiling(regs);
-#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
-
 #if defined(CONFIG_MIPS_OHIO)
 	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
     ohio_timer_interrupt();

@@ -75,31 +75,39 @@ config CAPI_CODEC
     depends on ISDN
 
 config CAPI_CODEC_SPEEX
-    tristate "capi driver codec SPEEX"
+    bool "capi driver codec SPEEX"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_ILBC
-    tristate "capi driver codec ILBC"
+    bool "capi driver codec ILBC"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_G729
-    tristate "capi driver codec G729"
+    bool "capi driver codec G729"
+    depends on CAPI_CODEC
+
+config CAPI_CODEC_FAX
+    bool "capi driver codec FAX"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_G711
-    tristate "capi driver codec G711"
+    bool "capi driver codec G711"
+    depends on CAPI_CODEC
+
+config CAPI_CODEC_G722
+    bool "capi driver codec G722"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_G726
-    tristate "capi driver codec G726"
+    bool "capi driver codec G726"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_VAD
-    tristate "capi driver codec VAD"
+    bool "capi driver codec VAD"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_CNG
-    tristate "capi driver codec CNG (comfort noise generator)"
+    bool "capi driver codec CNG (comfort noise generator)"
     depends on CAPI_CODEC
 
 source "drivers/isdn/capi/Kconfig"

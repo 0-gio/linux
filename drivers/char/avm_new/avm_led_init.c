@@ -55,7 +55,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_mode_sync,
         show:   NULL
     }
-#if defined(CONFIG_AVM_MIPS_PROFILING) 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     ,
     {  
         init:   avm_led_profile_init,
@@ -66,7 +66,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_profile_sync,
         show:   NULL
     }
-#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/ 
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -208,8 +208,8 @@ struct _avm_led_low_level_driver gpio_driver[] = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_LED_BIER_HOLEN)
-struct _avm_led_state avm_led_states[2][AVM_LED_STATE_TABLE_SIZE + 1] 
+#if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) 
+struct _avm_led_state avm_led_states[3][AVM_LED_STATE_TABLE_SIZE + 1] 
 #else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
 struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1] 
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
@@ -336,6 +336,30 @@ struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1]
         param2:     0
     }
   }
+#if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) 
+  ,{
+  },
+  {
+      {
+        mode_index: 0
+      },
+      {
+        mode_index: 1
+      },
+      {
+        mode_index: 2
+      },
+      {
+        mode_index: 3
+      },
+      {
+        mode_index: 4
+      },
+      {
+        mode_index: 5
+      }
+  }
+#endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 };
 
 
@@ -583,13 +607,18 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     }
 
     virt_led->led_states = (struct _avm_led_state *)kmalloc(sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1), GFP_ATOMIC);
-    
+
     if(virt_led->led_states == NULL) {
         kfree(virt_led);
         DEB_ERR("[avm_led_register_led] no memory for led_states (%u bytes)\n", sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
         return -ENOMEM;
     }
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    if(!strncmp(virt_led_name, "profile", 7)) {
+        memcpy(virt_led->led_states, avm_led_states[2], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
+    } else
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
     /*--- muster table kopieren ---*/
     if(driver_type >= 8)
         memcpy(virt_led->led_states, avm_led_states[1], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
@@ -615,11 +644,11 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     }
 
     /*--- mode treiber setzen ---*/
-#if defined(CONFIG_AVM_MIPS_PROFILING) 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     if(!strncmp(virt_led_name, "profile", 7)) {
         virt_led->mode = &mode_driver[1], printk("[avm_led] profile LED, use mode_driver[1]\n");
     } else
-#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
         virt_led->mode = &mode_driver[0];
 
     /*--- mode treiber fuer alle modi initialisieren ---*/

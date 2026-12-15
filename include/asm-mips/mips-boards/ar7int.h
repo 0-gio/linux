@@ -124,7 +124,7 @@ extern unsigned long long ar7_nsec_timer(void);
 #define AR7INT_CODEC_WAKEUP                (MIPS_EXCEPTION_OFFSET + 22)
 /* Line# 23 is reserved                           */
 #define AR7INT_USB_SLAVE                   (MIPS_EXCEPTION_OFFSET + 24)
-#define AR7INT_HIGH_VLYNQ                  (MIPS_EXCEPTION_OFFSET + 25)
+#define AR7INT_VLYNQ1                      (MIPS_EXCEPTION_OFFSET + 25)
 /* Line# 26 to 27 are reserved                    */
 #define AR7INT_UNIFIED_PHY                 (MIPS_EXCEPTION_OFFSET + 28)
 #define AR7INT_I2C                         (MIPS_EXCEPTION_OFFSET + 29)

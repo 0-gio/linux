@@ -65,6 +65,8 @@ int avm_urlader_env_defrag(void);
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
+#define RCAPI_MAJOR             225
+/*--- kdsld_traffic = 226 ---*/
 #define AVM_DECT_IO_MAJOR	    227
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
@@ -84,6 +86,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -228,6 +231,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -376,6 +380,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:

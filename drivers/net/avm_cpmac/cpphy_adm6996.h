@@ -20,6 +20,14 @@
 
 #include <linux/avm_cpmac.h>
 
+#define AVM_CPMAC_SWITCH_ADM6996L 1
+#define AVM_CPMAC_SWITCH_ADM6996  2
+#define AVM_CPMAC_SWITCH_TANTOS   3
+
+/* Interprete four bits of the VID as VID group (FID) starting from bit given here */
+#define ADM_6996_TAGSHIFT 4
+#define ADM_GET_TAG_GROUP(x) (((x) >> ADM_6996_TAGSHIFT) & 0xf)
+
 #define ADM_DEVICE_ADDRESS 0x100
 #define ADM_SERIAL_OFFSET 0x200
 #define ADM_GET_SERIAL_REG(mdio, addr) adm_read_32Bit_cached((mdio), (addr)) 
@@ -49,5 +57,6 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
 cpmac_err_t adm_configure_special(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config);
 cpmac_err_t adm_get_config_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config);
 cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config);
+void adm_set_wan_keep_tagging(cpphy_mdio_t *mdio, unsigned char enable);
 
 #endif

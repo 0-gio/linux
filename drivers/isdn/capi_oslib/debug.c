@@ -1,4 +1,4 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -9,7 +9,7 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>

@@ -45,11 +45,7 @@ MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box)");
   Zugriff auf cpmac_cpphy_global aus anderen Modulen ueber phy_handle
 \*----------------------------------------------------------------------------------*/
 cpmac_global_t cpmac_global;
-#if !defined(CONFIG_AVM_CPMAC_SWITCH)
-#   if defined(CONFIG_AVM_CPPHY_LOW_SWITCH) || defined(CONFIG_AVM_CPPHY_HIGH_SWITCH)
-#       define CONFIG_AVM_CPMAC_SWITCH y
-#   endif /*--- #if defined(CONFIG_AVM_CPPHY_LOW_SWITCH) || defined(CONFIG_AVM_CPPHY_HIGH_SWITCH) ---*/
-#endif /*--- #if !defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
+
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/

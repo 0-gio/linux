@@ -9,8 +9,9 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _entry_use {
-    _entry_not_used_ = 0,
-    _entry_in_use_ = 1
+    _entry_not_used_       = 0,
+    _entry_in_use_         = 1,
+    _entry_release_pending = 2
 };
 
 enum _capi_source {
@@ -47,6 +48,7 @@ struct _ApplData {
     unsigned int       NCCIs;               /* Max NCCIs der ApplId                    */
     unsigned int       B3BlockSize;         /* Blocksize der ApplId (%4 aufgerundet)   */
     unsigned int       RegisterBlockSize;   /* Blocksize der ApplId (original)         */
+    unsigned int       AllocBlockSize;      /* Alloziierte Blocksize                   */
     unsigned int       WindowSize;          /* Maximal WindowSize >= NCCIWindowsize    */
     enum _capi_source  CapiSource;          /* Capi Source HOST / ONBOARD              */
     struct semaphore   Sema;                /* Semaphore zum Schutz dieser Structur    */

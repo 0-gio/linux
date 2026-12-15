@@ -64,7 +64,11 @@ typedef struct {
   unsigned int intr;
   unsigned int inst;
   struct cpphy_cppi_struct *cppi;
-  int led_handle[CPMAC_MAX_LED_HANDLES];
+  struct {
+      int           handle;
+      unsigned char on;
+  } led[CPMAC_MAX_LED_HANDLES];
+  /*--- int led_handle[CPMAC_MAX_LED_HANDLES]; ---*/
   int irq_pace_handle;
   char irq_pace_value;
   struct net_device *owner;
@@ -82,16 +86,19 @@ typedef struct {
   struct net_device_stats net_dev_stats; 
   cpmac_capabilities_t capabilities;
   volatile unsigned int DoTick;
-  unsigned short map_vid_in[16];
-  unsigned short map_port_in[16];  /* VID to port (incoming) */
   unsigned short map_port_out[6];  /* port to VID (outgoing) */
-  unsigned short map_devoffset_in[16];  /* VID to offset into devs (incoming) */
+  struct {
+      unsigned char port; /* VID to port (incoming) */
+      unsigned char dev;  /* VID to offset into devs (incoming) */
+      unsigned char used; /* Marker, if the field is used */
+  } map_in[4096];
   unsigned int      devices;
   struct net_device *devs[AVM_CPMAC_MAX_DEVS];
   unsigned int      dev_ports[AVM_CPMAC_MAX_DEVS];
   struct net_device *olddevs[AVM_CPMAC_MAX_DEVS];
   unsigned char wanport;
   unsigned char wanport_keeptags;
+  unsigned short wanport_default_vid;
   cpphy_tcb_prio_queues_t *TxPrioQueues;
 #ifdef CONFIG_IP_MULTICAST_FASTFORWARD
   mcfw_portset map_vid_portset[16];
@@ -102,6 +109,7 @@ typedef struct {
   volatile unsigned TxProbe;
   volatile unsigned TxProbeComplete;
 #endif
+  int config_nqos;
 } cpmac_priv_t;
 
 typedef void * cpmac_phy_handle_t;
@@ -114,7 +122,7 @@ typedef enum {
 
 typedef enum {
   CPMAC_CONTROL_REQ_UPDATE = 3,
-  CPMAC_CONTROL_REQ_UPDATE_DETAIL = 4,
+  /*--- CPMAC_CONTROL_REQ_UPDATE_DETAIL = 4, ---*/
   CPMAC_CONTROL_REQ_IS_SWITCH = 5,
   CPMAC_CONTROL_REQ_MULTI_SINGLE = 6,
   CPMAC_CONTROL_REQ_MULTI_ALL = 7,

@@ -42,6 +42,7 @@
 #include <linux/avm_event.h>
 #include <linux/avm_led.h>
 #include <linux/avm_cpmac.h>
+#include <linux/adm_reg.h>
 
 #include "cpmac_if.h"
 #include "cpmac_const.h"
@@ -166,8 +167,8 @@ static void cpphy_mdio_timeout(cpphy_mdio_t *mdio) {
 void cpphy_mdio_event_dataupdate(cpphy_mdio_t *mdio) {
     /* Update LAN-LED-state */
     /* Switch LED control happens in cpphy_adm6996.c */
-    if(!mdio->cpmac_switch && (mdio->cpmac_priv->led_handle[mdio->cpmac_priv->inst] != 0)) {
-        avm_led_action_with_handle(mdio->cpmac_priv->led_handle[mdio->cpmac_priv->inst], 
+    if(!mdio->cpmac_switch && (mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle != 0)) {
+        avm_led_action_with_handle(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle, 
                                    (mdio->state == CPPHY_MDIO_ST_LINKED) ? avm_led_on 
                                                                          : avm_led_off);
     }
@@ -218,19 +219,6 @@ void cpphy_mdio_update(cpphy_mdio_t *mdio, struct cpmac_event_struct *event_stru
         event_struct->ports = 5; /* patch all switch ports */
     } else {
         event_struct->port[mdio->inst] = mdio->event_data.port[mdio->inst];
-    }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_update_detail(cpphy_mdio_t *mdio, struct cpmac_event_struct_verbose *event_struct) {
-    if(mdio->cpmac_switch) {
-        adm_update_cache(mdio);
-
-        memcpy((unsigned char *) &(event_struct->data), 
-               (unsigned char *) &adm_serial_register, 
-               sizeof (struct adm_struct));
     }
 }
 
@@ -580,7 +568,8 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
 
     mdio->cpmac_priv = cpmac_priv;
     for(port = 0; port < CPMAC_MAX_LED_HANDLES; port++) {
-        mdio->cpmac_priv->led_handle[port] = 0;
+        mdio->cpmac_priv->led[port].handle = 0;
+        mdio->cpmac_priv->led[port].on = 0;
     }
 
     /*  MII not setup, Setup initial condition  */

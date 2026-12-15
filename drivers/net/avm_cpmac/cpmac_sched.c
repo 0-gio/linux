@@ -264,43 +264,45 @@ struct Qdisc *qdisc;
 
 /* ---------------------------------------------------------------------- */
 
+#if defined(CONFIG_PROC_FS)
 static int cpmac_proc_sched(char *buffer, char **start, off_t offset, int size, int *eof, void *data) {
 	cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) data;
     struct cpmacqueues *priv = qdisc_priv(qdisc);
 	unsigned int position = offset, i;
 
     for(i = 0; i < 3; i++) {
-	    position += snprintf(buffer + position, 
-                             size - position, 
+	    position += snprintf(buffer + position,
+                             size - position,
                              "queue%d: free %u dmafree %u\n",
                              i,
                              cpmac_priv->TxPrioQueues->q[i].Free,
                              cpmac_priv->TxPrioQueues->q[i].DMAFree);
     }
-    position += snprintf(buffer + position, 
-                         size - position, 
-                         "dev: %s ptime %u\n", 
+    position += snprintf(buffer + position,
+                         size - position,
+                         "dev: %s ptime %u\n",
                          netif_queue_stopped(cpmac_priv->owner) ? "stopped" : "in action",
                          CPMAC_TXPAUSE(cpmac_priv->owner->base_addr));
 
     position += snprintf(buffer + position, size - position, "WAN: ");
     for(i = 0; i < CPMAC_WAN_QUEUE_BANDS; i++) {
-        position += snprintf(buffer + position, 
-                             size - position, 
+        position += snprintf(buffer + position,
+                             size - position,
                              " %d", skb_queue_len(&priv->wanqueues[i]));
     }
     position += snprintf(buffer + position, size - position, "\n");
 
     position += snprintf(buffer + position, size - position, "LAN: ");
     for(i = 0; i < CPMAC_LAN_QUEUE_BANDS; i++) {
-        position += snprintf(buffer + position, 
-                             size - position, 
+        position += snprintf(buffer + position,
+                             size - position,
                              " %d", skb_queue_len(&priv->lanqueues[i]));
     }
     position += snprintf(buffer + position, size - position, "\n");
 
 	return position - offset;
 }
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 /* ---------------------------------------------------------------------- */
 
@@ -308,7 +310,9 @@ int cpmac_set_queue(struct net_device *dev)
 {
    struct Qdisc *oqdisc;
    int ret;
+#if defined(CONFIG_PROC_FS)
    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(dev);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
    if ((qdisc = qdisc_alloc(dev, &cpmac_queue_ops)) == 0)
       return -ENOMEM;
@@ -319,7 +323,9 @@ int cpmac_set_queue(struct net_device *dev)
 		 return ret;
    }
 
+#if defined(CONFIG_PROC_FS)
    create_proc_read_entry("scheduler", 0, cpmac_priv->procfs_dir, cpmac_proc_sched, (void *) cpmac_priv);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
    if (dev->flags & IFF_UP)
 	  dev_deactivate(dev);

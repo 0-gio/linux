@@ -49,6 +49,8 @@ asmlinkage void ar7_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
 
     irq += MIPS_EXCEPTION_OFFSET;
     /*--- printk("[ar7_hw0_irqdispatch] irq=%u chan_nr=%u\n", irq, chan_nr); ---*/
+	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 2]++;
+    do_IRQ(irq, regs);
     if(irq == MIPS_EXCEPTION_OFFSET) {
         unsigned int _irq;
         for(_irq = 0 ; _irq < 32 ; _irq++) {
@@ -64,9 +66,12 @@ asmlinkage void ar7_hw0_irqdispatch(struct pt_regs *regs) {  /* TODO */
         if(vlynq_irq != (unsigned int)-1)
             do_IRQ(vlynq_irq, regs);
     }
+    else if(irq == AR7INT_VLYNQ1) {
+        unsigned int vlynq_irq = vlynq_get_irq(1) + AR7_INT_START_VIRTUAL + 32;
+        if(vlynq_irq != (unsigned int)-1)
+            do_IRQ(vlynq_irq, regs);
+    }
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
-	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 2]++;
-    do_IRQ(irq, regs);
 }
 
 /*------------------------------------------------------------------------------------------*\

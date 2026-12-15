@@ -45,7 +45,7 @@ static void *capi_oslib_map_data_b3_req(void *user_ptr, unsigned int len, enum _
     /*--------------------------------------------------------------------------------------*\
      * Seite mappen
     \*--------------------------------------------------------------------------------------*/
-    page = follow_page(current->mm, uaddress, 0 /* nur read */);
+    page = follow_page((void *)current->mm, uaddress, 0 /* nur read */);
     if(page == NULL) {
         DEB_ERR("memory page no present, while %s !\n", 
                 map == _do_nothing_ ? "_do_nothing_" : 
@@ -56,7 +56,7 @@ static void *capi_oslib_map_data_b3_req(void *user_ptr, unsigned int len, enum _
     if(len + offset > (1 << PAGE_SHIFT)) {
         struct page *next_page;
         DEB_INFO("[data_b3_req] check: buffer not in one page\n");
-        next_page = follow_page(current->mm, uaddress + (1 << PAGE_SHIFT), 0 /* nur read */);
+        next_page = follow_page((void *)current->mm, uaddress + (1 << PAGE_SHIFT), 0 /* nur read */);
         if(page + 1 != next_page) {
             DEB_ERR("[data_b3_req] ALLOC Error: buffer not in one page\n");
         }

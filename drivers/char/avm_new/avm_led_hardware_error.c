@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -63,20 +63,24 @@ static unsigned int hardware_error_init_done = 0;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int hardware_error_info(char *buf, char **start, off_t offset, int count, int *eof, void *data)        {                                                                                              
-	int len = 0;                                                                                 
+#if defined(CONFIG_PROC_FS)
+static int hardware_error_info(char *buf, char **start, off_t offset, int count, int *eof, void *data)        {
+	int len = 0;
     int i;
     for ( i = 0 ; i < hardware_errors_count ; i++) {
 	    len += sprintf(buf + len, "%s ", hardware_errors[i]);
     }
-	return len;                                                                                
-}                                                                                              
+	return len;
+}
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void hardware_error_init(void) {
     printk("[hardware_error_init]\n");
+#if defined(CONFIG_PROC_FS)
     create_proc_read_entry("hardware_errors", 0, NULL, hardware_error_info, NULL);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\

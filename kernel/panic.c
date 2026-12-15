@@ -20,6 +20,10 @@
 #include <linux/nmi.h>
 #include <linux/kexec.h>
 
+#ifdef CONFIG_TFFS_PANIC_LOG
+#include <linux/tffs.h>
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
+
 int panic_timeout = 5;
 int panic_on_oops;
 int tainted;
@@ -66,6 +70,7 @@ NORET_TYPE void panic(const char * fmt, ...)
 
     restore_printk();   /*--- standard-printk ---*/
     dump_stack();
+
 	/*
 	 * It's possible to come here directly from a panic-assertion and not
 	 * have preempt disabled. Some functions called from here want
@@ -95,6 +100,22 @@ NORET_TYPE void panic(const char * fmt, ...)
 	 */
 	smp_send_stop();
 #endif
+#ifdef CONFIG_TFFS_PANIC_LOG
+    {
+        char *buf;
+        unsigned long end;
+        unsigned long anzahl;
+        unsigned long len = printk_get_buffer(&buf, &end, &anzahl);
+        tffs_panic_log_open();
+        if(anzahl < len) {  /*--- alles im Buffer ---*/
+            tffs_panic_log_write(buf, anzahl);
+        } else {
+            tffs_panic_log_write(buf + end, len - end);
+            tffs_panic_log_write(buf, end);
+        }
+        tffs_panic_log_close();
+    }
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 
 	notifier_call_chain(&panic_notifier_list, 0, buf);
 

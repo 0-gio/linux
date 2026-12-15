@@ -10,7 +10,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define MAX_VLYNQ_DEVICES       1
+#define MAX_VLYNQ_DEVICES       2
 #define MAX_VLYNQ_INT_VECTORS   8           /*--- mehr Interruptvektoren sind nicht erlaubt ---*/
 #define VLYNQ_NUM_INT_BITS		32			/* Maximale Anzahl von Pins auf die ein Interrupt gemappt werden darf */
 
@@ -90,7 +90,7 @@ unsigned int vlynq_irq_vector_setup(unsigned int instance, unsigned int irq, uns
                                     enum _vlynq_vector_typ type, enum _vlynq_vector_polarity polarity);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int ar7_vlynq_init(void);
+unsigned int ar7_vlynq_init(unsigned int instance);
 /*unsigned int ar7_vlynq_init_link(unsigned int instance, struct _vlynq_context *context);*/
 unsigned int ar7_vlynq_init_link(unsigned int instance);
 

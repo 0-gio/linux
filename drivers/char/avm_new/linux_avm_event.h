@@ -34,8 +34,6 @@
 #include <linux/version.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
 
-#include <linux/adm_reg.h>
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define MAX_EVENT_CLIENT_NAME_LEN   32
@@ -78,7 +76,10 @@ enum _avm_event_id {
     avm_event_id_led_status              = 25,
     avm_event_id_led_info                = 26,
 
-    avm_event_id_ethernet_status         = 32,
+    avm_event_id_telefonprofile          = 27,
+    avm_event_id_temperature             = 28,
+
+    /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
 
     avm_event_id_pm_ressourceinfo_status = 40,
@@ -344,18 +345,10 @@ struct cpmac_event_struct {
     struct cpmac_port port[5];  /* Data for the given port */
 };
 
-enum _avm_event_ethernet_chip {
-    avm_event_ethernet_chip_none = 0,
-    avm_event_ethernet_chip_adm6696l = 1
-};
-
-struct cpmac_event_struct_verbose {
-    struct _avm_event_header      event_header;
-    enum _avm_event_ethernet_chip chiptype;
-    union {
-        struct adm_struct adm6996l;
-    } data;
-};
+/* Derzeit keine Detailinfos notwendig */
+/*--- struct cpmac_event_struct_verbose { ---*/
+    /*--- struct _avm_event_header      event_header; ---*/
+/*--- }; ---*/
 
 enum _avm_event_led_id {
     logical_led_inval    = 0,
@@ -401,6 +394,19 @@ struct _avm_event_led_info {
 };
 
 /*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_telefonprofile {
+    struct _avm_event_header      event_header;
+    unsigned int on;  /*--- 1 Telefonie aktiv  ---*/
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_temperature {
+    struct _avm_event_header      event_header;
+    int temperature;   
+};
+
+/*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_pm_info_stat {
@@ -427,7 +433,7 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
     unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
     unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
-	unsigned char   dect_status;      /*--- DECT-Status ---*/
+	unsigned char   dect_status;      /*--- DECT-Status 1: ECO-Mode aktiv ---*/
 	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/

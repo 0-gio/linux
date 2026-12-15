@@ -109,11 +109,11 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     unsigned int enough_free;
 
     if(status == CPMAC_ERR_NOERR) {
-        DEB_TRC("cpphy_if_tx_complete, %u bytes sent\n", skb->len);
+        DEB_TRC("[cpphy_if_tx_complete] %u bytes sent\n", skb->len);
         cpmac_priv->net_dev_stats.tx_packets++;
         cpmac_priv->net_dev_stats.tx_bytes += skb->len;
     } else {
-        DEB_WARN("cpphy_if_tx_complete, %u bytes dropped (%u)\n", skb->len, status);
+        DEB_WARN("[cpphy_if_tx_complete] %u bytes dropped (%u)\n", skb->len, status);
         cpmac_priv->local_stats_tx_errors++;
     }
 
@@ -225,9 +225,9 @@ void cpphy_if_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     /* It does not work to check CB_EOQ_BIT here and restart dma if bit is set: Bug of cpmac? */
 
     if (!cppi->TxDmaActive) {
-      cppi->TxDmaActive = 1;
-      /* write CPPI TX HDP */
-      (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
+        cppi->TxDmaActive = 1;
+        /* write CPPI TX HDP */
+        (CPMAC_TX_HDP (base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb);
     }
 }
 
@@ -257,7 +257,7 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     unsigned int priority, count;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
-        DEB_TEST("cpphy_if_data_from_queues conflict\n"); /* FIXME */
+        DEB_ERR("[cpphy_if_data_from_queues] conflict\n"); /* FIXME */
         return;
     }
 
@@ -304,9 +304,18 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     cpphy_tcb_t *tcb;
 
     if(!cppi->TxOpen || cppi->TxTeardownPending || (mdio->state != CPPHY_MDIO_ST_LINKED)) {
-        DEB_INFO("cpphy_if_data_to_phy, chan closing or not opened (%u:%u)\n",
+        DEB_INFO("[cpphy_if_data_to_phy] chan closing or not opened (%u:%u)\n",
             cppi->hw_state, cppi->TxTeardownPending);
         return CPMAC_ERR_CHAN_NOT_OPEN;
+    }
+
+    /* We do not want a zero length packet */
+    if(CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)) {
+        skb_trace(skb, 21);
+        dev_kfree_skb_any(skb);
+        cppi->cpmac_priv->local_stats_tx_errors++;
+        DEB_TRC("[cpphy_if_data_to_phy] packet dropped!\n");
+        return CPMAC_ERR_NOERR;
     }
 
     /******************************************\
@@ -316,18 +325,26 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     /* Check which queue to use */
     priority = skb->uniq_id >> 24;
 
-    /*--- if(cppi->TxPrioQueues.q[priority].Free != 0) { ---*/
-    /* prepare tx data to be available for dma */
-    dma_cache_wback_inv((unsigned long)skb->data, skb->len);    
-
     /* supply min ether frame size */
     frame_length = skb->len;
-    if (frame_length < 60) {
+    if(skb->len < 60) {
+        /*--- if(mdio->pad_on) { ---*/
+            /*--- DEB_TEST("[cpphy_if_data_to_phy] (%u) before padding: %64B\n", skb->len, skb->len, skb->data); ---*/ /* FIXME */
+            /*--- skb = skb_padto(skb, 60); ---*/ /* + 4 byte hardware added fcs -> min frame length of 64 bytes */
+            /*--- if(skb == NULL) { ---*/
+                /*--- DEB_ERR("Out of memory when trying to pad a short packet in the send path.\n"); ---*/
+                /*--- return CPMAC_ERR_NOMEM; ---*/
+            /*--- } ---*/
+            /*--- DEB_TEST("[cpphy_if_data_to_phy] (%u) after padding : %64B\n", skb->len, 64, skb->data); ---*/ /* FIXME */
+        /*--- } ---*/
         frame_length = 60;  /* + 4 byte hardware added fcs -> min frame length of 64 bytes */
     }
 
+    /* prepare tx data to be available for dma */
+    dma_cache_wback_inv((unsigned long)skb->data, frame_length);    
+
     if(cppi->TxPrioQueues.q[priority].Free == 0)
-      return CPMAC_ERR_NO_BUFFER;
+        return CPMAC_ERR_NO_BUFFER;
 
     /* Allocate tcb, set it up with the skb data */
     tcb = cpphy_if_alloc_tcb(cppi);
@@ -370,17 +387,6 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             va_end(param);
         }
         break;
-        case CPMAC_CONTROL_REQ_UPDATE_DETAIL:
-            {
-                struct cpmac_event_struct_verbose *event_struct;
-                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
-
-                va_start(param, control);
-                event_struct = va_arg(param, void *); 
-                cpphy_mdio_update_detail(mdio, event_struct);
-                va_end(param);
-            }
-            break;
         case CPMAC_CONTROL_REQ_IS_SWITCH:
             if (!((cpphy_global_t *)phy_handle)->cpmac_switch) {
                 ret = CPMAC_ERR_NO_SWITCH;
@@ -498,12 +504,38 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                             ret = CPMAC_ERR_NOERR;
                             ioctl_struct->u.switch_register.value = ADM_GET_EEPROM_REG(mdio, ioctl_struct->u.switch_register.reg);
                             break;
+                        case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
+                            ret = CPMAC_ERR_NOERR;
+                            switch_dump(mdio);
+                            break;
                         case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
                             ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
                             break;
                         case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER:
                             ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 0);
                             break;
+#                       if defined(CPMAC_EXTERNAL_COMMAND_DEBUG)
+                        case AVM_CPMAC_IOCTL_CONFIG_TESTCMD:
+                            {
+                                ret = CPMAC_ERR_NOERR;
+                                mdio->pad_on = mdio->pad_on ? 0 : 1;
+                                DEB_TEST("%sable padding of ethernet packets\n", mdio->pad_on ? "En" : "Dis");
+                            }
+                            break;
+#                       endif /*--- #if defined(CPMAC_EXTERNAL_COMMAND_DEBUG) ---*/
+                        case AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG:
+                            ret = CPMAC_ERR_NOERR;
+                            ioctl_struct->u.result = mdio->cpmac_priv->wanport_keeptags;
+                            break;
+                        case AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP:
+                            {
+                                unsigned int port;
+				for(port = 0; port < 4; port++) {
+				    ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port];
+				}
+                                ret = CPMAC_ERR_NOERR;
+			    }
+			    break;
                         default:
                             ret = CPMAC_ERR_ILL_CONTROL;
                             break;
@@ -529,7 +561,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             }
             break;
         default:
-            DEB_INFO("cpphy_control_req, unhandled control %u\n", control);
+            DEB_INFO("[cpphy_if_control_req] unhandled control %u\n", control);
             ret = CPMAC_ERR_ILL_CONTROL;
             break;
     }
@@ -567,7 +599,7 @@ void cpphy_if_isr_tasklet(unsigned long context) {
         return;
     }
 
-    DEB_TRC("cpphy_if_isr_tasklet, int vec 0x%X\n", IntVec);
+    DEB_TRC("[cpphy_if_isr_tasklet] int vec 0x%X\n", IntVec);
 
     if(IntVec & MAC_IN_VECTOR_TX_INT_OR) { /* only chan 0 in use */
         cpphy_cppi_tx_int(cppi);
@@ -575,7 +607,7 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_RX_INT_OR) { /* only chan 0 in use */
         if((IntVec >> 8) & 0x7) {
-            DEB_ERR("cpphy_if_isr_tasklet, unexpected rx chan %u\n",
+            DEB_ERR("[cpphy_if_isr_tasklet] unexpected rx chan %u\n",
                     (IntVec >> 8) & 0x7);
         } else {
             cpphy_cppi_rx_int(cppi);
@@ -584,7 +616,7 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_HOST_INT) {
         /* severe problem */
-        DEB_ERR("cpphy_if_isr_tasklet, status %08X for base:%X\n",
+        DEB_ERR("[cpphy_if_isr_tasklet] status %08X for base:%X\n",
                 CPMAC_MACSTATUS(cpmac_priv->owner->base_addr),
                 (unsigned int) cpmac_priv->owner->base_addr);
         /* to do: reset hardware */
@@ -643,8 +675,7 @@ cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_pri
         DEB_ERR("    setenv %s xx.xx.xx.xx.xx.xx\n",mac_name);
         DEB_ERR("to set mac address\n");
     }
-    DEB_INFO("cpphy_if_init, dev %s has mac addr: %s\n",
-             p_dev->name, mac_string);
+    DEB_INFO("[cpphy_if_init] dev %s has mac addr: %s\n", p_dev->name, mac_string);
     cpphy_misc_str2eaddr(p_dev->dev_addr, mac_string);
 
     /* Use the external PHY only for the switch variants if the FBox */
@@ -681,13 +712,13 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
     struct net_device *p_dev = (struct net_device *) (cpmac_priv->owner);
     cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
-    DEB_TRC("cpphy_if_deinit, init\n");
+    DEB_TRC("[cpphy_if_deinit] init\n");
 
     if(cpphy_main_close(cppi) != CPMAC_ERR_NOERR) {
-        DEB_ERR("cpphy_if_deinit, failed to teardown channel\n");
+        DEB_ERR("[cpphy_if_deinit] failed to teardown channel\n");
     } else {
         /* hope that the HAL closes down the tick timer.*/
-        DEB_INFO("cpphy_if_deinit, device %s closed\n", p_dev->name);
+        DEB_INFO("[cpphy_if_deinit] device %s closed\n", p_dev->name);
     }
 
     /* Buffer/descriptor resources may still need to be freed if a Close

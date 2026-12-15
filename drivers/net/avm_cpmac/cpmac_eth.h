@@ -25,18 +25,23 @@ struct cpmac_devinfo {
     struct dev_mc_list      *old_mc_list;
     int                      old_allmulti;
     int                      old_promiscuity; 
+	int                      nqos;  /* queue on eth0/wan not on cpmac0 */
 };
 
 struct net_device *
 cpmac_register_eth_device(char *name,
                           struct net_device *real_dev,
-					      unsigned short VID);
+					      unsigned short VID, int nqos);
 
 struct net_device *
 cpmac_register_wan_device(char *name,
                           struct net_device *real_dev,
-					      unsigned short VID);
+					      unsigned short VID, int nqos);
 
 void cpmac_unregister_device(struct net_device *dev);
 
 void cpmac_update_device(struct net_device *dev, unsigned short VID);
+
+/* cpphy_main.c */
+void cpmac_set_wan_keep_tagging(struct net_device *dev, unsigned char enable);
+

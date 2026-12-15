@@ -17,9 +17,10 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/kernel.h>
 #include <linux/version.h>
-#include <linux/config.h>
 #include "wyatt_earp.h"
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
@@ -104,3 +105,4 @@ int SuspendLEDs(int state){
     state = state;
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

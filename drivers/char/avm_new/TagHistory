@@ -1,0 +1,36 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.31-r200-trunk-SIMPLE_PROFILING_FOR_OHIO
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: OHIO: - Simple-Profiling analog UR8 (Simple-Profile ist im Releasefall immer aus!)
+                  - Kernel ohne CONFIG_PROC_FS übersetzbar
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.30-r180-trunk-TelefonProfile-Event
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: TelefonProfile als Event
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.29-r169-trunk-instr_pointer_finden
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Erweiterung um Ausgabe des Userspace Instruction Pointer (ggf. Enlosschleife finden)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.28-r164-trunk-scheduler_debugs
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Bei Reboot Ausgabe von ein wenig Scheduler Statistik
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.27-r155-trunk-no_eth_details_event
+| Erzeugt mit SVN-Tagger Version 2.42.
++----------------------------------------------------------------------+
+Alle GUs: Passend zum CPMAC Ethernet-Event-Details entfernt

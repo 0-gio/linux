@@ -1,10 +1,18 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
+#if defined(CONFIG_MIPS_UR8)
+#include <linux/pcmlink_ul.h>
+#define ubik2_tasklet_control_enter_critical pcmlink_tasklet_control_enter_critical
+#define ubik2_tasklet_control_leave_critical pcmlink_tasklet_control_leave_critical
+#else/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #include <linux/ubik2_interface.h>
+
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #include <asm/atomic.h>
 #include <asm/semaphore.h>
 #include <linux/new_capi.h>
@@ -196,7 +204,11 @@ static void capi_oslib_scheduler (unsigned long data) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
 static irqreturn_t capi_oslib_irq_handler (int irq, void * args, struct pt_regs * regs) {
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
+static irqreturn_t capi_oslib_irq_handler (int irq, void * args) {
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 
 	if (args != NULL) {
 		if ((*capi_oslib_stack->cm_handle_events) ()) {

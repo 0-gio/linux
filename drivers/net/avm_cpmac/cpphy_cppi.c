@@ -196,8 +196,8 @@ void cpphy_cppi_update_hw_status (cpphy_cppi_t *cppi, struct net_device_stats *s
     collisions;
 }
 
-/*----------------------------------------------------------------------------------*\
-\*----------------------------------------------------------------------------------*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void *cpphy_cppi_malloc_buffer (unsigned int size, 
     unsigned int tot_buf_size, unsigned int tot_reserve_bytes, 
     struct net_device *p_dev, struct sk_buff **skb)
@@ -209,6 +209,23 @@ static void *cpphy_cppi_malloc_buffer (unsigned int size,
   }
   return NULL;
 }
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void *cpphy_cppi_malloc_buffer_startup(unsigned int size, 
+                                              unsigned int tot_buf_size, 
+                                              unsigned int tot_reserve_bytes, 
+                                              struct net_device *p_dev, 
+                                              struct sk_buff **skb) {
+    if((*skb = alloc_skb(tot_buf_size, GFP_KERNEL))) {
+        (*skb)->dev = p_dev;
+        skb_reserve(*skb, tot_reserve_bytes);
+        return skb_put(*skb, size);
+    }
+    return NULL;
+}
+
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
@@ -618,6 +635,7 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size)
   size_malloc = (rcbSize * Num) + 0xf;
 
   if (!(AllRcb = (char *)kmalloc (size_malloc, GFP_KERNEL))) {
+    DEB_ERR("[cpphy_cppi_init_rcb] Could not allocate memory\n");
     ret = CPMAC_ERR_NOMEM;
   } else {
     memset (AllRcb, 0, size_malloc);
@@ -641,11 +659,14 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size)
       pRcb->HNext = i ? CPPHY_VIRT_TO_PHYS(Next) : 0;
       pRcb->Off_BLen = CPPHY_MAX_RX_BUFFER_SIZE;
       pRcb->mode = CB_OWNERSHIP_BIT;
-      pBuf = (char *) cpphy_cppi_malloc_buffer (Size, 
-          CPPHY_TOTAL_RX_BUFFER_SIZE, CPPHY_TOTAL_RX_RESERVED,
-          cppi->cpmac_priv->owner, &pRcb->skb);
+      pBuf = (char *) cpphy_cppi_malloc_buffer_startup(Size, 
+                                                       CPPHY_TOTAL_RX_BUFFER_SIZE, 
+                                                       CPPHY_TOTAL_RX_RESERVED, 
+                                                       cppi->cpmac_priv->owner, 
+                                                       &pRcb->skb);
       if (!pBuf) {
-        cpphy_cppi_free_rcb (cppi);
+        cpphy_cppi_free_rcb(cppi);
+        DEB_ERR("[cpphy_cppi_init_rcb] No buffer\n");
         return CPMAC_ERR_NO_BUFFER;
       }
       pRcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
@@ -677,8 +698,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi)
   DEB_TRC("cpphy_channel_start_dma, init\n");
   if (cppi->hw_state < CPPHY_HW_ST_OPENED) {
     /* hardware has never been opened, leave immediately */
-    DEB_WARN("cpphy_cppi_start_dma, hw not initialized (state %u)\n",
-        cppi->hw_state);
+    DEB_WARN("[cpphy_cppi_start_dma] hw not initialized (state %u)\n", cppi->hw_state);
     ret = CPMAC_ERR_HW_NOT_INITIALIZED;
   } else {
     if (cppi->TxOpen) {

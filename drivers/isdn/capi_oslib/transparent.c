@@ -439,6 +439,7 @@ int Transparent_Init(void (*DataInd)(const unsigned char *, int)) {
 #if defined(TRANSP_DEBUG)
         CA_PRINTF("Transparent_Init(): Error during kernel thread creation = %d\n", pid);
 #endif
+        CAP_DataInd = NULL;
         return 1;
 	}
 	return 0; 
@@ -452,6 +453,9 @@ void Transparent_Deinit(void) {
 #if defined(TRANSP_DEBUG)
 	CA_PRINTF("Transparent_Deinit(): Start \n");
 #endif
+    if(CAP_DataInd == NULL) {
+        return;
+    }
 	close_transp = 1;
 	exit_transp = 1;
 	wake_up_interruptible (&tx_wait);

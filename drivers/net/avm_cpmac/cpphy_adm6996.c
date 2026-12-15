@@ -40,6 +40,7 @@
 #include <asm/mips-boards/prom.h>
 #include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
+#include <linux/adm_reg.h>
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
@@ -112,8 +113,8 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         } 
                                    },
         /* CPMAC_MODE_ATA       */ { 2, 0,
-                                        { {"eth0", 0x2e},
-                                          {"wan",  0x21}   
+                                        { {"wan",  0x21},
+                                          {"eth0", 0x2e},
                                         } 
                                    },
         /* CPMAC_MODE_SPLIT     */ { 4, 0xff,
@@ -124,10 +125,10 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         }
                                    },
         /* CPMAC_MODE_SPLIT_ATA */ { 4, 0,
-                                        { {"eth1", 0x22},
+                                        { {"wan",  0x21},
+                                          {"eth1", 0x22},
                                           {"eth2", 0x24},
                                           {"eth3", 0x28},
-                                          {"wan",  0x21} 
                                         }
                                    },
         /* CPMAC_MODE_ALL_PORTS */ { 1, 0xff,
@@ -140,28 +141,28 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         } 
                                    },
         /* CPMAC_MODE_NORMAL    */ { 2, 4,
-                                        { {"eth0", 0x2f},
-                                          {"wan",  0x30}   
+                                        { {"wan",  0x30},
+                                          {"eth0", 0x2f}
                                         } 
                                    },
         /* CPMAC_MODE_ATA       */ { 2, 0,
-                                        { {"eth0", 0x2e},
-                                          {"wan",  0x21}   
+                                        { {"wan",  0x21},
+                                          {"eth0", 0x2e}
                                         } 
                                    },
         /* CPMAC_MODE_SPLIT     */ { 5, 4,
-                                        { {"eth0", 0x21},
+                                        { {"wan",  0x30},
+                                          {"eth0", 0x21},
                                           {"eth1", 0x22},
                                           {"eth2", 0x24},
-                                          {"eth3", 0x28},
-                                          {"wan",  0x30}   
+                                          {"eth3", 0x28}
                                         }
                                    },
         /* CPMAC_MODE_SPLIT_ATA */ { 4, 0,
-                                        { {"eth1", 0x22},
+                                        { {"wan",  0x21},
+                                          {"eth1", 0x22},
                                           {"eth2", 0x24},
-                                          {"eth3", 0x28},
-                                          {"wan",  0x21} 
+                                          {"eth3", 0x28}
                                         }
                                    },
         /* CPMAC_MODE_ALL_PORTS */ { 1, 0xff,
@@ -179,8 +180,8 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         } 
                                    },
         /* CPMAC_MODE_ATA       */ { 3, 0,
-                                        { {"eth0", 0x2e},
-                                          {"wan",  0x21},  
+                                        { {"wan",  0x21},
+                                          {"eth0", 0x2e},
                                           {"cpu",  0x30}   
                                         } 
                                    },
@@ -193,10 +194,10 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         }
                                    },
         /* CPMAC_MODE_SPLIT_ATA */ { 5, 0,
-                                        { {"eth1", 0x22},
+                                        { {"wan",  0x21},
+                                          {"eth1", 0x22},
                                           {"eth2", 0x24},
                                           {"eth3", 0x28},
-                                          {"wan",  0x21},
                                           {"cpu",  0x30}   
                                         }
                                    },
@@ -214,8 +215,8 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         } 
                                    },
         /* CPMAC_MODE_ATA       */ { 2, 0,
-                                        { {"eth0", 0x1e},
-                                          {"wan",  0x11}   
+                                        { {"wan",  0x11},
+                                          {"eth0", 0x1e}
                                         } 
                                    },
         /* CPMAC_MODE_SPLIT     */ { 4, 0xff,
@@ -226,10 +227,10 @@ cpmac_switch_configuration_t switch_configuration[AVM_CPMAC_MAX_PRODUCTS][CPMAC_
                                         }
                                    },
         /* CPMAC_MODE_SPLIT_ATA */ { 4, 0,
-                                        { {"eth1", 0x12},
+                                        { {"wan",  0x11},
+                                          {"eth1", 0x12},
                                           {"eth2", 0x14},
-                                          {"eth3", 0x18},
-                                          {"wan",  0x11} 
+                                          {"eth3", 0x18}
                                         }
                                    },
         /* CPMAC_MODE_ALL_PORTS */ { 1, 0xff,
@@ -546,7 +547,7 @@ static unsigned int adm_read_adml(unsigned int addr) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int adm_read_32Bit_cached(cpphy_mdio_t *mdio, unsigned int addr) {
-    unsigned int address, data;
+    unsigned int address, data = 0;
 
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_READ))
         return 0;
@@ -778,6 +779,42 @@ static irqreturn_t adm_interrupt(int irq, void *p_param, struct pt_regs *regs) {
 
 
 /*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void switch_dump(cpphy_mdio_t *mdio) {
+    unsigned int i;
+
+    #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    DEB_TRC("Registerdump CPMAC SANGAM/OHIO\n");
+    for(i = 0; i <= 0x28c; i += 4) {
+        DEB_TRC("CPMAC Register 0x%x = 0x%x\n", i, *((volatile unsigned int *) (mdio->cpmac_priv->owner->base_addr + i)));
+    }
+    #elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    DEB_TRC("Registerdump CPMAC UR8\n");
+    #endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+
+    if(mdio->cpmac_switch == AVM_CPMAC_SWITCH_TANTOS) {
+        DEB_TRC("Registerdump Tantos: All values are hexadecimal!\n");
+        for(i = 0x00; i < 0x20; i++) {
+            DEB_TRC("Reg %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x   %3x = %4x\n",
+                    0x00 + i, ADM_GET_EEPROM_REG(mdio, 0x00 + i),
+                    0x20 + i, ADM_GET_EEPROM_REG(mdio, 0x20 + i),
+                    0x40 + i, ADM_GET_EEPROM_REG(mdio, 0x40 + i),
+                    0x60 + i, ADM_GET_EEPROM_REG(mdio, 0x60 + i),
+                    0x80 + i, ADM_GET_EEPROM_REG(mdio, 0x80 + i),
+                    0xa0 + i, ADM_GET_EEPROM_REG(mdio, 0xa0 + i),
+                    0xc0 + i, ADM_GET_EEPROM_REG(mdio, 0xc0 + i));
+        }
+        for(i = 0xe0; i <= 0x122; i++) PRINT_REGISTER(i);
+    } else if(mdio->cpmac_switch == AVM_CPMAC_SWITCH_ADM6996) {
+        DEB_TRC("Registerdump ADM6996: All values are hexadecimal!\n");
+        for(i = 0x0; i <= 0x288; i++) PRINT_REGISTER(i);
+    } else {
+        DEB_TRC("Switch dump requested, but no known switch is connected.\n");
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
  * default VLAN setting
  * port 0~3 as untag port and PVID = 1
  * VLAN1: port 0~3 and port 5 (MII)
@@ -824,8 +861,10 @@ void adm_init(cpphy_mdio_t *mdio) {
         return;
     } 
     
-    if(hwrev && !(strncmp("79", hwrev, 2))) {
-        /* 3070 with ADM6996L */
+    if(hwrev && (   !(strncmp("79", hwrev, 2)) /* 3070 with ADM6996L */
+                 || !(strncmp("84", hwrev, 2)) /* 2070 with ADM6996L */
+                )
+      ) {
         DEB_INFO("switch works in read/write 32 bit mode\n");
         adm_gpio_init();
     } else {
@@ -848,6 +887,22 @@ void adm_init(cpphy_mdio_t *mdio) {
 #   if defined(CONFIG_AVM_POWER)
     mdio->power_handle = PowerManagmentRegister("ethernet", adm_power_config);
 #   endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
+
+    /* Check the kind of switch */
+    if(   (ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_ID) == 0x1022)
+       && (ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_STATUS0) == 0x0007)) {
+        DEB_TRC("Identified ADM6996 switch family\n");
+        mdio->cpmac_switch = AVM_CPMAC_SWITCH_ADM6996;
+    /*--- } else if(   (ADM_TANTOS_GET(mdio, tantos_switch->CI0) == 0x1) ---*/
+              /*--- && (ADM_TANTOS_GET(mdio, tantos_switch->CI1) == 0x2599)) { ---*/
+        /*--- DEB_TRC("Identified tantos switch family\n"); ---*/
+        /*--- mdio->cpmac_switch = AVM_CPMAC_SWITCH_TANTOS; ---*/
+        /*--- ADM_PUT_EEPROM_REG(mdio, 0xa1, 0x4); ---*/
+        /*--- ADM_PUT_EEPROM_REG(mdio, 0xf5, 0x777); ---*/
+    } else {
+        DEB_TRC("Could not identify switch. Assuming ADM6996 family\n");
+        mdio->cpmac_switch = AVM_CPMAC_SWITCH_ADM6996;
+    }
 
     /* Check, if we can use the interrupt */
     if(hwrev && !(strncmp("94", hwrev, 2)) && (strlen(hwrev) > 2)) {
@@ -891,12 +946,16 @@ unsigned int adm_check_link(cpphy_mdio_t *mdio) {
                                        | ADM_STATUS0_PORT4_LINKUP);
     
     for(port = 0; port < 4; port++) {
-        if(mdio->cpmac_priv->led_handle[port] != 0) {
+        unsigned int port_linked;
+        if(mdio->cpmac_priv->led[port].handle != 0) {
             /*--- DEB_TRC("Set LAN LED %u to '%s'\n", port, (mdio->adm_status & adm_port_link_bits[port]) ? "on" ---*/
                                                                                                      /*--- : "off"); ---*/
-            avm_led_action_with_handle(mdio->cpmac_priv->led_handle[port], 
-                                       (mdio->adm_status & adm_port_link_bits[port]) ? avm_led_on 
-                                                                                     : avm_led_off);
+            port_linked = (mdio->adm_status & adm_port_link_bits[port]) ? 1 : 0;
+            if(port_linked != mdio->cpmac_priv->led[port].on) {
+                mdio->cpmac_priv->led[port].on = port_linked;
+                avm_led_action_with_handle(mdio->cpmac_priv->led[port].handle, 
+                                           port_linked ? avm_led_on : avm_led_off);
+            }
         /*--- } else { ---*/
             /*--- DEB_TRC("Tried to set LAN LED %u, but there is no handle!\n", port); ---*/
         }
@@ -976,7 +1035,7 @@ void adm_switch_port_power(cpphy_mdio_t *mdio) {
                 turn_on = 0;
             }
             if(mdio->adm_power.port_on[port] != turn_on) {
-                DEB_TRC("Power %s port %u\n", (value & ADM_PHY_CONTROL_PDN) ? "down" : "up", port);
+                /*--- DEB_TRC("Power %s port %u\n", (value & ADM_PHY_CONTROL_PDN) ? "down" : "up", port); ---*/
                 mdio->adm_power.port_on[port] = turn_on;
                 ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_PHY_CONTROL_PORT0 + (0x20 * port), value);
             }
@@ -1047,17 +1106,44 @@ static void adm_vlan_reset(cpphy_mdio_t *mdio) {
 
     for(group = 0; group < AVM_CPMAC_MAX_VLAN_GROUPS; group++) {
         mdio->switch_status.vlan[group].written = 0;
-        mdio->switch_status.vlan[group].vid = group + 16;
+        mdio->switch_status.vlan[group].active = 0;
+        mdio->switch_status.vlan[group].vid = 0;
         mdio->switch_status.vlan[group].target_mask = 0x3F;
-        mdio->cpmac_priv->map_vid_in[group] = group;
     }
     for(port = 0; port <= 5; port++) {
         mdio->switch_status.port[port].written = 0;
-        mdio->switch_status.port[port].vid = port + 16;
+        mdio->switch_status.port[port].vid = 0;
         mdio->switch_status.port[port].keep_tag_outgoing = 0;
-        mdio->cpmac_priv->map_port_out[port] = port + 16;
+        mdio->cpmac_priv->map_port_out[port] = 0;
     }
 };
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void adm_set_wan_keep_tagging(cpphy_mdio_t *mdio, unsigned char enable) {
+    struct avm_new_switch_struct *status = &(mdio->switch_status);
+    unsigned int port = mdio->cpmac_priv->wanport;
+    unsigned int RegData, RegData1;
+
+    tasklet_disable(&mdio->cpmac_priv->tasklet);
+
+    status->port[port].keep_tag_outgoing = enable;
+    RegData = ADM_GET_EEPROM_REG(mdio, adm_port_registers[port]);
+    if(status->port[port].keep_tag_outgoing)
+        RegData |= ADM_SW_PORT_TAG;
+    else
+        RegData &= ~ADM_SW_PORT_TAG;
+    ADM_PUT_EEPROM_REG(mdio, adm_port_registers[port], RegData);
+
+    RegData1 = ADM_GET_EEPROM_REG(mdio, adm_port_registers[port]);
+    if(RegData1 != RegData)
+        DEB_ERR("Configure cpmac wan keep_tagging wrong RegData 0x%x, should be 0x%x\n", RegData1, RegData);
+    
+    tasklet_enable(&mdio->cpmac_priv->tasklet);
+
+    DEB_INFO("Configure cpmac wan keep_tagging to %d\n", enable);
+}
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -1069,8 +1155,13 @@ static void adm_new_vlan_config(cpphy_mdio_t *mdio) {
     if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
         return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
 
+    /*--- Select two bits MAC Clone, when cloning (for VLANs) is enabled ---*/
+    RegData = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_MISC_CONF);
+    RegData |= ADM_CONF_MISC_MCEB;
+    ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_MISC_CONF, RegData);
+
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        DEB_TRC("Configure port %u with VLAN group %u %stagged %s\n", 
+        DEB_TRC("Configure port 0x%x with VID 0x%x %stagged %s\n", 
                 port,
                 mdio->switch_status.port[port].vid,
                 mdio->switch_status.port[port].keep_tag_outgoing ? "" : "un",
@@ -1086,9 +1177,9 @@ static void adm_new_vlan_config(cpphy_mdio_t *mdio) {
         RegData |= (mdio->switch_status.port[port].vid & 0xf) << ADM_SW_PORT_PVID_SHIFT;
         ADM_PUT_EEPROM_REG(mdio, adm_port_registers[port], RegData);
         if(port == 5) {
-            RegData  = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_PORT5_PVID) & 0xff00;
+            RegData  = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_RACP) & 0xff00;
             RegData |= (mdio->switch_status.port[port].vid & 0xff0) >> 4;
-            ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_PORT5_PVID, RegData);
+            ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_RACP, RegData);
         } else if(port == 4) {
             RegData  = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_PORT34_PVID) & 0x00ff;
             RegData |= (mdio->switch_status.port[port].vid & 0xff0) << 4;
@@ -1101,7 +1192,10 @@ static void adm_new_vlan_config(cpphy_mdio_t *mdio) {
     }
 
     for(group = 0; group < AVM_CPMAC_MAX_VLAN_GROUPS; group++) {
-        DEB_TRC("Configure VLAN group %u: target 0x%x %s\n", 
+        unsigned short target_register;
+        DEB_TRC("Configure VLAN group %u (%s): VID 0x%x target 0x%x %s\n", 
+                group,
+                mdio->switch_status.vlan[group].active ? "  active" : "inactive",
                 mdio->switch_status.vlan[group].vid,
                 mdio->switch_status.vlan[group].target_mask,
                 mdio->switch_status.vlan[group].written ? "" : "(new)");
@@ -1111,10 +1205,14 @@ static void adm_new_vlan_config(cpphy_mdio_t *mdio) {
         mdio->switch_status.vlan[group].written = 1;
 
         vlan_mapping  = mdio->switch_status.vlan[group].target_mask;
-        vlan_mapping |= (mdio->switch_status.vlan[group].vid & 0xf) << 12;
-        ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_VLAN_FILTER0_LOW + 2 * (mdio->switch_status.vlan[group].vid & 0xf), vlan_mapping);
-        vlan_mapping = 0x8000 | mdio->switch_status.vlan[group].vid;
-        ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_VLAN_FILTER0_HIGH + 2 * (mdio->switch_status.vlan[group].vid & 0xf), vlan_mapping);
+        vlan_mapping |= ADM_GET_TAG_GROUP(mdio->switch_status.vlan[group].vid) << 12;
+        target_register = REG_ADM_LC_VLAN_FILTER0_LOW + 2 * group;
+        ADM_PUT_EEPROM_REG(mdio, target_register, vlan_mapping);
+        DEB_TRC("[adm_new_vlan_config] Writing register %#x = %#x\n", target_register, vlan_mapping);
+        vlan_mapping = (mdio->switch_status.vlan[group].active << 15) | mdio->switch_status.vlan[group].vid;
+        target_register = REG_ADM_LC_VLAN_FILTER0_HIGH + 2 * group;
+        ADM_PUT_EEPROM_REG(mdio, target_register, vlan_mapping);
+        DEB_TRC("[adm_new_vlan_config] Writing register %#x = %#x\n", target_register, vlan_mapping);
     }
 }
 
@@ -1140,20 +1238,19 @@ struct net_device *find_or_register_device(char *name,
     for(i = 0; i < AVM_CPMAC_MAX_DEVS; i++) {
         dev = cpmac_priv->olddevs[i];
         if(dev && strcmp(dev->name, name) == 0) {
-            DEB_TRC("Device configuration: Update '%s' with VID %u\n", name, VID);
+            DEB_TRC("Device configuration: Update '%s' with VID 0x%x\n", name, VID);
             cpmac_update_device(dev, VID);
             cpmac_priv->olddevs[i] = 0;
             return dev;
         }
     }
     if(strcmp(name, "wan") != 0) {
-        DEB_TRC("Device configuration: Connect '%s' with VID %u\n",
-                        name, VID);
-        return cpmac_register_eth_device(name, cpmac_priv->owner, VID);
+        DEB_TRC("Device configuration: Connect outgoing '%s' with VID 0x%x\n", name, VID);
+        return cpmac_register_eth_device(name, cpmac_priv->owner, VID, cpmac_priv->config_nqos);
     }
-    DEB_TRC("Device configuration: Connect '%s' with VID %u (WAN)\n",
-                     name, VID);
-    return cpmac_register_wan_device(name, cpmac_priv->owner, VID);
+    DEB_TRC("Device configuration: Connect outgoing '%s' with VID 0x%x (WAN)\n", name, VID);
+	cpmac_priv->wanport_default_vid = VID;
+    return cpmac_register_wan_device(name, cpmac_priv->owner, VID, cpmac_priv->config_nqos);
 } 
 
 
@@ -1161,32 +1258,71 @@ struct net_device *find_or_register_device(char *name,
 \*------------------------------------------------------------------------------------------*/
 /* Find unused VLAN ID group */
 #define find_unused_vlan() \
-    for(vid_group = 0; vid_group < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group++) { \
-        if(!(used_vid_mask & (1 << vid_group))) { \
-            break; \
-        } \
-    } \
-    if(vid_group == AVM_CPMAC_MAX_VLAN_GROUPS) { \
-        DEB_ERR("Error! I need more VLAN groups!\n"); \
-        return CPMAC_ERR_NO_VLAN_POSSIBLE; \
-    } \
-    used_vid_mask |= 1 << vid_group;
+    for( ; ; ) { \
+        new_vid += (1 << (2 + ADM_6996_TAGSHIFT)); \
+        new_vid = (new_vid & ~(0x3 << ADM_6996_TAGSHIFT)) | (bits << ADM_6996_TAGSHIFT); \
+        for(i = 0; i < config->wan_vlan_number; i++) \
+            if(config->wan_vlan_id[i] == new_vid) \
+                continue; \
+        break; \
+    }
+
+    /*--- for(vid_group = 0; vid_group < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group++) { \ ---*/
+        /*--- if(!(used_vid_mask & (1 << vid_group))) { \ ---*/
+            /*--- break; \ ---*/
+        /*--- } \ ---*/
+    /*--- } \ ---*/
+    /*--- if(vid_group == AVM_CPMAC_MAX_VLAN_GROUPS) { \ ---*/
+        /*--- DEB_ERR("Error! I need more VLAN groups!\n"); \ ---*/
+        /*--- return CPMAC_ERR_NO_VLAN_POSSIBLE; \ ---*/
+    /*--- } \ ---*/
+    /*--- used_vid_mask |= 1 << vid_group; ---*/
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void set_map_in(cpphy_mdio_t *mdio, 
+                       unsigned short vid, 
+                       unsigned short device, 
+                       unsigned short port) {
+    if(mdio->cpmac_priv->map_in[(vid)].used) { 
+        if(   (mdio->cpmac_priv->map_in[(vid)].dev !=(device)) 
+           || (mdio->cpmac_priv->map_in[(vid)].port != (port))) { 
+            DEB_ERR("[adm_configure_cpmac] Device (%u - %u) or port (%u - %u) already set and differ!n", 
+                    mdio->cpmac_priv->map_in[(vid)].dev, (device), 
+                    mdio->cpmac_priv->map_in[(vid)].port, (port)); 
+        } else { 
+            DEB_TRC("[adm_configure_cpmac] Device (%u) or port (%u) already set, but identical.n", 
+                    (device), (port)); 
+        } 
+    } else { 
+        mdio->cpmac_priv->map_in[(vid)].dev  = (device); 
+        mdio->cpmac_priv->map_in[(vid)].port = (port); 
+        mdio->cpmac_priv->map_in[(vid)].used = 1; 
+    }
+}
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
-    unsigned short used_vid_mask = 0;
-    unsigned char port, device, vid_group, used_ports = 0;
-    unsigned int i;
+    /*--- unsigned short used_vid_mask = 0; ---*/
+    unsigned char port, device, vid_group, current_vid_group = 0, used_ports = 0;
+    /*--- unsigned char vid_bits_used[4], bits; ---*/
+    unsigned short new_vid; /*--- = (1 << (4 + ADM_6996_TAGSHIFT)); ---*/
+    unsigned int i, vid;
     struct avm_new_switch_struct *status = &(mdio->switch_status);
+
+    if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE)) {
+        DEB_ERR("[adm_configure_cpmac] Illegal configuration for this hardware!\n");
+        return CPMAC_ERR_NO_VLAN_POSSIBLE;
+    }
 
     /* Check plausibility */
     if(config->cpmac_mode >= CPMAC_MODE_MAX_NO) {
-        DEB_ERR("Unknown cpmac_configuration %u\n", config->cpmac_mode);
+        DEB_ERR("[adm_configure_cpmac] Unknown cpmac_configuration %u\n", config->cpmac_mode);
         return CPMAC_ERR_NOERR;
     }
-
     tasklet_disable(&mdio->cpmac_priv->tasklet);
 
     for(i = 0; i < AVM_CPMAC_MAX_DEVS; i++) {
@@ -1195,45 +1331,59 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
     }
 
     mdio->cpmac_priv->devices = mdio->switch_config[config->cpmac_mode].number_of_devices;
-    DEB_INFO("Configure cpmac to mode %u with %u devices:\n", 
-            config->cpmac_mode, mdio->cpmac_priv->devices);
+    DEB_INFO("Configure cpmac (new VLAN) to mode %u with %u devices:\n", 
+             config->cpmac_mode, mdio->cpmac_priv->devices);
     for(i = 0; i < mdio->cpmac_priv->devices; i++) {
         DEB_INFO("Configure cpmac device '%s' with target_mask 0x%x\n",
-                mdio->switch_config[config->cpmac_mode].device[i].name,
-                mdio->switch_config[config->cpmac_mode].device[i].target_mask);
+                 mdio->switch_config[config->cpmac_mode].device[i].name,
+                 mdio->switch_config[config->cpmac_mode].device[i].target_mask);
     }
 
     memcpy(&mdio->cpmac_config, config, sizeof(struct avm_cpmac_config_struct));
 
+    if(4 < mdio->cpmac_priv->devices) {
+        DEB_WARN("[adm_configure_cpmac] Warning: Too many devices (%u). This might cause packet loss!\n",
+                 mdio->cpmac_priv->devices);
+    }
+
     adm_vlan_reset(mdio);
     
     /* Reset VID->Port mapping */
-    for(vid_group = 0; vid_group < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group++) {
-        mdio->cpmac_priv->map_port_in[vid_group] = status->cpu_port;
-        mdio->cpmac_priv->map_devoffset_in[vid_group] = 0;
+    for(vid = 0; vid < 4096; vid++) {
+        mdio->cpmac_priv->map_in[vid].port = status->cpu_port;
+        mdio->cpmac_priv->map_in[vid].dev  = 0;
+        mdio->cpmac_priv->map_in[vid].used = 0;
     }
 
-    /* Do we have predefined VLAN IDs? */
-    if(config->wan_vlan_number) {
-        for(device = 0; device < mdio->cpmac_priv->devices; device++) {
-            if(strncmp(mdio->switch_config[config->cpmac_mode].device[device].name, "wan", 3) == 0) {
-                for(i = 0; i < config->wan_vlan_number; i++) {
-                    unsigned short vid = config->wan_vlan_id[i];
+    /* We need to treat the WAN case special, because of limitations of the *\
+     * ADM6996 switches:                                                    *
+     *   - Four consecutive bits of the VID are used as VID group           *
+     *   - The MAC hash table uses only the lower two bits of the VID group *
+     *     to distinguish VLANs                                             *
+     *                                                                      *
+     * Upto now the provided VIDs were below 16, so this range is now       *
+     * expected and summarized in group 0. Further it is expected, that the *
+    \* WAN device connects only the CPU port and the WAN port.              */
+    for(device = 0; device < mdio->cpmac_priv->devices; device++) {
+        if(strncmp(mdio->switch_config[config->cpmac_mode].device[device].name, "wan", 3) == 0) {
+            for(i = 0; i < config->wan_vlan_number; i++) {
+                unsigned short vid = config->wan_vlan_id[i];
 
-                    used_vid_mask |= 1 << (vid % 0xf);
-
-                    /* Make all ports that belong to the same VLAN group receive the data of the port */
-                    for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-                        if(mdio->switch_config[config->cpmac_mode].device[device].target_mask & (1 << port)) {
-                            status->vlan[vid & 0xf].vid = vid;
-                            status->vlan[vid & 0xf].target_mask = mdio->switch_config[config->cpmac_mode].device[device].target_mask;
-                            status->vlan[vid & 0xf].written = 0;
-                            if(port != status->cpu_port)
-                                mdio->cpmac_priv->map_port_in[vid & 0xf] = port;
-                        }
-                    }
-                }
+                set_map_in(mdio, vid, device, mdio->switch_config[config->cpmac_mode].wanport);
             }
+            new_vid = 0x800 | (device << ADM_6996_TAGSHIFT);
+            current_vid_group = ADM_GET_TAG_GROUP(new_vid);
+            status->vlan[current_vid_group].vid = new_vid;
+            status->vlan[current_vid_group].target_mask = mdio->switch_config[config->cpmac_mode].device[device].target_mask;
+            status->vlan[current_vid_group].active = 1;
+            status->vlan[current_vid_group].written = 0;
+            status->port[mdio->switch_config[config->cpmac_mode].wanport].vid = new_vid;
+            status->port[mdio->switch_config[config->cpmac_mode].wanport].written = 0;
+            set_map_in(mdio, new_vid, device, mdio->switch_config[config->cpmac_mode].wanport);
+            DEB_TRC("[adm_configure_cpmac] Create WAN info: group %#x, VID %#x, mask %#x\n", 
+                    current_vid_group,
+                    new_vid, 
+                    mdio->switch_config[config->cpmac_mode].device[device].target_mask);
         }
     }
 
@@ -1248,67 +1398,71 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
         mdio->adm_power.setup.mode[4] = ADM_PHY_POWER_OFF;
     }
 
-    /* Tag incoming data with individual tags and deliver it to all interested ports */
-    for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        /* Do not tag incoming data from the CPU port */
-        if(port == status->cpu_port)
-            continue;
-
-        /* If port is unused, it needs no VLAN tag */
-        if(!(used_ports & (1 << port))) {
+    for(device = 0; device < mdio->cpmac_priv->devices; device++) {
+        if(strncmp(mdio->switch_config[config->cpmac_mode].device[device].name, "wan", 3) == 0) {
             continue;
         }
 
-        /* Find unused VLAN ID group */
-        find_unused_vlan();
-        status->port[port].vid = 16 + vid_group;
-        status->port[port].written = 0;
-        mdio->cpmac_priv->map_port_in[vid_group] = port;
-        DEB_TRC("Configure: Setting VLAN tagging on port %u with tag %u\n", port, 16 + vid_group);
-        /* Make all ports that belong to the same VLAN group receive the data of the port */
-        for(device = 0; device < mdio->cpmac_priv->devices; device++) {
-            if(mdio->switch_config[config->cpmac_mode].device[device].target_mask & (1 << port)) {
-                status->vlan[vid_group].vid = 16 + vid_group;
-                status->vlan[vid_group].target_mask = mdio->switch_config[config->cpmac_mode].device[device].target_mask;
-                status->vlan[vid_group].written = 0;
-            }
-        }
+        for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
+            /* Skip unused ports */
+            if(!((1 << port) & mdio->switch_config[config->cpmac_mode].device[device].target_mask))
+                continue;
 
-        /* Create VLANs for port specific outgoing traffic */
-        find_unused_vlan();
-        status->vlan[vid_group].vid = 16 + vid_group;
-        status->vlan[vid_group].target_mask = (1 << status->cpu_port) | (1 << port);
-        status->vlan[vid_group].written = 0;
-        mdio->cpmac_priv->map_port_out[port] = status->vlan[vid_group].vid;
-        DEB_TRC("Configure: Setting outgoing VLAN ID for port %u to %u\n", port, 16 + vid_group);
+            /* Do not tag incoming data from the CPU port */
+            if(port == status->cpu_port)
+                continue;
+
+            /* Find unused VLAN ID group */
+            /* (port + 1), because it needs to be different to the outgoing VID */
+            new_vid = 0x800 | (device << ADM_6996_TAGSHIFT) | ((port + 1) << (ADM_6996_TAGSHIFT + 4));
+            current_vid_group = ADM_GET_TAG_GROUP(new_vid);
+            status->vlan[current_vid_group].vid = new_vid;
+            status->vlan[current_vid_group].target_mask = mdio->switch_config[config->cpmac_mode].device[device].target_mask;
+            status->vlan[current_vid_group].active = 1;
+            status->vlan[current_vid_group].written = 0;
+            status->port[port].vid = new_vid;
+            status->port[port].written = 0;
+            set_map_in(mdio, new_vid, device, port);
+            DEB_TRC("Configure: Setting incoming VLAN ID for port %u to %#x, target mask %#x\n", 
+                    port, 
+                    new_vid,
+                    status->vlan[current_vid_group].target_mask);
+
+            /* Create VLANs for port specific outgoing traffic */
+            new_vid = 0x800 | (device << ADM_6996_TAGSHIFT) | (port) << (ADM_6996_TAGSHIFT + 2);
+            current_vid_group = ADM_GET_TAG_GROUP(new_vid);
+            status->vlan[current_vid_group].vid = new_vid;
+            status->vlan[current_vid_group].target_mask = (1 << status->cpu_port) | (1 << port);
+            status->vlan[current_vid_group].active = 1;
+            status->vlan[current_vid_group].written = 0;
+            set_map_in(mdio, new_vid, device, port);
+            mdio->cpmac_priv->map_port_out[port] = new_vid;
+            /*--- mdio->cpmac_priv->map_port_out[port] = status->vlan[new_vid].vid; ---*/
+            DEB_TRC("Configure: Setting outgoing VLAN ID for port %u to %#x, target mask %#x\n", 
+                    port, 
+                    new_vid,
+                    status->vlan[current_vid_group].target_mask);
+        }
     }
+        
     status->port[status->cpu_port].keep_tag_outgoing = 1;
     status->port[status->cpu_port].written = 0;
-
-    /* Map the ports for one device to one common VID on the system side */
-    for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        unsigned short mask = status->vlan[status->port[port].vid & 0xf].target_mask;
-
-        /* Skip unused ports */
-        if(!((1 << port) & used_ports))
-            continue;
-        for(i = 0; i < AVM_CPMAC_MAX_PORTS; i++) {
-            if(mask & (1 << i)) { /* First port in this group is used as reference */
-                mdio->cpmac_priv->map_vid_in[status->port[port].vid & 0xf] = status->port[i].vid;
-                DEB_TRC("Configure: Map incoming VID %u on port %u to VID %u\n",
-                        status->port[port].vid, port, mdio->cpmac_priv->map_vid_in[status->port[port].vid & 0xf]);
-                break;
-            }
-        }
-    }
 
     mdio->cpmac_priv->wanport = mdio->switch_config[config->cpmac_mode].wanport;
     mdio->cpmac_priv->wanport_keeptags = 0;
     if(config->wan_vlan_number) {
         status->port[mdio->cpmac_priv->wanport].keep_tag_outgoing = 1;
         mdio->cpmac_priv->wanport_keeptags = 1;
-        DEB_TRC("Configure: Keep tags on wanport\n"); 
+        DEB_TRC("[adm_configure_cpmac] Configure: Keep tags on wanport\n"); 
     }
+    if(mdio->cpmac_switch == AVM_CPMAC_SWITCH_ADM6996) {
+        /* Configure tag shift */
+        unsigned short RegData = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_RACP);
+        RegData &= ~ADM_CONF_RACP_TAG_SHIFT;
+        RegData |= (ADM_6996_TAGSHIFT << ADM_CONF_RACP_TAG_SHIFT_SHIFT);
+        ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_RACP, RegData);
+    }
+
 #   ifdef CONFIG_IP_MULTICAST_FASTFORWARD
     for(vid_group = 0; vid_group < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group++) {
         mcfw_portset *setp = &mdio->cpmac_priv->map_vid_portset[vid_group];
@@ -1330,7 +1484,7 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
                     if(port == status->cpu_port)
                         continue;
                     if((1 << port) & status->vlan[vid_group].target_mask)
-                        mdio->cpmac_priv->map_devoffset_in[vid_group] = device;
+                        mdio->cpmac_priv->map_in[status->vlan[vid_group].vid].dev = device;
                 }
                 if(mdio->cpmac_priv->devs[device])
                     continue;
@@ -1360,35 +1514,40 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
     DEB_TRC("Possible unregister done\n");
 
     for(vid_group = 0; vid_group < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group++) {
-        int devoffset = mdio->cpmac_priv->map_devoffset_in[vid_group];
+        unsigned short vid = status->vlan[vid_group].vid;
+        int devoffset = mdio->cpmac_priv->map_in[vid].dev;
         struct net_device *dev = mdio->cpmac_priv->devs[devoffset];
         dev = dev; /* Avoid warning, if DEB_TRC is defined to an empty command */
-        DEB_TRC("Configure: VID group %u mapped to port %u attached to %s\n",
+        DEB_TRC("Configure: VID group %u with VID %#x mapped to port %u attached to %s\n",
                 vid_group,
-                mdio->cpmac_priv->map_port_in[vid_group],
+                vid,
+                mdio->cpmac_priv->map_in[vid].port,
                 dev ? dev->name : "????");
     }
 
     adm_new_vlan_config(mdio);
-    /*--- { ---*/
-        /*--- unsigned int i; ---*/
-        /*--- for(i = 0x01; i < 0x01 + 9; i++) PRINT_REGISTER(i); ---*/
-        /*--- for(i = 0x13; i < 0x13 + 16; i++) PRINT_REGISTER(i); ---*/
-        /*--- for(i = 0x28; i <= 0x2c; i++) PRINT_REGISTER(i); ---*/
-        /*--- for(i = 0x40; i < 0x40 + 32; i++) PRINT_REGISTER(i); ---*/
-    /*--- } ---*/
+    /*--- switch_dump(mdio); ---*/
+#   if 0
+    {
+        unsigned int i;
+        for(i = 0x01; i < 0x01 + 9; i++) PRINT_REGISTER(i);
+        for(i = 0x13; i < 0x13 + 16; i++) PRINT_REGISTER(i);
+        for(i = 0x28; i <= 0x2c; i++) PRINT_REGISTER(i);
+        for(i = 0x40; i < 0x40 + 32; i++) PRINT_REGISTER(i);
+    }
+#   endif /* #if 0 */
 
     if(mdio->cpmac_config.cpmac_mode == CPMAC_MODE_ALL_PORTS) {
         /* MAC clone, Port based by-pass mode */
         DEB_TRC("Configure: Disable VLAN\n");
         ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE, ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE) & 0xffcf);
-	} else {
+    } else {
         /* MAC clone, 802.1q based VLAN */
         DEB_TRC("Configure: Enable VLAN\n");
         ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE, ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE) | 0x0030);
         /* MAC clone, 802.1q based VLAN, address aging timer 1 second */
         /*--- ADM_PUT_EEPROM_REG(mdio, REG_ADM_LC_VLAN_MODE, 0xff33); ---*/
-	}
+    }
     mdio->cpmac_priv->enable_vlan = 1;
 
     adm_check_link(mdio); /* Make sure that the sub devices have the correct link status */
@@ -1396,6 +1555,7 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
 
     return CPMAC_ERR_NOERR;
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1408,8 +1568,7 @@ cpmac_err_t adm_configure_special(cpphy_mdio_t *mdio, cpmac_switch_configuration
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config) {
-    memcpy(config, &mdio->switch_config[mdio->cpmac_config.cpmac_mode],
-				   sizeof(cpmac_switch_configuration_t));
+    memcpy(config, &mdio->switch_config[mdio->cpmac_config.cpmac_mode], sizeof(cpmac_switch_configuration_t));
     return CPMAC_ERR_NOERR;
 }
 

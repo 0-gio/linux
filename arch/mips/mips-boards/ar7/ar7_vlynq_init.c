@@ -88,15 +88,17 @@ unsigned int ar7_vlynq_release_link(unsigned int instance) {
 	if ( instance >= MAX_VLYNQ_DEVICES )
 		return 1;
 		
-	switch ( instance )
-	{
+	switch ( instance ) {
 		case 0:
 			reset_bit=VLYNQ0_RESET_BIT;
+			break;
+		case 1:
+			reset_bit=VLYNQ1_RESET_BIT;
 			break;
 		default:
 			return 1;
 	}
-	/*Schicke VlynqController in den Reset*/
+	/*--- Schicke VlynqController in den Reset ---*/
     ar7_put_device_into_reset(reset_bit);
     
     return 0;
@@ -104,49 +106,49 @@ unsigned int ar7_vlynq_release_link(unsigned int instance) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int ar7_vlynq_init(void) {
-    unsigned int i;
+unsigned int ar7_vlynq_init(unsigned int instance) {
+
     unsigned int reset_bit;
     unsigned int int_nr, ret;
    
-    /*--- unsigned char *mac = "\x00\x04\x0e\x12\x34\x56"; ---*/
-#if 0
-    /*--- zum testen des WLAN-Modul aus dem reset holen ---*/
-    ar7_gpio_ctrl(GPIO_BIT_EPHY_FDUPLEX, GPIO_PIN, GPIO_OUTPUT_PIN);   /*--- GPIO 17 ist Reset für WLAN ---*/
-    ar7_gpio_out_bit(GPIO_BIT_EPHY_FDUPLEX, 1);
-#endif
-  
-    for (i = 0 ; i < MAX_VLYNQ_DEVICES ; i++) 
-    {
-    	/* Wurde Speicher für die Instance angelegt? */
-    	if ( vlynq_config[i] == NULL )
-    		return 1;
+    DEBUG_VLYNQ("[ar7_vlynq_init] MAX_VLYNQ_DEVICES %d\n",MAX_VLYNQ_DEVICES);
+
+    printk("[ar7_vlynq_init] device %u\n", instance);
+    /* Wurde Speicher für die Instance angelegt? */
+    if ( vlynq_config[instance] == NULL ) {
+        DEBUG_VLYNQ("[ar7_vlynq_init] vlynq_config[%d] == NULL\n", instance);
+        return 1;
+    }
     		
-    	/* Wurde die Vlynqinstanze bereits initialisiert? */
-    	if( vlynq_config[i]->vlynq==NULL)
-    	{
-    		printk("[ar7_vlynq_init] device %u\n", i);
-        	switch(i) {
-            	case 0:
-                	vlynq_config[i]->vlynq = (volatile struct _vlynq_registers *)AR7_VLYNQ0_CTRL_BASE;
-                	reset_bit = VLYNQ0_RESET_BIT;
-                	int_nr = AR7INT_VLYNQ0;
-                	break;
-            	default:
-                	continue;
-        	}
+    /* Wurde die Vlynqinstanze bereits initialisiert? */
+    if( vlynq_config[instance]->vlynq==NULL) {
+        switch(instance) {
+            case 0:
+                vlynq_config[instance]->vlynq = (volatile struct _vlynq_registers *)AR7_VLYNQ0_CTRL_BASE;
+                reset_bit = VLYNQ0_RESET_BIT;
+                int_nr = AR7INT_VLYNQ0;
+                break;
+            case 1:
+                vlynq_config[instance]->vlynq = (volatile struct _vlynq_registers *)AR7_VLYNQ1_CTRL_BASE;
+                reset_bit = VLYNQ1_RESET_BIT;
+                int_nr = AR7INT_VLYNQ1;
+                break;
+            default:
+                return 3;
+        }
 
-	        if(ar7_vlynq_startup_link(vlynq_config[i]->vlynq, CONFIG_VLYNQ_SUPPORT_CLK, reset_bit)) {
-    	        return 2;
-        	}
+        printk("[ar7_vlynq_init] device %d int_nr %d rest_bit %d CTRL_BASE 0x%x\n", instance, int_nr, reset_bit, vlynq_config[instance]->vlynq);
 
-	        /*--- register vlynq interrupt ---*/ 
-    	    ret = request_irq(int_nr, vlynq_interrupt, SA_INTERRUPT, "VLYNQ", vlynq_config[i]);
-        	if (ret) {
-	            printk(KERN_INFO "[ar7_vlynq_init] request_irq %d failed, reason %d\n", int_nr, ret);
-    	        return ret;
-        	}
-    	}
+        if(ar7_vlynq_startup_link(vlynq_config[instance]->vlynq, CONFIG_VLYNQ_SUPPORT_CLK, reset_bit)) {
+            return 2;
+        }
+
+        /*--- register vlynq interrupt ---*/ 
+        ret = request_irq(int_nr, vlynq_interrupt, SA_INTERRUPT, instance?"VLYNQ1":"VLYNQ0", vlynq_config[instance]);
+        if (ret) {
+            printk(KERN_INFO "[ar7_vlynq_init] request_irq %d failed, reason %d\n", int_nr, ret);
+            return ret;
+        }
     }
 
     return 0; /* success */
@@ -187,17 +189,26 @@ static unsigned int ar7_vlynq_config_memory_windows(volatile struct _vlynq_regis
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int ar7_vlynq_config_interrupt(volatile struct _vlynq_registers_half *V, volatile struct _vlynq_interrupts *Irq) {
+static unsigned int ar7_vlynq_config_interrupt(unsigned int instance, volatile struct _vlynq_registers_half *V, volatile struct _vlynq_interrupts *Irq) {
     unsigned int val;
 
     if(Irq->LocalEnable == VLYNQ_INT_OFF) {
         return 0;
     }
+    /* ==20070805 SK==
+     * Vlynq status interrupts are registered and enabled although any handling is missing.
+     * We need to register another irq routine (irq number = Vlynq virtual irq plus status
+     * interrupt vector --> Irq->irq) to process status interrupts or we can disable status
+     * interrupts.
+     * !To distinguish between status interrupts and (remote) device interrupts different
+     * vectors have to be assigned. Mind the note concerning interrupt priority status
+     * register as well.
+     */
     /* Map local module status interrupts to interrupt vector*/
     val = ((Irq->vector) & 0x1F) << VLYNQ_CTL_INTVEC_SHIFT ;
 
     /*--- set vector to virtual interrupt ---*/
-    Irq->irq = vlynq_vector_to_irq(0, Irq->vector);
+    Irq->irq = vlynq_vector_to_irq(instance, Irq->vector);
   
     /* enable local module status interrupts */
     val |= 1 << VLYNQ_CTL_INTEN_SHIFT;          /*--- enable später ---*/
@@ -227,11 +238,11 @@ static unsigned int ar7_vlynq_config_interrupt(volatile struct _vlynq_registers_
         val &= ~(1 << VLYNQ_CTL_INT2CFG_SHIFT);
     }
     DEBUG_VLYNQ("ControlReg (0x%08x) = 0x%08x\n",&V->Control, V->Control.Register);
+    DEBUG_VLYNQ("Set Interr.-Ctrl = 0x%08x\n",val);
     V->Control.Register = (V->Control.Register & ~((1 << VLYNQ_CTL_INT2CFG_SHIFT) || 
                                                    (1 << VLYNQ_CTL_INTLOCAL_SHIFT) || 
                                                    (1 << VLYNQ_CTL_INTEN_SHIFT))) | val;
                                                    
-	DEBUG_VLYNQ("Set Interr.-Ctrl = 0x%08x\n",val);
     DEBUG_VLYNQ("ControlReg (0x%08x) = 0x%08x\n",&V->Control, V->Control.Register);
     return 0;
 }
@@ -283,12 +294,12 @@ unsigned int ar7_vlynq_init_link(unsigned int instance) {
      * Interrupt aktivieren
     \*--------------------------------------------------------------------------------------*/
     DEBUG_VLYNQ("LOCAL INTERRUPT aktivieren\n");
-    ret = ar7_vlynq_config_interrupt(&(V->local), &(context->LocalIrq));
+    ret = ar7_vlynq_config_interrupt(instance, &(V->local), &(context->LocalIrq));
     if(ret) {
         return ret;
     }
     DEBUG_VLYNQ("REMOTE INTERRUPT aktivieren\n");
-    ret = ar7_vlynq_config_interrupt(&(V->remote), &(context->RemoteIrq));
+    ret = ar7_vlynq_config_interrupt(instance, &(V->remote), &(context->RemoteIrq));
     if(ret) {
         return ret;
     }
@@ -321,15 +332,20 @@ struct _vlynq_context *ar7_vlynq_alloc_context(unsigned int instance) {
 \*------------------------------------------------------------------------------------------*/
 unsigned int ar7_vlynq_free_context(unsigned int instance) {
 	
-	int int_nr; /* Interrupt fuer*/
+	int int_nr = 0; /* Interrupt fuer*/
 	
 	if (instance >= MAX_VLYNQ_DEVICES)
 		return 1;
 		
 	switch(instance) {
-            	case 0:
-                	int_nr = AR7INT_VLYNQ0;
-                	break;
+        case 0:
+            int_nr = AR7INT_VLYNQ0;
+            break;
+        case 1:
+            int_nr = AR7INT_VLYNQ1;
+            break;
+        default:
+            return 1;
     }
     
     free_irq(int_nr, vlynq_config[instance]);
@@ -367,7 +383,7 @@ EXPORT_SYMBOL(vlynq_get_irq);
 EXPORT_SYMBOL(vlynq_irq_vector_setup);
 EXPORT_SYMBOL(ar7_vlynq_init);
 EXPORT_SYMBOL(ar7_vlynq_init_link);
-EXPORT_SYMBOL( ar7_vlynq_free_context );
+EXPORT_SYMBOL(ar7_vlynq_free_context);
 EXPORT_SYMBOL(ar7_vlynq_alloc_context);
 EXPORT_SYMBOL(vlynq_vector_to_irq);
 EXPORT_SYMBOL(vlynq_interrupt);

@@ -21,7 +21,6 @@
 unsigned int cpphy_mdio_user_access_read (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr);
 void cpphy_mdio_user_access_write (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr, unsigned int data);
 void cpphy_mdio_update (cpphy_mdio_t *mdio, struct cpmac_event_struct *event_struct);
-void cpphy_mdio_update_detail (cpphy_mdio_t *mdio, struct cpmac_event_struct_verbose *event_struct) ;
 void cpphy_mdio_update_hw_status (cpphy_mdio_t *mdio, struct net_device_stats *stats);
 void cpphy_mdio_tick (cpphy_mdio_t *mdio);
 void cpphy_mdio_init (cpphy_global_t *cpphy_global);

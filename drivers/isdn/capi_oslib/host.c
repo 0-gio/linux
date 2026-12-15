@@ -1,4 +1,4 @@
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/new_capi.h>
@@ -345,11 +345,15 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
     }
 /*--- DEB_TRACE("free capi data "); ---*/
-    if(A->CapiDataStruct)               /*--- Capi Daten freigeben ---*/
+    if(A->CapiDataStruct) {               /*--- Capi Daten freigeben ---*/
         CA_FREE(A->CapiDataStruct);
+        A->CapiDataStruct = NULL;
+    }
 /*--- DEB_TRACE("free NCCIs data "); ---*/
-    if(A->NCCIData)
+    if(A->NCCIData) {
         CA_FREE(A->NCCIData);              /*--- NCCI verwaltungs Structur freigeben ---*/
+        A->NCCIData = NULL;
+    }
 /*--- DEB_TRACE("delete A->Sema "); ---*/
 
     up(&A->Sema);

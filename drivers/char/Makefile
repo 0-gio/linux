@@ -83,6 +83,7 @@ obj-$(CONFIG_SCx200_GPIO) += scx200_gpio.o
 obj-$(CONFIG_GPIO_VR41XX) += vr41xx_giu.o
 obj-$(CONFIG_TANBAC_TB0219) += tb0219.o
 
+obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
 obj-$(CONFIG_WATCHDOG)	    += watchdog/
 obj-$(CONFIG_MWAVE)         += mwave/
 obj-$(CONFIG_AGP)           += agp/
@@ -90,6 +91,7 @@ obj-$(CONFIG_DRM)           += drm/
 obj-$(CONFIG_PCMCIA)        += pcmcia/
 obj-$(CONFIG_IPMI_HANDLER)  += ipmi/
 obj-$(CONFIG_AVM_PIGLET)    += Piglet/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)   += Piglet_noemif/
 obj-$(CONFIG_AVM_AUDIO)     += audio/
 obj-$(CONFIG_AVM_POWER)     += avm_power/
 obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
@@ -99,6 +101,7 @@ obj-$(CONFIG_AVM_I2C)		+= avm_i2c/
 obj-$(CONFIG_UBIK2)		    += ubik2/
 obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
 obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
+obj-$(CONFIG_AVM_RCAPI)     += rcapi/
 
 obj-$(CONFIG_HANGCHECK_TIMER) += hangcheck-timer.o
 obj-$(CONFIG_TCG_TPM) += tpm/

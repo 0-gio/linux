@@ -140,9 +140,13 @@ void restore_printk(void);
 static inline int vprintk(const char *s, va_list args)
 	__attribute__ ((format (printf, 1, 0)));
 static inline int vprintk(const char *s, va_list args) { return 0; }
-static inline int printk(const char *s, ...)
-	__attribute__ ((format (printf, 1, 2)));
+static inline int printk(const char *s, ...) __attribute__ ((format (printf, 1, 2)));
 static inline int printk(const char *s, ...) { return 0; }
+static inline int __printk(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
+static inline int __printk(const char *s, ...) { return 0; }
+static inline void restore_printk(void) { return; }
+static inline void set_printk(int (*__print)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2))));
+static inline void set_printk(int (*__print)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)))) { return; }
 #endif
 
 unsigned long int_sqrt(unsigned long);

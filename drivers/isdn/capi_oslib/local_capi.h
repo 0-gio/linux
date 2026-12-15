@@ -1,7 +1,7 @@
 #ifndef _local_capi_h_
 #define _local_capi_h_
 
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/wait.h>
@@ -9,6 +9,8 @@
 
 #include "capi_events.h"
 #include "capi_pipe.h"
+
+#define B3_DATA_ALLOC_SIZE  1024
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
