@@ -24,13 +24,13 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
 #include <linux/sched.h>
 #include <linux/err.h>
 #include <linux/slab.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include "tffs_local.h"
 #include "tffs_nand.h"
 

@@ -50,7 +50,7 @@ bool ntfs_boot_sector_is_ntfs(struct NTFS_BOOT_SECTOR *b)
 
 	antfs_log_debug("Checking OEMid, NTFS signature.");
 	if (b->oem_id != const_cpu_to_le64(0x202020205346544eULL)) {/* "NTFS" */
-		antfs_log_debug("NTFS signature is missing.");
+		antfs_log_error("NTFS signature is missing.");
 		goto not_ntfs;
 	}
 

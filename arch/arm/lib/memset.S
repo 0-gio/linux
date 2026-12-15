@@ -16,9 +16,11 @@
 	.text
 	.align	5
 
-ENTRY(mmioset)
 ENTRY(memset)
 UNWIND( .fnstart         )
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+        and     r1, r1, #255            @ mask upper bits, per c99 definition
+#endif
 	ands	r3, r0, #3		@ 1 unaligned?
 	mov	ip, r0			@ preserve r0 as return value
 	bne	6f			@ 1
@@ -134,4 +136,3 @@ UNWIND( .fnstart            )
 	b	1b
 UNWIND( .fnend   )
 ENDPROC(memset)
-ENDPROC(mmioset)

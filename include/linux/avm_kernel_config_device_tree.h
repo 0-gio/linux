@@ -7,7 +7,7 @@ enum _avm_kernel_config_tags {
 	avm_kernel_config_tags_version_info,
 	avm_kernel_config_tags_hw_config,
 	avm_kernel_config_tags_cache_config,
-	avm_kernel_config_tags_device_tree_subrev_0, /* subrev müssen aufeinander folgen */
+	avm_kernel_config_tags_device_tree_subrev_0,  /* subrev müssen aufeinander folgen */
 	avm_kernel_config_tags_device_tree_subrev_1,
 	avm_kernel_config_tags_device_tree_subrev_2,
 	avm_kernel_config_tags_device_tree_subrev_3,
@@ -16,7 +16,7 @@ enum _avm_kernel_config_tags {
 	avm_kernel_config_tags_device_tree_subrev_6,
 	avm_kernel_config_tags_device_tree_subrev_7,
 	avm_kernel_config_tags_device_tree_subrev_8,
-	avm_kernel_config_tags_device_tree_subrev_9, /* subrev müssen aufeinander folgen */
+	avm_kernel_config_tags_device_tree_subrev_9,  /* subrev müssen aufeinander folgen */
 	avm_kernel_config_tags_device_tree_subrev_10,
 	avm_kernel_config_tags_device_tree_subrev_11,
 	avm_kernel_config_tags_device_tree_subrev_12,
@@ -207,8 +207,8 @@ enum _avm_kernel_config_tags {
 	avm_kernel_config_tags_device_tree_subrev_197,
 	avm_kernel_config_tags_device_tree_subrev_198,
 	avm_kernel_config_tags_device_tree_subrev_199,
-	avm_kernel_config_tags_device_tree_subrev_200,
-	avm_kernel_config_tags_device_tree_subrev_201,
+    avm_kernel_config_tags_device_tree_subrev_200,
+    avm_kernel_config_tags_device_tree_subrev_201,
 	avm_kernel_config_tags_device_tree_subrev_202,
 	avm_kernel_config_tags_device_tree_subrev_203,
 	avm_kernel_config_tags_device_tree_subrev_204,
@@ -263,15 +263,14 @@ enum _avm_kernel_config_tags {
 	avm_kernel_config_tags_device_tree_subrev_253,
 	avm_kernel_config_tags_device_tree_subrev_254,
 	avm_kernel_config_tags_device_tree_subrev_255,
-	avm_kernel_config_tags_device_tree_subrev_last =
-		avm_kernel_config_tags_device_tree_subrev_255,
+	avm_kernel_config_tags_device_tree_subrev_last = avm_kernel_config_tags_device_tree_subrev_255,
 	avm_kernel_config_tags_avmnet,
-	avm_kernel_config_tags_urlader_env,
 	avm_kernel_config_tags_last
 };
 
-#define avm_subrev_max                                                         \
-	(avm_kernel_config_tags_device_tree_subrev_last -                      \
+#define avm_subrev_max \
+	(avm_kernel_config_tags_device_tree_subrev_last - \
 	 avm_kernel_config_tags_device_tree_subrev_0 + 1)
 
-#endif /*--- #ifndef __avm_kernel_config_device_tree_h__ ---*/
+extern unsigned char *avm_kernel_config_device_tree[avm_kernel_config_tags_device_tree_subrev_last - avm_kernel_config_tags_device_tree_subrev_0 + 1];
+#endif/*--- #ifndef __avm_kernel_config_device_tree_h__ ---*/

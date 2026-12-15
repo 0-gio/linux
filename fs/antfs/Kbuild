@@ -46,6 +46,5 @@ antfs-y += $(LIBNTFS_SRC)/mst.o
 antfs-y += $(LIBNTFS_SRC)/object_id.o
 antfs-y += $(LIBNTFS_SRC)/reparse.o
 antfs-y += $(LIBNTFS_SRC)/runlist.o
-antfs-y += $(LIBNTFS_SRC)/security.o
 antfs-y += $(LIBNTFS_SRC)/unistr.o
 antfs-y += $(LIBNTFS_SRC)/volume.o

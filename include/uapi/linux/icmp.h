@@ -79,9 +79,12 @@ struct icmphdr {
 		__be16	__unused;
 		__be16	mtu;
 	} frag;
-	__u8	reserved[4];
   } un;
+#if defined(CONFIG_MIPS_BCM963XX) && defined(CONFIG_BCM_KF_UNALIGNED_EXCEPTION)
+} LINUX_NET_PACKED;
+#else
 };
+#endif
 
 
 /*

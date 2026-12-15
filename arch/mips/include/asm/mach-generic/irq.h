@@ -8,6 +8,11 @@
 #ifndef __ASM_MACH_GENERIC_IRQ_H
 #define __ASM_MACH_GENERIC_IRQ_H
 
+#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && (defined(CONFIG_BCM96838) || defined(CONFIG_BCM96848))
+#ifndef NR_IRQS
+#define NR_IRQS	256
+#endif
+#endif
 #ifndef NR_IRQS
 #define NR_IRQS 128
 #endif
@@ -18,7 +23,7 @@
 #endif
 #endif
 
-#ifdef CONFIG_IRQ_MIPS_CPU
+#ifdef CONFIG_IRQ_CPU
 
 #ifndef MIPS_CPU_IRQ_BASE
 #ifdef CONFIG_I8259
@@ -34,14 +39,12 @@
 #endif
 #endif
 
-#endif /* CONFIG_IRQ_MIPS_CPU */
+#endif /* CONFIG_IRQ_CPU */
 
 #ifdef CONFIG_MIPS_GIC
 #ifndef MIPS_GIC_IRQ_BASE
 #define MIPS_GIC_IRQ_BASE (MIPS_CPU_IRQ_BASE + 8)
 #endif
 #endif /* CONFIG_MIPS_GIC */
-
-#define MIPS_GIC_LOCAL_IRQ_BASE (MIPS_GIC_IRQ_BASE + GIC_MAX_INTRS)
 
 #endif /* __ASM_MACH_GENERIC_IRQ_H */

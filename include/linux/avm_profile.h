@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/profile/profile.h>
-#endif
+../../drivers/char/avm_new/linux_avm_profile.h

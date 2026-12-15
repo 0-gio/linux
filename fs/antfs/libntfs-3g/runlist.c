@@ -825,6 +825,8 @@ static struct runlist_element
 				   runlist_elements. */
 	u8 b;			/* Current byte offset in buf. */
 
+	antfs_log_debug("Entering for attr 0x%x.",
+			(unsigned)le32_to_cpu(attr->type));
 	/* Make sure attr exists and is non-resident. */
 	if (!attr || !attr->non_resident ||
 			sle64_to_cpu(attr->lowest_vcn) < (VCN)0) {
@@ -835,10 +837,6 @@ static struct runlist_element
 					sle64_to_cpu(attr->lowest_vcn) : -1LL));
 		return ERR_PTR(-EINVAL);
 	}
-
-	antfs_log_debug("Entering for attr 0x%x.",
-			(unsigned)le32_to_cpu(attr->type));
-
 	/* Start at vcn = lowest_vcn and lcn 0. */
 	vcn = sle64_to_cpu(attr->lowest_vcn);
 	lcn = 0;

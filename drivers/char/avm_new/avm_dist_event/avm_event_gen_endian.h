@@ -954,24 +954,10 @@ struct _endian_convert convert_message_struct__avm_event_pm_info_stat[] = {
 	},
 	[34] = {
 		.struct_name =  "convert_message_struct__avm_event_pm_info_stat",
-		.flags = 0,
+		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
 		.name = "rate_dvbccum",
 		.size = sizeof(unsigned char),
 		.offset = __builtin_offsetof(struct _avm_event_pm_info_stat, rate_dvbccum),
-	},
-	[35] = {
-		.struct_name =  "convert_message_struct__avm_event_pm_info_stat",
-		.flags = 0,
-		.name = "rate_plcact",
-		.size = sizeof(unsigned char),
-		.offset = __builtin_offsetof(struct _avm_event_pm_info_stat, rate_plcact),
-	},
-	[36] = {
-		.struct_name =  "convert_message_struct__avm_event_pm_info_stat",
-		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
-		.name = "rate_plccum",
-		.size = sizeof(unsigned char),
-		.offset = __builtin_offsetof(struct _avm_event_pm_info_stat, rate_plccum),
 	},
 };
 
@@ -2430,24 +2416,10 @@ struct _endian_convert convert_message_struct_avm_event_pm_info_stat[] = {
 	},
 	[33] = {
 		.struct_name =  "convert_message_struct_avm_event_pm_info_stat",
-		.flags = 0,
+		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
 		.name = "rate_dvbccum",
 		.size = sizeof(unsigned char),
 		.offset = __builtin_offsetof(struct avm_event_pm_info_stat, rate_dvbccum),
-	},
-	[34] = {
-		.struct_name =  "convert_message_struct_avm_event_pm_info_stat",
-		.flags = 0,
-		.name = "rate_plcact",
-		.size = sizeof(unsigned char),
-		.offset = __builtin_offsetof(struct avm_event_pm_info_stat, rate_plcact),
-	},
-	[35] = {
-		.struct_name =  "convert_message_struct_avm_event_pm_info_stat",
-		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
-		.name = "rate_plccum",
-		.size = sizeof(unsigned char),
-		.offset = __builtin_offsetof(struct avm_event_pm_info_stat, rate_plccum),
 	},
 };
 
@@ -4109,24 +4081,10 @@ struct _endian_convert convert_message_union_avm_event_data_union[] = {
 	},
 	[avm_event_id_smarthome] = {
 		.struct_name =  "convert_message_union_avm_event_data_union",
-		.flags = ENDIAN_CONVERT_LAST | 0,
+		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
 		.name = "smarthome",
 		.substruct = convert_message_struct_avm_event_smarthome,
 		.offset = __builtin_offsetof(union avm_event_data_union, smarthome)
-	},
-	[avm_event_id_fiber_set_arch] = {
-		.struct_name =  "convert_message_union_avm_event_data_union",
-		.flags = ENDIAN_CONVERT_LAST | 0,
-		.name = "fiber_set_arch",
-		.substruct = convert_message_struct_avm_event_boykott,
-		.offset = __builtin_offsetof(union avm_event_data_union, fiber_set_arch)
-	},
-	[avm_event_id_fiber_get_arch] = {
-		.struct_name =  "convert_message_union_avm_event_data_union",
-		.flags = ENDIAN_CONVERT_LAST | ENDIAN_CONVERT_LAST_ARRAY_ITEM | 0,
-		.name = "fiber_get_arch",
-		.substruct = convert_message_struct_avm_event_boykott,
-		.offset = __builtin_offsetof(union avm_event_data_union, fiber_get_arch)
 	},
 };
 
@@ -4519,19 +4477,12 @@ struct _endian_convert convert_message_union_avm_event_wlan_client_status_u2[] =
  * Endian Convert-Table for: 'union avm_event_wlan_client_status_u3'
 \*------------------------------------------------------------------------------------------*/
 struct _endian_convert convert_message_union_avm_event_wlan_client_status_u3[] = {
-	[INPUT_RADAR_DFS_WAIT] = {
+	[INPUT_RADAR] = {
 		.struct_name =  "convert_message_union_avm_event_wlan_client_status_u3",
 		.flags = ENDIAN_CONVERT_LAST | 0,
 		.name = "radar_time",
 		.size = sizeof(unsigned int),
 		.offset = __builtin_offsetof(union avm_event_wlan_client_status_u3, radar_time)
-	},
-	[INPUT_RADAR] = {
-		.struct_name =  "convert_message_union_avm_event_wlan_client_status_u3",
-		.flags = ENDIAN_CONVERT_LAST | 0,
-		.name = "flags",
-		.size = sizeof(unsigned int),
-		.offset = __builtin_offsetof(union avm_event_wlan_client_status_u3, flags)
 	},
 	[INPUT_AUTH_1_OS_A] = {
 		.struct_name =  "convert_message_union_avm_event_wlan_client_status_u3",

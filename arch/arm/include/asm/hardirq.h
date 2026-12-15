@@ -5,8 +5,11 @@
 #include <linux/threads.h>
 #include <asm/irq.h>
 
-/* number of IPIS _not_ including IPI_CPU_BACKTRACE */
-#define NR_IPI	7
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+#define NR_IPI	16
+#else
+#define NR_IPI	8
+#endif
 
 typedef struct {
 	unsigned int __softirq_pending;

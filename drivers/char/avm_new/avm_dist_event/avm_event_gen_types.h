@@ -22,13 +22,14 @@
 #include <time.h>
 #endif
 
+#define __unused__ __attribute__ ((unused))
 #define MAX_EVENT_CLIENT_NAME_LEN 32
 #define MAX_EVENT_SOURCE_NAME_LEN 32
 #define MAX_EVENT_NODE_NAME_LEN 32
 #define MAX_AVM_EVENT_SOURCES 32
 #define MAX_AVM_EVENT_NODES 32
 #define AVM_LED_STATUS_MAX_PARAMLEN 245
-#define AVM_DIST_EVENT_VERSION 0x1001b
+#define AVM_DIST_EVENT_VERSION 0x10016
 #define AVM_DIST_EVENT_VERSION__GET_MAJOR(v) ((v >> 16) & 0xffff)
 #define AVM_DIST_EVENT_VERSION__GET_MINOR(v) (v & 0xffff)
 #define AVM_EVENT_ETH_MAXPORTS 7U
@@ -70,7 +71,7 @@
 
 #ifdef   __KERNEL__
 #ifdef   AVM_EVENT__INTERNAL
-static inline const char *get_enum__led_event_name(enum _led_event led) { return ""; }
+static inline const char *get_enum__led_event_name(enum _led_event led __maybe_unused) { return ""; }
 #endif
 #endif
 
@@ -102,11 +103,8 @@ enum _avm_event_ethernet_speed {
 	avm_event_ethernet_speed_10M = 1,
 	avm_event_ethernet_speed_100M = 2,
 	avm_event_ethernet_speed_1G = 3,
-	avm_event_ethernet_speed_2_5G = 4,
-	avm_event_ethernet_speed_5G = 5,
-	avm_event_ethernet_speed_10G = 6,
-	avm_event_ethernet_speed_error = 7,
-	avm_event_ethernet_speed_items = 8,
+	avm_event_ethernet_speed_error = 4,
+	avm_event_ethernet_speed_items = 5,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -115,11 +113,8 @@ struct enumInformation enum_table__avm_event_ethernet_speed[] = {
 	{ .name = "avm_event_ethernet_speed_10M", .value = 1 },
 	{ .name = "avm_event_ethernet_speed_100M", .value = 2 },
 	{ .name = "avm_event_ethernet_speed_1G", .value = 3 },
-	{ .name = "avm_event_ethernet_speed_2_5G", .value = 4 },
-	{ .name = "avm_event_ethernet_speed_5G", .value = 5 },
-	{ .name = "avm_event_ethernet_speed_10G", .value = 6 },
-	{ .name = "avm_event_ethernet_speed_error", .value = 7 },
-	{ .name = "avm_event_ethernet_speed_items", .value = 8 },
+	{ .name = "avm_event_ethernet_speed_error", .value = 4 },
+	{ .name = "avm_event_ethernet_speed_items", .value = 5 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
@@ -174,8 +169,6 @@ enum _avm_event_id {
 	avm_event_id_fax_file = 54,
 	avm_event_id_telephony_call_finished = 55,
 	avm_event_id_smarthome = 56,
-	avm_event_id_fiber_set_arch = 57,
-	avm_event_id_fiber_get_arch = 58,
 	avm_event_id_user_source_notify = 63,
 	avm_event_last,
 };
@@ -231,8 +224,6 @@ struct enumInformation enum_table__avm_event_id[] = {
 	{ .name = "avm_event_id_fax_file", .value = 54 },
 	{ .name = "avm_event_id_telephony_call_finished", .value = 55 },
 	{ .name = "avm_event_id_smarthome", .value = 56 },
-	{ .name = "avm_event_id_fiber_set_arch", .value = 57 },
-	{ .name = "avm_event_id_fiber_get_arch", .value = 58 },
 	{ .name = "avm_event_id_user_source_notify", .value = 63 },
 	{ .name = "avm_event_last", .value = avm_event_last },
 	{0} // last element
@@ -444,9 +435,8 @@ enum _powermanagment_device {
 	powerdevice_vdsp_loadrate = 20, /*---  Voice-DSP power_rate in % (100 - % Idle-Wert)  ---*/ 
 	powerdevice_lte = 21, /*---  power_rate in Milliwatt  ---*/ 
 	powerdevice_loadrate2 = 22, /*---  Remote CPU power_rate in % falls SMP: je 8 Bit eine CPU ---*/ 
-	powerdevice_dvbc = 23, /*---  power_rate in % ---*/ 
-	powerdevice_plc = 24, /*---  power_rate in % ---*/ 
-	powerdevice_maxdevices = 25,
+	powerdevice_dvbc = 23, /*---  power_rate in % (100 - % Idle-Wert) ---*/ 
+	powerdevice_maxdevices = 24,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -475,8 +465,7 @@ struct enumInformation enum_table__powermanagment_device[] = {
 	{ .name = "powerdevice_lte", .value = 21 },
 	{ .name = "powerdevice_loadrate2", .value = 22 },
 	{ .name = "powerdevice_dvbc", .value = 23 },
-	{ .name = "powerdevice_plc", .value = 24 },
-	{ .name = "powerdevice_maxdevices", .value = 25 },
+	{ .name = "powerdevice_maxdevices", .value = 24 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
@@ -896,16 +885,12 @@ struct enumInformation enum_table_ePLCState[] = {
 enum fax_file_event_type {
 	FAX_FILE_EVENT_NEW_FILE = 0,
 	FAX_FILE_EVENT_REMOVED_FILE = 1,
-	FAX_FILE_EVENT_READ = 2,
-	FAX_FILE_EVENT_UNREAD = 3,
 };
 
 #ifdef WIRESHARK_PLUGIN
 struct enumInformation enum_table_fax_file_event_type[] = {
 	{ .name = "FAX_FILE_EVENT_NEW_FILE", .value = 0 },
 	{ .name = "FAX_FILE_EVENT_REMOVED_FILE", .value = 1 },
-	{ .name = "FAX_FILE_EVENT_READ", .value = 2 },
-	{ .name = "FAX_FILE_EVENT_UNREAD", .value = 3 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
@@ -990,7 +975,6 @@ enum wlan_info_special {
 	STATUS_WPS_START = 4,
 	STATUS_WPS_DISCOVERY = 5,
 	STATUS_WPS_OVERLAP = 6,
-	STATUS_WPS_STOP = 7,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -1001,7 +985,6 @@ struct enumInformation enum_table_wlan_info_special[] = {
 	{ .name = "STATUS_WPS_START", .value = 4 },
 	{ .name = "STATUS_WPS_DISCOVERY", .value = 5 },
 	{ .name = "STATUS_WPS_OVERLAP", .value = 6 },
-	{ .name = "STATUS_WPS_STOP", .value = 7 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
@@ -1234,10 +1217,8 @@ union avm_event_wlan_client_status_u2 {
 	union entry is select by variable of type 'enum wlan_event_sel'
 -----------------------------------------------------------------------------------*/
 union avm_event_wlan_client_status_u3 {
-	/*--- select by [select-variable] one of (INPUT_RADAR_DFS_WAIT) ---*/
-	unsigned int radar_time;
 	/*--- select by [select-variable] one of (INPUT_RADAR) ---*/
-	unsigned int flags;
+	unsigned int radar_time;
 	/*--- select by [select-variable] one of (INPUT_AUTH_1_OS_A) ---*/
 	unsigned int dummy0;
 };
@@ -1427,8 +1408,6 @@ struct avm_event_pm_info_stat {
 	unsigned char rate_ltecum;
 	unsigned char rate_dvbcact;
 	unsigned char rate_dvbccum;
-	unsigned char rate_plcact;
-	unsigned char rate_plccum;
 } __attribute__((packed));
 
 /* pos 9600 (12) */
@@ -1706,10 +1685,6 @@ union avm_event_data_union {
 	struct avm_event_telefon_up telefon_up;
 	/*--- select by [select-variable] one of (avm_event_id_smarthome) ---*/
 	struct avm_event_smarthome smarthome;
-	/*--- select by [select-variable] one of (avm_event_id_fiber_set_arch) ---*/
-	struct avm_event_boykott fiber_set_arch;
-	/*--- select by [select-variable] one of (avm_event_id_fiber_get_arch) ---*/
-	struct avm_event_boykott fiber_get_arch;
 };
 
 /* pos 9700 (6) */
@@ -1999,8 +1974,6 @@ struct _avm_event_pm_info_stat {
 	unsigned char rate_ltecum;
 	unsigned char rate_dvbcact;
 	unsigned char rate_dvbccum;
-	unsigned char rate_plcact;
-	unsigned char rate_plccum;
 } __attribute__((packed));
 
 struct _avm_event_powerline_status {

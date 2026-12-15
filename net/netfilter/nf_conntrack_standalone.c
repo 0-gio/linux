@@ -17,7 +17,6 @@
 #include <linux/percpu.h>
 #include <linux/netdevice.h>
 #include <linux/security.h>
-#include <linux/inet.h>
 #include <net/net_namespace.h>
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
@@ -34,6 +33,10 @@
 #include <net/netfilter/nf_conntrack_timestamp.h>
 #include <linux/rculist_nulls.h>
 
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+#include <linux/dpi.h>
+#endif
+
 MODULE_LICENSE("GPL");
 
 #ifdef CONFIG_NF_CONNTRACK_PROCFS
@@ -49,22 +52,20 @@ EXPORT_SYMBOL_GPL(print_tuple);
 
 struct ct_iter_state {
 	struct seq_net_private p;
-	struct hlist_nulls_head *hash;
-	unsigned int htable_size;
 	unsigned int bucket;
 	u_int64_t time_now;
 };
 
 static struct hlist_nulls_node *ct_get_first(struct seq_file *seq)
 {
+	struct net *net = seq_file_net(seq);
 	struct ct_iter_state *st = seq->private;
 	struct hlist_nulls_node *n;
 
 	for (st->bucket = 0;
-	     st->bucket < st->htable_size;
+	     st->bucket < net->ct.htable_size;
 	     st->bucket++) {
-		n = rcu_dereference(
-			hlist_nulls_first_rcu(&st->hash[st->bucket]));
+		n = rcu_dereference(hlist_nulls_first_rcu(&net->ct.hash[st->bucket]));
 		if (!is_a_nulls(n))
 			return n;
 	}
@@ -74,16 +75,18 @@ static struct hlist_nulls_node *ct_get_first(struct seq_file *seq)
 static struct hlist_nulls_node *ct_get_next(struct seq_file *seq,
 				      struct hlist_nulls_node *head)
 {
+	struct net *net = seq_file_net(seq);
 	struct ct_iter_state *st = seq->private;
 
 	head = rcu_dereference(hlist_nulls_next_rcu(head));
 	while (is_a_nulls(head)) {
 		if (likely(get_nulls_value(head) == st->bucket)) {
-			if (++st->bucket >= st->htable_size)
+			if (++st->bucket >= net->ct.htable_size)
 				return NULL;
 		}
 		head = rcu_dereference(
-			hlist_nulls_first_rcu(&st->hash[st->bucket]));
+				hlist_nulls_first_rcu(
+					&net->ct.hash[st->bucket]));
 	}
 	return head;
 }
@@ -105,8 +108,6 @@ static void *ct_seq_start(struct seq_file *seq, loff_t *pos)
 
 	st->time_now = ktime_get_real_ns();
 	rcu_read_lock();
-
-	nf_conntrack_get_ht(&st->hash, &st->htable_size);
 	return ct_get_idx(seq, *pos);
 }
 
@@ -143,35 +144,6 @@ static inline void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 }
 #endif
 
-#ifdef CONFIG_NF_CONNTRACK_ZONES
-static void ct_show_zone(struct seq_file *s, const struct nf_conn *ct,
-			 int dir)
-{
-	const struct nf_conntrack_zone *zone = nf_ct_zone(ct);
-
-	if (zone->dir != dir)
-		return;
-	switch (zone->dir) {
-	case NF_CT_DEFAULT_ZONE_DIR:
-		seq_printf(s, "zone=%u ", zone->id);
-		break;
-	case NF_CT_ZONE_DIR_ORIG:
-		seq_printf(s, "zone-orig=%u ", zone->id);
-		break;
-	case NF_CT_ZONE_DIR_REPL:
-		seq_printf(s, "zone-reply=%u ", zone->id);
-		break;
-	default:
-		break;
-	}
-}
-#else
-static inline void ct_show_zone(struct seq_file *s, const struct nf_conn *ct,
-				int dir)
-{
-}
-#endif
-
 #ifdef CONFIG_NF_CONNTRACK_TIMESTAMP
 static void ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
 {
@@ -199,6 +171,63 @@ ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
 }
 #endif
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BCM_KF_NETFILTER) && defined(CONFIG_BLOG)
+static int ct_blog_query(struct nf_conn *ct, BlogCtTime_t *ct_time_p)
+{
+	int ret = -1;
+	if (ct->blog_key[BLOG_PARAM1_DIR_ORIG] != BLOG_KEY_FC_INVALID || 
+		ct->blog_key[BLOG_PARAM1_DIR_REPLY] != BLOG_KEY_FC_INVALID) {
+		blog_query(QUERY_FLOWTRACK, (void*)ct, 
+	                ct->blog_key[BLOG_PARAM1_DIR_ORIG],
+		            ct->blog_key[BLOG_PARAM1_DIR_REPLY], (unsigned long) ct_time_p);
+		if (ct_time_p->intv != 0) {
+			ret = 0;
+		}
+		else
+		{
+			if (net_ratelimit())
+				printk("Warning: ct_time_p->intv %d ct->blog_key[BLOG_PARAM1_DIR_ORIG %d] 0x%x "
+					"ct->blog_key[BLOG_PARAM1_DIR_REPLY %d] 0x%x\n",
+					ct_time_p->intv, BLOG_PARAM1_DIR_ORIG, ct->blog_key[BLOG_PARAM1_DIR_ORIG], 
+					BLOG_PARAM1_DIR_REPLY, ct->blog_key[BLOG_PARAM1_DIR_REPLY]);
+		}
+    }
+	return ret;
+}
+
+static inline long ct_blog_calc_timeout(struct nf_conn *ct, 
+		BlogCtTime_t *ct_time_p)
+{
+	long ct_time;
+
+	blog_lock();
+	/* When a flow is in flow cache, calculate displayed timout value, using
+	 * the ct timeout value and idle jiffies */
+	if (ct_time_p->flags.valid &&
+		(ct->blog_key[BLOG_PARAM1_DIR_ORIG] != BLOG_KEY_FC_INVALID || 
+		ct->blog_key[BLOG_PARAM1_DIR_REPLY] != BLOG_KEY_FC_INVALID)) {
+		/* ct timeout value */
+		if (ct->timeout.expires > ct->prev_timeout.expires)
+			ct_time = (long)(ct->timeout.expires - ct->prev_timeout.expires);
+		else
+			ct_time = (long)((ULONG_MAX - ct->prev_timeout.expires) + ct->timeout.expires);
+
+		ct_time = ct_time - ct_time_p->idle_jiffies;
+		
+		if( (ct_time_p->proto == IPPROTO_UDP && test_bit(IPS_SEEN_REPLY_BIT, &ct->status))
+			 || ct_time < 0)
+		{	 
+			 ct_time = (long)(ct_time_p->extra_jiffies- ct_time_p->idle_jiffies);
+		}
+	}
+	else
+		ct_time = (long)(ct->timeout.expires - jiffies);
+
+	blog_unlock();
+	return ct_time;
+}
+#endif
+
 /* return 0 on success, 1 in case of error */
 static int ct_seq_show(struct seq_file *s, void *v)
 {
@@ -206,23 +235,18 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(hash);
 	const struct nf_conntrack_l3proto *l3proto;
 	const struct nf_conntrack_l4proto *l4proto;
-	struct net *net = seq_file_net(s);
 	int ret = 0;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BCM_KF_NETFILTER) && defined(CONFIG_BLOG)
+	BlogCtTime_t ct_time;
+	long ctExpiryVal = 0;
+#endif
 
 	NF_CT_ASSERT(ct);
 	if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
 		return 0;
 
-	if (nf_ct_should_gc(ct)) {
-		nf_ct_kill(ct);
-		goto release;
-	}
-
 	/* we only want to print DIR_ORIGINAL */
 	if (NF_CT_DIRECTION(hash))
-		goto release;
-
-	if (!net_eq(nf_ct_net(ct), net))
 		goto release;
 
 	l3proto = __nf_ct_l3proto_find(nf_ct_l3num(ct));
@@ -231,18 +255,32 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	NF_CT_ASSERT(l4proto);
 
 	ret = -ENOSPC;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BCM_KF_NETFILTER) && defined(CONFIG_BLOG)
+	if (timer_pending(&ct->timeout))
+	{
+		memset(&ct_time, 0, sizeof(ct_time));
+		if (ct_blog_query(ct, &ct_time) == 0)
+		    ctExpiryVal = ct_blog_calc_timeout(ct, &ct_time)/HZ;
+		else
+		   ctExpiryVal = (long)(ct->timeout.expires - jiffies)/HZ;
+	}
+	seq_printf(s, "%-8s %u %-8s %u %ld ",
+			   l3proto->name, nf_ct_l3num(ct),
+			   l4proto->name, nf_ct_protonum(ct),
+			   ctExpiryVal);
+#else
 	seq_printf(s, "%-8s %u %-8s %u %ld ",
 		   l3proto->name, nf_ct_l3num(ct),
 		   l4proto->name, nf_ct_protonum(ct),
-		   nf_ct_expires(ct)  / HZ);
+		   timer_pending(&ct->timeout)
+		   ? (long)(ct->timeout.expires - jiffies)/HZ : 0);
+#endif
 
 	if (l4proto->print_conntrack)
 		l4proto->print_conntrack(s, ct);
 
 	print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
 		    l3proto, l4proto);
-
-	ct_show_zone(s, ct, NF_CT_ZONE_DIR_ORIG);
 
 	if (seq_has_overflowed(s))
 		goto release;
@@ -255,8 +293,6 @@ static int ct_seq_show(struct seq_file *s, void *v)
 
 	print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
 		    l3proto, l4proto);
-
-	ct_show_zone(s, ct, NF_CT_ZONE_DIR_REPL);
 
 	if (seq_print_acct(s, ct, IP_CT_DIR_REPLY))
 		goto release;
@@ -272,9 +308,20 @@ static int ct_seq_show(struct seq_file *s, void *v)
 #endif
 
 	ct_show_secctx(s, ct);
-	ct_show_zone(s, ct, NF_CT_DEFAULT_ZONE_DIR);
+
+#ifdef CONFIG_NF_CONNTRACK_ZONES
+	seq_printf(s, "zone=%u ", nf_ct_zone(ct));
+#endif
+
 	ct_show_delta_time(s, ct);
 
+#if defined(CONFIG_BCM_KF_XT_MATCH_LAYER7) && \
+	(defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE))
+	if(ct->layer7.app_proto &&
+		seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
+	
 	seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use));
 
 	if (seq_has_overflowed(s))
@@ -299,69 +346,135 @@ static int ct_open(struct inode *inode, struct file *file)
 			sizeof(struct ct_iter_state));
 }
 
-struct kill_request {
-	u16 family;
-	union nf_inet_addr addr;
-};
-
-static int kill_matching(struct nf_conn *i, void *data)
-{
-	struct kill_request *kr = data;
-	struct nf_conntrack_tuple *t1 = &i->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
-	struct nf_conntrack_tuple *t2 = &i->tuplehash[IP_CT_DIR_REPLY].tuple;
-
-	if (!kr->family)
-		return 1;
-
-	if (t1->src.l3num != kr->family)
-		return 0;
-
-	return (nf_inet_addr_cmp(&kr->addr, &t1->src.u3) ||
-		nf_inet_addr_cmp(&kr->addr, &t1->dst.u3) ||
-		nf_inet_addr_cmp(&kr->addr, &t2->src.u3) ||
-		nf_inet_addr_cmp(&kr->addr, &t2->dst.u3));
-}
-
-static ssize_t ct_file_write(struct file *file, const char __user *buf,
-			     size_t count, loff_t *ppos)
-{
-	struct seq_file *seq = file->private_data;
-	struct net *net = seq_file_net(seq);
-	struct kill_request kr = {};
-	char req[INET6_ADDRSTRLEN] = {};
-
-	if (count == 0)
-		return 0;
-
-	if (count >= INET6_ADDRSTRLEN)
-		count = INET6_ADDRSTRLEN - 1;
-
-	if (copy_from_user(req, buf, count))
-		return -EFAULT;
-
-	if (strnchr(req, count, ':')) {
-		kr.family = AF_INET6;
-		if (!in6_pton(req, count, (void *)&kr.addr, '\n', NULL))
-			return -EINVAL;
-	} else if (strnchr(req, count, '.')) {
-		kr.family = AF_INET;
-		if (!in4_pton(req, count, (void *)&kr.addr, '\n', NULL))
-			return -EINVAL;
-	}
-
-	nf_ct_iterate_cleanup(net, kill_matching, &kr, 0, 0);
-
-	return count;
-}
-
 static const struct file_operations ct_file_ops = {
-	.owner = THIS_MODULE,
-	.open = ct_open,
-	.read = seq_read,
-	.write = ct_file_write,
-	.llseek = seq_lseek,
+	.owner   = THIS_MODULE,
+	.open    = ct_open,
+	.read    = seq_read,
+	.llseek  = seq_lseek,
 	.release = seq_release_net,
 };
+
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+static void *ct_dpi_seq_start(struct seq_file *seq, loff_t *pos)
+	__acquires(RCU)
+{
+	struct ct_iter_state *st = seq->private;
+
+	st->time_now = ktime_to_ns(ktime_get_real());
+	rcu_read_lock();
+	if (*pos == 0)
+		return SEQ_START_TOKEN;
+
+	return ct_get_idx(seq, *pos);
+}
+
+static void *ct_dpi_seq_next(struct seq_file *s, void *v, loff_t *pos)
+{
+	if (v == SEQ_START_TOKEN)
+		return ct_get_idx(s, *pos);
+
+	(*pos)++;
+	return ct_get_next(s, v);
+}
+
+static void ct_dpi_seq_stop(struct seq_file *s, void *v)
+	__releases(RCU)
+{
+	rcu_read_unlock();
+}
+
+static int ct_dpi_seq_show(struct seq_file *s, void *v)
+{
+	struct nf_conntrack_tuple_hash *hash;
+	struct nf_conn *ct;
+	const struct nf_conntrack_l3proto *l3proto;
+	const struct nf_conntrack_l4proto *l4proto;
+	int ret = 0;
+
+	if (v == SEQ_START_TOKEN) {
+		seq_puts(s, "app_id mac dev_id us_pkt us_byte us_ts ds_pkt ds_byte ds_ts status us_tuple ds_tuple\n");
+		return 0;
+	}
+
+	if (!dpi_ops)
+		return 0;
+
+	hash = v;
+	ct = nf_ct_tuplehash_to_ctrack(hash);
+
+	NF_CT_ASSERT(ct);
+	if (unlikely(!atomic_inc_not_zero(&ct->ct_general.use)))
+		return 0;
+
+	/* only print if app & dev exist, and only for DIR_ORIGINAL */
+	if (!ct->dpi.app || !ct->dpi.dev || NF_CT_DIRECTION(hash))
+		goto release;
+
+	ret = -ENOSPC;
+
+	l3proto = __nf_ct_l3proto_find(nf_ct_l3num(ct));
+	NF_CT_ASSERT(l3proto);
+	l4proto = __nf_ct_l4proto_find(nf_ct_l3num(ct), nf_ct_protonum(ct));
+	NF_CT_ASSERT(l4proto);
+
+	dpi_ops->print_flow(s, ct);
+
+	if (!DPI_IS_CT_INIT_FROM_WAN(ct)) {
+		/* LAN-side */
+		conntrack_dpi_seq_print_stats(s, ct, IP_CT_DIR_ORIGINAL);
+		conntrack_dpi_seq_print_stats(s, ct, IP_CT_DIR_REPLY);
+	} else {
+		/* WAN-side */
+		conntrack_dpi_seq_print_stats(s, ct, IP_CT_DIR_REPLY);
+		conntrack_dpi_seq_print_stats(s, ct, IP_CT_DIR_ORIGINAL);
+	}
+
+	seq_printf(s, " %lX ", ct->dpi.flags);
+
+	if (!DPI_IS_CT_INIT_FROM_WAN(ct)) {
+		print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+			    l3proto, l4proto);
+		print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
+			    l3proto, l4proto);
+	} else {
+		print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
+			    l3proto, l4proto);
+		print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+			    l3proto, l4proto);
+	}
+
+	seq_puts(s, "\n");
+
+	if (seq_has_overflowed(s))
+		goto release;
+
+	ret = 0;
+release:
+	nf_ct_put(ct);
+	return ret;
+}
+
+static const struct seq_operations ct_dpi_seq_ops = {
+	.start = ct_dpi_seq_start,
+	.next  = ct_dpi_seq_next,
+	.stop  = ct_dpi_seq_stop,
+	.show  = ct_dpi_seq_show
+};
+
+static int ct_dpi_open(struct inode *inode, struct file *file)
+{
+	return seq_open_net(inode, file, &ct_dpi_seq_ops,
+			sizeof(struct ct_iter_state));
+}
+
+static const struct file_operations ct_dpi_file_ops = {
+	.owner   = THIS_MODULE,
+	.open    = ct_dpi_open,
+	.read    = seq_read,
+	.llseek  = seq_lseek,
+	.release = seq_release_net,
+};
+#endif /* defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE) */
 
 static void *ct_cpu_seq_start(struct seq_file *seq, loff_t *pos)
 {
@@ -414,13 +527,13 @@ static int ct_cpu_seq_show(struct seq_file *seq, void *v)
 	seq_printf(seq, "%08x  %08x %08x %08x %08x %08x %08x %08x "
 			"%08x %08x %08x %08x %08x  %08x %08x %08x %08x\n",
 		   nr_conntracks,
-		   0,
+		   st->searched,
 		   st->found,
-		   0,
+		   st->new,
 		   st->invalid,
 		   st->ignore,
-		   0,
-		   0,
+		   st->delete,
+		   st->delete_list,
 		   st->insert,
 		   st->insert_failed,
 		   st->drop,
@@ -459,24 +572,28 @@ static const struct file_operations ct_cpu_seq_fops = {
 static int nf_conntrack_standalone_init_proc(struct net *net)
 {
 	struct proc_dir_entry *pde;
-	kuid_t root_uid;
-	kgid_t root_gid;
 
-	pde = proc_create("nf_conntrack", 0660, net->proc_net, &ct_file_ops);
+	pde = proc_create("nf_conntrack", 0440, net->proc_net, &ct_file_ops);
 	if (!pde)
 		goto out_nf_conntrack;
-
-	root_uid = make_kuid(net->user_ns, 0);
-	root_gid = make_kgid(net->user_ns, 0);
-	if (uid_valid(root_uid) && gid_valid(root_gid))
-		proc_set_user(pde, root_uid, root_gid);
 
 	pde = proc_create("nf_conntrack", S_IRUGO, net->proc_net_stat,
 			  &ct_cpu_seq_fops);
 	if (!pde)
 		goto out_stat_nf_conntrack;
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+	pde = proc_create("nf_conntrack_dpi", 0440, net->proc_net,
+			  &ct_dpi_file_ops);
+	if (!pde)
+		goto out_nf_conntrack_dpi;
+#endif
+
 	return 0;
 
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+out_nf_conntrack_dpi:
+	remove_proc_entry("nf_conntrack", net->proc_net_stat);
+#endif
 out_stat_nf_conntrack:
 	remove_proc_entry("nf_conntrack", net->proc_net);
 out_nf_conntrack:
@@ -485,6 +602,9 @@ out_nf_conntrack:
 
 static void nf_conntrack_standalone_fini_proc(struct net *net)
 {
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+	remove_proc_entry("nf_conntrack_dpi", net->proc_net);
+#endif
 	remove_proc_entry("nf_conntrack", net->proc_net_stat);
 	remove_proc_entry("nf_conntrack", net->proc_net);
 }
@@ -503,29 +623,8 @@ static void nf_conntrack_standalone_fini_proc(struct net *net)
 
 #ifdef CONFIG_SYSCTL
 /* Log invalid packets of a given protocol */
-static int log_invalid_proto_min __read_mostly;
-static int log_invalid_proto_max __read_mostly = 255;
-
-/* size the user *wants to set */
-static unsigned int nf_conntrack_htable_size_user __read_mostly;
-
-static int
-nf_conntrack_hash_sysctl(struct ctl_table *table, int write,
-			 void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	int ret;
-
-	ret = proc_dointvec(table, write, buffer, lenp, ppos);
-	if (ret < 0 || !write)
-		return ret;
-
-	/* update ret, we might not be able to satisfy request */
-	ret = nf_conntrack_hash_resize(nf_conntrack_htable_size_user);
-
-	/* update it to the actual value used by conntrack */
-	nf_conntrack_htable_size_user = nf_conntrack_htable_size;
-	return ret;
-}
+static int log_invalid_proto_min = 0;
+static int log_invalid_proto_max = 255;
 
 static struct ctl_table_header *nf_ct_netfilter_header;
 
@@ -546,10 +645,10 @@ static struct ctl_table nf_ct_sysctl_table[] = {
 	},
 	{
 		.procname       = "nf_conntrack_buckets",
-		.data           = &nf_conntrack_htable_size_user,
+		.data           = &init_net.ct.htable_size,
 		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = nf_conntrack_hash_sysctl,
+		.mode           = 0444,
+		.proc_handler   = proc_dointvec,
 	},
 	{
 		.procname	= "nf_conntrack_checksum",
@@ -577,6 +676,8 @@ static struct ctl_table nf_ct_sysctl_table[] = {
 	{ }
 };
 
+#define NET_NF_CONNTRACK_MAX 2089
+
 static struct ctl_table nf_ct_netfilter_table[] = {
 	{
 		.procname	= "nf_conntrack_max",
@@ -598,15 +699,13 @@ static int nf_conntrack_standalone_init_sysctl(struct net *net)
 		goto out_kmemdup;
 
 	table[1].data = &net->ct.count;
+	table[2].data = &net->ct.htable_size;
 	table[3].data = &net->ct.sysctl_checksum;
 	table[4].data = &net->ct.sysctl_log_invalid;
 
 	/* Don't export sysctls to unprivileged users */
 	if (net->user_ns != &init_user_ns)
 		table[0].procname = NULL;
-
-	if (!net_eq(&init_net, net))
-		table[2].mode = 0444;
 
 	net->ct.sysctl_header = register_net_sysctl(net, "net/netfilter", table);
 	if (!net->ct.sysctl_header)
@@ -697,8 +796,6 @@ static int __init nf_conntrack_standalone_init(void)
 		ret = -ENOMEM;
 		goto out_sysctl;
 	}
-
-	nf_conntrack_htable_size_user = nf_conntrack_htable_size;
 #endif
 
 	ret = register_pernet_subsys(&nf_conntrack_net_ops);

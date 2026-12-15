@@ -27,17 +27,11 @@ obj-$(CONFIG_TFFS)	+= tffs_init.o   \
                        tffs_proc.o   \
                        tffs_stat.o 
 
-# FIXME: Temporary hack to keep tffs_nand.c clean from no oob stuff.
-ifeq ($(CONFIG_TFFS_NAND_V31),y)
-	obj-$(CONFIG_TFFS_DEV_MTDNAND)      += tffs_nand_noob.o
-else
-	obj-$(CONFIG_TFFS_DEV_MTDNAND)      += tffs_nand.o
-endif
+obj-$(CONFIG_TFFS_DEV_MTDNAND)      += tffs_nand.o
 obj-$(CONFIG_TFFS_DEV_LEGACY)       += tffs_legacy.o
 obj-$(CONFIG_TFFS_DEV_REMOTE)       += tffs_remote.o tffs_remote_srv.o
 obj-$(CONFIG_TFFS_DEV_CACHE)        += tffs_cache.o
 obj-$(CONFIG_TFFS_DEV_EFI)          += tffs_efi.o
-obj-$(CONFIG_TFFS_EFI_SYNC)         += tffs_efi_sync.o
 obj-$(CONFIG_TFFS_PANIC_LOG)        += tffs_panic.o
 
 extra-y         += supportdata

@@ -1,5 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2015-2019 AVM GmbH <fritzbox_info@avm.de> */
+/**
+ *
+ *   Copyright (C) 2015 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+#if defined(CONFIG_AVM_WATCHDOG)
 
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
@@ -31,6 +48,7 @@
 #include <asm/mach_avm.h>
 
 #ifdef CONFIG_AVM_FASTIRQ
+#include "63138_intr.h"
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
@@ -42,11 +60,6 @@
 #include <mach/avm_fiq.h>
 #include <mach/avm_fiq_os.h>
 #endif
-#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
-#else
-#include <bcm_intr.h>
-#define _BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_avm_rte() 0
 #endif
 
 #include "avm_sammel.h"
@@ -59,12 +72,11 @@
 #endif
 
 void bcm_init_watchdog(void);
-void bcm_configure_watchdog(unsigned int enabled, unsigned int timer,
-			    unsigned int userMode, unsigned int userThreshold);
+void bcm_configure_watchdog(unsigned int enabled, unsigned int timer, unsigned int userMode, unsigned int userThreshold);
 void bcm_acknowledge_watchdog(void);
 int bcm_suspend_watchdog(void);
 
-static struct timer_list WDTimers[NR_CPUS];
+static struct timer_list WDTimer[NR_CPUS];
 
 static atomic_t wdt_active;
 static unsigned int act_wdt_cpu;
@@ -89,7 +101,7 @@ int register_nmi_notifier(struct notifier_block *nb)
 
 /**
  */
-static void wd_timer_function(unsigned long context)
+static void wd_timer_function(unsigned long context __maybe_unused)
 {
 	bcm_acknowledge_watchdog();
 	atomic_set(&wdt_busy, 0);
@@ -122,9 +134,9 @@ void ar7wdt_hw_trigger(void)
 				wd_timer_function(0);
 			break;
 		}
-		WDTimers[cpu].expires = jiffies + 1;
-		del_timer(&WDTimers[cpu]);
-		add_timer_on(&WDTimers[cpu], cpu);
+		WDTimer[cpu].expires = jiffies + 1;
+		del_timer(&WDTimer[cpu]);
+		add_timer_on(&WDTimer[cpu], cpu);
 		break;
 	}
 	if (++cpu >= num_possible_cpus())
@@ -138,13 +150,10 @@ extern void bcm_gpio_set_data(unsigned int gpio_num, unsigned int data);
 
 void bcm_intclear_watchdog(void);
 
-extern void avm_mask_all_fiqs_down(unsigned int fiq_prio,
-				   unsigned long *restore_PMR,
-				   unsigned long flags);
-extern void avm_unmask_all_fiqs_up(unsigned long restore_PMR,
-				   unsigned long flags);
+extern void avm_mask_all_fiqs_down(unsigned int fiq_prio, unsigned long *restore_PMR, unsigned long flags);
+extern void avm_unmask_all_fiqs_up(unsigned long restore_PMR, unsigned long flags);
 
-irqreturn_t wdt_isr(int irq, void *arg)
+irqreturn_t wdt_isr(int irq __attribute__ ((unused)), void *arg __attribute__ ((unused)))
 {
 	struct pt_regs regs, *pregs;
 
@@ -153,7 +162,7 @@ irqreturn_t wdt_isr(int irq, void *arg)
 
 	unsigned int cpu = raw_smp_processor_id();
 
-	if (!_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&wd_lock))) {
+	if (!firq_spin_trylock(&wd_lock)) {
 		int wd_counter = 0;
 
 		pr_err("FIQ watchdog handling, slave CPU#%d caught!\n", cpu);
@@ -164,18 +173,12 @@ irqreturn_t wdt_isr(int irq, void *arg)
 		atomic_inc(&wd_sync);
 
 		if (wd_counter == 0) {
-			pr_err("FIQ watchdog handling, slave: CPU#%d, waiting for backtrace trigger ...\n",
-			       cpu);
+			pr_err("FIQ watchdog handling, slave: CPU#%d, waiting for backtrace trigger ...\n", cpu);
 
-#ifdef CONFIG_AVM_FASTIRQ
 			/* disable target routing */
-			set_ICDIPTR(AVM_IRQ_WD,
-				    get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) &
-					    ~(1 << cpu),
-				    IS_ATOMIC);
+			set_ICDIPTR(AVM_IRQ_WD, get_ICDIPTR(AVM_IRQ_WD, IS_ATOMIC) & ~(1 << cpu), IS_ATOMIC);
 
 			local_fiq_enable();
-#endif
 
 			/* Festhalten, IPI-FIRQ-Trigger wird hier reinschlagen ... */
 			while (1) {
@@ -189,13 +192,12 @@ irqreturn_t wdt_isr(int irq, void *arg)
 	} else {
 		int forced_panic = 0;
 
-		pr_err("FIQ watchdog handling, master: CPU#%d, retry counter=%d\n",
-		       cpu, atomic_read(&wd_count));
+		pr_err("FIQ watchdog handling, master: CPU#%d, retry counter=%d\n", cpu, atomic_read(&wd_count));
 
 		/* alle Slaves einsammeln */
-		limit = avm_get_cyclefreq() * 3; /* sec */
+		limit = avm_get_cyclefreq() * 3;	/* sec */
 		tstart = avm_get_cycles();
-		while ((unsigned int)atomic_read(&wd_sync) != (num_possible_cpus() - 1)) {
+		while (atomic_read(&wd_sync) != (num_possible_cpus() - 1)) {
 			if ((avm_get_cycles() - tstart) > limit) {
 				pr_err("It seems, slave CPU is caught badly while keeping WATCHDOG FIQ masked ...\n");
 				pr_err("Sync trigger should come through though, if not, FIQs are erroneously switched off there ...\n");
@@ -204,22 +206,9 @@ irqreturn_t wdt_isr(int irq, void *arg)
 			}
 		}
 
-#ifdef CONFIG_AVM_FASTIRQ
 		/* Jetzt Interrupt-Controller behandeln: spaetes Interrupt-Ack */
 		(void)get_ICCIAR(IS_ATOMIC);
-#endif
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178)
-		/* Watchdog anhalten */
-		WDTIMER0->WatchDogCtl = 0xEE00;
-		WDTIMER0->WatchDogCtl = 0x00EE;
-		dmb();
-
-		/* Watchdog wieder starten */
-		WDTIMER0->WatchDogCtl = 0xFF00;
-		WDTIMER0->WatchDogCtl = 0x00FF;
-		dmb();
-#else
 		/* Watchdog anhalten */
 		TIMER->WatchDogCtl = 0xEE00;
 		TIMER->WatchDogCtl = 0x00EE;
@@ -233,30 +222,24 @@ irqreturn_t wdt_isr(int irq, void *arg)
 		/* Watchdog-Interrupt zurücksetzen */
 		TIMER->TimerInts |= WATCHDOG;
 		dmb();
-#endif
 
-#ifdef CONFIG_AVM_FASTIRQ
 		/* Interrupt Pending löschen */
 		set_ICDICPR(AVM_IRQ_WD, 1, IS_ATOMIC);
 		/* Interrupt beenden */
 		set_ICCEOIR(AVM_IRQ_WD, IS_ATOMIC);
-#endif
 
 		/*Master-Slave Lock zuruecksetzen */
-		_BUILD_AVM_CONTEXT_FUNC(spin_unlock(&wd_lock));
+		firq_spin_unlock(&wd_lock);
 
 		if ((forced_panic) || (atomic_read(&wd_count) == 0)) {
-			if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte())) {
+
+			if (!firq_is_avm_rte()) {
 				pregs = get_irq_regs();
 			} else {
 				//avm_tick_jiffies_update(); //--- auch im FASTIRQ-Fall jiffies korrigieren ---
-#ifdef CONFIG_AVM_FASTIRQ
 				pregs = get_fiq_regs();
-#endif
 			}
-#ifdef CONFIG_AVM_FASTIRQ
 			prepare_register_for_trap(&regs, &pregs);
-#endif
 			avm_set_reset_status(RS_NMIWATCHDOG);
 			avm_stack_check(NULL);
 			raw_notifier_call_chain(&nmi_chain, 0, pregs);
@@ -280,53 +263,42 @@ irqreturn_t wdt_isr(int irq, void *arg)
 	}
 }
 
-#ifdef CONFIG_AVM_FASTIRQ
 /**
  */
 void register_wdt_irq(int irq)
 {
 	int ret;
 
-	ret = avm_request_fiq_on(((1 << num_possible_cpus()) - 1), irq, wdt_isr, FIQ_CPUMASK | FIQ_HWIRQ, "Watchdog", 0);
-	avm_gic_fiq_setup(irq, FIQ_HWIRQ, ((1 << num_possible_cpus()) - 1), FIQ_PRIO_WATCHDOG, 1, 0);
+	ret = avm_request_fiq_on(3, irq, wdt_isr, FIQ_CPUMASK, "Watchdog", 0);
+	avm_gic_fiq_setup(irq, 3, FIQ_PRIO_WATCHDOG, 1, 0);
 	if (!ret) {
-		pr_err("[%s] Watchdog as fastirq(%u) on all cpus registered\n",
-		       __func__, irq);
+		pr_err("[%s] Watchdog as fastirq(%u) on all cpus registered\n", __func__, irq);
 		return;
 	}
 	pr_err("[%s] ERROR request_irq(irq(%d)) ret:%d\n", __func__, irq, ret);
 }
-#endif
 
 /**
  */
 void ar7wdt_hw_init(void)
 {
-	unsigned int cpu;
+	int cpu;
 
-	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
-	       __func__);
+	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n", __func__);
 
 	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
-		init_timer(&WDTimers[cpu]);
-		WDTimers[cpu].data = (unsigned long)&WDTimers[cpu];
-		WDTimers[cpu].function = wd_timer_function;
+		init_timer(&WDTimer[cpu]);
+		WDTimer[cpu].data = (unsigned long)&WDTimer[cpu];
+		WDTimer[cpu].function = wd_timer_function;
 	}
 	bcm_init_watchdog();
-	_BUILD_AVM_CONTEXT_FUNC(spin_lock_init(&wd_lock));
+	firq_spin_lock_init(&wd_lock);
 	atomic_set(&wd_sync, 0);
-
-#ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963178)
 	register_wdt_irq(AVM_IRQ_WD);
-#else
-#error "unknown chip"
-#endif
-#endif
 
-	bcm_configure_watchdog(0, 64000000, 0, 0);
+	bcm_configure_watchdog(0, 0x3FFFFFF, 0, 0);
 	mdelay(100);
-	bcm_configure_watchdog(1, 64000000, 0, 0);
+	bcm_configure_watchdog(1, 0x3FFFFFF, 0, 0);
 	atomic_set(&wd_count, wd_retry_count);
 	mdelay(100);
 	atomic_set(&wdt_active, 1);
@@ -353,9 +325,9 @@ void ar7wdt_hw_deinit(void)
 	pr_err("[%s]: Switching off watchdog ...\n", __func__);
 	bcm_acknowledge_watchdog();
 	mdelay(100);
-	bcm_configure_watchdog(0, 64000000, 0, 0);
+	bcm_configure_watchdog(0, 0x3FFFFFF, 0, 0);
 	mdelay(100);
-	bcm_configure_watchdog(1, 64000000, 0, 0);
+	bcm_configure_watchdog(1, 0x3FFFFFF, 0, 0);
 	atomic_set(&wd_count, 10);
 	mdelay(100);
 	atomic_set(&wdt_active, 0);
@@ -368,6 +340,8 @@ void ar7wdt_hw_reboot(void)
 	pr_err("[%s]: triggered ...\n", __func__);
 	bcm_acknowledge_watchdog();
 	mdelay(100);
-	bcm_configure_watchdog(1, 1000000, 0, 0);
+	bcm_configure_watchdog(1, 0x100000, 0, 0);
 	//panic("%s: Watchdog expired\n", __func__);
 }
+
+#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/

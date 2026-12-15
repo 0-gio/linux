@@ -3,7 +3,7 @@
 #   vim: noexpandtab
 #
 #####################################################################################
-#
+#   
 #   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
 #
 #   This program is free software; you can redistribute it and/or modify
@@ -18,8 +18,8 @@
 #
 #   You should have received a copy of the GNU General Public License
 #   along with this program; if not, write to the Free Software
-#   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-#
+#   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+# 
 #####################################################################################
 
 
@@ -32,10 +32,10 @@ AVM_EVENT_GEN_H_FILES     := \
 
 AVM_EVENT_GEN_C_FILES     := \
 						avm_event_gen_debug.c \
-						avm_event_gen_enum_range.c
+						avm_event_gen_enum_range.c 
 AVM_EVENT_GEN_O_FILES     := \
 						avm_event_gen_enum_range.o \
-						avm_event_gen_debug.o
+						avm_event_gen_debug.o 
 
 AVM_EVENT_GEN_PERL_FILES  := avm_event_generate.pl \
 						avm_event_generate_enum.pm \
@@ -56,6 +56,7 @@ avm_dist_event_types.h: $(AVM_EVENT_GEN_H_FILES)
 
 obj-$(CONFIG_AVM_EVENT_20) += endian.o $(AVM_EVENT_GEN_O_FILES)
 
+EXTRA_CFLAGS	+= -Wall -Wextra
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps
 # EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 156 191 171 137 168 197 139 145 167 141 144 170 175 177 181 183 196 202 203 185 193 192 198 189 179 188 180 96 184 195 190 201 194 200 205 206 172 173 \""
 

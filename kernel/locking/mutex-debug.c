@@ -49,21 +49,21 @@ void debug_mutex_free_waiter(struct mutex_waiter *waiter)
 }
 
 void debug_mutex_add_waiter(struct mutex *lock, struct mutex_waiter *waiter,
-			    struct task_struct *task)
+			    struct thread_info *ti)
 {
 	SMP_DEBUG_LOCKS_WARN_ON(!spin_is_locked(&lock->wait_lock));
 
 	/* Mark the current thread as blocked on the lock: */
-	task->blocked_on = waiter;
+	ti->task->blocked_on = waiter;
 }
 
 void mutex_remove_waiter(struct mutex *lock, struct mutex_waiter *waiter,
-			 struct task_struct *task)
+			 struct thread_info *ti)
 {
 	DEBUG_LOCKS_WARN_ON(list_empty(&waiter->list));
-	DEBUG_LOCKS_WARN_ON(waiter->task != task);
-	DEBUG_LOCKS_WARN_ON(task->blocked_on != waiter);
-	task->blocked_on = NULL;
+	DEBUG_LOCKS_WARN_ON(waiter->task != ti->task);
+	DEBUG_LOCKS_WARN_ON(ti->task->blocked_on != waiter);
+	ti->task->blocked_on = NULL;
 
 	list_del_init(&waiter->list);
 	waiter->task = NULL;
@@ -72,6 +72,17 @@ void mutex_remove_waiter(struct mutex *lock, struct mutex_waiter *waiter,
 void debug_mutex_unlock(struct mutex *lock)
 {
 	if (likely(debug_locks)) {
+#if defined(CONFIG_BCM_KF_MUTEX_FIX)
+       /*
+        * debug_locks is set to 0 by add_taint() when a proprietary module
+        * is loaded.  But mutex owner is recorded regardless of debug_locks
+        * or proprietary module.  We just need to clear the owner so that
+        * our own mutex assert code works.
+        */
+       if (unlikely(!debug_locks))
+               mutex_clear_owner(lock);
+#endif
+
 		DEBUG_LOCKS_WARN_ON(lock->magic != lock);
 
 		if (!lock->owner)

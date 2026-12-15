@@ -34,14 +34,18 @@ static int jffs2_symlink (struct inode *,struct dentry *,const char *);
 static int jffs2_mkdir (struct inode *,struct dentry *,umode_t);
 static int jffs2_rmdir (struct inode *,struct dentry *);
 static int jffs2_mknod (struct inode *,struct dentry *,umode_t,dev_t);
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 static int jffs2_rename (struct inode *, struct dentry *,
-			 struct inode *, struct dentry *,
-			 unsigned int);
+			struct inode *, struct dentry *, unsigned int);
+#else
+static int jffs2_rename (struct inode *, struct dentry *,
+			struct inode *, struct dentry *);
+#endif
 
 const struct file_operations jffs2_dir_operations =
 {
 	.read =		generic_read_dir,
-	.iterate_shared=jffs2_readdir,
+	.iterate =	jffs2_readdir,
 	.unlocked_ioctl=jffs2_ioctl,
 	.fsync =	jffs2_fsync,
 	.llseek =	generic_file_llseek,
@@ -58,11 +62,18 @@ const struct inode_operations jffs2_dir_inode_operations =
 	.mkdir =	jffs2_mkdir,
 	.rmdir =	jffs2_rmdir,
 	.mknod =	jffs2_mknod,
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
+	.rename2 =	jffs2_rename,
+#else
 	.rename =	jffs2_rename,
+#endif
 	.get_acl =	jffs2_get_acl,
 	.set_acl =	jffs2_set_acl,
 	.setattr =	jffs2_setattr,
+	.setxattr =	jffs2_setxattr,
+	.getxattr =	jffs2_getxattr,
 	.listxattr =	jffs2_listxattr,
+	.removexattr =	jffs2_removexattr
 };
 
 /***********************************************************************/
@@ -79,7 +90,6 @@ static struct dentry *jffs2_lookup(struct inode *dir_i, struct dentry *target,
 	struct jffs2_full_dirent *fd = NULL, *fd_list;
 	uint32_t ino = 0;
 	struct inode *inode = NULL;
-	unsigned int nhash;
 
 	jffs2_dbg(1, "jffs2_lookup()\n");
 
@@ -88,14 +98,11 @@ static struct dentry *jffs2_lookup(struct inode *dir_i, struct dentry *target,
 
 	dir_f = JFFS2_INODE_INFO(dir_i);
 
-	/* The 'nhash' on the fd_list is not the same as the dentry hash */
-	nhash = full_name_hash(NULL, target->d_name.name, target->d_name.len);
-
 	mutex_lock(&dir_f->sem);
 
 	/* NB: The 2.2 backport will need to explicitly check for '.' and '..' here */
-	for (fd_list = dir_f->dents; fd_list && fd_list->nhash <= nhash; fd_list = fd_list->next) {
-		if (fd_list->nhash == nhash &&
+	for (fd_list = dir_f->dents; fd_list && fd_list->nhash <= target->d_name.hash; fd_list = fd_list->next) {
+		if (fd_list->nhash == target->d_name.hash &&
 		    (!fd || fd_list->version > fd->version) &&
 		    strlen(fd_list->name) == target->d_name.len &&
 		    !strncmp(fd_list->name, target->d_name.name, target->d_name.len)) {
@@ -209,7 +216,8 @@ static int jffs2_create(struct inode *dir_i, struct dentry *dentry,
 		  __func__, inode->i_ino, inode->i_mode, inode->i_nlink,
 		  f->inocache->pino_nlink, inode->i_mapping->nrpages);
 
-	d_instantiate_new(dentry, inode);
+	unlock_new_inode(inode);
+	d_instantiate(dentry, inode);
 	return 0;
 
  fail:
@@ -242,7 +250,7 @@ static int jffs2_unlink(struct inode *dir_i, struct dentry *dentry)
 
 static int jffs2_link (struct dentry *old_dentry, struct inode *dir_i, struct dentry *dentry)
 {
-	struct jffs2_sb_info *c = JFFS2_SB_INFO(old_dentry->d_sb);
+	struct jffs2_sb_info *c = JFFS2_SB_INFO(d_inode(old_dentry)->i_sb);
 	struct jffs2_inode_info *f = JFFS2_INODE_INFO(d_inode(old_dentry));
 	struct jffs2_inode_info *dir_f = JFFS2_INODE_INFO(dir_i);
 	int ret;
@@ -355,7 +363,6 @@ static int jffs2_symlink (struct inode *dir_i, struct dentry *dentry, const char
 		ret = -ENOMEM;
 		goto fail;
 	}
-	inode->i_link = f->target;
 
 	jffs2_dbg(1, "%s(): symlink's target '%s' cached\n",
 		  __func__, (char *)f->target);
@@ -429,7 +436,8 @@ static int jffs2_symlink (struct inode *dir_i, struct dentry *dentry, const char
 	mutex_unlock(&dir_f->sem);
 	jffs2_complete_reservation(c);
 
-	d_instantiate_new(dentry, inode);
+	unlock_new_inode(inode);
+	d_instantiate(dentry, inode);
 	return 0;
 
  fail:
@@ -573,7 +581,8 @@ static int jffs2_mkdir (struct inode *dir_i, struct dentry *dentry, umode_t mode
 	mutex_unlock(&dir_f->sem);
 	jffs2_complete_reservation(c);
 
-	d_instantiate_new(dentry, inode);
+	unlock_new_inode(inode);
+	d_instantiate(dentry, inode);
 	return 0;
 
  fail:
@@ -619,6 +628,9 @@ static int jffs2_mknod (struct inode *dir_i, struct dentry *dentry, umode_t mode
 	int devlen = 0;
 	uint32_t alloclen;
 	int ret;
+
+	if (!new_valid_dev(rdev))
+		return -EINVAL;
 
 	ri = jffs2_alloc_raw_inode();
 	if (!ri)
@@ -744,7 +756,8 @@ static int jffs2_mknod (struct inode *dir_i, struct dentry *dentry, umode_t mode
 	mutex_unlock(&dir_f->sem);
 	jffs2_complete_reservation(c);
 
-	d_instantiate_new(dentry, inode);
+	unlock_new_inode(inode);
+	d_instantiate(dentry, inode);
 	return 0;
 
  fail:
@@ -752,6 +765,7 @@ static int jffs2_mknod (struct inode *dir_i, struct dentry *dentry, umode_t mode
 	return ret;
 }
 
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 static int jffs2_whiteout(struct inode *old_dir, struct dentry *old_dentry)
 {
 	struct dentry *wh;
@@ -769,38 +783,50 @@ static int jffs2_whiteout(struct inode *old_dir, struct dentry *old_dentry)
 	d_rehash(wh);
 	return 0;
 }
+#endif
 
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 static int jffs2_rename (struct inode *old_dir_i, struct dentry *old_dentry,
-			 struct inode *new_dir_i, struct dentry *new_dentry,
-			 unsigned int flags)
+						struct inode *new_dir_i, struct dentry *new_dentry, unsigned int flags)
+#else
+static int jffs2_rename (struct inode *old_dir_i, struct dentry *old_dentry,
+						struct inode *new_dir_i, struct dentry *new_dentry)
+#endif
 {
 	int ret;
 	struct jffs2_sb_info *c = JFFS2_SB_INFO(old_dir_i->i_sb);
 	struct jffs2_inode_info *victim_f = NULL;
-	struct inode *fst_inode = d_inode(old_dentry);
-	struct inode *snd_inode = d_inode(new_dentry);
 	uint8_t type;
 	uint32_t now;
-
-	if (flags & ~(RENAME_NOREPLACE | RENAME_WHITEOUT | RENAME_EXCHANGE))
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
+	struct inode *fst_inode = d_inode(old_dentry);
+	struct inode *snd_inode = d_inode(new_dentry);
+		
+	if (flags & ~(RENAME_WHITEOUT | RENAME_EXCHANGE))
 		return -EINVAL;
 
 	if ((flags & RENAME_EXCHANGE) && (old_dir_i != new_dir_i)) {
-		if (S_ISDIR(fst_inode->i_mode) && !S_ISDIR(snd_inode->i_mode)) {
+		if(S_ISDIR(fst_inode->i_mode) && !S_ISDIR(snd_inode->i_mode)) {
 			inc_nlink(new_dir_i);
 			drop_nlink(old_dir_i);
-		} else if (!S_ISDIR(fst_inode->i_mode) && S_ISDIR(snd_inode->i_mode)) {
+		}
+		else if(!S_ISDIR(fst_inode->i_mode) && S_ISDIR(snd_inode->i_mode)) {
 			drop_nlink(new_dir_i);
 			inc_nlink(old_dir_i);
 		}
 	}
+#endif
 
 	/* The VFS will check for us and prevent trying to rename a
 	 * file over a directory and vice versa, but if it's a directory,
 	 * the VFS can't check whether the victim is empty. The filesystem
 	 * needs to do that for itself.
 	 */
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 	if (d_really_is_positive(new_dentry) && !(flags & RENAME_EXCHANGE)) {
+#else
+	if (d_really_is_positive(new_dentry)) {
+#endif
 		victim_f = JFFS2_INODE_INFO(d_inode(new_dentry));
 		if (d_is_dir(new_dentry)) {
 			struct jffs2_full_dirent *fd;
@@ -835,7 +861,11 @@ static int jffs2_rename (struct inode *old_dir_i, struct dentry *old_dentry,
 	if (ret)
 		return ret;
 
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 	if (victim_f && !(flags & RENAME_EXCHANGE)) {
+#else
+	if (victim_f) {
+#endif
 		/* There was a victim. Kill it off nicely */
 		if (d_is_dir(new_dentry))
 			clear_nlink(d_inode(new_dentry));
@@ -855,23 +885,29 @@ static int jffs2_rename (struct inode *old_dir_i, struct dentry *old_dentry,
 
 	/* If it was a directory we moved, and there was no victim,
 	   increase i_nlink on its new parent */
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
+	if (d_is_dir(old_dentry) && !victim_f && !(flags & RENAME_EXCHANGE))
+		inc_nlink(new_dir_i);
+#else
 	if (d_is_dir(old_dentry) && !victim_f)
 		inc_nlink(new_dir_i);
-
-	if (flags & RENAME_WHITEOUT)
-		/* Replace with whiteout */
-		ret = jffs2_whiteout(old_dir_i, old_dentry);
+#endif
+ 
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
+	if (flags & RENAME_WHITEOUT) 
+ 		/* Replace with whiteout */
+ 		ret = jffs2_whiteout(old_dir_i, old_dentry);
 	else if (flags & RENAME_EXCHANGE)
 		/* Replace the original */
 		ret = jffs2_do_link(c, JFFS2_INODE_INFO(old_dir_i),
-				    d_inode(new_dentry)->i_ino, type,
-				    old_dentry->d_name.name, old_dentry->d_name.len,
-				    now);
-	else
-		/* Unlink the original */
-		ret = jffs2_do_unlink(c, JFFS2_INODE_INFO(old_dir_i),
-				      old_dentry->d_name.name,
-				      old_dentry->d_name.len, NULL, now);
+				d_inode(new_dentry)->i_ino, type,
+				old_dentry->d_name.name, old_dentry->d_name.len,
+				now);
+ 	else 
+#endif
+ 		/* Unlink the original */
+ 		ret = jffs2_do_unlink(c, JFFS2_INODE_INFO(old_dir_i),
+							old_dentry->d_name.name, old_dentry->d_name.len, NULL, now);
 
 	/* We don't touch inode->i_nlink */
 
@@ -897,8 +933,12 @@ static int jffs2_rename (struct inode *old_dir_i, struct dentry *old_dentry,
 		new_dir_i->i_mtime = new_dir_i->i_ctime = ITIME(now);
 		return ret;
 	}
-
+ 		
+#if defined(CONFIG_BCM_KF_JFFS2_OVERLAY)
 	if (d_is_dir(old_dentry) && !(flags & RENAME_EXCHANGE))
+#else
+	if (d_is_dir(old_dentry))
+#endif
 		drop_nlink(old_dir_i);
 
 	new_dir_i->i_mtime = new_dir_i->i_ctime = old_dir_i->i_mtime = old_dir_i->i_ctime = ITIME(now);

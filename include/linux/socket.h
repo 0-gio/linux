@@ -200,10 +200,13 @@ struct ucred {
 #define AF_ALG		38	/* Algorithm sockets		*/
 #define AF_NFC		39	/* NFC sockets			*/
 #define AF_VSOCK	40	/* vSockets			*/
-#define AF_KCM		41	/* Kernel Connection Multiplexor*/
-#define AF_QIPCRTR	42	/* Qualcomm IPC Router          */
-
-#define AF_MAX		43	/* For now.. */
+#ifdef CONFIG_BCM_KF_MHI
+#define AF_MHI          41      /* MHI sockets                  */
+#define AF_RAW          42      /* RAW sockets                  */
+#define AF_MAX          43      /* For now.. */
+#else
+#define AF_MAX		41	/* For now.. */
+#endif
 
 /* Protocol families, same as address families. */
 #define PF_UNSPEC	AF_UNSPEC
@@ -249,8 +252,10 @@ struct ucred {
 #define PF_ALG		AF_ALG
 #define PF_NFC		AF_NFC
 #define PF_VSOCK	AF_VSOCK
-#define PF_KCM		AF_KCM
-#define PF_QIPCRTR	AF_QIPCRTR
+#ifdef CONFIG_BCM_KF_MHI
+#define PF_RAW          AF_RAW
+#define PF_MHI          AF_MHI
+#endif
 #define PF_MAX		AF_MAX
 
 /* Maximum queue length specifiable by listen.  */
@@ -279,7 +284,6 @@ struct ucred {
 #define MSG_MORE	0x8000	/* Sender will send more */
 #define MSG_WAITFORONE	0x10000	/* recvmmsg(): block until 1+ packets avail */
 #define MSG_SENDPAGE_NOTLAST 0x20000 /* sendpage() internal : not the last page */
-#define MSG_BATCH	0x40000 /* sendmmsg(): more messages coming */
 #define MSG_EOF         MSG_FIN
 
 #define MSG_FASTOPEN	0x20000000	/* Send data in TCP SYN */
@@ -328,7 +332,6 @@ struct ucred {
 #define SOL_CAIF	278
 #define SOL_ALG		279
 #define SOL_NFC		280
-#define SOL_KCM		281
 
 /* IPX options */
 #define IPX_TYPE	1

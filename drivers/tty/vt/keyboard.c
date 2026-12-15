@@ -33,7 +33,6 @@
 #include <linux/string.h>
 #include <linux/init.h>
 #include <linux/slab.h>
-#include <linux/leds.h>
 
 #include <linux/kbd_kern.h>
 #include <linux/kbd_diacr.h>
@@ -121,7 +120,6 @@ static const int NR_TYPES = ARRAY_SIZE(max_vals);
 static struct input_handler kbd_handler;
 static DEFINE_SPINLOCK(kbd_event_lock);
 static DEFINE_SPINLOCK(led_lock);
-static DEFINE_SPINLOCK(func_buf_lock); /* guard 'func_buf'  and friends */
 static unsigned long key_down[BITS_TO_LONGS(KEY_CNT)];	/* keyboard key bitmap */
 static unsigned char shift_down[NR_SHIFT];		/* shift state counters.. */
 static bool dead_key_next;
@@ -131,7 +129,7 @@ static char rep;					/* flag telling character repeat */
 
 static int shift_state = 0;
 
-static unsigned int ledstate = -1U;			/* undefined */
+static unsigned char ledstate = 0xff;			/* undefined */
 static unsigned char ledioctl;
 
 /*
@@ -568,7 +566,7 @@ static void fn_scroll_forw(struct vc_data *vc)
 
 static void fn_scroll_back(struct vc_data *vc)
 {
-	scrollback(vc);
+	scrollback(vc, 0);
 }
 
 static void fn_show_mem(struct vc_data *vc)
@@ -951,122 +949,6 @@ static void k_brl(struct vc_data *vc, unsigned char value, char up_flag)
 	}
 }
 
-#if IS_ENABLED(CONFIG_INPUT_LEDS) && IS_ENABLED(CONFIG_LEDS_TRIGGERS)
-
-struct kbd_led_trigger {
-	struct led_trigger trigger;
-	unsigned int mask;
-};
-
-static void kbd_led_trigger_activate(struct led_classdev *cdev)
-{
-	struct kbd_led_trigger *trigger =
-		container_of(cdev->trigger, struct kbd_led_trigger, trigger);
-
-	tasklet_disable(&keyboard_tasklet);
-	if (ledstate != -1U)
-		led_trigger_event(&trigger->trigger,
-				  ledstate & trigger->mask ?
-					LED_FULL : LED_OFF);
-	tasklet_enable(&keyboard_tasklet);
-}
-
-#define KBD_LED_TRIGGER(_led_bit, _name) {			\
-		.trigger = {					\
-			.name = _name,				\
-			.activate = kbd_led_trigger_activate,	\
-		},						\
-		.mask	= BIT(_led_bit),			\
-	}
-
-#define KBD_LOCKSTATE_TRIGGER(_led_bit, _name)		\
-	KBD_LED_TRIGGER((_led_bit) + 8, _name)
-
-static struct kbd_led_trigger kbd_led_triggers[] = {
-	KBD_LED_TRIGGER(VC_SCROLLOCK, "kbd-scrolllock"),
-	KBD_LED_TRIGGER(VC_NUMLOCK,   "kbd-numlock"),
-	KBD_LED_TRIGGER(VC_CAPSLOCK,  "kbd-capslock"),
-	KBD_LED_TRIGGER(VC_KANALOCK,  "kbd-kanalock"),
-
-	KBD_LOCKSTATE_TRIGGER(VC_SHIFTLOCK,  "kbd-shiftlock"),
-	KBD_LOCKSTATE_TRIGGER(VC_ALTGRLOCK,  "kbd-altgrlock"),
-	KBD_LOCKSTATE_TRIGGER(VC_CTRLLOCK,   "kbd-ctrllock"),
-	KBD_LOCKSTATE_TRIGGER(VC_ALTLOCK,    "kbd-altlock"),
-	KBD_LOCKSTATE_TRIGGER(VC_SHIFTLLOCK, "kbd-shiftllock"),
-	KBD_LOCKSTATE_TRIGGER(VC_SHIFTRLOCK, "kbd-shiftrlock"),
-	KBD_LOCKSTATE_TRIGGER(VC_CTRLLLOCK,  "kbd-ctrlllock"),
-	KBD_LOCKSTATE_TRIGGER(VC_CTRLRLOCK,  "kbd-ctrlrlock"),
-};
-
-static void kbd_propagate_led_state(unsigned int old_state,
-				    unsigned int new_state)
-{
-	struct kbd_led_trigger *trigger;
-	unsigned int changed = old_state ^ new_state;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(kbd_led_triggers); i++) {
-		trigger = &kbd_led_triggers[i];
-
-		if (changed & trigger->mask)
-			led_trigger_event(&trigger->trigger,
-					  new_state & trigger->mask ?
-						LED_FULL : LED_OFF);
-	}
-}
-
-static int kbd_update_leds_helper(struct input_handle *handle, void *data)
-{
-	unsigned int led_state = *(unsigned int *)data;
-
-	if (test_bit(EV_LED, handle->dev->evbit))
-		kbd_propagate_led_state(~led_state, led_state);
-
-	return 0;
-}
-
-static void kbd_init_leds(void)
-{
-	int error;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(kbd_led_triggers); i++) {
-		error = led_trigger_register(&kbd_led_triggers[i].trigger);
-		if (error)
-			pr_err("error %d while registering trigger %s\n",
-			       error, kbd_led_triggers[i].trigger.name);
-	}
-}
-
-#else
-
-static int kbd_update_leds_helper(struct input_handle *handle, void *data)
-{
-	unsigned int leds = *(unsigned int *)data;
-
-	if (test_bit(EV_LED, handle->dev->evbit)) {
-		input_inject_event(handle, EV_LED, LED_SCROLLL, !!(leds & 0x01));
-		input_inject_event(handle, EV_LED, LED_NUML,    !!(leds & 0x02));
-		input_inject_event(handle, EV_LED, LED_CAPSL,   !!(leds & 0x04));
-		input_inject_event(handle, EV_SYN, SYN_REPORT, 0);
-	}
-
-	return 0;
-}
-
-static void kbd_propagate_led_state(unsigned int old_state,
-				    unsigned int new_state)
-{
-	input_handler_for_each_handle(&kbd_handler, &new_state,
-				      kbd_update_leds_helper);
-}
-
-static void kbd_init_leds(void)
-{
-}
-
-#endif
-
 /*
  * The leds display either (i) the status of NumLock, CapsLock, ScrollLock,
  * or (ii) whatever pattern of lights people want to show using KDSETLED,
@@ -1074,7 +956,7 @@ static void kbd_init_leds(void)
  */
 static unsigned char getledstate(void)
 {
-	return ledstate & 0xff;
+	return ledstate;
 }
 
 void setledstate(struct kbd_struct *kb, unsigned int led)
@@ -1099,6 +981,20 @@ static inline unsigned char getleds(void)
 		return ledioctl;
 
 	return kb->ledflagstate;
+}
+
+static int kbd_update_leds_helper(struct input_handle *handle, void *data)
+{
+	unsigned char leds = *(unsigned char *)data;
+
+	if (test_bit(EV_LED, handle->dev->evbit)) {
+		input_inject_event(handle, EV_LED, LED_SCROLLL, !!(leds & 0x01));
+		input_inject_event(handle, EV_LED, LED_NUML,    !!(leds & 0x02));
+		input_inject_event(handle, EV_LED, LED_CAPSL,   !!(leds & 0x04));
+		input_inject_event(handle, EV_SYN, SYN_REPORT, 0);
+	}
+
+	return 0;
 }
 
 /**
@@ -1177,23 +1073,24 @@ void vt_kbd_con_stop(int console)
 }
 
 /*
- * This is the tasklet that updates LED state of LEDs using standard
- * keyboard triggers. The reason we use tasklet is that we need to
- * handle the scenario when keyboard handler is not registered yet
- * but we already getting updates from the VT to update led state.
+ * This is the tasklet that updates LED state on all keyboards
+ * attached to the box. The reason we use tasklet is that we
+ * need to handle the scenario when keyboard handler is not
+ * registered yet but we already getting updates from the VT to
+ * update led state.
  */
 static void kbd_bh(unsigned long dummy)
 {
-	unsigned int leds;
+	unsigned char leds;
 	unsigned long flags;
-
+	
 	spin_lock_irqsave(&led_lock, flags);
 	leds = getleds();
-	leds |= (unsigned int)kbd->lockstate << 8;
 	spin_unlock_irqrestore(&led_lock, flags);
 
 	if (leds != ledstate) {
-		kbd_propagate_led_state(ledstate, leds);
+		input_handler_for_each_handle(&kbd_handler, &leds,
+					      kbd_update_leds_helper);
 		ledstate = leds;
 	}
 }
@@ -1541,7 +1438,7 @@ static void kbd_start(struct input_handle *handle)
 {
 	tasklet_disable(&keyboard_tasklet);
 
-	if (ledstate != -1U)
+	if (ledstate != 0xff)
 		kbd_update_leds_helper(handle, &ledstate);
 
 	tasklet_enable(&keyboard_tasklet);
@@ -1587,8 +1484,6 @@ int __init kbd_init(void)
 		kbd_table[i].modeflags = KBD_DEFMODE;
 		kbd_table[i].kbdmode = default_utf8 ? VC_UNICODE : VC_XLATE;
 	}
-
-	kbd_init_leds();
 
 	error = input_register_handler(&kbd_handler);
 	if (error)
@@ -1695,12 +1590,16 @@ int vt_do_diacrit(unsigned int cmd, void __user *udp, int perm)
 			return -EINVAL;
 
 		if (ct) {
+			dia = kmalloc(sizeof(struct kbdiacr) * ct,
+								GFP_KERNEL);
+			if (!dia)
+				return -ENOMEM;
 
-			dia = memdup_user(a->kbdiacr,
-					sizeof(struct kbdiacr) * ct);
-			if (IS_ERR(dia))
-				return PTR_ERR(dia);
-
+			if (copy_from_user(dia, a->kbdiacr,
+					sizeof(struct kbdiacr) * ct)) {
+				kfree(dia);
+				return -EFAULT;
+			}
 		}
 
 		spin_lock_irqsave(&kbd_event_lock, flags);
@@ -1734,10 +1633,16 @@ int vt_do_diacrit(unsigned int cmd, void __user *udp, int perm)
 			return -EINVAL;
 
 		if (ct) {
-			buf = memdup_user(a->kbdiacruc,
-					  ct * sizeof(struct kbdiacruc));
-			if (IS_ERR(buf))
-				return PTR_ERR(buf);
+			buf = kmalloc(ct * sizeof(struct kbdiacruc),
+								GFP_KERNEL);
+			if (buf == NULL)
+				return -ENOMEM;
+
+			if (copy_from_user(buf, a->kbdiacruc,
+					ct * sizeof(struct kbdiacruc))) {
+				kfree(buf);
+				return -EFAULT;
+			}
 		} 
 		spin_lock_irqsave(&kbd_event_lock, flags);
 		if (ct)
@@ -1960,12 +1865,11 @@ int vt_do_kdgkb_ioctl(int cmd, struct kbsentry __user *user_kdgkb, int perm)
 	char *p;
 	u_char *q;
 	u_char __user *up;
-	int sz, fnw_sz;
+	int sz;
 	int delta;
 	char *first_free, *fj, *fnw;
 	int i, j, k;
 	int ret;
-	unsigned long flags;
 
 	if (!capable(CAP_SYS_TTY_CONFIG))
 		perm = 0;
@@ -2008,14 +1912,7 @@ int vt_do_kdgkb_ioctl(int cmd, struct kbsentry __user *user_kdgkb, int perm)
 			goto reterr;
 		}
 
-		fnw = NULL;
-		fnw_sz = 0;
-		/* race aginst other writers */
-		again:
-		spin_lock_irqsave(&func_buf_lock, flags);
 		q = func_table[i];
-
-		/* fj pointer to next entry after 'q' */
 		first_free = funcbufptr + (funcbufsize - funcbufleft);
 		for (j = i+1; j < MAX_NR_FUNC && !func_table[j]; j++)
 			;
@@ -2023,12 +1920,10 @@ int vt_do_kdgkb_ioctl(int cmd, struct kbsentry __user *user_kdgkb, int perm)
 			fj = func_table[j];
 		else
 			fj = first_free;
-		/* buffer usage increase by new entry */
-		delta = (q ? -strlen(q) : 1) + strlen(kbs->kb_string);
 
+		delta = (q ? -strlen(q) : 1) + strlen(kbs->kb_string);
 		if (delta <= funcbufleft) { 	/* it fits in current buf */
 		    if (j < MAX_NR_FUNC) {
-			/* make enough space for new entry at 'fj' */
 			memmove(fj + delta, fj, first_free - fj);
 			for (k = j; k < MAX_NR_FUNC; k++)
 			    if (func_table[k])
@@ -2041,28 +1936,20 @@ int vt_do_kdgkb_ioctl(int cmd, struct kbsentry __user *user_kdgkb, int perm)
 		    sz = 256;
 		    while (sz < funcbufsize - funcbufleft + delta)
 		      sz <<= 1;
-		    if (fnw_sz != sz) {
-		      spin_unlock_irqrestore(&func_buf_lock, flags);
-		      kfree(fnw);
-		      fnw = kmalloc(sz, GFP_KERNEL);
-		      fnw_sz = sz;
-		      if (!fnw) {
-			ret = -ENOMEM;
-			goto reterr;
-		      }
-		      goto again;
+		    fnw = kmalloc(sz, GFP_KERNEL);
+		    if(!fnw) {
+		      ret = -ENOMEM;
+		      goto reterr;
 		    }
 
 		    if (!q)
 		      func_table[i] = fj;
-		    /* copy data before insertion point to new location */
 		    if (fj > funcbufptr)
 			memmove(fnw, funcbufptr, fj - funcbufptr);
 		    for (k = 0; k < j; k++)
 		      if (func_table[k])
 			func_table[k] = fnw + (func_table[k] - funcbufptr);
 
-		    /* copy data after insertion point to new location */
 		    if (first_free > fj) {
 			memmove(fnw + (fj - funcbufptr) + delta, fj, first_free - fj);
 			for (k = j; k < MAX_NR_FUNC; k++)
@@ -2075,9 +1962,7 @@ int vt_do_kdgkb_ioctl(int cmd, struct kbsentry __user *user_kdgkb, int perm)
 		    funcbufleft = funcbufleft - delta + sz - funcbufsize;
 		    funcbufsize = sz;
 		}
-		/* finally insert item itself */
 		strcpy(func_table[i], kbs->kb_string);
-		spin_unlock_irqrestore(&func_buf_lock, flags);
 		break;
 	}
 	ret = 0;

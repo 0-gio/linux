@@ -21,9 +21,6 @@ uint32_t avm_event_check_enum_range__avm_event_ethernet_speed(enum _avm_event_et
 		case avm_event_ethernet_speed_10M:
 		case avm_event_ethernet_speed_100M:
 		case avm_event_ethernet_speed_1G:
-		case avm_event_ethernet_speed_2_5G:
-		case avm_event_ethernet_speed_5G:
-		case avm_event_ethernet_speed_10G:
 		case avm_event_ethernet_speed_error:
 		case avm_event_ethernet_speed_items:
 			return 0;
@@ -83,8 +80,6 @@ uint32_t avm_event_check_enum_range__avm_event_id(enum _avm_event_id E) {
 		case avm_event_id_fax_file:
 		case avm_event_id_telephony_call_finished:
 		case avm_event_id_smarthome:
-		case avm_event_id_fiber_set_arch:
-		case avm_event_id_fiber_get_arch:
 		case avm_event_id_user_source_notify:
 			return 0;
 		default:
@@ -232,7 +227,6 @@ uint32_t avm_event_check_enum_range__powermanagment_device(enum _powermanagment_
 		case powerdevice_lte:
 		case powerdevice_loadrate2:
 		case powerdevice_dvbc:
-		case powerdevice_plc:
 		case powerdevice_maxdevices:
 			return 0;
 		default:
@@ -498,8 +492,6 @@ uint32_t avm_event_check_enum_range_fax_file_event_type(enum fax_file_event_type
 	switch(E) {
 		case FAX_FILE_EVENT_NEW_FILE:
 		case FAX_FILE_EVENT_REMOVED_FILE:
-		case FAX_FILE_EVENT_READ:
-		case FAX_FILE_EVENT_UNREAD:
 			return 0;
 		default:
 			return 1;
@@ -568,7 +560,6 @@ uint32_t avm_event_check_enum_range_wlan_info_special(enum wlan_info_special E) 
 		case STATUS_WPS_START:
 		case STATUS_WPS_DISCOVERY:
 		case STATUS_WPS_OVERLAP:
-		case STATUS_WPS_STOP:
 			return 0;
 		default:
 			return 1;
@@ -727,10 +718,6 @@ int check_enum_for_union_avm_event_data_union (enum _avm_event_id E, unsigned in
 		case avm_event_id_telefon_up:
 			return 0;
 		case avm_event_id_smarthome:
-			return 0;
-		case avm_event_id_fiber_set_arch:
-			return 0;
-		case avm_event_id_fiber_get_arch:
 			return 0;
 		default:
 			return 1;
@@ -918,8 +905,6 @@ int check_enum_for_union_avm_event_wlan_client_status_u2 (enum wlan_event_sel E,
 \*------------------------------------------------------------------------------------------*/
 int check_enum_for_union_avm_event_wlan_client_status_u3 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
 	switch(E) {
-		case INPUT_RADAR_DFS_WAIT:
-			return 0;
 		case INPUT_RADAR:
 			return 0;
 		case INPUT_AUTH_1_OS_A:

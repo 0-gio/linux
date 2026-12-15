@@ -1,5 +1,1 @@
-#ifdef __KERNEL__
-#include <uapi/avm/tffs/tffs.h>
-#else
-#include <avm/tffs/tffs.h>
-#endif
+../../../drivers/char/tffs/uapi_linux_tffs.h

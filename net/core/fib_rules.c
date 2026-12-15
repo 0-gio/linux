@@ -16,12 +16,6 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <net/fib_rules.h>
-#include <net/ip_tunnels.h>
-
-static const struct fib_kuid_range fib_kuid_range_unset = {
-	KUIDT_INIT(0),
-	KUIDT_INIT(~0),
-};
 
 int fib_default_rule_add(struct fib_rules_ops *ops,
 			 u32 pref, u32 table, u32 flags)
@@ -38,7 +32,6 @@ int fib_default_rule_add(struct fib_rules_ops *ops,
 	r->table = table;
 	r->flags = flags;
 	r->fr_net = ops->fro_net;
-	r->uid_range = fib_kuid_range_unset;
 
 	r->suppress_prefixlen = -1;
 	r->suppress_ifgroup = -1;
@@ -50,7 +43,7 @@ int fib_default_rule_add(struct fib_rules_ops *ops,
 }
 EXPORT_SYMBOL(fib_default_rule_add);
 
-static u32 fib_default_rule_pref(struct fib_rules_ops *ops)
+u32 fib_default_rule_pref(struct fib_rules_ops *ops)
 {
 	struct list_head *pos;
 	struct fib_rule *rule;
@@ -66,6 +59,7 @@ static u32 fib_default_rule_pref(struct fib_rules_ops *ops)
 
 	return 0;
 }
+EXPORT_SYMBOL(fib_default_rule_pref);
 
 static void notify_rule_change(int event, struct fib_rule *rule,
 			       struct fib_rules_ops *ops, struct nlmsghdr *nlh,
@@ -178,37 +172,8 @@ void fib_rules_unregister(struct fib_rules_ops *ops)
 }
 EXPORT_SYMBOL_GPL(fib_rules_unregister);
 
-static int uid_range_set(struct fib_kuid_range *range)
-{
-	return uid_valid(range->start) && uid_valid(range->end);
-}
-
-static struct fib_kuid_range nla_get_kuid_range(struct nlattr **tb)
-{
-	struct fib_rule_uid_range *in;
-	struct fib_kuid_range out;
-
-	in = (struct fib_rule_uid_range *)nla_data(tb[FRA_UID_RANGE]);
-
-	out.start = make_kuid(current_user_ns(), in->start);
-	out.end = make_kuid(current_user_ns(), in->end);
-
-	return out;
-}
-
-static int nla_put_uid_range(struct sk_buff *skb, struct fib_kuid_range *range)
-{
-	struct fib_rule_uid_range out = {
-		from_kuid_munged(current_user_ns(), range->start),
-		from_kuid_munged(current_user_ns(), range->end)
-	};
-
-	return nla_put(skb, FRA_UID_RANGE, sizeof(out), &out);
-}
-
 static int fib_rule_match(struct fib_rule *rule, struct fib_rules_ops *ops,
-			  struct flowi *fl, int flags,
-			  struct fib_lookup_arg *arg)
+			  struct flowi *fl, int flags)
 {
 	int ret = 0;
 
@@ -219,16 +184,6 @@ static int fib_rule_match(struct fib_rule *rule, struct fib_rules_ops *ops,
 		goto out;
 
 	if ((rule->mark ^ fl->flowi_mark) & rule->mark_mask)
-		goto out;
-
-	if (rule->tun_id && (rule->tun_id != fl->flowi_tun_key.tun_id))
-		goto out;
-
-	if (rule->l3mdev && !l3mdev_fib_rule_match(rule->fr_net, fl, arg))
-		goto out;
-
-	if (uid_lt(fl->flowi_uid, rule->uid_range.start) ||
-	    uid_gt(fl->flowi_uid, rule->uid_range.end))
 		goto out;
 
 	ret = ops->match(rule, fl, flags);
@@ -246,7 +201,7 @@ int fib_rules_lookup(struct fib_rules_ops *ops, struct flowi *fl,
 
 	list_for_each_entry_rcu(rule, &ops->rules_list, list) {
 jumped:
-		if (!fib_rule_match(rule, ops, fl, flags, arg))
+		if (!fib_rule_match(rule, ops, fl, flags))
 			continue;
 
 		if (rule->action == FR_ACT_GOTO) {
@@ -307,50 +262,7 @@ errout:
 	return err;
 }
 
-static int rule_exists(struct fib_rules_ops *ops, struct fib_rule_hdr *frh,
-		       struct nlattr **tb, struct fib_rule *rule)
-{
-	struct fib_rule *r;
-
-	list_for_each_entry(r, &ops->rules_list, list) {
-		if (r->action != rule->action)
-			continue;
-
-		if (r->table != rule->table)
-			continue;
-
-		if (r->pref != rule->pref)
-			continue;
-
-		if (memcmp(r->iifname, rule->iifname, IFNAMSIZ))
-			continue;
-
-		if (memcmp(r->oifname, rule->oifname, IFNAMSIZ))
-			continue;
-
-		if (r->mark != rule->mark)
-			continue;
-
-		if (r->mark_mask != rule->mark_mask)
-			continue;
-
-		if (r->tun_id != rule->tun_id)
-			continue;
-
-		if (r->fr_net != rule->fr_net)
-			continue;
-
-		if (r->l3mdev != rule->l3mdev)
-			continue;
-
-		if (!ops->compare(r, frh, tb))
-			continue;
-		return 1;
-	}
-	return 0;
-}
-
-int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr* nlh)
 {
 	struct net *net = sock_net(skb->sk);
 	struct fib_rule_hdr *frh = nlmsg_data(nlh);
@@ -383,8 +295,8 @@ int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 	}
 	rule->fr_net = net;
 
-	rule->pref = tb[FRA_PRIORITY] ? nla_get_u32(tb[FRA_PRIORITY])
-	                              : fib_default_rule_pref(ops);
+	if (tb[FRA_PRIORITY])
+		rule->pref = nla_get_u32(tb[FRA_PRIORITY]);
 
 	if (tb[FRA_IIFNAME]) {
 		struct net_device *dev;
@@ -418,17 +330,6 @@ int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 	if (tb[FRA_FWMASK])
 		rule->mark_mask = nla_get_u32(tb[FRA_FWMASK]);
 
-	if (tb[FRA_TUN_ID])
-		rule->tun_id = nla_get_be64(tb[FRA_TUN_ID]);
-
-	if (tb[FRA_L3MDEV]) {
-#ifdef CONFIG_NET_L3_MASTER_DEV
-		rule->l3mdev = nla_get_u8(tb[FRA_L3MDEV]);
-		if (rule->l3mdev != 1)
-#endif
-			goto errout_free;
-	}
-
 	rule->action = frh->action;
 	rule->flags = frh->flags;
 	rule->table = frh_get_table(frh, tb);
@@ -441,6 +342,9 @@ int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 		rule->suppress_ifgroup = nla_get_u32(tb[FRA_SUPPRESS_IFGROUP]);
 	else
 		rule->suppress_ifgroup = -1;
+
+	if (!tb[FRA_PRIORITY] && ops->default_pref)
+		rule->pref = ops->default_pref(ops);
 
 	err = -EINVAL;
 	if (tb[FRA_GOTO]) {
@@ -463,30 +367,6 @@ int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 			unresolved = 1;
 	} else if (rule->action == FR_ACT_GOTO)
 		goto errout_free;
-
-	if (rule->l3mdev && rule->table)
-		goto errout_free;
-
-	if (tb[FRA_UID_RANGE]) {
-		if (current_user_ns() != net->user_ns) {
-			err = -EPERM;
-			goto errout_free;
-		}
-
-		rule->uid_range = nla_get_kuid_range(tb);
-
-		if (!uid_range_set(&rule->uid_range) ||
-		    !uid_lte(rule->uid_range.start, rule->uid_range.end))
-			goto errout_free;
-	} else {
-		rule->uid_range = fib_kuid_range_unset;
-	}
-
-	if ((nlh->nlmsg_flags & NLM_F_EXCL) &&
-	    rule_exists(ops, frh, tb, rule)) {
-		err = -EEXIST;
-		goto errout_free;
-	}
 
 	err = ops->configure(rule, skb, frh, tb);
 	if (err < 0)
@@ -527,9 +407,6 @@ int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 	if (unresolved)
 		ops->unresolved_rules++;
 
-	if (rule->tun_id)
-		ip_tunnel_need_metadata();
-
 	notify_rule_change(RTM_NEWRULE, rule, ops, nlh, NETLINK_CB(skb).portid);
 	flush_route_cache(ops);
 	rules_ops_put(ops);
@@ -541,16 +418,14 @@ errout:
 	rules_ops_put(ops);
 	return err;
 }
-EXPORT_SYMBOL_GPL(fib_nl_newrule);
 
-int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh)
 {
 	struct net *net = sock_net(skb->sk);
 	struct fib_rule_hdr *frh = nlmsg_data(nlh);
 	struct fib_rules_ops *ops = NULL;
 	struct fib_rule *rule, *tmp;
 	struct nlattr *tb[FRA_MAX+1];
-	struct fib_kuid_range range;
 	int err = -EINVAL;
 
 	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*frh)))
@@ -569,14 +444,6 @@ int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 	err = validate_rulemsg(frh, tb, ops);
 	if (err < 0)
 		goto errout;
-
-	if (tb[FRA_UID_RANGE]) {
-		range = nla_get_kuid_range(tb);
-		if (!uid_range_set(&range))
-			goto errout;
-	} else {
-		range = fib_kuid_range_unset;
-	}
 
 	list_for_each_entry(rule, &ops->rules_list, list) {
 		if (frh->action && (frh->action != rule->action))
@@ -606,19 +473,6 @@ int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 		    (rule->mark_mask != nla_get_u32(tb[FRA_FWMASK])))
 			continue;
 
-		if (tb[FRA_TUN_ID] &&
-		    (rule->tun_id != nla_get_be64(tb[FRA_TUN_ID])))
-			continue;
-
-		if (tb[FRA_L3MDEV] &&
-		    (rule->l3mdev != nla_get_u8(tb[FRA_L3MDEV])))
-			continue;
-
-		if (uid_range_set(&range) &&
-		    (!uid_eq(rule->uid_range.start, range.start) ||
-		     !uid_eq(rule->uid_range.end, range.end)))
-			continue;
-
 		if (!ops->compare(rule, frh, tb))
 			continue;
 
@@ -632,9 +486,6 @@ int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr *nlh)
 			if (err)
 				goto errout;
 		}
-
-		if (rule->tun_id)
-			ip_tunnel_unneed_metadata();
 
 		list_del_rcu(&rule->list);
 
@@ -672,7 +523,6 @@ errout:
 	rules_ops_put(ops);
 	return err;
 }
-EXPORT_SYMBOL_GPL(fib_nl_delrule);
 
 static inline size_t fib_rule_nlmsg_size(struct fib_rules_ops *ops,
 					 struct fib_rule *rule)
@@ -685,9 +535,7 @@ static inline size_t fib_rule_nlmsg_size(struct fib_rules_ops *ops,
 			 + nla_total_size(4) /* FRA_SUPPRESS_PREFIXLEN */
 			 + nla_total_size(4) /* FRA_SUPPRESS_IFGROUP */
 			 + nla_total_size(4) /* FRA_FWMARK */
-			 + nla_total_size(4) /* FRA_FWMASK */
-			 + nla_total_size_64bit(8) /* FRA_TUN_ID */
-			 + nla_total_size(sizeof(struct fib_kuid_range));
+			 + nla_total_size(4); /* FRA_FWMASK */
 
 	if (ops->nlmsg_payload)
 		payload += ops->nlmsg_payload(rule);
@@ -743,13 +591,7 @@ static int fib_nl_fill_rule(struct sk_buff *skb, struct fib_rule *rule,
 	    ((rule->mark_mask || rule->mark) &&
 	     nla_put_u32(skb, FRA_FWMASK, rule->mark_mask)) ||
 	    (rule->target &&
-	     nla_put_u32(skb, FRA_GOTO, rule->target)) ||
-	    (rule->tun_id &&
-	     nla_put_be64(skb, FRA_TUN_ID, rule->tun_id, FRA_PAD)) ||
-	    (rule->l3mdev &&
-	     nla_put_u8(skb, FRA_L3MDEV, rule->l3mdev)) ||
-	    (uid_range_set(&rule->uid_range) &&
-	     nla_put_uid_range(skb, &rule->uid_range)))
+	     nla_put_u32(skb, FRA_GOTO, rule->target)))
 		goto nla_put_failure;
 
 	if (rule->suppress_ifgroup != -1) {

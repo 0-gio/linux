@@ -38,7 +38,6 @@
 #include "misc.h"
 #include "reparse.h"
 #include "object_id.h"
-#include "security.h"
 
 /*
  * The little endian Unicode strings "$I30", "$SII", "$SDH", "$O"
@@ -1317,12 +1316,6 @@ static struct ntfs_inode *__ntfs_create(struct ntfs_inode *dir_ni, le32 securid,
 		antfs_log_error("Failed to add STANDARD_INFORMATION "
 				"attribute.");
 		goto err_out;
-	}
-
-	if (!securid) {
-		err = ntfs_sd_add_everyone(ni);
-		if (err != 0)
-			goto err_out;
 	}
 
 	if (S_ISDIR(type)) {

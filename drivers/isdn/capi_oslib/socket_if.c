@@ -1,7 +1,3 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -16,19 +12,18 @@
 #include <net/protocol.h>
 #include <net/sock.h>
 #include "consts.h"
-#include <linux/poll.h>
-#include <linux/netdevice.h>
-#include <linux/utsname.h>
-#include <linux/init.h>
-#include <avm/capi_oslib/zugriff.h>
-#pragma GCC pop_options
-#include <avm/capi_oslib/new.h>
+#include <linux/new_capi.h>
 #include "debug.h"
 #include "appl.h"
 #include "capi_pipe.h"
 #include "local_capi.h"
 #include "zugriff.h"
-#include <avm/capi_oslib/oslib.h>
+#include <linux/poll.h>
+#include <linux/netdevice.h>
+#include <linux/utsname.h>
+#include <linux/init.h>
+#include <linux/zugriff.h>
+#include <linux/capi_oslib.h>
 
 
 struct _capi_connections {
@@ -82,7 +77,7 @@ static struct net_device *capi_netdev;   /* interface if it is there */
 static void capi_oslib_socket_get(struct work_struct *work);
 static int capi_oslib_netdev_notifier_event(struct notifier_block *notifier, unsigned long event, void *ptr);
 static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt __attribute__((unused)), struct net_device* orig_dev);
-static unsigned int capi_oslib_init_done;
+static unsigned int capi_oslib_init_done; 
 static char g_remote_device[128];
 
 static struct notifier_block capi_oslib_netdev_notifier = {
@@ -187,7 +182,7 @@ static struct sk_buff* capi_oslib_allocskb(unsigned size, unsigned char type, un
 	ethh = (struct ethhdr *)skb->data;
 	memset(ethh->h_dest, 0xff, ETH_ALEN);
 	memcpy(ethh->h_source, dev->dev_addr, ETH_ALEN);
-	ethh->h_proto  = rcapi_packet_type.type;
+	ethh->h_proto  = rcapi_packet_type.type;  
 	rhdr = (struct remotedev_hdr *) (ethh + 1);
 	rhdr->type     = type;
 	rhdr->conindex = connindex;
@@ -256,7 +251,7 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 			unsigned msg_len = 0;
 			struct __attribute__ ((packed)) _capi_message *C;
 			unsigned char* buffer;
-
+	
 			if ((rhdr->type & REMOTEDEV_TYPE_START) == REMOTEDEV_TYPE_START) {
 				skb_pull(skb, sizeof(struct remotedev_hdr) + 1); /* strip header + MSG_TYPE_CAPI/MSG_TYPE_PROFILE */
 				buffer = (unsigned char*)skb->data;
@@ -276,15 +271,15 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 			}
 			C = (struct __attribute__ ((packed)) _capi_message *)buffer;
 			msg_len = copy_word_from_le_unaligned((unsigned char *)&C->capi_message_header.Length);
-
+  
 			switch (buffer[4]) {
 				case 0x86:    /* DATA_B3_REQ */
 					if (buffer[5] == 0x80) {
 						struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)buffer;
 						unsigned char* data_buffer = NULL;
-
+	  
 						if (conn->B3BlockSize >= copy_word_from_le_unaligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen)) {
-							data_buffer = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(SOURCE_SOCKET_CAPI,
+							data_buffer = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(SOURCE_SOCKET_CAPI, 
 									copy_word_from_le_unaligned((unsigned char *)&C->capi_message_header.ApplId), copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
 							if (data_buffer) {
 								memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_unaligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
@@ -299,7 +294,7 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 							goto next_message;
 						}
 					}
-					/* TODO Laenge im skb ggf. setzen */
+					/* TODO Länge im skb ggf. setzen */
 					break;
 				case 0xFD:
 					{
@@ -318,7 +313,7 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 							printk(KERN_WARNING "capi_oslib: send register response but no dev!\n");
 							goto next_message;
 						}
-
+	  
 						if (conn->ApplId != (unsigned)-1) {
 							printk(KERN_WARNING "capi_oslib: register but conn %d already has ApplId %d\n", conn->conindex, conn->ApplId);
 							LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, NULL);
@@ -336,7 +331,7 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 						/*--- printk(KERN_DEBUG "register result: %d\n", result); ---*/
 						if (result == ERR_NoError) {
 							unsigned char response[10];
-
+							
 							/* Antwort mit ApplID schicken */
 							memcpy((void*)response, buffer, 10);
 							set_le_unaligned_word(&response[2], conn->ApplId);         /* ApplID einsetzen */
@@ -348,7 +343,7 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 								goto next_message;
 							} else {
 								*data++ = 1;    /* CAPI Message */
-								memcpy(data, response, 10);
+								memcpy(data, response, 11);
 
 								rc = dev_queue_xmit(response_skb); /* queue paket for transmitting */
 
@@ -358,27 +353,27 @@ static void capi_oslib_socket_put (struct work_struct *work) {
 								}
 								conn->send_seqnr++;
 							}
-
+	  
 							/*--- printk(KERN_DEBUG "register success result sent\n"); ---*/
-							/* workqueue item erzeugen und einhaengen */
+							/* workqueue item erzeugen und einhängen */
 							INIT_WORK(&conn->rx_work, capi_oslib_socket_get);
 							capi_oslib_conn_get(conn, "LOCAL_CAPI_SET_NOTIFY");
 							result = LOCAL_CAPI_SET_NOTIFY(SOURCE_SOCKET_CAPI, conn->ApplId, conn);
 						} else {
 							unsigned char response[10];
-
+	  
 							conn->ApplId = (unsigned)-1;
-							/* Fehlerwert zurueckschicken */
+							/* Fehlerwert zurückschicken */
 							memcpy((void*)response, buffer, 10);
 							set_le_unaligned_word(&response[8], result);
-
+	  
 							response_skb = capi_oslib_allocskb(11, REMOTEDEV_TYPE_APPL | REMOTEDEV_TYPE_COMLETE, conn->conindex, conn->send_seqnr, dev, &data, GFP_KERNEL);
 							if (unlikely(!response_skb)) {
 								printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
 								goto next_message;
 							} else {
 								*data++ = 1;    /* CAPI Message */
-								memcpy(data, response, 10);
+								memcpy(data, response, 11);
 
 								rc = dev_queue_xmit(response_skb); /* queue paket for transmitting */
 
@@ -499,26 +494,26 @@ static void capi_oslib_socket_get (struct work_struct *work){
 					if (unlikely(!skb)) {
 						printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
 						break;
-					}
+					} 
 					left -= thissize;
 					if ((type & REMOTEDEV_TYPE_START) == REMOTEDEV_TYPE_START) {
 						*data++   = MSG_TYPE_CAPI;    /* normale CAPI Message */
 						thissize -= 1;
 					}
 					if (msg_left) {
-						/* noch Message uebrig */
+						/* noch Message übrig */
 						tocopy = min((unsigned int)thissize, msg_left);
 						memcpy(data, &buffer[copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length) - msg_left], tocopy);
 						msg_left -= tocopy;
 						data += tocopy;
 						thissize -= tocopy;
 					}
-
+					
 					if (CA_IS_DATA_B3_IND(buffer)) {
 						if ((data_left) && (thissize > 0)) {
 							unsigned char *pdata_ind = (unsigned char *)copy_dword_from_le_aligned(&C->capi_message_part.data_b3_ind.Data);
 							unsigned int   offset =  copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
-							/* Message komplett && noch Platz fuer Daten uebrig */
+							/* Message komplett && noch Platz für Daten übrig */
 							tocopy = min((unsigned int)thissize, data_left);
 							memcpy(data, &pdata_ind[offset - data_left], tocopy);
 							data_left -= tocopy;
@@ -577,7 +572,7 @@ static struct _capi_connections *get_capioslib_connection(int conn_index, int al
 	return conn;
 }
 /*-------------------------------------------------------------------------------------*\
- * CAPI Profile etc.pp rueberschicken
+ * CAPI Profile etc.pp rüberschicken
  *
  * 4 Bytes Num. Controllers
  *      64 Bytes Manufacturer
@@ -640,9 +635,8 @@ static int capioslib_send_profile(struct _capi_connections *conn) {
 	conn->send_seqnr++;
 	return 0;
 }
-
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static void send_pong(void) {
 	struct sk_buff *pong_skb;
 	int rc;
@@ -691,7 +685,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
 	}
 	if (skb_cloned(skb) && !skb->sk) {
 		struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
-
+ 
 		if (!nskb) {
 			printk(KERN_ERR "capi_oslib: recv: skb_copy failed\n");
 			kfree_skb(skb);

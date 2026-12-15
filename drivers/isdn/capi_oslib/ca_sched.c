@@ -1,6 +1,3 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -9,13 +6,10 @@
 #include <linux/timer.h>
 #include <asm/atomic.h>
 #include <linux/semaphore.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 #include <linux/ioport.h>
 #include <linux/workqueue.h>
-#pragma GCC pop_options
-
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
-
 #if defined(CONFIG_LANTIQ)
 #include <irq.h>
 #endif /*--- #if defined(CONFIG_LANTIQ) ---*/
@@ -30,7 +24,7 @@ DEFINE_SPINLOCK(stat_lock);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _generic_stat {
-	signed long cnt;
+	signed long cnt; 
 	signed long avg;
 	signed long min;
 	signed long max;
@@ -56,7 +50,7 @@ void generic_stat(struct _generic_stat *pgstat, signed long val) {
 }
 /*--------------------------------------------------------------------------------*\
  * reset: Statistik ruecksetzen
- * mode: 0 in msec
+ * mode: 0 in msec 
  *       1 nur Wert
  *       2 in usec
 \*--------------------------------------------------------------------------------*/
@@ -76,7 +70,7 @@ void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned i
 		pgstat->cnt = 0;
 	}
 	pcmlink_ul_unlock(&stat_lock, &flags);
-	printk("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" :
+	printk("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" : 
 																												   mode == 2 ? "usec" : "");
 }
 struct _generic_stat sched_latency;
@@ -92,9 +86,8 @@ struct tasklet_struct scheduler_tasklet;
 struct tasklet_struct *p_scheduler_tasklet = NULL;
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-static atomic_t scheduler_workqueue_trigger_busy = ATOMIC_INIT(0);
-static struct workqueue_struct *p_scheduler_workqueue = NULL;
-static struct work_struct scheduler_work;
+struct workqueue_struct *p_scheduler_workqueue = NULL;
+struct work_struct scheduler_work;
 #elif defined(USE_THREAD)
 static struct _capi_scheduler {
 	struct task_struct *thread_pid;
@@ -119,29 +112,22 @@ static void capi_oslib_scheduler (unsigned long data);
 
 #if !defined(USE_THREAD)
 static struct timer_list capi_oslib_scheduler_timer;
-
-/**
- */
-void capi_oslib_scheduler_timer_stop(void)
-{
+/*--------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------*/
+void capi_oslib_scheduler_timer_stop(void) {
 	del_timer(&capi_oslib_scheduler_timer);
 }
 
-static unsigned int Oslib_Schedule_TimerCnt;
-/**
- */
-static void capi_oslib_scheduler_timer_retrigger(void)
-{
-	int extra = 0;
-
-	Oslib_Schedule_TimerCnt += HZ % 100;
-	/*--- unterstuetze unterschiedliche jiffies zur Not eben mit jitter ---*/
-	if (Oslib_Schedule_TimerCnt >= 100) {
-		Oslib_Schedule_TimerCnt -= 100;
-		extra = 1;
+/*--------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------*/
+void capi_oslib_scheduler_timer_start(void) {
+	capi_oslib_scheduler_timer.data = 0;
+	capi_oslib_scheduler_timer.expires = jiffies + (HZ / 100); /*--- 10 ms ---*/
+	if (timer_pending(&capi_oslib_scheduler_timer)) {
+		mod_timer(&capi_oslib_scheduler_timer, capi_oslib_scheduler_timer.expires);
+	} else {
+		add_timer(&capi_oslib_scheduler_timer);
 	}
-	capi_oslib_scheduler_timer.expires += (HZ / 100) + extra; /*--- 10 ms ---*/
-	add_timer(&capi_oslib_scheduler_timer);
 }
 #endif/*--- #if !defined(USE_THREAD) ---*/
 
@@ -149,32 +135,24 @@ static void capi_oslib_scheduler_timer_retrigger(void)
 \*------------------------------------------------------------------------------------------*/
 void capi_oslib_trigger_scheduler(void) {
 #if defined(CAPIOSLIB_CHECK_LATENCY)
-	/*--- capi_check_latency(0, (char *)__func__, 1); ---*/
+		/*--- capi_check_latency(0, (char *)__func__, 1); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 #if defined(USE_TASKLETS)
 /*--- DEB_INFO("%s %p\n", __func__, p_scheduler_tasklet); ---*/
-	if(p_scheduler_tasklet)
-		pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
+		if(p_scheduler_tasklet)
+			pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-	struct workqueue_struct *p_local_scheduler_workqueue;
-
-	atomic_inc(&scheduler_workqueue_trigger_busy);
-	p_local_scheduler_workqueue = p_scheduler_workqueue;
-	rmb();
-	if(p_local_scheduler_workqueue) {
-		/* yield/firq-context asynchron: see special handling before destroy_workqueue() */
-		pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
-	}
-	atomic_dec(&scheduler_workqueue_trigger_busy);
+		if(p_scheduler_workqueue)
+			pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
-	{
-	struct _capi_scheduler *pcapi_sched = &capi_sched;
-	pcapi_sched->trigger++;
-	/*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
-	pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
-	}
+		{
+		struct _capi_scheduler *pcapi_sched = &capi_sched;
+		pcapi_sched->trigger++;
+		/*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
+		pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
+		}
 #endif/*--- #if defined(USE_THREAD) ---*/
 }
 
@@ -195,7 +173,8 @@ EXPORT_SYMBOL(os_trigger_scheduler);
 /*--------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------*/
 static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((unused))) {
-	capi_oslib_scheduler_timer_retrigger();
+	capi_oslib_scheduler_timer_stop();
+	capi_oslib_scheduler_timer_start();
 	capi_oslib_trigger_scheduler();
 }
 
@@ -204,10 +183,10 @@ static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((u
 void capi_oslib_scheduler_timer_init(void) {
 	DEB_INFO("%s\n", __func__);
 	init_timer(&capi_oslib_scheduler_timer);
-	capi_oslib_scheduler_timer.expires = jiffies + HZ / 100;
+	capi_oslib_scheduler_timer.expires = 0;
 	capi_oslib_scheduler_timer.data = 0;
 	capi_oslib_scheduler_timer.function = capi_oslib_scheduler_timer_handler;
-	add_timer(&capi_oslib_scheduler_timer);
+	capi_oslib_scheduler_timer_start();
 }
 #endif/*--- #if !defined(USE_THREAD) ---*/
 
@@ -219,7 +198,7 @@ void capi_oslib_delic_tasklet_init(void (*tasklet_func) (unsigned long ), unsign
 			tasklet_init(&delic_tasklet, tasklet_func, 0);
 			p_delic_tasklet = &delic_tasklet;
 			return;
-		}
+		} 
 		if(p_delic_tasklet) {
 			p_delic_tasklet = NULL;
 			tasklet_kill(&delic_tasklet);
@@ -236,13 +215,17 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 			p_scheduler_tasklet = &scheduler_tasklet;
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wpragmas"
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-			INIT_WORK(&scheduler_work, (work_func_t)scheduler_tasklet_func);
-			wmb();
-#pragma GCC pop_options
-			p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+			if(p_scheduler_workqueue == NULL) {
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
+				p_scheduler_workqueue = create_singlethread_workqueue("capioslib_sched");
+				INIT_WORK(&scheduler_work, (void (*)(void *))scheduler_tasklet_func, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
+				p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39) ---*/
+				p_scheduler_workqueue = create_rt_workqueue("capi_schedw");
+#endif
+				INIT_WORK(&scheduler_work, (void (*)(struct work_struct *))scheduler_tasklet_func);
+			}
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
 			{
@@ -263,31 +246,19 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 		}
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-		do {
-			struct workqueue_struct *p_local_scheduler_workqueue;
-
-			p_local_scheduler_workqueue = xchg(&p_scheduler_workqueue, NULL);
-			if (p_local_scheduler_workqueue) {
-				/* be sure that we not inside [pcmlink_ul_]queue_work_on()-area: */
-				while(atomic_read(&scheduler_workqueue_trigger_busy))
-					schedule();
-				/* be sure that queue_work_on() not in yield/linux-ipi-queue pending,
-				 * because pcmlink_ul_queue_work_on() works asynchron:
-				 */
-				if (pcmlink_ul_to_linux_sync_ipi(HZ) == 0)
-					pr_err("%s: no ipi-sync possible - strange\n", __func__);
-				destroy_workqueue(p_local_scheduler_workqueue);
-			}
-		} while(0);
+		if(p_scheduler_workqueue) {
+			destroy_workqueue(p_scheduler_workqueue);
+			p_scheduler_workqueue = NULL;
+		}
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
-			{
-			struct _capi_scheduler *pcapi_sched = &capi_sched;
-			if(pcapi_sched->thread_pid) {
-				send_sig(SIGTERM, pcapi_sched->thread_pid, 1);
-				pcapi_sched->thread_pid = NULL;
-				wait_for_completion(&pcapi_sched->on_exit);
-			}
+		{
+		struct _capi_scheduler *pcapi_sched = &capi_sched;
+		if(pcapi_sched->thread_pid) {
+			send_sig(SIGTERM, pcapi_sched->thread_pid, 1);
+			pcapi_sched->thread_pid = NULL;
+			wait_for_completion(&pcapi_sched->on_exit);
+		}
 		}
 #endif/*--- #if defined(USE_THREAD) ---*/
 	}
@@ -301,7 +272,7 @@ static inline void capi_oslib_disable_scheduler (void) {
 	if(p_scheduler_tasklet)
 		tasklet_disable(p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
-}
+} 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -318,7 +289,7 @@ static int capi_oslib_thread (void *data) {
 	pcapi_sched->thread_pid = current;
 	daemonize("capioslib_sched");
 	set_user_nice(current, -20);
-	allow_signal(SIGTERM);
+	allow_signal(SIGTERM); 
 	pcapi_sched->scheduler((unsigned long)data);
 	return 0;
 }
@@ -333,7 +304,7 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 	for(;;) {
 		int timeout = wait_event_interruptible_timeout(pcapi_sched->wait_queue, pcapi_sched->trigger, HZ / 100);
 		if(timeout == -ERESTARTSYS) {
-			/* interrupted by signal -> exit */
+			/* interrupted by signal -> exit */ 
 			break;
 		}
 		pcapi_sched->trigger = 0;
@@ -354,7 +325,7 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 	}
 	generic_stat(&sched_latency, CLK_TO_USEC(act_cycles - schedstart_cycle));
 #endif/*--- #if defined(OSLIB_STAT) ---*/
-
+	
 	CA_TIMER_POLL();
 	(void)(*capi_oslib_stack->cm_schedule)();
 
@@ -375,12 +346,16 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 	}
 #endif/*--- #if defined(OSLIB_STAT) ---*/
 #endif/*--- #else ---*//*--- #if defined(USE_THREAD) ---*/
-}
+} 
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
+static irqreturn_t capi_oslib_irq_handler (int irq, void * args, struct pt_regs * regs) {
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void * args) {
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 
 	if (args != NULL) {
 		if ((*capi_oslib_stack->cm_handle_events) ()) {
@@ -389,14 +364,8 @@ static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void
 				tasklet_hi_schedule (p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-			struct workqueue_struct *p_local_scheduler_workqueue;
-
-			atomic_inc(&scheduler_workqueue_trigger_busy);
-			p_local_scheduler_workqueue = p_scheduler_workqueue;
-			rmb();
-			if(p_local_scheduler_workqueue)
-				queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
-			atomic_dec(&scheduler_workqueue_trigger_busy);
+			if(p_scheduler_workqueue)
+				queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
 			capi_oslib_trigger_scheduler();
@@ -438,7 +407,15 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
 			result = request_irq (
 					card->irq_num,
 					&capi_oslib_irq_handler,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
+					SA_INTERRUPT,
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
+					IRQF_DISABLED,
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0) --*/
 					0,
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0) --*/
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 					"capi_oslib",
 					card
 					);
@@ -455,7 +432,7 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
 	capi_oslib_scheduler_timer_init();
 #endif/*--- #if !defined(USE_THREAD) ---*/
 	return 0;
-}
+} 
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
@@ -588,7 +565,7 @@ void LeaveCritical(unsigned long flags) {
 	int cpu;
 	preempt_disable();
 	int cpu = smp_processor_id();
-	BUG_ON(per_cpu_recursion_level[cpu] <= 0);
+	BUG_ON(per_cpu_recursion_level[cpu] <= 0); 
 	per_cpu_recursion_level[cpu]--;
 	if(per_cpu_recursion_level[cpu] == 0) {
 		spin_unlock(&critical_section);

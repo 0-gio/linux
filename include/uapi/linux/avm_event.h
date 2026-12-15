@@ -1,5 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/event/event.h>
-#else
-#include <avm/event/event.h>
-#endif
+../../../drivers/char/avm_new/avm_event.h

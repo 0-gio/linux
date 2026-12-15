@@ -30,8 +30,10 @@ struct _capi_oslib_open_data {
 	wait_queue_head_t wait_queue;
 	struct fown_struct *pf_owner;
 	struct fasync_struct *fasync;
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	unsigned char put_message_buffer[MAX_CAPI_MESSAGE_SIZE];
 	unsigned char get_message_buffer[MAX_CAPI_MESSAGE_SIZE + (sizeof(struct __attribute__ ((packed)) _capi_message)) + 8];
+#endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 	struct _adr_map *data_buffer;
 	struct _adr_b3_ind_data *b3_data; /* max window size * max nccis */
 
@@ -53,7 +55,9 @@ struct _capi_oslib_open_data {
 struct _capi_oslib {
 	dev_t         device;
 	struct cdev  *cdev;
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 	struct class *osclass;
+#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 	unsigned int  activated;
 };
 

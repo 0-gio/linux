@@ -1,8 +1,6 @@
 #ifndef _ASM_GENERIC_PGTABLE_H
 #define _ASM_GENERIC_PGTABLE_H
 
-#include <linux/pfn.h>
-
 #ifndef __ASSEMBLY__
 #ifdef CONFIG_MMU
 
@@ -32,24 +30,16 @@ extern int ptep_set_access_flags(struct vm_area_struct *vma,
 #endif
 
 #ifndef __HAVE_ARCH_PMDP_SET_ACCESS_FLAGS
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
 extern int pmdp_set_access_flags(struct vm_area_struct *vma,
 				 unsigned long address, pmd_t *pmdp,
 				 pmd_t entry, int dirty);
-#else
-static inline int pmdp_set_access_flags(struct vm_area_struct *vma,
-					unsigned long address, pmd_t *pmdp,
-					pmd_t entry, int dirty)
-{
-	BUILD_BUG();
-	return 0;
-}
-#endif /* CONFIG_TRANSPARENT_HUGEPAGE */
 #endif
 
 #ifndef __HAVE_ARCH_PTEP_TEST_AND_CLEAR_YOUNG
-static inline int ptep_test_and_clear_young(struct vm_area_struct *vma,
-					    unsigned long address,
+static inline int ptep_test_and_clear_young(struct vm_area_struct *vma
+					    __maybe_unused,
+					    unsigned long address
+					    __maybe_unused,
 					    pte_t *ptep)
 {
 	pte_t pte = *ptep;
@@ -76,12 +66,14 @@ static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma,
 		set_pmd_at(vma->vm_mm, address, pmdp, pmd_mkold(pmd));
 	return r;
 }
-#else
-static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma,
-					    unsigned long address,
-					    pmd_t *pmdp)
+#else /* CONFIG_TRANSPARENT_HUGEPAGE */
+static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma
+					    __maybe_unused,
+					    unsigned long address
+					    __maybe_unused,
+					    pmd_t *pmdp __maybe_unused)
 {
-	BUILD_BUG();
+	BUG();
 	return 0;
 }
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */
@@ -93,26 +85,13 @@ int ptep_clear_flush_young(struct vm_area_struct *vma,
 #endif
 
 #ifndef __HAVE_ARCH_PMDP_CLEAR_YOUNG_FLUSH
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-extern int pmdp_clear_flush_young(struct vm_area_struct *vma,
-				  unsigned long address, pmd_t *pmdp);
-#else
-/*
- * Despite relevant to THP only, this API is called from generic rmap code
- * under PageTransHuge(), hence needs a dummy implementation for !THP
- */
-static inline int pmdp_clear_flush_young(struct vm_area_struct *vma,
-					 unsigned long address, pmd_t *pmdp)
-{
-	BUILD_BUG();
-	return 0;
-}
-#endif /* CONFIG_TRANSPARENT_HUGEPAGE */
+int pmdp_clear_flush_young(struct vm_area_struct *vma,
+			   unsigned long address, pmd_t *pmdp);
 #endif
 
 #ifndef __HAVE_ARCH_PTEP_GET_AND_CLEAR
-static inline pte_t ptep_get_and_clear(struct mm_struct *mm,
-				       unsigned long address,
+static inline pte_t ptep_get_and_clear(struct mm_struct *mm __maybe_unused,
+				       unsigned long address __maybe_unused,
 				       pte_t *ptep)
 {
 	pte_t pte = *ptep;
@@ -121,11 +100,11 @@ static inline pte_t ptep_get_and_clear(struct mm_struct *mm,
 }
 #endif
 
-#ifndef __HAVE_ARCH_PMDP_HUGE_GET_AND_CLEAR
+#ifndef __HAVE_ARCH_PMDP_GET_AND_CLEAR
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
-static inline pmd_t pmdp_huge_get_and_clear(struct mm_struct *mm,
-					    unsigned long address,
-					    pmd_t *pmdp)
+static inline pmd_t pmdp_get_and_clear(struct mm_struct *mm,
+				       unsigned long address,
+				       pmd_t *pmdp)
 {
 	pmd_t pmd = *pmdp;
 	pmd_clear(pmdp);
@@ -134,13 +113,13 @@ static inline pmd_t pmdp_huge_get_and_clear(struct mm_struct *mm,
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */
 #endif
 
-#ifndef __HAVE_ARCH_PMDP_HUGE_GET_AND_CLEAR_FULL
+#ifndef __HAVE_ARCH_PMDP_GET_AND_CLEAR_FULL
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
-static inline pmd_t pmdp_huge_get_and_clear_full(struct mm_struct *mm,
+static inline pmd_t pmdp_get_and_clear_full(struct mm_struct *mm,
 					    unsigned long address, pmd_t *pmdp,
 					    int full)
 {
-	return pmdp_huge_get_and_clear(mm, address, pmdp);
+	return pmdp_get_and_clear(mm, address, pmdp);
 }
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */
 #endif
@@ -148,7 +127,7 @@ static inline pmd_t pmdp_huge_get_and_clear_full(struct mm_struct *mm,
 #ifndef __HAVE_ARCH_PTEP_GET_AND_CLEAR_FULL
 static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
 					    unsigned long address, pte_t *ptep,
-					    int full)
+					    int full __maybe_unused)
 {
 	pte_t pte;
 	pte = ptep_get_and_clear(mm, address, ptep);
@@ -162,10 +141,10 @@ static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
  * not present, or in the process of an address space destruction.
  */
 #ifndef __HAVE_ARCH_PTE_CLEAR_NOT_PRESENT_FULL
-static inline void pte_clear_not_present_full(struct mm_struct *mm,
-					      unsigned long address,
+static inline void pte_clear_not_present_full(struct mm_struct *mm __maybe_unused,
+					      unsigned long address __maybe_unused,
 					      pte_t *ptep,
-					      int full)
+					      int full __maybe_unused)
 {
 	pte_clear(mm, address, ptep);
 }
@@ -177,15 +156,17 @@ extern pte_t ptep_clear_flush(struct vm_area_struct *vma,
 			      pte_t *ptep);
 #endif
 
-#ifndef __HAVE_ARCH_PMDP_HUGE_CLEAR_FLUSH
-extern pmd_t pmdp_huge_clear_flush(struct vm_area_struct *vma,
+#ifndef __HAVE_ARCH_PMDP_CLEAR_FLUSH
+extern pmd_t pmdp_clear_flush(struct vm_area_struct *vma,
 			      unsigned long address,
 			      pmd_t *pmdp);
 #endif
 
 #ifndef __HAVE_ARCH_PTEP_SET_WRPROTECT
 struct mm_struct;
-static inline void ptep_set_wrprotect(struct mm_struct *mm, unsigned long address, pte_t *ptep)
+static inline void ptep_set_wrprotect(struct mm_struct *mm __maybe_unused,
+				      unsigned long address __maybe_unused,
+				      pte_t *ptep)
 {
 	pte_t old_pte = *ptep;
 	set_pte_at(mm, address, ptep, pte_wrprotect(old_pte));
@@ -200,29 +181,19 @@ static inline void pmdp_set_wrprotect(struct mm_struct *mm,
 	pmd_t old_pmd = *pmdp;
 	set_pmd_at(mm, address, pmdp, pmd_wrprotect(old_pmd));
 }
-#else
-static inline void pmdp_set_wrprotect(struct mm_struct *mm,
-				      unsigned long address, pmd_t *pmdp)
+#else /* CONFIG_TRANSPARENT_HUGEPAGE */
+static inline void pmdp_set_wrprotect(struct mm_struct *mm __maybe_unused,
+				      unsigned long address __maybe_unused,
+				      pmd_t *pmdp __maybe_unused)
 {
-	BUILD_BUG();
+	BUG();
 }
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */
 #endif
 
-#ifndef pmdp_collapse_flush
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-extern pmd_t pmdp_collapse_flush(struct vm_area_struct *vma,
+#ifndef __HAVE_ARCH_PMDP_SPLITTING_FLUSH
+extern void pmdp_splitting_flush(struct vm_area_struct *vma,
 				 unsigned long address, pmd_t *pmdp);
-#else
-static inline pmd_t pmdp_collapse_flush(struct vm_area_struct *vma,
-					unsigned long address,
-					pmd_t *pmdp)
-{
-	BUILD_BUG();
-	return *pmdp;
-}
-#define pmdp_collapse_flush pmdp_collapse_flush
-#endif /* CONFIG_TRANSPARENT_HUGEPAGE */
 #endif
 
 #ifndef __HAVE_ARCH_PGTABLE_DEPOSIT
@@ -234,32 +205,9 @@ extern void pgtable_trans_huge_deposit(struct mm_struct *mm, pmd_t *pmdp,
 extern pgtable_t pgtable_trans_huge_withdraw(struct mm_struct *mm, pmd_t *pmdp);
 #endif
 
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-/*
- * This is an implementation of pmdp_establish() that is only suitable for an
- * architecture that doesn't have hardware dirty/accessed bits. In this case we
- * can't race with CPU which sets these bits and non-atomic aproach is fine.
- */
-static inline pmd_t generic_pmdp_establish(struct vm_area_struct *vma,
-		unsigned long address, pmd_t *pmdp, pmd_t pmd)
-{
-	pmd_t old_pmd = *pmdp;
-	set_pmd_at(vma->vm_mm, address, pmdp, pmd);
-	return old_pmd;
-}
-#endif
-
 #ifndef __HAVE_ARCH_PMDP_INVALIDATE
 extern void pmdp_invalidate(struct vm_area_struct *vma, unsigned long address,
 			    pmd_t *pmdp);
-#endif
-
-#ifndef __HAVE_ARCH_PMDP_HUGE_SPLIT_PREPARE
-static inline void pmdp_huge_split_prepare(struct vm_area_struct *vma,
-					   unsigned long address, pmd_t *pmdp)
-{
-
-}
 #endif
 
 #ifndef __HAVE_ARCH_PTE_SAME
@@ -276,7 +224,7 @@ static inline int pte_same(pte_t pte_a, pte_t pte_b)
  * host to transparently reclaim unused pages. This function returns
  * whether the pte's page is unused.
  */
-static inline int pte_unused(pte_t pte)
+static inline int pte_unused(pte_t pte __maybe_unused)
 {
 	return 0;
 }
@@ -289,9 +237,10 @@ static inline int pmd_same(pmd_t pmd_a, pmd_t pmd_b)
 	return pmd_val(pmd_a) == pmd_val(pmd_b);
 }
 #else /* CONFIG_TRANSPARENT_HUGEPAGE */
-static inline int pmd_same(pmd_t pmd_a, pmd_t pmd_b)
+static inline int pmd_same(pmd_t pmd_a __maybe_unused,
+			   pmd_t pmd_b __maybe_unused)
 {
-	BUILD_BUG();
+	BUG();
 	return 0;
 }
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */
@@ -319,10 +268,6 @@ static inline int pmd_same(pmd_t pmd_a, pmd_t pmd_b)
 
 #ifndef pgprot_writecombine
 #define pgprot_writecombine pgprot_noncached
-#endif
-
-#ifndef pgprot_writethrough
-#define pgprot_writethrough pgprot_noncached
 #endif
 
 #ifndef pgprot_device
@@ -422,8 +367,9 @@ static inline pte_t __ptep_modify_prot_start(struct mm_struct *mm,
 	return ptep_get_and_clear(mm, addr, ptep);
 }
 
-static inline void __ptep_modify_prot_commit(struct mm_struct *mm,
-					     unsigned long addr,
+static inline void __ptep_modify_prot_commit(struct mm_struct *mm
+					     __maybe_unused,
+					     unsigned long addr __maybe_unused,
 					     pte_t *ptep, pte_t pte)
 {
 	/*
@@ -505,47 +451,37 @@ static inline void ptep_modify_prot_commit(struct mm_struct *mm,
 #endif
 
 #ifndef CONFIG_HAVE_ARCH_SOFT_DIRTY
-static inline int pte_soft_dirty(pte_t pte)
+static inline int pte_soft_dirty(pte_t pte __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pmd_soft_dirty(pmd_t pmd)
+static inline int pmd_soft_dirty(pmd_t pmd __maybe_unused)
 {
 	return 0;
 }
 
-static inline pte_t pte_mksoft_dirty(pte_t pte)
+static inline pte_t pte_mksoft_dirty(pte_t pte __maybe_unused)
 {
 	return pte;
 }
 
-static inline pmd_t pmd_mksoft_dirty(pmd_t pmd)
+static inline pmd_t pmd_mksoft_dirty(pmd_t pmd __maybe_unused)
 {
 	return pmd;
 }
 
-static inline pte_t pte_clear_soft_dirty(pte_t pte)
+static inline pte_t pte_swp_mksoft_dirty(pte_t pte __maybe_unused)
 {
 	return pte;
 }
 
-static inline pmd_t pmd_clear_soft_dirty(pmd_t pmd)
-{
-	return pmd;
-}
-
-static inline pte_t pte_swp_mksoft_dirty(pte_t pte)
-{
-	return pte;
-}
-
-static inline int pte_swp_soft_dirty(pte_t pte)
+static inline int pte_swp_soft_dirty(pte_t pte __maybe_unused)
 {
 	return 0;
 }
 
-static inline pte_t pte_swp_clear_soft_dirty(pte_t pte)
+static inline pte_t pte_swp_clear_soft_dirty(pte_t pte __maybe_unused)
 {
 	return pte;
 }
@@ -562,9 +498,9 @@ static inline pte_t pte_swp_clear_soft_dirty(pte_t pte)
  * track_pfn_remap is called when a _new_ pfn mapping is being established
  * by remap_pfn_range() for physical range indicated by pfn and size.
  */
-static inline int track_pfn_remap(struct vm_area_struct *vma, pgprot_t *prot,
-				  unsigned long pfn, unsigned long addr,
-				  unsigned long size)
+static inline int track_pfn_remap(struct vm_area_struct *vma __maybe_unused, pgprot_t *prot __maybe_unused,
+				  unsigned long pfn __maybe_unused, unsigned long addr __maybe_unused,
+				  unsigned long size __maybe_unused)
 {
 	return 0;
 }
@@ -573,8 +509,8 @@ static inline int track_pfn_remap(struct vm_area_struct *vma, pgprot_t *prot,
  * track_pfn_insert is called when a _new_ single pfn is established
  * by vm_insert_pfn().
  */
-static inline int track_pfn_insert(struct vm_area_struct *vma, pgprot_t *prot,
-				   pfn_t pfn)
+static inline int track_pfn_insert(struct vm_area_struct *vma __maybe_unused, pgprot_t *prot __maybe_unused,
+				   unsigned long pfn __maybe_unused)
 {
 	return 0;
 }
@@ -583,25 +519,18 @@ static inline int track_pfn_insert(struct vm_area_struct *vma, pgprot_t *prot,
  * track_pfn_copy is called when vma that is covering the pfnmap gets
  * copied through copy_page_range().
  */
-static inline int track_pfn_copy(struct vm_area_struct *vma)
+static inline int track_pfn_copy(struct vm_area_struct *vma __maybe_unused)
 {
 	return 0;
 }
 
 /*
- * untrack_pfn is called while unmapping a pfnmap for a region.
+ * untrack_pfn_vma is called while unmapping a pfnmap for a region.
  * untrack can be called for a specific region indicated by pfn and size or
  * can be for the entire vma (in which case pfn, size are zero).
  */
-static inline void untrack_pfn(struct vm_area_struct *vma,
-			       unsigned long pfn, unsigned long size)
-{
-}
-
-/*
- * untrack_pfn_moved is called while mremapping a pfnmap for a new region.
- */
-static inline void untrack_pfn_moved(struct vm_area_struct *vma)
+static inline void untrack_pfn(struct vm_area_struct *vma __maybe_unused,
+			       unsigned long pfn __maybe_unused, unsigned long size __maybe_unused)
 {
 }
 #else
@@ -609,11 +538,10 @@ extern int track_pfn_remap(struct vm_area_struct *vma, pgprot_t *prot,
 			   unsigned long pfn, unsigned long addr,
 			   unsigned long size);
 extern int track_pfn_insert(struct vm_area_struct *vma, pgprot_t *prot,
-			    pfn_t pfn);
+			    unsigned long pfn);
 extern int track_pfn_copy(struct vm_area_struct *vma);
 extern void untrack_pfn(struct vm_area_struct *vma, unsigned long pfn,
 			unsigned long size);
-extern void untrack_pfn_moved(struct vm_area_struct *vma);
 #endif
 
 #ifdef __HAVE_COLOR_ZERO_PAGE
@@ -633,7 +561,7 @@ static inline int is_zero_pfn(unsigned long pfn)
 	return pfn == zero_pfn;
 }
 
-static inline unsigned long my_zero_pfn(unsigned long addr)
+static inline unsigned long my_zero_pfn(unsigned long addr __maybe_unused)
 {
 	extern unsigned long zero_pfn;
 	return zero_pfn;
@@ -643,12 +571,16 @@ static inline unsigned long my_zero_pfn(unsigned long addr)
 #ifdef CONFIG_MMU
 
 #ifndef CONFIG_TRANSPARENT_HUGEPAGE
-static inline int pmd_trans_huge(pmd_t pmd)
+static inline int pmd_trans_huge(pmd_t pmd __maybe_unused)
+{
+	return 0;
+}
+static inline int pmd_trans_splitting(pmd_t pmd __maybe_unused)
 {
 	return 0;
 }
 #ifndef __HAVE_ARCH_PMD_WRITE
-static inline int pmd_write(pmd_t pmd)
+static inline int pmd_write(pmd_t pmd __maybe_unused)
 {
 	BUG();
 	return 0;
@@ -743,7 +675,7 @@ static inline int pmd_none_or_trans_huge_or_clear_bad(pmd_t *pmd)
  * become null, but then a page fault can map in a THP and not a
  * regular page).
  */
-static inline int pmd_trans_unstable(pmd_t *pmd)
+static inline int pmd_trans_unstable(pmd_t *pmd __maybe_unused)
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	return pmd_none_or_trans_huge_or_clear_bad(pmd);
@@ -761,12 +693,12 @@ static inline int pmd_trans_unstable(pmd_t *pmd)
  * is the responsibility of the caller to distinguish between PROT_NONE
  * protections and NUMA hinting fault protections.
  */
-static inline int pte_protnone(pte_t pte)
+static inline int pte_protnone(pte_t pte __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pmd_protnone(pmd_t pmd)
+static inline int pmd_protnone(pmd_t pmd __maybe_unused)
 {
 	return 0;
 }
@@ -779,80 +711,29 @@ int pud_set_huge(pud_t *pud, phys_addr_t addr, pgprot_t prot);
 int pmd_set_huge(pmd_t *pmd, phys_addr_t addr, pgprot_t prot);
 int pud_clear_huge(pud_t *pud);
 int pmd_clear_huge(pmd_t *pmd);
-int pud_free_pmd_page(pud_t *pud, unsigned long addr);
-int pmd_free_pte_page(pmd_t *pmd, unsigned long addr);
 #else	/* !CONFIG_HAVE_ARCH_HUGE_VMAP */
-static inline int pud_set_huge(pud_t *pud, phys_addr_t addr, pgprot_t prot)
+static inline int pud_set_huge(pud_t *pud __maybe_unused, phys_addr_t addr __maybe_unused, pgprot_t prot __maybe_unused)
 {
 	return 0;
 }
-static inline int pmd_set_huge(pmd_t *pmd, phys_addr_t addr, pgprot_t prot)
+static inline int pmd_set_huge(pmd_t *pmd __maybe_unused, phys_addr_t addr __maybe_unused, pgprot_t prot __maybe_unused)
 {
 	return 0;
 }
-static inline int pud_clear_huge(pud_t *pud)
+static inline int pud_clear_huge(pud_t *pud __maybe_unused)
 {
 	return 0;
 }
-static inline int pmd_clear_huge(pmd_t *pmd)
-{
-	return 0;
-}
-static inline int pud_free_pmd_page(pud_t *pud, unsigned long addr)
-{
-	return 0;
-}
-static inline int pmd_free_pte_page(pmd_t *pmd, unsigned long addr)
+static inline int pmd_clear_huge(pmd_t *pmd __maybe_unused)
 {
 	return 0;
 }
 #endif	/* CONFIG_HAVE_ARCH_HUGE_VMAP */
 
-#ifndef __HAVE_ARCH_FLUSH_PMD_TLB_RANGE
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-/*
- * ARCHes with special requirements for evicting THP backing TLB entries can
- * implement this. Otherwise also, it can help optimize normal TLB flush in
- * THP regime. stock flush_tlb_range() typically has optimization to nuke the
- * entire TLB TLB if flush span is greater than a threshold, which will
- * likely be true for a single huge page. Thus a single thp flush will
- * invalidate the entire TLB which is not desitable.
- * e.g. see arch/arc: flush_pmd_tlb_range
- */
-#define flush_pmd_tlb_range(vma, addr, end)	flush_tlb_range(vma, addr, end)
-#else
-#define flush_pmd_tlb_range(vma, addr, end)	BUILD_BUG()
-#endif
-#endif
-
-struct file;
-int phys_mem_access_prot_allowed(struct file *file, unsigned long pfn,
-			unsigned long size, pgprot_t *vma_prot);
-
-#ifndef __HAVE_ARCH_PFN_MODIFY_ALLOWED
-static inline bool pfn_modify_allowed(unsigned long pfn, pgprot_t prot)
-{
-	return true;
-}
-
-static inline bool arch_has_pfn_modify_check(void)
-{
-	return false;
-}
-#endif /* !_HAVE_ARCH_PFN_MODIFY_ALLOWED */
-
 #endif /* !__ASSEMBLY__ */
 
 #ifndef io_remap_pfn_range
 #define io_remap_pfn_range remap_pfn_range
-#endif
-
-#ifndef has_transparent_hugepage
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-#define has_transparent_hugepage() 1
-#else
-#define has_transparent_hugepage() 0
-#endif
 #endif
 
 #endif /* _ASM_GENERIC_PGTABLE_H */

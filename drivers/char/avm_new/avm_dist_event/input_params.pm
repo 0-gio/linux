@@ -30,7 +30,7 @@ our $prefix = "avm_event_";
 # 0x10003: 'avm_event_telefony': Erweiterung des Telefonie-Events
 # 0x10004: 'avm_wlan_event': Anpassung des WLAN-Events (wird ab dieser Version von der WLAN-Lib genutzt)
 # 0x10008: 'wlan_event_id': neue event ID 'WLAN_EVENT_SCAN'
-# 0x10009:  neue PushButton Events für pairing_off
+# 0x10009:  neue PushButton Events für pairing_off 
 # 0x1000A: Erweiterung um nexus_pairing_box
 # 0x1000B: Ergänzung von enum Wert INPUT_RADAR_END für avm_wlan_event
 # 0x1000C: Events für Connect Methoden (JZ-36989 JZ-37275)
@@ -38,18 +38,13 @@ our $prefix = "avm_event_";
 # 0x1000E: Events für Lan pairing (JZ-41685)
 # 0x1000F: Eventerweiterung fuer RADAR (JZ-34873)
 # 0x10010: add: avm_event_id_telephony_call_finished
-# 0x10012: add: struct avm_event_wlan_credentials
+# 0x10012: add: struct avm_event_wlan_credentials 
 # 0x10013: Eventerweiterung fuer DFS/PreCAC wait period (JZ-45011)
 # 0x10014: neues Event avm_event_wlan_power (JZ-46387)
 # 0x10015: neues Event wlan_event_data_client_state_idle
 # 0x10016: neues Event wlan_event_data_radio_recovery (JZ-50403)
-# 0x10017: add: avm_event_ethernet_speed_{2_5G,5G,10G} (JZ-62972)
-# 0x10018: Erweiterung avm_event_wlan_client_status_u3  (JZ-63020)
-# 0x10019: Erweiterung _avm_event_pm_info_stat,_powermanagment_device - powerline (JZ-66994)
-# 0x1001A: Erweiterung avm_event_id_fiber_set_arch, avm_event_id_fiber_get_arch (JZ-67871)
-# 0x1001B: Erweiterung enum wlan_info_special: STATUS_WPS_STOP (JZ-75951)
 ##########################################################################################
-our $version = 0x0001001B;
+our $version = 0x00010016;
 
 ##########################################################################################
 # includes
@@ -70,7 +65,8 @@ our $version = 0x0001001B;
 ##########################################################################################
 # defines
 ##########################################################################################
-@defs = (
+@defs = ( 
+    { "name" => "__unused__", "value" => "__attribute__ ((unused))", "internal" => "yes" },
     { "name" => "MAX_EVENT_CLIENT_NAME_LEN", "value" => "32" },
     { "name" => "MAX_EVENT_SOURCE_NAME_LEN", "value" => "32" },
     { "name" => "MAX_EVENT_NODE_NAME_LEN", "value" => "32" },
@@ -125,8 +121,8 @@ our $version = 0x0001001B;
 ##########################################################################################
 # static defs
 ##########################################################################################
-@static_defs = (
-    { "internal" =>"yes", "local" => "yes", "kernel" => "yes", "defs" => "static inline const char *get_enum__led_event_name(enum _led_event led) { return \"\"; }" },
+@static_defs = ( 
+    { "internal" =>"yes", "local" => "yes", "kernel" => "yes", "defs" => "static inline const char *get_enum__led_event_name(enum _led_event led __maybe_unused) { return \"\"; }" },
 );
 
 
@@ -283,7 +279,7 @@ $types{"enum _led_event"} = {
 ##########################################################################################
 ##########################################################################################
 sub input_params_init {
-    my $count = 0;
+    my $count = 0; 
     foreach my $i ( sort keys %types) {
         $count++;
     }

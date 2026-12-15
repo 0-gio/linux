@@ -1,16 +1,10 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <avm/capi_oslib/oslib.h>
-#include <avm/capi_oslib/new.h>
+#include <linux/capi_oslib.h>
+#include <linux/new_capi.h>
 #include <linux/string.h>
 #include <linux/wait.h>
 #include <linux/semaphore.h>
-#pragma GCC pop_options
-
 #include "capi_pipe.h"
 #include "appl.h"
 #include "ca.h"
@@ -110,7 +104,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
 		DEB_ERR("CA_NEW_NCCI: MapperId %d not registered\n", MapperId);
 		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
 	}
-
+		
 	appl_lock(A);
 	if(A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -209,14 +203,14 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
 	}
 
 	/*--- wenn es sich um ein release handelt ist A->* anschließend nicht mehr gültig ----*/
-	ApplId     = A->ApplId;
+	ApplId     = A->ApplId;     
 	CapiSource = A->CapiSource;
 
 	if(NCCI == (unsigned int)-1) {
 		HOST_RELEASE(CapiSource, ApplId);
 	} else {
 		int n;
-
+		
 		appl_lock(A);
 		if(A->InUse == _entry_not_used_) {
 			appl_unlock(A);
@@ -295,7 +289,7 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
 		DEB_WARN("CA_NEW_DATA_B3_IND: MapperId %d not registered\n", MapperId);
 		return NULL;
 	}
-
+		
 	appl_lock(A);
 	if(A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -347,7 +341,7 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
 		DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d not registered\n", MapperId);
 		return NULL;
 	}
-
+		
 	appl_lock(A);
 	if(A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -411,7 +405,7 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
 		DEB_ERR("CA_FREE_DATA_B3_IND: MapperId %d not registered\n", MapperId);
 		return;
 	}
-
+		
 	appl_lock(A);
 	if(A->InUse == _entry_not_used_) {
 		up(&A->Sema);
@@ -461,15 +455,15 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
 		return;
 	}
 
-	appl_lock(A);
+	appl_lock(A);    
 	if(A->InUse == _entry_not_used_) {
-		appl_unlock(A);
+		appl_unlock(A);    
 		DEB_ERR("CA_FREE_DATA_B3_REQ: MapperId %d not registered (released)\n", MapperId);
 		return;
 	}
 
 	if(A->ApplContextRelease) {
-		appl_unlock(A);
+		appl_unlock(A);    
 		/*--- DEB_INFO("CA_FREE_DATA_B3_REQ: MapperId %d: ignore CA_FREE_DATA_B3_REQ\n", MapperId); ---*/
 		/*--- DEB_INFO("[b3_req] Data=0x%p\n", Data); ---*/
 		return;
@@ -481,17 +475,17 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
 		if(N->InUse == _entry_not_used_) {
 			/*--- DEB_INFO("[%d] NCCI %u not in use\n", MapperId - 1, n); ---*/
 			continue;
-		}
+		} 
 		for(Count = 0 ; Count < N->TxWindowSize ; Count++) {
 			if(N->TxBuffer[Count].Buffer == Data) {
 				N->TxBuffer[Count].InUse = _entry_not_used_;
-				appl_unlock(A);
+				appl_unlock(A);    
 				/*--- DEB_INFO("CA_FREE_DATA_B3_REQ: MapperId %d Data 0x%x freeed\n", MapperId, (unsigned int)Data); ---*/
 				return;
 			}
 		}
 	}
-	appl_unlock(A);
+	appl_unlock(A);    
 	DEB_WARN("CA_FREE_DATA_B3_REQ: MapperId %d Data 0x%x not found\n", MapperId, (unsigned int)Data);
 
 	return;
@@ -530,7 +524,7 @@ void CA_PUT_MESSAGE(unsigned char *Msg) {
 		DEB_ERR("CA_PUT_MESSAGE: MapperId %d not registered\n", MapperId);
 		return;
 	}
-
+		
 	Msg[2] = (unsigned char)A->ApplId;
 	Msg[3] = (unsigned char)(A->ApplId >> 8);
 	MsgLen = Msg[0] | (Msg[1] << 8);

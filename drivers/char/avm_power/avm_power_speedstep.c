@@ -1,8 +1,3 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -10,15 +5,9 @@
 #include <linux/sched.h>
 #include <linux/file.h>
 #include <linux/fs.h>
-#include <asm/uaccess.h>
-#pragma GCC pop_options
-
-#include <avm/power/power.h>
-#if __has_include(<avm/sammel/helpers.h>)
-#include <avm/sammel/helpers.h>
-#else
+#include <linux/avm_power.h>
 #include <linux/avm_helpers.h>
-#endif
+#include <asm/uaccess.h>
 #include "avm_power.h"
 
 /*--- #define DBG_TRC(args...)   printk(KERN_INFO args) ---*/
@@ -30,7 +19,7 @@ struct _speedstep {
 } speedstep;
 
 #if defined(CONFIG_SOC_GRX500)
-#define GOVERNOR_KICK      "/sys/devices/system/cpu/cpufreq/policy0/kick"
+#define GOVERNOR_KICK      "/sys/devices/system/cpu/cpufreq/kick"
 #define GOVERNOR_PAUSE     "lock"
 #define GOVERNOR_RESTART   "unlock"
 #endif/*--- #if defined(CONFIG_SOC_GRX500) ---*/

@@ -26,6 +26,8 @@
 #include <linux/types.h>
 #include <linux/compiler.h>
 
+struct completion;
+
 #define CTL_MAXNAME 10		/* how many path components do we allow in a
 				   call to sysctl?   In other words, what is
 				   the largest acceptable value for the nlen
@@ -152,6 +154,9 @@ enum
 	KERN_NMI_WATCHDOG=75, /* int: enable/disable nmi watchdog */
 	KERN_PANIC_ON_NMI=76, /* int: whether we will panic on an unrecovered */
 	KERN_PANIC_ON_WARN=77, /* int: call panic() in WARN() functions */
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+	KERN_PRINTK_WITH_INTERRUPTS_ENABLED=78, /* int: print with interrupts enabled */
+#endif
 };
 
 
@@ -768,13 +773,6 @@ enum {
 	NET_SCTP_SACK_TIMEOUT		 = 16,
 	NET_SCTP_RCVBUF_POLICY		 = 17,
 };
-
-#ifdef CONFIG_MCAST_SNOOPING
-enum {
-	NET_BRIDGE_IGMP_SNOOPING = 1,
-	NET_BRIDGE_MLD_SNOOPING = 2,
-};
-#endif
 
 /* /proc/sys/net/bridge */
 enum {

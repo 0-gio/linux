@@ -1,15 +1,8 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
-#pragma GCC pop_options
-
-#include <avm/power/power.h>
+#include <linux/avm_power.h>
 #include "avm_power.h"
 
 struct _power_managment_ressource_info pm_ressourceinfo; /*--- wird auch im Remote-Sourcefall benoetigt ---*/
@@ -130,6 +123,12 @@ int __init avm_power_init(void)
 	if (avm_power_file_init()) {
 		return -ERESTARTSYS;
 	}
+#if defined(CONFIG_FUSIV_VX180)
+	{
+		extern void Wyatt_Earp_Init_GPIO(void);
+		Wyatt_Earp_Init_GPIO();
+	}
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 #if defined(CONFIG_AVM_EVENT_20)
 	avm_event_node_established(powermanagment_remote_event_node_established, NULL, 0, 0);
 #else/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/

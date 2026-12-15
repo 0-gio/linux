@@ -1,18 +1,12 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 #include <linux/interrupt.h>
 #include <linux/env.h>
-#pragma GCC pop_options
-
 #include "debug.h"
 #include "host.h"
 #include "file.h"

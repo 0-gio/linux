@@ -1,10 +1,5 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/string.h>
-#pragma GCC pop_options
-
 #include "debug.h"
 #include "appl.h"
 #include "ca.h"

@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/enh/irq_on.h>
-#endif
+../../drivers/char/avm_new/linux_irq_on.h

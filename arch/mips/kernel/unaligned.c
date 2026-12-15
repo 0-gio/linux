@@ -85,15 +85,10 @@
 #include <asm/branch.h>
 #include <asm/byteorder.h>
 #include <asm/cop2.h>
-#include <asm/debug.h>
 #include <asm/fpu.h>
 #include <asm/fpu_emulator.h>
-#include <asm/avm_enh/avm_enh.h>
 #include <asm/inst.h>
 #include <asm/uaccess.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif
 
 #define STR(x)	__STR(x)
 #define __STR(x)  #x
@@ -889,19 +884,13 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 {
 	union mips_instruction insn;
 	unsigned long value;
-	unsigned int res, preempted;
+	unsigned int res;
 	unsigned long origpc;
 	unsigned long orig31;
 	void __user *fault_addr = NULL;
 #ifdef	CONFIG_EVA
 	mm_segment_t seg;
 #endif
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
-	union fpureg *fpr;
-	enum msa_2b_fmt df;
-	unsigned int wd;
 	origpc = (unsigned long)pc;
 	orig31 = regs->regs[31];
 
@@ -946,119 +935,93 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		 * The remaining opcodes are the ones that are really of
 		 * interest.
 		 */
-	case spec3_op:
-		if (insn.dsp_format.func == lx_op) {
-			switch (insn.dsp_format.op) {
-			case lwx_op:
-				if (!access_ok(VERIFY_READ, addr, 4))
-					goto sigbus;
-				LoadW(addr, value, res);
-				if (res)
-					goto fault;
-				compute_return_epc(regs);
-				regs->regs[insn.dsp_format.rd] = value;
-				break;
-			case lhx_op:
-				if (!access_ok(VERIFY_READ, addr, 2))
-					goto sigbus;
-				LoadHW(addr, value, res);
-				if (res)
-					goto fault;
-				compute_return_epc(regs);
-				regs->regs[insn.dsp_format.rd] = value;
-				break;
-			default:
-				goto sigill;
-			}
-		}
 #ifdef CONFIG_EVA
-		else {
-			/*
-			 * we can land here only from kernel accessing user
-			 * memory, so we need to "switch" the address limit to
-			 * user space, so that address check can work properly.
-			 */
-			seg = get_fs();
-			set_fs(USER_DS);
-			switch (insn.spec3_format.func) {
-			case lhe_op:
-				if (!access_ok(VERIFY_READ, addr, 2)) {
-					set_fs(seg);
-					goto sigbus;
-				}
-				LoadHWE(addr, value, res);
-				if (res) {
-					set_fs(seg);
-					goto fault;
-				}
-				compute_return_epc(regs);
-				regs->regs[insn.spec3_format.rt] = value;
-				break;
-			case lwe_op:
-				if (!access_ok(VERIFY_READ, addr, 4)) {
-					set_fs(seg);
-					goto sigbus;
-				}
-				LoadWE(addr, value, res);
-				if (res) {
-					set_fs(seg);
-					goto fault;
-				}
-				compute_return_epc(regs);
-				regs->regs[insn.spec3_format.rt] = value;
-				break;
-			case lhue_op:
-				if (!access_ok(VERIFY_READ, addr, 2)) {
-					set_fs(seg);
-					goto sigbus;
-				}
-				LoadHWUE(addr, value, res);
-				if (res) {
-					set_fs(seg);
-					goto fault;
-				}
-				compute_return_epc(regs);
-				regs->regs[insn.spec3_format.rt] = value;
-				break;
-			case she_op:
-				if (!access_ok(VERIFY_WRITE, addr, 2)) {
-					set_fs(seg);
-					goto sigbus;
-				}
-				compute_return_epc(regs);
-				value = regs->regs[insn.spec3_format.rt];
-				StoreHWE(addr, value, res);
-				if (res) {
-					set_fs(seg);
-					goto fault;
-				}
-				break;
-			case swe_op:
-				if (!access_ok(VERIFY_WRITE, addr, 4)) {
-					set_fs(seg);
-					goto sigbus;
-				}
-				compute_return_epc(regs);
-				value = regs->regs[insn.spec3_format.rt];
-				StoreWE(addr, value, res);
-				if (res) {
-					set_fs(seg);
-					goto fault;
-				}
-				break;
-			default:
+	case spec3_op:
+		/*
+		 * we can land here only from kernel accessing user memory,
+		 * so we need to "switch" the address limit to user space, so
+		 * address check can work properly.
+		 */
+		seg = get_fs();
+		set_fs(USER_DS);
+		switch (insn.spec3_format.func) {
+		case lhe_op:
+			if (!access_ok(VERIFY_READ, addr, 2)) {
 				set_fs(seg);
-				goto sigill;
+				goto sigbus;
 			}
+			LoadHWE(addr, value, res);
+			if (res) {
+				set_fs(seg);
+				goto fault;
+			}
+			compute_return_epc(regs);
+			regs->regs[insn.spec3_format.rt] = value;
+			break;
+		case lwe_op:
+			if (!access_ok(VERIFY_READ, addr, 4)) {
+				set_fs(seg);
+				goto sigbus;
+			}
+				LoadWE(addr, value, res);
+			if (res) {
+				set_fs(seg);
+				goto fault;
+			}
+			compute_return_epc(regs);
+			regs->regs[insn.spec3_format.rt] = value;
+			break;
+		case lhue_op:
+			if (!access_ok(VERIFY_READ, addr, 2)) {
+				set_fs(seg);
+				goto sigbus;
+			}
+			LoadHWUE(addr, value, res);
+			if (res) {
+				set_fs(seg);
+				goto fault;
+			}
+			compute_return_epc(regs);
+			regs->regs[insn.spec3_format.rt] = value;
+			break;
+		case she_op:
+			if (!access_ok(VERIFY_WRITE, addr, 2)) {
+				set_fs(seg);
+				goto sigbus;
+			}
+			compute_return_epc(regs);
+			value = regs->regs[insn.spec3_format.rt];
+			StoreHWE(addr, value, res);
+			if (res) {
+				set_fs(seg);
+				goto fault;
+			}
+			break;
+		case swe_op:
+			if (!access_ok(VERIFY_WRITE, addr, 4)) {
+				set_fs(seg);
+				goto sigbus;
+			}
+			compute_return_epc(regs);
+			value = regs->regs[insn.spec3_format.rt];
+			StoreWE(addr, value, res);
+			if (res) {
+				set_fs(seg);
+				goto fault;
+			}
+			break;
+		default:
 			set_fs(seg);
+			goto sigill;
 		}
-#endif
+		set_fs(seg);
 		break;
+#endif
 	case lh_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
 
-		if (IS_ENABLED(CONFIG_EVA)) {
+		if (config_enabled(CONFIG_EVA)) {
 			if (segment_eq(get_fs(), get_ds()))
 				LoadHW(addr, value, res);
 			else
@@ -1077,7 +1040,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (!access_ok(VERIFY_READ, addr, 4))
 			goto sigbus;
 
-		if (IS_ENABLED(CONFIG_EVA)) {
+		if (config_enabled(CONFIG_EVA)) {
 			if (segment_eq(get_fs(), get_ds()))
 				LoadW(addr, value, res);
 			else
@@ -1096,7 +1059,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
 
-		if (IS_ENABLED(CONFIG_EVA)) {
+		if (config_enabled(CONFIG_EVA)) {
 			if (segment_eq(get_fs(), get_ds()))
 				LoadHWU(addr, value, res);
 			else
@@ -1164,7 +1127,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		compute_return_epc(regs);
 		value = regs->regs[insn.i_format.rt];
 
-		if (IS_ENABLED(CONFIG_EVA)) {
+		if (config_enabled(CONFIG_EVA)) {
 			if (segment_eq(get_fs(), get_ds()))
 				StoreHW(addr, value, res);
 			else
@@ -1184,7 +1147,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		compute_return_epc(regs);
 		value = regs->regs[insn.i_format.rt];
 
-		if (IS_ENABLED(CONFIG_EVA)) {
+		if (config_enabled(CONFIG_EVA)) {
 			if (segment_eq(get_fs(), get_ds()))
 				StoreW(addr, value, res);
 			else
@@ -1224,7 +1187,6 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case ldc1_op:
 	case swc1_op:
 	case sdc1_op:
-	case cop1x_op:
 		die_if_kernel("Unaligned FP access in kernel code", regs);
 		BUG_ON(!used_math());
 
@@ -1239,84 +1201,6 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res == 0)
 			break;
 		return;
-
-	case msa_op:
-		if (!cpu_has_msa)
-			goto sigill;
-
-		/*
-		 * If we've reached this point then userland should have taken
-		 * the MSA disabled exception & initialised vector context at
-		 * some point in the past.
-		 */
-		BUG_ON(!thread_msa_context_live());
-
-		df = insn.msa_mi10_format.df;
-		wd = insn.msa_mi10_format.wd;
-		fpr = &current->thread.fpu.fpr[wd];
-
-		switch (insn.msa_mi10_format.func) {
-		case msa_ld_op:
-			if (!access_ok(VERIFY_READ, addr, sizeof(*fpr)))
-				goto sigbus;
-
-			do {
-				/*
-				 * If we have live MSA context keep track of
-				 * whether we get preempted in order to avoid
-				 * the register context we load being clobbered
-				 * by the live context as it's saved during
-				 * preemption. If we don't have live context
-				 * then it can't be saved to clobber the value
-				 * we load.
-				 */
-				preempted = test_thread_flag(TIF_USEDMSA);
-
-				res = __copy_from_user_inatomic(fpr, addr,
-								sizeof(*fpr));
-				if (res)
-					goto fault;
-
-				/*
-				 * Update the hardware register if it is in use
-				 * by the task in this quantum, in order to
-				 * avoid having to save & restore the whole
-				 * vector context.
-				 */
-				preempt_disable();
-				if (test_thread_flag(TIF_USEDMSA)) {
-					write_msa_wr(wd, fpr, df);
-					preempted = 0;
-				}
-				preempt_enable();
-			} while (preempted);
-			break;
-
-		case msa_st_op:
-			if (!access_ok(VERIFY_WRITE, addr, sizeof(*fpr)))
-				goto sigbus;
-
-			/*
-			 * Update from the hardware register if it is in use by
-			 * the task in this quantum, in order to avoid having to
-			 * save & restore the whole vector context.
-			 */
-			preempt_disable();
-			if (test_thread_flag(TIF_USEDMSA))
-				read_msa_wr(wd, fpr, df);
-			preempt_enable();
-
-			res = __copy_to_user_inatomic(addr, fpr, sizeof(*fpr));
-			if (res)
-				goto fault;
-			break;
-
-		default:
-			goto sigbus;
-		}
-
-		compute_return_epc(regs);
-		break;
 
 #ifndef CONFIG_CPU_MIPSR6
 	/*
@@ -1365,44 +1249,20 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = SEGV_ACCERR;
-	info.si_signo = SIGSEGV;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_badvaddr;
-	force_sig_info(SIGSEGV, &info, current);
-#else
 	force_sig(SIGSEGV, current);
-#endif
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-	info.si_signo = SIGBUS;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_badvaddr;
-	force_sig_info(SIGBUS, &info, current);
-#else
-    force_sig(SIGBUS, current);
-#endif
+	force_sig(SIGBUS, current);
 
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = ILL_ILLOPC;
-	info.si_signo = SIGILL;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_badvaddr;
-	force_sig_info(SIGILL, &info, current);
-#else
 	force_sig(SIGILL, current);
-#endif
 }
 
 /* Recode table from 16-bit register notation to 32-bit GPR. */
@@ -2282,14 +2142,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	enum ctx_state prev_state;
 	unsigned int __user *pc;
 	mm_segment_t seg;
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
-				 (regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif
 	prev_state = exception_enter();
 	perf_sw_event(PERF_COUNT_SW_ALIGNMENT_FAULTS,
 			1, regs, regs->cp0_badvaddr);
@@ -2298,12 +2151,6 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	 */
 	if (regs->cp0_badvaddr == regs->cp0_epc)
 		goto sigbus;
-	/*
-	 * AVM unaligned position tracking; might request sigbus
-	 */
-	if (track_unaligned_position(regs)) {
-		goto sigbus;
-	}
 
 	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE))
 		goto sigbus;
@@ -2336,11 +2183,6 @@ asmlinkage void do_ade(struct pt_regs *regs)
 				(void __user *)regs->cp0_badvaddr);
 			set_fs(seg);
 
-			exception_exit(prev_state);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-			avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-						 (regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif
 			return;
 		}
 
@@ -2352,13 +2194,8 @@ asmlinkage void do_ade(struct pt_regs *regs)
 				(void __user *)regs->cp0_badvaddr);
 			set_fs(seg);
 
-			exception_exit(prev_state);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-			avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-						 (regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif
 			return;
-		}
+	}
 
 		goto sigbus;
 	}
@@ -2373,37 +2210,20 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
 	set_fs(seg);
 
-	exception_exit(prev_state);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				 (regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif
 	return;
 
 sigbus:
 	die_if_kernel("Kernel unaligned instruction access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-	info.si_signo = SIGBUS;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_badvaddr;
-	force_sig_info(SIGBUS, &info, current);
-#else
 	force_sig(SIGBUS, current);
-#endif
 
 	/*
 	 * XXX On return from the signal handler we should advance the epc
 	 */
 	exception_exit(prev_state);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif
-
 }
 
 #ifdef CONFIG_DEBUG_FS
+extern struct dentry *mips_debugfs_dir;
 static int __init debugfs_unaligned(void)
 {
 	struct dentry *d;
@@ -2420,5 +2240,5 @@ static int __init debugfs_unaligned(void)
 		return -ENOMEM;
 	return 0;
 }
-arch_initcall(debugfs_unaligned);
+__initcall(debugfs_unaligned);
 #endif

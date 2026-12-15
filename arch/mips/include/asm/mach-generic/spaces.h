@@ -12,8 +12,6 @@
 
 #include <linux/const.h>
 
-#include <asm/mipsregs.h>
-
 /*
  * This gives the physical RAM offset.
  */
@@ -22,12 +20,10 @@
 #endif
 
 #ifdef CONFIG_32BIT
-#ifndef CAC_BASE
 #ifdef CONFIG_KVM_GUEST
 #define CAC_BASE		_AC(0x40000000, UL)
 #else
 #define CAC_BASE		_AC(0x80000000, UL)
-#endif
 #endif
 #ifndef IO_BASE
 #define IO_BASE			_AC(0xa0000000, UL)
@@ -48,7 +44,7 @@
  * Memory above this physical address will be considered highmem.
  */
 #ifndef HIGHMEM_START
-#define HIGHMEM_START _AC(0x10000000, UL)
+#define HIGHMEM_START		_AC(0x20000000, UL)
 #endif
 
 #endif /* CONFIG_32BIT */
@@ -56,7 +52,11 @@
 #ifdef CONFIG_64BIT
 
 #ifndef CAC_BASE
-#define CAC_BASE	PHYS_TO_XKPHYS(read_c0_config() & CONF_CM_CMASK, 0)
+#ifdef CONFIG_DMA_NONCOHERENT
+#define CAC_BASE		_AC(0x9800000000000000, UL)
+#else
+#define CAC_BASE		_AC(0xa800000000000000, UL)
+#endif
 #endif
 
 #ifndef IO_BASE
@@ -94,10 +94,14 @@
 #endif
 
 #ifndef FIXADDR_TOP
+#if defined(CONFIG_BCM_KF_FIXADDR_TOP)
+#define FIXADDR_TOP     ((unsigned long)(long)(int)0xff000000)
+#else
 #ifdef CONFIG_KVM_GUEST
 #define FIXADDR_TOP		((unsigned long)(long)(int)0x7ffe0000)
 #else
 #define FIXADDR_TOP		((unsigned long)(long)(int)0xfffe0000)
+#endif
 #endif
 #endif
 

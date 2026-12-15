@@ -1,8 +1,3 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -10,18 +5,12 @@
 #include <linux/sched.h>
 #include <linux/file.h>
 #include <linux/fs.h>
-#include <avm/power/power.h>
+#include <linux/avm_power.h>
 #include <linux/ioport.h>
 #include <asm/uaccess.h>
-#pragma GCC pop_options
-
 #include "avm_power.h"
 #if defined(CONFIG_AVM_PA)
-#if __has_include(<avm/pa/avm_pa.h>)
-#include <avm/pa/avm_pa.h>
-#else
 #include <linux/avm_pa.h>
-#endif
 #endif /*--- defined(CONFIG_AVM_PA) ---*/
 
 

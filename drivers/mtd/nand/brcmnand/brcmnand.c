@@ -1,17 +1,27 @@
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
 /*
- * Copyright © 2010-2015 Broadcom Corporation
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- */
+<:copyright-BRCM:2016:GPL/GPL:standard
 
-#include <linux/clk.h>
+   Copyright (c) 2016 Broadcom 
+   All Rights Reserved
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License, version 2, as published by
+the Free Software Foundation (the "GPL").
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+
+A copy of the GPL is available at http://www.broadcom.com/licenses/GPLv2.php, or by
+writing to the Free Software Foundation, Inc., 59 Temple Place - Suite 330,
+Boston, MA 02111-1307, USA.
+
+:>
+*/
+
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -32,12 +42,16 @@
 #include <linux/mtd/nand.h>
 #include <linux/mtd/partitions.h>
 #include <linux/of.h>
+#include <linux/of_mtd.h>
 #include <linux/of_platform.h>
 #include <linux/slab.h>
 #include <linux/list.h>
 #include <linux/log2.h>
 
 #include "brcmnand.h"
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+#include "bcm_intr.h"
+#endif
 
 /*
  * This flag controls if WP stays on between erase/write commands to mitigate
@@ -101,9 +115,6 @@ struct brcm_nand_dma_desc {
 #define BRCMNAND_MIN_BLOCKSIZE	(8 * 1024)
 #define BRCMNAND_MIN_DEVSIZE	(4ULL * 1024 * 1024)
 
-#define NAND_CTRL_RDY			(INTFC_CTLR_READY | INTFC_FLASH_READY)
-#define NAND_POLL_STATUS_TIMEOUT_MS	100
-
 /* Controller feature flags */
 enum {
 	BRCMNAND_HAS_1K_SECTORS			= BIT(0),
@@ -125,13 +136,15 @@ struct brcmnand_controller {
 	/* Some SoCs provide custom interrupt status register(s) */
 	struct brcmnand_soc	*soc;
 
-	/* Some SoCs have a gateable clock for the controller */
-	struct clk		*clk;
-
 	int			cmd_pending;
 	bool			dma_pending;
 	struct completion	done;
 	struct completion	dma_done;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/* polling or interrupt for cmd. For DSL chips with no dma use polling
+	 * better throughput */
+	int			polling;
+#endif
 
 	/* List of NAND hosts (one for each chip-select) */
 	struct list_head host_list;
@@ -140,7 +153,7 @@ struct brcmnand_controller {
 	dma_addr_t		dma_pa;
 
 	/* in-memory cache of the FLASH_CACHE, used only for some commands */
-	u8			flash_cache[FC_BYTES];
+	u32			flash_cache[FC_WORDS];
 
 	/* Controller revision details */
 	const u16		*reg_offsets;
@@ -152,6 +165,9 @@ struct brcmnand_controller {
 	unsigned int		max_page_size;
 	const unsigned int	*page_sizes;
 	unsigned int		max_oob;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	unsigned int		ecc_req_factor;
+#endif
 	u32			features;
 
 	/* for low-power standby/resume only */
@@ -182,8 +198,10 @@ struct brcmnand_cfg {
 
 struct brcmnand_host {
 	struct list_head	node;
+	struct device_node	*of_node;
 
 	struct nand_chip	chip;
+	struct mtd_info		mtd;
 	struct platform_device	*pdev;
 	int			cs;
 
@@ -408,28 +426,6 @@ static const u8 brcmnand_cs_offsets_cs0[] = {
 	[BRCMNAND_CS_TIMING2]		= 0x14,
 };
 
-/*
- * Bitfields for the CFG and CFG_EXT registers. Pre-v7.1 controllers only had
- * one config register, but once the bitfields overflowed, newer controllers
- * (v7.1 and newer) added a CFG_EXT register and shuffled a few fields around.
- */
-enum {
-	CFG_BLK_ADR_BYTES_SHIFT		= 8,
-	CFG_COL_ADR_BYTES_SHIFT		= 12,
-	CFG_FUL_ADR_BYTES_SHIFT		= 16,
-	CFG_BUS_WIDTH_SHIFT		= 23,
-	CFG_BUS_WIDTH			= BIT(CFG_BUS_WIDTH_SHIFT),
-	CFG_DEVICE_SIZE_SHIFT		= 24,
-
-	/* Only for pre-v7.1 (with no CFG_EXT register) */
-	CFG_PAGE_SIZE_SHIFT		= 20,
-	CFG_BLK_SIZE_SHIFT		= 28,
-
-	/* Only for v7.1+ (with CFG_EXT register) */
-	CFG_EXT_PAGE_SIZE_SHIFT		= 0,
-	CFG_EXT_BLK_SIZE_SHIFT		= 4,
-};
-
 /* BRCMNAND_INTFC_STATUS */
 enum {
 	INTFC_FLASH_STATUS		= GENMASK(7, 0),
@@ -440,6 +436,36 @@ enum {
 	INTFC_FLASH_READY		= BIT(30),
 	INTFC_CTLR_READY		= BIT(31),
 };
+
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+/* BRCMNAND_TIMING_1 - Nand Flash Timing Parameters 1 */
+#define BRCMNAND_TIMING_1_tWP_MASK				0xf0000000
+#define BRCMNAND_TIMING_1_tWP_SHIFT				28
+#define BRCMNAND_TIMING_1_tWH_MASK				0x0f000000
+#define BRCMNAND_TIMING_1_tWH_SHIFT				24
+#define BRCMNAND_TIMING_1_tRP_MASK				0x00f00000
+#define BRCMNAND_TIMING_1_tRP_SHIFT				20
+#define BRCMNAND_TIMING_1_tREH_MASK				0x000f0000
+#define BRCMNAND_TIMING_1_tREH_SHIFT				16
+#define BRCMNAND_TIMING_1_tCS_MASK				0x0000f000
+#define BRCMNAND_TIMING_1_tCS_SHIFT				12
+#define BRCMNAND_TIMING_1_tCLH_MASK				0x00000f00
+#define BRCMNAND_TIMING_1_tCLH_SHIFT				8
+#define BRCMNAND_TIMING_1_tALH_MASK				0x000000f0
+#define BRCMNAND_TIMING_1_tALH_SHIFT				4
+#define BRCMNAND_TIMING_1_tADL_MASK				0x0000000f
+#define BRCMNAND_TIMING_1_tADL_SHIFT				0
+
+/* BRCMNAND_TIMING_2 - Nand Flash Timing Parameters 2 */
+#define BRCMNAND_TIMING_2_CLK_SELECT_MASK			0x80000000
+#define BRCMNAND_TIMING_2_CLK_SELECT_SHIFT			31
+#define BRCMNAND_TIMING_2_tWB_MASK				0x00001e00
+#define BRCMNAND_TIMING_2_tWB_SHIFT				9
+#define BRCMNAND_TIMING_2_tWHR_MASK				0x000001f0
+#define BRCMNAND_TIMING_2_tWHR_SHIFT				4
+#define BRCMNAND_TIMING_2_tREAD_MASK				0x0000000f
+#define BRCMNAND_TIMING_2_tREAD_SHIFT				0
+#endif
 
 static inline u32 nand_readreg(struct brcmnand_controller *ctrl, u32 offs)
 {
@@ -517,12 +543,23 @@ static int brcmnand_revision_init(struct brcmnand_controller *ctrl)
 	/* Maximum spare area sector size (per 512B) */
 	if (ctrl->nand_version >= 0x0702)
 		ctrl->max_oob = 128;
-	else if (ctrl->nand_version >= 0x0600)
+	if (ctrl->nand_version >= 0x0600)
 		ctrl->max_oob = 64;
 	else if (ctrl->nand_version >= 0x0500)
 		ctrl->max_oob = 32;
 	else
 		ctrl->max_oob = 16;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/*
+	 * CONTROLLER_VERSION:
+	 *   < v5.0: ECC_REQ = ceil(BCH_T * 13/8)
+	 *  >= v5.0: ECC_REQ = ceil(BCH_T * 14/8)
+	 */
+	if (ctrl->nand_version >= 0x0500)
+		ctrl->ecc_req_factor = 14;
+	else
+		ctrl->ecc_req_factor = 13;
+#endif
 
 	/* v6.0 and newer (except v6.1) have prefetch support */
 	if (ctrl->nand_version >= 0x0600 && ctrl->nand_version != 0x0601)
@@ -622,7 +659,7 @@ static void brcmnand_wr_corr_thresh(struct brcmnand_host *host, u8 val)
 
 	if (ctrl->nand_version >= 0x0702)
 		bits = 7;
-	else if (ctrl->nand_version >= 0x0600)
+	if (ctrl->nand_version >= 0x0600)
 		bits = 6;
 	else if (ctrl->nand_version >= 0x0500)
 		bits = 5;
@@ -698,6 +735,16 @@ static inline u32 brcmnand_ecc_level_mask(struct brcmnand_controller *ctrl)
 	return mask;
 }
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+static inline int brcmnand_ecc_level_shift(struct brcmnand_controller *ctrl)
+{
+	if (ctrl->nand_version >= 0x0702)
+		return NAND_ACC_CONTROL_ECC_EXT_SHIFT;
+	else
+		return NAND_ACC_CONTROL_ECC_SHIFT;
+}
+#endif
+
 static void brcmnand_set_ecc_enabled(struct brcmnand_host *host, int en)
 {
 	struct brcmnand_controller *ctrl = host->ctrl;
@@ -707,8 +754,14 @@ static void brcmnand_set_ecc_enabled(struct brcmnand_host *host, int en)
 
 	if (en) {
 		acc_control |= ecc_flags; /* enable RD/WR ECC */
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		acc_control &= ~brcmnand_ecc_level_mask(ctrl);
+		acc_control |= host->hwcfg.ecc_level << brcmnand_ecc_level_shift(ctrl);
+#else
 		acc_control |= host->hwcfg.ecc_level
 			       << NAND_ACC_CONTROL_ECC_SHIFT;
+#endif
+
 	} else {
 		acc_control &= ~ecc_flags; /* disable RD/WR ECC */
 		acc_control &= ~brcmnand_ecc_level_mask(ctrl);
@@ -759,6 +812,112 @@ static void brcmnand_set_sector_size_1k(struct brcmnand_host *host, int val)
 	nand_writereg(ctrl, acc_control_offs, tmp);
 }
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+static int brcmnand_get_spare_size(struct brcmnand_host *host)
+{
+	struct brcmnand_controller *ctrl = host->ctrl;
+	u16 acc_control_offs = brcmnand_cs_offset(ctrl, host->cs,
+						  BRCMNAND_CS_ACC_CONTROL);
+	u32 acc = nand_readreg(ctrl, acc_control_offs);
+
+	return (acc&brcmnand_spare_area_mask(ctrl));
+}
+
+static int brcmnand_get_ecc_strength(struct brcmnand_host *host)
+{
+	struct brcmnand_controller *ctrl = host->ctrl;
+	u16 acc_control_offs = brcmnand_cs_offset(ctrl, host->cs,
+						  BRCMNAND_CS_ACC_CONTROL);
+	int sector_size_1k = brcmnand_get_sector_size_1k(host);
+	u32 acc;
+	int spare_area_size, ecc_level, ecc_strength;
+
+	spare_area_size = brcmnand_get_spare_size(host);
+	acc = nand_readreg(ctrl, acc_control_offs);
+	ecc_level = (acc & brcmnand_ecc_level_mask(ctrl)) >> brcmnand_ecc_level_shift(ctrl);
+	if (sector_size_1k)
+		ecc_strength = ecc_level<<1;
+	else if(spare_area_size == 16 && ecc_level == 15 )
+		ecc_strength = 1; /* hamming */
+	else
+		ecc_strength = ecc_level;
+
+	return ecc_strength;
+}
+
+
+static void brcmnand_adjust_timing(struct brcmnand_host *host, struct brcmnand_cfg *cfg)
+{
+	struct brcmnand_controller *ctrl = host->ctrl;
+	u16 t1_offs = brcmnand_cs_offset(ctrl, host->cs, BRCMNAND_CS_TIMING1);
+	u16 t2_offs = brcmnand_cs_offset(ctrl, host->cs, BRCMNAND_CS_TIMING2);
+	u32 nand_timing_1 = nand_readreg(ctrl, t1_offs);
+	u32 nand_timing_2 = nand_readreg(ctrl, t2_offs);
+
+	if ((cfg->timing_1 == 0) && (cfg->timing_2 == 0)) {
+		/* if we don't know better, force max read speed */
+		cfg->timing_1 = 0x00320000;
+		cfg->timing_2 = 0x00000004;
+	}
+	else
+		dev_info(ctrl->dev, "Using timing parameters from Id table\n");
+
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tWP_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tWP_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tWP_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tWH_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tWH_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tWH_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tRP_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tRP_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tRP_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tREH_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tREH_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tREH_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tCS_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tCS_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tCS_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tCLH_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tCLH_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tCLH_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tALH_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tALH_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tALH_MASK);
+	}
+	if (cfg->timing_1 & BRCMNAND_TIMING_1_tADL_MASK) {
+		nand_timing_1 &= ~BRCMNAND_TIMING_1_tADL_MASK;
+		nand_timing_1 |= (cfg->timing_1 & BRCMNAND_TIMING_1_tADL_MASK);
+	}
+
+	nand_writereg(ctrl, t1_offs, nand_timing_1);
+
+	if (cfg->timing_2 & BRCMNAND_TIMING_2_tWB_MASK) {
+		nand_timing_2 &= ~BRCMNAND_TIMING_2_tWB_MASK;
+		nand_timing_2 |= (cfg->timing_2 & BRCMNAND_TIMING_2_tWB_MASK);
+	}
+	if (cfg->timing_2 & BRCMNAND_TIMING_2_tWHR_MASK) {
+		nand_timing_2 &= ~BRCMNAND_TIMING_2_tWHR_MASK;
+		nand_timing_2 |= (cfg->timing_2 & BRCMNAND_TIMING_2_tWHR_MASK);
+	}
+	if (cfg->timing_2 & BRCMNAND_TIMING_2_tREAD_MASK) {
+		nand_timing_2 &= ~BRCMNAND_TIMING_2_tREAD_MASK;
+		nand_timing_2 |= (cfg->timing_2 & BRCMNAND_TIMING_2_tREAD_MASK);
+	}
+
+	nand_writereg(ctrl, t2_offs, nand_timing_2);
+
+	dev_info(ctrl->dev, "Adjust timing_1 to 0x%08x timing_2 to 0x%08x\n", 
+		nand_timing_1, nand_timing_2);
+
+}
+#endif
+
 /***********************************************************************
  * CS_NAND_SELECT
  ***********************************************************************/
@@ -767,31 +926,6 @@ enum {
 	CS_SELECT_NAND_WP			= BIT(29),
 	CS_SELECT_AUTO_DEVICE_ID_CFG		= BIT(30),
 };
-
-static int bcmnand_ctrl_poll_status(struct brcmnand_controller *ctrl,
-				    u32 mask, u32 expected_val,
-				    unsigned long timeout_ms)
-{
-	unsigned long limit;
-	u32 val;
-
-	if (!timeout_ms)
-		timeout_ms = NAND_POLL_STATUS_TIMEOUT_MS;
-
-	limit = jiffies + msecs_to_jiffies(timeout_ms);
-	do {
-		val = brcmnand_read_reg(ctrl, BRCMNAND_INTFC_STATUS);
-		if ((val & mask) == expected_val)
-			return 0;
-
-		cpu_relax();
-	} while (time_after(limit, jiffies));
-
-	dev_warn(ctrl->dev, "timeout on status poll (expected %x got %x)\n",
-		 expected_val, val & mask);
-
-	return -ETIMEDOUT;
-}
 
 static inline void brcmnand_set_wp(struct brcmnand_controller *ctrl, bool en)
 {
@@ -865,226 +999,161 @@ static inline bool is_hamming_ecc(struct brcmnand_controller *ctrl,
 }
 
 /*
- * Set mtd->ooblayout to the appropriate mtd_ooblayout_ops given
- * the layout/configuration.
- * Returns -ERRCODE on failure.
+ * Returns a nand_ecclayout strucutre for the given layout/configuration.
+ * Returns NULL on failure.
  */
-static int brcmnand_hamming_ooblayout_ecc(struct mtd_info *mtd, int section,
-					  struct mtd_oob_region *oobregion)
+static struct nand_ecclayout *brcmnand_create_layout(int ecc_level,
+						     struct brcmnand_host *host)
 {
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
 	struct brcmnand_cfg *cfg = &host->hwcfg;
-	int sas = cfg->spare_area_size << cfg->sector_size_1k;
-	int sectors = cfg->page_size / (512 << cfg->sector_size_1k);
+	int i, j;
+	struct nand_ecclayout *layout;
+	int req;
+	int sectors;
+	int sas;
+	int idx1, idx2;
 
-	if (section >= sectors)
-		return -ERANGE;
+	layout = devm_kzalloc(&host->pdev->dev, sizeof(*layout), GFP_KERNEL);
+	if (!layout)
+		return NULL;
 
-	oobregion->offset = (section * sas) + 6;
-	oobregion->length = 3;
+	sectors = cfg->page_size / (512 << cfg->sector_size_1k);
+	sas = cfg->spare_area_size << cfg->sector_size_1k;
 
-	return 0;
-}
+	/* Hamming */
+	if (is_hamming_ecc(host->ctrl, cfg)) {
+		for (i = 0, idx1 = 0, idx2 = 0; i < sectors; i++) {
+			/* First sector of each page may have BBI */
+			if (i == 0) {
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+				/* Large-page NAND have two bytes for BBI */
+				layout->oobfree[idx2].offset = i * sas + 2;
+				layout->oobfree[idx2].length = 4;
+				/* Small-page NAND use one byte at 6 for BBI */
+				if (cfg->page_size == 512) {
+					layout->oobfree[idx2].offset -= 2;
+					layout->oobfree[idx2].length++;
+				}
+#else
+				layout->oobfree[idx2].offset = i * sas + 1;
+				/* Small-page NAND use byte 6 for BBI */
+				if (cfg->page_size == 512)
+					layout->oobfree[idx2].offset--;
+				layout->oobfree[idx2].length = 5;
+#endif
 
-static int brcmnand_hamming_ooblayout_free(struct mtd_info *mtd, int section,
-					   struct mtd_oob_region *oobregion)
-{
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
-	struct brcmnand_cfg *cfg = &host->hwcfg;
-	int sas = cfg->spare_area_size << cfg->sector_size_1k;
-	int sectors = cfg->page_size / (512 << cfg->sector_size_1k);
-
-	if (section >= sectors * 2)
-		return -ERANGE;
-
-	oobregion->offset = (section / 2) * sas;
-
-	if (section & 1) {
-		oobregion->offset += 9;
-		oobregion->length = 7;
-	} else {
-		oobregion->length = 6;
-
-		/* First sector of each page may have BBI */
-		if (!section) {
-			/*
-			 * Small-page NAND use byte 6 for BBI while large-page
-			 * NAND use byte 0.
-			 */
-			if (cfg->page_size > 512)
-				oobregion->offset++;
-			oobregion->length--;
+			} else {
+				layout->oobfree[idx2].offset = i * sas;
+				layout->oobfree[idx2].length = 6;
+			}
+			idx2++;
+			layout->eccpos[idx1++] = i * sas + 6;
+			layout->eccpos[idx1++] = i * sas + 7;
+			layout->eccpos[idx1++] = i * sas + 8;
+			layout->oobfree[idx2].offset = i * sas + 9;
+			layout->oobfree[idx2].length = 7;
+			idx2++;
+			/* Leave zero-terminated entry for OOBFREE */
+			if (idx1 >= MTD_MAX_ECCPOS_ENTRIES_LARGE ||
+				    idx2 >= MTD_MAX_OOBFREE_ENTRIES_LARGE - 1)
+				break;
 		}
+		goto out;
 	}
 
-	return 0;
-}
-
-static const struct mtd_ooblayout_ops brcmnand_hamming_ooblayout_ops = {
-	.ecc = brcmnand_hamming_ooblayout_ecc,
-	.free = brcmnand_hamming_ooblayout_free,
-};
-
-static int brcmnand_bch_ooblayout_ecc(struct mtd_info *mtd, int section,
-				      struct mtd_oob_region *oobregion)
-{
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
-	struct brcmnand_cfg *cfg = &host->hwcfg;
-	int sas = cfg->spare_area_size << cfg->sector_size_1k;
-	int sectors = cfg->page_size / (512 << cfg->sector_size_1k);
-
-	if (section >= sectors)
-		return -ERANGE;
-
-	oobregion->offset = (section * (sas + 1)) - chip->ecc.bytes;
-	oobregion->length = chip->ecc.bytes;
-
-	return 0;
-}
-
-static int brcmnand_bch_ooblayout_free_lp(struct mtd_info *mtd, int section,
-					  struct mtd_oob_region *oobregion)
-{
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
-	struct brcmnand_cfg *cfg = &host->hwcfg;
-	int sas = cfg->spare_area_size << cfg->sector_size_1k;
-	int sectors = cfg->page_size / (512 << cfg->sector_size_1k);
-
-	if (section >= sectors)
-		return -ERANGE;
-
-	if (sas <= chip->ecc.bytes)
-		return 0;
-
-	oobregion->offset = section * sas;
-	oobregion->length = sas - chip->ecc.bytes;
-
-	if (!section) {
-		oobregion->offset++;
-		oobregion->length--;
-	}
-
-	return 0;
-}
-
-static int brcmnand_bch_ooblayout_free_sp(struct mtd_info *mtd, int section,
-					  struct mtd_oob_region *oobregion)
-{
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
-	struct brcmnand_cfg *cfg = &host->hwcfg;
-	int sas = cfg->spare_area_size << cfg->sector_size_1k;
-
-	if (section > 1 || sas - chip->ecc.bytes < 6 ||
-	    (section && sas - chip->ecc.bytes == 6))
-		return -ERANGE;
-
-	if (!section) {
-		oobregion->offset = 0;
-		oobregion->length = 5;
-	} else {
-		oobregion->offset = 6;
-		oobregion->length = sas - chip->ecc.bytes - 6;
-	}
-
-	return 0;
-}
-
-static const struct mtd_ooblayout_ops brcmnand_bch_lp_ooblayout_ops = {
-	.ecc = brcmnand_bch_ooblayout_ecc,
-	.free = brcmnand_bch_ooblayout_free_lp,
-};
-
-static const struct mtd_ooblayout_ops brcmnand_bch_sp_ooblayout_ops = {
-	.ecc = brcmnand_bch_ooblayout_ecc,
-	.free = brcmnand_bch_ooblayout_free_sp,
-};
-
-static int brcmstb_choose_ecc_layout(struct brcmnand_host *host)
-{
-	struct brcmnand_cfg *p = &host->hwcfg;
-	struct mtd_info *mtd = nand_to_mtd(&host->chip);
-	struct nand_ecc_ctrl *ecc = &host->chip.ecc;
-	unsigned int ecc_level = p->ecc_level;
-	int sas = p->spare_area_size << p->sector_size_1k;
-	int sectors = p->page_size / (512 << p->sector_size_1k);
-
-	if (p->sector_size_1k)
-		ecc_level <<= 1;
-
-	if (is_hamming_ecc(host->ctrl, p)) {
-		ecc->bytes = 3 * sectors;
-		mtd_set_ooblayout(mtd, &brcmnand_hamming_ooblayout_ops);
-		return 0;
-	}
-
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	req = DIV_ROUND_UP(ecc_level * host->ctrl->ecc_req_factor, 8);
+#else
 	/*
 	 * CONTROLLER_VERSION:
 	 *   < v5.0: ECC_REQ = ceil(BCH_T * 13/8)
 	 *  >= v5.0: ECC_REQ = ceil(BCH_T * 14/8)
 	 * But we will just be conservative.
 	 */
-	ecc->bytes = DIV_ROUND_UP(ecc_level * 14, 8);
-	if (p->page_size == 512)
-		mtd_set_ooblayout(mtd, &brcmnand_bch_sp_ooblayout_ops);
-	else
-		mtd_set_ooblayout(mtd, &brcmnand_bch_lp_ooblayout_ops);
-
-	if (ecc->bytes >= sas) {
+	req = DIV_ROUND_UP(ecc_level * 14, 8);
+#endif
+	if (req >= sas) {
 		dev_err(&host->pdev->dev,
 			"error: ECC too large for OOB (ECC bytes %d, spare sector %d)\n",
-			ecc->bytes, sas);
-		return -EINVAL;
+			req, sas);
+		return NULL;
 	}
 
-	return 0;
+	layout->eccbytes = req * sectors;
+	for (i = 0, idx1 = 0, idx2 = 0; i < sectors; i++) {
+		for (j = sas - req; j < sas && idx1 <
+				MTD_MAX_ECCPOS_ENTRIES_LARGE; j++, idx1++)
+			layout->eccpos[idx1] = i * sas + j;
+
+		/* First sector of each page may have BBI */
+		if (i == 0) {
+			if (cfg->page_size == 512 && (sas - req >= 6)) {
+				/* Small-page NAND use byte 6 for BBI */
+				layout->oobfree[idx2].offset = 0;
+				layout->oobfree[idx2].length = 5;
+				idx2++;
+				if (sas - req > 6) {
+					layout->oobfree[idx2].offset = 6;
+					layout->oobfree[idx2].length =
+						sas - req - 6;
+					idx2++;
+				}
+			} else if (sas > req + 1) {
+				layout->oobfree[idx2].offset = i * sas + 1;
+				layout->oobfree[idx2].length = sas - req - 1;
+				idx2++;
+			}
+		} else if (sas > req) {
+			layout->oobfree[idx2].offset = i * sas;
+			layout->oobfree[idx2].length = sas - req;
+			idx2++;
+		}
+		/* Leave zero-terminated entry for OOBFREE */
+		if (idx1 >= MTD_MAX_ECCPOS_ENTRIES_LARGE ||
+				idx2 >= MTD_MAX_OOBFREE_ENTRIES_LARGE - 1)
+			break;
+	}
+out:
+	/* Sum available OOB */
+	for (i = 0; i < MTD_MAX_OOBFREE_ENTRIES_LARGE; i++)
+		layout->oobavail += layout->oobfree[i].length;
+	return layout;
+}
+
+static struct nand_ecclayout *brcmnand_choose_ecc_layout(
+		struct brcmnand_host *host)
+{
+	struct nand_ecclayout *layout;
+	struct brcmnand_cfg *p = &host->hwcfg;
+	unsigned int ecc_level = p->ecc_level;
+
+	if (p->sector_size_1k)
+		ecc_level <<= 1;
+
+	layout = brcmnand_create_layout(ecc_level, host);
+	if (!layout) {
+		dev_err(&host->pdev->dev,
+				"no proper ecc_layout for this NAND cfg\n");
+		return NULL;
+	}
+
+	return layout;
 }
 
 static void brcmnand_wp(struct mtd_info *mtd, int wp)
 {
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct nand_chip *chip = mtd->priv;
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 
 	if ((ctrl->features & BRCMNAND_HAS_WP) && wp_on == 1) {
 		static int old_wp = -1;
-		int ret;
 
 		if (old_wp != wp) {
 			dev_dbg(ctrl->dev, "WP %s\n", wp ? "on" : "off");
 			old_wp = wp;
 		}
-
-		/*
-		 * make sure ctrl/flash ready before and after
-		 * changing state of #WP pin
-		 */
-		ret = bcmnand_ctrl_poll_status(ctrl, NAND_CTRL_RDY |
-					       NAND_STATUS_READY,
-					       NAND_CTRL_RDY |
-					       NAND_STATUS_READY, 0);
-		if (ret)
-			return;
-
 		brcmnand_set_wp(ctrl, wp);
-		nand_status_op(chip, NULL);
-		/* NAND_STATUS_WP 0x00 = protected, 0x80 = not protected */
-		ret = bcmnand_ctrl_poll_status(ctrl,
-					       NAND_CTRL_RDY |
-					       NAND_STATUS_READY |
-					       NAND_STATUS_WP,
-					       NAND_CTRL_RDY |
-					       NAND_STATUS_READY |
-					       (wp ? 0 : NAND_STATUS_WP), 0);
-
-		if (ret)
-			dev_err_ratelimited(&host->pdev->dev,
-					    "nand #WP expected %s\n",
-					    wp ? "on" : "off");
 	}
 }
 
@@ -1212,20 +1281,48 @@ static irqreturn_t brcmnand_dma_irq(int irq, void *data)
 static void brcmnand_send_cmd(struct brcmnand_host *host, int cmd)
 {
 	struct brcmnand_controller *ctrl = host->ctrl;
-	int ret;
+	u32 intfc;
 
 	dev_dbg(ctrl->dev, "send native cmd %d addr_lo 0x%x\n", cmd,
 		brcmnand_read_reg(ctrl, BRCMNAND_CMD_ADDRESS));
 	BUG_ON(ctrl->cmd_pending != 0);
 	ctrl->cmd_pending = cmd;
 
-	ret = bcmnand_ctrl_poll_status(ctrl, NAND_CTRL_RDY, NAND_CTRL_RDY, 0);
-	WARN_ON(ret);
+	intfc = brcmnand_read_reg(ctrl, BRCMNAND_INTFC_STATUS);
+	BUG_ON(!(intfc & INTFC_CTLR_READY));
 
 	mb(); /* flush previous writes */
 	brcmnand_write_reg(ctrl, BRCMNAND_CMD_START,
 			   cmd << brcmnand_cmd_shift(ctrl));
 }
+
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+static int brcmnand_wait_cmd(struct brcmnand_host *host, int timeout)
+{
+	struct brcmnand_controller *ctrl = host->ctrl;
+	unsigned long timeo = msecs_to_jiffies(timeout);
+	int ret = 0, ready = 0;
+
+	if (ctrl->polling) {
+		timeo += jiffies;
+		while (time_before(jiffies, timeo)) {
+			ready = brcmnand_read_reg(ctrl, BRCMNAND_INTFC_STATUS)&INTFC_CTLR_READY;
+			if (ready)
+				return ret;
+			else
+				udelay(1);
+		}
+
+		ret = -1;
+
+	} else {
+		if (wait_for_completion_timeout(&ctrl->done, timeo) <= 0 )
+			ret = -1;
+	}
+
+	return ret;
+}
+#endif
 
 /***********************************************************************
  * NAND MTD API: read/program/erase
@@ -1239,14 +1336,17 @@ static void brcmnand_cmd_ctrl(struct mtd_info *mtd, int dat,
 
 static int brcmnand_waitfunc(struct mtd_info *mtd, struct nand_chip *this)
 {
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct nand_chip *chip = mtd->priv;
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
-	unsigned long timeo = msecs_to_jiffies(100);
 
 	dev_dbg(ctrl->dev, "wait on native cmd %d\n", ctrl->cmd_pending);
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if (ctrl->cmd_pending && brcmnand_wait_cmd(host, 100) != 0 ) {
+#else
 	if (ctrl->cmd_pending &&
-			wait_for_completion_timeout(&ctrl->done, timeo) <= 0) {
+			wait_for_completion_timeout(&ctrl->done, msecs_to_jiffies(100)) <= 0) {
+#endif
 		u32 cmd = brcmnand_read_reg(ctrl, BRCMNAND_CMD_START)
 					>> brcmnand_cmd_shift(ctrl);
 
@@ -1274,7 +1374,7 @@ static int brcmnand_low_level_op(struct brcmnand_host *host,
 				 enum brcmnand_llop_type type, u32 data,
 				 bool last_op)
 {
-	struct mtd_info *mtd = nand_to_mtd(&host->chip);
+	struct mtd_info *mtd = &host->mtd;
 	struct nand_chip *chip = &host->chip;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	u32 tmp;
@@ -1313,8 +1413,8 @@ static int brcmnand_low_level_op(struct brcmnand_host *host,
 static void brcmnand_cmdfunc(struct mtd_info *mtd, unsigned command,
 			     int column, int page_addr)
 {
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct nand_chip *chip = mtd->priv;
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	u64 addr = (u64)page_addr << chip->page_shift;
 	int native_cmd = 0;
@@ -1347,8 +1447,18 @@ static void brcmnand_cmdfunc(struct mtd_info *mtd, unsigned command,
 		native_cmd = CMD_SPARE_AREA_READ;
 		break;
 	case NAND_CMD_ERASE1:
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		if (brcmnand_check_dying_gasp(ctrl->soc)) {
+			dev_warn(ctrl->dev, "system is losing power, abort nand erase at offset 0x%llx\n", addr);
+			native_cmd = 0;
+		} else {
+			native_cmd = CMD_BLOCK_ERASE;
+			brcmnand_wp(mtd, 0);
+		}
+#else
 		native_cmd = CMD_BLOCK_ERASE;
 		brcmnand_wp(mtd, 0);
+#endif
 		break;
 	case NAND_CMD_PARAM:
 		native_cmd = CMD_PARAMETER_READ;
@@ -1387,24 +1497,18 @@ static void brcmnand_cmdfunc(struct mtd_info *mtd, unsigned command,
 
 	if (native_cmd == CMD_PARAMETER_READ ||
 			native_cmd == CMD_PARAMETER_CHANGE_COL) {
-		/* Copy flash cache word-wise */
-		u32 *flash_cache = (u32 *)ctrl->flash_cache;
 		int i;
 
-		brcmnand_soc_data_bus_prepare(ctrl->soc, true);
+		brcmnand_soc_data_bus_prepare(ctrl->soc);
 
 		/*
 		 * Must cache the FLASH_CACHE now, since changes in
 		 * SECTOR_SIZE_1K may invalidate it
 		 */
 		for (i = 0; i < FC_WORDS; i++)
-			/*
-			 * Flash cache is big endian for parameter pages, at
-			 * least on STB SoCs
-			 */
-			flash_cache[i] = be32_to_cpu(brcmnand_read_fc(ctrl, i));
+			ctrl->flash_cache[i] = brcmnand_read_fc(ctrl, i);
 
-		brcmnand_soc_data_bus_unprepare(ctrl->soc, true);
+		brcmnand_soc_data_bus_unprepare(ctrl->soc);
 
 		/* Cleanup from HW quirk: restore SECTOR_SIZE_1K */
 		if (host->hwcfg.sector_size_1k)
@@ -1419,8 +1523,8 @@ static void brcmnand_cmdfunc(struct mtd_info *mtd, unsigned command,
 
 static uint8_t brcmnand_read_byte(struct mtd_info *mtd)
 {
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct nand_chip *chip = mtd->priv;
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	uint8_t ret = 0;
 	int addr, offs;
@@ -1453,9 +1557,15 @@ static uint8_t brcmnand_read_byte(struct mtd_info *mtd)
 
 		/* At FC_BYTES boundary, switch to next column */
 		if (host->last_byte > 0 && offs == 0)
-			nand_change_read_column_op(chip, addr, NULL, 0, false);
-
-		ret = ctrl->flash_cache[offs];
+			chip->cmdfunc(mtd, NAND_CMD_RNDOUT, addr, -1);
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND) && defined(CONFIG_CPU_LITTLE_ENDIAN)
+		/* flash_cache always same as host endianess in dsl/pon chip */
+		ret = ctrl->flash_cache[offs >> 2] >> 
+					((offs & 0x03) << 3);
+#else
+		ret = ctrl->flash_cache[offs >> 2] >>
+					(24 - ((offs & 0x03) << 3));
+#endif
 		break;
 	case NAND_CMD_GET_FEATURES:
 		if (host->last_byte >= ONFI_SUBFEATURE_PARAM_LEN) {
@@ -1486,8 +1596,8 @@ static void brcmnand_write_buf(struct mtd_info *mtd, const uint8_t *buf,
 				   int len)
 {
 	int i;
-	struct nand_chip *chip = mtd_to_nand(mtd);
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct nand_chip *chip = mtd->priv;
+	struct brcmnand_host *host = chip->priv;
 
 	switch (host->last_cmd) {
 	case NAND_CMD_SET_FEATURES:
@@ -1597,15 +1707,13 @@ static int brcmnand_read_by_pio(struct mtd_info *mtd, struct nand_chip *chip,
 				u64 addr, unsigned int trans, u32 *buf,
 				u8 *oob, u64 *err_addr)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	int i, j, ret = 0;
 
 	/* Clear error addresses */
 	brcmnand_write_reg(ctrl, BRCMNAND_UNCORR_ADDR, 0);
 	brcmnand_write_reg(ctrl, BRCMNAND_CORR_ADDR, 0);
-	brcmnand_write_reg(ctrl, BRCMNAND_UNCORR_EXT_ADDR, 0);
-	brcmnand_write_reg(ctrl, BRCMNAND_CORR_EXT_ADDR, 0);
 
 	brcmnand_write_reg(ctrl, BRCMNAND_CMD_EXT_ADDRESS,
 			(host->cs << 16) | ((addr >> 32) & 0xffff));
@@ -1620,12 +1728,16 @@ static int brcmnand_read_by_pio(struct mtd_info *mtd, struct nand_chip *chip,
 		brcmnand_waitfunc(mtd, chip);
 
 		if (likely(buf)) {
-			brcmnand_soc_data_bus_prepare(ctrl->soc, false);
-
+			brcmnand_soc_data_bus_prepare(ctrl->soc);
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+			(void)j;
+			memcpy((void*)buf, (void*)ctrl->nand_fc, FC_BYTES);
+			buf += FC_WORDS;
+#else
 			for (j = 0; j < FC_WORDS; j++, buf++)
 				*buf = brcmnand_read_fc(ctrl, j);
-
-			brcmnand_soc_data_bus_unprepare(ctrl->soc, false);
+#endif
+			brcmnand_soc_data_bus_unprepare(ctrl->soc);
 		}
 
 		if (oob)
@@ -1667,18 +1779,24 @@ static int brcmnand_read_by_pio(struct mtd_info *mtd, struct nand_chip *chip,
  *
  * On a real error, return a negative error code (-EBADMSG for ECC error), and
  * buf will contain raw data.
- * Otherwise, buf gets filled with 0xffs and return the maximum number of
+ * Otherwise, fill buf with 0xff and return the maximum number of
  * bitflips-per-ECC-sector to the caller.
  *
  */
-static int brcmstb_nand_verify_erased_page(struct mtd_info *mtd,
+static int brcmnand_verify_erased_page(struct mtd_info *mtd,
 		  struct nand_chip *chip, void *buf, u64 addr)
 {
-	int i, sas;
+	int i, sas, oob_nbits, data_nbits;
 	void *oob = chip->oob_poi;
-	int bitflips = 0;
+	unsigned int max_bitflips = 0;
 	int page = addr >> chip->page_shift;
 	int ret;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	u8 *oobs = chip->oob_poi;
+	struct nand_ecclayout *ecclayout = chip->ecc.layout;
+	int oobofs_limit = 0, eccpos_idx = 0, check_ecc = 1, ecc_pos;
+	unsigned long ecc;
+#endif
 
 	if (!buf) {
 		buf = chip->buffers->databuf;
@@ -1687,34 +1805,72 @@ static int brcmstb_nand_verify_erased_page(struct mtd_info *mtd,
 	}
 
 	sas = mtd->oobsize / chip->ecc.steps;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	oob_nbits = sizeof(ecc)<<3;
+#else
+	oob_nbits = sas << 3;
+#endif
+	data_nbits = chip->ecc.size << 3;
 
 	/* read without ecc for verification */
+	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
 	ret = chip->ecc.read_page_raw(mtd, chip, buf, true, page);
 	if (ret)
 		return ret;
 
 	for (i = 0; i < chip->ecc.steps; i++, oob += sas) {
-		ret = nand_check_erased_ecc_chunk(buf, chip->ecc.size,
-						  oob, sas, NULL, 0,
-						  chip->ecc.strength);
-		if (ret < 0)
-			return ret;
+		unsigned int bitflips = 0;
 
-		bitflips = max(bitflips, ret);
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		oobofs_limit = (i + 1)*sas;
+		/* only check for ECC bytes because JFFS2 may already write OOB */
+		/* check number ecc bit flip within each ecc step size */
+		while ( eccpos_idx < MTD_MAX_ECCPOS_ENTRIES_LARGE && check_ecc ) {
+			ecc_pos = ecclayout->eccpos[eccpos_idx];
+			if (ecc_pos == 0) {
+				/* no more ecc bytes all done */
+				check_ecc = 0;
+				break;
+			} else if (ecc_pos < oobofs_limit) {
+				/* this ecc bytes belong to this subpage, count any bit flip */
+				ecc = (unsigned long)oobs[ecc_pos];
+				bitflips += 8 - bitmap_weight(&ecc, oob_nbits); /* only lowest 8 bit matters */
+				eccpos_idx++;
+			} else {
+				/* done with this subpage */
+				break;
+			}
+		}
+#else
+		bitflips += oob_nbits - bitmap_weight(oob, oob_nbits);
+#endif
+		bitflips += data_nbits - bitmap_weight(buf, data_nbits);
+
+		buf += chip->ecc.size;
+		addr += chip->ecc.size;
+
+		/* Too many bitflips */
+		if (bitflips > chip->ecc.strength)
+			return -EBADMSG;
+
+		max_bitflips = max(max_bitflips, bitflips);
 	}
 
-	return bitflips;
+	return max_bitflips;
 }
 
 static int brcmnand_read(struct mtd_info *mtd, struct nand_chip *chip,
 			 u64 addr, unsigned int trans, u32 *buf, u8 *oob)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	u64 err_addr = 0;
 	int err;
 	bool retry = true;
-
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	struct nand_ecclayout *ecclayout = chip->ecc.layout;
+	int eccpos, eccpos_idx = 0;
+#endif
 	dev_dbg(ctrl->dev, "read %llx -> %p\n", (unsigned long long)addr, buf);
 
 try_dmaread:
@@ -1738,39 +1894,49 @@ try_dmaread:
 	}
 
 	if (mtd_is_eccerr(err)) {
+		int ret;
 		/*
-		 * On controller version and 7.0, 7.1 , DMA read after a
-		 * prior PIO read that reported uncorrectable error,
+		 * On oontroller version >=7.0 if we are doing a DMA read
+		 *  after a prior PIO read that reported uncorrectable error,
 		 * the DMA engine captures this error following DMA read
 		 * cleared only on subsequent DMA read, so just retry once
 		 * to clear a possible false error reported for current DMA
 		 * read
 		 */
-		if ((ctrl->nand_version == 0x0700) ||
-		    (ctrl->nand_version == 0x0701)) {
-			if (retry) {
-				retry = false;
-				goto try_dmaread;
+		if ((ctrl->nand_version >= 0x0700) && retry) {
+			retry = false;
+			goto try_dmaread;
+		}
+		ret = brcmnand_verify_erased_page(mtd, chip, buf, addr);
+		if (ret < 0) {
+			dev_err(ctrl->dev, "uncorrectable error at 0x%llx\n",
+				(unsigned long long)err_addr);
+			mtd->ecc_stats.failed++;
+			/* NAND layer expects zero on ECC errors */
+			return 0;
+		} else {
+			if (buf)
+				memset(buf, 0xff, FC_BYTES * trans);
+			if (oob) {
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+				/* only restore 0xff on the ecc bytes only because JFFS2 may already 
+				 * write cleanmarker in oob 
+				 */
+				while ((eccpos = ecclayout->eccpos[eccpos_idx])) {
+			 		oob[eccpos] = 0xff;
+					eccpos_idx++;
+				}
+#else
+				memset(oob, 0xff, mtd->oobsize);
+#endif
 			}
-		}
 
-		/*
-		 * Controller version 7.2 has hw encoder to detect erased page
-		 * bitflips, apply sw verification for older controllers only
-		 */
-		if (ctrl->nand_version < 0x0702) {
-			err = brcmstb_nand_verify_erased_page(mtd, chip, buf,
-							      addr);
-			/* erased page bitflips corrected */
-			if (err >= 0)
-				return err;
+			if (ret) 
+				dev_info(&host->pdev->dev,
+					"corrected %d bitflips in blank page at 0x%llx\n",
+					ret, (unsigned long long)addr);
+			return ret;
 		}
-
-		dev_dbg(ctrl->dev, "uncorrectable error at 0x%llx\n",
-			(unsigned long long)err_addr);
-		mtd->ecc_stats.failed++;
-		/* NAND layer expects zero on ECC errors */
-		return 0;
 	}
 
 	if (mtd_is_bitflip(err)) {
@@ -1789,10 +1955,8 @@ try_dmaread:
 static int brcmnand_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 			      uint8_t *buf, int oob_required, int page)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	u8 *oob = oob_required ? (u8 *)chip->oob_poi : NULL;
-
-	nand_read_page_op(chip, page, 0, NULL, 0);
 
 	return brcmnand_read(mtd, chip, host->last_addr,
 			mtd->writesize >> FC_SHIFT, (u32 *)buf, oob);
@@ -1801,11 +1965,9 @@ static int brcmnand_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 static int brcmnand_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				  uint8_t *buf, int oob_required, int page)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	u8 *oob = oob_required ? (u8 *)chip->oob_poi : NULL;
 	int ret;
-
-	nand_read_page_op(chip, page, 0, NULL, 0);
 
 	brcmnand_set_ecc_enabled(host, 0);
 	ret = brcmnand_read(mtd, chip, host->last_addr,
@@ -1825,7 +1987,7 @@ static int brcmnand_read_oob(struct mtd_info *mtd, struct nand_chip *chip,
 static int brcmnand_read_oob_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				 int page)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 
 	brcmnand_set_ecc_enabled(host, 0);
 	brcmnand_read(mtd, chip, (u64)page << chip->page_shift,
@@ -1835,13 +1997,30 @@ static int brcmnand_read_oob_raw(struct mtd_info *mtd, struct nand_chip *chip,
 	return 0;
 }
 
+static int brcmnand_read_subpage(struct mtd_info *mtd, struct nand_chip *chip,
+				 uint32_t data_offs, uint32_t readlen,
+				 uint8_t *bufpoi, int page)
+{
+	struct brcmnand_host *host = chip->priv;
+
+	return brcmnand_read(mtd, chip, host->last_addr + data_offs,
+			readlen >> FC_SHIFT, (u32 *)bufpoi, NULL);
+}
+
 static int brcmnand_write(struct mtd_info *mtd, struct nand_chip *chip,
 			  u64 addr, const u32 *buf, u8 *oob)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	unsigned int i, j, trans = mtd->writesize >> FC_SHIFT;
 	int status, ret = 0;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	u8* oob_in = oob;
+	if (brcmnand_check_dying_gasp(ctrl->soc)) {
+		dev_warn(ctrl->dev, "system is losing power, abort nand write at offset 0x%llx\n", addr);
+		return -EIO;
+	}
+#endif
 
 	dev_dbg(ctrl->dev, "write %llx <- %p\n", (unsigned long long)addr, buf);
 
@@ -1850,12 +2029,28 @@ static int brcmnand_write(struct mtd_info *mtd, struct nand_chip *chip,
 		buf = (u32 *)((unsigned long)buf & ~0x03);
 	}
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if ((chip->options & NAND_PAGE_NOP1) && !buf && oob) { // quit if writing OOB only to NOP=1 parallel NAND device
+		return 0;
+	}
+
+	if( buf && !oob ) {
+	 	u64 err_addr = 0;
+		oob = (u8 *)chip->oob_poi;
+		brcmnand_read_by_pio(mtd, chip, addr, trans, NULL, oob, &err_addr);
+	}
+#endif
+
 	brcmnand_wp(mtd, 0);
 
 	for (i = 0; i < ctrl->max_oob; i += 4)
 		oob_reg_write(ctrl, i, 0xffffffff);
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if (has_flash_dma(ctrl) && !oob_in && flash_dma_buf_ok(buf)) {
+#else
 	if (has_flash_dma(ctrl) && !oob && flash_dma_buf_ok(buf)) {
+#endif
 		if (brcmnand_dma_trans(host, addr, (u32 *)buf,
 					mtd->writesize, CMD_PROGRAM_PAGE))
 			ret = -EIO;
@@ -1873,12 +2068,12 @@ static int brcmnand_write(struct mtd_info *mtd, struct nand_chip *chip,
 		(void)brcmnand_read_reg(ctrl, BRCMNAND_CMD_ADDRESS);
 
 		if (buf) {
-			brcmnand_soc_data_bus_prepare(ctrl->soc, false);
+			brcmnand_soc_data_bus_prepare(ctrl->soc);
 
 			for (j = 0; j < FC_WORDS; j++, buf++)
 				brcmnand_write_fc(ctrl, j, *buf);
 
-			brcmnand_soc_data_bus_unprepare(ctrl->soc, false);
+			brcmnand_soc_data_bus_unprepare(ctrl->soc);
 		} else if (oob) {
 			for (j = 0; j < FC_WORDS; j++)
 				brcmnand_write_fc(ctrl, j, 0xffffffff);
@@ -1890,10 +2085,19 @@ static int brcmnand_write(struct mtd_info *mtd, struct nand_chip *chip,
 					host->hwcfg.sector_size_1k);
 		}
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		if( !buf && oob ) {
+			brcmnand_set_ecc_enabled(host, 0);
+		}
+#endif
 		/* we cannot use SPARE_AREA_PROGRAM when PARTIAL_PAGE_EN=0 */
 		brcmnand_send_cmd(host, CMD_PROGRAM_PAGE);
 		status = brcmnand_waitfunc(mtd, chip);
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		if( !buf && oob )
+			brcmnand_set_ecc_enabled(host, 1);
+#endif
 		if (status & NAND_STATUS_FAIL) {
 			dev_info(ctrl->dev, "program failed at %llx\n",
 				(unsigned long long)addr);
@@ -1907,30 +2111,26 @@ out:
 }
 
 static int brcmnand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
-			       const uint8_t *buf, int oob_required, int page)
+			       const uint8_t *buf, int oob_required)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	void *oob = oob_required ? chip->oob_poi : NULL;
 
-	nand_prog_page_begin_op(chip, page, 0, NULL, 0);
-	brcmnand_write(mtd, chip, host->last_addr, (const u32 *)buf, oob);
-
-	return nand_prog_page_end_op(chip);
+	return brcmnand_write(mtd, chip, host->last_addr, (const u32 *)buf, oob);
 }
 
 static int brcmnand_write_page_raw(struct mtd_info *mtd,
 				   struct nand_chip *chip, const uint8_t *buf,
-				   int oob_required, int page)
+				   int oob_required)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	void *oob = oob_required ? chip->oob_poi : NULL;
+	int ret;
 
-	nand_prog_page_begin_op(chip, page, 0, NULL, 0);
 	brcmnand_set_ecc_enabled(host, 0);
-	brcmnand_write(mtd, chip, host->last_addr, (const u32 *)buf, oob);
+	ret = brcmnand_write(mtd, chip, host->last_addr, (const u32 *)buf, oob);
 	brcmnand_set_ecc_enabled(host, 1);
-
-	return nand_prog_page_end_op(chip);
+	return ret;
 }
 
 static int brcmnand_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
@@ -1943,7 +2143,7 @@ static int brcmnand_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
 static int brcmnand_write_oob_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				  int page)
 {
-	struct brcmnand_host *host = nand_get_controller_data(chip);
+	struct brcmnand_host *host = chip->priv;
 	int ret;
 
 	brcmnand_set_ecc_enabled(host, 0);
@@ -2025,19 +2225,17 @@ static int brcmnand_set_cfg(struct brcmnand_host *host,
 	}
 	device_size = fls64(cfg->device_size) - fls64(BRCMNAND_MIN_DEVSIZE);
 
-	tmp = (cfg->blk_adr_bytes << CFG_BLK_ADR_BYTES_SHIFT) |
-		(cfg->col_adr_bytes << CFG_COL_ADR_BYTES_SHIFT) |
-		(cfg->ful_adr_bytes << CFG_FUL_ADR_BYTES_SHIFT) |
-		(!!(cfg->device_width == 16) << CFG_BUS_WIDTH_SHIFT) |
-		(device_size << CFG_DEVICE_SIZE_SHIFT);
+	tmp = (cfg->blk_adr_bytes << 8) |
+		(cfg->col_adr_bytes << 12) |
+		(cfg->ful_adr_bytes << 16) |
+		(!!(cfg->device_width == 16) << 23) |
+		(device_size << 24);
 	if (cfg_offs == cfg_ext_offs) {
-		tmp |= (page_size << CFG_PAGE_SIZE_SHIFT) |
-		       (block_size << CFG_BLK_SIZE_SHIFT);
+		tmp |= (page_size << 20) | (block_size << 28);
 		nand_writereg(ctrl, cfg_offs, tmp);
 	} else {
 		nand_writereg(ctrl, cfg_offs, tmp);
-		tmp = (page_size << CFG_EXT_PAGE_SIZE_SHIFT) |
-		      (block_size << CFG_EXT_BLK_SIZE_SHIFT);
+		tmp = page_size | (block_size << 4);
 		nand_writereg(ctrl, cfg_ext_offs, tmp);
 	}
 
@@ -2053,6 +2251,10 @@ static int brcmnand_set_cfg(struct brcmnand_host *host,
 	/* threshold = ceil(BCH-level * 0.75) */
 	brcmnand_wr_corr_thresh(host, DIV_ROUND_UP(chip->ecc.strength * 3, 4));
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	brcmnand_adjust_timing(host, cfg);
+#endif
+
 	return 0;
 }
 
@@ -2067,6 +2269,11 @@ static void brcmnand_print_cfg(struct brcmnand_host *host,
 		cfg->page_size >= 1024 ? "KiB" : "B",
 		cfg->spare_area_size, cfg->device_width);
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if (host->chip.options & NAND_PAGE_NOP1)
+		buf += sprintf(buf, ", NOP=1");
+#endif
+	
 	/* Account for Hamming ECC and for BCH 512B vs 1KiB sectors */
 	if (is_hamming_ecc(host->ctrl, cfg))
 		sprintf(buf, ", Hamming ECC");
@@ -2090,23 +2297,54 @@ static inline int get_blk_adr_bytes(u64 size, u32 writesize)
 
 static int brcmnand_setup_dev(struct brcmnand_host *host)
 {
-	struct mtd_info *mtd = nand_to_mtd(&host->chip);
+	struct mtd_info *mtd = &host->mtd;
 	struct nand_chip *chip = &host->chip;
 	struct brcmnand_controller *ctrl = host->ctrl;
 	struct brcmnand_cfg *cfg = &host->hwcfg;
 	char msg[128];
 	u32 offs, tmp, oob_sector;
 	int ret;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	int sector_size_1k = 0;
+#endif
 
 	memset(cfg, 0, sizeof(*cfg));
 
-	ret = of_property_read_u32(nand_get_flash_node(chip),
-				   "brcm,nand-oob-sector-size",
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/* save the timing parameter from nand id table */
+	cfg->timing_1 = chip->timing_1;
+	cfg->timing_2 = chip->timing_2;
+
+	/* set ECC size and strength based on hw configuration from strap 
+	 * if dtb does not specify them 
+	 */
+	sector_size_1k = brcmnand_get_sector_size_1k(host);
+	if (chip->ecc.size == 0) {
+		if (sector_size_1k< 0)
+			chip->ecc.size = 512;
+		else
+			chip->ecc.size = 512<<sector_size_1k;
+	}
+	chip->ecc.strength = brcmnand_get_ecc_strength(host);
+	if (chip->ecc.strength == 0) {
+		dev_err(ctrl->dev, "ECC disable not supported\n");
+		return -EINVAL;
+	}
+#endif
+
+	ret = of_property_read_u32(chip->dn, "brcm,nand-oob-sector-size",
 				   &oob_sector);
 	if (ret) {
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		/* set spare area based on hw configuration from strap 
+		 * if dtb does not specify them 
+		 */
+		cfg->spare_area_size = brcmnand_get_spare_size(host);
+#else
 		/* Use detected size */
 		cfg->spare_area_size = mtd->oobsize /
 					(mtd->writesize >> FC_SHIFT);
+#endif
 	} else {
 		cfg->spare_area_size = oob_sector;
 	}
@@ -2125,31 +2363,9 @@ static int brcmnand_setup_dev(struct brcmnand_host *host)
 	cfg->col_adr_bytes = 2;
 	cfg->blk_adr_bytes = get_blk_adr_bytes(mtd->size, mtd->writesize);
 
-	if (chip->ecc.mode != NAND_ECC_HW) {
-		dev_err(ctrl->dev, "only HW ECC supported; selected: %d\n",
-			chip->ecc.mode);
-		return -EINVAL;
-	}
-
-	if (chip->ecc.algo == NAND_ECC_UNKNOWN) {
-		if (chip->ecc.strength == 1 && chip->ecc.size == 512)
-			/* Default to Hamming for 1-bit ECC, if unspecified */
-			chip->ecc.algo = NAND_ECC_HAMMING;
-		else
-			/* Otherwise, BCH */
-			chip->ecc.algo = NAND_ECC_BCH;
-	}
-
-	if (chip->ecc.algo == NAND_ECC_HAMMING && (chip->ecc.strength != 1 ||
-						   chip->ecc.size != 512)) {
-		dev_err(ctrl->dev, "invalid Hamming params: %d bits per %d bytes\n",
-			chip->ecc.strength, chip->ecc.size);
-		return -EINVAL;
-	}
-
 	switch (chip->ecc.size) {
 	case 512:
-		if (chip->ecc.algo == NAND_ECC_HAMMING)
+		if (chip->ecc.strength == 1) /* Hamming */
 			cfg->ecc_level = 15;
 		else
 			cfg->ecc_level = chip->ecc.strength;
@@ -2200,22 +2416,32 @@ static int brcmnand_setup_dev(struct brcmnand_host *host)
 	if (ctrl->nand_version >= 0x0702)
 		tmp |= ACC_CONTROL_RD_ERASED;
 	tmp &= ~ACC_CONTROL_FAST_PGM_RDIN;
-	if (ctrl->features & BRCMNAND_HAS_PREFETCH)
-		tmp &= ~ACC_CONTROL_PREFETCH;
-
+	if (ctrl->features & BRCMNAND_HAS_PREFETCH) {
+		/*
+		 * FIXME: Flash DMA + prefetch may see spurious erased-page ECC
+		 * errors
+		 */
+		if (has_flash_dma(ctrl))
+			tmp &= ~ACC_CONTROL_PREFETCH;
+		else
+			tmp |= ACC_CONTROL_PREFETCH;
+	}
 	nand_writereg(ctrl, offs, tmp);
 
 	return 0;
 }
 
-static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
+static int brcmnand_init_cs(struct brcmnand_host *host)
 {
 	struct brcmnand_controller *ctrl = host->ctrl;
+	struct device_node *dn = host->of_node;
 	struct platform_device *pdev = host->pdev;
 	struct mtd_info *mtd;
 	struct nand_chip *chip;
 	int ret;
-	u16 cfg_offs;
+#if !defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	struct mtd_part_parser_data ppdata = { .of_node = dn };
+#endif
 
 	ret = of_property_read_u32(dn, "reg", &host->cs);
 	if (ret) {
@@ -2223,11 +2449,12 @@ static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
 		return -ENXIO;
 	}
 
-	mtd = nand_to_mtd(&host->chip);
+	mtd = &host->mtd;
 	chip = &host->chip;
 
-	nand_set_flash_node(chip, dn);
-	nand_set_controller_data(chip, host);
+	chip->dn = dn;
+	chip->priv = host;
+	mtd->priv = chip;
 	mtd->name = devm_kasprintf(&pdev->dev, GFP_KERNEL, "brcmnand.%d",
 				   host->cs);
 	mtd->owner = THIS_MODULE;
@@ -2245,6 +2472,7 @@ static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
 
 	chip->ecc.mode = NAND_ECC_HW;
 	chip->ecc.read_page = brcmnand_read_page;
+	chip->ecc.read_subpage = brcmnand_read_subpage;
 	chip->ecc.write_page = brcmnand_write_page;
 	chip->ecc.read_page_raw = brcmnand_read_page_raw;
 	chip->ecc.write_page_raw = brcmnand_write_page_raw;
@@ -2254,15 +2482,6 @@ static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
 	chip->ecc.write_oob = brcmnand_write_oob;
 
 	chip->controller = &ctrl->controller;
-
-	/*
-	 * The bootloader might have configured 16bit mode but
-	 * NAND READID command only works in 8bit mode. We force
-	 * 8bit mode here to ensure that NAND READID commands works.
-	 */
-	cfg_offs = brcmnand_cs_offset(ctrl, host->cs, BRCMNAND_CS_CFG);
-	nand_writereg(ctrl, cfg_offs,
-		      nand_readreg(ctrl, cfg_offs) & ~CFG_BUS_WIDTH);
 
 	if (nand_scan_ident(mtd, 1, NULL))
 		return -ENXIO;
@@ -2275,8 +2494,8 @@ static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
 	 */
 	chip->options |= NAND_USE_BOUNCE_BUFFER;
 
-	if (chip->bbt_options & NAND_BBT_USE_FLASH)
-		chip->bbt_options |= NAND_BBT_NO_OOB;
+	if (of_get_nand_on_flash_bbt(dn))
+		chip->bbt_options |= NAND_BBT_USE_FLASH | NAND_BBT_NO_OOB;
 
 	if (brcmnand_setup_dev(host))
 		return -ENXIO;
@@ -2285,14 +2504,19 @@ static int brcmnand_init_cs(struct brcmnand_host *host, struct device_node *dn)
 	/* only use our internal HW threshold */
 	mtd->bitflip_threshold = 1;
 
-	ret = brcmstb_choose_ecc_layout(host);
-	if (ret)
-		return ret;
+	chip->ecc.layout = brcmnand_choose_ecc_layout(host);
+	if (!chip->ecc.layout)
+		return -ENXIO;
 
 	if (nand_scan_tail(mtd))
 		return -ENXIO;
 
-	return mtd_device_register(mtd, NULL, 0);
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	setup_mtd_parts(mtd);
+	return 0;
+#else
+	return mtd_device_parse_register(mtd, NULL, &ppdata, NULL, 0);
+#endif
 }
 
 static void brcmnand_save_restore_cs_config(struct brcmnand_host *host,
@@ -2366,12 +2590,13 @@ static int brcmnand_resume(struct device *dev)
 	}
 
 	list_for_each_entry(host, &ctrl->host_list, node) {
-		struct nand_chip *chip = &host->chip;
+		struct mtd_info *mtd = &host->mtd;
+		struct nand_chip *chip = mtd->priv;
 
 		brcmnand_save_restore_cs_config(host, 1);
 
 		/* Reset the chip, required by some chips after power-up */
-		nand_reset_op(chip);
+		chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
 	}
 
 	return 0;
@@ -2424,33 +2649,21 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 
 	init_completion(&ctrl->done);
 	init_completion(&ctrl->dma_done);
-	nand_hw_control_init(&ctrl->controller);
+	spin_lock_init(&ctrl->controller.lock);
+	init_waitqueue_head(&ctrl->controller.wq);
 	INIT_LIST_HEAD(&ctrl->host_list);
 
 	/* NAND register range */
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	ctrl->nand_base = devm_ioremap_resource(dev, res);
+
 	if (IS_ERR(ctrl->nand_base))
 		return PTR_ERR(ctrl->nand_base);
-
-	/* Enable clock before using NAND registers */
-	ctrl->clk = devm_clk_get(dev, "nand");
-	if (!IS_ERR(ctrl->clk)) {
-		ret = clk_prepare_enable(ctrl->clk);
-		if (ret)
-			return ret;
-	} else {
-		ret = PTR_ERR(ctrl->clk);
-		if (ret == -EPROBE_DEFER)
-			return ret;
-
-		ctrl->clk = NULL;
-	}
 
 	/* Initialize NAND revision */
 	ret = brcmnand_revision_init(ctrl);
 	if (ret)
-		goto err;
+		return ret;
 
 	/*
 	 * Most chips have this cache at a fixed offset within 'nand' block.
@@ -2459,10 +2672,9 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "nand-cache");
 	if (res) {
 		ctrl->nand_fc = devm_ioremap_resource(dev, res);
-		if (IS_ERR(ctrl->nand_fc)) {
-			ret = PTR_ERR(ctrl->nand_fc);
-			goto err;
-		}
+
+		if (IS_ERR(ctrl->nand_fc))
+			return PTR_ERR(ctrl->nand_fc);
 	} else {
 		ctrl->nand_fc = ctrl->nand_base +
 				ctrl->reg_offsets[BRCMNAND_FC_BASE];
@@ -2472,10 +2684,8 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "flash-dma");
 	if (res) {
 		ctrl->flash_dma_base = devm_ioremap_resource(dev, res);
-		if (IS_ERR(ctrl->flash_dma_base)) {
-			ret = PTR_ERR(ctrl->flash_dma_base);
-			goto err;
-		}
+		if (IS_ERR(ctrl->flash_dma_base))
+			return PTR_ERR(ctrl->flash_dma_base);
 
 		flash_dma_writel(ctrl, FLASH_DMA_MODE, 1); /* linked-list */
 		flash_dma_writel(ctrl, FLASH_DMA_ERROR_STATUS, 0);
@@ -2484,16 +2694,13 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 		ctrl->dma_desc = dmam_alloc_coherent(dev,
 						     sizeof(*ctrl->dma_desc),
 						     &ctrl->dma_pa, GFP_KERNEL);
-		if (!ctrl->dma_desc) {
-			ret = -ENOMEM;
-			goto err;
-		}
+		if (!ctrl->dma_desc)
+			return -ENOMEM;
 
 		ctrl->dma_irq = platform_get_irq(pdev, 1);
 		if ((int)ctrl->dma_irq < 0) {
 			dev_err(dev, "missing FLASH_DMA IRQ\n");
-			ret = -ENODEV;
-			goto err;
+			return -ENODEV;
 		}
 
 		ret = devm_request_irq(dev, ctrl->dma_irq,
@@ -2502,7 +2709,7 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 		if (ret < 0) {
 			dev_err(dev, "can't allocate IRQ %d: error %d\n",
 					ctrl->dma_irq, ret);
-			goto err;
+			return ret;
 		}
 
 		dev_info(dev, "enabling FLASH_DMA\n");
@@ -2525,70 +2732,72 @@ int brcmnand_probe(struct platform_device *pdev, struct brcmnand_soc *soc)
 	/* IRQ */
 	ctrl->irq = platform_get_irq(pdev, 0);
 	if ((int)ctrl->irq < 0) {
-		dev_err(dev, "no IRQ defined\n");
-		ret = -ENODEV;
-		goto err;
-	}
-
-	/*
-	 * Some SoCs integrate this controller (e.g., its interrupt bits) in
-	 * interesting ways
-	 */
-	if (soc) {
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+#if !defined(CONFIG_BCM947189)
+		ctrl->irq = INTERRUPT_ID_NAND_FLASH;
+#endif
+		/* switch to polling for better throughput for now */
+		ctrl->polling = 1;
 		ctrl->soc = soc;
+#else
+		return -ENODEV;
+#endif
+	}
 
-		ret = devm_request_irq(dev, ctrl->irq, brcmnand_irq, 0,
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if (!ctrl->polling) {
+#endif
+		/*
+		 * Some SoCs integrate this controller (e.g., its interrupt bits) in
+		 * interesting ways
+		 */
+		if (soc) {
+			ctrl->soc = soc;
+
+			ret = devm_request_irq(dev, ctrl->irq, brcmnand_irq, 0,
 				       DRV_NAME, ctrl);
 
-		/* Enable interrupt */
-		ctrl->soc->ctlrdy_ack(ctrl->soc);
-		ctrl->soc->ctlrdy_set_enabled(ctrl->soc, true);
-	} else {
-		/* Use standard interrupt infrastructure */
-		ret = devm_request_irq(dev, ctrl->irq, brcmnand_ctlrdy_irq, 0,
+			/* Enable interrupt */
+			ctrl->soc->ctlrdy_ack(ctrl->soc);
+			ctrl->soc->ctlrdy_set_enabled(ctrl->soc, true);
+		} else {
+			/* Use standard interrupt infrastructure */
+			ret = devm_request_irq(dev, ctrl->irq, brcmnand_ctlrdy_irq, 0,
 				       DRV_NAME, ctrl);
+		}
+		if (ret < 0) {
+			dev_err(dev, "can't allocate IRQ %d: error %d\n",
+				ctrl->irq, ret);
+			return ret;
+		}
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
 	}
-	if (ret < 0) {
-		dev_err(dev, "can't allocate IRQ %d: error %d\n",
-			ctrl->irq, ret);
-		goto err;
-	}
+#endif
 
 	for_each_available_child_of_node(dn, child) {
 		if (of_device_is_compatible(child, "brcm,nandcs")) {
 			struct brcmnand_host *host;
 
 			host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
-			if (!host) {
-				of_node_put(child);
-				ret = -ENOMEM;
-				goto err;
-			}
+			if (!host)
+				return -ENOMEM;
 			host->pdev = pdev;
 			host->ctrl = ctrl;
+			host->of_node = child;
 
-			ret = brcmnand_init_cs(host, child);
-			if (ret) {
-				devm_kfree(dev, host);
+			ret = brcmnand_init_cs(host);
+			if (ret)
 				continue; /* Try all chip-selects */
-			}
 
 			list_add_tail(&host->node, &ctrl->host_list);
 		}
 	}
 
 	/* No chip-selects could initialize properly */
-	if (list_empty(&ctrl->host_list)) {
-		ret = -ENODEV;
-		goto err;
-	}
+	if (list_empty(&ctrl->host_list))
+		return -ENODEV;
 
 	return 0;
-
-err:
-	clk_disable_unprepare(ctrl->clk);
-	return ret;
-
 }
 EXPORT_SYMBOL_GPL(brcmnand_probe);
 
@@ -2598,9 +2807,7 @@ int brcmnand_remove(struct platform_device *pdev)
 	struct brcmnand_host *host;
 
 	list_for_each_entry(host, &ctrl->host_list, node)
-		nand_release(nand_to_mtd(&host->chip));
-
-	clk_disable_unprepare(ctrl->clk);
+		nand_release(&host->mtd);
 
 	dev_set_drvdata(&pdev->dev, NULL);
 
@@ -2613,3 +2820,5 @@ MODULE_AUTHOR("Kevin Cernekee");
 MODULE_AUTHOR("Brian Norris");
 MODULE_DESCRIPTION("NAND driver for Broadcom chips");
 MODULE_ALIAS("platform:brcmnand");
+
+#endif

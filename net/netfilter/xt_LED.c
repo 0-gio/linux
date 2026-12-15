@@ -59,6 +59,12 @@ led_tg(struct sk_buff *skb, const struct xt_action_param *par)
 	struct xt_led_info_internal *ledinternal = ledinfo->internal_data;
 	unsigned long led_delay = XT_LED_BLINK_DELAY;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG_FEATURE)
+	skb->ipt_check |= IPT_TARGET_LED;
+	if ( skb->ipt_check & IPT_TARGET_CHECK )
+		return XT_CONTINUE;
+#endif
+
 	/*
 	 * If "always blink" is enabled, and there's still some time until the
 	 * LED will switch off, briefly switch it off now.
@@ -141,11 +147,10 @@ static int led_tg_check(const struct xt_tgchk_param *par)
 		goto exit_alloc;
 	}
 
-	/* Since the letinternal timer can be shared between multiple targets,
-	 * always set it up, even if the current target does not need it
-	 */
-	setup_timer(&ledinternal->timer, led_timeout_callback,
-		    (unsigned long)ledinternal);
+	/* See if we need to set up a timer */
+	if (ledinfo->delay > 0)
+		setup_timer(&ledinternal->timer, led_timeout_callback,
+			    (unsigned long)ledinternal);
 
 	list_add_tail(&ledinternal->list, &xt_led_triggers);
 
@@ -182,7 +187,8 @@ static void led_tg_destroy(const struct xt_tgdtor_param *par)
 
 	list_del(&ledinternal->list);
 
-	del_timer_sync(&ledinternal->timer);
+	if (ledinfo->delay > 0)
+		del_timer_sync(&ledinternal->timer);
 
 	led_trigger_unregister(&ledinternal->netfilter_led_trigger);
 

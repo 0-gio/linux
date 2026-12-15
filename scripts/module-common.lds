@@ -4,10 +4,7 @@
  * combine them automatically.
  */
 SECTIONS {
-	/DISCARD/ : {
-		*(.discard)
-		*(.discard.*)
-	}
+	/DISCARD/ : { *(.discard) }
 
 	__ksymtab		0 : { *(SORT(___ksymtab+*)) }
 	__ksymtab_gpl		0 : { *(SORT(___ksymtab_gpl+*)) }
@@ -22,7 +19,4 @@ SECTIONS {
 
 	. = ALIGN(8);
 	.init_array		0 : { *(SORT(.init_array.*)) *(.init_array) }
-	.ctors			0 : { *(SORT(.ctors.*)) *(.ctors) }
-
-	__jump_table		0 : ALIGN(8) { KEEP(*(__jump_table)) }
 }

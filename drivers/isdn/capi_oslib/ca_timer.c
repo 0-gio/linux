@@ -1,19 +1,10 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 #include <linux/jiffies.h>
-#pragma GCC pop_options
-
-#if __has_include(<avm/pcmlink/ul.h>)
-#include <avm/pcmlink/ul.h>
-#else
 #include <linux/pcmlink_ul.h>
-#endif
 #include "debug.h"
 #include "ca.h"
 
@@ -59,14 +50,14 @@ EXPORT_SYMBOL(CA_TIMER_DELETE);
 \*-------------------------------------------------------------------------------------*/
 unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param, enum CA_RESTARTTIMER (*_Func)(unsigned int param)) {
 	unsigned long flags;
-	if (index >= CA_TIMER_Anz )
+	if (index >= CA_TIMER_Anz ) 
 		return 1;
 
 	pcmlink_ul_lock(&ca_timer_lock, &flags);
 	CA_TIMERS[index].Func  = NULL;
 	pcmlink_ul_unlock(&ca_timer_lock, &flags);
 	CA_TIMERS[index].Start = CA_MSEC();
-	CA_TIMERS[index].Tics  = TimeoutValue;
+	CA_TIMERS[index].Tics  = TimeoutValue; 
 	CA_TIMERS[index].Param = _Param;
 	CA_TIMERS[index].Func  = _Func;
 	return 0;
@@ -78,7 +69,7 @@ EXPORT_SYMBOL(CA_TIMER_START);
 \*-------------------------------------------------------------------------------------*/
 int CA_TIMER_STOP (unsigned index) {
 	unsigned long flags;
-	if (index >= CA_TIMER_Anz )
+	if (index >= CA_TIMER_Anz ) 
 		return 1;
 	pcmlink_ul_lock(&ca_timer_lock, &flags);
 	CA_TIMERS[index].Func = NULL;
@@ -97,7 +88,7 @@ void CA_TIMER_POLL (void) {
 	enum CA_RESTARTTIMER (*tfunc)(unsigned int param);
 	unsigned int tparam;
 
-	if(CA_TIMERS == NULL)
+	if(CA_TIMERS == NULL) 
 		return;
 
 	T = (struct capi_timer *)&CA_TIMERS[0];

@@ -25,6 +25,14 @@ menuconfig NET
 
 if NET
 
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+    default n
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -45,29 +53,22 @@ config COMPAT_NETLINK_MESSAGES
 	  Newly written code should NEVER need this option but do
 	  compat-independent messages instead!
 
-config NET_INGRESS
-	bool
-
-config NET_EGRESS
-	bool
-
 menu "Networking options"
 
-source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-source "net/mcast_helper/Kconfig"
 
-config AVM_RECV_HOOKS
-	bool "Module hooks in for received packets (AVM)"
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
 	depends on AVM_ENHANCED
 	default y
-	help
-	  This option enables the receive and early receive hooks for incoming
-	  packets (in netif_receive_skb()). These are required for kdsldsmod to
-	  do anything useful.
+	---help---
+	  AVM extension
+
+	  Stores the lowest-level input device in skb, because iif gets overwritten as
+	  the skb travels through the networking stack
 
 config INET
 	bool "TCP/IP networking"
@@ -93,45 +94,63 @@ config INET
 
 	  Short answer: say Y.
 
-config UDP_REDIRECT
-	bool "Kernel Packet Interface for UDP re-direction"
-	help
-	  You can say Y here if you want to use hooks from kernel for
-	  UDP re-direction (KPI2UDP redirection)
+config BLOG
+	bool "Enable Network Buffer Logging"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
 
-config INTEL_IPQOS
-	bool "IPQOS support"
-	help
-	  Intel IPQOS support
+	  Say N unless you wish to debug kernel networking stack.
 
-config INTEL_IPQOS_MARK_SKBPRIO
-	bool "Will derive skb prio from nfmark(0-31) bits 6-9"
-	depends on INTEL_IPQOS
-	help
-	  Select this to to derive skb priority from nfmark.
+config BLOG_IPV6
+	bool "Enable Network Buffer Logging of IPv6 packets"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of IPv6 protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
 
-	  If unsure, say N.
+	  Say N unless you wish to debug IPv6 kernel networking stack.
 
-config INTEL_IPQOS_ACCEL_DISABLE
-	bool "IPQOS Accelration Disable Support"
-	depends on INTEL_IPQOS
-	help
-	  Enable/Disable 'PPA session learning' using bit 13 in EXTMARK
+config BLOG_MCAST
+	bool "Enable Network Buffer Logging support for Multicast packets"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of Multicast packet replication in Linux networking stack.
 
-	  If unsure  say N
+	  Say N unless you wish to debug Multicast in networking stack.
 
-config VLAN_8021Q_COPY_TO_EXTMARK
-	bool "Will copy 8021Q vlan-id and vlan-prio into extmark"
-	depends on VLAN_8021Q && NETWORK_EXTMARK
-	help
-	  Select this to copy 8021Q valn-id and vlan-prio into extmark.
+config BLOG_GRE
+	bool "Enable GRE support"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of GRE protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
 
-	  If unsure, say N.
+	  Say N unless you wish to debug GRE in networking stack.
+
+config BLOG_FEATURE
+	bool "Enable Per Packet Modification support for packet flow"
+	depends on BCM_KF_BLOG
+	---help---
+	  Enhance the flow cache to be able to modify the packets on the fly.
+
+config BLOG_L2TP
+	bool "Enable L2TP support"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of L2TP protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
+
+	  Say N unless you wish to debug l2TP in networking stack.
 
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
+#if defined(CONFIG_BCM_MPTCP) && defined(CONFIG_BCM_KF_MPTCP)
+source "net/mptcp/Kconfig"
+#endif
 
 endif # if INET
 
@@ -145,13 +164,6 @@ config NETWORK_SECMARK
 config NET_PTP_CLASSIFY
 	def_bool n
 
-config NETWORK_EXTMARK
-	bool "Extended Marking"
-	help
-	  This enables extended marking in sk_buff strucure. This is
-	  extension of nfmark.
-	  If you are unsure how to answer this question, answer N.
-
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
 	select NET_PTP_CLASSIFY
@@ -161,17 +173,6 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
-
-config AVM_GENERIC_CONNTRACK
-	bool "Generic connection tracking interface (AVM)"
-	depends on AVM_ENHANCED
-	default y
-	help
-	  This allows the use of a connection tracking with
-	  a generic interface to access the connection tracking
-	  entries. Do not use together with NETFILTER connection
-	  tracking.
-
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -287,6 +288,9 @@ source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
 source "net/phonet/Kconfig"
 source "net/6lowpan/Kconfig"
+if BCM_KF_MHI
+source "net/mhi/Kconfig"
+endif
 source "net/ieee802154/Kconfig"
 source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
@@ -299,9 +303,6 @@ source "net/netlink/Kconfig"
 source "net/mpls/Kconfig"
 source "net/hsr/Kconfig"
 source "net/switchdev/Kconfig"
-source "net/l3mdev/Kconfig"
-source "net/qrtr/Kconfig"
-source "net/ncsi/Kconfig"
 
 config RPS
 	bool
@@ -319,17 +320,9 @@ config XPS
 	depends on SMP
 	default y
 
-config HWBM
-       bool
-
-config SOCK_CGROUP_DATA
-	bool
-	default n
-
 config CGROUP_NET_PRIO
 	bool "Network priority cgroup"
 	depends on CGROUPS
-	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
 	  a per-interface basis.
@@ -337,7 +330,6 @@ config CGROUP_NET_PRIO
 config CGROUP_NET_CLASSID
 	bool "Network classid cgroup"
 	depends on CGROUPS
-	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use as general purpose socket classid marker that is
 	  being used in cls_cgroup and for netfilter matching.
@@ -354,17 +346,14 @@ config BQL
 
 config BPF_JIT
 	bool "enable BPF Just In Time compiler"
-	depends on HAVE_CBPF_JIT || HAVE_EBPF_JIT
+	depends on HAVE_BPF_JIT
 	depends on MODULES
 	---help---
 	  Berkeley Packet Filter filtering capabilities are normally handled
 	  by an interpreter. This option allows kernel to generate a native
 	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump).
-
-	  Note, admin should enable this feature changing:
-	  /proc/sys/net/core/bpf_jit_enable
-	  /proc/sys/net/core/bpf_jit_harden (optional)
+	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
+	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
 config NET_FLOW_LIMIT
 	bool
@@ -432,8 +421,6 @@ source "net/can/Kconfig"
 source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
 source "net/rxrpc/Kconfig"
-source "net/kcm/Kconfig"
-source "net/strparser/Kconfig"
 
 config FIB_RULES
 	bool
@@ -458,56 +445,19 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
-config LWTUNNEL
-	bool "Network light weight tunnels"
-	---help---
-	  This feature provides an infrastructure to support light weight
-	  tunnels like mpls. There is no netdevice associated with a light
-	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
-	  with light weight tunnel state associated with fib routes.
-
-config DST_CACHE
-	bool
-	default n
-
-config NET_DEVLINK
-	tristate "Network physical/parent device Netlink interface"
-	help
-	  Network physical/parent device Netlink interface provides
-	  infrastructure to support access to physical chip-wide config and
-	  monitoring.
-
-config MAY_USE_DEVLINK
-	tristate
-	default m if NET_DEVLINK=m
-	default y if NET_DEVLINK=y || NET_DEVLINK=n
-	help
-	  Drivers using the devlink infrastructure should have a dependency
-	  on MAY_USE_DEVLINK to ensure they do not cause link errors when
-	  devlink is a loadable module and the driver using it is built-in.
-
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"
 	depends on AVM_ENHANCED
-	depends on NET_SCHED
 	default y
-	help
-	  This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	  Skbs arriving on this socket will inherit this.
-	  We need this to automatically give voice traffic better priority.
+	---help---
+	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	Skbs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
 
-	  Say y
+	Say y
 
 endif   # if NET
 
-# Used by archs to tell that they support BPF JIT compiler plus which flavour.
-# Only one of the two can be selected for a specific arch since eBPF JIT supersedes
-# the cBPF JIT.
-
-# Classic BPF JIT (cBPF)
-config HAVE_CBPF_JIT
-	bool
-
-# Extended BPF JIT (eBPF)
-config HAVE_EBPF_JIT
+# Used by archs to tell that they support BPF_JIT
+config HAVE_BPF_JIT
 	bool

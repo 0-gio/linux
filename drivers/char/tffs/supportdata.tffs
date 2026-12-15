@@ -6,14 +6,7 @@ ENC_EXE="/bin/openssl_smime"
 
 if [ "`echo emailnotify.supportdata_enhanced | ar7cfgctl -s`" = yes ]
 then
-    parts=$(sed -nr 'y/ /_/;s/^(mtd[0-9]+):.+"((nand-)*tffs(_\([12]\))*)"$/\2#\1/p' /proc/mtd)
-    if [ -z "$parts" ]; then
-        for disk in /dev/disk/by-partlabel/AVM_TFFS*; do
-            parts=$(printf "%s\n%s#%s" "$parts" "$(basename "$disk")" "$(basename "$(readlink -f "$disk")")")
-        done
-    fi
-
-    for tffs in $parts
+    for tffs in `sed -nr 'y/ /_/;s/^(mtd[0-9]+):.+"((nand-)*tffs(_\([12]\))*)"$/\2#\1/p' /proc/mtd`
     do
         mtd_dev="/dev/${tffs##*#}"
         mtd_name="${tffs%%#*}"

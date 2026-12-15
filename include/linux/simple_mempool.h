@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/sammel/simple_mempool.h>
-#endif
+../../drivers/char/avm_new/linux_simple_mempool.h

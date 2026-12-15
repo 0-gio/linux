@@ -1,10 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
-
+/**
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 #if defined(__KERNEL__)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -20,18 +32,16 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <asm/atomic.h>
-#pragma GCC pop_options
-#endif /*--- #if defined(__KERNEL__) ---*/
-
+#endif/*--- #if defined(__KERNEL__) ---*/
 /*--- #include <linux/avm_event.h> ---*/
 #include "avm_sammel.h"
-#include <avm/event/event.h>
+#include "avm_event.h"
 #include "avm_event_intern.h"
 
 #if defined(__KERNEL__)
-#define LOCAL_LOCK() spin_lock_irqsave(&avm_event_lock, flags)
-#define LOCAL_UNLOCK() spin_unlock_irqrestore(&avm_event_lock, flags)
-#endif /*--- #if defined(__KERNEL__) ---*/
+#define LOCAL_LOCK()                    spin_lock_irqsave(&avm_event_lock, flags)
+#define LOCAL_UNLOCK()                  spin_unlock_irqrestore(&avm_event_lock, flags)
+#endif/*--- #if defined(__KERNEL__) ---*/
 static struct _avm_event_item *Items;
 static struct _avm_event_data *Datas;
 static unsigned int max_Items, max_Datas;
@@ -56,16 +66,14 @@ int avm_event_deinit2(void)
 	if (free_Items.data) {
 		/*--- check if all Items are in free Queue ---*/
 		if (free_Items.count != (free_Items.size - 1)) {
-			pr_err("[avm_event] ERROR: not all Item(s) freeed %u missing\n",
-			       (free_Items.size - 1) - free_Items.count);
+			pr_err("[avm_event] ERROR: not all Item(s) freeed %u missing\n", (free_Items.size - 1) - free_Items.count);
 			return 1;
 		}
 	}
 	if (free_Datas.data) {
 		/*--- check if all Datas are in free Queue ---*/
 		if (free_Datas.count != (free_Datas.size - 1)) {
-			pr_err("[avm_event] ERROR: not all Data(s) freeed %u missing\n",
-			       (free_Datas.size - 1) - free_Datas.count);
+			pr_err("[avm_event] ERROR: not all Data(s) freeed %u missing\n", (free_Datas.size - 1) - free_Datas.count);
 			return 1;
 		}
 	}
@@ -89,8 +97,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 {
 	unsigned int i;
 
-	Items = (struct _avm_event_item *)kmalloc(
-		sizeof(struct _avm_event_item) * max_items, GFP_ATOMIC);
+	Items = (struct _avm_event_item *)kmalloc(sizeof(struct _avm_event_item) * max_items, GFP_ATOMIC);
 	if (Items == NULL) {
 		return -ENOMEM;
 	}
@@ -107,8 +114,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 		Items[i].data = NULL;
 		free_Items.data[i] = &Items[i];
 		if (i < max_items - 1)
-			Items[i].debug =
-				(struct _avm_event_data *)&(Items[i + 1]);
+			Items[i].debug = (struct _avm_event_data *)&(Items[i + 1]);
 		else
 			Items[i].debug = NULL;
 	}

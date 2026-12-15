@@ -8,7 +8,7 @@
 #include <linux/if.h>
 #include <linux/if_packet.h>
 #include <linux/skbuff.h>
-#include <avm/net_trace/net_trace.h>
+#include <linux/avm_net_trace.h>
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
@@ -17,6 +17,7 @@
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
 DEFINE_SPINLOCK(avm_net_trace_lock);
 
+#ifdef AVM_NET_TRACE_UDEV
 static struct class *avm_net_trace_class;
 
 static int avm_net_trace_major = 0;
@@ -63,6 +64,9 @@ static void avm_net_trace_udev_work_func(struct work_struct *dummy) {
 	}
 	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 }
+#else
+static const int avm_net_trace_major = AVM_NET_TRACE_MAJOR;
+#endif // AVM_NET_TRACE_UDEV
 
 int __avm_net_trace_func (
 		struct avm_net_trace *ant, struct sk_buff *skb, 
@@ -543,8 +547,10 @@ int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, i
 	ant->rbuf_size = rbuf_size;
 	ntd->ant = ant;
 
+#ifdef AVM_NET_TRACE_UDEV
 	ant->udev_device = NULL;
 	schedule_work(&avm_net_trace_udev_work);
+#endif
 
 	printk (KERN_INFO "avm_net_trace: New net trace device '%s' registered with minor %d.\n",
 			ntd->name, ant->minor);
@@ -578,7 +584,9 @@ void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 	avm_net_trace[ntd->minor].ntd = NULL;
 	ntd->ant = NULL;
 
+#ifdef AVM_NET_TRACE_UDEV
 	schedule_work(&avm_net_trace_udev_work);
+#endif
 
 	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 }
@@ -639,12 +647,14 @@ static int __init avm_net_trace_init (void) {
 
 	memset (&avm_net_trace, 0, sizeof avm_net_trace);
 
+#ifdef AVM_NET_TRACE_UDEV
 	if (ret > 0) {
 		avm_net_trace_major = ret;
 	}
 	
 	avm_net_trace_class = class_create(THIS_MODULE, "avm_net_trace");
 	device_create(avm_net_trace_class, NULL, MKDEV(avm_net_trace_major, 0), NULL, "avm_net_trace0");
+#endif
 
 	printk (KERN_INFO "avm_net_trace: Up and running.\n");
 
@@ -667,10 +677,12 @@ static void __exit avm_net_trace_exit (void) {
 
 	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
+#ifdef AVM_NET_TRACE_UDEV
 	avm_net_trace_udev_work_func (NULL);
 	
 	device_destroy(avm_net_trace_class, MKDEV(avm_net_trace_major, 0));
 	class_destroy(avm_net_trace_class);
+#endif
 
 	unregister_chrdev(avm_net_trace_major, "avm_net_device");
 }

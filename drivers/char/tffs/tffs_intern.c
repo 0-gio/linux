@@ -33,7 +33,7 @@
 
 #if defined(CONFIG_TFFS_ENV)
 #define TFFS_NAME_TABLE
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include "tffs_local.h"
 
 static int avm_urlader_init(void);
@@ -48,6 +48,7 @@ static int initialised = 0;
 #else /*--- #if defined(TFFS_CONFIG) ---*/
 #define DBG_TRC(args...)
 #endif /*--- #else ---*/ /*--- #if defined(TFFS_CONFIG) ---*/
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 static void avm_urlader_extract_name_table(unsigned char *buffer, int len)
@@ -189,49 +190,6 @@ char *avm_urlader_env_get_variable(int idx)
 
 err_out:
     return result;
-}
-
-/*-----------------------------------------------------------------------------------------------*\
- * liefert den Namen für die ID der Variable
- *
- * Get the variable referenced by id
- *
- * NOTE: Caller is responsibe for freeing the memory. 
- \*-----------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_id_name(unsigned int id)
-{
-    char *buffer;
-    struct _TFFS_Name_Table *T = &TFFS_Name_Table[0];
-    int status;
-
-    DBG_TRC("%s(%u)\n", __func__, idx);
-
-    status = 0;
-    if(initialised == 0){
-        status = avm_urlader_init();
-    }
-
-    if(status != 0){
-        pr_err("[%s-%d] %s(%u) failed, not initialised\n", __func__, __LINE__, __func__, id);
-        return NULL ;
-    }
-
-    while(T->id){
-        /* TODO: Can this be optimized? */
-        if(T->id == id){
-            buffer = kmalloc(strlen(T->Name) + 1, GFP_KERNEL);
-            if(buffer == NULL ){
-                pr_err("[%s-%d] %s(%u) found, but no memory\n", __func__, __LINE__, __func__, id);
-                return NULL;
-            }
-            strcpy(buffer, T->Name);
-            return buffer; /*--- gefunden ---*/
-        }
-        T++;
-    }
-    
-    DBG_TRC("%s(%u) not found\n", __func__, id);
-    return NULL;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -565,4 +523,3 @@ EXPORT_SYMBOL(avm_urlader_env_unset_variable);
 EXPORT_SYMBOL(avm_urlader_env_set_variable);
 
 #endif /*--- #if defined(CONFIG_TFFS_ENV) ---*/
-/* vim: set sw=4 ts=4 et ai : */

@@ -27,7 +27,7 @@
 #define TFFS_NAND_H_
 
 #include <linux/kernel.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/list.h>
 #include <linux/semaphore.h>
 #include <linux/kref.h>

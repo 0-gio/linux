@@ -33,9 +33,6 @@
 #include <linux/sched.h>
 #include <linux/exportfs.h>
 #include <linux/delay.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-#include <uapi/linux/mount.h>
-#endif
 
 #include "dir.h"
 #include "volume.h"

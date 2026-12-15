@@ -24,7 +24,9 @@ struct netevent_redirect {
 enum netevent_notif_type {
 	NETEVENT_NEIGH_UPDATE = 1, /* arg is struct neighbour ptr */
 	NETEVENT_REDIRECT,	   /* arg is struct netevent_redirect ptr */
-	NETEVENT_DELAY_PROBE_TIME_UPDATE, /* arg is struct neigh_parms ptr */
+#if defined(CONFIG_BCM_KF_BLOG)
+	NETEVENT_ARP_BINDING_CHANGE,   /* arg is structure neighbour pointer */
+#endif
 };
 
 int register_netevent_notifier(struct notifier_block *nb);

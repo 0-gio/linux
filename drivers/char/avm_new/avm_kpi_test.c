@@ -3,31 +3,27 @@
 #define pr_fmt(fmt) "avm_kpi_test: " fmt
 
 #include "avm_kpi.h"
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/random.h>
-#pragma GCC pop_options
 
 #define MAX_TEST_ATTR 32u
 #define MAX_TEST_SAMPLER 16u
 #define TEST_ARRAY_LEN 51u
 
 #ifndef U8_MAX
-#define U8_MAX  ((u8)~0U)
-#define S8_MAX  ((s8)(U8_MAX >> 1))
-#define S8_MIN  ((s8)(-S8_MAX - 1))
-#define U16_MAX ((u16)~0U)
-#define S16_MAX ((s16)(U16_MAX >> 1))
-#define S16_MIN ((s16)(-S16_MAX - 1))
-#define U32_MAX ((u32)~0U)
-#define S32_MAX ((s32)(U32_MAX >> 1))
-#define S32_MIN ((s32)(-S32_MAX - 1))
-#define U64_MAX ((u64)~0ULL)
-#define S64_MAX ((s64)(U64_MAX >> 1))
-#define S64_MIN ((s64)(-S64_MAX - 1))
+#define U8_MAX    ((u8)~0U)
+#define S8_MAX    ((s8)(U8_MAX>>1))
+#define S8_MIN    ((s8)(-S8_MAX - 1))
+#define U16_MAX   ((u16)~0U)
+#define S16_MAX   ((s16)(U16_MAX>>1))
+#define S16_MIN   ((s16)(-S16_MAX - 1))
+#define U32_MAX   ((u32)~0U)
+#define S32_MAX   ((s32)(U32_MAX>>1))
+#define S32_MIN   ((s32)(-S32_MAX - 1))
+#define U64_MAX   ((u64)~0ULL)
+#define S64_MAX   ((s64)(U64_MAX>>1))
+#define S64_MIN   ((s64)(-S64_MAX - 1))
 #endif
 
 static struct kpi_node *test_node;
@@ -38,7 +34,8 @@ static u64 u64_ascending[TEST_ARRAY_LEN];
 static s32 s32_ascending[TEST_ARRAY_LEN];
 static s64 s64_ascending[TEST_ARRAY_LEN];
 
-static void u32_ascending_collector(void *ctx, u32 *dest, size_t num)
+static void u32_ascending_collector(__maybe_unused void *ctx, u32 *dest,
+				    size_t num)
 {
 	const size_t len = sizeof(*dest) * num;
 
@@ -46,7 +43,8 @@ static void u32_ascending_collector(void *ctx, u32 *dest, size_t num)
 	memcpy(dest, u32_ascending, len);
 }
 
-static void u64_ascending_collector(void *ctx, u64 *dest, size_t num)
+static void u64_ascending_collector(__maybe_unused void *ctx, u64 *dest,
+				    size_t num)
 {
 	const size_t len = sizeof(*dest) * num;
 
@@ -54,7 +52,8 @@ static void u64_ascending_collector(void *ctx, u64 *dest, size_t num)
 	memcpy(dest, u64_ascending, len);
 }
 
-static void s32_ascending_collector(void *ctx, s32 *dest, size_t num)
+static void s32_ascending_collector(__maybe_unused void *ctx, s32 *dest,
+				    size_t num)
 {
 	const size_t len = sizeof(*dest) * num;
 
@@ -62,7 +61,8 @@ static void s32_ascending_collector(void *ctx, s32 *dest, size_t num)
 	memcpy(dest, s32_ascending, len);
 }
 
-static void s64_ascending_collector(void *ctx, s64 *dest, size_t num)
+static void s64_ascending_collector(__maybe_unused void *ctx, s64 *dest,
+				    size_t num)
 {
 	const size_t len = sizeof(*dest) * num;
 
@@ -70,21 +70,21 @@ static void s64_ascending_collector(void *ctx, s64 *dest, size_t num)
 	memcpy(dest, s64_ascending, len);
 }
 
-static u32 positive_sequence(void *ctx)
+static u32 positive_sequence(__maybe_unused void *ctx)
 {
 	static u32 i;
 
 	return i++;
 }
 
-static s32 negative_sequence(void *ctx)
+static s32 negative_sequence(__maybe_unused void *ctx)
 {
 	static s32 i;
 
 	return 0 - i++;
 }
 
-static s32 random_32(void *ctx)
+static s32 random_32(__maybe_unused void *ctx)
 {
 	s32 num;
 
@@ -92,7 +92,7 @@ static s32 random_32(void *ctx)
 	return num;
 }
 
-static s64 random_64(void *ctx)
+static s64 random_64(__maybe_unused void *ctx)
 {
 	s64 num;
 
@@ -100,7 +100,8 @@ static s64 random_64(void *ctx)
 	return num;
 }
 
-static void str_collect(void *ctx, char *buf, size_t buffer_len)
+static void str_collect(__maybe_unused void *ctx, char *buf,
+			__maybe_unused size_t buffer_len)
 {
 	strcpy(buf, "Hello, World!");
 }

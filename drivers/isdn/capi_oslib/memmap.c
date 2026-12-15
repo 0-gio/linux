@@ -1,6 +1,3 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -10,29 +7,16 @@
 #include <linux/hardirq.h>
 #include <asm/uaccess.h>
 #include <asm/errno.h>
-#pragma GCC pop_options
 
 #include "consts.h"
 #include "debug.h"
-#include <avm/capi_oslib/oslib.h>
-#include <avm/capi_oslib/new.h>
+#include <linux/capi_oslib.h>
+#include <linux/new_capi.h>
 #include "appl.h"
 #include "capi_oslib.h"
 #include "local_capi.h"
 #include "ca.h"
 #include "zugriff.h"
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
-#	define get_user_pages(start, len, gup_flags, pages, vmas) \
-		get_user_pages(current, current->mm, start, len, \
-				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, vmas)
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
-#	define get_user_pages(start, len, gup_flags, pages, vmas) \
-		get_user_pages(start, len, \
-				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, vmas)
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -65,9 +49,9 @@ static void *capi_oslib_map_data_b3_req(void *user_ptr, unsigned int len, enum _
 	\*--------------------------------------------------------------------------------------*/
 	page = follow_page((void *)current->mm, uaddress, 0 /* nur read */);
 	if(page == NULL) {
-		DEB_ERR("memory page no present, while %s !\n",
-				map == _do_nothing_ ? "_do_nothing_" :
-				map == _do_map_ ? "_do_map_" :
+		DEB_ERR("memory page no present, while %s !\n", 
+				map == _do_nothing_ ? "_do_nothing_" : 
+				map == _do_map_ ? "_do_map_" : 
 				map == _do_unmap_? "_do_unmap_" : "unknown");
 		return 0;
 	}
@@ -100,10 +84,13 @@ static int capi_oslib_map_register_block(struct _adr_map *map) {
 	BUG_ON(in_softirq());
 	down_read(&current->mm->mmap_sem);
 	ret = get_user_pages(
+			current, /*--- struct task_struct *tsk, ---*/ 
+			current->mm, /*--- struct mm_struct *mm, ---*/ 
 			(unsigned long)user_address, /*--- unsigned long start, ---*/
-			size, /*--- int len, ---*/
-			FOLL_WRITE, /*--- unsigned int gup_flags ---*/
-			P, /*--- struct page **pages, ---*/
+			size, /*--- int len, ---*/ 
+			1, /*--- int write, ---*/ 
+			0, /*--- int force, ---*/ 
+			P, /*--- struct page **pages, ---*/ 
 			NULL /*--- struct vm_area_struct **vmas); ---*/
 	);
 	up_read(&current->mm->mmap_sem);
@@ -197,7 +184,7 @@ int capi_oslib_register_user_space_blocks(struct _capi_oslib_open_data *open_dat
 	}
 	DEB_INFO("[map_register_block] %u b3 blocks %u pages used %u pages avail\n", b3, index, open_data->data_buffer->size);
 
-	return LOCAL_CAPI_REGISTER_B3_BUFFER(SOURCE_PTR_CAPI, open_data->ApplId,
+	return LOCAL_CAPI_REGISTER_B3_BUFFER(SOURCE_PTR_CAPI, open_data->ApplId, 
 											open_data->b3_data, b3,
 											capi_oslib_release_b3_buffer, open_data);
 }
@@ -304,7 +291,7 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
 
 	switch(C->capi_message_header.SubCommand) {
 		/*----------------------------------------------------------------------------------*\
-		 * map from USER to KERNEL
+		 * map from USER to KERNEL                    
 		\*----------------------------------------------------------------------------------*/
 		case CAPI_REQ:
 			switch(C->capi_message_header.Command) {
@@ -355,7 +342,7 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
 					user_ptr   = capi_oslib_map_kernel_space_block(open_data, kernel_ptr);
 					DEB_INFO("[%u] DATA_B3_IND: NCCI 0x%lx Data 0x%p/0x%p Len %u Handle 0x%x\n",
 							copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId),
-							copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.NCCI),
+							copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.NCCI), 
 							kernel_ptr, user_ptr,
 							copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen), copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle));
 					if(user_ptr) {

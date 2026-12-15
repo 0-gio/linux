@@ -100,8 +100,6 @@ $union{avm_event_data_union} = {
             { "type" => "struct avm_event_piglet", "name" => "piglet", "select" => [ "avm_event_id_piglet" ] },
             { "type" => "struct avm_event_telefon_up", "name" => "telefon_up", "select" => [ "avm_event_id_telefon_up" ] },
             { "type" => "struct avm_event_smarthome", "name" => "smarthome", select => [ "avm_event_id_smarthome" ] },
-            { "type" => "struct avm_event_boykott", "name" => "fiber_set_arch", "select" => [ "avm_event_id_fiber_set_arch"] },
-            { "type" => "struct avm_event_boykott", "name" => "fiber_get_arch", "select" => [ "avm_event_id_fiber_get_arch"] },
 
 	]
 };
@@ -188,9 +186,8 @@ $union{avm_event_wlan_client_status_u3} = {
     "name"       => "avm_event_wlan_client_status_u3",
     "selecttype" => "enum wlan_event_sel",
     "union"  => [
-        { "type" => "unsigned int", "name" => "radar_time", "select" => [ "INPUT_RADAR_DFS_WAIT" ] },
-        { "type" => "unsigned int", "name" => "flags"     , "select" => [ "INPUT_RADAR" ] },
-        { "type" => "unsigned int", "name" => "dummy0"    , "select" => [ "INPUT_AUTH_1_OS_A" ] },
+        { "type" => "unsigned int", "name" => "radar_time", "select" => [ "INPUT_RADAR" ] },
+        { "type" => "unsigned int", "name" => "dummy0", "select" =>     [ "INPUT_AUTH_1_OS_A" ] },
     ]
 };
 
@@ -225,7 +222,7 @@ $union{wlan_event_data} = {
 #
 ##########################################################################################
 sub input_union_init {
-    my $count = 0;
+    my $count = 0; 
     foreach my $i ( sort keys %union ) {
         $count++;
     }

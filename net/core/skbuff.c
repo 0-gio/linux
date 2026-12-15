@@ -49,7 +49,6 @@
 #include <linux/slab.h>
 #include <linux/tcp.h>
 #include <linux/udp.h>
-#include <linux/sctp.h>
 #include <linux/netdevice.h>
 #ifdef CONFIG_NET_CLS_ACT
 #include <net/pkt_sched.h>
@@ -77,28 +76,130 @@
 #include <linux/highmem.h>
 #include <linux/capability.h>
 #include <linux/user_namespace.h>
-
-#ifdef CONFIG_LTQ_CBM
-#include <net/lantiq_cbm_api.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
 #endif
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-#include <linux/oom.h>
-#include <linux/ctype.h>
-#include <linux/slub_def.h>
-#include <avm/sammel/debug.h>
-#include <avm/sammel/simple_proc.h>
-#include <avm/enh/semi_seq.h>
-#endif
-
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
 
 struct kmem_cache *skbuff_head_cache __read_mostly;
 static struct kmem_cache *skbuff_fclone_cache __read_mostly;
 int sysctl_max_skb_frags __read_mostly = MAX_SKB_FRAGS;
 EXPORT_SYMBOL(sysctl_max_skb_frags);
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+#include <linux/nbuff.h>
+#include <linux/blog.h>
+
+/* Returns size of struct sk_buff */
+size_t skb_size(void)
+{
+	return sizeof(struct sk_buff);
+}
+EXPORT_SYMBOL(skb_size);
+
+size_t skb_aligned_size(void)
+{
+	return ((sizeof(struct sk_buff) + 0x0f) & ~0x0f);
+}
+EXPORT_SYMBOL(skb_aligned_size);
+
+int skb_layout_test(int head_offset, int tail_offset, int end_offset)
+{
+#define SKBOFFSETOF(member)	((size_t)&((struct sk_buff*)0)->member)
+	if ((SKBOFFSETOF(head) == head_offset) &&
+	    (SKBOFFSETOF(tail) == tail_offset) &&
+	    (SKBOFFSETOF(end) == end_offset))
+		return 1;
+	return 0;
+}
+EXPORT_SYMBOL(skb_layout_test);
+
+int skb_avail_headroom(const struct sk_buff *skb)
+{
+#if defined(CONFIG_BCM_USBNET_ACCELERATION)
+	if (skb->clone_fc_head) {
+		/* In this case  it's unlikely but possible for
+		 * the value of skb->data - skb->clone_fc_head to be negative
+		 * the caller should check for negative value
+		 */
+		return skb->data - skb->clone_fc_head;
+	} else
+#endif
+		return skb->data - skb->head;
+}
+EXPORT_SYMBOL(skb_avail_headroom);
+
+/**
+ *
+ *	skb_headerinit  -   initialize a socket buffer header
+ *	@headroom: reserved headroom size
+ *	@datalen: data buffer size, data buffer is allocated by caller
+ *	@skb: skb allocated by caller
+ *	@data: data buffer allocated by caller
+ *	@recycle_hook: callback function to free data buffer and skb
+ *	@recycle_context: context value passed to recycle_hook, param1
+ *	@blog_p: pass a blog to a skb for logging
+ *
+ *	Initializes the socket buffer and assigns the data buffer to it.
+ *	Both the sk_buff and the pointed data buffer are pre-allocated.
+ *
+ */
+void skb_headerinit(unsigned int headroom, unsigned int datalen,
+		    struct sk_buff *skb, unsigned char *data,
+		    RecycleFuncP recycle_hook, unsigned long recycle_context,
+		    struct blog_t *blog_p)	/* defined(CONFIG_BLOG) */
+{
+	memset(skb, 0, offsetof(struct sk_buff, truesize));
+
+	skb->truesize = datalen + sizeof(struct sk_buff);
+	atomic_set(&skb->users, 1);
+	skb->head = data - headroom;
+	skb->data = data;
+	skb_set_tail_pointer(skb, datalen);
+	/* FIXME!! check if this alignment is to ensure cache line aligned?
+	 * make sure skb buf ends at 16 bytes boudary */
+	skb->end = skb->tail + (0x10 - (((uintptr_t)skb_tail_pointer(skb)) & 0xf));
+	skb->len = datalen;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	skb->blog_p = blog_p;
+	if (blog_p)
+		blog_p->skb_p = skb;
+	skb->tunl = NULL;
+#endif
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	skb->vlan_count = 0;
+#endif
+#if defined(CONFIG_BCM_KF_MAP) && (defined(CONFIG_BCM_MAP) || defined(CONFIG_BCM_MAP_MODULE))
+	skb->mapt_id = 0;
+	skb->mapt_offset = 0;
+#endif
+	skb->recycle_hook = recycle_hook;
+	skb->recycle_context = recycle_context;
+	skb->recycle_flags = SKB_RECYCLE | SKB_DATA_RECYCLE;
+
+	atomic_set(&(skb_shinfo(skb)->dataref), 1);
+	skb_shinfo(skb)->nr_frags = 0;
+	skb_shinfo(skb)->gso_size = 0;
+	skb_shinfo(skb)->gso_segs = 0;
+	skb_shinfo(skb)->gso_type = 0;
+	skb_shinfo(skb)->ip6_frag_id = 0;
+	skb_shinfo(skb)->tx_flags = 0;
+	skb_shinfo(skb)->frag_list = NULL;
+	memset(&(skb_shinfo(skb)->hwtstamps), 0,
+	       sizeof(skb_shinfo(skb)->hwtstamps));
+
+	skb_shinfo(skb)->dirty_p = NULL;
+}
+EXPORT_SYMBOL(skb_headerinit);
+
+struct sk_buff *skb_header_alloc(void)
+{
+	return kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC);
+}
+EXPORT_SYMBOL(skb_header_alloc);
+
+#endif  /* CONFIG_BCM_KF_NBUFF */
 
 /**
  *	skb_panic - private function for out-of-line support
@@ -238,6 +339,29 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 		goto out;
 	prefetchw(skb);
 
+#if defined(CONFIG_BCM_KF_NBUFF)
+	if (size < ENET_MIN_MTU_SIZE_EXT_SWITCH) {
+		/* Add enough tailroom so that small packets can be padded
+		 * with 0s to meet the Ethernet minimum pkt size of 60 bytes +
+		 * EXT_SW TAG Total: 64 bytes)
+		 * This will help improve performance with NAS test scenarios
+		 * where the TCP ACK is usually less than 60 bytes
+		 * WARNING: Note that the macro SKB_WITH_OVERHEAD() does not
+		 * take into account this additional tailroom overhead. If
+		 * the original size passed to this function uses the
+		 * SKB_WITH_OVERHEAD macro to calculate the alloc length then
+		 * this function will allocate more than what is expected and
+		 * this can cause length (calculated using SKB_WITH_OVERHEAD)
+		 * based operations to fail. We found few instances of skb
+		 * allocations using the macro SKB_WITH_OVERHEAD (for ex:
+		 * allocations using NLMSG_DEFAULT_SIZE in netlink.h).
+		 * However, all those allocations allocate large skbs
+		 * (page size 4k/8k) and will not enter this additional tailroom
+		 * logic */
+		size = ENET_MIN_MTU_SIZE_EXT_SWITCH;
+	}
+#endif
+
 	/* We do our best to align skb_shared_info on a separate cache
 	 * line. It usually works because kmalloc(X > SMP_CACHE_BYTES) gives
 	 * aligned memory blocks, unless SLUB/SLAB debug is enabled.
@@ -245,7 +369,6 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 */
 	size = SKB_DATA_ALIGN(size);
 	size += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
-
 	data = kmalloc_reserve(size, gfp_mask, node, &pfmemalloc);
 	if (!data)
 		goto nodata;
@@ -256,12 +379,21 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	size = SKB_WITH_OVERHEAD(ksize(data));
 	prefetchw(data + size);
 
+#if defined(CONFIG_BCM_KF_NBUFF)
+	/*
+	 * Clearing all fields -- fields that were not cleared before
+	 * were moved to earlier locations in the structure, so just
+	 * zeroing them out (OK, since we overwrite them shortly:
+	 */
+	memset(skb, 0, offsetof(struct sk_buff, truesize));
+#else
 	/*
 	 * Only clear those fields we need to clear, not those that we will
 	 * actually initialise below. Hence, don't put any more fields after
 	 * the tail pointer in struct sk_buff!
 	 */
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+#endif
 	/* Account for allocated memory : skb + skb->head */
 	skb->truesize = SKB_TRUESIZE(size);
 	skb->pfmemalloc = pfmemalloc;
@@ -276,6 +408,10 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	/* make sure we initialize shinfo sequentially */
 	shinfo = skb_shinfo(skb);
 	memset(shinfo, 0, offsetof(struct skb_shared_info, dataref));
+#if defined(CONFIG_BCM_KF_NBUFF)
+	shinfo->dirty_p = NULL;
+#endif
+
 	atomic_set(&shinfo->dataref, 1);
 	kmemcheck_annotate_variable(shinfo->destructor_arg);
 
@@ -292,6 +428,9 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 		fclones->skb2.pfmemalloc = pfmemalloc;
 	}
 out:
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_simple_profiling_skb((unsigned int)skb->data, skb);
+#endif
 	return skb;
 nodata:
 	kmem_cache_free(cache, skb);
@@ -325,7 +464,6 @@ struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 	struct sk_buff *skb;
 	unsigned int size = frag_size ? : ksize(data);
 
-	/*printk("%s data 0x%x size %d\r\n",__func__, data, frag_size);*/
 	skb = kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC);
 	if (!skb)
 		return NULL;
@@ -369,26 +507,94 @@ struct sk_buff *build_skb(void *data, unsigned int frag_size)
 }
 EXPORT_SYMBOL(build_skb);
 
-#define NAPI_SKB_CACHE_SIZE	64
-
-struct napi_alloc_cache {
-	struct page_frag_cache page;
-	size_t skb_count;
-	void *skb_cache[NAPI_SKB_CACHE_SIZE];
+struct netdev_alloc_cache {
+	struct page_frag	frag;
+	/* we maintain a pagecount bias, so that we dont dirty cache line
+	 * containing page->_count every time we allocate a fragment.
+	 */
+	unsigned int		pagecnt_bias;
 };
+static DEFINE_PER_CPU(struct netdev_alloc_cache, netdev_alloc_cache);
+static DEFINE_PER_CPU(struct netdev_alloc_cache, napi_alloc_cache);
 
-static DEFINE_PER_CPU(struct page_frag_cache, netdev_alloc_cache);
-static DEFINE_PER_CPU(struct napi_alloc_cache, napi_alloc_cache);
+static struct page *__page_frag_refill(struct netdev_alloc_cache *nc,
+				       gfp_t gfp_mask)
+{
+	const unsigned int order = NETDEV_FRAG_PAGE_MAX_ORDER;
+	struct page *page = NULL;
+	gfp_t gfp = gfp_mask;
+
+	if (order) {
+		gfp_mask |= __GFP_COMP | __GFP_NOWARN | __GFP_NORETRY |
+			    __GFP_NOMEMALLOC;
+		page = alloc_pages_node(NUMA_NO_NODE, gfp_mask, order);
+		nc->frag.size = PAGE_SIZE << (page ? order : 0);
+	}
+
+	if (unlikely(!page))
+		page = alloc_pages_node(NUMA_NO_NODE, gfp, 0);
+
+	nc->frag.page = page;
+
+	return page;
+}
+
+static void *__alloc_page_frag(struct netdev_alloc_cache __percpu *cache,
+			       unsigned int fragsz, gfp_t gfp_mask)
+{
+	struct netdev_alloc_cache *nc = this_cpu_ptr(cache);
+	struct page *page = nc->frag.page;
+	unsigned int size;
+	int offset;
+
+	if (unlikely(!page)) {
+refill:
+		page = __page_frag_refill(nc, gfp_mask);
+		if (!page)
+			return NULL;
+
+		/* if size can vary use frag.size else just use PAGE_SIZE */
+		size = NETDEV_FRAG_PAGE_MAX_ORDER ? nc->frag.size : PAGE_SIZE;
+
+		/* Even if we own the page, we do not use atomic_set().
+		 * This would break get_page_unless_zero() users.
+		 */
+		atomic_add(size - 1, &page->_count);
+
+		/* reset page count bias and offset to start of new frag */
+		nc->pagecnt_bias = size;
+		nc->frag.offset = size;
+	}
+
+	offset = nc->frag.offset - fragsz;
+	if (unlikely(offset < 0)) {
+		if (!atomic_sub_and_test(nc->pagecnt_bias, &page->_count))
+			goto refill;
+
+		/* if size can vary use frag.size else just use PAGE_SIZE */
+		size = NETDEV_FRAG_PAGE_MAX_ORDER ? nc->frag.size : PAGE_SIZE;
+
+		/* OK, page count is 0, we can safely set it */
+		atomic_set(&page->_count, size);
+
+		/* reset page count bias and offset to start of new frag */
+		nc->pagecnt_bias = size;
+		offset = size - fragsz;
+	}
+
+	nc->pagecnt_bias--;
+	nc->frag.offset = offset;
+
+	return page_address(page) + offset;
+}
 
 static void *__netdev_alloc_frag(unsigned int fragsz, gfp_t gfp_mask)
 {
-	struct page_frag_cache *nc;
 	unsigned long flags;
 	void *data;
 
 	local_irq_save(flags);
-	nc = this_cpu_ptr(&netdev_alloc_cache);
-	data = __alloc_page_frag(nc, fragsz, gfp_mask);
+	data = __alloc_page_frag(&netdev_alloc_cache, fragsz, gfp_mask);
 	local_irq_restore(flags);
 	return data;
 }
@@ -402,31 +608,70 @@ static void *__netdev_alloc_frag(unsigned int fragsz, gfp_t gfp_mask)
  */
 void *netdev_alloc_frag(unsigned int fragsz)
 {
-	fragsz = SKB_DATA_ALIGN(fragsz);
-
 	return __netdev_alloc_frag(fragsz, GFP_ATOMIC | __GFP_COLD);
 }
 EXPORT_SYMBOL(netdev_alloc_frag);
 
 static void *__napi_alloc_frag(unsigned int fragsz, gfp_t gfp_mask)
 {
-	struct napi_alloc_cache *nc = this_cpu_ptr(&napi_alloc_cache);
-
-	return __alloc_page_frag(&nc->page, fragsz, gfp_mask);
+	return __alloc_page_frag(&napi_alloc_cache, fragsz, gfp_mask);
 }
 
 void *napi_alloc_frag(unsigned int fragsz)
 {
-	fragsz = SKB_DATA_ALIGN(fragsz);
-
 	return __napi_alloc_frag(fragsz, GFP_ATOMIC | __GFP_COLD);
 }
 EXPORT_SYMBOL(napi_alloc_frag);
 
 /**
+ *	__alloc_rx_skb - allocate an skbuff for rx
+ *	@length: length to allocate
+ *	@gfp_mask: get_free_pages mask, passed to alloc_skb
+ *	@flags:	If SKB_ALLOC_RX is set, __GFP_MEMALLOC will be used for
+ *		allocations in case we have to fallback to __alloc_skb()
+ *		If SKB_ALLOC_NAPI is set, page fragment will be allocated
+ *		from napi_cache instead of netdev_cache.
+ *
+ *	Allocate a new &sk_buff and assign it a usage count of one. The
+ *	buffer has unspecified headroom built in. Users should allocate
+ *	the headroom they think they need without accounting for the
+ *	built in space. The built in space is used for optimisations.
+ *
+ *	%NULL is returned if there is no free memory.
+ */
+static struct sk_buff *__alloc_rx_skb(unsigned int length, gfp_t gfp_mask,
+				      int flags)
+{
+	struct sk_buff *skb = NULL;
+	unsigned int fragsz = SKB_DATA_ALIGN(length) +
+			      SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+	if (fragsz <= PAGE_SIZE && !(gfp_mask & (__GFP_WAIT | GFP_DMA))) {
+		void *data;
+
+		if (sk_memalloc_socks())
+			gfp_mask |= __GFP_MEMALLOC;
+
+		data = (flags & SKB_ALLOC_NAPI) ?
+			__napi_alloc_frag(fragsz, gfp_mask) :
+			__netdev_alloc_frag(fragsz, gfp_mask);
+
+		if (likely(data)) {
+			skb = build_skb(data, fragsz);
+			if (unlikely(!skb))
+				put_page(virt_to_head_page(data));
+		}
+	} else {
+		skb = __alloc_skb(length, gfp_mask,
+				  SKB_ALLOC_RX, NUMA_NO_NODE);
+	}
+	return skb;
+}
+
+/**
  *	__netdev_alloc_skb - allocate an skbuff for rx on a specific device
  *	@dev: network device to receive on
- *	@len: length to allocate
+ *	@length: length to allocate
  *	@gfp_mask: get_free_pages mask, passed to alloc_skb
  *
  *	Allocate a new &sk_buff and assign it a usage count of one. The
@@ -436,58 +681,19 @@ EXPORT_SYMBOL(napi_alloc_frag);
  *
  *	%NULL is returned if there is no free memory.
  */
-struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int len,
-				   gfp_t gfp_mask)
+struct sk_buff *__netdev_alloc_skb(struct net_device *dev,
+				   unsigned int length, gfp_t gfp_mask)
 {
-	struct page_frag_cache *nc;
-	unsigned long flags;
 	struct sk_buff *skb;
-	bool pfmemalloc;
-	void *data;
 
-	len += NET_SKB_PAD;
+	length += NET_SKB_PAD;
+	skb = __alloc_rx_skb(length, gfp_mask, 0);
 
-	if ((len > SKB_WITH_OVERHEAD(PAGE_SIZE)) ||
-	    (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
-		skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
-		if (!skb)
-			goto skb_fail;
-		goto skb_success;
+	if (likely(skb)) {
+		skb_reserve(skb, NET_SKB_PAD);
+		skb->dev = dev;
 	}
 
-	len += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
-	len = SKB_DATA_ALIGN(len);
-
-	if (sk_memalloc_socks())
-		gfp_mask |= __GFP_MEMALLOC;
-
-	local_irq_save(flags);
-
-	nc = this_cpu_ptr(&netdev_alloc_cache);
-	data = __alloc_page_frag(nc, len, gfp_mask);
-	pfmemalloc = nc->pfmemalloc;
-
-	local_irq_restore(flags);
-
-	if (unlikely(!data))
-		return NULL;
-
-	skb = __build_skb(data, len);
-	if (unlikely(!skb)) {
-		skb_free_frag(data);
-		return NULL;
-	}
-
-	/* use OR instead of assignment to avoid clearing of bits in mask */
-	if (pfmemalloc)
-		skb->pfmemalloc = 1;
-	skb->head_frag = 1;
-
-skb_success:
-	skb_reserve(skb, NET_SKB_PAD);
-	skb->dev = dev;
-
-skb_fail:
 	return skb;
 }
 EXPORT_SYMBOL(__netdev_alloc_skb);
@@ -495,7 +701,7 @@ EXPORT_SYMBOL(__netdev_alloc_skb);
 /**
  *	__napi_alloc_skb - allocate skbuff for rx in a specific NAPI instance
  *	@napi: napi instance this buffer was allocated for
- *	@len: length to allocate
+ *	@length: length to allocate
  *	@gfp_mask: get_free_pages mask, passed to alloc_skb and alloc_pages
  *
  *	Allocate a new sk_buff for use in NAPI receive.  This buffer will
@@ -505,49 +711,19 @@ EXPORT_SYMBOL(__netdev_alloc_skb);
  *
  *	%NULL is returned if there is no free memory.
  */
-struct sk_buff *__napi_alloc_skb(struct napi_struct *napi, unsigned int len,
-				 gfp_t gfp_mask)
+struct sk_buff *__napi_alloc_skb(struct napi_struct *napi,
+				 unsigned int length, gfp_t gfp_mask)
 {
-	struct napi_alloc_cache *nc = this_cpu_ptr(&napi_alloc_cache);
 	struct sk_buff *skb;
-	void *data;
 
-	len += NET_SKB_PAD + NET_IP_ALIGN;
+	length += NET_SKB_PAD + NET_IP_ALIGN;
+	skb = __alloc_rx_skb(length, gfp_mask, SKB_ALLOC_NAPI);
 
-	if ((len > SKB_WITH_OVERHEAD(PAGE_SIZE)) ||
-	    (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
-		skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
-		if (!skb)
-			goto skb_fail;
-		goto skb_success;
+	if (likely(skb)) {
+		skb_reserve(skb, NET_SKB_PAD + NET_IP_ALIGN);
+		skb->dev = napi->dev;
 	}
 
-	len += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
-	len = SKB_DATA_ALIGN(len);
-
-	if (sk_memalloc_socks())
-		gfp_mask |= __GFP_MEMALLOC;
-
-	data = __alloc_page_frag(&nc->page, len, gfp_mask);
-	if (unlikely(!data))
-		return NULL;
-
-	skb = __build_skb(data, len);
-	if (unlikely(!skb)) {
-		skb_free_frag(data);
-		return NULL;
-	}
-
-	/* use OR instead of assignment to avoid clearing of bits in mask */
-	if (nc->page.pfmemalloc)
-		skb->pfmemalloc = 1;
-	skb->head_frag = 1;
-
-skb_success:
-	skb_reserve(skb, NET_SKB_PAD + NET_IP_ALIGN);
-	skb->dev = napi->dev;
-
-skb_fail:
 	return skb;
 }
 EXPORT_SYMBOL(__napi_alloc_skb);
@@ -585,7 +761,11 @@ static inline void skb_drop_fraglist(struct sk_buff *skb)
 	skb_drop_list(&skb_shinfo(skb)->frag_list);
 }
 
+#if !defined(CONFIG_BCM_MPTCP) || !defined(CONFIG_BCM_KF_MPTCP)
 static void skb_clone_fraglist(struct sk_buff *skb)
+#else
+void skb_clone_fraglist(struct sk_buff *skb)
+#endif
 {
 	struct sk_buff *list;
 
@@ -595,21 +775,19 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 
 static void skb_free_head(struct sk_buff *skb)
 {
-	unsigned char *head = skb->head;
-
-	if (skb->head_frag)
-		skb_free_frag(head);
-	else {
-#ifdef CONFIG_LTQ_CBM
-		if (!check_ptr_validation((u32)(skb->head))) {
-			kfree(skb->head);
-		} else {
-			cbm_buffer_free(smp_processor_id(), skb->head, 0);
-		}
-#else
-		kfree(head);
-#endif
+#if defined(CONFIG_BCM_KF_NBUFF)
+	/* If the data buffer came from a pre-allocated pool, recycle it.
+	 * Recycling may only be performed when no references exist to it. */
+	if (skb->recycle_hook && (skb->recycle_flags & SKB_DATA_RECYCLE)) {
+		(*skb->recycle_hook)(skb, skb->recycle_context, SKB_DATA_RECYCLE);
+		skb->recycle_flags &= SKB_DATA_NO_RECYCLE;	/* mask out */
+		return;
 	}
+#endif
+	if (skb->head_frag)
+		put_page(virt_to_head_page(skb->head));
+	else
+		kfree(skb->head);
 }
 
 static void skb_release_data(struct sk_buff *skb)
@@ -650,9 +828,17 @@ static void kfree_skbmem(struct sk_buff *skb)
 {
 	struct sk_buff_fclones *fclones;
 
-#ifdef CONFIG_LTQ_DATAPATH_SKB
-	dp_skb_free(skb);
+#if defined(CONFIG_BCM_KF_NBUFF)
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+    blog_free(skb, blog_free_reason_kfree);
 #endif
+
+	/* If the skb came from a preallocated pool, pass it to recycler hook */
+	if (skb->recycle_hook && (skb->recycle_flags & SKB_RECYCLE))
+		(*skb->recycle_hook)(skb, skb->recycle_context, SKB_RECYCLE);
+	else {
+#endif /* CONFIG_BCM_KF_NBUFF */
+
 	switch (skb->fclone) {
 	case SKB_FCLONE_UNAVAILABLE:
 		kmem_cache_free(skbuff_head_cache, skb);
@@ -677,6 +863,9 @@ static void kfree_skbmem(struct sk_buff *skb)
 		return;
 fastpath:
 	kmem_cache_free(skbuff_fclone_cache, fclones);
+#if defined(CONFIG_BCM_KF_NBUFF)
+	}
+#endif	/* CONFIG_BCM_KF_NBUFF */
 }
 
 static void skb_release_head_state(struct sk_buff *skb)
@@ -692,12 +881,12 @@ static void skb_release_head_state(struct sk_buff *skb)
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	nf_conntrack_put(skb->nfct);
 #endif
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-	generic_ct_put(skb->generic_ct);
-#endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	nf_bridge_put(skb->nf_bridge);
 #endif
+#if defined(CONFIG_BCM_KF_NBUFF)
+	skb->tc_word = 0;
+#endif	/* CONFIG_BCM_KF_NBUFF */
 }
 
 /* Free everything but the sk_buff shell. */
@@ -719,6 +908,15 @@ static void skb_release_all(struct sk_buff *skb)
 
 void __kfree_skb(struct sk_buff *skb)
 {
+#if defined(CONFIG_BCM_KF_NBUFF)
+	if (skb->recycle_hook && (skb->recycle_flags & SKB_RECYCLE_NOFREE)) {
+		(*skb->recycle_hook)(skb, skb->recycle_context, SKB_RECYCLE_NOFREE);
+		return;
+	}
+#endif
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_simple_profiling_skb((unsigned int)skb->data, skb);
+#endif
 	skb_release_all(skb);
 	kfree_skbmem(skb);
 }
@@ -754,6 +952,490 @@ void kfree_skb_list(struct sk_buff *segs)
 	}
 }
 EXPORT_SYMBOL(kfree_skb_list);
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+/*
+ * Translate a fkb to a skb, by allocating a skb from the skbuff_head_cache.
+ * PS. skb->dev is not set during initialization.
+ *
+ * Caller verifies whether the fkb is unshared:
+ *  if fkb_p==NULL||IS_FKB_CLONE(fkb_p)||fkb_p->users>1 and return NULL skb.
+ *
+ * skb_xlate is deprecated.  New code should call skb_xlate_dp directly.
+ */
+struct sk_buff * skb_xlate(struct fkbuff * fkb_p)
+{
+	return (skb_xlate_dp(fkb_p, NULL));
+}
+EXPORT_SYMBOL(skb_xlate);
+
+struct sk_buff *skb_xlate_dp(struct fkbuff * fkb_p, uint8_t *dirty_p)
+{
+	struct sk_buff * skb_p;
+	unsigned int datalen;
+
+	/* Optimization: use preallocated pool of skb with SKB_POOL_RECYCLE flag */
+	skb_p = kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC);
+	if (!skb_p)
+		return skb_p;
+	skb_p->fclone = SKB_FCLONE_UNAVAILABLE;
+
+	memset(skb_p, 0, offsetof(struct sk_buff, truesize));
+
+	datalen = SKB_DATA_ALIGN(fkb_p->len + BCM_SKB_TAILROOM);
+
+	skb_p->data = fkb_p->data;
+	skb_p->head = (unsigned char *)(fkb_p + 1 );
+	skb_set_tail_pointer(skb_p, fkb_p->len);
+	/* FIXME!! check whether this has to do with the cache line size
+	 * make sure skb buf ends at 16 bytes boudary */
+	skb_p->end = skb_p->tail + (0x10 - (((uintptr_t)skb_tail_pointer(skb_p)) & 0xf)); 
+
+#define F2S(x) skb_p->x = fkb_p->x
+	F2S(len);
+	F2S(queue);
+	F2S(priority);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (_IS_BPTR_(fkb_p->blog_p)) {	/* should not happen */
+		F2S(blog_p);
+		fkb_p->blog_p->skb_p = skb_p;
+	}
+#endif
+	F2S(recycle_hook);
+	F2S(recycle_context);
+	skb_p->recycle_flags = SKB_DATA_RECYCLE;
+
+	/* redundant: fkb_p must not be used henceforth */
+	fkb_dec_ref(fkb_p);
+
+	atomic_set(&skb_p->users, 1);
+	skb_p->truesize = datalen + sizeof(struct sk_buff);
+
+	/* any change to skb_shinfo initialization in __alloc_skb must be ported
+	 * to this block. */
+	atomic_set(&(skb_shinfo(skb_p)->dataref), 1);
+	skb_shinfo(skb_p)->nr_frags = 0;
+	skb_shinfo(skb_p)->gso_size = 0;
+	skb_shinfo(skb_p)->gso_segs = 0;
+	skb_shinfo(skb_p)->gso_type = 0;
+	skb_shinfo(skb_p)->ip6_frag_id = 0;
+	skb_shinfo(skb_p)->tx_flags = 0;
+	skb_shinfo(skb_p)->frag_list = NULL;
+	memset(&(skb_shinfo(skb_p)->hwtstamps), 0,
+	       sizeof(skb_shinfo(skb_p)->hwtstamps));
+#if defined(CONFIG_BCM_PKTRUNNER_CSUM_OFFLOAD)
+	if (fkb_p->rx_csum_verified)
+		skb_p->ip_summed = CHECKSUM_UNNECESSARY;
+#endif
+	/*
+	 * When fkb is xlated to skb, preserve the dirty_p info.
+	 * This allows receiving driver to shorten its cache flush and also
+	 * can shorten the cache flush when the buffer is recycled.  Improves
+	 * wlan perf by 10%.
+	 */
+	skb_shinfo(skb_p)->dirty_p = dirty_p;
+
+	return skb_p;
+#undef F2S
+}
+EXPORT_SYMBOL(skb_xlate_dp);
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,30)
+#define NETDEV_XMIT(_dev, _buff)	\
+		_dev->netdev_ops->ndo_start_xmit(_buff, _dev)
+#else
+#define NETDEV_XMIT(_dev, _buff)	\
+		_dev->hard_start_xmit(_buff, _dev)
+#endif
+
+/*
+ * This fucntion fragments the skb into multiple skbs and xmits them
+ * this fucntion is a substitue for ip_fragment when Ip stack is skipped
+ * for packet acceleartion(fcache,CMF)
+ *
+ * Currently only IPv4 is supported
+ */
+void skb_frag_xmit4(struct sk_buff *origskb, struct net_device *txdev,
+		    uint32_t is_pppoe, uint32_t minMtu, void *ipp)
+{
+
+#if 0
+#define DEBUG_SKBFRAG(args) printk args
+#else
+#define DEBUG_SKBFRAG(args)
+#endif
+
+#define IP_DF		0x4000		/* Flag: "Don't Fragment"	*/
+#define IP_MF		0x2000		/* Flag: "More Fragments"	*/
+#define IP_OFFSET	0x1FFF		/* "Fragment Offset" part	*/
+
+	struct iphdr *iph;
+	int datapos, offset;
+	unsigned int max_dlen, hlen, hdrslen, left, len;
+	uint16_t not_last_frag;
+	struct sk_buff *fraglisthead;
+	struct sk_buff *fraglisttail;
+	struct sk_buff *skb2;
+
+	DEBUG_SKBFRAG(("skb_frag_xmit4:enter origskb=%p,netdev=%p,is_pppoe=%d,\
+				minMtu=%d ipp=%p\n",origskb, txdev, is_pppoe,
+				minMtu, ipp));
+
+	if (likely(origskb->len <= minMtu)) {
+		/* xmit packet */
+		NETDEV_XMIT(txdev, (void *)CAST_REAL_TO_VIRT_PNBUFF(origskb,
+					SKBUFF_PTR));
+		return;
+	}
+
+	fraglisthead = NULL;
+	fraglisttail = NULL;
+	skb2 = NULL;
+
+	DEBUG_SKBFRAG(("skb_frag_xmit4: checking for DF\n"));
+	iph = (struct iphdr *)ipp;
+	/* DROP the packet if DF flag is set */
+	if (unlikely((iph->frag_off & htons(IP_DF)) && !(origskb->ignore_df))) {
+		/*----TODO: update error stats, send icmp error message ?--- */
+		kfree_skb(origskb);
+		return;
+	}
+
+	hlen = iph->ihl * 4;
+
+	DEBUG_SKBFRAG(("skb_frag_xmit4: calculating hdrs len\n"));
+	/* calculate space for data,(ip payload) */
+	hdrslen = ((uintptr_t)ipp - (uintptr_t)(origskb->data)) + hlen;
+
+	left = origskb->len - hdrslen;	/* Size of ip payload */
+	datapos = hdrslen;/* Where to start from */
+	max_dlen =  minMtu - hdrslen;	/* ip payload per frame */
+
+	DEBUG_SKBFRAG(("skb_frag_xmit4: computed hdrslen=%d, left=%d\n",
+			hdrslen, left));
+
+	/* frag_offset is represented in 8 byte blocks */
+	offset = (ntohs(iph->frag_off) & IP_OFFSET) << 3;
+	not_last_frag = iph->frag_off & htons(IP_MF);
+
+	/* copy the excess data (>MTU size) from orig fkb to new fkb's */
+	fraglisthead = origskb;
+
+	while (left > 0) {
+		DEBUG_SKBFRAG(("skb_frag_xmit4: making fragments\n"));
+		len = left;
+		/* IF: it doesn't fit, use 'max_dlen' - the data space left */
+		if (len > max_dlen)
+			len = max_dlen;
+		/* IF: we are not sending upto and including the packet end
+			then align the next start on an eight byte boundary */
+		if (len < left)
+			len &= ~7;
+
+		if (datapos == hdrslen) {
+			/*reuse the orig skb for 1st fragment */
+			skb2 = origskb;
+			DEBUG_SKBFRAG(("skb_frag_xmit4: reusing skb\n"));
+			skb2->next = NULL;
+			fraglisttail = skb2;
+			skb2->len = hdrslen+len;
+			skb_set_tail_pointer(skb2, hdrslen+len);
+		} else {
+
+			DEBUG_SKBFRAG(("skb_frag_xmit4: genrating new skb\n"));
+			/* Allocate a new skb */
+			if ((skb2 = alloc_skb(len+hdrslen, GFP_ATOMIC)) == NULL) {
+				printk(KERN_INFO "no memory for new fragment!\n");
+				goto fail;
+			}
+
+			/* copy skb metadata */
+			skb2->queue = origskb->queue;
+			skb2->priority = origskb->priority;
+			skb2->dev = origskb->dev;
+
+			dst_release(skb_dst(skb2));
+			skb_dst_set(skb2, dst_clone(skb_dst(origskb)));
+#ifdef CONFIG_NET_SCHED
+			skb2->tc_index = origskb->tc_index;
+#endif
+
+			skb_put(skb2, len + hdrslen);
+
+			DEBUG_SKBFRAG(("skb_frag_xmit4: copying headerto new skb\n"));
+
+			/* copy the l2 header &l3 header to new fkb from orig fkb */
+			memcpy(skb2->data, origskb->data, hdrslen);
+
+			DEBUG_SKBFRAG(("skb_frag_xmit4: copying data to new skb\n"));
+			/*
+			 *	Copy a block of the IP datagram.
+			 */
+			memcpy(skb2->data + hdrslen, origskb->data + datapos,
+					len);
+
+			skb2->next = NULL;
+			fraglisttail->next = skb2;
+			fraglisttail = skb2;
+		}
+
+		/* Fill in the new header fields. */
+		DEBUG_SKBFRAG(("skb_frag_xmit4: adjusting ipheader\n"));
+		iph = (struct iphdr *)(skb2->data + (hdrslen- hlen));
+		iph->frag_off = htons((offset >> 3));
+		iph->tot_len = htons(len + hlen);
+
+		/* fix pppoelen */
+		if (is_pppoe)
+			*((uint16_t*)iph - 2) = htons(len + hlen +
+						sizeof(uint16_t));
+
+		left -= len;
+		datapos += len;
+		offset += len;
+
+		/* If we are fragmenting a fragment that's not the
+		 * last fragment then keep MF on each fragment */
+		if (left > 0 || not_last_frag)
+			iph->frag_off |= htons(IP_MF);
+		//else
+		//iph->frag_off &= ~htons(IP_MF);/*make sure MF is cleared */
+
+		DEBUG_SKBFRAG(("skb_frag_xmit4: computing ipcsum\n"));
+		/* fix ip checksum */
+		iph->check = 0;
+		/* TODO replace with our own csum_calc */
+		iph->check = ip_fast_csum((unsigned char *)iph, iph->ihl);
+
+		DEBUG_SKBFRAG(("skb_frag_xmit4: loop done\n"));
+	}
+
+	/* xmit skb's */
+	while (fraglisthead) {
+		DEBUG_SKBFRAG(("skb_frag_xmit4: sending skb fragment \n"));
+		skb2 = fraglisthead;
+		fraglisthead = fraglisthead->next;
+		skb2->next = NULL;
+		NETDEV_XMIT(txdev, (void *)CAST_REAL_TO_VIRT_PNBUFF(skb2,
+					SKBUFF_PTR));
+	}
+	return;
+
+fail:
+	DEBUG_SKBFRAG(("skb_frag_xmit4: ENTERED FAIL CASE\n"));
+	while (fraglisthead) {
+		skb2 = fraglisthead;
+		fraglisthead = fraglisthead->next;
+		kfree_skb(skb2);
+	}
+	return;
+
+}
+EXPORT_SYMBOL(skb_frag_xmit4);
+
+#ifdef CONFIG_IPV6
+static void ipv6_generate_ident(struct frag_hdr *fhdr)
+{
+	static atomic_t ipv6_fragmentation_id;
+	int old, new;
+
+	do {
+		old = atomic_read(&ipv6_fragmentation_id);
+		new = old + 1;
+		if (!new)
+			new = 1;
+	} while (atomic_cmpxchg(&ipv6_fragmentation_id, old, new) != old);
+	fhdr->identification = htonl(new);
+}
+#endif
+
+/*
+ * This fucntion fragments the skb into multiple skbs and xmits them
+ * this fucntion is a substitue for ip6_fragment when IPv6 stack is skipped
+ * for packet acceleartion
+ *
+ * Assumption: there should be no extension header in IPv6 header while
+ *             learning the tunnel traffic
+ *
+ * Currently only IPv6 is supported
+ */
+void skb_frag_xmit6(struct sk_buff *origskb, struct net_device *txdev,
+		    uint32_t is_pppoe, uint32_t minMtu, void *ipp)
+{
+#ifdef CONFIG_IPV6
+	struct ipv6hdr *iph;
+	int datapos, offset;
+	struct frag_hdr *fh;
+	__be32 frag_id = 0;
+	u8 nexthdr;
+	unsigned int max_dlen, hlen, hdrslen, left, len, frag_hdrs_len;
+	struct sk_buff *fraglisthead;
+	struct sk_buff *fraglisttail;
+	struct sk_buff *skb2;
+
+	DEBUG_SKBFRAG(("skb_frag_xmit6:enter origskb=%p,netdev=%p,is_pppoe=%d,\
+			minMtu=%d ipp=%p\n",origskb, txdev, is_pppoe, minMtu, ipp));
+
+	if (likely(origskb->len <= minMtu)) {
+		/* xmit packet */
+		NETDEV_XMIT(txdev, (void *)CAST_REAL_TO_VIRT_PNBUFF(origskb,
+					SKBUFF_PTR));
+		return;
+	}
+
+	fraglisthead = NULL;
+	fraglisttail = NULL;
+	skb2 = NULL;
+
+	iph = (struct ipv6hdr *)ipp;
+	hlen = sizeof(struct ipv6hdr);
+
+	DEBUG_SKBFRAG(("skb_frag_xmit6: calculating hdrs len\n"));
+	/* calculate space for data,(ip payload) */
+	hdrslen = ((uintptr_t)ipp - (uintptr_t)(origskb->data)) + hlen;
+
+	left = origskb->len - hdrslen;	/* Size of remaining ip payload */
+	datapos = hdrslen;/* Where to start from */
+	/* hdrlens including frag_hdr of packets after fragmented */
+	frag_hdrs_len = hdrslen + sizeof(struct frag_hdr);
+	/* calculate max ip payload len per frame */
+	max_dlen =  minMtu - frag_hdrs_len;
+	nexthdr = iph->nexthdr;
+
+	DEBUG_SKBFRAG(("skb_frag_xmit6: computed hdrslen=%d, left=%d, max=%d\n",
+			hdrslen, left, max_dlen));
+
+	offset = 0;
+	/* copy the excess data (>MTU size) from orig fkb to new fkb's */
+	fraglisthead = origskb;
+
+	/* len represents length of payload! */
+	while (left > 0) {
+		DEBUG_SKBFRAG(("skb_frag_xmit6: making fragments\n"));
+		len = left;
+		/* IF: it doesn't fit, use 'max_dlen' - the data space left */
+		if (len > max_dlen)
+			len = max_dlen;
+		/* IF: we are not sending upto and including the packet end
+			then align the next start on an eight byte boundary */
+		if (len < left)
+			len &= ~7;
+
+		/*
+		 * Create new skbs to fragment the packet. Instead of reusing the
+		 * orignal skb, a new skb is allocated to insert frag header
+		 */
+		DEBUG_SKBFRAG(("skb_frag_xmit6: genrating new skb\n"));
+		/* Allocate a new skb */
+		if ((skb2 = alloc_skb(len+frag_hdrs_len, GFP_ATOMIC)) == NULL) {
+				printk(KERN_INFO "no memory for new fragment!\n");
+				goto fail;
+		}
+
+		/* copy skb metadata */
+		skb2->queue = origskb->queue;
+		skb2->priority = origskb->priority;
+		skb2->dev = origskb->dev;
+
+		dst_release(skb_dst(skb2));
+		skb_dst_set(skb2, dst_clone(skb_dst(origskb)));
+#ifdef CONFIG_NET_SCHED
+		skb2->tc_index = origskb->tc_index;
+#endif
+		skb_put(skb2, len + frag_hdrs_len);
+
+		DEBUG_SKBFRAG(("skb_frag_xmit6: copying headerto new skb\n"));
+
+		/* copy the l2 header & l3 header to new fkb from orig fkb */
+		memcpy(skb2->data, origskb->data, hdrslen);
+
+		DEBUG_SKBFRAG(("skb_frag_xmit6: copying data to new skb\n"));
+		/* Copy a block of the IP datagram. */
+		memcpy(skb2->data+frag_hdrs_len, origskb->data+datapos, len);
+
+		skb2->next = NULL;
+
+		/* first fragment, setup fraglist */
+		if (datapos == hdrslen) {
+			fraglisthead = skb2;
+			fraglisttail = skb2;
+		} else {
+			fraglisttail->next = skb2;
+			fraglisttail = skb2;
+		}
+
+		/* Fill in the new header fields. */
+		DEBUG_SKBFRAG(("skb_frag_xmit6: adjusting IPv6 header\n"));
+		iph = (struct ipv6hdr *)(skb2->data + (hdrslen - hlen));
+		iph->payload_len = htons(len + sizeof(struct frag_hdr));
+		iph->nexthdr = NEXTHDR_FRAGMENT;
+
+		/* insert fragmentation header */
+		fh = (struct frag_hdr *)(iph + 1);
+		fh->nexthdr = nexthdr;
+		fh->reserved = 0;
+		if (!frag_id) {
+			ipv6_generate_ident(fh);
+			frag_id = fh->identification;
+		} else
+			fh->identification = frag_id;
+		fh->frag_off = htons(offset);
+
+		/* fix pppoelen */
+		if (is_pppoe)
+			*((uint16_t*)iph - 2) = htons(len +
+					sizeof(struct frag_hdr) +
+					sizeof(struct ipv6hdr) +
+					sizeof(uint16_t));
+		left -= len;
+		datapos += len;
+		offset += len;
+
+		/* If we are fragmenting a fragment that's not the
+		 * last fragment then keep MF on each fragment */
+		if (left > 0)
+			fh->frag_off |= htons(IP6_MF);
+
+		DEBUG_SKBFRAG(("skb_frag_xmit6: loop done\n"));
+	}
+
+	/* xmit skb's */
+	while (fraglisthead) {
+		DEBUG_SKBFRAG(("skb_frag_xmit6: sending skb fragment \n"));
+		skb2 = fraglisthead;
+		fraglisthead = fraglisthead->next;
+		skb2->next = NULL;
+		NETDEV_XMIT(txdev, (void *)CAST_REAL_TO_VIRT_PNBUFF(skb2,
+					SKBUFF_PTR));
+	}
+
+	/* free the orignal skb */
+	kfree_skb(origskb);
+
+	return;
+
+fail:
+	DEBUG_SKBFRAG(("skb_frag_xmit6: ENTERED FAIL CASE\n"));
+	while (fraglisthead) {
+		skb2 = fraglisthead;
+		fraglisthead = fraglisthead->next;
+		kfree_skb(skb2);
+	}
+
+	/* free the orignal skb */
+	kfree_skb(origskb);
+
+	return;
+
+#else  /* !CONFIG_IPV6 */
+	DEBUG_SKBFRAG(("skb_frag_xmit6: called while IPv6 is disabled in kernel?\n"));
+	kfree_skb(origskb);
+	return;
+#endif
+}
+EXPORT_SYMBOL(skb_frag_xmit6);
+#endif  /* defined(CONFIG_BCM_KF_NBUFF) */
 
 /**
  *	skb_tx_error - report an sk_buff xmit error
@@ -796,73 +1478,6 @@ void consume_skb(struct sk_buff *skb)
 }
 EXPORT_SYMBOL(consume_skb);
 
-void __kfree_skb_flush(void)
-{
-	struct napi_alloc_cache *nc = this_cpu_ptr(&napi_alloc_cache);
-
-	/* flush skb_cache if containing objects */
-	if (nc->skb_count) {
-		kmem_cache_free_bulk(skbuff_head_cache, nc->skb_count,
-				     nc->skb_cache);
-		nc->skb_count = 0;
-	}
-}
-
-static inline void _kfree_skb_defer(struct sk_buff *skb)
-{
-	struct napi_alloc_cache *nc = this_cpu_ptr(&napi_alloc_cache);
-
-	/* drop skb->head and call any destructors for packet */
-	skb_release_all(skb);
-
-	/* record skb to CPU local list */
-	nc->skb_cache[nc->skb_count++] = skb;
-
-#ifdef CONFIG_SLUB
-	/* SLUB writes into objects when freeing */
-	prefetchw(skb);
-#endif
-
-	/* flush skb_cache if it is filled */
-	if (unlikely(nc->skb_count == NAPI_SKB_CACHE_SIZE)) {
-		kmem_cache_free_bulk(skbuff_head_cache, NAPI_SKB_CACHE_SIZE,
-				     nc->skb_cache);
-		nc->skb_count = 0;
-	}
-}
-void __kfree_skb_defer(struct sk_buff *skb)
-{
-	_kfree_skb_defer(skb);
-}
-
-void napi_consume_skb(struct sk_buff *skb, int budget)
-{
-	if (unlikely(!skb))
-		return;
-
-	/* Zero budget indicate non-NAPI context called us, like netpoll */
-	if (unlikely(!budget)) {
-		dev_consume_skb_any(skb);
-		return;
-	}
-
-	if (likely(atomic_read(&skb->users) == 1))
-		smp_rmb();
-	else if (likely(!atomic_dec_and_test(&skb->users)))
-		return;
-	/* if reaching here SKB is ready to free */
-	trace_consume_skb(skb);
-
-	/* if SKB is a clone, don't handle this case */
-	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
-		__kfree_skb(skb);
-		return;
-	}
-
-	_kfree_skb_defer(skb);
-}
-EXPORT_SYMBOL(napi_consume_skb);
-
 /* Make sure a field is enclosed inside headers_start/headers_end section */
 #define CHECK_SKB_FIELD(field) \
 	BUILD_BUG_ON(offsetof(struct sk_buff, field) <		\
@@ -872,10 +1487,21 @@ EXPORT_SYMBOL(napi_consume_skb);
 
 static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 {
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	int i;
+#endif
+
+#if defined(CONFIG_BCM_KF_WL)
+	memset(new->pktc_cb, 0, sizeof(new->pktc_cb));
+#endif
+
 	new->tstamp		= old->tstamp;
 	/* We do not copy old->sk */
 	new->dev		= old->dev;
 	memcpy(new->cb, old->cb, sizeof(old->cb));
+#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
+	new->input_dev		= old->input_dev;
+#endif
 	skb_dst_copy(new, old);
 #ifdef CONFIG_XFRM
 	new->sp			= secpath_get(old->sp);
@@ -886,28 +1512,37 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	 * It is not yet because we do not want to have a 16 bit hole
 	 */
 	new->queue_mapping = old->queue_mapping;
+#if defined(CONFIG_BCM_KF_NBUFF)
+	new->queue = old->queue;
+	new->priority = old->priority;
+#endif
 
 	memcpy(&new->headers_start, &old->headers_start,
 	       offsetof(struct sk_buff, headers_end) -
 	       offsetof(struct sk_buff, headers_start));
-#ifdef CONFIG_NETWORK_EXTMARK
-	new->extmark = old->extmark;
-#endif
 	CHECK_SKB_FIELD(protocol);
 	CHECK_SKB_FIELD(csum);
 	CHECK_SKB_FIELD(hash);
+#if defined(CONFIG_BCM_KF_NBUFF)
+#else
 	CHECK_SKB_FIELD(priority);
+#endif
 	CHECK_SKB_FIELD(skb_iif);
 	CHECK_SKB_FIELD(vlan_proto);
 	CHECK_SKB_FIELD(vlan_tci);
+	CHECK_SKB_FIELD(fritz_os_mark);
 	CHECK_SKB_FIELD(transport_header);
 	CHECK_SKB_FIELD(network_header);
 	CHECK_SKB_FIELD(mac_header);
+
 	CHECK_SKB_FIELD(inner_protocol);
 	CHECK_SKB_FIELD(inner_transport_header);
 	CHECK_SKB_FIELD(inner_network_header);
 	CHECK_SKB_FIELD(inner_mac_header);
+#if defined(CONFIG_BCM_KF_NBUFF)
+#else
 	CHECK_SKB_FIELD(mark);
+#endif
 #ifdef CONFIG_NETWORK_SECMARK
 	CHECK_SKB_FIELD(secmark);
 #endif
@@ -917,23 +1552,46 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #ifdef CONFIG_XPS
 	CHECK_SKB_FIELD(sender_cpu);
 #endif
-#ifdef CONFIG_LTQ_DATAPATH_SKB
-	dp_skb_cp(&old->dp_skb_info, &new->dp_skb_info);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	new->tunl		= old->tunl;
 #endif
-#if defined(CONFIG_LTQ_CBM) || IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
-	CHECK_SKB_FIELD(DW0);
-	CHECK_SKB_FIELD(DW1);
-	CHECK_SKB_FIELD(DW2);
-	CHECK_SKB_FIELD(DW3);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_xfer(new, old);	/* CONFIG_BLOG: transfers blog ownership */
 #endif
+
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+	if (old->clone_fc_head) {
+		/* here we expect old->data > old->clone_fc_head, if for some reason this is not
+		 * true we still need to set new->clone_fc_head.
+		 * skb_avail_headroom , will check for this error
+		 */
+		new->clone_fc_head = new->data -  (int)(old->data - old->clone_fc_head);
+	}
+#endif
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+	new->vtag_word = old->vtag_word;
+	new->tc_word = old->tc_word;
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	new->vlan_count = old->vlan_count;
+	new->vlan_tpid = old->vlan_tpid;
+	for (i = 0; i < SKB_VLAN_MAX_TAGS; i++) {
+		new->vlan_header[i] = old->vlan_header[i];
+	}
+	new->rxdev = old->rxdev;
+#endif /* BCM_VLAN */
+#else  /* CONFIG_BCM_KF_NBUFF */
+
 #ifdef CONFIG_NET_SCHED
 	CHECK_SKB_FIELD(tc_index);
 #ifdef CONFIG_NET_CLS_ACT
 	CHECK_SKB_FIELD(tc_verd);
 #endif
 #endif
-#ifdef CONFIG_AVM_PA
-	CHECK_SKB_FIELD(avm_pa);
+#endif /* CONFIG_BCM_KF_NBUFF */
+
+#if defined(CONFIG_BCM_KF_WL)
+	new->pktc_flags		= old->pktc_flags;
 #endif
 
 }
@@ -944,6 +1602,9 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
  */
 static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 {
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	int i;
+#endif
 #define C(x) n->x = skb->x
 
 	n->next = n->prev = NULL;
@@ -956,8 +1617,6 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	n->hdr_len = skb->nohdr ? skb_headroom(skb) : skb->hdr_len;
 	n->cloned = 1;
 	n->nohdr = 0;
-	n->peeked = 0;
-	C(pfmemalloc);
 	n->destructor = NULL;
 	C(tail);
 	C(end);
@@ -965,10 +1624,39 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	C(head_frag);
 	C(data);
 	C(truesize);
+
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+	n->clone_wr_head = NULL;
+	skb->clone_wr_head = NULL;
+	C(clone_fc_head);
+#endif
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+	C(recycle_hook);
+	C(recycle_context);
+	n->recycle_flags = skb->recycle_flags & SKB_NO_RECYCLE;
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	C(vlan_count);
+	C(vlan_tpid);
+	C(cfi_save);
+	C(vlan_tci);
+	C(vlan_proto);
+	for (i = 0; i<SKB_VLAN_MAX_TAGS; i++) {
+		C(vlan_header[i]);
+	}
+	C(rxdev);
+#endif /* BCM_VLAN */
+#endif /* CONFIG_BCM_KF_NBUFF */
+
+#if defined(CONFIG_BCM_KF_80211) && (defined(CONFIG_MAC80211) || defined(CONFIG_MAC80211_MODULE))
+	C(do_not_encrypt);
+	C(requeue);
+#endif
 	atomic_set(&n->users, 1);
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
+
 	return n;
 #undef C
 }
@@ -985,8 +1673,30 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
  */
 struct sk_buff *skb_morph(struct sk_buff *dst, struct sk_buff *src)
 {
+#if defined(CONFIG_BCM_KF_NBUFF)
+	struct sk_buff *skb;
+	unsigned int recycle_flags;
+	unsigned long recycle_context;
+	RecycleFuncP recycle_hook;
+
+	skb_release_all(dst);
+
+	/* Need to retain the recycle flags, context & hook of dst to free it
+	 * into proper pool. */
+	recycle_flags = dst->recycle_flags & SKB_RECYCLE;
+	recycle_hook = dst->recycle_hook;
+	recycle_context = dst->recycle_context;
+
+	skb = __skb_clone(dst, src);
+
+	dst->recycle_flags |= recycle_flags;
+	dst->recycle_hook = recycle_hook;
+	dst->recycle_context = recycle_context;
+	return skb;
+#else /* CONFIG_BCM_KF_NBUFF */
 	skb_release_all(dst);
 	return __skb_clone(dst, src);
+#endif /* CONFIG_BCM_KF_NBUFF */
 }
 EXPORT_SYMBOL_GPL(skb_morph);
 
@@ -1110,7 +1820,11 @@ static void skb_headers_offset_update(struct sk_buff *skb, int off)
 	skb->inner_mac_header += off;
 }
 
+#if !defined(CONFIG_BCM_MPTCP) || !defined(CONFIG_BCM_KF_MPTCP)
 static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#else
+void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#endif
 {
 	__copy_skb_header(new, old);
 
@@ -1118,13 +1832,6 @@ static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
 	skb_shinfo(new)->gso_type = skb_shinfo(old)->gso_type;
 }
-
-#ifdef CONFIG_LTQ_CBM
-void ltq_copy_skb_header(struct sk_buff *n, const struct sk_buff *skb)
-{
-	copy_skb_header(n, skb);
-}
-#endif
 
 static inline int skb_alloc_rx_flag(const struct sk_buff *skb)
 {
@@ -1260,6 +1967,9 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	u8 *data;
 	int size = nhead + skb_end_offset(skb) + ntail;
 	long off;
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+	int clone_fc_len = 0;
+#endif
 
 	BUG_ON(nhead < 0);
 
@@ -1308,7 +2018,18 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 
 	skb->head     = data;
 	skb->head_frag = 0;
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+	if (skb->clone_fc_head)
+		clone_fc_len = skb->data - skb->clone_fc_head;
+#endif
+
 	skb->data    += off;
+
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+	if (skb->clone_fc_head)
+		skb->clone_fc_head = skb->data - clone_fc_len;
+#endif
+
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
 	skb->end      = size;
 	off           = nhead;
@@ -1320,6 +2041,19 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	skb->cloned   = 0;
 	skb->hdr_len  = 0;
 	skb->nohdr    = 0;
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+	/* Clear Data recycle as this buffer was allocated via kmalloc.
+	 * Note that skb_release_data might have already cleared it but it is
+	 * not guaranteed. If the buffer is cloned, then skb_release_data
+	 * does not clear the buffer. The original data buffer will be freed
+	 * when the cloned skb is freed */
+	skb->recycle_flags &= SKB_DATA_NO_RECYCLE;
+	/* The data buffer of this skb is not pre-allocated any more
+	 * even though the skb itself is pre-allocated,
+	 * dirty_p pertains to previous buffer so clear it */
+	skb_shinfo(skb)->dirty_p = NULL;
+#endif
 
 	atomic_set(&skb_shinfo(skb)->dataref, 1);
 	return 0;
@@ -1637,21 +2371,6 @@ done:
 	return 0;
 }
 EXPORT_SYMBOL(___pskb_trim);
-
-/* Note : use pskb_trim_rcsum() instead of calling this directly
- */
-int pskb_trim_rcsum_slow(struct sk_buff *skb, unsigned int len)
-{
-	if (skb->ip_summed == CHECKSUM_COMPLETE) {
-		int delta = skb->len - len;
-
-		skb->csum = csum_block_sub(skb->csum,
-					   skb_checksum(skb, len, delta, 0),
-					   len);
-	}
-	return __pskb_trim(skb, len);
-}
-EXPORT_SYMBOL(pskb_trim_rcsum_slow);
 
 /**
  *	__pskb_pull_tail - advance tail of skb header
@@ -1996,7 +2715,6 @@ static bool __skb_splice_bits(struct sk_buff *skb, struct pipe_inode_info *pipe,
 			      struct splice_pipe_desc *spd, struct sock *sk)
 {
 	int seg;
-	struct sk_buff *iter;
 
 	/* map the linear part :
 	 * If skb->head_frag is set, this 'linear' part is backed by a
@@ -2023,27 +2741,16 @@ static bool __skb_splice_bits(struct sk_buff *skb, struct pipe_inode_info *pipe,
 			return true;
 	}
 
-	skb_walk_frags(skb, iter) {
-		if (*offset >= iter->len) {
-			*offset -= iter->len;
-			continue;
-		}
-		/* __skb_splice_bits() only fails if the output has no room
-		 * left, so no point in going over the frag_list for the error
-		 * case.
-		 */
-		if (__skb_splice_bits(iter, pipe, offset, len, spd, sk))
-			return true;
-	}
-
 	return false;
 }
 
 /*
  * Map data from the skb to a pipe. Should handle both the linear part,
- * the fragments, and the frag list.
+ * the fragments, and the frag list. It does NOT handle frag lists within
+ * the frag list, if such a thing exists. We'd probably need to recurse to
+ * handle that cleanly.
  */
-int skb_splice_bits(struct sk_buff *skb, struct sock *sk, unsigned int offset,
+int skb_splice_bits(struct sk_buff *skb, unsigned int offset,
 		    struct pipe_inode_info *pipe, unsigned int tlen,
 		    unsigned int flags)
 {
@@ -2057,16 +2764,47 @@ int skb_splice_bits(struct sk_buff *skb, struct sock *sk, unsigned int offset,
 		.ops = &nosteal_pipe_buf_ops,
 		.spd_release = sock_spd_release,
 	};
+	struct sk_buff *frag_iter;
+	struct sock *sk = skb->sk;
 	int ret = 0;
 
-	__skb_splice_bits(skb, pipe, &offset, &tlen, &spd, sk);
+	/*
+	 * __skb_splice_bits() only fails if the output has no room left,
+	 * so no point in going over the frag_list for the error case.
+	 */
+	if (__skb_splice_bits(skb, pipe, &offset, &tlen, &spd, sk))
+		goto done;
+	else if (!tlen)
+		goto done;
 
-	if (spd.nr_pages)
+	/*
+	 * now see if we have a frag_list to map
+	 */
+	skb_walk_frags(skb, frag_iter) {
+		if (!tlen)
+			break;
+		if (__skb_splice_bits(frag_iter, pipe, &offset, &tlen, &spd, sk))
+			break;
+	}
+
+done:
+	if (spd.nr_pages) {
+		/*
+		 * Drop the socket lock, otherwise we have reverse
+		 * locking dependencies between sk_lock and i_mutex
+		 * here as compared to sendfile(). We enter here
+		 * with the socket lock held, and splice_to_pipe() will
+		 * grab the pipe inode lock. For sendfile() emulation,
+		 * we call into ->sendpage() with the i_mutex lock held
+		 * and networking will grab the socket lock.
+		 */
+		release_sock(sk);
 		ret = splice_to_pipe(pipe, &spd);
+		lock_sock(sk);
+	}
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(skb_splice_bits);
 
 /**
  *	skb_store_bits - store bits from kernel buffer to skb
@@ -2498,32 +3236,6 @@ void skb_queue_purge(struct sk_buff_head *list)
 EXPORT_SYMBOL(skb_queue_purge);
 
 /**
- *	skb_rbtree_purge - empty a skb rbtree
- *	@root: root of the rbtree to empty
- *	Return value: the sum of truesizes of all purged skbs.
- *
- *	Delete all buffers on an &sk_buff rbtree. Each buffer is removed from
- *	the list and one reference dropped. This function does not take
- *	any lock. Synchronization should be handled by the caller (e.g., TCP
- *	out-of-order queue is protected by the socket lock).
- */
-unsigned int skb_rbtree_purge(struct rb_root *root)
-{
-	struct rb_node *p = rb_first(root);
-	unsigned int sum = 0;
-
-	while (p) {
-		struct sk_buff *skb = rb_entry(p, struct sk_buff, rbnode);
-
-		p = rb_next(p);
-		rb_erase(&skb->rbnode, root);
-		sum += skb->truesize;
-		kfree_skb(skb);
-	}
-	return sum;
-}
-
-/**
  *	skb_queue_head - queue a buffer at the list head
  *	@list: list to use
  *	@newsk: buffer to queue
@@ -2699,8 +3411,7 @@ void skb_split(struct sk_buff *skb, struct sk_buff *skb1, const u32 len)
 {
 	int pos = skb_headlen(skb);
 
-	skb_shinfo(skb1)->tx_flags |= skb_shinfo(skb)->tx_flags &
-				      SKBTX_SHARED_FRAG;
+	skb_shinfo(skb1)->tx_flags = skb_shinfo(skb)->tx_flags & SKBTX_SHARED_FRAG;
 	if (len < pos)	/* Split line is inside header. */
 		skb_split_inside_header(skb, skb1, len, pos);
 	else		/* Second chunk has no header, nothing to copy. */
@@ -3078,24 +3789,6 @@ int skb_append_datato_frags(struct sock *sk, struct sk_buff *skb,
 }
 EXPORT_SYMBOL(skb_append_datato_frags);
 
-int skb_append_pagefrags(struct sk_buff *skb, struct page *page,
-			 int offset, size_t size)
-{
-	int i = skb_shinfo(skb)->nr_frags;
-
-	if (skb_can_coalesce(skb, i, page, offset)) {
-		skb_frag_size_add(&skb_shinfo(skb)->frags[i - 1], size);
-	} else if (i < MAX_SKB_FRAGS) {
-		get_page(page);
-		skb_fill_page_desc(skb, i, page, offset, size);
-	} else {
-		return -EMSGSIZE;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(skb_append_pagefrags);
-
 /**
  *	skb_pull_rcsum - pull skb and update receive checksum
  *	@skb: buffer to update
@@ -3139,87 +3832,25 @@ struct sk_buff *skb_segment(struct sk_buff *head_skb,
 	struct sk_buff *frag_skb = head_skb;
 	unsigned int offset = doffset;
 	unsigned int tnl_hlen = skb_tnl_header_len(head_skb);
-	unsigned int partial_segs = 0;
 	unsigned int headroom;
-	unsigned int len = head_skb->len;
+	unsigned int len;
 	__be16 proto;
-	bool csum, sg;
+	bool csum;
+	int sg = !!(features & NETIF_F_SG);
 	int nfrags = skb_shinfo(head_skb)->nr_frags;
 	int err = -ENOMEM;
 	int i = 0;
 	int pos;
 	int dummy;
 
-	if (list_skb && !list_skb->head_frag && skb_headlen(list_skb) &&
-	    (skb_shinfo(head_skb)->gso_type & SKB_GSO_DODGY)) {
-		/* gso_size is untrusted, and we have a frag_list with a linear
-		 * non head_frag head.
-		 *
-		 * (we assume checking the first list_skb member suffices;
-		 * i.e if either of the list_skb members have non head_frag
-		 * head, then the first one has too).
-		 *
-		 * If head_skb's headlen does not fit requested gso_size, it
-		 * means that the frag_list members do NOT terminate on exact
-		 * gso_size boundaries. Hence we cannot perform skb_frag_t page
-		 * sharing. Therefore we must fallback to copying the frag_list
-		 * skbs; we do so by disabling SG.
-		 */
-		if (mss != GSO_BY_FRAGS && mss != skb_headlen(head_skb))
-			features &= ~NETIF_F_SG;
-	}
-
 	__skb_push(head_skb, doffset);
 	proto = skb_network_protocol(head_skb, &dummy);
 	if (unlikely(!proto))
 		return ERR_PTR(-EINVAL);
 
-	sg = !!(features & NETIF_F_SG);
-	csum = !!can_checksum_protocol(features, proto);
+	csum = !head_skb->encap_hdr_csum &&
+	    !!can_checksum_protocol(features, proto);
 
-	if (sg && csum && (mss != GSO_BY_FRAGS))  {
-		if (!(features & NETIF_F_GSO_PARTIAL)) {
-			struct sk_buff *iter;
-			unsigned int frag_len;
-
-			if (!list_skb ||
-			    !net_gso_ok(features, skb_shinfo(head_skb)->gso_type))
-				goto normal;
-
-			/* If we get here then all the required
-			 * GSO features except frag_list are supported.
-			 * Try to split the SKB to multiple GSO SKBs
-			 * with no frag_list.
-			 * Currently we can do that only when the buffers don't
-			 * have a linear part and all the buffers except
-			 * the last are of the same length.
-			 */
-			frag_len = list_skb->len;
-			skb_walk_frags(head_skb, iter) {
-				if (frag_len != iter->len && iter->next)
-					goto normal;
-				if (skb_headlen(iter))
-					goto normal;
-
-				len -= iter->len;
-			}
-
-			if (len != frag_len)
-				goto normal;
-		}
-
-		/* GSO partial only requires that we trim off any excess that
-		 * doesn't fit into an MSS sized block, so take care of that
-		 * now.
-		 */
-		partial_segs = len / mss;
-		if (partial_segs > 1)
-			mss *= partial_segs;
-		else
-			partial_segs = 0;
-	}
-
-normal:
 	headroom = skb_headroom(head_skb);
 	pos = skb_headlen(head_skb);
 
@@ -3229,13 +3860,9 @@ normal:
 		int hsize;
 		int size;
 
-		if (unlikely(mss == GSO_BY_FRAGS)) {
-			len = list_skb->len;
-		} else {
-			len = head_skb->len - offset;
-			if (len > mss)
-				len = mss;
-		}
+		len = head_skb->len - offset;
+		if (len > mss)
+			len = mss;
 
 		hsize = skb_headlen(head_skb) - offset;
 		if (hsize < 0)
@@ -3315,15 +3942,13 @@ normal:
 		if (nskb->len == len + doffset)
 			goto perform_csum_check;
 
-		if (!sg) {
-			if (!nskb->remcsum_offload)
-				nskb->ip_summed = CHECKSUM_NONE;
-			SKB_GSO_CB(nskb)->csum =
-				skb_copy_and_csum_bits(head_skb, offset,
-						       skb_put(nskb, len),
-						       len, 0);
+		if (!sg && !nskb->remcsum_offload) {
+			nskb->ip_summed = CHECKSUM_NONE;
+			nskb->csum = skb_copy_and_csum_bits(head_skb, offset,
+							    skb_put(nskb, len),
+							    len, 0);
 			SKB_GSO_CB(nskb)->csum_start =
-				skb_headroom(nskb) + doffset;
+			    skb_headroom(nskb) + doffset;
 			continue;
 		}
 
@@ -3332,8 +3957,8 @@ normal:
 		skb_copy_from_linear_data_offset(head_skb, offset,
 						 skb_put(nskb, hsize), hsize);
 
-		skb_shinfo(nskb)->tx_flags |= skb_shinfo(head_skb)->tx_flags &
-					      SKBTX_SHARED_FRAG;
+		skb_shinfo(nskb)->tx_flags = skb_shinfo(head_skb)->tx_flags &
+			SKBTX_SHARED_FRAG;
 
 		while (pos < offset + len) {
 			if (i >= nfrags) {
@@ -3354,7 +3979,6 @@ normal:
 				net_warn_ratelimited(
 					"skb_segment: too many frags: %u %u\n",
 					pos, mss);
-				err = -EINVAL;
 				goto err;
 			}
 
@@ -3390,18 +4014,12 @@ skip_fraglist:
 		nskb->truesize += nskb->data_len;
 
 perform_csum_check:
-		if (!csum) {
-			if (skb_has_shared_frag(nskb) &&
-			    __skb_linearize(nskb))
-				goto err;
-
-			if (!nskb->remcsum_offload)
-				nskb->ip_summed = CHECKSUM_NONE;
-			SKB_GSO_CB(nskb)->csum =
-				skb_checksum(nskb, doffset,
-					     nskb->len - doffset, 0);
+		if (!csum && !nskb->remcsum_offload) {
+			nskb->csum = skb_checksum(nskb, doffset,
+						  nskb->len - doffset, 0);
+			nskb->ip_summed = CHECKSUM_NONE;
 			SKB_GSO_CB(nskb)->csum_start =
-				skb_headroom(nskb) + doffset;
+			    skb_headroom(nskb) + doffset;
 		}
 	} while ((offset += len) < head_skb->len);
 
@@ -3410,31 +4028,6 @@ perform_csum_check:
 	 * (see validate_xmit_skb_list() for example)
 	 */
 	segs->prev = tail;
-
-	if (partial_segs) {
-		struct sk_buff *iter;
-		int type = skb_shinfo(head_skb)->gso_type;
-		unsigned short gso_size = skb_shinfo(head_skb)->gso_size;
-
-		/* Update type to add partial and then remove dodgy if set */
-		type |= (features & NETIF_F_GSO_PARTIAL) / NETIF_F_GSO_PARTIAL * SKB_GSO_PARTIAL;
-		type &= ~SKB_GSO_DODGY;
-
-		/* Update GSO info and prepare to start updating headers on
-		 * our way back down the stack of protocols.
-		 */
-		for (iter = segs; iter; iter = iter->next) {
-			skb_shinfo(iter)->gso_size = gso_size;
-			skb_shinfo(iter)->gso_segs = partial_segs;
-			skb_shinfo(iter)->gso_type = type;
-			SKB_GSO_CB(iter)->data_offset = skb_headroom(iter) + doffset;
-		}
-
-		if (tail->len - doffset <= gso_size)
-			skb_shinfo(tail)->gso_size = 0;
-		else if (tail != segs)
-			skb_shinfo(tail)->gso_segs = DIV_ROUND_UP(tail->len - doffset, gso_size);
-	}
 
 	/* Following permits correct backpressure, for protocols
 	 * using skb_set_owner_w().
@@ -3563,7 +4156,6 @@ done:
 	NAPI_GRO_CB(skb)->same_flow = 1;
 	return 0;
 }
-EXPORT_SYMBOL_GPL(skb_gro_receive);
 
 void __init skb_init(void)
 {
@@ -3577,22 +4169,25 @@ void __init skb_init(void)
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-	generic_ct_init();
-#endif
 }
 
+/**
+ *	skb_to_sgvec - Fill a scatter-gather list from a socket buffer
+ *	@skb: Socket buffer containing the buffers to be mapped
+ *	@sg: The scatter-gather list to map into
+ *	@offset: The offset into the buffer's contents to start mapping
+ *	@len: Length of buffer space to be mapped
+ *
+ *	Fill the specified scatter-gather list with mappings/pointers into a
+ *	region of the buffer space attached to a socket buffer.
+ */
 static int
-__skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len,
-	       unsigned int recursion_level)
+__skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len)
 {
 	int start = skb_headlen(skb);
 	int i, copy = start - offset;
 	struct sk_buff *frag_iter;
 	int elt = 0;
-
-	if (unlikely(recursion_level >= 24))
-		return -EMSGSIZE;
 
 	if (copy > 0) {
 		if (copy > len)
@@ -3612,8 +4207,6 @@ __skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len,
 		end = start + skb_frag_size(&skb_shinfo(skb)->frags[i]);
 		if ((copy = end - offset) > 0) {
 			skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
-			if (unlikely(elt && sg_is_last(&sg[elt - 1])))
-				return -EMSGSIZE;
 
 			if (copy > len)
 				copy = len;
@@ -3628,22 +4221,16 @@ __skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len,
 	}
 
 	skb_walk_frags(skb, frag_iter) {
-		int end, ret;
+		int end;
 
 		WARN_ON(start > offset + len);
 
 		end = start + frag_iter->len;
 		if ((copy = end - offset) > 0) {
-			if (unlikely(elt && sg_is_last(&sg[elt - 1])))
-				return -EMSGSIZE;
-
 			if (copy > len)
 				copy = len;
-			ret = __skb_to_sgvec(frag_iter, sg+elt, offset - start,
-					      copy, recursion_level + 1);
-			if (unlikely(ret < 0))
-				return ret;
-			elt += ret;
+			elt += __skb_to_sgvec(frag_iter, sg+elt, offset - start,
+					      copy);
 			if ((len -= copy) == 0)
 				return elt;
 			offset += copy;
@@ -3653,31 +4240,6 @@ __skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len,
 	BUG_ON(len);
 	return elt;
 }
-
-/**
- *	skb_to_sgvec - Fill a scatter-gather list from a socket buffer
- *	@skb: Socket buffer containing the buffers to be mapped
- *	@sg: The scatter-gather list to map into
- *	@offset: The offset into the buffer's contents to start mapping
- *	@len: Length of buffer space to be mapped
- *
- *	Fill the specified scatter-gather list with mappings/pointers into a
- *	region of the buffer space attached to a socket buffer. Returns either
- *	the number of scatterlist items used, or -EMSGSIZE if the contents
- *	could not fit.
- */
-int skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len)
-{
-	int nsg = __skb_to_sgvec(skb, sg, offset, len, 0);
-
-	if (nsg <= 0)
-		return nsg;
-
-	sg_mark_end(&sg[nsg - 1]);
-
-	return nsg;
-}
-EXPORT_SYMBOL_GPL(skb_to_sgvec);
 
 /* As compared with skb_to_sgvec, skb_to_sgvec_nomark only map skb to given
  * sglist without mark the sg which contain last skb data as the end.
@@ -3701,11 +4263,19 @@ EXPORT_SYMBOL_GPL(skb_to_sgvec);
 int skb_to_sgvec_nomark(struct sk_buff *skb, struct scatterlist *sg,
 			int offset, int len)
 {
-	return __skb_to_sgvec(skb, sg, offset, len, 0);
+	return __skb_to_sgvec(skb, sg, offset, len);
 }
 EXPORT_SYMBOL_GPL(skb_to_sgvec_nomark);
 
+int skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len)
+{
+	int nsg = __skb_to_sgvec(skb, sg, offset, len);
 
+	sg_mark_end(&sg[nsg - 1]);
+
+	return nsg;
+}
+EXPORT_SYMBOL_GPL(skb_to_sgvec);
 
 /**
  *	skb_cow_data - Check that a socket buffer's data buffers are writable
@@ -3843,7 +4413,7 @@ int sock_queue_err_skb(struct sock *sk, struct sk_buff *skb)
 
 	skb_queue_tail(&sk->sk_error_queue, skb);
 	if (!sock_flag(sk, SOCK_DEAD))
-		sk->sk_error_report(sk);
+		sk->sk_data_ready(sk);
 	return 0;
 }
 EXPORT_SYMBOL(sock_queue_err_skb);
@@ -3915,7 +4485,6 @@ static void __skb_complete_tx_timestamp(struct sk_buff *skb,
 	serr->ee.ee_errno = ENOMSG;
 	serr->ee.ee_origin = SO_EE_ORIGIN_TIMESTAMPING;
 	serr->ee.ee_info = tstype;
-	serr->header.h4.iif = skb->dev ? skb->dev->ifindex : 0;
 	if (sk->sk_tsflags & SOF_TIMESTAMPING_OPT_ID) {
 		serr->ee.ee_data = skb_shinfo(skb)->tskey;
 		if (sk->sk_protocol == IPPROTO_TCP &&
@@ -3949,20 +4518,15 @@ void skb_complete_tx_timestamp(struct sk_buff *skb,
 	struct sock *sk = skb->sk;
 
 	if (!skb_may_tx_timestamp(sk, false))
-		goto err;
-
-	/* Take a reference to prevent skb_orphan() from freeing the socket,
-	 * but only if the socket refcount is not zero.
-	 */
-	if (likely(atomic_inc_not_zero(&sk->sk_refcnt))) {
-		*skb_hwtstamps(skb) = *hwtstamps;
-		__skb_complete_tx_timestamp(skb, sk, SCM_TSTAMP_SND);
-		sock_put(sk);
 		return;
-	}
 
-err:
-	kfree_skb(skb);
+	/* take a reference to prevent skb_orphan() from freeing the socket */
+	sock_hold(sk);
+
+	*skb_hwtstamps(skb) = *hwtstamps;
+	__skb_complete_tx_timestamp(skb, sk, SCM_TSTAMP_SND);
+
+	sock_put(sk);
 }
 EXPORT_SYMBOL_GPL(skb_complete_tx_timestamp);
 
@@ -3988,8 +4552,7 @@ void __skb_tstamp_tx(struct sk_buff *orig_skb,
 		return;
 
 	if (tsonly) {
-		skb_shinfo(skb)->tx_flags |= skb_shinfo(orig_skb)->tx_flags &
-					     SKBTX_ANY_TSTAMP;
+		skb_shinfo(skb)->tx_flags = skb_shinfo(orig_skb)->tx_flags;
 		skb_shinfo(skb)->tskey = skb_shinfo(orig_skb)->tskey;
 	}
 
@@ -4014,7 +4577,7 @@ void skb_complete_wifi_ack(struct sk_buff *skb, bool acked)
 {
 	struct sock *sk = skb->sk;
 	struct sock_exterr_skb *serr;
-	int err = 1;
+	int err;
 
 	skb->wifi_acked_valid = 1;
 	skb->wifi_acked = acked;
@@ -4024,15 +4587,14 @@ void skb_complete_wifi_ack(struct sk_buff *skb, bool acked)
 	serr->ee.ee_errno = ENOMSG;
 	serr->ee.ee_origin = SO_EE_ORIGIN_TXSTATUS;
 
-	/* Take a reference to prevent skb_orphan() from freeing the socket,
-	 * but only if the socket refcount is not zero.
-	 */
-	if (likely(atomic_inc_not_zero(&sk->sk_refcnt))) {
-		err = sock_queue_err_skb(sk, skb);
-		sock_put(sk);
-	}
+	/* take a reference to prevent skb_orphan() from freeing the socket */
+	sock_hold(sk);
+
+	err = sock_queue_err_skb(sk, skb);
 	if (err)
 		kfree_skb(skb);
+
+	sock_put(sk);
 }
 EXPORT_SYMBOL_GPL(skb_complete_wifi_ack);
 
@@ -4296,92 +4858,6 @@ int skb_checksum_setup(struct sk_buff *skb, bool recalculate)
 }
 EXPORT_SYMBOL(skb_checksum_setup);
 
-/**
- * skb_checksum_maybe_trim - maybe trims the given skb
- * @skb: the skb to check
- * @transport_len: the data length beyond the network header
- *
- * Checks whether the given skb has data beyond the given transport length.
- * If so, returns a cloned skb trimmed to this transport length.
- * Otherwise returns the provided skb. Returns NULL in error cases
- * (e.g. transport_len exceeds skb length or out-of-memory).
- *
- * Caller needs to set the skb transport header and free any returned skb if it
- * differs from the provided skb.
- */
-static struct sk_buff *skb_checksum_maybe_trim(struct sk_buff *skb,
-					       unsigned int transport_len)
-{
-	struct sk_buff *skb_chk;
-	unsigned int len = skb_transport_offset(skb) + transport_len;
-	int ret;
-
-	if (skb->len < len)
-		return NULL;
-	else if (skb->len == len)
-		return skb;
-
-	skb_chk = skb_clone(skb, GFP_ATOMIC);
-	if (!skb_chk)
-		return NULL;
-
-	ret = pskb_trim_rcsum(skb_chk, len);
-	if (ret) {
-		kfree_skb(skb_chk);
-		return NULL;
-	}
-
-	return skb_chk;
-}
-
-/**
- * skb_checksum_trimmed - validate checksum of an skb
- * @skb: the skb to check
- * @transport_len: the data length beyond the network header
- * @skb_chkf: checksum function to use
- *
- * Applies the given checksum function skb_chkf to the provided skb.
- * Returns a checked and maybe trimmed skb. Returns NULL on error.
- *
- * If the skb has data beyond the given transport length, then a
- * trimmed & cloned skb is checked and returned.
- *
- * Caller needs to set the skb transport header and free any returned skb if it
- * differs from the provided skb.
- */
-struct sk_buff *skb_checksum_trimmed(struct sk_buff *skb,
-				     unsigned int transport_len,
-				     __sum16(*skb_chkf)(struct sk_buff *skb))
-{
-	struct sk_buff *skb_chk;
-	unsigned int offset = skb_transport_offset(skb);
-	__sum16 ret;
-
-	skb_chk = skb_checksum_maybe_trim(skb, transport_len);
-	if (!skb_chk)
-		goto err;
-
-	if (!pskb_may_pull(skb_chk, offset))
-		goto err;
-
-	skb_pull_rcsum(skb_chk, offset);
-	ret = skb_chkf(skb_chk);
-	skb_push_rcsum(skb_chk, offset);
-
-	if (ret)
-		goto err;
-
-	return skb_chk;
-
-err:
-	if (skb_chk && skb_chk != skb)
-		kfree_skb(skb_chk);
-
-	return NULL;
-
-}
-EXPORT_SYMBOL(skb_checksum_trimmed);
-
 void __skb_warn_lro_forwarding(const struct sk_buff *skb)
 {
 	net_warn_ratelimited("%s: received packets cannot be forwarded while LRO is enabled\n",
@@ -4499,22 +4975,33 @@ void skb_scrub_packet(struct sk_buff *skb, bool xnet)
 	skb->skb_iif = 0;
 	skb->ignore_df = 0;
 	skb_dst_drop(skb);
+	skb_sender_cpu_clear(skb);
 	secpath_reset(skb);
-	/* TMA/MQU 20170411: Is this the right thing for namespace
-	 * changes? We think so. See JZ-30001.
-	 */
-	nf_reset_no_generic_ct(skb);
+	nf_reset(skb);
 	nf_reset_trace(skb);
-
-#ifdef CONFIG_NET_SWITCHDEV
-	skb->offload_fwd_mark = 0;
-#endif
 
 	if (!xnet)
 		return;
 
-	ipvs_reset(skb);
 	skb_orphan(skb);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+/*
+   Blog entry in the original namespace should't cross to another namespace.
+   If we don't clear it here, kernel would record blog_emit for locally terminated 
+   traffic in another namespace for this entry. When the second packet arrives,
+   flowcache would report a hit with action PKT_TCP4_LOCAL, but since it can't 
+   find the corresponding network interface for veth pair, the txdev is set to NULL.
+   Currently this would cause kernel derefencing a NULL pointer later in bcm_tcp_v4_recv().
+
+   We bypass flowcache for network devices in another namespace for now. 
+   Future implementation should call blog_emit to accelerate the flows in each
+   namespace instead.
+*/
+    if(skb->blog_p)
+    {
+		blog_skip(skb, blog_skip_reason_scrub_pkt); /* No blogging */
+    }
+#endif
 	skb->mark = 0;
 }
 EXPORT_SYMBOL_GPL(skb_scrub_packet);
@@ -4542,8 +5029,6 @@ unsigned int skb_gso_transport_seglen(const struct sk_buff *skb)
 			thlen += inner_tcp_hdrlen(skb);
 	} else if (likely(shinfo->gso_type & (SKB_GSO_TCPV4 | SKB_GSO_TCPV6))) {
 		thlen = tcp_hdrlen(skb);
-	} else if (unlikely(shinfo->gso_type & SKB_GSO_SCTP)) {
-		thlen = sizeof(struct sctphdr);
 	}
 	/* UFO sets gso_size to the size of the fragmentation
 	 * payload, i.e. the size of the L4 (UDP) header is already
@@ -4553,89 +5038,15 @@ unsigned int skb_gso_transport_seglen(const struct sk_buff *skb)
 }
 EXPORT_SYMBOL_GPL(skb_gso_transport_seglen);
 
-/**
- * skb_gso_size_check - check the skb size, considering GSO_BY_FRAGS
- *
- * There are a couple of instances where we have a GSO skb, and we
- * want to determine what size it would be after it is segmented.
- *
- * We might want to check:
- * -    L3+L4+payload size (e.g. IP forwarding)
- * - L2+L3+L4+payload size (e.g. sanity check before passing to driver)
- *
- * This is a helper to do that correctly considering GSO_BY_FRAGS.
- *
- * @seg_len: The segmented length (from skb_gso_*_seglen). In the
- *           GSO_BY_FRAGS case this will be [header sizes + GSO_BY_FRAGS].
- *
- * @max_len: The maximum permissible length.
- *
- * Returns true if the segmented length <= max length.
- */
-static inline bool skb_gso_size_check(const struct sk_buff *skb,
-				      unsigned int seg_len,
-				      unsigned int max_len) {
-	const struct skb_shared_info *shinfo = skb_shinfo(skb);
-	const struct sk_buff *iter;
-
-	if (shinfo->gso_size != GSO_BY_FRAGS)
-		return seg_len <= max_len;
-
-	/* Undo this so we can re-use header sizes */
-	seg_len -= GSO_BY_FRAGS;
-
-	skb_walk_frags(skb, iter) {
-		if (seg_len + skb_headlen(iter) > max_len)
-			return false;
-	}
-
-	return true;
-}
-
-/**
- * skb_gso_validate_mtu - Return in case such skb fits a given MTU
- *
- * @skb: GSO skb
- * @mtu: MTU to validate against
- *
- * skb_gso_validate_mtu validates if a given skb will fit a wanted MTU
- * once split.
- */
-bool skb_gso_validate_mtu(const struct sk_buff *skb, unsigned int mtu)
-{
-	return skb_gso_size_check(skb, skb_gso_network_seglen(skb), mtu);
-}
-EXPORT_SYMBOL_GPL(skb_gso_validate_mtu);
-
-/**
- * skb_gso_validate_mac_len - Will a split GSO skb fit in a given length?
- *
- * @skb: GSO skb
- * @len: length to validate against
- *
- * skb_gso_validate_mac_len validates if a given skb will fit a wanted
- * length once split, including L2, L3 and L4 headers and the payload.
- */
-bool skb_gso_validate_mac_len(const struct sk_buff *skb, unsigned int len)
-{
-	return skb_gso_size_check(skb, skb_gso_mac_seglen(skb), len);
-}
-EXPORT_SYMBOL_GPL(skb_gso_validate_mac_len);
-
 static struct sk_buff *skb_reorder_vlan_header(struct sk_buff *skb)
 {
-	int mac_len;
-
 	if (skb_cow(skb, skb_headroom(skb)) < 0) {
 		kfree_skb(skb);
 		return NULL;
 	}
 
-	mac_len = skb->data - skb_mac_header(skb);
-	if (likely(mac_len > VLAN_HLEN + ETH_TLEN)) {
-		memmove(skb_mac_header(skb) + VLAN_HLEN, skb_mac_header(skb),
-			mac_len - VLAN_HLEN - ETH_TLEN);
-	}
+	memmove(skb->data - ETH_HLEN, skb->data - skb->mac_len - VLAN_HLEN,
+		2 * ETH_ALEN);
 	skb->mac_header += VLAN_HLEN;
 	return skb;
 }
@@ -4659,6 +5070,11 @@ struct sk_buff *skb_vlan_untag(struct sk_buff *skb)
 
 	vhdr = (struct vlan_hdr *)skb->data;
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+#if defined(CONFIG_BCM_KF_NBUFF)
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	skb->cfi_save = vlan_tci & VLAN_CFI_MASK;
+#endif
+#endif
 	__vlan_hwaccel_put_tag(skb, skb->protocol, vlan_tci);
 
 	skb_pull_rcsum(skb, VLAN_HLEN);
@@ -4692,24 +5108,17 @@ int skb_ensure_writable(struct sk_buff *skb, int write_len)
 }
 EXPORT_SYMBOL(skb_ensure_writable);
 
-/* remove VLAN header from packet and update csum accordingly.
- * expects a non skb_vlan_tag_present skb with a vlan tag payload
- */
-int __skb_vlan_pop(struct sk_buff *skb, u16 *vlan_tci)
+/* remove VLAN header from packet and update csum accordingly. */
+static int __skb_vlan_pop(struct sk_buff *skb, u16 *vlan_tci)
 {
 	struct vlan_hdr *vhdr;
-	int offset = skb->data - skb_mac_header(skb);
+	unsigned int offset = skb->data - skb_mac_header(skb);
 	int err;
 
-	if (WARN_ONCE(offset,
-		      "__skb_vlan_pop got skb with skb->data not at mac header (offset %d)\n",
-		      offset)) {
-		return -EINVAL;
-	}
-
+	__skb_push(skb, offset);
 	err = skb_ensure_writable(skb, VLAN_ETH_HLEN);
 	if (unlikely(err))
-		return err;
+		goto pull;
 
 	skb_postpull_rcsum(skb, skb->data + (2 * ETH_ALEN), VLAN_HLEN);
 
@@ -4726,14 +5135,12 @@ int __skb_vlan_pop(struct sk_buff *skb, u16 *vlan_tci)
 		skb_set_network_header(skb, ETH_HLEN);
 
 	skb_reset_mac_len(skb);
+pull:
+	__skb_pull(skb, offset);
 
 	return err;
 }
-EXPORT_SYMBOL(__skb_vlan_pop);
 
-/* Pop a vlan tag either from hwaccel or from payload.
- * Expects skb->data at mac header.
- */
 int skb_vlan_pop(struct sk_buff *skb)
 {
 	u16 vlan_tci;
@@ -4743,7 +5150,9 @@ int skb_vlan_pop(struct sk_buff *skb)
 	if (likely(skb_vlan_tag_present(skb))) {
 		skb->vlan_tci = 0;
 	} else {
-		if (unlikely(!eth_type_vlan(skb->protocol)))
+		if (unlikely((skb->protocol != htons(ETH_P_8021Q) &&
+			      skb->protocol != htons(ETH_P_8021AD)) ||
+			     skb->len < VLAN_ETH_HLEN))
 			return 0;
 
 		err = __skb_vlan_pop(skb, &vlan_tci);
@@ -4751,7 +5160,9 @@ int skb_vlan_pop(struct sk_buff *skb)
 			return err;
 	}
 	/* move next vlan tag to hw accel tag */
-	if (likely(!eth_type_vlan(skb->protocol)))
+	if (likely((skb->protocol != htons(ETH_P_8021Q) &&
+		    skb->protocol != htons(ETH_P_8021AD)) ||
+		   skb->len < VLAN_ETH_HLEN))
 		return 0;
 
 	vlan_proto = skb->protocol;
@@ -4764,30 +5175,28 @@ int skb_vlan_pop(struct sk_buff *skb)
 }
 EXPORT_SYMBOL(skb_vlan_pop);
 
-/* Push a vlan tag either into hwaccel or into payload (if hwaccel tag present).
- * Expects skb->data at mac header.
- */
 int skb_vlan_push(struct sk_buff *skb, __be16 vlan_proto, u16 vlan_tci)
 {
 	if (skb_vlan_tag_present(skb)) {
-		int offset = skb->data - skb_mac_header(skb);
+		unsigned int offset = skb->data - skb_mac_header(skb);
 		int err;
 
-		if (WARN_ONCE(offset,
-			      "skb_vlan_push got skb with skb->data not at mac header (offset %d)\n",
-			      offset)) {
-			return -EINVAL;
-		}
-
+		/* __vlan_insert_tag expect skb->data pointing to mac header.
+		 * So change skb->data before calling it and change back to
+		 * original position later
+		 */
+		__skb_push(skb, offset);
 		err = __vlan_insert_tag(skb, skb->vlan_proto,
 					skb_vlan_tag_get(skb));
 		if (err)
 			return err;
-
 		skb->protocol = skb->vlan_proto;
 		skb->mac_len += VLAN_HLEN;
+		__skb_pull(skb, offset);
 
-		skb_postpush_rcsum(skb, skb->data + (2 * ETH_ALEN), VLAN_HLEN);
+		if (skb->ip_summed == CHECKSUM_COMPLETE)
+			skb->csum = csum_add(skb->csum, csum_partial(skb->data
+					+ (2 * ETH_ALEN), VLAN_HLEN, 0));
 	}
 	__vlan_hwaccel_put_tag(skb, vlan_proto, vlan_tci);
 	return 0;
@@ -4826,7 +5235,7 @@ struct sk_buff *alloc_skb_with_frags(unsigned long header_len,
 		return NULL;
 
 	gfp_head = gfp_mask;
-	if (gfp_head & __GFP_DIRECT_RECLAIM)
+	if (gfp_head & __GFP_WAIT)
 		gfp_head |= __GFP_REPEAT;
 
 	*errcode = -ENOBUFS;
@@ -4841,7 +5250,7 @@ struct sk_buff *alloc_skb_with_frags(unsigned long header_len,
 
 		while (order) {
 			if (npages >= 1 << order) {
-				page = alloc_pages((gfp_mask & ~__GFP_DIRECT_RECLAIM) |
+				page = alloc_pages((gfp_mask & ~__GFP_WAIT) |
 						   __GFP_COMP |
 						   __GFP_NOWARN |
 						   __GFP_NORETRY,
@@ -4871,633 +5280,3 @@ failure:
 	return NULL;
 }
 EXPORT_SYMBOL(alloc_skb_with_frags);
-
-/* carve out the first off bytes from skb when off < headlen */
-static int pskb_carve_inside_header(struct sk_buff *skb, const u32 off,
-				    const int headlen, gfp_t gfp_mask)
-{
-	int i;
-	int size = skb_end_offset(skb);
-	int new_hlen = headlen - off;
-	u8 *data;
-
-	size = SKB_DATA_ALIGN(size);
-
-	if (skb_pfmemalloc(skb))
-		gfp_mask |= __GFP_MEMALLOC;
-	data = kmalloc_reserve(size +
-			       SKB_DATA_ALIGN(sizeof(struct skb_shared_info)),
-			       gfp_mask, NUMA_NO_NODE, NULL);
-	if (!data)
-		return -ENOMEM;
-
-	size = SKB_WITH_OVERHEAD(ksize(data));
-
-	/* Copy real data, and all frags */
-	skb_copy_from_linear_data_offset(skb, off, data, new_hlen);
-	skb->len -= off;
-
-	memcpy((struct skb_shared_info *)(data + size),
-	       skb_shinfo(skb),
-	       offsetof(struct skb_shared_info,
-			frags[skb_shinfo(skb)->nr_frags]));
-	if (skb_cloned(skb)) {
-		/* drop the old head gracefully */
-		if (skb_orphan_frags(skb, gfp_mask)) {
-			kfree(data);
-			return -ENOMEM;
-		}
-		for (i = 0; i < skb_shinfo(skb)->nr_frags; i++)
-			skb_frag_ref(skb, i);
-		if (skb_has_frag_list(skb))
-			skb_clone_fraglist(skb);
-		skb_release_data(skb);
-	} else {
-		/* we can reuse existing recount- all we did was
-		 * relocate values
-		 */
-		skb_free_head(skb);
-	}
-
-	skb->head = data;
-	skb->data = data;
-	skb->head_frag = 0;
-#ifdef NET_SKBUFF_DATA_USES_OFFSET
-	skb->end = size;
-#else
-	skb->end = skb->head + size;
-#endif
-	skb_set_tail_pointer(skb, skb_headlen(skb));
-	skb_headers_offset_update(skb, 0);
-	skb->cloned = 0;
-	skb->hdr_len = 0;
-	skb->nohdr = 0;
-	atomic_set(&skb_shinfo(skb)->dataref, 1);
-
-	return 0;
-}
-
-static int pskb_carve(struct sk_buff *skb, const u32 off, gfp_t gfp);
-
-/* carve out the first eat bytes from skb's frag_list. May recurse into
- * pskb_carve()
- */
-static int pskb_carve_frag_list(struct sk_buff *skb,
-				struct skb_shared_info *shinfo, int eat,
-				gfp_t gfp_mask)
-{
-	struct sk_buff *list = shinfo->frag_list;
-	struct sk_buff *clone = NULL;
-	struct sk_buff *insp = NULL;
-
-	do {
-		if (!list) {
-			pr_err("Not enough bytes to eat. Want %d\n", eat);
-			return -EFAULT;
-		}
-		if (list->len <= eat) {
-			/* Eaten as whole. */
-			eat -= list->len;
-			list = list->next;
-			insp = list;
-		} else {
-			/* Eaten partially. */
-			if (skb_shared(list)) {
-				clone = skb_clone(list, gfp_mask);
-				if (!clone)
-					return -ENOMEM;
-				insp = list->next;
-				list = clone;
-			} else {
-				/* This may be pulled without problems. */
-				insp = list;
-			}
-			if (pskb_carve(list, eat, gfp_mask) < 0) {
-				kfree_skb(clone);
-				return -ENOMEM;
-			}
-			break;
-		}
-	} while (eat);
-
-	/* Free pulled out fragments. */
-	while ((list = shinfo->frag_list) != insp) {
-		shinfo->frag_list = list->next;
-		kfree_skb(list);
-	}
-	/* And insert new clone at head. */
-	if (clone) {
-		clone->next = list;
-		shinfo->frag_list = clone;
-	}
-	return 0;
-}
-
-/* carve off first len bytes from skb. Split line (off) is in the
- * non-linear part of skb
- */
-static int pskb_carve_inside_nonlinear(struct sk_buff *skb, const u32 off,
-				       int pos, gfp_t gfp_mask)
-{
-	int i, k = 0;
-	int size = skb_end_offset(skb);
-	u8 *data;
-	const int nfrags = skb_shinfo(skb)->nr_frags;
-	struct skb_shared_info *shinfo;
-
-	size = SKB_DATA_ALIGN(size);
-
-	if (skb_pfmemalloc(skb))
-		gfp_mask |= __GFP_MEMALLOC;
-	data = kmalloc_reserve(size +
-			       SKB_DATA_ALIGN(sizeof(struct skb_shared_info)),
-			       gfp_mask, NUMA_NO_NODE, NULL);
-	if (!data)
-		return -ENOMEM;
-
-	size = SKB_WITH_OVERHEAD(ksize(data));
-
-	memcpy((struct skb_shared_info *)(data + size),
-	       skb_shinfo(skb), offsetof(struct skb_shared_info,
-					 frags[skb_shinfo(skb)->nr_frags]));
-	if (skb_orphan_frags(skb, gfp_mask)) {
-		kfree(data);
-		return -ENOMEM;
-	}
-	shinfo = (struct skb_shared_info *)(data + size);
-	for (i = 0; i < nfrags; i++) {
-		int fsize = skb_frag_size(&skb_shinfo(skb)->frags[i]);
-
-		if (pos + fsize > off) {
-			shinfo->frags[k] = skb_shinfo(skb)->frags[i];
-
-			if (pos < off) {
-				/* Split frag.
-				 * We have two variants in this case:
-				 * 1. Move all the frag to the second
-				 *    part, if it is possible. F.e.
-				 *    this approach is mandatory for TUX,
-				 *    where splitting is expensive.
-				 * 2. Split is accurately. We make this.
-				 */
-				shinfo->frags[0].page_offset += off - pos;
-				skb_frag_size_sub(&shinfo->frags[0], off - pos);
-			}
-			skb_frag_ref(skb, i);
-			k++;
-		}
-		pos += fsize;
-	}
-	shinfo->nr_frags = k;
-	if (skb_has_frag_list(skb))
-		skb_clone_fraglist(skb);
-
-	if (k == 0) {
-		/* split line is in frag list */
-		pskb_carve_frag_list(skb, shinfo, off - pos, gfp_mask);
-	}
-	skb_release_data(skb);
-
-	skb->head = data;
-	skb->head_frag = 0;
-	skb->data = data;
-#ifdef NET_SKBUFF_DATA_USES_OFFSET
-	skb->end = size;
-#else
-	skb->end = skb->head + size;
-#endif
-	skb_reset_tail_pointer(skb);
-	skb_headers_offset_update(skb, 0);
-	skb->cloned   = 0;
-	skb->hdr_len  = 0;
-	skb->nohdr    = 0;
-	skb->len -= off;
-	skb->data_len = skb->len;
-	atomic_set(&skb_shinfo(skb)->dataref, 1);
-	return 0;
-}
-
-/* remove len bytes from the beginning of the skb */
-static int pskb_carve(struct sk_buff *skb, const u32 len, gfp_t gfp)
-{
-	int headlen = skb_headlen(skb);
-
-	if (len < headlen)
-		return pskb_carve_inside_header(skb, len, headlen, gfp);
-	else
-		return pskb_carve_inside_nonlinear(skb, len, headlen, gfp);
-}
-
-/* Extract to_copy bytes starting at off from skb, and return this in
- * a new skb
- */
-struct sk_buff *pskb_extract(struct sk_buff *skb, int off,
-			     int to_copy, gfp_t gfp)
-{
-	struct sk_buff  *clone = skb_clone(skb, gfp);
-
-	if (!clone)
-		return NULL;
-
-	if (pskb_carve(clone, off, gfp) < 0 ||
-	    pskb_trim(clone, to_copy)) {
-		kfree_skb(clone);
-		return NULL;
-	}
-	return clone;
-}
-EXPORT_SYMBOL(pskb_extract);
-
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-#undef pr_fmt
-#define pr_fmt(fmt) fmt
-
-struct _skb_id_countlist {
-	unsigned long id;
-	unsigned long count;
-};
-
-enum _format_type {
-	is_proto = 0,
-	is_symbol,
-	is_skblen,
-	is_netdev,
-	is_slab,
-};
-
-#define SKB_COUNT_ID_ENTRIES 32
-struct _skb_class {
-	struct _skb_id_countlist countlist[SKB_COUNT_ID_ENTRIES];
-	void (*skb_class_cb)(struct sk_buff *skb, struct _skb_id_countlist *countlist);
-	const char *name;
-	enum _format_type type;
-};
-
-static char devname[SKB_COUNT_ID_ENTRIES][IFNAMSIZ];
-
-/**
- * return id
- * careful access/analyze/copy of dev->name (dev maybe invalid)!
- * id == 0: devname is zero
- * id < 0:  inval pointer/device (-EINVAL) entrytable full (-ENOMEM)
- */
-static int devname_to_id(struct net_device *dev)
-{
-	char devname_tmp[IFNAMSIZ];
-	unsigned int i;
-	const char *p = &dev->name[0];
-
-	if (virt_addr_valid(p) == 0)
-		return dev ? -EINVAL : 0;
-	if (virt_addr_valid(p + IFNAMSIZ - 1) == 0)
-		return -EINVAL;
-
-	if (!PageSlab(virt_to_head_page(p)))
-		/* support only kmalloc-alloced devices else some cases occur misunderstood DBE */
-		return -EINVAL;
-
-	for (i = 0; i < IFNAMSIZ; i++) {
-		devname_tmp[i] = *p;
-		if (*p == 0)
-			break;
-		if (isascii(*p++))
-			continue;
-		break;
-	}
-	if (*p != 0) {
-		return -EINVAL;
-	}
-	for (i = 0; i < ARRAY_SIZE(devname); i++) {
-		if (devname[i][0] == 0)
-			break;
-		if (strncmp(devname[i], devname_tmp, IFNAMSIZ) == 0)
-			/* entry found */
-			return i + 1;
-	}
-	if (i < ARRAY_SIZE(devname)) {
-		/* append */
-		strncpy(devname[i], devname_tmp, IFNAMSIZ);
-		return i + 1;
-	}
-	return -ENOMEM;
-}
-
-static int count_skb_id(unsigned long id, struct _skb_id_countlist *countlist)
-{
-	unsigned int entry;
-
-	for (entry = 0; entry < SKB_COUNT_ID_ENTRIES; entry++) {
-		if (countlist[entry].id == id ||
-		    countlist[entry].count == 0) {
-			countlist[entry].id = id;
-			countlist[entry].count++;
-			return 0;
-		}
-	}
-	return -ENOMEM;
-}
-
-/**
- * @brief count all skb with same protocol
- */
-static void skb_class_list_cb_protocol(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id(skb->protocol, countlist);
-}
-
-/**
- * @brief count all skb with same netdev
- * set reference for netdevice because we have to access to the name later
- */
-static void skb_class_list_cb_netdev(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	unsigned long id = devname_to_id(skb->dev);
-
-	count_skb_id(id, countlist);
-}
-
-/**
- * @brief count all skb's with same destructor
- */
-static void skb_class_list_cb_destructor(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id((unsigned long)skb->destructor, countlist);
-}
-
-/**
- * @brief count all skb with same vlan_proto
- */
-static void skb_class_list_cb_vlan_proto(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id(skb->vlan_proto, countlist);
-}
-
-/**
- * @brief count all skb with valid sk or sk == null
- * careful try to get slab-cachepool-name-pointer as id if sk == slab
- *
- */
-static void skb_class_list_cb_socket(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	struct kmem_cache *s;
-	struct page *page;
-
-	if (skb->sk == 0) {
-		count_skb_id(0, countlist);
-		return;
-	}
-	page = virt_to_head_page(skb->sk);
-	if (virt_addr_valid(page) && PageSlab(page)) {
-		s = page->slab_cache;
-
-		if (virt_addr_valid(s) && virt_addr_valid(s->name)) {
-			count_skb_id((unsigned long)s->name, countlist);
-			return;
-		}
-	}
-	count_skb_id(-EINVAL, countlist);
-}
-
-/**
- * @brief count all skb with skb_iif
- */
-static void skb_class_list_cb_iif(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id(skb->skb_iif, countlist);
-}
-
-#define PACKET_LEN_AREA  (ETH_FRAME_LEN + ETH_FCS_LEN)
-#define PACKET_LEN_OFFSET SKB_DATA_ALIGN(sizeof(struct skb_shared_info))
-/**
- * @brief count all skb len (areas)
- */
-static void skb_class_list_cb_len(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	int len = skb->len;
-
-	if (len >= PACKET_LEN_OFFSET) {
-		len -= PACKET_LEN_OFFSET;
-		count_skb_id((len / PACKET_LEN_AREA) + 1, countlist);
-		return;
-	}
-	count_skb_id(0, countlist);
-}
-
-#ifdef CONFIG_AVM_PA
-/**
- * @brief count all skb with pktinfo.ingress_pid_handle
- */
-static void skb_class_list_cb_avm_pa_ingress_pid_handle(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id(AVM_PKT_INFO(skb)->ingress_pid_handle, countlist);
-}
-
-/**
- * @brief count all skb with pktinfo.egress_pid_handle
- */
-static void skb_class_list_cb_avm_pa_egress_pid_handle(struct sk_buff *skb, struct _skb_id_countlist *countlist)
-{
-	count_skb_id(AVM_PKT_INFO(skb)->egress_pid_handle, countlist);
-}
-#endif
-
-static struct _skb_class skb_class_list[] = {
-	{ .skb_class_cb = skb_class_list_cb_protocol,			.name = "protocol",           .type = is_proto },
-	{ .skb_class_cb = skb_class_list_cb_vlan_proto,			.name = "vlan_proto",         .type = is_proto },
-	{ .skb_class_cb = skb_class_list_cb_netdev,			.name = "netdev",             .type = is_netdev },
-	{ .skb_class_cb = skb_class_list_cb_socket,			.name = "socket",             .type = is_slab},
-	{ .skb_class_cb = skb_class_list_cb_iif,			.name = "skb_iif",            .type = is_proto},
-	{ .skb_class_cb = skb_class_list_cb_len,			.name = "len",		      .type = is_skblen},
-#ifdef CONFIG_AVM_PA
-	{ .skb_class_cb = skb_class_list_cb_avm_pa_ingress_pid_handle,	.name = "avm_pa_ingress_pid", .type = is_proto},
-	{ .skb_class_cb = skb_class_list_cb_avm_pa_egress_pid_handle,	.name = "avm_pa_egress_pid ", .type = is_proto},
-#endif
-	{ .skb_class_cb = skb_class_list_cb_destructor,			.name = "destructor",         .type = is_symbol },
-};
-
-atomic_t busy_skb_pending_statistic;
-
-/**
- * @ clean data and put refs for netdevices
- */
-static void skb_class_list_clean(void)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(skb_class_list); i++) {
-		memset(&skb_class_list[i].countlist, 0, sizeof(skb_class_list[i].countlist));
-	}
-
-	memset(&devname, 0, sizeof(devname));
-}
-
-/**
- * @brief callback for all pending skb's
- */
-static int sk_buff_pointer_cb(void *ref, void *p)
-{
-	unsigned long *sum_skbs = (unsigned long *)ref;
-	unsigned int i;
-	struct sk_buff *skb = (struct sk_buff *)p;
-
-	for (i = 0; i < ARRAY_SIZE(skb_class_list); i++) {
-		struct _skb_class *pscl = &skb_class_list[i];
-
-		pscl->skb_class_cb(skb, pscl->countlist);
-	}
-	*sum_skbs += 1;
-#if 0
-	if (skb->protocol)
-		pr_err("%s: (ref=%p) %p: ts=%llu netdev:%s destructor=%pS protocol=%x vlan_proto=%x mac=%pM avm_pa: pid=%x hsession=%x\n",
-		       __func__,
-		       ref,
-		       skb,
-		       skb_get_ktime(skb).tv64,
-		       skb->dev ? netdev_name(skb->dev) : "?",
-		       skb->destructor,
-		       skb->protocol,
-		       skb->vlan_proto,
-		       skb_mac_header(skb),
-		       AVM_PKT_INFO(skb)->ingress_pid_handle,
-		       AVM_PKT_INFO(skb)->session_handle);
-#endif
-	return 0;
-}
-
-/**
- * @brief show pending skbs-statistic on oom or /proc/avm/skb_pending
- */
-static void display_skb_class_counts(struct seq_file *seq, unsigned long sum_skbs,
-				     struct kmem_cache *s, unsigned int threshcount)
-{
-	unsigned int i, entry;
-	unsigned long len_idx, len_start;
-	char txt[64];
-
-	if (threshcount) {
-		snprintf(txt, sizeof(txt), " - show all counters more/equal %u", threshcount);
-	} else
-		txt[0] = 0;
-
-	sseq_printf(seq, "%s: pending sk_buffs: %lu (%5lu KiB)%s\n",
-		    s->name, sum_skbs, (sum_skbs * s->object_size) >> 10, txt);
-
-	for (i = 0; i < ARRAY_SIZE(skb_class_list); i++) {
-		struct _skb_class *pscl = &skb_class_list[i];
-
-		for (entry = 0; entry < SKB_COUNT_ID_ENTRIES; entry++) {
-			if (pscl->countlist[entry].count == 0)
-				break;
-			if (pscl->countlist[entry].count < threshcount)
-				continue;
-			switch (pscl->type) {
-			case is_netdev:
-				sseq_printf(seq, "%s: %-18s: %6lu\n", pscl->name,
-					    pscl->countlist[entry].id == 0 ? "no-dev" :
-					    pscl->countlist[entry].id <= ARRAY_SIZE(devname) ?  devname[pscl->countlist[entry].id - 1] :
-					    pscl->countlist[entry].id == (unsigned long)-ENOMEM ? "devlist-full" :
-					    pscl->countlist[entry].id == (unsigned long)-EINVAL ? "dev-freed" : "dev-?",
-					    pscl->countlist[entry].count);
-				break;
-			case is_slab:
-				sseq_printf(seq, "%s: %-18s: %6lu\n", pscl->name,
-					    (pscl->countlist[entry].id == 0 ? "(null)" :
-					    virt_addr_valid(pscl->countlist[entry].id) ? (char *)pscl->countlist[entry].id :
-					    "unknown"),
-					    pscl->countlist[entry].count);
-				break;
-			case is_symbol:
-				sseq_printf(seq, "%s: %-48pS: %6lu\n", pscl->name,
-					    (void *)pscl->countlist[entry].id,
-					    pscl->countlist[entry].count);
-				break;
-			case is_proto:
-				sseq_printf(seq, "%s: 0x%04lx: %6lu\n", pscl->name,
-					    pscl->countlist[entry].id,
-					    pscl->countlist[entry].count);
-				break;
-			case is_skblen:
-				len_idx = pscl->countlist[entry].id;
-				if (len_idx == 0) {
-					sseq_printf(seq, "%s: %6u -%6u bytes: %6lu\n", pscl->name,
-						    0, PACKET_LEN_OFFSET - 1,
-						    pscl->countlist[entry].count);
-					break;
-				}
-				len_idx--;
-				len_start = PACKET_LEN_OFFSET + (len_idx * PACKET_LEN_AREA);
-				sseq_printf(seq, "%s: %6lu -%6lu bytes: %6lu\n", pscl->name,
-					    len_start, len_start + PACKET_LEN_AREA - 1,
-					    pscl->countlist[entry].count);
-				break;
-			}
-		}
-		if (pscl->countlist[SKB_COUNT_ID_ENTRIES - 1].count)
-			sseq_printf(seq, "... (not all %s counted)\n",
-				    pscl->type == is_netdev ? "netdevs" :
-				    pscl->type == is_symbol ? "symbols" :
-				    pscl->type == is_slab ?   "sockets" :
-				    pscl->type == is_proto  ? "protocols" : "id");
-	}
-}
-
-#define SK_BUFF_THRESH_COUNT 50000
-/**
- */
-static void avm_proc_skb_pending_statistic(struct seq_file *seq, void *priv)
-{
-	struct kmem_cache *cachetab[] = {skbuff_head_cache, skbuff_fclone_cache};
-	unsigned int i, active_objs;
-	unsigned int *ptreshsize = priv;
-
-	if (atomic_add_return(1, &busy_skb_pending_statistic) != 1) {
-		return;
-	}
-	for (i = 0; i < ARRAY_SIZE(cachetab); i++) {
-		unsigned long sum_skbs = 0;
-		struct kmem_cache *s = cachetab[i];
-
-		active_objs = kmem_cache_active_objects(s);
-		if (active_objs >= SK_BUFF_THRESH_COUNT || seq) {
-			kmem_cache_list_all_objects(s, &sum_skbs, sk_buff_pointer_cb);
-			if (!seq)
-				pr_err("mem-error: suspiciously much %s sk_buff's %u\n",
-				       s->name, active_objs);
-			if (sum_skbs)
-				display_skb_class_counts(seq, sum_skbs, s,
-							 ptreshsize ? *ptreshsize : 0);
-			skb_class_list_clean();
-		}
-	}
-	atomic_set(&busy_skb_pending_statistic, 0);
-}
-
-/**
- */
-static int skb_oom_notify(struct notifier_block *block,
-			  unsigned long event, void *_data)
-{
-	struct seq_file *seq = _data;
-	unsigned int threshcount = SK_BUFF_THRESH_COUNT / SKB_COUNT_ID_ENTRIES;
-
-	avm_proc_skb_pending_statistic(seq, &threshcount);
-	return NOTIFY_OK;
-}
-
-static struct notifier_block skb_oom_nb = {
-	.notifier_call = skb_oom_notify,
-	.priority = 1,
-};
-
-/**
- */
-static __init int init_skb_oom(void)
-{
-	add_simple_proc_file("avm/skb_pending", NULL,
-			     avm_proc_skb_pending_statistic, NULL);
-
-	avm_oom_info_chain_register(&skb_oom_nb);
-	return 0;
-}
-late_initcall(init_skb_oom);
-#endif

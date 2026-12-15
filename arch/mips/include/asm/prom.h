@@ -11,7 +11,7 @@
 #ifndef __ASM_PROM_H
 #define __ASM_PROM_H
 
-#ifdef CONFIG_USE_OF
+#ifdef CONFIG_OF
 #include <linux/bug.h>
 #include <linux/io.h>
 #include <linux/types.h>
@@ -31,5 +31,4 @@ static inline void device_tree_init(void) { }
 extern char *mips_get_machine_name(void);
 extern void mips_set_machine_name(const char *name);
 
-#include <asm/prealloc_memory.h>
 #endif /* __ASM_PROM_H */

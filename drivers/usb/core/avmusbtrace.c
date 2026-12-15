@@ -21,13 +21,12 @@
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/time.h>
+#include <linux/avm_net_trace.h>
+#include <linux/avm_net_trace_ioctl.h>
 #include <linux/skbuff.h>
 #include <linux/usb.h>
 
 #include <linux/usb/hcd.h>
-
-#include <avm/net_trace/net_trace.h>
-#include <avm/net_trace/ioctl.h>
 
 #if defined (AVM_USB_TRACE)
 /*--------------------------------------------------------*\
@@ -127,14 +126,14 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 			}
 		} else {
 			data = skb_put(skb, usb_hdr->len_cap);
-			usb_hdr->len_cap = 
+			usb_hdr->len_cap =
 				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
 			usb_hdr->flag_data = 0;
 		}
 	}
 
 	if (avm_net_trace_func (hcd->avm_ntd, skb, AVM_NET_TRACE_USE_SKB, ant_dir) < 0)
-		kfree_skb(skb);
+		kfree_skb (skb);
 }
 
 /*--------------------------------------------------------*\
@@ -143,8 +142,8 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 
 	struct avm_net_trace_device *ntd = hcd->avm_ntd;
 	if (ntd != NULL) {
-		dev_err(hcd->self.controller, "Net trace device (%s:%s) already registered.\n", ntd->name, hcd->self.bus_name);
-		return -EEXIST;
+		printk (KERN_ERR "Net trace device (%s:%s) already registered.\n", ntd->name, hcd->self.bus_name);
+		return -1;
 	}
 
 	ntd = (struct avm_net_trace_device*) kzalloc (sizeof (struct avm_net_trace_device), GFP_KERNEL);
@@ -153,28 +152,16 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 		return -ENOMEM;
 	}
 
-	ntd->minor = AVM_NET_TRACE_ID_BASE_USB + hcd->self.busnum;
+	ntd->minor = 160 + hcd->self.busnum;
 	ntd->iface = 0;
 	ntd->type  = AVM_NET_TRACE_TYPE_USB;
 	ntd->pcap_encap = PCAP_ENCAP_USB_189;
 	ntd->pcap_protocol = PCAP_ENCAP_USB_189;
 	snprintf (ntd->name, AVM_NET_TRACE_IFNAMSIZ, "usb%u", hcd->self.busnum);
-
-	if (ntd->minor > AVM_NET_TRACE_ID_MAX_USB) {
-		dev_err(hcd->self.controller,
-			"Register net trace device '(%s:%s)' failed! Minor ID %d is greater than ID_MAX_USB %d.\n",
-			ntd->name,
-			hcd->self.bus_name,
-			ntd->minor,
-			AVM_NET_TRACE_ID_MAX_USB);
-		kfree(ntd);
-		return -EINVAL;
-	}
-
 	if (register_avm_net_trace_device (ntd) < 0) {
-		dev_err(hcd->self.controller, "Register net trace device '(%s:%s)' failed!\n", ntd->name, hcd->self.bus_name);
-		kfree(ntd);
-		return -EPERM;
+		printk (KERN_ERR "Register net trace device '(%s:%s)' failed!\n", ntd->name, hcd->self.bus_name);
+		kfree (ntd);
+		return -1;
 	}
 
 	hcd->avm_ntd = ntd;

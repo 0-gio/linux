@@ -21,11 +21,7 @@
 #define _AVM_POWER_H_
 
 #if IS_ENABLED(CONFIG_AVM_EVENT)
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #endif/*--- #if IS_ENABLED(CONFIG_AVM_EVENT) ---*/
 
 /*--- #define AVM_POWER_DEBUG ---*/
@@ -114,7 +110,6 @@ struct _power_managment_cum_info {
 	unsigned long rate_usbhost;
 	unsigned long rate_lte;
 	unsigned long rate_dvbc;
-	unsigned long rate_plc;
 	long messure_count; /*--- Anzahl der Messungen ---*/
 	signed long rate_temp;
 	signed char min_temp;
@@ -162,6 +157,15 @@ struct _power_managment_ressource_info {
 #define ETH_THROTTLE_ACTIVE(a) (((a) & (ETH_THROTTLE_ACTIVE_POLICY | ETH_THROTTLE_ACTIVE_CON)) ? 1 : 0)
 
 #define ETH_MASK_BITS(a, clearmask, setmask) (((a) & ~(clearmask)) | (setmask))
+
+#if defined(CONFIG_AR10)
+/**
+ * temperature_policy.c
+ */
+unsigned int temperature_policy(signed int temperature);
+#else/*--- #if defined(CONFIG_AR10) ---*/
+#define temperature_policy(a) 0
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AR10) ---*/
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
 extern void get_avenrun(unsigned long *loads, unsigned long offset, int shift);
@@ -320,7 +324,6 @@ static inline const char *pm_name_device(enum  _powermanagment_device device)
 	case powerdevice_lte:           return "powerdevice_lte";
 	case powerdevice_loadrate2:     return "powerdevice_loadrate2";
 	case powerdevice_dvbc:          return "powerdevice_dvbc";
-	case powerdevice_plc:           return "powerdevice_plc";
 	case powerdevice_maxdevices:    return "powerdevice_maxdevices";
 	}
 	return "powerdevice_unknown";

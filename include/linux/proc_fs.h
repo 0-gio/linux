@@ -77,7 +77,7 @@ static inline int remove_proc_subtree(const char *name, struct proc_dir_entry *p
 struct net;
 
 static inline struct proc_dir_entry *proc_net_mkdir(
-	struct net *net, const char *name, struct proc_dir_entry *parent)
+	struct net *net __maybe_unused, const char *name __maybe_unused, struct proc_dir_entry *parent __maybe_unused)
 {
 	return proc_mkdir_data(name, 0, parent, net);
 }

@@ -1,6 +1,3 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -11,16 +8,16 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
 #include <linux/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#pragma GCC pop_options
 
 #include "debug.h"
-#include <avm/capi_oslib/oslib.h>
-#include <avm/capi_oslib/new.h>
+#include <linux/capi_oslib.h>
+#include <linux/new_capi.h>
 #include "appl.h"
 #include "host.h"
 #include "capi_oslib.h"
@@ -273,7 +270,7 @@ void capi_oslib_register_open_data(struct _capi_oslib_open_data *open_data) {
 
 	open_data->prev = NULL;
 	open_data->next = NULL;
-
+	
 /*--- capi_oslib_dump_open_data_list("register start"); ---*/
 
 	if(first_open_data == NULL) {
@@ -355,10 +352,10 @@ int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *r
 		}
 	}
 
-	len = snprintf(p, maxlen,
+	len = snprintf(p, maxlen, 
 			"[ApplId %u] LastErr %s Mode=%s Pipe=%s\n"
 			"B3BlockSize=%u B3WindowSize=%u MaxNCCIs=%u MessageBufferSize=%u\n",
-			O->ApplId,
+			O->ApplId, 
 			capi_oslib_capi_error_name(O->last_error),
 			capi_source_name[O->mode],
 			O->read_pipe ?  Capi_Pipe_Status(O->read_pipe) : "no pipe",

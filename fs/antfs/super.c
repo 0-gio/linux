@@ -38,9 +38,6 @@
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
 #include <linux/sched/task.h>
 #endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-#include <uapi/linux/mount.h>
-#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("AVM GmbH");

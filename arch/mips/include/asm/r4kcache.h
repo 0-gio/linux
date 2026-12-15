@@ -210,11 +210,7 @@ static inline void protected_writeback_dcache_line(unsigned long addr)
 
 static inline void protected_writeback_scache_line(unsigned long addr)
 {
-#ifdef CONFIG_EVA
-	protected_cachee_op(Hit_Writeback_Inv_SD, addr);
-#else
 	protected_cache_op(Hit_Writeback_Inv_SD, addr);
-#endif
 }
 
 /*
@@ -230,7 +226,7 @@ static inline void invalidate_tcache_page(unsigned long addr)
 	__asm__ __volatile__(						\
 	"	.set push					\n"	\
 	"	.set noreorder					\n"	\
-	"	.set mips32r2					\n"	\
+	"	.set mips3					\n"	\
 	"	cache %1, 0x000(%0); cache %1, 0x010(%0)	\n"	\
 	"	cache %1, 0x020(%0); cache %1, 0x030(%0)	\n"	\
 	"	cache %1, 0x040(%0); cache %1, 0x050(%0)	\n"	\
@@ -256,7 +252,7 @@ static inline void invalidate_tcache_page(unsigned long addr)
 	__asm__ __volatile__(						\
 	"	.set push					\n"	\
 	"	.set noreorder					\n"	\
-	"	.set mips32r2					\n"	\
+	"	.set mips3					\n"	\
 	"	cache %1, 0x000(%0); cache %1, 0x020(%0)	\n"	\
 	"	cache %1, 0x040(%0); cache %1, 0x060(%0)	\n"	\
 	"	cache %1, 0x080(%0); cache %1, 0x0a0(%0)	\n"	\
@@ -282,7 +278,7 @@ static inline void invalidate_tcache_page(unsigned long addr)
 	__asm__ __volatile__(						\
 	"	.set push					\n"	\
 	"	.set noreorder					\n"	\
-	"	.set mips32r2					\n"	\
+	"	.set mips3					\n"	\
 	"	cache %1, 0x000(%0); cache %1, 0x040(%0)	\n"	\
 	"	cache %1, 0x080(%0); cache %1, 0x0c0(%0)	\n"	\
 	"	cache %1, 0x100(%0); cache %1, 0x140(%0)	\n"	\
@@ -308,7 +304,7 @@ static inline void invalidate_tcache_page(unsigned long addr)
 	__asm__ __volatile__(						\
 	"	.set push					\n"	\
 	"	.set noreorder					\n"	\
-	"	.set mips32r2					\n"	\
+	"	.set mips3					\n"	\
 	"	cache %1, 0x000(%0); cache %1, 0x080(%0)	\n"	\
 	"	cache %1, 0x100(%0); cache %1, 0x180(%0)	\n"	\
 	"	cache %1, 0x200(%0); cache %1, 0x280(%0)	\n"	\

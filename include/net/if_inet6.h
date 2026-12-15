@@ -120,6 +120,9 @@ struct ifmcaddr6 {
 	struct ip6_sf_list	*mca_sources;
 	struct ip6_sf_list	*mca_tomb;
 	unsigned int		mca_sfmode;
+#if defined(CONFIG_BCM_KF_MCAST_GR_SUPPRESSION)
+	unsigned int		mca_osfmode;
+#endif
 	unsigned char		mca_crcount;
 	unsigned long		mca_sfcount[2];
 	struct timer_list	mca_timer;
@@ -190,8 +193,8 @@ struct inet6_dev {
 	__u32			if_flags;
 	int			dead;
 
-	u32			desync_factor;
 	u8			rndid[8];
+	struct timer_list	regen_timer;
 	struct list_head	tempaddr_list;
 
 	struct in6_addr		token;
@@ -201,7 +204,6 @@ struct inet6_dev {
 	struct ipv6_devstat	stats;
 
 	struct timer_list	rs_timer;
-	__s32			rs_interval;	/* in jiffies */
 	__u8			rs_probes;
 
 	__u8			addr_gen_mode;
@@ -223,7 +225,9 @@ static inline void ipv6_eth_mc_map(const struct in6_addr *addr, char *buf)
 	memcpy(buf + 2, &addr->s6_addr32[3], sizeof(__u32));
 }
 
-static inline void ipv6_arcnet_mc_map(const struct in6_addr *addr, char *buf)
+static inline void ipv6_arcnet_mc_map(
+				const struct in6_addr *addr __maybe_unused,
+				char *buf __maybe_unused)
 {
 	buf[0] = 0x00;
 }

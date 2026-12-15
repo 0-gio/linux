@@ -290,6 +290,8 @@ done:
 }
 EXPORT_SYMBOL_GPL(name_to_dev_t);
 
+/* this isn't static anymore, as we need to have this function available for
+ * mtdram1= param parsing in our mtd code -PHU*/
 int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
@@ -438,30 +440,7 @@ retry:
 out:
 	put_page(page);
 }
-
-#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
-static int __init mount_ubi_rootfs(void)
-{
-	int flags = MS_SILENT;
-	int err, tried = 0;
-
-	while (tried < 2) {
-		err = do_mount_root("ubi0:rootfs", "ubifs", flags,
-				    root_mount_data);
-		switch (err) {
-		case -EACCES:
-			flags |= MS_RDONLY;
-			tried++;
-			break;
-		default:
-			return err;
-		}
-	}
-
-	return -EINVAL;
-}
-#endif
-
+ 
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -555,18 +534,9 @@ void __init mount_root(void)
 			change_floppy("root floppy");
 	}
 #endif
-#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
-	if (!mount_ubi_rootfs())
-		return;
-#endif
 #ifdef CONFIG_BLOCK
-	{
-		int err = create_dev("/dev/root", ROOT_DEV);
-
-		if (err < 0)
-			pr_emerg("Failed to create /dev/root: %d\n", err);
-		mount_block_root("/dev/root", root_mountflags);
-	}
+	create_dev("/dev/root", ROOT_DEV);
+	mount_block_root("/dev/root", root_mountflags);
 #endif
 }
 

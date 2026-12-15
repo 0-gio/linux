@@ -22,7 +22,7 @@
 
 #if defined (CONFIG_AVM_NET_TRACE)
 
-#include <avm/net_trace/net_trace.h>
+#include <linux/avm_net_trace.h>
 #undef AVM_USB_TRACE
 
 #if defined (AVM_NET_TRACE_TYPE_USB)
@@ -58,4 +58,3 @@ void avm_usb_deregister_trace_device (struct usb_hcd *hcd);
 #endif /* CONFIG_AVM_NET_TRACE */
 
 #endif /* _AVMUSBTRACE_H_ */
-

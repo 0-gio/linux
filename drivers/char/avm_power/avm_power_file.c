@@ -16,9 +16,7 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
+
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -34,19 +32,13 @@
 #include <linux/fs.h>
 #include <asm/io.h>
 #include <linux/file.h>
-#include <avm/power/power.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
+#include <linux/avm_power.h>
 #include <linux/avm_event.h>
-#endif
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
-#pragma GCC pop_options
-
 #include "avm_power.h"
 
 #define LOCAL_MAJOR     AVM_POWER_MAJOR
@@ -182,6 +174,9 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 	unsigned int org_write_length;
 #endif
 	const struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL;
+#if defined(CONFIG_FUSIV_VX180)
+	int Mask;
+#endif/*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 	if (write_pos != NULL) {
 		DEB_INFO("[%s]: %s write_length = %u *write_pos = 0x%llx\n", MODULE_NAME, __func__, write_length, *write_pos);
@@ -233,6 +228,20 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 		}
 		SKIP_SPACES(p);
 		powermodetab = find_powermode(p, PM_ACCESS_APPL);
+#if defined(CONFIG_FUSIV_VX180)
+	} else if (!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
+		extern void Wyatt_Earp(int Mask);
+		p += sizeof(WE_CMD_MODE) - 1;
+		if (avm_power_write_find_special_char(&p, '=')) {
+			DEB_ERR("[%s] format error: \""WE_CMD_MODE" = <hexmask> : 0x0: help 0x10000: set only we-mask 0x800: simulate dying gasp\n", MODULE_NAME);
+			/*--- return -EPERM; ---*/
+			return write_length;
+		}
+		SKIP_SPACES(p);
+		sscanf(p, "%x", &Mask);
+		Wyatt_Earp(Mask);
+		return write_length;
+#endif /*--- defined(CONFIG_FUSIV_VX180) ---*/
 #if defined(CONFIG_AVM_POWERMETER)
 	} else if (!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
 		p += sizeof(PMINFO_MODE) - 1;
@@ -281,7 +290,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 		default:
 			DEB_ERR("[%s] : unknown status - set status to powered(2)\n", MODULE_NAME);
 			tmp = 2;
-			/* FALLTHRU */
+			/*--- kein break ---*/
 		case 0:
 		case 2:
 			eth.Bits.status = tmp;

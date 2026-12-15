@@ -1,68 +1,38 @@
 #!/bin/bash
-#
-# This init script has been copied from kernel/gu-wrapper/scripts/templates/init_compat
+# /*------------------------------------------------------------------------------------------*\
+# *   
+# *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+# *
+# *   This program is free software; you can redistribute it and/or modify
+# *   it under the terms of the GNU General Public License as published by
+# *   the Free Software Foundation; either version 2 of the License, or
+# *   (at your option) any later version.
+# *
+# *   This program is distributed in the hope that it will be useful,
+# *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+# *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# *   GNU General Public License for more details.
+# *
+# *   You should have received a copy of the GNU General Public License
+# *   along with this program; if not, write to the Free Software
+# *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+# \*------------------------------------------------------------------------------------------*/
 
-set -eu
+relative_header_source=../../$(pwd | sed -e "s|^.*\(\(/[^/]\+\)\{3\}\)$|\1|;s|^/||")
+ln -vfs "${relative_header_source}"/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
+ln -vfs "${relative_header_source}"/linux_new_capi.h ../../../include/linux/new_capi.h 
+ln -vfs "${relative_header_source}"/linux_zugriff.h ../../../include/linux/zugriff.h 
 
-: "${GU_WRAPPER_API:=0}"
+ln -vfs ../"${relative_header_source}"/linux_capi_oslib.h ../../../include/uapi/linux/capi_oslib.h 
+ln -vfs ../"${relative_header_source}"/linux_new_capi.h ../../../include/uapi/linux/new_capi.h 
+ln -vfs ../"${relative_header_source}"/linux_zugriff.h ../../../include/uapi/linux/zugriff.h 
 
-if [ "$GU_WRAPPER_API" -ge "1" ]; then
-	echo "Skip compat-only init script."
-	exit 0
-fi
+if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
+     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
+         mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
+     fi
+     cp -vf `pwd`/linux_new_capi.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/new_capi.h 
+     cp -vf `pwd`/linux_zugriff.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/zugriff.h 
+ fi
 
-subproject="$(pwd)"
-
-# Look for the root of the gu-wrapper
-while true; do
-	cd ..
-
-	if [ "$(pwd)" == "/" ]; then
-		echo "Could not find linux kernel source..."
-		exit 1
-	fi
-
-	if [ -e "linux/Makefile" ]; then
-		linux_source_root="$(pwd)/linux"
-		install_dir="$(pwd)/filesystem"
-		break
-	fi
-done
-
-cd ${linux_source_root}
-
-# Symlink new header subdirs into Linux include tree
-if [ -e "${subproject}/include/avm" ]; then
-	mkdir -p include/avm/
-	ln -sfr ${subproject}/include/avm/* include/avm/
-fi
-
-if [ -e "${subproject}/include/uapi/avm" ]; then
-	mkdir -p include/uapi/avm/
-	ln -sfr ${subproject}/include/uapi/avm/* include/uapi/avm/
-fi
-
-# Create compat forward headers
-# Don't use symlinks here as these forwardings may depend on the include path
-awk '/^[^#]/{
-	print "#ifdef __KERNEL__" > "include/" $1;
-	print "#include <" $2 ">" >> "include/" $1;
-	if (match($1, "^uapi/")) {
-		sub(/^uapi\//, "", $2);
-		print "#else" >> "include/" $1;
-		print "#include <" $2 ">" >> "include/" $1;
-	};
-	print "#endif" >> "include/" $1;
-}' ${subproject}/avm/conf/compat.headers
-
-# "Install" avm/ upi headers into the resulting archiv
-if [ -d "${subproject}/include/uapi/avm" ]; then
-	mkdir -p "${install_dir}/include"
-	cp -r "${subproject}/include/uapi/avm" "${install_dir}/include/"
-fi
-
-# Call compat_gen_headers which should generate dynamic headers
-if [ -x "${subproject}/compat_gen_headers" ]; then
-	cd "${subproject}"
-	INSTALL_DIR="${install_dir}" LINUX_SOURCE_ROOT="${linux_source_root}" ./compat_gen_headers
-fi
+exit 0 

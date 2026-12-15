@@ -17,7 +17,6 @@
 #include <asm/regdef.h>
 #include <asm/fpregdef.h>
 #include <asm/mipsregs.h>
-#include <asm/mipsmtregs.h>
 #include <asm/stackframe.h>
 #include <asm/war.h>
 #include <asm/thread_info.h>
@@ -41,21 +40,6 @@ NESTED(except_vec3_generic, 0, sp)
 #ifdef CONFIG_64BIT
 	dsll	k1, k1, 1
 #endif
-#ifdef CONFIG_AVM_YIELD
-#define FIRST_YIELD_TC	2
-	/*--------------------------------------------------------------------------------*\
-	 * AVM(mbahr): special exception handling for yield-context
-	\*--------------------------------------------------------------------------------*/
-	mfc0	k0, CP0_TCBIND
-	sra		k0, k0, TCBIND_CURTC_SHIFT
-	andi	k0, k0, 0xff
-	slti	k0, k0, FIRST_YIELD_TC
-	bnez	k0, 1f
-	nop
-	j		yield_exception_handler
-	nop
-1:
-#endif
 	PTR_L	k0, exception_handlers(k1)
 	jr	k0
 	.set	pop
@@ -69,7 +53,7 @@ NESTED(except_vec3_generic, 0, sp)
  */
 NESTED(except_vec3_r4000, 0, sp)
 	.set	push
-	.set	arch=mips32r2
+	.set	arch=r4000
 	.set	noat
 	mfc0	k1, CP0_CAUSE
 	li	k0, 31<<2
@@ -146,7 +130,7 @@ LEAF(__r4k_wait)
 	/* end of rollback region (the region size must be power of two) */
 1:
 	jr	ra
-	 nop
+	nop
 	.set	pop
 	END(__r4k_wait)
 
@@ -158,8 +142,9 @@ LEAF(__r4k_wait)
 	PTR_LA	k1, __r4k_wait
 	ori	k0, 0x1f	/* 32 byte rollback region */
 	xori	k0, 0x1f
-	bne	k0, k1, \handler
+	bne	k0, k1, 9f
 	MTC0	k0, CP0_EPC
+9:
 	.set pop
 	.endm
 
@@ -187,7 +172,7 @@ NESTED(handle_int, PT_SIZE, sp)
 	mfc0	k0, CP0_EPC
 	.set	noreorder
 	j	k0
-	 rfe
+	rfe
 #else
 	and	k0, ST0_IE
 	bnez	k0, 1f
@@ -203,46 +188,9 @@ NESTED(handle_int, PT_SIZE, sp)
 
 	LONG_L	s0, TI_REGS($28)
 	LONG_S	sp, TI_REGS($28)
-
-	/*
-	 * SAVE_ALL ensures we are using a valid kernel stack for the thread.
-	 * Check if we are already using the IRQ stack.
-	 */
-	move	s1, sp # Preserve the sp
-
-	/* Get IRQ stack for this CPU */
-	ASM_CPUID_MFC0	k0, ASM_SMP_CPUID_REG
-#if defined(CONFIG_32BIT) || defined(KBUILD_64BIT_SYM32)
-	lui	k1, %hi(irq_stack)
-#else
-	lui	k1, %highest(irq_stack)
-	daddiu	k1, %higher(irq_stack)
-	dsll	k1, 16
-	daddiu	k1, %hi(irq_stack)
-	dsll	k1, 16
-#endif
-	LONG_SRL	k0, SMP_CPUID_PTRSHIFT
-	LONG_ADDU	k1, k0
-	LONG_L	t0, %lo(irq_stack)(k1)
-
-	# Check if already on IRQ stack
-	PTR_LI	t1, ~(_THREAD_SIZE-1)
-	and	t1, t1, sp
-	beq	t0, t1, 2f
-
-	/* Switch to IRQ stack */
-	li	t1, _IRQ_STACK_START
-	PTR_ADD sp, t0, t1
-
-	/* Save task's sp on IRQ stack so that unwinding can follow it */
-	LONG_S	s1, 0(sp)
-2:
-	jal	plat_irq_dispatch
-
-	/* Restore sp */
-	move	sp, s1
-
-	j	ret_from_irq
+	PTR_LA	ra, ret_from_irq
+	PTR_LA  v0, plat_irq_dispatch
+	jr	v0
 #ifdef CONFIG_CPU_MICROMIPS
 	nop
 #endif
@@ -315,46 +263,8 @@ NESTED(except_vec_vi_handler, 0, sp)
 
 	LONG_L	s0, TI_REGS($28)
 	LONG_S	sp, TI_REGS($28)
-
-	/*
-	 * SAVE_ALL ensures we are using a valid kernel stack for the thread.
-	 * Check if we are already using the IRQ stack.
-	 */
-	move	s1, sp # Preserve the sp
-
-	/* Get IRQ stack for this CPU */
-	ASM_CPUID_MFC0	k0, ASM_SMP_CPUID_REG
-#if defined(CONFIG_32BIT) || defined(KBUILD_64BIT_SYM32)
-	lui	k1, %hi(irq_stack)
-#else
-	lui	k1, %highest(irq_stack)
-	daddiu	k1, %higher(irq_stack)
-	dsll	k1, 16
-	daddiu	k1, %hi(irq_stack)
-	dsll	k1, 16
-#endif
-	LONG_SRL	k0, SMP_CPUID_PTRSHIFT
-	LONG_ADDU	k1, k0
-	LONG_L	t0, %lo(irq_stack)(k1)
-
-	# Check if already on IRQ stack
-	PTR_LI	t1, ~(_THREAD_SIZE-1)
-	and	t1, t1, sp
-	beq	t0, t1, 2f
-
-	/* Switch to IRQ stack */
-	li	t1, _IRQ_STACK_START
-	PTR_ADD sp, t0, t1
-
-	/* Save task's sp on IRQ stack so that unwinding can follow it */
-	LONG_S	s1, 0(sp)
-2:
-	jalr	v0
-
-	/* Restore sp */
-	move	sp, s1
-
-	j	ret_from_irq
+	PTR_LA	ra, ret_from_irq
+	jr	v0
 	END(except_vec_vi_handler)
 
 /*
@@ -380,9 +290,9 @@ NESTED(ejtag_debug_handler, PT_SIZE, sp)
 
 ejtag_return:
 	MFC0	k0, CP0_DESAVE
-	.set	mips32r2
+	.set	mips32
 	deret
-	.set	pop
+	.set pop
 	END(ejtag_debug_handler)
 
 /*
@@ -411,82 +321,6 @@ NESTED(except_vec_nmi, 0, sp)
 
 	__FINIT
 
-#ifdef CONFIG_AVM_WATCHDOG
-/*--------------------------------------------------------------------------------*\
-* AVM(mbahr): exception handling for nmi
- * grx: install with 0xbf2001e0/4
-\*--------------------------------------------------------------------------------*/
-EXPORT(except_avm_vec_nmi)
-	.set	push
-	.set	noat
-	.set	mips32r2
-
-	mtc0	k0, CP0_DESAVE
-	mtc0    k1, CP0_DEPC
-    j       nmi_handler
-#endif
-
-#ifdef CONFIG_AVM_YIELD
-/*--------------------------------------------------------------------------------*\
- * AVM(mbahr): special exception handling for yield-context
-\*--------------------------------------------------------------------------------*/
-NESTED(yield_exception_handler, PT_SIZE, sp)
-	.set	push
-	.set	noat
-	.set	mips32r2
-	subu    k0, sp, gp
-	sltiu	k0, k0, _THREAD_SIZE /* check (sp-gp)-offset */
-	beqz	k0, 2f
-	move	k0, sp
-	move	k1, sp
-	.set	noreorder
-	PTR_SUBU k1, PT_SIZE
-	move	sp, k1
-	LONG_S	k0,  PT_R29(sp)
-	LONG_S	$3,  PT_R3(sp)
-	LONG_S	$0,  PT_R0(sp)
-	mfc0	v1,  CP0_STATUS
-	LONG_S	$2,  PT_R2(sp)
-	LONG_S	v1,  PT_STATUS(sp)
-	mfc0	v1,  CP0_TCSTATUS
-	LONG_S	$4,  PT_R4(sp)
-	mfc0	v1,  CP0_CAUSE
-	LONG_S	$5,  PT_R5(sp)
-	LONG_S	v1,  PT_CAUSE(sp)
-	LONG_S	$6,  PT_R6(sp)
-	MFC0	v1,  CP0_EPC
-	LONG_S	$7,  PT_R7(sp)
-	LONG_S	v1,  PT_EPC(sp)
-	LONG_S	$25, PT_R25(sp)
-	LONG_S	$28, PT_R28(sp)
-	MFC0	v1, CP0_BADVADDR
-	LONG_S	$31, PT_R31(sp)
-	PTR_S	v1, PT_BVADDR(sp)
-	SAVE_AT
-	SAVE_TEMP
-	SAVE_STATIC
-
-	jal	 do_yield
-	move a0, k1					/*  pt_reg */
-	move k0, v0					/*  new stackpointer */
-	LONG_L	v1,  PT_R4(sp)
-	LONG_L	v0,  PT_R3(sp)
-	PTR_ADDU sp, PT_SIZE
-	beqz  k0, 1f
-	nop
-	move  sp, k0
-1:
-	eret
-	nop
-2:
-	jal	 do_yield
-	move a0, zero
-	eret
-	nop
-	.set	pop
-	END(yield_exception_handler)
-#endif
-
 NESTED(nmi_handler, PT_SIZE, sp)
 	.set	push
 	.set	noat
@@ -495,14 +329,13 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	 * Clear BEV - required for page fault exception handler to work
 	 */
 	mfc0	k0, CP0_STATUS
-	ori	k0, k0, ST0_EXL
+	ori     k0, k0, ST0_EXL
 	li	k1, ~(ST0_BEV | ST0_ERL)
-	and	k0, k0, k1
-	mtc0	k0, CP0_STATUS
+	and     k0, k0, k1
+	mtc0    k0, CP0_STATUS
 	_ehb
 	SAVE_ALL
 	move	a0, sp
-	LONG_S	sp, TI_REGS($28)   /* important! set current_thread_info()->regs, so get_irq_regs() works also in nmi */
 	jal	nmi_exception_handler
 	/* nmi_exception_handler never returns */
 	.set	pop
@@ -524,7 +357,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.macro	__build_clear_fpe
 	.set	push
 	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
-	.set	mips32r2
+	.set	mips1
 	SET_HARDFLOAT
 	cfc1	a1, fcr31
 	.set	pop
@@ -563,7 +396,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 
 	.macro	__BUILD_count exception
 	LONG_L	t0,exception_count_\exception
-	LONG_ADDIU	t0, 1
+	LONG_ADDIU t0, 1
 	LONG_S	t0,exception_count_\exception
 	.comm	exception_count\exception, 8, 8
 	.endm
@@ -574,11 +407,10 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	noat
 	SAVE_ALL
 	FEXPORT(handle_\exception\ext)
-	__build_clear_\clear
+	__BUILD_clear_\clear
 	.set	at
 	__BUILD_\verbose \exception
 	move	a0, sp
-	LONG_S	sp, TI_REGS($28)   /* important! set current_thread_info()->regs, so get_irq_regs() works also in exception */
 	PTR_LA	ra, ret_from_exception
 	j	do_\handler
 	END(handle_\exception)
@@ -617,16 +449,16 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	BUILD_HANDLER reserved reserved sti verbose	/* others */
 
 	.align	5
-	LEAF(handle_ri_rdhwr_tlbp)
+	LEAF(handle_ri_rdhwr_vivt)
 	.set	push
 	.set	noat
 	.set	noreorder
 	/* check if TLB contains a entry for EPC */
 	MFC0	k1, CP0_ENTRYHI
-	andi	k1, MIPS_ENTRYHI_ASID | MIPS_ENTRYHI_ASIDX
+	andi	k1, 0xff	/* ASID_MASK */
 	MFC0	k0, CP0_EPC
-	PTR_SRL	k0, _PAGE_SHIFT + 1
-	PTR_SLL	k0, _PAGE_SHIFT + 1
+	PTR_SRL k0, _PAGE_SHIFT + 1
+	PTR_SLL k0, _PAGE_SHIFT + 1
 	or	k1, k0
 	MTC0	k1, CP0_ENTRYHI
 	mtc0_tlbw_hazard
@@ -636,7 +468,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	pop
 	bltz	k1, handle_ri	/* slow path */
 	/* fall thru */
-	END(handle_ri_rdhwr_tlbp)
+	END(handle_ri_rdhwr_vivt)
 
 	LEAF(handle_ri_rdhwr)
 	.set	push
@@ -646,27 +478,27 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	/* microMIPS: 0x007d6b3c: rdhwr v1,$29 */
 	MFC0	k1, CP0_EPC
 #if defined(CONFIG_CPU_MICROMIPS) || defined(CONFIG_CPU_MIPS32_R2) || defined(CONFIG_CPU_MIPS64_R2)
-	and	k0, k1, 1
-	beqz	k0, 1f
-	 xor	k1, k0
-	lhu	k0, (k1)
-	lhu	k1, 2(k1)
-	ins	k1, k0, 16, 16
-	lui	k0, 0x007d
-	b	docheck
-	 ori	k0, 0x6b3c
+	and     k0, k1, 1
+	beqz    k0, 1f
+	xor     k1, k0
+	lhu     k0, (k1)
+	lhu     k1, 2(k1)
+	ins     k1, k0, 16, 16
+	lui     k0, 0x007d
+	b       docheck
+	ori     k0, 0x6b3c
 1:
-	lui	k0, 0x7c03
-	lw	k1, (k1)
-	ori	k0, 0xe83b
+	lui     k0, 0x7c03
+	lw      k1, (k1)
+	ori     k0, 0xe83b
 #else
-	andi	k0, k1, 1
-	bnez	k0, handle_ri
-	 lui	k0, 0x7c03
-	lw	k1, (k1)
-	ori	k0, 0xe83b
+	andi    k0, k1, 1
+	bnez    k0, handle_ri
+	lui     k0, 0x7c03
+	lw      k1, (k1)
+	ori     k0, 0xe83b
 #endif
-	.set	reorder
+	.set    reorder
 docheck:
 	bne	k0, k1, handle_ri	/* if not ours */
 
@@ -695,7 +527,7 @@ isrdhwr:
 	ori	k1, _THREAD_MASK
 	xori	k1, _THREAD_MASK
 	LONG_L	v1, TI_TP_VALUE(k1)
-	.set	arch=mips32r2
+	.set	arch=r4000
 	eret
 	.set	mips0
 #endif

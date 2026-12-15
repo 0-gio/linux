@@ -26,7 +26,7 @@
 #include <asm/fcntl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/mtd/mtd.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/vmalloc.h>
@@ -42,7 +42,7 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include "tffs_local.h"
 #include "tffs_legacy.h"
 

@@ -1,18 +1,14 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
 #include <linux/hardirq.h>
 
+#include "debug.h"
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 #include <linux/ratelimit.h>
 #include <linux/delay.h>
-#pragma GCC pop_options
 
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
-#include "debug.h"
 #include "consts.h"
 #include "appl.h"
 #include "ca.h"
@@ -126,9 +122,9 @@ void LOCAL_CAPI_INIT(enum _capi_source capi_source) {
 		DEB_INFO("%s: first done\n", __func__);
 	}
 
-	LocalCapiAppl[capi_source] = (struct _local_capi_appl *)CA_MALLOC(sizeof(struct _local_capi_appl) *
+	LocalCapiAppl[capi_source] = (struct _local_capi_appl *)CA_MALLOC(sizeof(struct _local_capi_appl) * 
 																	  LocalCapiMaxAppls);
-
+	
 	for(Count = 0 ; Count < LocalCapiMaxAppls; Count++) {
 		struct _local_capi_appl *lca =  &LocalCapiAppl[capi_source][Count];
 		init_local_capi_appl(lca);
@@ -192,7 +188,7 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 	unsigned int             Len, MaxLen;
 	struct _local_capi_appl *LA = NULL;
 	int error;
-	int Lock = CAPI_LOCK;
+	int Lock = CAPI_LOCK;                
 	char                     Name[40];
 
 	DEB_INFO("%s(%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u)\n", __func__,
@@ -202,7 +198,7 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 		return error;
 	}
 	BUG_ON(in_softirq());
-
+	
 	Len                = MessageBufferSize + 256;
 	MaxLen             = min(MessageBufferSize, MAX_CAPI_MESSAGE_SIZE);
 	LA->MaxMessageSize = MaxLen;
@@ -381,7 +377,7 @@ unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source, unsigned int 
 		error =  HOST_MESSAGE(capi_source, CapiMessage, Buffer);
 		put_local_capi_appl(LA);
 		return error;
-	}
+	} 
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
 	error = HOST_MESSAGE(capi_source, CapiMessage, NULL);
 	put_local_capi_appl(LA);
