@@ -2002,13 +2002,16 @@ EXPORT_SYMBOL(remap_vmalloc_range);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void get_vmalloc_pages(char *addr, unsigned int* segm_table) {
+int get_vmalloc_pages(char *addr, unsigned int* segm_table) {
 	struct vm_struct *vm = NULL;
 	int i;
     unsigned int ad = 0;
 
 	read_lock(&vmlist_lock);
 	vm = find_vm_area(addr);
+	if ( ! vm)
+		return -EINVAL;
+
 	/*--- printk("[%s] addr=%#x is mapped on %d pages \n", __FUNCTION__, (unsigned int)addr, vm->nr_pages); ---*/
 	for ( i = 0; i < vm->nr_pages; i++ ){
 		struct page *p = vm->pages[i];

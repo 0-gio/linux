@@ -135,21 +135,28 @@ static void ur8_ack_irq(unsigned int irq) {
     int irqchan = irqline_to_irqchan[irqline];    /*--- map irq to irqchan ---*/
 
 	writel(1 << ((irqchan) % 32), REG(CR_OFFSET(irqchan)));
-    local_irq_save(flags);
+    if(irqchan <= 8) {
+        local_irq_save(flags);
 /*--- if(irq_prio_pointer) printk(KERN_ERR"<[%d]irq %d breaks %d:prio:%d>", irq_prio_pointer, irq, irqchan_to_irqline[IRQ->priority_mask_index_reg + 1] + MIPS_EXCEPTION_OFFSET, IRQ->priority_mask_index_reg); ---*/
-    priority_push(IRQ->priority_mask_index_reg);
-    IRQ->priority_mask_index_reg = irqline_to_irqchan[irqline] - 1;
-    local_irq_restore(flags);
+        priority_push(IRQ->priority_mask_index_reg);
+        IRQ->priority_mask_index_reg = irqline_to_irqchan[irqline] - 1;
+        local_irq_restore(flags);
+    }
     /*--- if(irqline != 7)printk(KERN_ERR"<ack-irq=%d/%d-%x>", irq, irq_prio_pointer, ((struct _irq_hw *)UR8_IRQ_CTRL_BASE)->priority_mask_index_reg); ---*/
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline void ur8_end_irq(unsigned int irq __attribute__((unused))) {
+static inline void ur8_end_irq(unsigned int irq) {
     struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
-    unsigned long flags;
-    local_irq_save(flags);
-    IRQ->priority_mask_index_reg = priority_pop();
-    local_irq_restore(flags);
+    int irqline = irq - ur8_irq_base;
+    int irqchan = irqline_to_irqchan[irqline];    /*--- map irq to irqchan ---*/
+
+    if(irqchan <= 8) {
+        unsigned long flags;
+        local_irq_save(flags);
+        IRQ->priority_mask_index_reg = priority_pop();
+        local_irq_restore(flags);
+    }
     /*--- if(irq != 15)printk(KERN_ERR"<end-irq=%d/%d-%x>", irq, irq_prio_pointer, ((struct _irq_hw *)UR8_IRQ_CTRL_BASE)->priority_mask_index_reg); ---*/
 }
 /*--------------------------------------------------------------------------------*\
