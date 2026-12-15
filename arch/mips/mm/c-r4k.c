@@ -13,7 +13,6 @@
 #include <linux/kernel.h>
 #include <linux/linkage.h>
 #include <linux/sched.h>
-#include <linux/smp.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/bitops.h>
@@ -101,12 +100,6 @@ static inline void r4k_blast_dcache_page_dc32(unsigned long addr)
 	blast_dcache32_page(addr);
 }
 
-static inline void r4k_blast_dcache_page_dc64(unsigned long addr)
-{
-	R4600_HIT_CACHEOP_WAR_IMPL;
-	blast_dcache64_page(addr);
-}
-
 static void __cpuinit r4k_blast_dcache_page_setup(void)
 {
 	unsigned long  dc_lsize = cpu_dcache_line_size();
@@ -117,8 +110,6 @@ static void __cpuinit r4k_blast_dcache_page_setup(void)
 		r4k_blast_dcache_page = blast_dcache16_page;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache_page = r4k_blast_dcache_page_dc32;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache_page = r4k_blast_dcache_page_dc64;
 }
 
 static void (* r4k_blast_dcache_page_indexed)(unsigned long addr);
@@ -133,8 +124,6 @@ static void __cpuinit r4k_blast_dcache_page_indexed_setup(void)
 		r4k_blast_dcache_page_indexed = blast_dcache16_page_indexed;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache_page_indexed = blast_dcache32_page_indexed;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache_page_indexed = blast_dcache64_page_indexed;
 }
 
 static void (* r4k_blast_dcache)(void);
@@ -149,8 +138,6 @@ static void __cpuinit r4k_blast_dcache_setup(void)
 		r4k_blast_dcache = blast_dcache16;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache = blast_dcache32;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache = blast_dcache64;
 }
 
 /* force code alignment (used for TX49XX_ICACHE_INDEX_INV_WAR) */
@@ -631,35 +618,15 @@ static void r4k_dma_cache_inv(unsigned long addr, unsigned long size)
 	if (cpu_has_inclusive_pcaches) {
 		if (size >= scache_size)
 			r4k_blast_scache();
-		else {
-			unsigned long lsize = cpu_scache_line_size();
-			unsigned long almask = ~(lsize - 1);
-
-			/*
-			 * There is no clearly documented alignment requirement
-			 * for the cache instruction on MIPS processors and
-			 * some processors, among them the RM5200 and RM7000
-			 * QED processors will throw an address error for cache
-			 * hit ops with insufficient alignment.  Solved by
-			 * aligning the address to cache line size.
-			 */
-			cache_op(Hit_Writeback_Inv_SD, addr & almask);
-			cache_op(Hit_Writeback_Inv_SD,
-				 (addr + size - 1) & almask);
+		else
 			blast_inv_scache_range(addr, addr + size);
-		}
 		return;
 	}
 
 	if (cpu_has_safe_index_cacheops && size >= dcache_size) {
 		r4k_blast_dcache();
 	} else {
-		unsigned long lsize = cpu_dcache_line_size();
-		unsigned long almask = ~(lsize - 1);
-
 		R4600_HIT_CACHEOP_WAR_IMPL;
-		cache_op(Hit_Writeback_Inv_D, addr & almask);
-		cache_op(Hit_Writeback_Inv_D, (addr + size - 1)  & almask);
 		blast_inv_dcache_range(addr, addr + size);
 	}
 
@@ -793,7 +760,7 @@ static void __cpuinit probe_pcache(void)
 		c->dcache.ways = 2;
 		c->dcache.waybit = 0;
 
-		c->options |= MIPS_CPU_CACHE_CDEX_P | MIPS_CPU_PREFETCH;
+		c->options |= MIPS_CPU_CACHE_CDEX_P;
 		break;
 
 	case CPU_TX49XX:
@@ -1039,7 +1006,13 @@ static void __cpuinit probe_pcache(void)
 		c->icache.flags |= MIPS_CACHE_VTAG;
 		break;
 
-	case CPU_ALCHEMY:
+	case CPU_AU1000:
+	case CPU_AU1500:
+	case CPU_AU1100:
+	case CPU_AU1550:
+	case CPU_AU1200:
+	case CPU_AU1210:
+	case CPU_AU1250:
 		c->icache.flags |= MIPS_CACHE_IC_F_DC;
 		break;
 	}
@@ -1054,7 +1027,7 @@ static void __cpuinit probe_pcache(void)
 
 	printk("Primary instruction cache %ldkB, %s, %s, linesize %d bytes.\n",
 	       icache_size >> 10,
-	       c->icache.flags & MIPS_CACHE_VTAG ? "VIVT" : "VIPT",
+	       cpu_has_vtag_icache ? "VIVT" : "VIPT",
 	       way_string[c->icache.ways], c->icache.linesz);
 
 	printk("Primary data cache %ldkB, %s, %s, %s, linesize %d bytes\n",
@@ -1251,7 +1224,7 @@ void au1x00_fixup_config_od(void)
 	/*
 	 * Au1100 errata actually keeps silence about this bit, so we set it
 	 * just in case for those revisions that require it to be set according
-	 * to the (now gone) cpu table.
+	 * to arch/mips/au1000/common/cputable.c
 	 */
 	case 0x02030200: /* Au1100 AB */
 	case 0x02030201: /* Au1100 BA */
@@ -1321,10 +1294,11 @@ static void __cpuinit coherency_setup(void)
 		break;
 	/*
 	 * We need to catch the early Alchemy SOCs with
-	 * the write-only co_config.od bit and set it back to one on:
-	 * Au1000 rev DA, HA, HB;  Au1100 AB, BA, BC, Au1500 AB
+	 * the write-only co_config.od bit and set it back to one...
 	 */
-	case CPU_ALCHEMY:
+	case CPU_AU1000: /* rev. DA, HA, HB */
+	case CPU_AU1100: /* rev. AB, BA, BC ?? */
+	case CPU_AU1500: /* rev. AB */
 		au1x00_fixup_config_od();
 		break;
 
@@ -1347,7 +1321,25 @@ static int __init setcoherentio(char *str)
 
 __setup("coherentio", setcoherentio);
 #endif
-
+/*--- #define DISPLAY_CACHE_ENTRIES ---*/
+#if defined(DISPLAY_CACHE_ENTRIES)
+#define CACHE_DISPLAY(a) printk("%s waysize: %d, sets: %d, ways: %d, linesz: %d, waybit: %d, flags: %d\n", #a, \
+                                                                    current_cpu_data.a.waysize, \
+                                                                    current_cpu_data.a.sets, \
+                                                                    current_cpu_data.a.ways, \
+                                                                    current_cpu_data.a.linesz, \
+                                                                    current_cpu_data.a.waybit, \
+                                                                    current_cpu_data.a.flags \
+                            );
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void display_cache_value(void) {
+    CACHE_DISPLAY(scache);
+    CACHE_DISPLAY(icache);
+    CACHE_DISPLAY(dcache);
+    CACHE_DISPLAY(tcache);
+}
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 void __cpuinit r4k_cache_init(void)
 {
 	extern void build_clear_page(void);
@@ -1355,6 +1347,14 @@ void __cpuinit r4k_cache_init(void)
 	extern char __weak except_vec2_generic;
 	extern char __weak except_vec2_sb1;
 	struct cpuinfo_mips *c = &current_cpu_data;
+
+    /*--------------------------------------------------------------------------------------*\
+     * ENABLE for write back allocate
+    \*--------------------------------------------------------------------------------------*/
+#ifdef CONFIG_VR9
+	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
+	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
+#endif /*--- #ifdef CONFIG_VR9 ---*/
 
 	switch (c->cputype) {
 	case CPU_SB1:
@@ -1426,4 +1426,7 @@ void __cpuinit r4k_cache_init(void)
 	local_r4k___flush_cache_all(NULL);
 #endif
 	coherency_setup();
+#if defined(DISPLAY_CACHE_ENTRIES)
+    display_cache_value();
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 }

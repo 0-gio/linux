@@ -175,7 +175,7 @@ static int platram_probe(struct platform_device *pdev)
 	/* setup map parameters */
 
 	info->map.phys = res->start;
-	info->map.size = resource_size(res);
+	info->map.size = (res->end - res->start) + 1;
 	info->map.name = pdata->mapname != NULL ?
 			(char *)pdata->mapname : (char *)pdev->name;
 	info->map.bankwidth = pdata->bankwidth;
@@ -224,7 +224,14 @@ static int platram_probe(struct platform_device *pdev)
 	}
 
 	info->mtd->owner = THIS_MODULE;
-	info->mtd->dev.parent = &pdev->dev;
+
+    /*--------------------------------------------------------------------------------------*\
+     * Noch ist es nicht ganz geklärt warum die Größe ein Byte zu groß ist
+    \*--------------------------------------------------------------------------------------*/
+    info->mtd->writesize = 4;
+    info->mtd->erasesize = 0x1000;
+    info->mtd->size &= ~(info->mtd->erasesize - 1);
+    printk(KERN_ERR "[%s] FIX: size to 0x%x (erasesize 0x%x)\n", __FUNCTION__, info->mtd->size, info->mtd->erasesize);
 
 	platram_setrw(info, PLATRAM_RW);
 

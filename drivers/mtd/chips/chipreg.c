@@ -38,6 +38,7 @@ static struct mtd_chip_driver *get_mtd_chip_driver (const char *name)
 
 	list_for_each(pos, &chip_drvs_list) {
 		this = list_entry(pos, typeof(*this), list);
+        /*--- printk("[%s] %s == %s \n", __FUNCTION__, this->name, name); ---*/
 
 		if (!strcmp(this->name, name)) {
 			ret = this;
@@ -60,6 +61,7 @@ struct mtd_info *do_map_probe(const char *name, struct map_info *map)
 	struct mtd_chip_driver *drv;
 	struct mtd_info *ret;
 
+    /*--- printk("[%s] driver_name=%s\n",__FUNCTION__,name); ---*/
 	drv = get_mtd_chip_driver(name);
 
 	if (!drv && !request_module("%s", name))

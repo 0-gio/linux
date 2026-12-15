@@ -1,0 +1,86 @@
+
+#include <linux/kernel.h>
+#include <linux/init.h>
+#include <asm/prom.h>
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+extern void prom_printf(const char * fmt, ...);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void final_setup_dcdc(void) {
+    prom_printf("[final_setup_dcdc] start\n");
+    /*--- 1.  Set DUTY_MAX_SAT=90 and  DUTY_MIN_SAT= 70 ---*/
+    *((volatile unsigned char *)0xBF106A17) = 0x5A;
+    prom_printf("*((volatile unsigned char *)0xBF106A17) = 0x5A;\n");
+
+    *((volatile unsigned char *)0xBF106A18) = 0x46;
+    prom_printf("*((volatile unsigned char *)0xBF106A18) = 0x46;\n");
+
+    /*--- 2.  Set FREEZE_PID= 1 (register “CONF_TEST_DIG”) ---*/	
+    *((volatile unsigned char *)0xBF106A11) = 0x13;
+    prom_printf("*((volatile unsigned char *)0xBF106A11) = 0x13;\n");
+
+    /*--- 3.  Program the “Low gain coefficients” (6 registers of 8 bits) ---*/
+    *((volatile unsigned char *)0xBf106a00) = 0;
+    prom_printf("*((volatile unsigned char *)0xBf106a00) = 0;\n");
+
+    *((volatile unsigned char *)0xBf106a01) = 0;
+    prom_printf("*((volatile unsigned char *)0xBf106a01) = 0;\n");
+
+    *((volatile unsigned char *)0xBf106a02) = 0xFF;
+    prom_printf("*((volatile unsigned char *)0xBf106a02) = 0xFF;\n");
+
+    *((volatile unsigned char *)0xBf106a03) = 0xE6;
+    prom_printf("*((volatile unsigned char *)0xBf106a03) = 0xE6;\n");
+
+    *((volatile unsigned char *)0xBf106a04) = 0;
+    prom_printf("*((volatile unsigned char *)0xBf106a04) = 0;\n");
+
+    *((volatile unsigned char *)0xBf106a05) = 0x1B;
+    prom_printf("*((volatile unsigned char *)0xBf106a05) = 0x1B;\n");
+
+    *((volatile unsigned char *)0xBf106a15) = 0x44;
+    prom_printf("*((volatile unsigned char *)0xBf106a15) = 0x44;\n");
+
+    /*--- 4.  Set DUTY_MAX_SAT=128 and DUTY_MIN_SAT=40 ---*/	
+    *((volatile unsigned char *)0xBf106a17) = 0x80;
+    prom_printf("*((volatile unsigned char *)0xBf106a17) = 0xC6;\n");
+
+    *((volatile unsigned char *)0xBf106a18) = 0x28;
+    prom_printf("*((volatile unsigned char *)0xBf106a18) = 0x3C;\n");
+
+    /*--- 5.  Set FREEZE_PID=0 ---*/	
+    *((volatile unsigned char *)0xBF106A11) = 0x03;
+    prom_printf("[final_setup_dcdc] done\n");
+
+#if 0
+    {
+        unsigned char value = 
+            /*--- (1 << 6) | ---*/  /*--- increase current load for internal regulator ---*/
+            /*--- (1 << 5) | ---*/  /*--- reduce bais current for voltage regulator ---*/
+            /*--- (0 << 3) | ---*/  /*--- 0,930 Volt ---*/
+            (1 << 3) |  /*--- 1,000 Volt ---*/
+            /*--- (2 << 3) | ---*/  /*--- 1,050 Volt ---*/
+            /*--- (3 << 3) | ---*/  /*--- 1,175 Volt ---*/
+            (0 << 0) |  /*--- +- 0% ---*/
+            /*--- (1 << 0) | ---*/  /*--- - 1,25% ---*/
+            /*--- (2 << 0) | ---*/  /*--- - 2,50% ---*/
+            /*--- (3 << 0) | ---*/  /*--- - 3,75% ---*/
+            /*--- (4 << 0) | ---*/  /*--- + 1,25% ---*/
+            /*--- (5 << 0) | ---*/  /*--- + 2,50% ---*/
+            /*--- (6 << 0) | ---*/  /*--- + 3,75% ---*/
+            /*--- (7 << 0) | ---*/  /*--- + 5,00% ---*/
+            0;
+        *((volatile unsigned char *)0xBF106A0a) = value;
+        value = 0x7F; /*--- 1,00 Volt ---*/
+        /*--- value = 0x86; ---*/ /*--- 1,05 Volt ---*/
+        /*--- value = 0x8C; ---*/ /*--- 1,10 Volt ---*/
+        *((volatile unsigned char *)0xBF106A0b) = value;
+        prom_printf("[adjust core voltage done] done\n");
+    }
+#endif
+}
+
+core_initcall(final_setup_dcdc);

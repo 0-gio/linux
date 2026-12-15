@@ -300,7 +300,8 @@ static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
 	if (((type * interleave) > bankwidth) && ((uint8_t)cmd_ofs == 0xaa))
 		addr |= (type >> 1)*interleave;
 
-	return  addr;
+	/*--- printk("[%s], addr=%#x, cmd_ofs=%#x, type=%#x, interleave=%#x \n", __FUNCTION__, addr, cmd_ofs, type, interleave); ---*/
+	return  addr ;
 }
 
 /*
@@ -450,16 +451,17 @@ static inline uint32_t cfi_send_gen_cmd(u_char cmd, uint32_t cmd_addr, uint32_t 
 	val = cfi_build_cmd(cmd, map, cfi);
 
 	if (prev_val)
-		*prev_val = map_read(map, addr);
+		*prev_val = map_cmd_read(map, addr);
 
-	map_write(map, val, addr);
+	/*--- printk("[%s], addr=%#x, val=%#x map_cmd_write %pF\n", __FUNCTION__, addr, val, map->cmd_write); ---*/
+	map_cmd_write(map, val, addr);
 
 	return addr - base;
 }
 
 static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_read(map, addr);
+	map_word val = map_cmd_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0];
@@ -475,7 +477,7 @@ static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 
 static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_read(map, addr);
+	map_word val = map_cmd_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0] & 0xff;
@@ -520,7 +522,6 @@ struct cfi_fixup {
 
 #define CFI_MFR_AMD 0x0001
 #define CFI_MFR_ATMEL 0x001F
-#define CFI_MFR_SAMSUNG 0x00EC
 #define CFI_MFR_ST  0x0020 	/* STMicroelectronics */
 
 void cfi_fixup(struct mtd_info *mtd, struct cfi_fixup* fixups);
@@ -533,3 +534,4 @@ int cfi_varsize_frob(struct mtd_info *mtd, varsize_frob_t frob,
 
 
 #endif /* __MTD_CFI_H__ */
+

@@ -364,7 +364,7 @@ static int aircable_attach(struct usb_serial *serial)
 	return 0;
 }
 
-static void aircable_release(struct usb_serial *serial)
+static void aircable_shutdown(struct usb_serial *serial)
 {
 
 	struct usb_serial_port *port = serial->port[0];
@@ -375,6 +375,7 @@ static void aircable_release(struct usb_serial *serial)
 	if (priv) {
 		serial_buf_free(priv->tx_buf);
 		serial_buf_free(priv->rx_buf);
+		usb_set_serial_port_data(port, NULL);
 		kfree(priv);
 	}
 }
@@ -554,12 +555,13 @@ static void aircable_throttle(struct tty_struct *tty)
 {
 	struct usb_serial_port *port = tty->driver_data;
 	struct aircable_private *priv = usb_get_serial_port_data(port);
+	unsigned long flags;
 
 	dbg("%s - port %d", __func__, port->number);
 
-	spin_lock_irq(&priv->rx_lock);
+	spin_lock_irqsave(&priv->rx_lock, flags);
 	priv->rx_flags |= THROTTLED;
-	spin_unlock_irq(&priv->rx_lock);
+	spin_unlock_irqrestore(&priv->rx_lock, flags);
 }
 
 /* Based on ftdi_sio.c unthrottle */
@@ -568,13 +570,14 @@ static void aircable_unthrottle(struct tty_struct *tty)
 	struct usb_serial_port *port = tty->driver_data;
 	struct aircable_private *priv = usb_get_serial_port_data(port);
 	int actually_throttled;
+	unsigned long flags;
 
 	dbg("%s - port %d", __func__, port->number);
 
-	spin_lock_irq(&priv->rx_lock);
+	spin_lock_irqsave(&priv->rx_lock, flags);
 	actually_throttled = priv->rx_flags & ACTUALLY_THROTTLED;
 	priv->rx_flags &= ~(THROTTLED | ACTUALLY_THROTTLED);
-	spin_unlock_irq(&priv->rx_lock);
+	spin_unlock_irqrestore(&priv->rx_lock, flags);
 
 	if (actually_throttled)
 		schedule_work(&priv->rx_work);
@@ -598,7 +601,7 @@ static struct usb_serial_driver aircable_device = {
 	.num_ports =		1,
 	.attach =		aircable_attach,
 	.probe =		aircable_probe,
-	.release =		aircable_release,
+	.shutdown =		aircable_shutdown,
 	.write =		aircable_write,
 	.write_room =		aircable_write_room,
 	.write_bulk_callback =	aircable_write_bulk_callback,
@@ -618,9 +621,9 @@ static int __init aircable_init(void)
 		goto failed_usb_register;
 	return 0;
 
-failed_usb_register:
-	usb_serial_deregister(&aircable_device);
 failed_serial_register:
+	usb_serial_deregister(&aircable_device);
+failed_usb_register:
 	return retval;
 }
 

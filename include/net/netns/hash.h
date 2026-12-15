@@ -15,6 +15,7 @@ static inline unsigned net_hash_mix(struct net *net)
 
 	return (unsigned)(((unsigned long)net) >> L1_CACHE_SHIFT);
 #else
+    net = net;
 	return 0;
 #endif
 }
