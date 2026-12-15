@@ -5,7 +5,7 @@
 #include <asm/uaccess.h>
 #include <linux/string.h>
 #include <linux/time.h>
-#include "reiserfs.h"
+#include <linux/reiserfs_fs.h>
 #include <linux/buffer_head.h>
 
 /* this is one and only function that is used outside (do_balance.c) */
@@ -1082,9 +1082,8 @@ int balance_internal(struct tree_balance *tb,	/* tree_balance structure         
 				       insert_ptr);
 	}
 
+	memcpy(new_insert_key_addr, &new_insert_key, KEY_SIZE);
 	insert_ptr[0] = new_insert_ptr;
-	if (new_insert_ptr)
-		memcpy(new_insert_key_addr, &new_insert_key, KEY_SIZE);
 
 	return order;
 }

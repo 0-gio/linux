@@ -9,20 +9,56 @@
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation; either version 2 of the License, or
  * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
 /* #define VERBOSE_DEBUG */
 
-#include <linux/kernel.h>
+#if defined(CONFIG_USB_GADGET_IFX) || defined(CONFIG_USB_GADGET_IFX_MODULE)
+	#ifndef __IFX_USB_GADGET__
+		#define __IFX_USB_GADGET__
+	#endif
+#endif
 
-#if defined USB_ETH_RNDIS
-#  undef USB_ETH_RNDIS
+#ifndef __IFX_USB_GADGET__
+	#warning "__IFX_USB_GADGET__ Not SET"
+	#define __IFX_USB_GADGET__
 #endif
-#ifdef CONFIG_USB_ETH_RNDIS
-#  define USB_ETH_RNDIS y
+
+#ifndef __IFX_USB_GADGET__
+	#undef __NOSWAPINCTRL__
+	#undef __ECM_NO_INTR__
+	#undef __RETAIN_BUF_TX__
+	#undef __RETAIN_BUF_RX__
+	#undef __MAC_ECM_FIX__
 #endif
+
+#ifdef __IFX_USB_GADGET__
+	#undef CONFIG_USB_ETH_EEM
+#endif
+
+#include <linux/kernel.h>
+#include <linux/utsname.h>
+#include <linux/netdevice.h>
 
 #include "u_ether.h"
+
+#ifdef __IFX_USB_GADGET__
+	#ifndef NET_IP_ALIGN
+		#define NET_IP_ALIGN 2
+	#endif
+	#ifndef RX_EXTRA
+		#define RX_EXTRA	20		/* guard against rx overflows */
+	#endif
+#endif
 
 
 /*
@@ -63,7 +99,7 @@
 #define DRIVER_DESC		"Ethernet Gadget"
 #define DRIVER_VERSION		"Memorial Day 2008"
 
-#ifdef USB_ETH_RNDIS
+#ifdef CONFIG_USB_ETH_RNDIS
 #define PREFIX			"RNDIS/"
 #else
 #define PREFIX			""
@@ -84,7 +120,7 @@
 
 static inline bool has_rndis(void)
 {
-#ifdef	USB_ETH_RNDIS
+#ifdef	CONFIG_USB_ETH_RNDIS
 	return true;
 #else
 	return false;
@@ -93,6 +129,20 @@ static inline bool has_rndis(void)
 
 /*-------------------------------------------------------------------------*/
 
+#ifdef __IFX_USB_GADGET__
+	#if defined(__RETAIN_BUF_TX__)
+		int alloc_size_tx;
+	#endif
+	int alloc_size_rx;
+
+	void soft_reconnect_pcd( struct eth_dev *dev);
+	void soft_reconnect_pcd_net (struct net_device *net);
+	void free_skb(char *funcname,char *desc,struct sk_buff *skb,int dontcare);
+	static void *gadget_alloc_buffer(unsigned _bytes);
+	static void gadget_free_buffer(void *_buf);
+
+#endif
+
 /*
  * Kbuild is not very cooperative with respect to linking separately
  * compiled library objects into one module.  So for now we won't use
@@ -100,17 +150,61 @@ static inline bool has_rndis(void)
  * the runtime footprint, and giving us at least some parts of what
  * a "gcc --combine ... part1.c part2.c part3.c ... " build would.
  */
+#include "composite.c"
+#include "usbstring.c"
+#include "config.c"
+#include "epautoconf.c"
+
 #include "f_ecm.c"
-#include "f_subset.c"
-#ifdef	USB_ETH_RNDIS
-#include "f_rndis.c"
-#include "rndis.c"
+#ifndef __IFX_USB_GADGET__
+	#include "f_subset.c"
 #endif
-#include "f_eem.c"
+#ifdef	CONFIG_USB_ETH_RNDIS
+	#include "f_rndis.c"
+	#include "rndis.c"
+#endif
+#ifndef __IFX_USB_GADGET__
+	#include "f_eem.c"
+#endif
 #include "u_ether.c"
 
+
+#if defined(__IFX_USB_GADGET__)
+	void soft_reconnect_pcd( struct eth_dev *dev)
+	{
+		usb_gadget_disconnect(dev->gadget);
+		usb_gadget_connect   (dev->gadget);
+	}
+
+	void soft_reconnect_pcd_net (struct net_device *net)
+	{
+		struct eth_dev          *dev = netdev_priv(net);
+		soft_reconnect_pcd(dev);
+	}
+
+	void free_skb(char *funcname,char *desc,struct sk_buff *skb,int dontcare)
+	{
+		if(!skb)
+			return;
+		if(in_irq()&& !dontcare)
+		{
+			printk(KERN_INFO "WARNING: Free SKB in IRQ %s() %s\n",
+				funcname?funcname:"",
+				desc?desc:"");
+		}
+		dev_kfree_skb_any (skb);
+	}
+#endif
+
+
+
 /*-------------------------------------------------------------------------*/
-USB_GADGET_COMPOSITE_OPTIONS();
+
+#ifdef __IFX_USB_GADGET__
+	#define IFX_VENDOR_NUM	0x07A6	        /* Infineon */
+	#define IFX_PRODUCT_NUM	0x4610		    /* Ethernet/RNDIS Gadget */
+	#define STRING_SERIALNUMBER		2
+#endif
 
 /* DO NOT REUSE THESE IDs with a protocol-incompatible driver!!  Ever!!
  * Instead:  allocate your own, using normal USB-IF procedures.
@@ -154,8 +248,15 @@ static struct usb_device_descriptor device_desc = {
 	.bLength =		sizeof device_desc,
 	.bDescriptorType =	USB_DT_DEVICE,
 
-	.bcdUSB =		cpu_to_le16 (0x0200),
-
+	#ifdef __IFX_USB_GADGET__
+		#ifdef CONFIG_USB_GADGET_DUALSPEED
+			.bcdUSB =		cpu_to_le16 (0x0200),
+		#else
+			.bcdUSB =		cpu_to_le16 (0x0110),
+		#endif
+	#else
+		.bcdUSB =		cpu_to_le16 (0x0200),
+	#endif
 	.bDeviceClass =		USB_CLASS_COMM,
 	.bDeviceSubClass =	0,
 	.bDeviceProtocol =	0,
@@ -165,8 +266,14 @@ static struct usb_device_descriptor device_desc = {
 	 * we support.  (As does bNumConfigurations.)  These values can
 	 * also be overridden by module parameters.
 	 */
-	.idVendor =		cpu_to_le16 (CDC_VENDOR_NUM),
-	.idProduct =		cpu_to_le16 (CDC_PRODUCT_NUM),
+	#ifdef __IFX_USB_GADGET__
+		.idVendor            = cpu_to_le16 (IFX_VENDOR_NUM),
+		.idProduct           = cpu_to_le16 (IFX_PRODUCT_NUM),
+		.iSerialNumber       = STRING_SERIALNUMBER,
+	#else
+		.idVendor            = cpu_to_le16 (CDC_VENDOR_NUM),
+		.idProduct           = cpu_to_le16 (CDC_PRODUCT_NUM),
+	#endif
 	/* .bcdDevice = f(hardware) */
 	/* .iManufacturer = DYNAMIC */
 	/* .iProduct = DYNAMIC */
@@ -189,10 +296,21 @@ static const struct usb_descriptor_header *otg_desc[] = {
 	NULL,
 };
 
+
+/* string IDs are assigned dynamically */
+
+#define STRING_MANUFACTURER_IDX		0
+#define STRING_PRODUCT_IDX		1
+
+static char manufacturer[50];
+char serial_number [20];
+
 static struct usb_string strings_dev[] = {
-	[USB_GADGET_MANUFACTURER_IDX].s = "",
-	[USB_GADGET_PRODUCT_IDX].s = PREFIX DRIVER_DESC,
-	[USB_GADGET_SERIAL_IDX].s = "",
+	[STRING_MANUFACTURER_IDX].s = manufacturer,
+	[STRING_PRODUCT_IDX].s = PREFIX DRIVER_DESC,
+	#ifdef __IFX_USB_GADGET__
+		[STRING_SERIALNUMBER].s = serial_number,
+	#endif
 	{  } /* end of list */
 };
 
@@ -207,7 +325,8 @@ static struct usb_gadget_strings *dev_strings[] = {
 };
 
 static u8 hostaddr[ETH_ALEN];
-static struct eth_dev *the_dev;
+static u8 devaddr[ETH_ALEN];
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -224,11 +343,12 @@ static int __init rndis_do_config(struct usb_configuration *c)
 		c->bmAttributes |= USB_CONFIG_ATT_WAKEUP;
 	}
 
-	return rndis_bind_config(c, hostaddr, the_dev);
+	return rndis_bind_config(c, hostaddr);
 }
 
 static struct usb_configuration rndis_config_driver = {
 	.label			= "RNDIS",
+	.bind			= rndis_do_config,
 	.bConfigurationValue	= 2,
 	/* .iConfiguration = DYNAMIC */
 	.bmAttributes		= USB_CONFIG_ATT_SELFPOWER,
@@ -236,13 +356,16 @@ static struct usb_configuration rndis_config_driver = {
 
 /*-------------------------------------------------------------------------*/
 
-#ifdef CONFIG_USB_ETH_EEM
-static bool use_eem = 1;
-#else
-static bool use_eem;
+
+#ifndef __IFX_USB_GADGET__
+	#ifdef CONFIG_USB_ETH_EEM
+		static int use_eem = 1;
+	#else
+		static int use_eem;
+	#endif
+	module_param(use_eem, bool, 0);
+	MODULE_PARM_DESC(use_eem, "use CDC EEM mode");
 #endif
-module_param(use_eem, bool, 0);
-MODULE_PARM_DESC(use_eem, "use CDC EEM mode");
 
 /*
  * We _always_ have an ECM, CDC Subset, or EEM configuration.
@@ -256,16 +379,21 @@ static int __init eth_do_config(struct usb_configuration *c)
 		c->bmAttributes |= USB_CONFIG_ATT_WAKEUP;
 	}
 
-	if (use_eem)
-		return eem_bind_config(c, the_dev);
-	else if (can_support_ecm(c->cdev->gadget))
-		return ecm_bind_config(c, hostaddr, the_dev);
-	else
-		return geth_bind_config(c, hostaddr, the_dev);
+	#ifdef __IFX_USB_GADGET__
+		return ecm_bind_config(c, hostaddr);
+	#else
+		if (use_eem)
+			return eem_bind_config(c);
+		else if (can_support_ecm(c->cdev->gadget))
+			return ecm_bind_config(c, hostaddr);
+		else
+			return geth_bind_config(c, hostaddr);
+	#endif
 }
 
 static struct usb_configuration eth_config_driver = {
 	/* .label = f(hardware) */
+	.bind			= eth_do_config,
 	.bConfigurationValue	= 1,
 	/* .iConfiguration = DYNAMIC */
 	.bmAttributes		= USB_CONFIG_ATT_SELFPOWER,
@@ -275,84 +403,114 @@ static struct usb_configuration eth_config_driver = {
 
 static int __init eth_bind(struct usb_composite_dev *cdev)
 {
+	int			gcnum;
 	struct usb_gadget	*gadget = cdev->gadget;
 	int			status;
 
 	/* set up network link layer */
-	the_dev = gether_setup(cdev->gadget, hostaddr);
-	if (IS_ERR(the_dev))
-		return PTR_ERR(the_dev);
+	status = gether_setup(cdev->gadget, hostaddr,devaddr);
+	if (status < 0)
+		return status;
 
 	/* set up main config label and device descriptor */
-	if (use_eem) {
-		/* EEM */
-		eth_config_driver.label = "CDC Ethernet (EEM)";
-		device_desc.idVendor = cpu_to_le16(EEM_VENDOR_NUM);
-		device_desc.idProduct = cpu_to_le16(EEM_PRODUCT_NUM);
-	} else if (can_support_ecm(cdev->gadget)) {
-		/* ECM */
-		eth_config_driver.label = "CDC Ethernet (ECM)";
-	} else {
-		/* CDC Subset */
-		eth_config_driver.label = "CDC Subset/SAFE";
-
-		device_desc.idVendor = cpu_to_le16(SIMPLE_VENDOR_NUM);
-		device_desc.idProduct = cpu_to_le16(SIMPLE_PRODUCT_NUM);
-		if (!has_rndis())
-			device_desc.bDeviceClass = USB_CLASS_VENDOR_SPEC;
-	}
-
-	if (has_rndis()) {
-		/* RNDIS plus ECM-or-Subset */
-		device_desc.idVendor = cpu_to_le16(RNDIS_VENDOR_NUM);
-		device_desc.idProduct = cpu_to_le16(RNDIS_PRODUCT_NUM);
+	#ifdef __IFX_USB_GADGET__
+		eth_config_driver.label = "Lantiq Ether(ECM/RNDIS)";
 		device_desc.bNumConfigurations = 2;
+	#else
+		if (use_eem) {
+			/* EEM */
+			eth_config_driver.label = "CDC Ethernet (EEM)";
+			device_desc.idVendor = cpu_to_le16(EEM_VENDOR_NUM);
+			device_desc.idProduct = cpu_to_le16(EEM_PRODUCT_NUM);
+		} else if (can_support_ecm(cdev->gadget)) {
+			/* ECM */
+			eth_config_driver.label = "CDC Ethernet (ECM)";
+		} else {
+			/* CDC Subset */
+			eth_config_driver.label = "CDC Subset/SAFE";
+
+			device_desc.idVendor = cpu_to_le16(SIMPLE_VENDOR_NUM);
+			device_desc.idProduct = cpu_to_le16(SIMPLE_PRODUCT_NUM);
+			if (!has_rndis())
+				device_desc.bDeviceClass = USB_CLASS_VENDOR_SPEC;
+		}
+
+		if (has_rndis()) {
+			/* RNDIS plus ECM-or-Subset */
+			device_desc.idVendor = cpu_to_le16(RNDIS_VENDOR_NUM);
+			device_desc.idProduct = cpu_to_le16(RNDIS_PRODUCT_NUM);
+			device_desc.bNumConfigurations = 2;
+		}
+	#endif
+
+	gcnum = usb_gadget_controller_number(gadget);
+	if (gcnum >= 0)
+		device_desc.bcdDevice = cpu_to_le16(0x0300 | gcnum);
+	else {
+		/* We assume that can_support_ecm() tells the truth;
+		 * but if the controller isn't recognized at all then
+		 * that assumption is a bit more likely to be wrong.
+		 */
+		dev_warn(&gadget->dev,
+				"controller '%s' not recognized; trying %s\n",
+				gadget->name,
+				eth_config_driver.label);
+		device_desc.bcdDevice =
+			cpu_to_le16(0x0300 | 0x0099);
 	}
+
 
 	/* Allocate string descriptor numbers ... note that string
 	 * contents can be overridden by the composite_dev glue.
 	 */
 
-	status = usb_string_ids_tab(cdev, strings_dev);
+	/* device descriptor strings: manufacturer, product */
+	snprintf(manufacturer, sizeof manufacturer, "%s %s with %s",
+		init_utsname()->sysname, init_utsname()->release,
+		gadget->name);
+	status = usb_string_id(cdev);
 	if (status < 0)
 		goto fail;
-	device_desc.iManufacturer = strings_dev[USB_GADGET_MANUFACTURER_IDX].id;
-	device_desc.iProduct = strings_dev[USB_GADGET_PRODUCT_IDX].id;
+	strings_dev[STRING_MANUFACTURER_IDX].id = status;
+	device_desc.iManufacturer = status;
+
+	status = usb_string_id(cdev);
+	if (status < 0)
+		goto fail;
+	strings_dev[STRING_PRODUCT_IDX].id = status;
+	device_desc.iProduct = status;
 
 	/* register our configuration(s); RNDIS first, if it's used */
 	if (has_rndis()) {
-		status = usb_add_config(cdev, &rndis_config_driver,
-				rndis_do_config);
+		status = usb_add_config(cdev, &rndis_config_driver);
 		if (status < 0)
 			goto fail;
 	}
 
-	status = usb_add_config(cdev, &eth_config_driver, eth_do_config);
+	status = usb_add_config(cdev, &eth_config_driver);
 	if (status < 0)
 		goto fail;
 
-	usb_composite_overwrite_options(cdev, &coverwrite);
 	dev_info(&gadget->dev, "%s, version: " DRIVER_VERSION "\n",
 			DRIVER_DESC);
 
 	return 0;
 
 fail:
-	gether_cleanup(the_dev);
+	gether_cleanup();
 	return status;
 }
 
 static int __exit eth_unbind(struct usb_composite_dev *cdev)
 {
-	gether_cleanup(the_dev);
+	gether_cleanup();
 	return 0;
 }
 
-static __refdata struct usb_composite_driver eth_driver = {
+static struct usb_composite_driver eth_driver = {
 	.name		= "g_ether",
 	.dev		= &device_desc,
 	.strings	= dev_strings,
-	.max_speed	= USB_SPEED_SUPER,
 	.bind		= eth_bind,
 	.unbind		= __exit_p(eth_unbind),
 };
@@ -363,7 +521,7 @@ MODULE_LICENSE("GPL");
 
 static int __init init(void)
 {
-	return usb_composite_probe(&eth_driver);
+	return usb_composite_register(&eth_driver);
 }
 module_init(init);
 

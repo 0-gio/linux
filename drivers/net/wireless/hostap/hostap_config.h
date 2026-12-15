@@ -30,9 +30,9 @@
 
 /* Following defines can be used to remove unneeded parts of the driver, e.g.,
  * to limit the size of the kernel module. Definitions can be added here in
- * hostap_config.h or they can be added to make command with ccflags-y,
+ * hostap_config.h or they can be added to make command with EXTRA_CFLAGS,
  * e.g.,
- * 'make pccard ccflags-y="-DPRISM2_NO_DEBUG -DPRISM2_NO_PROCFS_DEBUG"'
+ * 'make pccard EXTRA_CFLAGS="-DPRISM2_NO_DEBUG -DPRISM2_NO_PROCFS_DEBUG"'
  */
 
 /* Do not include debug messages into the driver */
@@ -44,5 +44,10 @@
 /* Do not include station functionality (i.e., allow only Master (Host AP) mode
  */
 /* #define PRISM2_NO_STATION_MODES */
+
+/* Enable TX power Setting functions
+ * (min att = -128 , max att =  127)
+ */
+#define RAW_TXPOWER_SETTING
 
 #endif /* HOSTAP_CONFIG_H */

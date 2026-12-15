@@ -34,14 +34,13 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/smp_lock.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/uinput.h>
-#include <linux/input/mt.h>
 #include "../input-compat.h"
 
-static int uinput_dev_event(struct input_dev *dev,
-			    unsigned int type, unsigned int code, int value)
+static int uinput_dev_event(struct input_dev *dev, unsigned int type, unsigned int code, int value)
 {
 	struct uinput_device	*udev = input_get_drvdata(dev);
 
@@ -57,11 +56,10 @@ static int uinput_dev_event(struct input_dev *dev,
 }
 
 /* Atomically allocate an ID for the given request. Returns 0 on success. */
-static bool uinput_request_alloc_id(struct uinput_device *udev,
-				    struct uinput_request *request)
+static int uinput_request_alloc_id(struct uinput_device *udev, struct uinput_request *request)
 {
-	unsigned int id;
-	bool reserved = false;
+	int id;
+	int err = -1;
 
 	spin_lock(&udev->requests_lock);
 
@@ -69,35 +67,32 @@ static bool uinput_request_alloc_id(struct uinput_device *udev,
 		if (!udev->requests[id]) {
 			request->id = id;
 			udev->requests[id] = request;
-			reserved = true;
+			err = 0;
 			break;
 		}
 	}
 
 	spin_unlock(&udev->requests_lock);
-	return reserved;
+	return err;
 }
 
-static struct uinput_request *uinput_request_find(struct uinput_device *udev,
-						  unsigned int id)
+static struct uinput_request *uinput_request_find(struct uinput_device *udev, int id)
 {
 	/* Find an input request, by ID. Returns NULL if the ID isn't valid. */
-	if (id >= UINPUT_NUM_REQUESTS)
+	if (id >= UINPUT_NUM_REQUESTS || id < 0)
 		return NULL;
 
 	return udev->requests[id];
 }
 
-static int uinput_request_reserve_slot(struct uinput_device *udev,
-				       struct uinput_request *request)
+static inline int uinput_request_reserve_slot(struct uinput_device *udev, struct uinput_request *request)
 {
 	/* Allocate slot. If none are available right away, wait. */
 	return wait_event_interruptible(udev->requests_waitq,
-					uinput_request_alloc_id(udev, request));
+					!uinput_request_alloc_id(udev, request));
 }
 
-static void uinput_request_done(struct uinput_device *udev,
-				struct uinput_request *request)
+static void uinput_request_done(struct uinput_device *udev, struct uinput_request *request)
 {
 	/* Mark slot as available */
 	udev->requests[request->id] = NULL;
@@ -106,10 +101,13 @@ static void uinput_request_done(struct uinput_device *udev,
 	complete(&request->done);
 }
 
-static int uinput_request_send(struct uinput_device *udev,
-			       struct uinput_request *request)
+static int uinput_request_submit(struct uinput_device *udev, struct uinput_request *request)
 {
 	int retval;
+
+	retval = uinput_request_reserve_slot(udev, request);
+	if (retval)
+		return retval;
 
 	retval = mutex_lock_interruptible(&udev->mutex);
 	if (retval)
@@ -120,12 +118,7 @@ static int uinput_request_send(struct uinput_device *udev,
 		goto out;
 	}
 
-	init_completion(&request->done);
-
-	/*
-	 * Tell our userspace application about this new request
-	 * by queueing an input event.
-	 */
+	/* Tell our userspace app about this new request by queueing an input event */
 	uinput_dev_event(udev->dev, EV_UINPUT, request->code, request->id);
 
  out:
@@ -133,27 +126,8 @@ static int uinput_request_send(struct uinput_device *udev,
 	return retval;
 }
 
-static int uinput_request_submit(struct uinput_device *udev,
-				 struct uinput_request *request)
-{
-	int error;
-
-	error = uinput_request_reserve_slot(udev, request);
-	if (error)
-		return error;
-
-	error = uinput_request_send(udev, request);
-	if (error) {
-		uinput_request_done(udev, request);
-		return error;
-	}
-
-	wait_for_completion(&request->done);
-	return request->retval;
-}
-
 /*
- * Fail all outstanding requests so handlers don't wait for the userspace
+ * Fail all ouitstanding requests so handlers don't wait for the userspace
  * to finish processing them.
  */
 static void uinput_flush_requests(struct uinput_device *udev)
@@ -189,12 +163,11 @@ static int uinput_dev_playback(struct input_dev *dev, int effect_id, int value)
 	return uinput_dev_event(dev, EV_FF, effect_id, value);
 }
 
-static int uinput_dev_upload_effect(struct input_dev *dev,
-				    struct ff_effect *effect,
-				    struct ff_effect *old)
+static int uinput_dev_upload_effect(struct input_dev *dev, struct ff_effect *effect, struct ff_effect *old)
 {
 	struct uinput_device *udev = input_get_drvdata(dev);
 	struct uinput_request request;
+	int retval;
 
 	/*
 	 * uinput driver does not currently support periodic effects with
@@ -207,25 +180,42 @@ static int uinput_dev_upload_effect(struct input_dev *dev,
 			effect->u.periodic.waveform == FF_CUSTOM)
 		return -EINVAL;
 
+	request.id = -1;
+	init_completion(&request.done);
 	request.code = UI_FF_UPLOAD;
 	request.u.upload.effect = effect;
 	request.u.upload.old = old;
 
-	return uinput_request_submit(udev, &request);
+	retval = uinput_request_submit(udev, &request);
+	if (!retval) {
+		wait_for_completion(&request.done);
+		retval = request.retval;
+	}
+
+	return retval;
 }
 
 static int uinput_dev_erase_effect(struct input_dev *dev, int effect_id)
 {
 	struct uinput_device *udev = input_get_drvdata(dev);
 	struct uinput_request request;
+	int retval;
 
 	if (!test_bit(EV_FF, dev->evbit))
 		return -ENOSYS;
 
+	request.id = -1;
+	init_completion(&request.done);
 	request.code = UI_FF_ERASE;
 	request.u.effect_id = effect_id;
 
-	return uinput_request_submit(udev, &request);
+	retval = uinput_request_submit(udev, &request);
+	if (!retval) {
+		wait_for_completion(&request.done);
+		retval = request.retval;
+	}
+
+	return retval;
 }
 
 static void uinput_destroy_device(struct uinput_device *udev)
@@ -294,6 +284,7 @@ static int uinput_open(struct inode *inode, struct file *file)
 	if (!newdev)
 		return -ENOMEM;
 
+	lock_kernel();
 	mutex_init(&newdev->mutex);
 	spin_lock_init(&newdev->requests_lock);
 	init_waitqueue_head(&newdev->requests_waitq);
@@ -301,7 +292,7 @@ static int uinput_open(struct inode *inode, struct file *file)
 	newdev->state = UIST_NEW_DEVICE;
 
 	file->private_data = newdev;
-	nonseekable_open(inode, file);
+	unlock_kernel();
 
 	return 0;
 }
@@ -311,33 +302,25 @@ static int uinput_validate_absbits(struct input_dev *dev)
 	unsigned int cnt;
 	int retval = 0;
 
-	for (cnt = 0; cnt < ABS_CNT; cnt++) {
-		int min, max;
+	for (cnt = 0; cnt < ABS_MAX + 1; cnt++) {
 		if (!test_bit(cnt, dev->absbit))
 			continue;
 
-		min = input_abs_get_min(dev, cnt);
-		max = input_abs_get_max(dev, cnt);
-
-		if ((min != 0 || max != 0) && max <= min) {
+		if ((dev->absmax[cnt] <= dev->absmin[cnt])) {
 			printk(KERN_DEBUG
 				"%s: invalid abs[%02x] min:%d max:%d\n",
 				UINPUT_NAME, cnt,
-				input_abs_get_min(dev, cnt),
-				input_abs_get_max(dev, cnt));
+				dev->absmin[cnt], dev->absmax[cnt]);
 			retval = -EINVAL;
 			break;
 		}
 
-		if (input_abs_get_flat(dev, cnt) >
-		    input_abs_get_max(dev, cnt) - input_abs_get_min(dev, cnt)) {
+		if (dev->absflat[cnt] > (dev->absmax[cnt] - dev->absmin[cnt])) {
 			printk(KERN_DEBUG
-				"%s: abs_flat #%02x out of range: %d "
+				"%s: absflat[%02x] out of range: %d "
 				"(min:%d/max:%d)\n",
-				UINPUT_NAME, cnt,
-				input_abs_get_flat(dev, cnt),
-				input_abs_get_min(dev, cnt),
-				input_abs_get_max(dev, cnt));
+				UINPUT_NAME, cnt, dev->absflat[cnt],
+				dev->absmin[cnt], dev->absmax[cnt]);
 			retval = -EINVAL;
 			break;
 		}
@@ -357,12 +340,12 @@ static int uinput_allocate_device(struct uinput_device *udev)
 	return 0;
 }
 
-static int uinput_setup_device(struct uinput_device *udev,
-			       const char __user *buffer, size_t count)
+static int uinput_setup_device(struct uinput_device *udev, const char __user *buffer, size_t count)
 {
 	struct uinput_user_dev	*user_dev;
 	struct input_dev	*dev;
-	int			i;
+	char			*name;
+	int			size;
 	int			retval;
 
 	if (count != sizeof(struct uinput_user_dev))
@@ -376,37 +359,41 @@ static int uinput_setup_device(struct uinput_device *udev,
 
 	dev = udev->dev;
 
-	user_dev = memdup_user(buffer, sizeof(struct uinput_user_dev));
-	if (IS_ERR(user_dev))
-		return PTR_ERR(user_dev);
+	user_dev = kmalloc(sizeof(struct uinput_user_dev), GFP_KERNEL);
+	if (!user_dev)
+		return -ENOMEM;
+
+	if (copy_from_user(user_dev, buffer, sizeof(struct uinput_user_dev))) {
+		retval = -EFAULT;
+		goto exit;
+	}
 
 	udev->ff_effects_max = user_dev->ff_effects_max;
 
-	/* Ensure name is filled in */
-	if (!user_dev->name[0]) {
+	size = strnlen(user_dev->name, UINPUT_MAX_NAME_SIZE) + 1;
+	if (!size) {
 		retval = -EINVAL;
 		goto exit;
 	}
 
 	kfree(dev->name);
-	dev->name = kstrndup(user_dev->name, UINPUT_MAX_NAME_SIZE,
-			     GFP_KERNEL);
-	if (!dev->name) {
+	dev->name = name = kmalloc(size, GFP_KERNEL);
+	if (!name) {
 		retval = -ENOMEM;
 		goto exit;
 	}
+	strlcpy(name, user_dev->name, size);
 
 	dev->id.bustype	= user_dev->id.bustype;
 	dev->id.vendor	= user_dev->id.vendor;
 	dev->id.product	= user_dev->id.product;
 	dev->id.version	= user_dev->id.version;
 
-	for (i = 0; i < ABS_CNT; i++) {
-		input_abs_set_max(dev, i, user_dev->absmax[i]);
-		input_abs_set_min(dev, i, user_dev->absmin[i]);
-		input_abs_set_fuzz(dev, i, user_dev->absfuzz[i]);
-		input_abs_set_flat(dev, i, user_dev->absflat[i]);
-	}
+	size = sizeof(int) * (ABS_MAX + 1);
+	memcpy(dev->absmax, user_dev->absmax, size);
+	memcpy(dev->absmin, user_dev->absmin, size);
+	memcpy(dev->absfuzz, user_dev->absfuzz, size);
+	memcpy(dev->absflat, user_dev->absflat, size);
 
 	/* check if absmin/absmax/absfuzz/absflat are filled as
 	 * told in Documentation/input/input-programming.txt */
@@ -414,12 +401,6 @@ static int uinput_setup_device(struct uinput_device *udev,
 		retval = uinput_validate_absbits(dev);
 		if (retval < 0)
 			goto exit;
-		if (test_bit(ABS_MT_SLOT, dev->absbit)) {
-			int nslot = input_abs_get_max(dev, ABS_MT_SLOT) + 1;
-			input_mt_init_slots(dev, nslot, 0);
-		} else if (test_bit(ABS_MT_POSITION_X, dev->absbit)) {
-			input_set_events_per_packet(dev, 60);
-		}
 	}
 
 	udev->state = UIST_SETUP_COMPLETE;
@@ -430,8 +411,7 @@ static int uinput_setup_device(struct uinput_device *udev,
 	return retval;
 }
 
-static ssize_t uinput_inject_event(struct uinput_device *udev,
-				   const char __user *buffer, size_t count)
+static inline ssize_t uinput_inject_event(struct uinput_device *udev, const char __user *buffer, size_t count)
 {
 	struct input_event ev;
 
@@ -446,14 +426,10 @@ static ssize_t uinput_inject_event(struct uinput_device *udev,
 	return input_event_size();
 }
 
-static ssize_t uinput_write(struct file *file, const char __user *buffer,
-			    size_t count, loff_t *ppos)
+static ssize_t uinput_write(struct file *file, const char __user *buffer, size_t count, loff_t *ppos)
 {
 	struct uinput_device *udev = file->private_data;
 	int retval;
-
-	if (count == 0)
-		return 0;
 
 	retval = mutex_lock_interruptible(&udev->mutex);
 	if (retval)
@@ -468,74 +444,42 @@ static ssize_t uinput_write(struct file *file, const char __user *buffer,
 	return retval;
 }
 
-static bool uinput_fetch_next_event(struct uinput_device *udev,
-				    struct input_event *event)
-{
-	bool have_event;
-
-	spin_lock_irq(&udev->dev->event_lock);
-
-	have_event = udev->head != udev->tail;
-	if (have_event) {
-		*event = udev->buff[udev->tail];
-		udev->tail = (udev->tail + 1) % UINPUT_BUFFER_SIZE;
-	}
-
-	spin_unlock_irq(&udev->dev->event_lock);
-
-	return have_event;
-}
-
-static ssize_t uinput_events_to_user(struct uinput_device *udev,
-				     char __user *buffer, size_t count)
-{
-	struct input_event event;
-	size_t read = 0;
-
-	while (read + input_event_size() <= count &&
-	       uinput_fetch_next_event(udev, &event)) {
-
-		if (input_event_to_user(buffer + read, &event))
-			return -EFAULT;
-
-		read += input_event_size();
-	}
-
-	return read;
-}
-
-static ssize_t uinput_read(struct file *file, char __user *buffer,
-			   size_t count, loff_t *ppos)
+static ssize_t uinput_read(struct file *file, char __user *buffer, size_t count, loff_t *ppos)
 {
 	struct uinput_device *udev = file->private_data;
-	ssize_t retval;
+	int retval = 0;
 
-	if (count != 0 && count < input_event_size())
-		return -EINVAL;
+	if (udev->state != UIST_CREATED)
+		return -ENODEV;
 
-	do {
-		retval = mutex_lock_interruptible(&udev->mutex);
-		if (retval)
-			return retval;
+	if (udev->head == udev->tail && (file->f_flags & O_NONBLOCK))
+		return -EAGAIN;
 
-		if (udev->state != UIST_CREATED)
-			retval = -ENODEV;
-		else if (udev->head == udev->tail &&
-			 (file->f_flags & O_NONBLOCK))
-			retval = -EAGAIN;
-		else
-			retval = uinput_events_to_user(udev, buffer, count);
+	retval = wait_event_interruptible(udev->waitq,
+			udev->head != udev->tail || udev->state != UIST_CREATED);
+	if (retval)
+		return retval;
 
-		mutex_unlock(&udev->mutex);
+	retval = mutex_lock_interruptible(&udev->mutex);
+	if (retval)
+		return retval;
 
-		if (retval || count == 0)
-			break;
+	if (udev->state != UIST_CREATED) {
+		retval = -ENODEV;
+		goto out;
+	}
 
-		if (!(file->f_flags & O_NONBLOCK))
-			retval = wait_event_interruptible(udev->waitq,
-						  udev->head != udev->tail ||
-						  udev->state != UIST_CREATED);
-	} while (retval == 0);
+	while (udev->head != udev->tail && retval + input_event_size() <= count) {
+		if (input_event_to_user(buffer + retval, &udev->buff[udev->tail])) {
+			retval = -EFAULT;
+			goto out;
+		}
+		udev->tail = (udev->tail + 1) % UINPUT_BUFFER_SIZE;
+		retval += input_event_size();
+	}
+
+ out:
+	mutex_unlock(&udev->mutex);
 
 	return retval;
 }
@@ -564,8 +508,8 @@ static int uinput_release(struct inode *inode, struct file *file)
 
 #ifdef CONFIG_COMPAT
 struct uinput_ff_upload_compat {
-	__u32			request_id;
-	__s32			retval;
+	int			request_id;
+	int			retval;
 	struct ff_effect_compat	effect;
 	struct ff_effect_compat	old;
 };
@@ -668,6 +612,7 @@ static long uinput_ioctl_handler(struct file *file, unsigned int cmd,
 	struct uinput_ff_upload ff_up;
 	struct uinput_ff_erase  ff_erase;
 	struct uinput_request   *req;
+	int                     length;
 	char			*phys;
 
 	retval = mutex_lock_interruptible(&udev->mutex);
@@ -725,24 +670,29 @@ static long uinput_ioctl_handler(struct file *file, unsigned int cmd,
 			retval = uinput_set_bit(arg, swbit, SW_MAX);
 			break;
 
-		case UI_SET_PROPBIT:
-			retval = uinput_set_bit(arg, propbit, INPUT_PROP_MAX);
-			break;
-
 		case UI_SET_PHYS:
 			if (udev->state == UIST_CREATED) {
 				retval = -EINVAL;
 				goto out;
 			}
-
-			phys = strndup_user(p, 1024);
-			if (IS_ERR(phys)) {
-				retval = PTR_ERR(phys);
-				goto out;
+			length = strnlen_user(p, 1024);
+			if (length <= 0) {
+				retval = -EFAULT;
+				break;
 			}
-
 			kfree(udev->dev->phys);
-			udev->dev->phys = phys;
+			udev->dev->phys = phys = kmalloc(length, GFP_KERNEL);
+			if (!phys) {
+				retval = -ENOMEM;
+				break;
+			}
+			if (copy_from_user(phys, p, length)) {
+				udev->dev->phys = NULL;
+				kfree(phys);
+				retval = -EFAULT;
+				break;
+			}
+			phys[length - 1] = '\0';
 			break;
 
 		case UI_BEGIN_FF_UPLOAD:
@@ -751,8 +701,7 @@ static long uinput_ioctl_handler(struct file *file, unsigned int cmd,
 				break;
 
 			req = uinput_request_find(udev, ff_up.request_id);
-			if (!req || req->code != UI_FF_UPLOAD ||
-			    !req->u.upload.effect) {
+			if (!req || req->code != UI_FF_UPLOAD || !req->u.upload.effect) {
 				retval = -EINVAL;
 				break;
 			}
@@ -835,15 +784,8 @@ static long uinput_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 }
 
 #ifdef CONFIG_COMPAT
-
-#define UI_SET_PHYS_COMPAT	_IOW(UINPUT_IOCTL_BASE, 108, compat_uptr_t)
-
-static long uinput_compat_ioctl(struct file *file,
-				unsigned int cmd, unsigned long arg)
+static long uinput_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	if (cmd == UI_SET_PHYS_COMPAT)
-		cmd = UI_SET_PHYS;
-
 	return uinput_ioctl_handler(file, cmd, arg, compat_ptr(arg));
 }
 #endif
@@ -859,7 +801,6 @@ static const struct file_operations uinput_fops = {
 #ifdef CONFIG_COMPAT
 	.compat_ioctl	= uinput_compat_ioctl,
 #endif
-	.llseek		= no_llseek,
 };
 
 static struct miscdevice uinput_misc = {
@@ -867,8 +808,6 @@ static struct miscdevice uinput_misc = {
 	.minor		= UINPUT_MINOR,
 	.name		= UINPUT_NAME,
 };
-MODULE_ALIAS_MISCDEV(UINPUT_MINOR);
-MODULE_ALIAS("devname:" UINPUT_NAME);
 
 static int __init uinput_init(void)
 {
@@ -887,3 +826,4 @@ MODULE_VERSION("0.3");
 
 module_init(uinput_init);
 module_exit(uinput_exit);
+

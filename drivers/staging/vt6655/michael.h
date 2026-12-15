@@ -35,22 +35,24 @@
 
 /*---------------------  Export Types  ------------------------------*/
 
-void MIC_vInit(unsigned long dwK0, unsigned long dwK1);
+VOID MIC_vInit(DWORD dwK0, DWORD dwK1);
 
-void MIC_vUnInit(void);
+VOID MIC_vUnInit(void);
 
 // Append bytes to the message to be MICed
-void MIC_vAppend(unsigned char *src, unsigned int nBytes);
+VOID MIC_vAppend(PBYTE src, UINT nBytes);
 
 // Get the MIC result. Destination should accept 8 bytes of result.
 // This also resets the message to empty.
-void MIC_vGetMIC(unsigned long *pdwL, unsigned long *pdwR);
+VOID MIC_vGetMIC(PDWORD pdwL, PDWORD pdwR);
 
 /*---------------------  Export Macros ------------------------------*/
 
 // Rotation functions on 32 bit values
-#define ROL32(A, n)							\
-	(((A) << (n)) | (((A)>>(32-(n)))  & ((1UL << (n)) - 1)))
-#define ROR32(A, n) ROL32((A), 32-(n))
+#define ROL32( A, n ) \
+ ( ((A) << (n)) | ( ((A)>>(32-(n)))  & ( (1UL << (n)) - 1 ) ) )
+#define ROR32( A, n ) ROL32( (A), 32-(n) )
 
 #endif //__MICHAEL_H__
+
+
