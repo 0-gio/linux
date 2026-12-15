@@ -224,6 +224,11 @@ static int avm_urlader_reset_status_proc(ctl_table   *ctl, int write, void *buff
         case 2:
             reason = "watchdog";
             break;
+#if defined(CONFIG_MACH_ATHEROS)
+        case 4:
+            reason = "nmi_workaround";
+            break;
+#endif
         default:
             reason = "unbekannt";
             break;

@@ -200,5 +200,5 @@ int ifx_is_vr9_a21_chip(void)
 /*
  *  Voice firmware decryt function pointer in Boot Rom
  */
-void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (void (*)(unsigned int, int))0xbfc01ea4;
+const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (const void (*)(unsigned int, int))0xbfc01ea4;
 EXPORT_SYMBOL(ifx_bsp_basic_mps_decrypt);

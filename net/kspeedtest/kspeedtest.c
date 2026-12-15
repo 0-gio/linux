@@ -66,6 +66,7 @@
 #include <linux/inet.h>
 #include <linux/in6.h>
 #include <linux/proc_fs.h>
+#include <linux/smp_lock.h>
 
 #include <linux/delay.h>
 #include <linux/socket.h>
@@ -105,6 +106,10 @@ static struct kspeedtest {
    unsigned int current_pps;
    unsigned int avg_bps;
    unsigned int avg_pps;
+   unsigned int udp_received;
+   unsigned int udp_bidirect_received;
+   unsigned long last_udp_timestamp;
+   unsigned long last_udp_bidirect_timestamp;
 } kspeedtest;
 
 enum client_state {
@@ -113,11 +118,20 @@ enum client_state {
    client_connected
 };
 
+#define MAX_CLIENTS 48
+
+struct socket_list {
+   struct socket_list *next;
+   struct socket *sock;
+};
+
 struct kthread_t
 {
     struct task_struct *thread;
+	struct task_struct *worker;
     struct socket *sock;
-    struct socket *client;
+    struct socket_list *clients;
+	int current_client;
 	enum client_state client_state;
     struct sockaddr_in6 addr;
     int running;
@@ -166,6 +180,10 @@ static void Second(unsigned long param)
 	   ti_ppm_clear_vpid_stats(kspeedtest.null_vpid);
 	   kspeedtest.bytes += vstats.tx_byte_lo;
 	   kspeedtest.packets += vstats.tx_unicast_pkt;
+	   if (vstats.tx_byte_lo > 0) {
+	       kspeedtest.udp_received = 1;
+		   kspeedtest.last_udp_timestamp = jiffies;
+	   }
 	}
 #endif
 
@@ -187,8 +205,19 @@ static void Second(unsigned long param)
 			kspeedtest.avg_bps,	kspeedtest.total_packets, 
 			kspeedtest.current_pps, kspeedtest.avg_pps);
 
+	if (kspeedtest.verbose && tcp_thread) {
+	   struct socket_list *sl = tcp_thread->clients;
+	   int count = 0;
+	   for (; sl; sl = sl->next) count++;
+	   printk(KERN_ERR "nr clients %d \n", count);
+	}
+
 	kspeedtest.bytes = 0;
 	kspeedtest.packets = 0;
+	if (jiffies > kspeedtest.last_udp_timestamp + HZ)
+		kspeedtest.udp_received = 0;
+	if (jiffies > kspeedtest.last_udp_bidirect_timestamp + HZ)
+		kspeedtest.udp_bidirect_received = 0;
 }
 
 static void kspeedtest_show_stats(my_fprintf fprintffunc, void *arg)
@@ -247,6 +276,8 @@ static int kspeedtest_udp_thread(void)
 		if (size < 0) {
 			printk(KERN_ERR MODULE_NAME": sock_recvmsg error = %d\n", size);
 		} else if (size > 0) {
+		    kspeedtest.udp_received = 1;
+			kspeedtest.last_udp_timestamp = jiffies;
 			kspeedtest.bytes += size;
 			kspeedtest.packets++;
 		    if (kspeedtest.verbose > 1) 
@@ -320,6 +351,8 @@ static int kspeedtest_udp_bidirect_thread(void)
 		} else if (size > 0) {
 			kspeedtest.bytes += size;
 			kspeedtest.packets++;
+		    kspeedtest.udp_bidirect_received = 1;
+			kspeedtest.last_udp_bidirect_timestamp = jiffies;
 		    if (kspeedtest.verbose > 1) 
 			  printk(KERN_ERR "udp receive: got %d bytes\n", size);
 		}
@@ -553,12 +586,13 @@ static int tcp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 	return size;
 }
 
-static int tcp_handle_data(struct kthread_t *kthread)
+static int tcp_handle_data(struct kthread_t *kthread, struct socket *client)
 {
-   int err, size;
+   int size;
    int bufsize = 1500;
    unsigned char buf[bufsize+1];
 
+#if 0
    switch(kthread->client_state)
    {
    case client_init:
@@ -598,30 +632,65 @@ static int tcp_handle_data(struct kthread_t *kthread)
 	   }
 	   break;
    case client_connected:
-	   if (kthread->client->sk->sk_state == TCP_CLOSE_WAIT) {
-		   sock_release(kthread->client);
-		   kthread->client = NULL;
-		   kthread->client_state = client_listen;
+#endif
+	   if (client->sk->sk_state == TCP_CLOSE_WAIT) {
 		   printk(KERN_INFO MODULE_NAME": client connection closed\n");
+		   return -1;
 	   } else {
-		   size = tcp_receive(kthread->client, &kthread->addr, buf, bufsize);
+		   size = tcp_receive(client, &kthread->addr, buf, bufsize);
 
 		   if (size < 0) {
 			   printk(KERN_ERR MODULE_NAME": error getting bytes, sock_recvmsg error = %d\n", size);
-		       sock_release(kthread->client);
-		       kthread->client = NULL;
-		       kthread->client_state = client_listen;
 		       printk(KERN_INFO MODULE_NAME": client connection closed\n");
 		   } else {
 			   kspeedtest.bytes += size;
 			   kspeedtest.packets++;
 		   }
 	   }
-	   break;
+   return size;
+}
+
+int kspeedtest_tcp_worker(void) 
+{
+
+   printk(KERN_ERR "kspeedtest_tcp_worker fired\n");
+
+
+   lock_kernel();
+   {
+		tcp_thread->running = 1;
+		current->flags |= PF_NOFREEZE;
+		daemonize("kspeedtest_tcp");
+		allow_signal(SIGKILL);
+   }
+   unlock_kernel();
+
+
+   while (tcp_thread && tcp_thread->running == 1) {
+	  struct socket_list **pp;
+	  int count = 0;
+
+      if (signal_pending(current)) 
+		 break;
+
+      for (pp = &tcp_thread->clients; *pp; ) {
+		 if ((*pp)->sock) {
+		    if (tcp_handle_data(tcp_thread, (*pp)->sock) < 0) {
+			   struct socket_list *p = *pp;
+			   sock_release((*pp)->sock);
+			   *pp = (*pp)->next;
+			   printk("delete client \n");
+			   kfree(p);
+			   continue;
+			}
+		 }
+		 pp = &(*pp)->next;
+		 count++;
+	  }
+	  if (count == 0) msleep(1000);
    }
    return 0;
 }
-
 
 static int kspeedtest_tcp_thread(void)
 {
@@ -629,14 +698,20 @@ static int kspeedtest_tcp_thread(void)
 #ifdef NO_AUTO_RWIN
 	int rwin = 256000;
 #endif
+   struct inet_connection_sock *isock;
 
-	/* kernel thread initialization */
-	tcp_thread->running = 1;
-	current->flags |= PF_NOFREEZE;
+	DECLARE_WAITQUEUE(wait, current);
 
-	/* daemonize (take care with signals, after daemonize() they are disabled) */
-	daemonize(MODULE_NAME);
-	allow_signal(SIGKILL);
+	lock_kernel();
+	{
+		/* kernel thread initialization */
+		tcp_thread->running = 1;
+		current->flags |= PF_NOFREEZE;
+		/* daemonize (take care with signals, after daemonize() they are disabled) */
+		daemonize(MODULE_NAME);
+		allow_signal(SIGKILL);
+	}
+	unlock_kernel();
 
 	/* create a tcp socket */
 	if ((err = sock_create_kern(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &tcp_thread->sock)) < 0) {
@@ -665,24 +740,53 @@ static int kspeedtest_tcp_thread(void)
 	tcp_thread->sock->ops->listen(tcp_thread->sock, 48); //why 48?
 	tcp_thread->client_state = client_listen;
 
-	printk(KERN_INFO MODULE_NAME": listening on port %d\n", 
+	printk(KERN_INFO MODULE_NAME"(tcp_thread): listening on port %d\n", 
 			ntohs(tcp_thread->addr.sin6_port));
 
+	tcp_thread->worker = kthread_run((void *)kspeedtest_tcp_worker, NULL, MODULE_NAME);
+    
+	isock = inet_csk(tcp_thread->sock->sk);
+
 	while (err >= 0) {
+	    struct socket *client_sock;
+		struct socket_list **pp;
+
 		if (signal_pending(current)) 
 			break;
 
-		err = tcp_handle_data(tcp_thread);
+		if (reqsk_queue_empty(&isock->icsk_accept_queue)) {
+			add_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
+			__set_current_state(TASK_INTERRUPTIBLE);
+			schedule_timeout(HZ);
+			__set_current_state(TASK_RUNNING);
+			remove_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
+			continue;
+		}
+        err = sock_create_lite(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &client_sock);
+
+        client_sock->type = tcp_thread->sock->type;
+        client_sock->ops  = tcp_thread->sock->ops;
+
+        if (err || !client_sock) {
+	       printk(KERN_ERR MODULE_NAME"(tcp_thread): error creating client socket");
+		   break;
+        }
+		for (pp = &tcp_thread->clients; *pp; pp = &(*pp)->next)
+		   ;
+
+	    *pp = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
+		(*pp)->sock = client_sock;
+		(*pp)->next = 0;
+
+		printk(KERN_ERR MODULE_NAME"(tcp_thread): accept new connection \n");
+		err = tcp_thread->sock->ops->accept(tcp_thread->sock, client_sock, O_NONBLOCK);
+
 	}
 
 close_and_out:
 	sock_release(tcp_thread->sock);
 	tcp_thread->sock = NULL;
 out:
-	if (tcp_thread->client) {
-		sock_release(tcp_thread->client);
-		tcp_thread->client = NULL;
-	}
 	tcp_thread->thread = NULL;
 	tcp_thread->running = 0;
 	return 0;
@@ -713,10 +817,24 @@ static int start_tcp_thread(void)
 
 static int stop_tcp_thread(void)
 {
+    struct socket_list *sl;
+
 	if (tcp_thread == NULL) return 0;
+
+    for(sl = tcp_thread->clients; sl; sl = sl->next) {
+	   struct socket_list *tmp;
+	   if (sl->sock)
+		  sock_release(sl->sock);
+	   tmp = sl;
+	   sl = sl->next;
+	   kfree(tmp);
+	}
 
 	if (tcp_thread->thread) {
 	   (void)send_sig(SIGKILL, tcp_thread->thread, 1);
+	}
+	if (tcp_thread->worker) {
+	   (void)send_sig(SIGKILL, tcp_thread->worker, 1);
 	}
 
 	if (tcp_thread->thread==NULL)
@@ -798,20 +916,29 @@ static const struct file_operations stats_show_fops = {
 static int connections_show(struct seq_file *m, void *v)
 {
 	if (tcp_thread && tcp_thread->running) {
-		seq_printf(m, "TCP %d %sconnected\n",
-				kspeedtest.tcp_port ? kspeedtest.tcp_port : DEFAULT_TCP_PORT,
-				tcp_thread->client_state == client_connected ? "" : "not ");
+    	struct socket_list *sl;
+		int tcpclients = 0;
+    	for(sl = tcp_thread->clients; sl; sl = sl->next) 
+		   tcpclients++;
+
+		seq_printf(m, "TCP %sconnected %d\n",
+				tcpclients > 0 ? "" : "dis",
+				kspeedtest.tcp_port ? kspeedtest.tcp_port : DEFAULT_TCP_PORT);
 	} else {
 		seq_printf(m, "TCP off\n");
 	}
 	if (udp_thread && udp_thread->running) {
-		seq_printf(m, "UDP %d\n",
+		seq_printf(m, "UDP %s %d\n",
+				kspeedtest.udp_received == 1 ? "connected" : "disconnected",
 				kspeedtest.udp_port ? kspeedtest.udp_port : DEFAULT_UDP_PORT);
 	} else {
 		seq_printf(m, "UDP off\n");
 	}
 	if (udp_bidirect_thread && udp_bidirect_thread->running) {
-		seq_printf(m, "UDP bidirect %d\n", kspeedtest.udp_bidirect_port 
+		seq_printf(m, "UDP bidirect %s %d\n", 
+			  kspeedtest.udp_bidirect_received == 1 
+			  ? "connected" : "disconnected",
+			  kspeedtest.udp_bidirect_port 
 			  ? kspeedtest.udp_bidirect_port : DEFAULT_UDP_BIDIRECT_PORT);
 	} else {
 		seq_printf(m, "UDP bidirect off\n");

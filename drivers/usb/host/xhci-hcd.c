@@ -358,7 +358,7 @@ hw_died:
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 void xhci_event_ring_work(unsigned long arg)
 {
 	unsigned long flags;
@@ -448,7 +448,7 @@ int xhci_run(struct usb_hcd *hcd)
 
 	return -ENOSYS;
 #endif
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 	init_timer(&xhci->event_ring_timer);
 	xhci->event_ring_timer.data = (unsigned long) xhci;
 	xhci->event_ring_timer.function = xhci_event_ring_work;
@@ -534,7 +534,7 @@ void xhci_stop(struct usb_hcd *hcd)
 #if 0	/* No MSI yet */
 	xhci_cleanup_msix(xhci);
 #endif
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 	/* Tell the event ring poll function not to reschedule */
 	xhci->zombie = 1;
 	del_timer_sync(&xhci->event_ring_timer);

@@ -27,8 +27,14 @@
 #define IFX_IRQ_H
 
 
+#include <linux/version.h>
 #include <linux/types.h>
 
+#if 0
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+  #define MIPS_CPU_IRQ_BASE             MIPSCPU_INT_BASE
+#endif
+#endif
 
 /* these vectors are to handle the interrupts from the internal DANUBE
  * interrupt controller. THe INT_NUM values are really just indices into
@@ -251,6 +257,8 @@
 #include "vr9/irq.h"
 #elif defined(CONFIG_AR10)
 #include "ar10/irq.h"
+#elif defined(CONFIG_HN1)
+#include "hn1/irq.h"
 #else
 #error unknown chip
 #endif

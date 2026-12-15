@@ -13,6 +13,7 @@
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/pci.h>
+#include <linux/mtd/mtd.h>
 
 #include <asm/reboot.h>
 #include <asm/io.h>
@@ -74,6 +75,21 @@ EXPORT_SYMBOL(ath_ref_freq);
 
 void ath_restart(char *command)
 {
+#if !defined(CONFIG_MACH_AR724x)
+    unsigned int val = 0;
+
+    if (command) {
+        if ( ! strncmp(command, "watchdog", sizeof("watchdog") - 1)) {
+            val = (1<<1);
+        } else if ( ! strncmp(command, "nmi_workaround", sizeof("nmi_workaround") - 1)) {
+            val = (1<<2);
+        }
+    } 
+    if ( ! val) {
+        ath_reg_wr(ATH_SPARE_STICKY, (1<<0));   /*--- Software-Reboot ---*/
+    }
+#endif/*--- #if !defined(CONFIG_MACH_AR724x) ---*/
+
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
     ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
     /*--- SPI-Mode ausschalten ---*/
@@ -81,11 +97,11 @@ void ath_restart(char *command)
         printk("%s:spi-gpio-mode %x %x\n", __func__, ath_reg_rd(ATH_SPI_FS), ath_reg_rd(ATH_SPI_CLOCK));
         ath_reg_wr(ATH_SPI_FS, 0);
     }
-    /*--- printk("%s:reset %x %x\n", __func__, ath_reg_rd(ATH_SPI_FS), ath_reg_rd(ATH_SPI_CLOCK)); ---*/
+    printk("%s:reset %x %x\n", __func__, ath_reg_rd(ATH_SPI_FS), ath_reg_rd(ATH_SPI_CLOCK));
     mdelay(500);
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
     do {
-        ath_reg_wr(ATH_RESET, ATH_RESET_FULL_CHIP);
+		ath_reg_wr(ATH_RESET, RST_RESET_FULL_CHIP_RESET_MASK);
     } while(1);
 }
 EXPORT_SYMBOL(ath_restart);
@@ -104,12 +120,28 @@ void ath_power_off(void)
 const char
 *get_system_type(void)
 {
+	extern uint32_t ath_otp_read(uint32_t addr);
 #ifdef CONFIG_ATH_EMULATION
 #	define	ath_sys_type(x)	x " emu"
 #else
 #	define	ath_sys_type(x)	x
+#	define	ath_sys_type_otp(x)	x " wmac not present"
 #endif
+
+	/*
+	 * Make sure WMAC is enabled.
+	 * Read Memory Address 0 of OTP and Check if WMAC is Disabled
+	 * If Disabled, do not initialize WMAC
+	 */
+/*--- #ifdef ATH_OTP_MEM_0FFSET_ZERO ---*/
+#if 0
+	if (ath_otp_read(ATH_OTP_MEM_0FFSET_ZERO) & ATH_OTP_WMAC_DISABLED) {
+		return ath_sys_type_otp(CONFIG_ATH_SYS_TYPE);
+	} else
+#endif
+	{
 	return ath_sys_type(CONFIG_ATH_SYS_TYPE);
+}
 }
 EXPORT_SYMBOL(get_system_type);
 
@@ -185,45 +217,8 @@ void __init plat_time_init(void)
 
 int ath_be_handler(struct pt_regs *regs, int is_fixup)
 {
-#if 0
-	if (!is_fixup && (regs->cp0_cause & 4)) {
-		/* Data bus error - print PA */
-		printk("DBE physical address: %010Lx\n",
-		       __read_64bit_c0_register($26, 1));
-	}
-#endif
-#ifdef CONFIG_PCI
-	int error = 0, status, trouble = 0;
-	error = ath_reg_rd(ATH_PCI_ERROR) & 3;
-
-	if (error) {
-		printk("PCI error %d at PCI addr 0x%x\n",
-		       error, ath_reg_rd(ATH_PCI_ERROR_ADDRESS));
-		ath_reg_wr(ATH_PCI_ERROR, error);
-#if !defined(CONFIG_PERICOM)
-		ath_local_read_config(PCI_STATUS, 2, &status);
-		printk("PCI status: %#x\n", status);
-#endif
-		trouble = 1;
-	}
-
-	error = 0;
-	error = ath_reg_rd(ATH_PCI_AHB_ERROR) & 1;
-
-	if (error) {
-		printk("AHB error at AHB address 0x%x\n",
-		       ath_reg_rd(ATH_PCI_AHB_ERROR_ADDRESS));
-		ath_reg_wr(ATH_PCI_AHB_ERROR, error);
-#if !defined(CONFIG_PERICOM)
-		ath_local_read_config(PCI_STATUS, 2, &status);
-		printk("PCI status: %#x\n", status);
-#endif
-		trouble = 1;
-	}
-#endif
-
 #ifdef CONFIG_MACH_AR934x
-	printk("ath data bus error: cause %#x\nrebooting...", read_c0_cause());
+	printk("ath data bus error: cause %#x epc %#lx\nrebooting...", read_c0_cause(), read_c0_epc());
 	ath_restart(NULL);
 #else
 	printk("ath data bus error: cause %#x\n", read_c0_cause());
@@ -404,6 +399,9 @@ static int ath_ioc_open(struct inode *inode, struct file *file)
 static ssize_t
 ath_ioc_read(struct file *file, char *buf, size_t count, loff_t * ppos)
 {
+#ifdef CONFIG_ATH_HS_UART
+	extern void ath_hs_uart_init(void);
+#endif /* CONFIG_ATH_HS_UART */
 
 	unsigned int c0, c1, ticks = (read_c0_count() - clocks_at_start);
 	char str[256];
@@ -474,7 +472,22 @@ static int __init ath_init_ioc()
 device_initcall(ath_init_ioc);
 
 unsigned int avm_reset_status(void) {
+    unsigned int val = ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL);
+    if(val & (0x1 << 31)) {
+        return 2; /*--- Watchdog Reset ---*/
+    }
 
+#if !defined(CONFIG_MACH_AR724x)
+    val = (ath_reg_rd(ATH_SPARE_STICKY) & 0x3);
+    switch (val) {
+        case 0:
+        case 1:
+        case 2:
+        case 4:
+            return val;
+    }
+#endif/*--- #if !defined(CONFIG_MACH_AR724x) ---*/
+    
     return 0xff;
 
 }

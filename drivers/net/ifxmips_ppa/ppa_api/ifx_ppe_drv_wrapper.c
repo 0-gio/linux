@@ -43,8 +43,8 @@
  *  Chip Specific Head File
  */
 #include <net/ifx_ppa_api.h>
+#include <net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppe_drv_wrapper.h"
-#include "../platform/ifx_ppa_ppe_hal.h"
 #include "../platform/ifx_ppa_datapath.h"
 
 /*Hook API for PPE Driver's Datapath layer: these hook will be set in PPE datapath driver*/
@@ -62,13 +62,6 @@ int32_t (*ifx_ppa_drv_datapath_generic_hook)(PPA_GENERIC_DATAPATH_HOOK_CMD cmd, 
 //below hook will be exposed from datapath driver and called by its hal driver.
 int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action) = NULL;
 
-int (*in_avm_ata_mode_hook)(void) = NULL;
-
-int in_avm_ata_mode(void) {
-	// printk(KERN_ERR "[%s] hook =%pF\n", __FUNCTION__,in_avm_ata_mode_hook );
-    if( !in_avm_ata_mode_hook ) return 0;
-    return in_avm_ata_mode_hook();
-}
 
 /*Hook API for PPE Driver's HAL layer: these hook will be set in PPE HAL driver */
 int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)=NULL;
@@ -77,7 +70,7 @@ int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, 
 int ifx_ppa_drv_directpath_send(uint32_t if_id, struct sk_buff *skb, int32_t len, uint32_t flags)
 {
     if( !ifx_ppa_drv_directpath_send_hook ) return IFX_EINVAL;
-    return ifx_ppa_drv_directpath_send_hook(if_id, skb, len, flags);    
+    return ifx_ppa_drv_directpath_send_hook(if_id, skb, len, flags);
 }
 
 int ifx_ppa_drv_directpath_rx_stop(uint32_t if_id, uint32_t flags)
@@ -126,9 +119,6 @@ EXPORT_SYMBOL(ifx_ppa_drv_directpath_rx_start_hook);
 EXPORT_SYMBOL(ifx_ppa_drv_directpath_send);
 EXPORT_SYMBOL(ifx_ppa_drv_directpath_rx_stop);
 EXPORT_SYMBOL(ifx_ppa_drv_directpath_rx_start);
-EXPORT_SYMBOL(in_avm_ata_mode_hook);
-EXPORT_SYMBOL(in_avm_ata_mode);
-
 EXPORT_SYMBOL(ifx_ppa_drv_get_dslwan_qid_with_vcc_hook);
 EXPORT_SYMBOL(ifx_ppa_drv_get_netif_qid_with_pkt_hook);
 EXPORT_SYMBOL(ifx_ppa_drv_ppe_clk_change_hook);
@@ -303,6 +293,14 @@ uint32_t ifx_ppa_drv_is_ipv6_enabled(uint32_t flag)
     if( !ifx_ppa_drv_hal_generic_hook ) return IFX_FAILURE;
 
     return ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_GET_IPV6_FLAG,(void *)NULL, flag );
+}
+
+
+uint32_t ifx_ppa_drv_activate_routing_entry (PPE_ROUTING_INFO *entry, uint32_t flag)
+{
+    if( !ifx_ppa_drv_hal_generic_hook ) return IFX_FAILURE;
+
+    return ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_ACTIVATE_ROUTE_ENTRY,(void *)entry, flag );
 }
 
 
@@ -741,6 +739,7 @@ EXPORT_SYMBOL( ifx_ppa_drv_init_qos_rate);
 EXPORT_SYMBOL( ifx_ppa_drv_init_qos_wfq);
 EXPORT_SYMBOL(ifx_ppa_drv_set_default_dest_list);
 EXPORT_SYMBOL( ifx_ppa_drv_get_vlan_map);
+EXPORT_SYMBOL( ifx_ppa_drv_activate_routing_entry );
 EXPORT_SYMBOL( ifx_ppa_drv_add_routing_entry);
 EXPORT_SYMBOL( ifx_ppa_drv_add_outer_vlan_entry);
 EXPORT_SYMBOL( ifx_ppa_drv_reset_qos_wfq);

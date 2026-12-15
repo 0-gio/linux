@@ -53,6 +53,7 @@
 #include <linux/config.h>
 #endif /* AUTOCONF_INCLUDED */
 #include<linux/module.h>
+#include <linux/version.h>
 #include<linux/init.h>
 #include<linux/proc_fs.h>
 #include<linux/kdev_t.h>
@@ -77,7 +78,7 @@
 
 #define IFX_PMU_VER_MAJOR          1
 #define IFX_PMU_VER_MID            2
-#define IFX_PMU_VER_MINOR          2
+#define IFX_PMU_VER_MINOR          6
 #define IFX_PMU_NAME          "ifx_pmu"
 
 #define IFX_PMU_MAX_COUNTER   1000000
@@ -297,29 +298,29 @@ ifx_pmu_set(int module_idx, int enable)
     /* Make sure it is enabled/disabled */
     if (enable) {
         spin_lock_irqsave(&ifx_pmu_lock, flags);
-        if (g_ifx_pmu.module[module].refcnt == 0) {
-            if (ifx_pmu_clk_on(regidx, regbit, module) != 0) {
+        if (g_ifx_pmu.module[module_idx].refcnt == 0) {
+            if (ifx_pmu_clk_on(regidx, regbit, module_idx) != 0) {
                 spin_unlock_irqrestore(&ifx_pmu_lock, flags);
                 return -EIO;
             }
         }
-        g_ifx_pmu.module[module].refcnt++; 
+        g_ifx_pmu.module[module_idx].refcnt++; 
         spin_unlock_irqrestore(&ifx_pmu_lock, flags);
         IFX_PMU_PRINT("Module %s has been activated %d times before\n", 
-            g_ifx_pmu.module[module].name, g_ifx_pmu.module[module].refcnt);
+            g_ifx_pmu.module[module_idx].name, g_ifx_pmu.module[module_idx].refcnt);
               
     }
     else {
         spin_lock_irqsave(&ifx_pmu_lock, flags);
-        if (g_ifx_pmu.module[module].refcnt > 0) {
-            g_ifx_pmu.module[module].refcnt--;
+        if (g_ifx_pmu.module[module_idx].refcnt > 0) {
+            g_ifx_pmu.module[module_idx].refcnt--;
             IFX_PMU_PRINT("Module %s still is being used %d times\n", 
-                g_ifx_pmu.module[module].name, g_ifx_pmu.module[module].refcnt);
+                g_ifx_pmu.module[module_idx].name, g_ifx_pmu.module[module_idx].refcnt);
         }
         
         /* Nobody is using. So we can disable it */
-        if (g_ifx_pmu.module[module].refcnt == 0) {
-            if (ifx_pmu_clk_off(regidx, regbit, module) != 0) {
+        if (g_ifx_pmu.module[module_idx].refcnt == 0) {
+            if (ifx_pmu_clk_off(regidx, regbit, module_idx) != 0) {
                 spin_unlock_irqrestore(&ifx_pmu_lock, flags);
                 return -EIO;
             }
@@ -327,9 +328,9 @@ ifx_pmu_set(int module_idx, int enable)
         spin_unlock_irqrestore(&ifx_pmu_lock, flags);
     }
 
-    if (g_ifx_pmu.module[module].refcnt == 0) {    
+    if (g_ifx_pmu.module[module_idx].refcnt == 0) {    
         IFX_PMU_PRINT("Module %s %s!!!\n", 
-            g_ifx_pmu.module[module].name, enable ? "activated" : "disactivated"); 
+            g_ifx_pmu.module[module_idx].name, enable ? "activated" : "disactivated"); 
     }
     return 0;
 }
@@ -349,7 +350,7 @@ ifx_pmu_enable_all_modules(void)
 {
     int i;
 
-    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i < IFX_PMU_MODULE_ID_IDX_MAX; i++) {
+    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i <= IFX_PMU_MODULE_ID_IDX_MAX; i++) {
         ifx_pmu_set(i, IFX_PMU_ENABLE);
     }
 }
@@ -368,7 +369,7 @@ ifx_pmu_disable_all_modules(void)
 {
     int i;
 
-    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i < IFX_PMU_MODULE_ID_IDX_MAX; i++) {
+    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i <= IFX_PMU_MODULE_ID_IDX_MAX; i++) {
         ifx_pmu_set(i, IFX_PMU_DISABLE);
     }
 }
@@ -1150,11 +1151,26 @@ ifx_pmu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned
     }
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static long ifx_pmu_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				       unsigned long arg)
+{
+    long ret;
+
+    ret = ifx_pmu_ioctl(filp->f_path.dentry->d_inode, filp, cmd, arg);
+    return ret;
+}
+#endif
+
 static struct file_operations ifx_pmu_fops = {
     .owner     = THIS_MODULE,
     .open      = ifx_pmu_open,
     .release   = ifx_pmu_release,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_pmu_unlocked_ioctl,
+#else
     .ioctl     = ifx_pmu_ioctl,
+#endif
 };
 
 /**
@@ -1346,5 +1362,5 @@ module_exit(ifx_pmu_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("LeiChuanhua <Chuanhua.lei@infineon.com>");
 MODULE_DESCRIPTION("IFX Power Management Unit Clock Gating Driver");
-MODULE_SUPPORTED_DEVICE ("Amazon_SE Danube AR9 VR9 PMU clock gating");
+MODULE_SUPPORTED_DEVICE ("Amazon_SE Danube AR9 VR9 AR10 PMU clock gating");
 

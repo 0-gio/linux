@@ -62,25 +62,23 @@ extern uint32_t ath_ahb_freq;
 #endif
 
 #define TIME_OUT_SECS   10
-static unsigned int watchdog_init;
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
     DBG_ERR( "[ath:watchdog] start ...\n");
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ath_workaround_watchdog(TIME_OUT_SECS);
-    watchdog_init = 1;
-#else/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-	ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
-    /*--- ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); ---*/
-    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NMI);
-
+    if(nmi_workaround_func.cb_ath_workaround_watchdog) {
+        ath_workaround_watchdog(TIME_OUT_SECS);
+    } else 
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    {
+        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
+        ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
+    }
     DBG_ERR( "[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u hz)\n", 
-            /*--- ATH_WD_ACT_RESET, ---*/ 
-            ATH_WD_ACT_NMI, 
+            ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
             TIME_OUT_SECS * ath_ahb_freq, 
             TIME_OUT_SECS, ath_ahb_freq);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
     return;
 }
 
@@ -89,11 +87,13 @@ void ar7wdt_hw_init(void) {
 void ar7wdt_hw_deinit(void) {
     DBG_ERR( "[ath:watchdog] stop ...\n");
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    watchdog_init = 0;
-    ath_workaround_watchdog(0);
-#else/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    if(nmi_workaround_func.cb_ath_workaround_watchdog) {
+        ath_workaround_watchdog(0);
+    } else 
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    {
+        ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
+    }
     return;
 }
 
@@ -107,18 +107,21 @@ void ar7wdt_hw_reboot(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-#ifdef AVM_WATCHDOG_DEBUG
-    unsigned int ticks_left = ath_reg_rd(ATH_WATCHDOG_TMR);
-    DBG_ERR( "[ath:watchdog] triggered %u.%u secs before reset\n", 
-            ticks_left / ath_ahb_freq, (((ticks_left%ath_ahb_freq)*10U) / ath_ahb_freq) % 10);
-#endif
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    if(watchdog_init) {
+    if(nmi_workaround_func.cb_ath_workaround_watchdog) {
         ath_workaround_watchdog(TIME_OUT_SECS);
+    } else  
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    {
+#ifdef AVM_WATCHDOG_DEBUG
+        unsigned int ticks_left = ath_reg_rd(ATH_WATCHDOG_TMR);
+        DBG_ERR( "[ath:watchdog] %x %x triggered %u.%u secs before reset\n", 
+                ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
+                ath_reg_rd(ATH_WATCHDOG_TMR), 
+                ticks_left / ath_ahb_freq, (((ticks_left%ath_ahb_freq)*10U) / ath_ahb_freq) % 10);
+#endif
+        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
     }
-#else/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-	ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
-#endif/*--- #else ---*//*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 }
 
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/

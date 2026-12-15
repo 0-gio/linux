@@ -32,16 +32,22 @@
 #  include "danube/danube_ref_board.h"
 #elif defined(CONFIG_AMAZON_SE)
 #  include "amazon_se/boards/boards.h"
-#elif defined(CONFIG_AR9_REF_BOARD)
+#elif defined(CONFIG_AR9_REF_BOARD) || defined(CONFIG_AR9_CUSTOM_BOARD)
 #  include "ar9/ar9_ref_board.h"
 #elif defined(CONFIG_VR9_REF_BOARD)
 #  include "vr9/vr9_ref_board.h"
 #elif defined(CONFIG_AR10_REF_BOARD)
 #  include "ar10/ar10_ref_board.h"
+#elif defined(CONFIG_HN1_EVAL_BOARD)
+#  include "hn1/hn1_eval_board.h"
+#elif defined(CONFIG_HN1_REF_BOARD)
+#  include "hn1/hn1_ref_board.h"
 #elif defined(CONFIG_AR9_AVM_FRITZ_BOX)
 #  include "ar9/ar9_avm_fritz_box.h"
 #elif defined(CONFIG_VR9_AVM_FRITZ_BOX)
 #  include "vr9/vr9_avm_fritz_box.h"
+#elif defined(CONFIG_AR10_AVM_FRITZ_BOX)
+#  include "ar10/ar10_avm_fritz_box.h"
 #else
 #  error unknown board
 #endif

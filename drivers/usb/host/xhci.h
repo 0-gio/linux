@@ -153,7 +153,7 @@ struct xhci_cap_regs {
 /* true: no secondary Stream ID Support */
 #define HCC_NSS(p)		((p) & (1 << 7))
 /* Max size for Primary Stream Arrays - 2^(n+1), where n is bits 12:15 */
-#define HCC_MAX_PSA		(1 << ((((p) >> 12) & 0xf) + 1))
+#define HCC_MAX_PSA(p)		(1 << ((((p) >> 12) & 0xf) + 1))
 /* Extended Capabilities pointer from PCI base - section 5.3.6 */
 #define HCC_EXT_CAPS(p)		XHCI_HCC_EXT_CAPS(p)
 
@@ -646,6 +646,10 @@ struct xhci_ep_ctx {
 #define MAX_PACKET_DECODED(p)	(((p) >> 16) & 0xffff)
 
 
+ /* tx_info bitmasks */
+ #define AVG_TRB_LENGTH_FOR_EP(p)        ((p) & 0xffff)
+ #define MAX_ESIT_PAYLOAD_FOR_EP(p)      (((p) & 0xffff) << 16)
+ 
 /**
  * struct xhci_input_control_context
  * Input control context; see section 6.2.5.
@@ -1114,7 +1118,7 @@ struct xhci_hcd {
 	struct dma_pool	*device_pool;
 	struct dma_pool	*segment_pool;
 
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 	/* Poll the rings - for debugging */
 	struct timer_list	event_ring_timer;
 	int			zombie;
@@ -1142,7 +1146,7 @@ static inline struct usb_hcd *xhci_to_hcd(struct xhci_hcd *xhci)
 	return container_of((void *) xhci, struct usb_hcd, hcd_priv);
 }
 
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 #define XHCI_DEBUG	1
 #else
 #define XHCI_DEBUG	0

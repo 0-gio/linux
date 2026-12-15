@@ -44,11 +44,11 @@
 #define   IFX_DCDC_VOLTAGE_QUERY                  _IOR(IFX_DCDC_IOCTL_MAGIC, 2, int)
 /*IOCTL command to query the voltage level*/
 #define   IFX_DCDC_VOLTAGE_LEVEL_QUERY            _IOR(IFX_DCDC_IOCTL_MAGIC, 3, int)
- 
+
 /* Name of the DCDC device*/
 #define IFX_DCDC_DEV_NAME                "ifx_dcdc"
 #define IFX_DCDC_DEV_NAMSIZ              16
-#define IFX_DCDC_DRV_VERSION             "1.0.2"
+#define IFX_DCDC_DRV_VERSION             "1.0.3"
 #define IFX_SUCCESS                      0
 #define IFX_ERROR                        -1
 /* DCDC Converter Core Voltage Level: Table to Map the Power state to voltage
@@ -61,9 +61,11 @@
 #define   IFX_DCDC_CORE_VOLTAGE_930               930
 #define   IFX_DCDC_CORE_VOLTAGE_1000              1000
 #define   IFX_DCDC_CORE_VOLTAGE_1050              1050
-#define   IFX_DCDC_CORE_VOLTAGE_1175              1175        
+#define   IFX_DCDC_CORE_VOLTAGE_1175              1175
 #define   IFX_DCDC_MAX_VOLTAGE_LEVELS             3
-                
+#define   IFX_DIGREF_DEFAULT_VALUE                1000
+#define   IFX_DIGREF_DEFAULT_BITMASK              0x7f
+
 /*Define Bit mask corrosponding to the core voltage*/
 #define   IFX_DCDC_CORE_VOLTAGE_930_BITMASK       0x0
 #define   IFX_DCDC_CORE_VOLTAGE_1000_BITMASK      0x1
@@ -193,7 +195,7 @@ typedef union _Osc_Status_t {
 /*NON OV delay register*/
 typedef union _NonOv_Delay_t {
     unsigned char byte;
-    struct _NonOv_Delay { 
+    struct _NonOv_Delay {
             unsigned char   Delay_P         :4;
             unsigned char   Delay_N         :4;
     }NonOv_Delay;
@@ -235,7 +237,7 @@ typedef int (*IfxDcdcPlatformGetCallback_t)(void);
 /*Define a pointer to the platform dependent Enable/Disable function*/
 typedef int (*IfxDcdcPlatformEnableDisableCallback_t)(void);
 /*CB type to set the Non-OV Delay*/
-typedef int (*IfxDcdcPlatformSetCallbackType2_t)(unsigned int arg1, 
+typedef int (*IfxDcdcPlatformSetCallbackType2_t)(unsigned int arg1,
                                                  unsigned int arg2);
 
 /*Table which contains the pointers to the platform dependent callbacks
@@ -250,4 +252,4 @@ typedef struct  _Ifx_dcdc_platform_callbacks_table {
     IfxDcdcPlatformEnableDisableCallback_t  Ifx_dcdc_PfmModeEnable_cb;
     IfxDcdcPlatformEnableDisableCallback_t  Ifx_dcdc_PfmModeDisable_cb;
 } Ifx_dcdc_platform_callbacks_table;
-#endif   
+#endif

@@ -45,11 +45,11 @@ static ifx_pmu_t g_ifx_pmu = {
                     {IFX_PMU_MODULE_GPTC, IFX_PMU_MODULE_GPTC, 0, "GPTC",     1},
                     {IFX_PMU_MODULE_PCIE1_PHY, 73, 0, "PCIE1-PHY",     1},
                     {IFX_PMU_MODULE_ADSL_AFE, 80, 0, "ADSL-AFE",     1},
-                    {IFX_PMU_MODULE_DCDC_2V5, 81, 0, "DCDc-2V5",     1},
+                    {IFX_PMU_MODULE_DCDC_2V5, 81, 0, "DCDc-2V5",     0}, /* always on */
                     {-1, -1, 0, "SDIO",     0},
                     {IFX_PMU_MODULE_UART1, IFX_PMU_MODULE_UART1, 0, "UART1",    0}, /* Keep console on */  
-                    {IFX_PMU_MODULE_DCDC_1VX, 82, 0, "DCDC-1VX",  1},
-                    {IFX_PMU_MODULE_DCDC_1V0, 83, 0, "DCDC-1V0",1},
+                    {IFX_PMU_MODULE_DCDC_1VX, 82, 0, "DCDC-1VX", 0}, /* always on */
+                    {IFX_PMU_MODULE_DCDC_1V0, 83, 0, "DCDC-1V0", 0}, /* always on */
                     {IFX_PMU_MODULE_DEU, IFX_PMU_MODULE_DEU, 0, "DEU",      1},
                     {IFX_PMU_MODULE_PPE_TC, IFX_PMU_MODULE_PPE_TC, 0, "PPE-TC",   1},
                     {IFX_PMU_MODULE_PPE_EMA, IFX_PMU_MODULE_PPE_EMA, 0, "PPE-EMA",  1},
@@ -64,7 +64,7 @@ static ifx_pmu_t g_ifx_pmu = {
                     {IFX_PMU_MODULE_GPHY2, IFX_PMU_MODULE_GPHY2, 0, "GPHY2",  1},
                     {IFX_PMU_MODULE_PCIE0_PHY, 72, 0, "PCIE0-PHY", 1},
                     {IFX_PMU_MODULE_PCIE0_CTRL, IFX_PMU_MODULE_PCIE0_CTRL, 0, "PCIE0-CTRL",1},
-                    {IFX_PMU_MODULE_PCIE1_CTRL, 49, 0, "PCIE1-CTL",         1},
+                    {IFX_PMU_MODULE_PCIE1_CTRL, 49, 0, "PCIE1-CTRL",         1},
                     {IFX_PMU_MODULE_PDI1, 52, 0, "PDI1",      1},
                     {IFX_PMU_MODULE_PDI0, IFX_PMU_MODULE_PDI0, 0, "PDI0",      1},
                     {IFX_PMU_MODULE_MSI0, IFX_PMU_MODULE_MSI0, 0, "MSI0",      1},

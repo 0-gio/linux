@@ -11,7 +11,7 @@
    \remarks implement the register access layer.
  *****************************************************************************/
 
-#include "switch_api/ifx_ethsw_ral.h"
+#include <switch_api/ifx_ethsw_ral.h>
 
 /**
    This is the switch ral layer function for internal switch
@@ -154,22 +154,15 @@ IFX_return_t IFX_PSB6970_RAL_Register_MDIOWrite(IFX_void_t *pDevCtx , IFX_int32_
 */
 IFX_void_t *IFX_PSB6970_RAL_init(IFX_PSB6970_RAL_Init_t *pInit)
 {
-    IFX_PSB6970_RAL_Dev_t *pDev;
-
-//#ifdef IFXOS_SUPPORT 
-    pDev = (IFX_PSB6970_RAL_Dev_t *) IFXOS_BlockAlloc (sizeof (IFX_PSB6970_RAL_Dev_t));
-//#else
-//    pDev = (IFX_PSB6970_RAL_Dev_t *) kmalloc (sizeof (IFX_PSB6970_RAL_Dev_t), GFP_KERNEL);
-//#endif
-
-    if(pDev == IFX_NULL) {
+	IFX_PSB6970_RAL_Dev_t *pDev;
+	
+	pDev = (IFX_PSB6970_RAL_Dev_t *) IFXOS_BlockAlloc (sizeof (IFX_PSB6970_RAL_Dev_t));
+	if(pDev == IFX_NULL) {
         IFXOS_PRINT_INT_RAW("Error : %s memory allocation failed !!\n", __func__);
-        return IFX_NULL;
+        return (pDev);
     }
-
-    switch (pInit->eDev)
-    {
-        case IFX_PSB6970_DEV_AR9:
+    switch (pInit->eDev) {
+    	case IFX_PSB6970_DEV_AR9:
              pDev->register_read = &IFX_PSB6970_RAL_Register_DirectRead;
              pDev->register_write = &IFX_PSB6970_RAL_Register_DirectWrite;
              pDev->nBaseAddress = IFX_PSB6970_AR9_BASEADDR;
@@ -180,9 +173,17 @@ IFX_void_t *IFX_PSB6970_RAL_init(IFX_PSB6970_RAL_Init_t *pInit)
              pDev->nBaseAddress = IFX_PSB6970_TANTOS_3G_BASEADDR;
              break;
         default:
-             return IFX_NULL;
+        	pDev->register_read = IFX_NULL;
+        	pDev->register_write = IFX_NULL ;
+        	pDev->nBaseAddress = (int)IFX_NULL;
+        	IFXOS_PRINT_INT_RAW("ERROR: %s:%s:%d (RML eDev not found) \n", __FILE__, __FUNCTION__, __LINE__);
+        	if (pDev) {
+        		kfree(pDev);
+        		pDev = IFX_NULL;
+        		
+        	}
+//        	return IFX_NULL;
     }
-
     pDev->eDev = pInit->eDev;
     return pDev;
 }

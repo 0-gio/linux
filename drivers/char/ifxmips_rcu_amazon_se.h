@@ -60,6 +60,16 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
         .handlers           = NULL,
     },
     {
+        //  IFX_RCU_DOMAIN_DSLDSP
+        .affected_domains   = 1 << IFX_RCU_DOMAIN_DSLDSP,
+        .rst_req_value      = 0,
+        .rst_req_mask       = 0,
+        .rst_stat_mask      = 0,
+        .latch              = 0,
+        .udelay             = 0,
+        .handlers           = NULL,
+    },
+    {
         //  IFX_RCU_DOMAIN_USB1
         .affected_domains   = 1 << IFX_RCU_DOMAIN_USB1,
         .rst_req_value      = 0,

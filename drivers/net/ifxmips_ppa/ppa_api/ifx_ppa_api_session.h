@@ -35,6 +35,13 @@
 */
 /* @{ */ 
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_intern.h>
+#include <linux/avm_pa_ifx_multiplexer.h>
+#endif
+
 
 /*
  * ####################################
@@ -104,8 +111,7 @@
 struct session_list_item {
     struct session_list_item   *next;
 
-    PPA_SESSION                *session;
-    //PPA_SESSION_EXTRA           session_extra;
+    uint16_t 					session_id;
     uint16_t                    ip_proto;
     uint16_t                    ip_tos;
     PPA_IPADDR					src_ip;
@@ -158,9 +164,6 @@ struct session_list_item {
     uint32_t                    tunnel_idx; //tunnel idx for PPE action table
     PPA_IPADDR					tun_saddr;
     PPA_IPADDR					tun_daddr;
-#ifdef CONFIG_AVM_PA
-    avm_session_handle          avm_pa_sessionh; 
-#endif
 };
 
 struct mc_group_list_item {
@@ -239,11 +242,7 @@ struct bridging_session_list_item {
  */
 
 //  routing session operation
-int32_t ppa_lookup_session(PPA_SESSION *, uint32_t, struct session_list_item **);
-int32_t avm_lookup_session(int session_id, struct session_list_item **pp_item);
-int32_t ppa_add_session(PPA_BUF *, PPA_SESSION *, struct session_list_item **, uint32_t);
-int32_t ppa_update_session(PPA_BUF *, struct session_list_item *, uint32_t);
-int32_t ppa_update_session_extra(PPA_SESSION_EXTRA *, struct session_list_item *, uint32_t);
+int32_t avm_lookup_session(uint16_t session_id, struct session_list_item **pp_item);
 void ppa_remove_session(struct session_list_item *);
 void dump_list_item(struct session_list_item *, char *);
 
@@ -314,5 +313,13 @@ uint32_t ppa_api_get_session_poll_timer(void);
 /* @} */
 
 void ppa_init_mc_group_list_item(struct mc_group_list_item *);
+
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+extern unsigned int *avm_session_hit_count_lan_table;
+extern unsigned int avm_sessionh_table_lan_size;
+
+extern unsigned int *avm_session_hit_count_wan_table;
+extern unsigned int avm_sessionh_table_wan_size;
+#endif
 
 #endif  //  __IFX_PPA_API_SESSION_H__20081104_1139__

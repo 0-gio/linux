@@ -118,10 +118,6 @@ int deu_dma_init (void)
     g_dma_block = g_dma_page_ptr; // need 16-byte alignment memory block
     g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); // need 16-byte alignment memory block
 
-#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    deu_dma_priv_init();
-#endif
-
     deu_dma_device_ptr = dma_device_reserve ("DEU");
     if (!deu_dma_device_ptr) {
         printk ("DEU: reserve DMA fail!\n");
@@ -469,3 +465,26 @@ void chip_version(void)
     return;
 }
 
+struct deu_proc ifx_deu_algo[] = {
+    {
+        .name = "aes",
+	.deu_status = 1,
+	.toggle_algo = ifx_aes_toggle_algo,
+        .get_deu_algo_state = read_aes_algo_status 
+    },{
+        .name = "des",
+	.deu_status = 1,
+	.toggle_algo = ifx_des_toggle_algo,
+	.get_deu_algo_state = read_des_algo_status
+    },{
+        .name = "md5",
+	.deu_status = 1,
+	.toggle_algo = ifx_md5_toggle_algo,
+	.get_deu_algo_state = read_md5_algo_status
+    },{
+        .name = "sha1",
+	.deu_status = 1,
+	.toggle_algo = ifx_sha1_toggle_algo,
+	.get_deu_algo_state = read_sha1_algo_status
+    }
+};

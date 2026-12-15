@@ -9948,9 +9948,8 @@ void normalize_rt_tasks(void)
 
 #endif /* CONFIG_MAGIC_SYSRQ */
 
-#ifdef CONFIG_IA64
+#if defined(CONFIG_IA64) || defined(CONFIG_MIPS)
 /*
- * These functions are only useful for the IA64 MCA handling.
  *
  * They can only be called when the whole system has been
  * stopped - every CPU needs to be quiescent, and no scheduling
@@ -9969,7 +9968,9 @@ struct task_struct *curr_task(int cpu)
 {
 	return cpu_curr(cpu);
 }
+#endif/*--- #if defined(CONFIG_IA64) || defined(CONFIG_MIPS) ---*/
 
+#ifdef CONFIG_IA64
 /**
  * set_curr_task - set the current task for a given cpu.
  * @cpu: the processor in question.

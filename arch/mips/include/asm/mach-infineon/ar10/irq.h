@@ -29,7 +29,6 @@
 
 
 /****** Interrupt Assigments ***********/
-
 #define IFX_ASC1_TIR                    INT_NUM_IM3_IRL7    /* TX interrupt */
 #define IFX_ASC1_TBIR                   INT_NUM_IM3_IRL8    /* TX buffer interrupt */
 #define IFX_ASC1_RIR                    INT_NUM_IM3_IRL9    /* RX interrupt */
@@ -45,7 +44,7 @@
 #define IFX_FPI_MASTER_BCU_IRQ          IFX_FPI_MASTER_COSBCU_IR
 
 #define IFX_DSL_DFE_IR                  INT_NUM_IM1_IRL23
-#define IFX_DSL_AFEOVL_IR               INT_NUM_IM1_IRL24
+#define IFX_DSL_AFEOVL_IR               INT_NUM_IM2_IRL18
 #define IFX_DSL_DYING_GASP_INT          INT_NUM_IM1_IRL21
 #define IFX_DSL_DFE_INT0IR              INT_NUM_IM2_IRL12
 #define IFX_DSL_DFE_INT1IR              INT_NUM_IM2_IRL13
@@ -143,8 +142,9 @@
 #define IFX_EIU_IR0                     INT_NUM_IM4_IRL30 /* 158 */
 #define IFX_EIU_IR1                     INT_NUM_IM3_IRL31 /* 127 */
 #define IFX_EIU_IR2                     INT_NUM_IM1_IRL26 /* 58 */
-#define IFX_EIU_IR3                     INT_NUM_IM1_IRL1  /* 33 */
-#define IFX_EIU_IR4                     INT_NUM_IM1_IRL2  /* 34 */
+#define IFX_EIU_IR3                     INT_NUM_IM1_IRL0  /* 32 */
+#define IFX_EIU_IR4                     INT_NUM_IM1_IRL1  /* 33 */
+#define IFX_EIU_IR5                     INT_NUM_IM1_IRL2  /* 34 */
 
 #define IFX_MPS_IR0                     INT_NUM_IM4_IRL14
 #define IFX_MPS_IR1                     INT_NUM_IM4_IRL15
@@ -191,7 +191,7 @@
 #define IFX_MMC_CONTROLLER_SDIO_I_IRQ   INT_NUM_IM0_IRL20
 
 #define IFX_USB0_IR                     INT_NUM_IM1_IRL22
-#define IFX_USB1_IR                     INT_NUM_IM1_IRL16
+#define IFX_USB1_IR                     INT_NUM_IM2_IRL19
 #define IFX_USB0_OCIR                   INT_NUM_IM1_IRL28
 #define IFX_USB1_OCIR                   INT_NUM_IM1_IRL24   //  same as IFX_DSL_AFEOVL_IR
 #define IFX_USB_INT                     IFX_USB0_IR
@@ -209,6 +209,12 @@
 #define IFX_USIF_TX_INT                 INT_NUM_IM0_IRL21
 #define IFX_USIF_RX_INT                 INT_NUM_IM3_IRL21
 
+#if defined(CONFIG_SMP)
+#define IFX_PCMLINK_INT                 INT_NUM_IM0_IRL20
+#else/*--- #if defined(CONFIG_SMP) ---*/
+#define IFX_PCMLINK_INT                 INT_NUM_IM0_IRL20
+/*--- #error no suppport yet for IFX_PCMLINK_INT without SMP ---*/
+#endif/*--- #else ---*//*--- #if defined(CONFIG_SMP) ---*/
 
 #endif  //  AR10_IRQ_H
 

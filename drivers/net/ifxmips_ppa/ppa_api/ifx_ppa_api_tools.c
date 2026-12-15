@@ -54,7 +54,7 @@
 #endif
 
 #include "ifx_ppe_drv_wrapper.h"
-#include "../platform/ifx_ppa_ppe_hal.h"
+#include <net/ifx_ppa_ppe_hal.h>
 #include "../platform/ifx_ppa_datapath.h"
 
 /*

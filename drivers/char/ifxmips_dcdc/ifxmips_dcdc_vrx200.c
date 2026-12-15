@@ -29,6 +29,8 @@ static int ifx_dcdc_vrx200_PwmSwitchingFreq_set (int PwmSwitchingFreq);
 static int ifx_dcdc_vrx200_NonOvDelay_set (unsigned int Delay_p, unsigned int Delay_n);
 static int ifx_dcdc_vrx200_PfmMode_Enable (void);
 static int ifx_dcdc_vrx200_PfmMode_Disable (void);
+static unsigned int ifx_Voltage_to_DigRef (unsigned int voltage);
+static unsigned int ifx_DigRef_to_Voltage (void);
 
 /*Platform dependent callbacks table*/
 Ifx_dcdc_platform_callbacks_table Ifx_dcdc_Platform_CallBack_table =  {
@@ -53,7 +55,7 @@ unsigned int SupportedVoltageLevels[] = {
 *  Function:        ifx_dcdc_dump_regs
 *  Description :    Debug routine to dump the DCDC converter registers
 *  Params:
-*  Return Value:    
+*  Return Value:
 *===============================================================================
 */
 void ifx_dcdc_dump_regs(void)
@@ -207,4 +209,18 @@ static int ifx_dcdc_vrx200_PfmMode_Disable ()
      DcDcRegisterMAP->Adc_Gen0.Adc_reg0.pfm_mode = 0x0;
      return IFX_SUCCESS;
 }
-   
+
+unsigned int ifx_Voltage_to_DigRef (unsigned int voltage)
+{
+
+    if (voltage > IFX_DIGREF_DEFAULT_VALUE)
+        return (IFX_DIGREF_DEFAULT_BITMASK + ((voltage - IFX_DIGREF_DEFAULT_VALUE)/8));
+    else
+        return (IFX_DIGREF_DEFAULT_BITMASK - ((IFX_DIGREF_DEFAULT_VALUE - voltage)/8));
+}
+
+unsigned int ifx_DigRef_to_Voltage ()
+{
+
+    return (DcDcRegisterMAP->Bias_Vreg1 * 8);
+}

@@ -26,6 +26,10 @@
 #ifndef VR9_H
 #define VR9_H
 
+#if !defined(CONFIG_VR9)
+#error: obscure platform
+#endif/*--- #if defined(CONFIG_VR9) ---*/
+
 #include <asm/bootinfo.h>
 /******************************************************************************
        Copyright (c) 2002, Infineon Technologies.  All rights reserved.
@@ -488,7 +492,8 @@ enum {
 #define IFX_PCI_DELAY_SHIFT         21
 #define IFX_PCI_DELAY_MASK          (0x7 << IFX_PCI_DELAY_SHIFT)
 
-/***GPHY1 Configuration Register**/
+/***GPHY Configuration Registers**/
+#define IFX_GPHY0_CFG                           ((volatile u32*)(IFX_CGU + 0x004C))
 #define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
 #define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
 #define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
@@ -1498,6 +1503,7 @@ enum {
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
 
+#define IFX_FUSE_ID_CFG                         ((volatile u32*)(KSEG1 | 0x1F107350))
 #define IFX_FUSE_BASE_ADDR                      (KSEG1 | 0x1F107354)
 
 
@@ -1777,7 +1783,7 @@ enum {
 /*
  *  Routine for Voice
  */
-extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
 extern int ifx_is_vr9_a21_chip(void);
 
 #endif /* VR9_H */

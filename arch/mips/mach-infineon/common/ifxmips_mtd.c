@@ -35,7 +35,7 @@
 #include <asm/setup.h>
 #include <asm/io.h>
 
-#if defined(CONFIG_MTD_PHYSMAP) || defined(CONFIG_MTD_PHYSMAP_MODULE) || defined(CONFIG_VR9) || defined(CONFIG_AR9)
+#if defined(CONFIG_MTD_PHYSMAP) || defined(CONFIG_MTD_PHYSMAP_MODULE) || defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10)
 #define DO_MTD
 
 #include <linux/mtd/mtd.h>
@@ -47,7 +47,7 @@
 
 #include <ifx_board.h>
 
-#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_VR9)
+#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 #include <linux/tffs.h>
 #endif
 
@@ -434,7 +434,8 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
 \*------------------------------------------------------------------------------------------*/
 static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition **p_mtd_pat, unsigned long param) {
     enum _flash_map_enum maptype = MAP_UNKNOWN;
-    unsigned count = 1, maxcount = 0;
+    unsigned int count = 1;
+    /*--- unsigned int maxcount = 0; ---*/
     /*--- static unsigned int erasesize = 0; ---*/
     
     printk("[ifx_jffs2_parser_function] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", mtd->name, mtd->index, param, p_mtd_pat);
@@ -464,7 +465,7 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ifx_nor_partitions;
                 }
-                maxcount = ARRAY_SIZE(ifx_nor_partitions);
+                /*--- maxcount = ARRAY_SIZE(ifx_nor_partitions); ---*/
                 break;
             case MAP_RAM:
                 return 0;   /* nicht im RAM suchen */
@@ -472,7 +473,7 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ifx_ram_partitions;
                 }
-                maxcount = ARRAY_SIZE(ifx_ram_partitions);
+                /*--- maxcount = ARRAY_SIZE(ifx_ram_partitions); ---*/
                 break;
             default:
                 break;
@@ -630,7 +631,7 @@ static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info *ifx_urlader_mtd;
 
-void ifx_mtd_add_notifier(struct mtd_info *mtd) {
+void __init ifx_mtd_add_notifier(struct mtd_info *mtd) {
 
     int i, index;
 
@@ -686,11 +687,11 @@ void ifx_mtd_add_notifier(struct mtd_info *mtd) {
     }
 }
 
-void ifx_mtd_rm_notifier(struct mtd_info *mtd) {
+void __init ifx_mtd_rm_notifier(struct mtd_info *mtd) {
     DEBUG_MTD("ignore %s", mtd->name);
 }
 
-struct mtd_notifier ifx_mtd_notifier = {
+struct mtd_notifier ifx_mtd_notifier_ops = {
     add: ifx_mtd_add_notifier,
     remove: ifx_mtd_rm_notifier
 };
@@ -700,7 +701,7 @@ struct mtd_notifier ifx_mtd_notifier = {
 int __init ifx_mtd_init(void) {
 
     ifx_init_platform_devices();
-    register_mtd_user(&ifx_mtd_notifier);
+    register_mtd_user(&ifx_mtd_notifier_ops);
     register_mtd_parser(&ifx_squashfs_parser);
     register_mtd_parser(&ifx_jffs2_parser);
 
@@ -1067,7 +1068,7 @@ static int __init mtdspi_setup(char *p) {
     }
 
     add_to_platform_device_list(&ifx_spi_device[0], "mtd-spi");
-#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_VR9)
+#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
     tffs_panic_log_register_spi();
 #endif
     return 0;

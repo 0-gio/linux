@@ -48,6 +48,10 @@
 extern void prom_printf(const char * fmt, ...);
 extern void ifx_chip_setup(void);
 
+#ifdef CONFIG_AR9
+extern void ifx_enhance_phy_clock(void);
+#endif
+
 /* for Multithreading (APRP), vpe.c will use it */
 unsigned long physical_memsize = 0;
 unsigned long cp0_memsize = 0;
@@ -199,7 +203,7 @@ void __init prom_init(void)
 #endif
     char *scr __attribute__((unused));
 
-    prom_printf("Lantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
+    prom_printf("\nLantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
 
     ifx_chip_setup();
 
@@ -243,9 +247,16 @@ void __init prom_init(void)
     envp = (char **)KSEG1ADDR((unsigned long)envp);
     env_init((int*)envp, ENV_LOCATION_PHY_RAM);
 
+#ifdef CONFIG_AR9
+    ifx_enhance_phy_clock();
+#endif
+
     init_gpio_config();
+
+#if !defined(CONFIG_AR10)
     /*--- Configure 25MHz Clk-Out on GPIO3 ---*/
     ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK);
+#endif
 
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
 #endif

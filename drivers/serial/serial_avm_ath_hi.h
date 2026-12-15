@@ -2,7 +2,6 @@
 #ifndef SERIAL_AVM_ATH_HI_H
 #define SERIAL_AVM_ATH_HI_H
 
-static void uart_avm_console_putchar(struct uart_port *port, int ch);
 void uart_avm_post_setup_ports(void);
 
 union avm_ath_hi_regs_data {
@@ -69,39 +68,5 @@ struct avm_ath_hi_regs {
     volatile union avm_ath_hi_regs_irq_status status;   /*--- offset 0x0C ---*/
     volatile union avm_ath_hi_regs_irq_status enable;   /*--- offset 0x10 ---*/
 };
-
-struct uart_avm_ath_hi_priv {                /* ifx_asc_port_priv_t */
-    struct avm_ath_hi_regs *base;       /* Port base address */
-    u8              portwidth;  /* 8 or 32 */
-    u8              tir;        /* TX interrupt */
-    u8              tbir;       /* TX buffer interrupt */
-    u8              rir;        /* RX interrupt */
-    u8              eir;        /* ERROR interrupt */
-    char            *tx_irq_name;
-    char            *rx_irq_name;
-    char            *err_irq_name;
-    u32             tx_irq_on;
-    u32             rx_bytes;
-    u32             rx_parity_error;
-    u32             rx_frame_error;
-    u32             rx_overrun_error;
-    u32             tx_bytes;
-    u32             baudrate;
-    atomic_t        tx_busy;
-    spinlock_t      lock;
-    unsigned int    baudval;
-    struct timer_list tx_interrupt_timer;
-};
-
-typedef struct uart_avm_ath_hi_priv uart_avm_ath_hi_priv_t;
-                                      
-struct avm_ath_hi_priv {
-    struct avm_ath_hi_regs *base;      /* Port base address */
-#if defined(DEBUG_UART_AVM)
-	u32					 stop_tx_cnt;
-	u32					 start_tx_cnt;
-#endif
-    u32 baudval;
-}; 
 
 #endif

@@ -4,12 +4,9 @@
 
 obj-y		+= access.o bus.o probe.o remove.o pci.o quirks.o \
 			pci-driver.o search.o pci-sysfs.o rom.o setup-res.o \
-			irq.o
+			irq.o pci-sysfs.o quirks.o rom.o
 
-ifneq ($(CONFIG_ATH_2X8),y)
-obj-y += pci-sysfs.o quirks.o rom.o
 obj-$(CONFIG_PROC_FS) += proc.o
-endif
 obj-$(CONFIG_SYSFS) += slot.o
 
 obj-$(CONFIG_PCI_LEGACY) += legacy.o

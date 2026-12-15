@@ -712,13 +712,19 @@ static unsigned int avm_debugfill(void) {
     return size;
 }
 /*------------------------------------------------------------------------------------------*\
+ * ret: letzte Zeichen war \r bzw. \n
 \*------------------------------------------------------------------------------------------*/
-void DebugPrintf_Puts(char *DebugData, unsigned int length) {
+int DebugPrintf_Puts(char *DebugData, unsigned int length) {
     unsigned int local_read, local_write, wrap = 0;
     unsigned long flags;
+    int ret = 0;
 
-    if(DebugData == NULL) {
-        return;
+    if((DebugData == NULL) || (length == 0)) {
+        return 0;
+    }
+    if(*(DebugData+length-1) == '\r' ||
+       *(DebugData+length-1) == '\n' ) {
+        ret = 1;
     }
     avmdebug_lock(&avm_debug.lock, &flags);
     local_write = avm_debug.write;
@@ -743,6 +749,7 @@ void DebugPrintf_Puts(char *DebugData, unsigned int length) {
 #if !defined(CONFIG_SMP)
     wake_up_interruptible(&avm_debug.recvwait);
 #endif/*--- #if !defined(CONFIG_SMP) ---*/
+    return ret;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -855,8 +862,8 @@ struct _avmdebug_datahandler {
     unsigned int Pos; 
     unsigned int Sum; 
     int field_length, field_prec;
-    unsigned int NextIsLong;
     enum { no_extension = '\0', name_of_text_symbol = 'S', name_of_function_pointer ='F', adress_range_in_struct_resource='R', dump_memory = 'B'} p_ext;
+    unsigned char NextIsLong;
     unsigned char FillZero;
     unsigned char Leftjust;
     char SetSign;
@@ -1165,7 +1172,7 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
         return;
     }
 #if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
     if((((unsigned int)B < 0x80000000))) {
 #elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)B < 0x94000000) || ((unsigned int)B >= 0x98000000)) &&
@@ -1215,7 +1222,7 @@ STATIC void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *p
         pstring = "(null)";
     }
 #if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
     if((((unsigned int)pstring < 0x80000000))) {
 #elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)pstring < 0x94000000) || ((unsigned int)pstring >= 0x98000000)) &&
@@ -1294,46 +1301,64 @@ unsigned char *alloc_debugstack(unsigned int **used) {
     }
     return NULL;
 }
+
+#if defined(CONFIG_SMP)
+#define CPU_ARGUMENT_STRING()  "[%x] "
+#define CPU_ID()    ,smp_processor_id()
+#else
+#define CPU_ARGUMENT_STRING() " "
+#define CPU_ID()    
+#endif/*--- #if defined(CONFIG_SMP) ---*/
+
+#if defined(CONFIG_PRINTK_TIME)
+#define TIME_ARGUMENT_STRING()  "[%5lu.%06lu]" 
+#define TIME_ARGUMENT()         (unsigned long)(clk), clk_rem / 1000
+#else
+#define TIME_ARGUMENT_STRING()  "[%08lu]"
+#define TIME_ARGUMENT()         (unsigned long)(jiffies)
+#endif
 /*-------------------------------------------------------------------------------------*\
+ * Mode: in: 0x1 print timestamp
+ *       out: 0x1 last was \r bzw. \n
 \*-------------------------------------------------------------------------------------*/
-int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker) {
+int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
     struct _avmdebug_datahandler ud, *pud = &ud;
     char *DebugData;
     unsigned int *used;
+    int cr = 0, len;
 
     DebugData = alloc_debugstack(&used);
     if(DebugData == NULL) {
         avm_debug.lost++;
+        if(Mode) *Mode = cr;
         return 0;
     }
     if(avm_debug.lost) {
 #if defined(CONFIG_PRINTK_TIME)
         /* Follow the token with the time */
-        unsigned long long t;
-        unsigned long nanosec_rem;
-        t = cpu_clock(0);
-        nanosec_rem = do_div(t, 1000000000);
-        sprintf(DebugData, "[%5lu.%06lu] ", (unsigned long) t, nanosec_rem / 1000);
-#else
-        sprintf(DebugData, "<[%08lu]debug-message lost %d >", jiffies, avm_debug.lost);
+		unsigned long clk_rem;
+        unsigned long long clk = cpu_clock(smp_processor_id());
+		clk_rem = do_div(clk, 1000000000);
 #endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-        pud->Sum = strlen(DebugData);
-        DebugPrintf_Puts(DebugData, pud->Sum);
+        len = sprintf(DebugData, "<"TIME_ARGUMENT_STRING()"debug-message lost %d >", TIME_ARGUMENT(), avm_debug.lost);
+        if(len > 0) {
+            pud->Sum = len;
+            cr = DebugPrintf_Puts(DebugData, pud->Sum);
+        }
         avm_debug.lost = 0;
     }
-    if(Mode == 1) {
+    if(Mode && (*Mode == 1)) {
 #if defined(CONFIG_PRINTK_TIME)
         /* Follow the token with the time */
-        unsigned long long t;
-        unsigned long nanosec_rem;
-        t = cpu_clock(0);
-        nanosec_rem = do_div(t, 1000000000);
-        sprintf(DebugData, "[%5lu.%06lu] ", (unsigned long) t, nanosec_rem / 1000);
-#else
-        sprintf(DebugData, "[%08lu]", jiffies);
+		unsigned long clk_rem;
+        unsigned long long clk = cpu_clock(smp_processor_id());
+		clk_rem = do_div(clk, 1000000000);
 #endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-        pud->Sum = strlen(DebugData);
-        DebugPrintf_Puts(DebugData, pud->Sum);
+        len = sprintf(DebugData, TIME_ARGUMENT_STRING() CPU_ARGUMENT_STRING(), TIME_ARGUMENT() CPU_ID());
+        if(len > 0) {
+            pud->Sum = len;
+            cr = DebugPrintf_Puts(DebugData, pud->Sum);
+        }
     } else {
         pud->Sum        = 0;
     }
@@ -1468,10 +1493,12 @@ int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker) {
 
     if(pud->Pos == 0) {
         *used = 0;
+        if(Mode) *Mode = cr;
         return pud->Sum;
     }
     *(DebugData + pud->Pos) = '\0';
-    DebugPrintf_Puts(DebugData, pud->Pos);
+    cr = DebugPrintf_Puts(DebugData, pud->Pos);
+    if(Mode) *Mode = cr;
     *used = 0;
     return pud->Pos + pud->Sum;
 }
@@ -1480,10 +1507,11 @@ EXPORT_SYMBOL(avm_DebugvPrintf);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...) {
+    int print_time = 1;
     va_list marker;
     va_start(marker,format);
     if(avm_debug.init) {
-        avm_DebugvPrintf(1, format, marker);
+        avm_DebugvPrintf(&print_time, format, marker);
     } else {
         vprintk(format, marker);
     }
@@ -1538,7 +1566,7 @@ static void avmdebug_sync(void) {
 static int avm_kernelvprintk(const char *format, va_list args){
     int r = 0;
 #ifdef CONFIG_PRINTK
-    r = avm_DebugvPrintf(0, format, args);
+    r = avm_DebugvPrintf(NULL, format, args);
 #endif  /*--- #ifdef CONFIG_PRINTK ---*/
     return r;
 }
@@ -1549,7 +1577,8 @@ static int avm_kernelvprintk(const char *format, va_list args){
 static int avm_kernelprintk(const char *format, ...) {
 #ifdef CONFIG_PRINTK
     va_list marker;
-    int loglevel;
+    static int loglevel;
+    static int last_was_nl;
     int print_time = 0;
 
     if(oops_in_progress) {
@@ -1564,20 +1593,36 @@ static int avm_kernelprintk(const char *format, ...) {
         va_end(marker);
         return ret;
     }
-    if(format[0] == '<' && format[1] >='0' &&
-       format[1] <= '7' && format[2] == '>') {
-        loglevel = format[1] - '0';
-        format  += 3;
+	if (format[0] == '<') {
+		unsigned char c = format[1];
+		if (c && format[2] == '>') {
+			switch (c) {
+                case '0' ... '7': /* loglevel */
+                    loglevel = c - '0';
+                    /* Fallthrough - make sure we're on a new line */
+                case 'd': /* KERN_DEFAULT */
+                    if (!last_was_nl) {
+                        last_was_nl = DebugPrintf_Puts("\n", 1);
+                    }
 #if defined(CONFIG_PRINTK_TIME)
-        print_time = 1;
+                    print_time = 1;
 #endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-    } else {
-        loglevel = default_message_loglevel;
+                /* Fallthrough - skip the loglevel */
+                case 'c': /* KERN_CONT */
+                    format += 3;
+                    break;
+			}
+        }
     }
-    if(loglevel <= console_loglevel) {
+    if(loglevel < console_loglevel) {
         int ret;
         va_start(marker,format);
-        ret = avm_DebugvPrintf(print_time, format, marker);
+        ret = avm_DebugvPrintf(&print_time, format, marker);
+        last_was_nl = print_time;
+        if(last_was_nl) {
+            /*--- letzte Zeichen war \r bzw \n -> Loglevel auf Default ---*/
+            loglevel = default_message_loglevel;
+        }
         va_end(marker);
         return ret;
     }
@@ -1618,7 +1663,7 @@ void avm_DebugSignalLog(unsigned int signal, char *fmt, ...){
         va_list marker;
         va_start(marker,fmt);
         avm_DebugPrintf("avm_DebugSignal:");
-        avm_DebugvPrintf(0, fmt, marker);
+        avm_DebugvPrintf(NULL, fmt, marker);
         avm_DebugPrintf("\n");
         va_end(marker);
         avm_DebugSignal(signal);

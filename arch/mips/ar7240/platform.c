@@ -128,41 +128,6 @@ static struct platform_device ar7240_uart = {
 	.resource		= ar7240_uart_resources
 };
 #endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
-
-#ifdef CONFIG_SERIAL_AVM_8250
-#define NR_UART_PORTS_NEON 1
-struct uart_port uart_avm_port[NR_UART_PORTS_NEON];
-
-int uart_avm_setup_ports(void){
-	int i;
-	static int init_once = 0;
-	extern int avm_console_uart;
-
-    printk("[%s] \n", __FUNCTION__);
-
-	if ( !init_once ){
-		avm_console_uart = 0;
-		for (i = 0; i < NR_UART_PORTS_NEON ; i++) {
-			memset(&uart_avm_port[i], 0, sizeof(uart_avm_port[i]));
-			uart_avm_port[i].line         = i;
-			uart_avm_port[i].membase 	  = (void __iomem *)((u32)(KSEG1ADDR(AR7240_UART_BASE)));
-			uart_avm_port[i].iobase  	  = CPHYSADDR(uart_avm_port[i].membase);
-			uart_avm_port[i].irq          = AR7240_MISC_IRQ_UART;
-			uart_avm_port[i].iotype       = SERIAL_IO_MEM;
-#ifdef CONFIG_WASP_SUPPORT
-			uart_avm_port[i].uartclk      = ath_ref_clk_freq;
-#else
-			uart_avm_port[i].uartclk      = ar7240_ahb_freq;
-#endif
-			uart_avm_port[i].fifosize     = 16;
-			uart_avm_port[i].private_data = NULL;
-			init_once ++;
-		}
-	}
-	return NR_UART_PORTS_NEON;
-}
-#endif /*--- #ifdef CONFIG_SERIAL_AVM_8250 ---*/
-
 static struct platform_device *ar7241_platform_devices[] __initdata = {
 #ifdef CONFIG_USB_EHCI_AR9130
 	&ar7240_usb_ehci_device

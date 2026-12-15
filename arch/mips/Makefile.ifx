@@ -20,6 +20,11 @@ core-$(CONFIG_AR10)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/a
 cflags-$(CONFIG_AR10)	+= -Iarch/mips/include/asm/mach-infineon
 load-$(CONFIG_AR10)	+= 0xFFFFFFFF80002000
 
+core-$(CONFIG_HN1)	+= arch/mips/infineon/common/ arch/mips/machinfineon/hn1/
+cflags-$(CONFIG_HN1)	+= -Iarch/mips/include/asm/mach-infineon
+load-$(CONFIG_HN1)	+= 0xFFFFFFFF80002000
+
+
 ikos : $(vmlinux-32)
 	rm -f vmlinux.bin vmlinux.bin.*
 	$(OBJCOPY) -O binary $< vmlinux.bin
@@ -29,11 +34,16 @@ palladium: $(vmlinux-32)
 	rm -f vmlinux.bin vmlinux.bin.*
 	$(OBJCOPY) -O binary -R .note -R .comment -S $< vmlinux.bin
 	$(srctree)/scripts/palladium_ddr_files_gen vmlinux.bin 1000
+ifdef CONFIG_AR10
+	mv vmlinux.bin.txt.00 ar10_test_h.asc 
+	mv vmlinux.bin.txt.01 ar10_test_l.asc
+else
 	mv vmlinux.bin.txt.00 vr9_test_h.asc 
 	mv vmlinux.bin.txt.01 vr9_test_l.asc
 # Only VR9 needs the following two lines	
 	$(srctree)/scripts/vr9_ddr.pl vr9_test_h.asc vr9_img_h.asc
 	$(srctree)/scripts/vr9_ddr.pl vr9_test_l.asc vr9_img_l.asc
+endif
 	grep kernel_entry System.map
 
 venus: $(vmlinux-32)

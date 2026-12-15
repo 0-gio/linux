@@ -61,3 +61,14 @@ void prom_printf(const char * fmt, ...)
     }
 }
 EXPORT_SYMBOL(prom_printf);
+
+#if defined(CONFIG_EARLY_PRINTK)
+void prom_putchar(char val){
+        while ( (*IFX_CONSOLE_ASC_FSTAT & ASCFSTAT_TXFFLMASK) != 0x00 );
+        /* Crude cr/nl handling is better than none */
+        if ( val == '\n' ) {
+            *IFX_CONSOLE_ASC_TBUF = '\r';
+        }
+        *IFX_CONSOLE_ASC_TBUF = val;
+}
+#endif/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/

@@ -38,7 +38,7 @@ extern unsigned char *tffs_fs_key;
 /*--- #define TFFS_DEBUG ---*/
 
 extern unsigned int tffs_panic_mode;
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_VR9)
+#if defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 #define SPI_PANIC_LOG
 #endif
 

@@ -43,7 +43,7 @@
 #include <asm/fixmap.h>
 
 /* Atomicity and interruptability */
-#ifdef CONFIG_MIPS_MT_SMTC
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 
 #include <asm/mipsmtregs.h>
 

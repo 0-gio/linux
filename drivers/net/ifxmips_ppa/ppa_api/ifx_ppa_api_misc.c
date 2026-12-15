@@ -896,7 +896,7 @@ static int ppa_dev_ioctl(struct inode *inode, struct file *file, unsigned int cm
                             cmd_info->session_info.session_list[0].flags= pp_item->flags;
                             cmd_info->session_info.session_list[0].mips_bytes = pp_item->mips_bytes;
                             cmd_info->session_info.session_list[0].hw_bytes = pp_item->acc_bytes;
-                            cmd_info->session_info.session_list[0].session = (uint32_t ) pp_item->session;
+                            cmd_info->session_info.session_list[0].session = (uint32_t ) pp_item->session_id;
 
                             ppa_strncpy( (void *)cmd_info->session_info.session_list[0].rx_if_name, (void *)ppa_get_netif_name(pp_item->rx_if), sizeof(cmd_info->session_info.session_list[0].rx_if_name) );
                             ppa_strncpy( (void *)cmd_info->session_info.session_list[0].tx_if_name, (void *)ppa_get_netif_name(pp_item->tx_if), sizeof(cmd_info->session_info.session_list[0].tx_if_name) );
@@ -1764,9 +1764,9 @@ int32_t ppa_ioctl_del_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA 
             ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Try to delete: 0x%08x \n", cmd_info->session_info.session_list[0].session);
             if ( ppa_session_start_iteration(&pos, &pp_item) == IFX_SUCCESS )  {   
                 do  {   /*copy session information one by one to user space */
-                    if( (uint32_t )pp_item->session == cmd_info->session_info.session_list[0].session ||
+                    if( pp_item->session_id == cmd_info->session_info.session_list[0].session ||
                         cmd_info->session_info.session_list[0].session == (uint32_t)-1 )  {
-                        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Found and  delete: 0x%08x---\n\n", pp_item->session);
+                        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Found and  delete: 0x%d---\n\n", pp_item->session_id);
                         ppa_hw_del_session(pp_item);
                         if( cmd_info->session_info.session_list[0].session != (uint32_t)-1 )
                         {                       
@@ -1994,7 +1994,6 @@ int32_t ppa_ioctl_get_session_timer(unsigned int cmd, unsigned long arg, PPA_CMD
 int __init ifx_ppa_driver_init(void)
 {
     int ret;
-    g_ppa_dbg_enable = DBG_ENABLE_MASK_ERR;
 
     if ( ifx_ppa_drv_hal_init(0) != IFX_SUCCESS )
         return -1;
@@ -2040,6 +2039,7 @@ int __init ifx_ppa_driver_init(void)
     ifx_ppa_avm_mini_init(); // das ersetzt den init - iocontrol
 
     printk("PPA API --- init successfully\n");
+
     return 0;
 
 #if defined(CONFIG_IFX_PPA_API_DIRECTPATH)

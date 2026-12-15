@@ -2374,7 +2374,7 @@ void pcpu_free_vm_areas(struct vm_struct **vms, int nr_vms)
 	kfree(vms);
 }
 
-#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
+#ifdef CONFIG_PROC_FS
 static void *s_start(struct seq_file *m, loff_t *pos)
 {
 	loff_t n = *pos;

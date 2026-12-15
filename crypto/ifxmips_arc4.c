@@ -77,6 +77,11 @@ static spinlock_t lock;
 #define ARC4_MAX_KEY_SIZE       16
 #define ARC4_BLOCK_SIZE         1
 #define ARC4_START   IFX_ARC4_CON
+
+#define ARC4_STATUS     1
+
+static int arc4_algo_status;
+
 #ifdef CRYPTO_DEBUG
 extern char debug_level;
 #define DPRINTF(level, format, args...) if (level < debug_level) printk(KERN_INFO "[%s %s %d]: " format, __FILE__, __func__, __LINE__, ##args);
@@ -92,7 +97,6 @@ struct arc4_ctx {
         u8 buf[120];
 };
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 static int disable_multiblock = 0;
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -107,11 +111,21 @@ static int disable_deudma = 0;
 #else 
 static int disable_deudma = 1;
 #endif
-#else 
-extern int disable_deudma;
-extern int disable_multiblock;
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
+void set_arc4_algo_status(unsigned int arc4_algo, int cmd)
+{
+    arc4_algo_status = cmd;
+}
+
+int read_arc4_algo_status(void)
+{
+    int status;
+    unsigned long flag;
+    CRTCL_SECT_START;
+    status = arc4_algo_status; 
+    CRTCL_SECT_END;
+    return status;
+}
 
 /*! \fn static void _deu_arc4 (void *ctx_arg, u8 *out_arg, const u8 *in_arg, u8 *iv_arg, u32 nbytes, int encdec, int mode)
     \ingroup IFX_ARC4_FUNCTIONS
@@ -206,10 +220,13 @@ static int arc4_set_key(struct crypto_tfm *tfm, const u8 *inkey,
 {
         //struct arc4_ctx *ctx = crypto_tfm_ctx(tfm);
         volatile struct arc4_t *arc4 = (struct arc4_t *) ARC4_START;
+	unsigned long flag;
         u32 *in_key = (u32 *)inkey;
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+      
+        CRTCL_SECT_START;
+
+        set_arc4_algo_status(ARC4_STATUS, CRYPTO_STARTED);
         powerup_deu(ARC4_INIT);
-#endif
                 
         // must program all bits at one go?!!!
 //#if 1
@@ -244,7 +261,7 @@ static int arc4_set_key(struct crypto_tfm *tfm, const u8 *inkey,
 
         memcpy ((u8 *) (ctx->buf), in_key, key_len);
 #endif
-
+	CRTCL_SECT_END;
         return 0;
 }
 
@@ -318,6 +335,7 @@ static int ecb_arc4_encrypt(struct blkcipher_desc *desc,
         struct arc4_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
         struct blkcipher_walk walk;
         int err;
+	unsigned long flag;
 
         DPRINTF(1, "\n");
         blkcipher_walk_init(&walk, dst, src, nbytes);
@@ -330,9 +348,10 @@ static int ecb_arc4_encrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+	CRTCL_SECT_START;
+        set_arc4_algo_status(ARC4_STATUS, CRYPTO_IDLE);
         powerdown_deu(ARC4_INIT);
-#endif
+	CRTCL_SECT_END;
         return err;
 }
 
@@ -351,6 +370,7 @@ static int ecb_arc4_decrypt(struct blkcipher_desc *desc,
         struct arc4_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
         struct blkcipher_walk walk;
         int err;
+	unsigned long flag;
 
         DPRINTF(1, "\n");
         blkcipher_walk_init(&walk, dst, src, nbytes);
@@ -363,9 +383,10 @@ static int ecb_arc4_decrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+	CRTCL_SECT_START;
+        set_arc4_algo_status(ARC4_STATUS, CRYPTO_IDLE);
         powerdown_deu(ARC4_INIT);
-#endif
+	CRTCL_SECT_END;
         return err;
 }
 
@@ -392,6 +413,40 @@ static struct crypto_alg ifxdeu_ecb_arc4_alg = {
         }
 };
 
+void ifx_arc4_toggle_algo(int mode)
+{
+    int ret = 0;
+
+    if (mode) {
+	crypto_unregister_alg(&ifxdeu_arc4_alg);
+	crypto_unregister_alg(&ifxdeu_ecb_arc4_alg);
+
+        ifxdeu_arc4_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
+        ifxdeu_ecb_arc4_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
+    }
+    else {
+	ret = crypto_register_alg(&ifxdeu_arc4_alg);
+	if (ret < 0)
+	    goto arc4_err;
+
+	ret = crypto_register_alg(&ifxdeu_ecb_arc4_alg);
+	if (ret < 0)
+	    goto ecb_arc4_err;
+    }
+
+    return;
+
+arc4_err:
+        crypto_unregister_alg(&ifxdeu_arc4_alg);
+        printk(KERN_ERR "IFX arc4 initialization failed!\n");
+        return;
+ecb_arc4_err:
+        crypto_unregister_alg(&ifxdeu_ecb_arc4_alg);
+        printk (KERN_ERR "IFX ecb_arc4 initialization failed!\n");
+        return;
+
+}
+
 /*! \fn int __init ifxdeu_init_arc4(void)
     \ingroup IFX_ARC4_FUNCTIONS
     \brief initialize arc4 driver    
@@ -400,15 +455,8 @@ int __init ifxdeu_init_arc4(void)
 {
     int ret = -ENOSYS;
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #define IFX_DEU_DRV_VERSION         "2.0.0"
     printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
-
-
-#if 0
-    deu_dma_init ();
-#endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
         if ((ret = crypto_register_alg(&ifxdeu_arc4_alg)))
                 goto arc4_err;
@@ -419,6 +467,8 @@ int __init ifxdeu_init_arc4(void)
         arc4_chip_init ();
 
         CRTCL_SECT_INIT;
+
+        set_arc4_algo_status(ARC4_STATUS, CRYPTO_IDLE);
 
         printk (KERN_NOTICE "IFX DEU ARC4 initialized%s%s.\n", disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
         return ret;
@@ -443,12 +493,9 @@ void __exit ifxdeu_fini_arc4(void)
         crypto_unregister_alg (&ifxdeu_arc4_alg);
         crypto_unregister_alg (&ifxdeu_ecb_arc4_alg);
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #if defined(CONFIG_CRYPTO_DEV_DMA)
         printk("DMA has deregistered successfully\n");
 #endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
-
 }
 
 

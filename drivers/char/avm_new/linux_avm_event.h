@@ -69,10 +69,12 @@ enum _avm_event_id {
     avm_event_id_autoprov                = 7,  
     avm_event_id_usb_status              = 8,
 
-    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in dsl_avm_event.h ---*/
-    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in dsl_avm_event.h ---*/
-    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in dsl_avm_event.h ---*/
-    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in dsl_avm_event.h ---*/
+    avm_event_id_dsl_set_arch            = 12, /*--- structs for avm_event_id_dsl_set_arch in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_get_arch            = 13, /*--- structs for avm_event_id_dsl_get_arch in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in avm_dsl_global_interface.h ---*/
 
     avm_event_id_push_button             = 19,
     avm_event_id_telefon_wlan_command    = 20,

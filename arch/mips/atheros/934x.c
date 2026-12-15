@@ -10,18 +10,26 @@
 #include <linux/bitops.h>
 #include <asm/irq.h>
 #include <asm/io.h>
+#include <linux/miscdevice.h>
+#include <linux/proc_fs.h>
 #include <asm/cacheflush.h>
 #include <asm/r4kcache.h>
 #include <linux/platform_device.h>
 #include <linux/serial_core.h>
 #include <linux/reboot.h>
 #include <asm/prom.h>
-#ifndef CONFIG_ATH_HS_UART
+#ifdef CONFIG_SERIAL_8250
 #include <linux/serial_8250.h>
 #endif
 
 #include <atheros.h>
 #include <linux/avm_hw_config.h>
+
+#ifdef CONFIG_ATHRS_HW_CSUM
+#include <asm/checksum.h>
+csum_hw_ops *csum_hw = NULL;
+EXPORT_SYMBOL(csum_hw);
+#endif
 
 #define ATH_PCI_EP_BASE_OFF 0x18127000
 void ath_sys_frequency(void);
@@ -80,11 +88,6 @@ unsigned int ath_spi_raw_input_u8(void)
 #endif
 void UartInit(void)
 {
-#ifdef CONFIG_ATH_HS_UART
-	extern void ath_hs_uart_init(void);
-
-	ath_hs_uart_init();
-#else
 	int freq, div;
 	extern uint32_t serial_inited;
 
@@ -113,7 +116,6 @@ void UartInit(void)
 	UART_WRITE(OFS_INTR_ENABLE, 0);
 
 	serial_inited = 1;
-#endif /* CONFIG_ATH_HS_UART */
 }
 
 void ath_sys_frequency(void)
@@ -266,7 +268,7 @@ static struct platform_device ath_usb_ehci_device = {
 	.resource = ath_usb_ehci_resources,
 };
 
-#ifndef CONFIG_ATH_HS_UART
+#ifdef CONFIG_SERIAL_8250
 static struct resource ath_uart_resources[] = {
 	{
 	 .start = ATH_UART_BASE,
@@ -308,66 +310,12 @@ static struct platform_device ath_uart = {
 	.num_resources = 1,
 	.resource = ath_uart_resources
 };
-#endif /*--- #ifndef CONFIG_ATH_HS_UART ---*/
-
-#ifdef CONFIG_SERIAL_AVM_8250
-#define NR_UART_PORTS_NEON 1
-struct uart_port uart_avm_port[NR_UART_PORTS_NEON + 1];
-
-int uart_avm_setup_ports(void){
-	int i;
-	static int init_once = 0;
-	extern int avm_console_uart;
-    unsigned int port_count = NR_UART_PORTS_NEON;
-
-#if defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE)
-    avm_get_hw_config(AVM_HW_CONFIG_VERSION, "uart_enable_ath_hi", &port_count, NULL);
-#endif /*--- #if defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE) ---*/
-
-    printk("[%s] set up %d UARTS\n", __FUNCTION__, port_count);
-
-	if ( !init_once ){
-		avm_console_uart = 0;
-		for (i = 0; i < port_count ; i++) {
-            switch(i) {
-                case 0:
-                    memset(&uart_avm_port[i], 0, sizeof(uart_avm_port[i]));
-                    uart_avm_port[i].line         = i;
-                    uart_avm_port[i].membase 	  = (void __iomem *)((u32)(KSEG1ADDR(ATH_UART_BASE)));
-                    uart_avm_port[i].iobase  	  = CPHYSADDR(uart_avm_port[i].membase);
-                    uart_avm_port[i].irq          = ATH_MISC_IRQ_UART;
-                    uart_avm_port[i].iotype       = SERIAL_IO_MEM;
-                    uart_avm_port[i].uartclk      = ath_uart_freq;
-                    uart_avm_port[i].fifosize     = 16;
-                    uart_avm_port[i].private_data = NULL;
-                    break;
-#if defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE)
-                case 1:
-                    memset(&uart_avm_port[i], 0, sizeof(uart_avm_port[i]));
-                    uart_avm_port[i].line         = i;
-                    uart_avm_port[i].membase 	  = (void __iomem *)((u32)(KSEG1ADDR(ATH_HS_UART_BASE)));
-                    uart_avm_port[i].iobase  	  = CPHYSADDR(uart_avm_port[i].membase);
-                    uart_avm_port[i].irq          = ATH_MISC_IRQ_HS_UART;
-                    uart_avm_port[i].iotype       = SERIAL_IO_MEM;
-                    uart_avm_port[i].uartclk      = ath_uart_freq;
-                    uart_avm_port[i].fifosize     = 4;
-                    uart_avm_port[i].private_data = NULL;
-                    break;
-#endif /*--- #if defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE) ---*/
-            }
-
-            init_once ++;
-		}
-	}
-	return port_count;
-}
-#endif /*--- #ifdef CONFIG_SERIAL_AVM_8250 ---*/
-
+#endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
 
 static struct platform_device *ath_platform_devices[] = {
-#ifndef CONFIG_ATH_HS_UART
+#ifdef CONFIG_SERIAL_8250
 	&ath_uart,
-#endif /*--- #ifdef CONFIG_ATH_HS_UART ---*/
+#endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
 	&ath_usb_ehci_device,
 	&ath_pci_ep_device
 };
@@ -387,11 +335,10 @@ void
 ath_aphang_timer_fn(struct timer_list *timer)
 {
 	ath_set_wd_timer_action(ATH_WD_ACT_NONE);
-	ath_set_wd_timer(2 * USEC_PER_SEC);
+	ath_set_wd_timer(5 * USEC_PER_SEC);
 	ath_set_wd_timer_action(ATH_WD_ACT_RESET);
 	timer->expires = jiffies + HZ;
 	add_timer(timer);
-	//printk(".");
 }
 
 void
@@ -413,9 +360,9 @@ int ath_platform_init(void)
 {
 	int ret;
 
-#ifndef CONFIG_ATH_HS_UART
+#ifdef CONFIG_SERIAL_8250
 	ath_uart_data[0].uartclk = ath_uart_freq;
-#endif /*--- #ifdef CONFIG_ATH_HS_UART ---*/
+#endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
 
 	ret = platform_add_devices(ath_platform_devices,
 				ARRAY_SIZE(ath_platform_devices));

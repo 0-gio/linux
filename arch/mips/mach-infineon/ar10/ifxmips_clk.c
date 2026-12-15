@@ -40,12 +40,14 @@
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/errno.h>
+#include <linux/delay.h>
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
 #include <asm/irq.h>
 #include <asm/div64.h>
 #include <asm/time.h>
 #include <asm/r4kcache.h>
+#include <asm/cevt-r4k.h>
 #include <ifx_regs.h>
 #include <ifx_clk.h>
 #include <common_routines.h>
@@ -57,12 +59,12 @@
 
 #define BARRIER __asm__ __volatile__(".set noreorder\n\t" \
                                      "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
-                                     "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
+                                     "nop; nop; nop; nop; nop; nop; nop; nop; sync;\n\t" \
                                      ".set reorder\n\t")
 /*
  * MPS SRAM Base Address
  */
-#define MBX_BASEADDRESS 		0xBF200000
+#define MBX_BASEADDRESS			0xBF200000
 #define MPS_MEM_SEG_DATASIZE 		512
 
 /*
@@ -80,7 +82,7 @@
 #define CGU_PLL0_CFG_PLLN               GET_BITS(*IFX_CGU_PLL0_CFG, 13, 6)
 #define CGU_PLL0_CFG_PLLM               GET_BITS(*IFX_CGU_PLL0_CFG, 5, 2)
 #define CGU_PLL0_CFG_PLLL               (*IFX_CGU_PLL0_CFG & (1 << 1))
-#define CGU_PLL0_CFG_PLL_EN              (*IFX_CGU_PLL0_CFG & (1 << 0))
+#define CGU_PLL0_CFG_PLL_EN             (*IFX_CGU_PLL0_CFG & (1 << 0))
 
 /*
  *  CGU PLL1 Configure Register
@@ -96,7 +98,7 @@
 #define CGU_PLL1_CFG_PLLN               GET_BITS(*IFX_CGU_PLL1_CFG, 12, 6)
 #define CGU_PLL1_CFG_PLLM               GET_BITS(*IFX_CGU_PLL1_CFG, 5, 2)
 #define CGU_PLL1_CFG_PLLL               (*IFX_CGU_PLL1_CFG & (1 << 1))
-#define CGU_PLL1_CFG_PLL_EN              (*IFX_CGU_PLL1_CFG & (1 << 0))
+#define CGU_PLL1_CFG_PLL_EN             (*IFX_CGU_PLL1_CFG & (1 << 0))
 
 /*
  *  CGU PLL2 Configure/Status Register
@@ -114,7 +116,7 @@
 #define CGU_SYS_CPU			GET_BITS(*IFX_CGU_SYS, 7, 4)
 #define CGU_SYS_OCP			GET_BITS(*IFX_CGU_SYS, 2, 0)
 
-/* 
+/*
  * CGU CGU Clock Frequency Select Register
  */
 #define CGU_CLKFSR_FPIM			(*IFX_CGU_CLKFSR & (1 << 6))
@@ -203,6 +205,12 @@ static inline u32 cgu_get_pll0_fosc(void);
 static inline u32 cgu_get_pll1_fosc(void);
 static inline u32 cgu_get_pll2_fosc(void);
 inline u32 ifx_get_ddr_hz(void);
+
+/*
+ * MPS SRAM backup mem pointer
+ */
+static  char    *argv;
+
 /*
  *  Proc Filesystem
  */
@@ -221,7 +229,7 @@ static int proc_write_cgu(struct file *, const char *, unsigned long, void *);
 #endif
 
 /* how many counter cycles in a jiffy */
-static unsigned long cycles_per_jiffy __read_mostly;
+/*--- static unsigned long cycles_per_jiffy __read_mostly; ---*/
 
 /*
  *  Init Help Functions
@@ -231,6 +239,14 @@ static inline int ifx_cgu_version(char *);
 #ifdef CONFIG_IFX_CLOCK_CHANGE
   u32 cgu_set_clock(u32, u32, u32);
 #endif
+
+int cpu_freq_old_g;   	/* old(current)cpu frequency in MHz */
+
+/* variable is used to decide if the cgu_set_clock() function should adjust
+   the udelay and loops_per_jiffy or not because it is already done by the
+   by the Linux cpufreq drv. If the cgu_set_clock() function is directly called
+   via the procfs the loops_per_jiffy and udelay must be adjusted too. */
+int ltq_cpufreq_adjust_udelay_g = 1;
 
 static struct file_operations cgu_fops = {
     ioctl:      cgu_ioctl,
@@ -478,18 +494,26 @@ static inline u32 cgu_get_pll1_fosc(void)
 
 /*
  *  Description:
- *    get frequency of DDR  
+ *    get frequency of DDR
  *  Output:
- *    u32 --- frequency of DDR 
+ *    u32 --- frequency of DDR
  */
 inline u32 ifx_get_ddr_hz(void)
 {
-    switch (CGU_SYS_OCP){
-    case 0: return ifx_get_cpu_hz(); 			//OCP ratio = 1
-    case 2: return ifx_get_cpu_hz() >> 1; 		//OCP ratio = 2
-    case 3: return (ifx_get_cpu_hz() * 2) / 5;  	//OCP ratio = 2.5
-    case 4: return ifx_get_cpu_hz() / 3;		//OCP ratio = 3
-    default: return ifx_get_cpu_hz() >> 2;
+    unsigned int sys_clk;
+
+    switch ( *IFX_CGU_SYS & (0x01 << 8) )
+    {
+        case (0 << 8): sys_clk = CLOCK_500M; break;
+        case (1 << 8): sys_clk = CLOCK_600M; break;
+        default:       sys_clk = CLOCK_500M; break;
+    }
+
+    switch ( *IFX_CGU_SYS & (0x07) )
+    {
+        case (1): return sys_clk >> 1;
+        case (2): return sys_clk >> 2;
+        default:  return sys_clk >> 1;
     }
 }
 EXPORT_SYMBOL(ifx_get_ddr_hz);
@@ -508,11 +532,11 @@ u32 cgu_get_fpi_bus_clock(int fpi)
     if(fpi == 2)
     	return (CGU_CLKFSR_FPIM >> 6) ? (ifx_get_ddr_hz() >> 1) : ifx_get_ddr_hz();
     else if(fpi == 1)
-	return (CGU_CLKFSR_FPIS >> 5) ? (ifx_get_ddr_hz() >> 1) : ifx_get_ddr_hz();	
-    else { 
+	return (CGU_CLKFSR_FPIS >> 5) ? (ifx_get_ddr_hz() >> 1) : ifx_get_ddr_hz();
+    else {
 	printk("Invalid fpi number\n");
 	return IFX_ERROR;
-    } 
+    }
 }
 
 /*
@@ -526,10 +550,9 @@ u32 cgu_get_fpi_bus_clock(int fpi)
 u32 cgu_get_pp32_clock(void)
 {
     switch (CGU_CLKFSR_PPE){
-    case 0: return CLOCK_500M;
-    case 1: return cgu_get_pll2_fosc() >> 1;
-    case 2: return cgu_get_pll2_fosc() / 3;
-    default: return cgu_get_pll2_fosc() >> 1;
+    case 4: return CLOCK_400M;
+    case 1:
+    default: return CLOCK_250M;
     }
 }
 
@@ -754,10 +777,11 @@ static int proc_write_cgu(struct file *file, const char *buf, unsigned long coun
         switch ( cpu_clk )
         {
         case 600:
-        case 500:
-        case 393:
-        case 333:
-        case 125:
+	case 500:
+        case 300:
+	case 250:
+        case 150:
+	case 125:
             if ( cgu_set_clock(cpu_clk, ddr_clk, fpi_clk) )
                 printk("fail in function \"cgu_set_clock\"\n");
             break;
@@ -848,52 +872,126 @@ extern void ifx_update_asc_clock_settings(void);
 
 //static void dummy_func(void) {}
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 extern unsigned long cycles_per_jiffy;
-static struct clocksource clocksource_mips;
-static inline void update_sysclock(u32 cgu_sys)
+#endif
+
+extern struct clocksource clocksource_mips;
+
+/**
+ * cpufreq_scale - "old * mult / div" calculation for large values (32-bit-arch safe)
+ * @old:   old value
+ * @div:   divisor
+ * @mult:  multiplier
+ *
+ *
+ *    new = old * mult / div
+ */
+static inline unsigned long cpufreq_scale(unsigned long old, u_int div, u_int mult)
 {
-    int i;
-    u64 temp;
+#if BITS_PER_LONG == 32
 
-    switch ( *IFX_CGU_SYS & (0x0f << 4) )
-    {
-        case (0 << 4): i = CLOCK_600M; break;
-        case (1 << 4): i = CLOCK_500M; break;
-        case (2 << 4): i = CLOCK_393M; break; //cgu_get_pll1_fosc();
-        case (3 << 4): i = CLOCK_333M; break;
-        case (4 << 4): i = CLOCK_125M; break;
-        case (5 << 4): i = CLOCK_125M; break;
-        case (6 << 4): i = CLOCK_196_608M; break;
-        case (7 << 4): i = CLOCK_166M; break;
-        case (8 << 4): i = CLOCK_125M; break;
-        case (9 << 4): i = CLOCK_125M; break;
-        default:       i = CLOCK_393M;
-    }
+	u64 result = ((u64) old) * ((u64) mult);
+	do_div(result, div);
+	return (unsigned long) result;
 
-    if ( i )
-    {
-        mips_hpt_frequency = (i + 1) / 2; /*half of the CPU frequency*/
-        cycles_per_jiffy = (i + HZ) / (HZ * 2);
+#elif BITS_PER_LONG == 64
 
-        /* Calclate a somewhat reasonable rating value */
-            clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
-            /* Find a shift value */
-            for ( i = 32; i > 0; i-- )
-            {
-                    temp = (u64)NSEC_PER_SEC << i;
-                    do_div(temp, mips_hpt_frequency);
-                    if ( (temp >> 32) == 0 )
-                            break;
-            }
-        clocksource_mips.shift = i;
-        clocksource_mips.mult = (u32)temp;
+	unsigned long result = old * ((u64) mult);
+	result /= div;
+	return result;
 
-//        clocksource_mips.error = 0;
-//        clocksource_mips.xtime_nsec = 0;
-//        clocksource_calculate_interval(&clocksource_mips, tick_nsec);
-//        clocksource_set_clock(&clocksource_mips, mips_hpt_frequency);
-    }
+#endif
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+extern struct clock_event_device per_cpu__mips_clockevent_device;
+ssize_t sysfs_override_clocksource(struct sys_device *dev,
+					  struct sysdev_attribute *attr,
+					  const char *buf, size_t count);
+
+static inline void __attribute__((aligned (64))) update_sysclock(u32 cgu_sys __attribute__ ((unused)), u32 cpu_freq)
+{
+    char name[40];
+	struct clock_event_device *cd;
+	unsigned int cpu = smp_processor_id();
+
+	cd = &per_cpu(mips_clockevent_device, cpu);
+
+    mips_hpt_frequency = ifx_get_cpu_hz() / 2;
+
+    /*--- printk(KERN_ERR "{%s} mips_hpt_freq %d cpu_clk 0x%x\n", __FUNCTION__, mips_hpt_frequency, cgu_sys); ---*/
+
+    clockevent_set_clock(cd, mips_hpt_frequency);
+
+    sprintf(name, "MIPS-%d", cpu_freq);
+
+    /*--- printk(KERN_ERR "{%s} name %s fpi %d\n", __FUNCTION__, name, ifx_get_fpi_hz()); ---*/
+    sysfs_override_clocksource(NULL, NULL, name, strlen(name) + 1);
+
 }
+#if 0
+static void update_sysclock(u32 cgu_sys, u32 cpu_clk)
+{
+	u64 temp;
+	u32 shift;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+    struct clock_event_device *cd;
+
+	/* START: update clockevent (tick) because of frequency change */
+	mips_hpt_frequency = ifx_get_cpu_hz() / 2;/*half of the CPU frequency*/
+	cd = &per_cpu(mips_clockevent_device, smp_processor_id());
+	cd->mult = div_sc((unsigned long) mips_hpt_frequency, NSEC_PER_SEC, 32);
+	/* END: update clockevent because of frequency change */
+
+	/* START: update clocksource (time) because of frequency change */
+	/* Calclate a somewhat reasonable rating value */
+    clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
+    /* Find a shift value */
+    for (shift = 32; shift > 0; shift--) {
+            temp = (u64) NSEC_PER_SEC << shift;
+            do_div(temp, mips_hpt_frequency);
+            if ((temp >> 32) == 0)
+                    break;
+    }
+    clocksource_mips.shift = shift;
+    clocksource_mips.mult = (u32) temp;
+	clocksource_unregister(&clocksource_mips);
+	clocksource_register(&clocksource_mips);
+
+	/* END: update clocksource because of frequency change */
+
+	/* START: update udelay because of frequency change */
+	if(ltq_cpufreq_adjust_udelay_g){
+		/* adjust loops_per_jiffy and udelay here */
+		loops_per_jiffy = cpufreq_scale(loops_per_jiffy, cpu_freq_old_g, cpu_clk);
+		cpu_data[smp_processor_id()].udelay_val = loops_per_jiffy;
+	}
+	/* END: update udelay because of frequency change */
+#else
+	mips_hpt_frequency = ifx_get_cpu_hz() / 2;/*half of the CPU frequency*/
+    cycles_per_jiffy = (ifx_get_cpu_hz() + HZ) / (HZ * 2);
+    /* Calclate a somewhat reasonable rating value */
+    clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
+    /* Find a shift value */
+    for ( shift = 32; shift > 0; shift-- )
+    {
+        temp = (u64)NSEC_PER_SEC << shift;
+        do_div(temp, mips_hpt_frequency);
+        if ( (temp >> 32) == 0 )
+            break;
+    }
+    clocksource_mips.shift = shift;
+    clocksource_mips.mult = (u32)temp;
+
+    clocksource_mips.error = 0;
+    clocksource_mips.xtime_nsec = 0;
+    clocksource_calculate_interval(&clocksource_mips, tick_nsec);
+#endif	
+}
+#endif
 
 static void dump_tc(int t)
 {
@@ -931,22 +1029,30 @@ void cgu_dump_vpe(int t)
 //extern void ifx_fill_icache(void *addr, u32 size);
 extern void ifx_fill_lock_icache(void *addr, u32 size);
 extern void ifx_unlock_icache(void *addr, u32 size);
-u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
-{
+u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk) {
     void *start, *end;
 //    void *iptr;
 //    register int j;
-    char    *argv;
 
     int sys_flag;
     unsigned long dmt_flag;
     unsigned int vpe_flag;
-    u32 cgu_sys_templ[] = {
-	500, 200, 0x13,
-	500, 250, 0x12,
-	333, 167, 0x32,
-        393, 196, 0x22,
-        125, 125, 0x80,
+    struct { 
+        unsigned int cpu_freq_mhz;
+        unsigned int sys_freq_mhz;
+        unsigned int param;
+    } cgu_sys_templ[] = {
+        { .cpu_freq_mhz = 600, .sys_freq_mhz = 300, .param = 0x101 },
+        { .cpu_freq_mhz = 600, .sys_freq_mhz = 150, .param = 0x102 },
+        { .cpu_freq_mhz = 300, .sys_freq_mhz = 300, .param = 0x111 },
+        { .cpu_freq_mhz = 300, .sys_freq_mhz = 150, .param = 0x112 },
+        { .cpu_freq_mhz = 150, .sys_freq_mhz = 150, .param = 0x122 },
+        { .cpu_freq_mhz = 500, .sys_freq_mhz = 250, .param = 0x001 },
+        { .cpu_freq_mhz = 500, .sys_freq_mhz = 125, .param = 0x002 },
+        { .cpu_freq_mhz = 250, .sys_freq_mhz = 250, .param = 0x011 },
+        { .cpu_freq_mhz = 250, .sys_freq_mhz = 125, .param = 0x012 },
+        { .cpu_freq_mhz = 125, .sys_freq_mhz = 250, .param = 0x021 },
+        { .cpu_freq_mhz = 125, .sys_freq_mhz = 125, .param = 0x022 }
     };
     u32 cgu_sys;
 //    u32 dll_start_point = 1;
@@ -954,25 +1060,24 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
     u32 count_start, count_end;
  #endif
     int i;
+	cpu_freq_old_g = ifx_get_cpu_hz()/1000000;
 
-    for ( i = 0; i < sizeof(cgu_sys_templ); i += 3 )
-        if ( cpu_clk == cgu_sys_templ[i + 0] && ddr_clk == cgu_sys_templ[i + 1]
+    for ( i = 0; i < sizeof(cgu_sys_templ); i++ )
+        if ( cpu_clk == cgu_sys_templ[i].cpu_freq_mhz && ddr_clk == cgu_sys_templ[i].sys_freq_mhz
             /* && (cgu_sys_templ[i + 2] & 0x18) == (*IFX_CGU_SYS & 0x18) */ )
         {
-            cgu_sys = cgu_sys_templ[i + 2];
+            cgu_sys = cgu_sys_templ[i].param;
             break;
         }
     if ( i >= sizeof(cgu_sys_templ) )
         return -EINVAL;
-
-    argv = kmalloc(MPS_MEM_SEG_DATASIZE, GFP_KERNEL);
 
     local_irq_save(sys_flag);
 
     dmt_flag = dmt();
     vpe_flag = dvpe();
 
-#if 0 
+#if 0
 //    instruction_hazard();
 //    __sync();
 //    *IFX_CGU_SYS;
@@ -985,11 +1090,11 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
     cgu_dump_vpe(1);
     cgu_dump_vpe(2);
     cgu_dump_vpe(3);
- 
+
     if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
         printk("TCSTATUS_A = 0x%p, TCHALT_H = 0x%p\n", (read_tc_c0_tcstatus() & TCSTATUS_A), (read_tc_c0_tchalt() & TCHALT_H));
 //	__sync();
-// 	BARRIER;	
+// 	BARRIER;
     	write_tc_c0_tchalt(TCHALT_H);
     	instruction_hazard();
     }
@@ -1035,8 +1140,14 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
 //    __sync();
 
     BARRIER;
-    *(volatile u32 *)0xbf401070 |= 0x1;   //Put DDR into self Refresh mode
+    *(volatile u32 *)0xbf8010f0 |= 0x01000001;   //quick refresh + self refresh mode
     BARRIER;
+
+    /* wait until DDR controller acknowledge self refresh */
+    while ( (*(volatile u32 *)0xbf8001c0 & 0x2) == 0x2 ); // check CKE bit
+
+    /*  Stop the DDR SDRAM controller by writing a 0 to the START parameter. */
+    *(volatile u32 *)0xbf801000 &= ~(0x1);
 
 #if 0 
     __asm__ __volatile__ (
@@ -1057,23 +1168,37 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
 #else
 
     BARRIER;
-    *IFX_CGU_UPDATE = 0x01;
+//    *IFX_CGU_UPDATE = 0x01;
+    *IFX_CGU_SYS = ( 0x80 | cgu_sys );
     BARRIER;
 #endif
+
+    /* this wait is absolutely necessary, otherwise system becomes instable !
+       CGU_SYS is split into a master register and a shadow register.
+       write -> master-register; read <- shadow-register.
+       Takeover from master into shadow triggered by IFX_CGU_UPDATE.
+       Therefore we have to wait until cgu_sys value is transfered into shadow register.
+    */
+//    while ( *IFX_CGU_SYS != cgu_sys );
+    //while ( *IFX_CGU_SYS != *(volatile u32 *)MBX_BASEADDRESS );
+
+    /*  restart the DDR SDRAM controller by writing a 1 to the START parameter. 
+        This forces the DLL to lock to the new frequency. */
+    *(volatile u32 *)0xbf801000 |= 0x1;
 
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
         g_extra_counter_start = read_c0_count();
  #endif
-    while ( (*(volatile u32 *)0xbf4012f0 & 0x1) == 0 );    //check for DLL relock
-    while ( (*(volatile u32 *)0xbf401300 & 0x1) == 0 );    //check for DLL relock
+    while ( (*(volatile u32 *)0xbf8014B0 & 0x1) == 0 );    //check for DLL relock
+//    while ( (*(volatile u32 *)0xbf8014E0 & 0x1) == 0 );    //check for DLL relock
 
 //        for (j = 0; j < 100000000; j++);
 
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
         g_extra_counter_end = read_c0_count();
  #endif
-    *(volatile u32 *)0xbf401070 &= ~(1<<0); //Put DDR out of self Refresh mode
-    *(volatile u32 *)0xbf401060 |= 0x1; //Power-up Selfrefresh exit
+    *(volatile u32 *)0xbf8010f0 &= ~(0x1); //Put DDR out of self Refresh mode
+//    *(volatile u32 *)0xbf8010f0 |= 0x100; //Power-up Selfrefresh exit
 
     __asm__("jr     %0"::"r"( end + 16 ));
 
@@ -1088,7 +1213,7 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
     BARRIER;
     memcpy((u8*)MBX_BASEADDRESS, (u8*)argv, MPS_MEM_SEG_DATASIZE);
 
-#if 0 
+#if 0
     /* Put MVPE's into 'configuration state' */
     set_c0_mvpcontrol(MVPCONTROL_VPC);
 
@@ -1109,19 +1234,23 @@ u32 cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
     evpe(vpe_flag);
     emt(dmt_flag);
 
-    ifx_update_asc_clock_settings();
-
-    update_sysclock(cgu_sys);
-
     local_irq_restore(sys_flag);
 
-    kfree(argv);
+	/* adjust baudrate */
+	ifx_update_asc_clock_settings();
+
+	/*	adjust compare value for system tick counter,
+		adjust clock event handling,
+		adjust loops_per_jiffies for udelay */
+	update_sysclock(cgu_sys, cpu_clk);
+
+//    local_irq_restore(sys_flag);
 
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
-    printk("Succeeded in switching to CPU %d, DDR %d, FPI %d, clock cycle %u. extra cycle %u\n",
+    printk(KERN_INFO "Succeeded in switching to CPU %d, DDR %d, FPI %d, clock cycle %u. extra cycle %u\n",
         cpu_clk, ddr_clk, fpi_clk, count_end - count_start, g_extra_counter_end - g_extra_counter_start);
  #else
-    printk("Succeeded in switching to CPU %d, DDR %d, FPI %d\n", cpu_clk, ddr_clk, fpi_clk);
+    printk(KERN_INFO "Succeeded in switching to CPU %d, DDR %d, FPI %d\n", cpu_clk, ddr_clk, fpi_clk);
  #endif
 
     return 0;
@@ -1148,6 +1277,9 @@ static int __init cgu_init(void)
     proc_file_create();
 #endif
 
+    /* malloc MPS backup mem */
+    argv = kmalloc(MPS_MEM_SEG_DATASIZE, GFP_KERNEL);
+
     ifx_cgu_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
 
@@ -1162,9 +1294,12 @@ static void __exit cgu_exit(void)
     proc_file_delete();
 #endif
 
+    /* free MPS backup mem */
+    kfree(argv);
+
     unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu");
     return;
-    
+
 }
 
 /*!
@@ -1175,22 +1310,24 @@ static void __exit cgu_exit(void)
  */
 unsigned int ifx_get_cpu_hz(void)
 {
+    unsigned int sys_clk;
+
+    switch ( *IFX_CGU_SYS & (0x01 << 8) )
+    {
+        case (0 << 8): sys_clk = CLOCK_500M; break;
+        case (1 << 8): sys_clk = CLOCK_600M; break;
+        default:       sys_clk = CLOCK_500M; break;
+    }
+
 #ifdef CONFIG_USE_EMULATOR
     return EMULATOR_CPU_SPEED;
 #else
-    switch ( *IFX_CGU_SYS & (0x0f << 4) )
+    switch ( *IFX_CGU_SYS & (0x07 << 4) )
     {
-        case (0 << 4): return CLOCK_600M;
-        case (1 << 4): return CLOCK_500M;
-        case (2 << 4): return CLOCK_393M; //cgu_get_pll1_fosc();
-        case (3 << 4): return CLOCK_333M;
-        case (4 << 4): return CLOCK_125M;
-        case (5 << 4): return CLOCK_125M;
-        case (6 << 4): return CLOCK_196_608M;
-        case (7 << 4): return CLOCK_166M;
-        case (8 << 4): return CLOCK_125M;
-        case (9 << 4): return CLOCK_125M;
-        default:       return CLOCK_393M;
+        case (0 << 4): return sys_clk;
+        case (1 << 4): return sys_clk >> 1;
+        case (2 << 4): return sys_clk >> 2;
+        default:       return sys_clk;
     }
 #endif
 }
@@ -1209,21 +1346,11 @@ unsigned int ifx_get_fpi_hz(void)
 #else
     switch (CGU_IF_CLK_FPI_CLK)
     {
-        case (0):  return CLOCK_62_5M;
-        case (1):  return CLOCK_62_5M;
-        case (2):  return CLOCK_83_5M;
-        case (3):  return CLOCK_125M;
-        case (4):  return CLOCK_125M;
-        case (5):  return CLOCK_125M;
-        case (6):  return CLOCK_167M;
-        case (7):  return CLOCK_200M;
-        case (8):  return CLOCK_250M;
-        case (9):  return CLOCK_300M;
-        case (10): return CLOCK_62_5M;
-        case (11): return CLOCK_98_304M;
-        case (12): return CLOCK_150M;
-        case (13): return CLOCK_196_608M;
-        default:   return CLOCK_98_304M;
+        case (6):  return CLOCK_125M;
+        case (5):  return CLOCK_250M;
+        case (1):  return CLOCK_300M;
+        case (2):  return CLOCK_150M;
+        default:   return CLOCK_125M;
     }
 #endif
 }

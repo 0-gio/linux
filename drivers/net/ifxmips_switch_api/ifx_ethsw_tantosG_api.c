@@ -13,7 +13,6 @@
 
 #include <switch_api/ifx_ethsw_PSB6970_core.h>
 #include <switch_api/ifx_ethsw_pm.h>
-#include <ifx_regs.h>
 
 /********************/
 /* Global Variables */
@@ -120,8 +119,6 @@ SWAPI_API_VERSION_GET_t ver[] =
 {
   {"Switch API Version", SWITCH_API_DRIVER_VERSION }
 };
-
-IFX_PSB6970_QoS_MfcCfg_t MfcCfgEntrys[IFX_PSB6970_MFC_RULES_MAX];
 
 /****************/
 /* IGMP Section */
@@ -498,9 +495,108 @@ IFX_return_t IFX_PSB6970_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_t
 
     return IFX_SUCCESS;
 }
+
 IFX_return_t IFX_PSB6970_MAC_TableEntryQuery(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableQuery_t *pPar)
 {
-   return IFX_ERROR;
+	IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
+    IFX_uint32_t value = 0;
+    IFX_uint16_t nTimeOutCnt;
+	pPar->bFound = IFX_FALSE;
+    nTimeOutCnt = 0;
+    do {
+       /*  Poll the BUSY bit till the hardware is ready to take a new command */
+       if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_BUSY, 0, &value) != IFX_SUCCESS)
+           return IFX_ERROR;
+       nTimeOutCnt++;
+    }while (value != 0 && nTimeOutCnt < IFX_PSB6970_TIMEOUTCOUNT);
+    if (nTimeOutCnt >= IFX_PSB6970_TIMEOUTCOUNT)
+        IFXOS_PRINT_INT_RAW(  "\n %s[%d]: Time is up!\n\n",__func__,__LINE__);
+
+    if (pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9 )
+    {
+    	IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, AR9_ADR_TB_CTL2_REG_CMD_OFFSET, IFX_PSB6970_MACTABLE_INIT_TO_FIRST<<16 );
+    }
+    else
+    {
+    	IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, TANTOS_3G_ATC5_CMD_OFFSET, IFX_PSB6970_MACTABLE_INIT_TO_FIRST );
+    }
+
+    nTimeOutCnt = 0;
+    do {
+       /*  Poll the busy BUSY bit till the hardware is ready to take a new command */
+       if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_BUSY, 0, &value) != IFX_SUCCESS)
+           return IFX_ERROR;
+       nTimeOutCnt++;
+    }while (value != 0 && nTimeOutCnt < IFX_PSB6970_TIMEOUTCOUNT);
+    if (nTimeOutCnt >= IFX_PSB6970_TIMEOUTCOUNT)
+        IFXOS_PRINT_INT_RAW(  "\n %s[%d]: Time is up!\n\n",__func__,__LINE__);
+
+	value = pPar->nFId;
+   /* write nFId from ATS3[107].FID[1:0] bits */
+   if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_FIDS, 0, value) != IFX_SUCCESS)
+   		return IFX_ERROR;
+
+    if (pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9 )
+    {
+        value = pPar->nMAC[2] << 24 |  pPar->nMAC[3] << 16 | pPar->nMAC[4] << 8 | pPar->nMAC[5];
+        if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ADDR31_0, 0, value) != IFX_SUCCESS)
+            return IFX_ERROR;
+        value = pPar->nMAC[0] << 8 | pPar->nMAC[1];
+        if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ADDR47_32, 0, value) != IFX_SUCCESS)
+            return IFX_ERROR;
+        IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, AR9_ADR_TB_CTL2_REG_CMD_OFFSET, IFX_PSB6970_MACTABLE_ENTRY_SEARCH_BY_MAC_AND_FID);
+    }
+    else
+    {
+        /* write nMAC[1],nMAC[0] to ATC0[104].ADDR15_0[15:0] bits */
+        value = pPar->nMAC[4] << 8 | pPar->nMAC[5];
+        if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ADDR15_0, 0, value) != IFX_SUCCESS)
+            return IFX_ERROR;
+        /* write nMAC[3],nMAC[2] to ATC1[105].ADDR31_16[15:0] bits */
+        value = pPar->nMAC[2] << 8 | pPar->nMAC[3];
+        if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ADDR31_16, 0, value) != IFX_SUCCESS)
+            return IFX_ERROR;
+        /* write nMAC[5],nMAC[4] to ATC2[106].ADDR47_32[15:0] bits */
+        value = pPar->nMAC[0] << 8 | pPar->nMAC[1];
+        if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ADDR47_32, 0, value) != IFX_SUCCESS)
+            return IFX_ERROR;
+
+        /* write IFX_PSB6970_MACTABLE_ENTRY_SEARCH_BY_MAC_AND_FID to ATC5[109] bits */
+        IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, TANTOS_3G_ATC5_CMD_OFFSET, IFX_PSB6970_MACTABLE_ENTRY_SEARCH_BY_MAC_AND_FID);
+    }
+
+    nTimeOutCnt = 0;
+    do {
+       /*  Poll the busy BUSY bit till the hardware is ready to take a new command */
+       if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_BUSY, 0, &value) != IFX_SUCCESS)
+           return IFX_ERROR;
+       nTimeOutCnt++;
+    }while (value != 0 && nTimeOutCnt < IFX_PSB6970_TIMEOUTCOUNT);
+    if (nTimeOutCnt >= IFX_PSB6970_TIMEOUTCOUNT)
+        IFXOS_PRINT_INT_RAW(  "\n %s[%d]: Time is up!\n\n",__func__,__LINE__);
+
+    /*  Read the ATS5[10F] to check the command result */
+    if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_RSLT, 0, &value) != IFX_SUCCESS)
+       return IFX_ERROR;
+
+    if ( value == IFX_PSB6970_MAC_COMMAND_OK )
+    {
+        /* read nFId from ATS3[107].FID[1:0] bits */
+        if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_FIDS, 0, &value) != IFX_SUCCESS)
+           return IFX_ERROR;
+        pPar->nFId = value;
+
+        /* read nAgeTimer from ATS4[108].ITAT[10:0] bits */
+        if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_ITATS, 0, &value) != IFX_SUCCESS)
+           return IFX_ERROR;
+        pPar->nAgeTimer = value;
+
+        /* read bStaticEntry from ATS4[108].INFOT[12] bit */
+        if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MAC_TABLE_INFOTS, 0, &value) != IFX_SUCCESS)
+            return IFX_ERROR;
+        pPar->bFound = IFX_TRUE;  
+    } 
+     return IFX_SUCCESS;
 }
 IFX_return_t IFX_PSB6970_MAC_TableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRemove_t *pPar)
 {
@@ -1502,6 +1598,20 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_
         return IFX_ERROR;
 
 #if 1
+	valid=0;
+	IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_VV, table_index, &value);
+	if (value ) {
+		// read TM bits
+		IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, table_index, &value);
+		tagmap = value;
+		if (pPar->bVLAN_TagEgress)
+			tagmap |= 1 << portIdx;
+		else
+			tagmap &= ~(1 << portIdx);
+		if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, table_index, tagmap) != IFX_SUCCESS)
+			return IFX_ERROR;
+	}
+#if 0
     // write to TM bits
     for ( i = 0; i < IFX_PSB6970_VLAN_ENTRY_MAX; i++ )
     {
@@ -1524,6 +1634,7 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_
                 return IFX_ERROR;
         }
     }
+#endif
     // write PVTAGMP bit
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_VLAN_PVTAGMP, portIdx, pPar->bVLAN_TagEgress) != IFX_SUCCESS)
         return IFX_ERROR;
@@ -2373,7 +2484,7 @@ IFX_return_t IFX_PSB6970_Create_GroupTable(IFX_void_t *pDevCtx, IFX_ETHSW_multic
             gMulticastTable[gMulticastTableEntryNumber].eIPVersion = pReg->eIPVersion;
             gMulticastTable[gMulticastTableEntryNumber].eModeMember = 0;
             gMulticastTableEntryNumber++;
-            IFX_ETHSW_DEBUG_PRINT("gMulticastTableEntryNumber=%d\n", gMulticastTableEntryNumber);
+            IFXOS_PRINT_INT_RAW("gMulticastTableEntryNumber=%d\n", gMulticastTableEntryNumber);
         }
     }
 
@@ -2479,14 +2590,14 @@ IFX_return_t IFX_PSB6970_GetFirstGIDEntry(IFX_void_t *pDevCtx, IFX_ETHSW_multica
     RegisterAccess.uCmd = IGMPTC5;
     RegisterAccess.eAccessType = IFX_ETHSW_IGMP_GID_GET;
 
-    if (IFX_PSB6970_MulticastTableAccessCommand(pDevCtx, &RegisterAccess) != IFX_ETHSW_IGMP_COMMAND_OK)
+    if (IFX_PSB6970_MulticastTableAccessCommand(pDevCtx, &RegisterAccess) != IFX_ETHSW_IGMP_COMMAND_OK) {
         return IFX_ERROR;
+    }
 
     pReg->nGDA = RegisterAccess.nGDA;
 
     pReg->nS3PMI = RegisterAccess.nS3PMI;
     pReg->nS3PMV = RegisterAccess.nS3PMV;
-
     return IFX_SUCCESS;
 }
 
@@ -2549,7 +2660,6 @@ IFX_return_t IFX_PSB6970_GetFirstSIPEntryByPort(IFX_void_t *pDevCtx, IFX_ETHSW_m
 {
     IFX_ETHSW_multicastTableRegisterAccess RegisterAccess;
     IFX_uint16_t IGMPTC5=0;
-
     // Write the GDA to register
     IFX_PSB6970_WriteGDA(pDevCtx, pReg->nGDA);
 
@@ -2652,7 +2762,6 @@ IFX_return_t IFX_PSB6970_AddSingleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_multic
     IFX_ETHSW_multicastTableRegisterAccess RegisterAccess;
     IFX_uint16_t IGMPTC5=0;
     IFX_ETHSW_IP_t uIP_Gsa;
-
     // Check IP version?
     if (pReg->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6)
     {
@@ -2671,7 +2780,7 @@ IFX_return_t IFX_PSB6970_AddSingleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_multic
     {
         // Write the IPv4 GDA to register
         IFX_PSB6970_WriteIPv4_GDA(pDevCtx, pReg->uIP_Gda.nIPv4);
-        IFX_ETHSW_DEBUG_PRINT("Write GDA=%x to register\n", pReg->uIP_Gda.nIPv4);
+//        IFXOS_PRINT_INT_RAW("Write GDA=%x to register\n", pReg->uIP_Gda.nIPv4);
         // Write the IPv4 GSA to register
         if (pReg->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)
         {
@@ -2729,7 +2838,7 @@ IFX_return_t IFX_PSB6970_RemoveSingleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_mul
     IFX_uint16_t IGMPTC5=0;
     IFX_ETHSW_IGMP_MemberMode_t eModeMember;
     IFX_ETHSW_IP_t uIP_Gsa;
-
+    
     // Get original eModeMember on port
     RegisterAccess.nPortId= pReg->nPortId;
     if ( pReg->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6)
@@ -2763,7 +2872,7 @@ IFX_return_t IFX_PSB6970_RemoveSingleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_mul
         if (eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)
         {
             uIP_Gsa.nIPv4 = 0;
-            IFX_PSB6970_WriteIPv4_GSA(pDevCtx, (IFX_uint16_t *)&uIP_Gsa.nIPv4);
+            IFX_PSB6970_WriteIPv4_GSA(pDevCtx, uIP_Gsa.nIPv4);
         }
         else
             IFX_PSB6970_WriteIPv4_GSA(pDevCtx, pReg->uIP_Gsa.nIPv4);
@@ -2831,8 +2940,9 @@ IFX_return_t IFX_PSB6970_RemoveMultipleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_m
     else
         RegisterAccess.nGDA = pReg->uIP_Gda.nIPv4 - 0xE0000000;
     // Get first eModeMember & GSA
-    if ( IFX_PSB6970_GetFirstSIPEntryByPort(pDevCtx, &RegisterAccess) != IFX_SUCCESS)
+    if ( IFX_PSB6970_GetFirstSIPEntryByPort(pDevCtx, &RegisterAccess) != IFX_SUCCESS) {
         return IFX_ERROR;
+    }
     else
     {
         if ( pReg->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6)
@@ -2854,8 +2964,9 @@ IFX_return_t IFX_PSB6970_RemoveMultipleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_m
         }
         RegisterAccess.eIPVersion = pReg->eIPVersion;
         // Remove first GSA
-        if ( IFX_PSB6970_RemoveSingleSIPEntry(pDevCtx, &RegisterAccess) != IFX_SUCCESS)
+        if ( IFX_PSB6970_RemoveSingleSIPEntry(pDevCtx, &RegisterAccess) != IFX_SUCCESS) {
             return IFX_ERROR;
+        }
 
         if ( pReg->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)
         {
@@ -2867,7 +2978,6 @@ IFX_return_t IFX_PSB6970_RemoveMultipleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_m
             RegisterAccess.eModeMember = IFX_ETHSW_IGMP_MEMBER_INCLUDE;
             if ( IFX_PSB6970_AddSingleSIPEntry(pDevCtx, &RegisterAccess) != IFX_SUCCESS)
                 return IFX_ERROR;
-
             // Add IPv4 entry.
             RegisterAccess.nPortId= pReg->nPortId;
             RegisterAccess.eIPVersion = pReg->eIPVersion;
@@ -2941,7 +3051,7 @@ IFX_return_t IFX_PSB6970_RemoveMultipleSIPEntry(IFX_void_t *pDevCtx, IFX_ETHSW_m
 
                 if ( pReg->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6)
                 {
-                    IFX_ETHSW_DEBUG_PRINT("Remove a entry (GDA=%x:%x, GSA=%x:%x:%x) on Port[%d]\n",
+                    IFXOS_PRINT_INT_RAW("Remove a entry (GDA=%x:%x, GSA=%x:%x:%x) on Port[%d]\n",
                           pReg->uIP_Gda.nIPv6[6], pReg->uIP_Gda.nIPv6[7],
                           uIP_Gsa.nIPv6[5], uIP_Gsa.nIPv6[6], uIP_Gsa.nIPv6[7], pReg->nPortId);
                 }
@@ -2984,7 +3094,7 @@ IFX_return_t IFX_PSB6970_RemoveIGMP_HWTable(IFX_void_t *pDevCtx, IFX_ETHSW_multi
         if (pReg->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6)
         {
             IFX_PSB6970_CopyIPV6(&uIP_Gda.nIPv6, &RegisterAccess.uIP_Gda.nIPv6);
-            IFX_ETHSW_DEBUG_PRINT("First IPv6_GDA = %x:%x\n", RegisterAccess.uIP_Gda.nIPv6[6], RegisterAccess.uIP_Gda.nIPv6[7] );
+            IFXOS_PRINT_INT_RAW("First IPv6_GDA = %x:%x\n", RegisterAccess.uIP_Gda.nIPv6[6], RegisterAccess.uIP_Gda.nIPv6[7] );
         }
         else
             ipv4_gda = RegisterAccess.uIP_Gda.nIPv4;
@@ -3052,7 +3162,7 @@ IFX_return_t IFX_PSB6970_CreateSIPEntryByGID(IFX_void_t *pDevCtx, IFX_ETHSW_mult
     IFX_uint8_t i;
     IFX_ETHSW_IP_t uIP_Gsa;
     IFX_ETHSW_IP_Select_t eIPVersion;
-
+    
     for (i=0; i<pEthSWDevHandle->nPortNumber; i++)
     {
         RegisterAccess.nPortId= i;
@@ -3222,7 +3332,7 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_m
     if (portIdx > 6)
         return IFX_ERROR;
 
-    if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+ //   if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
     {
         IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MULTICAST_DRP, 0, &value);
 
@@ -3249,8 +3359,8 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_m
 
     }
 #endif
-    else
-        return IFX_ERROR;
+//    else
+ //       return IFX_ERROR;
     return IFX_SUCCESS;
 }
 
@@ -3259,7 +3369,7 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_
     IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
     IFX_uint32_t value;
 
-    if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+//    if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
     {
         IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MULTICAST_DRP, 0, &value);
         pPar->nPortId = value;
@@ -3270,8 +3380,8 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_
         pPar->nPortId = pEthSWDevHandle->nRouterPort;
     }
 #endif
-    else
-        return IFX_ERROR;
+//    else
+ //       return IFX_ERROR;
 
     return IFX_SUCCESS;
 }
@@ -3286,7 +3396,7 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHS
         return IFX_ERROR;
 
 
-    if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+//    if (pEthSWDevHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
     {
         IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MULTICAST_DRP, 0, &value);
 
@@ -3313,8 +3423,8 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHS
 
     }
 #endif
-    else
-        return IFX_ERROR;
+//    else
+ //       return IFX_ERROR;
 
     return IFX_SUCCESS;
 }
@@ -3423,12 +3533,12 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 			Use IP for searching group ID  enabled*/
 			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
 				return IFX_ERROR;
-			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7CC0)!= IFX_SUCCESS)
 				return IFX_ERROR;
-			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x7803)!= IFX_SUCCESS)
 				return IFX_ERROR;
-			//if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
-			//    return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
+			    return IFX_ERROR;
 			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
 				return IFX_ERROR;
 			 /* IGMP/MLD Enabled for all ports */
@@ -3438,9 +3548,9 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 			}
 			pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING;
 			// Set MS.RV
-			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_RV, 0, pPar->nRobust);
+//			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_RV, 0, pPar->nRobust);
 			// Set MIC.QI
-			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_QI, 0, pPar->nQueryInterval);
+//			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_QI, 0, pPar->nQueryInterval);
 
             break;
         case IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD:
@@ -3451,12 +3561,12 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 			Use IP for searching group ID  enabled*/
         	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
         		return IFX_ERROR;
-        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7CC0)!= IFX_SUCCESS)
         		return IFX_ERROR;
-        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x7803)!= IFX_SUCCESS)
         		return IFX_ERROR;
-        	//if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
-        	//    return IFX_ERROR;
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
+        	    return IFX_ERROR;
         	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
         		return IFX_ERROR;
              for (i = 0; i < IFX_PSB6970_TANTOSXG_PORT_NUMBER; i++) {
@@ -3488,7 +3598,8 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
         IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_IPMPT, 0, IFX_FALSE);
     }
 
-	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
+//	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) 
+	{
 		switch (pPar->eForwardPort ) {
     		case IFX_ETHSW_PORT_FORWARD_DEFAULT:
     			// Set MS.SCPA
@@ -3508,8 +3619,9 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 				break;
 			case IFX_ETHSW_PORT_FORWARD_PORT:
 				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 3);
-				// Set HIPI
+//				// Set HIPI
 				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 0);
+				break;
 			default:
 				IFXOS_PRINT_INT_RAW(  "[%d]: \n",__LINE__);
 				IFXOS_PRINT_INT_RAW(   "[%d]: eForwardPort: This Mode doesn't exists\n",__LINE__);
@@ -3523,7 +3635,10 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
     IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPPE, 0, 1);
     // Set MS.SCPP to 'Queue number'
     IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPP, 0, pPar->nClassOfService);
-
+	// Set MS.RV
+	IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_RV, 0, pPar->nRobust);
+	// Set MIC.QI
+	IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_QI, 0, pPar->nQueryInterval);
     // Set CCR.IRSJA
     if ( pPar->eSuppressionAggregation == IFX_ETHSW_MULTICAST_REPORT_JOIN )
         value = 0;
@@ -3668,7 +3783,10 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_
     IFX_uint8_t nS3PMV;
     IFX_uint32_t nGDA;
     IFX_ETHSW_IP_Select_t eIPVersion = IFX_ETHSW_IP_SELECT_IPV4;
-
+	if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9 ) {
+		IFXOS_PRINT_INT_RAW(  "This will not supported on AR9\n");
+		return IFX_ERROR;
+	}
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MULTICAST_IGMPV3E, 0, &value) != IFX_SUCCESS)
         return IFX_ERROR;
     IGMPV3_Enable = value;
@@ -3698,7 +3816,7 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_
             // no IGMP table exist
             pPar->bInitial = IFX_FALSE;
             pPar->bLast = IFX_TRUE;
-            return IFX_ERROR;
+ //           return IFX_ERROR;
         }
         else
         {
@@ -3717,7 +3835,8 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_
                     //pPar->bLast = IFX_TRUE;
                     //return IFX_ERROR;
                 }
-                IFX_ETHSW_DEBUG_PRINT("First IPv6_GSA = %x:%x:%x\n", RegisterAccess.uIP_Gsa.nIPv6[5], RegisterAccess.uIP_Gsa.nIPv6[6], RegisterAccess.uIP_Gsa.nIPv6[7] );
+               IFX_ETHSW_DEBUG_PRINT("First IPv6_GSA = %x:%x:%x\n", RegisterAccess.uIP_Gsa.nIPv6[5], RegisterAccess.uIP_Gsa.nIPv6[6], RegisterAccess.uIP_Gsa.nIPv6[7] );
+                 
             }
             else
             {
@@ -3843,6 +3962,10 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHS
     IFX_boolean_t IGMPV3_Enable;
     IFX_ETHSW_multicastTableRegisterAccess RegisterAccess;
 
+	if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9 ) {
+		IFXOS_PRINT_INT_RAW(  "This will not supported on AR9\n");
+		return IFX_ERROR;
+	}
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, MULTICAST_IGMPV3E, 0, &value) != IFX_SUCCESS)
         return IFX_ERROR;
     IGMPV3_Enable = value;
@@ -4403,11 +4526,11 @@ IFX_return_t IFX_PSB6970_MDIO_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *
 
     // Request device configuration. Provide this information to the calling application.
     if ( value == 1 )
-         pPar->eMDIO_Speed = IFX_ETHSW_MDIO_SPEED_HIGH;
+         pPar->nMDIO_Speed = 0;	//IFX_ETHSW_MDIO_SPEED_HIGH;
     else if ( value == 4 )
-         pPar->eMDIO_Speed = IFX_ETHSW_MDIO_SPEED_NORM;
+         pPar->nMDIO_Speed = 1;	//IFX_ETHSW_MDIO_SPEED_NORM;
     else if ( value == 12 )
-         pPar->eMDIO_Speed = IFX_ETHSW_MDIO_SPEED_SLOW;
+         pPar->nMDIO_Speed = 2;	//IFX_ETHSW_MDIO_SPEED_SLOW;
     else
         return IFX_ERROR;
 
@@ -4423,11 +4546,11 @@ IFX_return_t IFX_PSB6970_MDIO_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *
 
     // Translate the requested configuration into device specific register
     // commands and write the configuration over Register Access Layer to the device.
-    if ( pPar->eMDIO_Speed == IFX_ETHSW_MDIO_SPEED_HIGH )
+    if ( pPar->nMDIO_Speed == 0 /*IFX_ETHSW_MDIO_SPEED_HIGH */)
          value = 1;
-    else if ( pPar->eMDIO_Speed == IFX_ETHSW_MDIO_SPEED_NORM )
+    else if ( pPar->nMDIO_Speed == 1 /* IFX_ETHSW_MDIO_SPEED_NORM */ )
          value = 4;
-    else if ( pPar->eMDIO_Speed == IFX_ETHSW_MDIO_SPEED_SLOW )
+    else if ( pPar->nMDIO_Speed == 2 /* IFX_ETHSW_MDIO_SPEED_SLOW*/ )
          value = 12;
     else
         return IFX_ERROR;
@@ -4698,60 +4821,67 @@ IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
     }
     else // AR9 internal switch
     {
-        if ( portIdx == 1 )
-        {
-            if ( pEthSWDevHandle->PortConfig[portIdx].bPHYDown == IFX_FALSE)
-            {
-                // read duplex status
-                value = IFX_PSB6970_GPHY_DUPLEX_STATUS_Get(pEthSWDevHandle, IFX_PSB6970_INTERNAL_SWITCH_EXTERNAL_GPHY_ID);
-                if ( value == 1)
-                    pPar->eDuplex = IFX_ETHSW_DUPLEX_FULL;
-                else
-                    pPar->eDuplex = IFX_ETHSW_DUPLEX_HALF;
-
-                // read speed status
-                // 10M, 100M, 1000M
-                value = IFX_PSB6970_GPHY_SPEED_STATUS_Get(pEthSWDevHandle, IFX_PSB6970_INTERNAL_SWITCH_EXTERNAL_GPHY_ID);
-                if ( value == 0)
-                    pPar->eSpeed = IFX_ETHSW_PORT_SPEED_10;
-                else if (value == 1)
-                    pPar->eSpeed = IFX_ETHSW_PORT_SPEED_100;
-                else if (value == 2)
-                  pPar->eSpeed = IFX_ETHSW_PORT_SPEED_1000;
-
-                // read link status
-                value = IFX_PSB6970_PHY_LINK_STATUS_Get(pEthSWDevHandle, IFX_PSB6970_INTERNAL_SWITCH_EXTERNAL_GPHY_ID);
-                if ( value == 0 )
-                    pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
-                else if ( value == 1 )
-                    pPar->eLink = IFX_ETHSW_PORT_LINK_UP;
-            }
-            else
-            {
-                pPar->eDuplex = 0;
-                pPar->eSpeed = 0;
-                pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
-            }
-
-            // read MII mode
-            if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P1IS, 0, &value)!= IFX_SUCCESS)
+		if ( pEthSWDevHandle->PortConfig[portIdx].bPHYDown == IFX_FALSE) {
+		// read duplex status
+			if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_PDS, portIdx, &value)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if ( value == 1 )
+				pPar->eDuplex = IFX_ETHSW_DUPLEX_FULL;
+			else
+				pPar->eDuplex = IFX_ETHSW_DUPLEX_HALF;
+			// read speed status
+		
+			if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_PSHS, portIdx, &speed_high)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if (speed_high == IFX_TRUE) {
+				pPar->eSpeed = IFX_ETHSW_PORT_SPEED_1000;
+			}  else {
+				if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_PSS, portIdx, &speed)!= IFX_SUCCESS)
+					return IFX_ERROR;
+				if (speed == IFX_TRUE)
+					pPar->eSpeed = IFX_ETHSW_PORT_SPEED_100;
+				else
+					pPar->eSpeed = IFX_ETHSW_PORT_SPEED_10;
+			}
+			if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_PLS, portIdx, &speed)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if ( value == 1 )
+				pPar->eLink = IFX_ETHSW_PORT_LINK_UP;
+			else 
+				pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
+		} else {
+			pPar->eDuplex = 0;
+          	pPar->eSpeed = 0;
+          	pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
+        }
+        if ( portIdx == 1 ) {
+        	// read MII mode
+        	if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P1IS, 0, &value)!= IFX_SUCCESS)
+        		return IFX_ERROR;
+        } else if (portIdx == 0 ) {
+         	if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P0IS, 0, &value)!= IFX_SUCCESS)
                 return IFX_ERROR;
-            if ( value == 0 )
-                  pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RGMII;
-            else if ( value == 1 )
-                  pPar->eMII_Mode = IFX_ETHSW_PORT_HW_MII;
-            else if ( value == 3 )
-                  pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RMII;
+        }
+        if ( value == 0 )
+        	pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RGMII;
+        else if ( value == 1 )
+        	pPar->eMII_Mode = IFX_ETHSW_PORT_HW_MII;
+        else if ( value == 3 )
+        	pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RMII;
+		if ( portIdx == 1 ) {
+			// read clock mode
+			if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P1CKIO, 0, &value)!= IFX_SUCCESS)
+				return IFX_ERROR;
+		} else if (portIdx == 0 ) {
+			// read clock mode
+			if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P0CKIO, 0, &value)!= IFX_SUCCESS)
+				return IFX_ERROR;
+		}
+		if ( value == 0 )
+			pPar->eClkMode = IFX_ETHSW_PORT_CLK_SLAVE;
+		else
+			pPar->eClkMode = IFX_ETHSW_PORT_CLK_MASTER;
 
-            // read clock mode
-            if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, PORT_RGMII_GMII_P1CKIO, 0, &value)!= IFX_SUCCESS)
-                   return IFX_ERROR;
-            if ( value == 0 )
-                pPar->eClkMode = IFX_ETHSW_PORT_CLK_SLAVE;
-            else
-                pPar->eClkMode = IFX_ETHSW_PORT_CLK_MASTER;
-
-        } //  portIdx == 1
     }
     pPar->eMII_Type = IFX_ETHSW_PORT_MAC;
 
@@ -5665,13 +5795,13 @@ IFX_return_t IFX_PSB6970_RMON_Get(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_cnt_t *pPa
 
 IFX_return_t IFX_PSB6970_VersionGet(IFX_void_t *pDevCtx, IFX_ETHSW_version_t *pPar)
 {
-   if (pPar->nId >= (sizeof(ver)/sizeof(SWAPI_API_VERSION_GET_t)))
-       return IFX_ERROR;
-
-   strcpy(pPar->cName, ver[pPar->nId].cName);
-   strcpy(pPar->cVersion, ver[pPar->nId].cVersion);
+   IFX_uint16_t nId = pPar->nId;
+   memset(pPar, 0x00, sizeof(IFX_ETHSW_version_t));
+   if (nId < (sizeof(ver)/sizeof(SWAPI_API_VERSION_GET_t))) {
+        strcpy(pPar->cName, ver[pPar->nId].cName);
+        strcpy(pPar->cVersion, ver[pPar->nId].cVersion);
+   }
    return IFX_SUCCESS;
-
 }
 
 IFX_return_t IFX_PSB6970_WoL_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar)
@@ -7116,10 +7246,14 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN
         	IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_M, pEthSWDevHandle->vlan_table_index, &regValue);
 			pPar->nPortId			= (regValue & 0x7F);
 			IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, pEthSWDevHandle->vlan_table_index, &regValue);
+#if 1
+				pPar->nTagId 	= regValue;
+#else
 			if ( regValue )
 				pPar->nTagId 	= IFX_ENABLE;
 			else
 				pPar->nTagId 	= IFX_DISABLE;
+#endif
         }
 		pPar->bInitial = IFX_FALSE;
 		pPar->bLast = IFX_FALSE;
@@ -7135,10 +7269,14 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN
 				IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_M, pEthSWDevHandle->vlan_table_index, &regValue);
 				pPar->nPortId			= (regValue & 0x7F);
 				IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, pEthSWDevHandle->vlan_table_index, &regValue);
+#if 1
+				pPar->nTagId 	= regValue;
+#else
 				if ( regValue )
 					pPar->nTagId 	= IFX_ENABLE;
 				else
 					pPar->nTagId 	= IFX_DISABLE;
+#endif
 			}
 		}
 	} else {
@@ -7986,7 +8124,10 @@ IFX_void_t *IFX_PSB6970_SwitchCoreInit(IFX_PSB6970_switchCoreInit_t *pInit )
     IFX_PSB6970_switchDev_t *pDev;
 
     pDev = (IFX_PSB6970_switchDev_t*) IFXOS_BlockAlloc (sizeof (IFX_PSB6970_switchDev_t));
-
+	if (pDev == IFX_NULL) {
+		 IFXOS_PRINT_INT_RAW(  "\n %s[%d]: (Memory allocation failed)!\n\n",__func__,__LINE__);
+		 return (pDev);	
+	}
     pDev->pRML_Dev = pInit->pDev;
     pDev->eDev = pInit->eDev;
 
@@ -8311,10 +8452,12 @@ IFX_return_t IFX_PSB6970_BackupAllRegisters ( IFX_void_t *pDevCtx)
     }
     else if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9)   // AR9 internal switch
     {
-        for (i=0; i<0x1B4; i=i+4)
+ //       for (i=0; i<0x1B4; i=i+4)
+ 		  for (i=0; i<(IFX_AR9_REGISTER_NUMBER_MAX/4); i++)
         {
             IFX_uint32_t value;
-            IFX_PSB6970_RML_RegisterGet(pEthSWDevHandle->pRML_Dev, i, &value);
+//            IFX_PSB6970_RML_RegisterGet(pEthSWDevHandle->pRML_Dev, i, &value);
+			IFX_PSB6970_RML_RegisterGet(pEthSWDevHandle->pRML_Dev, (i*4), &value);
             pEthSWDevHandle->Registers[i] = value;
         }
     }
@@ -8346,9 +8489,12 @@ IFX_return_t IFX_PSB6970_RestoreAllRegisters ( IFX_void_t *pDevCtx)
     }
     else if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9)   // AR9 internal switch
     {
-        for (i=0; i<0x1B4; i=i+4)
+//        for (i=0; i<0x1B4; i=i+4)
+         for (i=0; i<(IFX_AR9_REGISTER_NUMBER_MAX/4); i++)
         {
-            IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, i, pEthSWDevHandle->Registers[i] );
+//            IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, i, pEthSWDevHandle->Registers[i] );
+			  IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, (i*4), pEthSWDevHandle->Registers[i] );
+            
         }
     }
     return IFX_SUCCESS;

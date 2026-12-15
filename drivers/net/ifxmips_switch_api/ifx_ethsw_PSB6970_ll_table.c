@@ -12,28 +12,39 @@
 #include <switch_api/ifx_ethsw_PSB6970_ll.h>
 #include <switch_api/ifx_ethsw_ll_fkt.h>
 
-#undef IFX_ETHSW_SW_FKT
+//#undef IFX_ETHSW_SW_FKT
 #define IFX_ETHSW_SW_FKT(x, y) x? (IFX_ll_fkt)y : IFX_NULL
 
-#ifndef CONFIG_8021X
- #define CONFIG_8021X 1
+#ifdef CONFIG_LTQ_8021X
+	#define CONFIG_LTQ_8021X		1
+#else
+	#define CONFIG_LTQ_8021X		0
 #endif
-#ifndef CONFIG_MULTICAST
- #define CONFIG_MULTICAST 1
+#ifdef CONFIG_LTQ_MULTICAST
+	#define CONFIG_LTQ_MULTICAST	1
+#else
+	#define CONFIG_LTQ_MULTICAST	0
 #endif
-#ifndef CONFIG_QOS
- #define CONFIG_QOS 1
+#ifdef CONFIG_LTQ_QOS
+	#define CONFIG_LTQ_QOS			1
+#else
+	#define CONFIG_LTQ_QOS			0
 #endif
-#ifndef CONFIG_STP
- #define CONFIG_STP 1
+#ifdef CONFIG_LTQ_STP
+	#define CONFIG_LTQ_STP			1
+#else
+	#define CONFIG_LTQ_STP			0
 #endif
-#ifndef CONFIG_VLAN
- #define CONFIG_VLAN 1
+#ifdef CONFIG_LTQ_VLAN
+	#define CONFIG_LTQ_VLAN			1
+#else
+	#define CONFIG_LTQ_VLAN			0
 #endif
-#ifndef CONFIG_WOL
- #define CONFIG_WOL 1
+#ifdef CONFIG_LTQ_WOL
+	#define CONFIG_LTQ_WOL			1
+#else
+	#define CONFIG_LTQ_WOL			0
 #endif
-
 IFX_ll_fkt ifx_ethsw_PSB6970_fkt_ptr_tbl [] =
 {
    /* 0x00 */
@@ -49,53 +60,53 @@ IFX_ll_fkt ifx_ethsw_PSB6970_fkt_ptr_tbl [] =
    /* Command: IFX_ETHSW_MAC_TABLE_CLEAR ; Index: 0x05 */
    (IFX_ll_fkt) IFX_PSB6970_MAC_TableClear,
    /* Command: IFX_ETHSW_STP_PORT_CFG_SET ; Index: 0x06 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_STP , IFX_PSB6970_STP_PortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_STP , IFX_PSB6970_STP_PortCfgSet),
    /* Command: IFX_ETHSW_STP_PORT_CFG_GET ; Index: 0x07 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_STP , IFX_PSB6970_STP_PortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_STP , IFX_PSB6970_STP_PortCfgGet),
    /* Command: IFX_ETHSW_STP_BPDU_RULE_SET ; Index: 0x08 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_STP , IFX_PSB6970_STP_BPDU_RuleSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_STP , IFX_PSB6970_STP_BPDU_RuleSet),
    /* Command: IFX_ETHSW_STP_BPDU_RULE_GET ; Index: 0x09 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_STP , IFX_PSB6970_STP_BPDU_RuleGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_STP , IFX_PSB6970_STP_BPDU_RuleGet),
    /* Command: IFX_ETHSW_8021X_EAPOL_RULE_GET ; Index: 0x0A */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_8021X , IFX_PSB6970_8021X_EAPOL_RuleGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_8021X , IFX_PSB6970_8021X_EAPOL_RuleGet),
    /* Command: IFX_ETHSW_8021X_EAPOL_RULE_SET ; Index: 0x0B */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_8021X , IFX_PSB6970_8021X_EAPOL_RuleSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_8021X , IFX_PSB6970_8021X_EAPOL_RuleSet),
    /* Command: IFX_ETHSW_8021X_PORT_CFG_GET ; Index: 0x0C */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_8021X , IFX_PSB6970_8021X_PortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_8021X , IFX_PSB6970_8021X_PortCfgGet),
    /* Command: IFX_ETHSW_8021X_PORT_CFG_SET ; Index: 0x0D */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_8021X , IFX_PSB6970_8021X_PortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_8021X , IFX_PSB6970_8021X_PortCfgSet),
    /* Command: IFX_ETHSW_VLAN_RESERVED_ADD ; Index: 0x0E */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_ReservedAdd),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_ReservedAdd),
    /* Command: IFX_ETHSW_VLAN_RESERVED_REMOVE ; Index: 0x0F */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_ReservedRemove),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_ReservedRemove),
    /* Command: IFX_ETHSW_VLAN_PORT_CFG_GET ; Index: 0x10 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_PortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_PortCfgGet),
    /* Command: IFX_ETHSW_VLAN_PORT_CFG_SET ; Index: 0x11 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_PortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_PortCfgSet),
    /* Command: IFX_ETHSW_VLAN_ID_CREATE ; Index: 0x12 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_IdCreate),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_IdCreate),
    /* Command: IFX_ETHSW_VLAN_ID_DELETE ; Index: 0x13 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_IdDelete),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_IdDelete),
    /* Command: IFX_ETHSW_VLAN_PORT_MEMBER_ADD ; Index: 0x14 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_PortMemberAdd),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_PortMemberAdd),
    /* Command: IFX_ETHSW_VLAN_PORT_MEMBER_REMOVE ; Index: 0x15 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_PortMemberRemove),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_PortMemberRemove),
    /* Command: IFX_ETHSW_VLAN_PORT_MEMBER_READ ; Index: 0x16 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_PortMemberRead),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_PortMemberRead),
    /* Command: IFX_ETHSW_VLAN_ID_GET ; Index: 0x17 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_VLAN , IFX_PSB6970_VLAN_IdGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_VLAN , IFX_PSB6970_VLAN_IdGet),
    /* Command: IFX_ETHSW_QOS_PORT_CFG_SET ; Index: 0x18 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortCfgSet),
    /* Command: IFX_ETHSW_QOS_PORT_CFG_GET ; Index: 0x19 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortCfgGet),
    /* Command: IFX_ETHSW_QOS_DSCP_CLASS_SET ; Index: 0x1A */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_DSCP_ClassSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_DSCP_ClassSet),
    /* Command: IFX_ETHSW_QOS_DSCP_CLASS_GET ; Index: 0x1B */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_DSCP_ClassGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_DSCP_ClassGet),
    /* Command: IFX_ETHSW_QOS_PCP_CLASS_SET ; Index: 0x1C */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PCP_ClassSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PCP_ClassSet),
    /* Command: IFX_ETHSW_QOS_PCP_CLASS_GET ; Index: 0x1D */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PCP_ClassGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PCP_ClassGet),
    /* 0x1E */
    (IFX_ll_fkt) IFX_NULL,
    /* 0x1F */
@@ -153,21 +164,21 @@ IFX_ll_fkt ifx_ethsw_PSB6970_fkt_ptr_tbl [] =
    /* 0x39 */
    (IFX_ll_fkt) IFX_NULL,
    /* Command: IFX_ETHSW_MULTICAST_SNOOP_CFG_SET ; Index: 0x3A */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastSnoopCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastSnoopCfgSet),
    /* Command: IFX_ETHSW_MULTICAST_SNOOP_CFG_GET ; Index: 0x3B */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastSnoopCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastSnoopCfgGet),
    /* Command: IFX_ETHSW_MULTICAST_ROUTER_PORT_ADD ; Index: 0x3C */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastRouterPortAdd),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastRouterPortAdd),
    /* Command: IFX_ETHSW_MULTICAST_ROUTER_PORT_REMOVE ; Index: 0x3D */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastRouterPortRemove),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastRouterPortRemove),
    /* Command: IFX_ETHSW_MULTICAST_ROUTER_PORT_READ ; Index: 0x3E */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastRouterPortRead),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastRouterPortRead),
    /* Command: IFX_ETHSW_MULTICAST_TABLE_ENTRY_ADD ; Index: 0x3F */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastTableEntryAdd),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastTableEntryAdd),
    /* Command: IFX_ETHSW_MULTICAST_TABLE_ENTRY_REMOVE ; Index: 0x40 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastTableEntryRemove),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastTableEntryRemove),
    /* Command: IFX_ETHSW_MULTICAST_TABLE_ENTRY_READ ; Index: 0x41 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_MULTICAST , IFX_PSB6970_MulticastTableEntryRead),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_MULTICAST , IFX_PSB6970_MulticastTableEntryRead),
    /* Command: IFX_ETHSW_HW_INIT ; Index: 0x42 */
    (IFX_ll_fkt) IFX_PSB6970_HW_Init,
    /* Command: IFX_ETHSW_VERSION_GET ; Index: 0x43 */
@@ -227,13 +238,13 @@ IFX_ll_fkt ifx_ethsw_PSB6970_fkt_ptr_tbl [] =
    /* Command: IFX_ETHSW_MDIO_DATA_WRITE ; Index: 0x5E */
    (IFX_ll_fkt) IFX_PSB6970_MDIO_DataWrite,
    /* Command: IFX_ETHSW_WOL_CFG_SET ; Index: 0x5F */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_WOL , IFX_PSB6970_WoL_CfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_WOL , IFX_PSB6970_WoL_CfgSet),
    /* Command: IFX_ETHSW_WOL_CFG_GET ; Index: 0x60 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_WOL , IFX_PSB6970_WoL_CfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_WOL , IFX_PSB6970_WoL_CfgGet),
    /* Command: IFX_ETHSW_WOL_PORT_CFG_SET ; Index: 0x61 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_WOL , IFX_PSB6970_WoL_PortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_WOL , IFX_PSB6970_WoL_PortCfgSet),
    /* Command: IFX_ETHSW_WOL_PORT_CFG_GET ; Index: 0x62 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_WOL , IFX_PSB6970_WoL_PortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_WOL , IFX_PSB6970_WoL_PortCfgGet),
 };
 
 IFX_ETHSW_lowLevelFkts_t ifx_ethsw_PSB6970_fkt_tbl =
@@ -251,35 +262,35 @@ IFX_ll_fkt ifx_psb6970_fkt_ptr_tbl [] =
    /* Command: IFX_PSB6970_RESET ; Index: 0x01 */
    (IFX_ll_fkt) IFX_PSB6970_Reset,
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_CFG_SET ; Index: 0x02 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperCfgSet),
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_CFG_GET ; Index: 0x03 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperCfgGet),
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_STRICT_SET ; Index: 0x04 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperStrictSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperStrictSet),
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_STRICT_GET ; Index: 0x05 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperStrictGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperStrictGet),
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_WFQ_SET ; Index: 0x06 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperWfqSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperWfqSet),
    /* Command: IFX_PSB6970_QOS_PORT_SHAPER_WFQ_GET ; Index: 0x07 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortShaperWfqGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortShaperWfqGet),
    /* Command: IFX_PSB6970_QOS_PORT_POLICER_SET ; Index: 0x08 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortPolicerSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortPolicerSet),
    /* Command: IFX_PSB6970_QOS_PORT_POLICER_GET ; Index: 0x09 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_PortPolicerGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_PortPolicerGet),
    /* Command: IFX_PSB6970_QOS_MFC_PORT_CFG_SET ; Index: 0x0A */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_MfcPortCfgSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_MfcPortCfgSet),
    /* Command: IFX_PSB6970_QOS_MFC_PORT_CFG_GET ; Index: 0x0B */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_MfcPortCfgGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_MfcPortCfgGet),
    /* Command: IFX_PSB6970_QOS_MFC_ADD ; Index: 0x0C */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_MfcAdd),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_MfcAdd),
    /* Command: IFX_PSB6970_QOS_MFC_DEL ; Index: 0x0D */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_MfcDel),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_MfcDel),
    /* Command: IFX_PSB6970_QOS_MFC_ENTRY_READ ; Index: 0x0E */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_MfcEntryRead),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_MfcEntryRead),
    /* Command: IFX_PSB6970_QOS_STORM_SET ; Index: 0x0F */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_StormSet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_StormSet),
    /* Command: IFX_PSB6970_QOS_STORM_GET ; Index: 0x10 */
-   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_QOS , IFX_PSB6970_QoS_StormGet),
+   (IFX_ll_fkt) IFX_ETHSW_SW_FKT( CONFIG_LTQ_QOS , IFX_PSB6970_QoS_StormGet),
    /* Command: IFX_PSB6970_POWER_MANAGEMENT_SET ; Index: 0x11 */
    (IFX_ll_fkt) IFX_PSB6970_PowerManagementSet,
    /* Command: IFX_PSB6970_POWER_MANAGEMENT_GET ; Index: 0x12 */

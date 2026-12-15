@@ -44,7 +44,7 @@ avm_power-objs	+=   \
 					 we_led.o \
 					 we_wlan.o 
 endif
-ifeq ($(CONFIG_MIPS_FUSIV),y)
+ifeq ($(CONFIG_FUSIV_VX180),y)
 avm_power-objs	+=   \
 					 wyatt_earp_vx180.o \
 					 i2c.o

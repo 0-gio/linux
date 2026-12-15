@@ -79,7 +79,7 @@
 
 
 #define IFX_SSC_SEM_INIT(sem)   \
-    init_MUTEX(&(sem))
+    sema_init(&sem, 1)
 
 #define IFX_SSC_SEM_LOCK(sem)   \
     down(&(sem))
@@ -197,14 +197,14 @@ struct ifx_ssc_statistics {
     u32 txUnErr;     /*!< TX Underrun error */
     u32 rxOvErr;     /*!< RX Overflow error */
     u32 rxUnErr;     /*!< RX Underrun error */
-    u32 rxBytes;     /*!< Received bytes */
-    u32 txBytes;     /*!< Transmitted bytes */
-    u32 txFifo;      /*!< Transmit transactions in FIFO */
-    u32 txDma;       /*!< Transmit transactions in DMA */
-    u32 txDmaBytes;  /*!< Transmit bytes in DMA mode */
-    u32 rxFifo;      /*!< Receive transactions in FIFO */
-    u32 rxDma;       /*!< Receive transactions in FIFO */
-    u32 rxDmaBytes;  /*!< Receive bytes in DMA mode */
+    u64 rxBytes;     /*!< Received bytes */
+    u64 txBytes;     /*!< Transmitted bytes */
+    u64 txFifo;      /*!< Transmit transactions in FIFO */
+    u64 txDma;       /*!< Transmit transactions in DMA */
+    u64 txDmaBytes;  /*!< Transmit bytes in DMA mode */
+    u64 rxFifo;      /*!< Receive transactions in FIFO */
+    u64 rxDma;       /*!< Receive transactions in FIFO */
+    u64 rxDmaBytes;  /*!< Receive bytes in DMA mode */
 };
 
 
@@ -258,6 +258,7 @@ typedef struct IFX_SSC_QUEUE {
 enum {
     IFX_SSC_DIR_RX = 0,
     IFX_SSC_DIR_TX,
+    IFX_SSC_DIR_TXRX,
 };
 
 enum {
@@ -269,14 +270,15 @@ enum {
   \brief SSC bus device statistics
  */
 struct ifx_ssc_device_stats {
-    u32 rxBytes;      /*!< Received bytes */
-    u32 txBytes;      /*!< Transmitted bytes */
+    u64 rxBytes;      /*!< Received bytes */
+    u64 txBytes;      /*!< Transmitted bytes */
     u32 dup_qentries; /*!< Duplicated qentry error */
     u32 context_err;  /*!< Context error */
     u32 frag_err;     /*!< Fragment error */
     u32 handler_err;  /*!< Handler error */
-    u32 enqueue;      /*!< enqueue times */
-    u32 dequeue;      /*!< dequeue times */
+    u32 dlx_err;      /*!< Duplex error */
+    u64 enqueue;      /*!< enqueue times */
+    u64 dequeue;      /*!< dequeue times */
     /* More ... */
 };
 
@@ -284,7 +286,8 @@ struct ifx_ssc_device_stats {
     \brief ssc device structure defintion
 */
 typedef struct ssc_device {
-    char                            dev_name[IFX_SSC_MAX_DEVNAME]; 
+    char                            dev_name[IFX_SSC_MAX_DEVNAME];
+    int                             duplex;
     struct ifx_ssc_port             *port;     /* back pointer */
     TAILQ_ENTRY(ssc_device)         dev_entry;
     IFX_SSC_CONFIGURE_t             conn_id;
@@ -326,7 +329,7 @@ typedef union ifx_ssc_rxd {
   \brief SSC Hardware logical port
  */
 struct ifx_ssc_port {
-    unsigned char __iomem	  *membase;  /* Virtual */
+    unsigned char __iomem     *membase;  /* Virtual */
     unsigned long             mapbase;   /* Physical */
     struct ifx_ssc_hwopts     opts;
     struct ifx_ssc_statistics stats;
@@ -390,8 +393,11 @@ struct ifx_ssc_port {
     struct ctl_table_header    *port_sysctl_header;
     struct ctl_table           *port_sysctls;
 #endif  /* CONFIG_SYSCTL */
-    u32                  tx_fifo_size;
-    u32                  rx_fifo_size;
+    u32                  tx_fifo_size_words; /* in dwords */
+    u32                  rx_fifo_size_words; /* in dwords */
+    u32                  tx_fifo_size_bytes;
+    u32                  rx_fifo_size_bytes;
+    u32                  dma_is_in_half_duplex;
 };
 
 

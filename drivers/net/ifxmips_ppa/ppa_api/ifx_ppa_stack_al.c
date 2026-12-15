@@ -166,7 +166,7 @@
 extern uint32_t __div64_32(uint64_t *n, uint32_t base);
 //extern uint32_t g_ppa_dbg_enable;
 
-uint32_t g_ppa_dbg_enable;
+uint32_t g_ppa_dbg_enable = DBG_ENABLE_MASK_ERR;
 EXPORT_SYMBOL(g_ppa_dbg_enable);
 
 
@@ -676,7 +676,7 @@ uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri)
         return 0;
 }
 
-#define AVM_PPPOE 1 
+#define AVM_PPPOE 0 
 #if defined (AVM_PPPOE)
 
 struct dslinterface *(*registered_export_dsl_fn)(int if_nr) = NULL;
@@ -817,6 +817,9 @@ int register_dsl_export(struct dslinterface *(*export_dsl_fn)(int if_nr)) {
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
+
+
 int proc_read_avm_get_pppoeid( char *buf, char **start, off_t offset, int count, int *eof, void *data){
 	int len = 0;
 
@@ -834,6 +837,9 @@ int proc_read_avm_get_pppoeid( char *buf, char **start, off_t offset, int count,
     *eof = 1;
     return len;
 }
+#endif
+
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -2329,6 +2335,8 @@ EXPORT_SYMBOL(ppa_ioc_verify_read);
 EXPORT_SYMBOL(ppa_ioc_verify_write);
 EXPORT_SYMBOL(ppa_printk);
 EXPORT_SYMBOL(ppa_vlan_dev_get_egress_qos_mask);
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 EXPORT_SYMBOL(proc_read_avm_get_pppoeid);
+#endif
 
 

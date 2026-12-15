@@ -73,6 +73,17 @@ struct pppoehdr {
 
 /* ------------------------------------------------------------------------ */
 
+struct llc_snap_hdr {
+    /* RFC 1483 LLC/SNAP encapsulation for routed IP PDUs */
+	u8  dsap;    /* Destination Service Access Point (0xAA)     */
+    u8  ssap;    /* Source Service Access Point      (0xAA)     */
+	u8  ui;      /* Unnumbered Information           (0x03)     */
+	u8  org[3];  /* Organizational identification    (0x000000) */
+	u16 type;    /* Ether type (for IP)              (0x0800)   */
+};
+
+/* ------------------------------------------------------------------------ */
+
 union hdrunion {
    struct ethhdr   ethh;
    struct vlanhdr  vlanh;
@@ -85,6 +96,7 @@ union hdrunion {
    struct udphdr   udph;
    struct icmphdr  icmph;
    struct icmp6hdr icmpv6h;
+   struct llc_snap_hdr llcsnap;
 };
 
 typedef union hdrunion hdrunion_t;

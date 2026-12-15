@@ -56,10 +56,10 @@ struct _ar7wdt_appl_data {
 };
 
 struct _ar7wdt_data {
-    unsigned int mask;
-    unsigned int triggered;
-    unsigned int requested;
-    unsigned int states; /*--- timer schon einmal erfolglos abgelaufen ---*/
+    volatile unsigned int mask;
+    volatile unsigned int triggered;
+    volatile unsigned int requested;
+    volatile unsigned int states; /*--- timer schon einmal erfolglos abgelaufen ---*/
     struct _ar7wdt_appl_data appl[MAX_WDT_APPLS + 1];
 #if MAX_WDT_APPLS > 31
 #error MAX_WDT_APPLS darf maximal 31 sein
@@ -84,7 +84,6 @@ extern void AVM_WATCHDOG_ungraceful_release(int);
 \*------------------------------------------------------------------------------------------*/
 extern void AVM_WATCHDOG_init(void);
 extern void AVM_WATCHDOG_deinit(void);
-extern void AVM_WATCHDOG_check_all_triggered(void);
 extern struct fasync_struct **AVM_WATCHDOG_get_fasync_ptr(int handle);
 extern wait_queue_head_t *AVM_WATCHDOG_get_wait_queue(int handle);
 extern int ar7wdt_no_reboot;

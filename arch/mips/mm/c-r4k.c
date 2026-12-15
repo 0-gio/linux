@@ -1476,10 +1476,10 @@ void __cpuinit r4k_cache_init(void)
     /*--------------------------------------------------------------------------------------*\
      * ENABLE for write back allocate
     \*--------------------------------------------------------------------------------------*/
-#ifdef CONFIG_VR9
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
 	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
 	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
-#endif /*--- #ifdef CONFIG_VR9 ---*/
+#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 
 	switch (c->cputype) {
 	case CPU_SB1:

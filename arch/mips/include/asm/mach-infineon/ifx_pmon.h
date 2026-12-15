@@ -82,7 +82,7 @@ enum IFX_PMON_EVENT {
 #define IFX_PMON_BIU1_READ_EVENT    0x06 /*!< Bus interface Unit1 read */
 #define IFX_PMON_BIU1_WRITE_EVENT   0x07 /*!< Bus interface Unit1 write */
 
-#define IFX_PMON_EVENT_MIN          IFX_PMON_BIU0_READ_EVENT
+#define IFX_PMON_EVENT_MIN          IFX_PMON_EVENT_NONE
 
 /* DMA */
 #define IFX_PMON_DMA_READ_EVENT     0x0C /*!< DMA read */

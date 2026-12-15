@@ -130,9 +130,11 @@ static int stricmp(const char *, const char *);
 static int strincmp(const char *, const char *, int);
 
 #if defined (CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 extern int proc_write_avm_add_session(struct file *file, const char *buf, unsigned long count, void *data);
 extern int proc_write_avm_del_session(struct file *file, const char *buf, unsigned long count, void *data);
 extern int proc_read_avm_get_pppoeid( char *buf, char **start, off_t offset, int count, int *eof, void *data);
+#endif
 #endif
 
 
@@ -262,6 +264,7 @@ static struct ppa_dgb_info dbg_enable_mask_str[] = {
     {"mfe",       "dbg multiple field",             DBG_ENABLE_MASK_MFE},
     {"pri",       "test qos queue only",            DBG_ENABLE_MASK_PRI_TEST},
     {"avm",       "trace avm ppa",                  DBG_ENABLE_MASK_AVM_PPA},
+    {"vsdbg",     "virtual channel session dbg",    DBG_ENABLE_MASK_VDEV_SESSION},
 
     /*the last one */
     {"all",       "enable all debug",                -1}
@@ -283,6 +286,31 @@ static int proc_read_dbg(char *page, char **start, off_t off, int count, int *eo
 
     return off + len;
 }
+
+
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+static int proc_read_hitcount(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+    int len = 0;
+    int i;
+
+    if ( off )
+        return off;
+
+    len += ppa_sprintf(page + off + len, "------------LAN: ------------\n");
+    for ( i = 0; i <avm_sessionh_table_lan_size ; i++  ) {
+        len += ppa_sprintf(page + off + len, "%d: \t %d\n", i, avm_session_hit_count_lan_table[i] );
+    }
+    len += ppa_sprintf(page + off + len, "------------WAN: ------------\n");
+    for ( i = 0; i < avm_sessionh_table_wan_size; i++  ) {
+        len += ppa_sprintf(page + off + len, "%d: \t %d\n", i, avm_session_hit_count_wan_table[i] );
+    }
+
+    *eof = 1;
+
+    return off + len;
+}
+#endif
 
 static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
 {
@@ -1236,7 +1264,7 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
 
     seq_printf(seq,     "  no. %d\n", pos);
     seq_printf(seq,     "    next             = %08X\n", (uint32_t)p_item->next);
-    seq_printf(seq,     "    session          = %08X\n", (uint32_t)p_item->session);
+    seq_printf(seq,     "    session_id       = %d\n",   (uint32_t)p_item->session_id);
     seq_printf(seq,     "    ip_proto         = %u\n",   (uint32_t)p_item->ip_proto);
     seq_printf(seq,     "    ip_tos           = %u\n",   (uint32_t)p_item->ip_tos);
     seq_printf(seq,     "    src_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->src_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
@@ -1249,14 +1277,16 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     seq_printf(seq,     "    nat_port         = %u\n",   (uint32_t)p_item->nat_port);
     seq_printf(seq,     "    new_src_mac[6]   = %s\n",   ppa_get_pkt_mac_string(p_item->new_src_mac, strbuf));
     seq_printf(seq,     "    num_adds         = %u\n",   (uint32_t)p_item->num_adds);
+#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
     if ( (uint32_t)p_item->rx_if < KSEG0 || (uint32_t)p_item->rx_if >= KSEG1 )
         seq_printf(seq,     "    rx_if            = %s (%08X)\n", "N/A", (uint32_t)p_item->rx_if);
     else
-    seq_printf(seq,     "    rx_if            = %s (%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
+        seq_printf(seq,     "    rx_if            = %s (%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
     if ( (uint32_t)p_item->tx_if < KSEG0 || (uint32_t)p_item->tx_if >= KSEG1 )
         seq_printf(seq,     "    tx_if            = %s (%08X)\n", "N/A(may no ip output hook)", (uint32_t)p_item->tx_if);
     else
-    seq_printf(seq,     "    tx_if            = %s (%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
+        seq_printf(seq,     "    tx_if            = %s (%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
+#endif
     seq_printf(seq,     "    timeout          = %u\n",   p_item->timeout);
     seq_printf(seq,     "    last_hit_time    = %u (now %u)\n",   p_item->last_hit_time, ppa_get_time_in_sec());
     seq_printf(seq,     "    new_dscp         = %u\n",   (uint32_t)p_item->new_dscp);
@@ -1269,6 +1299,8 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     seq_printf(seq,     "    skb priority     = %02d\n",   p_item->priority);
 #endif
     print_session_ifid(seq, "    dest_ifid        = ",   p_item->dest_ifid);
+    if ( p_item->flags & SESSION_VALID_AVM_PORTMAP )
+        seq_printf(seq, "    dest_portmap     = %#x\n",   p_item->dest_port_map);
 
     print_session_flags(seq, "    flags            = ", p_item->flags);
 
@@ -1908,6 +1940,16 @@ void ppa_api_proc_file_create(void)
         res->write_proc = proc_write_dbg;
     }
 
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+    res = create_proc_entry("hitcount",
+                            0,
+                            g_ppa_api_proc_dir);
+    if ( res )
+    {
+        res->read_proc  = proc_read_hitcount;
+    }
+#endif
+
     res = create_proc_entry("hook",
                             0,
                             g_ppa_api_proc_dir);
@@ -1936,6 +1978,8 @@ void ppa_api_proc_file_create(void)
         res->proc_fops = &g_proc_file_session_seq_fops;
 
 #if defined (CONFIG_IFX_PPA_AVM_USAGE)
+
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 	res = create_proc_entry("avm_add_session", 0, g_ppa_api_proc_dir);
 	if (res) {
 		res->read_proc = NULL;
@@ -1952,6 +1996,7 @@ void ppa_api_proc_file_create(void)
 		res->read_proc = proc_read_avm_get_pppoeid;
 		res->write_proc = NULL;
 	}
+#endif
 #endif
 
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
@@ -1971,9 +2016,16 @@ void ppa_api_proc_file_destroy(void)
 #endif
 
 #if defined (CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 	remove_proc_entry("avm_add_session", g_ppa_api_proc_dir);
 	remove_proc_entry("avm_del_session", g_ppa_api_proc_dir);
 	remove_proc_entry("avm_get_pppoeid", g_ppa_api_proc_dir);
+#endif
+#endif
+
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+    remove_proc_entry("hitcount",
+                      g_ppa_api_proc_dir);
 #endif
 
     remove_proc_entry("session",

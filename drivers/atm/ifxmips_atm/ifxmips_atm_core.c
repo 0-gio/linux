@@ -305,7 +305,7 @@ static int proc_write_mib(struct file *, const char *, unsigned long, void *);
   static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
   static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
   static int proc_write_mem(struct file *, const char *, unsigned long, void *);
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
   static int proc_read_pp32(char *, char **, off_t, int, int *, void *);
   static int proc_write_pp32(struct file *, const char *, unsigned long, void *);
  #endif
@@ -2089,7 +2089,7 @@ static INLINE void proc_file_create(void)
     if ( res != NULL )
        res->write_proc = proc_write_mem;
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     res = create_proc_entry("pp32",
                             0,
                             g_atm_dir);
@@ -2164,7 +2164,7 @@ static INLINE void proc_file_delete(void)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9)  || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     remove_proc_entry("pp32", g_atm_dir);
  #endif
 
@@ -2678,7 +2678,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     return count;
 }
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
 
 static int proc_read_pp32(char *page, char **start, off_t off, int count, int *eof, void *data)
 {

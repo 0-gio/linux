@@ -37,7 +37,10 @@
 #define IFX_FLOW_MULTICAST_HW_TBL_SIZE			64
 
 
-#define VRX_PLATFORM_CPU_PORT					6
+//#define VRX_PLATFORM_CPU_PORT					6
+#define VRX_CPU_PORT							6
+#define ARX_CPU_PORT							6
+#define GHN_CPU_PORT							2
 #define VRX_PLATFORM_CAP_SEGNENT				256
 #define VRX_PLATFORM_CAP_FID					64
 #define IFX_ETHSW_RMON_COUNTER_OFFSET			64
@@ -49,6 +52,16 @@
 #define IFX_FLOW_PORT_STATE_RX_DISABLE_TX_ENABLE	2
 #define IFX_FLOW_PORT_STATE_LEARNING			4
 #define IFX_FLOW_PORT_STATE_FORWARDING_ENABLE	7
+#define RMON_EXTEND_TRAFFIC_FLOW_COUNT_1		0x28
+/*PHY Reg 0x4 */
+#define PHY_AN_ADV_10HDX						0x20
+#define PHY_AN_ADV_10FDX						0x40
+#define PHY_AN_ADV_100HDX						0x80
+#define PHY_AN_ADV_100FDX						0x100
+/*PHY Reg 0x9 */
+#define PHY_AN_ADV_1000HDX						0x100
+#define PHY_AN_ADV_1000FDX						0x200
+
 
 #define DEFAULT_AGING_TIMEOUT					300
 /* Define Aging Counter Mantissa Value */
@@ -134,19 +147,6 @@ typedef struct
 	IFX_boolean_t		reserved;
 }IFX_FLOW_VLAN_tableEntry_t;
 
-
-typedef struct
-{
-	/* PortMap */
-	IFX_uint8_t		nPortId;
-	/* Group Destination IP address */
-	IFX_ETHSW_IP_t	uIP_Gda;
-	/* Group Source IP address */
-	IFX_ETHSW_IP_t	uIP_Gsa;
-	/* Static GIP */
-	IFX_boolean_t	bStatic;
-}IFX_MulticastHW_table_Entry_t;
-
 typedef struct
 {
 	/* PortMap */
@@ -158,13 +158,13 @@ typedef struct
 	IFX_uint16_t		SrcIp_LSB_Index;
 	/* Dis IP LSB index*/
 	IFX_uint16_t		DisIp_LSB_Index;
-	 /* PortMap */
+	/* PortMap */
 	IFX_uint16_t		PortMap;
 	/* Membber Mode */
 	IFX_uint16_t		eModeMember;
-	 /* Valid */
+	/* Valid */
 	IFX_boolean_t		valid;
-}IFX_MulticastSW_table_Entry_t;
+} IFX_MulticastSW_table_Entry_t;
 
 /** Description */
 typedef struct
@@ -181,8 +181,6 @@ typedef struct
 	IFX_boolean_t		bCrossVLAN;
 	/* nCOS */
 	IFX_uint8_t			nClassOfService;
-	/* Multicast HW Table */
-	IFX_MulticastHW_table_Entry_t	multicast_hw_table[IFX_FLOW_MULTICAST_HW_TBL_SIZE];
 	/* Multicast SW Table */
 	IFX_MulticastSW_table_Entry_t	multicast_sw_table[IFX_FLOW_MULTICAST_SW_TBL_SIZE];
 	/* Multicast Router Port */
@@ -190,22 +188,6 @@ typedef struct
 	/* SW Table side */
 	IFX_uint8_t			nSwTblSize;   
 }IFX_FLOW_IGMP_t;
-
-/** Description */
-typedef struct
-{
-	/* Static Entry*/
-	IFX_uint16_t		bStaticEntry;
-	/* Aging Time */
-	IFX_int32_t			nAgeTimer;
-	/* Forwarding Database ID */
-	IFX_uint32_t		nFId;
-	/* Ethernet Port number */
-	IFX_uint32_t		nPortId;
-	/* PortMap */
-	IFX_uint8_t			nMAC[MAC_ADDRESS_LENGTH];
-}IFX_MAC_table_Entry_t;
-
 
 typedef struct {
 	IFX_FLOW_devType_t			eDev;
@@ -216,7 +198,6 @@ typedef struct {
 	IFX_FLOW_IGMP_t				IGMP_Flags;
 	IFX_PCE_t					PCE_Handler;
 	IFX_void_t					*pRAL_Dev;
-	IFX_void_t					*pPMCtx;
 	IFX_uint8_t					nPortNumber;
 	IFX_uint8_t					nTotalPortNumber;
 	IFX_uint8_t					nManagementPortNumber;
@@ -225,6 +206,14 @@ typedef struct {
 	IFX_boolean_t				bHW_InitCalled;
 	IFX_uint8_t					vlan_table_index;
 	IFX_uint16_t				mac_table_index;
+	IFX_uint16_t				multi_hw_table_index;
+	IFX_uint16_t				multi_sw_table_index;
+	IFX_uint8_t					nCPU_Port;
+	IFX_uint8_t					multi_routerport_counter;
+	IFX_uint8_t					meter_cnt;
+#ifdef IFX_ETHSW_API_COC
+	IFX_void_t					*pPMCtx;
+#endif
 } IFX_FLOW_switchDev_t;
 
 typedef struct
@@ -251,14 +240,13 @@ typedef struct
 IFX_return_t IFX_FLOW_VLAN_Table_Print ( IFX_void_t *pDevCtx );
 IFX_uint8_t IFX_FLOW_VLAN_Table_Index_Find ( IFX_void_t *pDevCtx, IFX_uint16_t vid );
 
-//IFX_int32_t ifx_multicast_sw_table_ip_dasa_search(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pValue);
-//IFX_int32_t ifx_multicast_sw_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar);
-//IFX_int32_t ifx_multicast_sw_table_remove(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar);
-IFX_boolean_t IFX_FLOW_switchStatusGet(IFX_void_t *pDevCtx);
-IFX_return_t IFX_FLOW_switchDeviceEnable(IFX_void_t *pDevCtx);
-IFX_return_t IFX_FLOW_switchDeviceDisable(IFX_void_t *pDevCtx);
 IFX_void_t *IFX_FLOW_SwitchCoreInit(IFX_FLOW_switchCoreInit_t *pInit );
 void IFX_FLOW_SwitchCoreCleanUP(IFX_void_t );
+
+IFX_boolean_t IFX_FLOW_PHY_mediumDetectStatusGet(IFX_void_t *pDevCtx, IFX_uint8_t nPortID);
+IFX_return_t IFX_FLOW_PHY_PDN_Set(IFX_void_t *pDevCtx, IFX_uint8_t PHYAD);
+IFX_return_t IFX_FLOW_PHY_PDN_Clear(IFX_void_t *pDevCtx, IFX_uint8_t nPHYAD);
+IFX_boolean_t IFX_FLOW_PHY_Link_Status_Get(IFX_void_t *pDevCtx, IFX_uint8_t nPortID);
 
 extern IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value);
 extern IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t value);

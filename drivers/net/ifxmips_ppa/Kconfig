@@ -11,7 +11,7 @@ config IFX_PPA
 	  Acceleration Package Support
 
 config IFX_PPA_AVM_USAGE
-	bool "Direct Path Support for PPA API"
+	bool "IFX PPA AVM Usage"
 	depends on IFX_PPA
 	default y
 	help
@@ -30,6 +30,13 @@ config IFX_PPA_API_DIRECTPATH
 	default y
 	help
 	  Direct Path Support (e.g. WLAN) for PPA API
+
+config DEBUG_AVM_PPA_VDEV
+	bool "Direct Path Debugging for AVM IFX PPA"
+	depends on IFX_PPA_API
+	default n
+	help
+	   Direct Path Debugging for AVM IFX PPA
 
 config IFX_PPA_API_DIRECTPATH_BRIDGING
 	bool "Bridging Support in Direct Path"

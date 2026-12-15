@@ -406,6 +406,7 @@
 #define SESSION_VALID_DSLWAN_QID                0x00100000
 #define SESSION_TX_ITF_IPOA                     0x00200000
 #define SESSION_TX_ITF_PPPOA                    0x00400000
+#define SESSION_VALID_AVM_PORTMAP               0x00800000
 #define SESSION_TX_ITF_IPOA_PPPOA_MASK          (SESSION_TX_ITF_IPOA | SESSION_TX_ITF_PPPOA)
 #define SESSION_SRC_MAC_DROP_EN                 0x01000000
 #define SESSION_TUNNEL_6RD                      0x02000000
@@ -1585,6 +1586,7 @@ typedef struct {
     uint32_t update_flags;  //for update_routing_entry only
     uint64_t bytes;  //for MIB
     uint32_t f_hit;  //only for test_and_clear_hit_stat
+    uint32_t active;
 } PPE_ROUTING_INFO;
 
 

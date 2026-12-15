@@ -99,6 +99,8 @@
 #define IFX_PCI_ADDR_MAP14                      (volatile u32*)(IFX_PCI_CTRL_BASE + 0x0070)
 #define IFX_PCI_ADDR_MAP15                      (volatile u32*)(IFX_PCI_CTRL_BASE + 0x0074)
 #define IFX_PCI_ADDR_MAP16                      (volatile u32*)(IFX_PCI_CTRL_BASE + 0x0078)
+#define IFX_PCI_ADDR_MAP_SUPERVISOR             0x00000001
+
 #define IFX_PCI_FPI_SEG_EN                      (volatile u32*)(IFX_PCI_CTRL_BASE + 0x007C)
 #define IFX_PCI_ARB                             (volatile u32*)(IFX_PCI_CTRL_BASE + 0x0080)
 #define IFX_PCI_ARB_INTERNAL_EN                 0x00000001

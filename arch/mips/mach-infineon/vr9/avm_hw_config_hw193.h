@@ -40,7 +40,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_led_internet",
+        .name   = "gpio_avm_led_lan_all",
         .value  = 47,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -49,7 +49,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_led_festnetz",
+        .name   = "gpio_avm_led_wlan",
         .value  = 36,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -58,7 +58,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_led_wlan",
+        .name   = "gpio_avm_led_pppoe",
         .value  = 35,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -75,15 +75,6 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
         }
     },
-/*    {
-        .name   = "gpio_avm_led_info_red",
-        .value  = 34,
-        .param  = avm_hw_param_gpio_out_active_low,
-        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_LED,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        }
-    },*/
 
     /*--- DECT button connected to EXTIN 1 ---*/
     {
@@ -223,7 +214,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .param  = avm_hw_param_no_param,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
         }
     },
     {
@@ -286,11 +277,11 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_peacock_reset",
+        .name   = "gpio_avm_pcie_chip_reset",
         .value  = 22,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_WLAN_PEACOCK_RESET,
+            .module_id = IFX_GPIO_MODULE_PCIE,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET 
         }
     },

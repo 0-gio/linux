@@ -146,7 +146,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
-#if defined(SPI_PANIC_LOG) && defined(CONFIG_VR9)
+#if defined(SPI_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
             if(tffs_spi_mode) {
                 if(tffs_spi_init() < 0)
                     printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);

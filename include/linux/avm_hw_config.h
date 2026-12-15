@@ -30,6 +30,7 @@ struct _avm_hw_config {
 
 struct _avm_hw_config_table {
     unsigned int hwrev;
+    unsigned int hwsubrev;
     struct _avm_hw_config *table;
 };
 

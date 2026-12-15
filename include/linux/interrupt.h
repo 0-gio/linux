@@ -53,7 +53,7 @@
  *                Used by threaded interrupts which need to keep the
  *                irq line disabled until the threaded handler has been run.
  * IRQF_NO_SUSPEND - Do not disable this IRQ during suspend
- *
+ * IRQF_FORCE_RESUME - Force enable it on resume even if IRQF_NO_SUSPEND is set
  */
 #define IRQF_DISABLED		0x00000020
 #define IRQF_SAMPLE_RANDOM	0x00000040
@@ -65,6 +65,7 @@
 #define IRQF_IRQPOLL		0x00001000
 #define IRQF_ONESHOT		0x00002000
 #define IRQF_NO_SUSPEND		0x00004000
+#define IRQF_FORCE_RESUME	0x00008000
 
 #define IRQF_TIMER		(__IRQF_TIMER | IRQF_NO_SUSPEND)
 
@@ -624,12 +625,12 @@ extern int arch_probe_nr_irqs(void);
 extern int arch_early_irq_init(void);
 extern int arch_init_chip_data(struct irq_desc *desc, int node);
 
-#if defined(CONFIG_VR9) || defined(CONFIG_AR9)
+#if defined(CONFIG_LANTIQ)
 /*--- for SMP-usage ---*/
 extern int request_irq_on(int cpu, unsigned int irq, irq_handler_t handler, unsigned long irqflags, const char *devname, void *dev_id);
 extern int free_irq_on(int cpu, unsigned int irq, void *dev_id);
 extern void enable_irq_on(int cpu, unsigned int irq);
 extern void disable_irq_on(int cpu, unsigned int irq);
-#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR9) ---*/
+#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
 
 #endif

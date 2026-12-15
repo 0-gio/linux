@@ -1236,12 +1236,12 @@ static  void transmit_chars(struct uart_8250_port *up)
 
     } while (--count > 0); 
 
-
+#if 0
     if (UARTDATA_UARTTXCSR_GET(serial_in(up, UARTDATA_ADDRESS)) == 0) {
         __start_tx_interrupt();
         return;
     }
-
+#endif
     /* Re-enable TX Empty Interrupt to transmit pending chars */
     if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS) {
         uart_write_wakeup(&up->port);

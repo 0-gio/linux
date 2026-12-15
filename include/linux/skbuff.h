@@ -245,7 +245,7 @@ struct sk_buff_head {
 
 struct sk_buff;
 
-#if defined(CONFIG_ATH_2X8) || defined(CONFIG_PRIV_SKB_MEM)
+#if defined(CONFIG_PRIV_SKB_MEM)
 /*
  * Atheros doesn't use this facility. This increases the size
  * of skb and makes it go to the next slab, unnecesarily wasting
@@ -322,7 +322,7 @@ struct skb_shared_info {
 	atomic_t	dataref;
 	unsigned short	nr_frags;
 	unsigned short	gso_size;
-#if defined(CONFIG_HAS_DMA) && !defined(CONFIG_ATH_2X8) && !defined(CONFIG_PRIV_SKB_MEM)
+#if defined(CONFIG_HAS_DMA) && !defined(CONFIG_PRIV_SKB_MEM)
 	dma_addr_t	dma_head;
 #endif
 	/* Warning: this field is not always filled in (UFO)! */
@@ -333,7 +333,7 @@ struct skb_shared_info {
 	struct sk_buff	*frag_list;
 	struct skb_shared_hwtstamps hwtstamps;
 	skb_frag_t	frags[MAX_SKB_FRAGS];
-#if defined(CONFIG_HAS_DMA) && !defined(CONFIG_ATH_2X8) && !defined(CONFIG_PRIV_SKB_MEM)
+#if defined(CONFIG_HAS_DMA) && !defined(CONFIG_PRIV_SKB_MEM)
 	dma_addr_t	dma_maps[MAX_SKB_FRAGS];
 #endif
 	/* Intermediate layers must ensure that destructor_arg
@@ -1572,7 +1572,7 @@ static inline int skb_network_offset(const struct sk_buff *skb)
  * and wireless, but only for new allocations
  */
 #ifndef NET_SKB_PAD
-#if defined (CONFIG_AR9) || defined (CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
+#if defined (CONFIG_LANTIQ)  || defined(CONFIG_MACH_ATHEROS)
 #define NET_SKB_PAD     64
 #else
 #define NET_SKB_PAD	32

@@ -54,8 +54,12 @@
 /* GPHY0 Firmware Base Address Register			 */
 #define GFS_ADD0													  (VR9_RCU_BASE_ADDR + 0x20)
 /* GPHY1 Firmware Base Address Register			 */
+#if defined(CONFIG_VR9)
 #define GFS_ADD1													  (VR9_RCU_BASE_ADDR + 0x68)
-
+#elif defined(CONFIG_AR10)
+#define GFS_ADD1                                                      (VR9_RCU_BASE_ADDR + 0x58)
+#define GFS_ADD2                                                      (VR9_RCU_BASE_ADDR + 0xAC)
+#endif
 
 #define VR9_PMU_BASE_ADDR                   (0xBF102000)
 

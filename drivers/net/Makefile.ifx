@@ -1,12 +1,11 @@
-#obj-$(CONFIG_IFX_ETHSW_API)         += ifxmips_switch_api/
-obj-$(CONFIG_LANTIQ) += ifxmips_switch_api/
+obj-$(CONFIG_IFX_ETHSW_API)         += ifxmips_switch_api/
+# obj-$(CONFIG_LANTIQ) += ifxmips_switch_api/
 
 ifeq ($(CONFIG_IFX_PPA_AVM_USAGE),)
 obj-$(CONFIG_IFX_ETH_FRAMEWORK) += ifxmips_eth_framework.o
 endif
 
 obj-$(CONFIG_IFX_PPA)               += ifxmips_ppa/
-obj-$(CONFIG_AVM_PA)				+= avm_pa_ifx_multiplexer.o
 
 obj-$(CONFIG_IFX_ETOP_ETHERNET)     += ifxmips_eth_drv.o
 obj-$(CONFIG_IFX_3PORT_SWITCH)      += ifxmips_eth_drv.o

@@ -257,6 +257,7 @@
     local_irq_save(__ilockflags);
 #define DMA_IRQ_UNLOCK(X)                   \
     local_irq_restore( __ilockflags);       \
+    wmb();                                  \
 } while (0)
 
 #define IFX_DMA_WRREG_PROT(chan,addr,value) \

@@ -168,11 +168,28 @@ int32_t ifx_ppa_avm_mini_init( void ){
 
     ppa_enable_int(sys_flag);
 
-
     if ( (ret = ppa_api_session_manager_init()) != IFX_SUCCESS ){
     	printk(KERN_ERR "[%s] session manager init failed %d", __FUNCTION__, ret);
     	ppa_api_session_manager_exit();
     }
+
+#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "settting up directpath\n");
+    ppa_hook_directpath_register_dev_fn = ifx_ppa_directpath_register_dev;
+    ppa_hook_directpath_send_fn         = ifx_ppa_directpath_send;
+    ppa_hook_directpath_rx_stop_fn      = ifx_ppa_directpath_rx_stop;
+    ppa_hook_directpath_rx_restart_fn   = ifx_ppa_directpath_rx_restart;
+    ppa_hook_get_netif_for_ppa_ifid_fn  = ifx_ppa_get_netif_for_ppa_ifid;
+    ppa_hook_get_ifid_for_netif_fn      = ifx_ppa_get_ifid_for_netif;
+
+    ppa_add_hook_map( "ppa_hook_directpath_register_dev_fn", (uint32_t ) &ppa_hook_directpath_register_dev_fn, (uint32_t ) ppa_hook_directpath_register_dev_fn);
+    ppa_add_hook_map( "ppa_hook_directpath_send_fn", (uint32_t ) &ppa_hook_directpath_send_fn, (uint32_t ) ppa_hook_directpath_send_fn);
+    ppa_add_hook_map( "ppa_hook_directpath_rx_stop_fn", (uint32_t ) &ppa_hook_directpath_rx_stop_fn, (uint32_t ) ppa_hook_directpath_rx_stop_fn);
+    ppa_add_hook_map( "ppa_hook_directpath_rx_restart_fn", (uint32_t ) &ppa_hook_directpath_rx_restart_fn, (uint32_t ) ppa_hook_directpath_rx_restart_fn);
+    ppa_add_hook_map( "ppa_hook_get_netif_for_ppa_ifid_fn", (uint32_t ) &ppa_hook_get_netif_for_ppa_ifid_fn, (uint32_t ) ppa_hook_get_netif_for_ppa_ifid_fn);
+    ppa_add_hook_map( "ppa_hook_get_ifid_for_netif_fn", (uint32_t ) &ppa_hook_get_ifid_for_netif_fn, (uint32_t ) ppa_hook_get_ifid_for_netif_fn);
+#endif
+
     g_init = 1;
     return ret;
 }
@@ -306,7 +323,8 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
     PPE_ACC_ENABLE acc_cfg={0};
     PPE_BR_MAC_INFO br_mac={0};
 
-    printk(KERN_ERR "[%s]", __FUNCTION__);
+
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
     ifx_ppa_drv_get_max_entries(&entry, 0);
 
     ret = IFX_EINVAL;
@@ -399,6 +417,7 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
     }
 #endif
 
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
     if ( (ret = ppa_api_netif_manager_init()) != IFX_SUCCESS || !IFX_PPA_IS_PORT_CPU0_AVAILABLE() )
     {
         if( ret != IFX_SUCCESS )
@@ -420,6 +439,7 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
         if ( p_info->p_wanifs[i].ifname != NULL && ppa_netif_add(p_info->p_wanifs[i].ifname, 0, NULL) != IFX_SUCCESS )
             err("Failed in adding WAN side network interface - %s, reason could be no sufficient memory or LAN/WAN rule violation with physical network interface.", p_info->p_wanifs[i].ifname);
 
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
 /***** network interface mode will not be set by PPA API
     it should be configured by low level driver (eth/atm driver)
     #ifdef CONFIG_IFX_PPA_A4
@@ -450,7 +470,7 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
             dbg("ifx_ppa_drv_set_default_dest_list fail\n");
     }
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
     fast_mode.mode = IFX_PPA_SET_FAST_MODE_CPU1_INDIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT;
     fast_mode.flags = IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1;
     if( ifx_ppa_drv_set_fast_mode( &fast_mode, 0 ) != IFX_SUCCESS )
@@ -481,6 +501,7 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
     ppa_add_hook_map( "ppa_hook_enable_fn", (uint32_t )&ppa_hook_enable_fn, (uint32_t )ppa_hook_enable_fn);
     ppa_add_hook_map( "ppa_hook_get_status_fn", (uint32_t ) &ppa_hook_get_status_fn, (uint32_t ) ppa_hook_get_status_fn);
 
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
 #if !defined(CONFIG_IFX_PPA_AVM_USAGE)
     if ( (entry.max_lan_entries + entry.max_wan_entries ) )
     {
@@ -552,6 +573,8 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
     }
 #endif
 
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
+
     ppa_hook_get_if_stats_fn        = ifx_ppa_get_if_stats;
     ppa_hook_get_accel_stats_fn     = ifx_ppa_get_accel_stats;
     ppa_add_hook_map("ppa_hook_get_if_stats_fn",  (uint32_t ) &ppa_hook_get_if_stats_fn,  (uint32_t ) ppa_hook_get_if_stats_fn);
@@ -573,6 +596,7 @@ static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
 
 
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
+    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "settting up directpath\n");
     ppa_hook_directpath_register_dev_fn = ifx_ppa_directpath_register_dev;
     ppa_hook_directpath_send_fn         = ifx_ppa_directpath_send;
     ppa_hook_directpath_rx_stop_fn      = ifx_ppa_directpath_rx_stop;
@@ -763,24 +787,10 @@ void ifx_ppa_get_api_id(uint32_t *p_family,
 }
 
 
-#define IFX_PPA_AVM_MINI_INIT (1 << 23)
 
 int32_t ifx_ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
 {
     int32_t ret;
-    flags |= IFX_PPA_AVM_MINI_INIT;
-
-    if (flags & IFX_PPA_AVM_MINI_INIT){
-        printk("doing ifx_ppa_avm_mini_init\n");
-        ifx_ppa_avm_mini_init();
-
-        if ( (ret = ppa_init(p_info, flags)) == IFX_SUCCESS )
-        	printk("ifx_ppa_avm_mini_init - init succeeded\n");
-        else
-        	printk("ifx_ppa_avm_mini_init - init failed (%d)\n", ret);
-        return ret;
-    }
-
 
     if ( !p_info )
         return IFX_EINVAL;

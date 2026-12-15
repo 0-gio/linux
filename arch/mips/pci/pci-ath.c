@@ -35,32 +35,19 @@
 static void
 ath_pci_irq_enable(unsigned int irq)
 {
-#ifdef CONFIG_PERICOM
-	/* Copied from NetBSD */
-	if (irq == ATH_PCI_IRQ_DEV0) {
-		ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_B_L);
-	} else {
-		ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_C_L);
-	}
-#else
-	ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_A_L);
-#endif /* CONFIG_PERICOM */
+	ATH_DECL_PCI_IM_ARR(r);
+
+	ath_reg_rmw_set(r[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTAL_MASK);
 }
 
 static void
 ath_pci_irq_disable(unsigned int irq)
 {
-#ifdef CONFIG_PERICOM
-	/* Copied from NetBSD */
-	if (irq == ATH_PCI_IRQ_DEV0) {
-		ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_B_L);
-	} else if (irq == ATH_PCI_IRQ_DEV1) {
-		ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_C_L);
-	}
-#else
-	ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_A_L);
-	ath_reg_rmw_clear(ATH_PCI_INT_STATUS, ATH_PCI_INT_A_L);
-#endif /* CONFIG_PERICOM */
+	ATH_DECL_PCI_IM_ARR(r1);
+	ATH_DECL_PCI_IS_ARR(r2);
+
+	ath_reg_rmw_clear(r1[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTAL_MASK);
+	ath_reg_rmw_clear(r2[irq - ATH_PCI_IRQ_BASE], PCIE_INT_STATUS_INTAL_MASK);
 }
 
 static unsigned int
@@ -125,82 +112,57 @@ ath_pci_irq_init(int irq_base)
 	}
 }
 
+#ifndef CONFIG_ATH_EMULATION
 /*
  * init the pci controller
  */
 
-#ifdef CONFIG_PERICOM
-static struct resource ath_io_resource1 = {
-	"PCI IO space",
-	0x00, 0x00,
-	IORESOURCE_IO | IORESOURCE_DISABLED
+#define ATH_PCI_RES(x, n, s, e, f)			\
+	{ .name = n, .start = s, .end = e, .flags = f }
+
+#define ATH_PCI_RES_IO(x, s, e)				\
+	ATH_PCI_RES(x, "PCI I/O - " # x, s, e, IORESOURCE_IO)
+
+#define ATH_PCI_RES_MEM(x)				\
+	ATH_PCI_RES(x, "PCI MEM - " # x,		\
+	ATH_PCI_MEM_BASE(x),				\
+	ATH_PCI_MEM_BASE(x) + ATH_PCI_WINDOW - 1,	\
+	IORESOURCE_MEM)
+
+/*
+ * We don't use I/O transaction ability.
+ */
+static struct resource ath_io_resource[] = {
+	ATH_DECL_PCI_IO_RES
 };
 
-static struct resource ath_io_resource2 = {
-	"PCI IO space",
-	0x01, 0x01,
-	IORESOURCE_IO | IORESOURCE_DISABLED
+static struct resource ath_mem_resource[] = {
+	ATH_DECL_PCI_MEM_RES
 };
 
-#define ATH_PCI_MEM_BASE_1	(ATH_PCI_MEM_BASE)
-#define ATH_PCI_MEM_BASE_2	(ATH_PCI_MEM_BASE + 0x2000000)
-#define ATH_PCI_MEM_SIZE	(1 << 20)
-
-static struct resource ath_mem_resource1 = {
-	"PCI memory space",
-	ATH_PCI_MEM_BASE_1,
-	ATH_PCI_MEM_BASE_1 + ATH_PCI_MEM_SIZE,
-	IORESOURCE_MEM
-};
-
-static struct resource ath_mem_resource2 = {
-	"PCI memory space",
-	ATH_PCI_MEM_BASE_2,
-	ATH_PCI_MEM_BASE_2 + ATH_PCI_MEM_SIZE,
-	IORESOURCE_MEM
-};
 
 extern struct pci_ops ath_pci_ops;
 
-static struct pci_controller ath_pci_controller1 = {
-	.pci_ops	= &ath_pci_ops,
-	.mem_resource	= &ath_mem_resource1,
-	.io_resource	= &ath_io_resource1,
+#define ATH_PCI_CTRL_DESCRIPTOR(x)			\
+	{						\
+		.pci_ops	= &ath_pci_ops,		\
+		.mem_resource	= &ath_mem_resource[x],	\
+		.io_resource	= &ath_io_resource[x],	\
+	}
+
+static struct pci_controller ath_pci_controller[] = {
+	ATH_DECL_PCI_CTRLR
 };
 
-static struct pci_controller ath_pci_controller2 = {
-	.pci_ops	= &ath_pci_ops,
-	.mem_resource	= &ath_mem_resource2,
-	.io_resource	= &ath_io_resource2,
-};
-#else
-static struct resource ath_io_resource = {
-	.name  =        "PCI IO space",
-	.start =        0x0000,
-	.end   =        0,
-	.flags =        IORESOURCE_IO
-};
+#define ATH_NUM_PCI_CONTROLLER	\
+	(sizeof(ath_pci_controller) / sizeof(ath_pci_controller[0]))
 
-static struct resource ath_mem_resource = {
-	.name  =	"PCI memory space",
-	.start =	ATH_PCI_MEM_BASE,
-	.end   =	ATH_PCI_MEM_BASE + ATH_PCI_WINDOW - 1,
-	.flags =	IORESOURCE_MEM
-};
-
-extern struct pci_ops ath_pci_ops;
-
-static struct pci_controller ath_pci_controller = {
-	.pci_ops	= &ath_pci_ops,
-	.mem_resource	= &ath_mem_resource,
-	.io_resource	= &ath_io_resource,
-};
-#endif /* CONFIG_PERICOM */
+int ath_pci_link[ATH_NUM_PCI_CONTROLLER];
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init ath_pci_init_board (void){
-    uint32_t cmd;
+    uint32_t cmd, i;
 	unsigned int pcie_pll_div = 5; /*--- MULT ---*/
 	unsigned int pcie_pll_revdif = 2;
 
@@ -241,9 +203,11 @@ void __init ath_pci_init_board (void){
     cmd = PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER | PCI_COMMAND_INVALIDATE |
           PCI_COMMAND_PARITY|PCI_COMMAND_SERR|PCI_COMMAND_FAST_BACK;
 
-    ath_local_write_config(PCI_COMMAND, 4, cmd);
-    ath_local_write_config(0x20, 4, 0x1ff01000);
-    ath_local_write_config(0x24, 4, 0x1ff01000);
+	for (i = 0; i < ATH_NUM_PCI_CONTROLLER; i++) {
+        ath_local_write_config(i, PCI_COMMAND, 4, cmd);
+        ath_local_write_config(i, 0x20, 4, 0x1ff01000);
+        ath_local_write_config(i, 0x24, 4, 0x1ff01000);
+    }
 
     ath_reg_wr(0x180f0000, 0x1ffc1);
 	mdelay(10);
@@ -304,7 +268,13 @@ void __init ath_pci_init_board (void){
  */
 static int __init ath_pcibios_init(void)
 {
-	uint32_t cmd;
+	uint32_t i;
+	ATH_DECL_PCI_RST_ARR(pcie_reset);
+
+#if defined(ATH_LOW_POWER_ENABLE) && ATH_LOW_POWER_ENABLE
+	ATH_DECL_PCI_ASPM_SUPP_ARR(aspm_sup);
+	ATH_DECL_PCI_ASPM_EN_ARR(aspm_en);
+#endif
 
 #ifdef CONFIG_MACH_AR934x
 	if (is_ar9341()) {
@@ -315,112 +285,51 @@ static int __init ath_pcibios_init(void)
     ath_pci_init_board();
 
     printk(KERN_ERR "[%s] init done\n", __FUNCTION__);
-	/*
-	 * Check if the WLAN PCI-E H/W is present, If the
-	 * WLAN H/W is not present, skip the PCI
-	 * initialization code and just return.
-	 */
 
-	if (((ath_reg_rd(ATH_PCI_LCL_RESET)) & 0x1) == 0x0) {
-		printk("***** Warning *****: PCIe WLAN H/W not found !!!\n");
-		return 0;
-	}
-
-        if ((is_ar7241() || is_ar7242()))
-		ath_reg_wr(ATH_PCI_LCL_APP, (ath_reg_rd(ATH_PCI_LCL_APP) | (0x1 << 16)));
-
-#ifdef CONFIG_PERICOM
-
-	ath_reg_wr(0xb80f0000, 0x0ffc1);     // Address Translation disabled
-	ath_reg_wr(0x180f0040, 0);           // Enable Type 0
-	ath_reg_rd(0x14000000);              // Reading the Config space of Upstream port of Switch
-	ath_reg_wr(0x1400003c, 0x400000);    // Assert Reset to the Downstream ports
-	ath_reg_wr(0x1400003c, 0x0);         // Deassert Reset
-	ath_reg_wr(0x14000004, 0x106);
-	ath_reg_wr(0x14000018, 0x070504);    // Program the Primary Bus, Sec Bus and Subordinate Bus
-	ath_reg_wr(0x14000020, 0x1ff01000);  // Memory Base and Limit
-	ath_reg_wr(0x14000024, 0x1ff01000);  // Prefetch Memory Base and Limit
-	ath_reg_wr(0x140000b4, 0x0200010a);  // Enable Round robin priority on the ports
-	ath_reg_wr(0x180f0040, 1);           // Enable Type 1
-
-	// Configure the Pericom Switch's Downstream Port0 using Type1 Configuration
-	ath_reg_rd(0x15080000);              // Reading the Config space of Downstream port0 of Switch
-	ath_reg_wr(0x15080004, 0x106);       // Command register
-	ath_reg_wr(0x15080018, 0x060605);    // Program the pri bus, sec bus and subordinate bus
-	ath_reg_wr(0x15080020, 0x11f01000);  // Memory base and limit
-	ath_reg_wr(0x15080024, 0x11f01000);
-
-	// Configure the Pericom Switch's Downstream Port1 using Type1 Configuration
-	ath_reg_rd(0x15100000);              // Reading the Config space of Downstream port1 of Switch
-	ath_reg_wr(0x15100004, 0x106);
-	ath_reg_wr(0x15100018, 0x070705);
-	ath_reg_wr(0x15100020, 0x13f01200);
-	ath_reg_wr(0x15100024, 0x13f01200);
-
-	ath_reg_wr(0xb80f0000, 0x1ffc1);     // Address Translation enabled
-#endif /* CONFIG_PERICOM */
+	for (i = 0; i < ATH_NUM_PCI_CONTROLLER; i++) {
+		printk("%s: bus %d\n", __func__, i);
+		/*
+		 * Check if the WLAN PCI-E H/W is present, If the
+		 * WLAN H/W is not present, skip the PCI
+		 * initialization code and just return.
+		 */
+		if (!(ath_reg_rd(pcie_reset[i]) & PCIE_RESET_LINK_UP_MASK)) {
+			printk("***** Warning PCIe %d H/W not found !!!\n", i);
+            return 0;
+		} else {
+			ath_pci_link[i] = 1;
 
 	printk("PCI init:%s\n", __func__);
 #ifndef CONFIG_PCI_INIT_IN_MONITOR
-	cmd =	PCI_COMMAND_MEMORY |
-		PCI_COMMAND_MASTER |
-		PCI_COMMAND_INVALIDATE |
-		PCI_COMMAND_PARITY |
-		PCI_COMMAND_SERR |
-		PCI_COMMAND_FAST_BACK;
 
-	printk("%s(%d): PCI CMD write: 0x%x\n", __func__, __LINE__, cmd);
+#define ATH_PCI_CMD_INIT	(PCI_COMMAND_MEMORY |		\
+				 PCI_COMMAND_MASTER |		\
+				 PCI_COMMAND_INVALIDATE |	\
+				 PCI_COMMAND_PARITY |		\
+				 PCI_COMMAND_SERR |		\
+				 PCI_COMMAND_FAST_BACK)
 
-	ath_local_write_config(PCI_COMMAND, 4, cmd);
+			printk("%s(%d): PCI %d CMD write: 0x%x\n",
+				__func__, __LINE__, i, ATH_PCI_CMD_INIT);
 
-	/*
-	 * clear any lingering errors and register core error IRQ
-	 */
-#if 0
-	ath_check_error(0);
+			ath_local_write_config(i, PCI_COMMAND, 4, ATH_PCI_CMD_INIT);
+
+/*--- #	if !defined(CONFIG_PERICOM) ---*/
+	/*--- ath_pci_ops.write(NULL, 0, PCI_COMMAND, 4, ATH_PCI_CMD_INIT); ---*/
+/*--- #	endif ---*/ /* CONFIG_PERICOM */
 #endif
 
-#	if !defined(CONFIG_PERICOM)
-	ath_pci_ops.write(NULL, 0, PCI_COMMAND, 4, cmd);
-#	endif /* CONFIG_PERICOM */
+#if defined(ATH_LOW_POWER_ENABLE) && ATH_LOW_POWER_ENABLE
+			// Enable L0 & L1 ASPM Support
+			ath_reg_rmw_set(aspm_sup[i], ATH_PCIE_RC_SUPP_VAL);
+			// Enable L0 & L1
+			ath_reg_rmw_set(aspm_en[i], ATH_PCIE_RC_EN_VAL);
 #endif
-
-#ifdef CONFIG_PERICOM
-#define ath_udelay(us) do {						\
-	extern uint32_t ath_cpu_freq;				\
-	volatile register int N = (ath_cpu_freq / 1000000) * (us);	\
-	while (--N > 0);						\
-} while(0)
-
-	/* For Pericom -> Merlin link availability */
-	ath_udelay(600);
-
-	cmd =	PCI_COMMAND_MEMORY |
-		PCI_COMMAND_MASTER |
-		PCI_COMMAND_SERR;
-	printk("%s: cmd = 0x%x\n", __func__, cmd);
-
-	ath_pci_ops.write(2, 0, PCI_COMMAND, 4, cmd);
-	ath_pci_ops.write(1, 0, PCI_COMMAND, 4, cmd);
-
-	register_pci_controller(&ath_pci_controller1);
-	register_pci_controller(&ath_pci_controller2);
-#else
-#ifdef ATH_LOW_POWER_ENABLE
-	// Enable L0 & L1 ASPM Support
-	ath_reg_rmw_set(ATH_PCIE_RC_ASPM_SUPPORT,
-			ATH_PCIE_RC_SUPP_L0 | ATH_PCIE_RC_SUPP_L1);
-	// Enable L0 & L1
-	ath_reg_rmw_set(ATH_PCIE_RC_ASPM_ENABLE,
-			ATH_PCIE_RC_EN_L0 | ATH_PCIE_RC_EN_L1);
-#endif
-
-	register_pci_controller(&ath_pci_controller);
-#endif /* CONFIG_PERICOM */
-
+		}
+		register_pci_controller(&ath_pci_controller[i]);
+	}
 	return 0;
 }
 
-#ifndef CONFIG_ATH_EMULATION
 arch_initcall(ath_pcibios_init);
 #endif

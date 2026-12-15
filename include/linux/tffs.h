@@ -191,12 +191,27 @@ enum _tffs_id {
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
     FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
     FLASH_FS_ID_FEATOVLCFG          = 0xD7,   /* /var/flash/featovl.cfg */
+    FLASH_FS_ID_USBGSMCFG           = 0xD8,   /* /var/flash/usbgsm.cfg */
+    FLASH_FS_ID_PLCPIB              = 0xD9,   /* /var/flash/plc.pib, Konfig fuer Produkte mit internem Powerline ohne eigenen Flash */
+    FLASH_FS_ID_MODULE_MEMORY       = 0xDA,   /* /var/flash/modulemem, Modulspeicherinfo */
+
+
 
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
-
+    /*-------------------------------------------------------------------------------------*\
+     * Home automation, AHA 
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_AHACFG              = 0xE1,   /* /var/flash/aha.cfg, Allgemeine Konfig fuer AHA -Basis- */
+    FLASH_FS_ID_AHAUSRCFG           = 0xE2,   /* /var/flash/ahausr.cfg, Konfig fuer Google-Kalender, Benutzerdaten -Networking- */
+    FLASH_FS_ID_AHASTATCFG          = 0xE3,   /* /var/flash/ahastat.cfg, Konfig fuer Profilic, Statistik und Zeitschaltwerte -Basis- */
+    FLASH_FS_ID_AHADECTCFG          = 0xE4,   /* /var/flash/ahadect.cfg, Konfig fuer DECT -Basis- */
+    FLASH_FS_ID_AHANETCFG           = 0xE5,   /* /var/flash/ahanet.cfg, Konfig fuer Vernetzung auf AHA-Ebene -Basis- */
+    FLASH_FS_ID_AHAGLOBALCFG        = 0xE6,   /* /var/flash/ahaglobal.cfg, Konfig/Speicher fuer globale Daten auf AHA-Ebene -Basis- */
+    FLASH_FS_ID_AHAPUSHMAILCFG      = 0xE7,   /* /var/flash/ahapushmail.cfg, Konfiguration fuer Pushmail auf AHA-Ebene -Basis- */
+    
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
 
@@ -269,10 +284,20 @@ enum _tffs_id {
     FLASH_FS_MTD_7                = 0x01B7,
     FLASH_FS_WLAN_CAL             = 0x01B8,
     FLASH_FS_JFFS2_SIZE           = 0x01B9,
+    FLASH_FS_MTD_8                = 0x01BA,
+    FLASH_FS_MTD_9                = 0x01BB,
+    FLASH_FS_MTD_10               = 0x01BC,
+    FLASH_FS_MTD_11               = 0x01BD,
+    FLASH_FS_MTD_12               = 0x01BE,
+    FLASH_FS_MTD_13               = 0x01BF,
     FLASH_FS_TR069_SERIAL         = 0x01C0,
     FLASH_FS_TR069_PASSPHRASE     = 0x01C1,  
     FLASH_FS_WEBGUI_PASS          = 0x01C2,
     FLASH_FS_PROVIDER_DEFAULT     = 0x01C3,
+    FLASH_FS_MODULE_MEMORY        = 0x01C4,
+    FLASH_FS_PLC_DAK_NMK          = 0x01C5,
+    FLASH_FS_MTD_14               = 0x01C6,
+    FLASH_FS_MTD_15               = 0x01C7,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -419,7 +444,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@H" },
+    { FLASH_FS_TABLE_VERSION,     "@K" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -451,8 +476,8 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_CRASH,             "crash" },
     /*--- { FLASH_FS_ETHADDR,           "ethaddr" }, ---*/
     { FLASH_FS_FIRSTFREEADDRESS,  "firstfreeaddress" },
-    { FLASH_FS_FIRMWARE_VERSION,  "firmware_version" },
     { FLASH_FS_FIRMWARE_INFO,     "firmware_info" },
+    { FLASH_FS_FIRMWARE_VERSION,  "firmware_version" },
     { FLASH_FS_FLASHSIZE,         "flashsize" },
     /*--- { FLASH_FS_HTTP_KEY,          "http_key" }, ---*/
     { FLASH_FS_JFFS2_SIZE,        "jffs2_size" },
@@ -471,6 +496,7 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MODETTY0,          "modetty0" },
     { FLASH_FS_MODETTY1,          "modetty1" },
     /*--- { FLASH_FS_MODULATION,        "modulation" }, ---*/
+    { FLASH_FS_MODULE_MEMORY,     "modulemem" },
     { FLASH_FS_MTD_0,             "mtd0" },
     { FLASH_FS_MTD_1,             "mtd1" },
     { FLASH_FS_MTD_2,             "mtd2" },
@@ -479,10 +505,19 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MTD_5,             "mtd5" },
     { FLASH_FS_MTD_6,             "mtd6" },
     { FLASH_FS_MTD_7,             "mtd7" },
+    { FLASH_FS_MTD_8,             "mtd8" },
+    { FLASH_FS_MTD_9,             "mtd9" },
+    { FLASH_FS_MTD_10,            "mtd10" },
+    { FLASH_FS_MTD_11,            "mtd11" },
+    { FLASH_FS_MTD_12,            "mtd12" },
+    { FLASH_FS_MTD_13,            "mtd13" },
+    { FLASH_FS_MTD_14,            "mtd14" },
+    { FLASH_FS_MTD_15,            "mtd15" },
     { FLASH_FS_MY_IPADDRESS,      "my_ipaddress" },
-    { FLASH_FS_NFS,               "nfs" },
-    { FLASH_FS_NFSROOT,           "nfsroot" },
+    /*--- { FLASH_FS_NFS,               "nfs" }, ---*/
+    /*--- { FLASH_FS_NFSROOT,           "nfsroot" }, ---*/
     /*--- { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" }, ---*/
+    { FLASH_FS_PLC_DAK_NMK,       "plc_dak_nmk" },
     { FLASH_FS_PROMPT,            "prompt" },
     { FLASH_FS_PROVIDER_DEFAULT,  "provider" },
     { FLASH_FS_PTEST,             "ptest" },
@@ -494,14 +529,14 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_TR069_SERIAL,      "tr069_serial" },
     { FLASH_FS_URLADER_VERSION,   "urlader-version" },
     { FLASH_FS_MAC_USB_BOARD,     "usb_board_mac" },
-    { FLASH_FS_MAC_USB_RNDIS,     "usb_rndis_mac" },
     { FLASH_FS_USB_DEVICE_ID,     "usb_device_id" },
-    { FLASH_FS_USB_REVISION_ID,   "usb_revision_id" },
     { FLASH_FS_USB_DEVICE_NAME,   "usb_device_name" },
     { FLASH_FS_USB_MANUFACTURER_NAME,   "usb_manufacturer_name" },
+    { FLASH_FS_USB_REVISION_ID,   "usb_revision_id" },
+    { FLASH_FS_MAC_USB_RNDIS,     "usb_rndis_mac" },
     { FLASH_FS_WEBGUI_PASS,       "webgui_pass" },
-    { FLASH_FS_WLAN_KEY,          "wlan_key" },
     { FLASH_FS_WLAN_CAL,          "wlan_cal" },
+    { FLASH_FS_WLAN_KEY,          "wlan_key" },
 
     /*--- ende ---*/
 

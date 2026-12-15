@@ -15,6 +15,29 @@
 #define CONFIG_USB_ATH_OTG
 #endif
 
+static inline void ath_usb_host_reset(u32 ath_host_to_reset)
+{
+	ath_usb_reg_rmw_set(ath_host_to_reset,
+			ATH_RESET_USBSUS_OVRIDE |
+			ATH_RESET_USB_PHY_ANALOG);
+	mdelay(10);
+
+	ath_usb_reg_wr(ath_host_to_reset,
+			((ath_usb_reg_rd(ath_host_to_reset) & ~(ATH_USB_RESET_USB_HOST))
+			 | ATH_RESET_USBSUS_OVRIDE));
+	mdelay(10);
+
+	ath_usb_reg_wr(ath_host_to_reset,
+			((ath_usb_reg_rd(ath_host_to_reset) &
+			  ~(ATH_USB_RESET_USB_PHY | ATH_RESET_USB_PHY_ANALOG)) |
+			 ATH_RESET_USBSUS_OVRIDE));
+	mdelay(10);
+
+	return;
+}
+
+
+
 #ifdef	CONFIG_USB_ATH_OTG
 static int ath_usb_start_hc(struct ehci_hcd *ehci, struct device *dev)
 {
@@ -60,7 +83,10 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
     if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_available", 0, 0) < 0)
 		return -ENODEV;
 
-	/* EHCI Register offset 0x100 - Info from ChipIdea */
+	/*
+	 * EHCI Capability Register offset at 0x100      - Info from ChipIdea
+ 	 * EHCI Operational Register offset at 0x140     - Info from ChipIdea
+	 */
 	ehci->caps = hcd->regs + 0x100;	/* Device/Host Capa Reg */
 	ehci->regs = hcd->regs + 0x100 +	/* Device/Host Oper Reg */
 			HC_LENGTH(readl(&ehci->caps->hc_capbase));
@@ -70,12 +96,6 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 	ath_usb_debug_dev("HCS Params %x\n", ehci->hcs_params);
 	ath_usb_debug_dev("HCC Params %x\n", readl(&ehci->caps->hcc_params));
 
-#if 0
-	ret = ehci_halt(ehci);
-	if (ret) {
-		return ret;
-	}
-#endif
 
 	ret = ehci_init(hcd);
 	if (ret) {
@@ -88,21 +108,6 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 	hcd->has_tt = 1;
 	ehci->sbrn = 0x20;
 	ehci_reset(ehci);
-
-	/*
-	 * Set Bits 0 and 1 in USB Mode register to set the controller to HOST mode during
-	 * intialization.
-	 */
-#if 0
-	ath_usb_reg_wr(ATH_USB_MODE, (ath_usb_reg_rd(ATH_USB_MODE) | 3));
-
-	printk("%s Intialize USB CONTROLLER in host mode: %x\n", __func__,
-		ath_usb_reg_rd(ATH_USB_MODE));
-
-	writel((readl(&ehci->regs->port_status[0]) | (1 << 28)),
-		&ehci->regs->port_status[0]);
-	printk("%s Port Status %x \n", __func__, readl(&ehci->regs->port_status[0]));	// 26thFeb
-#endif
 
 	/* == AVM/BC 20110810 activate internal hub == */
 	{
@@ -160,6 +165,7 @@ static struct hc_driver ath_usb_ehci_driver = {
 	.hub_control = ehci_hub_control,
 	.bus_suspend = ehci_bus_suspend,
 	.bus_resume = ehci_bus_resume,
+	.clear_tt_buffer_complete = ehci_clear_tt_buffer_complete,
 };
 
 #ifndef CONFIG_USB_ATH_OTG
@@ -201,7 +207,10 @@ int ath_usb_ehci_probe(struct hc_driver *driver,
 		goto err2;
 	}
 
-	/* EHCI Register offset 0x100 - Info from ChipIdea */
+	/*
+	 * EHCI Capability Register offset at 0x100      - Info from ChipIdea
+	 * EHCI Operational Register offset at 0x140     - Info from ChipIdea
+	 */
 	ehci = hcd_to_ehci(hcd);
 	ehci->caps = hcd->regs + 0x100;	/* Device/Host Capa Reg */
 	ehci->regs = hcd->regs + 0x140;	/* Device/Host Oper Reg */
@@ -224,51 +233,60 @@ int ath_usb_ehci_probe(struct hc_driver *driver,
 		      ((ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_USB_RESET_USB_PHY)) |
 		       ATH_RESET_USBSUS_OVRIDE));
 	mdelay(10);
+#elif defined(CONFIG_MACH_AR934x)
+	if (is_ar934x_13_or_later()) {
+		ath_reg_rmw_clear(PHY_CTRL1_ADDRESS, (PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
+					PHY_CTRL1_RX_LOWR_PDET_MASK));
+	}
+	/* USB Soft Reset Sequence - Power Down the USB PHY PLL */
+	ath_usb_reg_rmw_set(ATH_USB_RESET,
+				ATH_RESET_USBSUS_OVRIDE | ATH_RESET_USB_PHY_ANALOG |
+				ATH_RESET_USB_PHY_PLL_PWD_EXT);
+	mdelay(10);
+
+	/* USB Soft Reset Sequence - Power Up the USB PHY PLL */
+	ath_usb_reg_wr(ATH_USB_RESET,(ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_RESET_USB_PHY_PLL_PWD_EXT)));
+	mdelay(10);
+
+	ath_usb_reg_wr(ATH_USB_RESET,
+				((ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_USB_RESET_USB_HOST))
+				| ATH_RESET_USBSUS_OVRIDE));
+	mdelay(10);
+
+	ath_usb_reg_wr(ATH_USB_RESET,
+				((ath_usb_reg_rd(ATH_USB_RESET) &
+				~(ATH_USB_RESET_USB_PHY | ATH_RESET_USB_PHY_ANALOG)) |
+				ATH_RESET_USBSUS_OVRIDE));
+	mdelay(10);
+
+#elif defined(CONFIG_MACH_QCA955x)
+	if(pdev->id == ATH_USB_HOST0) {
+		ath_reg_rmw_clear(USB_PHY_CTRL1_ADDRESS, (USB_PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
+					USB_PHY_CTRL1_RX_LOWR_PDET_MASK));
+		ath_usb_host_reset(ATH_USB_RESET);
+	} else if(pdev->id == ATH_USB_HOST1) {
+		ath_reg_rmw_clear(USB2_PHY_CTRL1_ADDRESS, (USB2_PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
+					USB2_PHY_CTRL1_RX_LOWR_PDET_MASK));
+		ath_usb_host_reset(ATH_USB2_RESET);
+    } else {
+		dev_dbg(&pdev->id, "error in host selection\n");
+	}
 #else
-	ath_usb_reg_wr(ATH_USB_RESET,
-			((ath_usb_reg_rd(ATH_USB_RESET) & ~(0x8000|ATH_RESET_USBSUS_OVRIDE))
-			|(ATH_RESET_USB_PHY|ATH_RESET_USB_PHY_ANALOG|ATH_USB_RESET_USB_HOST)));
-	mdelay(10);
-
-	ath_usb_reg_wr(ATH_USB_RESET,
-		      (ath_usb_reg_rd(ATH_USB_RESET) | ATH_RESET_USBSUS_OVRIDE));
-	mdelay(10);
-
-	ath_usb_reg_wr(ATH_USB_RESET,
-				(ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_RESET_USB_PHY)));
-	mdelay(10);
-
-	ath_usb_reg_wr(ATH_USB_RESET,
-				(ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_RESET_USB_PHY_ANALOG)));
-	mdelay(10);
-
-	ath_usb_reg_wr(ATH_USB_RESET,
-				(ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_USB_RESET_USB_HOST)));
-	mdelay(10);
-
+	#error :Host selection need to be defined.
 #endif
+
 	/*
 	 * Reset host controller
 	 */
 
-#if 0
-	/*
-	 * Set Bits 0 and 1 in USB Mode register to set the controller to HOST mode during
-	 * intialization.
-	 */
-
-	ath_usb_reg_wr(ATH_USB_USB_MODE, (ath_usb_reg_rd(ATH_USB_USB_MODE) | 3));
-
-	printk("Intialize USB CONTROLLER in host mode: %x\n", ath_usb_reg_rd(ATH_USB_USB_MODE));
-#endif
-
 	printk("Port Status %x \n", readl(&ehci->regs->port_status[0]));
-#if 0
-	writel((readl(&ehci->regs->port_status[0]) | (1 << 28)),
-	       &ehci->regs->port_status[0]);
-	printk("Port Status %x \n", readl(&ehci->regs->port_status[0]));	// 26thFeb
-#endif
+
+#if defined(CONFIG_USB_EHCI_ATH_HOST1) && defined(CONFIG_USB_EHCI_ATH_HOST2)
+	ret = usb_add_hcd(hcd, pdev->resource[1].start, IRQF_SHARED);
+#else
 	ret = usb_add_hcd(hcd, pdev->resource[1].start, IRQF_DISABLED);
+#endif
+
 
 	if (ret != 0) {
 		goto err3;
@@ -316,6 +334,16 @@ static struct platform_driver ath_usb_ehci_hcd_driver = {
 	},
 };
 
+#ifdef CONFIG_MACH_QCA955x
+static struct platform_driver ath_usb_ehci_hcd_driver_1 = {
+	.probe = ath_usb_ehci_drv_probe,
+	.remove = ath_usb_ehci_drv_remove,
+	.driver = {
+		   .name = "ath-ehci1",
+		   .mod_name = "ath-ehci-host2",
+	},
+};
+#endif /* CONFIG_MACH_QCA955x */
 #else
 
 int usb_otg_ath_usb_probe(struct hc_driver *driver)
@@ -348,7 +376,10 @@ int usb_otg_ath_usb_probe(struct hc_driver *driver)
 		goto err1;
 	}
 
-	/* EHCI Register offset 0x100 - Info from ChipIdea */
+	/* 
+	 * EHCI Capability Register offset at 0x100      - Info from ChipIdea
+	 * EHCI Operational Register offset at 0x140     - Info from ChipIdea
+	 */
 	ehci = hcd_to_ehci(hcd);
 	ehci->caps = hcd->regs + 0x100;	/* Device/Host Capa Reg */
 	ehci->regs = hcd->regs + 0x140;	/* Device/Host Oper Reg */
@@ -382,36 +413,4 @@ int usb_otg_ath_usb_probe(struct hc_driver *driver)
 	dev_err(dev, "init %s fail, %d \n", dev->bus_id, ret);
 	return ret;
 }
-#endif
-#if 0
-static int __devinit ath_usb_ehci_hcd_init(void)
-{
-	printk("######## %s ###########\n", __func__);
-#ifdef CONFIG_USB_ATH_OTG
-	return usb_otg_ath_usb_probe(&ath_usb_ehci_driver);
-#else
-	return driver_register(&ath_usb_ehci_hcd_driver);
-#endif
-}
-
-static void __devexit ath_usb_ehci_hcd_cleanup(void)
-{
-#ifdef CONFIG_USB_ATH_OTG
-	struct ath_usb_otg *ath_usb_otg = ath_usb_get_otg();
-	printk("Host Reg otg \n");
-	if (ath_usb_otg) {
-		struct usb_hcd *hcd = dev_get_drvdata(ath_usb_otg->dev);
-		struct ehci_hcd *ehci = hcd_to_ehci(hcd);
-		usb_remove_hcd(hcd);
-		otg_set_host(ehci->transceiver, &hcd->self);
-		dev_set_drvdata(ath_usb_otg->dev, NULL);
-		usb_put_hcd(hcd);
-	}
-#else
-	driver_unregister(&ath_usb_ehci_hcd_driver);
-#endif
-}
-
-device_initcall(ath_usb_ehci_hcd_init);
-module_exit(ath_usb_ehci_hcd_cleanup);
 #endif

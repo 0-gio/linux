@@ -56,18 +56,19 @@ config SW_ROUTING_MODE
 choice
     prompt "MII0 Link Setting"
     depends on IFX_3PORT_SWITCH
-    default MII0_RGMII_MODE
+    default MII0_RGMII_MODE 
     help
     RGMII interface is connected to externl Switch, which supported RGMII mode
 
 config MII0_RGMII_MODE
     bool "1000MB"
+
 endchoice
 
 choice
     prompt "MII1 Link Setting"
     depends on IFX_3PORT_SWITCH || (AR9 && IFX_PPA_DATAPATH)
-    default MII1_AUTONEG
+    default MII1_SETUP_AVMNET
 
 config MII1_AUTONEG
     bool "Auto-negotiate"
@@ -77,6 +78,10 @@ config MII1_RGMII_MODE_100MB
 
 config MII1_RGMII_MODE
     bool "1000MB"
+
+config MII_SETUP_AVMNET
+    bool "MII Setup will be done by AVMNET"
+
 endchoice
 
 #VR9 setup

@@ -7,7 +7,7 @@
 /*
  * Address map
  */
-#define ATH_PCI_MEM_BASE		0x10000000	/* 128M */
+#define ATH_PCI_MEM_BASE(x)		0x10000000	/* 128M */
 #define ATH_APB_BASE			0x18000000	/* 384M */
 #define ATH_GE0_BASE			0x19000000	/* 16M */
 #define ATH_GE1_BASE			0x1a000000	/* 16M */
@@ -15,15 +15,363 @@
 #define ATH_USB_EHCI_BASE		0x1b000000
 #define ATH_SPI_BASE			0x1f000000
 #define ATH_NAND_FLASH_BASE		0x1b000000u
+#define ATH_SRAM_BASE			0x1d000000u
 
 /*
  * Added the PCI LCL RESET register from u-boot
  * ath_soc.h so that we can query the PCI LCL RESET
  * register for the presence of WLAN H/W.
  */
-#define ATH_PCI_LCL_BASE		(ATH_APB_BASE+0x000f0000)
-#define ATH_PCI_LCL_APP			(ATH_PCI_LCL_BASE+0x00)
-#define ATH_PCI_LCL_RESET		(ATH_PCI_LCL_BASE+0x18)
+#define PCIE_RC_REG_ADDRESS                                          0x180c0000
+
+#define PCIE_APP_CFG_TYPE_MSB                                        21
+#define PCIE_APP_CFG_TYPE_LSB                                        20
+#define PCIE_APP_CFG_TYPE_MASK                                       0x00300000
+#define PCIE_APP_CFG_TYPE_GET(x)                                     (((x) & PCIE_APP_CFG_TYPE_MASK) >> PCIE_APP_CFG_TYPE_LSB)
+#define PCIE_APP_CFG_TYPE_SET(x)                                     (((x) << PCIE_APP_CFG_TYPE_LSB) & PCIE_APP_CFG_TYPE_MASK)
+#define PCIE_APP_CFG_TYPE_RESET                                      0x0 // 0
+#define PCIE_APP_PCIE_BAR_MSN_MSB                                    19
+#define PCIE_APP_PCIE_BAR_MSN_LSB                                    16
+#define PCIE_APP_PCIE_BAR_MSN_MASK                                   0x000f0000
+#define PCIE_APP_PCIE_BAR_MSN_GET(x)                                 (((x) & PCIE_APP_PCIE_BAR_MSN_MASK) >> PCIE_APP_PCIE_BAR_MSN_LSB)
+#define PCIE_APP_PCIE_BAR_MSN_SET(x)                                 (((x) << PCIE_APP_PCIE_BAR_MSN_LSB) & PCIE_APP_PCIE_BAR_MSN_MASK)
+#define PCIE_APP_PCIE_BAR_MSN_RESET                                  0x1 // 1
+#define PCIE_APP_CFG_BE_MSB                                          15
+#define PCIE_APP_CFG_BE_LSB                                          12
+#define PCIE_APP_CFG_BE_MASK                                         0x0000f000
+#define PCIE_APP_CFG_BE_GET(x)                                       (((x) & PCIE_APP_CFG_BE_MASK) >> PCIE_APP_CFG_BE_LSB)
+#define PCIE_APP_CFG_BE_SET(x)                                       (((x) << PCIE_APP_CFG_BE_LSB) & PCIE_APP_CFG_BE_MASK)
+#define PCIE_APP_CFG_BE_RESET                                        0xf // 15
+#define PCIE_APP_SLV_RESP_ERR_MAP_MSB                                11
+#define PCIE_APP_SLV_RESP_ERR_MAP_LSB                                6
+#define PCIE_APP_SLV_RESP_ERR_MAP_MASK                               0x00000fc0
+#define PCIE_APP_SLV_RESP_ERR_MAP_GET(x)                             (((x) & PCIE_APP_SLV_RESP_ERR_MAP_MASK) >> PCIE_APP_SLV_RESP_ERR_MAP_LSB)
+#define PCIE_APP_SLV_RESP_ERR_MAP_SET(x)                             (((x) << PCIE_APP_SLV_RESP_ERR_MAP_LSB) & PCIE_APP_SLV_RESP_ERR_MAP_MASK)
+#define PCIE_APP_SLV_RESP_ERR_MAP_RESET                              0x3f // 63
+#define PCIE_APP_MSTR_RESP_ERR_MAP_MSB                               5
+#define PCIE_APP_MSTR_RESP_ERR_MAP_LSB                               4
+#define PCIE_APP_MSTR_RESP_ERR_MAP_MASK                              0x00000030
+#define PCIE_APP_MSTR_RESP_ERR_MAP_GET(x)                            (((x) & PCIE_APP_MSTR_RESP_ERR_MAP_MASK) >> PCIE_APP_MSTR_RESP_ERR_MAP_LSB)
+#define PCIE_APP_MSTR_RESP_ERR_MAP_SET(x)                            (((x) << PCIE_APP_MSTR_RESP_ERR_MAP_LSB) & PCIE_APP_MSTR_RESP_ERR_MAP_MASK)
+#define PCIE_APP_MSTR_RESP_ERR_MAP_RESET                             0x0 // 0
+#define PCIE_APP_INIT_RST_MSB                                        3
+#define PCIE_APP_INIT_RST_LSB                                        3
+#define PCIE_APP_INIT_RST_MASK                                       0x00000008
+#define PCIE_APP_INIT_RST_GET(x)                                     (((x) & PCIE_APP_INIT_RST_MASK) >> PCIE_APP_INIT_RST_LSB)
+#define PCIE_APP_INIT_RST_SET(x)                                     (((x) << PCIE_APP_INIT_RST_LSB) & PCIE_APP_INIT_RST_MASK)
+#define PCIE_APP_INIT_RST_RESET                                      0x0 // 0
+#define PCIE_APP_PM_XMT_TURNOFF_MSB                                  2
+#define PCIE_APP_PM_XMT_TURNOFF_LSB                                  2
+#define PCIE_APP_PM_XMT_TURNOFF_MASK                                 0x00000004
+#define PCIE_APP_PM_XMT_TURNOFF_GET(x)                               (((x) & PCIE_APP_PM_XMT_TURNOFF_MASK) >> PCIE_APP_PM_XMT_TURNOFF_LSB)
+#define PCIE_APP_PM_XMT_TURNOFF_SET(x)                               (((x) << PCIE_APP_PM_XMT_TURNOFF_LSB) & PCIE_APP_PM_XMT_TURNOFF_MASK)
+#define PCIE_APP_PM_XMT_TURNOFF_RESET                                0x0 // 0
+#define PCIE_APP_UNLOCK_MSG_MSB                                      1
+#define PCIE_APP_UNLOCK_MSG_LSB                                      1
+#define PCIE_APP_UNLOCK_MSG_MASK                                     0x00000002
+#define PCIE_APP_UNLOCK_MSG_GET(x)                                   (((x) & PCIE_APP_UNLOCK_MSG_MASK) >> PCIE_APP_UNLOCK_MSG_LSB)
+#define PCIE_APP_UNLOCK_MSG_SET(x)                                   (((x) << PCIE_APP_UNLOCK_MSG_LSB) & PCIE_APP_UNLOCK_MSG_MASK)
+#define PCIE_APP_UNLOCK_MSG_RESET                                    0x0 // 0
+#define PCIE_APP_LTSSM_ENABLE_MSB                                    0
+#define PCIE_APP_LTSSM_ENABLE_LSB                                    0
+#define PCIE_APP_LTSSM_ENABLE_MASK                                   0x00000001
+#define PCIE_APP_LTSSM_ENABLE_GET(x)                                 (((x) & PCIE_APP_LTSSM_ENABLE_MASK) >> PCIE_APP_LTSSM_ENABLE_LSB)
+#define PCIE_APP_LTSSM_ENABLE_SET(x)                                 (((x) << PCIE_APP_LTSSM_ENABLE_LSB) & PCIE_APP_LTSSM_ENABLE_MASK)
+#define PCIE_APP_LTSSM_ENABLE_RESET                                  0x0 // 0
+#define PCIE_APP_ADDRESS                                             0x180f0000
+
+#define PCIE_RESET_EP_RESET_L_MSB                                    2
+#define PCIE_RESET_EP_RESET_L_LSB                                    2
+#define PCIE_RESET_EP_RESET_L_MASK                                   0x00000004
+#define PCIE_RESET_EP_RESET_L_GET(x)                                 (((x) & PCIE_RESET_EP_RESET_L_MASK) >> PCIE_RESET_EP_RESET_L_LSB)
+#define PCIE_RESET_EP_RESET_L_SET(x)                                 (((x) << PCIE_RESET_EP_RESET_L_LSB) & PCIE_RESET_EP_RESET_L_MASK)
+#define PCIE_RESET_EP_RESET_L_RESET                                  0x0 // 0
+#define PCIE_RESET_LINK_REQ_RESET_MSB                                1
+#define PCIE_RESET_LINK_REQ_RESET_LSB                                1
+#define PCIE_RESET_LINK_REQ_RESET_MASK                               0x00000002
+#define PCIE_RESET_LINK_REQ_RESET_GET(x)                             (((x) & PCIE_RESET_LINK_REQ_RESET_MASK) >> PCIE_RESET_LINK_REQ_RESET_LSB)
+#define PCIE_RESET_LINK_REQ_RESET_SET(x)                             (((x) << PCIE_RESET_LINK_REQ_RESET_LSB) & PCIE_RESET_LINK_REQ_RESET_MASK)
+#define PCIE_RESET_LINK_REQ_RESET_RESET                              0x0 // 0
+#define PCIE_RESET_LINK_UP_MSB                                       0
+#define PCIE_RESET_LINK_UP_LSB                                       0
+#define PCIE_RESET_LINK_UP_MASK                                      0x00000001
+#define PCIE_RESET_LINK_UP_GET(x)                                    (((x) & PCIE_RESET_LINK_UP_MASK) >> PCIE_RESET_LINK_UP_LSB)
+#define PCIE_RESET_LINK_UP_SET(x)                                    (((x) << PCIE_RESET_LINK_UP_LSB) & PCIE_RESET_LINK_UP_MASK)
+#define PCIE_RESET_LINK_UP_RESET                                     0x0 // 0
+#define PCIE_RESET_ADDRESS                                           0x180f0018
+#define PCIE_INT_STATUS_LINK_DOWN_MSB                                27
+#define PCIE_INT_STATUS_LINK_DOWN_LSB                                27
+#define PCIE_INT_STATUS_LINK_DOWN_MASK                               0x08000000
+#define PCIE_INT_STATUS_LINK_DOWN_GET(x)                             (((x) & PCIE_INT_STATUS_LINK_DOWN_MASK) >> PCIE_INT_STATUS_LINK_DOWN_LSB)
+#define PCIE_INT_STATUS_LINK_DOWN_SET(x)                             (((x) << PCIE_INT_STATUS_LINK_DOWN_LSB) & PCIE_INT_STATUS_LINK_DOWN_MASK)
+#define PCIE_INT_STATUS_LINK_DOWN_RESET                              0x0 // 0
+#define PCIE_INT_STATUS_LINK_REQ_RST_MSB                             26
+#define PCIE_INT_STATUS_LINK_REQ_RST_LSB                             26
+#define PCIE_INT_STATUS_LINK_REQ_RST_MASK                            0x04000000
+#define PCIE_INT_STATUS_LINK_REQ_RST_GET(x)                          (((x) & PCIE_INT_STATUS_LINK_REQ_RST_MASK) >> PCIE_INT_STATUS_LINK_REQ_RST_LSB)
+#define PCIE_INT_STATUS_LINK_REQ_RST_SET(x)                          (((x) << PCIE_INT_STATUS_LINK_REQ_RST_LSB) & PCIE_INT_STATUS_LINK_REQ_RST_MASK)
+#define PCIE_INT_STATUS_LINK_REQ_RST_RESET                           0x0 // 0
+#define PCIE_INT_STATUS_MSI_VEC_MSB                                  25
+#define PCIE_INT_STATUS_MSI_VEC_LSB                                  22
+#define PCIE_INT_STATUS_MSI_VEC_MASK                                 0x03c00000
+#define PCIE_INT_STATUS_MSI_VEC_GET(x)                               (((x) & PCIE_INT_STATUS_MSI_VEC_MASK) >> PCIE_INT_STATUS_MSI_VEC_LSB)
+#define PCIE_INT_STATUS_MSI_VEC_SET(x)                               (((x) << PCIE_INT_STATUS_MSI_VEC_LSB) & PCIE_INT_STATUS_MSI_VEC_MASK)
+#define PCIE_INT_STATUS_MSI_VEC_RESET                                0x0 // 0
+#define PCIE_INT_STATUS_CPU_INTD_MSB                                 21
+#define PCIE_INT_STATUS_CPU_INTD_LSB                                 21
+#define PCIE_INT_STATUS_CPU_INTD_MASK                                0x00200000
+#define PCIE_INT_STATUS_CPU_INTD_GET(x)                              (((x) & PCIE_INT_STATUS_CPU_INTD_MASK) >> PCIE_INT_STATUS_CPU_INTD_LSB)
+#define PCIE_INT_STATUS_CPU_INTD_SET(x)                              (((x) << PCIE_INT_STATUS_CPU_INTD_LSB) & PCIE_INT_STATUS_CPU_INTD_MASK)
+#define PCIE_INT_STATUS_CPU_INTD_RESET                               0x0 // 0
+#define PCIE_INT_STATUS_CPU_INTC_MSB                                 20
+#define PCIE_INT_STATUS_CPU_INTC_LSB                                 20
+#define PCIE_INT_STATUS_CPU_INTC_MASK                                0x00100000
+#define PCIE_INT_STATUS_CPU_INTC_GET(x)                              (((x) & PCIE_INT_STATUS_CPU_INTC_MASK) >> PCIE_INT_STATUS_CPU_INTC_LSB)
+#define PCIE_INT_STATUS_CPU_INTC_SET(x)                              (((x) << PCIE_INT_STATUS_CPU_INTC_LSB) & PCIE_INT_STATUS_CPU_INTC_MASK)
+#define PCIE_INT_STATUS_CPU_INTC_RESET                               0x0 // 0
+#define PCIE_INT_STATUS_CPU_INTB_MSB                                 19
+#define PCIE_INT_STATUS_CPU_INTB_LSB                                 19
+#define PCIE_INT_STATUS_CPU_INTB_MASK                                0x00080000
+#define PCIE_INT_STATUS_CPU_INTB_GET(x)                              (((x) & PCIE_INT_STATUS_CPU_INTB_MASK) >> PCIE_INT_STATUS_CPU_INTB_LSB)
+#define PCIE_INT_STATUS_CPU_INTB_SET(x)                              (((x) << PCIE_INT_STATUS_CPU_INTB_LSB) & PCIE_INT_STATUS_CPU_INTB_MASK)
+#define PCIE_INT_STATUS_CPU_INTB_RESET                               0x0 // 0
+#define PCIE_INT_STATUS_CPU_INTA_MSB                                 18
+#define PCIE_INT_STATUS_CPU_INTA_LSB                                 18
+#define PCIE_INT_STATUS_CPU_INTA_MASK                                0x00040000
+#define PCIE_INT_STATUS_CPU_INTA_GET(x)                              (((x) & PCIE_INT_STATUS_CPU_INTA_MASK) >> PCIE_INT_STATUS_CPU_INTA_LSB)
+#define PCIE_INT_STATUS_CPU_INTA_SET(x)                              (((x) << PCIE_INT_STATUS_CPU_INTA_LSB) & PCIE_INT_STATUS_CPU_INTA_MASK)
+#define PCIE_INT_STATUS_CPU_INTA_RESET                               0x0 // 0
+#define PCIE_INT_STATUS_INTDL_MSB                                    17
+#define PCIE_INT_STATUS_INTDL_LSB                                    17
+#define PCIE_INT_STATUS_INTDL_MASK                                   0x00020000
+#define PCIE_INT_STATUS_INTDL_GET(x)                                 (((x) & PCIE_INT_STATUS_INTDL_MASK) >> PCIE_INT_STATUS_INTDL_LSB)
+#define PCIE_INT_STATUS_INTDL_SET(x)                                 (((x) << PCIE_INT_STATUS_INTDL_LSB) & PCIE_INT_STATUS_INTDL_MASK)
+#define PCIE_INT_STATUS_INTDL_RESET                                  0x0 // 0
+#define PCIE_INT_STATUS_INTCL_MSB                                    16
+#define PCIE_INT_STATUS_INTCL_LSB                                    16
+#define PCIE_INT_STATUS_INTCL_MASK                                   0x00010000
+#define PCIE_INT_STATUS_INTCL_GET(x)                                 (((x) & PCIE_INT_STATUS_INTCL_MASK) >> PCIE_INT_STATUS_INTCL_LSB)
+#define PCIE_INT_STATUS_INTCL_SET(x)                                 (((x) << PCIE_INT_STATUS_INTCL_LSB) & PCIE_INT_STATUS_INTCL_MASK)
+#define PCIE_INT_STATUS_INTCL_RESET                                  0x0 // 0
+#define PCIE_INT_STATUS_INTBL_MSB                                    15
+#define PCIE_INT_STATUS_INTBL_LSB                                    15
+#define PCIE_INT_STATUS_INTBL_MASK                                   0x00008000
+#define PCIE_INT_STATUS_INTBL_GET(x)                                 (((x) & PCIE_INT_STATUS_INTBL_MASK) >> PCIE_INT_STATUS_INTBL_LSB)
+#define PCIE_INT_STATUS_INTBL_SET(x)                                 (((x) << PCIE_INT_STATUS_INTBL_LSB) & PCIE_INT_STATUS_INTBL_MASK)
+#define PCIE_INT_STATUS_INTBL_RESET                                  0x0 // 0
+#define PCIE_INT_STATUS_INTAL_MSB                                    14
+#define PCIE_INT_STATUS_INTAL_LSB                                    14
+#define PCIE_INT_STATUS_INTAL_MASK                                   0x00004000
+#define PCIE_INT_STATUS_INTAL_GET(x)                                 (((x) & PCIE_INT_STATUS_INTAL_MASK) >> PCIE_INT_STATUS_INTAL_LSB)
+#define PCIE_INT_STATUS_INTAL_SET(x)                                 (((x) << PCIE_INT_STATUS_INTAL_LSB) & PCIE_INT_STATUS_INTAL_MASK)
+#define PCIE_INT_STATUS_INTAL_RESET                                  0x0 // 0
+#define PCIE_INT_STATUS_SYS_ERR_MSB                                  13
+#define PCIE_INT_STATUS_SYS_ERR_LSB                                  13
+#define PCIE_INT_STATUS_SYS_ERR_MASK                                 0x00002000
+#define PCIE_INT_STATUS_SYS_ERR_GET(x)                               (((x) & PCIE_INT_STATUS_SYS_ERR_MASK) >> PCIE_INT_STATUS_SYS_ERR_LSB)
+#define PCIE_INT_STATUS_SYS_ERR_SET(x)                               (((x) << PCIE_INT_STATUS_SYS_ERR_LSB) & PCIE_INT_STATUS_SYS_ERR_MASK)
+#define PCIE_INT_STATUS_SYS_ERR_RESET                                0x0 // 0
+#define PCIE_INT_STATUS_AER_MSI_MSB                                  12
+#define PCIE_INT_STATUS_AER_MSI_LSB                                  12
+#define PCIE_INT_STATUS_AER_MSI_MASK                                 0x00001000
+#define PCIE_INT_STATUS_AER_MSI_GET(x)                               (((x) & PCIE_INT_STATUS_AER_MSI_MASK) >> PCIE_INT_STATUS_AER_MSI_LSB)
+#define PCIE_INT_STATUS_AER_MSI_SET(x)                               (((x) << PCIE_INT_STATUS_AER_MSI_LSB) & PCIE_INT_STATUS_AER_MSI_MASK)
+#define PCIE_INT_STATUS_AER_MSI_RESET                                0x0 // 0
+#define PCIE_INT_STATUS_AER_INT_MSB                                  11
+#define PCIE_INT_STATUS_AER_INT_LSB                                  11
+#define PCIE_INT_STATUS_AER_INT_MASK                                 0x00000800
+#define PCIE_INT_STATUS_AER_INT_GET(x)                               (((x) & PCIE_INT_STATUS_AER_INT_MASK) >> PCIE_INT_STATUS_AER_INT_LSB)
+#define PCIE_INT_STATUS_AER_INT_SET(x)                               (((x) << PCIE_INT_STATUS_AER_INT_LSB) & PCIE_INT_STATUS_AER_INT_MASK)
+#define PCIE_INT_STATUS_AER_INT_RESET                                0x0 // 0
+#define PCIE_INT_STATUS_MSI_ERR_MSB                                  10
+#define PCIE_INT_STATUS_MSI_ERR_LSB                                  10
+#define PCIE_INT_STATUS_MSI_ERR_MASK                                 0x00000400
+#define PCIE_INT_STATUS_MSI_ERR_GET(x)                               (((x) & PCIE_INT_STATUS_MSI_ERR_MASK) >> PCIE_INT_STATUS_MSI_ERR_LSB)
+#define PCIE_INT_STATUS_MSI_ERR_SET(x)                               (((x) << PCIE_INT_STATUS_MSI_ERR_LSB) & PCIE_INT_STATUS_MSI_ERR_MASK)
+#define PCIE_INT_STATUS_MSI_ERR_RESET                                0x0 // 0
+#define PCIE_INT_STATUS_MSI_MSB                                      9
+#define PCIE_INT_STATUS_MSI_LSB                                      9
+#define PCIE_INT_STATUS_MSI_MASK                                     0x00000200
+#define PCIE_INT_STATUS_MSI_GET(x)                                   (((x) & PCIE_INT_STATUS_MSI_MASK) >> PCIE_INT_STATUS_MSI_LSB)
+#define PCIE_INT_STATUS_MSI_SET(x)                                   (((x) << PCIE_INT_STATUS_MSI_LSB) & PCIE_INT_STATUS_MSI_MASK)
+#define PCIE_INT_STATUS_MSI_RESET                                    0x0 // 0
+#define PCIE_INT_STATUS_INTD_MSB                                     8
+#define PCIE_INT_STATUS_INTD_LSB                                     8
+#define PCIE_INT_STATUS_INTD_MASK                                    0x00000100
+#define PCIE_INT_STATUS_INTD_GET(x)                                  (((x) & PCIE_INT_STATUS_INTD_MASK) >> PCIE_INT_STATUS_INTD_LSB)
+#define PCIE_INT_STATUS_INTD_SET(x)                                  (((x) << PCIE_INT_STATUS_INTD_LSB) & PCIE_INT_STATUS_INTD_MASK)
+#define PCIE_INT_STATUS_INTD_RESET                                   0x0 // 0
+#define PCIE_INT_STATUS_INTC_MSB                                     7
+#define PCIE_INT_STATUS_INTC_LSB                                     7
+#define PCIE_INT_STATUS_INTC_MASK                                    0x00000080
+#define PCIE_INT_STATUS_INTC_GET(x)                                  (((x) & PCIE_INT_STATUS_INTC_MASK) >> PCIE_INT_STATUS_INTC_LSB)
+#define PCIE_INT_STATUS_INTC_SET(x)                                  (((x) << PCIE_INT_STATUS_INTC_LSB) & PCIE_INT_STATUS_INTC_MASK)
+#define PCIE_INT_STATUS_INTC_RESET                                   0x0 // 0
+#define PCIE_INT_STATUS_INTB_MSB                                     6
+#define PCIE_INT_STATUS_INTB_LSB                                     6
+#define PCIE_INT_STATUS_INTB_MASK                                    0x00000040
+#define PCIE_INT_STATUS_INTB_GET(x)                                  (((x) & PCIE_INT_STATUS_INTB_MASK) >> PCIE_INT_STATUS_INTB_LSB)
+#define PCIE_INT_STATUS_INTB_SET(x)                                  (((x) << PCIE_INT_STATUS_INTB_LSB) & PCIE_INT_STATUS_INTB_MASK)
+#define PCIE_INT_STATUS_INTB_RESET                                   0x0 // 0
+#define PCIE_INT_STATUS_INTA_MSB                                     5
+#define PCIE_INT_STATUS_INTA_LSB                                     5
+#define PCIE_INT_STATUS_INTA_MASK                                    0x00000020
+#define PCIE_INT_STATUS_INTA_GET(x)                                  (((x) & PCIE_INT_STATUS_INTA_MASK) >> PCIE_INT_STATUS_INTA_LSB)
+#define PCIE_INT_STATUS_INTA_SET(x)                                  (((x) << PCIE_INT_STATUS_INTA_LSB) & PCIE_INT_STATUS_INTA_MASK)
+#define PCIE_INT_STATUS_INTA_RESET                                   0x0 // 0
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_MSB                    4
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_LSB                    4
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_MASK                   0x00000010
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_GET(x)                 (((x) & PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_MASK) >> PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_LSB)
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_SET(x)                 (((x) << PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_LSB) & PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_MASK)
+#define PCIE_INT_STATUS_RADMX_COMP_LOOKUP_ERR_RESET                  0x0 // 0
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_MSB                       3
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_LSB                       3
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_MASK                      0x00000008
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_GET(x)                    (((x) & PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_MASK) >> PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_LSB)
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_SET(x)                    (((x) << PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_LSB) & PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_MASK)
+#define PCIE_INT_STATUS_GM_COMP_LOOKUP_ERR_RESET                     0x0 // 0
+#define PCIE_INT_STATUS_FATAL_ERR_MSB                                2
+#define PCIE_INT_STATUS_FATAL_ERR_LSB                                2
+#define PCIE_INT_STATUS_FATAL_ERR_MASK                               0x00000004
+#define PCIE_INT_STATUS_FATAL_ERR_GET(x)                             (((x) & PCIE_INT_STATUS_FATAL_ERR_MASK) >> PCIE_INT_STATUS_FATAL_ERR_LSB)
+#define PCIE_INT_STATUS_FATAL_ERR_SET(x)                             (((x) << PCIE_INT_STATUS_FATAL_ERR_LSB) & PCIE_INT_STATUS_FATAL_ERR_MASK)
+#define PCIE_INT_STATUS_FATAL_ERR_RESET                              0x0 // 0
+#define PCIE_INT_STATUS_NONFATAL_ERR_MSB                             1
+#define PCIE_INT_STATUS_NONFATAL_ERR_LSB                             1
+#define PCIE_INT_STATUS_NONFATAL_ERR_MASK                            0x00000002
+#define PCIE_INT_STATUS_NONFATAL_ERR_GET(x)                          (((x) & PCIE_INT_STATUS_NONFATAL_ERR_MASK) >> PCIE_INT_STATUS_NONFATAL_ERR_LSB)
+#define PCIE_INT_STATUS_NONFATAL_ERR_SET(x)                          (((x) << PCIE_INT_STATUS_NONFATAL_ERR_LSB) & PCIE_INT_STATUS_NONFATAL_ERR_MASK)
+#define PCIE_INT_STATUS_NONFATAL_ERR_RESET                           0x0 // 0
+#define PCIE_INT_STATUS_CORR_ERR_MSB                                 0
+#define PCIE_INT_STATUS_CORR_ERR_LSB                                 0
+#define PCIE_INT_STATUS_CORR_ERR_MASK                                0x00000001
+#define PCIE_INT_STATUS_CORR_ERR_GET(x)                              (((x) & PCIE_INT_STATUS_CORR_ERR_MASK) >> PCIE_INT_STATUS_CORR_ERR_LSB)
+#define PCIE_INT_STATUS_CORR_ERR_SET(x)                              (((x) << PCIE_INT_STATUS_CORR_ERR_LSB) & PCIE_INT_STATUS_CORR_ERR_MASK)
+#define PCIE_INT_STATUS_CORR_ERR_RESET                               0x0 // 0
+#define PCIE_INT_STATUS_ADDRESS                                      0x180f004c
+
+#define PCIE_INT_MASK_LINK_DOWN_MSB                                  27
+#define PCIE_INT_MASK_LINK_DOWN_LSB                                  27
+#define PCIE_INT_MASK_LINK_DOWN_MASK                                 0x08000000
+#define PCIE_INT_MASK_LINK_DOWN_GET(x)                               (((x) & PCIE_INT_MASK_LINK_DOWN_MASK) >> PCIE_INT_MASK_LINK_DOWN_LSB)
+#define PCIE_INT_MASK_LINK_DOWN_SET(x)                               (((x) << PCIE_INT_MASK_LINK_DOWN_LSB) & PCIE_INT_MASK_LINK_DOWN_MASK)
+#define PCIE_INT_MASK_LINK_DOWN_RESET                                0x0 // 0
+#define PCIE_INT_MASK_LINK_REQ_RST_MSB                               26
+#define PCIE_INT_MASK_LINK_REQ_RST_LSB                               26
+#define PCIE_INT_MASK_LINK_REQ_RST_MASK                              0x04000000
+#define PCIE_INT_MASK_LINK_REQ_RST_GET(x)                            (((x) & PCIE_INT_MASK_LINK_REQ_RST_MASK) >> PCIE_INT_MASK_LINK_REQ_RST_LSB)
+#define PCIE_INT_MASK_LINK_REQ_RST_SET(x)                            (((x) << PCIE_INT_MASK_LINK_REQ_RST_LSB) & PCIE_INT_MASK_LINK_REQ_RST_MASK)
+#define PCIE_INT_MASK_LINK_REQ_RST_RESET                             0x0 // 0
+#define PCIE_INT_MASK_INTDL_MSB                                      17
+#define PCIE_INT_MASK_INTDL_LSB                                      17
+#define PCIE_INT_MASK_INTDL_MASK                                     0x00020000
+#define PCIE_INT_MASK_INTDL_GET(x)                                   (((x) & PCIE_INT_MASK_INTDL_MASK) >> PCIE_INT_MASK_INTDL_LSB)
+#define PCIE_INT_MASK_INTDL_SET(x)                                   (((x) << PCIE_INT_MASK_INTDL_LSB) & PCIE_INT_MASK_INTDL_MASK)
+#define PCIE_INT_MASK_INTDL_RESET                                    0x0 // 0
+#define PCIE_INT_MASK_INTCL_MSB                                      16
+#define PCIE_INT_MASK_INTCL_LSB                                      16
+#define PCIE_INT_MASK_INTCL_MASK                                     0x00010000
+#define PCIE_INT_MASK_INTCL_GET(x)                                   (((x) & PCIE_INT_MASK_INTCL_MASK) >> PCIE_INT_MASK_INTCL_LSB)
+#define PCIE_INT_MASK_INTCL_SET(x)                                   (((x) << PCIE_INT_MASK_INTCL_LSB) & PCIE_INT_MASK_INTCL_MASK)
+#define PCIE_INT_MASK_INTCL_RESET                                    0x0 // 0
+#define PCIE_INT_MASK_INTBL_MSB                                      15
+#define PCIE_INT_MASK_INTBL_LSB                                      15
+#define PCIE_INT_MASK_INTBL_MASK                                     0x00008000
+#define PCIE_INT_MASK_INTBL_GET(x)                                   (((x) & PCIE_INT_MASK_INTBL_MASK) >> PCIE_INT_MASK_INTBL_LSB)
+#define PCIE_INT_MASK_INTBL_SET(x)                                   (((x) << PCIE_INT_MASK_INTBL_LSB) & PCIE_INT_MASK_INTBL_MASK)
+#define PCIE_INT_MASK_INTBL_RESET                                    0x0 // 0
+#define PCIE_INT_MASK_INTAL_MSB                                      14
+#define PCIE_INT_MASK_INTAL_LSB                                      14
+#define PCIE_INT_MASK_INTAL_MASK                                     0x00004000
+#define PCIE_INT_MASK_INTAL_GET(x)                                   (((x) & PCIE_INT_MASK_INTAL_MASK) >> PCIE_INT_MASK_INTAL_LSB)
+#define PCIE_INT_MASK_INTAL_SET(x)                                   (((x) << PCIE_INT_MASK_INTAL_LSB) & PCIE_INT_MASK_INTAL_MASK)
+#define PCIE_INT_MASK_INTAL_RESET                                    0x0 // 0
+#define PCIE_INT_MASK_SYS_ERR_MSB                                    13
+#define PCIE_INT_MASK_SYS_ERR_LSB                                    13
+#define PCIE_INT_MASK_SYS_ERR_MASK                                   0x00002000
+#define PCIE_INT_MASK_SYS_ERR_GET(x)                                 (((x) & PCIE_INT_MASK_SYS_ERR_MASK) >> PCIE_INT_MASK_SYS_ERR_LSB)
+#define PCIE_INT_MASK_SYS_ERR_SET(x)                                 (((x) << PCIE_INT_MASK_SYS_ERR_LSB) & PCIE_INT_MASK_SYS_ERR_MASK)
+#define PCIE_INT_MASK_SYS_ERR_RESET                                  0x0 // 0
+#define PCIE_INT_MASK_AER_MSI_MSB                                    12
+#define PCIE_INT_MASK_AER_MSI_LSB                                    12
+#define PCIE_INT_MASK_AER_MSI_MASK                                   0x00001000
+#define PCIE_INT_MASK_AER_MSI_GET(x)                                 (((x) & PCIE_INT_MASK_AER_MSI_MASK) >> PCIE_INT_MASK_AER_MSI_LSB)
+#define PCIE_INT_MASK_AER_MSI_SET(x)                                 (((x) << PCIE_INT_MASK_AER_MSI_LSB) & PCIE_INT_MASK_AER_MSI_MASK)
+#define PCIE_INT_MASK_AER_MSI_RESET                                  0x0 // 0
+#define PCIE_INT_MASK_AER_INT_MSB                                    11
+#define PCIE_INT_MASK_AER_INT_LSB                                    11
+#define PCIE_INT_MASK_AER_INT_MASK                                   0x00000800
+#define PCIE_INT_MASK_AER_INT_GET(x)                                 (((x) & PCIE_INT_MASK_AER_INT_MASK) >> PCIE_INT_MASK_AER_INT_LSB)
+#define PCIE_INT_MASK_AER_INT_SET(x)                                 (((x) << PCIE_INT_MASK_AER_INT_LSB) & PCIE_INT_MASK_AER_INT_MASK)
+#define PCIE_INT_MASK_AER_INT_RESET                                  0x0 // 0
+#define PCIE_INT_MASK_MSI_ERR_MSB                                    10
+#define PCIE_INT_MASK_MSI_ERR_LSB                                    10
+#define PCIE_INT_MASK_MSI_ERR_MASK                                   0x00000400
+#define PCIE_INT_MASK_MSI_ERR_GET(x)                                 (((x) & PCIE_INT_MASK_MSI_ERR_MASK) >> PCIE_INT_MASK_MSI_ERR_LSB)
+#define PCIE_INT_MASK_MSI_ERR_SET(x)                                 (((x) << PCIE_INT_MASK_MSI_ERR_LSB) & PCIE_INT_MASK_MSI_ERR_MASK)
+#define PCIE_INT_MASK_MSI_ERR_RESET                                  0x0 // 0
+#define PCIE_INT_MASK_MSI_MSB                                        9
+#define PCIE_INT_MASK_MSI_LSB                                        9
+#define PCIE_INT_MASK_MSI_MASK                                       0x00000200
+#define PCIE_INT_MASK_MSI_GET(x)                                     (((x) & PCIE_INT_MASK_MSI_MASK) >> PCIE_INT_MASK_MSI_LSB)
+#define PCIE_INT_MASK_MSI_SET(x)                                     (((x) << PCIE_INT_MASK_MSI_LSB) & PCIE_INT_MASK_MSI_MASK)
+#define PCIE_INT_MASK_MSI_RESET                                      0x0 // 0
+#define PCIE_INT_MASK_INTD_MSB                                       8
+#define PCIE_INT_MASK_INTD_LSB                                       8
+#define PCIE_INT_MASK_INTD_MASK                                      0x00000100
+#define PCIE_INT_MASK_INTD_GET(x)                                    (((x) & PCIE_INT_MASK_INTD_MASK) >> PCIE_INT_MASK_INTD_LSB)
+#define PCIE_INT_MASK_INTD_SET(x)                                    (((x) << PCIE_INT_MASK_INTD_LSB) & PCIE_INT_MASK_INTD_MASK)
+#define PCIE_INT_MASK_INTD_RESET                                     0x0 // 0
+#define PCIE_INT_MASK_INTC_MSB                                       7
+#define PCIE_INT_MASK_INTC_LSB                                       7
+#define PCIE_INT_MASK_INTC_MASK                                      0x00000080
+#define PCIE_INT_MASK_INTC_GET(x)                                    (((x) & PCIE_INT_MASK_INTC_MASK) >> PCIE_INT_MASK_INTC_LSB)
+#define PCIE_INT_MASK_INTC_SET(x)                                    (((x) << PCIE_INT_MASK_INTC_LSB) & PCIE_INT_MASK_INTC_MASK)
+#define PCIE_INT_MASK_INTC_RESET                                     0x0 // 0
+#define PCIE_INT_MASK_INTB_MSB                                       6
+#define PCIE_INT_MASK_INTB_LSB                                       6
+#define PCIE_INT_MASK_INTB_MASK                                      0x00000040
+#define PCIE_INT_MASK_INTB_GET(x)                                    (((x) & PCIE_INT_MASK_INTB_MASK) >> PCIE_INT_MASK_INTB_LSB)
+#define PCIE_INT_MASK_INTB_SET(x)                                    (((x) << PCIE_INT_MASK_INTB_LSB) & PCIE_INT_MASK_INTB_MASK)
+#define PCIE_INT_MASK_INTB_RESET                                     0x0 // 0
+#define PCIE_INT_MASK_INTA_MSB                                       5
+#define PCIE_INT_MASK_INTA_LSB                                       5
+#define PCIE_INT_MASK_INTA_MASK                                      0x00000020
+#define PCIE_INT_MASK_INTA_GET(x)                                    (((x) & PCIE_INT_MASK_INTA_MASK) >> PCIE_INT_MASK_INTA_LSB)
+#define PCIE_INT_MASK_INTA_SET(x)                                    (((x) << PCIE_INT_MASK_INTA_LSB) & PCIE_INT_MASK_INTA_MASK)
+#define PCIE_INT_MASK_INTA_RESET                                     0x0 // 0
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_MSB                      4
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_LSB                      4
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_MASK                     0x00000010
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_GET(x)                   (((x) & PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_MASK) >> PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_LSB)
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_SET(x)                   (((x) << PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_LSB) & PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_MASK)
+#define PCIE_INT_MASK_RADMX_COMP_LOOKUP_ERR_RESET                    0x0 // 0
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_MSB                         3
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_LSB                         3
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_MASK                        0x00000008
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_GET(x)                      (((x) & PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_MASK) >> PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_LSB)
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_SET(x)                      (((x) << PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_LSB) & PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_MASK)
+#define PCIE_INT_MASK_GM_COMP_LOOKUP_ERR_RESET                       0x0 // 0
+#define PCIE_INT_MASK_FATAL_ERR_MSB                                  2
+#define PCIE_INT_MASK_FATAL_ERR_LSB                                  2
+#define PCIE_INT_MASK_FATAL_ERR_MASK                                 0x00000004
+#define PCIE_INT_MASK_FATAL_ERR_GET(x)                               (((x) & PCIE_INT_MASK_FATAL_ERR_MASK) >> PCIE_INT_MASK_FATAL_ERR_LSB)
+#define PCIE_INT_MASK_FATAL_ERR_SET(x)                               (((x) << PCIE_INT_MASK_FATAL_ERR_LSB) & PCIE_INT_MASK_FATAL_ERR_MASK)
+#define PCIE_INT_MASK_FATAL_ERR_RESET                                0x0 // 0
+#define PCIE_INT_MASK_NONFATAL_ERR_MSB                               1
+#define PCIE_INT_MASK_NONFATAL_ERR_LSB                               1
+#define PCIE_INT_MASK_NONFATAL_ERR_MASK                              0x00000002
+#define PCIE_INT_MASK_NONFATAL_ERR_GET(x)                            (((x) & PCIE_INT_MASK_NONFATAL_ERR_MASK) >> PCIE_INT_MASK_NONFATAL_ERR_LSB)
+#define PCIE_INT_MASK_NONFATAL_ERR_SET(x)                            (((x) << PCIE_INT_MASK_NONFATAL_ERR_LSB) & PCIE_INT_MASK_NONFATAL_ERR_MASK)
+#define PCIE_INT_MASK_NONFATAL_ERR_RESET                             0x0 // 0
+#define PCIE_INT_MASK_CORR_ERR_MSB                                   0
+#define PCIE_INT_MASK_CORR_ERR_LSB                                   0
+#define PCIE_INT_MASK_CORR_ERR_MASK                                  0x00000001
+#define PCIE_INT_MASK_CORR_ERR_GET(x)                                (((x) & PCIE_INT_MASK_CORR_ERR_MASK) >> PCIE_INT_MASK_CORR_ERR_LSB)
+#define PCIE_INT_MASK_CORR_ERR_SET(x)                                (((x) << PCIE_INT_MASK_CORR_ERR_LSB) & PCIE_INT_MASK_CORR_ERR_MASK)
+#define PCIE_INT_MASK_CORR_ERR_RESET                                 0x0 // 0
+#define PCIE_INT_MASK_ADDRESS                                        0x180f0050
 
 /*
  * APB block
@@ -38,7 +386,6 @@
 #define ATH_DMA_BASE			ATH_APB_BASE+0x000A0000
 #define ATH_SLIC_BASE			ATH_APB_BASE+0x000A9000
 #define ATH_STEREO_BASE			ATH_APB_BASE+0x000B0000
-#define ATH_PCI_CTLR_BASE		ATH_APB_BASE+0x000F0000
 #define ATH_OTP_BASE			ATH_APB_BASE+0x00130000
 
 /*
@@ -90,7 +437,8 @@
  */
 #define ATH_DDR_GE0_FLUSH		ATH_DDR_CTL_BASE+0x9c
 #define ATH_DDR_GE1_FLUSH		ATH_DDR_CTL_BASE+0xa0
-#define ATH_DDR_USB_FLUSH		ATH_DDR_CTL_BASE+0xa4
+#define DDR_WB_FLUSH_USB_ADDRESS	0x180000a4
+#define ATH_DDR_USB_FLUSH		DDR_WB_FLUSH_USB_ADDRESS
 #define ATH_DDR_PCIE_FLUSH		ATH_DDR_CTL_BASE+0xa8
 #define ATH_DDR_WB_FLUSH_WMAC		ATH_DDR_CTL_BASE+0xac
 #define ATH_DDR_WB_FLUSH_SRC1		ATH_DDR_CTL_BASE+0xb0
@@ -147,7 +495,6 @@
 #define ATH_DDR_PLL_CONFIG		ATH_PLL_BASE+0x4
 #define ATH_SWITCH_CLK_CONFIG		ATH_PLL_BASE+0x24
 #define ATH_ETH_XMII_CONFIG		ATH_PLL_BASE+0x2c
-#define ATH_AUDIO_PLL_CONFIG		ATH_PLL_BASE+0x30
 #define ATH_FRAC_FREQ_CONFIG		ATH_PLL_BASE+0x34
 
 #define ATH_AUDIO_PLL_CFG_PWR_DWN   (1ul << 5)
@@ -165,6 +512,9 @@
 #define ATH_USB_CONFIG			ATH_USB_CONFIG_BASE+0x4
 #define ATH_USB_WINDOW			0x1000000
 #define ATH_USB_MODE			ATH_USB_EHCI_BASE+0x1a8
+#define ATH_USB_STS			ATH_USB_EHCI_BASE+0x144
+
+#define ATH_USB_STS_SOF			(1<<7)
 
 /*
  * PCI block
@@ -252,25 +602,16 @@
 #define ATH_GPIO_IN_ENABLE9		ATH_GPIO_BASE+0x68
 #define ATH_GPIO_FUNCTIONS		ATH_GPIO_BASE+0x6c
 
-/*
- * IRQ Map.
- * There are 4 conceptual ICs in the system. We generally give a block of 16
- * irqs to each IC.
- *	CPU :    0 - 0xf
- *	MISC: 0x10 - 0x1f
- *	GPIO: 0x20 - 0x3f
- *	PCI : 0x40 - 0x4f
- *
- */
 #define ATH_CPU_IRQ_BASE		0x00
 #define ATH_MISC_IRQ_BASE		0x10
-#define ATH_GPIO_IRQ_BASE		0x20
+#define ATH_MISC_IRQ_COUNT		32
+#define ATH_GPIO_IRQ_BASE		(ATH_MISC_IRQ_BASE + ATH_MISC_IRQ_COUNT)
+#define ATH_GPIO_IRQ_COUNT		32
 
 /*
  * Interrupts connected to the Misc->GPIO line
  */
-#define ATH_GPIO_IRQn(_gpio)		ATH_GPIO_IRQ_BASE+(_gpio)
-#define ATH_GPIO_IRQ_COUNT		32
+#define ATH_GPIO_IRQn(_gpio)  	 ATH_GPIO_IRQ_BASE+(_gpio)
 
 #define ATH_PCI_IRQ_BASE		(ATH_GPIO_IRQ_BASE + ATH_GPIO_IRQ_COUNT)
 
@@ -291,34 +632,6 @@
 /*
  * Interrupts connected to the CPU->Misc line.
  */
-#define ATH_MISC_IRQ_TIMER		    ATH_MISC_IRQ_BASE+0
-#define ATH_MISC_IRQ_ERROR		    ATH_MISC_IRQ_BASE+1
-#define ATH_MISC_IRQ_GPIO		    ATH_MISC_IRQ_BASE+2
-#define ATH_MISC_IRQ_UART		    ATH_MISC_IRQ_BASE+3
-#define ATH_MISC_IRQ_WATCHDOG		ATH_MISC_IRQ_BASE+4
-#define ATH_MISC_IRQ_PERF_COUNTER	ATH_MISC_IRQ_BASE+5
-#if defined(CONFIG_ATH_HS_UART) || defined(CONFIG_ATH_HS_UART_MODULE) || defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE)
-#define ATH_MISC_IRQ_HS_UART		ATH_MISC_IRQ_BASE+6
-#else
-#define ATH_MISC_IRQ_USB_OHCI		ATH_MISC_IRQ_BASE+6
-#endif
-#define ATH_MISC_IRQ_DMA		    ATH_MISC_IRQ_BASE+7
-#define ATH_MISC_IRQ_TIMER2 		ATH_MISC_IRQ_BASE+8
-#define ATH_MISC_IRQ_TIMER3 		ATH_MISC_IRQ_BASE+9
-#define ATH_MISC_IRQ_TIMER4 		ATH_MISC_IRQ_BASE+10
-#define ATH_MISC_IRQ_ENET_LINK		ATH_MISC_IRQ_BASE+12
-#define ATH_MISC_IRQ_NAT_AGER		ATH_MISC_IRQ_BASE+13
-#define ATH_MISC_IRQ_CHKSUM_ACC     ATH_MISC_IRQ_BASE+15
-#define ATH_MISC_IRQ_DDR_SF_ENTRY   ATH_MISC_IRQ_BASE+16
-#define ATH_MISC_IRQ_DDR_SF_EXIT    ATH_MISC_IRQ_BASE+17
-#define ATH_MISC_IRQ_DDR_ACT_IN_SF  ATH_MISC_IRQ_BASE+18
-#define ATH_MISC_IRQ_SLIC           ATH_MISC_IRQ_BASE+19
-#define ATH_MISC_IRQ_WOW            ATH_MISC_IRQ_BASE+20
-#define ATH_MISC_IRQ_NANDF          ATH_MISC_IRQ_BASE+21
-
-
-#define ATH_MISC_IRQ_COUNT		22
-
 #define MIMR_TIMER_BITS			    0
 #define MIMR_ERROR_BITS			    1
 #define MIMR_GPIO_BITS			    2
@@ -485,9 +798,139 @@
 #define ATH_GPIO_OUT_FUNCTION1_ENABLE_GPIO_4(x)		(0xff&x)
 #define ATH_GPIO_OUT_FUNCTION0_ENABLE_GPIO_3(x)		((0xff&x)<<24)
 #define ATH_GPIO_OUT_FUNCTION0_ENABLE_GPIO_2(x)		((0xff&x)<<16)
+#define ATH_GPIO_OUT_FUNCTION0_ENABLE_GPIO_1(x)         ((0xff&x)<< 8)
+#define ATH_GPIO_OUT_FUNCTION0_ENABLE_GPIO_0(x)         (0xff&x)
 #define ATH_GPIO_IN_ENABLE1_I2SEXT_MCLK(x)		((0xff&x)<<24)
 #define ATH_GPIO_IN_ENABLE0_UART_SIN(x)			((0xff&x)<< 8)
 #define ATH_GPIO_IN_ENABLE0_SPI_DATA_IN(x)		(0xff&x)
+#define ATH_GPIO_IN_ENABLE1_I2SEXT_MCLK_MASK            ((0xff)<<24)
+
+// 32'h18040048 (GPIO_IN_ENABLE1)
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_MSB                              31
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_LSB                              24
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_MASK                             0xff000000
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_GET(x)                           (((x) & GPIO_IN_ENABLE1_I2SEXT_MCLK_MASK) >> GPIO_IN_ENABLE1_I2SEXT_MCLK_LSB)
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_SET(x)                           (((x) << GPIO_IN_ENABLE1_I2SEXT_MCLK_LSB) & GPIO_IN_ENABLE1_I2SEXT_MCLK_MASK)
+#define GPIO_IN_ENABLE1_I2SEXT_MCLK_RESET                            0x0 // 0
+#define GPIO_IN_ENABLE1_I2SEXTCLK_MSB                                23
+#define GPIO_IN_ENABLE1_I2SEXTCLK_LSB                                16
+#define GPIO_IN_ENABLE1_I2SEXTCLK_MASK                               0x00ff0000
+#define GPIO_IN_ENABLE1_I2SEXTCLK_GET(x)                             (((x) & GPIO_IN_ENABLE1_I2SEXTCLK_MASK) >> GPIO_IN_ENABLE1_I2SEXTCLK_LSB)
+#define GPIO_IN_ENABLE1_I2SEXTCLK_SET(x)                             (((x) << GPIO_IN_ENABLE1_I2SEXTCLK_LSB) & GPIO_IN_ENABLE1_I2SEXTCLK_MASK)
+#define GPIO_IN_ENABLE1_I2SEXTCLK_RESET                              0x0 // 0
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_MSB                             15
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_LSB                             8
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_MASK                            0x0000ff00
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_GET(x)                          (((x) & GPIO_IN_ENABLE1_I2S0__MIC_SD_MASK) >> GPIO_IN_ENABLE1_I2S0__MIC_SD_LSB)
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_SET(x)                          (((x) << GPIO_IN_ENABLE1_I2S0__MIC_SD_LSB) & GPIO_IN_ENABLE1_I2S0__MIC_SD_MASK)
+#define GPIO_IN_ENABLE1_I2S0__MIC_SD_RESET                           0x0 // 0
+#define GPIO_IN_ENABLE1_I2S0__WS_MSB                                 7
+#define GPIO_IN_ENABLE1_I2S0__WS_LSB                                 0
+#define GPIO_IN_ENABLE1_I2S0__WS_MASK                                0x000000ff
+#define GPIO_IN_ENABLE1_I2S0__WS_GET(x)                              (((x) & GPIO_IN_ENABLE1_I2S0__WS_MASK) >> GPIO_IN_ENABLE1_I2S0__WS_LSB)
+#define GPIO_IN_ENABLE1_I2S0__WS_SET(x)                              (((x) << GPIO_IN_ENABLE1_I2S0__WS_LSB) & GPIO_IN_ENABLE1_I2S0__WS_MASK)
+#define GPIO_IN_ENABLE1_I2S0__WS_RESET                               0x0 // 0
+#define GPIO_IN_ENABLE1_ADDRESS                                      0x18040048
+#define GPIO_IN_ENABLE1_OFFSET                                       0x0048
+
+/* Added only to avoid build breaks for db12x when the code in is_qca955x() is compiled. Do not use these
+for WASP -- START */
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_MSB                             0
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_LSB                             0
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_MASK                            0
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_GET(x)                          0
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_SET(x)                          0
+#define GPIO_IN_ENABLE2_SLICEXT_MCLK_RESET                           0 
+/* END */
+
+#define GPIO_IN_ENABLE9_UART1_CTS_MSB                                31
+#define GPIO_IN_ENABLE9_UART1_CTS_LSB                                24
+#define GPIO_IN_ENABLE9_UART1_CTS_MASK                               0xff000000
+#define GPIO_IN_ENABLE9_UART1_CTS_GET(x)                             (((x) & GPIO_IN_ENABLE9_UART1_CTS_MASK) >> GPIO_IN_ENABLE9_UART1_CTS_LSB)
+#define GPIO_IN_ENABLE9_UART1_CTS_SET(x)                             (((x) << GPIO_IN_ENABLE9_UART1_CTS_LSB) & GPIO_IN_ENABLE9_UART1_CTS_MASK)
+#define GPIO_IN_ENABLE9_UART1_CTS_RESET                              0x0 // 0
+#define GPIO_IN_ENABLE9_UART1_RD_MSB                                 23
+#define GPIO_IN_ENABLE9_UART1_RD_LSB                                 16
+#define GPIO_IN_ENABLE9_UART1_RD_MASK                                0x00ff0000
+#define GPIO_IN_ENABLE9_UART1_RD_GET(x)                              (((x) & GPIO_IN_ENABLE9_UART1_RD_MASK) >> GPIO_IN_ENABLE9_UART1_RD_LSB)
+#define GPIO_IN_ENABLE9_UART1_RD_SET(x)                              (((x) << GPIO_IN_ENABLE9_UART1_RD_LSB) & GPIO_IN_ENABLE9_UART1_RD_MASK)
+#define GPIO_IN_ENABLE9_UART1_RD_RESET                               0x0 // 0
+#define GPIO_IN_ENABLE9_UART1_RTS_MSB                                15
+#define GPIO_IN_ENABLE9_UART1_RTS_LSB                                8
+#define GPIO_IN_ENABLE9_UART1_RTS_MASK                               0x0000ff00
+#define GPIO_IN_ENABLE9_UART1_RTS_GET(x)                             (((x) & GPIO_IN_ENABLE9_UART1_RTS_MASK) >> GPIO_IN_ENABLE9_UART1_RTS_LSB)
+#define GPIO_IN_ENABLE9_UART1_RTS_SET(x)                             (((x) << GPIO_IN_ENABLE9_UART1_RTS_LSB) & GPIO_IN_ENABLE9_UART1_RTS_MASK)
+#define GPIO_IN_ENABLE9_UART1_RTS_RESET                              0x0 // 0
+#define GPIO_IN_ENABLE9_UART1_TD_MSB                                 7
+#define GPIO_IN_ENABLE9_UART1_TD_LSB                                 0
+#define GPIO_IN_ENABLE9_UART1_TD_MASK                                0x000000ff
+#define GPIO_IN_ENABLE9_UART1_TD_GET(x)                              (((x) & GPIO_IN_ENABLE9_UART1_TD_MASK) >> GPIO_IN_ENABLE9_UART1_TD_LSB)
+#define GPIO_IN_ENABLE9_UART1_TD_SET(x)                              (((x) << GPIO_IN_ENABLE9_UART1_TD_LSB) & GPIO_IN_ENABLE9_UART1_TD_MASK)
+#define GPIO_IN_ENABLE9_UART1_TD_RESET                               0x0 // 0
+
+#define GPIO_IN_ENABLE4_SLIC_DATA_IN_LSB                             0
+#define GPIO_IN_ENABLE4_SLIC_DATA_IN_MASK                            0x000000ff
+#define GPIO_IN_ENABLE4_SLIC_DATA_IN_GET(x)                          (((x) & GPIO_IN_ENABLE4_SLIC_DATA_IN_MASK) >> GPIO_IN_ENABLE4_SLIC_DATA_IN_LSB)
+#define GPIO_IN_ENABLE4_SLIC_DATA_IN_SET(x)                          (((x) << GPIO_IN_ENABLE4_SLIC_DATA_IN_LSB) & GPIO_IN_ENABLE4_SLIC_DATA_IN_MASK)
+#define GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_LSB                           8
+#define GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_MASK                          0x0000ff00
+#define GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_GET(x)                        (((x) & GPIO_IN_ENABLE4_SLIC_DATA_IN_MASK) >> GPIO_IN_ENABLE4_SLIC_DATA_IN_LSB)
+#define GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_SET(x)                        (((x) << GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_LSB) & GPIO_IN_ENABLE4_SLIC_PCM_FS_IN_MASK)
+
+
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_MSB                         31
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_LSB                         24
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_MASK                        0xff000000
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_GET(x)                      (((x) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_MASK) >> GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_LSB)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_SET(x)                      (((x) << GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_LSB) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_MASK)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_3_RESET                       0x0 // 0
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_MSB                         23
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_LSB                         16
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_MASK                        0x00ff0000
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_GET(x)                      (((x) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_MASK) >> GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_LSB)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_SET(x)                      (((x) << GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_LSB) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_MASK)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_2_RESET                       0x0 // 0
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_MSB                         15
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_LSB                         8
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_MASK                        0x0000ff00
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_GET(x)                      (((x) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_MASK) >> GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_LSB)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_SET(x)                      (((x) << GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_LSB) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_MASK)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_1_RESET                       0x0 // 0
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_MSB                         7
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_LSB                         0
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_MASK                        0x000000ff
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_GET(x)                      (((x) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_MASK) >> GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_LSB)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_SET(x)                      (((x) << GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_LSB) & GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_MASK)
+#define GPIO_OUT_FUNCTION0_ENABLE_GPIO_0_RESET                       0x0 // 0
+#define GPIO_OUT_FUNCTION0_ADDRESS                                   0x1804002c
+
+
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_MSB                         31
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_LSB                         24
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_MASK                        0xff000000
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_GET(x)                      (((x) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_MASK) >> GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_LSB)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_SET(x)                      (((x) << GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_LSB) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_MASK)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_7_RESET                       0xb // 11
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_MSB                         23
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_LSB                         16
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_MASK                        0x00ff0000
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_GET(x)                      (((x) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_MASK) >> GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_LSB)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_SET(x)                      (((x) << GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_LSB) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_MASK)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_6_RESET                       0xa // 10
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_MSB                         15
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_LSB                         8
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_MASK                        0x0000ff00
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_GET(x)                      (((x) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_MASK) >> GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_LSB)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_SET(x)                      (((x) << GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_LSB) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_MASK)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_5_RESET                       0x9 // 9
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_MSB                         7
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_LSB                         0
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_MASK                        0x000000ff
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_GET(x)                      (((x) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_MASK) >> GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_LSB)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_SET(x)                      (((x) << GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_LSB) & GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_MASK)
+#define GPIO_OUT_FUNCTION1_ENABLE_GPIO_4_RESET                       0x14 // 20
+#define GPIO_OUT_FUNCTION1_ADDRESS                                   0x18040030
+
 
 #define GPIO_OUT_FUNCTION2_ENABLE_GPIO_11_MSB                        31
 #define GPIO_OUT_FUNCTION2_ENABLE_GPIO_11_LSB                        24
@@ -514,13 +957,6 @@
 #define GPIO_OUT_FUNCTION2_ENABLE_GPIO_8_SET(x)                      (((x) << GPIO_OUT_FUNCTION2_ENABLE_GPIO_8_LSB) & GPIO_OUT_FUNCTION2_ENABLE_GPIO_8_MASK)
 #define GPIO_OUT_FUNCTION2_ENABLE_GPIO_8_RESET                       0x0 // 0
 #define GPIO_OUT_FUNCTION2_ADDRESS                                   0x18040034
-#define GPIO_OUT_FUNCTION2_OFFSET                                    0x0034
-// SW modifiable bits
-#define GPIO_OUT_FUNCTION2_SW_MASK                                   0xffffffff
-// bits defined at reset
-#define GPIO_OUT_FUNCTION2_RSTMASK                                   0xffffffff
-// reset value (ignore bits undefined at reset)
-#define GPIO_OUT_FUNCTION2_RESET                                     0x03180000
 
 #define GPIO_OUT_FUNCTION3_ENABLE_GPIO_15_MSB                        31
 #define GPIO_OUT_FUNCTION3_ENABLE_GPIO_15_LSB                        24
@@ -547,13 +983,32 @@
 #define GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_SET(x)                     (((x) << GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_LSB) & GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_MASK)
 #define GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_RESET                      0x0 // 0
 #define GPIO_OUT_FUNCTION3_ADDRESS                                   0x18040038
-#define GPIO_OUT_FUNCTION3_OFFSET                                    0x0038
-// SW modifiable bits
-#define GPIO_OUT_FUNCTION3_SW_MASK                                   0xffffffff
-// bits defined at reset
-#define GPIO_OUT_FUNCTION3_RSTMASK                                   0xffffffff
-// reset value (ignore bits undefined at reset)
-#define GPIO_OUT_FUNCTION3_RESET                                     0x00000000
+
+#define GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_MSB                        15
+#define GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_LSB                        8
+#define GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_MASK                       0x0000ff00
+#define GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_GET(x)                     (((x) & GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_MASK) >> GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_LSB)
+#define GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_SET(x)                     (((x) << GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_LSB) & GPIO_OUT_FUNCTION4_ENABLE_GPIO_17_MASK)
+
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_MSB                        23
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_LSB                        16
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_MASK                       0x00ff0000
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_GET(x)                     (((x) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_MASK) >> GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_LSB)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_SET(x)                     (((x) << GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_LSB) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_MASK)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_22_RESET                      0x0 // 0
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_MSB                        15
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_LSB                        8
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_MASK                       0x0000ff00
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_GET(x)                     (((x) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_MASK) >> GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_LSB)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_SET(x)                     (((x) << GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_LSB) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_MASK)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_21_RESET                      0x0 // 0
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_MSB                        7
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_LSB                        0
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_MASK                       0x000000ff
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_GET(x)                     (((x) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_MASK) >> GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_LSB)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_SET(x)                     (((x) << GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_LSB) & GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_MASK)
+#define GPIO_OUT_FUNCTION5_ENABLE_GPIO_20_RESET                      0x0 // 0
+#define GPIO_OUT_FUNCTION5_ADDRESS                                   0x18040040
 
 /*
  * GPIO Output Select Values
@@ -665,7 +1120,17 @@
 #define ATH_HS_UART_INT_STATUS		0x1850000c
 #define ATH_HS_UART_INT_EN		0x18500010
 
+#define ATH_HS_UART1_TD			0x4f
+#define ATH_HS_UART1_RTS		0x50
+
 #define ATH_HS_UART_BAUD		115200
+
+#ifdef CONFIG_ATH_EMULATION
+#	define ATH_HS_SERIAL_CLOCK	80
+#else
+#	define ATH_HS_SERIAL_CLOCK	100
+#endif /* CONFIG_ATH_EMULATION */
+
 /*
  * SOC
  */
@@ -691,23 +1156,23 @@
 #define ATH_WATCHDOG_TMR		    ATH_RESET_BASE+0xc
 #define ATH_MISC_INT_STATUS		    ATH_RESET_BASE+0x10
 #define ATH_MISC_INT_MASK		    ATH_RESET_BASE+0x14
+#define ATH_SPARE_STICKY		    ATH_RESET_BASE+0xb8
 
-#define ATH_PCI_INT_STATUS		ATH_PCI_CTLR_BASE+0x4c
-#define ATH_PCI_INT_MASK		ATH_PCI_CTLR_BASE+0x50
-#define ATH_PCI_INT_A_L			(1 << 14) /* INTA Level Trigger */
-#define ATH_PCI_INT_B_L			(1 << 15) /* INTB Level Trigger */
-#define ATH_PCI_INT_C_L			(1 << 16) /* INTC Level Trigger */
-#define ATH_GLOBAL_INT_STATUS		ATH_RESET_BASE+0x18
-#define ATH_RESET			ATH_RESET_BASE+0x1c
-#define ATH_OBSERVATION_ENABLE		ATH_RESET_BASE+0x28
 
 #define ATH_BOOTSTRAP_REG		(ATH_RESET_BASE + 0xb0)
+#define ATH_STICKY_REG		        (ATH_RESET_BASE + 0xb8)
 #define ATH_REF_CLK_40			(1 << 4) /* 0 - 25MHz	1 - 40 MHz */
 #define ATH_DDR_WIDTH_32		(1 << 3)
 
+#define RST_GENERAL_BASE		0xb8060000
+#define DDR_CONFIG_BASE			0xb8000000
+#define UNCACHED_SRAM_BASE		0xbd000000
+#define DDRMON_CTL_OFFSET		0x00e8
+#define DDRMON_GNT_OFFSET		0x00f8
+
 #define ATH_PCIE_WMAC_INT_STATUS	ATH_RESET_BASE+0xac
-#	define WMAC_MISC_INT	(1 << 0)	/* Indicates there is a WMAC Intr */
-#	define WMAC_TX_INT	(1 << 1)	/* Reason of interrupt */
+#       define WMAC_MISC_INT    (1 << 0)
+#       define WMAC_TX_INT      (1 << 1)
 #	define WMAC_RXLP_INT	(1 << 2)
 #	define WMAC_RXHP_INT	(1 << 3)
 #	define PCIE_RC_INT	(1 << 4)
@@ -715,6 +1180,525 @@
 #	define PCIE_RC_INT1	(1 << 6)
 #	define PCIE_RC_INT2	(1 << 7)
 #	define PCIE_RC_INT3	(1 << 8)
+
+#define RST_GENERAL_TIMER2_RELOAD_ADDRESS		0x18060098
+#define RST_GENERAL_TIMER3_ADDRESS			0x1806009c
+#define RST_GENERAL_TIMER3_RELOAD_ADDRESS		0x180600a0
+
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_MSB                     21
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_LSB                     21
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_MASK                    0x00200000
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_GET(x)                  (((x) & RST_MISC_INTERRUPT_STATUS_NANDF_INTR_MASK) >> RST_MISC_INTERRUPT_STATUS_NANDF_INTR_LSB)
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_SET(x)                  (((x) << RST_MISC_INTERRUPT_STATUS_NANDF_INTR_LSB) & RST_MISC_INTERRUPT_STATUS_NANDF_INTR_MASK)
+#define RST_MISC_INTERRUPT_STATUS_NANDF_INTR_RESET                   0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_MSB                       20
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_LSB                       20
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_MASK                      0x00100000
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_GET(x)                    (((x) & RST_MISC_INTERRUPT_STATUS_WOW_INTR_MASK) >> RST_MISC_INTERRUPT_STATUS_WOW_INTR_LSB)
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_SET(x)                    (((x) << RST_MISC_INTERRUPT_STATUS_WOW_INTR_LSB) & RST_MISC_INTERRUPT_STATUS_WOW_INTR_MASK)
+#define RST_MISC_INTERRUPT_STATUS_WOW_INTR_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_MSB                      19
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_LSB                      19
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_MASK                     0x00080000
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_GET(x)                   (((x) & RST_MISC_INTERRUPT_STATUS_SLIC_INTR_MASK) >> RST_MISC_INTERRUPT_STATUS_SLIC_INTR_LSB)
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_SET(x)                   (((x) << RST_MISC_INTERRUPT_STATUS_SLIC_INTR_LSB) & RST_MISC_INTERRUPT_STATUS_SLIC_INTR_MASK)
+#define RST_MISC_INTERRUPT_STATUS_SLIC_INTR_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_MSB             18
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_LSB             18
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_MASK            0x00040000
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_GET(x)          (((x) & RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_MASK) >> RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_LSB)
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_SET(x)          (((x) << RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_LSB) & RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_MASK)
+#define RST_MISC_INTERRUPT_STATUS_DDR_ACTIVITY_IN_SF_RESET           0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_MSB                    17
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_LSB                    17
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_MASK                   0x00020000
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_GET(x)                 (((x) & RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_MASK) >> RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_SET(x)                 (((x) << RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_LSB) & RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_EXIT_RESET                  0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_MSB                   16
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_LSB                   16
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_MASK                  0x00010000
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_GET(x)                (((x) & RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_MASK) >> RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_LSB)
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_SET(x)                (((x) << RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_LSB) & RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_MASK)
+#define RST_MISC_INTERRUPT_STATUS_DDR_SF_ENTRY_RESET                 0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_MSB                 15
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_LSB                 15
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_MASK                0x00008000
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_GET(x)              (((x) & RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_SET(x)              (((x) << RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_LSB) & RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_CHKSUM_ACC_INT_RESET               0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_MSB                        14
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_LSB                        14
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_MASK                       0x00004000
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_GET(x)                     (((x) & RST_MISC_INTERRUPT_STATUS_OTP_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_OTP_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_SET(x)                     (((x) << RST_MISC_INTERRUPT_STATUS_OTP_INT_LSB) & RST_MISC_INTERRUPT_STATUS_OTP_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_OTP_INT_RESET                      0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_MSB                  13
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_LSB                  13
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_MASK                 0x00002000
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_GET(x)               (((x) & RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_SET(x)               (((x) << RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_LSB) & RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_LUTS_AGER_INT_RESET                0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_MSB                    12
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_LSB                    12
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_MASK                   0x00001000
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_GET(x)                 (((x) & RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_SET(x)                 (((x) << RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_LSB) & RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_S26_MAC_INT_RESET                  0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_MSB                   11
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_LSB                   11
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_MASK                  0x00000800
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_GET(x)                (((x) & RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_SET(x)                (((x) << RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_LSB) & RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_DDR_PERF_INT_RESET                 0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_MSB                     10
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_LSB                     10
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_MASK                    0x00000400
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_GET(x)                  (((x) & RST_MISC_INTERRUPT_STATUS_TIMER4_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_TIMER4_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_SET(x)                  (((x) << RST_MISC_INTERRUPT_STATUS_TIMER4_INT_LSB) & RST_MISC_INTERRUPT_STATUS_TIMER4_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_TIMER4_INT_RESET                   0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_MSB                     9
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_LSB                     9
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_MASK                    0x00000200
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_GET(x)                  (((x) & RST_MISC_INTERRUPT_STATUS_TIMER3_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_TIMER3_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_SET(x)                  (((x) << RST_MISC_INTERRUPT_STATUS_TIMER3_INT_LSB) & RST_MISC_INTERRUPT_STATUS_TIMER3_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_TIMER3_INT_RESET                   0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MSB                     8
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_LSB                     8
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK                    0x00000100
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_GET(x)                  (((x) & RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_TIMER2_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_SET(x)                  (((x) << RST_MISC_INTERRUPT_STATUS_TIMER2_INT_LSB) & RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_TIMER2_INT_RESET                   0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_MSB                       7
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_LSB                       7
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_MASK                      0x00000080
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_GET(x)                    (((x) & RST_MISC_INTERRUPT_STATUS_MBOX_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_MBOX_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_SET(x)                    (((x) << RST_MISC_INTERRUPT_STATUS_MBOX_INT_LSB) & RST_MISC_INTERRUPT_STATUS_MBOX_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_MBOX_INT_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_MSB                      6
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_LSB                      6
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_MASK                     0x00000040
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_GET(x)                   (((x) & RST_MISC_INTERRUPT_STATUS_UART1_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_UART1_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_SET(x)                   (((x) << RST_MISC_INTERRUPT_STATUS_UART1_INT_LSB) & RST_MISC_INTERRUPT_STATUS_UART1_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_UART1_INT_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_MSB                         5
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_LSB                         5
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_MASK                        0x00000020
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_GET(x)                      (((x) & RST_MISC_INTERRUPT_STATUS_PC_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_PC_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_SET(x)                      (((x) << RST_MISC_INTERRUPT_STATUS_PC_INT_LSB) & RST_MISC_INTERRUPT_STATUS_PC_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_PC_INT_RESET                       0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_MSB                   4
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_LSB                   4
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_MASK                  0x00000010
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_GET(x)                (((x) & RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_SET(x)                (((x) << RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_LSB) & RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_WATCHDOG_INT_RESET                 0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_MSB                       3
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_LSB                       3
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_MASK                      0x00000008
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_GET(x)                    (((x) & RST_MISC_INTERRUPT_STATUS_UART_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_UART_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_SET(x)                    (((x) << RST_MISC_INTERRUPT_STATUS_UART_INT_LSB) & RST_MISC_INTERRUPT_STATUS_UART_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_UART_INT_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_MSB                       2
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_LSB                       2
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_MASK                      0x00000004
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_GET(x)                    (((x) & RST_MISC_INTERRUPT_STATUS_GPIO_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_GPIO_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_SET(x)                    (((x) << RST_MISC_INTERRUPT_STATUS_GPIO_INT_LSB) & RST_MISC_INTERRUPT_STATUS_GPIO_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_GPIO_INT_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_MSB                      1
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_LSB                      1
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_MASK                     0x00000002
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_GET(x)                   (((x) & RST_MISC_INTERRUPT_STATUS_ERROR_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_ERROR_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_SET(x)                   (((x) << RST_MISC_INTERRUPT_STATUS_ERROR_INT_LSB) & RST_MISC_INTERRUPT_STATUS_ERROR_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_ERROR_INT_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_MSB                      0
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_LSB                      0
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_MASK                     0x00000001
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_GET(x)                   (((x) & RST_MISC_INTERRUPT_STATUS_TIMER_INT_MASK) >> RST_MISC_INTERRUPT_STATUS_TIMER_INT_LSB)
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_SET(x)                   (((x) << RST_MISC_INTERRUPT_STATUS_TIMER_INT_LSB) & RST_MISC_INTERRUPT_STATUS_TIMER_INT_MASK)
+#define RST_MISC_INTERRUPT_STATUS_TIMER_INT_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_STATUS_ADDRESS                            0x18060010
+#define RST_MISC_INTERRUPT_STATUS_OFFSET                             0x0010
+
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_MSB                  21
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_LSB                  21
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_MASK                 0x00200000
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_GET(x)               (((x) & RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_SET(x)               (((x) << RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_LSB) & RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_NANDF_INTR_MASK_RESET                0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_MSB                    20
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_LSB                    20
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_MASK                   0x00100000
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_GET(x)                 (((x) & RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_SET(x)                 (((x) << RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_LSB) & RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_WOW_INTR_MASK_RESET                  0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_MSB                   19
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_LSB                   19
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_MASK                  0x00080000
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_GET(x)                (((x) & RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_SET(x)                (((x) << RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_LSB) & RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_SLIC_INTR_MASK_RESET                 0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_MSB          18
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_LSB          18
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_MASK         0x00040000
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_GET(x)       (((x) & RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_SET(x)       (((x) << RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_LSB) & RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_DDR_ACTIVITY_IN_SF_MASK_RESET        0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_MSB                 17
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_LSB                 17
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_MASK                0x00020000
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_GET(x)              (((x) & RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_SET(x)              (((x) << RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_LSB) & RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_EXIT_MASK_RESET               0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_MSB                16
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_LSB                16
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_MASK               0x00010000
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_GET(x)             (((x) & RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_SET(x)             (((x) << RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_LSB) & RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_DDR_SF_ENTRY_MASK_RESET              0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_MSB                  15
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_LSB                  15
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_MASK                 0x00008000
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_GET(x)               (((x) & RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_SET(x)               (((x) << RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_LSB) & RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_CHKSUM_ACC_MASK_RESET                0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_MSB                     14
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_LSB                     14
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_MASK                    0x00004000
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_GET(x)                  (((x) & RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_SET(x)                  (((x) << RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_LSB) & RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_OTP_INT_MASK_RESET                   0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_MSB               13
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_LSB               13
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_MASK              0x00002000
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_GET(x)            (((x) & RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_SET(x)            (((x) << RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_LSB) & RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_LUTS_AGER_INT_MASK_RESET             0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_MSB                 12
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_LSB                 12
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_MASK                0x00001000
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_GET(x)              (((x) & RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_SET(x)              (((x) << RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_LSB) & RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_S26_MAC_INT_MASK_RESET               0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_MSB                    11
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_LSB                    11
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_MASK                   0x00000800
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_GET(x)                 (((x) & RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_SET(x)                 (((x) << RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_LSB) & RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_DDR_PERF_MASK_RESET                  0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_MSB                      10
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_LSB                      10
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_MASK                     0x00000400
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_GET(x)                   (((x) & RST_MISC_INTERRUPT_MASK_TIMER4_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_TIMER4_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_SET(x)                   (((x) << RST_MISC_INTERRUPT_MASK_TIMER4_MASK_LSB) & RST_MISC_INTERRUPT_MASK_TIMER4_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_TIMER4_MASK_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_MSB                      9
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_LSB                      9
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_MASK                     0x00000200
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_GET(x)                   (((x) & RST_MISC_INTERRUPT_MASK_TIMER3_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_TIMER3_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_SET(x)                   (((x) << RST_MISC_INTERRUPT_MASK_TIMER3_MASK_LSB) & RST_MISC_INTERRUPT_MASK_TIMER3_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_TIMER3_MASK_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_MSB                      8
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_LSB                      8
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_MASK                     0x00000100
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_GET(x)                   (((x) & RST_MISC_INTERRUPT_MASK_TIMER2_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_TIMER2_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_SET(x)                   (((x) << RST_MISC_INTERRUPT_MASK_TIMER2_MASK_LSB) & RST_MISC_INTERRUPT_MASK_TIMER2_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_TIMER2_MASK_RESET                    0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_MSB                        7
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_LSB                        7
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_MASK                       0x00000080
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_GET(x)                     (((x) & RST_MISC_INTERRUPT_MASK_MBOX_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_MBOX_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_SET(x)                     (((x) << RST_MISC_INTERRUPT_MASK_MBOX_MASK_LSB) & RST_MISC_INTERRUPT_MASK_MBOX_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_MBOX_MASK_RESET                      0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_MSB                       6
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_LSB                       6
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_MASK                      0x00000040
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_GET(x)                    (((x) & RST_MISC_INTERRUPT_MASK_UART1_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_UART1_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_SET(x)                    (((x) << RST_MISC_INTERRUPT_MASK_UART1_MASK_LSB) & RST_MISC_INTERRUPT_MASK_UART1_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_UART1_MASK_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_MSB                          5
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_LSB                          5
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_MASK                         0x00000020
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_GET(x)                       (((x) & RST_MISC_INTERRUPT_MASK_PC_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_PC_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_SET(x)                       (((x) << RST_MISC_INTERRUPT_MASK_PC_MASK_LSB) & RST_MISC_INTERRUPT_MASK_PC_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_PC_MASK_RESET                        0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_MSB                    4
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_LSB                    4
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_MASK                   0x00000010
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_GET(x)                 (((x) & RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_SET(x)                 (((x) << RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_LSB) & RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_WATCHDOG_MASK_RESET                  0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_MSB                        3
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_LSB                        3
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_MASK                       0x00000008
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_GET(x)                     (((x) & RST_MISC_INTERRUPT_MASK_UART_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_UART_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_SET(x)                     (((x) << RST_MISC_INTERRUPT_MASK_UART_MASK_LSB) & RST_MISC_INTERRUPT_MASK_UART_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_UART_MASK_RESET                      0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_MSB                        2
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_LSB                        2
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_MASK                       0x00000004
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_GET(x)                     (((x) & RST_MISC_INTERRUPT_MASK_GPIO_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_GPIO_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_SET(x)                     (((x) << RST_MISC_INTERRUPT_MASK_GPIO_MASK_LSB) & RST_MISC_INTERRUPT_MASK_GPIO_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_GPIO_MASK_RESET                      0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_MSB                       1
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_LSB                       1
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_MASK                      0x00000002
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_GET(x)                    (((x) & RST_MISC_INTERRUPT_MASK_ERROR_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_ERROR_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_SET(x)                    (((x) << RST_MISC_INTERRUPT_MASK_ERROR_MASK_LSB) & RST_MISC_INTERRUPT_MASK_ERROR_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_ERROR_MASK_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_MSB                       0
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_LSB                       0
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_MASK                      0x00000001
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_GET(x)                    (((x) & RST_MISC_INTERRUPT_MASK_TIMER_MASK_MASK) >> RST_MISC_INTERRUPT_MASK_TIMER_MASK_LSB)
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_SET(x)                    (((x) << RST_MISC_INTERRUPT_MASK_TIMER_MASK_LSB) & RST_MISC_INTERRUPT_MASK_TIMER_MASK_MASK)
+#define RST_MISC_INTERRUPT_MASK_TIMER_MASK_RESET                     0x0 // 0
+#define RST_MISC_INTERRUPT_MASK_ADDRESS                              0x18060014
+#define RST_MISC_INTERRUPT_MASK_OFFSET                               0x0014
+
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_MSB              8
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_LSB              8
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_MASK             0x00000100
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_GET(x)           (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_SET(x)           (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_RESET            0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_MSB              7
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_LSB              7
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_MASK             0x00000080
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_GET(x)           (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_SET(x)           (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_RESET            0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_MSB              6
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_LSB              6
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_MASK             0x00000040
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_GET(x)           (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_SET(x)           (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_RESET            0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_MSB              5
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_LSB              5
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_MASK             0x00000020
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_GET(x)           (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_SET(x)           (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_RESET            0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_MSB               4
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_LSB               4
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_MASK              0x00000010
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_GET(x)            (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_SET(x)            (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_RESET             0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_MSB             3
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_LSB             3
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_MASK            0x00000008
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_GET(x)          (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_SET(x)          (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_RESET           0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_MSB             2
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_LSB             2
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_MASK            0x00000004
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_GET(x)          (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_SET(x)          (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_RESET           0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_MSB               1
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_LSB               1
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_MASK              0x00000002
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_GET(x)            (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_SET(x)            (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_RESET             0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_MSB             0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_LSB             0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_MASK            0x00000001
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_GET(x)          (((x) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_MASK) >> RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_LSB)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_SET(x)          (((x) << RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_LSB) & RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_MASK)
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_RESET           0x0 // 0
+#define RST_PCIE_WMAC_INTERRUPT_STATUS_ADDRESS                       0x180600ac
+
+// 32'h180600b0 (RST_BOOTSTRAP)
+#define RST_BOOTSTRAP_SW_OPTION8_MSB                                 23
+#define RST_BOOTSTRAP_SW_OPTION8_LSB                                 23
+#define RST_BOOTSTRAP_SW_OPTION8_MASK                                0x00800000
+#define RST_BOOTSTRAP_SW_OPTION8_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION8_MASK) >> RST_BOOTSTRAP_SW_OPTION8_LSB)
+#define RST_BOOTSTRAP_SW_OPTION8_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION8_LSB) & RST_BOOTSTRAP_SW_OPTION8_MASK)
+#define RST_BOOTSTRAP_SW_OPTION8_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION7_MSB                                 22
+#define RST_BOOTSTRAP_SW_OPTION7_LSB                                 22
+#define RST_BOOTSTRAP_SW_OPTION7_MASK                                0x00400000
+#define RST_BOOTSTRAP_SW_OPTION7_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION7_MASK) >> RST_BOOTSTRAP_SW_OPTION7_LSB)
+#define RST_BOOTSTRAP_SW_OPTION7_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION7_LSB) & RST_BOOTSTRAP_SW_OPTION7_MASK)
+#define RST_BOOTSTRAP_SW_OPTION7_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION6_MSB                                 21
+#define RST_BOOTSTRAP_SW_OPTION6_LSB                                 21
+#define RST_BOOTSTRAP_SW_OPTION6_MASK                                0x00200000
+#define RST_BOOTSTRAP_SW_OPTION6_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION6_MASK) >> RST_BOOTSTRAP_SW_OPTION6_LSB)
+#define RST_BOOTSTRAP_SW_OPTION6_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION6_LSB) & RST_BOOTSTRAP_SW_OPTION6_MASK)
+#define RST_BOOTSTRAP_SW_OPTION6_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION5_MSB                                 20
+#define RST_BOOTSTRAP_SW_OPTION5_LSB                                 20
+#define RST_BOOTSTRAP_SW_OPTION5_MASK                                0x00100000
+#define RST_BOOTSTRAP_SW_OPTION5_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION5_MASK) >> RST_BOOTSTRAP_SW_OPTION5_LSB)
+#define RST_BOOTSTRAP_SW_OPTION5_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION5_LSB) & RST_BOOTSTRAP_SW_OPTION5_MASK)
+#define RST_BOOTSTRAP_SW_OPTION5_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION4_MSB                                 19
+#define RST_BOOTSTRAP_SW_OPTION4_LSB                                 19
+#define RST_BOOTSTRAP_SW_OPTION4_MASK                                0x00080000
+#define RST_BOOTSTRAP_SW_OPTION4_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION4_MASK) >> RST_BOOTSTRAP_SW_OPTION4_LSB)
+#define RST_BOOTSTRAP_SW_OPTION4_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION4_LSB) & RST_BOOTSTRAP_SW_OPTION4_MASK)
+#define RST_BOOTSTRAP_SW_OPTION4_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION3_MSB                                 18
+#define RST_BOOTSTRAP_SW_OPTION3_LSB                                 18
+#define RST_BOOTSTRAP_SW_OPTION3_MASK                                0x00040000
+#define RST_BOOTSTRAP_SW_OPTION3_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION3_MASK) >> RST_BOOTSTRAP_SW_OPTION3_LSB)
+#define RST_BOOTSTRAP_SW_OPTION3_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION3_LSB) & RST_BOOTSTRAP_SW_OPTION3_MASK)
+#define RST_BOOTSTRAP_SW_OPTION3_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION2_MSB                                 17
+#define RST_BOOTSTRAP_SW_OPTION2_LSB                                 17
+#define RST_BOOTSTRAP_SW_OPTION2_MASK                                0x00020000
+#define RST_BOOTSTRAP_SW_OPTION2_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION2_MASK) >> RST_BOOTSTRAP_SW_OPTION2_LSB)
+#define RST_BOOTSTRAP_SW_OPTION2_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION2_LSB) & RST_BOOTSTRAP_SW_OPTION2_MASK)
+#define RST_BOOTSTRAP_SW_OPTION2_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_SW_OPTION1_MSB                                 16
+#define RST_BOOTSTRAP_SW_OPTION1_LSB                                 16
+#define RST_BOOTSTRAP_SW_OPTION1_MASK                                0x00010000
+#define RST_BOOTSTRAP_SW_OPTION1_GET(x)                              (((x) & RST_BOOTSTRAP_SW_OPTION1_MASK) >> RST_BOOTSTRAP_SW_OPTION1_LSB)
+#define RST_BOOTSTRAP_SW_OPTION1_SET(x)                              (((x) << RST_BOOTSTRAP_SW_OPTION1_LSB) & RST_BOOTSTRAP_SW_OPTION1_MASK)
+#define RST_BOOTSTRAP_SW_OPTION1_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_TESTMODE_SELECT_MSB                            15
+#define RST_BOOTSTRAP_TESTMODE_SELECT_LSB                            15
+#define RST_BOOTSTRAP_TESTMODE_SELECT_MASK                           0x00008000
+#define RST_BOOTSTRAP_TESTMODE_SELECT_GET(x)                         (((x) & RST_BOOTSTRAP_TESTMODE_SELECT_MASK) >> RST_BOOTSTRAP_TESTMODE_SELECT_LSB)
+#define RST_BOOTSTRAP_TESTMODE_SELECT_SET(x)                         (((x) << RST_BOOTSTRAP_TESTMODE_SELECT_LSB) & RST_BOOTSTRAP_TESTMODE_SELECT_MASK)
+#define RST_BOOTSTRAP_TESTMODE_SELECT_RESET                          0x0 // 0
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_MSB                          14
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_LSB                          14
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_MASK                         0x00004000
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_GET(x)                       (((x) & RST_BOOTSTRAP_BURNIN_TEST_MBIST_MASK) >> RST_BOOTSTRAP_BURNIN_TEST_MBIST_LSB)
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_SET(x)                       (((x) << RST_BOOTSTRAP_BURNIN_TEST_MBIST_LSB) & RST_BOOTSTRAP_BURNIN_TEST_MBIST_MASK)
+#define RST_BOOTSTRAP_BURNIN_TEST_MBIST_RESET                        0x0 // 0
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_MSB                           13
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_LSB                           13
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_MASK                          0x00002000
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_GET(x)                        (((x) & RST_BOOTSTRAP_BURNIN_TEST_ATPG_MASK) >> RST_BOOTSTRAP_BURNIN_TEST_ATPG_LSB)
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_SET(x)                        (((x) << RST_BOOTSTRAP_BURNIN_TEST_ATPG_LSB) & RST_BOOTSTRAP_BURNIN_TEST_ATPG_MASK)
+#define RST_BOOTSTRAP_BURNIN_TEST_ATPG_RESET                         0x0 // 0
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_MSB                    12
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_LSB                    12
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_MASK                   0x00001000
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_GET(x)                 (((x) & RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_MASK) >> RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_LSB)
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_SET(x)                 (((x) << RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_LSB) & RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_MASK)
+#define RST_BOOTSTRAP_RADIO_USB_PLL_TEST_MODE_RESET                  0x0 // 0
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_MSB                       11
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_LSB                       11
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_MASK                      0x00000800
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_GET(x)                    (((x) & RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_MASK) >> RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_LSB)
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_SET(x)                    (((x) << RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_LSB) & RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_MASK)
+#define RST_BOOTSTRAP_RADIO_ONLY_TEST_MODE_RESET                     0x0 // 0
+#define RST_BOOTSTRAP_TESTROM_MSB                                    10
+#define RST_BOOTSTRAP_TESTROM_LSB                                    10
+#define RST_BOOTSTRAP_TESTROM_MASK                                   0x00000400
+#define RST_BOOTSTRAP_TESTROM_GET(x)                                 (((x) & RST_BOOTSTRAP_TESTROM_MASK) >> RST_BOOTSTRAP_TESTROM_LSB)
+#define RST_BOOTSTRAP_TESTROM_SET(x)                                 (((x) << RST_BOOTSTRAP_TESTROM_LSB) & RST_BOOTSTRAP_TESTROM_MASK)
+#define RST_BOOTSTRAP_TESTROM_RESET                                  0x1 // 1
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_MSB                             9
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_LSB                             9
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_MASK                            0x00000200
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_GET(x)                          (((x) & RST_BOOTSTRAP_OTP_POR_ENABLE_MASK) >> RST_BOOTSTRAP_OTP_POR_ENABLE_LSB)
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_SET(x)                          (((x) << RST_BOOTSTRAP_OTP_POR_ENABLE_LSB) & RST_BOOTSTRAP_OTP_POR_ENABLE_MASK)
+#define RST_BOOTSTRAP_OTP_POR_ENABLE_RESET                           0x1 // 1
+#define RST_BOOTSTRAP_SRIF_DISABLE_MSB                               8
+#define RST_BOOTSTRAP_SRIF_DISABLE_LSB                               8
+#define RST_BOOTSTRAP_SRIF_DISABLE_MASK                              0x00000100
+#define RST_BOOTSTRAP_SRIF_DISABLE_GET(x)                            (((x) & RST_BOOTSTRAP_SRIF_DISABLE_MASK) >> RST_BOOTSTRAP_SRIF_DISABLE_LSB)
+#define RST_BOOTSTRAP_SRIF_DISABLE_SET(x)                            (((x) << RST_BOOTSTRAP_SRIF_DISABLE_LSB) & RST_BOOTSTRAP_SRIF_DISABLE_MASK)
+#define RST_BOOTSTRAP_SRIF_DISABLE_RESET                             0x1 // 1
+#define RST_BOOTSTRAP_USB_MODE_MSB                                   7
+#define RST_BOOTSTRAP_USB_MODE_LSB                                   7
+#define RST_BOOTSTRAP_USB_MODE_MASK                                  0x00000080
+#define RST_BOOTSTRAP_USB_MODE_GET(x)                                (((x) & RST_BOOTSTRAP_USB_MODE_MASK) >> RST_BOOTSTRAP_USB_MODE_LSB)
+#define RST_BOOTSTRAP_USB_MODE_SET(x)                                (((x) << RST_BOOTSTRAP_USB_MODE_LSB) & RST_BOOTSTRAP_USB_MODE_MASK)
+#define RST_BOOTSTRAP_USB_MODE_RESET                                 0x0 // 0
+#define RST_BOOTSTRAP_RC_SELECT_MSB                                  6
+#define RST_BOOTSTRAP_RC_SELECT_LSB                                  6
+#define RST_BOOTSTRAP_RC_SELECT_MASK                                 0x00000040
+#define RST_BOOTSTRAP_RC_SELECT_GET(x)                               (((x) & RST_BOOTSTRAP_RC_SELECT_MASK) >> RST_BOOTSTRAP_RC_SELECT_LSB)
+#define RST_BOOTSTRAP_RC_SELECT_SET(x)                               (((x) << RST_BOOTSTRAP_RC_SELECT_LSB) & RST_BOOTSTRAP_RC_SELECT_MASK)
+#define RST_BOOTSTRAP_RC_SELECT_RESET                                0x0 // 0
+#define RST_BOOTSTRAP_EJTAG_MODE_MSB                                 5
+#define RST_BOOTSTRAP_EJTAG_MODE_LSB                                 5
+#define RST_BOOTSTRAP_EJTAG_MODE_MASK                                0x00000020
+#define RST_BOOTSTRAP_EJTAG_MODE_GET(x)                              (((x) & RST_BOOTSTRAP_EJTAG_MODE_MASK) >> RST_BOOTSTRAP_EJTAG_MODE_LSB)
+#define RST_BOOTSTRAP_EJTAG_MODE_SET(x)                              (((x) << RST_BOOTSTRAP_EJTAG_MODE_LSB) & RST_BOOTSTRAP_EJTAG_MODE_MASK)
+#define RST_BOOTSTRAP_EJTAG_MODE_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_REF_CLK_MSB                                    4
+#define RST_BOOTSTRAP_REF_CLK_LSB                                    4
+#define RST_BOOTSTRAP_REF_CLK_MASK                                   0x00000010
+#define RST_BOOTSTRAP_REF_CLK_GET(x)                                 (((x) & RST_BOOTSTRAP_REF_CLK_MASK) >> RST_BOOTSTRAP_REF_CLK_LSB)
+#define RST_BOOTSTRAP_REF_CLK_SET(x)                                 (((x) << RST_BOOTSTRAP_REF_CLK_LSB) & RST_BOOTSTRAP_REF_CLK_MASK)
+#define RST_BOOTSTRAP_REF_CLK_RESET                                  0x0 // 0
+#define RST_BOOTSTRAP_DDR_WIDTH_MSB                                  3
+#define RST_BOOTSTRAP_DDR_WIDTH_LSB                                  3
+#define RST_BOOTSTRAP_DDR_WIDTH_MASK                                 0x00000008
+#define RST_BOOTSTRAP_DDR_WIDTH_GET(x)                               (((x) & RST_BOOTSTRAP_DDR_WIDTH_MASK) >> RST_BOOTSTRAP_DDR_WIDTH_LSB)
+#define RST_BOOTSTRAP_DDR_WIDTH_SET(x)                               (((x) << RST_BOOTSTRAP_DDR_WIDTH_LSB) & RST_BOOTSTRAP_DDR_WIDTH_MASK)
+#define RST_BOOTSTRAP_DDR_WIDTH_RESET                                0x0 // 0
+#define RST_BOOTSTRAP_BOOT_SELECT_MSB                                2
+#define RST_BOOTSTRAP_BOOT_SELECT_LSB                                2
+#define RST_BOOTSTRAP_BOOT_SELECT_MASK                               0x00000004
+#define RST_BOOTSTRAP_BOOT_SELECT_GET(x)                             (((x) & RST_BOOTSTRAP_BOOT_SELECT_MASK) >> RST_BOOTSTRAP_BOOT_SELECT_LSB)
+#define RST_BOOTSTRAP_BOOT_SELECT_SET(x)                             (((x) << RST_BOOTSTRAP_BOOT_SELECT_LSB) & RST_BOOTSTRAP_BOOT_SELECT_MASK)
+#define RST_BOOTSTRAP_BOOT_SELECT_RESET                              0x0 // 0
+#define RST_BOOTSTRAP_SDRAM_DISABLE_MSB                              1
+#define RST_BOOTSTRAP_SDRAM_DISABLE_LSB                              1
+#define RST_BOOTSTRAP_SDRAM_DISABLE_MASK                             0x00000002
+#define RST_BOOTSTRAP_SDRAM_DISABLE_GET(x)                           (((x) & RST_BOOTSTRAP_SDRAM_DISABLE_MASK) >> RST_BOOTSTRAP_SDRAM_DISABLE_LSB)
+#define RST_BOOTSTRAP_SDRAM_DISABLE_SET(x)                           (((x) << RST_BOOTSTRAP_SDRAM_DISABLE_LSB) & RST_BOOTSTRAP_SDRAM_DISABLE_MASK)
+#define RST_BOOTSTRAP_SDRAM_DISABLE_RESET                            0x0 // 0
+#define RST_BOOTSTRAP_DDR_SELECT_MSB                                 0
+#define RST_BOOTSTRAP_DDR_SELECT_LSB                                 0
+#define RST_BOOTSTRAP_DDR_SELECT_MASK                                0x00000001
+#define RST_BOOTSTRAP_DDR_SELECT_GET(x)                              (((x) & RST_BOOTSTRAP_DDR_SELECT_MASK) >> RST_BOOTSTRAP_DDR_SELECT_LSB)
+#define RST_BOOTSTRAP_DDR_SELECT_SET(x)                              (((x) << RST_BOOTSTRAP_DDR_SELECT_LSB) & RST_BOOTSTRAP_DDR_SELECT_MASK)
+#define RST_BOOTSTRAP_DDR_SELECT_RESET                               0x0 // 0
+#define RST_BOOTSTRAP_ADDRESS                                        0x180600b0
+
+#define ATH_WMAC_INT_STATUS	RST_PCIE_WMAC_INTERRUPT_STATUS_ADDRESS
+
+#define ATH_AHB_WMAC_INT_MASK	(RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXHP_INT_MASK | \
+				 RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_RXLP_INT_MASK | \
+				 RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_TX_INT_MASK | \
+				 RST_PCIE_WMAC_INTERRUPT_STATUS_WMAC_MISC_INT_MASK)
+
+
+#define ATH_PCIE_INT_MASK       (RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT_MASK | \
+                                 RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT0_MASK | \
+                                 RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT1_MASK | \
+                                 RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT2_MASK | \
+                                 RST_PCIE_WMAC_INTERRUPT_STATUS_PCIE_RC_INT3_MASK)
+
+#define __misc_int(x)		(ATH_MISC_IRQ_BASE + RST_MISC_INTERRUPT_MASK_ ##x ##_MASK_LSB)
+#define misc_int_mask(x)	(RST_MISC_INTERRUPT_STATUS_ ##x ##_INT_MASK)
+#define misc_int(v, x)		((v) & (RST_MISC_INTERRUPT_STATUS_ ##x ##_INT_MASK))
+
+#define ATH_MISC_IRQ_TIMER		__misc_int(TIMER)
+#define ATH_MISC_IRQ_ERROR		__misc_int(ERROR)
+#define ATH_MISC_IRQ_GPIO		__misc_int(GPIO)
+#define ATH_MISC_IRQ_UART		__misc_int(UART)
+#define ATH_MISC_IRQ_WATCHDOG		__misc_int(WATCHDOG)
+#define ATH_MISC_IRQ_PERF_COUNTER	__misc_int(PC)
+#define ATH_MISC_IRQ_UART1		__misc_int(UART1)
+#define ATH_MISC_IRQ_HS_UART    __misc_int(UART1)
+#define ATH_MISC_IRQ_DMA		__misc_int(MBOX)
+#define ATH_MISC_IRQ_TIMER2		__misc_int(TIMER2)
+#define ATH_MISC_IRQ_TIMER3		__misc_int(TIMER3)
+#define ATH_MISC_IRQ_TIMER4		__misc_int(TIMER4)
+#define ATH_MISC_IRQ_DDR_PERF		__misc_int(DDR_PERF)
+#define ATH_MISC_IRQ_ENET_LINK		__misc_int(S26_MAC_INT)
+#define ATH_MISC_IRQ_NAT_AGER		__misc_int(LUTS_AGER_INT)
+#define ATH_MISC_IRQ_OTP		__misc_int(OTP_INT)
+#define ATH_MISC_IRQ_CHKSUM_ACC		__misc_int(CHKSUM_ACC)
+#define ATH_MISC_IRQ_DDR_SF_ENTRY	__misc_int(DDR_SF_ENTRY)
+#define ATH_MISC_IRQ_DDR_SF_EXIT	__misc_int(DDR_SF_EXIT)
+#define ATH_MISC_IRQ_DDR_ACTIVITY_IN_SF	__misc_int(DDR_ACTIVITY_IN_SF)
+#define ATH_MISC_IRQ_SLIC		__misc_int(SLIC_INTR)
+#define ATH_MISC_IRQ_WOW		__misc_int(WOW_INTR)
+#define ATH_MISC_IRQ_NANDF		__misc_int(NANDF_INTR)
 
 #	define PCI_WMAC_INTR	(PCIE_RC_INT | PCIE_RC_INT0 | PCIE_RC_INT1 | \
 				 PCIE_RC_INT2 | PCIE_RC_INT3)
@@ -730,6 +1714,19 @@
 #define ATH_WD_LAST_MASK		((uint32_t)(1 << ATH_WD_LAST_SHIFT))
 
 
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_MSB                          31
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_LSB                          31
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_MASK                         0x80000000
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_GET(x)                       (((x) & RST_WATCHDOG_TIMER_CONTROL_LAST_MASK) >> RST_WATCHDOG_TIMER_CONTROL_LAST_LSB)
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_SET(x)                       (((x) << RST_WATCHDOG_TIMER_CONTROL_LAST_LSB) & RST_WATCHDOG_TIMER_CONTROL_LAST_MASK)
+#define RST_WATCHDOG_TIMER_CONTROL_LAST_RESET                        0x0 // 0
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_MSB                        1
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_LSB                        0
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_MASK                       0x00000003
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_GET(x)                     (((x) & RST_WATCHDOG_TIMER_CONTROL_ACTION_MASK) >> RST_WATCHDOG_TIMER_CONTROL_ACTION_LSB)
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_SET(x)                     (((x) << RST_WATCHDOG_TIMER_CONTROL_ACTION_LSB) & RST_WATCHDOG_TIMER_CONTROL_ACTION_MASK)
+#define RST_WATCHDOG_TIMER_CONTROL_ACTION_RESET                      0x0 // 0
+#define RST_WATCHDOG_TIMER_CONTROL_ADDRESS                           0x18060008
 
 /*
  * Performace counters
@@ -796,6 +1793,7 @@
 #define ATH_MBOX_DMA_START                      0x2
 #define ATH_MBOX_DMA_RESUME                     0x4
 
+
 #define ATH_MBOX_RX_DMA_COMPLETE(box)		(((box) & 0x3) << 10)
 #define ATH_MBOX_TX_DMA_EOM_COMPLETE(box)       (((box) & 0x3) << 8)
 #define ATH_MBOX_TX_DMA_COMPLETE(box)           (((box) & 0x3) << 6)
@@ -804,6 +1802,14 @@
 #define ATH_MBOX_TX_NOT_EMPTY(box)              (((box) & 0x3) << 2)
 #define ATH_MBOX_RX_NOT_FULL(box)               (((box) & 0x3) << 0)
 
+/* Added only to avoid build breaks for db12x when the code in is_qca955x() is compiled. Do not use these
+for WASP -- START */
+#define MBOX_DMA_POLICY_TXD_16BIT_SWAP_SET(x)   0
+#define MBOX_DMA_POLICY_RXD_16BIT_SWAP_SET(x)   0
+#define MBOX_DMA_POLICY_TXD_END_SWAP_SET(x)     0
+#define MBOX_DMA_POLICY_RXD_END_SWAP_SET(x)     0
+/* END */
+
 #define ATH_MBOX_SLIC_RX_DMA_COMPLETE                (1 << 6)
 #define ATH_MBOX_SLIC_TX_DMA_EOM_COMPLETE            (1 << 5)
 #define ATH_MBOX_SLIC_TX_DMA_COMPLETE                (1 << 4)
@@ -811,6 +1817,11 @@
 #define ATH_MBOX_SLIC_RX_UNDERFLOW                   (1 << 2)
 #define ATH_MBOX_SLIC_TX_NOT_EMPTY                   (1 << 1)
 #define ATH_MBOX_SLIC_RX_NOT_FULL                    (1 << 0)
+#define ATH_MBOX_SLIC_FIFO_RESET_RX_INIT        (1 << 1)
+#define ATH_MBOX_SLIC_FIFO_STATUS_EMPTY         (1 << 1)
+#define ATH_MBOX_SLIC_FRAME_RX_SOM              (1 << 0)
+#define ATH_MBOX_SLIC_FIFO_RESET_TX_INIT        (1 << 0)
+#define ATH_MBOX_SLIC_FIFO_STATUS_FULL          (1 << 0)
 
 
 /*
@@ -862,6 +1873,81 @@
 #define ATH_STEREO_CONFIG_MASTER		(1<<8)
 #define ATH_STEREO_CONFIG_PSEDGE(x)		(0xff&x)
 
+/* AUDIO DPLL registers */
+#define DPLL2_ADDRESS                           0x18116204
+#define DPLL3_ADDRESS                           0x18116208
+#define DPLL4_ADDRESS                           0x1811620c
+
+
+#define DPLL2_RANGE_MSB                         31
+#define DPLL2_RANGE_LSB                         31
+#define DPLL2_RANGE_MASK                        0x80000000
+#define DPLL2_RANGE_GET(x)                      (((x) & DPLL2_RANGE_MASK) >> DPLL2_RANGE_LSB)
+#define DPLL2_RANGE_SET(x)                      (((x) << DPLL2_RANGE_LSB) & DPLL2_RANGE_MASK)
+#define DPLL2_RANGE_RESET                       0x0 // 0
+
+#define DPLL2_KI_MSB                            29
+#define DPLL2_KI_LSB                            26
+#define DPLL2_KI_MASK                           0x3c000000
+#define DPLL2_KI_GET(x)                         (((x) & DPLL2_KI_MASK) >> DPLL2_KI_LSB)
+#define DPLL2_KI_SET(x)                         (((x) << DPLL2_KI_LSB) & DPLL2_KI_MASK)
+#define DPLL2_KI_RESET                          0x6 // 6
+#define DPLL2_KD_MSB                            25
+#define DPLL2_KD_LSB                            19
+#define DPLL2_KD_MASK                           0x03f80000
+#define DPLL2_KD_GET(x)                         (((x) & DPLL2_KD_MASK) >> DPLL2_KD_LSB)
+#define DPLL2_KD_SET(x)                         (((x) << DPLL2_KD_LSB) & DPLL2_KD_MASK)
+#define DPLL2_KD_RESET                          0x7f // 127
+
+#define DPLL3_DO_MEAS_MSB                       30
+#define DPLL3_DO_MEAS_LSB                       30
+#define DPLL3_DO_MEAS_MASK                      0x40000000
+#define DPLL3_DO_MEAS_GET(x)                    (((x) & DPLL3_DO_MEAS_MASK) >> DPLL3_DO_MEAS_LSB)
+#define DPLL3_DO_MEAS_SET(x)                    (((x) << DPLL3_DO_MEAS_LSB) & DPLL3_DO_MEAS_MASK)
+#define DPLL3_DO_MEAS_RESET                     0x0 // 0
+
+#define DPLL3_PHASE_SHIFT_MSB                   29
+#define DPLL3_PHASE_SHIFT_LSB                   23
+#define DPLL3_PHASE_SHIFT_MASK                  0x3f800000
+#define DPLL3_PHASE_SHIFT_GET(x)                (((x) & DPLL3_PHASE_SHIFT_MASK) >> DPLL3_PHASE_SHIFT_LSB)
+#define DPLL3_PHASE_SHIFT_SET(x)                (((x) << DPLL3_PHASE_SHIFT_LSB) & DPLL3_PHASE_SHIFT_MASK)
+#define DPLL3_PHASE_SHIFT_RESET                 0x0 // 0
+#define DPLL4_MEAS_DONE_MSB                     3
+#define DPLL4_MEAS_DONE_LSB                     3
+#define DPLL4_MEAS_DONE_MASK                    0x00000008
+#define DPLL4_MEAS_DONE_GET(x)                  (((x) & DPLL4_MEAS_DONE_MASK) >> DPLL4_MEAS_DONE_LSB)
+#define DPLL4_MEAS_DONE_SET(x)                  (((x) << DPLL4_MEAS_DONE_LSB) & DPLL4_MEAS_DONE_MASK)
+#define DPLL4_MEAS_DONE_RESET                   0x0 // 0
+#define DPLL3_SQSUM_DVC_MSB                     22
+#define DPLL3_SQSUM_DVC_LSB                     3
+#define DPLL3_SQSUM_DVC_MASK                    0x007ffff8
+#define DPLL3_SQSUM_DVC_GET(x)                  (((x) & DPLL3_SQSUM_DVC_MASK) >> DPLL3_SQSUM_DVC_LSB)
+#define DPLL3_SQSUM_DVC_SET(x)                  (((x) << DPLL3_SQSUM_DVC_LSB) & DPLL3_SQSUM_DVC_MASK)
+#define DPLL3_SQSUM_DVC_RESET                   0x0 // 0
+
+
+// 32'h180b0004 (STEREO0_VOLUME)
+#define STEREO0_VOLUME_CHANNEL1_MSB             12
+#define STEREO0_VOLUME_CHANNEL1_LSB             8
+#define STEREO0_VOLUME_CHANNEL1_MASK            0x00001f00
+#define STEREO0_VOLUME_CHANNEL1_GET(x)          (((x) & STEREO0_VOLUME_CHANNEL1_MASK) >> STEREO0_VOLUME_CHANNEL1_LSB)
+#define STEREO0_VOLUME_CHANNEL1_SET(x)          (((x) << STEREO0_VOLUME_CHANNEL1_LSB) & STEREO0_VOLUME_CHANNEL1_MASK)
+#define STEREO0_VOLUME_CHANNEL1_RESET           0x0 // 0
+#define STEREO0_VOLUME_CHANNEL0_MSB             4
+#define STEREO0_VOLUME_CHANNEL0_LSB             0
+#define STEREO0_VOLUME_CHANNEL0_MASK            0x0000001f
+#define STEREO0_VOLUME_CHANNEL0_GET(x)          (((x) & STEREO0_VOLUME_CHANNEL0_MASK) >> STEREO0_VOLUME_CHANNEL0_LSB)
+#define STEREO0_VOLUME_CHANNEL0_SET(x)          (((x) << STEREO0_VOLUME_CHANNEL0_LSB) & STEREO0_VOLUME_CHANNEL0_MASK)
+#define STEREO0_VOLUME_CHANNEL0_RESET           0x0 // 0
+#define STEREO0_VOLUME_ADDRESS                  0x180b0004
+#define STEREO0_VOLUME_OFFSET                   0x0004
+// SW modifiable bit
+#define STEREO0_VOLUME_SW_MASK                  0x00001f1f
+// bits defined at reset
+#define STEREO0_VOLUME_RSTMASK                  0xffffffff
+// reset value (ignore bits undefined at reset)
+#define STEREO0_VOLUME_RESET                    0x00000000
+
 /*
  * Word sizes to use with common configurations:
  */
@@ -882,7 +1968,11 @@
 #define ATH_SLIC_TX_SLOTS2_EN(x)			(x)
 #define ATH_SLIC_RX_SLOTS1_EN(x)			(x)
 #define ATH_SLIC_RX_SLOTS2_EN(x)			(x)
-#define ATH_SLIC_TIMING_CTRL_RXDATA_SAMPLE_POS_EXTEND	(1<<11)
+/* To maintain compatiblity with Scorpion, even if
+ * sample pos extend is just one bit in WASP, it is 
+ * defined in (x).. */
+#define ATH_SLIC_TIMING_CTRL_RXDATA_SAMPLE_POS_EXTEND(x) (1<<11)
+#define ATH_SLIC_TIMING_CTRL_TXDATA_FS_SYNC_EXTEND      (1<<10)
 #define ATH_SLIC_TIMING_CTRL_DATAOEN_ALWAYS		(1<<9)
 #define ATH_SLIC_TIMING_CTRL_RXDATA_SAMPLE_POS(x)	((0x3&x)<<7)
 #define ATH_SLIC_TIMING_CTRL_TXDATA_FS_SYNC(x)		((0x3&x)<<5)
@@ -907,6 +1997,18 @@
 #define ATH_SLIC_INTR_MASK_2				4
 #define ATH_SLIC_INTR_MASK_3				8
 #define ATH_SLIC_INTR_MASK_4				16
+
+
+/* Added only to avoid build breaks for db12x when the code in is_qca955x() is compiled. Do not use these
+for WASP -- START */
+// 32'h180a9008 (SLIC_CTRL)
+#define SLIC_CTRL_PLL_SOURCE_SEL_MSB                    0
+#define SLIC_CTRL_PLL_SOURCE_SEL_LSB                    0
+#define SLIC_CTRL_PLL_SOURCE_SEL_MASK                   0
+#define SLIC_CTRL_PLL_SOURCE_SEL_GET(x)                 0
+#define SLIC_CTRL_PLL_SOURCE_SEL_SET(x)                 0
+#define SLIC_CTRL_PLL_SOURCE_SEL_RESET                  0
+/*END */
 
 /*
  * Common configurations for stereo block
@@ -991,6 +2093,7 @@
 #define ATH_RESET_STEREO		(1 << 17)
 #define ATH_RESET_UART1 		(1 << 17)
 #define ATH_RESET_DDR			(1 << 16)
+#define ATH_RESET_USB_PHY_PLL_PWD_EXT	(1 << 15)
 #define ATH_RESET_GE1_MAC		(1 << 13)
 #define ATH_RESET_GE1_PHY		(1 << 12)
 #define ATH_RESET_USB_PHY_ANALOG	(1 << 11)
@@ -1202,14 +2305,12 @@
 #define RST_RESET_I2S_RESET_SET(x)                                   (((x) << RST_RESET_I2S_RESET_LSB) & RST_RESET_I2S_RESET_MASK)
 #define RST_RESET_I2S_RESET_RESET                                    0x0 // 0
 #define RST_RESET_ADDRESS                                            0x1806001c
-#define RST_RESET_OFFSET                                             0x001c
-// SW modifiable bits
-#define RST_RESET_SW_MASK                                            0xffffffff
-// bits defined at reset
-#define RST_RESET_RSTMASK                                            0xffffffff
-// reset value (ignore bits undefined at reset)
-#define RST_RESET_RESET                                              0x28c07bf0
-#define ATH_REV_ID			(ATH_RESET_BASE + 0x90)
+
+#define ATH_RESET			RST_RESET_ADDRESS
+
+#define RST_REVISION_ID_ADDRESS                                      0x18060090
+
+#define ATH_REV_ID			RST_REVISION_ID_ADDRESS
 #define ATH_REV_ID_MASK_MAJOR		0xfff0u
 #define ATH_REV_ID_MASK_MINOR		0xfu
 #define ATH_REV_ID_MASK			\
@@ -1257,9 +2358,15 @@
 #define is_ar9342_11()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK) == ATH_AR9342_1_1)
 #define is_ar9341_11()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK) == ATH_AR9341_1_1)
 
+#undef is_ar934x_10
+#undef is_ar934x_11
+
 #define is_ar934x_10()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 0)
 #define is_ar934x_11()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 1)
-#define is_ar934x_12()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 2)
+#define is_ar934x_13()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 3)
+
+#define is_ar934x_13_or_later()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 3)
+#define is_ar934x_11_or_later() ((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 1)
 
 #define ATH_WMAC_BASE		ATH_APB_BASE + 0x100000
 #define ATH_WMAC_LEN		0x1ffff /* XXX:Check this */
@@ -1756,6 +2863,10 @@
 // reset value (ignore bits undefined at reset)
 #define SWITCH_CLOCK_SPARE_RESET                                     0x00000531
 
+/* Added only to avoid build breaks for db12x when the code in is_qca955x() is compiled. Do not use this
+for WASP -- START */
+#define SLIC_PCM_DIV_ADDRESS                                         0
+#define ATH_SLIC_CTRL_SLAVE                                          (0<<2)
 // 32'h0028 (CURRENT_PCIE_PLL_DITHER)
 #define CURRENT_PCIE_PLL_DITHER_INT_MSB                              20
 #define CURRENT_PCIE_PLL_DITHER_INT_LSB                              15
@@ -1879,7 +2990,7 @@
 #define AUDIO_PLL_CONFIG_REFDIV_GET(x)                               (((x) & AUDIO_PLL_CONFIG_REFDIV_MASK) >> AUDIO_PLL_CONFIG_REFDIV_LSB)
 #define AUDIO_PLL_CONFIG_REFDIV_SET(x)                               (((x) << AUDIO_PLL_CONFIG_REFDIV_LSB) & AUDIO_PLL_CONFIG_REFDIV_MASK)
 #define AUDIO_PLL_CONFIG_REFDIV_RESET                                3
-#define AUDIO_PLL_CONFIG_ADDRESS                                     0x0030
+#define AUDIO_PLL_CONFIG_ADDRESS                                     0x18050030
 #define AUDIO_PLL_CONFIG_OFFSET                                      0x0030
 // SW modifiable bits
 #define AUDIO_PLL_CONFIG_SW_MASK                                     0x800073bf
@@ -1907,7 +3018,7 @@
 #define AUDIO_PLL_MODULATION_START_GET(x)                            (((x) & AUDIO_PLL_MODULATION_START_MASK) >> AUDIO_PLL_MODULATION_START_LSB)
 #define AUDIO_PLL_MODULATION_START_SET(x)                            (((x) << AUDIO_PLL_MODULATION_START_LSB) & AUDIO_PLL_MODULATION_START_MASK)
 #define AUDIO_PLL_MODULATION_START_RESET                             0
-#define AUDIO_PLL_MODULATION_ADDRESS                                 0x0034
+#define AUDIO_PLL_MODULATION_ADDRESS                                 0x18050034
 #define AUDIO_PLL_MODULATION_OFFSET                                  0x0034
 // SW modifiable bits
 #define AUDIO_PLL_MODULATION_SW_MASK                                 0x1ffff87f
@@ -1935,7 +3046,7 @@
 #define AUDIO_PLL_MOD_STEP_UPDATE_CNT_GET(x)                         (((x) & AUDIO_PLL_MOD_STEP_UPDATE_CNT_MASK) >> AUDIO_PLL_MOD_STEP_UPDATE_CNT_LSB)
 #define AUDIO_PLL_MOD_STEP_UPDATE_CNT_SET(x)                         (((x) << AUDIO_PLL_MOD_STEP_UPDATE_CNT_LSB) & AUDIO_PLL_MOD_STEP_UPDATE_CNT_MASK)
 #define AUDIO_PLL_MOD_STEP_UPDATE_CNT_RESET                          0
-#define AUDIO_PLL_MOD_STEP_ADDRESS                                   0x0038
+#define AUDIO_PLL_MOD_STEP_ADDRESS                                   0x18050038
 #define AUDIO_PLL_MOD_STEP_OFFSET                                    0x0038
 // SW modifiable bits
 #define AUDIO_PLL_MOD_STEP_SW_MASK                                   0xffffffff
@@ -2259,6 +3370,111 @@
 #define DDR_DPLL2_SPARE_RESET                                            0x0 // 0
 #define DDR_DPLL2_ADDRESS                                                0x18116244
 
+#define PHY_CTRL1_PLL_OBS_MODE_N_MSB                                 	 31
+#define PHY_CTRL1_PLL_OBS_MODE_N_LSB                                 	 31
+#define PHY_CTRL1_PLL_OBS_MODE_N_MASK                                	 0x80000000
+#define PHY_CTRL1_PLL_OBS_MODE_N_GET(x)                              	 (((x) & PHY_CTRL1_PLL_OBS_MODE_N_MASK) >> PHY_CTRL1_PLL_OBS_MODE_N_LSB)
+#define PHY_CTRL1_PLL_OBS_MODE_N_SET(x)                              	 (((x) << PHY_CTRL1_PLL_OBS_MODE_N_LSB) & PHY_CTRL1_PLL_OBS_MODE_N_MASK)
+#define PHY_CTRL1_PLL_OBS_MODE_N_RESET                               	 0x1 // 1
+#define PHY_CTRL1_DISABLE_CLK_GATING_MSB                             	 27
+#define PHY_CTRL1_DISABLE_CLK_GATING_LSB                             	 27
+#define PHY_CTRL1_DISABLE_CLK_GATING_MASK                            	 0x08000000
+#define PHY_CTRL1_DISABLE_CLK_GATING_GET(x)                          	 (((x) & PHY_CTRL1_DISABLE_CLK_GATING_MASK) >> PHY_CTRL1_DISABLE_CLK_GATING_LSB)
+#define PHY_CTRL1_DISABLE_CLK_GATING_SET(x)                          	 (((x) << PHY_CTRL1_DISABLE_CLK_GATING_LSB) & PHY_CTRL1_DISABLE_CLK_GATING_MASK)
+#define PHY_CTRL1_DISABLE_CLK_GATING_RESET                           	 0x0 // 0
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_MSB                             	 26
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_LSB                             	 26
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_MASK                            	 0x04000000
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_GET(x)                          	 (((x) & PHY_CTRL1_ENABLE_REFCLK_GATE_MASK) >> PHY_CTRL1_ENABLE_REFCLK_GATE_LSB)
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_SET(x)                          	 (((x) << PHY_CTRL1_ENABLE_REFCLK_GATE_LSB) & PHY_CTRL1_ENABLE_REFCLK_GATE_MASK)
+#define PHY_CTRL1_ENABLE_REFCLK_GATE_RESET                           	 0x1 // 1
+#define PHY_CTRL1_CLKOBS_SEL_MSB                                     	 25
+#define PHY_CTRL1_CLKOBS_SEL_LSB                                     	 23
+#define PHY_CTRL1_CLKOBS_SEL_MASK                                    	 0x03800000
+#define PHY_CTRL1_CLKOBS_SEL_GET(x)                                  	 (((x) & PHY_CTRL1_CLKOBS_SEL_MASK) >> PHY_CTRL1_CLKOBS_SEL_LSB)
+#define PHY_CTRL1_CLKOBS_SEL_SET(x)                                  	 (((x) << PHY_CTRL1_CLKOBS_SEL_LSB) & PHY_CTRL1_CLKOBS_SEL_MASK)
+#define PHY_CTRL1_CLKOBS_SEL_RESET                                   	 0x0 // 0
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_MSB                           	 22
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_LSB                           	 21
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_MASK                          	 0x00600000
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_GET(x)                        	 (((x) & PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_MASK) >> PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_LSB)
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_SET(x)                        	 (((x) << PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_LSB) & PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_MASK)
+#define PHY_CTRL1_USE_PLL_LOCK_DLY_SEL_RESET                         	 0x0 // 0
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_MSB                             	 20
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_LSB                             	 20
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_MASK                            	 0x00100000
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_GET(x)                          	 (((x) & PHY_CTRL1_USE_PLL_LOCKDETECT_MASK) >> PHY_CTRL1_USE_PLL_LOCKDETECT_LSB)
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_SET(x)                          	 (((x) << PHY_CTRL1_USE_PLL_LOCKDETECT_LSB) & PHY_CTRL1_USE_PLL_LOCKDETECT_MASK)
+#define PHY_CTRL1_USE_PLL_LOCKDETECT_RESET                           	 0x1 // 1
+#define PHY_CTRL1_TX_PATTERN_SEL_MSB                                 	 19
+#define PHY_CTRL1_TX_PATTERN_SEL_LSB                                 	 18
+#define PHY_CTRL1_TX_PATTERN_SEL_MASK                                	 0x000c0000
+#define PHY_CTRL1_TX_PATTERN_SEL_GET(x)                              	 (((x) & PHY_CTRL1_TX_PATTERN_SEL_MASK) >> PHY_CTRL1_TX_PATTERN_SEL_LSB)
+#define PHY_CTRL1_TX_PATTERN_SEL_SET(x)                              	 (((x) << PHY_CTRL1_TX_PATTERN_SEL_LSB) & PHY_CTRL1_TX_PATTERN_SEL_MASK)
+#define PHY_CTRL1_TX_PATTERN_SEL_RESET                               	 0x0 // 0
+#define PHY_CTRL1_FORCE_SUSPEND_MSB                                  	 13
+#define PHY_CTRL1_FORCE_SUSPEND_LSB                                  	 13
+#define PHY_CTRL1_FORCE_SUSPEND_MASK                                 	 0x00002000
+#define PHY_CTRL1_FORCE_SUSPEND_GET(x)                               	 (((x) & PHY_CTRL1_FORCE_SUSPEND_MASK) >> PHY_CTRL1_FORCE_SUSPEND_LSB)
+#define PHY_CTRL1_FORCE_SUSPEND_SET(x)                               	 (((x) << PHY_CTRL1_FORCE_SUSPEND_LSB) & PHY_CTRL1_FORCE_SUSPEND_MASK)
+#define PHY_CTRL1_FORCE_SUSPEND_RESET                                	 0x0 // 0
+#define PHY_CTRL1_NO_PLL_PWD_MSB                                     	 12
+#define PHY_CTRL1_NO_PLL_PWD_LSB                                     	 12
+#define PHY_CTRL1_NO_PLL_PWD_MASK                                    	 0x00001000
+#define PHY_CTRL1_NO_PLL_PWD_GET(x)                                  	 (((x) & PHY_CTRL1_NO_PLL_PWD_MASK) >> PHY_CTRL1_NO_PLL_PWD_LSB)
+#define PHY_CTRL1_NO_PLL_PWD_SET(x)                                  	 (((x) << PHY_CTRL1_NO_PLL_PWD_LSB) & PHY_CTRL1_NO_PLL_PWD_MASK)
+#define PHY_CTRL1_NO_PLL_PWD_RESET                                   	 0x0 // 0
+#define PHY_CTRL1_RX_RSVD_MSB                                        	 11
+#define PHY_CTRL1_RX_RSVD_LSB                                        	 9
+#define PHY_CTRL1_RX_RSVD_MASK                                       	 0x00000e00
+#define PHY_CTRL1_RX_RSVD_GET(x)                                     	 (((x) & PHY_CTRL1_RX_RSVD_MASK) >> PHY_CTRL1_RX_RSVD_LSB)
+#define PHY_CTRL1_RX_RSVD_SET(x)                                     	 (((x) << PHY_CTRL1_RX_RSVD_LSB) & PHY_CTRL1_RX_RSVD_MASK)
+#define PHY_CTRL1_RX_RSVD_RESET                                      	 0x0 // 0
+#define PHY_CTRL1_RX_SELVREF0P25_MSB                                 	 8
+#define PHY_CTRL1_RX_SELVREF0P25_LSB                                 	 8
+#define PHY_CTRL1_RX_SELVREF0P25_MASK                                	 0x00000100
+#define PHY_CTRL1_RX_SELVREF0P25_GET(x)                              	 (((x) & PHY_CTRL1_RX_SELVREF0P25_MASK) >> PHY_CTRL1_RX_SELVREF0P25_LSB)
+#define PHY_CTRL1_RX_SELVREF0P25_SET(x)                              	 (((x) << PHY_CTRL1_RX_SELVREF0P25_LSB) & PHY_CTRL1_RX_SELVREF0P25_MASK)
+#define PHY_CTRL1_RX_SELVREF0P25_RESET                               	 0x0 // 0
+#define PHY_CTRL1_RX_SELVREF0P6_MSB                                  	 7
+#define PHY_CTRL1_RX_SELVREF0P6_LSB                                  	 7
+#define PHY_CTRL1_RX_SELVREF0P6_MASK                                 	 0x00000080
+#define PHY_CTRL1_RX_SELVREF0P6_GET(x)                               	 (((x) & PHY_CTRL1_RX_SELVREF0P6_MASK) >> PHY_CTRL1_RX_SELVREF0P6_LSB)
+#define PHY_CTRL1_RX_SELVREF0P6_SET(x)                               	 (((x) << PHY_CTRL1_RX_SELVREF0P6_LSB) & PHY_CTRL1_RX_SELVREF0P6_MASK)
+#define PHY_CTRL1_RX_SELVREF0P6_RESET                                	 0x1 // 1
+#define PHY_CTRL1_RX_SELIR_100M_MSB                                  	 6
+#define PHY_CTRL1_RX_SELIR_100M_LSB                                  	 5
+#define PHY_CTRL1_RX_SELIR_100M_MASK                                 	 0x00000060
+#define PHY_CTRL1_RX_SELIR_100M_GET(x)                               	 (((x) & PHY_CTRL1_RX_SELIR_100M_MASK) >> PHY_CTRL1_RX_SELIR_100M_LSB)
+#define PHY_CTRL1_RX_SELIR_100M_SET(x)                               	 (((x) << PHY_CTRL1_RX_SELIR_100M_LSB) & PHY_CTRL1_RX_SELIR_100M_MASK)
+#define PHY_CTRL1_RX_SELIR_100M_RESET                                	 0x0 // 0
+#define PHY_CTRL1_RX_LOWR_PDET_MSB                                   	 4
+#define PHY_CTRL1_RX_LOWR_PDET_LSB                                   	 4
+#define PHY_CTRL1_RX_LOWR_PDET_MASK                                  	 0x00000010
+#define PHY_CTRL1_RX_LOWR_PDET_GET(x)                                	 (((x) & PHY_CTRL1_RX_LOWR_PDET_MASK) >> PHY_CTRL1_RX_LOWR_PDET_LSB)
+#define PHY_CTRL1_RX_LOWR_PDET_SET(x)                                	 (((x) << PHY_CTRL1_RX_LOWR_PDET_LSB) & PHY_CTRL1_RX_LOWR_PDET_MASK)
+#define PHY_CTRL1_RX_LOWR_PDET_RESET                                 	 0x1 // 1
+#define PHY_CTRL1_RX_BYPASSEQ_MSB                                    	 3
+#define PHY_CTRL1_RX_BYPASSEQ_LSB                                    	 3
+#define PHY_CTRL1_RX_BYPASSEQ_MASK                                   	 0x00000008
+#define PHY_CTRL1_RX_BYPASSEQ_GET(x)                                 	 (((x) & PHY_CTRL1_RX_BYPASSEQ_MASK) >> PHY_CTRL1_RX_BYPASSEQ_LSB)
+#define PHY_CTRL1_RX_BYPASSEQ_SET(x)                                 	 (((x) << PHY_CTRL1_RX_BYPASSEQ_LSB) & PHY_CTRL1_RX_BYPASSEQ_MASK)
+#define PHY_CTRL1_RX_BYPASSEQ_RESET                                  	 0x0 // 0
+#define PHY_CTRL1_RX_FORCERXON_MSB                                   	 2
+#define PHY_CTRL1_RX_FORCERXON_LSB                                   	 2
+#define PHY_CTRL1_RX_FORCERXON_MASK                                  	 0x00000004
+#define PHY_CTRL1_RX_FORCERXON_GET(x)                                	 (((x) & PHY_CTRL1_RX_FORCERXON_MASK) >> PHY_CTRL1_RX_FORCERXON_LSB)
+#define PHY_CTRL1_RX_FORCERXON_SET(x)                                	 (((x) << PHY_CTRL1_RX_FORCERXON_LSB) & PHY_CTRL1_RX_FORCERXON_MASK)
+#define PHY_CTRL1_RX_FORCERXON_RESET                                 	 0x1 // 1
+#define PHY_CTRL1_RX_FILBW_SEL_MSB                                   	 1
+#define PHY_CTRL1_RX_FILBW_SEL_LSB                                   	 0
+#define PHY_CTRL1_RX_FILBW_SEL_MASK                                  	 0x00000003
+#define PHY_CTRL1_RX_FILBW_SEL_GET(x)                                	 (((x) & PHY_CTRL1_RX_FILBW_SEL_MASK) >> PHY_CTRL1_RX_FILBW_SEL_LSB)
+#define PHY_CTRL1_RX_FILBW_SEL_SET(x)                                	 (((x) << PHY_CTRL1_RX_FILBW_SEL_LSB) & PHY_CTRL1_RX_FILBW_SEL_MASK)
+#define PHY_CTRL1_RX_FILBW_SEL_RESET                                 	 0x1 // 1
+#define PHY_CTRL1_ADDRESS                                            	 0x18116c84
+
+#define ATH_USB_PHY_CTRL5                                                0x18116c94
 
 #ifdef CONFIG_ATHRS_HW_NAT
 
@@ -2654,7 +3870,9 @@
 // reset value (ignore bits undefined at reset)
 #define OTP_CSB_ADDR_LOAD_SETUP_HOLD_RESET		0x00000000
 
+#define ATH_OTP_WMAC_DISABLED                           (1 <<  8)
 #define	ATH_OTP_SIZE					(1 << 10)
+#define ATH_OTP_MEM_0FFSET_ZERO                         0
 #define ATH_OTP_INTF0_ADDRESS				(ATH_OTP_BASE + OTP_INTF0_ADDRESS)
 #define ATH_OTP_INTF2_ADDRESS				(ATH_OTP_BASE + OTP_INTF2_ADDRESS)
 #define ATH_OTP_INTF3_ADDRESS				(ATH_OTP_BASE + OTP_INTF3_ADDRESS)
@@ -2668,14 +3886,38 @@
 #define ATH_PCIE_RC_ASPM_SUPPORT			0x180c007c
 #define ATH_PCIE_RC_SUPP_L0				(1 << 10)
 #define ATH_PCIE_RC_SUPP_L1				(1 << 11)
+#define ATH_PCIE_RC_SUPP_VAL				(ATH_PCIE_RC_SUPP_L0 | ATH_PCIE_RC_SUPP_L1)
 
 #define ATH_PCIE_RC_ASPM_ENABLE				0x180c0080
 #define ATH_PCIE_RC_EN_L0				(1 << 0)
 #define ATH_PCIE_RC_EN_L1				(1 << 1)
+#define ATH_PCIE_RC_EN_VAL				(ATH_PCIE_RC_EN_L0 | ATH_PCIE_RC_EN_L1)
 
 #define ATH_PCIE_EP_ASPM_ENABLE				0x14000080
 #define ATH_PCIE_EP_EN_L0				(1 << 0)
 #define ATH_PCIE_EP_EN_L1				(1 << 1)
+
+#define ATH_DECL_PCI_IM_ARR(x)		\
+	uint32_t x[] = { PCIE_INT_MASK_ADDRESS }
+#define ATH_DECL_PCI_IS_ARR(x)		\
+	uint32_t x[] = { PCIE_INT_STATUS_ADDRESS }
+#define ATH_DECL_PCI_RST_ARR(x)		\
+	uint32_t x[] = { PCIE_RESET_ADDRESS }
+#define ATH_DECL_PCI_ASPM_SUPP_ARR(x)	\
+	uint32_t x[] = { ATH_PCIE_RC_ASPM_SUPPORT }
+#define ATH_DECL_PCI_ASPM_EN_ARR(x)	\
+	uint32_t x[] = { ATH_PCIE_RC_ASPM_ENABLE }
+#define ATH_DECL_PCI_CFG_BASE_ARR(x)	\
+	uint32_t x[] = { ATH_PCI_DEV_CFGBASE }
+#define ATH_DECL_PCI_CRP_ARR(x)		\
+	uint32_t x[] = { PCIE_RC_REG_ADDRESS }
+#	define ATH_DECL_PCI_IO_RES		\
+		ATH_PCI_RES_IO(0, 0x0000, 0x0000)
+#	define ATH_DECL_PCI_MEM_RES		\
+		ATH_PCI_RES_MEM(0)
+#	define ATH_DECL_PCI_CTRLR		\
+		ATH_PCI_CTRL_DESCRIPTOR(0)
+#	undef ATH_PCI_RC2_IRQ
 
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 

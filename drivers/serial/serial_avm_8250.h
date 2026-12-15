@@ -48,35 +48,6 @@ struct avm_8250_regs_dlab {
 	volatile unsigned int scr;       /*  0x001C  */
 };
                                       
-struct avm_serial_priv {
-    enum _avm_serial_hwtype { avm_serial_hwtype_8250, avm_serial_hwtype_ath_hi } hwtype;
-    struct avm_8250_regs *base_8250;      /* Port base address */
-    struct avm_ath_hi_regs *base_ath_hi;  /* Port base address */
-
-    void (*uart_avm_enable_tx_irq)(struct avm_serial_priv *);
-    void (*uart_avm_disable_tx_irq)(struct avm_serial_priv *);
-    void (*uart_avm_enable_rx_irq)(struct avm_serial_priv *);
-    void (*uart_avm_disable_rx_irq)(struct avm_serial_priv *);
-
-    void (*uart_avm_rx_chars)(struct uart_port *, unsigned int *);
-    void (*uart_avm_tx_chars)(struct uart_port *);
-
-    unsigned int (*uart_avm_tx_empty)(struct uart_port *);
-    void (*uart_avm_set_baudrate)(struct uart_port *);
-
-    irqreturn_t (*uart_avm_irq)(int, void *);
-
-    void (*uart_avm_console_putchar)(struct uart_port *, int );
-
-    char *uart_avm_name;
-
-#if defined(DEBUG_UART_AVM)
-	u32					 stop_tx_cnt;
-	u32					 start_tx_cnt;
-#endif
-    u32 baudval;
-}; 
-
 #define NR_MAX_UARTS 2
 /*--- #define NR_MAX_UARTS 1 ---*/
 #endif

@@ -59,6 +59,7 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
+ifndef CONFIG_FUNCTION_TRACER
 ifndef CONFIG_MACH_AR7240
 ### für GDB auskommentiert ###
 # cflags-y := -ffunction-sections
@@ -67,6 +68,7 @@ ifndef CONFIG_PROFILING
 ### für GDB auskommentiert ###
 # cflags-y := -ffunction-sections
 endif
+endif # CONFIG_FUNCTION_TRACER
 cflags-y += $(call cc-option, -mno-check-zero-division)
 
 ifdef CONFIG_32BIT
@@ -720,12 +722,12 @@ cflags-$(CONFIG_MACH_AR934x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
 load-$(CONFIG_MACH_AR934x)	+= 0xffffffff80002000
 #
 
-##Atheros Ar7100 ( Hydra )
+# QCA955x (Scorpion)
 #
-core-$(CONFIG_MACH_AR7100)    += arch/mips/ar7100/
-load-$(CONFIG_MACH_AR7100)    += 0x80002000
-cflags-$(CONFIG_MACH_AR7100)  += -I$(srctree)/arch/mips/include/asm/mach-ar7100
-
+core-$(CONFIG_MACH_QCA955x)	+= arch/mips/atheros/
+cflags-$(CONFIG_MACH_QCA955x)	+= -I$(srctree)/arch/mips/include/asm/mach-atheros
+load-$(CONFIG_MACH_QCA955x)	+= 0xffffffff80002000
+#
 
 ##Atheros Ar7100 ( Hydra )
 #

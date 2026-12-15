@@ -196,7 +196,27 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
         }
     },
-
+    /*--------------------------------------------------------------------------------*\
+     * TDM-Check (Clockmessung)
+    \*--------------------------------------------------------------------------------*/
+    { 
+        .name   = "gpio_avm_tdm_fsc",              
+        .value  = 0,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_TDMCHECK,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
+        }
+    },
+    {
+        .name   = "gpio_avm_tdm_dcl",
+        .value  = 40,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_TDMCHECK,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
+        }
+    },
 
     /*--------------------------------------------------------------------------------------*\
      * PCM-BUS
@@ -354,7 +374,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .param  = avm_hw_param_no_param,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR
         }
     },
     {
@@ -417,7 +437,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_peacock_reset",
+        .name   = "gpio_avm_pcie_chip_reset",
         .value  = 22,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {

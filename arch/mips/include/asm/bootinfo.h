@@ -94,6 +94,7 @@
 #define MACH_AR9		2
 #define MACH_VR9		3
 #define MACH_AR10		4
+#define MACH_HN1		5
 
 #define MACH_GROUP_DANUBE      26      /* Infineon DANUBE */
 #define MACH_GROUP_AMAZON_SE   27      /* Infineon Amazon_SE  */

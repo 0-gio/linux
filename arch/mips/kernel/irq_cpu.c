@@ -36,7 +36,7 @@
 #include <asm/mipsmtregs.h>
 #include <asm/system.h>
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_LANTIQ)
 #include <irq.h>
 #endif
 
@@ -52,7 +52,7 @@ static inline void mask_mips_irq(unsigned int irq)
 	irq_disable_hazard();
 }
 
-#if !(defined(CONFIG_AR9) || defined(CONFIG_VR9))
+#if !defined(CONFIG_LANTIQ)
 static struct irq_chip mips_cpu_irq_controller = {
 	.name		= "MIPS",
 	.ack		= mask_mips_irq,
@@ -75,13 +75,9 @@ static unsigned int mips_mt_cpu_irq_startup(unsigned int irq)
 	unsigned int vpflags = dvpe();
 
 	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
-#if !(defined(CONFIG_AR9) || defined(CONFIG_VR9))
-	evpe(vpflags);
-#endif
+	/*--- evpe(vpflags); ---*/
 	unmask_mips_mt_irq(irq);
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
 	evpe(vpflags);
-#endif
 
 	return 0;
 }
@@ -94,8 +90,8 @@ static void mips_mt_cpu_irq_ack(unsigned int irq)
 {
 	unsigned int vpflags = dvpe();
 	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
-	evpe(vpflags);
 	mask_mips_mt_irq(irq);
+	evpe(vpflags);
 }
 
 static struct irq_chip mips_mt_cpu_irq_controller = {
@@ -133,7 +129,7 @@ void __init mips_cpu_irq_init(void)
    incase of Danube/ASE initialises 6 hw interrupt.
    Need to Check ?? 
 */
-#if !(defined(CONFIG_AR9) || defined(CONFIG_VR9))
+#if !defined(CONFIG_LANTIQ)
 	for (i = irq_base + 2; i < irq_base + 8; i++)
 		set_irq_chip_and_handler(i, &mips_cpu_irq_controller,
 					 handle_percpu_irq);

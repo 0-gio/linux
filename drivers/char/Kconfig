@@ -1401,9 +1401,10 @@ config AVM_PIGLET_DECT
 	  This driver provides the DECT loader support in piglet
 
 config UBIK2
-	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8/Fusiv (AVM)"
-    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8 || MIPS_FUSIV || VR9 || AR9 || MACH_AR7240 || MACH_AR724x || MACH_AR934x
+	tristate "UBIK2/PCMLINK Driver Support for Ar7/Ohio/Ur8/Fusiv/Lantiq/Atheros (AVM)"
+    depends on MIPS_OHIO || MIPS_AR7 || MIPS_UR8 || MIPS_FUSIV || LANTIQ || MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
 	default n
+
 config UBIK2_DEVELOPMENT_SUPPORT
 	int "Mask for Developmentfeature"
     depends on UBIK2
@@ -1411,6 +1412,13 @@ config UBIK2_DEVELOPMENT_SUPPORT
 	help
 	  0x1 Touch-Datenerfassung/TDM-Rawdaten-Erfassung
 	  0x2 UK0-Interfacehack
+
+config UBIK2_MSEC_PER_IRQ
+	int "interrupt-trigger"
+    depends on UBIK2
+	default 8
+	help
+        only 4 or 8 ms supported
 
 source "drivers/s390/char/Kconfig"
 
