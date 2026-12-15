@@ -110,7 +110,6 @@ enum _load_control_set {
 };
 void avm_powermanager_load_control_set(enum _load_control_set mode, int scale);
 int avm_powermanager_load_control_handler(int run);
-void avm_powermanager_load_control_setflags(unsigned int value, unsigned int mask);
 
 #ifdef CONFIG_AVM_POWERMETER
 /*--------------------------------------------------------------------------------*\

@@ -102,7 +102,6 @@ struct _tffs_open {
     unsigned int init_flag;
     unsigned int id;
     unsigned int panic_mode;
-    unsigned int kernel_context;    /*--- set kernel_context: only used for tffs_read  ---*/
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;

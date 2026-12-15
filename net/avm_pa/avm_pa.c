@@ -2924,14 +2924,6 @@ static void pa_session_gc(int force)
       session = next;
    }
 
-#if 0
-   while ((session = ctx->sess_lru[AVM_PA_LRU_ACTIVE].lru_head) != 0
-         && time_is_before_eq_jiffies(session->endtime)) {
-      pa_kill_session_unlocked(session, "timeout");
-      ctx->stats.sess_timedout++;
-   }
-#endif
-
    session = ctx->sess_lru[AVM_PA_LRU_ACTIVE].lru_head;
    while (session) {
       next = session->lru_next;
@@ -5210,8 +5202,9 @@ static void avm_pa_load_control_cb(int load_reduce, void *context)
       ctx->load_reduce = 0;
       return;
    }
-   load_reduce = LOAD_CONTROL_REDUCE(load_reduce);
-   if (load_reduce > 10) load_reduce = 10;
+
+   if (load_reduce < 0) load_reduce = 0;
+   else if (load_reduce > 10) load_reduce = 10;
 
    if (load_reduce == 0) {
       if (ctx->load_reduce) {

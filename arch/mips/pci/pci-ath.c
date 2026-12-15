@@ -314,15 +314,6 @@ static int __init ath_pcibios_init(void)
          */
         if (!(ath_reg_rd(pcie_reset[i]) & PCIE_RESET_LINK_UP_MASK)) {
             printk("***** Warning PCIe %d H/W not found !!!\n", i);
-
-#if defined(CONFIG_MACH_QCA955x)
-            ath_reg_wr(0x18116dc0, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
-#endif
-            ath_reg_wr_nf(ATH_PCIE_PLL_CONFIG,
-                PCIE_PLL_CONFIG_REFDIV_SET(1) |
-                PCIE_PLL_CONFIG_BYPASS_SET(1) |
-                PCIE_PLL_CONFIG_PLLPWD_SET(1));
-
             return 0;
         } else {
             ath_pci_link[i] = 1;

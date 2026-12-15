@@ -727,7 +727,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 
     int aass = 0; //AVM_ADD_SESSION_STATE
     uint16_t outgoing_vlan_tci[MAX_SUPPORTED_VLAN_TAGS];
-    //uint16_t incoming_vlan_tci[MAX_SUPPORTED_VLAN_TAGS]; IFX_PPA doesn't match on incomming VLAN ID
+    uint16_t incoming_vlan_tci[MAX_SUPPORTED_VLAN_TAGS];
 
     uint16_t nr_vlan_out = 0;
     uint16_t nr_vlan_in = 0;
@@ -918,7 +918,6 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
             case AVM_PA_IPV4:
                 aass |= AASS_INGRESS_IPV4;
                 if ( aass & AASS_INGRESS_IPV6 ){
-
                     // das sollte eigentlich nicht passieren, da erst ipv4 u. danach ipv6 header geparsed wird
                     session_debug(DBG_ENABLE_MASK_ADD_SESSION_TRACE,"Session seems to be 6RD, put IPv4-addresses into tunnel field\n");
                     p_item->tun_saddr.ip = hdr->iph.saddr;
@@ -952,15 +951,14 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
                 /* WAN ingress */
                 p_item->pppoe_session_id = hdr->pppoeh.sid;
                 session_debug(DBG_ENABLE_MASK_ADD_SESSION, "[%s] incoming pppoe_id %d\n", __FUNCTION__, p_item->pppoe_session_id);
-                aass |= AASS_INGRESS_PPPOE;
                 p_item->flags |= SESSION_VALID_PPPOE;
+                aass |= AASS_INGRESS_PPPOE;
                 break;
 
             case AVM_PA_VLAN:
                 session_debug(DBG_ENABLE_MASK_ADD_SESSION_TRACE," got incoming vlan id %d\n", VLAN_ID( &hdr->vlanh ));
                 if ( nr_vlan_in < num_supported_ingerss_vlan_tags ) {
-                    // incoming_vlan_tci[nr_vlan_in] = htons(hdr->vlanh.vlan_tci);
-                    nr_vlan_in++;
+                    incoming_vlan_tci[nr_vlan_in++] = htons(hdr->vlanh.vlan_tci);
                 } else {
                     session_error("to many incoming vlan tags (>%d) ", num_supported_ingerss_vlan_tags);
                     goto ERR_FREE_PITEM;
@@ -1076,20 +1074,10 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
                 session_debug(DBG_ENABLE_MASK_ADD_SESSION_TRACE,"egress PPPOE\n" );
                 {
                     struct pppoehdr *pppoe_hdr = (struct pppoehdr *)(avm_session->egress[0].match.hdrcopy +avm_session->egress[0].match.hdroff + avm_session->egress[0].pppoe_offset);
-                    u16 outgoing_pppoe_sid = pppoe_hdr->sid;
-
+                    p_item->pppoe_session_id = pppoe_hdr->sid;
+                    session_debug(DBG_ENABLE_MASK_ADD_SESSION, "[%s] outgoing pppoe_id %d\n", __FUNCTION__, p_item->pppoe_session_id);
+                    p_item->flags |= SESSION_VALID_PPPOE;
                     aass |= AASS_EGRESS_PPPOE;
-                    session_debug( DBG_ENABLE_MASK_ADD_SESSION, "[%s] outgoing pppoe_id %d\n", __FUNCTION__, outgoing_pppoe_sid );
-
-                    if (( aass & AASS_INGRESS_PPPOE ) && (outgoing_pppoe_sid == p_item->pppoe_session_id)){
-                    	// PPPOE NQOS-PATH-THROUGH ppa shall not add additional pppoe header
-                    	session_debug( DBG_ENABLE_MASK_ADD_SESSION, "[%s] outgoing and incoming pppoe_sid are equivalent -> Box seems to be trunk port mode\n", __FUNCTION__, outgoing_pppoe_sid );
-                    	p_item->flags &= ~SESSION_VALID_PPPOE;
-                    } else {
-
-                    	p_item->pppoe_session_id = outgoing_pppoe_sid;
-                    	p_item->flags |= SESSION_VALID_PPPOE;
-                    }
                 }
                 break;
 

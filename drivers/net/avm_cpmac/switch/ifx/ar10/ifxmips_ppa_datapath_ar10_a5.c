@@ -565,12 +565,6 @@ module_param(mpoa_hack, int, S_IRUSR | S_IWUSR);
 #define AR10_CGU_CLKFSR                          ((volatile u32*)(AR10_CGU + 0x0010))
 
 /*
-  * Chip ID Registers
-*/
-#define AR10_MIPS_CHIPID_BASE                   (KSEG1 | 0x1F107340)
-#define AR10_MIPS_CHIPID                        (volatile u32*)(AR10_MIPS_CHIPID_BASE + 0x4)
-
-/*
  * ####################################
  *              Data Type
  * ####################################
@@ -583,18 +577,6 @@ typedef struct {
 	unsigned int h :32;
 	unsigned int l :32;
 } ppe_u64_t;
-
-/*
- *CHIP ID
- */
-struct ar10_chipid{
-    unsigned int   res0     :1;
-    unsigned int   version  :3;
-    unsigned int   pnum     :16;
-    unsigned int   manid    :11;
-    unsigned int   res1     :1;
-};
-
 
 /*
  *  PPE ATM Cell Header
@@ -6184,7 +6166,7 @@ static int print_driver_ver(char *buf, int buf_len, char *title, unsigned int fa
     return len;
 }
 
-#if defined(DEBUG_FIRMWARE_TABLES_PROC) && DEBUG_FIRMWARE_TABLES_PROC
+#if 0
 static int print_dsl_dma_desc(char *buf, volatile u32 *desc_base, int desc_pos) {
     int len = 0;
     u32 *p;
@@ -6224,7 +6206,9 @@ static int print_dsl_dma_desc(char *buf, volatile u32 *desc_base, int desc_pos) 
 
     return len;
 }
+#endif
 
+#if 0
 static int proc_read_dsl_tx_dma_descr(IFX_char_t *page, IFX_char_t **start, off_t off __attribute__((unused)),
 		int count, int *eof, void *data __attribute__((unused)))
 {
@@ -11768,20 +11752,6 @@ void avmnet_swi_ar10_a5_register_xmit (void) {
 		ops->ndo_do_ioctl = &ifx_ppa_eth_ioctl_a5;
 	}
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static uint32_t get_mailbox1_irq_num(void)
-{
-    volatile struct ar10_chipid *chipid = (volatile struct ar10_chipid *)AR10_MIPS_CHIPID;
-    printk("CHIPID: %d, chipid address: 0x%x\n", chipid->version, (uint32_t)chipid);
-    if(chipid->version > 1){
-        return IFX_PPE_MBOX_INT1; //24
-    }
-
-    return IFX_PPE_MBOX_INT2; //29
-}
-
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -11902,7 +11872,7 @@ static int ppe_a5_init(void) {
 
 
 
-	ret = request_irq(get_mailbox1_irq_num(), mailbox1_irq_handler, IRQF_DISABLED, "a5_mailbox1_isr", NULL);
+	ret = request_irq(IFX_PPE_MBOX_INT2, mailbox1_irq_handler, IRQF_DISABLED, "a5_mailbox1_isr", NULL);
 	if (ret) {
 		if (ret == -EBUSY)
 			err( "IRQ may be occupied by other PPE driver, please reconfig to disable it.\n");
@@ -12084,7 +12054,7 @@ static int ppe_a5_init(void) {
 	PP32_START_FAIL: 
         free_irq(IFX_PPE_MBOX_INT0, NULL);
 	REQUEST_IRQ_FAIL: 
-        free_irq(get_mailbox1_irq_num(), NULL);
+        free_irq(IFX_PPE_MBOX_INT2, NULL);
 
     REQUEST_IGU0_IRQ_FAIL:
 	ATM_DEV_REGISTER_FAIL: 
@@ -12183,7 +12153,7 @@ static void __exit ppe_a5_exit(void) {
 	pp32_stop();
 
 	free_irq(IFX_PPE_MBOX_INT0 , NULL);
-    free_irq(get_mailbox1_irq_num() , NULL);
+    free_irq(IFX_PPE_MBOX_INT2 , NULL);
 
 
 #if 0

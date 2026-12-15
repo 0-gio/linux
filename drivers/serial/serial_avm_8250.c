@@ -190,7 +190,9 @@ void uart_avm_8250_rx_chars(struct uart_port *port , unsigned int *lsrp){
 ignore_char:
 		lsr = base_8250->lsr; 
 	}
+	spin_unlock(&port->lock);
 	tty_flip_buffer_push(tty);
+	spin_lock(&port->lock);
 	*lsrp = lsr;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -237,7 +239,7 @@ static irqreturn_t uart_avm_8250_irq(int irq, void *dev_id) {
 	struct uart_port *port = dev_id;
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
-	enum irqreturn handled = IRQ_NONE;
+	unsigned int handled = 0;
 	unsigned int iir;
 
 	iir = base_8250->iir_fcr;
@@ -249,12 +251,12 @@ static irqreturn_t uart_avm_8250_irq(int irq, void *dev_id) {
 
 		if ( port_priv_data->rx_enabled && (lsr & (UART_LSR_DR | UART_LSR_BI))){
 			uart_avm_8250_rx_chars(port, &lsr);
-			handled = IRQ_HANDLED;
+			handled = 1;
 		}
 		if ( port_priv_data->tx_enabled && (lsr & UART_LSR_THRE)) { 
             /* tx_fifo komplett leer */
             uart_avm_8250_tx_chars(port);
-            handled = IRQ_HANDLED;
+            handled = 1;
         }
     }
 	return IRQ_RETVAL(handled);

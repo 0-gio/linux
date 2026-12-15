@@ -1420,11 +1420,8 @@ static int assign_and_init_hc(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 	}
 
 	ifxhc->do_ping=0;
-	/* 20131126 AVM/WK - FIX: never start new URB with PING, some USB devices don't like it. */ 
-#if 0
 	if (_ifxhcd->core_if.snpsid < 0x4f54271a && ifxhc->speed == IFXUSB_EP_SPEED_HIGH)
 		ifxhc->do_ping=1;
-#endif
 
 
 	/* Set the split attributes */
@@ -2043,12 +2040,8 @@ void ifxhcd_hc_start(ifxusb_core_if_t *_core_if, ifxhcd_hc_t *_ifxhc)
 
 	_ifxhc->nak_countdown=_ifxhc->nak_countdown_r;
 
-/* AVM/WK 20131126 Fix: Only start PING if necessary
-	(if do_ping is set (after NAK/NYET), mostly on AR9)
-	VR9 and AR10 should handle automatically 
-*/
-
-	if(_ifxhc->do_ping &&
+	/* AVM/BC 20101111 Workaround: Always PING if HI-Speed Out and xfer_len > 0 */
+	if(/*_ifxhc->do_ping &&*/
 		(!_ifxhc->is_in) &&
 		(_ifxhc->speed == IFXUSB_EP_SPEED_HIGH) &&
 		((_ifxhc->ep_type == IFXUSB_EP_TYPE_BULK) || ((_ifxhc->ep_type == IFXUSB_EP_TYPE_CTRL) && (_ifxhc->control_phase != IFXHCD_CONTROL_SETUP))) &&
