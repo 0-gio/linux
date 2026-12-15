@@ -152,6 +152,8 @@ static const struct acpi_device_id dw_dma_acpi_id_table[] = {
 	{ "80864BB4", (kernel_ulong_t)&xbar_chip_pdata },
 	{ "80864BB5", (kernel_ulong_t)&xbar_chip_pdata },
 	{ "80864BB6", (kernel_ulong_t)&xbar_chip_pdata },
+	{ "80862B86", (kernel_ulong_t)&dw_dma_chip_pdata },
+	{ "80862BC0", (kernel_ulong_t)&dw_dma_chip_pdata },
 
 	{ }
 };

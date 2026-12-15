@@ -130,13 +130,6 @@ int pfn_valid(unsigned long pfn)
 	if (__phys_to_pfn(addr) != pfn)
 		return 0;
 
-#if CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED
-	/* When we reserve VDSP memory - it is valid memory so we should return VALID */
-	if (addr >= CONFIG_ARM_AVALANCHE_VDSP_START_ADDR &&
-	    addr <  CONFIG_ARM_AVALANCHE_VDSP_START_ADDR + CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED)
-		return 0;
-#endif
-
 	/*
 	 * If address less than pageblock_size bytes away from a present
 	 * memory chunk there still will be a memory map entry for it

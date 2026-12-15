@@ -2,7 +2,6 @@
 #
 # Makefile for the Ethernet Bonding driver
 #
-#
 # Includes Intel Corporation's changes/modifications dated: 2018.
 # Changed/modified portions - Copyright (c) 2018, Intel Corporation.
 #
