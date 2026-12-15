@@ -1736,6 +1736,84 @@ int ifx_gpio_output_set(int pin, int module_id)
 }
 EXPORT_SYMBOL(ifx_gpio_output_set);
 
+/*--------------------------------------------------------------------------------*\
+ * You have to know what you do!
+ * take it only for special use in yield !
+ * do not call with function outside yield without disabled irqs!
+\*--------------------------------------------------------------------------------*/
+void ifx_gpio_fastoutput_in_yield(int gpio, int val) {
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(val) {
+        IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_out);
+    } else {
+        IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_out);
+    }
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+}
+EXPORT_SYMBOL(ifx_gpio_fastoutput_in_yield);
+
+#define READ_GPIO_VALUE(gpio_reg, _pin, _port, shift)  (IFX_REG_R32(g_gpio_port_priv[_port].reg.gpio_reg) & (0x1 << _pin)) ? (1 << shift) : 0
+#define WRITE_GPIO_VALUE(gpio_reg, _pin, _port, status, shift) {\
+                unsigned int val = IFX_REG_R32(g_gpio_port_priv[_port].reg.gpio_reg); \
+                if(status & (1 << shift)) val |= (1 << _pin);  else val &= ~(1 << _pin); \
+                IFX_REG_W32(val, g_gpio_port_priv[_port].reg.gpio_reg); }
+/*--------------------------------------------------------------------------------*\
+ * function for quick save of GPIO-Configuration in yield
+ * do not call with function outside yield without disabled irqs!
+ * include_output: inklusive OUTPUT-Status 
+ * ret: summarized config of gpio
+\*--------------------------------------------------------------------------------*/
+unsigned int ifx_gpio_save_gpio_config(int gpio, int include_output) {
+    unsigned int val = 0;
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(include_output) {
+        val |= 0x1;
+        val |= READ_GPIO_VALUE(gpio_out,   pin, port, 1);
+    }
+    val |=  READ_GPIO_VALUE(gpio_dir,      pin, port, 2);
+    val |=  READ_GPIO_VALUE(gpio_altsel0,  pin, port, 3);
+    val |=  READ_GPIO_VALUE(gpio_altsel1,  pin, port, 4);
+    val |=  READ_GPIO_VALUE(gpio_puden,    pin, port, 5);
+    val |=  READ_GPIO_VALUE(gpio_pudsel,   pin, port, 6);
+    val |=  READ_GPIO_VALUE(gpio_od,       pin, port, 7);
+    val |=  READ_GPIO_VALUE(gpio_stoff,    pin, port, 8);
+    
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+    return val;
+}
+EXPORT_SYMBOL(ifx_gpio_save_gpio_config);
+/*--------------------------------------------------------------------------------*\
+ * function for quick change of GPIO-Configuration in yield
+ * do not call with function outside yield without disabled irqs!
+\*--------------------------------------------------------------------------------*/
+void ifx_gpio_restore_gpio_config(int gpio, unsigned int config) {
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(config & 0x1) {
+        WRITE_GPIO_VALUE(gpio_out,  pin, port, config, 1);
+    }
+    WRITE_GPIO_VALUE(gpio_dir,      pin, port, config, 2);
+    WRITE_GPIO_VALUE(gpio_altsel0,  pin, port, config, 3);
+    WRITE_GPIO_VALUE(gpio_altsel1,  pin, port, config, 4);
+    WRITE_GPIO_VALUE(gpio_puden,    pin, port, config, 5);
+    WRITE_GPIO_VALUE(gpio_pudsel,   pin, port, config, 6);
+    WRITE_GPIO_VALUE(gpio_od,       pin, port, config, 7);
+    WRITE_GPIO_VALUE(gpio_stoff,    pin, port, config, 8);
+
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+}
+EXPORT_SYMBOL(ifx_gpio_restore_gpio_config);
 /*!
   \fn       int ifx_gpio_output_clear(int pin, int module_id)
   \brief    Configure given pin to output 0 (low level).
@@ -1887,10 +1965,16 @@ EXPORT_SYMBOL(ifx_gpio_altsel1_clear);
 static int __init ifx_gpio_pre_init(void)
 {
     int max_port;
+    char ver_str[128] = {0};
 
     spin_lock_init(&g_gpio_lock);
     max_port = NUM_ENTITY(g_gpio_port_priv);
     g_max_pin_id = (max_port - 1) * IFX_GPIO_PIN_NUMBER_PER_PORT + g_gpio_port_priv[max_port - 1].pin_num - 1;
+
+    ifx_gpio_early_register();
+
+    ifx_gpio_version(ver_str);
+    printk(KERN_INFO "%s", ver_str);
 
     return 0;
 }
@@ -1907,7 +1991,6 @@ static int __init ifx_gpio_pre_init(void)
 static int __init ifx_gpio_init(void)
 {
     int ret;
-    char ver_str[128] = {0};
 
     /* register port device */
     ret = register_chrdev(IFX_GPIO_MAJOR, "ifx_gpio", &g_gpio_fops);
@@ -1917,11 +2000,6 @@ static int __init ifx_gpio_init(void)
     }
 
     proc_file_create();
-
-    ifx_gpio_early_register();
-
-    ifx_gpio_version(ver_str);
-    printk(KERN_INFO "%s", ver_str);
 
     return IFX_SUCCESS;
 }

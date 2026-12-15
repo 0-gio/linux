@@ -583,7 +583,7 @@ void spi_init(unsigned int baudrate) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int tffs_spi_init(void) {
+int tffs_spi_init(void) {
     unsigned long flags, cpuflags;
     unsigned int flash_data;
 
@@ -628,7 +628,7 @@ unsigned int tffs_spi_init(void) {
             break;
         default:
             DBG_SPI(KERN_ERR"[init_spi] <no valid flash detected>\n");
-            return FLASH_ID_FAILED;
+            return -FLASH_ID_FAILED;
     }
     return FLASH_SUCCESS;
 

@@ -610,7 +610,7 @@ static void __init resource_init(void)
                     if(module_alloc_size_list_size == 0UL) {
                         printk("[module-alloc-by-name] 'modulemem' not set, function disabled\n");
                     } else {
-                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages((module_alloc_size_list_size >> PAGE_SHIFT) + 1);
+                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages(module_alloc_size_list_size + (1 << PAGE_SHIFT));
                         module_param.start = CPHYSADDR(module_alloc_size_list_base);
                         module_param.end = CPHYSADDR(module_alloc_size_list_base + module_alloc_size_list_size);
                         module_param.name  = "module memory";
@@ -625,7 +625,6 @@ static void __init resource_init(void)
                                     module_param.start, module_param.end);
                         }
                     }
-
                 }
                 run_once = 1;
             }

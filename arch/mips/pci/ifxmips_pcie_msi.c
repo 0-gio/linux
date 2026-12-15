@@ -45,40 +45,55 @@
 #include "ifxmips_pcie_reg.h"
 #include "ifxmips_pcie.h"
 
+#define PCIE_MSI_MAX_IRQ_NUM     4
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,39)
 #define set_irq_msi(irq, desc) irq_set_msi_desc((irq), (desc))
 #endif
-
-/* 
- * This lock controls updates to msi_free_irq_bitmask, 
- * msi_multiple_irq_bitmask and pic register settting
- */ 
-static DEFINE_SPINLOCK(ifx_pcie_msi_lock);
 
 /* Keep base data lower bits as zero since MSI has maximum 32 vectors */
 #define IFX_PCIE_MSI_BASE_DATA  0x4AE0
 
 void pcie_msi_pic_init(int pcie_port)
 {
-    spin_lock(&ifx_pcie_msi_lock);
-    if (pcie_port == IFX_PCIE_PORT0) {
+    int rc_port = pcie_port_idx_to_rc_port(pcie_port);
+
+    spin_lock_init(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
+
+    spin_lock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
+#ifdef CONFIG_IFX_PCIE_1ST_CORE
+    if (rc_port == IFX_PCIE_PORT0) {
 #ifdef CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_LITTLE_ENDIAN;
 #else
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_BIG_ENDIAN;
 #endif /* CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP */
     }
-    else if (pcie_port == IFX_PCIE_PORT1) {
+#endif /* CONFIG_IFX_PCIE_1ST_CORE */
+
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
+    if (rc_port == IFX_PCIE_PORT1) {
 #ifdef CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_LITTLE_ENDIAN;
 #else
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_BIG_ENDIAN;
 #endif /* CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP */
     }
+#endif /* CONFIG_IFX_PCIE_2ND_CORE */
+
+#ifdef CONFIG_IFX_PCIE_3RD_CORE
+    if (rc_port == IFX_PCIE_PORT2) {
+#ifdef CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP
+        g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_LITTLE_ENDIAN;
+#else
+        g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_endian = IFX_MSI_PIC_BIG_ENDIAN;
+#endif /* CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP */
+    }
+#endif /* CONFIG_IFX_PCIE_3RD_CORE */
     else {
         
     }
-    spin_unlock(&ifx_pcie_msi_lock);
+    spin_unlock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
 }
 
 /** 
@@ -111,13 +126,15 @@ arch_setup_msi_irq(struct pci_dev *pdev, struct msi_desc *desc)
     u16 search_mask;
     u16 msi_base_data;
     struct ifx_pcie_controller *ctrl = pdev->bus->sysdata;
-    int pcie_port = ctrl->port;
+    int pcie_port;
+    int rc_port = ctrl->port;
 
-    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s %s port %d enter\n", __func__, pci_name(pdev), pcie_port);
+    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
+    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s %s port %d enter\n", __func__, pci_name(pdev), rc_port);
 
     /* Skip RC and switch ports since we have limited interrupt resource available */
     if (pdev->pcie_type != PCI_EXP_TYPE_ENDPOINT) {
-        IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s RC %d or Switch Port doesn't use MSI interrupt\n", __func__, pcie_port);
+        IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s RC %d or Switch Port doesn't use MSI interrupt\n", __func__, rc_port);
         return -EINVAL;
     }
 
@@ -171,7 +188,7 @@ again:
      * bits. This represents an MSI interrupt number that isn't in 
      * use.
      */
-    spin_lock(&ifx_pcie_msi_lock);
+    spin_lock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
     for (pos = 0; pos < IFX_MSI_IRQ_NUM; pos += irq_step) {
         if ((g_pcie_port_defs[pcie_port].msi_irqs.msi_free_irq_bitmask & (search_mask << pos)) == 0) {
             g_pcie_port_defs[pcie_port].msi_irqs.msi_free_irq_bitmask |= search_mask << pos; 
@@ -179,7 +196,7 @@ again:
             break; 
         }
     }
-    spin_unlock(&ifx_pcie_msi_lock); 
+    spin_unlock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock); 
 
     /* Make sure the search for available interrupts didn't fail */ 
     if (pos >= IFX_MSI_IRQ_NUM) {
@@ -209,7 +226,7 @@ again:
      * several bits to generate different interrupts
      */
     msi_base_data = ((1 << pos) + IFX_PCIE_MSI_BASE_DATA) & (~search_mask);
-    spin_lock(&ifx_pcie_msi_lock); 
+    spin_lock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock); 
     for (i = 0; i < irq_step; i++) {
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_table[pos + i] = SM((irq_idx + i) % PCIE_MSI_MAX_IRQ_NUM, IFX_MSI_PIC_INT_LINE) |
                         SM((g_pcie_port_defs[pcie_port].msi_irqs.msi_phy_base >> 12), IFX_MSI_PIC_MSG_ADDR) |
@@ -221,7 +238,7 @@ again:
             (pos + i), g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_table[pos + i]);
 
     }
-    spin_unlock(&ifx_pcie_msi_lock);
+    spin_unlock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
     
     /* XXX, Don't update this field which involves kernel patch */
     //desc->msi_attrib.multiple = request_private_bits;
@@ -241,7 +258,7 @@ again:
     control |= (request_private_bits << 4);
     pci_write_config_word(pdev, desc->msi_attrib.pos + PCI_MSI_FLAGS, control);
     
-    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s port %d exit\n", __func__, pcie_port);
+    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s port %d exit\n", __func__, rc_port);
     return 0;
 }
 
@@ -249,22 +266,34 @@ static int
 pcie_msi_irq_to_port(unsigned int irq, int *port)
 {
     int ret = 0;
-    
+#ifdef CONFIG_IFX_PCIE_1ST_CORE
     if (irq == IFX_PCIE_MSI_IR0 || irq == IFX_PCIE_MSI_IR1 ||
         irq == IFX_PCIE_MSI_IR2 || irq == IFX_PCIE_MSI_IR3) {
         *port = IFX_PCIE_PORT0;
+        goto done;
     }
+#endif /* CONFIG_IFX_PCIE_1ST_CORE */
 #ifdef CONFIG_IFX_PCIE_2ND_CORE
-    else if (irq == IFX_PCIE1_MSI_IR0 || irq == IFX_PCIE1_MSI_IR1 ||
+    if (irq == IFX_PCIE1_MSI_IR0 || irq == IFX_PCIE1_MSI_IR1 ||
         irq == IFX_PCIE1_MSI_IR2 || irq == IFX_PCIE1_MSI_IR3) {
         *port = IFX_PCIE_PORT1;
+        goto done;
     }
 #endif /* CONFIG_IFX_PCIE_2ND_CORE */
+
+#ifdef CONFIG_IFX_PCIE_3RD_CORE
+    if (irq == IFX_PCIE2_MSI_IR0 || irq == IFX_PCIE2_MSI_IR1 ||
+        irq == IFX_PCIE2_MSI_IR2 || irq == IFX_PCIE2_MSI_IR3) {
+        *port = IFX_PCIE_PORT2;
+        goto done;
+    }
+#endif /* CONFIG_IFX_PCIE_3RD_CORE */
     else {
         printk(KERN_ERR "%s: Attempted to teardown illegal " 
             "MSI interrupt (%d)\n", __func__, irq);
         ret = -EINVAL;
     }
+done:
     return ret;
 }
 
@@ -284,15 +313,18 @@ arch_teardown_msi_irq(unsigned int irq)
     int pos;
     int number_irqs; 
     u16 bitmask;
-    int pcie_port = IFX_PCIE_PORT0;
+    int pcie_port;
+    int rc_port = IFX_PCIE_PORT0;
 
     IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s enter\n", __func__);
 
     BUG_ON(irq > INT_NUM_IM4_IRL31);
 
-    if (pcie_msi_irq_to_port(irq, &pcie_port) != 0) {
+    if (pcie_msi_irq_to_port(irq, &rc_port) != 0) {
         return;
     }
+
+    pcie_rc_port_to_pcie_port(rc_port, &pcie_port);
 
     /* Shift the mask to the correct bit location, not always correct 
      * Probally, the first match will be chosen.
@@ -321,12 +353,12 @@ arch_teardown_msi_irq(unsigned int irq)
     number_irqs++;
 
     /* Disable entries if multiple MSI  */
-    spin_lock(&ifx_pcie_msi_lock);
+    spin_lock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
     for (i = 0; i < number_irqs; i++) {
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_table[pos + i] |= IFX_MSI_PCI_INT_DISABLE;
         g_pcie_port_defs[pcie_port].msi_irqs.msi_pic_p->pic_table[pos + i] &= ~(IFX_MSI_PIC_INT_LINE | IFX_MSI_PIC_MSG_ADDR | IFX_MSI_PIC_MSG_DATA);
     }
-    spin_unlock(&ifx_pcie_msi_lock);
+    spin_unlock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
     
     /* Mask with one bit for each IRQ */
     bitmask = (1 << number_irqs) - 1;
@@ -339,12 +371,12 @@ arch_teardown_msi_irq(unsigned int irq)
     }
     
     /* Checks are done, update the in use bitmask */
-    spin_lock(&ifx_pcie_msi_lock);
+    spin_lock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
     g_pcie_port_defs[pcie_port].msi_irqs.msi_free_irq_bitmask &= ~bitmask;
     g_pcie_port_defs[pcie_port].msi_irqs.msi_multiple_irq_bitmask &= ~(bitmask >> 1);
-    spin_unlock(&ifx_pcie_msi_lock);
+    spin_unlock(&g_pcie_port_defs[pcie_port].msi_irqs.msi_lock);
 
-    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s port %d exit\n", __func__, pcie_port);
+    IFX_PCIE_PRINT(PCIE_MSG_MSI, "%s port %d exit\n", __func__, rc_port);
 }
 
 MODULE_LICENSE("GPL");

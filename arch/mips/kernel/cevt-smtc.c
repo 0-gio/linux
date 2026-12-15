@@ -172,8 +172,10 @@ void smtc_distribute_timer(int vpe) {
             local_irq_save(flags);
             mtflags = dmt();
             if(!ISVALID(smtc_trigger[vpe][cpu])) {
-                local_irq_save(flags);
-                mtflags = dmt();
+                emt(mtflags);
+                local_irq_restore(flags);
+                /*--- local_irq_save(flags); ---*/
+                /*--- mtflags = dmt(); ---*/
                 continue;
             }
             actual_timestamp = (unsigned long)read_c0_count();

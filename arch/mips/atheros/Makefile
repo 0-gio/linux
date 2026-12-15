@@ -23,6 +23,7 @@ obj-y	+=	prom.o	\
 		irq.o	\
 		setup.o	\
 		misc.o \
+		sram_panic.o \
 		platform.o \
 		mtd.o \
         avm_hw_config.o

@@ -17,6 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/avm_power.h>
@@ -39,6 +40,8 @@ static struct _power_managment_loadcontrol {
     enum _load_control_set loadcontrol_mode;
     int countdown;
     int load_control_val;
+    unsigned int load_control_flags;
+    int load_control_status;
     int load_control_scale;
 } PwLoadControl;
 
@@ -46,19 +49,16 @@ static DEFINE_SPINLOCK(lock);
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-inline static void lavm_powermanager_load_control_setmoduleval(int val) {
+static inline void lavm_powermanager_load_control_setmoduleval(struct _power_managment_loadcontrol *pwlc, int val) {
     struct _power_managment_loadcontrol_modules *module;
-    struct _power_managment_loadcontrol *pwlc = &PwLoadControl;
-    unsigned long flags;
 
-    /*--- printk("[%d][%s] %d\n", jiffies, __func__, val); ---*/
-    spin_lock_irqsave(&lock, flags);
+
+    /*--- printk(KERN_INFO"[%s] %x\n", __func__, val); ---*/
     module = (struct _power_managment_loadcontrol_modules *)pwlc->anchor;
     while(module) {
         module->load_control_callback(val, module->context);
         module = module->next;
     }
-    spin_unlock_irqrestore(&lock, flags);
 }
 /*--------------------------------------------------------------------------------*\
  * mode: 0 auto
@@ -66,23 +66,28 @@ inline static void lavm_powermanager_load_control_setmoduleval(int val) {
 \*--------------------------------------------------------------------------------*/
 void avm_powermanager_load_control_set(enum _load_control_set mode, int scale) {
     struct _power_managment_loadcontrol *pwlc = &PwLoadControl;
+    unsigned long flags;
     int erg;
 
     if(mode >= load_control_off) {
         erg = min(10, (int)(mode - load_control_off));
-        printk(KERN_INFO"[loadcontrol] set level to %d\n", erg);
+        erg |= scale;   /*--- hier als scale = flag ---*/
+        printk(KERN_INFO"[loadcontrol] set level to %x\n", erg);
     } else {
         pwlc->load_control_scale = min(8, max(0, scale));
         printk(KERN_INFO"[loadcontrol] set auto - scale=%d\n", pwlc->load_control_scale);
         erg = 0;
     }
-    lavm_powermanager_load_control_setmoduleval(erg);
-    pwlc->loadcontrol_mode   = mode;
+    spin_lock_irqsave(&lock, flags);
+    lavm_powermanager_load_control_setmoduleval(pwlc, erg);
+    pwlc->loadcontrol_mode = mode;
+    spin_unlock_irqrestore(&lock, flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int avm_powermanager_load_control_handler(int run) {
     struct _power_managment_loadcontrol *pwlc = &PwLoadControl;
+    unsigned long flags;
     int load_control_val;
 
     if(pwlc->loadcontrol_mode != load_control_auto) {
@@ -94,13 +99,14 @@ int avm_powermanager_load_control_handler(int run) {
         pwlc->countdown = max(pwlc->countdown - ((100 - run) >> 1), 0);
     }
     load_control_val = pwlc->countdown >> pwlc->load_control_scale;
-    /*--- printk("[%lu][%s] run=%d countdown=%d val=%d\n", jiffies, __func__, run, pwlc->countdown, load_control_val); ---*/
-
+    /*--- printk(KERN_INFO"[%s] run=%d countdown=%d val=%d\n", __func__, run, pwlc->countdown, load_control_val); ---*/
+    spin_lock_irqsave(&lock, flags);
     if(pwlc->load_control_val != load_control_val) {
         pwlc->load_control_val = load_control_val;
-        lavm_powermanager_load_control_setmoduleval(load_control_val);
+        lavm_powermanager_load_control_setmoduleval(pwlc, load_control_val | pwlc->load_control_flags);
     }
-    return load_control_val;
+    spin_unlock_irqrestore(&lock, flags);
+    return load_control_val | pwlc->load_control_flags;
 }
 /*--------------------------------------------------------------------------------*\
  * Callback registrieren
@@ -166,3 +172,26 @@ void avm_powermanager_load_control_release(void *handle) {
     spin_unlock_irqrestore(&lock, flags);
 }
 EXPORT_SYMBOL(avm_powermanager_load_control_release);
+/*--------------------------------------------------------------------------------*\
+ * setze load_reduce-flags (eingeschraenkt durch mask)
+ * Achtung! die unteren 4 Bit sind grundsetzlich nicht aenderbar (load_reduce-Wert) !
+\*--------------------------------------------------------------------------------*/
+void avm_powermanager_load_control_setflags(unsigned int value, unsigned int mask){
+    struct _power_managment_loadcontrol *pwlc = &PwLoadControl;
+    unsigned long flags;
+    unsigned int load_control_flags;
+
+    /*--- printk(KERN_INFO"[%s] %d\n", __func__, value); ---*/
+    if(pwlc->loadcontrol_mode != load_control_auto) {
+        return;
+    }
+    spin_lock_irqsave(&lock, flags);
+    load_control_flags  = pwlc->load_control_flags & ~(mask | LOAD_CONTROL_REDUCEMASK);
+    load_control_flags |= value & (mask & ~LOAD_CONTROL_REDUCEMASK);
+    
+    if(load_control_flags != pwlc->load_control_flags) {
+        pwlc->load_control_flags = load_control_flags;
+        lavm_powermanager_load_control_setmoduleval(pwlc, pwlc->load_control_val | load_control_flags);
+    }
+    spin_unlock_irqrestore(&lock, flags);
+}

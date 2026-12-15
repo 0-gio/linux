@@ -256,6 +256,9 @@ static int avm_urlader_reset_status_proc(ctl_table   *ctl, int write, void *buff
             case 4:
                 reason = "nmi_workaround";
                 break;
+            case 5:
+                reason = "firmware_update";
+                break;
 #endif
             default:
                 reason = "unbekannt";

@@ -12,21 +12,21 @@
 #include <net/sock.h>
 #include <linux/sched.h>
 #include <linux/version.h>
+#include <linux/kthread.h>
 
 #include "transparent.h"
 
 /*--- #define TRANSP_DEBUG ---*/
 /*--- #define CA_PRINTF printk ---*/
 
-struct socket *MainSocket=NULL;
-int pid;
+static struct socket *MainSocket=NULL;
+static struct task_struct *thread_pid;
 
 static volatile int txin_count, txout_count;
 static unsigned char txbuffer[2048];
 static volatile int	close_transp = 1;
 static volatile int	exit_transp = 0;
 static DECLARE_WAIT_QUEUE_HEAD(tx_wait);
-static DECLARE_COMPLETION(exit_sema);
 static void (*CAP_DataInd)(const unsigned char *, int) = NULL;
 
 /*-------------------------------------------------------------------------------------*\
@@ -59,7 +59,6 @@ static void Flush(struct socket *sock)
 		msg.msg_iov->iov_base = &Buffer[0];
 		msg.msg_iov->iov_len  = (__kernel_size_t)128;
 	
-		len = 0;
 		oldfs = get_fs(); set_fs(KERNEL_DS);
 		len = sock_recvmsg(sock,&msg,128,MSG_DONTWAIT);
 		set_fs(oldfs);
@@ -136,13 +135,6 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
     struct sockaddr_in addr;
     int transp_open; 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
-	daemonize();
-	sprintf(current->comm,"capitransp");
-#else
-	daemonize("capitransp");
-#endif
-
 	transp_open = 0;
 
 	for (;(exit_transp == 0);) {
@@ -207,8 +199,7 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 		CA_PRINTF("E1Tx_Transparent(): connect done\n");
 #endif
     
-		for (;;)
-		{
+        while (!kthread_should_stop()) {
 #if 0
 			if (signal_pending (current)) {
 				sigset_t these;
@@ -304,18 +295,13 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 #if defined(TRANSP_DEBUG)
 				CA_PRINTF("E1Tx_Transparent(): got %d bytes\n", len);
 #endif
-            	/*--- local_irq_save(flags); ---*/
-				local_bh_disable();
 				if (CAP_DataInd != NULL) CAP_DataInd(buf, len);
-				local_bh_enable();
-            	/*--- local_irq_restore(flags); ---*/
 			}
 		}
     }
 #if defined(TRANSP_DEBUG)
 	CA_PRINTF("E1Tx_Transparent(): Close done!\n");
 #endif
-    complete_and_exit(&exit_sema, 0);
 	return 0;
 } 
 EXPORT_SYMBOL(E1Tx_Transparent);
@@ -433,8 +419,8 @@ int Transparent_Init(void (*DataInd)(const unsigned char *, int)) {
 	CAP_DataInd = DataInd;
 	init_waitqueue_head (&tx_wait);
 
-	pid = kernel_thread(E1Tx_Transparent, NULL, 0);
-	if (pid < 0) {
+	thread_pid = kthread_run(E1Tx_Transparent, NULL, "capitransp");
+	if((thread_pid == NULL) || IS_ERR(thread_pid)) {
 #if defined(TRANSP_DEBUG)
         CA_PRINTF("Transparent_Init(): Error during kernel thread creation = %d\n", pid);
 #endif
@@ -459,7 +445,10 @@ void Transparent_Deinit(void) {
 	exit_transp = 1;
 	wake_up_interruptible (&tx_wait);
 
-    wait_for_completion(&exit_sema);
+    if(thread_pid) {
+        kthread_stop(thread_pid);
+        thread_pid = NULL;
+    }
 	CAP_DataInd = NULL;
 }
 EXPORT_SYMBOL(Transparent_Deinit);

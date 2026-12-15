@@ -1704,8 +1704,12 @@ EXPORT_SYMBOL_GPL(l2tp_tunnel_create);
  */
 int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 {
-	l2tp_tunnel_closeall(tunnel);
-	return (false == queue_work(l2tp_wq, &tunnel->del_work));
+	if (tunnel->deleted == 0) {
+		tunnel->deleted = 1;
+		l2tp_tunnel_closeall(tunnel);
+		return (false == queue_work(l2tp_wq, &tunnel->del_work));
+	}
+	return 0;
 }
 EXPORT_SYMBOL_GPL(l2tp_tunnel_delete);
 

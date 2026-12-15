@@ -49,184 +49,34 @@ EXPORT_SYMBOL(ath_ahb_freq);
  * Export Ref freq value to be used by I2S module.
  */
 EXPORT_SYMBOL(ath_ref_freq);
-
-
-static char *reboot_status[] = {
-#define RS_FIRMWARE_UPDATE         0
-    "Firmware-Update",
-#define RS_SOFT_REBOOT             1
-    "Software-Reboot",
-#define RS_SOFT_WATCHDOG           2
-    "Software-NMI-Watchdog",
-#define RS_NMI_WA                  3
-    "Software-NMI-Workaround",
-#define RS_BUS_ERROR               4
-    "Bus Error",
-#define RS_NMI_PON                 5
-    "Power-On-Reboot"   /*--- last entry ---*/
-};
-
-#if defined(CONFIG_MACH_AR934x)
-/*--- nutze internen SRAM ---*/
-#define ATH_SRAM_PRINTKLEN      ((ATH_SRAM_SIZE / 2) + (ATH_SRAM_SIZE / 4))
-#define ATH_REBOOT_LOGBUFFER    (ATH_SRAM_BASE_UNCACHED + ATH_SRAM_SIZE - ATH_SRAM_PRINTKLEN)  	
-#else/*--- #if defined(CONFIG_MACH_AR934x) ---*/
-#undef ATH_SRAM_PRINTKLEN 
-#define ATH_REBOOT_LOGBUFFER    (0xA1000000 - 512)
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MACH_AR934x) ---*/
-
-#define MAGIC_PRINK_WORD          0x5352414D
-#define MAGIC_REBOOT_STATUS_WORD  0x53544130
-
-#define MAGIC_REBOOT_STATUS_WORD_SET(a)   (((a) & 0xF) | MAGIC_REBOOT_STATUS_WORD)
-#define MAGIC_REBOOT_STATUS_WORD_CHECK(a) (((a) & ~0xF)  == MAGIC_REBOOT_STATUS_WORD)
-
-struct _ram_print_data {
-    volatile unsigned int rebootstatus;
-    volatile unsigned int magic_word;
-    volatile unsigned int len;
-    unsigned char data[1];
-};
-/*--------------------------------------------------------------------------------*\
- * im internen SRAM ablegen
-\*--------------------------------------------------------------------------------*/
-static void ath_savelog_to_ram(void) {
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(ATH_SRAM_PRINTKLEN)
-    extern unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
-    struct _ram_print_data *psram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    char *buf;
-    unsigned long end, len;
-    unsigned long log_bufsize, limit;
-    
-    restore_printk();
-    log_bufsize = printk_get_buffer(&buf, &end, &len);
-    psram_print->len        = 0;
-    psram_print->magic_word = MAGIC_PRINK_WORD;
-    limit =  ATH_SRAM_PRINTKLEN - sizeof(struct _ram_print_data);
-    
-    /*--- printk("%s %d: len=%lu end=%lu log_bufsize =%lu limit=%lu\n",__func__, __LINE__, len, end, log_bufsize, limit); ---*/
-    if(log_bufsize >= len) {
-        /*--- alles im Buffer ---*/
-        unsigned int start;
-        if(limit > len) {
-            start = 0;
-            limit = len;
-        } else {
-            start = len - limit;
-        }
-        memcpy(psram_print->data, buf + start, limit);
-    } else {
-        if(limit > end) {
-            unsigned int start_rest   = limit - end;
-            unsigned int start_offset = log_bufsize - start_rest;
-            memcpy(psram_print->data, buf + start_offset, start_rest);
-            memcpy(psram_print->data + start_rest, buf, limit - start_rest);
-        } else {
-            unsigned int start = end - limit;
-            memcpy(psram_print->data, buf + start, limit);
-        }
-    }
-    psram_print->len        = limit;
-    psram_print->magic_word = MAGIC_PRINK_WORD;
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void ath_restore_log_from_ram(void) {
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(ATH_SRAM_PRINTKLEN)
-    struct _ram_print_data *psram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    char buf[128];
-
-    if((psram_print->len < ATH_SRAM_PRINTKLEN) && (psram_print->magic_word == MAGIC_PRINK_WORD)) {
-        char *p          = psram_print->data;
-        unsigned int idx = 0;
-        unsigned int len = psram_print->len;
-        psram_print->magic_word = 0;
-        psram_print->len        = 0;
-        printk("--------------- LOG found in SRAM (len = %u) ------------------------\n", len);
-        while(len) {
-            if(idx < (sizeof(buf) - 2)) {  
-                if((*p != '\r') && (*p != '\n')) {
-                    if((*p >= 0x80) || (*p < 0x20) && (*p != '\t')) {
-                        buf[idx] = '?';
-                    } else {
-                        buf[idx] = *p;
-                    }
-                    p++, idx++, len--;
-                    continue;
-                }
-                p++, len--;
-            }
-            if(idx) {
-                buf[idx] = 0;
-                printk("LOG:%s\n", buf);
-                idx = 0;
-            }
-        }
-        if(idx) printk("LOG: %s\n", buf);
-        printk("---------------------------------------------------------------------\n");
-    }
-#endif/*--- #if defined(CONFIG_TFFS_PANIC_LOG) && defined(ATH_SRAM_PRINTKLEN) ---*/
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void ath_save_rebootstatus_to_ram(unsigned int idx) {
-    struct _ram_print_data *pram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    
-    if(!MAGIC_REBOOT_STATUS_WORD_CHECK(pram_print->rebootstatus)) {
-        pram_print->rebootstatus = MAGIC_REBOOT_STATUS_WORD_SET(idx);
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void ath_reboot_status_from_ram(void) {
-    struct _ram_print_data *pram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    unsigned int status = RS_NMI_PON;
-
-    if(MAGIC_REBOOT_STATUS_WORD_CHECK(pram_print->rebootstatus)) {
-        status =  pram_print->rebootstatus & 0xF;
-        pram_print->rebootstatus = 0x0;
-    }
-    if((status >= sizeof(reboot_status) / sizeof(reboot_status[0]))) {
-        status = sizeof(reboot_status) / sizeof(reboot_status[0]) - 1;
-    }
-    printk(KERN_ERR"(c) AVM 2013, Reboot Status is: %s\n", reboot_status[status]);
-    ath_restore_log_from_ram();
-}
-arch_initcall(ath_reboot_status_from_ram);
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void set_reboot_status_to_NMI(void) {
-    ath_save_rebootstatus_to_ram(RS_SOFT_WATCHDOG);
-}
+extern void ath_savelog_to_ram(void);
+extern void set_reboot_status_to_NMI(void);
+extern void set_reboot_status_to_NMI_WA(void);
+extern void set_reboot_status_to_BusError(void);
+extern void set_reboot_status_to_SoftReboot(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void set_reboot_status_to_Update(void) {
-    ath_save_rebootstatus_to_ram(RS_FIRMWARE_UPDATE);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void ath_restart(char *command)
-{
+void ath_restart(char *command) {
     unsigned int val = (1<<0);
 
     if (command) {
         if ( ! strncmp(command, "watchdog", sizeof("watchdog") - 1)) {
             val = (1<<1);
-            ath_save_rebootstatus_to_ram(RS_SOFT_WATCHDOG);
+            set_reboot_status_to_NMI();
             ath_savelog_to_ram();
         } else if ( ! strncmp(command, "nmi_workaround", sizeof("nmi_workaround") - 1)) {
             val = (1<<2);
-            ath_save_rebootstatus_to_ram(RS_NMI_WA);
+            set_reboot_status_to_NMI_WA();
             ath_savelog_to_ram();
         } else if ( ! strncmp(command, "bus_error", sizeof("bus_error") - 1)) {
-            ath_save_rebootstatus_to_ram(RS_BUS_ERROR);
+            set_reboot_status_to_BusError();
             ath_savelog_to_ram();
         }
     } else {
-        ath_save_rebootstatus_to_ram(RS_SOFT_REBOOT);
+        set_reboot_status_to_SoftReboot();
         if(oops_in_progress) {
             /*--- wir kommen aus panic() ---*/
             ath_savelog_to_ram();
@@ -651,36 +501,6 @@ static int __init ath_init_ioc()
 }
 
 device_initcall(ath_init_ioc);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int ath_reboot_status;
-unsigned int avm_reset_status(void) {
-#if 0
-    unsigned int val = ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL);
-    if(val & (0x1 << 31)) {
-        return 2; /*--- Watchdog Reset ---*/
-    }
-
-#if !defined(CONFIG_MACH_AR724x)
-    val = (ath_reg_rd(ATH_SPARE_STICKY) & 0x3);
-    switch (val) {
-        case 0:
-        case 1:
-        case 2:
-        case 4:
-            return val;
-    }
-#endif/*--- #if !defined(CONFIG_MACH_AR724x) ---*/
-    
-    return 0xff;
-#else
-    return ath_reboot_status;
-#endif
-}
-EXPORT_SYMBOL(avm_reset_status);
-
-
 
 /*--- Kernel-Schnittstelle für das LED-Modul ---*/
 enum _led_event { /* DUMMY DEFINITION */ LastEvent = 0 };

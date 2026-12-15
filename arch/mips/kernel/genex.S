@@ -63,6 +63,21 @@ NESTED(except_vec3_generic, 0, sp)
 #ifdef CONFIG_64BIT
 	dsll	k1, k1, 1
 #endif
+#ifdef CONFIG_MIPS_MT_SMTC
+#define FIRST_YIELD_TC	2
+	/*--------------------------------------------------------------------------------*\
+	 * AVM(mbahr): special exception handling for yield-context
+	\*--------------------------------------------------------------------------------*/
+	mfc0	k0, CP0_TCBIND
+	sra		k0, k0, TCBIND_CURTC_SHIFT
+   	andi	k0, k0, 0xff
+    slti	k0, k0, FIRST_YIELD_TC
+	bnez	k0, 1f
+	nop
+	j		yield_exception_handler
+	nop
+1:
+#endif
 	PTR_L	k0, exception_handlers(k1)
 	jr	k0
 	.set	pop
@@ -432,6 +447,70 @@ NESTED(except_vec_nmi, 0, sp)
 	END(except_vec_nmi)
 
 	__FINIT
+
+#ifdef CONFIG_MIPS_MT_SMTC
+/*--------------------------------------------------------------------------------*\
+ * AVM(mbahr): special exception handling for yield-context
+ * do not save some register on linux-stack !!!
+\*--------------------------------------------------------------------------------*/
+NESTED(yield_exception_handler, PT_SIZE, sp)
+	.set	push
+	.set	noat
+	.set	mips32r2
+ 	bgtz	sp, 2f	   /* < check for valid: YIELD-SP < KSEG0 -> pt_regs == NULL */
+  	lui		k0,0x9000  /* < check for valid: YIELD-SP >= KSEG1 -> pt_regs == NULL */ 
+   	sltu	k0, sp,k0
+   	beqz	k0, 2f
+	move	k0, sp
+	move	k1, sp
+	.set	noreorder
+	PTR_SUBU k1, PT_SIZE
+	move	sp, k1
+	LONG_S	k0,  PT_R29(sp)
+	LONG_S	$3,  PT_R3(sp)
+	LONG_S	$0,  PT_R0(sp)
+	mfc0	v1,  CP0_STATUS
+	LONG_S	$2,  PT_R2(sp)
+	LONG_S	v1,  PT_STATUS(sp)
+	mfc0	v1,  CP0_TCSTATUS
+	LONG_S	$4,  PT_R4(sp)
+	LONG_S	v1,  PT_TCSTATUS(sp)
+	mfc0	v1,  CP0_CAUSE
+	LONG_S	$5,  PT_R5(sp)
+	LONG_S	v1,  PT_CAUSE(sp)
+	LONG_S	$6,  PT_R6(sp)
+	MFC0	v1,  CP0_EPC
+	LONG_S	$7,  PT_R7(sp)
+	LONG_S	v1,  PT_EPC(sp)
+	LONG_S	$25, PT_R25(sp)
+	LONG_S	$28, PT_R28(sp)
+	MFC0	v1, CP0_BADVADDR
+	LONG_S	$31, PT_R31(sp)
+	PTR_S	v1, PT_BVADDR(sp)
+	SAVE_AT
+	SAVE_TEMP
+	SAVE_STATIC
+
+	jal	 do_yield
+	move a0, k1					/*  pt_reg */
+	move k0, v0					/*  new stackpointer */
+	LONG_L	v1,  PT_R4(sp)
+	LONG_L	v0,  PT_R3(sp)
+	PTR_ADDU sp, PT_SIZE
+   	beqz  k0, 1f
+	nop
+	move  sp, k0
+1: 
+	eret
+	nop
+2:
+	jal	 do_yield
+	move a0, zero
+	eret
+	nop
+	.set	pop
+	END(yield_exception_handler)
+#endif
 
 NESTED(nmi_handler, PT_SIZE, sp)
 	.set	push

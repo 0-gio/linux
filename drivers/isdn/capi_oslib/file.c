@@ -626,7 +626,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
             unsigned char *b3data = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(open_data->mode, open_data->ApplId, copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
             if(b3data == NULL) {
                 DEB_ERR("[write] data b3 buffer overflow\n");
-                open_data->last_error = ERR_MessageLost;
+                open_data->last_error = ERR_QueueFull;
                 up(&capi_oslib_sema);
                 return -EIO;
             }
@@ -933,7 +933,6 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args) {
                         p_capi_register_params->datablkcnt /* WindowSize */,  
                         p_capi_register_params->datablklen /* B3BlockSize */);
 
-                size = 0;
                 if(status) {
                     open_data->last_error = status;
                     DEB_ERR("capi_register failed status=%d\n", status);
@@ -1057,7 +1056,8 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args) {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                copy_word_to_le_unaligned ((unsigned char *)p_Error, open_data->last_error);
+                /* der Fehlerwert bleibt in Hostorder */
+                *p_Error = open_data->last_error;
                 open_data->last_error = 0;
                 DEB_INFO("collect last error=%d\n", open_data->last_error);
                 size = sizeof(*p_Error);

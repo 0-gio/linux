@@ -760,6 +760,8 @@ extern void rtnl_offload_read_lock(void);
 extern void rtnl_offload_read_unlock(void);
 extern void rtnl_offload_write_lock(void);
 extern void rtnl_offload_write_unlock(void);
+extern void wait_for_link_to_offload_cpu(void);
+extern void (*wait_for_link_to_offload_cpu_hook)(void);
 
 extern void rtnl_lock(void);
 extern void rtnl_unlock(void);

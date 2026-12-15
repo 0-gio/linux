@@ -294,7 +294,7 @@ extern int dma_device_read(struct dma_device_info* info, u8** dataptr, void** op
 
 /** Write data Packet to DMA Tx channel.
 *   This function gets the data packet from the client driver and send over on DMA channel.*/
-extern int dma_device_write(struct dma_device_info* info, u8* dataptr, int len, void* opt, int chan_no) __attribute__ ((hot));
+extern int dma_device_write(struct dma_device_info* info, const u8* dataptr, int len, void* opt, int chan_no) __attribute__ ((hot));
 
 /** Setup the DMA channel descriptor.
 *   This function setup the descriptor of the DMA channel used by client driver.

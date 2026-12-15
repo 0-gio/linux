@@ -359,7 +359,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .value  = 14,
         .param  = avm_hw_param_gpio_out_active_high,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB,
+            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
@@ -429,7 +429,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
      * PCIE / WLAN / Ext. WASP
     \*--------------------------------------------------------------------------------------*/
     {
-        .name   = "gpio_avm_pcie_reset",
+        .name   = "gpio_avm_pcie_reset0",
         .value  = 21,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -438,7 +438,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_pcie_chip_reset",
+        .name   = "gpio_avm_pcie_chip_reset0",
         .value  = 22,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {

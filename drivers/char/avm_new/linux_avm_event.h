@@ -21,6 +21,10 @@
 #ifndef _avm_linux_event_h_
 #define _avm_linux_event_h_
 
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define MODULE_NAME     "avm_event" ---*/
@@ -38,7 +42,9 @@
 \*------------------------------------------------------------------------------------------*/
 #define MAX_EVENT_CLIENT_NAME_LEN   32
 #define MAX_EVENT_SOURCE_NAME_LEN   32
+#define MAX_EVENT_NODE_NAME_LEN   32
 #define MAX_AVM_EVENT_SOURCES       32
+#define MAX_AVM_EVENT_NODES         32
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -94,6 +100,7 @@ enum _avm_event_id {
 
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
+    avm_event_id_powermanagment_remote   = 34,   /*--- for internal communication between powermanager on many-CPU-Devices ---*/
 
     avm_event_id_pm_ressourceinfo_status = 40,
 
@@ -127,6 +134,14 @@ enum __avm_event_cmd {
     avm_event_cmd_undef
 };
 
+/*--------------------------------------------------------------------------------*\
+ * Dummy fuer Event 2.0 Kompatibilitaet
+ * -> Code kann auch ohne Event2.0 avm_event_build_id_mask() verwenden
+\*--------------------------------------------------------------------------------*/
+#define avm_event_mask_fieldentry	unsigned long long 
+struct _avm_event_id_mask {
+	avm_event_mask_fieldentry mask[1];
+};
 /*------------------------------------------------------------------------------------------*\
  * cmd=avm_event_cmd_param_register 
 \*------------------------------------------------------------------------------------------*/
@@ -230,6 +245,26 @@ struct _avm_event_source {
     unsigned int send_count;
 };
 
+struct _avm_event_remote_source {
+    struct _avm_event_source source;
+    unsigned int node_id;
+    unsigned int local_idx;
+};
+
+struct _avm_event_node {
+    unsigned int id;
+    char name[MAX_EVENT_NODE_NAME_LEN];
+    void *ctx;
+    uint64_t source_events;
+    uint64_t client_events;
+    unsigned int synced;
+    int (*source_register)(struct _avm_event_node *node, char *name, uint64_t id_mask);
+    int (*source_unregister)(struct _avm_event_node *node, uint64_t id_mask);
+    int (*source_trigger)(struct _avm_event_node *node, enum _avm_event_id event_id);
+    int (*sink_register)(struct _avm_event_node *node, enum _avm_event_id event_id);
+    int (*sink_unregister)(struct _avm_event_node *node, enum _avm_event_id event_id);
+    int (*sink_trigger)(struct _avm_event_node *node, enum _avm_event_id event_id, unsigned int data_length, void *data);
+};
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 extern int avm_event_register(struct _avm_event_open_data *, struct _avm_event_cmd_param_register *);
@@ -238,10 +273,12 @@ extern int avm_event_trigger(struct _avm_event_open_data *, struct _avm_event_cm
 extern int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buffer, unsigned int *rx_buffer_length, unsigned int *event_pos);
 extern void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos);
 extern int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_event_data *D);
+extern int avm_event_node_register(struct _avm_event_node *node, unsigned int is_parent);
+extern int avm_event_node_release(struct _avm_event_node *node);
+extern int avm_event_remote_source_register(struct _avm_event_node *node, char *name, uint64_t id_mask);
+extern int avm_event_remote_source_release(struct _avm_event_node *node, uint64_t id_mask);
+extern int avm_event_remote_source_trigger(struct _avm_event_node *node, enum _avm_event_id id, unsigned int data_length, void *data);
 
-#if !defined(CONFIG_NO_PRINTK)
-extern void dump_all_user_data(void);
-#endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
 
 int avm_event_init2(unsigned int max_items, unsigned int max_datas);
 int avm_event_deinit2(void);
@@ -250,12 +287,29 @@ void avm_event_free_data(struct _avm_event_data *D);
 struct _avm_event_item *avm_event_alloc_item(void);
 void avm_event_free_item(struct _avm_event_item *I);
 void avm_event_proc_init(void);
+void avm_event_proc_exit(void);
+
+extern struct proc_dir_entry *proc_avm;
 
 #endif /*--- #if defined(AVM_EVENT_INTERNAL) ---*/
+
+#if defined(__KERNEL__)
+/*--------------------------------------------------------------------------------*\
+ * remote-cpu queued event -> wakeup event_node_thread
+\*--------------------------------------------------------------------------------*/
+void avm_event_node_trigger(void);
+#endif/*--- #if defined(__KERNEL__) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  *   Kernel Schnittstelle des avm_event Treibers
 \*------------------------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------------*\
+ * Baut die Event-Mask zusammen
+ * num_ids: Anzahl der folgenden num_ids
+ *
+ * -> Code kann auch ohne Event2.0 avm_event_build_id_mask() verwenden
+\*--------------------------------------------------------------------------------*/
+unsigned long long avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ... );
 
 /*------------------------------------------------------------------------------------------*\
  *   Jede Event/Informations Quelle muss sich einmalig registrieren. 
@@ -495,7 +549,34 @@ struct _avm_event_powermanagment_status {
         /*--- ... fuer weitere substates vorbereitet ---*/
     } param;
 };
-
+#if defined(CONFIG_AVM_POWER)
+/*--------------------------------------------------------------------------------*\
+ * limits: actualy only one host destination prefered !
+ *         no realy feedback on return parameter
+ * (puma6: acttion only on arm-core)
+\*--------------------------------------------------------------------------------*/
+enum  _powermanagment_remote_action {
+        powermanagment_ressourceinfo        = 0,    /*--- like PowerManagmentRessourceInfo() on host ---*/
+        powermanagment_activatepowermode    = 1     /*--- like PowerManagmentActivatePowerMode() on host ---*/
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _powermanagment_ressourceinfo_remote {
+    enum _powermanagment_device device;
+    int power_rate;
+};
+/*--------------------------------------------------------------------------------*\
+ * for internal communication between powermanager on many-CPU-Devices
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_powermanagment_remote {
+    struct _avm_event_header      event_header;
+    enum  _powermanagment_remote_action remote_action;
+    union {
+        struct _powermanagment_ressourceinfo_remote ressourceinfo;
+        char powermode[32];
+    } param;
+};
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_cpu_idle {
@@ -544,6 +625,8 @@ struct _avm_event_pm_info_stat {
     signed char     avg_temperature;  /*--- Durchschnitts Temperatur (24 h Fenster) ---*/
 	unsigned char   rate_lteact;      /*--- LTE-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_ltecum;      /*--- kumulierter LTE-Leistungsverbrauch in Prozent ---*/
+	unsigned char   rate_dvbcact;      /*--- DVB-C-Leistungsverbrauch in Prozent ---*/
+	unsigned char   rate_dvbccum;      /*--- kumulierter DVB-C-Leistungsverbrauch in Prozent ---*/
 };
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

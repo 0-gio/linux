@@ -2767,6 +2767,9 @@ config AR7240_S26_PHY
 config ATHRS27_PHY
 	bool "Atheros S27 internal Phy"
 
+config AR8033_PHY
+	bool "Atheros AR8033 external SGMII Phy"
+
 config LANTIQ_11G_PHY
 	bool "Lantiq 11G Phy"
 

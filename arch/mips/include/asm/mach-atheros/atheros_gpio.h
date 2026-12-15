@@ -155,6 +155,35 @@ void ath_avm_gpio_set_bitmask(unsigned int mask, unsigned int value);
 #define IGNORE_FUNCTION  -1
 #define NO_FUNCTION      -2
 
+#if defined(CONFIG_MACH_AR724x) 
+struct _gpio_function gpio_func_hw173[] = {
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  0:  OSPREY        ---*/
+    { IGNORE_FUNCTION,        GPIO_INPUT_PIN        },  /*--- GPIO  1:  n.b.          ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  2:  SPI_CS        ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  3:  SPI_CLK       ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  4:  SPI_MOSI      ---*/
+    { IGNORE_FUNCTION,        GPIO_INPUT_PIN        },  /*--- GPIO  5:  SPI_MISO      ---*/
+    { IGNORE_FUNCTION,        GPIO_INPUT_PIN        },  /*--- GPIO  6:  JTDI          ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  7:  JTDO          ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO  8:  JTMS          ---*/
+    { IGNORE_FUNCTION,        GPIO_INPUT_PIN        },  /*--- GPIO  9:  UART_RX       ---*/
+    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO 10:  UART_TX       ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 11:  eth_reset     ---*/
+    { NO_FUNCTION,            GPIO_INPUT_PIN        },  /*--- GPIO 12:  Button        ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 13:  STATUS_LED0   ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 14:  25MHzOUT n.b. ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 15:  LAN_LED       ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 16:  STATUS_LED1   ---*/
+    { NO_FUNCTION,            GPIO_INPUT_PIN        },  /*--- GPIO 17:  POWER_OFF     ---*/
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _gpio_func_table gpio_func_tables[] = {
+    { 173, gpio_func_hw173, 18 }, /*--- FRITZ!Repeater 300 ---*/
+};
+#endif /*--- #if defined(CONFIG_MACH_QCA955x) ---*/ 
+
 #ifdef CONFIG_MACH_AR934x
 /*------------------------------------------------------------------------------------------*\
  * FRITZ!Box ATH DB120
@@ -474,12 +503,12 @@ struct _gpio_function gpio_func_hw205[] = {
     { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO 11:  eth_reset     ---*/
     { GPIO_OUT_GE1_MII_MDC,   GPIO_OUTPUT_PIN       },  /*--- GPIO 12:  MDIO_CLK      ---*/
     { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 13:  FSI_LED0      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 14:  LED_POWER     ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 14:  RST DVBC     ---*/
     { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 15:  FSI_LED1      ---*/
-    { GPIO_IN_I2C_CLK | (GPIO_OUT_I2C_CLK << 16),        GPIO_OUTPUT_INPUT_PIN       },  /*--- GPIO 16:  I2C CLK      ---*/
-    { GPIO_IN_I2C_DATA | (GPIO_OUT_I2C_DATA << 16),       GPIO_OUTPUT_INPUT_PIN       },  /*--- GPIO 17:  I2C DATA      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 18:  FSI_LED4      ---*/
-    { GPIO_IN_MII_GE1_MDI|(GPIO_OUT_GE1_MII_MDO<<16),    GPIO_OUTPUT_INPUT_PIN },  /*--- GPIO 19:  MDIO_DATA     ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 16:  NC      ---*/
+    { GPIO_IN_I2C_DATA | (GPIO_OUT_I2C_DATA << 16), GPIO_OUTPUT_INPUT_PIN },    /*--- GPIO 17:  I2C DATA      ---*/
+    { GPIO_IN_I2C_CLK | (GPIO_OUT_I2C_CLK << 16), GPIO_OUTPUT_INPUT_PIN },      /*--- GPIO 18:  I2C CLK      ---*/
+    { GPIO_IN_MII_GE1_MDI|(GPIO_OUT_GE1_MII_MDO<<16), GPIO_OUTPUT_INPUT_PIN },  /*--- GPIO 19:  MDIO_DATA     ---*/
 };
 
 struct _gpio_function gpio_func_hw206[] = {
@@ -497,7 +526,7 @@ struct _gpio_function gpio_func_hw206[] = {
 
     { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN       },  /*--- GPIO 11:  eth_reset     ---*/
     { GPIO_OUT_GE1_MII_MDC,   GPIO_OUTPUT_PIN       },  /*--- GPIO 12:  MDIO_CLK      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 13:  LED_POWER     ---*/
+    { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 13:  LED_LAN       ---*/
     { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 14:  SHIFT_DATA    ---*/
     { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 15:  SHIFT_CLK     ---*/
     { NO_FUNCTION,            GPIO_OUTPUT_PIN       },  /*--- GPIO 16:  NC            ---*/

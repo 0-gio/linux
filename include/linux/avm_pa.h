@@ -1,7 +1,7 @@
 /*
  *     Definitions for AVM packet acceleration
  *
- * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2014 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -137,7 +137,7 @@ struct avm_pa_pid_cfg {
    struct packet_type    *ptype; /* avm_pa_framing_ptype */
 };
 
-#define AVM_PA_PID_ECFG_VERSION 2
+#define AVM_PA_PID_ECFG_VERSION 3
 struct avm_pa_pid_ecfg {
     int           version;
 	/* version 0 */
@@ -152,6 +152,9 @@ struct avm_pa_pid_ecfg {
 	/* version 2 */
 	void  (*rx_slow)(void *arg, PKT *pkt);
     void  *rx_slow_arg;
+	/* version 3 */
+#define AVM_PA_PID_GROUP_WLAN_STA             1
+	int   pid_group;
 };
 
 struct avm_pa_vpid_cfg {
@@ -164,12 +167,16 @@ struct avm_pa_vpid_cfg {
 #define AVM_PA_IS_MULTICAST  1 /* ((u32 *)(&stats->rx_unicast_pkt))[1] */
 #define AVM_PA_IS_BROADCAST  2 /* ((u32 *)(&stats->rx_unicast_pkt))[2] */
 
+#define AVM_PA_MC_STATS
+
 struct avm_pa_vpid_stats
 {
 	u32 rx_unicast_pkt;    /* ((u32 *)(&stats->rx_unicast_pkt))[0] */
 	u32 rx_multicast_pkt;  /* ((u32 *)(&stats->rx_unicast_pkt))[1] */
 	u32 rx_broadcast_pkt;  /* ((u32 *)(&stats->rx_unicast_pkt))[2] */
-	u64 rx_bytes;
+	u64 rx_bytes;          /* ((u64 *)(&stats->rx_bytes))[0] */
+	u64 rx_multicast_bytes;/* ((u64 *)(&stats->rx_bytes))[1] */
+	u64 rx_broadcast_bytes;/* ((u64 *)(&stats->rx_bytes))[2] */
 	u32 rx_discard;
 	u32 tx_unicast_pkt;    /* ((u32 *)(&stats->tx_unicast_pkt))[0] */
 	u32 tx_multicast_pkt;  /* ((u32 *)(&stats->tx_unicast_pkt))[1] */
@@ -190,6 +197,13 @@ struct avm_pa_hw_stats {
 
 int avm_pa_init(void);
 void avm_pa_exit(void);
+
+#define AVM_PA_IS_ENABLED
+/*
+ * avm_pa_is_enabled()
+ *    get enabled status
+ */
+int avm_pa_is_enabled(void);
 
 /*
  * avm_pa_get_stats()
@@ -296,6 +310,7 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
 #define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
 #define AVMNET_DEVICE_IFXPPA_VIRT_RX 			     (1 << 14)
 #define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
+#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL         (1 << 16)
 #endif
 
 #ifdef CONFIG_MACH_FUSIV
@@ -315,6 +330,10 @@ struct avm_pa_pid_hwinfo {
 #endif
 };
 
+#ifdef CONFIG_IFX_PPA
+void avm_pa_disable_atm_hw_tx_acl(void);
+void avm_pa_enable_atm_hw_tx_acl(void);
+#endif
 
 /*
  * set hwinfo for pid, hwinfo will be copied
@@ -327,6 +346,16 @@ struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
  * call after all pid parameters set
  */
 int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle);
+
+/*
+ * avm_pa_pid_activate_tcpackprio
+ *    enable tcpackprio handling for a pid
+ * returns:
+ *       0: prioack enabled
+ *      -1: pid_handle not registered
+ */
+#define AVM_PA_PID_ACTIVATE_TCPACKPRIO
+int avm_pa_pid_activate_tcpackprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
 
 /*
  * avm_pa_dev_vpid_register()
@@ -435,6 +464,18 @@ void avm_pa_flush_sessions(void);
 void avm_pa_flush_lispencap_sessions(void);
 
 /*
+ * avm_pa_flush_multicast_sessions()
+ *    flushes multicast sessions
+ */
+void avm_pa_flush_multicast_sessions(void);
+
+/*
+ * avm_pa_flush_multicast_sessions_for_group()
+ *    flushes multicast sessions for specified group
+ */
+void avm_pa_flush_multicast_sessions_for_group(u32 group);
+
+/*
  * avm_pa_flush_sessions_for_vpid()
  *    flushes all sessions having vpid as ingress or egress
  */
@@ -465,9 +506,10 @@ void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle);
 #define AVM_PA_LLC_SNAP         9
 #define AVM_PA_LISP             10
 #define AVM_PA_L2TP             11
+#define AVM_PA_GRE              12
 /* states */
-#define AVM_PA_ETH_PROTO        12
-#define AVM_PA_IP_PROTO         13
+#define AVM_PA_ETH_PROTO        13
+#define AVM_PA_IP_PROTO         14
 
 #define AVM_PA_MAX_MATCH        16
 
@@ -493,16 +535,16 @@ struct avm_pa_match_info {
 #define AVM_PA_PKTTYPE_PROTO_MASK    0x00FF
 #define AVM_PA_PKTTYPE_NONE          0x0000
 #define AVM_PA_PKTTYPE_LISP          0x0100
-/*                     IPBIT1        0x0200 */
-/*                     IPBIT2        0x0400 */
+/*  used               IPBIT1        0x0200 */
+/*  used               IPBIT2        0x0400 */
 #define AVM_PA_PKTTYPE_L2TP          0x0800
 #define AVM_PA_PKTTYPE_IPV6          0x0600
 #define AVM_PA_PKTTYPE_IPV4          0x0400
 #define AVM_PA_PKTTYPE_IP_MASK       0x0600
 #define AVM_PA_PKTTYPE_IP_VERSION(t) (((t)>>8)&0x6)
-/*                     FREE          0x1000 */
-/*                     IPENCAPBIT1   0x2000 */
-/*                     IPENCAPBIT2   0x4000 */
+#define AVM_PA_PKTTYPE_GRE           0x1000
+/*  used               IPENCAPBIT1   0x2000 */
+/*  used               IPENCAPBIT2   0x4000 */
 /*                     FREE          0x8000 */
 #define AVM_PA_PKTTYPE_IPV6ENCAP     0x6000
 #define AVM_PA_PKTTYPE_IPV4ENCAP     0x4000
@@ -522,14 +564,15 @@ struct avm_pa_match_info {
 
 #define AVM_PA_OFFSET_NOT_SET   0xff
 
+#define AVM_PA_MATCH_HAS_PKTLEN
+
 struct avm_pa_pkt_match {
    unsigned char               casttype;   /* unicast, multicast, broadcast */
    unsigned char               fragok:1,   /* IPv4 without DF-Bit */
                                fin:1,      /* TCP with fin or rst */
                                syn:1,      /* TCP with syn */
-							   ack:1,      /* TCP with ack */
-							   psh:1;      /* TCP with psh */
-   /* 3 bits hole */
+                               ack_only:1; /* TCP with ack and without data */
+   /* 4 bits hole */
    u16                         pkttype;
    u32                         hash;
    u8                          hdrcopy[AVM_PA_MAX_HEADER];
@@ -541,7 +584,8 @@ struct avm_pa_pkt_match {
    unsigned char               encap_offset; /* offset of tunnel header */
    unsigned char               lisp_offset;  /* offset of lisp data header */
    unsigned char               ip_offset;    /* offset of (inner) ip header */
-   /* 1 byte padding */
+   /* 1 byte hole */
+   u16                         pktlen;
 };
 
 struct avm_pa_pkt_info {

@@ -16,8 +16,17 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-#ifndef _AR7_AVMPOWER_H_
-#define _AR7_AVMPOWER_H_
+#ifndef __linux_avm_power_h__
+#define __linux_avm_power_h__
+
+#if defined(CONFIG_AVM_EVENT_20)
+#include <linux/avm_event.h>
+#endif /*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
+#if defined(__KERNEL__)
+#include <linux/kernel.h>
+#include <linux/smp.h>
+#include <asm/atomic.h>
+#endif /*--- #if defined(__KERNEL__) ---*/
 
 /*-------------------------------------------------------------------------------------*\
  * Powermanagment des Treibers anmelden
@@ -45,6 +54,10 @@
  * 0x205: Auto-Mode aus
  * 0x210: POTS-File laden
  * 0x211: TE-File laden
+ *
+ * 0x400:  Dectsniffer aus  
+ * 0x401:  Dectsniffer an  
+ *
  * 0x1000: Piglet entladen
  *  
  *  speedup: 
@@ -77,6 +90,11 @@
  *  0x0:  PCM-Bus deaktivieren (nur Ur8 - fuer Bitfilechange)
  *  0x1:  PCM-Bus  aktivieren   (nur Ur8 - fuer Bitfilechange)    
  *  0x100 pcmlink PCM-Bus aus, evtl. DSP's reseten
+ *
+ *
+ * protrace:
+ * 0x400:  Protrace aus  
+ * 0x401:  Protrace an  
 \*-------------------------------------------------------------------------------------*/
 void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentControl)(int state));
 
@@ -88,8 +106,15 @@ void PowerManagmentRelease(void *Handle);
 /*--------------------------------------------------------------------------------*\
  * Load-Control-Callback-Schnittstelle
  * load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung) 
+ * load_reduce: verodert:  LOAD_CONTROL_VOIPCALL
+ *                         LOAD_CONTROL_MULTICAST
  * context:     Pointer der in avm_powermanager_load_control_register angegeben wurde
 \*--------------------------------------------------------------------------------*/
+#define LOAD_CONTROL_REDUCEMASK  0xF
+#define LOAD_CONTROL_REDUCE(a)  ((a) & LOAD_CONTROL_REDUCEMASK)
+#define LOAD_CONTROL_VOIPCALL   (0x1 << 8)
+#define LOAD_CONTROL_MULTICAST  (0x1 << 9)
+
 typedef void (*load_control_callback_t)(int load_reduce, void *context);
 /*--------------------------------------------------------------------------------*\
  * Callback registrieren
@@ -102,7 +127,6 @@ void *avm_powermanager_load_control_register(char *name, load_control_callback_t
  * Load-Control-Callback abmelden
 \*--------------------------------------------------------------------------------*/
 void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
-
 
 #define POWERMANAGEMENT_THROTTLE_ETH
 
@@ -137,6 +161,7 @@ int PowerManagmentActivatePowerMode(char *powermodename);
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+#if !defined(CONFIG_AVM_EVENT_20)
 enum _powermanagment_device {
     powerdevice_none          = 0,
     powerdevice_cpuclock      = 1,        /*--- power_rate in % Bezug: NormFrequenz 212 MHz ---*/
@@ -159,9 +184,11 @@ enum _powermanagment_device {
     powerdevice_usb_host3     = 18,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_dsp_loadrate  = 19,       /*--- (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_lte           = 21,       /*--- power_rate in Milli-Ampere ---*/
-    powerdevice_maxdevices    = 22
+    powerdevice_lte           = 21,       /*--- power_rate in Milliwatt ---*/
+    powerdevice_loadrate2     = 22,       /*--- remote-cpu power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU ---*/    
+    powerdevice_maxdevices    = 23
 };
+#endif /*--- #if !defined(CONFIG_AVM_EVENT_20) ---*/
 
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
@@ -199,4 +226,55 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-#endif/*--- #ifndef _AR7_AVMPOWER_H_ ---*/
+
+
+#if defined(__KERNEL__)
+/*--------------------------------------------------------------------------------*\
+ * idle statistic function 
+ * summarize idle and soon 
+ * call at start of idle
+\*--------------------------------------------------------------------------------*/
+void avm_cpu_wait_start(void);
+/*--------------------------------------------------------------------------------*\
+ * idle statistic function 
+ * trigger powermanagment to inform about idle-rate
+ * triggered im idle-context
+\*--------------------------------------------------------------------------------*/
+void avm_cpu_wait_info(void);
+
+/*--------------------------------------------------------------------------------*\
+ * idle statistic function 
+ * idle stopps 
+ * also display load-rate if no return to idle
+ * ->  call at the end of idle in wait_irq_off-function 
+ *  or direct at start of irq-function
+\*--------------------------------------------------------------------------------*/
+int avm_cpu_wait_end(void);
+
+
+extern atomic_t avm_page_faultlink[NR_CPUS];
+extern int avm_page_faultlink_max[NR_CPUS];
+extern unsigned int avm_page_faultlink_sum[NR_CPUS];
+extern unsigned int avm_page_faultlink_cnt[NR_CPUS];
+
+/*--------------------------------------------------------------------------------*\
+ * call by start of mm-fault-handler
+\*--------------------------------------------------------------------------------*/
+static inline void avm_page_statistic_fault_get(void) {
+    atomic_inc(&avm_page_faultlink[smp_processor_id()]);
+}
+/*--------------------------------------------------------------------------------*\
+ * call by end of mm-fault-handler
+\*--------------------------------------------------------------------------------*/
+static inline void avm_page_statistic_fault_put(void) {
+    unsigned int cpu=  smp_processor_id();
+    int max = atomic_dec_return(&avm_page_faultlink[cpu]) + 1;
+
+    if(unlikely(max > avm_page_faultlink_max[cpu])) {
+        avm_page_faultlink_max[cpu] = max;
+    }
+    avm_page_faultlink_sum[cpu] += max;
+    avm_page_faultlink_cnt[cpu]++;
+}
+#endif /*--- #if defined(__KERNEL__) ---*/
+#endif/*--- #ifndef __linux_avm_power_h__ ---*/
