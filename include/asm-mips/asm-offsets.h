@@ -54,7 +54,7 @@
 #define TASK_FLAGS 12 /* offsetof(struct task_struct, flags)	 # */
 #define TASK_MM 224 /* offsetof(struct task_struct, mm)	 # */
 #define TASK_PID 256 /* offsetof(struct task_struct, pid)	 # */
-#define TASK_STRUCT_SIZE 1160 /* sizeof(struct task_struct)	 # */
+#define TASK_STRUCT_SIZE 1200 /* sizeof(struct task_struct)	 # */
 
 /* MIPS thread_info offsets. */
 #define TI_TASK 0 /* offsetof(struct thread_info, task)	 # */
