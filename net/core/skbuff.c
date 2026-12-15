@@ -29,16 +29,15 @@
  */
 
 /*
- *	The functions in this file will not compile correctly with gcc 2.4.x
+ *  The functions in this file will not compile correctly with gcc 2.4.x
  */
 
 /*
- * Includes Maxlinear's changes dated: 2023.
- * Changed portions - Copyright © 2023, MaxLinear, Inc.
- * Includes Intel Corporation's changes/modifications dated: 2011, 2018, 2020.
- * Changed/modified portions - Copyright (c) 2011-2020 Intel Corporation
- * 1. TI Meta Data Extensions.
- * 2. TI Layer 2 Selective Forwarder
+ * Includes Maxlinear's changes/modifications dated: 2023.
+ * Changed/modified portions - Copyright (c) 2023 Maxlinear, Inc.
+ * Includes Intel Corporation's changes/modifications dated: 2011, 2015, 2018, 2020.
+ * Changed/modified portions - Copyright (c) 2015-2020, Intel Corporation
+ * 1. Meta Data Extensions for Packet processor.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -91,6 +90,7 @@
 #include "datagram.h"
 #include "sock_destructor.h"
 
+#include <avm/pa/avm_pa.h>
 
 struct kmem_cache *skbuff_head_cache __ro_after_init;
 static struct kmem_cache *skbuff_fclone_cache __ro_after_init;
@@ -98,26 +98,18 @@ static struct kmem_cache *skbuff_fclone_cache __ro_after_init;
 static struct kmem_cache *skbuff_ext_cache __ro_after_init;
 #endif
 
-#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-#define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
-{ \
-	if (((__ifindex) < 0) || ((__ifindex) >= TI_MAX_DEVICE_INDEX)) \
-	{ \
-		printk("\n===>>> %s - %d: Currupt " #__ifindex " - %d\n" format, __func__, __LINE__, __ifindex, ##args); \
-		BUG(); \
-	} \
-}
+#ifndef CONFIG_ARM_AVALANCHE_SOC
+#include <linux/avalanche/puma7/puma7_defs.h>
 #endif
 
 int skb_init_intel(struct sk_buff *skb);
-
 int sysctl_max_skb_frags __read_mostly = MAX_SKB_FRAGS;
 EXPORT_SYMBOL(sysctl_max_skb_frags);
-#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
-	struct kmem_cache *skbuff_intel_cookie_cache    __read_mostly;
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+struct kmem_cache *skbuff_intel_cookie_cache __read_mostly;
 #endif
 
-#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
+#ifdef CONFIG_PUMA_LITEPATH
 static struct skb_buf_manager_cb bm_cb;
 #endif
 
@@ -171,7 +163,7 @@ static DEFINE_PER_CPU(struct napi_alloc_cache, napi_alloc_cache);
 
 #ifdef CONFIG_MXL_SKB_POOL_EXTENSION
 static DEFINE_PER_CPU(struct page_frag_cache, netdev_alloc_cache_ext[SKB_POOL_SIZE]);
-#endif
+#endif 
 
 static void *__alloc_frag_align(unsigned int fragsz, gfp_t gfp_mask,
 				unsigned int align_mask)
@@ -179,104 +171,6 @@ static void *__alloc_frag_align(unsigned int fragsz, gfp_t gfp_mask,
 	struct napi_alloc_cache *nc = this_cpu_ptr(&napi_alloc_cache);
 
 	return page_frag_alloc_align(&nc->page, fragsz, gfp_mask, align_mask);
-}
-
-#if PUMA7_OR_NEWER_SOC_TYPE
-void __init intel_cache_init(void)
-{
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-
-    skbuff_intel_cookie_cache = kmem_cache_create("skbuff_intel_cookie_cache",
-                                             sizeof(SKB_INTEL_COOKIE),
-                                             0,
-                                             SLAB_HWCACHE_ALIGN | SLAB_PANIC,
-                                             NULL);
-#endif
-}
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-void* __alloc_skb_intel_cookie(void)
-{
-    SKB_INTEL_COOKIE *  cookie_ptr;
-
-    /* Get the HEAD */
-#ifdef CONFIG_AVM_WORKAROUND_DATAPIPE_PROBLEM
-    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC|__GFP_ZERO, NUMA_NO_NODE);
-#else
-    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC, NUMA_NO_NODE);
-#endif
-    if (!cookie_ptr)
-        return cookie_ptr;
-
-    prefetchw(cookie_ptr);
-    return (void *) cookie_ptr;
-}
-EXPORT_SYMBOL(__alloc_skb_intel_cookie);
-
-void kfree_skb_intel_cookie(struct sk_buff *skb)
-{
-	void *cookie = SKB_GET_COOKIE_P(skb);
-
-	kmem_cache_free(skbuff_intel_cookie_cache, cookie);
-	SKB_GET_COOKIE_P(skb) = NULL;
-}
-EXPORT_SYMBOL(kfree_skb_intel_cookie);
-
-#endif
-#endif
-
-/**
- *  skb_init_intel  -   initialize TI/Intel extensions of sk_buff
- *  @skb: pointer sk_buff structure
- *
- *  Initializes TI/Intel sk_buff data members. Usually used on just
- *  allocated buffers. currently from __alloc_skb and build_skb
- */
-int skb_init_intel(struct sk_buff *skb)
-{
-#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
-    SKB_GET_COOKIE_P(skb) = __alloc_skb_intel_cookie();
-    if (!SKB_GET_COOKIE_P(skb))
-    {
-        return -1;
-    }
-#endif
-
-#ifdef CONFIG_TI_META_DATA
-    skb->ti_meta_info = 0;
-    skb->ti_meta_info2= 0;
-    skb->ti_ds_traffic_prio = 0;
-#endif /* CONFIG_TI_META_DATA */
-
-#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
-    skb->ti_gw_meta= 0;
-#endif /* INTEL_NF_GWMETA_SUPPORT */
-
-#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-    skb->ti_docsis_input_dev = NULL;
-#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-
-#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
-    skb->docsis_icmp_iif = 0;
-#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
-
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-    skb->ti_selective_fwd_dev_info = 0;
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    memset((void *)SKB_GET_COOKIE_P(skb), 0, sizeof(SKB_INTEL_COOKIE));
-    SKB_GET_PP_INFO_P(skb)->egress_queue = TI_PPM_EGRESS_QUEUE_INVALID;
-#ifndef CONFIG_MACH_PUMA5
-    SKB_GET_PP_INFO_P(skb)->pp_session.session_handle = AVALANCHE_PP_INVALID_SESSION; /* Set invalid session */
-#endif
-	skb->vpid_vlan_tci = UNTAGGED_VLAN;
-	skb->parent_vpid_vlan_tci = UNTAGGED_VLAN;
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
-
-    return 0;
 }
 
 void *__napi_alloc_frag_align(unsigned int fragsz, unsigned int align_mask)
@@ -291,7 +185,6 @@ void *__netdev_alloc_frag_align(unsigned int fragsz, unsigned int align_mask)
 {
 	struct page_frag_cache *nc;
 	void *data;
-
 
 	fragsz = SKB_DATA_ALIGN(fragsz);
 	if (in_hardirq() || irqs_disabled()) {
@@ -380,13 +273,14 @@ struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 		return NULL;
 
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+
 	__build_skb_around(skb, data, frag_size);
 
-    if(skb_init_intel(skb))
-    {
-        kmem_cache_free(skbuff_head_cache, skb);
-        return NULL;
-    }
+	if(skb_init_intel(skb))
+	{
+		kmem_cache_free(skbuff_head_cache, skb);
+		return NULL;
+    	}
 
 	return skb;
 }
@@ -519,15 +413,119 @@ out:
  *
  */
 
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+#define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
+{ \
+    if (((__ifindex) < 0) || ((__ifindex) >= TI_MAX_DEVICE_INDEX)) \
+    { \
+        printk("\n===>>> %s - %d: Currupt " #__ifindex " - %d\n" format, __func__, __LINE__, __ifindex, ##args); \
+        BUG(); \
+    } \
+}
+#endif
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+void __init intel_cache_init(void)
+{
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    skbuff_intel_cookie_cache = kmem_cache_create("skbuff_intel_cookie_cache",
+                                             sizeof(SKB_INTEL_COOKIE),
+                                             0,
+                                             SLAB_HWCACHE_ALIGN | SLAB_PANIC,
+                                             NULL);
+#endif
+}
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+void* __alloc_skb_intel_cookie(void)
+{
+    SKB_INTEL_COOKIE *  cookie_ptr;
+
+    /* Get the HEAD */
+#ifdef CONFIG_AVM_WORKAROUND_DATAPIPE_PROBLEM
+    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC|__GFP_ZERO, NUMA_NO_NODE);
+#else
+    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC, NUMA_NO_NODE);
+#endif
+    if (!cookie_ptr)
+        return cookie_ptr;
+
+    prefetchw(cookie_ptr);
+    return (void *) cookie_ptr;
+}
+EXPORT_SYMBOL(__alloc_skb_intel_cookie);
+
+void kfree_skb_intel_cookie(struct sk_buff *skb)
+{
+	void *cookie = SKB_GET_COOKIE_P(skb);
+
+	kmem_cache_free(skbuff_intel_cookie_cache, cookie);
+	SKB_GET_COOKIE_P(skb) = NULL;
+}
+EXPORT_SYMBOL(kfree_skb_intel_cookie);
+
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
+#endif
+
 /**
- *	__alloc_skb	-	allocate a network buffer
- *	@size: size to allocate
- *	@gfp_mask: allocation mask
- *	@flags: If SKB_ALLOC_FCLONE is set, allocate from fclone cache
- *		instead of head cache and allocate a cloned (child) skb.
- *		If SKB_ALLOC_RX is set, __GFP_MEMALLOC will be used for
- *		allocations in case the data is required for writeback
- *	@node: numa node to allocate memory on
+ *  skb_init_intel  -   initialize TI/Intel extensions of sk_buff
+ *  @skb: pointer sk_buff structure
+ *
+ *  Initializes TI/Intel sk_buff data members. Usually used on just
+ *  allocated buffers. currently from __alloc_skb and build_skb
+ */
+int skb_init_intel(struct sk_buff *skb)
+{
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#if PUMA7_OR_NEWER_SOC_TYPE
+    SKB_GET_COOKIE_P(skb) = __alloc_skb_intel_cookie();
+    if (!SKB_GET_COOKIE_P(skb))
+    {
+        return -1;
+    }
+#endif
+#endif
+#ifdef CONFIG_TI_META_DATA
+    skb->ti_meta_info = 0;
+    skb->ti_meta_info2= 0;
+    skb->ti_ds_traffic_prio = 0;
+#endif /* CONFIG_TI_META_DATA */
+#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
+    skb->ti_gw_meta= 0;
+#endif /* INTEL_NF_GWMETA_SUPPORT */
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+    skb->ti_docsis_input_dev = NULL;
+#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
+#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
+    skb->docsis_icmp_iif = 0;
+#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
+    skb->ti_selective_fwd_dev_info = 0;
+#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    memset((void *)SKB_GET_COOKIE_P(skb), 0, sizeof(SKB_INTEL_COOKIE));
+    SKB_GET_PP_INFO_P(skb)->egress_queue = TI_PPM_EGRESS_QUEUE_INVALID;
+#ifndef CONFIG_MACH_PUMA5
+    SKB_GET_PP_INFO_P(skb)->pp_session.session_handle = AVALANCHE_PP_INVALID_SESSION; /* Set invalid session */
+#endif
+	skb->vpid_vlan_tci = UNTAGGED_VLAN;
+	skb->parent_vpid_vlan_tci = UNTAGGED_VLAN;
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
+
+    return 0;
+}
+
+
+/**
+ *  __alloc_skb -   allocate a network buffer
+ *  @size: size to allocate
+ *  @gfp_mask: allocation mask
+ *  @flags: If SKB_ALLOC_FCLONE is set, allocate from fclone cache
+ *      instead of head cache and allocate a cloned (child) skb.
+ *      If SKB_ALLOC_RX is set, __GFP_MEMALLOC will be used for
+ *      allocations in case the data is required for writeback
+ *  @node: numa node to allocate memory on
  *
  *	Allocate a new &sk_buff. The returned buffer has no headroom and a
  *	tail room of at least size bytes. The object has a reference count
@@ -540,7 +538,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 			    int flags, int node)
 {
 	struct kmem_cache *cache;
-	struct sk_buff *skb = NULL;
+	struct sk_buff *skb;
 	u8 *data;
 	bool pfmemalloc;
 
@@ -583,13 +581,16 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 * the tail pointer in struct sk_buff!
 	 */
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(skb);
+#endif
 	__build_skb_around(skb, data, 0);
 	skb->pfmemalloc = pfmemalloc;
 
 	if(skb_init_intel(skb))
-    {
-        goto no_ppinfo;
-    }
+	{
+		goto no_ppinfo;
+	}
 
 	if (flags & SKB_ALLOC_FCLONE) {
 		struct sk_buff_fclones *fclones;
@@ -599,11 +600,10 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 		skb->fclone = SKB_FCLONE_ORIG;
 		refcount_set(&fclones->fclone_ref, 1);
 
-        if(skb_init_intel(&fclones->skb2))
-        {
-            goto no_ppinfo;
-        }
-
+		if(skb_init_intel(&fclones->skb2))
+		{
+			goto no_ppinfo;
+		}
 		fclones->skb2.fclone = SKB_FCLONE_CLONE;
 	}
 
@@ -634,40 +634,40 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int len,
 				   gfp_t gfp_mask)
 {
 #ifdef CONFIG_MXL_SKB_POOL_EXTENSION
-	return __netdev_alloc_skb_ext(dev, len, gfp_mask, SKB_POOL_DEFAULT);
+        return __netdev_alloc_skb_ext(dev, len, gfp_mask, SKB_POOL_DEFAULT);
 }
 EXPORT_SYMBOL(__netdev_alloc_skb);
 
-struct sk_buff *__netdev_alloc_skb_ext(struct net_device *dev, unsigned int len, 
+struct sk_buff *__netdev_alloc_skb_ext(struct net_device *dev, unsigned int len,
                                    gfp_t gfp_mask,  unsigned int pool)
 {
 #endif
-        struct page_frag_cache *nc; 
-        struct sk_buff *skb;
-        bool pfmemalloc;
-        void *data;
+	struct page_frag_cache *nc;
+	struct sk_buff *skb;
+	bool pfmemalloc;
+	void *data;
 
-        len += NET_SKB_PAD;
+	len += NET_SKB_PAD;
 
-        /* If requested length is either too small or too big,
-         * we use kmalloc() for skb->head allocation.
-         */
-        if (len <= SKB_WITH_OVERHEAD(1024) ||
-            len > SKB_WITH_OVERHEAD(PAGE_SIZE) ||
-            (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
-                skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
-                if (!skb)
-                        goto skb_fail;
-                goto skb_success;
-        }     
+	/* If requested length is either too small or too big,
+	 * we use kmalloc() for skb->head allocation.
+	 */
+	if (len <= SKB_WITH_OVERHEAD(1024) ||
+	    len > SKB_WITH_OVERHEAD(PAGE_SIZE) ||
+	    (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
+		skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
+		if (!skb)
+			goto skb_fail;
+		goto skb_success;
+	}
 
-        len += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
-        len = SKB_DATA_ALIGN(len);
+	len += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+	len = SKB_DATA_ALIGN(len);
 
-        if (sk_memalloc_socks())
-                gfp_mask |= __GFP_MEMALLOC;
+	if (sk_memalloc_socks())
+		gfp_mask |= __GFP_MEMALLOC;
 
-        if (in_hardirq() || irqs_disabled()) {
+	if (in_hardirq() || irqs_disabled()) {
 #ifdef CONFIG_MXL_SKB_POOL_EXTENSION
                 if(pool==SKB_POOL_DEFAULT)
                         nc = this_cpu_ptr(&netdev_alloc_cache);
@@ -681,10 +681,10 @@ struct sk_buff *__netdev_alloc_skb_ext(struct net_device *dev, unsigned int len,
 #else
                 nc = this_cpu_ptr(&netdev_alloc_cache);
 #endif
-                data = page_frag_alloc(nc, len, gfp_mask);
-                pfmemalloc = nc->pfmemalloc;
-        } else {
-                local_bh_disable();
+		data = page_frag_alloc(nc, len, gfp_mask);
+		pfmemalloc = nc->pfmemalloc;
+	} else {
+		local_bh_disable();
 #ifdef CONFIG_MXL_SKB_POOL_EXTENSION
                 if(pool==SKB_POOL_DEFAULT)
                         nc = this_cpu_ptr(&napi_alloc_cache.page);
@@ -698,10 +698,10 @@ struct sk_buff *__netdev_alloc_skb_ext(struct net_device *dev, unsigned int len,
 #else
                 nc = this_cpu_ptr(&napi_alloc_cache.page);
 #endif
-                data = page_frag_alloc(nc, len, gfp_mask);
-                pfmemalloc = nc->pfmemalloc;
-                local_bh_enable();
-        }
+		data = page_frag_alloc(nc, len, gfp_mask);
+		pfmemalloc = nc->pfmemalloc;
+		local_bh_enable();
+	}
 
 	if (unlikely(!data))
 		return NULL;
@@ -728,8 +728,6 @@ EXPORT_SYMBOL(__netdev_alloc_skb_ext);
 #else
 EXPORT_SYMBOL(__netdev_alloc_skb);
 #endif
-
-
 
 /**
  *	__napi_alloc_skb - allocate skbuff for rx in a specific NAPI instance
@@ -841,12 +839,13 @@ static void skb_free_head(struct sk_buff *skb)
 {
 	unsigned char *head = skb->head;
 
-#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
-    if (bm_cb.is_bm_skb && bm_cb.is_bm_skb(skb)) {
-            bm_cb.bm_free_skb(skb);
-            return;
-    }
+#ifdef CONFIG_PUMA_LITEPATH
+	if (bm_cb.is_bm_skb && bm_cb.is_bm_skb(skb)) {
+		bm_cb.bm_free_skb(skb);
+		return;
+	}
 #endif
+
 	if (skb->head_frag) {
 		if (skb_pp_recycle(skb, head))
 			return;
@@ -897,12 +896,10 @@ static void kfree_skbmem(struct sk_buff *skb)
 
 	switch (skb->fclone) {
 	case SKB_FCLONE_UNAVAILABLE:
-        {
-        #if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
-            kfree_skb_intel_cookie(skb);
-        #endif
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+		kfree_skb_intel_cookie(skb);
+#endif
 		kmem_cache_free(skbuff_head_cache, skb);
-        }
 		return;
 
 	case SKB_FCLONE_ORIG:
@@ -923,7 +920,7 @@ static void kfree_skbmem(struct sk_buff *skb)
 	if (!refcount_dec_and_test(&fclones->fclone_ref))
 		return;
 fastpath:
-#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
 	kfree_skb_intel_cookie(&fclones->skb1);
 	kfree_skb_intel_cookie(&fclones->skb2);
 #endif
@@ -941,6 +938,9 @@ void skb_release_head_state(struct sk_buff *skb)
 	nf_conntrack_put(skb_nfct(skb));
 #endif
 	skb_ext_put(skb);
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+	generic_ct_put(SKB_GENERIC_CT(skb));
+#endif
 }
 
 /* Free everything but the sk_buff shell. */
@@ -1297,13 +1297,18 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
-
+#if IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
+	/* used by directconnect peripherals to store session info */
+	n->DW0 = 0;
+	n->DW1 = 0;
+	n->DW2 = 0;
+	n->DW3 = 0;
+#endif
 #ifdef CONFIG_TI_META_DATA
     C(ti_meta_info);
     C(ti_meta_info2);
     C(ti_ds_traffic_prio);
 #endif /* CONFIG_TI_META_DATA */
-
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
     C(ti_docsis_input_dev);
     if (n->ti_docsis_input_dev)
@@ -1311,19 +1316,21 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
         DBRIDGE_IFINDEX_CHK(n->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", n->dev, n->dev ? n->dev->name : NULL, n->ti_docsis_input_dev, n->ti_docsis_input_dev->name);
     }
 #endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
     C(docsis_icmp_iif);
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
     C(ti_selective_fwd_dev_info);
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    memcpy((void *)SKB_GET_COOKIE_P(n), (void *)SKB_GET_COOKIE_P(skb), sizeof(SKB_INTEL_COOKIE));
+memcpy((void *)SKB_GET_PP_INFO_P(n), (void *)SKB_GET_PP_INFO_P(skb), sizeof(*SKB_GET_PP_INFO_P(skb)));
 #endif  /* CONFIG_TI_PACKET_PROCESSOR */
-
+	/* Not to be copied by __copy_skb_header(). __copy_skb_header() is used
+	 * during segmentation. Copies created by that function may not inherit
+	 * the same pkt_info because avm_pa cannot tell them apart.
+	 */
+	if (IS_ENABLED(CONFIG_AVM_PA))
+		memcpy(AVM_PKT_INFO(n), AVM_PKT_INFO(skb), sizeof(struct avm_pa_pkt_info));
 	return n;
 #undef C
 }
@@ -1766,12 +1773,11 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 		if (!n)
 			return NULL;
 
-		if(skb_init_intel(n))
-		{
-			kmem_cache_free(skbuff_head_cache, n);
-			return NULL;
-		}
-
+        if(skb_init_intel(n))
+        {
+            kmem_cache_free(skbuff_head_cache, n);
+            return NULL;
+        }
 		n->fclone = SKB_FCLONE_UNAVAILABLE;
 	}
 
@@ -1802,17 +1808,14 @@ void skb_copy_header(struct sk_buff *new, const struct sk_buff *old)
 	skb_shinfo(new)->gso_size = skb_shinfo(old)->gso_size;
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
 	skb_shinfo(new)->gso_type = skb_shinfo(old)->gso_type;
-
 #ifdef CONFIG_TI_META_DATA
     new->ti_meta_info = old->ti_meta_info;
     new->ti_meta_info2 = old->ti_meta_info2;
     new->ti_ds_traffic_prio = old->ti_ds_traffic_prio;
 #endif /* CONFIG_TI_META_DATA */
-
 #ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
     new->ti_gw_meta = old->ti_gw_meta;
 #endif /* INTEL_NF_GWMETA_SUPPORT */
-
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
     new->ti_docsis_input_dev = old->ti_docsis_input_dev ;
     if (new->ti_docsis_input_dev)
@@ -1820,19 +1823,21 @@ void skb_copy_header(struct sk_buff *new, const struct sk_buff *old)
         DBRIDGE_IFINDEX_CHK(new->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", new->dev, new->dev ? new->dev->name : NULL, new->ti_docsis_input_dev, new->ti_docsis_input_dev->name);
     }
 #endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
     new->docsis_icmp_iif = old->docsis_icmp_iif;
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
     new->ti_selective_fwd_dev_info = old->ti_selective_fwd_dev_info;
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
-
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    memcpy((void *)SKB_GET_COOKIE_P(new), (void *)SKB_GET_COOKIE_P(old), sizeof(SKB_INTEL_COOKIE));
+    memcpy((void *)SKB_GET_PP_INFO_P(new), (void *)SKB_GET_PP_INFO_P(old), sizeof(*SKB_GET_PP_INFO_P(old)));
 #endif  /* CONFIG_TI_PACKET_PROCESSOR */
+	/* Not to be copied by __copy_skb_header(). __copy_skb_header() is used
+	 * during segmentation. Copies created by that function may not inherit
+	 * the same pkt_info because avm_pa cannot tell them apart.
+	 */
+	if (IS_ENABLED(CONFIG_AVM_PA))
+		memcpy(AVM_PKT_INFO(new), AVM_PKT_INFO(old), sizeof(struct avm_pa_pkt_info));
 }
 EXPORT_SYMBOL(skb_copy_header);
 
@@ -2045,6 +2050,11 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	 */
 	if (!skb->sk || skb->destructor == sock_edemux)
 		skb->truesize += size - osize;
+
+#ifdef CONFIG_PUMA_LITEPATH
+	if (bm_cb.is_bm_skb && bm_cb.is_bm_skb(skb))
+		bm_cb.bm_clear_skb(skb);
+#endif
 
 	return 0;
 
@@ -4496,6 +4506,23 @@ normal:
 		tail = nskb;
 
 		__copy_skb_header(nskb, head_skb);
+		avm_pa_copy_gso(nskb, head_skb);
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+		/* AVM/TMA: The head skb alraedy passed through ti_egress_hook_handler() for
+		 * setting up QoS. However, this is not copied by __copy_skb_header(), so
+		 * transmitting the packet would not share the same QoS pipeline.
+		 *
+		 * In avm_pa fast path the QoS information is restored from the session
+		 * instead of ti_egress_hook_handler() but otherwise the same rules apply.
+		 */
+		SKB_GET_PP_INFO_P(nskb)->egress_queue = SKB_GET_PP_INFO_P(head_skb)->egress_queue;
+#ifdef CONFIG_TI_META_DATA
+		nskb->ti_meta_info = head_skb->ti_meta_info;
+		nskb->ti_meta_info2 = head_skb->ti_meta_info2;
+		nskb->ti_ds_traffic_prio = head_skb->ti_ds_traffic_prio;
+#endif /* CONFIG_TI_META_DATA */
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 		skb_headers_offset_update(nskb, skb_headroom(nskb) - headroom);
 		skb_reset_mac_len(nskb);
@@ -4846,8 +4873,12 @@ void __init skb_init(void)
 						NULL);
 	skb_extensions_init();
 
-#if PUMA7_OR_NEWER_SOC_TYPE
-	intel_cache_init();
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+	generic_ct_init();
+#endif
+
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+    intel_cache_init();
 #endif
 }
 
@@ -5707,13 +5738,16 @@ EXPORT_SYMBOL(__skb_warn_lro_forwarding);
 
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen)
 {
-	if (head_stolen) {
+    if (head_stolen)
+    {
 		skb_release_head_state(skb);
-#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
-        kfree_skb_intel_cookie(skb);
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+		kfree_skb_intel_cookie(skb);
 #endif
 		kmem_cache_free(skbuff_head_cache, skb);
-	} else {
+    }
+    else
+    {
 		__kfree_skb(skb);
 	}
 }
@@ -5837,7 +5871,10 @@ void skb_scrub_packet(struct sk_buff *skb, bool xnet)
 	skb->ignore_df = 0;
 	skb_dst_drop(skb);
 	skb_ext_reset(skb);
-	nf_reset_ct(skb);
+	/* TMA/MQU 20170411: Is this the right thing for namespace
+	 * changes? We think so. See JZ-30001.
+	 */
+	nf_reset_no_generic_ct(skb);
 	nf_reset_trace(skb);
 
 #ifdef CONFIG_NET_SWITCHDEV
@@ -5922,29 +5959,6 @@ static unsigned int skb_gso_mac_seglen(const struct sk_buff *skb)
 
 	return hdr_len + skb_gso_transport_seglen(skb);
 }
-
-#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
-int skb_register_buf_manager(struct skb_buf_manager_cb *cb)
-{
-    if (bm_cb.is_bm_skb) {
-        pr_err("buffer manager already registered\n");
-        return 1;
-        }
-
-    pr_info("skb buffer manager registered\n");
-    memcpy(&bm_cb, cb, sizeof(bm_cb));
-    return 0;
-}
-EXPORT_SYMBOL_GPL(skb_register_buf_manager);
-
-int skb_unregister_buf_manager(void)
-{
-    pr_info("skb buffer manager unregistered\n");
-    memset(&bm_cb, 0, sizeof(bm_cb));
-}
-EXPORT_SYMBOL_GPL(skb_unregister_buf_manager);
-
-#endif
 
 /**
  * skb_gso_size_check - check the skb size, considering GSO_BY_FRAGS
@@ -6084,6 +6098,28 @@ err_free:
 	return NULL;
 }
 EXPORT_SYMBOL(skb_vlan_untag);
+
+#ifdef CONFIG_PUMA_LITEPATH
+int skb_register_buf_manager(struct skb_buf_manager_cb *cb)
+{
+	if (bm_cb.is_bm_skb) {
+		pr_err("buffer manager already registered\n");
+		return 1;
+	}
+
+	pr_info("skb buffer manager registered\n");
+	memcpy(&bm_cb, cb, sizeof(bm_cb));
+	return 0;
+}
+EXPORT_SYMBOL_GPL(skb_register_buf_manager);
+
+void skb_unregister_buf_manager(void)
+{
+	pr_info("skb buffer manager unregistered\n");
+	memset(&bm_cb, 0, sizeof(bm_cb));
+}
+EXPORT_SYMBOL_GPL(skb_unregister_buf_manager);
+#endif
 
 int skb_ensure_writable(struct sk_buff *skb, int write_len)
 {

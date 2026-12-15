@@ -141,9 +141,6 @@ signing_key.priv
 signing_key.x509
 x509.genkey
 
-# AVM extension
-/GNUmakefile
-
 # Kconfig presets
 /all.config
 /alldef.config
@@ -163,3 +160,6 @@ x509.genkey
 
 # Documentation toolchain
 sphinx_*/
+#
+# AVM extension
+/GNUmakefile

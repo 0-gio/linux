@@ -140,8 +140,10 @@ void kernel_fpu_begin_mask(unsigned int kfpu_mask)
 {
 	preempt_disable();
 
-	WARN_ON_FPU(!irq_fpu_usable());
-	WARN_ON_FPU(this_cpu_read(in_kernel_fpu));
+	if (!oops_in_progress) {
+		WARN_ON_FPU(!irq_fpu_usable());
+		WARN_ON_FPU(this_cpu_read(in_kernel_fpu));
+	}
 
 	this_cpu_write(in_kernel_fpu, true);
 
