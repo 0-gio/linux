@@ -54,8 +54,6 @@
  *                  detection.
  * @soc;            Reference to soc_data of platform specific data.
  * @regs:           Base address for the TLMM register map.
- * @emulated_od:    State of emulated open drain
- * @is_output:      set if pin is configured as output
  */
 struct msm_pinctrl {
 	struct device *dev;
@@ -68,8 +66,6 @@ struct msm_pinctrl {
 
 	DECLARE_BITMAP(dual_edge_irqs, MAX_NR_GPIO);
 	DECLARE_BITMAP(enabled_irqs, MAX_NR_GPIO);
-	DECLARE_BITMAP(emulated_od_bmp, MAX_NR_GPIO);
-	DECLARE_BITMAP(is_output, MAX_NR_GPIO);
 
 	const struct msm_pinctrl_soc_data *soc;
 	void __iomem *regs;
@@ -203,7 +199,6 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 		break;
 	case PIN_CONFIG_OUTPUT:
 	case PIN_CONFIG_INPUT_ENABLE:
-	case PIN_CONFIG_DRIVE_EMU_OPEN_DRAIN:
 		*bit = g->oe_bit;
 		*mask = 1;
 		break;
@@ -291,9 +286,6 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 	case PIN_CONFIG_VM:
 		arg = arg == 1;
 		break;
-	case PIN_CONFIG_DRIVE_EMU_OPEN_DRAIN:
-		arg = test_bit(group, pctrl->emulated_od_bmp);
-		break;
 	case PIN_CONFIG_PULL_RES:
 		if (arg == RES_10_KOHM)
 			arg = 10;
@@ -311,53 +303,6 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 	*config = pinconf_to_config_packed(param, arg);
 
 	return 0;
-}
-
-static int msm_config_emulated_od_set_mode(struct msm_pinctrl *pctrl,
-				unsigned int group,
-				unsigned int param)
-{
-	const struct msm_pingroup *g = &pctrl->soc->groups[group];
-	unsigned long flags;
-	int rv = 0;
-	u32 ctlreg, ioreg;
-	const u32 out_bit = BIT(g->out_bit);
-	const u32 oe_bit = BIT(g->oe_bit);
-
-	/* Update emulated_od state and oe according to param and current
-	 * hardware output state.
-	 */
-	if (param == PIN_CONFIG_DRIVE_EMU_OPEN_DRAIN) {
-		rv = 1;
-		if (!test_and_set_bit(group, pctrl->emulated_od_bmp))
-			return rv;
-	} else if (!test_and_clear_bit(group, pctrl->emulated_od_bmp)) {
-		return rv;
-	}
-
-	if (!test_bit(group, pctrl->is_output))
-		return rv;
-
-	if (test_bit(group, pctrl->emulated_od_bmp)) {
-		/* Switch on */
-		spin_lock_irqsave(&pctrl->lock, flags);
-		ioreg = readl(pctrl->regs + g->io_reg);
-		if (ioreg & out_bit) {
-			ctlreg = readl(pctrl->regs + g->ctl_reg);
-			ctlreg &= ~oe_bit;
-			writel(ctlreg, pctrl->regs + g->ctl_reg);
-		}
-		spin_unlock_irqrestore(&pctrl->lock, flags);
-	} else {
-		/* switch off */
-		spin_lock_irqsave(&pctrl->lock, flags);
-		ctlreg = readl(pctrl->regs + g->ctl_reg);
-		ctlreg |= oe_bit;
-		writel(ctlreg, pctrl->regs + g->ctl_reg);
-		spin_unlock_irqrestore(&pctrl->lock, flags);
-	}
-
-	return rv;
 }
 
 static int msm_config_group_set(struct pinctrl_dev *pctldev,
@@ -411,7 +356,6 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 		case PIN_CONFIG_DRIVE_CAP:
 		case PIN_CONFIG_PULL_RES:
 		case PIN_CONFIG_VM:
-		case PIN_CONFIG_DRIVE_EMU_OPEN_DRAIN:
 			break;
 		case PIN_CONFIG_OUTPUT:
 			/* set output value */
@@ -425,13 +369,11 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			spin_unlock_irqrestore(&pctrl->lock, flags);
 
 			/* enable output */
-			set_bit(group, pctrl->is_output);
 			arg = 1;
 			break;
 		case PIN_CONFIG_INPUT_ENABLE:
 			/* disable output */
 			arg = 0;
-			clear_bit(group, pctrl->is_output);
 			break;
 		case PIN_CONFIG_DRIVE_OPEN_DRAIN:
 			arg = 1;
@@ -447,9 +389,6 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			dev_err(pctrl->dev, "config %x: %x is invalid\n", param, arg);
 			return -EINVAL;
 		}
-
-		if (msm_config_emulated_od_set_mode(pctrl, group, param))
-			continue;
 
 		spin_lock_irqsave(&pctrl->lock, flags);
 		val = readl(pctrl->regs + g->ctl_reg);
@@ -475,25 +414,6 @@ static struct pinctrl_desc msm_pinctrl_desc = {
 	.owner = THIS_MODULE,
 };
 
-static int msm_gpio_get_direction(struct gpio_chip *chip, unsigned offset)
-{
-	const struct msm_pingroup *g;
-	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
-	u32 val;
-
-	g = &pctrl->soc->groups[offset];
-
-	/* This is to avoid confusion with pin direction on emulated open
-	 * drain.
-	 */
-	if (test_bit(offset, pctrl->emulated_od_bmp))
-		return test_bit(offset, pctrl->is_output) ?
-			GPIOF_DIR_OUT : GPIOF_DIR_IN;
-
-	val = readl(pctrl->regs + g->ctl_reg);
-	return val & BIT(g->oe_bit) ? GPIOF_DIR_OUT : GPIOF_DIR_IN;
-}
-
 static int msm_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 {
 	const struct msm_pingroup *g;
@@ -511,41 +431,31 @@ static int msm_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 
 	spin_unlock_irqrestore(&pctrl->lock, flags);
 
-	clear_bit(offset, pctrl->is_output);
-
 	return 0;
 }
 
 static int msm_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int value)
 {
+	const struct msm_pingroup *g;
 	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
-	const struct msm_pingroup *g = &pctrl->soc->groups[offset];
 	unsigned long flags;
-	u32 ctlreg, ioreg;
-	const u32 out_bit = BIT(g->out_bit);
-	const u32 oe_bit = BIT(g->oe_bit);
+	u32 val;
 
-	set_bit(offset, pctrl->is_output);
+	g = &pctrl->soc->groups[offset];
 
-	/* Update oe output according to emulated_od state and value. */
 	spin_lock_irqsave(&pctrl->lock, flags);
-	ctlreg = readl(pctrl->regs + g->ctl_reg);
-	ioreg = readl(pctrl->regs + g->io_reg);
-	if (test_bit(offset, pctrl->emulated_od_bmp)) {
-		ioreg &= ~out_bit;
-		if (value)
-			ctlreg &= ~oe_bit;
-		else
-			ctlreg |= oe_bit;
-	} else {
-		ctlreg |= oe_bit;
-		if (value)
-			ioreg |= out_bit;
-		else
-			ioreg &= ~out_bit;
-	}
-	writel(ioreg, pctrl->regs + g->io_reg);
-	writel(ctlreg, pctrl->regs + g->ctl_reg);
+
+	val = readl(pctrl->regs + g->io_reg);
+	if (value)
+		val |= BIT(g->out_bit);
+	else
+		val &= ~BIT(g->out_bit);
+	writel(val, pctrl->regs + g->io_reg);
+
+	val = readl(pctrl->regs + g->ctl_reg);
+	val |= BIT(g->oe_bit);
+	writel(val, pctrl->regs + g->ctl_reg);
+
 	spin_unlock_irqrestore(&pctrl->lock, flags);
 
 	return 0;
@@ -565,32 +475,23 @@ static int msm_gpio_get(struct gpio_chip *chip, unsigned offset)
 
 static void msm_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 {
+	const struct msm_pingroup *g;
 	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
-	const struct msm_pingroup *g = &pctrl->soc->groups[offset];
 	unsigned long flags;
-	u32 ctl_reg, io_reg;
-	const u32 out_bit = BIT(g->out_bit);
-	const u32 oe_bit = BIT(g->oe_bit);
+	u32 val;
+
+	g = &pctrl->soc->groups[offset];
 
 	spin_lock_irqsave(&pctrl->lock, flags);
-	io_reg = readl(pctrl->regs + g->io_reg);
-	if (test_bit(offset, pctrl->emulated_od_bmp)) {
-		io_reg &= ~out_bit;
-		ctl_reg = readl(pctrl->regs + g->ctl_reg);
-		if (value)
-			ctl_reg &= ~oe_bit;
-		else
-			ctl_reg |= oe_bit;
-		writel(ctl_reg, pctrl->regs + g->ctl_reg);
-	} else {
-		if (value)
-			io_reg |= out_bit;
-		else
-			io_reg &= ~out_bit;
-	}
-	writel(io_reg, pctrl->regs + g->io_reg);
-	spin_unlock_irqrestore(&pctrl->lock, flags);
 
+	val = readl(pctrl->regs + g->io_reg);
+	if (value)
+		val |= BIT(g->out_bit);
+	else
+		val &= ~BIT(g->out_bit);
+	writel(val, pctrl->regs + g->io_reg);
+
+	spin_unlock_irqrestore(&pctrl->lock, flags);
 }
 
 #ifdef CONFIG_DEBUG_FS
@@ -628,8 +529,6 @@ static void msm_gpio_dbg_show_one(struct seq_file *s,
 	seq_printf(s, " %-8s: %-3s %d", g->name, is_out ? "out" : "in", func);
 	seq_printf(s, " %dmA", msm_regval_to_drive(drive));
 	seq_printf(s, " %s", pulls[pull]);
-	if (test_bit(offset, pctrl->emulated_od_bmp))
-		seq_puts(s, " emulated_od");
 }
 
 static void msm_gpio_dbg_show(struct seq_file *s, struct gpio_chip *chip)
@@ -648,7 +547,6 @@ static void msm_gpio_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 #endif
 
 static struct gpio_chip msm_gpio_template = {
-	.get_direction    = msm_gpio_get_direction,
 	.direction_input  = msm_gpio_direction_input,
 	.direction_output = msm_gpio_direction_output,
 	.get              = msm_gpio_get,

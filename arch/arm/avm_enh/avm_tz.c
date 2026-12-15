@@ -24,7 +24,6 @@
 #include <linux/mm.h>
 #include <mach/avm_gic_smc.h>
 #include <asm/avm_enh/avm_tz.h>
-#include <asm/avm_enh/avm_sbl.h>
 #include <linux/qcom_scm.h>
 #include <linux/of.h>
 
@@ -148,36 +147,17 @@ void avm_secure_wdt_config(u32 enable, u32 bark, u32 bite)
  * As we do not want to update the sbl in the field and not clearing the
  * reset status register might change the behavior of the trustzone, the
  * following code has to be used to retrieve the value.
- * Shown value during bootup, known cause:
- *  (0x00) cold boot
- *  (0x10) reboot
- *  (0x33) secure watchdog reboot
+ * Note: The sbl masks the 5th bit of the value, thus the retrieved
+ *       value differs from the one shown during bootup.
+ * Retrieved value, shown value during bootup, known cause:
+ *  0x00 (0x00) cold boot
+ *  0x00 (0x10) reboot
+ *  0x23 (0x33) secure watchdog reboot
  */
-static uint32_t reset_status_register;
-static uint32_t sbl_wonce_register;
-static uint32_t reset_debug_register;
-static uint32_t watchdog_status;
-
+static uint32_t dakota_reset_status;
 // The following definitions and locations are taken from the sbl implementation.
-
-/* AVM - Fault Register consists of four other registers (from SBL)
- *  Data Fault Status Register (DSFR)
- *  Instruction Fault Status Register (ISFR)
- *  Data Fault Address Register (DFAR)
- *  Instruction Fault Address Register (IFAR)
- */
-struct fault_register_type {
-	uint32_t ISFR;
-	uint32_t IFAR;
-	uint32_t DSFR;
-	uint32_t DFAR;
-};
-
-static struct fault_register_type fault_register;
-
 #define BOOT_SHARED_IMEM_MAGIC_NUM        0xC1F8DB40
-/* AVM: Dakota - Architektur */
-struct boot_shared_imem_cookie_type_dakota {
+struct boot_shared_imem_cookie_type {
 	/* Magic number which indicates boot shared imem has been initialized
 	 * and the content is valid.
 	 */
@@ -213,119 +193,26 @@ struct boot_shared_imem_cookie_type_dakota {
 	uint32_t reset_status_register;
 
 	/* Please add new cookie here, do NOT modify or rearrange the existing cookies*/
-
-	/* AVM: Write Once Register
-	 * This is a register set to zero only on cold start and short power cut.
-	 * We write value 0x504f4f46 in to have an additional indication about the reboot.
-	 */
-	uint32_t wonce_register;
-
-	/* AVM: Fault Register */
-	struct fault_register_type fault_register;
 };
+#define SCL_IMEM_BASE 0x08600000
+#define SCL_SYSTEM_DEBUG_BASE SCL_IMEM_BASE
+#define SCL_SYSTEM_DEBUG_SIZE 0x0004000
+#define SCL_IMEM_SECURE_BUF_BASE (SCL_SYSTEM_DEBUG_BASE + SCL_SYSTEM_DEBUG_SIZE)
+#define SCL_IMEM_SECURE_BUF_SIZE 0x0001000
+#define SCL_IMEM_QDSS_USB_TRACE_BUF_BASE (SCL_IMEM_SECURE_BUF_BASE + SCL_IMEM_SECURE_BUF_SIZE)
+#define SCL_IMEM_QDSS_USB_TRACE_BUF_SIZE 0x0002000
+#define SHARED_IMEM_BASE (SCL_IMEM_QDSS_USB_TRACE_BUF_BASE + SCL_IMEM_QDSS_USB_TRACE_BUF_SIZE)
+#define SHARED_IMEM_BOOTROM_BASE SHARED_IMEM_BASE
+#define SHARED_IMEM_BOOTROM_SIZE 1200
+#define SHARED_IMEM_BOOT_BASE (SHARED_IMEM_BOOTROM_BASE + SHARED_IMEM_BOOTROM_SIZE)
 
-/* AVM: Hawkeye - Architektur */
-struct boot_shared_imem_cookie_type_hawkeye {
-	/* Magic number which indicates boot shared imem has been initialized
-	 * and the content is valid.
-	 */
-	uint32_t shared_imem_magic;
-
-	/* Number to indicate what version of this structure is being used */
-	uint32_t shared_imem_version;
-
-	/* Pointer that points to etb ram dump buffer, should only be set by HLOS */
-	uint64_t etb_buf_addr;
-
-	/* Region where HLOS will write the l2 cache dump buffer start address */
-	uint64_t *l2_cache_dump_buff_ptr;
-
-	/* When SBL which is A32 allocates the 64bit pointer above it will only
-	 * consume 4 bytes.  When HLOS running in A64 mode access this it will over
-	 * flow into the member below it.  Adding this padding will ensure 8 bytes
-	 * are consumed so A32 and A64 have the same view of the remaining members.
-	 */
-	uint32_t a64_pointer_padding;
-
-	/* Magic number for UEFI ram dump, if this cookie is set along with dload magic numbers,
-	 * we don't enter dload mode but continue to boot. This cookie should only be set by UEFI
-	 */
-	uint32_t uefi_ram_dump_magic;
-
-	uint32_t ddr_training_cookie;
-
-	/* Abnormal reset cookie used by UEFI */
-	uint32_t abnormal_reset_occurred;
-
-	/* Reset Status Register */
-	uint32_t reset_status_register;
-
-	/* Boot Log Location Pointer to be accessed in UEFI */
-	uint64_t boot_log_addr;
-
-	/* Boot Log Size */
-	uint32_t boot_log_size;
-
-	/* Boot failure count */
-	uint32_t boot_fail_count;
-
-	/* Error code delivery through EDL */
-	uint32_t sbl1_error_type;
-
-	/* Please add new cookie here, do NOT modify or rearrange the existing cookies*/
-
-	/* AVM: Write Once Register
-	 * This is a register set to zero only on cold start and short power cut.
-	 * We write value 0x504f4f46 in to have an additional indication about the reboot.
-	 */
-	uint32_t wonce_register;
-
-	/* AVM: Fault Register */
-	struct fault_register_type fault_register;
-
-	/* AVM: Reset Debug Register */
-	uint32_t reset_debug_register;
-
-	/* AVM: Watchdog status */
-	uint32_t watchdog_status;
-};
-
-union boot_shared_imem_cookie_type {
-	struct boot_shared_imem_cookie_type_dakota dakota;
-	struct boot_shared_imem_cookie_type_hawkeye hawkeye;
-};
 
 #if defined(CONFIG_PROC_FS)
 #include <avm/sammel/simple_proc.h>
 
 void tz_proc_reboot_status(struct seq_file *m, void *data)
 {
-	seq_printf(m, "SBL reboot status: 0x%x\n", reset_status_register);
-}
-
-void tz_proc_wonce_register(struct seq_file *m, void *data)
-{
-	seq_printf(m, "SBL write once register content: 0x%x\n", sbl_wonce_register);
-}
-
-/* AVM: Function write the data of reset debug register in a file */
-void tz_proc_debug_register(struct seq_file *m, void *data)
-{
-	seq_printf(m, "SBL reboot debug: 0x%x\n", reset_debug_register);
-}
-
-/* AVM: Function write the data of watchdog status register in a file */
-void tz_proc_wdog_register(struct seq_file *m, void *data)
-{
-	seq_printf(m, "SBL Watchdog status: 0x%x\n", watchdog_status);
-}
-
-/* AVM: Function write the data of Fault Register in a file */
-void tz_proc_fault_register(struct seq_file *m, void *data)
-{
-	seq_printf(m, "SBL fault register content(secure): DSFR = 0x%08x, ISFR = 0x%08x, DFAR = 0x%08x, IFAR = 0x%08x\n",
-			fault_register.DSFR, fault_register.ISFR,
-			fault_register.DFAR, fault_register.IFAR);
+	seq_printf(m, "SBL reboot status: 0x%x\n", dakota_reset_status);
 }
 
 void tz_proc_stat(struct seq_file *m, void *data __maybe_unused)
@@ -339,110 +226,28 @@ void tz_proc_stat(struct seq_file *m, void *data __maybe_unused)
 	seq_printf(m, "%d%s", version, (modified ? "M\n" : "\n"));
 }
 
+
 int avm_tz_proc_setup(void)
 {
-	/* AVM: to define a pointer and set it on the node from device tree */
-	struct device_node *np = of_find_node_by_path("/avm_boot_shared_imem");
-	uint32_t boot_shared_imem_base;
-	uint32_t boot_shared_imem_min_sbl_ver;
-	int err_code = 0;
+	struct device_node *np;
+	np = of_find_compatible_node(NULL, NULL, "qcom,ipq4019");
+	if (np) {
+		void __iomem *imem = ioremap(SHARED_IMEM_BOOT_BASE, sizeof(struct boot_shared_imem_cookie_type));
 
+		if (imem) {
+			struct boot_shared_imem_cookie_type *boot_shared_imem_cookie_ptr =
+							(struct boot_shared_imem_cookie_type *)imem;
 
-	/* AVM: to read SBL version from physical storage and set the pointer on him */
-	struct sbl_boot_status *sbl_status = get_sbl_boot_status();
-
-	union boot_shared_imem_cookie_type *boot_shared_imem_cookie_ptr;
-
-	/* AVM: to read properties from node if a node with the avm_boot_shared_imem
-	 * name existed. The node "avm_boot_shared_imem" was created in:
-	 * Dakota: Fritz_qcom-ipq4019.dtsi
-	 * Hawkeye: qcom-ipq807x-avm-common.dtsi
-	 */
+			if (boot_shared_imem_cookie_ptr->shared_imem_magic == BOOT_SHARED_IMEM_MAGIC_NUM) {
+				dakota_reset_status = boot_shared_imem_cookie_ptr->reset_status_register;
+			}
+			iounmap(imem);
+		}
+	}
+	add_simple_proc_file("avm/sbl_reboot", NULL, tz_proc_reboot_status, NULL);
 
 	add_simple_proc_file("avm/tz_version", NULL, tz_proc_stat, NULL);
-
-	if (!np) {
-		pr_err("%s: 'avm_boot_shared_imem' node was not found!\n", __func__);
-		return -EINVAL;
-	}
-
-	err_code = of_property_read_u32(np, "base_reg", &boot_shared_imem_base);
-	if (err_code) {
-		pr_err("%s: 'base_reg' property of 'avm_boot_shared_imem' node was not found!\n", __func__);
-		return err_code;
-	}
-
-	err_code = of_property_read_u32(np, "sbl_version", &boot_shared_imem_min_sbl_ver);
-	if (err_code) {
-		pr_err("%s: 'sbl_version' property of 'avm_boot_shared_imem' node was not found!\n", __func__);
-		return err_code;
-	}
-
-	/* AVM: Remap boot shared memory into kernel address space. */
-	boot_shared_imem_cookie_ptr = (union boot_shared_imem_cookie_type *) ioremap(boot_shared_imem_base,
-			sizeof(union boot_shared_imem_cookie_type));
-
-	if (!boot_shared_imem_cookie_ptr) {
-		pr_err("%s: ioremap address was not found!\n", __func__);
-		return -EINVAL;
-	}
-
-	if (of_find_compatible_node(NULL, NULL, "qcom,ipq4019")) {
-		/* Dakota specific */
-		struct boot_shared_imem_cookie_type_dakota *imem = &(boot_shared_imem_cookie_ptr->dakota);
-
-		if (imem->shared_imem_magic != BOOT_SHARED_IMEM_MAGIC_NUM) {
-			pr_err("%s: not valid storage space of boot_shared_imem!\n", __func__);
-			err_code = -EINVAL;
-			goto error;
-		}
-
-		reset_status_register = imem->reset_status_register;
-		/* AVM: to create new file in the /proc filesystem */
-		add_simple_proc_file("avm/sbl_reboot", NULL, tz_proc_reboot_status, NULL);
-
-		/* AVM: SBL sends data of wonce and fault register to kernel only from a version 1222*/
-		if (sbl_status && sbl_status->sbl_version >= boot_shared_imem_min_sbl_ver) {
-			sbl_wonce_register = imem->wonce_register;
-			fault_register = imem->fault_register;
-
-			/* AVM : to create new files in the /proc filesystem */
-			add_simple_proc_file("avm/sbl_wonce", NULL, tz_proc_wonce_register, NULL);
-			add_simple_proc_file("avm/sbl_fault_register", NULL, tz_proc_fault_register, NULL);
-		}
-	} else {
-		/* Hawkeye specific */
-		struct boot_shared_imem_cookie_type_hawkeye *imem = &(boot_shared_imem_cookie_ptr->hawkeye);
-
-		if (imem->shared_imem_magic != BOOT_SHARED_IMEM_MAGIC_NUM) {
-			pr_err("%s: not valid storage space of boot_shared_imem!\n", __func__);
-			err_code = -EINVAL;
-			goto error;
-		}
-
-		reset_status_register = imem->reset_status_register;
-		/* AVM: to create new file in the /proc filesystem */
-		add_simple_proc_file("avm/sbl_reboot", NULL, tz_proc_reboot_status, NULL);
-
-		/* AVM: SBL sends data of wonce and fault register to kernel only from a version  1213*/
-		if (sbl_status && sbl_status->sbl_version >= boot_shared_imem_min_sbl_ver) {
-			sbl_wonce_register = imem->wonce_register;
-			fault_register = imem->fault_register;
-			reset_debug_register = imem->reset_debug_register;
-			watchdog_status = imem->watchdog_status;
-
-			/* AVM: to create new files in the /proc filesystem */
-			add_simple_proc_file("avm/sbl_wonce", NULL, tz_proc_wonce_register, NULL);
-			add_simple_proc_file("avm/sbl_fault_register", NULL, tz_proc_fault_register, NULL);
-			add_simple_proc_file("avm/sbl_reset_debug", NULL, tz_proc_debug_register, NULL);
-			add_simple_proc_file("avm/sbl_wdog_status", NULL, tz_proc_wdog_register, NULL);
-		}
-	}
-
-error:
-	iounmap(boot_shared_imem_cookie_ptr);
-
-	return err_code;
+	return 0;
 }
 late_initcall(avm_tz_proc_setup);
 #endif

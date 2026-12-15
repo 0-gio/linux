@@ -353,8 +353,7 @@ int __qcom_scm_pas_mem_setup(struct device *dev, u32 peripheral,
 	return ret ? : res.a1;
 }
 
-int __qcom_scm_pas_auth_and_reset(struct device *dev, u32 peripheral,
-					u32 debug, u32 reset_cmd_id)
+int __qcom_scm_pas_auth_and_reset(struct device *dev, u32 peripheral, u32 debug)
 {
 	int ret;
 	struct qcom_scm_desc desc = {0};
@@ -364,7 +363,7 @@ int __qcom_scm_pas_auth_and_reset(struct device *dev, u32 peripheral,
 	if (debug) {
 		ret = __qcom_scm_is_call_available(dev,
 				QCOM_SCM_SVC_PIL,
-				reset_cmd_id);
+				QCOM_SCM_PAS_AUTH_DEBUG_RESET_CMD);
 		if (!ret)
 			pr_err("No Break at reset supported\n");
 		else
@@ -375,7 +374,7 @@ int __qcom_scm_pas_auth_and_reset(struct device *dev, u32 peripheral,
 		desc.args[0] = debug;
 		desc.arginfo = QCOM_SCM_ARGS(1);
 		ret = qcom_scm_call(dev, ARM_SMCCC_OWNER_SIP, QCOM_SCM_SVC_PIL,
-				reset_cmd_id, &desc, &res);
+				QCOM_SCM_PAS_AUTH_DEBUG_RESET_CMD, &desc, &res);
 		if (ret || res.a1)
 			return ret ? : res.a1;
 	}
@@ -506,10 +505,8 @@ int __qcom_sec_release_xpu_prot(struct device *dev)
 	return ret ? : res.a1;
 }
 
-int __qcom_sec_upgrade_auth(struct device *dev, unsigned int scm_cmd_id,
-							unsigned int sw_type,
-							unsigned int img_size,
-							unsigned int load_addr)
+int __qcom_sec_upgrade_auth(struct device *dev, unsigned int sw_type,
+			unsigned int img_size, unsigned int load_addr)
 {
 	int ret;
 	struct arm_smccc_res res;
@@ -520,7 +517,7 @@ int __qcom_sec_upgrade_auth(struct device *dev, unsigned int scm_cmd_id,
 	desc.args[2] = (u64)load_addr;
 	desc.arginfo = SCM_ARGS(3, SCM_VAL, SCM_VAL, SCM_RW);
 	ret = qcom_scm_call(dev, ARM_SMCCC_OWNER_SIP, QCOM_SCM_SVC_BOOT,
-						scm_cmd_id, &desc, &res);
+			    QCOM_KERNEL_AUTH_CMD, &desc, &res);
 
 	return ret ? : res.a1;
 }
@@ -576,7 +573,7 @@ int __qcom_scm_extwdt(struct device *dev, u32 svc_id, u32 cmd_id,
 
 	desc.args[0] = (u64)regaddr;
 	desc.args[1] = val;
-	desc.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL);
+	desc.arginfo = SCM_ARGS(2, SCM_RW, SCM_VAL);
 	ret = qcom_scm_call(dev, ARM_SMCCC_OWNER_SIP, SCM_SVC_IO_ACCESS,
 			    QCOM_SCM_EXTWDT_CMD, &desc, &res);
 
@@ -596,12 +593,15 @@ int __qcom_scm_dload(struct device *dev, u32 svc_id, u32 cmd_id, void *cmd_buf)
 	int ret;
 	unsigned int enable;
 
+#define TCSR_BOOT_MISC_REG		0x193d100ull
+#define DLOAD_MODE_ENABLE		0x10ull
+#define DLOAD_MODE_DISABLE		0x00ull
+#define DLOAD_MODE_ENABLE_WARMRESET	0x20ull
+
 	enable = cmd_buf ? *((unsigned int *)cmd_buf) : 0;
 	desc.args[0] = TCSR_BOOT_MISC_REG;
 	if (enable == SET_MAGIC_WARMRESET)
 		desc.args[1] = DLOAD_MODE_ENABLE_WARMRESET;
-	else if (enable == ABNORMAL_MAGIC)
-		desc.args[1] = DLOAD_MODE_DISABLE_ABNORMALRESET;
 	else
 		desc.args[1] = enable ? DLOAD_MODE_ENABLE : DLOAD_MODE_DISABLE;
 	desc.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL);
@@ -984,41 +984,5 @@ int __qcom_fuseipq_scm_call(struct device *dev, u32 svc_id, u32 cmd_id,
 			    cmd_id, &desc, &res);
 	status = (uint64_t *)(*(((uint64_t *)cmd_buf) + 1));
 	*status = res.a1;
-	return ret ? : res.a1;
-}
-
-int __qcom_scm_lock_subsys_mem(struct device *dev, u32 subsys_id,
-						void *paddr, size_t size)
-{
-	int ret;
-	struct qcom_scm_desc desc = {0};
-	struct arm_smccc_res res;
-
-	desc.args[0] = subsys_id;
-	desc.args[1] = (u64)paddr;
-	desc.args[2] = size;
-	desc.arginfo = SCM_ARGS(3);
-	ret = qcom_scm_call(dev, ARM_SMCCC_OWNER_SIP, QCOM_SCM_SVC_PIL,
-				QCOM_SCM_CMD_PIL_PROTECT_MEM_SUBSYS_ID, &desc,
-				&res);
-
-	return ret ? : res.a1;
-}
-
-int __qcom_scm_unlock_subsys_mem(struct device *dev, u32 subsys_id,
-					void *paddr, size_t size, uint8_t key)
-{
-	int ret;
-	struct qcom_scm_desc desc = {0};
-	struct arm_smccc_res res;
-
-	desc.args[0] = subsys_id;
-	desc.args[1] = (u64)paddr;
-	desc.args[2] = size;
-	desc.args[3] = key;
-	desc.arginfo = SCM_ARGS(4);
-	ret = qcom_scm_call(dev, ARM_SMCCC_OWNER_SIP, QCOM_SCM_SVC_PIL,
-				QCOM_SCM_CMD_PIL_CLEAR_PROTECT_MEM_SUBSYS_ID,
-				&desc, &res);
 	return ret ? : res.a1;
 }

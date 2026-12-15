@@ -890,7 +890,10 @@
 			compatible = "qcom,ess-edma";
 			reg = <0xc080000 0x8000>;
 			qcom,page-mode = <0>;
-			qcom,rx-head-buf-size = <1540>;
+/* AVM/AMY: Set this to 1552: More space for extra encapsulation, still
+ * reasonibly small. See jz-68025.
+ */
+			qcom,rx-head-buf-size = <1552>;
 			qcom,num-gmac = <2>;
 			qcom,mdio-supported;
 

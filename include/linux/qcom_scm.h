@@ -15,9 +15,6 @@
 
 #include <linux/scatterlist.h>
 
-#define QCOM_KERNEL_AUTH_CMD		0x15
-#define QCOM_SCM_PAS_AUTH_DEBUG_RESET_CMD	0x14
-
 struct qcom_scm_tcsr_req {
 	u32 mask;
 	u32 status;
@@ -48,10 +45,9 @@ extern int qcom_qfprom_write_version(void *wrip, int size);
 int qcom_qfprom_read_version(uint32_t sw_type, uint32_t value,
 				uint32_t qfprom_ret_ptr);
 extern int qcom_qfprom_show_authenticate(void);
-extern int qcom_sec_upgrade_auth(unsigned int scm_cmd_id, unsigned int sw_type,
-							unsigned int img_size,
-							unsigned int load_addr);
-extern bool qcom_scm_sec_auth_available(unsigned int);
+extern int qcom_sec_upgrade_auth(unsigned int sw_type, unsigned int img_size,
+					 unsigned int load_addr);
+extern bool qcom_scm_sec_auth_available(void);
 extern int qcom_scm_set_cold_boot_addr(void *entry, const cpumask_t *cpus);
 extern int qcom_scm_set_warm_boot_addr(void *entry, const cpumask_t *cpus);
 
@@ -70,7 +66,7 @@ extern int qcom_scm_pas_init_image(u32 peripheral, const void *metadata,
 		size_t size);
 extern int qcom_scm_pas_mem_setup(u32 peripheral, phys_addr_t addr,
 		phys_addr_t size);
-extern int qcom_scm_pas_auth_and_reset(u32 peripheral, u32 debug, u32 cmd);
+extern int qcom_scm_pas_auth_and_reset(u32 peripheral, u32 debug);
 extern int qcom_scm_pas_shutdown(u32 peripheral);
 
 #define SCM_SVC_UTIL		0x3
@@ -89,8 +85,7 @@ extern int qcom_scm_extwdt(u32 svc_id, u32 cmd_id, unsigned int regaddr,
 #define HVC_INFO_GET_DIAG_ID	0x7
 
 extern int qcom_scm_tz_log(u32 svc_id, u32 cmd_id, void *ker_buf, u32 buf_len);
-extern int qcom_scm_hvc_log(u32 svc_id, u32 cmd_id, void *ker_buf,
-								u32 buf_len);
+extern int qcom_scm_hvc_log(void *ker_buf, u32 buf_len);
 extern int qcom_scm_pshold(void);
 
 extern int qcom_config_sec_ice(void *buf, int size);
@@ -329,8 +324,4 @@ extern int qcom_los_scm_call(struct device *, u32 svc_id, u32 cmd_id,
 extern int qcom_fuseipq_scm_call(struct device *, u32 svc_id, u32 cmd_id,
 			     void *cmd_buf, size_t size);
 
-extern int qcom_scm_lock_subsys_mem(u32 subsys_id, void *paddr, size_t size);
-
-extern int qcom_scm_unlock_subsys_mem(u32 subsys_id, void *paddr, size_t size,
-								uint8_t key);
 #endif

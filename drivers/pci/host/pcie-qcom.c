@@ -89,8 +89,6 @@
 
 #define PCIE20_ELBI_SYS_CTRL			0x04
 #define PCIE20_ELBI_SYS_CTRL_LT_ENABLE		BIT(0)
-#define PCIE20_ELBI_SYS_STTS			0x08
-#define XMLH_LINK_UP				0x400
 
 #define PCIE20_CAP				0x70
 #define PCIE20_CAP_LINKCTRLSTATUS		(PCIE20_CAP + 0x10)
@@ -153,9 +151,7 @@
 
 #define PCIE20_LNK_CONTROL2_LINK_STATUS2        0xA0
 #define PCIE_CAP_CURR_DEEMPHASIS		BIT(16)
-#define SPEED_GEN1				0x1
 #define SPEED_GEN3				0x3
-#define PCIE_CAP_TARGET_LINK_SPEED_MASK		__mask(3, 0)
 
 #define __set(v, a, b)	(((v) << (b)) & GENMASK(a, b))
 #define __mask(a, b)	(((1 << ((a) + 1)) - 1) & ~((1 << (b)) - 1))
@@ -172,14 +168,8 @@
 #define SLV_ADDR_SPACE_SZ                       0x10000000
 
 #define PCIE_V2_PARF_SIZE	0x2000
-//AVM
-#define PCIE_MAGIC_SIZE                0x10000
 
-#define PCIE20_INT_ALL_STATUS		0x224
-#define PCIE20_INT_ALL_CLEAR		0x228
-#define PCIE20_INT_ALL_MASK		0x22c
-#define PCIE_LINK_UP			0x2000
-#define PCIE_LINK_DOWN			0x2
+#define PCIE_MAGIC_SIZE		0x10000
 
 struct qcom_pcie_resources_v0 {
 	struct clk *iface_clk;
@@ -277,17 +267,11 @@ struct qcom_pcie {
 	struct phy *phy;
 	struct gpio_desc *reset;
 	struct qcom_pcie_ops *ops;
-	struct work_struct handle_wake_work;
 	uint32_t force_gen1;
 	u32 is_emulation;
-	u32 use_delay;
-	u32 link_retries_count;
 	u32 is_gen3;
-	int global_irq;
-	int wake_irq;
 	int link_down_irq;
 	int link_up_irq;
-	bool enumerated;
 	uint32_t rc_idx;
 	struct qcom_pcie_register_event *event_reg;
 	void *magic_cpu_addr;
@@ -299,6 +283,8 @@ struct qcom_pcie {
 
 #define MAX_RC_NUM	3
 static struct qcom_pcie *qcom_pcie_dev[MAX_RC_NUM];
+static atomic_t rc_removed;
+static atomic_t slot_removed;
 
 static inline void
 writel_masked(void __iomem *addr, u32 clear_mask, u32 set_mask)
@@ -318,7 +304,6 @@ static void qcom_ep_reset_assert(struct qcom_pcie *pcie)
 
 static void qcom_ep_reset_deassert(struct qcom_pcie *pcie)
 {
-	msleep(100);
 	gpiod_set_value(pcie->reset, 0);
 	usleep_range(PERST_DELAY_US, PERST_DELAY_US + 500);
 }
@@ -381,67 +366,6 @@ static irqreturn_t handle_link_up_irq(int irq, void *data)
 	pr_info("PCIe: link_up IRQ for RC=%d\n", qcom_pcie->rc_idx);
 
 	return IRQ_HANDLED;
-}
-
-/* PCIe wake-irq handler */
-static void handle_wake_func(struct work_struct *work)
-{
-	int ret;
-	struct qcom_pcie *pcie = container_of(work, struct qcom_pcie,
-						handle_wake_work);
-	struct pcie_port *pp = &pcie->pp;
-
-	pci_lock_rescan_remove();
-	if (pcie->enumerated) {
-		pr_info("PCIe: RC%d has been already enumerated\n", pcie->rc_idx);
-		pci_unlock_rescan_remove();
-		return;
-	}
-
-	ret = dw_pcie_host_init_pm(pp);
-	if (ret)
-		pr_err("PCIe: failed to enable RC%d upon wake request from the device\n", pcie->rc_idx);
-	else {
-		pcie->enumerated = true;
-		pr_info("PCIe: enumerated RC%d successfully upon wake request from the device\n", pcie->rc_idx);
-	}
-
-	pci_unlock_rescan_remove();
-}
-
-static irqreturn_t qcom_pcie_wake_irq_handler(int irq, void *data)
-{
-	struct qcom_pcie *pcie = data;
-
-	schedule_work(&pcie->handle_wake_work);
-
-	return IRQ_HANDLED;
-}
-
-/* PCIe global int handler */
-static irqreturn_t qcom_pcie_global_irq_handler(int irq, void *data)
-{
-	u32 status = 0;
-	unsigned long val, val_status, val_mask;
-	irqreturn_t ret = IRQ_HANDLED;
-	struct qcom_pcie *pcie = data;
-
-	val_status = readl_relaxed(pcie->parf + PCIE20_INT_ALL_STATUS);
-	val_mask = readl_relaxed(pcie->parf + PCIE20_INT_ALL_MASK);
-	status = val_status & val_mask;
-
-	/* Clear PARF status register */
-	val = readl_relaxed(pcie->parf + PCIE20_INT_ALL_CLEAR) | status;
-	writel_relaxed(val, pcie->parf + PCIE20_INT_ALL_CLEAR);
-	/* ensure data is written to hw register */
-	wmb();
-
-	if (status & PCIE_LINK_DOWN)
-		pr_info("PCIe: link_up IRQ for RC=%d\n", pcie->rc_idx);
-	if (status & PCIE_LINK_UP)
-		pr_info("PCIe: link_down IRQ for RC=%d\n", pcie->rc_idx);
-
-	return ret;
 }
 
 static void qcom_pcie_prog_viewport_cfg0(struct qcom_pcie *pcie, u32 busdev)
@@ -938,9 +862,8 @@ static int qcom_pcie_init_v0(struct qcom_pcie *pcie)
 	/* wait for clock acquisition */
 	usleep_range(1000, 1500);
 	if (pcie->force_gen1) {
-		writel_relaxed(((readl_relaxed(
-			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2)
-			& (~PCIE_CAP_TARGET_LINK_SPEED_MASK)) | SPEED_GEN1),
+		writel_relaxed((readl_relaxed(
+			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2) | 1),
 			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2);
 	}
 
@@ -1421,17 +1344,14 @@ static int qcom_pcie_init_v3(struct qcom_pcie *pcie)
 		BIT(10) | BIT(11), 0);
 	writel(PCIE_CAP_CPL_TIMEOUT_DISABLE, pcie->dbi +
 		PCIE20_DEVICE_CONTROL2_STATUS2);
-
+	if (pcie->force_gen1) {
+		writel_relaxed((readl_relaxed(
+			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2) | 1),
+			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2);
+	}
 	if (pcie->is_gen3)
 		writel_relaxed(PCIE_CAP_CURR_DEEMPHASIS | SPEED_GEN3,
 			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2);
-
-	if (pcie->force_gen1) {
-		writel_relaxed(((readl_relaxed(
-			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2)
-			& (~PCIE_CAP_TARGET_LINK_SPEED_MASK)) | SPEED_GEN1),
-			pcie->dbi + PCIE20_LNK_CONTROL2_LINK_STATUS2);
-	}
 
 	writel(LTSSM_EN, pcie->parf + PCIE20_PARF_LTSSM);
 	if (pcie->is_gen3) {
@@ -1450,19 +1370,15 @@ static int qcom_pcie_init_v3(struct qcom_pcie *pcie)
 			writel(0x0, pcie->parf + PARF_BDF_TO_SID_TABLE + (4 * i));
 	}
 
-	phy_power_off(pcie->phy);
 	return 0;
 }
 
 static int qcom_pcie_link_up(struct pcie_port *pp)
 {
 	struct qcom_pcie *pcie = to_qcom_pcie(pp);
-	u32 val;
+	u16 val = readw(pcie->dbi + PCIE20_CAP + PCI_EXP_LNKSTA);
 
-	val = readl_relaxed(pcie->elbi + PCIE20_ELBI_SYS_STTS);
-	if (val & XMLH_LINK_UP)
-		return 1;
-	return 0;
+	return !!(val & PCI_EXP_LNKSTA_DLLLA);
 }
 
 static int qcom_pcie_host_init(struct pcie_port *pp)
@@ -1552,23 +1468,23 @@ static const struct qcom_pcie_ops ops_v3 = {
 
 int qcom_pcie_rescan(void)
 {
-	int i, ret;
+	int i;
 	struct pcie_port *pp;
+
+	if (!atomic_read(&rc_removed))
+		return 0;
 
 	for (i = 0; i < MAX_RC_NUM; i++) {
 		/* reset and enumerate the pcie devices */
 		if (qcom_pcie_dev[i]) {
-			pr_notice("---> Initializing %d\n", i);
-			if (qcom_pcie_dev[i]->enumerated)
-				continue;
-
+			pr_notice("---> Initializing %d", i);
 			pp = &qcom_pcie_dev[i]->pp;
-			ret = dw_pcie_host_init_pm(pp);
-			if (!ret)
-				qcom_pcie_dev[i]->enumerated = true;
+			dw_pcie_host_init_pm(pp);
 			pr_notice(" ... done<---\n");
 		}
 	}
+	atomic_set(&rc_removed, 0);
+
 	return 0;
 }
 
@@ -1576,31 +1492,23 @@ void qcom_pcie_remove_bus(void)
 {
 	int i;
 
+	if (atomic_read(&rc_removed))
+		return;
+
 	for (i = 0; i < MAX_RC_NUM; i++) {
 		if (qcom_pcie_dev[i]) {
 			struct pcie_port *pp;
-			struct qcom_pcie *pcie;
 
-			pr_notice("---> Removing %d\n", i);
-
-			pcie = qcom_pcie_dev[i];
-			if (!pcie->enumerated)
-				continue;
-
+			pr_notice("---> Removing %d", i);
 			pp = &qcom_pcie_dev[i]->pp;
 			pci_stop_root_bus(pp->pci_bus);
 			pci_remove_root_bus(pp->pci_bus);
-
-			if (!pcie->is_emulation)
-				qcom_ep_reset_assert(pcie);
-			phy_power_off(pcie->phy);
-
 			qcom_pcie_dev[i]->ops->deinit(qcom_pcie_dev[i]);
 			pp->pci_bus = NULL;
-			pcie->enumerated = false;
 			pr_notice(" ... done<---\n");
 		}
 	}
+	atomic_set(&rc_removed, 1);
 }
 
 static ssize_t qcom_bus_rescan_store(struct bus_type *bus, const char *buf,
@@ -1641,26 +1549,24 @@ static ssize_t qcom_slot_rescan_store(struct bus_type *bus, const char *buf,
 		size_t count)
 {
 	unsigned long val;
-	struct pcie_port *pp;
+
+	if (!atomic_read(&slot_removed))
+		return 0;
 
 	if (kstrtoul(buf, 0, &val) < 0)
 		return -EINVAL;
 
-	pci_lock_rescan_remove();
-
 	if (val < MAX_RC_NUM) {
+		pci_lock_rescan_remove();
 		if (qcom_pcie_dev[val]) {
-			if (qcom_pcie_dev[val]->enumerated) {
-				return 0;
-			} else {
-				pp = &qcom_pcie_dev[val]->pp;
-				dw_pcie_host_init_pm(pp);
-				qcom_pcie_dev[val]->enumerated = true;
-			}
-		}
-	}
-	pci_unlock_rescan_remove();
+			struct pcie_port *pp;
 
+			pp = &qcom_pcie_dev[val]->pp;
+			dw_pcie_host_init_pm(pp);
+			atomic_set(&slot_removed, 0);
+		}
+		pci_unlock_rescan_remove();
+	}
 	return count;
 }
 static BUS_ATTR(slot_rescan, (S_IWUSR|S_IWGRP), NULL, qcom_slot_rescan_store);
@@ -1669,32 +1575,29 @@ static ssize_t qcom_slot_remove_store(struct bus_type *bus, const char *buf,
 		size_t count)
 {
 	unsigned long val;
-	struct pcie_port *pp;
+
+	if (atomic_read(&slot_removed))
+		return 0;
 
 	if (kstrtoul(buf, 0, &val) < 0)
 		return -EINVAL;
 
-	pci_lock_rescan_remove();
-
 	if (val < MAX_RC_NUM) {
+		pci_lock_rescan_remove();
 		if (qcom_pcie_dev[val]) {
-			if (!qcom_pcie_dev[val]->enumerated) {
-				return 0;
-			}
-			else {
-				pr_notice("---> Removing %ld", val);
-				pp = &qcom_pcie_dev[val]->pp;
-				qcom_pcie_dev[val]->ops->deinit(qcom_pcie_dev[val]);
-				pci_stop_root_bus(pp->pci_bus);
-				pci_remove_root_bus(pp->pci_bus);
-				pp->pci_bus = NULL;
-				qcom_pcie_dev[val]->enumerated = false;
-				pr_notice(" ... done<---\n");
-			}
-		}
-	}
-	pci_unlock_rescan_remove();
+			struct pcie_port *pp;
 
+			pr_notice("---> Removing %ld", val);
+			pp = &qcom_pcie_dev[val]->pp;
+			qcom_pcie_dev[val]->ops->deinit(qcom_pcie_dev[val]);
+			pci_stop_root_bus(pp->pci_bus);
+			pci_remove_root_bus(pp->pci_bus);
+			pp->pci_bus = NULL;
+			pr_notice(" ... done<---\n");
+			atomic_set(&slot_removed, 1);
+		}
+		pci_unlock_rescan_remove();
+	}
 	return count;
 }
 static BUS_ATTR(slot_remove, (S_IWUSR|S_IWGRP), NULL, qcom_slot_remove_store);
@@ -1777,19 +1680,11 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	uint32_t force_gen1 = 0;
 	struct device_node *np = pdev->dev.of_node;
 	u32 is_emulation = 0;
-	u32 use_delay = 0;
-	u32 link_retries_count = 0;
 	static int rc_idx;
 	int i;
 	char irq_name[20];
 	const int *soc_version_major;
 	int index = 0;
-
-	if (rc_idx >= MAX_RC_NUM) {
-		dev_err(&pdev->dev, "A maximum of %u RCs is supported.\n",
-			MAX_RC_NUM);
-		return -ENOMEM;
-	}
 
 	pcie = devm_kzalloc(dev, sizeof(*pcie), GFP_KERNEL);
 	if (!pcie)
@@ -1801,13 +1696,9 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	of_property_read_u32(np, "is_emulation", &is_emulation);
 	pcie->is_emulation = is_emulation;
 
-	of_property_read_u32(np, "use_delay", &use_delay);
-        pcie->use_delay = use_delay;
+	pcie->host_magic = of_property_read_bool(np, "avm,host_magic");
 
-	of_property_read_u32(np, "link_retries_count", &link_retries_count);
-	pcie->link_retries_count = link_retries_count;
-
-	pcie->reset = devm_gpiod_get_optional(dev, "perst", GPIOD_OUT_HIGH);
+	pcie->reset = devm_gpiod_get_optional(dev, "perst", GPIOD_OUT_LOW);
 	if (IS_ERR(pcie->reset))
 		return PTR_ERR(pcie->reset);
 
@@ -1888,8 +1779,6 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	pp->dbi_base = pcie->dbi;
 	pp->dm_iatu = pcie->dm_iatu;
 	pp->is_gen3 = pcie->is_gen3;
-        pp->use_delay = pcie->use_delay;
-	pp->link_retries_count = pcie->link_retries_count;
 	pp->root_bus_nr = -1;
 	pp->ops = &qcom_pcie_dw_ops;
 
@@ -1908,17 +1797,6 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 				handle_link_up_irq,
 				IRQF_TRIGGER_RISING, "pci_link_up",
 				pcie);
-	}
-
-	pcie->global_irq = platform_get_irq_byname(pdev, "global");
-	if (pcie->global_irq >= 0) {
-		ret = devm_request_irq(&pdev->dev, pcie->global_irq,
-				qcom_pcie_global_irq_handler,
-				IRQF_TRIGGER_RISING, "qcom-pcie-global", pcie);
-		if (ret) {
-			dev_err(&pdev->dev, "cannot request global irq\n");
-			return ret;
-		}
 	}
 
 	pp->msi_gicm_addr = 0;
@@ -1950,32 +1828,10 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	pcie->wake_irq = platform_get_irq_byname(pdev, "wake_gpio");
 	ret = dw_pcie_host_init(pp);
 	if (ret) {
-		/* AVM: Allow enumeration to be triggered later via rcrescan */
-#if 0
-		if (pcie->wake_irq < 0) {
-			dev_err(dev, "cannot initialize host\n");
-			return ret;
-		}
-#endif
-		pr_info("PCIe: RC%d is not enabled during bootup; it will be enumerated upon client request\n", rc_idx);
-	} else {
-		pcie->enumerated = true;
-		pr_info("PCIe: RC%d enabled during bootup\n", rc_idx);
-	}
-
-	if (pcie->wake_irq >= 0) {
-		INIT_WORK(&pcie->handle_wake_work, handle_wake_func);
-
-		ret = devm_request_irq(&pdev->dev, pcie->wake_irq,
-				qcom_pcie_wake_irq_handler,
-				IRQF_TRIGGER_FALLING, "qcom-pcie-wake", pcie);
-		if (ret) {
-			dev_err(&pdev->dev, "Unable to request wake irq\n");
-			return ret;
-		}
+		dev_err(dev, "cannot initialize host\n");
+		return ret;
 	}
 
 	platform_set_drvdata(pdev, pcie);
@@ -2013,8 +1869,8 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 		}
 	}
 
-	pcie->rc_idx = rc_idx;
 	qcom_pcie_dev[rc_idx++] = pcie;
+	pcie->rc_idx = rc_idx;
 
 	return 0;
 }

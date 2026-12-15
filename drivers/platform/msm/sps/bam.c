@@ -393,17 +393,8 @@
 #define P_DIRECTION                             0x8
 #define P_EN                                    0x2
 
-/* XXX: AVM/AMY This is mostly the same as for NDP_BAM,
- *      but is missing some defines that are still used if
- *      NDP_BAM is not enabled ... QCA does seem to
- *      dislike BAM with DP.
- */
-/* P_RSTn */
 #define P_RST_P_SW_RST                                 0x1
 
-/* P_HALTn */
-#define P_HALT_P_PIPE_EMPTY                            0x8
-#define P_HALT_P_LAST_DESC_ZLT                         0x4
 #define P_HALT_P_PROD_HALTED                           0x2
 #define P_HALT_P_HALT                                  0x1
 
@@ -1711,15 +1702,12 @@ void bam_pipe_halt(void *base, u32 pipe, bool halt)
 /* output the content of BAM-level registers */
 void print_bam_reg(void *virt_addr)
 {
-	int i, n;
+	int i, n, index = 0;
 	u32 *bam = (u32 *) virt_addr;
 	u32 ctrl;
 	u32 ver;
 	u32 pipes;
-#ifdef CONFIG_SPS_SUPPORT_NDP_BAM
 	u32 offset = 0;
-	int index = 0;
-#endif
 
 	if (bam == NULL)
 		return;
@@ -1787,9 +1775,7 @@ void print_bam_pipe_reg(void *virt_addr, u32 pipe_index)
 	int i;
 	u32 *bam = (u32 *) virt_addr;
 	u32 pipe = pipe_index;
-#ifdef CONFIG_SPS_SUPPORT_NDP_BAM
 	u32 offset = 0;
-#endif
 
 	if (bam == NULL)
 		return;

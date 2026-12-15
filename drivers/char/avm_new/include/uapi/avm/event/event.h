@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0+ */
 
-#ifndef _uapi_avm_linux_event_h_
-#define _uapi_avm_linux_event_h_
+#ifndef _avm_linux_event_h_
+#define _avm_linux_event_h_
 
 #ifndef __KERNEL__	/* Fallback for undefined IFNAMSIZ */
 /* nsc@avm: userspace headers net/if.h and linux/if.h bite each other.
@@ -292,4 +292,4 @@ static inline int avm_event_node_established(
 void avm_event_push_button_deinit(void);
 int avm_event_push_button_init(void);
 #endif /*--- #if defined(__KERNEL__) ---*/
-#endif /*--- #ifndef _uapi_avm_linux_event_h_ ---*/
+#endif /*--- #ifndef _avm_linux_event_h_ ---*/

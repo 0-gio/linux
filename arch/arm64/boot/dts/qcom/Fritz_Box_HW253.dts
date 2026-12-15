@@ -33,13 +33,6 @@
 			netdev = "eth1";
 		};
 	};
-
-	avm-rt-framework {
-		compatible = "avm,rt_framework";
-
-		ipi-gic-sgi = <9>, <10>, <11>, <12>, <13>, <14>;
-	};
-
 };
 
 &soc {
@@ -53,8 +46,6 @@
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
 		phy-reset-gpio = <&tlmm 37 0 &tlmm 43 1>;
-		avm,speed_div = <0x3>;
-		qca808x_reset_settling_time_ms = <1500>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -67,43 +58,24 @@
 		switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
 		switch_lan_bmp = <0x42>; /* lan port bitmap */
 		switch_wan_bmp = <0x00>; /* wan port bitmap */
-		switch_mac_mode = <0xf>; /* mac mode for uniphy instance0 - PORT_WRAPPER_SGMII_CHANNEL0 */
-		switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1 - PORT_WRAPPER_MAX */
-		switch_mac_mode2 = <0xf>; /* mac mode for uniphy instance2 - PORT_WRAPPER_SGMII_CHANNEL0 */
-		/* qca808x on uniphy2 supports SGMII and SGMII+ */
+		switch_mac_mode = <0x8>; /* mac mode for uniphy instance0 - SGMII_RGMII4 */
+		switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1*/
+		switch_mac_mode2 = <0xf>; /* mac mode for uniphy instance2 - SGMII+ */
 		/* TODO: Setting this to 1 (enterprise) somehow blocks tx path
 		 *       for ethernet? Why?
 		 */
 		bm_tick_mode = <0>; /* bm tick mode */
 		tm_tick_mode = <0>; /* tm tick mode */
+		link-polling-required = <1>;
 		qcom,port_phyinfo {
 			port@0 {
 				port_id = <1>;
 				phy_address = <0>;
 			};
-			/* Ports 1..4 are unused, but still need to have nodes
-			 * here because of qsdk init quirks.
-			 */
-			port@1 {
-				port_id = <2>;
-				phy_address = <1>;
-			};
-			port@2 {
-				port_id = <3>;
-				phy_address = <2>;
-			};
-			port@3 {
-				port_id = <4>;
-				phy_address = <3>;
-			};
-			port@4 {
-				port_id = <5>;
-				phy_address = <4>;
-			};
 			port@5 {
 				port_id = <6>;
-				phy_address = <28>;
 				port_mac_sel = "QGMAC_PORT";
+				phy_address = <28>;
 			};
 		};
 	};
@@ -133,7 +105,7 @@
 		devname = "eth0";
 		qcom,link-poll = <1>;
 		qcom,phy-mdio-addr = <28>;
-		phy-mode = "sgmii"; /* Not used? */
+		phy-mode = "gmii+"; /* Not used? */
 	};
 };
 
@@ -146,7 +118,7 @@
 &serial_blsp2 {
 	pinctrl-0 = <&hsuart_pins>;
 	pinctrl-names = "default";
-	status = "disabled";
+	status = "ok";
 };
 
 &nss_crypto {
@@ -196,7 +168,7 @@
 &i2c_0 {
 	pinctrl-0 = <&i2c_0_pins>;
 	pinctrl-names = "default";
-	status = "disabled";
+	status = "ok";
 };
 
 &i2c_1 {
@@ -230,26 +202,9 @@
 	cd-gpios = <&tlmm 63 1>;
 	sd-ldo-gpios = <&tlmm 21 0>;
 	vqmmc-supply = <&ldo11>;
-	status = "disabled";
-};
-
-&mdio_pins {
-/* PHY reset pins need to be open drain. */
-	rst {
-		pins = "gpio37", "gpio43";
-		function = "gpio";
-		bias-disable;
-	};
+	status = "ok";
 };
 
 &q6v5_wcss {
 	/delete-property/ qca,secure;
-};
-
-&pcie0 {
-	status = "disabled";
-};
-
-&pcie1 {
-	status = "disabled";
 };

@@ -627,11 +627,4 @@ static inline void *kzalloc_node(size_t size, gfp_t flags, int node)
 unsigned int kmem_cache_size(struct kmem_cache *s);
 void __init kmem_cache_init_late(void);
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-void kmem_cache_list_all_objects(struct kmem_cache *s, void *ref,
-				 int (*object_pointer)(void *ref, void *p));
-
-unsigned int kmem_cache_active_objects(struct kmem_cache *s);
-#endif
-
 #endif	/* _LINUX_SLAB_H */

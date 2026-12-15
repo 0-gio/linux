@@ -259,7 +259,7 @@ unsigned int format_profile_line(struct seq_file *seq,
 	case avm_profile_data_type_code_begin: /* deprecated */
 	case avm_profile_data_type_code_end: /* deprecated */
 	case avm_profile_data_type_sched:
-		/* FALLTHRU */
+		/*--- kein break; ---*/
 	case avm_profile_data_type_code_address_info:
 		if (linux_os) {
 			act_pid = get_act_pid(comm, act_pid_percpu, data);
@@ -340,7 +340,7 @@ unsigned int format_profile_line(struct seq_file *seq,
 	case avm_profile_data_type_trigger_user_begin:
 	case avm_profile_data_type_trigger_user_end:
 		description = "id:";
-		/* FALLTHRU */
+		/*--- kein break ---*/
 print_work_trace:
 		if (get_user_info(Symbols, sizeof(Symbols), act_pid,
 				  data->addr)) {

@@ -14,23 +14,14 @@
 
 #include <linux/qcom_scm.h>
 #define QCOM_SCM_SVC_BOOT			0x1
-#define CLEAR_MAGIC				0x0
 #define SET_MAGIC				0x1
+#define CLEAR_MAGIC				0x0
 #define SET_MAGIC_WARMRESET			0x2
-#define ABNORMAL_MAGIC				0x3
-#define TCSR_BOOT_MISC_REG			0x193d100ull
-#define DLOAD_MODE_ENABLE			0x10ull
-#define DLOAD_MODE_DISABLE			0x00ull
-#define DLOAD_MODE_ENABLE_WARMRESET		0x20ull
-#define DLOAD_MODE_DISABLE_ABNORMALRESET	0x40ull
 #define SCM_CMD_TZ_CONFIG_HW_FOR_RAM_DUMP_ID	0x9
 #define SCM_CMD_TZ_FORCE_DLOAD_ID		0x10
 #define SCM_CMD_TZ_SET_DLOAD_FOR_SECURE_BOOT	0x14
 #define SCM_CMD_PSHOLD				0x16
 #define SCM_SVC_ID_SHIFT			0xA
-
-#define QCOM_SCM_CMD_PIL_PROTECT_MEM_SUBSYS_ID	0x0C
-#define QCOM_SCM_CMD_PIL_CLEAR_PROTECT_MEM_SUBSYS_ID	0x0D
 
 extern int __qcom_scm_tls_hardening(struct device *dev,
 				   struct scm_cmd_buf_t *scm_cmd_buf,
@@ -66,17 +57,11 @@ extern int __qcom_config_ice_sec(struct device *dev, void *confBuf, int size);
 extern int __qcom_set_qcekey_sec(struct device *dev, void *confBuf, int size);
 extern int __qcom_sec_release_xpu_prot(struct device *dev);
 
-extern int __qcom_sec_upgrade_auth(struct device *dev, unsigned int scm_cmd_id,
-						unsigned int sw_type,
-						unsigned int img_size,
-						unsigned int load_addr);
+extern int __qcom_sec_upgrade_auth(struct device *dev, unsigned int sw_type,
+			unsigned int img_size, unsigned int load_addr);
 
 extern int __qcom_fuseipq_scm_call(struct device *, u32 svc_id, u32 cmd_id,
 			       void *cmd_buf, size_t size);
-extern int __qcom_scm_lock_subsys_mem(struct device *dev, u32 subsys_id,
-						void *paddr, size_t size);
-extern int __qcom_scm_unlock_subsys_mem(struct device *dev, u32 subsys_id,
-					void *paddr, size_t size, uint8_t key);
 
 #define QCOM_SCM_CMD_TERMINATE_PC	0x2
 #define QCOM_SCM_FLUSH_FLAG_MASK	0x3
@@ -154,13 +139,15 @@ extern void __qcom_scm_init(void);
 #define QCOM_QFPROM_ROW_READ_CMD                     0x8
 #define QCOM_QFPROM_ROW_WRITE_CMD                    0x9
 #define QCOM_SCM_PAS_MSS_RESET		0xa
+#define QCOM_SCM_PAS_AUTH_DEBUG_RESET_CMD	0x14
+#define QCOM_KERNEL_AUTH_CMD		0x15
 extern bool __qcom_scm_pas_supported(struct device *dev, u32 peripheral);
 extern int  __qcom_scm_pas_init_image(struct device *dev, u32 peripheral,
 		dma_addr_t metadata_phys);
 extern int  __qcom_scm_pas_mem_setup(struct device *dev, u32 peripheral,
 		phys_addr_t addr, phys_addr_t size);
 extern int  __qcom_scm_pas_auth_and_reset(struct device *dev, u32 peripheral,
-				u32 debug, u32 reset_cmd_id);
+				u32 debug);
 extern int  __qcom_scm_pas_shutdown(struct device *dev, u32 peripheral);
 extern int  __qcom_scm_pas_mss_reset(struct device *dev, bool reset);
 

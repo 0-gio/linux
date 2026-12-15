@@ -16,11 +16,7 @@
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/clock/qcom,gcc-ipq6018.h>
-#include <dt-bindings/reset/qcom,gcc-ipq6018.h>
-#include <dt-bindings/clock/qca,apss-ipq6018.h>
 #include "qcom-ipq6018-memory.dtsi"
-#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
-#include <dt-bindings/gpio/gpio.h>
 
 / {
 	model = "Qualcomm Technologies, Inc. IPQ6018";
@@ -46,8 +42,6 @@
 				     <GIC_PPI 3 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
 				     <GIC_PPI 4 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
 				     <GIC_PPI 1 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
-			clock-frequency = <24000000>;
-			always-on;
 		};
 
 		gcc: gcc@1800000 {
@@ -55,55 +49,6 @@
 			reg = <0x1800000 0x80000>;
 			#clock-cells = <0x1>;
 			#reset-cells = <0x1>;
-		};
-
-		apss_clk: qcom,apss_clk@b111000 {
-			compatible = "qcom,apss-ipq6018";
-			reg = <0xb111000 0x6000>;
-			#clock-cells = <0x1>;
-			#reset-cells = <1>;
-		};
-
-		smmu500: arm,smmu@1E00000 {
-			compatible = "arm,smmu-v2";
-			reg = <0x01E00000 0x40000>;
-			#iommu-cells = <1>;
-			#global-interrupts = <1>;
-			qcom,skip-init;
-			interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 70 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 71 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 73 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 240 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 242 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 245 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 246 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 58 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 60 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 76 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 77 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 80 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 94 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 102 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 103 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 104 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 106 IRQ_TYPE_LEVEL_HIGH>;
-			status = "disabled";
 		};
 
 		blsp1_uart5: serial@78b3000 {
@@ -151,7 +96,7 @@
 			reg = <0xe3000 0x1000>;
 			clocks = <&gcc GCC_PRNG_AHB_CLK>;
 			clock-names = "core";
-			status = "ok";
+			status = "disabled";
 		};
 
 		cryptobam: dma@704000 {
@@ -365,28 +310,21 @@
 			status = "disabled";
 		};
 
-		dbm_1p5: dbm@0x8AF8000 {
-			compatible = "qcom,usb-dbm-1p5";
-			reg = <0x8AF8000 0x300>;
-			qcom,reset-ep-after-lpm-resume;
-		};
-
 		usb3: usb3@8A00000 {
-			compatible = "qcom,ipq6018-dwc3";
+			compatible = "qcom,dwc3";
 			#address-cells = <1>;
 			#size-cells = <1>;
 			ranges;
-			reg = <0x8AF8800 0x100>,
-				<0x8A00000 0xcd00>;
-			reg-names = "qscratch_base", "dwc3_base";
+			reg = <0x8AF8800 0x100>;
+			reg-names = "qscratch_base";
 			clocks = <&gcc GCC_SNOC_BUS_TIMEOUT2_AHB_CLK>,
-				 <&gcc GCC_SYS_NOC_USB0_AXI_CLK>,
-				 <&gcc GCC_USB0_MASTER_CLK>,
-				 <&gcc GCC_USB0_SLEEP_CLK>,
-				 <&gcc GCC_USB0_MOCK_UTMI_CLK>,
-				 <&gcc GCC_USB0_PHY_CFG_AHB_CLK>,
-				 <&gcc GCC_USB0_AUX_CLK>,
-				 <&gcc GCC_USB0_PIPE_CLK>;
+			         <&gcc GCC_SYS_NOC_USB0_AXI_CLK>,
+			         <&gcc GCC_USB0_MASTER_CLK>,
+			         <&gcc GCC_USB0_SLEEP_CLK>,
+			         <&gcc GCC_USB0_MOCK_UTMI_CLK>,
+			         <&gcc GCC_USB0_PHY_CFG_AHB_CLK>,
+			         <&gcc GCC_USB0_AUX_CLK>,
+			         <&gcc GCC_USB0_PIPE_CLK>;
 			clock-names = "snoc_bus_timeout2",
 				      "sys_noc_axi",
 				      "master",
@@ -400,9 +338,8 @@
 					  <&gcc GCC_USB0_MOCK_UTMI_CLK>;
 			assigned-clock-rates = <133330000>,
 						<133330000>,
-						<24000000>;
+						<20000000>;
 			qca,host = <1>;
-			qcom,usb-dbm = <&dbm_1p5>;
 			status = "disabled";
 
 			dwc_0: dwc3@8A00000 {
@@ -417,61 +354,23 @@
 			       snps,hird-threshold = /bits/ 8 <0x0>;
 			       snps,dis_u2_susphy_quirk;
 			       snps,dis_u3_susphy_quirk;
-				   snps,quirk-ref-clock-adjustment = <0xA87F0>;
-				   snps,quirk-ref-clock-period = <0x29>;
+			       usb2-susphy-quirk;
+			       qcom,emulation = <1>;
 			       dr_mode = "host";
 			};
 		};
 
-		qcom,usbbam@8B04000 {
-			compatible = "qcom,usb-bam-msm";
-			reg = <0x8B04000 0x17000>;
-			interrupt-parent = <&intc>;
-			interrupts = <GIC_SPI 135 IRQ_TYPE_NONE>;
-
-			qcom,bam-type = <0>;
-			qcom,usb-bam-fifo-baseaddr = <0x4A100000>;
-			qcom,usb-bam-num-pipes = <4>;
-			qcom,ignore-core-reset-ack;
-			qcom,disable-clk-gating;
-			qcom,usb-bam-override-threshold = <0x4001>;
-			qcom,usb-bam-max-mbps-highspeed = <400>;
-			qcom,usb-bam-max-mbps-superspeed = <3600>;
-			qcom,reset-bam-on-connect;
-
-			qcom,pipe0 {
-				label = "ssusb-qdss-in-0";
-				qcom,usb-bam-mem-type = <2>;
-				qcom,dir = <1>;
-				qcom,pipe-num = <0>;
-				qcom,peer-bam = <0>;
-				qcom,peer-bam-physical-address = <0x6064000>;
-				qcom,src-bam-pipe-index = <0>;
-				qcom,dst-bam-pipe-index = <0>;
-				qcom,data-fifo-offset = <0x0>;
-				qcom,data-fifo-size = <0xe00>;
-				qcom,descriptor-fifo-offset = <0xe00>;
-				qcom,descriptor-fifo-size = <0x200>;
-			};
-		};
-
-		extcon_usb: extcon_usb {
-			compatible = "linux,extcon-usb-gpio";
-			status = "disabled";
-		};
-
 		usb2: usb2@7000000 {
-			compatible = "qcom,ipq6018-dwc3";
+			compatible = "qcom,dwc3";
 			#address-cells = <1>;
 			#size-cells = <1>;
 			ranges;
-			reg = <0x70F8800 0x100>,
-				<0x7000000 0xcd00>;
-			reg-names = "qscratch_base", "dwc3_base";
+			reg = <0x70F8800 0x100>;
+			reg-names = "qscratch_base";
 			clocks = <&gcc GCC_USB1_MASTER_CLK>,
-				 <&gcc GCC_USB1_SLEEP_CLK>,
-				 <&gcc GCC_USB1_MOCK_UTMI_CLK>,
-				 <&gcc GCC_USB1_PHY_CFG_AHB_CLK>;
+			         <&gcc GCC_USB1_SLEEP_CLK>,
+			         <&gcc GCC_USB1_MOCK_UTMI_CLK>,
+			         <&gcc GCC_USB1_PHY_CFG_AHB_CLK>;
 			clock-names = "master",
 				      "sleep",
 				      "mock_utmi",
@@ -480,7 +379,7 @@
 			assigned-clocks = <&gcc GCC_USB1_MASTER_CLK>,
 					  <&gcc GCC_USB1_MOCK_UTMI_CLK>;
 			assigned-clock-rates = <133330000>,
-					       <24000000>;
+					       <20000000>;
 			qca,host = <1>;
 			status = "disabled";
 
@@ -496,8 +395,8 @@
 			       snps,hird-threshold = /bits/ 8 <0x0>;
 			       snps,dis_u2_susphy_quirk;
 			       snps,dis_u3_susphy_quirk;
-				   snps,quirk-ref-clock-adjustment = <0xA87F0>;
-				   snps,quirk-ref-clock-period = <0x29>;
+			       usb2-susphy-quirk;
+			       qcom,emulation = <1>;
 			       dr_mode = "host";
 			};
 		};
@@ -505,105 +404,125 @@
 		pcie_phy: phy@84000 {
 			compatible = "qca,pcie-qmp-phy-gen3";
 			reg = <0x84000 0x1000>;
-			phy-type = "gen3";
-			qcom,qmp-pcie-phy-init-seq = <0x840 0x03 /* PCS_COM_POWER_DOWN_CONTROL */
-						      0x01C 0x7D /* QSERDES_PLL_SSC_PER1 */
-						      0x020 0x01 /* QSERDES_PLL_SSC_PER2 */
-						      0x024 0x0A /* QSERDES_PLL_SSC_STEP_SIZE1_MODE0 */
-						      0x028 0x05 /* QSERDES_PLL_SSC_STEP_SIZE2_MODE0 */
-						      0x02C 0x08 /* QSERDES_PLL_SSC_STEP_SIZE1_MODE1 */
-						      0x030 0x04 /* QSERDES_PLL_SSC_STEP_SIZE2_MODE1 */
-						      0x03C 0x18 /* QSERDES_PLL_BIAS_EN_CLKBUFLR_EN */
-						      0x040 0x90 /* QSERDES_PLL_CLK_ENABLE1 */
-						      0x044 0x02 /* QSERDES_PLL_SYS_CLK_CTRL */
-						      0x048 0x07 /* QSERDES_PLL_SYSCLK_BUF_ENABLE */
-						      0x050 0x0F /* QSERDES_PLL_PLL_IVCO */
-						      0x054 0xD4 /* QSERDES_PLL_LOCK_CMP1_MODE0 */
-						      0x058 0x14 /* QSERDES_PLL_LOCK_CMP2_MODE0 */
-						      0x060 0xAA /* QSERDES_PLL_LOCK_CMP1_MODE1 */
-						      0x064 0x29 /* QSERDES_PLL_LOCK_CMP2_MODE1 */
-						      0x074 0x0F /* QSERDES_PLL_BG_TRIM */
+			qcom,qmp-pcie-phy-init-seq = <0x840 0x01 /*PCS_COM_POWER_DOWN_CONTROL */
+						      0x03C 0x18 /* PCIE_0_QSERDES_PLL_BIAS_EN_CLKBUFLR_EN */
+						      0x0A4 0x01 /* PCIE_0_QSERDES_PLL_BIAS_EN_CTRL_BY_PSM */
+						      0x16C 0x31 /* PCIE_0_QSERDES_PLL_CLK_SELECT */
+						      0x050 0x0F /* PCIE_0_QSERDES_PLL_PLL_IVCO */
+						      0x074 0x0F /* PCIE_0_QSERDES_PLL_BG_TRIM */
 						      0xFFFFFFFF 0x01 /* 1ms delay */
-						      0x080 0x09 /* QSERDES_PLL_CP_CTRL_MODE0 */
-						      0x084 0x09 /* QSERDES_PLL_CP_CTRL_MODE1 */
-						      0x088 0x16 /* QSERDES_PLL_PLL_RCTRL_MODE0 */
-						      0x08C 0x16 /* QSERDES_PLL_PLL_RCTRL_MODE1 */
-						      0x090 0x28 /* QSERDES_PLL_PLL_CCTRL_MODE0 */
-						      0x094 0x28 /* QSERDES_PLL_PLL_CCTRL_MODE1 */
-						      0x0A4 0x01 /* QSERDES_PLL_BIAS_EN_CTRL_BY_PSM */
-						      0x0A8 0x08 /* QSERDES_PLL_SYSCLK_EN_SEL */
-						      0x0B0 0x20 /* QSERDES_PLL_RESETSM_CNTRL */
-						      0x0C4 0x42 /* QSERDES_PLL_LOCK_CMP_EN */
-						      0x0CC 0x68 /* QSERDES_PLL_DEC_START_MODE0 */
-						      0x0D0 0x53 /* QSERDES_PLL_DEC_START_MODE1 */
-						      0x0D8 0xAB /* QSERDES_PLL_DIV_FRAC_START1_MODE0 */
-						      0x0DC 0xAA /* QSERDES_PLL_DIV_FRAC_START2_MODE0 */
-						      0x0E0 0x02 /* QSERDES_PLL_DIV_FRAC_START3_MODE0 */
-						      0x0E4 0x55 /* QSERDES_PLL_DIV_FRAC_START1_MODE1 */
-						      0x0E8 0x55 /* QSERDES_PLL_DIV_FRAC_START2_MODE1 */
-						      0x0EC 0x05 /* QSERDES_PLL_DIV_FRAC_START3_MODE1 */
-						      0x100 0xA0 /* QSERDES_PLL_INTEGLOOP_GAIN0_MODE0 */
-						      0x108 0xA0 /* QSERDES_PLL_INTEGLOOP_GAIN0_MODE1 */
-						      0x124 0x24 /* QSERDES_PLL_VCO_TUNE1_MODE0 */
-						      0x128 0x02 /* QSERDES_PLL_VCO_TUNE2_MODE0 */
-						      0x12C 0xB4 /* QSERDES_PLL_VCO_TUNE1_MODE1 */
-						      0x130 0x03 /* QSERDES_PLL_VCO_TUNE2_MODE1 */
-						      0x16C 0x32 /* QSERDES_PLL_CLK_SELECT */
-						      0x170 0x01 /* QSERDES_PLL_HSCLK_SEL */
-						      0x184 0x00 /* QSERDES_PLL_CORE_CLK_EN */
-						      0x18C 0x06 /* QSERDES_PLL_CMN_CONFIG */
-						      0x194 0x05 /* QSERDES_PLL_SVS_MODE_CLK_SEL */
-						      0x1B4 0x08 /* QSERDES_PLL_CORECLK_DIV_MODE1 */
-						      0x23C 0x02 /* QSERDES_TX0_RES_CODE_LANE_OFFSET_TX */
-						      0x284 0x06 /* QSERDES_TX0_LANE_MODE_1 */
-						      0x29C 0x12 /* QSERDES_TX0_RCV_DETECT_LVL_2 */
-						      0x408 0x0C /* QSERDES_RX0_UCDR_FO_GAIN */
-						      0x414 0x02 /* QSERDES_RX0_UCDR_SO_GAIN */
-						      0x434 0x7F /* QSERDES_RX0_UCDR_SO_SATURATION_AND_ENABLE */
-						      0x444 0x70 /* QSERDES_RX0_UCDR_PI_CONTROLS */
-						      0x4EC 0x61 /* QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL2 */
-						      0x4F0 0x04 /* QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL3 */
-						      0x4F4 0x1E /* QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL4 */
-						      0x4F8 0xC0 /* QSERDES_RX0_RX_IDAC_TSETTLE_LOW */
-						      0x4FC 0x00 /* QSERDES_RX0_RX_IDAC_TSETTLE_HIGH */
-						      0x510 0x73 /* QSERDES_RX0_RX_EQ_OFFSET_ADAPTOR_CNTRL1 */
-						      0x514 0x80 /* QSERDES_RX0_RX_OFFSET_ADAPTOR_CNTRL2 */
-						      0x518 0x1C /* QSERDES_RX0_SIGDET_ENABLES */
-						      0x51C 0x03 /* QSERDES_RX0_SIGDET_CNTRL */
-						      0x524 0x14 /* QSERDES_RX0_SIGDET_DEGLITCH_CNTRL */
-						      0x570 0xF0 /* QSERDES_RX0_RX_MODE_00_LOW */
-						      0x574 0x01 /* QSERDES_RX0_RX_MODE_00_HIGH */
-						      0x578 0x2F /* QSERDES_RX0_RX_MODE_00_HIGH2 */
-						      0x57C 0xD3 /* QSERDES_RX0_RX_MODE_00_HIGH3 */
-						      0x580 0x40 /* QSERDES_RX0_RX_MODE_00_HIGH4 */
-						      0x584 0x01 /* QSERDES_RX0_RX_MODE_01_LOW */
-						      0x588 0x02 /* QSERDES_RX0_RX_MODE_01_HIGH */
-						      0x58C 0xC8 /* QSERDES_RX0_RX_MODE_01_HIGH2 */
-						      0x590 0x09 /* QSERDES_RX0_RX_MODE_01_HIGH3 */
-						      0x594 0xB1 /* QSERDES_RX0_RX_MODE_01_HIGH4 */
-						      0x598 0x00 /* QSERDES_RX0_RX_MODE_10_LOW */
-						      0x59C 0x02 /* QSERDES_RX0_RX_MODE_10_HIGH */
-						      0x5A0 0xC8 /* QSERDES_RX0_RX_MODE_10_HIGH2 */
-						      0x5A4 0x09 /* QSERDES_RX0_RX_MODE_10_HIGH3 */
-						      0x5A8 0xB1 /* QSERDES_RX0_RX_MODE_10_HIGH4 */
-						      0x5B4 0x04 /* QSERDES_RX0_DFE_EN_TIMER */
-						      0x898 0x01 /* PCS_COM_FLL_CNTRL1 */
-						      0x8DC 0x0D /* PCS_COM_REFGEN_REQ_CONFIG1 */
-						      0x96C 0x10 /* PCS_COM_G12S1_TXDEEMPH_M3P5DB */
-						      0x988 0xAA /* PCS_COM_RX_SIGDET_LVL */
-						      0x9A4 0x01 /* PCS_COM_P2U3_WAKEUP_DLY_TIME_AUXCLK_L */
-						      0x9D8 0x01 /* PCS_COM_RX_DCC_CAL_CONFIG */
-						      0x9EC 0x01 /* PCS_COM_EQ_CONFIG5 */
-						      0xC0C 0x0D /* PCS_PCIE_POWER_STATE_CONFIG2 */
-						      0xC14 0x07 /* PCS_PCIE_POWER_STATE_CONFIG4 */
-						      0xC1C 0xC1 /* PCS_PCIE_ENDPOINT_REFCLK_DRIVE */
-						      0xC40 0x01 /* PCS_PCIE_L1P1_WAKEUP_DLY_TIME_AUXCLK_L */
-						      0xC48 0x01 /* PCS_PCIE_L1P2_WAKEUP_DLY_TIME_AUXCLK_L */
-						      0xC90 0x00 /* PCS_PCIE_OSC_DTCT_ACTIONS */
-						      0xCA0 0x11 /* PCS_PCIE_EQ_CONFIG1 */
-						      0xCBC 0x00 /* PCS_PCIE_PRESET_P10_PRE */
-						      0xCE0 0x58 /* PCS_PCIE_PRESET_P10_POST */
-						      0x800 0x00 /* PCS_COM_SW_RESET */
+						      0x18C 0x06 /* PCIE_0_QSERDES_PLL_CMN_CONFIG */
+						      0x0C4 0x42 /* PCIE_0_QSERDES_PLL_LOCK_CMP_EN */
+						      0x0B0 0x20 /* PCIE_0_QSERDES_PLL_RESETSM_CNTRL */
+						      0x194 0x01 /* PCIE_0_QSERDES_PLL_SVS_MODE_CLK_SEL */
+						      0x120 0x04 /* PCIE_0_QSERDES_PLL_VCO_TUNE_MAP */
+						      0x194 0x05 /* PCIE_0_QSERDES_PLL_SVS_MODE_CLK_SEL */
+						      0x13C 0xFF /* PCIE_0_QSERDES_PLL_VCO_TUNE_TIMER1 */
+						      0x140 0x3F /* PCIE_0_QSERDES_PLL_VCO_TUNE_TIMER2 */
+						      0x184 0x30 /* PCIE_0_QSERDES_PLL_CORE_CLK_EN */
+						      0x170 0x21 /* PCIE_0_QSERDES_PLL_HSCLK_SEL */
+						      0x0CC 0x68 /* PCIE_0_QSERDES_PLL_DEC_START_MODE0 */
+						      0x0E0 0x02 /* PCIE_0_QSERDES_PLL_DIV_FRAC_START3_MODE0 */
+						      0x0DC 0xAA /* PCIE_0_QSERDES_PLL_DIV_FRAC_START2_MODE0 */
+						      0x0D8 0xAB /* PCIE_0_QSERDES_PLL_DIV_FRAC_START1_MODE0 */
+						      0x058 0x29 /* PCIE_0_QSERDES_PLL_LOCK_CMP2_MODE0 */
+						      0x054 0xAA /* PCIE_0_QSERDES_PLL_LOCK_CMP1_MODE0 */
+						      0x01C 0x7D /* PCIE_0_QSERDES_PLL_CP_CTRL_MODE0 */
+						      0x020 0x01 /* PCIE_0_QSERDES_PLL_SSC_PER1 */
+						      0x024 0x0A /* PCIE_0_QSERDES_PLL_SSC_PER2 */
+						      0x028 0x05 /* PCIE_0_QSERDES_PLL_SSC_STEP_SIZE1_MODE0 */
+						      0x080 0x09 /* PCIE_0_QSERDES_PLL_SSC_STEP_SIZE2_MODE0 */
+						      0x088 0x16 /* PCIE_0_QSERDES_PLL_PLL_RCTRL_MODE0 */
+						      0x090 0x28 /* PCIE_0_QSERDES_PLL_PLL_CCTRL_MODE0 */
+						      0x104 0x00 /* PCIE_0_QSERDES_PLL_INTEGLOOP_GAIN1_MODE0 */
+						      0x100 0xA0 /* PCIE_0_QSERDES_PLL_INTEGLOOP_GAIN0_MODE0 */
+						      0x128 0x02 /* PCIE_0_QSERDES_PLL_VCO_TUNE2_MODE0 */
+						      0x124 0x24 /* PCIE_0_QSERDES_PLL_VCO_TUNE1_MODE0 */
+						      0x194 0x05 /* PCIE_0_QSERDES_PLL_SVS_MODE_CLK_SEL */
+						      0x184 0x20 /* PCIE_0_QSERDES_PLL_CORE_CLK_EN */
+						      0x17C 0x0A /* PCIE_0_QSERDES_PLL_CORECLK_DIV */
+						      0x16C 0x32 /* PCIE_0_QSERDES_PLL_CLK_SELECT */
+						      0x044 0x02 /* PCIE_0_QSERDES_PLL_SYS_CLK_CTRL */
+						      0x048 0x07 /* PCIE_0_QSERDES_PLL_SYSCLK_BUF_ENABLE */
+						      0x0A8 0x08 /* PCIE_0_QSERDES_PLL_SYSCLK_EN_SEL */
+						      0x00C 0x0A /* PCIE_0_QSERDES_PLL_BG_TIMER */
+						      0x170 0x01 /* PCIE_0_QSERDES_PLL_HSCLK_SEL */
+						      0x0D0 0x68 /* PCIE_0_QSERDES_PLL_DEC_START_MODE1 */
+						      0x0EC 0x02 /* PCIE_0_QSERDES_PLL_DIV_FRAC_START3_MODE1 */
+						      0x0E8 0x2AA /* PCIE_0_QSERDES_PLL_DIV_FRAC_START2_MODE1 */
+						      0x0E4 0x2AAAB /* PCIE_0_QSERDES_PLL_DIV_FRAC_START2_MODE1 */
+						      0x064 0x34 /* PCIE_0_QSERDES_PLL_LOCK_CMP2_MODE1 */
+						      0X060 0x3414 /* PCIE_0_QSERDES_PLL_LOCK_CMP1_MODE1 */
+						      0x084 0x0B /* PCIE_0_QSERDES_PLL_CP_CTRL_MODE1 */
+						      0x08C 0x16 /* PCIE_0_QSERDES_PLL_PLL_RCTRL_MODE1 */
+						      0x094 0x28 /* PCIE_0_QSERDES_PLL_PLL_CCTRL_MODE1 */
+						      0x10C 0x00 /* PCIE_0_QSERDES_PLL_INTEGLOOP_GAIN1_MODE1 */
+						      0x108 0x40 /* PCIE_0_QSERDES_PLL_INTEGLOOP_GAIN0_MODE1 */
+						      0x130 0x03 /* PCIE_0_QSERDES_PLL_VCO_TUNE2_MODE1 */
+						      0x12C 0xB4 /* PCIE_0_QSERDES_PLL_VCO_TUNE1_MODE1 */
+						      0x194 0x05 /* PCIE_0_QSERDES_PLL_SVS_MODE_CLK_SEL */
+						      0x184 0x00 /* PCIE_0_QSERDES_PLL_CORE_CLK_EN */
+						      0x1B4 0x08 /* PCIE_0_QSERDES_PLL_CORECLK_DIV_MODE1 */
+						      0x23C 0x02 /* PCIE_0_QSERDES_TX0_RES_CODE_LANE_OFFSET_TX */
+						      0x29C 0x12 /* PCIE_0_QSERDES_TX0_RCV_DETECT_LVL_2 */
+						      0x258 0x10 /* PCIE_0_QSERDES_TX0_HIGHZ_DRVR_EN */
+						      0x284 0x06 /* PCIE_0_QSERDES_TX0_LANE_MODE_1 */
+						      0x51C 0x03 /* PCIE_0_QSERDES_RX0_SIGDET_CNTRL */
+						      0x518 0x1C /* PCIE_0_QSERDES_RX0_SIGDET_ENABLES */
+						      0x524 0x14 /* PCIE_0_QSERDES_RX0_SIGDET_DEGLITCH_CNTRL */
+						      0x4EC 0x0E /* PCIE_0_QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL2 */
+						      0x4F0 0x04 /* PCIE_0_QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL3 */
+						      0x4F4 0x1B /* PCIE_0_QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL4 */
+						      0x5B4 0x04 /* PCIE_0_QSERDES_RX0_DFE_EN_TIMER */
+						      0x434 0x7F /* PCIE_0_QSERDES_RX0_UCDR_SO_SATURATION_AND_ENABLE */
+						      0x444 0x70 /* PCIE_0_QSERDES_RX0_UCDR_PI_CONTROLS */
+						      0x510 0x73 /* PCIE_0_QSERDES_RX0_RX_EQ_OFFSET_ADAPTOR_CNTRL1 */
+						      0x514 0x80 /* PCIE_0_QSERDES_RX0_RX_OFFSET_ADAPTOR_CNTRL2 */
+						      0x598 0x00 /* PCIE_0_QSERDES_RX0_RX_MODE_10_LOW */
+						      0x59C 0x02 /* PCIE_0_QSERDES_RX0_RX_MODE_10_HIGH */
+						      0x5A0 0xC8 /* PCIE_0_QSERDES_RX0_RX_MODE_10_HIGH2 */
+						      0x5A4 0x09 /* PCIE_0_QSERDES_RX0_RX_MODE_10_HIGH3 */
+						      0x5A8 0xB1 /* PCIE_0_QSERDES_RX0_RX_MODE_10_HIGH4 */
+						      0x584 0x00 /* PCIE_0_QSERDES_RX0_RX_MODE_01_LOW */
+						      0x588 0x02 /* PCIE_0_QSERDES_RX0_RX_MODE_01_HIGH */
+						      0x58C 0xC8 /* PCIE_0_QSERDES_RX0_RX_MODE_01_HIGH2 */
+						      0x590 0x09 /* PCIE_0_QSERDES_RX0_RX_MODE_01_HIGH3 */
+						      0x594 0xB1 /* PCIE_0_QSERDES_RX0_RX_MODE_01_HIGH4 */
+						      0x570 0xF0 /* PCIE_0_QSERDES_RX0_RX_MODE_00_LOW */
+						      0x574 0x02 /* PCIE_0_QSERDES_RX0_RX_MODE_00_HIGH */
+						      0x578 0x2F /* PCIE_0_QSERDES_RX0_RX_MODE_00_HIGH2 */
+						      0x57C 0xD3 /* PCIE_0_QSERDES_RX0_RX_MODE_00_HIGH3 */
+						      0x580 0x40 /* PCIE_0_QSERDES_RX0_RX_MODE_00_HIGH4 */
+						      0x4FC 0x00 /* PCIE_0_QSERDES_RX0_RX_IDAC_TSETTLE_HIGH */
+						      0x4F8 0xC0 /* PCIE_0_QSERDES_RX0_RX_IDAC_TSETTLE_LOW */
+						      0x89C 0x83 /* PCIE_0_PCS_COM_FLL_CNTRL2 */
+						      0x8A0 0x09 /* PCIE_0_PCS_COM_FLL_CNT_VAL_L */
+						      0x8A4 0xA2 /* PCIE_0_PCS_COM_FLL_CNT_VAL_H_TOL */
+						      0x8A8 0x40 /* PCIE_0_PCS_COM_FLL_MAN_CODE */
+						      0x898 0x01 /* PCIE_0_PCS_COM_FLL_CNTRL1 */
+						      0x9A8 0x00 /* PCIE_0_PCS_COM_P2U3_WAKEUP_DLY_TIME_AUXCLK_H */
+						      0x9A4 0x01 /* PCIE_0_PCS_COM_P2U3_WAKEUP_DLY_TIME_AUXCLK_L */
+						      0xC90 0x00 /* PCIE_0_PCS_PCIE_OSC_DTCT_ACTIONS */
+						      0xC44 0x00 /* PCIE_0_PCS_PCIE_L1P1_WAKEUP_DLY_TIME_AUXCLK_H */
+						      0xC40 0x01 /* PCIE_0_PCS_PCIE_L1P1_WAKEUP_DLY_TIME_AUXCLK_L */
+						      0xC4C 0x00 /* PCIE_0_PCS_PCIE_L1P2_WAKEUP_DLY_TIME_AUXCLK_H */
+						      0xC48 0x01 /* PCIE_0_PCS_PCIE_L1P2_WAKEUP_DLY_TIME_AUXCLK_L */
+						      0xCA0 0x11 /* PCIE_0_PCS_PCIE_EQ_CONFIG1 */
+						      0xCA4 0x0B /* PCIE_0_PCS_PCIE_EQ_CONFIG2 */
+						      0xC14 0x07 /* PCIE_0_PCS_PCIE_POWER_STATE_CONFIG4 */
+						      0xC5C 0x52 /* PCIE_0_PCS_PCIE_OSC_DTCT_CONFIG2 */
+						      0xC78 0x50 /* PCIE_0_PCS_PCIE_OSC_DTCT_MODE2_CONFIG2 */
+						      0xC80 0x1A /* PCIE_0_PCS_PCIE_OSC_DTCT_MODE2_CONFIG4 */
+						      0xC84 0x06 /* PCIE_0_PCS_PCIE_OSC_DTCT_MODE2_CONFIG5 */
+						      0x078 0x19 /* PCIE_0_QSERDES_PLL_CLK_EP_DIV_MODE0 */
+						      0x07C 0x28 /* PCIE_0_QSERDES_PLL_CLK_EP_DIV_MODE1 */
+						      0x040 0x90 /* PCIE_0_QSERDES_PLL_CLK_ENABLE1 */
+						      0x840 0x03 /* PCIE_0_PCS_COM_POWER_DOWN_CONTROL */
+						      0xC1C 0xC1 /* PCIE_0_PCS_PCIE_ENDPOINT_REFCLK_DRIVE */
+						      0x9D8 0x01 /* PCIE_0_PCS_COM_RX_DCC_CAL_CONFIG */
+						      0x988 0xAA /* PCIE_0_PCS_COM_RX_SIGDET_LVL */
+						      0x8DC 0x0D /* PCIE_0_PCS_COM_REFGEN_REQ_CONFIG1 */
+						      0x800 0x00 /* PCIE_0_PCS_COM_SW_RESET */
 						      0x844 0x03>; /* PCIE_0_PCS_COM_START_CONTROL */
 
 			#phy-cells = <0>;
@@ -616,6 +535,7 @@
 				      "phy_phy";
 			status = "disabled";
 		};
+
 
 		pcie0: pci@20000000 {
 			compatible = "qcom,pcie-ipq6018";
@@ -633,7 +553,7 @@
 			#size-cells = <2>;
 
 			phys = <&pcie_phy>;
-			phy-names ="pciephy";
+			phy-names ="pciephy-gen3";
 
 			ranges = <0x81000000 0 0x20200000 0x20200000
 				  0 0x00100000   /* downstream I/O */
@@ -716,22 +636,6 @@
 			clock-frequency  = <400000>;
 			dmas = <&blsp_dma 15>, <&blsp_dma 14>;
 			dma-names = "rx", "tx";
-			status = "disabled";
-		};
-
-		i2c_1: i2c@78b7000 { /* BLSP1 QUP2 */
-			compatible = "qcom,i2c-qup-v2.2.1";
-			#address-cells = <1>;
-			#size-cells = <0>;
-			reg = <0x78b7000 0x600>;
-			interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&gcc GCC_BLSP1_AHB_CLK>,
-				<&gcc GCC_BLSP1_QUP3_I2C_APPS_CLK>;
-			clock-names = "iface", "core";
-			clock-frequency  = <400000>;
-			dmas = <&blsp_dma 17>, <&blsp_dma 16>;
-			dma-names = "rx", "tx";
-			status = "disabled";
 		};
 
 		spi_0: spi@78b5000 { /* BLSP1 QUP0 */
@@ -775,21 +679,6 @@
 			status = "disabled";
 		};
 
-		dcc: dcc@b3000 {
-			compatible = "qca,dcc";
-			status = "ok";
-			reg = <0xb3000 0x1000>,
-				<0xb4000 0x800>,
-				<0x004A2000 0x8>;
-			reg-names = "dcc-base", "dcc-ram-base", "gcnt_lo_hi";
-
-			clocks = <&gcc GCC_DCC_CLK>;
-			clock-names = "dcc_clk";
-
-			no_xpu_support;
-			qca,save-reg;
-		};
-
 		tcsr_mutex_block: syscon@1905000 {
 			compatible = "syscon";
 			reg = <0x1905000 0x8000>;
@@ -801,15 +690,15 @@
 			#hwlock-cells = <1>;
 		};
 
-		smem: qcom,smem@4AA00000 {
+		smem: qcom,smem@48C00000 {
 			compatible = "qcom,smem";
 			memory-region = <&smem_region>;
 			hwlocks = <&tcsr_mutex 0>;
 		};
 
-		glink_modem: qcom,glink-smem-native-xprt-modem@4AA00000 {
+		glink_modem: qcom,glink-smem-native-xprt-modem@48C00000 {
 			compatible = "qcom,glink-smem-native-xprt";
-			reg = <0x4AA00000 0x100000>, <0x0b111008 0x4>;
+			reg = <0x48C00000 0x100000>, <0x0b111008 0x4>;
 			reg-names = "smem", "irq-reg-base";
 			qcom,irq-mask = <0x100>;
 			interrupts = <GIC_SPI 321 IRQ_TYPE_EDGE_RISING>;
@@ -819,17 +708,16 @@
 			smem-entry-names = "ch", "tx_fifo", "rx_fifo";
 		};
 
-		glink_adsp: qcom,glink-smem-native-xprt-adsp@4AA00000 {
+		glink_adsp: qcom,glink-smem-native-xprt-adsp@48C00000 {
 			compatible = "qcom,glink-smem-native-xprt";
-			reg = <0x4AA00000 0x100000>, <0x0b111008 0x4>;
+			reg = <0x48C00000 0x100000>, <0x0b111008 0x4>;
 			reg-names = "smem", "irq-reg-base";
 			qcom,irq-mask = <0x800000>;
 			interrupts = <0 24 1>;
-			label = "adsp";
+			label = "lpass";
 			qcom,subsys-id = <2>;
 			smem-entry = <478>, <479>, <480>;
 			smem-entry-names = "ch", "tx_fifo", "rx_fifo";
-			status = "disabled";
 		};
 
 		glink_rpm: qcom,glink-rpm-native-xprt@60000 {
@@ -869,12 +757,11 @@
 		ipc_router_adsp: qcom,ipc_router_adsp_xprt {
 			compatible = "qcom,ipc_router_glink_xprt";
 			qcom,ch-name = "IPCRTR";
-			qcom,xprt-remote = "adsp";
+			qcom,xprt-remote = "lpass";
 			qcom,glink-xprt = "smem";
 			qcom,xprt-linkid = <1>;
 			qcom,xprt-version = <1>;
 			qcom,fragmented-data;
-			status = "disabled";
 		};
 
 		apcs: syscon@b111000 {
@@ -908,10 +795,9 @@
 			};
 		};
 
-		smp2p_adsp: smp2p-adsp {
+		adsp: smp2p-adsp {
 			compatible = "qcom,smp2p";
 			qcom,smem = <443>, <429>;
-			status = "disabled";
 
 			interrupt-parent = <&intc>;
 			interrupts = <0 26 1>;
@@ -936,7 +822,7 @@
 		};
 
 		q6v5_wcss: q6v5_wcss@CD00000 {
-			compatible = "qca,q6v5-wcss-rproc-ipq60xx";
+			compatible = "qca,q6v5-wcss-rproc";
 			firmware = "IPQ6018/q6_fw.mdt";
 			reg = <0xCD00000 0x4040>,
 				<0x194f000 0x10>,
@@ -952,28 +838,8 @@
 					"gcc-wcss-bcr-base",
 					"gcc-wcss-misc-base",
 					"tcsr-global";
-			clocks = <&gcc GCC_WCSS_AXI_M_CLK>,
-					<&gcc GCC_SYS_NOC_WCSS_AHB_CLK>,
-					<&gcc GCC_Q6_AXIM_CLK>,
-					<&gcc GCC_Q6SS_ATBM_CLK>,
-					<&gcc GCC_Q6SS_PCLKDBG_CLK>,
-					<&gcc GCC_Q6_TSCTR_1TO2_CLK>,
-					<&gcc GCC_WCSS_CORE_TBU_CLK>,
-					<&gcc GCC_WCSS_Q6_TBU_CLK>,
-					<&gcc GCC_Q6_AHB_CLK>;
-			clock-names = "wcss_axi_m_clk",
-					"sys_noc_wcss_ahb_clk",
-					"q6_axim_clk",
-					"q6ss_atbm_clk",
-					"q6ss_pclkdbg_clk",
-					"q6_tsctr_1to2_clk",
-					"wcss_core_tbu_clk",
-					"wcss_q6_tbu_clk",
-					"gcc_q6_ahb_clk";
 			qca,auto-restart;
 			qca,extended-intc;
-			qca,sec-reset-cmd = <0x18>;
-			qca,secure;
 			interrupts-extended = <&intc 0 325 1>,
 				<&wcss_smp2p_in 0 0>,
 				<&wcss_smp2p_in 1 0>,
@@ -986,7 +852,6 @@
 				   <&wcss_smp2p_out 1>;
 			qcom,smem-state-names = "shutdown",
 					"stop";
-			memory-region = <&q6_region>, <&q6_etr_region>;
 		};
 
 		q6v5_m3: q6v5_m3 {
@@ -997,7 +862,6 @@
 		};
 
 		q6v6_adsp: q6v6_adsp@AB00000 {
-			status = "disabled";
 			compatible = "qca,q6v6-adsp-rproc";
 			firmware = "IPQ6018/adsp.mdt";
 			reg = <0xAB00000 0x4040>,
@@ -1008,43 +872,20 @@
 					"gcc-adsp-bcr-base",
 					"adsp-cc-base",
 					"tcsr-base";
+			qca,auto-restart;
 			qca,extended-intc;
-			qca,sec-reset-cmd = <0x18>;
-			qca,secure;
 			interrupts-extended = <&intc 0 30 1>,
-						<&adsp_smp2p_in 0 0>,
-						<&adsp_smp2p_in 1 0>,
-						<&adsp_smp2p_in 3 0>;
+				<&adsp_smp2p_in 0 0>,
+				<&adsp_smp2p_in 1 0>,
+				<&adsp_smp2p_in 3 0>;
 			interrupt-names = "wdog",
-						"qcom,gpio-err-fatal",
-						"qcom,gpio-err-ready",
-						"qcom,gpio-stop-ack";
+				  "qcom,gpio-err-fatal",
+				  "qcom,gpio-err-ready",
+				  "qcom,gpio-stop-ack";
 			qcom,smem-states = <&adsp_smp2p_out 0>,
-						<&adsp_smp2p_out 1>;
+				   <&adsp_smp2p_out 1>;
 			qcom,smem-state-names = "shutdown",
-						"stop";
-			clocks = <&gcc GCC_MEM_NOC_LPASS_CLK>,
-				<&gcc GCC_SNOC_LPASS_CFG_CLK>,
-				<&gcc GCC_LPASS_CORE_AXIM_CLK>,
-				<&gcc GCC_LPASS_SNOC_CFG_CLK>,
-				<&gcc GCC_LPASS_Q6_AXIM_CLK>,
-				<&gcc GCC_LPASS_Q6_ATBM_AT_CLK>,
-				<&gcc GCC_LPASS_Q6_PCLKDBG_CLK>,
-				<&gcc GCC_LPASS_Q6SS_TSCTR_1TO2_CLK>,
-				<&gcc GCC_LPASS_Q6SS_TRIG_CLK>,
-				<&gcc GCC_LPASS_TBU_CLK>,
-				<&gcc GCC_PCNOC_LPASS_CLK>;
-			clock-names = "mem_noc_lpass_clk",
-					"snoc_lpass_cfg_clk",
-					"lpass_core_axim_clk",
-					"lpass_snoc_cfg_clk",
-					"lpass_q6_axim_clk",
-					"lpass_q6_atbm_at_clk",
-					"lpass_q6_pclkdbg_clk",
-					"lpass_q6ss_tsctr_1to2_clk",
-					"lpass_q6ss_trig_clk",
-					"lpass_tbu_clk",
-					"pcnoc_lpass_clk";
+					"stop";
 		};
 
 		glink_mpss_ssr: qcom,glink-ssr-modem {
@@ -1058,17 +899,8 @@
 		glink_adsp_ssr: qcom,glink-ssr-adsp {
 			compatible = "qcom,glink_ssr";
 			label = "q6v6-adsp";
-			qcom,edge = "adsp";
-			qcom,notify-edges = <&glink_rpm_ssr>;
-			qcom,xprt = "smem";
-			status = "disabled";
-		};
-
-		glink_rpm_ssr: qcom,glink-ssr-rpm {
-			compatible = "qcom,glink_ssr";
-			label = "rpm";
-			qcom,edge = "rpm";
-			qcom,no-notify-edges;
+			qcom,edge = "lpass";
+			qca,no-notify-edges;
 			qcom,xprt = "smem";
 		};
 
@@ -1080,7 +912,7 @@
 			clock-names = "bam_clk";
 			#dma-cells = <1>;
 			qcom,ee = <0>;
-			status = "disabled";
+			status = "disbaled";
 		};
 
 		qcom,sps {
@@ -1137,7 +969,6 @@
 
 			qcom,bus-width = <8>;
 			sdhc-msm-crypto = <&sdcc1_ice>;
-			qcom,max_clk = <192000000>;
 
 			qcom,dedicated-io = <1>;
 
@@ -1175,10 +1006,6 @@
 			qcom,ice-clk-rates = <160000000 308570000>;
 			qcom,large-address-bus;
 			qcom,disable-aggressive-pm;
-			qcom,clk-rates = <400000 25000000 50000000 100000000 \
-			 192000000>;
-			qcom,bus-speed-mode = "HS200_1p8v", "DDR_1p8v";
-			qcom,nonremovable;
 
 			status = "disabled";
 		};
@@ -1192,7 +1019,6 @@
 					<GIC_SPI 138 IRQ_TYPE_NONE>;
 			interrupt-names = "hc_irq", "pwr_irq";
 
-			qcom,max_clk = <192000000>;
 			qcom,bus-width = <4>;
 			qcom,dedicated-io = <1>;
 			/* device core power supply */
@@ -1226,9 +1052,6 @@
 			clock-names = "iface_clk", "core_clk";
 			qcom,large-address-bus;
 			qcom,disable-aggressive-pm;
-			qcom,clk-rates = <400000 25000000 50000000 100000000 \
-			 192000000>;
-			qcom,bus-speed-mode = "HS200_1p8v", "DDR_1p8v";
 
 			status = "disabled";
 		};
@@ -1272,7 +1095,6 @@
 				 <&gcc GCC_NSSNOC_QOSGEN_REF_CLK>,
 				 <&gcc GCC_NSSNOC_SNOC_CLK>,
 				 <&gcc GCC_NSSNOC_TIMEOUT_REF_CLK>,
-				 <&gcc GCC_MEM_NOC_UBI32_CLK>,
 				 <&gcc GCC_NSS_CE_AXI_CLK>,
 				 <&gcc GCC_NSS_CE_APB_CLK>,
 				 <&gcc GCC_NSSNOC_CE_AXI_CLK>,
@@ -1281,29 +1103,25 @@
 				 <&gcc GCC_UBI0_CORE_CLK>,
 				 <&gcc GCC_UBI0_AHB_CLK>,
 				 <&gcc GCC_UBI0_AXI_CLK>,
-				 <&gcc GCC_UBI0_NC_AXI_CLK>,
-				 <&gcc GCC_UBI0_UTCM_CLK>,
-				 <&gcc GCC_SNOC_NSSNOC_CLK>;
+				 <&gcc GCC_UBI0_NC_AXI_CLK>;
 			clock-names = "nss-noc-clk", "nss-ptp-ref-clk",
 				      "nss-csr-clk", "nss-cfg-clk",
 				      "nss-nssnoc-qosgen-ref-clk",
 				      "nss-nssnoc-snoc-clk",
 				      "nss-nssnoc-timeout-ref-clk",
-				      "nss-mem-noc-ubi32-clk",
 				      "nss-ce-axi-clk", "nss-ce-apb-clk",
 				      "nss-nssnoc-ce-axi-clk",
 				      "nss-nssnoc-ce-apb-clk",
 				      "nss-nssnoc-ahb-clk",
 				      "nss-core-clk", "nss-ahb-clk",
-				      "nss-axi-clk", "nss-nc-axi-clk",
-				      "nss-utcm-clk", "nss-snoc-nssnoc-clk";
+				      "nss-axi-clk", "nss-nc-axi-clk";
 			qcom,id = <0>;
 			qcom,num-queue = <4>;
 			qcom,num-irq = <9>;
 			qcom,num-pri = <4>;
 			qcom,load-addr = <0x40000000>;
-			qcom,low-frequency = <187200000>;
-			qcom,mid-frequency = <748800000>;
+			qcom,low-frequency = <748800000>;
+			qcom,mid-frequency = <1497600000>;
 			qcom,max-frequency = <1497600000>;
 			qcom,bridge-enabled;
 			qcom,ipv4-enabled;
@@ -1315,7 +1133,6 @@
 			qcom,l2tpv2-enabled;
 			qcom,gre-enabled;
 			qcom,gre-redir-enabled;
-			qcom,gre-redir-mark-enabled;
 			qcom,map-t-enabled;
 			qcom,portid-enabled;
 			qcom,ppe-enabled;
@@ -1329,15 +1146,10 @@
 			qcom,dtls-enabled;
 			qcom,crypto-enabled;
 			qcom,ipsec-enabled;
-			qcom,qvpn-enabled;
-			qcom,pvxlan-enabled;
-			qcom,clmap-enabled;
 		};
 
 		nss_crypto: qcom,nss_crypto {
 			compatible = "qcom,nss-crypto";
-			#address-cells = <1>;
-			#size-cells = <1>;
 			qcom,max-contexts = <64>;
 			qcom,max-context-size = <32>;
 			ranges;
@@ -1351,7 +1163,7 @@
 					<&gcc GCC_CRYPTO_PPE_CLK>;
 				clock-names = "crypto_clk", "crypto_nocclk",
 						"crypto_ppeclk";
-				clock-frequency = /bits/ 64 <300000000 300000000 300000000>;
+				clock-frequency = /bits/ 64 <600000000 600000000 300000000>;
 				qcom,dma-mask = <0xff>;
 				qcom,transform-enabled;
 				qcom,aes128-cbc;
@@ -1399,18 +1211,6 @@
 				qcom,aes192-ctr-sha256-hmac;
 				qcom,aes256-ctr-sha256-hmac;
 				qcom,3des-cbc-sha256-hmac;
-				qcom,aes128-cbc-sha384-hmac;
-				qcom,aes192-cbc-sha384-hmac;
-				qcom,aes256-cbc-sha384-hmac;
-				qcom,aes128-ctr-sha384-hmac;
-				qcom,aes192-ctr-sha384-hmac;
-				qcom,aes256-ctr-sha384-hmac;
-				qcom,aes128-cbc-sha512-hmac;
-				qcom,aes192-cbc-sha512-hmac;
-				qcom,aes256-cbc-sha512-hmac;
-				qcom,aes128-ctr-sha512-hmac;
-				qcom,aes192-ctr-sha512-hmac;
-				qcom,aes256-ctr-sha512-hmac;
 
 				engine0 {
 					reg_offset = <0x80000>;
@@ -1463,129 +1263,10 @@
 			wdt-max-timeout = <32>;
 		};
 
-		mdio@90000 {
-			#address-cells = <1>;
-			#size-cells = <1>;
-			compatible = "qcom,qca-mdio", "qcom,ipq40xx-mdio";
-			reg = <0x90000 0x64>;
-			status = "disabled";
-		};
-
 		ess-switch@3a000000 {
 			compatible = "qcom,ess-switch-ipq60xx";
 			reg = <0x3a000000 0x1000000>;
 			switch_access_mode = "local bus";
-			clocks = <&gcc GCC_CMN_12GPLL_AHB_CLK>,
-				 <&gcc GCC_CMN_12GPLL_SYS_CLK>,
-				 <&gcc GCC_UNIPHY0_AHB_CLK>,
-				 <&gcc GCC_UNIPHY0_SYS_CLK>,
-				 <&gcc GCC_UNIPHY1_AHB_CLK>,
-				 <&gcc GCC_UNIPHY1_SYS_CLK>,
-				 <&gcc GCC_PORT1_MAC_CLK>,
-				 <&gcc GCC_PORT2_MAC_CLK>,
-				 <&gcc GCC_PORT3_MAC_CLK>,
-				 <&gcc GCC_PORT4_MAC_CLK>,
-				 <&gcc GCC_PORT5_MAC_CLK>,
-				 <&gcc GCC_NSS_PPE_CLK>,
-				 <&gcc GCC_NSS_PPE_CFG_CLK>,
-				 <&gcc GCC_NSSNOC_PPE_CLK>,
-				 <&gcc GCC_NSSNOC_PPE_CFG_CLK>,
-				 <&gcc GCC_NSS_EDMA_CLK>,
-				 <&gcc GCC_NSS_EDMA_CFG_CLK>,
-				 <&gcc GCC_NSS_PPE_IPE_CLK>,
-				 <&gcc GCC_MDIO_AHB_CLK>,
-				 <&gcc GCC_NSS_NOC_CLK>,
-				 <&gcc GCC_NSSNOC_SNOC_CLK>,
-				 <&gcc GCC_NSS_CRYPTO_CLK>,
-				 <&gcc GCC_NSS_PTP_REF_CLK>,
-				 <&gcc GCC_NSS_PORT1_RX_CLK>,
-				 <&gcc GCC_NSS_PORT1_TX_CLK>,
-				 <&gcc GCC_NSS_PORT2_RX_CLK>,
-				 <&gcc GCC_NSS_PORT2_TX_CLK>,
-				 <&gcc GCC_NSS_PORT3_RX_CLK>,
-				 <&gcc GCC_NSS_PORT3_TX_CLK>,
-				 <&gcc GCC_NSS_PORT4_RX_CLK>,
-				 <&gcc GCC_NSS_PORT4_TX_CLK>,
-				 <&gcc GCC_NSS_PORT5_RX_CLK>,
-				 <&gcc GCC_NSS_PORT5_TX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT1_RX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT1_TX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT2_RX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT2_TX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT3_RX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT3_TX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT4_RX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT4_TX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT5_RX_CLK>,
-				 <&gcc GCC_UNIPHY0_PORT5_TX_CLK>,
-				 <&gcc GCC_UNIPHY1_PORT5_RX_CLK>,
-				 <&gcc GCC_UNIPHY1_PORT5_TX_CLK>,
-				 <&gcc NSS_PORT5_RX_CLK_SRC>,
-				 <&gcc NSS_PORT5_TX_CLK_SRC>,
-				 <&gcc GCC_SNOC_NSSNOC_CLK>;
-			clock-names = "cmn_ahb_clk", "cmn_sys_clk",
-					"uniphy0_ahb_clk", "uniphy0_sys_clk",
-					"uniphy1_ahb_clk", "uniphy1_sys_clk",
-					"port1_mac_clk", "port2_mac_clk",
-					"port3_mac_clk", "port4_mac_clk",
-					"port5_mac_clk",
-					"nss_ppe_clk", "nss_ppe_cfg_clk",
-					"nssnoc_ppe_clk", "nssnoc_ppe_cfg_clk",
-					"nss_edma_clk", "nss_edma_cfg_clk",
-					"nss_ppe_ipe_clk",
-					"gcc_mdio_ahb_clk", "gcc_nss_noc_clk",
-					"gcc_nssnoc_snoc_clk",
-					"gcc_nss_crypto_clk",
-					"gcc_nss_ptp_ref_clk",
-					"nss_port1_rx_clk", "nss_port1_tx_clk",
-					"nss_port2_rx_clk", "nss_port2_tx_clk",
-					"nss_port3_rx_clk", "nss_port3_tx_clk",
-					"nss_port4_rx_clk", "nss_port4_tx_clk",
-					"nss_port5_rx_clk", "nss_port5_tx_clk",
-					"uniphy0_port1_rx_clk",
-					"uniphy0_port1_tx_clk",
-					"uniphy0_port2_rx_clk",
-					"uniphy0_port2_tx_clk",
-					"uniphy0_port3_rx_clk",
-					"uniphy0_port3_tx_clk",
-					"uniphy0_port4_rx_clk",
-					"uniphy0_port4_tx_clk",
-					"uniphy0_port5_rx_clk",
-					"uniphy0_port5_tx_clk",
-					"uniphy1_port5_rx_clk",
-					"uniphy1_port5_tx_clk",
-					"nss_port5_rx_clk_src",
-					"nss_port5_tx_clk_src",
-					"gcc_snoc_nssnoc_clk";
-			resets = <&gcc GCC_PPE_FULL_RESET>,
-				 <&gcc GCC_UNIPHY0_SOFT_RESET>,
-				 <&gcc GCC_UNIPHY0_XPCS_RESET>,
-				 <&gcc GCC_UNIPHY1_SOFT_RESET>,
-				 <&gcc GCC_UNIPHY1_XPCS_RESET>,
-				 <&gcc GCC_NSSPORT1_RESET>,
-				 <&gcc GCC_NSSPORT2_RESET>,
-				 <&gcc GCC_NSSPORT3_RESET>,
-				 <&gcc GCC_NSSPORT4_RESET>,
-				 <&gcc GCC_NSSPORT5_RESET>,
-				 <&gcc GCC_UNIPHY0_PORT1_ARES>,
-				 <&gcc GCC_UNIPHY0_PORT2_ARES>,
-				 <&gcc GCC_UNIPHY0_PORT3_ARES>,
-				 <&gcc GCC_UNIPHY0_PORT4_ARES>,
-				 <&gcc GCC_UNIPHY0_PORT5_ARES>,
-				 <&gcc GCC_UNIPHY0_PORT_4_5_RESET>,
-				 <&gcc GCC_UNIPHY0_PORT_4_RESET>;
-			reset-names = "ppe_rst", "uniphy0_soft_rst",
-					"uniphy0_xpcs_rst", "uniphy1_soft_rst",
-					"uniphy1_xpcs_rst", "nss_port1_rst",
-					"nss_port2_rst", "nss_port3_rst",
-					"nss_port4_rst", "nss_port5_rst",
-					"uniphy0_port1_dis",
-					"uniphy0_port2_dis",
-					"uniphy0_port3_dis",
-					"uniphy0_port4_dis",
-					"uniphy0_port5_dis",
-					"uniphy0_port_4_5_rst",
-					"uniphy0_port_4_rst";
 			switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
 			switch_lan_bmp = <0x1e>; /* lan port bitmap */
 			switch_wan_bmp = <0x20>; /* wan port bitmap */
@@ -1869,12 +1550,6 @@
 			};
 		};
 
-		ess-uniphy@7a00000 {
-			compatible = "qcom,ess-uniphy";
-			reg = <0x7a00000 0x30000>;
-			uniphy_access_mode = "local bus";
-		};
-
 		wifi0: wifi@c000000 {
 			compatible = "qcom,cnss-qca6018";
 			reg = <0xc000000 0x1000000>;
@@ -1886,8 +1561,8 @@
 		#else
 			qcom,tgt-mem-mode = <0>;
 		#endif
-			qcom,bdf-addr = <0x4ABC0000 0x4ABC0000 0x4ABC0000>;
-			qcom,caldb-addr = <0x4B500000 0x4B500000 0x4B500000>;
+			qcom,bdf-addr = <0x4B900000 0x4B900000 0x4B900000>;
+			qcom,caldb-addr = <0x4B940000 0x4B940000 0x4B940000>;
 			interrupts = <0 320 1>, /* o_wcss_apps_intr[0] =  */
 			<0 319 1>,
 			<0 318 1>,
@@ -2000,6 +1675,47 @@
 			status = "ok";
 		};
 
+		smmu500: arm,smmu@1E00000 {
+			compatible = "arm,smmu-v2";
+			reg = <0x01E00000 0x40000>;
+			#iommu-cells = <1>;
+			#global-interrupts = <1>;
+			interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 70 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 71 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 73 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 240 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 242 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 245 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 246 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 58 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 60 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 76 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 77 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 80 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 94 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 102 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 103 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 104 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 106 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
 		msm_imem: qcom,msm-imem@8600000 {
 			compatible = "qcom,msm-imem";
 			reg = <0x08600000 0x1000>;
@@ -2014,51 +1730,17 @@
 		};
 
 		qca,scm_restart_reason {
-			compatible = "qca_ipq6018,scm_restart_reason";
-			reg = <0x0193d000 0x14>;
+			compatible = "qca,scm_restart_reason";
 		};
-
-		slim_aud: slim@a2c0000 {
-			cell-index = <1>;
-			compatible = "qcom,slim-ngd";
-			reg = <0xA2C0000 0x2c000>,
-				<0xA284000 0x2a000>;
-			reg-names = "slimbus_physical", "slimbus_bam_physical";
-			interrupts = <0 31 0>, <0 32 0>;
-			interrupt-names = "slimbus_irq", "slimbus_bam_irq";
-			qcom,apps-ch-pipes = <0x7c0000>;
-			qcom,ea-pc = <0x320>;
-			status = "disabled";
-		};
-
-		tzlog: qca,tzlog {
-			compatible = "qca,tzlog_ipq6018";
-			interrupts = <GIC_SPI 244 IRQ_TYPE_EDGE_RISING>;
-			qca,tzbsp-diag-buf-size = <0x3000>;
-			qca,hyp-enabled;
-			hyp-scm-cmd-id = <0xA>;
-		};
-
-		qcom,rpm-log@29fc00 {
-			compatible = "qcom,rpm-log";
-			reg = <0x29fc00 0x4000>;
-			qcom,rpm-addr-phys = <0x200000>;
-			qcom,offset-version = <4>;
-			qcom,offset-page-buffer-addr = <36>;
-			qcom,offset-log-len = <40>;
-			qcom,offset-log-len-mask = <44>;
-			qcom,offset-page-indices = <56>;
-		};
-
 	};
 
-	psci: psci {
+	psci {
 		compatible = "arm,psci-1.0";
 		method = "smc";
 		status = "ok";
 	};
 
-	cpus: cpus {
+	cpus {
 		#address-cells = <0x1>;
 		#size-cells = <0x0>;
 
@@ -2069,8 +1751,6 @@
 			enable-method = "psci";
 			qcom,acc = <&acc0>;
 			next-level-cache = <&L2_0>;
-			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
-			clock-names = "cpu";
 
 			L2_0: l2-cache {
 				compatible = "cache";
@@ -2085,8 +1765,6 @@
 			qcom,acc = <&acc1>;
 			reg = <0x1>;
 			next-level-cache = <&L2_0>;
-			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
-			clock-names = "cpu";
 		};
 
 		CPU2: cpu@2 {
@@ -2096,8 +1774,6 @@
 			qcom,acc = <&acc2>;
 			reg = <0x2>;
 			next-level-cache = <&L2_0>;
-			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
-			clock-names = "cpu";
 		};
 
 		CPU3: cpu@3 {
@@ -2107,29 +1783,19 @@
 			qcom,acc = <&acc3>;
 			reg = <0x3>;
 			next-level-cache = <&L2_0>;
-			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
-			clock-names = "cpu";
 		};
 	};
 
-	qseecom: qseecom {
-		compatible = "ipq6018-qseecom";
-		status = "disabled";
-	};
-
-	firmware: firmware {
+	firmware {
 		scm {
 			compatible = "qcom,scm-ipq6018";
 		};
 		qfprom {
 			compatible = "qcom,qfprom-sec";
-			img-addr = <0x4A100000>;
-			img-size = <0x00500000>;
-			scm-cmd-id = <0x1F>;
 		};
 	};
 
-	pmuv8: pmu {
+	pmu {
 		compatible = "arm,armv8-pmuv3";
 		interrupts = <GIC_PPI 7 (GIC_CPU_MASK_SIMPLE(4) |
 					 IRQ_TYPE_LEVEL_HIGH)>;
@@ -2147,24 +1813,6 @@
 			clock-frequency = <24000000>;
 			#clock-cells = <0>;
 		};
-
-		bias_pll_cc_clk {
-			compatible = "fixed-clock";
-			clock-frequency = <300000000>;
-			#clock-cells = <0>;
-		};
-
-		bias_pll_nss_noc_clk {
-			compatible = "fixed-clock";
-			clock-frequency = <416500000>;
-			#clock-cells = <0>;
-		};
-
-		usb3phy_0_cc_pipe_clk {
-			compatible = "fixed-clock";
-			clock-frequency = <125000000>;
-			#clock-cells = <0>;
-		};
 	};
 
 	ion_dummy {
@@ -2174,7 +1822,3 @@
 };
 
 #include "qcom-ipq6018-coresight.dtsi"
-#include "qcom-ipq6018-rpm-regulator.dtsi"
-#include "qcom-ipq6018-cpr-regulator.dtsi"
-#include "qcom-ipq6018-cp-cpu.dtsi"
-#include "qcom-ipq6018-thermal.dtsi"
