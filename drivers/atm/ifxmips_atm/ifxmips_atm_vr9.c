@@ -99,7 +99,7 @@ static inline void clear_share_buffer(void);
 static inline void init_pmu(void)
 {
     //*PMU_PWDCR &= ~((1 << 29) | (1 << 22) | (1 << 21) | (1 << 19) | (1 << 18));
-    //PPE_TOP_PMU_SETUP(IFX_PMU_ENABLE);
+    PPE_TOP_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_SLL01_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_TC_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_EMA_PMU_SETUP(IFX_PMU_ENABLE);
@@ -116,7 +116,7 @@ static inline void uninit_pmu(void)
     PPE_QSB_PMU_SETUP(IFX_PMU_DISABLE);
     PPE_TPE_PMU_SETUP(IFX_PMU_DISABLE);
     DSL_DFE_PMU_SETUP(IFX_PMU_DISABLE);
-    //PPE_TOP_PMU_SETUP(IFX_PMU_DISABLE);
+    PPE_TOP_PMU_SETUP(IFX_PMU_DISABLE);
 }
 
 static inline void reset_ppe(void)
@@ -300,4 +300,11 @@ void ifx_pp32_stop(int pp32)
 
     /*  halt PP32   */
     IFX_REG_W32_MASK(0, mask, PP32_FREEZE);
+}
+
+unsigned int ifx_atm_get_qsb_clk(void)
+{
+    unsigned int shift = (IFX_REG_R32(IFX_CGU_CLKFSR) >> 28) & 0x03;
+
+    return ifx_get_fpi_hz() >> shift;
 }

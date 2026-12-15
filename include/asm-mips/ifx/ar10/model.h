@@ -49,6 +49,14 @@
    the program to operate with any other programs), even if such holder or
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
+
+
+#ifdef CONFIG_AR10_GRX390
+#define BOARD_SYSTEM_TYPE       "GRX390"
+#define SYSTEM_MODEL_NAME       "GRX390 First Version"
+#else
 #define BOARD_SYSTEM_TYPE       "AR10"
 #define SYSTEM_MODEL_NAME       "AR10 First Version"
 #endif
+#endif
+

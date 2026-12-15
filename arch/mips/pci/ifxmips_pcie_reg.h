@@ -26,61 +26,17 @@
  \ingroup IFX_PCIE  
  \brief header file for PCIe module register definition
 */
-/* PCIe Address Mapping Base */
-#define PCIE_CFG_PHY_BASE        0x1D000000UL
-#define PCIE_CFG_BASE           (KSEG1 + PCIE_CFG_PHY_BASE)
-#define PCIE_CFG_SIZE           (8 * 1024 * 1024)
 
-#define PCIE_MEM_PHY_BASE        0x1C000000UL
-#define PCIE_MEM_BASE           (KSEG1 + PCIE_MEM_PHY_BASE)
-#define PCIE_MEM_SIZE           (16 * 1024 * 1024)
-#define PCIE_MEM_PHY_END        (PCIE_MEM_PHY_BASE + PCIE_MEM_SIZE - 1)
-
-#define PCIE_IO_PHY_BASE         0x1D800000UL
-#define PCIE_IO_BASE            (KSEG1 + PCIE_IO_PHY_BASE)
-#define PCIE_IO_SIZE            (1 * 1024 * 1024)
-#define PCIE_IO_PHY_END         (PCIE_IO_PHY_BASE + PCIE_IO_SIZE - 1)
-
-#define PCIE_RC_CFG_BASE        (KSEG1 + 0x1D900000)
-#define PCIE_APP_LOGIC_REG      (KSEG1 + 0x1E100900)
-#define PCIE_MSI_PHY_BASE        0x1F600000UL
-
-#define PCIE_PDI_PHY_BASE        0x1F106800UL
-#define PCIE_PDI_BASE           (KSEG1 + PCIE_PDI_PHY_BASE)
-#define PCIE_PDI_SIZE            0x400
-
-#define PCIE1_CFG_PHY_BASE        0x19000000UL
-#define PCIE1_CFG_BASE           (KSEG1 + PCIE1_CFG_PHY_BASE)
-#define PCIE1_CFG_SIZE           (8 * 1024 * 1024)
-
-#define PCIE1_MEM_PHY_BASE        0x18000000UL
-#define PCIE1_MEM_BASE           (KSEG1 + PCIE1_MEM_PHY_BASE)
-#define PCIE1_MEM_SIZE           (16 * 1024 * 1024)
-#define PCIE1_MEM_PHY_END        (PCIE1_MEM_PHY_BASE + PCIE1_MEM_SIZE - 1)
-
-#define PCIE1_IO_PHY_BASE         0x19800000UL
-#define PCIE1_IO_BASE            (KSEG1 + PCIE1_IO_PHY_BASE)
-#define PCIE1_IO_SIZE            (1 * 1024 * 1024)
-#define PCIE1_IO_PHY_END         (PCIE1_IO_PHY_BASE + PCIE1_IO_SIZE - 1)
-
-#define PCIE1_RC_CFG_BASE        (KSEG1 + 0x19900000)
-#define PCIE1_APP_LOGIC_REG      (KSEG1 + 0x1E100700)
-#define PCIE1_MSI_PHY_BASE        0x1F400000UL
-
-#define PCIE1_PDI_PHY_BASE        0x1F700400UL
-#define PCIE1_PDI_BASE           (KSEG1 + PCIE1_PDI_PHY_BASE)
-#define PCIE1_PDI_SIZE            0x400
-
-#define PCIE_CFG_PORT_TO_BASE(X)     ((X) > 0 ? (PCIE1_CFG_BASE) : (PCIE_CFG_BASE))
-#define PCIE_MEM_PORT_TO_BASE(X)     ((X) > 0 ? (PCIE1_MEM_BASE) : (PCIE_MEM_BASE))
-#define PCIE_IO_PORT_TO_BASE(X)      ((X) > 0 ? (PCIE1_IO_BASE) : (PCIE_IO_BASE))
-#define PCIE_MEM_PHY_PORT_TO_BASE(X) ((X) > 0 ? (PCIE1_MEM_PHY_BASE) : (PCIE_MEM_PHY_BASE))
-#define PCIE_MEM_PHY_PORT_TO_END(X)  ((X) > 0 ? (PCIE1_MEM_PHY_END) : (PCIE_MEM_PHY_END))
-#define PCIE_IO_PHY_PORT_TO_BASE(X)  ((X) > 0 ? (PCIE1_IO_PHY_BASE) : (PCIE_IO_PHY_BASE))
-#define PCIE_IO_PHY_PORT_TO_END(X)   ((X) > 0 ? (PCIE1_IO_PHY_END) : (PCIE_IO_PHY_END))
-#define PCIE_APP_PORT_TO_BASE(X)     ((X) > 0 ? (PCIE1_APP_LOGIC_REG) : (PCIE_APP_LOGIC_REG))
-#define PCIE_RC_PORT_TO_BASE(X)      ((X) > 0 ? (PCIE1_RC_CFG_BASE) : (PCIE_RC_CFG_BASE))
-#define PCIE_PHY_PORT_TO_BASE(X)     ((X) > 0 ? (PCIE1_PDI_BASE) : (PCIE_PDI_BASE))
+#define PCIE_CFG_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.cfg_base) 
+#define PCIE_MEM_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.mem_base) 
+#define PCIE_IO_PORT_TO_BASE(X)       (g_pcie_port_defs[(X)].port_to_addr.io_base) 
+#define PCIE_MEM_PHY_PORT_TO_BASE(X)  (g_pcie_port_defs[(X)].port_to_addr.mem_phy_base) 
+#define PCIE_MEM_PHY_PORT_TO_END(X)   (g_pcie_port_defs[(X)].port_to_addr.mem_phy_end) 
+#define PCIE_IO_PHY_PORT_TO_BASE(X)   (g_pcie_port_defs[(X)].port_to_addr.io_phy_base) 
+#define PCIE_IO_PHY_PORT_TO_END(X)    (g_pcie_port_defs[(X)].port_to_addr.io_phy_end) 
+#define PCIE_APP_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.app_logic_base) 
+#define PCIE_RC_PORT_TO_BASE(X)       (g_pcie_port_defs[(X)].port_to_addr.rc_addr_base) 
+#define PCIE_PHY_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.phy_base) 
 
 /* PCIe Application Logic Register */
 /* RC Core Control Register */
@@ -278,6 +234,7 @@ enum {
                                       PCIE_IRN_RX_NON_FATAL_ERR_MSG | PCIE_IRN_RX_FATAL_ERR_MSG | \
                                       PCIE_IRN_RX_PME_MSG | PCIE_IRN_RX_PME_TURNOFF_ACK | PCIE_IRN_AHB_BR_FATAL_ERR | \
                                       PCIE_IRN_LINK_AUTO_BW_STATUS | PCIE_IRN_BW_MGT)
+
 /* PCIe RC Configuration Register */
 #define PCIE_VDID(X)                (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x00)
 
@@ -606,10 +563,10 @@ enum {
                                      PCIE_REPLAY_TIMER_TIMEOUT_ERR | PCIE_ADVISORY_NONFTAL_ERR)
 
 /* Correctable Error Mask Register */
-#define PCIE_CEMR(X)                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x114)
+#define PCIE_CEMR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x114)
 
 /* Advanced Error Capabilities and Control Register */
-#define PCIE_AECCR(X)                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x118)
+#define PCIE_AECCR(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x118)
 #define PCIE_AECCR_FIRST_ERR_PTR            0x0000001F  /* First Error Pointer */
 #define PCIE_AECCR_FIRST_ERR_PTR_S          0
 #define PCIE_AECCR_ECRC_GEN_CAP             0x00000020  /* ECRC Generation Capable */

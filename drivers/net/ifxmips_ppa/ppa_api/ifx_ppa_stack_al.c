@@ -49,8 +49,12 @@
 #define VER_MID         0
 #define VER_MINOR       3
 
-//#define IFX_PPA_KMALLOC_METHOD
-#undef IFX_PPA_KMALLOC_METHOD
+/*#define IFX_PPA_KMALLOC_METHOD*/
+
+
+#ifndef CONFIG_WAN_VLAN_SUPPORT  /*add by wanghao*/
+	#define CONFIG_WAN_VLAN_SUPPORT
+#endif
 
 
 /*
@@ -125,15 +129,6 @@
 #define MULTICAST_IP_START                      0xE0000000  /*224.0.0.0 */
 #define MULTICAST_IP_END                        0xEFFFFFFF  /*239.255.255.255*/
 
-#if defined(PPA_STACK_ENABLE_DEBUG_PRINT) && PPA_STACK_ENABLE_DEBUG_PRINT
-   static int g_ppa_dbg_stack_enable = 1;
-   #undef  dbg
-   #define dbg(format, arg...)   do { if (g_ppa_dbg_stack_enable ) ppa_printk(KERN_DEBUG ##arg); } while ( 0 )
-#else
-   #if !defined(dbg)
-      #define dbg(format, arg...)
-   #endif
-#endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
 #define VLAN_DEV_INFO vlan_dev_info
@@ -162,6 +157,7 @@
 
 extern uint32_t __div64_32(uint64_t *n, uint32_t base);
 uint32_t g_ppa_dbg_enable = DBG_ENABLE_MASK_ERR;
+uint32_t max_print_num=~0;
 
 
 /*
@@ -199,7 +195,7 @@ static INLINE struct dst_entry *ppa_dst(const PPA_BUF *buf);
 static INLINE struct net_device *ppa_dev_get_by_name(const PPA_IFNAME *ifname);
 static INLINE int ppa_dev_is_br(PPA_NETIF *netif);
 static uint8_t *ppa_get_transport_header(const PPA_BUF *ppa_buf);
-static INLINE struct net_device *ppa_dev_get_by_idx(const struct net_device *dev, const int idx);
+//static INLINE struct net_device *ppa_dev_get_by_idx(const struct net_device *dev, const int idx);
 
 /*
  * ####################################
@@ -318,9 +314,9 @@ uint8_t ppa_get_ipv6_l4_proto(PPA_BUF *ppa_buf)
 }
 
 uint8_t ppa_get_ipv6_tos(PPA_BUF *ppa_buf)
-{
-    struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
-    return ip6hdr->priority;
+{     
+    return (( ntohl(*(uint32_t *)ipv6_hdr(ppa_buf)) >> 20 ) & 0xFF);
+    
 }
 
 PPA_IPADDR ppa_get_ipv6_saddr(PPA_BUF *ppa_buf)
@@ -565,34 +561,42 @@ void ppa_get_pkt_rx_dst_mac_addr(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN])
 }
 
 /*
- *  If it is multicast packet, then return multicast ip address, otherwise return 0.
+ *  If it is multicast packet, then return multicast dst & src ip address and success, otherwise return failure(-1).
  *  Note, this function will be called at bridge level and ip stack level.
  *  i.e. skb->data point to mac header or ip header
  */
-IPADDR ppa_get_pkt_src_ip2(PPA_BUF *ppa_buf)
+int ppa_get_multicast_pkt_ip(PPA_BUF *ppa_buf, void *dst_ip, void *src_ip)
 {
     /*  note, here ppa_buf may be L2 level, or L3 level. So we have to move pointer to get its real ip  */
     uint16_t protocol = ppa_buf->protocol;
     uint8_t *p;
+    IP_ADDR_C *dstip,*srcip;
 
     p = (uint8_t *) ppa_buf->data;
 
+    if(!dst_ip || !src_ip){
+        return IFX_FAILURE;
+    }
+
+    dstip = (IP_ADDR_C *)dst_ip;
+    srcip = (IP_ADDR_C *)src_ip;
+    
     if( p[0] == 0x01 ) // we regard it a l2 level packet if first byte is 0x01 ( multicast mac address, otherwise we think it is a ip packet.
     {
 #if defined(PPA_STACK_ENABLE_DEBUG_PRINT) && PPA_STACK_ENABLE_DEBUG_PRINT
         {
             int i;
-            dbg("ppa_get_pkt_src_ip2(protocol=%x)-1:", ppa_buf->protocol);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ppa_get_pkt_src_ip2(protocol=%x)-1:", ppa_buf->protocol);
             for ( i = 0; i < 30; i++ )
-                dbg("%02x ", ppa_buf->data[i]);
-            dbg("\n");
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"%02x ", ppa_buf->data[i]);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"\n");
          }
 #endif
 
         p += ETH_HLEN -2;  // p point to protocol
         protocol = ( p[0] << 8 ) + p[1];
 #if defined(PPA_STACK_ENABLE_DEBUG_PRINT) && PPA_STACK_ENABLE_DEBUG_PRINT
-            dbg("protocol=%04x\n", protocol );
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"protocol=%04x\n", protocol );
 #endif
 
         while ( protocol == ETH_P_8021Q )
@@ -602,7 +606,7 @@ IPADDR ppa_get_pkt_src_ip2(PPA_BUF *ppa_buf)
 
             protocol = ( p[0] << 8 ) + p[1];
 #if defined(PPA_STACK_ENABLE_DEBUG_PRINT) && PPA_STACK_ENABLE_DEBUG_PRINT
-                dbg("protocol=%04x\n", protocol);
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"protocol=%04x\n", protocol);
 #endif
         }
 
@@ -610,12 +614,12 @@ IPADDR ppa_get_pkt_src_ip2(PPA_BUF *ppa_buf)
         {
             int i;
 
-            dbg("p index=%d\n", (char *)p - (char *)ppa_buf->data);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"p index=%d\n", (char *)p - (char *)ppa_buf->data);
 
-            dbg("ppa_get_pkt_src_ip2(protocol=%x )-2:", ppa_buf->protocol);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ppa_get_pkt_src_ip2(protocol=%x )-2:", ppa_buf->protocol);
             for ( i = 0; i < 30; i++ )
-                dbg("%02x ", ppa_buf->data[i]);
-            dbg("\n");
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"%02x ", ppa_buf->data[i]);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"\n");
         }
 #endif
     }
@@ -624,18 +628,32 @@ IPADDR ppa_get_pkt_src_ip2(PPA_BUF *ppa_buf)
     {
         struct iphdr *iph = (struct iphdr *)p;
 
-        if ( iph->daddr >= MULTICAST_IP_START && iph->daddr<= MULTICAST_IP_END )
-            return iph->daddr;
-        else
-            return 0;
+        if ( iph->daddr >= MULTICAST_IP_START && iph->daddr<= MULTICAST_IP_END ){
+            
+            dstip->f_ipv6 = srcip->f_ipv6 = 0;
+            dstip->ip.ip = iph->daddr;
+            srcip->ip.ip = iph->saddr;
+            
+            return IFX_SUCCESS;
+        }
+        return IFX_FAILURE;
     }
     else if( protocol == ETH_P_IPV6 )
     {
-        /*  at present we don't support ipv6    */
-        return 0;
+        struct ipv6hdr *ip6hdr = (struct ipv6hdr *)p;
+
+        if(ipv6_addr_is_multicast(&ip6hdr->daddr)){
+            
+            dstip->f_ipv6 = srcip->f_ipv6 = 1;
+            ppa_memcpy(dstip->ip.ip6, &ip6hdr->daddr, sizeof(dstip->ip.ip6));
+            ppa_memcpy(srcip->ip.ip6, &ip6hdr->saddr, sizeof(srcip->ip.ip6));
+            
+            return IFX_SUCCESS;
+        }
+        return IFX_FAILURE;
     }
 
-    return 0;
+    return IFX_FAILURE;
 }
 
 PPA_NETIF *ppa_get_pkt_src_if(PPA_BUF *ppa_buf)
@@ -657,6 +675,13 @@ uint32_t ppa_get_pkt_priority(PPA_BUF *ppa_buf)
     if( ppa_buf ) return ppa_buf->priority;
     else return 0;
 }
+
+uint32_t ppa_get_skb_mark(PPA_BUF *ppa_buf)
+{
+    if( ppa_buf ) return ppa_buf->mark;
+    else return 0;
+}
+
 
 uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri)
 {
@@ -712,7 +737,7 @@ int32_t ppa_pppoe_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNA
 uint32_t ppa_check_is_ppp_netif(PPA_NETIF *netif)
 {
 #if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-    return (netif->type != ARPHRD_SIT && (netif->flags & IFF_POINTOPOINT) ? 1 : 0);
+    return ((netif->type != ARPHRD_SIT && netif->type != ARPHRD_TUNNEL6) && (netif->flags & IFF_POINTOPOINT) ? 1 : 0);
 #else
     return 0;
 #endif
@@ -726,7 +751,7 @@ uint32_t ppa_check_is_pppoe_netif(PPA_NETIF *netif)
     if ( !(netif->flags & IFF_POINTOPOINT) )
         return 0;
 
-    if(netif->type == ARPHRD_SIT) //6rd device
+    if(netif->type == ARPHRD_SIT || netif->type == ARPHRD_TUNNEL6) //6rd device or ip6 tunnel
         return 0;
 
     return ppa_pppoe_get_pppoe_addr(netif, &pa) == IFX_SUCCESS ? 1 : 0;
@@ -766,7 +791,7 @@ static int32_t ppa_get_6rd_dst_mac(struct net_device *dev, uint8_t *mac)
 
     phy_dev = ppa_get_6rd_phyif_fn(dev);
     if(!phy_dev){
-        printk("%s: cannot get infrastructural device\n", __FUNCTION__);
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"cannot get infrastructural device\n");
         return IFX_ENOTAVAIL;
     }
         /* First need to check if PPP output interface */
@@ -800,6 +825,50 @@ static int32_t ppa_get_6rd_dst_mac(struct net_device *dev, uint8_t *mac)
 
 }
 
+static int32_t ppa_get_dslite_dst_mac(struct net_device *dev, uint8_t *mac)
+{
+#if defined(CONFIG_IPV6_TUNNEL) || defined(CONFIG_IPV6_TUNNEL_MODULE)
+    struct net_device *phy_dev;
+
+    if(!ppa_get_ip4ip6_phyif_fn)
+        return IFX_ENOTAVAIL;
+
+    phy_dev = ppa_get_ip4ip6_phyif_fn(dev);
+    if(!phy_dev){
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"cannot get infrastructural device\n");
+        return IFX_ENOTAVAIL;
+    }
+        /* First need to check if PPP output interface */
+    if ( ppa_check_is_ppp_netif(phy_dev) )
+    {
+#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
+        /* Check if PPPoE interface */
+        if ( !ppa_check_is_pppoe_netif(phy_dev) )
+        {
+            printk("not pppoe netif: %s\n", phy_dev->name);
+            return IFX_ENOTPOSSIBLE;
+        }
+        /* Determine PPPoE MAC address */
+        if( ppa_pppoe_get_dst_mac(phy_dev, mac) == IFX_SUCCESS){
+            return IFX_SUCCESS;
+        }
+#else
+        //printk("failed in getting PPPoE mac\n");
+        return IFX_ENOTPOSSIBLE;
+#endif
+     }else{
+        if(ppa_get_ip4ip6_dmac_fn != NULL && ppa_get_ip4ip6_dmac_fn(dev, mac) == IFX_SUCCESS){
+            return IFX_SUCCESS;
+        }
+     }
+
+     return IFX_ENOTAVAIL;
+#else
+    return IFX_EPERM;
+#endif
+
+}
+
 int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PPA_ETH_ALEN])
 {
     int32_t ret;
@@ -812,6 +881,10 @@ int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PP
 
     if(ppa_buf->dev->type == ARPHRD_SIT){
         return ppa_get_6rd_dst_mac(ppa_buf->dev, mac);
+    }
+
+    if(ppa_buf->dev->type == ARPHRD_TUNNEL6){
+        return ppa_get_dslite_dst_mac(ppa_buf->dev, mac);
     }
     /* First need to check if PPP output interface */
     if ( ppa_check_is_ppp_netif(ppa_buf->dev) )
@@ -921,7 +994,16 @@ void ppa_put_netif(PPA_NETIF *netif)
     dev_put(netif);
 }
 
-int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
+PPA_NETIF *ppa_get_br_dev(PPA_NETIF *netif)
+{
+    if(netif && netif->br_port){
+        return netif->br_port->br->dev;
+    }
+
+    return NULL;
+}
+
+int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN], uint32_t flag_down_only)
 {
   #if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
     if ( ppa_check_is_pppoe_netif(netif) )
@@ -931,14 +1013,14 @@ int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
         if ( ppa_pppoe_get_eth_netif(netif, name) || !(netif = ppa_get_netif(name)) )
         {
             ppa_memset(mac, 0, PPA_ETH_ALEN);
-            dbg("Cannot get ppa netif %s address!", netif->name);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Cannot get ppa netif %s address!", netif->name);
             return IFX_ENOTAVAIL;
         }
     }
   #endif
     if ( netif->type == ARPHRD_ETHER || netif->type == ARPHRD_EETHER )
     {
-        if ( netif->br_port == NULL )
+        if ( netif->br_port == NULL || flag_down_only )
             ppa_memcpy(mac, netif->dev_addr, PPA_ETH_ALEN);
         else
             ppa_memcpy(mac, netif->br_port->br->dev->dev_addr, PPA_ETH_ALEN);
@@ -951,9 +1033,19 @@ int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
         if ( ppa_get_6rd_phyif_fn == NULL || (netif = ppa_get_6rd_phyif_fn(netif)) == NULL )
             return IFX_ENOTAVAIL;
         else
-            return ppa_get_netif_hwaddr(netif, mac);
+            return ppa_get_netif_hwaddr(netif, mac, flag_down_only);
     }
 #endif
+#if defined(CONFIG_IPV6_TUNNEL) || defined(CONFIG_IPV6_TUNNEL_MODULE)
+    else if ( netif->type == ARPHRD_TUNNEL6)
+    {
+        if ( ppa_get_ip4ip6_phyif_fn == NULL || (netif = ppa_get_ip4ip6_phyif_fn(netif)) == NULL )
+            return IFX_ENOTAVAIL;
+        else
+            return ppa_get_netif_hwaddr(netif, mac, flag_down_only);
+    }
+#endif
+
     else
     {
         return IFX_ENOTAVAIL;
@@ -961,7 +1053,6 @@ int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
 
     return IFX_SUCCESS;
 
-//    printk("+++ ppa_get_netif_hwaddr(%s): (br_port == %08X ) %02X:%02X:%02X:%02X:%02X:%02X\n", netif->name, (uint32_t)netif->br_port, (uint32_t)mac[0], (uint32_t)mac[1], (uint32_t)mac[2], (uint32_t)mac[3], (uint32_t)mac[4], (uint32_t)mac[5]);
 }
 
 PPA_IFNAME *ppa_get_netif_name(PPA_NETIF *netif)
@@ -1020,17 +1111,37 @@ int32_t ppa_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy
 
     if( netif->type == ARPHRD_SIT){ //6RD device
         if(ppa_get_6rd_phyif_fn == NULL || (netif = ppa_get_6rd_phyif_fn(netif)) == NULL){
-            dbg("%s : 6RD, cannot get physical device\n", __FUNCTION__);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"6RD, cannot get physical device\n");
             return IFX_FAILURE;
 
         }else{
-            dbg("6RD physical device name: %s \n", netif->name);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"6RD physical device name: %s \n", netif->name);
         }
 
         return ppa_get_physical_if(netif, NULL, phy_ifname);
 
     }
  #endif
+
+ #if defined(CONFIG_IPV6_TUNNEL) || defined(CONFIG_IPV6_TUNNEL_MODULE)
+
+    if( netif->type == ARPHRD_TUNNEL6){ //ipv6 tunnel device
+#if defined(CONFIG_IFX_PPA_DSLITE) && CONFIG_IFX_PPA_DSLITE
+        if(ppa_get_ip4ip6_phyif_fn == NULL || (netif = ppa_get_ip4ip6_phyif_fn(netif)) == NULL){
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"dslite, cannot get physical device\n");
+            return IFX_FAILURE;
+
+        }else{
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"dslite physical device name: %s \n", netif->name);
+        }
+
+        return ppa_get_physical_if(netif, NULL, phy_ifname);
+#else
+        return IFX_EINVAL;
+#endif
+
+    }
+ #endif   
 
     strcpy(phy_ifname, netif->name);
     return IFX_SUCCESS;
@@ -1228,13 +1339,13 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
         return IFX_ENOTAVAIL;
 
     ret = IFX_FAILURE;
-    rcu_read_lock();
+    ppa_rcu_read_lock();
     if((dst = __br_fdb_get(br,dest)) != NULL)
     {
         *p_netif = dst->dst->dev;
         ret = IFX_SUCCESS;
     }
-    rcu_read_unlock();
+    ppa_rcu_read_unlock();
     return ret;
 
 #if 0
@@ -1264,13 +1375,13 @@ int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN]
         return IFX_ENOTAVAIL;
 
     ret = IFX_FAILURE;
-    rcu_read_lock();
+    ppa_rcu_read_lock();
     if((dst = __br_fdb_get(br,mac)) != NULL)
     {
         *p_netif = dst->dst->dev;
         ret = IFX_SUCCESS;
     }
-    rcu_read_unlock();
+    ppa_rcu_read_unlock();
     return ret;
 
 #if 0
@@ -1357,14 +1468,13 @@ uint32_t ppa_check_is_special_session(PPA_BUF *ppa_buf, PPA_SESSION *p_session)
         return 1;
 
     /* XXX: Any other criteria for special sessions ? Add here */
-	
 	/* added by Chen Zexian for dns, 2012.6.25 
 	 * 如果是dns请求，则不加速。
 	 * 这里暂时先只考虑UDP，虽然dns有可能用到TCP。
 	 */ 
 	if (IPPROTO_UDP == proto)
 	{
-		if (53 == tcph->dest)
+		if (53 == tcph->dest || 53 == tcph->source)
 		{
 			return 1;
 		}
@@ -1421,19 +1531,53 @@ int32_t ppa_lock_init(PPA_LOCK *p_lock)
     if ( !p_lock )
         return IFX_EINVAL;
 
-    spin_lock_init((spinlock_t *)p_lock);
+    //mutex_init(p_lock);
+    ppe_lock_init(&p_lock->lock);
     return IFX_SUCCESS;
 }
 
-void ppa_lock_get(PPA_LOCK *p_lock)
+void ppa_trace_lock_get(PPA_LOCK *p_lock)
 {
-    spin_lock_bh(p_lock);   
-   
+    ASSERT(p_lock->cnt == 0,"Lock already taken!!!, lock cnt: %d\n", p_lock->cnt);
+    if(p_lock->cnt != 0){
+        dump_stack();
+    }
+    p_lock->cnt += 1;
+}
+
+void ppa_trace_lock_release(PPA_LOCK *p_lock)
+{
+    ASSERT(p_lock->cnt == 1, "Lock already released!!!, lock cnt: %d\n", p_lock->cnt);
+    if(p_lock->cnt != 1){
+        dump_stack();
+    }
+    p_lock->cnt -= 1;
+}
+
+void ppa_lock_get(PPA_LOCK *p_lock)
+{    
+    ppa_spin_lock_bh(&p_lock->lock);
+    ppa_trace_lock_get(p_lock);
+    
 }
 
 void ppa_lock_release(PPA_LOCK *p_lock)
 {
-    spin_unlock_bh(p_lock);   
+     ppa_trace_lock_release(p_lock);
+    ppa_spin_unlock_bh(&p_lock->lock);
+}
+
+uint32_t ppa_lock_get2(PPA_LOCK *p_lock)
+{  
+    unsigned long sys_flag = 0;
+
+    spin_lock_irqsave(&p_lock->lock, sys_flag);
+    return sys_flag;
+}
+
+void ppa_lock_release2(PPA_LOCK *p_lock, uint32_t sys_flag)
+{  
+    spin_unlock_irqrestore(&p_lock->lock, (unsigned long)sys_flag);
 }
 
 void ppa_lock_destroy(PPA_LOCK *p_lock)
@@ -1470,8 +1614,7 @@ int32_t ppa_free(void *buf)
     return IFX_SUCCESS;
 }
 
-
-#ifdef IFX_PPA_KMALLOC_METHOD
+#if defined(IFX_PPA_KMALLOC_METHOD)
 #define MAX_MEM_SIZE_NUM  40
 typedef struct cache_info
 {
@@ -1699,7 +1842,7 @@ int32_t ppa_timer_add(PPA_TIMER *p_timer, uint32_t timeout_in_sec)
 
 void ppa_timer_del(PPA_TIMER *p_timer)
 {
-    del_timer(p_timer);
+    del_timer_sync(p_timer);
 }
 
 uint32_t ppa_get_time_in_10msec(void)
@@ -1741,6 +1884,22 @@ int32_t ppa_atomic_inc(PPA_ATOMIC *v)
 int32_t ppa_atomic_dec(PPA_ATOMIC *v)
 {
     return atomic_dec_if_positive(v);
+}
+
+int32_t ppa_atomic_inc_not_zero(PPA_ATOMIC *v)
+{
+    return atomic_inc_not_zero(v);
+}
+
+void ppa_hlist_replace(PPA_HLIST_NODE *old, PPA_HLIST_NODE *new)
+{
+    new->next = old->next;
+    new->pprev = old->pprev;
+    *(new->pprev) = new;
+    if(old->next)
+        new->next->pprev = &new->next;
+    old->next = LIST_POISON1;
+    old->pprev = LIST_POISON2;
 }
 
 PPA_BUF *ppa_buf_clone(PPA_BUF *buf, uint32_t flags)
@@ -1902,18 +2061,6 @@ uint32_t ppa_ioc_verify_read(void)
     return VERIFY_READ;
 }
 
-int32_t ppa_printk(const char *fmt, ...)
-{
-    va_list args;
-    int r;
-
-    va_start(args, fmt);
-    r = vprintk(fmt, args);
-    va_end(args);
-
-    return r;
-}
-
 uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf)
 {
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
@@ -1948,6 +2095,7 @@ static INLINE struct net_device *ppa_dev_get_by_name(const PPA_IFNAME *ifname)
 
 }
 
+#if 0
 static INLINE struct net_device *ppa_dev_get_by_idx(const struct net_device *dev, const int idx)
 {
     struct net_device *pdev = NULL;
@@ -1962,6 +2110,25 @@ static INLINE struct net_device *ppa_dev_get_by_idx(const struct net_device *dev
 
         return pdev;
 }
+#endif
+
+uint32_t cal_64_div(uint64_t t1, uint64_t t2)
+{ /* cal the value of t1 divided by t2 */
+    if( t1 == 0 ) return 0;
+    if( t2 == 0 ) return (uint32_t)-1;
+
+    while( (t1 > WRAPROUND_32BITS) || (t2 > WRAPROUND_32BITS) )
+    {
+        t2 = t2 >> 1;
+        t1 = t1 >> 1;
+    }
+
+    if( t1 == 0 ) return 0;
+    if( t2 == 0 ) return (uint32_t)-1;
+    
+    return (uint32_t)t1/(uint32_t)t2;
+}
+
 
 static INLINE int ppa_dev_is_br(PPA_NETIF *netif)
 {
@@ -1993,7 +2160,7 @@ EXPORT_SYMBOL(ppa_is_pkt_ipv6);
 EXPORT_SYMBOL(ppa_get_pkt_ip_proto);
 EXPORT_SYMBOL(ppa_get_pkt_ip_tos);
 EXPORT_SYMBOL(ppa_get_pkt_src_ip);
-EXPORT_SYMBOL(ppa_get_pkt_src_ip2);
+EXPORT_SYMBOL(ppa_get_multicast_pkt_ip);
 EXPORT_SYMBOL(ppa_get_pkt_ip_len);
 EXPORT_SYMBOL(ppa_get_pkt_dst_ip);
 EXPORT_SYMBOL(ppa_get_pkt_ip_string);
@@ -2004,6 +2171,8 @@ EXPORT_SYMBOL(ppa_get_pkt_rx_dst_mac_addr);
 EXPORT_SYMBOL(ppa_get_pkt_src_if);
 EXPORT_SYMBOL(ppa_get_pkt_dst_if);
 EXPORT_SYMBOL(ppa_get_pkt_priority);
+EXPORT_SYMBOL(ppa_get_skb_mark);
+
 EXPORT_SYMBOL(ppa_set_pkt_priority);
 #if !defined(CONFIG_PPPOE) && !defined(CONFIG_PPPOE_MODULE)
   EXPORT_SYMBOL(ppa_pppoe_get_pppoe_addr);
@@ -2019,6 +2188,7 @@ EXPORT_SYMBOL(ppa_get_dst_mac);
 EXPORT_SYMBOL(ppa_get_netif);
 EXPORT_SYMBOL(ppa_put_netif);
 EXPORT_SYMBOL(ppa_get_netif_hwaddr);
+EXPORT_SYMBOL(ppa_get_br_dev);
 EXPORT_SYMBOL(ppa_get_netif_name);
 EXPORT_SYMBOL(ppa_is_netif_equal);
 EXPORT_SYMBOL(ppa_is_netif_name);
@@ -2061,6 +2231,8 @@ EXPORT_SYMBOL(ppa_is_tcp_open);
 EXPORT_SYMBOL(ppa_lock_init);
 EXPORT_SYMBOL(ppa_lock_get);
 EXPORT_SYMBOL(ppa_lock_release);
+EXPORT_SYMBOL(ppa_lock_get2);
+EXPORT_SYMBOL(ppa_lock_release2);
 EXPORT_SYMBOL(ppa_lock_destroy);
 EXPORT_SYMBOL(ppa_disable_int);
 EXPORT_SYMBOL(ppa_enable_int);
@@ -2083,6 +2255,8 @@ EXPORT_SYMBOL(ppa_atomic_read);
 EXPORT_SYMBOL(ppa_atomic_set);
 EXPORT_SYMBOL(ppa_atomic_inc);
 EXPORT_SYMBOL(ppa_atomic_dec);
+EXPORT_SYMBOL(ppa_atomic_inc_not_zero);
+EXPORT_SYMBOL(ppa_hlist_replace);
 EXPORT_SYMBOL(ppa_buf_clone);
 EXPORT_SYMBOL(ppa_buf_cloned);
 EXPORT_SYMBOL(ppa_buf_get_prev);
@@ -2109,7 +2283,7 @@ EXPORT_SYMBOL(ppa_ioc_access_ok);
 EXPORT_SYMBOL(ppa_ioc_dir);
 EXPORT_SYMBOL(ppa_ioc_verify_read);
 EXPORT_SYMBOL(ppa_ioc_verify_write);
-EXPORT_SYMBOL(ppa_printk);
 EXPORT_SYMBOL(ppa_vlan_dev_get_egress_qos_mask);
 EXPORT_SYMBOL(g_ppa_dbg_enable);
-
+EXPORT_SYMBOL(max_print_num);
+EXPORT_SYMBOL(cal_64_div);

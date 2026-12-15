@@ -83,6 +83,11 @@
 #define MAX_DMA_DEVICE_NUM              5   
 /** Max num of dma channels */
 #define MAX_DMA_CHANNEL_NUM             24  
+#elif defined(CONFIG_HN1)
+/** Max num of ports */
+#define MAX_DMA_DEVICE_NUM              6
+/** Max num of dma channels */
+#define MAX_DMA_CHANNEL_NUM             28
 #else
 #error "Platform is not specified(ifx_dma_core.h)!!!\n"
 #endif
@@ -216,7 +221,7 @@ typedef struct dma_channel_info {
  when the peripheral driver need to register with DMA core device driver.
 */
 typedef struct dma_device_info {
-    char device_name[16];       /*!< Peripheral Device name */
+    char device_name[20];       /*!< Peripheral Device name */
     int port_reserved;          /*!< Reserve the device by client driver */
     int port_num;               /*!< Port number */
     ifx_dma_burst_len_t tx_burst_len;   /*!< Configure the Tx burst length */
@@ -303,4 +308,7 @@ extern int dma_device_poll(struct dma_device_info* info, int work_to_do, int *wo
 *   This function setup the class of service value for DMA channel.*/
 extern void dma_device_setup_class_val(_dma_channel_info* pCh, int cls);
 
+/** poll DMA ownership bit to ensure that rx transactions are complete
+*   to prevent descriptor errors */
+extern void poll_dma_ownership_bit(_dma_device_info *dma_dev);
 #endif /* _IFX_DMA_CORE_H_ */

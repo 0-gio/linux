@@ -58,6 +58,7 @@
     \brief FPI Slave Module 
  */
 #define IFX_PMU_MODULE_FPIS       (1)
+#define IFX_PMU_MODULE_PCIE2_PHY  IFX_PMU_MODULE_FPIS
 
 /*! \def IFX_PMU_MODULE_FPI1 
     \brief FPI bus 1 Module 
@@ -98,6 +99,7 @@
     \brief PCI Module
  */
 #define IFX_PMU_MODULE_PCI        (4)
+#define IFX_PMU_MODULE_PCIE2_CTRL  IFX_PMU_MODULE_PCI
 
 /*! \def IFX_PMU_MODULE_DMA 
     \brief DMA Module
@@ -208,6 +210,7 @@
     \brief SDIO  Module, ARX,Danube, VRX
  */
 #define IFX_PMU_MODULE_SDIO       (16)
+#define IFX_PMU_MODULE_MSI2       IFX_PMU_MODULE_SDIO
 #endif
 /*! \def IFX_PMU_MODULE_UART1 
     \brief UART1/ASC1 module
@@ -283,6 +286,7 @@
     \brief Dplus Slave module
  */
 #define IFX_PMU_MODULE_PPE_DPLUSS (24)
+#define IFX_PMU_MODULE_PDI2       IFX_PMU_MODULE_PPE_DPLUSS
 
 /*! \def IFX_PMU_MODULE_DDR_MEM 
     \brief DDR MC module
@@ -544,6 +548,7 @@ typedef struct ifx_pmu_pg {
 #define USB0_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_USB0_PHY, (__x))
 #define USB_PHY_PMU_SETUP(__x)    USB0_PHY_PMU_SETUP((__x))
 #define FPIS_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_FPIS, (__x))
+#define PCIE2_PHY_PMU_SETUP(__x)  FPIS_PMU_SETUP(__x)
 #define FPI1_PMU_SETUP(__x)       FPIS_PMU_SETUP((__x))
 #define FPI2_PMU_SETUP(__x)       FPIS_PMU_SETUP((__x))
 #define DFEV0_PMU_SETUP(__x)      ifx_pmu_set(IFX_PMU_MODULE_DFEV0, (__x))
@@ -554,6 +559,8 @@ typedef struct ifx_pmu_pg {
 #define VO_MIPS_PMU_SETUP(__x)    DFEV0_PMU_SETUP((__x))
 #define VODEC_PMU_SETUP(__x)      DFEV1_PMU_SETUP((__x))
 #define PCI_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_PCI, (__x))
+#define PCIE2_CTRL_PMU_SETUP(__x) PCI_PMU_SETUP((__x))
+
 #define DMA_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_DMA, (__x))
 #define USB0_CTRL_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_USB0_CTRL, (__x))
 #define USIF_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_USIF, (__x))
@@ -580,6 +587,7 @@ typedef struct ifx_pmu_pg {
 
 #ifndef CONFIG_AMAZON_SE
 #define SDIO_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_SDIO, (__x))
+#define MSI2_PMU_SETUP(__x)       SDIO_PMU_SETUP(__x)
 #endif 
 #define UART1_PMU_SETUP(__x)      ifx_pmu_set(IFX_PMU_MODULE_UART1, (__x))
 #define PPE_QSB_PMU_SETUP(__x)    ifx_pmu_set(IFX_PMU_MODULE_PPE_QSB, (__x))
@@ -598,7 +606,8 @@ typedef struct ifx_pmu_pg {
 #define PPE_DPLUS_PMU_SETUP(__x)  PPE_DPLUSM_PMU_SETUP((__x))
 #define PPE_ENET0_PMU_SETUP(__x)  PPE_DPLUS_PMU_SETUP((__x))
 #define PPE_DPLUSS_PMU_SETUP(__x) ifx_pmu_set(IFX_PMU_MODULE_PPE_DPLUSS, (__x))
-#define DDR_MEM_PMU_SETUP(__x)    PPE_DPLUSS_PMU_SETUP((__x)) 
+#define PDI2_PMU_SETUP(__x)       PPE_DPLUSS_PMU_SETUP(__x)
+#define DDR_MEM_PMU_SETUP(__x)    PPE_DPLUSS_PMU_SETUP((__x))
 #define TDM_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_TDM, (__x))
 #define USB1_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_USB1_PHY, (__x))
 #define USB1_CTRL_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_USB1_CTRL, (__x))

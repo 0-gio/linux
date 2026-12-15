@@ -81,24 +81,3 @@ config USB_HOST_IFX_UNALIGNED_NONE
 
 endchoice
 
-
-config USB_HOST_IFX_XHCI
-        tristate "xHCI HCD (USB 3.0) support (EXPERIMENTAL)"
-        depends on USB && PCI && ( VR9 || MIPS_VR9 || AR10 || MIPS_AR10 )
-        ---help---
-          The eXtensible Host Controller Interface (xHCI) is standard for USB 3.0
-          "SuperSpeed" host controller hardware.
-
-          To compile this driver as a module, choose M here: the
-          module will be called xhci-hcd.
-
-config USB_HOST_IFX_XHCI_DEBUGGING
-        bool "Debugging for the xHCI host controller"
-        depends on USB_HOST_IFX_XHCI
-        ---help---
-          Say 'Y' to turn on debugging for the xHCI host controller driver.
-          This will spew debugging output, even in interrupt context.
-          This should only be used for debugging xHCI driver bugs.
-
-          If unsure, say N.
-

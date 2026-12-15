@@ -263,6 +263,15 @@ void ifxusb_dev_core_init(ifxusb_core_if_t *_core_if, ifxusb_params_t  *_params)
 		_core_if->params.tx_thr_length   =  _params->tx_thr_length;
 		_core_if->params.rx_thr_length   =  _params->rx_thr_length;
 	#endif
+	#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+		_core_if->params.ana_disconnect_threshold        =  _params->ana_disconnect_threshold;
+		_core_if->params.ana_squelch_threshold           =  _params->ana_squelch_threshold;
+		_core_if->params.ana_transmitter_crossover       =  _params->ana_transmitter_crossover;
+		_core_if->params.ana_transmitter_impedance       =  _params->ana_transmitter_impedance;
+		_core_if->params.ana_transmitter_dc_voltage      =  _params->ana_transmitter_dc_voltage;
+		_core_if->params.ana_transmitter_risefall_time   =  _params->ana_transmitter_risefall_time;
+		_core_if->params.ana_transmitter_pre_emphasis    =  _params->ana_transmitter_pre_emphasis;
+	#endif
 
 	/* Reset the Controller */
 	do

@@ -373,3 +373,23 @@ int ifx_ptm_proc_read_regs(char *page, char **start, off_t off, int count, int *
 
     return len;
 }
+
+#ifdef CONFIG_AR10
+uint32_t get_mailbox1_irq_num(void)
+{
+    volatile struct ar10_chipid *chipid;
+    static uint32_t MAILBOX1_IRQ_NUM = 0;
+
+    if(!MAILBOX1_IRQ_NUM){
+        chipid = (volatile struct ar10_chipid *)AR10_MIPS_CHIPID;
+        if(chipid->version > 1){
+            MAILBOX1_IRQ_NUM = INT_NUM_IM0_IRL24;
+        }else{
+            MAILBOX1_IRQ_NUM = INT_NUM_IM1_IRL29;
+        }
+    }
+
+    return MAILBOX1_IRQ_NUM; 
+}
+#endif
+

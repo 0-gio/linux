@@ -687,10 +687,10 @@ void ifxusb_power_on_d (ifxusb_core_if_t *_core_if)
 				USB1_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
 		#endif //defined(__IS_AR9__) || defined(__IS_VR9__)
 		#if defined(__IS_AR10__)
-			//if(_core_if->core_no==0)
-			//	USB0_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
-			//else
-			//	USB1_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+			if(_core_if->core_no==0)
+				USB0_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+			else
+				USB1_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
 		#endif //defined(__IS_AR10__)
 
 		MDELAY(50);
@@ -816,10 +816,10 @@ void ifxusb_power_off_d (ifxusb_core_if_t *_core_if)
 				USB1_CTRL_PMU_SETUP(IFX_PMU_DISABLE);
 		#endif //defined(__IS_AR9__) || defined(__IS_VR9__)
 		#if defined(__IS_AR10__)
-			//if(_core_if->core_no==0)
-			//	USB0_CTRL_PMU_SETUP(IFX_PMU_DISABLE);
-			//else
-			//	USB1_CTRL_PMU_SETUP(IFX_PMU_DISABLE);
+			if(_core_if->core_no==0)
+				USB0_CTRL_PMU_SETUP(IFX_PMU_DISABLE);
+			else
+				USB1_CTRL_PMU_SETUP(IFX_PMU_DISABLE);
 		#endif //defined(__IS_AR10__)
 	#else //defined(__UEIP__)
 		// set power
@@ -860,47 +860,52 @@ void ifxusb_phy_power_on_d (ifxusb_core_if_t *_core_if)
 			#if defined(__IS_AR9__)
 				ifxusb_wreg (&_core_if->core_global_regs->guid,0x14014);
 			#endif //defined(__IS_AR9__)
-			#if  defined(__IS_VR9__) && defined(__PHY_LONG_PREEMP__)
-				if(_core_if->core_no==0)
-					set_bit (0, VR9_RCU_USB_ANA_CFG1A);
-				else
-					set_bit (0, VR9_RCU_USB_ANA_CFG1B);
-			#endif //defined(__IS_VR9__) && defined(__PHY_LONG_PREEMP__)
-			#if  defined(__IS_AR10__) && defined(__PHY_LONG_PREEMP__)
-				if(_core_if->core_no==0)
-					set_bit (0, AR10_RCU_USB_ANA_CFG1A);
-				else
-					set_bit (0, AR10_RCU_USB_ANA_CFG1B);
-			#endif //defined(__IS_AR10__) && defined(__PHY_LONG_PREEMP__)
 
-			#if  defined(__IS_VR9__)
-				if(_core_if->core_no==0)
-				{
-					set_bit (15, VR9_RCU_USB_ANA_CFG1A);
-					set_bit (16, VR9_RCU_USB_ANA_CFG1A);
-					set_bit (17, VR9_RCU_USB_ANA_CFG1A);
-				}
-				else
-				{
-					set_bit (15, VR9_RCU_USB_ANA_CFG1B);
-					set_bit (16, VR9_RCU_USB_ANA_CFG1B);
-					set_bit (17, VR9_RCU_USB_ANA_CFG1B);
-				}
-			#endif //defined(__IS_VR9__)
-			#if  defined(__IS_AR10__)
-				if(_core_if->core_no==0)
-				{
-					set_bit (15, AR10_RCU_USB_ANA_CFG1A);
-					set_bit (16, AR10_RCU_USB_ANA_CFG1A);
-					set_bit (17, AR10_RCU_USB_ANA_CFG1A);
-				}
-				else
-				{
-					set_bit (15, AR10_RCU_USB_ANA_CFG1B);
-					set_bit (16, AR10_RCU_USB_ANA_CFG1B);
-					set_bit (17, AR10_RCU_USB_ANA_CFG1B);
-				}
-			#endif //defined(__IS_AR10__)
+			#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+			{
+				volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+				#if  defined(__IS_VR9__)
+					if(_core_if->core_no==0)
+						rcu_ana_cfg1.d32=ifxusb_rreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1A));
+					else
+						rcu_ana_cfg1.d32=ifxusb_rreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1B));
+				#endif
+				#if  defined(__IS_AR10__)
+					if(_core_if->core_no==0)
+						rcu_ana_cfg1.d32=ifxusb_rreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1A));
+					else
+						rcu_ana_cfg1.d32=ifxusb_rreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1B));
+				#endif
+
+				if(_core_if->params.ana_disconnect_threshold >=0 && _core_if->params.ana_disconnect_threshold <=7)
+					rcu_ana_cfg1.b.dis_thr = _core_if->params.ana_disconnect_threshold ;
+				if(_core_if->params.ana_squelch_threshold >=0 && _core_if->params.ana_squelch_threshold <=7)
+					rcu_ana_cfg1.b.squs_thr = _core_if->params.ana_squelch_threshold ;
+				if(_core_if->params.ana_transmitter_crossover >=0 && _core_if->params.ana_transmitter_crossover <=3)
+					rcu_ana_cfg1.b.txhs_xv = _core_if->params.ana_transmitter_crossover ;
+				if(_core_if->params.ana_transmitter_impedance >=0 && _core_if->params.ana_transmitter_impedance <=15)
+					rcu_ana_cfg1.b.txsrci_xv = _core_if->params.ana_transmitter_impedance ;
+				if(_core_if->params.ana_transmitter_dc_voltage >=0 && _core_if->params.ana_transmitter_dc_voltage <=15)
+					rcu_ana_cfg1.b.txhs_dc = _core_if->params.ana_transmitter_dc_voltage ;
+				if(_core_if->params.ana_transmitter_risefall_time >=0 && _core_if->params.ana_transmitter_risefall_time <=1)
+					rcu_ana_cfg1.b.tx_edge = _core_if->params.ana_transmitter_risefall_time ;
+				if(_core_if->params.ana_transmitter_pre_emphasis >=0 && _core_if->params.ana_transmitter_pre_emphasis <=1)
+					rcu_ana_cfg1.b.tx_pee = _core_if->params.ana_transmitter_pre_emphasis ;
+
+				#if  defined(__IS_VR9__)
+					if(_core_if->core_no==0)
+						ifxusb_wreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1A),rcu_ana_cfg1.d32);
+					else
+						ifxusb_wreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1B),rcu_ana_cfg1.d32);
+				#endif
+				#if  defined(__IS_AR10__)
+					if(_core_if->core_no==0)
+						ifxusb_wreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1A),rcu_ana_cfg1.d32);
+					else
+						ifxusb_wreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1B),rcu_ana_cfg1.d32);
+				#endif
+			}
+			#endif
 
 			if(_core_if->pcgcctl)
 			{
@@ -932,46 +937,6 @@ void ifxusb_phy_power_on_d (ifxusb_core_if_t *_core_if)
 			#if defined(__IS_AR9__)
 				ifxusb_wreg (&_core_if->core_global_regs->guid,0x14014);
 			#endif //defined(__IS_AR9__)
-			#if defined(__IS_VR9__) && defined(__PHY_LONG_PREEMP__)
-				if(_core_if->core_no==0)
-					set_bit (0, VR9_RCU_USB_ANA_CFG1A);
-				else
-					set_bit (0, VR9_RCU_USB_ANA_CFG1B);
-			#endif //defined(__IS_VR9__) && defined(__PHY_LONG_PREEMP__)
-			#if defined(__IS_AR10__) && defined(__PHY_LONG_PREEMP__)
-				if(_core_if->core_no==0)
-					set_bit (0, AR10_RCU_USB_ANA_CFG1A);
-				else
-					set_bit (0, AR10_RCU_USB_ANA_CFG1B);
-			#endif //defined(__IS_AR10__) && defined(__PHY_LONG_PREEMP__)
-			#if defined(__IS_VR9__)
-				if(_core_if->core_no==0)
-				{
-					set_bit (15, VR9_RCU_USB_ANA_CFG1A);
-					set_bit (16, VR9_RCU_USB_ANA_CFG1A);
-					set_bit (17, VR9_RCU_USB_ANA_CFG1A);
-				}
-				else
-				{
-					set_bit (15, VR9_RCU_USB_ANA_CFG1B);
-					set_bit (16, VR9_RCU_USB_ANA_CFG1B);
-					set_bit (17, VR9_RCU_USB_ANA_CFG1B);
-				}
-			#endif //defined(__IS_VR9__)
-			#if defined(__IS_AR10__)
-				if(_core_if->core_no==0)
-				{
-					set_bit (15, AR10_RCU_USB_ANA_CFG1A);
-					set_bit (16, AR10_RCU_USB_ANA_CFG1A);
-					set_bit (17, AR10_RCU_USB_ANA_CFG1A);
-				}
-				else
-				{
-					set_bit (15, AR10_RCU_USB_ANA_CFG1B);
-					set_bit (16, AR10_RCU_USB_ANA_CFG1B);
-					set_bit (17, AR10_RCU_USB_ANA_CFG1B);
-				}
-			#endif //defined(__IS_AR10__)
 		}
 	#else //defined(__UEIP__)
 		// PHY configurations.
@@ -2218,6 +2183,7 @@ void do_suspend_h(ifxusb_core_if_t *core_if)
 
 	ifxusb_vbus_off(core_if);
 	mdelay(100);
+	ifxusb_phy_power_off_h(core_if);
 	ifxusb_power_off_h(core_if);
 }
 void do_resume_h(ifxusb_core_if_t *core_if)
@@ -2244,6 +2210,7 @@ void do_resume_h(ifxusb_core_if_t *core_if)
 #ifdef __IS_DEVICE__
 void do_suspend_d(ifxusb_core_if_t *core_if)
 {
+	ifxusb_phy_power_off_d(core_if);
 	ifxusb_power_off_d(core_if);
 }
 void do_resume_d(ifxusb_core_if_t *core_if)

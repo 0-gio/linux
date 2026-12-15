@@ -236,6 +236,7 @@ unsigned short vr9_switch_read_mdio(unsigned int phyAddr, unsigned int regAddr )
 }
 
 
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 void port_init(int port, int mode)
 {
     unsigned int cfg_reg, phy_reg, mac_ctrl_0;
@@ -421,7 +422,103 @@ void port_init(int port, int mode)
             break;
     }
 }
+#endif
 
+#if defined(CONFIG_HN1)
+void port_init(int port, int mode)
+{
+    unsigned int cfg_reg, phy_reg, mac_ctrl_0;
+
+// On HN1 only port 1 and 0 can be configured as xMII. Port 2,3 are used as PMAC    
+    if (port < 0 || port > 1 ) {
+        printk("%s[%d]: Err!!! (invalid port number: %d)\n",__func__,__LINE__,port);
+        return ;
+    }
+        
+    	
+    cfg_reg = SW_READ_REG32(MII_CFG_0_REG + (port * 8));
+    cfg_reg |= MII_CFG_RES; /* reset the port */
+    SW_WRITE_REG32( cfg_reg, (MII_CFG_0_REG+(port*8)) );
+    udelay(100);
+
+    switch (port) {
+        case 0:
+            cfg_reg = SW_READ_REG32(MII_CFG_0_REG);
+            phy_reg = SW_READ_REG32(PHY_ADDR_0);
+            mac_ctrl_0 = SW_READ_REG32(MAC_0_CTRL_0);
+            mac_ctrl_0 &= ~(MAC_CTRL_0_FCON_MASK | MAC_CTRL_0_FDUP_MASK | MAC_CTRL_0_GMII_MASK);
+            phy_reg &= ~(PHY_ADDR_LINKST_MASK | PHY_ADDR_SPEED_MASK | PHY_ADDR_FDUP_MASK);
+            cfg_reg &= ~(MII_CFG_MIIRATE_MASK | MII_CFG_MIIMODE_MASK );
+            if (mode == RGMII_MODE ) {
+#if defined(CONFIG_HN1_USE_TANTOS)
+                cfg_reg |= ( MII_CFG_MIIMODE_RGMII | MII_CFG_MIIRATE_125MHZ | MII_CFG_EN);
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_RGMII;
+                phy_reg |= PHY_ADDR_SPEED_1000;
+#else
+		/* Use autoconfiguration by default if TANTOS is not used.
+		   Works with external GPHY PHY11G */
+                cfg_reg    |= (MII_CFG_MIIMODE_RGMII | MII_CFG_MIIRATE_AUTO | MII_CFG_EN);
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_AUTO;
+                phy_reg    |= PHY_ADDR_SPEED_AUTO;
+#endif // CONFIG_HN1_USE_TANTOS
+            } else if (mode == RGMII_MODE_100MB) {
+                cfg_reg |= ( MII_CFG_MIIMODE_RGMII | MII_CFG_MIIRATE_25MHZ | MII_CFG_EN);
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_RGMII;
+                phy_reg |= PHY_ADDR_SPEED_100;
+            } else if (mode == RED_MII_MAC_MODE) {
+                cfg_reg |= ( MII_CFG_MIIMODE_RMIIM | MII_CFG_MIIRATE_50MHZ | MII_CFG_EN);
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_MII;
+                phy_reg |= PHY_ADDR_SPEED_100;
+            } else if (mode == MII_MAC_MODE) {
+                cfg_reg |= ( MII_CFG_MIIMODE_MIIM | MII_CFG_MIIRATE_25MHZ | MII_CFG_EN);
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_MII;
+                phy_reg |= PHY_ADDR_SPEED_100;
+            } else {
+                printk("%s[%d]: Err!!! (Unknow interface mode)\n",__func__,__LINE__);
+            } 
+            mac_ctrl_0 |= (MAC_CTRL_0_FDUP_EN | MAC_CTRL_0_FCON_RXTX );
+            phy_reg |= PHY_ADDR_LINKST_UP;
+#if defined(CONFIG_HN1_USE_TANTOS)
+    // GMAC port 0 is connected to Tantos chip's RGMII port5: force link up, enable flow control for both Tx/Rx
+            phy_reg |=  (PHY_ADDR_FDUP_EN | PHY_ADDR_FCONTX_EN | PHY_ADDR_FCONRX_EN);
+    // 1.5 ns delay is needed between RGMII clock and data for both Tx/Rx
+            SW_WRITE_REG32(0xc183, MII_PCDU_0_REG);
+#endif
+            SW_WRITE_REG32( cfg_reg, MII_CFG_0_REG );
+            SW_WRITE_REG32( mac_ctrl_0, MAC_0_CTRL_0 );
+            SW_WRITE_REG32( phy_reg, PHY_ADDR_0 );
+            break;
+        case 1:
+            phy_reg = SW_READ_REG32(PHY_ADDR_1);
+            mac_ctrl_0 = SW_READ_REG32(MAC_1_CTRL_0);
+            mac_ctrl_0 &= ~(MAC_CTRL_0_FCON_MASK | MAC_CTRL_0_FDUP_MASK | MAC_CTRL_0_GMII_MASK);
+            phy_reg &= ~(PHY_ADDR_LINKST_MASK | PHY_ADDR_SPEED_MASK | PHY_ADDR_FDUP_MASK);
+            if (mode == GMII_MAC_MODE ) {
+	      // port 1 forced 1G mode is not working yet
+	      //    mac_ctrl_0 |= MAC_CTRL_0_GMII_RGMII;
+              //  phy_reg |= PHY_ADDR_SPEED_1000; 
+	      phy_reg |= PHY_ADDR_SPEED_AUTO;
+            } else if (mode == MII_MAC_MODE) {
+                mac_ctrl_0 |= MAC_CTRL_0_GMII_MII;
+                phy_reg |= PHY_ADDR_SPEED_100;
+            } else {
+               printk("%s[%d]: Err!!! (Unknow interface mode)\n",__func__,__LINE__);
+            }             
+            mac_ctrl_0 |= (MAC_CTRL_0_FDUP_EN | MAC_CTRL_0_FCON_RXTX );
+            phy_reg |= PHY_ADDR_LINKST_UP;
+            phy_reg |=  PHY_ADDR_FDUP_EN;
+            SW_WRITE_REG32( mac_ctrl_0, MAC_1_CTRL_0 );
+            SW_WRITE_REG32( phy_reg, PHY_ADDR_1 );
+            break;
+        default:
+            printk("%s[%d]: Err!!! (xMII port %d not supported!)\n",__func__,__LINE__, port);
+            break;
+    }
+}
+
+#endif
+
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 int vr9_7port_sw_hw_init(void)
 {
     unsigned int reg;
@@ -481,11 +578,80 @@ int vr9_7port_sw_hw_init(void)
 #endif
     SW_WRITE_REG32( reg, PMAC_HD_CTL_REG);
 
-   for ( reg = 0; reg < 7; reg++ ) {
+    for ( reg = 0; reg < 7; reg++ ) {
         SW_WRITE_REG32((SW_READ_REG32(FDMA_PCTRL_REG(reg)) | 0x01), FDMA_PCTRL_REG(reg));
         SW_WRITE_REG32((SW_READ_REG32(SDMA_PCTRL_REG(reg)) | 0x01), SDMA_PCTRL_REG(reg));
     }
     return 0;
 }
+#endif 
+
+#if defined(CONFIG_HN1)
+
+#if defined (CONFIG_GE_MODE)
+#define GMAC0_MODE_SETUP    RGMII_MODE
+#define GMAC1_MODE_SETUP    GMII_MAC_MODE
+#elif defined (CONFIG_FE_MODE)
+#define GMAC0_MODE_SETUP    MII_MAC_MODE
+#define GMAC1_MODE_SETUP    MII_MAC_MODE
+#endif
+
+int hn1_sw_hw_init(void)
+{
+    unsigned int reg;
+    int i;
+    char ver_str[160] = {0};
+
+    SWITCH_PMU_SETUP(IFX_PMU_ENABLE);
+    /**Enable Switch  */
+    SW_WRITE_REG32 ( (SW_READ_REG32(GLOB_CTRL_REG) | GLOB_CTRL_SE), GLOB_CTRL_REG) ;
+    
+    /** Disable MDIO auto polling mode for all ports */
+    /*SW_WRITE_REG32 ( 0x0, MDC_CFG_0_REG) ; */
+#if defined(CONFIG_GMAC_PORT_0_ENABLED)
+    port_init(0, GMAC0_MODE_SETUP);
+#endif
+#if defined(CONFIG_GMAC_PORT_1_ENABLED)
+    port_init(1, GMAC1_MODE_SETUP);
+#endif
+		
+
+#if defined (CONFIG_HN1_USE_TANTOS)
+extern void tantos_write_mdio(unsigned int tRegAddr, unsigned int data); 
+#define TANTOS_P5BC    0xA1
+#define TANTOS_MIICR    0xF5
+// force Tantos port 5 link up
+    tantos_write_mdio(TANTOS_P5BC, 0x0004);
+// port5 speed=1000 Mbit/s, full duplex, flow control enbled
+    tantos_write_mdio(TANTOS_MIICR, 0x00B0);
+#endif
+    for ( i =0; i < 4; i++) {
+       /*       enable counters  */
+       SW_WRITE_REG32(0x1, (ETHSW_BM_PCFG_REG + (i*8)));
+    }
+    
+    /* Replace default IPG value from 0x85 to ox8B */
+    SW_WRITE_REG32 (0x8B, PMAC_RX_IPG_REG) ;
+   
+    reg = SW_READ_REG32(PMAC_HD_CTL_REG );
+    reg |= PMAC_HD_CTL_AC; // insert CRC for pkt from DMA to PMAC/Switch
+    reg &= ~PMAC_HD_CTL_AS;  // No insertion of Status Header for pkt from PMAC to DMA
+    reg &= ~PMAC_HD_CTL_RXSH;  // No insertion of Status Header for pkt from DMA to PMAC
+
+    SW_WRITE_REG32( reg, PMAC_HD_CTL_REG); 
+
+#if 0
+    if (hw_init_proc_create() == IFX_ERROR )
+        return (IFX_ERROR);
+ /* Print the driver version info */
+    hw_init_drv_ver(ver_str);
+#endif
+    printk(KERN_INFO "%s", ver_str);
+
+    return 0;
+}
+
+#endif
+
 
 #endif /*_IFXMIPS_7PORT_ETH_SW_H_  */

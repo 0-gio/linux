@@ -198,6 +198,15 @@ typedef struct ifxusb_params
 	#if defined(__WITH_OC_HY__)
 		int32_t oc_hy;
 	#endif
+	#if  defined(__IS_VR9__) ||  defined(__IS_AR10__)
+		int32_t ana_disconnect_threshold      ;
+		int32_t ana_squelch_threshold         ;
+		int32_t ana_transmitter_crossover     ;
+		int32_t ana_transmitter_impedance     ;
+		int32_t ana_transmitter_dc_voltage    ;
+		int32_t ana_transmitter_risefall_time ;
+		int32_t ana_transmitter_pre_emphasis  ;
+	#endif
 } ifxusb_params_t;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

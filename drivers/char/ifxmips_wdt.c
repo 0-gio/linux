@@ -79,6 +79,7 @@
 #include <linux/modversions.h>
 #endif
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/sched.h>
@@ -341,7 +342,11 @@ static void wdt_set_clkdiv(int clkdiv)
     *IFX_WDT_CR = wdt_cr;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int wdt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+#else
 static int wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd, unsigned long arg)
+#endif
 {
     int result=0;
     int en=0;
@@ -558,7 +563,11 @@ static int wdt_register_proc_read(char *buf, char **start, off_t offset, int cou
 static struct file_operations wdt_fops =
 {
     owner:          THIS_MODULE,
-    ioctl:          wdt_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    unlocked_ioctl: wdt_ioctl,
+#else
+    ioctl:   	    wdt_ioctl,
+#endif
     open:           wdt_open,
     release:        wdt_release,
 };

@@ -38,8 +38,8 @@
  */
 
 #define IFX_RCU_VER_MAJOR               1
-#define IFX_RCU_VER_MID                 0
-#define IFX_RCU_VER_MINOR               8
+#define IFX_RCU_VER_MID                 1
+#define IFX_RCU_VER_MINOR               1
 
 
 
@@ -94,7 +94,11 @@
  */
 static int ifx_rcu_open(struct inode *inode, struct file *filep);
 static int ifx_rcu_release(struct inode *inode, struct file *filelp);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+#else
 static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg);
+#endif
 
 /*
  *  Proc File Functions
@@ -137,7 +141,11 @@ static IFX_RCU_DECLARE_MODULE_NAME(g_rcu_module_name);
 static struct file_operations g_rcu_fops = {
     .open    = ifx_rcu_open,
     .release = ifx_rcu_release,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_rcu_ioctl
+#else
     .ioctl   = ifx_rcu_ioctl
+#endif
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -162,7 +170,11 @@ static int ifx_rcu_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+#else
 static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
+#endif
 {
     int ret;
 

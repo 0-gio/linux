@@ -50,14 +50,12 @@ ifeq ($(CONFIG_VR9),y)
         EXTRA_CFLAGS        += -D__PHY_LONG_PREEMP__
         EXTRA_CFLAGS        += -D__PINGSTOP_CTRL__
         EXTRA_CFLAGS        += -D__PINGSTOP_BULK__
-		EXTRA_CFLAGS  += -D__XHCI_REG_SWAP__
 endif
 ifeq ($(CONFIG_MIPS_VR9),y)
         EXTRA_CFLAGS        += -D__IS_VR9__
         EXTRA_CFLAGS        += -D__PHY_LONG_PREEMP__
         EXTRA_CFLAGS        += -D__PINGSTOP_CTRL__
         EXTRA_CFLAGS        += -D__PINGSTOP_BULK__
-		EXTRA_CFLAGS  += -D__XHCI_REG_SWAP__
 endif
 
 ifeq ($(CONFIG_AR10),y)
@@ -134,35 +132,11 @@ endif
 	EXTRA_CFLAGS  += -D__INTRNAKRETRY__
 	EXTRA_CFLAGS  += -D__INTRINCRETRY__
 
-	EXTRA_CFLAGS  += -D__XHCI_DESC_SWAP__
-#	EXTRA_CFLAGS  += -D__XHCI_DESC_SWAP64__
-#	EXTRA_CFLAGS  += -D__XHCI_SWAP_DATA__
 	EXTRA_CFLAGS  += -D__BURST_XFER__
 #	EXTRA_CFLAGS  += -D__BURST_XFER_DEBUG__
 #	EXTRA_CFLAGS  += -D__BURST_AGGRESIVE__
 
 obj-$(CONFIG_USB_HOST_IFX)	+= ifxusb_host.o
-
-ifeq ($(CONFIG_VR9),y)
-	xhci-objs := xhci-hcd.o xhci-mem.o xhci-pci.o xhci-ring.o xhci-hub.o xhci-dbg.o
-	obj-$(CONFIG_USB_HOST_IFX_XHCI)	+= xhci.o
-endif
-
-ifeq ($(CONFIG_MIPS_VR9),y)
-	xhci-objs := xhci-hcd.o xhci-mem.o xhci-pci.o xhci-ring.o xhci-hub.o xhci-dbg.o
-	obj-$(CONFIG_USB_HOST_IFX_XHCI)	+= xhci.o
-endif
-
-ifeq ($(CONFIG_AR10),y)
-	xhci-objs := xhci-hcd.o xhci-mem.o xhci-pci.o xhci-ring.o xhci-hub.o xhci-dbg.o
-	obj-$(CONFIG_USB_HOST_IFX_XHCI)	+= xhci.o
-endif
-
-ifeq ($(CONFIG_MIPS_AR10),y)
-	xhci-objs := xhci-hcd.o xhci-mem.o xhci-pci.o xhci-ring.o xhci-hub.o xhci-dbg.o
-	obj-$(CONFIG_USB_HOST_IFX_XHCI)	+= xhci.o
-endif
-
 
 
 

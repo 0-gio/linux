@@ -230,6 +230,7 @@ extern int32_t ppa_hook_mc_group_update_fn(PPA_MC_GROUP *ppa_mc_entry, uint32_t 
 /*! 
     \brief This function gets the multicast group entry for the specified multicast group address.
     \param[in]  ip_mc_group IP multicast group address for which Multicast group information has to be returned.
+    \param[in]  src_ip source IP address 
     \param[out] ppa_mc_entry  Pointer to multicast group entry. Valid memory space to be passed by caller.
     \param[in] flags Reserved for future
     \return The return value can be any one of the following:  \n
@@ -237,14 +238,15 @@ extern int32_t ppa_hook_mc_group_update_fn(PPA_MC_GROUP *ppa_mc_entry, uint32_t 
                - IFX_FAILURE \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
+extern int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C ip_mc_group, IP_ADDR_C src_ip, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_group_get_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
+extern int32_t ppa_hook_mc_group_get_fn(IP_ADDR_C ip_mc_group, IP_ADDR_C src_ip, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
 #endif
 
 /*! 
     \brief This function modifies an existing multicast group entry for additional functionality like VLAN support
     \param[in] ip_mc_group    Pointer to IP multicast group address for which additional functionality needs to be configured.
+    \param[in] src_ip              Source IP address 
     \param[in] ppa_mc_entry Pointer to PPA MC group entry.
     \param[in] p_extra Pointer to additional MC entry functional configuration. Currently, only VLAN configuration is supported
     \param[in] flags Reserved for future
@@ -253,14 +255,15 @@ extern int32_t ppa_hook_mc_group_get_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa
                - IFX_FAILURE otherwise \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C ip_mc_group,IP_ADDR_C src_ip, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_entry_modify_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t ppa_hook_mc_entry_modify_fn(IP_ADDR_C ip_mc_group, IP_ADDR_C src_ip, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #endif
 
 /*! 
     \brief This function returns an existing multicast group entry with its additional functionality configuration like VLAN support.
     \param[in] ip_mc_group    Pointer to IP multicast group address for which additional functionality needs to be configured.
+    \param[in] src_ip              Source IP address 
     \param[in] p_extra Pointer to additional MC entry functional configuration. Currently, only VLAN configuration is supported
     \param[in] flags Reserved for future
     \return The return value can be any one of the following:  \n
@@ -268,9 +271,9 @@ extern int32_t ppa_hook_mc_entry_modify_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *
                - IFX_FAILURE otherwise \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C ip_mc_group, IP_ADDR_C src_ip, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_entry_get_fn(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t ppa_hook_mc_entry_get_fn(IP_ADDR_C ip_mc_group, IP_ADDR_C src_ip,PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #endif
 
 /*! 
@@ -960,7 +963,7 @@ extern int32_t ifx_ppa_hook_reset_qos_wfq( uint32_t portid, uint32_t queueid, ui
 #endif /*end of CONFIG_IFX_PPA_QOS_WFQ*/
 #endif /*end of CONFIG_IFX_PPA_QOS*/
 
-#ifdef CONFIG_IFX_PPA_MFE
+#if defined(CONFIG_IFX_PPA_MFE) && CONFIG_IFX_PPA_MFE
 /*! 
     \brief This is to enable/disable multiple field function
     \param[in] enable,  1--enable/0--disable multiple field
@@ -1042,7 +1045,7 @@ extern int32_t ifx_ppa_hook_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_mul
 
 /*!
     \brief This is to delete multiple field entry as specified via index
-    \param[out] index, the index of compare table to delete
+    \param[in] index, the index of compare table to delete
     \return int32_t, return the bytes in the compare table. It can be any one of the following now:  \n
               \return int32_t, The return value can be any one of the following:  \n
                IFX_SUCCESS on sucess \n
@@ -1056,39 +1059,11 @@ extern int32_t ifx_ppa_hook_quick_del_multifield_flow( int32_t index, uint32_t f
 #endif //end of NO_DOXY
 #endif //end of CONFIG_IFX_PPA_API_MFE
 
-/*!
-    \brief This is to get dsl mib counter
-    \param[out] mib the buffer to store dsl mib
-    \param[in/out] flag reserved for future
-    \return int32_t, The return value can be any one of the following:  \n
-               IFX_SUCCESS on sucess \n
-               IFX_FAILURE on error
-*/
-#ifdef NO_DOXY
-extern int32_t (*ifx_ppa_hook_get_dsl_mib)( PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
-#else
-extern int32_t ifx_ppa_hook_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
-#endif //end of NO_DOXY
-
-/*!
-    \brief This is to get port mib counter
-    \param[out] mib the buffer to store dsl mib
-    \param[in/out] flag reserved for future
-    \return int32_t, The return value can be any one of the following:  \n
-               IFX_SUCCESS on sucess \n
-               IFX_FAILURE on error
-*/
-#ifdef NO_DOXY
-extern int32_t (*ifx_ppa_hook_get_port_mib)( PPA_PORT_MIB *mib);
-#else
-extern int32_t ifx_ppa_hook_get_port_mib(PPA_PORT_MIB *mib);
-#endif //end of NO_DOXY
-
 
 /*!
     \brief This is to get 6rd tunnel's destination mac address
-    \param[in] network device pointer
-    \param[out] buffer to store ethernet mac address
+    \param[in] netif network device pointer
+    \param[out] mac buffer to store ethernet mac address
     \return int32_t, The return value can be any one of the following:  \n
                IFX_SUCCESS on sucess \n
                IFX_FAILURE on error
@@ -1100,8 +1075,23 @@ extern int32_t ppa_get_6rd_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
 #endif
 
 /*!
+    \brief This is to get ipv6 tunnel's destination mac address
+    \param[in] netif network device pointer
+    \param[out] mac buffer to store ethernet mac address
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+#ifdef NO_DOXY
+extern int32_t (*ppa_get_ip4ip6_dmac_fn)(PPA_NETIF *netif, uint8_t *mac);
+#else
+extern int32_t ppa_get_ip4ip6_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
+#endif
+
+
+/*!
     \brief This is to get 6rd tunnel's underlayer device
-    \param[in] network device pointer
+    \param[in] netif network device pointer
     \return int32_t, The return value can be any one of the following:  \n
                pointer to the 6rd's underlayer device \n
                NULL on error
@@ -1111,6 +1101,63 @@ extern PPA_NETIF* (*ppa_get_6rd_phyif_fn)(PPA_NETIF *netif);
 #else
 extern PPA_NETIF* ppa_get_6rd_phyif_fn(PPA_NETIF *netif);
 
+#endif
+
+/*!
+    \brief This is to get ipv6  tunnel's underlayer device
+    \param[in] netif network device pointer
+    \return int32_t, The return value can be any one of the following:  \n
+               pointer to the ipv6 tunnel's underlayer device \n
+               NULL on error
+*/
+#ifdef NO_DOXY
+extern PPA_NETIF* (*ppa_get_ip4ip6_phyif_fn)(PPA_NETIF *netif);
+#else
+extern PPA_NETIF* ppa_get_ip4ip6_phyif_fn(PPA_NETIF *netif);
+
+#endif
+
+/*!
+    \brief This is to enqueue skb to linux imq for rateshaping
+    \param[in] skb skb buffer
+    \param[in] indexm imq index: 0 for PPA Directpath and 1 for future PPA indirect path
+    \param[in] portID directpath port id
+    \return int32_t, The return value can be 0 or 1
+*/               
+#ifdef NO_DOXY
+extern int32_t (*ppa_hook_directpath_enqueue_to_imq_fn)(PPA_BUF *skb, uint32_t portID);
+#else
+extern int32_t ppa_hook_directpath_enqueue_to_imq_fn(PPA_BUF *skb, uint32_t portID);
+#endif
+
+#ifdef NO_DOXY
+extern int32_t (*ppa_hook_directpath_reinject_from_imq_fn)(int32_t rx_if_id, PPA_BUF *buf, int32_t len, uint32_t flags);
+#else
+extern int32_t ppa_hook_directpath_reinject_from_imq_fn(int32_t rx_if_id, PPA_BUF *buf, int32_t len, uint32_t flags);
+#endif
+
+#ifdef NO_DOXY
+extern int32_t(*ppa_hook_set_lan_seperate_flag_fn)( uint32_t flag );
+#else
+extern int32_t ppa_hook_set_lan_seperate_flag_fn( uint32_t flag);
+#endif
+
+#ifdef NO_DOXY
+extern int32_t(*ppa_hook_set_wan_seperate_flag_fn)( uint32_t flag );
+#else
+extern int32_t ppa_hook_set_wan_seperate_flag_fn ( uint32_t flag);
+#endif
+
+#ifdef NO_DOXY
+extern uint32_t (*ppa_hook_get_lan_seperate_flag_fn)(uint32_t flag);
+#else
+extern uint32_t ppa_hook_get_lan_seperate_flag_fn(uint32_t flag);
+#endif
+
+#ifdef NO_DOXY
+extern uint32_t (*ppa_hook_get_wan_seperate_flag_fn)(uint32_t flag);
+#else
+extern uint32_t ppa_hook_get_wan_seperate_flag_fn(uint32_t flag);
 #endif
 
 #endif //end of __KERNEL__

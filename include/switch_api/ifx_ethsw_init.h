@@ -14,12 +14,12 @@
 #ifndef _IFX_ETHSW_INIT_H_
 #define _IFX_ETHSW_INIT_H_
 
-#include "ifx_ethsw_linux.h"
-#include "ifx_ethsw_PSB6970_core.h"
-#include "ifx_ethsw_flow_core.h"
+#include "ltq_linux_ioctl_wrapper.h"
+#include "ltq_tantos_core.h"
+#include "ltq_flow_core.h"
 #include "ifx_ethsw_ral.h"
-#include "ifx_ethsw_rml.h"
-#include "ifx_ethsw_reg_access.h"
+#include "ltq_tantos_core_rml.h"
+#include "ltq_flow_ral.h"
 
 typedef struct {
 	IFX_uint8_t             			minorNum;

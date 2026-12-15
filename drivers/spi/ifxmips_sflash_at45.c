@@ -24,6 +24,9 @@
 #include <linux/math64.h>
 #endif 
 #include <linux/mtd/mtd.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,0,0)
+#include <../drivers/mtd/mtdcore.h>
+#endif
 #include <linux/mtd/partitions.h>
 
 #include <asm/ifx/ifx_gpio.h>
@@ -614,7 +617,7 @@ ifx_add_dataflash(char *name,
     priv = kzalloc(sizeof *priv, GFP_KERNEL);
     if (!priv)
         return -ENOMEM;
-	init_MUTEX(&priv->lock);
+    sema_init(&priv->lock, 1);
     priv->page_size = pagesize;
     priv->page_offset = pageoffset;
     priv->spi         = &ifx_data_flash;
@@ -632,9 +635,15 @@ ifx_add_dataflash(char *name,
     device->owner = THIS_MODULE;
     device->type = MTD_DATAFLASH;
     device->flags = MTD_WRITEABLE;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,0)
+    device->_erase = ifx_dataflash_erase;
+    device->_read = ifx_dataflash_read;
+    device->_write = ifx_dataflash_write;
+#else
     device->erase = ifx_dataflash_erase;
     device->read = ifx_dataflash_read;
     device->write = ifx_dataflash_write;
+#endif
     device->priv = priv;
     ifx_data_flash.flash = priv;
 
@@ -682,6 +691,7 @@ ifx_data_flash_register(char *dev_name)
     ssc_cfg.maxFIFOSize  = IFX_DATA_FLASH_MAXFIFOSIZE;
     ssc_cfg.ssc_mode     = IFX_DATA_FLASH_MODE;
     ssc_cfg.ssc_prio     = IFX_DATA_FLASH_PRIORITY;
+    ssc_cfg.duplex_mode  = IFX_SSC_HALF_DUPLEX;
     return ifx_sscAllocConnection(dev_name, &ssc_cfg);
 }
 

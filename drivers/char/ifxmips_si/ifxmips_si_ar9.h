@@ -35,7 +35,6 @@
 #define IFX_SI_CON                      IFX_SI_REG(0xC8)
 #define IFX_SI_INT_CON                  IFX_SI_REG(0xCC)
 #define IFX_SI_INTCR_CON                IFX_SI_REG(0xD0)
-#define IFX_SI_D_CON                    IFX_SI_REG(0xD4)
 
 /*  Data Structure  */
 static ifx_si_port_t g_si_port_priv = {
@@ -46,7 +45,6 @@ static ifx_si_port_t g_si_port_priv = {
         .con    = IFX_SI_CON,
         .int_con= IFX_SI_INT_CON,
         .int_clr= IFX_SI_INTCR_CON,
-        .dl_con = IFX_SI_D_CON,
     },
     .pin_num    = IFX_SI_MAX_PIN,
     .pin_status = {0},

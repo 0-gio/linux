@@ -51,9 +51,6 @@
 #ifndef EXPORT_SYMTAB
 #define EXPORT_SYMTAB
 #endif
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 #include <linux/module.h>
 #include <asm/irq.h>
 #include <linux/interrupt.h>
@@ -63,6 +60,7 @@
 #include <linux/console.h>
 #include <linux/sysrq.h>
 #include <linux/serial_core.h>
+#include <linux/tty_flip.h>
 #include <linux/proc_fs.h>
 #include <linux/delay.h>
 #include <asm/io.h>
@@ -77,13 +75,9 @@
 
 #include "ifxmips_usif_uart.h"
 
-#ifdef CONFIG_IFX_PMCU
-#include "ifxmips_usif_uart_pm.h"
-#endif /* CONFIG_IFX_PMCU */
-
 #define IFX_USIF_UART_VER_MAJOR          1
 #define IFX_USIF_UART_VER_MID            1
-#define IFX_USIF_UART_VER_MINOR          0
+#define IFX_USIF_UART_VER_MINOR          4
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
 #define UART_PORT_TO_TTY(port)  ((port)->state->port.tty)
@@ -99,7 +93,7 @@
 
 enum {
     USIF_UART_MSG_TX     = 0x00000001,
-    USIF_UART_MSG_RX     = 0x00000002,   
+    USIF_UART_MSG_RX     = 0x00000002,
     USIF_UART_MSG_INT    = 0x00000004,  /* Interrupt msg */
     USIF_UART_MSG_CFG    = 0x00000008,
     USIF_UART_MSG_DEBUG  = 0x00000010,
@@ -318,16 +312,22 @@ ifx_usif_uart_rx_err(struct uart_port *port, u8 *flg)
     error_state = IFX_USIF_GET_INT_STATUS(port) & IFX_USIF_RX_ERR;
     if (error_state) {
         if ((error_state & IFX_USIF_INT_RXOF)) {
-            port->icount.overrun++;        
+            port->icount.overrun++;
+            IFX_USIF_UART_IRQ_LOCK(port);
             IFX_USIF_CLR_INT(IFX_USIF_INT_RXOF, port);
+            IFX_USIF_UART_IRQ_UNLOCK(port);
         }
         if ((error_state & IFX_USIF_INT_PE)) {
-            port->icount.parity++;     
+            port->icount.parity++;
+            IFX_USIF_UART_IRQ_LOCK(port);
             IFX_USIF_CLR_INT(IFX_USIF_INT_PE, port);
+            IFX_USIF_UART_IRQ_UNLOCK(port);
         }
         if ((error_state & IFX_USIF_INT_FE)) {
-            port->icount.frame++;      
+            port->icount.frame++;
+            IFX_USIF_UART_IRQ_LOCK(port);
             IFX_USIF_CLR_INT(IFX_USIF_INT_FE, port);
+            IFX_USIF_UART_IRQ_UNLOCK(port);
         }
  
         /* Check whether we need to ignore the characters */
@@ -445,7 +445,9 @@ ifx_usif_uart_rx_breq(struct uart_port *port)
     if (!(tty->low_latency)) {
         tty_flip_buffer_push(tty);
     }
+    IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_CLR_INT(IFX_USIF_INT_RX_BREQ, port);
+    IFX_USIF_UART_IRQ_UNLOCK(port);
 }
 
 /**
@@ -534,8 +536,9 @@ ifx_usif_uart_rx_lbreq(struct uart_port *port)
  
     /* Try to push the data from FLIP buffer to line discipline. */
     tty_flip_buffer_push(tty);
- 
+    IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_CLR_INT(IFX_USIF_INT_RX_LBREQ, port);
+    IFX_USIF_UART_IRQ_UNLOCK(port);
 }
 
 /**
@@ -600,7 +603,9 @@ ifx_usif_uart_rx_sreq(struct uart_port *port)
      * as, at the most, we can get only 3 single requests in a row and the fourth
      * one would be the last single request
      */
+    IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_CLR_INT(IFX_USIF_INT_RX_SREQ, port);
+    IFX_USIF_UART_IRQ_UNLOCK(port);
 }
 
 /**
@@ -675,7 +680,9 @@ ifx_usif_uart_rx_lsreq(struct uart_port *port)
     usif_port_p->rx_rps_cnt = 0x00;
  
     tty_flip_buffer_push(tty);
+    IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_CLR_INT(IFX_USIF_INT_RX_LSREQ, port);
+    IFX_USIF_UART_IRQ_UNLOCK(port);
 }
 
 /**
@@ -732,13 +739,13 @@ ifx_usif_uart_put_tx_word(struct uart_port *port)
             break;
         }
     }
-
+    IFX_USIF_UART_IRQ_LOCK(port);
     /* XXX, Last Complete/incomplete word */
     if (xme == 1) {
         IFX_USIF_TXD_SIDEBAND_LAST_WORD_CONFIG(xbe, port);
     }
     IFX_USIF_PUT_TX_WORD(txd_data.txd_word, port);
-   
+    IFX_USIF_UART_IRQ_UNLOCK(port);
     stat->tx_write_fifo++;
     return 0;
 }
@@ -766,7 +773,9 @@ ifx_usif_uart_tx_check_stopped(struct uart_port *port)
 
     if (uart_tx_stopped(port)) {
         stat->tx_stopped++;
+        IFX_USIF_UART_IRQ_LOCK(port);
         IFX_USIF_CLR_INT_MASK(IFX_USIF_INT_TRANSMIT, port);
+        IFX_USIF_UART_IRQ_UNLOCK(port);
     }
 }
 
@@ -825,7 +834,9 @@ ifx_usif_uart_transmit_chars(struct uart_port *port, unsigned int burst_type)
              */
             ifx_usif_uart_tx_check_stopped(port);
             stat->tx_intr_breq++;
+            IFX_USIF_UART_IRQ_LOCK(port);
             IFX_USIF_CLR_INT(burst_type, port);
+            IFX_USIF_UART_IRQ_UNLOCK(port);
             break;
  
         case IFX_USIF_INT_TX_SREQ: 
@@ -838,7 +849,9 @@ ifx_usif_uart_transmit_chars(struct uart_port *port, unsigned int burst_type)
             }
             ifx_usif_uart_tx_check_stopped(port);
             stat->tx_intr_sreq++;
+            IFX_USIF_UART_IRQ_LOCK(port);
             IFX_USIF_CLR_INT(burst_type, port);
+            IFX_USIF_UART_IRQ_UNLOCK(port);
             break;
             
         default:
@@ -945,7 +958,9 @@ ifx_usif_uart_start_tx(struct uart_port *port)
      * x_char field of the port is set by the serial core
      */
     if (port->x_char) {
+        IFX_USIF_UART_IRQ_LOCK(port);
         IFX_USIF_PUT_TX_CHAR(port->x_char, port);
+        IFX_USIF_UART_IRQ_UNLOCK(port);
         port->icount.tx++;
         port->x_char = 0;
         return;
@@ -971,11 +986,13 @@ ifx_usif_uart_start_tx(struct uart_port *port)
      * Set the TX mask. We need to process the TX interrupts.
      * Enable mask, if not enabled already
      */
+    IFX_USIF_UART_IRQ_LOCK(port);
     cr = IFX_USIF_GET_INT_MASK(port);
     if ((cr & IFX_USIF_INT_TRANSMIT) != IFX_USIF_INT_TRANSMIT) {
         cr |= IFX_USIF_INT_TRANSMIT | IFX_USIF_INT_TX_FIN;
         IFX_USIF_SET_INT_MASK(cr, port);
     }
+    IFX_USIF_UART_IRQ_UNLOCK(port);
 } 
 
 /**
@@ -997,7 +1014,7 @@ ifx_usif_uart_stop_tx(struct uart_port *port)
 
     /* Remove the TX mask. We do not want to process TX interrupts any more now */
     stat->tx_stop_req++;
-    
+
     IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_CLR_INT_MASK(IFX_USIF_INT_TRANSMIT | IFX_USIF_INT_TX_FIN, port);
     IFX_USIF_UART_IRQ_UNLOCK(port);
@@ -1138,7 +1155,7 @@ ifx_usif_uart_data_intr(int irq, void *dev_id, struct pt_regs *regs)
     /* 
      * WAR, flush write, fix hardware timing issue. Make sure device clear operation
      * happens before ICU clear operation. Other ways to do are mmiowb() and etc
-     */    
+     */
     IFX_USIF_GET_INT_STATUS(port);
     return IRQ_HANDLED; 
 }
@@ -1368,6 +1385,7 @@ ifx_usif_uart_clc_run_mode(struct uart_port *port)
     }
 #undef IFX_USIF_UART_CLC_RUN_TIMEOUT
 }
+
 /**
  * \fn     static int ifx_usif_uart_startup(struct uart_port *port)
  *
@@ -1506,7 +1524,7 @@ ifx_usif_uart_shutdown(struct uart_port *port)
 
     /* Switch to USIF configuration mode  */
     ifx_usif_uart_clc_cfg_mode(port);
- 
+
     /* Disable all interrupts, disable the port */
     IFX_USIF_CLR_INT(IFX_USIF_INT_CLR_ALL, port);
     IFX_USIF_SET_INT_MASK(0, port);
@@ -1588,10 +1606,11 @@ ifx_usif_uart_clk_to_baudtbl_idx(struct uart_port * port)
  *
  * \param  port      pointer to usif uart port.
  *
- * \return None           
+ * \return None
  *
  * \ingroup IFX_USIF_UART_INTERNAL
  */
+#ifdef CONFIG_IFX_USIF_UART_CONSOLE
 static u32 
 ifx_usif_uart_get_baud(struct uart_port *port)
 {
@@ -1618,6 +1637,7 @@ ifx_usif_uart_get_baud(struct uart_port *port)
     }
     return ibaud;
 }
+#endif /* CONFIG_IFX_USIF_UART_CONSOLE */
 
 /**
  * \fn     static IFX_USIF_HW_BAUDRATE_IDX_t ifx_usif_uart_baud_to_idx(unsigned int baud)
@@ -1741,6 +1761,7 @@ ifx_usif_uart_baud_setup(struct uart_port *port, u32 baud)
  *
  * \ingroup IFX_USIF_UART_FUNCTIONS
  */
+
 static void
 ifx_usif_uart_set_termios(struct uart_port *port, struct ktermios *termios,
              struct ktermios *old)
@@ -1751,7 +1772,7 @@ ifx_usif_uart_set_termios(struct uart_port *port, struct ktermios *termios,
     u32 baud;
     IFX_USIF_UART_PORT_t *usif_port_p = (IFX_USIF_UART_PORT_t *)port;
     IFX_USIF_UART_PROC_STAT_t *stat = &(usif_port_p->usif_proc_data);
-     
+
     prtc_cfg = IFX_USIF_GET_PROTOCOL_CONFIG(port);
     prtc_cfg &= ~IFX_USIF_PRTC_CFG_CLEN;
     switch (termios->c_cflag & CSIZE) {
@@ -1806,8 +1827,8 @@ ifx_usif_uart_set_termios(struct uart_port *port, struct ktermios *termios,
         prtc_cfg |= SM(8, IFX_USIF_PRTC_CFG_FCO_TL); /* XXX, check trigger level */
     }
 
-    /* Ask the core to calculate the divisor for us */ 
-    baud = uart_get_baud_rate(port, termios, old, 0, ifx_usif_uart_get_baud(port)); 
+    /* Ask the core to calculate the divisor for us */
+    baud = uart_get_baud_rate(port, termios, old, 0, IFX_USIF_UART_MAX_BAUDRATE); 
 
     /* Wait till the FIFO becomes empty before we enter the configure mode */
     while (IFX_USIF_GET_TX_FILL_FIFO(port) != 0x00){
@@ -1873,10 +1894,10 @@ ifx_usif_uart_set_termios(struct uart_port *port, struct ktermios *termios,
         IFX_USIF_SET_PROTOCOL_CONFIG(prtc_cfg, port);
         usif_port_p->prev_prtc_cfg = prtc_cfg;
     }
- 
+
     ifx_usif_uart_baud_setup(port, baud);
     
-       /* Enable the CTS interrupt  */
+    /* Enable the CTS interrupt  */
     if (termios->c_cflag & CRTSCTS) {
         /* We care about only CTS interrupt, now  */
         old_int_mask |= IFX_USIF_INT_FCI;
@@ -2121,6 +2142,7 @@ static IFX_USIF_UART_PORT_t ifx_usif_uart_ports[IFX_USIF_UART_NR] = {
 static void 
 ifx_usif_uart_gpio_init(void)
 {
+    ifx_gpio_deregister(IFX_GPIO_MODULE_USIF_UART);
     ifx_gpio_register(IFX_GPIO_MODULE_USIF_UART);
 }
 
@@ -2170,7 +2192,7 @@ ifx_usif_uart_pm_disable(void)
  *
  * \brief  This function is used to initialize USIF hardware configuration
  *
- * \return 0       OK           
+ * \return 0       OK
  *
  * \ingroup IFX_USIF_UART_INTERNAL
  */
@@ -2234,7 +2256,7 @@ ifx_usif_uart_hw_init(void)
     
     port->uartclk = ifx_usif_uart_get_kernel_clk(port);
     IFX_USIF_UART_PRINT(usif_port_p, USIF_UART_MSG_INIT, "%s: uart kernel clock %d\n", __func__, port->uartclk);
-    ifx_usif_uart_hw_initialized = 1;   
+    ifx_usif_uart_hw_initialized = 1;
 #ifdef IFX_USIF_UART_DEBUG
     ifx_usif_uart_reg_dump(port);
 #endif /* IFX_USIF_UART_DEBUG */
@@ -2266,12 +2288,13 @@ ifx_usif_uart_outb(struct uart_port *port, const char c)
     }
     
     txd_data.txd_byte.byte[0] = c;
+    IFX_USIF_UART_IRQ_LOCK(port);
     IFX_USIF_PUT_TX_LAST_WORD(IFX_USIF_TXD_BE1, txd_data.txd_word, port); 
-
+    IFX_USIF_UART_IRQ_UNLOCK(port);
     /* Wait till the FIFO becomes empty */
     while ((IFX_USIF_GET_TX_FILL_FIFO(port)) != 0x00){
         ;
-    }  
+    }
 }
 
 /**
@@ -2284,7 +2307,7 @@ ifx_usif_uart_outb(struct uart_port *port, const char c)
  * \param  s       String to be written
  * \param  count   Number of characters to be written
  *
- * \return None           
+ * \return None
  *
  * \ingroup IFX_USIF_UART_FUNCTIONS
  */
@@ -2293,6 +2316,7 @@ ifx_usif_uart_console_write(struct console *co, const char *s, unsigned int coun
 {
     u32 i;
     struct uart_port *port;
+    unsigned long flags;
 
     /* is this a valid port */
     if ((co->index == -1) || co->index >= IFX_USIF_UART_NR){
@@ -2306,6 +2330,7 @@ ifx_usif_uart_console_write(struct console *co, const char *s, unsigned int coun
      * At this stage, no interrupts are used, we depend only on the filled FIFO stages.
      * So, if the FIFO is filled, wait till we get little room to write data into the FIFO
      */
+    local_irq_save(flags);
     for (i = 0; i < count; i++) {
        /*
         * If a newline character is detected, then we need to send the carriage return
@@ -2316,6 +2341,7 @@ ifx_usif_uart_console_write(struct console *co, const char *s, unsigned int coun
         }        
         ifx_usif_uart_outb(port, s[i]);
     }
+    local_irq_restore(flags);
 }
 
 /**
@@ -2653,6 +2679,9 @@ ifx_usif_uart_init (void)
     
     IFX_USIF_UART_IRQ_LOCK_INIT(port, "USIF-UART");
 
+    /* Console will never release GPIO, initialize again */
+    ifx_usif_uart_gpio_init();
+    
     if (ifx_usif_uart_hw_initialized == 0) {
         ifx_usif_uart_hw_init();
     }
@@ -2672,10 +2701,6 @@ ifx_usif_uart_init (void)
         printk(KERN_ERR "%s: uart_add_one_port failed\n", __func__);
         goto err2;
     }
-
-#ifdef CONFIG_IFX_PMCU
-    ifx_usif_uart_pmcu_init((IFX_USIF_UART_PORT_t *)port);
-#endif /* CONFIG_IFX_PMCU */
 
     ifx_usif_uart_proc_create();
 
@@ -2712,9 +2737,6 @@ ifx_usif_uart_exit(void)
     uart_unregister_driver(&ifx_usif_uart_serial_drv);
     
     ifx_usif_uart_proc_delete();
-#ifdef CONFIG_IFX_PMCU
-    ifx_usif_uart_pmcu_exit((IFX_USIF_UART_PORT_t *)port);
-#endif /* CONFIG_IFX_PMCU */
     
     ifx_usif_uart_pm_disable();
     

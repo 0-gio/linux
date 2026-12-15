@@ -23,7 +23,8 @@
 *******************************************************************************/
 
 #define PPA_SUBSYSTEM_MAJOR     2
-#define PPA_SUBSYSTEM_MID       5
-#define PPA_SUBSYSTEM_MINOR     7
+#define PPA_SUBSYSTEM_MID       11
+#define PPA_SUBSYSTEM_MINOR     0
+#define PPA_SUBSYSTEM_TAG       0
 
 #endif

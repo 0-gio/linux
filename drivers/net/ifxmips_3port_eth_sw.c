@@ -661,6 +661,7 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
     int dev_index = !(strcmp(dev->name, "eth0")) ? 0 : 1;
     if (!netif_running(dev))
         goto out;
+    err = 0;
     switch(cmd){
         case SET_VLAN_COS:
             copy_from_user(&etop_vlan_cos_req, (_vlan_cos_req*)ifr->ifr_data,sizeof(_vlan_cos_req));
@@ -745,8 +746,9 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
             reg_val &= ~DF_PORTMAP_MP(dev_index);
             IFX_REG_W32(reg_val, IFX_AR9_ETH_DF_PORTMAP_REG);
             break;
+        default:
+            err = -EOPNOTSUPP;
     }
-    err = 0;
 out:
     return err;
 }

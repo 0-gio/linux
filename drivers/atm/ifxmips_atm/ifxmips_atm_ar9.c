@@ -50,6 +50,7 @@
 #include <asm/ifx/common_routines.h>
 #include <asm/ifx/ifx_pmu.h>
 #include <asm/ifx/ifx_rcu.h>
+#include <asm/irq.h>
 #include "ifxmips_atm_core.h"
 #if defined(ENABLE_ATM_RETX) && ENABLE_ATM_RETX
   #include "ifxmips_atm_fw_ar9_retx.h"
@@ -76,7 +77,6 @@
 #define EMA_READ_BURST       0x2
 
 
-
 /*
  * ####################################
  *             Declaration
@@ -93,7 +93,6 @@ static inline void init_ema(void);
 static inline void init_mailbox(void);
 static inline void init_atm_tc(void);
 static inline void clear_share_buffer(void);
-
 
 
 /*
@@ -121,6 +120,14 @@ static inline void init_pmu(void)
     PPE_TPE_PMU_SETUP(IFX_PMU_ENABLE);
     DSL_DFE_PMU_SETUP(IFX_PMU_ENABLE);
 }
+
+#ifdef CONFIG_AR10
+static inline void set_ppe_250(void)
+{
+	*IFX_CGU_CLKFSR = ((*IFX_CGU_CLKFSR & ~(0x70000)) | 0x10000);
+	printk("set CGU CLKFSR: 0x%x\n", *IFX_CGU_CLKFSR);
+}
+#endif
 
 static inline void uninit_pmu(void)
 {
@@ -232,6 +239,10 @@ void ifx_atm_init_chip(void)
 {
     init_pmu();
 
+#ifdef CONFIG_AR10
+	set_ppe_250();
+#endif
+
     reset_ppe();
 
     init_ema();
@@ -288,3 +299,34 @@ void ifx_pp32_stop(int pp32)
     /*  halt PP32   */
     IFX_REG_W32(DBG_CTRL_STOP, PP32_DBG_CTRL(0));
 }
+
+unsigned int ifx_atm_get_qsb_clk(void)
+{
+#ifdef CONFIG_AR9
+    unsigned int shift = (IFX_REG_R32(IFX_CGU_SYS) >> 9) & 0x03;
+#else
+    unsigned int shift = (IFX_REG_R32(IFX_CGU_CLKFSR) >> 28) & 0x03;
+#endif
+
+    return ifx_get_fpi_hz() >> shift;
+}
+
+#ifdef CONFIG_AR10
+uint32_t get_mailbox1_irq_num(void)
+{
+    volatile struct ar10_chipid *chipid;
+    static uint32_t MAILBOX1_IRQ_NUM = 0;
+
+    if(!MAILBOX1_IRQ_NUM){
+        chipid = (volatile struct ar10_chipid *)AR10_MIPS_CHIPID;
+        if(chipid->version > 1){
+            MAILBOX1_IRQ_NUM = INT_NUM_IM0_IRL24;
+        }else{
+            MAILBOX1_IRQ_NUM = INT_NUM_IM1_IRL29;
+        }
+    }
+
+    return MAILBOX1_IRQ_NUM; 
+}
+#endif
+

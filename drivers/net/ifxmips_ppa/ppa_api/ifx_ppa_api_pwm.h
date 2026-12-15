@@ -55,7 +55,7 @@
  * ####################################
  */
 
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
+#if defined(CONFIG_CPU_FREQ) || defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
 
 /*!
       \brief Request D0 power state when any session is added into table.

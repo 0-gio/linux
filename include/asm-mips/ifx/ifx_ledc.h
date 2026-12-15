@@ -295,7 +295,8 @@ struct ifx_ledc_config_param {
     unsigned long   blink;                  /*!< input, Set to blink mode or normal mode, 0 - blinking, 1 - non-blinking */
     unsigned long   update_clock;           /*!< input, Select the source of update clock, 0 - Software, 1 - GPT, 2 - FPI */
     unsigned long   fpid;                   /*!< input, If FPI is the source of update clock, set the divider */
-                                            /*!< input, else if GPT is the source, set the frequency (unit 1/10Hz)  */
+                                            /*!< input, else if GPT is the source, set the frequency (unit 1/10Hz) */
+                                            /*!< input, else if SOFTWARE is the source, set the frequency (unit 1/10Hz), or 0 stands for update on request */
     unsigned long   store_mode;             /*!< input, Set clock mode or single pulse mode for store signal, 0 - single store, 1 - shift clock store */
     unsigned long   fpis;                   /*!< input, FPI is the source of shift clock, set the divider */
     unsigned long   data_offset;            /*!< input, Set cycles to be inserted before data is transmitted (0 - 3) */
@@ -341,6 +342,7 @@ struct ifx_ledc_config_param {
 #ifdef __KERNEL__
   int ifx_ledc_set_blink(unsigned int led, unsigned int blink);
   int ifx_ledc_set_data(unsigned int led, unsigned int data);
+int ifx_ledc_set_data2(unsigned int led1, unsigned int data1, unsigned int led2, unsigned int data2);
   int ifx_ledc_config(struct ifx_ledc_config_param *param);
 #endif
 

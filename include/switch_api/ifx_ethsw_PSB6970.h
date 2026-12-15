@@ -31,14 +31,14 @@
     configuring the services of the Ethernet switch module. */
 /*@{*/
 /** \defgroup PSB6970_IOCTL_DEBUG Debug Features
-    TANTOS specific features for system integration and debug sessions.
+    XWAY TANTOS specific features for system integration and debug sessions.
 */
 /** \defgroup PSB6970_IOCTL_OAM Operation, Administration, and Management Functions
     This chapter summarizes the functions that are provided to monitor the
     data traffic passing through the device.
 */
 /** \defgroup PSB6970_IOCTL_POWER Power Management
-    Configure the TANTOS hardware specific power management.
+    Configure the XWAY TANTOS hardware specific power management.
 */
 /** \defgroup PSB6970_IOCTL_QOS Quality of Service Functions
     Switch and port configuration for QoS.
@@ -53,7 +53,7 @@
 typedef enum
 {
    /** On-chip Ethernet PHY reset */
-   IFX_PSB6970_RESET_EPHY
+   IFX_PSB6970_RESET_EPHY               = 0
 }IFX_PSB6970_resetMode_t;
 
 /** Reset selection.

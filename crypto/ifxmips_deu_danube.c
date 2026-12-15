@@ -43,7 +43,7 @@
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/errno.h>
-#include <asm/io.h> //dma_cache_inv
+#include <asm/io.h> 
 #include <asm/ifx/ifx_dma_core.h>
 #include <asm/ifx/ifx_regs.h>
 
@@ -95,6 +95,8 @@ void deu_dma_priv_init(void)
     deu_dma_priv.event_src = 0;
     deu_dma_priv.deu_rx_buf = NULL;
     deu_dma_priv.deu_rx_len = 0;
+    deu_dma_priv.iv_arg = NULL;
+    deu_dma_priv.mode = 0;
 }
 
 /*! \fn int deu_dma_init (void)
@@ -112,15 +114,11 @@ int deu_dma_init (void)
     volatile struct deu_dma_t *dma = (struct deu_dma_t *) IFX_DEU_DMA_CON;
     struct dma_device_info *deu_dma_device_ptr;
 
-    // get one free page and share between g_dma_block and g_dma_block2
+    /* get one free page and share between g_dma_block and g_dma_block2 */
     printk("PAGE_SIZE = %ld\n", PAGE_SIZE);
-    g_dma_page_ptr = (u8 *)__get_free_page(GFP_KERNEL); // need 16-byte alignment memory block
-    g_dma_block = g_dma_page_ptr; // need 16-byte alignment memory block
-    g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); // need 16-byte alignment memory block
-
-#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    deu_dma_priv_init();
-#endif
+    g_dma_page_ptr = (u8 *)__get_free_page(GFP_KERNEL); /* need 16-byte alignment memory block */
+    g_dma_block = g_dma_page_ptr; 
+    g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); 
 
     deu_dma_device_ptr = dma_device_reserve ("DEU");
     if (!deu_dma_device_ptr) {
@@ -413,12 +411,12 @@ int aes_chip_init (void)
     volatile struct aes_t *aes = (struct aes_t *) AES_START;
 
 #ifndef CONFIG_CRYPTO_DEV_DMA
-    //start crypto engine with write to ILR
+    
     aes->controlr.SM = 1;
     aes->controlr.ARS = 1;
 #else
     aes->controlr.SM = 1;
-    aes->controlr.ARS = 1; // 0 for dma
+    aes->controlr.ARS = 1; 
 #endif
     return 0;
 }
@@ -430,15 +428,14 @@ int aes_chip_init (void)
                         
 void des_chip_init (void)
 {
-        volatile struct des_t *des = (struct des_t *) DES_3DES_START;
+	volatile struct des_t *des = (struct des_t *) DES_3DES_START;
 
-#ifndef CONFIG_CRYPTO_DEV_DMA
-        // start crypto engine with write to ILR
-        des->controlr.SM = 1;
-        des->controlr.ARS = 1;
+#ifndef CONFIG_CRYPTO_DEV_DMA    
+	des->controlr.SM = 1;
+	des->controlr.ARS = 1;
 #else
-        des->controlr.SM = 1;
-        des->controlr.ARS = 1; // 0 for dma
+	des->controlr.SM = 1;
+	des->controlr.ARS = 1; 
 
 #endif
 }
@@ -451,7 +448,6 @@ void des_chip_init (void)
 
 void chip_version(void) 
 {
-
     /* DANUBE PRE 1.4 SOFTWARE FIX */
     int chip_id = 0;
     chip_id = *IFX_MPS_CHIPID;
@@ -469,3 +465,26 @@ void chip_version(void)
     return;
 }
 
+struct deu_proc ifx_deu_algo[] = {
+    {
+        .name = "aes",
+	.deu_status = 1,
+	.toggle_algo = ifx_aes_toggle_algo,
+        .get_deu_algo_state = read_aes_algo_status 
+    },{
+        .name = "des",
+	.deu_status = 1,
+	.toggle_algo = ifx_des_toggle_algo,
+	.get_deu_algo_state = read_des_algo_status
+    },{
+        .name = "md5",
+	.deu_status = 1,
+	.toggle_algo = ifx_md5_toggle_algo,
+	.get_deu_algo_state = read_md5_algo_status
+    },{
+        .name = "sha1",
+	.deu_status = 1,
+	.toggle_algo = ifx_sha1_toggle_algo,
+	.get_deu_algo_state = read_sha1_algo_status
+    }
+};

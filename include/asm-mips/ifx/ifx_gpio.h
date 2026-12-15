@@ -102,6 +102,9 @@ enum {
     IFX_GPIO_MODULE_PAGE,   //  page button gpio
     IFX_GPIO_MODULE_DECT,   //  DECT
     IFX_GPIO_MODULE_SI,
+    IFX_GPIO_MODULE_SWRESET,// sw reset button
+    IFX_GPIO_MODULE_WPSPB,  // WPS push button
+    IFX_GPIO_MODULE_I2C,
     //  add more component in the future
     IFX_GPIO_MODULE_MAX,
     //  flag to init module during system bootup no matter whether this module is loaded or not
@@ -141,6 +144,9 @@ enum {
         "PAGE_BUTTON",                      \
         "DECT",                             \
         "SERIAL_IN",                        \
+        "SWRESET",                          \
+        "WPS_PUSH",                         \
+        "I2C",                              \
     }
 
 
@@ -422,17 +428,32 @@ struct ifx_gpio_ioctl_pin_query {
 #endif  //  __KERNEL__
 
 /* added by yangxv for GPIO, 2012.4 */
-#define TL_LED_USB1	0
-#define TL_LED_USB2 1
-#define TL_LED_ADSL 2
-#define TL_LED_INTERNET 3
-#define TL_LED_WPS 	4
-#define TL_LED_MAX	5
+#define TL_LED_POWER	0
+#define TL_LED_ADSL 	1
+#define TL_LED_INTERNET	2
+#define TL_LED_USB		3
+#define TL_LED_LAN 		4
+#define TL_LED_WLAN	 	5
+#define TL_LED_WLAN5G	6
+#define TL_LED_WPS		7
+#define TL_LED_PHONE 	8
+#define TL_LED_MAX		9
+
+
+/* assume HZ is 100 */
+#define DEFAULT_TIME	20
+
+#define	FAST_SEPPD	2	/* DEFAULT_TIME*2 */
+#define	MED_SEPPD	5	/* DEFAULT_TIME*5 */
+#define	SLOW_SEPPD	10	/* DEFAULT_TIME*10 */
+
 
 void tl_gpio_turnon(int led_index);
 void tl_gpio_turnoff(int led_index);
 void tl_gpio_blinking(int led_index);
 void tl_gpio_blink(int led_index, int blink_speed);
+
+void led_set_dsl_status(void);
 
 /* end added */
 

@@ -45,8 +45,8 @@
  */
 
 #define IFX_GPIO_VER_MAJOR              1
-#define IFX_GPIO_VER_MID                2
-#define IFX_GPIO_VER_MINOR              14
+#define IFX_GPIO_VER_MID                3
+#define IFX_GPIO_VER_MINOR              2
 
 /*
  * ####################################
@@ -61,6 +61,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
+#include <linux/ctype.h>
 #include <linux/errno.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
@@ -139,6 +140,29 @@
     return IFX_ERROR;                                               \
 } while ( 0 )
 
+/* Added by wwj 121212 */
+#define TP_WSC_LED_BLINK_HZ			(100)
+#define TP_WSC_LED_SUCCESS_TIMEOUT (5 * 60 *(1000 / TP_WSC_LED_BLINK_HZ))
+#define TP_WSC_LED_ERROR_TIMEOUT (30 * (1000 / TP_WSC_LED_BLINK_HZ))
+#define TP_WSC_LED_PBCOVERLAPED_TIMEOUT (120 * (1000 / TP_WSC_LED_BLINK_HZ))
+	
+#define OS_TIMER_FUNC(_fn)	\
+		void _fn(unsigned long timer_arg)
+	
+#define OS_INIT_TIMER(_osdev, _timer, _fn, _arg)	\
+	do {							\
+		init_timer(_timer); 			\
+		(_timer)->function = (_fn); 		\
+		(_timer)->data = (unsigned long)(_arg); 	\
+	} while (0)
+	
+#define OS_SET_TIMER(_timer, _ms)	\
+		mod_timer(_timer, jiffies + ((_ms)*HZ)/1000)
+	
+#define OS_CANCEL_TIMER(_timer)		del_timer(_timer)
+/* End Added. */
+
+
 /*
  * ####################################
  *             Declaration
@@ -150,7 +174,11 @@
  */
 static int ifx_gpio_open(struct inode *inode, struct file *filep);
 static int ifx_gpio_release(struct inode *inode, struct file *filelp);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_gpio_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+#else
 static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg);
+#endif
 
 /*
  *  Proc File Functions
@@ -164,6 +192,8 @@ static int proc_read_setup(char *buf, char **start, off_t offset, int count, int
 static int proc_read_module(char *buf, char **start, off_t offset, int count, int *eof, void *data);
 static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data);
 static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data);
 
 /*
  *  Proc File help functions
@@ -203,12 +233,17 @@ static int g_max_pin_id = -1;   //  console driver may need GPIO driver before i
 static struct file_operations g_gpio_fops = {
     .open    = ifx_gpio_open,
     .release = ifx_gpio_release,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_gpio_ioctl
+#else
     .ioctl   = ifx_gpio_ioctl
+#endif
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
 
 static struct proc_dir_entry* g_gpio_dir = NULL;
+static struct proc_dir_entry* g_gpio_slewrate_dir = NULL;
 
 
 /* added by yangxv for GPIO, 2012.4 */
@@ -229,16 +264,6 @@ static struct proc_dir_entry* g_gpio_dir = NULL;
 #define TL_LEDD(format, arg...) do {} while (0)
 #endif
 
-/* assume HZ is 100 */
-#define DEFAULT_TIME	20
-
-#define	FAST_SEPPD	2	/* DEFAULT_TIME*2 */
-#define	MED_SEPPD	5	/* DEFAULT_TIME*5 */
-#define	SLOW_SEPPD	10	/* DEFAULT_TIME*10 */
-
-/* For wps gpio INT */
-#define WPS_IRQ_NUM	  (32*1+0)
-
 typedef enum
 {
 	ONCE_BLINK = 0,
@@ -255,51 +280,120 @@ typedef struct
 	int blink_count;	/* Internal use, with the blink_speed to control the blink speed */
 }tl_gpio_config;
 
-void (*wlan_button_on)(void *) = NULL;
-void (*wlan_button_off)(void *) = NULL;
-void (*wlan_wps)(void *) = NULL;
-void *wlan_wps_dev = NULL;
-void *wlan_radio_dev = NULL;
+/* added by wwj 121213 */
+typedef struct
+{
+	struct timer_list timer_t;
+	int led_gpio;
+}os_timer_arg_config;
+os_timer_arg_config os_wps_2g4_timer_arg_config;
+os_timer_arg_config os_wps_5g_timer_arg_config;
+/* end */
 
+void (*wlan_button_switch)() = NULL;
+void (*wlan24g_wps)() = NULL;
+void (*wlan5g_wps)() = NULL;
+void *wlan5g_wps_dev = NULL;
 
-static int reset_gpio 	= 0;
-static int wps_gpio		= 39;
-static int wlan_gpio	= 9;
-static int usb_gpio		= 33;
+#ifdef CONFIG_AC750DECT
 
-static int lan3_led	 	= 7;
-static int lan4_led 	= 45;
+/* For wlan gpio INT EXIN0 */
+#define WLAN_IRQ_NUM (32*4 + 30)
 
-static int usb1_led		= 19;
-static int usb2_led		= 20;
+/* For wps gpio INT EXIN2 */
+#define WPS_IRQ_NUM (32*1 + 26)
 
+/* For dect gpio INT EXIN3 */
+#define DECT_IRQ_NUM (32*1 + 0)
+
+/* button gpio: */
+static int reset_gpio 		= 22;	
+static int wps_gpio			= 2;
+static int wlan_gpio		= 0;	
+static int dect_paging_gpio	= 39;
+
+/* led gpio: */
+static int power_led	= 46;
 static int adsl_led 	= 4;
 static int internet_led = 5;
-static int wps_led		= 37;
+static int usbl_led		= 25;
+static int lan_led 		= 40;
+static int wlan_led		= 24;	/* For 2.4G wifi in AC750DECT */
+static int wlan5G_led	= 20;	/* For 5G wifi in AC750DECT */
+static int phone_led	= 44;
+static int wps_led		= 24;   /* 2.4G wps led in AC750DECT */
 
+static int l_dect_button_stats = 0;
+
+#endif /* CONFIG_AC750DECT */
+
+#ifdef CONFIG_AC750
+
+/* For wlan gpio INT EXIN5 */
+#define WLAN_IRQ_NUM (32*1 + 2)
+
+/* For wps gpio INT EXIN0 */
+#define WPS_IRQ_NUM (32*4 + 30)
+
+
+/* button gpio: */
+static int reset_gpio 	= 34;	
+static int wps_gpio		= 0;
+static int wlan_gpio	= 9;
+
+/* led gpio: */
+static int power_led	= 6;
+static int adsl_led 	= 4;
+static int internet_led = 5;
+static int usbl_led		= 26;
+static int lan_led 		= 8;
+static int wlan_led		= 13;	/* For 2.4G/5G wifi in AC750 */
+static int wps_led		= 27;
+
+#endif /* CONFIG_AC750 */
+
+#ifdef CONFIG_AC750FE
+
+/* For wlan gpio INT EXIN0 */
+#define WLAN_IRQ_NUM (32*4 + 30)
+
+/* For wps gpio INT EXIN1 */
+#define WPS_IRQ_NUM (32*3 + 31)
+
+/* button gpio: */
+static int reset_gpio 	= 1;
+static int wps_gpio		= 1;
+static int wlan_gpio	= 0;
+
+/* led gpio: */
+static int power_led	= 6;
+static int adsl_led 	= 4;
+static int internet_led = 5;
+static int usbl_led		= 26;
+static int lan_led 		= 8;
+static int wlan_led		= 13;	/* For 2.4G wifi in AC750FE */
+static int wlan5G_led	= 9;	/* For 5G wifi in AC750FE */
+static int wps_led		= 27;
+
+#endif /* CONFIG_AC750FE */
 
 static int l_dsl_status = 0;
-
+static int l_internet_status = 0;
 struct proc_dir_entry *g_tplink = NULL;
 EXPORT_SYMBOL(g_tplink);
-
-
-USB_LED_HANDLE g_usbLedTbl[TL_MAX_USB_NUM];
-unsigned int g_usbLedNum = TL_MAX_USB_NUM;
-unsigned int g_hubAddr[TL_MAX_USB_NUM];
-
-EXPORT_SYMBOL(g_usbLedTbl);
-EXPORT_SYMBOL(g_usbLedNum);
-EXPORT_SYMBOL(g_hubAddr);
 
 
 /* define in ifxmips_sflash.c */
 extern int spiflash_ioctl_erase(u32 to, u32 len);
 extern int spiflash_ioctl_write(u_char *buf, u32 to, u32 len);
 
-static void reset_button_func(struct work_struct *work);
+/* define in ifxmips_xrx_gphy.c */
+extern int allphy_status(void);
+
+static void button_process_func(struct work_struct *work);
 static void led_check(unsigned long val);
-static irqreturn_t wps_handler(int irq, void *dev_id, struct pt_regs *regs);
+static irqreturn_t wlan_switch_handler(int irq, void *dev_id, struct pt_regs *regs);
+static irqreturn_t wps_switch_handler(int irq, void *dev_id, struct pt_regs *regs);
 
 
 static int led_internet_read_proc(char *page, char **start, off_t off,
@@ -312,15 +406,21 @@ static int led_wps_read_proc(char *page, char **start, off_t off,
 static int led_wps_write_proc(struct file *file, const char *buffer,
 	unsigned long count, void *data);
 
+static int led_wlan_read_proc(char *page, char **start, off_t off,
+		int count, int *eof, void *data);
+static int led_wlan_write_proc(struct file *file, const char *buffer,
+		unsigned long count, void *data);
+
 static int usb_power_read_proc(char *page, char **start, off_t off,
 	int count, int *eof, void *data);
 static int usb_power_write_proc(struct file *file, const char *buffer,
 	unsigned long count, void *data);
 
-
 static int l_reset_button_stats = 0;
-static struct workqueue_struct *l_reset_button_workqueue;
-struct delayed_work l_reset_button_work;
+static int l_wlan_flag = 0;
+static int l_wps_flag = 0;
+static struct workqueue_struct *l_button_workqueue;
+struct delayed_work l_button_work;
 
 
 static struct timer_list l_led_timer;
@@ -333,35 +433,274 @@ static tl_gpio_config l_gconfig[TL_LED_MAX+1] =
 	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
 	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
 	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
+	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
+	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
+	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
+	{0, ONCE_BLINK, 0, 0, FAST_SEPPD, 0},
 };
 
-static void reset_button_func(struct work_struct *work)
+/* Added by yangxv for EWAN mode,set dsl status parameter when insmod EWAN driver,2014.07 */
+void led_set_dsl_status(void)
+{
+	l_dsl_status = 1;
+	return;
+}
+EXPORT_SYMBOL(led_set_dsl_status);
+
+/* end added */
+
+/* Added by wwj 121212 */
+static int led_count = 0;
+static OS_TIMER_FUNC(wps_led_inprogress_blink)
+{
+	/* --_--_--_--_--_--_--_ */
+	static int WPSled = 1; /* 1 for on */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)((void *)(timer_arg));
+
+	if (1 == WPSled)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+		OS_SET_TIMER(&(timer_config->timer_t), 2 * TP_WSC_LED_BLINK_HZ);	
+	}
+	else
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+		OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+	}
+	WPSled = !WPSled;
+}
+
+static OS_TIMER_FUNC(wps_led_error_blink)
+{
+	/* -_-_-_-_-_-_-_ last 30s */
+	static int WPSled = 1; /* 1 for on */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	led_count ++;
+	
+	if (led_count > TP_WSC_LED_ERROR_TIMEOUT)
+	{
+		led_count = 0;
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#else  /*CONFIG_AC750DECT*/
+		tl_gpio_turnon(timer_config->led_gpio);
+#endif /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		return;
+	}
+
+	if (1 == WPSled)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+	}
+	else
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+	}
+	OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+	
+	WPSled = !WPSled;
+}
+
+static OS_TIMER_FUNC(wps_led_overlap_blink)
+{
+	/* -_-_-_-_-______-_-_-_-_-______ last 120s */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	int ledCount = 0;
+
+	if (led_count > TP_WSC_LED_PBCOVERLAPED_TIMEOUT)
+	{
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#else  /*CONFIG_AC750DECT*/
+		tl_gpio_turnon(timer_config->led_gpio);
+#endif  /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		led_count = 0;
+		return;
+	}
+
+	ledCount = (++led_count) % 15;
+
+	if (10 >= ledCount && ledCount >= 1)
+	{
+		if (1 == ledCount % 2)
+			tl_gpio_turnon(timer_config->led_gpio);
+		else
+			tl_gpio_turnoff(timer_config->led_gpio);
+	}
+	else if ((10 < ledCount && 14 >= ledCount) || 0 == ledCount)
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+	}
+
+	OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+}
+
+static OS_TIMER_FUNC(wps_led_success_blink)
+{
+	/* ------------------------------ last 300s */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	if (0 == led_count)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+		led_count = 1;
+		OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_SUCCESS_TIMEOUT * TP_WSC_LED_BLINK_HZ);
+	}
+	else
+	{
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#endif  /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		led_count = 0;
+	}
+}
+/* End Added. */
+
+#ifdef CONFIG_AC750DECT
+/* Added by xw 141023 */
+static int led_count_5g = 0;
+static OS_TIMER_FUNC(wps_led_inprogress_blink_5g)
+{
+	/* --_--_--_--_--_--_--_ */
+	static int WPSled = 1; /* 1 for on */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)((void *)(timer_arg));
+
+	if (1 == WPSled)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+		OS_SET_TIMER(&(timer_config->timer_t), 2 * TP_WSC_LED_BLINK_HZ);	
+	}
+	else
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+		OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+	}
+	WPSled = !WPSled;
+}
+
+static OS_TIMER_FUNC(wps_led_error_blink_5g)
+{
+	/* -_-_-_-_-_-_-_ last 30s */
+	static int WPSled = 1; /* 1 for on */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	led_count_5g ++;
+	
+	if (led_count_5g > TP_WSC_LED_ERROR_TIMEOUT)
+	{
+		led_count_5g = 0;
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#else  /*CONFIG_AC750DECT*/
+		tl_gpio_turnon(timer_config->led_gpio);
+#endif /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		return;
+	}
+
+	if (1 == WPSled)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+	}
+	else
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+	}
+	OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+	
+	WPSled = !WPSled;
+}
+
+static OS_TIMER_FUNC(wps_led_overlap_blink_5g)
+{
+	/* -_-_-_-_-______-_-_-_-_-______ last 120s */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	int ledCount = 0;
+
+	if (led_count_5g > TP_WSC_LED_PBCOVERLAPED_TIMEOUT)
+	{
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#else  /*CONFIG_AC750DECT*/
+		tl_gpio_turnon(timer_config->led_gpio);
+#endif  /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		led_count_5g = 0;
+		return;
+	}
+
+	ledCount = (++led_count_5g) % 15;
+
+	if (10 >= ledCount && ledCount >= 1)
+	{
+		if (1 == ledCount % 2)
+			tl_gpio_turnon(timer_config->led_gpio);
+		else
+			tl_gpio_turnoff(timer_config->led_gpio);
+	}
+	else if ((10 < ledCount && 14 >= ledCount) || 0 == ledCount)
+	{
+		tl_gpio_turnoff(timer_config->led_gpio);
+	}
+
+	OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_BLINK_HZ);
+}
+
+static OS_TIMER_FUNC(wps_led_success_blink_5g)
+{
+	/* ------------------------------ last 300s */
+	os_timer_arg_config *timer_config = (os_timer_arg_config *)timer_arg;
+	if (0 == led_count_5g)
+	{
+		tl_gpio_turnon(timer_config->led_gpio);
+		led_count_5g = 1;
+		OS_SET_TIMER(&(timer_config->timer_t), TP_WSC_LED_SUCCESS_TIMEOUT * TP_WSC_LED_BLINK_HZ);
+	}
+	else
+	{
+#ifndef CONFIG_AC750DECT
+		tl_gpio_turnoff(timer_config->led_gpio);
+#endif  /*CONFIG_AC750DECT*/
+		OS_CANCEL_TIMER(&(timer_config->timer_t));
+		led_count_5g = 0;
+	}
+}
+/* End Added. */
+#endif /* CONFIG_AC750DECT */
+
+
+
+static void button_process_func(struct work_struct *work)
 {
 	int reset_val = 0;
+	int wps_val = 0;
 	int wlan_val = 0;
-	static int s_last_wlan_val = 0;
-	static int s_first_get = 0;
 	char buf[128] = {0};
-
+	
 	ifx_gpio_input_get(reset_gpio, IFX_GPIO_MODULE_TEST, &reset_val);
+	ifx_gpio_input_get(wps_gpio, IFX_GPIO_MODULE_TEST, &wps_val);
 	ifx_gpio_input_get(wlan_gpio, IFX_GPIO_MODULE_TEST, &wlan_val);
-
-	if (0 == s_first_get)
-	{
-		s_last_wlan_val = wlan_val;
-		s_first_get = 1;
-	}
 
 	/* reset button is pressed */
 	if (0 == reset_val) 
 	{		
 		l_reset_button_stats++;
-
 		if (l_reset_button_stats > 5)
 		{
-			/* load factory config when startup through cover with NULL data */
+			/* load factory config when startup through cover with NULL data */				
+#if (defined CONFIG_AC750) || (defined CONFIG_AC750DECT)
+			/* for 16Mb flash */
+			spiflash_ioctl_erase(0xfc0000, 128);
+			spiflash_ioctl_write(buf, 0xfc0000, 128);
+#endif
+			
+#if (defined CONFIG_N600VDSL) || (defined CONFIG_AC750FE)
+			/* for 8Mb flash */
 			spiflash_ioctl_erase(0x7c0000, 128);
-			spiflash_ioctl_write(buf, 0x7c0000, 128);
+			spiflash_ioctl_write(buf, 0x7c0000, 128);	
+#endif /* CONFIG_N600VDSL&CONFIG_AC750FE */
+
 			udelay(1000000);
 			machine_restart(NULL);
 		}
@@ -370,31 +709,82 @@ static void reset_button_func(struct work_struct *work)
 	{
 		l_reset_button_stats = 0;
 	}
-
-	/* wlan button is setup */
-	if (wlan_val != s_last_wlan_val)
+	
+#ifdef CONFIG_AC750FE	
+	/* wps button has been released, exec wps functions */
+	if (1 == wps_val && l_wps_flag == 1)
 	{
-		if (1 == wlan_val)
+		/* begin wps PBC */
+		if (wlan24g_wps)
 		{
-			if (wlan_button_on)
-			{
-				printk("press button on!\n");
-				wlan_button_on(wlan_radio_dev);
-			}
+			wlan24g_wps();
 		}
-		else
+		if (wlan5g_wps)
 		{
-			if (wlan_button_off)
-			{
-				printk("press button off!\n");
-				wlan_button_off(wlan_radio_dev);
-			}			
+			wlan5g_wps(wlan5g_wps_dev);
 		}
 
-		s_last_wlan_val = wlan_val;
+		l_wps_flag = 0;
+	}
+#else
+	/* wps button is pressed */
+	if (1 == l_wps_flag)
+	{
+		/* begin wps PBC */
+		if (wlan24g_wps)
+		{
+			wlan24g_wps();
+		}
+		if (wlan5g_wps)
+		{
+			wlan5g_wps(wlan5g_wps_dev);
+		}
+		l_wps_flag++;
+	}
+	/* wps button has been released, set status to initial status. */
+	if (1 == wps_val)
+	{
+		l_wps_flag = 0;
+	}
+#endif /* CONFIG_AC750FE */
+	
+	/* wlan button is pressed */
+	if (1 == l_wlan_flag)
+	{
+		if (wlan_button_switch)
+		{
+			wlan_button_switch();
+		}
+		l_wlan_flag++;
 	}
 
-	queue_delayed_work(l_reset_button_workqueue, &l_reset_button_work, HZ);
+	/*detect button's status, if released, reset status to initial status*/
+	if (1 == wlan_val)
+	{
+		l_wlan_flag = 0;
+	}
+
+	/* Add by yangxv for LAN LED check,2014.3 */
+	{
+		static int s_count = 0;
+		s_count++;
+
+		if (3 == s_count)
+		{
+			s_count = 0;
+			if (1 == allphy_status())
+			{
+				tl_gpio_turnon(TL_LED_LAN);
+			}
+			else
+			{
+				tl_gpio_turnoff(TL_LED_LAN);
+			}
+		}
+	}
+	/* end added */
+
+	queue_delayed_work(l_button_workqueue, &l_button_work, HZ);
 
 	return;
 }
@@ -416,13 +806,13 @@ static void led_check(unsigned long val)
 				{
 					if (l_gconfig[i].blink_count == l_gconfig[i].blink_speed)
 					{
-						ifx_gpio_output_clear(l_gconfig[i].gpio, IFX_GPIO_MODULE_TEST);
+						ifx_gpio_output_set(l_gconfig[i].gpio, IFX_GPIO_MODULE_TEST);
 						TL_LEDD("Turn off led\n");
 					}
 					else if (l_gconfig[i].blink_count == l_gconfig[i].blink_speed + 1)
 					{
-						ifx_gpio_output_set(l_gconfig[i].gpio, IFX_GPIO_MODULE_TEST);
-
+						ifx_gpio_output_clear(l_gconfig[i].gpio, IFX_GPIO_MODULE_TEST);
+						
 						if (ONCE_BLINK == l_gconfig[i].blinkt)
 						{
 							l_gconfig[i].blinking_set = 0;
@@ -440,26 +830,64 @@ static void led_check(unsigned long val)
 			}
 		}
 	}
-		
+	
 	mod_timer(&l_led_timer, jiffies + 10);
 
 	return;
 }
 
 
-static irqreturn_t wps_handler(int irq, void *dev_id, struct pt_regs *regs)
+static irqreturn_t wlan_switch_handler(int irq, void *dev_id, struct pt_regs *regs)
 {
-	(*IFX_ICU_EIU_EXIN_C) |= 0x00000000; //disable EXIN3
+	int wlan_val = 1;
 
-	printk("wps gpio irq handle\n");
-	if (wlan_wps)
+	ifx_gpio_input_get(wlan_gpio, IFX_GPIO_MODULE_TEST, &wlan_val);
+
+	/* when press wlan switch button, set status to wait to do wlan switch */
+	if (0 == wlan_val && l_wlan_flag == 0)
 	{
-		wlan_wps(wlan_wps_dev);
+		printk("wlan button pressed\n");
+		l_wlan_flag = 1;
 	}
 
-	(*IFX_ICU_EIU_EXIN_C) |= 0x00002000; //set EXIN3 to level triggered	
+	/*
+	 *when release wlan switch button, if wlan switch operation has been down, 
+	 * set status to initial status.
+	 */
+	if (1 == wlan_val && l_wlan_flag == 2)
+	{
+		printk("wlan button release\n");
+		l_wlan_flag = 0;
+	}
 	
 	return IRQ_HANDLED;
+}
+
+static irqreturn_t wps_switch_handler(int irq, void *dev_id, struct pt_regs *regs)
+{	
+	int wps_val = 0;
+
+	ifx_gpio_input_get(wps_gpio, IFX_GPIO_MODULE_TEST, &wps_val);
+
+	/* when press wps button, set status to wait to do wps . */
+	if (0 == wps_val && 0 == l_wps_flag)
+	{
+		printk("wps button pressed\n");
+		l_wps_flag = 1;
+	}
+
+	/* 
+	 *when release wps button, if wps PBC operation has been done, set 
+	 *status to initial status.
+	 */
+	if (1 == wps_val && l_wps_flag > 1)
+	{
+		printk("wps button release\n");
+		l_wps_flag = 0;
+	}
+	
+	return IRQ_HANDLED;
+	
 }
 
 static int led_internet_read_proc(char *page, char **start, off_t off,
@@ -506,10 +934,12 @@ static int led_internet_write_proc(struct file *file, const char *buffer,
 	if (val1 != 0)
 	{
 		tl_gpio_turnon(TL_LED_INTERNET);
+		l_internet_status = 1;
 	}
 	else
 	{
 		tl_gpio_turnoff(TL_LED_INTERNET);
+		l_internet_status = 0;
 	}
 
 	return count;
@@ -536,6 +966,130 @@ static int led_wps_read_proc(char *page, char **start, off_t off,
 	return len;
 }
 
+void led_wps_handle(int status)
+{
+	os_wps_2g4_timer_arg_config.led_gpio = TL_LED_WPS;
+	switch(status)
+	{
+	case 0:
+		// OFF
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		tl_gpio_turnoff(TL_LED_WPS);
+		break;
+		
+	case 1:
+		// ON
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		tl_gpio_turnon(TL_LED_WPS);
+		break;
+
+	case 2:
+		// Blink...	
+		// Not use.
+		tl_gpio_turnon(TL_LED_WPS);
+		tl_gpio_blink(TL_LED_WPS, FAST_SEPPD);
+		break;
+		
+	case 3:
+		// InProcess...
+		//if ((val == SIMPLE_CONFIG_BLINK) && !wps_led_blinking) 
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_2g4_timer_arg_config.timer_t), wps_led_inprogress_blink, &os_wps_2g4_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_2g4_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 4:
+		// Error..
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_2g4_timer_arg_config.timer_t), wps_led_error_blink, &os_wps_2g4_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_2g4_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 5:
+		//Overlap...
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_2g4_timer_arg_config.timer_t), wps_led_overlap_blink, &os_wps_2g4_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_2g4_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 6:
+		// Success...
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_2g4_timer_arg_config.timer_t), wps_led_success_blink, &os_wps_2g4_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_2g4_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	default:
+		printk("WPS LED %d unknow value\n", status);
+	}
+	}
+
+#ifdef CONFIG_AC750DECT
+void led_5Gwps_handle(int status)
+{
+	os_wps_5g_timer_arg_config.led_gpio = TL_LED_WLAN5G;
+	switch(status)
+	{
+	case 0:
+		// OFF
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		tl_gpio_turnoff(os_wps_5g_timer_arg_config.led_gpio);
+		break;
+		
+	case 1:
+		// ON
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		tl_gpio_turnon(os_wps_5g_timer_arg_config.led_gpio);
+		break;
+
+	case 2:
+		// Blink...	
+		// Not use.
+		tl_gpio_turnon(os_wps_5g_timer_arg_config.led_gpio);
+		tl_gpio_blink(os_wps_5g_timer_arg_config.led_gpio, FAST_SEPPD);
+		break;
+		
+	case 3:
+		// InProcess...
+		//if ((val == SIMPLE_CONFIG_BLINK) && !wps_led_blinking) 
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_5g_timer_arg_config.timer_t), wps_led_inprogress_blink_5g, &os_wps_5g_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_5g_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 4:
+		// Error..
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_5g_timer_arg_config.timer_t), wps_led_error_blink_5g, &os_wps_5g_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_5g_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 5:
+		//Overlap...
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_5g_timer_arg_config.timer_t), wps_led_overlap_blink_5g, &os_wps_5g_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_5g_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	case 6:
+		// Success...
+		led_count = 0;
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		OS_INIT_TIMER(NULL, &(os_wps_5g_timer_arg_config.timer_t), wps_led_success_blink_5g, &os_wps_5g_timer_arg_config);
+		OS_SET_TIMER(&(os_wps_5g_timer_arg_config.timer_t), TP_WSC_LED_BLINK_HZ);
+		break;
+		
+	default:
+		printk("WPS LED %d unknow value\n", status);
+	}
+}
+#endif
+
 static int led_wps_write_proc(struct file *file, const char *buffer,
 	unsigned long count, void *data)
 {
@@ -555,25 +1109,93 @@ static int led_wps_write_proc(struct file *file, const char *buffer,
 		printk("usage: <wps_led_onoff>\n");
 		return count;
 	}
-	
-	switch(val)
-	{
-	case 0:
-		tl_gpio_turnoff(TL_LED_WPS);
-		break;
-		
-	case 1:
-		tl_gpio_turnon(TL_LED_WPS);
-		break;
 
-	case 2:
-		tl_gpio_turnon(TL_LED_WPS);
-		tl_gpio_blink(TL_LED_WPS, FAST_SEPPD);
-		break;
-		
-	default:
-		printk("WPS LED %d unknow value\n", val);
+	led_wps_handle(val);
+
+	return count;
+}
+
+
+static int led_wlan_read_proc(char *page, char **start, off_t off,
+	int count, int *eof, void *data)
+{
+	return 0;
+}
+
+static int led_wlan_write_proc(struct file *file, const char *buffer,
+	unsigned long count, void *data)
+{
+	char val_string[8];
+	int wlan_index, wlan_status;
+	static int s_status_array[3] = {0};
+	
+
+	if (count > sizeof(val_string) - 1)
+		return -EINVAL;
+
+	if (copy_from_user(val_string, buffer, count))
+		return -EFAULT;
+
+	val_string[count] = '\0';
+	
+	if (sscanf(val_string, "%d %d", &wlan_index, &wlan_status) != 2) {
+
+		printk("usage: <wlan index> <wlan status>\n");
+		return count;
 	}
+
+	/* Only for debug */
+	if (0 == wlan_index)
+	{
+		printk("Status is %d-%d\n", s_status_array[1], s_status_array[2]);
+		return count;
+	}
+
+	/* wlan_index:1 is WLAN_BAND_A(5G) and 2 is WLAN_BAND_G(2.4G), 
+	 * wlan_status:0 is ON, 1 is OFF
+	 * defined in userspace */
+	if ((wlan_index < 1) || (wlan_index > 2))
+	{
+		printk("Invalid wlan index %d\n", wlan_index);
+		return count;
+	}
+
+	/* Note: usb index starting from 1 */
+	s_status_array[wlan_index] = wlan_status;
+
+#ifdef CONFIG_AC750
+	if ((0 == s_status_array[1]) && (0 == s_status_array[2]))
+	{
+		tl_gpio_turnoff(TL_LED_WLAN);
+	}
+	else
+	{
+		tl_gpio_turnon(TL_LED_WLAN);
+	}
+#endif /* CONFIG_AC750 */
+
+#if (defined CONFIG_AC750DECT) || (defined CONFIG_AC750FE)
+	if (0 == s_status_array[1])
+	{
+		OS_CANCEL_TIMER(&(os_wps_5g_timer_arg_config.timer_t));
+		tl_gpio_turnoff(TL_LED_WLAN5G);
+	}
+	else
+	{
+		tl_gpio_turnon(TL_LED_WLAN5G);
+	}
+
+	if (0 == s_status_array[2])
+	{
+		OS_CANCEL_TIMER(&(os_wps_2g4_timer_arg_config.timer_t));		
+		tl_gpio_turnoff(TL_LED_WLAN);
+	}
+	else
+	{
+		tl_gpio_turnon(TL_LED_WLAN);
+	}
+
+#endif /* CONFIG_AC750DECT */
 
 	return count;
 }
@@ -653,6 +1275,8 @@ static int led_dsl_write_proc(struct file *file, const char *buffer,
 		return count;
 	}
 
+	l_dsl_status = val;
+
 	switch(val)
 	{
 	case 0:
@@ -662,6 +1286,10 @@ static int led_dsl_write_proc(struct file *file, const char *buffer,
 		
 	case 1:
 		tl_gpio_turnon(TL_LED_ADSL);
+		if (l_internet_status)
+		{
+			tl_gpio_turnon(TL_LED_INTERNET);
+		}
 		break;
 
 	case 2:
@@ -678,57 +1306,145 @@ static int led_dsl_write_proc(struct file *file, const char *buffer,
 		printk("DSL LED %d unknow value\n", val);
 	}
 
-	l_dsl_status = val;
-
+	
 	return count;
 }
 
 
-void tl_gpio_turnon(int led_index)
+static int led_usb_read_proc(char *page, char **start, off_t off,
+	int count, int *eof, void *data)
 {
-	if (led_index < 0)
-		return;
+	int len = 0;
 
-	if (TL_LED_INTERNET == led_index)
-	{
-		if (l_dsl_status != 1)
-			return;
+	return len;
+}
+
+static int led_usb_write_proc(struct file *file, const char *buffer,
+	unsigned long count, void *data)
+{
+	char val_string[8];
+	int usb_index, usb_status;
+	static int s_status_array[3] = {0};
+	
+
+	if (count > sizeof(val_string) - 1)
+		return -EINVAL;
+
+	if (copy_from_user(val_string, buffer, count))
+		return -EFAULT;
+
+	val_string[count] = '\0';
+	
+	if (sscanf(val_string, "%d %d", &usb_index, &usb_status) != 2) {
+
+		printk("usage: <usb index> <usb status>\n");
+		return count;
 	}
 
-	TL_LEDD("Turn on %d\n", led_index);
-	l_gconfig[led_index].onoff = 1;
-	l_gconfig[led_index].blinking_set = 0;
-	l_gconfig[led_index].blink_count = 0;
-	ifx_gpio_output_set(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+	/* Only for debug */
+	if (0 == usb_index)
+	{
+		printk("Status is %d-%d\n", s_status_array[1], s_status_array[2]);
+		return count;
+	}
 
-	return;
+	if ((usb_index < 1) || (usb_index > 2))
+	{
+		printk("Invalid usb index %d\n", usb_index);
+		return count;
+	}
+
+	/* Note: usb index starting from 1 */
+	s_status_array[usb_index] = usb_status;
+
+	if ((0 == s_status_array[1]) && (0 == s_status_array[2]))
+	{
+		tl_gpio_turnoff(TL_LED_USB);
+	}
+	else if ((2 == s_status_array[1]) || (2 == s_status_array[2]))
+	{
+		tl_gpio_turnon(TL_LED_USB);
+		tl_gpio_blink(TL_LED_USB, FAST_SEPPD);
+	}
+	else
+	{
+		tl_gpio_turnon(TL_LED_USB);
+	}
+	
+	return count;
 }
 
-void tl_gpio_turnoff(int led_index)
+
+/* Added by xcl, for dect led, 20140120 */
+static int led_phone_read_proc(char *page, char **start, off_t off,
+	int count, int *eof, void *data)
 {
-	if (led_index < 0)
-		return;
+	int len = 0;
 
-	TL_LEDD("Turn off %d\n", led_index);
-	l_gconfig[led_index].onoff = 0;
-	l_gconfig[led_index].blinking_set = 0;
-	l_gconfig[led_index].blink_count = 0;
-	ifx_gpio_output_clear(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+	//len = sprintf(page, "%d %d\n", internet_led_on, internet_trying_led_on);
 
-	return;
+	len -= off;
+	*start = page + off;
+
+	if (len > count)
+		len = count;
+	else
+		*eof = 1;
+
+	if (len < 0)
+		len = 0;
+
+	return len;
 }
 
-void tl_gpio_blinking(int led_index)
+static int led_phone_write_proc(struct file *file, const char *buffer,
+	unsigned long count, void *data)
 {
-	if (led_index < 0)
-		return;
+	char val_string[8] = {0};
+	int val = 0;
 
-	TL_LEDD("Turn blinking %d\n", led_index);
-	l_gconfig[led_index].blinking_set = 1;
-	l_gconfig[led_index].blink_speed = FAST_SEPPD;
+	if (count > sizeof(val_string) - 1)
+		return -EINVAL;
 
-	return;
+	if (copy_from_user(val_string, buffer, count))
+		return -EFAULT;
+
+	val_string[count] = '\0';
+	
+	if (sscanf(val_string, "%d", &val) != 1) {
+
+		printk("usage: <wps_led_onoff>\n");
+		return count;
+	}
+	switch(val)
+	{
+	case 0:
+		// OFF
+		tl_gpio_turnoff(TL_LED_PHONE);
+		break;
+		
+	case 1:
+		// ON
+		tl_gpio_turnon(TL_LED_PHONE);
+		break;
+		
+	case 2:
+		tl_gpio_turnon(TL_LED_PHONE);
+		tl_gpio_blink(TL_LED_PHONE, MED_SEPPD);
+		break;
+		
+	case 3:
+		tl_gpio_turnon(TL_LED_PHONE);
+		tl_gpio_blink(TL_LED_PHONE, FAST_SEPPD);
+		break;
+	
+	default:
+		printk("PHONE LED %d unknow value\n", val);
+	}
+
+	return count;
 }
+/* End added */
 
 /* for usb power control, 20120527 */
 static int usb_power_read_proc(char *page, char **start, off_t off,
@@ -765,16 +1481,69 @@ static int usb_power_write_proc(struct file *file, const char *buffer,
 
 	if (0 == val)
 	{
-		ifx_gpio_output_clear(usb_gpio, IFX_GPIO_MODULE_USB);
+		ifx_gpio_output_clear(usbl_led, IFX_GPIO_MODULE_USB);
 	}
 	else
 	{
-		ifx_gpio_output_set(usb_gpio, IFX_GPIO_MODULE_USB);
+		ifx_gpio_output_set(usbl_led, IFX_GPIO_MODULE_USB);
 	}
 	
 	return count;
 }
 /* Add end */
+
+
+void tl_gpio_turnon(int led_index)
+{
+	if (led_index < 0)
+		return;
+
+	if (TL_LED_INTERNET == led_index)
+	{
+		if (l_dsl_status != 1)
+			return;
+	}
+
+	TL_LEDD("Turn on %d\n", led_index);
+	l_gconfig[led_index].onoff = 1;
+	l_gconfig[led_index].blinking_set = 0;
+	l_gconfig[led_index].blink_count = 0;
+	//ifx_gpio_output_set(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+#if (defined CONFIG_AC750) || (defined CONFIG_AC750DECT) || (defined CONFIG_AC750FE)
+	ifx_gpio_output_clear(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+#endif
+
+	return;
+}
+
+void tl_gpio_turnoff(int led_index)
+{
+	if (led_index < 0)
+		return;
+
+	TL_LEDD("Turn off %d\n", led_index);
+	l_gconfig[led_index].onoff = 0;
+	l_gconfig[led_index].blinking_set = 0;
+	l_gconfig[led_index].blink_count = 0;
+	//ifx_gpio_output_clear(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+#if (defined CONFIG_AC750) || (defined CONFIG_AC750DECT) || (defined CONFIG_AC750FE)
+	ifx_gpio_output_set(l_gconfig[led_index].gpio, IFX_GPIO_MODULE_TEST);
+#endif
+
+	return;
+}
+
+void tl_gpio_blinking(int led_index)
+{
+	if (led_index < 0)
+		return;
+
+	TL_LEDD("Turn blinking %d\n", led_index);
+	l_gconfig[led_index].blinking_set = 1;
+	l_gconfig[led_index].blink_speed = FAST_SEPPD;
+
+	return;
+}
 
 void tl_gpio_blink(int led_index, int blink_speed)
 {
@@ -789,43 +1558,52 @@ void tl_gpio_blink(int led_index, int blink_speed)
 
 	return;
 }
+/*5G will use this function*/
+EXPORT_SYMBOL(led_wps_handle);
+#ifdef CONFIG_AC750DECT
+EXPORT_SYMBOL(led_5Gwps_handle);
+#endif
+EXPORT_SYMBOL(tl_gpio_turnon);
+EXPORT_SYMBOL(tl_gpio_turnoff);
 EXPORT_SYMBOL(tl_gpio_blinking);
 
 
-void wlan_register_button_on(void (*pfun)(void*), void *dev)
+void wlan_register_button_switch(void (*pfun)(void*))
 {
-	printk("Register wlan button on function\n");
-	wlan_button_on = pfun;
-	wlan_radio_dev = dev;
+	printk("Register WLAN SWITCH function\n");
+
+	wlan_button_switch = pfun;
 
 	return;
 }
 
-void wlan_register_button_off(void (*pfun)(void*))
+void wlan_register_wps(void (*pfun)(void *))
 {
-	printk("Register wlan button off function\n");
-	wlan_button_off = pfun;
-
-	return;
-}
-
-void wlan_register_wps(void (*pfun)(void *), void *dev)
-{
-	printk("Register wlan WPS function, dev=0x%0x\n", (unsigned int)dev);
+	printk("Register wlan 2.4G WPS function\n");
 	
-	wlan_wps = pfun;
-	wlan_wps_dev = dev;
+	wlan24g_wps = pfun;
+	
 	return;
 }
 
-EXPORT_SYMBOL(wlan_register_button_on);
-EXPORT_SYMBOL(wlan_register_button_off);
+void wlan5g_register_wps(void (*pfun)(void *),void *dev)
+{
+	printk("Register wlan 5G WPS function\n");
+	
+	wlan5g_wps = pfun;
+	wlan5g_wps_dev = dev;
+	
+	return;
+}
+EXPORT_SYMBOL(wlan_register_button_switch);
 EXPORT_SYMBOL(wlan_register_wps);
+EXPORT_SYMBOL(wlan5g_register_wps);
 
 
 #endif /* TL_GPIO */
 
 /* end added */
+
 
 /*
  * ####################################
@@ -844,7 +1622,11 @@ static int ifx_gpio_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_gpio_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+#else
 static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
+#endif
 {
     int ret;
     struct ifx_gpio_ioctl_parm parm;
@@ -1013,6 +1795,7 @@ static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int c
 static inline void proc_file_create(void)
 {
     struct proc_dir_entry *res;
+    int i;
 
     g_gpio_dir = proc_mkdir("driver/ifx_gpio", NULL);
 
@@ -1049,10 +1832,35 @@ static inline void proc_file_create(void)
                             g_gpio_dir,
                             proc_read_board,
                             NULL);
+
+    if ( NUM_ENTITY(g_gpio_slewrate) ) {
+        g_gpio_slewrate_dir = proc_mkdir("slewrate", g_gpio_dir);
+        if ( g_gpio_slewrate_dir != NULL ) {
+            for ( i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++ ) {
+                res = create_proc_entry(g_gpio_slewrate[i].name,
+                                        0,
+                                        g_gpio_slewrate_dir);
+                if ( res != NULL ) {
+                    res->read_proc  = proc_read_slewrate;
+                    res->write_proc = proc_write_slewrate;
+                    res->data       = &g_gpio_slewrate[i];
+                }
+            }
+        }
+    }
 }
 
 static inline void proc_file_delete(void)
 {
+    int i;
+
+    if ( NUM_ENTITY(g_gpio_slewrate) && g_gpio_slewrate_dir != NULL ) {
+        for ( i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++ )
+            remove_proc_entry(g_gpio_slewrate[i].name, g_gpio_slewrate_dir);
+
+        remove_proc_entry("slewrate", g_gpio_dir);
+    }
+
     remove_proc_entry("board", g_gpio_dir);
 
     remove_proc_entry("module", g_gpio_dir);
@@ -1272,8 +2080,8 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
     len += sprintf(buf + len,       "\nIFX GPIO Pin Usage\n");
 
     /* The first part */
-    len += sprintf(buf + len,       "    0         1         2         3         4         5         6         7\n");
-    len += sprintf(buf + len,       "-------------------------------------------------------------------------------\n");
+    len += sprintf(buf + len,       "    0           1           2           3           4           5           6           7\n");
+    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
     for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
         len += sprintf(buf + len,   "P%d  ", i);
         for ( j = 0; j < 8; j++ ) {
@@ -1283,17 +2091,17 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
             }
             else
                 p = "N/A";
-            len += sprintf(buf + len, "%-10s", p);
+            len += sprintf(buf + len, "%-12s", p);
         }
         len += sprintf(buf + len, "\n");
     }
     len += sprintf(buf + len,       "\n");
-    len += sprintf(buf + len,       "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf + len,       "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
     len += sprintf(buf + len,       "\n");
 
     /* The second part */
-    len += sprintf(buf + len,       "    8         9         10        11        12        13        14        15\n");
-    len += sprintf(buf + len,       "-------------------------------------------------------------------------------\n");
+    len += sprintf(buf + len,       "    8           9           10          11          12          13          14          15\n");
+    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
     for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
         len += sprintf(buf + len,   "P%d  ", i);
         for ( j = 8; j < 16; j++ ) {
@@ -1303,7 +2111,7 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
             }
             else
                 p = "N/A";
-            len += sprintf(buf + len, "%-10s", p);
+            len += sprintf(buf + len, "%-12s", p);
         }
         len += sprintf(buf + len, "\n");
     }
@@ -1424,6 +2232,59 @@ static int proc_read_board(char *buf, char **start, off_t offset, int count, int
 PROC_READ_BOARD_OVERRUN_END:
 
     return len - llen - offset;
+}
+
+static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+{
+    //  2nd way of return data
+
+    int len = 0;
+    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
+    unsigned int num = (1 << pin->bit_num) - 1;
+
+    *start = (char *)1;
+    if ( offset <= num )
+        len = sprintf(buf, ((*(pin->reg) >> pin->bit_base) & num) == offset ? "[%s] : %s\n" : " %s  : %s\n", pin->values[offset].name, pin->values[offset].desc);
+    else
+        *eof = 1;
+
+    return len;
+}
+
+static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    char local_buf[2048];
+    int len;
+    char *p1, *p2;
+    int colon = 1;
+
+    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
+    unsigned int num = (1 << pin->bit_num) - 1;
+    unsigned int i;
+
+    len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
+    len = len - copy_from_user(local_buf, buf, len);
+    local_buf[len] = 0;
+
+    p1 = local_buf;
+    while ( get_token(&p1, &p2, &len, &colon) )
+    {
+        if ( isdigit(*p1) )
+            i = simple_strtoul(p1, NULL, 0);
+        else
+            for ( i = 0; i <= num && stricmp(p1, pin->values[i].name) != 0; i++ );
+
+        if ( i <= num ) {
+            dbg("IFX_REG_W32_MASK(0x%08x, 0x%08x, 0x%08x);", num << pin->bit_base, i << pin->bit_base, (unsigned int)pin->reg);
+            IFX_REG_W32_MASK(num << pin->bit_base, i << pin->bit_base, pin->reg);
+            return count;
+        }
+
+        p1 = p2;
+        colon = 1;
+    }
+
+    return count;
 }
 
 static inline int stricmp(const char *p1, const char *p2)
@@ -1603,18 +2464,15 @@ int ifx_gpio_register(int module_id)
     while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
         p_module_id = p->module_id & early_register_mask;
         if ( tmp_module_id == p_module_id ) {
-			//printk("\n\n\n\nmodule is %d, pin is %d\n", p_module_id, p->pin);
             ret = ifx_gpio_pin_reserve(p->pin, module_id);
             if ( ret != IFX_SUCCESS )
                 goto IFX_GPIO_REGISTER_FAIL;
             for ( bit = IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET, i = 0; bit <= IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR; bit <<= 1, i++ )
                 if ( (p->config & bit) ) {
-					//printk("func i is %d\n", i);
                     ret = func[i](p->pin, module_id);
                     if ( ret != IFX_SUCCESS )
                         goto IFX_GPIO_REGISTER_FAIL;
                 }
-				//printk("\n\n\n\n");
         }
 
         p++;
@@ -2112,6 +2970,24 @@ EXPORT_SYMBOL(ifx_gpio_altsel1_clear);
  * ####################################
  */
 
+/*
+ *  function must be declared as "pure_initcall" which be invoked as early as possible
+ *  no any functions are supposed to be called in this function
+ */
+static int init_gpio_port_priv(void)
+{
+    int i, j;
+
+    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
+        for ( j = 0; j < IFX_GPIO_PIN_NUMBER_PER_PORT; j++ )
+            g_gpio_port_priv[i].pin_status[j] = IFX_GPIO_PIN_AVAILABLE;
+    }
+
+    return 0;
+}
+pure_initcall(init_gpio_port_priv);
+
+/* To be called earlier than other drivers as well as kernel modules */
 static int __init ifx_gpio_pre_init(void)
 {
     int max_port;
@@ -2123,6 +2999,94 @@ static int __init ifx_gpio_pre_init(void)
 
     return 0;
 }
+postcore_initcall(ifx_gpio_pre_init);
+
+
+	/* added by yangxv for encapsulate gpio operations, 2014.3 */
+#ifdef TL_GPIO
+
+void ifx_gpio_set_led(int pin)
+{
+	ifx_gpio_pin_reserve(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_out_set(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_clear(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_clear(pin, IFX_GPIO_MODULE_TEST);
+#if (defined CONFIG_AC750) || (defined CONFIG_AC750DECT) || (defined CONFIG_AC750FE)
+	ifx_gpio_output_set(pin, IFX_GPIO_MODULE_TEST);
+#endif
+
+	return;
+}
+
+void ifx_gpio_set_button(int pin)
+{
+	ifx_gpio_pin_reserve(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_clear(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_clear(pin, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_clear(pin, IFX_GPIO_MODULE_TEST);
+
+	return;
+}
+
+static void test_led(void);
+
+static void test_led(void)
+{
+	/* GPIO LED */
+	tl_gpio_turnon(TL_LED_POWER);
+	tl_gpio_turnon(TL_LED_ADSL);
+	//tl_gpio_turnon(TL_LED_INTERNET);
+	ifx_gpio_output_clear(5, IFX_GPIO_MODULE_TEST);
+	tl_gpio_turnon(TL_LED_USB);
+	tl_gpio_turnon(TL_LED_LAN);
+	tl_gpio_turnon(TL_LED_WLAN);
+	
+#ifdef CONFIG_AC750		
+	tl_gpio_turnon(TL_LED_WPS);
+#endif /* CONFIG_AC750 */
+
+#ifdef CONFIG_AC750DECT
+	tl_gpio_turnon(TL_LED_PHONE);
+	tl_gpio_turnon(TL_LED_WLAN5G);
+#endif /* CONFIG_AC750DECT */
+
+#ifdef CONFIG_AC750FE	
+	tl_gpio_turnon(TL_LED_WPS);
+	tl_gpio_turnon(TL_LED_WLAN5G);
+#endif /* CONFIG_AC750FE */
+
+
+	mdelay(1000);
+	/* GPIO LED */
+	tl_gpio_turnoff(TL_LED_POWER);
+	tl_gpio_turnoff(TL_LED_ADSL);
+	//tl_gpio_turnoff(TL_LED_INTERNET);
+	ifx_gpio_output_set(5, IFX_GPIO_MODULE_TEST);
+	tl_gpio_turnoff(TL_LED_USB);
+	tl_gpio_turnoff(TL_LED_LAN);
+	tl_gpio_turnoff(TL_LED_WLAN);
+	
+#ifdef CONFIG_AC750		
+	tl_gpio_turnoff(TL_LED_WPS);
+#endif /* CONFIG_AC750 */
+
+#ifdef CONFIG_AC750DECT
+	tl_gpio_turnoff(TL_LED_PHONE);
+	tl_gpio_turnoff(TL_LED_WLAN5G);
+#endif /* CONFIG_AC750DECT */	
+
+#ifdef CONFIG_AC750FE	
+	tl_gpio_turnoff(TL_LED_WPS);
+	tl_gpio_turnoff(TL_LED_WLAN5G);
+#endif /* CONFIG_AC750FE */
+
+	return;
+}
+
+
+#endif /* TL_GPIO */
 
 /*
  *  ifx_gpio_init - Initialize port structures
@@ -2137,7 +3101,7 @@ static int __init ifx_gpio_init(void)
 {
     int ret;
     char ver_str[128] = {0};
-	
+
 	/* added by yangxv for gpio, 2012.4 */
 #ifdef TL_GPIO
 	int irq_ret = 0;
@@ -2148,6 +3112,10 @@ static int __init ifx_gpio_init(void)
 	struct proc_dir_entry *p_internet_proc = NULL;
 	struct proc_dir_entry *p_dsl_proc = NULL;
 	struct proc_dir_entry *p_usb_power_proc = NULL;
+	struct proc_dir_entry *p_wlanled_proc = NULL;
+	/* Added by xcl, 20140120 */
+	struct proc_dir_entry *p_phone_proc = NULL;
+	/* End added */
 #endif
 
     /* register port device */
@@ -2167,122 +3135,227 @@ static int __init ifx_gpio_init(void)
 	/* added by yangxv for gpio, 2012.4 */
 #ifdef TL_GPIO
 
-	l_gconfig[TL_LED_USB1].gpio = usb1_led;
-	l_gconfig[TL_LED_USB2].gpio = usb2_led;
+	l_gconfig[TL_LED_POWER].gpio = power_led;
 	l_gconfig[TL_LED_ADSL].gpio = adsl_led;
 	l_gconfig[TL_LED_INTERNET].gpio = internet_led;
+	l_gconfig[TL_LED_USB].gpio = usbl_led;
+	l_gconfig[TL_LED_LAN].gpio = lan_led;
+	l_gconfig[TL_LED_WLAN].gpio = wlan_led;
+	
+#ifdef CONFIG_AC750
 	l_gconfig[TL_LED_WPS].gpio = wps_led;
 
+	ifx_gpio_set_led(wps_led);
+#endif /* CONFIG_AC750 */
 
-	/* Init reset button, use GPIO input */
-	ifx_gpio_pin_reserve(reset_gpio, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_in_set(reset_gpio, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(reset_gpio, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(reset_gpio, IFX_GPIO_MODULE_TEST);
+#ifdef CONFIG_AC750DECT
+	l_gconfig[TL_LED_WPS].gpio = wps_led;
+	l_gconfig[TL_LED_PHONE].gpio = phone_led;
+	l_gconfig[TL_LED_WLAN5G].gpio = wlan5G_led;
 
-	/* Init wifi botton, use GPIO input */
+	ifx_gpio_set_led(phone_led);
+	ifx_gpio_set_led(wlan5G_led);
+#endif /* CONFIG_AC750DECT */
+
+#ifdef CONFIG_AC750FE
+	l_gconfig[TL_LED_WPS].gpio = wps_led;
+	l_gconfig[TL_LED_WLAN5G].gpio = wlan5G_led;
+
+	ifx_gpio_set_led(wps_led);
+	ifx_gpio_set_led(wlan5G_led);
+#endif /* CONFIG_AC750FE */
+
+	/* init Power led */
+	ifx_gpio_set_led(power_led);
+
+	/* init ADSL led */
+	ifx_gpio_set_led(adsl_led);
+
+	/* init Internet led */
+	ifx_gpio_set_led(internet_led);
+
+	/* Init USB led */
+	ifx_gpio_set_led(usbl_led);
+
+	/* Init wlan 2.4g led */
+	ifx_gpio_set_led(wlan_led);
+
+	/* Init LAN led */
+	ifx_gpio_set_led(lan_led);
+
+#ifndef CONFIG_AC750FE
+	/* Init reset button, use GPIO */
+	ifx_gpio_set_button(reset_gpio);
+#endif /* CONFIG_AC750FE */
+
+#ifdef CONFIG_AC750
+	/* Init wps button, use INT0 */
+	ifx_gpio_pin_reserve(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_clear(wps_gpio, IFX_GPIO_MODULE_TEST);
+
+	/* Init wlan button, use INT5 */
 	ifx_gpio_pin_reserve(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_dir_in_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+
+
+	/* register WPS gpio INT0
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00000003; //set EXIN0 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000001; //enable EXIN0
+
+	irq_ret = request_irq(WPS_IRQ_NUM, (void*)wps_switch_handler, IRQF_DISABLED, "wps_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WPS_IRQ_NUM);
+	}
+
+	/* register WLAN gpio INT5
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00300000; //set EXIN5 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000020; //enable EXIN5
+
+	irq_ret = request_irq(WLAN_IRQ_NUM, (void*)wlan_switch_handler, IRQF_DISABLED, "wlan_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WLAN_IRQ_NUM);
+	}
+
+#endif /* CONFIG_AC750 */
+
+#if CONFIG_AC750DECT	
+	/* Init wps button, use INT2 */
+	ifx_gpio_pin_reserve(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_clear(wps_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_set(wps_gpio, IFX_GPIO_MODULE_TEST);
+	
+	/* Init wlan button, use INT0 */
+	ifx_gpio_pin_reserve(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_altsel1_clear(wlan_gpio, IFX_GPIO_MODULE_TEST);
 
-	/* Init wps button, use INT */
+	/* Init wifi button, use INT5 */
+	ifx_gpio_pin_reserve(dect_paging_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(dect_paging_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(dect_paging_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_clear(dect_paging_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_set(dect_paging_gpio, IFX_GPIO_MODULE_TEST);
+
+
+	/* register WPS gpio INT2
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00000300; //set EXIN0 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000004; //enable EXIN0
+
+	irq_ret = request_irq(WPS_IRQ_NUM, (void*)wps_switch_handler, IRQF_DISABLED, "wps_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WPS_IRQ_NUM);
+	}
+
+
+	/* register WLAN gpio INT0
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00000003; //set EXIN0 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000001; //enable EXIN0
+
+	irq_ret = request_irq(WLAN_IRQ_NUM, (void*)wlan_switch_handler, IRQF_DISABLED, "wlan_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WLAN_IRQ_NUM);
+	}
+
+	/* register DECT gpio INT3
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00003000; //set EXIN3 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000008; //enable EXIN3
+
+	irq_ret = request_irq(DECT_IRQ_NUM, (void*)NULL, IRQF_DISABLED, "dect_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", DECT_IRQ_NUM);
+	}
+
+#endif /* CONFIG_AC750DECT */
+
+
+#ifdef CONFIG_AC750FE
+	/* Init wlan button, use INT0 */
+	ifx_gpio_pin_reserve(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_open_drain_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_dir_in_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel0_set(wlan_gpio, IFX_GPIO_MODULE_TEST);
+	ifx_gpio_altsel1_clear(wlan_gpio, IFX_GPIO_MODULE_TEST);
+
+	/* Init wps button, use INT1 */
 	ifx_gpio_pin_reserve(wps_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_open_drain_set(wps_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_dir_in_set(wps_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_altsel0_clear(wps_gpio, IFX_GPIO_MODULE_TEST);
 	ifx_gpio_altsel1_set(wps_gpio, IFX_GPIO_MODULE_TEST);
 
-	/* Init LAN led */
-	ifx_gpio_pin_reserve(lan3_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_open_drain_set(lan3_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(lan3_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_set(lan3_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_set(lan3_led, IFX_GPIO_MODULE_TEST);
-
-	ifx_gpio_pin_reserve(lan4_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_open_drain_set(lan4_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(lan4_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(lan4_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_set(lan4_led, IFX_GPIO_MODULE_TEST);
-
-	/* Init USB led */
-	ifx_gpio_pin_reserve(usb1_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_open_drain_set(usb1_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(usb1_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(usb1_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(usb1_led, IFX_GPIO_MODULE_TEST);	
-
-	ifx_gpio_pin_reserve(usb2_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_open_drain_set(usb2_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(usb2_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(usb2_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(usb2_led, IFX_GPIO_MODULE_TEST);
-
-	/* init ADSL led */
-	ifx_gpio_pin_reserve(adsl_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(adsl_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(adsl_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(adsl_led, IFX_GPIO_MODULE_TEST);
-
-	/* init Internet led */
-	ifx_gpio_pin_reserve(internet_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(internet_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(internet_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(internet_led, IFX_GPIO_MODULE_TEST);
-
-	/* Init WPS led */
-	ifx_gpio_pin_reserve(wps_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_open_drain_set(wps_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_dir_out_set(wps_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel0_clear(wps_led, IFX_GPIO_MODULE_TEST);
-	ifx_gpio_altsel1_clear(wps_led, IFX_GPIO_MODULE_TEST);
-
-
-	g_usbLedTbl[0].arg = TL_LED_USB1;
-	g_usbLedTbl[0].fpLetOn = tl_gpio_turnon;
-	g_usbLedTbl[0].fpLetOff = tl_gpio_turnoff;
-	g_usbLedTbl[0].fpLetBlink = tl_gpio_blinking;
-
-	g_usbLedTbl[1].arg = TL_LED_USB2;
-	g_usbLedTbl[1].fpLetOn = tl_gpio_turnon;
-	g_usbLedTbl[1].fpLetOff = tl_gpio_turnoff;
-	g_usbLedTbl[1].fpLetBlink = tl_gpio_blinking;
-
-	/* init led check timer for led blink */
-	init_timer(&l_led_timer);
-	l_led_timer.expires = jiffies + (HZ * 5);
-	l_led_timer.function = led_check;
-	l_led_timer.data = 0x0;
-	add_timer(&l_led_timer);
-
-	/* reset button workqueue */
-	l_reset_button_workqueue = create_singlethread_workqueue("reset");
-
-	if (NULL == l_reset_button_workqueue) {
-		printk(KERN_ERR "%s couldn't create workqueue\n", "reset");
-		return -ENOMEM;
-	}
-
-	INIT_DELAYED_WORK(&l_reset_button_work, reset_button_func);
-
-	queue_delayed_work(l_reset_button_workqueue, &l_reset_button_work, (HZ * 5));
-
-	/* register WPS gpio INT 
+	/* register WLAN gpio INT0
 	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
 	 */
-	(*IFX_ICU_EIU_EXIN_C) |= 0x00002000; //set EXIN3 to level triggered	
-	(*IFX_ICU_EIU_INEN) |= 0x00000008; //enable EXIN3
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00000003; //set EXIN0 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000001; //enable EXIN0
 
-	irq_ret = request_irq(WPS_IRQ_NUM, (void*)wps_handler, IRQF_DISABLED, "wps_gpio", NULL);
+	irq_ret = request_irq(WLAN_IRQ_NUM, (void*)wlan_switch_handler, IRQF_DISABLED, "wlan_gpio", NULL);
+	if (irq_ret < 0) 
+	{
+		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WLAN_IRQ_NUM);
+	}
+
+	/* register WPS gpio INT1
+	 * before set, IFX_ICU_EIU_EXIN_C & IFX_ICU_EIU_INEN both are 0
+	 */
+	(*IFX_ICU_EIU_EXIN_C) |= 0x00000030; //set EXIN1 to rising and falling edges triggered 
+	(*IFX_ICU_EIU_INEN) |= 0x00000002; //enable EXIN1
+
+	irq_ret = request_irq(WPS_IRQ_NUM, (void*)wps_switch_handler, IRQF_DISABLED, "wps_gpio", NULL);
 	if (irq_ret < 0) 
 	{
 		printk(KERN_WARNING "GPIO: unable to get irq %d\n", WPS_IRQ_NUM);
 	}
 
+#endif /* CONFIG_AC750FE */
+
+	/* init led check timer for led blink */
+	init_timer(&l_led_timer);
+	l_led_timer.expires = jiffies + (HZ * 2);
+	l_led_timer.function = led_check;
+	l_led_timer.data = 0x0;
+	add_timer(&l_led_timer);
+
+	/* button process workqueue */
+	l_button_workqueue = create_singlethread_workqueue("button_work");
+
+	if (NULL == l_button_workqueue) {
+		printk(KERN_ERR "%s couldn't create workqueue\n", "button");
+		return -ENOMEM;
+	}
+
+	INIT_DELAYED_WORK(&l_button_work, button_process_func);
+
+	queue_delayed_work(l_button_workqueue, &l_button_work, (HZ * 5));
+
 	/* register WPS&Internet LED proc */
 	g_tplink = proc_mkdir("tplink", NULL);
-	
+
 	if (g_tplink)
 	{
 		p_wps_proc = create_proc_entry("led_wps", 0, g_tplink);
@@ -2295,7 +3368,7 @@ static int __init ifx_gpio_init(void)
 		p_internet_proc = create_proc_entry("led_internet", 0, g_tplink);
 		if (p_internet_proc)
 		{
-			p_internet_proc->read_proc  = led_internet_read_proc;
+			p_internet_proc->read_proc	= led_internet_read_proc;
 			p_internet_proc->write_proc = led_internet_write_proc;
 		}
 
@@ -2304,6 +3377,13 @@ static int __init ifx_gpio_init(void)
 		{
 			p_dsl_proc->read_proc  = led_dsl_read_proc;
 			p_dsl_proc->write_proc = led_dsl_write_proc;
+		}
+
+		p_dsl_proc = create_proc_entry("led_usb", 0, g_tplink);
+		if (p_dsl_proc)
+		{
+			p_dsl_proc->read_proc  = led_usb_read_proc;
+			p_dsl_proc->write_proc = led_usb_write_proc;
 		}
 
 		p_wlan_status_proc =create_proc_entry("wlan_status", 0, g_tplink);
@@ -2320,17 +3400,41 @@ static int __init ifx_gpio_init(void)
 			p_wps_status_proc->write_proc = wps_status_write_proc;			
 		}
 
+		p_wlanled_proc = create_proc_entry("led_wlan", 0, g_tplink);
+		if (p_wlanled_proc)
+		{
+			p_wlanled_proc->read_proc = led_wlan_read_proc;
+			p_wlanled_proc->write_proc = led_wlan_write_proc;
+		}
+
 		p_usb_power_proc = create_proc_entry("usb_power", 0, g_tplink);
 		if (p_usb_power_proc)
 		{
 			p_usb_power_proc->read_proc  = usb_power_read_proc;
 			p_usb_power_proc->write_proc = usb_power_write_proc;
 		}
+
+		/* Added by xcl, 20140120 */
+		p_phone_proc = create_proc_entry("led_phone", 0, g_tplink);
+		if (p_phone_proc)
+		{
+			p_phone_proc->read_proc  = led_phone_read_proc;
+			p_phone_proc->write_proc = led_phone_write_proc;
+		}		
+		/* End added */		
 	}
 	else
 	{
 		printk("Get proc directory error\n");
 	}
+
+#ifndef CONFIG_AC750DECT
+	test_led();
+#endif /* CONFIG_AC750DECT */
+
+	/* Start blinking Power led here and Turn on in enable forwarding(forward_proc_write) */
+	tl_gpio_turnon(TL_LED_POWER);
+	tl_gpio_blink(TL_LED_POWER, MED_SEPPD);
 
 #endif /* TL_GPIO */
 
@@ -2350,21 +3454,19 @@ static void __exit ifx_gpio_exit(void)
     unregister_chrdev(IFX_GPIO_MAJOR, "ifx_gpio");
 #endif
 
-		/* added by yangxv for gpio, 2012.4 */
+	/* added by yangxv for gpio, 2012.4 */
 #ifdef TL_GPIO
-	flush_workqueue(l_reset_button_workqueue);
-	destroy_workqueue(l_reset_button_workqueue);
+	flush_workqueue(l_button_workqueue);
+	destroy_workqueue(l_button_workqueue);
 
 	del_timer_sync(&l_led_timer);
 #endif /* TL_GPIO */
 }
-/* To be called earlier than other drivers as well as kernel modules */
-postcore_initcall(ifx_gpio_pre_init);
+
 module_init(ifx_gpio_init);
 module_exit(ifx_gpio_exit);
 
 MODULE_LICENSE ("GPL");
-MODULE_AUTHOR ("Bing-Tao.Xu@infineon.com");
-MODULE_SUPPORTED_DEVICE ("Infineon IFX CPE Reference Board");
-MODULE_DESCRIPTION ("Infineon technologies GPIO device driver");
-
+MODULE_AUTHOR ("Bing-Tao.Xu@lantiq.com");
+MODULE_SUPPORTED_DEVICE ("Lantiq CPE Reference Board");
+MODULE_DESCRIPTION ("Lantiq technologies GPIO device driver");

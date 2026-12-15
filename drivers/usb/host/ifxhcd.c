@@ -110,6 +110,7 @@ static void ifxhcd_complete_urb_sub(ifxhcd_urbd_t *_urbd)
 	ifxhcd_hcd_t *ifxhcd;
 	struct urb *urb=NULL;
 
+	LOCK_URBD_RELEASE_LIST(_urbd->epqh);
 	if (!list_empty(&_urbd->ql))
 	{
 		list_del_init(&_urbd->ql);
@@ -118,6 +119,7 @@ static void ifxhcd_complete_urb_sub(ifxhcd_urbd_t *_urbd)
 	else
 		IFX_ERROR("%s: urb(%p) not connect to any epqh\n",
 		          __func__,_urbd);
+	UNLOCK_URBD_RELEASE_LIST(_urbd->epqh);
 
 	ifxhcd=_urbd->epqh->ifxhcd;
 	urb   =_urbd->urb;
@@ -133,17 +135,16 @@ static void ifxhcd_complete_urb_sub(ifxhcd_urbd_t *_urbd)
 			          urb->hcpriv,
 			          _urbd);
 		#if   defined(__UNALIGNED_BUF_ADJ__)
-			if(_urbd->is_in &&
-//			   _urbd->using_aligned_buf &&
-			   _urbd->aligned_buf)
-				memcpy(_urbd->xfer_buff,
-				       _urbd->aligned_buf,
-				       urb->actual_length);
-//				       _urbd->xfer_len);
 			if(_urbd->aligned_buf)
 			{
+				if(_urbd->is_in)
+					memcpy(_urbd->xfer_buff,
+					       _urbd->aligned_buf,
+					       urb->actual_length);
+	//				       _urbd->xfer_len);
 				ifxusb_free_buf_h(_urbd->aligned_buf);
 				_urbd->aligned_buf=0;
+
 			}
 		#endif
 		urb->hcpriv = NULL;
@@ -158,140 +159,21 @@ static void ifxhcd_complete_urb_sub(ifxhcd_urbd_t *_urbd)
 	kfree(_urbd);
 }
 
-#ifdef __STRICT_ORDER__
-	static void ifxhcd_complete_urb_func(unsigned long data)
+static void ifxhcd_complete_urb_func(unsigned long data)
+{
+	unsigned long             flags;
+	ifxhcd_urbd_t *urbd;
+	ifxhcd_epqh_t *epqh;
+	struct list_head *item;
+
+	int count=10;
+
+	epqh=((ifxhcd_epqh_t *)data);
+
+	while (!list_empty(&epqh->release_list) && count)
 	{
-		unsigned long             flags;
-		ifxhcd_urbd_t *urbd;
-		ifxhcd_epqh_t *epqh;
-		struct list_head *item;
-
-		int count=10;
-
-		epqh=((ifxhcd_epqh_t *)data);
-
-		while (!list_empty(&epqh->release_list) && count)
-		{
-			item = epqh->release_list.next;
-			urbd = list_entry(item, ifxhcd_urbd_t, ql);
-			if (!urbd)
-				IFX_ERROR("%s: invalid urbd\n",__func__);
-			else if (!urbd->epqh)
-				IFX_ERROR("%s: invalid epqd\n",__func__);
-			else
-			{
-				ifxhcd_epqh_t *epqh2;
-				epqh2=urbd->epqh;
-				local_irq_save(flags);
-				LOCK_URBD_LIST(epqh2);
-				ifxhcd_complete_urb_sub(urbd);
-				UNLOCK_URBD_LIST(epqh2);
-				local_irq_restore (flags);
-			}
-			count--;
-		}
-		if(!list_empty(&epqh->release_list))
-			tasklet_schedule(&epqh->complete_urb_sub);
-	}
-
-	/*!
-	 \brief Sets the final status of an URB and returns it to the device
-	  driver. Any required cleanup of the URB is performed.
-	 */
-	void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd,
-	                         ifxhcd_urbd_t *_urbd,
-	                         int _status)
-	{
-		unsigned long             flags;
-
-		if(!_urbd)
-		{
-			IFX_ERROR("%s: invalid urbd\n",__func__);
-			return;
-		}
-		if (!_urbd->epqh)
-		{
-			IFX_ERROR("%s: invalid epqh\n",__func__);
-			return;
-		}
-
-		local_irq_save(flags);
-		LOCK_URBD_LIST(_urbd->epqh);
-		#ifdef __DEBUG__
-			if (CHK_DEBUG_LEVEL(DBG_HCDV | DBG_HCD_URB))
-			{
-				IFX_PRINT("%s: ehqh %p _urbd %p, urb %p,"
-				          " device %d, ep %d %s/%s, status=%d\n",
-					  __func__,_urbd->epqh,
-					  _urbd,_urbd->urb,
-					  (_urbd->urb)?usb_pipedevice(_urbd->urb->pipe):-1,
-					  (_urbd->urb)?usb_pipeendpoint(_urbd->urb->pipe):-1,
-					  (_urbd->urb)?(usb_pipein(_urbd->urb->pipe) ? "IN" : "OUT"):"--",
-					  (_urbd->is_in) ? "IN" : "OUT",
-					   _status);
-				if ((_urbd->urb)&& _urbd->epqh->ep_type == IFXUSB_EP_TYPE_ISOC)
-				{
-					int i;
-					for (i = 0; i < _urbd->urb->number_of_packets; i++)
-						IFX_PRINT("  ISO Desc %d status: %d\n", i, _urbd->urb->iso_frame_desc[i].status);
-				}
-			}
-		#endif
-		_urbd->status = _status;
-
-		if(_urbd->phase!=URBD_FINISHING)
-		{
-			if(_urbd->phase!=URBD_DEQUEUEING && _urbd->phase!=URBD_COMPLETING)
-				printk(KERN_INFO "Warning: %s() Strange URBD PHASE %d\n",__func__,_urbd->phase);
-			if(_urbd->urb)
-			{
-				if((   _urbd->status == 0
-				    && _urbd->phase==URBD_COMPLETING
-				   )
-				   || in_irq())
-				{
-					list_move_tail(&_urbd->ql,&_urbd->epqh->release_list);
-					if(!_urbd->epqh->complete_urb_sub.func)
-					{
-						_urbd->epqh->complete_urb_sub.next = NULL;
-						_urbd->epqh->complete_urb_sub.state = 0;
-						atomic_set( &_urbd->epqh->complete_urb_sub.count, 0);
-						_urbd->epqh->complete_urb_sub.func = ifxhcd_complete_urb_func;
-						_urbd->epqh->complete_urb_sub.data = (unsigned long)_urbd->epqh;
-					}
-					tasklet_schedule(&_urbd->epqh->complete_urb_sub);
-				}
-				else
-				{
-					_urbd->phase=URBD_FINISHING;
-					list_move_tail(&_urbd->ql,&_urbd->epqh->release_list);
-					ifxhcd_complete_urb_sub(_urbd);
-				}
-				UNLOCK_URBD_LIST(_urbd->epqh);
-			}
-			else
-			{
-				UNLOCK_URBD_LIST(_urbd->epqh);
-				kfree(_urbd);
-			}
-		}
-		else
-		{
-			printk(KERN_INFO "Warning: %s() Double Completing \n",__func__);
-			UNLOCK_URBD_LIST(_urbd->epqh);
-		}
-
-		local_irq_restore (flags);
-	}
-#else
-	static void ifxhcd_complete_urb_func(unsigned long data)
-	{
-		unsigned long             flags;
-		ifxhcd_urbd_t *urbd;
-
-		urbd=((ifxhcd_urbd_t *)data);
-
-	//	local_irq_save(flags);
+		item = epqh->release_list.next;
+		urbd = list_entry(item, ifxhcd_urbd_t, ql);
 		if (!urbd)
 			IFX_ERROR("%s: invalid urbd\n",__func__);
 		else if (!urbd->epqh)
@@ -299,92 +181,111 @@ static void ifxhcd_complete_urb_sub(ifxhcd_urbd_t *_urbd)
 		else
 		{
 			local_irq_save(flags);
-			LOCK_URBD_LIST(urbd->epqh);
 			ifxhcd_complete_urb_sub(urbd);
-			UNLOCK_URBD_LIST(urbd->epqh);
 			local_irq_restore (flags);
 		}
-	//	local_irq_restore (flags);
+		count--;
+	}
+	if(!list_empty(&epqh->release_list))
+		tasklet_schedule(&epqh->complete_urb_sub);
+}
+
+/*!
+ \brief Sets the final status of an URB and returns it to the device
+  driver. Any required cleanup of the URB is performed.
+ */
+void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd,
+                         ifxhcd_urbd_t *_urbd,
+                         int _status)
+{
+	unsigned long             flags;
+
+	if(!_urbd)
+	{
+		IFX_ERROR("%s: invalid urbd\n",__func__);
+		return;
+	}
+	if (!_urbd->epqh)
+	{
+		IFX_ERROR("%s: invalid epqh\n",__func__);
+		return;
 	}
 
-
-	/*!
-	 \brief Sets the final status of an URB and returns it to the device driver. Any
-	  required cleanup of the URB is performed.
-	 */
-	void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _status)
-	{
-		unsigned long             flags;
-
-		if(!_urbd)
+	#ifdef __DEBUG__
+		if (CHK_DEBUG_LEVEL(DBG_HCDV | DBG_HCD_URB))
 		{
-			IFX_ERROR("%s: invalid urbd\n",__func__);
-			return;
-		}
-		if (!_urbd->epqh)
-		{
-			IFX_ERROR("%s: invalid epqh\n",__func__);
-			return;
-		}
-
-		local_irq_save(flags);
-		LOCK_URBD_LIST(_urbd->epqh);
-		#ifdef __DEBUG__
-			if (CHK_DEBUG_LEVEL(DBG_HCDV | DBG_HCD_URB))
+			IFX_PRINT("%s: ehqh %p _urbd %p, urb %p,"
+			          " device %d, ep %d %s/%s, status=%d\n",
+				  __func__,_urbd->epqh,
+				  _urbd,_urbd->urb,
+				  (_urbd->urb)?usb_pipedevice(_urbd->urb->pipe):-1,
+				  (_urbd->urb)?usb_pipeendpoint(_urbd->urb->pipe):-1,
+				  (_urbd->urb)?(usb_pipein(_urbd->urb->pipe) ? "IN" : "OUT"):"--",
+				  (_urbd->is_in) ? "IN" : "OUT",
+				   _status);
+			if ((_urbd->urb)&& _urbd->epqh->ep_type == IFXUSB_EP_TYPE_ISOC)
 			{
-				IFX_PRINT("%s: ehqh %p _urbd %p, urb %p, device %d, ep %d %s/%s, status=%d\n",
-					  __func__,_urbd->epqh, _urbd,_urbd->urb,
-					  (_urbd->urb)?usb_pipedevice(_urbd->urb->pipe):-1,
-					  (_urbd->urb)?usb_pipeendpoint(_urbd->urb->pipe):-1,
-					  (_urbd->urb)?(usb_pipein(_urbd->urb->pipe) ? "IN" : "OUT"):"--",
-					  (_urbd->is_in) ? "IN" : "OUT",
-					   _status);
-				if ((_urbd->urb)&& _urbd->epqh->ep_type == IFXUSB_EP_TYPE_ISOC)
-				{
-					int i;
-					for (i = 0; i < _urbd->urb->number_of_packets; i++)
-						IFX_PRINT("  ISO Desc %d status: %d\n", i, _urbd->urb->iso_frame_desc[i].status);
-				}
+				int i;
+				for (i = 0; i < _urbd->urb->number_of_packets; i++)
+					IFX_PRINT("  ISO Desc %d status: %d\n", i, _urbd->urb->iso_frame_desc[i].status);
 			}
-		#endif
-		_urbd->status = _status;
+		}
+	#endif
+	_urbd->status = _status;
 
-		if(_urbd->phase!=URBD_FINISHING)
+	local_irq_save(flags);
+	if(_urbd->phase!=URBD_FINISHING)
+	{
+		if(_urbd->phase!=URBD_DEQUEUEING && _urbd->phase!=URBD_COMPLETING)
+			printk(KERN_INFO "Warning: %s() Strange URBD PHASE %d\n",__func__,_urbd->phase);
+		if(_urbd->urb)
 		{
-			if(_urbd->phase!=URBD_DEQUEUEING && _urbd->phase!=URBD_COMPLETING)
-				printk(KERN_INFO "Warning: %s() Strange URBD PHASE %d\n",__func__,_urbd->phase);
-			if(_urbd->urb)
+			if((   _urbd->status == 0
+			    && _urbd->phase==URBD_COMPLETING
+			   )
+			   || in_irq())
 			{
-				if((   _urbd->status == 0
-				   && _urbd->phase==URBD_COMPLETING
-				   )
-				   || in_irq())
+				_urbd->phase=URBD_FINISHING;
+				LOCK_URBD_LIST(_urbd->epqh);
+				list_del_init(&_urbd->ql);
+				UNLOCK_URBD_LIST(_urbd->epqh);
+				LOCK_URBD_RELEASE_LIST(_urbd->epqh);
+				list_add_tail(&_urbd->ql,&_urbd->epqh->release_list);
+				UNLOCK_URBD_RELEASE_LIST(_urbd->epqh);
+				if(!_urbd->epqh->complete_urb_sub.func)
 				{
-					if(_urbd->complete_urb_sub.func)
-						printk(KERN_INFO "Warning: %s() URBD Tasklet is on already\n",__func__);
-					_urbd->phase=URBD_FINISHING;
-					_urbd->complete_urb_sub.next = NULL;
-					_urbd->complete_urb_sub.state = 0;
-					atomic_set( &_urbd->complete_urb_sub.count, 0);
-					_urbd->complete_urb_sub.func = ifxhcd_complete_urb_func;
-					_urbd->complete_urb_sub.data = (unsigned long)_urbd;
-					tasklet_schedule(&_urbd->complete_urb_sub);
+					_urbd->epqh->complete_urb_sub.next = NULL;
+					_urbd->epqh->complete_urb_sub.state = 0;
+					atomic_set( &_urbd->epqh->complete_urb_sub.count, 0);
+					_urbd->epqh->complete_urb_sub.func = ifxhcd_complete_urb_func;
+					_urbd->epqh->complete_urb_sub.data = (unsigned long)_urbd->epqh;
 				}
-				else
-				{
-					_urbd->phase=URBD_FINISHING;
-					ifxhcd_complete_urb_sub(_urbd);
-				}
+				tasklet_schedule(&_urbd->epqh->complete_urb_sub);
 			}
 			else
-				kfree(_urbd);
+			{
+				_urbd->phase=URBD_FINISHING;
+				LOCK_URBD_LIST(_urbd->epqh);
+				list_del_init(&_urbd->ql);
+				UNLOCK_URBD_LIST(_urbd->epqh);
+				LOCK_URBD_RELEASE_LIST(_urbd->epqh);
+				list_add_tail(&_urbd->ql,&_urbd->epqh->release_list);
+				UNLOCK_URBD_RELEASE_LIST(_urbd->epqh);
+				ifxhcd_complete_urb_sub(_urbd);
+			}
 		}
 		else
-			printk(KERN_INFO "Warning: %s() Double Completing \n",__func__);
-		UNLOCK_URBD_LIST(_urbd->epqh);
-		local_irq_restore (flags);
+		{
+			kfree(_urbd);
+		}
 	}
-#endif
+	else
+	{
+		printk(KERN_INFO "Warning: %s() Double Completing \n",__func__);
+	}
+
+	local_irq_restore (flags);
+}
 
 /*!
  \brief Processes all the URBs in a single EPQHs. Completes them with
@@ -397,11 +298,12 @@ void kill_all_urbs_in_epqh(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh, int _sta
 	struct list_head *next;
 	ifxhcd_urbd_t    *urbd;
 
-	if(!_epqh || !_ifxhcd)
+	if(!_epqh)
 		return;
 
 	IFX_DEBUGPL(DBG_HCDV, "%s %p\n",__func__,_epqh);
 	LOCK_URBD_LIST(_epqh);
+#if 0
 	list_for_each(item, &_epqh->urbd_list)
 	{
 		urbd = list_entry(item, ifxhcd_urbd_t, ql);
@@ -424,7 +326,7 @@ void kill_all_urbs_in_epqh(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh, int _sta
 			if(ifxhcd_hc_halt(&_ifxhcd->core_if, urbd->hc, HC_XFER_URB_DEQUEUE))
 			{
 				urbd->urb->status = _status;
-				urbd->phase=URBD_FINISHING;
+				urbd->phase = URBD_FINISHING;
 				ifxhcd_complete_urb_sub(urbd);
 			}
 		}
@@ -434,6 +336,34 @@ void kill_all_urbs_in_epqh(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh, int _sta
 		else
 			IFX_ERROR("%s: invalid urb phase:%d \n",__func__,urbd->phase);
 	}
+#else
+	list_for_each_safe(item, next, &_epqh->urbd_list)
+	{
+		urbd = list_entry(item, ifxhcd_urbd_t, ql);
+		if(   urbd->phase==URBD_IDLE
+		   || urbd->phase==URBD_ACTIVE
+		  )
+		{
+			urbd->urb->status = _status;
+			urbd->phase = URBD_DEQUEUEING;
+			ifxhcd_complete_urb(_ifxhcd, urbd, _status);
+		}
+		else if(   urbd->phase==URBD_RUNNING )
+		{
+			if(ifxhcd_hc_halt(&_ifxhcd->core_if, urbd->hc, HC_XFER_URB_DEQUEUE))
+			{
+				urbd->urb->status = _status;
+				urbd->phase = URBD_DEQUEUEING;
+				ifxhcd_complete_urb(_ifxhcd, urbd, _status);
+			}
+		}
+		else if(   urbd->phase==URBD_FINISHING )
+		{
+		}
+		else
+			IFX_ERROR("%s: invalid urb phase:%d \n",__func__,urbd->phase);
+	}
+#endif
 	UNLOCK_URBD_LIST(_epqh);
 	IFX_DEBUGPL(DBG_HCDV, "%s %p finish\n",__func__,_epqh);
 }
@@ -462,11 +392,7 @@ void epqh_list_free_1(ifxhcd_hcd_t *_ifxhcd, struct list_head *_epqh_list)
 		epqh->phase=EPQH_DISABLING;
 		item = item->next;
 		kill_all_urbs_in_epqh(_ifxhcd, epqh, -ETIMEDOUT);
-		#ifdef __STRICT_ORDER__
 		if(list_empty(&epqh->urbd_list) && list_empty(&epqh->release_list))
-		#else
-		if(list_empty(&epqh->urbd_list))
-		#endif
 			ifxhcd_epqh_free(epqh);
 	}
 	IFX_DEBUGPL(DBG_HCDV, "%s %p finish\n",__func__,_epqh_list);
@@ -495,11 +421,7 @@ void epqh_list_free_2(ifxhcd_hcd_t *_ifxhcd, struct list_head *_epqh_list)
 		else
 		{
 			uint32_t count=0x80000;
-			#ifdef __STRICT_ORDER__
 			for(;(!list_empty(&epqh->urbd_list) || !list_empty(&epqh->release_list))&& count> 0; count--) udelay(1);
-			#else
-			for(;!list_empty(&epqh->urbd_list) && count> 0; count--) udelay(1);
-			#endif
 			if(!count)
 				IFX_ERROR("%s: unable to clear urbd in epqh \n",__func__);
 			ifxhcd_epqh_free(epqh);
@@ -762,6 +684,9 @@ void ifxhcd_remove(ifxhcd_hcd_t *_ifxhcd)
 	ifxusb_wreg (&_ifxhcd->core_if.core_global_regs->gintmsk, 0);
 	ifxusb_mreg (&_ifxhcd->core_if.core_global_regs->gahbcfg, 1, 0);
 
+	ifxusb_phy_power_off_h  (&_ifxhcd->core_if); // Test
+	ifxusb_power_off_h (&_ifxhcd->core_if);
+
 	usb_remove_hcd(syshcd);
 	ifxhcd_freeextra(syshcd);
 	usb_put_hcd(syshcd);
@@ -899,10 +824,12 @@ void ifxhcd_stop(struct usb_hcd *_syshcd)
 	ifxusb_vbus_off(&ifxhcd->core_if );
 
 
-	#if defined(__IS_AR10__)
-		ifxusb_oc_int_free(ifxhcd->core_if.core_no);
-	#else
-		ifxusb_oc_int_free();
+	#if defined(__DO_OC_INT__)
+		#if defined(__IS_AR10__)
+			ifxusb_oc_int_free(ifxhcd->core_if.core_no);
+		#else
+			ifxusb_oc_int_free();
+		#endif
 	#endif
 
 
@@ -1056,12 +983,20 @@ int ifxhcd_urb_dequeue(struct usb_hcd *_syshcd, struct urb *_urb, int status)
 		urbd->phase=URBD_DEQUEUEING;
 		ifxhcd_complete_urb(ifxhcd, urbd, -ENODEV);
 	}
-	else
-	{
-		LOCK_URBD_LIST(epqh);
-		if(   urbd->phase==URBD_IDLE
+	else if(  urbd->phase==URBD_IDLE
 		   || urbd->phase==URBD_ACTIVE
 		   )
+	{
+		urbd->phase=URBD_DEQUEUEING;
+		#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+			ifxhcd_complete_urb(ifxhcd, urbd, -ETIMEDOUT);
+		#else
+			ifxhcd_complete_urb(ifxhcd, urbd, status);
+		#endif
+	}
+	else if(   urbd->phase==URBD_RUNNING )
+	{
+		if(ifxhcd_hc_halt(&ifxhcd->core_if, urbd->hc, HC_XFER_URB_DEQUEUE))
 		{
 			urbd->phase=URBD_DEQUEUEING;
 			#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
@@ -1069,25 +1004,11 @@ int ifxhcd_urb_dequeue(struct usb_hcd *_syshcd, struct urb *_urb, int status)
 			#else
 				ifxhcd_complete_urb(ifxhcd, urbd, status);
 			#endif
+			ifxhcd_epqh_idle(epqh);
 		}
-		else if(   urbd->phase==URBD_RUNNING )
-		{
-			if(ifxhcd_hc_halt(&ifxhcd->core_if, urbd->hc, HC_XFER_URB_DEQUEUE))
-			{
-				urbd->phase=URBD_DEQUEUEING;
-				#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-					ifxhcd_complete_urb(ifxhcd, urbd, -ETIMEDOUT);
-				#else
-					ifxhcd_complete_urb(ifxhcd, urbd, status);
-				#endif
-				ifxhcd_epqh_idle(epqh);
-			}
-		}
-		UNLOCK_URBD_LIST(epqh);
 	}
 	return 0;
 }
-
 
 /*!
    \brief Frees resources in the IFXUSB controller related to a given endpoint. Also
@@ -1395,10 +1316,17 @@ int ifxhcd_hub_control( struct usb_hcd *_syshcd,
 				port_status |= (1 << USB_PORT_FEAT_RESET);
 			if (hprt0.b.prtpwr)
 				port_status |= (1 << USB_PORT_FEAT_POWER);
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 32)
+			if      (hprt0.b.prtspd == IFXUSB_HPRT0_PRTSPD_HIGH_SPEED)
+				port_status |= USB_PORT_STAT_HIGH_SPEED;
+			else if (hprt0.b.prtspd == IFXUSB_HPRT0_PRTSPD_LOW_SPEED)
+				port_status |= USB_PORT_STAT_LOW_SPEED;
+#else
 			if      (hprt0.b.prtspd == IFXUSB_HPRT0_PRTSPD_HIGH_SPEED)
 				port_status |= (1 << USB_PORT_FEAT_HIGHSPEED);
 			else if (hprt0.b.prtspd == IFXUSB_HPRT0_PRTSPD_LOW_SPEED)
 				port_status |= (1 << USB_PORT_FEAT_LOWSPEED);
+#endif
 			if (hprt0.b.prttstctl)
 				port_status |= (1 << USB_PORT_FEAT_TEST);
 			/* USB_PORT_FEAT_INDICATOR unsupported always 0 */
@@ -1891,7 +1819,6 @@ void ifxhcd_hc_start_burst(ifxhcd_hcd_t *_ifxhcd, ifxhcd_hc_t *_ifxhc, int deduc
 {
 	ifxusb_core_if_t *core_if = &_ifxhcd->core_if;
 	ifxusb_hc_regs_t *hc_regs = core_if->hc_regs[_ifxhc->hc_num];
-	hfnum_data_t hfnum;
 
 	if(_ifxhc->urbd->phase==URBD_DEQUEUEING ||( deduct && _ifxhcd->pkt_remaining==0))
 		return;

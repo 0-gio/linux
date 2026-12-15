@@ -525,6 +525,18 @@
 			#define default_param_rx_thr_length   -1
 		#endif //__IS_DEVICE__
 
+		#define default_param_ana_disconnect_threshold      7
+		#define default_param_ana_squelch_threshold         -1
+		#define default_param_ana_transmitter_crossover     -1
+		#define default_param_ana_transmitter_impedance     -1
+		#define default_param_ana_transmitter_dc_voltage    -1
+		#define default_param_ana_transmitter_risefall_time -1
+#if  defined(__PHY_LONG_PREEMP__)
+		#define default_param_ana_transmitter_pre_emphasis  1
+#else
+		#define default_param_ana_transmitter_pre_emphasis  -1
+#endif
+
 	#elif defined(__IS_AR10__)
 		#define __IS_DUAL_OC__
 		#define __WITH_OC_HY__
@@ -642,6 +654,19 @@
 			#define default_param_tx_thr_length   -1
 			#define default_param_rx_thr_length   -1
 		#endif //__IS_DEVICE__
+
+		#define default_param_ana_disconnect_threshold      7
+		#define default_param_ana_squelch_threshold         -1
+		#define default_param_ana_transmitter_crossover     -1
+		#define default_param_ana_transmitter_impedance     -1
+		#define default_param_ana_transmitter_dc_voltage    -1
+		#define default_param_ana_transmitter_risefall_time -1
+#if  defined(__PHY_LONG_PREEMP__)
+		#define default_param_ana_transmitter_pre_emphasis  1
+#else
+		#define default_param_ana_transmitter_pre_emphasis  -1
+#endif
+
 	#else // __IS_AR10__
 		#error "Please choose one platform!!"
 	#endif // __IS_VR9__

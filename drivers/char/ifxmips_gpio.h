@@ -103,6 +103,22 @@ typedef struct {
     unsigned int            pin_status[IFX_GPIO_PIN_NUMBER_PER_PORT];
 } ifx_gpio_port_t;
 
+typedef struct {
+    unsigned char          *name;
+    unsigned char          *desc;
+} ifx_gpio_slewrate_value_t;
+
+typedef struct {
+    char                   *name;
+    volatile unsigned long *reg;
+    unsigned int            bit_base;
+    unsigned int            bit_num;
+    ifx_gpio_slewrate_value_t
+                           *values;
+} ifx_gpio_slewrate_pin_t;
+
+
+
 /*
  * ####################################
  *        Platform Header File
@@ -115,7 +131,7 @@ typedef struct {
 #include "ifxmips_gpio_amazon_se.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_gpio_ar9.h"
-#elif defined(CONFIG_VR9)
+#elif defined(CONFIG_VR9) || defined(CONFIG_HN1)
 #include "ifxmips_gpio_vr9.h"
 #elif defined(CONFIG_AR10)
 #include "ifxmips_gpio_ar10.h"

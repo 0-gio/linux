@@ -24,8 +24,33 @@
 
 #define NO_DOXY                 1
 
+#ifndef CONFIG_IFX_PPA_DSLITE   //if not defined in kernel's .configure file, then use local's definition
+#define CONFIG_IFX_PPA_DSLITE            1
+#endif
+
+#ifndef RTP_SAMPLING_ENABLE     //if not defined in kernel's .configure file, then use local's definition
+#define RTP_SAMPLING_ENABLE               1
+#endif
+
+#ifndef MIB_MODE_ENABLE     //if not defined in kernel's .configure file, then use local's definition
+#define MIB_MODE_ENABLE               1
+#endif
+
+#ifndef CAP_WAP_CONFIG     //if not defined in kernel's .configure file, then use local's definition
+#define CAP_WAP_CONFIG               1
+#endif
+
+#ifndef CONFIG_IFX_PPA_MFE      //if not defined in kernel's .configure file, then use local's definition
+#define CONFIG_IFX_PPA_MFE               0
+#endif
+
+
  /*force dynamic ppe driver's module parameter */
 #define IFX_PPA_DP_DBG_PARAM_ENABLE  1   //for PPA automation purpose. for non-linux os porting, just disable it
+
+#define CONFIG_IFX_PPA_IF_MIB 1   //Flag to enable/disable PPA software interface based mib counter
+#define SESSION_STATISTIC_DEBUG 1 //flag to enable session management statistics support
+
 
 #if IFX_PPA_DP_DBG_PARAM_ENABLE
     extern int ifx_ppa_drv_dp_dbg_param_enable;

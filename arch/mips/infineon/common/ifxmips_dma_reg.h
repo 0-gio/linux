@@ -77,7 +77,7 @@
 #define DMA_CCTRL_RST                   0x00000002 	
 /** direction of the channel*/
 #define DMA_CCTRL_DIR                   0x00000100 	
-#if defined(CONFIG_VR9)
+#if defined(CONFIG_VR9) || defined(CONFIG_HN1)
 /** Class mask value*/
 #define DMA_CCTRL_CLASS_MASK            0x00000E00	
 #define DMA_CCTRL_CLASS_VAL_SET(val)    (((val) & 0x7) << 9)
@@ -243,20 +243,11 @@
 #define IFX_DMA_TX_DESC_BYTE_OFFSET(val)    ((val &0x1f) << IFX_DMA_DESC_BYTE_OFFSET)
 
 
-#define DMA_IRQ_SPIN_LOCK_INIT(x)           spin_lock_init(&((x)->irq_lock))                    
-#define DMA_IRQ_SPIN_LOCK_DESTROY(x)
-#define DMA_IRQ_SPIN_LOCK(x) do {                   \
-    unsigned long __ilockflags;                     \
-    spin_lock_irqsave(&((x)->irq_lock), __ilockflags);
-#define DMA_IRQ_SPIN_UNLOCK(x)                      \
-    spin_unlock_irqrestore(&((x)->irq_lock), __ilockflags); \
-} while (0)
-
 #define DMA_IRQ_LOCK(X) do {                \
     unsigned long __ilockflags;             \
-    local_irq_save(__ilockflags);
+    spin_lock_irqsave(&g_dma_spinlock, __ilockflags);
 #define DMA_IRQ_UNLOCK(X)                   \
-    local_irq_restore( __ilockflags);       \
+    spin_unlock_irqrestore(&g_dma_spinlock, __ilockflags);	\
 } while (0)
 
 #define IFX_DMA_WRREG_PROT(chan,addr,value) \
@@ -264,9 +255,9 @@
         unsigned int tcs;                   \
         DMA_IRQ_LOCK((chan));               \
         tcs = IFX_REG_R32(IFX_DMA_CS_REG);  \
-	IFX_REG_W32(chan, IFX_DMA_CS_REG);	    \
+	IFX_REG_W32(chan, IFX_DMA_CS_REG);  \
         *addr = value;                      \
-	IFX_REG_W32(tcs, IFX_DMA_CS_REG);	    \
+	IFX_REG_W32(tcs, IFX_DMA_CS_REG);   \
         DMA_IRQ_UNLOCK((chan));             \
     } while ( 0 )
 
@@ -275,9 +266,9 @@
         unsigned int tcs;                   \
         DMA_IRQ_LOCK((chan));               \
         tcs = IFX_REG_R32(IFX_DMA_CS_REG);  \
-	IFX_REG_W32(chan, IFX_DMA_CS_REG);      \
+	IFX_REG_W32(chan, IFX_DMA_CS_REG);  \
         value = *addr;                      \
-	IFX_REG_W32(tcs, IFX_DMA_CS_REG);       \
+	IFX_REG_W32(tcs, IFX_DMA_CS_REG);   \
         DMA_IRQ_UNLOCK((chan));             \
     } while ( 0 )
 

@@ -495,6 +495,7 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
     int err = -EINVAL;
     if (!netif_running(dev))
         goto out;
+    err = 0;
     switch(cmd){
         case SET_VLAN_COS:
             copy_from_user(&etop_vlan_cos_req, (_vlan_cos_req*)ifr->ifr_data,sizeof(_vlan_cos_req));
@@ -564,8 +565,9 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
             reg_val |= ENETS0_CFG_DPMC;
             ETOP_WRITE_REG32(reg_val, ENETS0_CFG_REG);
             break;
+        default:
+            err = -EOPNOTSUPP;
     }
-    err = 0;
 out:
     return err;
 }

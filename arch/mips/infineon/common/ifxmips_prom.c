@@ -80,7 +80,11 @@ static char * chip_arg[3] =
     //"root=/dev/nfs rw nfsroot=172.20.80.7:/mnt/root26_small ip=172.20.80.28:172.20.80.7::::eth0:on console=ttyS1,115200 ethaddr=00:E0:92:01:02:4F mem=31M panic=1",
     //"root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyS0,115200 ethaddr=00:01:02:03:04:05 phym=16M mem=14M panic=1 nowait=1 migration_debug=1 max_cache_size=1048576",
     //"root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyS0,38400 ethaddr=00:01:02:03:04:05 phym=16M mem=14M panic=1 nowait=1",
-    "root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyS0,38400 ethaddr=00:01:02:03:04:05 phym=16M mem=16M panic=1 nowait=1",
+   #ifdef CONFIG_USE_PALLADIUM
+    "root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyS0,38400 ethaddr=00:01:02:03:04:05 phym=32M mem=32M panic=1 nowait=1 shell",
+   #else
+    "root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyS0,9600 ethaddr=00:01:02:03:04:05 phym=32M mem=32M panic=1 nowait=1",
+   #endif
     //"root=/dev/ram rw ip=172.20.80.222:172.20.80.1::::eth0:off console=ttyUSIF0,38400 ethaddr=00:01:02:03:04:05 phym=16M mem=14M panic=1 nowait=1",
     //"root=/dev/nfs rw nfsroot=172.20.80.1:/mnt/root26_20 ip=172.20.80.222:172.20.80.1::::eth0:on console=ttyS1,9600 ethaddr=00:01:02:03:04:05 phym=16M mem=14M panic=1 nowait=1 migration_debug=1 migration_cost=5000000,6000000 max_cache_size=1048576",
    #else
@@ -114,6 +118,13 @@ EXPORT_SYMBOL(ifx_get_cp1_size);
 
 //#define DEBUG_PROM
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+static void __cpuinit vsmp_init_secondary(void)
+{
+    change_c0_status(ST0_IM, ST0_IM);
+}
+#endif
+
 void __init prom_init(void)
 {
     int argc = fw_arg0;
@@ -128,7 +139,11 @@ void __init prom_init(void)
 #endif
     char *scr;
 
+#ifdef CONFIG_HN1
+    prom_printf("Lantiq G.Hn Networking Transceiver " BOARD_SYSTEM_TYPE "\n");
+#else
     prom_printf("Lantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
+#endif
 
     ifx_chip_setup();
 
@@ -184,11 +199,38 @@ void __init prom_init(void)
         strcat(arcs_cmdline, argv[i]);
         strcat(arcs_cmdline, " ");
     }
+#ifdef CONFIG_AC750FE
+	/* note:kernel size is smaller than other */
+	strcpy(arcs_cmdline, "root=/dev/mtdblock2 rw rootfstype=squashfs ip=192.168.1.1:192.168.1.100::::eth0:on console=ttyS0,115200 \
+	ethaddr=AC:9A:96:F0:28:39 phym=64M mem=63M wlanm=62M panic=1 \
+	mtdparts=ifx_sflash:128k(boot),1216k(kernel),6528k(rootfs),64k(radioDECT),64k(config),64k(romfile),64k(rom),64k(radio) \
+	-(res) \
+	init=/sbin/init ethwan=");
+#endif /* CONFIG_AC750FE */
 
-strcpy(arcs_cmdline, "root=/dev/mtdblock2 rw rootfstype=squashfs ip=192.168.1.1:192.168.1.2::::eth0:on console=ttyS0,115200 \
-ethaddr=AC:9A:96:F0:28:39 phym=64M mem=64M panic=1 \
-mtdparts=ifx_sflash:128k(boot),1280k(kernel),6528k(rootfs),64k(config),64k(romfile),64k(rom),64k(radio) \
-init=/sbin/init ethwan=");
+#ifdef CONFIG_AC750
+	strcpy(arcs_cmdline, "root=/dev/mtdblock2 rw rootfstype=squashfs ip=192.168.1.1:192.168.1.100::::eth0:on console=ttyS0,115200 \
+	ethaddr=AC:9A:96:F0:28:39 phym=64M mem=63M wlanm=62M panic=1 \
+	mtdparts=ifx_sflash:128k(boot),1280k(kernel),14656k(rootfs),64k(radioDECT),64k(config),64k(romfile),64k(rom),64k(radio) \
+	-(res) \
+	init=/sbin/init ethwan=");
+#endif /* CONFIG_AC750 */
+	
+#ifdef CONFIG_AC750DECT
+	strcpy(arcs_cmdline, "root=/dev/mtdblock2 rw rootfstype=squashfs ip=192.168.1.1:192.168.1.100::::eth0:on console=ttyS0,115200 \
+	ethaddr=AC:9A:96:F0:28:39 phym=128M mem=127M panic=1 \
+	mtdparts=ifx_sflash:128k(boot),1280k(kernel),14656k(rootfs),64k(radioDECT),64k(config),64k(romfile),64k(rom),64k(radio) \
+	-(res) vpe1_load_addr=0x87f00000 vpe1_men=1M \
+	init=/sbin/init ethwan=");
+#endif /* CONFIG_AC750DECT */
+
+#ifdef CONFIG_N600VDSL
+	strcpy(arcs_cmdline, "root=/dev/mtdblock2 rw rootfstype=squashfs ip=192.168.1.1:192.168.1.100::::eth0:on console=ttyS0,115200 \
+	ethaddr=AC:9A:96:F0:28:39 phym=64M mem=64M panic=1 \
+	mtdparts=ifx_sflash:128k(boot),1280k(kernel),6528k(rootfs),64k(config),64k(romfile),64k(rom),64k(radio) \
+	-(res) init=/sbin/init ethwan=");
+#endif /* CONFIG_N600VDSL */
+
 
 #ifdef DEBUG_PROM
     prom_printf("[%s %d]: arcs_cmdline - %s\n", __func__, __LINE__, arcs_cmdline);
@@ -278,6 +320,13 @@ init=/sbin/init ethwan=");
 #endif  /* CONFIG_MTD_IFX_NOR */
             envp++;
         }
+		
+#if 0	/* wzy: add for ramdisk, 30Jul13 */
+		rdstart = 0xA2000040;
+		rdsize = 0xAC1B80;
+		prom_printf("initrd_start=%#x\n", (unsigned int)rdstart);
+		prom_printf("initrd_size=%ul\n", (unsigned int)rdsize);
+#endif /* #if 0 */
     }
 
     if ( physical_memsize ==  0 )
@@ -311,6 +360,10 @@ init=/sbin/init ethwan=");
     ioport_resource.start = 0;      /* Should be KSEGx ???  */
     ioport_resource.end = 0xffffffff;   /* Should be ???    */
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+    vsmp_smp_ops.init_secondary = vsmp_init_secondary;
+    register_smp_ops(&vsmp_smp_ops);
+#endif
 #ifdef DEBUG_PROM
     prom_printf("[%s %s %d]: finished\n", __FILE__, __func__, __LINE__);
 #endif
@@ -325,4 +378,3 @@ const char *get_system_type(void)
 {
     return BOARD_SYSTEM_TYPE;
 }
-

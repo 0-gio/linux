@@ -54,6 +54,7 @@
 #include <net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppa_api_netif.h"
 #include "ifx_ppa_api_misc.h"
+#include "ifx_ppa_api_tools.h"
 
 
 
@@ -196,27 +197,38 @@ static INLINE void ppa_netif_free_item(struct netif_info *obj)  //  free_netif_i
         PPE_ROUTE_MAC_INFO mac_info = {0};
         mac_info.mac_ix = obj->mac_entry;
         ifx_ppa_drv_del_mac_entry( &mac_info, 0);
+
+        //resotre old wanitf if necessary
+        if( obj->f_wanitf.flag_already_wanitf )
+        {
+            PPE_WANITF_CFG wanitf_cfg={0};
+            
+            wanitf_cfg.lan_flag = obj->f_wanitf.old_lan_flag?1:0;
+            wanitf_cfg.physical_port = obj->phys_port;
+            ifx_ppa_set_wan_itf( &wanitf_cfg, 0);
+        }
+        
         ppa_free(obj);
     }
 }
 
-static INLINE void ppa_netif_lock_list(void)    //  lock_netif_info_list
+void ppa_netif_lock_list(void)    //  lock_netif_info_list
 {
     ppa_lock_get(&g_netif_lock);
 }
 
-static INLINE void ppa_netif_unlock_list(void)  //  unlock_netif_info_list
+void ppa_netif_unlock_list(void)  //  unlock_netif_info_list
 {
     ppa_lock_release(&g_netif_lock);
 }
 
-static INLINE void ppa_netif_add_item(struct netif_info *obj)   //  add_netif_info
+static INLINE void __ppa_netif_add_item(struct netif_info *obj)   //  add_netif_info
 {
     ppa_atomic_inc(&obj->count);
-    ppa_netif_lock_list();
+    //ppa_netif_lock_list();
     obj->next = g_netif;
     g_netif = obj;
-    ppa_netif_unlock_list();
+    //ppa_netif_unlock_list();
 }
 
 static INLINE void ppa_netif_remove_item(PPA_IFNAME ifname[PPA_IF_NAME_SIZE], struct netif_info **pp_info)  //  remove_netif_info
@@ -236,7 +248,7 @@ static INLINE void ppa_netif_remove_item(PPA_IFNAME ifname[PPA_IF_NAME_SIZE], st
                 p_prev->next = p_cur->next;
             if ( pp_info )
                 *pp_info = p_cur;
-            else  // why need else ???????
+            else
                 ppa_netif_free_item(p_cur);
             break;
         }
@@ -254,6 +266,7 @@ static void ppa_netif_free_list(void)    //  free_netif_info_list
         g_netif = g_netif->next;
 
         ppa_netif_free_item(obj);
+        obj = NULL;
     }
     ppa_netif_unlock_list();
 }
@@ -273,6 +286,7 @@ int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
     uint32_t type = 0;
     uint32_t vlan = 0;
     PPE_IFINFO if_info;
+    uint32_t irq_flag = 0;
 
     if ( !ifname )
         return IFX_EINVAL;
@@ -297,8 +311,9 @@ int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
         }
         vlan = (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
     }
-
-    ppa_lock_get(&g_phys_port_lock);
+    /*trick here with ppa_lock_get2 since it will be called in irqs_disabled mode by directpath wlan 
+	  registering */
+    irq_flag=ppa_lock_get2(&g_phys_port_lock);
     for ( obj = g_phys_port_info; obj; obj = obj->next )
         if ( obj->port == port )
         {
@@ -307,7 +322,7 @@ int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
             obj->type   = type;
             obj->vlan   = vlan;
         }
-    ppa_lock_release(&g_phys_port_lock);
+    ppa_lock_release2(&g_phys_port_lock, irq_flag);
 
     if ( !obj )
     {
@@ -319,10 +334,10 @@ int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
         obj->type   = type;
         obj->port   = port;
         obj->vlan   = vlan;
-        ppa_lock_get(&g_phys_port_lock);
+        irq_flag=ppa_lock_get2(&g_phys_port_lock);
         obj->next = g_phys_port_info;
         g_phys_port_info = obj;
-        ppa_lock_release(&g_phys_port_lock);
+        ppa_lock_release2(&g_phys_port_lock, irq_flag);
     }
 
     return IFX_SUCCESS;
@@ -331,9 +346,12 @@ int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
 void ppa_phys_port_remove(uint32_t port)
 {
     struct phys_port_info *p_prev, *p_cur;
+    uint32_t irq_flags = 0;
 
     p_prev = NULL;
-    ppa_lock_get(&g_phys_port_lock);
+	/*trick here with ppa_lock_get2 since it will be called in irqs_disabled mode by directpath wlan 
+	  registering */
+    irq_flags=ppa_lock_get2(&g_phys_port_lock);
     for ( p_cur = g_phys_port_info; p_cur; p_prev = p_cur, p_cur = p_cur->next )
         if ( p_cur->port == port )
         {
@@ -341,11 +359,11 @@ void ppa_phys_port_remove(uint32_t port)
                 g_phys_port_info = p_cur->next;
             else
                 p_prev->next = p_cur->next;
-            ppa_lock_release(&g_phys_port_lock);
+            ppa_lock_release2(&g_phys_port_lock, irq_flags);
             ppa_phys_port_free_item(p_cur);
             return;
         }
-    ppa_lock_release(&g_phys_port_lock);
+    ppa_lock_release2(&g_phys_port_lock, irq_flags);
 }
 
 int32_t ppa_phys_port_get_first_eth_lan_port(uint32_t *ifid, PPA_IFNAME **ifname)
@@ -411,7 +429,7 @@ void ppa_phys_port_stop_iteration(void)
     ppa_lock_release(&g_phys_port_lock);
 }
 
-int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_ifinfo)
+int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_ifinfo, PPA_IFNAME *ifname_lower, int force_wanitf)
 {
     struct netif_info *p_ifinfo;
     PPA_NETIF *netif, *netif_tmp;
@@ -422,33 +440,93 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
     struct phys_port_info *p_phys_port = NULL;
     #define DEFAULT_OUTER_VLAN_ID 0x81000000
     PPA_NETIF *tmp_vlan_netif[2]={NULL};
+    uint8_t add_flag_fail = 0;
 
-    if ( ppa_netif_lookup(ifname, &p_ifinfo) != IFX_SUCCESS )
+    ppa_netif_lock_list();
+    if ( __ppa_netif_lookup(ifname, &p_ifinfo) != IFX_SUCCESS )
     {
         p_ifinfo = ppa_netif_alloc_item();
-        if ( !p_ifinfo )
+        if ( !p_ifinfo ){
+            ppa_netif_unlock_list();
             return IFX_ENOMEM;
+        }
 
-        strcpy(p_ifinfo->name, ifname);
+        ppa_strncpy(p_ifinfo->name, ifname, sizeof(p_ifinfo->name));
+        if( ifname_lower && ppa_strlen(ifname_lower) )
+       {
+            ppa_strncpy(p_ifinfo->manual_lower_ifname, ifname_lower, sizeof(p_ifinfo->manual_lower_ifname)-1);
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Set manual_lower_ifname to %s\n", p_ifinfo->manual_lower_ifname);
+        }
+        else 
+            p_ifinfo->manual_lower_ifname[0] = 0;
 
         netif = ppa_get_netif(ifname);
         if ( netif )
         {
             p_ifinfo->netif = netif;
 
+LOOP_CHECK:
             if(netif->type == ARPHRD_SIT){
                 p_ifinfo->flags |= NETIF_PHY_TUNNEL;
                 if(ppa_get_6rd_phyif_fn == NULL || (netif_tmp = ppa_get_6rd_phyif_fn(netif)) == NULL){
-                    printk("%s: Add sit device: %s, but cannot find the physical device\n", __FUNCTION__, netif->name);
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Add sit device: %s, but cannot find the physical device\n", netif->name);
                 }else{
-                    dbg("sit device:%s, physical device:%s\n", netif->name, netif_tmp->name);
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"sit device:%s, physical device:%s\n", netif->name, netif_tmp->name);
                     netif = netif_tmp;
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB
+                    if( netif )
+                    {
+                        ppa_strncpy(p_ifinfo->sub_if_name[p_ifinfo->sub_if_index], ppa_get_netif_name(netif), PPA_IF_NAME_SIZE );
+                        p_ifinfo->sub_if_index++;
+                    }
+#endif
+                }
+            }
+
+            if(netif->type == ARPHRD_TUNNEL6){
+#if defined(CONFIG_IFX_PPA_DSLITE) && CONFIG_IFX_PPA_DSLITE
+                p_ifinfo->flags |= NETIF_PHY_TUNNEL;
+                if(ppa_get_ip4ip6_phyif_fn == NULL || (netif_tmp = ppa_get_ip4ip6_phyif_fn(netif)) == NULL){
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Add ip4ip6 device: %s, but cannot find the physical device\n", netif->name);
+                }else{
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ip4ip6 device: %s, physical device: %s\n", netif->name, netif_tmp->name);
+                    netif = netif_tmp;
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB					
+                    if( netif )
+                    {
+                        ppa_strncpy(p_ifinfo->sub_if_name[p_ifinfo->sub_if_index], ppa_get_netif_name(netif), PPA_IF_NAME_SIZE );
+                        p_ifinfo->sub_if_index++;
+                    }
+#endif					
+                }
+#endif //CONFIG_IFX_PPA_DSLITE
+            }
+
+            if ( ppa_strlen(p_ifinfo->manual_lower_ifname))
+            {                    
+                PPA_NETIF *netif_tmp = ppa_get_netif(p_ifinfo->manual_lower_ifname);
+                if( netif_tmp ) 
+                {
+                    netif = netif_tmp;
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"set netif to its manual_lower_ifname %s\n", p_ifinfo->manual_lower_ifname);
+                }
+                else
+                {
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ifname %s not exist ??\n", p_ifinfo->manual_lower_ifname);
+                }
+            }
+
+            if ( ppa_get_physical_if(netif, NULL, p_ifinfo->phys_netif_name) == IFX_SUCCESS )
+            {
+                p_ifinfo->flags |= NETIF_PHY_IF_GOT;
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"phys_netif_name=%s with ifname=%s\n", p_ifinfo->phys_netif_name, ifname );
+                if( ppa_memcmp(p_ifinfo->phys_netif_name, ifname, ppa_strlen(ifname) ) == 0 )
+                {
+                    //if ( p_phys_port->type == 3 ) //only allow directpath interface to change its wanitf
+                    p_ifinfo->f_wanitf.flag_root_itf = 1;
                 }
             }
             
-            if ( ppa_get_physical_if(netif, NULL, p_ifinfo->phys_netif_name) == IFX_SUCCESS )
-                p_ifinfo->flags |= NETIF_PHY_IF_GOT;
-
             if ( ppa_if_is_ipoa(netif, NULL) && ppa_br2684_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc(vcc)) >= 0 )
             {
                 p_ifinfo->flags |= NETIF_PHY_ATM | NETIF_BR2684 | NETIF_IPOA;
@@ -461,11 +539,18 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
                 if ( ppa_check_is_pppoe_netif(netif) && ppa_pppoe_get_physical_if(netif, NULL, underlying_ifname) == IFX_SUCCESS )
                 {
                     p_ifinfo->pppoe_session_id = ppa_pppoe_get_pppoe_session_id(netif);
-                    if ( ppa_get_netif_hwaddr(netif, p_ifinfo->mac) == IFX_SUCCESS )
+                    if ( ppa_get_netif_hwaddr(netif, p_ifinfo->mac, 1) == IFX_SUCCESS )
                         p_ifinfo->flags |= NETIF_PPPOE | NETIF_MAC_AVAILABLE;
                     else
                         p_ifinfo->flags |= NETIF_PPPOE;
                     netif = ppa_get_netif(underlying_ifname);
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB					
+                    if( netif )
+                    {
+                        ppa_strncpy(p_ifinfo->sub_if_name[p_ifinfo->sub_if_index], ppa_get_netif_name(netif), PPA_IF_NAME_SIZE );
+                        p_ifinfo->sub_if_index++;
+                    }
+#endif
                 }
                 else if ( ppa_if_is_pppoa(netif, NULL) && ppa_pppoa_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc(vcc)) >= 0 )
                 {
@@ -475,7 +560,7 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
                     goto PPA_NETIF_ADD_ATM_BASED_NETIF_DONE;
                 }
             }
-            else if ( ppa_get_netif_hwaddr(netif, p_ifinfo->mac) == IFX_SUCCESS
+            else if ( ppa_get_netif_hwaddr(netif, p_ifinfo->mac, 1) == IFX_SUCCESS
                 && (p_ifinfo->mac[0] | p_ifinfo->mac[1] | p_ifinfo->mac[2] | p_ifinfo->mac[3] | p_ifinfo->mac[4] | p_ifinfo->mac[5]) != 0 )
                 p_ifinfo->flags |= NETIF_MAC_AVAILABLE;
 
@@ -488,6 +573,10 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
                     vid[p_ifinfo->vlan_layer] = ppa_get_vlan_id(netif);
                     tmp_vlan_netif[p_ifinfo->vlan_layer]=netif;
                 }
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB
+               ppa_strncpy(p_ifinfo->sub_if_name[p_ifinfo->sub_if_index], underlying_ifname, PPA_IF_NAME_SIZE );
+               p_ifinfo->sub_if_index++;
+#endif
                 p_ifinfo->vlan_layer++;
                 new_netif = ppa_get_netif(underlying_ifname);
 				if (new_netif == netif) {
@@ -495,6 +584,27 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
 					break;
 				}
 				netif=new_netif;
+            }
+
+            /*Special handling for those interface which added with manually specified lower interface with ppacmd addwan/addlan -l lower_interface */
+            if( netif)
+            {                
+                struct netif_info *tmp_ifinfo;
+                if ( __ppa_netif_lookup(netif->name, &tmp_ifinfo) == IFX_SUCCESS )
+                {
+                    if( tmp_ifinfo->manual_lower_ifname[0] )
+                    {
+                        PPA_NETIF *tmp_netif = ppa_get_netif(tmp_ifinfo->manual_lower_ifname);
+                        if( tmp_netif )
+                        {
+                            netif = tmp_netif;
+                            ppa_atomic_dec(&tmp_ifinfo->count);
+                            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Need continue check for %s is manually added interface", tmp_ifinfo->manual_lower_ifname);
+                            goto LOOP_CHECK;
+                         }
+                    }
+                    ppa_atomic_dec(&tmp_ifinfo->count);
+                }
             }
 
             if ( netif )
@@ -556,7 +666,7 @@ PPA_NETIF_ADD_ATM_BASED_NETIF_DONE:
         else if ( (p_ifinfo->flags & NETIF_PHY_IF_GOT) && !(p_ifinfo->flags & NETIF_BRIDGE) )
         {
             if ( ppa_phys_port_lookup(p_ifinfo->phys_netif_name, &p_phys_port) == IFX_SUCCESS )
-            {
+            {  
                 if ( p_ifinfo->vlan_layer > 0 )
                 {
                     if ( p_ifinfo->vlan_layer <= p_phys_port->vlan )
@@ -603,22 +713,57 @@ PPA_NETIF_ADD_ATM_BASED_NETIF_DONE:
                 p_ifinfo->flags |= NETIF_MAC_ENTRY_CREATED;
             }
             else
-                err("add_mac_entry failed");
+                ppa_debug(DBG_ENABLE_MASK_ERR,"add_mac_entry failed\n");
+        }      
+        
+        __ppa_netif_add_item(p_ifinfo);        
+    }
+    else
+    {
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"interface %s already exist\n", ifname);
+        if( ifname_lower && strlen(ifname_lower) && strlen(p_ifinfo->manual_lower_ifname) &&
+          strcmp( ifname_lower, p_ifinfo->manual_lower_ifname ) != 0 )
+        { /* conflicts and it should update its physical port id and names. But temporarily we just return fail  */
+            add_flag_fail = 1;
         }
+    }        
 
-        ppa_netif_add_item(p_ifinfo); //internally has lock
+    if( force_wanitf )
+    {
+        p_ifinfo->f_wanitf.flag_force_wanitf = force_wanitf;        
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"step 1: flag_force_wanitf=%d, flag_root_itf=%d,flag_already_wanitf=%d\n", p_ifinfo->f_wanitf.flag_force_wanitf, p_ifinfo->f_wanitf.flag_root_itf, p_ifinfo->f_wanitf.flag_already_wanitf);
+        if( p_ifinfo->f_wanitf.flag_root_itf && p_ifinfo->f_wanitf.flag_force_wanitf )
+        {  //since it is physical root interface and the force_wanitf flag is set, then try to set wantif value accordingly
+            PPE_WANITF_CFG wanitf_cfg={0};
+            
+            wanitf_cfg.lan_flag = f_is_lan?1:0;
+            wanitf_cfg.physical_port = p_ifinfo->phys_port;
+            if( ifx_ppa_set_wan_itf( &wanitf_cfg, 0 ) == IFX_SUCCESS )
+            {
+                if( ! p_ifinfo->f_wanitf.flag_already_wanitf )
+                {
+                    p_ifinfo->f_wanitf.flag_already_wanitf= 1; //only if 
+                    p_ifinfo->f_wanitf.old_lan_flag = wanitf_cfg.old_lan_flag; //only if 
+                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"flag_already_wanitf set to 1 with old_lan_flag=%d\n", wanitf_cfg.old_lan_flag);
+                }
+            }
+            else ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ifx_ppa_set_wan_itf fail\n");                
+        }
     }
 
-    ppa_netif_lock_list();
-    if ( __ppa_netif_lookup(ifname, &p_ifinfo) == IFX_SUCCESS )
-    {    
-    p_ifinfo->flags |= f_is_lan ? NETIF_LAN_IF : NETIF_WAN_IF;
+    p_ifinfo->flags &= ~( NETIF_LAN_IF | NETIF_WAN_IF ); //unset all LAN/WAN flag 
+    p_ifinfo->flags |= f_is_lan ? NETIF_LAN_IF : NETIF_WAN_IF; //reset LAN/WAN flag
     if ( pp_ifinfo )
-        *pp_ifinfo = p_ifinfo;
+    {
+        *pp_ifinfo = p_ifinfo;        
+    }
     else
         ppa_netif_free_item(p_ifinfo);
-    }
+     
     ppa_netif_unlock_list();
+
+    if( add_flag_fail ) return IFX_FAILURE;
+    
     return IFX_SUCCESS;
 }
 
@@ -626,8 +771,7 @@ void ppa_netif_remove(PPA_IFNAME *ifname, int f_is_lan)
 {
     struct netif_info *p_ifinfo;
 
-    ppa_netif_lock_list();
-    if ( __ppa_netif_lookup(ifname, &p_ifinfo) == IFX_SUCCESS )
+    if ( ppa_netif_lookup(ifname, &p_ifinfo) == IFX_SUCCESS )
     {
         p_ifinfo->flags &= f_is_lan ? ~NETIF_LAN_IF : ~NETIF_WAN_IF;
         if ( !(p_ifinfo->flags & (NETIF_LAN_IF | NETIF_WAN_IF)) )
@@ -645,7 +789,6 @@ void ppa_netif_remove(PPA_IFNAME *ifname, int f_is_lan)
 
         ppa_netif_free_item(p_ifinfo);
     }
-    ppa_netif_unlock_list();
 }
 
 int32_t __ppa_netif_lookup(PPA_IFNAME *ifname, struct netif_info **pp_info)    //  netif_info_is_added
@@ -672,11 +815,9 @@ int32_t __ppa_netif_lookup(PPA_IFNAME *ifname, struct netif_info **pp_info)    /
 
 int32_t ppa_netif_lookup(PPA_IFNAME *ifname, struct netif_info **pp_info)    //  netif_info_is_added
 {
-    int32_t ret = IFX_ENOTAVAIL;
-
+    int32_t ret;
     ppa_netif_lock_list();
     ret = __ppa_netif_lookup(ifname, pp_info);
-
     ppa_netif_unlock_list();
 
     return ret;
@@ -694,6 +835,8 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
     int f_need_update = 0;
     uint32_t flags;    
     PPE_ROUTE_MAC_INFO mac_info={0};
+    uint32_t force_wantif;
+    PPA_IFNAME manual_lower_ifname[PPA_IF_NAME_SIZE];
 
     if ( netif )
         ifname = ppa_get_netif_name(netif);
@@ -701,12 +844,12 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
         netif = ppa_get_netif(ifname);
 
     if ( !netif || !ifname ){
-        dbg("%s fail: cannot find device\n", __FUNCTION__);
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"fail: cannot find device\n");
         return IFX_EINVAL;
     }
 
     if ( ppa_netif_lookup(ifname, &p_info) != IFX_SUCCESS ){
-        dbg("%s fail: device: %s not accelerated\n", __FUNCTION__, ifname);
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"fail: device: %s not accelerated\n", ifname);
         return IFX_ENOTAVAIL;
     }
 
@@ -732,7 +875,7 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
     if ( !f_need_update && (flags & (NETIF_BRIDGE | NETIF_PHY_ETH | NETIF_EOA)) != 0 )
     {
         //  update MAC address
-        if ( ppa_get_netif_hwaddr(netif, mac_info.mac) == IFX_SUCCESS
+        if ( ppa_get_netif_hwaddr(netif, mac_info.mac, 1) == IFX_SUCCESS
             && (mac_info.mac[0] | mac_info.mac[1] | mac_info.mac[2] | mac_info.mac[3] | mac_info.mac[4] | mac_info.mac[5]) != 0 )
         {
             if ( ppa_memcmp(p_info->mac, mac_info.mac, PPA_ETH_ALEN) != 0 )
@@ -762,7 +905,12 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
         }
     }
 
-    ppa_netif_free_item(p_info);
+    force_wantif = p_info->f_wanitf.flag_force_wanitf; //save the force_wanitf flag
+    if( strlen(p_info->manual_lower_ifname) )
+        ppa_strncpy(manual_lower_ifname, p_info->manual_lower_ifname, sizeof(manual_lower_ifname));
+    else
+        manual_lower_ifname[0] = 0;
+    ppa_netif_put(p_info);
 
     if ( f_need_update )
     {
@@ -771,15 +919,16 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
         if ( (flags & NETIF_WAN_IF) )
             ppa_netif_remove(ifname, 0);
 
-        if ( (flags & NETIF_LAN_IF) && ppa_netif_add(ifname, 1, NULL) != IFX_SUCCESS ){
-            dbg("%s: update lan interface %s fail\n", __FUNCTION__, ifname);
+        if ( (flags & NETIF_LAN_IF) && ppa_netif_add(ifname, 1, NULL, manual_lower_ifname, force_wantif) != IFX_SUCCESS ){
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"update lan interface %s fail\n",ifname);
             return IFX_FAILURE;
         }
 
-        if ( (flags & NETIF_WAN_IF) && ppa_netif_add(ifname, 0, NULL) != IFX_SUCCESS ){
-            dbg("%s: update wan interface %s fail\n", __FUNCTION__, ifname);
+        if ( (flags & NETIF_WAN_IF) && ppa_netif_add(ifname, 0, NULL, manual_lower_ifname, force_wantif) != IFX_SUCCESS ){
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"update wan interface %s fail\n", ifname);
             return IFX_FAILURE;
-        }
+        }        
+        
     }
 
     return IFX_SUCCESS;
@@ -791,6 +940,12 @@ int32_t ppa_netif_start_iteration(uint32_t *ppos, struct netif_info **ifinfo)
     struct netif_info *p;
 
     ppa_netif_lock_list();
+
+    if( !ifx_ppa_is_init() )
+    {
+      *ifinfo = NULL;
+       return IFX_FAILURE; 
+    }
 
     for ( p = g_netif, l = *ppos; p && l; p = p->next, l-- );
 
@@ -835,7 +990,7 @@ int32_t ppa_api_netif_manager_init(void)
     struct phys_port_info *p_phys_port_info;
     struct ppe_directpath_data *info;
     uint32_t pos;
-    int i;
+    int i,ret;
     PPE_IFINFO if_info;
     PPE_COUNT_CFG count={0};
 
@@ -888,7 +1043,7 @@ int32_t ppa_api_netif_manager_init(void)
     }
 
     pos = 0;
-    if ( ppa_directpath_data_start_iteration(&pos, &info) == IFX_SUCCESS )
+    if ((ret = ppa_directpath_data_start_iteration(&pos, &info)) == IFX_SUCCESS )
     {
         do
         {
@@ -896,7 +1051,9 @@ int32_t ppa_api_netif_manager_init(void)
                 ppa_phys_port_add(info->netif->name, info->ifid);
         } while ( ppa_directpath_data_iterate_next(&pos, &info) == IFX_SUCCESS );
     }
+	
     ppa_directpath_data_stop_iteration();
+	
 
     return IFX_SUCCESS;
 
@@ -915,14 +1072,14 @@ int32_t ppa_api_netif_manager_create(void)
 {
     if ( ppa_lock_init(&g_phys_port_lock) )
     {
-        err("Failed in creating lock for physical network interface list.");
+        ppa_debug(DBG_ENABLE_MASK_ERR,"Failed in creating lock for physical network interface list.\n");
         return IFX_EIO;
     }
 
     if ( ppa_lock_init(&g_netif_lock) )
     {
         ppa_lock_destroy(&g_phys_port_lock);
-        err("Failed in creating lock for network interface list.");
+        ppa_debug(DBG_ENABLE_MASK_ERR,"Failed in creating lock for network interface list.\n");
         return IFX_EIO;
     }
 
@@ -947,3 +1104,5 @@ EXPORT_SYMBOL(ppa_netif_update);
 EXPORT_SYMBOL(ppa_netif_start_iteration);
 EXPORT_SYMBOL(ppa_netif_iterate_next);
 EXPORT_SYMBOL(ppa_netif_stop_iteration);
+EXPORT_SYMBOL(ppa_netif_lock_list);
+EXPORT_SYMBOL(ppa_netif_unlock_list);

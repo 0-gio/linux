@@ -41,7 +41,13 @@ extern int eth1_up;
   #define MII1_MODE_SETUP                       RGMII_MODE
 #elif defined(CONFIG_MII1_AUTONEG)
   #define MII1_MODE_SETUP                       RGMII_MODE_100MB  //  default setting before auto-negotiate
+ #ifdef CONFIG_LTQ_VB300
+  #define MII1_GPHY_INT_EXT_INT_NO              3
+  #define PHY1_ADDR                             5
+ #else
   #define MII1_GPHY_INT_EXT_INT_NO              5
+  #define PHY1_ADDR                            17
+ #endif
 
   #define GPHY_VSC								0
   #define GPHY_LANTIQ_11G						1
@@ -97,7 +103,6 @@ extern int eth1_up;
 #define GPIO_RESET_GPHY                     32
 /** HW related configuration */
 #define PHY0_ADDR                           0x00
-#define PHY1_ADDR                           0x11
 #define TANTOS_CHIP_ID                      0x2599
 
 /*!
@@ -459,12 +464,12 @@ static irqreturn_t mii1_gphy_VSC_int_handler (int irq, void *dev_id)
     /*read data from phy register to clear phy interrupts */
     /*printk("%s: Got interrupt\n",__func__);*/
     
-    status=ar9_switch_read_mdio(0x11,0x1a); 
+    status=ar9_switch_read_mdio(PHY1_ADDR,0x1a); 
     /*interrupt status bit */
     if(status & 0x8000) { 
         /*cause the interrupt due to link status, speed & FDX */
         if( (status & 0x7000)) {
-            linkReg=ar9_switch_read_mdio(0x11,0x01);
+            linkReg=ar9_switch_read_mdio(PHY1_ADDR,0x01);
             /*Link on PHY is down */
             reg_port1 = IFX_REG_R32(IFX_AR9_ETH_P1_CTL);
             if((linkReg&0x04)==0) {
@@ -474,7 +479,7 @@ static irqreturn_t mii1_gphy_VSC_int_handler (int irq, void *dev_id)
                 reg_port1 |= PX_CTL_FLD;
                 phy_status->link = 0x0; /*LINK DOWN */
             } else {
-                speedReg=ar9_switch_read_mdio(0x11,0x1c);
+                speedReg=ar9_switch_read_mdio(PHY1_ADDR,0x1c);
                  reg_rgmii = IFX_REG_R32(IFX_AR9_ETH_RGMII_CTL);
                 if(speedReg & 0x20) {
                     reg_rgmii |= RGMII_CTL_DUP_SET(1,1);
@@ -543,10 +548,10 @@ static irqreturn_t mii1_gphy_11G_int_handler (int irq, void *dev_id)
     /*read data from phy register to clear phy interrupts */
     /*printk("%s: Got interrupt\n",__func__);*/
     
-    status=ar9_switch_read_mdio(0x11,0x1a); 
+    status=ar9_switch_read_mdio(PHY1_ADDR,0x1a); 
     /*cause the interrupt due to link status, speed & FDX */
         if( (status & 0x0007)) {
-            linkReg=ar9_switch_read_mdio(0x11,0x01);
+            linkReg=ar9_switch_read_mdio(PHY1_ADDR,0x01);
             /*Link on PHY is down */
             reg_port1 = IFX_REG_R32(IFX_AR9_ETH_P1_CTL);
             if((linkReg&0x04)==0) {
@@ -556,7 +561,7 @@ static irqreturn_t mii1_gphy_11G_int_handler (int irq, void *dev_id)
                 reg_port1 |= PX_CTL_FLD;
                 phy_status->link = 0x0; /*LINK DOWN */
             } else {
-                speedReg=ar9_switch_read_mdio(0x11,0x18);
+                speedReg=ar9_switch_read_mdio(PHY1_ADDR,0x18);
                  reg_rgmii = IFX_REG_R32(IFX_AR9_ETH_RGMII_CTL);
                 if(speedReg & 0x08) {
                     reg_rgmii |= RGMII_CTL_DUP_SET(1,1);
@@ -565,7 +570,7 @@ static irqreturn_t mii1_gphy_11G_int_handler (int irq, void *dev_id)
                     reg_rgmii |= RGMII_CTL_DUP_SET(1,1);
                     phy_status->duplex = DUPLEX_HALF;
                 }
-                switch ((speedReg & 0x18) >> 3 ) {
+                switch (speedReg & 3) {
                     case 0 :  /*speed 10BASE-T */
                         reg_rgmii &= ~RGMII_CTL_P1SPD_MASK;
                         reg_rgmii |= RGMII_CTL_P1SPD_10;
@@ -717,16 +722,17 @@ int ar9_3port_sw_hw_init(void)
 #if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG   
     config_gphy_gpio(1);
     
-	id = ar9_switch_read_mdio(0x11, 0x3);
+	id = ar9_switch_read_mdio(PHY1_ADDR, 0x3);
 	switch ((id >> 4) & 0xf)
 	{
 		case 2:
-    			ar9_switch_write_mdio(0x11, 0x19, 0xf000);
+    			ar9_switch_write_mdio(PHY1_ADDR, 0x19, 0xf000);
 				g_id = GPHY_VSC;
 				printk("\n GPHY_VSC ");
 				break;
+		case 0:
 		case 13:
-				ar9_switch_write_mdio(0x11, 0x19, 0x0007);
+				ar9_switch_write_mdio(PHY1_ADDR, 0x19, 0x0007);
 				g_id = GPHY_LANTIQ_11G;
 				printk("\n GPHY_LANTIQ ");
 				break;
@@ -741,9 +747,9 @@ int ar9_3port_sw_hw_init(void)
         printk("*error, cannot get ext int3 irq!\n");
         return -EFAULT;
     }
-    /*Falling edge */
+    /* Low Level (GPHY_VSC uses Falling Edge <0x02> which could be covered by Low Level <0x06> trigger) */
     reg = IFX_REG_R32(IFX_ICU_EIU_EXIN_C );
-    reg |= (0x2 << (MII1_GPHY_INT_EXT_INT_NO * 4) );
+    reg |= (0x6 << (MII1_GPHY_INT_EXT_INT_NO * 4) );
     IFX_REG_W32( reg, IFX_ICU_EIU_EXIN_C);
     reg = IFX_REG_R32(IFX_ICU_EIU_INEN );
     /*Enable External interrupt*/

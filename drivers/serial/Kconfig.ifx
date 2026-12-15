@@ -1,6 +1,6 @@
 config SERIAL_IFX_ASC
 	bool "IFX UART"
-	depends on DANUBE || AMAZON_SE || AR9 || VR9 || AR10
+	depends on DANUBE || AMAZON_SE || AR9 || VR9 || AR10 || HN1
 	select SERIAL_CORE
 
 config IFX_ASC_DEFAULT_BAUDRATE
@@ -48,7 +48,7 @@ endchoice
 
 config SERIAL_IFX_USIF_UART
 	bool "IFX USIF UART"
-	depends on VR9 && !IFX_USIF_SPI
+	depends on (VR9 || HN1) && !IFX_USIF_SPI
 	select SERIAL_CORE
 	default n
 	help

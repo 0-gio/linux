@@ -81,6 +81,8 @@
 	#ifdef __GADGET_COC__
 		#include <asm/ifx/ifx_types.h>
 		#include <asm/ifx/ifx_pmcu.h>
+		#include <ltq_lxfreq.h>
+		#include <linux/cpufreq.h>
 		IFX_PMCU_REGISTER_t pmcuRegisterUSBGadget;
 		unsigned char pmcuPowerFeatureUSBGadget = 1;
 	#endif
@@ -91,6 +93,8 @@
 	#ifdef __HOST_COC__
 		#include <asm/ifx/ifx_types.h>
 		#include <asm/ifx/ifx_pmcu.h>
+		#include <ltq_lxfreq.h>
+		#include <linux/cpufreq.h>
 		#ifdef __IS_DUAL__
 			IFX_PMCU_REGISTER_t pmcuRegisterUSBHost_1;
 			IFX_PMCU_REGISTER_t pmcuRegisterUSBHost_2;
@@ -152,7 +156,7 @@ extern struct device_attribute dev_attr_dbglevel_d;
 		extern struct device_attribute dev_attr_probe_timer2_val_h;
 		extern struct device_attribute dev_attr_autoprobe_timer1_val_h;
 		extern struct device_attribute dev_attr_autoprobe_timer2_val_h;
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			extern struct device_attribute dev_attr_oc_hy1_val_h;
 			extern struct device_attribute dev_attr_oc_hy2_val_h;
 		#endif
@@ -161,7 +165,7 @@ extern struct device_attribute dev_attr_dbglevel_d;
 		extern struct device_attribute dev_attr_probe_host;
 		extern struct device_attribute dev_attr_probe_timer_val_h;
 		extern struct device_attribute dev_attr_autoprobe_timer_val_h;
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			extern struct device_attribute dev_attr_oc_hy_val_h;
 		#endif
 	#endif
@@ -226,6 +230,38 @@ extern struct device_attribute dev_attr_dbglevel_d;
 	extern struct device_attribute dev_attr_enumspeed;
 #endif //__IS_DEVICE__
 
+
+#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+	#if defined(__IS_HOST__) && defined(__IS_DUAL__)
+		extern struct device_attribute dev_attr_ana_disconnect_threshold_1;
+		extern struct device_attribute dev_attr_ana_disconnect_threshold_2;
+		extern struct device_attribute dev_attr_ana_squelch_threshold_1;
+		extern struct device_attribute dev_attr_ana_squelch_threshold_2;
+		extern struct device_attribute dev_attr_ana_transmitter_crossover_1;
+		extern struct device_attribute dev_attr_ana_transmitter_crossover_2;
+		extern struct device_attribute dev_attr_ana_transmitter_impedance_1;
+		extern struct device_attribute dev_attr_ana_transmitter_impedance_2;
+		extern struct device_attribute dev_attr_ana_transmitter_dc_voltage_1;
+		extern struct device_attribute dev_attr_ana_transmitter_dc_voltage_2;
+		extern struct device_attribute dev_attr_ana_transmitter_risefall_time_1;
+		extern struct device_attribute dev_attr_ana_transmitter_risefall_time_2;
+		extern struct device_attribute dev_attr_ana_transmitter_pre_emphasis_1;
+		extern struct device_attribute dev_attr_ana_transmitter_pre_emphasis_2;
+	#else
+		extern struct device_attribute dev_attr_ana_disconnect_threshold;
+		extern struct device_attribute dev_attr_ana_squelch_threshold;
+		extern struct device_attribute dev_attr_ana_transmitter_crossover;
+		extern struct device_attribute dev_attr_ana_transmitter_impedance;
+		extern struct device_attribute dev_attr_ana_transmitter_dc_voltage;
+		extern struct device_attribute dev_attr_ana_transmitter_risefall_time;
+		extern struct device_attribute dev_attr_ana_transmitter_pre_emphasis;
+	#endif
+#endif
+
+
+
+
+
 #ifdef __ENABLE_DUMP__
 	#ifdef __IS_HOST__
 		#ifdef __IS_DUAL__
@@ -247,6 +283,276 @@ extern struct device_attribute dev_attr_dbglevel_d;
 #endif //__ENABLE_DUMP__
 
 
+#ifdef CONFIG_CPU_FREQ
+/* Linux CPUFREQ support start */
+#if defined(__IS_DEVICE__) && defined(__GADGET_COC__)
+	static IFX_PMCU_RETURN_t ifx_usbgadget_stateGet(IFX_PMCU_STATE_t *pmcuModState);
+	static IFX_PMCU_RETURN_t ifx_usbgadget_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+	static IFX_PMCU_RETURN_t ifx_usbgadget_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbgadget_postChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbgadget_stateChange(IFX_PMCU_STATE_t newState);
+	struct LTQ_LXFREQ_MODSTRUCT ifx_usbgadget_lxfreq_mod_g = {
+		.name							= "USB GADGET power support",
+		.pmcuModule						= IFX_PMCU_MODULE_USB,
+		.pmcuModuleNr					= 0,
+		.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+		.ltq_lxfreq_state_get			= ifx_usbgadget_stateGet,
+		.ltq_lxfreq_pwr_feature_switch	= ifx_usbgadget_pwrFeatureSwitch,
+	};
+#endif
+#if defined(__IS_HOST__) && defined(__HOST_COC__)
+	#ifdef __IS_DUAL__
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateGet_1(IFX_PMCU_STATE_t *pmcuModState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_pwrFeatureSwitch_1(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+	static IFX_PMCU_RETURN_t ifx_usbhost_preChange_1(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_postChange_1(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateChange_1(IFX_PMCU_STATE_t newState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateGet_2(IFX_PMCU_STATE_t *pmcuModState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_pwrFeatureSwitch_2(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+	static IFX_PMCU_RETURN_t ifx_usbhost_preChange_2(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_postChange_2(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateChange_2(IFX_PMCU_STATE_t newState);
+	struct LTQ_LXFREQ_MODSTRUCT ifx_usbhost1_lxfreq_mod_g = {
+		.name							= "USB1 HOST power support",
+		.pmcuModule						= IFX_PMCU_MODULE_USB,
+		.pmcuModuleNr					= 1,
+		.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+		.ltq_lxfreq_state_get			= ifx_usbhost_stateGet_1,
+		.ltq_lxfreq_pwr_feature_switch	= ifx_usbhost_pwrFeatureSwitch_1,
+	};
+
+	struct LTQ_LXFREQ_MODSTRUCT ifx_usbhost2_lxfreq_mod_g = {
+		.name							= "USB2 HOST power support",
+		.pmcuModule						= IFX_PMCU_MODULE_USB,
+		.pmcuModuleNr					= 2,
+		.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+		.ltq_lxfreq_state_get			= ifx_usbhost_stateGet_2,
+		.ltq_lxfreq_pwr_feature_switch	= ifx_usbhost_pwrFeatureSwitch_2,
+	};
+	#else
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateGet(IFX_PMCU_STATE_t *pmcuModState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+	static IFX_PMCU_RETURN_t ifx_usbhost_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_postChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+	static IFX_PMCU_RETURN_t ifx_usbhost_stateChange(IFX_PMCU_STATE_t newState);
+	struct LTQ_LXFREQ_MODSTRUCT ifx_usbhost_lxfreq_mod_g = {
+		.name							= "USB HOST power support",
+		.pmcuModule						= IFX_PMCU_MODULE_USB,
+		.pmcuModuleNr					= 1,
+		.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+		.ltq_lxfreq_state_get			= ifx_usbhost_stateGet,
+		.ltq_lxfreq_pwr_feature_switch	= ifx_usbhost_pwrFeatureSwitch,
+	};
+	#endif
+#endif
+
+extern struct list_head ltq_lxfreq_head_mod_list_g;
+
+#if 0 /*CPUFREQ*/
+#if defined(__IS_DEVICE__) && defined(__GADGET_COC__)
+static int
+ifx_usbgadget_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+						 void *data);
+
+static int ifx_usbgadget_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+								 void *data);
+
+static struct notifier_block ifx_usbgadget_cpufreq_notifier_block = {
+    .notifier_call  = ifx_usbgadget_cpufreq_notifier
+};
+
+/* keep track of frequency transitions */
+static int
+ifx_usbgadget_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	IFX_PMCU_STATE_t new_State,old_State;
+	IFX_PMCU_RETURN_t ret = 0;
+	//u32 count_start;
+
+	new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+	if(new_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+	}
+	old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+	if(old_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+	}
+	if (val == CPUFREQ_PRECHANGE){
+		ret = ifx_usbgadget_preChange(IFX_PMCU_MODULE_USB, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+		}
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+		}
+	} else if (val == CPUFREQ_POSTCHANGE){
+		ret = ifx_usbgadget_postChange(IFX_PMCU_MODULE_USB, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+		}
+	}else{
+		return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+	}
+	return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+}
+#endif /*defined(__IS_DEVICE__) && defined(__GADGET_COC__)*/
+
+#if defined(__IS_HOST__) && defined(__HOST_COC__)
+	#ifdef __IS_DUAL__
+		static int
+		ifx_usbhost_1_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+								 void *data);
+
+		static int ifx_usbhost_1_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+										 void *data);
+		static struct notifier_block ifx_usbhost_1_cpufreq_notifier_block = {
+			.notifier_call  = ifx_usbhost_1_cpufreq_notifier
+		};
+
+		/* keep track of frequency transitions */
+		static int
+		ifx_usbhost_1_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+		{
+			struct cpufreq_freqs *freq = data;
+			IFX_PMCU_STATE_t new_State,old_State;
+			IFX_PMCU_RETURN_t ret = 0;
+			//u32 count_start;
+
+			new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+			if(new_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+			if(old_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			if (val == CPUFREQ_PRECHANGE){
+				ret = ifx_usbhost_preChange_1(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+				//count_start = ltq_count0_read();
+				//ret = ifx_usbhost_stateChange_1(new_State);
+				//ltq_count0_diff(count_start, ltq_count0_read(),"USB_HOST_1_STATECHANGE");
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			} else if (val == CPUFREQ_POSTCHANGE){
+				ret = ifx_usbhost_postChange_1(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			}else{
+				return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+		}
+
+		static int
+		ifx_usbhost_2_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+								 void *data);
+
+		static int ifx_usbhost_2_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+										 void *data);
+		static struct notifier_block ifx_usbhost_2_cpufreq_notifier_block = {
+			.notifier_call  = ifx_usbhost_2_cpufreq_notifier
+		};
+
+		/* keep track of frequency transitions */
+		static int
+		ifx_usbhost_2_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+		{
+			struct cpufreq_freqs *freq = data;
+			IFX_PMCU_STATE_t new_State,old_State;
+			IFX_PMCU_RETURN_t ret = 0;
+			//u32 count_start;
+
+			new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+			if(new_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+			if(old_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			if (val == CPUFREQ_PRECHANGE){
+				ret = ifx_usbhost_preChange_2(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+				//count_start = ltq_count0_read();
+				//ret = ifx_usbhost_stateChange_2(new_State);
+				//ltq_count0_diff(count_start, ltq_count0_read(),"USB_HOST_2_STATECHANGE");
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			} else if (val == CPUFREQ_POSTCHANGE){
+				ret = ifx_usbhost_postChange_2(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			}else{
+				return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+		}
+	#else
+		static int
+		ifx_usbhost_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+								 void *data);
+
+		static int ifx_usbhost_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+										 void *data);
+/*
+        static struct notifier_block ifx_usbhost_cpufreq_notifier_block = {
+            .notifier_call  = ifx_usbhost_cpufreq_notifier
+        };
+*/
+
+		/* keep track of frequency transitions */
+		static int
+		ifx_usbhost_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+		{
+			struct cpufreq_freqs *freq = data;
+			IFX_PMCU_STATE_t new_State,old_State;
+			IFX_PMCU_RETURN_t ret = 0;
+			//u32 count_start;
+
+			new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+			if(new_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+			if(old_State == IFX_PMCU_STATE_INVALID) {
+				return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			if (val == CPUFREQ_PRECHANGE){
+				ret = ifx_usbhost_preChange(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+				//count_start = ltq_count0_read();
+				//ret = ifx_usbhost_stateChange(new_State);
+				//ltq_count0_diff(count_start, ltq_count0_read(),"USB_HOST_STATECHANGE");
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			} else if (val == CPUFREQ_POSTCHANGE){
+				ret = ifx_usbhost_postChange(IFX_PMCU_MODULE_USB, new_State, old_State);
+				if (ret == IFX_PMCU_RETURN_DENIED) {
+					return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_USB<<4);
+				}
+			}else{
+				return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+			}
+			return NOTIFY_OK | (IFX_PMCU_MODULE_USB<<4);
+		}
+	#endif
+#endif
+#endif /*CONFIG_CPU_FREQ*/
+/* Linux CPUFREQ support end */
+#endif /*CPUFREQ*/
 /////////////////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2429,7 +2735,7 @@ static void ifxusb_dump_params(ifxusb_core_if_t *_core_if);
 #endif
 /////////////////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////////////////
-#if defined(__WITH_OC_HY__) && defined(__IS_HOST__)
+#if defined(__WITH_OC_HY__) && defined(__IS_HOST__) && defined(__DO_OC_INT__)
 	#if defined(__IS_DUAL__)
 		static ssize_t procfs_oc_hy1_val_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 		{
@@ -2935,6 +3241,1129 @@ static void ifxusb_dump_params(ifxusb_core_if_t *_core_if);
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
 
+#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+	static uint32_t ana_read(ifxusb_core_if_t *_core_if)
+	{
+		#if  defined(__IS_VR9__)
+			if(_core_if->core_no==0)
+				return (ifxusb_rreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1A)));
+			else
+				return (ifxusb_rreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1B)));
+		#endif
+		#if  defined(__IS_AR10__)
+			if(_core_if->core_no==0)
+				return (ifxusb_rreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1A)));
+			else
+				return (ifxusb_rreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1B)));
+		#endif
+	}
+	static void ana_write(ifxusb_core_if_t *_core_if,uint32_t data)
+	{
+		#if  defined(__IS_VR9__)
+			if(_core_if->core_no==0)
+				ifxusb_wreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1A),data);
+			else
+				ifxusb_wreg(((volatile uint32_t *)VR9_RCU_USB_ANA_CFG1B),data);
+		#endif
+		#if  defined(__IS_AR10__)
+			if(_core_if->core_no==0)
+				ifxusb_wreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1A),data);
+			else
+				ifxusb_wreg(((volatile uint32_t *)AR10_RCU_USB_ANA_CFG1B),data);
+		#endif
+	}
+
+	static int ana_read_disconnect_threshold(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.dis_thr);
+	}
+
+	static void ana_write_disconnect_threshold(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 7 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.dis_thr=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_disconnect_threshold=(int)value;
+		}
+	}
+
+	static int ana_read_squelch_threshold(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.squs_thr);
+	}
+
+	static void ana_write_squelch_threshold(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 7 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.squs_thr=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_squelch_threshold=(int)value;
+		}
+	}
+
+	static int ana_read_transmitter_crossover(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.txhs_xv);
+	}
+
+	static void ana_write_transmitter_crossover(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 3 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.txhs_xv=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_transmitter_crossover=(int)value;
+		}
+	}
+
+	static int ana_read_transmitter_impedance(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.txsrci_xv);
+	}
+
+	static void ana_write_transmitter_impedance(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 15 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.txsrci_xv=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_transmitter_impedance=(int)value;
+		}
+	}
+
+	static int ana_read_transmitter_dc_voltage(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.txhs_dc);
+	}
+
+	static void ana_write_transmitter_dc_voltage(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 15 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.txhs_dc=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_transmitter_dc_voltage=(int)value;
+		}
+	}
+
+	static int ana_read_transmitter_risefall_time(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.tx_edge);
+	}
+
+	static void ana_write_transmitter_risefall_time(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 1 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.tx_edge=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_transmitter_risefall_time=(int)value;
+		}
+	}
+
+	static int ana_read_transmitter_pre_emphasis(ifxusb_core_if_t *_core_if)
+	{
+		volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+		rcu_ana_cfg1.d32=ana_read(_core_if);
+		return (int)(rcu_ana_cfg1.b.tx_pee);
+	}
+
+	static void ana_write_transmitter_pre_emphasis(ifxusb_core_if_t *_core_if,int value)
+	{
+		if( value>=0 && value <= 1 )
+		{
+			volatile rcu_ana_cfg1_data_t rcu_ana_cfg1 = {.d32=0};
+			rcu_ana_cfg1.d32=ana_read(_core_if);
+			rcu_ana_cfg1.b.tx_pee=value;
+			ana_write(_core_if,rcu_ana_cfg1.d32);
+			_core_if->params.ana_transmitter_pre_emphasis=(int)value;
+		}
+	}
+
+	#if defined(__IS_HOST__) && defined(__IS_DUAL__)
+		static ssize_t procfs_ana_disconnect_threshold_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_disconnect_threshold_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_disconnect_threshold_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_disconnect_threshold(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_disconnect_threshold_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_disconnect_threshold(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_disconnect_threshold(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_disconnect_threshold(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_disconnect_threshold_1, S_IRUGO|S_IWUSR, sysfs_ana_disconnect_threshold_1_show, sysfs_ana_disconnect_threshold_1_store);
+		DEVICE_ATTR(ana_disconnect_threshold_2, S_IRUGO|S_IWUSR, sysfs_ana_disconnect_threshold_2_show, sysfs_ana_disconnect_threshold_2_store);
+
+
+		static ssize_t procfs_ana_squelch_threshold_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_squelch_threshold_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_squelch_threshold_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_squelch_threshold(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_squelch_threshold_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_squelch_threshold(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_squelch_threshold(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_squelch_threshold(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_squelch_threshold_1, S_IRUGO|S_IWUSR, sysfs_ana_squelch_threshold_1_show, sysfs_ana_squelch_threshold_1_store);
+		DEVICE_ATTR(ana_squelch_threshold_2, S_IRUGO|S_IWUSR, sysfs_ana_squelch_threshold_2_show, sysfs_ana_squelch_threshold_2_store);
+
+		static ssize_t procfs_ana_transmitter_crossover_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_transmitter_crossover_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_transmitter_crossover_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_crossover(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_transmitter_crossover_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_crossover(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_crossover(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_crossover(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_crossover_1, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_crossover_1_show, sysfs_ana_transmitter_crossover_1_store);
+		DEVICE_ATTR(ana_transmitter_crossover_2, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_crossover_2_show, sysfs_ana_transmitter_crossover_2_store);
+
+		static ssize_t procfs_ana_transmitter_impedance_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_transmitter_impedance_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_transmitter_impedance_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_impedance(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_transmitter_impedance_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_impedance(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_impedance(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_impedance(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_impedance_1, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_impedance_1_show, sysfs_ana_transmitter_impedance_1_store);
+		DEVICE_ATTR(ana_transmitter_impedance_2, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_impedance_2_show, sysfs_ana_transmitter_impedance_2_store);
+
+
+		static ssize_t procfs_ana_transmitter_dc_voltage_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_transmitter_dc_voltage_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_transmitter_dc_voltage_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_dc_voltage(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_transmitter_dc_voltage_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_dc_voltage(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_dc_voltage(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_dc_voltage(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_dc_voltage_1, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_dc_voltage_1_show, sysfs_ana_transmitter_dc_voltage_1_store);
+		DEVICE_ATTR(ana_transmitter_dc_voltage_2, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_dc_voltage_2_show, sysfs_ana_transmitter_dc_voltage_2_store);
+
+		static ssize_t procfs_ana_transmitter_risefall_time_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_transmitter_risefall_time_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_transmitter_risefall_time_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_risefall_time(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_transmitter_risefall_time_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_risefall_time(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd_2.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_risefall_time(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_risefall_time(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_risefall_time_1, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_risefall_time_1_show, sysfs_ana_transmitter_risefall_time_1_store);
+		DEVICE_ATTR(ana_transmitter_risefall_time_2, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_risefall_time_2_show, sysfs_ana_transmitter_risefall_time_2_store);
+
+		static ssize_t procfs_ana_transmitter_pre_emphasis_1_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 1 Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd_1.core_if));
+		}
+		static ssize_t procfs_ana_transmitter_pre_emphasis_2_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			return sprintf (buf,"Host 2 Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd_2.core_if));
+		}
+
+		static ssize_t procfs_ana_transmitter_pre_emphasis_1_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_pre_emphasis(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		static ssize_t procfs_ana_transmitter_pre_emphasis_2_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_pre_emphasis(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_1_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_1_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 1 Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd_1.core_if));
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_2_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_2_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			return sprintf (buf,"Host 2 Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd_2.core_if));
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_1_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_1_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_pre_emphasis(&ifxusb_hcd_1.core_if,value);
+			return count;
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_2_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_2_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			ana_write_transmitter_pre_emphasis(&ifxusb_hcd_2.core_if,value);
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_pre_emphasis_1, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_pre_emphasis_1_show, sysfs_ana_transmitter_pre_emphasis_1_store);
+		DEVICE_ATTR(ana_transmitter_pre_emphasis_2, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_pre_emphasis_2_show, sysfs_ana_transmitter_pre_emphasis_2_store);
+	#else
+		static ssize_t procfs_ana_disconnect_threshold_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_disconnect_threshold_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_disconnect_threshold(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_disconnect_threshold(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Disconnect Threshold %d\n",ana_read_disconnect_threshold(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_disconnect_threshold_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_disconnect_threshold_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_disconnect_threshold(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_disconnect_threshold(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_disconnect_threshold, S_IRUGO|S_IWUSR, sysfs_ana_disconnect_threshold_show, sysfs_ana_disconnect_threshold_store);
+
+		static ssize_t procfs_ana_squelch_threshold_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_squelch_threshold_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_squelch_threshold(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_squelch_threshold(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Squelch Threshold %d\n",ana_read_squelch_threshold(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_squelch_threshold_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_squelch_threshold_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_squelch_threshold(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_squelch_threshold(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_squelch_threshold, S_IRUGO|S_IWUSR, sysfs_ana_squelch_threshold_show, sysfs_ana_squelch_threshold_store);
+
+
+		static ssize_t procfs_ana_transmitter_crossover_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_transmitter_crossover_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_crossover(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_crossover(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter High Speed Crossover %d\n",ana_read_transmitter_crossover(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_crossover_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_crossover_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_crossover(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_crossover(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_crossover, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_crossover_show, sysfs_ana_transmitter_crossover_store);
+
+
+
+		static ssize_t procfs_ana_transmitter_impedance_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_transmitter_impedance_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_impedance(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_impedance(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter Source Impedance %d\n",ana_read_transmitter_impedance(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_impedance_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_impedance_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_impedance(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_impedance(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_impedance, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_impedance_show, sysfs_ana_transmitter_impedance_store);
+
+
+
+		static ssize_t procfs_ana_transmitter_dc_voltage_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_transmitter_dc_voltage_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_dc_voltage(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_dc_voltage(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter HS DC Voltage Level %d\n",ana_read_transmitter_dc_voltage(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_dc_voltage_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_dc_voltage_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_dc_voltage(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_dc_voltage(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_dc_voltage, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_dc_voltage_show, sysfs_ana_transmitter_dc_voltage_store);
+
+
+
+		static ssize_t procfs_ana_transmitter_risefall_time_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host  Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device  Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_transmitter_risefall_time_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_risefall_time(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_risefall_time(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host  Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device  Transmitter HS Rise/Fall Time %d\n",ana_read_transmitter_risefall_time(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_risefall_time_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_risefall_time_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_risefall_time(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_risefall_time(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_risefall_time, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_risefall_time_show, sysfs_ana_transmitter_risefall_time_store);
+
+
+
+		static ssize_t procfs_ana_transmitter_pre_emphasis_show(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_pcd.core_if));
+			#endif
+		}
+
+		static ssize_t procfs_ana_transmitter_pre_emphasis_store(struct file *file, const char *buffer, unsigned long count, void *data)
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_pre_emphasis(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_pre_emphasis(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+
+
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_show( struct device *_dev, struct device_attribute *attr,char *buf)
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_show( struct device *_dev,                               char *buf)
+		#endif
+		{
+			#if defined(__IS_HOST__)
+				return sprintf (buf,"Host Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_hcd.core_if));
+			#else
+				return sprintf (buf,"Device Transmitter HS Pre-Emphasis %d\n",ana_read_transmitter_pre_emphasis(&ifxusb_pcd.core_if));
+			#endif
+		}
+		#if   LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,20)
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count )
+		#else
+			static ssize_t sysfs_ana_transmitter_pre_emphasis_store( struct device *_dev,                               const char *buffer, size_t count )
+		#endif
+		{
+			char buf[10];
+			int value;
+			if (copy_from_user(buf, buffer, 7))
+				return -EFAULT;
+			value = simple_strtoul(buf, NULL, 10);
+			#if defined(__IS_HOST__)
+				ana_write_transmitter_pre_emphasis(&ifxusb_hcd.core_if,value);
+			#else
+				ana_write_transmitter_pre_emphasis(&ifxusb_pcd.core_if,value);
+			#endif
+			return count;
+		}
+		DEVICE_ATTR(ana_transmitter_pre_emphasis, S_IRUGO|S_IWUSR, sysfs_ana_transmitter_pre_emphasis_show, sysfs_ana_transmitter_pre_emphasis_store);
+	#endif
+#endif
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////////
 static int  ifx_proc_addproc(char *funcname, read_proc_t *hookfuncr, write_proc_t *hookfuncw);
 static void ifx_proc_delproc(char *funcname);
 
@@ -2946,20 +4375,20 @@ static void ifx_proc_delproc(char *funcname);
 		{
 		     1,
 		     {
-		         {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
+                         {IFX_PMCU_MODULE_CPU, 0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
 		     }
 		};
 		static IFX_PMCU_MODULE_DEP_t depListUSBHost_2=
 		{
 		     1,
 		     {
-		         {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
+                         {IFX_PMCU_MODULE_CPU, 0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
 		     }
 		};
 		// This functions returns the current power state of the module
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateGet_1(IFX_PMCU_STATE_t *pmcuModState) {
-		    printk(KERN_DEBUG "ifx_usbhost_stateGet_1 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateGet_1 is called\n");
 		    if(ifxusb_hcd_1.power_status == 0){
 		        printk(KERN_DEBUG "current power state of USB Host #1 is D0\n");
 		        *pmcuModState = IFX_PMCU_STATE_D0; // set here the right value
@@ -2980,7 +4409,7 @@ static void ifx_proc_delproc(char *funcname);
 		}
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateGet_2(IFX_PMCU_STATE_t *pmcuModState) {
-		    printk(KERN_DEBUG "ifx_usbhost_stateGet_2 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateGet_2 is called\n");
 		    if(ifxusb_hcd_2.power_status == 0){
 		        printk(KERN_DEBUG "current power state of USB Host #2 is D0\n");
 		        *pmcuModState = IFX_PMCU_STATE_D0; // set here the right value
@@ -3037,13 +4466,13 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_preChange_1(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_preChange_1 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_preChange_1 is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_preChange_2(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_preChange_2 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_preChange_2 is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 
@@ -3053,7 +4482,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateChange_1(IFX_PMCU_STATE_t newState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_stateChange_1 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateChange_1 is called\n");
 		    if(pmcuPowerFeatureUSBHost_1)
 		    {
 			    if (newState == IFX_PMCU_STATE_D0) {
@@ -3078,7 +4507,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateChange_2(IFX_PMCU_STATE_t newState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_stateChange_2 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateChange_2 is called\n");
 		    if(pmcuPowerFeatureUSBHost_2)
 		    {
 			    if (newState == IFX_PMCU_STATE_D0) {
@@ -3106,13 +4535,13 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_postChange_1(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_postChange_1 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_postChange_1 is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_postChange_2(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_postChange_2 is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_postChange_2 is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 	#else
@@ -3120,13 +4549,13 @@ static void ifx_proc_delproc(char *funcname);
 		{
 		     1,
 		     {
-		         {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
+                         {IFX_PMCU_MODULE_CPU, 0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
 		     }
 		};
 		// This functions returns the current power state of the module
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateGet(IFX_PMCU_STATE_t *pmcuModState) {
-		    printk(KERN_DEBUG "ifx_usbhost_stateGet is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateGet is called\n");
 		    if(ifxusb_hcd.power_status == 0){
 		        printk(KERN_DEBUG "current power state of USB Host is D0\n");
 		        *pmcuModState = IFX_PMCU_STATE_D0; // set here the right value
@@ -3167,7 +4596,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_preChange is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_preChange is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 
@@ -3177,7 +4606,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_stateChange(IFX_PMCU_STATE_t newState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_stateChange is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_stateChange is called\n");
 		    if(pmcuPowerFeatureUSBHost)
 		    {
 				if (newState == IFX_PMCU_STATE_D0) {
@@ -3205,7 +4634,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbhost_postChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbhost_postChange is called\n");
+		    //printk(KERN_DEBUG "ifx_usbhost_postChange is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 	#endif
@@ -3215,13 +4644,13 @@ static void ifx_proc_delproc(char *funcname);
 	{
 	     1,
 	     {
-	         {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
+                         {IFX_PMCU_MODULE_CPU, 0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
 	     }
 	};
 		// This functions returns the current power state of the module
 		static IFX_PMCU_RETURN_t
 		ifx_usbgadget_stateGet(IFX_PMCU_STATE_t *pmcuModState) {
-		    printk(KERN_DEBUG "ifx_usbgadget_stateGet is called\n");
+		    //printk(KERN_DEBUG "ifx_usbgadget_stateGet is called\n");
 		    if(ifxusb_pcd.power_status == 0){
 		        printk(KERN_DEBUG "current power state of USB Gadget is D0\n");
 		        *pmcuModState = IFX_PMCU_STATE_D0; // set here the right value
@@ -3262,7 +4691,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbgadget_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbgadget_preChange is called\n");
+		    //printk(KERN_DEBUG "ifx_usbgadget_preChange is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 
@@ -3272,7 +4701,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbgadget_stateChange(IFX_PMCU_STATE_t newState)
 		{
-			printk(KERN_DEBUG "ifx_usbgadget_stateChange is called\n");
+			//printk(KERN_DEBUG "ifx_usbgadget_stateChange is called\n");
 			if(pmcuPowerFeatureUSBGadget)
 			{
 				if (newState == IFX_PMCU_STATE_D0) {
@@ -3300,7 +4729,7 @@ static void ifx_proc_delproc(char *funcname);
 		static IFX_PMCU_RETURN_t
 		ifx_usbgadget_postChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 		{
-		    printk(KERN_DEBUG "ifx_usbgadget_postChange is called\n");
+		    //printk(KERN_DEBUG "ifx_usbgadget_postChange is called\n");
 		    return IFX_PMCU_RETURN_SUCCESS;
 		}
 #endif
@@ -3446,6 +4875,55 @@ void ifxusb_attr_create_d (void *_dev)
 		error = device_create_file(dev, &dev_attr_enumspeed);
 	#endif
 
+	#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+		#if defined(__IS_HOST__) && defined(__IS_DUAL__)
+			error = ifx_proc_addproc("ana_disconnect_threshold_1", procfs_ana_disconnect_threshold_1_show, procfs_ana_disconnect_threshold_1_store);
+			error = device_create_file(dev, &dev_attr_ana_disconnect_threshold_1);
+			error = ifx_proc_addproc("ana_disconnect_threshold_2", procfs_ana_disconnect_threshold_2_show, procfs_ana_disconnect_threshold_2_store);
+			error = device_create_file(dev, &dev_attr_ana_disconnect_threshold_2);
+			error = ifx_proc_addproc("ana_squelch_threshold_1", procfs_ana_squelch_threshold_1_show, procfs_ana_squelch_threshold_1_store);
+			error = device_create_file(dev, &dev_attr_ana_squelch_threshold_1);
+			error = ifx_proc_addproc("ana_squelch_threshold_2", procfs_ana_squelch_threshold_2_show, procfs_ana_squelch_threshold_2_store);
+			error = device_create_file(dev, &dev_attr_ana_squelch_threshold_2);
+			error = ifx_proc_addproc("ana_transmitter_crossover_1", procfs_ana_transmitter_crossover_1_show, procfs_ana_transmitter_crossover_1_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_crossover_1);
+			error = ifx_proc_addproc("ana_transmitter_crossover_2", procfs_ana_transmitter_crossover_2_show, procfs_ana_transmitter_crossover_2_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_crossover_2);
+			error = ifx_proc_addproc("ana_transmitter_impedance_1", procfs_ana_transmitter_impedance_1_show, procfs_ana_transmitter_impedance_1_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_impedance_1);
+			error = ifx_proc_addproc("ana_transmitter_impedance_2", procfs_ana_transmitter_impedance_2_show, procfs_ana_transmitter_impedance_2_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_impedance_2);
+			error = ifx_proc_addproc("ana_transmitter_dc_voltage_1", procfs_ana_transmitter_dc_voltage_1_show, procfs_ana_transmitter_dc_voltage_1_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_dc_voltage_1);
+			error = ifx_proc_addproc("ana_transmitter_dc_voltage_2", procfs_ana_transmitter_dc_voltage_2_show, procfs_ana_transmitter_dc_voltage_2_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_dc_voltage_2);
+			error = ifx_proc_addproc("ana_transmitter_risefall_time_1", procfs_ana_transmitter_risefall_time_1_show, procfs_ana_transmitter_risefall_time_1_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_risefall_time_1);
+			error = ifx_proc_addproc("ana_transmitter_risefall_time_2", procfs_ana_transmitter_risefall_time_2_show, procfs_ana_transmitter_risefall_time_2_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_risefall_time_2);
+			error = ifx_proc_addproc("ana_transmitter_pre_emphasis_1", procfs_ana_transmitter_pre_emphasis_1_show, procfs_ana_transmitter_pre_emphasis_1_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_pre_emphasis_1);
+			error = ifx_proc_addproc("ana_transmitter_pre_emphasis_2", procfs_ana_transmitter_pre_emphasis_2_show, procfs_ana_transmitter_pre_emphasis_2_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_pre_emphasis_2);
+		#else
+			error = ifx_proc_addproc("ana_disconnect_threshold", procfs_ana_disconnect_threshold_show, procfs_ana_disconnect_threshold_store);
+			error = device_create_file(dev, &dev_attr_ana_disconnect_threshold);
+			error = ifx_proc_addproc("ana_squelch_threshold", procfs_ana_squelch_threshold_show, procfs_ana_squelch_threshold_store);
+			error = device_create_file(dev, &dev_attr_ana_squelch_threshold);
+			error = ifx_proc_addproc("ana_transmitter_crossover", procfs_ana_transmitter_crossover_show, procfs_ana_transmitter_crossover_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_crossover);
+			error = ifx_proc_addproc("ana_transmitter_impedance", procfs_ana_transmitter_impedance_show, procfs_ana_transmitter_impedance_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_impedance);
+			error = ifx_proc_addproc("ana_transmitter_dc_voltage", procfs_ana_transmitter_dc_voltage_show, procfs_ana_transmitter_dc_voltage_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_dc_voltage);
+			error = ifx_proc_addproc("ana_transmitter_risefall_time", procfs_ana_transmitter_risefall_time_show, procfs_ana_transmitter_risefall_time_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_risefall_time);
+			error = ifx_proc_addproc("ana_transmitter_pre_emphasis", procfs_ana_transmitter_pre_emphasis_show, procfs_ana_transmitter_pre_emphasis_store);
+			error = device_create_file(dev, &dev_attr_ana_transmitter_pre_emphasis);
+		#endif
+	#endif
+
+
 	//////////////////////////////////////////////////////
 	#ifdef __ENABLE_DUMP__
 
@@ -3513,7 +4991,7 @@ void ifxusb_attr_create_d (void *_dev)
 		error = ifx_proc_addproc("autoprobe_timer2", procfs_autoprobe_timer2_val_show, procfs_autoprobe_timer2_val_store);
 		error = device_create_file(dev, &dev_attr_autoprobe_timer2_val_h);
 
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			error = ifx_proc_addproc("oc_hy1", procfs_oc_hy1_val_show, procfs_oc_hy1_val_store);
 			error = device_create_file(dev, &dev_attr_oc_hy1_val_h);
 			error = ifx_proc_addproc("oc_hy2", procfs_oc_hy2_val_show, procfs_oc_hy2_val_store);
@@ -3531,7 +5009,7 @@ void ifxusb_attr_create_d (void *_dev)
 
 		error = ifx_proc_addproc("autoprobe_timer", procfs_autoprobe_timer_val_show, procfs_autoprobe_timer_val_store);
 		error = device_create_file(dev, &dev_attr_autoprobe_timer_val_h);
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			error = ifx_proc_addproc("oc_hy", procfs_oc_hy_val_show, procfs_oc_hy_val_store);
 			error = device_create_file(dev, &dev_attr_oc_hy_val_h);
 		#endif
@@ -3571,8 +5049,26 @@ void ifxusb_attr_create_d (void *_dev)
 	   pmcuRegisterUSBHost_2.ifx_pmcu_state_get = ifx_usbhost_stateGet_2;
 	   pmcuRegisterUSBHost_1.ifx_pmcu_pwr_feature_switch = ifx_usbhost_pwrFeatureSwitch_1;
 	   pmcuRegisterUSBHost_2.ifx_pmcu_pwr_feature_switch = ifx_usbhost_pwrFeatureSwitch_2;
+	   #ifdef CONFIG_IFX_PMCU
 	   ifx_pmcu_register ( &pmcuRegisterUSBHost_1 );
 	   ifx_pmcu_register ( &pmcuRegisterUSBHost_2 );
+	   #endif
+
+	   #ifdef CONFIG_CPU_FREQ
+/*
+       if ( cpufreq_register_notifier(&ifx_usbhost_1_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+            printk(KERN_ERR "Fail in registering USB_HOST_1 to CPUFREQ\n");
+            return;
+       }
+       if ( cpufreq_register_notifier(&ifx_usbhost_2_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+            printk(KERN_ERR "Fail in registering USB_HOST_2 to CPUFREQ\n");
+            return;
+       }
+*/
+	   /* add two entrys to the module status linked list */
+	   list_add_tail(&ifx_usbhost1_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);
+	   list_add_tail(&ifx_usbhost2_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);
+	   #endif
 	#else
 	   memset (&pmcuRegisterUSBHost, 0, sizeof(pmcuRegisterUSBHost));
 	   pmcuRegisterUSBHost.pmcuModule=IFX_PMCU_MODULE_USB;
@@ -3583,7 +5079,20 @@ void ifxusb_attr_create_d (void *_dev)
 	   pmcuRegisterUSBHost.ifx_pmcu_state_change = ifx_usbhost_stateChange;
 	   pmcuRegisterUSBHost.ifx_pmcu_state_get = ifx_usbhost_stateGet;
 	   pmcuRegisterUSBHost.ifx_pmcu_pwr_feature_switch = ifx_usbhost_pwrFeatureSwitch;
+	   #ifdef CONFIG_IFX_PMCU
 	   ifx_pmcu_register ( &pmcuRegisterUSBHost );
+	#endif
+
+	   #ifdef CONFIG_CPU_FREQ
+/*
+       if ( cpufreq_register_notifier(&ifx_usbhost_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+            printk(KERN_ERR "Fail in registering USB_HOST to CPUFREQ\n");
+            return;
+       }
+*/
+	   /* add one entrys to the module status linked list */
+	   list_add_tail(&ifx_usbhost_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);
+	   #endif
 	#endif
 #endif
 #if defined(__IS_DEVICE__) && defined(__GADGET_COC__)
@@ -3596,7 +5105,19 @@ void ifxusb_attr_create_d (void *_dev)
 	   pmcuRegisterUSBGadget.ifx_pmcu_state_change = ifx_usbgadget_stateChange;
 	   pmcuRegisterUSBGadget.ifx_pmcu_state_get = ifx_usbgadget_stateGet;
 	   pmcuRegisterUSBGadget.ifx_pmcu_pwr_feature_switch = ifx_usbgadget_pwrFeatureSwitch;
+	   #ifdef CONFIG_IFX_PMCU
 	   ifx_pmcu_register ( &pmcuRegisterUSBGadget );
+	   #endif
+	   #ifdef CONFIG_CPU_FREQ
+/*
+       if ( cpufreq_register_notifier(&ifx_usbgadget_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+            printk(KERN_ERR "Fail in registering USB_GADGET to CPUFREQ\n");
+            return;
+       }
+*/
+	   /* add one entrys to the module status linked list */
+	   list_add_tail(&ifx_usbgadget_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);
+	   #endif
 #endif
 }
 
@@ -3742,6 +5263,54 @@ void ifxusb_attr_remove_d (void *_dev)
 		device_remove_file(dev, &dev_attr_enumspeed);
 	#endif
 
+	#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+		#if defined(__IS_HOST__) && defined(__IS_DUAL__)
+			ifx_proc_delproc("ana_disconnect_threshold_1");
+			device_remove_file(dev, &dev_attr_ana_disconnect_threshold_1);
+			ifx_proc_delproc("ana_disconnect_threshold_2");
+			device_remove_file(dev, &dev_attr_ana_disconnect_threshold_2);
+			ifx_proc_delproc("ana_squelch_threshold_1");
+			device_remove_file(dev, &dev_attr_ana_squelch_threshold_1);
+			ifx_proc_delproc("ana_squelch_threshold_2");
+			device_remove_file(dev, &dev_attr_ana_squelch_threshold_2);
+			ifx_proc_delproc("ana_transmitter_crossover_1");
+			device_remove_file(dev, &dev_attr_ana_transmitter_crossover_1);
+			ifx_proc_delproc("ana_transmitter_crossover_2");
+			device_remove_file(dev, &dev_attr_ana_transmitter_crossover_2);
+			ifx_proc_delproc("ana_transmitter_impedance_1");
+			device_remove_file(dev, &dev_attr_ana_transmitter_impedance_1);
+			ifx_proc_delproc("ana_transmitter_impedance_2");
+			device_remove_file(dev, &dev_attr_ana_transmitter_impedance_2);
+			ifx_proc_delproc("ana_transmitter_dc_voltage_1");
+			device_remove_file(dev, &dev_attr_ana_transmitter_dc_voltage_1);
+			ifx_proc_delproc("ana_transmitter_dc_voltage_2");
+			device_remove_file(dev, &dev_attr_ana_transmitter_dc_voltage_2);
+			ifx_proc_delproc("ana_transmitter_risefall_time_1");
+			device_remove_file(dev, &dev_attr_ana_transmitter_risefall_time_1);
+			ifx_proc_delproc("ana_transmitter_risefall_time_2");
+			device_remove_file(dev, &dev_attr_ana_transmitter_risefall_time_2);
+			ifx_proc_delproc("ana_transmitter_pre_emphasis_1");
+			device_remove_file(dev, &dev_attr_ana_transmitter_pre_emphasis_1);
+			ifx_proc_delproc("ana_transmitter_pre_emphasis_2");
+			device_remove_file(dev, &dev_attr_ana_transmitter_pre_emphasis_2);
+		#else
+			ifx_proc_delproc("ana_disconnect_threshold");
+			device_remove_file(dev, &dev_attr_ana_disconnect_threshold);
+			ifx_proc_delproc("ana_squelch_threshold");
+			device_remove_file(dev, &dev_attr_ana_squelch_threshold);
+			ifx_proc_delproc("ana_transmitter_crossover");
+			device_remove_file(dev, &dev_attr_ana_transmitter_crossover);
+			ifx_proc_delproc("ana_transmitter_impedance");
+			device_remove_file(dev, &dev_attr_ana_transmitter_impedance);
+			ifx_proc_delproc("ana_transmitter_dc_voltage");
+			device_remove_file(dev, &dev_attr_ana_transmitter_dc_voltage);
+			ifx_proc_delproc("ana_transmitter_risefall_time");
+			device_remove_file(dev, &dev_attr_ana_transmitter_risefall_time);
+			ifx_proc_delproc("ana_transmitter_pre_emphasis");
+			device_remove_file(dev, &dev_attr_ana_transmitter_pre_emphasis);
+		#endif
+	#endif
+
 	#ifdef __ENABLE_DUMP__
 		#ifdef __IS_HOST__
 			#ifdef __IS_DUAL__
@@ -3801,7 +5370,7 @@ void ifxusb_attr_remove_d (void *_dev)
 		ifx_proc_delproc("autoprobe_timer2");
 		device_remove_file(dev, &dev_attr_probe_timer2_val_h);
 		device_remove_file(dev, &dev_attr_autoprobe_timer2_val_h);
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			ifx_proc_delproc("oc_hy1");
 			ifx_proc_delproc("oc_hy2");
 			device_remove_file(dev, &dev_attr_oc_hy1_val_h);
@@ -3816,7 +5385,7 @@ void ifxusb_attr_remove_d (void *_dev)
 		ifx_proc_delproc("autoprobe_timer");
 		device_remove_file(dev, &dev_attr_probe_timer_val_h);
 		device_remove_file(dev, &dev_attr_autoprobe_timer_val_h);
-		#if defined(__WITH_OC_HY__)
+		#if defined(__WITH_OC_HY__) && defined(__DO_OC_INT__)
 			ifx_proc_delproc("oc_hy");
 			device_remove_file(dev, &dev_attr_oc_hy_val_h);
 		#endif

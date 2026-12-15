@@ -82,7 +82,7 @@
 
 
 #define IFX_USIF_SPI_SEM_INIT(sem)   \
-    init_MUTEX(&(sem))
+    sema_init(&sem, 1)
 
 #define IFX_USIF_SPI_SEM_LOCK(sem)   \
     down(&(sem))
@@ -283,14 +283,14 @@ typedef struct ifx_usif_spi_statistics {
     u32 txUnErr;     /*!< TX Underrun error */
     u32 rxOvErr;     /*!< RX Overflow error */
     u32 rxUnErr;     /*!< RX Underrun error */
-    u32 rxBytes;     /*!< Received bytes */
-    u32 txBytes;     /*!< Transmitted bytes */
-    u32 txFifo;      /*!< Transmit transactions in FIFO */
-    u32 txDma;       /*!< Transmit transactions in DMA */
-    u32 txDmaBytes;  /*!< Transmit bytes in DMA mode */
-    u32 rxFifo;      /*!< Receive transactions in FIFO */
-    u32 rxDma;       /*!< Receive transactions in FIFO */
-    u32 rxDmaBytes;  /*!< Receive bytes in DMA mode */
+    u64 rxBytes;     /*!< Received bytes */
+    u64 txBytes;     /*!< Transmitted bytes */
+    u64 txFifo;      /*!< Transmit transactions in FIFO */
+    u64 txDma;       /*!< Transmit transactions in DMA */
+    u64 txDmaBytes;  /*!< Transmit bytes in DMA mode */
+    u64 rxFifo;      /*!< Receive transactions in FIFO */
+    u64 rxDma;       /*!< Receive transactions in FIFO */
+    u64 rxDmaBytes;  /*!< Receive bytes in DMA mode */
 } IFX_USIF_SPI_STAT_t;
 
 /*!
@@ -339,6 +339,7 @@ typedef struct IFX_USIF_QUEUE {
 enum {
     IFX_USIF_SPI_DIR_RX = 0,
     IFX_USIF_SPI_DIR_TX,
+    IFX_USIF_SPI_DIR_TXRX,
 };
 
 enum {
@@ -349,14 +350,15 @@ enum {
   \brief USIF SPI bus device statistics
  */
 struct usif_device_stats {
-    u32 rxBytes;      /*!< Received bytes */
-    u32 txBytes;      /*!< Transmitted bytes */
+    u64 rxBytes;      /*!< Received bytes */
+    u64 txBytes;      /*!< Transmitted bytes */
     u32 dup_qentries; /*!< Duplicated qentry error */
     u32 context_err;  /*!< Context error */
     u32 frag_err;     /*!< Fragment error */
     u32 handler_err;  /*!< Handler error */
-    u32 enqueue;      /*!< Enqueue times */
-    u32 dequeue;      /*!< Dequeue times */
+    u32 dlx_err;      /*!< Duplex error */
+    u64 enqueue;      /*!< enqueue times */
+    u64 dequeue;      /*!< dequeue times */
     /* More ... */
 };
 
@@ -364,7 +366,8 @@ struct usif_device_stats {
     \brief USIF SPI device structure defintion
 */
 typedef struct ifx_usif_device {
-    char                            dev_name[IFX_USIF_SPI_MAX_DEVNAME]; 
+    char                            dev_name[IFX_USIF_SPI_MAX_DEVNAME];
+    int                             duplex;
     struct ifx_usif_port            *port;     /* Back pointer */
     TAILQ_ENTRY(ifx_usif_device)    dev_entry;
     IFX_USIF_SPI_CONFIGURE_t        conn_id;
@@ -423,7 +426,6 @@ typedef struct ifx_usif_port {
     usif_dataq_t          usif_syncq[IFX_USIF_SPI_PRIO_MAX]; /* Sync queue header */
     spinlock_t            q_lock;        /* on three queues */
     int                   usif_thread;
-    int                   usif_fake_irq;
     spinlock_t            usif_irq_lock;
     atomic_t              dma_wait_state;
     wait_queue_head_t     usif_thread_wait;
@@ -442,6 +444,7 @@ typedef struct ifx_usif_port {
     struct ctl_table_header    *port_sysctl_header;
     struct ctl_table           *port_sysctls;
 #endif  /* CONFIG_SYSCTL */
+    u32                  dma_is_in_half_duplex;
 }ifx_usif_port_t;
 /* @} */
 

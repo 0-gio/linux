@@ -13,8 +13,8 @@ EXTRA_CFLAGS += -DIFX_ETHSW_AR9_PLATFORM_SUPPORT
 endif
 
   obj-$(CONFIG_IFX_ETHSW_API)	+= drv_switch_api.o
-  drv_switch_api-objs	:= switch_api/ifx_ethsw_linux.o
-  drv_switch_api-objs	+= switch_api/ifx_ethsw_init.o
+  drv_switch_api-objs	:= switch_api/ltq_flow_ral.c.o
+  drv_switch_api-objs	+= switch_api/ltq_ethsw_ini.o
   drv_switch_api-objs	+= switch_api/ifx_ethsw_tantosG_api.o
   drv_switch_api-objs	+= switch_api/ifx_ethsw_PSB6970_ll_table.o
   drv_switch_api-objs	+= switch_api/ifx_ethsw_rml.o

@@ -16,13 +16,12 @@
 
 #include "ifx_ethsw.h"
 #include "ifx_ethsw_PSB6970.h"
-#include "ifx_ethsw_ll_fkt.h"
-#include "regmapper.h"
-#include "Tantos3G.h"
-#include "AR9.h"
 #include "ifx_ethsw_flow.h"
-#include "VR9_switch.h"
-#include "VR9_top.h"
+#include "ltq_linux_ioctl_ll_fkt.h"
+#include "ltq_tantos_reg.h"
+#include "ltq_ar9_reg.h"
+#include "ltq_flow_reg_switch.h"
+#include "ltq_flow_reg_top.h"
 
 #ifdef IFXOS_SUPPORT
 	#define LINUX
@@ -52,11 +51,11 @@
 #endif
 
 #define PARAM_BUFFER_SIZE               2048
-#define GET_BITS(x, msb, lsb)           (((x) & ((1 << ((msb) + 1)) - 1)) >> (lsb))
-#define SET_BITS(x, msb, lsb, value)    (((x) & ~(((1 << ((msb) + 1)) - 1) ^ ((1 << (lsb)) - 1))) | (((value) & ((1 << (1 + (msb) - (lsb))) - 1)) << (lsb)))
+#define GSWIP_GET_BITS(x, msb, lsb)           (((x) & ((1 << ((msb) + 1)) - 1)) >> (lsb))
+#define GSWIP_SET_BITS(x, msb, lsb, value)    (((x) & ~(((1 << ((msb) + 1)) - 1) ^ ((1 << (lsb)) - 1))) | (((value) & ((1 << (1 + (msb) - (lsb))) - 1)) << (lsb)))
 #define IFX_ETHSW_DEV_MAX               2
 #define SWITCH_API_MODULE_NAME          "IFX ETHSW SWITCH API"
-#define SWITCH_API_DRIVER_VERSION       "1.1.7.2"
+#define SWITCH_API_DRIVER_VERSION       "1.2.5"
 #define MICRO_CODE_VERSION              "212"
 
 extern unsigned int g_debug;
@@ -150,7 +149,7 @@ union ifx_sw_param
   /* Debug Features */
 #if defined(AR9) || defined(DANUBE) || defined(AMAZON_SE)
     IFX_PSB6970_register_t					register_access;
-#elif defined(VR9)
+#elif ( defined(VR9)  || defined(AR10) || defined(HN1) )
     IFX_FLOW_register_t						register_access;
 #endif
 };
@@ -169,4 +168,23 @@ typedef enum
 	IFX_FLOW_DEV_MAX
 } IFX_FLOW_devType_t;
 
+typedef struct
+{
+   IFX_uint16_t   nCommonBitEnum;
+   IFX_uint16_t   nRegOffset;
+   IFX_uint8_t    nBitPosition;
+   IFX_uint8_t    nBitSize;
+}IFX_ETHSW_regMapper_t;
+
+typedef struct {
+	IFX_uint8_t             			minorNum;
+    IFX_void_t              			*pCoreDev;
+} IFX_ETHSW_coreHandle_t;
+/* PHY Link Status structure */
+typedef struct ltq_phy_link_status {
+	IFX_uint8_t	port_num;	/* Link status	*/
+	int (*ltq_gphy_int_handler)(struct ltq_phy_link_status *, int status);
+} ltq_phy_link_status_t;
+int unregister_gphy_interrupt(struct ltq_phy_link_status *g_status);
+int register_gphy_interrupt(struct ltq_phy_link_status *g_status);
 #endif

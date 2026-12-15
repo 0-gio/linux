@@ -70,14 +70,13 @@
 
 #define SHA1_DIGEST_SIZE    20
 #define SHA1_HMAC_BLOCK_SIZE    64
-#define HASH_START   IFX_HASH_CON
 
-static spinlock_t lock;
-#define CRTCL_SECT_INIT        spin_lock_init(&lock)
-#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
-#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
+#define MAX_SHA1_ALGO 1
+#define SHA1_STATUS   0
 
-//#define CRYPTO_DEBUG
+static int sha1_algo_status;
+
+/* #define CRYPTO_DEBUG */
 #ifdef CRYPTO_DEBUG
 extern char debug_level;
 #define DPRINTF(level, format, args...) if (level < debug_level) printk(KERN_INFO "[%s %s %d]: " format, __FILE__, __func__, __LINE__, ##args);
@@ -90,13 +89,12 @@ extern char debug_level;
 */
 struct sha1_ctx {
 	int started;
-        u64 count;
+    u64 count;
 	u32 hash[5];
-        u32 state[5];
-        u8 buffer[64];
+    u32 state[5];
+    u8 buffer[64];
 };
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 void chip_version(void);
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -105,9 +103,18 @@ static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
-#else 
-extern int disable_deudma;
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
+
+void set_sha1_algo_status(unsigned int sha1_algo, int cmd)
+{
+    sha1_algo_status = cmd;
+}
+
+int read_sha1_algo_status(void)
+{
+    int status;
+    status = sha1_algo_status;
+    return status;
+}
 
 
 /*! \fn static void sha1_transform (u32 *state, const u32 *in)
@@ -121,8 +128,10 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
     int i = 0;
     volatile struct deu_hash_t *hashs = (struct deu_hash_t *) HASH_START;
     unsigned long flag;
-
+    
+    set_sha1_algo_status(SHA1_STATUS, CRYPTO_STARTED);
     CRTCL_SECT_START;
+    powerup_deu(SHA1_INIT);
 
     /* For context switching purposes, the previous hash output
      * is loaded back into the output register 
@@ -138,10 +147,8 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
     for (i = 0; i < 16; i++) {
         hashs->MR = in[i];
     };
-
-    //wait for processing
+	
     while (hashs->controlr.BSY) {
-        // this will not take long
     }
    
     /* For context switching purposes, the output is saved into a 
@@ -155,7 +162,9 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
 
     sctx->started = 1;
 
+    powerdown_deu(SHA1_INIT);
     CRTCL_SECT_END;
+    set_sha1_algo_status(SHA1_STATUS, CRYPTO_IDLE);
 }
 
 /*! \fn static void sha1_init(struct crypto_tfm *tfm)
@@ -165,12 +174,12 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
 */                                 
 static int sha1_init(struct shash_desc *desc)
 {
-    struct sha1_ctx *sctx = shash_desc_ctx(desc);
-    
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    powerup_deu(SHA1_INIT);
-#endif 
+    struct sha1_ctx *sctx = shash_desc_ctx(desc);    
+	unsigned long flag;
+
+	CRTCL_SECT_START;
     SHA_HASH_INIT;
+	CRTCL_SECT_END;
 
     sctx->started = 0;
     sctx->count = 0;
@@ -260,12 +269,9 @@ static int sha1_final(struct shash_desc *desc, u8 *out)
 
     CRTCL_SECT_END;
 
-    // Wipe context
+    /* Wipe context */
     memset (sctx, 0, sizeof *sctx);
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    powerdown_deu(SHA1_INIT);
-#endif
     return 0;
 }
 
@@ -280,14 +286,30 @@ static struct shash_alg ifxdeu_sha1_alg = {
         .descsize       =       sizeof(struct sha1_ctx),
         .statesize      =       sizeof(struct sha1_state),
         .base           =       {
-                .cra_name       =       "sha1",
-                .cra_driver_name=       "ifxdeu-sha1",
-                .cra_flags      =       CRYPTO_ALG_TYPE_DIGEST,
-                .cra_blocksize  =       SHA1_HMAC_BLOCK_SIZE,
-                .cra_module     =       THIS_MODULE,
+			.cra_name       =       "sha1",
+			.cra_driver_name=       "ifxdeu-sha1",
+			.cra_flags      =       CRYPTO_ALG_TYPE_DIGEST,
+			.cra_blocksize  =       SHA1_HMAC_BLOCK_SIZE,
+			.cra_module     =       THIS_MODULE,
         }
 };
 
+void ifx_sha1_toggle_algo(int mode) 
+{
+    int ret = 0; 
+    if (mode) {
+	crypto_unregister_shash(&ifxdeu_sha1_alg);
+	ifxdeu_sha1_alg.base.cra_flags = CRYPTO_ALG_TYPE_DIGEST;
+    }
+    else {
+    	ret = crypto_register_shash(&ifxdeu_sha1_alg);
+	if (ret < 0) {
+	    printk("Error registering for sha1 hash alg\n");
+	    crypto_unregister_shash(&ifxdeu_sha1_alg);
+	}
+    }
+
+}
 
 /*! \fn int __init ifxdeu_init_sha1 (void)
  *  \ingroup IFX_SHA1_FUNCTIONS
@@ -297,19 +319,13 @@ int __init ifxdeu_init_sha1 (void)
 {
     int ret = -ENOSYS;
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #define IFX_DEU_DRV_VERSION         "2.0.0"
     printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
-
-#if 0
-    deu_dma_init ();
-#endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
     if ((ret = crypto_register_shash(&ifxdeu_sha1_alg)))
         goto sha1_err;
 
-    CRTCL_SECT_INIT;
+    set_sha1_algo_status(SHA1_STATUS, CRYPTO_IDLE);
 
     printk (KERN_NOTICE "IFX DEU SHA1 initialized%s.\n", disable_deudma ? "" : " (DMA)");
     return ret;
@@ -327,12 +343,9 @@ void __exit ifxdeu_fini_sha1 (void)
 {
     crypto_unregister_shash(&ifxdeu_sha1_alg);
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #if defined(CONFIG_CRYPTO_DEV_DMA)
     printk("DMA has deregistered successfully\n");
 #endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
-
 }
 
 

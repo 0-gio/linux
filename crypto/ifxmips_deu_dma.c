@@ -55,7 +55,7 @@
 
 #include <asm/io.h> 
 #include <asm/ifx/ifx_regs.h>
-#include <asm///ifx/common_routines.h>
+#include <asm/ifx/common_routines.h>
 #include <asm/ifx/irq.h>
 #include <asm/ifx/ifx_dma_core.h>
 #include "ifxmips_deu_dma.h"
@@ -81,8 +81,14 @@ extern aes_priv_t *aes_queue;
 extern des_priv_t *des_queue;
 #endif
 
-#if 1
-void hexdump(unsigned char *buf, unsigned int len); 
+#ifdef CONFIG_DEBUG
+static void hexdump(unsigned char *buf, unsigned int len) 
+{
+	print_hex_dump(KERN_CONT, "", DUMP_PREFIX_OFFSET,
+							16, 1,
+				   buf, len, false);
+}
+
 #endif
 
 /*! \fn int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
@@ -96,42 +102,52 @@ int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
 #if !defined(CONFIG_CRYPTO_DEV_POLL_DMA) || defined(CONFIG_ASYNC_DES) || \
      defined(CONFIG_ASYNC_AES)
 
+    deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_dev->priv;
     u8 *buf;
     int len = 0;
-    deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_dev->priv;
+	int nbytes;
+	unsigned long flag;
 
-    //printk("status:%d \n",status);
     switch(status) {
         case RCV_INT:
+		    /* unaligned crypto fix !! */
+			if (deu_priv->deu_rx_len != deu_priv->rx_aligned_len) 
+				nbytes = deu_priv->rx_aligned_len;
+			else
+				nbytes = deu_priv->deu_rx_len;
 
+			printk(KERN_DEBUG "actual bytes xfer >> %d, memcpy bytes >> %d\n", nbytes, deu_priv->deu_rx_len);
+
+			CRTCL_SECT_START;
             len = dma_device_read(dma_dev, (u8 **)&buf, NULL);
-            if (len < deu_priv->deu_rx_len) {
+            if (len < nbytes) {
                 printk(KERN_ERR "%s packet length %d is not equal to expect %d\n", 
                     __func__, len, deu_priv->deu_rx_len);
                 return -EINVAL;
             }
+			CRTCL_SECT_END;
 
-#if 0
-            printk(" **** dumping buf of addr: %08x **** \n", deu_priv->deu_rx_buf);
-            hexdump((char *)deu_priv->deu_rx_buf, deu_priv->deu_rx_len);
+#ifdef CONFIG_DEBUG 
+            printk(" **** dumping buf of addr: %08x **** \n", buf);
+            hexdump((char *)buf, nbytes);
 #endif
+
             memcpy(deu_priv->deu_rx_buf, buf, deu_priv->deu_rx_len);
             deu_priv->deu_rx_buf = NULL;
             deu_priv->deu_rx_len = 0;
+			deu_priv->rx_aligned_len = 0;
 
 #if defined(CONFIG_ASYNC_DES) 
             if (deu_priv->event_src == DES_ASYNC_EVENT) {
-                DEU_WAKEUP_EVENT(deu_dma_priv.deu_thread_wait, DES_ASYNC_EVENT, 
-                                 deu_dma_priv.des_event_flags);
-	        return 0;
-	    }
+				tasklet_schedule(&des_queue->des_task);
+				return 0;
+			}
 #endif
 #if defined(CONFIG_ASYNC_AES) 
             if (deu_priv->event_src == AES_ASYNC_EVENT) {
-                DEU_WAKEUP_EVENT(deu_dma_priv.deu_thread_wait, AES_ASYNC_EVENT, 
-                                 deu_dma_priv.aes_event_flags);
-	        return 0;
-	    }
+				tasklet_schedule(&aes_queue->aes_task);
+				return 0;
+			}
 #endif
             break;
         case TX_BUF_FULL_INT:
@@ -163,12 +179,12 @@ u8 *deu_dma_buffer_alloc (int len, int *byte_offset, void **opt)
 {
     u8 *swap = NULL;
    
-    // dma-core needs at least 2 blocks of memory
+    /* dma-core needs at least 2 blocks of memory */
     swap = g_dma_block;
     g_dma_block = g_dma_block2;
     g_dma_block2 = swap;
 
-    //dma_cache_wback_inv((unsigned long) g_dma_block, (PAGE_SIZE >> 1));  
+    /*dma_cache_wback_inv((unsigned long) g_dma_block, (PAGE_SIZE >> 1));  */
     *byte_offset = 0;
     
     return g_dma_block;

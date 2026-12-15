@@ -56,6 +56,9 @@
 #include "ifx_ppa_api_session.h"
 #include "ifx_ppa_api_netif.h"
 #include "ifx_ppa_api_proc.h"
+#include "ifx_ppa_api_tools.h"
+
+
 
 
 
@@ -128,6 +131,7 @@ static int proc_read_session_seq_open(struct inode *, struct file *);
 //  string process help function
 static int stricmp(const char *, const char *);
 static int strincmp(const char *, const char *, int);
+static INLINE unsigned int get_number(char **p, int *len, int is_hex);
 
 
 
@@ -222,6 +226,34 @@ static char *g_str_dest[] = {
 extern struct proc_dir_entry proc_root;
 #endif
 
+enum {
+	FAMILY_DANUBE   = 1,
+	FAMILY_TWINPASS = 2,
+	FAMILY_AMAZON_SE= 3,
+	FAMILY_AR9      = 5,
+	FAMILY_VR9      = 7,
+	FAMILY_AR10     = 8,
+};
+
+enum {
+	ITF_2MII        = 1,
+	ITF_1MII_ATMWAN = 2,
+	ITF_1MII_PTMWAN = 3,
+	ITF_2MII_ATMWAN = 4,
+	ITF_2MII_PTMWAN = 5,
+	ITF_2MII_BONDING= 7,
+};
+
+enum {
+    TYPE_A1     = 1,
+    TYPE_B1     = 2,
+    TYPE_E1     = 3,
+    TYPE_A5     = 4,
+    TYPE_D5     = 5,
+    TYPE_D5v2   = 6,
+    TYPE_E5     = 7,
+};
+
 
 
 /*
@@ -247,6 +279,7 @@ struct ppa_dgb_info
 static struct ppa_dgb_info dbg_enable_mask_str[] = {
     {"err",      "error print",                     DBG_ENABLE_MASK_ERR },
     {"dbg",       "debug print",                    DBG_ENABLE_MASK_DEBUG_PRINT},
+    {"dbg2",      "dbg2",                           DBG_ENABLE_MASK_DEBUG2_PRINT | DBG_ENABLE_MASK_DEBUG_PRINT},
     {"assert",    "assert",                         DBG_ENABLE_MASK_ASSERT},
     {"uc",        "dump unicast routing session",   DBG_ENABLE_MASK_DUMP_ROUTING_SESSION},
     {"mc",        "dump multicast session",         DBG_ENABLE_MASK_DUMP_MC_GROUP },
@@ -255,7 +288,9 @@ static struct ppa_dgb_info dbg_enable_mask_str[] = {
     {"qos",       "dbg qos",                        DBG_ENABLE_MASK_QOS},
     {"pwm",       "dbg pwm",                        DBG_ENABLE_MASK_PWM},
     {"mfe",       "dbg multiple field",             DBG_ENABLE_MASK_MFE},
-    {"pri",       "test qos queue only",            DBG_ENABLE_MASK_PRI_TEST},
+    {"pri",       "test qos queue via skb tos",     DBG_ENABLE_MASK_PRI_TEST},
+    {"mark",      "test qos queue via skb mark",    DBG_ENABLE_MASK_MARK_TEST},
+    {"ssn",       "dbg routing/bridge session",     DBG_ENABLE_MASK_SESSION},
 
     /*the last one */
     {"all",       "enable all debug",                -1}
@@ -286,6 +321,7 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
 
     int f_enable = 0;
     int i;
+    uint32_t value=0;
 
     len = min(count, (unsigned long)sizeof(str) - 1);
     len -= ppa_copy_from_user(str, buf, len);
@@ -299,23 +335,27 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
     if ( strincmp(p, "enable", 6) == 0 )
     {
         p += 6 + 1;  //skip enable and one blank
+        len -= 6 + 1;  //len maybe negative now if there is no other parameters
         f_enable = 1;
     }
     else if ( strincmp(p, "disable", 7) == 0 )
     {
         p += 7 + 1;  //skip disable and one blank
+        len -= 7 + 1; //len maybe negative now if there is no other parameters
         f_enable = -1;
     }
     else if ( strincmp(p, "help", 4) == 0 || *p == '?' )
     {
          printk("echo <enable/disable> [");
          for ( i = 0; i < NUM_ENTITY(dbg_enable_mask_str); i++ ) printk("%s/", dbg_enable_mask_str[i].cmd );
-         printk("] > /proc/ppa/api/dbg\n");
+         printk("] [max_print_num]> /proc/ppa/api/dbg\n");
+         printk("    Note: Default max_print_num is no limit\n");
+         ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"    Current max_print_num=%d\n", max_print_num );
     }
 
     if ( f_enable )
     {
-        if ( *p == 0 )
+        if ( (len <= 0) || ( p[0] >= '0' && p[1] <= '9') )
         {
             if ( f_enable > 0 )
                 g_ppa_dbg_enable |= DBG_ENABLE_MASK_ALL;
@@ -334,10 +374,23 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
                         else
                             g_ppa_dbg_enable &= ~dbg_enable_mask_str[i].flag;
                         p += strlen(dbg_enable_mask_str[i].cmd) + 1; //skip one blank
+                        len -= strlen(dbg_enable_mask_str[i].cmd) + 1; //skip one blank. len maybe negative now if there is no other parameters
+						
                         break;
                     }
             } while ( i < NUM_ENTITY(dbg_enable_mask_str) );
         }
+		
+		if( len > 0 )
+		{
+			value = get_number(&p, &len, 0);
+	        if( value ) 
+	        {
+	            max_print_num=value;	            
+	        }
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"max_print_num=%d\n", max_print_num );
+       }	
+		
     }
 
     return count;
@@ -407,15 +460,15 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
         };
         PPA_INIT_INFO ppa_init_info = {
             lan_rx_checks : {
-                f_ip_verify         : 1,
-                f_tcp_udp_verify    : 1,
+                f_ip_verify         : 0,
+                f_tcp_udp_verify    : 0,
                 f_tcp_udp_err_drop  : 0,
                 f_drop_on_no_hit    : 0,
                 f_mc_drop_on_no_hit : 0
             },
             wan_rx_checks : {
-                f_ip_verify         : 1,
-                f_tcp_udp_verify    : 1,
+                f_ip_verify         : 0,
+                f_tcp_udp_verify    : 0,
                 f_tcp_udp_err_drop  : 0,
                 f_drop_on_no_hit    : 0,
                 f_mc_drop_on_no_hit : 0
@@ -442,9 +495,9 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
 
         switch ( ppe_fw.family )
         {
-        case 1: //  Danube/Twinpass
-        case 2:
-            if ( ppe_fw.itf == 1 )         //  D4
+        case FAMILY_DANUBE: //  Danube/Twinpass
+        case FAMILY_TWINPASS:
+            if ( ppe_fw.itf == ITF_2MII )               //  D4
             {
                 ppa_init_info.max_lan_source_entries = 128;
                 ppa_init_info.max_wan_source_entries = 128;
@@ -455,7 +508,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( ppe_fw.itf == 2 )    //  A4
+            else if ( ppe_fw.itf == ITF_1MII_ATMWAN )   //  A4
             {
                 ppa_init_info.max_lan_source_entries = 64;
                 ppa_init_info.max_wan_source_entries = 64;
@@ -470,8 +523,8 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                         wanif_info[i].ifname = NULL;
             }
             break;
-        case 3: //  Amazon SE
-            if ( ppe_fw.itf == 2 )         //  A4
+        case FAMILY_AMAZON_SE: //  Amazon SE
+            if ( ppe_fw.itf == ITF_1MII_ATMWAN )        //  A4
             {
                 ppa_init_info.max_lan_source_entries = 44;
                 ppa_init_info.max_wan_source_entries = 44;
@@ -485,7 +538,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
                         wanif_info[i].ifname = NULL;
             }
-            else if ( ppe_fw.itf == 3 )    //  E4
+            else if ( ppe_fw.itf == ITF_1MII_PTMWAN )   //  E4
             {
                 ppa_init_info.max_lan_source_entries = 0;
                 ppa_init_info.max_wan_source_entries = 88;
@@ -500,9 +553,10 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                         wanif_info[i].ifname = "ptm0";
             }
             break;
-        case 5: //  AR9/GR9
-        case 6:
-            if ( ppe_fw.itf == 1 )         //  D5
+        case FAMILY_AR9: //  AR9/AR10
+        case FAMILY_AR10:
+            if ( ppe_fw.itf == ITF_2MII                 //  D5
+                || (ppe_fw.itf == 0 && ppe_fw.type == TYPE_D5) )
             {
                 ppa_init_info.max_lan_source_entries = 576;
                 ppa_init_info.max_wan_source_entries = 576;
@@ -513,7 +567,8 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( ppe_fw.itf == 4 )    //  A5
+            else if ( ppe_fw.itf == ITF_2MII_ATMWAN     //  A5
+                || (ppe_fw.itf == 0 && ppe_fw.type == TYPE_A5) )
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -524,7 +579,8 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
                         wanif_info[i].ifname = NULL;
             }
-            else if ( ppe_fw.itf == 5 )    //  E5
+            else if ( ppe_fw.itf == ITF_2MII_PTMWAN     //  E5
+                && (ppe_fw.itf == 0 && ppe_fw.type == TYPE_E5) )
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -536,8 +592,9 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                         wanif_info[i].ifname = "ptm0";
             }
             break;
-        case 7:
-            if ( ppe_fw.itf == 1 )         //  D5/E5
+        case FAMILY_VR9:
+            if ( ppe_fw.itf == ITF_2MII || ppe_fw.itf == ITF_2MII_BONDING   //  D5/E5/BONDING
+                || (ppe_fw.itf == 0 && (ppe_fw.type == TYPE_E1 || ppe_fw.type == TYPE_D5 || ppe_fw.type == TYPE_D5v2)) )
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -548,7 +605,8 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( ppe_fw.itf == 4 )         //  A5
+            else if ( ppe_fw.itf == ITF_2MII_ATMWAN                         //  A5
+                || (ppe_fw.itf == 0 && ppe_fw.type == TYPE_A5) )
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -764,7 +822,8 @@ static int proc_read_netif_seq_show(struct seq_file *seq, void *v)
     if ( (ifinfo->flags & NETIF_PHY_IF_GOT) )
         seq_printf(seq, "    phys_netif_name  = %s\n", ifinfo->phys_netif_name);
     else
-        seq_printf(seq, "    phys_netif_name  = N/A\n");
+        seq_printf(seq, "    phys_netif_name  = N/A\n");    
+    seq_printf(seq, "    lower_ifname     = %s\n", ifinfo->manual_lower_ifname);        
     if ( ifinfo->netif != NULL )
         seq_printf(seq, "    netif            = %08X\n", (uint32_t)ifinfo->netif);
     else
@@ -809,6 +868,21 @@ static int proc_read_netif_seq_show(struct seq_file *seq, void *v)
 
     if( ifinfo->in_vlan_netif )
         seq_printf(seq, "    in_vlan_if       = %s\n", ppa_get_netif_name(ifinfo->in_vlan_netif) );
+
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB
+    for(i=0; i<ifinfo->sub_if_index; i++)
+    {
+        if( i==0 ) 
+            seq_printf(seq, "    sub-interfaces = ");
+        seq_printf(seq, "%s ", ifinfo->sub_if_name[i]);        
+        if( i == ifinfo->sub_if_index -1 )
+        {
+            seq_printf(seq, " with rx/tx:%llu/%llu(%llu:%llu/%llu:%llu)\n",ifinfo->acc_rx - ifinfo->prev_clear_acc_rx,ifinfo->acc_tx - ifinfo->prev_clear_acc_tx,
+			              ifinfo->acc_rx, ifinfo->prev_clear_acc_rx, ifinfo->acc_tx, ifinfo->prev_clear_acc_tx);
+        }
+    }
+#endif
+
 
     return 0;
 }
@@ -1056,7 +1130,7 @@ static void proc_read_session_seq_stop(struct seq_file *seq, void *v)
     switch ( g_proc_read_session_pos & 0x30000000 )
     {
     case 0x00000000: ppa_session_stop_iteration(); break;
-    case 0x10000000: ppa_mc_group_stop_iteration(); break;
+    case 0x10000000: ppa_mc_group_stop_iteration(); break;                     
     case 0x20000000: ppa_bridging_session_stop_iteration();
     }
 }
@@ -1073,17 +1147,17 @@ static void print_session_flags(struct seq_file *seq, char *str, uint32_t flags)
 {
     static const char *str_flag[] = {
         "IS_REPLY",                 //  0x00000001
-        "BRIDGING_VCI_CHECK",
+        "Reserved",
         "SESSION_IS_TCP",
-        "INVALID",
+        "STAMPING",
         "ADDED_IN_HW",              //  0x00000010
-        "CAN_NOT_ACCEL",
+        "NOT_ACCEL_FOR_MGM",
         "STATIC",
         "DROP",
         "VALID_NAT_IP",             //  0x00000100
         "VALID_NAT_PORT",
         "VALID_NAT_SNAT",
-        "INVALID",
+        "NOT_ACCELABLE",
         "VALID_VLAN_INS",           //  0x00001000
         "VALID_VLAN_RM",
         "SESSION_VALID_OUT_VLAN_INS",
@@ -1095,15 +1169,15 @@ static void print_session_flags(struct seq_file *seq, char *str, uint32_t flags)
         "SESSION_VALID_DSLWAN_QID", //  0x00100000
         "SESSION_TX_ITF_IPOA",
         "SESSION_TX_ITF_PPPOA",
-        "INVALID",
+        "Reserved",
         "SRC_MAC_DROP_EN",          //  0x01000000
         "SESSION_TUNNEL_6RD",
-        "INVALID",
-        "INVALID",
+        "SESSION_TUNNEL_DSLITE",
+        "Reserved",
         "LAN_ENTRY",                //  0x10000000
         "WAN_ENTRY",
         "IPV6",
-        "INVALID",
+        "Reserved",
     };
 
     int flag;
@@ -1130,6 +1204,7 @@ static void print_session_flags(struct seq_file *seq, char *str, uint32_t flags)
 static void print_session_debug_flags(struct seq_file *seq, char *str, uint32_t flags)
 {
 #if defined(ENABLE_SESSION_DEBUG_FLAGS) && ENABLE_SESSION_DEBUG_FLAGS
+ /* Below macro is defined in ifx_ppa_api_session.h" 
   #define SESSION_DBG_NOT_REACH_MIN_HITS        0x00000001
   #define SESSION_DBG_ALG                       0x00000002
   #define SESSION_DBG_ZERO_DST_MAC              0x00000004
@@ -1158,7 +1233,9 @@ static void print_session_debug_flags(struct seq_file *seq, char *str, uint32_t 
   #define SESSION_DBG_TX_OUTER_VLAN             0x02000000
   #define SESSION_DBG_RX_VLAN_CANT_SUPPORT      0x04000000
   #define SESSION_DBG_TX_VLAN_CANT_SUPPORT      0x08000000
-
+  #define SESSION_DBG_UPDATE_HASH_FAIL          0x10000000
+  #define SESSION_DBG_PPE_EDIT_LIMIT  0x20000000
+*/
     static const char *str_flag[] = {
         "NOT_REACH_MIN_HITS",           //  0x00000001
         "ALG",
@@ -1188,8 +1265,8 @@ static void print_session_debug_flags(struct seq_file *seq, char *str, uint32_t 
         "TX_OUTER_VLAN",
         "RX_VLAN_CANT_SUPPORT",
         "TX_VLAN_CANT_SUPPORT",
-        "INVALID",                      //  0x10000000
-        "INVALID",
+        "UPDATE_HASH_FAIL",             //  0x10000000
+        "PPE Limitation",
         "INVALID",
         "INVALID",
     };
@@ -1221,13 +1298,16 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     struct session_list_item *p_item = v;
     uint32_t pos = g_proc_read_session_pos & 0x0FFFFFFF;
     int8_t strbuf[64];
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+        PPE_MIB_MODE_ENABLE mib_cfg;
+#endif
 
     if ( pos == 1 )
         seq_printf(seq, "Session List (Unicast Routing)\n");
 
     seq_printf(seq,     "  no. %d\n", pos);
-    seq_printf(seq,     "    next             = %08X\n", (uint32_t)p_item->next);
-    seq_printf(seq,     "    session          = %08X\n", (uint32_t)p_item->session);
+    seq_printf(seq,     "    next             = 0x%08X\n", (uint32_t)&p_item->hlist);
+    seq_printf(seq,     "    session          = 0x%08X\n", (uint32_t)p_item->session);
     seq_printf(seq,     "    ip_proto         = %u\n",   (uint32_t)p_item->ip_proto);
     seq_printf(seq,     "    ip_tos           = %u\n",   (uint32_t)p_item->ip_tos);
     seq_printf(seq,     "    src_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->src_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
@@ -1238,25 +1318,26 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     seq_printf(seq,     "    dst_mac[6]       = %s\n",   ppa_get_pkt_mac_string(p_item->dst_mac, strbuf));
     seq_printf(seq,     "    nat_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->nat_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
     seq_printf(seq,     "    nat_port         = %u\n",   (uint32_t)p_item->nat_port);
-    seq_printf(seq,     "    num_adds         = %u\n",   (uint32_t)p_item->num_adds);
+    seq_printf(seq,     "    num_adds         = %u( minimum required hit is %d)\n",   (uint32_t)p_item->num_adds, g_ppa_min_hits);
     if ( (uint32_t)p_item->rx_if < KSEG0 || (uint32_t)p_item->rx_if >= KSEG1 )
-        seq_printf(seq,     "    rx_if            = %s (%08X)\n", "N/A", (uint32_t)p_item->rx_if);
+        seq_printf(seq,     "    rx_if            = %s (0x%08X)\n", "N/A", (uint32_t)p_item->rx_if);
     else
-    seq_printf(seq,     "    rx_if            = %s (%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
+    seq_printf(seq,     "    rx_if            = %s (0x%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
     if ( (uint32_t)p_item->tx_if < KSEG0 || (uint32_t)p_item->tx_if >= KSEG1 )
-        seq_printf(seq,     "    tx_if            = %s (%08X)\n", "N/A(may no ip output hook)", (uint32_t)p_item->tx_if);
+        seq_printf(seq,     "    tx_if            = %s (0x%08X)\n", "N/A(may no ip output hook or not meet hit count)", (uint32_t)p_item->tx_if);
     else
-    seq_printf(seq,     "    tx_if            = %s (%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
+    seq_printf(seq,     "    tx_if            = %s (0x%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
     seq_printf(seq,     "    timeout          = %u\n",   p_item->timeout);
     seq_printf(seq,     "    last_hit_time    = %u (now %u)\n",   p_item->last_hit_time, ppa_get_time_in_sec());
     seq_printf(seq,     "    new_dscp         = %u\n",   (uint32_t)p_item->new_dscp);
     seq_printf(seq,     "    pppoe_session_id = %u\n",   (uint32_t)p_item->pppoe_session_id);
-    seq_printf(seq,     "    new_vci          = %04X\n", (uint32_t)p_item->new_vci);
-    seq_printf(seq,     "    out_vlan_tag     = %08X\n", p_item->out_vlan_tag);
+    seq_printf(seq,     "    new_vci          = 0x%04X\n", (uint32_t)p_item->new_vci);
+    seq_printf(seq,     "    out_vlan_tag     = 0x%08X\n", p_item->out_vlan_tag);
     seq_printf(seq,     "    mtu              = %u\n",   p_item->mtu);
     seq_printf(seq,     "    dslwan_qid       = %u (RX), %u (TX)\n",   ((uint32_t)p_item->dslwan_qid >> 8) & 0xFF, (uint32_t)p_item->dslwan_qid & 0xFF);
 #if defined(SKB_PRIORITY_DEBUG) && SKB_PRIORITY_DEBUG
-    seq_printf(seq,     "    skb priority     = %02d\n",   p_item->priority);
+    seq_printf(seq,     "    skb priority     = %02u\n",   p_item->priority);
+    seq_printf(seq,     "    skb mark         = %02u\n",   p_item->mark);
 #endif
     print_session_ifid(seq, "    dest_ifid        = ",   p_item->dest_ifid);
 
@@ -1284,9 +1365,27 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
         seq_printf(seq, "    out_vlan_entry   = N/A\n");
     else
         seq_printf(seq, "    out_vlan_entry   = %u\n",   p_item->out_vlan_entry);
-    seq_printf(seq, 	"    mips bytes       = %llu\n",   p_item->mips_bytes);
-    seq_printf(seq, 	"    hw accel bytes   = %llu\n",   p_item->acc_bytes);
+    seq_printf(seq, 	"    mips bytes       = %llu\n",   p_item->mips_bytes - p_item->prev_clear_mips_bytes);
 
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+    ifx_ppa_drv_get_mib_mode(&mib_cfg);
+    {
+         if(mib_cfg.session_mib_unit == 1)
+            seq_printf(seq, 	"    hw accel packets   = %llu(%llu:%llu)\n",   p_item->acc_bytes - p_item->prev_clear_acc_bytes, p_item->acc_bytes, p_item->prev_clear_acc_bytes);
+       else
+            seq_printf(seq, 	"    hw accel bytes   = %llu(%llu:%llu)\n",   p_item->acc_bytes - p_item->prev_clear_acc_bytes, p_item->acc_bytes, p_item->prev_clear_acc_bytes);
+            seq_printf(seq, 	"    accel last/poll  = %u/%u\n",   p_item->last_bytes, g_hit_polling_time);
+    }
+#else
+    seq_printf(seq, 	"    hw accel bytes   = %llu(%llu:%llu)\n",   p_item->acc_bytes - p_item->prev_clear_acc_bytes, p_item->acc_bytes, p_item->prev_clear_acc_bytes);
+#endif
+    seq_printf(seq,     "    collision_flag   = %d\n",   p_item->collision_flag);
+
+#if defined(SESSION_STATISTIC_DEBUG) && SESSION_STATISTIC_DEBUG 
+    if( p_item->flag2 & SESSION_FLAG2_HASH_INDEX_DONE ) 
+        seq_printf(seq, "    hash table/index = %u/%u\n",   p_item->hash_table_id, p_item->hash_index);
+#endif
+    
     return 0;
 }
 
@@ -1301,7 +1400,7 @@ static INLINE int proc_read_mc_group_seq_show(struct seq_file *seq, void *v)
         seq_printf(seq,     "Session List (Multicast Routing)\n");
 
     seq_printf(seq,         "  no. %d\n", pos);
-    seq_printf(seq,         "    next             = %08X\n", (uint32_t)p_item->next);
+    seq_printf(seq,         "    next             = %08X\n", (uint32_t)p_item->mc_hlist.next);
     seq_printf(seq,         "    mode             = %s\n", p_item->bridging_flag ?  "bridging": "routing");
     seq_printf(seq,         "    ip_mc_group      = %u.%u.%u.%u\n", p_item->ip_mc_group.ip.ip >> 24, (p_item->ip_mc_group.ip.ip >> 16) & 0xFF, (p_item->ip_mc_group.ip.ip >> 8) & 0xFF, p_item->ip_mc_group.ip.ip & 0xFF);
     seq_printf(seq,         "    interfaces       = %d\n", p_item->num_ifs);
@@ -1351,7 +1450,7 @@ static INLINE int proc_read_bridging_session_seq_show(struct seq_file *seq, void
         seq_printf(seq, "Session List (Bridging)\n");
 
     seq_printf(seq,     "  no. %d\n", pos);
-    seq_printf(seq,     "    next             = %08X\n", (uint32_t)p_item->next);
+    seq_printf(seq,     "    next             = %08X\n", (uint32_t)&p_item->br_hlist);
     seq_printf(seq,     "    mac[6]           = %02x:%02x:%02x:%02x:%02x:%02x\n", (uint32_t)p_item->mac[0], (uint32_t)p_item->mac[1], (uint32_t)p_item->mac[2], (uint32_t)p_item->mac[3], (uint32_t)p_item->mac[4], (uint32_t)p_item->mac[5]);
     seq_printf(seq,     "    netif            = %s (%08X)\n", p_item->netif == NULL ? "N/A" : ppa_get_netif_name(p_item->netif), (uint32_t)p_item->netif);
     seq_printf(seq,     "    vci              = %04X\n", (uint32_t)p_item->vci);
@@ -1473,10 +1572,14 @@ static int proc_read_directpath_seq_show(struct seq_file *seq, void *v)
         else
             seq_printf(seq, "    netif            = N/A\n");
         seq_printf(seq, "    ifid             = %d\n", (u32)info->ifid);
-        seq_printf(seq, "    mac              = %02x:%02x:%02x:%02x:%02x:%02x\n", (u32)info->mac[0], (u32)info->mac[1], (u32)info->mac[2], (u32)info->mac[3], (u32)info->mac[4], (u32)info->mac[5]);
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
         seq_printf(seq, "    skb_list         = %08x\n", (u32)info->skb_list);
-        seq_printf(seq, "    skb_list_len     = %u\n", info->skb_list_len);
+  #ifdef CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE
         seq_printf(seq, "    skb_list_size    = %u\n", info->skb_list_size);
+  #else
+        seq_printf(seq, "    skb_list_len     = %u\n", info->skb_list_len);
+  #endif
+#endif
         seq_printf(seq, "    rx_fn_rxif_pkt   = %u\n", info->rx_fn_rxif_pkt);
         seq_printf(seq, "    rx_fn_txif_pkt   = %u\n", info->rx_fn_txif_pkt);
         seq_printf(seq, "    tx_pkt           = %u\n", info->tx_pkt);
@@ -1748,7 +1851,47 @@ static int strincmp(const char *p1, const char *p2, int n)
     return n ? *p1 - *p2 : c1;
 }
 
+static INLINE unsigned int get_number(char **p, int *len, int is_hex)
+{
+    unsigned int ret = 0;
+    int n = 0;    
 
+    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"enter get_number\n");
+    if ( (*p)[0] == '0' && (*p)[1] == 'x' )
+    {
+        is_hex = 1;
+        (*p) += 2;
+        (*len) -= 2;
+    }
+
+    if ( is_hex )
+    {
+        while ( *len && ((**p >= '0' && **p <= '9') || (**p >= 'a' && **p <= 'f') || (**p >= 'A' && **p <= 'F')) )
+        {
+            if ( **p >= '0' && **p <= '9' )
+                n = **p - '0';
+            else if ( **p >= 'a' && **p <= 'f' )
+               n = **p - 'a' + 10;
+            else if ( **p >= 'A' && **p <= 'F' )
+                n = **p - 'A' + 10;
+            ret = (ret << 4) | n;
+            (*p)++;
+            (*len)--;
+        }
+    }
+    else
+    {
+        while ( *len && **p >= '0' && **p <= '9' )
+        {
+            n = **p - '0';
+            ret = ret * 10 + n;
+            (*p)++;
+            (*len)--;
+        }
+    }
+    
+    return ret;
+}
 
 /*
  * ####################################
@@ -1891,7 +2034,6 @@ void ppa_api_proc_file_create(void)
         res->read_proc  = proc_read_dbg;
         res->write_proc = proc_write_dbg;
     }
-
     res = create_proc_entry("hook",
                             0,
                             g_ppa_api_proc_dir);
@@ -1949,7 +2091,6 @@ void ppa_api_proc_file_destroy(void)
 
     remove_proc_entry("dbg",
                       g_ppa_api_proc_dir);
-
     if ( g_ppa_api_proc_dir_flag )
     {
         remove_proc_entry("api",
@@ -1982,3 +2123,6 @@ void __exit ifx_ppa_proc_driver_exit(void)
 module_init(ifx_ppa_proc_driver_init);
 module_exit(ifx_ppa_proc_driver_exit);
 #endif
+
+MODULE_LICENSE("GPL");
+

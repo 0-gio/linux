@@ -40,6 +40,8 @@
  *  Compile Options
  */
 
+#define AS_PVC_MODE_ENABLE              0 //  disable auto search by default
+
 #define ENABLE_DEBUG                    1
 
 #define ENABLE_ASSERT                   1
@@ -268,8 +270,7 @@ extern void ifx_atm_uninit_chip(void);
 extern int ifx_pp32_start(int pp32);
 extern void ifx_pp32_stop(int pp32);
 
-extern void ifx_reset_ppe(void);
-
+extern unsigned int ifx_atm_get_qsb_clk(void);
 
 
 #include "ifxmips_atm_ppe_common.h"

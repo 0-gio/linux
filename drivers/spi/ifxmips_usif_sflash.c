@@ -45,17 +45,18 @@
 #ifndef EXPORT_SYMTAB
 #define EXPORT_SYMTAB
 #endif
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/mtd/mtd.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,0,0)
+#include <../drivers/mtd/mtdcore.h>
+#endif
 #include <linux/mtd/partitions.h>
 #include <linux/ctype.h>
+#include <linux/slab.h>
 #include <linux/sched.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
@@ -75,7 +76,7 @@
 
 #define IFX_USIF_SFLASH_VER_MAJOR          1
 #define IFX_USIF_SFLASH_VER_MID            0
-#define IFX_USIF_SFLASH_VER_MINOR          2
+#define IFX_USIF_SFLASH_VER_MINOR          8
 
 #define IFX_USIF_SFLASH_NAME               "ifx_usif_flash"
 
@@ -124,6 +125,9 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
         },
     },   
     {   /* ST Microelectronics -- newer production may have feature updates */
@@ -135,8 +139,11 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
             { "m25p20", 0x2012, 64 * 1024, 4, },
             { "m25p40", 0x2013, 64 * 1024, 8, },
             { "m25p16", 0x2015, 64 * 1024, 32, },
+            { "m25px16", 0x7115, 64 * 1024, 32, SECT_4K, },            
             { "m25p32", 0x2016, 64 * 1024, 64, },
+            { "m25px32",0x7116, 64 * 1024, 64, SECT_4K, },
             { "m25p64", 0x2017, 64 * 1024, 128, },
+            { "m25px64",0x7117, 64 * 1024, 128, SECT_4K, },
             { "m25p128", 0x2018, 256 * 1024, 64, },
             { "m45pe80", 0x4014,  64 * 1024, 16, },
             { "m45pe16", 0x4015,  64 * 1024, 32, },
@@ -153,6 +160,9 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
             { "sst25vf080b", 0x258e, 64 * 1024, 16, SECT_4K, },
             { "sst25vf016b", 0x2541, 64 * 1024, 32, SECT_4K, },
             { "sst25vf032b", 0x254a, 64 * 1024, 64, SECT_4K, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
@@ -178,7 +188,10 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
-            { "", 0, 0, 0, },           
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
         },
        
     },
@@ -198,6 +211,9 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
             { "W25P32", 0x2016, 256 * 256, 64, },
             { "W25P64", 0x2017, 256 * 256, 128, },
             { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
+            { "", 0, 0, 0, },
         },
         
     },
@@ -205,13 +221,16 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
         .name = "MX",
         .id = JED_MANU_MX,
         .flashes = {
-            { "MX25P2005", 0x2012, 16 * 256, 64, },
-            { "MX25P4005", 0x2013, 16 * 256, 128, },
-            { "MX25P8005", 0x2014, 16 * 256, 256, },
-            { "MX25P1605", 0x2015, 256 * 256, 32, },
-            { "MX25P3205", 0x2016, 256 * 256, 64, },
-            { "MX25P6405", 0x2017, 256 * 256, 128, },
-            { "", 0, 0, 0, },
+            { "MX25P2005", 0x2012, 64 * 1024, 4, SECT_4K },
+            { "MX25P4005", 0x2013, 64 * 1024, 8, SECT_4K },
+            { "MX25P8005", 0x2014, 64 * 1024, 16, },
+            { "MX25P1605", 0x2015, 64 * 1024, 32, SECT_4K },
+            { "MX25P3205", 0x2016, 64 * 1024, 64, },
+            { "MX25P6405", 0x2017, 64 * 1024, 128, },
+            { "MX25L12835", 0x2018, 64 * 1024, 256, SECT_4K },
+            { "MX25P12855", 0x2618, 64 * 1024, 256, },
+            { "MX25L25635", 0x2019, 64 * 1024, 512, },
+            { "MX25P25655", 0x2619, 64 * 1024, 512, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
             { "", 0, 0, 0, },
@@ -271,9 +290,11 @@ flash_dump(const char *title, const u8 *buf, size_t len)
 static INLINE void 
 u32_to_u8_addr(u32 address, u8* addr)
 {
-    addr[0] = (u8) ((address>>16) & 0xff);
-    addr[1] = (u8) ((address>>8) & 0xff);
-    addr[2] = (u8) (address & 0xff);
+    addr[0] = (u8) ((address >> (spi_sflash->addr_cycles * 8 - 8)) & 0xff);
+    addr[1] = (u8) ((address >> (spi_sflash->addr_cycles * 8 - 16)) & 0xff);
+    addr[2] = (u8) ((address >> (spi_sflash->addr_cycles * 8 - 24)) & 0xff);
+    addr[3] = (u8) ((address >> (spi_sflash->addr_cycles * 8 - 32)) & 0xff);
+
 }
 
 /**
@@ -483,6 +504,24 @@ ifx_spi_read(u32 saddr, u8 *buf, u32 len)
     u32_to_u8_addr(saddr, addr);    
     ret = ifx_sflash_rd(addr, buf, len);
     return ret;
+}
+
+static INLINE int 
+ifx_spi_set_4byte(ifx_usif_spi_dev_t *dev, int enable)
+{
+    u8 cmd;
+    u8 data = 0;
+
+    switch (dev->manufacturer_id) {
+        case JED_MANU_MX:
+            cmd = enable ? OPCODE_EN4B : OPCODE_EX4B;
+            return ifx_usif_sflash_session(dev, cmd, NULL, 0, NULL, 0, NULL, 0);
+        default:
+            /* Spansion style */
+            cmd = OPCODE_BRWR;
+            data = enable << 7;
+            return ifx_usif_sflash_session(dev, cmd, NULL, 0, &data, 1, NULL, 0);
+        }
 }
 
 static INLINE int 
@@ -792,6 +831,7 @@ ifx_spi_flash_register(char *dev_name)
     usif_cfg.maxFIFOSize  = IFX_USIF_SFLASH_MAXFIFOSIZE;
     usif_cfg.spi_mode     = IFX_USIF_SFLASH_MODE;
     usif_cfg.spi_prio     = IFX_USIF_SFLASH_PRIORITY;
+    usif_cfg.duplex_mode  = IFX_USIF_SPI_HALF_DUPLEX;
     return ifx_usif_spiAllocConnection(dev_name, &usif_cfg);
 }
 
@@ -826,6 +866,9 @@ ifx_spi_flash_size_to_index(u32 size)
     else if (i <= 128) {
         index = IFX_FLASH_16MB;
     }
+    else if (i <= 256) {
+        index = IFX_FLASH_32MB;
+    }
     else {
         index = IFX_SPI_MAX_FLASH;
     }
@@ -855,8 +898,7 @@ ifx_usif_spi_flash_init (void)
     int ret = 0;
     int index;
 
-    init_MUTEX(&ifx_sflash_sem);
-    
+    sema_init(&ifx_sflash_sem, 1);
     ifx_spi_flash_gpio_init();
     spi_sflash = (ifx_usif_spi_dev_t *)kmalloc(sizeof(ifx_usif_spi_dev_t), GFP_KERNEL);
     if (spi_sflash == NULL) {
@@ -888,9 +930,7 @@ ifx_usif_spi_flash_init (void)
     }
     spi_sflash->flash_rx_buf = (char *)(((u32)(spi_sflash->flash_rx_org_buf + IFX_SFLASH_DMA_MAX_BURST_LEN - 1))
                                 & ~(IFX_SFLASH_DMA_MAX_BURST_LEN - 1));
-    
-    spi_sflash->addr_cycles = IFX_SFLASH_ADDR_CYCLES;
-    
+
     mtd = kmalloc(sizeof(struct mtd_info), GFP_KERNEL);
     if ( mtd == NULL ) {
         printk(KERN_WARNING "%s Cant allocate mtd stuff\n", __func__);
@@ -912,7 +952,15 @@ ifx_usif_spi_flash_init (void)
         ret = -ENXIO;
         goto err5;
     }
-     
+
+    if (mtd->size > 0x1000000) {
+        spi_sflash->addr_cycles = 4;
+        ifx_spi_set_4byte(spi_sflash, 1);
+    }
+    else {
+        spi_sflash->addr_cycles = IFX_SFLASH_ADDR_CYCLES;
+    }
+
     mtd->name               =   IFX_USIF_SFLASH_NAME;
     mtd->type               =   MTD_NORFLASH;
     mtd->flags              =   (MTD_CAP_NORFLASH | MTD_WRITEABLE); 
@@ -935,10 +983,17 @@ ifx_usif_spi_flash_init (void)
 #endif
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,16)
     mtd->writesize          =   1;   /* like NOR flash, should be 1 */
-#endif 
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,0)
+    mtd->_erase              =   ifx_usif_flash_erase;
+    mtd->_read               =   ifx_usif_flash_read;
+    mtd->_write              =   ifx_usif_flash_write;
+#else
     mtd->erase              =   ifx_usif_flash_erase;
     mtd->read               =   ifx_usif_flash_read;
     mtd->write              =   ifx_usif_flash_write;
+#endif
     index                   =   ifx_spi_flash_size_to_index(spi_sflash->size);
     if (index > IFX_SPI_MAX_FLASH) {
         printk (KERN_WARNING "%s: flash size is too big to support\n", __func__);
@@ -974,8 +1029,6 @@ ifx_usif_spi_flash_init (void)
     }
 #endif  /* IFX_SPI_FLASH_DBG */
 
-#ifdef CONFIG_MTD_PARTITIONS
-
 #ifdef CONFIG_MTD_CMDLINE_PARTS
     np = parse_mtd_partitions(mtd, part_probes, &spi_sflash->parsed_parts, 0);
     if (np > 0) {
@@ -988,8 +1041,6 @@ ifx_usif_spi_flash_init (void)
 #else
     add_mtd_partitions(mtd, g_ifx_mtd_spi_partitions[index], ARRAY_SIZE(g_ifx_mtd_spi_partitions[index]));
 #endif /* CONFIG_MTD_CMDLINE_PARTS */
-
-#endif /* CONFIG_MTD_PARTITIONS */
 
     spi_sflash->mtd = mtd;
     ifx_spi_flash_version();

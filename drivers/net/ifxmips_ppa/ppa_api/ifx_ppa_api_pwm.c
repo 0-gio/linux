@@ -40,25 +40,110 @@
 
 //PMCU specific Head File
 #include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_pmcu.h>
+#include <ifx_pmcu.h>
+#ifdef CONFIG_CPU_FREQ
+  #include <ltq_lxfreq.h>
+  #include <linux/cpufreq.h>
+#endif
 
 //PPA Specific Head File
 #include <net/ifx_ppa_api.h>
 #include <net/ifx_ppa_ppe_hal.h>
+#include "ifx_ppe_drv_wrapper.h"
 #include "ifx_ppa_api_misc.h"
 #include "ifx_ppa_api_pwm_logic.h"
 
+/* ============================= */
+/* Function declaration          */
+/* ============================= */
+static IFX_PMCU_RETURN_t ppa_pwm_state_set(IFX_PMCU_STATE_t pmcuState);
+static IFX_PMCU_RETURN_t ppa_pwm_state_get(IFX_PMCU_STATE_t *pmcuState);
+static IFX_PMCU_RETURN_t ppa_pwm_feature_switch(
+	                               IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+static IFX_PMCU_RETURN_t  ppa_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, 
+											IFX_PMCU_STATE_t newState, 
+											IFX_PMCU_STATE_t oldState);
+static IFX_PMCU_RETURN_t ppa_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, 
+											IFX_PMCU_STATE_t newState, 
+											IFX_PMCU_STATE_t oldState);
 
 
+
+
+
+#ifdef CONFIG_CPU_FREQ
+/* Linux CPUFREQ support start */
+extern struct list_head ltq_lxfreq_head_mod_list_g;
+static int
+ppa_pwm_cpufreq_notifier(struct notifier_block *nb, unsigned long val, 
+						 void *data);
+
+struct LTQ_LXFREQ_MODSTRUCT ppa_pwm_lxfreq_mod_g = {
+	.name							= "PPE clock gating support",
+	.pmcuModule						= IFX_PMCU_MODULE_PPE,
+	.pmcuModuleNr					= 0,
+	.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+	.ltq_lxfreq_state_get			= ppa_pwm_state_get,
+	.ltq_lxfreq_pwr_feature_switch	= ppa_pwm_feature_switch,
+};
+
+static int ppa_pwm_cpufreq_notifier(struct notifier_block *nb, unsigned long val, 
+								 void *data);
+static struct notifier_block ppa_pwm_cpufreq_notifier_block = {
+	.notifier_call  = ppa_pwm_cpufreq_notifier
+};
+
+/* keep track of frequency transitions */
+static int
+ppa_pwm_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	IFX_PMCU_STATE_t new_State,old_State;
+	IFX_PMCU_RETURN_t ret;
+
+	new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+	if(new_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_PPE<<4);
+	}
+	old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+	if(old_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_PPE<<4);
+	}
+	if (val == CPUFREQ_PRECHANGE){
+		ret = ppa_pwm_prechange(IFX_PMCU_MODULE_PPE, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_PPE<<4);
+		}
+		ret = ppa_pwm_state_set(new_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_PPE<<4);
+		}
+	} else if (val == CPUFREQ_POSTCHANGE){
+		ret = ppa_pwm_postchange(IFX_PMCU_MODULE_PPE, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_PPE<<4);
+		}
+	}else{
+		return NOTIFY_OK | (IFX_PMCU_MODULE_PPE<<4);
+	}
+	return NOTIFY_OK | (IFX_PMCU_MODULE_PPE<<4);
+}
+#endif
+/* Linux CPUFREQ support end */
+
+#ifdef CONFIG_IFX_PMCU
 /* define dependency list;  state D0D3 means don't care */
 /* static declaration is necessary to let gcc accept this static initialisation. */
 static IFX_PMCU_MODULE_DEP_t depList=
 {
     1,
     {
-        {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3}
+        {IFX_PMCU_MODULE_CPU, 0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3, IFX_PMCU_STATE_D0D3}
     }
 };
+#endif
+
+static IFX_PMCU_PWR_STATE_ENA_t g_pwr_state_ena = IFX_PMCU_PWR_STATE_ON;
 
 /*!
  \brief the callback function by pmcu to request PPA Power Mangement to change to new state
@@ -70,6 +155,9 @@ static IFX_PMCU_MODULE_DEP_t depList=
  */
 static IFX_PMCU_RETURN_t ppa_pwm_state_set(IFX_PMCU_STATE_t pmcuState)
 {
+    if ( g_pwr_state_ena != IFX_PMCU_PWR_STATE_ON )
+        return IFX_PMCU_RETURN_DENIED;
+
     if( ppa_pwm_set_current_state(pmcuState, 0) == IFX_SUCCESS )
         return IFX_PMCU_RETURN_SUCCESS;
     else
@@ -88,7 +176,9 @@ static IFX_PMCU_RETURN_t ppa_pwm_state_set(IFX_PMCU_STATE_t pmcuState)
 static IFX_PMCU_RETURN_t ppa_pwm_state_get(IFX_PMCU_STATE_t *pmcuState)
 {
     if( pmcuState )
+    {
         *pmcuState = ppa_pwm_get_current_status(0);
+    }
 
     return IFX_PMCU_RETURN_SUCCESS;
 }
@@ -104,8 +194,11 @@ static IFX_PMCU_RETURN_t ppa_pwm_state_get(IFX_PMCU_STATE_t *pmcuState)
     \return IFX_PMCU_RETURN_DENIED  Not allowed to operate power state
     \ingroup IFX_PPA_API_PWM
  */
-static IFX_PMCU_RETURN_t  ifx_ppa_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+static IFX_PMCU_RETURN_t  ppa_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
+    if ( g_pwr_state_ena != IFX_PMCU_PWR_STATE_ON )
+        return IFX_PMCU_RETURN_DENIED;
+
     if ( ppa_pwm_pre_set_current_state(newState, 0) == IFX_SUCCESS )
         return IFX_PMCU_RETURN_SUCCESS;
     else
@@ -122,13 +215,46 @@ static IFX_PMCU_RETURN_t  ifx_ppa_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, IF
     \return IFX_PMCU_RETURN_ERROR   Failed to set power state.
     \ingroup IFX_PPA_API_PWM
  */
-static IFX_PMCU_RETURN_t ifx_ppa_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+static IFX_PMCU_RETURN_t ppa_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
+    if ( g_pwr_state_ena != IFX_PMCU_PWR_STATE_ON )
+        return IFX_PMCU_RETURN_DENIED;
+
     if ( ppa_pwm_post_set_current_state(newState, 0) == IFX_SUCCESS )
         return IFX_PMCU_RETURN_SUCCESS;
     else
         return IFX_PMCU_RETURN_DENIED;
 }
+
+
+/*!
+ \brief callback function by pmcu to enable/disable power saving feature
+    \param   pmcuPwrStateEna        New state.
+    \return IFX_PMCU_RETURN_SUCCESS Enable/disable power saving feature successfully.
+    \return IFX_PMCU_RETURN_ERROR   Failed to enable/disable power saving feature.
+    \ingroup IFX_PPA_API_PWM
+ */
+static IFX_PMCU_RETURN_t ppa_pwm_feature_switch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna)
+{
+    if ( g_pwr_state_ena != IFX_PMCU_PWR_STATE_ON && pmcuPwrStateEna == IFX_PMCU_PWR_STATE_ON )
+    {
+        ifx_ppa_drv_ppe_pwm_change(1, 1);   //  turn on clock gating
+        g_pwr_state_ena = pmcuPwrStateEna;
+    }
+    if ( g_pwr_state_ena != IFX_PMCU_PWR_STATE_OFF && pmcuPwrStateEna == IFX_PMCU_PWR_STATE_OFF )
+    {
+        ifx_ppa_drv_ppe_pwm_change(0, 1);   //  turn off clock gating
+        if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D0
+            && ppa_pwm_prechange(IFX_PMCU_MODULE_PPE, IFX_PMCU_STATE_D0, ppa_pwm_get_current_status(0)) == IFX_PMCU_RETURN_SUCCESS
+            && ppa_pwm_state_set(IFX_PMCU_STATE_D0) == IFX_PMCU_RETURN_SUCCESS
+            && ppa_pwm_postchange(IFX_PMCU_MODULE_PPE, IFX_PMCU_STATE_D0, ppa_pwm_get_current_status(0)) == IFX_PMCU_RETURN_SUCCESS )
+        {
+        }
+        g_pwr_state_ena = pmcuPwrStateEna;
+    }
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+
 
 /*!
       \brief Request D0 power state when any session is added into table.
@@ -137,8 +263,14 @@ static IFX_PMCU_RETURN_t ifx_ppa_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, IF
 */
 void ifx_ppa_pwm_activate_module(void)
 {
-    if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D0 )
+#ifdef CONFIG_IFX_PMCU
+	if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D0 )
         ifx_pmcu_state_req(IFX_PMCU_MODULE_PPE, 0, IFX_PMCU_STATE_D0);
+#endif
+#ifdef CONFIG_CPU_FREQ
+	ltq_lxfreq_state_req(IFX_PMCU_MODULE_PPE, 0, IFX_PMCU_STATE_D0);
+#endif
+
 }
 
 /*!
@@ -148,8 +280,13 @@ void ifx_ppa_pwm_activate_module(void)
 */
 void ifx_ppa_pwm_deactivate_module(void)
 {
-    if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D3 && ppa_pwm_pre_set_current_state(IFX_PMCU_STATE_D3, 0) == IFX_SUCCESS )
+#ifdef CONFIG_IFX_PMCU
+    if ( g_pwr_state_ena == IFX_PMCU_PWR_STATE_ON && ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D3 && ppa_pwm_pre_set_current_state(IFX_PMCU_STATE_D3, 0) == IFX_SUCCESS )
         ifx_pmcu_state_req(IFX_PMCU_MODULE_PPE, 0, IFX_PMCU_STATE_D3);
+#endif
+#ifdef CONFIG_CPU_FREQ
+		 ltq_lxfreq_state_req(IFX_PMCU_MODULE_PPE, 0, IFX_PMCU_STATE_D3);
+#endif
 }
 
 /*!
@@ -159,7 +296,8 @@ void ifx_ppa_pwm_deactivate_module(void)
 */
 void ifx_ppa_pwm_init(void)
 {
-    IFX_PMCU_REGISTER_t pmcuRegister;
+#ifdef CONFIG_IFX_PMCU
+	IFX_PMCU_REGISTER_t pmcuRegister;
     ppa_pwm_logic_init();
 
     memset(&pmcuRegister, 0, sizeof(pmcuRegister));
@@ -169,10 +307,11 @@ void ifx_ppa_pwm_init(void)
     pmcuRegister.pmcuModuleDep  = &depList;
 
     /* Register callback function for PMCU*/
-    pmcuRegister.pre                    = ifx_ppa_pwm_prechange;
-    pmcuRegister.ifx_pmcu_state_change  = ppa_pwm_state_set;
-    pmcuRegister.post                   = ifx_ppa_pwm_postchange;
-    pmcuRegister.ifx_pmcu_state_get     = ppa_pwm_state_get;
+    pmcuRegister.pre                        = ppa_pwm_prechange;
+    pmcuRegister.ifx_pmcu_state_change      = ppa_pwm_state_set;
+    pmcuRegister.post                       = ppa_pwm_postchange;
+    pmcuRegister.ifx_pmcu_state_get         = ppa_pwm_state_get;
+    pmcuRegister.ifx_pmcu_pwr_feature_switch= ppa_pwm_feature_switch;
 
     if( ifx_pmcu_register ( &pmcuRegister ) != IFX_PMCU_RETURN_SUCCESS )
     {
@@ -180,7 +319,19 @@ void ifx_ppa_pwm_init(void)
         return ;
     }
 
-    ppa_debug(DBG_ENABLE_MASK_PWM, "ppa pwm init ok !\n");
+#endif
+
+#ifdef CONFIG_CPU_FREQ
+
+    if ( cpufreq_register_notifier(&ppa_pwm_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+        ppa_debug(DBG_ENABLE_MASK_ERR, "Fail in registering ppa pwm to CPUFREQ\n");                
+        return;                                                                                    
+    }                                                                                              
+    list_add_tail(&ppa_pwm_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);                        
+                                                                                                   
+#endif
+
+	ppa_debug(DBG_ENABLE_MASK_PWM, "ppa pwm init ok !\n");
 }
 
 
@@ -191,11 +342,21 @@ void ifx_ppa_pwm_init(void)
 */
 void ifx_ppa_pwm_exit(void)
 {
+#ifdef CONFIG_IFX_PMCU
     IFX_PMCU_REGISTER_t pmcuUnRegister;
 
     memset (&pmcuUnRegister, 0, sizeof(pmcuUnRegister));
     pmcuUnRegister.pmcuModule   = IFX_PMCU_MODULE_PPE;
     pmcuUnRegister.pmcuModuleNr = 0;
     ifx_pmcu_unregister(&pmcuUnRegister);
-    ppa_debug(DBG_ENABLE_MASK_PWM, "ppa pwm exit !\n");
+#endif
+
+#ifdef CONFIG_CPU_FREQ
+    if ( cpufreq_unregister_notifier(&ppa_pwm_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+    ppa_debug(DBG_ENABLE_MASK_ERR, "Fail in unregistering ppa pwm from CPUFREQ\n");                  
+    }                                                                                                
+    list_del(&ppa_pwm_lxfreq_mod_g.list);                                                            
+#endif                                                                                               
+
+	ppa_debug(DBG_ENABLE_MASK_PWM, "ppa pwm exit !\n");
 }

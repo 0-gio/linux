@@ -204,6 +204,16 @@ void ifxusb_host_core_init(ifxusb_core_if_t *_core_if, ifxusb_params_t  *_params
 		_core_if->params.oc_hy           =  _params->oc_hy;
 	#endif
 
+	#if  defined(__IS_VR9__) || defined(__IS_AR10__)
+		_core_if->params.ana_disconnect_threshold        =  _params->ana_disconnect_threshold;
+		_core_if->params.ana_squelch_threshold           =  _params->ana_squelch_threshold;
+		_core_if->params.ana_transmitter_crossover       =  _params->ana_transmitter_crossover;
+		_core_if->params.ana_transmitter_impedance       =  _params->ana_transmitter_impedance;
+		_core_if->params.ana_transmitter_dc_voltage      =  _params->ana_transmitter_dc_voltage;
+		_core_if->params.ana_transmitter_risefall_time   =  _params->ana_transmitter_risefall_time;
+		_core_if->params.ana_transmitter_pre_emphasis    =  _params->ana_transmitter_pre_emphasis;
+	#endif
+
 	usbcfg.d32 = ifxusb_rreg(&global_regs->gusbcfg);
 //	usbcfg.b.ulpi_ext_vbus_drv = 1;
 	usbcfg.b.term_sel_dl_pulse = 0;
@@ -705,26 +715,30 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 			int32_t retval=1;
 			if(_irq==IFXUSB1_OC_IRQ)
 			{
+				disable_irq_nosync(IFXUSB1_OC_IRQ);
 				if(oc1_int_installed==0)      //not installed
 				{
+//					enable_irq(IFXUSB1_OC_IRQ);
 				}
 				else if(oc1_int_installed==1) //disabled
 				{
+//					enable_irq(IFXUSB1_OC_IRQ);
 				}
 				else if(oc1_int_installed==2) //stablizing
 				{
-					disable_irq_nosync(IFXUSB1_OC_IRQ);
 					mod_timer(&oc1_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 					oc1_int_installed=3;
 				}
 				else if(oc1_int_installed==3) // sleeping
 				{
+//					enable_irq(IFXUSB1_OC_IRQ);
 				}
 				else if(oc1_int_installed==4) //
 				{
 					oc1_int_count++;
 					if(oc1_int_count>=OC_Timer_Max)
 					{
+//						enable_irq(IFXUSB1_OC_IRQ);
 						IFX_DEBUGP("OC INTERRUPT port #1\n");
 						oc_int_target_1->flags.b.port_over_current_change = 1;
 						ifxusb_vbus_off(&oc_int_target_1->core_if);
@@ -732,37 +746,41 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 					}
 					else
 					{
-						disable_irq_nosync(IFXUSB1_OC_IRQ);
 						mod_timer(&oc1_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 						oc1_int_installed=5;
 					}
 				}
 				else if(oc1_int_installed==5) // Stable sleeping
 				{
+//					enable_irq(IFXUSB1_OC_IRQ);
 				}
 			}
 			else
 			{
+				disable_irq_nosync(IFXUSB2_OC_IRQ);
 				if(oc2_int_installed==0)      //not installed
 				{
+//					enable_irq(IFXUSB2_OC_IRQ);
 				}
 				else if(oc2_int_installed==1) //disabled
 				{
+//					enable_irq(IFXUSB2_OC_IRQ);
 				}
 				else if(oc2_int_installed==2) //stablizing
 				{
-					disable_irq_nosync(IFXUSB2_OC_IRQ);
 					mod_timer(&oc2_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 					oc2_int_installed=3;
 				}
 				else if(oc2_int_installed==3) // sleeping
 				{
+//					enable_irq(IFXUSB2_OC_IRQ);
 				}
 				else if(oc2_int_installed==4) //
 				{
 					oc2_int_count++;
 					if(oc2_int_count>=OC_Timer_Max)
 					{
+//						enable_irq(IFXUSB2_OC_IRQ);
 						IFX_DEBUGP("OC INTERRUPT port #2\n");
 						oc_int_target_2->flags.b.port_over_current_change = 1;
 						ifxusb_vbus_off(&oc_int_target_2->core_if);
@@ -770,13 +788,13 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 					}
 					else
 					{
-						disable_irq_nosync(IFXUSB2_OC_IRQ);
 						mod_timer(&oc2_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 						oc2_int_installed=5;
 					}
 				}
 				else if(oc2_int_installed==5) // Stable sleeping
 				{
+//					enable_irq(IFXUSB2_OC_IRQ);
 				}
 			}
 			return IRQ_RETVAL(retval);
@@ -794,9 +812,6 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 				{
 					if(port==1)
 					{
-						#if defined(__IS_AR10__)
-							set_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-						#endif //defined(__IS_AR10__)
 						oc1_int_installed=2;
 						init_timer(&oc1_retry_timer);
 						oc1_retry_timer.function = oc_retry_timer_func;
@@ -825,9 +840,6 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 					}
 					else
 					{
-						#if defined(__IS_AR10__)
-							set_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-						#endif //defined(__IS_AR10__)
 						oc2_int_installed=2;
 						init_timer(&oc2_retry_timer);
 						oc2_retry_timer.function = oc_retry_timer_func;
@@ -875,18 +887,12 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 		{
 			if(port==1)
 			{
-				#if defined(__IS_AR10__)
-					clear_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				#endif //defined(__IS_AR10__)
 				disable_irq_nosync(IFXUSB1_OC_IRQ);
 				if(oc1_int_installed)
 					oc1_int_installed=1;
 			}
 			else
 			{
-				#if defined(__IS_AR10__)
-					clear_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				#endif //defined(__IS_AR10__)
 				disable_irq_nosync(IFXUSB2_OC_IRQ);
 				if(oc2_int_installed)
 					oc2_int_installed=1;
@@ -1000,28 +1006,55 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 		{
 			//ifxhcd_hcd_t *ifxhcd= _dev;
 			int32_t retval=1;
+			#if defined(__IS_DUAL_OC__)
+				#if defined(__IS_FIRST__)
+					disable_irq_nosync(IFXUSB1_OC_IRQ);
+				#else
+					disable_irq_nosync(IFXUSB2_OC_IRQ);
+				#endif
+			#else
+				disable_irq_nosync(IFXUSB_OC_IRQ);
+			#endif
 			if(oc_int_installed==0)      //not installed
-			{
-			}
-			else if(oc_int_installed==1) //disabled
-			{
-			}
-			else if(oc_int_installed==2) //stablizing
 			{
 				#if defined(__IS_DUAL_OC__)
 					#if defined(__IS_FIRST__)
-						disable_irq_nosync(IFXUSB1_OC_IRQ);
+						enable_irq(IFXUSB1_OC_IRQ);
 					#else
-						disable_irq_nosync(IFXUSB2_OC_IRQ);
+						enable_irq(IFXUSB2_OC_IRQ);
 					#endif
 				#else
-					disable_irq_nosync(IFXUSB_OC_IRQ);
+					enable_irq(IFXUSB_OC_IRQ);
 				#endif
+			}
+			else if(oc_int_installed==1) //disabled
+			{
+				#if defined(__IS_DUAL_OC__)
+					#if defined(__IS_FIRST__)
+						enable_irq(IFXUSB1_OC_IRQ);
+					#else
+						enable_irq(IFXUSB2_OC_IRQ);
+					#endif
+				#else
+					enable_irq(IFXUSB_OC_IRQ);
+				#endif
+			}
+			else if(oc_int_installed==2) //stablizing
+			{
 				mod_timer(&oc_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 				oc_int_installed=3;
 			}
 			else if(oc_int_installed==3) // sleeping
 			{
+				#if defined(__IS_DUAL_OC__)
+					#if defined(__IS_FIRST__)
+						enable_irq(IFXUSB1_OC_IRQ);
+					#else
+						enable_irq(IFXUSB2_OC_IRQ);
+					#endif
+				#else
+					enable_irq(IFXUSB_OC_IRQ);
+				#endif
 			}
 			else if(oc_int_installed==4) //
 			{
@@ -1031,11 +1064,14 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 					#if defined(__IS_DUAL_OC__)
 						#if defined(__IS_FIRST__)
 							IFX_DEBUGP("OC INTERRUPT port #1\n");
+							enable_irq(IFXUSB1_OC_IRQ);
 						#else
 							IFX_DEBUGP("OC INTERRUPT port #2\n");
+							enable_irq(IFXUSB2_OC_IRQ);
 						#endif
 					#else
 						IFX_DEBUGP("OC INTERRUPT\n");
+						enable_irq(IFXUSB_OC_IRQ);
 					#endif
 					#ifdef __IS_DUAL__
 						oc_int_target_1->flags.b.port_over_current_change = 1;
@@ -1058,21 +1094,21 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 				}
 				else
 				{
-					#if defined(__IS_DUAL_OC__)
-						#if defined(__IS_FIRST__)
-							disable_irq_nosync(IFXUSB1_OC_IRQ);
-						#else
-							disable_irq_nosync(IFXUSB2_OC_IRQ);
-						#endif
-					#else
-						disable_irq_nosync(IFXUSB_OC_IRQ);
-					#endif
 					mod_timer(&oc_retry_timer,jiffies +  HZ/OC_Timer_Sleep);
 					oc_int_installed=5;
 				}
 			}
 			else if(oc_int_installed==5) // Stable sleeping
 			{
+				#if defined(__IS_DUAL_OC__)
+					#if defined(__IS_FIRST__)
+						enable_irq(IFXUSB1_OC_IRQ);
+					#else
+						enable_irq(IFXUSB2_OC_IRQ);
+					#endif
+				#else
+					enable_irq(IFXUSB_OC_IRQ);
+				#endif
 			}
 			return IRQ_RETVAL(retval);
 		}
@@ -1088,13 +1124,6 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 			#else
 				IFX_DEBUGPL( DBG_CIL, "registering (overcurrent) handler irq%d\n", IFXUSB_OC_IRQ);
 			#endif
-			#if defined(__IS_AR10__)
-				#if   defined (__IS_FIRST__)
-					set_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				#elif defined (__IS_SECOND__)
-					set_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				#endif
-			#endif //defined(__IS_AR10__) && defined (__IS_HOST__)
 
 			#ifdef __IS_DUAL__
 			if(oc_int_target_1 || oc_int_target_2)
@@ -1161,13 +1190,6 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 
 		void ifxusb_oc_int_off(void)
 		{
-			#if defined(__IS_AR10__)
-				#if   defined (__IS_FIRST__)
-					clear_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				#elif defined (__IS_SECOND__)
-					clear_bit (AR10_USBCFG_OC_EN_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				#endif
-			#endif //defined(__IS_AR10__) && defined (__IS_HOST__)
 			#if defined(__IS_DUAL_OC__)
 				#if defined(__IS_FIRST__)
 				disable_irq_nosync(IFXUSB1_OC_IRQ);

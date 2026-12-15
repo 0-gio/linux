@@ -38,6 +38,7 @@
 
 #include <crypto/algapi.h>
 #include <linux/interrupt.h>
+#include <linux/workqueue.h>
 
 #define IFXDEU_ALIGNMENT 16
 
@@ -45,12 +46,12 @@
 #define CLC_START IFX_DEU_CLK
 #define IFXDEU_CRA_PRIORITY	300
 #define IFXDEU_COMPOSITE_PRIORITY 400
-//#define KSEG1                         0xA0000000
 #define IFX_PMU_ENABLE 1
 #define IFX_PMU_DISABLE 0
 
 #define CRYPTO_DIR_ENCRYPT 1
 #define CRYPTO_DIR_DECRYPT 0
+
 
 #define AES_IDLE 0
 #define AES_BUSY 1
@@ -61,8 +62,18 @@
 #define DES_STARTED 2
 #define DES_COMPLETED 3
 
+#define AES_INIT 0
+#define DES_INIT 1
+#define SHA1_INIT 2
+#define MD5_INIT 3
+#define SHA1_HMAC_INIT 4
+#define MD5_HMAC_INIT 5
+#define ARC4_INIT 6
+
 #define PROCESS_SCATTER 1
 #define PROCESS_NEW_PACKET 2
+
+#define HASH_START   IFX_HASH_CON
 
 #define START_DEU_POWER        \
     do {                       \
@@ -124,14 +135,17 @@ void __exit deu_fini (void);
 int deu_dma_init (void);
 
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+extern spinlock_t global_deu_lock;
 extern spinlock_t pwr_lock;
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
-#define PWR_CRTCL_SECT_INIT  spin_lock_init(&pwr_lock)
-#define PWR_CRTCL_SECT_START spin_lock_irqsave(&pwr_lock, flag)
-#define PWR_CRTCL_SECT_END   spin_unlock_irqrestore(&pwr_lock, flag)
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
+
+#define CRYPTO_STARTED 0x20
+#define CRYPTO_IDLE    0x21
+
+#define CRTCL_SECT_INIT        spin_lock_init(&global_deu_lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&global_deu_lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&global_deu_lock, flag)
 
 #define DEU_WAKELIST_INIT(queue) \
     init_waitqueue_head(&queue)
@@ -166,9 +180,12 @@ typedef struct deu_drv_priv {
     volatile long      aes_event_flags;
     volatile long      deu_event_flags;
     int                event_src;
+	int 			   mode;
+	u8 				   *iv_arg;
     u32                *deu_rx_buf;
     u32                *outcopy;
     u32                deu_rx_len;
+	u32				   rx_aligned_len;
 
     struct aes_priv    *aes_dataptr;
     struct des_priv    *des_dataptr;
@@ -178,12 +195,10 @@ typedef struct deu_drv_priv {
 /**
  *	struct aes_priv_t - ASYNC AES
  *	@lock: spinlock lock
- *	@lock_flag: flag for spinlock activities
  *	@list: crypto queue API list
  *	@hw_status: DEU hw status flag 
  *	@aes_wait_flag: flag for sleep queue
  *	@aes_wait_queue: queue attributes for aes
- *	@bytes_processed: number of bytes to process by DEU
  *	@aes_pid: pid number for AES thread
  *	@aes_sync: atomic wait sync for AES
  *
@@ -195,7 +210,7 @@ typedef struct {
     unsigned int hw_status;
     volatile long aes_wait_flag;
     wait_queue_head_t aes_wait_queue;
-
+    
     pid_t aes_pid;
 
     struct tasklet_struct aes_task;
@@ -203,14 +218,14 @@ typedef struct {
 } aes_priv_t;
 
 /**
- *      struct des_priv_t - ASYNC DES
- *      @lock: spinlock lock
- *      @list: crypto queue API list
- *      @hw_status: DEU hw status flag
- *      @des_wait_flag: flag for sleep queue
- *      @des_wait_queue: queue attributes for des
- *      @des_pid: pid number for DES thread
- *      @des_sync: atomic wait sync for DES
+ *	struct des_priv_t - ASYNC DES
+ *	@lock: spinlock lock
+ *	@list: crypto queue API list
+ *	@hw_status: DEU hw status flag 
+ *	@des_wait_flag: flag for sleep queue
+ *	@des_wait_queue: queue attributes for des
+ *	@des_pid: pid number for DES thread
+ *	@des_sync: atomic wait sync for DES
  *
 */
 
@@ -228,5 +243,4 @@ typedef struct {
 } des_priv_t;
     
 #endif	/* IFXMIPS_DEU_H */
-
 

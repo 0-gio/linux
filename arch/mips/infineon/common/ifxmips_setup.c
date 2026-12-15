@@ -45,7 +45,9 @@ extern void prom_printf(const char *, ...);
 extern unsigned int ifx_get_cpu_hz(void);
 extern void ifx_reboot_setup(void);
 #ifdef CONFIG_KGDB
+ #ifndef CONFIG_LTQ_KGDB_SUPPORT
   extern int kgdb_serial_init(void);
+ #endif
 #endif
 
 
@@ -63,7 +65,7 @@ void __init bus_error_init(void)
 
 static inline long get_counter_resolution(void)
 {
-#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)
     volatile long res;
     __asm__ __volatile__(
         ".set   push\n"
@@ -133,8 +135,10 @@ void __init plat_mem_setup(void)
 #endif
 
 #ifdef CONFIG_KGDB
+ #ifndef CONFIG_LTQ_KGDB_SUPPORT
     kgdb_serial_init();
     prom_printf("\n===>Please connect GDB to console tty0\n");
+ #endif
 #endif
 }
 

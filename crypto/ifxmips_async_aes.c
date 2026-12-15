@@ -40,8 +40,6 @@
  \brief IFX AES driver Functions
 */
 
-
-
 #include <linux/wait.h>
 #include <linux/crypto.h>
 #include <linux/kernel.h>
@@ -85,18 +83,12 @@ extern u32 *aes_buff_in;
 extern u32 *aes_buff_out;
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
-spinlock_t aes_lock;
-#define CRTCL_SECT_INIT        spin_lock_init(&aes_lock)
-#define CRTCL_SECT_START       spin_lock_irqsave(&aes_lock, flag)
-#define CRTCL_SECT_END         spin_unlock_irqrestore(&aes_lock, flag)
-
 /* Definition of constants */
-//#define AES_START   IFX_AES_CON
 #define AES_MIN_KEY_SIZE    16
 #define AES_MAX_KEY_SIZE    32
 #define AES_BLOCK_SIZE      16
 #define CTR_RFC3686_NONCE_SIZE    4
-#define CTR_RFC3686_IV_SIZE       8
+#define CTR_RFC3686_IV_SIZE      8 
 #define CTR_RFC3686_MAX_KEY_SIZE  (AES_MAX_KEY_SIZE + CTR_RFC3686_NONCE_SIZE)
 
 #ifdef CRYPTO_DEBUG
@@ -106,11 +98,9 @@ extern char debug_level;
 #define DPRINTF(level, format, args...)
 #endif /* CRYPTO_DEBUG */
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 extern void powerup_deu(int crypto);
 extern void powerdown_deu(int crypto);
 extern void deu_dma_priv_init(void);
-#endif
 
 static int disable_multiblock = 0;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,0)
@@ -135,16 +125,14 @@ int aes_memory_allocate(int value);
 int des_memory_allocate(int value);
 void memory_release(u32 *addr);
 
-
 struct aes_ctx {
     int key_length;
     u32 buf[AES_MAX_KEY_SIZE];
     u8 nonce[CTR_RFC3686_NONCE_SIZE];
-
 };
 
 struct aes_container {
-    u8 *iv;
+    u8 iv[AES_BLOCK_SIZE];
     u8 *src_buf;
     u8 *dst_buf;
 
@@ -153,8 +141,10 @@ struct aes_container {
     int complete;
     int flag;
 
+    u32 req_bytes;
     u32 bytes_processed;
     u32 nbytes;
+	u32 scatterbytes; /* scatterlist bytes */
 
     struct ablkcipher_request arequest;
  
@@ -162,12 +152,37 @@ struct aes_container {
 
 aes_priv_t *aes_queue;
 extern deu_drv_priv_t deu_dma_priv;
+static int algo_status;
+static spinlock_t power_lock;
 
-void hexdump(unsigned char *buf, unsigned int len)
+
+void set_aes_algo_status(unsigned int aes_algo, int cmd)
+{ 
+	unsigned long flag;
+
+	spin_lock_irqsave(&power_lock, flag);
+    algo_status = cmd;
+	spin_unlock_irqrestore(&power_lock, flag);
+}
+
+int read_aes_algo_status(void)
 {
-        print_hex_dump(KERN_CONT, "", DUMP_PREFIX_OFFSET,
-                        16, 1,
-                        buf, len, false);
+	unsigned long flag;
+	int status;
+
+	spin_lock_irqsave(&power_lock, flag);
+    status = algo_status;
+	spin_unlock_irqrestore(&power_lock, flag);
+    
+	return status;
+}
+
+
+static void hexdump(unsigned char *buf, unsigned int len)
+{
+	print_hex_dump(KERN_CONT, "", DUMP_PREFIX_OFFSET,
+					16, 1,
+					buf, len, false);
 }
 
 /*! \fn void lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg, u8 *iv_arg, 
@@ -187,22 +202,23 @@ void hexdump(unsigned char *buf, unsigned int len)
 static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
                             u8 *iv_arg, size_t nbytes, int encdec, int mode)
 {
-    /*~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
     volatile struct aes_t *aes = (volatile struct aes_t *) AES_START;
     struct aes_ctx *ctx = (struct aes_ctx *)ctx_arg;
     u32 *in_key = ctx->buf;
     unsigned long flag;
-    /*~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
     int key_len = ctx->key_length;
 
     volatile struct deu_dma_t *dma = (struct deu_dma_t *) IFX_DEU_DMA_CON;
     struct dma_device_info *dma_device = ifx_deu[0].dma_device;
     deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_device->priv;
     int wlen = 0;
-    //u32 *outcopy = NULL;
+	unsigned int bsize = nbytes;
     u32 *dword_mem_aligned_in = NULL;
 
-    CRTCL_SECT_START;
+    set_aes_algo_status(AES_INIT, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
+    
+	CRTCL_SECT_START;
 
     /* 128, 192 or 256 bit key length */
     aes->controlr.K = key_len / 8 - 2;
@@ -232,6 +248,7 @@ static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     }
     else {
         printk (KERN_ERR "[%s %s %d]: Invalid key_len : %d\n", __FILE__, __func__, __LINE__, key_len);
+		hexdump ((u8 *)in_key, key_len);
         CRTCL_SECT_END;
         return -EINVAL;
     }
@@ -242,14 +259,14 @@ static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     aes->controlr.PNK = 1;
 
     while (aes->controlr.BUS) {
-        // this will not take long
     }
+
     AES_DMA_MISC_CONFIG();
-
-    aes->controlr.E_D = !encdec;    //encryption
-    aes->controlr.O = mode; //0 ECB 1 CBC 2 OFB 3 CFB 4 CTR 
-
-    //aes->controlr.F = 128; //default; only for CFB and OFB modes; change only for customer-specific apps
+    aes->controlr.E_D = !encdec;    
+	/* 0 ECB 1 CBC 2 OFB 3 CFB 4 CTR */
+    aes->controlr.O = mode; 
+    /* aes->controlr.F = 128; //default; only for CFB and OFB modes; change only for customer-specific apps */
+	
     if (mode > 0) {
         aes->IV3R = DEU_ENDIAN_SWAP(*(u32 *) iv_arg);
         aes->IV2R = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
@@ -257,25 +274,29 @@ static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         aes->IV0R = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 3));
     };
 
+    if (bsize % AES_BLOCK_SIZE) 
+		nbytes = bsize - (bsize % AES_BLOCK_SIZE) + AES_BLOCK_SIZE;
 
     /* Prepare Rx buf length used in dma psuedo interrupt */
     deu_priv->deu_rx_buf = (u32 *)out_arg;
-    deu_priv->deu_rx_len = nbytes;
+    deu_priv->deu_rx_len = bsize;
+    deu_priv->rx_aligned_len = nbytes;
+	deu_priv->iv_arg = iv_arg;
+	deu_priv->mode = mode; 
    
     /* memory alignment issue */ 
     dword_mem_aligned_in = (u32 *) DEU_DWORD_REORDERING(in_arg, aes_buff_in, BUFFER_IN, nbytes);
-
-    dma->controlr.ALGO = 1;   //AES
+	
+    dma->controlr.ALGO = 1;
     dma->controlr.BS = 0;
     aes->controlr.DAU = 0;
     dma->controlr.EN = 1;
 
-    while (aes->controlr.BUS) {
-         // wait for AES to be ready
-    };
-
     deu_priv->outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, aes_buff_out, BUFFER_OUT, nbytes);
     deu_priv->event_src = AES_ASYNC_EVENT;
+
+    while (aes->controlr.BUS) {
+    };
 
     wlen = dma_device_write (dma_device, (u8 *)dword_mem_aligned_in, nbytes, NULL);
     if (wlen != nbytes) {
@@ -285,17 +306,7 @@ static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         return -EINVAL;
     }
 
-   // WAIT_AES_DMA_READY();
-
     CRTCL_SECT_END;
-
-    if (mode > 0) {
-        *((u32 *) iv_arg) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg));
-        *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
-        *((u32 *) iv_arg + 2) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 2));
-        *((u32 *) iv_arg + 3) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 3));
-    }
-   
     return -EINPROGRESS;	
 }
 
@@ -309,15 +320,15 @@ static int lq_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 
 static int count_sgs(struct scatterlist *sl, unsigned int total_bytes)
 {
-        int i = 0;
+	int i = 0;
 
-        do {
-                total_bytes -= sl[i].length;
-                i++;
+	do {
+		total_bytes -= sl[i].length;
+		i++;
 
-        } while (total_bytes > 0);
+	} while (total_bytes > 0);
 
-        return i;
+	return i;
 }
 
 /* \fn void lq_sg_init(struct scatterlist *src,
@@ -331,15 +342,24 @@ static int count_sgs(struct scatterlist *sl, unsigned int total_bytes)
 static void lq_sg_init(struct aes_container *aes_con,struct scatterlist *src,
                        struct scatterlist *dst)
 {
+    void *dst_page, *src_page;
+	unsigned int src_offset, dst_offset;
 
-    struct page *dst_page, *src_page;
+    /* to circumvent the packets bigger than MAX DMA transfer size */
+	if (aes_con->req_bytes > src->length) {
+	    src_offset = (src->length - aes_con->scatterbytes);
+		dst_offset = (dst->length - aes_con->scatterbytes);
+	}
+	else {
+	    src_offset = 0;
+		dst_offset = 0;
+	}
 
     src_page = sg_virt(src);
-    aes_con->src_buf = (char *) src_page;
+    aes_con->src_buf = (char *) src_page + src_offset;
 
     dst_page = sg_virt(dst);
-    aes_con->dst_buf = (char *) dst_page;
-
+    aes_con->dst_buf = (char *) dst_page + dst_offset;
 }
 
 
@@ -350,18 +370,7 @@ static void lq_sg_init(struct aes_container *aes_con,struct scatterlist *src,
 
 static void lq_sg_complete(struct aes_container *aes_con) 
 {
-    unsigned long queue_flag;
-
-    spin_lock_irqsave(&aes_queue->lock, queue_flag);
-    kfree(aes_con);
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    if (aes_queue->list.qlen == 0) {
-        spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-        powerdown_deu(AES_INIT);
-        return;
-    }
-#endif
-    spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+	kfree(aes_con);
 }
 
 /* \fn static inline struct aes_container *aes_container_cast (
@@ -372,7 +381,7 @@ static void lq_sg_complete(struct aes_container *aes_con)
  * \return *aes_cointainer The function pointer to aes_container
 */
 static inline struct aes_container *aes_container_cast (
-		struct ablkcipher_request *areq)
+				struct ablkcipher_request *areq)
 {
     return container_of(areq, struct aes_container, arequest);
 }
@@ -394,11 +403,12 @@ static int process_next_packet(struct aes_container *aes_con, struct ablkcipher_
     u8 *iv;
     int mode, dir, err = -EINVAL;
     unsigned long queue_flag;
-    u32 inc, nbytes, remain, chunk_size;
     struct scatterlist *src = NULL;
     struct scatterlist *dst = NULL;
     struct crypto_ablkcipher *cipher;
     struct aes_ctx *ctx;
+    u32 inc, nbytes, remain, chunk_size;
+    u32 scatterbytes = aes_con->scatterbytes;
 
     spin_lock_irqsave(&aes_queue->lock, queue_flag);
 
@@ -407,20 +417,33 @@ static int process_next_packet(struct aes_container *aes_con, struct ablkcipher_
     iv = aes_con->iv;
  
     if (state & PROCESS_SCATTER) {
-        src = scatterwalk_sg_next(areq->src);
-        dst = scatterwalk_sg_next(areq->dst);
+        if (scatterbytes == 0) {
+            src = scatterwalk_sg_next(areq->src);
+            dst = scatterwalk_sg_next(areq->dst);
+
+			aes_con->scatterbytes = src->length;
  
-        if (!src || !dst) {
-            spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-            return 1;
-        }
+            if (!src || !dst) {
+                spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+                return 1;
+            }
+	    }
+		else {
+            src = areq->src;
+			dst = areq->dst;
+		}
     }
     else if (state & PROCESS_NEW_PACKET) { 
         src = areq->src;
         dst = areq->dst;
+		aes_con->req_bytes = areq->nbytes;
     }
 
-    remain = aes_con->bytes_processed;
+    if ((state & PROCESS_SCATTER) && (scatterbytes != 0))
+        remain = scatterbytes;
+    else
+ 		remain = aes_con->bytes_processed;
+
     chunk_size = src->length;
 
     if (remain > DEU_MAX_PACKET_SIZE)
@@ -441,18 +464,29 @@ static int process_next_packet(struct aes_container *aes_con, struct ablkcipher_
     lq_sg_init(aes_con, src, dst);
 
     nbytes = aes_con->nbytes;
-
-    //printk("debug - Line: %d, func: %s, reqsize: %d, scattersize: %d\n",
-    //          __LINE__, __func__, nbytes, chunk_size);
+	aes_con->scatterbytes -= inc;
 
     cipher = crypto_ablkcipher_reqtfm(areq);
     ctx = crypto_ablkcipher_ctx(cipher);
 
+    /* printk("\ndebug - Line: %d, func: %s, reqsize: %d, scattersize: %d, scatterbytes %d\n",
+   	*              __LINE__, __func__, nbytes, chunk_size, aes_con->scatterbytes);
+	*/
+	
+	/* For some reason, virt mem given may at times be out of bounds 
+	 * causing a kernel oops. Only happens in RFC3686-CTR mode and a fix is 
+	 * made by forcing the memory to be  accessible again in the 0x8000000 range
+	 */
+	if (!(((u32) aes_con->src_buf ) & 0x80000000)) {
+		aes_con->src_buf = (((u32)aes_con->src_buf) | 0x80000000);
+		aes_con->dst_buf = (((u32)aes_con->dst_buf) | 0x80000000);
+	}
 
     if (aes_queue->hw_status == AES_IDLE)
         aes_queue->hw_status = AES_STARTED;
 
     aes_con->bytes_processed -= aes_con->nbytes;
+
     err = ablkcipher_enqueue_request(&aes_queue->list, &aes_con->arequest);
     if (err == -EBUSY) {
         spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
@@ -463,122 +497,129 @@ static int process_next_packet(struct aes_container *aes_con, struct ablkcipher_
 
     spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
 
-    err = lq_deu_aes_core(ctx, aes_con->dst_buf, aes_con->src_buf, iv, nbytes, dir, mode);
-    return err;
+    return lq_deu_aes_core(ctx, aes_con->dst_buf, aes_con->src_buf, iv, nbytes, dir, mode);
 
 }
 
-/* \fn static void process_queue (unsigned long data)
- * \ingroup IFX_AES_FUNCTIONS
- * \brief tasklet to signal the dequeuing of the next packet to be processed
- * \param unsigned long data Not used
- * \return void 
-*/
-
-static void process_queue(unsigned long data)
-{
-
-    DEU_WAKEUP_EVENT(deu_dma_priv.deu_thread_wait, AES_ASYNC_EVENT,
-                deu_dma_priv.aes_event_flags);
-}
-
-
-/* \fn static int aes_crypto_thread (void *data)
+/* \fn static void process_queue(unsigned long data)
  * \ingroup IFX_AES_FUNCTIONS
  * \brief AES thread that handles crypto requests from upper layer & DMA
  * \param *data Not used
- * \return -EINVAL: DEU failure, -EBUSY: DEU HW busy, 0: exit thread
+ * \return 
 */
-static int aes_crypto_thread (void *data)
+static void process_queue(unsigned long data)
 {
     struct aes_container *aes_con = NULL;
     struct ablkcipher_request *areq = NULL;
     int err;
-    unsigned long queue_flag;
-    
-    daemonize("lq_aes_thread");
-    printk("AES Queue Manager Starting\n");
+    unsigned long queue_flag, flag;
+	u8 *iv_arg;
+    struct dma_device_info *dma_device = ifx_deu[0].dma_device;
+    volatile struct aes_t *aes = (volatile struct aes_t *) AES_START;
+    deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_device->priv;
+      
+proc_aes_pkt:
+	spin_lock_irqsave(&aes_queue->lock, queue_flag);
 
-    while (1)
-    {
-        DEU_WAIT_EVENT(deu_dma_priv.deu_thread_wait, AES_ASYNC_EVENT, 
-                       deu_dma_priv.aes_event_flags);
-
-        spin_lock_irqsave(&aes_queue->lock, queue_flag);
-   
-        /* wait to prevent starting a crypto session before
-        * exiting the dma interrupt thread.
-        */
-        if (aes_queue->hw_status == AES_STARTED) {
-            areq = ablkcipher_dequeue_request(&aes_queue->list);
-            aes_con = aes_container_cast(areq);
-            aes_queue->hw_status = AES_BUSY;
-        }
-        else if (aes_queue->hw_status == AES_IDLE) {
-            areq = ablkcipher_dequeue_request(&aes_queue->list);
-            aes_con = aes_container_cast(areq);
-            aes_queue->hw_status = AES_STARTED;
-        }
-        else if (aes_queue->hw_status == AES_BUSY) {
-            areq = ablkcipher_dequeue_request(&aes_queue->list);
-            aes_con = aes_container_cast(areq);
+	if (aes_queue->hw_status == AES_COMPLETED) {
+		spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+		lq_sg_complete(aes_con);
+		aes_queue->hw_status = AES_IDLE;
+		areq->base.complete(&areq->base, 0);
+		return;
 	}
-        else if (aes_queue->hw_status == AES_COMPLETED) {
-            lq_sg_complete(aes_con);
-            aes_queue->hw_status = AES_IDLE;
-            areq->base.complete(&areq->base, 0);
-            spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-	    return 0;
+	else if (aes_queue->hw_status == AES_STARTED) {
+		areq = ablkcipher_dequeue_request(&aes_queue->list);
+		aes_con = aes_container_cast(areq);
+		aes_queue->hw_status = AES_BUSY;
 	}
-        //printk("debug ln: %d, bytes proc: %d\n", __LINE__, aes_con->bytes_processed);
-        spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-
-        if (!aes_con) {
-           printk("AES_CON return null\n");
-           goto aes_done;
+	else if (aes_queue->hw_status == AES_IDLE) {
+		areq = ablkcipher_dequeue_request(&aes_queue->list);
+		aes_con = aes_container_cast(areq);
+		aes_queue->hw_status = AES_STARTED;
+	}
+	else {
+		areq = ablkcipher_dequeue_request(&aes_queue->list);
+		aes_con = aes_container_cast(areq);
 	}
 
-        if (aes_con->bytes_processed == 0) {
-            goto aes_done;
-        }
-       
-        /* Process new packet or the next packet in a scatterlist */
-        if (aes_con->flag & PROCESS_NEW_PACKET) {
-           aes_con->flag = PROCESS_SCATTER;
-           err = process_next_packet(aes_con, areq, PROCESS_NEW_PACKET);
-        }
-        else 
-            err = process_next_packet(aes_con, areq, PROCESS_SCATTER);
- 
-        if (err == -EINVAL) {
-            areq->base.complete(&areq->base, err);
-            lq_sg_complete(aes_con);
-            printk("src/dst returned -EINVAL in func: %s\n", __func__);
-        }
-        else if (err > 0) {
-            printk("src/dst returned zero in func: %s\n", __func__);
-            goto aes_done; 
-        }
-        
-	continue;
+	spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+	/* printk("debug ln: %d, bytes proc: %d, qlen: %d, update_iv: %d\n", 
+	*		__LINE__, aes_con->bytes_processed, aes_queue->list.qlen, update_iv);
+	*/
+
+	if (!aes_con) {
+	   printk("AES_CON return null\n");
+	   goto aes_done;
+	}
+
+	/* IV have to be updated here because of async nature of the 
+		driver's datapath */
+	if ((deu_priv->mode > 0)) {
+		CRTCL_SECT_START;
+		iv_arg = deu_priv->iv_arg; 
+
+		*((u32 *) iv_arg) = aes->IV3R;
+		*((u32 *) iv_arg + 1) = aes->IV2R;
+		*((u32 *) iv_arg + 2) = aes->IV1R;
+		*((u32 *) iv_arg + 3) = aes->IV0R;
+		*((u32 *) iv_arg) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg));
+		*((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
+		*((u32 *) iv_arg + 2) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 2));
+		*((u32 *) iv_arg + 3) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 3));
+
+		/*for (i = 0; i < 16; i+=4)
+		 *    printk("IV[%d]:%02x%02x%02x%02x ", i,
+		 *		iv_arg[i], iv_arg[i+1], iv_arg[i+2], iv_arg[i+3]);
+		*/
+		
+		deu_priv->mode = 0;
+		powerdown_deu(AES_INIT);
+		CRTCL_SECT_END;
+		set_aes_algo_status(AES_INIT, CRYPTO_IDLE);
+	}
+
+
+	if (aes_con->bytes_processed == 0) {
+		goto aes_done;
+	}
+
+	/* Process new packet or the next packet in a scatterlist */
+	if (aes_con->flag & PROCESS_NEW_PACKET) {
+	   aes_con->flag = PROCESS_SCATTER;
+	   err = process_next_packet(aes_con, areq, PROCESS_NEW_PACKET);
+	   return;
+	}
+	else { 
+		err = process_next_packet(aes_con, areq, PROCESS_SCATTER);
+		return;
+	}
+	if (err == -EINVAL) {
+		areq->base.complete(&areq->base, err);
+		lq_sg_complete(aes_con);
+		printk("src/dst returned -EINVAL in func: %s\n", __func__);
+	}
+	else if (err > 0) {
+		printk("src/dst returned zero in func: %s\n", __func__);
+		goto aes_done; 
+	}
+
+	return;
 
 aes_done:
-        //printk("debug line - %d, func: %s, qlen: %d\n", __LINE__, __func__, aes_queue->list.qlen);
-        areq->base.complete(&areq->base, 0);    
-        lq_sg_complete(aes_con);
+	areq->base.complete(&areq->base, 0);    
+	lq_sg_complete(aes_con);
+	spin_lock_irqsave(&aes_queue->lock, queue_flag);
+	if (aes_queue->list.qlen > 0) {
+		spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+		goto proc_aes_pkt;
+	}
+	else {
+		aes_queue->hw_status = AES_IDLE;
+	}
+	spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
 
-        spin_lock_irqsave(&aes_queue->lock, queue_flag);
-        if (aes_queue->list.qlen > 0) {
-            spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-            tasklet_schedule(&aes_queue->aes_task); 
-        }
-        else {
-            aes_queue->hw_status = AES_IDLE;
-            spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-        }
-    } //while(1)
-    
-    return 0;
+	return; 
 } 
 
 /* \fn static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq, 
@@ -604,17 +645,13 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
     u32 remain, inc, nbytes = areq->nbytes;
     u32 chunk_bytes = src->length;
     
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    powerup_deu(AES_INIT);
-#endif
- 
     aes_con = (struct aes_container *)kmalloc(sizeof(struct aes_container),
     	                                       GFP_KERNEL);
 
     if (!(aes_con)) {
         printk("Cannot allocate memory for AES container, fn %s, ln %d\n",
 		__func__, __LINE__);
-	return -ENOMEM;
+		return -ENOMEM;
     }
 
     /* AES encrypt/decrypt mode */
@@ -624,12 +661,15 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
         mode = 0;
     }
 
+	aes_con->scatterbytes = src->length;
     aes_con->bytes_processed = nbytes;
+	aes_con->req_bytes = nbytes;
     aes_con->arequest = *(areq);
-    remain = nbytes;
 
-    //printk("debug - Line: %d, func: %s, reqsize: %d, scattersize: %d\n",
-    //        __LINE__, __func__, nbytes, chunk_bytes);
+    /* printk("debug - Line: %d, func: %s, reqsize: %d, scattersize: %d, \n",
+     *        __LINE__, __func__, nbytes, chunk_bytes);
+	 */
+	remain = nbytes;
 
     if (remain > DEU_MAX_PACKET_SIZE) 
        inc = DEU_MAX_PACKET_SIZE;
@@ -639,7 +679,6 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
        inc = remain;
          
     remain -= inc;
-    lq_sg_init(aes_con, src, dst);  
 
     if (remain <= 0)
         aes_con->complete = 1;
@@ -647,9 +686,11 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
         aes_con->complete = 0;
 
     aes_con->nbytes = inc;
-    aes_con->iv = iv;
     aes_con->mode = mode;
     aes_con->encdec = dir;
+ 
+    /* IVs are AES_BLOCK_SIZE large, incl. rfc3686 [NOUNCE | IV | CTR]*/
+	memcpy(aes_con->iv, iv, AES_BLOCK_SIZE);
  
     spin_lock_irqsave(&aes_queue->lock, queue_flag);
 
@@ -660,11 +701,11 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
         err = ablkcipher_enqueue_request(&aes_queue->list, &aes_con->arequest);
 
          /* max queue length reached */
-        if (err == -EBUSY) {
-            spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-            printk("Unable to enqueue request ln: %d, err: %d\n", __LINE__, err);
-             return err;
-         }
+		if (err == -EBUSY) {
+			spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
+			printk("Unable to enqueue request ln: %d, err: %d\n", __LINE__, err);
+			 return err;
+		}
 
         spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
         return -EINPROGRESS;
@@ -672,8 +713,11 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
     else if (aes_queue->hw_status == AES_IDLE) 
         aes_queue->hw_status = AES_STARTED;
 
+    lq_sg_init(aes_con, src, dst);  
     aes_con->flag = PROCESS_SCATTER;
     aes_con->bytes_processed -= aes_con->nbytes;
+	aes_con->scatterbytes -= aes_con->nbytes;
+
     /* or enqueue the whole structure so as to get back the info 
      * at the moment that it's queued. nbytes might be different */
     err = ablkcipher_enqueue_request(&aes_queue->list, &aes_con->arequest);
@@ -685,7 +729,8 @@ static int lq_aes_queue_mgr(struct aes_ctx *ctx, struct ablkcipher_request *areq
     }
 
     spin_unlock_irqrestore(&aes_queue->lock, queue_flag);
-    return lq_deu_aes_core(ctx, aes_con->dst_buf, aes_con->src_buf, iv, inc, dir, mode);
+
+    return lq_deu_aes_core(ctx, aes_con->dst_buf, aes_con->src_buf, aes_con->iv, inc, dir, mode);
 
 }
 
@@ -752,12 +797,12 @@ static int rfc3686_aes_setkey(struct crypto_ablkcipher *tfm,
     struct aes_ctx *ctx = crypto_ablkcipher_ctx(tfm);
     unsigned long *flags = (unsigned long *)&tfm->base.crt_flags;
 
-    DPRINTF(2, "ctr_rfc3686_aes_set_key in %s\n", __FILE__);
-
     memcpy(ctx->nonce, in_key + (keylen - CTR_RFC3686_NONCE_SIZE),
            CTR_RFC3686_NONCE_SIZE);
+	/* remove 4 bytes of nonce */
+    keylen -= CTR_RFC3686_NONCE_SIZE; 
 
-    keylen -= CTR_RFC3686_NONCE_SIZE; // remove 4 bytes of nonce
+    printk("ctr_rfc3686_aes_set_key in %s, keylen: %d\n", __FILE__, keylen);
 
     if (keylen != 16 && keylen != 24 && keylen != 32) {
         *flags |= CRYPTO_TFM_RES_BAD_KEY_LEN;
@@ -765,7 +810,6 @@ static int rfc3686_aes_setkey(struct crypto_ablkcipher *tfm,
     }
 
     ctx->key_length = keylen;
-
     memcpy ((u8 *) (ctx->buf), in_key, keylen);
 
     return 0;
@@ -798,6 +842,7 @@ static int aes_decrypt (struct ablkcipher_request *areq)
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct aes_ctx *ctx = crypto_ablkcipher_ctx(cipher);
 
+  
     return lq_aes_queue_mgr(ctx, areq, NULL, CRYPTO_DIR_DECRYPT, 5);
 }
 
@@ -951,7 +996,8 @@ static int rfc3686_aes_encrypt(struct ablkcipher_request *areq)
         cpu_to_be32(1);
 
     areq->info = rfc3686_iv;
-    ret = lq_aes_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_ENCRYPT, 4);
+    ret = lq_aes_queue_mgr(ctx, areq, rfc3686_iv, CRYPTO_DIR_ENCRYPT, 4);
+
     areq->info = info;
     return ret;
 }
@@ -980,8 +1026,10 @@ static int rfc3686_aes_decrypt(struct ablkcipher_request *areq)
         cpu_to_be32(1);
 
     areq->info = rfc3686_iv;
-    ret = lq_aes_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_DECRYPT, 4);
+
+    ret = lq_aes_queue_mgr(ctx, areq, rfc3686_iv, CRYPTO_DIR_DECRYPT, 4);
     areq->info = info;
+
     return ret;
 }
 
@@ -994,7 +1042,7 @@ static struct lq_aes_alg aes_drivers_alg[] = {
      {
          .alg = {
            .cra_name 	    = "aes",
-           .cra_driver_name = "ifxdeu-aes",
+           .cra_driver_name = "ltqdeu-aes",
            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC,
            .cra_blocksize   = AES_BLOCK_SIZE,
            .cra_ctxsize     = sizeof(struct aes_ctx),
@@ -1014,7 +1062,7 @@ static struct lq_aes_alg aes_drivers_alg[] = {
      },{
      .alg = {
            .cra_name        = "ecb(aes)",
-           .cra_driver_name = "ifxdeu-ecb(aes)",
+           .cra_driver_name = "ltqdeu-ecb(aes)",
            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC,
            .cra_blocksize   = AES_BLOCK_SIZE,
            .cra_ctxsize     = sizeof(struct aes_ctx),
@@ -1034,7 +1082,7 @@ static struct lq_aes_alg aes_drivers_alg[] = {
      },{
          .alg = {
            .cra_name        = "cbc(aes)",
-           .cra_driver_name = "ifxdeu-cbc(aes)",
+           .cra_driver_name = "ltqdeu-cbc(aes)",
            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC,
            .cra_blocksize   = AES_BLOCK_SIZE,
            .cra_ctxsize     = sizeof(struct aes_ctx),
@@ -1054,7 +1102,7 @@ static struct lq_aes_alg aes_drivers_alg[] = {
      },{
          .alg = {
            .cra_name        = "ctr(aes)",
-           .cra_driver_name = "ifxdeu-ctr(aes)",
+           .cra_driver_name = "ltqdeu-ctr(aes)",
            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC,
            .cra_blocksize   = AES_BLOCK_SIZE,
            .cra_ctxsize     = sizeof(struct aes_ctx),
@@ -1074,7 +1122,7 @@ static struct lq_aes_alg aes_drivers_alg[] = {
      },{
      .alg = {
            .cra_name        = "rfc3686(ctr(aes))",
-           .cra_driver_name = "ifxdeu-rfc3686(ctr(aes))",
+           .cra_driver_name = "ltqdeu-rfc3686(ctr(aes))",
            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC,
            .cra_blocksize   = AES_BLOCK_SIZE,
            .cra_ctxsize     = sizeof(struct aes_ctx),
@@ -1085,16 +1133,46 @@ static struct lq_aes_alg aes_drivers_alg[] = {
                                 .setkey = rfc3686_aes_setkey,
                                 .encrypt = rfc3686_aes_encrypt,
                                 .decrypt = rfc3686_aes_decrypt,
-                                .geniv = "eseqiv",
+                                .geniv = "seqiv",
                                 .min_keysize = AES_MIN_KEY_SIZE,
-                                .max_keysize = CTR_RFC3686_MAX_KEY_SIZE,
-				//.max_keysize = AES_MAX_KEY_SIZE,
-                                //.ivsize = CTR_RFC3686_IV_SIZE,
-				.ivsize = AES_BLOCK_SIZE,  // else cannot reg
+								.max_keysize = AES_MAX_KEY_SIZE,
+                                .ivsize = CTR_RFC3686_IV_SIZE, /* IPSEC fix  */
                }
          }
       }
 };
+
+void ifx_aes_toggle_algo (int mode)
+{
+    int i, j, ret = 0;
+
+    printk("%s aes algo\n", mode ? "Unregister" : "Register");
+
+    if (mode) {
+        for (i = 0; i < ARRAY_SIZE(aes_drivers_alg); i++) {
+            crypto_unregister_alg(&aes_drivers_alg[i].alg);
+            aes_drivers_alg[i].alg.cra_flags = CRYPTO_ALG_TYPE_ABLKCIPHER | 
+                                               CRYPTO_ALG_ASYNC;
+        }
+    }
+    else {
+        for (i = 0; i < ARRAY_SIZE(aes_drivers_alg); i++) {
+            ret = crypto_register_alg(&aes_drivers_alg[i].alg);
+            if (ret)
+                goto aes_err;
+        }
+    }
+
+    return;
+
+aes_err:
+    for (j = 0; j < i; j++)
+        crypto_unregister_alg(&aes_drivers_alg[j].alg);
+
+    printk(KERN_ERR "Lantiq %s driver initialization failed!\n", (char *)&aes_drivers_alg[i].alg.cra_driver_name);
+    return;
+
+}
 
 /* \fn int __init lqdeu_async_aes_init (void)
  * \ingroup IFX_AES_FUNCTIONS
@@ -1111,24 +1189,18 @@ int __init lqdeu_async_aes_init (void)
 
     for (i = 0; i < ARRAY_SIZE(aes_drivers_alg); i++) {
         ret = crypto_register_alg(&aes_drivers_alg[i].alg);
-	printk("driver: %s\n", aes_drivers_alg[i].alg.cra_name);
+	    printk(KERN_INFO "driver: %s\n", aes_drivers_alg[i].alg.cra_name);
         if (ret)
             goto aes_err;
     }
 
-#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    aes_chip_init();
-#endif
-
-    CRTCL_SECT_INIT;
-
 #ifdef CONFIG_CRYPTO_DEV_DMA
     aes_queue = kmalloc(sizeof(aes_priv_t), GFP_KERNEL);
-    crypto_init_queue(&aes_queue->list, 100);
+    crypto_init_queue(&aes_queue->list, 500);
+
     spin_lock_init(&aes_queue->lock);
 
-    aes_queue->aes_pid = kernel_thread(aes_crypto_thread, aes_queue, 
-                                      CLONE_FS | CLONE_FILES | CLONE_SIGHAND);
+	spin_lock_init(&power_lock);
     aes_queue->hw_status = AES_IDLE;
 
     tasklet_init(&aes_queue->aes_task, process_queue, 0);
@@ -1141,7 +1213,9 @@ int __init lqdeu_async_aes_init (void)
         printk(KERN_ERR "[%s %s %d]: malloc memory fail!\n", __FILE__, __func__, __LINE__);
         goto ctr_rfc3686_aes_err;
     }
-#endif
+#endif 
+
+    set_aes_algo_status(AES_INIT, CRYPTO_IDLE);
 
     printk (KERN_NOTICE "Lantiq DEU AES initialized %s %s.\n", 
            disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
@@ -1159,7 +1233,7 @@ aes_err:
 ctr_rfc3686_aes_err:
     for (i = 0; i < ARRAY_SIZE(aes_drivers_alg); i++) {
         if (!strcmp((char *)&aes_drivers_alg[i].alg.cra_name, "rfc3686(ctr(aes))"))
-            crypto_unregister_alg(&aes_drivers_alg[j].alg);
+            crypto_unregister_alg(&aes_drivers_alg[i].alg);
     }
     printk (KERN_ERR "Lantiq ctr_rfc3686_aes initialization failed!\n");
     return ret;
@@ -1183,11 +1257,9 @@ void __exit lqdeu_fini_async_aes (void)
 
     kfree(aes_queue); 
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
     ifxdeu_fini_dma();
     FREE_MEMORY(aes_buff_in);
     FREE_MEMORY(aes_buff_out);
 #endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }

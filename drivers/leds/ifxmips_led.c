@@ -30,8 +30,8 @@
  */
 
 #define IFX_LED_VER_MAJOR               1
-#define IFX_LED_VER_MID                 0
-#define IFX_LED_VER_MINOR               17
+#define IFX_LED_VER_MID                 1
+#define IFX_LED_VER_MINOR               4
 
 
 
@@ -119,7 +119,11 @@
  */
 static int ifx_led_open(struct inode *, struct file *);
 static int ifx_led_release(struct inode *, struct file *);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_led_ioctl(struct file *, unsigned int, unsigned long);
+#else
 static int ifx_led_ioctl(struct inode *, struct file *, unsigned int, unsigned long);
+#endif
 
 /*
  *  LED Device Functions
@@ -142,6 +146,8 @@ static ssize_t led_delay_off_show(struct ifx_led_class_device *, CLASS_DEVICE_AT
 static ssize_t led_delay_off_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
 static ssize_t led_delay_timeout_show(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM char *);
 static ssize_t led_delay_timeout_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
+static ssize_t led_color_show(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM char *);
+static ssize_t led_color_store(struct ifx_led_class_device *, CLASS_DEVICE_ATTR_FUNC_PARAM const char *, size_t);
 static void led_blink_timer_function(unsigned long);
 static void led_timeout_timer_function(unsigned long);
 
@@ -193,11 +199,16 @@ static LIST_HEAD(g_trigger_list);
 static IFX_LED_CLASS_DEVICE_ATTR(delay_on, 0644, led_delay_on_show, led_delay_on_store);
 static IFX_LED_CLASS_DEVICE_ATTR(delay_off, 0644, led_delay_off_show, led_delay_off_store);
 static IFX_LED_CLASS_DEVICE_ATTR(timeout, 0644, led_delay_timeout_show, led_delay_timeout_store);
+static IFX_LED_CLASS_DEVICE_ATTR(color, 0644, led_color_show, led_color_store);
 
 static struct file_operations g_led_fops = {
     .open    = ifx_led_open,
     .release = ifx_led_release,
-    .ioctl   = ifx_led_ioctl
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_led_ioctl
+#else
+    .ioctl          = ifx_led_ioctl
+#endif
 };
 
 static int g_major;
@@ -224,7 +235,11 @@ static int ifx_led_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_led_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+#else
 static int ifx_led_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
+#endif
 {
     int ret;
 
@@ -292,16 +307,68 @@ static int ifx_led_ioctl(struct inode *inode, struct file *filp, unsigned int cm
     return ret;
 }
 
+#if defined(CONFIG_IFX_GPIO) || defined(CONFIG_IFX_GPIO_MODULE) || defined(CONFIG_IFX_LEDC) || defined(CONFIG_IFX_LEDC_MODULE)
+static inline void led_dual_calc_color(struct ifx_led_device *device_def,
+                                     enum led_brightness value,
+                                     unsigned int *ledc_value_led1,
+                                     unsigned int *ledc_value_led2)
+{
+    switch ((value - LED_OFF) & 3) {
+        case 0:			/* LED_OFF -> LED1 off, LED2 off */
+            *ledc_value_led1 = device_def->value_off;
+            *ledc_value_led2 = device_def->value_off;
+	    break;
+        case 1:			/* LED_OFF+1 -> LED1 on, LED2 off */
+            *ledc_value_led1 = device_def->value_on;
+            *ledc_value_led2 = device_def->value_off;
+	    break;
+        case 2:			/* LED_OFF+2 -> LED1 off, LED2 on */
+            *ledc_value_led1 = device_def->value_off;
+            *ledc_value_led2 = device_def->value_on;
+	    break;
+        case 3:			/* LED_OFF+3 -> LED1 on, LED2 on */
+            *ledc_value_led1 = device_def->value_on;
+            *ledc_value_led2 = device_def->value_on;
+	    break;
+    }
+}
+#endif
+
 static void gpio_brightness_set(struct led_classdev *pled, enum led_brightness value)
 {
 #if defined(CONFIG_IFX_GPIO) || defined(CONFIG_IFX_GPIO_MODULE)
     struct ifx_led_device *device_def = (struct ifx_led_device *)pled;
-    unsigned int gpio_value = value == LED_OFF ? device_def->value_off : device_def->value_on;
 
-    if ( gpio_value )
-        ifx_gpio_output_set(device_def->phys_id, IFX_GPIO_MODULE_LED);
+    if (device_def->flags & IFX_LED_DEVICE_FLAG_DUAL_LED)
+    {
+        unsigned int gpio_value_led1 = 0, gpio_value_led2 = 0;
+        unsigned phys_id_led1, phys_id_led2;
+
+        if (value == LED_FULL || value == LED_HALF)
+            led_dual_calc_color(device_def, (enum led_brightness)device_def->color, &gpio_value_led1, &gpio_value_led2);
+        else
+            led_dual_calc_color(device_def, value, &gpio_value_led1, &gpio_value_led2);
+
+        phys_id_led1 = IFX_LED_DUAL_GET_PHYS_ID_LED1(device_def->phys_id);
+        phys_id_led2 = IFX_LED_DUAL_GET_PHYS_ID_LED2(device_def->phys_id);
+        if ( gpio_value_led1 )
+            ifx_gpio_output_set(phys_id_led1, IFX_GPIO_MODULE_LED);
+        else
+            ifx_gpio_output_clear(phys_id_led1, IFX_GPIO_MODULE_LED);
+
+        if ( gpio_value_led2 )
+            ifx_gpio_output_set(phys_id_led2, IFX_GPIO_MODULE_LED);
+        else
+            ifx_gpio_output_clear(phys_id_led2, IFX_GPIO_MODULE_LED);
+    }
     else
-        ifx_gpio_output_clear(device_def->phys_id, IFX_GPIO_MODULE_LED);
+    {
+        unsigned int gpio_value = value == LED_OFF ? device_def->value_off : device_def->value_on;
+        if ( gpio_value )
+            ifx_gpio_output_set(device_def->phys_id, IFX_GPIO_MODULE_LED);
+        else
+            ifx_gpio_output_clear(device_def->phys_id, IFX_GPIO_MODULE_LED);
+    }
 #endif
 }
 
@@ -312,6 +379,24 @@ static void ledc_brightness_set(struct led_classdev *pled, enum led_brightness v
     unsigned int ledc_value = value == LED_OFF ? device_def->value_off : device_def->value_on;
 
     ifx_ledc_set_data(device_def->phys_id, ledc_value);
+#endif
+}
+
+static void ledc_dual_brightness_set(struct led_classdev *pled, enum led_brightness value)
+{
+#if defined(CONFIG_IFX_LEDC) || defined(CONFIG_IFX_LEDC_MODULE)
+    struct ifx_led_device *device_def = (struct ifx_led_device *)pled;
+    unsigned int ledc_value_led1 = 0, ledc_value_led2 = 0;
+    unsigned phys_id_led1, phys_id_led2;
+
+    if (value == LED_FULL || value == LED_HALF)
+        led_dual_calc_color(device_def, (enum led_brightness)device_def->color, &ledc_value_led1, &ledc_value_led2);
+    else
+        led_dual_calc_color(device_def, value, &ledc_value_led1, &ledc_value_led2);
+    phys_id_led1 = IFX_LED_DUAL_GET_PHYS_ID_LED1(device_def->phys_id);
+    phys_id_led2 = IFX_LED_DUAL_GET_PHYS_ID_LED2(device_def->phys_id);
+
+    ifx_ledc_set_data2(phys_id_led1, ledc_value_led1, phys_id_led2, ledc_value_led2);
 #endif
 }
 
@@ -333,6 +418,7 @@ static int led_device_create(struct ifx_led_device *device_def)
         return IFX_SUCCESS;
 
     memset(device_def, 0, sizeof(device_def->device));
+    if (device_def->color == 0) device_def->color = 1;
 
     switch ( device_def->flags & IFX_LED_DEVICE_FLAG_PHYS_MASK ) {
         case IFX_LED_DEVICE_FLAG_PHYS_GPIO:
@@ -364,7 +450,10 @@ static int led_device_create(struct ifx_led_device *device_def)
                     sprintf(device_def->name, "ledc_%d", device_def->phys_id);
                 device_def->device.name             = device_def->name;
                 device_def->device.brightness       = LED_OFF;
-                device_def->device.brightness_set   = ledc_brightness_set;
+                if ( device_def->flags & IFX_LED_DEVICE_FLAG_DUAL_LED )
+                    device_def->device.brightness_set   = ledc_dual_brightness_set;
+                else
+                    device_def->device.brightness_set   = ledc_brightness_set;
                 device_def->device.flags            = 0;
                 device_def->device.default_trigger  = device_def->default_trigger;
                 //  register
@@ -414,6 +503,22 @@ static int led_device_create(struct ifx_led_device *device_def)
             return IFX_ERROR;
     }
 
+    if ( device_def->flags & IFX_LED_DEVICE_FLAG_DUAL_LED ) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        if ( class_device_create_file(device_def->device.class_dev, &class_device_attr_color) != 0 ) {
+            led_classdev_unregister(&device_def->device);
+            gpio_deregister();
+            return IFX_ERROR;
+        }
+#else
+        if ( device_create_file(device_def->device.dev, &dev_attr_color) != 0 ) {
+            led_classdev_unregister(&device_def->device);
+            gpio_deregister();
+            return IFX_ERROR;
+        }
+#endif
+    }
+
     led_set_brightness(&device_def->device, LED_FULL);
     led_set_brightness(&device_def->device, LED_OFF);
 
@@ -428,6 +533,13 @@ static void led_device_destroy(struct ifx_led_device *device_def)
     //  this function can not be called in interrupt context
     if ( (device_def->flags & IFX_LED_DEVICE_FLAG_CREATED) ) {
         device_def->flags &= ~IFX_LED_DEVICE_FLAG_CREATED;
+        if ( device_def->flags & IFX_LED_DEVICE_FLAG_DUAL_LED ) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+            class_device_remove_file(device_def->device.class_dev, &class_device_attr_color);
+#else
+            device_remove_file(device_def->device.dev, &dev_attr_color);
+#endif
+        }
         led_classdev_unregister(&device_def->device);
         switch ( device_def->flags & IFX_LED_DEVICE_FLAG_PHYS_MASK ) {
             case IFX_LED_DEVICE_FLAG_PHYS_GPIO:
@@ -718,6 +830,37 @@ static ssize_t led_delay_timeout_store(struct ifx_led_class_device *dev, CLASS_D
             del_timer_sync(&pdata->timeout_timer);
         ret = count;
     }
+
+    return ret;
+}
+
+static ssize_t led_color_show(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM char *buf)
+{
+    struct ifx_led_device *device_def = (struct ifx_led_device *)ifx_led_class_get_devdata(dev);
+    int len;
+
+    len = sprintf(buf, "%u\n", device_def->color);
+
+    return len + 1;
+}
+
+static ssize_t led_color_store(struct ifx_led_class_device *dev, CLASS_DEVICE_ATTR_FUNC_PARAM const char *buf, size_t size)
+{
+    struct led_classdev *led_cdev = ifx_led_class_get_devdata(dev);
+    struct ifx_led_device *device_def = (struct ifx_led_device *)ifx_led_class_get_devdata(dev);
+    int ret = -EINVAL;
+    char *after;
+    unsigned long state = simple_strtoul(buf, &after, 10);
+    size_t count = after - buf;
+
+    if ( *after && isspace(*after) )
+        count++;
+
+    if ( count == size ) {
+        device_def->color = state;
+        ret = count;
+    }
+    led_set_brightness(led_cdev, led_cdev->brightness);
 
     return ret;
 }

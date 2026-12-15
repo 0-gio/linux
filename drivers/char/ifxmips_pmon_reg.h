@@ -28,7 +28,7 @@
 #ifndef IFXMIPS_PMON_REG_H
 #define IFXMIPS_PMON_REG_H
 
-#ifdef CONFIG_VR9
+#if defined(CONFIG_VR9) || defined(CONFIG_HN1)
 #include "ifxmips_pmon_vr9.h"
 #elif defined (CONFIG_AR10)
 #include "ifxmips_pmon_ar10.h"

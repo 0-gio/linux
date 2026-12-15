@@ -40,7 +40,7 @@
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 
-// must match the size of memory block allocated for g_dma_block and g_dma_block2
+/* must match the size of memory block allocated for g_dma_block and g_dma_block2 */
 #define DEU_MAX_PACKET_SIZE    (PAGE_SIZE >> 1)
 
 typedef struct ifx_deu_device {

@@ -1499,6 +1499,7 @@ enum {
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
 
+#define IFX_FUSE_ID_CFG                         ((volatile u32*)(KSEG1 | 0x1F107350))
 #define IFX_FUSE_BASE_ADDR                      (KSEG1 | 0x1F107354)
 
 

@@ -87,19 +87,7 @@ static ifx_gpio_port_t g_gpio_port_priv[4] = {
     }
 };
 
-//  function must be declared as "pure_initcall" which be invoked as early as possible
-//  no any functions are supposed to be called in this function
-static int init_gpio_port_priv(void)
-{
-    int i, j;
-
-    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ )
-        for ( j = 0; j < IFX_GPIO_PIN_NUMBER_PER_PORT; j++ )
-            g_gpio_port_priv[i].pin_status[j] = IFX_GPIO_PIN_AVAILABLE;
-
-    return 0;
-}
-pure_initcall(init_gpio_port_priv);
+static ifx_gpio_slewrate_pin_t g_gpio_slewrate[0];
 
 
 

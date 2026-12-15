@@ -35,7 +35,9 @@
 #include <asm/irq_cpu.h>
 #include <asm/traps.h>
 #ifdef CONFIG_KGDB
-#  include <asm/gdb-stub.h>
+ #ifndef CONFIG_LTQ_KGDB_SUPPORT
+  #include <asm/gdb-stub.h>
+ #endif
 #endif
 
 #include <asm/ifx/ifx_types.h>
@@ -46,21 +48,30 @@
 #include "ifxmips_interrupt.h"
 
 
+
 #define IFX_ICU_VER_MAJOR               3
 #define IFX_ICU_VER_MID                 0
 #define IFX_ICU_VER_MINOR               1
+
+
 
 #define MAX_IRQ_PER_IM                  32
 /* Every IM has 32 irq pins , up to 5 IM from 0~4 */
 #define IRQ2IM(irq)                     (((irq) >> 5) & 0x07)   //  irq / 32
 #define IRQ2IMIRQ(irq)                  ((irq) & 0x1F)          //  irq % 32
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+  #define MIPS_CPU_IPI_RESCHED_IRQ      0
+  #define MIPS_CPU_IPI_CALL_IRQ         1
+#endif
+
 #undef IFX_ICU_DEBUG
 #ifdef IFX_ICU_DEBUG
-#  define IFX_ICU_PRINT(fmt, args...)    printk(KERN_INFO "[%s %d]: " fmt, __func__, __LINE__, ##args)
+  #define IFX_ICU_PRINT(fmt, args...)   printk(KERN_INFO "[%s %d]: " fmt, __func__, __LINE__, ##args)
 #else
-#  define IFX_ICU_PRINT(x...)
+  #define IFX_ICU_PRINT(x...)
 #endif
+
 
 
 extern void prom_printf(const char * fmt, ...);
@@ -80,6 +91,7 @@ static volatile ifx_eiu_icu_t bsp_eiu_icu_p = (volatile ifx_eiu_icu_t)IFX_ICU_EI
 static DEFINE_SPINLOCK(g_icu_lock);
 
 
+
 //  to make sure this function is really "inline"ed
 //  I use macro rather than inline function
 #ifdef CONFIG_MIPS_MT_SMTC
@@ -89,6 +101,51 @@ static DEFINE_SPINLOCK(g_icu_lock);
 #else
 #  define IFX_GET_CPU_ID()          0
 #endif
+
+#ifdef CONFIG_LTQ_MIPS_MT_SMP_IRQAFF
+
+int icu_irq_configure(char *procfs_buffer , unsigned int irq)
+{
+	unsigned long sys_flags;
+
+	switch(procfs_buffer[0])
+	{
+	case '1': /* irqs intended for VPE 0 */
+		
+		spin_lock_irqsave(&g_icu_lock, sys_flags);
+		/* disable this interrupt in VPE 1 and enable in VPE 0 */
+		ifx_icu_p[1]->im[IRQ2IM(irq)].im_ier &= ~(1 << IRQ2IMIRQ(irq));
+    		ifx_icu_p[0]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
+		ifx_icu_p[0]->im[IRQ2IM(irq)].im_ier |= (1 << IRQ2IMIRQ(irq));
+		spin_unlock_irqrestore(&g_icu_lock, sys_flags);
+
+		break;
+
+	case '2': /* irqs intended for VPE 1 */
+
+		spin_lock_irqsave(&g_icu_lock, sys_flags);
+		/* disable this interrupt in VPE 0 and enable in VPE 1 */
+		ifx_icu_p[0]->im[IRQ2IM(irq)].im_ier &= ~(1 << IRQ2IMIRQ(irq));
+		ifx_icu_p[1]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
+		ifx_icu_p[1]->im[IRQ2IM(irq)].im_ier |= (1 << IRQ2IMIRQ(irq));
+		spin_unlock_irqrestore(&g_icu_lock, sys_flags);
+
+		break;
+
+	default:
+		printk(KERN_INFO "echo <cpumask> > /proc/<irq>/icu_affinity \n");
+		printk(KERN_INFO "cpumask : \n");
+		printk(KERN_INFO "	1 (01)- enable on VPE0 and disable on VPE1\n");
+		printk(KERN_INFO "	2 (10)- enable on VPE1 and disable on VPE0\n");
+		return 0;
+	}
+
+	printk(KERN_INFO "irq %d now enabled on VPE %d \n", irq , (procfs_buffer[0] - 48) - 1);
+
+	return 1;
+}
+
+#endif /* CFG_PROC_IRQ */
 
 inline int bsp_get_irq_isr(u32 irq)
 {
@@ -204,6 +261,10 @@ inline void bsp_unmask_irq(u32 irq)
     BUG_ON(irq > INT_NUM_IM4_IRL31);
     IFX_ICU_PRINT("irq: %d\n", irq);
     spin_lock_irqsave(&g_icu_lock, sys_flags);
+    if (irq == IFX_EBU_IR ) {
+        /* clear EBU interrupt */
+        *IFX_EBU_PCC_ISTAT |= 0x10;
+    }
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= 1 << IRQ2IMIRQ(irq);
     spin_unlock_irqrestore(&g_icu_lock, sys_flags);
@@ -371,6 +432,7 @@ static int bsp_eiu_settype(unsigned int irq, unsigned int flow_type)
 
     return 0;
 }
+/* End of External Interrupt Controller */
 
 /* Serial In Interrupt */
 static inline unsigned int ifx_irq_to_si(u32 irq)
@@ -479,7 +541,7 @@ static int bsp_si_settype(unsigned int irq, unsigned int flow_type)
     return -EIO;
 #endif
 }
-/* Serial In Interrupt End */
+/* End of Serial In Interrupt */
 
 /* Timer Interrupt Controller */
 static inline void mask_mips_timer_irq(unsigned int irq)
@@ -537,6 +599,7 @@ static inline int retrigger_mips_timer_irq(u32 irq)
     return 0;
 }
 /* End of Time Interrupt functions */
+
 
 static struct irq_chip bsp_timer_irq_type = {
     .name     = "TIMER",
@@ -607,6 +670,7 @@ static struct irq_chip bsp_si_irq_type = {
 #endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
 };
 
+
 static irqreturn_t perf_irq_handle(int irq, void *dev_id);
 static struct irqaction perfirq = {
     .handler = perf_irq_handle,
@@ -621,7 +685,7 @@ extern void clear_perf_counter(void);
 static inline void ifx_enable_perf_counter(void)
 {
 #ifdef CONFIG_PERFORMANCE_COUNTER
-    if (!cpu_wait)
+    if ( !cpu_wait )
         enable_perf_counter();
 #endif
 }
@@ -659,11 +723,6 @@ static inline void ifx_enable_perf_counter(void)
                                                             \
     __irq = ((im) << 5) + __irq - 1;                        \
                                                             \
-    if ( __irq == IFX_EBU_IR ) {                            \
-        /* clear EBU interrupt */                           \
-        *IFX_EBU_PCC_ISTAT |= 0x10;                         \
-    }                                                       \
-                                                            \
     IFX_ICU_PRINT("irq: %d\n", __irq);                      \
     hardware_irq_count[__cpu][im]++;                        \
     IFX_DO_IRQ_DISPATCH(__irq);                             \
@@ -677,6 +736,20 @@ static inline void si_eiu_irqdispatch(void)
 
     if ( bit >= 0 )
         do_IRQ(INT_NUM_SI_EIU_IR0 + bit);
+}
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+/* SW0 */
+static void ipi_resched_dispatch(void)
+{
+	do_IRQ(MIPSCPU_INT_BASE + MIPS_CPU_IPI_RESCHED_IRQ);
+}
+
+/* SW1 */
+static void ipi_call_dispatch(void)
+{
+	do_IRQ(MIPSCPU_INT_BASE + MIPS_CPU_IPI_CALL_IRQ);
 }
 #endif
 
@@ -711,11 +784,11 @@ static void hw4_irqdispatch(void)
 }
 
 #ifdef CONFIG_PERFORMANCE_COUNTER
-extern unsigned long last_c0_count;
-extern unsigned long instructions_per_second;  /* cpu instructions completed per second */
-extern unsigned long perf_cpu_utilization_count;
-extern unsigned long perf_cycles, delta_c0_count;
-extern unsigned long long perf_cpu_utilization, _perf_cpu_utilization;  /* cpu utilization in promille */
+  extern unsigned long last_c0_count;
+  extern unsigned long instructions_per_second;  /* cpu instructions completed per second */
+  extern unsigned long perf_cpu_utilization_count;
+  extern unsigned long perf_cycles, delta_c0_count;
+  extern unsigned long long perf_cpu_utilization, _perf_cpu_utilization;  /* cpu utilization in promille */
 #endif
 
 /* Cascaded interrupts from IM5 */
@@ -798,6 +871,7 @@ static irqreturn_t perf_irq_handle(int irq, void *dev_id)
     return perf_irq();
 }
 
+
 #ifdef CONFIG_IFX_PCI
 extern int pci_bus_error_flag;
 #endif
@@ -817,6 +891,7 @@ int bus_error_handler(struct pt_regs *regs, int is_fixup)
         return MIPS_BE_FATAL;
     }
 }
+
 
 /*
  *  Version of ffs that only looks at bits 12..15.
@@ -908,6 +983,35 @@ asmlinkage void plat_irq_dispatch(void)
         }
 }
 
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+static irqreturn_t ipi_resched_interrupt(int irq, void *dev_id)
+{
+    /* Return from interrupt should be enough to cause scheduler check */
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t ipi_call_interrupt(int irq, void *dev_id)
+{
+    /* Invoke generic function invocation code in smp.c */
+	smp_call_function_interrupt();
+	return IRQ_HANDLED;
+}
+
+static struct irqaction irq_ipi_resched = {
+    .handler    = ipi_resched_interrupt,
+    .flags      = IRQF_DISABLED | IRQF_PERCPU,
+    .name       = "IPI_resched",
+};
+
+static struct irqaction irq_ipi_call = {
+    .handler    = ipi_call_interrupt,
+    .flags      = IRQF_DISABLED | IRQF_PERCPU,
+    .name       = "IPI_call",
+};
+#endif
+
+
 static void print_interrupt_vector(u32 irq)
 {
 #ifdef IFX_ICU_DEBUG
@@ -971,6 +1075,10 @@ void __init arch_init_irq(void)
     /* Now safe to set the exception vector. */
     if ( cpu_has_vint ) {
         IFX_ICU_PRINT("Installing  interrupt vectors...\n");
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+        set_vi_handler(MIPS_CPU_IPI_RESCHED_IRQ, ipi_resched_dispatch);
+        set_vi_handler(MIPS_CPU_IPI_CALL_IRQ,    ipi_call_dispatch);
+#endif
         set_vi_handler(2, hw0_irqdispatch);
         set_vi_handler(3, hw1_irqdispatch);
         set_vi_handler(4, hw2_irqdispatch);
@@ -1032,6 +1140,10 @@ void __init arch_init_irq(void)
 #else
     setup_irq(MIPS_CPU_CPUCTR_IRQ, &perfirq);
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+    setup_irq(MIPSCPU_INT_BASE + MIPS_CPU_IPI_RESCHED_IRQ, &irq_ipi_resched);
+    setup_irq(MIPSCPU_INT_BASE + MIPS_CPU_IPI_CALL_IRQ, &irq_ipi_call);
+#endif
 #if !defined(CONFIG_MIPS_MT_SMP) && !defined(CONFIG_MIPS_MT_SMTC)
     set_c0_status(IE_IRQ0 | IE_IRQ1 | IE_IRQ2 | IE_IRQ3 | IE_IRQ4 | IE_IRQ5);
 #else
@@ -1039,8 +1151,10 @@ void __init arch_init_irq(void)
 #endif
 
 #ifdef CONFIG_KGDB
+ #ifndef CONFIG_LTQ_KGDB_SUPPORT
     set_debug_traps();
     breakpoint();
+ #endif
 #endif
 
     ifx_drv_ver(ver_str, "ICU", IFX_ICU_VER_MAJOR, IFX_ICU_VER_MID, IFX_ICU_VER_MINOR);

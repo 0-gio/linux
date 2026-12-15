@@ -118,6 +118,8 @@ typedef struct {
   #include "ifxmips_rcu_vr9.h"
 #elif defined(CONFIG_AR10)
   #include "ifxmips_rcu_ar10.h"
+#elif defined(CONFIG_HN1)
+  #include "ifxmips_rcu_hn1.h"
 #else
   #error Platform is not specified!
 #endif

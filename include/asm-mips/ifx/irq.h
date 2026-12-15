@@ -248,6 +248,8 @@
 #include "vr9/irq.h"
 #elif defined(CONFIG_AR10)
 #include "ar10/irq.h"
+#elif defined(CONFIG_HN1)
+#include "hn1/irq.h"
 #else
 #error unknown chip
 #endif

@@ -1989,6 +1989,7 @@ void ifxpcd_remove()
 		ifxusb_pcd.setup_desc=0;
 		ifxusb_pcd.in_desc   =0;
 	#endif
+	ifxusb_phy_power_off_d (&ifxusb_pcd.core_if);
 	ifxusb_power_off_d (&ifxusb_pcd.core_if);
 }
 

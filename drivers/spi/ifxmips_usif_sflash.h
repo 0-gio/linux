@@ -39,7 +39,8 @@
 #define IFX_FLASH_4MB     5
 #define IFX_FLASH_8MB     6
 #define IFX_FLASH_16MB    7
-#define IFX_SPI_MAX_FLASH 8
+#define IFX_FLASH_32MB    8
+#define IFX_SPI_MAX_FLASH 9
 #define IFX_FLASH_INVALID_SIZE -1
 
 #define IFX_FLASH_PAGESIZE      256
@@ -52,12 +53,22 @@
 #define IFX_OPCODE_PP           0x02    /* Page program (up to 256 bytes) */
 #define IFX_OPCODE_BE_4K        0x20    /* Erase 4KiB block */
 #define IFX_OPCODE_BE_32K       0x52    /* Erase 32KiB block */
-#define IFX_OPCODE_CHIP_ERASE   0xc7	    /* Erase whole flash chip */
+#define IFX_OPCODE_CHIP_ERASE   0xc7    /* Erase whole flash chip */
 #define IFX_OPCODE_SE           0xd8    /* Sector erase (usually 64KiB) */
 #define IFX_OPCODE_RDID         0x9f    /* Read JEDEC ID */
 
 #define IFX_MAX_ADDRESS_NUM     5
 #define IFX_MAX_DUMMY_CYCLES    10
+
+/* Used for Macronix flashes only. */
+#define OPCODE_EN4B             0xb7
+/* Enter 4-byte mode */
+#define OPCODE_EX4B             0xe9
+/* Exit 4-byte mode */
+
+/* Used for Spansion flashes only. */
+#define OPCODE_BRWR             0x17
+/* Bank register write */
 
 /* Status Register bits. */
 #define IFX_SR_WIP          1     /* Write in progress */
@@ -81,7 +92,7 @@
 #define IFX_SFLASH_MAX_WRITE_SIZE      (IFX_FLASH_PAGESIZE * 2)
 #define IFX_SFLASH_MAX_READ_SIZE       (IFX_FLASH_PAGESIZE * 8) /* Tunable */
 
-#define IFX_SFLASH_MAX_FLASH_TYPE 12  /* Per Vendor */
+#define IFX_SFLASH_MAX_FLASH_TYPE 15  /* Per Vendor */
 
 /* Define fast read/normal read, fast read for higher frequence*/
 #define CONFIG_SPI_FLASH_SLOW_READ

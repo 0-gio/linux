@@ -60,6 +60,10 @@
  *              Definition
  * ####################################
  */
+#ifdef __VR9_E1_FW_H
+  #define firmware_binary_code      vr9_e1_fw_code
+  #define firmware_binary_data      vr9_e1_fw_data
+#endif
 
 
 
@@ -99,7 +103,7 @@ static inline void clear_share_buffer(void);
 static inline void init_pmu(void)
 {
     //*PMU_PWDCR &= ~((1 << 29) | (1 << 22) | (1 << 21) | (1 << 19) | (1 << 18));
-    //PPE_TOP_PMU_SETUP(IFX_PMU_ENABLE);
+    PPE_TOP_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_SLL01_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_TC_PMU_SETUP(IFX_PMU_ENABLE);
     PPE_EMA_PMU_SETUP(IFX_PMU_ENABLE);
@@ -116,7 +120,7 @@ static inline void uninit_pmu(void)
     //PPE_QSB_PMU_SETUP(IFX_PMU_DISABLE);
     PPE_TPE_PMU_SETUP(IFX_PMU_DISABLE);
     DSL_DFE_PMU_SETUP(IFX_PMU_DISABLE);
-    //PPE_TOP_PMU_SETUP(IFX_PMU_DISABLE);
+    PPE_TOP_PMU_SETUP(IFX_PMU_DISABLE);
 }
 
 static inline void reset_ppe(void)
@@ -260,13 +264,21 @@ static inline int pp32_download_code(int pp32, u32 *code_src, unsigned int code_
  * ####################################
  */
 
-extern void ifx_ptm_get_fw_ver(unsigned int *major, unsigned int *minor)
+void ifx_ptm_get_fw_ver(unsigned int *major, unsigned int *mid, unsigned int *minor)
 {
     ASSERT(major != NULL, "pointer is NULL");
     ASSERT(minor != NULL, "pointer is NULL");
 
-    *major = FW_VER_ID->major;
-    *minor = FW_VER_ID->minor;
+    if ( *(volatile unsigned int *)FW_VER_ID_NEW == 0 ) {
+        *major = FW_VER_ID->major;
+        *mid   = ~0;
+        *minor = FW_VER_ID->minor;
+    }
+    else {
+        *major = FW_VER_ID_NEW->major;
+        *mid   = FW_VER_ID_NEW->middle;
+        *minor = FW_VER_ID_NEW->minor;
+    }
 }
 
 void ifx_ptm_init_chip(void)

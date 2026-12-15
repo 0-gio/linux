@@ -46,21 +46,25 @@
 #include "ifx_ppa_api_session.h"
 #include "ifx_ppa_api_qos.h"
 #include "ifx_ppe_drv_wrapper.h"
+#include "ifx_ppa_api_mib.h"
 
 #ifdef CONFIG_IFX_PPA_QOS
 int32_t ppa_ioctl_get_qos_status(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
-{
-    int res = IFX_FAILURE;
-       
+{   // Try to return IFX_SUCCESS with ioctl, but make sure put real return value in internal variable. 
     if ( copy_from_user( &cmd_info->qos_status_info, (void *)arg, sizeof(cmd_info->qos_status_info)) != 0 )
         return IFX_FAILURE;
-   
-    res = ifx_ppa_drv_get_qos_status( &cmd_info->qos_status_info.qstat, cmd_info->qos_status_info.flags);
+
+    if( ppa_update_qos_mib(&cmd_info->qos_status_info.qstat, 1, cmd_info->qos_status_info.flags ) != IFX_SUCCESS )
+    {
+        cmd_info->qos_status_info.qstat.res = IFX_FAILURE;
+    }
+    else 
+        cmd_info->qos_status_info.qstat.res = IFX_SUCCESS;
    
     if ( ppa_copy_to_user( (void *)arg, &cmd_info->qos_status_info, sizeof(cmd_info->qos_status_info)) != 0 )
         return IFX_FAILURE;
 
-   return res;
+   return IFX_SUCCESS;
 }
 
 int32_t ifx_ppa_get_qos_qnum( uint32_t portid, uint32_t flag)
@@ -69,8 +73,17 @@ int32_t ifx_ppa_get_qos_qnum( uint32_t portid, uint32_t flag)
 
     count.portid = portid;
     count.flags = flag;
-    
-    ifx_ppa_drv_get_qos_qnum( &count, 0);
+
+    ppa_debug(DBG_ENABLE_MASK_QOS, "ifx_ppa_get_qos_qnum for portid:%d\n", count.portid );
+    if( ifx_ppa_drv_get_qos_qnum( &count, 0) != IFX_SUCCESS ) 
+    {
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ifx_ppa_drv_get_qos_qnum failed\n");
+        count.num = 0;
+    }
+    else
+    {
+        ppa_debug(DBG_ENABLE_MASK_QOS, "qos num is :%d\n", count.num );
+    }
     
     return count.num;
 }
@@ -228,7 +241,7 @@ int32_t ppa_ioctl_set_ctrl_qos_wfq(unsigned int cmd, unsigned long arg, PPA_CMD_
      res = ifx_ppa_set_ctrl_qos_wfq(cmd_info->qos_ctrl_info.portid, cmd_info->qos_ctrl_info.enable, cmd_info->qos_ctrl_info.flags);
      if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_ctrl_qos_wfq fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_ctrl_qos_wfq fail\n");
         res = IFX_FAILURE;
     }
 
@@ -247,7 +260,7 @@ int32_t ppa_ioctl_get_ctrl_qos_wfq(unsigned int cmd, unsigned long arg, PPA_CMD_
     res = ifx_ppa_get_ctrl_qos_wfq(cmd_info->qos_ctrl_info.portid, &cmd_info->qos_ctrl_info.enable, cmd_info->qos_ctrl_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_ctrl_qos_wfq fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_ctrl_qos_wfq fail\n");
         res = IFX_FAILURE;
     }
 
@@ -269,7 +282,7 @@ int32_t ppa_ioctl_set_qos_wfq(unsigned int cmd, unsigned long arg, PPA_CMD_DATA 
      res = ifx_ppa_set_qos_wfq(cmd_info->qos_wfq_info.portid, cmd_info->qos_wfq_info.queueid, cmd_info->qos_wfq_info.weight, cmd_info->qos_wfq_info.flags);
      if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_qos_wfq fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_qos_wfq fail\n");
         res = IFX_FAILURE;
     }
 
@@ -288,7 +301,7 @@ int32_t ppa_ioctl_reset_qos_wfq(unsigned int cmd, unsigned long arg, PPA_CMD_DAT
     res = ifx_ppa_reset_qos_wfq(cmd_info->qos_wfq_info.portid, cmd_info->qos_wfq_info.queueid, cmd_info->qos_wfq_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_reset_qos_wfq fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_reset_qos_wfq fail\n");
         res = IFX_FAILURE;
     }
 
@@ -307,7 +320,7 @@ int32_t ppa_ioctl_get_qos_wfq(unsigned int cmd, unsigned long arg, PPA_CMD_DATA 
     res = ifx_ppa_get_qos_wfq(cmd_info->qos_wfq_info.portid, cmd_info->qos_wfq_info.queueid, &cmd_info->qos_wfq_info.weight, cmd_info->qos_wfq_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_qos_wfq fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_qos_wfq fail\n");
         res = IFX_FAILURE;
     }
 
@@ -428,7 +441,7 @@ int32_t ppa_ioctl_set_ctrl_qos_rate(unsigned int cmd, unsigned long arg, PPA_CMD
      res = ifx_ppa_set_ctrl_qos_rate(cmd_info->qos_ctrl_info.portid, cmd_info->qos_ctrl_info.enable, cmd_info->qos_ctrl_info.flags);
      if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_ctrl_qos_rate fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_ctrl_qos_rate fail\n");
         res = IFX_FAILURE;
     }
 
@@ -447,7 +460,7 @@ int32_t ppa_ioctl_get_ctrl_qos_rate(unsigned int cmd, unsigned long arg, PPA_CMD
     res = ifx_ppa_get_ctrl_qos_rate(cmd_info->qos_ctrl_info.portid, &cmd_info->qos_ctrl_info.enable, cmd_info->qos_ctrl_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_ctrl_qos_rate fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_ctrl_qos_rate fail\n");
         res = IFX_FAILURE;
     }
 
@@ -469,7 +482,7 @@ int32_t ppa_ioctl_set_qos_rate(unsigned int cmd, unsigned long arg, PPA_CMD_DATA
     res = ifx_ppa_set_qos_rate(cmd_info->qos_rate_info.portid, cmd_info->qos_rate_info.queueid, cmd_info->qos_rate_info.rate, cmd_info->qos_rate_info.burst, cmd_info->qos_rate_info.flags);
     if ( res != IFX_SUCCESS )
     {  
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_qos_rate fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_set_qos_rate fail\n");
         res = IFX_FAILURE;
     }
 
@@ -488,7 +501,7 @@ int32_t ppa_ioctl_reset_qos_rate(unsigned int cmd, unsigned long arg, PPA_CMD_DA
     res = ifx_ppa_reset_qos_rate(cmd_info->qos_rate_info.portid, cmd_info->qos_rate_info.queueid, cmd_info->qos_rate_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ifx_ppa_reset_rate fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ifx_ppa_reset_rate fail\n");
         res = IFX_FAILURE;
     }
 
@@ -507,7 +520,7 @@ int32_t ppa_ioctl_get_qos_rate(unsigned int cmd, unsigned long arg, PPA_CMD_DATA
     res = ifx_ppa_get_qos_rate(cmd_info->qos_rate_info.portid, cmd_info->qos_rate_info.queueid, &cmd_info->qos_rate_info.rate, &cmd_info->qos_rate_info.burst, cmd_info->qos_rate_info.flags);
     if ( res != IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_qos_rate fail");
+        ppa_debug(DBG_ENABLE_MASK_QOS, "ppa_ioctl_get_qos_rate fail\n");
         res = IFX_FAILURE;
     }
 

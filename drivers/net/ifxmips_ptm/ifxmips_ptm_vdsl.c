@@ -384,6 +384,7 @@ static unsigned int ptm_poll(int ndev, unsigned int work_to_do)
 
         new_skb = alloc_skb_rx();
         if ( new_skb != NULL ) {
+            ASSERT(reg_desc.byteoff == RX_HEAD_MAC_ADDR_ALIGNMENT, "invalid byteoff (%d) != RX_HEAD_MAC_ADDR_ALIGNMENT (%d)", reg_desc.byteoff, RX_HEAD_MAC_ADDR_ALIGNMENT);
             skb_reserve(skb, reg_desc.byteoff);
             skb_put(skb, reg_desc.datalen);
 
@@ -483,6 +484,7 @@ static int ptm_napi_poll(struct napi_struct *napi, int budget)
 
 static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
+    int qid;
     unsigned int f_full;
     int desc_base;
     volatile struct tx_descriptor *desc;
@@ -509,6 +511,11 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     if ( desc_base < 0 )
         goto PTM_HARD_START_XMIT_FAIL;
     desc = &CPU_TO_WAN_TX_DESC_BASE[desc_base];
+
+    if ( skb->cb[13] == 0x5A )  //  magic number indicating forcing QId (e.g. directpath)
+        qid = skb->cb[15];
+    else
+        qid = g_ptm_prio_queue_map[skb->priority > 7 ? 7 : skb->priority];
 
     byteoff = (unsigned int)skb->data & (DATA_BUFFER_ALIGNMENT - 1);
     if ( skb_headroom(skb) < sizeof(struct sk_buff *) + byteoff || skb_cloned(skb) ) {
@@ -544,7 +551,7 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     reg_desc.small   = 0;
     reg_desc.dataptr = (unsigned int)skb->data & (0x0FFFFFFF ^ (DATA_BUFFER_ALIGNMENT - 1));
     reg_desc.datalen = skb->len < ETH_ZLEN ? ETH_ZLEN : skb->len;
-    reg_desc.qid     = g_ptm_prio_queue_map[skb->priority > 7 ? 7 : skb->priority];
+    reg_desc.qid     = qid;
     reg_desc.byteoff = byteoff;
     reg_desc.own     = 1;
     reg_desc.c       = 1;
@@ -894,7 +901,29 @@ static void skb_swap(struct sk_buff *skb)
     unsigned char tmp[8];
     unsigned char *p = skb->data;
 
-    if ( !(p[0] & 0x01) ) { //  bypass broadcast/multicast
+    if ( p[12] == 0x08 && p[13] == 0x06 ) { //  arp
+        if ( p[14] == 0x00 && p[15] == 0x01 && p[16] == 0x08 && p[17] == 0x00 && p[20] == 0x00 && p[21] == 0x01 ) {
+            //  dest mac
+            memcpy(p, p + 6, 6);
+            //  src mac
+            p[6] = p[7] = 0;
+            memcpy(p + 8, p + 38, 4);
+            //  arp reply
+            p[21] = 0x02;
+            //  sender mac
+            memcpy(p + 22, p + 6, 6);
+            //  sender IP
+            memcpy(tmp, p + 28, 4);
+            memcpy(p + 28, p + 38, 4);
+            //  target mac
+            memcpy(p + 32, p, 6);
+            //  target IP
+            memcpy(p + 38, tmp, 4);
+
+            dma_cache_wback((unsigned long)skb->data, 42);
+        }
+    }
+    else if ( !(p[0] & 0x01) ) { //  bypass broadcast/multicast
         //  swap MAC
         memcpy(tmp, p, 6);
         memcpy(p, p + 6, 6);
@@ -1685,12 +1714,15 @@ static INLINE void ignore_space(char **p, int *len)
 static INLINE int ifx_ptm_version(char *buf)
 {
     int len = 0;
-    unsigned int major, minor;
+    unsigned int major, mid, minor;
 
-    ifx_ptm_get_fw_ver(&major, &minor);
+    ifx_ptm_get_fw_ver(&major, &mid, &minor);
 
     len += ifx_drv_ver(buf + len, "PTM", IFX_PTM_VER_MAJOR, IFX_PTM_VER_MID, IFX_PTM_VER_MINOR);
-    len += sprintf(buf + len, "    PTM (E1) firmware version %d.%d\n", major, minor);
+    if ( mid == ~0 )
+        len += sprintf(buf + len, "    PTM (E1) firmware version %u.%u\n", major, minor);
+    else
+        len += sprintf(buf + len, "    PTM (E1) firmware version %u.%u.%u\n", major, mid, minor);
 
     return len;
 }
@@ -2160,6 +2192,7 @@ static void __exit ifx_ptm_exit(void)
     clear_priv_data();
 }
 
+#ifndef MODULE
 static int __init wanqos_en_setup(char *line)
 {
     wanqos_en = simple_strtoul(line, NULL, 0);
@@ -2184,6 +2217,7 @@ static int __init queue_gamma_map_setup(char *line)
 
     return 0;
 }
+#endif
 
 module_init(ifx_ptm_init);
 module_exit(ifx_ptm_exit);
@@ -2191,3 +2225,5 @@ module_exit(ifx_ptm_exit);
   __setup("wanqos_en=", wanqos_en_setup);
   __setup("queue_gamma_map=", queue_gamma_map_setup);
 #endif
+
+MODULE_LICENSE("GPL");

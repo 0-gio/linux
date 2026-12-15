@@ -163,13 +163,11 @@ static void hexdump(unsigned char *buf, unsigned int len)
 static void tcrypt_complete(struct crypto_async_request *req, int err)
 {
 	struct tcrypt_result *res = req->data;
-        
-        //printk("Signal done test\n");
 
 	if (err == -EINPROGRESS) {
-                printk("********************* Completion didnt go too well **************************** \n");
+		printk("********************* Completion didnt go too well **************************** \n");
 		return;
-        }
+	}
 
 	res->err = err;
 	complete_all(&res->completion);
@@ -823,8 +821,6 @@ static int test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 		       "for %s\n", algo);
 		goto out;
 	}
- 
-        //printk("tcount: %u\n", tcount);
 
 	ablkcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
 					tcrypt_complete, &result);
@@ -837,7 +833,6 @@ static int test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 			memset(iv, 0, MAX_IVLEN);
 
 		if (!(template[i].np)) {
-                        //printk("np: %d, i: %d, j: %d\n", template[i].np, i, j);
 			j++;
 
 			ret = -EINVAL;
@@ -3780,7 +3775,7 @@ static int __init tcrypt_mod_init(void)
 	}
 
 #if defined(CONFIG_CRYPTO_DEV_DEU)
-#if defined(CONFIG_CRYPTO_DEV_MD5)
+#if defined(CONFIG_CRYPTO_DEV_MD5) || defined (CONFIG_CRYPTO_MD5)
         mode = 1; // test md5 only
         err = do_test(mode);
         if (err)
@@ -3792,7 +3787,7 @@ md5_err:
                 goto err_free_tv;
         }
 #endif
-#if defined(CONFIG_CRYPTO_DEV_SHA1)
+#if defined(CONFIG_CRYPTO_DEV_SHA1) || defined (CONFIG_CRYPTO_SHA1)
         mode = 2; // test sha1 only
         err = do_test(mode);
         if (err)
@@ -3804,13 +3799,14 @@ sha1_err:
                 goto err_free_tv;
         }
 #endif
-#if defined (CONFIG_CRYPTO_DEV_DES) || defined (CONFIG_CRYPTO_ASYNC_DES)
-        mode = 3; // test des only
+#if defined (CONFIG_CRYPTO_DEV_DES) || defined (CONFIG_CRYPTO_ASYNC_DES) \
+                                    || defined (CONFIG_CRYPTO_DES)
+        mode = 3;
         err = do_test(mode);
 	if (err) 
             goto des_err;
        
-        mode = 4; // test des3 only
+        mode = 4; 
         err = do_test(mode);
         if (err)
             goto des_err;
@@ -3821,10 +3817,11 @@ des_err:
                 goto err_free_tv;
         }
 #endif
-#if defined (CONFIG_CRYPTO_ASYNC_AES) ||  defined (CONFIG_CRYPTO_DEV_AES)                 
-	mode = 10; // test aes only
+#if defined (CONFIG_CRYPTO_ASYNC_AES) || defined (CONFIG_CRYPTO_DEV_AES) \
+                                      || defined (CONFIG_CRYPTO_AES)                
+	mode = 10; 
         err = do_test(mode);
-        if (err)
+       if (err)
              goto aes_err;
 
 aes_err:
@@ -3833,7 +3830,7 @@ aes_err:
                 goto err_free_tv;
         }
 #endif
-#if defined(CONFIG_CRYPTO_DEV_ARC4)
+#if defined(CONFIG_CRYPTO_DEV_ARC4) || defined (CONFIG_CRYPTO_ARC4)
 	mode = 16;
 	err = do_test(mode);
 

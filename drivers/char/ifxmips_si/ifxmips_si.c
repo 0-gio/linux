@@ -31,7 +31,7 @@
 
 #define IFX_SI_VER_MAJOR                1
 #define IFX_SI_VER_MID                  0
-#define IFX_SI_VER_MINOR                3
+#define IFX_SI_VER_MINOR                4
 
 
 
@@ -424,7 +424,6 @@ static int proc_read_reg(char *page, char **start, off_t off, int count, int *eo
     len += sprintf(page + off + len, "con     (0x%08x): 0x%08x\n", (unsigned int)g_si_port_priv.reg.con,    IFX_REG_R32(g_si_port_priv.reg.con));
     len += sprintf(page + off + len, "int_con (0x%08x): 0x%08x\n", (unsigned int)g_si_port_priv.reg.int_con,IFX_REG_R32(g_si_port_priv.reg.int_con));
     len += sprintf(page + off + len, "int_clr (0x%08x): 0x%08x\n", (unsigned int)g_si_port_priv.reg.int_clr,IFX_REG_R32(g_si_port_priv.reg.int_clr));
-    len += sprintf(page + off + len, "dl_con  (0x%08x): 0x%08x\n", (unsigned int)g_si_port_priv.reg.dl_con, IFX_REG_R32(g_si_port_priv.reg.dl_con));
 
     *eof = 1;
     return len;

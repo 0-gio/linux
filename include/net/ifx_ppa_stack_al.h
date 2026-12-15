@@ -36,6 +36,7 @@
   #include <linux/version.h>
   #include <linux/if_arp.h>
   #include <linux/if_pppox.h>
+  #include <linux/list.h>
  #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
   #include <net/netfilter/nf_conntrack.h>    /* protocol independent conntrack */
  #else
@@ -43,7 +44,7 @@
  #endif
 #endif  //end of __KERNEL__
 
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
+#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE) || defined(CONFIG_CPU_FREQ)
   //PMCU specific Head File
   #include <asm/ifx/ifx_types.h>
   #include <asm/ifx/ifx_pmcu.h>
@@ -75,6 +76,12 @@
  */
 #define PPA_IF_NAME_SIZE                        IFNAMSIZ
 
+/*! \def PPA_IF_SUB_NAME_MAX_NUM
+        \brief Macro that specifies the maximum size of one interface name
+     */
+#define PPA_IF_SUB_NAME_MAX_NUM                5
+
+
 /*! \def IFX_IPPROTO_TCP
     \brief Macro that specifies TCP flag
  */
@@ -105,13 +112,27 @@
   #define IFNAMSIZ                              16
 #endif
 
+#undef NIPQUAD
+/*! \def NIPQUAD
+    \brief Macro that specifies NIPQUAD definition for printing IPV4 address
+ */
 #define NIPQUAD(addr) \
     ((unsigned char *)&addr)[0], \
     ((unsigned char *)&addr)[1], \
     ((unsigned char *)&addr)[2], \
     ((unsigned char *)&addr)[3]
 
+#undef NIPQUAD_FMT
+/*! \def NIPQUAD_FMT
+    \brief Macro that specifies NIPQUAD_FMT format definition for printing IPV4 address
+ */
+#define NIPQUAD_FMT "%u.%u.%u.%u"
+
+
 #undef NIP6
+/*! \def NIP6
+    \brief Macro that specifies NIP6 definition for printing IPV6 address
+ */
 #define NIP6(addr) \
          ntohs(((unsigned short *)addr)[0]), \
          ntohs(((unsigned short *)addr)[1]), \
@@ -121,6 +142,13 @@
          ntohs(((unsigned short *)addr)[5]), \
          ntohs(((unsigned short *)addr)[6]), \
          ntohs(((unsigned short *)addr)[7])
+
+#undef NIP6_FMT
+/*! \def NIP6_FMT
+    \brief Macro that specifies NIP6_FMT format definition for printing IPV6 address
+ */
+#define NIP6_FMT "%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x"
+
 
 /*
  * ####################################
@@ -213,10 +241,21 @@ typedef uint32_t                IPADDR;
  */
   typedef struct atm_vcc        PPA_VCC;
 
+
+/*!
+    \brief PPA synchroniztion primitive for exclusion and/or synchroniztion, especially for PPE share buffer access
+*/
+  typedef spinlock_t            PPE_LOCK;
+
 /*!
     \brief  PPA synchronization primitive for exclusion and/or synchronization
 */
-  typedef struct mutex          PPA_LOCK;
+  typedef struct ppa_lock{
+      PPE_LOCK        lock;  /*!< PPA  lock */
+      unsigned long     flags; /*!< flag */
+      uint32_t          cnt;   /*!< lock counter */
+  }PPA_LOCK;
+
 
 /*!
     \brief  PPA memory pool cache for efficient allocation of PPA data structures. Can be mapped to
@@ -234,6 +273,17 @@ typedef uint32_t                IPADDR;
     \brief  PPA atomic timer structure. In linux, it is atomic_t structure.
 */
   typedef atomic_t              PPA_ATOMIC;
+
+/*!
+    \brief PPA hash list head structure
+*/
+  typedef struct hlist_head     PPA_HLIST_HEAD;
+
+/*!
+    \brief PPA hash list node structure
+*/
+  typedef struct hlist_node     PPA_HLIST_NODE;
+
  /*!
     \brief  PPA SIZE_T. For Linux OS,  the size_t is unsigned int.
 */
@@ -251,7 +301,7 @@ typedef uint32_t                IPADDR;
 
   #define  PPA_SYNC __sync
 
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
+#if defined(CONFIG_CPU_FREQ) || defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
 /*!
     \brief  PPA POWER MANAGEMENT RETURN VALUE.
 */
@@ -268,7 +318,191 @@ typedef uint32_t                IPADDR;
   typedef IFX_PMCU_MODULE_STATE_t   PPA_PWM_MODULE_STATE_t;
 #endif //end of CONFIG_IFX_PMCU
 
+/*
+ *  definition
+ */
+/*!
+    \brief  PPA session list traversal 
+*/
+/*                                                                                                     (tpos, pos, head, member)   */ 
+#define ppa_hlist_for_each_entry        hlist_for_each_entry       
+
+/*!
+    \brief  PPA session list safe traversal
+*/
+/*                                                                                                               (tpos, pos, n, head, member) */
+#define ppa_hlist_for_each_entry_safe   hlist_for_each_entry_safe  
+
+/*!
+    \brief  PPA session list traversal
+*/
+
+/*                                                                                                               (ptr, type, member) */
+#define ppa_hlist_entry                 hlist_entry 
+
+/*!
+    \brief  PPA session list delete
+*/
+/*                                                                                                                (struct hlist_node *n) */
+#define ppa_hlist_del                   hlist_del_init   
+
+/*!
+    \brief  PPA session list op: get list header
+*/
+
+/*                                                                                             (ptr)*/
+#define PPA_INIT_HLIST_HEAD             INIT_HLIST_HEAD  
+
+/*!
+    \brief  PPA session list op: get one session list 
+*/
+/*                                                                                              (struct hlist_node *h) */
+#define PPA_INIT_HLIST_NODE             INIT_HLIST_NODE
+
+/*!
+    \brief  PPA session list op: add new list to the list header
+*/
+/*                                                                                              (struct hlist_node *n, struct hlist_head *h) */
+#define ppa_hlist_add_head              hlist_add_head 
+
+/*!
+    \brief  PPA session list traversal
+*/
+/*                                                                                              (pos, head) */
+#define ppa_hlist_for_each              hlist_for_each  
+
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+
+/*!
+    \brief PPA list head structure
+*/
+  typedef struct list_head     PPA_LIST_HEAD;
+
+/*!
+    \brief PPA hash list node structure
+*/
+  typedef struct list_head     PPA_LIST_NODE;
+
+  
+/*!
+    \brief  PPA  list traversal 
+*/
+/*                                                                                                     (tpos, pos, head, member)   */ 
+#define ppa_list_for_each_entry        list_for_each_entry       
+
+/*!
+    \brief  PPA list safe traversal
+*/
+/*                                                                                                               (tpos, pos, n, head, member) */
+#define ppa_list_for_each_entry_safe   list_for_each_entry_safe  
+
+/*!
+    \brief  PPA list traversal
+*/
+
+/*                                                                                                               (ptr, type, member) */
+#define ppa_list_entry                 list_entry 
+
+/*!
+    \brief  PPA session list delete
+*/
+/*                                                                                                                (struct hlist_node *n) */
+#define ppa_list_del                   list_del   
+
+/*!
+    \brief  PPA list op: get list header
+*/
+
+/*                                                                                             (ptr)*/
+#define PPA_INIT_LIST_HEAD             LIST_HEAD  
+
+/*!
+    \brief  PPA session list op: add new list to the list header
+*/
+#define ppa_list_add_head              list_add 
+#define ppa_list_add                   list_add 
+
+/*!
+    \brief  PPA list traversal
+*/
+#define ppa_list_for_each              list_for_each  
+
+/*!
+    \brief  PPA list delete 
+*/
+#define ppa_list_delete                list_del  
+
+
+
 #endif
+
+/*!
+    \brief  synchronize_rcu
+*/
+#define ppa_synchronize_rcu             synchronize_rcu
+
+/*!
+    \brief  spin_lock_irqsave
+*/
+#define ppa_spin_lock_irqsave           spin_lock_irqsave
+
+/*!
+    \brief  spin_unlock_irqrestore
+*/
+#define ppa_spin_unlock_irqstore        spin_unlock_irqrestore
+
+/*!
+    \brief  spin_lock_bh
+*/
+#define ppa_spin_lock_bh                spin_lock_bh
+
+/*!
+    \brief  spin_unlock_bh
+*/
+#define ppa_spin_unlock_bh              spin_unlock_bh
+
+/*!
+    \brief  spin_lock_irq
+*/
+#define ppa_spin_lock_irq               spin_lock_irq
+
+
+/*!
+    \brief  spin_unlock_irq
+*/
+#define ppa_spin_unlock_irq             spin_unlock_irq
+
+
+/*!
+    \brief  rcu_read_lock
+*/
+#define ppa_rcu_read_lock               rcu_read_lock
+
+
+/*!
+    \brief  rcu_read_unlock
+*/
+#define ppa_rcu_read_unlock             rcu_read_unlock
+
+
+static inline void ppe_lock_init(PPE_LOCK *p_lock)
+{
+    spin_lock_init(p_lock);
+}
+
+static inline void ppe_lock_get(PPE_LOCK *p_lock)
+{
+    spin_lock_bh(p_lock);
+}
+
+static inline void ppe_lock_release(PPE_LOCK *p_lock)
+{
+    spin_unlock_bh(p_lock);
+}
+
+
+#endif //#ifdef __KERNEL__
 
 
 
@@ -534,7 +768,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Returns source IP address of the packet.
-   \param[in]  buf Pointer to the Packet buffer.
+   \param[in] buf Pointer to the Packet buffer.
    \return  The Source IP address of the packet.
    \note
 */
@@ -542,12 +776,14 @@ typedef uint32_t                IPADDR;
 
 
 
-/*! \brief   Will return source IP address of a packet, it is enhancement of ppa_get_pkt_src_ip in the sense that it can be. nvoked from both Layer 2 and Layer 3. If the source IP address it multicast one it will return 0.
-   \param[in]  buf Pointer to the packet buffer.
-   \return  The Source IP address of the packet.
+/*! \brief   Get multicast packet's dest & src  IP address 
+   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[out]  dst_ip Pointer to the dst ip buffer.
+   \param[out]  src_ip Pointer to the src ip buffer.
+   \return  Success if the packet is a mulitcast packet 
    \note
 */
-  IPADDR ppa_get_pkt_src_ip2(PPA_BUF *buf);
+ int ppa_get_multicast_pkt_ip(PPA_BUF *ppa_buf, void *dst_ip, void *src_ip);
 
 
 
@@ -620,11 +856,20 @@ typedef uint32_t                IPADDR;
 */
 uint32_t ppa_get_pkt_priority(PPA_BUF *ppa_buf);
 
+/*! \brief   Returns skb mark of the packet: for test purpose only
+   \param[in]  ppa_buf Pointer to the PPA packet buffer.
+   \return mark  if sucessful. otherwise return -1;
+*/
+
+uint32_t ppa_get_skb_mark(PPA_BUF *ppa_buf);
+
 /*! \brief   set new skb priority of the packet: for test purpose only
    \param[in]  ppa_buf Pointer to the PPA packet buffer.
     \param[in]  new_pri new skb priority value
    \return new priority if sucessful. otherwise return -1;
 */
+
+
 uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri);
 
 
@@ -749,11 +994,20 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
 /*! \brief   Get the MAC address of the specified interface of the router. It is valid for an Ethernet-like interface or a PPPoE interface bound to the former.
    \param[in]  netif  Pointer to the network interface structure.
    \param[out] mac  MAC address buffer in which the MAC address of the interface is copied by the function if its an Ethernet like interface.
+   \param[in]  flag_down_only   down search only or up stream search also
    \return   No return value.
    \note  This API may not implemented on older PPA version.
 */
-  int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN]);
+  int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN], uint32_t flag_down_only);
 
+
+ /*! \brief   Get the bridge device from given device
+    \param[in]  netif  Pointer to the network interface structure.
+    \return   return bridge netdevice pointer or NULL
+    \note  This API may not implemented on older PPA version.
+ */
+
+ PPA_NETIF *ppa_get_br_dev(PPA_NETIF *netif);
 
 
  /*! \brief   Returns the pointer to the interface name for the specified netif structure.
@@ -903,6 +1157,9 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 
   #ifdef NO_DOXY
   int32_t ppa_get_bridge_member_ifs(PPA_IFNAME *ifname, int *, PPA_IFNAME **);
+  uint32_t cal_64_div(uint64_t t1, uint64_t t2);
+  //void dev_kfree_skb_any(struct sk_buff *skb)
+  #define PPA_SKB_FREE dev_kfree_skb_any
   #endif
 
 /*! \brief   This function returns whether the interface specified by ifname or netif pointer is a bridge interface, i.e. other interfaces are enslaved to this bridge interface. For eg., br0 is a bridge interface in Linux which may have bridge members like eth0, nas0 etc.
@@ -1166,6 +1423,22 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 */
   void ppa_lock_release(PPA_LOCK *p_lock);
 
+/*! \brief   Get or Acquire a PPA lock for synchronization.
+    \param[in] p_lock  Pointer to the PPA lock variable which has been already initialized by the caller.
+    \return   current flag.
+    \note
+*/
+  uint32_t ppa_lock_get2(PPA_LOCK *p_lock);
+
+
+/*! \brief   Release a PPA Lock acquired for synchronization.
+    \param[in] p_lock  Pointer to the PPA lock variable which is to be released by the caller..
+    \param[in] flag  system flag
+    \return    No valure returned.
+    \note
+*/
+  void ppa_lock_release2(PPA_LOCK *p_lock, uint32_t flag);
+
 
 /*! \brief   Destroy a PPA lock created with the ppa_lock_init API
     \param[in] p_lock  Pointer to the PPA lock variable which is allocated by the caller.
@@ -1333,25 +1606,41 @@ void ppa_timer_del(PPA_TIMER *p_timer);
 
 /*! \brief   Initialize the PPA atomic variable to specified value.
     \param[in]  v  Pointer to the PPA atomic variable which is to be initalized.
-	\param[in]  i  Intended value to be set for atomic variable p_atomic.
-	\return  No return value.
+    \param[in]  i  Intended value to be set for atomic variable p_atomic.
+    \return  No return value.
     \note
 */
   void ppa_atomic_set(PPA_ATOMIC *v, int32_t i);
 
 /*! \brief   Atomic Increment of variable.
     \param[in] v  Pointer to the PPA atomic variable which is to be incremented.
-	\return  No return value.
+    \return  No return value.
     \note
 */
   int32_t ppa_atomic_inc(PPA_ATOMIC *v);
 
 /*! \brief   Atomic decrement of variable.
     \param[in] v  Pointer to the PPA atomic variable which is to be decremented.
-	\return  No return value.
+    \return  No return value.
     \note
 */
 int32_t ppa_atomic_dec(PPA_ATOMIC *v);
+
+/*! \brief   Atomic Increment of variable if not zero.
+    \param[in] v  Pointer to the PPA atomic variable which is to be incremented.
+    \return   return value depends on low level API
+    \note
+*/
+int32_t ppa_atomic_inc_not_zero(PPA_ATOMIC *v);
+
+/*! \brief replace the old hash item with new one
+    \param[in] old  Pointer to the hash item to be replaced
+    \param[in] new  Pointer to the hash item to replace
+    \return  No return value
+    \note
+*/
+void ppa_hlist_replace(PPA_HLIST_NODE *old, PPA_HLIST_NODE *new);
+
 
 /*! \brief   Used to perform buffer cloning.
     \param[in] ppa_buf  Pointer to ppa buffer.
@@ -1538,11 +1827,6 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
 */
   uint32_t ppa_ioc_verify_read(void);
 
-/*! \brief  print format string, in linux it is printk
-    \return
-    \note
-*/
-  int32_t ppa_printk(const char *fmt, ...);
 
 /*! \brief  get egress qos mask
     \param dev pointer to net device structure.

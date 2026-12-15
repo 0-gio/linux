@@ -34,7 +34,7 @@
   #include "ifxmips_atm_ppe_danube.h"
 #elif defined(CONFIG_AMAZON_SE)
   #include "ifxmips_atm_ppe_amazon_se.h"
-#elif defined(CONFIG_AR9)
+#elif defined(CONFIG_AR9) || defined(CONFIG_AR10)
   #include "ifxmips_atm_ppe_ar9.h"
 #elif defined(CONFIG_VR9)
   #include "ifxmips_atm_ppe_vr9.h"

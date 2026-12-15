@@ -33,8 +33,8 @@
  */
 
 #define IFX_PTM_VER_MAJOR               1
-#define IFX_PTM_VER_MID                 0
-#define IFX_PTM_VER_MINOR               29
+#define IFX_PTM_VER_MID                 2
+#define IFX_PTM_VER_MINOR               2
 
 
 

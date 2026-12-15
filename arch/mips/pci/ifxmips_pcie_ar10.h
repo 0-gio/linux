@@ -20,18 +20,129 @@
 
 /* Project header file */
 #include <asm/ifx/ifx_types.h>
+#include <asm/ifx/common_routines.h>
 #include <asm/ifx/ifx_pmu.h>
 #include <asm/ifx/ifx_gpio.h>
-#include <asm/ifx/ifx_ebu_led.h>
+#include <asm/ifx/ifx_ledc.h>
 
-static inline void pcie_ep_gpio_rst_init(int pcie_port)
+/* PCIe Address Mapping Base */
+#define PCIE_CFG_PHY_BASE        0x1D000000UL
+#define PCIE_CFG_BASE           (KSEG1 + PCIE_CFG_PHY_BASE)
+#define PCIE_CFG_SIZE           (8 * 1024 * 1024)
+
+#define PCIE_MEM_PHY_BASE        0x1C000000UL
+#define PCIE_MEM_BASE           (KSEG1 + PCIE_MEM_PHY_BASE)
+#define PCIE_MEM_SIZE           (16 * 1024 * 1024)
+#define PCIE_MEM_PHY_END        (PCIE_MEM_PHY_BASE + PCIE_MEM_SIZE - 1)
+
+#define PCIE_IO_PHY_BASE         0x1D800000UL
+#define PCIE_IO_BASE            (KSEG1 + PCIE_IO_PHY_BASE)
+#define PCIE_IO_SIZE            (1 * 1024 * 1024)
+#define PCIE_IO_PHY_END         (PCIE_IO_PHY_BASE + PCIE_IO_SIZE - 1)
+
+#define PCIE_RC_CFG_BASE        (KSEG1 + 0x1D900000)
+#define PCIE_APP_LOGIC_REG      (KSEG1 + 0x1E100900)
+#define PCIE_MSI_PHY_BASE        0x1F600000UL
+
+#define PCIE_PDI_PHY_BASE        0x1F106800UL
+#define PCIE_PDI_BASE           (KSEG1 + PCIE_PDI_PHY_BASE)
+#define PCIE_PDI_SIZE            0x400
+
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
+#define PCIE1_CFG_PHY_BASE        0x19000000UL
+#define PCIE1_CFG_BASE           (KSEG1 + PCIE1_CFG_PHY_BASE)
+#define PCIE1_CFG_SIZE           (8 * 1024 * 1024)
+
+#define PCIE1_MEM_PHY_BASE        0x18000000UL
+#define PCIE1_MEM_BASE           (KSEG1 + PCIE1_MEM_PHY_BASE)
+#define PCIE1_MEM_SIZE           (16 * 1024 * 1024)
+#define PCIE1_MEM_PHY_END        (PCIE1_MEM_PHY_BASE + PCIE1_MEM_SIZE - 1)
+
+#define PCIE1_IO_PHY_BASE         0x19800000UL
+#define PCIE1_IO_BASE            (KSEG1 + PCIE1_IO_PHY_BASE)
+#define PCIE1_IO_SIZE            (1 * 1024 * 1024)
+#define PCIE1_IO_PHY_END         (PCIE1_IO_PHY_BASE + PCIE1_IO_SIZE - 1)
+
+#define PCIE1_RC_CFG_BASE        (KSEG1 + 0x19900000)
+#define PCIE1_APP_LOGIC_REG      (KSEG1 + 0x1E100700)
+#define PCIE1_MSI_PHY_BASE        0x1F400000UL
+
+#define PCIE1_PDI_PHY_BASE        0x1F700400UL
+#define PCIE1_PDI_BASE           (KSEG1 + PCIE1_PDI_PHY_BASE)
+#define PCIE1_PDI_SIZE            0x400
+#endif /* CONFIG_IFX_PCIE_2ND_CORE */
+
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
+#define IFX_PCIE_CORE_NR    2
+#else
+#define IFX_PCIE_CORE_NR    1
+#endif
+
+#define PCIE_MSI_MAX_IRQ_NUM     4
+
+/* Please note, LED shift bit reversed by hardware boards */
+#if defined (CONFIG_AR10_FAMILY_BOARD_1_1) || defined (CONFIG_AR10_EVAL_BOARD)
+#define PCIE_RC0_LED_RST  12
+#define PCIE_RC1_LED_RST  11
+#elif defined (CONFIG_AR10_FAMILY_BOARD_1_2) || defined (CONFIG_USE_EMULATOR)
+#define PCIE_RC0_LED_RST  11
+#define PCIE_RC1_LED_RST  12
+#define IFX_PCIE_GPIO_RESET  49
+#else
+#error "AR10 Board Version not defined!!!!"
+#endif
+
+static const int pcie_port_to_rst_pin[IFX_PCIE_CORE_NR] = {
+    PCIE_RC0_LED_RST,
+#ifdef CONFIG_IFX_PCIE_2ND_CORE
+    PCIE_RC1_LED_RST
+#endif /* CONFIG_IFX_PCIE_2ND_CORE */
+};
+
+static const int ifx_pcie_gpio_module_id = IFX_GPIO_MODULE_PCIE;
+
+static inline void pcie_ep_rst_init(int pcie_port)
 {
-    ifx_ebu_led_enable();
-    if (pcie_port == 0) {
-        ifx_ebu_led_set_data(11, 1);        
+    if (pcie_port == IFX_PCIE_PORT0) {
+    ifx_gpio_pin_reserve(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+    ifx_gpio_output_clear(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#else
+    ifx_gpio_output_set(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#endif
+    ifx_gpio_dir_out_set(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+    ifx_gpio_altsel0_clear(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+    ifx_gpio_altsel1_clear(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+    ifx_gpio_open_drain_set(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+    
+    #ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #endif
+    }
+    else if (pcie_port == IFX_PCIE_PORT1) {
+    #ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #endif
+    }
+
+    mdelay(100);
+}
+
+static inline int pcie_rc_fused(int pcie_port)
+{
+    u32 reg = IFX_REG_R32(IFX_FUSE_ID_CFG);
+    if (pcie_port == IFX_PCIE_PORT0) {
+        return (reg & 0x00000400)? 1 : 0; /* Bit 10 */
+    }
+    else if (pcie_port == IFX_PCIE_PORT1) {
+        return (reg & 0x00000200)? 1 : 0; /* Bit 9*/
     }
     else {
-        ifx_ebu_led_set_data(12, 1);  
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 }
 
@@ -45,32 +156,51 @@ static inline void pcie_rcu_endian_setup(int pcie_port)
     u32 reg;
 
     reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
-    /* Inbound, big endian */
+
+#if defined(CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP) && defined(CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP)    
+    /* Both inbound swap disabled */    
+    reg &= ~IFX_RCU_BE_AHB4S;
+#else
+    /* Otherwise, we try to keep compatibility */
     reg |= IFX_RCU_BE_AHB4S;
-    if (pcie_port == 0) {
+#endif
+    /*
+     * Outbound, common setting is little endian, PCI_S can be controlled seperately
+     * according to sw swap requirement.
+     */
+    reg &= ~IFX_RCU_BE_AHB3M;
+    if (pcie_port == IFX_PCIE_PORT0) {
+    #ifdef CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP
+        reg &= ~IFX_RCU_BE_PCIE0M;
+    #else
         reg |= IFX_RCU_BE_PCIE0M;
+    #endif /* CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP */
 
     #ifdef CONFIG_IFX_PCIE_HW_SWAP
         /* Outbound, software swap needed */
-        reg |= IFX_RCU_BE_AHB3M;
-        reg &= ~IFX_RCU_BE_PCIE0S;
+        reg |= IFX_RCU_BE_PCIE0S;
     #else
-        /* Outbound little endian  */
-        reg &= ~IFX_RCU_BE_AHB3M;
+        /* Outbound converteded to little endian, no swap needed */
         reg &= ~IFX_RCU_BE_PCIE0S;
     #endif
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1){
+    #ifdef CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP
+        reg &= ~IFX_RCU_BE_PCIE1M;
+    #else
         reg |= IFX_RCU_BE_PCIE1M;
+    #endif /* IFX_PCIE1_INBOUND_NO_HW_SWAP */
+    
     #ifdef CONFIG_IFX_PCIE1_HW_SWAP
         /* Outbound, software swap needed */
-        reg |= IFX_RCU_BE_AHB3M;
-        reg &= ~IFX_RCU_BE_PCIE1S;
+        reg |= IFX_RCU_BE_PCIE1S;
     #else
-        /* Outbound little endian  */
-        reg &= ~IFX_RCU_BE_AHB3M;
+        /* Outbound converteded to little endian, no swap needed */
         reg &= ~IFX_RCU_BE_PCIE1S;
-    #endif
+    #endif /* CONFIG_IFX_PCIE1_HW_SWAP */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 
     IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
@@ -79,17 +209,20 @@ static inline void pcie_rcu_endian_setup(int pcie_port)
 
 static inline void pcie_phy_pmu_enable(int pcie_port)
 {
-    if (pcie_port == 0) { /* XXX, should use macro*/
+    if (pcie_port == IFX_PCIE_PORT0) { /* XXX, should use macro*/
         PCIE0_PHY_PMU_SETUP(IFX_PMU_ENABLE);
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         PCIE1_PHY_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 }
 
 static inline void pcie_phy_pmu_disable(int pcie_port)
 {
-    if (pcie_port == 0) { /* XXX, should use macro*/
+    if (pcie_port == IFX_PCIE_PORT0) { /* XXX, should use macro*/
         PCIE0_PHY_PMU_SETUP(IFX_PMU_DISABLE);
     }
     else {
@@ -102,25 +235,31 @@ static inline void pcie_pdi_big_endian(int pcie_port)
     u32 reg;
 
     reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         /* Config AHB->PCIe and PDI endianness */
         reg |= IFX_RCU_BE_PCIE0_PDI;
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         /* Config AHB->PCIe and PDI endianness */
         reg |= IFX_RCU_BE_PCIE1_PDI;
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
     IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
 }
 
 static inline void pcie_pdi_pmu_enable(int pcie_port)
 {
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         /* Enable PDI to access PCIe PHY register */
         PDI0_PMU_SETUP(IFX_PMU_ENABLE);
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         PDI1_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 }
 
@@ -131,11 +270,14 @@ static inline void pcie_core_rst_assert(int pcie_port)
     reg = IFX_REG_R32(IFX_RCU_RST_REQ);
 
     /* Reset Core, bit 22 */
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         reg |= 0x00400000;
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         reg |= 0x08000000; /* Bit 27 */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
     IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
@@ -148,11 +290,14 @@ static inline void pcie_core_rst_deassert(int pcie_port)
     udelay(1);
 
     reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-    if (pcie_port == 0) {
-        reg &= ~0x00400000; /* bit 22 */
+    if (pcie_port == IFX_PCIE_PORT0) {
+        reg &= ~0x00400000; /* Bit 22 */
+    }
+    else if (pcie_port == IFX_PCIE_PORT1) {
+        reg &= ~0x08000000; /* Bit 27 */
     }
     else {
-        reg &= ~0x08000000; /* Bit 27 */
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
     IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
@@ -162,11 +307,14 @@ static inline void pcie_phy_rst_assert(int pcie_port)
     u32 reg;
 
     reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         reg |= 0x00001000; /* Bit 12 */
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         reg |= 0x00002000; /* Bit 13 */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
     IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
@@ -179,109 +327,100 @@ static inline void pcie_phy_rst_deassert(int pcie_port)
     udelay(1);
 
     reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         reg &= ~0x00001000; /* Bit 12 */
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         reg &= ~0x00002000; /* Bit 13 */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
     IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
 
 static inline void pcie_device_rst_assert(int pcie_port)
 {
-    if (pcie_port == 0) {
-        ifx_ebu_led_set_data(11, 0);
+    if (pcie_port == IFX_PCIE_PORT0) {
+#ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+    ifx_gpio_output_set(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#else
+    ifx_gpio_output_clear(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#endif  // for Tp-link D2
+    
+    #ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #endif
+    }
+    else if (pcie_port == IFX_PCIE_PORT1) {
+    #ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #endif
     }
     else {
-        ifx_ebu_led_set_data(12, 0);
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 }
 
 static inline void pcie_device_rst_deassert(int pcie_port)
 {
-    mdelay(100);
-    if (pcie_port == 0) {
-        ifx_ebu_led_set_data(11, 1);
+    /* Some devices need more than 200ms reset time */
+    mdelay(200);
+    if (pcie_port == IFX_PCIE_PORT0) {
+#ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+    ifx_gpio_output_clear(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#else
+    ifx_gpio_output_set(IFX_PCIE_GPIO_RESET, ifx_pcie_gpio_module_id);
+#endif
+
+    #ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #endif
+    }
+    else if (pcie_port == IFX_PCIE_PORT1) {
+    #ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[pcie_port], 1);
+    #endif
     }
     else {
-        ifx_ebu_led_set_data(12, 1);
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
-    ifx_ebu_led_disable();
 }
 
 static inline void pcie_core_pmu_setup(int pcie_port)
 {
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         PCIE0_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1) {
         PCIE1_CTRL_PMU_SETUP(IFX_PMU_ENABLE); 
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
 }
 
 static inline void pcie_msi_init(int pcie_port)
 {
-    pcie_msi_pic_init(pcie_port);
-    if (pcie_port == 0) {
+    if (pcie_port == IFX_PCIE_PORT0) {
         MSI0_PMU_SETUP(IFX_PMU_ENABLE);
     }
-    else {
+    else if (pcie_port == IFX_PCIE_PORT1){
         MSI1_PMU_SETUP(IFX_PMU_ENABLE);
     }
-}
-
-static inline u32
-ifx_pcie_bus_nr_deduct(u32 bus_number, int pcie_port)
-{
-    u32 tbus_number = bus_number;
-
-#ifdef CONFIG_IFX_PCIE_2ND_CORE
-    if (pcie_port == IFX_PCIE_PORT1) { /* Port 1 must check if there are two cores enabled */
-        if (pcibios_host_nr() > 1) {
-            tbus_number -= pcibios_1st_host_bus_nr();
-        }        
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, pcie_port));
     }
-#endif /* CONFIG_IFX_PCI */
-    return tbus_number;
-}
-
-static inline u32
-ifx_pcie_bus_enum_hack(struct pci_bus *bus, u32 devfn, int where, u32 value, int pcie_port, int read)
-{
-    struct pci_dev *pdev;
-    u32 tvalue = value;
-
-    /* Sanity check */
-    pdev = pci_get_slot(bus, devfn);
-    if (pdev == NULL) {
-        return tvalue;
-    }
-
-    /* Only care about PCI bridge */
-    if (pdev->hdr_type != PCI_HEADER_TYPE_BRIDGE) {
-        return tvalue;
-    }
-
-    if (read) { /* Read hack */
-    #ifdef CONFIG_IFX_PCIE_2ND_CORE
-        if (pcie_port == IFX_PCIE_PORT1) { /* Port 1 must check if there are two cores enabled */
-            if (pcibios_host_nr() > 1) {
-                tvalue = ifx_pcie_bus_enum_read_hack(where, tvalue);
-            }
-        }
-    #endif /* CONFIG_IFX_PCIE_2ND_CORE */
-    }
-    else { /* Write hack */
-    #ifdef CONFIG_IFX_PCIE_2ND_CORE
-        if (pcie_port == IFX_PCIE_PORT1) { /* Port 1 must check if there are two cores enabled */
-            if (pcibios_host_nr() > 1) {
-                tvalue = ifx_pcie_bus_enum_write_hack(where, tvalue);
-            }
-        }
-    #endif
-    }
-    return tvalue;
+    pcie_msi_pic_init(pcie_port);
 }
 
 #endif /* IFXMIPS_PCIE_AR10_H */
+

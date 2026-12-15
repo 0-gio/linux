@@ -57,26 +57,26 @@ struct exin_dev_s {
 	u32               exin_mode;
 	u32               exin_open;
 	u32               exin_irq;
+	int               flag;
 	wait_queue_head_t exin_readq;
 };
 
 
 static struct exin_dev_s exin_dev[] =
 {
-	{ 0, 0, 0, IFX_EIU_IR0 },
-	{ 1, 0, 0, IFX_EIU_IR1 },
-	{ 2, 0, 0, IFX_EIU_IR2 },
+	{ 0, 0, 0, IFX_EIU_IR0, 0 },
+	{ 1, 0, 0, IFX_EIU_IR1, 0 },
+	{ 2, 0, 0, IFX_EIU_IR2, 0 },
 #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
-	{ 3, 0, 0, IFX_EIU_IR3 },
-	{ 4, 0, 0, IFX_EIU_IR4 },
+	{ 3, 0, 0, IFX_EIU_IR3, 0 },
+	{ 4, 0, 0, IFX_EIU_IR4, 0 },
 #endif
 #if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-	{ 5, 0, 0, IFX_EIU_IR5 },
+	{ 5, 0, 0, IFX_EIU_IR5, 0 },
 #endif
 };
 #define EXIN_COUNT (sizeof(exin_dev)/sizeof(struct exin_dev_s))
 
-static int flag = 0;
 static int maj = 244;
 static char msg[] = "0\n\0";	/* For returning EXIN input level */
 static char *msg_ptr;
@@ -95,7 +95,7 @@ static irqreturn_t ifx_exin_int_handler(int irq, void *dev_id)
     }
     DEBUG("process %i (%s) awakening the readers...\n",
             current->pid, current->comm);
-    flag = 1;
+    dev->flag = 1;
     wake_up_interruptible(&(dev->exin_readq));
 
     return IRQ_HANDLED;
@@ -117,7 +117,7 @@ static int ifx_exin_open(struct inode *inode, struct file * filp)
     msg_ptr = msg;
 
     if (exin_dev[num].exin_open++ == 0) {
-        ret = request_irq(exin_dev[num].exin_irq, ifx_exin_int_handler, IRQF_SHARED, "exin", &exin_dev[num]);
+        ret = request_irq(exin_dev[num].exin_irq, ifx_exin_int_handler, IRQF_DISABLED, "exin", &exin_dev[num]);
         if (ret < 0) {
             printk("Unable to register interrupt %d for the External Interrupts\n", exin_dev[num].exin_irq);
         }
@@ -156,8 +156,9 @@ static ssize_t ifx_exin_read(struct file *filp, char *ubuf, size_t len, loff_t *
     if (dev->exin_mode != 0) {
         DEBUG("process %i (%s) going to sleep\n",
             current->pid, current->comm);
-        wait_event_interruptible(dev->exin_readq, flag != 0);
-        flag = 0;
+        dev->flag = 0;
+        wait_event_interruptible(dev->exin_readq, dev->flag != 0);
+        dev->flag = 0;
         DEBUG("awoken %i (%s)\n", current->pid, current->comm);
     }
     else if (*msg_ptr != 0) {

@@ -358,6 +358,9 @@ config CRYPTO_DEV_DMA_AR9
 config CRYPTO_DEV_DMA_VR9
        bool
 
+config CRYPTO_DEV_POLL_DMA
+       bool
+
 config CRYPTO_DEV_DMA
         bool "Run DEU over DMA interface"
         depends on CRYPTO_DEV_DEU
@@ -373,19 +376,19 @@ config CRYPTO_DEV_DMA
           If unsure say N.
 
 config CRYPTO_DEV_POLL_DMA
-        bool "Run DEU in DMA Polling mode"
+#       bool "Run DEU in DMA Polling mode"
         depends on CRYPTO_DEV_DMA && !(CRYPTO_ASYNC_AES) && !(CRYPTO_ASYNC_DES)
         default y
         help
-          Uses polling mode during DMA transactions. Disable this if
-          interrupt mode is intended to be used.
+        Uses polling mode during DMA transactions. If unsure, leave this to enabled
+		by def.
 
-config CRYPTO_DEV_PWR_SAVE_MODE
-	bool "Enable COC (power save mode) for DEU module"
-	depends on CRYPTO_DEV_DEU
-	default n
-	help
-	   Check this item to run DEU in CoC mode (power saving mode) 
+#config CRYPTO_DEV_PWR_SAVE_MODE
+#	bool "Enable COC (power save mode) for DEU module"
+#	depends on CRYPTO_DEV_DEU
+#	default n
+#	help
+#	   Check this item to run DEU in CoC mode (power saving mode) 
     
 
 config CRYPTO_DEV_TCRYPT

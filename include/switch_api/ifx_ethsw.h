@@ -73,15 +73,25 @@ typedef struct
        during the previous get operation). This boolean parameter is set by the
        calling application. */
    IFX_boolean_t                                bInitial;
-   /** Indicates that the read operation has reached the last valid entry in the
-       table. This boolean parameter is set by the switch API. */
+   /** Indicates that the read operation got all last valid entries of the
+       table. This boolean parameter is set by the switch API
+       when the Switch API is called after the last valid one was returned already. */
    IFX_boolean_t                                bLast;
    /** Get the MAC table entry belonging to the given Filtering Identifier (FID)
        (not supported by all switches). */
    IFX_uint32_t                                 nFId;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
-       dependent. An error code is delivered if the selected port is not
-       available. */
+       dependent.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint32_t                                 nPortId;
    /** Aging Time, given in multiples of 1 second in a range from 1 s to 1,000,000 s.
        The value read back in a GET command might differ slightly from the value
@@ -112,9 +122,17 @@ typedef struct
        This is an output parameter. */
    IFX_boolean_t                                bFound;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
-       dependent. An error code is delivered if the selected port is not
-       available.
-       This is an output parameter. */
+       dependent.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint32_t                                 nPortId;
    /** Aging Time, given in multiples of 1 second in a range from 1 s to 1,000,000 s.
        The value read back in a GET command might differ slightly from the value
@@ -136,15 +154,25 @@ typedef struct
    IFX_uint32_t                                 nFId;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
-       available. */
+       available.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint32_t                                 nPortId;
    /** Aging Time, given in multiples of 1 second in a range
-       from 1 s to 1,000,000 s. */
+       from 1 s to 1,000,000 s.
+       The configured value might be rounded that it fits to the given hardware platform. */
    IFX_int32_t                                  nAgeTimer;
    /** Static Entry (value will be aged out if the entry is not set to static). The
        switch API implementation uses the maximum age timer in case the entry
-       is not static.
-       \note not used, as all manual entries are considered as static */
+       is not static. */
    IFX_boolean_t                                bStaticEntry;
    /** Egress queue traffic class.
        The queue index starts counting from zero.   */
@@ -337,7 +365,17 @@ typedef struct
    IFX_uint16_t                                 nVId;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
-       available. */
+       available.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint8_t                                  nPortId;
    /** Tag Member Egress. Enable egress tag-based support.
        If enabled, all port egress traffic
@@ -356,7 +394,17 @@ typedef struct
    IFX_uint16_t                                 nVId;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
-       available. */
+       available.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint8_t                                  nPortId;
 }IFX_ETHSW_VLAN_portMemberRemove_t;
 
@@ -370,20 +418,37 @@ typedef struct
        during the read operation. This boolean parameter is set by the
        calling application. */
    IFX_boolean_t                                bInitial;
-   /** Indicates that the read operation has reached the last valid entry in the
-       table. This boolean parameter is set by the switch API. */
+   /** Indicates that the read operation got all last valid entries of the
+       table. This boolean parameter is set by the switch API
+       when the Switch API is called after the last valid one was returned already. */
    IFX_boolean_t                                bLast;
    /** VLAN ID. The valid range is from 0 to 4095.
        An error code is delivered in case of range mismatch. */
    IFX_uint16_t                                 nVId;
-   /** Ethernet Portmap. Every bit represents an Ethernet port,
+   /** Ethernet Port number (zero-based counting). Every bit represents
+       an Ethernet port.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
        LSB represents Port 0 with incrementing counting.
-       The MSB bit represent the last port.  */
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint32_t                                 nPortId;
-   /** Enable egress tag-Portmap. Every bit represents an Ethernet port,
-       LSB represents Port 0 with incrementing counting.
-       The MSB bit represent the last port. All port egress traffic
-       from this VLAN group carries a VLAN group tag, in case the port bit is set. */
+   /** Enable egress tag-Portmap. Every bit represents an Ethernet port.
+       This field is used as portmap field, and the MSB bit is
+       statically always set. LSB represents Port 0 with
+       incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       All port egress traffic from this VLAN group carries a
+       VLAN group tag, in case the port bit is set.
+
+       \remarks
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint32_t                                 nTagId;
 }IFX_ETHSW_VLAN_portMemberRead_t;
 
@@ -792,8 +857,9 @@ typedef struct
        during the previous get operation). This boolean parameter is set by the
        calling application. */
    IFX_boolean_t                                bInitial;
-   /** Indicates that the read operation has reached the last valid entry in the
-       table. This boolean parameter is set by the switch API. */
+   /** Indicates that the read operation got all last valid entries of the
+       table. This boolean parameter is set by the switch API
+       when the Switch API is called after the last valid one was returned already. */
    IFX_boolean_t                                bLast;
    /** Port assignment. Could be either ingress, egress or both. Setting it to
        'IFX_ETHSW_DIRECTION_NONE' would remove the queue for any port
@@ -972,7 +1038,12 @@ typedef struct
        Allows the hardware to automatically clear the membership
        when receiving the IGMP leave packet. This
        fast leave option is used in case IGMP hardware learning is
-       enabled ('eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING'). */
+       enabled ('eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING').
+       Note: The fast-leave option shall only be enabled where only
+       one host is connected to each interface.
+       If fast-leave is enabled where more than one host is connected
+       to an interface, some hosts might be dropped inadvertently.
+       Fast-leave processing is supported only with IGMP version 2 hosts. */
    IFX_boolean_t                                bFastLeave;
    /** Hardware router port auto-learning. Allows for the
        ports on which a router is located to be learned automatically. This router port learning option is
@@ -988,7 +1059,17 @@ typedef struct
 {
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
-       available. */
+       available.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint8_t                                  nPortId;
 }IFX_ETHSW_multicastRouter_t;
 
@@ -1002,8 +1083,9 @@ typedef struct
        during the read operation. This boolean parameter is set by the
        calling application. */
    IFX_boolean_t                                bInitial;
-   /** Indicates that the read operation has reached the last valid entry in the
-       table. This boolean parameter is set by the switch API. */
+   /** Indicates that the read operation got all last valid entries of the
+       table. This boolean parameter is set by the switch API
+       when the Switch API is called after the last valid one was returned already. */
    IFX_boolean_t                                bLast;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
@@ -1088,12 +1170,23 @@ typedef struct
        during the read operation. This boolean parameter is set by the
        calling application. */
    IFX_boolean_t                                bInitial;
-   /** Indicates that the read operation has reached the last valid entry in the
-       table. This boolean parameter is set by the switch API. */
+   /** Indicates that the read operation got all last valid entries of the
+       table. This boolean parameter is set by the switch API
+       when the Switch API is called after the last valid one was returned already. */
    IFX_boolean_t                                bLast;
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
-       available. */
+       available.
+
+       \remarks
+       This field is used as portmap field, when the MSB bit is set.
+       In portmap mode, every value bit represents an Ethernet port.
+       LSB represents Port 0 with incrementing counting.
+       The (MSB - 1) bit represent the last port.
+       The macro \ref IFX_ETHSW_PORTMAP_FLAG_SET allows to set the MSB bit,
+       marking it as portmap variable.
+       Checking the portmap flag can be done by
+       using the \ref IFX_ETHSW_PORTMAP_FLAG_GET macro. */
    IFX_uint8_t                                  nPortId;
    /** Select the IP version of the 'uIP_Gda' and 'uIP_Gsa' fields.
        Both fields support either IPv4 or IPv6. */
@@ -1120,6 +1213,24 @@ typedef struct
 
 /** Maximum String Length for the Capability String. */
 #define IFX_ETHSW_CAP_STRING_LEN 128
+
+/** Sets the portmap flag of a PortID variable.
+    Some Switch API commands allow to use a port index as portmap variable.
+    This requires that the MSB bit is set to indicate that this variable
+    contains a portmap, instead of a port index.
+    In portmap mode, every value bit represents an Ethernet port.
+    LSB represents Port 0 with incrementing counting.
+    The (MSB - 1) bit represent the last port. */
+#define IFX_ETHSW_PORTMAP_FLAG_SET(varType) (1 << ( sizeof(((varType *)0)->nPortId) * 8 - 1))
+
+/** Checks the portmap flag of a PortID variable.
+    Some Switch API commands allow to use a port index as portmap variable.
+    This requires that the MSB bit is set to indicate that this variable
+    contains a portmap, instead of a port index.
+    In portmap mode, every value bit represents an Ethernet port.
+    LSB represents Port 0 with incrementing counting.
+    The (MSB - 1) bit represent the last port. */
+#define IFX_ETHSW_PORTMAP_FLAG_GET(varType) (1 << ( sizeof(((varType *)0)->nPortId) * 8 - 1))
 
 /** Data structure used to request the Switch API and device hardware
     version information. A zero-based index is provided to the Switch API that
@@ -1159,7 +1270,7 @@ typedef enum
     Used by \ref IFX_ETHSW_HW_INIT. */
 typedef struct
 {
-   /** Select the type of Switch API and hardware initialiization. */
+   /** Select the type of Switch API and hardware initialization. */
    IFX_ETHSW_HW_InitMode_t                      eInitMode;
 }IFX_ETHSW_HW_Init_t;
 
@@ -1310,21 +1421,21 @@ typedef enum
    /** Mirror Feature is disabled. Normal port usage. */
    IFX_ETHSW_PORT_MONITOR_NONE                  = 0,
    /** Port Ingress packets are mirrored to the monitor port. */
-   IFX_ETHSW_PORT_MONITOR_RX                    = (1 << 0),
+   IFX_ETHSW_PORT_MONITOR_RX                    = 1,
    /** Port Egress packets are mirrored to the monitor port. */
-   IFX_ETHSW_PORT_MONITOR_TX                    = (1 << 1),
+   IFX_ETHSW_PORT_MONITOR_TX                    = 2,
    /** Port Ingress and Egress packets are mirrored to the monitor port. */
-   IFX_ETHSW_PORT_MONITOR_RXTX                  = (1 << 0) | (1 << 1),
+   IFX_ETHSW_PORT_MONITOR_RXTX                  = 3,
    /** Packet mirroring of 'unknown VLAN violation' frames. */
-   IFX_ETHSW_PORT_MONITOR_VLAN_UNKNOWN          = (1 << 2),
+   IFX_ETHSW_PORT_MONITOR_VLAN_UNKNOWN          = 4,
    /** Packet mirroring of 'VLAN ingress or egress membership violation' frames. */
-   IFX_ETHSW_PORT_MONITOR_VLAN_MEMBERSHIP       = (1 << 4),
+   IFX_ETHSW_PORT_MONITOR_VLAN_MEMBERSHIP       = 16,
    /** Packet mirroring of 'port state violation' frames. */
-   IFX_ETHSW_PORT_MONITOR_PORT_STATE            = (1 << 5),
+   IFX_ETHSW_PORT_MONITOR_PORT_STATE            = 32,
    /** Packet mirroring of 'MAC learning limit violation' frames. */
-   IFX_ETHSW_PORT_MONITOR_LEARNING_LIMIT        = (1 << 6),
+   IFX_ETHSW_PORT_MONITOR_LEARNING_LIMIT        = 64,
    /** Packet mirroring of 'port lock violation' frames. */
-   IFX_ETHSW_PORT_MONITOR_PORT_LOCK             = (1 << 7)
+   IFX_ETHSW_PORT_MONITOR_PORT_LOCK             = 128
 }IFX_ETHSW_portMonitor_t;
 
 /** Ethernet flow control status.
@@ -1371,7 +1482,7 @@ typedef struct
    /** Drop Broadcast packets received on this port. By default packets of this
      type are forwarded to this port. */
    IFX_boolean_t                                bBroadcastDrop;
-   /** Enables MAC Addres Table Aging.
+   /** Enables MAC address table aging.
        The MAC table entries learned on this port are removed after the
        aging time has expired.
        The aging time is a global parameter, common to all ports. */
@@ -1397,12 +1508,12 @@ typedef enum
    /** The EtherType field of the Special Tag of egress packets is always set
        to a prefined value. This same defined value applies for all
        switch ports. */
-   IFX_ETHSW_CPU_ETHTYPE_PREDEFINED = 0,
+   IFX_ETHSW_CPU_ETHTYPE_PREDEFINED             = 0,
    /** The Ethertype field of the Special Tag of egress packets is set to
        the FlowID parameter, which is a results of the switch flow
        classification result. The switch flow table rule provides this
        FlowID as action parameter. */
-   IFX_ETHSW_CPU_ETHTYPE_FLOWID = 1
+   IFX_ETHSW_CPU_ETHTYPE_FLOWID                 = 1
 }IFX_ETHSW_CPU_SpecialTagEthType_t;
 
 /** Defines one port that is directly connected to the software running on a CPU.
@@ -1424,7 +1535,7 @@ typedef struct
    /** Enable FCS check
 
        - IFX_FALSE: No check, forward all frames
-       - IFX_TRUE: Check FCS, drop errorred frames
+       - IFX_TRUE: Check FCS, drop frames with errors
    */
    IFX_boolean_t                                bFcsCheck;
    /** Enable FCS generation
@@ -1606,6 +1717,9 @@ typedef struct
    IFX_ETHSW_MII_Type_t                         eMII_Type;
    /** Interface Clock mode (used for RMII mode). */
    IFX_ETHSW_clkMode_t                          eClkMode;
+   /** 'Low Power Idle' Support for 'Energy Efficient Ethernet'.
+       Only enable this feature in case the attached PHY also supports it. */
+   IFX_boolean_t                                bLPI;
 }IFX_ETHSW_portLinkCfg_t;
 
 /** Ethernet Interface RGMII Clock Configuration. Only needed in case the
@@ -1769,7 +1883,7 @@ typedef struct
    IFX_uint32_t                                 nTxMaxBytePkts;
    /** Transmit Drop Packet Count. */
    IFX_uint32_t                                 nTxDroppedPkts;
-   /** Transmit Dropped Packet Cound, based on Congestion Management. */
+   /** Transmit Dropped Packet Count, based on Congestion Management. */
    IFX_uint32_t                                 nTxAcmDroppedPkts;
    /** Receive Dropped Packet Count. */
    IFX_uint32_t                                 nRxDroppedPkts;
@@ -1818,6 +1932,21 @@ typedef struct
    IFX_uint16_t                                 nData;
 }IFX_ETHSW_MDIO_data_t;
 
+/** MMD Register Access. The 'nData' value is directly written
+    to the device register or read from the device. Some PHY
+    device registers have standard bit definitions as stated in
+    IEEE 802. Used by \ref IFX_ETHSW_MMD_DATA_READ and \ref
+    IFX_ETHSW_MMD_DATA_WRITE. */
+typedef struct
+{
+   /** Device address on the MDIO interface */
+   IFX_uint8_t                                  nAddressDev;
+   /** MMD Register address/offset inside the device. */
+   IFX_uint32_t                                 nAddressReg;
+   /** Exchange data word with the device (read / write). */
+   IFX_uint16_t                                 nData;
+}IFX_ETHSW_MMD_data_t;
+
 /** Enumeration for function status return. The upper four bits are reserved for
     error classification */
 typedef enum
@@ -1853,9 +1982,9 @@ typedef enum
 typedef struct
 {
    /** WoL MAC address. */
-   IFX_uint8_t                                  nWolMAC[6];
+   IFX_uint8_t                                  nWolMAC[IFX_MAC_ADDRESS_LENGTH];
    /** WoL password. */
-   IFX_uint8_t                                  nWolPassword[6];
+   IFX_uint8_t                                  nWolPassword[IFX_MAC_ADDRESS_LENGTH];
    /** WoL password enable. */
    IFX_boolean_t                                bWolPasswordEnable;
 }IFX_ETHSW_WoL_Cfg_t;
@@ -1968,7 +2097,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_MAC_TABLE_CLEAR                  _IOW_BAD(IFX_ETHSW_MAGIC, 0x05, IFX_void_t)
+#define IFX_ETHSW_MAC_TABLE_CLEAR                  _IO(IFX_ETHSW_MAGIC, 0x05)
 
 /**
    Configure the Spanning Tree Protocol state of an Ethernet port.
@@ -2642,7 +2771,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_QOS_SHAPER_QUEUE_GET             _IOW(IFX_ETHSW_MAGIC, 0x2A, IFX_ETHSW_QoS_ShaperQueueGet_t)
+#define IFX_ETHSW_QOS_SHAPER_QUEUE_GET             _IOWR(IFX_ETHSW_MAGIC, 0x2A, IFX_ETHSW_QoS_ShaperQueueGet_t)
 
 /** Configures the global WRED drop probability profile and thresholds of the device.
     Given parameters are rounded to the segment size of the HW platform.
@@ -2672,7 +2801,7 @@ typedef struct
 */
 #define IFX_ETHSW_QOS_WRED_CFG_GET                 _IOWR(IFX_ETHSW_MAGIC, 0x2C, IFX_ETHSW_QoS_WRED_Cfg_t)
 
-/** Configures the WRED drop thresdholds for a dedicated egress queue.
+/** Configures the WRED drop thresholds for a dedicated egress queue.
     Given parameters are rounded to the segment size of the HW platform.
     The supported segment size is given by the capability list by
     using \ref IFX_ETHSW_CAP_GET.
@@ -2688,7 +2817,7 @@ typedef struct
 */
 #define IFX_ETHSW_QOS_WRED_QUEUE_CFG_SET           _IOW(IFX_ETHSW_MAGIC, 0x2D, IFX_ETHSW_QoS_WRED_QueueCfg_t)
 
-/** Read out the WRED drop thresdholds for a dedicated egress queue.
+/** Read out the WRED drop thresholds for a dedicated egress queue.
     Given parameters are rounded to the segment size of the HW platform.
     The supported segment size is given by the capability list by
     using \ref IFX_ETHSW_CAP_GET.
@@ -2931,7 +3060,7 @@ typedef struct
    These added router ports will not be removed by the router port learning aging process.
    The router port learning is enabled over the parameter 'bLearningRouter'
    over the \ref IFX_ETHSW_MULTICAST_SNOOP_CFG_GET command.
-   Router port learning and static added entries and can both be used together.
+   Router port learning and static added entries can both be used together.
    In case of a sofware IGMP stack/daemon environemtn, the router port learning does
    not have to be configured on the switch hardware. Instead the router port
    management is handled by the IGMP stack/daemon.
@@ -3201,7 +3330,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_ENABLE                           _IOW_BAD(IFX_ETHSW_MAGIC, 0x47, IFX_void_t)
+#define IFX_ETHSW_ENABLE                           _IO(IFX_ETHSW_MAGIC, 0x47)
 
 /**
    Disables the whole switch.
@@ -3216,7 +3345,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_DISABLE                          _IOW_BAD(IFX_ETHSW_MAGIC, 0x48, IFX_void_t)
+#define IFX_ETHSW_DISABLE                          _IO(IFX_ETHSW_MAGIC, 0x48)
 
 /**
    Read out the current Ethernet port configuration.
@@ -3403,8 +3532,9 @@ typedef struct
 /**
    Read out the MDIO device address of an Ethernet PHY that is connected to
    an Ethernet port. This device address is useful when accessing PHY
-   registers using the commands \ref IFX_ETHSW_MDIO_DATA_WRITE
-   and \ref IFX_ETHSW_MDIO_DATA_READ.
+   registers using the commands \ref IFX_ETHSW_MDIO_DATA_WRITE,
+   \ref IFX_ETHSW_MDIO_DATA_READ, \ref IFX_ETHSW_MMD_DATA_WRITE
+        and \ref IFX_ETHSW_MMD_DATA_READ.
 
    \param IFX_ETHSW_portPHY_Addr_t Pointer to \ref IFX_ETHSW_portPHY_Addr_t.
 
@@ -3638,6 +3768,49 @@ typedef struct
 #define IFX_ETHSW_MDIO_DATA_WRITE                  _IOW(IFX_ETHSW_MAGIC, 0x5E, IFX_ETHSW_MDIO_data_t)
 
 /**
+   Read MMD Ethernet PHY register over the MDIO Interface
+   attached to the switch device. This function allows various
+   kinds of information to be read out for any attached device
+   by register and device addressing. The 'nData' value (\ref
+   IFX_ETHSW_MMD_data_t) contains the read MMD device register.
+   A write operation can be done using \ref
+   IFX_ETHSW_MMD_DATA_WRITE.
+
+   \param IFX_ETHSW_MMD_data_t Pointer to
+          \ref IFX_ETHSW_MMD_data_t.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+#define IFX_ETHSW_MMD_DATA_READ                    _IOWR(IFX_ETHSW_MAGIC, 0x5F, IFX_ETHSW_MMD_data_t)
+
+/**
+   Write MMD Ethernet PHY register over the MDIO Interface
+   attached to the switch device. This function allows
+   configuration of any attached device by MMD register and
+   device addressing. This applies to external and internal
+   Ethernet PHYs as well. The 'nData' value (\ref
+   IFX_ETHSW_MMD_data_t) is directly written to the device
+   register. A read operation can be performed using \ref
+   IFX_ETHSW_MMD_DATA_READ.
+
+   \param IFX_ETHSW_MMD_data_t Pointer to \ref
+          IFX_ETHSW_MMD_data_t.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+#define IFX_ETHSW_MMD_DATA_WRITE                   _IOW(IFX_ETHSW_MAGIC, 0x60, IFX_ETHSW_MMD_data_t)
+
+/**
    Set the Wake-on-LAN configuration.
    The parameters can be read using \ref IFX_ETHSW_WOL_CFG_GET.
 
@@ -3650,7 +3823,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_WOL_CFG_SET                      _IOW(IFX_ETHSW_MAGIC, 0x5F, IFX_ETHSW_WoL_Cfg_t)
+#define IFX_ETHSW_WOL_CFG_SET                      _IOW(IFX_ETHSW_MAGIC, 0x61, IFX_ETHSW_WoL_Cfg_t)
 
 /**
    Read the Wake-on-LAN configuration.
@@ -3665,7 +3838,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_WOL_CFG_GET                      _IOWR(IFX_ETHSW_MAGIC, 0x60, IFX_ETHSW_WoL_Cfg_t)
+#define IFX_ETHSW_WOL_CFG_GET                      _IOWR(IFX_ETHSW_MAGIC, 0x62, IFX_ETHSW_WoL_Cfg_t)
 
 /**
    Set the current Wake-On-LAN status for a dedicated port. The
@@ -3681,7 +3854,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_WOL_PORT_CFG_SET                 _IOW(IFX_ETHSW_MAGIC, 0x61, IFX_ETHSW_WoL_PortCfg_t)
+#define IFX_ETHSW_WOL_PORT_CFG_SET                 _IOW(IFX_ETHSW_MAGIC, 0x63, IFX_ETHSW_WoL_PortCfg_t)
 
 /**
    Read out the current status of the Wake-On-LAN feature
@@ -3699,7 +3872,7 @@ typedef struct
    - IFX_SUCCESS: if successful
    - An error code in case an error occurs
 */
-#define IFX_ETHSW_WOL_PORT_CFG_GET                 _IOWR(IFX_ETHSW_MAGIC, 0x62, IFX_ETHSW_WoL_PortCfg_t)
+#define IFX_ETHSW_WOL_PORT_CFG_GET                 _IOWR(IFX_ETHSW_MAGIC, 0x64, IFX_ETHSW_WoL_PortCfg_t)
 
 /*@}*/ /* ETHSW_IOCTL_OAM */
 

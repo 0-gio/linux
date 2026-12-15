@@ -1,5 +1,5 @@
 
 #ifndef IFXUSB_VERSION
-#define IFXUSB_VERSION "3.2 B120208"
+#define IFXUSB_VERSION "3.2 B130116"
 #endif
 

@@ -186,8 +186,7 @@ typedef enum {
   PPA_GENERIC_HAL_CLEAR_DSL_MIB,   //clear dsl mib
   PPA_GENERIC_WAN_INFO,   //get wan information
   PPA_GENERIC_HAL_GET_PORT_MIB,  //get alls ports mib
-  PPA_GENERIC_HAL_CLEAR_PORT_MIB,   //clear all ports mib
-  PPA_GENERIC_HAL_SET_DEBUG,    // turn on/off hal debug information 
+  PPA_GENERIC_HAL_SET_DEBUG,    // turn on/off hal debug information
   PPA_GENERIC_HAL_GET_FEATURE_LIST, //get featuer list
 
 //Fix warning message when exports API from different PPE FW Driver--begin
@@ -225,17 +224,24 @@ typedef enum {
   PPA_GENERIC_HAL_GET_PPPOE_ENTRY,   //get a ppoe entry
   PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY,  //add a 6rd tunnel entry
   PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY,  //del a 6rd tunnel entry
-  PPA_GENERIC_HAL_GET_6RD_TUNNEL_ENTRY,  //get a tunnel entry
+  PPA_GENERIC_HAL_GET_6RD_TUNNEL_ENTRY,  //get a 6rd tunnel entry
+  PPA_GENERIC_HAL_ADD_DSLITE_TUNNEL_ENTRY,  //add a dslite tunnel entry
+  PPA_GENERIC_HAL_DEL_DSLITE_TUNNEL_ENTRY,  //del a dslite tunnel entry
+  PPA_GENERIC_HAL_GET_DSLITE_TUNNEL_ENTRY,  //get a dslite tunnel entry
   PPA_GENERIC_HAL_ADD_MTU_ENTRY,   //and a MTU entry
   PPA_GENERIC_HAL_DEL_MTU_ENTRY,    //del a MTU entry
   PPA_GENERIC_HAL_GET_MTU_ENTRY,    //get a MUT entry
   PPA_GENERIC_HAL_GET_ROUTE_ACC_BYTES, //get the acclerated bytes counter for a specified acceleration routing entry
-  PPA_GENERIC_HAL_ADD_MAC_ENTRY,   //add a routing mac address 
+  PPA_GENERIC_HAL_GET_MC_ACC_BYTES, //get the acclerated bytes counter for a specified acceleration multicast entry
+  PPA_GENERIC_HAL_ADD_MAC_ENTRY,   //add a routing mac address
   PPA_GENERIC_HAL_DEL_MAC_ENTRY,  //del a routing mac address
   PPA_GENERIC_HAL_GET_MAC_ENTRY,    //get a routing mac address
   PPA_GENERIC_HAL_ADD_OUT_VLAN_ENTRY, //add a out vlan entry
   PPA_GENERIC_HAL_DEL_OUT_VLAN_ENTRY,  //del a out vlan entry
   PPA_GENERIC_HAL_GET_OUT_VLAN_ENTRY,  //get a out vlan entry info
+  PPA_GENERIC_HAL_ADD_IPV6_ENTRY, //add a IPv6 entry
+  PPA_GENERIC_HAL_DEL_IPV6_ENTRY,  //del a IPv6 entry
+  PPA_GENERIC_HAL_GET_IPV6_ENTRY,  //get a IPv6 entry info
   PPA_GENERIC_HAL_GET_ITF_MIB,   /*get one port's mib counter. I think it should be merged with PPA_GENERIC_HAL_GET_PORT_MIB */
   PPA_GENERIC_HAL_MFE_CONTROL,   //enable/disable multiple field vlan editing feature
   PPA_GENERIC_HAL_MFE_STATUS,  // get a multiple field vlan editing feature status: enabled/disabled
@@ -245,9 +251,10 @@ typedef enum {
   PPA_GENERIC_HAL_MFE_DEL_FLOW_VIA_ENTRY,  //del a multiple field vlan editing entry
   PPA_GENERIC_HAL_MFE_GET_FLOW,  //get a multiple field vlan editing entry
   PPA_GENERIC_HAL_TEST_CLEAR_ROUTE_HIT_STAT, //check whether a routing session is hit or not
-  PPA_GENERIC_HAL_TEST_CLEAR_BR_HIT_STAT, //check whether a routing session is hit or not
-  PPA_GENERIC_HAL_INIT, //init HAL 
-  PPA_GENERIC_HAL_EXIT, //exit HAL   
+  PPA_GENERIC_HAL_TEST_CLEAR_BR_HIT_STAT, //check whether a bridge session is hit or not
+  PPA_GENERIC_HAL_TEST_CLEAR_MC_HIT_STAT, //check whether a multicast session is hit or not
+  PPA_GENERIC_HAL_INIT, //init HAL
+  PPA_GENERIC_HAL_EXIT, //exit HAL
   PPA_GENERIC_HAL_GET_QOS_QUEUE_NUM,  //get maximum QOS queue number
   PPA_GENERIC_HAL_GET_QOS_MIB,  //get maximum QOS queue number
   PPA_GENERIC_HAL_SET_QOS_WFQ_CTRL,  //enable/disable WFQ
@@ -261,13 +268,43 @@ typedef enum {
   PPA_GENERIC_HAL_SET_QOS_RATE_SHAPING_CFG,  //set rate shaping
   PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CFG,  //get rate shaping cfg
   PPA_GENERIC_HAL_RESET_QOS_RATE_SHAPING_CFG,  //reset rate shaping cfg
-  PPA_GENERIC_HAL_INIT_QOS_RATE_SHAPING, // init QOS Rateshapping  
-  
-//Fix warning message when exports API from different PPE FW Driver--End
+  PPA_GENERIC_HAL_INIT_QOS_RATE_SHAPING, // init QOS Rateshapping
+  PPA_GENERIC_HAL_SET_WANITF, // Set HAL WANITF
+  PPA_GENERIC_HAL_GET_SESSION_HASH, // Get Hash Index
 
-  PPA_GENERIC_HAL_GET_QOS_STATUS, // get QOS tatus 
-  
-  
+  //Fix warning message when exports API from different PPE FW Driver--End
+  PPA_GENERIC_HAL_GET_QOS_STATUS, // get QOS tatus
+  PPA_GENERIC_HAL_SET_VALUE, // set value
+  PPA_GENERIC_HAL_GET_VALUE, // get value
+
+
+
+  //Below macro is used for PPE datapath
+  PPA_GENERIC_DATAPATH_GET_PPE_VERION,  //for VR9 E5 only so far for there is two PP32 core
+  /*make sure it is the last one */
+  PPA_GENERIC_DATAPATH_TSET,   //test only
+  PPA_GENERIC_DATAPATH_ADDR_TO_FPI_ADDR,  //change to FPI address
+  PPA_GENERIC_DATAPATH_CLEAR_MIB,  //change to FPI address
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+  PPA_GENERIC_HAL_SET_MC_RTP,  //Set rtp sampling for a multicast entry
+  PPA_GENERIC_HAL_GET_MC_RTP_SAMPLING_CNT, //RTP sampling count
+#endif
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+  PPA_GENERIC_HAL_ADD_CAPWAP_ENTRY,   //add a CAPWAP entry
+  PPA_GENERIC_HAL_DEL_CAPWAP_ENTRY,   //delete a CAPWAP entry
+  PPA_GENERIC_HAL_GET_CAPWAP_MIB,     //CAWAP mib
+#endif
+
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+  PPA_GENERIC_HAL_SET_MIB_MODE_ENABLE, //configure the mib mode
+  PPA_GENERIC_HAL_GET_MIB_MODE_ENABLE,
+#endif
+
+  PPA_GENERIC_DATAPATH_SET_LAN_SEPARATE_FLAG,
+  PPA_GENERIC_DATAPATH_GET_LAN_SEPARATE_FLAG,
+  PPA_GENERIC_DATAPATH_SET_WAN_SEPARATE_FLAG,
+  PPA_GENERIC_DATAPATH_GET_WAN_SEPARATE_FLAG,
 
   /*make sure it is the last one */
   PPA_GENERIC_HAL_MAX_FLAG
@@ -286,8 +323,7 @@ typedef enum {
  * ####################################
  */
 
-
-
+typedef int32_t (*ppe_generic_hook_t)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag);
 
 
 
@@ -299,13 +335,14 @@ typedef enum {
 
 #ifdef __KERNEL__
 
-  
+
 
   /*
    *    implemented in datapath driver
    */
 
 extern int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag);
+extern int32_t (*ifx_ppa_drv_hal_get_mpoa_type_hook)(uint32_t dslwan_qid, uint32_t *mpoa_type);
 
 #endif  //  __KERNEL__
 

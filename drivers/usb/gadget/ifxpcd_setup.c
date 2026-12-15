@@ -372,7 +372,7 @@ static void do_gadget_setup( struct usb_ctrlrequest * _ctrl)
 {
 	int ret = 0;
 	IFX_DEBUGPL(DBG_ENTRY, "%s() %d\n", __func__, __LINE__ );
-	
+
 	#ifndef __DED_FIFO__
 		if(_ctrl->bRequest == 0) //USB_CDC_SEND_ENCAPSULATED_COMMAND
 		{
@@ -436,7 +436,7 @@ static void do_gadget_setup( struct usb_ctrlrequest * _ctrl)
 			}
 		}
 	#endif //__DED_FIFO__
-	
+
 	if (ifxusb_pcd.driver && ifxusb_pcd.driver->setup)
 	{
 		#ifdef __DO_PCD_UNLOCK__

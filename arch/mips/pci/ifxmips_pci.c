@@ -26,6 +26,7 @@
   \ingroup IFX_PCI
   \brief pci bus driver source file
 */
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
@@ -45,10 +46,6 @@
 
 #include "ifxmips_pci_reg.h"
 #include "ifxmips_pci.h"
-
-#ifdef CONFIG_IFX_PMCU
-#include "ifxmips_pci_pm.h"
-#endif /* CONFIG_IFX_PMCU */
 
 #define IFX_PCI_VER_MAJOR          1
 #define IFX_PCI_VER_MID            2
@@ -669,10 +666,6 @@ ifx_pci_init(void)
     register_pci_controller(&ifx_pci_controller);
 
     ifx_pci_ir_irq_init();
-
-#ifdef CONFIG_IFX_PMCU
-    ifx_pci_pmcu_init();
-#endif /* CONFIG_IFX_PMCU */
 
     ifx_drv_ver(ver_str, "PCI host controller", IFX_PCI_VER_MAJOR, IFX_PCI_VER_MID, IFX_PCI_VER_MINOR);
     printk(KERN_INFO "%s", ver_str);

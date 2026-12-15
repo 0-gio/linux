@@ -25,12 +25,12 @@
 ** 28 May 2009  Huang Xiaogang  The first UEIP release
 *******************************************************************************/
 
-/*! 
+/*!
   \file ifxmips_danube_clk.c
   \ingroup IFX_CGU
   \brief This file contains Clock Generation Unit driver
 */
-	
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -57,7 +57,7 @@
 #define BASIC_INPUT_CLOCK_FREQUENCY_1   35328000
 #define BASIC_INPUT_CLOCK_FREQUENCY_2   36000000
 
-#define BASIS_INPUT_CRYSTAL_USB         12000000
+#define BASIC_INPUT_CRYSTAL_USB         12000000
 
 /*
  * ####################################
@@ -97,11 +97,11 @@ static inline u32 ssff_dsm_1(int, u32, u32, u32);
 static inline u32 ssff_dsm_2(int, u32, u32, u32);
 static inline u32 dsm(int, u32 M, u32, u32, u32, u32);
 static inline u32 cgu_get_pll0_fosc(void);
-static inline u32 cgu_get_pll0_fps(int);
+//static inline u32 cgu_get_pll0_fps(int);
 static  u32 cgu_get_pll0_fdiv(void);
 static inline u32 cgu_get_pll1_fosc(void);
-static inline u32 cgu_get_pll1_fps(void);
-static inline u32 cgu_get_pll1_fdiv(void);
+//static inline u32 cgu_get_pll1_fps(void);
+//static inline u32 cgu_get_pll1_fdiv(void);
 static inline u32 cgu_get_pll2_fosc(void);
 static inline u32 cgu_get_pll2_fps(int);
 static inline u32 cgu_get_pll2_fdiv(void);
@@ -307,6 +307,8 @@ static inline void uint64_divide(u32 u32Numerator[2], u32 u32Denominator, u32 *p
  */
 static inline u32 get_input_clock(int pll)
 {
+    u32 dsl_clk_src = CGU_PLL0_PHASE_DIVIDER_ENABLE ? BASIC_INPUT_CLOCK_FREQUENCY_1 : BASIC_INPUT_CLOCK_FREQUENCY_2;    //  This bit should be set correctly by ROM code
+
     //  according to Spec
     //    gpio4 is used as pin strapping
     //    0: 35.328MHz
@@ -316,28 +318,18 @@ static inline u32 get_input_clock(int pll)
     switch ( pll )
     {
     case 0:
-        if ( CGU_PLL0_SRC )
-            return BASIS_INPUT_CRYSTAL_USB;
-        else if ( CGU_PLL0_PHASE_DIVIDER_ENABLE )   //  This bit should be set correctly by ROM code
-            return BASIC_INPUT_CLOCK_FREQUENCY_1;
-        else
-            return BASIC_INPUT_CLOCK_FREQUENCY_2;
+        return CGU_PLL0_SRC ? BASIC_INPUT_CRYSTAL_USB : dsl_clk_src;
     case 1:
-        if ( CGU_PLL1_SRC )
-            return BASIS_INPUT_CRYSTAL_USB;
-        else if ( CGU_PLL0_PHASE_DIVIDER_ENABLE )   //  Same source as PLL0
-            return BASIC_INPUT_CLOCK_FREQUENCY_1;
-        else
-            return BASIC_INPUT_CLOCK_FREQUENCY_2;
+        return CGU_PLL1_SRC ? BASIC_INPUT_CRYSTAL_USB : dsl_clk_src;
     case 2:
         switch ( CGU_PLL2_SRC )
         {
         case 0:
             return cgu_get_pll0_fdiv();
         case 1:
-            return CGU_PLL2_PHASE_DIVIDER_ENABLE ? BASIC_INPUT_CLOCK_FREQUENCY_1 : BASIC_INPUT_CLOCK_FREQUENCY_2;
+            return dsl_clk_src;
         case 2:
-            return BASIS_INPUT_CRYSTAL_USB;
+            return BASIC_INPUT_CRYSTAL_USB;
         }
     default:
         return 0;
@@ -417,7 +409,7 @@ static inline u32 ssff_dsm_1(int pll, u32 M, u32 N, u32 K)
  */
 static inline u32 ssff_dsm_2(int pll, u32 M, u32 N, u32 K)
 {
-    u32 num = K >= 512 ? ((N + 1) << 12) + K - 512 : ((N + 1) << 12) + K + 3584;
+    u32 num = ((N + 1) << 12) + K - 512;
     u32 den = (M + 1) << 12;
 
     return cal_dsm(pll, num, den);
@@ -469,9 +461,7 @@ static inline u32 cgu_get_pll0_fosc(void)
     if ( CGU_PLL0_BYPASS )
         return get_input_clock(0);
     else
-        return !CGU_PLL0_CFG_FRAC_EN
-               ? dsm(0, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLN, 0, CGU_PLL0_CFG_DSMSEL, CGU_PLL0_PHASE_DIVIDER_ENABLE)
-               : dsm(0, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLN, CGU_PLL0_CFG_PLLK, CGU_PLL0_CFG_DSMSEL, CGU_PLL0_PHASE_DIVIDER_ENABLE);
+        return dsm(0, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLN, CGU_PLL0_CFG_FRAC_EN ? CGU_PLL0_CFG_PLLK : 0, CGU_PLL0_CFG_DSMSEL, CGU_PLL0_PHASE_DIVIDER_ENABLE);
 }
 
 /*
@@ -482,6 +472,7 @@ static inline u32 cgu_get_pll0_fosc(void)
  *  Output:
  *    u32   --- frequency of PLL0 Fps
  */
+#if 0
 static inline u32 cgu_get_pll0_fps(int phase)
 {
     register u32 fps = cgu_get_pll0_fosc();
@@ -497,6 +488,7 @@ static inline u32 cgu_get_pll0_fps(int phase)
     }
     return fps;
 }
+#endif
 
 /*
  *  Description:
@@ -508,13 +500,9 @@ static inline u32 cgu_get_pll0_fps(int phase)
  */
 static u32 cgu_get_pll0_fdiv(void)
 {
-#if 1
     register u32 div = CGU_PLL2_CFG_INPUT_DIV + 1;
 
     return (cgu_get_pll0_fosc() + (div >> 1)) / div;
-#else
-    return (cgu_get_pll0_fosc() + 2) / 5;
-#endif
 }
 
 /*
@@ -530,9 +518,7 @@ static inline u32 cgu_get_pll1_fosc(void)
     if ( CGU_PLL1_BYPASS )
         return get_input_clock(1);
     else
-        return !CGU_PLL1_CFG_FRAC_EN
-               ? dsm(1, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLN, 0, CGU_PLL1_CFG_DSMSEL, 0)
-               : dsm(1, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLN, CGU_PLL1_CFG_PLLK, CGU_PLL1_CFG_DSMSEL, 0);
+        return dsm(1, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLN, CGU_PLL1_CFG_FRAC_EN ? CGU_PLL1_CFG_PLLK : 0, CGU_PLL1_CFG_DSMSEL, CGU_PLL1_PHASE_DIVIDER_ENABLE);
 }
 
 /*
@@ -543,6 +529,7 @@ static inline u32 cgu_get_pll1_fosc(void)
  *  Output:
  *    u32 --- frequency of PLL1 Fps
  */
+#if 0
 static inline u32 cgu_get_pll1_fps(void)
 {
     register u32 fps = cgu_get_pll1_fosc();
@@ -561,6 +548,7 @@ static inline u32 cgu_get_pll1_fps(void)
     }
     return fps;
 }
+#endif
 
 /*
  *  Description:
@@ -570,16 +558,18 @@ static inline u32 cgu_get_pll1_fps(void)
  *  Output:
  *    u32 --- frequency of PLL1 Fdiv
  */
+#if 0
 static inline u32 cgu_get_pll1_fdiv(void)
 {
-#if 0
+  #if 0
     register u32 div = CGU_PLL1_CFG_PLLD + 1;
 
     return (cgu_get_pll1_fosc() + (div >> 1)) / div;
-#else
+  #else
     return cgu_get_pll1_fosc();
-#endif
+  #endif
 }
+#endif
 
 /*
  *  Description:
@@ -624,10 +614,10 @@ static inline u32 cgu_get_pll2_fps(int phase)
     {
     case 1:
         /*  1.125   */
-        fps = ((fps << 2) + 2) / 5; break;
+        fps = ((fps << 3) + 4) / 9; break;
     case 2:
         /*  1.25    */
-        fps = ((fps << 3) + 4) / 9;
+        fps = ((fps << 2) + 2) / 5;
     }
 
     return fps;
@@ -644,10 +634,6 @@ static inline u32 cgu_get_pll2_fps(int phase)
 static inline u32 cgu_get_pll2_fdiv(void)
 {
     register u32 div = CGU_IF_CLK_PCI_CLK + 1;
-
-//    printk("*IFX_CGU_PLL0_CFG = 0x%08X, CGU_PLL0_BYPASS = %d, CGU_PLL0_CFG_PLLD = %d\n", (u32)*IFX_CGU_PLL0_CFG, (u32)CGU_PLL0_BYPASS, (u32)CGU_PLL0_CFG_PLLD);
-//    printk("*IFX_CGU_PLL1_CFG = 0x%08X, CGU_PLL1_BYPASS = %d, CGU_PLL1_CFG_PLLD = %d\n", (u32)*IFX_CGU_PLL1_CFG, (u32)CGU_PLL1_BYPASS, (u32)CGU_PLL1_CFG_PLLD);
-//    printk("*IFX_CGU_PLL2_CFG = 0x%08X, CGU_PLL2_CFG_PCIDIV = %d\n", (u32)*IFX_CGU_PLL2_CFG, (u32)CGU_PLL2_CFG_PCIDIV);
 
     return (cgu_get_pll2_fosc() + (div >> 1)) / div;
 }
@@ -672,7 +658,7 @@ u32 cgu_get_mips_clock(int cpu)
     register u32 ret = cgu_get_pll0_fosc();
     register u32 cpusel = cpu == 0 ? CGU_SYS_CPU0SEL : CGU_SYS_CPU1SEL;
 
-	printk(KERN_INFO "%s %s %d: pll0_fosc = %d, cpusel = %#x\n", __FILE__, __func__, __LINE__, ret, cpusel);
+//	printk(KERN_INFO "%s %s %d: pll0_fosc = %d, cpusel = %#x\n", __FILE__, __func__, __LINE__, ret, cpusel);
     if ( cpusel == 0 )
         return ret;
     else if ( cpusel == 2 )
@@ -702,7 +688,7 @@ u32 cgu_get_mips_clock(int cpu)
  */
 u32 cgu_get_cpu_clock(void)
 {
-	printk(KERN_INFO "%s %s %d\n", __FILE__, __func__, __LINE__);
+//	printk(KERN_INFO "%s %s %d\n", __FILE__, __func__, __LINE__);
 	return cgu_get_mips_clock(0);
 }
 
@@ -785,17 +771,7 @@ u32 cgu_get_pp32_clock(void)
  */
 u32 cgu_get_pci_clock(void)
 {
-  #if 0
-    switch ( CGU_IF_CLK_PCI_CLK )
-    {
-    default:
-    case 0x04: return 60000000;
-    case 0x08: return 33333333;
-    case 0x0C: return 23077000;
-    }
-  #else
     return cgu_get_pll2_fdiv();
-  #endif
 }
 
 /*
@@ -946,20 +922,23 @@ static int proc_read_cgu(char *page, char **start, off_t off, int count, int *eo
 {
     int len = 0;
 
-    len += sprintf(page + off + len, "pll0 N = %d, M = %d\n", CGU_PLL0_CFG_PLLN, CGU_PLL0_CFG_PLLM);
-//    len += sprintf(page + off + len, "pll0_fosc    = %d\n", cgu_get_pll0_fosc());
-//    len += sprintf(page + off + len, "pll0_fps(1)  = %d\n", cgu_get_pll0_fps(1));
-//    len += sprintf(page + off + len, "pll0_fps(2)  = %d\n", cgu_get_pll0_fps(2));
-//    len += sprintf(page + off + len, "pll1_fosc    = %d\n", cgu_get_pll1_fosc());
-//    len += sprintf(page + off + len, "pll1_fps     = %d\n", cgu_get_pll1_fps());
-//    len += sprintf(page + off + len, "pll1_fdiv    = %d\n", cgu_get_pll1_fdiv());
-//    len += sprintf(page + off + len, "mips0 clock  = %d\n", cgu_get_mips_clock(0));
-//    len += sprintf(page + off + len, "mips1 clock  = %d\n", cgu_get_mips_clock(1));
+    len += sprintf(page + off + len, "pll0         : N = %d, M = %d, K = %d\n", CGU_PLL0_CFG_PLLN, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLK);
+    len += sprintf(page + off + len, "pll1         : N = %d, M = %d, K = %d\n", CGU_PLL1_CFG_PLLN, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLK);
+    len += sprintf(page + off + len, "pll2         : N = %d, M = %d, INPUT DIV = %d\n", CGU_PLL2_CFG_PLLN, CGU_PLL2_CFG_PLLM, CGU_PLL2_CFG_INPUT_DIV);
+    len += sprintf(page + off + len, "pll0_fosc    = %d\n", cgu_get_pll0_fosc());
+    len += sprintf(page + off + len, "pll0_fdiv    = %d\n", cgu_get_pll0_fdiv());
+    len += sprintf(page + off + len, "pll1_fosc    = %d\n", cgu_get_pll1_fosc());
+    len += sprintf(page + off + len, "pll2_fosc    = %d\n", cgu_get_pll2_fosc());
+    len += sprintf(page + off + len, "pll2_fps(1)  = %d\n", cgu_get_pll2_fps(1));
+    len += sprintf(page + off + len, "pll2_fps(2)  = %d\n", cgu_get_pll2_fps(2));
+    len += sprintf(page + off + len, "mips0 clock  = %d\n", cgu_get_mips_clock(0));
+    len += sprintf(page + off + len, "mips1 clock  = %d\n", cgu_get_mips_clock(1));
     len += sprintf(page + off + len, "cpu clock    = %d\n", cgu_get_cpu_clock());
     len += sprintf(page + off + len, "IO region    = %d\n", cgu_get_io_region_clock());
     len += sprintf(page + off + len, "FPI bus 1    = %d\n", cgu_get_fpi_bus_clock(1));
     len += sprintf(page + off + len, "FPI bus 2    = %d\n", cgu_get_fpi_bus_clock(2));
     len += sprintf(page + off + len, "PP32 clock   = %d\n", cgu_get_pp32_clock());
+    len += sprintf(page + off + len, "PCI clock    = %d\n", cgu_get_pci_clock());
     len += sprintf(page + off + len, "Ethernet MII0= %d\n", cgu_get_ethernet_clock());
     len += sprintf(page + off + len, "Ethernet MII1= %d\n", cgu_get_ethernet_clock());
     len += sprintf(page + off + len, "USB clock    = %d\n", cgu_get_usb_clock());
@@ -1036,7 +1015,7 @@ int __init danube_cgu_init(void)
         printk(KERN_INFO "cgu: misc_register on minor = %d\n", cgu_miscdev.minor);
 
     proc_file_create();
-	
+
 	cgu_proc = create_proc_entry(CGU_PROC, S_IFREG|S_IRUGO,NULL);
 	if(cgu_proc) {
 		cgu_proc->nlink = 1;
@@ -1050,7 +1029,7 @@ int __init danube_cgu_init(void)
 /* the /proc function: allocate everything to allow concurrency */
 int danube_cgu_info(char* sysbuf, char** p_mybuf, off_t offset, int l_sysbuf, int zero)
 {
-        static  int len=0;
+    static  int len=0;
 	if(offset>0) {
 		len=0;
 		return 0;
@@ -1060,12 +1039,8 @@ int danube_cgu_info(char* sysbuf, char** p_mybuf, off_t offset, int l_sysbuf, in
     len += sprintf(sysbuf + len, "pll1          : N = %d, M = %d, K = %d\n", CGU_PLL1_CFG_PLLN, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLK);
     len += sprintf(sysbuf + len, "pll2          : N = %d, M = %d, INPUT DIV = %d\n", CGU_PLL2_CFG_PLLN, CGU_PLL2_CFG_PLLM, CGU_PLL2_CFG_INPUT_DIV);
     len += sprintf(sysbuf + len, "pll0_fosc     = %d\n", cgu_get_pll0_fosc());
-    len += sprintf(sysbuf + len, "pll0_fps(1)   = %d\n", cgu_get_pll0_fps(1));
-    len += sprintf(sysbuf + len, "pll0_fps(2)   = %d\n", cgu_get_pll0_fps(2));
     len += sprintf(sysbuf + len, "pll0_fdiv     = %d\n", cgu_get_pll0_fdiv());
     len += sprintf(sysbuf + len, "pll1_fosc     = %d\n", cgu_get_pll1_fosc());
-    len += sprintf(sysbuf + len, "pll1_fps      = %d\n", cgu_get_pll1_fps());
-    len += sprintf(sysbuf + len, "pll1_fdiv     = %d\n", cgu_get_pll1_fdiv());
     len += sprintf(sysbuf + len, "pll2_fosc     = %d\n", cgu_get_pll2_fosc());
     len += sprintf(sysbuf + len, "pll2_fps(1)   = %d\n", cgu_get_pll2_fps(1));
     len += sprintf(sysbuf + len, "pll2_fps(2)   = %d\n", cgu_get_pll2_fps(2));

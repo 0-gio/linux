@@ -21,8 +21,8 @@
 
 
 
-#ifndef IFXMIPS_PPA_HAL_AR9_E5_H
-#define IFXMIPS_PPA_HAL_AR9_E5_H
+#ifndef IFXMIPS_PPA_HAL_AR10_E5_H
+#define IFXMIPS_PPA_HAL_AR10_E5_H
 
 
 
@@ -32,12 +32,6 @@
  * ####################################
  */
 
-/*
- *  Platform and Mode
- */
-#define PLATFM_AR9                              1
-#define MODE_AR9_E5                             1
-#define DEF_PPA_MODE_E5
 
 /*
  *  Compilation Switch
@@ -66,13 +60,42 @@
 #define MAX_ROUTING_ENTRIES_PER_HASH_BLOCK      16
 #define MAX_WAN_ROUTING_ENTRIES                 (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + MAX_COLLISION_ROUTING_ENTRIES)
 #define MAX_LAN_ROUTING_ENTRIES                 (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + MAX_COLLISION_ROUTING_ENTRIES)
-#define MAX_WAN_MC_ENTRIES                      64
+#define MAX_WAN_MC_ENTRIES                      32
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define MAX_CAPWAP_ENTRIES                      5 
+
+#define  ETHER_TYPE                             0x0800
+#define  IP_VERSION                             0x4
+#define  IP_HEADER_LEN                          0x5
+#define  IP_TOTAL_LEN                           0x0
+#define  IP_IDENTIFIER                          0x0
+#define  IP_FLAG                                0x0
+#define  IP_FRAG_OFF                            0x0
+#define  IP_PROTO_UDP                           0x11 
+#define  UDP_TOTAL_LENGTH                       0x0
+#define  CAPWAP_PREAMBLE                        0x0 
+#define  CAPWAP_HDLEN                           0x2 
+#define  CAPWAP_F_FLAG                          0x0 
+#define  CAPWAP_L_FLAG                          0x0
+#define  CAPWAP_W_FLAG                          0x0
+#define  CAPWAP_M_FLAG                          0x0
+#define  CAPWAP_K_FLAG                          0x0
+#define  CAPWAP_FLAGS                           0x0
+#define  CAPWAP_FRAG_ID                         0x0
+#define  CAPWAP_FRAG_OFF                        0x0
+
+#endif
+
+
 #define MAX_PPPOE_ENTRIES                       8
 #define MAX_MTU_ENTRIES                         8
 #define MAX_MAC_ENTRIES                         16
 #define MAX_OUTER_VLAN_ENTRIES                  32
 #define MAX_CLASSIFICATION_ENTRIES              32
-
+#define MAX_6RD_TUNNEL_ENTRIES                  4
+#define MAX_DSLITE_TUNNEL_ENTRIES               4
+#define MAX_PTM_QOS_PORT_NUM                    2
 
 /*
  *  FPI Configuration Bus Register and Memory Address Mapping
@@ -134,7 +157,10 @@
                                                               ( ( (__sb_addr) >= 0x4000 ) && ( (__sb_addr) <= 0x4BFF ) )  ?  SB_RAM4_ADDR((__sb_addr) - 0x4000) :                \
                                                           0 ) )
 
-#define FW_VER_ID                               ((volatile struct fw_ver_id *)              SB_BUFFER(0x2001))
+#define FW_VER_ID                               ((volatile struct fw_ver_id *)              SB_BUFFER(0x2000))
+#define FW_VER_FEATURE                                                                      SB_BUFFER(0x2001)
+
+#define PS_MC_GENCFG3                           ((volatile struct ps_mc_cfg *)              SB_BUFFER(0x2003))   //  power save and multicast gen config
 
 #define CFG_STD_DATA_LEN                        ((volatile struct cfg_std_data_len *)       SB_BUFFER(0x2011))
 #define TX_QOS_CFG                              ((volatile struct tx_qos_cfg *)             SB_BUFFER(0x2012))
@@ -146,6 +172,7 @@
 #define PTM_CRC_CFG                             ((volatile struct ptm_crc_cfg *)            SB_BUFFER(0x2018))
 #define CFG_WAN_PORTMAP                         SB_BUFFER(0x201A)
 #define CFG_MIXED_PORTMAP                       SB_BUFFER(0x201B)
+#define TX_QOS_WFQ_RELOAD_MAP                   SB_BUFFER(0x2020)
 #define PSEUDO_IPv4_BASE_ADDR                   SB_BUFFER(0x2023)
 #define MIXED_WAN_VLAN_CFG                      ((volatile struct mixed_wan_vlan_cfg *)     SB_BUFFER(0x2024))
 #define LAN_ROUT_TBL_CFG                        ((volatile struct rout_tbl_cfg *)           SB_BUFFER(0x2026))
@@ -158,6 +185,7 @@
 
 #define WTX_QOS_Q_DESC_CFG(i)                   ((volatile struct wtx_qos_q_desc_cfg *)     SB_BUFFER(0x3420 + (i) * 2))    /*  i < 8   */
 #define WTX_EG_Q_PORT_SHAPING_CFG(i)            ((volatile struct wtx_eg_q_shaping_cfg *)   SB_BUFFER(0x3BD0 + (i) * 4))    /*  i < 1   */
+#define WTX_PTM_EG_Q_PORT_SHAPING_CFG(i)        ((volatile struct wtx_eg_q_shaping_cfg *)   SB_BUFFER(0x3BF4 + (i) * 4))    /*  i < 2   */
 #define WTX_EG_Q_SHAPING_CFG(i)                 ((volatile struct wtx_eg_q_shaping_cfg *)   SB_BUFFER(0x3BD4 + (i) * 4))    /*  i < 8   */
 
 #define WTX_QOS_Q_MIB_TABLE(i)                  ((volatile struct wtx_qos_q_mib_table *)    SB_BUFFER(0x3B90 + (i) * 8))    /*  i < 8   */
@@ -173,9 +201,15 @@
 #define PPPOE_CFG_TBL(i)                        SB_BUFFER(0x3AB0 + (i))         /*  i < 8   */
 #define MTU_CFG_TBL(i)                          SB_BUFFER(0x3AB8 + (i))         /*  i < 8   */
 #define ROUT_MAC_CFG_TBL(i)                     SB_BUFFER(0x3A90 + (i) * 2)     /*  i < 16  */
+#define TUNNEL_6RD_TBL(i)                       SB_BUFFER(0x2088 + (i) * 5)     /*  i < 4    */
+#define TUNNEL_DSLITE_TBL(i)                    SB_BUFFER(0x20A0 + (i) * 10)    /*  i < 4    */
+#define TUNNEL_MAX_ID                           SB_BUFFER(0x2025)               /* IPv4 Header Identification value */
 
 #define IPv6_IP_IDX_TBL(x, i)                   SB_BUFFER(((x) == 0 ? 0x2500 : 0x2C40) + (i) * 4)   /*  i < 64 */
 #define OVERSIZE_HEADER_LEN                     24
+
+#define  CFG_CLASS2QID_MAP(i)                   SB_BUFFER(0x3430 + (i))         /*  i < 4   */
+#define  CFG_QID2CLASS_MAP(i)                   SB_BUFFER(0x3434 + (i))         /*  i < 4   */
 
 //-------------------------------------
 // Hit Status
@@ -211,6 +245,15 @@
 #define __IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE       0x2DA0
 #define __IPV4_ROUT_MULTICAST_FWDA_TABLE_BASE       0x2620
 
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+#define __MULTICAST_RTP_MIB_BASE                    0x2680
+#endif
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define __CAPWAP_CONFIG_TABLE_BASE                  0x3800
+#endif
+
+
 #define ROUT_LAN_HASH_CMP_TBL(i)                ((volatile struct rout_forward_compare_tbl *)   SB_BUFFER(__IPV4_LAN_HASH_ROUT_FWDC_TABLE_BASE + (i) * 3))
 #define ROUT_LAN_HASH_ACT_TBL(i)                ((volatile struct rout_forward_action_tbl *)    SB_BUFFER(__IPV4_LAN_HASH_ROUT_FWDA_TABLE_BASE + (i) * 6))
 
@@ -223,10 +266,25 @@
 #define ROUT_WAN_COLL_CMP_TBL(i)                ((volatile struct rout_forward_compare_tbl *)   SB_BUFFER(__IPV4_WAN_COLLISION_ROUT_FWDC_TABLE_BASE + (i) * 3))
 #define ROUT_WAN_COLL_ACT_TBL(i)                ((volatile struct rout_forward_action_tbl *)    SB_BUFFER(g_ipv4_wan_collision_rout_fwda_table_base + (i) * 6))
 
-#define ROUT_WAN_MC_CMP_TBL(i)                  ((volatile struct wan_rout_multicast_cmp_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE + (i) ))
+#define ROUT_WAN_MC_CMP_TBL(i)                  ((volatile struct wan_rout_multicast_cmp_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE + (i) * 2))
 #define ROUT_WAN_MC_ACT_TBL(i)                  ((volatile struct wan_rout_multicast_act_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDA_TABLE_BASE + (i) * 2))
 
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+
+#define CAPWAP_CONFIG_TBL(i)                  ((volatile struct capwap_config_tbl *) SB_BUFFER(__CAPWAP_CONFIG_TABLE_BASE + (i) * 18))
+
+#define CAPWAP_CONFIG                         SB_BUFFER(0x201F)        
+
+#endif
+
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+
+#define MULTICAST_RTP_MIB_TBL(i)                  ((volatile struct rtp_sampling_cnt *) SB_BUFFER(__MULTICAST_RTP_MIB_BASE + (i)))
+
+#endif
+
 #define OUTER_VLAN_TBL(i)                       SB_BUFFER(0x3260 + (i))         /*  i < 32  */
+#define ROUT_WAN_MC_CNT(i)                      SB_BUFFER(0x2660 + (i))         /*  i < 32  */
 
 #define __CLASSIFICATION_CMP_TBL_BASE           0x22E0  //  32 * 4 dwords
 #define __CLASSIFICATION_MSK_TBL_BASE           0x2360  //  32 * 4 dwords
@@ -235,6 +293,16 @@
 #define CLASSIFICATION_CMP_TBL(i)               SB_BUFFER(__CLASSIFICATION_CMP_TBL_BASE + (i) * 4)  //  i < 32
 #define CLASSIFICATION_MSK_TBL(i)               SB_BUFFER(__CLASSIFICATION_MSK_TBL_BASE + (i) * 4)  //  i < 32
 #define CLASSIFICATION_ACT_TBL(i)               ((volatile struct classification_act_tbl *)SB_BUFFER(__CLASSIFICATION_ACT_TBL_BASE + (i)))  //  i < 32
+
+/*
+ *  Qid configuration (How qid copied from dplus slave to CPU via dma)
+ *  0   -   qid configured by HW
+ *  1   -   wait until previous packet is sent out before processing new one
+ *  2   -   qid configured by FW
+*/
+
+#define __DPLUS_QID_CONF_PTR                    SB_BUFFER(0x3438)
+
 
 /*
  *  destlist
@@ -250,116 +318,16 @@
 #define IFX_PPA_DEST_LIST_PTM                           0x080
 
 /*
- *  Internal Tantos Switch Constant
- */
-#define MAX_BRIDGING_ENTRIES                    (512 * 4)
-
-/*
- *  Internal Tantos Switch Register
- */
-#define AMAZON_S_SW                             KSEG1ADDR(0x1E108000)
-#define AMAZON_S_SW_REG(off)                    ((volatile unsigned int*)(AMAZON_S_SW + (off)))
-#define AMAZON_S_SW_PS                          AMAZON_S_SW_REG(0x000)
-#define AMAZON_S_SW_P0_CTL                      AMAZON_S_SW_REG(0x004)
-#define AMAZON_S_SW_P1_CTL                      AMAZON_S_SW_REG(0x008)
-#define AMAZON_S_SW_P2_CTL                      AMAZON_S_SW_REG(0x00C)
-#define AMAZON_S_SW_P0_VLAN                     AMAZON_S_SW_REG(0x010)
-#define AMAZON_S_SW_P1_VLAN                     AMAZON_S_SW_REG(0x014)
-#define AMAZON_S_SW_P2_VLAN                     AMAZON_S_SW_REG(0x018)
-#define AMAZON_S_SW_P0_INCTL                    AMAZON_S_SW_REG(0x020)
-#define AMAZON_S_SW_P1_INCTL                    AMAZON_S_SW_REG(0x024)
-#define AMAZON_S_SW_P2_INCTL                    AMAZON_S_SW_REG(0x028)
-#define AMAZON_S_SW_DF_PORTMAP                  AMAZON_S_SW_REG(0x02C)
-#define AMAZON_S_SW_P0_ECS_Q32                  AMAZON_S_SW_REG(0x030)
-#define AMAZON_S_SW_P0_ECS_Q10                  AMAZON_S_SW_REG(0x034)
-#define AMAZON_S_SW_P0_ECW_Q32                  AMAZON_S_SW_REG(0x038)
-#define AMAZON_S_SW_P0_ECW_Q10                  AMAZON_S_SW_REG(0x03C)
-#define AMAZON_S_SW_P1_ECS_Q32                  AMAZON_S_SW_REG(0x040)
-#define AMAZON_S_SW_P1_ECS_Q10                  AMAZON_S_SW_REG(0x044)
-#define AMAZON_S_SW_P1_ECW_Q32                  AMAZON_S_SW_REG(0x048)
-#define AMAZON_S_SW_P1_ECW_Q10                  AMAZON_S_SW_REG(0x04C)
-#define AMAZON_S_SW_P2_ECS_Q32                  AMAZON_S_SW_REG(0x050)
-#define AMAZON_S_SW_P2_ECS_Q10                  AMAZON_S_SW_REG(0x054)
-#define AMAZON_S_SW_P2_ECW_Q32                  AMAZON_S_SW_REG(0x058)
-#define AMAZON_S_SW_P2_ECW_Q10                  AMAZON_S_SW_REG(0x05C)
-#define AMAZON_S_SW_INT_ENA                     AMAZON_S_SW_REG(0x060)
-#define AMAZON_S_SW_INT_ST                      AMAZON_S_SW_REG(0x064)
-#define AMAZON_S_SW_GCTL0                       AMAZON_S_SW_REG(0x068)
-#define AMAZON_S_SW_GCTL1                       AMAZON_S_SW_REG(0x06C)
-#define AMAZON_S_SW_ARP                         AMAZON_S_SW_REG(0x070)
-#define AMAZON_S_SW_STRM_CTL                    AMAZON_S_SW_REG(0x074)
-#define AMAZON_S_SW_RGMII_CTL                   AMAZON_S_SW_REG(0x078)
-#define AMAZON_S_SW_1P_PRT                      AMAZON_S_SW_REG(0x07C)
-#define AMAZON_S_SW_GBKT_SZBS                   AMAZON_S_SW_REG(0x080)
-#define AMAZON_S_SW_GBKT_SZEBS                  AMAZON_S_SW_REG(0x084)
-#define AMAZON_S_SW_BF_TH                       AMAZON_S_SW_REG(0x088)
-#define AMAZON_S_SW_PMAC_HD_CTL                 AMAZON_S_SW_REG(0x08C)
-#define AMAZON_S_SW_PMAC_SA1                    AMAZON_S_SW_REG(0x090)
-#define AMAZON_S_SW_PMAC_SA2                    AMAZON_S_SW_REG(0x094)
-#define AMAZON_S_SW_PMAC_DA1                    AMAZON_S_SW_REG(0x098)
-#define AMAZON_S_SW_PMAC_DA2                    AMAZON_S_SW_REG(0x09C)
-#define AMAZON_S_SW_PMAC_VLAN                   AMAZON_S_SW_REG(0x0A0)
-#define AMAZON_S_SW_PMAC_TX_IPG                 AMAZON_S_SW_REG(0x0A4)
-#define AMAZON_S_SW_PMAC_RX_IPG                 AMAZON_S_SW_REG(0x0A8)
-#define AMAZON_S_SW_ADR_TB_CTL0                 AMAZON_S_SW_REG(0x0AC)
-#define AMAZON_S_SW_ADR_TB_CTL1                 AMAZON_S_SW_REG(0x0B0)
-#define AMAZON_S_SW_ADR_TB_CTL2                 AMAZON_S_SW_REG(0x0B4)
-#define AMAZON_S_SW_ADR_TB_ST0                  AMAZON_S_SW_REG(0x0B8)
-#define AMAZON_S_SW_ADR_TB_ST1                  AMAZON_S_SW_REG(0x0BC)
-#define AMAZON_S_SW_ADR_TB_ST2                  AMAZON_S_SW_REG(0x0C0)
-#define AMAZON_S_SW_RMON_CTL                    AMAZON_S_SW_REG(0x0C4)
-#define AMAZON_S_SW_RMON_ST                     AMAZON_S_SW_REG(0x0C8)
-#define AMAZON_S_SW_MDIO_CTL                    AMAZON_S_SW_REG(0x0CC)
-#define AMAZON_S_SW_MDIO_DATA                   AMAZON_S_SW_REG(0x0D0)
-#define AMAZON_S_SW_TP_FLT_ACT                  AMAZON_S_SW_REG(0x0D4)
-#define AMAZON_S_SW_PRTCL_FLT_ACT               AMAZON_S_SW_REG(0x0D8)
-#define AMAZON_S_SW_VLAN_FLT0                   AMAZON_S_SW_REG(0x100)
-#define AMAZON_S_SW_VLAN_FLT1                   AMAZON_S_SW_REG(0x104)
-#define AMAZON_S_SW_VLAN_FLT2                   AMAZON_S_SW_REG(0x108)
-#define AMAZON_S_SW_VLAN_FLT3                   AMAZON_S_SW_REG(0x10C)
-#define AMAZON_S_SW_VLAN_FLT4                   AMAZON_S_SW_REG(0x110)
-#define AMAZON_S_SW_VLAN_FLT5                   AMAZON_S_SW_REG(0x114)
-#define AMAZON_S_SW_VLAN_FLT6                   AMAZON_S_SW_REG(0x118)
-#define AMAZON_S_SW_VLAN_FLT7                   AMAZON_S_SW_REG(0x11C)
-#define AMAZON_S_SW_VLAN_FLT8                   AMAZON_S_SW_REG(0x120)
-#define AMAZON_S_SW_VLAN_FLT9                   AMAZON_S_SW_REG(0x124)
-#define AMAZON_S_SW_VLAN_FLT10                  AMAZON_S_SW_REG(0x128)
-#define AMAZON_S_SW_VLAN_FLT11                  AMAZON_S_SW_REG(0x12C)
-#define AMAZON_S_SW_VLAN_FLT12                  AMAZON_S_SW_REG(0x130)
-#define AMAZON_S_SW_VLAN_FLT13                  AMAZON_S_SW_REG(0x134)
-#define AMAZON_S_SW_VLAN_FLT14                  AMAZON_S_SW_REG(0x138)
-#define AMAZON_S_SW_VLAN_FLT15                  AMAZON_S_SW_REG(0x13C)
-#define AMAZON_S_SW_TP_FLT10                    AMAZON_S_SW_REG(0x140)
-#define AMAZON_S_SW_TP_FLT32                    AMAZON_S_SW_REG(0x144)
-#define AMAZON_S_SW_TP_FLT54                    AMAZON_S_SW_REG(0x148)
-#define AMAZON_S_SW_TP_FLT76                    AMAZON_S_SW_REG(0x14C)
-#define AMAZON_S_SW_DFSRV_MAP0                  AMAZON_S_SW_REG(0x150)
-#define AMAZON_S_SW_DFSRV_MAP1                  AMAZON_S_SW_REG(0x154)
-#define AMAZON_S_SW_DFSRV_MAP2                  AMAZON_S_SW_REG(0x158)
-#define AMAZON_S_SW_DFSRV_MAP3                  AMAZON_S_SW_REG(0x15C)
-#define AMAZON_S_SW_TCP_PF0                     AMAZON_S_SW_REG(0x160)
-#define AMAZON_S_SW_TCP_PF1                     AMAZON_S_SW_REG(0x164)
-#define AMAZON_S_SW_TCP_PF2                     AMAZON_S_SW_REG(0x168)
-#define AMAZON_S_SW_TCP_PF3                     AMAZON_S_SW_REG(0x16C)
-#define AMAZON_S_SW_TCP_PF4                     AMAZON_S_SW_REG(0x170)
-#define AMAZON_S_SW_TCP_PF5                     AMAZON_S_SW_REG(0x174)
-#define AMAZON_S_SW_TCP_PF6                     AMAZON_S_SW_REG(0x178)
-#define AMAZON_S_SW_TCP_PF7                     AMAZON_S_SW_REG(0x17C)
-#define AMAZON_S_SW_RA_03_00                    AMAZON_S_SW_REG(0x180)
-#define AMAZON_S_SW_RA_07_04                    AMAZON_S_SW_REG(0x184)
-#define AMAZON_S_SW_RA_0B_08                    AMAZON_S_SW_REG(0x188)
-#define AMAZON_S_SW_RA_0F_0C                    AMAZON_S_SW_REG(0x18C)
-#define AMAZON_S_SW_RA_13_10                    AMAZON_S_SW_REG(0x190)
-#define AMAZON_S_SW_RA_17_14                    AMAZON_S_SW_REG(0x194)
-#define AMAZON_S_SW_RA_1B_18                    AMAZON_S_SW_REG(0x198)
-#define AMAZON_S_SW_RA_1F_1C                    AMAZON_S_SW_REG(0x19C)
-#define AMAZON_S_SW_RA_23_20                    AMAZON_S_SW_REG(0x1A0)
-#define AMAZON_S_SW_RA_27_24                    AMAZON_S_SW_REG(0x1A4)
-#define AMAZON_S_SW_RA_2B_28                    AMAZON_S_SW_REG(0x1A8)
-#define AMAZON_S_SW_RA_2F_2C                    AMAZON_S_SW_REG(0x1AC)
-#define AMAZON_S_SW_F0                          AMAZON_S_SW_REG(0x1B0)
-#define AMAZON_S_SW_F1                          AMAZON_S_SW_REG(0x1B4)
-
+  * SWITCH PORT DEFINITION
+  */
+#define IFX_PPA_PORT_ETH0                   0
+#define IFX_PPA_PORT_ETH1                   1
+#define IFX_PPA_PORT_CPU                    3
+#define IFX_PPA_PORT_EXT1                   4
+#define IFX_PPA_PORT_EXT2                   5
+#define IFX_PPA_PORT_DSL0                   6
+#define IFX_PPA_PORT_DSL1                   7
+#define IFX_PPA_PORT_PTM                    7
 /*
  *  Clock Generation Unit Registers
  */
@@ -375,6 +343,33 @@
 #define BITSIZEOF_UINT32                        (sizeof(uint32_t) * 8)
 #define BITSIZEOF_UINT16                        (sizeof(uint16_t) * 8)
 
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define BITSIZEOF_UINT8                         (sizeof(uint8_t) * 8)
+#endif
+
+
+
+#define MAX_BRIDGING_ENTRIES                    2048
+
+
+/*
+ * Mac table manipulation action
+*/
+enum{
+    MAC_TABLE_ENTRY_ADD = 1,
+    MAC_TABLE_ENTRY_REMOVE,
+};
+
+/*
+ *  WAN QoS MODE List
+ */
+enum{
+   PPA_WAN_QOS_ETH0 = 0,
+   PPA_WAN_QOS_ETH1 = 1,
+   PPA_WAN_QOS_PTM0 = 7,
+};
+
+
 
 /*
  * ####################################
@@ -386,13 +381,41 @@
  *  Host-PPE Communication Data Structure
  */
 #if defined(__BIG_ENDIAN)
-  struct fw_ver_id {
+
+  struct fw_ver_id {//@2000
+    //DWORD 0
     unsigned int    family              :4;
-    unsigned int    fwtype              :4;
-    unsigned int    interface           :4;
-    unsigned int    fwmode              :4;
+    unsigned int    package             :4;
     unsigned int    major               :8;
+    unsigned int    middle              :8;
     unsigned int    minor               :8;
+
+    //DWORD 1
+    unsigned int    features            :32;
+  };
+
+  struct ps_mc_cfg{//@2003  powersave & multicast config
+    unsigned int time_tick               :16;
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+    unsigned int    res1                :11;
+    unsigned int    session_mib_unit    :1;
+#else
+    unsigned int    res1                :12;
+#endif
+    unsigned int class_en                :1; //  switch class enable
+    unsigned int ssc_mode                :1;
+    unsigned int asc_mode                :1;
+    unsigned int psave_en                :1; //only for vrx200
+  };
+
+  struct proc_entry_cfg{
+    char                    *parent_dir;
+    char                    *name;
+    unsigned int            is_dir;
+    int (*proc_r_fn)(char*, char **, off_t , int , int*, void*);
+    int (*proc_w_fn)(struct file*, const char*, unsigned long, void*);
+    int                     is_enable;
+    struct proc_dir_entry   *proc_dir;
   };
 
   struct cfg_std_data_len {
@@ -579,21 +602,111 @@
     unsigned int    new_src_mac_ix      :4;
     /*  4h  */
     unsigned int    new_in_vci          :16;//  New Inner VLAN Tag to be inserted
-    unsigned int    res1                :1;
+    unsigned int    encap_tunnel        :1; //  encapsulate tunnel
     unsigned int    out_vlan_ix         :5; //  New Outer VLAN Tag pointed by this field to be inserted
     unsigned int    out_vlan_ins        :1; //  Outer VLAN Insertion Enable
     unsigned int    out_vlan_rm         :1; //  Outer VLAN Remove Enable
-    unsigned int    res2                :2;
+    unsigned int    tnnl_hdr_idx        :2; //  tunnel header index
     unsigned int    mpoa_type           :2; //  not valid for WAN entry, reserved in D5/E5
     unsigned int    dest_qid            :4; //  in D5/E5, dest_qid for both sides, in A5 DSL WAN Qid (PVC) for LAN side, dest_qid for WAN side
     /*  5h  */
-    unsigned int    bytes               :32;
+    unsigned int    reserved            :8;
+    unsigned int    bytes               :24;
+
   };
 
   struct wan_rout_multicast_cmp_tbl {
     /*  0h  */
     unsigned int    wan_dest_ip         :32;
+    /*  1h  */
+    unsigned int    wan_src_ip          :32;
   };
+
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+  
+   struct rtp_sampling_cnt {
+    unsigned int    pkt_cnt            :16;
+    unsigned int    seq_no             :16;
+  };
+
+#endif
+
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+  struct capwap_config_tbl {
+    /*  0h  */
+    unsigned int    us_max_frag_size    :16;
+    unsigned int    us_dest_list        :8;
+    unsigned int    qid                 :4;
+    unsigned int    rsvd                :2;              
+    unsigned int    is_ipv4header       :1;
+    unsigned int    acc_en              :1;
+    /*  1h  */
+    unsigned int    rsvd_1;              
+    /*  2h  */
+    unsigned int    rsvd_2;              
+    /*  3h  */
+    unsigned int    ds_mib;              
+    /*  4h  */
+    unsigned int    us_mib;              
+    /*  5h  */
+    unsigned int    da_mac_hi;           
+    /*  6h  */
+    unsigned int    da_mac_lo           :16; 
+    unsigned int    sa_mac_hi           :16; 
+    /*  7h  */
+    unsigned int    sa_mac_lo; 
+
+    /*  8h  */
+    unsigned int    eth_type            :16; 
+    unsigned int    ver                 :4;
+    unsigned int    header_len          :4;
+    unsigned int    tos                 :8;
+    /*  9h  */
+    unsigned int    total_len           :16; 
+    unsigned int    identifier          :16;
+    /*  10h  */
+    unsigned int    ip_flags            :3; 
+    unsigned int    ip_frag_off         :13;
+    unsigned int    ttl                 :8;
+    unsigned int    protocol            :8;
+    /*  11h  */
+    unsigned int    ip_checksum         :16; 
+    unsigned int    src_ip_hi           :16; 
+    /*  12h  */
+    unsigned int    src_ip_lo           :16; 
+    unsigned int    dst_ip_hi           :16; 
+    /*  13h  */
+    unsigned int    dst_ip_lo           :16; 
+    unsigned int    src_port            :16; 
+    /*  14h  */
+    unsigned int    dst_port            :16; 
+    unsigned int    udp_ttl_len         :16; 
+    /*  15h  */
+    unsigned int    udp_checksum        :16; 
+    unsigned int    preamble            :8; 
+    unsigned int    hlen                :5; 
+    unsigned int    rid_hi              :3; 
+    /*  16h  */
+    unsigned int    rid_lo              :2; 
+    unsigned int    wbid                :5; 
+    unsigned int    t_flag              :1; 
+    unsigned int    f_flag              :1; 
+    unsigned int    l_flag              :1; 
+    unsigned int    w_flag              :1; 
+    unsigned int    m_flag              :1; 
+    unsigned int    k_flag              :1; 
+    unsigned int    flags               :3; 
+    unsigned int    frag_id             :16; 
+    /*  17h  */
+    unsigned int    frag_off            :13; 
+    unsigned int    capwap_rsw          :3; 
+    unsigned int    payload             :16; 
+  
+  };
+
+#endif
+
 
   struct wan_rout_multicast_act_tbl {
     /*  0h  */
@@ -607,11 +720,16 @@
     unsigned int    new_src_mac_en      :1;
     unsigned int    dest_list           :8;
     unsigned int    pppoe_mode          :1;
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+    unsigned int    res3                :2;
+    unsigned int    sample_en           :1;
+#else
     unsigned int    res3                :3;
+#endif
     unsigned int    new_src_mac_ix      :4;
     /*  1h  */
     unsigned int    new_in_vci          :16;
-    unsigned int    res4                :1;
+    unsigned int    tunnel_rm           :1;
     unsigned int    out_vlan_ix         :5;
     unsigned int    out_vlan_ins        :1;
     unsigned int    out_vlan_rm         :1;
@@ -675,7 +793,7 @@ struct itf_mib {
 
     unsigned int    ig_fast_rt_ipv6_udp_pkts;   // 6 IPV6 routing
     unsigned int    ig_fast_rt_ipv6_tcp_pkts;   // 7
-    unsigned int    res0;                       // 8
+    unsigned int    ig_fast_rt_ipv6_mc_pkts;    // 8
     unsigned int    ig_fast_rt_ipv6_bytes;      // 9
 
     unsigned int    res1;                       // A
@@ -692,12 +810,118 @@ struct mac_tbl_item {
     struct mac_tbl_item     *next;
     int             ref;
 
+    unsigned char           mac[PPA_ETH_ALEN];
     unsigned int             mac0;
     unsigned int             mac1;
     unsigned int             age;
     unsigned int             timestamp;
 };
 
+struct dmrx_dba { //@612
+    unsigned int    res                 :18;
+    unsigned int    dbase               :14;
+};
+
+struct dmrx_cba { //@613
+    unsigned int    res                 :18;
+    unsigned int    cbase               :14;
+};
+
+struct dmrx_cfg { //@614
+    unsigned int    sen                 :1;   //bit 31
+    unsigned int    res0                :5;
+    unsigned int    trlpg               :1;   //bit 25
+    unsigned int    hdlen               :7;   //bit 24:18
+    unsigned int    res1                :3;
+    unsigned int    endian              :1;   //bit 14
+    unsigned int    psize               :2;   //bit 13:12
+    unsigned int    res2                :4;
+    unsigned int    pnum                :8;   //bit 7:0
+};
+
+struct dmrx_pgcnt {//@615
+    unsigned int    res0                :5;
+    unsigned int    pgptr               :8;  //bit 26:19
+    unsigned int    dsrc                :2;   //bit 18:17
+    unsigned int    dval                :8;   //bit 16:9
+    unsigned int    dcmd                :1;   //bit 8
+    unsigned int    upage               :8;   //bit 7:0
+};
 
 
-#endif /* IFXMIPS_PPA_HAL_AR9_E5_H */
+struct dmrx_pktcnt { //@616
+    unsigned int    res                 :21;
+    unsigned int    dsrc                :2;   //bit 10:9
+    unsigned int    dcmd                :1;   //bit 8
+    unsigned int    upkt                :8;   //bit 7:0
+};
+
+struct dsrx_dba { //@710
+    unsigned int    res                 :18;
+    unsigned int    dbase               :14;  //bit 13:0
+  };
+
+struct dsrx_cba { // @711
+    unsigned int    res                 :18;
+    unsigned int    cbase               :14;  //bit 13:0
+  };
+
+struct dsrx_cfg { // @712
+    unsigned int    res0                :16;
+    unsigned int    dren                :1;   //bit 15
+    unsigned int    endian              :1;   //bit 14
+    unsigned int    psize               :2;   //bit 13:12
+    unsigned int    res1                :4;
+    unsigned int    pnum                :8;   //bit 7:0
+  };
+
+  struct dsrx_pgcnt { //@713
+    unsigned int    res0                :5;
+    unsigned int    pgptr               :8;  //bit 26:19
+    unsigned int    isrc                :2;   //bit 18:17
+    unsigned int    ival                :8;   //bit 16:9
+    unsigned int    icmd                :1;   //bit  8
+    unsigned int    upage               :8;   //bit 7:0
+  };
+  struct ctrl_dmrx_2_fw {
+    unsigned int    pg_val              :8;
+    unsigned int    byte_off            :8;
+    unsigned int    res                 :5;
+    unsigned int    cos                 :2;
+    unsigned int    bytes_cnt           :8;
+    unsigned int    eof                 :1;
+};
+
+    struct ctrl_fw_2_dsrx {
+      unsigned int    pg_val              :8;
+      unsigned int    byte_off            :8;
+      unsigned int    acc_sel             :2;
+      unsigned int    res                 :3;
+      unsigned int    cos                 :2;
+      unsigned int    bytes_cnt           :8;
+      unsigned int    eof                 :1;
+  };
+  struct sll_cmd1 { //@0x900
+    unsigned int res0       :8;
+    unsigned int mtype      :1;     //    bit 23
+    unsigned int esize      :4;     //    bit 22:19
+    unsigned int ksize      :4;     //    bit 18:15
+    unsigned int res1       :2;
+    unsigned int embase     :13;    //    bit 12:0
+  };
+
+  struct sll_cmd0 { //@901
+    unsigned int res0       :6;
+    unsigned int cmd        :1;     //    bit 25
+    unsigned int eynum      :9;     //    bit 24:16
+    unsigned int res1       :3;
+    unsigned int eybase     :13;    //    bit 12:0
+  };
+
+  struct sll_result{ //@910
+    unsigned int res0       :21;    //
+    unsigned int vld        :1;     //bit 10
+    unsigned int fo         :1;     //bit 9
+    unsigned int index      :9;     //bit 8:0
+  };
+#endif /* IFXMIPS_PPA_HAL_AR10_E5_H */

@@ -22,9 +22,7 @@
 #ifndef EXPORT_SYMTAB
 #define EXPORT_SYMTAB
 #endif
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -43,7 +41,7 @@
 
 #define IFX_EEPROM_VER_MAJOR        1
 #define IFX_EEPROM_VER_MID          1
-#define IFX_EEPROM_VER_MINOR        1
+#define IFX_EEPROM_VER_MINOR        2
 
 #define IFX_EEPROM_EMSG(fmt,args...) printk("%s:" fmt, __func__, ##args)
 //#define IFX_EEPROM_DBG
@@ -349,6 +347,16 @@ ifx_eeprom_llseek (struct file * filp, loff_t off, int whence)
     return newpos;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static long ifx_eeprom_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				       unsigned long arg)
+{
+    long ret;
+
+    ret = ifx_eeprom_ioctl(filp->f_path.dentry->d_inode, filp, cmd, arg);
+    return ret;
+}
+#endif
 
 static struct 
 file_operations ifx_eeprom_fops = {
@@ -356,8 +364,12 @@ file_operations ifx_eeprom_fops = {
     .llseek  = ifx_eeprom_llseek,
     .read    = ifx_eeprom_read,
     .write   = ifx_eeprom_write,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_eeprom_unlocked_ioctl,
+#else
     .ioctl   = ifx_eeprom_ioctl,
-    .open    = ifx_eeprom_open, 
+#endif
+    .open    = ifx_eeprom_open,
     .release = ifx_eeprom_close,
 };
 

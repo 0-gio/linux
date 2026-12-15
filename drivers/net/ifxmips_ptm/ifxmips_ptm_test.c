@@ -941,3 +941,5 @@ module_init(ifx_ptm_test_init);
 module_exit(ifx_ptm_test_exit);
 
 #endif
+
+MODULE_LICENSE("GPL");

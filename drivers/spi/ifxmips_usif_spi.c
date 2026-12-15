@@ -27,9 +27,6 @@
 #ifndef EXPORT_SYMTAB
 #define EXPORT_SYMTAB
 #endif
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/errno.h>
@@ -38,7 +35,9 @@
 #include <linux/string.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,38)
 #include <linux/smp_lock.h>
+#endif
 #include <asm/page.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -56,18 +55,14 @@
 
 #include "ifxmips_usif_spi.h"
 
-#ifdef CONFIG_IFX_PMCU
-#include "ifxmips_usif_spi_pm.h"
-#endif /* CONFIG_IFX_PMCU */
-
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,27)
 #include <linux/sched.h>
 #define kill_proc(p,s,v)        send_sig(s,find_task_by_vpid(p),0)
 #endif
 
 #define IFX_USIF_SPI_VER_MAJOR          1
-#define IFX_USIF_SPI_VER_MID            2
-#define IFX_USIF_SPI_VER_MINOR          1
+#define IFX_USIF_SPI_VER_MID            3
+#define IFX_USIF_SPI_VER_MINOR          2
 
 #define IFX_USIF_SPI_NAME             "ifx_usif_spi"
 
@@ -92,6 +87,7 @@ enum {
     USIF_MSG_QUEUE    = 0x00000800,
     USIF_MSG_LOCK     = 0x00001000,
     USIF_MSG_CALLBACK = 0x00002000,
+    USIF_MSG_DUPLEX   = 0x00004000,
     USIF_MSG_ANY      = 0xffffffff,   /* anything */
 };
 static void ifx_usif_spi_debug(struct ifx_usif_port *port, const char *fmt, ...);
@@ -111,48 +107,8 @@ extern unsigned int ifx_get_usif_hz(void);
 
 static struct ifx_usif_port ifx_usif_spi_port;
 
-typedef struct {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,19)
-    int (*request) (unsigned int irq, irqreturn_t  (*handler) 
-        (int, void *), unsigned long irqflags,
-        const char *devname, void *dev_id);
-#else
-    int (*request) (unsigned int irq, irqreturn_t  (*handler) 
-        (int, void *, struct pt_regs *), unsigned long irqflags,
-        const char *devname, void *dev_id);
-#endif
-    void (*free) (unsigned int irq, void *dev_id);
-} ifx_usif_int_wrapper_t;
-
-static ifx_usif_int_wrapper_t ifx_usif_int_wrapper = {
-    .request  = request_irq,
-    .free     = free_irq,
-};
-
 static struct proc_dir_entry *ifx_usif_spi_proc = NULL;
 static const char ifx_usif_spi_proc_node_name[] = "driver/ifx_usif_spi";
-
-/**
- * \fn static INLINE void ifx_usif_spi_raise_fake_irq(unsigned int irq)
- * \brief Trigger different schedule procedures according to different context.
- * if caller is already in tasklet, it will be done in caller's tasklet
- *
- * \param   irq       Interrupt pin number 
- * \return  none
- * \ingroup IFX_USIF_SPI_INTERNAL
- */
-static INLINE void 
-ifx_usif_spi_raise_fake_irq(unsigned int irq)
-{
-    unsigned long flags;
-    struct ifx_usif_port *port = (struct ifx_usif_port *) &ifx_usif_spi_port;
-
-    IFX_USIF_PRINT(port, USIF_MSG_INT, 
-        "%s irq %d triggered \n", __func__, irq);
-    spin_lock_irqsave(&port->usif_irq_lock, flags);
-    ifx_icu_irsr_set(irq);
-    spin_unlock_irqrestore(&port->usif_irq_lock, flags);
-}
 
 /**
  * \fn static void ifx_usif_spi_start_tasklet(struct ifx_usif_port *port)
@@ -190,33 +146,8 @@ ifx_usif_spi_start_tasklet(struct ifx_usif_port *port)
     }
     else { /* Process  context */
         IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s process schedule\n", __func__);
-        ifx_usif_spi_raise_fake_irq(port->usif_fake_irq);
+        tasklet_schedule(ptasklet);
     }
-}
-
-/**
- * \fn static irqreturn_t ifx_usif_spi_fake_isr (int irq, void *dev_id)
- * \brief Fake interrupt handler
- *
- * \param   irq    fake interrupt irq number
- * \param   dev_id vague type, will be converted to 
- *                 pointer to structure #ifx_usif_port
- * \return  IRQ_HANDLED irq has been handled.
- * \ingroup IFX_USIF_SPI_INTERNAL
- */
-static irqreturn_t
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,19)
-ifx_usif_spi_fake_isr (int irq, void *dev_id)
-#else
-ifx_usif_spi_fake_isr (int irq, void *dev_id, struct pt_regs *regs)
-#endif 
-{
-    struct ifx_usif_port *port = (struct ifx_usif_port *) dev_id;
-
-    IFX_USIF_PRINT(port, USIF_MSG_INT, "%s irq %d served\n", __func__, irq);
-    ifx_icu_irsr_clr(irq);
-    ifx_usif_spi_start_tasklet(port);
-    return IRQ_HANDLED;
 }
 
 #ifdef CONFIG_IFX_USIF_SPI_DEBUG
@@ -327,30 +258,31 @@ ifx_usif_spi_stats_read(char *page, char **start, off_t offset, int count, int *
     off += sprintf(page + off, "TX underflow errors %d\n", stats->txUnErr);
     off += sprintf(page + off, "Abort errors %d\n", stats->abortErr);
     off += sprintf(page + off, "Mode errors %d\n", stats->modeErr);
-    off += sprintf(page + off, "RX Bytes %d\n", stats->rxBytes);
-    off += sprintf(page + off, "TX Bytes %d\n", stats->txBytes);
-    off += sprintf(page + off, "TX FIFO transaction %d\n", stats->txFifo);
-    off += sprintf(page + off, "TX DMA transaction %d\n", stats->txDma);
-    off += sprintf(page + off, "TX DMA bytes %d\n", stats->txDmaBytes);
-    off += sprintf(page + off, "RX FIFO transaction %d\n", stats->rxFifo);
-    off += sprintf(page + off, "RX DMA transaction %d\n", stats->rxDma);
-    off += sprintf(page + off, "RX DMA bytes %d\n", stats->rxDmaBytes);
+    off += sprintf(page + off, "RX Bytes %llu\n", stats->rxBytes);
+    off += sprintf(page + off, "TX Bytes %llu\n", stats->txBytes);
+    off += sprintf(page + off, "TX FIFO transaction %llu\n", stats->txFifo);
+    off += sprintf(page + off, "TX DMA transaction %llu\n", stats->txDma);
+    off += sprintf(page + off, "TX DMA bytes %llu\n", stats->txDmaBytes);
+    off += sprintf(page + off, "RX FIFO transaction %llu\n", stats->rxFifo);
+    off += sprintf(page + off, "RX DMA transaction %llu\n", stats->rxDma);
+    off += sprintf(page + off, "RX DMA bytes %llu\n", stats->rxDmaBytes);
     off += sprintf(page + off, "USIF bus status %s\n", port->usif_cs_locked? "locked" : "unlocked");
     off += sprintf(page + off, "\n");
 
     /* Per device statistics */
     IFX_USIF_SPI_SEM_LOCK(port->dev_sem);
     TAILQ_FOREACH(dev, &port->usif_devq, dev_entry){
-        off += sprintf(page + off, "Device %s:\n", dev->dev_name);
-        off += sprintf(page + off, "Rx Bytes %d\n", dev->stats.rxBytes);
-        off += sprintf(page + off, "Tx Bytes %d\n", dev->stats.txBytes);
+        off += sprintf(page + off, "Device %s duplex %s:\n", dev->dev_name, 
+            (dev->duplex == IFX_USIF_SPI_HALF_DUPLEX) ? "Half" : "Full");
+        off += sprintf(page + off, "Rx Bytes %llu\n", dev->stats.rxBytes);
+        off += sprintf(page + off, "Tx Bytes %llu\n", dev->stats.txBytes);
         off += sprintf(page + off, "Context errors %d\n", dev->stats.context_err);
         off += sprintf(page + off, "Duplicated qentry errors %d\n", dev->stats.dup_qentries);
         off += sprintf(page + off, "Fragment errors %d\n", dev->stats.frag_err);
-        off += sprintf(page + off, "handler errors %d\n", dev->stats.handler_err);
-        off += sprintf(page + off, "Enqueue %d\n", dev->stats.enqueue);
-        off += sprintf(page + off, "Dequeue %d\n", dev->stats.dequeue);            
-
+        off += sprintf(page + off, "Handler errors %d\n", dev->stats.handler_err);
+        off += sprintf(page + off, "Duplex errors %d\n", dev->stats.dlx_err);
+        off += sprintf(page + off, "Enqueue %llu\n", dev->stats.enqueue);
+        off += sprintf(page + off, "Dequeue %llu\n", dev->stats.dequeue);            
     }
     IFX_USIF_SPI_SEM_UNLOCK(port->dev_sem); 
     *eof = 1;
@@ -567,7 +499,7 @@ ifx_usif_spi_proc_delete(void)
  * \brief Setup dma direction and enable/disable
  * 
  * \param   port        Pointer to structure #ifx_usif_port
- * \param   dir         DMA Direction, tx/rx
+ * \param   dir         DMA Direction, tx/rx, tx&rx
  * \param   enabled     DMA enable/disable
  * \return  none
  * \ingroup IFX_USIF_SPI_INTERNAL 
@@ -599,7 +531,7 @@ ifx_usif_spi_dma_setup(struct ifx_usif_port *port, int dir, int enabled)
             dma_device_setup_class_val(dma_dev->rx_chan[dma_dev->current_rx_chan], 0);
         }
     }
-    else { /* TX */
+    else if (dir == IFX_USIF_SPI_DIR_TX){ /* TX */
         if (enabled) {
             reg &= ~IFX_USIF_DPLUS_CTRL_TX_DIS;
             reg |= IFX_USIF_DPLUS_CTRL_TX_EN;
@@ -613,7 +545,24 @@ ifx_usif_spi_dma_setup(struct ifx_usif_port *port, int dir, int enabled)
          * At present, auto chipselection disabled,
          * TX Class will always use CLASS0
          */
-    } 
+    }
+    else { /* TXRX */
+        if (enabled) {
+            /* CSX<0~2> mapping to RX Class, this class must go to D+ interface */
+            reg &= ~(1 << (usif_cfg->cs_data + IFX_USIF_DPLUS_CTRL_RX_MASK_OFFSET));
+            /* Change USIF SPI RX DMA channel class according to CSX<0~2> */
+            dma_device_setup_class_val(dma_dev->rx_chan[dma_dev->current_rx_chan], usif_cfg->cs_data);
+            reg &= ~IFX_USIF_DPLUS_CTRL_TX_DIS;
+            reg |= IFX_USIF_DPLUS_CTRL_TX_EN;
+        }
+        else {
+            reg |= (1 << (usif_cfg->cs_data + IFX_USIF_DPLUS_CTRL_RX_MASK_OFFSET));
+            /* Change USIF SPI RX DMA channel class according to CSX<0~2> */
+            dma_device_setup_class_val(dma_dev->rx_chan[dma_dev->current_rx_chan], 0);
+            reg &= ~IFX_USIF_DPLUS_CTRL_TX_EN;
+            reg |= IFX_USIF_DPLUS_CTRL_TX_DIS;
+        }
+    }
     IFX_USIF_SPI_IRQ_LOCK(port);
     IFX_USIF_CONFIG_DPLUS_CONTROL(reg, port);
     IFX_USIF_SPI_IRQ_UNLOCK(port);
@@ -673,31 +622,28 @@ ifx_usif_spi_dma_int_handler(struct dma_device_info* dma_dev, int status)
 {
     int i;
     struct ifx_usif_port *port;
-
+    u32 dma_burst_len;
+    u32 dma_burst_len_mask;
+    
     port = (struct ifx_usif_port *) dma_dev->priv;
     IFX_USIF_PRINT(port, USIF_MSG_INT, "Interrupt status %d\n", status);
     switch(status) {
         case RCV_INT: 
             IFX_USIF_PRINT(port, USIF_MSG_INT, "RCV_INT\n");
-            ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_RX, IFX_USIF_SPI_DMA_DISABLE);
+            dma_burst_len = (dma_dev->rx_burst_len << 2);
+            dma_burst_len_mask = dma_burst_len - 1;
+            ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_DISABLE);
 
-            /* Disable USIF-SPI DMA RX channel */
-            (dma_dev->rx_chan[dma_dev->current_rx_chan])->close(dma_dev->rx_chan[dma_dev->current_rx_chan]);
+            /* Reset USIF-SPI DMA RX channel */
+            (dma_dev->rx_chan[dma_dev->current_rx_chan])->reset(dma_dev->rx_chan[dma_dev->current_rx_chan]);
 
-            /*
-             * HW WAR, if packet length is indivisible by 4 or DMA burst length, the 
-             * hardware will burst the data to DRAM, so it is possible to overwrite the
-             * other data. Currently, only 4 bytes are considered.
-             * XXX, to handle burst length case
-             */
-            { 
-                int i = port->rx_len & 0x3;
-                if (i != 0) {
-                    memcpy((char *)port->rxbuf_ptr, port->dma_rxbuf, port->rx_len);
-                    port->rxbuf_ptr = NULL;
-                    port->rx_len = 0;
-                }
-            }
+            /* HW WAR, if packet length is indivisible by burst length, memory copy must be used */
+            if ((port->rx_len & dma_burst_len_mask)) {
+                memcpy((char *)port->rxbuf_ptr, port->dma_rxbuf, port->rx_len);
+                /* Reset these for FIFO usage */
+                port->rxbuf_ptr = NULL;
+                port->rx_len = 0;
+            }           
 
             ifx_usif_spi_dma_irq_finished(port);
             break;
@@ -717,13 +663,17 @@ ifx_usif_spi_dma_int_handler(struct dma_device_info* dma_dev, int status)
             }
             IFX_USIF_PRINT(port, USIF_MSG_INT, "TRANSMIT_CPT_INT\n");
 
-            /*
-             * NB, Make sure data has been sent out. TX_FIN interrupt
+            /* 
+             * 1. NB, Make sure data has been sent out. TX_FIN interrupt
              * may take longer time to receive. Polling is better here
+             * 2. If FDX is used, only RCV_INT will schedule the proccess/tasklet.
+             * HDX device may use FDX mode for RX operation. However, for TX, only HDX
+             * can be used for HDX device.
              */
-            ifx_usif_spi_wait_tx_finished(port);
-            
-            ifx_usif_spi_dma_irq_finished(port);
+            ifx_usif_spi_wait_tx_finished(port); /* Still needed? */
+            if (port->dma_is_in_half_duplex == 1) {
+                ifx_usif_spi_dma_irq_finished(port);
+            }
             break;
             
         default:
@@ -948,7 +898,7 @@ ifx_usif_spi_rxtx_mode_set(struct ifx_usif_port *port, unsigned int val)
 
     /* Check if there is activity in USIF bus */
     if (((IFX_USIF_GET_FIFO_STATUS(port) & IFX_USIF_FIFO_STAT_TXRX_FFS_MASK) != 0x00)){
-        printk(KERN_ERR "%s is busy\n", __func__);
+        printk(KERN_ERR "%s busy fifo status 0x%08x\n", __func__, IFX_USIF_GET_FIFO_STATUS(port));
         return -EBUSY;
     }
 
@@ -1147,7 +1097,8 @@ ifx_usif_spi_cs_low(u32 cs)
         if (((IFX_USIF_GET_FIFO_STATUS(port) & IFX_USIF_FIFO_STAT_TXRX_FFS_MASK) != 0x00)){
             printk(KERN_ERR "%s is busy\n", __func__);
             return -EBUSY;
-        } 
+        }
+        IFX_USIF_SPI_IRQ_LOCK(port);
         enabled = IFX_USIG_GET_CLOCK_STATUS(port) & IFX_USIF_CLC_STAT_RUN;
         if (enabled) {
             ifx_usif_spi_clc_cfg_mode(port);
@@ -1160,6 +1111,7 @@ ifx_usif_spi_cs_low(u32 cs)
         if (enabled) {
             ifx_usif_spi_clc_run_mode(port);
         }
+        IFX_USIF_SPI_IRQ_UNLOCK(port);
         ret = 0;
     }
     return ret;
@@ -1193,6 +1145,7 @@ ifx_usif_spi_cs_high(u32 cs)
             printk(KERN_ERR "%s is busy\n", __func__);
             return -EBUSY;
         }
+        IFX_USIF_SPI_IRQ_LOCK(port);
         enabled = IFX_USIG_GET_CLOCK_STATUS(port) & IFX_USIF_CLC_STAT_RUN;
         if (enabled) {
             ifx_usif_spi_clc_cfg_mode(port);
@@ -1206,6 +1159,7 @@ ifx_usif_spi_cs_high(u32 cs)
         if (enabled) {
             ifx_usif_spi_clc_run_mode(port);
         }
+        IFX_USIF_SPI_IRQ_UNLOCK(port);
         ret = 0;
     }
     return ret;
@@ -1358,6 +1312,123 @@ ifx_usif_spi_start_rxfifo(struct ifx_usif_port *port, char *rxbuf, u32 rxsize)
     }
 }
 
+/** 
+ * \fn static int ifx_usif_spi_txrx_fifo_fdx(struct ifx_usif_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
+ * \brief Called to transmit/receive to/from USIF SPI in one step using FIFO mode.  
+ *
+ * \param   port      Pointer to structure #ifx_usif_port
+ * \param   txbuf     Pointer to the data packet to transmit
+ * \param   txsize    Amount of Bytes to transmit
+ * \param   rxbuf     Pointer to store the received data packet
+ * \param   rxsize    Amount of Bytes to receive.
+ * \return  >= 0      Number of bytes received (if rxbuf != 0) or transmitted
+ * \return  < 0       error number 
+ * \ingroup IFX_USIF_SPI_INTERNAL 
+ */
+static int
+ifx_usif_spi_txrx_fifo_fdx(struct ifx_usif_port *port, char *txbuf, u32 txsize, char *rxbuf, u32 rxsize)
+{
+    int i;
+    char *p;    
+    int tx_fifo_space;
+    int rx_fill_space;
+    u32 txtotal = txsize;
+    u32 rxtotal = rxsize;
+    u32 eff_bytes, eff_word;
+    int tx_cnt, rx_cnt;
+    u32 *ptxbuf;
+    u32 *prxbuf;
+    IFX_USIF_TXD_t txd_data;    
+    IFX_USIF_RXD_t rxd_data;
+    
+    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_DISABLE);
+    
+    IFX_USIF_SPI_IRQ_LOCK(port);
+    while (1) {
+        tx_fifo_space = port->tx_fifo_size_words - IFX_USIF_GET_TX_FILL_FIFO(port);
+        /* No space, wait */
+        if (tx_fifo_space == 0) {
+            continue;
+        }
+
+        /* Still have more data to transmit, whole words */
+        if (txtotal > (tx_fifo_space << 2)) {
+            eff_bytes = (tx_fifo_space << 2);
+            eff_word = tx_fifo_space;
+
+            IFX_USIF_CONFIG_RX_MRPS(SM(eff_bytes, IFX_USIF_MRPS_CTRL_MRPS), port);
+
+            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word; i++, ptxbuf++) {
+                IFX_USIF_PUT_TX_WORD(*ptxbuf, port);
+            }
+        }
+        else {
+            eff_bytes = txtotal; 
+            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
+
+            IFX_USIF_CONFIG_RX_MRPS(SM(eff_bytes, IFX_USIF_MRPS_CTRL_MRPS), port);
+
+            /* Transmit the complete word */
+            for (i = 0, ptxbuf = (u32 *)txbuf; i < eff_word - 1; i++, ptxbuf++) {
+                IFX_USIF_PUT_TX_WORD(*ptxbuf, port);
+            }
+
+            tx_cnt = (eff_bytes & 0x3);
+
+            /* Still one complete word */
+            if (tx_cnt == 0) {
+                tx_cnt = IFX_USIF_SPI_TX_FIFO_CHARS_PER_WORD;
+            }
+        
+            /* Transmit the last complete or incomplete word */
+            for (i = 0, p = (char *)ptxbuf; i < tx_cnt; i++, p++) {
+                txd_data.txd_byte.byte[i] = *(u8 *)p;            
+            }
+            IFX_USIF_PUT_TX_LAST_WORD((tx_cnt == IFX_USIF_SPI_TX_FIFO_CHARS_PER_WORD? \
+                IFX_USIF_TXD_BE4: tx_cnt), txd_data.txd_word, port);
+        }
+        txbuf += eff_bytes;
+        txtotal -= eff_bytes;
+        
+        /* NB, wait for data to come in, not efficient, but no RX overrun issue */
+        while (IFX_USIF_GET_RX_FILL_FIFO(port) != eff_word){
+            ;            
+        }
+        rx_fill_space = IFX_USIF_GET_RX_FILL_FIFO(port);
+
+        if (rxtotal > (rx_fill_space << 2)) {
+            eff_bytes = (rx_fill_space << 2);
+            eff_word = rx_fill_space;
+            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word; i++, prxbuf++) {
+                *prxbuf = IFX_USIF_GET_RX_WORD(port);
+            }            
+        }
+        else { /* At least one word */
+            eff_bytes = rxtotal;
+            eff_word = (eff_bytes >> 2) + ((eff_bytes & 0x3) > 0 ? 1 : 0);
+            /* Receive complete word */
+            for (i = 0, prxbuf = (u32 *)rxbuf; i < eff_word - 1; i++, prxbuf++) {
+                *prxbuf = IFX_USIF_GET_RX_WORD(port);
+            }
+            /* SPI Master know how many bytes to be received */
+            rx_cnt = rxtotal - ((eff_word - 1) << 2);
+            rxd_data.rxd_word = IFX_USIF_GET_RX_WORD(port);
+            for (i = 0, p = (char *)prxbuf; i < rx_cnt; i++, p++) {
+                *(u8 *)p = rxd_data.rxd_byte.byte[i];
+            }
+        }
+        rxbuf += eff_bytes;
+        rxtotal -= eff_bytes;
+        
+        /* Both RX/TX finished, break */
+        if ((txtotal == 0) && (rxtotal == 0)) {
+            break;
+        }      
+    }
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
+    return txsize;
+}
+
 /**
  * \fn static int ifx_usif_spi_set_baudrate(struct ifx_usif_port *port, unsigned int baudrate)
  * \brief USIF SPI set baudrate.
@@ -1499,7 +1570,7 @@ ifx_usif_spi_hwinit(struct ifx_usif_port *port)
     reg |= IFX_USIF_FIFO_CFG_TX_SWAP | IFX_USIF_FIFO_CFG_RX_SWAP;
     /* Configure the TX/RX FIFO */
     IFX_USIF_SET_FIFO_CONFIG(reg, port);
- 
+     
     /* Switch to USIF working mode */
     ifx_usif_spi_clc_run_mode(port);
  
@@ -1529,8 +1600,7 @@ ifx_usif_spi_txfifo(struct ifx_usif_port *port, char *txbuf, u32 txsize)
 {
     IFX_KASSERT(port->opts.modeRxTx == IFX_USIF_SPI_MODE_TX, ("%s invalid txrx mode\n", __func__));
 
-    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TX, IFX_USIF_SPI_DMA_DISABLE);
-
+    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_DISABLE);
     IFX_USIF_SPI_IRQ_LOCK(port);
     /* Start the transmission */
     ifx_usif_spi_start_txfifo(port, txbuf, txsize);
@@ -1554,8 +1624,7 @@ ifx_usif_spi_rxfifo(struct ifx_usif_port *port, char *rxbuf, u32 rxsize)
 {
     IFX_KASSERT(port->opts.modeRxTx == IFX_USIF_SPI_MODE_RX, ("%s invalid txrx mode\n", __func__));
 
-    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_RX, IFX_USIF_SPI_DMA_DISABLE);            
-
+    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_DISABLE);
     IFX_USIF_SPI_IRQ_LOCK(port);
     ifx_usif_spi_start_rxfifo(port, rxbuf, rxsize);
     IFX_USIF_SPI_IRQ_UNLOCK(port); 
@@ -1649,19 +1718,33 @@ ifx_usif_spi_tx_setup(struct ifx_usif_port *port)
     }
 }
 
-/**
- * \fn static INLINE void ifx_usif_spi_rx_setup(struct ifx_usif_port *port)
- * \brief  USIF SPI set RX mode 
- *
- * \param   port    Pointer to structure #ifx_usif_port
- * \return  none
- * \ingroup IFX_USIF_SPI_INTERNAL 
+/** 
+ * \fn static INLINE void ifx_usif_spi_rx_setup(struct ifx_usif_port *port) 
+ * \brief  USIF SPI set RX mode  
+ * 
+ * \param   port    Pointer to structure #ifx_usif_port 
+ * \return  none 
+ * \ingroup IFX_USIF_SPI_INTERNAL  
  */
-static INLINE void 
-ifx_usif_spi_rx_setup(struct ifx_usif_port *port)
+static INLINE void ifx_usif_spi_rx_setup(struct ifx_usif_port *port)
 {
-    if (port->opts.modeRxTx != IFX_USIF_SPI_MODE_RX) {
-        ifx_usif_spi_rxtx_mode_set(port, IFX_USIF_SPI_MODE_RX);
+    if (port->opts.modeRxTx != IFX_USIF_SPI_MODE_RX) {        
+        ifx_usif_spi_rxtx_mode_set(port, IFX_USIF_SPI_MODE_RX);    
+    }
+}
+
+/** 
+ * \fn static INLINE void ifx_usif_spi_txrx_setup(struct ifx_usif_port *port) 
+ * \brief  USIF SPI set TXRX mode/full duplex
+ * 
+ * \param   port    Pointer to structure #ifx_usif_port 
+ * \return  none 
+ * \ingroup IFX_USIF_SPI_INTERNAL  
+ */
+static INLINE void ifx_usif_spi_txrx_setup(struct ifx_usif_port *port)
+{ 
+    if (port->opts.modeRxTx != IFX_USIF_SPI_MODE_RXTX) {        
+        ifx_usif_spi_rxtx_mode_set(port, IFX_USIF_SPI_MODE_RXTX);    
     }
 }
 
@@ -1834,7 +1917,7 @@ ifx_usif_spiLock(IFX_USIF_SPI_HANDLE_t handler)
     if (atomic_read(&pqueue->isqueued) == 1) {
         return (-1);
     }
-
+    IFX_USIF_SPI_IRQ_LOCK(port);
    /* Initialize unused variable */
     pqueue->txbuf          = NULL;
     pqueue->txsize         = 0;
@@ -1845,7 +1928,7 @@ ifx_usif_spiLock(IFX_USIF_SPI_HANDLE_t handler)
     pqueue->request_lock = IFX_TRUE;
 
     atomic_set(&pqueue->isqueued, 1);
- 
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     /* Add queue entry to priority queue */
     ifx_usif_spi_enqueue(pqueue);
  
@@ -1854,7 +1937,7 @@ ifx_usif_spiLock(IFX_USIF_SPI_HANDLE_t handler)
      * wait pending till job is done. 
      */
 #ifdef CONFIG_IFX_USIF_SPI_ASYNCHRONOUS
-    IFX_USIF_PRINT(port, USIF_MSG_TASKLET, "%s raise fake interrupt\n", __func__);
+    IFX_USIF_PRINT(port, USIF_MSG_TASKLET, "%s schedule tasklet\n", __func__);
     ifx_usif_spi_start_tasklet(port);
 #else
     IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s wake up usif kernel thread\n", __func__);
@@ -1903,12 +1986,13 @@ ifx_usif_spiUnlock(IFX_USIF_SPI_HANDLE_t handler)
     * as a normel queue entry 
     */    
     ifx_usif_spi_cs_unlock(dev);
-    
+    IFX_USIF_SPI_IRQ_LOCK(port);
     port->lock_qentry = NULL;
     pqueue->txbuf          = NULL;
     pqueue->txsize         = 0;
     pqueue->rxbuf          = NULL;
     pqueue->rxsize         = 0;
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     return 0;
 }
 EXPORT_SYMBOL(ifx_usif_spiUnlock);
@@ -1976,7 +2060,8 @@ ifx_usif_spi_txdma(struct ifx_usif_port *port, char *txbuf, int txsize)
     atomic_set(&port->dma_wait_state, 1);
 
     ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TX, IFX_USIF_SPI_DMA_ENABLE);
-    
+    /* TX DMA only half duplex is used */
+    port->dma_is_in_half_duplex = 1;    
     /**
      * Run in tasklet or kernel thread, DMA tasklet may run the same function
      * Lock must be used.
@@ -1984,14 +2069,81 @@ ifx_usif_spi_txdma(struct ifx_usif_port *port, char *txbuf, int txsize)
      * The real size should be set up, otherwise, more clocks than expected will
      * be transmitted to the serial line. 
      */
-    IFX_USIF_SPI_IRQ_LOCK(port);
+
     retval = dma_device_write(dma_dev, txbuf, txsize, NULL);
-    IFX_USIF_SPI_IRQ_UNLOCK(port);
+
     IFX_KASSERT(retval == txsize, ("%s retval %d != txsize %d\n", 
         __func__, retval, txsize));
 
     return retval;
 }
+
+/**
+ * \fn static int ifx_usif_spi_dma_fdx(struct ifx_usif_port *port, char *txbuf, int txsize, char *rxbuf, int rxsize)
+ * \brief Called to transmit/receive the data using DMA mode .
+ *
+ * \param   port       Pointer to structure #ifx_usif_port
+ * \param   txbuf      Pointer to the data packet to transmit
+ * \param   txsize     Amount of Bytes to transmit
+ * \param   rxbuf      Pointer to the data packet to be received
+ * \param   rxsize     Amount of Bytes to be received
+ * \return  >= 0       Number of bytes transmitted/received
+ *          < 0        error number
+ * \ingroup IFX_USIF_SPI_INTERNAL 
+ */
+static int
+ifx_usif_spi_dma_fdx(struct ifx_usif_port *port, char *txbuf, int txsize, char *rxbuf, int rxsize)
+{
+    int retval = 0;
+    struct dma_device_info* dma_dev;
+    dma_dev = port->dma_dev;
+
+    /* 
+     * FDX required TX/RX has the same amount of data and they must be a multiple of 
+     * of DMA burst length
+     */
+    if (((rxsize & ((dma_dev->rx_burst_len << 2) - 1)) != 0) || 
+        ((txsize & ((dma_dev->tx_burst_len << 2) - 1)) != 0)) {
+        printk(KERN_ERR "%s data length is not a multiple of DMA burst length %d\n", __func__, rxsize);
+        return -EINVAL;
+    }
+
+    /* Backup original buffer, so that later we can find it in dma handler */
+    port->rxbuf_ptr = rxbuf;
+    port->rx_len = rxsize;
+
+    /* Disable interrupt */
+    IFX_USIF_SET_INT_MASK(0, port);
+ 
+    dma_device_desc_setup(dma_dev, rxbuf, rxsize);
+
+    /* D+ RX always enabled, RX Class MASK */
+    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_ENABLE);
+
+    /* Enable SPI DMA channel */
+    (dma_dev->rx_chan[dma_dev->current_rx_chan])->open(dma_dev->rx_chan[dma_dev->current_rx_chan]);
+
+    /* 
+     * Set a flag that we are waiting for the DMA to complete. This flag
+     * will be reseted again in the DMA interrupt. 
+     */
+    atomic_set(&port->dma_wait_state, 1);
+    
+    port->dma_is_in_half_duplex = 0;
+
+    /* TX/RX mode also should program MRPS to trigger RX operation */
+    IFX_USIF_CONFIG_RX_MRPS(SM(rxsize, IFX_USIF_MRPS_CTRL_MRPS), port);
+    
+    /* TX real data sent and it will drive clock out at the same time */
+
+    retval = dma_device_write(dma_dev, txbuf, txsize, NULL);  
+
+    IFX_KASSERT(retval == txsize, ("%s retval %d != txsize %d\n", 
+        __func__, retval, txsize));
+    
+    return retval;
+}
+
 
 /**
  * \fn static int ifx_usif_spi_rxdma(struct ifx_usif_port *port, char *rxbuf, int rxsize)
@@ -2009,22 +2161,22 @@ ifx_usif_spi_rxdma(struct ifx_usif_port *port, char *rxbuf, int rxsize)
 {
     char *pbuf;
     int   dma_rxsize;
+    int retval = 0;
+    u32 dma_burst_len;
+    u32 dma_burst_len_mask; 
     struct dma_device_info* dma_dev;
+    
     dma_dev = port->dma_dev;
+    dma_burst_len = (dma_dev->rx_burst_len << 2);
+    dma_burst_len_mask = dma_burst_len - 1;
 
     /* Backup original buffer, so that later we can find it in dma handler */
     port->rxbuf_ptr = rxbuf;
     port->rx_len = rxsize;
 
-    /*
-     * HW WAR, DMA always burst the data. This means at least it will burst word
-     * If last 1~3 bytes hit, round up to word, but it is out of original buffer.
-     * memory copy will be involved.
-     * XXX, a safe way is to round up to DMA burst length.
-     */
-    if ((rxsize & 0x3)){ /* Can't be divisible by 4 */
+    if ((rxsize & dma_burst_len_mask)){ /* Can't be divisible by burst length  */
         pbuf = port->dma_rxbuf;
-        dma_rxsize = (rxsize & ~0x3) + 4; /* Round up one dword to make sure enough space */
+        dma_rxsize = (rxsize & ~dma_burst_len_mask) + dma_burst_len; /* Round up burst length to make sure enough space */
         IFX_KASSERT(dma_rxsize <= DEFAULT_USIF_SPI_FRAGMENT_SIZE, ("%s fragment %d out of range\n",
             __func__, dma_rxsize));
     }
@@ -2032,13 +2184,14 @@ ifx_usif_spi_rxdma(struct ifx_usif_port *port, char *rxbuf, int rxsize)
         pbuf = rxbuf;
         dma_rxsize = rxsize;
     }
+
     /* Disable interrupt */
-    IFX_USIF_SET_INT_MASK(0, port);    
-    /* NB, DMA descriptoer must be setup before MRPS */
+    IFX_USIF_SET_INT_MASK(0, port);
+ 
     dma_device_desc_setup(dma_dev, pbuf, dma_rxsize);
 
     /* D+ RX always enabled, RX Class MASK */
-    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_RX, IFX_USIF_SPI_DMA_ENABLE);
+    ifx_usif_spi_dma_setup(port, IFX_USIF_SPI_DIR_TXRX, IFX_USIF_SPI_DMA_ENABLE);
 
     /* Enable SPI DMA channel */
     (dma_dev->rx_chan[dma_dev->current_rx_chan])->open(dma_dev->rx_chan[dma_dev->current_rx_chan]);
@@ -2048,13 +2201,19 @@ ifx_usif_spi_rxdma(struct ifx_usif_port *port, char *rxbuf, int rxsize)
      * will be reseted again in the DMA interrupt. 
      */
     atomic_set(&port->dma_wait_state, 1);
+    
+    port->dma_is_in_half_duplex = 0;
 
-    if (rxsize > IFX_USIF_MRPS_MAX) {
-        rxsize = IFX_USIF_MRPS_MAX;
-    }
-    /* This will trigger the clock and shift in data */
-    smp_mb();
-    IFX_USIF_CONFIG_RX_MRPS(SM(rxsize, IFX_USIF_MRPS_CTRL_MRPS), port);
+    /* TX/RX mode also should program MRPS to trigger RX operation */
+    IFX_USIF_CONFIG_RX_MRPS(SM(dma_rxsize, IFX_USIF_MRPS_CTRL_MRPS), port);
+    
+    /* TX dummy data sent */
+
+    retval = dma_device_write(dma_dev, port->dma_txbuf, dma_rxsize, NULL);  
+
+    IFX_KASSERT(retval == dma_rxsize, ("%s retval %d != txsize %d\n", 
+        __func__, retval, dma_rxsize));
+    
     return rxsize;
 }
 
@@ -2112,7 +2271,17 @@ ifx_usif_spiTxRx(IFX_USIF_SPI_HANDLE_t handler, char *txbuf, u32 txsize, char *r
             __func__, txsize, rxsize, usif_cfg->fragSize); 
         return 0;
     }
-    
+
+    if ((txsize != 0) && (rxsize != 0)) {
+        if (usif_cfg->duplex_mode == IFX_USIF_SPI_FULL_DUPLEX) {
+            if (txsize != rxsize) {
+                stats->dlx_err++;
+                printk(KERN_ERR "%s full duplex required TX/RX has the same amount of data tx %d rx %d\n", 
+                    __func__, txsize, rxsize); 
+                return 0;
+            }
+        }
+    }
    /*
     * Ensure that only asynchronous USIF Handles could enqueue a 
     * synchronous request. The parameter 'handle_type' is set during the 
@@ -2135,6 +2304,7 @@ ifx_usif_spiTxRx(IFX_USIF_SPI_HANDLE_t handler, char *txbuf, u32 txsize, char *r
         return 0;
     }
     /* Add pointer and sizes to the queue entry of this USIF handle. */
+    IFX_USIF_SPI_IRQ_LOCK(port);
     pqueue->txbuf          = txbuf;
     pqueue->txsize         = txsize;
     pqueue->rxbuf          = rxbuf;
@@ -2143,7 +2313,7 @@ ifx_usif_spiTxRx(IFX_USIF_SPI_HANDLE_t handler, char *txbuf, u32 txsize, char *r
     pqueue->exchange_bytes = 0;
     pqueue->request_lock   = IFX_FALSE;
     memset(&pqueue->callback, 0, sizeof (IFX_USIF_SPI_ASYNC_CALLBACK_t));
-
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     /* Add queue entry to priority queue */
     ifx_usif_spi_enqueue(pqueue);
     
@@ -2151,7 +2321,7 @@ ifx_usif_spiTxRx(IFX_USIF_SPI_HANDLE_t handler, char *txbuf, u32 txsize, char *r
      * wait pending till job is done. 
      */
 #ifdef CONFIG_IFX_USIF_SPI_ASYNCHRONOUS
-    IFX_USIF_PRINT(port, USIF_MSG_TASKLET, "%s raise fake interrupt\n", __func__);
+    IFX_USIF_PRINT(port, USIF_MSG_TASKLET, "%s schedule tasklet\n", __func__);
     ifx_usif_spi_start_tasklet(port);
 #else
     IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s wake up usif kernel thread\n", __func__);
@@ -2161,10 +2331,11 @@ ifx_usif_spiTxRx(IFX_USIF_SPI_HANDLE_t handler, char *txbuf, u32 txsize, char *r
     /* Wait till wakeup from USIF kernel thread */
     IFX_USIF_SPI_WAIT_EVENT(dev->dev_thread_wait, IFX_USIF_SPI_DEV_THREAD_EVENT, dev->event_flags);
     IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s wakeup event received from usif kernel thread\n", __func__);
-
+    IFX_USIF_SPI_IRQ_LOCK(port);
     /* Reset queue pointer */
     pqueue->txbuf = NULL;
     pqueue->rxbuf = NULL;
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     return pqueue->txsize + pqueue->rxsize;
 }
 EXPORT_SYMBOL(ifx_usif_spiTxRx);
@@ -2275,7 +2446,7 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
             }
         }
         IFX_USIF_SPI_Q_UNLOCK_BH(port);
-        
+
         /* Remember that we are working on this queue now */
         port->serve_qentry = qentry;
 
@@ -2296,7 +2467,71 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
     dma_dev = port->dma_dev;
     /* This will pass cs to port for class information per queue entry */
     port->current_dev = dev;
-    if (qentry->txbuf != NULL) {
+    
+    if ((usif_cfg->duplex_mode == IFX_USIF_SPI_FULL_DUPLEX) && (qentry->txbuf != NULL) 
+        && (qentry->rxbuf != NULL)) {
+        int tx_dma_aligned = ((((u32)qentry->txbuf) & ((dma_dev->tx_burst_len << 2) - 1)) == 0) ? 1 : 0;
+        int rx_dma_aligned = ((((u32) qentry->rxbuf) & ((dma_dev->rx_burst_len << 2) - 1)) == 0) ? 1 : 0;
+        if ((port->usif_cs_locked == IFX_FALSE) && (port->lock_qentry == NULL)) {
+            /* Call the Chipselect set callback of the USIF-Handle */
+            ifx_usif_spi_cs_lock(dev);
+        }
+        ifx_usif_spi_txrx_setup(port);
+
+        /* If buffer not aligned on DMA burst length, fall back to FIFO */
+        if ((qentry->txsize > usif_cfg->maxFIFOSize) && (tx_dma_aligned == 1) &&
+            (qentry->rxsize > usif_cfg->maxFIFOSize) && (rx_dma_aligned == 1)) {
+
+            IFX_USIF_PRINT(port, USIF_MSG_DUPLEX, "%s TX/RX DMA enter\n", __func__);
+            ifx_usif_spi_dma_fdx(port, qentry->txbuf, qentry->txsize, qentry->rxbuf, qentry->rxsize);
+
+            port->stats.txDma++;
+            port->stats.rxDma++;
+            /* 
+             * Reset the data pointer, because this data are done on the
+             * SSC hardware. 
+             */
+            qentry->txbuf = NULL;
+            /* Count the number of transmitted bytes for this queue entry */
+            qentry->exchange_bytes = qentry->txsize;
+            
+            qentry->rxbuf = NULL;
+            qentry->exchange_bytes += qentry->rxsize;
+            
+            dev->stats.txBytes += qentry->txsize;
+            port->stats.txBytes += qentry->txsize;
+            port->stats.txDmaBytes += qentry->txsize;
+            dev->stats.rxBytes += qentry->rxsize;
+            port->stats.rxBytes += qentry->rxsize;
+            port->stats.rxDmaBytes += qentry->rxsize;
+            return 0;
+        }
+        else {
+            ifx_usif_spi_txrx_fifo_fdx(port, qentry->txbuf, qentry->txsize, qentry->rxbuf, qentry->rxsize);
+            port->stats.txFifo++;
+            port->stats.rxFifo++;
+            IFX_USIF_PRINT(port, USIF_MSG_DUPLEX, "%s TX/RX FIFO enter\n", __func__);
+
+            /* 
+             * Reset the data pointer, because this data are done on the
+             * SSC hardware. 
+             */
+            qentry->txbuf = NULL;
+            /* Count the number of transmitted bytes for this queue entry */
+            qentry->exchange_bytes = qentry->txsize;
+            
+            qentry->rxbuf = NULL;
+            qentry->exchange_bytes += qentry->rxsize;
+
+            dev->stats.txBytes += qentry->txsize;
+            port->stats.txBytes += qentry->txsize;
+            dev->stats.rxBytes += qentry->rxsize;
+            port->stats.rxBytes += qentry->rxsize;
+            return 1;
+        }
+        
+    }
+    else if (qentry->txbuf != NULL) {
         int tx_dma_aligned = ((((u32)qentry->txbuf) & ((dma_dev->tx_burst_len << 2) - 1)) == 0) ? 1 : 0;
 
         if ((port->usif_cs_locked == IFX_FALSE) && (port->lock_qentry == NULL)) {
@@ -2353,13 +2588,13 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
             ifx_usif_spi_cs_lock(dev);       
         }
 
-        ifx_usif_spi_rx_setup(port);
         /* If buffer not aligned on DMA burst length, fall back to FIFO */
         if ((qentry->rxsize > usif_cfg->maxFIFOSize) && (rx_dma_aligned == 1)) {
             IFX_USIF_PRINT(port, USIF_MSG_RX_DMA, "%s RX DMA enter\n", __func__);
+            ifx_usif_spi_txrx_setup(port);
             ifx_usif_spi_rxdma(port, qentry->rxbuf, qentry->rxsize);
             port->stats.rxDma++;
-          
+            port->stats.txDma++;
             /* 
              * Reset the data pointer, because this data are done on the
              * USIF hardware. 
@@ -2370,9 +2605,13 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
             dev->stats.rxBytes += qentry->rxsize;
             port->stats.rxBytes += qentry->rxsize;
             port->stats.rxDmaBytes += qentry->rxsize;
+            dev->stats.txBytes += qentry->rxsize;
+            port->stats.txBytes += qentry->rxsize;
+            port->stats.txDmaBytes += qentry->rxsize;
             return 0;
         }
         else {
+            ifx_usif_spi_rx_setup(port);
             ifx_usif_spi_rxfifo(port, qentry->rxbuf, qentry->rxsize);
             port->stats.rxFifo++;
             IFX_USIF_PRINT(port, USIF_MSG_RX_FIFO, "%s RX FIFO enter\n", __func__);
@@ -2466,10 +2705,7 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
             /* Call the Chipselect reset callback of the USIF-Handle */
             ifx_usif_spi_cs_unlock(dev);
         }
-  
-        /* Wake up the pending thread */
-        IFX_USIF_SPI_WAKEUP_EVENT(dev->dev_thread_wait, IFX_USIF_SPI_DEV_THREAD_EVENT, dev->event_flags);
-        IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s wakeup USIF client kernel thread\n", __func__);
+
         /* Serving the current queue entry is done */
         port->serve_qentry = NULL;
         /* Reset current device */
@@ -2479,8 +2715,11 @@ ifx_usif_spi_serve_qentry(struct ifx_usif_port *port)
          * request to be served. 
          */
         atomic_set(&qentry->isqueued, 0);
-        
         ifx_usif_spi_dequeue(qentry);
+        /* Wake up the pending thread */
+        IFX_USIF_SPI_WAKEUP_EVENT(dev->dev_thread_wait, IFX_USIF_SPI_DEV_THREAD_EVENT, dev->event_flags);
+        IFX_USIF_PRINT(port, USIF_MSG_THREAD, "%s wakeup USIF client kernel thread\n", __func__);
+
         /* syncAPI has no callback, we have to differentiate it */
         if (port->usif_cs_locked == IFX_TRUE) { 
             return 0;
@@ -2693,6 +2932,17 @@ ifx_usif_spiAsyncTxRx(IFX_USIF_SPI_HANDLE_t handler, IFX_USIF_SPI_ASYNC_CALLBACK
         return -1;
     }
 
+    if ((txsize != 0) && (rxsize != 0)) {
+        if (usif_cfg->duplex_mode == IFX_USIF_SPI_FULL_DUPLEX) {
+            if (txsize != rxsize) {
+                stats->dlx_err++;
+                printk(KERN_ERR "%s full duplex required TX/RX has the same amount of data tx %d rx %d\n", 
+                    __func__, txsize, rxsize); 
+                return -1;
+            }
+        }
+    }
+   
     /* 
      * Ensure that only asynchronous USIF Handles could enqueue an 
      * asynchronous request. The parameter 'usifHandleType' is set during the 
@@ -2716,6 +2966,7 @@ ifx_usif_spiAsyncTxRx(IFX_USIF_SPI_HANDLE_t handler, IFX_USIF_SPI_ASYNC_CALLBACK
     }
     
     /* Add pointer and sizes to the queue entry of this USIF handle. */
+    IFX_USIF_SPI_IRQ_LOCK(port);
     pqueue->txbuf          = txbuf;
     pqueue->txsize         = txsize;
     pqueue->rxbuf          = rxbuf;
@@ -2726,7 +2977,7 @@ ifx_usif_spiAsyncTxRx(IFX_USIF_SPI_HANDLE_t handler, IFX_USIF_SPI_ASYNC_CALLBACK
     pqueue->request_lock   = IFX_FALSE;
     pqueue->exchange_bytes = 0;
     atomic_set(&pqueue->isqueued, 1);
- 
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     /* Add queue entry to priority synchronous queue */
     ifx_usif_spi_enqueue(pqueue);
     /* 
@@ -2855,6 +3106,7 @@ ifx_usif_spiAsyncLock(IFX_USIF_SPI_HANDLE_t handler, IFX_USIF_SPI_ASYNC_CALLBACK
     }
 
     /* Initialize unused variable */
+    IFX_USIF_SPI_IRQ_LOCK(port);
     pqueue->txbuf          = NULL;
     pqueue->txsize         = 0;
     pqueue->rxbuf          = NULL;
@@ -2866,10 +3118,10 @@ ifx_usif_spiAsyncLock(IFX_USIF_SPI_HANDLE_t handler, IFX_USIF_SPI_ASYNC_CALLBACK
    
     pqueue->exchange_bytes = 0;
     atomic_set(&pqueue->isqueued, 1);
-    
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     /* Add queue entry to priority synchronous queue */
     ifx_usif_spi_enqueue(pqueue);
- 
+
     /* 
      * Calls the internal process to serve the queue. This routine would
      * immediately return in case  the USIF hardware is currently used to serve
@@ -2912,21 +3164,21 @@ ifx_usif_spiAsyncUnLock(IFX_USIF_SPI_HANDLE_t handler)
 
    /* Just forget about the lock, then the USIF driver would just take it
     * as a normel queue entry 
-    */ 
+    */
     ifx_usif_spi_cs_unlock(dev);
-   
+
     /* Reset to the default value */
+    IFX_USIF_SPI_IRQ_LOCK(port);
     pqueue->txbuf          = NULL;
     pqueue->txsize         = 0;
     pqueue->rxbuf          = NULL;
     pqueue->rxsize         = 0;
     pqueue->exchange_bytes = 0;
     memset(&pqueue->callback, 0, sizeof (IFX_USIF_SPI_ASYNC_CALLBACK_t));
-    
     port->lock_qentry = NULL;
-
+    IFX_USIF_SPI_IRQ_UNLOCK(port);
     /* Restart tasklet since we are async release SPI bus */
-    ifx_usif_spi_start_tasklet(port);    
+    ifx_usif_spi_start_tasklet(port);
     return 0;
 }
 EXPORT_SYMBOL(ifx_usif_spiAsyncUnLock);
@@ -2936,23 +3188,23 @@ EXPORT_SYMBOL(ifx_usif_spiAsyncUnLock);
  * Deal with the sysctl handler api changing.
  */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,8)
-#define	USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
-	f(ctl_table *ctl, int write, struct file *filp, \
-	  void __user *buffer, size_t *lenp)
-#define	USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
-	proc_dointvec(ctl, write, filp, buffer, lenp)
+#define USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
+    f(ctl_table *ctl, int write, struct file *filp, \
+      void __user *buffer, size_t *lenp)
+#define USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
+    proc_dointvec(ctl, write, filp, buffer, lenp)
 #elif LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-#define	USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
-	f(ctl_table *ctl, int write, struct file *filp, \
-	  void __user *buffer, size_t *lenp, loff_t *ppos)
-#define	USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
-	proc_dointvec(ctl, write, filp, buffer, lenp, ppos)
+#define USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
+    f(ctl_table *ctl, int write, struct file *filp, \
+      void __user *buffer, size_t *lenp, loff_t *ppos)
+#define USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
+    proc_dointvec(ctl, write, filp, buffer, lenp, ppos)
 #else /* Linux 2.6.32+ */
-#define	USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
-	f(ctl_table *ctl, int write, \
-	  void __user *buffer, size_t *lenp, loff_t *ppos)
-#define	USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
-	proc_dointvec(ctl, write, buffer, lenp, ppos)
+#define USIF_SYSCTL_DECL(f, ctl, write, filp, buffer, lenp, ppos) \
+    f(ctl_table *ctl, int write, \
+      void __user *buffer, size_t *lenp, loff_t *ppos)
+#define USIF_SYSCTL_PROC_DOINTVEC(ctl, write, filp, buffer, lenp, ppos) \
+    proc_dointvec(ctl, write, buffer, lenp, ppos)
 #endif
 
 enum {
@@ -3307,6 +3559,13 @@ ifx_usif_spiAllocConnection(char *dev_name, IFX_USIF_SPI_CONFIGURE_t *connid)
             IFX_USIF_SPI_FIFO_MIN_THRESHOULD, IFX_USIF_SPI_FIFO_MAX_THRESHOULD);
         return NULL;
     }
+
+    if (connid->duplex_mode != IFX_USIF_SPI_FULL_DUPLEX && connid->duplex_mode != IFX_USIF_SPI_HALF_DUPLEX) {
+        IFX_USIF_PRINT(port, USIF_MSG_ERROR, "%s %d invalid duplex mode <%d~%d>!\n", __func__,
+            connid->duplex_mode, IFX_USIF_SPI_FULL_DUPLEX, IFX_USIF_SPI_HALF_DUPLEX);
+        return NULL;
+    }
+    
     /* If no name specified, will assign one name for identification */
     if (dev_name == NULL) {
         sprintf(buf, "usif%d", port->usif_ndevs);
@@ -3340,6 +3599,7 @@ ifx_usif_spiAllocConnection(char *dev_name, IFX_USIF_SPI_CONFIGURE_t *connid)
 
     /* Follow net device driver name rule */
     memcpy(p->dev_name, pname, IFX_USIF_SPI_MAX_DEVNAME);
+    p->duplex = connid->duplex_mode;
     memcpy((char *)&p->conn_id, (char *)connid, sizeof (IFX_USIF_SPI_CONFIGURE_t));
 
     queue = &p->queue;
@@ -3506,7 +3766,7 @@ ifx_usif_spi_init(void)
 #endif /* CONFIG_IFX_USIF_SPI_DEBUG */
 
     atomic_set(&port->dma_wait_state, 0);
-
+    port->dma_is_in_half_duplex = 1;
     /* Either USIF tasklet or USIF kernel thread support, not both */
 #ifdef CONFIG_IFX_USIF_SPI_ASYNCHRONOUS
     ifx_usif_spi_tasklet_init(port);
@@ -3549,13 +3809,6 @@ ifx_usif_spi_init(void)
     IFX_USIF_SPI_WAKELIST_INIT(port->usif_thread_wait);
     IFX_USIF_SPI_IRQ_LOCK_INIT(port, "ifx_usif_spi_lock");
     
-    port->usif_fake_irq = IFX_USIF_TX_INT;                 
-    ret_val = ifx_usif_int_wrapper.request(port->usif_fake_irq, ifx_usif_spi_fake_isr,
-                  IRQF_DISABLED, "ifx_usif_tx", port);
-    if (ret_val) {
-        printk(KERN_ERR "%s: unable to get irq %d\n", __func__, port->usif_fake_irq);
-        goto errout5;
-    }   
     if (ifx_usif_spi_hwinit(port) < 0) {
         printk ("%s: hardware init failed for USIF SPI\n", __func__);
         goto errout5;
@@ -3564,16 +3817,13 @@ ifx_usif_spi_init(void)
     ifx_usif_spi_port_sysctl_attach(port);
 #endif /* CONFIG_SYSCTL */
 
-#ifdef CONFIG_IFX_PMCU
-    ifx_usif_spi_pmcu_init(port);
-#endif /* CONFIG_IFX_PMCU */
     ifx_usif_spi_proc_create();
     ifx_usif_spi_drv_ver(ver_str);
     printk(KERN_INFO "%s", ver_str);
     return 0;
     
 errout5:
-    ifx_usif_int_wrapper.free(port->usif_fake_irq, port);
+    ifx_usif_spi_gpio_release();
 errout4:
     kfree(port->dma_orig_rxbuf);
 errout3:
@@ -3610,8 +3860,7 @@ ifx_usif_spi_exit(void)
         return;
     }
     IFX_USIF_SPI_SEM_UNLOCK(port->dev_sem);
-     
-    ifx_usif_int_wrapper.free(port->usif_fake_irq, port);
+
 #ifdef CONFIG_IFX_USIF_SPI_ASYNCHRONOUS
     tasklet_kill(&port->usif_txrxq);
 #else
@@ -3629,9 +3878,6 @@ ifx_usif_spi_exit(void)
     ifx_usif_spi_port_sysctl_detach(port);
 #endif /* CONFIG_SYSCTL */
 
-#ifdef CONFIG_IFX_PMCU
-    ifx_usif_spi_pmcu_exit(port);
-#endif /* CONFIG_IFX_PMCU */
     kfree(port->dma_orig_rxbuf);
     kfree(port->dma_orig_txbuf);
     ifx_usif_spi_proc_delete();

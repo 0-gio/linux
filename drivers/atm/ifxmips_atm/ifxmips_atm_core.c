@@ -30,8 +30,8 @@
  */
 
 #define IFX_ATM_VER_MAJOR               1
-#define IFX_ATM_VER_MID                 0
-#define IFX_ATM_VER_MINOR               26
+#define IFX_ATM_VER_MID                 1
+#define IFX_ATM_VER_MINOR               2
 
 
 
@@ -65,6 +65,7 @@
 #include <asm/ifx/ifx_regs.h>
 #include <asm/ifx/common_routines.h>
 #include <asm/ifx/ifx_led.h>
+#include <asm/ifx/ifx_clk.h>
 #include "ifxmips_atm_core.h"
 
 
@@ -80,7 +81,6 @@
 #else
   #define MODULE_PARM_ARRAY(a, b)   MODULE_PARM(a, b)
 #endif
-
 
 
 /*!
@@ -304,7 +304,7 @@ static int proc_write_mib(struct file *, const char *, unsigned long, void *);
   static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
   static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
   static int proc_write_mem(struct file *, const char *, unsigned long, void *);
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)
   static int proc_read_pp32(char *, char **, off_t, int, int *, void *);
   static int proc_write_pp32(struct file *, const char *, unsigned long, void *);
  #endif
@@ -342,6 +342,20 @@ static INLINE int init_priv_data(void);
 static INLINE void clear_priv_data(void);
 static INLINE void init_rx_tables(void);
 static INLINE void init_tx_tables(void);
+
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+/*
+ *  Auto-Search PVC Mode functions
+ */
+  typedef void (*as_pvc_push_fn_t)(void *);
+
+  void ppe_enable_as_pvc_mode(as_pvc_push_fn_t);
+  static int as_pvc_add_vcc(struct atm_vcc *);
+  static void as_pvc_remove_vcc(struct atm_vcc *);
+  static int as_pvc_find_vpivci(unsigned int, unsigned int);
+  static int as_pvc_find_vcc(struct atm_vcc *);
+  static void as_pvc_set_htu_entry(int);
+#endif
 
 /*
  *  Exteranl Function
@@ -432,6 +446,12 @@ static void *g_xdata_addr = NULL;
 unsigned int ifx_atm_dbg_enable = 0;
 
 static struct proc_dir_entry* g_atm_dir = NULL;
+
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+  static as_pvc_push_fn_t g_as_pvc_push = NULL;
+  static struct atm_vcc *g_as_pvc_vcc[64] = {0};
+  static int g_as_pvc_conn = -1;
+#endif
 
 
 
@@ -547,6 +567,22 @@ static int ppe_open(struct atm_vcc *vcc)
     }
 #endif
 
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( g_as_pvc_push != NULL )
+    {
+        if ( as_pvc_find_vpivci(vpi, vci) >= 0 )
+        {
+            ret = -EADDRINUSE;
+            goto PPE_OPEN_EXIT;
+        }
+        if ( g_as_pvc_conn >= 0 )
+        {
+            ret = as_pvc_add_vcc(vcc) == 0 ? 0 : -EINVAL;
+            goto PPE_OPEN_EXIT;
+        }
+    }
+#endif
+
     /*  check existing vpi,vci  */
     conn = find_vpivci(vpi, vci);
     if ( conn >= 0 ) {
@@ -592,6 +628,7 @@ static int ppe_open(struct atm_vcc *vcc)
     vcc->itf = (int)vcc->dev->dev_data;
     vcc->vpi = vpi;
     vcc->vci = vci;
+    set_bit(ATM_VF_ADDR, &vcc->flags);
     set_bit(ATM_VF_READY, &vcc->flags);
 
     /*  enable irq  */
@@ -608,7 +645,12 @@ static int ppe_open(struct atm_vcc *vcc)
     WTX_QUEUE_CONFIG(conn + FIRST_QSB_QID)->sbid = (int)vcc->dev->dev_data;
 
     /*  set htu entry   */
-    set_htu_entry(vpi, vci, conn, vcc->qos.aal == ATM_AAL5 ? 1 : 0, 0);
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( g_as_pvc_push != NULL )
+        as_pvc_set_htu_entry(g_as_pvc_conn = conn);
+    else
+#endif
+        set_htu_entry(vpi, vci, conn, vcc->qos.aal == ATM_AAL5 ? 1 : 0, 0);
 
 #if defined(ENABLE_ATM_RETX) && ENABLE_ATM_RETX
     //  ReTX: occupy second QID
@@ -643,6 +685,17 @@ static void ppe_close(struct atm_vcc *vcc)
     if ( vcc == NULL )
         return;
 
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( g_as_pvc_push != NULL )
+    {
+        as_pvc_remove_vcc(vcc);
+        if ( g_as_pvc_conn >= 0 && vcc == g_atm_priv_data.conn[g_as_pvc_conn].vcc )
+            g_as_pvc_conn = -1;
+        else
+            goto PPE_CLOSE_EXIT;
+    }
+#endif
+
     /*  get connection id   */
     conn = find_vcc(vcc);
     if ( conn < 0 ) {
@@ -651,6 +704,9 @@ static void ppe_close(struct atm_vcc *vcc)
     }
     connection = &g_atm_priv_data.conn[conn];
     port = &g_atm_priv_data.port[connection->port];
+
+    clear_bit(ATM_VF_READY, &vcc->flags);
+    clear_bit(ATM_VF_ADDR, &vcc->flags);
 
     /*  clear htu   */
     clear_htu_entry(conn);
@@ -718,7 +774,12 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
     skb_get(skb);
     atm_free_tx_skb_vcc(skb, vcc);
 
-    conn = find_vcc(vcc);
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( g_as_pvc_push != NULL && as_pvc_find_vcc(vcc) >= 0 )
+        conn = g_as_pvc_conn;
+    else
+#endif
+        conn = find_vcc(vcc);
     if ( conn < 0 ) {
         ret = -EINVAL;
         goto FIND_VCC_FAIL;
@@ -851,11 +912,14 @@ PPE_SEND_FAIL:
 static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
 {
     int conn;
+#if !defined(AS_PVC_MODE_ENABLE) || !AS_PVC_MODE_ENABLE
     struct uni_cell_header *uni_cell_header = (struct uni_cell_header *)cell;
+#endif
     int desc_base;
     struct sk_buff *skb;
     struct tx_descriptor reg_desc = {0};
 
+#if !defined(AS_PVC_MODE_ENABLE) || !AS_PVC_MODE_ENABLE
     if ( ((uni_cell_header->pti == ATM_PTI_SEGF5 || uni_cell_header->pti == ATM_PTI_E2EF5)
         && find_vpivci(uni_cell_header->vpi, uni_cell_header->vci) < 0)
         || ((uni_cell_header->vci == 0x03 || uni_cell_header->vci == 0x04)
@@ -863,6 +927,7 @@ static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
         g_atm_priv_data.wtx_err_oam++;
         return -EINVAL;
     }
+#endif
 
     if ( !g_showtime ) {
         err("not in showtime");
@@ -870,7 +935,12 @@ static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
         return -EIO;
     }
 
-    conn = find_vcc(vcc);
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( g_as_pvc_push != NULL && as_pvc_find_vcc(vcc) >= 0 )
+        conn = g_as_pvc_conn;
+    else
+#endif
+        conn = find_vcc(vcc);
     if ( conn < 0 ) {
         err("FIND_VCC_FAIL");
         g_atm_priv_data.wtx_drop_oam++;
@@ -1112,7 +1182,7 @@ static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *skb)
 	secpath_put(new_skb->sp);
 	new_skb->sp = NULL;
 #endif
-#if defined(CONFIG_NETFILTER) || LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+#if defined(CONFIG_NETFILTER) || (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_NF_CONNTRACK))
 	nf_conntrack_put(new_skb->nfct);
 	new_skb->nfct = NULL;
   #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
@@ -1352,7 +1422,7 @@ static INLINE void mailbox_signal(unsigned int queue, int is_tx)
 
 static void set_qsb(struct atm_vcc *vcc, struct atm_qos *qos, unsigned int queue)
 {
-    unsigned int qsb_clk = ifx_get_fpi_hz();
+    unsigned int qsb_clk = ifx_atm_get_qsb_clk();
     unsigned int qsb_qid = queue + FIRST_QSB_QID;
     union qsb_queue_parameter_table qsb_queue_parameter_table = {{0}};
     union qsb_queue_vbr_parameter_table qsb_queue_vbr_parameter_table = {{0}};
@@ -1526,7 +1596,7 @@ static void set_qsb(struct atm_vcc *vcc, struct atm_qos *qos, unsigned int queue
 
 static void qsb_global_set(void)
 {
-    unsigned int qsb_clk = ifx_get_fpi_hz();
+    unsigned int qsb_clk = ifx_atm_get_qsb_clk();
     int i;
     unsigned int tmp1, tmp2, tmp3;
 
@@ -1751,7 +1821,8 @@ static void retx_polling_func(unsigned long arg)
                 RETX_TD_CFG->td_max         = g_dsl_param.MaxDelayrt;
                 RETX_TD_CFG->td_min         = g_dsl_param.MinDelayrt;
 
-                *RETX_PLAYOUT_BUFFER_BASE   = ((((unsigned int)g_retx_playout_buffer | KSEG1) + 15) & 0xFFFFFFF0) >> 2;
+                //*RETX_PLAYOUT_BUFFER_BASE   = ((((unsigned int)g_retx_playout_buffer | KSEG1) + 15) & 0xFFFFFFF0) >> 2;
+                *RETX_PLAYOUT_BUFFER_BASE   = (((unsigned int)g_retx_playout_buffer + 15) & 0x1FFFFFF0) >> 2;
 
                 if ( g_dsl_param.ServiceSpecificReTx ) {
                     *RETX_SERVICE_HEADER_CFG= g_dsl_param.ReTxPVC << 4;
@@ -1873,14 +1944,17 @@ static int init_atm_tc_retrans_param(void)
     RETX_TD_CFG->td_max         = 0;
     RETX_TD_CFG->td_min         = 0;
 
-    // *RETX_PLAYOUT_BUFFER_BASE   = KSEG1ADDR(g_retx_playout_buffer); //  need " >> 2 " ?
-    *RETX_PLAYOUT_BUFFER_BASE       = ((((unsigned int)g_retx_playout_buffer | KSEG1) + 15) & 0xFFFFFFF0) >> 2;
+    //*RETX_PLAYOUT_BUFFER_BASE = KSEG1ADDR(g_retx_playout_buffer); //  need " >> 2 " ?
+    //*RETX_PLAYOUT_BUFFER_BASE = ((((unsigned int)g_retx_playout_buffer | KSEG1) + 15) & 0xFFFFFFF0) >> 2;
+    *RETX_PLAYOUT_BUFFER_BASE   = (((unsigned int)g_retx_playout_buffer + 15) & 0x1FFFFFF0) >> 2;
 
     *RETX_SERVICE_HEADER_CFG    = 0;
     *RETX_MASK_HEADER_CFG       = 0;
 
     // 20us
-    RETX_MIB_TIMER_CFG->tick_cycle = 4800;
+#define PP32_TICK_INTERVAL      20
+#define PP32_TICK_DIVIDER       (1000000 / 20)
+    RETX_MIB_TIMER_CFG->tick_cycle = (cgu_get_pp32_clock() + PP32_TICK_DIVIDER / 2) / PP32_TICK_DIVIDER;
     RETX_MIB_TIMER_CFG->ticks_per_sec = 50000;
 
     *LAST_DTU_SID_IN            = 255;
@@ -2075,7 +2149,7 @@ static INLINE void proc_file_create(void)
     if ( res != NULL )
        res->write_proc = proc_write_mem;
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)
     res = create_proc_entry("pp32",
                             0,
                             g_atm_dir);
@@ -2150,7 +2224,7 @@ static INLINE void proc_file_delete(void)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)
     remove_proc_entry("pp32", g_atm_dir);
  #endif
 
@@ -2434,6 +2508,9 @@ static int proc_read_dbg(char *page, char **start, off_t off, int count, int *eo
     len += sprintf(page + off + len, "qos         - %s\n", (ifx_atm_dbg_enable & DBG_ENABLE_MASK_DUMP_QOS)      ? "enabled" : "disabled");
     len += sprintf(page + off + len, "dump init   - %s\n", (ifx_atm_dbg_enable & DBG_ENABLE_MASK_DUMP_INIT)     ? "enabled" : "disabled");
     len += sprintf(page + off + len, "mac swap    - %s\n", (ifx_atm_dbg_enable & DBG_ENABLE_MASK_MAC_SWAP)      ? "enabled" : "disabled");
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    len += sprintf(page + off + len, "g_as_pvc_push - 0x%08x\n", (unsigned int)g_as_pvc_push);
+#endif
 
     *eof = 1;
 
@@ -2500,6 +2577,13 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
     for ( p = str; *p && *p <= ' '; p++, rlen-- );
     if ( !*p )
         return 0;
+
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+    if ( stricmp(p, "as_pvc") == 0 ) {
+        g_as_pvc_push = g_as_pvc_push == NULL ? (as_pvc_push_fn_t)ifx_push_oam : NULL;
+        return count;
+    }
+#endif
 
     if ( strincmp(p, "enable", 6) == 0 ) {
         p += 6;
@@ -2639,7 +2723,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     return count;
 }
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
 
 static int proc_read_pp32(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
@@ -4329,7 +4413,7 @@ static INLINE int init_priv_data(void)
         skb = alloc_skb_rx();
         if ( skb == NULL )
             return IFX_ERROR;
-        rx_desc.dataptr = ((unsigned int)skb->data >> 2) & 0x0FFFFFFF;
+        rx_desc.dataptr = ((unsigned int)skb->data & 0x1FFFFFFC ) >> 2;
         g_atm_priv_data.aal_desc[i] = rx_desc;
     }
 
@@ -4344,7 +4428,7 @@ static INLINE int init_priv_data(void)
     rx_desc.err     = 0;
     rx_desc.datalen = RX_DMA_CH_OAM_BUF_SIZE;
     for ( i = 0; i < RX_DMA_CH_OAM_DESC_LEN; i++ ) {
-        rx_desc.dataptr = ((unsigned int)p >> 2) & 0x0FFFFFFF;
+        rx_desc.dataptr = ((unsigned int)p & 0x1FFFFFFC ) >> 2;
         g_atm_priv_data.oam_desc[i] = rx_desc;
         p = (void *)((unsigned int)p + RX_DMA_CH_OAM_BUF_SIZE);
     }
@@ -4450,11 +4534,11 @@ static INLINE void init_rx_tables(void)
     wrx_dma_channel_config.rlcfg  = 0;
 
     wrx_dma_channel_config.deslen = RX_DMA_CH_OAM_DESC_LEN;
-    wrx_dma_channel_config.desba  = ((unsigned int)g_atm_priv_data.oam_desc >> 2) & 0x0FFFFFFF;
+    wrx_dma_channel_config.desba  = CPHYSADDR((unsigned int)g_atm_priv_data.oam_desc) >> 2;
     *WRX_DMA_CHANNEL_CONFIG(RX_DMA_CH_OAM) = wrx_dma_channel_config;
 
     wrx_dma_channel_config.deslen = dma_rx_descriptor_length;
-    wrx_dma_channel_config.desba  = ((unsigned int)g_atm_priv_data.aal_desc >> 2) & 0x0FFFFFFF;
+    wrx_dma_channel_config.desba  = CPHYSADDR((unsigned int)g_atm_priv_data.aal_desc) >> 2;
     *WRX_DMA_CHANNEL_CONFIG(RX_DMA_CH_AAL) = wrx_dma_channel_config;
 
     /*
@@ -4562,10 +4646,113 @@ static INLINE void init_tx_tables(void)
     /*  normal connection   */
     wtx_dma_channel_config.deslen = dma_tx_descriptor_length;
     for ( ; i < MAX_TX_DMA_CHANNEL_NUMBER ; i++ ) {
-        wtx_dma_channel_config.desba = ((unsigned int)g_atm_priv_data.conn[i - FIRST_QSB_QID].tx_desc >> 2) & 0x0FFFFFFF;
+        wtx_dma_channel_config.desba = CPHYSADDR((unsigned int)g_atm_priv_data.conn[i - FIRST_QSB_QID].tx_desc) >> 2;
         *WTX_DMA_CHANNEL_CONFIG(i) = wtx_dma_channel_config;
     }
 }
+
+#if defined(AS_PVC_MODE_ENABLE) && AS_PVC_MODE_ENABLE
+/*
+ *  Auto Search PVC Mode
+ */
+
+void ppe_enable_as_pvc_mode(as_pvc_push_fn_t as_pvc_push)
+{
+    int i;
+
+    if ( as_pvc_push != NULL )
+        g_as_pvc_push = as_pvc_push;
+    else if ( g_as_pvc_push != NULL )
+    {
+        //  Cleanup in case PVCs are not closed by application
+        if ( g_as_pvc_conn >= 0 )
+        {
+            if ( g_atm_priv_data.conn[g_as_pvc_conn].vcc != NULL )
+                ppe_close(g_atm_priv_data.conn[g_as_pvc_conn].vcc);
+            g_as_pvc_conn = -1;
+        }
+        for ( i = 0; i < NUM_ENTITY(g_as_pvc_vcc); i++ )
+            g_as_pvc_vcc[i] = NULL;
+
+        g_as_pvc_push = NULL;
+    }
+}
+
+static int as_pvc_add_vcc(struct atm_vcc *vcc)
+{
+    int i;
+
+    for ( i = 0; i < NUM_ENTITY(g_as_pvc_vcc); i++ )
+        if ( g_as_pvc_vcc[i] == NULL )
+        {
+            g_as_pvc_vcc[i] = vcc;
+            return 0;
+        }
+
+    return -1;
+}
+
+static void as_pvc_remove_vcc(struct atm_vcc *vcc)
+{
+    int i;
+
+    for ( i = 0; i < NUM_ENTITY(g_as_pvc_vcc); i++ )
+        if ( g_as_pvc_vcc[i] == vcc )
+        {
+            g_as_pvc_vcc[i] = NULL;
+            return;
+        }
+}
+
+static int as_pvc_find_vpivci(unsigned int vpi, unsigned int vci)
+{
+    int i;
+
+    for ( i = 0; i < NUM_ENTITY(g_as_pvc_vcc); i++ )
+        if ( g_as_pvc_vcc[i] != NULL && vpi == g_as_pvc_vcc[i]->vpi && vci == g_as_pvc_vcc[i]->vci )
+            return i;
+    return -1;
+}
+
+static int as_pvc_find_vcc(struct atm_vcc *vcc)
+{
+    int i;
+
+    for ( i = 0; i < NUM_ENTITY(g_as_pvc_vcc); i++ )
+        if ( g_as_pvc_vcc[i] != NULL && g_as_pvc_vcc[i] == vcc )
+            return i;
+    return -1;
+}
+
+static void as_pvc_set_htu_entry(int queue)
+{
+    struct htu_entry htu_entry = {  res1:       0x00,
+                                    pid:        g_atm_priv_data.conn[queue].port & 0x01,
+                                    vpi:        0x00,
+                                    vci:        0x0000,
+                                    pti:        0x00,
+                                    vld:        0x01};
+
+    struct htu_mask htu_mask = {    set:        0x03,
+                                    pid_mask:   0x02,
+                                    vpi_mask:   0xFF,   //  not compare VPI
+                                    vci_mask:   0xFFFF, //  not compare VCI
+                                    pti_mask:   0x03,   //  0xx, user data
+                                    clear:      0x00};
+
+    struct htu_result htu_result = {res1:       0x00,
+                                    cellid:     queue,
+                                    res2:       0x00,
+                                    type:       0x01,   //  cell
+                                    ven:        0x00,   //  not verify OAM checksum
+                                    res3:       0x00,
+                                    qid:        OAM_RX_QUEUE};
+
+    *HTU_RESULT(queue + OAM_HTU_ENTRY_NUMBER) = htu_result;
+    *HTU_MASK(queue + OAM_HTU_ENTRY_NUMBER)   = htu_mask;
+    *HTU_ENTRY(queue + OAM_HTU_ENTRY_NUMBER)  = htu_entry;
+}
+#endif
 
 
 
@@ -4721,7 +4908,9 @@ static int __devinit ifx_atm_init(void)
     }
 
     port_cell.port_num = ATM_PORT_NUMBER;
+
     ifx_mei_atm_showtime_check(&g_showtime, &port_cell, &g_xdata_addr);
+
     if ( g_showtime ) {
         for ( i = 0; i < ATM_PORT_NUMBER; i++ )
             if ( port_cell.tx_link_rate[i] != 0 )
@@ -4809,3 +4998,5 @@ static void __exit ifx_atm_exit(void)
 
 module_init(ifx_atm_init);
 module_exit(ifx_atm_exit);
+
+MODULE_LICENSE("GPL");

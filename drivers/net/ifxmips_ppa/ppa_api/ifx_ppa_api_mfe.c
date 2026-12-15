@@ -44,11 +44,12 @@
 #include "ifx_ppa_api_misc.h"
 #include "ifx_ppa_api_netif.h"
 #include "ifx_ppa_api_session.h"
-#include "ifx_ppa_stack_al.h"
+#include <net/ifx_ppa_stack_al.h>
 #include "ifx_ppa_api_mfe.h"
 #include "ifx_ppe_drv_wrapper.h"
 
-#ifdef CONFIG_IFX_PPA_MFE
+#if defined(CONFIG_IFX_PPA_MFE) && CONFIG_IFX_PPA_MFE
+int32_t ifx_ppa_get_multifield_flow( int32_t index, PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag );   //hook
 
 int32_t ifx_ppa_multifield_control(uint8_t enable, uint32_t flag)  //hook
 {
@@ -83,9 +84,10 @@ int32_t ifx_ppa_get_multifield_max_flow(uint32_t flag)   //hook
 
     count.flags = flag;
     
-    res = ifx_ppa_drv_get_multifield_max_entry( &count, 0);
+    res = ifx_ppa_drv_get_multifield_max_entry( &count, count.flags);
 
-    if( res ) return count.num;
+    if( res == IFX_SUCCESS )
+        return count.num;
     else return 0;
 }
 
@@ -105,6 +107,7 @@ static void ppa_mf_flow_display(PPA_MULTIFIELD_FLOW_INFO *flow) //internal
     {
         ppa_debug(DBG_ENABLE_MASK_MFE,"\tAcclerate packet From port id %d to %d via queue %d %s\n", flow->cfg0.vlan_info.vlan_info_manual.rx_if_id, flow->cfg0.vlan_info.vlan_info_manual.tx_if_id, flow->cfg0.queue_id, flow->cfg0.fwd_cpu ?"fwd to CPU":"as original Destination");
     }
+    
     if( flow->cfg0.vlan_info.vlan_info_manual.action_out_vlan_insert )
     {
         VLAN_ID_CONBINE(full_id, flow->cfg0.vlan_info.vlan_info_manual.new_out_vlan_pri, flow->cfg0.vlan_info.vlan_info_manual.new_out_vlan_cfi, flow->cfg0.vlan_info.vlan_info_manual.new_out_vlan_vid );
@@ -150,6 +153,8 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
 
     if ( p_multifield_info->cfg0.vlan_info.bfauto )
     {
+        p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan_mask = 0;
+       
         p_multifield_info->cfg0.ether_type_mask = -1;
         p_multifield_info->cfg0.pppoe_session_mask = -1;
         p_multifield_info->cfg0.dscp_mask = -1;
@@ -157,56 +162,70 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
         p_multifield_info->cfg0.ipv6_mask = -1;
         p_multifield_info->cfg0.s_ip_mask = -1;
         p_multifield_info->cfg0.l3_off0_mask = -1;
-        p_multifield_info->cfg0.l3_off1_mask = -1;         
-        p_multifield_info->cfg0.pkt_length_mask = -1;
-    
+        p_multifield_info->cfg0.l3_off1_mask = -1;
+        p_multifield_info->cfg0.pkt_length_mask = -1;        
+    }
+
+    if( p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname[0] != 0 )  //for auto and manul 
+    {
         if( ppa_netif_update(NULL, p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname)  != IFX_SUCCESS )
         {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: ppa_netif_update fail for rx interface %s\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
-            return IFX_FAILURE;
-        }
-
-         if( ppa_netif_update(NULL, p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname)  != IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: ppa_netif_update fail for tx interface %s\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: ppa_netif_update fail for rx interface %s\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
             return IFX_FAILURE;
         }
 
         if ( ppa_netif_lookup(p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname, &rx_ifinfo) != IFX_SUCCESS )
         {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: Rx interface %s ppa_netif_lookup fail\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: Rx interface %s ppa_netif_lookup fail\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
+            return IFX_FAILURE;
+        }        
+        if ( !(rx_ifinfo->flags & NETIF_PHYS_PORT_GOT) )
+        {
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: Rx interface %s no physical port id\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
+            res = IFX_FAILURE;
+            goto EXIT;
+        }
+        
+    }
+
+    if( p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname[0] != 0  ) //for auto and manul 
+    {
+         if( ppa_netif_update(NULL, p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname)  != IFX_SUCCESS )
+        {
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: ppa_netif_update fail for tx interface %s\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
             return IFX_FAILURE;
         }
         if ( ppa_netif_lookup(p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname, &tx_ifinfo) != IFX_SUCCESS )
         {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: Tx interface %s ppa_netif_lookup fail\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: Tx interface %s ppa_netif_lookup fail\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
             res = IFX_FAILURE;
             goto EXIT;
-        }
-        if ( !(rx_ifinfo->flags & NETIF_PHYS_PORT_GOT) )
-        {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: Rx interface %s no physical port id\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
-            res = IFX_FAILURE;
-            goto EXIT;
-        }
+        }        
         if ( !(tx_ifinfo->flags & NETIF_PHYS_PORT_GOT) )
         {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: Tx interface %s no physical port id\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
+            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: Tx interface %s no physical port id\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
             res = IFX_FAILURE;
             goto EXIT;
         }
+    }
 
-        ppa_memset( &p_multifield_info->cfg0.vlan_info.vlan_info_manual, 0, sizeof(p_multifield_info->cfg0.vlan_info.vlan_info_manual) );
-        p_multifield_info->cfg0.vlan_info.vlan_info_manual.rx_if_id = rx_ifinfo->phys_port;
-        p_multifield_info->cfg0.vlan_info.vlan_info_manual.tx_if_id = tx_ifinfo->phys_port;
+    
+    if( rx_ifinfo ) p_multifield_info->cfg0.vlan_info.vlan_info_manual.rx_if_id = rx_ifinfo->phys_port;   //for auto and manul 
+    if( tx_ifinfo ) p_multifield_info->cfg0.vlan_info.vlan_info_manual.tx_if_id = tx_ifinfo->phys_port;   //for auto and manul 
 
+    if ( p_multifield_info->cfg0.vlan_info.bfauto )
+    {
         if( rx_ifinfo->flags & NETIF_VLAN_CANT_SUPPORT )
         {
             ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: rx interface %s cannot support too many vlan tag\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.rx_ifname);
+            res = IFX_FAILURE;
+            goto EXIT;
         }
         if( tx_ifinfo->flags & NETIF_VLAN_CANT_SUPPORT )
         {
             ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: tx interface %s cannot support too many vlan tag\n", p_multifield_info->cfg0.vlan_info.vlan_info_auto.tx_ifname);
+            res = IFX_FAILURE;
+            goto EXIT;
         }
 
         if( rx_ifinfo->flags & NETIF_VLAN_OUTER )
@@ -214,6 +233,7 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_out_vlan_remove =1; //action: remove out vlan
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.out_vlan_pri_mask = -1;  //don't match pri/cfi at present
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.out_vlan_cfi_mask = -1;
+            p_multifield_info->cfg0.vlan_info.vlan_info_manual.out_vlan_vid_mask = 0;
 
             //set is_vlan and vlan tag match/classification
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan ++;
@@ -234,6 +254,7 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_in_vlan_remove =1;  //action: remove inner vlan
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_pri_mask = -1;  //don't match pri/cfi at present
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_cfi_mask = -1;
+            p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_vid_mask = 0;
             //set is_vlan and vlan tag match/classification
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan ++;
             VLAN_ID_SPLIT( rx_ifinfo->inner_vid, p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_pri, p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_cfi, p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_vid );
@@ -247,6 +268,7 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_cfi_mask = -1;
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.in_vlan_vid_mask = -1;
         }
+       
         if( tx_ifinfo->flags & NETIF_VLAN_OUTER )
         {
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_out_vlan_insert =1;
@@ -257,27 +279,23 @@ static int32_t ifx_ppa_auto_learn_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_m
         {
             p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_in_vlan_insert = 1;
             VLAN_ID_SPLIT( tx_ifinfo->inner_vid, p_multifield_info->cfg0.vlan_info.vlan_info_manual.new_in_vlan_pri, p_multifield_info->cfg0.vlan_info.vlan_info_manual.new_in_vlan_cfi, p_multifield_info->cfg0.vlan_info.vlan_info_manual.new_in_vlan_vid );
-        }
-        if( !p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan ) //rx no vlan tag, then no check is_vlan
-            p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan_mask = -1;
-        else //otherwise, need to check vlan tag
-            p_multifield_info->cfg0.vlan_info.vlan_info_manual.is_vlan_mask = 0;
+        }       
+    }
 
-        //change relative queue id to real queue id in ADSL wan mode
-        if ( (tx_ifinfo->flags & NETIF_PHY_ATM) )
-        {
-            int qid, old_qid;
-            PPA_BUF fake_skb;
-            
-            old_qid = p_multifield_info->cfg0.queue_id;
-            fake_skb.priority = p_multifield_info->cfg0.queue_id;
-            qid = ifx_ppa_drv_get_netif_qid_with_pkt(&fake_skb, tx_ifinfo->vcc, 1);
-            if ( qid >= 0 )
-                p_multifield_info->cfg0.queue_id = qid;
-            else
-                p_multifield_info->cfg0.queue_id = tx_ifinfo->dslwan_qid;
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: mapped queue id from %d to %d\n", old_qid, p_multifield_info->cfg0.queue_id);
-        }
+    //change relative queue id to real queue id in ADSL wan mode
+    if ( (tx_ifinfo->flags & NETIF_PHY_ATM) )  //for auto and manual
+    {
+        int qid, old_qid;
+        PPA_BUF fake_skb;
+        
+        old_qid = p_multifield_info->cfg0.queue_id;
+        fake_skb.priority = p_multifield_info->cfg0.queue_id;
+        qid = ifx_ppa_drv_get_netif_qid_with_pkt(&fake_skb, tx_ifinfo->vcc, 1);
+        if ( qid >= 0 )
+            p_multifield_info->cfg0.queue_id = qid;
+        else
+            p_multifield_info->cfg0.queue_id = tx_ifinfo->dslwan_qid;
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow: mapped queue id from %d to %d\n", old_qid, p_multifield_info->cfg0.queue_id);
     }
 
 EXIT:
@@ -295,65 +313,63 @@ int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info
 
     ppa_memset( &flow, 0, sizeof(flow) );
 
-     if ( p_multifield_info->cfg0.vlan_info.bfauto )
+    if( (res = ifx_ppa_auto_learn_multifield_flow(p_multifield_info ) ) != IFX_SUCCESS )
     {
-        if( (res = ifx_ppa_auto_learn_multifield_flow(p_multifield_info ) ) != IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow fail\n");
-            return res;
-        }
-    }
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow fail\n");
+        return res;
+    }    
 
     flow.multifield_info = *p_multifield_info;
     flow.flag = flag;
+    ppa_mf_flow_display(p_multifield_info);
+    
     res = ifx_ppa_drv_add_multifield_entry( &flow, 0);
      if( res == IFX_SUCCESS )
     {
-        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: suceed to add below flow to index %d:\n", *index);
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: suceed to add below flow to index %d:\n", flow.entry);
     }
     else
     {
-        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: fail to add below flow \n");
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_add_multifield_flow: fail to add below flow---- \n");
     }
+    
     *p_multifield_info = flow.multifield_info;
     if(index ) *index = flow.entry;
     
-    ppa_mf_flow_display(p_multifield_info);
-
     return res;
 }
 
 int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag )   //hook
 {
-     int32_t res;
+     int32_t res=IFX_FAILURE;
      PPE_MULTIFILED_FLOW flow;
 
     ppa_memset( &flow, 0, sizeof(flow) );
-     if ( p_multifield_info->cfg0.vlan_info.bfauto )
+    if( (res = ifx_ppa_auto_learn_multifield_flow(p_multifield_info ) ) != IFX_SUCCESS )
     {
-        if( (res = ifx_ppa_auto_learn_multifield_flow(p_multifield_info ) ) != IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_auto_learn_multifield_flow fail\n");
-            return res;
-        }
-    }
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_del_multifield_flow learning fail\n");
+        return res;
+    }  
 
     flow.multifield_info = *p_multifield_info;
     flow.flag = flag;
+    ppa_mf_flow_display(p_multifield_info);
+
     res = ifx_ppa_drv_del_multifield_entry( &flow, 0);
-    if( res == IFX_SUCCESS )
-    {
-        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_quick_del_multifield_flow: suceed to delete below flow:\n");
+     if( res == IFX_SUCCESS )
+    {     
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_del_multifield_flow: suceed to add below flow to index %d:\n", flow.entry);
     }
     else
     {
-        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_quick_del_multifield_flow: fail to delete below flow \n");
+        ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_del_multifield_flow: fail to add below flow---- \n");
     }
-    *p_multifield_info = flow.multifield_info;
-    ppa_mf_flow_display(p_multifield_info);
+       
 
     return res;
 }
+
+    PPA_MULTIFIELD_VLAN_INFO vlan_info; 
 
 int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hook
 {
@@ -361,6 +377,7 @@ int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hoo
     PPE_MULTIFILED_FLOW flow;
 
     ppa_memset( &flow, 0, sizeof(flow) );
+    
     if( index == - 1)  // delete all mfe flow
     {
         int32_t num = ifx_ppa_get_multifield_max_flow(0);
@@ -368,14 +385,16 @@ int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag)   //hoo
 
         for( i = 0; i < num; i++ )
         {
-            res = ifx_ppa_quick_del_multifield_flow( i, 0);
+            flow.entry = i;
+            flow.flag = flag;
+            res = ifx_ppa_drv_del_multifield_entry_via_index(&flow, flag);
         }
     }
-
     else 
-    {
-        flow.entry= index;
-        res = ifx_ppa_drv_del_multifield_entry_via_index( &flow, 0);
+    {        
+        flow.entry = index;
+        flow.flag = flag;
+        res = ifx_ppa_drv_del_multifield_entry_via_index(&flow, flag);
     }
     
     if( res == IFX_SUCCESS )
@@ -399,6 +418,7 @@ int32_t ifx_ppa_get_multifield_flow( int32_t index, PPA_MULTIFIELD_FLOW_INFO *p_
     ppa_memset( &flow, 0, sizeof(flow) );
     flow.entry = index;
     flow.flag = flag;
+    
     res = ifx_ppa_drv_get_multifield_entry( &flow, 0);
 
     if( p_multifield_info ) *p_multifield_info = flow.multifield_info;
@@ -418,10 +438,10 @@ int32_t ppa_ioctl_enable_multifield(unsigned int cmd, unsigned long arg, PPA_CMD
 { /*note, arg is a pointer from ioctl, not normally pointer  */
     int32_t res;
 
-    if ( ppa_copy_from_user( &cmd_info->mf_info, (void *)arg, sizeof(cmd_info->mf_info)) != 0 )
+    if ( ppa_copy_from_user( &cmd_info->mf_ctrl_info, (void *)arg, sizeof(cmd_info->mf_ctrl_info)) != 0 )
         return IFX_FAILURE;
 
-    res = ifx_ppa_multifield_control( cmd_info->mf_info.enable_multifield, cmd_info->mf_info.flag);
+    res = ifx_ppa_multifield_control( cmd_info->mf_ctrl_info.enable_multifield, cmd_info->mf_ctrl_info.flag);
 
     if( res == IFX_SUCCESS )
         ppa_debug(DBG_ENABLE_MASK_MFE, "ppa_ioctl_enable_multifield: suceed to enable multiple field feature\n");
@@ -466,6 +486,9 @@ int32_t ppa_ioctl_add_multifield_flow(unsigned int cmd, unsigned long arg, PPA_C
 
 int32_t ppa_ioctl_get_multifield_max_entry(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
 { /*note, arg is a pointer from ioctl, not normally pointer  */
+    if ( ppa_copy_from_user( &cmd_info->count_info, (void *)arg, sizeof(cmd_info->count_info)) != 0 )
+        return IFX_FAILURE;
+    
     cmd_info->count_info.count = ifx_ppa_get_multifield_max_flow( cmd_info->count_info.flag );
 
     if ( ppa_copy_to_user( (void *)arg, (void *)&cmd_info->count_info, sizeof(cmd_info->count_info)) != 0 )
@@ -478,20 +501,35 @@ int32_t ppa_ioctl_get_multifield_max_entry(unsigned int cmd, unsigned long arg, 
 
 int32_t ppa_ioctl_get_multifield_flow(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
 { /*note, arg is a pointer from ioctl, not normally pointer  */
+    int res;
     if ( ppa_copy_from_user( &cmd_info->mf_flow_info, (void *)arg, sizeof(cmd_info->mf_flow_info)) != 0 )
         return IFX_FAILURE;
 
-    if( ifx_ppa_get_multifield_flow( cmd_info->mf_flow_info.index, &cmd_info->mf_flow_info.flow, cmd_info->mf_flow_info.flag ) != IFX_SUCCESS )
+    res = ifx_ppa_get_multifield_flow( cmd_info->mf_flow_info.index, &cmd_info->mf_flow_info.flow, cmd_info->mf_flow_info.flag );
+    ppa_debug(DBG_ENABLE_MASK_MFE, "ppa_ioctl_get_multifield_flow with res: %x\n", res);
+    
+    if(  res == IFX_FAILURE )
     {
-         ppa_debug(DBG_ENABLE_MASK_MFE, "ifx_ppa_getl_multifield_flow fail\n");
-        return IFX_FAILURE;
+        cmd_info->mf_flow_info.flag = IFX_FAILURE;
+        res = IFX_SUCCESS; //note: here return IFX_SUCESS with cmd_info->mf_flow_info.flag setting to IFX_FAILURE in order to avoid ioctl failure for not used mf flow 
     }
+    else if( res == IFX_SUCCESS )
+    {
+        cmd_info->mf_flow_info.flag = IFX_SUCCESS;
+        res = IFX_SUCCESS;
+    }
+    else
+    {
+        cmd_info->mf_flow_info.flag = IFX_FAILURE;        
+        res = IFX_FAILURE;
+    }
+    
     if ( ppa_copy_to_user( (void *)arg, (void *)&cmd_info->mf_flow_info, sizeof(cmd_info->mf_flow_info)) != 0 )
     {
         return IFX_FAILURE;
     }
 
-    return IFX_SUCCESS;
+    return res;
 }
 int32_t ppa_ioctl_del_multifield_flow(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info)
 { /*note, arg is a pointer from ioctl, not normally pointer  */

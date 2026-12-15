@@ -18,7 +18,7 @@
 
 #define IFX_SFLASH_MODE                IFX_SSC_MODE_0
 #define IFX_SFLASH_PRIORITY            IFX_SSC_PRIO_LOW
-#define IFX_SFLASH_FRAGSIZE            268    /* XXX, must be more than 260, page size + cmd + addr */
+#define IFX_SFLASH_FRAGSIZE            264    /* XXX, must be more than 260, page size + cmd + addr */
 #define IFX_SFLASH_MAXFIFOSIZE         32
 
 #ifdef CONFIG_USE_EMULATOR

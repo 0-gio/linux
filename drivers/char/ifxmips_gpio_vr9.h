@@ -87,19 +87,91 @@ static ifx_gpio_port_t g_gpio_port_priv[4] = {
     }
 };
 
-//  function must be declared as "pure_initcall" which be invoked as early as possible
-//  no any functions are supposed to be called in this function
-static int init_gpio_port_priv(void)
-{
-    int i, j;
+static ifx_gpio_slewrate_value_t g_gpio_slewrate_value[] = {
+    {
+        //  value 0
+        .name   = "fast",
+        .desc   = "Rise - 3.63 3.63 5.24 V/ns, Fall - 2.53 3.75 4.69 V/ns",
+    },
+    {
+        //  value 1
+        .name   = "slow",
+        .desc   = "Rise - 2.92 2.92 4.61 V/ns, Fall - 2.06 3.42 4.35 V/ns",
+    }
+};
 
-    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ )
-        for ( j = 0; j < IFX_GPIO_PIN_NUMBER_PER_PORT; j++ )
-            g_gpio_port_priv[i].pin_status[j] = IFX_GPIO_PIN_AVAILABLE;
-
-    return 0;
-}
-pure_initcall(init_gpio_port_priv);
+static ifx_gpio_slewrate_pin_t g_gpio_slewrate[] = {
+    {
+        .name       = "pciclk",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 27,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii2_rx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 25,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii2_tx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 21,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii1_rx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 20,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii1_tx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 19,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii0_rx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 18,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "mii0_tx",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 14,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "gpio19",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 13,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "gpio18",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 11,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+    {
+        .name       = "gpio8",
+        .reg        = (volatile unsigned long *)0xBF10220C,
+        .bit_base   = 8,
+        .bit_num    = 1,
+        .values     = g_gpio_slewrate_value,
+    },
+};
 
 
 

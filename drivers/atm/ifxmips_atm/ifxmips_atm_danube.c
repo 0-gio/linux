@@ -324,3 +324,8 @@ void ifx_pp32_stop(int pp32)
     /*  halt PP32   */
     IFX_REG_W32(DBG_CTRL_STOP_SET(1), PP32_DBG_CTRL);
 }
+
+unsigned int ifx_atm_get_qsb_clk(void)
+{
+    return ifx_get_fpi_hz();
+}

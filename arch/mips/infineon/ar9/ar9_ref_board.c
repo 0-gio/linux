@@ -142,6 +142,8 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
 
 #if defined(CONFIG_IFX_GW188)
     {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(2, 1), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+#elif defined(CONFIG_MTD_IFX_NAND)
+    {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 10), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 #else
     {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 13), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 #endif
@@ -160,6 +162,10 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
     {IFX_GPIO_MODULE_USB, IFX_GPIO_USB_VBUS1, IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET},
     {IFX_GPIO_MODULE_USB, IFX_GPIO_USB_VBUS2, IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET},
 #endif
+
+/* sw reset
+*/
+    {IFX_GPIO_MODULE_SWRESET, IFX_GPIO_PIN_ID(3, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
 
     //  module_id of last item must be IFX_GPIO_PIN_AVAILABLE
     {IFX_GPIO_PIN_AVAILABLE, 0, 0}
@@ -278,23 +284,15 @@ struct ifx_led_device g_board_led_hw_config[] = {
 #elif defined(CONFIG_LTQ_VB300)
 struct ifx_led_device g_board_led_hw_config[] = {
     {
-        .name               = "led_wlan1",
+        .name               = "wlan0:green:red:amber",
         .default_trigger    = NULL,
-        .phys_id            = 49,
+        .phys_id            = IFX_LED_DUAL_MAKE_PHYS_ID(50, 49),
         .value_on           = 1,
         .value_off          = 0,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
+        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO | IFX_LED_DEVICE_FLAG_DUAL_LED,
     },
     {
-        .name               = "led_wlan0",
-        .default_trigger    = NULL,
-        .phys_id            = 50,
-        .value_on           = 1,
-        .value_off          = 0,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
-    },
-    {
-        .name               = "led_band",
+        .name               = "apmode:green",
         .default_trigger    = NULL,
         .phys_id            = 51,
         .value_on           = 1,
@@ -302,7 +300,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
     },
     {
-        .name               = "led_pwr",
+        .name               = "pwr:green",
         .default_trigger    = NULL,
         .phys_id            = 52,
         .value_on           = 1,
@@ -340,7 +338,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "wps_red_led",
+        .name               = "wps:red",
         .default_trigger    = NULL,
         .phys_id            = 3,
         .value_on           = 1,
@@ -369,7 +367,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "voip_led",
+        .name               = "usb2_link_led",
         .default_trigger    = NULL,
         .phys_id            = 7,
         .value_on           = 1,
@@ -384,7 +382,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "wps_led",
+        .name               = "wps:green",
         .default_trigger    = NULL,
         .phys_id            = 9,
         .value_on           = 1,
@@ -396,6 +394,15 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .name               = "usbdev_led",
         .default_trigger    = "usb_link",
         .phys_id            = IFX_LEDLED_USB_LED,
+        .value_on           = 1,
+        .value_off          = 0,
+        .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
+    },
+#else
+    {
+		.name				= "usb1_link_led",
+        .default_trigger    = NULL,
+        .phys_id            = 10,
         .value_on           = 1,
         .value_off          = 0,
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
@@ -416,6 +423,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
+		.name				= "voip_led",
         .default_trigger    = NULL,
         .phys_id            = 13,
         .value_on           = 1,
@@ -423,6 +431,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
+        .name               = "warning:red",
         .default_trigger    = NULL,
         .phys_id            = 14,
         .value_on           = 1,
@@ -430,7 +439,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "wireless_led",
+        .name               = "wlan0:green",
         .default_trigger    = NULL,
         .phys_id            = 15,
         .value_on           = 1,

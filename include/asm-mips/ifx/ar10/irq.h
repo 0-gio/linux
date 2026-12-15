@@ -82,6 +82,20 @@
 #define IFX_PCIE1_MSI_IR3               INT_NUM_IM1_IRL12
 #define IFX_PCIE1_L3_INT                INT_NUM_IM1_IRL13
 
+#ifdef CONFIG_AR10_GRX390
+#define IFX_PCIE2_INTA                  INT_NUM_IM0_IRL19
+#define IFX_PCIE2_INTB                  INT_NUM_IM1_IRL31
+#define IFX_PCIE2_INTC                  INT_NUM_IM2_IRL17
+#define IFX_PCIE2_INTD                  INT_NUM_IM2_IRL18
+#define IFX_PCIE2_IR                    INT_NUM_IM1_IRL21
+#define IFX_PCIE2_WAKE                  INT_NUM_IM1_IRL23
+#define IFX_PCIE2_MSI_IR0               INT_NUM_IM2_IRL12
+#define IFX_PCIE2_MSI_IR1               INT_NUM_IM2_IRL13
+#define IFX_PCIE2_MSI_IR2               INT_NUM_IM2_IRL14
+#define IFX_PCIE2_MSI_IR3               INT_NUM_IM2_IRL15
+#define IFX_PCIE2_L3_INT                INT_NUM_IM2_IRL30
+#endif /* CONFIG_AR10_GRX390 */
+
 #define IFX_VOICE_DFE0_CH0_RX           INT_NUM_IM4_IRL12
 #define IFX_VOICE_DFE0_CH0_TX           INT_NUM_IM4_IRL13
 #define IFX_VOICE_DFE0_CH0_GP           INT_NUM_IM0_IRL31
@@ -137,8 +151,10 @@
 
 #define IFX_GE_SW_INT                   INT_NUM_IM1_IRL16
 
-#define IFX_GPHY_CD_INT                 INT_NUM_IM3_IRL17
-#define IFX_GPHY_INT                    INT_NUM_IM3_IRL18
+#define LTQ_GPHY1_INT					INT_NUM_IM3_IRL17
+#define LTQ_GPHY0_INT					INT_NUM_IM3_IRL18
+#define LTQ_GPHY2_INT					INT_NUM_IM3_IRL30
+#define LTQ_GPHY3_INT					INT_NUM_IM0_IRL20
 
 #define IFX_EIU_IR0                     INT_NUM_IM4_IRL30 /* 158 */
 #define IFX_EIU_IR1                     INT_NUM_IM3_IRL31 /* 127 */

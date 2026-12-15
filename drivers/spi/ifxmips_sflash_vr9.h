@@ -31,8 +31,10 @@
 
 #define IFX_SFLASH_MODE                IFX_SSC_MODE_0
 #define IFX_SFLASH_PRIORITY            IFX_SSC_PRIO_LOW
-#define IFX_SFLASH_FRAGSIZE            268    /* XXX, must be more than 260, page size + cmd + addr */
-#define IFX_SFLASH_MAXFIFOSIZE         268    /* Always FIFO mode */
+#define IFX_SFLASH_FRAGSIZE            264    /* must be more than 260, page size + cmd + addr, must be 
+                                               * a multiple of DMA burst length 
+                                               */
+#define IFX_SFLASH_MAXFIFOSIZE         32     /* FIFO mode */
 
 #ifdef CONFIG_USE_EMULATOR
 #define IFX_SFLASH_BAUDRATE            10000    /*  10K Hz */

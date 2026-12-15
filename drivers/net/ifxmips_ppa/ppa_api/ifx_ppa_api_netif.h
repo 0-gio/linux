@@ -92,11 +92,19 @@ struct phys_port_info {
     PPA_IFNAME                  ifname[PPA_IF_NAME_SIZE];
 };
 
+struct flag_wanitf{
+    uint32_t                     flag_root_itf:1; //flag whether it is a root interface, 1 means it is a physical root interface
+    uint32_t                     flag_force_wanitf:1; //flag: whether force wanitf set or not. 1 means the force flag is set by ppacmd/hook. 
+    uint32_t                     flag_already_wanitf:1; //flag whether wanitf value is already set or not.
+    uint32_t                     old_lan_flag:1;  // old lan flag value: 1 means it is LAN port, 0 means WAN port
+} ;
+
 struct netif_info {
     struct netif_info          *next;
     PPA_ATOMIC                  count;
 
     PPA_IFNAME                  name[PPA_IF_NAME_SIZE];
+    PPA_IFNAME                  manual_lower_ifname[PPA_IF_NAME_SIZE]; /*only for simple network interface, like macvlan, wlan multiple SSIS, not for tunnel/pppoe/... */
     PPA_IFNAME                  phys_netif_name[PPA_IF_NAME_SIZE];
     PPA_NETIF                  *netif;
     PPA_VCC                    *vcc;
@@ -117,7 +125,15 @@ struct netif_info {
     uint32_t                    mac_entry;
     PPA_NETIF                   *out_vlan_netif;
     PPA_NETIF                   *in_vlan_netif;
-    
+    struct flag_wanitf        f_wanitf;
+#if defined(CONFIG_IFX_PPA_IF_MIB) && CONFIG_IFX_PPA_IF_MIB	
+    uint8_t                     sub_if_index;
+    PPA_IFNAME                  sub_if_name[PPA_IF_SUB_NAME_MAX_NUM][PPA_IF_NAME_SIZE];
+    uint64_t                    acc_tx;
+    uint64_t                    acc_rx;    
+    uint64_t                    prev_clear_acc_tx;
+    uint64_t                    prev_clear_acc_rx; 
+#endif	
 };
 
 
@@ -149,17 +165,20 @@ void ppa_phys_port_stop_iteration(void);
 /*
  *  network interface
  */
-int32_t ppa_netif_add(PPA_IFNAME *, int, struct netif_info **);
+int32_t ppa_netif_add(PPA_IFNAME *, int, struct netif_info **, PPA_IFNAME *, int );
 void ppa_netif_remove(PPA_IFNAME *, int);
 int32_t ppa_netif_lookup(PPA_IFNAME *, struct netif_info **);
 int32_t __ppa_netif_lookup(PPA_IFNAME *, struct netif_info **);
-
 void ppa_netif_put(struct netif_info *);
 int32_t ppa_netif_update(PPA_NETIF *, PPA_IFNAME *);
 
 int32_t ppa_netif_start_iteration(uint32_t *, struct netif_info **);
 int32_t ppa_netif_iterate_next(uint32_t *, struct netif_info **);
 void ppa_netif_stop_iteration(void);
+void ppa_netif_lock_list(void);
+void ppa_netif_unlock_list(void);
+
+
 
 /*
  *  inline functions

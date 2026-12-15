@@ -126,7 +126,7 @@ typedef struct {
     volatile unsigned int  *con;        //  serial in controller register
     volatile unsigned int  *int_con;    //  interrupt control register
     volatile unsigned int  *int_clr;    //  interrupt clear register
-    volatile unsigned int  *dl_con;     //  data latch control register
+    //volatile unsigned int  *dl_con;   //  data latch control register (removed from IC
 } ifx_si_reg_t;
 
 typedef struct {

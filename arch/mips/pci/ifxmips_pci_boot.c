@@ -311,7 +311,7 @@ static void pci_host_init(void)
 
 static int pci_host_load_dev_fw(void)
 {
-	int i;
+    int i;
     u32 reg;
     u32 devaddr;
     

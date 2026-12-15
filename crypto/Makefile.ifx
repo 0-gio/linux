@@ -49,4 +49,4 @@ obj-$(CONFIG_CRYPTO_ASYNC_AES_AR9) += ifxmips_async_aes.o ifxmips_deu_dma.o ifxm
 obj-$(CONFIG_CRYPTO_ASYNC_AES_VR9) += ifxmips_async_aes.o ifxmips_deu_dma.o ifxmips_deu_vr9.o ifxmips_deu.o 
 obj-$(CONFIG_CRYPTO_ASYNC_DES_DANUBE) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_danube.o ifxmips_deu.o 
 obj-$(CONFIG_CRYPTO_ASYNC_DES_AR9) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_ar9.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_DES_VR9) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_vr9.o ifxmips_deu.o
+obj-$(CONFIG_CRYPTO_ASYNC_DES_VR9) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_vr9.o ifxmips_deu.o 

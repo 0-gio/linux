@@ -610,7 +610,7 @@ void handle_ep0_setup(void)
 
 		if(   ifxusb_pcd.ep0state==EP0_IDLE
 		   || ifxusb_pcd.ep0state==EP0_DISCONNECT
-		   || ifxusb_pcd.ep0state==EP0_IN_STATUS_PHASE 
+		   || ifxusb_pcd.ep0state==EP0_IN_STATUS_PHASE
 		   || ifxusb_pcd.ep0state==EP0_OUT_STATUS_PHASE
 		)
 		{
@@ -840,8 +840,8 @@ static void ep0_rx_next(int with_cmpt)
 		IFX_DEBUGPL(DBG_PCDV, "%s() %d %d\n", __func__,_case,ifxusb_pcd.ep0state);
 		print_ep0_state();
 	#endif
-	
-	
+
+
 		switch(ifxusb_pcd.ep0state)
 		{
 			case EP0_IDLE             :
@@ -1470,7 +1470,7 @@ static void ep0_tx_next(void)
 		return;
 	}
 	IFX_DEBUGPL(DBG_PCD, "COMPLETE TRANSFER\n");
-	
+
 	if(!list_empty(&ep0->queue))
 	{
 		ifxreq = list_entry(ep0->queue.next, ifxpcd_request_t, trq);
@@ -1504,7 +1504,7 @@ static void ep0_tx_next(void)
 void handle_ep0_tx()
 {
 	ifxpcd_ep_t      *ep0     = &ifxusb_pcd.ifxep[0];
-	
+
 	#ifdef __DEBUG_EP0__
 		IFX_DEBUGPL(DBG_PCDV, "%s()\n", __func__);
 		print_ep0_state();

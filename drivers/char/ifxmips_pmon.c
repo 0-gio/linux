@@ -43,10 +43,8 @@
   \ingroup IFX_PMON
   \brief IFX PMON driver source file
 */
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 #include<linux/module.h>
+#include<linux/version.h>
 #include<linux/init.h>
 #include<linux/proc_fs.h>
 #include <linux/miscdevice.h>
@@ -70,12 +68,16 @@
 #endif
 
 #define IFX_PMON_VER_MAJOR          1
-#define IFX_PMON_VER_MID            1
-#define IFX_PMON_VER_MINOR          1
+#define IFX_PMON_VER_MID            2
+#define IFX_PMON_VER_MINOR          3
 
 static struct proc_dir_entry *ifx_pmon_proc;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
 static DECLARE_MUTEX(ifx_pmon_sem);
+#else
+static DEFINE_SEMAPHORE(ifx_pmon_sem);
+#endif
 
 /**
  * \fn     static int ifx_pmon_set(int event, int tc, int perf_idx)
@@ -236,11 +238,27 @@ done:
     return ret;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static long 
+ifx_pmon_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				       unsigned long arg)
+{
+    long ret;
+
+    ret = ifx_pmon_ioctl(filp->f_path.dentry->d_inode, filp, cmd, arg);
+    return ret;
+}
+#endif
+
 static struct file_operations ifx_pmon_fops = {
     .owner     = THIS_MODULE,
     .open      = ifx_pmon_open,
     .release   = ifx_pmon_release,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_pmon_unlocked_ioctl,
+#else
     .ioctl     = ifx_pmon_ioctl,
+#endif
 };
 
 /**

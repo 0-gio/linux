@@ -878,6 +878,17 @@ static long   timeout_cal  =-1;
 	static long   oc_hy =-1;
 #endif
 
+#if  defined(__IS_VR9__) ||  defined(__IS_AR10__)
+	static long   ana_disconnect_threshold=-1;
+	static long   ana_squelch_threshold=-1;
+	static long   ana_transmitter_crossover=-1;
+	static long   ana_transmitter_impedance=-1;
+	static long   ana_transmitter_dc_voltage=-1;
+	static long   ana_transmitter_risefall_time=-1;
+	static long   ana_transmitter_pre_emphasis=-1;
+#endif
+
+
 /*!
    \brief Parsing the parameters taken when module load
 */
@@ -974,7 +985,7 @@ static void parse_parms(void)
 			params->turn_around_time_fs=default_param_turn_around_time_fs;
 	#endif
 
-	#if defined(__WITH_OC_HY__) && defined(__IS_HOST__)
+	#if defined(__WITH_OC_HY__) && defined(__IS_HOST__) && defined(__DO_OC_INT__)
 		if(oc_hy>=0 && oc_hy<=3)
 			params->oc_hy=oc_hy;
 		else
@@ -1171,6 +1182,39 @@ static void parse_parms(void)
 				params->tx_fifo_size[15]=default_param_perio_tx_fifo_size_15;
 		#endif //__DED_FIFO__
 	#endif //__IS_DEVICE__
+
+	#if  defined(__IS_VR9__) ||  defined(__IS_AR10__)
+		if(ana_disconnect_threshold>=0 && ana_disconnect_threshold<=7)
+			params->ana_disconnect_threshold=ana_disconnect_threshold;
+		else
+			params->ana_disconnect_threshold=default_param_ana_disconnect_threshold;
+		if(ana_squelch_threshold>=0 && ana_squelch_threshold<=7)
+			params->ana_squelch_threshold=ana_squelch_threshold;
+		else
+			params->ana_squelch_threshold=default_param_ana_squelch_threshold;
+
+		if(ana_transmitter_crossover>=0 && ana_transmitter_crossover<=3)
+			params->ana_transmitter_crossover=ana_transmitter_crossover;
+		else
+			params->ana_transmitter_crossover=default_param_ana_transmitter_crossover;
+
+		if(ana_transmitter_impedance>=0 && ana_transmitter_impedance<=15)
+			params->ana_transmitter_impedance=ana_transmitter_impedance;
+		else
+			params->ana_transmitter_impedance=default_param_ana_transmitter_impedance;
+		if(ana_transmitter_dc_voltage>=0 && ana_transmitter_dc_voltage<=15)
+			params->ana_transmitter_dc_voltage=ana_transmitter_dc_voltage;
+		else
+			params->ana_transmitter_dc_voltage=default_param_ana_transmitter_dc_voltage;
+		if(ana_transmitter_risefall_time>=0 && ana_transmitter_risefall_time<=1)
+			params->ana_transmitter_risefall_time=ana_transmitter_risefall_time;
+		else
+			params->ana_transmitter_risefall_time=default_param_ana_transmitter_risefall_time;
+		if(ana_transmitter_pre_emphasis>=0 && ana_transmitter_pre_emphasis<=1)
+			params->ana_transmitter_pre_emphasis=ana_transmitter_pre_emphasis;
+		else
+			params->ana_transmitter_pre_emphasis=default_param_ana_transmitter_pre_emphasis;
+	#endif
 }
 
 
@@ -1314,4 +1358,23 @@ MODULE_PARM_DESC(timeout_cal, "Timeout Cal");
 #if defined(__WITH_OC_HY__)
 	module_param(oc_hy, long, 0444);
 	MODULE_PARM_DESC(oc_hy, "USB OverCurrent Detection Hyteresis Level");
+#endif
+
+
+
+#if  defined(__IS_VR9__) ||  defined(__IS_AR10__)
+	module_param(ana_disconnect_threshold, long, 0444);
+	MODULE_PARM_DESC(ana_disconnect_threshold, "Disconnect threshold adjustment 0-7");
+	module_param(ana_squelch_threshold, long, 0444);
+	MODULE_PARM_DESC(ana_squelch_threshold, "Squelch threshold adjustment 0-7");
+	module_param(ana_transmitter_crossover, long, 0444);
+	MODULE_PARM_DESC(ana_transmitter_crossover, "Transmitter high speed crossover adjustment 0-3");
+	module_param(ana_transmitter_impedance, long, 0444);
+	MODULE_PARM_DESC(ana_transmitter_impedance, "Transmitter source impedance adjustment 0-15");
+	module_param(ana_transmitter_dc_voltage, long, 0444);
+	MODULE_PARM_DESC(ana_transmitter_dc_voltage, "Transmitter high speed DC voltage level adjustment 0-15");
+	module_param(ana_transmitter_risefall_time, long, 0444);
+	MODULE_PARM_DESC(ana_transmitter_risefall_time, "Transmitter high speed rise/fall time adjustment 0-1");
+	module_param(ana_transmitter_pre_emphasis, long, 0444);
+	MODULE_PARM_DESC(ana_transmitter_pre_emphasis, "Transmitter high speed pre-emphasis enable 0-1");
 #endif

@@ -28,6 +28,46 @@
 
 
 
+#include <net/ifx_ppa_ppe_hal.h>
+
+#ifdef CONFIG_IFX_PPA_PORT_SEPARATION
+#define LAN_SKB_MARK(skb,header) skb->mark = (header->sppid + 1 ) << 29
+#define WAN_SKB_MARK(skb,header)  /* Do nothing */
+#define SKB_MARK_CHECK(skb) (skb->mark >> 29)
+
+/* The driver increments skb mark by 1 ( to avoid confuson between port 0 and packet coming from non-switch ). Hence decrease by 1. */
+#define SET_LAN_SWITCH_PORT_MAP(skb,pkth) { \
+						pkth.port_map_en	= 1; \
+						pkth.port_map		= 1 << ((skb->mark >> 29) -1); \
+					}
+#define SET_WAN_SWITCH_PORT_MAP(skb,pkth) /* Do nothing */
+#define PPA_PORT_SEPARATION_TX(skb, pkth, lan_port_seperate_enabled, wan_port_seperate_enabled, port ) { \ 
+										if ( SKB_MARK_CHECK(skb) ) { \
+											if( lan_port_seperate_enabled && port == 0   ) { \
+												SET_LAN_SWITCH_PORT_MAP(skb,pkth); \
+											} else if( wan_port_seperate_enabled && port == 1   )  { \
+												SET_WAN_SWITCH_PORT_MAP(skb,pkth); \
+											} \
+										} \
+										}
+#define PPA_PORT_SEPARATION_RX(header,skb,lan_port_seperate_enabled,wan_port_seperate_enabled) { \
+												    if ( header->src_itf == 0 ) { \
+													if ( lan_port_seperate_enabled ) \
+														LAN_SKB_MARK(skb,header); \
+												    } else { \
+													if ( wan_port_seperate_enabled ) \
+														WAN_SKB_MARK(skb,header); \
+												    } \
+												}
+#define PPA_PORT_SEPARATION_COPY_MARK(skb,new_skb) new_skb->mark = skb->mark
+#else
+#define PPA_PORT_SEPARATION_TX(skb, pkth, lan_port_seperate_enabled, wan_port_seperate_enabled, port) 
+#define PPA_PORT_SEPARATION_RX(header,skb,lan_port_seperate_enabled,wan_port_seperate_enabled) { \
+												skb->mark = header->sppid << 29; \
+												}
+#define PPA_PORT_SEPARATION_COPY_MARK(skb,new_skb)
+#endif
+
 /*
  * ####################################
  *              Definition
@@ -115,6 +155,16 @@ typedef struct {
         __u32   aal5VccCrcErrors;
         __u32   aal5VccSarTimeOuts;//no timer support yet
         __u32   aal5VccOverSizedSDUs;
+
+        __u32   aal5VccRxPDU;
+        __u32   aal5VccRxBytes;
+        __u32   aal5VccRxCell;      //  reserved
+        __u32   aal5VccRxOAM;       //  reserved
+        __u32   aal5VccTxPDU;
+        __u32   aal5VccTxBytes;
+        __u32   aal5VccTxDroppedPDU;
+        __u32   aal5VccTxCell;      //  reserved
+        __u32   aal5VccTxOAM;       //  reserved
 } atm_aal5_vcc_t;
 
 /*
@@ -189,21 +239,6 @@ struct dscp_cos_req {
 };
 
 
-
-typedef enum {  
-  PPA_GENERIC_DATAPATH_GET_PPE_VERION,  //for VR9 E5 only so far for there is two PP32 core
- 
-
-  /*make sure it is the last one */
-  PPA_GENERIC_DATAPATH_TSET,   //test only
-  PPA_GENERIC_DATAPATH_ADDR_TO_FPI_ADDR,  //change to FPI address
-
-
-  /*last one for place holder */
-  PPA_GENERIC_DATAPATH_MAX_FLAG
-} PPA_GENERIC_DATAPATH_HOOK_CMD;
- 
-
 /*
  * ####################################
  *             Declaration
@@ -228,9 +263,10 @@ typedef enum {
 
 //import API from ifx_ppa_api_hook.c--start
 extern  int (*ifx_ppa_drv_get_dslwan_qid_with_vcc_hook)(PPA_VCC *);
+extern  int (*ifx_ppa_drv_get_atm_qid_with_pkt_hook)(struct sk_buff *, void *, int);
 extern  int (*ifx_ppa_drv_get_netif_qid_with_pkt_hook)(struct sk_buff *, void *, int);
 extern  int (*ifx_ppa_drv_ppe_clk_change_hook)(unsigned int, unsigned int);
-
+extern  int (*ifx_ppa_drv_ppe_pwm_change_hook)(unsigned int, unsigned int); //  arg1 - parameter, arg2 - 1: clock gating on/off, 2: power gating on/off
 
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
 extern struct ppe_directpath_data *ifx_ppa_drv_g_ppe_directpath_data;
@@ -239,8 +275,8 @@ extern  int (*ifx_ppa_drv_directpath_rx_stop_hook)(uint32_t, uint32_t);
 extern  int (*ifx_ppa_drv_directpath_rx_start_hook)(uint32_t, uint32_t);
 #endif
 
-extern int32_t (*ifx_ppa_drv_datapath_generic_hook)(PPA_GENERIC_DATAPATH_HOOK_CMD cmd, void *buffer, uint32_t flag);
-extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action) ; 
+extern int32_t (*ifx_ppa_drv_datapath_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag);
+extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action) ;
 #endif  // IFX_PPA_DATAPATH_H
 
 #endif

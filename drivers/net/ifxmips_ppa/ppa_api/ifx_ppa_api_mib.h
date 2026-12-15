@@ -56,13 +56,16 @@
  *             Declaration
  * ####################################
  */
+extern PPA_LOCK g_general_lock;
 extern int32_t ifx_ppa_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
 extern int32_t ppa_ioctl_get_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
 extern int32_t ppa_ioctl_clear_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
-extern int32_t ifx_ppa_get_ports_mib(PPA_PORT_MIB *mib);
+extern int32_t ifx_ppa_get_ports_mib(PPA_PORT_MIB *mib,uint32_t rate_flag, uint32_t flag );
 extern int32_t ppa_ioctl_get_ports_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
 extern int32_t ppa_ioctl_clear_ports_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
-
+extern int32_t ppa_update_port_mib(PPA_PORT_MIB *mib,uint32_t rate_flag, uint32_t flag );
+extern int32_t ppa_update_qos_mib(PPA_QOS_STATUS *status, uint32_t rate_flag, uint32_t flag);
+extern void reset_local_mib(void);
 #endif  //  __IFX_PPA_API_MIB_20100828_1920__
 /* @} */
 

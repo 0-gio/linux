@@ -1,6 +1,6 @@
 config IFX_SPI
 	tristate "IFX SPI/SSC driver"
-	depends on SPI_MASTER && (AMAZON_SE || DANUBE || AR9 || VR9 || AR10)
+	depends on SPI_MASTER && (AMAZON_SE || DANUBE || AR9 || VR9 || AR10 || HN1)
 	default n
 
 config IFX_SPI_DEBUG
@@ -12,7 +12,7 @@ config IFX_SPI_DEBUG
 
 config IFX_SPI_ASYNCHRONOUS
 	bool "IFX SPI/SSC tasklet support" 
-	depends on IFX_SPI && (DANUBE || AR9 || VR9)
+	depends on IFX_SPI && (DANUBE || AR9 || VR9 || HN1)
 	default y
 	---help---
 	Choose this option to support synchronous and asynchronous APIs at the same time. SPI itself will run    in tasklet. If not, only synchronous API is supported. SPI context will in kernel thread mode and bel    -ong to caller's context. 
@@ -34,7 +34,7 @@ config IFX_SPI_AT45_FLASH
 
 config IFX_USIF_SPI
 	tristate "IFX USIF SPI driver"
-	depends on SPI_MASTER && (VR9 || AR10)
+	depends on SPI_MASTER && (VR9 || AR10 || HN1)
 	default n
 
 config IFX_USIF_SPI_DEBUG

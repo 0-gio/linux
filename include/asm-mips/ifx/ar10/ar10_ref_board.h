@@ -31,18 +31,33 @@
 
 #if defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE) \
     || defined(CONFIG_IFX_USIF_SPI_FLASH) || defined (CONFIG_IFX_USIF_SPI_FLASH_MODULE)
-#define IFX_MTD_SPI_PART_NB               3
-#define IFX_SPI_FLASH_MAX                 8
+#define IFX_MTD_SPI_PART_NB               4
+#define IFX_SPI_FLASH_MAX                 9
 #endif /* defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE) */
 
 #if defined(CONFIG_USB_HOST_IFX) || defined(CONFIG_USB_HOST_IFX_MODULE)
- #if 1
-  #define IFX_GPIO_USB_VBUS               IFX_GPIO_PIN_ID(2, 1)
- #else
-  #define IFX_GPIO_USB_VBUS1              IFX_GPIO_PIN_ID(1, 13)
-  #define IFX_GPIO_USB_VBUS2              IFX_GPIO_PIN_ID(3, 0)
- #endif
+#if defined(CONFIG_AR10_FAMILY_BOARD_1_1)
+  #define IFX_LEDLED_USB_VBUS1            19
+  #define IFX_LEDLED_USB_VBUS2            16
 #endif
+
+#if defined(CONFIG_AR10_FAMILY_BOARD_1_2)
+  // #define IFX_LEDLED_USB_VBUS1			 4 // using shift register 4 to control Vbus 1
+  
+  //  #define IFX_LEDLED_USB_VBUS2			  7 // using shift register 4 to control Vbus 7
+  
+  #define IFX_LEDGPIO_USB_VBUS1            IFX_GPIO_PIN_ID(1, 9)
+  
+
+#endif
+
+#if defined(CONFIG_AR10_FAMILY_BOARD_2)
+  
+  #define IFX_LEDGPIO_USB_VBUS1            IFX_GPIO_PIN_ID(0, 11)
+#endif
+
+#endif 
+
 
 
 #endif  /* AR10_REF_BOARD_H */

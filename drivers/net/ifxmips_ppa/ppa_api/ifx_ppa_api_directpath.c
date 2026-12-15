@@ -57,6 +57,7 @@
 #include "ifx_ppa_api_netif.h"
 #include "ifx_ppe_drv_wrapper.h"
 #include "ifx_ppa_api_misc.h"
+#include "ifx_ppa_api_tools.h"
 
 
 /*
@@ -80,6 +81,8 @@
  *             Declaration
  * ####################################
  */
+
+static void update_itf_info(void);
 
 
 
@@ -108,7 +111,82 @@ static uint32_t g_start_ifid = ~0, g_end_ifid = ~0;
  * ####################################
  */
 
+static void update_itf_info(void)
+{
+    uint32_t i;
+    PPE_IFINFO if_info;
+    uint32_t tmp_flags;
 
+    ppa_memset(&if_info, 0, sizeof(if_info));
+
+    for ( i = g_start_ifid; i < g_end_ifid; i++ )
+    {
+        if_info.port = i;
+        if ( ifx_ppa_drv_get_phys_port_info(&if_info, 0) == IFX_SUCCESS
+            && (if_info.if_flags & (IFX_PPA_PHYS_PORT_FLAGS_VALID | IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK)) == (IFX_PPA_PHYS_PORT_FLAGS_VALID | IFX_PPA_PHYS_PORT_FLAGS_TYPE_EXT)
+            && (if_info.if_flags & (IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0 | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1)) != 0 )
+        {
+            tmp_flags = ifx_ppa_drv_g_ppe_directpath_data[i - g_start_ifid].flags & ~PPE_DIRECTPATH_LANWAN_MASK;
+            if ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_LAN) )
+                tmp_flags |= PPE_DIRECTPATH_LAN;
+            if ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_WAN) )
+                tmp_flags |= PPE_DIRECTPATH_WAN;
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "%s: if_info.if_flags = 0x%08x, direct_flag[%d]=0x%08x, tmp_flags=0x%08x\n", __FUNCTION__, if_info.if_flags, i - g_start_ifid, ifx_ppa_drv_g_ppe_directpath_data[i - g_start_ifid].flags, tmp_flags);
+            ifx_ppa_drv_g_ppe_directpath_data[i - g_start_ifid].flags = tmp_flags;
+        }
+    }
+}
+
+static PPA_BUF *__remove_directpath_dev_from_datapath(int if_id)
+{
+    //unsigned long sys_flag;
+    uint32_t tmp_flags;
+    
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+    PPA_BUF *skb_list = NULL;
+#endif
+    
+    if ( (ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) )
+    {
+        ppa_phys_port_remove(if_id + g_start_ifid);
+        //sys_flag = ppa_disable_int();
+        tmp_flags = ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_MASK;
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+        ppe_lock_get(&ifx_ppa_drv_g_ppe_directpath_data[if_id].txq_lock);
+        skb_list = ifx_ppa_drv_g_ppe_directpath_data[if_id].skb_list;
+        ifx_ppa_drv_g_ppe_directpath_data[if_id].skb_list = NULL;
+        ppe_lock_release(&ifx_ppa_drv_g_ppe_directpath_data[if_id].txq_lock);
+#endif  
+        ppa_memset(&ifx_ppa_drv_g_ppe_directpath_data[if_id], 0, sizeof(ifx_ppa_drv_g_ppe_directpath_data[if_id]));
+        ifx_ppa_drv_g_ppe_directpath_data[if_id].flags = tmp_flags;
+        //ppa_enable_int(sys_flag);
+        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"directp unregiter ok and restore direct_flag[%d]=%x\n", if_id, ifx_ppa_drv_g_ppe_directpath_data[if_id].flags );
+    }
+
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+    return skb_list;
+#endif
+    return NULL;
+}
+
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+static int remove_directpath_queue(PPA_BUF *skb_list)
+{
+    PPA_BUF *skb, *skb_list_bak;
+
+    if ( skb_list )
+    {
+      skb_list_bak = skb_list;
+      do
+      {
+          skb = skb_list;
+          skb_list = ppa_buf_get_next(skb_list);
+          ppa_buf_free(skb);
+      } while ( skb_list != NULL && skb_list != skb_list_bak );
+    }
+    return 0;
+}
+#endif
 
 /*
  * ####################################
@@ -124,10 +202,10 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
 {
     int32_t ret;
     uint32_t if_id;
-    uint8_t mac[PPA_ETH_ALEN] = {0};
     uint32_t tmp_flags;
-    PPA_BUF *skb_list, *skb, *skb_list_bak;
-    unsigned long sys_flag;
+    PPA_BUF *skb_list = NULL;
+
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
 
     if ( p_if_id == NULL || !ifx_ppa_drv_g_ppe_directpath_data  )
         return IFX_EINVAL;
@@ -142,16 +220,10 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
             || !pDirectpathCb->rx_fn )
             return IFX_EINVAL;
 
-        if ( ppa_get_netif_hwaddr(netif, mac) != IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "ppa_get_netif_hwaddr fail \n");
-            return IFX_EINVAL;
-        }
-
         if ( ppa_get_netif_name(netif) == NULL )
             return IFX_EINVAL;
 
-        tmp_flags = 0;
+        tmp_flags = (flags & PPA_F_DIRECTPATH_WAN) ? PPE_DIRECTPATH_WAN : PPE_DIRECTPATH_LAN;
         if ( (flags & PPA_F_DIRECTPATH_CORE1) )
             tmp_flags |= PPE_DIRECTPATH_CORE1;
         else
@@ -159,23 +231,41 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
         if ( (flags & PPA_F_DIRECTPATH_ETH_IF) )
             tmp_flags |= PPE_DIRECTPATH_ETH;
 
+        //  update flags which could be changed on the fly, e.g. AR9/VR9/AR10 - LAN/WAN could be changed
+        update_itf_info();
+
         ppa_lock_get(&g_directpath_port_lock);
+
+        //first check whether the interface already added into PPA directpath or not
+        for ( if_id = 0; if_id < g_end_ifid; if_id ++ )
+        {
+            if( ifx_ppa_drv_g_ppe_directpath_data[if_id].netif && ( ifx_ppa_drv_g_ppe_directpath_data[if_id].netif == netif ) )
+            {
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "The interface already in PPA directpath already. Its netif pointer is :%p\n", netif);
+                if(p_if_id ) *p_if_id = ifx_ppa_drv_g_ppe_directpath_data[if_id].ifid ;
+                ppa_lock_release(&g_directpath_port_lock);
+                return IFX_SUCCESS;
+            }
+        }
+
         for ( if_id = 0;
               if_id < g_end_ifid - g_start_ifid && (ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & (PPE_DIRECTPATH_DATA_ENTRY_VALID | PPE_DIRECTPATH_ITF_TYPE_MASK | tmp_flags)) != tmp_flags;
               if_id++ )
-            {
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "direct_flag[%d]=%x\n", if_id, ifx_ppa_drv_g_ppe_directpath_data[if_id].flags );
-            }
+        {
+                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "%s: direct_flag[%d]=0x%08x, tmp_flags=0x%08x\n", __FUNCTION__, if_id, ifx_ppa_drv_g_ppe_directpath_data[if_id].flags, tmp_flags);
+        }
         if ( if_id < g_end_ifid - g_start_ifid
             && ppa_phys_port_add(ppa_get_netif_name(netif), if_id + g_start_ifid) == IFX_SUCCESS )
         {
             tmp_flags = (ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_MASK) | PPE_DIRECTPATH_DATA_ENTRY_VALID | PPE_DIRECTPATH_DATA_RX_ENABLE;
             ppa_memset(&ifx_ppa_drv_g_ppe_directpath_data[if_id], 0, sizeof(ifx_ppa_drv_g_ppe_directpath_data[if_id]));
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+            ppe_lock_init(&ifx_ppa_drv_g_ppe_directpath_data[if_id].txq_lock);
+#endif
             ifx_ppa_drv_g_ppe_directpath_data[if_id].callback   = *pDirectpathCb;
             ifx_ppa_drv_g_ppe_directpath_data[if_id].netif      = netif;
             ifx_ppa_drv_g_ppe_directpath_data[if_id].ifid       = if_id + g_start_ifid;
-            ppa_memcpy(ifx_ppa_drv_g_ppe_directpath_data[if_id].mac, mac, PPA_ETH_ALEN);
-            ifx_ppa_drv_g_ppe_directpath_data[if_id].flags = tmp_flags;
+            ifx_ppa_drv_g_ppe_directpath_data[if_id].flags      = tmp_flags;
             *p_if_id = if_id + g_start_ifid;
             ret = IFX_SUCCESS;
         }
@@ -198,31 +288,12 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
 
         if_id = *p_if_id - g_start_ifid;
         ppa_lock_get(&g_directpath_port_lock);
-        if ( (ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) )
-        {
-            ppa_phys_port_remove(if_id + g_start_ifid);
-            sys_flag = ppa_disable_int();
-            tmp_flags = ifx_ppa_drv_g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_MASK;
-            skb_list = ifx_ppa_drv_g_ppe_directpath_data[if_id].skb_list;
-            ppa_memset(ifx_ppa_drv_g_ppe_directpath_data + if_id, 0, sizeof(*ifx_ppa_drv_g_ppe_directpath_data));
-            ifx_ppa_drv_g_ppe_directpath_data[if_id].flags = tmp_flags;
-            ppa_enable_int(sys_flag);
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"directp unregiter ok and restore direct_flag[%d]=%x\n", if_id, ifx_ppa_drv_g_ppe_directpath_data[if_id].flags );
-        }
-        else
-            skb_list = NULL;
+        skb_list=__remove_directpath_dev_from_datapath(if_id);       
         ppa_lock_release(&g_directpath_port_lock);
 
-        if ( skb_list )
-        {
-            skb_list_bak = skb_list;
-            do
-            {
-                skb = skb_list;
-                skb_list = ppa_buf_get_next(skb_list);
-                ppa_buf_free(skb);
-            } while ( skb_list != NULL && skb_list != skb_list_bak );
-        }
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+        remove_directpath_queue(skb_list);
+#endif
         ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"unregiter directpath ok\n");
         return IFX_SUCCESS;
     }
@@ -232,44 +303,151 @@ int32_t ifx_ppa_directpath_send(uint32_t rx_if_id, PPA_BUF *skb, int32_t len, ui
 {
 #if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)
     uint8_t mac[PPA_ETH_ALEN] = {0};
+    uint8_t netif_mac[PPA_ETH_ALEN] = {0};
 #endif
+    int32_t ret = IFX_SUCCESS;
 
-    if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-
-    if ( rx_if_id < g_start_ifid || rx_if_id >= g_end_ifid || skb == NULL  )
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ)
+    int32_t (*tmp_imq_queue)(PPA_BUF *skb, uint32_t portID) = ppa_hook_directpath_enqueue_to_imq_fn;
+#endif        
+    if( skb == NULL )
+    {
         return IFX_EINVAL;
+    }
+    
+    if( !ifx_ppa_is_init() ) 
+    {
+        PPA_SKB_FREE(skb);
+        return IFX_EINVAL;
+    }
+    if( !ifx_ppa_drv_g_ppe_directpath_data ) 
+    {
+        PPA_SKB_FREE(skb);
+        return IFX_EINVAL;
+    }
+
+    ppa_lock_get(&g_directpath_port_lock);
+    
+    if ( rx_if_id < g_start_ifid || rx_if_id >= g_end_ifid )
+    {
+        ret = IFX_EINVAL;
+        goto __DIRETPATH_TX_EXIT;
+    }
 
     if ( !(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) )
-        return IFX_EPERM;
+    {
+        ret = IFX_EPERM;
+        goto __DIRETPATH_TX_EXIT;
+    }
 
 #if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)
     ppa_get_pkt_rx_dst_mac_addr(skb, mac);
-    if ( ppa_memcmp(mac, ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].mac, PPA_ETH_ALEN) != 0 )
+    ppa_get_netif_hwaddr(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].netif, netif_mac, 0);
+    if ( ppa_memcmp(mac, /* ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].mac */ netif_mac, PPA_ETH_ALEN) != 0 )
     {
         //  bridge
         rx_if_id -= g_start_ifid;
         if ( (ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].flags & PPE_DIRECTPATH_DATA_RX_ENABLE) )
         {
             ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].callback.rx_fn(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].netif, NULL, skb, len);
-            return IFX_SUCCESS;
+            ret = IFX_SUCCESS;
+            goto __DIRETPATH_TX_EXIT;
         }
         else
-            return IFX_EAGAIN;
+        {
+            ret = IFX_EINVAL;
+            goto __DIRETPATH_TX_EXIT;
+        }
     }
 #endif
 
-#if defined(CONFIG_IFX_PPA_API_DIRECTPATH_TASKLET)
-  #warning CONFIG_IFX_PPA_API_DIRECTPATH_TASKLET not implemented yet
-    return IFX_ENOTIMPL;
-#else
-    return ifx_ppa_drv_directpath_send(rx_if_id, skb, len, flags);
+
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ)
+    if( ppa_directpath_imq_en_flag && tmp_imq_queue )
+    {
+         if( tmp_imq_queue(skb, rx_if_id) == 0 )
+        { 
+            ppa_lock_release(&g_directpath_port_lock);
+            return 0;
+        }
+   }
 #endif
+   ret= ifx_ppa_drv_directpath_send(rx_if_id, skb, len, flags);
+   ppa_lock_release(&g_directpath_port_lock);
+   return ret;
+   
+
+__DIRETPATH_TX_EXIT:
+   if(ret != IFX_SUCCESS && skb){
+        PPA_SKB_FREE(skb);
+   }
+
+   ppa_lock_release(&g_directpath_port_lock);
+   return ret;
+
 }
+
+
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ)
+int32_t ifx_ppa_directpath_reinject_from_imq(int32_t rx_if_id, PPA_BUF *skb, int32_t len, uint32_t flags)
+{
+#if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)
+    uint8_t mac[PPA_ETH_ALEN] = {0};
+    uint8_t netif_mac[PPA_ETH_ALEN] = {0};
+#endif
+    int32_t ret = IFX_SUCCESS;
+
+    if( skb == NULL )
+    {
+        return IFX_EINVAL;
+    }
+    
+    if( !ifx_ppa_is_init() ) 
+    {
+        PPA_SKB_FREE(skb);
+        return IFX_EINVAL;
+    }
+    if( !ifx_ppa_drv_g_ppe_directpath_data ) 
+    {
+        PPA_SKB_FREE(skb);
+        return IFX_EINVAL;
+    }
+
+    ppa_lock_get(&g_directpath_port_lock);
+    
+    if ( rx_if_id < g_start_ifid || rx_if_id >= g_end_ifid )
+    {
+        ret = IFX_EINVAL;
+        goto __DIRETPATH_TX_EXIT;
+    }
+
+    if ( !(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) )
+    {
+        ret = IFX_EPERM;
+        goto __DIRETPATH_TX_EXIT;
+    }
+
+    ret = ifx_ppa_drv_directpath_send(rx_if_id, skb, len, flags);
+    ppa_lock_release(&g_directpath_port_lock);
+    return ret;
+    
+
+__DIRETPATH_TX_EXIT:
+   if(ret != IFX_SUCCESS && skb){
+        PPA_SKB_FREE(skb);
+   }
+
+   ppa_lock_release(&g_directpath_port_lock);
+   return ret;
+
+}
+#endif
 
 int32_t ifx_ppa_directpath_rx_stop(uint32_t if_id, uint32_t flags)
 {
     int32_t ret;
 
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
 
     ppa_lock_get(&g_directpath_port_lock);
@@ -290,15 +468,16 @@ int32_t ifx_ppa_directpath_rx_restart(uint32_t if_id, uint32_t flags)
 {
     int32_t ret;
 
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-    
+
     ppa_lock_get(&g_directpath_port_lock);
     if ( if_id >= g_start_ifid && if_id < g_end_ifid
         && (ifx_ppa_drv_g_ppe_directpath_data[if_id - g_start_ifid].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) )
     {
         ifx_ppa_drv_g_ppe_directpath_data[if_id - g_start_ifid].flags |= PPE_DIRECTPATH_DATA_RX_ENABLE;
         ret = ifx_ppa_drv_directpath_rx_start(if_id, flags) == 0 ? IFX_SUCCESS : IFX_FAILURE;
-  
+
     }
     else
         ret = IFX_EINVAL;
@@ -311,6 +490,7 @@ PPA_NETIF *ifx_ppa_get_netif_for_ppa_ifid(uint32_t if_id)
 {
     PPA_NETIF *ret = NULL;
 
+    if( !ifx_ppa_is_init() ) return NULL;
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return NULL;
 
     ppa_lock_get(&g_directpath_port_lock);
@@ -329,8 +509,9 @@ int32_t ifx_ppa_get_ifid_for_netif(PPA_NETIF *netif)
 {
     uint32_t if_id;
 
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-    
+
     if ( netif == NULL )
         return IFX_EINVAL;
 
@@ -351,6 +532,10 @@ int32_t ppa_directpath_data_start_iteration(uint32_t *ppos, struct ppe_directpat
 {
     uint32_t l;
 
+    ppa_lock_get(&g_directpath_port_lock);
+	
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
+    
     if ( g_start_ifid == ~0 )
     {
         *info = NULL;
@@ -358,8 +543,6 @@ int32_t ppa_directpath_data_start_iteration(uint32_t *ppos, struct ppe_directpat
     }
 
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-
-    ppa_lock_get(&g_directpath_port_lock);
 
     l = *ppos;
     if ( l + g_start_ifid < g_end_ifid )
@@ -377,8 +560,9 @@ int32_t ppa_directpath_data_start_iteration(uint32_t *ppos, struct ppe_directpat
 
 int32_t ppa_directpath_data_iterate_next(uint32_t *ppos, struct ppe_directpath_data **info)
 {
+    if( !ifx_ppa_is_init() ) return IFX_EINVAL;
     if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-    
+
     if ( *ppos + g_start_ifid < g_end_ifid )
     {
         *info = ifx_ppa_drv_g_ppe_directpath_data + *ppos;
@@ -421,20 +605,16 @@ int32_t ppa_api_directpath_init(void)
     PPE_IFINFO if_info;
     PPE_COUNT_CFG count={0};
 
-    if( !ifx_ppa_drv_g_ppe_directpath_data ) return IFX_EINVAL;
-    if ( ppa_lock_init(&g_directpath_port_lock) )
-    {
-        err("Failed in creating lock for directpath port.");
-        return IFX_EIO;
-    }
+    if ( !ifx_ppa_drv_g_ppe_directpath_data )
+        return IFX_EINVAL;
 
     ifx_ppa_drv_get_number_of_phys_port(&count, 0);
-    last_valid_ifid = count.num- 1;
+    last_valid_ifid = count.num - 1;
     ppa_memset( &if_info, 0, sizeof(if_info) );
     for ( i = 0; i < count.num; i++ )
     {
         if_info.port = i;
-        ifx_ppa_drv_get_phys_port_info( &if_info, 0);
+        ifx_ppa_drv_get_phys_port_info(&if_info, 0);
         if ( (if_info.if_flags & (IFX_PPA_PHYS_PORT_FLAGS_VALID | IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK)) == (IFX_PPA_PHYS_PORT_FLAGS_VALID | IFX_PPA_PHYS_PORT_FLAGS_TYPE_EXT)
             && (if_info.if_flags  & (IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0 | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1)) != 0 )
         {
@@ -446,23 +626,63 @@ int32_t ppa_api_directpath_init(void)
                 tmp_flags |= PPE_DIRECTPATH_CORE0;
             if ( (if_info.if_flags  & IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1) )
                 tmp_flags |= PPE_DIRECTPATH_CORE1;
+            if ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_LAN) )
+                tmp_flags |= PPE_DIRECTPATH_LAN;
+            if ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_WAN) )
+                tmp_flags |= PPE_DIRECTPATH_WAN;
+            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "%s: if_info.if_flags = 0x%08x, direct_flag[%d]=0x%08x, tmp_flags=0x%08x\n", __FUNCTION__, if_info.if_flags, i - g_start_ifid, ifx_ppa_drv_g_ppe_directpath_data[i - g_start_ifid].flags, tmp_flags);
             ifx_ppa_drv_g_ppe_directpath_data[i - g_start_ifid].flags = tmp_flags;
         }
     }
     g_end_ifid = last_valid_ifid + 1;
+
+    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "directpath start id: %d, end id: %d\n", g_start_ifid, g_end_ifid);
 
     return IFX_SUCCESS;
 }
 
 void ppa_api_directpath_exit(void)
 {
-    uint32_t i;
+    uint32_t i;  
+    PPA_BUF *skb_list = NULL;
 
-    for ( i = 0; i < g_end_ifid - g_start_ifid; i++ )
-        if( ifx_ppa_drv_g_ppe_directpath_data ) ifx_ppa_drv_g_ppe_directpath_data[i].flags = 0;
 
-    g_start_ifid = g_end_ifid = ~0;
 
+    if ( g_end_ifid != ~0 )
+    {
+        if( ifx_ppa_drv_g_ppe_directpath_data )
+        {
+            ppa_lock_get(&g_directpath_port_lock);
+            for ( i = 0; i < g_end_ifid - g_start_ifid; i++ )
+            {
+                if( ifx_ppa_drv_g_ppe_directpath_data[i].flags & PPE_DIRECTPATH_DATA_ENTRY_VALID) 
+                {
+                    skb_list=__remove_directpath_dev_from_datapath(i);      
+#if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE) || defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_PKTS)
+                    remove_directpath_queue(skb_list);                    
+#endif                    
+                }
+            }
+            g_start_ifid = g_end_ifid = ~0;
+            ppa_lock_release(&g_directpath_port_lock);
+        }
+    }
+
+}
+
+int32_t ppa_api_directpath_create(void)
+{
+    if ( ppa_lock_init(&g_directpath_port_lock) )
+    {
+        err("Failed in creating lock for directpath port.");
+        return IFX_EIO;
+    }
+
+    return IFX_SUCCESS;
+}
+
+void ppa_api_directpath_destroy(void)
+{
     ppa_lock_destroy(&g_directpath_port_lock);
 }
 
@@ -470,3 +690,6 @@ EXPORT_SYMBOL(ppa_directpath_data_start_iteration);
 EXPORT_SYMBOL(ppa_directpath_data_iterate_next);
 EXPORT_SYMBOL(ppa_directpath_data_stop_iteration);
 EXPORT_SYMBOL(ppa_directpath_get_ifid_range);
+#if defined(IFX_PPA_DIRECTPATH_TX_IMQ)
+    EXPORT_SYMBOL(ifx_ppa_directpath_reinject_from_imq);
+#endif

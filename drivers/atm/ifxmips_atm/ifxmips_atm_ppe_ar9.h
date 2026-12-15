@@ -181,8 +181,32 @@
 /*
  *  Mailbox IGU1 Interrupt
  */
-#define PPE_MAILBOX_IGU1_INT            INT_NUM_IM2_IRL24
+#ifdef CONFIG_AR10
+  #define PPE_MAILBOX_IGU1_INT          get_mailbox1_irq_num()
+#else
+  #define PPE_MAILBOX_IGU1_INT          INT_NUM_IM2_IRL24
+#endif
 
+#ifdef CONFIG_AR10
+/*
+ *CHIP ID 
+ */
+struct ar10_chipid{
+    unsigned int   res0     :1;
+    unsigned int   version  :3;
+    unsigned int   pnum     :16;
+    unsigned int   manid    :11;
+    unsigned int   res1     :1;
+};
 
+/*
+  * Chip ID Registers 
+*/
+#define AR10_MIPS_CHIPID_BASE                   (KSEG1 | 0x1F107340)
+#define AR10_MIPS_CHIPID                        (volatile u32*)(AR10_MIPS_CHIPID_BASE + 0x4)
+
+extern uint32_t get_mailbox1_irq_num(void);
+
+#endif
 
 #endif  //  IFXMIPS_ATM_PPE_AR9_H

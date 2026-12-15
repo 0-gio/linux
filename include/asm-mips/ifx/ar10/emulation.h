@@ -29,11 +29,11 @@
 #ifdef CONFIG_USE_EMULATOR
 
 #ifdef CONFIG_USE_VENUS
-    #define EMULATOR_CPU_SPEED    4000000 //3333333
+    #define EMULATOR_CPU_SPEED    6000000 //3333333
     #define PLL0_CLK_SPEED        2500000
 #elif defined(CONFIG_USE_PALLADIUM)
-    #define EMULATOR_CPU_SPEED    120000
-    #define PLL0_CLK_SPEED        120000
+    #define EMULATOR_CPU_SPEED    246840
+    #define PLL0_CLK_SPEED        246840
 #else
     #define EMULATOR_CPU_SPEED    25000
     #define PLL0_CLK_SPEED        25000

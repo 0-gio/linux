@@ -170,35 +170,38 @@ int32_t (*ppa_hook_mc_group_update_fn)(PPA_MC_GROUP *, uint32_t) = NULL;
 /********************************************************************************************** 
   * PPA multicast hook function:ppa_hook_mc_group_get_fn
   * It it used to get a unicast routing session according to the multitcast IP address. 
-  * input parameter IPADDR *: multicast IP address/group which will be used to search its session pointer
+  * input parameter IP_ADDR_C : multicast IP address/group which will be used to search its session pointer
+  * input parameter IP_ADDR_C : source IP address which will be used to search its session pointer
   * output parameter PPA_MC_GROUP *, the pointer to multicast session
   * input parameter uint32_t: for future purpose
   * return: IFX_PPA_SESSION_ADDED: this multicast session is added into PPE FW sucessfully
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C, PPA_MC_GROUP *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C, IP_ADDR_C, PPA_MC_GROUP *, uint32_t) = NULL;
 
 /********************************************************************************************** 
   * PPA multicast hook function:ppa_hook_mc_entry_modify_fn
   * It it used to modify a multicast session parameters
   * input parameter IPADDR: multicast IP address/group which will be used to search its session pointer
+  * input parameter IPADDR: source IP address  which will be used to search its session pointer
   * input parameter PPA_MC_GROUP *, for future purpose
   * input parameter PPA_SESSION_EXTRA *, new values used to modify multicast session
   * input parameter uint32_t: indicate which kinds of variable will be updated.
   * return: IFX_SUCCESS: modified/updated sucessfully.
   *            IFX_FAILURE: failed to update
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C, IP_ADDR_C, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t) = NULL;
 
 
 /********************************************************************************************** 
   * PPA multicast hook function:ppa_hook_mc_entry_get_fn
   * It it used to get a multicast  session according to the multitcast IP address. 
   * input parameter IPADDR: multicast IP address/group which will be used to search its session pointer
+  * input parameter IPADDR: source IP address which will be used to search its session pointer
   * output parameter PPA_SESSION_EXTRA *, the pointer to multicast session's special parameter
   * input parameter uint32_t: indicate which kinds of paramter's value want to get
   * return: IFX_SUCCESS: sucessfully get the multicast session's special parameter values.
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C, PPA_SESSION_EXTRA *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C, IP_ADDR_C, PPA_SESSION_EXTRA *, uint32_t) = NULL;
 
 
 /********************************************************************************************** 
@@ -305,7 +308,7 @@ int32_t (*ppa_hook_set_bridge_entry_timeout_fn)(uint8_t *, uint32_t) = NULL;
   * input parameter uint32_t *: 0--disable, 1--enable
   * return: IFX_SUCCESS: sucessfully
 **********************************************************************************************/
-int32_t (*ppa_hook_bridge_enable_fn)(uint32_t f_enable,  uint32_t flags) = NULL;
+int32_t (*ppa_hook_bridge_enable_fn)(uint32_t,  uint32_t) = NULL;
 
 
 /********************************************************************************************** 
@@ -374,7 +377,7 @@ int32_t (*ppa_hook_vlan_filter_get_all_fn)(int32_t *, PPA_VLAN_FILTER_CONFIG *, 
   * return: IFX_SUCCESS: delete   sucessfully
   *            IFX_FAILURE: fail to delete 
 **********************************************************************************************/
-int32_t (*ppa_hook_vlan_filter_del_all_fn)(uint32_t);
+int32_t (*ppa_hook_vlan_filter_del_all_fn)(uint32_t) = NULL;
 
 /********************************************************************************************** 
   * PPA mibs  hook function:ppa_hook_get_if_stats_fn
@@ -476,6 +479,12 @@ int32_t (*ppa_hook_directpath_register_dev_fn)(uint32_t *, PPA_NETIF *, PPA_DIRE
   *            others: fail to send
 **********************************************************************************************/    
 int32_t (*ppa_hook_directpath_send_fn)(uint32_t, PPA_BUF *, int32_t, uint32_t) = NULL;
+/*Note, ppa_hook_directpath_enqueue_to_imq_fn will be set by imq module during initialization */
+int32_t (*ppa_hook_directpath_enqueue_to_imq_fn)(PPA_BUF *skb, uint32_t portID) = NULL;
+/*it will be called by imq module */
+int32_t (*ppa_hook_directpath_reinject_from_imq_fn)(int32_t rx_if_id, PPA_BUF *buf, int32_t len, uint32_t flags) = NULL;
+int32_t ppa_directpath_imq_en_flag=0;
+
 
 /********************************************************************************************** 
   * PPA Extra interface  hook function :ppa_hook_directpath_rx_stop_fn
@@ -554,7 +563,9 @@ int32_t (*ppa_hook_wan_mii0_vlan_ranges_get_fn)(int32_t *, PPA_VLAN_RANGE *, uin
   *            IFX_FAILURE: fail to get destination mac address
 **********************************************************************************************/   
 int32_t (*ppa_get_6rd_dmac_fn)(PPA_NETIF *netif, uint8_t *mac) = NULL;
+int32_t (*ppa_get_ip4ip6_dmac_fn)(PPA_NETIF *netif, uint8_t *mac) = NULL;
 PPA_NETIF* (*ppa_get_6rd_phyif_fn)(PPA_NETIF *netif)= NULL;
+PPA_NETIF* (*ppa_get_ip4ip6_phyif_fn)(PPA_NETIF *netif)= NULL;
 
 #ifdef CONFIG_IFX_PPA_QOS
 int32_t (*ifx_ppa_hook_get_qos_qnum)( uint32_t portid, uint32_t flag) = NULL;
@@ -577,7 +588,7 @@ int32_t (*ifx_ppa_hook_reset_qos_wfq)( uint32_t portid, uint32_t queueid, uint32
 
 #endif  //end of CONFIG_IFX_PPA_QOS
 
-#ifdef CONFIG_IFX_PPA_MFE
+#if defined(CONFIG_IFX_PPA_MFE) && CONFIG_IFX_PPA_MFE
 int32_t (*ifx_ppa_hook_multifield_control)(uint8_t enable, uint32_t flag) = NULL;
 int32_t (*ifx_ppa_hook_get_multifield_status)(uint8_t* enable, uint32_t flag)  = NULL;
 int32_t (*ifx_ppa_hook_get_multifield_max_flow)(uint32_t flag) =  NULL;
@@ -586,8 +597,11 @@ int32_t (*ifx_ppa_hook_del_multifield_flow)( PPA_MULTIFIELD_FLOW_INFO *p_multifi
 int32_t (*ifx_ppa_hook_quick_del_multifield_flow)( int32_t index, uint32_t flag)  = NULL;
 #endif //end of CONFIG_IFX_PPA_MFE
 
-int32_t (*ifx_ppa_hook_get_dsl_mib)(PPA_DSL_QUEUE_MIB *mib, uint32_t flag) = NULL;
-int32_t (*ifx_ppa_hook_get_port_mib)(PPA_PORT_MIB *mib) = NULL;
+
+int32_t  (*ppa_hook_set_lan_seperate_flag_fn)( uint32_t flag) = NULL;
+uint32_t (*ppa_hook_get_lan_seperate_flag_fn)( uint32_t flag) = NULL;
+int32_t  (*ppa_hook_set_wan_seperate_flag_fn)( uint32_t flag) = NULL;
+uint32_t (*ppa_hook_get_wan_seperate_flag_fn)( uint32_t flag) = NULL;
 
 
 #if IFX_PPA_DP_DBG_PARAM_ENABLE
@@ -711,7 +725,7 @@ EXPORT_SYMBOL(ppa_hook_directpath_rx_stop_fn);
 EXPORT_SYMBOL(ppa_hook_directpath_rx_restart_fn);
 EXPORT_SYMBOL(ppa_hook_get_netif_for_ppa_ifid_fn);
 EXPORT_SYMBOL(ppa_hook_get_ifid_for_netif_fn);
-#ifdef CONFIG_IFX_PPA_MFE
+#if defined(CONFIG_IFX_PPA_MFE) && CONFIG_IFX_PPA_MFE
 EXPORT_SYMBOL(ifx_ppa_hook_multifield_control);
 EXPORT_SYMBOL(ifx_ppa_hook_get_multifield_status);
 EXPORT_SYMBOL(ifx_ppa_hook_get_multifield_max_flow);
@@ -740,8 +754,14 @@ EXPORT_SYMBOL(ifx_ppa_hook_get_qos_wfq);
 EXPORT_SYMBOL(ifx_ppa_hook_reset_qos_wfq);
 #endif // end of CONFIG_IFX_PPA_QOS_WFQ
 #endif //end of CONFIG_IFX_PPA_QOS
-EXPORT_SYMBOL(ifx_ppa_hook_get_dsl_mib);
-EXPORT_SYMBOL(ifx_ppa_hook_get_port_mib);
 EXPORT_SYMBOL(ppa_get_6rd_dmac_fn);
+EXPORT_SYMBOL(ppa_get_ip4ip6_dmac_fn);
 EXPORT_SYMBOL(ppa_get_6rd_phyif_fn);
-
+EXPORT_SYMBOL(ppa_get_ip4ip6_phyif_fn);
+EXPORT_SYMBOL(ppa_hook_directpath_enqueue_to_imq_fn);
+EXPORT_SYMBOL(ppa_directpath_imq_en_flag);
+EXPORT_SYMBOL(ppa_hook_directpath_reinject_from_imq_fn);
+EXPORT_SYMBOL(ppa_hook_set_lan_seperate_flag_fn);
+EXPORT_SYMBOL(ppa_hook_get_lan_seperate_flag_fn);
+EXPORT_SYMBOL(ppa_hook_set_wan_seperate_flag_fn);
+EXPORT_SYMBOL(ppa_hook_get_wan_seperate_flag_fn);

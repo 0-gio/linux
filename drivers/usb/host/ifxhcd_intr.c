@@ -434,7 +434,6 @@ static void release_channel(ifxhcd_hcd_t          *_ifxhcd,
 				_ifxhcd->dyn_sof_count = DYN_SOF_COUNT_DEF;
 			#endif
 
-			LOCK_URBD_LIST(epqh);
 			#ifdef USE_SAFE_URBD
 			list_for_each_safe(urbd_ptr, urbd_ptr_next, &epqh->urbd_list)
 			#else //USE_SAFE_URBD
@@ -630,7 +629,7 @@ static int update_urb_state_xfer_comp(ifxhcd_hc_t       *_ifxhc,
 		}
 		else
 #endif
-		if ((hctsiz.b.xfersize != 0) || (_urb->actual_length >= _urb->transfer_buffer_length))
+		if (((hctsiz.b.xfersize% _ifxhc->mps) != 0) || (_urb->actual_length >= _urb->transfer_buffer_length))
 		{
 			xfer_done = 1;
 			_urbd->status = 0;
@@ -638,6 +637,22 @@ static int update_urb_state_xfer_comp(ifxhcd_hc_t       *_ifxhc,
 			{
 				if (_urb->actual_length < _urb->transfer_buffer_length)
 					_urbd->status = -EREMOTEIO;
+			}
+		}
+		else if(_ifxhc->start_pkt_count>hctsiz.b.pktcnt) // hctsiz.b.xfersize% _ifxhc->mps) == 0
+		{
+			int pkt_xfer1,pkt_xfer2;
+			pkt_xfer1=_ifxhc->start_pkt_count-hctsiz.b.pktcnt;
+			pkt_xfer2=(_ifxhc->xfer_len - hctsiz.b.xfersize)/ _ifxhc->mps;
+			if(pkt_xfer1>pkt_xfer2)
+			{
+				xfer_done = 1;
+				_urbd->status = 0;
+				if(_urb->transfer_flags & URB_SHORT_NOT_OK)
+				{
+					if (_urb->actual_length < _urb->transfer_buffer_length)
+						_urbd->status = -EREMOTEIO;
+				}
 			}
 		}
 	}
@@ -714,7 +729,6 @@ static int update_urb_state_xfer_comp(ifxhcd_hc_t       *_ifxhc,
 		else
 		{
 			if( urbd->aligned_checked   &&
-//			    urbd->using_aligned_buf &&
 			    urbd->xfer_buff &&
 			    urbd->is_in)
 			{
@@ -724,8 +738,6 @@ static int update_urb_state_xfer_comp(ifxhcd_hc_t       *_ifxhc,
 				buf+=urbd->urb->iso_frame_desc[urbd->isoc_frame_index].offset;
 				memcpy(buf,urbd->aligned_buf,urbd->urb->iso_frame_desc[urbd->isoc_frame_index].length);
 			}
-//			urbd->using_aligned_buf=0;
-//			urbd->using_aligned_setup=0;
 		}
 		#endif
 
@@ -970,8 +982,10 @@ static int32_t chhltd_ctrl_rx_nonsplit(ifxhcd_hcd_t      *_ifxhcd,
 		{
 			u32 actual_length;
 			actual_length = _urbd->urb->actual_length + (_ifxhc->xfer_len - hctsiz.b.xfersize);
-
-			if(_urbd->xfer_len && actual_length >= _urbd->xfer_len)
+			if(
+			   (_urbd->xfer_len && actual_length>=_urbd->xfer_len)
+			   || (hctsiz.b.xfersize % _ifxhc->mps)>0
+			  )
 			{
 				_urbd->error_count     =0;
 				complete_channel(_ifxhcd, _ifxhc, _urbd);

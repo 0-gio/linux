@@ -86,17 +86,36 @@ extern _ifx_deu_device ifx_deu[1];
 
 #define INPUT_ENDIAN_SWAP(input)    input_swap(input)
 #define DEU_ENDIAN_SWAP(input)    endian_swap(input)
-#define DELAY_PERIOD    10 
+#define DELAY_PERIOD    20 
 #define FIND_DEU_CHIP_VERSION    chip_version()
 #define CLC_START IFX_DEU_CLK 
 
-#define AES_INIT 0
-#define DES_INIT 1
-#define ARC4_INIT 2
-#define SHA1_INIT 3
-#define MD5_INIT 4
-#define SHA1_HMAC_INIT 5
-#define MD5_HMAC_INIT 6
+/* proc stuffs */
+#define MAX_DEU_ALGO 7
+struct deu_proc {
+    char name[10];
+    int deu_status;
+    void (*toggle_algo)(int mode);
+    int (*get_deu_algo_state)(void);
+};
+
+void ifx_aes_toggle_algo (int mode);
+void ifx_des_toggle_algo (int mode);
+void ifx_md5_toggle_algo (int mode);
+void ifx_sha1_toggle_algo (int mode);
+void ifx_md5_hmac_toggle_algo (int mode);
+void ifx_sha1_hmac_toggle_algo (int mode);
+void ifx_arc4_toggle_algo (int mode);
+
+int read_aes_algo_status(void);
+int read_des_algo_status(void);
+int read_arc4_algo_status(void);
+int read_md5_algo_status(void);
+int read_sha1_algo_status(void);
+int read_md5_hmac_algo_status(void);
+int read_sha1_hmac_algo_status(void);
+
+void md5_init_registers(void);
 
 #define AES_START IFX_AES_CON
 #define DES_3DES_START  IFX_DES_CON
@@ -171,18 +190,18 @@ struct des_t {
 		u32 M:3;
 
 	} controlr;
-	u32 IHR;		//14h
-	u32 ILR;		//18h
-	u32 K1HR;		//1c
-	u32 K1LR;		//
+	u32 IHR; 
+	u32 ILR; 
+	u32 K1HR; 
+	u32 K1LR;		 
 	u32 K2HR;
 	u32 K2LR;
 	u32 K3HR;
-	u32 K3LR;		//30h
-	u32 IVHR;		//34h
-	u32 IVLR;		//38
-	u32 OHR;		//3c
-	u32 OLR;		//40
+	u32 K3LR;		 
+	u32 IVHR;
+	u32 IVLR;	
+	u32 OHR;
+	u32 OLR;
 };
 
 struct aes_t {
@@ -196,38 +215,38 @@ struct aes_t {
 		u32 reserved2:6;
 		u32 NDC:1;
 		u32 ENDI:1;
-                u32 reserved3:2;
-		u32 F:3;	//fbs
-		u32 O:3;	//om
-		u32 BUS:1;	//bsy
+        u32 reserved3:2;
+		u32 F:3;	
+		u32 O:3;	
+		u32 BUS:1;
 		u32 DAU:1;
 		u32 ARS:1;
 		u32 SM:1;
 		u32 E_D:1;
 		u32 KV:1;
-		u32 K:2;	//KL
+		u32 K:2;
 
 	} controlr;
-	u32 ID3R;		//80h
-	u32 ID2R;		//84h
-	u32 ID1R;		//88h
-	u32 ID0R;		//8Ch
-	u32 K7R;		//90h
-	u32 K6R;		//94h
-	u32 K5R;		//98h
-	u32 K4R;		//9Ch
-	u32 K3R;		//A0h
-	u32 K2R;		//A4h
-	u32 K1R;		//A8h
-	u32 K0R;		//ACh
-	u32 IV3R;		//B0h
-	u32 IV2R;		//B4h
-	u32 IV1R;		//B8h
-	u32 IV0R;		//BCh
-	u32 OD3R;		//D4h
-	u32 OD2R;		//D8h
-	u32 OD1R;		//DCh
-	u32 OD0R;		//E0h
+	u32 ID3R;
+	u32 ID2R;	
+	u32 ID1R;	
+	u32 ID0R;	
+	u32 K7R;
+	u32 K6R;	
+	u32 K5R;
+	u32 K4R;
+	u32 K3R;		
+	u32 K2R;
+	u32 K1R;	
+	u32 K0R;
+	u32 IV3R;
+	u32 IV2R;
+	u32 IV1R;
+	u32 IV0R;
+	u32 OD3R;
+	u32 OD2R;
+	u32 OD1R;
+	u32 OD0R;
 };
 
 struct arc4_t {
@@ -242,29 +261,28 @@ struct arc4_t {
 		u32 NDC:1;
 		u32 ENDI:1;
 		u32 reserved2:8;
-		u32 BUS:1;	//bsy
+		u32 BUS:1;	
 		u32 reserved3:1;
 		u32 ARS:1;
 		u32 SM:1;
 		u32 reserved4:4;						
 
 	} controlr;
-	u32 K3R;		//104h
-	u32 K2R;		//108h
-	u32 K1R;		//10Ch
-	u32 K0R;		//110h
+	u32 K3R;		
+	u32 K2R;		
+	u32 K1R;		
+	u32 K0R;	
+    u32 IDLEN;	
 
-        u32 IDLEN;		//114h
-
-	u32 ID3R;		//118h
-	u32 ID2R;		//11Ch
-	u32 ID1R;		//120h
-	u32 ID0R;		//124h
+	u32 ID3R;	
+	u32 ID2R;		
+	u32 ID1R;		
+	u32 ID0R;
 	
-	u32 OD3R;		//128h
-	u32 OD2R;		//12Ch
-	u32 OD1R;		//130h
-	u32 OD0R;		//134h
+	u32 OD3R;	
+	u32 OD2R;
+	u32 OD1R;
+	u32 OD0R;
 };
 
 struct deu_hash_t {
@@ -283,23 +301,23 @@ struct deu_hash_t {
 		u32 IRCL:1;
 		u32 SM:1;
 		u32 KYUE:1;
-                u32 HMEN:1;
+        u32 HMEN:1;
 		u32 SSEN:1;
 		u32 ALGO:1;
 
 	} controlr;
-	u32 MR;			//B4h
-	u32 D1R;		//B8h
-	u32 D2R;		//BCh
-	u32 D3R;		//C0h
-	u32 D4R;		//C4h
-	u32 D5R;		//C8h
+	u32 MR;		
+	u32 D1R;
+	u32 D2R;
+	u32 D3R;	
+	u32 D4R;
+	u32 D5R;
 
-	u32 dummy;		//CCh
+	u32 dummy;
 
-	u32 KIDX;		//D0h
-	u32 KEY;		//D4h
-	u32 DBN;		//D8h
+	u32 KIDX;
+	u32 KEY;	
+	u32 DBN;
 };
 
 

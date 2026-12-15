@@ -30,8 +30,11 @@
 
 #define IFX_SFLASH_MODE                IFX_SSC_MODE_0
 #define IFX_SFLASH_PRIORITY            IFX_SSC_PRIO_LOW
-#define IFX_SFLASH_FRAGSIZE            268    /* XXX, must be more than 260, page size + cmd + addr */
-#define IFX_SFLASH_MAXFIFOSIZE         268    /* Always use FIFO */
+#define IFX_SFLASH_FRAGSIZE            264    /* must be more than 260, page size + cmd + addr, must be 
+                                               * a multiple of DMA burst length 
+                                               */
+#define IFX_SFLASH_MAXFIFOSIZE         32     /* FIFO mode */
+
 #define IFX_SFLASH_CS                  IFX_SSC_WHBGPOSTAT_OUT3_POS
 
 #define IFX_SFLASH_BAUDRATE            20000000      /*  20 MHz */

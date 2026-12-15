@@ -17,3 +17,6 @@ endif
 ifeq ($(CONFIG_VR9),y)
   ifxmips_atm-objs += ifxmips_atm_vr9.o
 endif
+ifeq ($(CONFIG_AR10),y)
+  ifxmips_atm-objs += ifxmips_atm_ar9.o
+endif

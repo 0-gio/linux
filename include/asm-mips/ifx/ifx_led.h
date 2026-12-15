@@ -86,7 +86,12 @@
 #define IFX_LED_TRIGGER_WLAN_READY2     "wlan_ready2"
 #define IFX_LED_TRIGGER_SD_LINK         "sd_link"
 
-
+/*
+ * Macros for dual color LED
+ */
+#define IFX_LED_DUAL_MAKE_PHYS_ID(phys_id_led1, phys_id_led2) (((phys_id_led2) << 16) | (phys_id_led1))
+#define IFX_LED_DUAL_GET_PHYS_ID_LED1(phys_id) ((phys_id) & 0xffff)
+#define IFX_LED_DUAL_GET_PHYS_ID_LED2(phys_id) (((phys_id) >> 16) & 0xffff)
 
 /*
  * ####################################
@@ -114,6 +119,7 @@ struct ifx_led_device {
     unsigned int            phys_id;            /*!< physical ID of LED device, driver use this ID to communicate with physical LED driver */
     unsigned int            value_on;           /*!< value to turn on LED */
     unsigned int            value_off;          /*!< value to turn off LED */
+    unsigned int            color;              /*!< color of the LED */
 /*!
   \def IFX_LED_DEVICE_FLAG_PHYS_GPIO
   \brief field "flags" of struct "ifx_led_device" - LED drived by GPIO.
@@ -130,6 +136,7 @@ struct ifx_led_device {
  */
 #define IFX_LED_DEVICE_FLAG_PHYS_EBU    2
 #define IFX_LED_DEVICE_FLAG_PHYS_MASK   3
+#define IFX_LED_DEVICE_FLAG_DUAL_LED    (1 << 29)
 #define IFX_LED_DEVICE_FLAG_CREATED     (1 << 30)
 /*!
   \def IFX_LED_DEVICE_FLAG_INVALID

@@ -70,19 +70,6 @@
 #define IFX_PCIE_MSI_IR3                INT_NUM_IM0_IRL30
 #define IFX_PCIE_L3_INT                 INT_NUM_IM3_IRL16
 
-#define IFX_VOICE_DFE0_CH0_RX           INT_NUM_IM4_IRL12
-#define IFX_VOICE_DFE0_CH0_TX           INT_NUM_IM4_IRL13
-#define IFX_VOICE_DFE0_CH0_GP           INT_NUM_IM0_IRL31
-#define IFX_VOICE_DFE0_CH1_RX           INT_NUM_IM3_IRL19
-#define IFX_VOICE_DFE0_CH1_TX           INT_NUM_IM3_IRL20
-#define IFX_VOICE_DFE0_CH1_GP           INT_NUM_IM3_IRL14
-#define IFX_VOICE_DFE1_CH0_RX           INT_NUM_IM1_IRL3
-#define IFX_VOICE_DFE1_CH0_TX           INT_NUM_IM1_IRL4
-#define IFX_VOICE_DFE1_CH0_GP           INT_NUM_IM1_IRL5
-#define IFX_VOICE_DFE1_CH1_RX           INT_NUM_IM1_IRL6
-#define IFX_VOICE_DFE1_CH1_TX           INT_NUM_IM1_IRL7
-#define IFX_VOICE_DFE1_CH1_GP           INT_NUM_IM1_IRL8
-
 #define IFX_DEU_DESIR                   INT_NUM_IM0_IRL27
 #define IFX_DEU_AESIR                   INT_NUM_IM0_IRL28
 #define IFX_DEU_HASHIR                  INT_NUM_IM0_IRL29
@@ -127,6 +114,8 @@
 
 #define IFX_GPHY_CD_INT                 INT_NUM_IM3_IRL17
 #define IFX_GPHY_INT                    INT_NUM_IM3_IRL18
+#define LTQ_GPHY1_INT					INT_NUM_IM3_IRL17
+#define LTQ_GPHY0_INT					INT_NUM_IM3_IRL18
 
 #define IFX_EIU_IR0                     INT_NUM_IM4_IRL30 /* 158 */
 #define IFX_EIU_IR1                     INT_NUM_IM3_IRL31 /* 127 */
@@ -183,9 +172,9 @@
 #define IFX_MMC_CONTROLLER_SDIO_I_IRQ   INT_NUM_IM0_IRL20
 
 #define IFX_USB0_IR                     INT_NUM_IM1_IRL22
-#define IFX_USB1_IR                     INT_NUM_IM1_IRL16
+#define IFX_USB1_IR                     INT_NUM_IM2_IRL19
 #define IFX_USB0_OCIR                   INT_NUM_IM1_IRL28
-#define IFX_USB1_OCIR                   INT_NUM_IM1_IRL24   //  same as IFX_DSL_AFEOVL_IR
+#define IFX_USB1_OCIR                   INT_NUM_IM1_IRL24
 #define IFX_USB_INT                     IFX_USB0_IR
 #define IFX_USB_OC_INT                  IFX_USB0_OCIR
 

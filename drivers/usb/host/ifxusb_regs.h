@@ -1468,4 +1468,24 @@ typedef union pcgcctl_data
 
 /****************************************************************************/
 
+
+#if defined(__IS_VR9__) || defined(__IS_AR10__)
+typedef union rcu_ana_cfg1_data
+
+{
+	uint32_t d32;
+	struct
+	{
+		unsigned reserved      : 14;
+		unsigned dis_thr       : 3; /*!< 17-15 Disconnect threshold adjustment */
+		unsigned squs_thr      : 3; /*!< 14-12 Squelch threshold adjustment */
+		unsigned txhs_xv       : 2; /*!< 11-10 Transmitter high speed crossover adjustment */
+		unsigned txsrci_xv     : 4; /*!< 09-06 Transmitter source impedance adjustment */
+		unsigned txhs_dc       : 4; /*!< 05-02 Transmitter high speed DC voltage level adjustment */
+		unsigned tx_edge       : 1; /*!< 01    Transmitter high speed rise/fall time adjustment */
+		unsigned tx_pee        : 1; /*!< 00    Transmitter high speed pre-emphasis enable */
+	} b;
+} rcu_ana_cfg1_data_t;
+#endif
+
 #endif //__IFXUSB_REGS_H__

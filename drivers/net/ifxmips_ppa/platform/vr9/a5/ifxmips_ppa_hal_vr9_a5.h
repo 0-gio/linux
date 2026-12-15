@@ -24,8 +24,8 @@
 /*
  *  Platform and Mode
  */
-#define PLATFM_VR9								1
-#define MODE_VR9_A5								1
+#define PLATFM_VR9                              1
+#define MODE_VR9_A5                             1
 #define DEF_PPA_MODE_A5
 
 
@@ -50,13 +50,41 @@
 #define MAX_ROUTING_ENTRIES_PER_HASH_BLOCK      16
 #define MAX_WAN_ROUTING_ENTRIES                 (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + MAX_COLLISION_ROUTING_ENTRIES)
 #define MAX_LAN_ROUTING_ENTRIES                 (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + MAX_COLLISION_ROUTING_ENTRIES)
-#define MAX_WAN_MC_ENTRIES                      64
+#define MAX_WAN_MC_ENTRIES                      32
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define MAX_CAPWAP_ENTRIES                      5 
+
+#define  ETHER_TYPE                             0x0800
+#define  IP_VERSION                             0x4
+#define  IP_HEADER_LEN                          0x5
+#define  IP_TOTAL_LEN                           0x0
+#define  IP_IDENTIFIER                          0x0
+#define  IP_FLAG                                0x0
+#define  IP_FRAG_OFF                            0x0
+#define  IP_PROTO_UDP                           0x11 
+#define  UDP_TOTAL_LENGTH                       0x0
+#define  CAPWAP_PREAMBLE                        0x0 
+#define  CAPWAP_HDLEN                           0x2 
+#define  CAPWAP_F_FLAG                          0x0 
+#define  CAPWAP_L_FLAG                          0x0
+#define  CAPWAP_W_FLAG                          0x0
+#define  CAPWAP_M_FLAG                          0x0
+#define  CAPWAP_K_FLAG                          0x0
+#define  CAPWAP_FLAGS                           0x0
+#define  CAPWAP_FRAG_ID                         0x0
+#define  CAPWAP_FRAG_OFF                        0x0
+
+#endif
+
+
 #define MAX_PPPOE_ENTRIES                       8
 #define MAX_MTU_ENTRIES                         8
 #define MAX_MAC_ENTRIES                         16
 #define MAX_OUTER_VLAN_ENTRIES                  32
 #define MAX_CLASSIFICATION_ENTRIES              (64 - 1)
 #define MAX_6RD_TUNNEL_ENTRIES                  4
+#define MAX_DSLITE_TUNNEL_ENTRIES               4
 
 /*
  *  FPI Configuration Bus Register and Memory Address Mapping
@@ -99,7 +127,10 @@
                                                                    (((__sb_addr) >= 0x8000) && ((__sb_addr) <= 0xFFFF)) ? SB_RAM6_ADDR((__sb_addr) - 0x8000) :  \
                                                                 0))
 
-#define FW_VER_ID                               ((volatile struct fw_ver_id *)              SB_BUFFER(0x2001))
+#define FW_VER_ID                               ((volatile struct fw_ver_id *)              SB_BUFFER(0x2000))
+#define FW_VER_FEATURE                                                                      SB_BUFFER(0x2001)
+
+#define PS_MC_GENCFG3                           ((volatile struct ps_mc_cfg *)              SB_BUFFER(0x2003))   //  power save and multicast gen config
 
 #define CFG_WRX_HTUTS                           SB_BUFFER(0x2010)   /*  WAN RX HTU Table Size, must be configured before enable PPE firmware.               */
 #define CFG_STD_DATA_LEN                        ((volatile struct cfg_std_data_len *)       SB_BUFFER(0x2011))
@@ -112,6 +143,7 @@
 #define UTP_CFG                                 SB_BUFFER(0x2018)   //  bit 0~3 - 0x0F: in showtime, 0x00: not in showtime
 #define CFG_WAN_PORTMAP                         SB_BUFFER(0x201A)
 #define CFG_MIXED_PORTMAP                       SB_BUFFER(0x201B)
+#define TX_QOS_WFQ_RELOAD_MAP                   SB_BUFFER(0x2020)
 #define PSEUDO_IPv4_BASE_ADDR                   SB_BUFFER(0x2023)
 #define ETH_PORTS_CFG                           ((volatile struct eth_ports_cfg *)          SB_BUFFER(0x2024))
 #define LAN_ROUT_TBL_CFG                        ((volatile struct rout_tbl_cfg *)           SB_BUFFER(0x2026))
@@ -130,9 +162,11 @@
 #define WTX_EG_Q_SHAPING_CFG(i)                 ((volatile struct wtx_eg_q_shaping_cfg *)   SB_BUFFER(0x2684 + (i) * 4))    /*  i < 8   */
 
 #define DSL_WAN_MIB_TABLE                       ((volatile struct dsl_wan_mib_table *)      SB_BUFFER(0x4EF0))
-#define DSL_QUEUE_RX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x4F00 + (i) * 2))    /*  i < 2   */
-#define DSL_QUEUE_TX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x4F40 + (i) * 2))    /*  i < 15  */
-#define DSL_QUEUE_TX_DROP_MIB_TABLE(i)          ((volatile struct dsl_queue_drop_mib *)     SB_BUFFER(0x47F0 + (i)))        /*  i < 15  */
+//  DSL_QUEUE_RX_MIB_TABLE - each queue stands for one PVC
+#define DSL_QUEUE_RX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x4F00 + (i) * 2))    /*  i < 16  */
+//  DSL_QUEUE_TX_MIB_TABLE, DSL_QUEUE_TX_DROP_MIB_TABLE - multiple queue are attached to one PVC according to WTX_QUEUE_CONFIG
+#define DSL_QUEUE_TX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x4F40 + (i) * 2))    /*  i < 16  */
+#define DSL_QUEUE_TX_DROP_MIB_TABLE(i)          ((volatile struct dsl_queue_drop_mib *)     SB_BUFFER(0x2FD0 + (i)))        /*  i < 16  */
 
 #define ETH_WAN_TX_MIB_TABLE(i)                 ((volatile struct eth_wan_mib_table *)       SB_BUFFER(0x5B20 + (i) * 8))    /*  i < 8   */
 
@@ -145,11 +179,16 @@
 #define PPPOE_CFG_TBL(i)                        SB_BUFFER(0x20B0 + (i))         /*  i < 8   */
 #define MTU_CFG_TBL(i)                          SB_BUFFER(0x20B8 + (i))         /*  i < 8   */
 #define ROUT_MAC_CFG_TBL(i)                     SB_BUFFER(0x20C0 + (i) * 2)     /*  i < 16  */
-#define TUNNEL_6RD_TBL(i)                       SB_BUFFER(0x47E4  + (i) * 5)     /*  i < 4    */
+#define TUNNEL_6RD_TBL(i)                       SB_BUFFER(0x47EC  + (i) * 5)    /*  i < 4    */
 #define TUNNEL_DSLITE_TBL(i)                    SB_BUFFER(0x2FA8 + (i) * 10)    /*  i < 4    */
-#define TUNNEL_MAX_ID                           SB_BUFFER(0x2025)
+#define TUNNEL_MAX_ID                           SB_BUFFER(0x2025)               /* IPv4 Header Identification value */
 
 #define IPv6_IP_IDX_TBL(x, i)                   SB_BUFFER(((x == 0) ? 0x27C0 : 0x3700) + (i) * 4)   /*  i < 64 */
+
+#define CFG_CLASS2QID_MAP(i)                    SB_BUFFER(0x47E4 + (i))         /*  i < 4   */
+#define CFG_QID2CLASS_MAP(i)                    SB_BUFFER(0x47E8 + (i))         /*  i < 4   */
+
+#define POWERSAVING_PROFILE(i)                  ((volatile struct powersaving_profile *)    SB_BUFFER(0x5B60 + (i) * 4))    /*  i < 4, TIMER0 (0), DPLUS_IN (1), SFSM (2), RUNNING (3)    */
 
 //-------------------------------------
 // Hit Status
@@ -185,6 +224,14 @@
 #define __IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE       0x36C0
 #define __IPV4_ROUT_MULTICAST_FWDA_TABLE_BASE       0x2B00
 
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+#define __MULTICAST_RTP_MIB_BASE                    0x2B60
+#endif
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define __CAPWAP_CONFIG_TABLE_BASE                  0x3800
+#endif
+
 #define ROUT_LAN_HASH_CMP_TBL(i)                ((volatile struct rout_forward_compare_tbl *)   SB_BUFFER(__IPV4_LAN_HASH_ROUT_FWDC_TABLE_BASE + (i) * 3))
 #define ROUT_LAN_HASH_ACT_TBL(i)                ((volatile struct rout_forward_action_tbl *)    SB_BUFFER(__IPV4_LAN_HASH_ROUT_FWDA_TABLE_BASE + (i) * 6))
 
@@ -197,10 +244,28 @@
 #define ROUT_WAN_COLL_CMP_TBL(i)                ((volatile struct rout_forward_compare_tbl *)   SB_BUFFER(__IPV4_WAN_COLLISION_ROUT_FWDC_TABLE_BASE + (i) * 3))
 #define ROUT_WAN_COLL_ACT_TBL(i)                ((volatile struct rout_forward_action_tbl *)    SB_BUFFER(__IPV4_WAN_COLLISION_ROUT_FWDA_TABLE_BASE + (i) * 6))
 
-#define ROUT_WAN_MC_CMP_TBL(i)                  ((volatile struct wan_rout_multicast_cmp_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE + (i) ))
+#define ROUT_WAN_MC_CMP_TBL(i)                  ((volatile struct wan_rout_multicast_cmp_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDC_TABLE_BASE + (i) * 2))
 #define ROUT_WAN_MC_ACT_TBL(i)                  ((volatile struct wan_rout_multicast_act_tbl *) SB_BUFFER(__IPV4_ROUT_MULTICAST_FWDA_TABLE_BASE + (i) * 2))
 
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+
+#define CAPWAP_CONFIG_TBL(i)                  ((volatile struct capwap_config_tbl *) SB_BUFFER(__CAPWAP_CONFIG_TABLE_BASE + (i) * 18))
+
+#define CAPWAP_CONFIG                       SB_BUFFER(0x201F)        
+
+#endif
+
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+
+#define MULTICAST_RTP_MIB_TBL(i)                  ((volatile struct rtp_sampling_cnt *) SB_BUFFER( __MULTICAST_RTP_MIB_BASE + (i)))
+
+#endif
+
+
 #define OUTER_VLAN_TBL(i)                       SB_BUFFER(0x2F80 + (i))         /*  i < 32  */
+#define ROUT_WAN_MC_CNT(i)                      SB_BUFFER(0x2B40 + (i))         /*  i < 32  */
+
 
 #define __CLASSIFICATION_CMP_TBL_BASE           0x28C0  //  64 * 4 dwords
 #define __CLASSIFICATION_MSK_TBL_BASE           0x29C0  //  64 * 4 dwords
@@ -209,6 +274,15 @@
 #define CLASSIFICATION_CMP_TBL(i)               SB_BUFFER(__CLASSIFICATION_CMP_TBL_BASE + (i) * 4)  //  i < 64
 #define CLASSIFICATION_MSK_TBL(i)               SB_BUFFER(__CLASSIFICATION_MSK_TBL_BASE + (i) * 4)  //  i < 64
 #define CLASSIFICATION_ACT_TBL(i)               ((volatile struct classification_act_tbl *)SB_BUFFER(__CLASSIFICATION_ACT_TBL_BASE + (i)))  //  i < 64
+
+/*
+ *  Qid configuration (How qid copied from dplus slave to CPU via dma)
+ *  0   -   qid configured by HW
+ *  1   -   wait until previous packet is sent out before processing new one
+ *  2   -   qid configured by FW
+*/
+
+#define __DPLUS_QID_CONF_PTR                    SB_BUFFER(0x3F10)
 
 #define DSLWAN_TX_PKT_CNTx(i)                   SB_BUFFER(0x5020 + (i)) //  i < 15
 
@@ -237,12 +311,16 @@
 #define BITSIZEOF_UINT32                        (sizeof(uint32_t) * 8)
 #define BITSIZEOF_UINT16                        (sizeof(uint16_t) * 8)
 
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+#define BITSIZEOF_UINT8                         (sizeof(uint8_t) * 8)
+#endif
+
 /*
  * Mac table manipulation action
 */
 enum{
-	MAC_TABLE_ENTRY_ADD = 1,
-	MAC_TABLE_ENTRY_REMOVE,
+    MAC_TABLE_ENTRY_ADD = 1,
+    MAC_TABLE_ENTRY_REMOVE,
 };
 
 
@@ -257,12 +335,38 @@ enum{
  */
 #if defined(__BIG_ENDIAN)
   struct fw_ver_id {
+    //DWORD 0
     unsigned int    family              :4;
-    unsigned int    fwtype              :4;
-    unsigned int    interface           :4;
-    unsigned int    fwmode              :4;
+    unsigned int    package             :4;
     unsigned int    major               :8;
+    unsigned int    middle              :8;
     unsigned int    minor               :8;
+    //DWORD 1
+    unsigned int    features            :32;
+  };
+
+  struct ps_mc_cfg{//@2003  powersave & multicast config
+    unsigned int    time_tick           :16;    //  max number of PP32 cycles, the PP32 can sleep
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+    unsigned int    res1                :11;
+    unsigned int    session_mib_unit    :1;
+#else
+    unsigned int    res1                :12;
+#endif
+    unsigned int    class_en            :1;     //  switch class enable
+    unsigned int    ssc_mode            :1;     //  source specific comparison (multicast)
+    unsigned int    asc_mode            :1;     //  any source comparison (multicast)
+    unsigned int    psave_en            :1;     //  enable sleep mode for PPE1 (A5/D5v2) or PPE0 (D5v1)
+  };
+
+  struct proc_entry_cfg{
+    char                    *parent_dir;
+    char                    *name;
+    unsigned int            is_dir;
+    int (*proc_r_fn)(char*, char **, off_t , int , int* , void*);
+    int (*proc_w_fn)(struct file*, const char*, unsigned long, void*);
+    int                     is_enable;
+    struct proc_dir_entry   *proc_dir;
   };
 
   struct cfg_std_data_len {
@@ -463,15 +567,105 @@ enum{
     unsigned int    out_vlan_rm         :1; //  Outer VLAN Remove Enable
     unsigned int    tnnl_hdr_idx        :2; //  tunnel header index
     unsigned int    mpoa_type           :2; //  not valid for WAN entry, reserved in D5
-    unsigned int    dest_qid          	:4; //  in D5, dest_qid for both sides, in A5 DSL WAN Qid (PVC) for LAN side, dest_qid for WAN side
+    unsigned int    dest_qid            :4; //  in D5, dest_qid for both sides, in A5 DSL WAN Qid (PVC) for LAN side, dest_qid for WAN side
     /*  5h  */
-    unsigned int    bytes               :32;
+    unsigned int    reserved            :8;
+    unsigned int    bytes               :24;
   };
 
   struct wan_rout_multicast_cmp_tbl {
     /*  0h  */
     unsigned int    wan_dest_ip         :32;
+    /*  1h  */
+    unsigned int    wan_src_ip          :32;
   };
+
+
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+  
+   struct rtp_sampling_cnt {
+    unsigned int    pkt_cnt            :16;
+    unsigned int    seq_no             :16;
+  };
+
+#endif
+
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+  struct capwap_config_tbl {
+    /*  0h  */
+    unsigned int    us_max_frag_size    :16;
+    unsigned int    us_dest_list        :8;
+    unsigned int    qid                 :4;
+    unsigned int    rsvd                :2;              
+    unsigned int    is_ipv4header       :1;
+    unsigned int    acc_en              :1;
+    /*  1h  */
+    unsigned int    rsvd_1;              
+    /*  2h  */
+    unsigned int    rsvd_2;              
+    /*  3h  */
+    unsigned int    ds_mib;              
+    /*  4h  */
+    unsigned int    us_mib;              
+    /*  5h  */
+    unsigned int    da_mac_hi;           
+    /*  6h  */
+    unsigned int    da_mac_lo           :16; 
+    unsigned int    sa_mac_hi           :16; 
+    /*  7h  */
+    unsigned int    sa_mac_lo; 
+
+    /*  8h  */
+    unsigned int    eth_type            :16; 
+    unsigned int    ver                 :4;
+    unsigned int    header_len          :4;
+    unsigned int    tos                 :8;
+    /*  9h  */
+    unsigned int    total_len           :16; 
+    unsigned int    identifier          :16;
+    /*  10h  */
+    unsigned int    ip_flags            :3; 
+    unsigned int    ip_frag_off         :13;
+    unsigned int    ttl                 :8;
+    unsigned int    protocol            :8;
+    /*  11h  */
+    unsigned int    ip_checksum         :16; 
+    unsigned int    src_ip_hi           :16; 
+    /*  12h  */
+    unsigned int    src_ip_lo           :16; 
+    unsigned int    dst_ip_hi           :16; 
+    /*  13h  */
+    unsigned int    dst_ip_lo           :16; 
+    unsigned int    src_port            :16; 
+    /*  14h  */
+    unsigned int    dst_port            :16; 
+    unsigned int    udp_ttl_len         :16; 
+    /*  15h  */
+    unsigned int    udp_checksum        :16; 
+    unsigned int    preamble            :8; 
+    unsigned int    hlen                :5; 
+    unsigned int    rid_hi              :3; 
+    /*  16h  */
+    unsigned int    rid_lo              :2; 
+    unsigned int    wbid                :5; 
+    unsigned int    t_flag              :1; 
+    unsigned int    f_flag              :1; 
+    unsigned int    l_flag              :1; 
+    unsigned int    w_flag              :1; 
+    unsigned int    m_flag              :1; 
+    unsigned int    k_flag              :1; 
+    unsigned int    flags               :3; 
+    unsigned int    frag_id             :16; 
+    /*  17h  */
+    unsigned int    frag_off            :13; 
+    unsigned int    capwap_rsw          :3; 
+    unsigned int    payload             :16; 
+  
+  };
+
+
+#endif
 
   struct wan_rout_multicast_act_tbl {
     /*  0h  */
@@ -485,11 +679,16 @@ enum{
     unsigned int    new_src_mac_en      :1;
     unsigned int    dest_list           :8;
     unsigned int    pppoe_mode          :1;
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+    unsigned int    res3                :2;
+    unsigned int    sample_en           :1;
+#else
     unsigned int    res3                :3;
+#endif
     unsigned int    new_src_mac_ix      :4;
     /*  1h  */
     unsigned int    new_in_vci          :16;
-    unsigned int    res4                :1;
+    unsigned int    tunnel_rm           :1;
     unsigned int    out_vlan_ix         :5;
     unsigned int    out_vlan_ins        :1;
     unsigned int    out_vlan_rm         :1;
@@ -527,13 +726,6 @@ struct dsl_wan_mib_table {
     u32             wtx_total_byte;
 };
 
-//struct dsl_wan_vc_mib_table {
-//    u32             vc_rx_pdu;
-//    u32             vc_rx_bytes;
-//    u32             vc_tx_pdu;
-//    u32             vc_tx_bytes;
-//};
-
 struct dsl_queue_mib {
     u32             pdu;
     u32             bytes;
@@ -566,7 +758,7 @@ struct itf_mib {
 
     u32             ig_fast_rt_ipv6_udp_pkts;   // 6 IPV6 routing
     u32             ig_fast_rt_ipv6_tcp_pkts;   // 7
-    u32             res0;                       // 8
+    u32             ig_fast_rt_ipv6_mc_pkts;    // 8
     u32             ig_fast_rt_ipv6_bytes;      // 9
 
 
@@ -578,6 +770,13 @@ struct itf_mib {
     u32             ig_drop_bytes;
 
     u32             eg_fast_pkts;
+};
+
+struct powersaving_profile {
+    unsigned int    wakeup;                     //  number of wakeup from TIMER0 (0), DPLUS_IN (1), SFSM (2), reserved for RUNNING (3)
+    unsigned int    cycles_lo;                  //  lower DWORD of sleep cycle before wakeup from TIMER0 (0), DPLUS_IN (1), SFSM (2), lower DWORD of running cycle for RUNNING (3)
+    unsigned int    cycles_hi;                  //  higher DWORD of sleep cycle before wakeup from TIMER0 (0), DPLUS_IN (1), SFSM (2), higher DWORD of running cycle for RUNNING (3)
+    unsigned int    res1;
 };
 
 struct mac_tbl_item {
@@ -595,11 +794,11 @@ struct dmrx_dba {
     unsigned int    res                 :16;
     unsigned int    dbase               :16;
 };
-  
+
 struct dmrx_cba {
     unsigned int    res                 :16;
     unsigned int    cbase               :16;
-}; 
+};
 
 struct dmrx_cfg {
     unsigned int    sen                 :1;
@@ -607,59 +806,59 @@ struct dmrx_cfg {
     unsigned int    trlpg               :1;
     unsigned int    hdlen               :7;
     unsigned int    res1                :3;
-    unsigned int    endian              :1;        
+    unsigned int    endian              :1;
     unsigned int    psize               :2;
-    unsigned int    pnum                :12;    
-};  
+    unsigned int    pnum                :12;
+};
 
 struct dmrx_pgcnt {
     unsigned int    pgptr               :12;
-    unsigned int    dval                :5;        
+    unsigned int    dval                :5;
     unsigned int    dsrc                :2;
     unsigned int    dcmd                :1;
-    unsigned int    upage               :12;    
-};  
+    unsigned int    upage               :12;
+};
 
 
 struct dmrx_pktcnt {
     unsigned int    res                 :17;
     unsigned int    dsrc                :2;
     unsigned int    dcmd                :1;
-    unsigned int    upkt                :12;    
-};  
+    unsigned int    upkt                :12;
+};
 
 struct dsrx_dba {
     unsigned int    res                 :16;
     unsigned int    dbase               :16;
   };
-  
+
 struct dsrx_cba {
     unsigned int    res                 :16;
     unsigned int    cbase               :16;
-  };  
+  };
 
 struct dsrx_cfg {
     unsigned int    res0                :16;
     unsigned int    dren                :1;
-    unsigned int    endian              :1;        
+    unsigned int    endian              :1;
     unsigned int    psize               :2;
-    unsigned int    pnum                :12;    
-  };  
+    unsigned int    pnum                :12;
+  };
 
   struct dsrx_pgcnt {
     unsigned int    pgptr               :12;
-    unsigned int    ival                :5;        
+    unsigned int    ival                :5;
     unsigned int    isrc                :2;
     unsigned int    icmd                :1;
-    unsigned int    upage               :12;    
-  };  
+    unsigned int    upage               :12;
+  };
   struct ctrl_dmrx_2_fw {
     unsigned int    pg_val              :8;
     unsigned int    byte_off            :8;
-    unsigned int    res                 :5; 
+    unsigned int    res                 :5;
     unsigned int    cos                 :2;
-    unsigned int    bytes_cnt           :8; 
-    unsigned int    eof                 :1;    
+    unsigned int    bytes_cnt           :8;
+    unsigned int    eof                 :1;
 };
 
     struct ctrl_fw_2_dsrx {
@@ -669,7 +868,7 @@ struct dsrx_cfg {
       unsigned int    res                 :3;
       unsigned int    cos                 :2;
       unsigned int    bytes_cnt           :8;
-      unsigned int    eof                 :1;      
+      unsigned int    eof                 :1;
   };
 
 
@@ -695,7 +894,7 @@ struct dsrx_cfg {
 
   struct SFSM_pgcnt {
     unsigned int    res     :14;
-    unsigned int    dsrc    :1;    
+    unsigned int    dsrc    :1;
     unsigned int    pptr    :8;
     unsigned int    dcmd    :1;
     unsigned int    upage   :8;
@@ -735,8 +934,8 @@ struct dsrx_cfg {
     unsigned int    shrt    :1;
     unsigned int    preempt :1;
     unsigned int    cwer    :2;
-    unsigned int    cwid    :3;        
-}; 
+    unsigned int    cwid    :3;
+};
 
   struct sll_cmd1 { //0x900
     unsigned int res0       :8;

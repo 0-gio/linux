@@ -190,7 +190,11 @@ struct timer_dev {
 	struct timer_dev_timer timer[MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2];
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36) 
+static int ifx_gptu_ioctl(struct file *, unsigned int, unsigned long);
+#else
 static int ifx_gptu_ioctl(struct inode *, struct file *, unsigned int, unsigned long);
+#endif
 static int ifx_gptu_open(struct inode *, struct file *);
 static int ifx_gptu_release(struct inode *, struct file *);
 
@@ -198,7 +202,11 @@ static int ifx_gptu_release(struct inode *, struct file *);
 
 static struct file_operations gptu_fops = {
 	.owner = THIS_MODULE,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)	
+        .unlocked_ioctl = ifx_gptu_ioctl,
+#else
 	.ioctl = ifx_gptu_ioctl,
+#endif
 	.open = ifx_gptu_open,
 	.release = ifx_gptu_release
 };
@@ -743,7 +751,7 @@ EXPORT_SYMBOL(ifx_gptu_countvalue_get);
 u32 ifx_gptu_divider_cal(unsigned long freq)
 {
 	u64 module_freq;
-#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)
 	u64 fpi = cgu_get_fpi_bus_clock(2); //FIXME
 #else
         u64 fpi = cgu_get_fpi_bus_clock();
@@ -795,8 +803,13 @@ EXPORT_SYMBOL(ifx_gptu_counter_set);
   \param 	arg 	structure gptu_ioctl_param
   \ingroup      IFX_GPTU_API
  */
-static int ifx_gptu_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static int ifx_gptu_ioctl(struct file *file, unsigned int cmd,
 	unsigned long arg)
+#else
+static int ifx_gptu_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
+        unsigned long arg)
+#endif
 {
 	int ret;
 	struct gptu_ioctl_param param;

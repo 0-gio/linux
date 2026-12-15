@@ -84,13 +84,14 @@
 #if !defined(__IFXHCD_H__)
 #define __IFXHCD_H__
 
-#define __STRICT_ORDER__
-
-
 #include <linux/list.h>
 #include <linux/usb.h>
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 32)
+#include <linux/usb/hcd.h>
+#else
 #include "../core/hcd.h"
+#endif
 
 #include "ifxusb_cif.h"
 #include "ifxusb_plat.h"
@@ -322,10 +323,6 @@ typedef struct ifxhcd_urbd {
 		unsigned aligned_checked :  1;
 	#endif
 	unsigned     is_in           :1;
-	#ifndef __STRICT_ORDER__
-		struct tasklet_struct  complete_urb_sub;
-	#endif
-
 	                          // For ALL XFER
 	uint8_t                   error_count;    /*!< Holds the number of bus errors that have occurred for a transaction
 	                                               within this transfer.
@@ -357,10 +354,8 @@ typedef struct ifxhcd_epqh {
 	struct list_head     ql_all;
 	struct list_head     ql;                // Hook for EP Queues
 	struct list_head     urbd_list;         /*!< List of URBDs for this EPQH. */
-	#ifdef __STRICT_ORDER__
-		struct list_head     release_list;
-		struct tasklet_struct  complete_urb_sub;
-	#endif
+	struct list_head     release_list;
+	struct tasklet_struct  complete_urb_sub;
 	uint8_t              ep_type;           /*!< Endpoint type. One of the following values:
 	                                             - IFXUSB_EP_TYPE_CTRL
 	                                             - IFXUSB_EP_TYPE_ISOC
@@ -396,6 +391,7 @@ typedef struct ifxhcd_epqh {
 		#endif
 	#endif
 	spinlock_t	urbd_list_lock;
+	spinlock_t	urbd_release_list_lock;
 	int urbd_count;
 } ifxhcd_epqh_t;
 
@@ -765,6 +761,19 @@ static inline void LOCK_URBD_LIST(ifxhcd_epqh_t    *_epqh)
 static inline void UNLOCK_URBD_LIST(ifxhcd_epqh_t  *_epqh)
 {
 	spin_unlock(&_epqh->urbd_list_lock);
+}
+
+static inline void INIT_URBD_RELEASE_LIST(ifxhcd_epqh_t    *_epqh)
+{
+	spin_lock_init(&_epqh->urbd_release_list_lock);
+}
+static inline void LOCK_URBD_RELEASE_LIST(ifxhcd_epqh_t    *_epqh)
+{
+	spin_lock(&_epqh->urbd_release_list_lock);
+}
+static inline void UNLOCK_URBD_RELEASE_LIST(ifxhcd_epqh_t  *_epqh)
+{
+	spin_unlock(&_epqh->urbd_release_list_lock);
 }
 
 #endif // __IFXHCD_H__

@@ -59,7 +59,14 @@
 #include <linux/version.h>
 #include <linux/types.h>
 #include <linux/init.h>
-//#include <linux/skbuff.h>
+#include <linux/netdevice.h>
+#include <linux/ip.h>
+#include <net/checksum.h>
+#include <net/ipip.h>
+#include <net/ip6_tunnel.h>
+#include <net/ipv6.h>
+#include <linux/if_arp.h>
+#include <linux/in.h>
 #include <asm/uaccess.h>
 
 /*
@@ -77,33 +84,33 @@
 
 /*
  * ####################################
- *				Version No.
+ *              Version No.
  * ####################################
  */
-#define VER_FAMILY      0x100           //bit        0: res
-										//		1: Danube
-										//		2: Twinpass
-										//		3: Amazon-SE
-										//		4: res
-										//		5: AR9
-										//		6: GR9
-										//          7: VR9
-										//          8: AR10
-#define VER_DRTYPE      0x04        //  bit 0: Normal Data Path driver
-										//		1: Indirect-Fast Path driver
-										//		2: HAL driver
-										//		3: Hook driver
-										//		4: Stack/System Adaption Layer driver
-										//		5: PPA API driver
-#define VER_INTERFACE   0x07        //  bit 0: MII 0
-										//		1: MII 1
-										//		2: ATM WAN
-										//		3: PTM WAN
-#define VER_ACCMODE     0x03        //  bit 0: Routing
-										//		1: Bridging
+#define VER_FAMILY      0x80            //bit   0: res
+                                        //      1: Danube
+                                        //      2: Twinpass
+                                        //      3: Amazon-SE
+                                        //      4: res
+                                        //      5: AR9
+                                        //      6: VR9
+                                        //      7: AR10
+#define VER_DRTYPE      0x04            //  bit 0: Normal Data Path driver
+                                        //      1: Indirect-Fast Path driver
+                                        //      2: HAL driver
+                                        //      3: Hook driver
+                                        //      4: Stack/System Adaption Layer driver
+                                        //      5: PPA API driver
+#define VER_INTERFACE   0x07            //  bit 0: MII 0
+                                        //      1: MII 1
+                                        //      2: ATM WAN
+                                        //      3: PTM WAN
+#define VER_ACCMODE     0x03            //  bit 0: Routing
+                                        //      1: Bridging
 #define VER_MAJOR       0
 #define VER_MID         0
 #define VER_MINOR       2
+#define SESSION_MIB_MULTIPLEXER  32
 
 /*
  *  Compilation Switch
@@ -163,10 +170,7 @@
  * ####################################
  */
 
-int ifx_ppa_ppe_hal_init(void);
-void ifx_ppa_ppe_hal_exit(void);
-
-
+static void add_tunnel_6rd_header(struct net_device *dev, volatile struct iphdr *iph);
 #ifdef CONFIG_IFX_PPA_QOS
     extern u32 cgu_get_pp32_clock(void);
     static int32_t get_basic_time_tick(void);
@@ -222,48 +226,53 @@ void ifx_ppa_ppe_hal_exit(void);
 
 //const static int dest_list_map[] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x00, 0x00, 0x80};
 
-static uint8_t  g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES] = {0};
-static PPA_LOCK g_ipv6_ip_lock;
+static uint16_t g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES] = {0};
+static PPE_LOCK g_ipv6_ip_lock;
 
 static uint16_t g_lan_routing_entry_occupation[(MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + 64 + BITSIZEOF_UINT16 - 1) / BITSIZEOF_UINT16] = {0};
 static uint32_t g_lan_collision_routing_entries = 0;
-static PPA_LOCK g_lan_routing_lock;
+static PPE_LOCK g_lan_routing_lock;
 static uint16_t g_wan_routing_entry_occupation[(MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK + 64 + BITSIZEOF_UINT16 - 1) / BITSIZEOF_UINT16] = {0};
 static uint32_t g_wan_collision_routing_entries = 0;
-static PPA_LOCK g_wan_routing_lock;
+static PPE_LOCK g_wan_routing_lock;
 
 static uint32_t g_wan_mc_entry_occupation[(MAX_WAN_MC_ENTRIES + BITSIZEOF_UINT32 - 1) / BITSIZEOF_UINT32] = {0};
 static uint32_t g_wan_mc_entries = 0;
-static PPA_LOCK g_wan_mc_lock;
+static PPE_LOCK g_wan_mc_lock;
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+static uint8_t g_capwap_entry_occupation[(MAX_CAPWAP_ENTRIES + BITSIZEOF_UINT8 - 1) / BITSIZEOF_UINT8] = {0};
+static uint8_t g_capwap_entries = 5;
+static PPE_LOCK g_capwap_lock;
+#endif
 
 static uint32_t g_pppoe_entry_counter[MAX_PPPOE_ENTRIES] = {0};
-static PPA_LOCK g_pppoe_lock;
+static PPE_LOCK g_pppoe_lock;
 
 static uint32_t g_mtu_entry_counter[MAX_MTU_ENTRIES] = {0};
-static PPA_LOCK g_mtu_lock;
+static PPE_LOCK g_mtu_lock;
 
 static uint32_t g_mac_entry_counter[MAX_MAC_ENTRIES] = {0};
-static PPA_LOCK g_mac_lock;
+static PPE_LOCK g_mac_lock;
 
 static uint32_t g_outer_vlan_entry_counter[MAX_OUTER_VLAN_ENTRIES] = {0};
-static PPA_LOCK g_outer_vlan_lock;
+static PPE_LOCK g_outer_vlan_lock;
 
 static uint32_t g_classification_entry_counter[MAX_CLASSIFICATION_ENTRIES] = {0};
-static PPA_LOCK g_classification_lock;
+static PPE_LOCK g_classification_lock;
 
-//static PPA_LOCK g_itf_cfg_lock;
+static uint32_t g_6rd_tunnel_counter[MAX_6RD_TUNNEL_ENTRIES] = {0};
+static PPE_LOCK g_6rd_tunnel_lock;
+static uint32_t g_dslite_tunnel_counter[MAX_DSLITE_TUNNEL_ENTRIES] = {0};
+static PPE_LOCK g_dslite_tunnel_lock;
 
-static PPA_LOCK             g_mac_tbl_lock;
+static PPE_LOCK             g_mac_tbl_lock;
 static struct mac_tbl_item *g_mac_tbl_hash[BRIDGING_SESSION_LIST_HASH_TABLE_SIZE] = {0};
 static PPA_MEM_CACHE       *g_mac_tbl_item_cache = NULL;
 
 static int g_ipv6_acc_en = 0;
 static unsigned int g_ipv4_lan_collision_rout_fwdc_table_base;
 static unsigned int g_ipv4_wan_collision_rout_fwda_table_base;
-
-static int g_wan_itf = ~0;
-static int g_mix_map = ~0;
-
 
 /*
  * ####################################
@@ -275,9 +284,9 @@ extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t
 
 static int32_t mac_entry_setting(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action)
 {
-	if( !ifx_ppa_drv_datapath_mac_entry_setting ) return IFX_FAILURE;
+    if( !ifx_ppa_drv_datapath_mac_entry_setting ) return IFX_FAILURE;
 
-	return ifx_ppa_drv_datapath_mac_entry_setting(mac, fid, portid, agetime, st_entry, action );
+    return ifx_ppa_drv_datapath_mac_entry_setting(mac, fid, portid, agetime, st_entry, action );
 }
 
 /*
@@ -510,26 +519,23 @@ void get_ppe_hal_id(uint32_t *p_family,
 /*!
   \fn uint32_t get_firmware_id(uint32_t *p_family,
                      uint32_t *p_type,
-                     uint32_t *p_if,
-                     uint32_t *p_mode,
                      uint32_t *p_major,
+                     uint32_t *p_mid,
                      uint32_t *p_minor)
-  \ingroup AMAZON_S_PPA_PPE_A5_HAL_COMPILE_PARAMS
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
   \brief read firmware ID
   \param p_family   get family code
   \param p_type     get firmware type
-  \param p_if       get interface supported by firmware
-  \param p_mode     get firmware working mode
   \param p_major    get major number
+  \param p_mid       get middle number
   \param p_minor    get minor number
   \return no return value
  */
 uint32_t get_firmware_id(uint32_t pp32_index,
                      uint32_t *p_family,
                      uint32_t *p_type,
-                     uint32_t *p_if,
-                     uint32_t *p_mode,
                      uint32_t *p_major,
+                     uint32_t *p_mid,
                      uint32_t *p_minor)
 {
     register struct fw_ver_id id;
@@ -542,21 +548,19 @@ uint32_t get_firmware_id(uint32_t pp32_index,
         *p_family = id.family;
 
     if ( p_type )
-        *p_type = id.fwtype;
-
-    if ( p_if )
-        *p_if = id.interface;
-
-    if ( p_mode )
-        *p_mode = id.fwmode;
+        *p_type = id.package;
 
     if ( p_major )
         *p_major = id.major;
+
+    if ( p_mid )
+        *p_mid = id.middle;
 
     if ( p_minor )
         *p_minor = id.minor;
     return IFX_SUCCESS;
 }
+
 
 uint32_t get_number_of_phys_port(void)
 {
@@ -579,7 +583,7 @@ void get_phys_port_info(uint32_t port,
     };
 /*
     uint32_t flags[] = {
-        0,	//GEN_MODE_CFG1->sys_cfg == 2 ? IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID : IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID,
+        0,  //GEN_MODE_CFG1->sys_cfg == 2 ? IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID : IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID,
         0,  //  real flags for port 1 could be found below
         IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID,
         IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0,
@@ -613,56 +617,56 @@ void get_phys_port_info(uint32_t port,
             *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN;
     }
  */
- 	if(p_flags)
- 	{
- 	    *p_flags = 0;
- 		switch(port)
- 		{
- 			case 0: /*eth0*/
-			case 1: /*eth1*/
-				if(g_wan_itf & (1 << port)){//ethx wan
-					if(g_mix_map & (1 << port)){//mix mode
-						*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID;
-					}else{
-						*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_WAN_VALID;
-					}
-				}else{
-					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID;
-				}
-				break;
+    if(p_flags)
+    {
+        *p_flags = 0;
+        switch(port)
+        {
+            case 0: /*eth0*/
+            case 1: /*eth1*/
+                if(*CFG_WAN_PORTMAP & (1 << port)){//ethx wan
+                    if(*CFG_MIXED_PORTMAP & (1 << port)){//mix mode
+                        *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID;
+                    }else{
+                        *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_WAN_VALID;
+                    }
+                }else{
+                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID;
+                }
+                break;
 
-			case 2: /*CPU port*/
-				*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID;
-				break;
+            case 2: /*CPU port*/
+                *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID;
+                break;
 
-			case 3: /*EXT port*/
-			case 4:
-			case 5:
-				if(g_wan_itf & ( 1 << port)){
-					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_WAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
-				}else{
-					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
-				}
-				if(port == 5){
-					*p_flags |= IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1;
-				}
-				break;
+            case 3: /*EXT port*/
+            case 4:
+            case 5:
+                if(*CFG_WAN_PORTMAP & ( 1 << port)){
+                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_WAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
+                }else{
+                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
+                }
+                if(port == 5){
+                    *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1;
+                }
+                break;
 
-			case 7:
-				if(g_wan_itf & (1 << port)){
-					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ATM_WAN_VALID;
-				}
-				break;
+            case 7:
+                if(*CFG_WAN_PORTMAP & (1 << port)){
+                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ATM_WAN_VALID;
+                }
+                break;
 
-			default:
-				*p_flags = 0;
-				break;
- 		}
+            default:
+                *p_flags = 0;
+                break;
+        }
 
-		if ( (GEN_MODE_CFG2->itf_outer_vlan_vld & (1 << port))
+        if ( (GEN_MODE_CFG2->itf_outer_vlan_vld & (1 << port))
             && (*p_flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK) != IFX_PPA_PHYS_PORT_FLAGS_TYPE_ATM )
             *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN;
- 	}
+    }
 
     if ( ifname )
         strcpy(ifname, str_ifname[port]);
@@ -1009,6 +1013,34 @@ void set_acc_mode(uint32_t f_is_lan,
         GEN_MODE_CFG->wan_acc_en = (acc_mode & IFX_PPA_ACC_MODE_ROUTING) ? 1 : 0;
 }
 
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+/*!
+  \fn void set_mib_mode(uint8_t mib_mode)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief set Unicast/multicast session mib mode 
+  \param mib_mob        0: Session Mib in terms of Byte, 1: Session Mib interms of Packet
+  \return no return value
+ */
+void set_mib_mode(uint8_t mib_mode)
+{
+        PS_MC_GENCFG3->session_mib_unit = mib_mode ? 1 : 0;
+}
+
+/*!
+  \fn void get_mib_mode(uint8_t mib_mode)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief get Unicast/multicast session mib mode 
+  \param mib_mob        0: Session Mib in terms of Byte, 1: Session Mib interms of Packet
+  \return no return value
+ */
+void get_mib_mode(uint8_t *mib_mode)
+{
+        *mib_mode = PS_MC_GENCFG3->session_mib_unit;
+}
+
+
+#endif
+
 /*!
   \fn void set_default_dest_list(uint32_t uc_dest_list,
                            uint32_t mc_dest_list,
@@ -1100,7 +1132,7 @@ int32_t add_ipv6_ip_entry(uint32_t ipv6_ip[4],
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
 
-    ppa_lock_get(&g_ipv6_ip_lock);
+    ppe_lock_get(&g_ipv6_ip_lock);
 
     for ( i = 0; entry < 0 && i < MAX_IPV6_IP_ENTRIES_PER_BLOCK; i++ )
         for ( x = 0; entry < 0 && x < MAX_IPV6_IP_ENTRIES_BLOCK; x++ )
@@ -1132,7 +1164,7 @@ int32_t add_ipv6_ip_entry(uint32_t ipv6_ip[4],
     else
         ret = -1;
 
-    ppa_lock_release(&g_ipv6_ip_lock);
+    ppe_lock_release(&g_ipv6_ip_lock);
 
     return ret;
 }
@@ -1144,7 +1176,7 @@ void del_ipv6_ip_entry(uint32_t entry)
 
     if ( GEN_MODE_CFG1->ipv6_acc_en != 0 && x < MAX_IPV6_IP_ENTRIES_BLOCK )
     {
-        ppa_lock_get(&g_ipv6_ip_lock);
+        ppe_lock_get(&g_ipv6_ip_lock);
         if ( g_ipv6_ip_counter[entry] && !--g_ipv6_ip_counter[entry] )
             ppa_memset((void *)IPv6_IP_IDX_TBL(x, i), 0, 16);
 
@@ -1159,7 +1191,7 @@ void del_ipv6_ip_entry(uint32_t entry)
             }
 
 DEL_IPV6_IP_ENTRY_QUIT:
-        ppa_lock_release(&g_ipv6_ip_lock);
+        ppe_lock_release(&g_ipv6_ip_lock);
     }
 }
 
@@ -1172,22 +1204,85 @@ int32_t get_ipv6_ip_entry(uint32_t entry,
     if ( GEN_MODE_CFG1->ipv6_acc_en == 0 || x >= MAX_IPV6_IP_ENTRIES_BLOCK )
         return -1;
 
-    ppa_lock_get(&g_ipv6_ip_lock);
+    ppe_lock_get(&g_ipv6_ip_lock);
 
     if ( !g_ipv6_ip_counter[entry] )
     {
-        ppa_lock_release(&g_ipv6_ip_lock);
+        ppe_lock_release(&g_ipv6_ip_lock);
         return -1;
     }
 
     ASSERT(ipv6_ip != NULL, "ipv6_ip == NULL");
     ppa_memcpy(ipv6_ip, (void *)IPv6_IP_IDX_TBL(x, i), 16);
 
-    ppa_lock_release(&g_ipv6_ip_lock);
+    ppe_lock_release(&g_ipv6_ip_lock);
 
     return 0;
 }
 
+static inline int32_t get_hash(PPE_SESSION_HASH *hash_info)
+{
+     uint32_t hash;
+     
+#if defined(ENABLE_NEW_HASH_ALG) && ENABLE_NEW_HASH_ALG
+        hash = ((unsigned int)hash_info->src_port << 16) | (hash_info->dst_port & 0xFFFF);
+        hash = hash_info->src_ip ^ hash_info->dst_ip ^ hash;
+        hash = (((hash >> 30) & 0x03) ^ (hash >> 27) ^ (hash >> 24) ^ (hash >> 21)
+                ^ (hash >> 18) ^ (hash >> 15) ^ (hash >> 12) ^ (hash >> 9)
+                ^ (hash >> 6) ^ (hash >> 3) ^ hash) & 0x07;
+#endif
+    
+        if ( hash_info->f_is_lan )
+        {         
+    
+#if !defined(ENABLE_NEW_HASH_ALG) || !ENABLE_NEW_HASH_ALG
+            //  A5
+            hash = ((hash_info->src_ip >> 2) & 0x07)
+                 ^ (((hash_info->src_ip & 0x03) << 1) | ((hash_info->src_port >> 15) & 0x01))
+                 ^ ((hash_info->src_port >> 12) & 0x07)
+                 ^ ((hash_info->src_port >> 9) & 0x07)
+                 ^ ((hash_info->src_port >> 6) & 0x07)
+                 ^ ((hash_info->src_port >> 3) & 0x07)
+                 ^ (hash_info->src_port & 0x07);
+    
+            //  D5
+            //hash = (((src_ip & 0x0F) << 1) | ((src_port >> 15) & 0x01))
+            //     ^ ((src_port >> 10) & 0x1F)
+            //     ^ ((src_port >> 5) & 0x1F)
+            //     ^ (src_port & 0x1F);
+#endif
+            hash_info->hash_table_id=0;
+        }
+        else
+        {           
+            if ( GEN_MODE_CFG->wan_hash_alg )
+            {
+#if !defined(ENABLE_NEW_HASH_ALG) || !ENABLE_NEW_HASH_ALG
+                //  A5
+                hash = ((hash_info->dst_ip >> 2) & 0x07)
+                     ^ (((hash_info->dst_ip & 0x03) << 1) | ((hash_info->dst_port >> 15) & 0x01))
+                     ^ ((hash_info->dst_port >> 12) & 0x07)
+                     ^ ((hash_info->dst_port >> 9) & 0x07)
+                     ^ ((hash_info->dst_port >> 6) & 0x07)
+                     ^ ((hash_info->dst_port >> 3) & 0x07)
+                     ^ (hash_info->dst_port & 0x07);
+    
+                //  D5
+                //hash = (((hash_info->dst_ip & 0x0F) << 1) | ((hash_info->dst_port >> 15) & 0x01))
+                //     ^ ((hash_info->dst_port >> 10) & 0x1F)
+                //     ^ ((hash_info->dst_port >> 5) & 0x1F)
+                //     ^ (hash_info->dst_port & 0x1F);
+#endif
+            }
+            else
+                hash = hash_info->dst_port & 0x07;
+            hash_info->hash_table_id=1;
+        }
+        
+    hash_info->hash_index = hash;
+
+    return IFX_SUCCESS;
+}
 
 
 /*!
@@ -1268,10 +1363,11 @@ int32_t add_routing_entry(uint32_t f_is_lan,
                           uint32_t f_out_vlan_rm_enable,
                           uint32_t dslwan_qid,
                           uint32_t dest_list,
-                          uint32_t *p_entry)
+                          uint32_t tunnel_idx,
+                          uint32_t *p_entry,
+                          uint8_t *collion_flag)
 {
-    uint32_t sys_flag;
-    PPA_LOCK *p_lock;
+    PPE_LOCK *p_lock;
     uint32_t entry;
     struct rout_forward_action_tbl action = {0};
     struct rout_forward_compare_tbl compare;
@@ -1286,6 +1382,7 @@ int32_t add_routing_entry(uint32_t f_is_lan,
     uint32_t entries;
     uint32_t i;
     uint16_t bit;
+    PPE_SESSION_HASH hash_info;
 
 #if 0
     printk("add_routing_entry: \n");
@@ -1336,37 +1433,20 @@ int32_t add_routing_entry(uint32_t f_is_lan,
     //}
     //else
     //    dest_list &= ~IFX_PPA_DEST_LIST_NO_REMAP;
+    hash_info.f_is_lan = f_is_lan;
+    hash_info.src_ip = src_ip;
+    hash_info.src_port = src_port;
+    hash_info.dst_ip = dst_ip;
+    hash_info.dst_port = dst_port;
 
-#if defined(ENABLE_NEW_HASH_ALG) && ENABLE_NEW_HASH_ALG
-    hash = ((unsigned int)src_port << 16) | (dst_port & 0xFFFF);
-    hash = src_ip ^ dst_ip ^ hash;
-    hash = (((hash >> 30) & 0x03) ^ (hash >> 27) ^ (hash >> 24) ^ (hash >> 21)
-            ^ (hash >> 18) ^ (hash >> 15) ^ (hash >> 12) ^ (hash >> 9)
-            ^ (hash >> 6) ^ (hash >> 3) ^ hash) & 0x07;
-#endif
-
+    get_hash( &hash_info);
+    hash = hash_info.hash_index;
     if ( f_is_lan )
     {
         p_lock = &g_lan_routing_lock;
         p_occupation = g_lan_routing_entry_occupation;
         entries = g_lan_collision_routing_entries;
 
-#if !defined(ENABLE_NEW_HASH_ALG) || !ENABLE_NEW_HASH_ALG
-        //  A5
-        hash = ((src_ip >> 2) & 0x07)
-             ^ (((src_ip & 0x03) << 1) | ((src_port >> 15) & 0x01))
-             ^ ((src_port >> 12) & 0x07)
-             ^ ((src_port >> 9) & 0x07)
-             ^ ((src_port >> 6) & 0x07)
-             ^ ((src_port >> 3) & 0x07)
-             ^ (src_port & 0x07);
-
-        //  D5
-        //hash = (((src_ip & 0x0F) << 1) | ((src_port >> 15) & 0x01))
-        //     ^ ((src_port >> 10) & 0x1F)
-        //     ^ ((src_port >> 5) & 0x1F)
-        //     ^ (src_port & 0x1F);
-#endif
     }
     else
     {
@@ -1374,34 +1454,49 @@ int32_t add_routing_entry(uint32_t f_is_lan,
         p_occupation = g_wan_routing_entry_occupation;
         entries = g_wan_collision_routing_entries;
 
-        if ( GEN_MODE_CFG->wan_hash_alg )
-        {
-#if !defined(ENABLE_NEW_HASH_ALG) || !ENABLE_NEW_HASH_ALG
-            //  A5
-            hash = ((dst_ip >> 2) & 0x07)
-                 ^ (((dst_ip & 0x03) << 1) | ((dst_port >> 15) & 0x01))
-                 ^ ((dst_port >> 12) & 0x07)
-                 ^ ((dst_port >> 9) & 0x07)
-                 ^ ((dst_port >> 6) & 0x07)
-                 ^ ((dst_port >> 3) & 0x07)
-                 ^ (dst_port & 0x07);
-
-            //  D5
-            //hash = (((dst_ip & 0x0F) << 1) | ((dst_port >> 15) & 0x01))
-            //     ^ ((dst_port >> 10) & 0x1F)
-            //     ^ ((dst_port >> 5) & 0x1F)
-            //     ^ (dst_port & 0x1F);
-#endif
-        }
-        else
-            hash = dst_port & 0x07;
-
         //if ( GEN_MODE_CFG1->sys_cfg == 0 /* DSL WAN mode */ )
-        if( g_wan_itf & IFX_PPA_DEST_LIST_ATM) /*DSL WAN mode */
+        if ( (*CFG_WAN_PORTMAP & IFX_PPA_DEST_LIST_ATM) )   /*DSL WAN mode */
             f_out_vlan_rm_enable = 1;   //  force to remove outer VLAN which is used for PVCs differentiation for normal path
     }
 
-    ppa_lock_get(p_lock);
+    action.new_port           = new_port;
+    action.new_dest_mac54     = (((uint32_t)new_mac[0] & 0xFF) << 8) | ((uint32_t)new_mac[1] & 0xFF);
+    action.new_dest_mac30     = (((uint32_t)new_mac[2] & 0xFF) << 24) | (((uint32_t)new_mac[3] & 0xFF) << 16) | (((uint32_t)new_mac[4] & 0xFF) << 8) | ((uint32_t)new_mac[5] & 0xFF);
+    action.new_ip             = new_ip;
+    action.rout_type          = route_type;
+    action.new_dscp           = new_dscp;
+    action.mtu_ix             = mtu_ix < MAX_MTU_ENTRIES ? mtu_ix : 0;
+    action.in_vlan_ins        = f_vlan_ins_enable ? 1 : 0;
+    action.in_vlan_rm         = f_vlan_rm_enable ? 1 : 0;
+    action.new_dscp_en        = f_new_dscp_enable ? 1 : 0;
+    action.protocol           = f_is_tcp ? 1 : 0;
+    action.dest_list          = dest_list; 
+    action.pppoe_mode         = pppoe_mode ? 1 : 0;
+    if ( f_is_lan && pppoe_mode )
+        action.pppoe_ix       = pppoe_ix < MAX_PPPOE_ENTRIES ? pppoe_ix : 0;
+    action.new_src_mac_ix     = new_src_mac_ix < MAX_MAC_ENTRIES ? new_src_mac_ix : 0;
+    action.new_in_vci         = f_vlan_ins_enable ? new_vci : 0;
+    action.out_vlan_ix        = f_out_vlan_ins_enable ? out_vlan_ix : 0;
+    action.out_vlan_ins       = f_out_vlan_ins_enable ? 1 : 0;
+    action.out_vlan_rm        = f_out_vlan_rm_enable ? 1 : 0;
+    if(tunnel_idx & 0x01){
+        if(f_is_lan){
+             action.encap_tunnel = 1;
+             action.tnnl_hdr_idx = (tunnel_idx >> 1) & 0x03;
+        }else{
+             action.encap_tunnel = 1; //do decap actually, so don't need tunnel idx
+        }
+    }
+    if ( f_is_lan )
+        action.mpoa_type      = WRX_QUEUE_CONFIG((dslwan_qid >> 8) & 0xFF)->mpoa_type;
+    action.dest_qid         = dslwan_qid & 0xFF;
+
+    compare.src_ip            = src_ip;
+    compare.dest_ip           = dst_ip;
+    compare.src_port          = src_port;
+    compare.dest_port         = dst_port;
+
+    ppe_lock_get(p_lock);
     occupation = p_occupation[hash];
     if ( occupation == (uint16_t)~0 )
     {
@@ -1410,7 +1505,7 @@ int32_t add_routing_entry(uint32_t f_is_lan,
             if ( p_occupation[MAX_HASH_BLOCK + i] != (uint16_t)~0 )
                 goto ADD_ROUTING_ENTRY_GOON;
         //  no empty entry
-        ppa_lock_release(p_lock);
+        ppe_lock_release(p_lock);
         return IFX_EAGAIN;
 
 ADD_ROUTING_ENTRY_GOON:
@@ -1437,50 +1532,21 @@ ADD_ROUTING_ENTRY_GOON:
         f_collision = 0;
     }
 
-    action.new_port           = new_port;
-    action.new_dest_mac54     = (((uint32_t)new_mac[0] & 0xFF) << 8) | ((uint32_t)new_mac[1] & 0xFF);
-    action.new_dest_mac30     = (((uint32_t)new_mac[2] & 0xFF) << 24) | (((uint32_t)new_mac[3] & 0xFF) << 16) | (((uint32_t)new_mac[4] & 0xFF) << 8) | ((uint32_t)new_mac[5] & 0xFF);
-    action.new_ip             = new_ip;
-    action.rout_type          = route_type;
-    action.new_dscp           = new_dscp;
-    action.mtu_ix             = mtu_ix < MAX_MTU_ENTRIES ? mtu_ix : 0;
-    action.in_vlan_ins        = f_vlan_ins_enable ? 1 : 0;
-    action.in_vlan_rm         = f_vlan_rm_enable ? 1 : 0;
-    action.new_dscp_en        = f_new_dscp_enable ? 1 : 0;
-    action.protocol           = f_is_tcp ? 1 : 0;
-    action.dest_list          = IFX_PPA_DEST_LIST_CPU0; //  disable action first by pass packet to CPU0
-    action.pppoe_mode         = pppoe_mode ? 1 : 0;
-    if ( f_is_lan && pppoe_mode )
-        action.pppoe_ix       = pppoe_ix < MAX_PPPOE_ENTRIES ? pppoe_ix : 0;
-    action.new_src_mac_ix     = new_src_mac_ix < MAX_MAC_ENTRIES ? new_src_mac_ix : 0;
-    action.new_in_vci         = f_vlan_ins_enable ? new_vci : 0;
-    action.out_vlan_ix        = f_out_vlan_ins_enable ? out_vlan_ix : 0;
-    action.out_vlan_ins       = f_out_vlan_ins_enable ? 1 : 0;
-    action.out_vlan_rm        = f_out_vlan_rm_enable ? 1 : 0;
-    if ( f_is_lan )
-        action.mpoa_type      = WRX_QUEUE_CONFIG((dslwan_qid >> 8) & 0xFF)->mpoa_type;
-    action.dest_qid         = dslwan_qid & 0xFF;
-
-    compare.src_ip            = src_ip;
-    compare.dest_ip           = dst_ip;
-    compare.src_port          = src_port;
-    compare.dest_port         = dst_port;
-
     if ( f_is_lan)
     {
         if ( f_collision )
         {
             pcompare = ROUT_LAN_COLL_CMP_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
             paction  = ROUT_LAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-            phit = ROUT_LAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-            hitbit = ~(1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F)));
+            phit     = ROUT_LAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
+            hitbit   = ~(1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F)));
         }
         else
         {
             pcompare = ROUT_LAN_HASH_CMP_TBL(entry);
             paction  = ROUT_LAN_HASH_ACT_TBL(entry);
-            phit = ROUT_LAN_HASH_HIT_STAT_TBL(entry >> 5);
-            hitbit = ~(1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F)));
+            phit     = ROUT_LAN_HASH_HIT_STAT_TBL(entry >> 5);
+            hitbit   = ~(1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F)));
         }
     }
     else
@@ -1489,35 +1555,33 @@ ADD_ROUTING_ENTRY_GOON:
         {
             pcompare = ROUT_WAN_COLL_CMP_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
             paction  = ROUT_WAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-            phit = ROUT_WAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-            hitbit = ~(1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F)));
+            phit     = ROUT_WAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
+            hitbit   = ~(1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F)));
         }
         else
         {
             pcompare = ROUT_WAN_HASH_CMP_TBL(entry);
             paction  = ROUT_WAN_HASH_ACT_TBL(entry);
-            phit = ROUT_WAN_HASH_HIT_STAT_TBL(entry >> 5);
-            hitbit = ~(1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F)));
+            phit     = ROUT_WAN_HASH_HIT_STAT_TBL(entry >> 5);
+            hitbit   = ~(1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F)));
         }
     }
 
-    *pcompare = compare;
-    *paction = action;
-
     //  before enable this entry, clear hit status
-    sys_flag = ppa_disable_int();
+    *pcompare = compare;
+    *paction  = action;    
     *phit &= hitbit;
-    paction->dest_list = dest_list;
+    wmb();    
     paction->entry_vld = 1;         //  enable this entry finally
-    ppa_enable_int(sys_flag);
 
-    ppa_lock_release(p_lock);
+    ppe_lock_release(p_lock);
 
     if ( f_is_lan )
         entry |= 0x80000000;    //  bit 31: 0 - WAN, 1 - LAN
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
+    if( collion_flag ) *collion_flag = f_collision;
 
     return IFX_SUCCESS;
 }
@@ -1546,11 +1610,15 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                                uint32_t f_out_vlan_rm_enable,
                                uint32_t dslwan_qid,
                                uint32_t dest_list,
-                               uint32_t *p_entry)
+                               uint32_t tunnel_idx,
+                               uint32_t *p_entry,
+                               uint8_t *collion_flag)
 {
     uint32_t src_ip_entry, dst_ip_entry, entry;
     int32_t ret = IFX_FAILURE;
+    struct gen_mode_cfg1 gen_mode_cfg1=*GEN_MODE_CFG1;
 
+    if( !gen_mode_cfg1.ipv6_acc_en  ) return ret;
     if ( add_ipv6_ip_entry(src_ip, &src_ip_entry) != 0 )
         goto ADD_SRC_IP_FAIL;
 
@@ -1581,7 +1649,9 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                            f_out_vlan_rm_enable,
                            dslwan_qid,
                            dest_list,
-                           &entry)) != IFX_SUCCESS )
+                           tunnel_idx,
+                           &entry,
+                           collion_flag)) != IFX_SUCCESS )
         goto ADD_ROUTING_ENTRY_FAIL;
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
@@ -1606,7 +1676,7 @@ ADD_SRC_IP_FAIL:
  */
 void del_routing_entry(uint32_t entry)
 {
-    PPA_LOCK *p_lock;
+    PPE_LOCK *p_lock;
     volatile struct rout_forward_action_tbl *paction;
     volatile struct rout_forward_compare_tbl *pcompare;
     uint16_t *p_occupation;
@@ -1644,7 +1714,7 @@ void del_routing_entry(uint32_t entry)
         }
     }
 
-    ppa_lock_get(p_lock);
+    ppe_lock_get(p_lock);
     if ( g_ipv6_acc_en != 0 )
     {
         src_ip_entry = pcompare->src_ip & 0xFF;
@@ -1655,7 +1725,7 @@ void del_routing_entry(uint32_t entry)
     ppa_memset((void *)pcompare, 0, sizeof(*pcompare));
     ppa_memset((void *)paction, 0, sizeof(*paction));
     p_occupation[entry >> 4] &= ~(1 << (entry & 0x0F));
-    ppa_lock_release(p_lock);
+    ppe_lock_release(p_lock);
 
     if ( g_ipv6_acc_en != 0 )
     {
@@ -1730,7 +1800,7 @@ int32_t update_routing_entry(uint32_t entry,
                              uint32_t dest_list,
                              uint32_t flags)
 {
-    PPA_LOCK *p_lock;
+    PPE_LOCK *p_lock;
     uint16_t *p_occupation;
     volatile struct rout_forward_action_tbl *paction;
     struct rout_forward_action_tbl action;
@@ -1759,11 +1829,11 @@ int32_t update_routing_entry(uint32_t entry,
         f_out_vlan_rm_enable = 1;   //  force to remove outer VLAN which is used for PVCs differentiation for normal path
     }
 
-    ppa_lock_get(p_lock);
+    ppe_lock_get(p_lock);
 
     if ( !(p_occupation[entry >> 4] & (1 << (entry & 0x0F))) )
     {
-        ppa_lock_release(p_lock);
+        ppe_lock_release(p_lock);
         return IFX_EINVAL;
     }
 
@@ -1853,10 +1923,292 @@ int32_t update_routing_entry(uint32_t entry,
     paction->dest_list = dest_list;
     paction->entry_vld = 1;
 
-    ppa_lock_release(p_lock);
+    ppe_lock_release(p_lock);
 
     return IFX_SUCCESS;
 }
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+/*!
+  \fn int32_t add_capwap_entry(uint8_t directpath_portid, 
+                        uint8_t f_ipv6,
+                        uint8_t qid, 
+                        uint16_t dest_ifid,
+                        uint8_t *dst_mac, 
+                        uint8_t *src_mac, 
+                        uint8_t tos, 
+                        uint8_t ttl, 
+                        uint32_t source_ip, 
+                        uint32_t dest_ip, 
+                        uint16_t ip_chksum, 
+                        uint16_t source_port,
+                        uint16_t dest_port, 
+                        uint16_t udp_chksum, 
+                        uint8_t rid, 
+                        uint8_t wbid,
+                        uint8_t t_flag,
+                        uint32_t max_frg_size,
+                        uint32_t *p_entry)
+  \ingroup AMAZON_S_PPA_PPE_A5_HAL_GLOBAL_FUNCTIONS
+  \brief add one capwap entry
+  \param f_ipv6                 Is IPv6 or IPv4 header ? 
+  \param qid                    destination Queue ID (Switch Queue)
+  \param dest_ifid              destination ports, bit 0: eth0, bit 1: eth1
+  \param dst_mac                destination mac 
+  \param src_mac                source mac 
+  \param tos                    IP ToS 
+  \param ttl                    TTL 
+  \param source_ip              source IP address
+  \param dest_ip                destination IP address
+  \param ip_chksum              IP checksum 
+  \param source_port            Source port 
+  \param dest_port              Destination port 
+  \param udp_chksum             UDP checksum 
+  \param rid                    CAPWAP rid 
+  \param wbid                   CAPWAP wbid 
+  \param t_flag                 CAPWAP T Flag 
+  \param max_frg_size           Maximum fragment size 
+  \param p_entry                a data pointer to get entry number
+  \return 0: OK, otherwise: fail
+ */
+int32_t add_capwap_entry(uint8_t directpath_portid, 
+                        uint8_t f_ipv6,
+                        uint8_t qid, 
+                        uint16_t dest_ifid,
+                        uint8_t *dst_mac, 
+                        uint8_t *src_mac, 
+                        uint8_t tos, 
+                        uint8_t ttl, 
+                        uint32_t source_ip, 
+                        uint32_t dest_ip, 
+                        uint16_t ip_chksum, 
+                        uint16_t source_port,
+                        uint16_t dest_port, 
+                        uint16_t udp_chksum, 
+                        uint8_t rid, 
+                        uint8_t wbid,
+                        uint8_t t_flag,
+                        uint32_t max_frg_size,
+                        uint32_t *p_entry)
+{
+    uint32_t entry;
+    uint32_t bit;
+
+
+    /*
+     *  find empty entry
+     */
+
+
+    ppe_lock_get(&g_capwap_lock);
+   
+    entry = directpath_portid - 3;
+    bit = 1 << entry;
+
+    *CAPWAP_CONFIG = ( *CAPWAP_CONFIG | (bit << 3) ); 
+    /*  0h  */
+//    unsigned int    us_max_frag_size    :16;
+    CAPWAP_CONFIG_TBL(entry)->us_max_frag_size = max_frg_size;
+//    unsigned int    us_dest_list        :8;
+    CAPWAP_CONFIG_TBL(entry)->us_dest_list = dest_ifid;
+//    unsigned int    qid                 :4;
+    CAPWAP_CONFIG_TBL(entry)->qid = qid;
+//    unsigned int    is_ipv4header       :1;
+    //CAPWAP_CONFIG_TBL(entry)->is_ipv4header= 0x1;
+    CAPWAP_CONFIG_TBL(entry)->is_ipv4header= f_ipv6 ? 0 : 1;
+//    unsigned int    acc_en              :1; 
+    CAPWAP_CONFIG_TBL(entry)->acc_en = 0x1;
+
+
+    /*  5h  */
+    //unsigned int    da_mac_hi;           
+    CAPWAP_CONFIG_TBL(entry)->da_mac_hi = ( (*(dst_mac + 0) << 24) | (*(dst_mac + 1) << 16) | (*(dst_mac + 2) << 8) | *(dst_mac + 3) );
+    
+    /*  6h  */
+    //unsigned int    da_mac_lo           :16;
+    CAPWAP_CONFIG_TBL(entry)->da_mac_lo =( (*(dst_mac + 4) << 8) | *(dst_mac + 5) );
+    //unsigned int    sa_mac_hi           :16; 
+    CAPWAP_CONFIG_TBL(entry)->sa_mac_hi =( (*(src_mac + 0) << 8) | *(src_mac + 1) );
+    
+    /*  7h  */
+    //unsigned int    sa_mac_lo           ; 
+    CAPWAP_CONFIG_TBL(entry)->sa_mac_lo =( (*(src_mac + 2) << 24) | (*(src_mac + 3) << 16) | (*(src_mac + 4) << 8) | *(src_mac + 5) );
+;
+
+    /*  8h  */
+    //unsigned int    eth_type            :16; 
+    CAPWAP_CONFIG_TBL(entry)->eth_type = ETHER_TYPE;
+    //unsigned int    ver                 :4;
+    CAPWAP_CONFIG_TBL(entry)->ver = IP_VERSION;
+    //unsigned int    header_len          :4;
+    CAPWAP_CONFIG_TBL(entry)->header_len = IP_HEADER_LEN;
+    //unsigned int    tos                 :8;
+    CAPWAP_CONFIG_TBL(entry)->tos = tos;
+    
+    /*  9h  */
+    //unsigned int    total_len           :16 
+    CAPWAP_CONFIG_TBL(entry)->total_len = IP_TOTAL_LEN;
+    //unsigned int    identifier          :16
+    CAPWAP_CONFIG_TBL(entry)->identifier = IP_IDENTIFIER;
+   
+    /*  10h  */
+    //unsigned int    ip_flags            :3 
+    CAPWAP_CONFIG_TBL(entry)->ip_flags = IP_FLAG;
+    //unsigned int    ip_frag_off         :13
+    CAPWAP_CONFIG_TBL(entry)->ip_frag_off = IP_FRAG_OFF;
+    //unsigned int    ttl                 :8
+    CAPWAP_CONFIG_TBL(entry)->ttl = ttl; 
+    //unsigned int    protocol            :8
+    CAPWAP_CONFIG_TBL(entry)->protocol = IP_PROTO_UDP;
+
+    /*  11h  */
+    //unsigned int    ip_checksum         :16 
+    CAPWAP_CONFIG_TBL(entry)->ip_checksum =ip_chksum;
+    //unsigned int    src_ip_hi           :16 
+    CAPWAP_CONFIG_TBL(entry)->src_ip_hi = (source_ip >> 16) & 0xFFFF;
+    
+    /*  12h  */
+    //unsigned int    src_ip_lo           :16 
+    CAPWAP_CONFIG_TBL(entry)->src_ip_lo = source_ip & 0xFFFF;
+    //unsigned int    dst_ip_hi           :16 
+    CAPWAP_CONFIG_TBL(entry)->dst_ip_hi = (dest_ip >> 16) & 0xFFFF;
+   
+    /*  13h  */
+    //unsigned int    dst_ip_lo           :16 
+    CAPWAP_CONFIG_TBL(entry)->dst_ip_lo = dest_ip & 0xFFFF;
+    //unsigned int    src_port            :16 
+    CAPWAP_CONFIG_TBL(entry)->src_port = source_port;
+   
+    /*  14h  */
+    //unsigned int    dst_port            :16 
+    CAPWAP_CONFIG_TBL(entry)->dst_port = dest_port;
+    //unsigned int    udp_ttl_len         :16 
+    CAPWAP_CONFIG_TBL(entry)->udp_ttl_len = UDP_TOTAL_LENGTH;
+   
+    /*  15h  */
+    //unsigned int    udp_checksum        :16 
+    CAPWAP_CONFIG_TBL(entry)->udp_checksum = udp_chksum;
+    //unsigned int    preamble            :8 
+    CAPWAP_CONFIG_TBL(entry)->preamble = CAPWAP_PREAMBLE;
+    //unsigned int    hlen                :5 
+    CAPWAP_CONFIG_TBL(entry)->hlen = CAPWAP_HDLEN;
+    //unsigned int    rid_hi              :3 
+    CAPWAP_CONFIG_TBL(entry)->rid_hi = (rid >> 2) & 0x7;
+   
+    /*  16h  */
+    //unsigned int    rid_lo              :2 
+    CAPWAP_CONFIG_TBL(entry)->rid_lo = rid & 0x3;
+    //unsigned int    wbid                :5 
+    CAPWAP_CONFIG_TBL(entry)->wbid = wbid;
+    //unsigned int    t_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->t_flag = t_flag;
+    //unsigned int    f_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->f_flag = CAPWAP_F_FLAG;
+    //unsigned int    l_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->l_flag = CAPWAP_L_FLAG;
+    //unsigned int    w_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->w_flag = CAPWAP_W_FLAG;
+    //unsigned int    m_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->m_flag = CAPWAP_M_FLAG;
+    //unsigned int    k_flag              :1 
+    CAPWAP_CONFIG_TBL(entry)->k_flag = CAPWAP_K_FLAG;
+    //unsigned int    flags               :3 
+    CAPWAP_CONFIG_TBL(entry)->flags = CAPWAP_FLAGS;
+    //unsigned int    frag_id             :16 
+    CAPWAP_CONFIG_TBL(entry)->frag_id = CAPWAP_FRAG_ID;
+   
+    /*  17h  */
+    //unsigned int    frag_off            :13 
+    CAPWAP_CONFIG_TBL(entry)->frag_off = CAPWAP_FRAG_OFF;
+    //unsigned int    capwap_rsw          :3 
+    //unsigned int    payload             :16 
+  
+    wmb();
+
+    ppe_lock_release(&g_capwap_lock);
+
+    ASSERT(p_entry != NULL, "p_entry == NULL");
+
+    *p_entry = entry;
+    
+    return IFX_SUCCESS;
+}
+
+/*!
+  \fn void del_capwap_entry(uint32_t entry)
+  \ingroup AMAZON_S_PPA_PPE_A5_HAL_GLOBAL_FUNCTIONS
+  \brief delete one capwap entry
+  \param entry  entry number got from function call "add_capwap_entry"
+  \return no return value
+ */
+void del_capwap_entry(uint32_t entry)
+{
+    if ( entry < g_capwap_entries )
+    {
+        volatile uint32_t *p;
+
+        ppe_lock_get(&g_capwap_lock);
+
+        p= (volatile uint32_t *)CAPWAP_CONFIG_TBL(entry);
+        p[17] = 0;
+        p[16] = 0;
+        p[15] = 0;
+        p[14] = 0;
+        p[13] = 0;
+        p[12] = 0;
+        p[11] = 0;
+        p[10] = 0;
+        p[9] = 0;
+        p[8] = 0;
+        p[7] = 0;
+        p[6] = 0;
+        p[5] = 0;
+        p[4] = 0;
+        p[3] = 0;
+        p[2] = 0;
+        p[1] = 0;
+        p[0] = 0;
+
+        g_capwap_entry_occupation[entry >> 3] &= ~(1 << (entry & 0x7));
+
+        entry = (1 << (entry & 0x7));
+        *CAPWAP_CONFIG = ( *CAPWAP_CONFIG & ~(entry  << 3) ); 
+
+        ppe_lock_release(&g_capwap_lock);
+    }
+}
+
+
+/*!
+  \fn void get_capwap_mib(uint32_t entry, uint32_t *ds_mib, uint32_t *us_mib)
+  \ingroup AMAZON_S_PPA_PPE_A5_HAL_GLOBAL_FUNCTIONS
+  \brief Get CAPWAP DS and US MIB 
+  \param entry  entry number got from function call "add_wan_mc_entry"
+  \param ds_mib  CAPWAP DS MIB"
+  \param us_mib  CAPWAP US MIB"
+  \return no return value
+ */
+void get_capwap_mib(uint32_t entry, uint32_t *ds_mib, uint32_t *us_mib)
+{
+    if ( entry < g_capwap_entries )
+    {
+        volatile uint32_t *p;
+
+        ppe_lock_get(&g_capwap_lock);
+
+        p= (volatile uint32_t *)CAPWAP_CONFIG_TBL(entry);
+
+        *ds_mib = CAPWAP_CONFIG_TBL(entry)->ds_mib;
+        *us_mib = CAPWAP_CONFIG_TBL(entry)->us_mib;
+
+        ppe_lock_release(&g_capwap_lock);
+    }
+}
+
+
+
+#endif
+
 
 /*!
   \fn int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
@@ -1890,6 +2242,9 @@ int32_t update_routing_entry(uint32_t entry,
   \param new_dscp               new DSCP value
   \param dest_qid               destination Queue ID (Switch Queue)
   \param dest_list              destination ports, bit 0: eth0, bit 1: eth1
+  \param route_type      bridge or route
+  \param src_ip_compare   source IP address
+  \param f_tunnel_rm_enable  remove tunnel(6RD/DSLITE) header
   \param p_entry                a data pointer to get entry number
   \return 0: OK, otherwise: fail
  */
@@ -1908,9 +2263,13 @@ int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
                          uint32_t dest_qid,
                          uint32_t dest_list,
                          uint32_t route_type,
+                         uint32_t src_ip_compare,
+                         uint32_t f_tunnel_rm_enable,
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+                         uint8_t sample_en,
+#endif
                          uint32_t *p_entry)
 {
-    uint32_t sys_flag;
     uint32_t entry;
     struct wan_rout_multicast_cmp_tbl compare = {0};
     struct wan_rout_multicast_act_tbl action = {0};
@@ -1932,8 +2291,30 @@ int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
     //    dest_list &= IFX_PPA_DEST_LIST_NO_REMAP;
 
     //if ( GEN_MODE_CFG1->sys_cfg == 0 /* DSL WAN mode */ )
-    if( g_wan_itf & IFX_PPA_DEST_LIST_ATM) /*DSL WAN mode */
+    if ( (*CFG_WAN_PORTMAP & IFX_PPA_DEST_LIST_ATM) )   /*DSL WAN mode */
         f_out_vlan_rm_enable = 1;   //  force to remove outer VLAN which is used for PVCs differentiation for normal path
+
+    compare.wan_dest_ip   = dest_ip_compare;
+    compare.wan_src_ip    = src_ip_compare;
+
+    action.rout_type      = route_type;  //sgh add to support multicast bridging/routing feature
+    action.new_dscp       = f_new_dscp_en ? new_dscp : 0;
+    action.in_vlan_ins    = f_vlan_ins_enable ? 1 : 0;
+    action.in_vlan_rm     = f_vlan_rm_enable ? 1 : 0;
+    action.new_dscp_en    = f_new_dscp_en ? 1 : 0;
+    action.new_src_mac_en = f_src_mac_enable ? 1 : 0;
+    action.dest_list      = dest_list;
+    action.pppoe_mode     = pppoe_mode ? 1 : 0;
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+    action.sample_en      = sample_en ? 1 : 0;
+#endif
+    action.new_src_mac_ix = f_src_mac_enable ? src_mac_ix : 0;
+    action.new_in_vci     = f_vlan_ins_enable ? new_vci : 0;
+    action.out_vlan_ix    = f_out_vlan_ins_enable ? out_vlan_ix : 0;
+    action.out_vlan_ins   = f_out_vlan_ins_enable ? 1 : 0;
+    action.out_vlan_rm    = f_out_vlan_rm_enable? 1 : 0;
+    action.tunnel_rm      = f_tunnel_rm_enable ? 1 : 0;
+    action.dest_qid       = dest_qid;
 
     /*
      *  find empty entry
@@ -1941,13 +2322,13 @@ int32_t add_wan_mc_entry(uint32_t dest_ip_compare,
 
     entries = (g_wan_mc_entries + BITSIZEOF_UINT32 - 1) / BITSIZEOF_UINT32;
 
-    ppa_lock_get(&g_wan_mc_lock);
+    ppe_lock_get(&g_wan_mc_lock);
 
     for ( i = 0; i < entries; i++ )
         if ( g_wan_mc_entry_occupation[i] != ~0 )
             goto ADD_WAN_MC_ENTRY_GOON;
     //  no empty entry
-    ppa_lock_release(&g_wan_mc_lock);
+    ppe_lock_release(&g_wan_mc_lock);
     return IFX_EAGAIN;
 
 ADD_WAN_MC_ENTRY_GOON:
@@ -1960,33 +2341,13 @@ ADD_WAN_MC_ENTRY_GOON:
     }
     g_wan_mc_entry_occupation[i] |= bit;
 
-    compare.wan_dest_ip = dest_ip_compare;
-
-    action.rout_type      = route_type;  //sgh add to support multicast bridging/routing feature
-    action.new_dscp       = f_new_dscp_en ? new_dscp : 0;
-    action.in_vlan_ins    = f_vlan_ins_enable ? 1 : 0;
-    action.in_vlan_rm     = f_vlan_rm_enable ? 1 : 0;
-    action.new_dscp_en    = f_new_dscp_en ? 1 : 0;
-    action.new_src_mac_en = f_src_mac_enable ? 1 : 0;
-    action.dest_list      = IFX_PPA_DEST_LIST_CPU0;
-    action.pppoe_mode     = pppoe_mode ? 1 : 0;
-    action.new_src_mac_ix = f_src_mac_enable ? src_mac_ix : 0;
-    action.new_in_vci     = f_vlan_ins_enable ? new_vci : 0;
-    action.out_vlan_ix    = f_out_vlan_ins_enable ? out_vlan_ix : 0;
-    action.out_vlan_ins   = f_out_vlan_ins_enable ? 1 : 0;
-    action.out_vlan_rm    = f_out_vlan_rm_enable? 1 : 0;
-    action.dest_qid       = dest_qid;
-
     *ROUT_WAN_MC_CMP_TBL(entry) = compare;
     *ROUT_WAN_MC_ACT_TBL(entry) = action;
-
-    sys_flag = ppa_disable_int();
     *ROUT_WAN_MC_HIT_STAT_TBL(entry >> 5) &= ~(1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F)));
-    ROUT_WAN_MC_ACT_TBL(entry)->dest_list = dest_list;
+    wmb();
     ROUT_WAN_MC_ACT_TBL(entry)->entry_vld = 1;
-    ppa_enable_int(sys_flag);
-
-    ppa_lock_release(&g_wan_mc_lock);
+    
+    ppe_lock_release(&g_wan_mc_lock);
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
@@ -2007,21 +2368,30 @@ void del_wan_mc_entry(uint32_t entry)
     {
         volatile uint32_t *p;
 
-        ppa_lock_get(&g_wan_mc_lock);
+        ppe_lock_get(&g_wan_mc_lock);
 
         //  disable entry
         ROUT_WAN_MC_ACT_TBL(entry)->entry_vld = 0;
         ROUT_WAN_MC_ACT_TBL(entry)->dest_list = IFX_PPA_DEST_LIST_CPU0;
 
         ROUT_WAN_MC_CMP_TBL(entry)->wan_dest_ip = 0;
+        ROUT_WAN_MC_CMP_TBL(entry)->wan_src_ip  = 0;
+
+        //Clear Mib counter
+        *ROUT_WAN_MC_CNT(entry) = 0;
 
         p = (volatile uint32_t *)ROUT_WAN_MC_ACT_TBL(entry);
         p[1] = 0;
         p[0] = 0;
 
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+        //Clear RTP MIB
+        p = (volatile uint32_t *)MULTICAST_RTP_MIB_TBL(entry);
+        p[0] = 0;
+#endif    
         g_wan_mc_entry_occupation[entry >> 5] &= ~(1 << (entry & 0x1F));
 
-        ppa_lock_release(&g_wan_mc_lock);
+        ppe_lock_release(&g_wan_mc_lock);
     }
 }
 
@@ -2041,7 +2411,7 @@ void del_wan_mc_entry(uint32_t entry)
                             uint32_t dest_qid,
                             uint32_t dest_list,
                             uint32_t flags)
-  \ingroup AMAZON_S_PPA_PPE_A5_HAL_COMPILE_PARAMS
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
   \brief update one multicast routing entry
   \param entry                  entry number got from function call "add_wan_mc_entry"
   \param f_vlan_ins_enable      insert inner VLAN tag
@@ -2074,17 +2444,18 @@ int32_t update_wan_mc_entry(uint32_t entry,
                             uint32_t dest_qid,
                             uint32_t dest_list,
                             uint32_t flags)
+
 {
     struct wan_rout_multicast_act_tbl action;
 
     if ( entry >= g_wan_mc_entries )
         return IFX_EINVAL;
 
-    ppa_lock_get(&g_wan_mc_lock);
+    ppe_lock_get(&g_wan_mc_lock);
 
     if ( !(g_wan_mc_entry_occupation[entry >> 5] & (1 << (entry & 0x1F))) )
     {
-        ppa_lock_release(&g_wan_mc_lock);
+        ppe_lock_release(&g_wan_mc_lock);
         return IFX_EINVAL;
     }
 
@@ -2152,10 +2523,86 @@ int32_t update_wan_mc_entry(uint32_t entry,
     ROUT_WAN_MC_ACT_TBL(entry)->dest_list = dest_list;
     ROUT_WAN_MC_ACT_TBL(entry)->entry_vld = 1;
 
-    ppa_lock_release(&g_wan_mc_lock);
+    ppe_lock_release(&g_wan_mc_lock);
 
     return IFX_SUCCESS;
 }
+
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+/*!
+  \fn int32_t set_wan_mc_rtp(uint32_t entry,
+                             uint8_t  sample_en)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief update one multicast routing entry
+  \param entry                  entry number got from function call "set_wan_mc_rtp"
+  \param sample_en              RTP sampling enable/disable flag 
+  \return 0: OK, otherwise: fail
+ */
+
+int32_t set_wan_mc_rtp(uint32_t entry,
+                       uint8_t  sample_en)
+{
+
+    if ( entry >= g_wan_mc_entries )
+        return IFX_EINVAL;
+
+    ppe_lock_get(&g_wan_mc_lock);
+
+    if ( !(g_wan_mc_entry_occupation[entry >> 5] & (1 << (entry & 0x1F))) )
+    {
+        ppe_lock_release(&g_wan_mc_lock);
+        return IFX_EINVAL;
+    }
+
+    ROUT_WAN_MC_ACT_TBL(entry)->entry_vld = 0;
+
+    ROUT_WAN_MC_ACT_TBL(entry)->sample_en = sample_en ? 1 : 0;
+  
+    ROUT_WAN_MC_ACT_TBL(entry)->entry_vld = 1;
+
+    ppe_lock_release(&g_wan_mc_lock);
+
+    return IFX_SUCCESS;
+}
+
+
+/*!
+  \fn int32_t get_wan_mc_rtp_sampling_cnt(uint32_t entry,
+                                    uint32_t *rtp_pkt_cnt,
+                                    uint32_t *rtp_seq_num)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief Read RTP mib [packet count, sequence number] per multicast routing entry
+  \param entry                  Index to multicast rtp mib table
+  \param rtp_pkt_cnt            RTP packet count 
+  \param rtp_seq_num            RTP sequence number 
+  \return 0: OK, otherwise: fail
+ */
+
+int32_t get_wan_mc_rtp_sampling_cnt(uint32_t entry,
+                                    uint32_t *rtp_pkt_cnt,
+                                    uint32_t *rtp_seq_num)
+{
+    struct rtp_sampling_cnt rtp_mib;   
+
+    if ( entry >= g_wan_mc_entries )
+        return IFX_EINVAL;
+
+    ppe_lock_get(&g_wan_mc_lock);
+    if ( !(g_wan_mc_entry_occupation[entry >> 5] & (1 << (entry & 0x1F))) )
+    {
+        ppe_lock_release(&g_wan_mc_lock);
+        return IFX_EINVAL;
+    }
+    rtp_mib= *MULTICAST_RTP_MIB_TBL(entry);
+    *rtp_pkt_cnt = rtp_mib.pkt_cnt;
+    *rtp_seq_num = rtp_mib.seq_no;
+
+    ppe_lock_release(&g_wan_mc_lock);
+
+    return IFX_SUCCESS;
+}
+
+#endif
 
 /*!
   \fn int32_t get_dest_ip_from_wan_mc_entry(uint32_t entry,
@@ -2190,9 +2637,9 @@ int32_t add_bridging_entry(uint32_t port,
     int idx;
     uint32_t ret = 0;
     const uint32_t fid = 1;
-	const uint32_t portid = 6; //cpu port
-	const uint32_t st_entry = 1; //static entry
-	const uint32_t agetime = 3;
+    const uint32_t portid = 6; //cpu port
+    const uint32_t st_entry = 1; //static entry
+    const uint32_t agetime = 3;
     //uint32_t sys_flag;
 
     *p_entry = ~0;
@@ -2217,13 +2664,13 @@ int32_t add_bridging_entry(uint32_t port,
 
     idx = BRIDGING_SESSION_LIST_HASH_VALUE(p_item->mac0);
 
-    ppa_lock_get(&g_mac_tbl_lock);
+    ppe_lock_get(&g_mac_tbl_lock);
 
     for ( p_search_item = g_mac_tbl_hash[idx]; p_search_item; p_search_item = p_search_item->next )
         if ( p_search_item->mac0 == p_item->mac0 && p_search_item->mac1 == p_item->mac1 )
         {
             p_search_item->ref++;
-            ppa_lock_release(&g_mac_tbl_lock);
+            ppe_lock_release(&g_mac_tbl_lock);
             *p_entry = (uint32_t)p_search_item;
             ppa_mem_cache_free(p_item, g_mac_tbl_item_cache);
             return IFX_SUCCESS;
@@ -2242,7 +2689,7 @@ int32_t add_bridging_entry(uint32_t port,
 
     if ( ret != IFX_SUCCESS)
     {
-        ppa_lock_release(&g_mac_tbl_lock);
+        ppe_lock_release(&g_mac_tbl_lock);
         ppa_mem_cache_free(p_item, g_mac_tbl_item_cache);
         return IFX_FAILURE;
     }
@@ -2250,7 +2697,7 @@ int32_t add_bridging_entry(uint32_t port,
     {
         p_item->next = g_mac_tbl_hash[idx];
         g_mac_tbl_hash[idx] = p_item;
-        ppa_lock_release(&g_mac_tbl_lock);
+        ppe_lock_release(&g_mac_tbl_lock);
         p_item->timestamp = ppa_get_time_in_10msec();
         *p_entry = (uint32_t)p_item;
         return IFX_SUCCESS;
@@ -2273,7 +2720,7 @@ void del_bridging_entry(uint32_t entry)
     idx = BRIDGING_SESSION_LIST_HASH_VALUE(p_item->mac0);
     p_prev = NULL;
 
-    ppa_lock_get(&g_mac_tbl_lock);
+    ppe_lock_get(&g_mac_tbl_lock);
     for ( p_search_item = g_mac_tbl_hash[idx]; p_search_item; p_search_item = p_search_item->next )
     {
         if ( p_search_item == p_item )
@@ -2284,7 +2731,7 @@ void del_bridging_entry(uint32_t entry)
                     g_mac_tbl_hash[idx] = p_item->next;
                 else
                     p_prev->next = p_item->next;
-                ppa_lock_release(&g_mac_tbl_lock);
+                ppe_lock_release(&g_mac_tbl_lock);
 
 #if 0
                 //sys_flag = ppa_disable_int();
@@ -2303,7 +2750,207 @@ void del_bridging_entry(uint32_t entry)
         }
         p_prev = p_search_item;
     }
-    ppa_lock_release(&g_mac_tbl_lock);
+    ppe_lock_release(&g_mac_tbl_lock);
+}
+
+/*!
+  \fn add_6rd_tunnel_entry(struct net_device *dev,
+                                        uint32_t *tunnel_idx)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief add tunnel ID
+  \param dev     tunnel device
+  \param tunnel_idx          a data pointer to get tunnel id
+  \return 0: OK, otherwise: fail
+ */
+
+uint32_t add_6rd_tunnel_entry(struct net_device *dev, uint32_t *tunnel_idx)
+{
+    uint32_t entry;
+    uint32_t empty_entry = MAX_6RD_TUNNEL_ENTRIES;
+    volatile struct iphdr *iph;
+    uint32_t ret;
+    struct ip_tunnel *t;
+
+    ASSERT(dev->type == ARPHRD_SIT, "device is not a sit device");
+    t = (struct ip_tunnel *)netdev_priv(dev);
+
+    ppe_lock_get(&g_6rd_tunnel_lock);
+
+    for(entry = 0; entry < MAX_6RD_TUNNEL_ENTRIES; entry ++){
+        if(!g_6rd_tunnel_counter[entry] && empty_entry >= MAX_6RD_TUNNEL_ENTRIES){
+            empty_entry = entry;
+        }else{
+            iph = (struct iphdr *)TUNNEL_6RD_TBL(entry);
+            if(iph->saddr == t->parms.iph.saddr && iph->daddr == t->parms.iph.daddr){
+                goto ADD_TUNNEL_ENTRY_GOON;
+            }
+        }
+    }
+
+    entry = empty_entry;
+    if(entry >= MAX_6RD_TUNNEL_ENTRIES){
+        ret = IFX_EAGAIN;
+        goto ADD_TUNNEL_ENTRY_FAILURE;
+    }else{
+        ppa_memset((void *)TUNNEL_6RD_TBL(entry), 0, sizeof(struct iphdr));
+        add_tunnel_6rd_header(dev, (struct iphdr *)TUNNEL_6RD_TBL(entry));
+    }
+
+ADD_TUNNEL_ENTRY_GOON:
+    g_6rd_tunnel_counter[entry] ++;
+    ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
+    *tunnel_idx = entry;
+    ppe_lock_release(&g_6rd_tunnel_lock);
+
+    return IFX_SUCCESS;
+
+ADD_TUNNEL_ENTRY_FAILURE:
+    ppe_lock_release(&g_6rd_tunnel_lock);
+    return ret;
+}
+
+/*!
+  \fn void del_6rd_tunnel_entry(uint32_t tunnel_type, uint32_t entry)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief delete tunnel ID
+  \param entry  entry number got from function call "add_tunnel_entry"
+  \return no return value
+ */
+void del_6rd_tunnel_entry(uint32_t entry)
+{
+    if ( entry >= MAX_6RD_TUNNEL_ENTRIES )
+        return;
+
+    ppe_lock_get(&g_6rd_tunnel_lock);
+
+    if ( g_6rd_tunnel_counter[entry] && !--g_6rd_tunnel_counter[entry] ){
+        ppa_memset((void *)TUNNEL_6RD_TBL(entry), 0, sizeof(struct iphdr));
+    }
+
+    ppe_lock_release(&g_6rd_tunnel_lock);
+    return;
+
+}
+
+/*!
+  \fn add_dslite_tunnel_entry(struct net_device *dev,
+                                        uint32_t *tunnel_idx)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief add tunnel ID
+  \param dev     tunnel device
+  \param tunnel_idx          a data pointer to get tunnel id
+  \return 0: OK, otherwise: fail
+ */
+
+uint32_t add_dslite_tunnel_entry(struct net_device *dev, uint32_t *tunnel_idx)
+{
+    uint32_t entry;
+    uint32_t empty_entry = MAX_DSLITE_TUNNEL_ENTRIES;
+    volatile struct ipv6hdr *p_ip6hdr;
+    struct ipv6hdr ip6_hdr={0};
+    uint32_t ret;
+    struct ip6_tnl *t;
+
+    ASSERT(dev->type == ARPHRD_TUNNEL6, "device is not a ip4ip6 device");
+    t = (struct ip6_tnl *)netdev_priv(dev);
+    if(t->parms.proto != IPPROTO_IPIP && t->parms.proto != 0){
+        dbg("ipv6 tunnel, but not dslite");
+        return IFX_FAILURE;
+    }
+
+    ppe_lock_get(&g_dslite_tunnel_lock);
+
+    for(entry = 0; entry < MAX_DSLITE_TUNNEL_ENTRIES; entry ++){
+        if(!g_dslite_tunnel_counter[entry] && empty_entry >= MAX_DSLITE_TUNNEL_ENTRIES){
+            empty_entry = entry;
+        }else{
+            p_ip6hdr = (struct ipv6hdr *)TUNNEL_DSLITE_TBL(entry);
+            if(ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->saddr, &t->parms.laddr) == 0 && ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->daddr, &t->parms.raddr)== 0){
+                goto ADD_TUNNEL_ENTRY_GOON;
+            }
+        }
+    }
+
+    entry = empty_entry;
+    if(entry >= MAX_DSLITE_TUNNEL_ENTRIES){
+        ret = IFX_EAGAIN;
+        goto ADD_TUNNEL_ENTRY_FAILURE;
+    }else{
+        ppa_memset((void *)TUNNEL_DSLITE_TBL(entry), 0, sizeof(struct ipv6hdr));
+        p_ip6hdr = (struct ipv6hdr *)TUNNEL_DSLITE_TBL(entry);
+        ip6_hdr.version = 6;
+        ip6_hdr.hop_limit = t->parms.hop_limit;
+        ip6_hdr.nexthdr = IPPROTO_IPIP;
+        ipv6_addr_copy(&ip6_hdr.saddr, &t->parms.laddr);
+        ipv6_addr_copy(&ip6_hdr.daddr, &t->parms.raddr);
+        *p_ip6hdr = ip6_hdr;
+    }
+
+ADD_TUNNEL_ENTRY_GOON:
+    g_dslite_tunnel_counter[entry] ++;
+    ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
+    *tunnel_idx = entry;
+    ppe_lock_release(&g_dslite_tunnel_lock);
+
+    return IFX_SUCCESS;
+
+ADD_TUNNEL_ENTRY_FAILURE:
+    ppe_lock_release(&g_dslite_tunnel_lock);
+    return ret;
+}
+
+/*!
+  \fn void del_dslite_tunnel_entry(uint32_t tunnel_type, uint32_t entry)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief delete tunnel ID
+  \param entry  entry number got from function call "add_tunnel_entry"
+  \return no return value
+ */
+void del_dslite_tunnel_entry(uint32_t entry)
+{
+    if ( entry >= MAX_DSLITE_TUNNEL_ENTRIES )
+        return;
+
+    ppe_lock_get(&g_dslite_tunnel_lock);
+
+    if ( g_dslite_tunnel_counter[entry] && !--g_dslite_tunnel_counter[entry] ){
+        ppa_memset((void *)TUNNEL_DSLITE_TBL(entry), 0, sizeof(struct ipv6hdr));
+    }
+
+    ppe_lock_release(&g_dslite_tunnel_lock);
+    return;
+
+}
+
+
+
+/*!
+  \fn add_tunnel_6rd_header (struct net_device *dev, struct iphdr *iph)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief add tunnel 6RD(IPv4) header
+  \param dev                    tunnel device
+  \param iph                     a data pointer to fill the iph header including calculate the CRC
+  \param idx                     idx for tunnel header array
+  \return void
+ */
+
+void add_tunnel_6rd_header(struct net_device *dev, volatile struct iphdr *iph)
+{
+    struct ip_tunnel  *t = (struct ip_tunnel *)netdev_priv(dev);
+
+    ASSERT(iph != NULL, "iph == NULL");
+
+    iph->version        = 4;
+    iph->protocol       = IPPROTO_IPV6;
+    iph->ihl        = 5;
+    iph->ttl        = 64;
+    iph->saddr      = t->parms.iph.saddr;
+    iph->daddr      = t->parms.iph.daddr;
+
+    iph->check = ip_fast_csum((unsigned char *)iph, iph->ihl);
+    ASSERT(iph->saddr != 0 || iph->daddr != 0, "iphdr src/dst address is zero");
+
+    return;
 }
 
 /*!
@@ -2322,7 +2969,7 @@ int32_t add_pppoe_entry(uint32_t session_id,
 
     session_id &= 0x0003FFFF;
 
-    ppa_lock_get(&g_pppoe_lock);
+    ppe_lock_get(&g_pppoe_lock);
 
     for ( entry = 0; entry < MAX_PPPOE_ENTRIES; entry++ )
         if ( !g_pppoe_entry_counter[entry] )
@@ -2333,7 +2980,7 @@ int32_t add_pppoe_entry(uint32_t session_id,
     //  no empty entry
     if ( empty_entry >= MAX_PPPOE_ENTRIES )
     {
-        ppa_lock_release(&g_pppoe_lock);
+        ppe_lock_release(&g_pppoe_lock);
         return IFX_EAGAIN;
     }
 
@@ -2344,7 +2991,7 @@ int32_t add_pppoe_entry(uint32_t session_id,
 ADD_PPPOE_ENTRY_GOON:
     g_pppoe_entry_counter[entry]++;
 
-    ppa_lock_release(&g_pppoe_lock);
+    ppe_lock_release(&g_pppoe_lock);
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
@@ -2363,10 +3010,10 @@ void del_pppoe_entry(uint32_t entry)
 {
     if ( entry < MAX_PPPOE_ENTRIES )
     {
-        ppa_lock_get(&g_pppoe_lock);
+        ppe_lock_get(&g_pppoe_lock);
         if ( g_pppoe_entry_counter[entry] && !--g_pppoe_entry_counter[entry] )
             *PPPOE_CFG_TBL(entry) = 0;
-        ppa_lock_release(&g_pppoe_lock);
+        ppe_lock_release(&g_pppoe_lock);
     }
 }
 
@@ -2385,18 +3032,18 @@ int32_t get_pppoe_entry(uint32_t entry,
     if ( entry >= MAX_PPPOE_ENTRIES )
         return IFX_EINVAL;
 
-    ppa_lock_get(&g_pppoe_lock);
+    ppe_lock_get(&g_pppoe_lock);
 
     if ( !g_pppoe_entry_counter[entry] )
     {
-        ppa_lock_release(&g_pppoe_lock);
+        ppe_lock_release(&g_pppoe_lock);
         return IFX_EINVAL;
     }
 
     ASSERT(p_session_id != NULL, "p_session_id == NULL");
     *p_session_id = *PPPOE_CFG_TBL(entry);
 
-    ppa_lock_release(&g_pppoe_lock);
+    ppe_lock_release(&g_pppoe_lock);
 
     return IFX_SUCCESS;
 }
@@ -2417,7 +3064,7 @@ int32_t add_mtu_entry(uint32_t mtu_size,
 
     mtu_size = (mtu_size & 0x0003FFFF) + 4;
 
-    ppa_lock_get(&g_mtu_lock);
+    ppe_lock_get(&g_mtu_lock);
 
     //  find existing entry and empty entry
     for ( entry = 0; entry < MAX_MTU_ENTRIES; entry++ )
@@ -2429,7 +3076,7 @@ int32_t add_mtu_entry(uint32_t mtu_size,
     //  no empty entry
     if ( empty_entry >= MAX_MTU_ENTRIES )
     {
-        ppa_lock_release(&g_mtu_lock);
+        ppe_lock_release(&g_mtu_lock);
         return IFX_EAGAIN;
     }
 
@@ -2440,7 +3087,7 @@ int32_t add_mtu_entry(uint32_t mtu_size,
 ADD_MTU_ENTRY_GOON:
     g_mtu_entry_counter[entry]++;
 
-    ppa_lock_release(&g_mtu_lock);
+    ppe_lock_release(&g_mtu_lock);
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
@@ -2459,10 +3106,10 @@ void del_mtu_entry(uint32_t entry)
 {
     if ( entry < MAX_MTU_ENTRIES )
     {
-        ppa_lock_get(&g_mtu_lock);
+        ppe_lock_get(&g_mtu_lock);
         if ( g_mtu_entry_counter[entry] && !--g_mtu_entry_counter[entry] )
             *MTU_CFG_TBL(entry) = 0;
-        ppa_lock_release(&g_mtu_lock);
+        ppe_lock_release(&g_mtu_lock);
     }
 }
 
@@ -2481,18 +3128,18 @@ int32_t get_mtu_entry(uint32_t entry,
     if ( entry >= MAX_MTU_ENTRIES )
         return IFX_EINVAL;
 
-    ppa_lock_get(&g_mtu_lock);
+    ppe_lock_get(&g_mtu_lock);
 
     if ( !g_mtu_entry_counter[entry] )
     {
-        ppa_lock_release(&g_mtu_lock);
+        ppe_lock_release(&g_mtu_lock);
         return IFX_EINVAL;
     }
 
     ASSERT(p_mtu_size != NULL, "p_mtu_size == NULL");
     *p_mtu_size = *MTU_CFG_TBL(entry) - 4;
 
-    ppa_lock_release(&g_mtu_lock);
+    ppe_lock_release(&g_mtu_lock);
 
     return IFX_SUCCESS;
 }
@@ -2504,12 +3151,12 @@ int32_t get_mtu_entry(uint32_t entry,
   \param entry  entry number got from function call "add_routing_entry"
   \return byte counter value
  */
-uint32_t get_routing_entry_bytes(uint32_t entry)
+uint32_t get_routing_entry_bytes(uint32_t entry, uint32_t reset_flag)
 {
-    PPA_LOCK *p_lock;
+    PPE_LOCK *p_lock;
     volatile struct rout_forward_action_tbl *paction;
     uint16_t *p_occupation;
-	uint32_t byte_cnt = 0;
+    uint32_t byte_cnt = 0;
 
     if ( (entry & 0x80000000) )
     {
@@ -2539,11 +3186,28 @@ uint32_t get_routing_entry_bytes(uint32_t entry)
         }
     }
 
-    ppa_lock_get(p_lock);
+    ppe_lock_get(p_lock);
     byte_cnt = paction->bytes;
-    ppa_lock_release(p_lock);
+    if(reset_flag) paction->bytes=0;
+    ppe_lock_release(p_lock);
 
     return byte_cnt;
+}
+
+/*!
+  \fn void uint32_t get_mc_entry_bytes(uint32_t entry)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief get one multicast entry's byte counter
+  \param entry  entry number got from function call "add_wan_mc_entry"
+  \return byte counter value
+ */
+uint32_t get_mc_entry_bytes(uint32_t entry, uint32_t reset_flag)
+{
+    uint32_t count=*ROUT_WAN_MC_CNT(entry);
+
+    if( reset_flag) *ROUT_WAN_MC_CNT(entry) = 0;
+    
+    return (uint32_t) count;
 }
 
 
@@ -2563,7 +3227,7 @@ int32_t add_mac_entry(uint8_t mac[PPA_ETH_ALEN],
     uint32_t mac52 = (((uint32_t)mac[0] & 0xFF) << 24) | (((uint32_t)mac[1] & 0xFF) << 16) | (((uint32_t)mac[2] & 0xFF) << 8) | ((uint32_t)mac[3] & 0xFF);
     uint32_t mac10 = (((uint32_t)mac[4] & 0xFF) << 24) | (((uint32_t)mac[5] & 0xFF) << 16);
 
-    ppa_lock_get(&g_mac_lock);
+    ppe_lock_get(&g_mac_lock);
 
     //  find existing entry and empty entry
     for ( entry = MAX_MAC_ENTRIES - 1; entry >= 0; entry-- )
@@ -2575,7 +3239,7 @@ int32_t add_mac_entry(uint8_t mac[PPA_ETH_ALEN],
     //  no empty entry
     if ( empty_entry < 0 )
     {
-        ppa_lock_release(&g_mac_lock);
+        ppe_lock_release(&g_mac_lock);
         return IFX_EAGAIN;
     }
 
@@ -2587,7 +3251,7 @@ int32_t add_mac_entry(uint8_t mac[PPA_ETH_ALEN],
 ADD_MAC_ENTRY_GOON:
     g_mac_entry_counter[entry]++;
 
-    ppa_lock_release(&g_mac_lock);
+    ppe_lock_release(&g_mac_lock);
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
@@ -2606,13 +3270,13 @@ void del_mac_entry(uint32_t entry)
 {
     if ( entry < MAX_MAC_ENTRIES )
     {
-        ppa_lock_get(&g_mac_lock);
+        ppe_lock_get(&g_mac_lock);
         if ( g_mac_entry_counter[entry] && !--g_mac_entry_counter[entry] )
         {
             ROUT_MAC_CFG_TBL(entry)[0] = 0;
             ROUT_MAC_CFG_TBL(entry)[1] = 0;
         }
-        ppa_lock_release(&g_mac_lock);
+        ppe_lock_release(&g_mac_lock);
     }
 }
 
@@ -2631,18 +3295,18 @@ int32_t get_mac_entry(uint32_t entry,
     if ( entry >= MAX_MAC_ENTRIES )
         return IFX_EINVAL;
 
-    ppa_lock_get(&g_mac_lock);
+    ppe_lock_get(&g_mac_lock);
 
     if ( !g_mac_entry_counter[entry] )
     {
-        ppa_lock_release(&g_mac_lock);
+        ppe_lock_release(&g_mac_lock);
         return IFX_EINVAL;
     }
 
     ASSERT(mac != NULL, "mac == NULL");
     ppa_memcpy(mac, (void *)ROUT_MAC_CFG_TBL(entry), PPA_ETH_ALEN);
 
-    ppa_lock_release(&g_mac_lock);
+    ppe_lock_release(&g_mac_lock);
 
     return IFX_SUCCESS;
 }
@@ -2661,7 +3325,7 @@ int32_t add_outer_vlan_entry(uint32_t new_tag,
 {
     uint32_t entry, empty_entry = MAX_OUTER_VLAN_ENTRIES;
 
-    ppa_lock_get(&g_outer_vlan_lock);
+    ppe_lock_get(&g_outer_vlan_lock);
 
     for ( entry = 0; entry < MAX_OUTER_VLAN_ENTRIES; entry++ )
         if ( !g_outer_vlan_entry_counter[entry] )
@@ -2672,7 +3336,7 @@ int32_t add_outer_vlan_entry(uint32_t new_tag,
     //  no empty entry
     if ( empty_entry >= MAX_OUTER_VLAN_ENTRIES )
     {
-        ppa_lock_release(&g_outer_vlan_lock);
+        ppe_lock_release(&g_outer_vlan_lock);
         return IFX_EAGAIN;
     }
 
@@ -2683,7 +3347,7 @@ int32_t add_outer_vlan_entry(uint32_t new_tag,
 ADD_OUTER_VLAN_ENTRY_GOON:
     g_outer_vlan_entry_counter[entry]++;
 
-    ppa_lock_release(&g_outer_vlan_lock);
+    ppe_lock_release(&g_outer_vlan_lock);
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
@@ -2702,10 +3366,10 @@ void del_outer_vlan_entry(uint32_t entry)
 {
     if ( entry < MAX_OUTER_VLAN_ENTRIES )
     {
-        ppa_lock_get(&g_outer_vlan_lock);
+        ppe_lock_get(&g_outer_vlan_lock);
         if ( g_outer_vlan_entry_counter[entry] && !--g_outer_vlan_entry_counter[entry] )
             *OUTER_VLAN_TBL(entry) = 0;
-        ppa_lock_release(&g_outer_vlan_lock);
+        ppe_lock_release(&g_outer_vlan_lock);
     }
 }
 
@@ -2724,22 +3388,23 @@ int32_t get_outer_vlan_entry(uint32_t entry,
     if ( entry >= MAX_OUTER_VLAN_ENTRIES )
         return IFX_EINVAL;
 
-    ppa_lock_get(&g_outer_vlan_lock);
+    ppe_lock_get(&g_outer_vlan_lock);
 
     if ( !g_outer_vlan_entry_counter[entry] )
     {
-        ppa_lock_release(&g_outer_vlan_lock);
+        ppe_lock_release(&g_outer_vlan_lock);
         return IFX_EINVAL;
     }
 
     ASSERT(p_outer_vlan_tag != NULL, "p_outer_vlan_tag == NULL");
     *p_outer_vlan_tag = *OUTER_VLAN_TBL(entry);
 
-    ppa_lock_release(&g_outer_vlan_lock);
+    ppe_lock_release(&g_outer_vlan_lock);
 
     return IFX_SUCCESS;
 }
 
+int32_t ifx_ppe_drv_del_multifield_entry_via_index(int32_t index, uint32_t flag);
 /*!
     \brief This is to enable/disable multiple field feature function
     \param[in] enable,  1--enable/0--disable multiple field
@@ -2751,6 +3416,7 @@ int32_t get_outer_vlan_entry(uint32_t entry,
 uint8_t ifx_ppe_drv_multifield_control(uint8_t enable, uint32_t flag)
 {
     GEN_MODE_CFG1->brg_class_en = enable ? 1 : 0;
+    GEN_MODE_CFG1->classification_num = MAX_CLASSIFICATION_ENTRIES;
     return IFX_SUCCESS;
 }
 
@@ -2777,12 +3443,26 @@ uint8_t ifx_ppe_drv_get_multifield_status(uint32_t *enable, uint32_t flag)
 */
 int32_t ifx_ppe_drv_get_multifield_max_entry(uint32_t flag)
 {
-    return MAX_CLASSIFICATION_ENTRIES;
+    if( flag == SESSION_ADDED_IN_HW ) //get accelerated mf flow entries
+    {
+        int entry;
+        int num = 0;
+
+        for ( entry = MAX_CLASSIFICATION_ENTRIES - 1; entry >= 0; entry-- )
+        {
+            if ( g_classification_entry_counter[entry] ) num ++;
+        }
+        printk(KERN_WARNING "get mf flow for SESSION_ADDED_IN_HW only\n");
+        return num;
+    }
+    else // get the maximum supported mf session
+        return MAX_CLASSIFICATION_ENTRIES;
+
 }
 
 static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t compare[], uint32_t mask[], struct classification_act_tbl *act)
 {
-    int ret = 0;
+    int ret = IFX_SUCCESS;
     PPA_MULTIFIELD_VLAN_INFO_MANUAL *p_vlan = &(p_multifield_info->cfg0.vlan_info.vlan_info_manual);
     unsigned int out_vci;
     int i;
@@ -2824,7 +3504,7 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
     mask[3]     |= ((unsigned int)p_vlan->in_vlan_vid_mask & 0x0FFF) << 16;
 
 #if 1
-    //why PPE FW need to map port ID 6/7 to CPU port ( for A5 only ) ???
+    //why PPE FW need to map port ID 6/7 to CPU port ( for A5 only ), for PVC reason ?
     if( p_vlan->tx_if_id == 6 ||p_vlan->tx_if_id == 7 )
         p_vlan->tx_if_id = 2;
 
@@ -2833,10 +3513,10 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
 #endif
 
     compare[3]  |= 1 << (p_vlan->tx_if_id + 8);
-    //mask[3]     |= 0xFF << 8;
+//    mask[3]     |= 0xFF << 8;
 
     compare[3]  |= (unsigned int)p_vlan->rx_if_id << 5;
-    //mask[3]     |= 0x07 << 5;
+//    mask[3]     |= 0x07 << 5;
 
     compare[3]  |= p_multifield_info->cfg0.ipv4 ? (1 << 4) : 0;
     mask[3]     |= p_multifield_info->cfg0.ipv4_mask ? (1 << 4) : 0;
@@ -2862,15 +3542,18 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
 
     if ( p_vlan->action_out_vlan_insert )
     {
+        unsigned int out_vlan_ix =-1;
         act->out_vlan_ins = 1;
-        out_vci = ((unsigned int)p_vlan->new_out_vlan_pri << 13) | ((unsigned int)p_vlan->new_out_vlan_cfi << 12) | p_vlan->new_out_vlan_vid;
+        out_vci = ((unsigned int)p_vlan->new_out_vlan_tpid << 16) | ((unsigned int)p_vlan->new_out_vlan_pri << 13) | ((unsigned int)p_vlan->new_out_vlan_cfi << 12) | p_vlan->new_out_vlan_vid;
 
-        if ( add_outer_vlan_entry(out_vci, &out_vci) != IFX_SUCCESS )
-            return -1;
+        if ( add_outer_vlan_entry(out_vci, &out_vlan_ix) != IFX_SUCCESS )
+        {
+            dbg("add_outer_vlan_entry fail: for %x\n", out_vci );
+            return IFX_FAILURE;
+        }
         else
         {
-            act->out_vlan_ix = out_vci;
-            ret = out_vci + 1;
+            act->out_vlan_ix = out_vlan_ix;
         }
     }
     act->out_vlan_rm = p_vlan->action_out_vlan_remove ? 1 : 0;
@@ -2878,7 +3561,7 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
     act->dest_qid = p_multifield_info->cfg0.queue_id;
 
     //if ( GEN_MODE_CFG1->sys_cfg == 0 /* DSL WAN mode */ && (p_vlan->rx_if_id == 6 || p_vlan->rx_if_id == 7) )
-    if( (g_wan_itf & IFX_PPA_DEST_LIST_ATM) /*DSL WAN mode */ && (p_vlan->rx_if_id == 6 || p_vlan->rx_if_id == 7) )
+    if ( (*CFG_WAN_PORTMAP & IFX_PPA_DEST_LIST_ATM) /*DSL WAN mode */ && (p_vlan->rx_if_id == 6 || p_vlan->rx_if_id == 7) )
     {
         //  remove OUT VLAN inserted for ADSL downstream traffic
         act->out_vlan_rm = 1;
@@ -2887,9 +3570,107 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
         if ( p_vlan->is_vlan_mask == 0 && p_vlan->is_vlan < 2 )
             compare[3] = (compare[3] & ~0x03) | ((unsigned int)p_vlan->is_vlan + 1);
     }
-
+    dbg("mfe_param2word ok\n");
     return ret;
 }
+
+
+static INLINE int mfe_word2param(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t compare[], uint32_t mask[], struct classification_act_tbl *act)
+{
+    PPA_MULTIFIELD_VLAN_INFO_MANUAL *p_vlan = &(p_multifield_info->cfg0.vlan_info.vlan_info_manual);
+    unsigned int out_vci=0;
+    unsigned int tmp_id=0;
+    int i=0;
+
+    ppa_memset( p_vlan, 0, sizeof(*p_vlan) );
+    p_multifield_info->cfg0.vlan_info.bfauto = 0;
+
+    p_multifield_info->cfg0.ether_type = compare[0] >> 16;
+    p_multifield_info->cfg0.ether_type_mask = mask[0] >> 16;
+
+    p_multifield_info->cfg0.dscp = ( compare[0] >> 8 ) & 0xFF;
+    p_multifield_info->cfg0.dscp_mask = ( mask[0] >> 8 ) & 0xFF;
+
+    p_multifield_info->cfg0.pkt_length = compare[0] && 0xFF;
+    p_multifield_info->cfg0.pkt_length_mask = mask[0] && 0xFF;
+
+    p_multifield_info->cfg0.s_ip = compare[1];
+    p_multifield_info->cfg0.s_ip_mask = mask[1];
+
+    p_vlan->out_vlan_pri = ( compare[2] >> 29 ) & 0x07;
+    p_vlan->out_vlan_pri_mask = ( mask[2] >> 29 ) & 0x07;
+
+    p_vlan->out_vlan_cfi = ( compare[2] >> 28 ) & 0x01;
+    p_vlan->out_vlan_cfi_mask = ( mask[2] >> 28 ) & 0x01;
+
+    p_vlan->out_vlan_vid = ( compare[2] >> 16 ) & 0x0FFF;
+    p_vlan->out_vlan_vid_mask = ( mask[2] >> 16 ) & 0x0FFF;
+
+    p_multifield_info->cfg0.l3_off0 = ( compare[2] >> 8 ) & 0xFF;
+    p_multifield_info->cfg0.l3_off0_mask = ( mask[2] >> 8 ) & 0xFF;
+
+    p_multifield_info->cfg0.l3_off1 = compare[2] & 0xFF;
+    p_multifield_info->cfg0.l3_off1_mask = mask[2] & 0xFF;
+
+    p_vlan->in_vlan_pri = ( compare[3] >> 29 ) & 0x07;
+    p_vlan->in_vlan_pri_mask = ( mask[3] >> 29 ) & 0x07;
+
+    p_vlan->in_vlan_cfi = ( compare[3] >> 28 ) & 0x01;
+    p_vlan->in_vlan_cfi_mask = (  mask[3] >> 28 ) & 0x01;
+
+    p_vlan->in_vlan_vid = ( compare[3] >> 16 ) & 0x0FFF;
+    p_vlan->in_vlan_vid_mask = ( mask[3] >> 16 ) & 0x0FFF;
+
+    tmp_id = ( compare[3] >> 8 ) & 0xFF;
+    for(i=0; i<8; i++ )
+    {
+        if( tmp_id & (1 << i) )
+            p_vlan->tx_if_id = i;
+    }
+    p_vlan->rx_if_id = ( compare[3] >> 5 ) & 0x7;
+
+    p_multifield_info->cfg0.ipv4 = ( compare[3] & (1 << 4) ) ? 1:0;
+    p_multifield_info->cfg0.ipv4_mask = ( mask[3] & (1 << 4) ) ? 1:0;
+
+    p_multifield_info->cfg0.ipv6 = ( compare[3] & (1 << 3) ) ? 1:0;
+    p_multifield_info->cfg0.ipv6_mask = ( mask[3] & (1 << 3) ) ? 1:0;
+
+    p_multifield_info->cfg0.pppoe_session = ( compare[3] & (1 << 2) ) ? 1:0;
+    p_multifield_info->cfg0.pppoe_session_mask = ( mask[3] & (1 << 2) ) ? 1:0;
+
+    p_vlan->is_vlan = compare[3] & 0x03;
+    p_vlan->is_vlan_mask = mask[3] & 0x03;
+
+    if( act->in_vlan_ins )
+    {
+        p_vlan->action_in_vlan_insert = 1;
+        p_vlan->new_in_vlan_pri = act->new_in_vci >> 13;
+        p_vlan->new_in_vlan_cfi = ( act->new_in_vci >> 12 ) & 1;
+        p_vlan->new_in_vlan_vid = act->new_in_vci & 0xFFF;
+    }
+    p_vlan->action_in_vlan_remove = act->in_vlan_rm;
+
+    if( act->out_vlan_ins )
+    {
+        p_vlan->action_out_vlan_insert = 1;
+        if( get_outer_vlan_entry(act->out_vlan_ix, &out_vci) != IFX_SUCCESS )
+        {
+           dbg("get_outer_vlan_entry fail for for out_vlan_ix %x\n", act->out_vlan_ix );
+            return IFX_FAILURE;
+        }
+
+        p_vlan->new_out_vlan_tpid = ( out_vci >> 16 ) & 0xFFFF;
+        p_vlan->new_out_vlan_pri = ( out_vci >> 13 ) & 0x3;
+        p_vlan->new_out_vlan_cfi = ( out_vci >> 12 ) & 0x1;
+        p_vlan->new_out_vlan_vid = out_vci & 0xFFF;
+    }
+    p_vlan->action_out_vlan_remove = act->out_vlan_rm;
+
+    p_multifield_info->cfg0.queue_id = act->dest_qid;
+
+    return IFX_SUCCESS;
+}
+
 
 /*!
     \brief This is to add one multiple field entry/flow
@@ -2903,8 +3684,7 @@ static INLINE int mfe_param2word(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, ui
 */
 int32_t ifx_ppe_drv_add_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, int32_t *index, uint32_t flag)
 {
-    int ret;
-    int out_vci;
+    int ret=IFX_FAILURE;
     int32_t entry, empty_entry = -1;
     uint32_t compare[4] = {0};
     uint32_t mask[4] = {0};
@@ -2914,43 +3694,50 @@ int32_t ifx_ppe_drv_add_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *p_multifield_
     ASSERT(p_multifield_info != NULL, "p_multifield_info == NULL");
 
     act.fw_cpu = 1;
-    out_vci = mfe_param2word(p_multifield_info, compare, mask, &act);
-    if ( out_vci < 0 )
+    if( mfe_param2word(p_multifield_info, compare, mask, &act) != IFX_SUCCESS )
+    {
+        dbg("ifx_ppe_drv_add_multifield_entry mfe_param2word fail\n");
         return IFX_EAGAIN;
+    }
 
-    ppa_lock_get(&g_classification_lock);
+    ppe_lock_get(&g_classification_lock);
 
     //  find existing entry and empty entry
     for ( entry = MAX_CLASSIFICATION_ENTRIES - 1; entry >= 0; entry-- )
+    {
         if ( !g_classification_entry_counter[entry] )
             empty_entry = entry;
         else
         {
-            for ( i = 0; i < 4; i++ )
-                if ( CLASSIFICATION_CMP_TBL(entry)[i] != compare[i] )
-                    break;
-            if ( i < 4 )    //  not match
-                continue;
+           if ( ppa_memcmp( (char *)CLASSIFICATION_CMP_TBL(entry), (char *)compare, sizeof(compare)) != 0 ||
+                 ppa_memcmp( (char *)CLASSIFICATION_MSK_TBL(entry), (char *)mask, sizeof(mask)) != 0 )
+            continue; //not equal. so continue search
 
-            if ( *(unsigned int *)&act != *(volatile unsigned int *)CLASSIFICATION_ACT_TBL(entry) )
-            {
-                ppa_lock_release(&g_classification_lock);
-                ret = IFX_EINVAL;
-                goto ADD_MFE_ENTRY_FAIL;
+            dbg("Found matched one with mfe[%d]. So replace old one\n", entry );
+            if( (CLASSIFICATION_ACT_TBL(entry)->out_vlan_ins ) &&
+                (CLASSIFICATION_ACT_TBL(entry)->out_vlan_ix != act.out_vlan_ix) )
+            { //remove old out vlan
+                del_outer_vlan_entry(CLASSIFICATION_ACT_TBL(entry)->out_vlan_ix);
             }
+            //update new action
+            *CLASSIFICATION_ACT_TBL(entry) = act;
+
+            CLASSIFICATION_ACT_TBL(entry)->fw_cpu = 0;
 
             goto ADD_MFE_ENTRY_GOON;
         }
+    }
 
     //  no empty entry
     if ( empty_entry < 0 )
     {
-        ppa_lock_release(&g_classification_lock);
+        ppe_lock_release(&g_classification_lock);
         ret = IFX_EAGAIN;
         goto ADD_MFE_ENTRY_FAIL;
     }
 
     entry = empty_entry;
+    dbg("Found empty one with index: %d\n", entry );
     for ( i = 0; i < 4; i++ )
     {
         CLASSIFICATION_CMP_TBL(entry)[i] = compare[i];
@@ -2958,20 +3745,20 @@ int32_t ifx_ppe_drv_add_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *p_multifield_
     }
     *CLASSIFICATION_ACT_TBL(entry) = act;
     CLASSIFICATION_ACT_TBL(entry)->fw_cpu = 0;
-
-ADD_MFE_ENTRY_GOON:
     g_classification_entry_counter[entry]++;
 
-    ppa_lock_release(&g_classification_lock);
+ADD_MFE_ENTRY_GOON:
+
+    ppe_lock_release(&g_classification_lock);
 
     ASSERT(index != NULL, "index == NULL");
     *index = entry;
-
+    dbg("ifx_ppe_drv_add_multifield_entry ok with index=%x\n", *index);
     return IFX_SUCCESS;
 
 ADD_MFE_ENTRY_FAIL:
-    if ( out_vci > 0 )
-        del_outer_vlan_entry(out_vci - 1);
+   if ( p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_out_vlan_insert )
+        del_outer_vlan_entry(act.out_vlan_ix);
     return ret;
 }
 
@@ -2983,9 +3770,38 @@ ADD_MFE_ENTRY_FAIL:
                IFX_SUCCESS on sucess \n
                IFX_FAILURE on error
 */
-int32_t ifx_ppe_drv_get_multifield_entry(int32_t index, PPA_MULTIFIELD_FLOW_INFO *multifield_info, uint32_t flag)
+int32_t ifx_ppe_drv_get_multifield_entry(int32_t index, PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag)
 {
-    return IFX_SUCCESS;
+    int ret=IFX_SUCCESS;
+    uint32_t compare[4] = {0};
+    uint32_t mask[4] = {0};
+    struct classification_act_tbl act = {0};
+    int i;
+
+    ASSERT(p_multifield_info != NULL, "p_multifield_info == NULL");
+    dbg("Try to get mfe[%d]\n", index );
+
+    if( index < 0 || index >= MAX_CLASSIFICATION_ENTRIES )
+        return IFX_EAGAIN;
+
+    ppe_lock_get(&g_classification_lock);
+
+    if ( g_classification_entry_counter[index] )
+    {
+        for ( i = 0; i < 4; i++ )
+        {
+            compare[i] = CLASSIFICATION_CMP_TBL(index)[i];
+            mask[i] = CLASSIFICATION_MSK_TBL(index)[i];
+        }
+        act = *CLASSIFICATION_ACT_TBL(index);
+
+        ret = mfe_word2param(p_multifield_info, compare, mask, &act);
+    }
+    else
+        ret = IFX_FAILURE;
+    ppe_lock_release(&g_classification_lock);
+
+    return ret;
 }
 
 /*!
@@ -2996,9 +3812,50 @@ int32_t ifx_ppe_drv_get_multifield_entry(int32_t index, PPA_MULTIFIELD_FLOW_INFO
                IFX_SUCCESS on sucess \n
                IFX_FAILURE on error, like entry full already
 */
-int32_t ifx_ppe_drv_del_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *multifield_info, uint32_t flag)
+int32_t ifx_ppe_drv_del_multifield_entry(PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag)
 {
-    return IFX_SUCCESS;
+    int ret=IFX_FAILURE;
+    int32_t entry;
+    uint32_t compare[4] = {0};
+    uint32_t mask[4] = {0};
+    struct classification_act_tbl act = {0};
+
+    ASSERT(p_multifield_info != NULL, "p_multifield_info == NULL");
+
+    if( mfe_param2word(p_multifield_info, compare, mask, &act) != IFX_SUCCESS )
+    {
+        dbg("ifx_ppe_drv_del_multifield_entry mfe_param2word fail\n");
+        return IFX_EAGAIN;
+    }
+
+    ppe_lock_get(&g_classification_lock);
+
+    //  find existing entry and empty entry
+    for ( entry = MAX_CLASSIFICATION_ENTRIES - 1; entry >= 0; entry-- )
+    {
+        if (g_classification_entry_counter[entry] )
+        {
+           if ( ppa_memcmp( (void *)CLASSIFICATION_CMP_TBL(entry), (void *)compare, sizeof(compare)) != 0 ||
+                 ppa_memcmp( (void *)CLASSIFICATION_MSK_TBL(entry), (void *)mask, sizeof(mask)) != 0 )
+            continue; //not equal. so continue search
+
+            dbg("ifx_ppe_drv_del_multifield_entry found matched one with mfe[%d]. So delete it\n", entry );
+
+            ppe_lock_release(&g_classification_lock);
+            if ( p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_out_vlan_insert )
+                del_outer_vlan_entry(act.out_vlan_ix);
+
+            ifx_ppe_drv_del_multifield_entry_via_index(entry, flag );
+
+            return  IFX_SUCCESS;
+        }
+    }
+   dbg("ifx_ppe_drv_del_multifield_entry failed to find a matched one\n" );
+   //not found
+   ppe_lock_release(&g_classification_lock);
+   if ( p_multifield_info->cfg0.vlan_info.vlan_info_manual.action_out_vlan_insert )
+        del_outer_vlan_entry(act.out_vlan_ix);
+   return ret;
 }
 
 /*!
@@ -3015,10 +3872,11 @@ int32_t ifx_ppe_drv_del_multifield_entry_via_index(int32_t index, uint32_t flag)
 {
     if ( index >= 0 && index < MAX_CLASSIFICATION_ENTRIES )
     {
-        ppa_lock_get(&g_classification_lock);
+        ppe_lock_get(&g_classification_lock);
         if ( g_classification_entry_counter[index] && !--g_classification_entry_counter[index] )
         {
             unsigned int out_vci_entry = ~0;
+            struct classification_act_tbl act = {0};
 
             if ( CLASSIFICATION_ACT_TBL(index)->out_vlan_ins )
                 out_vci_entry = CLASSIFICATION_ACT_TBL(index)->out_vlan_ix;
@@ -3034,9 +3892,15 @@ int32_t ifx_ppe_drv_del_multifield_entry_via_index(int32_t index, uint32_t flag)
             CLASSIFICATION_CMP_TBL(index)[3] = 0;
 
             if ( out_vci_entry != ~0 )
+            {
                 del_outer_vlan_entry(out_vci_entry);
+                dbg("out vlan_ix deleted: %d\n", out_vci_entry );
+            }
+
+            *CLASSIFICATION_ACT_TBL(index) = act;
+
         }
-        ppa_lock_release(&g_classification_lock);
+        ppe_lock_release(&g_classification_lock);
     }
 
     return IFX_SUCCESS;
@@ -3057,7 +3921,6 @@ void get_itf_mib(uint32_t itf, struct ppe_itf_mib *p)
  */
 uint32_t test_and_clear_hit_stat(uint32_t entry)
 {
-    uint32_t sys_flag;
 
     if ( (entry & 0x7FFFFFFF) < MAX_ROUTING_ENTRIES )
     {
@@ -3095,10 +3958,8 @@ uint32_t test_and_clear_hit_stat(uint32_t entry)
             }
         }
 
-        sys_flag = ppa_disable_int();
         ret = *phit;
         *phit = ret & ~hitbit;
-        ppa_enable_int(sys_flag);
         ret &= hitbit;
 
         return ret;
@@ -3163,18 +4024,14 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
 
 uint32_t test_and_clear_mc_hit_stat(uint32_t entry)
 {
-    uint32_t sys_flag;
-
     if ( entry < MAX_WAN_MC_ENTRIES )
     {
         uint32_t ret;
         uint32_t bit;
 
         bit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
-        sys_flag = ppa_disable_int();
         ret = *ROUT_WAN_MC_HIT_STAT_TBL(entry >> 5);
         *ROUT_WAN_MC_HIT_STAT_TBL(entry >> 5) = ret & ~bit;
-        ppa_enable_int(sys_flag);
         ret &= bit;
 
         return ret;
@@ -3228,7 +4085,7 @@ uint32_t test_and_clear_bridging_hit_stat(uint32_t entry)
     old_timestamp = p_item->timestamp;
     p_item->timestamp = new_timestamp = ppa_get_time_in_10msec();
 
-    ppa_lock_release(&g_mac_tbl_lock);
+    ppe_lock_release(&g_mac_tbl_lock);
 
     if ( (reg_value & (7 << 28)) == 0 && new_timestamp - old_timestamp > p_item->age * 100 )
         return 1;
@@ -3287,6 +4144,127 @@ int32_t get_qos_qnum( uint32_t portid, uint32_t flag)
         return 0;
 
     return TX_QOS_CFG->eth1_eg_qnum;
+}
+
+int32_t get_qos_status( PPA_QOS_STATUS *stat)
+{
+    struct wtx_eg_q_shaping_cfg qos_cfg;
+    struct eth_wan_mib_table qos_queue_mib;
+    volatile struct tx_qos_cfg tx_qos_cfg = *TX_QOS_CFG;
+    volatile struct wtx_qos_q_desc_cfg qos_q_desc_cfg[PPE_MAX_ETH1_QOS_QUEUE];
+
+    if( !stat ) return IFX_FAILURE;
+
+    stat->qos_queue_portid = qos_queue_portid;
+
+    if( set_qos_port_id() != IFX_SUCCESS )
+    {
+        return IFX_SUCCESS;
+    }
+
+    stat->wan_port_map = *CFG_WAN_PORTMAP;
+    stat->wan_mix_map = *CFG_MIXED_PORTMAP;
+    stat->eth1_qss = tx_qos_cfg.eth1_qss;
+    stat->wfq_en = tx_qos_cfg.wfq_en;
+    stat->shape_en = tx_qos_cfg.shape_en;
+    stat->time_tick= tx_qos_cfg.time_tick;
+    stat->overhd_bytes = tx_qos_cfg.overhd_bytes;
+    stat->eth1_eg_qnum = tx_qos_cfg.eth1_eg_qnum;
+    stat->tx_qos_cfg_addr = (uint32_t )TX_QOS_CFG;
+
+    stat->pp32_clk = cgu_get_pp32_clock();
+    stat->basic_time_tick = get_basic_time_tick();
+
+
+
+#ifdef CONFIG_IFX_PPA_QOS_WFQ
+    stat->wfq_multiple = wfq_multiple;
+    stat->wfq_strict_pri_weight_addr = (uint32_t )&wfq_multiple;
+#endif
+
+    if ( tx_qos_cfg.eth1_eg_qnum )
+    {
+        uint32_t bit_rate_kbps=0;
+        uint32_t weight_level=0;
+        int i;
+
+        for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++ )
+        {
+            qos_cfg = *WTX_EG_Q_SHAPING_CFG(i);
+#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
+            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
+            stat->queue_internal[i].bit_rate_kbps = bit_rate_kbps;
+#endif
+#ifdef CONFIG_IFX_PPA_QOS_WFQ
+            get_qos_wfq( qos_queue_portid, i, &weight_level, 0);
+            stat->queue_internal[i].weight_level = weight_level;
+#endif
+
+            stat->queue_internal[i].t = qos_cfg.t;
+            stat->queue_internal[i].r = qos_cfg.r;
+            stat->queue_internal[i].s = qos_cfg.s;
+
+            stat->queue_internal[i].w = qos_cfg.w;
+            stat->queue_internal[i].d = qos_cfg.d;
+            stat->queue_internal[i].tick_cnt = qos_cfg.tick_cnt;
+            stat->queue_internal[i].b = qos_cfg.b;
+
+            stat->queue_internal[i].reg_addr = (uint32_t )WTX_EG_Q_SHAPING_CFG(i);
+        }
+
+        //QOS Note: For ethernat wan mode only. For E5 ptm mode, it is not necessary since there is no port based rate shaping
+        {
+            qos_cfg = *WTX_EG_Q_PORT_SHAPING_CFG(0);
+
+#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
+            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
+            stat->qos_port_rate_internal.bit_rate_kbps = bit_rate_kbps;
+#endif
+
+            stat->qos_port_rate_internal.t = qos_cfg.t;
+            stat->qos_port_rate_internal.r = qos_cfg.r;
+            stat->qos_port_rate_internal.s = qos_cfg.s;
+
+            stat->qos_port_rate_internal.w = qos_cfg.w;
+            stat->qos_port_rate_internal.d = qos_cfg.d;
+            stat->qos_port_rate_internal.tick_cnt = qos_cfg.tick_cnt;
+            stat->qos_port_rate_internal.b = qos_cfg.b;
+
+            stat->qos_port_rate_internal.reg_addr = (uint32_t)WTX_EG_Q_PORT_SHAPING_CFG(0);
+        }
+
+        for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++ )
+        {
+            qos_queue_mib = *ETH_WAN_TX_MIB_TABLE(i);
+            stat->mib[i].mib.total_rx_pkt= qos_queue_mib.wrx_total_pdu;
+            stat->mib[i].mib.total_rx_bytes  = qos_queue_mib.wrx_total_bytes;
+            stat->mib[i].mib.total_tx_pkt  = qos_queue_mib.wtx_total_pdu;
+            stat->mib[i].mib.total_tx_bytes  = qos_queue_mib.wtx_total_bytes;
+            stat->mib[i].mib.cpu_path_small_pkt_drop_cnt  = qos_queue_mib.wtx_cpu_drop_small_pdu;
+            stat->mib[i].mib.cpu_path_total_pkt_drop_cnt  = qos_queue_mib.wtx_cpu_drop_pdu;
+            stat->mib[i].mib.fast_path_small_pkt_drop_cnt  = qos_queue_mib.wtx_fast_drop_small_pdu;
+            stat->mib[i].mib.fast_path_total_pkt_drop_cnt  = qos_queue_mib.wtx_fast_drop_pdu;
+
+            stat->mib[i].reg_addr = (uint32_t)ETH_WAN_TX_MIB_TABLE(i);
+        }
+
+
+        //QOS queue descriptor
+        for(i=0;  i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++)
+        {
+            qos_q_desc_cfg[i] = *WTX_QOS_Q_DESC_CFG(i);
+
+            stat->desc_cfg_interanl[i].threshold = qos_q_desc_cfg[i].threshold;
+            stat->desc_cfg_interanl[i].length = qos_q_desc_cfg[i].length;
+            stat->desc_cfg_interanl[i].addr = qos_q_desc_cfg[i].addr;
+            stat->desc_cfg_interanl[i].rd_ptr = qos_q_desc_cfg[i].rd_ptr;
+            stat->desc_cfg_interanl[i].wr_ptr = qos_q_desc_cfg[i].wr_ptr;
+
+            stat->desc_cfg_interanl[i].reg_addr = (uint32_t)WTX_QOS_Q_DESC_CFG(i);
+        }
+    }
+
+    return IFX_SUCCESS;
 }
 
 /*!
@@ -3668,6 +4646,7 @@ int32_t set_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t weight_level, u
     }
 
     *WTX_EG_Q_SHAPING_CFG(queueid) = qos_cfg;
+    *TX_QOS_WFQ_RELOAD_MAP |= 1 << queueid;
     return IFX_SUCCESS;
 }
 
@@ -3780,7 +4759,66 @@ static INLINE uint32_t ifx_ppa_drv_get_phys_port_num(void)
 {
         return 8;
 }
-int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)
+
+static INLINE uint32_t set_wanitf(PPE_WANITF_CFG *wanitf_cfg, uint32_t flag)
+{
+    if( ! wanitf_cfg ) return IFX_FAILURE;
+
+    if( wanitf_cfg->physical_port > ifx_ppa_drv_get_phys_port_num() ) return IFX_FAILURE;
+
+
+    wanitf_cfg->old_lan_flag = ( (*CFG_WAN_PORTMAP) & ( 1<<wanitf_cfg->physical_port ) ) ? 0:1;
+    dbg("old wanitf=%x with old_lan_flag=%d\n", *CFG_WAN_PORTMAP,  wanitf_cfg->old_lan_flag);
+    if( wanitf_cfg->lan_flag )  //unset the bit for lan flag is enabled
+        *CFG_WAN_PORTMAP &= ~( 1<<wanitf_cfg->physical_port );
+    else // set the bit
+        *CFG_WAN_PORTMAP |= ( 1<<wanitf_cfg->physical_port );
+
+
+    dbg("new wanitf=%x\n for port %d with flag %s\n", *CFG_WAN_PORTMAP,  wanitf_cfg->physical_port, wanitf_cfg->lan_flag?"LAN":"WAN");
+    return IFX_SUCCESS;
+}
+
+static int32_t set_variable_value(PPA_CMD_VARIABLE_VALUE_INFO *cfg, int32_t flag )
+{
+    int32_t res = IFX_SUCCESS;
+
+    switch (cfg->id ) {
+        case PPA_VARIABLE_EARY_DROP_FLAG:
+            dbg("set_variable_value:PPA_VARIABLE_EARY_DROP_FLAG with value %d\n", cfg->value);
+            if( cfg->value ) 
+                GEN_MODE_CFG1->us_early_discard_en = 1;
+            else
+                GEN_MODE_CFG1->us_early_discard_en = 0;
+            break;
+
+         default:
+            dbg("set_variable_value with wrong id:%d\n", cfg->id);
+            res = IFX_FAILURE;
+    }
+
+    return res;
+}
+
+
+static int32_t get_variable_value(PPA_CMD_VARIABLE_VALUE_INFO *cfg, int32_t flag )
+{
+    int32_t res = IFX_SUCCESS;
+
+    switch (cfg->id ) {
+        case PPA_VARIABLE_EARY_DROP_FLAG:
+            dbg("get_variable_value:PPA_VARIABLE_EARY_DROP_FLAG \n");
+            cfg->value = GEN_MODE_CFG1->us_early_discard_en;
+            break;
+
+         default:
+            dbg("get_variable_value with wrong id:%d\n", cfg->id);
+            res = IFX_FAILURE;
+    }
+
+    return res;
+}
+static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)
 {
     dbg("ppa_hal_generic_hook cmd 0x%x\n", cmd );
     switch (cmd)  {
@@ -3814,6 +4852,7 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
                 mib->mib_info[i].ig_fast_rt_ipv4_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_bytes;
                 mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_udp_pkts;
                 mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_tcp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv6_mc_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_mc_pkts;
                 mib->mib_info[i].ig_fast_rt_ipv6_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_bytes;
                 mib->mib_info[i].ig_cpu_pkts = ITF_MIB_TBL(i)->ig_cpu_pkts;
                 mib->mib_info[i].ig_cpu_bytes = ITF_MIB_TBL(i)->ig_cpu_bytes;
@@ -3833,19 +4872,6 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
             dbg("port_num=%d\n", mib->port_num);
             return IFX_SUCCESS;
         }
-
-
-    case PPA_GENERIC_HAL_CLEAR_PORT_MIB:
-        {
-            int i;
-            for(i = 0; i < ifx_ppa_drv_get_phys_port_num(); i ++)
-            {
-                ppa_memset( (void *)(ITF_MIB_TBL(i)), 0, sizeof(struct itf_mib));
-            }
-            return IFX_SUCCESS;
-        }
-
-
     case PPA_GENERIC_HAL_SET_DEBUG:
         {
             ifx_ppa_hal_dbg_enable = *(unsigned int *) buffer;
@@ -3870,6 +4896,15 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
             entry->max_wan_entries = MAX_ROUTING_ENTRIES/2;
             entry->max_mc_entries = MAX_WAN_MC_ENTRIES;
             entry->max_bridging_entries = MAX_BRIDGING_ENTRIES;
+            entry->max_6rd_entries = MAX_6RD_TUNNEL_ENTRIES;
+            entry->max_dslite_entries = MAX_DSLITE_TUNNEL_ENTRIES;
+            entry->max_lan_collision_entries = MAX_COLLISION_ROUTING_ENTRIES;
+            entry->max_wan_collision_entries = MAX_COLLISION_ROUTING_ENTRIES;
+            entry->session_hash_table_num = 2; //LAN/WAN
+            entry->max_lan_hash_index_num = MAX_HASH_BLOCK;
+            entry->max_wan_hash_index_num = MAX_HASH_BLOCK;
+            entry->max_lan_hash_bucket_num = MAX_ROUTING_ENTRIES_PER_HASH_BLOCK;
+            entry->max_wan_hash_bucket_num = MAX_ROUTING_ENTRIES_PER_HASH_BLOCK;
             if( GEN_MODE_CFG1->ipv6_acc_en  )
                 entry->max_ipv6_addr_entries =  MAX_IPV6_IP_ENTRIES_PER_BLOCK* MAX_IPV6_IP_ENTRIES_BLOCK;
             else
@@ -3878,7 +4913,6 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
 
             return IFX_SUCCESS;
         }
-
 
 //Fix warning message when exports API from different PPE FW Driver--begin
    case PPA_GENERIC_HAL_GET_HAL_VERSION:
@@ -3891,7 +4925,7 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
    case PPA_GENERIC_HAL_GET_PPE_FW_VERSION:
          {
             PPA_VERSION *v=(PPA_VERSION *)buffer;
-            return get_firmware_id(v->index, &v->family, &v->type,&v->itf, &v->mode, &v->major, &v->minor );
+            return get_firmware_id(v->index, &v->family, &v->type,&v->major, &v->mid, &v->minor );
          }
 
 
@@ -3969,8 +5003,30 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
 
             set_acc_mode( cfg->f_is_lan, cfg->f_enable);
 
-           return IFX_SUCCESS;
-       }
+            return IFX_SUCCESS;
+        }
+
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+
+    case PPA_GENERIC_HAL_SET_MIB_MODE_ENABLE:
+        {
+            PPE_MIB_MODE_ENABLE *cfg=(PPE_MIB_MODE_ENABLE *)buffer;
+
+            set_mib_mode( cfg->session_mib_unit);
+
+            return IFX_SUCCESS;
+        }
+
+    case PPA_GENERIC_HAL_GET_MIB_MODE_ENABLE:
+        {
+            PPE_MIB_MODE_ENABLE *cfg=(PPE_MIB_MODE_ENABLE *)buffer;
+
+            get_mib_mode( &cfg->session_mib_unit);
+
+            return IFX_SUCCESS;
+        }
+
+#endif
 
     case PPA_GENERIC_HAL_GET_ACC_ENABLE:
        {
@@ -4081,7 +5137,7 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
                           route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
                           route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
                           route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, &route->entry );
+                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, &route->entry, &route->collision_flag);
             }
             else if( route->src_ip.f_ipv6 && route->dst_ip.f_ipv6 ) //both are IPV6
             { //late need to check 6rd ???
@@ -4090,7 +5146,7 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
                           route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
                           route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
                           route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, &route->entry );
+                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx,&route->entry, &route->collision_flag);
             }
             else
             {
@@ -4114,13 +5170,58 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
                              route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable, route->dslwan_qid,
                              route->dest_list, route->update_flags);
         }
+
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+    case PPA_GENERIC_HAL_ADD_CAPWAP_ENTRY:
+        {
+            PPA_CMD_CAPWAP_INFO *capwap = (PPA_CMD_CAPWAP_INFO *)buffer;
+
+            return add_capwap_entry(capwap->directpath_portid,
+                                    capwap->source_ip.f_ipv6,
+                                    capwap->qid, capwap->dest_ifid,
+                                    capwap->dst_mac, 
+                                    capwap->src_mac, capwap->tos, 
+                                    capwap->ttl, 
+                                    capwap->source_ip.ip.ip, capwap->dest_ip.ip.ip, 
+                                    capwap->ip_chksum, capwap->source_port,
+                                    capwap->dest_port, capwap->udp_chksum, 
+                                    capwap->rid, capwap->wbid, 
+                                    capwap->t_flag,
+                                    capwap->max_frg_size,
+                                    &capwap->p_entry);
+        
+        }
+
+   case PPA_GENERIC_HAL_DEL_CAPWAP_ENTRY:
+        {
+
+            
+            PPA_CMD_CAPWAP_INFO *capwap = (PPA_CMD_CAPWAP_INFO *)buffer;
+            del_capwap_entry(capwap->p_entry);
+            return IFX_SUCCESS;
+        }
+
+   case PPA_GENERIC_HAL_GET_CAPWAP_MIB:
+        {
+
+            PPA_CMD_CAPWAP_INFO *capwap = (PPA_CMD_CAPWAP_INFO *)buffer;
+            get_capwap_mib(capwap->p_entry,&capwap->ds_mib,&capwap->us_mib);
+            return IFX_SUCCESS;
+        }
+
+#endif
+
+
    case PPA_GENERIC_HAL_ADD_MC_ENTRY:
        {
            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
 
            return add_wan_mc_entry(mc->dest_ip_compare, mc->f_vlan_ins_enable, mc->new_vci, mc->f_vlan_rm_enable, mc->f_src_mac_enable,
                                                         mc->src_mac_ix, mc->pppoe_mode, mc->f_out_vlan_ins_enable, mc->out_vlan_info.vlan_entry,  mc->f_out_vlan_rm_enable,
-                                                        mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->route_type,
+                                                        mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->route_type,mc->src_ip_compare,mc->f_tunnel_rm_enable,
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+                             mc->sample_en,
+#endif
                                                         &mc->p_entry);
         }
    case PPA_GENERIC_HAL_DEL_MC_ENTRY:
@@ -4135,11 +5236,28 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
 
            return update_wan_mc_entry(mc->p_entry, mc->f_vlan_ins_enable, mc->new_vci, mc->f_vlan_rm_enable, mc->f_src_mac_enable,
-                                                            mc->src_mac_ix, mc->pppoe_mode, mc->f_out_vlan_ins_enable, mc->out_vlan_info.vlan_entry, mc->f_out_vlan_rm_enable,
-                                                            mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->update_flags);
+                                       mc->src_mac_ix, mc->pppoe_mode, mc->f_out_vlan_ins_enable, mc->out_vlan_info.vlan_entry, mc->f_out_vlan_rm_enable,
+                                       mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->update_flags);
        }
 
-   case PPA_GENERIC_HAL_ADD_BR_MAC_BRIDGING_ENTRY:
+#if defined(RTP_SAMPLING_ENABLE) && RTP_SAMPLING_ENABLE
+    case PPA_GENERIC_HAL_SET_MC_RTP:
+        {
+            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
+            return set_wan_mc_rtp(mc->p_entry, mc->sample_en);
+        }
+
+    case PPA_GENERIC_HAL_GET_MC_RTP_SAMPLING_CNT:
+        {
+            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
+
+            return get_wan_mc_rtp_sampling_cnt(mc->p_entry,&mc->rtp_pkt_cnt,&mc->rtp_seq_num);
+        }
+
+#endif
+
+
+    case PPA_GENERIC_HAL_ADD_BR_MAC_BRIDGING_ENTRY:
        {
            PPE_BR_MAC_INFO *br_mac = (PPE_BR_MAC_INFO *)buffer;
 
@@ -4152,17 +5270,43 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
            del_bridging_entry(br_mac->p_entry);
            return IFX_SUCCESS;
         }
+  case PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY:
+        {
+            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
+            return add_6rd_tunnel_entry(tnnl_info->tx_dev,&tnnl_info->tunnel_idx);
+        }
+    case PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY:
+        {
+            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
+            del_6rd_tunnel_entry(tnnl_info->tunnel_idx);
+            return IFX_SUCCESS;
+        }
+
+    case PPA_GENERIC_HAL_ADD_DSLITE_TUNNEL_ENTRY:
+        {
+            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
+            return add_dslite_tunnel_entry(tnnl_info->tx_dev,&tnnl_info->tunnel_idx);
+        }
+    case PPA_GENERIC_HAL_DEL_DSLITE_TUNNEL_ENTRY:
+        {
+            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
+            del_dslite_tunnel_entry(tnnl_info->tunnel_idx);
+            return IFX_SUCCESS;
+        }
+
     case PPA_GENERIC_HAL_ADD_PPPOE_ENTRY:
        {
            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
            return add_pppoe_entry( pppoe_info->pppoe_session_id, &pppoe_info->pppoe_ix);
         }
+
     case PPA_GENERIC_HAL_DEL_PPPOE_ENTRY:
        {
            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
            del_pppoe_entry(  pppoe_info->pppoe_ix);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_GET_PPPOE_ENTRY:
        {
            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
@@ -4174,82 +5318,133 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
            return add_mtu_entry( mtu_info->mtu, &mtu_info->mtu_ix);
         }
+
     case PPA_GENERIC_HAL_DEL_MTU_ENTRY:
        {
            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
            del_mtu_entry( mtu_info->mtu_ix);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_GET_MTU_ENTRY:
        {
            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
            return get_mtu_entry( mtu_info->mtu_ix, &mtu_info->mtu);
         }
+
     case PPA_GENERIC_HAL_GET_ROUTE_ACC_BYTES:
         {
            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-           route->bytes = get_routing_entry_bytes( route->entry);
+
+#if defined(MIB_MODE_ENABLE) && MIB_MODE_ENABLE
+            if(PS_MC_GENCFG3->session_mib_unit == 1)
+               //route->bytes = 0x0;
+               route->bytes = get_routing_entry_bytes( route->entry, (flag & PPA_CMD_CLEAR_PORT_MIB)?1:0);
+            else
+               route->bytes = get_routing_entry_bytes( route->entry, (flag & PPA_CMD_CLEAR_PORT_MIB)?1:0) * (uint64_t)SESSION_MIB_MULTIPLEXER;
+
+#else
+            route->bytes = get_routing_entry_bytes( route->entry, (flag & PPA_CMD_CLEAR_PORT_MIB)?1:0) * (uint64_t)SESSION_MIB_MULTIPLEXER;
+#endif
            return IFX_SUCCESS;
         }
+    
+    case PPA_GENERIC_HAL_GET_MC_ACC_BYTES:
+        {
+            PPE_MC_INFO *mc =(PPE_MC_INFO *)buffer;
+            mc->bytes = get_mc_entry_bytes( mc->p_entry, (flag & PPA_CMD_CLEAR_PORT_MIB)?1:0);
+            return IFX_SUCCESS;
+        }
+
     case PPA_GENERIC_HAL_ADD_MAC_ENTRY:
        {
            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
            return add_mac_entry( mac_info->mac, &mac_info->mac_ix);
         }
+
     case PPA_GENERIC_HAL_DEL_MAC_ENTRY:
        {
            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
            del_mac_entry( mac_info->mac_ix);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_GET_MAC_ENTRY:
        {
            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
            return get_mac_entry( mac_info->mac_ix, mac_info->mac);
         }
+
     case PPA_GENERIC_HAL_ADD_OUT_VLAN_ENTRY:
        {
            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
            return add_outer_vlan_entry( vlan->vlan_id, &vlan->vlan_entry);
         }
+
     case PPA_GENERIC_HAL_DEL_OUT_VLAN_ENTRY:
        {
            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
            del_outer_vlan_entry( vlan->vlan_entry);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_GET_OUT_VLAN_ENTRY:
        {
            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
            return get_outer_vlan_entry( vlan->vlan_entry, &vlan->vlan_id);
         }
+
+    case PPA_GENERIC_HAL_ADD_IPV6_ENTRY:
+        {
+            uint32_t ret;
+            PPE_IPV6_INFO *ip6_addr = (PPE_IPV6_INFO *)buffer;
+            ret = add_ipv6_ip_entry(ip6_addr->ip.ip6, &ip6_addr->ipv6_entry);
+            if(ret == IFX_SUCCESS){
+                ip6_addr->psuedo_ip = *PSEUDO_IPv4_BASE_ADDR | ip6_addr->ipv6_entry;
+            }
+
+            return ret;
+        }
+
+    case PPA_GENERIC_HAL_DEL_IPV6_ENTRY:
+        {
+            PPE_IPV6_INFO *ip6_addr = (PPE_IPV6_INFO *)buffer;
+            del_ipv6_ip_entry(ip6_addr->ipv6_entry);
+            return IFX_SUCCESS;
+        }
+
     case PPA_GENERIC_HAL_GET_ITF_MIB:
        {
            PPE_ITF_MIB_INFO *mib=(PPE_ITF_MIB_INFO *)buffer;
            get_itf_mib( mib->itf, &mib->mib);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_MFE_CONTROL:   //enable/disable multiple field vlan editing feature
         {
            PPE_ENABLE_CFG *cfg=(PPE_ENABLE_CFG *)buffer;
            return ifx_ppe_drv_multifield_control( cfg->f_enable, cfg->flags);
         }
+
     case PPA_GENERIC_HAL_MFE_STATUS:  // get a multiple field vlan editing feature status: enabled/disabled
         {
            PPE_ENABLE_CFG *cfg=(PPE_ENABLE_CFG *)buffer;
            return ifx_ppe_drv_get_multifield_status( &cfg->f_enable, cfg->flags);
         }
+
     case PPA_GENERIC_HAL_MFE_GET_FLOW_MAX_ENTRY: // get muaximum entry number for multiple field vlan editing
         {
            PPE_COUNT_CFG *count=(PPE_COUNT_CFG *)buffer;
            count->num = ifx_ppe_drv_get_multifield_max_entry( count->flags);
            return IFX_SUCCESS;
         }
+
     case PPA_GENERIC_HAL_MFE_ADD_FLOW:   //add a multiple field vlan editing entry
         {
             PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
             return ifx_ppe_drv_add_multifield_entry( &flow->multifield_info, &flow->entry, flow->flag);
         }
+
     case PPA_GENERIC_HAL_MFE_DEL_FLOW:   //del a multiple field vlan editing entry
         {
             PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
@@ -4267,28 +5462,42 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
             PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
             return ifx_ppe_drv_get_multifield_entry( flow->entry, &flow->multifield_info, flow->flag);
         }
+
      case PPA_GENERIC_HAL_TEST_CLEAR_ROUTE_HIT_STAT:  //check whether a routing entry is hit or not
         {
             PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
             route->f_hit = test_and_clear_hit_stat( route->entry);
             return IFX_SUCCESS;
         }
+
      case PPA_GENERIC_HAL_TEST_CLEAR_BR_HIT_STAT:  //check whether a bridge mac entry is hit or not
         {
             PPE_BR_MAC_INFO *br_mac=(PPE_BR_MAC_INFO *)buffer;
             br_mac->f_hit = test_and_clear_bridging_hit_stat( br_mac->p_entry);
             return IFX_SUCCESS;
         }
+
+     case PPA_GENERIC_HAL_TEST_CLEAR_MC_HIT_STAT:  //check whether a multicast entry is hit or not
+        {
+            PPE_MC_INFO *mc =(PPE_MC_INFO *)buffer;
+            mc->f_hit = test_and_clear_mc_hit_stat( mc->p_entry );
+            return IFX_SUCCESS;
+        }
+
      case PPA_GENERIC_HAL_INIT: //init HAL
         {
-            return ifx_ppa_ppe_hal_init();
+            return IFX_SUCCESS;
         }
      case PPA_GENERIC_HAL_EXIT: //EXIT HAL
         {
-            ifx_ppa_ppe_hal_exit();
             return IFX_SUCCESS;
         }
 #ifdef CONFIG_IFX_PPA_QOS
+    case PPA_GENERIC_HAL_GET_QOS_STATUS:  //get QOS status
+        {
+            return get_qos_status((PPA_QOS_STATUS *)buffer);
+        }
+
     case PPA_GENERIC_HAL_GET_QOS_QUEUE_NUM:  //get maximum QOS queue number
         {
             PPE_QOS_COUNT_CFG *count=(PPE_QOS_COUNT_CFG *)buffer;
@@ -4363,7 +5572,26 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
         }
 #endif //end of CONFIG_IFX_PPA_QOS_RATE_SHAPING
 #endif //end of CONFIG_IFX_PPA_QOS
-
+       case PPA_GENERIC_HAL_SET_WANITF: // set wanitf
+        {
+            return set_wanitf((PPE_WANITF_CFG *) buffer, flag);
+        }
+       case PPA_GENERIC_HAL_GET_SESSION_HASH: // get hash index
+        {
+            PPE_SESSION_HASH*cfg=(PPE_SESSION_HASH *)buffer;
+            get_hash(cfg);
+            return IFX_SUCCESS;
+        }
+    case PPA_GENERIC_HAL_SET_VALUE: // set value
+        {
+            PPA_CMD_VARIABLE_VALUE_INFO *cfg=(PPA_CMD_VARIABLE_VALUE_INFO *)buffer;
+            return set_variable_value(cfg, flag);
+        }
+    case PPA_GENERIC_HAL_GET_VALUE: // get value
+        {
+            PPA_CMD_VARIABLE_VALUE_INFO *cfg=(PPA_CMD_VARIABLE_VALUE_INFO *)buffer;
+            return get_variable_value(cfg, flag);
+        }
 
 
 //Fix warning message when exports API from different PPE FW Driver--End
@@ -4385,7 +5613,7 @@ int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t fl
  * ####################################
  */
 
-static INLINE void hal_init(void)
+static inline void hal_init(void)
 {
     int i;
 
@@ -4398,28 +5626,33 @@ static INLINE void hal_init(void)
     *KEY_SEL_n(3) = 0x52430000;
     GEN_MODE_CFG1->classification_num = MAX_CLASSIFICATION_ENTRIES;
 
+    g_lan_collision_routing_entries = LAN_ROUT_TBL_CFG->rout_num;
+    g_wan_collision_routing_entries = WAN_ROUT_TBL_CFG->rout_num;
+    g_wan_mc_entries = WAN_ROUT_TBL_CFG->wan_rout_mc_num;
     g_ipv6_acc_en = GEN_MODE_CFG1->ipv6_acc_en ? 1 : 0;
     g_ipv4_lan_collision_rout_fwdc_table_base = __IPV4_LAN_COLLISION_ROUT_FWDC_TABLE_BASE;
     g_ipv4_wan_collision_rout_fwda_table_base = __IPV4_WAN_COLLISION_ROUT_FWDA_TABLE_BASE;
-	g_wan_itf = *CFG_WAN_PORTMAP;
-	g_mix_map = *CFG_MIXED_PORTMAP;
 
     ppa_mem_cache_create("mac_tbl_item", sizeof(struct mac_tbl_item), &g_mac_tbl_item_cache);
 
-    ppa_lock_init(&g_ipv6_ip_lock);
-    ppa_lock_init(&g_lan_routing_lock);
-    ppa_lock_init(&g_wan_routing_lock);
-    ppa_lock_init(&g_wan_mc_lock);
-    ppa_lock_init(&g_pppoe_lock);
-    ppa_lock_init(&g_mtu_lock);
-    ppa_lock_init(&g_mac_lock);
-    ppa_lock_init(&g_outer_vlan_lock);
-    ppa_lock_init(&g_classification_lock);
-    //ppa_lock_init(&g_itf_cfg_lock);
-    ppa_lock_init(&g_mac_tbl_lock);
+    ppe_lock_init(&g_ipv6_ip_lock);
+    ppe_lock_init(&g_lan_routing_lock);
+    ppe_lock_init(&g_wan_routing_lock);
+    ppe_lock_init(&g_wan_mc_lock);
+#if defined(CAP_WAP_CONFIG) && CAP_WAP_CONFIG
+    ppe_lock_init(&g_capwap_lock);
+#endif
+    ppe_lock_init(&g_pppoe_lock);
+    ppe_lock_init(&g_mtu_lock);
+    ppe_lock_init(&g_mac_lock);
+    ppe_lock_init(&g_outer_vlan_lock);
+    ppe_lock_init(&g_classification_lock);
+    ppe_lock_init(&g_6rd_tunnel_lock);
+    ppe_lock_init(&g_dslite_tunnel_lock);
+    ppe_lock_init(&g_mac_tbl_lock);
 }
 
-static INLINE void hal_exit(void)
+static inline void hal_exit(void)
 {
     if ( g_mac_tbl_item_cache )
     {
@@ -4427,39 +5660,21 @@ static INLINE void hal_exit(void)
         g_mac_tbl_item_cache = NULL;
     }
 
-    ppa_lock_destroy(&g_ipv6_ip_lock);
-    ppa_lock_destroy(&g_lan_routing_lock);
-    ppa_lock_destroy(&g_wan_routing_lock);
-    ppa_lock_destroy(&g_wan_mc_lock);
-    ppa_lock_destroy(&g_pppoe_lock);
-    ppa_lock_destroy(&g_mtu_lock);
-    ppa_lock_destroy(&g_mac_lock);
-    ppa_lock_destroy(&g_outer_vlan_lock);
-    ppa_lock_destroy(&g_classification_lock);
-    //ppa_lock_destroy(&g_itf_cfg_lock);
-    ppa_lock_destroy(&g_mac_tbl_lock);
-}
-
-int ifx_ppa_ppe_hal_init(void)
-{
-    hal_init();
-
-    return IFX_SUCCESS;
-}
-
-void ifx_ppa_ppe_hal_exit(void)
-{
-    hal_exit();
 }
 
 static int __init ppe_hal_init(void)
 {
-	ifx_ppa_drv_hal_generic_hook = ppa_hal_generic_hook;
-	return 0;
+    hal_init();
+    ifx_ppa_drv_hal_generic_hook = ppa_hal_generic_hook;
+    return 0;
 }
 static void __exit ppe_hal_exit(void)
 {
-	ifx_ppa_drv_hal_generic_hook = NULL;
+    ifx_ppa_drv_hal_generic_hook = NULL;
+    hal_exit();
 }
+
 module_init(ppe_hal_init);
-module_exit(ppe_hal_init);
+module_exit(ppe_hal_exit);
+
+MODULE_LICENSE("GPL");

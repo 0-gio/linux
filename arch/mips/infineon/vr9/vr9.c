@@ -156,11 +156,10 @@ int ifx_is_vr9_a21_chip(void)
 {
     int ret = 0;
     ifx_chipid_t chipid;
-    
+
     ifx_get_chipid(&chipid);
-    if (((chipid.family_id == IFX_FAMILY_xRX200) && 
-        (chipid.family_ver == IFX_FAMILY_xRX200_A2x))
-        || chipid.family_id == IFX_FAMILY_UNKNOWN) {
+    if ( (chipid.family_id == IFX_FAMILY_xRX200) &&
+        (chipid.family_ver == IFX_FAMILY_xRX200_A2x) ) {
         ret = 1;
     }
     return ret;

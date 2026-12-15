@@ -18,6 +18,7 @@
 ** HISTORY
 ** $Date                $Author                 $Comment
 ** 30 July 2009         Reddy Mallikarjuna      Initial UEIP release
+** 28 July 2011         Kishore Kankipati 	Adapted for HN1
 *******************************************************************************/
 /*!
   \file ifxmips_7port_eth_sw.c
@@ -50,16 +51,22 @@
 #include <asm/ifx/ifx_eth_framework.h>
 
 #include "ifxmips_eth.h"
-#if (defined(CONFIG_VR9) || defined(CONFIG_AR10) )
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR10))
 #include "ifxmips_7port_sw_reg.h"
 #include "ifxmips_7port_eth_sw.h"
-#endif /*CONFIG_VR9*/
+#endif /*CONFIG_VR9 || CONFIG_AR10*/
+
+#if defined(CONFIG_HN1)
+#include "ifxmips_hn1_sw_reg.h"
+#include "ifxmips_7port_eth_sw.h"
+#endif /*CONFIG_HN1*/
+
 #ifdef CONFIG_NAPI_ENABLED
   #define CONFIG_IFX_NAPI               1
 #endif
 
 #define IFX_DRV_MODULE_NAME             "ifxmips_7port_eth_sw"
-#define IFX_DRV_MODULE_VERSION          "1.0.6"
+#define IFX_DRV_MODULE_VERSION          "1.1.1"
 static char version[] __devinitdata =
         IFX_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
 
@@ -634,7 +641,7 @@ static int ifx_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
   /* TODO*/
 
-    return 0;
+    return -EOPNOTSUPP;
 }
 
 /**
@@ -795,7 +802,11 @@ static int dma_setup_init(void)
 {
     int i, ret;
 
+#ifdef CONFIG_HN1
+    g_dma_device=dma_device_reserve("SWITCH");
+#else
     g_dma_device=dma_device_reserve("PPE");
+#endif
     if(!g_dma_device) {
         printk(KERN_ERR "%s[%d]: Reserved with DMA core driver failed!!!\n", __func__,__LINE__);
         return -ENODEV;
@@ -804,7 +815,11 @@ static int dma_setup_init(void)
     g_dma_device->buffer_free               =&sw_dma_buffer_free;
     g_dma_device->intr_handler              =&dma_intr_handler;
     g_dma_device->num_rx_chan               = 4;
+#ifdef CONFIG_HN1
+    g_dma_device->num_tx_chan               = 1;
+#else
     g_dma_device->num_tx_chan               = 2;
+#endif
     g_dma_device->tx_burst_len              = DMA_TX_BURST_LEN;
     g_dma_device->rx_burst_len              = DMA_RX_BURST_LEN;
     g_dma_device->tx_endianness_mode        = IFX_DMA_ENDIAN_TYPE3;
@@ -1478,10 +1493,15 @@ int ifx_eth_module_init (void)
 
      /** Register with DM core driver */
     dma_setup_init();
-#if (defined(CONFIG_VR9) || defined(CONFIG_AR10) )
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR10))
      /* HW init of the Switch */
     vr9_7port_sw_hw_init();
-#endif /* CONFIG_VR9*/
+#endif /* CONFIG_VR9 || CONFIG_AR10 */
+
+#if defined(CONFIG_HN1)
+     /* HW init of the Switch */
+    hn1_sw_hw_init();
+#endif /* CONFIG_HN1 */
 
     for (i = 0; i < NUM_ETH_INF ; i++) {
         //ifx_eth_dev[i] = alloc_etherdev(sizeof(IFX_switch_priv_t));
@@ -1521,11 +1541,13 @@ int ifx_eth_module_init (void)
         }
     }
 
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR10))
     reg = SW_READ_REG32(PMAC_HD_CTL_REG );
     if (reg  & PMAC_HD_CTL_AS )
         g_pmac_dma = 1;
     if (reg  & PMAC_HD_CTL_RXSH )
         g_dma_pmac = 1;
+#endif
 
     if (eth_proc_create() == IFX_ERROR )
         goto err_out_free_res;

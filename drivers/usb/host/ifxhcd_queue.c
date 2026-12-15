@@ -157,12 +157,11 @@ printk(KERN_INFO "EP %s Burst is changed to %d\n",usb_pipein(_urb->pipe)?"IN":"O
 	epqh->mps = usb_maxpacket(_urb->dev, _urb->pipe, !(usb_pipein(_urb->pipe)));
 
 	INIT_LIST_HEAD(&epqh->urbd_list);
-	#ifdef __STRICT_ORDER__
-		INIT_LIST_HEAD(&epqh->release_list);
-	#endif
+	INIT_LIST_HEAD(&epqh->release_list);
 	INIT_LIST_HEAD(&epqh->ql);
 	INIT_LIST_HEAD(&epqh->ql_all);
 	INIT_URBD_LIST(epqh);
+	INIT_URBD_RELEASE_LIST(epqh);
 
 	/* FS/LS Enpoint on HS Hub
 	 * NOT virtual root hub */
@@ -238,9 +237,7 @@ printk(KERN_INFO "EP %s Burst is of because of SPLIT\n",usb_pipein(_urb->pipe)?"
 			IFX_DEBUGPL(DBG_HCDV, "IFXUSB HCD EPQH - interval = %d\n", epqh->interval);
 	#endif
 
-	LOCK_EPQH_LIST_ALL(_ifxhcd);
 	list_add_tail(&epqh->ql_all, &_ifxhcd->epqh_list_all);
-	UNLOCK_EPQH_LIST_ALL(_ifxhcd);
 
 	LOCK_EPQH_LIST(_ifxhcd);
 	switch (epqh->ep_type)
@@ -539,7 +536,11 @@ ifxhcd_epqh_t *ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 
 	if(epqh->ep_type == IFXUSB_EP_TYPE_CTRL)
 	{
-		if(_urb->transfer_flags && URB_NO_SETUP_DMA_MAP)
+		if(_urb->setup_dma
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 32)
+		  && 		  (_urb->transfer_flags && URB_NO_SETUP_DMA_MAP)
+#endif
+		  )
 			urbd->setup_buff = (uint8_t *) (KSEG1ADDR((uint32_t *)_urb->setup_dma));
 		else
 			urbd->setup_buff = (uint8_t *) _urb->setup_packet;
@@ -588,16 +589,16 @@ ifxhcd_epqh_t * sysep_to_epqh(ifxhcd_hcd_t *_ifxhcd, struct usb_host_endpoint *_
 {
 	ifxhcd_epqh_t *epqh;
 
-	LOCK_EPQH_LIST_ALL(_ifxhcd);
+//	LOCK_EPQH_LIST_ALL(_ifxhcd);
 	list_for_each_entry( epqh, &_ifxhcd->epqh_list_all, ql_all)
 	{
 		if(epqh->sysep==_sysep)
 		{
-			UNLOCK_EPQH_LIST_ALL(_ifxhcd);
+//			UNLOCK_EPQH_LIST_ALL(_ifxhcd);
 			return epqh;
 		}
 	}
-	UNLOCK_EPQH_LIST_ALL(_ifxhcd);
+//	UNLOCK_EPQH_LIST_ALL(_ifxhcd);
 	return NULL;
 }
 

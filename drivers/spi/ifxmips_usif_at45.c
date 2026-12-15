@@ -16,7 +16,11 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/mtd/mtd.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,0,0)
+#include <../drivers/mtd/mtdcore.h>
+#endif
 #include <linux/mtd/partitions.h>
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
 #else
@@ -611,7 +615,7 @@ ifx_add_dataflash(char *name,
     if (!priv)
         return -ENOMEM;
 
-    init_MUTEX(&priv->lock);
+    sema_init(&priv->lock, 1);
     priv->page_size = pagesize;
     priv->page_offset = pageoffset;
     priv->spi         = &ifx_data_flash;
@@ -629,9 +633,15 @@ ifx_add_dataflash(char *name,
     device->owner = THIS_MODULE;
     device->type = MTD_DATAFLASH;
     device->flags = MTD_WRITEABLE;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,0)
+    device->_erase = ifx_dataflash_erase;
+    device->_read = ifx_dataflash_read;
+    device->_write = ifx_dataflash_write;
+#else
     device->erase = ifx_dataflash_erase;
     device->read = ifx_dataflash_read;
     device->write = ifx_dataflash_write;
+#endif
     device->priv = priv;
     ifx_data_flash.flash = priv;
 
@@ -647,7 +657,7 @@ ifx_add_dataflash(char *name,
 #define IFX_DATA_FLASH_FRAGSIZE            560
 #define IFX_DATA_FLASH_MAXFIFOSIZE         32
 #define IFX_DATA_FLASH_DRV_VERSION         "0.0.1"
-#define IFX_DATA_FLASH_CS                  IFX_USIF_SPI_CS1
+#define IFX_DATA_FLASH_CS                  IFX_USIF_SPI_CS0
 #define IFX_DATA_FLASH_NAME                "ifx_dataflash"
 #ifdef CONFIG_USE_EMULATOR
 #define IFX_DATA_FLASH_BAUDRATE            10000                        /*  10K Hz */
@@ -691,6 +701,7 @@ ifx_data_flash_register(char *dev_name)
     usif_cfg.maxFIFOSize  = IFX_DATA_FLASH_MAXFIFOSIZE;
     usif_cfg.spi_mode     = IFX_DATA_FLASH_MODE;
     usif_cfg.spi_prio     = IFX_DATA_FLASH_PRIORITY;
+    usif_cfg.duplex_mode  = IFX_USIF_SPI_HALF_DUPLEX;
     return ifx_usif_spiAllocConnection(dev_name, &usif_cfg);
 }
 

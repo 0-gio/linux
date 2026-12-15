@@ -36,6 +36,7 @@
 #include <linux/serial.h>
 #include <linux/console.h>
 #include <linux/sysrq.h>
+#include <linux/seq_file.h>
 #include <linux/proc_fs.h>
 #include <linux/delay.h>
 #include <linux/serial_core.h>
@@ -48,12 +49,16 @@
 #include <asm/ifx/common_routines.h>
 #include <asm/ifx/ifx_pmu.h>
 #include <asm/ifx/ifx_gpio.h>
-#include <asm/ifx/ifx_pmcu.h>
+#include <ifx_pmcu.h>
+#include <ltq_lxfreq.h>
+#include <linux/cpufreq.h>
 #include "ifxmips_asc.h"
+
+
 
 #define IFX_ASC_VER_MAJOR               1
 #define IFX_ASC_VER_MIDDLE              0
-#define IFX_ASC_VER_MINOR               9
+#define IFX_ASC_VER_MINOR               14
 
 #ifndef PORT_IFX_ASC
   #define PORT_IFX_ASC                  43
@@ -86,6 +91,11 @@
   #define SUPPORT_SYSRQ                 1
 #endif
 
+#define DBG_ENABLE_MASK_BUFFERING       (1 << 11)
+#define DBG_ENABLE_MASK_ALL             DBG_ENABLE_MASK_BUFFERING
+
+
+
 static u_int ifx_asc_tx_empty(struct uart_port *);
 static void ifx_asc_stop_tx(struct uart_port *);
 static void ifx_asc_start_tx(struct uart_port *);
@@ -102,6 +112,10 @@ static void ifx_asc_release_port(struct uart_port *);
 static int ifx_asc_request_port(struct uart_port *);
 static void ifx_asc_config_port(struct uart_port *, int);
 static int ifx_asc_verify_port(struct uart_port *, struct serial_struct *);
+#ifdef CONFIG_CONSOLE_POLL
+  void ifx_asc_poll_put_char(struct uart_port *, unsigned char);
+  int ifx_asc_poll_get_char(struct uart_port *);
+#endif
 
 static void ifx_asc_rx_chars(struct uart_port *);
 static void ifx_asc_serial_out(struct uart_port *, char);
@@ -113,27 +127,67 @@ static irqreturn_t ifx_asc_rx_int(int, void *);
 static inline void config_gpio(void);
 static inline void config_pmu(void);
 static unsigned int cflag_to_baudrate(unsigned int);
-static void get_fdv_and_reload_value(unsigned int, unsigned int *, unsigned int *);
+static int add_fdv_and_reload_value(unsigned int, unsigned int, unsigned int, unsigned int);
+static int search_fdv_and_reload_value(unsigned int, unsigned int, unsigned int *, unsigned int *);
+static void get_fdv_and_reload_value(unsigned int, unsigned int, unsigned int *, unsigned int *);
 static void ifx_asc_init_hardware(void);
 
+static IFX_PMCU_RETURN_t ifx_uart_pwm_state_get(IFX_PMCU_STATE_t *pmcuState);
+
 #ifdef CONFIG_SERIAL_IFX_ASC_CONSOLE /*SUPPORT_SYSRQ*/
-#ifdef used_and_not_const_char_pointer
-static int ifx_asc_console_read(struct uart_port *port, char *s, u_int count);
-#endif
-static void ifx_asc_console_write(struct console *co, const char *s, u_int count);
-struct tty_driver *ifx_asc_console_device(struct console *co, int *index);
-static void __init ifx_asc_console_get_options(struct uart_port   *port, int *baud, int *parity, int *bits);
-static int __init ifx_asc_console_setup(struct console *co, char *options);
+ #ifdef used_and_not_const_char_pointer
+    static int ifx_asc_console_read(struct uart_port *port, char *s, u_int count);
+ #endif
+  static void ifx_asc_console_write(struct console *co, const char *s, u_int count);
+  struct tty_driver *ifx_asc_console_device(struct console *co, int *index);
+  static void __init ifx_asc_console_get_options(struct uart_port   *port, int *baud, int *parity, int *bits);
+  static int __init ifx_asc_console_setup(struct console *co, char *options);
 #endif
 
 static inline void proc_file_create(void);
 static inline void proc_file_delete(void);
 static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
+static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
+static void *proc_read_value_seq_start(struct seq_file *, loff_t *);
+static void *proc_read_value_seq_next(struct seq_file *, void *, loff_t *);
+static void proc_read_value_seq_stop(struct seq_file *, void *);
+static int proc_read_value_seq_show(struct seq_file *, void *);
+static int proc_read_value_seq_open(struct inode *, struct file *);
+static ssize_t proc_file_write_value(struct file *, const char __user *, size_t, loff_t *);
 
 static inline int ifx_asc_version(char *buf);
 
+#ifdef CONFIG_CPU_FREQ
+static int asc_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data);
+
+static struct notifier_block asc_cpufreq_notifier_block = {
+	.notifier_call  = asc_cpufreq_notifier
+};
+
+extern struct list_head ltq_lxfreq_head_mod_list_g;
+
+struct LTQ_LXFREQ_MODSTRUCT asc_lxfreq_mod_g = {
+	.name							= "UART",
+	.pmcuModule						= IFX_PMCU_MODULE_UART,
+	.pmcuModuleNr					= 0,
+	.powerFeatureStat				= IFX_PMCU_PWR_STATE_INVALID,
+	.ltq_lxfreq_state_get			= ifx_uart_pwm_state_get,
+	.ltq_lxfreq_pwr_feature_switch	= NULL,
+};
+#endif /*CONFIG_CPU_FREQ*/
+
 static int ifx_asc_port_initialized = 0;
 static int ifx_asc_hw_initialized = 0;
+
+struct fdv_reload_value {
+    struct list_head    list;
+    unsigned int        clk;
+    unsigned int        baudrate;
+    unsigned int        fdv;
+    unsigned int        reload;
+};
+static LIST_HEAD(g_fdv_reload_value_list);
 
 static struct uart_port ifx_asc_port[UART_NR];
 
@@ -154,21 +208,25 @@ static struct uart_ops ifx_asc_pops = {
     .request_port   = ifx_asc_request_port,
     .config_port    = ifx_asc_config_port,
     .verify_port    = ifx_asc_verify_port,
+#ifdef CONFIG_CONSOLE_POLL
+    .poll_put_char  = ifx_asc_poll_put_char,
+    .poll_get_char  = ifx_asc_poll_get_char,
+#endif
 };
 
 #ifdef CONFIG_SERIAL_IFX_ASC_CONSOLE
-static struct uart_driver ifx_asc_drv;
+  static struct uart_driver ifx_asc_drv;
 
-static struct uart_port *g_asc_console_port = NULL;
+  static struct uart_port *g_asc_console_port = NULL;
 
-static struct console ifx_asc_console = {
+  static struct console ifx_asc_console = {
     .name           = "ttyS",
     .write          = ifx_asc_console_write,
-#ifdef used_and_not_const_char_pointer
+ #ifdef used_and_not_const_char_pointer
     .read           = ifx_asc_console_read,
-#else
+ #else
     .read           = NULL,
-#endif
+ #endif
     .device         = ifx_asc_console_device,
     .setup          = ifx_asc_console_setup,
     .flags          = CON_PRINTBUFFER,
@@ -176,9 +234,9 @@ static struct console ifx_asc_console = {
     .data           = &ifx_asc_drv,
 };
 
-#define IFX_ASC_CONSOLE        &ifx_asc_console
+ #define IFX_ASC_CONSOLE        &ifx_asc_console
 #else
-#define IFX_ASC_CONSOLE        NULL
+ #define IFX_ASC_CONSOLE        NULL
 #endif
 
 static struct uart_driver ifx_asc_drv = {
@@ -194,13 +252,31 @@ static struct uart_driver ifx_asc_drv = {
 };
 
 static struct proc_dir_entry* g_asc_dir = NULL;
+static struct seq_operations g_proc_read_value_seq_ops = {
+    .start  = proc_read_value_seq_start,
+    .next   = proc_read_value_seq_next,
+    .stop   = proc_read_value_seq_stop,
+    .show   = proc_read_value_seq_show,
+};
+static struct file_operations g_proc_file_value_seq_fops = {
+    .owner      = THIS_MODULE,
+    .open       = proc_read_value_seq_open,
+    .read       = seq_read,
+    .write      = proc_file_write_value,
+    .llseek     = seq_lseek,
+    .release    = seq_release,
+};
 
-#ifdef CONFIG_IFX_PMCU
+#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_CPU_FREQ)
   static IFX_PMCU_STATE_t g_uart_pwm_state = IFX_PMCU_STATE_D0;
 #endif
 static int g_clock_changing[UART_NR] = {0};
 static char *g_console_buf[UART_NR] = {0};
 static int g_console_buf_count[UART_NR] = {0};
+
+static int g_dbg_enable = 0;
+
+
 
 /**
  * \fn    unsigned int ifx_asc_tx_empty(struct uart_port *port)
@@ -396,7 +472,7 @@ static void ifx_asc_set_termios(struct uart_port *port, struct ktermios *termios
         if ( (f_chg & F_BAUDRATE_CHG) ) {
             baudrate = cflag_to_baudrate(cflag);
             if ( baudrate ) {
-                get_fdv_and_reload_value(baudrate, &fdv, &reload);
+                get_fdv_and_reload_value(ifx_get_fpi_hz(), baudrate, &fdv, &reload);
                 ifx_asc_port_priv[port->line].baudrate = baudrate;
             }
         }
@@ -572,6 +648,25 @@ static int ifx_asc_verify_port(struct uart_port *port, struct serial_struct *ser
     return ret;
 }
 
+#ifdef CONFIG_CONSOLE_POLL
+void ifx_asc_poll_put_char(struct uart_port *port, unsigned char c)
+{
+    if ( c == '\n' )
+        ifx_asc_serial_out(g_asc_console_port,'\r');
+    ifx_asc_serial_out(g_asc_console_port, c);
+}
+
+int ifx_asc_poll_get_char(struct uart_port *port)
+{
+    ifx_asc_port_priv_t *priv = &ifx_asc_port_priv[port->line];
+    ifx_asc_reg_t *asc_reg = priv->base;
+
+    while ( (asc_reg->asc_fstat & ASCFSTAT_RXFFLMASK) == 0 );
+
+    return asc_reg->asc_rbuf;
+}
+#endif
+
 /**
  * Receive chars.
  * This function reads received characters from the Rx fifo and stores them in
@@ -602,14 +697,14 @@ static void ifx_asc_rx_chars(struct uart_port *port)
 #ifdef CONFIG_MAGIC_SYSRQ
 		if (rsr & ASCSTATE_FE)
 		{
-			char keyc[] = {'m', 'q', 't', 'w'};
+			char keyc[] = {'m', 'q', 't', 'w', 'p'};
 			int i = 0;
 		
-			for (i = 0; i < 4; i++)
+			for (i = 0; i < 5; i++)
 				handle_sysrq(keyc[i], tty);
 		}
 #endif /* CONFIG_MAGIC_SYSRQ */
-		
+
         /*
          * Note that the error handling code is
          * out of the main execution path
@@ -828,9 +923,59 @@ static unsigned int cflag_to_baudrate(unsigned int cflag)
     return 0;
 }
 
-static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
+static int add_fdv_and_reload_value(unsigned int clk, unsigned int baudrate, unsigned int fdv, unsigned int reload)
 {
-    unsigned int fpi_clk = ifx_get_fpi_hz();
+    struct fdv_reload_value *new = kzalloc(sizeof(struct fdv_reload_value), GFP_KERNEL);    //  should use GFP_ATOMIC in case interrupt context?
+
+    if ( !new )
+        return -ENOMEM;
+
+    new->clk      = clk;
+    new->baudrate = baudrate;
+    new->fdv      = fdv;
+    new->reload   = reload;
+
+    if ( list_empty(&g_fdv_reload_value_list) )
+        list_add(&(new->list), &g_fdv_reload_value_list);
+    else {
+        struct list_head *pos, *n;
+        struct fdv_reload_value *cur;
+
+        list_for_each_safe(pos, n, &g_fdv_reload_value_list) {
+            cur = list_entry(pos, struct fdv_reload_value, list);
+            if ( clk < cur->clk || (clk == cur->clk && baudrate < cur->baudrate) ) {
+                __list_add(&(new->list), pos->prev, pos);
+                return 0;
+            }
+        }
+        list_add_tail(&(new->list), &g_fdv_reload_value_list);
+    }
+
+    return 0;
+}
+
+static int search_fdv_and_reload_value(unsigned int clk, unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
+{
+    struct list_head *pos, *n;
+    struct fdv_reload_value *cur;
+
+    list_for_each_safe(pos, n, &g_fdv_reload_value_list) {
+        cur = list_entry(pos, struct fdv_reload_value, list);
+        if ( cur->clk == clk && cur->baudrate == baudrate ) {
+            if ( fdv != NULL )
+                *fdv    = cur->fdv;
+            if ( reload != NULL )
+                *reload = cur->reload;
+            return 0;
+        }
+    }
+
+    return -EINVAL;
+}
+
+static void get_fdv_and_reload_value(unsigned int clk, unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
+{
+    unsigned int __fdv = 0, __reload = 0;
     unsigned int baudrate1 = baudrate * 8192;
     unsigned long long baudrate2 = (unsigned long long)baudrate * 1000;
     unsigned long long fdv_over_bg_fpi;
@@ -840,28 +985,31 @@ static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, u
     unsigned int bg;
 
     /* Sanity check first */
-    if (baudrate >= (fpi_clk >> 4)) {
+    if ( baudrate >= (clk >> 4) ) {
         printk(KERN_ERR "%s current fpi clock %u can't provide baudrate %u!!!\n",
-            __func__, fpi_clk, baudrate);
+            __func__, clk, baudrate);
         return;
     }
-    //  baudrate = fpiclk * (fdv / 512) / (16 * (bg + 1))
 
+    if ( search_fdv_and_reload_value(clk, baudrate, fdv, reload) == 0 )
+        return;
+
+    //  baudrate = fpiclk * (fdv / 512) / (16 * (bg + 1))
     min_difference = UINT_MAX;
     fdv_over_bg_fpi = baudrate1;
     for ( bg = 1; bg <= 8192; bg++, fdv_over_bg_fpi += baudrate1 ) {
-        fdv_over_bg = fdv_over_bg_fpi + fpi_clk / 2;
-        do_div(fdv_over_bg, fpi_clk);
+        fdv_over_bg = fdv_over_bg_fpi + clk / 2;
+        do_div(fdv_over_bg, clk);
         if ( fdv_over_bg <= 512 ) {
-            difference = fdv_over_bg * fpi_clk * 1000;
+            difference = fdv_over_bg * clk * 1000;
             do_div(difference, 8192 * bg);
             if ( difference < baudrate2 )
                 difference = baudrate2 - difference;
             else
                 difference -= baudrate2;
             if ( difference < min_difference ) {
-                *fdv = (unsigned int)fdv_over_bg & 511;
-                *reload = bg - 1;
+                __fdv = (unsigned int)fdv_over_bg & 511;
+                __reload = bg - 1;
                 min_difference = difference;
             }
             /* Perfect one found */
@@ -871,8 +1019,15 @@ static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, u
         }
     }
 
+    add_fdv_and_reload_value(clk, baudrate, __fdv, __reload);
+
+    if ( fdv != NULL )
+        *fdv = __fdv;
+    if ( reload != NULL )
+        *reload = __reload;
+
 #if defined(CONFIG_USE_EMULATOR)
-    prom_printf("%s: fpi_clk = %u, baudrate = %u, fdv = %u, bg = %u, diff = %u.%u\n", __func__, fpi_clk, baudrate, *fdv, *reload, (u32)min_difference / 1000, (u32)min_difference % 1000);
+    prom_printf("%s: clk = %u, baudrate = %u, fdv = %u, bg = %u, diff = %u.%u\n", __func__, clk, baudrate, __fdv, __reload, (u32)min_difference / 1000, (u32)min_difference % 1000);
 #endif
 }
 
@@ -892,7 +1047,7 @@ static void ifx_asc_init_hardware(void)
 
         config_pmu();
 
-        get_fdv_and_reload_value(CONFIG_IFX_ASC_DEFAULT_BAUDRATE, &fdv, &reload);
+        get_fdv_and_reload_value(ifx_get_fpi_hz(), CONFIG_IFX_ASC_DEFAULT_BAUDRATE, &fdv, &reload);
 
         for ( i = 0; i < NUM_ENTITY(ifx_asc_port_priv); i++ ) {
             ifx_asc_port_priv[i].baudrate = CONFIG_IFX_ASC_DEFAULT_BAUDRATE;
@@ -1116,6 +1271,8 @@ console_initcall(ifx_asc_console_init);
 
 static inline void proc_file_create(void)
 {
+    struct proc_dir_entry *res;
+
     g_asc_dir = proc_mkdir("driver/ifx_asc", NULL);
 
     create_proc_read_entry("version",
@@ -1124,11 +1281,29 @@ static inline void proc_file_create(void)
                             proc_read_version,
                             NULL);
 
+    res = create_proc_entry("dbg",
+                            0,
+                            g_asc_dir);
+    if ( res ) {
+        res->read_proc  = proc_read_dbg;
+        res->write_proc = proc_write_dbg;
+    }
+
+    res = create_proc_entry("value",
+                            0,
+                            g_asc_dir);
+    if ( res )
+        res->proc_fops = &g_proc_file_value_seq_fops;
+
     //  TODO: proc to read rx/tx counters
 }
 
 static inline void proc_file_delete(void)
 {
+    remove_proc_entry("value", g_asc_dir);
+
+    remove_proc_entry("dbg", g_asc_dir);
+
     remove_proc_entry("version", g_asc_dir);
 
     remove_proc_entry("driver/ifx_asc", NULL);
@@ -1152,13 +1327,180 @@ static int proc_read_version(char *buf, char **start, off_t offset, int count, i
     return len;
 }
 
+static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+{
+    int len = 0;
+
+    len += sprintf(buf + len, "buffering during clock change - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_BUFFERING) ? "enabled" : "disabled");
+
+    *eof = 1;
+
+    return len;
+}
+
+static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    static const char *dbg_enable_mask_str[] = {
+        " buffering",
+        " buf",
+        " all"
+    };
+    static const int dbg_enable_mask_str_len[] = {
+        10, 4,
+        4
+    };
+    u32 dbg_enable_mask[] = {
+        DBG_ENABLE_MASK_BUFFERING,
+        DBG_ENABLE_MASK_ALL
+    };
+
+    char str[2048];
+    char *p;
+
+    int len, rlen;
+
+    int f_enable = 0;
+    int i;
+
+    len = count < sizeof(str) ? count : sizeof(str) - 1;
+    rlen = len - copy_from_user(str, buf, len);
+    while ( rlen && str[rlen - 1] <= ' ' )
+        rlen--;
+    str[rlen] = 0;
+    for ( p = str; *p && *p <= ' '; p++, rlen-- );
+    if ( !*p )
+        return 0;
+
+    if ( strnicmp(p, "enable", 6) == 0 ) {
+        p += 6;
+        f_enable = 1;
+    }
+    else if ( strnicmp(p, "disable", 7) == 0 ) {
+        p += 7;
+        f_enable = -1;
+    }
+    else if ( strnicmp(p, "help", 4) == 0 || *p == '?' ) {
+        printk("echo <enable/disable> [buf/all] > /proc/driver/ifx_asc/dbg\n");
+    }
+
+    if ( f_enable ) {
+        if ( *p == 0 ) {
+            if ( f_enable > 0 )
+                g_dbg_enable |= DBG_ENABLE_MASK_ALL;
+            else
+                g_dbg_enable &= ~DBG_ENABLE_MASK_ALL;
+        }
+        else {
+            do {
+                for ( i = 0; i < ARRAY_SIZE(dbg_enable_mask_str); i++ )
+                    if ( strnicmp(p, dbg_enable_mask_str[i], dbg_enable_mask_str_len[i]) == 0 ) {
+                        if ( f_enable > 0 )
+                            g_dbg_enable |= dbg_enable_mask[i >> 1];
+                        else
+                            g_dbg_enable &= ~dbg_enable_mask[i >> 1];
+                        p += dbg_enable_mask_str_len[i];
+                        break;
+                    }
+            } while ( i < ARRAY_SIZE(dbg_enable_mask_str) );
+        }
+    }
+
+    return count;
+}
+
+static void *proc_read_value_seq_start(struct seq_file *seq, loff_t *ppos)
+{
+    struct list_head *pos, *n;
+    loff_t i;
+
+    if ( !list_empty(&g_fdv_reload_value_list) ) {
+        i = 0;
+        list_for_each_safe(pos, n, &g_fdv_reload_value_list) {
+            if ( i++ == *ppos )
+                return pos;
+        }
+    }
+
+    return NULL;
+}
+
+static void *proc_read_value_seq_next(struct seq_file *seq, void *v, loff_t *ppos)
+{
+    struct list_head *pos = (struct list_head *)v;
+
+    ++*ppos;
+    return list_is_last(pos, &g_fdv_reload_value_list) ? NULL : pos->next;
+}
+
+static void proc_read_value_seq_stop(struct seq_file *seq, void *v)
+{
+}
+
+static int proc_read_value_seq_show(struct seq_file *seq, void *v)
+{
+    struct fdv_reload_value *cur;
+
+    cur = list_entry((struct list_head *)v, struct fdv_reload_value, list);
+    if ( v == g_fdv_reload_value_list.next )
+        seq_printf(seq, "clock\tbaud-rate\tfdv\treload\n");
+    if ( cur->clk >= 1000000 )
+        seq_printf(seq, "%4dM", (cur->clk + 500000) / 1000000);
+    else if ( cur->clk >= 1000 )
+        seq_printf(seq, "%4dK", (cur->clk + 500) / 1000);
+    else
+        seq_printf(seq, "%4d", cur->clk);
+    seq_printf(seq, "\t%9d\t%d\t%6d\n", cur->baudrate, cur->fdv, cur->reload);
+
+    return 0;
+}
+
+static int proc_read_value_seq_open(struct inode *inode, struct file *file)
+{
+    return seq_open(file, &g_proc_read_value_seq_ops);
+}
+
+static ssize_t proc_file_write_value(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+{
+    int len;
+    char str[256];
+    char *p;
+
+    unsigned int clk, baudrate, fdv, reload;
+
+    len = min(count, (size_t)sizeof(str) - 1);
+    len -= copy_from_user(str, buf, len);
+    while ( len && str[len - 1] <= ' ' )
+        len--;
+    str[len] = 0;
+    for ( p = str; *p && *p <= ' '; p++, len-- );
+    if ( !*p )
+        return count;
+
+    clk = simple_strtoul(p, &p, 0);
+    if ( *p == 'm' || *p == 'M' )
+        clk *= 1000000;
+    else if ( *p == 'k' || *p == 'K' )
+        clk *= 1000;
+    p++;
+    for ( ; *p && *p <= ' '; p++ );
+    baudrate = simple_strtoul(p, NULL, 0);
+    if ( clk != 0 && baudrate != 0 ) {
+        get_fdv_and_reload_value(clk, baudrate, &fdv, &reload);
+        printk("fdv = %u, reload = %u\n", fdv, reload);
+    }
+    else {
+        printk("echo <clock> <baud-rate> > /proc/driver/ifx_asc/value\n");
+    }
+
+    return count;
+}
+
 static inline int ifx_asc_version(char *buf)
 {
     return ifx_drv_ver(buf, "ASC (UART)", IFX_ASC_VER_MAJOR, IFX_ASC_VER_MIDDLE, IFX_ASC_VER_MINOR);
 }
 
-#ifdef CONFIG_IFX_PMCU
-
+#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_CPU_FREQ)
 static IFX_PMCU_RETURN_t  ifx_uart_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
     unsigned long flags;
@@ -1169,8 +1511,10 @@ static IFX_PMCU_RETURN_t  ifx_uart_pwm_prechange(IFX_PMCU_MODULE_t pmcuModule, I
     for ( i = 0; i < UART_NR; i++ ) {
         spin_lock_irqsave(&ifx_asc_port_priv[i].lock, flags);
         if ( g_clock_changing[i]++ == 0 ) {
-            g_console_buf_count[i] = 0;
-            g_console_buf[i] = (char *)__get_free_page(GFP_ATOMIC);
+            if ( (g_dbg_enable & DBG_ENABLE_MASK_BUFFERING) ) {
+                g_console_buf_count[i] = 0;
+                g_console_buf[i] = (char *)__get_free_page(GFP_ATOMIC);
+            }
 
             c0_count = read_c0_count();
             while ( (ifx_asc_port_priv[i].base->asc_fstat & ASCFSTAT_TXFFLMASK) != 0 && read_c0_count() - c0_count < timeout );
@@ -1221,18 +1565,23 @@ static IFX_PMCU_RETURN_t ifx_uart_pwm_postchange(IFX_PMCU_MODULE_t pmcuModule, I
         ifx_asc_start_tx(&ifx_asc_port[i]);
     }
 
+	g_uart_pwm_state = newState;
     return IFX_PMCU_RETURN_SUCCESS;
 }
+#endif
 
-static IFX_PMCU_RETURN_t ifx_uart_pwm_state_set(IFX_PMCU_STATE_t pmcuState)
-{
-    g_uart_pwm_state = pmcuState;
-    return IFX_PMCU_RETURN_SUCCESS;
-}
-
+#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_CPU_FREQ)
 static IFX_PMCU_RETURN_t ifx_uart_pwm_state_get(IFX_PMCU_STATE_t *pmcuState)
 {
     *pmcuState = g_uart_pwm_state;
+    return IFX_PMCU_RETURN_SUCCESS;
+}
+#endif
+
+#ifdef CONFIG_IFX_PMCU
+static IFX_PMCU_RETURN_t ifx_uart_pwm_state_set(IFX_PMCU_STATE_t pmcuState)
+{
+    g_uart_pwm_state = pmcuState;
     return IFX_PMCU_RETURN_SUCCESS;
 }
 
@@ -1269,6 +1618,57 @@ static void ifx_asc_pwm_exit(void)
 
 #endif
 
+#ifdef CONFIG_CPU_FREQ
+static void ifx_asc_pwm_cpufreq_init(void)
+{
+	if ( cpufreq_register_notifier(&asc_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+					printk(KERN_ERR "Fail in registering ASC (UART) to CPUFREQ\n");
+	}
+	list_add_tail(&asc_lxfreq_mod_g.list, &ltq_lxfreq_head_mod_list_g);
+}
+
+static void ifx_asc_pwm_cpufreq_exit(void)
+{
+	if ( cpufreq_unregister_notifier(&asc_cpufreq_notifier_block,CPUFREQ_TRANSITION_NOTIFIER) ) {
+					printk(KERN_ERR "Fail in unregistering ASC (UART) from CPUFREQ\n");
+	}
+	list_del(&asc_lxfreq_mod_g.list);
+}
+
+
+/* keep track of frequency transitions */
+static int
+asc_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	IFX_PMCU_STATE_t new_State,old_State;
+    IFX_PMCU_RETURN_t ret;
+
+	new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+	if(new_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_UART<<4);
+	}
+	old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+	if(old_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_UART<<4);
+	}
+	if (val == CPUFREQ_PRECHANGE){
+		ret = ifx_uart_pwm_prechange(IFX_PMCU_MODULE_UART, new_State, old_State);
+        if (ret == IFX_PMCU_RETURN_DENIED) {
+            return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_UART<<4);
+        }
+	} else if (val == CPUFREQ_POSTCHANGE){
+		ret = ifx_uart_pwm_postchange(IFX_PMCU_MODULE_UART, new_State, old_State);
+        if (ret == IFX_PMCU_RETURN_DENIED) {
+            return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_UART<<4);
+        }
+	}else{
+		return NOTIFY_OK | (IFX_PMCU_MODULE_UART<<4);
+	}
+	return NOTIFY_OK | (IFX_PMCU_MODULE_UART<<4);
+}
+#endif
+
 void ifx_update_asc_clock_settings(void)
 {
     ifx_asc_reg_t *asc_reg;
@@ -1279,7 +1679,7 @@ void ifx_update_asc_clock_settings(void)
     for ( i = 0; i < NUM_ENTITY(ifx_asc_port); i++ ) {
         asc_reg = ifx_asc_port_priv[i].base;
 
-        get_fdv_and_reload_value(ifx_asc_port_priv[i].baudrate, &fdv, &reload);
+        get_fdv_and_reload_value(ifx_get_fpi_hz(), ifx_asc_port_priv[i].baudrate, &fdv, &reload);
 
         asc_state = asc_reg->asc_state;
         /* disable receiver */
@@ -1293,6 +1693,30 @@ void ifx_update_asc_clock_settings(void)
     }
 }
 EXPORT_SYMBOL(ifx_update_asc_clock_settings);
+
+static void __init preload_fdv_and_reload_value(void)
+{
+#if defined(CONFIG_IFX_PMCU) && !defined(CONFIG_USE_EMULATOR)
+  #if defined(CONFIG_AR9)
+    get_fdv_and_reload_value(CLOCK_393M / 2, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_333M / 2, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_393M / 3, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_333M / 3, 115200, NULL, NULL);
+  #elif defined(CONFIG_VR9)
+    get_fdv_and_reload_value(CLOCK_300M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_250M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_200M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_196_608M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_167M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_125M, 115200, NULL, NULL);
+  #elif defined(CONFIG_AR10)
+    get_fdv_and_reload_value(CLOCK_300M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_250M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_150M, 115200, NULL, NULL);
+    get_fdv_and_reload_value(CLOCK_125M, 115200, NULL, NULL);
+  #endif
+#endif
+}
 
 static int __init ifx_asc_init(void)
 {
@@ -1313,7 +1737,13 @@ static int __init ifx_asc_init(void)
     ifx_asc_pwm_init();
 #endif
 
+#ifdef CONFIG_CPU_FREQ
+    ifx_asc_pwm_cpufreq_init();
+#endif
+
     proc_file_create();
+
+    preload_fdv_and_reload_value();
 
     ifx_asc_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
@@ -1323,10 +1753,17 @@ static int __init ifx_asc_init(void)
 
 static void __exit ifx_asc_exit(void)
 {
+    struct list_head *pos, *n;
+    struct fdv_reload_value *cur;
+
     proc_file_delete();
 
 #ifdef CONFIG_IFX_PMCU
     ifx_asc_pwm_exit();
+#endif
+
+#ifdef CONFIG_CPU_FREQ
+    ifx_asc_pwm_cpufreq_exit();
 #endif
 
     uart_unregister_driver(&ifx_asc_drv);
@@ -1334,6 +1771,12 @@ static void __exit ifx_asc_exit(void)
 #ifndef CONFIG_IFX_DISABLE_ASC0
     ifx_gpio_deregister(IFX_GPIO_MODULE_ASC0);
 #endif
+
+    list_for_each_safe(pos, n, &g_fdv_reload_value_list) {
+        cur = list_entry(pos, struct fdv_reload_value, list);
+        list_del(pos);
+        kfree(cur);
+    }
 }
 
 module_init(ifx_asc_init);

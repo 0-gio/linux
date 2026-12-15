@@ -71,7 +71,7 @@
 #include <asm/ifx/ifx_regs.h>
 #include <asm/ifx/ifx_gpio.h>
 #include <asm/ifx/common_routines.h>
-
+#include <asm/ifx/ifx_pmu.h>
 
 #include "ifxmips_mtd_nand.h"
 
@@ -81,7 +81,8 @@
 #define WRITE_NAND_COMMAND(d, adr) NAND_WRITE(NAND_WRITE_CMD,d);
 #define WRITE_NAND_ADDRESS(d, adr) NAND_WRITE(NAND_WRITE_ADDR,d);
 #define WRITE_NAND(d) NAND_WRITE(NAND_WRITE_DATA,d);
-#define READ_NAND *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA)))
+
+#define READ_NAND *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA))); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0)
 
 /* the following are NOP's in our implementation */
 #define NAND_CTL_CLRALE(nandptr)
@@ -155,6 +156,7 @@ static u_char ifx_nand_read_byte(struct mtd_info *mtd)
       asm("sync");
       NAND_READ(NAND_READ_DATA, ret);
       asm("sync");
+
       return ret;
 }
 
@@ -173,20 +175,26 @@ static void ifx_nand_select_chip(struct mtd_info *mtd, int chip)
 
         switch (chip) {
         case -1:
+#if defined(CONFIG_MTD_IFX_NAND_LATCH_ENABLE)
              NAND_DISABLE_CE(nand);
-    		 IFX_REG_W32_MASK(IFX_EBU_NAND_CON_NANDM, 0, IFX_EBU_NAND_CON);
+#endif
+    	     IFX_REG_W32_MASK(IFX_EBU_NAND_CON_NANDM, 0, IFX_EBU_NAND_CON);
              break;
         case 0:
-            IFX_REG_W32_MASK(0, IFX_EBU_NAND_CON_NANDM, IFX_EBU_NAND_CON);
+             IFX_REG_W32_MASK(0, IFX_EBU_NAND_CON_NANDM, IFX_EBU_NAND_CON);
+#if defined(CONFIG_MTD_IFX_NAND_LATCH_ENABLE)
              NAND_ENABLE_CE(nand);
-             NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+#endif			
+             /* The reset chip sequence is removed from the select chip to 
+			  * prevent NAND flashes from not functioning properly.
+			  * *** BUG seen in Microm SLC flash. Changes does not affect
+			  * the functionality of other NAND flashes. */
+             //NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
              break;
 
         default:
              BUG();
         }
-
-
 }
 
 
@@ -242,12 +250,15 @@ static void ifx_nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len
 */   
 static int ifx_nand_verify_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
 {
-        int i;
+        int i; 
+        u8 tmp;
         //struct nand_chip *chip = mtd->priv;
 
-        for (i = 0; i < len; i++)
-                if (buf[i] != READ_NAND)
-                        return -EFAULT;
+        for (i = 0; i < len; i++) {
+     		tmp = READ_NAND;
+    		if (buf[i] != tmp)
+                return -EFAULT;
+        }
         return 0;
 }
 
@@ -267,17 +278,29 @@ static void ifx_nand_cmd_ctrl(struct mtd_info *mtd, int data, unsigned int ctrl)
 {
     struct nand_chip *this = mtd->priv;
     if (ctrl & NAND_CTRL_CHANGE){
-         if(ctrl & NAND_CLE) latchcmd=NAND_WRITE_CMD;
-	 else if(ctrl & NAND_ALE) latchcmd=NAND_WRITE_ADDR;
-       }
+         if (ctrl & NAND_ALE) {
+		     NAND_ALE_SET;
+		     latchcmd=NAND_WRITE_ADDR;
+	     }
+         else if(ctrl & NAND_CLE) { 
+		 	 NAND_ALE_CLEAR;
+		     latchcmd=NAND_WRITE_CMD;
+	     }
+    
+    	 else {
+             if (latchcmd == NAND_WRITE_ADDR) {
+		         latchcmd = NAND_WRITE_DATA;
+			     NAND_ALE_CLEAR;
+	         }
+	    }
+	}
 
     if(data != NAND_CMD_NONE){
-	*(volatile u8*)((u32)this->IO_ADDR_W | latchcmd)=data;
-	while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0);
-      }
+	    *(volatile u8*)((u32)this->IO_ADDR_W | latchcmd)=data;
+  	    while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0);
+    }
     return;
 }
-
 
 /*!
   \fn void ifx_nand_chip_init(void)
@@ -289,43 +312,16 @@ static void ifx_nand_cmd_ctrl(struct mtd_info *mtd, int data, unsigned int ctrl)
 static void ifx_nand_chip_init(void)
 {
     u32 reg;
-    
+
+    EBU_PMU_SETUP(IFX_EBU_ENABLE);
+
+#if defined(CONFIG_VR9) | defined(CONFIG_AR9) | defined(CONFIG_HN1)
     /*P1.7 FL_CS1 used as output*/
-	ifx_gpio_pin_reserve(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
-	ifx_gpio_dir_out_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_pin_reserve(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel0_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel1_clear(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_open_drain_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
-    
-	/*P1.8 FL_A23 NAND_CLE used as output*/
-    ifx_gpio_pin_reserve(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-	ifx_gpio_dir_out_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel0_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel1_clear(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_open_drain_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-
-    /*P0.13 FL_A24 used as output, set GPIO 13 to NAND_ALE*/
-  	ifx_gpio_pin_reserve(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-	ifx_gpio_dir_out_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel0_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel1_clear(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_open_drain_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-    
-#if defined(CONFIG_VR9) | defined(CONFIG_AR9)												
-
-    /*P3.0 set as NAND Read Busy*/
-    ifx_gpio_pin_reserve(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_dir_in_set(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel0_set(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel1_clear(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
-
-	/*P3.1 set as NAND Read*/
-    ifx_gpio_pin_reserve(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-	ifx_gpio_dir_out_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel0_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_altsel1_clear(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_open_drain_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-#endif
 
     reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(3)| IFX_EBU_ADDSEL1_REGEN;
     IFX_REG_W32(reg,IFX_EBU_ADDSEL1);
@@ -340,7 +336,7 @@ static void ifx_nand_chip_init(void)
           SM(IFX_EBU_BUSCON1_RECOVC1,IFX_EBU_BUSCON1_RECOVC) |
           SM(IFX_EBU_BUSCON1_CMULT4,IFX_EBU_BUSCON1_CMULT);
     IFX_REG_W32(reg, IFX_EBU_BUSCON1);
-        
+
     reg = SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM) |
           SM(IFX_EBU_NAND_CON_CSMUX_E_ENABLE,IFX_EBU_NAND_CON_CSMUX_E) |
           SM(IFX_EBU_NAND_CON_CS_P_LOW,IFX_EBU_NAND_CON_CS_P) |
@@ -350,12 +346,196 @@ static void ifx_nand_chip_init(void)
           SM(IFX_EBU_NAND_CON_IN_CS1,IFX_EBU_NAND_CON_IN_CS) |
           SM(IFX_EBU_NAND_CON_OUT_CS1,IFX_EBU_NAND_CON_OUT_CS);
     IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
+#else
+#if defined(CONFIG_NAND_CS0)
+    reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL0_MASK(1)| IFX_EBU_ADDSEL0_REGEN;
+    IFX_REG_W32(reg, IFX_EBU_ADDSEL0);
+#elif defined(CONFIG_NAND_CS1)
+    reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(2)| IFX_EBU_ADDSEL1_REGEN;
+    IFX_REG_W32(reg, IFX_EBU_ADDSEL1);
+#endif
+#endif
+
+    /*P1.8 FL_A23 NAND_CLE used as output*/
+    ifx_gpio_pin_reserve(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+
+    /*P0.13 FL_A24 used as output, set GPIO 13 to NAND_ALE*/
+    ifx_gpio_pin_reserve(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
     
+#if defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)												
+    /*P3.0 set as NAND Read Busy*/
+    ifx_gpio_pin_reserve(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_in_set(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
+
+	/*P3.1 set as NAND Read*/
+    ifx_gpio_pin_reserve(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+
+#if defined(CONFIG_AR10)
+    /* Port3.50 NAND_D1 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D1, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.51 NAND_D0 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D0, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.52 NAND_D2_P1 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D2_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D2_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D2_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D2_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D2_P1, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.53 NAND_D2_P2 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D2_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D2_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D2_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D2_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D2_P2, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.54 NAND_D6 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D6, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D6, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D6, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D6, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D6, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.55 NAND_D5_P1 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D5_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D5_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D5_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D5_P1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D5_P1, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.56 NAND_D5_P2 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D5_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D5_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D5_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D5_P2, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D5_P2, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.57 NAND_D3 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_D3, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_D3, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_D3, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_D3, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_D3, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.59 NAND_WR used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_WR, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_WR, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_WR, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_WR, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_WR, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.60 NAND_WP used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_WP, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_WP, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_WP, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_WP, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_WP, IFX_GPIO_MODULE_NAND);
+
+    /* Port3.61 NAND_SE used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_SE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_SE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_SE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_SE, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_SE, IFX_GPIO_MODULE_NAND);
+
+#if defined(CONFIG_NAND_CS0)
+    //reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL0_MASK(1)| IFX_EBU_ADDSEL0_REGEN;
+    //IFX_REG_W32(reg, IFX_EBU_ADDSEL0);
+
+    /* Port3.58 NAND CS0 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_CS0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_CS0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_CS0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_CS0, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_CS0, IFX_GPIO_MODULE_NAND);
+
+    reg = 0;
+    reg = IFX_EBU_BUSCON0_SETUP_EN |
+          SM(IFX_EBU_BUSCON0_ALEC3, IFX_EBU_BUSCON0_ALEC) |
+          SM(IFX_EBU_BUSCON0_WAITWRC7, IFX_EBU_BUSCON0_WAITWRC) |
+          SM(IFX_EBU_BUSCON0_WAITRDC3, IFX_EBU_BUSCON0_WAITRDC) |
+          SM(IFX_EBU_BUSCON0_HOLDC3, IFX_EBU_BUSCON0_HOLDC) |
+          SM(IFX_EBU_BUSCON0_RECOVC3, IFX_EBU_BUSCON0_RECOVC) |
+          SM(IFX_EBU_BUSCON0_CMULT8, IFX_EBU_BUSCON0_CMULT);
+    //IFX_REG_W32(reg, IFX_EBU_BUSCON0);
+    IFX_REG_W32(0x0040c7fe, IFX_EBU_BUSCON0);
+
+    reg = 0;
+    reg = SM(IFX_EBU_NAND_CON_PRE_P_LOW, IFX_EBU_NAND_CON_PRE_P) |
+          SM(IFX_EBU_NAND_CON_WP_P_LOW, IFX_EBU_NAND_CON_WP_P) |
+          SM(IFX_EBU_NAND_CON_SE_P_LOW, IFX_EBU_NAND_CON_SE_P) |
+          SM(IFX_EBU_NAND_CON_CS_P_LOW, IFX_EBU_NAND_CON_CS_P) |
+          SM(IFX_EBU_NAND_CON_CSMUX_E_ENALBE, IFX_EBU_NAND_CON_CSMUX_E) |
+          SM(IFX_EBU_NAND_CON_NANDM_DISABLE, IFX_EBU_NAND_CON_NANDM);
+    IFX_REG_W32(reg, IFX_EBU_NAND_CON);
+
+#elif defined(CONFIG_NAND_CS1)
+    //reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(2)| IFX_EBU_ADDSEL1_REGEN;
+    //IFX_REG_W32(reg, IFX_EBU_ADDSEL1);
+
+    /* Port1.23 NAND CS1 used as output */
+    ifx_gpio_pin_reserve(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_dir_out_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel0_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_altsel1_clear(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    ifx_gpio_open_drain_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+
+    reg = IFX_EBU_BUSCON1_SETUP_EN |
+          SM(IFX_EBU_BUSCON1_ALEC3, IFX_EBU_BUSCON1_ALEC) |
+          SM(IFX_EBU_BUSCON1_WAITWRC7, IFX_EBU_BUSCON1_WAITWRC) |
+          SM(IFX_EBU_BUSCON1_WAITRDC3, IFX_EBU_BUSCON1_WAITRDC) |
+          SM(IFX_EBU_BUSCON1_HOLDC3, IFX_EBU_BUSCON1_HOLDC) |
+          SM(IFX_EBU_BUSCON1_RECOVC3, IFX_EBU_BUSCON1_RECOVC) |
+          SM(IFX_EBU_BUSCON1_CMULT8, IFX_EBU_BUSCON1_CMULT);
+    IFX_REG_W32(reg, IFX_EBU_BUSCON1);
+
+    reg = 0;
+    reg = SM(IFX_EBU_NAND_CON_OUT_CS1, IFX_EBU_NAND_CON_OUT_CS) |
+          SM(IFX_EBU_NAND_CON_IN_CS1, IFX_EBU_NAND_CON_IN_CS) |
+          SM(IFX_EBU_NAND_CON_PRE_P_LOW, IFX_EBU_NAND_CON_PRE_P) |
+          SM(IFX_EBU_NAND_CON_WP_P_LOW, IFX_EBU_NAND_CON_WP_P) |
+          SM(IFX_EBU_NAND_CON_SE_P_LOW, IFX_EBU_NAND_CON_SE_P) |
+          SM(IFX_EBU_NAND_CON_CS_P_LOW, IFX_EBU_NAND_CON_CS_P) |
+          SM(IFX_EBU_NAND_CON_CSMUX_E_ENALBE, IFX_EBU_NAND_CON_CSMUX_E) |
+          SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM);
+    IFX_REG_W32(reg, IFX_EBU_NAND_CON);
+
+#endif /* CS0 / CS1 */
+
+     /* Enable ECC intr. and clean intr */
+     IFX_REG_W32((IFX_REG_R32(EBU_INT_MSK_CTL) | (0x3 << 5)), EBU_INT_MSK_CTL);
+
+#endif /* CONFIG_AR10 */
+#endif /* CONFIG_VR9 || CONFIG_AR9 || CONFIG_AR10 */
+
      asm("sync");
      /* Set bus signals to inactive */
      NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
 }
-
 
 /*
  * Main initialization routine
@@ -422,7 +602,7 @@ static int __init ifx_nand_init(void)
         this->read_byte=ifx_nand_read_byte;
         this->read_buf=ifx_nand_read_buf;
         this->write_buf=ifx_nand_write_buf;
-	    this->verify_buf=ifx_nand_verify_buf;
+        this->verify_buf=ifx_nand_verify_buf;
 #if defined (CONFIG_DANUBE)	    
 #ifndef RDBY_NOT_USED	    
         this->dev_ready=ifx_nand_ready;

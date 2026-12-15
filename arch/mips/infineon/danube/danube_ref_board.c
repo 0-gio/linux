@@ -81,7 +81,10 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
      * LED (LED configuration for Danube V3 board)
      */
     {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+#if !defined(CONFIG_IFX_PPA_D4) && !defined(CONFIG_IFX_PPA_DATAPATH_MODULE)
+// there is conflict between GPIO driven LED and MII1 on V3 board
     {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+#endif
 
     /*
      *  EBU CS1 (Unified Danube Board use EBU to control LEDs)
