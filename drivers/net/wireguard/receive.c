@@ -16,6 +16,8 @@
 #include <linux/udp.h>
 #include <net/ip_tunnels.h>
 
+#include <avm/pa/avm_pa.h>
+
 /* Must be called with bh disabled. */
 static void update_rx_stats(struct wg_peer *peer, size_t len)
 {
@@ -370,6 +372,13 @@ static void wg_packet_consume_data_done(struct wg_peer *peer,
 	}
 
 	wg_timers_data_received(peer);
+
+	len = skb->len;
+	if (avm_pa_dev_pid_receive(&peer->device->pa_pid, skb) == AVM_PA_RX_ACCELERATED) {
+		update_rx_stats(peer, message_data_len(len));
+		wg_peer_put(routed_peer);
+		return;
+	}
 
 	if (unlikely(skb_network_header(skb) < skb->head))
 		goto dishonest_packet_size;

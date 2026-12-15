@@ -1,9 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __PACKET_INTERNAL_H__
 #define __PACKET_INTERNAL_H__
 
@@ -125,10 +120,7 @@ struct packet_sock {
 	unsigned int		running;	/* bind_lock must be held */
 	unsigned int		has_vnet_hdr:1, /* writer must hold sock lock */
 				tp_loss:1,
-				tp_tx_has_off:1,
-#ifdef CONFIG_TI_AUXDATA_SOCKOPT
-                ti_auxdata:1;
-#endif
+				tp_tx_has_off:1;
 	int			pressure;
 	int			ifindex;	/* bound device		*/
 	__be16			num;

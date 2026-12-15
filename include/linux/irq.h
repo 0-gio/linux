@@ -1,8 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -667,9 +663,6 @@ extern void handle_nested_irq(unsigned int irq);
 extern void handle_fasteoi_nmi(struct irq_desc *desc);
 extern void handle_percpu_devid_fasteoi_nmi(struct irq_desc *desc);
 
-#define do_edge_IRQ      handle_edge_irq
-#define do_level_IRQ     handle_level_irq
-
 extern int irq_chip_compose_msi_msg(struct irq_data *data, struct msi_msg *msg);
 extern int irq_chip_pm_get(struct irq_data *data);
 extern int irq_chip_pm_put(struct irq_data *data);
@@ -740,8 +733,6 @@ irq_set_handler(unsigned int irq, irq_flow_handler_t handle)
 {
 	__irq_set_handler(irq, handle, 0, NULL);
 }
-
-#define set_irq_handler irq_set_handler
 
 /*
  * Set a highlevel chained flow handler for a given IRQ.
@@ -1244,6 +1235,10 @@ void irq_matrix_reserve(struct irq_matrix *m);
 void irq_matrix_remove_reserved(struct irq_matrix *m);
 int irq_matrix_alloc(struct irq_matrix *m, const struct cpumask *msk,
 		     bool reserved, unsigned int *mapped_cpu);
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+int irq_matrix_alloc_block(struct irq_matrix *m, const struct cpumask *msk,
+                    bool reserved, unsigned int *mapped_cpu, unsigned int num);
+#endif /* CONFIG_INTEL_PCI_MULTI_MSI */
 void irq_matrix_free(struct irq_matrix *m, unsigned int cpu,
 		     unsigned int bit, bool managed);
 void irq_matrix_assign(struct irq_matrix *m, unsigned int bit);
