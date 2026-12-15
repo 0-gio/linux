@@ -175,7 +175,7 @@
 #define STEREOn_CONFIG_ENABLE				BIT(21)
 #define STEREOn_CONFIG_MIC_RESET			BIT(20)
 #define STEREOn_CONFIG_RESET				BIT(19)
-#define STEREOn_CONFIG_NO_I2S_DELAY			BIT(18)
+#define STEREOn_CONFIG_I2S_DELAY			(0 << 18)
 #define STEREOn_CONFIG_PCM_SWAP				BIT(17)
 #define STEREOn_CONFIG_MIC_WORD_SIZE_32			BIT(16)
 #define STEREOn_CONFIG_MIC_WORD_SIZE_16			(0 << 16)
@@ -200,7 +200,6 @@
 #define ADSS_STEREOn_STEREO0_OVERRUN_CNT_REG		0x20
 #define ADSS_STEREOn_STEREO0_TX_COMPLETE_CNT_REG        0x24
 #define ADSS_STEREOn_STEREO0_RX_COMPLETE_CNT_REG        0x28
-
 #define MAX_STEREO_ENTRIES	4
 #define TDM_SYNC_NUM		2
 #define TDM_DELAY		0
@@ -383,7 +382,6 @@
 
 /* Enumerations */
 enum ipq_hw_type {
-	IPQ4019,
 	IPQ8074
 };
 
@@ -456,7 +454,7 @@ struct ipq_intf_pdata {
 };
 
 /* Structure to hold the Register/bitfield
- * changes between ipq4019 and ipq8074
+ * changes between ipq SoCs
  */
 struct ipq_regs_arr {
 	uint32_t reg;
@@ -469,7 +467,6 @@ struct ipq_configs {
 	struct ipq_regs_arr i2s0_fs_oe;
 	struct ipq_regs_arr i2s3_fs_oe;
 	struct ipq_regs_arr i2s_reset_val;
-	uint32_t spdif_enable;
 };
 
 /* ADSS APIs */
@@ -502,15 +499,9 @@ extern void ipq_config_mclk_sel(uint32_t stereo_offset, uint32_t val);
 extern void ipq_config_sample_cnt_clear_type(uint32_t stereo_offset);
 
 /* APIs in DAI driver */
-struct snd_pcm_substream;
 extern int ipq_get_mbox_id(struct snd_pcm_substream *substream, int intf);
 extern int ipq_get_stereo_id(struct snd_pcm_substream *substream, int intf);
 extern u32 ipq_get_act_bit_width(u32 bit_width);
-extern void ipq_stereo_spdif_enable(uint32_t enable, uint32_t stereo_id);
-extern void ipq_stereo_spdif_pcmswap(uint32_t enable, uint32_t stereo_id);
-extern void ipq_spdifin_ctrl_spdif_en(uint32_t enable);
-extern void ipq_glb_spdif_out_en(uint32_t enable);
-extern void ipq_spdifin_cfg(void);
 extern void ipq_glb_tdm_ctrl_ch_num(uint32_t val, uint32_t dir);
 extern void ipq_glb_tdm_ctrl_sync_num(uint32_t val, uint32_t dir);
 extern void ipq_glb_tdm_ctrl_delay(uint32_t delay, uint32_t dir);

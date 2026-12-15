@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Driver for Texas Instruments INA219, INA226 power monitor chips
  *
@@ -23,11 +24,9 @@
  *
  * Copyright (C) 2012 Lothar Felten <lothar.felten@gmail.com>
  * Thanks to Jan Volkering
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; version 2 of the License.
  */
+
+#define pr_fmt(fmt) "ina2xx: " fmt
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -71,14 +70,14 @@
 /* register count */
 #define INA219_REGISTERS		6
 #define INA226_REGISTERS		8
-#define INA236_REGISTERS		8
+#define ina236_REGISTERS		8
 #define INA234_REGISTERS		9
 
 #define INA2XX_MAX_REGISTERS		9
 
 /* settings - depend on use case */
 #define INA219_CONFIG_DEFAULT		0x399F	/* PGA=8 */
-#define INA226_CONFIG_DEFAULT		0x4527	/* averages=16 */
+#define INA226_CONFIG_DEFAULT		0x40DF	/* avg=1, ct=588us, adc=81.92mV, enob=15.1 */
 
 /* worst case is 68.10 ms (~14.6Hz, ina219) */
 #define INA2XX_CONVERSION_RATE		15
@@ -188,7 +187,7 @@ static const struct ina2xx_config ina2xx_config[] = {
 	[ina236] = {
 		.config_default = INA226_CONFIG_DEFAULT,
 		.calibration_value = 2048,
-		.registers = INA236_REGISTERS,
+		.registers = ina236_REGISTERS,
 		.shunt_div = 400,
 		.bus_voltage_shift = 0,
 		.bus_voltage_lsb = 1600,
@@ -352,7 +351,7 @@ static int ina2xx_get_value(struct ina2xx_data *data, u8 reg,
 	return val;
 }
 
-static ssize_t ina2xx_show_value(struct device *dev,
+static ssize_t ina2xx_value_show(struct device *dev,
 				 struct device_attribute *da, char *buf)
 {
 	struct sensor_device_attribute *attr = to_sensor_dev_attr(da);
@@ -522,11 +521,44 @@ static ssize_t ina226_alarm_show(struct device *dev,
 
 static irqreturn_t ina2xx_irq_thread(int irq, void *data)
 {
+	unsigned int regval;
+	int err, volt, ampere;
 	struct ina2xx_data *d = (struct ina2xx_data *) data;
 
-	pr_emerg("%s detected\n", alert_type[d->alert_type - ALERT_TYPE_OFFSET]);
+	/*
+	 * From https://www.ti.com/lit/ds/symlink/ina236.pdf or
+	 * https://www.ti.com/lit/ds/symlink/ina232.pdf:
+	 * "Therefore, an alert can be issued during a conversion cycle
+	 * where the averaged value of the signal does not exceed the alert limit."
+	 *
+	 * We configured only one averaging sample, so we should get the measured value
+	 * which was compared to the alert limit.
+	 *
+	 */
+
+	err = regmap_read(d->regmap, INA2XX_BUS_VOLTAGE, &regval);
+	if (err < 0)
+		volt = err;
+	else
+		volt = ina2xx_get_value(d, INA2XX_BUS_VOLTAGE, regval);
+
+	err = regmap_read(d->regmap, INA2XX_CURRENT, &regval);
+	if (err < 0)
+		ampere = err;
+	else
+		ampere = ina2xx_get_value(d, INA2XX_CURRENT, regval);
+
+
+	pr_emerg("%s detected with voltage=%dmV current=%dmA\n",
+		 alert_type[d->alert_type - ALERT_TYPE_OFFSET], volt, ampere);
 	avm_set_reset_status(RS_DYING_GASP);
+
 	return IRQ_HANDLED;
+}
+
+static irqreturn_t ina2xx_irq_handler(int irq, void *data)
+{
+	return IRQ_WAKE_THREAD;
 }
 
 /*
@@ -552,16 +584,15 @@ static int ina2xx_set_shunt(struct ina2xx_data *data, long val)
 	return 0;
 }
 
-static ssize_t ina2xx_show_shunt(struct device *dev,
-			      struct device_attribute *da,
-			      char *buf)
+static ssize_t ina2xx_shunt_show(struct device *dev,
+				 struct device_attribute *da, char *buf)
 {
 	struct ina2xx_data *data = dev_get_drvdata(dev);
 
 	return snprintf(buf, PAGE_SIZE, "%li\n", data->rshunt);
 }
 
-static ssize_t ina2xx_store_shunt(struct device *dev,
+static ssize_t ina2xx_shunt_store(struct device *dev,
 				  struct device_attribute *da,
 				  const char *buf, size_t count)
 {
@@ -579,9 +610,9 @@ static ssize_t ina2xx_store_shunt(struct device *dev,
 	return count;
 }
 
-static ssize_t ina226_set_interval(struct device *dev,
-				   struct device_attribute *da,
-				   const char *buf, size_t count)
+static ssize_t ina226_interval_store(struct device *dev,
+				     struct device_attribute *da,
+				     const char *buf, size_t count)
 {
 	struct ina2xx_data *data = dev_get_drvdata(dev);
 	unsigned long val;
@@ -603,7 +634,7 @@ static ssize_t ina226_set_interval(struct device *dev,
 	return count;
 }
 
-static ssize_t ina226_show_interval(struct device *dev,
+static ssize_t ina226_interval_show(struct device *dev,
 				    struct device_attribute *da, char *buf)
 {
 	struct ina2xx_data *data = dev_get_drvdata(dev);
@@ -618,49 +649,45 @@ static ssize_t ina226_show_interval(struct device *dev,
 }
 
 /* shunt voltage */
-static SENSOR_DEVICE_ATTR(in0_input, S_IRUGO, ina2xx_show_value, NULL,
-			  INA2XX_SHUNT_VOLTAGE);
-static SENSOR_DEVICE_ATTR(in0_crit, S_IRUGO | S_IWUSR, ina226_alert_show, ina226_alert_store,
+static SENSOR_DEVICE_ATTR_RO(in0_input, ina2xx_value, INA2XX_SHUNT_VOLTAGE);
+/* shunt voltage over/under voltage alert setting and alarm */
+static SENSOR_DEVICE_ATTR_RW(in0_crit, ina226_alert,
 			     INA226_SHUNT_OVER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in0_lcrit, S_IRUGO | S_IWUSR, ina226_alert_show, ina226_alert_store,
+static SENSOR_DEVICE_ATTR_RW(in0_lcrit, ina226_alert,
 			     INA226_SHUNT_UNDER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in0_crit_alarm, S_IRUGO, ina226_alarm_show, NULL,
+static SENSOR_DEVICE_ATTR_RO(in0_crit_alarm, ina226_alarm,
 			     INA226_SHUNT_OVER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in0_lcrit_alarm, S_IRUGO, ina226_alarm_show, NULL,
+static SENSOR_DEVICE_ATTR_RO(in0_lcrit_alarm, ina226_alarm,
 			     INA226_SHUNT_UNDER_VOLTAGE_BIT);
 
 /* bus voltage */
-static SENSOR_DEVICE_ATTR(in1_input, S_IRUGO, ina2xx_show_value, NULL,
-			  INA2XX_BUS_VOLTAGE);
-static SENSOR_DEVICE_ATTR(in1_crit, S_IRUGO | S_IWUSR, ina226_alert_show, ina226_alert_store,
+static SENSOR_DEVICE_ATTR_RO(in1_input, ina2xx_value, INA2XX_BUS_VOLTAGE);
+/* bus voltage over/under voltage alert setting and alarm */
+static SENSOR_DEVICE_ATTR_RW(in1_crit, ina226_alert,
 			     INA226_BUS_OVER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in1_lcrit, S_IRUGO | S_IWUSR, ina226_alert_show, ina226_alert_store,
+static SENSOR_DEVICE_ATTR_RW(in1_lcrit, ina226_alert,
 			     INA226_BUS_UNDER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in1_crit_alarm, S_IRUGO, ina226_alarm_show, NULL,
+static SENSOR_DEVICE_ATTR_RO(in1_crit_alarm, ina226_alarm,
 			     INA226_BUS_OVER_VOLTAGE_BIT);
-static SENSOR_DEVICE_ATTR(in1_lcrit_alarm, S_IRUGO, ina226_alarm_show, NULL,
+static SENSOR_DEVICE_ATTR_RO(in1_lcrit_alarm, ina226_alarm,
 			     INA226_BUS_UNDER_VOLTAGE_BIT);
 
 /* calculated current */
-static SENSOR_DEVICE_ATTR(curr1_input, S_IRUGO, ina2xx_show_value, NULL,
-			  INA2XX_CURRENT);
+static SENSOR_DEVICE_ATTR_RO(curr1_input, ina2xx_value, INA2XX_CURRENT);
 
 /* calculated power */
-static SENSOR_DEVICE_ATTR(power1_input, S_IRUGO, ina2xx_show_value, NULL,
-			  INA2XX_POWER);
-static SENSOR_DEVICE_ATTR(power1_crit, S_IRUGO | S_IWUSR, ina226_alert_show, ina226_alert_store,
+static SENSOR_DEVICE_ATTR_RO(power1_input, ina2xx_value, INA2XX_POWER);
+/* over-limit power alert setting and alarm */
+static SENSOR_DEVICE_ATTR_RW(power1_crit, ina226_alert,
 			     INA226_POWER_OVER_LIMIT_BIT);
-static SENSOR_DEVICE_ATTR(power1_crit_alarm, S_IRUGO, ina226_alarm_show, NULL,
+static SENSOR_DEVICE_ATTR_RO(power1_crit_alarm, ina226_alarm,
 			     INA226_POWER_OVER_LIMIT_BIT);
 
 /* shunt resistance */
-static SENSOR_DEVICE_ATTR(shunt_resistor, S_IRUGO | S_IWUSR,
-			  ina2xx_show_shunt, ina2xx_store_shunt,
-			  INA2XX_CALIBRATION);
+static SENSOR_DEVICE_ATTR_RW(shunt_resistor, ina2xx_shunt, INA2XX_CALIBRATION);
 
 /* update interval (ina226 only) */
-static SENSOR_DEVICE_ATTR(update_interval, S_IRUGO | S_IWUSR,
-			  ina226_show_interval, ina226_set_interval, 0);
+static SENSOR_DEVICE_ATTR_RW(update_interval, ina226_interval, 0);
 
 /* pointers to created device attributes */
 static struct attribute *ina2xx_attrs[] = {
@@ -756,7 +783,8 @@ static int ina2xx_probe(struct i2c_client *client,
 	data->alert_irq = platform_get_irq_byname(to_platform_device(dev), "alert");
 
 	if (data->alert_irq) {
-		ret = devm_request_irq(dev, data->alert_irq,
+		ret = devm_request_threaded_irq(dev, data->alert_irq,
+					    ina2xx_irq_handler,
 					    ina2xx_irq_thread,
 					    IRQF_TRIGGER_FALLING,
 					    "ina2xx",
@@ -766,18 +794,16 @@ static int ina2xx_probe(struct i2c_client *client,
 			return ret;
 		}
 
-		if (of_property_read_u32(dev->of_node, "alert-type", &val) < 0
-			&& val > ALERT_TYPE_OFFSET && val < INA226_MAX_ALERT_BIT) {
-			dev_err(dev, "No alert-type or a wrong given, please set it via sysfs.\n");
-			return ret;
+		if (of_property_read_u32(dev->of_node, "alert-type", &val) < 0 ||
+			val <= ALERT_TYPE_OFFSET || val >= INA226_MAX_ALERT_BIT) {
+			dev_err(dev, "No alert-type or wrong given, please set it via sysfs.\n");
+		} else {
+			alert_type = val;
+			if (of_property_read_u32(dev->of_node, "alert-limit", &val) < 0)
+				dev_err(dev, "No alert-limit given, please set it via sysfs.\n");
+			else
+				ina226_set_alert(data, alert_type, val);
 		}
-
-		alert_type = val;
-
-		if (of_property_read_u32(dev->of_node, "alert-limit", &val) < 0)
-			dev_err(dev, "No alert-limit given, please set it via sysfs.\n");
-		else
-			ina226_set_alert(data, alert_type, val);
 
 		dev_info(dev, "IRQ: %d successfully configured\n", data->alert_irq);
 	} else {

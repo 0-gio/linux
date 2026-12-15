@@ -32,9 +32,10 @@
 static void __nf_conn_rtcache_destroy(struct nf_conn_rtcache *rtc,
 				      enum ip_conntrack_dir dir)
 {
-	struct dst_entry *dst = rtc->cached_dst[dir].dst;
+	struct dst_entry *dst = xchg(&rtc->cached_dst[dir].dst, NULL);
 
 	dst_release(dst);
+	rtc->cached_dst[dir].iif = -1;
 }
 
 static void nf_conn_rtcache_destroy(struct nf_conn *ct)
@@ -63,8 +64,6 @@ static void nf_ct_rtcache_ext_add(struct nf_conn *ct)
 
 static struct nf_conn_rtcache *nf_ct_rtcache_find_usable(struct nf_conn *ct)
 {
-	if (nf_ct_is_untracked(ct))
-		return NULL;
 	return nf_ct_rtcache_find(ct);
 }
 
@@ -81,8 +80,8 @@ static u32 nf_rtcache_get_cookie(int pf, const struct dst_entry *dst)
 	if (pf == NFPROTO_IPV6) {
 		const struct rt6_info *rt = (const struct rt6_info *)dst;
 
-		if (rt->rt6i_node)
-			return (u32)rt->rt6i_node->fn_sernum;
+		if (rt->from && rt->from->fib6_node)
+			return (u32)rt->from->fib6_node->fn_sernum;
 	}
 #endif
 	return 0;
@@ -115,13 +114,9 @@ static void nf_conn_rtcache_dst_set(int pf,
 static void nf_conn_rtcache_dst_obsolete(struct nf_conn_rtcache *rtc,
 					 enum ip_conntrack_dir dir)
 {
-	struct dst_entry *old;
-
 	pr_debug("Invalidate iif %d for dir %d on cache %p\n",
 		 rtc->cached_dst[dir].iif, dir, rtc);
 
-	old = xchg(&rtc->cached_dst[dir].dst, NULL);
-	dst_release(old);
 	rtc->cached_dst[dir].iif = -1;
 }
 
@@ -216,7 +211,16 @@ static unsigned int nf_rtcache_forward(u_int8_t pf,
 	if (likely(state->in->ifindex == iif))
 		return NF_ACCEPT;
 
-	nf_conn_rtcache_dst_set(pf, rtc, skb_dst(skb), dir, state->in->ifindex);
+	/*
+	 * If the dst entry's refcnt is 0, then skip adding this to
+	 * the rtcache as its free is already scheduled.
+	 */
+	dst = skb_dst(skb);
+	if (unlikely(atomic_read(&dst->__refcnt) == 0)) {
+		return NF_ACCEPT;
+	}
+
+	nf_conn_rtcache_dst_set(pf, rtc, dst, dir, state->in->ifindex);
 	return NF_ACCEPT;
 }
 
@@ -260,8 +264,7 @@ static int nf_rtcache_dst_remove(struct nf_conn *ct, void *data)
 
 	if (dev->ifindex == rtc->cached_dst[IP_CT_DIR_ORIGINAL].iif ||
 	    dev->ifindex == rtc->cached_dst[IP_CT_DIR_REPLY].iif) {
-		nf_conn_rtcache_dst_obsolete(rtc, IP_CT_DIR_ORIGINAL);
-		nf_conn_rtcache_dst_obsolete(rtc, IP_CT_DIR_REPLY);
+		nf_conn_rtcache_destroy(ct);
 	}
 
 	return 0;
@@ -274,7 +277,7 @@ static int nf_rtcache_netdev_event(struct notifier_block *this,
 	struct net *net = dev_net(dev);
 
 	if (event == NETDEV_DOWN)
-		nf_ct_iterate_cleanup(net, nf_rtcache_dst_remove, dev, 0, 0);
+		nf_ct_iterate_cleanup_net(net, nf_rtcache_dst_remove, dev, 0, 0);
 
 	return NOTIFY_DONE;
 }
@@ -319,6 +322,22 @@ static struct nf_ct_ext_type rtcache_extend __read_mostly = {
 	.destroy = nf_conn_rtcache_destroy,
 };
 
+static int __net_init rtcache_net_init(struct net *net)
+{
+	return nf_register_net_hooks(net, rtcache_ops, ARRAY_SIZE(rtcache_ops));
+}
+
+static void __net_exit rtcache_net_exit(struct net *net)
+{
+	/* remove hooks so no new connections get rtcache extension */
+	nf_unregister_net_hooks(net, rtcache_ops, ARRAY_SIZE(rtcache_ops));
+}
+
+static struct pernet_operations rtcache_ops_net_ops = {
+	.init	= rtcache_net_init,
+	.exit	= rtcache_net_exit,
+};
+
 static int __init nf_conntrack_rtcache_init(void)
 {
 	int ret = nf_ct_extend_register(&rtcache_extend);
@@ -328,16 +347,16 @@ static int __init nf_conntrack_rtcache_init(void)
 		return ret;
 	}
 
-	ret = nf_register_hooks(rtcache_ops, ARRAY_SIZE(rtcache_ops));
-	if (ret < 0) {
+	ret = register_pernet_subsys(&rtcache_ops_net_ops);
+	if (ret) {
 		nf_ct_extend_unregister(&rtcache_extend);
 		return ret;
 	}
 
 	ret = register_netdevice_notifier(&nf_rtcache_notifier);
 	if (ret) {
-		nf_unregister_hooks(rtcache_ops, ARRAY_SIZE(rtcache_ops));
 		nf_ct_extend_unregister(&rtcache_extend);
+		unregister_pernet_subsys(&rtcache_ops_net_ops);
 	}
 
 	return ret;
@@ -383,18 +402,18 @@ static void __exit nf_conntrack_rtcache_fini(void)
 	struct net *net;
 	int count = 0;
 
-	/* remove hooks so no new connections get rtcache extension */
-	nf_unregister_hooks(rtcache_ops, ARRAY_SIZE(rtcache_ops));
-
 	synchronize_net();
 
 	unregister_netdevice_notifier(&nf_rtcache_notifier);
+	unregister_pernet_subsys(&rtcache_ops_net_ops);
+
+	synchronize_net();
 
 	rtnl_lock();
 
 	/* zap all conntracks with rtcache extension */
 	for_each_net(net)
-		nf_ct_iterate_cleanup(net, nf_rtcache_ext_remove, NULL, 0, 0);
+		nf_ct_iterate_cleanup_net(net, nf_rtcache_ext_remove, NULL, 0, 0);
 
 	for_each_net(net) {
 		/* .. and make sure they're gone from dying list, too */
@@ -405,6 +424,7 @@ static void __exit nf_conntrack_rtcache_fini(void)
 	}
 
 	rtnl_unlock();
+
 	synchronize_net();
 	nf_ct_extend_unregister(&rtcache_extend);
 }

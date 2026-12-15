@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016, 2020, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -75,7 +75,7 @@ err_cpu_node:
 
 }
 
-static void qca_wake_cpu(unsigned int cpu)
+static void qti_wake_cpu(unsigned int cpu)
 {
 	spin_lock(&boot_lock);
 
@@ -84,7 +84,7 @@ static void qca_wake_cpu(unsigned int cpu)
 	spin_unlock(&boot_lock);
 }
 
-static int qca_boot_cpu(unsigned int cpu, int (*func)(unsigned int))
+static int qti_boot_cpu(unsigned int cpu, int (*func)(unsigned int))
 {
 	int ret = 0;
 
@@ -92,32 +92,27 @@ static int qca_boot_cpu(unsigned int cpu, int (*func)(unsigned int))
 		ret = func(cpu);
 	}
 
-	qca_wake_cpu(cpu);
+	qti_wake_cpu(cpu);
 
 	return ret;
 }
 
-static int __init qca_cpu_init(unsigned int cpu)
+static int __init qti_cpu_init(unsigned int cpu)
 {
 	return 0;
 }
 
-static int __init qca_cpu_prepare(unsigned int cpu)
+static int __init qti_cpu_prepare(unsigned int cpu)
 {
-	if (qcom_scm_set_cold_boot_addr(secondary_startup, cpu_present_mask)) {
-		set_cpu_present(cpu, false);
-		pr_warn("Failed to set CPU boot address, disabling SMP\n");
-		return -ENOSYS;
-	}
 	return 0;
 }
 
 static int a53ss_cpu_boot(unsigned int cpu)
 {
-	return qca_boot_cpu(cpu, a53ss_release_secondary);
+	return qti_boot_cpu(cpu, a53ss_release_secondary);
 }
 
-void qca_cpu_postboot(void)
+void qti_cpu_postboot(void)
 {
 
 }
@@ -131,10 +126,10 @@ static void a53ss_wfi_cpu_die(unsigned int cpu)
 
 struct cpu_operations smp_a53ss_ops = {
 	.name           = "qcom,arm-cortex-acc",
-	.cpu_init       = qca_cpu_init,
-	.cpu_prepare    = qca_cpu_prepare,
+	.cpu_init       = qti_cpu_init,
+	.cpu_prepare    = qti_cpu_prepare,
 	.cpu_boot       = a53ss_cpu_boot,
-	.cpu_postboot   = qca_cpu_postboot,
+	.cpu_postboot   = qti_cpu_postboot,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die        = a53ss_wfi_cpu_die,
 #endif

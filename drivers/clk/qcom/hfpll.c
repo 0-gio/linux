@@ -1,15 +1,5 @@
-/*
- * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (c) 2018, The Linux Foundation. All rights reserved.
 
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -57,7 +47,6 @@ static const struct regmap_config hfpll_regmap_config = {
 
 static int qcom_hfpll_probe(struct platform_device *pdev)
 {
-	struct clk *clk;
 	struct resource *res;
 	struct device *dev = &pdev->dev;
 	void __iomem *base;
@@ -83,16 +72,14 @@ static int qcom_hfpll_probe(struct platform_device *pdev)
 		return PTR_ERR(regmap);
 
 	if (of_property_read_string_index(dev->of_node, "clock-output-names",
-						  0, &init.name))
+					  0, &init.name))
 		return -ENODEV;
 
 	h->d = &hdata;
 	h->clkr.hw.init = &init;
 	spin_lock_init(&h->lock);
 
-	clk = devm_clk_register_regmap(&pdev->dev, &h->clkr);
-
-	return PTR_ERR_OR_ZERO(clk);
+	return devm_clk_register_regmap(&pdev->dev, &h->clkr);
 }
 
 static struct platform_driver qcom_hfpll_driver = {

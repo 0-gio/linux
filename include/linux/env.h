@@ -32,11 +32,5 @@ extern char *getcmdline(void);
 
 #include <avm/enh/prom_config.h>
 
-#if IS_ENABLED(CONFIG_AVM_ENHANCED)
-#if IS_ENABLED(CONFIG_MIPS)
-#include <asm/prealloc_memory.h>
-#endif
-#endif
-
 #endif
 
