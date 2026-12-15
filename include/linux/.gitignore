@@ -13,11 +13,7 @@
 /avm_reboot_status.h
 /avmnet.h
 /capi_oslib.h
-/codec_dsp.h
-/import_rtp.h
 /irq_on.h
-/rtp_fastpath.h
 /simple_mempool.h
 /simple_proc.h
 /tffs.h
-/rprot_nettty.h

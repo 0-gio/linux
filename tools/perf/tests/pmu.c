@@ -95,7 +95,7 @@ static char *test_format_dir_get(void)
 		struct test_format *format = &test_formats[i];
 		FILE *file;
 
-		scnprintf(name, PATH_MAX, "%s/%s", dir, format->name);
+		snprintf(name, PATH_MAX, "%s/%s", dir, format->name);
 
 		file = fopen(name, "w");
 		if (!file)
@@ -152,8 +152,7 @@ int test__pmu(void)
 		if (ret)
 			break;
 
-		ret = perf_pmu__config_terms(&formats, &attr, terms,
-					     false, NULL);
+		ret = perf_pmu__config_terms(&formats, &attr, terms);
 		if (ret)
 			break;
 
@@ -169,7 +168,6 @@ int test__pmu(void)
 		ret = 0;
 	} while (0);
 
-	perf_pmu__del_formats(&formats);
 	test_format_dir_put(format);
 	return ret;
 }

@@ -1,4 +1,4 @@
-#!/usr/bin/perl -w
+#!/usr/bin/env perl -w
 #
 # (C) Copyright IBM Corporation 2006.
 #	Released under GPL v2.

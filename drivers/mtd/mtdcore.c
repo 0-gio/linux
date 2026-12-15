@@ -37,46 +37,49 @@
 #include <linux/backing-dev.h>
 #include <linux/gfp.h>
 #include <linux/slab.h>
-#include <linux/reboot.h>
-#include <linux/kconfig.h>
-#include <linux/root_dev.h>
 
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 
 #include "mtdcore.h"
 
-static struct backing_dev_info mtd_bdi = {
+/*
+ * backing device capabilities for non-mappable devices (such as NAND flash)
+ * - permits private mappings, copies are taken of the data
+ */
+static struct backing_dev_info mtd_bdi_unmappable = {
+	.capabilities	= BDI_CAP_MAP_COPY,
 };
 
-#ifdef CONFIG_PM_SLEEP
+/*
+ * backing device capabilities for R/O mappable devices (such as ROM)
+ * - permits private mappings, copies are taken of the data
+ * - permits non-writable shared mappings
+ */
+static struct backing_dev_info mtd_bdi_ro_mappable = {
+	.capabilities	= (BDI_CAP_MAP_COPY | BDI_CAP_MAP_DIRECT |
+			   BDI_CAP_EXEC_MAP | BDI_CAP_READ_MAP),
+};
 
-static int mtd_cls_suspend(struct device *dev)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
+/*
+ * backing device capabilities for writable mappable devices (such as RAM)
+ * - permits private mappings, copies are taken of the data
+ * - permits non-writable shared mappings
+ */
+static struct backing_dev_info mtd_bdi_rw_mappable = {
+	.capabilities	= (BDI_CAP_MAP_COPY | BDI_CAP_MAP_DIRECT |
+			   BDI_CAP_EXEC_MAP | BDI_CAP_READ_MAP |
+			   BDI_CAP_WRITE_MAP),
+};
 
-	return mtd ? mtd_suspend(mtd) : 0;
-}
-
-static int mtd_cls_resume(struct device *dev)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-
-	if (mtd)
-		mtd_resume(mtd);
-	return 0;
-}
-
-static SIMPLE_DEV_PM_OPS(mtd_cls_pm_ops, mtd_cls_suspend, mtd_cls_resume);
-#define MTD_CLS_PM_OPS (&mtd_cls_pm_ops)
-#else
-#define MTD_CLS_PM_OPS NULL
-#endif
+static int mtd_cls_suspend(struct device *dev, pm_message_t state);
+static int mtd_cls_resume(struct device *dev);
 
 static struct class mtd_class = {
 	.name = "mtd",
 	.owner = THIS_MODULE,
-	.pm = MTD_CLS_PM_OPS,
+	.suspend = mtd_cls_suspend,
+	.resume = mtd_cls_resume,
 };
 
 static DEFINE_IDR(mtd_idr);
@@ -102,11 +105,28 @@ static LIST_HEAD(mtd_notifiers);
  */
 static void mtd_release(struct device *dev)
 {
-	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_info __maybe_unused *mtd = dev_get_drvdata(dev);
 	dev_t index = MTD_DEVT(mtd->index);
 
-	/* remove /dev/mtdXro node */
-	device_destroy(&mtd_class, index + 1);
+	/* remove /dev/mtdXro node if needed */
+	if (index)
+		device_destroy(&mtd_class, index + 1);
+}
+
+static int mtd_cls_suspend(struct device *dev, pm_message_t state)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+
+	return mtd ? mtd_suspend(mtd) : 0;
+}
+
+static int mtd_cls_resume(struct device *dev)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+
+	if (mtd)
+		mtd_resume(mtd);
+	return 0;
 }
 
 static ssize_t mtd_type_show(struct device *dev,
@@ -136,9 +156,6 @@ static ssize_t mtd_type_show(struct device *dev,
 		break;
 	case MTD_UBIVOLUME:
 		type = "ubi";
-		break;
-	case MTD_MLCNANDFLASH:
-		type = "mlc-nand";
 		break;
 	default:
 		type = "unknown";
@@ -240,44 +257,6 @@ static ssize_t mtd_ecc_strength_show(struct device *dev,
 }
 static DEVICE_ATTR(ecc_strength, S_IRUGO, mtd_ecc_strength_show, NULL);
 
-static ssize_t mtd_bitflip_threshold_show(struct device *dev,
-					  struct device_attribute *attr,
-					  char *buf)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "%u\n", mtd->bitflip_threshold);
-}
-
-static ssize_t mtd_bitflip_threshold_store(struct device *dev,
-					   struct device_attribute *attr,
-					   const char *buf, size_t count)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-	unsigned int bitflip_threshold;
-	int retval;
-
-	retval = kstrtouint(buf, 0, &bitflip_threshold);
-	if (retval)
-		return retval;
-
-	mtd->bitflip_threshold = bitflip_threshold;
-	return count;
-}
-static DEVICE_ATTR(bitflip_threshold, S_IRUGO | S_IWUSR,
-		   mtd_bitflip_threshold_show,
-		   mtd_bitflip_threshold_store);
-
-static ssize_t mtd_ecc_step_size_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "%u\n", mtd->ecc_step_size);
-
-}
-static DEVICE_ATTR(ecc_step_size, S_IRUGO, mtd_ecc_step_size_show, NULL);
-
 static ssize_t mtd_ecc_stats_corrected_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -319,6 +298,34 @@ static ssize_t mtd_bbtblocks_show(struct device *dev,
 }
 static DEVICE_ATTR(bbt_blocks, S_IRUGO, mtd_bbtblocks_show, NULL);
 
+static ssize_t mtd_bitflip_threshold_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", mtd->bitflip_threshold);
+}
+
+static ssize_t mtd_bitflip_threshold_store(struct device *dev,
+					   struct device_attribute *attr,
+					   const char *buf, size_t count)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	unsigned int bitflip_threshold;
+	int retval;
+
+	retval = kstrtouint(buf, 0, &bitflip_threshold);
+	if (retval)
+		return retval;
+
+	mtd->bitflip_threshold = bitflip_threshold;
+	return count;
+}
+static DEVICE_ATTR(bitflip_threshold, S_IRUGO | S_IWUSR,
+		   mtd_bitflip_threshold_show,
+		   mtd_bitflip_threshold_store);
+
 static struct attribute *mtd_attrs[] = {
 	&dev_attr_type.attr,
 	&dev_attr_flags.attr,
@@ -330,7 +337,6 @@ static struct attribute *mtd_attrs[] = {
 	&dev_attr_numeraseregions.attr,
 	&dev_attr_name.attr,
 	&dev_attr_ecc_strength.attr,
-	&dev_attr_ecc_step_size.attr,
 	&dev_attr_corrected_bits.attr,
 	&dev_attr_ecc_failures.attr,
 	&dev_attr_bad_blocks.attr,
@@ -338,7 +344,15 @@ static struct attribute *mtd_attrs[] = {
 	&dev_attr_bitflip_threshold.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(mtd);
+
+static struct attribute_group mtd_group = {
+	.attrs		= mtd_attrs,
+};
+
+static const struct attribute_group *mtd_groups[] = {
+	&mtd_group,
+	NULL,
+};
 
 static struct device_type mtd_devtype = {
 	.name		= "mtd",
@@ -346,41 +360,14 @@ static struct device_type mtd_devtype = {
 	.release	= mtd_release,
 };
 
-#ifndef CONFIG_MMU
-unsigned mtd_mmap_capabilities(struct mtd_info *mtd)
-{
-	switch (mtd->type) {
-	case MTD_RAM:
-		return NOMMU_MAP_COPY | NOMMU_MAP_DIRECT | NOMMU_MAP_EXEC |
-			NOMMU_MAP_READ | NOMMU_MAP_WRITE;
-	case MTD_ROM:
-		return NOMMU_MAP_COPY | NOMMU_MAP_DIRECT | NOMMU_MAP_EXEC |
-			NOMMU_MAP_READ;
-	default:
-		return NOMMU_MAP_COPY;
-	}
-}
-EXPORT_SYMBOL_GPL(mtd_mmap_capabilities);
-#endif
-
-static int mtd_reboot_notifier(struct notifier_block *n, unsigned long state,
-			       void *cmd)
-{
-	struct mtd_info *mtd;
-
-	mtd = container_of(n, struct mtd_info, reboot_notifier);
-	mtd->_reboot(mtd);
-
-	return NOTIFY_DONE;
-}
-
 /**
  *	add_mtd_device - register an MTD device
  *	@mtd: pointer to new MTD device info structure
  *
  *	Add a device to the list of MTD devices present in the system, and
  *	notify each currently active MTD 'user' of its arrival. Returns
- *	zero on success or non-zero on failure.
+ *	zero on success or 1 on failure, which currently will only happen
+ *	if there is insufficient memory or a sysfs error.
  */
 
 int add_mtd_device(struct mtd_info *mtd)
@@ -388,24 +375,26 @@ int add_mtd_device(struct mtd_info *mtd)
 	struct mtd_notifier *not;
 	int i, error;
 
-	/*
-	 * May occur, for instance, on buggy drivers which call
-	 * mtd_device_parse_register() multiple times on the same master MTD,
-	 * especially with CONFIG_MTD_PARTITIONED_MASTER=y.
-	 */
-	if (WARN_ONCE(mtd->backing_dev_info, "MTD already registered\n"))
-		return -EEXIST;
-
-	mtd->backing_dev_info = &mtd_bdi;
+	if (!mtd->backing_dev_info) {
+		switch (mtd->type) {
+		case MTD_RAM:
+			mtd->backing_dev_info = &mtd_bdi_rw_mappable;
+			break;
+		case MTD_ROM:
+			mtd->backing_dev_info = &mtd_bdi_ro_mappable;
+			break;
+		default:
+			mtd->backing_dev_info = &mtd_bdi_unmappable;
+			break;
+		}
+	}
 
 	BUG_ON(mtd->writesize == 0);
 	mutex_lock(&mtd_table_mutex);
 
 	i = idr_alloc(&mtd_idr, mtd, 0, 0, GFP_KERNEL);
-	if (i < 0) {
-		error = i;
+	if (i < 0)
 		goto fail_locked;
-	}
 
 	mtd->index = i;
 	mtd->usecount = 0;
@@ -434,24 +423,23 @@ int add_mtd_device(struct mtd_info *mtd)
 			printk(KERN_WARNING
 			       "%s: unlock failed, writes may not work\n",
 			       mtd->name);
-		/* Ignore unlock failures? */
-		error = 0;
 	}
 
 	/* Caller should have set dev.parent to match the
-	 * physical device, if appropriate.
+	 * physical device.
 	 */
 	mtd->dev.type = &mtd_devtype;
 	mtd->dev.class = &mtd_class;
 	mtd->dev.devt = MTD_DEVT(i);
 	dev_set_name(&mtd->dev, "mtd%d", i);
 	dev_set_drvdata(&mtd->dev, mtd);
-	error = device_register(&mtd->dev);
-	if (error)
+	if (device_register(&mtd->dev) != 0)
 		goto fail_added;
 
-	device_create(&mtd_class, mtd->dev.parent, MTD_DEVT(i) + 1, NULL,
-		      "mtd%dro", i);
+	if (MTD_DEVT(i))
+		device_create(&mtd_class, mtd->dev.parent,
+			      MTD_DEVT(i) + 1,
+			      NULL, "mtd%dro", i);
 
 	pr_debug("mtd: Giving out device %d to %s\n", i, mtd->name);
 	/* No need to get a refcount on the module containing
@@ -465,22 +453,13 @@ int add_mtd_device(struct mtd_info *mtd)
 	   of this try_ nonsense, and no bitching about it
 	   either. :) */
 	__module_get(THIS_MODULE);
-
-	if (!strcmp(mtd->name, "rootfs") &&
-	    config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
-	    ROOT_DEV == 0) {
-		pr_notice("mtd: device %d (%s) set to be root filesystem\n",
-			  mtd->index, mtd->name);
-		ROOT_DEV = MKDEV(MTD_BLOCK_MAJOR, mtd->index);
-	}
-
 	return 0;
 
 fail_added:
 	idr_remove(&mtd_idr, i);
 fail_locked:
 	mutex_unlock(&mtd_table_mutex);
-	return error;
+	return 1;
 }
 
 /**
@@ -528,44 +507,6 @@ out_error:
 	return ret;
 }
 
-static int mtd_add_device_partitions(struct mtd_info *mtd,
-				     struct mtd_partition *real_parts,
-				     int nbparts)
-{
-	int ret;
-
-	if (nbparts == 0 || IS_ENABLED(CONFIG_MTD_PARTITIONED_MASTER)) {
-		ret = add_mtd_device(mtd);
-		if (ret)
-			return ret;
-	}
-
-	if (nbparts > 0) {
-		ret = add_mtd_partitions(mtd, real_parts, nbparts);
-		if (ret && IS_ENABLED(CONFIG_MTD_PARTITIONED_MASTER))
-			del_mtd_device(mtd);
-		return ret;
-	}
-
-	return 0;
-}
-
-/*
- * Set a few defaults based on the parent devices, if not provided by the
- * driver
- */
-static void mtd_set_dev_defaults(struct mtd_info *mtd)
-{
-	if (mtd->dev.parent) {
-		if (!mtd->owner && mtd->dev.parent->driver)
-			mtd->owner = mtd->dev.parent->driver->owner;
-		if (!mtd->name)
-			mtd->name = dev_name(mtd->dev.parent);
-	} else {
-		pr_debug("mtd device won't show a device symlink in sysfs\n");
-	}
-}
-
 /**
  * mtd_device_parse_register - parse partitions and register an MTD device.
  *
@@ -588,8 +529,7 @@ static void mtd_set_dev_defaults(struct mtd_info *mtd)
  *   found this functions tries to fallback to information specified in
  *   @parts/@nr_parts.
  * * If any partitioning info was found, this function registers the found
- *   partitions. If the MTD_PARTITIONED_MASTER option is set, then the device
- *   as a whole is registered first.
+ *   partitions.
  * * If no partitions were found this function just registers the MTD device
  *   @mtd and exits.
  *
@@ -600,50 +540,29 @@ int mtd_device_parse_register(struct mtd_info *mtd, const char * const *types,
 			      const struct mtd_partition *parts,
 			      int nr_parts)
 {
-	int ret;
-	struct mtd_partition *real_parts = NULL;
+	int err;
+	struct mtd_partition *real_parts;
 
-	mtd_set_dev_defaults(mtd);
-
-	ret = parse_mtd_partitions(mtd, types, &real_parts, parser_data);
-	if (ret <= 0 && nr_parts && parts) {
+	err = parse_mtd_partitions(mtd, types, &real_parts, parser_data);
+	if (err <= 0 && nr_parts && parts) {
 		real_parts = kmemdup(parts, sizeof(*parts) * nr_parts,
 				     GFP_KERNEL);
 		if (!real_parts)
-			ret = -ENOMEM;
+			err = -ENOMEM;
 		else
-			ret = nr_parts;
-	}
-	/* Didn't come up with either parsed OR fallback partitions */
-	if (ret < 0) {
-		pr_info("mtd: failed to find partitions; one or more parsers reports errors (%d)\n",
-			ret);
-		/* Don't abort on errors; we can still use unpartitioned MTD */
-		ret = 0;
+			err = nr_parts;
 	}
 
-	ret = mtd_add_device_partitions(mtd, real_parts, ret);
-	if (ret)
-		goto out;
-
-	/*
-	 * FIXME: some drivers unfortunately call this function more than once.
-	 * So we have to check if we've already assigned the reboot notifier.
-	 *
-	 * Generally, we can make multiple calls work for most cases, but it
-	 * does cause problems with parse_mtd_partitions() above (e.g.,
-	 * cmdlineparts will register partitions more than once).
-	 */
-	WARN_ONCE(mtd->_reboot && mtd->reboot_notifier.notifier_call,
-		  "MTD already registered\n");
-	if (mtd->_reboot && !mtd->reboot_notifier.notifier_call) {
-		mtd->reboot_notifier.notifier_call = mtd_reboot_notifier;
-		register_reboot_notifier(&mtd->reboot_notifier);
+	if (err > 0) {
+		err = add_mtd_partitions(mtd, real_parts, err);
+		kfree(real_parts);
+	} else if (err == 0) {
+		err = add_mtd_device(mtd);
+		if (err == 1)
+			err = -ENODEV;
 	}
 
-out:
-	kfree(real_parts);
-	return ret;
+	return err;
 }
 EXPORT_SYMBOL_GPL(mtd_device_parse_register);
 
@@ -656,9 +575,6 @@ EXPORT_SYMBOL_GPL(mtd_device_parse_register);
 int mtd_device_unregister(struct mtd_info *master)
 {
 	int err;
-
-	if (master->_reboot)
-		unregister_reboot_notifier(&master->reboot_notifier);
 
 	err = del_mtd_partitions(master);
 	if (err)
@@ -856,7 +772,7 @@ EXPORT_SYMBOL_GPL(__put_mtd_device);
  */
 int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
-	if (instr->addr >= mtd->size || instr->len > mtd->size - instr->addr)
+	if (instr->addr > mtd->size || instr->len > mtd->size - instr->addr)
 		return -EINVAL;
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
@@ -882,7 +798,7 @@ int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
 		*phys = 0;
 	if (!mtd->_point)
 		return -EOPNOTSUPP;
-	if (from < 0 || from >= mtd->size || len > mtd->size - from)
+	if (from < 0 || from > mtd->size || len > mtd->size - from)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -895,7 +811,7 @@ int mtd_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
 {
 	if (!mtd->_point)
 		return -EOPNOTSUPP;
-	if (from < 0 || from >= mtd->size || len > mtd->size - from)
+	if (from < 0 || from > mtd->size || len > mtd->size - from)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -913,7 +829,7 @@ unsigned long mtd_get_unmapped_area(struct mtd_info *mtd, unsigned long len,
 {
 	if (!mtd->_get_unmapped_area)
 		return -EOPNOTSUPP;
-	if (offset >= mtd->size || len > mtd->size - offset)
+	if (offset > mtd->size || len > mtd->size - offset)
 		return -EINVAL;
 	return mtd->_get_unmapped_area(mtd, len, offset, flags);
 }
@@ -924,7 +840,7 @@ int mtd_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
 {
 	int ret_code;
 	*retlen = 0;
-	if (from < 0 || from >= mtd->size || len > mtd->size - from)
+	if (from < 0 || from > mtd->size || len > mtd->size - from)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -935,10 +851,12 @@ int mtd_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
 	 * any one ecc region (if applicable; zero otherwise).
 	 */
 	ret_code = mtd->_read(mtd, from, len, retlen, buf);
-	if (unlikely(ret_code < 0))
+	if (unlikely(ret_code < 0)) {
 		return ret_code;
-	if (mtd->ecc_strength == 0)
+    }
+	if (mtd->ecc_strength == 0) {
 		return 0;	/* device lacks ecc */
+    }
 	return ret_code >= mtd->bitflip_threshold ? -EUCLEAN : 0;
 }
 EXPORT_SYMBOL_GPL(mtd_read);
@@ -947,7 +865,7 @@ int mtd_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
 	      const u_char *buf)
 {
 	*retlen = 0;
-	if (to < 0 || to >= mtd->size || len > mtd->size - to)
+	if (to < 0 || to > mtd->size || len > mtd->size - to)
 		return -EINVAL;
 	if (!mtd->_write || !(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
@@ -970,7 +888,7 @@ int mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
 	*retlen = 0;
 	if (!mtd->_panic_write)
 		return -EOPNOTSUPP;
-	if (to < 0 || to >= mtd->size || len > mtd->size - to)
+	if (to < 0 || to > mtd->size || len > mtd->size - to)
 		return -EINVAL;
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
@@ -1006,14 +924,14 @@ EXPORT_SYMBOL_GPL(mtd_read_oob);
  * devices. The user data is one time programmable but the factory data is read
  * only.
  */
-int mtd_get_fact_prot_info(struct mtd_info *mtd, size_t len, size_t *retlen,
-			   struct otp_info *buf)
+int mtd_get_fact_prot_info(struct mtd_info *mtd, struct otp_info *buf,
+			   size_t len)
 {
 	if (!mtd->_get_fact_prot_info)
 		return -EOPNOTSUPP;
 	if (!len)
 		return 0;
-	return mtd->_get_fact_prot_info(mtd, len, retlen, buf);
+	return mtd->_get_fact_prot_info(mtd, buf, len);
 }
 EXPORT_SYMBOL_GPL(mtd_get_fact_prot_info);
 
@@ -1029,14 +947,14 @@ int mtd_read_fact_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
 }
 EXPORT_SYMBOL_GPL(mtd_read_fact_prot_reg);
 
-int mtd_get_user_prot_info(struct mtd_info *mtd, size_t len, size_t *retlen,
-			   struct otp_info *buf)
+int mtd_get_user_prot_info(struct mtd_info *mtd, struct otp_info *buf,
+			   size_t len)
 {
 	if (!mtd->_get_user_prot_info)
 		return -EOPNOTSUPP;
 	if (!len)
 		return 0;
-	return mtd->_get_user_prot_info(mtd, len, retlen, buf);
+	return mtd->_get_user_prot_info(mtd, buf, len);
 }
 EXPORT_SYMBOL_GPL(mtd_get_user_prot_info);
 
@@ -1055,22 +973,12 @@ EXPORT_SYMBOL_GPL(mtd_read_user_prot_reg);
 int mtd_write_user_prot_reg(struct mtd_info *mtd, loff_t to, size_t len,
 			    size_t *retlen, u_char *buf)
 {
-	int ret;
-
 	*retlen = 0;
 	if (!mtd->_write_user_prot_reg)
 		return -EOPNOTSUPP;
 	if (!len)
 		return 0;
-	ret = mtd->_write_user_prot_reg(mtd, to, len, retlen, buf);
-	if (ret)
-		return ret;
-
-	/*
-	 * If no data could be written at all, we are out of memory and
-	 * must return -ENOSPC.
-	 */
-	return (*retlen) ? 0 : -ENOSPC;
+	return mtd->_write_user_prot_reg(mtd, to, len, retlen, buf);
 }
 EXPORT_SYMBOL_GPL(mtd_write_user_prot_reg);
 
@@ -1089,7 +997,7 @@ int mtd_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
 	if (!mtd->_lock)
 		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs >= mtd->size || len > mtd->size - ofs)
+	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -1101,7 +1009,7 @@ int mtd_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
 	if (!mtd->_unlock)
 		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs >= mtd->size || len > mtd->size - ofs)
+	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -1113,7 +1021,7 @@ int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
 	if (!mtd->_is_locked)
 		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs >= mtd->size || len > mtd->size - ofs)
+	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
 		return -EINVAL;
 	if (!len)
 		return 0;
@@ -1121,22 +1029,12 @@ int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 }
 EXPORT_SYMBOL_GPL(mtd_is_locked);
 
-int mtd_block_isreserved(struct mtd_info *mtd, loff_t ofs)
-{
-	if (ofs < 0 || ofs >= mtd->size)
-		return -EINVAL;
-	if (!mtd->_block_isreserved)
-		return 0;
-	return mtd->_block_isreserved(mtd, ofs);
-}
-EXPORT_SYMBOL_GPL(mtd_block_isreserved);
-
 int mtd_block_isbad(struct mtd_info *mtd, loff_t ofs)
 {
-	if (ofs < 0 || ofs >= mtd->size)
-		return -EINVAL;
 	if (!mtd->_block_isbad)
 		return 0;
+	if (ofs < 0 || ofs > mtd->size)
+		return -EINVAL;
 	return mtd->_block_isbad(mtd, ofs);
 }
 EXPORT_SYMBOL_GPL(mtd_block_isbad);
@@ -1145,7 +1043,7 @@ int mtd_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
 	if (!mtd->_block_markbad)
 		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs >= mtd->size)
+	if (ofs < 0 || ofs > mtd->size)
 		return -EINVAL;
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
@@ -1234,7 +1132,8 @@ EXPORT_SYMBOL_GPL(mtd_writev);
  */
 void *mtd_kmalloc_up_to(const struct mtd_info *mtd, size_t *size)
 {
-	gfp_t flags = __GFP_NOWARN | __GFP_DIRECT_RECLAIM | __GFP_NORETRY;
+	gfp_t flags = __GFP_NOWARN | __GFP_WAIT |
+		       __GFP_NORETRY | __GFP_NO_KSWAPD;
 	size_t min_alloc = max_t(size_t, mtd->writesize, PAGE_SIZE);
 	void *kbuf;
 
@@ -1282,13 +1181,258 @@ static int mtd_proc_open(struct inode *inode, struct file *file)
 	return single_open(file, mtd_proc_show, NULL);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct semaphore erase_lock_sema;
+
+static void mtd_erase_block_done(struct erase_info *self) {
+    up(&erase_lock_sema);
+
+    if (self->state != MTD_ERASE_DONE) {
+        printk("[MTD%d]: callback erase failed on 0x%llu\n", self->mtd->index, self->fail_addr);
+    }
+}
+
+static int mtd_erase_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, unsigned int force) {
+    static struct erase_info erase;
+    memset(&erase, 0, sizeof(erase));
+	erase.mtd = mtd;
+	erase.addr = addr;
+	erase.len = len;
+	erase.retries = 1;
+	erase.callback = mtd_erase_block_done;
+
+    if (force) {
+        erase.priv = 1;         /*--- signal force to mtd->erase ---*/
+    }
+
+    if(down_interruptible(&erase_lock_sema)) {
+        printk("[MTD%d]: wait for erase failed\n", mtd->index);
+        return -EFAULT;
+    }
+
+    if(mtd->_erase(mtd, &erase)) {
+        printk("[MTD%d]: setup erase failed\n", mtd->index);
+        up(&erase_lock_sema);
+        return -EFAULT;
+    }
+
+    return erase.state == MTD_ERASE_DONE ? 0 : -EFAULT;
+}
+
+static void mtd_read_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
+    size_t retlen;
+
+    if(mtd->_read(mtd, addr, len, &retlen, buf)) {
+        printk(KERN_ERR "[MTD%d]: setup read failed\n", mtd->index);
+        return;
+    }
+    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+}
+
+static void mtd_write_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
+    size_t retlen;
+
+    if(mtd->_write(mtd, addr, len, &retlen, (const u_char*)buf)) {
+        printk(KERN_ERR "[MTD%d]: setup write failed\n", mtd->index);
+        printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+        return;
+    }
+    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+}
+
+static ssize_t mtd_proc_write(struct file *filp, const char __user *buf, size_t count,
+        loff_t *offset __attribute__ ((unused)))
+{
+    int blocknr, num;
+    char *s, *ss, *end;
+    struct mtd_info *mtd;
+    if((s = strstr(buf, "mtd")) != NULL) {
+
+        u_int32_t mtd_blockcount;
+        num = simple_strtoul(s + sizeof("mtd"), &end, 0);
+
+        mtd = get_mtd_device(NULL, num);
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        if ( ! mtd) {
+            printk(KERN_ERR "[MTD]: mtd %d ist no valid MTD\n", num);
+            return count;
+        }
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        mtd_blockcount = (uint32_t)mtd->size / mtd->erasesize;
+
+        printk(KERN_ERR "[MTD%d]: name = \"%s\"\n", num, mtd->name);
+
+        sema_init (&erase_lock_sema, 1);
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        if((ss = strstr(s, "erase"))) {
+            unsigned int force = 0;
+            printk(KERN_ERR "[MTD%d]: erase: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    num,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                if ((ss = strstr(s, "force"))) 
+                    force = 1;
+                printk(KERN_ERR "[MTD%d]: erase all blocks.\n", num);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: erase block %d(0x%x) from %d(0x%x)\n", num, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_erase_block(mtd, mtd->erasesize * blocknr, mtd->erasesize, force);
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("erase"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: erase block %d(0x%x)\n", num, blocknr, blocknr);
+                mtd_erase_block(mtd, mtd->erasesize * blocknr, mtd->erasesize, force);
+            }
+            put_mtd_device(mtd);
+            return count;
+        } 
+#if 0
+        else if((ss = strstr(s, "write_pattern"))) {
+            static char my_buf[2112];
+            int i;
+            for(i = 0; i < 2112; i++)
+                my_buf[i] = i&0xFF;
+            printk(KERN_ERR "[MTD%d]: write_pattern: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    num,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                printk(KERN_ERR "[MTD%d]: write pattern to all blocks.\n", num);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x) from %d(0x%x)\n", num, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_write_block(mtd, mtd->erasesize * blocknr, 2112, my_buf);
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("write_pattern"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x)\n", num, blocknr, blocknr);
+                mtd_write_block(mtd, mtd->erasesize * blocknr, 2112, my_buf);
+            }
+            put_mtd_device(mtd);
+            return count;
+        } else if((ss = strstr(s, "verify_pattern"))) {
+            static char my_buf[2112];
+            int i;
+            printk(KERN_ERR "[MTD%d]: verify_pattern: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    num,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                printk(KERN_ERR "[MTD%d]: verify pattern of all blocks.\n", num);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x) from %d(0x%x)\n", num, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_read_block(mtd, mtd->erasesize * blocknr, 2112, my_buf);
+                    for(i = 0; i < 2112; i++) {
+                        char comp1, comp2;
+                        comp1 = (my_buf[i])&0xFF;
+                        comp2 = (char)(i&0xFF);
+                        if(comp1 != comp2) {
+                            printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
+                        }
+                    }
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("verify_pattern"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x)\n", num, blocknr, blocknr);
+                mtd_read_block(mtd, mtd->erasesize * blocknr, 2112, my_buf);
+                for(i = 0; i < 2112; i++) {
+                    char comp1, comp2;
+                    comp1 = (my_buf[i])&0xFF;
+                    comp2 = (char)(i&0xFF);
+                    if(comp1 != comp2) {
+                        printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
+                    }
+                }
+            }
+            put_mtd_device(mtd);
+            return count;
+        } else if((ss = strstr(s, "write"))) {
+            static char my_buf[2112];
+            int i, block_no, page_no, offset;
+            for(i = 0; i < 2112; i++) {
+                my_buf[i] = i & 0xFF;
+            }
+
+            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
+            block_no = simple_strtoul( ss + sizeof("write"), &end, 0);
+
+            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
+            page_no  = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
+            offset   = simple_strtoul(end + 1, &end, 0);
+
+            while(*end == ' ') {
+                end++;
+            }
+            memcpy(my_buf, end, count + (end - buf));
+
+            /*--- printk(KERN_ERR "%d, %d, %d, '%s'\n", block_no, page_no, offset, end); ---*/
+
+            mtd_write_block(mtd, mtd->erasesize * block_no + page_no * 2112 + offset, count + (end - buf), my_buf);
+
+            put_mtd_device(mtd);
+            return count;
+        } else if((ss = strstr(s, "read"))) {
+            static char my_buf[2112];
+            int i, block_no, page_no, offset, len;
+            for(i = 0; i < 2112; i++) {
+                my_buf[i] = i & 0xFF;
+            }
+
+            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
+            block_no = simple_strtoul( ss + sizeof("read"), &end, 0);
+
+            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
+            page_no  = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
+            offset   = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "4: %s\n", end + 1); ---*/
+            len   = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "%d, %d, %d, %d\n", block_no, page_no, offset, len); ---*/
+
+            mtd_read_block(mtd, mtd->erasesize * block_no + page_no * 2112 + offset, len, my_buf);
+
+            for(i = 0; i < len; i++) {
+                printk("%02x ", my_buf[i] & 0xFF);
+                if(!(len%10))
+                    printk("\n");
+            }
+            printk("\n");
+
+            put_mtd_device(mtd);
+            return count;
+        }
+#endif
+        put_mtd_device(mtd);
+    }
+
+    printk(KERN_ERR "[MTD]: mtd <number> erase <block>|all\n");
+    /*--- printk(KERN_ERR "[MTD]: mtd <number> write <block> <page> <offset> <DATA>\n"); ---*/
+    /*--- printk(KERN_ERR "[MTD]: mtd <number> read <block> <page> <offset> <len>\n"); ---*/
+	return count;
+
+}
+
 static const struct file_operations mtd_proc_ops = {
 	.open		= mtd_proc_open,
+    .write      = mtd_proc_write,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
 	.release	= single_release,
 };
 
+/*====================================================================*/
+/* Support for /proc/mtd */
 #if defined(CONFIG_AVM_ENHANCED)
 static struct proc_dir_entry *proc_bbt_mtd;
 static int mtd_bbt_proc_show(struct seq_file *m, void *v)
@@ -1297,15 +1441,15 @@ static int mtd_bbt_proc_show(struct seq_file *m, void *v)
 
 	mutex_lock(&mtd_table_mutex);
 	mtd_for_each_device(mtd) {
-		if (mtd->_block_isbad) {
-			uint64_t i;
-			unsigned int badblocks=0;
-			for (i = 0; i < mtd->size; i += mtd->erasesize) {
-				if (mtd->_block_isbad(mtd, i) && ((badblocks+1)>badblocks) )
-					badblocks++;
-			}
-			seq_printf(m, "mtd%d: %u bad blocks\n", mtd->index, badblocks);
-		}
+        if (mtd->_block_isbad) {
+            uint64_t i;
+            unsigned int badblocks=0;
+            for (i = 0; i < mtd->size; i += mtd->erasesize) {
+                if (mtd->_block_isbad(mtd, i) && ((badblocks+1)>badblocks) )
+                    badblocks++;
+            }
+            seq_printf(m, "mtd%d: %u bad blocks\n", mtd->index, badblocks);
+        }
 	}
 	mutex_unlock(&mtd_table_mutex);
 	return 0;
@@ -1323,7 +1467,6 @@ static const struct file_operations mtd_bbt_proc_ops = {
 	.release	= single_release,
 };
 #endif /*--- #if #defined(CONFIG_AVM_ENHANCED) ---*/
-
 #endif /* CONFIG_PROC_FS */
 
 /*====================================================================*/
@@ -1335,7 +1478,7 @@ static int __init mtd_bdi_init(struct backing_dev_info *bdi, const char *name)
 
 	ret = bdi_init(bdi);
 	if (!ret)
-		ret = bdi_register(bdi, NULL, "%s", name);
+		ret = bdi_register(bdi, NULL, name);
 
 	if (ret)
 		bdi_destroy(bdi);
@@ -1353,9 +1496,17 @@ static int __init init_mtd(void)
 	if (ret)
 		goto err_reg;
 
-	ret = mtd_bdi_init(&mtd_bdi, "mtd");
+	ret = mtd_bdi_init(&mtd_bdi_unmappable, "mtd-unmap");
 	if (ret)
-		goto err_bdi;
+		goto err_bdi1;
+
+	ret = mtd_bdi_init(&mtd_bdi_ro_mappable, "mtd-romap");
+	if (ret)
+		goto err_bdi2;
+
+	ret = mtd_bdi_init(&mtd_bdi_rw_mappable, "mtd-rwmap");
+	if (ret)
+		goto err_bdi3;
 
 	proc_mtd = proc_create("mtd", 0, NULL, &mtd_proc_ops);
 
@@ -1378,7 +1529,11 @@ out_procfs:
 		remove_proc_entry("mtd_bbt", NULL);
 #endif
 
-err_bdi:
+err_bdi3:
+	bdi_destroy(&mtd_bdi_ro_mappable);
+err_bdi2:
+	bdi_destroy(&mtd_bdi_unmappable);
+err_bdi1:
 	class_unregister(&mtd_class);
 err_reg:
 	pr_err("Error registering mtd class or bdi: %d\n", ret);
@@ -1397,8 +1552,9 @@ static void __exit cleanup_mtd(void)
 #endif
 
 	class_unregister(&mtd_class);
-	bdi_destroy(&mtd_bdi);
-	idr_destroy(&mtd_idr);
+	bdi_destroy(&mtd_bdi_unmappable);
+	bdi_destroy(&mtd_bdi_ro_mappable);
+	bdi_destroy(&mtd_bdi_rw_mappable);
 }
 
 module_init(init_mtd);

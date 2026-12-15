@@ -38,7 +38,7 @@ MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Harald Welte <laforge@netfilter.org>");
 MODULE_DESCRIPTION("{ip,ip6,arp,eb}_tables backend module");
 
-#define XT_PCPU_BLOCK_SIZE 4096
+#define SMP_ALIGN(x) (((x) + SMP_CACHE_BYTES-1) & ~(SMP_CACHE_BYTES-1))
 
 struct compat_delta {
 	unsigned int offset; /* offset in kernel */
@@ -67,15 +67,22 @@ static const char *const xt_prefix[NFPROTO_NUMPROTO] = {
 	[NFPROTO_IPV6]   = "ip6",
 };
 
+/* Allow this many total (re)entries. */
+static const unsigned int xt_jumpstack_multiplier = 2;
+
 /* Registration hooks for targets. */
-int xt_register_target(struct xt_target *target)
+int
+xt_register_target(struct xt_target *target)
 {
 	u_int8_t af = target->family;
+	int ret;
 
-	mutex_lock(&xt[af].mutex);
+	ret = mutex_lock_interruptible(&xt[af].mutex);
+	if (ret != 0)
+		return ret;
 	list_add(&target->list, &xt[af].target);
 	mutex_unlock(&xt[af].mutex);
-	return 0;
+	return ret;
 }
 EXPORT_SYMBOL(xt_register_target);
 
@@ -118,14 +125,20 @@ xt_unregister_targets(struct xt_target *target, unsigned int n)
 }
 EXPORT_SYMBOL(xt_unregister_targets);
 
-int xt_register_match(struct xt_match *match)
+int
+xt_register_match(struct xt_match *match)
 {
 	u_int8_t af = match->family;
+	int ret;
 
-	mutex_lock(&xt[af].mutex);
+	ret = mutex_lock_interruptible(&xt[af].mutex);
+	if (ret != 0)
+		return ret;
+
 	list_add(&match->list, &xt[af].match);
 	mutex_unlock(&xt[af].mutex);
-	return 0;
+
+	return ret;
 }
 EXPORT_SYMBOL(xt_register_match);
 
@@ -181,7 +194,9 @@ struct xt_match *xt_find_match(u8 af, const char *name, u8 revision)
 	struct xt_match *m;
 	int err = -ENOENT;
 
-	mutex_lock(&xt[af].mutex);
+	if (mutex_lock_interruptible(&xt[af].mutex) != 0)
+		return ERR_PTR(-EINTR);
+
 	list_for_each_entry(m, &xt[af].match, list) {
 		if (strcmp(m->name, name) == 0) {
 			if (m->revision == revision) {
@@ -208,9 +223,6 @@ xt_request_find_match(uint8_t nfproto, const char *name, uint8_t revision)
 {
 	struct xt_match *match;
 
-	if (strnlen(name, XT_EXTENSION_MAXNAMELEN) == XT_EXTENSION_MAXNAMELEN)
-		return ERR_PTR(-EINVAL);
-
 	match = xt_find_match(nfproto, name, revision);
 	if (IS_ERR(match)) {
 		request_module("%st_%s", xt_prefix[nfproto], name);
@@ -227,7 +239,9 @@ struct xt_target *xt_find_target(u8 af, const char *name, u8 revision)
 	struct xt_target *t;
 	int err = -ENOENT;
 
-	mutex_lock(&xt[af].mutex);
+	if (mutex_lock_interruptible(&xt[af].mutex) != 0)
+		return ERR_PTR(-EINTR);
+
 	list_for_each_entry(t, &xt[af].target, list) {
 		if (strcmp(t->name, name) == 0) {
 			if (t->revision == revision) {
@@ -253,9 +267,6 @@ struct xt_target *xt_request_find_target(u8 af, const char *name, u8 revision)
 {
 	struct xt_target *target;
 
-	if (strnlen(name, XT_EXTENSION_MAXNAMELEN) == XT_EXTENSION_MAXNAMELEN)
-		return ERR_PTR(-EINVAL);
-
 	target = xt_find_target(af, name, revision);
 	if (IS_ERR(target)) {
 		request_module("%st_%s", xt_prefix[af], name);
@@ -271,7 +282,6 @@ static int match_revfn(u8 af, const char *name, u8 revision, int *bestp)
 	const struct xt_match *m;
 	int have_rev = 0;
 
-	mutex_lock(&xt[af].mutex);
 	list_for_each_entry(m, &xt[af].match, list) {
 		if (strcmp(m->name, name) == 0) {
 			if (m->revision > *bestp)
@@ -280,7 +290,6 @@ static int match_revfn(u8 af, const char *name, u8 revision, int *bestp)
 				have_rev = 1;
 		}
 	}
-	mutex_unlock(&xt[af].mutex);
 
 	if (af != NFPROTO_UNSPEC && !have_rev)
 		return match_revfn(NFPROTO_UNSPEC, name, revision, bestp);
@@ -293,7 +302,6 @@ static int target_revfn(u8 af, const char *name, u8 revision, int *bestp)
 	const struct xt_target *t;
 	int have_rev = 0;
 
-	mutex_lock(&xt[af].mutex);
 	list_for_each_entry(t, &xt[af].target, list) {
 		if (strcmp(t->name, name) == 0) {
 			if (t->revision > *bestp)
@@ -302,7 +310,6 @@ static int target_revfn(u8 af, const char *name, u8 revision, int *bestp)
 				have_rev = 1;
 		}
 	}
-	mutex_unlock(&xt[af].mutex);
 
 	if (af != NFPROTO_UNSPEC && !have_rev)
 		return target_revfn(NFPROTO_UNSPEC, name, revision, bestp);
@@ -316,10 +323,15 @@ int xt_find_revision(u8 af, const char *name, u8 revision, int target,
 {
 	int have_rev, best = -1;
 
+	if (mutex_lock_interruptible(&xt[af].mutex) != 0) {
+		*err = -EINTR;
+		return 1;
+	}
 	if (target == 1)
 		have_rev = target_revfn(af, name, revision, &best);
 	else
 		have_rev = match_revfn(af, name, revision, &best);
+	mutex_unlock(&xt[af].mutex);
 
 	/* Nothing at all?  Return 0 to try loading module. */
 	if (best == -1) {
@@ -367,36 +379,6 @@ textify_hooks(char *buf, size_t size, unsigned int mask, uint8_t nfproto)
 
 	return buf;
 }
-
-/**
- * xt_check_proc_name - check that name is suitable for /proc file creation
- *
- * @name: file name candidate
- * @size: length of buffer
- *
- * some x_tables modules wish to create a file in /proc.
- * This function makes sure that the name is suitable for this
- * purpose, it checks that name is NUL terminated and isn't a 'special'
- * name, like "..".
- *
- * returns negative number on error or 0 if name is useable.
- */
-int xt_check_proc_name(const char *name, unsigned int size)
-{
-	if (name[0] == '\0')
-		return -EINVAL;
-
-	if (strnlen(name, size) == size)
-		return -ENAMETOOLONG;
-
-	if (strcmp(name, ".") == 0 ||
-	    strcmp(name, "..") == 0 ||
-	    strchr(name, '/'))
-		return -EINVAL;
-
-	return 0;
-}
-EXPORT_SYMBOL(xt_check_proc_name);
 
 int xt_check_match(struct xt_mtchk_param *par,
 		   unsigned int size, u_int8_t proto, bool inv_proto)
@@ -568,7 +550,7 @@ void xt_compat_match_from_user(struct xt_entry_match *m, void **dstptr,
 {
 	const struct xt_match *match = m->u.kernel.match;
 	struct compat_xt_entry_match *cm = (struct compat_xt_entry_match *)m;
-	int off = xt_compat_match_offset(match);
+	int pad, off = xt_compat_match_offset(match);
 	u_int16_t msize = cm->u.user.match_size;
 	char name[sizeof(m->u.user.name)];
 
@@ -578,12 +560,15 @@ void xt_compat_match_from_user(struct xt_entry_match *m, void **dstptr,
 		match->compat_from_user(m->data, cm->data);
 	else
 		memcpy(m->data, cm->data, msize - sizeof(*cm));
+	pad = XT_ALIGN(match->matchsize) - match->matchsize;
+	if (pad > 0)
+		memset(m->data + match->matchsize, 0, pad);
 
 	msize += off;
 	m->u.user.match_size = msize;
 	strlcpy(name, match->name, sizeof(name));
 	module_put(match->me);
-	strlcpy(m->u.user.name, name, sizeof(m->u.user.name));
+	strncpy(m->u.user.name, name, sizeof(m->u.user.name));
 
 	*size += off;
 	*dstptr += msize;
@@ -736,56 +721,6 @@ int xt_check_entry_offsets(const void *base,
 }
 EXPORT_SYMBOL(xt_check_entry_offsets);
 
-/**
- * xt_alloc_entry_offsets - allocate array to store rule head offsets
- *
- * @size: number of entries
- *
- * Return: NULL or kmalloc'd or vmalloc'd array
- */
-unsigned int *xt_alloc_entry_offsets(unsigned int size)
-{
-	unsigned int *off;
-
-	off = kcalloc(size, sizeof(unsigned int), GFP_KERNEL | __GFP_NOWARN);
-
-	if (off)
-		return off;
-
-	if (size < (SIZE_MAX / sizeof(unsigned int)))
-		off = vmalloc(size * sizeof(unsigned int));
-
-	return off;
-}
-EXPORT_SYMBOL(xt_alloc_entry_offsets);
-
-/**
- * xt_find_jump_offset - check if target is a valid jump offset
- *
- * @offsets: array containing all valid rule start offsets of a rule blob
- * @target: the jump target to search for
- * @size: entries in @offset
- */
-bool xt_find_jump_offset(const unsigned int *offsets,
-			 unsigned int target, unsigned int size)
-{
-	int m, low = 0, hi = size;
-
-	while (hi > low) {
-		m = (low + hi) / 2u;
-
-		if (offsets[m] > target)
-			hi = m;
-		else if (offsets[m] < target)
-			low = m + 1;
-		else
-			return true;
-	}
-
-	return false;
-}
-EXPORT_SYMBOL(xt_find_jump_offset);
-
 int xt_check_target(struct xt_tgchk_param *par,
 		    unsigned int size, u_int8_t proto, bool inv_proto)
 {
@@ -875,7 +810,7 @@ void *xt_copy_counters_from_user(const void __user *user, unsigned int len,
 		if (copy_from_user(&compat_tmp, user, sizeof(compat_tmp)) != 0)
 			return ERR_PTR(-EFAULT);
 
-		memcpy(info->name, compat_tmp.name, sizeof(info->name) - 1);
+		strlcpy(info->name, compat_tmp.name, sizeof(info->name));
 		info->num_counters = compat_tmp.num_counters;
 		user += sizeof(compat_tmp);
 	} else
@@ -888,9 +823,9 @@ void *xt_copy_counters_from_user(const void __user *user, unsigned int len,
 		if (copy_from_user(info, user, sizeof(*info)) != 0)
 			return ERR_PTR(-EFAULT);
 
+		info->name[sizeof(info->name) - 1] = '\0';
 		user += sizeof(*info);
 	}
-	info->name[sizeof(info->name) - 1] = '\0';
 
 	size = sizeof(struct xt_counters);
 	size *= info->num_counters;
@@ -923,7 +858,7 @@ void xt_compat_target_from_user(struct xt_entry_target *t, void **dstptr,
 {
 	const struct xt_target *target = t->u.kernel.target;
 	struct compat_xt_entry_target *ct = (struct compat_xt_entry_target *)t;
-	int off = xt_compat_target_offset(target);
+	int pad, off = xt_compat_target_offset(target);
 	u_int16_t tsize = ct->u.user.target_size;
 	char name[sizeof(t->u.user.name)];
 
@@ -933,12 +868,15 @@ void xt_compat_target_from_user(struct xt_entry_target *t, void **dstptr,
 		target->compat_from_user(t->data, ct->data);
 	else
 		memcpy(t->data, ct->data, tsize - sizeof(*ct));
+	pad = XT_ALIGN(target->targetsize) - target->targetsize;
+	if (pad > 0)
+		memset(t->data + target->targetsize, 0, pad);
 
 	tsize += off;
 	t->u.user.target_size = tsize;
 	strlcpy(name, target->name, sizeof(name));
 	module_put(target->me);
-	strlcpy(t->u.user.name, name, sizeof(t->u.user.name));
+	strncpy(t->u.user.name, name, sizeof(t->u.user.name));
 
 	*size += off;
 	*dstptr += tsize;
@@ -976,29 +914,35 @@ EXPORT_SYMBOL_GPL(xt_compat_target_to_user);
 
 struct xt_table_info *xt_alloc_table_info(unsigned int size)
 {
-	struct xt_table_info *info = NULL;
-	size_t sz = sizeof(*info) + size;
-
-	if (sz < sizeof(*info))
-		return NULL;
-
-	if (sz < sizeof(*info))
-		return NULL;
+	struct xt_table_info *newinfo;
+	int cpu;
 
 	/* Pedantry: prevent them from hitting BUG() in vmalloc.c --RR */
-	if ((size >> PAGE_SHIFT) + 2 > totalram_pages)
+	if ((SMP_ALIGN(size) >> PAGE_SHIFT) + 2 > totalram_pages)
 		return NULL;
 
-	if (sz <= (PAGE_SIZE << PAGE_ALLOC_COSTLY_ORDER))
-		info = kmalloc(sz, GFP_KERNEL | __GFP_NOWARN | __GFP_NORETRY);
-	if (!info) {
-		info = vmalloc(sz);
-		if (!info)
+	newinfo = kzalloc(XT_TABLE_INFO_SZ, GFP_KERNEL);
+	if (!newinfo)
+		return NULL;
+
+	newinfo->size = size;
+
+	for_each_possible_cpu(cpu) {
+		if (size <= PAGE_SIZE)
+			newinfo->entries[cpu] = kmalloc_node(size,
+							GFP_KERNEL,
+							cpu_to_node(cpu));
+		else
+			newinfo->entries[cpu] = vmalloc_node(size,
+							cpu_to_node(cpu));
+
+		if (newinfo->entries[cpu] == NULL) {
+			xt_free_table_info(newinfo);
 			return NULL;
+		}
 	}
-	memset(info, 0, sizeof(*info));
-	info->size = size;
-	return info;
+
+	return newinfo;
 }
 EXPORT_SYMBOL(xt_alloc_table_info);
 
@@ -1006,13 +950,31 @@ void xt_free_table_info(struct xt_table_info *info)
 {
 	int cpu;
 
-	if (info->jumpstack != NULL) {
-		for_each_possible_cpu(cpu)
-			kvfree(info->jumpstack[cpu]);
-		kvfree(info->jumpstack);
+	for_each_possible_cpu(cpu) {
+		if (info->size <= PAGE_SIZE)
+			kfree(info->entries[cpu]);
+		else
+			vfree(info->entries[cpu]);
 	}
 
-	kvfree(info);
+	if (info->jumpstack != NULL) {
+		if (sizeof(void *) * info->stacksize > PAGE_SIZE) {
+			for_each_possible_cpu(cpu)
+				vfree(info->jumpstack[cpu]);
+		} else {
+			for_each_possible_cpu(cpu)
+				kfree(info->jumpstack[cpu]);
+		}
+	}
+
+	if (sizeof(void **) * nr_cpu_ids > PAGE_SIZE)
+		vfree(info->jumpstack);
+	else
+		kfree(info->jumpstack);
+
+	free_percpu(info->stackptr);
+
+	kfree(info);
 }
 EXPORT_SYMBOL(xt_free_table_info);
 
@@ -1022,7 +984,9 @@ struct xt_table *xt_find_table_lock(struct net *net, u_int8_t af,
 {
 	struct xt_table *t;
 
-	mutex_lock(&xt[af].mutex);
+	if (mutex_lock_interruptible(&xt[af].mutex) != 0)
+		return ERR_PTR(-EINTR);
+
 	list_for_each_entry(t, &net->xt.tables[af], list)
 		if (strcmp(t->name, name) == 0 && try_module_get(t->me))
 			return t;
@@ -1054,13 +1018,14 @@ EXPORT_SYMBOL_GPL(xt_compat_unlock);
 DEFINE_PER_CPU(seqcount_t, xt_recseq);
 EXPORT_PER_CPU_SYMBOL_GPL(xt_recseq);
 
-struct static_key xt_tee_enabled __read_mostly;
-EXPORT_SYMBOL_GPL(xt_tee_enabled);
-
 static int xt_jumpstack_alloc(struct xt_table_info *i)
 {
 	unsigned int size;
 	int cpu;
+
+	i->stackptr = alloc_percpu(unsigned int);
+	if (i->stackptr == NULL)
+		return -ENOMEM;
 
 	size = sizeof(void **) * nr_cpu_ids;
 	if (size > PAGE_SIZE)
@@ -1070,21 +1035,8 @@ static int xt_jumpstack_alloc(struct xt_table_info *i)
 	if (i->jumpstack == NULL)
 		return -ENOMEM;
 
-	/* ruleset without jumps -- no stack needed */
-	if (i->stacksize == 0)
-		return 0;
-
-	/* Jumpstack needs to be able to record two full callchains, one
-	 * from the first rule set traversal, plus one table reentrancy
-	 * via -j TEE without clobbering the callchain that brought us to
-	 * TEE target.
-	 *
-	 * This is done by allocating two jumpstacks per cpu, on reentry
-	 * the upper half of the stack is used.
-	 *
-	 * see the jumpstack setup in ipt_do_table() for more details.
-	 */
-	size = sizeof(void *) * i->stacksize * 2u;
+	i->stacksize *= xt_jumpstack_multiplier;
+	size = sizeof(void *) * i->stacksize;
 	for_each_possible_cpu(cpu) {
 		if (size > PAGE_SIZE)
 			i->jumpstack[cpu] = vmalloc_node(size,
@@ -1132,16 +1084,8 @@ xt_replace_table(struct xt_table *table,
 		return NULL;
 	}
 
-	newinfo->initial_entries = private->initial_entries;
-	/*
-	 * Ensure contents of newinfo are visible before assigning to
-	 * private.
-	 */
-	smp_wmb();
 	table->private = newinfo;
-
-	/* make sure all cpus see new ->private value */
-	smp_mb();
+	newinfo->initial_entries = private->initial_entries;
 
 	/*
 	 * Even though table entries have now been swapped, other CPU's
@@ -1186,7 +1130,10 @@ struct xt_table *xt_register_table(struct net *net,
 		goto out;
 	}
 
-	mutex_lock(&xt[table->af].mutex);
+	ret = mutex_lock_interruptible(&xt[table->af].mutex);
+	if (ret != 0)
+		goto out_free;
+
 	/* Don't autoload: we'd eat our tail... */
 	list_for_each_entry(t, &net->xt.tables[table->af], list) {
 		if (strcmp(t->name, table->name) == 0) {
@@ -1211,8 +1158,9 @@ struct xt_table *xt_register_table(struct net *net,
 	mutex_unlock(&xt[table->af].mutex);
 	return table;
 
-unlock:
+ unlock:
 	mutex_unlock(&xt[table->af].mutex);
+out_free:
 	kfree(table);
 out:
 	return ERR_PTR(ret);
@@ -1269,9 +1217,10 @@ static int xt_table_seq_show(struct seq_file *seq, void *v)
 {
 	struct xt_table *table = list_entry(v, struct xt_table, list);
 
-	if (*table->name)
-		seq_printf(seq, "%s\n", table->name);
-	return 0;
+	if (strlen(table->name))
+		return seq_printf(seq, "%s\n", table->name);
+	else
+		return 0;
 }
 
 static const struct seq_operations xt_table_seq_ops = {
@@ -1407,8 +1356,8 @@ static int xt_match_seq_show(struct seq_file *seq, void *v)
 		if (trav->curr == trav->head)
 			return 0;
 		match = list_entry(trav->curr, struct xt_match, list);
-		if (*match->name)
-			seq_printf(seq, "%s\n", match->name);
+		return (*match->name == '\0') ? 0 :
+		       seq_printf(seq, "%s\n", match->name);
 	}
 	return 0;
 }
@@ -1422,11 +1371,22 @@ static const struct seq_operations xt_match_seq_ops = {
 
 static int xt_match_open(struct inode *inode, struct file *file)
 {
+	struct seq_file *seq;
 	struct nf_mttg_trav *trav;
-	trav = __seq_open_private(file, &xt_match_seq_ops, sizeof(*trav));
-	if (!trav)
+	int ret;
+
+	trav = kmalloc(sizeof(*trav), GFP_KERNEL);
+	if (trav == NULL)
 		return -ENOMEM;
 
+	ret = seq_open(file, &xt_match_seq_ops);
+	if (ret < 0) {
+		kfree(trav);
+		return ret;
+	}
+
+	seq = file->private_data;
+	seq->private = trav;
 	trav->nfproto = (unsigned long)PDE_DATA(inode);
 	return 0;
 }
@@ -1460,8 +1420,8 @@ static int xt_target_seq_show(struct seq_file *seq, void *v)
 		if (trav->curr == trav->head)
 			return 0;
 		target = list_entry(trav->curr, struct xt_target, list);
-		if (*target->name)
-			seq_printf(seq, "%s\n", target->name);
+		return (*target->name == '\0') ? 0 :
+		       seq_printf(seq, "%s\n", target->name);
 	}
 	return 0;
 }
@@ -1475,11 +1435,22 @@ static const struct seq_operations xt_target_seq_ops = {
 
 static int xt_target_open(struct inode *inode, struct file *file)
 {
+	struct seq_file *seq;
 	struct nf_mttg_trav *trav;
-	trav = __seq_open_private(file, &xt_target_seq_ops, sizeof(*trav));
-	if (!trav)
+	int ret;
+
+	trav = kmalloc(sizeof(*trav), GFP_KERNEL);
+	if (trav == NULL)
 		return -ENOMEM;
 
+	ret = seq_open(file, &xt_target_seq_ops);
+	if (ret < 0) {
+		kfree(trav);
+		return ret;
+	}
+
+	seq = file->private_data;
+	seq->private = trav;
 	trav->nfproto = (unsigned long)PDE_DATA(inode);
 	return 0;
 }
@@ -1523,6 +1494,7 @@ struct nf_hook_ops *xt_hook_link(const struct xt_table *table, nf_hookfn *fn)
 		if (!(hook_mask & 1))
 			continue;
 		ops[i].hook     = fn;
+		ops[i].owner    = table->me;
 		ops[i].pf       = table->af;
 		ops[i].hooknum  = hooknum;
 		ops[i].priority = table->priority;
@@ -1623,59 +1595,6 @@ void xt_proto_fini(struct net *net, u_int8_t af)
 }
 EXPORT_SYMBOL_GPL(xt_proto_fini);
 
-/**
- * xt_percpu_counter_alloc - allocate x_tables rule counter
- *
- * @state: pointer to xt_percpu allocation state
- * @counter: pointer to counter struct inside the ip(6)/arpt_entry struct
- *
- * On SMP, the packet counter [ ip(6)t_entry->counters.pcnt ] will then
- * contain the address of the real (percpu) counter.
- *
- * Rule evaluation needs to use xt_get_this_cpu_counter() helper
- * to fetch the real percpu counter.
- *
- * To speed up allocation and improve data locality, a 4kb block is
- * allocated.
- *
- * xt_percpu_counter_alloc_state contains the base address of the
- * allocated page and the current sub-offset.
- *
- * returns false on error.
- */
-bool xt_percpu_counter_alloc(struct xt_percpu_counter_alloc_state *state,
-			     struct xt_counters *counter)
-{
-	BUILD_BUG_ON(XT_PCPU_BLOCK_SIZE < (sizeof(*counter) * 2));
-
-	if (nr_cpu_ids <= 1)
-		return true;
-
-	if (!state->mem) {
-		state->mem = __alloc_percpu(XT_PCPU_BLOCK_SIZE,
-					    XT_PCPU_BLOCK_SIZE);
-		if (!state->mem)
-			return false;
-	}
-	counter->pcnt = (__force unsigned long)(state->mem + state->off);
-	state->off += sizeof(*counter);
-	if (state->off > (XT_PCPU_BLOCK_SIZE - sizeof(*counter))) {
-		state->mem = NULL;
-		state->off = 0;
-	}
-	return true;
-}
-EXPORT_SYMBOL_GPL(xt_percpu_counter_alloc);
-
-void xt_percpu_counter_free(struct xt_counters *counters)
-{
-	unsigned long pcnt = counters->pcnt;
-
-	if (nr_cpu_ids > 1 && (pcnt & (XT_PCPU_BLOCK_SIZE - 1)) == 0)
-		free_percpu((void __percpu *)pcnt);
-}
-EXPORT_SYMBOL_GPL(xt_percpu_counter_free);
-
 static int __net_init xt_net_init(struct net *net)
 {
 	int i;
@@ -1698,7 +1617,7 @@ static int __init xt_init(void)
 		seqcount_init(&per_cpu(xt_recseq, i));
 	}
 
-	xt = kcalloc(NFPROTO_NUMPROTO, sizeof(struct xt_af), GFP_KERNEL);
+	xt = kmalloc(sizeof(struct xt_af) * NFPROTO_NUMPROTO, GFP_KERNEL);
 	if (!xt)
 		return -ENOMEM;
 

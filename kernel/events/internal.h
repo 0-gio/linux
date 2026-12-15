@@ -11,7 +11,6 @@
 struct ring_buffer {
 	atomic_t			refcount;
 	struct rcu_head			rcu_head;
-	struct irq_work			irq_work;
 #ifdef CONFIG_PERF_USE_VMALLOC
 	struct work_struct		work;
 	int				page_order;	/* allocation order  */
@@ -28,7 +27,6 @@ struct ring_buffer {
 	local_t				lost;		/* nr records lost   */
 
 	long				watermark;	/* wakeup watermark  */
-	long				aux_watermark;
 	/* poll crap */
 	spinlock_t			event_lock;
 	struct list_head		event_list;
@@ -37,50 +35,23 @@ struct ring_buffer {
 	unsigned long			mmap_locked;
 	struct user_struct		*mmap_user;
 
-	/* AUX area */
-	local_t				aux_head;
-	local_t				aux_nest;
-	local_t				aux_wakeup;
-	unsigned long			aux_pgoff;
-	int				aux_nr_pages;
-	int				aux_overwrite;
-	atomic_t			aux_mmap_count;
-	unsigned long			aux_mmap_locked;
-	void				(*free_aux)(void *);
-	atomic_t			aux_refcount;
-	void				**aux_pages;
-	void				*aux_priv;
-
 	struct perf_event_mmap_page	*user_page;
 	void				*data_pages[0];
 };
 
 extern void rb_free(struct ring_buffer *rb);
-
-static inline void rb_free_rcu(struct rcu_head *rcu_head)
-{
-	struct ring_buffer *rb;
-
-	rb = container_of(rcu_head, struct ring_buffer, rcu_head);
-	rb_free(rb);
-}
-
 extern struct ring_buffer *
 rb_alloc(int nr_pages, long watermark, int cpu, int flags);
 extern void perf_event_wakeup(struct perf_event *event);
-extern int rb_alloc_aux(struct ring_buffer *rb, struct perf_event *event,
-			pgoff_t pgoff, int nr_pages, long watermark, int flags);
-extern void rb_free_aux(struct ring_buffer *rb);
-extern struct ring_buffer *ring_buffer_get(struct perf_event *event);
-extern void ring_buffer_put(struct ring_buffer *rb);
 
-static inline bool rb_has_aux(struct ring_buffer *rb)
-{
-	return !!rb->aux_nr_pages;
-}
-
-void perf_event_aux_event(struct perf_event *event, unsigned long head,
-			  unsigned long size, u64 flags);
+extern void
+perf_event_header__init_id(struct perf_event_header *header,
+			   struct perf_sample_data *data,
+			   struct perf_event *event);
+extern void
+perf_event__output_id_sample(struct perf_event *event,
+			     struct perf_output_handle *handle,
+			     struct perf_sample_data *sample);
 
 extern struct page *
 perf_mmap_to_page(struct ring_buffer *rb, unsigned long pgoff);
@@ -110,22 +81,17 @@ static inline unsigned long perf_data_size(struct ring_buffer *rb)
 	return rb->nr_pages << (PAGE_SHIFT + page_order(rb));
 }
 
-static inline unsigned long perf_aux_size(struct ring_buffer *rb)
-{
-	return rb->aux_nr_pages << PAGE_SHIFT;
-}
-
 #define DEFINE_OUTPUT_COPY(func_name, memcpy_func)			\
-static inline unsigned long						\
+static inline unsigned int						\
 func_name(struct perf_output_handle *handle,				\
-	  const void *buf, unsigned long len)				\
+	  const void *buf, unsigned int len)				\
 {									\
 	unsigned long size, written;					\
 									\
 	do {								\
-		size    = min(handle->size, len);			\
+		size = min_t(unsigned long, handle->size, len);		\
+									\
 		written = memcpy_func(handle->addr, buf, size);		\
-		written = size - written;				\
 									\
 		len -= written;						\
 		handle->addr += written;				\
@@ -144,37 +110,20 @@ func_name(struct perf_output_handle *handle,				\
 	return len;							\
 }
 
-static inline unsigned long
-memcpy_common(void *dst, const void *src, unsigned long n)
+static inline int memcpy_common(void *dst, const void *src, size_t n)
 {
 	memcpy(dst, src, n);
-	return 0;
+	return n;
 }
 
 DEFINE_OUTPUT_COPY(__output_copy, memcpy_common)
 
-static inline unsigned long
-memcpy_skip(void *dst, const void *src, unsigned long n)
-{
-	return 0;
-}
+#define MEMCPY_SKIP(dst, src, n) (n)
 
-DEFINE_OUTPUT_COPY(__output_skip, memcpy_skip)
+DEFINE_OUTPUT_COPY(__output_skip, MEMCPY_SKIP)
 
 #ifndef arch_perf_out_copy_user
-#define arch_perf_out_copy_user arch_perf_out_copy_user
-
-static inline unsigned long
-arch_perf_out_copy_user(void *dst, const void *src, unsigned long n)
-{
-	unsigned long ret;
-
-	pagefault_disable();
-	ret = __copy_from_user_inatomic(dst, src, n);
-	pagefault_enable();
-
-	return ret;
-}
+#define arch_perf_out_copy_user __copy_from_user_inatomic
 #endif
 
 DEFINE_OUTPUT_COPY(__output_copy_user, arch_perf_out_copy_user)
@@ -193,7 +142,7 @@ static inline int get_recursion_context(int *recursion)
 		rctx = 3;
 	else if (in_irq())
 		rctx = 2;
-	else if (in_serving_softirq())
+	else if (in_softirq())
 		rctx = 1;
 	else
 		rctx = 0;

@@ -1,4 +1,4 @@
-/* Copyright (c) 2011-2016, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2011-2012, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -24,7 +24,6 @@ extern struct bus_type slimbus_type;
 /* Standard values per SLIMbus spec needed by controllers and devices */
 #define SLIM_CL_PER_SUPERFRAME		6144
 #define SLIM_CL_PER_SUPERFRAME_DIV8	(SLIM_CL_PER_SUPERFRAME >> 3)
-#define SLIM_MAX_TXNS			256
 #define SLIM_MAX_CLK_GEAR		10
 #define SLIM_MIN_CLK_GEAR		1
 #define SLIM_CL_PER_SL			4
@@ -156,20 +155,6 @@ struct slim_addrt {
 };
 
 /*
- * struct slim_val_inf: slimbus value/information element transaction
- * @start_offset: Specifies starting offset in information/value element map
- * @num_bytes: number of bytes to be read/written
- * @wbuf: buffer if this transaction has 'write' component in it
- * @rbuf: buffer if this transaction has 'read' component in it
- */
-struct slim_val_inf {
-	u16 start_offset;
-	u8 num_bytes;
-	u8 *wbuf;
-	u8 *rbuf;
-};
-
-/*
  * struct slim_msg_txn: Message to be sent by the controller.
  * Linux framework uses this structure with drivers implementing controller.
  * This structure has packet header, payload and buffer to be filled (if any)
@@ -186,7 +171,6 @@ struct slim_val_inf {
  *	(e.g. relevant for mc = SLIM_MSG_MC_REQUEST_INFORMATION)
  * @la: Logical address of the device this message is going to.
  *	(Not used when destination type is broadcast.)
- * @async: If this transaction is async
  * @rbuf: Buffer to be populated by controller when response is received.
  * @wbuf: Payload of the message. (e.g. channel number for DATA channel APIs)
  * @comp: Completion structure. Used by controller to notify response.
@@ -201,7 +185,6 @@ struct slim_msg_txn {
 	u8			len;
 	u8			tid;
 	u8			la;
-	bool			async;
 	u8			*rbuf;
 	const u8		*wbuf;
 	struct completion	*comp;
@@ -226,13 +209,13 @@ enum slim_port_req {
 };
 
 /*
- * enum slim_port_opts: Port options requested.
- * User can request no configuration, packed data, and/or MSB aligned data port
+ * enum slim_port_cfg: Port configuration parameters requested.
+ * User can request no configuration, packed data, or MSB aligned data port
  */
-enum slim_port_opts {
-	SLIM_OPT_NONE = 0,
-	SLIM_OPT_NO_PACK = 1U,
-	SLIM_OPT_ALIGN_MSB = 1U << 1,
+enum slim_port_cfg {
+	SLIM_CFG_NONE,
+	SLIM_CFG_PACKED,
+	SLIM_CFG_ALIGN_MSB,
 };
 
 /* enum slim_port_flow: Port flow type (inbound/outbound). */
@@ -248,16 +231,6 @@ enum slim_port_err {
 	SLIM_P_UNDERFLOW,
 	SLIM_P_DISCONNECT,
 	SLIM_P_NOT_OWNED,
-};
-
-/*
- * struct slim_port_cfg: Port config for the manager port
- * port_opts: port options (bit-map) for this port
- * watermark: watermark level set for this port
- */
-struct slim_port_cfg {
-	u32 port_opts;
-	u32 watermark;
 };
 
 /*
@@ -277,7 +250,7 @@ struct slim_port {
 	enum slim_port_err	err;
 	enum slim_port_state	state;
 	enum slim_port_req	req;
-	struct slim_port_cfg	cfg;
+	enum slim_port_cfg	cfg;
 	enum slim_port_flow	flow;
 	struct slim_ch		*ch;
 	struct completion	*xcomp;
@@ -538,11 +511,8 @@ enum slim_clk_state {
  * @wakeup: This function pointer implements controller-specific procedure
  *	to wake it up from clock-pause. Framework will call this to bring
  *	the controller out of clock pause.
- * @alloc_port: Allocate a port and make it ready for data transfer. This is
- *	called by framework to make sure controller can take necessary steps
- *	to initialize its port
- * @dealloc_port: Counter-part of alloc_port. This is called by framework so
- *	that controller can free resources associated with this port
+ * @config_port: Configure a port and make it ready for data transfer. This is
+ *	called by framework after connect_port message is sent successfully.
  * @framer_handover: If this controller has multiple framers, this API will
  *	be called to switch between framers if controller desires to change
  *	the active framer.
@@ -552,12 +522,6 @@ enum slim_clk_state {
  * @port_xfer_status: Called by framework when client calls get_xfer_status
  *	API. Returns how much buffer is actually processed and the port
  *	errors (e.g. overflow/underflow) if any.
- * @xfer_user_msg: Send user message to specified logical address. Underlying
- *	controller has to support sending user messages. Returns error if any.
- * @xfer_bulk_wr: Send bulk of write messages to specified logical address.
- *	Underlying controller has to support this. Typically useful to transfer
- *	messages to download firmware, or messages where strict ordering for
- *	slave is necessary
  */
 struct slim_controller {
 	struct device		dev;
@@ -575,9 +539,8 @@ struct slim_controller {
 	u8			num_dev;
 	struct list_head	devs;
 	struct workqueue_struct *wq;
-	struct slim_msg_txn	*txnt[SLIM_MAX_TXNS];
+	struct slim_msg_txn	**txnt;
 	u8			last_tid;
-	spinlock_t		txn_lock;
 	struct slim_port	*ports;
 	int			nports;
 	struct slim_ich		*chans;
@@ -594,24 +557,15 @@ struct slim_controller {
 	int			(*get_laddr)(struct slim_controller *ctrl,
 				const u8 *ea, u8 elen, u8 *laddr);
 	int			(*wakeup)(struct slim_controller *ctrl);
-	int			(*alloc_port)(struct slim_controller *ctrl,
-				u8 port);
-	void			(*dealloc_port)(struct slim_controller *ctrl,
+	int			(*config_port)(struct slim_controller *ctrl,
 				u8 port);
 	int			(*framer_handover)(struct slim_controller *ctrl,
 				struct slim_framer *new_framer);
 	int			(*port_xfer)(struct slim_controller *ctrl,
-				u8 pn, phys_addr_t iobuf, u32 len,
+				u8 pn, u8 *iobuf, u32 len,
 				struct completion *comp);
 	enum slim_port_err	(*port_xfer_status)(struct slim_controller *ctr,
-				u8 pn, phys_addr_t *done_buf, u32 *done_len);
-	int			(*xfer_user_msg)(struct slim_controller *ctrl,
-				u8 la, u8 mt, u8 mc,
-				struct slim_ele_access *msg, u8 *buf, u8 len);
-	int			(*xfer_bulk_wr)(struct slim_controller *ctrl,
-				u8 la, u8 mt, u8 mc, struct slim_val_inf msgs[],
-				int n, int (*comp_cb)(void *ctx, int err),
-				void *ctx);
+				u8 pn, u8 **done_buf, u32 *done_len);
 };
 #define to_slim_controller(d) container_of(d, struct slim_controller, dev)
 
@@ -622,14 +576,6 @@ struct slim_controller {
  * @shutdown: Standard shutdown callback used during powerdown/halt.
  * @suspend: Standard suspend callback used during system suspend
  * @resume: Standard resume callback used during system resume
- * @device_up: This callback is called when the device reports present and
- *		gets a logical address assigned to it
- * @device_down: This callback is called when device reports absent, or the
- *		bus goes down. Device will report present when bus is up and
- *		device_up callback will be called again when that happens
- * @reset_device: This callback is called after framer is booted.
- *		Driver should do the needful to reset the device,
- *		so that device acquires sync and be operational.
  * @driver: Slimbus device drivers should initialize name and owner field of
  *	this structure
  * @id_table: List of slimbus devices supported by this driver
@@ -642,10 +588,6 @@ struct slim_driver {
 					pm_message_t pmesg);
 	int				(*resume)(struct slim_device *sldev);
 	int				(*device_up)(struct slim_device *sldev);
-	int				(*device_down)
-						(struct slim_device *sldev);
-	int				(*reset_device)
-						(struct slim_device *sldev);
 
 	struct device_driver		driver;
 	const struct slim_device_id	*id_table;
@@ -675,10 +617,6 @@ struct slim_pending_ch {
  *  @driver: Device's driver. Pointer to access routines.
  *  @ctrl: Slimbus controller managing the bus hosting this device.
  *  @laddr: 1-byte Logical address of this device.
- *  @reported: Flag to indicate whether this device reported present. The flag
- *	is set when device reports present, and is reset when it reports
- *	absent. This flag alongwith notified flag below is used to call
- *	device_up, or device_down callbacks for driver of this device.
  *  @mark_define: List of channels pending definition/activation.
  *  @mark_suspend: List of channels pending suspend.
  *  @mark_removal: List of channels pending removal.
@@ -702,7 +640,6 @@ struct slim_device {
 	struct slim_driver	*driver;
 	struct slim_controller	*ctrl;
 	u8			laddr;
-	bool			reported;
 	struct list_head	mark_define;
 	struct list_head	mark_suspend;
 	struct list_head	mark_removal;
@@ -785,39 +722,6 @@ extern int slim_request_clear_inf_element(struct slim_device *sb,
 extern int slim_xfer_msg(struct slim_controller *ctrl,
 			struct slim_device *sbdev, struct slim_ele_access *msg,
 			u16 mc, u8 *rbuf, const u8 *wbuf, u8 len);
-
-/*
- * User message:
- * slim_user_msg: Send user message that is interpreted by destination device
- * @sb: Client handle sending the message
- * @la: Destination device for this user message
- * @mt: Message Type (Soruce-referred, or Destination-referred)
- * @mc: Message Code
- * @msg: Message structure (start offset, number of bytes) to be sent
- * @buf: data buffer to be sent
- * @len: data buffer size in bytes
- */
-extern int slim_user_msg(struct slim_device *sb, u8 la, u8 mt, u8 mc,
-				struct slim_ele_access *msg, u8 *buf, u8 len);
-
-/*
- * Queue bulk of message writes:
- * slim_bulk_msg_write: Write bulk of messages (e.g. downloading FW)
- * @sb: Client handle sending these messages
- * @la: Destination device for these messages
- * @mt: Message Type
- * @mc: Message Code
- * @msgs: List of messages to be written in bulk
- * @n: Number of messages in the list
- * @cb: Callback if client needs this to be non-blocking
- * @ctx: Context for this callback
- * If supported by controller, this message list will be sent in bulk to the HW
- * If the client specifies this to be non-blocking, the callback will be
- * called from atomic context.
- */
-extern int slim_bulk_msg_write(struct slim_device *sb, u8 mt, u8 mc,
-			struct slim_val_inf msgs[], int n,
-			int (*comp_cb)(void *ctx, int err), void *ctx);
 /* end of message apis */
 
 /* Port management for manager device APIs */
@@ -845,19 +749,6 @@ extern int slim_alloc_mgrports(struct slim_device *sb, enum slim_port_req req,
 extern int slim_dealloc_mgrports(struct slim_device *sb, u32 *hdl, int hsz);
 
 /*
- * slim_config_mgrports: Configure manager side ports
- * @sb: device/client handle.
- * @ph: array of port handles for which this configuration is valid
- * @nports: Number of ports in ph
- * @cfg: configuration requested for port(s)
- * Configure port settings if they are different than the default ones.
- * Returns success if the config could be applied. Returns -EISCONN if the
- * port is in use
- */
-extern int slim_config_mgrports(struct slim_device *sb, u32 *ph, int nports,
-				struct slim_port_cfg *cfg);
-
-/*
  * slim_port_xfer: Schedule buffer to be transferred/received using port-handle.
  * @sb: client handle
  * @ph: port-handle
@@ -870,8 +761,8 @@ extern int slim_config_mgrports(struct slim_device *sb, u32 *ph, int nports,
  * Client will call slim_port_get_xfer_status to get error and/or number of
  * bytes transferred if used asynchronously.
  */
-extern int slim_port_xfer(struct slim_device *sb, u32 ph, phys_addr_t iobuf,
-				u32 len, struct completion *comp);
+extern int slim_port_xfer(struct slim_device *sb, u32 ph, u8 *iobuf, u32 len,
+				struct completion *comp);
 
 /*
  * slim_port_get_xfer_status: Poll for port transfers, or get transfer status
@@ -893,7 +784,7 @@ extern int slim_port_xfer(struct slim_device *sb, u32 ph, phys_addr_t iobuf,
  * processed from the multiple transfers.
  */
 extern enum slim_port_err slim_port_get_xfer_status(struct slim_device *sb,
-			u32 ph, phys_addr_t *done_buf, u32 *done_len);
+			u32 ph, u8 **done_buf, u32 *done_len);
 
 /*
  * slim_connect_src: Connect source port to channel.
@@ -904,8 +795,6 @@ extern enum slim_port_err slim_port_get_xfer_status(struct slim_device *sb,
  * Channel specified in chanh needs to be allocated first.
  * Returns -EALREADY if source is already configured for this channel.
  * Returns -ENOTCONN if channel is not allocated
- * Returns -EINVAL if invalid direction is specified for non-manager port,
- * or if the manager side port number is out of bounds, or in incorrect state
  */
 extern int slim_connect_src(struct slim_device *sb, u32 srch, u16 chanh);
 
@@ -919,9 +808,6 @@ extern int slim_connect_src(struct slim_device *sb, u32 srch, u16 chanh);
  * Channel specified in chanh needs to be allocated first.
  * Returns -EALREADY if sink is already configured for this channel.
  * Returns -ENOTCONN if channel is not allocated
- * Returns -EINVAL if invalid parameters are passed, or invalid direction is
- * specified for non-manager port, or if the manager side port number is out of
- * bounds, or in incorrect state
  */
 extern int slim_connect_sink(struct slim_device *sb, u32 *sinkh, int nsink,
 				u16 chanh);
@@ -1076,12 +962,6 @@ extern int slim_ctrl_clk_pause(struct slim_controller *ctrl, bool wakeup,
 extern int slim_driver_register(struct slim_driver *drv);
 
 /*
- * slim_driver_unregister: Undo effects of slim_driver_register
- * @drv: Client driver to be unregistered
- */
-extern void slim_driver_unregister(struct slim_driver *drv);
-
-/*
  * slim_add_numbered_controller: Controller bring-up.
  * @ctrl: Controller to be registered.
  * A controller is registered with the framework using this API. ctrl->nr is the
@@ -1126,23 +1006,6 @@ extern int slim_assign_laddr(struct slim_controller *ctrl, const u8 *e_addr,
 				u8 e_len, u8 *laddr, bool valid);
 
 /*
- * slim_report_absent: Controller calls this function when a device
- *	reports absent, OR when the device cannot be communicated with
- * @sbdev: Device that cannot be reached, or that sent report absent
- */
-void slim_report_absent(struct slim_device *sbdev);
-
-/*
- * slim_framer_booted: This function is called by controller after the active
- * framer has booted (using Bus Reset sequence, or after it has shutdown and has
- * come back up). Components, devices on the bus may be in undefined state,
- * and this function triggers their drivers to do the needful
- * to bring them back in Reset state so that they can acquire sync, report
- * present and be operational again.
- */
-void slim_framer_booted(struct slim_controller *ctrl);
-
-/*
  * slim_msg_response: Deliver Message response received from a device to the
  *	framework.
  * @ctrl: Controller handle
@@ -1165,18 +1028,6 @@ extern void slim_msg_response(struct slim_controller *ctrl, u8 *reply, u8 tid,
 extern struct slim_controller *slim_busnum_to_ctrl(u32 busnum);
 
 /*
- * slim_ctrl_add_boarddevs: Add devices registered by board-info
- * @ctrl: Controller to which these devices are to be added to.
- * This API is called by controller when it is up and running.
- * If devices on a controller were registered before controller,
- * this will make sure that they get probed when controller is up
- */
-extern void slim_ctrl_add_boarddevs(struct slim_controller *ctrl);
-
-extern const
-struct slim_device_id *slim_get_device_id(const struct slim_device *sdev);
-
-/*
  * slim_register_board_info: Board-initialization routine.
  * @info: List of all devices on all controllers present on the board.
  * @n: number of entries.
@@ -1187,7 +1038,7 @@ struct slim_device_id *slim_get_device_id(const struct slim_device *sdev);
 extern int slim_register_board_info(struct slim_boardinfo const *info,
 					unsigned n);
 #else
-static inline int slim_register_board_info(struct slim_boardinfo const *info,
+int slim_register_board_info(struct slim_boardinfo const *info,
 					unsigned n)
 {
 	return 0;

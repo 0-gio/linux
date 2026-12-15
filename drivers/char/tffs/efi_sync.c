@@ -50,11 +50,6 @@ static void tffs_efi_sync_work_func(struct work_struct *work)
 		 * from TFFS again.
 		 */
 		val = avm_urlader_env_get_value_by_id(es_work->id);
-		if (IS_ERR_OR_NULL(val)) {
-			val = NULL;
-			goto err_out;
-		}
-
 	}
 
 	if (es_work->event == tffs3_notify_update || es_work->event == tffs3_notify_clear) {

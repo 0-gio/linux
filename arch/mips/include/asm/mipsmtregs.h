@@ -36,8 +36,6 @@
 
 #define read_c0_tcbind()		__read_32bit_c0_register($2, 2)
 
-#define write_c0_tchalt(val)		__write_32bit_c0_register($2, 4, val)
-
 #define read_c0_tccontext()		__read_32bit_c0_register($2, 5)
 #define write_c0_tccontext(val)		__write_32bit_c0_register($2, 5, val)
 
@@ -177,17 +175,6 @@
 #define TCHALT_H		(_ULCAST_(1))
 
 #ifndef __ASSEMBLY__
-
-static inline unsigned core_nvpes(void)
-{
-	unsigned conf0;
-
-	if (!cpu_has_mipsmt)
-		return 1;
-
-	conf0 = read_c0_mvpconf0();
-	return ((conf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1;
-}
 
 static inline unsigned int dvpe(void)
 {
@@ -376,6 +363,10 @@ do {									\
 #define write_vpe_c0_vpeconf0(val)	mttc0(1, 2, val)
 #define read_vpe_c0_vpeconf1()		mftc0(1, 3)
 #define write_vpe_c0_vpeconf1(val)	mttc0(1, 3, val)
+#define read_vpe_c0_vpeschedule()     mftc0(1, 5)
+#define write_vpe_c0_vpeschedule(val) mttc0(1, 5, val)
+#define read_vpe_c0_vpeschefback()     mftc0(1, 6)
+#define write_vpe_c0_vpeschefback(val) mttc0(1, 6, val)
 #define read_vpe_c0_count()		mftc0(9, 0)
 #define write_vpe_c0_count(val)		mttc0(9, 0, val)
 #define read_vpe_c0_status()		mftc0(12, 0)
@@ -395,6 +386,10 @@ do {									\
 #define read_vpe_c0_epc()		mftc0(14, 0)
 #define write_vpe_c0_epc(val)		mttc0(14, 0, val)
 
+#define read_vpe_c0_vpeopt()            mftc0(1, 7)
+#define write_vpe_c0_vpeopt(val)        mttc0(1, 7, val)
+#define read_vpe_c0_wired()            mftc0(6, 0)
+#define write_vpe_c0_wired(val)                mttc0(6, 0, val)
 
 /* TC */
 #define read_tc_c0_tcstatus()		mftc0(2, 1)
@@ -407,12 +402,19 @@ do {									\
 #define write_tc_c0_tchalt(val)		mttc0(2, 4, val)
 #define read_tc_c0_tccontext()		mftc0(2, 5)
 #define write_tc_c0_tccontext(val)	mttc0(2, 5, val)
+#define read_tc_c0_tcschedule()         mftc0(2, 6)
+#define write_tc_c0_tcschedule(val)    	mttc0(2,6,val)
+#define read_tc_c0_tcschefback()       	mftc0(2, 7)
+#define write_tc_c0_tcschefback(val)   	mttc0(2,7,val)
+#define read_tc_c0_entryhi()            mftc0(10, 0)
+#define write_tc_c0_entryhi(val)        mttc0(10,0,val)
 
 /* GPR */
 #define read_tc_gpr_sp()		mftgpr(29)
 #define write_tc_gpr_sp(val)		mttgpr(29, val)
 #define read_tc_gpr_gp()		mftgpr(28)
 #define write_tc_gpr_gp(val)		mttgpr(28, val)
+#define read_tc_gpr_ra()		mftgpr(31)
 
 __BUILD_SET_C0(mvpcontrol)
 

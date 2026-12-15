@@ -16,13 +16,13 @@
 #ifndef __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H
 #define __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H
 
-#define cpu_has_tlb		1
+#define cpu_has_tlb		    1
 #define cpu_has_4kex		1
 #define cpu_has_3k_cache	0
 #define cpu_has_4k_cache	1
 #define cpu_has_tx39_cache	0
 #define cpu_has_sb1_cache	0
-#define cpu_has_fpu		0
+#define cpu_has_fpu		    0
 #define cpu_has_32fpr		0
 #define cpu_has_counter		1
 #define cpu_has_watch		1
@@ -32,11 +32,10 @@
 #define cpu_has_ejtag		1
 #define cpu_has_llsc		1
 
-#define cpu_has_mips16		1
+#define cpu_has_mips16		0
 #define cpu_has_mdmx		0
 #define cpu_has_mips3d		0
 #define cpu_has_smartmips	0
-#define cpu_has_rixi		0
 
 #define cpu_has_mips32r1	1
 #define cpu_has_mips32r2	1
@@ -50,13 +49,7 @@
 #define cpu_has_dsp		    0
 #define cpu_has_dsp2		0
 #endif
-
 #define cpu_has_mipsmt		0
-#if defined(CONFIG_SOC_QCA953X)
-#define cpu_has_userlocal	0
-#else
-#define cpu_has_userlocal	1
-#endif
 
 #define cpu_has_64bits		0
 #define cpu_has_64bit_zero_reg	0
@@ -65,20 +58,5 @@
 
 #define cpu_dcache_line_size()	32
 #define cpu_icache_line_size()	32
-#define cpu_has_vtag_icache	0
-#define cpu_has_dc_aliases	1
-#define cpu_has_ic_fills_f_dc	0
-#define cpu_has_pindexed_dcache	0
 
-/* === Added by AVM to match internal CPU feature structure === */
-#define cpu_has_cm2                     0
-#define cpu_has_cm2_l2sync              0
-#define cpu_has_vtag_dcache             0
-#define cpu_has_vint                    1
-#if defined(CONFIG_ATH79_MACH_AVM_WASP) || defined(CONFIG_SOC_QCA953X)
-#define cpu_has_ic_aliases              1
-#else
-#define cpu_has_ic_aliases              0
-#endif
-#define cpu_icache_snoops_remote_store  0
 #endif /* __ASM_MACH_ATH79_CPU_FEATURE_OVERRIDES_H */

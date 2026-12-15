@@ -35,14 +35,14 @@
  * 	This routine is mandatory; if this routine is not filled in,
  * 	the attempted open will fail with ENODEV.
  *
- *	Required method. Called with tty lock held.
- *
+ *	Required method.
+ *     
  * void (*close)(struct tty_struct * tty, struct file * filp);
  *
  * 	This routine is called when a particular tty device is closed.
  *	Note: called even if the corresponding open() failed.
  *
- *	Required method. Called with tty lock held.
+ *	Required method.
  *
  * void (*shutdown)(struct tty_struct * tty);
  *
@@ -152,8 +152,6 @@
  * 	This routine notifies the tty driver that it should stop
  * 	outputting characters to the tty device.  
  *
- *	Called with ->flow_lock held. Serialized with start() method.
- *
  *	Optional:
  *
  *	Note: Call stop_tty not this method.
@@ -162,8 +160,6 @@
  *
  * 	This routine notifies the tty driver that it resume sending
  *	characters to the tty device.
- *
- *	Called with ->flow_lock held. Serialized with stop() method.
  *
  *	Optional:
  *
@@ -175,8 +171,6 @@
  * 	tty device.
  *
  *	Optional:
- *
- *	Called with tty lock held.
  *
  * int (*break_ctl)(struct tty_struct *tty, int state);
  *
@@ -235,7 +229,7 @@
  *
  *	Called when the device receives a TIOCGICOUNT ioctl. Passed a kernel
  *	structure to complete. This method is optional and will only be called
- *	if provided (otherwise ENOTTY will be returned).
+ *	if provided (otherwise EINVAL will be returned).
  */
 
 #include <linux/export.h>
@@ -290,13 +284,16 @@ struct tty_operations {
 	int (*poll_get_char)(struct tty_driver *driver, int line);
 	void (*poll_put_char)(struct tty_driver *driver, int line, char ch);
 #endif
+#if defined(CONFIG_AVM_ENHANCED)
+    int (*is_avm_console)(struct tty_struct *tty);
+#endif
 	const struct file_operations *proc_fops;
 };
 
 struct tty_driver {
 	int	magic;		/* magic number for this structure */
 	struct kref kref;	/* Reference management */
-	struct cdev **cdevs;
+	struct cdev *cdevs;
 	struct module	*owner;
 	const char	*driver_name;
 	const char	*name;

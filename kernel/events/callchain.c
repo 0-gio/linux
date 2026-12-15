@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2008 Thomas Gleixner <tglx@linutronix.de>
  *  Copyright (C) 2008-2011 Red Hat, Inc., Ingo Molnar
- *  Copyright (C) 2008-2011 Red Hat, Inc., Peter Zijlstra
+ *  Copyright (C) 2008-2011 Red Hat, Inc., Peter Zijlstra <pzijlstr@redhat.com>
  *  Copyright  ©  2009 Paul Mackerras, IBM Corp. <paulus@au1.ibm.com>
  *
  * For licensing details see kernel-base/COPYING
@@ -52,7 +52,7 @@ static void release_callchain_buffers(void)
 	struct callchain_cpus_entries *entries;
 
 	entries = callchain_cpus_entries;
-	RCU_INIT_POINTER(callchain_cpus_entries, NULL);
+	rcu_assign_pointer(callchain_cpus_entries, NULL);
 	call_rcu(&entries->rcu_head, release_callchain_buffers_rcu);
 }
 
@@ -107,12 +107,15 @@ int get_callchain_buffers(void)
 		goto exit;
 	}
 
-	if (count == 1)
-		err = alloc_callchain_buffers();
-exit:
-	if (err)
-		atomic_dec(&nr_callchain_events);
+	if (count > 1) {
+		/* If the allocation failed, give up */
+		if (!callchain_cpus_entries)
+			err = -ENOMEM;
+		goto exit;
+	}
 
+	err = alloc_callchain_buffers();
+exit:
 	mutex_unlock(&callchain_mutex);
 
 	return err;
@@ -131,7 +134,7 @@ static struct perf_callchain_entry *get_callchain_entry(int *rctx)
 	int cpu;
 	struct callchain_cpus_entries *entries;
 
-	*rctx = get_recursion_context(this_cpu_ptr(callchain_recursion));
+	*rctx = get_recursion_context(__get_cpu_var(callchain_recursion));
 	if (*rctx == -1)
 		return NULL;
 
@@ -147,7 +150,7 @@ static struct perf_callchain_entry *get_callchain_entry(int *rctx)
 static void
 put_callchain_entry(int rctx)
 {
-	put_recursion_context(this_cpu_ptr(callchain_recursion), rctx);
+	put_recursion_context(__get_cpu_var(callchain_recursion), rctx);
 }
 
 struct perf_callchain_entry *
