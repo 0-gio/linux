@@ -27,10 +27,10 @@
  *
  * it's best to have buff aligned on a 32-bit boundary
  */
-__wsum csum_partial(const void *buff, int len, __wsum sum) __attribute__ ((hot));
+__wsum csum_partial(const void *buff, int len, __wsum sum);
 
 __wsum __csum_partial_copy_user(const void *src, void *dst,
-				int len, __wsum sum, int *err_ptr) __attribute__ ((hot));
+				int len, __wsum sum, int *err_ptr);
 
 /*
  * this is a new version of the above that records errors it finds in *errp,
@@ -40,7 +40,7 @@ static inline
 __wsum csum_partial_copy_from_user(const void __user *src, void *dst, int len,
 				   __wsum sum, int *err_ptr)
 {
-	might_sleep();
+	might_fault();
 	return __csum_partial_copy_user((__force void *)src, dst,
 					len, sum, err_ptr);
 }
@@ -53,7 +53,7 @@ static inline
 __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
 			     __wsum sum, int *err_ptr)
 {
-	might_sleep();
+	might_fault();
 	if (access_ok(VERIFY_WRITE, dst, len))
 		return __csum_partial_copy_user(src, (__force void *)dst,
 						len, sum, err_ptr);
@@ -68,12 +68,11 @@ __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
  * we have just one address space, so this is identical to the above)
  */
 __wsum csum_partial_copy_nocheck(const void *src, void *dst,
-				       int len, __wsum sum) __attribute__ ((hot));
+				       int len, __wsum sum);
 
 /*
  *	Fold a partial checksum without adding pseudo headers
  */
-static inline __sum16 csum_fold(__wsum sum) __attribute__ ((hot));
 static inline __sum16 csum_fold(__wsum sum)
 {
 	__asm__(
@@ -99,7 +98,6 @@ static inline __sum16 csum_fold(__wsum sum)
  *	By Jorge Cwik <jorge@laser.satlink.net>, adapted for linux by
  *	Arnt Gulbrandsen.
  */
-static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl) __attribute__ ((hot));
 static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 {
 	const unsigned int *word = iph;
@@ -107,43 +105,6 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 	unsigned int csum;
 	int carry;
 
-#if defined(CONFIG_FUSIV_VX185) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
-	const unsigned short *halfword = (const unsigned short *)word;
-	unsigned int last_csum;
-	
-	if (likely(((unsigned int)iph & 3) == 2)) {
-		/* Handle 2 byte mis-aligned IP header */
-		word = (const unsigned int *)(halfword + 1);
-		stop = (const unsigned int *)((unsigned int)stop & ~2);
-		csum = halfword[0];
-		csum += word[0];
-		carry = (csum < word[0]);
-		csum += carry;
-		
-		csum += word[1];
-		carry = (csum < word[1]);
-		csum += carry;
-		
-		csum += word[2];
-		carry = (csum < word[2]);
-		csum += carry;
-		
-		word += 3;
-		do {
-			csum += *word;
-			carry = (csum < *word);
-			csum += carry;
-			word++;
-		} while (word != stop);
-		
-		last_csum = csum;
-		csum += *(unsigned short *)word;
-		carry = (csum < last_csum);
-		csum += carry;
-		
-		return csum_fold(csum);
-	}
-#endif
 	csum = word[0];
 	csum += word[1];
 	carry = (csum < word[1]);
@@ -233,7 +194,7 @@ static inline __sum16 ip_compute_csum(const void *buff, int len)
 
 #define _HAVE_ARCH_IPV6_CSUM
 static __inline__ __sum16 csum_ipv6_magic(const struct in6_addr *saddr,
-				          const struct in6_addr *daddr,
+					  const struct in6_addr *daddr,
 					  __u32 len, unsigned short proto,
 					  __wsum sum)
 {
