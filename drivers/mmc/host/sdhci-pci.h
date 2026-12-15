@@ -1,3 +1,10 @@
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 10/2011.
+ Changed/modified portions - Copyright(c) 2017, Intel Corporation. 
+
+******************************************************************/
+
 #ifndef __SDHCI_PCI_H
 #define __SDHCI_PCI_H
 
@@ -14,9 +21,11 @@
 #define PCI_DEVICE_ID_INTEL_BSW_EMMC	0x2294
 #define PCI_DEVICE_ID_INTEL_BSW_SDIO	0x2295
 #define PCI_DEVICE_ID_INTEL_BSW_SD	0x2296
+#ifdef CONFIG_ARCH_GEN3
 #define PCI_DEVICE_ID_INTEL_PUMA7_EMMC	0x2B94
 #define PCI_DEVICE_ID_INTEL_PUMA7_EMMC2	0x2B95
 #define PCI_DEVICE_ID_INTEL_PUMA7_SD	0x2B96
+#endif
 #define PCI_DEVICE_ID_INTEL_MRFLD_MMC	0x1190
 #define PCI_DEVICE_ID_INTEL_CLV_SDIO0	0x08f9
 #define PCI_DEVICE_ID_INTEL_CLV_SDIO1	0x08fa

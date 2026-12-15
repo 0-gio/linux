@@ -2,7 +2,7 @@
 /* Copyright (C) 2022 AVM GmbH <fritzbox_info@avm.de> */
 
 #define pr_fmt(fmt) "mrpc fwinfo server: " fmt
-#include <linux/mrpc.h>
+#include <linux/mrpc/mrpc.h>
 #include <asm/byteorder.h>
 #include "avm_fw_info.h"
 
@@ -46,4 +46,4 @@ static int __init avm_fwinfo_server_init(void)
 
 	return 0;
 }
-static_notifier_module_init(mrpc_ready, avm_fwinfo_server_init);
+subsys_initcall(avm_fwinfo_server_init);

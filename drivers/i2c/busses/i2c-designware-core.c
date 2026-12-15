@@ -21,11 +21,6 @@
  * ----------------------------------------------------------------------------
  *
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
-
 #include <linux/export.h>
 #include <linux/errno.h>
 #include <linux/err.h>
@@ -90,10 +85,6 @@
 #define DW_IC_INTR_STOP_DET	0x200
 #define DW_IC_INTR_START_DET	0x400
 #define DW_IC_INTR_GEN_CALL	0x800
-#define	DW_IC_RESETS		0x804
-# define	DW_IC_RESETS_FUNC	BIT(0)
-# define	DW_IC_RESETS_APB	BIT(1)
-#define	DW_IC_GENERAL		0x808
 
 #define DW_IC_INTR_DEFAULT_MASK		(DW_IC_INTR_RX_FULL | \
 					 DW_IC_INTR_TX_EMPTY | \
@@ -286,10 +277,7 @@ static void __i2c_dw_enable_and_wait(struct dw_i2c_dev *dev, bool enable)
 		 * transfer supported by the driver (for 400KHz this is
 		 * 25us) as described in the DesignWare I2C databook.
 		 */
-		if (dev->polling)
-			udelay(25);
-		else
-			usleep_range(25, 250);
+		usleep_range(25, 250);
 	} while (timeout--);
 
 	dev_warn(dev->dev, "timeout in %sabling adapter\n",
@@ -307,7 +295,6 @@ static unsigned long i2c_dw_clk_rate(struct dw_i2c_dev *dev)
 	return dev->get_clk_rate_khz(dev);
 }
 
-#if 0
 static int i2c_dw_acquire_lock(struct dw_i2c_dev *dev)
 {
 	int ret;
@@ -323,7 +310,6 @@ static int i2c_dw_acquire_lock(struct dw_i2c_dev *dev)
 
 	return ret;
 }
-#endif
 
 static void i2c_dw_release_lock(struct dw_i2c_dev *dev)
 {
@@ -338,7 +324,6 @@ static void i2c_dw_release_lock(struct dw_i2c_dev *dev)
  * This functions configures and enables the I2C master.
  * This function is called during I2C init function, and in case of timeout at
  * run time.
- * This function must be wrapped by acquire_ownership for shared host.
  */
 int i2c_dw_init(struct dw_i2c_dev *dev)
 {
@@ -346,49 +331,11 @@ int i2c_dw_init(struct dw_i2c_dev *dev)
 	u32 reg, comp_param1;
 	u32 sda_falling_time, scl_falling_time;
 	int ret;
-	int timeout = TIMEOUT;
 
-	/*
-	 * acquire_ownership may disable local irq.
-	 * So release it first and do operations that might sleep.
-	 */
-	if (dev->shared_host && dev->release_ownership)
-		dev->release_ownership();
-
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "%s couldn't acquire ownership\n",
-					__func__);
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
 		return ret;
-		}
-	}
 
-	do {
-		/*
-		 * We need to reset the controller if it's not accessible
-		 */
-		if (dw_readl(dev, DW_IC_COMP_TYPE) == DW_IC_COMP_TYPE_VALUE)
-			break;
-		/*
-		 * reset apb and clock domain
-		 */
-		dw_writel(dev, 0, DW_IC_RESETS);
-		dw_writel(dev, 0, DW_IC_GENERAL);
-		if (dev->polling)
-			udelay(10);
-		else
-			usleep_range(10, 100);
-		dw_writel(dev, DW_IC_RESETS_APB | DW_IC_RESETS_FUNC,
-				DW_IC_RESETS);
-		if (dev->polling)
-			udelay(10);
-		else
-			usleep_range(10, 100);
-	} while (timeout--);
-
-	if (unlikely(timeout == 0))
-		dev_err(dev->dev, "controller time out\n");
 	reg = dw_readl(dev, DW_IC_COMP_TYPE);
 	if (reg == ___constant_swab32(DW_IC_COMP_TYPE_VALUE)) {
 		/* Configure register endianess access */
@@ -519,11 +466,7 @@ static int i2c_dw_wait_bus_not_busy(struct dw_i2c_dev *dev)
 			return -ETIMEDOUT;
 		}
 		timeout--;
-		if (dev->polling) {
-			/* Wait less if it's a polling */
-			udelay(25);
-		} else
-			usleep_range(1000, 1100);
+		usleep_range(1000, 1100);
 	}
 
 	return 0;
@@ -571,8 +514,7 @@ static void i2c_dw_xfer_init(struct dw_i2c_dev *dev)
 
 	/* Clear and enable interrupts */
 	dw_readl(dev, DW_IC_CLR_INTR);
-	if (!dev->polling)
-		dw_writel(dev, DW_IC_INTR_DEFAULT_MASK, DW_IC_INTR_MASK);
+	dw_writel(dev, DW_IC_INTR_DEFAULT_MASK, DW_IC_INTR_MASK);
 }
 
 /*
@@ -684,8 +626,7 @@ i2c_dw_xfer_msg(struct dw_i2c_dev *dev)
 	if (dev->msg_err)
 		intr_mask = 0;
 
-	if (!dev->polling)
-		dw_writel(dev, intr_mask, DW_IC_INTR_MASK);
+	dw_writel(dev, intr_mask,  DW_IC_INTR_MASK);
 }
 
 static void
@@ -750,39 +691,6 @@ static int i2c_dw_handle_tx_abort(struct dw_i2c_dev *dev)
 }
 
 /*
- * Return value resembles wait_for_completion_timeout.
- */
-static int i2c_dw_xfer_polling(struct dw_i2c_dev *dev)
-{
-	int ret = 1, timeout = 100000 /* 1 second timeout */;
-	u32 stat = 0;
-
-	while (--timeout) {
-		stat = dw_readl(dev, DW_IC_RAW_INTR_STAT);
-		/* If error occurs, set cmd_err and go out. */
-		if (stat & DW_IC_INTR_TX_ABRT) {
-			dev->cmd_err |= DW_IC_ERR_TX_ABRT;
-			dev->abort_source = dw_readl(dev, DW_IC_TX_ABRT_SOURCE);
-			dev->status = STATUS_IDLE;
-			goto out;
-		}
-
-		i2c_dw_read(dev);
-		i2c_dw_xfer_msg(dev);
-
-		if (stat & DW_IC_INTR_STOP_DET)
-			goto out;
-
-		udelay(10);
-	}
-
-	if (timeout ==  0)
-		ret = 0;
-out:
-	return ret;
-}
-
-/*
  * Prepare controller for a transaction and call i2c_dw_xfer_msg
  */
 static int
@@ -792,9 +700,6 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	int ret;
 
 	dev_dbg(dev->dev, "%s: msgs: %d\n", __func__, num);
-
-	if (dev->shared_host)
-		usleep_range(10000, 12000);
 
 	pm_runtime_get_sync(dev->dev);
 
@@ -809,14 +714,9 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	dev->abort_source = 0;
 	dev->rx_outstanding = 0;
 
-	/* if the host is shared between other units on the SoC */
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "couldnt acquire ownership\n");
-			goto done_nolock;
-		}
-	}
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
+		goto done_nolock;
 
 	ret = i2c_dw_wait_bus_not_busy(dev);
 	if (ret < 0)
@@ -825,9 +725,8 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	/* start the transfers */
 	i2c_dw_xfer_init(dev);
 
-	if (dev->polling)
-		ret = i2c_dw_xfer_polling(dev);
-	else if (!wait_for_completion_timeout(&dev->cmd_complete, adap->timeout)) { /* wait for tx to complete */
+	/* wait for tx to complete */
+	if (!wait_for_completion_timeout(&dev->cmd_complete, adap->timeout)) {
 		dev_err(dev->dev, "controller timed out\n");
 		/* i2c_dw_init implicitly disables the adapter */
 		i2c_dw_init(dev);
@@ -869,8 +768,7 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	ret = -EIO;
 
 done:
-	if (dev->shared_host && dev->release_ownership)
-		dev->release_ownership();
+	i2c_dw_release_lock(dev);
 
 done_nolock:
 	pm_runtime_mark_last_busy(dev->dev);
@@ -987,17 +885,9 @@ static irqreturn_t i2c_dw_isr(int this_irq, void *dev_id)
 	 */
 
 tx_aborted:
-	if ((stat & (DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET)) || dev->msg_err) {
-		/*
-		 * Check DW_IC_RXFLR register and
-		 * read from the RX FIFO if it's not
-		 * empty.
-		 */
-		if ((stat & DW_IC_INTR_STOP_DET) &&
-			dw_readl(dev, DW_IC_RXFLR) > 0)
-			i2c_dw_read(dev);
+	if ((stat & (DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET)) || dev->msg_err)
 		complete(&dev->cmd_complete);
-	} else if (unlikely(dev->accessor_flags & ACCESS_INTR_MASK)) {
+	else if (unlikely(dev->accessor_flags & ACCESS_INTR_MASK)) {
 		/* workaround to trigger pending interrupt */
 		stat = dw_readl(dev, DW_IC_INTR_MASK);
 		i2c_dw_disable_int(dev);
@@ -1044,7 +934,6 @@ int i2c_dw_probe(struct dw_i2c_dev *dev)
 	snprintf(adap->name, sizeof(adap->name),
 		 "Synopsys DesignWare I2C adapter");
 	adap->retries = 3;
-	adap->timeout = 3 * HZ;
 	adap->algo = &i2c_dw_algo;
 	adap->dev.parent = dev->dev;
 	i2c_set_adapdata(adap, dev);

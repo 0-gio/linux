@@ -15,9 +15,6 @@
 #include <linux/nmi.h>
 
 #include <asm/stacktrace.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 void stack_type_str(enum stack_type type, const char **begin, const char **end)
 {
@@ -33,9 +30,9 @@ void stack_type_str(enum stack_type type, const char **begin, const char **end)
 	}
 }
 
-static bool in_hardirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+static bool in_hardirq_stack(unsigned long *stack, struct stack_info *info)
 {
-	unsigned long *begin = (unsigned long *)per_cpu(hardirq_stack, cpu);
+	unsigned long *begin = (unsigned long *)this_cpu_read(hardirq_stack);
 	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
 
 	/*
@@ -58,9 +55,9 @@ static bool in_hardirq_stack(int cpu, unsigned long *stack, struct stack_info *i
 	return true;
 }
 
-static bool in_softirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+static bool in_softirq_stack(unsigned long *stack, struct stack_info *info)
 {
-	unsigned long *begin = (unsigned long *)per_cpu(softirq_stack, cpu);
+	unsigned long *begin = (unsigned long *)this_cpu_read(softirq_stack);
 	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
 
 	/*
@@ -86,24 +83,21 @@ static bool in_softirq_stack(int cpu, unsigned long *stack, struct stack_info *i
 int get_stack_info(unsigned long *stack, struct task_struct *task,
 		   struct stack_info *info, unsigned long *visit_mask)
 {
-	int cpu;
-
 	if (!stack)
 		goto unknown;
 
 	task = task ? : current;
-	cpu = task_cpu(task);
 
 	if (in_task_stack(stack, task, info))
 		goto recursion_check;
 
-	if (cpu == smp_processor_id() && task != current)
+	if (task != current)
 		goto unknown;
 
-	if (in_hardirq_stack(cpu, stack, info))
+	if (in_hardirq_stack(stack, info))
 		goto recursion_check;
 
-	if (in_softirq_stack(cpu, stack, info))
+	if (in_softirq_stack(stack, info))
 		goto recursion_check;
 
 	goto unknown;
@@ -151,25 +145,17 @@ void show_stack_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		touch_nmi_watchdog();
 	}
 	pr_cont("\n");
-#if defined(CONFIG_AVM_ENHANCED)
-	show_stacktrace_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	show_trace_log_lvl(task, regs, sp, log_lvl);
 
 	put_task_stack(task);
 }
 
-void show_task_regs(struct task_struct *task, struct pt_regs *regs)
+
+void show_regs(struct pt_regs *regs)
 {
 	int i;
 
-	if (!task)
-		task = current;
-
-	show_regs_print_info(KERN_EMERG, task);
-#if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	show_regs_print_info(KERN_EMERG);
 	__show_regs(regs, !user_mode(regs));
 
 	/*
@@ -183,7 +169,7 @@ void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 		u8 *ip;
 
 		pr_emerg("Stack:\n");
-		show_stack_log_lvl(task, regs, NULL, KERN_EMERG);
+		show_stack_log_lvl(current, regs, NULL, KERN_EMERG);
 
 		pr_emerg("Code:");
 
@@ -208,16 +194,11 @@ void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 	pr_cont("\n");
 }
 
-void show_regs(struct pt_regs *regs)
-{
-	show_task_regs(NULL, regs);
-}
-
 int is_valid_bugaddr(unsigned long ip)
 {
 	unsigned short ud2;
 
-	if (!__kernel_text_address(ip))
+	if (ip < PAGE_OFFSET)
 		return 0;
 	if (probe_kernel_address((unsigned short *)ip, ud2))
 		return 0;

@@ -1,6 +1,5 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-	select MODULES
 
 if AVM_KERNEL
 
@@ -9,6 +8,7 @@ config AVM_ENHANCED
 	select BUG_EXTRA_INFO if MIPS
 	select AVM_PROM_ENVIRONMENT
 	select AVM_RTNETLINK_ENHANCEMENT
+	select AVM_NET_SKB_INPUT_DEV
 	help
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
@@ -33,20 +33,8 @@ config AVM_WORKAROUND_DATAPIPE_PROBLEM
 
 	  Solution is the use of __GFP_ZERO in __alloc_skb_intel_cookie().
 
-config AVM_RDKB_MODEM_OSS_11_IFTABLE_DOT1DTPPORT_FIX
-	bool "OSS-11.31 ifTable.1/dot1dTpPort.1 RDKB fix"
-	depends on MRPC_HANDSHAKE
-	default y
-	help
-	   Return sum of counters of devices eth0-eth3 in the functions
-	   mrpc_sgc_GetIfCounters() and mrpc_sgc_GetTpPortCounters(),
-	   when asked for counters of devices 'mgmtif0'.
-
 endif # AVM_KERNEL
 
-config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
-	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
-	range 0 3
-	default 1
+source "kernel/rte/Kconfig"
 
 # vim: set ts=8 sw=8 ft=kconfig:
