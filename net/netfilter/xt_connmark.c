@@ -64,7 +64,7 @@ static void connmark_mt_destroy(const struct xt_mtdtor_param *par)
 
 static struct xt_match connmark_mt_reg __read_mostly = {
 	.name           = "connmark",
-	.revision       = 0,
+	.revision       = 1,
 	.family         = NFPROTO_UNSPEC,
 	.checkentry     = connmark_mt_check,
 	.match          = connmark_mt,

@@ -1,1 +1,0 @@
-../../../../../target/linux/ltqcpe/files/drivers/spi/ifxmips_sflash_amazon_se.h

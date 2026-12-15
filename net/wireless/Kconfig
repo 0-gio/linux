@@ -127,13 +127,13 @@ config LIB80211
 	  you want this built into your kernel.
 
 config LIB80211_CRYPT_WEP
-	tristate "LIB80211_CRYPT_WEP"
+	tristate
 
 config LIB80211_CRYPT_CCMP
-	tristate "LIB80211_CRYPT_CCMP"
+	tristate
 
 config LIB80211_CRYPT_TKIP
-	tristate "LIB80211_CRYPT_TKIP"
+	tristate
 
 config LIB80211_DEBUG
 	bool "lib80211 debugging messages"

@@ -1,1 +1,0 @@
-../../../../../../../target/linux/ltqcpe/files/arch/mips/infineon/ar10/ar10.c

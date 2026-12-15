@@ -38,10 +38,6 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-int sysctl_netfilter_forward_enable = 1; 
-#endif
-
 static int ip_forward_finish(struct sk_buff *skb)
 {
 	struct ip_options * opt	= &(IPCB(skb)->opt);
@@ -79,41 +75,8 @@ int ip_forward(struct sk_buff *skb)
 	 *	that reaches zero, we must reply an ICMP control message telling
 	 *	that the packet's lifetime expired.
 	 */
-#if 0
 	if (ip_hdr(skb)->ttl <= 1)
 		goto too_many_hops;
-#endif
-
-	/* ZJin100409, do forward wan2lan pkts whos ttl <=1 */	
-
-	/* __dev_get_by_index(skb->iif)->name is eth2(physical), 
-	 * skb->dev->name is br0 or ppp0 etc. yangxv
-	 */
-#define RECOVER_TTL 	(64)
-	if (ip_hdr(skb)->ttl <= 1)
-	{
-
-		/*if (!strcmp(skb->input_dev->name, "eth1") 
-			|| !strcmp(skb->input_dev->name, "eth2") 
-			|| !strcmp(skb->input_dev->name, "ppp0"))*/
-		iph = ip_hdr(skb);
-
-		/* prefix match */
-		if (strncmp(skb->dev->name, "br", strlen("br")))
-		{
-
-			iph->ttl = RECOVER_TTL; /* set ttl back to 64 */
-
-			/* re calc csum. */
-			iph->check = 0;
-			iph->check = ip_fast_csum(skb_network_header(skb), iph->ihl);
-		}
-		else
-		{
-			goto too_many_hops;
-		}
-	}
-	/* end modify */
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
@@ -148,10 +111,6 @@ int ip_forward(struct sk_buff *skb)
 
 	skb->priority = rt_tos2priority(iph->tos);
 
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-       if (!sysctl_netfilter_forward_enable)
-               return ip_forward_finish(skb);
-#endif
 	return NF_HOOK(PF_INET, NF_INET_FORWARD, skb, skb->dev, rt->u.dst.dev,
 		       ip_forward_finish);
 

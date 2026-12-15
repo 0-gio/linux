@@ -16,15 +16,6 @@
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
-#ifdef CONFIG_TP_IGMP_SNOOPING
-#include "br_igmp.h"
-#endif
-
-#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
-extern int brnf_filter_pre_routing_enable;
-extern int brnf_filter_local_in_enable;
-#endif
-
 
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
@@ -39,20 +30,12 @@ static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 	indev = skb->dev;
 	skb->dev = brdev;
 
-#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
-       if (!brnf_filter_local_in_enable)
-               return netif_receive_skb(skb);
-#endif
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
 		netif_receive_skb);
 }
 
 /* note: already called with rcu_read_lock (preempt_disabled) */
-#ifdef CONFIG_LTQ_BR_OPT
-int __bridge br_handle_frame_finish(struct sk_buff *skb)
-#else
 int br_handle_frame_finish(struct sk_buff *skb)
-#endif
 {
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	struct net_bridge_port *p = rcu_dereference(skb->dev->br_port);
@@ -81,11 +64,6 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	if (is_multicast_ether_addr(dest)) {
 		br->dev->stats.multicast++;
 		skb2 = skb;
-#ifdef CONFIG_TP_IGMP_SNOOPING
-		br_igmp_process_info(br, skb);
-		if (br_igmp_mc_forward(br, skb, dest, 1, 1))				
-			skb = NULL;
-#endif	
 	} else if ((dst = __br_fdb_get(br, dest)) && dst->is_local) {
 		skb2 = skb;
 		/* Do not forward the packet since it's local. */
@@ -96,10 +74,7 @@ int br_handle_frame_finish(struct sk_buff *skb)
 		skb2 = skb_clone(skb, GFP_ATOMIC);
 
 	if (skb2)
-	{
 		br_pass_frame_up(br, skb2);
-	}
-
 
 	if (skb) {
 		if (dst)
@@ -184,11 +159,6 @@ forward:
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
 
-#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
-               if (!brnf_filter_pre_routing_enable)
-                       br_handle_frame_finish(skb);
-	       else
-#endif
 		NF_HOOK(PF_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);
 		break;
