@@ -1,0 +1,134 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+  <meta http-equiv="content-type"
+ content="text/html; charset=ISO-8859-1">
+  <title>IAR Embedded Workbench for NSC CR16C</title>
+</head>
+<body bgcolor="#ffde00">
+<h2>Release notes for the CR16C IAR Assembler V2.20</h2>
+
+<p>ACR16C is the CR16C Assembler which can be run as a part of the IAR Embedded Workbench IDE or as a stand-alone command line tool.</p>
+
+<h2>Contents</h2>
+<ul>
+  <li><a href="#important">Important information</a></li>
+  <li><a href="#features">New features</a></li>
+  <li><a href="#problems">Known problems</a></li>
+  <li><a href="#pcorr">Program corrections</a></li>
+  <li><a href="manuals.htm">User guide corrections and updates</a></li>
+  <li><a href="#misc">Miscellaneous</a></li>
+  <li><a href="#history">Release history</a></li>
+</ul>
+
+<h3><a name="important"></a>Important information</h3>
+
+<ul>
+    <li>None</li>
+</ul>
+
+<h3><a name="features"></a>New features</h3>
+<ul>
+    <li>None</li>
+</ul>
+
+<h3><a name="problems"></a>Known problems</h3>
+<ul>
+    <li>
+	    The hexadecimal digits A-F are not treated correctly by the assembler when changing radix to hexadecimal.<br />
+	    [EW12958]
+	</li>
+</ul>
+
+<h3><a name="pcorr">Program corrections</a></h3>
+<ul>
+	<li>
+		The preprocessor command <tt>#elif</tt> inserts the symbol it should test on tentatively. After the check the symbol was incorrectly not removed. The 
+	    symbol was not defined, it only existed in the symbol table. This has been corrected.<br />
+	    [EW13821]
+	</li>
+	<li>
+		Error messages were generated erroneously when specific paths were used. This has been corrected.<br />
+		[EW20328]
+	</li>
+
+</ul>
+
+<h3><a name="misc"></a>Miscellaneous</h3>
+<ul>
+    <li>
+	    None.
+    </li>
+</ul>
+		
+<h3><a name="history"></a>Release history</h3>
+<h4>V2.12A - 2007-08-21</h4>
+<ul>
+    <li>
+    	None.
+	</li>
+</ul>
+
+<h4>V2.11A - 2006-05-16</h4>
+<ul>
+    <li>
+        <b>EW17812:</b> The error where a one-line comment, starting with ; or //, and directly followed by a newline character, was incorrectly extended to the 
+		following line has been corrected.<p></p>
+	</li>
+</ul>
+	
+<h4>V2.10A - 2004-05-06</h4>
+<ul>
+    <li>
+    	None.
+	</li>
+</ul>
+
+<h4>V1.20A - 2003-06-25</h4>
+<ul>
+    <li>
+    	None.
+	</li>
+</ul>
+
+<h4>V1.13A - 2002-10-04</h4>
+<ul>
+    <li>
+	    <a name="EW11074"><b>EW11074:</b></a> The <tt>LSTMAC</tt> directive that controls the listing of macro definition lines is now operational. The default 
+		is to suppress listing of macro definition lines.
+		<p></p>
+	</li>
+    
+    <li>
+	    <a name="EW11400"><b>EW11400:</b></a> An error message is now generated when 
+		encountering public expressions that cannot be simplified into an absolute or 
+		relative constant value. Previously, an internal error was generated.
+	</li>
+</ul>
+
+<h4>V1.12A - 2002-02-28</h4>
+<ul>
+    <li>
+    	None.
+	</li>
+</ul>
+
+<h4>V1.11B - 2002-01-07</h4>
+<ul>
+    <li>
+	    <b>EW11040:</b> The incorrect instruction variant was selected for LOAD and 
+		STORE instructions when the operand type "addr:L(Rn)" was used. Instead of 
+		"disp20(Rn)", the "-disp20(Rn)" form was selected.
+	</li>
+</ul>
+
+<h4>V1.11A - 2001-11-30</h4>
+<ul>
+  <li>First official release.</li>
+</ul>
+<p><font size="2"></font>&nbsp;</p>
+<p><font size="2">Copyright (c) 2009 IAR Systems AB.</font>
+</p>
+</body>
+</html>
+

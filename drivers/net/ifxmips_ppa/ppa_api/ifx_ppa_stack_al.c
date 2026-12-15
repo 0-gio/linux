@@ -81,6 +81,10 @@
 #include <net/addrconf.h>
 #include <asm/time.h>
 #include <../net/bridge/br_private.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+#include <../net/8021q/vlan.h>
+#include <net/netfilter/nf_conntrack_helper.h>
+#endif
 #include <linux/kallsyms.h>
 /*Note, don't call any other PPA functions/varaible outside of stack adaption layer, like g_ppa_dbg_enable. The reason is the ppa
    stack layer is the first module loaded into kernel. All other PPA modules depend on it. */
@@ -90,7 +94,7 @@
  */
 #include <net/ifx_ppa_stack_al.h>
 #include <net/ifx_ppa_api.h>
-#ifdef CONFIG_NF_CONNTRACK_SUPPORT
+#if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
   #define ppa_conntrack_get             nf_ct_get
 #else
   #define ppa_conntrack_get             ip_conntrack_get
@@ -102,6 +106,13 @@
  *              Definition
  * ####################################
  */
+
+#if defined(DISABLE_INLINE) && DISABLE_INLINE
+  #define INLINE
+#else
+  #define INLINE                                inline
+#endif
+
 
 #define ENABLE_MY_MEMCPY                        0
 
@@ -118,13 +129,16 @@
    #endif
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+#define VLAN_DEV_INFO vlan_dev_info
+#endif
 /* MAC_FMT starts to defined in 2.6.24*/
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 #define MAC_FMT "%02x:%02x:%02x:%02x:%02x:%02x"
 #endif
 
 #define MAC_ARG(x) ((u8 *)(x))[0], ((u8 *)(x))[1], ((u8 *)(x))[2], \
-					((u8 *)(x))[3], ((u8 *)(x))[4], ((u8 *)(x))[5]
+                    ((u8 *)(x))[3], ((u8 *)(x))[4], ((u8 *)(x))[5]
 
 /*
  * ####################################
@@ -175,8 +189,10 @@ static DEFINE_SPINLOCK(g_local_irq_save_flag_lock);
  *            Local Function
  * ####################################
  */
-
-
+static INLINE struct dst_entry *ppa_dst(const PPA_BUF *buf);
+static INLINE struct net_device *ppa_dev_get_by_name(const PPA_IFNAME *ifname);
+static INLINE int ppa_dev_is_br(PPA_NETIF *netif);
+static uint8_t *ppa_get_transport_header(const PPA_BUF *ppa_buf);
 
 /*
  * ####################################
@@ -222,41 +238,15 @@ PPA_SESSION *ppa_get_session(PPA_BUF *ppa_buf)
 }
 
 /*
-	port functions from 2.6.32, make it easier to port to 2.6.32
-	skb coresponding functions supported by linux kernel from version 2.6.22
-	ipv4_is_multicast supported by linux kernel from version 2.6.25
+    port functions from 2.6.32, make it easier to port to 2.6.32
+    skb coresponding functions supported by linux kernel from version 2.6.22
+    ipv4_is_multicast supported by linux kernel from version 2.6.25
 */
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 uint8_t *skb_network_header(const PPA_BUF *ppa_buf)
 {
-	return ppa_buf->nh.raw;
-}
-
-uint8_t *skb_transport_header(const PPA_BUF *ppa_buf)
-{
-
-#if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		uint8_t nexthdr;
-		struct ipv6hdr *ip6hdr;
-		int offset = 0;
-
-		ip6hdr = ipv6_hdr(ppa_buf);
-		nexthdr = ip6hdr->nexthdr;
-		if (ipv6_ext_hdr(nexthdr)) {
-			/* now skip over extension headers */
-			offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
-			if (offset < 0)
-				return 0;
-		}
-
-		return (ppa_buf->nh.raw + offset);
-	}
-#endif
-
-	return (ppa_buf->nh.raw + ppa_buf->nh.iph->ihl*4);
-
+    return ppa_buf->nh.raw;
 }
 
 uint8_t *skb_mac_header(const PPA_BUF *ppa_buf)
@@ -281,59 +271,86 @@ uint32_t ipv4_is_multicast(uint32_t addr)
 
 #endif
 
+static uint8_t *ppa_get_transport_header(const PPA_BUF *ppa_buf)
+{
+
+    struct iphdr *iph = NULL;
+#if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        uint8_t nexthdr;
+        struct ipv6hdr *ip6hdr;
+        int offset = 0;
+
+        ip6hdr = ipv6_hdr(ppa_buf);
+        nexthdr = ip6hdr->nexthdr; 
+        /* if (ipv6_ext_hdr(nexthdr)) */ {
+            /* now skip over extension headers */
+            offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
+            if (offset < 0)
+                return 0;
+        }	        
+        return (skb_network_header(ppa_buf) + offset);
+    }
+#endif
+
+    iph = ip_hdr(ppa_buf);
+    return (skb_network_header(ppa_buf) + iph->ihl*4);
+}
+
+
 /* Support IPV6 fuctions */
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
 
 uint8_t ppa_get_ipv6_l4_proto(PPA_BUF *ppa_buf)
 {
-	uint8_t nexthdr;
-	struct ipv6hdr *ip6hdr;
-	int offset;
+    uint8_t nexthdr;
+    struct ipv6hdr *ip6hdr;
+    int offset;
 
-	ip6hdr = ipv6_hdr(ppa_buf);
-	nexthdr = ip6hdr->nexthdr;
-	if (ipv6_ext_hdr(nexthdr)) {
-		/* now skip over extension headers */
-		offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
-		if (offset < 0)
-			return 0;
-	}
+    ip6hdr = ipv6_hdr(ppa_buf);
+    nexthdr = ip6hdr->nexthdr;
+    if (ipv6_ext_hdr(nexthdr)) {
+        /* now skip over extension headers */
+        offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
+        if (offset < 0)
+            return 0;
+    }
 
-	return nexthdr;
+    return nexthdr;
 }
 
 uint8_t ppa_get_ipv6_tos(PPA_BUF *ppa_buf)
 {
-	struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
-	return ip6hdr->priority;
+    struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
+    return ip6hdr->priority;
 }
 
 PPA_IPADDR ppa_get_ipv6_saddr(PPA_BUF *ppa_buf)
 {
-	struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
-	return *(PPA_IPADDR *) &ip6hdr->saddr;
+    struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
+    return *(PPA_IPADDR *) &ip6hdr->saddr;
 }
 
 PPA_IPADDR ppa_get_ipv6_daddr(PPA_BUF *ppa_buf)
 {
-	struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
-	return *(PPA_IPADDR *) &ip6hdr->daddr;
+    struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
+    return *(PPA_IPADDR *) &ip6hdr->daddr;
 }
 
 int32_t ppa_is_ipv6_multicast(PPA_BUF *ppa_buf)
 {
-	struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
-	return ipv6_addr_is_multicast(&ip6hdr->daddr);
+    struct ipv6hdr *ip6hdr = ipv6_hdr(ppa_buf);
+    return ipv6_addr_is_multicast(&ip6hdr->daddr);
 }
 
 uint32_t ppa_is_ipv6_fragment(PPA_BUF *ppa_buf)
 {
     uint32_t nhoff, nexthdr;
 
-	nhoff = IP6CB(ppa_buf)->nhoff;
-	nexthdr = skb_network_header(ppa_buf)[nhoff];
+    nhoff = IP6CB(ppa_buf)->nhoff;
+    nexthdr = skb_network_header(ppa_buf)[nhoff];
 
-	return (nexthdr == IPPROTO_FRAGMENT);
+    return (nexthdr == IPPROTO_FRAGMENT);
 }
 
 
@@ -345,45 +362,45 @@ even if we don't support ipv6 acceleration
 */
 uint8_t ppa_is_pkt_ipv6(const PPA_BUF *ppa_buf)
 {
-	struct ipv6hdr *hdr = ipv6_hdr(ppa_buf);
-	return (hdr->version == 6);
+    struct ipv6hdr *hdr = ipv6_hdr(ppa_buf);
+    return (hdr->version == 6);
 }
 
 
 /*functions special for ipv4 */
 uint8_t ppa_get_ip_l4_proto(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
-	return hdr->protocol;
+    struct iphdr *hdr = ip_hdr(ppa_buf);
+    return hdr->protocol;
 }
 
 uint8_t ppa_get_ip_tos(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
-	return hdr->tos;
+    struct iphdr *hdr = ip_hdr(ppa_buf);
+    return hdr->tos;
 }
 
 PPA_IPADDR ppa_get_ip_saddr(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
-	return *(PPA_IPADDR *) &hdr->saddr;
+    struct iphdr *hdr = ip_hdr(ppa_buf);
+    return *(PPA_IPADDR *) &hdr->saddr;
 }
 
 PPA_IPADDR ppa_get_ip_daddr(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
-	return *(PPA_IPADDR *) &hdr->daddr;
+    struct iphdr *hdr = ip_hdr(ppa_buf);
+    return *(PPA_IPADDR *) &hdr->daddr;
 }
 
 int32_t ppa_is_ip_multicast(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
-	return ipv4_is_multicast(hdr->daddr);
+    struct iphdr *hdr = ip_hdr(ppa_buf);
+    return ipv4_is_multicast(hdr->daddr);
 }
 
 uint32_t ppa_is_ip_fragment(PPA_BUF *ppa_buf)
 {
-	struct iphdr *hdr = ip_hdr(ppa_buf);
+    struct iphdr *hdr = ip_hdr(ppa_buf);
     return (hdr->frag_off & htons(IP_MF|IP_OFFSET)) == 0 ? 0 : 1;
 }
 /*=====function above are special for ipv4 =====*/
@@ -394,87 +411,87 @@ uint8_t ppa_get_pkt_ip_proto(PPA_BUF *ppa_buf)
 {
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_get_ipv6_l4_proto(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_get_ipv6_l4_proto(ppa_buf);
+    }
 #endif
 
-	return ppa_get_ip_l4_proto(ppa_buf);
+    return ppa_get_ip_l4_proto(ppa_buf);
 }
 
 uint8_t ppa_get_pkt_ip_tos(PPA_BUF *ppa_buf)
 {
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_get_ipv6_tos(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_get_ipv6_tos(ppa_buf);
+    }
 #endif
 
-	return ppa_get_ip_tos(ppa_buf);
+    return ppa_get_ip_tos(ppa_buf);
 }
 
 PPA_IPADDR ppa_get_pkt_src_ip(PPA_BUF *ppa_buf)
 {
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_get_ipv6_saddr(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_get_ipv6_saddr(ppa_buf);
+    }
 #endif
 
-	return ppa_get_ip_saddr(ppa_buf);
+    return ppa_get_ip_saddr(ppa_buf);
 }
 
 uint32_t ppa_get_pkt_ip_len(PPA_BUF *ppa_buf)
 {
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return sizeof(struct in6_addr);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return sizeof(struct in6_addr);
+    }
 #endif
 
-	return sizeof(uint32_t);
+    return sizeof(uint32_t);
 }
 
 PPA_IPADDR ppa_get_pkt_dst_ip(PPA_BUF *ppa_buf)
 {
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_get_ipv6_daddr(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_get_ipv6_daddr(ppa_buf);
+    }
 #endif
 
-	return ppa_get_ip_daddr(ppa_buf);
+    return ppa_get_ip_daddr(ppa_buf);
 }
 
 int8_t *ppa_get_pkt_ip_string(PPA_IPADDR ppa_ip, uint32_t flag, int8_t *strbuf)
 {
-	if(!strbuf)
-		return strbuf;
+    if(!strbuf)
+        return strbuf;
 
-	strbuf[0] = 0;
-	if(flag){
-#if defined(CONFIG_IFX_PPA_IPv6_ENABLE)	&& (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	   ppa_sprintf(strbuf, NIP6_FMT, NIP6(*((struct in6_addr *)ppa_ip.ip6)));
+    strbuf[0] = 0;
+    if(flag){
+#if defined(CONFIG_IFX_PPA_IPv6_ENABLE)
+        ppa_sprintf(strbuf, "%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x", NIP6(ppa_ip.ip6));
 #endif
 
-	}else{
-		ppa_sprintf(strbuf, NIPQUAD_FMT, NIPQUAD(ppa_ip.ip));
-	}
+    }else{
+        ppa_sprintf(strbuf, NIPQUAD_FMT, NIPQUAD(ppa_ip.ip));
+    }
 
-	return strbuf;
+    return strbuf;
 }
 
 int8_t *ppa_get_pkt_mac_string(uint8_t *mac, int8_t *strbuf)
 {
-	if(!strbuf)
-		return strbuf;
+    if(!strbuf)
+        return strbuf;
 
-	ppa_sprintf(strbuf, MAC_FMT, MAC_ARG(mac));
+    ppa_sprintf(strbuf, MAC_FMT, MAC_ARG(mac));
 
-	return strbuf;
+    return strbuf;
 }
 
 int32_t ppa_is_pkt_multicast(PPA_BUF *ppa_buf)
@@ -483,56 +500,58 @@ int32_t ppa_is_pkt_multicast(PPA_BUF *ppa_buf)
         return 1;
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_is_ipv6_multicast(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_is_ipv6_multicast(ppa_buf);
+    }
 #endif
 
-	return ppa_is_ip_multicast(ppa_buf);
+    return ppa_is_ip_multicast(ppa_buf);
 }
 
 uint32_t ppa_is_pkt_fragment(PPA_BUF *ppa_buf)
 {
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_is_ipv6_fragment(ppa_buf);
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return ppa_is_ipv6_fragment(ppa_buf);
+    }
 #endif
 
-	return ppa_is_ip_fragment(ppa_buf);
+    return ppa_is_ip_fragment(ppa_buf);
 
 }
 
 int32_t ppa_is_pkt_routing(PPA_BUF *ppa_buf)
 {
+    struct dst_entry *dst = ppa_dst(ppa_buf);
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return ppa_buf->dst != NULL && (uint32_t)(ppa_buf->dst->input) == (uint32_t)ip6_forward ? 1: 0;
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return dst != NULL && (uint32_t)(dst->input) == (uint32_t)ip6_forward ? 1: 0;
+    }
 #endif
 
-    return ppa_buf->dst != NULL && (uint32_t)(ppa_buf->dst->input) == (uint32_t)ip_forward ? 1 : 0;
+    return dst != NULL && (uint32_t)(dst->input) == (uint32_t)ip_forward ? 1 : 0;
 }
 
 int32_t ppa_is_pkt_mc_routing(PPA_BUF *ppa_buf)
 {
+    struct dst_entry *dst = ppa_dst(ppa_buf);
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-	if(ppa_is_pkt_ipv6(ppa_buf)){
-		return 0; /*linux does not support ipv6 multicast routing */
-	}
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        return 0;//dst != NULL && (uint32_t)(dst->input) == (uint32_t)ip6_mc_input ? 1 : 0;
+    }
 #endif
 
-    return ppa_buf->dst != NULL && (uint32_t)(ppa_buf->dst->output) == (uint32_t)ip_mc_output ? 1 : 0;
+    return dst != NULL && (uint32_t)(dst->output) == (uint32_t)ip_mc_output ? 1 : 0;
 }
 
 uint16_t ppa_get_pkt_src_port(PPA_BUF *ppa_buf)
 {
-    return (uint16_t)(((struct udphdr *)skb_transport_header(ppa_buf))->source);
+    return (uint16_t)(((struct udphdr *)ppa_get_transport_header(ppa_buf))->source);
 }
 
 uint16_t ppa_get_pkt_dst_port(PPA_BUF *ppa_buf)
 {
-    return (uint16_t)(((struct udphdr *)skb_transport_header(ppa_buf))->dest);
+    return (uint16_t)(((struct udphdr *)ppa_get_transport_header(ppa_buf))->dest);
 }
 
 void ppa_get_pkt_rx_src_mac_addr(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN])
@@ -628,7 +647,11 @@ PPA_NETIF *ppa_get_pkt_src_if(PPA_BUF *ppa_buf)
 
 PPA_NETIF *ppa_get_pkt_dst_if(PPA_BUF *ppa_buf)
 {
-    return ppa_buf->dst->dev;
+    struct dst_entry *dst = ppa_dst(ppa_buf);
+    if(dst != NULL)
+        return dst->dev;
+    else
+        return NULL;
 }
 
 uint32_t ppa_get_pkt_priority(PPA_BUF *ppa_buf)
@@ -735,6 +758,7 @@ int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PP
 {
     int32_t ret;
     struct hh_cache *hh;
+    struct dst_entry *dst;
 
     /*
      *  Assumption, function only gets called from POSTROUTING so skb->dev = o/p i/f
@@ -758,24 +782,25 @@ int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PP
 #endif
     }
 
-    if ( !ppa_buf->dst )
+    dst = ppa_dst(ppa_buf);
+    if ( !dst )
     {
         //printk("dest entry is not ready: ppa_buf->dst == NULL\n");
         return IFX_ENOTAVAIL; //  Dst MAC address not known
     }
 
-    hh = ppa_buf->dst->hh;
+    hh = dst->hh;
     if ( !hh )
     {
-        if ( ppa_buf->dst->neighbour
-            && (ppa_buf->dst->neighbour->ha[0] != 0
-                || ppa_buf->dst->neighbour->ha[1] != 0
-                || ppa_buf->dst->neighbour->ha[2] != 0
-                || ppa_buf->dst->neighbour->ha[3] != 0
-                || ppa_buf->dst->neighbour->ha[4] != 0
-                || ppa_buf->dst->neighbour->ha[5] != 0) )
+        if ( dst->neighbour
+            && (dst->neighbour->ha[0] != 0
+                || dst->neighbour->ha[1] != 0
+                || dst->neighbour->ha[2] != 0
+                || dst->neighbour->ha[3] != 0
+                || dst->neighbour->ha[4] != 0
+                || dst->neighbour->ha[5] != 0) )
         {
-            ppa_memcpy(mac, (uint8_t *)ppa_buf->dst->neighbour->ha, PPA_ETH_ALEN);
+            ppa_memcpy(mac, (uint8_t *)dst->neighbour->ha, PPA_ETH_ALEN);
             return IFX_SUCCESS;
         }
         //else
@@ -833,7 +858,7 @@ PPA_NETIF *ppa_get_netif(PPA_IFNAME *ifname)
 
     PPA_NETIF *netif;
 
-    if ( (netif = dev_get_by_name(ifname)) )
+    if ( (netif = ppa_dev_get_by_name(ifname)) )
     {
         dev_put(netif);
         return netif;
@@ -857,7 +882,7 @@ int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
         if ( ppa_pppoe_get_eth_netif(netif, name) || !(netif = ppa_get_netif(name)) )
         {
             ppa_memset(mac, 0, PPA_ETH_ALEN);
-			dbg("Cannot get ppa netif %s address!", netif->name);
+            dbg("Cannot get ppa netif %s address!", netif->name);
             return IFX_ENOTAVAIL;
         }
     }
@@ -921,8 +946,11 @@ int32_t ppa_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy
     if ( (netif->priv_flags & IFF_802_1Q_VLAN) )
     {
         uint32_t ret;
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
         ret = ppa_get_physical_if(NULL, VLAN_DEV_INFO(netif)->real_dev->name, phy_ifname);
+#else
+        ret = ppa_get_physical_if(NULL, vlan_dev_info(netif)->real_dev->name, phy_ifname);
+#endif
         return ret;
     }
 
@@ -971,7 +999,7 @@ int32_t ppa_if_is_vlan_if(PPA_NETIF *netif, PPA_IFNAME *ifname)
     if ( (netif->priv_flags & IFF_BR2684_VLAN) )
         return 1;
 #endif
-	
+    
 #endif
 
     return 0;
@@ -979,7 +1007,7 @@ int32_t ppa_if_is_vlan_if(PPA_NETIF *netif, PPA_IFNAME *ifname)
 
 int32_t ppa_vlan_get_underlying_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME underlying_ifname[PPA_IF_NAME_SIZE])
 {
-	int ret=IFX_EINVAL;
+    int ret=IFX_EINVAL;
 #if !defined(CONFIG_VLAN_8021Q) && !defined(CONFIG_VLAN_8021Q_MODULE) && !defined(CONFIG_WAN_VLAN_SUPPORT)
     goto lbl_ret;
 #endif
@@ -996,16 +1024,16 @@ int32_t ppa_vlan_get_underlying_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFN
 */
 #if defined(CONFIG_VLAN_8021Q) && !defined(CONFIG_VLAN_8021Q_MODULE) 
     if ( (netif->priv_flags & IFF_802_1Q_VLAN) ) {
-		strcpy(underlying_ifname, VLAN_DEV_INFO(netif)->real_dev->name);
-		ret=IFX_SUCCESS;
-	}
+        strcpy(underlying_ifname, VLAN_DEV_INFO(netif)->real_dev->name);
+        ret=IFX_SUCCESS;
+    }
 #endif
 #if defined(CONFIG_WAN_VLAN_SUPPORT)
     if ( (netif->priv_flags & IFF_BR2684_VLAN) ) {
-		/* br2684 does not create a new netdevice, so name is same */
-		strcpy(underlying_ifname, netif->name);
-		ret=IFX_SUCCESS;
-	}
+        /* br2684 does not create a new netdevice, so name is same */
+        strcpy(underlying_ifname, netif->name);
+        ret=IFX_SUCCESS;
+    }
 #endif
 lbl_ret:
     return ret;
@@ -1032,25 +1060,25 @@ int32_t ppa_vlan_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAM
 
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
 extern int vlan_dev_get_vid(const char *dev_name, unsigned short* result);
+extern u16 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb);
 #endif
 #ifdef CONFIG_WAN_VLAN_SUPPORT
 extern int br2684_vlan_dev_get_vid(struct net_device *dev, uint16_t *vid);
 #endif
+
 uint32_t ppa_get_vlan_id(PPA_NETIF *netif)
 {
-    unsigned short vid;
+    unsigned short vid = ~0;
+    
     if ( !netif )
         return ~0;
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
-    
-
-
     if ( vlan_dev_get_vid(netif->name, &vid) == 0 )
         return (uint32_t)vid;
 #endif
 #if defined(CONFIG_WAN_VLAN_SUPPORT)
-	if (br2684_vlan_dev_get_vid(netif, &vid) == 0 )
-		return (uint32_t) vid;
+    if (br2684_vlan_dev_get_vid(netif, &vid) == 0 )
+        return (uint32_t) vid;
 #endif
 
     return ~0;
@@ -1096,7 +1124,7 @@ int32_t ppa_if_is_br_if(PPA_NETIF *netif, PPA_IFNAME *ifname)
             return 0;
     }
 
-    if ( netif->hard_start_xmit == br_dev_xmit )
+    if(ppa_dev_is_br(netif))
         return 1;
 
     return 0;
@@ -1110,10 +1138,10 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
     unsigned char dest[PPA_ETH_ALEN];
     struct net_bridge_fdb_entry *dst;
 
-    if ( !netif || netif->hard_start_xmit != br_dev_xmit )
+    if ( !netif || !ppa_dev_is_br(netif) )
         return IFX_EINVAL;
 
-    br = netif->priv;
+    br = netdev_priv(netif);
     //dest = ppa_buf->data;
     if ( (ret = ppa_get_dst_mac(ppa_buf, NULL, dest)) != IFX_SUCCESS )
         return ret == IFX_ENOTAVAIL ? IFX_EAGAIN : IFX_FAILURE;
@@ -1121,6 +1149,17 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
     if ( (dest[0] & 1) )
         return IFX_ENOTAVAIL;
 
+    ret = IFX_FAILURE;
+    rcu_read_lock();
+    if((dst = __br_fdb_get(br,dest)) != NULL)
+    {
+        *p_netif = dst->dst->dev;
+        ret = IFX_SUCCESS;    
+    }
+    rcu_read_unlock();
+    return ret;
+    
+#if 0    
     if ( (dst = br_fdb_get(br, dest)) != NULL )
     {
         *p_netif = dst->dst->dev;
@@ -1129,21 +1168,34 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
     }
 
     return IFX_FAILURE;
+#endif
 }
 
 int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN], PPA_NETIF **p_netif)
 {
     struct net_bridge *br;
     struct net_bridge_fdb_entry *dst;
+    int32_t ret;
 
-    if ( !netif || netif->hard_start_xmit != br_dev_xmit )
+    if ( !netif || !ppa_dev_is_br(netif))
         return IFX_EINVAL;
 
-    br = netif->priv;
+    br = netdev_priv(netif);
 
     if ( mac[0] & 1 )
         return IFX_ENOTAVAIL;
 
+    ret = IFX_FAILURE;
+    rcu_read_lock();
+    if((dst = __br_fdb_get(br,mac)) != NULL)
+    {
+        *p_netif = dst->dst->dev;
+        ret = IFX_SUCCESS;    
+    }
+    rcu_read_unlock();
+    return ret;
+    
+#if 0
     if ( (dst = br_fdb_get(br, mac)) != NULL )
     {
         *p_netif = dst->dst->dev;
@@ -1152,6 +1204,7 @@ int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN]
     }
 
     return IFX_FAILURE;
+#endif
 }
 
 #if !defined(CONFIG_ATM_BR2684) && !defined(CONFIG_ATM_BR2684_MODULE)
@@ -1190,7 +1243,7 @@ uint32_t ppa_is_session_equal(PPA_SESSION *session1, PPA_SESSION *session2)
 
 uint32_t ppa_get_session_helper(PPA_SESSION *p_session)
 {
-#ifdef CONFIG_NF_CONNTRACK_SUPPORT
+#if defined (CONFIG_NF_CONNTRACK_SUPPORT) || defined (CONFIG_NF_CONNTRACK)
     struct nf_conn_help *help = nfct_help(p_session);
     return help ? (uint32_t)help->helper : 0;
 #else
@@ -1244,7 +1297,8 @@ int32_t ppa_is_pkt_local(PPA_BUF *ppa_buf)
 {
     /* XXX: Check this. What about ip_mc_forward */
     /* return ((uint32_t)ppa_buf->dst->input != (uint32_t)ip_forward); */
-    return ppa_buf->dst != NULL && (uint32_t)(ppa_buf->dst->input) == (uint32_t)ip_local_deliver ? 1 : 0;
+    struct dst_entry *dst = ppa_dst(ppa_buf);
+    return dst != NULL && (uint32_t)(dst->input) == (uint32_t)ip_local_deliver ? 1 : 0;
 }
 
 int32_t ppa_is_tcp_established(PPA_SESSION *ppa_session)
@@ -1286,7 +1340,7 @@ void ppa_lock_destroy(PPA_LOCK *p_lock)
 
 uint32_t ppa_disable_int(void)
 {
-    uint32_t sys_flag = 0;
+    unsigned long sys_flag = 0;
 
     spin_lock_irqsave(&g_local_irq_save_flag_lock, sys_flag);
     return sys_flag;
@@ -1294,7 +1348,7 @@ uint32_t ppa_disable_int(void)
 
 void ppa_enable_int(uint32_t flag)
 {
-    spin_unlock_irqrestore(&g_local_irq_save_flag_lock, flag);
+    spin_unlock_irqrestore(&g_local_irq_save_flag_lock, (unsigned long)flag);
 }
 
 void *ppa_malloc(uint32_t size)
@@ -1320,8 +1374,11 @@ int32_t ppa_mem_cache_create(const char *name, uint32_t size, PPA_MEM_CACHE **pp
 
     if ( !pp_cache )
         return IFX_EINVAL;
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     p_cache = kmem_cache_create(name, size, 0, SLAB_HWCACHE_ALIGN, NULL, NULL);
+#else
+    p_cache = kmem_cache_create(name, size, 0, SLAB_HWCACHE_ALIGN, NULL);
+#endif
     if ( !p_cache )
         return IFX_ENOMEM;
 
@@ -1573,9 +1630,10 @@ int32_t ppa_register_chrdev(int32_t  major, const uint8_t *name, PPA_FILE_OPERAT
     return register_chrdev(major, name, fops);
 }
 
-int32_t ppa_unregister_chrdev(int32_t  major, const uint8_t *name)
+void ppa_unregister_chrdev(int32_t  major, const uint8_t *name)
 {
-    return (int32_t) unregister_chrdev(major, name);
+    unregister_chrdev(major, name);
+    return;
 }
 
 int ppa_snprintf(uint8_t * buf, size_t size, const uint8_t *fmt, ...)
@@ -1672,7 +1730,7 @@ uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf)
     extern uint16_t vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *skb);
 
     if ( (dev->priv_flags & IFF_802_1Q_VLAN) )
-	    return vlan_dev_get_egress_qos_mask(dev, buf);
+        return vlan_dev_get_egress_qos_mask(dev, buf);
 #endif
 #if defined(CONFIG_WAN_VLAN_SUPPORT)
     if ( (dev->priv_flags & IFF_BR2684_VLAN) )
@@ -1680,6 +1738,48 @@ uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf)
 #endif
     return 0;
 }
+
+static INLINE struct dst_entry *ppa_dst(const PPA_BUF *buf)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    return buf->dst;
+#else
+    return skb_dst(buf);
+#endif
+}
+
+static INLINE struct net_device *ppa_dev_get_by_name(const PPA_IFNAME *ifname)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    return dev_get_by_name(ifname);
+#else
+    return dev_get_by_name(&init_net, ifname);
+#endif
+}
+
+static INLINE int ppa_dev_is_br(PPA_NETIF *netif)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    return (netif->hard_start_xmit == br_dev_xmit);
+#else
+    return (netif->netdev_ops->ndo_start_xmit == br_dev_xmit);
+#endif
+}
+
+#ifdef CONFIG_IFX_PPA_STANDALONE_AL
+int __init ifx_ppa_api_stack_init(void)
+{
+    return 0;
+}
+
+void __exit ifx_ppa_api_stack_exit(void)
+{
+}
+
+module_init(ifx_ppa_api_stack_init);
+module_exit(ifx_ppa_api_stack_exit);
+#endif
+
 
 EXPORT_SYMBOL(ppa_get_stack_al_id);
 EXPORT_SYMBOL(ppa_get_session);
@@ -1805,3 +1905,5 @@ EXPORT_SYMBOL(ppa_ioc_verify_read);
 EXPORT_SYMBOL(ppa_ioc_verify_write);
 EXPORT_SYMBOL(ppa_printk);
 EXPORT_SYMBOL(ppa_vlan_dev_get_egress_qos_mask);
+
+

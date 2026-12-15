@@ -27,6 +27,7 @@
 
 
 
+#include <linux/version.h>
 #include <linux/netdevice.h>
 #include <asm/mach-infineon/ifx_ptm.h>
 #include "ifxmips_ptm_common.h"
@@ -44,7 +45,7 @@
 /*
  *  Constant Definition
  */
-#define ETH_WATCHDOG_TIMEOUT            (10 * HZ)
+#define ETH_WATCHDOG_TIMEOUT            (2 * HZ)
 
 /*
  *  DMA RX/TX Channel Parameters
@@ -88,6 +89,10 @@ struct ptm_itf {
     struct sk_buff                **tx_skb;
 
     struct net_device_stats         stats;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_IFX_PTM_RX_NAPI)
+    struct napi_struct              napi;
+#endif
 };
 
 struct ptm_priv_data {

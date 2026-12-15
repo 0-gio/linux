@@ -1,0 +1,364 @@
+//
+// $Id: intmath16.s45 1.9 2001/11/09 08:48:15Z IASL Patch $
+//
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+//
+// Macro: Division16
+//
+// Input:  Counter register
+//         Remainder register   Remainder must be = 0 on macro call
+//         Dividend register
+//         Divisor register
+//
+// Output: Remainder    in Remainder register (MUST BE RIGHT SHIFTED 1 STEP)
+//         Quote        in Dividend register (MUST BE COMPLEMENTED)
+//
+
+// The following defines is a workaround for a bug in the macro exapander,
+// remove them as soon as possible.
+
+#define Remainder Rem
+#define Dividend  Di
+#define Divisor   Do
+#define Counter   Co
+
+Division16  MACRO       Counter, Remainder, Dividend, Divisor
+            LOCAL       D16_1, D16_2
+
+            MOVW        $1, Counter          // Loop bit is set
+
+            ADDW        Dividend, Dividend   // Rem:Quote = (Rem:Quote << 1)
+            ADDCW       Remainder, Remainder 
+D16_1:                                       
+            SUBW        Divisor, Remainder   // Remainder = Remainder - Divisor
+            BCC         D16_2                // If carry was not set
+            ADDW        Divisor, Remainder   //  restore the remainder
+D16_2:                                       
+            ADDCW       Dividend, Dividend   // Rem:Quote = (Rem:Quote << 1)+C
+            ADDCW       Remainder, Remainder 
+            ADDW        Counter, Counter     // Left shift loop bit
+            BCC         D16_1                // Ready when shifted 16 times
+
+            ENDM
+
+
+#define SCR0 LA2
+#define SCR1 LA3
+#define SCR2 LA4
+
+/*************************************************************************
+ *
+ * ?Div16u
+ *
+ * Unsigned short division, 16/16 -> 16
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Quote, trunc(dividend / divisor)
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Quote
+ *   SCR1       Remainder during division alg.
+ *   LA0       Dividend (and quote during division alg.)
+ *   LA1       Divisor
+ *   SCR0       Loop counter
+ */
+
+            MODULE      ?Div16u
+            PUBLIC      ?Div16u
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Div16u using libCommon
+            _CFI        Function ?Div16u
+
+?Div16u:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            BEQ0W       LA1, done       // Division by zero?
+
+            CMPW        LA0, LA1        // Is Dividend > Divisor (unsigned)?
+            BHI         start           // yes, perform division
+            SHS         LA0             // No, quote = 0 or 1.
+done:
+            JUMP        (XRA)
+start:
+            PUSH        $2, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -4)
+            _CFI        SCR1 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+4
+
+            MOVW        $0, SCR1        // Clear remainder
+            Division16  SCR0, SCR1, LA0, LA1
+            XORW        $-1, LA0       // Complement quote
+
+            POPRET      $2, SCR0
+
+            _CFI        EndBlock ?Div16u
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?Div16s
+ *
+ * Signed short division, 16/16 -> 16
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Quote, trunc(dividend / divisor)
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Quote
+ *   SCR2       Remainder
+ *   LA0       Dividend (and quote during division alg.)
+ *   LA1       Divisor
+ *   SCR0       Loop counter
+ *   SCR1       Neg_quote flag
+ */
+
+            MODULE      ?Div16s
+            PUBLIC      ?Div16s
+
+            RSEG        CODE:CODE:NOROOT(1) 
+
+            _CFI        Block ?Div16s using libCommon
+            _CFI        Function ?Div16s
+
+?Div16s:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            BNE0W       LA1, cont       // Check division by zero.
+            JUMP        (XRA)
+
+cont:
+            PUSH        $3, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -6)
+            _CFI        SCR1 FRAME(CFA_SP, -4)
+            _CFI        SCR2 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+6
+
+            MOVW        $0, SCR2        // Clear remainder reg
+            MOVW        $0, SCR1        // Clear neg_quote flag
+
+            CMPW        $0, LA0         // Is dividend >= 0
+            BLE         L1              // YES, branch
+            XORW        $-1, LA0        // NO, dividend = -dividend
+            ADDW        $1, LA0
+            ORW         $-1, SCR1       // Set neg_quote flag
+
+L1:
+            CMPW        $0, LA1         // Is divisor > 0
+            BLE         L2              // YES, branch
+            XORW        $-1, LA1        // NO, divisor = -divisor
+            ADDW        $1, LA1
+            XORW        $-1, SCR1       // Invert neq_quote flag
+
+L2:
+            CMPW        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         start           //  yes, perform division
+            MOVW        $0, LA0         // Clear quote
+            BLO         done            //  no, Dividend > Divisor, quote = 0
+            MOVW        $1, LA0         // Set quote = 1
+            BR          condnegate      //  no, Dividend = Divisor => 1 or -1
+
+            // TODO: Que?
+            // The above could be replaced by SHS LA0, since -0 = 0.
+
+start:
+            Division16  SCR0, SCR2, LA0, LA1
+
+            XORW        $-1, LA0       // Complement quote
+condnegate:
+            XORW        SCR1, LA0      // Conditionally negate quote
+            SUBW        SCR1, LA0
+done:
+            POPRET      $3, SCR0
+
+            _CFI        EndBlock ?Div16s
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?US_MOD_L02
+ *
+ *  Unsigned short modulo operation, 16%16 -> 16
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Remainder, dividend % divisor
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   SCR1       Remainder
+ *   LA0       Dividend (and quote)
+ *   LA1       Divisor
+ *   SCR0       Loop counter
+ */
+
+            MODULE      ?Mod16u
+            PUBLIC      ?Mod16u
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Mod16u using libCommon
+            _CFI        Function ?Mod16u
+
+?Mod16u:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            // n % 1 == 0.
+            // n % 0 == 0  (by our convention).
+
+            CMPW        $1, LA1
+            BHS         zero
+
+            CMPW        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         L1              //  yes, perform division
+            BLO         same            //  no, Dividend < Divisor, early exit
+
+zero:       MOVW        $0, LA0         //  no, Dividend = Divisor, rem = 0
+same:       JUMP        (XRA)
+
+L1:
+            PUSH        $2, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -4)
+            _CFI        SCR1 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+4
+
+            MOVW        $0, SCR1        // Clear remainder
+            Division16  SCR0, SCR1, LA0, LA1
+            LSHW        $-1, SCR1       // Adjust remainder
+            MOVW        SCR1, LA0      // Move remainder to output register
+
+            POPRET      $2, SCR0
+
+            _CFI        EndBlock ?Mod16u
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?Mod16s
+ *
+ * Signed short modulo operation, 16%16 -> 16
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Remainder, dividend % divisor
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   SCR2       Remainder
+ *   LA0       Dividend (and quote)
+ *   LA1       Divisor
+ *   SCR0       Loop counter
+ *   SCR1       Neg_remainder flag
+ */
+
+            MODULE      ?Mod16s
+            PUBLIC      ?Mod16s
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Mod16s using libCommon
+            _CFI        Function ?Mod16s
+
+?Mod16s:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            _CFI        rememberstate
+
+            // n % 1 == 0.
+            // n % 0 == 0  (by our convention).
+
+            CMPW        $1, LA1
+            BHS         zero
+
+            PUSH        $3, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -6)
+            _CFI        SCR1 FRAME(CFA_SP, -4)
+            _CFI        SCR2 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+6
+
+            MOVW        $0, SCR2        // Clear remainder reg
+            MOVW        $0, SCR1        // Clear neg_remainder flag
+
+            CMPW        $0, LA0         // Is dividend >= 0
+            BLE         L1              // YES, branch
+            XORW        $-1, LA0        // NO, dividend = -dividend
+            ADDW        $1, LA0
+            ORW         $-1, SCR1       // Set neg_remainder flag
+
+L1:
+            CMPW        $0, LA1         // Is divisor > 0
+            BLE         L2              // YES, branch
+            XORW        $-1, LA1        // NO, divisor = -divisor
+            ADDW        $1, LA1
+
+L2:
+            CMPW        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         start           //  yes, perform division
+            BLO         condnegate      //  Dividend < Divisor, rem = dividend
+            MOVW        $0, LA0         //  Dividend = Divisor, rem = 0
+            BR          done 
+start:
+            Division16  SCR0, SCR2, LA0, LA1
+
+            LSHW        $-1, SCR2       // Adjust remainder
+            MOVW        SCR2, LA0       // Move result to output register
+condnegate:
+            XORW        SCR1, LA0       // Conditionally negate remainder
+            SUBW        SCR1, LA0
+done:
+            POPRET      $3, SCR0
+
+zero:
+            _CFI        restorestate
+
+            MOVW        $0, LA0
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?Mod16s
+
+            ENDMOD
+
+            END

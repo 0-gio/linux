@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/signal.h>
 #include <linux/sched.h>
+#include <linux/smp.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/string.h>
@@ -104,14 +105,6 @@ unsigned long setup_zero_pages(void)
 
 	return 1UL << order;
 }
-
-/*
- * These are almost like kmap_atomic / kunmap_atmic except they take an
- * additional address argument as the hint.
- */
-
-#define kmap_get_fixmap_pte(vaddr)					\
-	pte_offset_kernel(pmd_offset(pud_offset(pgd_offset_k(vaddr), (vaddr)), (vaddr)), (vaddr))
 
 #ifdef CONFIG_MIPS_MT_SMTC
 static pte_t *kmap_coherent_pte;
@@ -268,24 +261,6 @@ void copy_from_user_page(struct vm_area_struct *vma,
 	}
 }
 
-#ifdef CONFIG_HIGHMEM
-unsigned long highstart_pfn, highend_pfn;
-
-pte_t *kmap_pte;
-pgprot_t kmap_prot;
-
-static void __init kmap_init(void)
-{
-	unsigned long kmap_vstart;
-
-	/* cache the first kmap pte */
-	kmap_vstart = __fix_to_virt(FIX_KMAP_BEGIN);
-	kmap_pte = kmap_get_fixmap_pte(kmap_vstart);
-
-	kmap_prot = PAGE_KERNEL;
-}
-#endif /* CONFIG_HIGHMEM */
-
 void __init fixrange_init(unsigned long start, unsigned long end,
 	pgd_t *pgd_base)
 {
@@ -311,8 +286,7 @@ void __init fixrange_init(unsigned long start, unsigned long end,
 				if (pmd_none(*pmd)) {
 					pte = (pte_t *) alloc_bootmem_low_pages(PAGE_SIZE);
 					set_pmd(pmd, __pmd((unsigned long)pte));
-					if (pte != pte_offset_kernel(pmd, 0))
-						BUG();
+					BUG_ON(pte != pte_offset_kernel(pmd, 0));
 				}
 				vaddr += PMD_SIZE;
 			}
@@ -324,7 +298,8 @@ void __init fixrange_init(unsigned long start, unsigned long end,
 }
 
 #ifndef CONFIG_NEED_MULTIPLE_NODES
-static int __init page_is_ram(unsigned long pagenr)
+/*--- static int __init page_is_ram(unsigned long pagenr) ---*/
+int page_is_ram(unsigned long pagenr)
 {
 	int i;
 
@@ -382,7 +357,6 @@ void __init paging_init(void)
 	free_area_init_nodes(max_zone_pfns);
 }
 
-/*--- static struct kcore_list kcore_mem, kcore_vmalloc; ---*/
 #ifdef CONFIG_64BIT
 static struct kcore_list kcore_kseg0;
 #endif
@@ -402,8 +376,11 @@ void __init mem_init(void)
 #endif
 	high_memory = (void *) __va(max_low_pfn << PAGE_SHIFT);
 
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 	totalram_pages += free_all_bootmem();
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 	totalram_pages -= setup_zero_pages();	/* Setup zeroed pages.  */
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 
 	reservedpages = ram = 0;
 	for (tmp = 0; tmp < max_low_pfn; tmp++)
@@ -413,6 +390,8 @@ void __init mem_init(void)
 				reservedpages++;
 		}
 	num_physpages = ram;
+    /*--- printk("[%s] num_physpages = 0x%lx\n", __FUNCTION__, num_physpages); ---*/
+    /*--- printk("[%s] reservedpages= 0x%lx\n", __FUNCTION__, reservedpages); ---*/
 
 #ifdef CONFIG_HIGHMEM
 	for (tmp = highstart_pfn; tmp < highend_pfn; tmp++) {
@@ -459,17 +438,24 @@ void free_init_pages(const char *what, unsigned long begin, unsigned long end)
 {
 	unsigned long pfn;
 
+    /*--- printk(KERN_ERR "[%s] free 0x%lx - 0x%lx  '%s'\n", __FUNCTION__, begin, end, what); ---*/
+    /*--- printk(KERN_ERR "[%s] pfn 0x%lx - 0x%lx\n", __FUNCTION__, PFN_UP(begin), PFN_DOWN(end)); ---*/
+    /*--- printk(KERN_ERR "[%s] first page 0x%p\n", __FUNCTION__, pfn_to_page(PFN_UP(begin))); ---*/
+
 	for (pfn = PFN_UP(begin); pfn < PFN_DOWN(end); pfn++) {
 		struct page *page = pfn_to_page(pfn);
 		void *addr = phys_to_virt(PFN_PHYS(pfn));
 
+        if (!PageReserved(page)) {
+            panic("try to free a non reserved page\n");
+        }
 		ClearPageReserved(page);
 		init_page_count(page);
 		memset(addr, POISON_FREE_INITMEM, PAGE_SIZE);
 		__free_page(page);
 		totalram_pages++;
 	}
-	printk(KERN_INFO "Freeing %s: %lx: %ldk freed\n", what, begin, (end - begin) >> 10);
+	printk(KERN_INFO "Freeing %s: %ldk freed\n", what, (end - begin) >> 10);
 }
 
 #ifdef CONFIG_BLK_DEV_INITRD
@@ -503,9 +489,6 @@ unsigned long pgd_current[NR_CPUS];
  */
 pgd_t swapper_pg_dir[_PTRS_PER_PGD] __page_aligned(_PGD_ORDER);
 #ifdef CONFIG_64BIT
-#ifdef MODULE_START
-pgd_t module_pg_dir[PTRS_PER_PGD] __page_aligned(PGD_ORDER);
-#endif
 pmd_t invalid_pmd_table[PTRS_PER_PMD] __page_aligned(PMD_ORDER);
 #endif
 pte_t invalid_pte_table[PTRS_PER_PTE] __page_aligned(PTE_ORDER);

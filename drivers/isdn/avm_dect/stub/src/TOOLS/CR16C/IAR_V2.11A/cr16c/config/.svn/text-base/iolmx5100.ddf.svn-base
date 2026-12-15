@@ -1,0 +1,139 @@
+;;-------------------------------------------------------------------------
+;;      Definitions of I/O Register description file,
+;;      Interrupt/Exeption vectors, Interrupt control registers,
+;;      I/O register reset values. 
+;;
+;;      Copyright 2001-2002 IAR Systems. All rights reserved.
+;;
+;;      $Revision: 1.15 $
+;;
+;;      $Id: iolmx5100.ddf 1.15 2004/06/08 07:53:19Z Mikael Patch $
+;;-------------------------------------------------------------------------
+
+
+;; Memory information ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; 
+;; Used to define address zones within the CR16C address space (Memory). 
+;;
+;;   Name      may be almost anything
+;;   AdrSpace  must be Memory
+;;   StartAdr  start of memory block
+;;   EndAdr    end of memory block
+;;   AccType   type of access, read-only (R) or read-write (RW)
+
+[Memory]
+;;        Name      AdrSpace  StartAdr    EndAdr     Acctype
+Memory0 = CodeFlash Memory    0x000000    0x03FFFF      R
+Memory1 = DataFlash Memory    0x0E0000    0x0E1FFF      RW
+Memory2 = BltData   Memory    0x0E8000    0x0E91FF      RW
+Memory3 = RAM       Memory    0x0EC000    0x0EE7FF      RW
+Memory4 = BltSeq    Memory    0x0EE800    0x0EEBFF      RW
+Memory5 = CAN       Memory    0x0EF000    0x0EF0FF      RW
+Memory6 = BltLLC    Memory    0x0EF180    0x0EF1FF      RW
+Memory7 = Zone1     Memory    0x400000    0x7FFFFF      RW
+Memory8 = Zone2     Memory    0x800000    0xFEFFFF      RW
+Memory9 = SFR       Memory    0xFF0000    0xFFFFFF      RW
+
+
+;; Program Start Address ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;
+;; The address where the simulator will start executing from after a
+;; reset can be defined in two ways:
+;;
+;; Fixed     Address
+;; Indirect  Address   sizeInBytes bitMask leftShift
+;; 
+;; Fixed means that the address defined will be loaded into the PC register 
+;; at reset.
+;; Indirect means that the address defined will be used as a memory address
+;; where the simulator will read the value and use that value for 
+;; calculating the correct PC. The following additional information is then 
+;; used:
+;;
+;;    sizeInBytes   the size of the value to read
+;;    bitMask       a bit mask used on the value
+;;    leftShift     how many positions the masked value shall be shifted
+;;                  to the left before the correct PC is obtained
+;;
+;; If no specification is done the default start address is 0.
+
+[ProgramStartAddress]
+;;      Fixed  Address
+Start = Fixed   0x00
+
+
+;; I/O Register description file ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+[SfrInclude]
+File = iolmx5100.sfr
+
+
+;; Interrupt definitions ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;
+;; The CR16C Simulator recognizes two formats of the interrupt description.
+;; The difference is how the interrupt priority is decided for the maskable 
+;; interrupts (Prio = 2). 
+;; 
+;; Format 1 has a fixed sub-priority where the interrupt with the highest
+;; vector number has the highest priority. Format 2 har a programmable 
+;; sub-priority read from a register, where the highest number has the 
+;; highest priority and 0 represents a disabled interrupt.
+;;
+;; For both types the non-maskable interrupt (NMI, Prio = 1) description has 
+;; a simpler syntax. For Format 1 NMI interrupts the EXNMI functionality 
+;; regarding ENLCK and EN enable bits are simulated. 
+;;
+;; Format 1: Id Fmt Vector Prio Enable Pending
+;; Format 2: Id Fmt Vector Prio Enable Pending SubPriority
+;;
+;;    Id          = Interupt 'name'
+;;    Fmt         = Either 1 or 2 depending on the H/W interrupt system
+;;    Vector      = Interrupt vector number (hex)
+;;    Prio        = Base priority (dec), 1 is highest priority
+;;    Enable      = The SFR register and enable bit(s)
+;;    Pending     = The SFR register and pending bit
+;;    SubPriority = The SFR register and sub-priority bits (only Format 2)
+;;
+;; The SFR register and bit description follows the standard syntax for bits,
+;; that is SFRNAME.BITNAME as defined in the SFR file (*.sfr). During the 
+;; interrupt description syntax check the system will verify that the given 
+;; SFRNAME.BITNAME exists, which means that the *.sfr file must be loaded
+;; without syntax errors into the debugger.
+
+[InterruptList]
+;;            Id        Fmt Vector Prio  Enable            Pending       
+Interrupt0  = NMI        1   0x01    1
+Interrupt1  = FLASH      1   0x11    2   IENAM0.IENA1      ISTAT0.IST1
+Interrupt2  = MIWU3      1   0x12    2   IENAM0.IENA2      ISTAT0.IST2
+Interrupt3  = MIWU2      1   0x13    2   IENAM0.IENA3      ISTAT0.IST3
+Interrupt4  = MIWU1      1   0x14    2   IENAM0.IENA4      ISTAT0.IST4
+Interrupt5  = MIWU0      1   0x15    2   IENAM0.IENA5      ISTAT0.IST5
+Interrupt6  = USART_CTS  1   0x16    2   IENAM0.IENA6      ISTAT0.IST6
+Interrupt7  = USART_TX   1   0x17    2   IENAM0.IENA7      ISTAT0.IST7
+Interrupt8  = MICROWIRE  1   0x18    2   IENAM0.IENA8      ISTAT0.IST8
+Interrupt9  = VTUD       1   0x19    2   IENAM0.IENA9      ISTAT0.IST9
+Interrupt10 = VTUC       1   0x1A    2   IENAM0.IENA10     ISTAT0.IST10
+Interrupt11 = VTUB       1   0x1B    2   IENAM0.IENA11     ISTAT0.IST11
+Interrupt12 = VTUA       1   0x1C    2   IENAM0.IENA12     ISTAT0.IST12
+Interrupt13 = TB         1   0x1D    2   IENAM0.IENA13     ISTAT0.IST13
+Interrupt14 = TA         1   0x1E    2   IENAM0.IENA14     ISTAT0.IST14
+Interrupt15 = ACCESS     1   0x1F    2   IENAM0.IENA15     ISTAT0.IST15
+Interrupt16 = PCM_CVSD   1   0x20    2   IENAM1.IENA16     ISTAT1.IST16
+Interrupt17 = USART_RX   1   0x21    2   IENAM1.IENA17     ISTAT1.IST17
+Interrupt18 = AUDIO      1   0x22    2   IENAM1.IENA18     ISTAT1.IST18
+Interrupt19 = CAN        1   0x23    2   IENAM1.IENA19     ISTAT1.IST19
+Interrupt20 = DMA3       1   0x24    2   IENAM1.IENA20     ISTAT1.IST20
+Interrupt21 = DMA2       1   0x25    2   IENAM1.IENA21     ISTAT1.IST21
+Interrupt22 = DMA1       1   0x26    2   IENAM1.IENA22     ISTAT1.IST22
+Interrupt23 = DMA0       1   0x27    2   IENAM1.IENA23     ISTAT1.IST23
+Interrupt24 = USB        1   0x28    2   IENAM1.IENA24     ISTAT1.IST24
+Interrupt25 = LLC5       1   0x29    2   IENAM1.IENA25     ISTAT1.IST25
+Interrupt26 = LLC4       1   0x2A    2   IENAM1.IENA26     ISTAT1.IST26
+Interrupt27 = LLC3       1   0x2B    2   IENAM1.IENA27     ISTAT1.IST27
+Interrupt28 = LLC2       1   0x2C    2   IENAM1.IENA28     ISTAT1.IST28
+Interrupt29 = LLC1       1   0x2D    2   IENAM1.IENA29     ISTAT1.IST29
+Interrupt30 = LLC0       1   0x2E    2   IENAM1.IENA30     ISTAT1.IST30
+Interrupt31 = RTI        1   0x2F    2   IENAM1.IENA31     ISTAT1.IST31
+
+
+;; End of file

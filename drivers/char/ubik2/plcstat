@@ -1,0 +1,27 @@
+# .bash_profile
+if [ -z "$4" ] ; then
+DATEI=EversSpinne8Khz_cut.pcm  
+STARTMSEC=0
+XDUMSEC=0
+B16KHZ="0"
+else
+DATEI=$1
+B16KHZ=$2
+STARTMSEC=$3
+XDUMSEC=$4
+fi
+if [ "$B16KHZ" == "1" ] ; then
+BOPTION=16000
+else
+BOPTION=8000
+fi
+gcc -Wall -ggdb -O0 pcmroute_fastplc.c -DPLC_TEST -DMAINTEST -o plc
+gcc -Wall -ggdb -O0 pcmroute_plc.c -DPLC_TEST -DMAINTEST -o plcorg
+echo -e "'$B16KHZ' $STARTMSEC $XDUMSEC"
+echo -e "./plc $DATEI $B16KHZ $STARTMSEC $XDUMSEC"
+./plc $DATEI $B16KHZ $STARTMSEC $XDUMSEC
+./plcorg $DATEI $B16KHZ $STARTMSEC $XDUMSEC
+echo -e "./pesq +$BOPTION $DATEI ..."
+wine pesq.exe +$BOPTION $DATEI plc_off.pcm      | grep P\.862.Prediction 
+wine pesq.exe +$BOPTION $DATEI plc_result.pcm      | grep P\.862.Prediction 
+wine pesq.exe +$BOPTION $DATEI plc_result_old.pcm  | grep  P\.862.Prediction 

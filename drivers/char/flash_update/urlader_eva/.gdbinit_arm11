@@ -1,0 +1,159 @@
+####################################################################################
+#
+####################################################################################
+#
+#set debug remote 1
+#set debug frame 1
+target remote 172.16.199.201:2001
+#monitor reset
+shell sleep 3
+
+set endian big
+
+# interner RAM 8k
+mem 0x00000000 0x2000 rw 32 nocache
+# mdio
+mem 0x03048000 0x03048200 rw 32 nocache
+# cpgmac
+mem 0x0304E000 0x0304E800 rw 32 nocache
+# ConfigRegister 
+mem 0x08600000 0x08691000 rw 32 nocache
+# DDR2 Control Register
+mem 0x20000000 0x20008000 rw 32 nocache  
+# Flash (CS0)
+mem 0x38000000 0x3A000000 rw 32 nocache
+# Memroymap serial Flash SPI0
+mem 0x48000000 0x49000000 rw 32 nocache
+# InterruptCtrl
+mem 0x50000000 0x50001000 rw 32 nocache
+# DDR2 RAM
+mem 0x80000000 0x90000000 rw 32 nocache
+# ROM
+mem 0xFFFF0000 0xFFFF2000 ro 32 nocache
+
+#source .pll_init
+####################################################################################
+define eva
+#    monitor reset halt
+    
+    delete breakpoints
+    restore arm1176_link.elf
+    symbol-file arm1176_link.elf
+
+#    set $cpsr=0x1df
+    set $pc = _start
+    tbreak c_entry
+end
+
+define pre
+    delete breakpoints
+    symbol-file tools/urlader_loader/urlader.795M.elf
+    tbreak main_flash
+end
+
+
+define asm_step
+ display /i $pc
+ display /x $r0
+ disassemble
+ stepi
+end
+
+####################################################################################
+define eva_old
+    delete breakpoints
+    restore arm_urlader.elf
+    symbol-file arm_urlader.elf
+    set $pc=_start
+    break c_entry
+end
+
+define kernel
+    delete breakpoints
+    restore vmlinux
+    symbol-file vmlinux
+    set $pc=_stext
+    set $r0=0
+    set $r1=901
+    set $cpsr=0x1f
+end
+####################################################################################
+define restart
+    set $pc=_stext
+    set $r0=0
+    set $r1=901
+    set $cpsr=0x1f
+end
+
+####################################################################################
+define erase_urlader
+    monitor erase 0x20000000 sector
+end
+
+####################################################################################
+define erase_envspace
+    monitor erase 0x203e0000 sector
+    monitor erase 0x203f0000 sector
+    monitor erase 0x203f2000 sector
+    monitor erase 0x203f4000 sector
+    monitor erase 0x203f6000 sector
+    monitor erase 0x203f8000 sector
+    monitor erase 0x203fa000 sector
+    monitor erase 0x203fc000 sector
+    monitor erase 0x203fe000 sector
+end
+
+####################################################################################
+define erase_kernel
+    monitor erase 0x20010000 sector
+    monitor erase 0x20020000 sector
+    monitor erase 0x20030000 sector
+    monitor erase 0x20040000 sector
+    monitor erase 0x20050000 sector
+    monitor erase 0x20050000 sector
+    monitor erase 0x20060000 sector
+    monitor erase 0x20070000 sector
+    monitor erase 0x20080000 sector
+    monitor erase 0x20090000 sector
+    monitor erase 0x200a0000 sector
+    monitor erase 0x200b0000 sector
+end
+
+####################################################################################
+define erase_bottom_urlader
+    monitor erase 0x20000000 sector
+    monitor erase 0x20002000 sector
+    monitor erase 0x20004000 sector
+    monitor erase 0x20006000 sector
+    monitor erase 0x20008000 sector
+    monitor erase 0x2000a000 sector
+    monitor erase 0x2000c000 sector
+    monitor erase 0x2000e000 sector
+end
+
+####################################################################################
+define program_urlader
+    monitor prog 0x20000000 gdb/arm_urlader.bin BIN
+end
+
+####################################################################################
+define program_config
+    monitor prog 0x20000580 gdb/arm_urlader_config.bin BIN
+end
+
+####################################################################################
+define queues
+    print free_Queue
+    print CPMAC_Rx_Queue
+    print CPMAC_Tx_Queue
+    print eth_Tx_Queue
+    print ip_Queue
+    print tcp_Queue
+    print ftp_Cmd_Queue
+    print ftp_Data_Queue
+    print timer_Queue
+end
+
+####################################################################################
+echo possible macros are: eva, restart, queues, erase_urlader, program_urlader\n\n
+echo ready\n

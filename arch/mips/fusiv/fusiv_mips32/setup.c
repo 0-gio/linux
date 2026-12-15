@@ -229,7 +229,7 @@ unsigned int avm_reset_status(void) {
             return 2;
         case 3:         /*--- POR ---*/
             return 0;
-        default:
+        default;
             return 0xff;    /*--- unknown Status ---*/
     }
 

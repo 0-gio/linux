@@ -1,0 +1,1246 @@
+
+;;-------------------------------------------------------------------------
+;; Definitions of Peripheral I/O registers and bits
+;;
+;; Copyright 2001-2005 IAR Systems. All rights reserved.
+;;
+;; $Revision: 1.2 ;-------------------------------------------------------------------------
+
+
+;; IO Register definitions
+;; Format:   tag = 'NAME', 'zone name', address, size in bytes, base, opt bit range
+
+ 
+
+[Sfr]
+
+;; Port registers
+
+sfr = "P0_IN_OUT_DATA_REG",             "Memory", 0xFFE020, 2, base=16
+sfr = "P0_IN_OUT_DATA_REG.P0_0_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=0
+sfr = "P0_IN_OUT_DATA_REG.P0_1_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=1
+sfr = "P0_IN_OUT_DATA_REG.P0_2_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=2
+sfr = "P0_IN_OUT_DATA_REG.P0_3_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=3
+sfr = "P0_IN_OUT_DATA_REG.P0_4_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=4
+sfr = "P0_IN_OUT_DATA_REG.P0_5_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=5
+sfr = "P0_IN_OUT_DATA_REG.P0_6_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=6
+sfr = "P0_IN_OUT_DATA_REG.P0_7_DATA",   "Memory", 0xFFE020, 2, base=16, bitRange=7
+
+sfr = "P0_SET_OUTPUT_DATA_REG",         "Memory", 0xFFE022, 2, base=16
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_0_SET", "Memory", 0xFFE022, 2, base=16, bitRange=0
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_1_SET", "Memory", 0xFFE022, 2, base=16, bitRange=1
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_2_SET", "Memory", 0xFFE022, 2, base=16, bitRange=2
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_3_SET", "Memory", 0xFFE022, 2, base=16, bitRange=3
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_4_SET", "Memory", 0xFFE022, 2, base=16, bitRange=4
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_5_SET", "Memory", 0xFFE022, 2, base=16, bitRange=5
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_6_SET", "Memory", 0xFFE022, 2, base=16, bitRange=6
+sfr = "P0_SET_OUTPUT_DATA_REG.P0_7_SET", "Memory", 0xFFE022, 2, base=16, bitRange=7
+
+sfr = "P0_RESET_OUTPUT_DATA_REG",       "Memory", 0xFFE024, 2, base=16
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_0_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=0
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_1_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=1
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_2_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=2
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_3_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=3
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_4_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=4
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_5_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=5
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_6_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=6
+sfr = "P0_RESET_OUTPUT_DATA_REG.P0_7_RESET", "Memory", 0xFFE024, 2, base=16, bitRange=7
+
+sfr = "P0_DIR_REG",                     "Memory", 0xFFE026, 2, base=16
+sfr = "P0_DIR_REG.P0_0_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=0
+sfr = "P0_DIR_REG.P0_1_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=1
+sfr = "P0_DIR_REG.P0_2_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=2
+sfr = "P0_DIR_REG.P0_3_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=3
+sfr = "P0_DIR_REG.P0_4_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=4
+sfr = "P0_DIR_REG.P0_5_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=5
+sfr = "P0_DIR_REG.P0_6_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=6
+sfr = "P0_DIR_REG.P0_7_DIR",            "Memory", 0xFFE026, 2, base=16, bitRange=7
+
+sfr = "P0_MODE_REG",                    "Memory", 0xFFE028, 2, base=16
+sfr = "P0_MODE_REG.UTX_EN",             "Memory", 0xFFE028, 2, base=16, bitRange=0
+sfr = "P0_MODE_REG.PCM_FSC1_EN",        "Memory", 0xFFE028, 2, base=16, bitRange=3
+sfr = "P0_MODE_REG.PCM_FSC0_EN",        "Memory", 0xFFE028, 2, base=16, bitRange=4
+sfr = "P0_MODE_REG.PCM_CLK_EN",         "Memory", 0xFFE028, 2, base=16, bitRange=5
+sfr = "P0_MODE_REG.PCM_DOUT_EN",        "Memory", 0xFFE028, 2, base=16, bitRange=6
+sfr = "P0_MODE_REG.PCM_DIDO",           "Memory", 0xFFE028, 2, base=16, bitRange=8
+
+sfr = "P0_ENV_REG",                     "Memory", 0xFFE02A, 2, base=16
+sfr = "P0_ENV_REG.BOOT",                "Memory", 0xFFE02A, 2, base=16, bitRange=0
+sfr = "P0_ENV_REG.ENV_REG1_1",          "Memory", 0xFFE02A, 2, base=16, bitRange=1
+sfr = "P0_ENV_REG.ENV_SDI",             "Memory", 0xFFE02A, 2, base=16, bitRange=2
+sfr = "P0_ENV_REG.ENV_REG_7_3",         "Memory", 0xFFE02A, 2, base=16, bitRange=3-7
+
+sfr = "P0_TEST_CTRL_REG",               "Memory", 0xFFE02C, 2, base=16
+
+sfr = "P0_UART_CTRL_REG",               "Memory", 0xFFE030, 2, base=16
+sfr = "P0_UART_CTRL_REG.UART_REN",      "Memory", 0xFFE030, 2, base=16, bitRange=0
+sfr = "P0_UART_CTRL_REG.UART_TEN",      "Memory", 0xFFE030, 2, base=16, bitRange=1
+sfr = "P0_UART_CTRL_REG.BAUDRATE",      "Memory", 0xFFE030, 2, base=16, bitRange=2-4
+sfr = "P0_UART_CTRL_REG.TI",            "Memory", 0xFFE030, 2, base=16, bitRange=5
+sfr = "P0_UART_CTRL_REG.RI",            "Memory", 0xFFE030, 2, base=16, bitRange=6
+sfr = "P0_UART_CTRL_REG.UART_MODE",     "Memory", 0xFFE030, 2, base=16, bitRange=7
+sfr = "P0_UART_CTRL_REG.IRDA_EN",       "Memory", 0xFFE030, 2, base=16, bitRange=8
+sfr = "P0_UART_CTRL_REG.INV_URX",       "Memory", 0xFFE030, 2, base=16, bitRange=9
+sfr = "P0_UART_CTRL_REG.INV_UTX",       "Memory", 0xFFE030, 2, base=16, bitRange=10
+
+sfr = "P0_UART_RX_TX_REG",              "Memory", 0xFFE032, 2, base=16, bitRange=0-7
+
+sfr = "P0_CLEAR_TX_INT_REG",            "Memory", 0xFFE034, 2, base=16, bitRange=0-7
+
+sfr = "P0_CLEAR_RX_INT_REG",            "Memory", 0xFFE036, 2, base=16, bitRange=0-7
+
+sfr = "P0_UART_ERROR_REG",              "Memory", 0xFFE038, 2, base=16
+sfr = "P0_UART_ERROR_REG.PAR_STATUS",   "Memory", 0xFFE038, 2, base=16, bitRange=0
+sfr = "P0_UART_ERROR_REG.DMA_PARITY_ERROR", "Memory", 0xFFE038, 2, base=16, bitRange=1
+
+sfr = "P1_IN_OUT_DATA_REG",             "Memory", 0xFFE050, 2, base=16
+sfr = "P1_IN_OUT_DATA_REG.P1_0_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=0
+sfr = "P1_IN_OUT_DATA_REG.P1_1_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=1
+sfr = "P1_IN_OUT_DATA_REG.P1_2_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=2
+sfr = "P1_IN_OUT_DATA_REG.P1_3_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=3
+sfr = "P1_IN_OUT_DATA_REG.P1_4_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=4
+sfr = "P1_IN_OUT_DATA_REG.P1_5_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=5
+sfr = "P1_IN_OUT_DATA_REG.P1_6_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=6
+sfr = "P1_IN_OUT_DATA_REG.P1_7_DATA",   "Memory", 0xFFE050, 2, base=16, bitRange=7
+
+sfr = "P1_SET_OUTPUT_DATA_REG",         "Memory", 0xFFE052, 2, base=16
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_0_SET", "Memory", 0xFFE052, 2, base=16, bitRange=0
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_1_SET", "Memory", 0xFFE052, 2, base=16, bitRange=1
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_2_SET", "Memory", 0xFFE052, 2, base=16, bitRange=2
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_3_SET", "Memory", 0xFFE052, 2, base=16, bitRange=3
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_4_SET", "Memory", 0xFFE052, 2, base=16, bitRange=4
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_5_SET", "Memory", 0xFFE052, 2, base=16, bitRange=5
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_6_SET", "Memory", 0xFFE052, 2, base=16, bitRange=6
+sfr = "P1_SET_OUTPUT_DATA_REG.P1_7_SET", "Memory", 0xFFE052, 2, base=16, bitRange=7
+
+sfr = "P1_RESET_OUTPUT_DATA_REG",       "Memory", 0xFFE054, 2, base=16
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_0_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=0
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_1_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=1
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_2_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=2
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_3_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=3
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_4_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=4
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_5_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=5
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_6_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=6
+sfr = "P1_RESET_OUTPUT_DATA_REG.P1_7_RESET", "Memory", 0xFFE054, 2, base=16, bitRange=7
+
+sfr = "P1_DIR_REG",                     "Memory", 0xFFE056, 2, base=16
+sfr = "P1_DIR_REG.P1_0_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=0
+sfr = "P1_DIR_REG.P1_1_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=1
+sfr = "P1_DIR_REG.P1_2_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=2
+sfr = "P1_DIR_REG.P1_3_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=3
+sfr = "P1_DIR_REG.P1_4_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=4
+sfr = "P1_DIR_REG.P1_5_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=5
+sfr = "P1_DIR_REG.P1_6_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=6
+sfr = "P1_DIR_REG.P1_7_DIR",            "Memory", 0xFFE056, 2, base=16, bitRange=7
+
+sfr = "P1_MODE_REG",                    "Memory", 0xFFE058, 2, base=16
+sfr = "P1_MODE_REG.DACK0_EN",           "Memory", 0xFFE058, 2, base=16, bitRange=0
+sfr = "P1_MODE_REG.ACS1_EN",            "Memory", 0xFFE058, 2, base=16, bitRange=1
+sfr = "P1_MODE_REG.DACK1_EN",           "Memory", 0xFFE058, 2, base=16, bitRange=2
+sfr = "P1_MODE_REG.ACS2_EN",            "Memory", 0xFFE058, 2, base=16, bitRange=3
+sfr = "P1_MODE_REG.HOLD_EN",            "Memory", 0xFFE058, 2, base=16, bitRange=4
+sfr = "P1_MODE_REG.HACK_EN",            "Memory", 0xFFE058, 2, base=16, bitRange=5
+
+sfr = "P1_INT_EN_REG",                  "Memory", 0xFFE05A, 2, base=16
+sfr = "P1_INT_EN_REG.P10_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=0
+sfr = "P1_INT_EN_REG.P11_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=1
+sfr = "P1_INT_EN_REG.P12_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=2
+sfr = "P1_INT_EN_REG.P13_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=3
+sfr = "P1_INT_EN_REG.P14_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=4
+sfr = "P1_INT_EN_REG.P15_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=5
+sfr = "P1_INT_EN_REG.P16_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=6
+sfr = "P1_INT_EN_REG.P17_INT_EN",       "Memory", 0xFFE05A, 2, base=16, bitRange=7
+sfr = "P1_INT_EN_REG.P10_CTRL",         "Memory", 0xFFE05A, 2, base=16, bitRange=8-10
+sfr = "P1_INT_EN_REG.P12_CTRL",         "Memory", 0xFFE05A, 2, base=16, bitRange=11-13
+
+sfr = "P1_DEBOUNCE_REG",                "Memory", 0xFFE05C, 2, base=16
+sfr = "P1_DEBOUNCE_REG.BOUNCE_2_0",     "Memory", 0xFFE05C, 2, base=16, bitRange=0-2
+sfr = "P1_DEBOUNCE_REG.PON_CTRL",       "Memory", 0xFFE05C, 2, base=16, bitRange=6
+sfr = "P1_DEBOUNCE_REG.CHARGE_CTRL",    "Memory", 0xFFE05C, 2, base=16, bitRange=7
+
+sfr = "P2_IN_OUT_DATA_REG",             "Memory", 0xFFE070, 2, base=16
+sfr = "P2_IN_OUT_DATA_REG.P2_0_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=0
+sfr = "P2_IN_OUT_DATA_REG.P2_1_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=1
+sfr = "P2_IN_OUT_DATA_REG.P2_2_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=2
+sfr = "P2_IN_OUT_DATA_REG.P2_3_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=3
+sfr = "P2_IN_OUT_DATA_REG.P2_4_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=4
+sfr = "P2_IN_OUT_DATA_REG.P2_5_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=5
+sfr = "P2_IN_OUT_DATA_REG.P2_6_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=6
+sfr = "P2_IN_OUT_DATA_REG.P2_7_DATA",   "Memory", 0xFFE070, 2, base=16, bitRange=7
+
+sfr = "P2_SET_OUTPUT_DATA_REG",         "Memory", 0xFFE072, 2, base=16
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_0_SET", "Memory", 0xFFE072, 2, base=16, bitRange=0
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_1_SET", "Memory", 0xFFE072, 2, base=16, bitRange=1
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_2_SET", "Memory", 0xFFE072, 2, base=16, bitRange=2
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_3_SET", "Memory", 0xFFE072, 2, base=16, bitRange=3
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_4_SET", "Memory", 0xFFE072, 2, base=16, bitRange=4
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_5_SET", "Memory", 0xFFE072, 2, base=16, bitRange=5
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_6_SET", "Memory", 0xFFE072, 2, base=16, bitRange=6
+sfr = "P2_SET_OUTPUT_DATA_REG.P2_7_SET", "Memory", 0xFFE072, 2, base=16, bitRange=7
+
+sfr = "P2_RESET_OUTPUT_DATA_REG",       "Memory", 0xFFE074, 2, base=16
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_0_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=0
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_1_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=1
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_2_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=2
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_3_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=3
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_4_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=4
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_5_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=5
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_6_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=6
+sfr = "P2_RESET_OUTPUT_DATA_REG.P2_7_RESET", "Memory", 0xFFE074, 2, base=16, bitRange=7
+
+sfr = "P2_DIR_REG",                     "Memory", 0xFFE076, 2, base=16
+sfr = "P2_DIR_REG.P2_0_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=0
+sfr = "P2_DIR_REG.P2_1_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=1
+sfr = "P2_DIR_REG.P2_2_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=2
+sfr = "P2_DIR_REG.P2_3_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=3
+sfr = "P2_DIR_REG.P2_4_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=4
+sfr = "P2_DIR_REG.P2_5_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=5
+sfr = "P2_DIR_REG.P2_6_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=6
+sfr = "P2_DIR_REG.P2_7_DIR",            "Memory", 0xFFE076, 2, base=16, bitRange=7
+
+sfr = "P2_MODE_REG",                    "Memory", 0xFFE078, 2, base=16
+sfr = "P2_MODE_REG.PWM_MODE",           "Memory", 0xFFE078, 2, base=16, bitRange=0-1
+sfr = "P2_MODE_REG.SCK_SEL",            "Memory", 0xFFE078, 2, base=16, bitRange=2
+sfr = "P2_MODE_REG.SCK_NUM",            "Memory", 0xFFE078, 2, base=16, bitRange=3
+sfr = "P2_MODE_REG.SDA_MODE",           "Memory", 0xFFE078, 2, base=16, bitRange=4
+
+sfr = "BAT_CTRL_REG",                   "Memory", 0xFFE07A, 2, base=16
+sfr = "BAT_CTRL_REG.REG_ON",            "Memory", 0xFFE07A, 2, base=16, bitRange=0
+sfr = "BAT_CTRL_REG.LD01_ON",           "Memory", 0xFFE07A, 2, base=16, bitRange=1
+sfr = "BAT_CTRL_REG.DC_VOUT",           "Memory", 0xFFE07A, 2, base=16, bitRange=2-3
+sfr = "BAT_CTRL_REG.LPM",               "Memory", 0xFFE07A, 2, base=16, bitRange=4
+sfr = "BAT_CTRL_REG.CHARGE_STOP",       "Memory", 0xFFE07A, 2, base=16, bitRange=5-6
+sfr = "BAT_CTRL_REG.POW_CLK_SEL",       "Memory", 0xFFE07A, 2, base=16, bitRange=7-9
+sfr = "BAT_CTRL_REG.DC_V_CTRL",         "Memory", 0xFFE07A, 2, base=16, bitRange=10
+sfr = "BAT_CTRL_REG.DC_ON",             "Memory", 0xFFE07A, 2, base=16, bitRange=11
+
+sfr = "BANDGAP_REG",                    "Memory", 0xFFE07C, 2, base=16
+sfr = "BANDGAP_REG.BANDGAP",            "Memory", 0xFFE07C, 2, base=16, bitRange=0-3
+sfr = "BANDGAP_REG.BG_VOLT",            "Memory", 0xFFE07C, 2, base=16, bitRange=4-5
+sfr = "BANDGAP_REG.BG_CUR",             "Memory", 0xFFE07C, 2, base=16, bitRange=6-8
+
+sfr = "P2_ACCESS_OUT_REG",              "Memory", 0xFFE080, 2, base=16, bitRange=0-7
+
+sfr = "ACCESS2_IN_OUT_REG",             "Memory", 0xFFE082, 2, base=16
+
+sfr = "ACCESS2_CTRL_REG",               "Memory", 0xFFE084, 2, base=16
+sfr = "ACCESS2_CTRL_REG.EN_ACCESS_BUS2", "Memory", 0xFFE084, 2, base=16, bitRange=0
+sfr = "ACCESS2_CTRL_REG.ACKn",          "Memory", 0xFFE084, 2, base=16, bitRange=1
+sfr = "ACCESS2_CTRL_REG.SCL_VAL",       "Memory", 0xFFE084, 2, base=16, bitRange=2
+sfr = "ACCESS2_CTRL_REG.SDA_VAL",       "Memory", 0xFFE084, 2, base=16, bitRange=3
+sfr = "ACCESS2_CTRL_REG.ACCESS1_INT",   "Memory", 0xFFE084, 2, base=16, bitRange=4
+sfr = "ACCESS2_CTRL_REG.ACCESS2_INT",   "Memory", 0xFFE084, 2, base=16, bitRange=5
+sfr = "ACCESS2_CTRL_REG.EN_ACCESS1_INT", "Memory", 0xFFE084, 2, base=16, bitRange=6
+sfr = "ACCESS2_CTRL_REG.EN_ACCESS2_INT", "Memory", 0xFFE084, 2, base=16, bitRange=7
+
+sfr = "CLEAR_P2_ACCESS_INT_REG",        "Memory", 0xFFE086, 2, base=16, bitRange=0-7
+
+sfr = "CLEAR_ACCESS2_INT_REG",          "Memory", 0xFFE088, 2, base=16, bitRange=0-7
+
+sfr = "SPI_CTRL_REG",                   "Memory", 0xFFE090, 2, base=16
+sfr = "SPI_CTRL_REG.SPI_ON",            "Memory", 0xFFE090, 2, base=16, bitRange=0
+sfr = "SPI_CTRL_REG.SPI_PHA",           "Memory", 0xFFE090, 2, base=16, bitRange=1
+sfr = "SPI_CTRL_REG.SPI_POL",           "Memory", 0xFFE090, 2, base=16, bitRange=2
+sfr = "SPI_CTRL_REG.SPI_CLK",           "Memory", 0xFFE090, 2, base=16, bitRange=3-4
+sfr = "SPI_CTRL_REG.SPI_DO",            "Memory", 0xFFE090, 2, base=16, bitRange=5
+sfr = "SPI_CTRL_REG.SPI_SMN",           "Memory", 0xFFE090, 2, base=16, bitRange=6
+sfr = "SPI_CTRL_REG.SPI_WORD",          "Memory", 0xFFE090, 2, base=16, bitRange=7-8
+
+sfr = "SPI0_RX_TX_REG",                 "Memory", 0xFFE092, 2, base=16
+
+sfr = "SPI1_RX_TX_REG",                 "Memory", 0xFFE094, 2, base=16
+
+sfr = "P3_IN_OUT_DATA_REG",             "Memory", 0xFFE0A0, 2, base=16
+sfr = "P3_IN_OUT_DATA_REG.P3_0_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=0
+sfr = "P3_IN_OUT_DATA_REG.P3_1_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=1
+sfr = "P3_IN_OUT_DATA_REG.P3_2_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=2
+sfr = "P3_IN_OUT_DATA_REG.P3_3_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=3
+sfr = "P3_IN_OUT_DATA_REG.P3_4_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=4
+sfr = "P3_IN_OUT_DATA_REG.P3_5_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=5
+sfr = "P3_IN_OUT_DATA_REG.P3_6_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=6
+sfr = "P3_IN_OUT_DATA_REG.P3_7_DATA",   "Memory", 0xFFE0A0, 2, base=16, bitRange=7
+
+sfr = "P3_SET_OUTPUT_DATA_REG",         "Memory", 0xFFE0A2, 2, base=16
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_0_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=0
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_1_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=1
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_2_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=2
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_3_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=3
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_4_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=4
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_5_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=5
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_6_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=6
+sfr = "P3_SET_OUTPUT_DATA_REG.P3_7_SET", "Memory", 0xFFE0A2, 2, base=16, bitRange=7
+
+sfr = "P3_RESET_OUTPUT_DATA_REG",       "Memory", 0xFFE0A4, 2, base=16
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_0_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=0
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_1_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=1
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_2_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=2
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_3_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=3
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_4_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=4
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_5_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=5
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_6_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=6
+sfr = "P3_RESET_OUTPUT_DATA_REG.P3_7_RESET", "Memory", 0xFFE0A4, 2, base=16, bitRange=7
+
+sfr = "P3_DIR_REG",                     "Memory", 0xFFE0A6, 2, base=16
+sfr = "P3_DIR_REG.P3_0_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=0
+sfr = "P3_DIR_REG.P3_1_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=1
+sfr = "P3_DIR_REG.P3_2_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=2
+sfr = "P3_DIR_REG.P3_3_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=3
+sfr = "P3_DIR_REG.P3_4_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=4
+sfr = "P3_DIR_REG.P3_5_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=5
+sfr = "P3_DIR_REG.P3_6_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=6
+sfr = "P3_DIR_REG.P3_7_DIR",            "Memory", 0xFFE0A6, 2, base=16, bitRange=7
+
+sfr = "P3_MODE_REG",                    "Memory", 0xFFE0A8, 2, base=16
+sfr = "P3_MODE_REG.P30_MODE",           "Memory", 0xFFE0A8, 2, base=16, bitRange=0
+sfr = "P3_MODE_REG.P3_I_MODE",          "Memory", 0xFFE0A8, 2, base=16, bitRange=1-7
+
+;; MEM CONFIG registers
+
+sfr = "MEM_CONFIG_REG",                 "Memory", 0xFFE124, 2, base=16
+sfr = "MEM_CONFIG_REG.BITFLD_TOTAL_FLASH_SIZE", "Memory", 0xFFE124, 2, base=16, bitRange=0-3
+sfr = "MEM_CONFIG_REG.BITFLD_DATA_FLASH", "Memory", 0xFFE124, 2, base=16, bitRange=4
+sfr = "MEM_CONFIG_REG.BITFLD_EXT_MEMORY", "Memory", 0xFFE124, 2, base=16, bitRange=5
+sfr = "MEM_CONFIG_REG.BITFLD_INT_ROM_SIZE", "Memory", 0xFFE124, 2, base=16, bitRange=6-9
+sfr = "MEM_CONFIG_REG.BITFLD_AD0_PD",   "Memory", 0xFFE124, 2, base=16, bitRange=10
+
+;; AD/DA registers
+
+sfr = "AD_CTRL_REG",                    "Memory", 0xFFE0B0, 2, base=16
+sfr = "AD_CTRL_REG.ADC_START",          "Memory", 0xFFE0B0, 2, base=16, bitRange=0
+sfr = "AD_CTRL_REG.DAC_PD",             "Memory", 0xFFE0B0, 2, base=16, bitRange=1
+sfr = "AD_CTRL_REG.SCALER_ON",          "Memory", 0xFFE0B0, 2, base=16, bitRange=2
+sfr = "AD_CTRL_REG.ADC_IN_3_0",         "Memory", 0xFFE0B0, 2, base=16, bitRange=3-6
+sfr = "AD_CTRL_REG.ADC_TEST",           "Memory", 0xFFE0B0, 2, base=16, bitRange=7
+
+sfr = "ADC_REG",                        "Memory", 0xFFE0B2, 2, base=16
+sfr = "ADC_REG.ADC_DAC",                "Memory", 0xFFE0B2, 2, base=16, bitRange=0-7
+
+sfr = "FREQ_TRIM_REG",                  "Memory", 0xFFE0B4, 2, base=16
+sfr = "FREQ_TRIM_REG.FINE_ADJ",         "Memory", 0xFFE0B4, 2, base=16, bitRange=0-4
+sfr = "FREQ_TRIM_REG.COARSE_ADJ",       "Memory", 0xFFE0B4, 2, base=16, bitRange=5-7
+sfr = "FREQ_TRIM_REG.CL_SEL",           "Memory", 0xFFE0B4, 2, base=16, bitRange=8
+sfr = "FREQ_TRIM_REG.OSC_OK",           "Memory", 0xFFE0B4, 2, base=16, bitRange=9
+
+sfr = "DAC_REG",                        "Memory", 0xFFE0B6, 2, base=16, bitRange=0-7
+
+;; Tone registers
+
+sfr = "TONE_CTRL1_REG",                 "Memory", 0xFFE0C0, 2, base=16
+sfr = "TONE_CTRL1_REG.GATESRC1",        "Memory", 0xFFE0C0, 2, base=16, bitRange=0-1
+sfr = "TONE_CTRL1_REG.CLKSRC1",         "Memory", 0xFFE0C0, 2, base=16, bitRange=2-3
+sfr = "TONE_CTRL1_REG.TIMER_RELOAD1",   "Memory", 0xFFE0C0, 2, base=16, bitRange=4-7
+sfr = "TONE_CTRL1_REG.CT1_INT",         "Memory", 0xFFE0C0, 2, base=16, bitRange=8
+sfr = "TONE_CTRL1_REG.MCT1_INT",        "Memory", 0xFFE0C0, 2, base=16, bitRange=9
+
+sfr = "TONE_COUNTER1_REG",              "Memory", 0xFFE0C2, 2, base=16
+
+sfr = "TONE_LATCH1_REG",                "Memory", 0xFFE0C4, 2, base=16
+
+sfr = "TONE_CLEAR_INT1_REG",            "Memory", 0xFFE0C6 , 2, base=16
+
+sfr = "TONE_CTRL2_REG",                 "Memory", 0xFFE0C8, 2, base=16
+sfr = "TONE_CTRL2_REG.GATESRC2",        "Memory", 0xFFE0C8, 2, base=16, bitRange=0-1
+sfr = "TONE_CTRL2_REG.CLKSRC2",         "Memory", 0xFFE0C8, 2, base=16, bitRange=2-3
+sfr = "TONE_CTRL2_REG.TIMER_RELOAD2",   "Memory", 0xFFE0C8, 2, base=16, bitRange=4-7
+sfr = "TONE_CTRL2_REG.CT2_INT",         "Memory", 0xFFE0C8, 2, base=16, bitRange=8
+sfr = "TONE_CTRL2_REG.MCT2_INT",        "Memory", 0xFFE0C8, 2, base=16, bitRange=9
+
+sfr = "TONE_COUNTER2_REG",              "Memory", 0xFFE0CA, 2, base=16
+
+sfr = "TONE_LATCH2_REG",                "Memory", 0xFFE0CC, 2, base=16
+
+sfr = "TONE_CLEAR_INT2_REG",            "Memory", 0xFFE0CE , 2, base=16
+
+sfr = "TIMER0_ON_REG",                  "Memory", 0xFFE0D0, 2, base=16
+
+sfr = "TIMER0_RELOAD_M_REG",            "Memory", 0xFFE0D2, 2, base=16
+
+sfr = "TIMER0_RELOAD_N_REG",            "Memory", 0xFFE0D4, 2, base=16
+
+sfr = "TIMER1_RELOAD_M_REG",            "Memory", 0xFFE0D6, 2, base=16
+
+sfr = "TIMER1_RELOAD_N_REG",            "Memory", 0xFFE0D8, 2, base=16
+
+sfr = "TIMER_CTRL_REG",                 "Memory", 0xFFE0DA, 2, base=16
+sfr = "TIMER_CTRL_REG.TIM0_CTRL",       "Memory", 0xFFE0DA, 2, base=16, bitRange=0
+sfr = "TIMER_CTRL_REG.TIM1_CTRL",       "Memory", 0xFFE0DA, 2, base=16, bitRange=1
+sfr = "TIMER_CTRL_REG.CLK_CTRL0",       "Memory", 0xFFE0DA, 2, base=16, bitRange=2
+sfr = "TIMER_CTRL_REG.CLK_CTRL1",       "Memory", 0xFFE0DA, 2, base=16, bitRange=3
+sfr = "TIMER_CTRL_REG.WDOG_CTRL",       "Memory", 0xFFE0DA, 2, base=16, bitRange=4
+sfr = "TIMER_CTRL_REG.TIM1_MODE",       "Memory", 0xFFE0DA, 2, base=16, bitRange=5
+sfr = "TIMER_CTRL_REG.CLK_DIV8",        "Memory", 0xFFE0DA, 2, base=16, bitRange=6
+
+sfr = "WATCHDOG_REG",                   "Memory", 0xFFE0E0, 2, base=16, bitRange=0-7
+
+;; SBI registers
+
+sfr = "BAT_STATUS_REG",                 "Memory", 0xFFE100, 2, base=16
+sfr = "BAT_STATUS_REG.VBAT3_STS",       "Memory", 0xFFE100, 2, base=16, bitRange=0
+sfr = "BAT_STATUS_REG.PON_STS",         "Memory", 0xFFE100, 2, base=16, bitRange=1
+sfr = "BAT_STATUS_REG.CHARGE_STS",      "Memory", 0xFFE100, 2, base=16, bitRange=2
+sfr = "BAT_STATUS_REG.P2_6_STATUS",     "Memory", 0xFFE100, 2, base=16, bitRange=3
+
+sfr = "CLK_DIV_REG",                    "Memory", 0xFFE102, 2, base=16
+sfr = "CLK_DIV_REG.CLK_DIV",            "Memory", 0xFFE102, 2, base=16, bitRange=0-2
+sfr = "CLK_DIV_REG.SCLK_SEL",           "Memory", 0xFFE102, 2, base=16, bitRange=3
+sfr = "CLK_DIV_REG.PTRD",               "Memory", 0xFFE102, 2, base=16, bitRange=4
+
+sfr = "SET_FREEZE_REG",                 "Memory", 0xFFE104, 2, base=16
+sfr = "SET_FREEZE_REG.FRZ_DIP",         "Memory", 0xFFE104, 2, base=16, bitRange=0
+sfr = "SET_FREEZE_REG.FRZ_TIM0",        "Memory", 0xFFE104, 2, base=16, bitRange=1
+sfr = "SET_FREEZE_REG.FRZ_TIM1",        "Memory", 0xFFE104, 2, base=16, bitRange=2
+sfr = "SET_FREEZE_REG.FRZ_WDOG",        "Memory", 0xFFE104, 2, base=16, bitRange=3
+sfr = "SET_FREEZE_REG.FRZ_DMA0",        "Memory", 0xFFE104, 2, base=16, bitRange=4
+sfr = "SET_FREEZE_REG.FRZ_DMA1",        "Memory", 0xFFE104, 2, base=16, bitRange=5
+sfr = "SET_FREEZE_REG.FRZ_DMA2",        "Memory", 0xFFE104, 2, base=16, bitRange=6
+sfr = "SET_FREEZE_REG.FRZ_DMA3",        "Memory", 0xFFE104, 2, base=16, bitRange=7
+
+sfr = "RESET_FREEZE_REG",               "Memory", 0xFFE106, 2, base=16
+sfr = "RESET_FREEZE_REG.FRZ_DIP",       "Memory", 0xFFE106, 2, base=16, bitRange=0
+sfr = "RESET_FREEZE_REG.FRZ_TIM0",      "Memory", 0xFFE106, 2, base=16, bitRange=1
+sfr = "RESET_FREEZE_REG.FRZ_TIM1",      "Memory", 0xFFE106, 2, base=16, bitRange=2
+sfr = "RESET_FREEZE_REG.FRZ_WDOG",      "Memory", 0xFFE106, 2, base=16, bitRange=3
+sfr = "RESET_FREEZE_REG.FRZ_DMA0",      "Memory", 0xFFE106, 2, base=16, bitRange=4
+sfr = "RESET_FREEZE_REG.FRZ_DMA1",      "Memory", 0xFFE106, 2, base=16, bitRange=5
+sfr = "RESET_FREEZE_REG.FRZ_DMA2",      "Memory", 0xFFE106, 2, base=16, bitRange=6
+sfr = "RESET_FREEZE_REG.FRZ_DMA3",      "Memory", 0xFFE106, 2, base=16, bitRange=7
+
+sfr = "DEBUG_REG",                      "Memory", 0xFFE108, 2, base=16
+sfr = "DEBUG_REG.CLK100_EDGE",          "Memory", 0xFFE108, 2, base=16, bitRange=0
+sfr = "DEBUG_REG.CLK100_NEG",           "Memory", 0xFFE108, 2, base=16, bitRange=1
+sfr = "DEBUG_REG.CLK100_POS",           "Memory", 0xFFE108, 2, base=16, bitRange=2
+sfr = "DEBUG_REG.CLK100_SRC",           "Memory", 0xFFE108, 2, base=16, bitRange=3
+sfr = "DEBUG_REG.ENV_B01",              "Memory", 0xFFE108, 2, base=16, bitRange=4
+sfr = "DEBUG_REG.READY_MI",             "Memory", 0xFFE108, 2, base=16, bitRange=5-6
+sfr = "DEBUG_REG.SW_RESET",             "Memory", 0xFFE108, 2, base=16, bitRange=7
+sfr = "DEBUG_REG.MODE0_PD",             "Memory", 0xFFE108, 2, base=16, bitRange=8
+sfr = "DEBUG_REG.EN_BURST",             "Memory", 0xFFE108, 2, base=16, bitRange=9
+sfr = "DEBUG_REG.EN_DMACK",             "Memory", 0xFFE108, 2, base=16, bitRange=10
+sfr = "DEBUG_REG.INT_FLASH1",           "Memory", 0xFFE108, 2, base=16, bitRange=11-12
+
+sfr = "ACS0_CTRL_REG",                  "Memory", 0xFFE110, 2, base=16
+sfr = "ACS0_CTRL_REG.HRD",              "Memory", 0xFFE110, 2, base=16, bitRange=0
+sfr = "ACS0_CTRL_REG.HWR",              "Memory", 0xFFE110, 2, base=16, bitRange=1
+sfr = "ACS0_CTRL_REG.SRD",              "Memory", 0xFFE110, 2, base=16, bitRange=2
+sfr = "ACS0_CTRL_REG.SWR",              "Memory", 0xFFE110, 2, base=16, bitRange=3
+sfr = "ACS0_CTRL_REG.IPST",             "Memory", 0xFFE110, 2, base=16, bitRange=4
+sfr = "ACS0_CTRL_REG.LW",               "Memory", 0xFFE110, 2, base=16, bitRange=5
+sfr = "ACS0_CTRL_REG.W",                "Memory", 0xFFE110, 2, base=16, bitRange=6-8
+sfr = "ACS0_CTRL_REG.PRDY",             "Memory", 0xFFE110, 2, base=16, bitRange=9
+
+sfr = "ACS1_CTRL_REG",                  "Memory", 0xFFE112, 2, base=16
+sfr = "ACS1_CTRL_REG.HRD",              "Memory", 0xFFE112, 2, base=16, bitRange=0
+sfr = "ACS1_CTRL_REG.HWR",              "Memory", 0xFFE112, 2, base=16, bitRange=1
+sfr = "ACS1_CTRL_REG.SRD",              "Memory", 0xFFE112, 2, base=16, bitRange=2
+sfr = "ACS1_CTRL_REG.SWR",              "Memory", 0xFFE112, 2, base=16, bitRange=3
+sfr = "ACS1_CTRL_REG.IPST",             "Memory", 0xFFE112, 2, base=16, bitRange=4
+sfr = "ACS1_CTRL_REG.LW",               "Memory", 0xFFE112, 2, base=16, bitRange=5
+sfr = "ACS1_CTRL_REG.W",                "Memory", 0xFFE112, 2, base=16, bitRange=6-8
+sfr = "ACS1_CTRL_REG.PRDY",             "Memory", 0xFFE112, 2, base=16, bitRange=9
+
+sfr = "ACS2_CTRL_REG",                  "Memory", 0xFFE114, 2, base=16
+sfr = "ACS2_CTRL_REG.HRD",              "Memory", 0xFFE114, 2, base=16, bitRange=0
+sfr = "ACS2_CTRL_REG.HWR",              "Memory", 0xFFE114, 2, base=16, bitRange=1
+sfr = "ACS2_CTRL_REG.SRD",              "Memory", 0xFFE114, 2, base=16, bitRange=2
+sfr = "ACS2_CTRL_REG.SWR",              "Memory", 0xFFE114, 2, base=16, bitRange=3
+sfr = "ACS2_CTRL_REG.IPST",             "Memory", 0xFFE114, 2, base=16, bitRange=4
+sfr = "ACS2_CTRL_REG.LW",               "Memory", 0xFFE114, 2, base=16, bitRange=5
+sfr = "ACS2_CTRL_REG.W",                "Memory", 0xFFE114, 2, base=16, bitRange=6-8
+sfr = "ACS2_CTRL_REG.PRDY",             "Memory", 0xFFE114, 2, base=16, bitRange=9
+
+sfr = "ACS3_CTRL_REG",                  "Memory", 0xFFE122, 2, base=16
+sfr = "ACS3_CTRL_REG.HRD",              "Memory", 0xFFE122, 2, base=16, bitRange=0
+sfr = "ACS3_CTRL_REG.HWR",              "Memory", 0xFFE122, 2, base=16, bitRange=1
+sfr = "ACS3_CTRL_REG.SRD",              "Memory", 0xFFE122, 2, base=16, bitRange=2
+sfr = "ACS3_CTRL_REG.SWR",              "Memory", 0xFFE122, 2, base=16, bitRange=3
+sfr = "ACS3_CTRL_REG.IPST",             "Memory", 0xFFE122, 2, base=16, bitRange=4
+sfr = "ACS3_CTRL_REG.LW",               "Memory", 0xFFE122, 2, base=16, bitRange=5
+sfr = "ACS3_CTRL_REG.W",                "Memory", 0xFFE122, 2, base=16, bitRange=6-8
+sfr = "ACS3_CTRL_REG.PRDY",             "Memory", 0xFFE122, 2, base=16, bitRange=9
+
+sfr = "ACS0_LOW_REG",                   "Memory", 0xFFE116, 2, base=16, bitRange=0-11
+
+sfr = "ACS0_HIGH_REG",                  "Memory", 0xFFE118, 2, base=16, bitRange=0-11
+
+sfr = "ACS1_LOW_REG",                   "Memory", 0xFFE11A, 2, base=16, bitRange=0-11
+
+sfr = "ACS1_HIGH_REG",                  "Memory", 0xFFE11C, 2, base=16, bitRange=0-11
+
+sfr = "ACS2_LOW_REG",                   "Memory", 0xFFE11E, 2, base=16, bitRange=0-11
+
+sfr = "ACS2_HIGH_REG",                  "Memory", 0xFFE120, 2, base=16, bitRange=0-11
+
+sfr = "PC_START_REG",                   "Memory", 0xFFE20A, 2, base=16, bitRange=0-11
+
+;; Flash registers
+
+sfr = "FLASH_CNTR_REG",                 "Memory", 0xFFE130, 2, base=16
+sfr = "FLASH_CNTR_REG.PROG_MODE",       "Memory", 0xFFE130, 2, base=16, bitRange=0-1
+sfr = "FLASH_CNTR_REG.FLASH_SEL2",      "Memory", 0xFFE130, 2, base=16, bitRange=2
+sfr = "FLASH_CNTR_REG.FLASH_SEL1",      "Memory", 0xFFE130, 2, base=16, bitRange=3
+sfr = "FLASH_CNTR_REG.PROG_WRS",        "Memory", 0xFFE130, 2, base=16, bitRange=4
+sfr = "FLASH_CNTR_REG.PROG_ERS",        "Memory", 0xFFE130, 2, base=16, bitRange=5
+sfr = "FLASH_CNTR_REG.PROG_INFO_SEL2",  "Memory", 0xFFE130, 2, base=16, bitRange=6
+sfr = "FLASH_CNTR_REG.PROG_INFO_SEL1",  "Memory", 0xFFE130, 2, base=16, bitRange=7
+sfr = "FLASH_CNTR_REG.PROG_RMIN",       "Memory", 0xFFE130, 2, base=16, bitRange=8
+sfr = "FLASH_CNTR_REG.FLASH_WPROT",     "Memory", 0xFFE130, 2, base=16, bitRange=9
+sfr = "FLASH_CNTR_REG.FLASH_RPROT",     "Memory", 0xFFE130, 2, base=16, bitRange=10
+sfr = "FLASH_CNTR_REG.PAR_ACCESS_FLASH", "Memory", 0xFFE130, 2, base=16, bitRange=11
+sfr = "FLASH_CNTR_REG.PARM_RDY",        "Memory", 0xFFE130, 2, base=16, bitRange=12
+sfr = "FLASH_CNTR_REG.PARM_MODE",       "Memory", 0xFFE130, 2, base=16, bitRange=13
+sfr = "FLASH_CNTR_REG.MIRROR_SEL",      "Memory", 0xFFE130, 2, base=16, bitRange=14
+
+sfr = "FLASH_PTNVH1_REG",               "Memory", 0xFFE132, 2, base=16, bitRange=0-7
+
+sfr = "FLASH_PTPROG_REG",               "Memory", 0xFFE134, 2, base=16, bitRange=0-7
+
+sfr = "FLASH_PTERASE_REG",              "Memory", 0xFFE136, 2, base=16, bitRange=0-7
+
+sfr = "FLASH_PTME_REG",                 "Memory", 0xFFE138, 2, base=16
+
+sfr = "FLASH_DTPROG_REG",               "Memory", 0xFFE13A, 2, base=16, bitRange=0-7
+
+sfr = "FLASH_DTERASE_REG",              "Memory", 0xFFE13C, 2, base=16
+
+;; DMA registers
+
+sfr = "DMA0_A_STARTL_REG",              "Memory", 0xFFE180, 2, base=16
+
+sfr = "DMA0_A_STARTH_REG",              "Memory", 0xFFE182, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_A_IDX_REG",                 "Memory", 0xFFE184, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_B_STARTL_REG",              "Memory", 0xFFE186, 2, base=16
+
+sfr = "DMA0_B_STARTH_REG",              "Memory", 0xFFE188, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_B_IDX_REG",                 "Memory", 0xFFE18A, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_INT_REG",                   "Memory", 0xFFE18C, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_LEN_REG",                   "Memory", 0xFFE18E, 2, base=16, bitRange=0-7
+
+sfr = "DMA0_CTRL_REG",                  "Memory", 0xFFE190, 2, base=16
+sfr = "DMA0_CTRL_REG.DMA_ON",           "Memory", 0xFFE190, 2, base=16, bitRange=0
+sfr = "DMA0_CTRL_REG.BW",               "Memory", 0xFFE190, 2, base=16, bitRange=1
+sfr = "DMA0_CTRL_REG.DIR",              "Memory", 0xFFE190, 2, base=16, bitRange=2
+sfr = "DMA0_CTRL_REG.IND",              "Memory", 0xFFE190, 2, base=16, bitRange=3
+sfr = "DMA0_CTRL_REG.DINT_MODE",        "Memory", 0xFFE190, 2, base=16, bitRange=4
+sfr = "DMA0_CTRL_REG.DREQ_MODE",        "Memory", 0xFFE190, 2, base=16, bitRange=5
+sfr = "DMA0_CTRL_REG.BINC",             "Memory", 0xFFE190, 2, base=16, bitRange=6-7
+sfr = "DMA0_CTRL_REG.AINC",             "Memory", 0xFFE190, 2, base=16, bitRange=8-9
+sfr = "DMA0_CTRL_REG.CIRCULAR",         "Memory", 0xFFE190, 2, base=16, bitRange=10
+sfr = "DMA0_CTRL_REG.DMA_PRIO",         "Memory", 0xFFE190, 2, base=16, bitRange=12-13
+
+sfr = "DMA1_A_STARTL_REG",              "Memory", 0xFFE1A0, 2, base=16
+
+sfr = "DMA1_A_STARTH_REG",              "Memory", 0xFFE1A2, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_A_IDX_REG",                 "Memory", 0xFFE1A4, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_B_STARTL_REG",              "Memory", 0xFFE1A6, 2, base=16
+
+sfr = "DMA1_B_STARTH_REG",              "Memory", 0xFFE1A8, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_B_IDX_REG",                 "Memory", 0xFFE1AA, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_INT_REG",                   "Memory", 0xFFE1AC, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_LEN_REG",                   "Memory", 0xFFE1AE, 2, base=16, bitRange=0-7
+
+sfr = "DMA1_CTRL_REG",                  "Memory", 0xFFE1B0, 2, base=16
+sfr = "DMA1_CTRL_REG.DMA_ON",           "Memory", 0xFFE1B0, 2, base=16, bitRange=0
+sfr = "DMA1_CTRL_REG.BW",               "Memory", 0xFFE1B0, 2, base=16, bitRange=1
+sfr = "DMA1_CTRL_REG.DIR",              "Memory", 0xFFE1B0, 2, base=16, bitRange=2
+sfr = "DMA1_CTRL_REG.IND",              "Memory", 0xFFE1B0, 2, base=16, bitRange=3
+sfr = "DMA1_CTRL_REG.DINT_MODE",        "Memory", 0xFFE1B0, 2, base=16, bitRange=4
+sfr = "DMA1_CTRL_REG.DREQ_MODE",        "Memory", 0xFFE1B0, 2, base=16, bitRange=5
+sfr = "DMA1_CTRL_REG.BINC",             "Memory", 0xFFE1B0, 2, base=16, bitRange=6-7
+sfr = "DMA1_CTRL_REG.AINC",             "Memory", 0xFFE1B0, 2, base=16, bitRange=8-9
+sfr = "DMA1_CTRL_REG.CIRCULAR",         "Memory", 0xFFE1B0, 2, base=16, bitRange=10
+sfr = "DMA1_CTRL_REG.DMA_PRIO",         "Memory", 0xFFE1B0, 2, base=16, bitRange=12-13
+
+sfr = "DMA2_A_STARTL_REG",              "Memory", 0xFFE1C0, 2, base=16
+
+sfr = "DMA2_A_STARTH_REG",              "Memory", 0xFFE1C2, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_A_IDX_REG",                 "Memory", 0xFFE1C4, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_B_STARTL_REG",              "Memory", 0xFFE1C6, 2, base=16
+
+sfr = "DMA2_B_STARTH_REG",              "Memory", 0xFFE1C8, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_B_IDX_REG",                 "Memory", 0xFFE1CA, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_INT_REG",                   "Memory", 0xFFE1CC, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_LEN_REG",                   "Memory", 0xFFE1CE, 2, base=16, bitRange=0-7
+
+sfr = "DMA2_CTRL_REG",                  "Memory", 0xFFE1D0, 2, base=16
+sfr = "DMA2_CTRL_REG.DMA_ON",           "Memory", 0xFFE1D0, 2, base=16, bitRange=0
+sfr = "DMA2_CTRL_REG.BW",               "Memory", 0xFFE1D0, 2, base=16, bitRange=1
+sfr = "DMA2_CTRL_REG.DIR",              "Memory", 0xFFE1D0, 2, base=16, bitRange=2
+sfr = "DMA2_CTRL_REG.IND",              "Memory", 0xFFE1D0, 2, base=16, bitRange=3
+sfr = "DMA2_CTRL_REG.DINT_MODE",        "Memory", 0xFFE1D0, 2, base=16, bitRange=4
+sfr = "DMA2_CTRL_REG.DREQ_MODE",        "Memory", 0xFFE1D0, 2, base=16, bitRange=5
+sfr = "DMA2_CTRL_REG.BINC",             "Memory", 0xFFE1D0, 2, base=16, bitRange=6-7
+sfr = "DMA2_CTRL_REG.AINC",             "Memory", 0xFFE1D0, 2, base=16, bitRange=8-9
+sfr = "DMA2_CTRL_REG.CIRCULAR",         "Memory", 0xFFE1D0, 2, base=16, bitRange=10
+sfr = "DMA2_CTRL_REG.DMA_PRIO",         "Memory", 0xFFE1D0, 2, base=16, bitRange=12-13
+
+sfr = "DMA3_A_STARTL_REG",              "Memory", 0xFFE1E0, 2, base=16
+
+sfr = "DMA3_A_STARTH_REG",              "Memory", 0xFFE1E2, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_A_IDX_REG",                 "Memory", 0xFFE1E4, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_B_STARTL_REG",              "Memory", 0xFFE1E6, 2, base=16
+
+sfr = "DMA3_B_STARTH_REG",              "Memory", 0xFFE1E8, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_B_IDX_REG",                 "Memory", 0xFFE1EA, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_INT_REG",                   "Memory", 0xFFE1EC, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_LEN_REG",                   "Memory", 0xFFE1EE, 2, base=16, bitRange=0-7
+
+sfr = "DMA3_CTRL_REG",                  "Memory", 0xFFE1F0, 2, base=16
+sfr = "DMA3_CTRL_REG.DMA_ON",           "Memory", 0xFFE1F0, 2, base=16, bitRange=0
+sfr = "DMA3_CTRL_REG.BW",               "Memory", 0xFFE1F0, 2, base=16, bitRange=1
+sfr = "DMA3_CTRL_REG.DIR",              "Memory", 0xFFE1F0, 2, base=16, bitRange=2
+sfr = "DMA3_CTRL_REG.IND",              "Memory", 0xFFE1F0, 2, base=16, bitRange=3
+sfr = "DMA3_CTRL_REG.DINT_MODE",        "Memory", 0xFFE1F0, 2, base=16, bitRange=4
+sfr = "DMA3_CTRL_REG.DREQ_MODE",        "Memory", 0xFFE1F0, 2, base=16, bitRange=5
+sfr = "DMA3_CTRL_REG.BINC",             "Memory", 0xFFE1F0, 2, base=16, bitRange=6-7
+sfr = "DMA3_CTRL_REG.AINC",             "Memory", 0xFFE1F0, 2, base=16, bitRange=8-9
+sfr = "DMA3_CTRL_REG.CIRCULAR",         "Memory", 0xFFE1F0, 2, base=16, bitRange=10
+sfr = "DMA3_CTRL_REG.DMA_PRIO",         "Memory", 0xFFE1F0, 2, base=16, bitRange=12-13
+
+;; Interrupt registers
+
+sfr = "SET_INT_PENDING_REG",            "Memory", 0xFFE200, 2, base=16
+sfr = "SET_INT_PENDING_REG.ACCESS_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=0
+sfr = "SET_INT_PENDING_REG.KEYB_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=1
+sfr = "SET_INT_PENDING_REG.P1_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=2
+sfr = "SET_INT_PENDING_REG.CT_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=3
+sfr = "SET_INT_PENDING_REG.UART_RI_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=4
+sfr = "SET_INT_PENDING_REG.UART_TI_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=5
+sfr = "SET_INT_PENDING_REG.TIM0_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=7
+sfr = "SET_INT_PENDING_REG.TIM1_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=8
+sfr = "SET_INT_PENDING_REG.CLK100_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=9
+sfr = "SET_INT_PENDING_REG.DIP_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=10
+sfr = "SET_INT_PENDING_REG.DSP_INT_PEND", "Memory", 0xFFE200, 2, base=2, bitRange=11
+
+sfr = "RESET_INT_PENDING_REG",          "Memory", 0xFFE202, 2, base=16
+sfr = "RESET_INT_PENDING_REG.ACCESS_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=0
+sfr = "RESET_INT_PENDING_REG.KEYB_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=1
+sfr = "RESET_INT_PENDING_REG.P1_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=2
+sfr = "RESET_INT_PENDING_REG.CT_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=3
+sfr = "RESET_INT_PENDING_REG.UART_RI_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=4
+sfr = "RESET_INT_PENDING_REG.UART_TI_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=5
+sfr = "RESET_INT_PENDING_REG.TIM0_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=7
+sfr = "RESET_INT_PENDING_REG.TIM1_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=8
+sfr = "RESET_INT_PENDING_REG.CLK100_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=9
+sfr = "RESET_INT_PENDING_REG.DIP_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=10
+sfr = "RESET_INT_PENDING_REG.DSP_INT_PEND", "Memory", 0xFFE202, 2, base=2, bitRange=11
+
+sfr = "INT0_PRIORITY_REG",              "Memory", 0xFFE204, 2, base=16
+sfr = "INT0_PRIORITY_REG.TIM1_INT_PRIO", "Memory", 0xFFE204, 2, base=2, bitRange=0-2
+sfr = "INT0_PRIORITY_REG.CLK100_INT_PRIO", "Memory", 0xFFE204, 2, base=2, bitRange=4-6
+sfr = "INT0_PRIORITY_REG.DIP_INT_PRIO", "Memory", 0xFFE204, 2, base=2, bitRange=8-10
+sfr = "INT0_PRIORITY_REG.DSP_INT_PRIO", "Memory", 0xFFE204, 2, base=2, bitRange=12-14
+
+sfr = "INT1_PRIORITY_REG",              "Memory", 0xFFE206, 2, base=16
+sfr = "INT1_PRIORITY_REG.UART_RI_INT_PRIO", "Memory", 0xFFE206, 2, base=2, bitRange=0-2
+sfr = "INT1_PRIORITY_REG.UART_TI_INT_PRIO", "Memory", 0xFFE206, 2, base=2, bitRange=4-6
+sfr = "INT1_PRIORITY_REG.TIM0_INT_PRIO", "Memory", 0xFFE206, 2, base=2, bitRange=12-14
+
+sfr = "INT2_PRIORITY_REG",              "Memory", 0xFFE208, 2, base=16
+sfr = "INT2_PRIORITY_REG.ACCESS_INT_PRIO", "Memory", 0xFFE208, 2, base=2, bitRange=0-2
+sfr = "INT2_PRIORITY_REG.KEYB_INT_PRIO", "Memory", 0xFFE208, 2, base=2, bitRange=4-6
+sfr = "INT2_PRIORITY_REG.P1_INT_PRIO",  "Memory", 0xFFE208, 2, base=2, bitRange=8-10
+sfr = "INT2_PRIORITY_REG.CT_INT_PRIO",  "Memory", 0xFFE208, 2, base=2, bitRange=12-14
+
+;; Codec registers
+
+sfr = "CODEC_MIC_REG",                  "Memory", 0xFFE220, 2, base=16
+sfr = "CODEC_MIC_REG.MIC_MODE",         "Memory", 0xFFE220, 2, base=16, bitRange=0-1
+sfr = "CODEC_MIC_REG.MIC_PD",           "Memory", 0xFFE220, 2, base=16, bitRange=2
+sfr = "CODEC_MIC_REG.MIC_MUTE",         "Memory", 0xFFE220, 2, base=16, bitRange=3
+sfr = "CODEC_MIC_REG.MIC_GAIN",         "Memory", 0xFFE220, 2, base=16, bitRange=4-7
+sfr = "CODEC_MIC_REG.OFFCOM_SG",        "Memory", 0xFFE220, 2, base=16, bitRange=8
+sfr = "CODEC_MIC_REG.OFFCOM_ON",        "Memory", 0xFFE220, 2, base=16, bitRange=9
+sfr = "CODEC_MIC_REG.DSP_CTRL",         "Memory", 0xFFE220, 2, base=16, bitRange=10
+
+sfr = "CODEC_LSR_REG",                  "Memory", 0xFFE222, 2, base=16
+sfr = "CODEC_LSR_REG.LSRP_MODE",        "Memory", 0xFFE222, 2, base=16, bitRange=0-1
+sfr = "CODEC_LSR_REG.LSRP_PD",          "Memory", 0xFFE222, 2, base=16, bitRange=2
+sfr = "CODEC_LSR_REG.LSRN_MODE",        "Memory", 0xFFE222, 2, base=16, bitRange=3-4
+sfr = "CODEC_LSR_REG.LSRN_PD",          "Memory", 0xFFE222, 2, base=16, bitRange=5
+sfr = "CODEC_LSR_REG.LSRHS_MODE",       "Memory", 0xFFE222, 2, base=16, bitRange=6-7
+sfr = "CODEC_LSR_REG.LSRHS_PD",         "Memory", 0xFFE222, 2, base=16, bitRange=8
+sfr = "CODEC_LSR_REG.LSREN_SE",         "Memory", 0xFFE222, 2, base=16, bitRange=9
+sfr = "CODEC_LSR_REG.LSR_GND_PD",       "Memory", 0xFFE222, 2, base=16, bitRange=10
+sfr = "CODEC_LSR_REG.LSRATT",           "Memory", 0xFFE222, 2, base=16, bitRange=11-13
+
+sfr = "CODEC_VREF_REG",                 "Memory", 0xFFE224, 2, base=16
+sfr = "CODEC_VREF_REG.VREF_PD",         "Memory", 0xFFE224, 2, base=16, bitRange=0
+sfr = "CODEC_VREF_REG.VREF_HS_PD",      "Memory", 0xFFE224, 2, base=16, bitRange=1
+sfr = "CODEC_VREF_REG.AGND_INIT",       "Memory", 0xFFE224, 2, base=16, bitRange=2
+sfr = "CODEC_VREF_REG.AGND_PD",         "Memory", 0xFFE224, 2, base=16, bitRange=3
+sfr = "CODEC_VREF_REG.VBUF_INIT",       "Memory", 0xFFE224, 2, base=16, bitRange=4
+sfr = "CODEC_VREF_REG.AMP1V5_PD",       "Memory", 0xFFE224, 2, base=16, bitRange=5
+sfr = "CODEC_VREF_REG.VREF_BG_PD",      "Memory", 0xFFE224, 2, base=16, bitRange=6
+sfr = "CODEC_VREF_REG.BIAS_PD",         "Memory", 0xFFE224, 2, base=16, bitRange=7
+
+sfr = "CODEC_TONE_REG",                 "Memory", 0xFFE226, 2, base=16
+sfr = "CODEC_TONE_REG.RNG_CMP_PD",      "Memory", 0xFFE226, 2, base=16, bitRange=0
+sfr = "CODEC_TONE_REG.MTR_CMP_PD",      "Memory", 0xFFE226, 2, base=16, bitRange=1
+sfr = "CODEC_TONE_REG.MTR_FILT_PD",     "Memory", 0xFFE226, 2, base=16, bitRange=2
+sfr = "CODEC_TONE_REG.MTR_FILT",        "Memory", 0xFFE226, 2, base=16, bitRange=3
+sfr = "CODEC_TONE_REG.MTR_GAIN_PD",     "Memory", 0xFFE226, 2, base=16, bitRange=4
+sfr = "CODEC_TONE_REG.MTR_GAIN",        "Memory", 0xFFE226, 2, base=16, bitRange=5-6
+sfr = "CODEC_TONE_REG.MTR_MODE",        "Memory", 0xFFE226, 2, base=16, bitRange=7
+sfr = "CODEC_TONE_REG.CID_PD",          "Memory", 0xFFE226, 2, base=16, bitRange=8
+sfr = "CODEC_TONE_REG.CID_MODE",        "Memory", 0xFFE226, 2, base=16, bitRange=9
+sfr = "CODEC_TONE_REG.PR_DIS",          "Memory", 0xFFE226, 2, base=16, bitRange=10
+
+sfr = "CODEC_ADDA_REG",                 "Memory", 0xFFE228, 2, base=16
+sfr = "CODEC_ADDA_REG.AD_PD",           "Memory", 0xFFE228, 2, base=16, bitRange=0
+sfr = "CODEC_ADDA_REG.DA_PD",           "Memory", 0xFFE228, 2, base=16, bitRange=1
+sfr = "CODEC_ADDA_REG.DA_DITH_OFF",     "Memory", 0xFFE228, 2, base=16, bitRange=2
+sfr = "CODEC_ADDA_REG.AD_DITH_OFF",     "Memory", 0xFFE228, 2, base=16, bitRange=3
+sfr = "CODEC_ADDA_REG.DA_LPF_ADJ",      "Memory", 0xFFE228, 2, base=16, bitRange=4
+sfr = "CODEC_ADDA_REG.AD_LPF_ADJ",      "Memory", 0xFFE228, 2, base=16, bitRange=5
+sfr = "CODEC_ADDA_REG.REFINT_PD",       "Memory", 0xFFE228, 2, base=16, bitRange=6
+sfr = "CODEC_ADDA_REG.BUZATT",          "Memory", 0xFFE228, 2, base=16, bitRange=7-8
+sfr = "CODEC_ADDA_REG.BUZMODE",         "Memory", 0xFFE228, 2, base=16, bitRange=9
+sfr = "CODEC_ADDA_REG.ADDA_COFF",       "Memory", 0xFFE228, 2, base=16, bitRange=10
+
+sfr = "CODEC_OFFSET_ERROR_REG",         "Memory", 0xFFE22A, 2, base=16
+
+sfr = "CODEC_TEST_CTRL_REG",            "Memory", 0xFFE22C, 2, base=16, bitRange=0-7
+
+sfr = "CODEC_LINE_IN_REG",              "Memory", 0xFFE230, 2, base=16, bitRange=0-7
+
+sfr = "CODEC_LINE_OUT_REG",             "Memory", 0xFFE232, 2, base=16, bitRange=0-7
+
+sfr = "CODEC_LINE_FLT_REG",             "Memory", 0xFFE234, 2, base=16, bitRange=0-7
+
+sfr = "CODEC2_TEST_CTRL_REG",           "Memory", 0xFFE236, 2, base=16, bitRange=0-7
+
+;; GenDSP registers
+
+sfr = "DSP_CTRL_REG",                   "Memory", 0xFFE240, 2, base=16
+sfr = "DSP_CTRL_REG.AGC_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=0
+sfr = "DSP_CTRL_REG.COD_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=1
+sfr = "DSP_CTRL_REG.ACH0_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=2
+sfr = "DSP_CTRL_REG.ACH1_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=3
+sfr = "DSP_CTRL_REG.ACH2_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=4
+sfr = "DSP_CTRL_REG.ACH3_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=5
+sfr = "DSP_CTRL_REG.CH23_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=6
+sfr = "DSP_CTRL_REG.CH1_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=7
+sfr = "DSP_CTRL_REG.CH0_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=8
+sfr = "DSP_CTRL_REG.OVERFLOW_PD",       "Memory", 0xFFE240, 2, base=16, bitRange=9
+sfr = "DSP_CTRL_REG.ZC2_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=10
+sfr = "DSP_CTRL_REG.ZC1_PD",            "Memory", 0xFFE240, 2, base=16, bitRange=11
+sfr = "DSP_CTRL_REG.FSK2_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=12
+sfr = "DSP_CTRL_REG.FSK1_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=13
+sfr = "DSP_CTRL_REG.ADPCM_PD",          "Memory", 0xFFE240, 2, base=16, bitRange=14
+sfr = "DSP_CTRL_REG.GDSP_PD",           "Memory", 0xFFE240, 2, base=16, bitRange=15
+
+sfr = "DSP_STATUS_REG",                 "Memory", 0xFFE242, 2, base=16
+sfr = "DSP_STATUS_REG.VECTOR",          "Memory", 0xFFE242, 2, base=16, bitRange=0-10
+sfr = "DSP_STATUS_REG.ME_FSK2_INT",     "Memory", 0xFFE242, 2, base=16, bitRange=11
+sfr = "DSP_STATUS_REG.ME_FSK1_INT",     "Memory", 0xFFE242, 2, base=16, bitRange=12
+sfr = "DSP_STATUS_REG.FSK2_INT",        "Memory", 0xFFE242, 2, base=16, bitRange=13
+sfr = "DSP_STATUS_REG.FSK1_INT",        "Memory", 0xFFE242, 2, base=16, bitRange=14
+sfr = "DSP_STATUS_REG.OVERFLOW",        "Memory", 0xFFE242, 2, base=16, bitRange=15
+
+sfr = "DSP_INT_MASK_REG",               "Memory", 0xFFE244, 2, base=16
+sfr = "DSP_INT_MASK_REG.M_VECTOR",      "Memory", 0xFFE244, 2, base=16, bitRange=0-10
+sfr = "DSP_INT_MASK_REG.M_ME_FSK2_INT", "Memory", 0xFFE244, 2, base=16, bitRange=11
+sfr = "DSP_INT_MASK_REG.M_ME_FSK1_INT", "Memory", 0xFFE244, 2, base=16, bitRange=12
+sfr = "DSP_INT_MASK_REG.M_FSK2_INT",    "Memory", 0xFFE244, 2, base=16, bitRange=13
+sfr = "DSP_INT_MASK_REG.M_FSK1_INT",    "Memory", 0xFFE244, 2, base=16, bitRange=14
+sfr = "DSP_INT_MASK_REG.M_OVERFLOW",    "Memory", 0xFFE244, 2, base=16, bitRange=15
+
+;; FSK/PCM registers
+
+sfr = "FSK_MARK_ERROR_REG",             "Memory", 0xFFE246, 2, base=16
+sfr = "FSK_MARK_ERROR_REG.ERR_FSK2",    "Memory", 0xFFE246, 2, base=16, bitRange=0-4
+sfr = "FSK_MARK_ERROR_REG.ERR_FSK1",    "Memory", 0xFFE246, 2, base=16, bitRange=5-9
+sfr = "FSK_MARK_ERROR_REG.ME_FSK2_EN",  "Memory", 0xFFE246, 2, base=16, bitRange=12
+sfr = "FSK_MARK_ERROR_REG.ME_FSK1_EN",  "Memory", 0xFFE246, 2, base=16, bitRange=13
+sfr = "FSK_MARK_ERROR_REG.MD_FSK2_EN",  "Memory", 0xFFE246, 2, base=16, bitRange=14
+sfr = "FSK_MARK_ERROR_REG.MD_FSK1_EN",  "Memory", 0xFFE246, 2, base=16, bitRange=15
+
+sfr = "FSK1_IN_REG",                    "Memory", 0xFFE248, 2, base=16, bitRange=0-7
+
+sfr = "FSK2_IN_REG",                    "Memory", 0xFFE24A, 2, base=16, bitRange=0-7
+
+sfr = "PCM0_IN_OUT_REG",                "Memory", 0xFFE24C, 2, base=16
+
+sfr = "PCM1_IN_OUT_REG",                "Memory", 0xFFE24E, 2, base=16
+
+sfr = "PCM2_IN_OUT_REG",                "Memory", 0xFFE250, 2, base=16
+
+sfr = "PCM3_IN_OUT_REG",                "Memory", 0xFFE252, 2, base=16
+
+sfr = "PCM0_CTRL_REG",                  "Memory", 0xFFE254, 2, base=16
+sfr = "PCM0_CTRL_REG.MASTER",           "Memory", 0xFFE254, 2, base=16, bitRange=0
+sfr = "PCM0_CTRL_REG.DATA_FORM",        "Memory", 0xFFE254, 2, base=16, bitRange=1
+sfr = "PCM0_CTRL_REG.PCM_CLK_FREQ",     "Memory", 0xFFE254, 2, base=16, bitRange=2
+sfr = "PCM0_CTRL_REG.PCM_CLK_BIT",      "Memory", 0xFFE254, 2, base=16, bitRange=3
+
+sfr = "PCM1_CTRL_REG",                  "Memory", 0xFFE256, 2, base=16
+sfr = "PCM1_CTRL_REG.PCM_FSC1LEN",      "Memory", 0xFFE256, 2, base=16, bitRange=10-11
+sfr = "PCM1_CTRL_REG.PCM_FSC1DEL",      "Memory", 0xFFE256, 2, base=16, bitRange=12
+sfr = "PCM1_CTRL_REG.PCM_FSC0LEN",      "Memory", 0xFFE256, 2, base=16, bitRange=13-14
+sfr = "PCM1_CTRL_REG.PCM_FSC0DEL",      "Memory", 0xFFE256, 2, base=16, bitRange=15
+
+sfr = "DSP_ADDR_REG",                   "Memory", 0xFFE258, 2, base=16, bitRange=0-12
+
+sfr = "PHASE_INFO_REG",                 "Memory", 0xFFE25A, 2, base=16, bitRange=0-7
+
+;; TAM registers
+
+sfr = "TAM_CTRL_REG",                   "Memory", 0xFFE260, 2, base=16
+sfr = "TAM_CTRL_REG.TAM_READY",         "Memory", 0xFFE260, 2, base=16, bitRange=0
+
+sfr = "TAM_STATUS_REG",                 "Memory", 0xFFE262, 2, base=16
+sfr = "TAM_STATUS_REG.TAM_RESET",       "Memory", 0xFFE262, 2, base=16, bitRange=0
+sfr = "TAM_STATUS_REG.TAM_START",       "Memory", 0xFFE262, 2, base=16, bitRange=1
+
+;; DIP/BMC registers
+
+sfr = "DIP_STACK_REG",                  "Memory", 0xFFE300, 2, base=16, bitRange=0-7
+
+sfr = "DIP_PC_REG",                     "Memory", 0xFFE302, 2, base=16
+sfr = "DIP_PC_REG.DIP_PC",              "Memory", 0xFFE302, 2, base=16, bitRange=0-7
+sfr = "DIP_PC_REG.DIP_BANK",            "Memory", 0xFFE302, 2, base=16, bitRange=8
+
+sfr = "DIP_STATUS_REG",                 "Memory", 0xFFE304, 2, base=16
+sfr = "DIP_STATUS_REG.DIP_INT_VEC",     "Memory", 0xFFE304, 2, base=16, bitRange=0-3
+sfr = "DIP_STATUS_REG.PD1_INT",         "Memory", 0xFFE304, 2, base=16, bitRange=4
+sfr = "DIP_STATUS_REG.DIP_BRK_INT",     "Memory", 0xFFE304, 2, base=16, bitRange=5
+sfr = "DIP_STATUS_REG.PRESCALER",       "Memory", 0xFFE304, 2, base=16, bitRange=6
+sfr = "DIP_STATUS_REG.URST",            "Memory", 0xFFE304, 2, base=16, bitRange=7
+
+sfr = "DIP_CTRL_REG",                   "Memory", 0xFFE306, 2, base=16
+sfr = "DIP_CTRL_REG.DIP_INT_VEC",       "Memory", 0xFFE306, 2, base=16, bitRange=0-3
+sfr = "DIP_CTRL_REG.PD1_INT",           "Memory", 0xFFE306, 2, base=16, bitRange=4
+sfr = "DIP_CTRL_REG.DIP_BRK_INT",       "Memory", 0xFFE306, 2, base=16, bitRange=5
+sfr = "DIP_CTRL_REG.PRESCALER",         "Memory", 0xFFE306, 2, base=16, bitRange=6
+sfr = "DIP_CTRL_REG.URST",              "Memory", 0xFFE306, 2, base=16, bitRange=7
+
+sfr = "DIP_STATUS1_REG",                "Memory", 0xFFE308, 2, base=16, bitRange=0-3
+
+sfr = "DIP_CTRL1_REG",                  "Memory", 0xFFE30A, 2, base=16, bitRange=0-3
+
+sfr = "DIP_SLOT_NUMBER_REG",            "Memory", 0xFFE30C, 2, base=16, bitRange=0-4
+
+sfr = "BMC_CTRL_REG",                   "Memory", 0xFFE380, 2, base=16
+sfr = "BMC_CTRL_REG.FIFO_PTR",          "Memory", 0xFFE380, 2, base=16, bitRange=0-3
+sfr = "BMC_CTRL_REG.DIFFENC_EN",        "Memory", 0xFFE380, 2, base=16, bitRange=8
+sfr = "BMC_CTRL_REG.DIFENC_INI",        "Memory", 0xFFE380, 2, base=16, bitRange=10
+sfr = "BMC_CTRL_REG.SCRAMBLE_MODE",     "Memory", 0xFFE380, 2, base=16, bitRange=11
+sfr = "BMC_CTRL_REG.RDI_DIG",           "Memory", 0xFFE380, 2, base=16, bitRange=12
+sfr = "BMC_CTRL_REG.BCNT_INH",          "Memory", 0xFFE380, 2, base=16, bitRange=13
+sfr = "BMC_CTRL_REG.RDI_HIZ",           "Memory", 0xFFE380, 2, base=16, bitRange=14
+
+sfr = "BMC_TX_SFIELDL_REG",             "Memory", 0xFFE384, 2, base=16
+
+sfr = "BMC_TX_SFIELDH_REG",             "Memory", 0xFFE386, 2, base=16
+
+sfr = "BMC_RX_SFIELDL_REG",             "Memory", 0xFFE388, 2, base=16
+
+sfr = "BMC_RX_SFIELDH_REG",             "Memory", 0xFFE38A, 2, base=16, bitRange=0-7
+
+;; Clock divider registers
+
+sfr = "TIM_CTRL_REG",                   "Memory", 0xFFE320, 2, base=16
+sfr = "TIM_CTRL_REG.SYSMODE",           "Memory", 0xFFE320, 2, base=16, bitRange=0-1
+sfr = "TIM_CTRL_REG.DBUF",              "Memory", 0xFFE320, 2, base=16, bitRange=2
+sfr = "TIM_CTRL_REG.SYSPLUS",           "Memory", 0xFFE320, 2, base=16, bitRange=3
+
+sfr = "CLK_CTRL_REG",                   "Memory", 0xFFE322, 2, base=16
+sfr = "CLK_CTRL_REG.TESTMODE_SEL",      "Memory", 0xFFE322, 2, base=16, bitRange=0
+sfr = "CLK_CTRL_REG.CP_ON",             "Memory", 0xFFE322, 2, base=16, bitRange=1
+sfr = "CLK_CTRL_REG.XDIV",              "Memory", 0xFFE322, 2, base=16, bitRange=2
+sfr = "CLK_CTRL_REG.PLL_BYPASS",        "Memory", 0xFFE322, 2, base=16, bitRange=3
+sfr = "CLK_CTRL_REG.VCO_ON",            "Memory", 0xFFE322, 2, base=16, bitRange=4
+sfr = "CLK_CTRL_REG.LPF_SEL",           "Memory", 0xFFE322, 2, base=16, bitRange=5
+sfr = "CLK_CTRL_REG.VDDRF_SEL",         "Memory", 0xFFE322, 2, base=16, bitRange=6
+
+sfr = "PLL_DIV_REG",                    "Memory", 0xFFE324, 2, base=16
+sfr = "PLL_DIV_REG.XD",                 "Memory", 0xFFE324, 2, base=16, bitRange=0-6
+sfr = "PLL_DIV_REG.DIV2",               "Memory", 0xFFE324, 2, base=16, bitRange=7
+sfr = "PLL_DIV_REG.DIV1",               "Memory", 0xFFE324, 2, base=16, bitRange=8
+sfr = "PLL_DIV_REG.VD",                 "Memory", 0xFFE324, 2, base=16, bitRange=9-12
+sfr = "PLL_DIV_REG.DIV4",               "Memory", 0xFFE324, 2, base=16, bitRange=13
+sfr = "PLL_DIV_REG.DIV3",               "Memory", 0xFFE324, 2, base=16, bitRange=14
+
+sfr = "PER_DIV_REG",                    "Memory", 0xFFE326, 2, base=16
+sfr = "PER_DIV_REG.PER_DIV",            "Memory", 0xFFE326, 2, base=16, bitRange=0-5
+sfr = "PER_DIV_REG.PER_CLK_SEL",        "Memory", 0xFFE326, 2, base=16, bitRange=7
+
+sfr = "CODEC_DIV_REG",                  "Memory", 0xFFE328, 2, base=16
+sfr = "CODEC_DIV_REG.CODEC_DIV",        "Memory", 0xFFE328, 2, base=16, bitRange=0-5
+sfr = "CODEC_DIV_REG.CODEC_CLK_SEL",    "Memory", 0xFFE328, 2, base=16, bitRange=7
+
+;; SCU registers
+
+sfr = "SCU_CTRL_REG",                   "Memory", 0xFFE340, 2, base=16
+sfr = "SCU_CTRL_REG.NWID_EN",           "Memory", 0xFFE340, 2, base=16, bitRange=0
+sfr = "SCU_CTRL_REG.NWID_ERR",          "Memory", 0xFFE340, 2, base=16, bitRange=1
+sfr = "SCU_CTRL_REG.SCU_DEBUG",         "Memory", 0xFFE340, 2, base=16, bitRange=2
+sfr = "SCU_CTRL_REG.WR_STAT",           "Memory", 0xFFE340, 2, base=16, bitRange=3
+
+sfr = "SCU_NWIDL_REG",                  "Memory", 0xFFE342, 2, base=16
+
+sfr = "SCU_NWIDH_REG",                  "Memory", 0xFFE344, 2, base=16, bitRange=0-7
+
+sfr = "SCU_ID_REG",                     "Memory", 0xFFE346, 2, base=16, bitRange=0-3
+
+sfr = "SCU_OFFSET_REG",                 "Memory", 0xFFE348, 2, base=16, bitRange=0-7
+
+sfr = "SCU_CPS_LEN_REG",                "Memory", 0xFFE34A, 2, base=16, bitRange=0-7
+
+sfr = "SCU_TS_CRC_REG",                 "Memory", 0xFFE350, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_CFP1_REG",                "Memory", 0xFFE352, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_RDL_REG",                 "Memory", 0xFFE354, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_RUL_REG",                 "Memory", 0xFFE356, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_CPS_REG",                 "Memory", 0xFFE358, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_ICBS_REG",                "Memory", 0xFFE35A, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_MDL_REG",                 "Memory", 0xFFE35C, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_MUL_REG",                 "Memory", 0xFFE35E, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_MDLS_REG",                "Memory", 0xFFE360, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_MULS_REG",                "Memory", 0xFFE362, 2, base=16, bitRange=0-12
+
+sfr = "SCU_TS_ANORM_REG",               "Memory", 0xFFE364, 2, base=16, bitRange=0-12
+
+;; Version
+
+sfr = "VERSION_REG0",                   "Memory", 0xFFFFFA, 1, base=16
+
+sfr = "VERSION_REG1",                   "Memory", 0xFFFFFB, 1, base=16
+
+sfr = "VERSION_REG2",                   "Memory", 0xFFFFFC, 1, base=16
+
+sfr = "VERSION_REG3",                   "Memory", 0xFFFFFD, 1, base=16
+
+sfr = "VERSION_REG4",                   "Memory", 0xFFFFFE, 1, base=16
+
+sfr = "VERSION_REG5",                   "Memory", 0xFFFFFF, 1, base=16
+
+[SfrReset]
+;; Syntax: Reset[Counter] = Address Size(in bytes) InitValue
+
+;; Port registers
+Reset0 = 0xFFE020 2 0 
+Reset1 = 0xFFE022 2 0 
+Reset2 = 0xFFE024 2 0 
+Reset3 = 0xFFE026 2 0 
+Reset4 = 0xFFE028 2 0 
+Reset5 = 0xFFE02A 2 0 
+Reset6 = 0xFFE02C 2 0 
+Reset7 = 0xFFE030 2 0x0020 
+Reset8 = 0xFFE032 2 0 
+Reset9 = 0xFFE034 2 0 
+Reset10 = 0xFFE036 2 0 
+Reset11 = 0xFFE038 2 0 
+Reset12 = 0xFFE050 2 0 
+Reset13 = 0xFFE052 2 0 
+Reset14 = 0xFFE054 2 0 
+Reset15 = 0xFFE056 2 0 
+Reset16 = 0xFFE058 2 0 
+Reset17 = 0xFFE05A 2 0 
+Reset18 = 0xFFE05C 2 0 
+Reset19 = 0xFFE070 2 0 
+Reset20 = 0xFFE072 2 0 
+Reset21 = 0xFFE074 2 0 
+Reset22 = 0xFFE076 2 0 
+Reset23 = 0xFFE078 2 0 
+Reset24 = 0xFFE07A 2 0x0112 
+Reset25 = 0xFFE07C 2 0x000F 
+Reset26 = 0xFFE080 2 0 
+Reset27 = 0xFFE082 2 0 
+Reset28 = 0xFFE084 2 0x00C0 
+Reset29 = 0xFFE086 2 0 
+Reset30 = 0xFFE088 2 0 
+Reset31 = 0xFFE090 2 0 
+Reset32 = 0xFFE092 2 0 
+Reset33 = 0xFFE094 2 0 
+Reset34 = 0xFFE0A0 2 0 
+Reset35 = 0xFFE0A2 2 0 
+Reset36 = 0xFFE0A4 2 0 
+Reset37 = 0xFFE0A6 2 0 
+Reset38 = 0xFFE0A8 2 0 
+
+;; MEM CONFIG registers
+Reset39 = 0xFFE124 2 0 
+
+;; AD/DA registers
+Reset40 = 0xFFE0B0 2 0x0002 
+Reset41 = 0xFFE0B2 2 0x0080 
+Reset42 = 0xFFE0B4 2 0x00FF 
+Reset43 = 0xFFE0B6 2 0x0080 
+
+;; Tone registers
+Reset44 = 0xFFE0C0 2 0 
+Reset45 = 0xFFE0C2 2 0 
+Reset46 = 0xFFE0C4 2 0 
+Reset47 = 0xFFE0C6  2 0 
+Reset48 = 0xFFE0C8 2 0 
+Reset49 = 0xFFE0CA 2 0 
+Reset50 = 0xFFE0CC 2 0 
+Reset51 = 0xFFE0CE  2 0 
+Reset52 = 0xFFE0D0 2 0 
+Reset53 = 0xFFE0D2 2 0 
+Reset54 = 0xFFE0D4 2 0 
+Reset55 = 0xFFE0D6 2 0 
+Reset56 = 0xFFE0D8 2 0 
+Reset57 = 0xFFE0DA 2 0 
+Reset58 = 0xFFE0E0 2 0x00FF 
+
+;; SBI registers
+Reset59 = 0xFFE100 2 0 
+Reset60 = 0xFFE102 2 0 
+Reset61 = 0xFFE104 2 0 
+Reset62 = 0xFFE106 2 0 
+Reset63 = 0xFFE108 2 0 
+Reset64 = 0xFFE110 2 0x01C0 
+Reset65 = 0xFFE112 2 0x01C0 
+Reset66 = 0xFFE114 2 0x01C2 
+Reset67 = 0xFFE122 2 0x01C2 
+Reset68 = 0xFFE116 2 0 
+Reset69 = 0xFFE118 2 0 
+Reset70 = 0xFFE11A 2 0 
+Reset71 = 0xFFE11C 2 0 
+Reset72 = 0xFFE11E 2 0 
+Reset73 = 0xFFE120 2 0 
+Reset74 = 0xFFE20A 2 0x0FFF 
+
+;; Flash registers
+Reset75 = 0xFFE130 2 0x1000 
+Reset76 = 0xFFE132 2 0x0074 
+Reset77 = 0xFFE134 2 0x0017 
+Reset78 = 0xFFE136 2 0x5AD7 
+Reset79 = 0xFFE138 2 0x7092 
+Reset80 = 0xFFE13A 2 0x0017 
+Reset81 = 0xFFE13C 2 0x5AD7 
+
+;; DMA registers
+Reset82 = 0xFFE180 2 0 
+Reset83 = 0xFFE182 2 0 
+Reset84 = 0xFFE184 2 0 
+Reset85 = 0xFFE186 2 0 
+Reset86 = 0xFFE188 2 0 
+Reset87 = 0xFFE18A 2 0 
+Reset88 = 0xFFE18C 2 0 
+Reset89 = 0xFFE18E 2 0 
+Reset90 = 0xFFE190 2 0 
+Reset91 = 0xFFE1A0 2 0 
+Reset92 = 0xFFE1A2 2 0 
+Reset93 = 0xFFE1A4 2 0 
+Reset94 = 0xFFE1A6 2 0 
+Reset95 = 0xFFE1A8 2 0 
+Reset96 = 0xFFE1AA 2 0 
+Reset97 = 0xFFE1AC 2 0 
+Reset98 = 0xFFE1AE 2 0 
+Reset99 = 0xFFE1B0 2 0 
+Reset100 = 0xFFE1C0 2 0 
+Reset101 = 0xFFE1C2 2 0 
+Reset102 = 0xFFE1C4 2 0 
+Reset103 = 0xFFE1C6 2 0 
+Reset104 = 0xFFE1C8 2 0 
+Reset105 = 0xFFE1CA 2 0 
+Reset106 = 0xFFE1CC 2 0 
+Reset107 = 0xFFE1CE 2 0 
+Reset108 = 0xFFE1D0 2 0 
+Reset109 = 0xFFE1E0 2 0 
+Reset110 = 0xFFE1E2 2 0 
+Reset111 = 0xFFE1E4 2 0 
+Reset112 = 0xFFE1E6 2 0 
+Reset113 = 0xFFE1E8 2 0 
+Reset114 = 0xFFE1EA 2 0 
+Reset115 = 0xFFE1EC 2 0 
+Reset116 = 0xFFE1EE 2 0 
+Reset117 = 0xFFE1F0 2 0 
+
+;; Interrupt registers
+Reset118 = 0xFFE200 2 0 
+Reset119 = 0xFFE202 2 0 
+Reset120 = 0xFFE204 2 0 
+Reset121 = 0xFFE206 2 0 
+Reset122 = 0xFFE208 2 0 
+
+;; Codec registers
+Reset123 = 0xFFE220 2 0x0004 
+Reset124 = 0xFFE222 2 0x0524 
+Reset125 = 0xFFE224 2 0x00FF 
+Reset126 = 0xFFE226 2 0x0317 
+Reset127 = 0xFFE228 2 0x0043 
+Reset128 = 0xFFE22A 2 0 
+Reset129 = 0xFFE22C 2 0 
+Reset130 = 0xFFE230 2 0 
+Reset131 = 0xFFE232 2 0 
+Reset132 = 0xFFE234 2 0 
+Reset133 = 0xFFE236 2 0 
+
+;; GenDSP registers
+Reset134 = 0xFFE240 2 0xFFFF 
+Reset135 = 0xFFE242 2 0 
+Reset136 = 0xFFE244 2 0 
+
+;; FSK/PCM registers
+Reset137 = 0xFFE246 2 0 
+Reset138 = 0xFFE248 2 0 
+Reset139 = 0xFFE24A 2 0 
+Reset140 = 0xFFE24C 2 0 
+Reset141 = 0xFFE24E 2 0 
+Reset142 = 0xFFE250 2 0 
+Reset143 = 0xFFE252 2 0 
+Reset144 = 0xFFE254 2 0 
+Reset145 = 0xFFE256 2 0 
+Reset146 = 0xFFE258 2 0 
+Reset147 = 0xFFE25A 2 0 
+
+;; TAM registers
+Reset148 = 0xFFE260 2 0 
+Reset149 = 0xFFE262 2 0 
+
+;; DIP/BMC registers
+Reset150 = 0xFFE300 2 0 
+Reset151 = 0xFFE302 2 0 
+Reset152 = 0xFFE304 2 0x0080 
+Reset153 = 0xFFE306 2 0x0080 
+Reset154 = 0xFFE308 2 0 
+Reset155 = 0xFFE30A 2 0 
+Reset156 = 0xFFE30C 2 0 
+Reset157 = 0xFFE380 2 0x5000 
+Reset158 = 0xFFE384 2 0 
+Reset159 = 0xFFE386 2 0 
+Reset160 = 0xFFE388 2 0 
+Reset161 = 0xFFE38A 2 0 
+
+;; Clock divider registers
+Reset162 = 0xFFE320 2 0 
+Reset163 = 0xFFE322 2 0 
+Reset164 = 0xFFE324 2 0 
+Reset165 = 0xFFE326 2 0 
+Reset166 = 0xFFE328 2 0 
+
+;; SCU registers
+Reset167 = 0xFFE340 2 0 
+Reset168 = 0xFFE342 2 0 
+Reset169 = 0xFFE344 2 0 
+Reset170 = 0xFFE346 2 0 
+Reset171 = 0xFFE348 2 0 
+Reset172 = 0xFFE34A 2 0 
+Reset173 = 0xFFE350 2 0 
+Reset174 = 0xFFE352 2 0 
+Reset175 = 0xFFE354 2 0 
+Reset176 = 0xFFE356 2 0 
+Reset177 = 0xFFE358 2 0 
+Reset178 = 0xFFE35A 2 0 
+Reset179 = 0xFFE35C 2 0 
+Reset180 = 0xFFE35E 2 0 
+Reset181 = 0xFFE360 2 0 
+Reset182 = 0xFFE362 2 0 
+Reset183 = 0xFFE364 2 0 
+
+;; Version
+Reset184 = 0xFFFFFA 1 0x34 
+Reset185 = 0xFFFFFB 1 0x32 
+Reset186 = 0xFFFFFC 1 0x38 
+Reset187 = 0xFFFFFD 1 0x41 
+Reset188 = 0xFFFFFE 1 0x41 
+Reset189 = 0xFFFFFF 1 0 
+
+
+;; SFR register groups
+
+[SfrGroupInfo] 
+group = "Port registers", "P0_IN_OUT_DATA_REG", "P0_SET_OUTPUT_DATA_REG", "P0_RESET_OUTPUT_DATA_REG", "P0_DIR_REG", "P0_MODE_REG"
+group = "Port registers", "P0_ENV_REG", "P0_TEST_CTRL_REG", "P0_UART_CTRL_REG", "P0_UART_RX_TX_REG", "P0_CLEAR_TX_INT_REG"
+group = "Port registers", "P0_CLEAR_RX_INT_REG", "P0_UART_ERROR_REG", "P1_IN_OUT_DATA_REG", "P1_SET_OUTPUT_DATA_REG", "P1_RESET_OUTPUT_DATA_REG"
+group = "Port registers", "P1_DIR_REG", "P1_MODE_REG", "P1_INT_EN_REG", "P1_DEBOUNCE_REG", "P2_IN_OUT_DATA_REG"
+group = "Port registers", "P2_SET_OUTPUT_DATA_REG", "P2_RESET_OUTPUT_DATA_REG", "P2_DIR_REG", "P2_MODE_REG", "BAT_CTRL_REG"
+group = "Port registers", "BANDGAP_REG", "P2_ACCESS_OUT_REG", "ACCESS2_IN_OUT_REG", "ACCESS2_CTRL_REG", "CLEAR_P2_ACCESS_INT_REG"
+group = "Port registers", "CLEAR_ACCESS2_INT_REG", "SPI_CTRL_REG", "SPI0_RX_TX_REG", "SPI1_RX_TX_REG", "P3_IN_OUT_DATA_REG"
+group = "Port registers", "P3_SET_OUTPUT_DATA_REG", "P3_RESET_OUTPUT_DATA_REG", "P3_DIR_REG", "P3_MODE_REG"
+ 
+group = "MEM CONFIG registers", "MEM_CONFIG_REG"
+ 
+group = "AD/DA registers", "AD_CTRL_REG", "ADC_REG", "FREQ_TRIM_REG", "DAC_REG"
+ 
+group = "Tone registers", "TONE_CTRL1_REG", "TONE_COUNTER1_REG", "TONE_LATCH1_REG", "TONE_CLEAR_INT1_REG", "TONE_CTRL2_REG"
+group = "Tone registers", "TONE_COUNTER2_REG", "TONE_LATCH2_REG", "TONE_CLEAR_INT2_REG", "TIMER0_ON_REG", "TIMER0_RELOAD_M_REG"
+group = "Tone registers", "TIMER0_RELOAD_N_REG", "TIMER1_RELOAD_M_REG", "TIMER1_RELOAD_N_REG", "TIMER_CTRL_REG", "WATCHDOG_REG"
+group = "Tone registers"
+ 
+group = "SBI registers", "BAT_STATUS_REG", "CLK_DIV_REG", "SET_FREEZE_REG", "RESET_FREEZE_REG", "DEBUG_REG"
+group = "SBI registers", "ACS0_CTRL_REG", "ACS1_CTRL_REG", "ACS2_CTRL_REG", "ACS3_CTRL_REG", "ACS0_LOW_REG"
+group = "SBI registers", "ACS0_HIGH_REG", "ACS1_LOW_REG", "ACS1_HIGH_REG", "ACS2_LOW_REG", "ACS2_HIGH_REG"
+group = "SBI registers", "PC_START_REG"
+ 
+group = "Flash registers", "FLASH_CNTR_REG", "FLASH_PTNVH1_REG", "FLASH_PTPROG_REG", "FLASH_PTERASE_REG", "FLASH_PTME_REG"
+group = "Flash registers", "FLASH_DTPROG_REG", "FLASH_DTERASE_REG"
+ 
+group = "DMA registers", "DMA0_A_STARTL_REG", "DMA0_A_STARTH_REG", "DMA0_A_IDX_REG", "DMA0_B_STARTL_REG", "DMA0_B_STARTH_REG"
+group = "DMA registers", "DMA0_B_IDX_REG", "DMA0_INT_REG", "DMA0_LEN_REG", "DMA0_CTRL_REG", "DMA1_A_STARTL_REG"
+group = "DMA registers", "DMA1_A_STARTH_REG", "DMA1_A_IDX_REG", "DMA1_B_STARTL_REG", "DMA1_B_STARTH_REG", "DMA1_B_IDX_REG"
+group = "DMA registers", "DMA1_INT_REG", "DMA1_LEN_REG", "DMA1_CTRL_REG", "DMA2_A_STARTL_REG", "DMA2_A_STARTH_REG"
+group = "DMA registers", "DMA2_A_IDX_REG", "DMA2_B_STARTL_REG", "DMA2_B_STARTH_REG", "DMA2_B_IDX_REG", "DMA2_INT_REG"
+group = "DMA registers", "DMA2_LEN_REG", "DMA2_CTRL_REG", "DMA3_A_STARTL_REG", "DMA3_A_STARTH_REG", "DMA3_A_IDX_REG"
+group = "DMA registers", "DMA3_B_STARTL_REG", "DMA3_B_STARTH_REG", "DMA3_B_IDX_REG", "DMA3_INT_REG", "DMA3_LEN_REG"
+group = "DMA registers", "DMA3_CTRL_REG"
+ 
+group = "Interrupt registers", "SET_INT_PENDING_REG", "RESET_INT_PENDING_REG", "INT0_PRIORITY_REG", "INT1_PRIORITY_REG", "INT2_PRIORITY_REG"
+group = "Interrupt registers"
+ 
+group = "Codec registers", "CODEC_MIC_REG", "CODEC_LSR_REG", "CODEC_VREF_REG", "CODEC_TONE_REG", "CODEC_ADDA_REG"
+group = "Codec registers", "CODEC_OFFSET_ERROR_REG", "CODEC_TEST_CTRL_REG", "CODEC_LINE_IN_REG", "CODEC_LINE_OUT_REG", "CODEC_LINE_FLT_REG"
+group = "Codec registers", "CODEC2_TEST_CTRL_REG"
+ 
+group = "GenDSP registers", "DSP_CTRL_REG", "DSP_STATUS_REG", "DSP_INT_MASK_REG"
+ 
+group = "FSK/PCM registers", "FSK_MARK_ERROR_REG", "FSK1_IN_REG", "FSK2_IN_REG", "PCM0_IN_OUT_REG", "PCM1_IN_OUT_REG"
+group = "FSK/PCM registers", "PCM2_IN_OUT_REG", "PCM3_IN_OUT_REG", "PCM0_CTRL_REG", "PCM1_CTRL_REG", "DSP_ADDR_REG"
+group = "FSK/PCM registers", "PHASE_INFO_REG"
+ 
+group = "TAM registers", "TAM_CTRL_REG", "TAM_STATUS_REG"
+ 
+group = "DIP/BMC registers", "DIP_STACK_REG", "DIP_PC_REG", "DIP_STATUS_REG", "DIP_CTRL_REG", "DIP_STATUS1_REG"
+group = "DIP/BMC registers", "DIP_CTRL1_REG", "DIP_SLOT_NUMBER_REG", "BMC_CTRL_REG", "BMC_TX_SFIELDL_REG", "BMC_TX_SFIELDH_REG"
+group = "DIP/BMC registers", "BMC_RX_SFIELDL_REG", "BMC_RX_SFIELDH_REG"
+ 
+group = "Clock divider registers", "TIM_CTRL_REG", "CLK_CTRL_REG", "PLL_DIV_REG", "PER_DIV_REG", "CODEC_DIV_REG"
+group = "Clock divider registers"
+ 
+group = "SCU registers", "SCU_CTRL_REG", "SCU_NWIDL_REG", "SCU_NWIDH_REG", "SCU_ID_REG", "SCU_OFFSET_REG"
+group = "SCU registers", "SCU_CPS_LEN_REG", "SCU_TS_CRC_REG", "SCU_TS_CFP1_REG", "SCU_TS_RDL_REG", "SCU_TS_RUL_REG"
+group = "SCU registers", "SCU_TS_CPS_REG", "SCU_TS_ICBS_REG", "SCU_TS_MDL_REG", "SCU_TS_MUL_REG", "SCU_TS_MDLS_REG"
+group = "SCU registers", "SCU_TS_MULS_REG", "SCU_TS_ANORM_REG"
+ 
+group = "Version", "VERSION_REG0", "VERSION_REG1", "VERSION_REG2", "VERSION_REG3", "VERSION_REG4"
+group = "Version", "VERSION_REG5"
+
+;;End of file
+
+
+
+
+
+

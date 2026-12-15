@@ -19,8 +19,9 @@ struct sk_buff;
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
 
-typedef unsigned char avm_pid_handle;    /* 1 - AVM_PA_MAX_PID */
-typedef unsigned char avm_vpid_handle;   /* 1 - AVM_PA_MAX_VPID */
+typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
+typedef unsigned char  avm_vpid_handle;    /* 1 - AVM_PA_MAX_VPID */
+typedef unsigned short avm_session_handle; /* 1 - AVM_PA_MAX_SESSION */
 
 struct avm_pa_dev_info {
    avm_pid_handle  pid_handle;
@@ -29,6 +30,7 @@ struct avm_pa_dev_info {
 
 struct avm_pa_stats {
    unsigned short nsessions;
+   unsigned short nbsessions;
    unsigned short maxsessions;
    /* packet/sec */
    u32 rx_pps;
@@ -65,12 +67,14 @@ struct avm_pa_stats {
    u32 tbf_reschedule;
    /* in session_gc() */
    u32 sess_timedout;
+   u32 sess_pidchanged;
 };
 
 enum avm_pa_framing {
-   avm_pa_framing_ether = 1, /* start with ethernet header */
-   avm_pa_framing_ppp = 2,   /* start with ppp header */
-   avm_pa_framing_ip = 3     /* start with ipv4/ipv6 header */
+   avm_pa_framing_ether = 1,    /* start with ethernet header */
+   avm_pa_framing_ppp = 2,      /* start with ppp header */
+   avm_pa_framing_ip = 3,       /* start with ipv4/ipv6 header */
+   avm_pa_framing_dev = 4       /* start after ethhdr, check skb->protocol */
 };
 
 #define AVM_PA_MAX_NAME 32
@@ -135,11 +139,26 @@ void avm_pa_dev_init(struct avm_pa_dev_info *devinfo);
  * avm_pa_dev_pid_register()
  *    register a pid for dev
  * returns:
- *    0: vpid registered
- *   <0: no handle left to register vpid
+ *    0: pid_handle registered
+ *   <0: no handle left to register pid
  */
 int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
                         struct avm_pa_pid_cfg *cfg);
+
+/*
+ * avm_pa_dev_pidhandle_register()
+ *    register a pid for dev, use fixed pid_handle
+ * returns:
+ *    pid_handle != 0
+ *       0: pid_handle registered
+ *      <0: different pid_handle already registered for devinfo
+ *    pid_handle == 0
+ *       0: pid_handle registered
+ *      <0: no handle left to register pid
+ */
+int avm_pa_dev_pidhandle_register(struct avm_pa_dev_info *devinfo,
+								  avm_pid_handle pid_handle,
+                                  struct avm_pa_pid_cfg *cfg);
 
 /*
  * avm_pa_dev_vpid_register()
@@ -150,6 +169,21 @@ int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
  */
 int avm_pa_dev_vpid_register(struct avm_pa_dev_info *devinfo,
                              struct avm_pa_vpid_cfg *cfg);
+
+/*
+ * avm_pa_dev_vpidhandle_register()
+ *    register a vpid for dev, use fixed vpid_handle
+ * returns:
+ *    vpid_handle != 0
+ *       0: vpid_handle registered
+ *      <0: different vpid_handle already registered for devinfo
+ *    vpid_handle == 0
+ *       0: vpid_handle registered
+ *      <0: no handle left to register vpid
+ */
+int avm_pa_dev_vpidhandle_register(struct avm_pa_dev_info *devinfo,
+								   avm_vpid_handle vpid_handle,
+                                   struct avm_pa_vpid_cfg *cfg);
 
 /*
  * avm_pa_dev_unregister()
@@ -190,73 +224,36 @@ int avm_pa_dev_get_stats(struct avm_pa_dev_info *devinfo,
  */
 int avm_pa_dev_reset_stats(struct avm_pa_dev_info *devinfo);
 
+/*
+ * avm_pa_flush_sessions()
+ *    flushes all sessions
+ */
+void avm_pa_flush_sessions(void);
+
 /* ------------------------------------------------------------------------ */
 /* -------- pkt info structs and definitions ------------------------------ */
 /* ------------------------------------------------------------------------ */
 
 #define AVM_PA_MAX_HEADER 128 /* maximum bytes save from header */
 
-#define AVM_PA_LLC              0x01  /* not used in the moment */
-#define AVM_PA_ETH              0x02
-#define AVM_PA_ETH_SADDR        (AVM_PA_ETH|0x0100)
-#define AVM_PA_ETH_DADDR        (AVM_PA_ETH|0x0200)
-#define AVM_PA_ETH_PROTO        (AVM_PA_ETH|0x0300)
-#define AVM_PA_MAX_ETH_MATCH 3
-#define AVM_PA_ETH_P            0x03
-#define AVM_PA_VLAN             0x04
-#define AVM_PA_VLAN_ID          (AVM_PA_VLAN|0x0100)
-#define AVM_PA_MAX_VLAN_MATCH 1
-#define AVM_PA_PPPOE            0x05
-#define AVM_PA_PPPOE_SID        (AVM_PA_PPPOE|0x0100)
-#define AVM_PA_MAX_PPPOE_MATCH 1
-#define AVM_PA_PPP              0x06
-#define AVM_PA_PPP_PROTO        (AVM_PA_PPP|0x0100)
-#define AVM_PA_MAX_PPP_MATCH 1
-#define AVM_PA_IPVERSION        0x07
-#define AVM_PA_MAX_IPVERSION_MATCH 0
-#define AVM_PA_IPV4             0x08
-#define AVM_PA_IPV4_SADDR       (AVM_PA_IPV4|0x0100)
-#define AVM_PA_IPV4_DADDR       (AVM_PA_IPV4|0x0200)
-#define AVM_PA_IPV4_TOS         (AVM_PA_IPV4|0x0400)
-#define AVM_PA_IPV4_PROTO       (AVM_PA_IPV4|0x0800)
-#define AVM_PA_IPV4_FRAGINFO    (AVM_PA_IPV4|0x1000)
-#define AVM_PA_MAX_IPV4_MATCH 4
-#define AVM_PA_IPV6             0x09
-#define AVM_PA_IPV6_SADDR       (AVM_PA_IPV6|0x0100)
-#define AVM_PA_IPV6_DADDR       (AVM_PA_IPV6|0x0200)
-#define AVM_PA_IPV6_PROTO       (AVM_PA_IPV6|0x0400)
-#define AVM_PA_MAX_IPV6_MATCH 3
-#define AVM_PA_IPPROTO          0x0A
-#define AVM_PA_IPPROTO_PORTS    (AVM_PA_IPPROTO|0x0100)
-#define AVM_PA_IPPROTO_ICMPTYPE (AVM_PA_IPPROTO|0x0200)
-#define AVM_PA_MAX_IPPROTO_MATCH 1
+#define AVM_PA_ETH              0
+#define AVM_PA_VLAN             1
+#define AVM_PA_PPPOE            2
+#define AVM_PA_PPP              3
+#define AVM_PA_IPV4             4
+#define AVM_PA_IPV6             5
+#define AVM_PA_PORTS            6
+#define AVM_PA_ICMPV4           7
+#define AVM_PA_ICMPV6           8
+/* states */
+#define AVM_PA_ETH_PROTO        9
+#define AVM_PA_IP_PROTO         10
 
-#define AVM_PA_MAJOR_TYPE(type)   ((type)&0xff)
-
-/*
- * calculated maximum needed number of matches
- * for DS-Lite or 6to4 tunnel
- */
-
-#define AVM_PA_MAX_MATCH_FOR_CHECK (\
-                            AVM_PA_MAX_ETH_MATCH + \
-                            AVM_PA_MAX_VLAN_MATCH + \
-                            AVM_PA_MAX_PPPOE_MATCH + \
-                            AVM_PA_MAX_PPP_MATCH + \
-                            AVM_PA_MAX_IPVERSION_MATCH + \
-                            AVM_PA_MAX_IPV4_MATCH + \
-                            AVM_PA_MAX_IPV6_MATCH + \
-                            AVM_PA_MAX_IPPROTO_MATCH)
-
-#define AVM_PA_MAX_MATCH 16
-
-#if AVM_PA_MAX_MATCH < AVM_PA_MAX_MATCH_FOR_CHECK
-#error AVM_PA_MAX_MATCH to small
-#endif
+#define AVM_PA_MAX_MATCH        16
 
 struct avm_pa_match_info {
+   unsigned char type;
    unsigned char offset;
-   unsigned char len;
 };
 
 /*
@@ -293,7 +290,6 @@ struct avm_pa_pkt_match {
    u16                         pkttype;
    u8                          hdrcopy[AVM_PA_MAX_HEADER];
    struct avm_pa_match_info    match[AVM_PA_MAX_MATCH];
-   unsigned short              matchtype[AVM_PA_MAX_MATCH];
    unsigned char               nmatch;
    unsigned char               hdrlen;
    unsigned char               pppoe_offset; /* offset of pppoe header */
@@ -305,8 +301,9 @@ struct avm_pa_pkt_info {
    avm_pid_handle              ingress_pid_handle;
    avm_vpid_handle             ingress_vpid_handle;
    avm_vpid_handle             egress_vpid_handle;
-   short                       session_handle;
+   avm_session_handle          session_handle;
    u8                          routed;
+   u8                          use_protocol_specific;
    u8                          can_be_accelerated;
    u8                          is_accelerated;
    struct avm_pa_pkt_match     match;
@@ -351,11 +348,21 @@ void avm_pa_dev_vpid_snoop_receive(struct avm_pa_dev_info *devinfo, PKT *pkt);
 void avm_pa_mark_routed(PKT *pkt);
 
 /*
+ * avm_pa_use_protocol_specific_session()
+ *   if this packet creats a session, it should be
+ *   a protocol specific session (no bridge session).
+ * should be called when protocol specific filting
+ * or protocol specific queuing is done on datapath.
+ */
+void avm_pa_use_protocol_specific_session(PKT *pkt);
+
+/*
  * avm_pa_do_not_accelerate()
  *    mark packet to not create a session
  * should be called
  * - for packets manipulate by ALG (FTP-Control, tftp, ...)
  * - in net/ipv4/mcfastforward.c: mcfw_multicast_forward() (for now)
+ * - in net/bridge/br_forward.c: for flooded packets
  */
 void avm_pa_do_not_accelerate(PKT *pkt);
 

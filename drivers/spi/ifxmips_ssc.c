@@ -72,13 +72,13 @@
 
 #define IFX_SSC_VER_MAJOR          2
 #define IFX_SSC_VER_MID            2
-#define IFX_SSC_VER_MINOR          2
+#define IFX_SSC_VER_MINOR          4
 
-/*--- #if defined(CONFIG_AMAZON_SE) ---*/
+/*--- #if defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10) ---*/
 #undef IFX_SSC_DMA_SUPPORT
 /*--- #else ---*/
 /*--- #define IFX_SSC_DMA_SUPPORT ---*/
-/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) */
+/*--- #endif ---*/ /* defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR10)  */
 
 #ifdef CONFIG_IFX_SPI_DEBUG
 #define INLINE 
@@ -891,6 +891,7 @@ ifx_ssc_cs_high(u32 pin)
         ret = -EINVAL;
     }
     else {
+        //hbl: UGW-Aenderung (noetig??): udelay(1); /* XXX, at least half of cycle of baudrate delay is needed */
         reg = 1 << (pin + IFX_SSC_WHBGPOSTAT_SETOUT0_POS);
         IFX_SSC_SET_FGPO(reg, port);
         smp_wmb(); 
@@ -1194,13 +1195,14 @@ ifx_ssc_set_baudrate (struct ifx_ssc_port *port, unsigned int baudrate)
     unsigned int ifx_ssc_clock;
     unsigned int br;
     int enabled;
-    unsigned long flags;
+    /*--- unsigned long flags; ---*/
     
+    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
+
     /* Baud rate or kernel clock change needs to calculate the new baud rate */
     if ((port->prev_baudrate == baudrate) && (port->prev_ssc_clk == ifx_ssc_clock)) 
         return 0;
 
-    ifx_ssc_clock = ifx_ssc_get_kernel_clk(port);
 #ifdef DBG_SET_BAUDRATE
     printk(KERN_ERR "[%d:%s/%d] baudrate=%u, ifx_ssc_clock=%u\n", smp_processor_id(), __FUNCTION__, __LINE__,
             baudrate, ifx_ssc_clock);
@@ -1276,8 +1278,13 @@ ifx_ssc_hwinit (struct ifx_ssc_port *port)
     IFX_SSC_TX_FIFO_CTRL(reg, port);
     
     /* RX FIFO filling level, half of FIFO size */
-    reg = SM((port->rx_fifo_size >> 1), IFX_SSC_XFCON_ITL) |
-          IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
+#ifdef IFX_SSC_DMA_SUPPORT
+    /* Change to DMA RX trigger level to 6 */
+    reg = SM((port->rx_fifo_size - 2), IFX_SSC_XFCON_ITL);
+#else
+    reg = SM((port->rx_fifo_size >> 1), IFX_SSC_XFCON_ITL);
+#endif
+    reg |= IFX_SSC_XFCON_FIFO_FLUSH  | IFX_SSC_XFCON_FIFO_ENABLE;
     IFX_SSC_RX_FIFO_CTRL(reg, port);
     if (enabled) {
         IFX_SSC_RUN_MODE(port);
@@ -1995,7 +2002,11 @@ ifx_sscTxRx(IFX_SSC_HANDLE handler, char *txbuf, u32 txsize, char *rxbuf, u32 rx
     
     if (in_interrupt()) {
         stats->context_err++;
-        printk(KERN_ERR "%s can't be called in interupt context< irq, softirq, tasklet>\n", __func__);
+        if(stats->context_err < 5) {
+            printk(KERN_ERR "%s can't be called in interupt context< irq, softirq, tasklet>%s\n", __func__,
+                   stats->context_err == 4 ? "... supressing further error reports\n" : "" );
+            dump_stack();
+        }
         return 0;
     }
     ssc_cfg = &dev->conn_id;
@@ -2960,7 +2971,8 @@ ctl_table ssc_sysctl_template[] = {
     { 0 }
 };
 
-#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE */
+#undef CTL_AUTO
+#define CTL_AUTO    -2 /* cannot be CTL_ANY or CTL_NONE: Warum wird die Scheisse dann hier einfach nochmal definiert??? */
 static void
 ifx_ssc_sysctl_attach(ssc_device_t *dev)
 {

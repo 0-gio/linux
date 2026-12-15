@@ -1,18 +1,19 @@
 #
 # Makefile for the switch api
 #
-EXTRA_CFLAGS := -I$(TOPDIR)/include/switch_api
+EXTRA_CFLAGS := -I$(srctree)/include/switch_api
 
 obj-$(CONFIG_IFX_ETHSW_API)	+= drv_switch_api.o
-obj-$(CONFIG_GPHY_DRIVER)     += GPHY/ 
+obj-$(CONFIG_GPHY_DRIVER)     += GPHY/
 
 drv_switch_api-objs	:= ifx_ethsw_linux.o
 drv_switch_api-objs	+= ifx_ethsw_init.o
 
 extra-y			+= switch_utility
+
 ##################### AR9 ######################
 ifeq ($(CONFIG_AR9),y)
-  EXTRA_CFLAGS += -DAR9 
+  EXTRA_CFLAGS += -DAR9
   drv_switch_api-objs   += ifx_ethsw_tantosG_api.o
   drv_switch_api-objs   += ifx_ethsw_PSB6970_ll_table.o
   drv_switch_api-objs   += ifx_ethsw_rml.o
@@ -76,13 +77,13 @@ endif
 ##################### VR9 ######################
 ifeq ($(CONFIG_VR9),y)
   EXTRA_CFLAGS += -DVR9
+  drv_switch_api-objs   += ifx_ethsw_core_platform_vr9.o
   drv_switch_api-objs   += ifx_ethsw_flow_api.o
   drv_switch_api-objs   += ifx_ethsw_flow_ll_table.o
   drv_switch_api-objs   += ifx_ethsw_pce.o
   drv_switch_api-objs   += ifx_ethsw_vr9_ral.o
   drv_switch_api-objs   += ifx_ethsw_vr9_reg_direct_access.o
 endif
-
 
 $(src)/switch_utility: FORCE
 	$(CROSS_COMPILE)gcc $(CFLAGS) -O2 -I$(src)/../../../include -I$(src)/../../../arch/mips/include/asm/mach-infineon/switch_api -I$(src)/../../../arch/mips/include/asm/mach-infineon/ -o $(src)/switch_utility $(src)/switch_utility.c

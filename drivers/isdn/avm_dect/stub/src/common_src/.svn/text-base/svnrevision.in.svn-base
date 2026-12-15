@@ -1,0 +1,6 @@
+#ifndef SVNVERSION_H
+#define SVNVERSION_H
+#define CURRENT_SVN_REVISON $WCREV$ //Highest committed revision number
+#define CURRENT_SVN_REVISON_DATE ("$WCDATE$") //Date of highest committed revision
+#define CURRENT_BUILD_DATE ("$WCNOW$") //Current system date & time
+#endif //SVNVERSION_H

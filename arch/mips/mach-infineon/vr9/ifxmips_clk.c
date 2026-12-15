@@ -25,12 +25,12 @@
 ** 28 Sept 2007 Teh Kok How	Use kernel interface for 64-bit arithmetics
 ** 28 May 2009  Huang Xiaogang  The first UEIP release
 *******************************************************************************/
-/*! 
+/*!
   \file ifxmips_vr9_clk.c
   \ingroup IFX_CGU
   \brief This file contains Clock Generation Unit driver
 */
-	
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -45,6 +45,7 @@
 #include <asm/irq.h>
 #include <asm/div64.h>
 #include <asm/time.h>
+#include <asm/r4kcache.h>
 #include <ifx_regs.h>
 #include <ifx_clk.h>
 #include <common_routines.h>
@@ -117,7 +118,7 @@
 #define CGU_SYS_CPU			GET_BITS(*IFX_CGU_SYS, 7, 4)
 #define CGU_SYS_OCP			GET_BITS(*IFX_CGU_SYS, 2, 0)
 
-/* 
+/*
  * CGU CGU Clock Frequency Select Register
  */
 #define CGU_CLKFSR_FPIM			(*IFX_CGU_CLKFSR & (1 << 6))
@@ -485,17 +486,17 @@ static inline u32 cgu_get_pll1_fosc(void)
 
 /*
  *  Description:
- *    get frequency of DDR  
+ *    get frequency of DDR
  *  Output:
- *    u32 --- frequency of DDR 
+ *    u32 --- frequency of DDR
  */
 inline u32 ifx_get_ddr_hz(void)
 {
     switch (CGU_SYS_OCP){
     case 0: return ifx_get_cpu_hz(); 		    //OCP ratio = 1
-    case 2: return ifx_get_cpu_hz() >> 1; 		//OCP ratio = 2
-    case 3: return (ifx_get_cpu_hz() * 2) / 5; 	//OCP ratio = (vorher 2.5, nach lantiq_patch 0.4)
-    case 4: return ifx_get_cpu_hz() / 3;		//OCP ratio = 3
+    case 2: return ifx_get_cpu_hz() >> 1; 	    //OCP ratio = 2
+    case 3: return (ifx_get_cpu_hz() * 2) / 5;  //OCP ratio = (vorher 2.5, nach lantiq_patch 0.4)
+    case 4: return ifx_get_cpu_hz() / 3;	    //OCP ratio = 3
     default: return ifx_get_cpu_hz() >> 2;
     }
 }
@@ -919,6 +920,7 @@ static inline void __attribute__((aligned (64))) update_sysclock(unsigned int cg
 
 }
 
+#if 0 
 static void dump_tc(int t)
 {
         unsigned long val;
@@ -951,12 +953,14 @@ void cgu_dump_vpe(int t)
 
         dump_tc(t);
 }
+#endif
 
 //extern void ifx_fill_icache(void *addr, u32 size);
 extern void ifx_fill_lock_icache(void *addr, u32 size);
 extern void ifx_unlock_icache(void *addr, u32 size);
 u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk) {
     void *start, *end;
+
     unsigned long sys_flag;
     unsigned long dmt_flag;
     unsigned int vpe_flag;
@@ -972,7 +976,7 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
         500, 250, 0x12,
     };
 
-    u32 cgu_sys;
+    u32 cgu_sys = 0;
     uint32_t new_ram_refresh_timing = 0;
 //    u32 dll_start_point = 1;
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
@@ -989,7 +993,7 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
     }
     //-------
 
-    for ( i = 0; i < sizeof(cgu_sys_templ); i += 3 )
+    for ( i = 0; i < sizeof(cgu_sys_templ) / sizeof(*cgu_sys_templ); i += 3 ) {
         if ( cpu_clk == cgu_sys_templ[i + 0] && ddr_clk == cgu_sys_templ[i + 1]
             /* && (cgu_sys_templ[i + 2] & 0x18) == (*IFX_CGU_SYS & 0x18) */ )
         {
@@ -998,7 +1002,8 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
             /*--- printk(KERN_ERR "new_ram_refresh_timing:%u\n", new_ram_refresh_timing); ---*/
             break;
         }
-    if ( i >= sizeof(cgu_sys_templ) ) {
+    }
+    if ( i >= sizeof(cgu_sys_templ) / sizeof(*cgu_sys_templ) ) {
         avm_run_busmaster();
         return -EINVAL;
     }
@@ -1014,7 +1019,6 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
     //-------
 
     local_irq_save(sys_flag);
-
     dmt_flag = dmt();
     vpe_flag = dvpe();
 
@@ -1087,9 +1091,28 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
     /* wait until DDR controller acknowledge self refresh */
     while ( (*(volatile u32 *)0xbf400400 & 0x2) == 0 ); // check CKE bit
 
+#if 0 
+    __asm__ __volatile__ (
+                ".set push\n\t"
+//                ".set noreorder\n\t"
+                ".set mips32r2\n\t"
+                "nop; nop; nop; nop; nop; nop; nop; nop; nop\n\t"
+                "nop; nop; nop; nop; nop; nop; nop; nop; nop\n\t"
+                "la   $8, 0xbf103020\n\t" /* IFX_CGU_UPDATE */
+                "sd   %0, 0($8)\n\t"
+                "nop; nop; nop; nop; nop; nop; nop; nop; nop\n\t"
+                "nop; nop; nop; nop; nop; nop; nop; nop; nop\n\t"
+                ".set pop"
+                : /* output */
+                : /* input */    "r"(0x01)
+                : /* modifies */ "$8" );
+
+#else
+
     BARRIER;
     *IFX_CGU_UPDATE = 0x01;
     BARRIER;
+#endif
 
     /* this wait is absolutely necessary, otherwise system becomes instable !
        CGU_SYS is split into a master register and a shadow register.
@@ -1149,12 +1172,10 @@ u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
 
     evpe(vpe_flag);
     emt(dmt_flag);
+    local_irq_restore(sys_flag);
 
     ifx_update_asc_clock_settings();
-
     update_sysclock(cgu_sys);
-
-    local_irq_restore(sys_flag);
 
     //-------
     // Enable DMA-Channel
@@ -1206,7 +1227,7 @@ static int __init cgu_init(void)
     //---
     // Refresh  timings auslesen und Werte fuer alle moeglichen Taktstufen berechnen
     {
-        uint32_t timing = (*(volatile u32 *)0xbf13000c) & 0xff;
+        uint32_t timing = (*(volatile u32 *)IFX_CGU_SYS) & 0xff;
         uint32_t ram_refresh_timing = (*(volatile u32 *)0xbf4011e0) & 0x3fff;
 
         switch(timing) {
@@ -1223,7 +1244,7 @@ static int __init cgu_init(void)
                 base_ram_refresh_timing = ram_refresh_timing * 1000 / 200;
                 break;
             default:
-                printk(KERN_ERR "Unknown frequency. Assume 500/250.¸\n");
+                printk(KERN_ERR "Unknown frequency. Assume 500/250. (*0xbf10300c & 0xff: %u)\n", timing);
             case 0x12:  // 500, 250, 
                 base_ram_refresh_timing = ram_refresh_timing * 1000 / 250;
                 break;
@@ -1245,7 +1266,14 @@ static void __exit cgu_exit(void)
     /* free MPS backup mem */
     kfree(argv);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    if ( unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu") ) {
+        printk(KERN_ERR "Can not unregister CGU device.");
+        return;
+    }
+#else
     unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu");
+#endif
 }
 
 /*!

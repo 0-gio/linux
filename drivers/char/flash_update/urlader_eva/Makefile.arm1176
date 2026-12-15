@@ -1,0 +1,86 @@
+##########################################################################################
+# 
+#	Makefile Puma
+#
+##########################################################################################
+export PATH 	:= $(AR7BIN_HOME)/$(KERNEL_LAYOUT)/bin:$(PATH)
+export ARCHITECTURE	:= arm
+
+export URLADER_LINKFILE     = arm1176_link
+export URLADER_START_ADDR  := 0x80600700
+ENDIAN := big
+
+SRC_ARCH_DIR   		:= src/$(TARGET_CPU)
+
+EXTRA_CFLAGS += -DARM1176 -DSTART_ADDR=$(URLADER_START_ADDR) 
+EXTRA_CFLAGS += -DLOAD_ADDR=$(SPI_LOAD_ADDR) -DBIG_ENDIAN -D__BIG_ENDIAN -DENDIAN_SHIFT=24 -DSUPPORT_BINAER -DUSE_SPI
+EXTRA_CFLAGS += -DMACHINE_NUMBER=1526
+EXTRA_CFLAGS += -DKUNDEN_VERSION
+
+ifeq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_UART_LOADER -DARM_EXT_C
+endif
+ifneq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_EXT_C
+endif
+
+INCLUDE_DIRS += -I$(KERNEL_INCLUDE)/../arch/arm/include
+DISASS_FLAGS +=
+GCC_FLAGS    = -mcpu=arm1176jz-s -mbig-endian -fomit-frame-pointer -fno-strict-aliasing -fno-common \
+			   -ffixed-r8 -ffreestanding -isystem -pipe \
+			   -Wall -Wstrict-prototypes 
+
+######## ARM DEBUG #########
+ifneq ($(URLADER_DEBUG),1)
+GCC_FLAGS    += -Os
+endif
+				#-mthumb-interwork 	funktioniert nicht mit der vorhandenen libgcc.a 
+LDLIB		 = $(shell find $${CROSS_COMPILE%*/bin*}/lib/ -name libgcc.a) 
+CFLAGS       = $(DEBUG_FLAGS) $(GCC_FLAGS) -Wall -fno-builtin -nostdinc ##-save-temps
+AFLAGS       = $(GCC_FLAGS) -D__ASSEMBLY__ -Wall -Wno-trigraphs 
+OFORMAT		 = 
+
+##########################################################################################
+#	Object-Dateien
+##########################################################################################
+ARM1176_S_OBJS     = \
+		  	$(URLADER_OBJ_DIR)/boot_arm1176.o \
+		  	$(URLADER_OBJ_DIR)/init_emif.o \
+		  	$(URLADER_OBJ_DIR)/init_arm1176.o
+
+ARM1176_BASE_C_OBJS = \
+		  	$(URLADER_OBJ_DIR)/interrupt_arm.o \
+		  	$(URLADER_OBJ_DIR)/arm1176.o \
+		  	$(URLADER_OBJ_DIR)/sio_arm1176.o \
+		  	$(URLADER_OBJ_DIR)/stack_init_arm.o \
+		  	$(URLADER_OBJ_DIR)/exception_arm.o 
+
+ARM1176_EXT_C_OBJS += $(URLADER_OBJ_DIR)/cpgmac_puma.o \
+		  		      $(URLADER_OBJ_DIR)/spi.o 
+
+URLADER_ARCH_OBJS  	= $(ARM1176_S_OBJS) $(ARM1176_BASE_C_OBJS) $(ARM1176_EXT_C_OBJS)
+
+##########################################################################################
+#	Object-Dateien zusammenkopieren
+##########################################################################################
+$(URLADER_PRODUCTION_BIN): $(URLADER).elf
+
+	$(ECHO) $(ECHO_BLAU) 
+
+	$(OBJCOPY) -O binary $(URLADER).elf $(URLADER_PRODUCTION_BIN)
+
+##########################################################################################
+#	das Update_image erzeugen
+#	wir haben ein neues elf-File erzeugt - mit default_urlader_config
+#	nun noch einmal die Funktionen zusammenkopieren
+##########################################################################################
+$(URLADER_IMAGE):
+
+	$(ECHO) $(ECHO_ROT) "create $(URLADER_IMAGE)" $(ECHO_END)
+	# die Routinen für das Flash extrahieren und den SDRAM
+	$(OBJCOPY) -O binary $(URLADER)_config.elf $(URLADER_IMAGE)
+
+	$(ECHO) "copy $(URLADER)_config.elf $(URLADER_LINKFILE).elf"
+	$(CP) $(URLADER)_config.elf $(URLADER_LINKFILE).elf				# im ARM laden wir das normale *.elf
+ 
+

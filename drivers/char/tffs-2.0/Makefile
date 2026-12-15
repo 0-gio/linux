@@ -20,9 +20,6 @@ obj-$(CONFIG_TFFS)	+= tffs_init.o tffs_open.o \
 					   tffs_ioctl.o
 
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o
-ifdef CONFIG_ARCH_PUMA5
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_puma5.o
-endif
 ifdef CONFIG_VR9
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_vr9.o
 endif

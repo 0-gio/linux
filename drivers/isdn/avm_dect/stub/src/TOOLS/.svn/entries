@@ -1,0 +1,65 @@
+10
+
+dir
+2611
+svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.271-r2580-trunk-REP_FIX_PAYLOAD_ARBITRATION/stub/src/TOOLS
+svn://embeddedvm/home/SVN/drivers/avm_dect
+
+
+
+2011-05-23T12:15:57.890135Z
+2522
+jbardewyck
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+1ca8427c-8330-0410-8482-b037928bd53c
+
+touch.bat
+file
+
+
+
+
+2011-01-24T12:17:10.000000Z
+f3105916f685258c0ff754fc18c6797a
+2010-08-02T11:10:26.777143Z
+2152
+tvolmer
+
+tortoise
+dir
+
+sed.exe
+file
+
+
+
+
+2011-01-24T12:17:10.000000Z
+6221606e3aaefc39c20bae7ba4269098
+2010-06-11T12:31:10.141819Z
+2077
+tvolmer
+has-props
+
+RtxBuild
+dir
+
+make
+dir
+
+CR16C
+dir
+

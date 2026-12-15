@@ -82,6 +82,7 @@
 #include <asm/branch.h>
 #include <asm/byteorder.h>
 #include <asm/inst.h>
+#include <asm/inst_mips16.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
 
@@ -94,8 +95,8 @@ enum {
 	UNALIGNED_ACTION_SHOW,
 };
 #ifdef CONFIG_DEBUG_FS
-static u32 unaligned_instructions;
-static u32 unaligned_action;
+u32 unaligned_instructions;
+u32 unaligned_action;
 #else
 #define unaligned_action UNALIGNED_ACTION_QUIET
 #endif
@@ -206,8 +207,8 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 
                     case lbux_op: /*--- 8 Bit zugriffe können nicht analigned sein ---*/
                     default:
-                        printk("[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
-                             goto sigbus;
+                        printk(KERN_ERR "[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
+                         goto sigbus;
                 }
                 break;
 
@@ -617,34 +618,64 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	send_sig(SIGSEGV, current, 1);
+	force_sig(SIGSEGV, current);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	send_sig(SIGBUS, current, 1);
+	force_sig(SIGBUS, current);
 
 	return;
 
 sigill:
 	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
-	send_sig(SIGILL, current, 1);
+	force_sig(SIGILL, current);
+}
+
+int print_mem_config(struct mm_struct *mmm, unsigned long addr) {
+    struct vm_area_struct *vm;
+    unsigned int i = 0;
+    if(mmm == NULL) 
+        return 0;
+    vm = mmm->mmap;
+    while(vm) {
+        if((addr >= vm->vm_start) && (addr < vm->vm_end)) {
+            printk("Adresse-Segment(%d): 0x%lx: 0x%lx :0x%lx (offset 0x%lx)", 
+                    i, vm->vm_start, addr, vm->vm_end, addr - vm->vm_start);
+            if(vm->vm_file) {
+                printk(" Path='%s'", vm->vm_file->f_path.dentry->d_name.name);
+            }
+            return 0;
+        }
+        vm = vm->vm_next;
+        i++;
+    }
+    return 1;
 }
 
 asmlinkage void do_ade(struct pt_regs *regs)
 {
 	unsigned int __user *pc;
 	mm_segment_t seg;
+    static unsigned int ade_count = 0;
 
 	/*
 	 * Did we catch a fault trying to load an instruction?
 	 * Or are we running in MIPS16 mode?
 	 */
-	if ((regs->cp0_badvaddr == regs->cp0_epc) || (regs->cp0_epc & 0x1))
+	if (regs->cp0_badvaddr == regs->cp0_epc)
 		goto sigbus;
 
 	pc = (unsigned int __user *) exception_epc(regs);
+
+    if(regs->cp0_epc & 0x1) {
+        printk(KERN_ERR "[unaligned %d] 0x%8p task=%s pid=%d ", ade_count++, pc, current->comm, current->pid);
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+        printk("\n");
+    }
+
 	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE))
 		goto sigbus;
 	if (unaligned_action == UNALIGNED_ACTION_SIGNAL)
@@ -659,7 +690,10 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	seg = get_fs();
 	if (!user_mode(regs))
 		set_fs(KERNEL_DS);
-	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
+	if (regs->cp0_epc & 0x1)
+	    emulate_load_store_insn_mips16(regs, (void __user *)regs->cp0_badvaddr, pc);
+    else
+    	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
 	set_fs(seg);
 
 	return;

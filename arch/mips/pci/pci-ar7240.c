@@ -4,14 +4,24 @@
 #include <linux/pci.h>
 #include <linux/cpumask.h>
 #include <linux/delay.h>
-#include <linux/interrupt.h>
 #include <linux/irq.h>
 
 #include <asm/delay.h>
+#include <asm/irq.h>
 
 #define ag7100_delay1s()    mdelay(1000);
 
+#ifdef CONFIG_MACH_AR7240
 #include "ar7240.h"
+#else
+#include "atheros.h"
+#endif
+
+#define ar7240_udelay(us) do {						\
+	extern uint32_t ar7240_cpu_freq;				\
+	volatile register int N = (ar7240_cpu_freq / 1000000) * (us);	\
+	while (--N > 0);						\
+} while(0)
 /*
  * Support for Ar7100 pci interrupt and core pci initialization
  */
@@ -39,13 +49,13 @@ ar7240_pci_irq_enable(unsigned int irq)
 {
 #ifdef CONFIG_PERICOM
 	/* Copied from NetBSD */
-	if (irq == AR7240_PCI_IRQ_DEV0) {
-		ar7240_reg_rmw_set(AR7240_PCI_INT_MASK, AR7240_PCI_INT_B_L);
+	if (irq == ATH_PCI_IRQ_DEV0) {
+		ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_B_L);
 	} else {
-		ar7240_reg_rmw_set(AR7240_PCI_INT_MASK, AR7240_PCI_INT_C_L);
+		ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_C_L);
 	}
 #else
-	ar7240_reg_rmw_set(AR7240_PCI_INT_MASK, AR7240_PCI_INT_A_L);
+	ath_reg_rmw_set(ATH_PCI_INT_MASK, ATH_PCI_INT_A_L);
 #endif /* CONFIG_PERICOM */
 }
 
@@ -54,14 +64,14 @@ ar7240_pci_irq_disable(unsigned int irq)
 {
 #ifdef CONFIG_PERICOM
 	/* Copied from NetBSD */
-	if (irq == AR7240_PCI_IRQ_DEV0) {
-		ar7240_reg_rmw_clear(AR7240_PCI_INT_MASK, AR7240_PCI_INT_B_L);
-	} else if (irq == AR7240_PCI_IRQ_DEV1) {
-		ar7240_reg_rmw_clear(AR7240_PCI_INT_MASK, AR7240_PCI_INT_C_L);
+	if (irq == ATH_PCI_IRQ_DEV0) {
+		ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_B_L);
+	} else if (irq == ATH_PCI_IRQ_DEV1) {
+		ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_C_L);
 	}
 #else
-	ar7240_reg_rmw_clear(AR7240_PCI_INT_MASK, AR7240_PCI_INT_A_L);
-	ar7240_reg_rmw_clear(AR7240_PCI_INT_STATUS, AR7240_PCI_INT_A_L);
+	ath_reg_rmw_clear(ATH_PCI_INT_MASK, ATH_PCI_INT_A_L);
+	ath_reg_rmw_clear(ATH_PCI_INT_STATUS, ATH_PCI_INT_A_L);
 #endif /* CONFIG_PERICOM */
 }
 
@@ -92,22 +102,23 @@ ar7240_pci_irq_end(unsigned int irq)
 }
 
 static void
-ar7240_pci_irq_set_affinity(unsigned int irq, cpumask_t mask)
+ar7240_pci_irq_set_affinity(unsigned int irq, const cpumask_t *mask)
 {
 	/*
 	 * Only 1 CPU; ignore affinity request
 	 */
 }
 
-struct hw_interrupt_type ar7240_pci_irq_controller = {
-	"AR7240 PCI",
-	ar7240_pci_irq_startup,
-	ar7240_pci_irq_shutdown,
-	ar7240_pci_irq_enable,
-	ar7240_pci_irq_disable,
-	ar7240_pci_irq_ack,
-	ar7240_pci_irq_end,
-	ar7240_pci_irq_set_affinity,
+struct irq_chip /* hw_interrupt_type */ ar7240_pci_irq_controller = {
+	.name		= 	"AR7240 PCI",
+	.startup	= 	ar7240_pci_irq_startup,
+	.shutdown	= 	ar7240_pci_irq_shutdown,
+	.enable		= 	ar7240_pci_irq_enable,
+	.disable	= 	ar7240_pci_irq_disable,
+	.ack		= 	ar7240_pci_irq_ack,
+	.end		= 	ar7240_pci_irq_end,
+	.eoi		= 	ar7240_pci_irq_end,
+	.set_affinity	= 	ar7240_pci_irq_set_affinity,
 };
 
 void
@@ -115,11 +126,13 @@ ar7240_pci_irq_init(int irq_base)
 {
 	int i;
 
-	for (i = irq_base; i < irq_base + AR7240_PCI_IRQ_COUNT; i++) {
+	for (i = irq_base; i < irq_base + ATH_PCI_IRQ_COUNT; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
-		irq_desc[i].depth  = 1;
-		irq_desc[i].chip   = &ar7240_pci_irq_controller;
+		irq_desc[i].depth = 1;
+		//irq_desc[i].chip = &ar7240_pci_irq_controller;
+		set_irq_chip_and_handler(i, &ar7240_pci_irq_controller,
+					 handle_percpu_irq);
 	}
 }
 
@@ -129,33 +142,33 @@ ar7240_pci_irq_init(int irq_base)
 
 #ifdef CONFIG_PERICOM
 static struct resource ar7240_io_resource1 = {
-	.name = "PCI IO space",
-	.flags = IORESOURCE_IO | IORESOURCE_DISABLED
+	"PCI IO space",
+	0x00, 0x00,
+	IORESOURCE_IO | IORESOURCE_DISABLED
 };
 
 static struct resource ar7240_io_resource2 = {
-	.name = "PCI IO space",
-	.start = 0x01, 
-    .end = 0x01,
-	.flags = IORESOURCE_IO | IORESOURCE_DISABLED
+	"PCI IO space",
+	0x01, 0x01,
+	IORESOURCE_IO | IORESOURCE_DISABLED
 };
 
-#define AR7240_PCI_MEM_BASE_1	(AR7240_PCI_MEM_BASE)
-#define AR7240_PCI_MEM_BASE_2	(AR7240_PCI_MEM_BASE + 0x2000000)
-#define AR7240_PCI_MEM_SIZE	(1 << 20)
+#define ATH_PCI_MEM_BASE_1	(ATH_PCI_MEM_BASE)
+#define ATH_PCI_MEM_BASE_2	(ATH_PCI_MEM_BASE + 0x2000000)
+#define ATH_PCI_MEM_SIZE	(1 << 20)
 
 static struct resource ar7240_mem_resource1 = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE_1,
-	.end = AR7240_PCI_MEM_BASE_1 + AR7240_PCI_MEM_SIZE,
-	.end = gs = IORESOURCE_MEM
+	"PCI memory space",
+	ATH_PCI_MEM_BASE_1,
+	ATH_PCI_MEM_BASE_1 + ATH_PCI_MEM_SIZE,
+	IORESOURCE_MEM
 };
 
 static struct resource ar7240_mem_resource2 = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE_2,
-	.end = AR7240_PCI_MEM_BASE_2 + AR7240_PCI_MEM_SIZE,
-	.flags = IORESOURCE_MEM
+	"PCI memory space",
+	ATH_PCI_MEM_BASE_2,
+	ATH_PCI_MEM_BASE_2 + ATH_PCI_MEM_SIZE,
+	IORESOURCE_MEM
 };
 
 extern struct pci_ops ar7240_pci_ops;
@@ -173,17 +186,17 @@ static struct pci_controller ar7240_pci_controller2 = {
 };
 #else
 static struct resource ar7240_io_resource = {
-	.name = "PCI IO space",
-	.start = 0x0000,
-	.end = 0,
-	.flags = IORESOURCE_IO
+	.name  =        "PCI IO space",
+	.start =        0x0000,
+	.end   =        0,
+	.flags =        IORESOURCE_IO
 };
 
 static struct resource ar7240_mem_resource = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE,
-	.end = AR7240_PCI_MEM_BASE + AR7240_PCI_WINDOW - 1,
-	.flags = IORESOURCE_MEM
+	.name  =	"PCI memory space",
+	.start =	ATH_PCI_MEM_BASE,
+	.end   =	ATH_PCI_MEM_BASE + ATH_PCI_WINDOW - 1,
+	.flags =	IORESOURCE_MEM
 };
 
 extern struct pci_ops ar7240_pci_ops;
@@ -204,6 +217,81 @@ ar7240_pci_core_intr(int cpl, void *dev_id, struct pt_regs *regs)
 #endif
 
     return IRQ_HANDLED;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void __init ar7240_pci_init_board (void){
+    uint32_t cmd;
+	unsigned int pcie_pll_div = 5; /*--- MULT ---*/
+	unsigned int pcie_pll_revdif = 2;
+
+
+	printk("[%s] pci_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
+	printk("[%s] pci_pll_dither_max_limit=%#x\n", __FUNCTION__, ath_reg_rd(0x18050014));
+	/*----------------------------------------------------------------------*\
+	 * PCIE aus dem Reset holen 
+	\*----------------------------------------------------------------------*/
+    printk("[%s]\n", __FUNCTION__);
+    
+	ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY_SHIFT); /*--- reg=0x1806001C  bit 10 ---*/
+    mdelay(100);
+
+    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY); /*--- reg=0x1806001C  bit 7 ---*/
+    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE);     /*--- reg=0x1806001C  bit 6 ---*/
+    ath_reg_wr_nf(ATH_PCI_LCL_RESET, 0);
+    mdelay(100);
+	
+	/*----------------------------------------------------------------------*\
+	 * Initialize PCIE PLL and get it out of RESET
+	 * reg = 0x18050010
+	\*----------------------------------------------------------------------*/
+
+    ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x02050000 | pcie_pll_div | (pcie_pll_revdif << 10)));
+    mdelay(100);
+    ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x00050000 | pcie_pll_div | (pcie_pll_revdif << 10)));
+    mdelay(100);
+
+    printk("[%s]write pll_config %#x\n", __FUNCTION__,(0x00040000 | pcie_pll_div | (pcie_pll_revdif << 10)));
+    ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x00040000 | pcie_pll_div | (pcie_pll_revdif << 10)));
+    /*--- ath_reg_wr(ATH_PCIE_PLL_CONFIG,0x00040800); ---*/
+    mdelay(100);
+
+    ath_reg_wr_nf(ATH_PCI_LCL_RESET, 4);
+    mdelay(100);
+
+    cmd = PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER | PCI_COMMAND_INVALIDATE |
+          PCI_COMMAND_PARITY|PCI_COMMAND_SERR|PCI_COMMAND_FAST_BACK;
+
+    ath_local_write_config(PCI_COMMAND, 4, cmd);
+    ath_local_write_config(0x20, 4, 0x1ff01000);
+    ath_local_write_config(0x24, 4, 0x1ff01000);
+
+    ath_reg_wr(0x180f0000, 0x1ffc1);
+	mdelay(10);
+    
+	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
+	printk("[%s] pci_pll_dither_max_limit=%#x\n", __FUNCTION__, ath_reg_rd(0x18050014));
+	printk("[%s] pci_lcl_reset=%#x\n", __FUNCTION__, ath_reg_rd(ATH_PCI_LCL_RESET));
+	if (((ath_reg_rd(ATH_PCI_LCL_RESET)) & 0x1) == 0x0) {
+        printk("[%s]*** Warning *** : PCIe WLAN Module not found !!!\n", __FUNCTION__);
+        return;
+    }
+	//TODO PLATDEV-INIT?!
+
+#if 0
+	ath_reg_rmw_clear(0x1806001C, 0xC0);
+	mdelay(300);
+	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
+	mdelay(300);
+
+	ath_reg_wr(ATH_PCI_LCL_RESET, (1 << 1));
+	mdelay(300);
+	ath_reg_wr(ATH_PCI_LCL_RESET, 0);
+	mdelay(300);
+#endif
+
 }
 
 /*
@@ -240,52 +328,63 @@ ar7240_pci_core_intr(int cpl, void *dev_id, struct pt_regs *regs)
 static int __init ar7240_pcibios_init(void)
 {
 	uint32_t cmd;
+#ifdef CONFIG_WASP_SUPPORT
+	if (is_ar9341()) {
+		return 0;
+	}
+#endif
+    printk(KERN_ERR "[%s] start\n", __FUNCTION__);
+    ar7240_pci_init_board();
 
+    printk(KERN_ERR "[%s] init done\n", __FUNCTION__);
 	/*
 	 * Check if the WLAN PCI-E H/W is present, If the
 	 * WLAN H/W is not present, skip the PCI
 	 * initialization code and just return.
 	 */
 
-	if (((ar7240_reg_rd(AR7240_PCI_LCL_RESET)) & 0x1) == 0x0) {
-		printk("***** Warning *****: PCIe WLAN H/W not found !!!\n");
+	if (((ath_reg_rd(ATH_PCI_LCL_RESET)) & 0x1) == 0x0) {
+		printk(KERN_ERR "***** Warning *****: PCIe WLAN H/W not found !!!\n");
 		return 0;
 	}
-        if ((is_ar7241() || is_ar7242()))
-		ar7240_reg_wr(AR7240_PCI_LCL_APP, (ar7240_reg_rd(AR7240_PCI_LCL_APP) | (0x1 << 16)));
+    printk(KERN_ERR "PCIe H/W found.\n");
+
+    if ((is_ar7241() || is_ar7242()))
+		ath_reg_wr(ATH_PCI_LCL_APP, (ath_reg_rd(ATH_PCI_LCL_APP) | (0x1 << 16)));
 
 #ifdef CONFIG_PERICOM
 
-	ar7240_reg_wr(0xb80f0000, 0x0ffc1);     // Address Translation disabled
-	ar7240_reg_wr(0x180f0040, 0);           // Enable Type 0
-	ar7240_reg_rd(0x14000000);              // Reading the Config space of Upstream port of Switch
-	ar7240_reg_wr(0x1400003c, 0x400000);    // Assert Reset to the Downstream ports
-	ar7240_reg_wr(0x1400003c, 0x0);         // Deassert Reset
-	ar7240_reg_wr(0x14000004, 0x106);
-	ar7240_reg_wr(0x14000018, 0x070504);    // Program the Primary Bus, Sec Bus and Subordinate Bus
-	ar7240_reg_wr(0x14000020, 0x1ff01000);  // Memory Base and Limit
-	ar7240_reg_wr(0x14000024, 0x1ff01000);  // Prefetch Memory Base and Limit
-	ar7240_reg_wr(0x140000b4, 0x0200010a);  // Enable Round robin priority on the ports
-	ar7240_reg_wr(0x180f0040, 1);           // Enable Type 1
+	ath_reg_wr(0xb80f0000, 0x0ffc1);     // Address Translation disabled
+	ath_reg_wr(0x180f0040, 0);           // Enable Type 0
+	ath_reg_rd(0x14000000);              // Reading the Config space of Upstream port of Switch
+	ath_reg_wr(0x1400003c, 0x400000);    // Assert Reset to the Downstream ports
+	ath_reg_wr(0x1400003c, 0x0);         // Deassert Reset
+	ath_reg_wr(0x14000004, 0x106);
+	ath_reg_wr(0x14000018, 0x070504);    // Program the Primary Bus, Sec Bus and Subordinate Bus
+	ath_reg_wr(0x14000020, 0x1ff01000);  // Memory Base and Limit
+	ath_reg_wr(0x14000024, 0x1ff01000);  // Prefetch Memory Base and Limit
+	ath_reg_wr(0x140000b4, 0x0200010a);  // Enable Round robin priority on the ports
+	ath_reg_wr(0x180f0040, 1);           // Enable Type 1
 
 	// Configure the Pericom Switch's Downstream Port0 using Type1 Configuration
-	ar7240_reg_rd(0x15080000);              // Reading the Config space of Downstream port0 of Switch
-	ar7240_reg_wr(0x15080004, 0x106);       // Command register
-	ar7240_reg_wr(0x15080018, 0x060605);    // Program the pri bus, sec bus and subordinate bus
-	ar7240_reg_wr(0x15080020, 0x11f01000);  // Memory base and limit
-	ar7240_reg_wr(0x15080024, 0x11f01000);
+	ath_reg_rd(0x15080000);              // Reading the Config space of Downstream port0 of Switch
+	ath_reg_wr(0x15080004, 0x106);       // Command register
+	ath_reg_wr(0x15080018, 0x060605);    // Program the pri bus, sec bus and subordinate bus
+	ath_reg_wr(0x15080020, 0x11f01000);  // Memory base and limit
+	ath_reg_wr(0x15080024, 0x11f01000);
 
 	// Configure the Pericom Switch's Downstream Port1 using Type1 Configuration
-	ar7240_reg_rd(0x15100000);              // Reading the Config space of Downstream port1 of Switch
-	ar7240_reg_wr(0x15100004, 0x106);
-	ar7240_reg_wr(0x15100018, 0x070705);
-	ar7240_reg_wr(0x15100020, 0x13f01200);
-	ar7240_reg_wr(0x15100024, 0x13f01200);
+	ath_reg_rd(0x15100000);              // Reading the Config space of Downstream port1 of Switch
+	ath_reg_wr(0x15100004, 0x106);
+	ath_reg_wr(0x15100018, 0x070705);
+	ath_reg_wr(0x15100020, 0x13f01200);
+	ath_reg_wr(0x15100024, 0x13f01200);
 
-	ar7240_reg_wr(0xb80f0000, 0x1ffc1);     // Address Translation enabled
+	ath_reg_wr(0xb80f0000, 0x1ffc1);     // Address Translation enabled
 #endif /* CONFIG_PERICOM */
 
-	printk("PCI init:%s\n", __func__);
+	printk(KERN_ERR "PCI init:%s\n", __func__);
+
 #ifndef CONFIG_PCI_INIT_IN_MONITOR
 	cmd =	PCI_COMMAND_MEMORY |
 		PCI_COMMAND_MASTER |
@@ -294,9 +393,9 @@ static int __init ar7240_pcibios_init(void)
 		PCI_COMMAND_SERR |
 		PCI_COMMAND_FAST_BACK;
 
-	printk("%s(%d): PCI CMD write: 0x%x\n", __func__, __LINE__, cmd);
+	printk(KERN_ERR "%s(%d): PCI CMD write: 0x%x\n", __func__, __LINE__, cmd);
 
-	ar7240_local_write_config(PCI_COMMAND, 4, cmd);
+	ath_local_write_config(PCI_COMMAND, 4, cmd);
 
 	/*
 	 * clear any lingering errors and register core error IRQ
@@ -311,11 +410,6 @@ static int __init ar7240_pcibios_init(void)
 #endif
 
 #ifdef CONFIG_PERICOM
-#define ar7240_udelay(us) do {						\
-	extern uint32_t ar7240_cpu_freq;				\
-	volatile register int N = (ar7240_cpu_freq / 1000000) * (us);	\
-	while (--N > 0);						\
-} while(0)
 
 	/* For Pericom -> Merlin link availability */
 	ar7240_udelay(600);
@@ -336,5 +430,6 @@ static int __init ar7240_pcibios_init(void)
 
 	return 0;
 }
-
+#ifndef CONFIG_AR7240_EMULATION
 arch_initcall(ar7240_pcibios_init);
+#endif

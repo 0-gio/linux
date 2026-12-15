@@ -212,6 +212,51 @@
   \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of Ephy Duplex LED
  */
 #define IFX_LED_EXT_SRC_EPHY_DUPLEX_LED     IFX_LED_EXT_SRC_GPHY0_LED0
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED0
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED0
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED0          8
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED1
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED1
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED1          9
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED2
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED2
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED2          10
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SB_LQ
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link Quality Single Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_SB_LQ          11
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_DB_LQ
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link Quality Dual Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_DB_LQ          12
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SB_LA
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link/Activity Single Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_SB_LA          13
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_DB_LA
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link/Activity Dual Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_DB_LA          14
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SECU0
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Security LED0 (Dual Color)
+ */
+#define IFX_LED_EXT_SRC_WLAN_SECU0          15
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SECU1
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Security LED1 (Dual Color)
+ */
+#define IFX_LED_EXT_SRC_WLAN_SECU1          16
 
 /*@}*/
 

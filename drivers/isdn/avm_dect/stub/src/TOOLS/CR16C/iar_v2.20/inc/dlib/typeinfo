@@ -1,0 +1,92 @@
+// typeinfo standard header for EDG
+#ifndef _TYPEINFO_
+#define _TYPEINFO_
+
+#ifndef _SYSTEM_BUILD
+#pragma system_include
+#endif
+
+#include <exception>
+_STD_BEGIN
+// CLASS bad_cast
+class bad_cast
+  : public exception
+{       // base of all bad-cast exceptions
+public:
+  bad_cast(const char *_Message = _MESG("bad cast")) _THROW0()
+    : exception(_Message)
+  {     // construct from message string
+  }
+
+  virtual ~bad_cast() _THROW0()
+  {     // destroy the object
+  }
+  #if _HAS_EXCEPTIONS
+  #else /* _HAS_EXCEPTIONS */
+
+    protected:
+      virtual void _Doraise() const
+      { // perform class-specific exception handling
+        _RAISE(*this);
+      }
+  #endif /* _HAS_EXCEPTIONS */
+};
+
+// CLASS bad_typeid
+class bad_typeid
+  : public exception
+{       // base of all bad-typeid exceptions
+public:
+  bad_typeid(const char *_Message = _MESG("bad typeid")) _THROW0()
+    : exception(_Message)
+  {     // construct from message string
+  }
+
+  virtual ~bad_typeid() _THROW0()
+  {     // destroy the object
+  }
+  #if _HAS_EXCEPTIONS
+  #else /* _HAS_EXCEPTIONS */
+
+    protected:
+      virtual void _Doraise() const
+      { // perform class-specific exception handling
+        _RAISE(*this);
+      }
+  #endif /* _HAS_EXCEPTIONS */
+};
+
+// CLASS type_info
+#pragma define_type_info
+
+class type_info
+{       // translator-supplied descriptor for a type
+public:
+  virtual ~type_info(); // destroy the object
+
+  bool operator==(const type_info&) const;      // test for equality
+
+  bool operator!=(const type_info&) const;      // test for inequality
+
+  bool before(const type_info&) const;  // test if this precedes argument
+
+  const char *name() const;     // return name of type
+
+private:
+  type_info& operator=(const type_info&);       // not defined
+
+protected:      // to shut up compiler
+  type_info(const type_info&);  // not defined
+
+#ifdef __EDG_IA64_ABI
+// HACK WARNING!!! ;-)
+  char const * __type_name;
+#endif
+};
+_STD_END
+#endif /* _TYPE_INFO_ */
+
+/*
+ * Copyright (c) 1992-2002 by P.J. Plauger.  ALL RIGHTS RESERVED.
+ * Consult your license regarding permissions and restrictions.
+ V3.12:0576 */

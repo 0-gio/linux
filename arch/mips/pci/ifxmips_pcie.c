@@ -295,7 +295,6 @@ pcie_rcu_endian_setup(void)
     reg &= ~IFX_RCU_AHB_BE_XBAR_M;
 #endif /* CONFIG_IFX_PCIE_HW_SWAP */
     IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
-
     IFX_PCIE_PRINT(PCIE_MSG_REG, "%s IFX_RCU_AHB_ENDIAN: 0x%08x\n", __func__, IFX_REG_R32(IFX_RCU_AHB_ENDIAN));
 }
 
@@ -1514,18 +1513,18 @@ ifx_pcie_bios_init(void)
 
         /* Already in a quiet state, program PLL, enable PHY, check ready bit */
         pcie_phy_clock_mode_setup();
-
-    /* Enable PCIe PHY and Clock */
-    pcie_core_pmu_setup();
-    
-    /* Clear status registers */
-    pcie_status_register_clear();
+        
+        /* Enable PCIe PHY and Clock */
+        pcie_core_pmu_setup();
+        
+        /* Clear status registers */
+        pcie_status_register_clear();
 
 #ifdef CONFIG_PCI_MSI
-    ifx_pcie_msi_pic_init();
+        ifx_pcie_msi_pic_init();
 #endif /* CONFIG_PCI_MSI */
-    pcie_rc_cfg_reg_setup();
-  
+        pcie_rc_cfg_reg_setup();
+
         /* Once link is up, break out */
         if (pcie_app_loigc_setup() == 0) {
             break;

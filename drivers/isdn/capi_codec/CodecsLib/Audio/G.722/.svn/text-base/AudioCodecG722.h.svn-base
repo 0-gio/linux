@@ -1,0 +1,18 @@
+#if !defined(AFX_AUDIOENCODERG722_H_71263D55_00DD_4528_84E4_A85C341775D5_INCLUDED_)
+#define AFX_AUDIOENCODERG722_H_71263D55_00DD_4528_84E4_A85C341775D5_INCLUDED_
+
+#ifdef _MSC_VER
+#if _MSC_VER > 1000
+#pragma once
+#endif // _MSC_VER > 1000
+#endif
+
+enum G722Mode {
+	NO_ZERO,
+    G722Mode64,
+    G722Mode56,
+    G722Mode48,
+    G722ModeRouterTranspFormat1,
+};
+
+#endif

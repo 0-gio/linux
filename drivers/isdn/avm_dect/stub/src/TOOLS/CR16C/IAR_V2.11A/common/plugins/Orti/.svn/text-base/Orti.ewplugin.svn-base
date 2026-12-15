@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<plugin>
+  <name>ORTI RTOS</name>
+  <dllFile>$EW_DIR$\common\plugins\Orti\Orti.dll</dllFile>
+  <description>Enables ORTI RTOS support in the debugger.</description>
+  <defaultLoad>no</defaultLoad>
+  <originator>IAR Systems</originator>
+</plugin>

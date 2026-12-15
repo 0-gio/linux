@@ -29,8 +29,8 @@
 /*
  *  Register Operation
  */
-#define IFX_REG_R32(_r)                    __raw_readl((_r))
-#define IFX_REG_W32(_v, _r)               __raw_writel((_v), (_r))
+#define IFX_REG_R32(_r)                    __raw_readl((volatile unsigned int *)(_r))
+#define IFX_REG_W32(_v, _r)               __raw_writel((_v), (volatile unsigned int *)(_r))
 #define IFX_REG_W32_MASK(_clr, _set, _r)   IFX_REG_W32((IFX_REG_R32((_r)) & ~(_clr)) | (_set), (_r))
 #define IFX_REG_R16(_r)                    __raw_readw((_r))
 #define IFX_REG_W16(_v, _r)               __raw_writew((_v), (_r))
@@ -86,6 +86,8 @@
 #include "ar9/ar9.h"
 #elif defined(CONFIG_VR9)
 #include "vr9/vr9.h"
+#elif defined(CONFIG_AR10)
+#include "ar10/ar10.h"
 #else
 #error unknown chip
 #endif

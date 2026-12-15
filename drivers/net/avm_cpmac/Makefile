@@ -1,1 +1,1 @@
-./Makefile.26
+/home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/drivers/net/avm_cpmac/./Makefile.26

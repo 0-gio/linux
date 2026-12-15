@@ -184,9 +184,11 @@
 typedef enum {
   PPA_GENERIC_HAL_GET_DSL_MIB= 0,
   PPA_GENERIC_HAL_CLEAR_DSL_MIB,
-
-
-
+  PPA_GENERIC_WAN_INFO,
+  PPA_GENERIC_HAL_GET_PORT_MIB,
+  PPA_GENERIC_HAL_CLEAR_PORT_MIB,
+  PPA_GENERIC_HAL_SET_DEBUG,
+  
 
   /*make sure it is the last one */
   PPA_GENERIC_HAL_MAX_FLAG
@@ -247,7 +249,8 @@ struct ppe_itf_mib {
                       uint32_t *p_mid,
                       uint32_t *p_minor);
 
-  void get_firmware_id(uint32_t *p_family,
+  uint32_t get_firmware_id(uint32_t pp32_index,
+                       uint32_t *p_family,
                        uint32_t *p_type,
                        uint32_t *p_if,
                        uint32_t *p_mode,
@@ -503,6 +506,8 @@ struct ppe_itf_mib {
   int32_t get_mtu_entry(uint32_t entry,
                         uint32_t *p_mtu_size);
 
+  uint32_t get_routing_entry_bytes(uint32_t entry);
+
   int32_t add_mac_entry(uint8_t mac[PPA_ETH_ALEN],
                         uint32_t *p_entry);
 
@@ -593,6 +598,7 @@ struct ppe_itf_mib {
   int ppe_directpath_rx_start(uint32_t, uint32_t);
  #endif
   int ppe_clk_change(unsigned int, unsigned int);
+  extern int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag);
 
 
 

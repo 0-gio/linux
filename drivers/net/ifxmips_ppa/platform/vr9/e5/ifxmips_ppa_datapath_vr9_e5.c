@@ -28,14 +28,14 @@
  *              Version No.
  * ####################################
  */
-#define VER_FAMILY      0x80        //  bit 0: res
+#define VER_FAMILY      0x40        //  bit 0: res
                                     //      1: Danube
                                     //      2: Twinpass
                                     //      3: Amazon-SE
                                     //      4: res
                                     //      5: AR9
-                                    //      6: GR9
-                                    //      7: VR9
+                                    //      6: VR9
+                                    //      7: AR10
 #define VER_DRTYPE      0x03        //  bit 0: Normal Data Path driver
                                     //      1: Indirect-Fast Path driver
                                     //      2: HAL driver
@@ -88,15 +88,15 @@
 /*
  *  Chip Specific Head File
  */
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_regs.h>
-#include <asm/ifx/common_routines.h>
-#include <asm/ifx/ifx_pmu.h>
-#include <asm/ifx/ifx_rcu.h>
-#include <asm/ifx/ifx_gpio.h>
-#include <asm/ifx/ifx_led.h>
-#include <asm/ifx/ifx_dma_core.h>
-#include <asm/ifx/ifx_clk.h>
+#include <ifx_types.h>
+#include <ifx_regs.h>
+#include <common_routines.h>
+#include <ifx_pmu.h>
+#include <ifx_rcu.h>
+#include <ifx_gpio.h>
+#include <ifx_led.h>
+#include <ifx_dma_core.h>
+#include <ifx_clk.h>
 #include <switch_api/ifx_ethsw_kernel_api.h>
 #include <switch_api/ifx_ethsw_api.h>
 #include <net/ifx_ppa_stack_al.h>
@@ -180,7 +180,7 @@ MODULE_PARM_DESC(queue_gamma_map, "TX QoS queues mapping to 4 TX Gamma interface
 
 #define BOARD_CONFIG                            BOARD_VR9_REFERENCE
 
-#define DEBUG_SKB_SWAP                          1
+#define DEBUG_SKB_SWAP                          0
 
 #define ENABLE_P2P_COPY_WITHOUT_DESC            1
 
@@ -223,6 +223,8 @@ MODULE_PARM_DESC(queue_gamma_map, "TX QoS queues mapping to 4 TX Gamma interface
 #define DEBUG_PP32_PROC                         1
 
 #define DEBUG_FW_PROC                           1
+
+#define DEBUG_MIRROR_PROC                       1
 
 #define DEBUG_REDIRECT_FASTPATH_TO_CPU          0
 
@@ -939,6 +941,8 @@ struct eth_priv_data {
     unsigned int                    tx_bytes;
     unsigned int                    tx_errors;
     unsigned int                    tx_dropped;
+
+    unsigned int                    dev_id;
 };
 
 
@@ -952,7 +956,7 @@ struct eth_priv_data {
 /*
  *  Network Operations (PTM)
  */
-static int ptm_init(struct net_device *);
+static void ptm_init(struct net_device *);
 static struct net_device_stats *ptm_get_stats(struct net_device *);
 static int ptm_open(struct net_device *);
 static int ptm_stop(struct net_device *);
@@ -968,7 +972,7 @@ static INLINE void adsl_led_flash(void);
 /*
  *  Network Operations (ETH)
  */
-static int eth_init(struct net_device *);
+static void eth_init(struct net_device *);
 static struct net_device_stats *eth_get_stats(struct net_device *);
 static int eth_open(struct net_device *);
 static int eth_stop(struct net_device *);
@@ -1134,10 +1138,16 @@ static int proc_write_flowcontrol(struct file *, const char *, unsigned long, vo
 #endif
 static int proc_read_prio(char *, char **, off_t, int, int *, void *);
 static int proc_write_prio(struct file *, const char *, unsigned long, void *);
+static int proc_read_ewan(char *, char **, off_t, int, int *, void *);
+static int proc_write_ewan(struct file *, const char *, unsigned long, void *);
 #ifdef CONFIG_IFX_PPA_QOS
   static int proc_read_qos(char *, char **, off_t, int, int *, void *);
 #endif
 static int proc_read_gamma(char *, char **, off_t, int, int *, void *);
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+  static int proc_read_mirror(char *, char **, off_t, int, int *, void *);
+  static int proc_write_mirror(struct file *, const char *, unsigned long, void *);
+#endif
 
 /*
  *  Proc File help functions
@@ -1162,9 +1172,9 @@ static INLINE void ignore_space(char **, int *);
  *  Debug functions
  */
 #if defined(DEBUG_DUMP_SKB) && DEBUG_DUMP_SKB
-  static INLINE void dump_skb(struct sk_buff *, u32, char *, int, int, int);
+  static INLINE void dump_skb(struct sk_buff *, u32, char *, int, int, int, int);
 #else
-  #define dump_skb(a, b, c, d, e, f)
+  #define dump_skb(a, b, c, d, e, f, g)
 #endif
 #if defined(DEBUG_DUMP_FLAG_HEADER) && DEBUG_DUMP_FLAG_HEADER
   static INLINE void dump_flag_header(int, struct flag_header *, const char *, int, int);
@@ -1262,29 +1272,48 @@ static void *g_xdata_addr = NULL;
   static void *g_data_led_trigger = NULL;
 #endif
 
-static struct eth_priv_data g_ptm_priv_data[1];
+//static struct eth_priv_data g_ptm_priv_data[1];
 
-static struct net_device g_ptm_net_dev[1] = {
-    {
-        name:   "ptm0",
-        init:   ptm_init,
-    }
+static struct net_device *g_ptm_net_dev[1]= {0};
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+static struct net_device_ops ptm_netdev_ops = {
+    .ndo_get_stats          = ptm_get_stats,
+    .ndo_open               = ptm_open,
+    .ndo_stop               = ptm_stop,
+    .ndo_start_xmit         = ptm_hard_start_xmit,
+    .ndo_set_mac_address    = eth_set_mac_address,
+    .ndo_do_ioctl           = ptm_ioctl,
+    .ndo_tx_timeout         = ptm_tx_timeout,
 };
+#endif
 
 static int g_ptm_prio_queue_map[8];
 
-static struct eth_priv_data g_eth_priv_data[2];
+//static struct eth_priv_data g_eth_priv_data[2];
 
-static struct net_device g_eth_net_dev[2] = {
+static struct net_device *g_eth_net_dev[2] = {0};
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+static struct net_device_ops eth_netdev_ops[2] = {
     {
-        name:   "eth0",
-        init:   eth_init,
+    .ndo_get_stats           = eth_get_stats,
+    .ndo_open                = eth_open,
+    .ndo_stop                = eth_stop,
+    .ndo_set_mac_address     = eth_set_mac_address,
+    .ndo_do_ioctl            = eth_ioctl,
+    .ndo_tx_timeout          = eth_tx_timeout,
     },
     {
-        name:   "eth1",
-        init:   eth_init,
-    }
+    .ndo_get_stats           = eth_get_stats,
+    .ndo_open                = eth_open,
+    .ndo_stop                = eth_stop,
+    .ndo_set_mac_address     = eth_set_mac_address,
+    .ndo_do_ioctl            = eth_ioctl,
+    .ndo_tx_timeout          = eth_tx_timeout,
+    },
 };
+#endif
 
 static int g_eth_prio_queue_map[2][8];
 
@@ -1301,7 +1330,6 @@ static struct proc_dir_entry *g_eth_proc_dir = NULL;
 static int g_ingress_direct_forward_enable = 0;
 static int g_egress_direct_forward_enable = 1;
 
-//static int g_pmac_ewan = 1 << 1;    //  port1
 static int g_pmac_ewan = 0;
 
 #if defined(ENABLE_NAPI) && ENABLE_NAPI
@@ -1314,6 +1342,10 @@ static struct notifier_block g_netdev_event_handler_nb = {0};
 
 #if defined(DEBUG_SKB_SWAP) && DEBUG_SKB_SWAP
   static struct sk_buff *g_dbg_skb_swap_pool[1024] = {0};
+#endif
+
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+  static struct net_device *g_mirror_netdev = NULL;
 #endif
 
 
@@ -1337,11 +1369,13 @@ struct ppe_directpath_data g_ppe_directpath_data[4];
  * ####################################
  */
 
-static int ptm_init(struct net_device *dev)
+static void ptm_init(struct net_device *dev)
 {
+    struct eth_priv_data *priv = netdev_priv(dev);
     ether_setup(dev);   /*  assign some members */
 
     /*  hook network operations */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     dev->get_stats       = ptm_get_stats;
     dev->open            = ptm_open;
     dev->stop            = ptm_stop;
@@ -1349,9 +1383,14 @@ static int ptm_init(struct net_device *dev)
     dev->do_ioctl        = ptm_ioctl;
     dev->tx_timeout      = ptm_tx_timeout;
     dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
-    dev->priv            = &g_ptm_priv_data;
+    //dev->priv            = &g_ptm_priv_data;
 
     SET_MODULE_OWNER(dev);
+#else
+    dev->netdev_ops = &ptm_netdev_ops;
+    dev->watchdog_timeo = ETH_WATCHDOG_TIMEOUT;
+#endif
+    priv->dev_id        = IFX_PPA_PORT_PTM;
 
     dev->dev_addr[0] = 0x00;
     dev->dev_addr[1] = 0x20;
@@ -1360,13 +1399,37 @@ static int ptm_init(struct net_device *dev)
 	dev->dev_addr[4] = 0x23;
 	dev->dev_addr[5] = 0xee;
 
-	return 0;
+	return;
 }
 
 static struct net_device_stats *ptm_get_stats(struct net_device *dev)
 {
     int port = 7;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
+    priv->stats.rx_packets      = priv->rx_packets
+                                + ITF_MIB_TBL(port)->ig_fast_brg_pkts
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_udp_pkts
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_tcp_pkts
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_mc_pkts
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_udp_pkts
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_tcp_pkts;
+    priv->stats.rx_bytes        = priv->rx_bytes
+                                + ITF_MIB_TBL(port)->ig_fast_brg_bytes
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_bytes
+                                + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_bytes;
+    priv->stats.rx_errors       = 0;
+    priv->stats.rx_dropped      = priv->rx_dropped
+                                + ITF_MIB_TBL(port)->ig_drop_pkts;
+
+    priv->stats.tx_packets      = priv->tx_packets + ITF_MIB_TBL(port)->eg_fast_pkts;
+    priv->stats.tx_bytes        = priv->tx_bytes;
+    priv->stats.tx_errors       = priv->tx_errors;
+    priv->stats.tx_dropped      = priv->tx_dropped;
+
+    return &priv->stats;
+
+#if 0
     if ( dev->priv != &g_ptm_priv_data )
         return NULL;
 
@@ -1391,11 +1454,14 @@ static struct net_device_stats *ptm_get_stats(struct net_device *dev)
     g_ptm_priv_data[0].stats.tx_dropped  = g_ptm_priv_data[0].tx_dropped;
 
     return &g_ptm_priv_data[0].stats;
+#endif
+
 }
 
 static int ptm_open(struct net_device *dev)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    struct eth_priv_data *priv = netdev_priv(dev);
+    ASSERT(priv->dev_id == IFX_PPA_PORT_PTM, "incorrect device");
 
     if ( g_eth_wan_mode )
         return -EIO;
@@ -1409,7 +1475,8 @@ static int ptm_open(struct net_device *dev)
 
 static int ptm_stop(struct net_device *dev)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    struct eth_priv_data *priv = netdev_priv(dev);
+    ASSERT(priv->dev_id == IFX_PPA_PORT_PTM, "incorrect device");
 
     turn_off_dma_rx(7);
 
@@ -1420,15 +1487,16 @@ static int ptm_stop(struct net_device *dev)
 
 static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-    unsigned int sys_flag;
+    unsigned long sys_flag;
     unsigned int f_full;
     int desc_base;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc = {0};
     struct sk_buff *skb_to_free;
     unsigned int byteoff;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(priv->dev_id == IFX_PPA_PORT_PTM, "incorrect device");
 
     if ( !g_showtime ) {
         err("not in showtime");
@@ -1490,6 +1558,19 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
         dev_kfree_skb_any(skb_to_free);
     put_skb_to_dbg_pool(skb);
 
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+    if ( g_mirror_netdev != NULL )
+    {
+        struct sk_buff *new_skb = skb_clone(skb, GFP_ATOMIC);
+
+        if ( new_skb != NULL )
+        {
+            new_skb->dev = g_mirror_netdev;
+            dev_queue_xmit(new_skb);
+        }
+    }
+#endif
+
     /*  update descriptor   */
     reg_desc.small   = (unsigned int)skb->end - (unsigned int)skb->data < DMA_PACKET_SIZE ? 1 : 0;
     reg_desc.dataptr = (unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_ALIGNMENT - 1));
@@ -1501,10 +1582,10 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     reg_desc.sop = reg_desc.eop = 1;
 
     /*  update MIB  */
-    g_ptm_priv_data[0].tx_packets++;
-    g_ptm_priv_data[0].tx_bytes += reg_desc.datalen;
+    priv->tx_packets++;
+    priv->tx_bytes += reg_desc.datalen;
 
-    dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, reg_desc.qid, 1);
+    dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, reg_desc.qid, 1, 0);
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
     if ( (g_dbg_enable & DBG_ENABLE_MASK_MAC_SWAP) ) {
@@ -1550,13 +1631,15 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 ALLOC_SKB_TX_FAIL:
 PTM_HARD_START_XMIT_FAIL:
     dev_kfree_skb_any(skb);
-    g_ptm_priv_data[0].tx_dropped++;
+    priv->tx_dropped++;
     return 0;
 }
 
 static int ptm_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    struct eth_priv_data *priv = netdev_priv(dev);
+
+    ASSERT(priv->dev_id == IFX_PPA_PORT_PTM, "incorrect device");
 
     switch ( cmd )
     {
@@ -1645,9 +1728,10 @@ static int ptm_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 
 static void ptm_tx_timeout(struct net_device *dev)
 {
-    unsigned int sys_flag;
+    unsigned long sys_flag;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(priv->dev_id == IFX_PPA_PORT_PTM, "incorrect device");
 
     /*  disable TX irq, release skb when sending new packet */
     local_irq_save(sys_flag);
@@ -1671,28 +1755,29 @@ static INLINE void adsl_led_flash(void)
 #endif
 }
 
-static int eth_init(struct net_device *dev)
+static void eth_init(struct net_device *dev)
 {
-    int port;
-    u8 *ethaddr;
+    int port = -1;
+    u8 *ethaddr = NULL;
     u32 val;
     int i;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
-    if ( dev == &g_eth_net_dev[0] )
-    {
-        port = 0;
-        ethaddr = MY_ETH0_ADDR;
+    for(i = 0; i < NUM_ENTITY(g_eth_net_dev); i ++){
+        if(!g_eth_net_dev[i]){
+            port = i;
+            ethaddr = MY_ETH0_ADDR + i * MAX_ADDR_LEN;
+            break;
+        }
     }
-    else if ( dev == &g_eth_net_dev[1] )
-    {
-        port = 1;
-        ethaddr = MY_ETH0_ADDR + MAX_ADDR_LEN;
+    if(port < 0){
+        printk("%s: Cannot find available slot for device\n", __FUNCTION__);
+        return;
     }
-    else
-        return -ENODEV;
 
     ether_setup(dev);   /*  assign some members */
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     /*  hook network operations */
     dev->get_stats           = eth_get_stats;
     dev->open                = eth_open;
@@ -1709,10 +1794,20 @@ static int eth_init(struct net_device *dev)
     dev->do_ioctl            = eth_ioctl;
     dev->tx_timeout          = eth_tx_timeout;
     dev->watchdog_timeo      = ETH_WATCHDOG_TIMEOUT;
-    dev->priv                = g_eth_priv_data + port;
+    //dev->priv                = g_eth_priv_data + port;
 
     SET_MODULE_OWNER(dev);
+#else
+    if ( g_eth_wan_mode == 3 /* ETH WAN */ && g_wanqos_en && (g_wan_itf & (1 << port))  )
+        eth_netdev_ops[port].ndo_start_xmit = eth_qos_hard_start_xmit;
+    else
+        eth_netdev_ops[port].ndo_start_xmit = eth_hard_start_xmit;
 
+    dev->netdev_ops         = &eth_netdev_ops[port];
+    dev->watchdog_timeo     = ETH_WATCHDOG_TIMEOUT;
+#endif
+
+    priv->dev_id            = port;
     /*  read MAC address from the MAC table and put them into device    */
     val = 0;
     for ( i = 0; i < 6; i++ )
@@ -1733,17 +1828,41 @@ static int eth_init(struct net_device *dev)
             dev->dev_addr[i] = ethaddr[i];
     }
 
-    return 0;
+    return;
 }
 
 static struct net_device_stats *eth_get_stats(struct net_device *dev)
 {
     int port;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
     port = get_eth_port(dev);
     if ( port < 0 )
         return NULL;
 
+    priv->stats.rx_packets  = priv->rx_packets
+                            + ITF_MIB_TBL(port)->ig_fast_brg_pkts
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_udp_pkts
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_tcp_pkts
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_mc_pkts
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_udp_pkts
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_tcp_pkts;
+    priv->stats.rx_bytes    = priv->rx_bytes
+                            + ITF_MIB_TBL(port)->ig_fast_brg_bytes
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_bytes
+                            + ITF_MIB_TBL(port)->ig_fast_rt_ipv6_bytes;
+    priv->stats.rx_errors   = 0;
+    priv->stats.rx_dropped  = priv->rx_dropped
+                            + ITF_MIB_TBL(port)->ig_drop_pkts;
+
+    priv->stats.tx_packets  = priv->tx_packets + ITF_MIB_TBL(port)->eg_fast_pkts;
+    priv->stats.tx_bytes    = priv->tx_bytes;
+    priv->stats.tx_errors   = priv->tx_errors;
+    priv->stats.tx_dropped  = priv->tx_dropped;
+
+    return &priv->stats;
+
+#if 0
     g_eth_priv_data[port].stats.rx_packets  = g_eth_priv_data[port].rx_packets
                                             + ITF_MIB_TBL(port)->ig_fast_brg_pkts
                                             + ITF_MIB_TBL(port)->ig_fast_rt_ipv4_udp_pkts
@@ -1765,6 +1884,7 @@ static struct net_device_stats *eth_get_stats(struct net_device *dev)
     g_eth_priv_data[port].stats.tx_dropped  = g_eth_priv_data[port].tx_dropped;
 
     return &g_eth_priv_data[port].stats;
+#endif
 }
 
 static int eth_open(struct net_device *dev)
@@ -1845,13 +1965,14 @@ static int eth_qos_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
     int port;
     int qid;
-    unsigned int sys_flag;
+    unsigned long sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
     int byteoff;
     int len;
     struct sw_eg_pkt_header pkth = {0};
+    struct eth_priv_data *priv = netdev_priv(dev);
 
     port = get_eth_port(dev);
     if ( port < 0 )
@@ -1872,7 +1993,7 @@ static int eth_qos_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     len = skb->len <= ETH_MIN_TX_PACKET_LENGTH ? ETH_MIN_TX_PACKET_LENGTH : skb->len;
 
-    dump_skb(skb, DUMP_SKB_LEN, "eth_qos_hard_start_xmit", port, qid, 1);
+    dump_skb(skb, DUMP_SKB_LEN, "eth_qos_hard_start_xmit", port, qid, 1, 0);
 
     /*  reserve space to put pointer in skb */
     byteoff = (((unsigned int)skb->data - sizeof(pkth)) & (DMA_ALIGNMENT - 1)) + sizeof(pkth);
@@ -1933,6 +2054,20 @@ static int eth_qos_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     dev_kfree_skb_any(skb_to_free);
     put_skb_to_dbg_pool(skb);
 
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+    if ( g_mirror_netdev != NULL )
+    {
+        struct sk_buff *new_skb = skb_clone(skb, GFP_ATOMIC);
+
+        if ( new_skb != NULL )
+        {
+            skb_pull(new_skb, sizeof(pkth));
+            new_skb->dev = g_mirror_netdev;
+            dev_queue_xmit(new_skb);
+        }
+    }
+#endif
+
     /*  update descriptor   */
     reg_desc.small      = (unsigned int)skb->end - (unsigned int)skb->data < DMA_PACKET_SIZE ? 1 : 0;
     reg_desc.dataptr    = (u32)skb->data & (0x1FFFFFFF ^ (DMA_ALIGNMENT - 1));  //  byte address
@@ -1944,13 +2079,12 @@ static int eth_qos_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     reg_desc.sop = reg_desc.eop = 1;
 
     /*  update MIB  */
-    if ( port < NUM_ENTITY(g_eth_priv_data) )
-    {
-        g_eth_net_dev[port].trans_start = jiffies;
 
-        g_eth_priv_data[port].tx_packets++;
-        g_eth_priv_data[port].tx_bytes += len;
-    }
+    g_eth_net_dev[port]->trans_start = jiffies;
+
+    priv->tx_packets++;
+    priv->tx_bytes += len;
+
 
     /*  write discriptor to memory and write back cache */
     *((volatile u32 *)desc + 1) = *((u32 *)&reg_desc + 1);
@@ -1961,8 +2095,7 @@ static int eth_qos_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 NO_FREE_DESC:
 ALLOC_SKB_TX_FAIL:
     dev_kfree_skb_any(skb);
-    if ( port < NUM_ENTITY(g_eth_priv_data) )
-        g_eth_priv_data[port].tx_dropped++;
+    priv->tx_dropped++;
     return 0;
 }
 
@@ -2050,19 +2183,20 @@ static int eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 
 static void eth_tx_timeout(struct net_device *dev)
 {
-    uint32_t sys_flag;
-    int port;
+    unsigned long sys_flag;
+    //int port;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
     //TODO:must restart the TX channels
 
-    port = get_eth_port(dev);
-    g_eth_priv_data[port].tx_errors++;
+    //port = get_eth_port(dev);
+    priv->tx_errors++;
 
     local_irq_save(sys_flag);
     g_dma_device->tx_chan[2]->disable_irq(g_dma_device->tx_chan[2]);
-    netif_wake_queue(&g_eth_net_dev[0]);
+    netif_wake_queue(g_eth_net_dev[0]);
     if ( !(g_eth_wan_mode == 3 /* ETH WAN */ && g_wanqos_en) )
-        netif_wake_queue(&g_eth_net_dev[1]);
+        netif_wake_queue(g_eth_net_dev[1]);
     local_irq_restore(sys_flag);
 
     return;
@@ -2070,7 +2204,7 @@ static void eth_tx_timeout(struct net_device *dev)
 
 static INLINE int get_eth_port(struct net_device *dev)
 {
-    return dev == &g_eth_net_dev[0] ? 0 : (dev == &g_eth_net_dev[1] ? 1 : -1);
+    return dev == g_eth_net_dev[0] ? 0 : (dev == g_eth_net_dev[1] ? 1 : -1);
 }
 
 static INLINE int eth_xmit(struct sk_buff *skb, unsigned int port, int ch, int spid, int prio)
@@ -2078,19 +2212,33 @@ static INLINE int eth_xmit(struct sk_buff *skb, unsigned int port, int ch, int s
     struct sw_eg_pkt_header pkth = {0};
     int len;
     unsigned int headroom;
+    struct eth_priv_data *priv = NULL;
 
     len = skb->len <= ETH_MIN_TX_PACKET_LENGTH ? ETH_MIN_TX_PACKET_LENGTH : skb->len;
 
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+    if ( g_mirror_netdev != NULL && (g_wan_itf & (1 << port)) )
+    {
+        struct sk_buff *new_skb = skb_clone(skb, GFP_ATOMIC);
+
+        if ( new_skb != NULL )
+        {
+            new_skb->dev = g_mirror_netdev;
+            dev_queue_xmit(new_skb);
+        }
+    }
+#endif
+
     g_dma_device->current_tx_chan = ch;
 
-    dump_skb(skb, DUMP_SKB_LEN, "eth_xmit - raw data", port, ch, 1);
+    dump_skb(skb, DUMP_SKB_LEN, "eth_xmit - raw data", port, ch, 1, 0);
 
-    if ( port < NUM_ENTITY(g_eth_priv_data) )
+    if ( port < NUM_ENTITY(g_eth_net_dev) )
     {
-        g_eth_net_dev[port].trans_start = jiffies;
-
-        g_eth_priv_data[port].tx_packets++;
-        g_eth_priv_data[port].tx_bytes += len;
+        g_eth_net_dev[port]->trans_start = jiffies;
+        priv = netdev_priv(g_eth_net_dev[port]);
+        priv->tx_packets++;
+        priv->tx_bytes += len;
     }
 
     headroom = sizeof(struct sw_eg_pkt_header);
@@ -2135,8 +2283,8 @@ static INLINE int eth_xmit(struct sk_buff *skb, unsigned int port, int ch, int s
 
 ETH_XMIT_DROP:
     dev_kfree_skb_any(skb);
-    if ( port < NUM_ENTITY(g_eth_priv_data) )
-        g_eth_priv_data[port].tx_dropped++;
+    if (priv)
+        priv->tx_dropped++;
     return -1;
 }
 
@@ -2405,7 +2553,9 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
     {
         g_mailbox_signal_mask &= ~CPU_TO_WAN_TX_SIG;
         IFX_REG_W32(g_mailbox_signal_mask, MBOX_IGU1_IER);
-        netif_wake_queue(&g_ptm_net_dev[0]);
+        if(g_ptm_net_dev[0]){
+            netif_wake_queue(g_ptm_net_dev[0]);
+        }
     }
 
     return IRQ_HANDLED;
@@ -2503,7 +2653,7 @@ static void dma_inactivate_poll(struct dma_device_info *dma_dev)
 static int dma_int_handler(struct dma_device_info *dma_dev, int status)
 {
     int ret = 0;
-    uint32_t sys_flag;
+    unsigned long sys_flag;
 #if !defined(ENABLE_DIRECTPATH_TX_QUEUE) || !ENABLE_DIRECTPATH_TX_QUEUE
     int i;
 #endif
@@ -2520,19 +2670,19 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
             local_irq_save(sys_flag);
             if ( !(g_eth_wan_mode == 3 /* ETH WAN */ && g_wanqos_en) )
             {
-                if ( g_eth_net_dev[0].trans_start < g_eth_net_dev[1].trans_start )
+                if ( g_eth_net_dev[0]->trans_start < g_eth_net_dev[1]->trans_start )
                 {
-                    g_eth_net_dev[1].trans_start = jiffies;
-                    g_eth_net_dev[0].trans_start = jiffies + 1;
+                    g_eth_net_dev[1]->trans_start = jiffies;
+                    g_eth_net_dev[0]->trans_start = jiffies + 1;
                 }
                 else
                 {
-                    g_eth_net_dev[0].trans_start = jiffies;
-                    g_eth_net_dev[1].trans_start = jiffies + 1;
+                    g_eth_net_dev[0]->trans_start = jiffies;
+                    g_eth_net_dev[1]->trans_start = jiffies + 1;
                 }
-                netif_stop_queue(&g_eth_net_dev[1]);
+                netif_stop_queue(g_eth_net_dev[1]);
             }
-            netif_stop_queue(&g_eth_net_dev[0]);
+            netif_stop_queue(g_eth_net_dev[0]);
             if ( g_dma_device->tx_chan[2]->control == IFX_DMA_CH_ON )
                 g_dma_device->tx_chan[2]->enable_irq(g_dma_device->tx_chan[2]);
             local_irq_restore(sys_flag);
@@ -2565,9 +2715,9 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
             dbg("eth0/1 TX buffer released!");
             local_irq_save(sys_flag);
             g_dma_device->tx_chan[2]->disable_irq(g_dma_device->tx_chan[2]);
-            netif_wake_queue(&g_eth_net_dev[0]);
+            netif_wake_queue(g_eth_net_dev[0]);
             if ( !(g_eth_wan_mode == 3 /* ETH WAN */ && g_wanqos_en) )
-                netif_wake_queue(&g_eth_net_dev[1]);
+                netif_wake_queue(g_eth_net_dev[1]);
             local_irq_restore(sys_flag);
         }
         else if ( g_dma_device->current_tx_chan == 3 )
@@ -2610,6 +2760,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     u32 header_val;
     u32 off;
     int netif_rx_ret;
+    struct eth_priv_data *priv = NULL;
 
     len = dma_device_read(dma_dev, &buf, (void **)&skb);
     if ( !skb )
@@ -2626,7 +2777,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
 
     skb->tail = skb->data + len;
     skb->len  = len;
-    dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler raw data", 0, dma_dev->current_rx_chan, 0);
+    dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler raw data", 0, dma_dev->current_rx_chan, 0, 0);
 
     /////////////////////////////////////////////////////////////////////////
 
@@ -2636,7 +2787,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     header_val = *((u32 *)skb->data + 1);
 
     //  pl_byteoff
-    off = header_val & ((1 << 5) - 1);
+    off = header_val & ((1 << 6) - 1);
 
     len -= sizeof(struct flag_header) + off;
     ASSERT(len >= 60, "pakcet is too small: %d", len);
@@ -2645,7 +2796,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     skb->tail =  skb->data + len;
     skb->len  =  len;
 
-    dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler packet data", (header_val >> 21) & 0x07, dma_dev->current_rx_chan, 0);
+    dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler packet data", (header_val >> 21) & 0x07, dma_dev->current_rx_chan, 0, 0);
 
     //  implement indirect fast path
     if ( (header_val & (1 << 6)) && (header_val & 0xFF000000) )    //  acc_done == 1 && dest_list != 0
@@ -2664,14 +2815,14 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
         }
         else if ( (header_val & (1 << 31)) )    //  7 - ptm0
         {
-            ptm_hard_start_xmit(skb, &g_ptm_net_dev[0]);
+            ptm_hard_start_xmit(skb, g_ptm_net_dev[0]);
             return 0;
         }
         else
         {
             //  fill MAC info into skb, in case the driver hooked to direct path need such info
-            skb->dev = &g_eth_net_dev[0];
-            skb->protocol = eth_type_trans(skb, &g_eth_net_dev[0]);
+            skb->dev = g_eth_net_dev[0];
+            skb->protocol = eth_type_trans(skb, g_eth_net_dev[0]);
             skb_push(skb, ETH_HLEN);
 
             for ( off = 27; off < 31; off++ )
@@ -2699,15 +2850,16 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     {
     case 0: //  MII0
     case 1: //  MII1
-        if ( netif_running(&g_eth_net_dev[off]) )
+        priv = netdev_priv(g_eth_net_dev[off]);
+        if ( netif_running(g_eth_net_dev[off]) )
         {
             //  do not need to remove CRC
             //skb->tail -= ETH_CRC_LENGTH;
             //skb->len  -= ETH_CRC_LENGTH;
 
             {
-                skb->dev = &g_eth_net_dev[off];
-                skb->protocol = eth_type_trans(skb, &g_eth_net_dev[off]);
+                skb->dev = g_eth_net_dev[off];
+                skb->protocol = eth_type_trans(skb, g_eth_net_dev[off]);
             }
 
 #if defined(ENABLE_NAPI) && ENABLE_NAPI
@@ -2717,24 +2869,28 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
 #endif
             if ( netif_rx_ret == NET_RX_DROP )
             {
-                g_eth_priv_data[off].rx_dropped++;
+                priv->rx_dropped++;
             }
             else
             {
-                g_eth_priv_data[off].rx_packets++;
-                g_eth_priv_data[off].rx_bytes += skb->len;
+                priv->rx_packets++;
+                priv->rx_bytes += skb->len;
             }
 
             return 0;
         }
         else
-            g_eth_priv_data[off].rx_dropped++;
+            priv->rx_dropped++;
         break;
     case 7: //  PTM
-        if ( netif_running(&g_ptm_net_dev[0]) )
+    	 if(!g_ptm_net_dev[0]){//in Ethernet WAN mode, ptm device not initialized, but it might get packet for it.
+		 	break;     //just drop this packet
+    	 }
+        priv = netdev_priv(g_ptm_net_dev[0]);
+        if ( netif_running(g_ptm_net_dev[0]) )
         {
-            skb->dev = &g_ptm_net_dev[0];
-            skb->protocol = eth_type_trans(skb, &g_ptm_net_dev[0]);
+            skb->dev = g_ptm_net_dev[0];
+            skb->protocol = eth_type_trans(skb, g_ptm_net_dev[0]);
 
 #if defined(ENABLE_NAPI) && ENABLE_NAPI
             netif_rx_ret = g_napi_enable ? netif_receive_skb(skb) : netif_rx(skb);
@@ -2743,18 +2899,20 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
 #endif
             if ( netif_rx_ret == NET_RX_DROP )
             {
-                g_ptm_priv_data[0].rx_dropped++;
+                priv->rx_dropped++;
             }
             else
             {
-                g_ptm_priv_data[0].rx_packets++;
-                g_ptm_priv_data[0].rx_bytes += skb->len;
+                priv->rx_packets++;
+                priv->rx_bytes += skb->len;
             }
+
+            adsl_led_flash();
 
             return 0;
         }
         else
-            g_ptm_priv_data[0].rx_dropped++;
+            priv->rx_dropped++;
         break;
     case 3:     //  WLAN
     default:    //  other interface receive
@@ -2820,10 +2978,11 @@ static INLINE void start_cpu_port(void)
     *DS_RXCFG |= 0x00008000;    //  enable DSRX
     *DM_RXCFG |= 0x80000000;    //  enable DMRX
 
-    *FDMA_PCTRL_REG(6) |= 0x01; //  enable port
+    //*FDMA_PCTRL_REG(6) |= 0x01; //  enable port (FDMA)
 
     for ( i = 0; i < 6; i++ )
         IFX_REG_W32_MASK(0, 1, SDMA_PCTRL_REG(i));  //  start port 0 - 5
+    *PCE_PCTRL_REG(6, 0) |= 0x07;   //  clear_dplus
 }
 
 static INLINE void init_internal_tantos_qos_setting(void)
@@ -2839,7 +2998,8 @@ static INLINE void init_internal_tantos(void)
     for ( i = 0; i < 7; i++ )
         sw_clr_rmon_counter(i);
 
-    *FDMA_PCTRL_REG(6) = (*FDMA_PCTRL_REG(6) | 0x02) & ~0x01;   //  insert special tag and disable port
+    //*FDMA_PCTRL_REG(6) &= ~0x01;//  disable port (FDMA)
+    *FDMA_PCTRL_REG(6) |= 0x02; //  insert special tag
 
     *PMAC_HD_CTL_REG = 0x01DC;  //  PMAC Head
 
@@ -3159,10 +3319,13 @@ static INLINE int init_local_variables(void)
         g_wan_itf = wanitf;
         switch ( g_eth_wan_mode )
         {
-        case 0: /*  DSL WAN     */  g_wan_itf &= 0xF8; break;   //  ETH0/1 can not be WAN
+        case 0: /*  DSL WAN     */
+                g_wan_itf &= 0xF8;
+                g_wan_itf |= 1 << 7;
+                break;   //  ETH0/1 can not be WAN
         case 2: /*  Mixed Mode  */
 				g_wan_itf &= 0x03; //  only ETH0/1 support mixed mode
-				if(g_wan_itf == 0x03){ //both ETH0/1 in mixed mode, reset to eth0 mixed mode
+				if(g_wan_itf == 0x03 || g_wan_itf == 0){ //both ETH0/1 in mixed mode, reset to eth0 mixed mode
 					g_wan_itf = 1;
 				}
 				break;
@@ -3171,6 +3334,9 @@ static INLINE int init_local_variables(void)
 				if((g_wan_itf & 0x03) == 0x03){ //both ETH0/1 in WAN mode, remove eth0 wan setting
 					g_wan_itf &= ~0x01;
 				}
+                if((g_wan_itf & 0x03 ) == 0){
+                    g_wan_itf |= 1 << 1;
+                }
 				break;
         }
 
@@ -3193,9 +3359,9 @@ static INLINE int init_local_variables(void)
             g_queue_gamma_map[i] &= ~g_queue_gamma_map[j];
     }
 
-    memset(&g_ptm_priv_data, 0, sizeof(g_ptm_priv_data));
+    //memset(&g_ptm_priv_data, 0, sizeof(g_ptm_priv_data));
 
-    memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
+    //memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
 
     for ( i = 0; i < 2; i++ )
     {
@@ -4068,7 +4234,9 @@ static int print_driver_ver(char *buf, int buf_len, char *title, unsigned int fa
         "Amazon-SE",
         NULL,
         "AR9",
-        "GR9"
+        "VR9",
+        "AR10",
+        NULL,
     };
     static char * dr_ver_type_str[] = {
         "Normal Data Path",
@@ -4421,6 +4589,15 @@ static INLINE void proc_file_create(void)
             res->read_proc  = ifx_ppa_drv_proc_read_ipv6_ip;
     }
 
+    res = create_proc_entry("ewan",
+                            0,
+                            g_eth_proc_dir);
+    if ( res )
+    {
+        res->read_proc  = proc_read_ewan;
+        res->write_proc = proc_write_ewan;
+    }
+
 #ifdef CONFIG_IFX_PPA_QOS
     if ( g_eth_wan_mode == 0 || g_wanqos_en )
     {
@@ -4440,10 +4617,26 @@ static INLINE void proc_file_create(void)
         if ( res )
             res->read_proc  = proc_read_gamma;
     }
+
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+    res = create_proc_entry("mirror",
+                            0,
+                            g_eth_proc_dir);
+    if ( res )
+    {
+        res->read_proc  = proc_read_mirror;
+        res->write_proc = proc_write_mirror;
+    }
+#endif
 }
 
 static INLINE void proc_file_delete(void)
 {
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+    remove_proc_entry("mirror",
+                      g_eth_proc_dir);
+#endif
+
     if ( g_eth_wan_mode == 0 )
     {
         remove_proc_entry("gamma",
@@ -4457,6 +4650,9 @@ static INLINE void proc_file_delete(void)
                           g_eth_proc_dir);
     }
 #endif
+
+    remove_proc_entry("ewan",
+                      g_eth_proc_dir);
 
     if ( g_ipv6_acc_en )
     {
@@ -4583,10 +4779,20 @@ static int proc_read_ver(char *page, char **start, off_t off, int count, int *eo
 static int proc_read_mib(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
+    int showptm = 0;
+    struct eth_priv_data *priv0, *priv1, *priv2 = NULL;
 
-    eth_get_stats(&g_eth_net_dev[0]);
-    eth_get_stats(&g_eth_net_dev[1]);
-    ptm_get_stats(&g_ptm_net_dev[0]);
+    eth_get_stats(g_eth_net_dev[0]);
+    eth_get_stats(g_eth_net_dev[1]);
+    priv0 = netdev_priv(g_eth_net_dev[0]);
+    priv1 = netdev_priv(g_eth_net_dev[1]);
+
+    if(g_ptm_net_dev[0]){
+        ptm_get_stats(g_ptm_net_dev[0]);
+        priv2 = netdev_priv(g_ptm_net_dev[0]);
+        showptm = 1;
+    }
+
     len += sprintf(page + off + len,         "Ethernet\n");
     len += sprintf(page + off + len,         "  Firmware  (Eth0, Eth1, PTM)\n");
     len += sprintf(page + off + len,         "    ig_fast_brg_pkts:          %10u, %10u, %10u\n",   ITF_MIB_TBL(0)->ig_fast_brg_pkts,           ITF_MIB_TBL(1)->ig_fast_brg_pkts,           ITF_MIB_TBL(7)->ig_fast_brg_pkts);
@@ -4611,13 +4817,13 @@ static int proc_read_mib(char *page, char **start, off_t off, int count, int *eo
     len += sprintf(page + off + len,         "    eg_fast_pkts:              %10u, %10u, %10u\n\n", ITF_MIB_TBL(0)->eg_fast_pkts,               ITF_MIB_TBL(1)->eg_fast_pkts,               ITF_MIB_TBL(7)->eg_fast_pkts);
 
     len += sprintf(page + off + len,         "  Driver\n");
-    len += sprintf(page + off + len,         "    rx_packets: %10u, %10u, %10u\n",  g_eth_priv_data[0].rx_packets, g_eth_priv_data[1].rx_packets, g_ptm_priv_data[0].rx_packets);
-    len += sprintf(page + off + len,         "    rx_bytes:   %10u, %10u, %10u\n",  g_eth_priv_data[0].rx_bytes,   g_eth_priv_data[1].rx_bytes,   g_ptm_priv_data[0].rx_bytes);
-    len += sprintf(page + off + len,         "    rx_dropped: %10u, %10u, %10u\n",  g_eth_priv_data[0].rx_dropped, g_eth_priv_data[1].rx_dropped, g_ptm_priv_data[0].rx_dropped);
-    len += sprintf(page + off + len,         "    tx_packets: %10u, %10u, %10u\n",  g_eth_priv_data[0].tx_packets, g_eth_priv_data[1].tx_packets, g_ptm_priv_data[0].tx_packets);
-    len += sprintf(page + off + len,         "    tx_bytes:   %10u, %10u, %10u\n",  g_eth_priv_data[0].tx_bytes,   g_eth_priv_data[1].tx_bytes,   g_ptm_priv_data[0].tx_bytes);
-    len += sprintf(page + off + len,         "    tx_errors:  %10u, %10u, %10u\n",  g_eth_priv_data[0].tx_errors,  g_eth_priv_data[1].tx_errors,  g_ptm_priv_data[0].tx_errors);
-    len += sprintf(page + off + len,         "    tx_dropped: %10u, %10u, %10u\n",  g_eth_priv_data[0].tx_dropped, g_eth_priv_data[1].tx_dropped, g_ptm_priv_data[0].tx_dropped);
+    len += sprintf(page + off + len,         "    rx_packets: %10u, %10u, %10u\n",  priv0->rx_packets, priv1->rx_packets, showptm ? priv2->rx_packets : 0);
+    len += sprintf(page + off + len,         "    rx_bytes:   %10u, %10u, %10u\n",  priv0->rx_bytes,   priv1->rx_bytes,   showptm ? priv2->rx_bytes : 0);
+    len += sprintf(page + off + len,         "    rx_dropped: %10u, %10u, %10u\n",  priv0->rx_dropped, priv1->rx_dropped, showptm ? priv2->rx_dropped : 0);
+    len += sprintf(page + off + len,         "    tx_packets: %10u, %10u, %10u\n",  priv0->tx_packets, priv1->tx_packets, showptm ? priv2->tx_packets : 0);
+    len += sprintf(page + off + len,         "    tx_bytes:   %10u, %10u, %10u\n",  priv0->tx_bytes,   priv1->tx_bytes,   showptm ? priv2->tx_bytes : 0);
+    len += sprintf(page + off + len,         "    tx_errors:  %10u, %10u, %10u\n",  priv0->tx_errors,  priv1->tx_errors,  showptm ? priv2->tx_errors : 0);
+    len += sprintf(page + off + len,         "    tx_dropped: %10u, %10u, %10u\n",  priv0->tx_dropped, priv1->tx_dropped, showptm ? priv2->tx_dropped : 0);
 
     *eof = 1;
 
@@ -4630,6 +4836,7 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
     char *p;
     int len, rlen;
     u32 eth_clear;
+    struct eth_priv_data *priv;
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -4657,20 +4864,23 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
 
     if ( (eth_clear & 1) )
     {
-        eth_get_stats(&g_eth_net_dev[0]);
-        memset(&g_eth_priv_data[0], 0, (u32)&g_eth_priv_data[0].tx_dropped - (u32)&g_eth_priv_data[0] + sizeof(u32));
+        eth_get_stats(g_eth_net_dev[0]);
+        priv = netdev_priv(g_eth_net_dev[0]);
+        memset(priv, 0, (u32)&priv->tx_dropped - (u32)priv + sizeof(u32));
         memset((void *)ITF_MIB_TBL(0), 0, sizeof(struct itf_mib));
     }
     if ( (eth_clear & 2) )
     {
-        eth_get_stats(&g_eth_net_dev[1]);
-        memset(&g_eth_priv_data[1], 0, (u32)&g_eth_priv_data[1].tx_dropped - (u32)&g_eth_priv_data[1] + sizeof(u32));
+        eth_get_stats(g_eth_net_dev[1]);
+        priv = netdev_priv(g_eth_net_dev[1]);
+        memset(priv, 0, (u32)&priv->tx_dropped - (u32)priv + sizeof(u32));
         memset((void *)ITF_MIB_TBL(1), 0, sizeof(struct itf_mib));
     }
-    if ( (eth_clear & 4) )
+    if ( (eth_clear & 4) && (g_ptm_net_dev[0] != NULL))
     {
-        ptm_get_stats(&g_ptm_net_dev[0]);
-        memset(&g_ptm_priv_data[0], 0, (u32)&g_ptm_priv_data[0].tx_dropped - (u32)&g_ptm_priv_data[0] + sizeof(u32));
+        ptm_get_stats(g_ptm_net_dev[0]);
+        priv = netdev_priv(g_ptm_net_dev[0]);
+        memset(priv, 0, (u32)&priv->tx_dropped - (u32)priv + sizeof(u32));
         memset((void *)ITF_MIB_TBL(7), 0, sizeof(struct itf_mib));
     }
 
@@ -4800,7 +5010,7 @@ static int proc_write_wanmib(struct file *file, const char *buf, unsigned long c
     if ( stricmp(p, "clear") == 0 || stricmp(p, "clean") == 0 )
     {
         for ( i = 0; i < 4; i++ )
-            memset((void*)WAN_RX_MIB_TABLE(i), 0, sizeof(*WAN_RX_MIB_TABLE(i)));
+            memset((void* )WAN_RX_MIB_TABLE(i), 0, sizeof(*WAN_RX_MIB_TABLE(i)));
         for ( i = 0; i < 8; i++ )
             memset((void*)WAN_TX_MIB_TABLE(i), 0, sizeof(*WAN_TX_MIB_TABLE(i)));
     }
@@ -6446,7 +6656,7 @@ static int proc_read_burstlen(char *page, char **start, off_t off, int count, in
     int len = 0;
     u32 dma_ps;
     u32 dma_pctrl;
-    u32 sys_flag;
+    unsigned long sys_flag;
 
     local_irq_save(sys_flag);
     dma_ps = *(volatile u32 *)0xBE104140;
@@ -6521,7 +6731,7 @@ static int proc_write_burstlen(struct file *file, const char *buf, unsigned long
     int burstlen_mask = 0;
     int f_help = 0;
     u32 dma_ps;
-    u32 sys_flag;
+    unsigned long sys_flag;
 
     len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
     len = len - copy_from_user(local_buf, buf, len);
@@ -7933,6 +8143,72 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
     return count;
 }
 
+static int proc_read_ewan(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+    int len = 0;
+    int i, j;
+    unsigned int bit;
+
+    g_pmac_ewan = *PMAC_EWAN_REG;
+
+    len += sprintf(page + off + len, "EWAN: ");
+    for ( i = j = 0, bit = 1; i < 7; i++, bit <<= 1 )
+        if ( (g_pmac_ewan & bit) ) {
+            len += sprintf(page + off + len, (const char *)(j ? " | P%d" : "P%d"), i);
+            j++;
+        }
+    len += sprintf(page + off + len, (const char *)(j ? "\n" : "null\n"));
+
+    *eof = 1;
+
+    return len;
+}
+
+static int proc_write_ewan(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    char local_buf[2048];
+    int len;
+    char *p1, *p2;
+    int colon = 1;
+
+    unsigned int got_ports = 0;
+    unsigned int ports = 0;
+    char *ports_name[] = {"p0", "p1", "p2", "p3", "p4", "p5"};
+    int i;
+
+    len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
+    len = len - copy_from_user(local_buf, buf, len);
+    local_buf[len] = 0;
+
+    p1 = local_buf;
+    while ( get_token(&p1, &p2, &len, &colon) )
+    {
+        if ( stricmp(p1, "help") == 0 )
+        {
+            printk("echo <p0|p1|p2|p3|p4|p5> > /proc/eth/ewan\n");
+            break;
+        }
+        else
+        {
+            for ( i = 0; i < NUM_ENTITY(ports_name); i++ )
+                if ( stricmp(p1, ports_name[i]) == 0 )
+                {
+                    ports |= 1 << i;
+                    got_ports++;
+                    break;
+                }
+        }
+
+        p1 = p2;
+        colon = 1;
+    }
+
+    if ( got_ports )
+        *PMAC_EWAN_REG = g_pmac_ewan = ports;
+
+    return count;
+}
+
 #ifdef CONFIG_IFX_PPA_QOS
 static int proc_read_qos(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
@@ -8083,6 +8359,65 @@ static int proc_read_gamma(char *page, char **start, off_t off, int count, int *
 
     return len;
 }
+
+#if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
+
+static int proc_read_mirror(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+    int len = 0;
+    char devname[IFNAMSIZ + 1] = {0};
+
+    if ( g_mirror_netdev == NULL )
+        strcpy(devname, "NONE");
+    else
+        strncpy(devname, g_mirror_netdev->name, IFNAMSIZ);
+
+    len += sprintf(page + off + len, "mirror: %s\n", devname);
+
+    *eof = 1;
+
+    return len;
+}
+
+static int proc_write_mirror(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    char str[2048];
+    char *p;
+    int len, rlen;
+
+    len = count < sizeof(str) ? count : sizeof(str) - 1;
+    rlen = len - copy_from_user(str, buf, len);
+    while ( rlen && str[rlen - 1] <= ' ' )
+        rlen--;
+    str[rlen] = 0;
+    for ( p = str; *p && *p <= ' '; p++, rlen-- );
+    if ( !*p )
+        return count;
+
+    if ( g_mirror_netdev != NULL )
+    {
+        dev_put(g_mirror_netdev);
+        g_mirror_netdev = NULL;
+    }
+    if ( stricmp(p, "none") == 0 )
+        printk("disable mirror\n");
+    else
+    {
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        g_mirror_netdev = dev_get_by_name(p);
+  #else
+        g_mirror_netdev = dev_get_by_name(&init_net, p);
+  #endif
+        if ( g_mirror_netdev != NULL )
+            printk("mirror: %s\n", p);
+        else
+            printk("mirror: none, can't find device \"%s\"\n", p);
+    }
+
+    return count;
+}
+
+#endif
 
 #if 0
 static INLINE int stricmp(const char *p1, const char *p2)
@@ -8347,11 +8682,11 @@ static INLINE int print_route(char *buf, int i, int f_is_lan, struct rout_forwar
 
 #endif // if 0
 #if defined(DEBUG_DUMP_SKB) && DEBUG_DUMP_SKB
-static INLINE void dump_skb(struct sk_buff *skb, u32 len, char *title, int port, int ch, int is_tx)
+static INLINE void dump_skb(struct sk_buff *skb, u32 len, char *title, int port, int ch, int is_tx, int enforce)
 {
     int i;
 
-    if ( !(g_dbg_enable & (is_tx ? DBG_ENABLE_MASK_DUMP_SKB_TX : DBG_ENABLE_MASK_DUMP_SKB_RX)) )
+    if ( !enforce && !(g_dbg_enable & (is_tx ? DBG_ENABLE_MASK_DUMP_SKB_TX : DBG_ENABLE_MASK_DUMP_SKB_RX)) )
         return;
 
     if ( skb->len < len )
@@ -8777,6 +9112,8 @@ int get_dslwan_qid_with_vcc(struct atm_vcc *vcc)
 
 int get_netif_qid_with_pkt(struct sk_buff *skb, void *arg, int is_atm_vcc)
 {
+    struct eth_priv_data *priv = netdev_priv(arg);
+
     if ( is_atm_vcc )
         return -1;
     else
@@ -8786,7 +9123,7 @@ int get_netif_qid_with_pkt(struct sk_buff *skb, void *arg, int is_atm_vcc)
             return g_eth_prio_queue_map[port][skb->priority > 7 ? 7 : skb->priority];
         else if ( g_eth_wan_mode == 0 )
         {
-            if ( ((struct net_device *)arg)->priv == &g_ptm_priv_data )
+            if ( priv->dev_id == IFX_PPA_PORT_PTM )
                 return g_ptm_prio_queue_map[skb->priority > 7 ? 7 : skb->priority];
         }
     }
@@ -8940,8 +9277,9 @@ static int __init ppe_eth_init(void)
     struct port_cell_info port_cell = {0};
     int showtime = 0;
     void *xdata_addr = NULL;
+    char ifname[IFNAMSIZ];
 
-    printk("Loading D5 (MII0/1) driver ...... ");
+    printk("Loading E5 (MII0/1) driver ...... ");
 
     reset_ppe();
 
@@ -8960,16 +9298,33 @@ static int __init ppe_eth_init(void)
 
     for ( port = 0; port < 2; port++ )
     {
-        ret = register_netdev(&g_eth_net_dev[port]);
-        if ( ret )
+        sprintf(ifname, "eth%d", port);
+        g_eth_net_dev[port] = alloc_netdev(sizeof(struct eth_priv_data), ifname, eth_init);
+        if(!g_eth_net_dev[port]){
             goto REGISTER_NETDEV_FAIL;
+        }
+
+        ret = register_netdev(g_eth_net_dev[port]);
+        if ( ret ){
+            free_netdev(g_eth_net_dev[port]);
+            g_eth_net_dev[port] = NULL;
+            goto REGISTER_NETDEV_FAIL;
+        }
     }
 
     if ( g_eth_wan_mode == 0 /* DSL WAN */ )
     {
-        ret = register_netdev(&g_ptm_net_dev[0]);
-        if ( ret )
+        g_ptm_net_dev[0] = alloc_netdev(sizeof(struct eth_priv_data), "ptm0", ptm_init);
+        if(!g_ptm_net_dev[0]){
             goto REGISTER_NETDEV_FAIL;
+        }
+
+        ret = register_netdev(g_ptm_net_dev[0]);
+        if ( ret ){
+            free_netdev(g_ptm_net_dev[0]);
+            g_ptm_net_dev[0] = NULL;
+            goto REGISTER_NETDEV_FAIL;
+        }
     }
 
     ret = request_irq(PPE_MAILBOX_IGU1_INT, mailbox_irq_handler, IRQF_DISABLED, "d5_mailbox_isr", NULL);
@@ -9042,11 +9397,17 @@ PP32_START_D5_FAIL:
 PP32_START_E1_FAIL:
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 REQUEST_IRQ_FAIL:
-    if ( g_eth_wan_mode == 0 /* DSL WAN */ )
-        unregister_netdev(&g_ptm_net_dev[0]);
+    if ( g_eth_wan_mode == 0 /* DSL WAN */ ){
+        unregister_netdev(g_ptm_net_dev[0]);
+        free_netdev(g_ptm_net_dev[0]);
+        g_ptm_net_dev[0] = NULL;
+    }
 REGISTER_NETDEV_FAIL:
-    while ( port-- )
-        unregister_netdev(&g_eth_net_dev[port]);
+    while ( port-- ){
+        unregister_netdev(g_eth_net_dev[port]);
+        free_netdev(g_eth_net_dev[port]);
+        g_eth_net_dev[port] = NULL;
+    }
     free_dma();
 ALLOC_DMA_FAIL:
     return ret;
@@ -9054,6 +9415,7 @@ ALLOC_DMA_FAIL:
 
 static void __exit ppe_eth_exit(void)
 {
+    int i;
     if ( g_eth_wan_mode == 0 /* DSL WAN */ )
     {
         ifx_mei_atm_showtime_enter = NULL;
@@ -9078,11 +9440,17 @@ static void __exit ppe_eth_exit(void)
 
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 
-    if ( g_eth_wan_mode == 0 /* DSL WAN */ )
-        unregister_netdev(&g_ptm_net_dev[0]);
+    if ( g_eth_wan_mode == 0 /* DSL WAN */ ){
+        unregister_netdev(g_ptm_net_dev[0]);
+        free_netdev(g_ptm_net_dev[0]);
+        g_ptm_net_dev[0] = NULL;
+    }
 
-    unregister_netdev(&g_eth_net_dev[0]);
-    unregister_netdev(&g_eth_net_dev[1]);
+    for(i = 0; i < NUM_ENTITY(g_eth_net_dev); i ++){
+        unregister_netdev(g_eth_net_dev[i]);
+        free_netdev(g_eth_net_dev[i]);
+        g_eth_net_dev[i] = NULL;
+    }
 
     free_dma();
 

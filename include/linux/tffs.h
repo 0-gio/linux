@@ -39,7 +39,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
 
     /*-------------------------------------------------------------------------------------*\
-     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
+     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelÃ¶scht
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
@@ -119,6 +119,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
     FLASH_FS_ID_PROV_TEL_FONCTRL  = 0x003F,   /*--- /var/flash/provider-default/fonctrl ---*/
     FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
+    FLASH_FS_ID_TAM_CONFIG        = 0x0091,     /*--- /var/flash/tamconf ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
@@ -193,7 +194,7 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
+    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration fÃ¼r EWTEL Projekt */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -400,11 +401,7 @@ static inline int provider_default_mapping(int id) {
 struct _TFFS_Name_Table {
     unsigned int id;
     char Name[64];
-}; 
-
-#if !defined(URLADER_EXTERN)
-struct _TFFS_Name_Table TFFS_Name_Table[MAX_ENV_ENTRY];
-#endif
+} TFFS_Name_Table[MAX_ENV_ENTRY];
 
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init {
@@ -413,7 +410,6 @@ struct _TFFS_Name_Table_Init {
 };
 #endif /*--- #if defined(URLADER) ---*/ 
 
-#if !defined(URLADER_EXTERN)
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init T_Init[] = 
 #else /*--- #if defined(URLADER) ---*/ 
@@ -511,7 +507,6 @@ struct _TFFS_Name_Table T_Init[] =
     { 0, "zuende" }
 };
 /*--- !!! <- alphabetisch sortiert !!!!! ---*/
-#endif /*--- #if !defined(EXTERN) ---*/
 #endif /*--- #if defined(TFFS_NAME_TABLE) ---*/
 
 /*-----------------------------------------------------------------------------------------*\
@@ -595,7 +590,6 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
-extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);

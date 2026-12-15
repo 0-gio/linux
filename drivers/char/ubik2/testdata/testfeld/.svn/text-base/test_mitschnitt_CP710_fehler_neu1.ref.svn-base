@@ -1,0 +1,17 @@
+Start
+DTMF: *
+DTMF: *
+DTMF: *
+DTMF: 1
+DTMF: 1
+DTMF: #
+DTMF: 3
+DTMF: 4
+DTMF: 3
+DTMF: 5
+DTMF: 1
+DTMF: 9
+DTMF: 6
+DTMF: 1
+Received: 14 DTMFs
+Normal end 

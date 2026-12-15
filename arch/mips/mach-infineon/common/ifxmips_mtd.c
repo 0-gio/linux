@@ -81,6 +81,7 @@ static unsigned int flash_erase_block_size = (1U << 16);
 static unsigned int ifx_nor_flashsize;
 extern unsigned long g_ifx_nor_flash_start;
 extern unsigned long g_ifx_nor_flash_size;
+unsigned long long ifxmips_flashsize_nand;
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -227,7 +228,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
     enum _flash_map_enum maptype = MAP_UNKNOWN;
     unsigned count = 1, maxcount = 0;
     
-    printk("[ifx_squashfs_parser_function] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", mtd->name, mtd->index, param, p_mtd_pat);
+    printk("[%s] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", __FUNCTION__, mtd->name, mtd->index, param, p_mtd_pat);
     
     if (!strcmp(mtd->name, "ram-filesystem")) {
         maptype = MAP_RAM;
@@ -235,7 +236,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
         maptype = MAP_NOR_FLASH;
         flash_erase_block_size = mtd->erasesize;
     } else {
-        printk(KERN_ERR "[ifx_squashfs_parser_function] with unknown mtd type %s\n", mtd->name);
+        printk(KERN_ERR "[%s] with unknown mtd type %s\n", __FUNCTION__, mtd->name);
         return 0;
     }
 
@@ -245,7 +246,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
         loff_t pos, start_offset;
 
         /*--- if(*p_mtd_pat) ---*/ 
-            /*--- printk("[ifx_squashfs_parser_function] *p_mtd_pat->name %s\n", (*p_mtd_pat)->name); ---*/
+            /*--- printk("[%s] *p_mtd_pat->name %s\n", __FUNCTION__, (*p_mtd_pat)->name); ---*/
 
         switch (maptype) {
             case MAP_NOR_FLASH:
@@ -265,7 +266,8 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
         }
 
 #if 0
-        printk("[ifx_squashfs_parser_function] try partition %s (offset 0x%x len %u blocksize=%x)\n", 
+        printk("[%s] try partition %s (offset 0x%x len %u blocksize=%x)\n", 
+                __FUNCTION__,
                 (*p_mtd_pat)[count].name,
                 (*p_mtd_pat)[count].offset,
                 (*p_mtd_pat)[count].size,
@@ -278,7 +280,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
         // Begruendung:
         // Das Squashfs wird 256-Byte aligned. Der Kernel steht davor. Die Startadresse der MTD-RAM-Partition ist also nicht aligned.
         // Der Suchalgorythmus kann also nicht im schlimmsten Fall das Squashfs-Magic nicht finden.
-        // pos wird als auf die ersten 265 Byte NACH dem kKernel-Start positioniert.
+        // pos wird als auf die ersten 256 Byte NACH dem Kernel-Start positioniert.
         if(maptype == MAP_RAM) {
             if((ifx_ram_resource[0].start & ((1 << 8) - 1))) {
                 pos = ((ifx_ram_resource[0].start & ~((1 << 8) - 1)) + 256) - ifx_ram_resource[0].start;
@@ -287,9 +289,9 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
             }
         }
 
-        while(pos < (*p_mtd_pat)[1].offset + (*p_mtd_pat)[count].size) {
+        while(pos < ((*p_mtd_pat)[1].offset + (*p_mtd_pat)[count].size)) {
             mtd->read(mtd, (loff_t)pos, sizeof(unsigned int), &readlen, (u_char*)&magic);
-            //printk("[ifx_squashfs_parser_function] read %u bytes, magic = 0x%08x index %u pos 0x%x\n", readlen, magic, mtd->index, (unsigned int)pos);
+            /*--- printk(KERN_ERR "[%s] read %u bytes, magic = 0x%08x index %u pos 0x%x\n", __FUNCTION__, readlen, magic, mtd->index, (unsigned int)pos); ---*/
             if(magic == 0x73717368) {
                 /*-------------------------------------------------------------------------------------*\
                  *
@@ -309,13 +311,13 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                  *
                 \*-------------------------------------------------------------------------------------*/
                 (*p_mtd_pat)[0].offset = pos;
-                (*p_mtd_pat)[0].size   = (u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos;
-                (*p_mtd_pat)[1].size   = (u_int32_t)pos - (u_int32_t)start_offset;
+                (*p_mtd_pat)[0].size   = ((u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos);
+                (*p_mtd_pat)[1].size   = ((u_int32_t)pos - (u_int32_t)start_offset);
                 /*--- if(0 == (*p_mtd_pat)[1].size) { ---*/
                     /*--- (*p_mtd_pat)[1].size = 1; ---*/
                 /*--- } ---*/
 
-                printk(KERN_ERR "[%s:%d] pos: 0x%x | offs[0]: 0x%x | size[0]: %u | offs[1]: 0x%x | size[1]: %u\n", __FUNCTION__, __LINE__,
+                printk(KERN_ERR "[%s:%d] pos: 0x%x | offs[0]: 0x%llx | size[0]: %llu | offs[1]: 0x%llx | size[1]: %llu\n", __FUNCTION__, __LINE__,
                         (unsigned int)pos,
                         (*p_mtd_pat)[0].offset,
                         (*p_mtd_pat)[0].size,
@@ -328,7 +330,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                     (*p_mtd_pat)[1].name     = "kernel";
                 }
 
-                printk("[ifx_squashfs_parser_function] magic found @pos 0x%x\n", (unsigned int)pos);
+                printk("[%s] magic found @pos 0x%x\n", __FUNCTION__, (unsigned int)pos);
                 if ((maptype == MAP_NOR_FLASH) && (memcmp(ifx_nor_partitions[5].name, "jffs2", 4) != 0)) {
                     /* JFFS2 nicht gefunden: Wenn jffs2_size gesetzt ist, ggf. verkleinern */
                     /* sonst anlegen mit der verbleibenden Flash Grösse nach Filesystem % 64k */
@@ -363,15 +365,15 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                     }
                     
                     if (jffs2_size < (IFX_MTD_JFFS2_MIN_SIZE * (mtd->erasesize/0x10000))) {
-                        printk(KERN_WARNING "[ifx_squashfs_parser_function]: not enough space for JFFS2!\n");
+                        printk(KERN_WARNING "[%s]: not enough space for JFFS2!\n", __FUNCTION__);
                     } else {
-                        /*--- printk("[ifx_squashfs_parser_function] flashsize=%x\n", ifx_nor_flashsize); ---*/
+                        /*--- printk("[%s] flashsize=%x\n", __FUNCTION__, ifx_nor_flashsize); ---*/
                         if (urlader_jff2_size == 0) {
                             /* Für 7320 ohne JFFS_SIZE im Urlader-Env. die Größe
                              * auf 16 begrenzen und nach hinten schieben, damit nicht bei jedem FW Update das
                              * JFFS überschrieben wird */
                             if (jffs2_size > IFX_MTD_JFFS2_MAX_SIZE) {
-                                printk(KERN_WARNING "[ifx_squashfs_parser_function]: limiting jffs2_size to %d\n", IFX_MTD_JFFS2_MAX_SIZE);
+                                printk(KERN_WARNING "[%s]: limiting jffs2_size to %d\n", __FUNCTION__, IFX_MTD_JFFS2_MAX_SIZE);
                                 jffs2_start = jffs2_earliest_start + (jffs2_size - IFX_MTD_JFFS2_MAX_SIZE) * 0x10000;
                                 jffs2_size = IFX_MTD_JFFS2_MAX_SIZE;
                                 jffs_size_changed = 1;
@@ -399,7 +401,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                         ifx_nor_partitions[5].name   = "jffs2";
                         ifx_nor_partitions[5].size   = jffs2_size * 0x10000;
                         (*p_mtd_pat)[0].size	     -= jffs2_size * 0x10000;  /*--- File System partition verkleinern ---*/
-                        printk("[ifx_squashfs_parser_function] jffs2_start@%x size: %d\n", jffs2_start, jffs2_size); 
+                        printk("[%s] jffs2_start@%x size: %d\n", __FUNCTION__, jffs2_start, jffs2_size); 
                         if(jffs_size_changed) {
                             struct erase_info instr;
                             int ret;
@@ -423,7 +425,6 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
             }
             pos += 256;
         }
-        
     }
     return maxcount;
 }
@@ -466,18 +467,19 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                 maxcount = ARRAY_SIZE(ifx_nor_partitions);
                 break;
             case MAP_RAM:
+                return 0;   /* nicht im RAM suchen */
                 count = 2;
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ifx_ram_partitions;
                 }
                 maxcount = ARRAY_SIZE(ifx_ram_partitions);
-                /*--- return 0; ---*/   /* nicht im RAM suchen */
                 break;
             default:
                 break;
         }
 
-        printk("[ifx_jffs2_parser_function] try partition %s (offset 0x%x len %u)\n", 
+        printk("[%s] try partition %s (offset 0x%llx len %llu)\n", 
+                __func__,
                 (*p_mtd_pat)[count].name,
                 (*p_mtd_pat)[count].offset,
                 (*p_mtd_pat)[count].size);
@@ -497,14 +499,14 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                         (*p_mtd_pat)[5].offset   = pos;
                         (*p_mtd_pat)[5].name	 = "jffs2";
                         /*--- printk("mtd1: size %d\n", (*p_mtd_pat)[1].size); ---*/
-                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %d\n", magic, (unsigned int)pos, (*p_mtd_pat)[5].size);
+                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %llu\n", magic, (unsigned int)pos, (*p_mtd_pat)[5].size);
                         break;
                     case MAP_RAM:
                         (*p_mtd_pat)[2].size	 = (*p_mtd_pat)[count].offset + (*p_mtd_pat)[count].size - pos;
                         (*p_mtd_pat)[2].offset   = pos;
                         (*p_mtd_pat)[2].name	 = "ram-jffs2";
                         /*--- printk("mtd1: size %d\n", (*p_mtd_pat)[1].size); ---*/
-                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %d\n", magic, (unsigned int)pos, (*p_mtd_pat)[2].size);
+                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %llu\n", magic, (unsigned int)pos, (*p_mtd_pat)[2].size);
                         break;
                     default:
                         break;
@@ -697,8 +699,8 @@ struct mtd_notifier ifx_mtd_notifier = {
 \*------------------------------------------------------------------------------------------*/
 int __init ifx_mtd_init(void) {
 
-    register_mtd_user(&ifx_mtd_notifier);
     ifx_init_platform_devices();
+    register_mtd_user(&ifx_mtd_notifier);
     register_mtd_parser(&ifx_squashfs_parser);
     register_mtd_parser(&ifx_jffs2_parser);
 
@@ -752,18 +754,18 @@ static int __init mtdram_setup(char *p) {
     if(p) {
         p++;
         ifx_ram_resource[0].end  = CPHYSADDR((unsigned int)simple_strtoul(p, NULL, 16));
-        /*--- ifx_ram_resource[0].end -= 1; ---*/
+        ifx_ram_resource[0].end -= 1;
     } else {
         ifx_ram_resource[0].start = 0;
     }
-    DEBUG_MTD("mtdram1 0x%08x-0x%08x" , ifx_ram_resource[0].start, ifx_ram_resource[0].end );
+    printk("[%s] mtdram1 0x%08x-0x%08x" , __FUNCTION__, ifx_ram_resource[0].start, ifx_ram_resource[0].end );
     ifx_ram_partitions[0].name		 = "rootfs_ram";
     ifx_ram_partitions[0].offset	 = 0;
-    ifx_ram_partitions[0].size		 = ifx_ram_resource[0].end - ifx_ram_resource[0].start;
+    ifx_ram_partitions[0].size		 = ifx_ram_resource[0].end - ifx_ram_resource[0].start + 1;
     ifx_ram_partitions[0].mask_flags = MTD_ROM;
     ifx_ram_partitions[1].name		 = "kernel_ram";
     ifx_ram_partitions[1].offset	 = 0;
-    ifx_ram_partitions[1].size		 = ifx_ram_resource[0].end - ifx_ram_resource[0].start;
+    ifx_ram_partitions[1].size		 = ifx_ram_resource[0].end - ifx_ram_resource[0].start + 1;
     ifx_ram_partitions[1].mask_flags = MTD_ROM;
 
     add_to_platform_device_list(&ifx_ram_device, "mtd-ram");
@@ -775,7 +777,6 @@ __setup("mtdram1=", mtdram_setup);
      * NAND Parameter parsen
 \*------------------------------------------------------------------------------------------*/
 static int __init mtdnand_setup(char *p) {
-    unsigned long long flashsize_nand;
     unsigned long mtd_start, mtd_end;
 
     char *_start = prom_getenv("linux_fs_start");
@@ -807,10 +808,11 @@ static int __init mtdnand_setup(char *p) {
         ifx_nand_partitions[3].name = (char *)"filesystem";
     }
 
-    flashsize_nand = parse_mtd_size(p);
-    DEBUG_MTD("nand_size = 0x%llx" , flashsize_nand);
+    ifxmips_flashsize_nand = parse_mtd_size(p);
+    DEBUG_MTD("nand_size = 0x%llx" , ifxmips_flashsize_nand);
+    printk(KERN_ERR "[NAND] nand_size = 0x%llx" , ifxmips_flashsize_nand);
 
-    if(flashsize_nand == 0) {
+    if(ifxmips_flashsize_nand == 0) {
         return 0;
     }
 
@@ -853,7 +855,7 @@ static int __init mtdnand_setup(char *p) {
     /*--------------------------------------------------------------------------------------*\
      * prüfen ob die einzelnen Teile in das Flash passen
     \*--------------------------------------------------------------------------------------*/
-    if(filesystem_size  * 2 + kernel_size * 2 > flashsize_nand) {
+    if(filesystem_size  * 2 + kernel_size * 2 > ifxmips_flashsize_nand) {
         panic("Filesystem and Kernel dont fit in to NAND device\n");
     }
 
@@ -862,28 +864,28 @@ static int __init mtdnand_setup(char *p) {
     \*--------------------------------------------------------------------------------------*/
     ifx_nand_partitions[0].size       = kernel_size;
     ifx_nand_partitions[0].offset     = 0;
-    flashsize_nand -= kernel_size;
+    ifxmips_flashsize_nand -= kernel_size;
 
     ifx_nand_partitions[1].size       = filesystem_size;
     ifx_nand_partitions[1].offset     = kernel_size;
-    flashsize_nand -= filesystem_size;
+    ifxmips_flashsize_nand -= filesystem_size;
 
     ifx_nand_partitions[2].size       = kernel_size;
     ifx_nand_partitions[2].offset     = kernel_size + filesystem_size;
-    flashsize_nand -= kernel_size;
+    ifxmips_flashsize_nand -= kernel_size;
 
     ifx_nand_partitions[3].size       = filesystem_size;
     ifx_nand_partitions[3].offset     = kernel_size + kernel_size + filesystem_size;
-    flashsize_nand -= filesystem_size;
+    ifxmips_flashsize_nand -= filesystem_size;
 
     if(config_size) {
         ifx_nand_partitions[4].size   = config_size;
         ifx_nand_partitions[4].offset = kernel_size + kernel_size + filesystem_size + filesystem_size;
-        flashsize_nand -= config_size;
+        ifxmips_flashsize_nand -= config_size;
     }
 
-    if(flashsize_nand) {
-        ifx_nand_partitions[5].size   = flashsize_nand;
+    if(ifxmips_flashsize_nand) {
+        ifx_nand_partitions[5].size   = ifxmips_flashsize_nand;
         ifx_nand_partitions[5].offset = kernel_size + kernel_size + filesystem_size + filesystem_size + config_size;
     }
     add_to_platform_device_list(&ifx_nand_device[0], "mtd-nand");
@@ -1056,7 +1058,7 @@ static int __init mtdspi_setup(char *p) {
     {
         int i;
         for(i = 0 ; i < IFX_MTD_SPI_PARTS ; i++)
-            DEBUG_MTD("mtd%d: %20s: 0x%08x - 0x%08x (size 0x%x)",
+            DEBUG_MTD("mtd%d: %20s: 0x%08llx - 0x%08llx (size 0x%llx)",
                     i + IFX_MTD_NAND_PARTS,
                     ifx_spi_partitions[i].name,
                     ifx_spi_partitions[i].offset,

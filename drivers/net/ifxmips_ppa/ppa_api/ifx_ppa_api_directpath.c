@@ -127,7 +127,7 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
     uint8_t mac[PPA_ETH_ALEN] = {0};
     uint32_t tmp_flags;
     PPA_BUF *skb_list, *skb, *skb_list_bak;
-    uint32_t sys_flag;
+    unsigned long sys_flag;
 
     if ( p_if_id == NULL )
         return IFX_EINVAL;

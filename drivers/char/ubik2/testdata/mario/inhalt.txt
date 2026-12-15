@@ -1,0 +1,6 @@
+TelefonicaDomo1.pcm     Doppelerkennung eines DTMFs ( 3 valid )
+TelefonicaDomo2.pcm     Doppelerkennung eines DTMFs ( 3 valid )
+
+Malden_DTMF_LENGTH_200ms_1.pcm  Doppelerkennung eines DTMFs ( 3 valid )
+Malden_DTMF_LENGTH_200ms_1.pcm  Doppelerkennung eines DTMFs ( 3 valid )
+ 

@@ -9,7 +9,7 @@
  *****************************************************************************
    \file gphy_fw_ge.h
    \remarks implement GPHY driver firmware in VR9 platform
-   \Track bin : gphy_fw_ge.bin  [ 0915-2010 ]
+   \Track bin : gphy_fw_ge.bin  [ 1215-2010 ]
  *****************************************************************************/
 
 #include "gphy_fw.h"
@@ -4115,4 +4115,4 @@ char gphy_ge_fw_data[fw_len] __attribute__ (( aligned ( 16 << 10))) = {
      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-unsigned int gphy_ge_fw_len =fw_len;
+

@@ -53,7 +53,7 @@
 #endif /*CONFIG_GE_MODE*/
 
 #define IFX_DRV_MODULE_NAME             "ifxmips_vr9_gphy"
-#define IFX_DRV_MODULE_VERSION          "0.6"
+#define IFX_DRV_MODULE_VERSION          "0.7"
 #define IFX_GPHY_INITCLK                "25MHz"
 #define PROC_DATA_LENGTH                12
 #define MAX_PHYS                        NUM_ETH_INF 
@@ -61,9 +61,9 @@
 #define RGMII_MODE 0
 
 
-static char version[]   __devinitdata = IFX_DRV_MODULE_NAME ": V" IFX_DRV_MODULE_VERSION "";
-static char ver[]       __devinitdata = ":v" IFX_DRV_MODULE_VERSION "";
-static char GPHY_CLK[]  __devinitdata = IFX_GPHY_INITCLK;
+static char version[]  = IFX_DRV_MODULE_NAME ": V" IFX_DRV_MODULE_VERSION "";
+static char ver[]      = ":v" IFX_DRV_MODULE_VERSION "";
+static char GPHY_CLK[] = IFX_GPHY_INITCLK;
 
 #if !defined(GPHY_FW_DIRECT_MAP)
 static char gphy_fw_dma[GPHY_FW_LEN_D];
@@ -206,7 +206,7 @@ static int gphy_rmon_poll_thread (void *arg);
 
 /* Signal Related */
 /* -------- */
-wait_queue_head_t gphy_led_thread_wait;  
+wait_queue_head_t gphy_led_thread_wait;
 int gphy_led_need_to_flash[NUM_OF_PORTS] = {0,0,0,0,0,0};
 int gphy_led_status_on[NUM_OF_PORTS] = {0,0,0,0,0,0};
 
@@ -224,11 +224,133 @@ int gphy_led_status_on[NUM_OF_PORTS] = {0,0,0,0,0,0};
 
 #endif
 
+void inline ifxmips_mdelay( int delay){
+  int i;
+  for ( i=delay; i > 0; i--)
+    udelay(1000);
+}
+
+
+int vr9_gphy_pmu_set(void)
+{
+
+  /* Config GPIO3 clock */
+  SWITCH_PMU_SETUP(IFX_PMU_ENABLE);
+  GPHY_PMU_SETUP(IFX_PMU_ENABLE);
+  return 0;
+}
+
+void vr9_write_mdio(unsigned int phyAddr, unsigned int regAddr,unsigned int data )
+{
+    unsigned int reg;
+    reg = SW_READ_REG32(MDIO_CTRL_REG);
+    while (reg & MDIO_CTRL_MBUSY ) {
+        reg = SW_READ_REG32(MDIO_CTRL_REG);
+    }
+    reg = MDIO_READ_WDATA(data);
+    SW_WRITE_REG32( reg, MDIO_WRITE_REG);
+    reg = ( MDIO_CTRL_OP_WR | MDIO_CTRL_PHYAD_SET(phyAddr) | MDIO_CTRL_REGAD(regAddr) );
+    reg |= MDIO_CTRL_MBUSY;
+    SW_WRITE_REG32( reg, MDIO_CTRL_REG);
+    udelay(100);
+    reg = SW_READ_REG32(MDIO_CTRL_REG);
+    while (reg & MDIO_CTRL_MBUSY ) {
+        reg = SW_READ_REG32(MDIO_CTRL_REG);
+        udelay(10);
+    }
+    return ;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+unsigned short vr9_read_mdio(unsigned int phyAddr, unsigned int regAddr )
+{
+    unsigned int reg;
+    reg = SW_READ_REG32(MDIO_CTRL_REG);
+    while (reg & MDIO_CTRL_MBUSY ) {
+        reg = SW_READ_REG32(MDIO_CTRL_REG);
+    }
+
+    reg = ( MDIO_CTRL_OP_RD | MDIO_CTRL_PHYAD_SET(phyAddr) | MDIO_CTRL_REGAD(regAddr) );
+    reg |= MDIO_CTRL_MBUSY;
+
+    SW_WRITE_REG32( reg, MDIO_CTRL_REG);
+    reg = SW_READ_REG32(MDIO_CTRL_REG);
+    while (reg & MDIO_CTRL_MBUSY ) {
+        reg = SW_READ_REG32(MDIO_CTRL_REG);
+    }
+
+    reg = SW_READ_REG32(MDIO_READ_REG);
+    return (MDIO_READ_RDATA(reg));
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int vr9_gphy_reset(int phy_num_mask) {
+  unsigned int reg;
+  
+  reg = ifx_rcu_rst_req_read();
+  
+  if ( phy_num_mask & 0x01 )
+    reg |= (1 << 31);
+  if ( phy_num_mask & 0x02 )
+    reg |= (1 << 29);
+
+  ifx_rcu_rst_req_write(reg, reg);  
+
+  return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int vr9_gphy_reset_released_mask(int phy_num_mask)
+{
+  unsigned int reg;
+  
+  reg = ifx_rcu_rst_req_read();
+
+  if ( phy_num_mask & 0x01 )
+    reg |= ( 1 << 31 );
+  if ( phy_num_mask & 0x02 )
+    reg |= ( 1 << 29 );
+    
+  ifx_rcu_rst_req_write(0, reg);
+
+  return 0;
+}
+
+
+int vr9_gphy_gpio_init(void)
+{
+  unsigned int reg;
+
+  /* Config GPIO3 clock */
+//  SW_WRITE_REG32( 0x2008, P0_ALTSEL0);
+//  SW_WRITE_REG32( 0x80,   P0_ALTSEL1);
+
+  /* Set direction */
+//  SW_WRITE_REG32( 0x2000, P0_DIR);
+
+  ifx_gpio_register(IFX_GPIO_MODULE_INTERNAL_SWITCH);
+
+  /* Config GPHY clock mux to take clock from GPIO3 */
+  reg = SW_READ_REG32(IF_CLK);
+  reg = (reg & ~(7 << 2)) | (4 << 2);
+  SW_WRITE_REG32(reg, IF_CLK);
+
+  return 0;
+}
+
+int vr9_phy_hw_init(void)
+{
+  /* GPHY Init routine if necessary */
+
+  return 0;
+}
 
 /** Driver version info */
 static inline int gphy_drv_ver(char *buf)
 {
-   return sprintf(buf, "IFX GPHY driver %s, version %s \n", IFX_GPHY_MODE, version);
+   return sprintf(buf, "IFX GPHY driver %s, version %s - Firmware: %x\n", IFX_GPHY_MODE, version, vr9_read_mdio(0x11, 0x1e));
 }
 
 /** Driver version info for procfs */
@@ -279,6 +401,7 @@ gphy_proc_reset_gphy_write_t gphy_proc_reset_gphy_write_func[] = {
 };
 
 /*------------------------------------------------------------------------------------------*\
+ * Displays the MODE select status of GPHY module via proc file
 \*------------------------------------------------------------------------------------------*/
 static int gphy_proc_reset_gphy_write(struct file *file, const IFX_char_t *buf, unsigned long count, void *data, int phy) {
    int buffer_size = 0;
@@ -304,15 +427,15 @@ static int gphy_proc_reset_gphy_write(struct file *file, const IFX_char_t *buf, 
       ifxmips_mdelay(200);
 
       /* RESET GPHY */
-      vr9_gphy_reset_released(1 << phy);
+      vr9_gphy_reset_released_mask(1 << phy);
 
       /* take note on PMU register */
       /* HW init of the GPHY */
       vr9_phy_hw_init();
    }
-	
+
    reset_data->value[0] = 0;
-		
+
    return buffer_size;
 }
 
@@ -320,7 +443,7 @@ static int gphy_proc_reset_gphy_write(struct file *file, const IFX_char_t *buf, 
  * Displays the MODE select status of GPHY module via proc file
 \*------------------------------------------------------------------------------------------*/
 static int gphy_proc_reset_read(IFX_char_t *buf, IFX_char_t **start, off_t offset,
-                         int count, int *eof, void *data) 
+                                int count, int *eof, void *data)
 {
    int len = 0;
    struct proc_data_t *reset_data = (struct proc_data_t *)data;
@@ -329,7 +452,7 @@ static int gphy_proc_reset_read(IFX_char_t *buf, IFX_char_t **start, off_t offse
    /* No sanity check cos length is smaller than one page */
 
    *eof = 1;
-   
+
    return len;
 }
 
@@ -338,7 +461,7 @@ static int gphy_proc_reset_read(IFX_char_t *buf, IFX_char_t **start, off_t offse
  * Turn the POWER of GPHY module via proc file
 \*------------------------------------------------------------------------------------------*/
 static int gphy_proc_power_write(struct file *file, const IFX_char_t *buf,
-                                    unsigned long count, void *data) 
+                                 unsigned long count, void *data)
 {
    int len = 0;
    unsigned int phy, reg = 0x0;
@@ -379,25 +502,27 @@ static int gphy_proc_power_write(struct file *file, const IFX_char_t *buf,
  * Displays the POWER status of GPHY module via proc file
 \*------------------------------------------------------------------------------------------*/
 static int gphy_proc_power_read(IFX_char_t *buf, IFX_char_t **start, off_t offset,
-                         int count, int *eof, void *data) 
+                                int count, int *eof, void *data)
 {
    int len = 0;
    struct proc_data_t *pwr_data = (struct proc_data_t *)data;
 
    len = sprintf(buf," %s\n", pwr_data->value );
    /* No sanity check cos length is smaller than one page */
+
    *eof = 1;
+
    return len;
 }
 
 /*------------------------------------------------------------------------------------------*\
  * Displays the PHY address status of GPHY module via proc file
 \*------------------------------------------------------------------------------------------*/
-static int gphy_proc_mdio_write(struct file *file, const IFX_char_t *buf, unsigned long count, void *data)  {
+static int gphy_proc_mdio_write(struct file *file, const IFX_char_t *buf, unsigned long count, void *data) {
    int len = 0;
+
    return len;
 }
-
 
 /*------------------------------------------------------------------------------------------*\
  * Displays the PHY address status of GPHY module via proc file
@@ -408,7 +533,9 @@ static int gphy_proc_mdio_read(IFX_char_t *buf, IFX_char_t **start, off_t offset
 
    len = sprintf(buf," %s\n", mdio_data->value );
    /* No sanity check cos length is smaller than one page */
+
    *eof = 1;
+
    return len;
 }
 
@@ -445,6 +572,7 @@ static int gphy_proc_mode_write(struct file *file, const IFX_char_t *buf, unsign
    }
 
    mdio_data->value[len] = '\0';
+
    return len;
 }
 #endif /*--- #if !defined(GPHY_FW_DIRECT_MAP) ---*/
@@ -472,6 +600,7 @@ static int gphy_proc_mode_read(IFX_char_t *buf, IFX_char_t **start, off_t offset
 
 #endif
    *eof = 1;
+
    return len;
 }
 #endif /*--- #if !defined(GPHY_FW_DIRECT_MAP) ---*/
@@ -522,12 +651,12 @@ static int gphy_proc_create(void) {
    unsigned int phy;
    /* procfs */
    ifx_gphy_dir = proc_mkdir ("driver/ifx_gphy", NULL);
-   if (ifx_gphy_dir == NULL) 
+   if (ifx_gphy_dir == NULL)
    {
       printk(KERN_ERR "%s: Create proc directory (/driver/ifx_gphy) failed!!!\n", __func__);
       return IFX_ERROR;
    }
-   
+
    create_proc_read_entry("version", 0, ifx_gphy_dir, gphy_proc_version,  NULL);
    create_proc_read_entry("clk", 0, ifx_gphy_dir, gphy_proc_clk,  NULL);
    create_proc_read_entry("led", 0, ifx_gphy_dir, gphy_proc_led,  NULL);
@@ -591,8 +720,8 @@ static int gphy_proc_create(void) {
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * remove of the proc entries, \used ifx_eth_module_exit
 \*------------------------------------------------------------------------------------------*/
-/** remove of the proc entries, \used ifx_eth_module_exit */
 static void gphy_proc_delete(void) {
    #if 0
    remove_proc_entry("version", gphy_drv_ver);
@@ -651,7 +780,7 @@ int vr9_gphy_firmware_load(void) {
       SW_WRITE_REG32( value, GFS_ADD1);
    }
 #else /*--- #if !defined(GPHY_FW_DIRECT_MAP) ---*/
-   { 
+   {
        unsigned int value = virt_to_phys( &gphy_ge_fw_data[0] );
        SW_WRITE_REG32(value, GFS_ADD0);
        SW_WRITE_REG32(value, GFS_ADD1);
@@ -729,6 +858,178 @@ void setup_external_phys (void) {
 	setup_external_phy( 1, RGMII_MODE );
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int vr9_Gphy_hw_Specify_init(void)
+{
+   unsigned short mdio_read_value;
+
+   /* Workaround for Clean-on-Read to external ports*/
+   vr9_write_mdio(0x0, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   mdio_read_value =  vr9_read_mdio(0x0, 0xe);
+   ifxmips_mdelay(10);
+   mdio_read_value |= 1;
+   vr9_write_mdio(0x0, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xd, 0x401F);
+   vr9_write_mdio(0x0, 0xe, mdio_read_value);
+   ifxmips_mdelay(10);   
+
+   vr9_write_mdio(0x1, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   mdio_read_value =  vr9_read_mdio(0x1, 0xe);
+   ifxmips_mdelay(10);
+   mdio_read_value |= 1;
+   vr9_write_mdio(0x1, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xd, 0x401F);
+   vr9_write_mdio(0x1, 0xe, mdio_read_value);
+   ifxmips_mdelay(10);
+
+   vr9_write_mdio(0x5, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   mdio_read_value =  vr9_read_mdio(0x5, 0xe);
+   ifxmips_mdelay(10);
+   mdio_read_value |= 1;
+   vr9_write_mdio(0x5, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xd, 0x401F);
+   vr9_write_mdio(0x5, 0xe, mdio_read_value);
+   ifxmips_mdelay(10);
+
+   /* MDIO auto-polling for T2.12 version */
+   vr9_write_mdio(0x11, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x11, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x11, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x11, 0xe, 0x1);
+   ifxmips_mdelay(10);
+   /* Enable STICKY functionality for internal GPHY */
+   vr9_write_mdio(0x11, 0x14, 0x8106);
+
+   /* Issue GPHY reset */
+   vr9_write_mdio(0x11, 0x0, 0x9000);
+   ifxmips_mdelay(30);
+
+   /* MDIO auto-polling for T2.12 version */
+   vr9_write_mdio(0x13, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x13, 0xe, 0x1FF);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x13, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x13, 0xe, 0x1);
+   ifxmips_mdelay(10);
+
+   /* Enable STICKY functionality for internal GPHY */
+   vr9_write_mdio(0x13, 0x14, 0x8106);
+   /* Issue GPHY reset */
+   vr9_write_mdio(0x13, 0x0, 0x9000);
+   ifxmips_mdelay(30);
+
+   /* Disable the MDIO interrupt for external GPHY */
+   vr9_write_mdio(0x0, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xe, 0x0703);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x0, 0xe, 0x0002);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xe, 0x0703);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x1, 0xe, 0x0002);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xd, 0x1F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xe, 0x0703);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xd, 0x401F);
+   ifxmips_mdelay(10);
+   vr9_write_mdio(0x5, 0xe, 0x0002);
+   ifxmips_mdelay(10);
+
+   /* preferred MASTER device */
+   vr9_write_mdio(0x0, 0x9, 0x700);
+   ifxmips_mdelay(20);
+   vr9_write_mdio(0x1, 0x9, 0x700);
+   ifxmips_mdelay(20);
+   vr9_write_mdio(0x5, 0x9, 0x700);
+   ifxmips_mdelay(20);
+   vr9_write_mdio(0x11, 0x9, 0x700);
+   ifxmips_mdelay(20);
+   vr9_write_mdio(0x13, 0x9, 0x700);
+   ifxmips_mdelay(20);
+  
+   /* Workaround configure need future check if it's still necessary */
+#if 0
+   /* Disable PSCL bit & enable STICKY bit for external GPHY */
+   vr9_write_mdio(0x0, 0x14, 0x8102);
+   vr9_write_mdio(0x1, 0x14, 0x8102);
+   vr9_write_mdio(0x5, 0x14, 0x8102);
+
+   /* Issue GPHY reset */
+   vr9_write_mdio(0x0, 0x0, 0x9000);
+   ifxmips_mdelay(30);
+
+   /* Issue GPHY reset */
+   vr9_write_mdio(0x1, 0x0, 0x9000);
+   ifxmips_mdelay(30);
+
+   /* Issue GPHY reset */
+   vr9_write_mdio(0x5, 0x0, 0x9000);
+   ifxmips_mdelay(30);
+
+   /* Reset the GPHY when register 10 bit 4 -7 < 3 */
+   while (((vr9_read_mdio(0x0, 0x10) >> 4) & 0xF ) < 3)
+   {
+     /* Issue GPHY reset */
+     vr9_write_mdio(0x0, 0x0, 0x9000);
+     ifxmips_mdelay(20);
+   }
+
+   while (((vr9_read_mdio(0x1, 0x10) >> 4) & 0xF ) < 3)
+   {
+     /* Issue GPHY reset */
+     vr9_write_mdio(0x1, 0x0, 0x9000);
+     ifxmips_mdelay(20);
+   }
+
+   while (((vr9_read_mdio(0x5, 0x10) >> 4) & 0xF ) < 3)
+   {
+     /* Issue GPHY reset */
+     vr9_write_mdio(0x5, 0x0, 0x9000);
+     ifxmips_mdelay(20);
+   }
+#endif
+
+   return 0;
+}
 
 /*------------------------------------------------------------------------------------------*\
  * Initilization GPHY module
@@ -758,7 +1059,7 @@ int ifx_phy_module_init (void) {
    ifxmips_mdelay(200);
 
    /* RESET GPHY */
-   if(vr9_gphy_reset_released(internal_gphy_numbers) == 1)
+   if(vr9_gphy_reset_released_mask(internal_gphy_numbers) == 1)
       printk(KERN_ERR "GPHY driver init RELEASE FAILED !!\n");
 
    /* take note on PMU register */
@@ -824,14 +1125,14 @@ void  ifx_phy_module_exit (void)
 
 #ifdef CONFIG_GPHY_TRAFFIC_LED_SW_IMPLEMENTATION
 
-/* This thread polls on the RMON TX and RX counters 
+/* This thread polls on the RMON TX and RX counters
    and signals the LED thread to flash the LED */
 /* The LED thread is signalled only if the counters
    are different from previous and
-   currently the LED is not ON and currently NOT 
+   currently the LED is not ON and currently NOT
    flashing */
 
-static int gphy_rmon_poll_thread (void *arg) 
+static int gphy_rmon_poll_thread (void *arg)
 {
 	int port;
 	int port_rx[NUM_OF_PORTS];
@@ -878,9 +1179,9 @@ static int gphy_rmon_poll_thread (void *arg)
 }
 
 
-/* This threads waits for the signals from the RMON thread 
+/* This threads waits for the signals from the RMON thread
    and flashes the LED */
-static int gphy_led_thread (void *arg) 
+static int gphy_led_thread (void *arg)
 {
 	int port;
 
@@ -928,7 +1229,7 @@ static int gphy_led_thread (void *arg)
 
 /* Switches on the LED */
 /* Input:   port */
-/* Process: Use the LED controller register at offset 0x1B 
+/* Process: Use the LED controller register at offset 0x1B
 	    inside the switch to ON the LED (Set the second bit)
 	    Uses the MDIO access to read/write the register
 */
@@ -940,10 +1241,10 @@ void gphy_data_led_on (int port)
 	//printk (KERN_INFO "LED On..\n");
 
 	if (port == 1)
-	   gphy_id = GPHY_ID_1;	
+	   gphy_id = GPHY_ID_1;
 	else
 	if (port == 5)
-	   gphy_id = GPHY_ID_5;	
+	   gphy_id = GPHY_ID_5;
 
 	/* Read the GPHY LED Control register */
 	led_conf = vr9_read_mdio(gphy_id, SWITCH_LED_CON_REG);
@@ -957,7 +1258,7 @@ void gphy_data_led_on (int port)
 
 /* Switches off the LED */
 /* Input:   port */
-/* Process: Use the LED controller register at offset 0x1B 
+/* Process: Use the LED controller register at offset 0x1B
    inside the switch to OFF the LED (Reset the second bit)
 	Uses the MDIO access to read/write the register
 */
@@ -969,10 +1270,10 @@ void gphy_data_led_off (int port)
 
 	//printk (KERN_INFO "LED Off..\n");
 	if (port == 1)
-	   gphy_id = GPHY_ID_1;	
+	   gphy_id = GPHY_ID_1;
 	else
 	if (port == 5)
-	   gphy_id = GPHY_ID_5;	
+	   gphy_id = GPHY_ID_5;
 
 	/* Read the GPHY LED Control register */
 	led_conf = vr9_read_mdio(gphy_id, SWITCH_LED_CON_REG);
@@ -993,11 +1294,11 @@ static int get_rmon_counter_rx_frame (int  port)
    //printk("RMON counter for Port: %d\n",port);
    SW_WRITE_REG32(0x1F, ETHSW_BM_RAM_ADDR_REG);
    SW_WRITE_REG32((0x8000| port), ETHSW_BM_RAM_CTRL_REG);
-   while(  (SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & 0x8000) == 1  ) 
+   while(  (SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & 0x8000) == 1  )
    {
       ;
    }
-   
+
    val3 = SW_READ_REG32(ETHSW_BM_RAM_VAL_3_REG);
    val2 = SW_READ_REG32(ETHSW_BM_RAM_VAL_2_REG);
    val0 = SW_READ_REG32(ETHSW_BM_RAM_VAL_0_REG);
@@ -1015,11 +1316,11 @@ static int get_rmon_counter_tx_frame (int  port)
    //printk("RMON counter for Port: %d\n",port);
    SW_WRITE_REG32(0x0C, ETHSW_BM_RAM_ADDR_REG);
    SW_WRITE_REG32((0x8000| port), ETHSW_BM_RAM_CTRL_REG);
-   while(  (SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & 0x8000) == 1  ) 
+   while(  (SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & 0x8000) == 1  )
    {
       ;
    }
-   
+
    val3 = SW_READ_REG32(ETHSW_BM_RAM_VAL_3_REG);
    val2 = SW_READ_REG32(ETHSW_BM_RAM_VAL_2_REG);
    val0 = SW_READ_REG32(ETHSW_BM_RAM_VAL_0_REG);

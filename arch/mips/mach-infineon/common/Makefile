@@ -26,6 +26,6 @@ uImage.lzma: piggy.lzma
 	-n 'MIPS Linux-$(VERSION).$(PATCHLEVEL).$(SUBLEVEL)$(EXTRAVERSION)' \
 	-d piggy.lzma $@
 
-clean:
-	rm -f uImage pImage piggy piggy.* *.o *.a
+#clean:
+#	rm -f uImage pImage piggy piggy.* *.o *.a
 

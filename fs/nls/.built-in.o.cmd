@@ -1,0 +1,1 @@
+cmd_fs/nls/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o fs/nls/built-in.o fs/nls/nls_base.o fs/nls/nls_cp437.o fs/nls/nls_cp850.o fs/nls/nls_iso8859-1.o fs/nls/nls_iso8859-15.o fs/nls/nls_utf8.o ; scripts/mod/modpost fs/nls/built-in.o

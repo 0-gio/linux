@@ -130,6 +130,8 @@ static char * chip_env[] =
 
 static struct callvectors *debug_vectors;
 
+void set_wlan_dect_config_address(unsigned int *pConfig);
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int* ifx_get_cp1_base(void)
@@ -193,8 +195,9 @@ void __init prom_init(void)
 #ifdef CONFIG_BLK_DEV_INITRD
     unsigned long rdstart = 0, rdsize = 0;
 #endif
+    char *scr __attribute__((unused));
 
-    prom_printf("Infineon xDSL CPE " BOARD_SYSTEM_TYPE "\n");
+    prom_printf("Lantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
 
     ifx_chip_setup();
 
@@ -204,6 +207,11 @@ void __init prom_init(void)
 #endif
 
     debug_vectors = cv;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    mips_machgroup = MACH_GROUP_IFX;
+#else
+    mips_machtype  = MACH_TYPE_IFX;
+#endif
 	board_nmi_handler_setup = mips_nmi_setup;
 	board_ejtag_handler_setup = mips_ejtag_setup;
 
@@ -415,7 +423,7 @@ const char *get_system_type(void)
 \*------------------------------------------------------------------------------------------*/
 /*--- #define DEBUG_WLAN_DECT_CONFIG ---*/
 #if defined(DEBUG_WLAN_DECT_CONFIG)
-#define DBG_WLAN_DECT(arg...) printk(arg)
+#define DBG_WLAN_DECT(arg...) printk(KERN_ERR arg)
 #else
 #define DBG_WLAN_DECT(arg...) 
 #endif
@@ -429,7 +437,7 @@ const char *get_system_type(void)
 extern struct mtd_info *ifx_urlader_mtd;
 static unsigned int wlan_dect_config[XR9_MAX_CONFIG_ENTRIES];
 
-void __init set_wlan_dect_config_address(unsigned int *pConfig) {
+void set_wlan_dect_config_address(unsigned int *pConfig) {
     int i = 0;
 
     while (i < XR9_MAX_CONFIG_ENTRIES) {
@@ -450,15 +458,11 @@ static int wlan_dect_read_config(int offset, unsigned int len, unsigned char *bu
     unsigned char *tmpbuffer = (unsigned char *)vmalloc(len + sizeof(unsigned int));       /*--- wir brauchen einen Buffer zum umkopieren ---*/
 
     if (!tmpbuffer) {
-        printk("[%s] ERROR: no mem %d\n", __FUNCTION__, len);
+        printk(KERN_ERR "[%s] ERROR: no mem %d\n", __FUNCTION__, len);
         return -1;
     }
 
-    ifx_urlader_mtd->read(  ifx_urlader_mtd,
-                                offset & ~1, 
-                                len + sizeof(unsigned int),
-                                &readlen,
-                                tmpbuffer);
+    ifx_urlader_mtd->read(ifx_urlader_mtd, offset & ~1, len + sizeof(unsigned int), &readlen, tmpbuffer);
 
     if (readlen != (len + sizeof(unsigned int))) {
         DBG_WLAN_DECT("[%s] ERROR: read Data\n", __FUNCTION__);
@@ -466,14 +470,14 @@ static int wlan_dect_read_config(int offset, unsigned int len, unsigned char *bu
     }
 
     memcpy(buffer, &tmpbuffer[offset & 1], len);
-
     vfree(tmpbuffer);
 
 #if defined(DEBUG_WLAN_DECT_CONFIG) 
     {
         int x;
+        printk(KERN_ERR "0x");
         for (x=0;x<len;x++)
-            printk("0x%x ", buffer[x]);
+            printk("%02x ", buffer[x]);
         printk("\n");
     }
 #endif
@@ -485,7 +489,7 @@ static int wlan_dect_read_config(int offset, unsigned int len, unsigned char *bu
 /*------------------------------------------------------------------------------------------*\
  * die dect_wlan_config kann an einer ungeraden Adresse beginnen
 \*------------------------------------------------------------------------------------------*/
-int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned int len) {
+int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned short len) {
 
     int i;
     unsigned int readlen = 0;
@@ -493,6 +497,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
     int offset;
     unsigned char tmpbuffer[2 * sizeof(struct wlan_dect_config)];
 
+    //printk(KERN_ERR "ifx_urlader_mtd:%pF\n", ifx_urlader_mtd->read);
     DBG_WLAN_DECT("[%s] Type %d buffer 0x%p len %d\n", __FUNCTION__, Type, buffer , len);
 
     for (i=0;i<XR9_MAX_CONFIG_ENTRIES;i++) {
@@ -500,6 +505,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             offset = wlan_dect_config[i];
             ifx_urlader_mtd->read(ifx_urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
+
             DBG_WLAN_DECT("[%s] offset 0x%x readlen %d\n", __FUNCTION__, offset, readlen);
 
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
@@ -513,10 +519,13 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
 	            case 1:
                 case 2:
                     if (Type != config.Type) {
+                        DBG_WLAN_DECT("[%s/%d] config.Type(%d) != Type(%d)\n", __FUNCTION__, __LINE__, config.Type, Type);
                         break;                      /*--- nächster Konfigeintrag ---*/
                     }
-                    if (!(len >= config.Len + sizeof(struct wlan_dect_config)))
+                    if (!(len >= config.Len + sizeof(struct wlan_dect_config))) {
+                        DBG_WLAN_DECT("[%s/%d] config.Type(%d) != Type(%d)\n", __FUNCTION__, __LINE__, config.Type, Type);
                         return -2;                  /*--- buffer zu klein ---*/
+                    }
                     DBG_WLAN_DECT("[%s] read ", __FUNCTION__);
                     switch (config.Type) {
                         case WLAN:
@@ -536,6 +545,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                             DBG_WLAN_DECT("Type unknown\n");
                             return -3;
                     }
+                    DBG_WLAN_DECT("[%s] ifx_uralder_mtd='%s', offset=%d, len=%d \n", __FUNCTION__, ifx_urlader_mtd->name, offset,config.Len + sizeof(struct wlan_dect_config));
                     if (wlan_dect_read_config(offset, config.Len + sizeof(struct wlan_dect_config), buffer) < 0) {
                         DBG_WLAN_DECT("ERROR: read Data\n");
                         return -5;

@@ -160,7 +160,7 @@ EXPORT_SYMBOL(board_memsize);
 extern struct mtd_info *fusiv_urlader_mtd;
 static unsigned int wlan_dect_config[XR9_MAX_CONFIG_ENTRIES];
 
-void __init set_wlan_dect_config_address(unsigned int *pConfig) {
+void set_wlan_dect_config_address(unsigned int *pConfig) {
     int i = 0;
 
     if(pConfig == NULL)

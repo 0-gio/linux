@@ -36,7 +36,7 @@
 #include <linux/unistd.h>
 #include <linux/errno.h>
 #include <linux/interrupt.h>
-#include <linux/user_namespace.h>
+#include <linux/sched.h>
 #include <asm/irq.h>
 #include <asm/div64.h>
 #include <ifx_types.h>
@@ -437,8 +437,15 @@ int ifx_gptu_timer_request(unsigned int timer, unsigned int flag,
 	 */
 	if (TIMER_FLAG_MASK_HANDLE(flag) != TIMER_FLAG_NO_HANDLE) {
 		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 			timer_dev.timer[timer - FIRST_TIMER].arg1 =
-				(unsigned long) find_task_by_pid_ns((int) arg1, &init_pid_ns);
+				(unsigned long) find_task_by_pid((int) arg1);
+#else
+			read_lock(&tasklist_lock);
+			timer_dev.timer[timer - FIRST_TIMER].arg1 =
+				(unsigned long) find_task_by_vpid((pid_t) arg1);
+			read_unlock(&tasklist_lock);
+#endif
 
 		irnen_reg = 1 << (timer - FIRST_TIMER);
 
@@ -735,7 +742,7 @@ EXPORT_SYMBOL(ifx_gptu_countvalue_get);
 u32 ifx_gptu_divider_cal(unsigned long freq)
 {
 	u64 module_freq;
-#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
 	u64 fpi = cgu_get_fpi_bus_clock(2); //FIXME
 #else
         u64 fpi = cgu_get_fpi_bus_clock();
@@ -913,7 +920,7 @@ int __init ifx_gptu_init(void)
 	mutex_init(&timer_dev.gptu_mutex);
 
 	ifx_gptu_enable();
-	timer_dev.number_of_timers = GPTU_ID_CFG * 2;
+	timer_dev.number_of_timers = /*GPTU_ID_CFG*/3 * 2;
 	ifx_gptu_disable();
 	if (timer_dev.number_of_timers > MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2)
 		timer_dev.number_of_timers = MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2;

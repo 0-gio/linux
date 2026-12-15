@@ -1,1 +1,1 @@
-/home/hjortmann/VIT11/GPL/RELEASE_KERNEL_iks_build/kernel/linux-2.6.28/drivers/isdn/capi_oslib/linux_new_capi.h
+/home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/drivers/isdn/capi_oslib/linux_new_capi.h

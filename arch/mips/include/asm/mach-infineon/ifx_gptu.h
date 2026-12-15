@@ -100,7 +100,7 @@
 
 #define IFX_GPTU_VER_MAJOR              0
 #define IFX_GPTU_VER_MID                1
-#define IFX_GPTU_VER_MINOR              6
+#define IFX_GPTU_VER_MINOR              15
 
 /*!
   \addtogroup IFX_GPTU_STRUCT

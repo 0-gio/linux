@@ -1,0 +1,16 @@
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)		:= Piglet_noemif.o
+
+
+Piglet_noemif-objs	:= \
+			   Piglet_file_noemif.o \
+			   Piglet_file_noemif_iks_puma.o \
+			   Piglet_file_noemif_xr9_wasp.o \
+			   dect_loader.o \
+			   dect14488_loader.o \
+			   dect_uart.o
+
+EXTRA_CFLAGS += -Wall -Wextra -DNDEBUG
+
+ifeq ($(CONFIG_LANTIQ),y)
+EXTRA_CFLAGS += -I$(TOPDIR)/drivers/spi -I$(TOPDIR)/drivers/serial 
+endif

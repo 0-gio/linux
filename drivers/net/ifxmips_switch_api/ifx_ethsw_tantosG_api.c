@@ -497,7 +497,10 @@ IFX_return_t IFX_PSB6970_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_t
 
     return IFX_SUCCESS;
 }
-
+IFX_return_t IFX_PSB6970_MAC_TableEntryQuery(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableQuery_t *pPar)
+{
+   return IFX_ERROR;
+}
 IFX_return_t IFX_PSB6970_MAC_TableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRemove_t *pPar)
 {
     IFX_uint32_t value;
@@ -573,7 +576,7 @@ IFX_return_t IFX_PSB6970_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pP
          pPar->eEnable = IFX_ETHSW_PORT_ENABLE;
 #else
     if ( value == 1 ) // Disabled/Discarding State.
-         pPar->eEnable = IFX_ETHSW_PORT_ENABLE_NONE;
+         pPar->eEnable = IFX_ETHSW_PORT_DISABLE;
     else
          pPar->eEnable = IFX_ETHSW_PORT_ENABLE_RXTX;
 #endif
@@ -687,7 +690,7 @@ IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pP
 #if 0
     if ( pPar->eEnable == IFX_ETHSW_PORT_DISABLE )
 #else
-    if ( pPar->eEnable == IFX_ETHSW_PORT_ENABLE_NONE )
+    if ( pPar->eEnable == IFX_ETHSW_PORT_DISABLE )
 #endif
     {
         // 01B      Disabled/Discarding State.
@@ -863,7 +866,7 @@ IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pP
             }
         }
 
-        // for Tantos3G phy
+  /*      // for Tantos3G phy
 #if defined(AR9)
         if ( portIdx<=2 || portIdx==4 )
 #elif defined(DANUBE)
@@ -871,6 +874,7 @@ IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pP
 #elif defined(AMAZON_SE)
         if ( portIdx <= 3 ) // internal PHY
 #endif
+*/
         {
             IFX_PSB6970_PHY_FlowControl(pEthSWDevHandle, portIdx, pPar->eFlowCtrl);
         }
@@ -1776,7 +1780,7 @@ IFX_return_t IFX_PSB6970_QoS_DSCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DS
 
     return IFX_SUCCESS;
 }
-
+#if 0
 IFX_return_t IFX_PSB6970_QoS_MeterCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterCfg_t *pPar)
 {
     IFXOS_PRINT_INT_RAW(  "Not Supported !\n");
@@ -1806,7 +1810,7 @@ IFX_return_t IFX_PSB6970_QoS_MeterPortGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
     IFXOS_PRINT_INT_RAW(  "Not Supported !\n");
     return IFX_SUCCESS;
 }
-
+#endif
 IFX_return_t IFX_PSB6970_QoS_PCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP_ClassCfg_t *pPar)
 {
     IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
@@ -1838,7 +1842,7 @@ IFX_return_t IFX_PSB6970_QoS_PCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP
 
     return IFX_SUCCESS;
 }
-
+#if 0
 IFX_return_t IFX_PSB6970_QoS_DSCP_DropPrecedenceCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t *pPar)
 {
     IFXOS_PRINT_INT_RAW(  "Not Supported !\n");
@@ -1886,7 +1890,7 @@ IFX_return_t IFX_PSB6970_QoS_ClassPCP_Get(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_Cla
     IFXOS_PRINT_INT_RAW(  "Not Supported !\n");
     return IFX_SUCCESS;
 }
-
+#endif
 
 IFX_return_t IFX_PSB6970_QoS_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_t *pPar)
 {
@@ -1998,7 +2002,7 @@ IFX_return_t IFX_PSB6970_QoS_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portC
 
     return IFX_SUCCESS;
 }
-
+#if 0
 IFX_return_t IFX_PSB6970_QoS_SchedulerCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_schedulerCfg_t *pPar)
 {
 
@@ -2047,7 +2051,7 @@ IFX_return_t IFX_PSB6970_QoS_StormRemove(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stor
     IFXOS_PRINT_INT_RAW(  "Not Supported !\n");
     return IFX_SUCCESS;
 }
-
+#endif
 // implement internal function for IGMP
 IFX_return_t IFX_PSB6970_IGMPV3_Enable(IFX_void_t *pDevCtx, IFX_uint32_t ipv4)
 {
@@ -3384,147 +3388,90 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 
 IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multicastSnoopCfg_t *pPar)
 {
-    IFX_uint32_t value=0;
-    IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
+	IFX_uint32_t value=0, i;
+	IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
+	
+	switch (pPar->eIGMP_Mode) {
+		case IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED:
+			/* default values */
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x0000)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			//if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
+			//    return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
+                return IFX_ERROR;
+			for (i = 0; i < IFX_PSB6970_TANTOSXG_PORT_NUMBER; i++) {
+				if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, i, 0) != IFX_SUCCESS)
+					return IFX_ERROR;
+			}
+			pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED;
+			break;
+		case IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING:
+			if ( pPar->bIGMPv3 == IFX_TRUE ) {
+				IFXOS_PRINT_INT_RAW(  " IGMPV3  doesn't support for Autolearning mode\n");
+				return IFX_ERROR;
+			}
+			/*Enable HW IGMP Snooping (HISE) & 
+			All the DA=33.33.0.0.0.x packets are treated as normal IGMP,
+			All the DA=01.0.5E.0.0.x packets are treated as normal IGMP,
+			All the DIP=224.0.0.x packets are treated as normal IGMP and  
+			Use IP for searching group ID  enabled*/
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			//if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
+			//    return IFX_ERROR;
+			if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
+				return IFX_ERROR;
+			 /* IGMP/MLD Enabled for all ports */
+			for (i = 0; i < IFX_PSB6970_TANTOSXG_PORT_NUMBER; i++) {
+				if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, i, 1) != IFX_SUCCESS)
+                	return IFX_ERROR;
+			}
+			pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING;
+			// Set MS.RV
+			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_RV, 0, pPar->nRobust);
+			// Set MIC.QI
+			IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_QI, 0, pPar->nQueryInterval);
 
-
-    switch (pPar->eIGMP_Mode)
-    {
-        case IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED:
-            if ( pPar->bIGMPv3 == IFX_TRUE )
-                return IFX_ERROR;
-
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x0000)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            //if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
-            //    return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 0, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 1, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 2, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-#ifdef AR9
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef DANUBE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef AMAZON_SE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 0) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-
-            pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED;
-            break;
-        case IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING:
-            if ( pPar->bIGMPv3 == IFX_TRUE )
-                return IFX_ERROR;
-
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7CC0)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x7813)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            //if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
-            //    return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 0, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 1, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 2, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#ifdef AR9
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef DANUBE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef AMAZON_SE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-
-            pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING;
             break;
         case IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD:
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7CC0)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x7813)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            //if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
-            //    return IFX_ERROR;
-            if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 0, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 1, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 2, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#ifdef AR9
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef DANUBE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 6, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
-#ifdef AMAZON_SE
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 3, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-            if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, 4, 1) != IFX_SUCCESS)
-                return IFX_ERROR;
-#endif
+        	/*Enable HW IGMP Snooping (HISE) & 
+			All the DA=33.33.0.0.0.x packets are treated as normal IGMP,
+			All the DA=01.0.5E.0.0.x packets are treated as normal IGMP,
+			All the DIP=224.0.0.x packets are treated as normal IGMP and  
+			Use IP for searching group ID  enabled*/
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xF6, 0x010F)!= IFX_SUCCESS)
+        		return IFX_ERROR;
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE4, 0x7C80)!= IFX_SUCCESS)
+        		return IFX_ERROR;
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE3, 0x4000)!= IFX_SUCCESS)
+        		return IFX_ERROR;
+        	//if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xE6, 0x7F7F)!= IFX_SUCCESS)
+        	//    return IFX_ERROR;
+        	if (IFX_PSB6970_RML_RegisterSet(pEthSWDevHandle->pRML_Dev, 0xEF, 0x0000)!= IFX_SUCCESS)
+        		return IFX_ERROR;
+             for (i = 0; i < IFX_PSB6970_TANTOSXG_PORT_NUMBER; i++) {
+				if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_IMTE, i, 1) != IFX_SUCCESS)
+                	return IFX_ERROR;
+			}
+			pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD;
+			break;
+		default:
+			IFXOS_PRINT_INT_RAW(  "eIGMP_Mode: This Mode doesn't exists\n");
+			return IFX_ERROR;
+	}  /* -----  end switch  ----- */
 
-            pEthSWDevHandle->eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD;
-            break;
-        default:
-            IFXOS_PRINT_INT_RAW(  "This Mode doesn't exists\n");
-            return IFX_ERROR;
-            break;
-    }               /* -----  end switch  ----- */
-
-    // enable IGMP V3
-    if (pPar->bIGMPv3 == IFX_TRUE )
-        IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_IGMPV3E, 0, 1);
+	/* enable IGMP V3 */
+	if (pPar->bIGMPv3 == IFX_TRUE )
+		IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_IGMPV3E, 0, 1);
     else
         IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_IGMPV3E, 0, 0);
 
@@ -3540,56 +3487,54 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
         IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_IPMPT, 0, IFX_FALSE);
     }
 
-    //if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD)
-    {
-        // Set MS.SCPA
-        if (pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_DEFAULT)
-        {
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 1);
-            // Set HIPI
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 1);
-        }
-        else if (pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_DISCARD)
-        {
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 0);
-            // Set HIPI
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 1);
-        }
-        else if (pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_CPU)
-        {
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 2);
-            // Set HIPI
-            IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 0);
-        }
-        else
-        {
-            IFXOS_PRINT_INT_RAW(  "[%d]: \n",__LINE__);
-            IFXOS_PRINT_INT_RAW(   "[%d]: eForwardPort should be IFX_ETHSW_PORT_FORWARD_CPU\n",__LINE__);
-            return IFX_ERROR;
-        }
+	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
+		switch (pPar->eForwardPort ) {
+    		case IFX_ETHSW_PORT_FORWARD_DEFAULT:
+    			// Set MS.SCPA
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 1);
+				// Set HIPI
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 1);
+				break;
+			case IFX_ETHSW_PORT_FORWARD_DISCARD:
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 0);
+				// Set HIPI
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 1);
+				break;
+			case IFX_ETHSW_PORT_FORWARD_CPU:
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 2);
+				// Set HIPI
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 0);
+				break;
+			case IFX_ETHSW_PORT_FORWARD_PORT:
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPA, 0, 3);
+				// Set HIPI
+				IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_HIPI, 0, 0);
+			default:
+				IFXOS_PRINT_INT_RAW(  "[%d]: \n",__LINE__);
+				IFXOS_PRINT_INT_RAW(   "[%d]: eForwardPort: This Mode doesn't exists\n",__LINE__);
+				return IFX_ERROR;
+			}
+        
         // Par->nForwardPortId doesn't support in Tantos3G.
-        // Not supported forwarding to any other selected port on Tantos3G
+      // Not supported forwarding to any other selectedDuplex port on Tantos3G
     }
 
     IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPPE, 0, 1);
     // Set MS.SCPP to 'Queue number'
     IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_SCPP, 0, pPar->nClassOfService);
 
-    // Set MS.RV
-    IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_RV, 0, pPar->nRobust);
-
-    // Set MIC.QI
-    IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, MULTICAST_QI, 0, pPar->nQueryInterval);
-
     // Set CCR.IRSJA
     if ( pPar->eSuppressionAggregation == IFX_ETHSW_MULTICAST_REPORT_JOIN )
         value = 0;
-    //else if ( pPar->eSuppressionAggregation == IFX_ETHSW_MULTICAST_REPORT )
-    //    value = 1;
+    else if ( pPar->eSuppressionAggregation == IFX_ETHSW_MULTICAST_REPORT )
+        value = 1;
     else if ( pPar->eSuppressionAggregation == IFX_ETHSW_MULTICAST_TRANSPARENT )
         value = 3;
-    else
+    else {
+    	IFXOS_PRINT_INT_RAW(  "[%d]: \n",__LINE__);
+    	IFXOS_PRINT_INT_RAW(   "[%d]: eForwardPort should be IFX_ETHSW_PORT_FORWARD_CPU\n",__LINE__);
         return IFX_ERROR;
+    }
 
     IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, CONGESTION_IRSJA, 0, value);
 
@@ -4246,7 +4191,14 @@ IFX_return_t IFX_PSB6970_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
     /* read nMaxPacketLen from SGC1[E0]:MPL[9:8] bits */
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, GLOBAL_MPL, 0, &value) != IFX_SUCCESS)
         return IFX_ERROR;
-    pPar->nMaxPacketLen = value;
+
+    if (value == 0)
+      pPar->nMaxPacketLen = 1522;
+    else if ( value == 1 )
+      pPar->nMaxPacketLen = 1518;
+    else if ( value == 2 )
+      pPar->nMaxPacketLen = 1536;
+      
 
     if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_AR9)
     {
@@ -4332,7 +4284,13 @@ IFX_return_t IFX_PSB6970_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
          IFX_PSB6970_VLAN_awareDisable(pEthSWDevHandle);
 
     /* write nMaxPacketLen to SGC1[E0]:MPL[9:8] bits */
-    value = pPar->nMaxPacketLen;
+    if(pPar->nMaxPacketLen <= 1518 )
+       value = 1;
+    else if (( pPar->nMaxPacketLen > 1518 ) && ( pPar->nMaxPacketLen <= 1522 ))
+       value = 0;
+    else if ( pPar->nMaxPacketLen > 1522 )
+       value = 2;
+
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, GLOBAL_MPL, 0, value) != IFX_SUCCESS)
         return IFX_ERROR;
 
@@ -4634,14 +4592,15 @@ IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
     if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_TANTOS_3G || // Tantos 3G
          pEthSWDevHandle->eDev == IFX_PSB6970_DEV_TANTOS_0G )  // Tantos 0G
     {
+    	/*
 #if defined(AR9)
         if ( portIdx <= 2 ) // internal PHY
 #elif defined(DANUBE)
         if ( portIdx <= 4 ) // internal PHY
 #elif defined(AMAZON_SE)
         if ( portIdx <= 3 ) // internal PHY
-#endif
-        {
+#endif*/
+ //       {
             if ( pEthSWDevHandle->PortConfig[portIdx].bPHYDown == IFX_FALSE)
             {
                 // read duplex status
@@ -4679,7 +4638,8 @@ IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
             // read MII mode
             pPar->eMII_Mode = IFX_ETHSW_PORT_HW_MII;
 
-        }
+//
+/*        }
 #if defined(AR9)
         else if ( portIdx == 4 )
         {
@@ -4716,6 +4676,7 @@ IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
                 pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RGMII;
         }
 #endif
+*/
         if ( pEthSWDevHandle->PortConfig[portIdx].bPHYDown == IFX_FALSE)
         {
             // read link status
@@ -4816,15 +4777,15 @@ IFX_return_t IFX_PSB6970_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
     if ( pEthSWDevHandle->eDev == IFX_PSB6970_DEV_TANTOS_3G ||// Tantos 3G
          pEthSWDevHandle->eDev == IFX_PSB6970_DEV_TANTOS_0G)  // Tantos 0G
     {
-
+/*
 #if defined(AR9)
         if ( portIdx <= 2 ) // internal PHY
 #elif defined(DANUBE)
         if ( portIdx <= 4 ) // internal PHY
 #elif defined(AMAZON_SE)
         if ( portIdx <= 3 ) // internal PHY
-#endif
-        {
+#endif*/
+ //       {
             // handle speed and duplex
             if ( pPar->bDuplexForce == IFX_TRUE || pPar->bSpeedForce == IFX_TRUE)
             {
@@ -4892,7 +4853,8 @@ IFX_return_t IFX_PSB6970_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
                 // process phy
                 IFX_PSB6970_PHY_PDN_Clear(pEthSWDevHandle, portIdx);
             }
-        }
+//        }
+/*
 #if defined(AR9)
         else if ( portIdx == 4 ) // external GPHY
         {
@@ -4956,6 +4918,7 @@ IFX_return_t IFX_PSB6970_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
         // eMII_Type was not supported on Tantos3G
         // eClkMode was not supported on Tantos3G
 #endif
+*/
     }
 #if defined(AR9)
     else // AR9 internal switch
@@ -6560,8 +6523,13 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperStrictGet(IFX_void_t *pDevCtx, IFX_PSB697
     else if (itt==2)
         pPar->nRate = itr * 8 / 32;
     else if (itt==3)
-        pPar->nRate = itr * 8 / 8;
-
+    {
+      if (itr == 0 )
+        pPar->nRate = 0;
+      else
+        //pPar->nRate = (itr * 8 / 8) - 1;
+	pPar->nRate = itr * 8 / 8;
+    }
 #ifdef DEBUG
     IFXOS_PRINT_INT_RAW(  "DEBUG> %s[%d]: entering! itt=%d, itr=%d\n",__func__,__LINE__, itt, itr);
 #endif
@@ -6573,6 +6541,7 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperStrictSet(IFX_void_t *pDevCtx, IFX_PSB697
 {
     IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
     IFX_uint8_t portIdx;
+    IFX_uint32_t Rate;
     IFX_ETHSW_regMapperSelector_t rms=COMMON_BIT_LATEST;
 
 
@@ -6598,7 +6567,14 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperStrictSet(IFX_void_t *pDevCtx, IFX_PSB697
     // use the same Time Tick as ingress queue
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, PORT_INGRESS_PITT, portIdx, 3)!= IFX_SUCCESS)
         return IFX_ERROR;
-    if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, rms, portIdx, pPar->nRate)!= IFX_SUCCESS)
+
+    if (pPar->nRate == 0)
+      Rate = 0;
+    else
+       Rate = pPar->nRate;
+      //Rate = pPar->nRate + 1;
+
+    if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, rms, portIdx, Rate)!= IFX_SUCCESS)
         return IFX_ERROR;
 
     return IFX_SUCCESS;
@@ -6864,15 +6840,15 @@ IFX_return_t IFX_PSB6970_QoS_StormGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_storm
     // Translate the requested configuration into device specific register commands
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_B, 0, &value)!= IFX_SUCCESS)
         return IFX_ERROR;
-    pPar->bStormBroadcast = value;
+    pPar->bBroadcast = value;
 
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_M, 0, &value)!= IFX_SUCCESS)
         return IFX_ERROR;
-    pPar->bStormMulticast = value;
+    pPar->bMulticast = value;
 
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_U, 0, &value)!= IFX_SUCCESS)
         return IFX_ERROR;
-    pPar->bStormUnicast = value;
+    pPar->bUnicast = value;
 
     if (IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_10_TH, 0, &value)!= IFX_SUCCESS)
         return IFX_ERROR;
@@ -6893,15 +6869,15 @@ IFX_return_t IFX_PSB6970_QoS_StormSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_storm
     // Translate the requested configuration into device specific register
     // commands and write the configuration over Register Access Layer to the device.
 
-    value = pPar->bStormBroadcast;
+    value = pPar->bBroadcast;
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_B, 0, value)!= IFX_SUCCESS)
         return IFX_ERROR;
 
-    value = pPar->bStormMulticast;
+    value = pPar->bMulticast;
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_M, 0, value)!= IFX_SUCCESS)
         return IFX_ERROR;
 
-    value = pPar->bStormUnicast;
+    value = pPar->bUnicast;
     if (IFX_PSB6970_RML_Write(pEthSWDevHandle->pRML_Dev, CONGESTION_STORM_U, 0, value)!= IFX_SUCCESS)
         return IFX_ERROR;
 
@@ -7123,6 +7099,54 @@ IFX_return_t IFX_PSB6970_VLAN_awareEnable(IFX_void_t *pDevCtx)
      }
     return IFX_SUCCESS;
 }
+
+IFX_return_t IFX_PSB6970_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portMemberRead_t *pPar)
+{
+	IFX_PSB6970_switchDev_t *pEthSWDevHandle = (IFX_PSB6970_switchDev_t*)pDevCtx;
+	IFX_uint32_t	regValue;
+    
+	if (pPar->bInitial == IFX_TRUE) {
+		pEthSWDevHandle->vlan_table_index = 0;
+		// read VV bits
+        IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_VV, pEthSWDevHandle->vlan_table_index, &regValue);
+        if (regValue == IFX_TRUE) {
+        	IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_VID, pEthSWDevHandle->vlan_table_index, &regValue);
+        	pPar->nVId				= (regValue & 0xFFF);
+        	IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_M, pEthSWDevHandle->vlan_table_index, &regValue);
+			pPar->nPortId			= (regValue & 0x7F);
+			IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, pEthSWDevHandle->vlan_table_index, &regValue);
+			if ( regValue )
+				pPar->nTagId 	= IFX_ENABLE;
+			else
+				pPar->nTagId 	= IFX_DISABLE;
+        }
+		pPar->bInitial = IFX_FALSE;
+		pPar->bLast = IFX_FALSE;
+	}
+
+	if ( (pPar->bLast != IFX_TRUE)  ) {
+		if (pEthSWDevHandle->vlan_table_index < IFX_PSB6970_VLAN_ENTRY_MAX) {
+			pEthSWDevHandle->vlan_table_index++;
+			IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_VV, pEthSWDevHandle->vlan_table_index, &regValue);
+			if (regValue == IFX_TRUE) {
+				IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_VID, pEthSWDevHandle->vlan_table_index, &regValue);
+				pPar->nVId				= (regValue & 0xFFF);
+				IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_M, pEthSWDevHandle->vlan_table_index, &regValue);
+				pPar->nPortId			= (regValue & 0x7F);
+				IFX_PSB6970_RML_Read(pEthSWDevHandle->pRML_Dev, VLAN_FILTER_TM, pEthSWDevHandle->vlan_table_index, &regValue);
+				if ( regValue )
+					pPar->nTagId 	= IFX_ENABLE;
+				else
+					pPar->nTagId 	= IFX_DISABLE;
+			}
+		}
+	} else {
+		pPar->bLast = IFX_TRUE;
+		pEthSWDevHandle->vlan_table_index = 0;
+	} 
+	return IFX_SUCCESS;
+}
+
 
 /**
    This is the switch core layer function to disable vlan aware.

@@ -1,0 +1,306 @@
+/****************************************************************************
+*  Program/file: cstart.45
+*
+*  Copyright (C) by RTX TELECOM A/S, Denmark.\n
+*  These computer program listings and specifications, are the property of 
+*  RTX TELECOM A/S, Denmark and shall not be reproduced or copied or used in
+*  whole or in part without written permission from RTX TELECOM A/S, Denmark.
+*
+*  Programmer: 
+*
+*  MODULE:                
+*  CONTROLLING DOCUMENT:  None
+*  SYSTEM DEPENDENCIES:   None
+*
+*
+*  DESCRIPTION:  This module contains the CR16C startup routine.             
+*                 It is possible to tailor this module to suit your system. 
+*                                                               
+*   Define any number of the following symbols to avoid including 
+*   parts of this file in your product.                           
+*                                                               
+*    IGNORE_LOW_INIT   Do not call the C function __low_level_init.
+*    IGNORE_SEG_INIT   Do not initialize any segements.            
+*    IGNORE_NEAR       Do not initialize __near data.              
+*    IGNORE_FAR        Do not initialize __far data.               
+*    IGNORE_FAR2       Do not initialize __far2 data.              
+*    IGNORE_HUGE       Do not initialize __huge data.              
+*    IGNORE_HUGE2      Do not initialize __huge2 data.             
+*    IGNORE_SBREL      Do not initialize __sbrel data.             
+*    IGNORE_SBREL2     Do not initialize __sbrel2 data.            
+*    IGNORE_ECSTR      Do not initialize writable strings.         
+*                                                               
+*   By removing segment initialization code, you can not rely     
+*   on having global/static variables set to 0 or some explicit   
+*   value at startup.                                            
+*                                                              
+*
+*
+****************************************************************************/
+
+
+/****************************************************************************
+*                                  PVCS info 
+****************************************************************************
+
+$Author:   RJE  $
+$Date:   Nov 12 2002 12:12:46  $
+$Revision:   1.3  $
+$Modtime:   Nov 12 2002 12:05:22  $
+
+*/
+	
+/****************************************************************************
+*                               Include files                 
+****************************************************************************/
+
+/****************************************************************************
+*                              Macro definitions                             
+****************************************************************************/
+
+CALLFUNC    macro      func 
+            BAL         (RA), func
+            endm
+
+RETFUNC     macro
+            JUMP        (RA)
+            endm
+
+CALLIB      macro      func
+            BAL         (RA), func
+            endm
+
+RETLIB      macro
+            JUMP        (RA)
+            endm
+
+// Generate a BPT (breakpoint) trap on undefined interrupts. 
+#define ICETRAP BPT
+
+/****************************************************************************
+*                         External declarations                             
+****************************************************************************/
+
+/****************************************************************************
+*                         Public declarations
+****************************************************************************/
+
+#if !defined(CODE_OVERLAY)
+      .PUBLIC WarmStart
+#endif
+
+/****************************************************************************
+*                                Implementation                             
+****************************************************************************/
+    
+            CASEON
+
+            PROGRAM     CSTARTUP
+
+
+;---------------------------------------------------------------;
+; The two stacks and the sb-relative data block                 ;
+;---------------------------------------------------------------;
+            RSEG        CSTACK
+            RSEG        ISTACK
+
+;---------------------------------------------------------------;
+; Forward declarations of segments used in initialization       ;
+;---------------------------------------------------------------;
+
+#ifdef MEMORY_MODEL_SMALL                           // Memorymodel small
+            RSEG        DATA16_C
+            RSEG        DATA16_Z
+            RSEG        DATA16_I
+            RSEG        DATA16_ID
+            RSEG        DATA16_N
+#elif defined(MEMORY_MODEL_MEDIUM)                  // Memorymodel medium
+            RSEG        DATA20_C
+            RSEG        DATA20_Z
+            RSEG        DATA20_I
+            RSEG        DATA20_ID
+            RSEG        DATA20_N
+#elif defined(MEMORY_MODEL_LARGE)                  // Memorymodel large
+            RSEG        DATA24_C
+            RSEG        DATA24_Z
+            RSEG        DATA24_I
+            RSEG        DATA24_ID
+            RSEG        DATA24_N
+#else
+#error Memorymodel not implemented
+#endif
+
+;---------------------------------------------------------------;
+; BOOTSTART - Placed at boot address.
+;---------------------------------------------------------------;
+#if defined(AVM_STUB_FLASH) || !defined(AVM_STUB)
+            RSEG        BOOTADDRESS
+ProjectBoot:                   
+            BR          startup
+#endif
+
+;---------------------------------------------------------------;
+; ASTART - Perform C initialization.                            ;
+;---------------------------------------------------------------;
+#if defined(AVM_STUB) 
+            /* to start from Adr 0x0: use different seg than lib entry */
+            /* reserve 8 Bytes for eeprom patching description */
+            RSEG        ASTART
+            EXTERN      EepromDefaults
+EepromAddress:
+            DC32        EepromDefaults
+            PUBLIC      EepromAddress
+EepromSize:
+            DC16        SIZEOF_EEPROM_DEFAULTS  /* sizeof (EepromDefaults) */
+            PUBLIC      EepromSize
+            DC16        0x0                 /* reserved */
+            BR          startup
+#endif
+            EXTERN      main,Brk_Int,TestModeFlag
+            EXTERN      TestMode
+#if defined(SC14488) || defined(SC14441)
+			EXTERN      _A_SET_FREEZE_REG, WATCHDOG_REG
+#else
+            EXTERN      SET_FREEZE_REG, WATCHDOG_REG
+#endif
+			EXTERN      IntTable
+;            PUBLIC      ?C_EXIT, exit
+;            EXTERN     ProjLowLevelInit
+
+;---------------------------------------------------------------;
+; Start										                    ;
+;---------------------------------------------------------------;
+            RSEG        LOWLEVELINIT 
+startup:
+            MOVB    $0,R0
+#if !defined(AVM_STUB) || defined(AVM_PRODTEST)
+#ifdef INITTESTMODE
+            STORB   R0,TestMode 			// Initialize testmode at cold-start
+#endif
+#endif
+#ifdef INITTESTMODEFLAG
+            STORB   R0,TestModeFlag
+#endif
+
+            MOVB        $0xff,R0             // Ensure that the DOG does not bark
+            STORB       R0,WATCHDOG_REG
+            MOVB        $8,r0
+#if defined(SC14488) || defined(SC14441)
+            STORB       R0,_A_SET_FREEZE_REG    // Turn off watchdog for now
+#else
+            STORB       R0,SET_FREEZE_REG    // Turn off watchdog for now
+#endif
+
+            MOVD        $sfe(CSTACK), (sp) 
+            LPRD        (sp),usp
+            MOVD        $SFE(ISTACK), (R1,R0)
+            LPRD        (R1,R0), isp
+
+;            CALLFUNC    ProjLowLevelInit
+            
+#if !defined(CODE_OVERLAY)
+WarmStart:	  
+#endif
+            DI
+            ;; set the ED flag.
+            SPR         cfg, R0
+            ORW         $(1 << 8), R0
+            LPR         R0, cfg
+            DI
+
+            movd        $IntTable, (r2,r1)  // Initialize intbase.
+            lprd        (r2,r1),intbase
+
+
+
+;---------------------------------------------------------------;
+; If hardware must be initialized from C or if watch dog timer  ;
+; must be handled or if the segment init should not be          ;
+; performed it can now be done in `__low_level_init'.           ;
+;                                                               ;
+; Note: On banked systems, the function must be declared        ;
+; as `__near_func'.                                             ;
+;---------------------------------------------------------------;
+#define IGNORE_LOW_INIT
+#ifndef IGNORE_LOW_INIT
+
+            EXTERN      __low_level_init
+            CALLIB      __low_level_init
+
+            CMPW        $0, R0
+            BEQ         no_seg_init
+
+#endif  /* IGNORE_LOW_INIT */
+
+;---------------------------------------------------------------;
+; If it is not a requirement that static/global data is set     ;
+; to zero or to some explicit value at startup, the symbol      ;
+; IGNORE_SEG_INIT should be defined.                            ;
+;---------------------------------------------------------------;
+#ifndef IGNORE_SEG_INIT
+//
+// Perform segment initialization.
+//
+
+            //
+            // Zero-initialized variables.
+            //
+            RSEG        ZINIT(1)
+            RSEG        IDINIT(1)
+            RSEG        LOWLEVELINIT 
+            PUBLIC      ?cstart_init_copy
+            PUBLIC      ?cstart_init_zero
+//
+// Set non-initialized variables to zero
+//
+?cstart_init_zero:
+            EXTERN      __segment_init_zero
+            MOVD        $SFB ZINIT, (R3, R2)
+            MOVD        $SFE ZINIT, (R5, R4)
+            BAL         (RA), __segment_init_zero
+//
+// Copy-initialized variables.
+//
+?cstart_init_copy:
+            EXTERN      __segment_init_copy
+            MOVD        $SFB IDINIT, (R3, R2)
+            MOVD        $SFE IDINIT, (R5, R4)
+            BAL         (RA), __segment_init_copy
+#endif
+no_seg_init:
+
+
+            movw    $0x0800,r1                //# Set I-bit global interrupt enable
+            lpr     r1,psr
+
+;---------------------------------------------------------------;
+; Call C main() with no parameters.                             ;
+;---------------------------------------------------------------;
+
+            CALLFUNC    main
+
+
+;---------------------------------------------------------------;
+; Now when we are ready with our C program we must perform      ;
+; a system-dependent action.  In this case we just stop.        ;
+;---------------------------------------------------------------;
+            MOVW        R0, R2          //# The return value of main is the
+                                        ; argument to exit.
+
+
+;---------------------------------------------------------------;
+; The next line can be replaced with user defined code.         ;
+;---------------------------------------------------------------;
+; DO NOT CHANGE THE NEXT LINE OF CSTARTUP IF YOU WANT TO RUN    ;
+; YOUR SOFTWARE WITH THE C-SPY HLL DEBUGGER.                    ;
+;---------------------------------------------------------------;
+#if 0 
+?C_EXIT:    
+exit:       
+            excp     ICETRAP
+exitexit:
+            di
+            RETFUNC
+#endif
+
+            END

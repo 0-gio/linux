@@ -3,57 +3,61 @@
 #include <linux/init.h>
 #include <asm/prom.h>
 
+#define DEBUG_IFX_DCDC(x)   prom_printf(x)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 extern void prom_printf(const char * fmt, ...);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void final_setup_dcdc(void) {
-    prom_printf("[final_setup_dcdc] start\n");
+static int __init final_setup_dcdc(void) {
+    DEBUG_IFX_DCDC("[final_setup_dcdc] start\n");
     /*--- 1.  Set DUTY_MAX_SAT=90 and  DUTY_MIN_SAT= 70 ---*/
     *((volatile unsigned char *)0xBF106A17) = 0x5A;
-    prom_printf("*((volatile unsigned char *)0xBF106A17) = 0x5A;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBF106A17) = 0x5A;\n");
 
     *((volatile unsigned char *)0xBF106A18) = 0x46;
-    prom_printf("*((volatile unsigned char *)0xBF106A18) = 0x46;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBF106A18) = 0x46;\n");
 
     /*--- 2.  Set FREEZE_PID= 1 (register “CONF_TEST_DIG”) ---*/	
     *((volatile unsigned char *)0xBF106A11) = 0x13;
-    prom_printf("*((volatile unsigned char *)0xBF106A11) = 0x13;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBF106A11) = 0x13;\n");
 
     /*--- 3.  Program the “Low gain coefficients” (6 registers of 8 bits) ---*/
     *((volatile unsigned char *)0xBf106a00) = 0;
-    prom_printf("*((volatile unsigned char *)0xBf106a00) = 0;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a00) = 0;\n");
 
     *((volatile unsigned char *)0xBf106a01) = 0;
-    prom_printf("*((volatile unsigned char *)0xBf106a01) = 0;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a01) = 0;\n");
 
     *((volatile unsigned char *)0xBf106a02) = 0xFF;
-    prom_printf("*((volatile unsigned char *)0xBf106a02) = 0xFF;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a02) = 0xFF;\n");
 
     *((volatile unsigned char *)0xBf106a03) = 0xE6;
-    prom_printf("*((volatile unsigned char *)0xBf106a03) = 0xE6;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a03) = 0xE6;\n");
 
     *((volatile unsigned char *)0xBf106a04) = 0;
-    prom_printf("*((volatile unsigned char *)0xBf106a04) = 0;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a04) = 0;\n");
 
     *((volatile unsigned char *)0xBf106a05) = 0x1B;
-    prom_printf("*((volatile unsigned char *)0xBf106a05) = 0x1B;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a05) = 0x1B;\n");
 
-    *((volatile unsigned char *)0xBf106a15) = 0x44;
-    prom_printf("*((volatile unsigned char *)0xBf106a15) = 0x44;\n");
+    *((volatile unsigned char *)0xBf106a15) = 0x8b; 
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a15) = 0x8b;\n");
 
     /*--- 4.  Set DUTY_MAX_SAT=128 and DUTY_MIN_SAT=40 ---*/	
     *((volatile unsigned char *)0xBf106a17) = 0x80;
-    prom_printf("*((volatile unsigned char *)0xBf106a17) = 0xC6;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a17) = 0x80;\n");
 
     *((volatile unsigned char *)0xBf106a18) = 0x28;
-    prom_printf("*((volatile unsigned char *)0xBf106a18) = 0x3C;\n");
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a18) = 0x28;\n");
+
+    *((volatile unsigned char *)0xBf106a06) = 0x52;
+    DEBUG_IFX_DCDC("*((volatile unsigned char *)0xBf106a06) = 0x52;\n");
 
     /*--- 5.  Set FREEZE_PID=0 ---*/	
     *((volatile unsigned char *)0xBF106A11) = 0x03;
-    prom_printf("[final_setup_dcdc] done\n");
+    DEBUG_IFX_DCDC("[final_setup_dcdc] done\n");
 
 #if 0
     {
@@ -81,6 +85,8 @@ void final_setup_dcdc(void) {
         prom_printf("[adjust core voltage done] done\n");
     }
 #endif
+
+    return 0;
 }
 
 core_initcall(final_setup_dcdc);

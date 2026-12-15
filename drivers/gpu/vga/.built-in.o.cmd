@@ -1,0 +1,1 @@
+cmd_drivers/gpu/vga/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/gpu/vga/built-in.o drivers/gpu/vga/vgaarb.o ; scripts/mod/modpost drivers/gpu/vga/built-in.o

@@ -52,6 +52,7 @@
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
 #define MACH_GROUP_IFX MACH_GROUP_VR9
+#define MACH_TYPE_IFX  MACH_VR9
 
 
 /***********************************************************************/
@@ -130,11 +131,12 @@
 #define IFX_RCU_RST_REQ_GPHY0                   (1 << 31)
 #define IFX_RCU_RST_REQ_SRST                    (1 << 30)
 #define IFX_RCU_RST_REQ_GPHY1                   (1 << 29)
+#define IFX_RCU_RST_REQ_SWITCH                  (1 << 21)
 #define IFX_RCU_RST_REQ_DSP                     (1 << 3)
 #define IFX_RCU_RST_REQ_MIPS0                   (1 << 1)
 
 /* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
-#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1 | IFX_RCU_RST_REQ_DSP | IFX_RCU_RST_REQ_MIPS0)
+#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1 | IFX_RCU_RST_REQ_MIPS0)
 
 #define IFX_RCU_RST_REQ_DFE                     (1 << 7)
 #define IFX_RCU_RST_REQ_AFE                     (1 << 11)
@@ -1171,7 +1173,9 @@ enum {
 #define IFX_DMA_CIS(i)                          (volatile u32*)(IFX_DMA_BASE + 0x28 + 0x38 * (i))
 #define IFX_DMA_CIE(i)                          (volatile u32*)(IFX_DMA_BASE + 0x2C + 0x38 * (i))
 
-#define IFX_DMA_CGBL                                (volatile u32*)(IFX_DMA_BASE + 0x30)
+#define IFX_DMA_CGBL                            (volatile u32*)(IFX_DMA_BASE + 0x30)
+
+#define IFX_DMA_CDPTNRD(i)                      (volatile u32*)(IFX_DMA_BASE + 0x34 + 0x04 * (i))
 
 #define IFX_DMA_PS(i)                           (volatile u32*)(IFX_DMA_BASE + 0x40 + 0x30 * (i))
 #define IFX_DMA_PCTRL(i)                        (volatile u32*)(IFX_DMA_BASE + 0x44 + 0x30 * (i))

@@ -1,0 +1,1 @@
+cmd_drivers/isdn/capi_oslib/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/isdn/capi_oslib/built-in.o drivers/isdn/capi_oslib/capi_oslib.o ; scripts/mod/modpost drivers/isdn/capi_oslib/built-in.o

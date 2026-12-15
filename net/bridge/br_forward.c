@@ -10,32 +10,19 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*----------------------------------------------------------------------------
-// Copyright 2007, Texas Instruments Incorporated
-//
-// This program has been modified from its original operation by Texas Instruments
-// to do the following:
-//
-// 1. HIL Event generation to support TI Packet Processor
-//
-// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
-// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
-// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
-// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
-// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
-// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
-//
-// These changes are covered as per original license
-//-----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
-#include <linux/ti_hil.h>
 #include "br_private.h"
+
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+extern int brnf_filter_forward_enable;
+extern int brnf_filter_local_out_enable;
+extern int brnf_filter_post_routing_enable;
+#endif
 
 /* Don't forward packets to originating port or forwarding diasabled */
 static inline int should_deliver(const struct net_bridge_port *p,
@@ -53,7 +40,7 @@ static inline int should_deliver(const struct net_bridge_port *p,
 	return 1;
 #endif
 
-	return (skb->dev != p->dev && p->state == BR_STATE_FORWARDING);
+	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) && p->state == BR_STATE_FORWARDING);
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -80,8 +67,17 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 	return 0;
 }
 
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge br_forward_finish(struct sk_buff *skb)
+#else
 int br_forward_finish(struct sk_buff *skb)
+#endif
 {
+	skb_mark_priority(skb);
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+       if (!brnf_filter_post_routing_enable)
+               return br_dev_queue_push_xmit(skb);
+#endif
 	return NF_HOOK(PF_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
@@ -90,18 +86,35 @@ int br_forward_finish(struct sk_buff *skb)
 static void __br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 {
 	skb->dev = to->dev;
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+       if (!brnf_filter_local_out_enable)
+               return br_forward_finish(skb);
+#endif
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
 			br_forward_finish);
 }
 
+#ifdef CONFIG_LTQ_BR_OPT
+static void __bridge __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
+#else
 static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
+#endif
 {
 	struct net_device *indev;
+
+	if (skb_warn_if_lro(skb)) {
+		kfree_skb(skb);
+		return;
+	}
 
 	indev = skb->dev;
 	skb->dev = to->dev;
 	skb_forward_csum(skb);
 
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+       if (!brnf_filter_forward_enable)
+               return br_forward_finish(skb);
+#endif
 	NF_HOOK(PF_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
 			br_forward_finish);
 }
@@ -118,9 +131,13 @@ void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 }
 
 /* called with rcu_read_lock */
+#ifdef CONFIG_LTQ_BR_OPT
+void __bridge br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
+#else
 void br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
+#endif
 {
-	if (!skb_warn_if_lro(skb) && should_deliver(to, skb)) {
+	if (should_deliver(to, skb)) {
 		__br_forward(to, skb);
 		return;
 	}
@@ -143,6 +160,15 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 			if (prev != NULL) {
 				struct sk_buff *skb2;
 
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+				if ((bridge_igmp_snooping || bridge_mld_snooping) && 
+				    (eth_hdr(skb)->h_dest[0] & 0x1) && 
+				    (br_selective_flood(prev, skb) == 0)) {
+						prev = p;
+						continue;
+				}
+#endif
+
 				if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
 					br->dev->stats.tx_dropped++;
 					kfree_skb(skb);
@@ -157,6 +183,13 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	}
 
 	if (prev != NULL) {
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+		if ((bridge_igmp_snooping || bridge_mld_snooping) && 
+		    (eth_hdr(skb)->h_dest[0] & 0x1) && 
+		    (br_selective_flood(prev, skb) == 0))
+			kfree_skb(skb);
+		else
+#endif
 		__packet_hook(prev, skb);
 		return;
 	}
@@ -168,14 +201,18 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 /* called with rcu_read_lock */
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb)
 {
-        ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
+#ifdef CONFIG_AVM_PA
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_flood(br, skb, __br_deliver);
 }
 
 /* called under bridge lock */
 void br_flood_forward(struct net_bridge *br, struct sk_buff *skb)
 {
-        ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
+#ifdef CONFIG_AVM_PA
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_flood(br, skb, __br_forward);
 }
 
@@ -183,7 +220,3 @@ void br_flood_forward(struct net_bridge *br, struct sk_buff *skb)
 EXPORT_SYMBOL(br_flood_forward);
 EXPORT_SYMBOL(br_forward_finish);
 #endif
-#if defined(CONFIG_MCAST_AP_SUPPORT) && CONFIG_MCAST_AP_SUPPORT
-EXPORT_SYMBOL(br_forward);
-#endif
-

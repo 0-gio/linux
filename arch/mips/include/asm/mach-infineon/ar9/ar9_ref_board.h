@@ -41,5 +41,9 @@
   #define IFX_GPIO_USB_VBUS2              IFX_GPIO_PIN_ID(3, 4)
 #endif
 
+#if (defined(CONFIG_USB_GADGET_IFX) || defined(CONFIG_USB_GADGET_IFX_MODULE)) && defined(CONFIG_USB_GADGET_IFX_LED)
+  #define IFX_LEDLED_USB_LED            10
+#endif
+
 #endif  /* AR9_REF_BOARD_H */
 

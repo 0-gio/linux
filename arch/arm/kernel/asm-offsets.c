@@ -112,8 +112,5 @@ int main(void)
 #ifdef MULTI_PABORT
   DEFINE(PROCESSOR_PABT_FUNC,	offsetof(struct processor, _prefetch_abort));
 #endif
-#ifdef CONFIG_THREAD_SIZE_ORDER
-  DEFINE(THREAD_SIZE_SHIFT,	PAGE_SHIFT + CONFIG_THREAD_SIZE_ORDER);
-#endif
   return 0; 
 }

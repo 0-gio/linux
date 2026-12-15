@@ -1,0 +1,402 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+  <meta http-equiv="content-type"
+ content="text/html; charset=ISO-8859-1">
+  <title>IAR Embedded Workbench for NSC CR16C</title>
+</head>
+<body bgcolor="#ffde00">
+<h2>Release notes for the CR16C IAR C/C++ Compiler V2.20</h2>
+
+<p>ICCCR16C is the CR16C C/C++ Compiler which can be run as a part of the IAR Embedded Workbench IDE or as a stand-alone command line tool.</p>
+
+<h2>Contents</h2>
+<ul>
+  <li><a href="#important">Important information</a></li>
+  <li><a href="#features">New features</a></li>
+  <li><a href="#problems">Known problems</a></li>
+  <li><a href="#pcorr">Program corrections</a></li>
+  <li><a href="manuals.htm">User guide corrections and updates</a></li>
+  <li><a href="#misc">Miscellaneous</a></li>
+  <li><a href="#history">Release history</a></li>
+</ul>
+
+<h3><a name="important"></a>Important information</h3>
+<ul>
+    <li>None</li>
+</ul>
+
+<h3><a name="features"></a>New features</h3>
+<ul>
+    <li>
+        <b>MISRA C:2004 support</b><br />
+        IAR Embedded Workbench now supports automatic checking of source code for conformance to the MISRA-C:2004 standard.</li>
+    <li>
+        <b>Multi-file compilation</b><br />
+        It is now possible to use the IDE to define compilation units with multiple files that will be compiled as one
+        unit, giving the compiler a larger scope for code optimizations.</li>
+    <li>
+        <b>New memory type</b><br />
+        A new memory type with a corresponding new memory access method has been added. This makes it possible to access a 4 GBytes memory area directly.</li>
+</ul>
+
+
+<h3><a name="problems"></a>Known problems</h3>
+<ul>
+    <li>
+        None
+    </li>
+</ul>
+
+<h3><a name="pcorr">Program corrections</a></h3>
+<ul>
+    <li>
+    	A template class name for a local label that was missing, generating a linker error[27], has been added<br />
+    	[EW18489]
+    </li>
+    <li>
+    	The compiler no longer generates an internal error when an undefined segment name is used.<br />
+    	[EW19207]
+    </li>
+
+    <li>
+    	<tt>uint_fast8_t</tt> and <tt>uint_fast16_t</tt> were mapped to <tt>unsigned long</tt>. This has been corrected.<br />
+    	[EW20379]
+    </li>    
+</ul>
+
+<h3><a name="misc"></a>Miscellaneous</h3>
+<ul>
+    <li>
+	    The size of the two C standard types <tt>size_t</tt> and <tt>ptrdiff_t</tt> is 
+		always 32 bits. Technically, this is a violation of the standard for the small 
+		data model, where they should have been of size 16. The reason for this is to 
+		let applications handle larger pointers and objects than default. A concrete 
+		example is that this allows <tt>sizeof</tt> to be applied to objects larger 
+		than 64Kbytes.
+	</li><br />
+	<li>
+	    The supplied runtime environment (<tt>cstartup</tt> etc.) assumes that the 
+		application will be executed in <em>supervisor mode</em> and not in <em>user mode</em>. 
+		This means that the user stack pointer is not initialized and that the 
+		processor is not switched to user mode before the <tt>main</tt> function is 
+		called. The reason is that if user mode is to be used, some kind of operating 
+		system is needed, and this is not included in this product.
+	</li>
+</ul>
+
+<h3><a name="history"></a>Release history</h3>
+<h4>V2.12A - 2007-08-21</h4>
+<b>Program corrections</b><br />
+<ul>
+    <li>
+        None.
+	</li>
+</ul>
+
+<h4>V2.11C - 2007-05-16</h4>
+<b>Program corrections</b><br />
+<ul>
+    <li>
+        <b>EW19091:</b> A problem with lost values in registers before function calls 
+					has been corrected.
+	</li>
+</ul>
+
+<h4>V2.11A - 2006-04-27</h4>
+<b>New features</b><br />
+<ul>
+    <li>
+	    Support for macros with variable number of parameters. For example:<p> <tt>#define MY_PRINTF(...) printf(__VA_ARGS__)</tt></li>
+	<p></p>
+	<li>
+					In addition to <tt>#pragma</tt> directives, the <tt>_Pragma</tt> operator can 
+					be used, which in contrast to <tt>#pragma</tt> directives also can be used in 
+					preprocessor macros.<p>
+						<tt>#define LOC _Pragma("location=\"MY_CODE\"")<br>
+							LOC void test1();<br>
+							LOC void test2(); </tt>
+				</li>
+			</ul>
+			<h4>Corrections</h4>
+			<ul>
+				<li>
+					<b>EW15867:</b> Using multiple vectors in <tt>#pragma vector</tt> was 
+					syntactically accepted but not reflected in the generated code. For example, 
+					the syntax:
+					<br>
+					<tt>#pragma vector=1,2</tt>
+					<br>
+					now generates two vectors for the same function..<p></p>
+				<li>
+					<b>EW16614:</b> If
+					<br>
+					1) the address of an auto <tt>struct (x)</tt> was passed as an argument to a 
+					function call,
+					<br>
+					2) a member <tt>(m)</tt> of <tt>x</tt> was used in the same expression (to 
+					calculate the function address or in another function argument), and
+					<br>
+					3) <tt>x.m</tt> was assigned immediately before the call,<br>
+					the new value of <tt>x.m</tt> would be used in the expression but in some cases 
+					not written to <tt>x</tt> before the call. This is now corrected.<p></p>
+				<li>
+					<b>EW17704:</b> In some rare cases the optimizer incorrectly transformed a <tt>for</tt>
+					or a <tt>while</tt> loop to a <tt>do</tt> loop if:<br>
+					* the loop test compared the loop counter to variable (<tt>V</tt>) that was 
+					invariant in the loop, and<br>
+					* the loop was preceded by an if-else-if-statement where the else-if-test 
+					tested <tt>V</tt> against a constant value.<br>
+					This is now corrected.<p></p>
+				</li>
+			</ul>
+			
+			<h4>V2.10F - 2005-05-23</h4>
+			<ul>
+				<li>
+					<b>EW16334:</b> Monitor functions used parameter register <tt>R6</tt> to get 
+					the status register onto the stack, thereby destroying an unsaved register 
+					parameter that is passed in that register. This have been changed so the 
+					non-parameter register <tt>R7</tt> is used instead.<p></p>
+				</li>
+			</ul>
+			<h4>V2.10D - 2004-12-10</h4>
+			<ul>
+				<li>
+					<b>EW16055:</b> The compiler generated twice the address for the function 
+					pointer. A shift to compensate for JAL was missing.<p></p>
+				<li>
+					<b>EW16177:</b> The compiler generated a negative index value for indexed 
+					addressing mode. To correct this, the compiler is now adapted to the behavior 
+					of the CR16CPlus derivatives which triggered this error.<p></p>
+				</li>
+			</ul>
+			<h4>V2.10A - 2004-05-06</h4>
+			<ul>
+				<li>
+					<b>EW12326:</b> When optimizing for high speed, the optimizer could for certain 
+					uncommon kinds of loops make an incorrect check of the array value in the loop 
+					body.<p></p>
+				<li>
+					<b>EW12727:</b> A right shift with a constant shift value or division where the 
+					divisor is a constant that only leaves the high bit, and that is made in an 
+					unsigned integer type but casted to a signed integer type could be evaluated in 
+					signed instead of the correct unsigned integer type. Example:
+					<pre>      signed char x = (unsigned char) y &gt;&gt; 7;
+                    </pre>
+					This has now been corrected.<p></p>
+				<li>
+					<b>EW13858:</b> UBROF range errors no longer include fragments of source code 
+					in the output file.<p></p>
+				<li>
+					<b>EW14678:</b> Optimization no longer treats ~(x - y) as -(x - y).<p></p>
+				<li>
+					<b>EW14826:</b> The code generated for volatile bitfields with a size greater 
+					than 1 was inefficient. This has now been corrected.<p></p>
+				</li>
+			</ul>
+			<ul>
+				<h4>New features in V2.10A</h4>
+				<li>
+					<b>Extended EC++</b> adds the following C++ features that are not part of the 
+					EC++ standard:
+					<ul>
+						<li>
+							Templates. The template design accommodates memory attributes in an efficient 
+							way. They adhere to the C++ standard except for not supporting the <tt>export</tt>
+							keyword.<br>
+						<li>
+						Standard Template Library. The collection classes can be placed in any suitable 
+						memory and they are optimized for a small memory footprint.
+						<li>
+							Class memory, that is a class type has an associated memory attribute. This 
+							enables the placement of a class in any suitable memory type.
+							<br>
+						<li>
+						Namespace support.
+						<li>
+							C++ cast variants <tt>static_cast&lt;&gt;, const_cast&lt;&gt;</tt>, and <tt>reinterpret_cast&lt;&gt;</tt>
+						are supported.
+						<li>
+							Mutable is supported.<p></p>
+						</li>
+					</ul>
+				<li>
+					Some <b>ISO C99 features</b> have been added. They are available when language 
+					extensions are enabled and apply to both CLIB and DLIB (library related 
+					functionality apply only when using the DLIB library):<p>
+						<ul>
+							<li>
+								Support for the <tt>bool</tt> data type, if the header file <tt>stdbool.h</tt>
+							has been included.
+							<li>
+								<tt>_Pragma</tt>
+							support. This operator works as the pragma directive and can be used in macro 
+							definitions.
+							<li>
+								Variadic macro support. You can now write printf-style macros.<br>
+							<li>
+								Hexadecimal floating-point constants support. This means the ability to exactly 
+								specify a floating point constant. The functions <tt>strtod(), printf()</tt>, 
+								and <tt>scanf()&nbsp;</tt> recognize the syntax.<br>
+							<li>
+								The macro definition <tt>__func__</tt>. If used in a function, it is 
+							defined to the name of the function.
+							<li>
+							Designated initializers. Using these, you can initialize a specific element in 
+							a structure or a specific element in an array.
+							<li>
+								Inline functions. The pragma directive <tt>inline [= forced]</tt> has been 
+								added.<p></p>
+							</li>
+						</ul>
+				<li>
+					<b>More optimized and configurable C/EC++&nbsp; library</b><br>
+					The C/EC++ libraries now come in two variants, normal and full. Each variant 
+					can be further customized to reach an optimal balance between functionality and 
+					size. To allow even more detailed tuning of the libraries, the library source 
+					and a template project is available to make it easy to build a customized 
+					C/EC++ library.<p></p>
+				</li>
+			</ul>
+			<UL>
+			</UL>
+			<h4>V1.20E - 2004-03-10 (inofficial release)</h4>
+			<UL>
+				<li>
+					<b>EW14893</b>: Incorrect code could be generated for the if statement. In the 
+					following example:<br>
+					<tt>if ( ((wMem+1) &amp; 0x01)</tt><br>
+					The compiler would make the AND operation with 0x01 before the addition with 1 
+					which led to incorrect code.<p></p>
+				</li>
+			</UL>
+			<h4>V1.20D - 2003-12-01 (inofficial release)</h4>
+			<ul>
+				<li>
+					<b>EW14634</b>: A test inside a loop with contant start and stop values could 
+					be transformed to an unconditional jump if it tested the least significant bit 
+					of the loop counter. This has been corrected.</li>
+			</ul>
+			<h4>V1.20C - 2003-10-29 (inofficial release)</h4>
+			<ul>
+				<li>
+					<b>EW14568/EW14394</b>: Calling an address using a function pointer failed due 
+					to the fact, that the JAL instruction shifts the address one bit left. The 
+					compiler did not take care of this, so actual program called the doubled 
+					address.</li>
+			</ul>
+			<h4>V1.20B - 2003-08-04 (inofficial release)</h4>
+			<ul>
+				<li>
+					<b>EW14249</b>: A switch routine could earlier incorrectly destroy the content 
+					of registers that was needed. This has now been corrected.</li>
+			</ul>
+			<h4>V1.20A - 2003-05-06</h4>
+			<ul>
+				<li>
+					<b>EW13808:</b> In some cases a bitfield assignment, where the right hand side 
+					contained a function call that modified other bitfields in the same storage 
+					unit, could write back the unmodifed values to the other bitfields. This has 
+					been corrected.<p></p>
+				<li>
+					<b>EW12878:</b> Assignments where an array element was assigned another element 
+					from the same array could in some cases be optimizied incorrectly. This has 
+					been corrected.<p></p>
+				<li>
+					<b>EW13091:</b> The intrinsic function <tt>__wait_for_interrupt()</tt> incorrectly 
+					generated an internal error.<p></p>
+				<li>
+					<b>EW13309:</b> In some cases, a mixed type expression could be incorrectly 
+					rewritten if it contained an <tt>OR</tt> operator with a constant, and the 
+					lower part of the constant was zero.<p></p>
+				<li>
+					<b>EW13363:</b> The file iosc14428.sfr contained an incorrect definition of <tt>DIP_SLOT_NUMBER_REG</tt>.<p></p>
+				<li>
+					<b>EW13704:</b> The compiler incorrectly used to mark all the functions as <em>sorted</em>
+					and therefore disabled the chance for XLINK to split segments at linktime.<p></p>
+				<li>
+					<b>EW13905:</b> Sometimes the optimizer could treat accesses to different 
+					struct members, if they were accessed using complex address expressions, as 
+					though they would access the same location and thus incorrectly perform 
+					optimizations like dead code elimination.
+				</li>
+			</ul>
+			<h4>V1.13A - 2002-10-04</h4>
+			<ul>
+				<li>
+					<b>EW11830: </b>Large constant tables previously required a large amount of 
+					memory during compilation and took a long time to compile.<p></p>
+				<li>
+					<b>EW11831: </b>A problem that could cause the compiler to crash when casting a 
+					function pointer to a data pointer has been corrected.<p></p>
+				<li>
+					<b>EW11854: </b>The compiler previously produced incorrect debug information if 
+					a header file was completely empty.<p></p>
+				<li>
+					<b>EW11911: </b>The compiler now ensures that bit operations performed on non 
+					byte-sized data will be performed using the word variant of the bit 
+					instructions. This is needed since some peripheral units do not work properly 
+					when accessed using byte-sized instructions.<p></p>
+				<li>
+					<b>EW12027: </b>A problem causing the internal error <tt>Different paths give 
+						different backtrace info</tt> has been corrected.<p></p>
+				<li>
+					<b>EW12028: </b>A problem with inlining of functions that could cause the 
+					compiler to crash has been corrected.<p></p>
+				<li>
+					<b>EW12029: </b>A problem leading to the internal error <tt>Unexpected exception</tt>
+					has been corrected.<p></p>
+				<li>
+					<b>EW12288: </b>An internal error was generated in some very rare cases of 
+					switch statements.<p></p>
+				<li>
+					<b>EW12342: </b>Structs of type <tt>__data16</tt> could previously not be 
+					copied to or from structs of other data types.<p></p>
+				<li>
+					<b>EW12396: </b>Instructions setting the status flags, for example compare 
+					instructions, could previously incorrectly be optimized away. This occured in 
+					situations where an unconditional branch instruction was executed before the 
+					instruction using the condition code was reached.<p></p>
+				<li>
+					<b>EW12524: </b>When accessing external variables using the <tt>abs20</tt> addressing 
+					mode (<tt>__data20</tt> data), the limits were specified incorrectly. Now a 
+					link time warning is issued if variables are placed outside the <tt>0x0-0xEFFFF</tt>
+					memory range.<p>
+						Additionally, when using the <tt>abs20</tt> addressing modes and constant 
+						addresses, the <tt>:M</tt>
+					modifier behaved incorrectly.<p></p>
+				<li>
+					<b>EW12688: </b>The crosscall optimizer rarely selected two or more sequences 
+					that overlapped, but when it did, this resulted in an internal error or 
+					incorrect code to be generated.<p></p>
+				</li>
+			</ul>
+			<h4>V1.12A - 2002-02-28</h4>
+			<ul>
+				<li>
+					Floating-point comparisons involving NaN:s (Not a Number) now comply to the 
+					IEEE 754-1985 standard. The standard specifies that comparisons using any 
+					comparison operator (other than "!=") should yield false if one of the operands 
+					is a NaN.
+				</li>
+			</ul>
+			<h4>V1.11B - 2002-01-07</h4>
+			<ul>
+				<li>
+					<b>EW11040: </b>Incorrect code was generated when a global or static array was 
+					indexed with an expression (typically a variable) of the unsigned char or 
+					unsigned int type.
+				</li>
+			</ul>
+
+<h4>V1.11A - 2001-11-30</h4>
+<ul>
+  <li>First official release.</li>
+</ul>
+<p><font size="2"></font>&nbsp;</p>
+<p><font size="2">Copyright (c) 2009 IAR Systems AB.</font>
+</p>
+</body>
+</html>
+

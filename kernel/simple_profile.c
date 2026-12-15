@@ -131,7 +131,7 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data->type = avm_profile_data_type_trace_skb;
-    data->id   = skb_cloned(skb);
+    data->id   = skb_cloned((const struct sk_buff*)skb);
     data->addr = (unsigned long)__builtin_return_address(0);
     data->time = time;
     data->total_access   = skb->uniq_id & 0xFFFFFF;
@@ -353,7 +353,7 @@ void avm_simple_profiling_restart(void) {
         avm_simple_profiling_enable(profile_current_start_handle, profile_current_mask, NULL, NULL);
     }
     else {
-        printk("[%s] Push-Button for profiling ignored (not initialized)\n");
+        printk("[%s] Push-Button for profiling ignored (not initialized)\n", __func__);
     }
     return;
 }
@@ -406,3 +406,4 @@ int avm_simple_profiling_init(void) {
 
 module_init(avm_simple_profiling_init);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+

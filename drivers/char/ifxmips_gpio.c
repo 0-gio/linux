@@ -46,7 +46,7 @@
 
 #define IFX_GPIO_VER_MAJOR              1
 #define IFX_GPIO_VER_MID                2
-#define IFX_GPIO_VER_MINOR              12
+#define IFX_GPIO_VER_MINOR              14
 
 /*
  * ####################################
@@ -57,13 +57,15 @@
 /*
  *  Common Head File
  */
+#include <linux/version.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
 #include <linux/ioctl.h>
-#include <linux/semaphore.h>
+#include <linux/vmalloc.h>
 #include <asm/uaccess.h>
 
 /*
@@ -157,13 +159,26 @@ static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int c
 static inline void proc_file_create(void);
 static inline void proc_file_delete(void);
 static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data);
 static int proc_read_setup(char *buf, char **start, off_t offset, int count, int *eof, void *data);
 static int proc_read_module(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data);
+static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+
+/*
+ *  Proc File help functions
+ */
+static inline int stricmp(const char *, const char *);
+static inline int strincmp(const char *, const char *, int);
+static inline int get_token(char **, char **, int *, int *);
+static inline int print_board(char *, struct ifx_gpio_ioctl_pin_config *);
 
 /*
  *  Init Help Functions
  */
 static inline int ifx_gpio_version(char *);
+static inline void ifx_gpio_early_register(void);
 
 /*
  *  External Variable
@@ -383,6 +398,8 @@ static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int c
 
 static inline void proc_file_create(void)
 {
+    struct proc_dir_entry *res;
+
     g_gpio_dir = proc_mkdir("driver/ifx_gpio", NULL);
 
     create_proc_read_entry("version",
@@ -391,24 +408,44 @@ static inline void proc_file_create(void)
                             proc_read_version,
                             NULL);
 
+    res = create_proc_entry("dbg",
+                            0,
+                            g_gpio_dir);
+    if ( res != NULL ) {
+        res->read_proc  = proc_read_dbg;
+        res->write_proc = proc_write_dbg;
+    }
+
     create_proc_read_entry("setup",
                             0,
                             g_gpio_dir,
                             proc_read_setup,
                             NULL);
 
-    create_proc_read_entry("module",
+    res = create_proc_entry("module",
+                            0,
+                            g_gpio_dir);
+    if ( res != NULL ) {
+        res->read_proc  = proc_read_module;
+        res->write_proc = proc_write_module;
+    }
+
+    create_proc_read_entry("board",
                             0,
                             g_gpio_dir,
-                            proc_read_module,
+                            proc_read_board,
                             NULL);
 }
 
 static inline void proc_file_delete(void)
 {
+    remove_proc_entry("board", g_gpio_dir);
+
     remove_proc_entry("module", g_gpio_dir);
 
     remove_proc_entry("setup", g_gpio_dir);
+
+    remove_proc_entry("dbg", g_gpio_dir);
 
     remove_proc_entry("version", g_gpio_dir);
 
@@ -431,6 +468,112 @@ static int proc_read_version(char *buf, char **start, off_t offset, int count, i
         return count;
     *eof = 1;
     return len;
+}
+
+static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+{
+    int len = 0;
+
+    len += sprintf(buf + len, "error print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ERR)              ? "enabled" : "disabled");
+    len += sprintf(buf + len, "debug print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_DEBUG_PRINT)      ? "enabled" : "disabled");
+    len += sprintf(buf + len, "assert           - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ASSERT)           ? "enabled" : "disabled");
+
+    if ( offset >= len ) {
+        *start = buf;
+        *eof = 1;
+        return 0;
+    }
+    *start = buf + offset;
+    if ( (len -= offset) > count )
+        return count;
+    *eof = 1;
+    return len;
+}
+
+static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    static const char *dbg_enable_mask_str[] = {
+        " error print",
+        " err",
+        " debug print",
+        " dbg",
+        " assert",
+        " assert",
+        " all"
+    };
+    static const int dbg_enable_mask_str_len[] = {
+        12, 4,
+        12, 4,
+        7,  7,
+        4
+    };
+    u32 dbg_enable_mask[] = {
+        DBG_ENABLE_MASK_ERR,
+        DBG_ENABLE_MASK_DEBUG_PRINT,
+        DBG_ENABLE_MASK_ASSERT,
+        DBG_ENABLE_MASK_ALL
+    };
+
+    char *str;
+    char *p;
+
+    int len, rlen;
+
+    int f_enable = 0;
+    int i;
+
+    str = vmalloc(2048);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
+
+    len = count < sizeof(str) ? count : sizeof(str) - 1;
+    rlen = len - copy_from_user(str, buf, len);
+    while ( rlen && str[rlen - 1] <= ' ' )
+        rlen--;
+    str[rlen] = 0;
+    for ( p = str; *p && *p <= ' '; p++, rlen-- );
+    if ( !*p ) {
+        vfree(str);
+        return 0;
+    }
+
+    if ( strincmp(p, "enable", 6) == 0 ) {
+        p += 6;
+        f_enable = 1;
+    }
+    else if ( strincmp(p, "disable", 7) == 0 ) {
+        p += 7;
+        f_enable = -1;
+    }
+    else if ( strincmp(p, "help", 4) == 0 || *p == '?' )
+        printk("echo <enable/disable> [err/dbg/assert/all] > /proc/driver/ifx_gpio/dbg\n");
+
+    if ( f_enable ) {
+        if ( *p == 0 ) {
+            if ( f_enable > 0 )
+                g_dbg_enable |= DBG_ENABLE_MASK_ALL;
+            else
+                g_dbg_enable &= ~DBG_ENABLE_MASK_ALL;
+        }
+        else {
+            do {
+                for ( i = 0; i < NUM_ENTITY(dbg_enable_mask_str); i++ )
+                    if ( strincmp(p, dbg_enable_mask_str[i], dbg_enable_mask_str_len[i]) == 0 ) {
+                        if ( f_enable > 0 )
+                            g_dbg_enable |= dbg_enable_mask[i >> 1];
+                        else
+                            g_dbg_enable &= ~dbg_enable_mask[i >> 1];
+                        p += dbg_enable_mask_str_len[i];
+                        break;
+                    }
+            } while ( i < NUM_ENTITY(dbg_enable_mask_str) );
+        }
+    }
+
+    vfree(str);
+    return count;
 }
 
 /*
@@ -573,10 +716,251 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
     return len;
 }
 
+static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data)
+{
+    char *local_buf;
+    int len;
+    char *p1, *p2;
+    int colon = 1;
+
+    unsigned int cmd = 0;
+    char *str_cmd[] = {"register", "reg", "deregister", "dereg", "unreg"};
+#define PROC_GPIO_REGISTER_MODULE       1
+#define PROC_GPIO_DEREGISTER_MODULE     2
+    unsigned int str_to_cmd_map[] = {PROC_GPIO_REGISTER_MODULE, PROC_GPIO_REGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE};
+    int i;
+
+    local_buf = vmalloc(2048);
+    if(!local_buf) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
+
+    len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
+    len = len - copy_from_user(local_buf, buf, len);
+    local_buf[len] = 0;
+
+    p1 = local_buf;
+    while ( get_token(&p1, &p2, &len, &colon) )
+    {
+        for ( i = 0; i < NUM_ENTITY(str_cmd); i++ )
+            if ( stricmp(p1, str_cmd[i]) == 0 ) {
+                cmd = str_to_cmd_map[i];
+                goto PROC_WRITE_MODULE_CONTINUE_LOOP;
+            }
+
+        if ( cmd ) {
+            for ( i = IFX_GPIO_MODULE_MIN + 1; i < NUM_ENTITY(g_gpio_module_name); i++ )
+                if ( stricmp(p1, g_gpio_module_name[i]) == 0 ) {
+                    if ( cmd == PROC_GPIO_REGISTER_MODULE ) {
+                        if ( ifx_gpio_register(i | GPIO_PIN_STATUS_APP_MASK) != IFX_SUCCESS )
+                            printk("failed in registering module \"%s\"\n", g_gpio_module_name[i]);
+                    }
+                    else
+                        ifx_gpio_deregister(i | GPIO_PIN_STATUS_APP_MASK);
+                    break;
+                }
+            if ( i == NUM_ENTITY(g_gpio_module_name) )
+                printk("unkown module name, please read help with command \"echo help > /proc/driver/ifx_gpio/module\"\n");
+        }
+
+PROC_WRITE_MODULE_CONTINUE_LOOP:
+        p1 = p2;
+        colon = 1;
+    }
+
+    if ( !cmd ) {
+        printk("Usage:\n");
+        printk("  echo <register|deregister> <module name> > /proc/driver/ifx_gpio/module\n");
+        printk("Module Name List:\n");
+        for ( i = IFX_GPIO_MODULE_MIN + 1; i < NUM_ENTITY(g_gpio_module_name); i++ )
+            printk("  %s\n", g_gpio_module_name[i]);
+    }
+
+    vfree(local_buf);
+    return count;
+}
+
+static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+{
+    int len = 0;
+    int len_max = offset + count;
+    char *pstr;
+    char *str;
+    int llen;
+
+    struct ifx_gpio_ioctl_pin_config *p;
+    int item_no;
+    int i;
+
+    str = vmalloc(1024);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
+
+    pstr = *start = buf;
+
+    for ( i = IFX_GPIO_MODULE_MIN + 1; i < IFX_GPIO_MODULE_MAX; i++ ) {
+        p = g_board_gpio_pin_map;
+        item_no = 0;
+        while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
+            if ( (p->module_id & GPIO_PIN_STATUS_MODULE_ID_MASK) == i ) {
+                llen = item_no++ == 0 ? sprintf(str, "%s\n", g_gpio_module_name[i]) : 0;
+                llen += print_board(str + llen, p);
+                if ( len <= offset && len + llen > offset ) {
+                    memcpy(pstr, str + offset - len, len + llen - offset);
+                    pstr += len + llen - offset;
+                }
+                else if ( len > offset ) {
+                    memcpy(pstr, str, llen);
+                    pstr += llen;
+                }
+                len += llen;
+                if ( len >= len_max )
+                    goto PROC_READ_BOARD_OVERRUN_END;
+            }
+
+            p++;
+        }
+    }
+
+    *eof = 1;
+
+    vfree(str);
+    return len - offset;
+
+PROC_READ_BOARD_OVERRUN_END:
+
+    vfree(str);
+    return len - llen - offset;
+}
+
+static inline int stricmp(const char *p1, const char *p2)
+{
+    int c1, c2;
+
+    while ( *p1 && *p2 )
+    {
+        c1 = *p1 >= 'A' && *p1 <= 'Z' ? *p1 + 'a' - 'A' : *p1;
+        c2 = *p2 >= 'A' && *p2 <= 'Z' ? *p2 + 'a' - 'A' : *p2;
+        if ( (c1 -= c2) )
+            return c1;
+        p1++;
+        p2++;
+    }
+
+    return *p1 - *p2;
+}
+
+static inline int strincmp(const char *p1, const char *p2, int n)
+{
+    int c1 = 0, c2;
+
+    while ( n && *p1 && *p2 )
+    {
+        c1 = *p1 >= 'A' && *p1 <= 'Z' ? *p1 + 'a' - 'A' : *p1;
+        c2 = *p2 >= 'A' && *p2 <= 'Z' ? *p2 + 'a' - 'A' : *p2;
+        if ( (c1 -= c2) )
+            return c1;
+        p1++;
+        p2++;
+        n--;
+    }
+
+    return n ? *p1 - *p2 : c1;
+}
+
+static inline int get_token(char **p1, char **p2, int *len, int *colon)
+{
+    int tlen = 0;
+
+    while ( *len && !((**p1 >= 'A' && **p1 <= 'Z') || (**p1 >= 'a' && **p1<= 'z') || (**p1 >= '0' && **p1<= '9')) )
+    {
+        (*p1)++;
+        (*len)--;
+    }
+    if ( !*len )
+        return 0;
+
+    if ( *colon )
+    {
+        *colon = 0;
+        *p2 = *p1;
+        while ( *len && **p2 > ' ' && **p2 != ',' )
+        {
+            if ( **p2 == ':' )
+            {
+                *colon = 1;
+                break;
+            }
+            (*p2)++;
+            (*len)--;
+            tlen++;
+        }
+        **p2 = 0;
+    }
+    else
+    {
+        *p2 = *p1;
+        while ( *len && **p2 > ' ' && **p2 != ',' )
+        {
+            (*p2)++;
+            (*len)--;
+            tlen++;
+        }
+        **p2 = 0;
+    }
+
+    return tlen;
+}
+
+static inline int print_board(char *buf, struct ifx_gpio_ioctl_pin_config *p)
+{
+    char *str_flag[] = {
+        "OD(1)",        //  #define IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET        (1 << 0)
+        "OD(0)",        //  #define IFX_GPIO_IOCTL_PIN_CONFIG_OD_CLEAR      (1 << 1)
+        "PUDSEL(1)",    //  #define IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET    (1 << 2)
+        "PUDSEL(0)",    //  #define IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_CLEAR  (1 << 3)
+        "PUDEN(1)",     //  #define IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET     (1 << 4)
+        "PUDEN(0)",     //  #define IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR   (1 << 5)
+        "STOFF(1)",     //  #define IFX_GPIO_IOCTL_PIN_CONFIG_STOFF_SET     (1 << 6)
+        "STOFF(0)",     //  #define IFX_GPIO_IOCTL_PIN_CONFIG_STOFF_CLEAR   (1 << 7)
+        "DIROUT",       //  #define IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT       (1 << 8)
+        "DIRIN",        //  #define IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN        (1 << 9)
+        "OUTPUT(1)",    //  #define IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET    (1 << 10)
+        "OUTPUT(0)",    //  #define IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_CLEAR  (1 << 11)
+        "ALTSEL0(1)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   (1 << 12)
+        "ALTSEL0(0)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR (1 << 13)
+        "ALTSEL1(1)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET   (1 << 14)
+        "ALTSEL1(0)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR (1 << 15)
+    };
+    int len = 0;
+    unsigned int config;
+    int bit;
+
+    len += sprintf(buf + len, "  %d.%-2d -", IFX_GPIO_PIN_ID_TO_PORT(p->pin), IFX_GPIO_PIN_ID_TO_PIN(p->pin));
+
+    for ( bit = clz(config = p->config); bit >= 0; bit = clz(config ^= 1 << bit) )
+        len += sprintf(buf + len, " %s", str_flag[bit]);
+    len += sprintf(buf + len, "\n");
+
+    return len;
+}
+
 static inline int ifx_gpio_version(char *buf)
 {
     return ifx_drv_ver(buf, "GPIO", IFX_GPIO_VER_MAJOR, IFX_GPIO_VER_MID, IFX_GPIO_VER_MINOR);
 }
+
+static inline void ifx_gpio_early_register(void)
+{
+    int i;
+
+    for ( i = IFX_GPIO_MODULE_MIN + 1; i < IFX_GPIO_MODULE_MAX; i++ )
+        ifx_gpio_register(i | IFX_GPIO_MODULE_EARLY_REGISTER);
+}
+
 
 
 /*
@@ -618,14 +1002,17 @@ int ifx_gpio_register(int module_id)
         ifx_gpio_altsel1_clear,     //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR (1 << 15)
     };
     struct ifx_gpio_ioctl_pin_config *p = g_board_gpio_pin_map;
-    int tmp_module_id = module_id & GPIO_PIN_STATUS_MODULE_ID_MASK;
+    int tmp_module_id = module_id & (GPIO_PIN_STATUS_MODULE_ID_MASK | IFX_GPIO_MODULE_EARLY_REGISTER);
+    int early_register_mask = (module_id & IFX_GPIO_MODULE_EARLY_REGISTER) ? ~0 : ~IFX_GPIO_MODULE_EARLY_REGISTER;
+    int p_module_id;
 
     int ret;
     unsigned int bit;
     int i;
 
     while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
-        if ( tmp_module_id == p->module_id ) {
+        p_module_id = p->module_id & early_register_mask;
+        if ( tmp_module_id == p_module_id ) {
             ret = ifx_gpio_pin_reserve(p->pin, module_id);
             if ( ret != IFX_SUCCESS )
                 goto IFX_GPIO_REGISTER_FAIL;
@@ -662,14 +1049,14 @@ EXPORT_SYMBOL(ifx_gpio_register);
  */
 int ifx_gpio_deregister(int module_id)
 {
-    struct ifx_gpio_ioctl_pin_config *p = g_board_gpio_pin_map;
     int tmp_module_id = module_id & GPIO_PIN_STATUS_MODULE_ID_MASK;
+    int i, j;
 
-    while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
-        if ( tmp_module_id == p->module_id )
-            ifx_gpio_pin_free(p->pin, module_id);
-
-        p++;
+    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
+        for ( j = 0; j < g_gpio_port_priv[i].pin_num; j++ ) {
+            if ( tmp_module_id == (g_gpio_port_priv[i].pin_status[j] & GPIO_PIN_STATUS_MODULE_ID_MASK) )
+                ifx_gpio_pin_free(IFX_GPIO_PIN_ID(i, j), module_id);
+        }
     }
 
     return IFX_SUCCESS;
@@ -715,10 +1102,10 @@ int ifx_gpio_pin_reserve(int pin, int module_id)
         return IFX_SUCCESS;
     }
 
-    err("Error: Pin ID %d (port %d, pin %d) has been reserved by module %s from %s!",
+    err("Pin ID %d (port %d, pin %d) has been reserved by module %s from %s!",
         IFX_GPIO_PIN_ID(port, pin), port, pin,
         g_gpio_module_name[module_id & GPIO_PIN_STATUS_MODULE_ID_MASK],
-        (module_id & GPIO_PIN_STATUS_APP_MASK) ? "user level application" : "kernel");
+        (module_id & GPIO_PIN_STATUS_APP_MASK) ? "user level application" : ((module_id & IFX_GPIO_MODULE_EARLY_REGISTER) ? "kernel init" : "kernel module"));
 
     return IFX_ERROR;
 }
@@ -1167,6 +1554,8 @@ static int __init ifx_gpio_init(void)
 
     proc_file_create();
 
+    ifx_gpio_early_register();
+
     ifx_gpio_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
 
@@ -1177,7 +1566,14 @@ static void __exit ifx_gpio_exit(void)
 {
     proc_file_delete();
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    if ( unregister_chrdev(IFX_GPIO_MAJOR, "ifx_gpio") ) {
+        err("Can not unregister GPIO device (major %d)!", IFX_GPIO_MAJOR);
+        return;
+    }
+#else
     unregister_chrdev(IFX_GPIO_MAJOR, "ifx_gpio");
+#endif
 }
 /* To be called earlier than other drivers as well as kernel modules */
 postcore_initcall(ifx_gpio_pre_init);

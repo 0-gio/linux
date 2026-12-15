@@ -1,0 +1,221 @@
+<html>
+<body>
+<pre>
+<h1>Erstellungsprotokoll</h1>
+<h3>
+--------------------Konfiguration: Fax - Win32 Release--------------------
+</h3>
+<h3>Befehlszeilen</h3>
+Erstellen der temporären Datei  "C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10A.tmp" mit Inhalten
+[
+/nologo /G6 /Gz /MLd /W4 /Z7 /Oy /Gy /I "..\h" /I "..\h\capi" /I "..\h\wrap.msc" /D "DTS" /D "TARGET_32BIT" /D "RD_FRITZ" /D "JBIG_T85" /D "RD_64KB" /FAcs /Fa"..\objects\Release/" /FR"..\objects\Release/" /Fo"..\objects\Release/" /Zel -cbstring /QIfdiv- /QIf /Oxs /c 
+"l:\akollmann\analog\Fax\DATAQ.C"
+"l:\akollmann\analog\Fax\faxmod.c"
+"l:\akollmann\analog\Fax\GLOBALS.C"
+"l:\akollmann\analog\Fax\HUFMAN.C"
+"l:\akollmann\analog\Fax\irqneu.c"
+"l:\akollmann\analog\Fax\jbig_fax.c"
+"l:\akollmann\analog\Fax\MODBASE.C"
+"l:\akollmann\analog\Fax\MODEM.C"
+"l:\akollmann\analog\Fax\modemv34.c"
+"l:\akollmann\analog\Fax\MODGLOBS.C"
+"l:\akollmann\analog\Fax\MODHIGH.C"
+"l:\akollmann\analog\Fax\PCM.C"
+"l:\akollmann\analog\Fax\RECFAX.C"
+"l:\akollmann\analog\Fax\RX2400.C"
+"l:\akollmann\analog\Fax\RX300.C"
+"l:\akollmann\analog\Fax\RX4800.C"
+"l:\akollmann\analog\Fax\RXFAX.C"
+"l:\akollmann\analog\Fax\RXHDLC.C"
+"l:\akollmann\analog\Fax\RXTONAL.C"
+"l:\akollmann\analog\Fax\RXV17.C"
+"l:\akollmann\analog\Fax\RXV29B.C"
+"l:\akollmann\analog\Fax\SENDFAX.C"
+"l:\akollmann\analog\Fax\SFF.C"
+"l:\akollmann\analog\Fax\STATGLOB.C"
+"l:\akollmann\analog\Fax\T30CMD.C"
+"l:\akollmann\analog\Fax\TONAL.C"
+"l:\akollmann\analog\Fax\TX14400.C"
+"l:\akollmann\analog\Fax\TX14TABS.C"
+"l:\akollmann\analog\Fax\TX2400.C"
+"l:\akollmann\analog\Fax\TX300.C"
+"l:\akollmann\analog\Fax\TX4800.C"
+"l:\akollmann\analog\Fax\TX96TABS.C"
+"l:\akollmann\analog\Fax\TXFAX.C"
+"l:\akollmann\analog\Fax\TXHDLC.C"
+"l:\akollmann\analog\Fax\TXSFF.C"
+"l:\akollmann\analog\Fax\TXTEXT.C"
+"l:\akollmann\analog\Fax\TXV29.C"
+"l:\akollmann\analog\Fax\V17DECOD.C"
+"l:\akollmann\analog\Fax\V17TRELL.C"
+"l:\akollmann\analog\Fax\V64k.c"
+]
+Creating command line "cl.exe @C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10A.tmp" 
+Erstellen der temporären Datei  "C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10B.tmp" mit Inhalten
+[
+/nologo /out:"..\lib\windows\rel\a1fax3.lib" 
+\akollmann\analog\objects\Release\ccitt.obj
+\akollmann\analog\objects\Release\DATAQ.OBJ
+\akollmann\analog\objects\Release\EQLZ.OBJ
+\akollmann\analog\objects\Release\faxmod.obj
+\akollmann\analog\objects\Release\GLOBALS.OBJ
+\akollmann\analog\objects\Release\HUFMAN.OBJ
+\akollmann\analog\objects\Release\irqneu.obj
+\akollmann\analog\objects\Release\jbig_fax.obj
+\akollmann\analog\objects\Release\jbig_tab.obj
+\akollmann\analog\objects\Release\MODBASE.OBJ
+\akollmann\analog\objects\Release\MODEM.OBJ
+\akollmann\analog\objects\Release\modemv34.obj
+\akollmann\analog\objects\Release\MODGLOBS.OBJ
+\akollmann\analog\objects\Release\MODHIGH.OBJ
+\akollmann\analog\objects\Release\PCM.OBJ
+\akollmann\analog\objects\Release\PCXTAB.OBJ
+\akollmann\analog\objects\Release\RECFAX.OBJ
+\akollmann\analog\objects\Release\RX2400.OBJ
+\akollmann\analog\objects\Release\RX300.OBJ
+\akollmann\analog\objects\Release\RX4800.OBJ
+\akollmann\analog\objects\Release\RX_TABS.OBJ
+\akollmann\analog\objects\Release\RXFAX.OBJ
+\akollmann\analog\objects\Release\RXFILTER.OBJ
+\akollmann\analog\objects\Release\RXHDLC.OBJ
+\akollmann\analog\objects\Release\RXTONAL.OBJ
+\akollmann\analog\objects\Release\RXV17.OBJ
+\akollmann\analog\objects\Release\RXV29B.OBJ
+\akollmann\analog\objects\Release\SENDFAX.OBJ
+\akollmann\analog\objects\Release\SFF.OBJ
+\akollmann\analog\objects\Release\STATGLOB.OBJ
+\akollmann\analog\objects\Release\T30CMD.OBJ
+\akollmann\analog\objects\Release\TONAL.OBJ
+\akollmann\analog\objects\Release\TX14400.OBJ
+\akollmann\analog\objects\Release\TX14TABS.OBJ
+\akollmann\analog\objects\Release\TX2400.OBJ
+\akollmann\analog\objects\Release\TX300.OBJ
+\akollmann\analog\objects\Release\TX4800.OBJ
+\akollmann\analog\objects\Release\TX96TABS.OBJ
+\akollmann\analog\objects\Release\TXFAX.OBJ
+\akollmann\analog\objects\Release\TXHDLC.OBJ
+\akollmann\analog\objects\Release\TXSFF.OBJ
+\akollmann\analog\objects\Release\TXTEXT.OBJ
+\akollmann\analog\objects\Release\TXV29.OBJ
+\akollmann\analog\objects\Release\V17DECOD.OBJ
+\akollmann\analog\objects\Release\V17TRELL.OBJ
+\akollmann\analog\objects\Release\V64k.obj
+]
+Erstellen der Befehlzeile "link.exe -lib @C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10B.tmp"
+<h3>Ausgabefenster</h3>
+Kompilierung läuft...
+DATAQ.C
+faxmod.c
+l:\akollmann\analog\Fax\faxmod.c(496) : warning C4100: 'Initiator' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\faxmod.c(495) : warning C4100: 'aLaw' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\faxmod.c(494) : warning C4100: 'MinTxSize' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\faxmod.c(493) : warning C4100: 'MaxRxSize' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\faxmod.c(489) : warning C4100: 'B1Proto' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\faxmod.c(498) : warning C4189: 'rxPoll' : Lokale Variable ist initialisiert aber nicht referenziert
+GLOBALS.C
+HUFMAN.C
+irqneu.c
+jbig_fax.c
+MODBASE.C
+MODEM.C
+l:\akollmann\analog\Fax\MODEM.C(29) : warning C4100: 'mode' : Unreferenzierter formaler Parameter
+modemv34.c
+MODGLOBS.C
+MODHIGH.C
+PCM.C
+RECFAX.C
+RX2400.C
+RX300.C
+RX4800.C
+RXFAX.C
+RXHDLC.C
+RXTONAL.C
+RXV17.C
+Generieren von Code...
+l:\akollmann\analog\Fax\faxmod.c(231) : warning C4706: Zuweisung in bedingtem Ausdruck
+Kompilieren...
+RXV29B.C
+SENDFAX.C
+l:\akollmann\analog\Fax\SENDFAX.C(1273) : warning C4100: 'poll' : Unreferenzierter formaler Parameter
+SFF.C
+STATGLOB.C
+T30CMD.C
+TONAL.C
+TX14400.C
+TX14TABS.C
+TX2400.C
+TX300.C
+TX4800.C
+TX96TABS.C
+TXFAX.C
+l:\akollmann\analog\Fax\TXFAX.C(20) : warning C4100: 'msg' : Unreferenzierter formaler Parameter
+l:\akollmann\analog\Fax\TXFAX.C(27) : warning C4100: 'tf' : Unreferenzierter formaler Parameter
+TXHDLC.C
+TXSFF.C
+TXTEXT.C
+TXV29.C
+V17DECOD.C
+V17TRELL.C
+V64k.c
+Generieren von Code...
+Bibliothek wird erstellt...
+Erstellen der temporären Datei  "C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10C.tmp" mit Inhalten
+[
+/nologo /o"..\objects\Release/Fax.bsc" 
+\akollmann\analog\objects\Release\ccitt.sbr
+\akollmann\analog\objects\Release\DATAQ.SBR
+\akollmann\analog\objects\Release\EQLZ.SBR
+\akollmann\analog\objects\Release\faxmod.sbr
+\akollmann\analog\objects\Release\GLOBALS.SBR
+\akollmann\analog\objects\Release\HUFMAN.SBR
+\akollmann\analog\objects\Release\irqneu.sbr
+\akollmann\analog\objects\Release\jbig_fax.sbr
+\akollmann\analog\objects\Release\jbig_tab.sbr
+\akollmann\analog\objects\Release\MODBASE.SBR
+\akollmann\analog\objects\Release\MODEM.SBR
+\akollmann\analog\objects\Release\modemv34.sbr
+\akollmann\analog\objects\Release\MODGLOBS.SBR
+\akollmann\analog\objects\Release\MODHIGH.SBR
+\akollmann\analog\objects\Release\PCM.SBR
+\akollmann\analog\objects\Release\PCXTAB.SBR
+\akollmann\analog\objects\Release\RECFAX.SBR
+\akollmann\analog\objects\Release\RX2400.SBR
+\akollmann\analog\objects\Release\RX300.SBR
+\akollmann\analog\objects\Release\RX4800.SBR
+\akollmann\analog\objects\Release\RX_TABS.SBR
+\akollmann\analog\objects\Release\RXFAX.SBR
+\akollmann\analog\objects\Release\RXFILTER.SBR
+\akollmann\analog\objects\Release\RXHDLC.SBR
+\akollmann\analog\objects\Release\RXTONAL.SBR
+\akollmann\analog\objects\Release\RXV17.SBR
+\akollmann\analog\objects\Release\RXV29B.SBR
+\akollmann\analog\objects\Release\SENDFAX.SBR
+\akollmann\analog\objects\Release\SFF.SBR
+\akollmann\analog\objects\Release\STATGLOB.SBR
+\akollmann\analog\objects\Release\T30CMD.SBR
+\akollmann\analog\objects\Release\TONAL.SBR
+\akollmann\analog\objects\Release\TX14400.SBR
+\akollmann\analog\objects\Release\TX14TABS.SBR
+\akollmann\analog\objects\Release\TX2400.SBR
+\akollmann\analog\objects\Release\TX300.SBR
+\akollmann\analog\objects\Release\TX4800.SBR
+\akollmann\analog\objects\Release\TX96TABS.SBR
+\akollmann\analog\objects\Release\TXFAX.SBR
+\akollmann\analog\objects\Release\TXHDLC.SBR
+\akollmann\analog\objects\Release\TXSFF.SBR
+\akollmann\analog\objects\Release\TXTEXT.SBR
+\akollmann\analog\objects\Release\TXV29.SBR
+\akollmann\analog\objects\Release\V17DECOD.SBR
+\akollmann\analog\objects\Release\V17TRELL.SBR
+\akollmann\analog\objects\Release\V64k.sbr]
+Erstellen der Befehlzeile "bscmake.exe @C:\DOKUME~1\AKOLLM~1\LOKALE~1\Temp\RSP10C.tmp"
+Browse-Informationsdatei wird erstellt...
+<h3>Ausgabefenster</h3>
+
+
+
+<h3>Ergebnisse</h3>
+a1fax3.lib - 0 Fehler, 11 Warnung(en)
+</pre>
+</body>
+</html>

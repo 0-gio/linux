@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/errno.h>
 #include <linux/semaphore.h>
+#include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -74,7 +73,6 @@ void tffs_panic_log_close(void) {
         return;
     tffs_release(&tffs_panic_inode, &tffs_panic_file);
 }
-
 
 void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;

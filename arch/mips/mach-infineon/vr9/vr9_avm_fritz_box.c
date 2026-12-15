@@ -36,6 +36,7 @@
 #include <ifx_gpio.h>
 #include <ifx_ledc.h>
 #include <ifx_led.h>
+#include <ifx_si.h>
 
 
 struct ifx_si_eiu_config g_si_eiu_config = {
@@ -103,6 +104,21 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
 \*--------------------------------------------------------------------------------*/
     {IFX_GPIO_MODULE_PIGLET, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
     {IFX_GPIO_MODULE_PIGLET, IFX_GPIO_PIN_ID(0, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+
+/*--------------------------------------------------------------------------------*\
+ * AVM FPGA 
+\*--------------------------------------------------------------------------------*/
+    /*--- FPGA_PROG GPIO 10 ---*/
+    {IFX_GPIO_MODULE_FPGA, IFX_GPIO_PIN_ID(0, 10), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET}, 
+    /*--- FPGA_CLK GPIO 18 ---*/
+    {IFX_GPIO_MODULE_FPGA, IFX_GPIO_PIN_ID(1, 2), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    /*--- FPGA_DATA GPIO 17 ---*/
+    {IFX_GPIO_MODULE_FPGA, IFX_GPIO_PIN_ID(1, 1), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    /*--- FPGA_DONE GPIO 5 ---*/
+    {IFX_GPIO_MODULE_FPGA, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET},
+    /*--- FPGA_BUSY (reserved) GPIO 6 ---*/
+    /*--- FPGA_SUSPEND (reserved) GPIO 20 ---*/
+    /*--- FPGA_AWAKE   (reserved) GPIO 27 ---*/
 
 /*--------------------------------------------------------------------------------*\
  AVM PCMBUS

@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/errno.h>
 #include <linux/semaphore.h>
+#include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -145,10 +144,6 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
-#if defined(SPI_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
-            if(tffs_spi_init() < 0)
-                printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
-#endif
 #if defined(SPI_PANIC_LOG) && defined(CONFIG_VR9)
             if(tffs_spi_mode) {
                 if(tffs_spi_init() < 0)
