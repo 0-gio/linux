@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/init/version.c
  *
@@ -8,8 +7,7 @@
  */
 
 #include <generated/compile.h>
-#include <linux/build-salt.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/uts.h>
 #include <linux/utsname.h>
 #include <generated/utsrelease.h>
@@ -25,7 +23,9 @@ int version_string(LINUX_VERSION_CODE);
 #endif
 
 struct uts_namespace init_uts_ns = {
-	.kref = KREF_INIT(2),
+	.kref = {
+		.refcount	= ATOMIC_INIT(2),
+	},
 	.name = {
 		.sysname	= UTS_SYSNAME,
 		.nodename	= UTS_NODENAME,
@@ -51,17 +51,3 @@ const char linux_proc_banner[] =
 	"%s version %s"
 	" (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
 	" (" LINUX_COMPILER ") %s\n";
-
-#ifdef CONFIG_QCA_MINIDUMP
-const char *linux_banner_ptr = linux_banner;
-uint64_t linux_banner_size = sizeof(linux_banner);
-
-void minidump_get_linux_buf_info(uint64_t *plinux_buf, uint64_t *plinux_buf_len)
-{
-	*plinux_buf = (uint64_t)((uintptr_t)linux_banner_ptr);
-	*plinux_buf_len = linux_banner_size;
-}
-EXPORT_SYMBOL(minidump_get_linux_buf_info);
-#endif /* CONFIG_QCA_MINIDUMP */
-
-BUILD_SALT;

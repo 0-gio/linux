@@ -1,7 +1,8 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2008 Intel Corporation
  * Author: Matthew Wilcox <willy@linux.intel.com>
+ *
+ * Distributed under the terms of the GNU GPL, version 2
  *
  * This file implements counting semaphores.
  * A counting semaphore may be acquired 'n' times before sleeping.
@@ -28,10 +29,12 @@
 #include <linux/kernel.h>
 #include <linux/export.h>
 #include <linux/sched.h>
-#include <linux/sched/debug.h>
 #include <linux/semaphore.h>
 #include <linux/spinlock.h>
 #include <linux/ftrace.h>
+#if defined(CONFIG_AVM_IPI_YIELD)
+#include <asm/yield_context.h>
+#endif
 
 static noinline void __down(struct semaphore *sem);
 static noinline int __down_interruptible(struct semaphore *sem);
@@ -142,6 +145,26 @@ int down_trylock(struct semaphore *sem)
 }
 EXPORT_SYMBOL(down_trylock);
 
+#if defined(CONFIG_AVM_IPI_YIELD)
+/*--------------------------------------------------------------------------------*\
+  auch aus YIELD-Kontext verwendbar
+\*--------------------------------------------------------------------------------*/
+int yield_down_trylock(struct semaphore *sem)
+{
+	unsigned long flags;
+	int count;
+
+	yield_raw_spin_lock_irqsave(&sem->lock, flags);
+	count = sem->count - 1;
+	if (likely(count >= 0))
+		sem->count = count;
+	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
+
+	return (count < 0);
+}
+EXPORT_SYMBOL(yield_down_trylock);
+#endif /* CONFIG_AVM_IPI_YIELD */
+
 /**
  * down_timeout - acquire the semaphore within a specified time
  * @sem: the semaphore to be acquired
@@ -195,6 +218,31 @@ struct semaphore_waiter {
 	struct task_struct *task;
 	bool up;
 };
+#if defined(CONFIG_AVM_IPI_YIELD)
+/*--------------------------------------------------------------------------------*\
+  auch aus YIELD-Kontext verwendbar
+\*--------------------------------------------------------------------------------*/
+void yield_up(struct semaphore *sem)
+{
+	unsigned long flags;
+
+	if (yield_is_linux_context()) {
+		up(sem);
+		return;
+	}
+	yield_raw_spin_lock_irqsave(&sem->lock, flags);
+	if (likely(list_empty(&sem->wait_list))) {
+		sem->count++;
+	} else {
+		struct semaphore_waiter *waiter = list_first_entry(
+			&sem->wait_list, struct semaphore_waiter, list);
+		list_del(&waiter->list);
+		waiter->up = true;
+		yield_wake_up_process(waiter->task);
+	}
+	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
+}
+#endif /* CONFIG_AVM_IPI_YIELD */
 
 /*
  * Because this function is inlined, the 'state' parameter will be
@@ -204,18 +252,19 @@ struct semaphore_waiter {
 static inline int __sched __down_common(struct semaphore *sem, long state,
 								long timeout)
 {
+	struct task_struct *task = current;
 	struct semaphore_waiter waiter;
 
 	list_add_tail(&waiter.list, &sem->wait_list);
-	waiter.task = current;
+	waiter.task = task;
 	waiter.up = false;
 
 	for (;;) {
-		if (signal_pending_state(state, current))
+		if (signal_pending_state(state, task))
 			goto interrupted;
 		if (unlikely(timeout <= 0))
 			goto timed_out;
-		__set_current_state(state);
+		__set_task_state(task, state);
 		raw_spin_unlock_irq(&sem->lock);
 		timeout = schedule_timeout(timeout);
 		raw_spin_lock_irq(&sem->lock);
@@ -260,16 +309,3 @@ static noinline void __sched __up(struct semaphore *sem)
 	waiter->up = true;
 	wake_up_process(waiter->task);
 }
-
-#ifdef CONFIG_AVM_FASTIRQ
-struct task_struct *__rte_sem_partial_wake(struct semaphore *sem)
-{
-	struct semaphore_waiter *waiter = list_first_entry(&sem->wait_list,
-						struct semaphore_waiter, list);
-
-	list_del(&waiter->list);
-	waiter->up = true;
-
-	return waiter->task;
-}
-#endif

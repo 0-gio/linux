@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /** -*- linux-c -*- ***********************************************************
  * Linux PPP over Ethernet (PPPoX/PPPoE) Sockets
  *
  * PPPoX --- Generic PPP encapsulation socket family
  * PPPoE --- PPP over Ethernet (RFC 2516)
+ *
  *
  * Version:	0.7.0
  *
@@ -50,6 +50,11 @@
  *		David S. Miller (davem@redhat.com)
  *
  * License:
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
  */
 
 #include <linux/string.h>
@@ -62,7 +67,6 @@
 #include <linux/inetdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
-#include <linux/if_arp.h>
 #include <linux/init.h>
 #include <linux/if_ether.h>
 #include <linux/if_pppox.h>
@@ -74,17 +78,12 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-#include <linux/netfilter.h>
-#include <net/netfilter/nf_flow_table.h>
-#endif
-
 #include <linux/nsproxy.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 #include <net/sock.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #define PPPOE_HASH_BITS 4
 #define PPPOE_HASH_SIZE (1 << PPPOE_HASH_BITS)
@@ -93,10 +92,10 @@
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
 
 static const struct proto_ops pppoe_ops;
-static const struct pppoe_channel_ops pppoe_chan_ops;
+static const struct ppp_channel_ops pppoe_chan_ops;
 
 /* per-net private data for this module */
-static unsigned int pppoe_net_id __read_mostly;
+static int pppoe_net_id __read_mostly;
 struct pppoe_net {
 	/*
 	 * we could use _single_ hash table for all
@@ -271,6 +270,50 @@ static inline void delete_item(struct pppoe_net *pn, __be16 sid,
 	write_unlock_bh(&pn->hash_lock);
 }
 
+#ifdef CONFIG_PPA
+extern int32_t (*ppa_check_pppoe_addr_valid_fn)(struct net_device *dev, struct pppoe_addr *pa);
+
+static int check_pppoe_addr_valid(struct net_device *dev, struct pppoe_addr *pa)
+{
+	struct pppox_sock *po = NULL;
+	struct pppoe_net *pn;
+	struct net_device *pppoe_netdev = NULL;
+	int ret = -EFAULT;
+
+	if ((!pa->dev) || (!pa->remote) || (pa->sid == 0))
+		return ret;
+
+	pn = pppoe_pernet(dev_net(dev));
+	pppoe_netdev = dev_get_by_name(dev_net(dev), pa->dev);
+	if (pppoe_netdev) {
+		po = get_item(pn, pa->sid, pa->remote, pppoe_netdev->ifindex);
+
+		if (!po) {
+			printk("Cannot find the pppoe addr in hash table\n");
+			goto err;
+		}
+
+		if (!po->pppoe_dev || !(po->pppoe_pa.remote[0] |
+					po->pppoe_pa.remote[1] | po->pppoe_pa.remote[2] |
+					po->pppoe_pa.remote[3] | po->pppoe_pa.remote[4] |
+					po->pppoe_pa.remote[5])) {
+			printk("no pppoe device or remote address is zero\n");
+			goto err;
+		}
+
+		ret = 0;
+	}
+
+err:
+	if (pppoe_netdev)
+		dev_put(pppoe_netdev);
+	if (po)
+		sock_put(sk_pppox(po));
+
+	return ret;
+}
+#endif /* CONFIG_PPA */
+
 /***************************************************************************
  *
  *  Handler for device events.
@@ -429,9 +472,6 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto out;
-
-	if (skb_mac_header_len(skb) < ETH_HLEN)
-		goto drop;
 
 	if (!pskb_may_pull(skb, sizeof(struct pppoe_hdr)))
 		goto drop;
@@ -653,7 +693,6 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 	if (stage_session(po->pppoe_pa.sid)) {
 		pppox_unbind_sock(sk);
 		pn = pppoe_pernet(sock_net(sk));
-
 		delete_item(pn, po->pppoe_pa.sid,
 			    po->pppoe_pa.remote, po->pppoe_ifindex);
 		if (po->pppoe_dev) {
@@ -701,7 +740,7 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 
 		po->chan.mtu = dev->mtu - sizeof(struct pppoe_hdr) - 2;
 		po->chan.private = sk;
-		po->chan.ops = (struct ppp_channel_ops *)&pppoe_chan_ops;
+		po->chan.ops = &pppoe_chan_ops;
 
 		error = ppp_register_net_channel(dev_net(dev), &po->chan);
 		if (error) {
@@ -727,7 +766,7 @@ err_put:
 }
 
 static int pppoe_getname(struct socket *sock, struct sockaddr *uaddr,
-		  int peer)
+		  int *usockaddr_len, int peer)
 {
 	int len = sizeof(struct sockaddr_pppox);
 	struct sockaddr_pppox sp;
@@ -739,7 +778,9 @@ static int pppoe_getname(struct socket *sock, struct sockaddr *uaddr,
 
 	memcpy(uaddr, &sp, len);
 
-	return len;
+	*usockaddr_len = len;
+
+	return 0;
 }
 
 static int pppoe_ioctl(struct socket *sock, unsigned int cmd,
@@ -889,7 +930,7 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	skb->priority = sk->sk_priority;
 	skb->protocol = cpu_to_be16(ETH_P_PPP_SES);
 
-	ph = skb_put(skb, total_len + sizeof(struct pppoe_hdr));
+	ph = (struct pppoe_hdr *)skb_put(skb, total_len + sizeof(struct pppoe_hdr));
 	start = (char *)&ph->tag[0];
 
 	error = memcpy_from_msg(start, m, total_len);
@@ -981,107 +1022,8 @@ static int pppoe_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	return __pppoe_xmit(sk, skb);
 }
 
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-static int pppoe_flow_offload_check(struct ppp_channel *chan,
-				    struct flow_offload_hw_path *path)
-{
-	struct sock *sk = (struct sock *)chan->private;
-	struct pppox_sock *po = pppox_sk(sk);
-	struct net_device *dev = po->pppoe_dev;
-
-	if (sock_flag(sk, SOCK_DEAD) ||
-	    !(sk->sk_state & PPPOX_CONNECTED) || !dev)
-		return -ENODEV;
-
-	path->dev = po->pppoe_dev;
-	path->flags |= FLOW_OFFLOAD_PATH_PPPOE;
-	memcpy(path->eth_src, po->pppoe_dev->dev_addr, ETH_ALEN);
-	memcpy(path->eth_dest, po->pppoe_pa.remote, ETH_ALEN);
-	path->pppoe_sid = be16_to_cpu(po->num);
-
-	if (path->dev->netdev_ops->ndo_flow_offload_check)
-		return path->dev->netdev_ops->ndo_flow_offload_check(path);
-
-	return 0;
-}
-#endif /* CONFIG_NF_FLOW_TABLE */
-
-/************************************************************************
- *
- * function called by generic PPP driver to hold channel
- *
- ***********************************************************************/
-static void pppoe_hold_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_hold(sk);
-}
-
-/************************************************************************
- *
- * function called by generic PPP driver to release channel
- *
- ***********************************************************************/
-static void pppoe_release_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_put(sk);
-}
-
-/************************************************************************
- *
- * function called to get the channel protocol type
- *
- ***********************************************************************/
-static int pppoe_get_channel_protocol(struct ppp_channel *chan)
-{
-	return PX_PROTO_OE;
-}
-
-/************************************************************************
- *
- * function called to get the PPPoE channel addressing
- * NOTE: This function returns a HOLD to the netdevice
- *
- ***********************************************************************/
-static int pppoe_get_addressing(struct ppp_channel *chan,
-				 struct pppoe_opt *addressing)
-{
-	struct sock *sk = (struct sock *)chan->private;
-	struct pppox_sock *po = pppox_sk(sk);
-	int err = 0;
-
-	*addressing = po->proto.pppoe;
-	if (!addressing->dev)
-		return -ENODEV;
-
-	dev_hold(addressing->dev);
-	return err;
-}
-
-/* pppoe_channel_addressing_get()
- *	Return PPPoE channel specific addressing information.
- */
-int pppoe_channel_addressing_get(struct ppp_channel *chan,
-				  struct pppoe_opt *addressing)
-{
-	return pppoe_get_addressing(chan, addressing);
-}
-EXPORT_SYMBOL(pppoe_channel_addressing_get);
-
-static const struct pppoe_channel_ops pppoe_chan_ops = {
-	/* PPPoE specific channel ops */
-	.get_addressing = pppoe_get_addressing,
-	/* General ppp channel ops */
-	.ops.start_xmit = pppoe_xmit,
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-	.ops.flow_offload_check = pppoe_flow_offload_check,
-#endif
-	.ops.get_channel_protocol = pppoe_get_channel_protocol,
-	.ops.hold = pppoe_hold_chan,
-	.ops.release = pppoe_release_chan,
+static const struct ppp_channel_ops pppoe_chan_ops = {
+	.start_xmit = pppoe_xmit,
 };
 
 static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
@@ -1204,6 +1146,21 @@ static const struct seq_operations pppoe_seq_ops = {
 	.stop		= pppoe_seq_stop,
 	.show		= pppoe_seq_show,
 };
+
+static int pppoe_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open_net(inode, file, &pppoe_seq_ops,
+			sizeof(struct seq_net_private));
+}
+
+static const struct file_operations pppoe_seq_fops = {
+	.owner		= THIS_MODULE,
+	.open		= pppoe_seq_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release_net,
+};
+
 #endif /* CONFIG_PROC_FS */
 
 static const struct proto_ops pppoe_ops = {
@@ -1242,8 +1199,7 @@ static __net_init int pppoe_init_net(struct net *net)
 
 	rwlock_init(&pn->hash_lock);
 
-	pde = proc_create_net("pppoe", 0444, net->proc_net,
-			&pppoe_seq_ops, sizeof(struct seq_net_private));
+	pde = proc_create("pppoe", S_IRUGO, net->proc_net, &pppoe_seq_fops);
 #ifdef CONFIG_PROC_FS
 	if (!pde)
 		return -ENOMEM;
@@ -1284,6 +1240,10 @@ static int __init pppoe_init(void)
 	dev_add_pack(&pppoed_ptype);
 	register_netdevice_notifier(&pppoe_notifier);
 
+#ifdef CONFIG_PPA
+	ppa_check_pppoe_addr_valid_fn = check_pppoe_addr_valid;
+#endif
+
 	return 0;
 
 out_unregister_pppoe_proto:
@@ -1296,6 +1256,9 @@ out:
 
 static void __exit pppoe_exit(void)
 {
+#ifdef CONFIG_PPA
+	ppa_check_pppoe_addr_valid_fn = NULL;
+#endif
 	unregister_netdevice_notifier(&pppoe_notifier);
 	dev_remove_pack(&pppoed_ptype);
 	dev_remove_pack(&pppoes_ptype);

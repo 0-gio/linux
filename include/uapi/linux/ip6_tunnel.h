@@ -1,10 +1,7 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _IP6_TUNNEL_H
 #define _IP6_TUNNEL_H
 
 #include <linux/types.h>
-#include <linux/if.h>		/* For IFNAMSIZ. */
-#include <linux/in6.h>		/* For struct in6_addr. */
 
 #define IPV6_TLV_TNL_ENCAP_LIMIT 4
 #define IPV6_DEFAULT_TNL_ENCAP_LIMIT 4
@@ -21,8 +18,6 @@
 #define IP6_TNL_F_RCV_DSCP_COPY 0x10
 /* copy fwmark from inner packet */
 #define IP6_TNL_F_USE_ORIG_FWMARK 0x20
-/* allow remote endpoint on the local node */
-#define IP6_TNL_F_ALLOW_LOCAL_REMOTE 0x40
 
 struct ip6_tnl_parm {
 	char name[IFNAMSIZ];	/* name of tunnel device */
@@ -51,6 +46,44 @@ struct ip6_tnl_parm2 {
 	__be16			o_flags;
 	__be32			i_key;
 	__be32			o_key;
+};
+
+struct map_rule_parm {
+	struct in6_addr ipv6_prefix;
+	__u8 ipv6_prefix_length;
+	__be32 ipv4_prefix;
+	__u8 ipv4_prefix_length;
+	__u16 psid_prefix;
+	__u8 psid_prefix_length;
+	__u8 ea_length;
+	__u8 psid_offset;
+	__u8 forwarding_mode;
+	__u8 forwarding_rule;
+	struct in6_addr raddr;
+	struct in6_addr laddr;
+};
+
+struct map_pool_parm {
+	__be32 pool_prefix;
+	__u8 pool_prefix_length;
+};
+
+struct map_parm {
+	char name[IFNAMSIZ];
+	int tunnel_source;
+	struct in6_addr br_address;
+	__u8 br_address_length;
+	__u8 role;
+	__u8 default_forwarding_mode;
+	__u8 default_forwarding_rule;
+	int ipv6_fragment_size;
+	__u8 ipv4_fragment_inner;
+	__u8 napt_always;
+	__u8 napt_force_recycle;
+	unsigned long rule_num;
+	unsigned long pool_num;
+	struct map_rule_parm rule[0];
+	struct map_pool_parm pool[0];
 };
 
 #endif
