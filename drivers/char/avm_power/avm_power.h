@@ -21,11 +21,7 @@
 #define _AVM_POWER_H_
 
 #if IS_ENABLED(CONFIG_AVM_EVENT)
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #endif/*--- #if IS_ENABLED(CONFIG_AVM_EVENT) ---*/
 
 /*--- #define AVM_POWER_DEBUG ---*/
@@ -114,7 +110,6 @@ struct _power_managment_cum_info {
 	unsigned long rate_usbhost;
 	unsigned long rate_lte;
 	unsigned long rate_dvbc;
-	unsigned long rate_plc;
 	long messure_count; /*--- Anzahl der Messungen ---*/
 	signed long rate_temp;
 	signed char min_temp;
@@ -329,7 +324,6 @@ static inline const char *pm_name_device(enum  _powermanagment_device device)
 	case powerdevice_lte:           return "powerdevice_lte";
 	case powerdevice_loadrate2:     return "powerdevice_loadrate2";
 	case powerdevice_dvbc:          return "powerdevice_dvbc";
-	case powerdevice_plc:           return "powerdevice_plc";
 	case powerdevice_maxdevices:    return "powerdevice_maxdevices";
 	}
 	return "powerdevice_unknown";

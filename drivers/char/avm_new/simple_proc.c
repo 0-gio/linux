@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -12,10 +7,8 @@
 #include <linux/seq_file.h>
 #include <linux/list.h>
 #include <asm/uaccess.h>
+#include <linux/simple_proc.h>
 #include <linux/mm.h>
-#pragma GCC pop_options
-
-#include <avm/sammel/simple_proc.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 static void *PDE_DATA(const struct inode *inode)
@@ -26,9 +19,7 @@ static void *PDE_DATA(const struct inode *inode)
 /**
  */
 #ifndef CONFIG_MACH_BCM963138
-static int single_open_size(struct file *file,
-			    int (*show)(struct seq_file *, void *), void *data,
-			    size_t size)
+static int single_open_size(struct file *file, int (*show) (struct seq_file *, void *), void *data, size_t size)
 {
 	char *buf = kmalloc(size, GFP_KERNEL);
 	int ret;
@@ -59,7 +50,7 @@ struct simple_proc_file_internal {
 	size_t expected_output_buffer_size;
 };
 
-static int simple_proc_file_show(struct seq_file *m, void *offset)
+static int simple_proc_file_show(struct seq_file *m, void *offset __maybe_unused)
 {
 	struct simple_proc_file_internal *spf = m->private;
 
@@ -75,13 +66,10 @@ static int simple_proc_file_open(struct inode *inode, struct file *file)
 	unsigned int res;
 	struct simple_proc_file_internal *spf = PDE_DATA(inode);
 
-	sp_debug_print(
-		"call open with simple_proc_file_entry %p: %s, priv=%p\n", spf,
-		spf->path, spf->priv_data);
+	sp_debug_print("call open with simple_proc_file_entry %p: %s, priv=%p\n", spf, spf->path, spf->priv_data);
 
 	if (spf->expected_output_buffer_size) {
-		res = single_open_size(file, simple_proc_file_show, spf,
-				       spf->expected_output_buffer_size);
+		res = single_open_size(file, simple_proc_file_show, spf, spf->expected_output_buffer_size);
 	} else {
 		res = single_open(file, simple_proc_file_show, spf);
 	}
@@ -90,9 +78,10 @@ static int simple_proc_file_open(struct inode *inode, struct file *file)
 
 /**
  */
-static ssize_t simple_proc_file_write(struct file *file, const char *buffer,
-				      size_t count, loff_t *offset)
+static ssize_t simple_proc_file_write(struct file *file, const char *buffer, size_t count,
+				      loff_t *offset __maybe_unused)
 {
+
 	unsigned char *procfs_buffer;
 	ssize_t res;
 	size_t procfs_buffer_size;
@@ -147,10 +136,12 @@ fini:
 
 /**
  */
-int add_simple_proc_file(const char *path, int (*kernel_input)(char *, void *),
+int add_simple_proc_file(const char *path,
+			 int (*kernel_input)(char *, void *),
 			 void (*kernel_output)(struct seq_file *, void *),
 			 void *priv_data)
 {
+
 	struct simple_proc_file_internal *simple_proc_file_entry = NULL;
 	unsigned int path_len;
 
@@ -161,8 +152,7 @@ int add_simple_proc_file(const char *path, int (*kernel_input)(char *, void *),
 	}
 
 	/* alloc private data structure */
-	simple_proc_file_entry =
-		kzalloc(sizeof(*simple_proc_file_entry) + path_len, GFP_KERNEL);
+	simple_proc_file_entry = kzalloc(sizeof(*simple_proc_file_entry) + path_len, GFP_KERNEL);
 	if (!simple_proc_file_entry) {
 		return -ENOMEM;
 	}
@@ -185,15 +175,13 @@ int add_simple_proc_file(const char *path, int (*kernel_input)(char *, void *),
 	memcpy(simple_proc_file_entry->path, path, path_len);
 
 	/* create proc file */
-	if (!proc_create_data(path, 0, NULL, &simple_proc_file_entry->fops,
-			      simple_proc_file_entry)) {
+	if (!proc_create_data(path, 0, NULL, &simple_proc_file_entry->fops, simple_proc_file_entry)) {
 		kfree(simple_proc_file_entry);
 		pr_err("%s: proc_create_data failed\n", __func__);
 		return -EFAULT;
 	}
 	list_add(&simple_proc_file_entry->list, &simple_proc_file_list);
-	sp_debug_print("register simple_proc_file_entry %p\n",
-		       simple_proc_file_entry);
+	sp_debug_print("register simple_proc_file_entry %p\n", simple_proc_file_entry);
 	return 0;
 }
 EXPORT_SYMBOL(add_simple_proc_file);
@@ -253,12 +241,11 @@ EXPORT_SYMBOL(remove_simple_proc_file_array);
 
 /**
  */
-void simple_proc_file_setup_expected_output_size(const char *path,
-						 size_t expected_output_size)
+void simple_proc_file_setup_expected_output_size(const char *path, size_t expected_output_size)
 {
 	struct simple_proc_file_internal *spf;
 
-	list_for_each_entry (spf, &simple_proc_file_list, list) {
+	list_for_each_entry(spf, &simple_proc_file_list, list) {
 		if (strncmp(spf->path, path, SP_MAX_PATH_LEN) == 0) {
 			spf->expected_output_buffer_size = expected_output_size;
 		}

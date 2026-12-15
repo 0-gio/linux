@@ -19,7 +19,7 @@
  */
 
 #define ACM_TTY_MAJOR		166
-#define ACM_TTY_MINORS		256
+#define ACM_TTY_MINORS		32
 
 /*
  * Requests.
@@ -134,4 +134,3 @@ struct acm {
 #define QUIRK_CONTROL_LINE_STATE	BIT(6)
 #define CLEAR_HALT_CONDITIONS		BIT(7)
 #define SEND_ZERO_PACKET		BIT(8)
-#define DISABLE_ECHO			BIT(9)

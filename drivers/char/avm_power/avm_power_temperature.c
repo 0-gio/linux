@@ -17,34 +17,18 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
  */
-
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
+#include <linux/avm_power.h>
+#include <linux/simple_proc.h>
 #include <linux/list.h>
 #include <linux/rcupdate.h>
 #include <linux/kthread.h>
 #include <linux/delay.h>
-#pragma GCC pop_options
-
-#include <avm/power/power.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
-#include <linux/simple_proc.h>
-#endif
-#if __has_include(<avm/sammel/kpi.h>)
-#include <avm/sammel/kpi.h>
-#else
 #include <linux/avm_kpi.h>
-#endif
 #include "avm_power.h"
 
 #define TEMPERATURE_SENSOR_POISON		INT_MAX
@@ -69,6 +53,7 @@ static const enum kpi_reducer kpi_temp_reducers[] = {
  */
 int avm_power_temperature(void)
 {
+	static atomic_t last_val = ATOMIC_INIT(0);
 	int err, val;
 	const char *name;
 
@@ -82,7 +67,11 @@ int avm_power_temperature(void)
 		pr_err_once("avm_power: [%s] No cpu sensor registered\n",
 			__func__);
 
+	if (err)
+		return atomic_read(&last_val);
+
 	val = val / 10;
+	atomic_set(&last_val, val);
 	return val;
 }
 
@@ -334,7 +323,6 @@ int TemperatureSensorGetCurrentTemp(int index, const char **name,
 	if (value == NULL)
 		return -EINVAL;
 
-	*value = 0;
 	rcu_read_lock();
 	list_for_each_entry_rcu(ptsensor, &gTemperaturSensor_list, list) {
 		if (idx_cnt--)
@@ -345,6 +333,7 @@ int TemperatureSensorGetCurrentTemp(int index, const char **name,
 
 		ret = atomic_read(&ptsensor->cached_value);
 		if (ret == TEMPERATURE_SENSOR_POISON) {
+			*value = 0;
 			ret = -EIO;
 		} else {
 			*value = ret;

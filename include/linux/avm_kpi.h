@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/sammel/kpi.h>
-#endif
+../../drivers/char/avm_new/linux_avm_kpi.h

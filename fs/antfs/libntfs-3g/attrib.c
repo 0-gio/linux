@@ -2453,16 +2453,15 @@ int ntfs_attr_pclose(struct ntfs_attr *na)
 	int compressed_part;
 	int compressed = 0;
 
+	antfs_log_enter("Entering for inode 0x%llx, attr 0x%x.",
+			(unsigned long long)na->ni->mft_no,
+			le32_to_cpu(na->type));
+
 	if (!na || !na->ni || !na->ni->vol) {
 		err = -EINVAL;
 		antfs_log_error("Wrong arguments");
 		goto err_set;
 	}
-
-	antfs_log_enter("Entering for inode 0x%llx, attr 0x%x.",
-			(unsigned long long)na->ni->mft_no,
-			le32_to_cpu(na->type));
-
 	vol = na->ni->vol;
 	na->unused_runs = 0;
 	compressed = (na->data_flags & ATTR_COMPRESSION_MASK)
@@ -4056,16 +4055,16 @@ int ntfs_non_resident_attr_record_add(struct ntfs_inode *ni,
 	struct ntfs_inode *base_ni;
 	int err, offset;
 
-	if (!ni || dataruns_size <= 0 || (!name && name_len)) {
-		antfs_log_error("Invalid arguments");
-		return -EINVAL;
-	}
-
 	antfs_log_enter("inode 0x%llx, attr 0x%x, lowest_vcn %lld, "
 			"dataruns_size %d, flags 0x%x.",
 			(long long)ni->mft_no, (unsigned)le32_to_cpu(type),
 			(long long)lowest_vcn, dataruns_size,
 			(unsigned)le16_to_cpu(flags));
+
+	if (!ni || dataruns_size <= 0 || (!name && name_len)) {
+		antfs_log_error("Invalid arguments");
+		return -EINVAL;
+	}
 
 	err = ntfs_attr_can_be_non_resident(ni->vol, type, name, name_len);
 	if (err) {
@@ -4570,14 +4569,14 @@ int ntfs_attr_rm(struct ntfs_attr *na)
 	struct ntfs_attr_search_ctx *ctx;
 	int ret = 0;
 
+	antfs_log_enter("Entering for inode 0x%llx, attr 0x%x.",
+			(long long)na->ni->mft_no, le32_to_cpu(na->type));
+
 	if (!na) {
 		antfs_log_error("Invalid arguments passed.");
 		ret = -EINVAL;
 		goto out;
 	}
-
-	antfs_log_enter("Entering for inode 0x%llx, attr 0x%x.",
-			(long long)na->ni->mft_no, le32_to_cpu(na->type));
 
 	/* Free cluster allocation. */
 	if (NAttrNonResident(na)) {
@@ -4759,17 +4758,17 @@ int ntfs_attr_record_move_to(struct ntfs_attr_search_ctx *ctx,
 	struct ATTR_RECORD *a;
 	int err = 0;
 
-	if (!ctx || !ctx->attr || !ctx->ntfs_ino || IS_ERR_OR_NULL(ni)) {
-		antfs_log_error("Invalid arguments passed.");
-		err = -EINVAL;
-		goto out;
-	}
-
 	antfs_log_enter
 	    ("ctx->attr->type 0x%x, ctx->ntfs_ino->mft_no "
 	     "0x%llx, ni->mft_no 0x%llx.",
 	     (unsigned)le32_to_cpu(ctx->attr->type),
 	     (long long)ctx->ntfs_ino->mft_no, (long long)ni->mft_no);
+
+	if (!ctx || !ctx->attr || !ctx->ntfs_ino || IS_ERR_OR_NULL(ni)) {
+		antfs_log_error("Invalid arguments passed.");
+		err = -EINVAL;
+		goto out;
+	}
 
 	if (ctx->ntfs_ino == ni)
 		goto out;
@@ -4861,16 +4860,16 @@ int ntfs_attr_record_move_away(struct ntfs_attr_search_ctx *ctx, int extra)
 	struct MFT_RECORD *m;
 	int i, err = 0;
 
+	antfs_log_enter("attr 0x%x, inode %llu",
+			(unsigned)le32_to_cpu(ctx->attr->type),
+			(unsigned long long)ctx->ntfs_ino->mft_no);
+
 	if (!ctx || !ctx->attr || !ctx->ntfs_ino || extra < 0) {
 		antfs_log_error("ctx=%p ctx->attr=%p extra=%d",
 				ctx, ctx ? ctx->attr : NULL, extra);
 		err = -EINVAL;
 		goto out;
 	}
-
-	antfs_log_enter("attr 0x%x, inode %llu",
-			(unsigned)le32_to_cpu(ctx->attr->type),
-			(unsigned long long)ctx->ntfs_ino->mft_no);
 
 	if (ctx->ntfs_ino->nr_extents == -1)
 		base_ni = ctx->base_ntfs_ino;
@@ -7112,8 +7111,10 @@ s64 ntfs_attr_get_free_bits(struct ntfs_attr *na)
 	int dbits;
 	size_t size_left;
 	struct ntfs_volume *vol;
+#if ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_DBG
 	s64 last_nr_free;
 	size_t bufcnt_orig;
+#endif
 #ifdef ANTFS_BMP_DBG
 	bool in_one_block;
 	loff_t block_start = 0;
@@ -7189,6 +7190,8 @@ s64 ntfs_attr_get_free_bits(struct ntfs_attr *na)
 			u8 *buf;
 			struct buffer_head *bh = sb_bread(vol->dev->d_sb, sect);
 
+			antfs_log_debug("Read sect: %lld; len: %lld",
+					(long long)sect, (long long)bh->b_size);
 			if (IS_ERR_OR_NULL(bh)) {
 				antfs_log_error
 				    ("sb_bread failed for sect %lld; run %d, "
@@ -7198,14 +7201,14 @@ s64 ntfs_attr_get_free_bits(struct ntfs_attr *na)
 				nr_free = -EIO;
 				goto out;
 			}
-			antfs_log_debug("Read sect: %lld; len: %lld",
-					(long long)sect, (long long)bh->b_size);
 			bufcnt = bh->b_size;
 			if (bufcnt > size_left)
 				bufcnt = size_left;
 
+#if ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_DBG
 			last_nr_free = nr_free;
 			bufcnt_orig = bufcnt;
+#endif
 			size_left -= bufcnt;
 
 			for (buf = bh->b_data; bufcnt; bufcnt--, buf++) {

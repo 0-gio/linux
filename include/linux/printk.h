@@ -7,10 +7,6 @@
 #include <linux/linkage.h>
 #include <linux/cache.h>
 
-#if IS_ENABLED(CONFIG_AVM_KERNEL)
-#include <linux/avm_printk.h>
-#endif
-
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
 
@@ -20,7 +16,6 @@ static inline int printk_get_level(const char *buffer)
 		switch (buffer[1]) {
 		case '0' ... '7':
 		case 'd':	/* KERN_DEFAULT */
-		case 'c':	/* KERN_CONT */
 			return buffer[1];
 		}
 	}
@@ -34,8 +29,6 @@ static inline const char *printk_skip_level(const char *buffer)
 
 	return buffer;
 }
-
-#define CONSOLE_EXT_LOG_MAX	8192
 
 /* printk's without a loglevel use this.. */
 #define MESSAGE_LOGLEVEL_DEFAULT CONFIG_MESSAGE_LOGLEVEL_DEFAULT
@@ -65,11 +58,6 @@ static inline void console_verbose(void)
 	if (console_loglevel)
 		console_loglevel = CONSOLE_LOGLEVEL_MOTORMOUTH;
 }
-
-/* strlen("ratelimit") + 1 */
-#define DEVKMSG_STR_MAX_SIZE 10
-extern char devkmsg_log_str[];
-struct ctl_table;
 
 struct va_format {
 	const char *fmt;
@@ -116,16 +104,13 @@ struct va_format {
 
 /*
  * Dummy printk for disabled debugging statements to use whilst maintaining
- * gcc's format checking.
+ * gcc's format and side-effect checking.
  */
-#define no_printk(fmt, ...)				\
-({							\
-	do {						\
-		if (0)					\
-			printk(fmt, ##__VA_ARGS__);	\
-	} while (0);					\
-	0;						\
-})
+static inline __printf(1, 2)
+int no_printk(const char *fmt __maybe_unused, ...)
+{
+	return 0;
+}
 
 #ifdef CONFIG_EARLY_PRINTK
 extern asmlinkage __printf(1, 2)
@@ -135,19 +120,7 @@ static inline __printf(1, 2) __cold
 void early_printk(const char *s, ...) { }
 #endif
 
-#ifdef CONFIG_PRINTK_NMI
-extern void printk_nmi_init(void);
-extern void printk_nmi_enter(void);
-extern void printk_nmi_exit(void);
-extern void printk_nmi_flush(void);
-extern void printk_nmi_flush_on_panic(void);
-#else
-static inline void printk_nmi_init(void) { }
-static inline void printk_nmi_enter(void) { }
-static inline void printk_nmi_exit(void) { }
-static inline void printk_nmi_flush(void) { }
-static inline void printk_nmi_flush_on_panic(void) { }
-#endif /* PRINTK_NMI */
+typedef int(*printk_func_t)(const char *fmt, va_list args);
 
 #ifdef CONFIG_PRINTK
 asmlinkage __printf(5, 0)
@@ -165,6 +138,17 @@ int printk_emit(int facility, int level,
 
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
+
+asmlinkage __printf(1, 0)
+int vprintk(const char *fmt, va_list args);
+
+#ifdef CONFIG_AVM_ENHANCED
+asmlinkage __printf(1, 2) __cold
+int printk_linux(const char *fmt, ...);
+
+extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+extern int printk_avm_console_bend(unsigned int activate);
+#endif
 
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
@@ -185,20 +169,15 @@ extern int printk_delay_msec;
 extern int dmesg_restrict;
 extern int kptr_restrict;
 
-extern int
-devkmsg_sysctl_set_loglvl(struct ctl_table *table, int write, void __user *buf,
-			  size_t *lenp, loff_t *ppos);
-
 extern void wake_up_klogd(void);
 
-struct task_struct;
 char *log_buf_addr_get(void);
 u32 log_buf_len_get(void);
 void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
-__printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
-void dump_stack_print_info(const char *log_lvl, struct task_struct *task);
-void show_regs_print_info(const char *log_lvl, struct task_struct *task);
+void dump_stack_set_arch_desc(const char *fmt, ...);
+void dump_stack_print_info(const char *log_lvl);
+void show_regs_print_info(const char *log_lvl);
 #else
 static inline __printf(1, 0)
 int vprintk(const char *s, va_list args)
@@ -212,6 +191,30 @@ int printk(const char *s, ...)
 }
 static inline __printf(1, 2) __cold
 int printk_deferred(const char *s, ...)
+{
+	return 0;
+}
+#ifdef CONFIG_AVM_ENHANCED
+static inline __printf(1, 2) __cold
+int printk_linux(const char *fmt __maybe_unused, ...)
+{
+	return 0;
+}
+static inline int printk_avm_console_bend(unsigned int activate __maybe_unused) {
+	return 0;
+}
+#endif
+
+static inline __printf(5, 0) __cold
+int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+		 const char *dict __maybe_unused, size_t dictlen __maybe_unused,
+		 const char *fmt __maybe_unused, va_list args __maybe_unused)
+{
+	return 0;
+}
+
+static inline __printf(1, 2) __cold
+int printk_sched(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
@@ -247,20 +250,38 @@ static inline void setup_log_buf(int early)
 {
 }
 
-static inline __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...)
+static inline void dump_stack_set_arch_desc(const char *fmt, ...)
 {
 }
 
-static inline void dump_stack_print_info(const char *log_lvl, struct task_struct *task)
+static inline void dump_stack_print_info(const char *log_lvl)
 {
 }
 
-static inline void show_regs_print_info(const char *log_lvl, struct task_struct *task)
+static inline void show_regs_print_info(const char *log_lvl)
 {
 }
 #endif
 
+#ifdef CONFIG_AVM_ENHANCED
+static __printf(1, 2)
+int _printk(const char *fmt, ...) __attribute__((weakref("printk")))
+__attribute__((deprecated("Neuer Name 'printk()'")));
+
+static __printf(1, 2)
+int __printk(const char *fmt, ...) __attribute__((weakref("printk_linux")))
+__attribute__((deprecated("Neuer Name 'printk_linux()'")));
+#endif
+
 extern asmlinkage void dump_stack(void) __cold;
+
+#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+/* extra ratelimit state for bcm_printk() and blog_dump() debugs. */
+extern int __bcm_printk_ratelimit(const char *func);
+#define bcm_printk_ratelimit() __bcm_printk_ratelimit(__func__)
+
+extern int bcm_printk(const char *fmt, ...);
+#endif
 
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt
@@ -304,11 +325,10 @@ extern asmlinkage void dump_stack(void) __cold;
 	no_printk(KERN_DEBUG pr_fmt(fmt), ##__VA_ARGS__)
 #endif
 
+#include <linux/dynamic_debug.h>
 
 /* If you are writing a driver, please use dev_dbg instead */
 #if defined(CONFIG_DYNAMIC_DEBUG)
-#include <linux/dynamic_debug.h>
-
 /* dynamic_pr_debug() uses pr_fmt() internally so we don't need it here */
 #define pr_debug(fmt, ...) \
 	dynamic_pr_debug(fmt, ##__VA_ARGS__)
@@ -328,24 +348,20 @@ extern asmlinkage void dump_stack(void) __cold;
 #define printk_once(fmt, ...)					\
 ({								\
 	static bool __print_once __read_mostly;			\
-	bool __ret_print_once = !__print_once;			\
 								\
 	if (!__print_once) {					\
 		__print_once = true;				\
 		printk(fmt, ##__VA_ARGS__);			\
 	}							\
-	unlikely(__ret_print_once);				\
 })
 #define printk_deferred_once(fmt, ...)				\
 ({								\
 	static bool __print_once __read_mostly;			\
-	bool __ret_print_once = !__print_once;			\
 								\
 	if (!__print_once) {					\
 		__print_once = true;				\
 		printk_deferred(fmt, ##__VA_ARGS__);		\
 	}							\
-	unlikely(__ret_print_once);				\
 })
 #else
 #define printk_once(fmt, ...)					\
@@ -439,10 +455,10 @@ do {									\
 	static DEFINE_RATELIMIT_STATE(_rs,				\
 				      DEFAULT_RATELIMIT_INTERVAL,	\
 				      DEFAULT_RATELIMIT_BURST);		\
-	DEFINE_DYNAMIC_DEBUG_METADATA(descriptor, pr_fmt(fmt));		\
+	DEFINE_DYNAMIC_DEBUG_METADATA(descriptor, fmt);			\
 	if (unlikely(descriptor.flags & _DPRINTK_FLAGS_PRINT) &&	\
 	    __ratelimit(&_rs))						\
-		__dynamic_pr_debug(&descriptor, pr_fmt(fmt), ##__VA_ARGS__);	\
+		__dynamic_pr_debug(&descriptor, fmt, ##__VA_ARGS__);	\
 } while (0)
 #elif defined(DEBUG)
 #define pr_debug_ratelimited(fmt, ...)					\
@@ -491,17 +507,11 @@ static inline void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
 			     groupsize, buf, len, ascii)	\
 	dynamic_hex_dump(prefix_str, prefix_type, rowsize,	\
 			 groupsize, buf, len, ascii)
-#elif defined(DEBUG)
+#else
 #define print_hex_dump_debug(prefix_str, prefix_type, rowsize,		\
 			     groupsize, buf, len, ascii)		\
 	print_hex_dump(KERN_DEBUG, prefix_str, prefix_type, rowsize,	\
 		       groupsize, buf, len, ascii)
-#else
-static inline void print_hex_dump_debug(const char *prefix_str, int prefix_type,
-					int rowsize, int groupsize,
-					const void *buf, size_t len, bool ascii)
-{
-}
-#endif
+#endif /* defined(CONFIG_DYNAMIC_DEBUG) */
 
 #endif

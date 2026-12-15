@@ -22,26 +22,17 @@
 		 PowerManagmentRegister
 		 PowerManagmentRelease
  */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
-#include <avm/power/power.h>
+#include <linux/avm_power.h>
 #include <linux/sched.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
 #include <linux/simple_proc.h>
-#endif
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
-#pragma GCC pop_options
-
 #include "avm_power.h"
 
 #if defined(CONFIG_AVM_IPI_YIELD)
@@ -768,7 +759,6 @@ static struct _pmri_proc_list {
 	pmri_proc_entry(powerdevice_lte,         FMODE_READ,               "%u mW "),
 	pmri_proc_entry(powerdevice_loadrate2,   FMODE_READ,               "%u %% "),
 	pmri_proc_entry(powerdevice_dvbc,        FMODE_READ,               "%u %% "),
-	pmri_proc_entry(powerdevice_plc,         FMODE_READ | FMODE_WRITE, "%u %% "),
 };
 
 

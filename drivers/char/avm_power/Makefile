@@ -5,7 +5,7 @@
 #####################################################################################
 
 #EXTRA_CFLAGS	+= -g -ggdb -O1
-EXTRA_CFLAGS   += -Wall -Wextra
+EXTRA_CFLAGS	+= -Wall -Wextra
 
 obj-$(CONFIG_AVM_POWER) += avm_power.o
 

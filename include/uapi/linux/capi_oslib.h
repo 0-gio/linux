@@ -1,5 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/capi_oslib/oslib.h>
-#else
-#include <avm/capi_oslib/oslib.h>
-#endif
+../../../drivers/isdn/capi_oslib/linux_capi_oslib.h

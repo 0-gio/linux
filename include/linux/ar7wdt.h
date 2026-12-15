@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/watchdog/watchdog.h>
-#endif
+../../drivers/char/avm_new/linux_ar7wdt.h

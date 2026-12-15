@@ -11,10 +11,6 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
- * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation
- */
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -28,9 +24,13 @@
 #include <linux/slab.h>
 #include <net/sock.h>
 #include <linux/if_vlan.h>
-#include <net/switchdev.h>
 
 #include "br_private.h"
+
+#if defined(CONFIG_BCM_KF_RUNNER) && (defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE))
+#include "br_fp.h"
+#include "br_fp_hooks.h"
+#endif
 
 /*
  * Determine initial path cost based on speed.
@@ -40,10 +40,10 @@
  */
 static int port_cost(struct net_device *dev)
 {
-	struct ethtool_link_ksettings ecmd;
+	struct ethtool_cmd ecmd;
 
-	if (!__ethtool_get_link_ksettings(dev, &ecmd)) {
-		switch (ecmd.base.speed) {
+	if (!__ethtool_get_settings(dev, &ecmd)) {
+		switch (ethtool_cmd_speed(&ecmd)) {
 		case SPEED_10000:
 			return 2;
 		case SPEED_1000:
@@ -227,31 +227,6 @@ static void destroy_nbp_rcu(struct rcu_head *head)
 	destroy_nbp(p);
 }
 
-static unsigned get_max_headroom(struct net_bridge *br)
-{
-	unsigned max_headroom = 0;
-	struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		unsigned dev_headroom = netdev_get_fwd_headroom(p->dev);
-
-		if (dev_headroom > max_headroom)
-			max_headroom = dev_headroom;
-	}
-
-	return max_headroom;
-}
-
-static void update_headroom(struct net_bridge *br, int new_hr)
-{
-	struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list)
-		netdev_set_rx_headroom(p->dev, new_hr);
-
-	br->dev->needed_headroom = new_hr;
-}
-
 /* Delete port(interface) from bridge is done in two steps.
  * via RCU. First step, marks device as down. That deletes
  * all the timers and stops new packets from flowing through.
@@ -266,28 +241,30 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	br_mcast_port_cleanup(p);
-#endif
 	sysfs_remove_link(br->ifobj, p->dev->name);
 
 	nbp_delete_promisc(p);
 
 	spin_lock_bh(&br->lock);
+#if defined(CONFIG_BCM_KF_BRIDGE_STP)
+	if (br->stp_enabled)
+		br_stp_off_port(p);
+	else
+		br_stp_disable_port(p);
+#else
 	br_stp_disable_port(p);
+#endif
 	spin_unlock_bh(&br->lock);
 
 	br_ifinfo_notify(RTM_DELLINK, p);
-
 	list_del_rcu(&p->list);
-	if (netdev_get_fwd_headroom(dev) == br->dev->needed_headroom)
-		update_headroom(br, get_max_headroom(br));
-	netdev_reset_rx_headroom(dev);
+
+#if defined(CONFIG_BCM_KF_INTF_BRG) && defined(CONFIG_BCM_INTF_BRG_ENABLED)
+	br_port_num_dec(br, p);
+#endif /* CONFIG_BCM_KF_INTF_BRG && CONFIG_BCM_INTF_BRG_ENABLED */
 
 	nbp_vlan_flush(p);
-	br_fdb_delete_by_port(br, p, 0, 1);
-	switchdev_deferred_process();
-
+	br_fdb_delete_by_port(br, p, 1);
 	nbp_update_port_count(br);
 
 	netdev_upper_dev_unlink(dev, br->dev);
@@ -316,10 +293,9 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 		del_nbp(p);
 	}
 
-	br_fdb_delete_by_port(br, NULL, 0, 1);
+	br_fdb_delete_by_port(br, NULL, 1);
 
 	br_vlan_flush(br);
-	br_multicast_dev_del(br);
 	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
@@ -352,8 +328,8 @@ static int find_portno(struct net_bridge *br)
 static struct net_bridge_port *new_nbp(struct net_bridge *br,
 				       struct net_device *dev)
 {
+	int index;
 	struct net_bridge_port *p;
-	int index, err;
 
 	index = find_portno(br);
 	if (index < 0)
@@ -369,21 +345,22 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->path_cost = port_cost(dev);
 	p->priority = 0x8000 >> BR_PORT_BITS;
 	p->port_no = index;
-	p->flags = BR_LEARNING | BR_FLOOD | BR_MCAST_FLOOD;
+	p->flags = BR_LEARNING | BR_FLOOD;
 	br_init_port(p);
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	br_mcast_port_init(p);
-	spin_lock_init(&p->mghash_lock);
-#endif
 	br_set_state(p, BR_STATE_DISABLED);
-	br_stp_port_timer_init(p);
-	err = br_multicast_add_port(p);
-	if (err) {
-		dev_put(dev);
-		kfree(p);
-		p = ERR_PTR(err);
-	}
 
+#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
+	p->min_port_fdb_entries = 0;
+	p->max_port_fdb_entries = 0;
+	p->num_port_fdb_entries = 0;
+#endif
+
+	br_stp_port_timer_init(p);
+	br_multicast_add_port(p);
+
+#if defined(CONFIG_BCM_KF_BRIDGE_STP)
+	br_stp_notify_state_port(p);
+#endif
 	return p;
 }
 
@@ -435,45 +412,22 @@ int br_del_bridge(struct net *net, const char *name)
 }
 
 /* MTU of the bridge pseudo-device: ETH_DATA_LEN or the minimum of the ports */
-static int br_mtu_min(const struct net_bridge *br)
+int br_min_mtu(const struct net_bridge *br)
 {
 	const struct net_bridge_port *p;
-	int ret_mtu = 0;
+	int mtu = 0;
 
-	list_for_each_entry(p, &br->port_list, list)
-		if (!ret_mtu || ret_mtu > p->dev->mtu)
-			ret_mtu = p->dev->mtu;
-
-	return ret_mtu ? ret_mtu : ETH_DATA_LEN;
-}
-
-void br_mtu_auto_adjust(struct net_bridge *br)
-{
 	ASSERT_RTNL();
 
-	/* if the bridge MTU was manually configured don't mess with it */
-	if (br->mtu_set_by_user)
-		return;
-
-	/* change to the minimum MTU and clear the flag which was set by
-	 * the bridge ndo_change_mtu callback
-	 */
-	dev_set_mtu(br->dev, br_mtu_min(br));
-	br->mtu_set_by_user = false;
-}
-
-static void br_set_gso_limits(struct net_bridge *br)
-{
-	unsigned int gso_max_size = GSO_MAX_SIZE;
-	u16 gso_max_segs = GSO_MAX_SEGS;
-	const struct net_bridge_port *p;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		gso_max_size = min(gso_max_size, p->dev->gso_max_size);
-		gso_max_segs = min(gso_max_segs, p->dev->gso_max_segs);
+	if (list_empty(&br->port_list))
+		mtu = ETH_DATA_LEN;
+	else {
+		list_for_each_entry(p, &br->port_list, list) {
+			if (!mtu  || p->dev->mtu < mtu)
+				mtu = p->dev->mtu;
+		}
 	}
-	br->dev->gso_max_size = gso_max_size;
-	br->dev->gso_max_segs = gso_max_segs;
+	return mtu;
 }
 
 /*
@@ -497,6 +451,10 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 	}
 	features = netdev_add_tso_features(features, mask);
 
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	features |= NETIF_F_EXTSTATS;
+#endif
+
 	return features;
 }
 
@@ -505,7 +463,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
-	unsigned br_hr, dev_hr;
 	bool changed_addr;
 
 	/* Don't allow bridging non-ethernet like devices, or DSA-enabled
@@ -524,8 +481,8 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit)
 		return -ELOOP;
 
-	/* Device has master upper dev */
-	if (netdev_master_upper_dev_get(dev))
+	/* Device is already being bridged */
+	if (br_port_exists(dev))
 		return -EBUSY;
 
 	/* No bridging devices that dislike that (e.g. wireless) */
@@ -539,15 +496,13 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	call_netdevice_notifiers(NETDEV_JOIN, dev);
 
 	err = dev_set_allmulti(dev, 1);
-	if (err) {
-		kfree(p);	/* kobject not yet init'd, manually free */
-		goto err1;
-	}
+	if (err)
+		goto put_back;
 
 	err = kobject_init_and_add(&p->kobj, &brport_ktype, &(dev->dev.kobj),
 				   SYSFS_BRIDGE_PORT_ATTR);
 	if (err)
-		goto err2;
+		goto err1;
 
 	err = br_sysfs_addif(p);
 	if (err)
@@ -563,13 +518,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	dev->priv_flags |= IFF_BRIDGE_PORT;
 
-	err = netdev_master_upper_dev_link(dev, br->dev, NULL, NULL);
+	err = netdev_master_upper_dev_link(dev, br->dev);
 	if (err)
 		goto err5;
-
-	err = nbp_switchdev_mark_set(p);
-	if (err)
-		goto err6;
 
 	dev_disable_lro(dev);
 
@@ -579,21 +530,18 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	netdev_update_features(br->dev);
 
-	br_hr = br->dev->needed_headroom;
-	dev_hr = netdev_get_fwd_headroom(dev);
-	if (br_hr < dev_hr)
-		update_headroom(br, dev_hr);
-	else
-		netdev_set_rx_headroom(dev, br_hr);
+#if defined(CONFIG_BCM_KF_INTF_BRG) && defined(CONFIG_BCM_INTF_BRG_ENABLED)
+	br_port_num_inc(br, p);
+#endif /* CONFIG_BCM_KF_INTF_BRG && CONFIG_BCM_INTF_BRG_ENABLED */
+
+	if (br->dev->needed_headroom < dev->needed_headroom)
+		br->dev->needed_headroom = dev->needed_headroom;
 
 	if (br_fdb_insert(br, p, dev->dev_addr, 0))
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
 
-	err = nbp_vlan_init(p);
-	if (err) {
+	if (nbp_vlan_init(p))
 		netdev_err(dev, "failed to initialize vlan filtering on this port\n");
-		goto err7;
-	}
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);
@@ -608,22 +556,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
-	br_mtu_auto_adjust(br);
-	br_set_gso_limits(br);
+#if defined(CONFIG_BCM_KF_RUNNER) && (defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE))
+		br_fp_hook(BR_FP_PORT_ADD, br, dev);
+#endif
+
+	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-		br_ifinfo_notify(RTM_NEWLINK, p);
-#endif
 	return 0;
 
-err7:
-	list_del_rcu(&p->list);
-	br_fdb_delete_by_port(br, p, 0, 1);
-	nbp_update_port_count(br);
-err6:
-	netdev_upper_dev_unlink(dev, br->dev);
 err5:
 	dev->priv_flags &= ~IFF_BRIDGE_PORT;
 	netdev_rx_handler_unregister(dev);
@@ -633,9 +575,12 @@ err3:
 	sysfs_remove_link(br->ifobj, p->dev->name);
 err2:
 	kobject_put(&p->kobj);
-	dev_set_allmulti(dev, -1);
+	p = NULL; /* kobject_put frees */
 err1:
+	dev_set_allmulti(dev, -1);
+put_back:
 	dev_put(dev);
+	kfree(p);
 	return err;
 }
 
@@ -649,14 +594,22 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (!p || p->br != br)
 		return -EINVAL;
 
+#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
+	/* Disable min limit per port in advance */
+	(void)br_set_fdb_limit(br, p, 1, 1, 0);
+#endif
+
+#if defined(CONFIG_BCM_KF_RUNNER) && (defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE))
+	br_fp_hook(BR_FP_PORT_REMOVE, br, dev);
+#endif
+
 	/* Since more than one interface can be attached to a bridge,
 	 * there still maybe an alternate path for netconsole to use;
 	 * therefore there is no reason for a NETDEV_RELEASE event.
 	 */
 	del_nbp(p);
 
-	br_mtu_auto_adjust(br);
-	br_set_gso_limits(br);
+	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);

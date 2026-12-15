@@ -114,7 +114,7 @@ static ssize_t show_label(struct device *dev, struct device_attribute *devattr,
 	return sprintf(buf, "%s\n", sdata->label);
 }
 
-static int get_logical_cpu(int hwcpu)
+static int __init get_logical_cpu(int hwcpu)
 {
 	int cpu;
 
@@ -125,8 +125,9 @@ static int get_logical_cpu(int hwcpu)
 	return -ENOENT;
 }
 
-static void make_sensor_label(struct device_node *np,
-			      struct sensor_data *sdata, const char *label)
+static void __init make_sensor_label(struct device_node *np,
+				     struct sensor_data *sdata,
+				     const char *label)
 {
 	u32 id;
 	size_t n;
@@ -142,11 +143,13 @@ static void make_sensor_label(struct device_node *np,
 		if (cpuid >= 0)
 			/*
 			 * The digital thermal sensors are associated
-			 * with a core.
+			 * with a core. Let's print out the range of
+			 * cpu ids corresponding to the hardware
+			 * threads of the core.
 			 */
 			n += snprintf(sdata->label + n,
-				      sizeof(sdata->label) - n, " %d",
-				      cpuid);
+				      sizeof(sdata->label) - n, " %d-%d",
+				      cpuid, cpuid + threads_per_core - 1);
 		else
 			n += snprintf(sdata->label + n,
 				      sizeof(sdata->label) - n, " phy%d", id);
@@ -471,18 +474,11 @@ static const struct platform_device_id opal_sensor_driver_ids[] = {
 };
 MODULE_DEVICE_TABLE(platform, opal_sensor_driver_ids);
 
-static const struct of_device_id opal_sensor_match[] = {
-	{ .compatible	= "ibm,opal-sensor" },
-	{ },
-};
-MODULE_DEVICE_TABLE(of, opal_sensor_match);
-
 static struct platform_driver ibmpowernv_driver = {
 	.probe		= ibmpowernv_probe,
 	.id_table	= opal_sensor_driver_ids,
 	.driver		= {
 		.name	= DRVNAME,
-		.of_match_table	= opal_sensor_match,
 	},
 };
 

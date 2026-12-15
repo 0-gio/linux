@@ -16,9 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 
 #include <linux/version.h>
 #include <linux/module.h>
@@ -34,21 +31,14 @@
 #include <linux/fs.h>
 #include <asm/io.h>
 #include <linux/file.h>
-#include <avm/power/power.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
+#include <linux/avm_power.h>
 #include <linux/avm_event.h>
-#endif
 #include <linux/netdevice.h>
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>
 #include <linux/completion.h>
 #include <linux/kthread.h>
-
-#pragma GCC pop_options
-
 #include "wyatt_earp.h"
 #include "avm_power.h"
 
@@ -151,7 +141,6 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info)
 	int rate_usbhostcum = 0;
 	int rate_ltecum = 0;
 	int rate_dvbccum = 0;
-	int rate_plccum = 0;
 	int rate_temp = 0;
 	signed char min_temp, max_temp;
 
@@ -177,11 +166,10 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info)
 			pcum->rate_ab           =  PM_CALC_SUM(pcum->rate_ab,     pm_info->stat.rate_abact,     tail_messure);
 			pcum->rate_dect         =  PM_CALC_SUM(pcum->rate_dect,   pm_info->stat.rate_dectact,   tail_messure);
 			pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact, tail_messure);
-			pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost, pm_info->stat.rate_usbhostact,   tail_messure);
+			pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost,    pm_info->stat.rate_usbhostact,   tail_messure);
 			pcum->rate_lte          =  PM_CALC_SUM(pcum->rate_lte,    pm_info->stat.rate_lteact,   tail_messure);
 			pcum->rate_dvbc         =  PM_CALC_SUM(pcum->rate_dvbc,   pm_info->stat.rate_dvbcact,  tail_messure);
-			pcum->rate_plc          =  PM_CALC_SUM(pcum->rate_plc,    pm_info->stat.rate_plcact,   tail_messure);
-			pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp,   pm_info->stat.act_temperature,   tail_messure);
+			pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp, pm_info->stat.act_temperature,   tail_messure);
 
 			if (pcum->min_temp > pm_info->stat.act_temperature) {
 				pcum->min_temp = pm_info->stat.act_temperature;
@@ -221,7 +209,6 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info)
 			rate_usbhostcum += pcum->rate_usbhost;
 			rate_ltecum     += pcum->rate_lte;
 			rate_dvbccum    += pcum->rate_dvbc;
-			rate_plccum     += pcum->rate_plc;
 			rate_temp       += pcum->rate_temp;
 			if (min_temp > pcum->min_temp) {
 				min_temp = pcum->min_temp;
@@ -245,7 +232,6 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info)
 		pm_info->stat.rate_usbhostcum    = (unsigned char)min(100, rate_usbhostcum / intervall);  /*--- kumulierter Verbrauch USB-Host in Prozent ---*/
 		pm_info->stat.rate_ltecum        = (unsigned char)min(100, rate_ltecum     / intervall);  /*--- kumulierter Verbrauch LTE in Prozent ---*/
 		pm_info->stat.rate_dvbccum       = (unsigned char)min(100, rate_dvbccum    / intervall);  /*--- kumulierter Verbrauch DVB-C in Prozent ---*/
-		pm_info->stat.rate_plccum        = (unsigned char)min(100, rate_plccum     / intervall);  /*--- kumulierter Verbrauch PLC in Prozent ---*/
 		pm_info->stat.avg_temperature    = rate_temp / intervall;
 		pm_info->stat.min_temperature    = min_temp;
 		pm_info->stat.max_temperature    = max_temp;
@@ -425,10 +411,9 @@ static int pm_ressourceinfo_thread(void *data)
 				usbmwatt = 100;
 			}
 		}
-		pm_info->stat.rate_usbhostact   = (unsigned char) usbmwatt;
-		pm_info->stat.usb_status        = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
-		pm_info->stat.rate_dvbcact      = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dvbc].power_rate);                /*--- aktueller Verbrauch DVBC Prozent ---*/
-		pm_info->stat.rate_plcact       = PM_GET_RATE(pm_info->deviceinfo[powerdevice_plc].power_rate);                /*--- aktueller Verbrauch PLC Prozent ---*/
+		pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
+		pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
+		pm_info->stat.rate_dvbcact       = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dvbc].power_rate);                /*--- aktueller Verbrauch DVBC Prozent ---*/
 
 		normmwatt = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_lte]);
 		if (normmwatt) {
@@ -443,7 +428,7 @@ static int pm_ressourceinfo_thread(void *data)
 		}
 		pm_info->stat.rate_lteact = rate; /*--- aktueller Verbrauch LTE in Prozent ---*/
 		if (avm_power_disp_loadrate & 0x20) {
-			pr_info("SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x LTE:%d(%d) DVBC:%d(%d) PLC:%d(%d) TEMP(%d, %d min %d max %d) want:%d\n",
+			pr_info("SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x LTE:%d(%d) DVBC:%d(%d) TEMP(%d, %d min %d max %d) want:%d\n",
 				 pm_info->stat.rate_sumact,     pm_info->stat.rate_sumcum,
 				 pm_info->stat.rate_systemact,  pm_info->stat.rate_systemcum, pm_info->stat.system_status,
 				 pm_info->stat.rate_dspact,     pm_info->stat.rate_dspcum,
@@ -455,7 +440,6 @@ static int pm_ressourceinfo_thread(void *data)
 				 pm_info->stat.rate_usbhostact, pm_info->stat.rate_usbhostcum, pm_info->stat.usb_status,
 				 pm_info->stat.rate_lteact,     pm_info->stat.rate_ltecum,
 				 pm_info->stat.rate_dvbcact,    pm_info->stat.rate_dvbccum,
-				 pm_info->stat.rate_plcact,     pm_info->stat.rate_plccum,
 				 pm_info->stat.act_temperature, pm_info->stat.avg_temperature, pm_info->stat.min_temperature, pm_info->stat.max_temperature,
 				 avm_event_source_check_id(pm_info->event_handle, avm_event_id_pm_ressourceinfo_status)
 			  );
@@ -598,8 +582,8 @@ void pm_ressourceinfo_scriptparse(char *line)
 		}
 		mWatt = PM_GET_NORM_MWATT(df);
 		pr_info("[avm_power]%s: %s: norm_power_rate=%d act_rate=%d mul=%d div=%d offset=%d NormP=%d mW -> SumNormP=%d mW\n",
-			__func__, pm_name_device(device), df->norm_power_rate, df->power_rate,
-			df->multiplier, df->divider, df->offset, mWatt, SumNorm_mWatt);
+				__func__, pm_name_device(device), df->norm_power_rate, df->power_rate,
+				df->multiplier, df->divider, df->offset, mWatt, SumNorm_mWatt);
 		pm_ressourceinfo.NormP = SumNorm_mWatt;
 	} else {
 		DEB_ERR("[avm_power]%s: warning divider is zero '%s'\n", __func__, line);

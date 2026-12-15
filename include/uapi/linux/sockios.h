@@ -27,7 +27,7 @@
 /* Routing table calls. */
 #define SIOCADDRT	0x890B		/* add routing table entry	*/
 #define SIOCDELRT	0x890C		/* delete routing table entry	*/
-#define SIOCRTMSG	0x890D		/* unused			*/
+#define SIOCRTMSG	0x890D		/* call to routing system	*/
 
 /* Socket configuration controls. */
 #define SIOCGIFNAME	0x8910		/* get iface name		*/
@@ -124,20 +124,25 @@
 #define SIOCBRADDIF	0x89a2		/* add interface to bridge      */
 #define SIOCBRDELIF	0x89a3		/* remove interface from bridge */
 
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-/* bridge snooping */
-#define SIOCBRADDMGREC     0x89ab
-#define SIOCBRDELMGREC     0x89ac
-#define SIOCBRSETROUTERPORT    0x89ad
-#endif
-
 /* hardware time stamping: parameters in linux/net_tstamp.h */
 #define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
 #define SIOCGHWTSTAMP	0x89b1		/* get config			*/
 
+#if !defined(CONFIG_BCM_IN_KERNEL) || defined(CONFIG_BCM_KF_MISC_IOCTLS) || defined(CONFIG_BCM_KF_WANDEV)
+/***********************BRCM global ioctl calls*****************************/
+#define SIOC_BRCM_GLOBAL_BASE    0x89c0
+#endif
+#if !defined(CONFIG_BCM_IN_KERNEL) || defined(CONFIG_BCM_KF_MISC_IOCTLS)
+#define SIOCGIFTRANSSTART  (SIOC_BRCM_GLOBAL_BASE+0)    /* Used by SNMP */
+#define SIOCCIFSTATS       (SIOC_BRCM_GLOBAL_BASE+1)    /* Clear stats of a device */
+#endif
+#if !defined(CONFIG_BCM_IN_KERNEL) || defined(CONFIG_BCM_KF_WANDEV)
+#define SIOCDEVISWANDEV    (SIOC_BRCM_GLOBAL_BASE+2)
+#endif
+
 /* applicaton mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
-#define SIOCSET_TC_INDEX	0x89d0	/* set tc_index for socket */
-#define SIOCGET_TC_INDEX	0x89d1	/* get tc_index for socket */
+#define SIOCSET_TC_INDEX    0x89d0  /* set tc_index for socket */
+#define SIOCGET_TC_INDEX    0x89d1  /* get tc_index for socket */
 
 /* Device private ioctl calls */
 

@@ -24,17 +24,13 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
 #include <linux/sched.h>
 #include <linux/err.h>
 #include <linux/slab.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
 #include <linux/list.h>

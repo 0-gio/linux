@@ -9,6 +9,7 @@ obj-$(CONFIG_ATARI_DSP56K)	+= dsp56k.o
 obj-$(CONFIG_VIRTIO_CONSOLE)	+= virtio_console.o
 obj-$(CONFIG_RAW_DRIVER)	+= raw.o
 obj-$(CONFIG_SGI_SNSC)		+= snsc.o snsc_event.o
+obj-$(CONFIG_MSM_SMD_PKT)	+= msm_smd_pkt.o
 obj-$(CONFIG_MSPEC)		+= mspec.o
 obj-$(CONFIG_MMTIMER)		+= mmtimer.o
 obj-$(CONFIG_UV_MMTIMER)	+= uv_mmtimer.o
@@ -25,6 +26,7 @@ obj-$(CONFIG_APPLICOM)		+= applicom.o
 obj-$(CONFIG_SONYPI)		+= sonypi.o
 obj-$(CONFIG_RTC)		+= rtc.o
 obj-$(CONFIG_HPET)		+= hpet.o
+obj-$(CONFIG_GEN_RTC)		+= genrtc.o
 obj-$(CONFIG_EFI_RTC)		+= efirtc.o
 obj-$(CONFIG_DS1302)		+= ds1302.o
 obj-$(CONFIG_XILINX_HWICAP)	+= xilinx_hwicap/
@@ -34,6 +36,7 @@ else
   obj-$(CONFIG_NVRAM)	+= nvram.o
 endif
 obj-$(CONFIG_TOSHIBA)		+= toshiba.o
+obj-$(CONFIG_I8K)		+= i8k.o
 obj-$(CONFIG_DS1620)		+= ds1620.o
 obj-$(CONFIG_HW_RANDOM)		+= hw_random/
 obj-$(CONFIG_PPDEV)		+= ppdev.o
@@ -50,6 +53,18 @@ obj-y				+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+# AVM SAMMEL Beginn
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
+# AVM SAMMEL Ende
+obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
+
+# AVM TFFS Beginn
+obj-$(CONFIG_TFFS)		+= tffs/
+# AVM TFFS Ende
+obj-$(CONFIG_UBIK2)		+= ubik2/
+obj-$(CONFIG_AVM_DECT_IO)		+= dect_io/
+
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
@@ -59,12 +74,3 @@ js-rtc-y = rtc.o
 
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
-obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
-
-obj-$(CONFIG_TFFS)		+= tffs/
-obj-$(CONFIG_AVM_PIGLET_NOEMIF)	+= Piglet_noemif/
-obj-$(CONFIG_AVM_SAMMEL)        += avm_new/
-obj-$(CONFIG_AVM_POWER)         += avm_power/
-obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
-obj-$(CONFIG_UBIK2)		+= ubik2/
-obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/

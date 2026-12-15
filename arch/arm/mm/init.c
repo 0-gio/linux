@@ -22,7 +22,6 @@
 #include <linux/memblock.h>
 #include <linux/dma-contiguous.h>
 #include <linux/sizes.h>
-#include <linux/stop_machine.h>
 
 #include <asm/cp15.h>
 #include <asm/mach-types.h>
@@ -122,6 +121,30 @@ static void __init arm_adjust_dma_zone(unsigned long *size, unsigned long *hole,
 }
 #endif
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+static void __init arm_adjust_acp_zone(unsigned long *size, unsigned long *hole)
+{
+	unsigned long total_size = size[ZONE_NORMAL];
+#ifndef CONFIG_ZONE_DMA
+	total_size += size[0];
+#endif
+	
+	if (total_size <= (CONFIG_BCM_ACP_MEM_SIZE << (20 - PAGE_SHIFT)))
+		return;
+
+#ifdef CONFIG_ZONE_DMA
+	size[ZONE_NORMAL] -= CONFIG_BCM_ACP_MEM_SIZE << (20 - PAGE_SHIFT);
+#else
+	size[ZONE_NORMAL] = size[0] - (CONFIG_BCM_ACP_MEM_SIZE << (20 - PAGE_SHIFT));
+#endif
+	size[ZONE_ACP] = CONFIG_BCM_ACP_MEM_SIZE << (20 - PAGE_SHIFT);
+#ifndef CONFIG_ZONE_DMA
+	hole[ZONE_NORMAL] = hole[0];
+#endif
+	hole[ZONE_ACP] = 0;
+}
+#endif
+
 void __init setup_dma_zone(const struct machine_desc *mdesc)
 {
 #ifdef CONFIG_ZONE_DMA
@@ -186,18 +209,17 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 			arm_dma_zone_size >> PAGE_SHIFT);
 #endif
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+	arm_adjust_acp_zone(zone_size, zhole_size);
+#endif
+
 	free_area_init_node(0, zone_size, min, zhole_size);
 }
 
 #ifdef CONFIG_HAVE_ARCH_PFN_VALID
 int pfn_valid(unsigned long pfn)
 {
-	phys_addr_t addr = __pfn_to_phys(pfn);
-
-	if (__phys_to_pfn(addr) != pfn)
-		return 0;
-
-	return memblock_is_map_memory(__pfn_to_phys(pfn));
+	return memblock_is_memory(__pfn_to_phys(pfn));
 }
 EXPORT_SYMBOL(pfn_valid);
 #endif
@@ -274,7 +296,6 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 	if (mdesc->reserve)
 		mdesc->reserve();
 
-	early_init_fdt_reserve_self();
 	early_init_fdt_scan_reserved_mem();
 
 	/* reserve memory for DMA contiguous allocations */
@@ -438,9 +459,6 @@ static void __init free_highpages(void)
 		if (end <= max_low)
 			continue;
 
-		if (memblock_is_nomap(mem))
-			continue;
-
 		/* Truncate partial highmem entries */
 		if (start < max_low)
 			start = max_low;
@@ -577,9 +595,8 @@ void __init mem_init(void)
 	}
 }
 
-#ifdef CONFIG_DEBUG_RODATA
+#ifdef CONFIG_ARM_KERNMEM_PERMS
 struct section_perm {
-	const char *name;
 	unsigned long start;
 	unsigned long end;
 	pmdval_t mask;
@@ -587,13 +604,9 @@ struct section_perm {
 	pmdval_t clear;
 };
 
-/* First section-aligned location at or after __start_rodata. */
-extern char __start_rodata_section_aligned[];
-
 static struct section_perm nx_perms[] = {
 	/* Make pages tables, etc before _stext RW (set NX). */
 	{
-		.name	= "pre-text NX",
 		.start	= PAGE_OFFSET,
 		.end	= (unsigned long)_stext,
 		.mask	= ~PMD_SECT_XN,
@@ -601,31 +614,31 @@ static struct section_perm nx_perms[] = {
 	},
 	/* Make init RW (set NX). */
 	{
-		.name	= "init NX",
 		.start	= (unsigned long)__init_begin,
 		.end	= (unsigned long)_sdata,
 		.mask	= ~PMD_SECT_XN,
 		.prot	= PMD_SECT_XN,
 	},
+#ifdef CONFIG_DEBUG_RODATA
 	/* Make rodata NX (set RO in ro_perms below). */
 	{
-		.name	= "rodata NX",
-		.start  = (unsigned long)__start_rodata_section_aligned,
+		.start  = (unsigned long)__start_rodata,
 		.end    = (unsigned long)__init_begin,
 		.mask   = ~PMD_SECT_XN,
 		.prot   = PMD_SECT_XN,
 	},
+#endif
 };
 
+#ifdef CONFIG_DEBUG_RODATA
 static struct section_perm ro_perms[] = {
 	/* Make kernel code and rodata RX (set RO). */
 	{
-		.name	= "text/rodata RO",
 		.start  = (unsigned long)_stext,
 		.end    = (unsigned long)__init_begin,
 #ifdef CONFIG_ARM_LPAE
-		.mask   = ~(L_PMD_SECT_RDONLY | PMD_SECT_AP2),
-		.prot   = L_PMD_SECT_RDONLY | PMD_SECT_AP2,
+		.mask   = ~L_PMD_SECT_RDONLY,
+		.prot   = L_PMD_SECT_RDONLY,
 #else
 		.mask   = ~(PMD_SECT_APX | PMD_SECT_AP_WRITE),
 		.prot   = PMD_SECT_APX | PMD_SECT_AP_WRITE,
@@ -633,6 +646,7 @@ static struct section_perm ro_perms[] = {
 #endif
 	},
 };
+#endif
 
 /*
  * Updates section permissions only for the current mm (sections are
@@ -640,10 +654,12 @@ static struct section_perm ro_perms[] = {
  * safe to be called with preemption disabled, as under stop_machine().
  */
 static inline void section_update(unsigned long addr, pmdval_t mask,
-				  pmdval_t prot, struct mm_struct *mm)
+				  pmdval_t prot)
 {
+	struct mm_struct *mm;
 	pmd_t *pmd;
 
+	mm = current->active_mm;
 	pmd = pmd_offset(pud_offset(pgd_offset(mm, addr), addr), addr);
 
 #ifdef CONFIG_ARM_LPAE
@@ -667,96 +683,55 @@ static inline bool arch_has_strict_perms(void)
 	return !!(get_cr() & CR_XP);
 }
 
-void set_section_perms(struct section_perm *perms, int n, bool set,
-			struct mm_struct *mm)
-{
-	size_t i;
-	unsigned long addr;
-
-	if (!arch_has_strict_perms())
-		return;
-
-	for (i = 0; i < n; i++) {
-		if (!IS_ALIGNED(perms[i].start, SECTION_SIZE) ||
-		    !IS_ALIGNED(perms[i].end, SECTION_SIZE)) {
-			pr_err("BUG: %s section %lx-%lx not aligned to %lx\n",
-				perms[i].name, perms[i].start, perms[i].end,
-				SECTION_SIZE);
-			continue;
-		}
-
-		for (addr = perms[i].start;
-		     addr < perms[i].end;
-		     addr += SECTION_SIZE)
-			section_update(addr, perms[i].mask,
-				set ? perms[i].prot : perms[i].clear, mm);
-	}
-
+#define set_section_perms(perms, field)	{				\
+	size_t i;							\
+	unsigned long addr;						\
+									\
+	if (!arch_has_strict_perms())					\
+		return;							\
+									\
+	for (i = 0; i < ARRAY_SIZE(perms); i++) {			\
+		if (!IS_ALIGNED(perms[i].start, SECTION_SIZE) ||	\
+		    !IS_ALIGNED(perms[i].end, SECTION_SIZE)) {		\
+			pr_err("BUG: section %lx-%lx not aligned to %lx\n", \
+				perms[i].start, perms[i].end,		\
+				SECTION_SIZE);				\
+			continue;					\
+		}							\
+									\
+		for (addr = perms[i].start;				\
+		     addr < perms[i].end;				\
+		     addr += SECTION_SIZE)				\
+			section_update(addr, perms[i].mask,		\
+				       perms[i].field);			\
+	}								\
 }
 
-static void update_sections_early(struct section_perm perms[], int n)
+static inline void fix_kernmem_perms(void)
 {
-	struct task_struct *t, *s;
-
-	read_lock(&tasklist_lock);
-	for_each_process(t) {
-		if (t->flags & PF_KTHREAD)
-			continue;
-		for_each_thread(t, s)
-			if (s->mm)
-				set_section_perms(perms, n, true, s->mm);
-	}
-	read_unlock(&tasklist_lock);
-	set_section_perms(perms, n, true, current->active_mm);
-	set_section_perms(perms, n, true, &init_mm);
+	set_section_perms(nx_perms, prot);
 }
 
-int __fix_kernmem_perms(void *unused)
-{
-	update_sections_early(nx_perms, ARRAY_SIZE(nx_perms));
-	return 0;
-}
-
-void fix_kernmem_perms(void)
-{
-	stop_machine(__fix_kernmem_perms, NULL, NULL);
-}
-
-int __mark_rodata_ro(void *unused)
-{
-	update_sections_early(ro_perms, ARRAY_SIZE(ro_perms));
-	return 0;
-}
-
-static int kernel_set_to_readonly __read_mostly;
-
+#ifdef CONFIG_DEBUG_RODATA
 void mark_rodata_ro(void)
 {
-	kernel_set_to_readonly = 1;
-	stop_machine(__mark_rodata_ro, NULL, NULL);
+	set_section_perms(ro_perms, prot);
 }
 
 void set_kernel_text_rw(void)
 {
-	if (!kernel_set_to_readonly)
-		return;
-
-	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), false,
-				current->active_mm);
+	set_section_perms(ro_perms, clear);
 }
 
 void set_kernel_text_ro(void)
 {
-	if (!kernel_set_to_readonly)
-		return;
-
-	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), true,
-				current->active_mm);
+	set_section_perms(ro_perms, prot);
 }
+#endif /* CONFIG_DEBUG_RODATA */
 
 #else
 static inline void fix_kernmem_perms(void) { }
-#endif /* CONFIG_DEBUG_RODATA */
+#endif /* CONFIG_ARM_KERNMEM_PERMS */
 
 void free_tcmmem(void)
 {
@@ -768,8 +743,12 @@ void free_tcmmem(void)
 #endif
 }
 
+void __init avm_mtd_cleanup(void) __weak;
+void __init avm_mtd_cleanup(void) {}
+
 void free_initmem(void)
 {
+	avm_mtd_cleanup();
 	fix_kernmem_perms();
 	free_tcmmem();
 

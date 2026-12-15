@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -11,18 +6,17 @@
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
 #include <linux/interrupt.h>
-#include <linux/skbuff.h>
 #ifdef CONFIG_MIPS
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
 #include <asm/bitops.h>
 #endif /*--- #ifdef CONFIG_MIPS ---*/
-#pragma GCC pop_options
-
 #include <asm/mach_avm.h>
 
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <avm/profile/profile.h>
+#include <linux/avm_profile.h>
+#include <linux/skbuff.h>
 
 #include "avm_sammel.h"
 #include "avm_profile.h"
@@ -46,8 +40,8 @@ struct _save_current_param {
 	unsigned long pc;
 	unsigned int pid;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	char comm[AVM_PROFILE_CURRENT_COMM_INCLUDED]; /*--- short current name ---*/
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+	char comm[AVM_PROFILE_CURRENT_COMM_INCLUDED];	    /*--- short current name ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 };
 
 /**
@@ -65,8 +59,7 @@ unsigned int avm_get_cycles_func(void)
 	if (!(avm_simple_profiling_is_enabled())) {
 		return 0;
 	}
-	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_trace_spinlock))) {
+	if (!(simple_profiling.mask & (1 << avm_profile_data_type_trace_spinlock))) {
 		return 0;
 	}
 	return avm_get_cycles();
@@ -75,24 +68,22 @@ EXPORT_SYMBOL(avm_get_cycles_func);
 
 /**
  */
-static inline unsigned int lavm_simple_profiling_incpos(
-	unsigned int *time, struct _save_current_param *curr_param, int *cpu_id,
-	unsigned int *perfcnt1, unsigned int *perfcnt2, unsigned int *sp)
+static inline unsigned int lavm_simple_profiling_incpos(unsigned int *time, struct _save_current_param *curr_param,
+							int *cpu_id, unsigned int *perfcnt1, unsigned int *perfcnt2,
+							unsigned int *sp)
 {
 	unsigned int pos = (unsigned int)-1;
 
 	*time = avm_get_cycles();
 	if (simple_profiling.enabled == 1) {
-		pos = atomic_inc_with_max_return(&simple_profiling.pos,
-						 simple_profiling.len);
+		pos = atomic_inc_with_max_return(&simple_profiling.pos, simple_profiling.len);
 		if (unlikely(pos == (unsigned int)-1)) {
 			simple_profiling.enabled = 0;
 		}
 	} else if (simple_profiling.enabled == 2) {
 		unsigned int lastpos = atomic_read(&simple_profiling.pos);
 
-		pos = atomic_inc_with_wrap_return(&simple_profiling.pos,
-						  simple_profiling.len);
+		pos = atomic_inc_with_wrap_return(&simple_profiling.pos, simple_profiling.len);
 		if (unlikely(lastpos > pos)) {
 			simple_profiling.wraparround++;
 		}
@@ -104,9 +95,8 @@ static inline unsigned int lavm_simple_profiling_incpos(
 		curr_param->lr = KSTK_RA(current);
 		curr_param->pc = KSTK_EIP(current);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(curr_param->comm, current->comm,
-			sizeof(curr_param->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+		strncpy(curr_param->comm, current->comm, sizeof(curr_param->comm));
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
 	if (cpu_id)
 		*cpu_id = raw_smp_processor_id();
@@ -117,41 +107,30 @@ static inline unsigned int lavm_simple_profiling_incpos(
 	return pos;
 }
 
-static struct _avm_profile_data *profiling_data(unsigned int pos)
-{
-	struct _avm_profile_data *data =
-		simple_profiling.data[pos / profile_DataSetsPerBlock];
-
-	return &data[pos % profile_DataSetsPerBlock];
-}
+#if defined(AVM_LOCAL_IRQSAVE_TRACE)
 /**
- * mode Bit0: 1 irqs disabled, 0 irqs enabled
+ * mode Bit0: 0 begin, 1 end
  */
-
-void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
-					 unsigned int mode)
+void avm_simple_profiling_irq_disabletrace(unsigned int epc, unsigned int ra, unsigned int mode)
 {
 	struct _avm_profile_data *data;
 	struct _save_current_param curr_param;
-	unsigned int pos, time, cpu_id, sp, total_access, total_activate;
+	unsigned int pos, time, cpu_id, sp;
 
-	if (!(simple_profiling.mask & ((1 << avm_profile_data_type_irq_disable_begin) |
-				       (1 << avm_profile_data_type_irq_disable_end))))
-		return;
-
-	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id, &total_access,
-					   &total_activate, &sp);
+	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id, NULL, NULL, &sp);
 	if (pos == (unsigned int)-1) {
 		return;
 	}
 	sp &= THREAD_MASK;
 
-	data = profiling_data(pos);
-	data->type = mode & 0x1 ? avm_profile_data_type_irq_disable_begin : avm_profile_data_type_irq_disable_end;
+	data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))
+	    [pos % profile_DataSetsPerBlock];
+
+	data->type = mode & 0x1 ? avm_profile_data_type_trigger_user_end : avm_profile_data_type_trigger_user_begin;
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
 	data->tc_id = cpu_nr_to_tc_and_core[cpu_id].tc;
@@ -159,78 +138,72 @@ void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
 	data->addr = epc;
 	data->lr = ra;
 	data->stack_pos = sp;
-	data->total_access = total_access;
-	data->total_activate = total_activate;
 }
-EXPORT_SYMBOL(__avm_simple_profiling_irq_disabled);
+EXPORT_SYMBOL(avm_simple_profiling_irq_disabletrace);
+#endif/*--- #if defined(AVM_LOCAL_IRQSAVE_TRACE) ---*/
 
 /**
  * interrupted epc
  * interrupted lr (special case on x86: frame-pointer)
  */
-void __avm_simple_profiling_irqcontext(unsigned long epc,
-				       unsigned long ra)
+void __avm_simple_profiling_irqcontext(unsigned int epc __maybe_unused, unsigned int ra __maybe_unused)
 {
-#if !defined(PROFILING_IN_YIELD) && !defined(PROFILING_IN_FIQ) &&              \
-	!defined(PROFILING_IN_NMI)
+#if !defined(PROFILING_IN_YIELD) && !defined(PROFILING_IN_FIQ) && !defined(PROFILING_IN_NMI)
 	struct _save_current_param curr_param;
 	int cpu_id;
 	unsigned int pos, time, total_access, total_activate, sp;
 	struct _avm_profile_data *data;
 
-	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_code_address_info)))
+	if (!(simple_profiling.mask & (1 << avm_profile_data_type_code_address_info)))
 		return;
 
-	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id,
-					   &total_access, &total_activate, &sp);
+	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id, &total_access, &total_activate, &sp);
 	if (pos == (unsigned int)-1) {
 		return;
 	}
 	sp &= THREAD_MASK;
 
-	data = profiling_data(pos);
+	data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))
+	    [pos % profile_DataSetsPerBlock];
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->type = avm_profile_data_type_code_address_info;
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
 	data->tc_id = cpu_nr_to_tc_and_core[cpu_id].tc;
 #if defined(CONFIG_X86)
 	data->lr = get_ra_from_bp(0, ra);
-#else /*--- #if defined(CONFIG_X86) ---*/
+#else/*--- #if defined(CONFIG_X86) ---*/
 	data->lr = ra;
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
+#endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_X86) ---*/
 	data->addr = epc;
 	data->time = time;
 	data->stack_pos = sp;
 	data->total_access = total_access;
 	data->total_activate = total_activate;
-#endif /*--- #if !defined(PROFILING_IN_YIELD) ---*/
+#endif/*--- #if !defined(PROFILING_IN_YIELD) ---*/
 }
 
 /**
  * Achtung! in dieser Funktion
  */
-void __avm_simple_profiling_spinlock(unsigned long addr, unsigned int lock,
-				     unsigned int locktime, unsigned int id)
+void __avm_simple_profiling_spinlock(unsigned int addr, unsigned int lock, unsigned int locktime, unsigned int id)
 {
 	unsigned int pos, time;
 	int cpu_id;
 	struct _avm_profile_data *data;
 
-	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_trace_spinlock)))
+	if (!(simple_profiling.mask & (1 << avm_profile_data_type_trace_spinlock)))
 		return;
 
-	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL,
-					   NULL);
+	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL, NULL);
 	if (pos == (unsigned int)-1) {
 		return;
 	}
-	data = profiling_data(pos);
+	data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
+
 	data->id = id;
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
@@ -246,9 +219,7 @@ EXPORT_SYMBOL(__avm_simple_profiling_spinlock);
 
 /**
  */
-void __avm_simple_profiling_skb(unsigned long addr,
-				unsigned long where,
-				struct sk_buff *skb)
+void __avm_simple_profiling_skb(unsigned int addr, unsigned int where __maybe_unused, struct sk_buff *skb)
 {
 	unsigned int pos, time;
 	int cpu_id;
@@ -257,12 +228,12 @@ void __avm_simple_profiling_skb(unsigned long addr,
 	if (!(simple_profiling.mask & (1 << avm_profile_data_type_trace_skb)))
 		return;
 
-	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL,
-					   NULL);
+	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL, NULL);
 	if (pos == (unsigned int)-1) {
 		return;
 	}
-	data = profiling_data(pos);
+	data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
+
 	data->id = skb ? (skb_cloned(skb) & 0xFFFF) : 0;
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
@@ -283,8 +254,7 @@ void __avm_simple_profiling_enter_irq(unsigned int irq)
 	struct irq_desc *desc;
 
 	desc = irq_to_desc(irq);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
-				 (unsigned int)desc, irq);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)desc, irq);
 }
 
 /**
@@ -294,14 +264,12 @@ void __avm_simple_profiling_leave_irq(unsigned int irq)
 	struct irq_desc *desc;
 
 	desc = irq_to_desc(irq);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
-				 (unsigned int)desc, irq);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)desc, irq);
 }
 
 /**
  */
-void __avm_simple_profiling_log(enum _avm_profile_data_type type,
-				unsigned long addr, unsigned int id)
+void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id)
 {
 	struct _save_current_param curr_param, *pcurr;
 	struct task_struct *tsk;
@@ -312,23 +280,21 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	if (!(simple_profiling.mask & (1 << type))) {
 		return;
 	}
-	if ((type == avm_profile_data_type_code_begin) ||
-	    (type == avm_profile_data_type_code_end)) {
+	if ((type == avm_profile_data_type_code_begin) || (type == avm_profile_data_type_code_end)) {
 		pcurr = NULL;
 	} else {
 		pcurr = &curr_param;
 	}
-	pos = lavm_simple_profiling_incpos(&time, pcurr, &cpu_id, &total_access,
-					   &total_activate, &sp);
+	pos = lavm_simple_profiling_incpos(&time, pcurr, &cpu_id, &total_access, &total_activate, &sp);
 	if (pos == (unsigned int)-1) {
 		return;
 	}
 	sp &= THREAD_MASK;
 
-	data = profiling_data(pos);
+	data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 	data->comm[0] = 0;
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	switch (type) {
 	default:
 	case avm_profile_data_type_unknown:
@@ -338,7 +304,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 		id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 		strncpy(data->comm, curr_param.comm, sizeof(data->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		lr = (unsigned int)curr_param.lr;
 		addr = (unsigned int)curr_param.pc;
 		break;
@@ -346,23 +312,21 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	case avm_profile_data_type_code_end:
 		tsk = (struct task_struct *)addr;
 		if (virt_addr_valid(tsk)) {
-			addr = (unsigned int)KSTK_EIP(
-				tsk); /*--- ... aus dem task den EPC ermitteln  ---*/
+			addr = (unsigned int)KSTK_EIP(tsk);	   /*--- ... aus dem task den EPC ermitteln  ---*/
 			lr = (unsigned int)KSTK_RA(tsk);
 			id = task_pid_nr(tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 			strncpy(data->comm, tsk->comm, sizeof(data->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		}
 		break;
 	case avm_profile_data_type_code_address_info:
 		if (id != AVM_PROFILE_IDLE_ID) {
-			/*--- if no reserved id used - remark with pid ---*/
+				/*--- if no reserved id used - remark with pid ---*/
 			id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(data->comm, curr_param.comm,
-				sizeof(data->comm));
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+			strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 			lr = (unsigned int)curr_param.lr;
 			addr = (unsigned int)curr_param.pc;
 		} else {
@@ -403,12 +367,11 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	data->total_activate = total_activate;
 }
 EXPORT_SYMBOL(__avm_simple_profiling_log);
-#if defined(PROFILING_IN_YIELD) || defined(PROFILING_IN_FIQ) ||                \
-	defined(PROFILING_IN_NMI)
+#if defined(PROFILING_IN_YIELD) || defined(PROFILING_IN_FIQ) || defined(PROFILING_IN_NMI)
 /**
  * Code-Watch aus YIELD
  */
-void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned long lr, struct task_struct *curr_tsk,
+void __avm_simple_profiling_code_from_other_context(unsigned int pc, unsigned int lr, struct task_struct *curr_tsk,
 						    int cpu_id, int core, int tc_id, unsigned int perfcnt1,
 						    unsigned int perfcnt2, unsigned int sp)
 {
@@ -416,8 +379,7 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 	unsigned int pos, time;
 	int id = 0;
 
-	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_code_address_info))) {
+	if (!(simple_profiling.mask & (1 << avm_profile_data_type_code_address_info))) {
 		return;
 	}
 	pos = lavm_simple_profiling_incpos(&time, NULL, NULL, NULL, NULL, NULL);
@@ -425,14 +387,15 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 		return;
 	}
 	sp &= THREAD_MASK;
-	data = profiling_data(pos);
+	data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) +
+					    (pos % profile_DataSetsPerBlock);
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
 	data->id = id & 0xFFFF;
 	data->cpu_id = cpu_id;
@@ -451,7 +414,7 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 /**
  * Backtrace aus YIELD
  */
-void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsigned long lr, unsigned int sp,
+void __avm_simple_profiling_backtrace_from_other_context(unsigned int pc, unsigned int lr, unsigned int sp,
 							 struct task_struct *curr_tsk,
 							 int cpu_id, int core, int tc_id,
 							 int no_backtrace)
@@ -468,14 +431,15 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 	if (pos == (unsigned int)-1) {
 		return;
 	}
-	data = profiling_data(pos);
+	data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) +
+					    (pos % profile_DataSetsPerBlock);
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
 	if (unlikely(no_backtrace)) {
 		bt[0] = lr;
@@ -490,22 +454,21 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 	data->tc_id = tc_id;
 	data->type = avm_profile_data_type_backtrace;
 	data->addr = pc;
-	data->lr = bt[0]; //PClvl2
+	data->lr = bt[0];	//PClvl2
 	data->time = time;
 	data->stack_pos = stack_pos;
-	data->total_access = bt[1]; //PClvl3
-	data->total_activate = bt[2]; //PClvl4
+	data->total_access = bt[1];	//PClvl3
+	data->total_activate = bt[2];	//PClvl4
 	/*--- pr_err("cpu_id=%x core_id=%x tc_id=%x id=%x addr=%08x current=%p perfcnt1=%x perfcnt2=%x\n", cpu_id, core, tc_id, id, pc, curr_tsk, perfcnt1, perfcnt2); ---*/
 }
-#endif /*--- #if defined(PROFILING_IN_YIELD) ---*/
+#endif/*--- #if defined(PROFILING_IN_YIELD) ---*/
 /**
  */
 static int alloc_profiler_memory(void)
 {
 	unsigned int i;
 
-	simple_profiling.data =
-		kmalloc(sizeof(void *) * profile_BlockNeeded, GFP_ATOMIC);
+	simple_profiling.data = kmalloc(sizeof(void *) * profile_BlockNeeded, GFP_ATOMIC);
 	if (simple_profiling.data == NULL) {
 		return -ENOMEM;
 	}
@@ -516,16 +479,15 @@ static int alloc_profiler_memory(void)
 
 		if (ptr == NULL) {
 			simple_profiling.len = profile_DataSetsPerBlock * i;
-			pr_info("[simple-profiling]resize %d pages instead %d pages\n",
-				i, profile_BlockNeeded);
+			pr_info("[simple-profiling]resize %d pages instead %d pages\n", i, profile_BlockNeeded);
 			profile_BlockNeeded = i;
 			break;
 		}
 		simple_profiling.data[i] = (void *)lowmem_page_address(ptr);
 		/*--- pr_info("\t%d: %x ==> %x\n", i, ptr, simple_profiling.data[i]); ---*/
 	}
-	pr_info("[simple-profiling]need %d pages for %d entries (%d samples per page)\n",
-		i, simple_profiling.len, profile_DataSetsPerBlock);
+	pr_info("[simple-profiling]need %d pages for %d entries (%d samples per page)\n", i,
+		simple_profiling.len, profile_DataSetsPerBlock);
 	return 0;
 }
 
@@ -565,7 +527,7 @@ void avm_simple_profiling_memresize(unsigned int BlockNeeded)
 static inline __u32 CLK_TO_MSEC(__u64 cycles)
 {
 	do_div(cycles, gCycle_per_usec * 1000UL);
-	return (__u32)cycles;
+	return (__u32) cycles;
 }
 
 /**
@@ -585,7 +547,7 @@ unsigned long timediff_msec(unsigned int count)
 			unsigned long diff_time = (pdata->time - last_time);
 
 			if (likely(diff_time < UINT_MAX / 2)) {
-				cycle_time += (__u64)diff_time;
+				cycle_time += (__u64) diff_time;
 			}
 			last_time = pdata->time;
 		}
@@ -598,25 +560,23 @@ unsigned long timediff_msec(unsigned int count)
 
 /**
  */
-static void profilestatus_timerfunction(unsigned long context)
+static void profilestatus_timerfunction(unsigned long context __maybe_unused)
 {
+
 	if (profilestatus_ena) {
 		if (simple_profiling.enabled == 0) {
 			unsigned int count = atomic_read(&simple_profiling.pos);
 
 			profilestatus_ena = 0;
-			pr_info("[simple-profiling]profiler off: %u entries\n",
-				count);
+			pr_info("[simple-profiling]profiler off: %u entries\n", count);
 		} else if (simple_profiling.enabled == 2) {
 			if (simple_profiling.wraparround >= profilestatus_ena) {
 				pr_info("[simple-profiling]profiler wrap %u - %u entries\n",
-					simple_profiling.wraparround,
-					simple_profiling.len);
-				profilestatus_ena =
-					simple_profiling.wraparround + 1;
+					simple_profiling.wraparround, simple_profiling.len);
+				profilestatus_ena = simple_profiling.wraparround + 1;
 			}
 		}
-		mod_timer(&profilestatus_timer, profilestatus_timer.expires + HZ);
+		mod_timer(&profilestatus_timer, jiffies + HZ);
 	}
 }
 
@@ -628,8 +588,7 @@ static void profilestatus_timerfunction(unsigned long context)
  * setbusy: busy-Flag setzen
  * timediff in msec
  */
-int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
-				unsigned int enable_perfcnt, unsigned int mask,
+int avm_simple_profiling_enable(enum _simple_profile_enable_mode on, unsigned int enable_perfcnt, unsigned int mask,
 				unsigned int *count, unsigned long *timediff,
 				unsigned int set_busy)
 {
@@ -660,16 +619,13 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		atomic_set(&simple_profiling.busy, 0);
 		switch (on) {
 		default:
-			pr_err("[simple-profiling]%s Unknown profiling mode.Assuming normal profiling without wraparround.\n",
-			       __func__);
-			/* FALLTHRU */
+			pr_err("[simple-profiling]%s Unknown profiling mode.Assuming normal profiling without wraparround.\n", __func__);
 		case sp_enable_on:
 			simple_profiling.enabled = 1;
 			break;
 		case sp_enable_wrap:
 		case sp_enable_uart:
-			simple_profiling.enabled =
-				2; /*--- wrap-arround mode ---*/
+			simple_profiling.enabled = 2;	      /*--- wrap-arround mode ---*/
 			break;
 		}
 		if (count)
@@ -677,11 +633,9 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		if (timediff)
 			*timediff = 0;
 		if (arch_profile_ctrl.profiling_special_enable) {
-			arch_profile_ctrl.profiling_special_enable(
-				on, enable_perfcnt);
+			arch_profile_ctrl.profiling_special_enable(on, enable_perfcnt);
 		}
-		pr_info("[simple-profiling]profiler on %u free entries %s\n",
-			simple_profiling.len,
+		pr_info("[simple-profiling]profiler on %u free entries %s\n", simple_profiling.len,
 			simple_profiling.enabled == 2 ? "(wrap-mode)" : "");
 		profilestatus_timer.data = 0;
 
@@ -695,12 +649,12 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		atomic_set(&simple_profiling.busy, 1);
 	}
 	disabled = simple_profiling.enabled;
-	//    if(simple_profiling.enabled) {
+//    if(simple_profiling.enabled) {
 	simple_profiling.enabled = 0;
 	if (arch_profile_ctrl.profiling_special_enable) {
 		arch_profile_ctrl.profiling_special_enable(0, enable_perfcnt);
 	}
-	//    }
+//    }
 	if (simple_profiling.wraparround == 0) {
 		_count = atomic_read(&simple_profiling.pos);
 	} else {
@@ -717,13 +671,11 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		char tmp[64];
 
 		if (simple_profiling.wraparround) {
-			snprintf(tmp, sizeof(tmp), " (%u wraparrounds)",
-				 simple_profiling.wraparround);
+			snprintf(tmp, sizeof(tmp), " (%u wraparrounds)", simple_profiling.wraparround);
 		} else {
 			tmp[0] = 0;
 		}
-		pr_info("[simple-profiling]profiler off: %u entries%s (%lu ms)\n",
-			_count, tmp, td);
+		pr_info("[simple-profiling]profiler off: %u entries%s (%lu ms)\n", _count, tmp, td);
 	}
 	return 0;
 }
@@ -733,12 +685,9 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 void avm_simple_profiling_restart(void)
 {
 	if (profile_current_start_handle || profile_current_mask) {
-		avm_simple_profiling_enable(profile_current_start_handle, 1,
-					    profile_current_mask, NULL, NULL,
-					    0);
+		avm_simple_profiling_enable(profile_current_start_handle, 1, profile_current_mask, NULL, NULL, 0);
 	} else {
-		pr_info("[%s] Push-Button for profiling ignored (not initialized)\n",
-			__func__);
+		pr_info("[%s] Push-Button for profiling ignored (not initialized)\n", __func__);
 	}
 }
 EXPORT_SYMBOL(avm_simple_profiling_restart);
@@ -748,31 +697,34 @@ EXPORT_SYMBOL(avm_simple_profiling_restart);
 struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx)
 {
 	unsigned int pos;
+	struct _avm_profile_data *data;
 
 	if (simple_profiling.wraparround == 0) {
-		pos = idx +
-		      1; /*--- die Eintraege sind mit ein pre-inkrement angelegt! ---*/
+		pos = idx + 1; /*--- die Eintraege sind mit ein pre-inkrement angelegt! ---*/
 		if (pos <= (unsigned int)atomic_read(&simple_profiling.pos)) {
-			return profiling_data(pos);
+			data = ((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) +
+							    (pos % profile_DataSetsPerBlock));
+			return data;
 		}
 		return NULL;
 	}
-	pos = atomic_read(&simple_profiling.pos) + idx +
-	      1 /*--- pre-inkrement ---*/;
+	pos = atomic_read(&simple_profiling.pos) + idx + 1 /*--- pre-inkrement ---*/;
 	if (pos >= simple_profiling.len) {
 		pos -= simple_profiling.len;
 		if (pos >= (unsigned int)atomic_read(&simple_profiling.pos)) {
 			return NULL;
 		}
 	}
-
-	return profiling_data(pos);
+	data = ((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) +
+					     (pos % profile_DataSetsPerBlock));
+	return data;
 }
 
 /**
  */
 int avm_simple_profiling_init(void)
 {
+	spin_lock_init(&simple_profiling.lock);
 	simple_profiling.len = 0;
 	simple_profiling.enabled = 0;
 	atomic_set(&simple_profiling.pos, 0);

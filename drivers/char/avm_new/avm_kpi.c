@@ -2,9 +2,6 @@
 
 #include "avm_kpi.h"
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
@@ -15,7 +12,6 @@
 #include <linux/sort.h>
 #include <linux/version.h>
 #include <linux/module.h>
-#pragma GCC pop_options
 
 #define ILLEGAL_CHARACTERS "\r\n"
 #define NAME_PREFIX_LEN 30u
@@ -524,7 +520,7 @@ static struct kpi_reducer_info reducer_map[MAX_REDUCERS] = {
 	{ .suffix = "variance", .fn = reducer_variance }, /* REDUCER_VARIANCE */
 };
 
-static ssize_t absolute_show(struct kpi_node *node,
+static ssize_t absolute_show(__maybe_unused struct kpi_node *node,
 			     struct kpi_attribute *attr, char *buffer)
 {
 	struct kpi_attribute_absolute *abs = to_attr_absolute(attr);
@@ -544,7 +540,7 @@ static ssize_t absolute_show(struct kpi_node *node,
 	return cur;
 }
 
-static ssize_t sampler_show(struct kpi_node *node,
+static ssize_t sampler_show(__maybe_unused struct kpi_node *node,
 			    struct kpi_attribute *attr, char *buffer)
 {
 	struct kpi_attribute_reducer *reduc = to_attr_reducer(attr);

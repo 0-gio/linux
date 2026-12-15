@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2016, Intel Corp.
+ * Copyright (C) 2000 - 2015, Intel Corp.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -47,17 +47,6 @@
 #include "acnamesp.h"
 
 #define _COMPONENT          ACPI_EVENTS
-//PM1_CTRL register address
-#define PM1_CTRL_ADDRESS        0x404
-//Base GPE number for the Punit SCI interrupt event
-#define PUNIT_SCI_BASE_GPE_NUM  0x0
-//GPE number for the Punit SCI interrupt event
-#define PUNIT_SCI_GPE_NUM       0x4
-//Punit SCI bit mask for GPE0a_EN register
-#define PUNIT_SCI_BIT_MASK      0x10
-//SCI_EN bit in PM1_CNT register
-#define SCI_EN_BIT_MASK         0x1
-
 ACPI_MODULE_NAME("evgpe")
 #if (!ACPI_REDUCED_HARDWARE)	/* Entire module */
 /* Local prototypes */
@@ -103,8 +92,8 @@ acpi_ev_update_gpe_enable_mask(struct acpi_gpe_event_info *gpe_event_info)
 		ACPI_SET_BIT(gpe_register_info->enable_for_run,
 			     (u8)register_bit);
 	}
-
 	gpe_register_info->enable_mask = gpe_register_info->enable_for_run;
+
 	return_ACPI_STATUS(AE_OK);
 }
 
@@ -137,60 +126,6 @@ acpi_status acpi_ev_enable_gpe(struct acpi_gpe_event_info *gpe_event_info)
 
 	status = acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_ENABLE);
 	return_ACPI_STATUS(status);
-}
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_ev_mask_gpe
- *
- * PARAMETERS:  gpe_event_info          - GPE to be blocked/unblocked
- *              is_masked               - Whether the GPE is masked or not
- *
- * RETURN:      Status
- *
- * DESCRIPTION: Unconditionally mask/unmask a GPE during runtime.
- *
- ******************************************************************************/
-
-acpi_status
-acpi_ev_mask_gpe(struct acpi_gpe_event_info *gpe_event_info, u8 is_masked)
-{
-	struct acpi_gpe_register_info *gpe_register_info;
-	u32 register_bit;
-
-	ACPI_FUNCTION_TRACE(ev_mask_gpe);
-
-	gpe_register_info = gpe_event_info->register_info;
-	if (!gpe_register_info) {
-		return_ACPI_STATUS(AE_NOT_EXIST);
-	}
-
-	register_bit = acpi_hw_get_gpe_register_bit(gpe_event_info);
-
-	/* Perform the action */
-
-	if (is_masked) {
-		if (register_bit & gpe_register_info->mask_for_run) {
-			return_ACPI_STATUS(AE_BAD_PARAMETER);
-		}
-
-		(void)acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_DISABLE);
-		ACPI_SET_BIT(gpe_register_info->mask_for_run, (u8)register_bit);
-	} else {
-		if (!(register_bit & gpe_register_info->mask_for_run)) {
-			return_ACPI_STATUS(AE_BAD_PARAMETER);
-		}
-
-		ACPI_CLEAR_BIT(gpe_register_info->mask_for_run,
-			       (u8)register_bit);
-		if (gpe_event_info->runtime_count
-		    && !gpe_event_info->disable_for_dispatch) {
-			(void)acpi_hw_low_set_gpe(gpe_event_info,
-						  ACPI_GPE_ENABLE);
-		}
-	}
-
-	return_ACPI_STATUS(AE_OK);
 }
 
 /*******************************************************************************
@@ -473,10 +408,6 @@ u32 acpi_ev_gpe_detect(struct acpi_gpe_xrupt_info *gpe_xrupt_list)
 			status =
 			    acpi_hw_read(&enable_reg,
 					 &gpe_register_info->enable_address);
-			//Workaround for the issue that PUNIT GPE event doesn't have enable bit.
-			if(gpe_register_info->base_gpe_number == PUNIT_SCI_BASE_GPE_NUM){
-				enable_reg = enable_reg | PUNIT_SCI_BIT_MASK;
-			}
 			if (ACPI_FAILURE(status)) {
 				goto unlock_and_exit;
 			}
@@ -509,7 +440,7 @@ u32 acpi_ev_gpe_detect(struct acpi_gpe_xrupt_info *gpe_xrupt_list)
 
 				gpe_event_info =
 				    &gpe_block->
-				    event_info[((acpi_size)i *
+				    event_info[((acpi_size) i *
 						ACPI_GPE_REGISTER_WIDTH) + j];
 				gpe_number =
 				    j + gpe_register_info->base_gpe_number;
@@ -721,12 +652,10 @@ static void ACPI_SYSTEM_XFACE acpi_ev_asynch_enable_gpe(void *context)
  *
  ******************************************************************************/
 
-acpi_status acpi_ev_finish_gpe(struct acpi_gpe_event_info *gpe_event_info)
+acpi_status acpi_ev_finish_gpe(struct acpi_gpe_event_info * gpe_event_info)
 {
 	acpi_status status;
-	u32 reg_value;
-	struct acpi_generic_address pm1_ctrl_address;
-   
+
 	if ((gpe_event_info->flags & ACPI_GPE_XRUPT_TYPE_MASK) ==
 	    ACPI_GPE_LEVEL_TRIGGERED) {
 		/*
@@ -739,29 +668,12 @@ acpi_status acpi_ev_finish_gpe(struct acpi_gpe_event_info *gpe_event_info)
 		}
 	}
 
-	/*Workaround for the issue that PUNIT GPE event doesn't have enable bit. 
-	  Instead of enabling the individual punit enable bit, we enable the master 
-	  SCI_EN.*/
-	if(gpe_event_info->gpe_number == PUNIT_SCI_GPE_NUM){
-		/*Since GPE0a_Status register and PM1_CNT register are under the same 
-		  register block, we can reuse all the setting.*/
-		pm1_ctrl_address = gpe_event_info->register_info->status_address;
-		pm1_ctrl_address.address = PM1_CTRL_ADDRESS;
-		status = acpi_hw_read(&reg_value, &pm1_ctrl_address);
-		//Set SCI_EN bit in PM1_CTRL register.
-		reg_value = reg_value | SCI_EN_BIT_MASK;
-		status = acpi_hw_write(reg_value, &pm1_ctrl_address);
-	}
-	else{
-		/*
-		 * Enable this GPE, conditionally. This means that the GPE will
-		 * only be physically enabled if the enable_mask bit is set
-		 * in the event_info.
-	 	*/	
-		(void)acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_CONDITIONAL_ENABLE);
-		gpe_event_info->disable_for_dispatch = FALSE;
-	}
-
+	/*
+	 * Enable this GPE, conditionally. This means that the GPE will
+	 * only be physically enabled if the enable_mask bit is set
+	 * in the event_info.
+	 */
+	(void)acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_CONDITIONAL_ENABLE);
 	return (AE_OK);
 }
 
@@ -789,8 +701,6 @@ acpi_ev_gpe_dispatch(struct acpi_namespace_node *gpe_device,
 {
 	acpi_status status;
 	u32 return_value;
-	u32 reg_value;
-	struct acpi_generic_address pm1_ctrl_address;
 
 	ACPI_FUNCTION_TRACE(ev_gpe_dispatch);
 
@@ -825,24 +735,6 @@ acpi_ev_gpe_dispatch(struct acpi_namespace_node *gpe_device,
 						  ACPI_GPE_CONDITIONAL_ENABLE);
 			return_UINT32(ACPI_INTERRUPT_NOT_HANDLED);
 		}
-	}
-
-
-	/*Workaround for the issue that PUNIT GPE event doesn't have enable bit. 
-	  Instead of disabling the individual punit enable bit, we disable the master 
-	  SCI_EN.*/
-	if(gpe_event_info->gpe_number == PUNIT_SCI_GPE_NUM){
-		/*Since GPE0a_Status register and PM1_CNT register are under the same 
-		  register block, we can reuse all the setting.*/
-		pm1_ctrl_address = gpe_event_info->register_info->status_address;
-		pm1_ctrl_address.address = PM1_CTRL_ADDRESS;
-		status = acpi_hw_read(&reg_value, &pm1_ctrl_address);
-		//Clear SCI_EN bit in PM1_CTRL register.
-		reg_value = reg_value & (~SCI_EN_BIT_MASK);
-		status = acpi_hw_write(reg_value, &pm1_ctrl_address);
-	}
-	else{
-		gpe_event_info->disable_for_dispatch = TRUE;
 	}
 
 	/*

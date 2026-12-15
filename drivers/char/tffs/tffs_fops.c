@@ -29,7 +29,7 @@
 #include <linux/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/zlib.h>
 #include <linux/vmalloc.h>
 #if defined(CONFIG_PROC_FS)
@@ -714,7 +714,8 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
     local_write_buffer = NULL;
 
     if(write_length == 0){
-        return 0;
+        result = -EINVAL;
+        goto err_out;
     }
 
     local_write_buffer = vmalloc(write_length);

@@ -20,7 +20,7 @@
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/seq_file.h>
 #include <linux/sched.h>
 

@@ -22,9 +22,8 @@
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/zlib.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/version.h>
-#include <linux/completion.h>
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -99,7 +98,6 @@ int avm_urlader_env_set_variable(char *var, char *val);
 int avm_urlader_env_defrag(void);
 char *avm_urlader_env_get_value_by_id(unsigned int id);
 char *avm_urlader_env_get_variable(int idx);
-char *avm_urlader_env_get_id_name(unsigned int id);
 size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 extern const struct _TFFS_Name_Table * avm_urlader_get_nametable(void);
 
@@ -147,6 +145,7 @@ int avm_urlader_env_init(void);
 
 #define TFFS3_HDR_MAGIC     0x41564d5f54464653ULL // AVM_TFFS
 #define TFFS3_MAX_BADPAGES  0x4U
+#define TFFS3_VERSION       TFFS_VERSION(3, 0)
 
 enum tffs3_notify_event {
     tffs3_notify_clear,
@@ -190,7 +189,6 @@ struct _tffs_device {
     unsigned int initialised;
     struct semaphore outer_lock;
     struct semaphore inner_lock;
-    struct completion backend_ready;
     volatile unsigned long panic_mode;
     struct tffs_core_handle panic_handle;
 
@@ -216,7 +214,6 @@ struct tffs3_cfg_funcs {
     int (*remote)(struct tffs_module *this, unsigned int node_id);
     int (*server)(struct tffs_server *this, unsigned int node_id);
     int (*efi)(struct tffs_module *this);
-    int (*efi_sync)(struct tffs_module *backend);
 };
 
 
@@ -238,8 +235,6 @@ struct _TFFS_Block_Hdr {
 } __attribute__((packed));
 
 extern int TFFS3_Init(void);
-extern void TFFS3_Wait_For_Backend(void);
-extern void TFFS3_Backend_Ready(void);
 extern void TFFS3_Deinit(void);
 extern int TFFS3_Werkseinstellungen(struct tffs_core_handle *);
 extern int TFFS3_Clear(struct tffs_core_handle *);
@@ -276,10 +271,6 @@ extern int TFFS3_LGCY_Configure(struct tffs_module *this, int mtd_num1, int mtd_
 
 #if defined(CONFIG_TFFS_DEV_EFI)
 extern int TFFS3_EFI_Configure(struct tffs_module *this);
-#endif
-
-#if defined(CONFIG_TFFS_EFI_SYNC)
-extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)

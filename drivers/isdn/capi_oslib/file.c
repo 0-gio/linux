@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,12 +14,10 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -37,12 +35,13 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/cdev.h>
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 #include <linux/device.h>
-#pragma GCC pop_options
+#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 
 #include "debug.h"
-#include <avm/capi_oslib/oslib.h>
-#include <avm/capi_oslib/new.h>
+#include <linux/capi_oslib.h>
+#include <linux/new_capi.h>
 #include "appl.h"
 #include "host.h"
 #include "capi_oslib.h"
@@ -65,8 +64,8 @@ static struct _capi_oslib capi_oslib;
 static int capi_oslib_open(struct inode *, struct file *);
 static int capi_oslib_close(struct inode *, struct file *);
 static int capi_oslib_fasync(int, struct file *, int);
-static ssize_t capi_oslib_write(struct file *, const char __user *, size_t , loff_t *);
-static ssize_t capi_oslib_read(struct file *, char __user *, size_t , loff_t *);
+static ssize_t capi_oslib_write(struct file *, const char *, size_t , loff_t *);
+static ssize_t capi_oslib_read(struct file *, char *, size_t , loff_t *);
 void capi_oslib_cleanup(void);
 long capi_oslib_ioctl(struct file *file, unsigned int cmd, unsigned long args);
 static unsigned int capi_oslib_poll(struct file *filp, poll_table *wait);
@@ -94,7 +93,9 @@ struct file_operations capi_oslib_fops = {
 	fasync:  capi_oslib_fasync,
 	poll: capi_oslib_poll,
 };
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 #define CAPIOSLIB_UDEV
+#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init capi_oslib_file_init(void) {
@@ -156,7 +157,7 @@ void capi_oslib_file_cleanup(void) {
 	/*--------------------------------------------------------------------------------------*\
 	\*--------------------------------------------------------------------------------------*/
 	cdev_del(capi_oslib.cdev); /* Delete char device */
-
+	
 	/*  TODO: weitere de-initialisierungen */
 
 	unregister_chrdev_region(capi_oslib.device, 1);
@@ -207,7 +208,7 @@ static unsigned int capi_oslib_poll(struct file *filp, poll_table *wait) {
 	/*--- if(status) ---*/
 #if 0
 	if(status)
-		DEB_INFO("[poll]:%s%s (%s)\n",
+		DEB_INFO("[poll]:%s%s (%s)\n", 
 				status & POLLIN ? " POLLIN" : "",
 				status & POLLOUT ? " POLLOUT" : "",
 				current->comm);
@@ -303,7 +304,7 @@ static int capi_oslib_close(struct inode *inode __attribute__((unused)), struct 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _generic_stat {
-	signed long cnt;
+	signed long cnt; 
 	signed long avg;
 	signed long min;
 	signed long max;
@@ -330,7 +331,7 @@ void generic_stat(struct _generic_stat *pgstat, signed long val) {
 }
 /*--------------------------------------------------------------------------------*\
  * reset: Statistik ruecksetzen
- * mode: 0 in msec
+ * mode: 0 in msec 
  *       1 nur Wert
  *       2 in usec
 \*--------------------------------------------------------------------------------*/
@@ -350,7 +351,7 @@ void display_generic_stat(char *prefix, unsigned int preval, struct _generic_sta
 		pgstat->cnt = 0;
 	}
 	spin_unlock_irqrestore(&capi_oslib_lock, flags);
-	printk("[%x]%s[%ld] min=%ld max=%ld avg=%ld %s\n", preval, prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" :
+	printk("[%x]%s[%ld] min=%ld max=%ld avg=%ld %s\n", preval, prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" : 
 																												   mode == 2 ? "usec" : "");
 }
 
@@ -406,7 +407,7 @@ void capi_check_latency(unsigned int handle, char *name, unsigned int start) {
 		struct timeval tvact;
 		long long te, ta;
 		unsigned long tdiff, flags;
-
+		
 		spin_lock_irqsave(&capi_oslib_lock, flags);
 		ta    = ((long long)tvstart[handle].tv_sec  * (long long)(1000U * 1000U )) + (long long)tvstart[handle].tv_usec;
 		if(test_and_clear_bit(0, &setflag[handle]) == 0) {
@@ -491,21 +492,21 @@ void capi_parse_timestamp(unsigned int handle, char *name, unsigned char *data, 
 		struct timeval tvts;
 		unsigned int parsed;
 		struct _capimagic_timestamp *pcmts = (struct _capimagic_timestamp *)data;
-		if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START) &&
+		if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START) && 
 		   (extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END)) {
-			tvts.tv_sec  = extract_le_unaligned_dword(&(pcmts->tv.tv_sec));
+			tvts.tv_sec  = extract_le_unaligned_dword(&(pcmts->tv.tv_sec)); 
 			tvts.tv_usec = extract_le_unaligned_dword(&(pcmts->tv.tv_usec));
 			bytenmb      = extract_le_unaligned_dword(&(pcmts->bytenmb));
 			blkhandle    = extract_le_unaligned_dword(&(pcmts->handle));
 			parsed = 1;
-		} else if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START_HOST) &&
+		} else if((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START_HOST) && 
 				  (extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END_HOST)) {
 			char buf[4];
 			/*--- die Daten liegen schon in 16 Bit-Hostformat vor: -> 16 Bit-Werte wieder in LE ---*/
 			unsigned char *pdata = data;
 			pdata = (unsigned char *)&(pcmts->tv.tv_sec);
 			buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
-			tvts.tv_sec  = extract_le_unaligned_dword(&buf);
+			tvts.tv_sec  = extract_le_unaligned_dword(&buf); 
 			pdata = (unsigned char *)&(pcmts->tv.tv_usec);
 			buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
 			tvts.tv_usec = extract_le_unaligned_dword(&buf);
@@ -546,12 +547,12 @@ EXPORT_SYMBOL(capi_parse_timestamp);
 \*--------------------------------------------------------------------------------*/
 void capi_capicodec_timestamp(unsigned char *datain, unsigned char *dataout, unsigned int datalenin, unsigned int datalenout){
 	memset(dataout, 0, datalenout);
-	while((datalenin >= sizeof(struct _capimagic_timestamp)) &&
+	while((datalenin >= sizeof(struct _capimagic_timestamp)) && 
 		  (datalenout >= sizeof(struct _capimagic_timestamp))) {
 		struct _capimagic_timestamp *pcmts = (struct _capimagic_timestamp *)datain;
-		if(((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START) &&
+		if(((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START) && 
 			(extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END)) ||
-			((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START_HOST) &&
+			((extract_le_unaligned_dword(&(pcmts->tsmstart)) == CAPI_MAGIC_TIMESTAMP_START_HOST) && 
 			(extract_le_unaligned_dword(&(pcmts->tsmend))   == CAPI_MAGIC_TIMESTAMP_END_HOST))) {
 
 			memcpy(dataout, datain, sizeof(struct _capimagic_timestamp));
@@ -570,23 +571,34 @@ EXPORT_SYMBOL(capi_capicodec_timestamp);
 /*------------------------------------------------------------------------------------------*\
  * CapiTrace
 \*------------------------------------------------------------------------------------------*/
-static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buffer, size_t write_length, loff_t *write_pos __attribute__((unused))) {
+static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos __attribute__((unused))) {
 	unsigned int status;
 	unsigned char *data;
 	/*--- unsigned int data_length; ---*/
 	struct _capi_oslib_open_data *open_data = (struct _capi_oslib_open_data *)filp->private_data;
 	struct __attribute__ ((packed)) _capi_message_header *header;
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	unsigned int rest_len;
+#endif/*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 	if(open_data->ApplId == 0) {
 		DEB_ERR("[write]%s not registered\n", current->comm);
 		open_data->last_error = ERR_IllegalApplId;
 		return -EIO;
 	}
 	/*--- DEB_INFO("[write]%s write_length = %u *write_pos = 0x%LX\n", , current->comm, write_length, *write_pos); ---*/
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	/*--- DEB_ERR("[write]%s start write_length=%u\n", current->comm, write_length); ---*/
 	data          = open_data->put_message_buffer;
 	write_length -= copy_from_user(data, write_buffer, min(write_length, CAPIMSG_SIZE));
 	rest_len      = (write_length >  CAPIMSG_SIZE) ? write_length - CAPIMSG_SIZE : 0;
+#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+	data = (unsigned char *)write_buffer;
+	if(data == NULL) {
+		DEB_ERR("[write]%s wrong message buffer\n", current->comm);
+		open_data->last_error = ERR_OS_Resource;
+		return -EIO;
+	}
+#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 	header = (struct __attribute__ ((packed)) _capi_message_header *)data;
 
 	/*--- DEB_ERR("[write]%s msg readed write_length=%u rest_len=%u header-length=%u\n", current->comm, write_length, rest_len, copy_word_from_le_aligned((unsigned char *)&header->Length)); ---*/
@@ -640,12 +652,15 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 			/*--- capi_generate_timestamp(0x20 + (open_data->ApplId & 0x1F), b3data, b3datalen); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 			copy_dword_to_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Data, (unsigned int)b3data);
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 			rest_len = 0;
+#endif/*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 			/*--- DEB_INFO("[b3_req] len=%u h=0x%x\n", b3datalen, C->capi_message_part.data_b3_req.Handle); ---*/
 		/*--- } else if(CA_IS_DATA_B3_RESP(data)) { ---*/
 			/*--- DEB_INFO("[b3_resp] h=0x%x\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.Handle)); ---*/
 		}
 	}
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	if(rest_len) {
 		/*--- DEB_ERR("[write]%s restlen exist %u CAPIMSG_SIZE=%u\n", current->comm, rest_len, CAPIMSG_SIZE); ---*/
 		if(rest_len < sizeof(open_data->put_message_buffer) - CAPIMSG_SIZE) {
@@ -662,6 +677,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 			return -EIO;
 		}
 	}
+#endif/*--- #endif ---*//*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 	status = LOCAL_CAPI_PUT_MESSAGE(open_data->mode, open_data->ApplId, (unsigned char *)data);
 
 	up(&capi_oslib_sema);
@@ -676,13 +692,17 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t capi_oslib_read(struct file *filp, char __user *read_buffer, size_t max_read_length, loff_t *read_pos) {
+static ssize_t capi_oslib_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
 	int status;
 	unsigned int copy_length = 0;
 	unsigned int rx_buffer_length = 0;
 	struct _capi_oslib_open_data *open_data = (struct _capi_oslib_open_data *)filp->private_data;
 	struct __attribute__ ((packed)) _capi_message *M;
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	unsigned char *rx_buffer = open_data->get_message_buffer;
+#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+	unsigned char *rx_buffer = read_buffer;
+#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 
 	/*--- DEB_INFO("capi_oslib_read: (%s)\n", current->comm); ---*/
 
@@ -713,14 +733,18 @@ capi_oslib_read_retry:
 			if(open_data->mode == SOURCE_DEV_CAPI) {
 				struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)rx_buffer;
 				if(CA_IS_DATA_B3_IND(rx_buffer)) {
-					unsigned char *data = (unsigned char *)copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Data);
+					unsigned char *data = (unsigned char *)copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Data);  
 					/*--- unsigned char *data = C->capi_message_part.data_b3_ind.Data;   ---*/
 					unsigned int datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
 #if defined(CAPIOSLIB_CHECK_LATENCY)
 					/*--- capi_parse_timestamp(0x20 + (open_data->ApplId & 0x1F), (char *)__func__, data, datalen); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 					/*--- DEB_INFO("[b3_ind] data=0x%x len=%u h=0x%x\n", data, datalen, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle)); ---*/
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 					if(rx_buffer_length + datalen <= sizeof(open_data->get_message_buffer))
+#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+					if(rx_buffer_length + datalen <= max_read_length) 
+#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 					{
 						/*--- DEB_ERR("[read]%s rx_buffer_length=%u datalen=%u max_read_length=%u\n", current->comm, rx_buffer_length, datalen, max_read_length); ---*/
 						memcpy(rx_buffer + rx_buffer_length, data, datalen);
@@ -772,7 +796,7 @@ capi_oslib_read_retry:
 	} else {
 		up(&capi_oslib_sema);
 		DEB_INFO("[read]%s sleep on\n", current->comm);
-		if(wait_event_interruptible(open_data->wait_queue,
+		if(wait_event_interruptible(open_data->wait_queue, 
 					open_data->read_pipe->WritePos == open_data->read_pipe->ReadPos)) {
 			DEB_INFO("[read]%s handle released\n", current->comm);
 			return -ERESTARTSYS;
@@ -784,11 +808,13 @@ capi_oslib_read_retry:
 		goto capi_oslib_read_retry;
 	}
 
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
 	if(copy_to_user(read_buffer, rx_buffer, copy_length)) {
 		up(&capi_oslib_sema);
 		DEB_ERR("[read]%s copy_to_user failed\n", current->comm);
 		return -EFAULT;
 	}
+#endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
 	*read_pos = (loff_t)0;
 	up(&capi_oslib_sema);
 	return copy_length;
@@ -912,7 +938,7 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args) {
 						return -EIO;
 					} else {
 						int Len;
-						Len = capi_oslib_get_data_b3_ind_buffer_size(p_capi_register_params->level3cnt,
+						Len = capi_oslib_get_data_b3_ind_buffer_size(p_capi_register_params->level3cnt, 
 																	 p_capi_register_params->datablklen,
 																	 p_capi_register_params->datablkcnt);
 						if(Len > (int)b3_buffer_len) {
@@ -923,11 +949,11 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args) {
 					}
 				}
 
-				status = capi_oslib_capi_register(open_data,
+				status = capi_oslib_capi_register(open_data, 
 						b3_buffer, b3_buffer_len,
-						1024 + (1024 * p_capi_register_params->level3cnt) /* MessageBufferSize */,
-						p_capi_register_params->level3cnt  /* MaxNCCIs */,
-						p_capi_register_params->datablkcnt /* WindowSize */,
+						1024 + (1024 * p_capi_register_params->level3cnt) /* MessageBufferSize */, 
+						p_capi_register_params->level3cnt  /* MaxNCCIs */, 
+						p_capi_register_params->datablkcnt /* WindowSize */,  
 						p_capi_register_params->datablklen /* B3BlockSize */);
 
 				if(status) {

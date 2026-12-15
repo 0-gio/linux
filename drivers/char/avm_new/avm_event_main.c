@@ -1,10 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
-
+/**
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 #if defined(__KERNEL__)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -22,21 +34,22 @@
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
+#include <linux/avm_event.h>
 #include <linux/ratelimit.h>
 #include <asm/atomic.h>
 #include <linux/workqueue.h>
-#endif /*--- #if defined(__KERNEL__) ---*/
-#pragma GCC pop_options
+#endif/*--- #if defined(__KERNEL__) ---*/
 
-#include <avm/event/event.h>
 #include "avm_event_remote.h"
 #include "avm_sammel.h"
-#include <avm/event/event.h>
+#include "avm_event.h"
 #include "avm_event_intern.h"
 #include "avm_debug.h"
 #include "avm_dist_event/endian.h"
 
-#include <avm/enh/fw_info.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) && defined(CONFIG_MIPS)
+#include <linux/avm_kernel_config.h>
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
 
 static unsigned int avm_check_event_msg;
 
@@ -49,8 +62,7 @@ static unsigned int avm_check_event_msg;
 
 /**
  */
-static void dump_data(const char *prefix, const unsigned char *data,
-		      unsigned int len)
+static void dump_data(const char *prefix, const unsigned char *data, unsigned int len)
 {
 	DBG_TRC(KERN_ERR "%s: data %p len=%d:", prefix, data, len);
 	while (data && len--) {
@@ -58,15 +70,15 @@ static void dump_data(const char *prefix, const unsigned char *data,
 	}
 	DBG_TRC(KERN_ERR "\n");
 }
-#else /*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
+#else/*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
 #define DBG_WARN(args...)	no_printk(args)
 #define DBG_INFO(args...)	no_printk(args)
 #define DBG_TRC(args...)	no_printk(args)
 #define dump_data(a, b, c)
 #endif
 
-#define LOCAL_LOCK()   spin_lock_irqsave(&avm_event_lock, flags)
-#define LOCAL_UNLOCK() spin_unlock_irqrestore(&avm_event_lock, flags)
+#define LOCAL_LOCK()                    spin_lock_irqsave(&avm_event_lock, flags)
+#define LOCAL_UNLOCK()                  spin_unlock_irqrestore(&avm_event_lock, flags)
 
 struct _dump_event_stat {
 	unsigned short count;
@@ -83,8 +95,7 @@ static struct _avm_event_source *avm_event_source[MAX_AVM_EVENT_SOURCES];
  * Baut die Event-Mask zusammen
  * num_ids: Anzahl der folgenden num_ids
  */
-struct _avm_event_id_mask *
-avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
+struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
 {
 	int i;
 	va_list listPointer;
@@ -106,8 +117,7 @@ avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
 			DBG_ERR("%s: id out of range\n", __func__);
 			return NULL;
 		}
-		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |=
-			(avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id);
+		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |= (avm_event_mask_fieldentry) 1 << AVM_EVENT_MASK_BIT(id);
 		DBG_TRC("%s: set idx=%u bit=%d (%llx)\n", __func__,
 			AVM_EVENT_MASK_IDX(id), AVM_EVENT_MASK_BIT(id),
 			id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
@@ -119,8 +129,7 @@ EXPORT_SYMBOL(avm_event_build_id_mask);
 
 /**
  */
-static int check_id_masks(struct _avm_event_id_mask *id_mask1,
-			  struct _avm_event_id_mask *id_mask2)
+static int check_id_masks(struct _avm_event_id_mask *id_mask1, struct _avm_event_id_mask *id_mask2)
 {
 	int i;
 
@@ -138,53 +147,17 @@ static int check_id_masks(struct _avm_event_id_mask *id_mask1,
 void avm_event_source_notify(enum _avm_event_id id);
 
 /**
- * duerfen mehr als eine Source anmelden:
- */
-static unsigned int id_multi_source_white_list[] = {
-	avm_event_id_wlan_client_status,
-	avm_event_id_wlan_event,
-	avm_event_id_fax_file
-};
-
-static int avm_event_source_mask_ignore(struct _avm_event_id_mask *id_mask)
-{
-	unsigned int i, ignore = 0, id;
-
-	for (id = 0; id < avm_event_last; id++) {
-
-		if (id_mask->mask[AVM_EVENT_MASK_IDX(id)] & ((avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id))) {
-			ignore = 0;
-			for (i = 0; i < ARRAY_SIZE(id_multi_source_white_list); i++) {
-				if (id_multi_source_white_list[i] == id) {
-					DBG_TRC("%s: id=%u in whitelist\n", __func__, id);
-					ignore = 1;
-				}
-			}
-			if (ignore == 0) {
-				break;
-			}
-		}
-	}
-	return ignore;
-}
-
-/**
  * Checke ob diese Eventmask bereits als Source angemeldet
  */
-static int avm_event_check_source_mask(const char *prefix, char *name,
-				       struct _avm_event_id_mask *id_mask)
+static int avm_event_check_source_mask(const char *prefix, char *name, struct _avm_event_id_mask *id_mask)
 {
 	unsigned int ret = 0;
 	unsigned int i;
 	int idx;
 
-	if (avm_event_source_mask_ignore(id_mask)) {
-		return 0;
-	}
 	for (i = 0; i < ARRAY_SIZE(avm_event_source); i++) {
 		if (avm_event_source[i]) {
-			idx = check_id_masks(&avm_event_source[i]->event_mask,
-					     id_mask);
+			idx = check_id_masks(&avm_event_source[i]->event_mask, id_mask);
 			if (idx >= 0) {
 				DBG_ERR("%s: warning: idx=%d %s(mask=%llx): double registered source: %s (mask=%llx) may cause conflicts\n",
 					prefix, idx, name, id_mask->mask[idx],
@@ -199,14 +172,12 @@ static int avm_event_check_source_mask(const char *prefix, char *name,
 
 /**
  */
-static struct _avm_event_source *
-alloc_local_event_source(struct _avm_event_source *new)
+static struct _avm_event_source *alloc_local_event_source(struct _avm_event_source *new)
 {
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(avm_event_source); i++) {
-		if (atomic_test_and_set((unsigned long *)&avm_event_source[i],
-					(unsigned long)new)) {
+		if (atomic_test_and_set((unsigned long *)&avm_event_source[i], (unsigned long)new)) {
 			new->signatur = AVM_EVENT_SIGNATUR;
 			break;
 		}
@@ -257,7 +228,7 @@ static void atomic_add_to_front_of_queue(struct _avm_event_open_data *open_data)
 
 	LOCAL_LOCK();
 
-	if (last == NULL) { /*--- aller erster Eintrag ---*/
+	if (last == NULL) {/*--- aller erster Eintrag ---*/
 		last = open_data;
 	} else {
 		first->prev = open_data;
@@ -297,8 +268,7 @@ static void atomic_rm_from_queue(struct _avm_event_open_data *open_data)
 #if !defined(CONFIG_NO_PRINTK)
 /**
  */
-static void dump_event_stat(char *prefix,
-			    struct _dump_event_stat *event_stat_tab)
+static void dump_event_stat(char *prefix, struct _dump_event_stat *event_stat_tab)
 {
 	unsigned int i;
 
@@ -310,10 +280,8 @@ static void dump_event_stat(char *prefix,
 			}
 
 			pr_err("\t\tid: %s(%u): pending entries %u  max-link-counts %u, max-len %u\n",
-			       get_enum__avm_event_id_name(i), i,
-			       event_stat_tab->count,
-			       event_stat_tab->max_linkcount,
-			       event_stat_tab->max_datalength);
+			       get_enum__avm_event_id_name(i), i, event_stat_tab->count,
+			       event_stat_tab->max_linkcount, event_stat_tab->max_datalength);
 
 			event_stat_tab->count = 0;
 			event_stat_tab->max_linkcount = 0;
@@ -327,8 +295,7 @@ static void dump_event_stat(char *prefix,
  */
 static void dump_pending_events(void)
 {
-	static DEFINE_RATELIMIT_STATE(_rs, DEFAULT_RATELIMIT_INTERVAL,
-				      DEFAULT_RATELIMIT_BURST);
+	static DEFINE_RATELIMIT_STATE(_rs, DEFAULT_RATELIMIT_INTERVAL, DEFAULT_RATELIMIT_BURST);
 	unsigned long flags;
 	struct _avm_event_open_data *open_data;
 	struct _dump_event_stat evstat[avm_event_last];
@@ -347,8 +314,7 @@ static void dump_pending_events(void)
 		I = (struct _avm_event_item *)open_data->item;
 
 		if (I) {
-			snprintf(text, sizeof(text),
-				 "user %u \"%s\" pending events:\n", count,
+			snprintf(text, sizeof(text), "user %u \"%s\" pending events:\n", count,
 				 open_data->Name ? open_data->Name : "unknown");
 			i = 0;
 		} else {
@@ -363,20 +329,17 @@ static void dump_pending_events(void)
 			i++;
 			data = (struct _avm_event_data *)I->data;
 			if (data == NULL) {
-				pr_err("%s\t\titem %u: ERROR no DATA\n", text,
-				       i);
+				pr_err("%s\t\titem %u: ERROR no DATA\n", text, i);
 				break;
 			}
 			event_header = (struct _avm_event_header *)(data->data);
 			if (event_header == NULL) {
-				pr_err("%s\t\titem: %u ERROR no DATAPOINTER: len %u\n",
-				       text, i, data->data_length);
+				pr_err("%s\t\titem: %u ERROR no DATAPOINTER: len %u\n", text, i, data->data_length);
 				break;
 			}
 			id = event_header->id;
 			if (id >= avm_event_last) {
-				pr_err("%s\t\titem %u ERROR invalid id: %u\n",
-				       text, i, id);
+				pr_err("%s\t\titem %u ERROR invalid id: %u\n", text, i, id);
 				break;
 			}
 
@@ -406,22 +369,17 @@ static void dump_pending_events(void)
 #endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
 /**
  */
-int avm_event_register(struct _avm_event_open_data *open_data,
-		       struct _avm_event_cmd_param_register *data)
+int avm_event_register(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_register *data)
 {
 	enum _avm_event_id id;
 
-	DBG_INFO("[%s]: Name=%s Mask=%llx\n", __func__, data->Name,
-		 data->mask.mask[0]);
+	DBG_INFO("[%s]: Name=%s Mask=%llx\n", __func__, data->Name, data->mask.mask[0]);
 	atomic_add_to_front_of_queue(open_data);
-	DBG_INFO("[%s]: open_data=0x%p first=0x%p last=0x%p\n", __func__,
-		 open_data, first, last);
+	DBG_INFO("[%s]: open_data=0x%p first=0x%p last=0x%p\n", __func__, open_data, first, last);
 	strcpy(open_data->Name, data->Name);
-	memcpy(&open_data->event_mask_registered, &data->mask,
-	       sizeof(data->mask));
+	memcpy(&open_data->event_mask_registered, &data->mask, sizeof(data->mask));
 	for (id = 0; id < avm_event_last; id++) {
-		if (check_id_mask_with_id(&open_data->event_mask_registered,
-					  id)) {
+		if (check_id_mask_with_id(&open_data->event_mask_registered, id)) {
 			avm_event_source_notify(id);
 		}
 	}
@@ -434,8 +392,7 @@ int avm_event_register(struct _avm_event_open_data *open_data,
  */
 static void do_sink_event(struct work_struct *work)
 {
-	struct _avm_event_open_data *open_data =
-		container_of(work, struct _avm_event_open_data, wq_sink);
+	struct _avm_event_open_data *open_data = container_of(work, struct _avm_event_open_data, wq_sink);
 
 	/*--- Senke Kernelkontext  ---*/
 	unsigned int event_pos = 0;
@@ -443,13 +400,11 @@ static void do_sink_event(struct work_struct *work)
 	unsigned char *rx_buffer;
 
 	for (;;) {
-		avm_event_get(open_data, &rx_buffer, &rx_buffer_length,
-			      &event_pos);
+		avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
 		if (rx_buffer_length == 0) {
 			break;
 		}
-		open_data->event_received(open_data->context, rx_buffer,
-					  rx_buffer_length);
+		open_data->event_received(open_data->context, rx_buffer, rx_buffer_length);
 		avm_event_commit(open_data, event_pos);
 	}
 }
@@ -458,9 +413,7 @@ static void do_sink_event(struct work_struct *work)
  * Event-Senke aus Kernelmode anmelden
  */
 void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
-			      void (*event_received)(void *context,
-						     unsigned char *buf,
-						     unsigned int len),
+			      void (*event_received)(void *context, unsigned char *buf, unsigned int len),
 			      void *context)
 {
 	struct _avm_event_open_data *open_data;
@@ -476,16 +429,18 @@ void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
 		DBG_ERR("%s: invalid param\n", __func__);
 		return NULL;
 	}
-	open_data = (struct _avm_event_open_data *)kzalloc(
-		sizeof(struct _avm_event_open_data), GFP_KERNEL);
+	open_data = (struct _avm_event_open_data *)kzalloc(sizeof(struct _avm_event_open_data), GFP_KERNEL);
 	if (!open_data) {
 		DBG_ERR("%s: malloc failed\n", __func__);
 		return NULL;
 	}
 	memset(&data, 0, sizeof(data));
 
-	open_data->pwq_sink_handle =
-		alloc_workqueue("eventsink_wq", WQ_MEM_RECLAIM, 1);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
+	open_data->pwq_sink_handle = alloc_workqueue("eventsink_wq", WQ_MEM_RECLAIM, 1);
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39) ---*/
+	open_data->pwq_sink_handle = create_workqueue("eventsink_wq");
+#endif
 	if (open_data->pwq_sink_handle == NULL) {
 		DBG_ERR("%s: create_workqueue failed\n", __func__);
 		kfree(open_data);
@@ -506,22 +461,20 @@ EXPORT_SYMBOL(avm_event_sink_register);
  */
 void avm_event_sink_release(void *handle)
 {
-	struct _avm_event_open_data *open_data =
-		(struct _avm_event_open_data *)handle;
+	struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)handle;
 	struct workqueue_struct *pwq_sh;
 
 	if (open_data == NULL) {
 		DBG_ERR("%s: invalid handle\n", __func__);
 		return;
 	}
-
-	avm_event_release(open_data, NULL);
-
 	pwq_sh = (struct workqueue_struct *)open_data->pwq_sink_handle;
+	open_data->pwq_sink_handle = NULL;
 
 	if (pwq_sh) {
 		destroy_workqueue(pwq_sh);
 	}
+	avm_event_release(open_data, NULL);
 	kfree(open_data);
 }
 EXPORT_SYMBOL(avm_event_sink_release);
@@ -529,7 +482,7 @@ EXPORT_SYMBOL(avm_event_sink_release);
 /**
  */
 int avm_event_release(struct _avm_event_open_data *open_data,
-		      struct _avm_event_cmd_param_release *data)
+		      struct _avm_event_cmd_param_release *data __attribute__((unused)))
 {
 	enum _avm_event_id id;
 
@@ -537,8 +490,7 @@ int avm_event_release(struct _avm_event_open_data *open_data,
 
 	atomic_rm_from_queue(open_data);
 	for (id = 0; id < avm_event_last; id++) {
-		if (check_id_mask_with_id(&open_data->event_mask_registered,
-					  id)) {
+		if (check_id_mask_with_id(&open_data->event_mask_registered, id)) {
 			while (open_data->item) {
 				avm_event_commit(open_data, id);
 			}
@@ -551,17 +503,14 @@ int avm_event_release(struct _avm_event_open_data *open_data,
 /**
  * notifier triggern
  */
-int avm_event_local_notifier(struct _avm_event_open_data *open_data,
-			     struct _avm_event_cmd_param_trigger *data)
+int avm_event_local_notifier(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_trigger *data)
 {
 	DBG_INFO("[%s]: Id %u\n", __func__, data->id);
 
-	if (check_id_mask_with_id(&open_data->event_mask_registered,
-				  data->id)) {
+	if (check_id_mask_with_id(&open_data->event_mask_registered, data->id)) {
 		avm_event_source_notify((enum _avm_event_id)data->id);
 	} else {
-		DBG_WARN("[%s]: Id %u event mask not registered\n", __func__,
-			 data->id);
+		DBG_WARN("[%s]: Id %u event mask not registered\n", __func__, data->id);
 	}
 	return 0;
 }
@@ -571,7 +520,7 @@ int avm_event_local_notifier(struct _avm_event_open_data *open_data,
  */
 int avm_event_get(struct _avm_event_open_data *open_data,
 		  unsigned char **rx_buffer, unsigned int *rx_buffer_length,
-		  unsigned int *event_pos)
+		  unsigned int *event_pos __attribute__((unused)))
 {
 	if (open_data->item) {
 		*rx_buffer = open_data->item->data->data;
@@ -589,14 +538,13 @@ int avm_event_get(struct _avm_event_open_data *open_data,
  * Ruecksetzen der notified Maske, herunterzaehlen des link_count und ggf. freigaben
  * der event_data
  */
-void avm_event_commit(struct _avm_event_open_data *open_data,
-		      unsigned int event_pos)
+void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos __attribute__((unused)))
 {
 	unsigned long flags;
 	struct _avm_event_item *I = (struct _avm_event_item *)open_data->item;
 
 	DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
-	if (I) { /*--- wenn ein event item vorhanden ---*/
+	if (I) {/*--- wenn ein event item vorhanden ---*/
 		/**
 		 * geschuetztes manipulieren der Liste (erstes Element endfernen)
 		 */
@@ -618,8 +566,7 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 			if (I->data) {
 				struct _avm_event_header *event_header;
 
-				event_header = (struct _avm_event_header
-							*)(I->data->data);
+				event_header = (struct _avm_event_header *)(I->data->data);
 				iii[event_header->id]++;
 			}
 			I = (struct _avm_event_item *)I->next;
@@ -627,7 +574,7 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 		}
 		DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
 		for (count = 0; count < 64; count++) {
-			if (iii[count]) { /*--- BUG FIX, Events ---*/
+			if (iii[count]) {/*--- BUG FIX, Events ---*/
 #if 0
 				if (iii[count] > 20) {
 					struct _avm_event_item *II = (struct _avm_event_item *)open_data->item;
@@ -644,8 +591,7 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 					iii[count] -= 15;
 				} else {
 #endif
-				DBG_INFO("\tid: %d: %d events\n", count,
-					 iii[count]);
+					DBG_INFO("\tid: %d: %d events\n", count, iii[count]);
 #if 0
 				}
 #endif
@@ -666,11 +612,9 @@ void avm_event_source_notify(enum _avm_event_id id)
 	for (i = 0; i < MAX_AVM_EVENT_SOURCES; i++) {
 		if (avm_event_source[i] == NULL)
 			continue;
-		if (avm_event_source[i]->notify &&
-		    check_id_mask_with_id(&avm_event_source[i]->event_mask,
-					  id)) {
-			(*avm_event_source[i]->notify)(
-				avm_event_source[i]->Context, id);
+		if (avm_event_source[i]->notify && check_id_mask_with_id(&avm_event_source[i]->event_mask, id)) {
+			(*avm_event_source[i]->notify) (avm_event_source[i]->Context, id);
+			break; /*--- eine id kann nur von einem geliefert werden ---*/
 		}
 	}
 }
@@ -678,15 +622,13 @@ void avm_event_source_notify(enum _avm_event_id id)
 /**
  * nur lokal registrieren
  */
-void *
-avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
-				void (*notify)(void *, enum _avm_event_id),
-				void *Context)
+void *avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
+				      void (*notify)(void *, enum _avm_event_id),
+				      void *Context)
 {
 	struct _avm_event_source *S;
 
-	DBG_INFO("[%s]: name=%s mask[0]=%llx\n", __func__, name,
-		 id_mask->mask[0]);
+	DBG_INFO("[%s]: name=%s mask[0]=%llx\n", __func__, name, id_mask->mask[0]);
 
 	if (strlen(name) > MAX_EVENT_SOURCE_NAME_LEN) {
 		DBG_ERR("[%s]: Event name '%s' is too long!\n", __func__, name);
@@ -725,15 +667,12 @@ int avm_event_local_source_release(void *handle)
 
 /**
  */
-int avm_event_trigger(struct _avm_event_open_data *open_data,
-		      struct _avm_event_cmd_param_trigger *data)
+int avm_event_trigger(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_trigger *data)
 {
 	int status = avm_event_remote_notifier(open_data, data);
 
 	if (status) {
-		DBG_INFO(
-			"[%s]: handle=%p avm_event_remote_notifier failed %d\n",
-			__func__, open_data, status);
+		DBG_INFO("[%s]: handle=%p avm_event_remote_notifier failed %d\n", __func__, open_data, status);
 	}
 	return avm_event_local_notifier(open_data, data);
 }
@@ -742,8 +681,7 @@ int avm_event_trigger(struct _avm_event_open_data *open_data,
  * lokal und remote registrieren
  */
 void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
-				void (*notify)(void *, enum _avm_event_id),
-				void *Context)
+				void (*notify) (void *, enum _avm_event_id), void *Context)
 {
 	int result;
 	void *handle;
@@ -758,8 +696,7 @@ void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
 	}
 	result = avm_event_remote_source_register(handle, name, id_mask);
 	if (result != 0) {
-		DBG_ERR("[%s] avm_event_remote_source_register(%s) failed: %d\n",
-			__func__, name, result);
+		DBG_ERR("[%s] avm_event_remote_source_register(%s) failed: %d\n", __func__, name, result);
 		avm_event_local_source_release(handle);
 		return NULL;
 	}
@@ -781,12 +718,10 @@ void avm_event_source_release(void *handle)
 		return;
 	}
 	if (avm_event_remote_source_release(S, &S->event_mask)) {
-		DBG_ERR("[%s] %p avm_event_remote_source_release() failed.\n",
-			__func__, handle);
+		DBG_ERR("[%s] %p avm_event_remote_source_release() failed.\n", __func__, handle);
 	}
 	if (avm_event_local_source_release(handle)) {
-		DBG_ERR("[%s] %p avm_event_local_source_release() failed.\n",
-			__func__, handle);
+		DBG_ERR("[%s] %p avm_event_local_source_release() failed.\n", __func__, handle);
 		return;
 	}
 }
@@ -800,8 +735,7 @@ int avm_event_source_check_id(void *handle, enum _avm_event_id id)
 	unsigned long flags;
 	int ret = 0;
 
-	DBG_INFO("[%s]: handle=0x%x id=%u\n", __func__, (unsigned int)handle,
-		 id);
+	DBG_INFO("[%s]: handle=0x%x id=%u\n", __func__, (unsigned int)handle, id);
 	if (handle == NULL) {
 		DBG_ERR("[%s]: not registered\n", __func__);
 		return 0;
@@ -813,8 +747,7 @@ int avm_event_source_check_id(void *handle, enum _avm_event_id id)
 		 * jeder der auf diese id ein bit in seiner Maske gesetzt hat, wird mit Informationen
 		 * versorgt und anschliessend geweckt
 		 */
-		if (check_id_mask_with_id(&open_data->event_mask_registered,
-					  id)) {
+		if (check_id_mask_with_id(&open_data->event_mask_registered, id)) {
 			ret = 1;
 			break;
 		}
@@ -827,16 +760,16 @@ int avm_event_source_check_id(void *handle, enum _avm_event_id id)
 /**
  * nur 'M'-Versionen
  */
-static int check_event_msg(enum _avm_event_id id, unsigned char *data,
-			   unsigned int data_length)
+static int check_event_msg(enum _avm_event_id id, unsigned char *data, unsigned int data_length)
 {
 	union avm_event_message_union message;
 	int length, cr = 0;
 
-	length = convert_fromMachine_toMachine(
-		sizeof(struct avm_event_data),
-		convert_message_struct_avm_event_data, ((unsigned char *)data),
-		(unsigned char *)&message, 0);
+	length = convert_fromMachine_toMachine(sizeof(struct avm_event_data),
+					       convert_message_struct_avm_event_data,
+					       ((unsigned char *)data),
+					       (unsigned char *)&message,
+					       0);
 
 	if (length > 0) {
 		/*--- DBG_ERR("EventMsg id=%u(%s) ok (data_length=%u length=%u)\n", id, get_enum__avm_event_id_name(id), data_length, length); ---*/
@@ -858,8 +791,7 @@ static int check_event_msg(enum _avm_event_id id, unsigned char *data,
 /**
  * wird von beiden Kontexten aufgerufen
  */
-int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
-				   unsigned int data_length, void *data)
+int avm_event_local_source_trigger(void *handle, enum _avm_event_id id, unsigned int data_length, void *data)
 {
 	struct _avm_event_data *D;
 	struct _avm_event_open_data *open_data;
@@ -869,7 +801,7 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	unsigned long flags;
 
 	DBG_TRC("[%s]: handle=0x%x id=%u data=%p len=%u (%s)\n", __func__,
-		(unsigned int)handle, id, data, data_length, current->comm);
+		(unsigned int)handle, id, data,	data_length, current->comm);
 
 	if (unlikely(avm_check_event_msg)) {
 		if (check_event_msg(id, data, data_length)) {
@@ -889,9 +821,8 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	LOCAL_UNLOCK();
 	H = (struct _avm_event_header *)data;
 	if (!H || (H->id != id)) {
-		DBG_ERR("[%s]: avm_event_header incorrect id=%s(%d) data_length=%u!\n",
-			__func__, get_enum__avm_event_id_name(id), id,
-			data_length);
+		DBG_ERR("[%s]: avm_event_header incorrect id=%s(%d) data_length=%u!\n", __func__,
+			get_enum__avm_event_id_name(id), id, data_length);
 		dump_stack();
 		dump_data(__func__, data, data_length);
 		kfree(data);
@@ -900,9 +831,7 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 
 	D = avm_event_alloc_data();
 	if (D == NULL) {
-		printk_ratelimited(
-			"[%s]: out of memory (data descriptors) context=%s\n",
-			__func__, current->comm);
+		printk_ratelimited("[%s]: out of memory (data descriptors) context=%s\n", __func__, current->comm);
 		dump_pending_events();
 
 		kfree(data);
@@ -922,8 +851,7 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 		 * jeder der auf diese id ein bit in seiner Maske gesetzt hat, wird mit Informationen
 		 * versorgt und anschliessend geweckt
 		 */
-		if (check_id_mask_with_id(&open_data->event_mask_registered,
-					  id)) {
+		if (check_id_mask_with_id(&open_data->event_mask_registered, id)) {
 			if (avm_event_source_trigger_one(open_data, D)) {
 				/* kein speicher mehr */
 				LOCAL_LOCK();
@@ -938,44 +866,36 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	}
 	LOCAL_UNLOCK();
 	avm_event_free_data(D);
-	DBG_TRC("[%s]: success (%u instances notified)\n", __func__,
-		D ? atomic_read(&D->link_count) : 0);
+	DBG_TRC("[%s]: success (%u instances notified)\n", __func__, D ? atomic_read(&D->link_count) : 0);
 	return status; /*--- anzahl der benachrichtigten empfaenger ---*/
 }
 
 /**
  */
-int avm_event_source_trigger(void *handle, enum _avm_event_id id,
-			     unsigned int data_length, void *data)
+int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigned int data_length, void *data)
 {
 	int result;
 
-	result = avm_event_remote_source_trigger(
-		handle, id, data_length,
-		data); /*--- schicke Event zur anderen CPU ---*/
+	result = avm_event_remote_source_trigger(handle, id, data_length, data); /*--- schicke Event zur anderen CPU ---*/
 	if (result < 0) {
-		DBG_ERR("[%s] propagating event to remote nodes failed! (id=%u)\n",
-			__func__, id);
+		DBG_ERR("[%s] propagating event to remote nodes failed! (id=%u)\n", __func__, id);
 		result = 0;
 	}
-	return avm_event_local_source_trigger(handle, id, data_length, data) +
-	       result;
+	return avm_event_local_source_trigger(handle, id, data_length, data) + result;
 }
 EXPORT_SYMBOL(avm_event_source_trigger);
 
 /**
  * wird von beiden Kontexten aufgerufen
  */
-int avm_event_source_trigger_one(struct _avm_event_open_data *O,
-				 struct _avm_event_data *D)
+int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_event_data *D)
 {
 	unsigned long flags;
 	struct _avm_event_item *I;
 
 	I = avm_event_alloc_item();
 	if (I == NULL) {
-		DBG_ERR("[%s]: out of memory (items) context=%s\n", __func__,
-			current->comm);
+		DBG_ERR("[%s]: out of memory (items) context=%s\n", __func__, current->comm);
 		dump_pending_events();
 
 		return 1;
@@ -989,12 +909,12 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 	 * geschuetztes verketten (einhaengen)
 	 */
 	LOCAL_LOCK();
-	if (O->item == NULL) { /*--- erster ---*/
+	if (O->item == NULL) {/*--- erster ---*/
 		O->item = I;
 	} else { /*--- ende finden und anhaengen ---*/
 		struct _avm_event_item *i = (struct _avm_event_item *)O->item;
 
-		while (i->next) /*--- bis zum Ende die schlange abarbeiten ---*/
+		while (i->next)	   /*--- bis zum Ende die schlange abarbeiten ---*/
 			i = (struct _avm_event_item *)i->next;
 		i->next = I;
 	}
@@ -1006,9 +926,7 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 	if (O->event_received) {
 		/*--- sink from kernel-context: start workqueue ---*/
 		if (O->pwq_sink_handle) {
-			queue_work(
-				(struct workqueue_struct *)O->pwq_sink_handle,
-				&O->wq_sink);
+			queue_work((struct workqueue_struct *)O->pwq_sink_handle, &O->wq_sink);
 		}
 		return 0;
 	}
@@ -1021,11 +939,12 @@ EXPORT_SYMBOL(avm_event_source_check_id);
 /**
  */
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
+
 #if defined(CONFIG_PROC_FS)
 /**
  */
-static void avm_event_print_function_mask_names(struct seq_file *seq,
-						struct _avm_event_id_mask *mask)
+static void avm_event_print_function_mask_names(struct seq_file *seq, struct _avm_event_id_mask *mask)
 {
 	enum _avm_event_id id;
 	char *p;
@@ -1050,7 +969,7 @@ static void avm_event_print_function_mask_names(struct seq_file *seq,
 
 /**
  */
-static int source_show(struct seq_file *seq, void *data)
+static int source_show(struct seq_file *seq, void *data __attribute__ ((unused)))
 {
 	unsigned int count;
 	struct _avm_event_source *S;
@@ -1064,10 +983,7 @@ static int source_show(struct seq_file *seq, void *data)
 		if (S == NULL)
 			continue;
 
-		seq_printf(seq,
-			   "Source: %-*.s sent:%5d notify: %-60pF: Function: ",
-			   MAX_EVENT_SOURCE_NAME_LEN, S->Name, S->send_count,
-			   S->notify);
+		seq_printf(seq, "Source: %-*.s sent:%5d notify: %-60pF: Function: ", MAX_EVENT_SOURCE_NAME_LEN, S->Name, S->send_count, S->notify);
 
 		avm_event_print_function_mask_names(seq, &S->event_mask);
 		seq_puts(seq, "\n");
@@ -1080,14 +996,14 @@ static int source_show(struct seq_file *seq, void *data)
 
 /**
  */
-static int source_open(struct inode *inode, struct file *file)
+static int source_open(struct inode *inode __attribute__ ((unused)), struct file *file)
 {
 	return single_open(file, source_show, NULL);
 }
 
 /**
  */
-static int sink_show(struct seq_file *seq, void *data)
+static int sink_show(struct seq_file *seq, void *data __attribute__ ((unused)))
 {
 	struct _avm_event_open_data *open_data;
 	unsigned long flags;
@@ -1098,17 +1014,12 @@ static int sink_show(struct seq_file *seq, void *data)
 	while (open_data) {
 		atomic_inc(&open_data->busy);
 		LOCAL_UNLOCK();
-		seq_printf(seq, "Sink: %-*.s: receive:%5d Functions: ",
-			   MAX_EVENT_SOURCE_NAME_LEN, open_data->Name,
-			   open_data->receive_count);
-		avm_event_print_function_mask_names(
-			seq, &open_data->event_mask_registered);
+		seq_printf(seq, "Sink: %-*.s: receive:%5d Functions: ", MAX_EVENT_SOURCE_NAME_LEN, open_data->Name, open_data->receive_count);
+		avm_event_print_function_mask_names(seq, &open_data->event_mask_registered);
 		seq_puts(seq, "\n");
 
 		if (open_data->receive_count != open_data->queue_count) {
-			seq_printf(seq, "\t\t%5d event still pending.\n",
-				   open_data->queue_count -
-					   open_data->receive_count);
+			seq_printf(seq, "\t\t%5d event still pending.\n", open_data->queue_count - open_data->receive_count);
 		}
 		LOCAL_LOCK();
 		atomic_dec(&open_data->busy);
@@ -1122,27 +1033,24 @@ static int sink_show(struct seq_file *seq, void *data)
 
 /**
  */
-static int sink_open(struct inode *inode, struct file *file)
+static int sink_open(struct inode *inode __attribute__ ((unused)), struct file *file)
 {
 	return single_open(file, sink_show, NULL);
 }
 
 /**
  */
-void show_event_stat(struct seq_file *seq,
-		     struct _dump_event_stat *event_stat_tab)
+void show_event_stat(struct seq_file *seq, struct _dump_event_stat *event_stat_tab)
 {
 	unsigned int i;
 
 	for (i = 0; i < avm_event_last; i++) {
 		if (event_stat_tab->count) {
-			seq_printf(
-				seq,
-				"\t\tid: %s(%u): pending entries %u  max-link-counts %u, max-len %u\n",
-				get_enum__avm_event_id_name(i), i,
-				event_stat_tab->count,
-				event_stat_tab->max_linkcount,
-				event_stat_tab->max_datalength);
+			seq_printf(seq, "\t\tid: %s(%u): pending entries %u  max-link-counts %u, max-len %u\n",
+				   get_enum__avm_event_id_name(i), i,
+				   event_stat_tab->count,
+				   event_stat_tab->max_linkcount,
+				   event_stat_tab->max_datalength);
 
 			event_stat_tab->count = 0;
 			event_stat_tab->max_linkcount = 0;
@@ -1155,7 +1063,7 @@ void show_event_stat(struct seq_file *seq,
 
 /**
  */
-int events_show(struct seq_file *seq, void *data)
+int events_show(struct seq_file *seq, void *data __attribute__ ((unused)))
 {
 	struct _avm_event_open_data *open_data;
 	struct _dump_event_stat evstat[avm_event_last];
@@ -1175,9 +1083,7 @@ int events_show(struct seq_file *seq, void *data)
 		I = (struct _avm_event_item *)open_data->item;
 		if (I) {
 			i = 0;
-			seq_printf(
-				seq, "user %u \"%s\" pending events:\n", count,
-				open_data->Name ? open_data->Name : "unknown");
+			seq_printf(seq, "user %u \"%s\" pending events:\n", count, open_data->Name ? open_data->Name : "unknown");
 		}
 		while (I) {
 			struct _avm_event_header *event_header;
@@ -1186,41 +1092,30 @@ int events_show(struct seq_file *seq, void *data)
 			i++;
 
 			if (I->data == NULL) {
-				seq_printf(seq, "\t\titem %u: ERROR no DATA\n",
-					   i);
+				seq_printf(seq, "\t\titem %u: ERROR no DATA\n", i);
 				break;
 			}
 
 			if (I->data->data == NULL) {
-				seq_printf(
-					seq,
-					"\t\titem: %u ERROR no DATAPOINTER: len %u\n",
-					i, I->data->data_length);
+				seq_printf(seq, "\t\titem: %u ERROR no DATAPOINTER: len %u\n", i, I->data->data_length);
 				break;
 			}
 
-			event_header =
-				(struct _avm_event_header *)(I->data->data);
+			event_header = (struct _avm_event_header *)(I->data->data);
 			if (event_header->id >= avm_event_last) {
-				seq_printf(seq,
-					   "\t\titem %u ERROR invalid id: %u\n",
-					   i, event_header->id);
+				seq_printf(seq, "\t\titem %u ERROR invalid id: %u\n", i, event_header->id);
 				break;
 			}
 
 			events++;
 			evstat[event_header->id].count++;
 
-			if (evstat[event_header->id].max_datalength <
-			    I->data->data_length) {
-				evstat[event_header->id].max_datalength =
-					I->data->data_length;
+			if (evstat[event_header->id].max_datalength < I->data->data_length) {
+				evstat[event_header->id].max_datalength = I->data->data_length;
 			}
 			link_count = atomic_read(&I->data->link_count);
-			if (evstat[event_header->id].max_linkcount <
-			    link_count) {
-				evstat[event_header->id].max_linkcount =
-					link_count;
+			if (evstat[event_header->id].max_linkcount < link_count) {
+				evstat[event_header->id].max_linkcount = link_count;
 			}
 
 			I = (struct _avm_event_item *)I->next;
@@ -1233,15 +1128,14 @@ int events_show(struct seq_file *seq, void *data)
 	}
 	LOCAL_UNLOCK();
 
-	seq_printf(seq, "Summary: %u user and %u pending events\n", count,
-		   events);
+	seq_printf(seq, "Summary: %u user and %u pending events\n", count, events);
 
 	return 0;
 }
 
 /**
  */
-static int events_open(struct inode *inode, struct file *file)
+static int events_open(struct inode *inode __attribute__ ((unused)), struct file *file)
 {
 	return single_open(file, events_show, NULL);
 }
@@ -1249,6 +1143,9 @@ static int events_open(struct inode *inode, struct file *file)
 /**
  */
 static const struct file_operations source_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
 	.open = source_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1256,6 +1153,9 @@ static const struct file_operations source_fops = {
 };
 
 static const struct file_operations sink_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
 	.open = sink_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1263,6 +1163,9 @@ static const struct file_operations sink_fops = {
 };
 
 static const struct file_operations events_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
 	.open = events_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1274,13 +1177,20 @@ static const struct file_operations events_fops = {
 static struct proc_dir_entry *event_dir;
 void avm_event_proc_init(void)
 {
-	if (IS_ENABLED(CONFIG_MIPS) && avm_fw_is_internal()) {
-		avm_check_event_msg = 1; /*--- nur bei der Entwicklerversion checken ---*/
-	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) && defined(CONFIG_MIPS)
+	if (avm_kernel_version_info) {
+		int len;
 
+		len = strlen(avm_kernel_version_info->svnversion);
+		/*--- printk("%s: '%s' '%s'\n", __func__, avm_kernel_version_info->firmwarestring, avm_kernel_version_info->svnversion); ---*/
+		if (len && avm_kernel_version_info->svnversion[len - 1] == 'M') {
+			avm_check_event_msg = 1; /*--- nur bei der Entwicklerversion checken ---*/
+		}
+	}
+#endif
 #if defined(DEBUG_AVM_EVENT_MAIN)
 	avm_check_event_msg = 1;
-#endif /*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
+#endif/*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
 	event_dir = proc_mkdir("avm/event", NULL);
 	proc_create("source", 0, event_dir, &source_fops);
 	proc_create("sink", 0, event_dir, &sink_fops);
@@ -1297,4 +1207,5 @@ void avm_event_proc_exit(void)
 	remove_proc_entry("event", NULL);
 }
 
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
+#endif/*--- #if defined(CONFIG_PROC_FS) ---*/
+#endif/*--- #if LINUX_VERSION_CODE => KERNEL_VERSION(2, 6, 32) ---*/

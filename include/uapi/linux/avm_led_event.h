@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.33 ***/
+/*** LED-Events Version 2.28 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 33
+#define LED_EVENT_SUBVERSION 28
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -107,10 +107,6 @@ enum _led_event {
 	event_wlan_sta_register = 140,
 	event_wlan_sta_stopping = 141,
 	event_wlan_sta_unregister = 142,
-	event_wlan_sta_register_failed = 149,
-	event_wlan_sta_base_off = 148,
-	event_wlan_sta_base_configured = 450,
-	event_wlan_sta_base_not_configured = 451,
 	event_wlan_sta_wps_start = 143,
 	event_wlan_sta_wps_error = 144,
 	event_wlan_sta_wps_timeout = 145,
@@ -323,22 +319,7 @@ enum _led_event {
 	event_lan_pairing_timeout = 435,
 	event_lan_pairing_success = 436,
 	event_lan_pairing_done = 437,
-	event_gpon_tx_disable = 440,
-	event_button_connect_wlan_repeater_short_press = 460,
-	event_button_connect_wlan_repeater_short_start = 461,
-	event_button_connect_wlan_repeater_short_timeout = 462,
-	event_button_connect_wlan_repeater_short_done = 463,
-	event_button_connect_wlan_repeater_medium_press = 464,
-	event_button_connect_wlan_repeater_medium_start = 465,
-	event_button_connect_wlan_repeater_medium_timeout = 466,
-	event_button_connect_wlan_repeater_medium_done = 467,
-	event_button_connect_wlan_repeater_long_press = 468,
-	event_button_connect_wlan_repeater_long_start = 469,
-	event_button_connect_wlan_repeater_long_timeout = 470,
-	event_button_connect_wlan_repeater_long_done = 471,
-	event_afb_aktiv = 472,
-	event_afb_inaktiv = 473,
-	LastEvent = 474
+	LastEvent = 438
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
@@ -395,10 +376,10 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
 /*------------------------------------------------------------------------------------------*\
  * Registriert zur group_id eine entsprechende Action-Funktion und gibt 0 bei Erfolg zurück
  * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
- * asynchron ausführen. 
+ * asynchron ausführen.
  * Parameter der Action Funktion sind:
- *   - led_id        => 0..99
- *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
+ *   - ĺed_id        => 0..99
+ *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der
  *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
  *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()
  *                      anschließen daufgerufen werden (im Fehlerfall mit action = led_ext_error)
@@ -407,7 +388,7 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
  *     0       Aktion wurde gleich ausgeführt
  *     -EBUSY  Aktion wird asynchron ausgeführt und später per Aufruf von callback_func quittiert
  *     -EIO    Aktion ist fehlgeschlagen (z.B. ungültige led_id)
- * 
+ *
 \*------------------------------------------------------------------------------------------*/
 static inline int led_register_external(enum _led_groups group_id, led_action_t action_func) {
     if(&__led_register_external)

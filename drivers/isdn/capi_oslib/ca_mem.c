@@ -1,19 +1,9 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/slab.h>
-#pragma GCC pop_options
-
-#include <avm/capi_oslib/oslib.h>
-#if __has_include(<avm/pcmlink/ul.h>)
-#include <avm/pcmlink/ul.h>
-#else
+#include <linux/capi_oslib.h>
 #include <linux/pcmlink_ul.h>
-#endif
 #include <asm/atomic.h>
 #include "debug.h"
 
@@ -68,7 +58,7 @@ void alloc_ref_add( void *ref )
 		if ( ++i >= N_ALLOC_REFS )
 			i = 0;
 	}
-	DEB_ERR( "{%s} error: no resource ...\n", __func__ );
+	DEB_ERR( "{%s} error: no resource ...\n", __func__ ); 
 }
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -102,9 +92,9 @@ void alloc_ref_del( void *ref )
 		LeaveCritical( );
 		i++;
 	}
-	DEB_ERR( "{%s} error: not in list 0x%p (%s:%d)\n", __func__, ref,
+	DEB_ERR( "{%s} error: not in list 0x%p (%s:%d)\n", __func__, ref, 
 			(char*)(( unsigned int * )ref)[2],
-			( unsigned int )(( unsigned int * )ref)[3]);
+			( unsigned int )(( unsigned int * )ref)[3]); 
 }
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -115,14 +105,14 @@ void alloc_ref_print( void )
 	{
 		if ( alloc_refs[i] != NULL )
 		{
-			DEB_ERR( "{%s} still allocated 0x%p (%s:%d)\n", __func__, alloc_refs[i],
+			DEB_ERR( "{%s} still allocated 0x%p (%s:%d)\n", __func__, alloc_refs[i], 
 					(char*)(( unsigned int * )alloc_refs[i])[2],
-					( unsigned int )(( unsigned int * )alloc_refs[i])[3]);
+					( unsigned int )(( unsigned int * )alloc_refs[i])[3]); 
 		}
 		i++;
 	}
 }
-#endif /* defined( CHECK_ALLOC ) */
+#endif /* defined( CHECK_ALLOC ) */ 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void *_CA_MALLOC(unsigned int size, char *File __attribute__((unused)), unsigned int Line __attribute__((unused))) {
@@ -148,15 +138,15 @@ void *_CA_MALLOC(unsigned int size, char *File __attribute__((unused)), unsigned
 	/*--- DEB_TRACE("CA_MALLOC: %u bytes ptr=%x (%s, %d)\n", size, (unsigned int)rtn, File, Line); ---*/
 	if(rtn) memset(rtn, 0, size);
 	atomic_add((signed)size, &alloc_value);
-#else /* defined(CHECK_ALLOC) */
-
+#else /* defined(CHECK_ALLOC) */ 
+	
 	if( NULL != ( rtn = (void *)kmalloc(size, GFP_ATOMIC)))
 	{
 		memset(rtn, 0, size);
 	} else {
 		DEB_WARN("[CA_MALLOC] calloc %u bytes failed\n", size);
 	}
-#endif /* defined(CHECK_ALLOC) */
+#endif /* defined(CHECK_ALLOC) */ 
 	return rtn;
 }
 EXPORT_SYMBOL(_CA_MALLOC);
@@ -198,8 +188,8 @@ void _CA_FREE(void *p, char *File __attribute__((unused)), unsigned int Line __a
 			return;
 		}
 	}
-#endif /* defined(CHECK_ALLOC) */
-
+#endif /* defined(CHECK_ALLOC) */ 
+			
 	/*--- DEB_TRACE("CA_FREE: %u bytes %x (%s, %d)\n", size, (unsigned int)p, File, Line); ---*/
 	if(p) {
 		kfree(p);
@@ -242,7 +232,7 @@ void CA_MEM_SHOW( void )
 {
 #if defined(CHECK_ALLOC)
 	DEB_WARN( "{%s} memory in use: %u bytes (%u allocations, %u max. allocations) \n", __func__,
-			atomic_read(&alloc_value),
+			atomic_read(&alloc_value), 
 			atomic_read(&alloc_open),
 			atomic_read(&alloc_open_max));
 #endif
@@ -254,9 +244,9 @@ EXPORT_SYMBOL(CA_MEM_SHOW);
 void CA_MEM_EXIT( void )
 {
 #if defined(CHECK_ALLOC)
-	DEB_WARN( "{%s} %u bytes still allocated (%u allocations, %u max allocations )\n", __func__,
-				atomic_read(&alloc_value),
-				atomic_read(&alloc_open),
+	DEB_WARN( "{%s} %u bytes still allocated (%u allocations, %u max allocations )\n", __func__, 
+				atomic_read(&alloc_value), 
+				atomic_read(&alloc_open), 
 				atomic_read(&alloc_open_max));
 	alloc_ref_print( );
 #endif

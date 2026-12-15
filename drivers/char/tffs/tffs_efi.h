@@ -22,8 +22,8 @@
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/zlib.h>
-#include <avm/tffs/tffs.h>
-#include <linux/env.h>
+#include <linux/tffs.h>
+#include <linux/nls.h>
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -32,8 +32,8 @@
 
 struct TFFS_EFI_State {
     enum _tffs_id id;
-    struct avm_efivar_resource *res;
-    const uint8_t *efidata;
+    char readbuf[MAX_VAR_SIZE + 1];
+    struct efivar_entry entry;
     loff_t start;
     size_t len;
     size_t offset;
@@ -43,7 +43,11 @@ struct TFFS_EFI_State {
 #define PANIC_MODE       (1 << PANIC_MODE_BIT)
 
 struct tffs_efi_ctx {
+    struct nls_table        *nls_tbl;
     void                    *notify_priv;
     tffs3_notify_fn         notify_cb;
 };
+#define EFI_TFFS_TOKENSPACE \
+    EFI_GUID( 0x692cccd4, 0xd3b9, 0x5e94, 0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d )
+//{ 0x692cccd4, 0xd3b9, 0x5e94, {0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d }}
 #endif /*--- #ifndef _tffs_efi_h_ ---*/

@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/tffs/tffs.h>
-#endif
+../../drivers/char/tffs/linux_tffs.h

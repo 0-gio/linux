@@ -31,8 +31,7 @@
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <linux/zlib.h>
-#include <avm/tffs/tffs.h>
-#include <linux/env.h>
+#include <linux/tffs.h>
 #include "tffs_local.h"
 
 #ifdef CONFIG_SYSCTL
@@ -97,7 +96,7 @@ static int avm_urlader_getenv_proc(struct ctl_table     *ctl,
     }
 
     /* Scan thru the flash, looking for each possible variable index */
-    len = strnlen(val, ADAM2_ENV_STR_SIZE - 1);
+    len = strnlen(val, ADAM2_ENV_STR_SIZE);
     /*--- pr_info("[avm_urlader_getenv_proc] val=%s len=%u\n", val, len); ---*/
 
     memcpy(tmp_buf, val, len + 1);
@@ -125,6 +124,8 @@ static int avm_urlader_getenv_proc(struct ctl_table     *ctl,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || defined(CONFIG_MACH_PUMA7)
+extern int test_wlan_dect_config(char *buffer, size_t *bufferlen);
+extern int copy_wlan_dect_config2user(char *buffer, size_t bufferlen);
 static int avm_urlader_get_config(struct ctl_table  *ctl,
                                    int              write,
                                    void             *buffer,
@@ -133,7 +134,6 @@ static int avm_urlader_get_config(struct ctl_table  *ctl,
 {
 
     char tmp_buf[ADAM2_ENV_STR_SIZE];
-    int ret;
 
     if(!*lenp || (*ppos && !write)){
         *lenp = 0;
@@ -142,15 +142,12 @@ static int avm_urlader_get_config(struct ctl_table  *ctl,
 
     if(write){
         size_t len = *lenp;
-        if (len >= ADAM2_ENV_STR_SIZE)
-            return -EOVERFLOW;
-        if (copy_from_user(tmp_buf, buffer, len))
-            return -EFAULT;
-        tmp_buf[len] = '\0';
+        memset(tmp_buf, 0, ADAM2_ENV_STR_SIZE);
+        if (copy_from_user(tmp_buf, buffer, *lenp)){
+            return 0;
+        }
 
-        ret = copy_wlan_dect_config2user(tmp_buf, len + 1);
-        if (ret)
-            return ret;
+        copy_wlan_dect_config2user(tmp_buf, *lenp);
 
         *ppos = len;
         *lenp = len; /*--- lenp darf nicht kleiner sein als bei Uebergabe, sonst werden endlos aufgerufen ---*/
@@ -299,6 +296,7 @@ static int avm_urlader_setenv_sysctl(struct ctl_table   *ctl,
 err_out:
     return result;
 }
+#if !defined(CONFIG_MACH_PUMA7) || defined(CONFIG_PUMA7_REBOOT_STATUS)   //Bei Puma7 abhängig von kernel-feature-branch reboot_status, kann nach Merge weg
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
@@ -344,13 +342,8 @@ static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
         } else if ( ! strcmp(tmp_buf, "reboot")) {
             avm_set_reset_status(RS_REBOOT);
         } else if ( ! strcmp(tmp_buf, "temperature")) {
-            avm_set_reset_status(RS_TEMP_REBOOT);
         } else if ( ! strcmp(tmp_buf, "reboot-for-update")) {
             avm_set_reset_status(RS_REBOOT_FOR_UPDATE);
-        } else if ( ! strcmp(tmp_buf, "docsis-local")) {
-            avm_set_reset_status(RS_DOCSIS_LOCAL);
-        } else if ( ! strcmp(tmp_buf, "docsis-operator")) {
-            avm_set_reset_status(RS_DOCSIS_OPERATOR);
         } else {
             result = -EINVAL;
         }
@@ -388,12 +381,6 @@ static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
             case RS_REBOOT_FOR_UPDATE:
                 reason = "reboot-for-update";
                 break;
-            case RS_DOCSIS_LOCAL:
-                reason = "docsis-local";
-                break;
-            case RS_DOCSIS_OPERATOR:
-                reason = "docsis-operator";
-                break;
             default:
                 reason = "unbekannt";
                 break;
@@ -410,6 +397,7 @@ static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
 err_out:
     return result;
 }
+#endif
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct ctl_table avm_urlader_env_table3[] = {
@@ -438,6 +426,7 @@ struct ctl_table avm_urlader_env_table3[] = {
         .child          = NULL, 
         .proc_handler   = &avm_urlader_getenv_proc
     },
+#if !defined(CONFIG_MACH_PUMA7) || defined(CONFIG_PUMA7_REBOOT_STATUS)  //Bei Puma7 abhängig von kernel-feature-branch reboot_status, kann nach Merge weg
     {
         .procname       = "reboot_status",            
         .data           = NULL, 
@@ -446,6 +435,7 @@ struct ctl_table avm_urlader_env_table3[] = {
         .child          = NULL, 
         .proc_handler   = &avm_urlader_reset_status_proc
     },
+#endif
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || defined(CONFIG_MACH_PUMA7)
     {
         .procname       = "config",

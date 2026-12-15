@@ -5,11 +5,7 @@
 #include <linux/err.h>
 
 #ifdef CONFIG_AVM_ENHANCED
-#if __has_include(<avm/sammel/debug.h>)
-#include <avm/sammel/debug.h>
-#else
 #include <linux/avm_debug.h>
-#endif
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 33)
@@ -28,8 +24,7 @@ static inline long IS_ERR_OR_NULL(const void *ptr)
 #define ANTFS_LOGLEVEL_DBG	    6
 
 #ifndef CONFIG_AVM_ENHANCED
-#define avm_logger_printk_ratelimited(logger, fmt, ...) \
-	no_printk(fmt, ##__VA_ARGS__)
+#define avm_logger_printk_ratelimited(logger, fmt, ...)
 #endif
 
 /**
@@ -85,8 +80,7 @@ extern struct _logger_priv *global_logger;
 #define antfs_log_critical(fmt, ...) \
 	pr_err("[%s] <CRITICAL> " fmt "\n", __func__, ##__VA_ARGS__)
 #else
-#define antfs_log_critical(fmt, ...) \
-	no_printk("[%s] <CRITICAL> " fmt "\n", __func__, ##__VA_ARGS__)
+#define antfs_log_critical(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_ERR_EXT)
 #define antfs_log_error_ext(fmt, ...) \
@@ -100,34 +94,27 @@ extern struct _logger_priv *global_logger;
 	antfs_pr_err("[%s] <ERROR> " fmt "\n", __func__, \
 			##__VA_ARGS__)
 #else
-#define antfs_log_error_ext(fmt, ...) \
-	no_printk("[%s] <ERROR> " fmt "\n", __func__,	\
-		  ##__VA_ARGS__)
+#define antfs_log_error_ext(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_ERR)
 #define antfs_log_error(fmt, ...) \
 	antfs_pr_err("[%s] <ERROR> " fmt "\n", __func__, \
-		     ##__VA_ARGS__)
+			##__VA_ARGS__)
 #else
-#define antfs_log_error(fmt, ...) \
-	no_printk("[%s] <ERROR> " fmt "\n", __func__,	\
-		  ##__VA_ARGS__)
+#define antfs_log_error(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_WARN)
 #define antfs_log_warning(fmt, ...) \
 	antfs_pr_warn("[%s] <WARNING> " fmt "\n", __func__, \
-		      ##__VA_ARGS__)
+			##__VA_ARGS__)
 #else
-#define antfs_log_warning(fmt, ...) \
-	no_printk("[%s] <WARNING> " fmt "\n", __func__,	\
-		  ##__VA_ARGS__)
+#define antfs_log_warning(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_INFO)
 #define antfs_log_info(fmt, ...) \
 	pr_info("[%s] <INFO> " fmt "\n", __func__, ##__VA_ARGS__)
 #else
-#define antfs_log_info(fmt, ...) \
-	no_printk("[%s] <INFO> " fmt "\n", __func__, ##__VA_ARGS__)
+#define antfs_log_info(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_DBG)
 #define antfs_log_debug(fmt, ...) \
@@ -135,28 +122,22 @@ extern struct _logger_priv *global_logger;
 #define antfs_debug(fmt, ...)	\
 	pr_debug("[%s] <DEBUG> " fmt "\n", __func__, ##__VA_ARGS__)
 #else
-#define antfs_log_debug(fmt, ...) \
-	no_printk("[%s] <DEBUG> " fmt "\n", __func__, ##__VA_ARGS__)
-#define antfs_debug(fmt, ...) \
-	no_printk("[%s] <DEBUG> " fmt "\n", __func__, ##__VA_ARGS__)
+#define antfs_log_debug(fmt, ...)
+#define antfs_debug(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_DBG)
 #define antfs_log_enter(fmt, ...) \
 	pr_debug("[%s] (%pS) --> " fmt "\n", __func__,\
-		 __builtin_return_address(0), ##__VA_ARGS__)
+	       __builtin_return_address(0), ##__VA_ARGS__)
 #else
-#define antfs_log_enter(fmt, ...) \
-	no_printk("[%s] (%pS) --> " fmt "\n", __func__, \
-		  __builtin_return_address(0), ##__VA_ARGS__)
+#define antfs_log_enter(fmt, ...)
 #endif
 #if (ANTFS_LOGLEVEL >= ANTFS_LOGLEVEL_DBG)
 #define antfs_log_leave(fmt, ...) \
 	pr_debug("[%s] (%pS) <-- " fmt "\n\n", __func__,\
-		 __builtin_return_address(0), ##__VA_ARGS__)
+	       __builtin_return_address(0), ##__VA_ARGS__)
 #else
-#define antfs_log_leave(fmt, ...) \
-	no_printk("[%s] (%pS) <-- " fmt "\n\n", __func__, \
-		  __builtin_return_address(0), ##__VA_ARGS__)
+#define antfs_log_leave(fmt, ...)
 #endif
 
 /* macro that calls avm_logger_printk_ratelimited and antfs_log_critical */

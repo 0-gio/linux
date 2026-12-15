@@ -1,89 +1,67 @@
+/*------------------------------------------------------------------------------------------*\
+ *
+\*------------------------------------------------------------------------------------------*/
 #ifndef _ENV_H_
 #define _ENV_H_
-#include <linux/types.h>
-#include <avm/enh/prom_config_legacy.h>
 
-#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
+#ifdef CONFIG_OF
 
-extern char *prom_getenv(char *envname);
-extern char *getcmdline(void);
+extern const struct machine_desc *setup_machine_fdt(unsigned int dt_phys);
+extern void __init arm_dt_init_cpu_maps(void);
 
-#if IS_ENABLED(CONFIG_AVM_PROM_PLAT)
-extern int avm_prom_tffs_sync(void);
-extern int avm_prom_config_server_getloc(struct avm_prom_config_loc *loc);
-extern struct avm_prom_config_device avm_prom_server_device;
+#if defined(CONFIG_EARLY_PRINTK)
+extern int prom_printf(const char *fmt, ...);
+#else/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
+#define prom_printf(arg...)
+#endif/*--- #else ---*//*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
 
-/* Old stuff we hopefully get rid of: */
-extern int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) __deprecated;
-extern int test_wlan_dect_config(char *buffer, size_t *bufferlen) __deprecated;
-#endif /* CONFIG_AVM_PROM_PLAT */
+extern char *prom_getenv(char *name);
 
-#else
-#warning AVM PROM environment support is NOT enabled!
-#endif
+/* Memory descriptor management. */
+#define PROM_MAX_PMEMBLOCKS    32
+struct prom_pmemblock {
+        unsigned long base; /* Within KSEG0. */
+        unsigned int size;  /* In bytes. */
+        unsigned int type;  /* free or prom memory */
+};
 
-#if IS_ENABLED(CONFIG_AVM_PROM_GETENV_VIA_EFI)
-int avm_prom_env_init(void);
-#else
-static inline int avm_prom_env_init(void) {}
-#endif
+/*------------------------------------------------------------------------------------------*\
+ * Header WLAN - DECT - Config
+\*------------------------------------------------------------------------------------------*/
+#define AVM_MAX_CONFIG_ENTRIES  8
 
-#ifdef CONFIG_AVM_EFIVAR
-struct avm_efivar_resource;
+enum wlan_dect_type {
+    WLAN,           /*--- 0 ---*/
+    DECT,           /*--- 1 ---*/
+    WLAN2,          /*--- 2 ---*/
+    ZERTIFIKATE,    /*--- 3 ---*/
+    DOCSIS,         /*--- 4 ---*/
+    DSL,            /*--- 5 ---*/
+    PROLIFIC,       /*--- 6 ---*/
+    WLAN_ZIP,       /*--- 7 ---*/
+    WLAN2_ZIP,      /*--- 8 ---*/
+    MAX_TYPE        /*--- 9 ---*/
+};
 
-/* One-shot variants */
-int avm_efivar_get_one(const char *varname, uint8_t *val, size_t valsize);
+struct __attribute__ ((packed)) wlan_dect_config {
+	unsigned char		Version;	/*--- z.Z. 1 ---*/
+	enum  wlan_dect_type	Type :8;	/*--- 0 - WLAN; 1 - DECT ---*/
+	unsigned short		Len;		/*--- 384 - WLAN, 128 - DECT ---*/
+};
 
-int _avm_efivar_set_one(const char *varname,
-			uint8_t *val,
-			size_t valsize,
-			bool mayblock);
-static inline int avm_efivar_set_one(const char *varname,
-				     uint8_t *val,
-				     size_t valsize)
+extern void set_wlan_dect_config_address(unsigned int value);
+extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned int len);
+extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
+
+#else /* CONFIG_OF */
+
+static inline const struct machine_desc *setup_machine_fdt(unsigned int dt_phys)
 {
-	return _avm_efivar_set_one(varname, val, valsize, true);
-}
-static inline int avm_efivar_set_one_atomic(const char *varname,
-					    uint8_t *val,
-					    size_t valsize)
-{
-	return _avm_efivar_set_one(varname, val, valsize, false);
-}
-
-/* ... and bulk */
-struct avm_efivar_resource *avm_efivar_resource_create(void);
-uint8_t *avm_efivar_get(struct avm_efivar_resource *res,
-			const char *varname,
-			size_t *valsize);
-int _avm_efivar_set(struct avm_efivar_resource *res,
-		    const char *varname,
-		    uint8_t *value,
-		    size_t valsize,
-		    bool mayblock);
-static inline int avm_efivar_set(struct avm_efivar_resource *res,
-				 const char *varname,
-				 uint8_t *val,
-				 size_t valsize)
-{
-	return _avm_efivar_set(res, varname, val, valsize, true);
+	return NULL;
 }
 
-static inline int avm_efivar_set_atomic(struct avm_efivar_resource *res,
-					const char *varname,
-					uint8_t *val,
-					size_t valsize)
-{
-	return _avm_efivar_set(res, varname, val, valsize, false);
-}
-
-int avm_efivar_resource_attach_var(struct avm_efivar_resource *res,
-				   const char *varname);
-void avm_efivar_resource_destroy(struct avm_efivar_resource *res);
-#endif /* CONFIG_AVM_EFIVAR */
-
-#if IS_ENABLED(CONFIG_AVM_ENHANCED) && IS_ENABLED(CONFIG_MIPS)
-#include <asm/prealloc_memory.h>
-#endif
+static inline void arm_dt_init_cpu_maps(void) { }
 
 #endif
+#endif
+

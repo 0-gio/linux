@@ -9,7 +9,7 @@
 #include <linux/list.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include "tffs_local.h"
 #include "tffs_cache.h"
 

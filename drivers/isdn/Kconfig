@@ -66,8 +66,6 @@ source "drivers/isdn/capi/Kconfig"
 
 source "drivers/isdn/hardware/Kconfig"
 
-source "drivers/isdn/isdn_fon5/Kconfig"
-
 endif # ISDN_CAPI
 
 source "drivers/isdn/gigaset/Kconfig"

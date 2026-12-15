@@ -177,12 +177,12 @@ static inline gid_t from_kgid_munged(struct user_namespace *to, kgid_t kgid)
 
 static inline bool kuid_has_mapping(struct user_namespace *ns __maybe_unused, kuid_t uid __maybe_unused)
 {
-	return uid_valid(uid);
+	return true;
 }
 
 static inline bool kgid_has_mapping(struct user_namespace *ns __maybe_unused, kgid_t gid __maybe_unused)
 {
-	return gid_valid(gid);
+	return true;
 }
 
 #endif /* CONFIG_USER_NS */

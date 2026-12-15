@@ -1,33 +1,19 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
+#include <linux/avm_power.h>
+#include <linux/avm_debug.h>
+#include <linux/ar7wdt.h>
 #include <linux/stop_machine.h>
 #include <asm/processor.h>
 #include <asm/irq.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <asm/idle.h>
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
-#include <linux/env.h>
-#pragma GCC pop_options
 
-#include <avm/power/power.h>
-#if __has_include(<avm/sammel/debug.h>)
-#include <avm/sammel/debug.h>
-#else
-#include <linux/avm_debug.h>
-#endif
-#if __has_include(<avm/watchdog/watchdog.h>)
-#include <avm/watchdog/watchdog.h>
-#else
-#include <linux/ar7wdt.h>
-#endif
 #include "avm_power.h"
+#include <linux/env.h>
 
 #include <linux/avm_hw_config.h>
 #include <ifx_gpio.h>

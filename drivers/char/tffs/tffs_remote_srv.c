@@ -24,7 +24,7 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>//#define DEBUG_CHAINS
 
 #define MAX_SUBPAGE_NUM 1
 
@@ -32,17 +32,12 @@
 #include <linux/mtd/nand.h>
 #include <linux/sched.h>
 #include <linux/err.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
 #include <linux/slab.h>
 #include <linux/kthread.h>
 #include <linux/crc32.h>
-#include <avm/enh/reboot_status.h>
 #include "tffs_local.h"
 #include "tffs_remote.h"
 
@@ -84,14 +79,6 @@ struct node_permissions {
     uint32_t permission;
 };
 
-#if defined(X86_PUMA7)
-#  define AVM_EVENT_TFFS_NODE_LOCAL  AVM_EVENT_TFFS_NODE_ATOM
-#  define AVM_EVENT_TFFS_NODE_REMOTE AVM_EVENT_TFFS_NODE_ARM
-#else
-#  define AVM_EVENT_TFFS_NODE_LOCAL  AVM_EVENT_TFFS_NODE_ARM
-#  define AVM_EVENT_TFFS_NODE_REMOTE AVM_EVENT_TFFS_NODE_ATOM
-#endif
-
 /* set up access permissions for remote nodes */
 struct node_permissions node_perm_tbl[] = {
     /* read/write on special ID 0, only valid for housekeeping tasks */
@@ -103,8 +90,8 @@ struct node_permissions node_perm_tbl[] = {
     {AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_FIRMWARE_CONFIG_LAST, FLASH_FS_URLADER_VERSION, NODE_PERM_READ | NODE_PERM_WRITE },
 
     /* read/write on node's crash and panic logs */
-    {AVM_EVENT_TFFS_NODE_REMOTE, FLASH_FS_ID_CRASH2_LOG, FLASH_FS_ID_PANIC2_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
-    {AVM_EVENT_TFFS_NODE_LOCAL,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
+    {AVM_EVENT_TFFS_NODE_ATOM, FLASH_FS_ID_CRASH2_LOG, FLASH_FS_ID_PANIC2_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
+    {AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
 
 #if defined(CONFIG_TFFS_DEV_REMOTE_LIMITED)
     /* read-only on everything else */
@@ -994,16 +981,6 @@ send_err:
     return;
 }
 
-#if IS_ENABLED(CONFIG_AVM_TFFS_REMOTE_RESET_STATUS_HACK)
-static void avm_set_reset_status_on_remote_panic(void)
-{
-    avm_set_reset_status(RS_PANIC);
-}
-#else
-static void avm_set_reset_status_on_remote_panic(void)
-{ }
-#endif
-
 static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 {
     struct tffs_core_handle *loc_handle;
@@ -1017,8 +994,6 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 //    pr_err("[%s] Called\n", __func__);
 
     BUG_ON(msg->type != avm_event_tffs_call_paniclog);
-
-    avm_set_reset_status_on_remote_panic();
 
     result = 0;
     io_addr = (uintptr_t) msg->call.read.buff_addr;

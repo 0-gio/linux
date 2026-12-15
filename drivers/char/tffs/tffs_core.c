@@ -26,7 +26,7 @@
 #include <asm/fcntl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/mtd/mtd.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/vmalloc.h>
@@ -39,12 +39,7 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/kconfig.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
-#include <linux/env.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
@@ -64,9 +59,6 @@ struct tffs3_cfg_funcs cfg_funcs = {
 #endif
 #if defined(CONFIG_TFFS_DEV_EFI)
         .efi = TFFS3_EFI_Configure,
-#endif
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        .efi_sync = TFFS3_EFI_SYNC_Configure,
 #endif
 #if defined(CONFIG_TFFS_DEV_REMOTE)
         .remote = TFFS3_REMOTE_Configure,
@@ -99,21 +91,29 @@ static tffs_device TFFS_device;
 #define PANIC_LOCK      (1 << PANIC_LOCK_BIT)
 #define PANIC_USE       (1 << PANIC_USE_BIT)
 
-static int lock_device(tffs_device *device, enum tffs3_handle_mode mode)
+static int lock_device(tffs_device *device, struct tffs_core_handle *handle)
 {
     int result;
 
-    if (mode != tffs3_mode_panic) {
+    result = 0;
+
+    if(handle != &(device->panic_handle)){
         /* normal mode operations need to acquire the outer lock.
          * This lock implements the waiting queue for non-panic-mode operations
          */
         result = down_interruptible(&(device->outer_lock));
-        if (result != 0)
-            goto err_out;
 
-        if (device->panic_mode & PANIC_LOCK) {
+        /* TFFS might have been panic locked while we were waiting.
+         * Release semaphore and return without trying to get the inner lock.
+         */
+        smp_mb();
+        if(result == 0 && (device->panic_mode & PANIC_LOCK)){
+            up(&(device->outer_lock));
             result = -EBUSY;
-            goto err_unlock_outer;
+        }
+
+        if(result != 0){
+            goto err_out;
         }
     }
 
@@ -122,36 +122,29 @@ static int lock_device(tffs_device *device, enum tffs3_handle_mode mode)
      * hence only a down_trylock()
      */
     result = down_trylock(&(device->inner_lock));
-    if (result != 0) {
+    if(result != 0){
+        if(handle != &(device->panic_handle)){
+            up(&(device->outer_lock));
+        }
         result = -EBUSY;
-        goto err_unlock_outer;
     }
 
-    if (device->backend_state != tffs3_module_running) {
-        result = -ENODEV;
-        goto err_unlock_inner;
-    }
-
-    return 0;
-
-err_unlock_inner:
-    up(&device->inner_lock);
-err_unlock_outer:
-    if (mode != tffs3_mode_panic)
-        up(&device->outer_lock);
 err_out:
     return result;
 }
 
-static void unlock_device(tffs_device *device, enum tffs3_handle_mode mode)
+static void unlock_device(tffs_device *device, struct tffs_core_handle *handle)
 {
 
     up(&(device->inner_lock));
-    if (mode != tffs3_mode_panic)
+
+    if(handle != &(device->panic_handle)){
         up(&(device->outer_lock));
+    }
 }
 
-static void __maybe_unused notify_cb(void *priv __maybe_unused,
+#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
+static void notify_cb(void *priv __attribute__((unused)),
                         unsigned int id, enum tffs3_notify_event event)
 {
     pr_debug("[%s] Called for ID 0x%x event %s\n", __func__, id,
@@ -159,12 +152,11 @@ static void __maybe_unused notify_cb(void *priv __maybe_unused,
                                                           event == tffs3_notify_update ? "update" :
                                                           event == tffs3_notify_reinit ? "reinit" :
                                                                                          "unknown");
-#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
     if(TFFS_device.server_state == tffs3_module_running && TFFS_device.server.notify != NULL){
         TFFS_device.server.notify(TFFS_device.server.priv, id, event);
     }
-#endif /* CONFIG_TFFS_DEV_REMOTE */
 }
+#endif /* CONFIG_TFFS_DEV_REMOTE */
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -174,7 +166,6 @@ int TFFS3_Early_Init(void)
     sema_init(&TFFS_device.inner_lock, 1);
     INIT_LIST_HEAD(&TFFS_device.panic_cb_list);
     TFFS_device.panic_mode = 0;
-    init_completion(&TFFS_device.backend_ready);
 
     TFFS_device.initialised = 1;
 
@@ -376,33 +367,11 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void TFFS3_Backend_Ready(void)
-{
-    complete_all(&TFFS_device.backend_ready);
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-void TFFS3_Wait_For_Backend(void)
-{
-    if (TFFS_device.backend_state == tffs3_module_configured ||
-            IS_ENABLED(CONFIG_TFFS_DEV_CACHE_RAMONLY)) {
-        complete_all(&TFFS_device.backend_ready);
-    } else {
-        pr_info("tffs: Waiting for backend to be available\n");
-        wait_for_completion(&TFFS_device.backend_ready);
-    }
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
 int TFFS3_Init(void)
 {
     int result;
 
     result = -ENODEV;
-
-    pr_info("[%s] Called.\n", __func__);
 
 #if defined(CONFIG_TFFS_DEV_LEGACY)
     if(TFFS_device.backend_state == tffs3_module_init){
@@ -436,13 +405,6 @@ int TFFS3_Init(void)
 #endif
 
     if(TFFS_device.backend_state == tffs3_module_configured){
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        result = TFFS3_EFI_SYNC_Configure(&TFFS_device.backend);
-        if(result != 0){
-            pr_err("[%s] Configuration of EFI sync module failed with status %d\n", __func__, result);
-            goto err_out;
-        }
-#endif
 
 #if defined(CONFIG_TFFS_DEV_CACHE)
         result = TFFS3_CACHE_Configure(&TFFS_device.cache, &TFFS_device.backend);
@@ -492,10 +454,6 @@ int TFFS3_Init(void)
             // don't abort if server setup fails
             result = 0;
         }
-#elif defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-        /* Register this cb if either if DEV_REMOTE (see above) or
-         * for atomp7. */
-        TFFS_device.cache.register_notify(&TFFS_device.cache, NULL, notify_cb);
 #endif // defined(CONFIG_TFFS_DEV_REMOTE)
     } else {
         pr_err("[%s] Backing device either not configured or already set up.\n", __func__);
@@ -520,32 +478,78 @@ void TFFS3_Deinit(void)
 struct tffs_core_handle *TFFS3_Open(enum _tffs_id id, enum tffs3_handle_mode mode)
 {
     struct tffs_core_handle *handle;
+    bool have_outer, have_inner;
     int result;
 
     handle = NULL;
+    result = 0;
+    have_outer = false;
+    have_inner = false;
 
-    if (mode == tffs3_mode_panic)
+    if(mode == tffs3_mode_panic){
         TFFS3_Panic_Lock();
+    } else {
+        /* Normal open. Refuse creating new handles if tha panic lock
+         * has been set.
+         */
+        smp_mb();
+        if(TFFS_device.panic_mode & PANIC_LOCK){
+            result = -EBUSY;
+        } else {
+            /* open calls for normal read/write need to acquire the outer lock.
+             * The outer lock serves as a waiting queue for concurrent accesses.
+             */
+            result = down_interruptible(&TFFS_device.outer_lock);
+            if(result == 0){
+                have_outer = true;
 
-    result = lock_device(&TFFS_device, mode);
-    if (result) {
-        if (result == -EINTR)
-            result = -ERESTARTSYS;
+                /* TFFS might have been panic locked while we were waiting.
+                 * If so, indicate failure.
+                 */
+                smp_mb();
+                if(TFFS_device.panic_mode & PANIC_LOCK){
+                    result = -EBUSY;
+                }
+            } else {
+                result = -ERESTARTSYS;
+            }
+
+        }
+    }
+
+    if(result != 0){
         goto err_out;
     }
 
-    if (mode == tffs3_mode_panic) {
+    /* The inner lock controls access to the back end device.
+     * It coordinates between normal and panic mode operations, hence
+     * the down_trylock()
+     */
+    result = down_trylock(&TFFS_device.inner_lock);
+    if(result == 0){
+        have_inner = true;
+    } else {
+        result = -EBUSY;
+        goto err_out;
+    }
+
+    /* We made it through all the locking business, now we need to
+     * get a handle
+     */
+    if(mode == tffs3_mode_panic){
         /* We are in panic mode, try to grab the special static handle */
-        if (test_and_set_bit(PANIC_USE_BIT, &TFFS_device.panic_mode) == 0)
+        if(test_and_set_bit(PANIC_USE_BIT, &TFFS_device.panic_mode) == 0){
             handle = &TFFS_device.panic_handle;
+        }
     } else {
         handle = kmalloc(sizeof(*handle), GFP_KERNEL);
     }
-    if (handle == NULL) {
-        pr_debug("[%s] getting %shandle failed\n", __func__,
-                (mode == tffs3_mode_panic) ? "panic " : "");
+
+
+    if(handle == NULL) {
+        pr_debug("[%s] getting %shandle failed\n", __func__, (mode == tffs3_mode_panic) ? "panic " : "");
         result = -ENOMEM;
-        goto err_unlock;
+        goto err_out;
     }
 
     memset(handle, 0x0, sizeof(*handle));
@@ -554,31 +558,40 @@ struct tffs_core_handle *TFFS3_Open(enum _tffs_id id, enum tffs3_handle_mode mod
 
     /* We have our handle, now use it to open a handle on the back end device */
     handle->core_priv = TFFS_device.cache.open(&TFFS_device.cache, handle);
-    if (IS_ERR_OR_NULL(handle->core_priv)) {
-        result = handle->core_priv == NULL ?
-                        -ENOMEM :
-                        PTR_ERR(handle->core_priv);
+    if(IS_ERR_OR_NULL(handle->core_priv)){
+        result = handle->core_priv == NULL ? -ENOMEM : PTR_ERR(handle->core_priv);
         handle->core_priv = NULL;
-        goto err_free_handle;
     }
 
-    unlock_device(&TFFS_device, mode);
+err_out:
+    if(result != 0 && handle != NULL){
+        if(!IS_ERR_OR_NULL(handle->core_priv)){
+            (void) TFFS_device.cache.close(&TFFS_device.cache, handle->core_priv);
+        }
+
+        if(handle == &TFFS_device.panic_handle){
+            smp_mb__before_clear_bit();
+            clear_bit(PANIC_USE_BIT, &TFFS_device.panic_mode);
+            smp_mb__after_clear_bit();
+        } else {
+            kfree(handle);
+        }
+        handle = NULL;
+    }
+
+    if(have_inner){
+        up(&TFFS_device.inner_lock);
+    }
+
+    if(have_outer){
+        up(&TFFS_device.outer_lock);
+    }
+
+    if(result != 0){
+        handle = ERR_PTR(result);
+    }
 
     return handle;
-
-err_free_handle:
-    if (handle == &TFFS_device.panic_handle) {
-        smp_mb__before_clear_bit();
-        clear_bit(PANIC_USE_BIT, &TFFS_device.panic_mode);
-        smp_mb__after_clear_bit();
-    } else {
-        kfree(handle);
-    }
-
-err_unlock:
-    unlock_device(&TFFS_device, mode);
-err_out:
-    return ERR_PTR(result);
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -592,14 +605,14 @@ int TFFS3_Close(struct tffs_core_handle *handle)
         goto err_out;
     }
 
-    result = lock_device(&TFFS_device, handle->mode);
+    result = lock_device(&TFFS_device, handle);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.close(&TFFS_device.cache, handle->core_priv);
 
-    unlock_device(&TFFS_device, handle->mode);
+    unlock_device(&TFFS_device, handle);
 
     if(result == 0){
         /* only release handle if backend close was successful. Upper layer
@@ -679,14 +692,14 @@ int TFFS3_Write(struct tffs_core_handle *handle, uint8_t *write_buffer, size_t w
         goto err_out;
     }
 
-    result = lock_device(&TFFS_device, handle->mode);
+    result = lock_device(&TFFS_device, handle);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.write(&TFFS_device.cache, handle->core_priv, write_buffer, write_length, &written, final);
 
-    unlock_device(&TFFS_device, handle->mode);
+    unlock_device(&TFFS_device, handle);
 
 err_out:
     return result;
@@ -708,14 +721,14 @@ int TFFS3_Read(struct tffs_core_handle *handle, uint8_t *read_buffer, size_t *re
         goto err_out;
     }
 
-    result = lock_device(&TFFS_device, handle->mode);
+    result = lock_device(&TFFS_device, handle);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.read(&TFFS_device.cache, handle->core_priv, read_buffer, read_length);
 
-    unlock_device(&TFFS_device, handle->mode);
+    unlock_device(&TFFS_device, handle);
 
 err_out:
     return result;
@@ -729,14 +742,14 @@ int TFFS3_Cleanup(struct tffs_core_handle *handle)
 
     // pr_err("[%s] called\n", __func__);
 
-    result = lock_device(&TFFS_device, handle->mode);
+    result = lock_device(&TFFS_device, handle);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.cleanup(&TFFS_device.cache, handle->core_priv);
 
-    unlock_device(&TFFS_device, handle->mode);
+    unlock_device(&TFFS_device, handle);
 
 err_out:
     return result;
@@ -753,14 +766,14 @@ int TFFS3_Create_Index(void)
     dummy.id = 42; // does not matter
     dummy.mode = tffs3_mode_write;
 
-    result = lock_device(&TFFS_device, dummy.mode);
+    result = lock_device(&TFFS_device, &dummy);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.reindex(&TFFS_device.cache);
 
-    unlock_device(&TFFS_device, dummy.mode);
+    unlock_device(&TFFS_device, &dummy);
 
 err_out:
     return result;
@@ -772,14 +785,14 @@ int TFFS3_Info(struct tffs_core_handle *handle, unsigned int *Fill)
 {
     int result;
 
-    result = lock_device(&TFFS_device, handle->mode);
+    result = lock_device(&TFFS_device, handle);
     if(result != 0){
         goto err_out;
     }
 
     result = TFFS_device.cache.info(&TFFS_device.cache, Fill);
 
-    unlock_device(&TFFS_device, handle->mode);
+    unlock_device(&TFFS_device, handle);
 
 err_out:
     return result;
@@ -800,7 +813,7 @@ void TFFS3_Panic_Lock(void)
         }
     }
 }
-EXPORT_SYMBOL(TFFS3_Backend_Ready);
+
 EXPORT_SYMBOL(TFFS3_Register_NAND);
 EXPORT_SYMBOL(TFFS3_Register_LGCY);
 EXPORT_SYMBOL(TFFS3_Register_REMOTE);
@@ -810,4 +823,3 @@ EXPORT_SYMBOL(TFFS3_Close);
 EXPORT_SYMBOL(TFFS3_Read);
 EXPORT_SYMBOL(TFFS3_Write);
 EXPORT_SYMBOL(TFFS3_Panic_Lock);
-/* vim: set sw=4 ts=4 et : */

@@ -1,4 +1,4 @@
 #ifndef _ZUGRIFF_H
 #define _ZUGRIFF_H
-#include <avm/capi_oslib/zugriff.h>
+#include <linux/zugriff.h>
 #endif /*--- #ifndef _ZUGRIFF_H ---*/

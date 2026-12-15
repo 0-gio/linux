@@ -31,10 +31,9 @@
 #include <linux/wait.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/zlib.h>
 #include <linux/version.h>
-#include <linux/env.h>
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -180,14 +179,12 @@ static void tffs_init_cleanup(void)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-
 int
 #if defined(CONFIG_TFFS_MODULE)
     __init 
 #endif
-           do_tffs_init(void)
+           tffs_init(void)
 {
-    unsigned int dummy __maybe_unused;
     int reason;
 
     memset(&tffs, 0x0, sizeof(tffs));
@@ -245,41 +242,8 @@ int
     avm_urlader_env_init();
 #endif /* CONFIG_SYSCTL */
 
-#if defined(CONFIG_TFFS_EFI_SYNC)
-    /* Check for TFFS marker set by bootloader. If this is found, the *\
-    \* eMMC TFFS is handled there directly, so no sync is needed.     */
-    reason = avm_efivar_get_one("AVM_EVA_TFFS", (uint8_t *)&dummy, sizeof(dummy));
-    if(reason < 0){
-        pr_info("[%s] Eva TFFS marker not found, syncing EFI to TFFS.\n", __func__);
-        avm_prom_tffs_sync();
-    }
-#endif
-
     return 0;
 }
-
-#if (defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)) || defined(CONFIG_ARCH_IPQ807x)
-/* TODO: Problem with this is we may finish initialization after userland init
- *       already got started.
- */
-static void tffs_init_work_func(struct work_struct * __always_unused work)
-{
-    TFFS3_Wait_For_Backend();
-    do_tffs_init();
-}
-
-static DECLARE_WORK(tffs_init_work, tffs_init_work_func);
-
-static int __init tffs_init(void)
-{
-    schedule_work(&tffs_init_work);
-    return 0;
-}
-#else /* !(CONFIG_MACH_PUMA7 && CONFIG_X86_PUMA7) */
-static int __init tffs_init(void) {
-    return do_tffs_init();
-}
-#endif
 late_initcall(tffs_init);
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -290,4 +254,3 @@ static void tffs_cleanup(void)
 
 module_exit(tffs_cleanup);
 
-/* vim: set sw=4 ts=4 et ai cc=80 : */

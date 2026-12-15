@@ -1,13 +1,9 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/string.h>
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 #include <linux/semaphore.h>
 #include <linux/hardirq.h>
-#pragma GCC pop_options
 #include "debug.h"
 #include "capi_pipe.h"
 #include "appl.h"
@@ -40,7 +36,7 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
 	unsigned int  Len;
 	unsigned int  Count;
 	int           Status;
-	int Lock = CAPI_LOCK;
+	int Lock = CAPI_LOCK;                
 	DEB_INFO("HOST_INIT: Source: %u AnzApp %u AnzNCCIs %u Karte %u\n", CapiSource, AnzAppliktions, AnzNCCIs, CAPI_INDEX);
 
 	if(CapiSource != SOURCE_UNKNOWN) {
@@ -259,7 +255,7 @@ enum _CapiErrors HOST_MESSAGE(enum _capi_source CapiSource, unsigned char *Msg, 
 	}
 #if defined(USE_TASKLETS)
 	Suspend = CAPI_NO_SUSPEND;
-#else
+#else 
 	Suspend = CAPI_SUSPEND;
 #endif
 	Status = Capi_Send_To_Pipe(&CapiReceivePipe, Msg, Length, Suspend);

@@ -92,10 +92,12 @@ config NO_HZ_FULL
 	depends on !ARCH_USES_GETTIMEOFFSET && GENERIC_CLOCKEVENTS
 	# We need at least one periodic CPU for timekeeping
 	depends on SMP
+	# RCU_USER_QS dependency
 	depends on HAVE_CONTEXT_TRACKING
 	# VIRT_CPU_ACCOUNTING_GEN dependency
 	depends on HAVE_VIRT_CPU_ACCOUNTING_GEN
 	select NO_HZ_COMMON
+	select RCU_USER_QS
 	select RCU_NOCB_CPU
 	select VIRT_CPU_ACCOUNTING_GEN
 	select IRQ_WORK
@@ -195,16 +197,3 @@ config HIGH_RES_TIMERS
 
 endmenu
 endif
-
-config TIME_ALWAYS_BOOT_AT_EPOCH
-	bool "Always boot Linux at the epoch (1970-01-01 00:00)"
-	help
-	  Some systems attempt to read the initial system from a platform
-	  dependent "persistent clock".  As this might be confusing if there is
-	  no real persistent clock but some boot loader that uses a hard-coded
-	  timestamp, this config option allows to disable the initial system
-	  time setting and enforces the epoch (1970-01-01 00:00 UTC) as initial
-	  boot timestamp.
-
-	  This config option does not disable reads on the platform's
-	  persistent clock after resume (cp. timekeeping_resume()).

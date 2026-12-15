@@ -1065,8 +1065,6 @@ sub avm_event_read_from_binary_struct__avm_event_pm_info_stat {
 	my $rate_ltecum;
 	my $rate_dvbcact;
 	my $rate_dvbccum;
-	my $rate_plcact;
-	my $rate_plccum;
 
 	####### convert binary message to hash components #######
 
@@ -1211,14 +1209,6 @@ sub avm_event_read_from_binary_struct__avm_event_pm_info_stat {
 	$rate_dvbccum = unpack("a" . $offset . "/C", $in_ref);
 	$offset += 1;
 
-	# c-struct component 'rate_plcact' at offset '28'
-	$rate_plcact = unpack("a" . $offset . "/C", $in_ref);
-	$offset += 1;
-
-	# c-struct component 'rate_plccum' at offset '29'
-	$rate_plccum = unpack("a" . $offset . "/C", $in_ref);
-	$offset += 1;
-
 
 	####### return hash and used length #######
 	$return ( {
@@ -1257,8 +1247,6 @@ sub avm_event_read_from_binary_struct__avm_event_pm_info_stat {
 		"rate_ltecum" => $rate_ltecum,
 		"rate_dvbcact" => $rate_dvbcact,
 		"rate_dvbccum" => $rate_dvbccum,
-		"rate_plcact" => $rate_plcact,
-		"rate_plccum" => $rate_plccum,
 	}, $offset );
 }
 
@@ -2835,8 +2823,6 @@ sub avm_event_read_from_binary_struct_avm_event_pm_info_stat {
 	my $rate_ltecum;
 	my $rate_dvbcact;
 	my $rate_dvbccum;
-	my $rate_plcact;
-	my $rate_plccum;
 
 	####### convert binary message to hash components #######
 
@@ -2976,14 +2962,6 @@ sub avm_event_read_from_binary_struct_avm_event_pm_info_stat {
 	$rate_dvbccum = unpack("a" . $offset . "/C", $in_ref);
 	$offset += 1;
 
-	# c-struct component 'rate_plcact' at offset '28'
-	$rate_plcact = unpack("a" . $offset . "/C", $in_ref);
-	$offset += 1;
-
-	# c-struct component 'rate_plccum' at offset '29'
-	$rate_plccum = unpack("a" . $offset . "/C", $in_ref);
-	$offset += 1;
-
 
 	####### return hash and used length #######
 	$return ( {
@@ -3021,8 +2999,6 @@ sub avm_event_read_from_binary_struct_avm_event_pm_info_stat {
 		"rate_ltecum" => $rate_ltecum,
 		"rate_dvbcact" => $rate_dvbcact,
 		"rate_dvbccum" => $rate_dvbccum,
-		"rate_plcact" => $rate_plcact,
-		"rate_plccum" => $rate_plccum,
 	}, $offset );
 }
 

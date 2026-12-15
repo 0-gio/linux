@@ -16,9 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 
 #include <linux/autoconf.h>
 #include <linux/version.h>
@@ -34,15 +31,13 @@
 #include <linux/fs.h>
 #include <asm/io.h>
 #include <linux/file.h>
+#include <linux/avm_power.h>
 /*--- #include <asm/semaphore.h> ---*/
 #include <asm/errno.h>
 #include "avm_power.h"
 #include <linux/sched.h>
 #include <linux/pm.h>
 #include <asm/io.h>
-#pragma GCC pop_options
-
-#include <avm/power/power.h>
 #include <asm/mach_avm.h>
 #include "wyatt_earp.h"
 

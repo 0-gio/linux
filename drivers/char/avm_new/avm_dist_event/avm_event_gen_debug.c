@@ -20,9 +20,6 @@ char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed va
 		case avm_event_ethernet_speed_10M: return("avm_event_ethernet_speed_10M");
 		case avm_event_ethernet_speed_100M: return("avm_event_ethernet_speed_100M");
 		case avm_event_ethernet_speed_1G: return("avm_event_ethernet_speed_1G");
-		case avm_event_ethernet_speed_2_5G: return("avm_event_ethernet_speed_2_5G");
-		case avm_event_ethernet_speed_5G: return("avm_event_ethernet_speed_5G");
-		case avm_event_ethernet_speed_10G: return("avm_event_ethernet_speed_10G");
 		case avm_event_ethernet_speed_error: return("avm_event_ethernet_speed_error");
 		case avm_event_ethernet_speed_items: return("avm_event_ethernet_speed_items");
 	}
@@ -80,8 +77,6 @@ char *get_enum__avm_event_id_name (enum _avm_event_id value) {
 		case avm_event_id_fax_file: return("avm_event_id_fax_file");
 		case avm_event_id_telephony_call_finished: return("avm_event_id_telephony_call_finished");
 		case avm_event_id_smarthome: return("avm_event_id_smarthome");
-		case avm_event_id_fiber_set_arch: return("avm_event_id_fiber_set_arch");
-		case avm_event_id_fiber_get_arch: return("avm_event_id_fiber_get_arch");
 		case avm_event_id_user_source_notify: return("avm_event_id_user_source_notify");
 		case avm_event_last: return("avm_event_last");
 	}
@@ -215,7 +210,6 @@ char *get_enum__powermanagment_device_name (enum _powermanagment_device value) {
 		case powerdevice_lte: return("powerdevice_lte");
 		case powerdevice_loadrate2: return("powerdevice_loadrate2");
 		case powerdevice_dvbc: return("powerdevice_dvbc");
-		case powerdevice_plc: return("powerdevice_plc");
 		case powerdevice_maxdevices: return("powerdevice_maxdevices");
 	}
 }
@@ -451,8 +445,6 @@ char *get_enum_fax_file_event_type_name (enum fax_file_event_type value) {
 		default: return("fax_file_event_type_unknown");
 		case FAX_FILE_EVENT_NEW_FILE: return("FAX_FILE_EVENT_NEW_FILE");
 		case FAX_FILE_EVENT_REMOVED_FILE: return("FAX_FILE_EVENT_REMOVED_FILE");
-		case FAX_FILE_EVENT_READ: return("FAX_FILE_EVENT_READ");
-		case FAX_FILE_EVENT_UNREAD: return("FAX_FILE_EVENT_UNREAD");
 	}
 }
 
@@ -509,7 +501,6 @@ char *get_enum_wlan_info_special_name (enum wlan_info_special value) {
 		case STATUS_WPS_START: return("STATUS_WPS_START");
 		case STATUS_WPS_DISCOVERY: return("STATUS_WPS_DISCOVERY");
 		case STATUS_WPS_OVERLAP: return("STATUS_WPS_OVERLAP");
-		case STATUS_WPS_STOP: return("STATUS_WPS_STOP");
 	}
 }
 

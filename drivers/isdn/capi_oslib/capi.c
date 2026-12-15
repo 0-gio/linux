@@ -1,16 +1,11 @@
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
-#pragma GCC pop_options
 
 #include "debug.h"
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
 
 #include "consts.h"
 #include "appl.h"
@@ -132,17 +127,17 @@ unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor,
 	while(*Version && *Version != '-') Version++;  /*--- alles bis zum Strich ueberspringen ---*/
 	while(*Version && *Version == '-') Version++;  /*--- Strich ueberspringen ---*/
 	Minor = atoi((char *)Version);
-
-	copy_dword_to_le_unaligned((unsigned char *)pCAPIMajor, 2);
-	copy_dword_to_le_unaligned((unsigned char *)pCAPIMinor, 0);
+	
+	copy_dword_to_le_unaligned((unsigned char *)pCAPIMajor, 2); 
+	copy_dword_to_le_unaligned((unsigned char *)pCAPIMinor, 0); 
 
 	ManufacturerMajor  = Major << 4;
 	ManufacturerMinor  = Minor;
 	ManufacturerMajor |= (Middle / 10);
 	ManufacturerMinor |= (Middle % 10) << 4;
 
-	copy_dword_to_le_unaligned((unsigned char *)pManufacturerMajor, ManufacturerMajor);
-	copy_dword_to_le_unaligned((unsigned char *)pManufacturerMinor, ManufacturerMinor);
+	copy_dword_to_le_unaligned((unsigned char *)pManufacturerMajor, ManufacturerMajor); 
+	copy_dword_to_le_unaligned((unsigned char *)pManufacturerMinor, ManufacturerMinor); 
 
 	return 0x0000;
 }

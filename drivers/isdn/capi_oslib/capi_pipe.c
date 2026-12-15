@@ -1,17 +1,15 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/wait.h>
-#include <linux/semaphore.h>
-#include <linux/hardirq.h>
-#pragma GCC pop_options
 
 #include "debug.h"
-#include <avm/capi_oslib/new.h>
-#include <avm/capi_oslib/oslib.h>
+#include <linux/new_capi.h>
+#include <linux/capi_oslib.h>
+#include <linux/semaphore.h>
+#include <linux/hardirq.h>
 
 
 #include "capi_pipe.h"
@@ -142,7 +140,7 @@ Capi_Receive_From_Pipe_restart:
 }
 
 /*------------------------------------------------------------------------------------------*\
- * kann aus 2 Kontexten aufgerufen werden: - io
+ * kann aus 2 Kontexten aufgerufen werden: - io 
  *										   - Scheduler
 \*------------------------------------------------------------------------------------------*/
 int Capi_Send_To_Pipe(struct capi_pipe *P, unsigned char *TxBuffer, unsigned int TxBufferLen, unsigned int Suspend) {
@@ -191,7 +189,7 @@ Capi_Send_To_Pipe_restart:
 	}
 
 	/*--------------------------------------------------------------------------------*\
-	 * diesen Bereich schuetzen, da Fkt. aus Hi-Tasklet (wenn verwendet) oder Kernel-Thread-Kontext aufgerufen
+	 * diesen Bereich schuetzen, da Fkt. aus Hi-Tasklet (wenn verwendet) oder Kernel-Thread-Kontext aufgerufen 
 	 * werden kann
 	\*--------------------------------------------------------------------------------*/
 	spin_lock_bh(&send_capi_pipe);
@@ -242,7 +240,7 @@ Capi_Send_To_Pipe_restart:
 		wake_up_interruptible(P->rx_wait_queue);
 		/*--- wake_up(P->rx_wait_queue); ---*/
 
-	if(P->Conn && pipe_workqueue) {
+	if(P->Conn && pipe_workqueue) { 
 		capi_oslib_trigger_rxwork(pipe_workqueue, P->Conn);  /*--- remote-capi  ---*/
 	}
 	return 0;
@@ -306,7 +304,7 @@ char *Capi_Pipe_Status(struct capi_pipe *P) {
 
 	DEB_ERR("[Capi_Pipe_Status] Pipe=0x%p\n", P);
 
-	snprintf(Buffer, sizeof(Buffer), "Pipe(%s) wr=%d rd=%d free=%d size=%d",
+	snprintf(Buffer, sizeof(Buffer), "Pipe(%s) wr=%d rd=%d free=%d size=%d", 
 			P->Name ? P->Name : "noname", P->WritePos, P->ReadPos, capi_pipe_free(P), P->BufferLen);
 	return Buffer;
 }
@@ -315,7 +313,13 @@ char *Capi_Pipe_Status(struct capi_pipe *P) {
 \*------------------------------------------------------------------------------------------*/
 int Capi_Pipe_Init(void) {
 	if(pipe_workqueue == NULL) {
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
+		pipe_workqueue = create_singlethread_workqueue("capioslib_pipe");
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
 		pipe_workqueue = alloc_workqueue("capi_pipew", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+		pipe_workqueue = create_rt_workqueue("capi_pipew");
+#endif
 	}
 	if(pipe_workqueue == NULL)
 		return -EFAULT;

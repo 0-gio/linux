@@ -1,11 +1,18 @@
 #
 # Makefile for the IEEE 802.1d ethernet bridging layer.
 #
-# Includes Intel Corporation's changes/modifications dated: 2018.
-# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
-#
 
-ccflags-y += -Werror
+ifdef BCM_KF # defined(CONFIG_BCM_KF_WL)
+ifneq ($(strip $(CONFIG_BCM_WLAN)),)
+EXTRA_CFLAGS    += -DPKTC
+EXTRA_CFLAGS    += -DDSLCPE -DBCMDRIVER
+#EXTRA_CFLAGS	+= -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
+#EXTRA_CFLAGS    += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/include
+#EXTRA_CFLAGS    += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/main/src/include
+#EXTRA_CFLAGS    += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/shared/impl1
+endif
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+endif #BCM_KF
 
 obj-$(CONFIG_BRIDGE) += bridge.o
 
@@ -13,21 +20,9 @@ bridge-y	:= br.o br_device.o br_fdb.o br_forward.o br_if.o br_input.o \
 			br_ioctl.o br_stp.o br_stp_bpdu.o \
 			br_stp_if.o br_stp_timer.o br_netlink.o
 
-bridge-$(CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER) += br_flood_rl.o
-
 bridge-$(CONFIG_SYSFS) += br_sysfs_if.o br_sysfs_br.o
-bridge-$(CONFIG_LTQ_MCAST_SNOOPING) += ltq_br_mcast_snooping.o
 
 bridge-$(subst m,y,$(CONFIG_BRIDGE_NETFILTER)) += br_nf_core.o
-
-br_netfilter-y := br_netfilter_hooks.o
-br_netfilter-$(subst m,y,$(CONFIG_IPV6)) += br_netfilter_ipv6.o
-
-bridge-$(CONFIG_TI_L2_SELECTIVE_FORWARDER) += ti_br_sf.o
-
-bridge-$(CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING) += ti_br_sph.o
-
-bridge-$(CONFIG_INTEL_L2VPN_L2CP_FORWARD) += intel_br_l2vpn.o
 
 obj-$(CONFIG_BRIDGE_NETFILTER) += br_netfilter.o
 
@@ -35,6 +30,20 @@ bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o
 
 bridge-$(CONFIG_BRIDGE_VLAN_FILTERING) += br_vlan.o
 
-bridge-$(CONFIG_NET_SWITCHDEV) += br_switchdev.o
-
 obj-$(CONFIG_NETFILTER) += netfilter/
+
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MCAST)
+ifneq ($(strip $(CONFIG_BCM_MCAST))$(strip $(CONFIG_BCM_MCAST_MODULE)),)
+bridge-y += br_bcm_mcast.o
+endif
+endif # BCM_KF
+
+ifdef BCM_KF # defined(CONFIG_BCM_KF_NETFILTER)
+bridge-y += br_notifier.o
+endif # BCM_KF
+
+ifdef BCM_KF # defined(CONFIG_BCM_KF_RUNNER)
+ifdef CONFIG_BCM_RDPA_BRIDGE
+bridge-y += br_fp.o
+endif # CONFIG_BCM_RDPA_BRIDGE
+endif # BCM_KF

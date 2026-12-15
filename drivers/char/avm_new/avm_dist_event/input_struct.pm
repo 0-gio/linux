@@ -650,8 +650,6 @@ $struct{_avm_event_pm_info_stat} = {
         { "type" => "unsigned char", "name" => "rate_ltecum" },
         { "type" => "unsigned char", "name" => "rate_dvbcact" },
         { "type" => "unsigned char", "name" => "rate_dvbccum" },
-        { "type" => "unsigned char", "name" => "rate_plcact" },
-        { "type" => "unsigned char", "name" => "rate_plccum" },
     ]
 };
 
@@ -693,8 +691,6 @@ $struct{avm_event_pm_info_stat} = {
         { "type" => "unsigned char", "name" => "rate_ltecum" },
         { "type" => "unsigned char", "name" => "rate_dvbcact" },
         { "type" => "unsigned char", "name" => "rate_dvbccum" },
-        { "type" => "unsigned char", "name" => "rate_plcact" },
-        { "type" => "unsigned char", "name" => "rate_plccum" },
     ]
 };
 ##########################################################################################
@@ -1241,7 +1237,7 @@ $struct{avm_event_smarthome} = {
 #
 ##########################################################################################
 sub input_struct_init {
-    my $count = 0;
+    my $count = 0; 
     foreach my $i ( sort keys %struct ) {
         $count++;
     }

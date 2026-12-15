@@ -1999,12 +1999,12 @@ int ntfs_mft_record_free(struct ntfs_inode *ni)
 	le16 old_seq_no;
 	struct ntfs_volume *vol;
 
+	antfs_log_enter("inode 0x%llx.", (long long)ni->mft_no);
+
 	if (!ni || !ni->vol || !ni->vol->mftbmp_na) {
 		antfs_log_error("Wrong arguments");
 		return -EINVAL;
 	}
-
-	antfs_log_enter("inode 0x%llx.", (long long)ni->mft_no);
 
 	if (NInoCollided(ni)) {
 		antfs_log_leave("Not freeing collided mrec.");

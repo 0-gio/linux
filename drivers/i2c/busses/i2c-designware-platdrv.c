@@ -21,10 +21,6 @@
  * ----------------------------------------------------------------------------
  *
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/delay.h>
@@ -40,16 +36,16 @@
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
-#include <linux/property.h>
 #include <linux/io.h>
 #include <linux/slab.h>
 #include <linux/acpi.h>
 #include <linux/platform_data/i2c-designware.h>
-#include <acpi/actypes.h>
 #include "i2c-designware-core.h"
 
-#include <asm/intel_mid_pcihelpers.h>
-
+static struct i2c_algorithm i2c_dw_algo = {
+	.master_xfer	= i2c_dw_xfer,
+	.functionality	= i2c_dw_func,
+};
 static u32 i2c_dw_get_clk_rate_khz(struct dw_i2c_dev *dev)
 {
 	return clk_get_rate(dev->clk)/1000;
@@ -71,136 +67,6 @@ static const struct dmi_system_id dw_i2c_no_acpi_params[] = {
 	},
 	{ }
 };
-
-struct dw_i2c_acpi_handler_data {
-	struct acpi_connection_info info;
-	struct platform_device *pdev;
-};
-
-
-int dw_i2c_acquire_ownership(void)
-{
-#ifdef CONFIG_GMIN_INTEL_MID
-	return intel_mid_dw_i2c_acquire_ownership();
-#endif
-	return 0;
-}
-int dw_i2c_release_ownership(void)
-{
-#ifdef CONFIG_GMIN_INTEL_MID
-	return intel_mid_dw_i2c_release_ownership();
-#endif
-	return 0;
-}
-static acpi_status
-dw_i2c_acpi_space_handler(u32 function, acpi_physical_address address,
-			u32 bits, u64 *value64,
-			void *handler_context, void *region_context)
-{
-	struct dw_i2c_acpi_handler_data *data = handler_context;
-	struct acpi_connection_info *info = &data->info;
-	struct dw_i2c_dev *dev = platform_get_drvdata(data->pdev);
-	struct acpi_resource_i2c_serialbus *sb;
-	struct acpi_resource *ares;
-	u8 target;
-	int ret, length;
-	u8 *value = (u8 *)value64;
-	u8 *buffer;
-	u32 accessor_type = function >> 16;
-	u8 addr = (u8)address;
-	struct i2c_msg msgs[2];
-
-
-	acpi_buffer_to_resource(info->connection, info->length, &ares);
-	if (ares->type != ACPI_RESOURCE_TYPE_SERIAL_BUS)
-		return AE_BAD_PARAMETER;
-
-	sb = &ares->data.i2c_serial_bus;
-	if (sb->type != ACPI_RESOURCE_SERIAL_TYPE_I2C)
-		return AE_BAD_PARAMETER;
-
-	pr_debug("%s: Found I2C Resource type, addr %d\n",
-				__func__, sb->slave_address);
-	target = sb->slave_address;
-
-	length = acpi_get_serial_access_length(accessor_type, info->access_length);
-	pr_debug("%s: access opeation region, addr 0x%x operation %d len %d\n",
-		__func__, addr, function, length);
-
-	if (!value64)
-		return AE_BAD_PARAMETER;
-
-	function &= ACPI_IO_MASK; 
-	if (function == ACPI_READ) {
-		buffer = kzalloc(length, GFP_KERNEL);
-	
-		msgs[0].addr = target;
-		msgs[0].flags = 0;
-		msgs[0].len = 1;
-		msgs[0].buf = &addr;
-	
-		msgs[1].addr = target;
-		msgs[1].flags = I2C_M_RD;
-		msgs[1].len = length;
-		msgs[1].buf = buffer;
-	
-		ret = i2c_transfer(&dev->adapter, msgs, 2);
-		if (ret < 0) {
-			pr_info("%s: i2c read failed\n", __func__);	
-			return AE_ERROR;		
-		}
-	
-		memcpy(value + 2, buffer, length - 2);
-		value[0] = value[1] = 0;
-		kfree(buffer);
-	} else if (function == ACPI_WRITE) {
-//		buffer = kzalloc(length - 1, GFP_KERNEL);
-//		
-//		buffer[0] = addr;
-//		memcpy(buffer + 1, value + 2, length - 2);
-//		msgs[0].addr = target;
-//		msgs[0].flags = 0;
-//		msgs[0].len = length - 1;
-//		msgs[0].buf = buffer;
-//
-//		ret = i2c_transfer(&dev->adapter, msgs, 2);
-//		if (ret < 0) {
-//			pr_info("%s: i2c read failed\n", __func__);	
-//			return AE_ERROR;		
-//		}
-//		kfree(buffer);
-//
-	}
-
-	return AE_OK;
-}
-
-static int dw_i2c_acpi_install_space_handler(struct platform_device *pdev)
-{
-	acpi_handle *handle = ACPI_HANDLE(&pdev->dev);
-	struct dw_i2c_acpi_handler_data *data;
-	acpi_status status;
-
-	if (!handle)
-		return -EFAULT;
-
-	data = devm_kzalloc(&pdev->dev, sizeof(struct dw_i2c_acpi_handler_data),
-			    GFP_KERNEL);
-
-	if(!data)
-		return -ENOMEM;
-
-	data->pdev = pdev;
-	status = acpi_install_address_space_handler(handle,
-				ACPI_ADR_SPACE_GSBUS,
-				&dw_i2c_acpi_space_handler,
-				NULL,
-				data);
-	if (ACPI_FAILURE(status))
-		return -EFAULT;
-	return 0;
-}
-
 
 static void dw_i2c_acpi_params(struct platform_device *pdev, char method[],
 			       u16 *hcnt, u16 *lcnt, u32 *sda_hold)
@@ -231,9 +97,6 @@ static void dw_i2c_acpi_params(struct platform_device *pdev, char method[],
 static int dw_i2c_acpi_configure(struct platform_device *pdev)
 {
 	struct dw_i2c_dev *dev = platform_get_drvdata(pdev);
-	acpi_status status;
-	acpi_handle handle = ACPI_HANDLE(&pdev->dev);
-	unsigned long long shared_host = 0;
 	const struct acpi_device_id *id;
 
 	dev->adapter.nr = -1;
@@ -247,28 +110,28 @@ static int dw_i2c_acpi_configure(struct platform_device *pdev)
 	dw_i2c_acpi_params(pdev, "SSCN", &dev->ss_hcnt, &dev->ss_lcnt, NULL);
 	dw_i2c_acpi_params(pdev, "FMCN", &dev->fs_hcnt, &dev->fs_lcnt,
 			   &dev->sda_hold_time);
-	dw_i2c_acpi_params(pdev, "FPCN", &dev->fp_hcnt, &dev->fp_lcnt, NULL);
-	dw_i2c_acpi_params(pdev, "HSCN", &dev->hs_hcnt, &dev->hs_lcnt, NULL);
+
+	/*
+	 * Provide a way for Designware I2C host controllers that are not
+	 * based on Intel LPSS to specify their input clock frequency via
+	 * id->driver_data.
+	 */
+	id = acpi_match_device(pdev->dev.driver->acpi_match_table, &pdev->dev);
+	if (id && id->driver_data)
+		clk_register_fixed_rate(&pdev->dev, dev_name(&pdev->dev), NULL,
+					CLK_IS_ROOT, id->driver_data);
+
+	return 0;
+}
+
+static void dw_i2c_acpi_unconfigure(struct platform_device *pdev)
+{
+	struct dw_i2c_dev *dev = platform_get_drvdata(pdev);
+	const struct acpi_device_id *id;
 
 	id = acpi_match_device(pdev->dev.driver->acpi_match_table, &pdev->dev);
 	if (id && id->driver_data)
-		dev->accessor_flags |= (u32)id->driver_data;
-
-	status = acpi_evaluate_integer(handle, "_SEM", NULL, &shared_host);
-
-	if (ACPI_SUCCESS(status))
-		dev_info(&pdev->dev, "_SEM=%llu\n", shared_host);
-
-	if (shared_host != 0) {
-		dev_info(&pdev->dev, "Share controller with PUNIT\n");
-		dev->shared_host = 1;
-		dev->polling = 1;
-		dev->acquire_ownership = dw_i2c_acquire_ownership;
-		dev->release_ownership = dw_i2c_release_ownership;
-		dev->pm_runtime_disabled = 1;
-	}
-
-	return 0;
+		clk_unregister(dev->clk);
 }
 
 static const struct acpi_device_id dw_i2c_acpi_match[] = {
@@ -278,11 +141,7 @@ static const struct acpi_device_id dw_i2c_acpi_match[] = {
 	{ "INT3433", 0 },
 	{ "80860F41", 0 },
 	{ "808622C1", 0 },
-	{ "80862BC1", 0 },
-	{ "AMD0010", ACCESS_INTR_MASK },
-	{ "AMDI0010", ACCESS_INTR_MASK },
-	{ "AMDI0510", 0 },
-	{ "APMC0D0F", 0 },
+	{ "AMD0010", 133 * 1000 * 1000 },
 	{ }
 };
 MODULE_DEVICE_TABLE(acpi, dw_i2c_acpi_match);
@@ -291,28 +150,17 @@ static inline int dw_i2c_acpi_configure(struct platform_device *pdev)
 {
 	return -ENODEV;
 }
+static inline void dw_i2c_acpi_unconfigure(struct platform_device *pdev) { }
 #endif
 
-static int i2c_dw_plat_prepare_clk(struct dw_i2c_dev *i_dev, bool prepare)
+static int dw_i2c_probe(struct platform_device *pdev)
 {
-	if (IS_ERR(i_dev->clk))
-		return PTR_ERR(i_dev->clk);
-
-	if (prepare)
-		return clk_prepare_enable(i_dev->clk);
-
-	clk_disable_unprepare(i_dev->clk);
-	return 0;
-}
-
-static int dw_i2c_plat_probe(struct platform_device *pdev)
-{
-	struct dw_i2c_platform_data *pdata = dev_get_platdata(&pdev->dev);
 	struct dw_i2c_dev *dev;
 	struct i2c_adapter *adap;
 	struct resource *mem;
+	struct dw_i2c_platform_data *pdata;
 	int irq, r;
-	u32 acpi_speed, ht = 0;
+	u32 clk_freq, ht = 0;
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
@@ -327,42 +175,42 @@ static int dw_i2c_plat_probe(struct platform_device *pdev)
 	if (IS_ERR(dev->base))
 		return PTR_ERR(dev->base);
 
+	init_completion(&dev->cmd_complete);
+	mutex_init(&dev->lock);
 	dev->dev = &pdev->dev;
 	dev->irq = irq;
 	platform_set_drvdata(pdev, dev);
 
 	/* fast mode by default because of legacy reasons */
-	dev->clk_freq = 400000;
+	clk_freq = 400000;
 
-	if (pdata) {
-		dev->clk_freq = pdata->i2c_scl_freq;
-	} else {
-		device_property_read_u32(&pdev->dev, "i2c-sda-hold-time-ns",
-					 &ht);
-		device_property_read_u32(&pdev->dev, "i2c-sda-falling-time-ns",
-					 &dev->sda_falling_time);
-		device_property_read_u32(&pdev->dev, "i2c-scl-falling-time-ns",
-					 &dev->scl_falling_time);
-		device_property_read_u32(&pdev->dev, "clock-frequency",
-					 &dev->clk_freq);
-	}
-
-	acpi_speed = i2c_acpi_find_bus_speed(&pdev->dev);
-	if (acpi_speed)
-		dev->clk_freq = acpi_speed;
-
-	if (has_acpi_companion(&pdev->dev))
+	if (has_acpi_companion(&pdev->dev)) {
 		dw_i2c_acpi_configure(pdev);
+	} else if (pdev->dev.of_node) {
+		of_property_read_u32(pdev->dev.of_node,
+					"i2c-sda-hold-time-ns", &ht);
 
-	/*
-	 * Only standard mode at 100kHz, fast mode at 400kHz,
-	 * fast mode plus at 1MHz and high speed mode at 3.4MHz are supported.
-	 */
-	if (dev->clk_freq != 100000 && dev->clk_freq != 400000
-	    && dev->clk_freq != 1000000 && dev->clk_freq != 3400000) {
-		dev_err(&pdev->dev,
-			"Only 100kHz, 400kHz, 1MHz and 3.4MHz supported");
-		return -EINVAL;
+		of_property_read_u32(pdev->dev.of_node,
+				     "i2c-sda-falling-time-ns",
+				     &dev->sda_falling_time);
+		of_property_read_u32(pdev->dev.of_node,
+				     "i2c-scl-falling-time-ns",
+				     &dev->scl_falling_time);
+
+		of_property_read_u32(pdev->dev.of_node, "clock-frequency",
+				     &clk_freq);
+
+		/* Only standard mode at 100kHz and fast mode at 400kHz
+		 * are supported.
+		 */
+		if (clk_freq != 100000 && clk_freq != 400000) {
+			dev_err(&pdev->dev, "Only 100kHz and 400kHz supported");
+			return -EINVAL;
+		}
+	} else {
+		pdata = dev_get_platdata(&pdev->dev);
+		if (pdata)
+			clk_freq = pdata->i2c_scl_freq;
 	}
 
 	r = i2c_dw_eval_lock_support(dev);
@@ -376,29 +224,24 @@ static int dw_i2c_plat_probe(struct platform_device *pdev)
 		I2C_FUNC_SMBUS_BYTE_DATA |
 		I2C_FUNC_SMBUS_WORD_DATA |
 		I2C_FUNC_SMBUS_I2C_BLOCK;
+	if (clk_freq == 100000)
+		dev->master_cfg =  DW_IC_CON_MASTER | DW_IC_CON_SLAVE_DISABLE |
+			DW_IC_CON_RESTART_EN | DW_IC_CON_SPEED_STD;
+	else
+		dev->master_cfg =  DW_IC_CON_MASTER | DW_IC_CON_SLAVE_DISABLE |
+			DW_IC_CON_RESTART_EN | DW_IC_CON_SPEED_FAST;
 
-	dev->master_cfg = DW_IC_CON_MASTER | DW_IC_CON_SLAVE_DISABLE |
-			  DW_IC_CON_RESTART_EN;
+	dev->clk = devm_clk_get(&pdev->dev, NULL);
+	dev->get_clk_rate_khz = i2c_dw_get_clk_rate_khz;
+	if (IS_ERR(dev->clk))
+		return PTR_ERR(dev->clk);
+	clk_prepare_enable(dev->clk);
 
-	switch (dev->clk_freq) {
-	case 100000:
-		dev->master_cfg |= DW_IC_CON_SPEED_STD;
-		break;
-	case 3400000:
-		dev->master_cfg |= DW_IC_CON_SPEED_HIGH;
-		break;
-	default:
-		dev->master_cfg |= DW_IC_CON_SPEED_FAST;
-	}
+	if (!dev->sda_hold_time && ht) {
+		u32 ic_clk = dev->get_clk_rate_khz(dev);
 
-	dev->clk = devm_clk_get(&pdev->dev, "baudclk");
-	if (!i2c_dw_plat_prepare_clk(dev, true)) {
-		dev->get_clk_rate_khz = i2c_dw_get_clk_rate_khz;
-
-		if (!dev->sda_hold_time && ht)
-			dev->sda_hold_time = div_u64(
-				(u64)dev->get_clk_rate_khz(dev) * ht + 500000,
-				1000000);
+		dev->sda_hold_time = div_u64((u64)ic_clk * ht + 500000,
+					     1000000);
 	}
 
 	if (!dev->tx_fifo_depth) {
@@ -408,11 +251,26 @@ static int dw_i2c_plat_probe(struct platform_device *pdev)
 		dev->rx_fifo_depth = ((param1 >> 8)  & 0xff) + 1;
 		dev->adapter.nr = pdev->id;
 	}
+	r = i2c_dw_init(dev);
+	if (r)
+		return r;
+
+	i2c_dw_disable_int(dev);
+	r = devm_request_irq(&pdev->dev, dev->irq, i2c_dw_isr, IRQF_SHARED,
+			pdev->name, dev);
+	if (r) {
+		dev_err(&pdev->dev, "failure requesting irq %i\n", dev->irq);
+		return r;
+	}
 
 	adap = &dev->adapter;
+	i2c_set_adapdata(adap, dev);
 	adap->owner = THIS_MODULE;
 	adap->class = I2C_CLASS_DEPRECATED;
-	ACPI_COMPANION_SET(&adap->dev, ACPI_COMPANION(&pdev->dev));
+	strlcpy(adap->name, "Synopsys DesignWare I2C adapter",
+			sizeof(adap->name));
+	adap->algo = &i2c_dw_algo;
+	adap->dev.parent = &pdev->dev;
 	adap->dev.of_node = pdev->dev.of_node;
 
 	if (dev->pm_runtime_disabled) {
@@ -424,16 +282,17 @@ static int dw_i2c_plat_probe(struct platform_device *pdev)
 		pm_runtime_enable(&pdev->dev);
 	}
 
-	r = i2c_dw_probe(dev);
-	if (r && !dev->pm_runtime_disabled)
+	r = i2c_add_numbered_adapter(adap);
+	if (r) {
+		dev_err(&pdev->dev, "failure adding adapter\n");
 		pm_runtime_disable(&pdev->dev);
+		return r;
+	}
 
-	dw_i2c_acpi_install_space_handler(pdev);
-
-	return r;
+	return 0;
 }
 
-static int dw_i2c_plat_remove(struct platform_device *pdev)
+static int dw_i2c_remove(struct platform_device *pdev)
 {
 	struct dw_i2c_dev *dev = platform_get_drvdata(pdev);
 
@@ -443,10 +302,11 @@ static int dw_i2c_plat_remove(struct platform_device *pdev)
 
 	i2c_dw_disable(dev);
 
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
-	pm_runtime_put_sync(&pdev->dev);
-	if (!dev->pm_runtime_disabled)
-		pm_runtime_disable(&pdev->dev);
+	pm_runtime_put(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
+
+	if (has_acpi_companion(&pdev->dev))
+		dw_i2c_acpi_unconfigure(pdev);
 
 	return 0;
 }
@@ -459,78 +319,46 @@ static const struct of_device_id dw_i2c_of_match[] = {
 MODULE_DEVICE_TABLE(of, dw_i2c_of_match);
 #endif
 
-#ifdef CONFIG_PM_SLEEP
-static int dw_i2c_plat_prepare(struct device *dev)
-{
-	return pm_runtime_suspended(dev);
-}
-
-static void dw_i2c_plat_complete(struct device *dev)
-{
-	if (dev->power.direct_complete)
-		pm_request_resume(dev);
-}
-#else
-#define dw_i2c_plat_prepare	NULL
-#define dw_i2c_plat_complete	NULL
-#endif
-
 #ifdef CONFIG_PM
-static int dw_i2c_plat_runtime_suspend(struct device *dev)
+static int dw_i2c_suspend(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct dw_i2c_dev *i_dev = platform_get_drvdata(pdev);
 
 	i2c_dw_disable(i_dev);
-	i2c_dw_plat_prepare_clk(i_dev, false);
+	clk_disable_unprepare(i_dev->clk);
 
 	return 0;
 }
 
-static int dw_i2c_plat_resume(struct device *dev)
+static int dw_i2c_resume(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct dw_i2c_dev *i_dev = platform_get_drvdata(pdev);
 
-	i2c_dw_plat_prepare_clk(i_dev, true);
-	i2c_dw_init(i_dev);
+	clk_prepare_enable(i_dev->clk);
+
+	if (!i_dev->pm_runtime_disabled)
+		i2c_dw_init(i_dev);
 
 	return 0;
 }
-
-#ifdef CONFIG_PM_SLEEP
-static int dw_i2c_plat_suspend(struct device *dev)
-{
-	pm_runtime_resume(dev);
-	return dw_i2c_plat_runtime_suspend(dev);
-}
 #endif
 
-static const struct dev_pm_ops dw_i2c_dev_pm_ops = {
-	.prepare = dw_i2c_plat_prepare,
-	.complete = dw_i2c_plat_complete,
-	SET_SYSTEM_SLEEP_PM_OPS(dw_i2c_plat_suspend, dw_i2c_plat_resume)
-	SET_RUNTIME_PM_OPS(dw_i2c_plat_runtime_suspend,
-			   dw_i2c_plat_resume,
-			   NULL)
-};
-
-#define DW_I2C_DEV_PMOPS (&dw_i2c_dev_pm_ops)
-#else
-#define DW_I2C_DEV_PMOPS NULL
-#endif
+static UNIVERSAL_DEV_PM_OPS(dw_i2c_dev_pm_ops, dw_i2c_suspend,
+			    dw_i2c_resume, NULL);
 
 /* work with hotplug and coldplug */
 MODULE_ALIAS("platform:i2c_designware");
 
 static struct platform_driver dw_i2c_driver = {
-	.probe = dw_i2c_plat_probe,
-	.remove = dw_i2c_plat_remove,
+	.probe = dw_i2c_probe,
+	.remove = dw_i2c_remove,
 	.driver		= {
 		.name	= "i2c_designware",
 		.of_match_table = of_match_ptr(dw_i2c_of_match),
 		.acpi_match_table = ACPI_PTR(dw_i2c_acpi_match),
-		.pm	= DW_I2C_DEV_PMOPS,
+		.pm	= &dw_i2c_dev_pm_ops,
 	},
 };
 
@@ -538,7 +366,7 @@ static int __init dw_i2c_init_driver(void)
 {
 	return platform_driver_register(&dw_i2c_driver);
 }
-fs_initcall_sync(dw_i2c_init_driver);
+subsys_initcall(dw_i2c_init_driver);
 
 static void __exit dw_i2c_exit_driver(void)
 {
