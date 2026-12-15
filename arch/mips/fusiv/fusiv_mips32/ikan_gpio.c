@@ -8,6 +8,7 @@
 #include <linux/spinlock.h>
 #include <linux/interrupt.h>
 #include <linux/sched.h>
+#include <linux/avm_hw_config.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <asm/errno.h>
@@ -57,6 +58,9 @@ void ikan_gpio_dump_registers(void) {
     union __vx180_gpio_polar       *ppolar;
     union __vx180_gpio_sensitivity *psens;
     union __vx180_gpio_both_edges  *pboth;
+    union __vx180_system_control_register    *sysctrl_reg    = (union __vx180_system_control_register*   )VX180_SYSTEM_CONTROL_BASE;
+    union __vx180_mode_control_register      *modectrl_reg   = (union __vx180_mode_control_register*     )VX180_MODE_CONTROL_BASE;
+    union __vx180_pad_pio_misc_ctrl_register *padpioctrl_reg = (union __vx180_pad_pio_misc_ctrl_register*)VX180_PAD_PIO_MISC_CTRL_BASE;
     int i;
 
     for(i = 0; i < 2; i++) {
@@ -75,6 +79,9 @@ void ikan_gpio_dump_registers(void) {
         printk(KERN_ERR "   sensitivity(%d) = 0x%08x\n", i, psens->Reg); 
         printk(KERN_ERR "   both_edges(%d)  = 0x%08x\n", i, pboth->Reg); 
     }
+    printk(KERN_ERR "   sysctrl_reg      = 0x%08x\n", sysctrl_reg->Reg   ); 
+    printk(KERN_ERR "   modectrl_reg     = 0x%08x\n", modectrl_reg->Reg  ); 
+    printk(KERN_ERR "   padpioctrl_reg   = 0x%08x\n", padpioctrl_reg->Reg); 
 
 #if 0
     printk(KERN_ERR "PCI Status Register 1 0x%08x\n", *((volatile unsigned int *)0xb9050190));
@@ -137,6 +144,66 @@ void reset_registers(void) {
     }
 }
 
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _avm_hw_config *avm_get_hw_config_table(void);
+
+#define IS_GPIO_CFG(C) ((C->name[0] == 'g') && \
+                        (C->name[1] == 'p') && \
+                        (C->name[2] == 'i') && \
+                        (C->name[3] == 'o') && \
+                        (C->name[4] == '_'))
+void init_gpio_config(void) 
+{
+    struct _avm_hw_config *config;
+    union __vx180_system_control_register    *sysctrl_reg    = (union __vx180_system_control_register*   )VX180_SYSTEM_CONTROL_BASE;
+    union __vx180_mode_control_register      *modectrl_reg   = (union __vx180_mode_control_register*     )VX180_MODE_CONTROL_BASE;
+    union __vx180_pad_pio_misc_ctrl_register *padpioctrl_reg = (union __vx180_pad_pio_misc_ctrl_register*)VX180_PAD_PIO_MISC_CTRL_BASE;
+    
+    config = avm_get_hw_config_table();
+    if(!config) {
+        return; // error: no hardware config found!
+    }
+
+    /*--- Reset GPIO functions: ---*/
+    sysctrl_reg->Bits.DSP0_PF2_ENABLE      = 0;
+    sysctrl_reg->Bits.DSP0_PF3_ENABLE      = 0;
+    sysctrl_reg->Bits.DSP1_PF2_ENABLE      = 0;
+    sysctrl_reg->Bits.DSP1_PF3_ENABLE      = 0;
+    sysctrl_reg->Bits.SPI_CS0_EN           = 0;
+    sysctrl_reg->Bits.SPI_CS1_EN           = 0;
+    sysctrl_reg->Bits.SPI_CS2_EN           = 0;
+    sysctrl_reg->Bits.SPI_CS3_EN           = 0;
+    sysctrl_reg->Bits.SPI_CS4_EN           = 0;
+    modectrl_reg->Bits.UART2_EN            = 0; 
+    modectrl_reg->Bits.NTR_CLK_ENABLE      = 0;
+    padpioctrl_reg->Bits.VDSL_PHY_GPIO3_EN = 0;
+    padpioctrl_reg->Bits.VDSL_PHY_GPIO2_EN = 0;
+    padpioctrl_reg->Bits.VDSL_PHY_GPIO1_EN = 0;
+    padpioctrl_reg->Bits.VDSL_PHY_GPIO0_EN = 0;
+
+    /*--- Set GPIO functions according to harware config: ---*/
+    while(config->name) {
+        if(IS_GPIO_CFG(config)) {
+            struct _manufactor_ikanos_gpio_config gpio_cfg = config->manufactor_hw_config.manufactor_ikanos_gpio_config;
+            if(gpio_cfg.func_reg) {
+                unsigned int val = *gpio_cfg.func_reg;
+                /*--- printk("[%s] %s on pin %d configured as function\n", __FUNCTION__, config->name, config->value); ---*/
+                val &= ~gpio_cfg.func_mask;
+                val |=  gpio_cfg.func_set;
+                *gpio_cfg.func_reg = val;
+            } else {
+                /*--- printk("[%s] %s on pin %d configured as GPIO\n", __FUNCTION__, config->name, config->value); ---*/
+                ikan_gpio_ctrl(config->value, GPIO_PIN,  gpio_cfg.dir);
+            }
+        }
+        config++;
+    }
+
+}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int __init ikan_gpio_init(void) {
@@ -147,7 +214,10 @@ int __init ikan_gpio_init(void) {
     ikan_gpio_irq_global_mask = 0;
     ikan_gpio_first_handle    = NULL;
     reset_registers();
+
+    init_gpio_config();
     /*--- ikan_gpio_dump_registers(); ---*/
+
     return 0;
 }
 

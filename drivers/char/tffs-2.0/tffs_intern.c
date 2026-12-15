@@ -17,6 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -29,7 +30,6 @@
 #include <asm/errno.h>
 #include <linux/semaphore.h>
 #include <linux/wait.h>
-#include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
 #define TFFS_NAME_TABLE
@@ -115,7 +115,7 @@ static unsigned int avm_urlader_get_name(char *Name) {
 }
 
 /*-----------------------------------------------------------------------------------------------*\
- * liefert den Namen fÃ¼r den Index der Variable
+ * liefert den Namen für den Index der Variable
  *
  * Get the variable referenced by index
  *
@@ -337,6 +337,8 @@ int avm_urlader_env_defrag(void) {
     tffs_unlock();
     return err;
 }
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/

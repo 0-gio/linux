@@ -10,8 +10,11 @@ extra-y			+= rzscontrol ramzswap.sh
 
 rzscontrol-objs	:= rzscontrol.o
 
-#CFLAGS_rzscontrol.o  +=  -v
-CFLAGS_rzscontrol.o  += $(shell xx=$(CROSS_COMPILE); echo "-isystem$${xx%/*}/../include")
+# CFLAGS_rzscontrol.o  +=  -v
+# CFLAGS_rzscontrol.o  += $(shell xx=$(CROSS_COMPILE); echo "-isystem$${xx%/*}/../include")
+# CFLAGS_rzscontrol.o  += $(shell xx=$(CROSS_COMPILE); echo "-L$${xx%/*}/../lib")
+
+$(warning CFLAGS_rzscontrol: $(CFLAGS_rzscontrol.o))
 
 
 $(src)/rzscontrol: $(src)/rzscontrol.o FORCE
@@ -32,14 +35,12 @@ $(src)/ramzswap.sh: FORCE
 	echo '#! /bin/sh' >>$(src)/ramzswap.sh
 	echo 'start_swap() {' >>$(src)/ramzswap.sh
 ifeq ($(CONFIG_COMPCACHE),m)
-	echo 'modprobe ramzswap num_devices=1 disksize_kb=8192 memlimit_kb=2048' >>$(src)/ramzswap.sh
+	echo 'modprobe ramzswap num_devices=1 disksize_kb=16384' >>$(src)/ramzswap.sh
 endif
 	echo 'temp=`grep ramzswap /proc/devices`' >>$(src)/ramzswap.sh
 	echo 'b_major=$${temp%%ramzswap}' >>$(src)/ramzswap.sh
 	echo 'mknod /dev/ramzswap0 b $$b_major 0' >>$(src)/ramzswap.sh
-ifneq ($(CONFIG_COMPCACHE),m)
-	echo '/sbin/rzscontrol /dev/ramzswap0 disksize_kb=8192 memlimit_kb=2048 --init' >>$(src)/ramzswap.sh
-endif
+	echo '/sbin/rzscontrol /dev/ramzswap0 disksize_kb=16384 --init' >>$(src)/ramzswap.sh
 	echo 'swapon /dev/ramzswap0' >>$(src)/ramzswap.sh
 	echo '}' >>$(src)/ramzswap.sh
 	echo 'start_swap & ' >>$(src)/ramzswap.sh

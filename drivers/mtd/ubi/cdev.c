@@ -40,9 +40,9 @@
 #include <linux/ioctl.h>
 #include <linux/capability.h>
 #include <linux/uaccess.h>
-#include <linux/compat.h>
-#include <linux/math64.h>
+#include <linux/smp_lock.h>
 #include <mtd/ubi-user.h>
+#include <asm/div64.h>
 #include "ubi.h"
 
 /**
@@ -113,8 +113,7 @@ static int vol_cdev_open(struct inode *inode, struct file *file)
 	else
 		mode = UBI_READONLY;
 
-	dbg_gen("open device %d, volume %d, mode %d",
-	        ubi_num, vol_id, mode);
+	dbg_gen("open volume %d, mode %d", vol_id, mode);
 
 	desc = ubi_open_volume(ubi_num, vol_id, mode);
 	if (IS_ERR(desc))
@@ -129,8 +128,7 @@ static int vol_cdev_release(struct inode *inode, struct file *file)
 	struct ubi_volume_desc *desc = file->private_data;
 	struct ubi_volume *vol = desc->vol;
 
-	dbg_gen("release device %d, volume %d, mode %d",
-		vol->ubi->ubi_num, vol->vol_id, desc->mode);
+	dbg_gen("release volume %d, mode %d", vol->vol_id, desc->mode);
 
 	if (vol->updating) {
 		ubi_warn("update of volume %d not finished, volume is damaged",
@@ -188,16 +186,6 @@ static loff_t vol_cdev_llseek(struct file *file, loff_t offset, int origin)
 	return new_offset;
 }
 
-static int vol_cdev_fsync(struct file *file, struct dentry *dentry,
-			  int datasync)
-{
-	struct ubi_volume_desc *desc = file->private_data;
-	struct ubi_device *ubi = desc->vol->ubi;
-
-	return ubi_sync(ubi->ubi_num);
-}
-
-
 static ssize_t vol_cdev_read(struct file *file, __user char *buf, size_t count,
 			     loff_t *offp)
 {
@@ -207,6 +195,7 @@ static ssize_t vol_cdev_read(struct file *file, __user char *buf, size_t count,
 	int err, lnum, off, len,  tbuf_size;
 	size_t count_save = count;
 	void *tbuf;
+	uint64_t tmp;
 
 	dbg_gen("read %zd bytes from offset %lld of volume %d",
 		count, *offp, vol->vol_id);
@@ -236,7 +225,10 @@ static ssize_t vol_cdev_read(struct file *file, __user char *buf, size_t count,
 		return -ENOMEM;
 
 	len = count > tbuf_size ? tbuf_size : count;
-	lnum = div_u64_rem(*offp, vol->usable_leb_size, &off);
+
+	tmp = *offp;
+	off = do_div(tmp, vol->usable_leb_size);
+	lnum = tmp;
 
 	do {
 		cond_resched();
@@ -271,9 +263,12 @@ static ssize_t vol_cdev_read(struct file *file, __user char *buf, size_t count,
 	return err ? err : count_save - count;
 }
 
+#ifdef CONFIG_MTD_UBI_DEBUG_USERSPACE_IO
+
 /*
  * This function allows to directly write to dynamic UBI volumes, without
- * issuing the volume update operation.
+ * issuing the volume update operation. Available only as a debugging feature.
+ * Very useful for testing UBI.
  */
 static ssize_t vol_cdev_direct_write(struct file *file, const char __user *buf,
 				     size_t count, loff_t *offp)
@@ -284,9 +279,7 @@ static ssize_t vol_cdev_direct_write(struct file *file, const char __user *buf,
 	int lnum, off, len, tbuf_size, err = 0;
 	size_t count_save = count;
 	char *tbuf;
-
-	if (!vol->direct_writes)
-		return -EPERM;
+	uint64_t tmp;
 
 	dbg_gen("requested: write %zd bytes to offset %lld of volume %u",
 		count, *offp, vol->vol_id);
@@ -294,7 +287,10 @@ static ssize_t vol_cdev_direct_write(struct file *file, const char __user *buf,
 	if (vol->vol_type == UBI_STATIC_VOLUME)
 		return -EROFS;
 
-	lnum = div_u64_rem(*offp, vol->usable_leb_size, &off);
+	tmp = *offp;
+	off = do_div(tmp, vol->usable_leb_size);
+	lnum = tmp;
+
 	if (off & (ubi->min_io_size - 1)) {
 		dbg_err("unaligned position");
 		return -EINVAL;
@@ -351,6 +347,10 @@ static ssize_t vol_cdev_direct_write(struct file *file, const char __user *buf,
 	return err ? err : count_save - count;
 }
 
+#else
+#define vol_cdev_direct_write(file, buf, count, offp) (-EPERM)
+#endif /* CONFIG_MTD_UBI_DEBUG_USERSPACE_IO */
+
 static ssize_t vol_cdev_write(struct file *file, const char __user *buf,
 			      size_t count, loff_t *offp)
 {
@@ -395,15 +395,15 @@ static ssize_t vol_cdev_write(struct file *file, const char __user *buf,
 			vol->corrupted = 1;
 		}
 		vol->checked = 1;
-		ubi_volume_notify(ubi, vol, UBI_VOLUME_UPDATED);
+		ubi_gluebi_updated(vol);
 		revoke_exclusive(desc, UBI_READWRITE);
 	}
 
 	return count;
 }
 
-static long vol_cdev_ioctl(struct file *file, unsigned int cmd,
-			   unsigned long arg)
+static int vol_cdev_ioctl(struct inode *inode, struct file *file,
+			  unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
 	struct ubi_volume_desc *desc = file->private_data;
@@ -487,6 +487,7 @@ static long vol_cdev_ioctl(struct file *file, unsigned int cmd,
 		break;
 	}
 
+#ifdef CONFIG_MTD_UBI_DEBUG_USERSPACE_IO
 	/* Logical eraseblock erasure command */
 	case UBI_IOCEBER:
 	{
@@ -517,77 +518,13 @@ static long vol_cdev_ioctl(struct file *file, unsigned int cmd,
 		err = ubi_wl_flush(ubi);
 		break;
 	}
-
-	/* Logical eraseblock map command */
-	case UBI_IOCEBMAP:
-	{
-		struct ubi_map_req req;
-
-		err = copy_from_user(&req, argp, sizeof(struct ubi_map_req));
-		if (err) {
-			err = -EFAULT;
-			break;
-		}
-		err = ubi_leb_map(desc, req.lnum, req.dtype);
-		break;
-	}
-
-	/* Logical eraseblock un-map command */
-	case UBI_IOCEBUNMAP:
-	{
-		int32_t lnum;
-
-		err = get_user(lnum, (__user int32_t *)argp);
-		if (err) {
-			err = -EFAULT;
-			break;
-		}
-		err = ubi_leb_unmap(desc, lnum);
-		break;
-	}
-
-	/* Check if logical eraseblock is mapped command */
-	case UBI_IOCEBISMAP:
-	{
-		int32_t lnum;
-
-		err = get_user(lnum, (__user int32_t *)argp);
-		if (err) {
-			err = -EFAULT;
-			break;
-		}
-		err = ubi_is_mapped(desc, lnum);
-		break;
-	}
-
-	/* Set volume property command */
-	case UBI_IOCSETPROP:
-	{
-		struct ubi_set_prop_req req;
-
-		err = copy_from_user(&req, argp,
-				sizeof(struct ubi_set_prop_req));
-		if (err) {
-			err = -EFAULT;
-			break;
-		}
-		switch (req.property) {
-		case UBI_PROP_DIRECT_WRITE:
-			mutex_lock(&ubi->device_mutex);
-			desc->vol->direct_writes = !!req.value;
-			mutex_unlock(&ubi->device_mutex);
-			break;
-		default:
-			err = -EINVAL;
-			break;
-		}
-		break;
-	}
+#endif
 
 	default:
 		err = -ENOTTY;
 		break;
 	}
+
 	return err;
 }
 
@@ -626,9 +563,6 @@ static int verify_mkvol_req(const struct ubi_device *ubi,
 
 	n = req->alignment & (ubi->min_io_size - 1);
 	if (req->alignment != 1 && n)
-		goto bad;
-
-	if (!req->name[0] || !req->name_len)
 		goto bad;
 
 	if (req->name_len > UBI_VOL_NAME_MAX) {
@@ -787,8 +721,7 @@ static int rename_volumes(struct ubi_device *ubi,
 		 * It seems we need to remove volume with name @re->new_name,
 		 * if it exists.
 		 */
-		desc = ubi_open_volume_nm(ubi->ubi_num, re->new_name,
-					  UBI_EXCLUSIVE);
+		desc = ubi_open_volume_nm(ubi->ubi_num, re->new_name, UBI_EXCLUSIVE);
 		if (IS_ERR(desc)) {
 			err = PTR_ERR(desc);
 			if (err == -ENODEV)
@@ -815,9 +748,9 @@ static int rename_volumes(struct ubi_device *ubi,
 			re->desc->vol->vol_id, re->desc->vol->name);
 	}
 
-	mutex_lock(&ubi->device_mutex);
+	mutex_lock(&ubi->volumes_mutex);
 	err = ubi_rename_volumes(ubi, &rename_list);
-	mutex_unlock(&ubi->device_mutex);
+	mutex_unlock(&ubi->volumes_mutex);
 
 out_free:
 	list_for_each_entry_safe(re, re1, &rename_list, list) {
@@ -828,8 +761,8 @@ out_free:
 	return err;
 }
 
-static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
-			   unsigned long arg)
+static int ubi_cdev_ioctl(struct inode *inode, struct file *file,
+			  unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
 	struct ubi_device *ubi;
@@ -839,7 +772,7 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 	if (!capable(CAP_SYS_RESOURCE))
 		return -EPERM;
 
-	ubi = ubi_get_by_major(imajor(file->f_mapping->host));
+	ubi = ubi_get_by_major(imajor(inode));
 	if (!ubi)
 		return -ENODEV;
 
@@ -856,13 +789,14 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 
+		req.name[req.name_len] = '\0';
 		err = verify_mkvol_req(ubi, &req);
 		if (err)
 			break;
 
-		mutex_lock(&ubi->device_mutex);
+		mutex_lock(&ubi->volumes_mutex);
 		err = ubi_create_volume(ubi, &req);
-		mutex_unlock(&ubi->device_mutex);
+		mutex_unlock(&ubi->volumes_mutex);
 		if (err)
 			break;
 
@@ -891,9 +825,9 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 
-		mutex_lock(&ubi->device_mutex);
+		mutex_lock(&ubi->volumes_mutex);
 		err = ubi_remove_volume(desc, 0);
-		mutex_unlock(&ubi->device_mutex);
+		mutex_unlock(&ubi->volumes_mutex);
 
 		/*
 		 * The volume is deleted (unless an error occurred), and the
@@ -908,6 +842,7 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 	case UBI_IOCRSVOL:
 	{
 		int pebs;
+		uint64_t tmp;
 		struct ubi_rsvol_req req;
 
 		dbg_gen("re-size volume");
@@ -927,12 +862,13 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 
-		pebs = div_u64(req.bytes + desc->vol->usable_leb_size - 1,
-			       desc->vol->usable_leb_size);
+		tmp = req.bytes;
+		pebs = !!do_div(tmp, desc->vol->usable_leb_size);
+		pebs += tmp;
 
-		mutex_lock(&ubi->device_mutex);
+		mutex_lock(&ubi->volumes_mutex);
 		err = ubi_resize_volume(desc, pebs);
-		mutex_unlock(&ubi->device_mutex);
+		mutex_unlock(&ubi->volumes_mutex);
 		ubi_close_volume(desc);
 		break;
 	}
@@ -956,7 +892,9 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 
+		mutex_lock(&ubi->mult_mutex);
 		err = rename_volumes(ubi, req);
+		mutex_unlock(&ubi->mult_mutex);
 		kfree(req);
 		break;
 	}
@@ -970,8 +908,8 @@ static long ubi_cdev_ioctl(struct file *file, unsigned int cmd,
 	return err;
 }
 
-static long ctrl_cdev_ioctl(struct file *file, unsigned int cmd,
-			    unsigned long arg)
+static int ctrl_cdev_ioctl(struct inode *inode, struct file *file,
+			   unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
 	void __user *argp = (void __user *)arg;
@@ -1047,60 +985,26 @@ static long ctrl_cdev_ioctl(struct file *file, unsigned int cmd,
 	return err;
 }
 
-#ifdef CONFIG_COMPAT
-static long vol_cdev_compat_ioctl(struct file *file, unsigned int cmd,
-				  unsigned long arg)
-{
-	unsigned long translated_arg = (unsigned long)compat_ptr(arg);
-
-	return vol_cdev_ioctl(file, cmd, translated_arg);
-}
-
-static long ubi_cdev_compat_ioctl(struct file *file, unsigned int cmd,
-				  unsigned long arg)
-{
-	unsigned long translated_arg = (unsigned long)compat_ptr(arg);
-
-	return ubi_cdev_ioctl(file, cmd, translated_arg);
-}
-
-static long ctrl_cdev_compat_ioctl(struct file *file, unsigned int cmd,
-				   unsigned long arg)
-{
-	unsigned long translated_arg = (unsigned long)compat_ptr(arg);
-
-	return ctrl_cdev_ioctl(file, cmd, translated_arg);
-}
-#else
-#define vol_cdev_compat_ioctl  NULL
-#define ubi_cdev_compat_ioctl  NULL
-#define ctrl_cdev_compat_ioctl NULL
-#endif
-
-/* UBI volume character device operations */
-const struct file_operations ubi_vol_cdev_operations = {
-	.owner          = THIS_MODULE,
-	.open           = vol_cdev_open,
-	.release        = vol_cdev_release,
-	.llseek         = vol_cdev_llseek,
-	.read           = vol_cdev_read,
-	.write          = vol_cdev_write,
-	.fsync		= vol_cdev_fsync,
-	.unlocked_ioctl = vol_cdev_ioctl,
-	.compat_ioctl   = vol_cdev_compat_ioctl,
+/* UBI control character device operations */
+struct file_operations ubi_ctrl_cdev_operations = {
+	.ioctl = ctrl_cdev_ioctl,
+	.owner = THIS_MODULE,
 };
 
 /* UBI character device operations */
-const struct file_operations ubi_cdev_operations = {
-	.owner          = THIS_MODULE,
-	.llseek         = no_llseek,
-	.unlocked_ioctl = ubi_cdev_ioctl,
-	.compat_ioctl   = ubi_cdev_compat_ioctl,
+struct file_operations ubi_cdev_operations = {
+	.owner = THIS_MODULE,
+	.ioctl = ubi_cdev_ioctl,
+	.llseek = no_llseek,
 };
 
-/* UBI control character device operations */
-const struct file_operations ubi_ctrl_cdev_operations = {
-	.owner          = THIS_MODULE,
-	.unlocked_ioctl = ctrl_cdev_ioctl,
-	.compat_ioctl   = ctrl_cdev_compat_ioctl,
+/* UBI volume character device operations */
+struct file_operations ubi_vol_cdev_operations = {
+	.owner   = THIS_MODULE,
+	.open    = vol_cdev_open,
+	.release = vol_cdev_release,
+	.llseek  = vol_cdev_llseek,
+	.read    = vol_cdev_read,
+	.write   = vol_cdev_write,
+	.ioctl   = vol_cdev_ioctl,
 };

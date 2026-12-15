@@ -69,7 +69,6 @@ u32 endian_swap(u32 input);
 u32* memory_alignment(const u8 *arg, u32 *buff_alloc, int in_out, int nbytes);
 void dma_memory_copy(u32 *outcopy, u32 *out_dma, u8 *out_arg, int nbytes);
 void chip_version(void); 
-void deu_dma_priv_init(void);
 void __exit ifxdeu_fini_dma(void);
 
 #define DES_3DES_START  IFX_DES_CON
@@ -82,22 +81,6 @@ u8 *g_dma_page_ptr = NULL;
 u8 *g_dma_block = NULL;
 u8 *g_dma_block2 = NULL;
 
-deu_drv_priv_t deu_dma_priv;
-
-#ifdef CONFIG_CRYPTO_DEV_DMA
-
-void deu_dma_priv_init(void)
-{
-    DEU_WAKELIST_INIT(deu_dma_priv.deu_thread_wait);
-    deu_dma_priv.deu_event_flags = 0;
-    deu_dma_priv.des_event_flags = 0;
-    deu_dma_priv.aes_event_flags = 0;
-    deu_dma_priv.event_src = 0;
-    deu_dma_priv.deu_rx_buf = NULL;
-    deu_dma_priv.deu_rx_len = 0;
-    deu_dma_priv.iv_arg = NULL;
-    deu_dma_priv.mode = 0;
-}
 
 /*! \fn int deu_dma_init (void)
  *  \ingroup BOARD_SPECIFIC_FUNCTIONS
@@ -107,6 +90,7 @@ void deu_dma_priv_init(void)
  *  \return -1 if fail, otherwise return 0
 */
 
+#ifdef CONFIG_CRYPTO_DEV_DMA
 int deu_dma_init (void)
 {
     struct dma_device_info *dma_device = NULL;
@@ -120,6 +104,7 @@ int deu_dma_init (void)
     g_dma_block = g_dma_page_ptr; // need 16-byte alignment memory block
     g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); // need 16-byte alignment memory block
 
+
     deu_dma_device_ptr = dma_device_reserve ("DEU");
     if (!deu_dma_device_ptr) {
         printk ("DEU: reserve DMA fail!\n");
@@ -127,7 +112,7 @@ int deu_dma_init (void)
     }
     ifx_deu[0].dma_device = deu_dma_device_ptr;
     dma_device = deu_dma_device_ptr;
-    dma_device->priv = &deu_dma_priv;
+    //dma_device->priv = &deu_dma_priv;
     dma_device->buffer_alloc = &deu_dma_buffer_alloc;
     dma_device->buffer_free = &deu_dma_buffer_free;
     dma_device->intr_handler = &deu_dma_intr_handler;
@@ -144,12 +129,14 @@ int deu_dma_init (void)
         dma_device->rx_chan[i]->desc_len = 1;
         dma_device->rx_chan[i]->control = IFX_DMA_CH_ON;
         dma_device->rx_chan[i]->byte_offset = 0;
+    //    dma_device->rx_chan[i]->chan_poll_enable = 1;
  
     }
 
     for (i = 0; i < dma_device->max_tx_chan_num; i++) {
         dma_device->tx_chan[i]->control = IFX_DMA_CH_ON;
         dma_device->tx_chan[i]->desc_len = 1;
+    //    dma_device->tx_chan[i]->chan_poll_enable = 1;
     }
 
     dma_device->current_tx_chan = 0;
@@ -158,9 +145,6 @@ int deu_dma_init (void)
     dma_device_register (dma_device);
     for (i = 0; i < dma_device->max_rx_chan_num; i++) {
         (dma_device->rx_chan[i])->open (dma_device->rx_chan[i]);
-#if defined(CONFIG_CRYPTO_DEV_POLL_DMA)
-        (dma_device->rx_chan[i])->disable_irq(dma_device->rx_chan[i]);
-#endif
     }
 
     dma->controlr.BS = 0;
@@ -467,26 +451,3 @@ void chip_version(void)
     return;
 }
 
-struct deu_proc ifx_deu_algo[] = {
-    {
-        .name = "aes",
-	.deu_status = 1,
-	.toggle_algo = ifx_aes_toggle_algo,
-        .get_deu_algo_state = read_aes_algo_status 
-    },{
-        .name = "des",
-	.deu_status = 1,
-	.toggle_algo = ifx_des_toggle_algo,
-	.get_deu_algo_state = read_des_algo_status
-    },{
-        .name = "md5",
-	.deu_status = 1,
-	.toggle_algo = ifx_md5_toggle_algo,
-	.get_deu_algo_state = read_md5_algo_status
-    },{
-        .name = "sha1",
-	.deu_status = 1,
-	.toggle_algo = ifx_sha1_toggle_algo,
-	.get_deu_algo_state = read_sha1_algo_status
-    }
-};

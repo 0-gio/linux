@@ -40,10 +40,10 @@ ncp_get_fs_info(struct ncp_server * server, struct file *file,
 	struct inode *inode = file->f_path.dentry->d_inode;
 	struct ncp_fs_info info;
 
-	if (file_permission(file, MAY_WRITE) != 0
-	    && current_uid() != server->m.mounted_uid)
+	if ((file_permission(file, MAY_WRITE) != 0)
+	    && (current->uid != server->m.mounted_uid)) {
 		return -EACCES;
-
+	}
 	if (copy_from_user(&info, arg, sizeof(info)))
 		return -EFAULT;
 
@@ -70,10 +70,10 @@ ncp_get_fs_info_v2(struct ncp_server * server, struct file *file,
 	struct inode *inode = file->f_path.dentry->d_inode;
 	struct ncp_fs_info_v2 info2;
 
-	if (file_permission(file, MAY_WRITE) != 0
-	    && current_uid() != server->m.mounted_uid)
+	if ((file_permission(file, MAY_WRITE) != 0)
+	    && (current->uid != server->m.mounted_uid)) {
 		return -EACCES;
-
+	}
 	if (copy_from_user(&info2, arg, sizeof(info2)))
 		return -EFAULT;
 
@@ -98,7 +98,7 @@ struct compat_ncp_objectname_ioctl
 {
 	s32		auth_type;
 	u32		object_name_len;
-	compat_caddr_t	object_name;	/* a userspace data, in most cases user name */
+	compat_caddr_t	object_name;	/* an userspace data, in most cases user name */
 };
 
 struct compat_ncp_fs_info_v2 {
@@ -141,10 +141,10 @@ ncp_get_compat_fs_info_v2(struct ncp_server * server, struct file *file,
 	struct inode *inode = file->f_path.dentry->d_inode;
 	struct compat_ncp_fs_info_v2 info2;
 
-	if (file_permission(file, MAY_WRITE) != 0
-	    && current_uid() != server->m.mounted_uid)
+	if ((file_permission(file, MAY_WRITE) != 0)
+	    && (current->uid != server->m.mounted_uid)) {
 		return -EACCES;
-
+	}
 	if (copy_from_user(&info2, arg, sizeof(info2)))
 		return -EFAULT;
 
@@ -223,8 +223,10 @@ ncp_set_charsets(struct ncp_server* server, struct ncp_nls_ioctl __user *arg)
 	oldset_io = server->nls_io;
 	server->nls_io = iocharset;
 
-	unload_nls(oldset_cp);
-	unload_nls(oldset_io);
+	if (oldset_cp)
+		unload_nls(oldset_cp);
+	if (oldset_io)
+		unload_nls(oldset_io);
 
 	return 0;
 }
@@ -268,17 +270,16 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 	struct ncp_ioctl_request request;
 	char* bouncebuffer;
 	void __user *argp = (void __user *)arg;
-	uid_t uid = current_uid();
 
 	switch (cmd) {
 #ifdef CONFIG_COMPAT
 	case NCP_IOC_NCPREQUEST_32:
 #endif
 	case NCP_IOC_NCPREQUEST:
-		if (file_permission(filp, MAY_WRITE) != 0
-		    && uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_WRITE) != 0)
+		    && (current->uid != server->m.mounted_uid)) {
 			return -EACCES;
-
+		}
 #ifdef CONFIG_COMPAT
 		if (cmd == NCP_IOC_NCPREQUEST_32) {
 			struct compat_ncp_ioctl_request request32;
@@ -355,10 +356,10 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 	case NCP_IOC_GETMOUNTUID16:
 	case NCP_IOC_GETMOUNTUID32:
 	case NCP_IOC_GETMOUNTUID64:
-		if (file_permission(filp, MAY_READ) != 0
-			&& uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_READ) != 0)
+			&& (current->uid != server->m.mounted_uid)) {
 			return -EACCES;
-
+		}
 		if (cmd == NCP_IOC_GETMOUNTUID16) {
 			u16 uid;
 			SET_UID(uid, server->m.mounted_uid);
@@ -379,10 +380,11 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 		{
 			struct ncp_setroot_ioctl sr;
 
-			if (file_permission(filp, MAY_READ) != 0
-			    && uid != server->m.mounted_uid)
+			if ((file_permission(filp, MAY_READ) != 0)
+			    && (current->uid != server->m.mounted_uid))
+			{
 				return -EACCES;
-
+			}
 			if (server->m.mounted_vol[0]) {
 				struct dentry* dentry = inode->i_sb->s_root;
 
@@ -406,7 +408,6 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 				return -EFAULT;
 			return 0;
 		}
-
 	case NCP_IOC_SETROOT:
 		{
 			struct ncp_setroot_ioctl sr;
@@ -440,7 +441,7 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 			if (dentry) {
 				struct inode* s_inode = dentry->d_inode;
 				
-				if (s_inode) {
+				if (inode) {
 					NCP_FINFO(s_inode)->volNumber = vnum;
 					NCP_FINFO(s_inode)->dirEntNum = de;
 					NCP_FINFO(s_inode)->DosDirNum = dosde;
@@ -454,10 +455,11 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 
 #ifdef CONFIG_NCPFS_PACKET_SIGNING	
 	case NCP_IOC_SIGN_INIT:
-		if (file_permission(filp, MAY_WRITE) != 0
-		    && uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_WRITE) != 0)
+		    && (current->uid != server->m.mounted_uid))
+		{
 			return -EACCES;
-
+		}
 		if (argp) {
 			if (server->sign_wanted)
 			{
@@ -476,22 +478,24 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 		return 0;		
 		
         case NCP_IOC_SIGN_WANTED:
-		if (file_permission(filp, MAY_READ) != 0
-		    && uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_READ) != 0)
+		    && (current->uid != server->m.mounted_uid))
+		{
 			return -EACCES;
+		}
 		
                 if (put_user(server->sign_wanted, (int __user *)argp))
 			return -EFAULT;
                 return 0;
-
 	case NCP_IOC_SET_SIGN_WANTED:
 		{
 			int newstate;
 
-			if (file_permission(filp, MAY_WRITE) != 0
-			    && uid != server->m.mounted_uid)
+			if ((file_permission(filp, MAY_WRITE) != 0)
+			    && (current->uid != server->m.mounted_uid))
+			{
 				return -EACCES;
-
+			}
 			/* get only low 8 bits... */
 			if (get_user(newstate, (unsigned char __user *)argp))
 				return -EFAULT;
@@ -508,10 +512,11 @@ static int __ncp_ioctl(struct inode *inode, struct file *filp,
 
 #ifdef CONFIG_NCPFS_IOCTL_LOCKING
 	case NCP_IOC_LOCKUNLOCK:
-		if (file_permission(filp, MAY_WRITE) != 0
-		    && uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_WRITE) != 0)
+		    && (current->uid != server->m.mounted_uid))
+		{
 			return -EACCES;
-
+		}
 		{
 			struct ncp_lock_ioctl	 rqdata;
 
@@ -580,8 +585,9 @@ outrel:
 
 #ifdef CONFIG_COMPAT
 	case NCP_IOC_GETOBJECTNAME_32:
-		if (uid != server->m.mounted_uid)
+		if (current->uid != server->m.mounted_uid) {
 			return -EACCES;
+		}
 		{
 			struct compat_ncp_objectname_ioctl user;
 			size_t outl;
@@ -603,10 +609,10 @@ outrel:
 			return 0;
 		}
 #endif
-
 	case NCP_IOC_GETOBJECTNAME:
-		if (uid != server->m.mounted_uid)
+		if (current->uid != server->m.mounted_uid) {
 			return -EACCES;
+		}
 		{
 			struct ncp_objectname_ioctl user;
 			size_t outl;
@@ -627,13 +633,13 @@ outrel:
 				return -EFAULT;
 			return 0;
 		}
-
 #ifdef CONFIG_COMPAT
 	case NCP_IOC_SETOBJECTNAME_32:
 #endif
 	case NCP_IOC_SETOBJECTNAME:
-		if (uid != server->m.mounted_uid)
+		if (current->uid != server->m.mounted_uid) {
 			return -EACCES;
+		}
 		{
 			struct ncp_objectname_ioctl user;
 			void* newname;
@@ -658,10 +664,13 @@ outrel:
 			if (user.object_name_len > NCP_OBJECT_NAME_MAX_LEN)
 				return -ENOMEM;
 			if (user.object_name_len) {
-				newname = memdup_user(user.object_name,
-						      user.object_name_len);
-				if (IS_ERR(newname))
-					return PTR_ERR(newname);
+				newname = kmalloc(user.object_name_len, GFP_USER);
+				if (!newname)
+					return -ENOMEM;
+				if (copy_from_user(newname, user.object_name, user.object_name_len)) {
+					kfree(newname);
+					return -EFAULT;
+				}
 			} else {
 				newname = NULL;
 			}
@@ -682,13 +691,13 @@ outrel:
 			kfree(oldname);
 			return 0;
 		}
-
 #ifdef CONFIG_COMPAT
 	case NCP_IOC_GETPRIVATEDATA_32:
 #endif
 	case NCP_IOC_GETPRIVATEDATA:
-		if (uid != server->m.mounted_uid)
+		if (current->uid != server->m.mounted_uid) {
 			return -EACCES;
+		}
 		{
 			struct ncp_privatedata_ioctl user;
 			size_t outl;
@@ -727,13 +736,13 @@ outrel:
 
 			return 0;
 		}
-
 #ifdef CONFIG_COMPAT
 	case NCP_IOC_SETPRIVATEDATA_32:
 #endif
 	case NCP_IOC_SETPRIVATEDATA:
-		if (uid != server->m.mounted_uid)
+		if (current->uid != server->m.mounted_uid) {
 			return -EACCES;
+		}
 		{
 			struct ncp_privatedata_ioctl user;
 			void* new;
@@ -755,9 +764,13 @@ outrel:
 			if (user.len > NCP_PRIVATE_DATA_MAX_LEN)
 				return -ENOMEM;
 			if (user.len) {
-				new = memdup_user(user.data, user.len);
-				if (IS_ERR(new))
-					return PTR_ERR(new);
+				new = kmalloc(user.len, GFP_USER);
+				if (!new)
+					return -ENOMEM;
+				if (copy_from_user(new, user.data, user.len)) {
+					kfree(new);
+					return -EFAULT;
+				}
 			} else {
 				new = NULL;
 			}
@@ -781,10 +794,9 @@ outrel:
 #endif /* CONFIG_NCPFS_NLS */
 
 	case NCP_IOC_SETDENTRYTTL:
-		if (file_permission(filp, MAY_WRITE) != 0 &&
-		    uid != server->m.mounted_uid)
+		if ((file_permission(filp, MAY_WRITE) != 0) &&
+				 (current->uid != server->m.mounted_uid))
 			return -EACCES;
-
 		{
 			u_int32_t user;
 

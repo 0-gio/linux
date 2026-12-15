@@ -34,8 +34,8 @@
 #include <linux/init.h>
 #include <linux/security.h>
 #include <linux/mutex.h>
-#include <linux/rwsem.h>
 #include <linux/if_addr.h>
+#include <linux/nsproxy.h>
 
 #include <asm/uaccess.h>
 #include <asm/system.h>
@@ -52,7 +52,6 @@
 #include <net/pkt_sched.h>
 #include <net/fib_rules.h>
 #include <net/rtnetlink.h>
-#include <net/net_namespace.h>
 
 struct rtnl_link
 {
@@ -60,63 +59,15 @@ struct rtnl_link
 	rtnl_dumpit_func	dumpit;
 };
 
-static DECLARE_RWSEM(rtnl_offload_rwsem);
-
-void rtnl_offload_read_lock(void)
-{
-    down_read(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_read_lock);
-
-void rtnl_offload_read_unlock(void)
-{
-    up_read(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_read_unlock);
-
-
-void rtnl_offload_write_lock(void)
-{
-    down_write(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_write_lock);
-
-void rtnl_offload_write_unlock(void)
-{
-    up_write(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_write_unlock);
-
-// ---------------------------------
-//
-/*--- #define DEBUG_RTNL_LOCK ---*/
-#ifdef DEBUG_RTNL_LOCK
-void *current_rtnl_owner = NULL;
-atomic_t current_rtnl_count;
-#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
-
 static DEFINE_MUTEX(rtnl_mutex);
 
 void rtnl_lock(void)
 {
-#ifdef DEBUG_RTNL_LOCK
-    if(rtnl_is_locked()) {
-        printk(KERN_ERR "[RTNL] '%s' will block\n", current->comm);
-    }
-    atomic_inc(&current_rtnl_count);
-#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_lock(&rtnl_mutex);
-#ifdef DEBUG_RTNL_LOCK
-    current_rtnl_owner = current;
-#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 }
 
 void __rtnl_unlock(void)
 {
-#ifdef DEBUG_RTNL_LOCK
-    current_rtnl_owner = NULL;
-    atomic_dec(&current_rtnl_count);
-#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_unlock(&rtnl_mutex);
 }
 
@@ -128,15 +79,7 @@ void rtnl_unlock(void)
 
 int rtnl_trylock(void)
 {
-    int ret = mutex_trylock(&rtnl_mutex);
-#ifdef DEBUG_RTNL_LOCK
-    if(!ret) {
-        /*--- printk(KERN_ERR "[RTNL] '%s' would block\n", current->comm); ---*/
-        return 0;
-    }
-    atomic_inc(&current_rtnl_count);
-#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
-	return ret;
+	return mutex_trylock(&rtnl_mutex);
 }
 
 int rtnl_is_locked(void)
@@ -512,8 +455,8 @@ int rtnl_unicast(struct sk_buff *skb, struct net *net, u32 pid)
 	return nlmsg_unicast(rtnl, skb, pid);
 }
 
-void rtnl_notify(struct sk_buff *skb, struct net *net, u32 pid, u32 group,
-		 struct nlmsghdr *nlh, gfp_t flags)
+int rtnl_notify(struct sk_buff *skb, struct net *net, u32 pid, u32 group,
+		struct nlmsghdr *nlh, gfp_t flags)
 {
 	struct sock *rtnl = net->rtnl;
 	int report = 0;
@@ -521,7 +464,7 @@ void rtnl_notify(struct sk_buff *skb, struct net *net, u32 pid, u32 group,
 	if (nlh)
 		report = nlmsg_report(nlh);
 
-	nlmsg_notify(rtnl, skb, pid, group, report, flags);
+	return nlmsg_notify(rtnl, skb, pid, group, report, flags);
 }
 
 void rtnl_set_sk_err(struct net *net, u32 group, int error)
@@ -608,7 +551,7 @@ static void set_operstate(struct net_device *dev, unsigned char transition)
 }
 
 static void copy_rtnl_link_stats(struct rtnl_link_stats *a,
-				 const struct net_device_stats *b)
+				 struct net_device_stats *b)
 {
 	a->rx_packets = b->rx_packets;
 	a->tx_packets = b->tx_packets;
@@ -663,9 +606,10 @@ static int rtnl_fill_ifinfo(struct sk_buff *skb, struct net_device *dev,
 			    int type, u32 pid, u32 seq, u32 change,
 			    unsigned int flags)
 {
+	struct netdev_queue *txq;
 	struct ifinfomsg *ifm;
 	struct nlmsghdr *nlh;
-	const struct net_device_stats *stats;
+	struct net_device_stats *stats;
 	struct nlattr *attr;
 
 	nlh = nlmsg_put(skb, pid, seq, type, sizeof(*ifm), flags);
@@ -693,8 +637,9 @@ static int rtnl_fill_ifinfo(struct sk_buff *skb, struct net_device *dev,
 	if (dev->master)
 		NLA_PUT_U32(skb, IFLA_MASTER, dev->master->ifindex);
 
-	if (dev->qdisc)
-		NLA_PUT_STRING(skb, IFLA_QDISC, dev->qdisc->ops->id);
+	txq = netdev_get_tx_queue(dev, 0);
+	if (txq->qdisc_sleeping)
+		NLA_PUT_STRING(skb, IFLA_QDISC, txq->qdisc_sleeping->ops->id);
 
 	if (dev->ifalias)
 		NLA_PUT_STRING(skb, IFLA_IFALIAS, dev->ifalias);
@@ -721,7 +666,7 @@ static int rtnl_fill_ifinfo(struct sk_buff *skb, struct net_device *dev,
 	if (attr == NULL)
 		goto nla_put_failure;
 
-	stats = dev_get_stats(dev);
+	stats = dev->get_stats(dev);
 	copy_rtnl_link_stats(nla_data(attr), stats);
 
 	if (dev->rtnl_link_ops) {
@@ -780,6 +725,25 @@ static const struct nla_policy ifla_info_policy[IFLA_INFO_MAX+1] = {
 	[IFLA_INFO_DATA]	= { .type = NLA_NESTED },
 };
 
+static struct net *get_net_ns_by_pid(pid_t pid)
+{
+	struct task_struct *tsk;
+	struct net *net;
+
+	/* Lookup the network namespace */
+	net = ERR_PTR(-ESRCH);
+	rcu_read_lock();
+	tsk = find_task_by_vpid(pid);
+	if (tsk) {
+		struct nsproxy *nsproxy;
+		nsproxy = task_nsproxy(tsk);
+		if (nsproxy)
+			net = get_net(nsproxy->net_ns);
+	}
+	rcu_read_unlock();
+	return net;
+}
+
 static int validate_linkmsg(struct net_device *dev, struct nlattr *tb[])
 {
 	if (dev) {
@@ -798,7 +762,6 @@ static int validate_linkmsg(struct net_device *dev, struct nlattr *tb[])
 static int do_setlink(struct net_device *dev, struct ifinfomsg *ifm,
 		      struct nlattr **tb, char *ifname, int modified)
 {
-	const struct net_device_ops *ops = dev->netdev_ops;
 	int send_addr_notify = 0;
 	int err;
 
@@ -820,7 +783,7 @@ static int do_setlink(struct net_device *dev, struct ifinfomsg *ifm,
 		struct rtnl_link_ifmap *u_map;
 		struct ifmap k_map;
 
-		if (!ops->ndo_set_config) {
+		if (!dev->set_config) {
 			err = -EOPNOTSUPP;
 			goto errout;
 		}
@@ -838,7 +801,7 @@ static int do_setlink(struct net_device *dev, struct ifinfomsg *ifm,
 		k_map.dma = (unsigned char) u_map->dma;
 		k_map.port = (unsigned char) u_map->port;
 
-		err = ops->ndo_set_config(dev, &k_map);
+		err = dev->set_config(dev, &k_map);
 		if (err < 0)
 			goto errout;
 
@@ -849,7 +812,7 @@ static int do_setlink(struct net_device *dev, struct ifinfomsg *ifm,
 		struct sockaddr *sa;
 		int len;
 
-		if (!ops->ndo_set_mac_address) {
+		if (!dev->set_mac_address) {
 			err = -EOPNOTSUPP;
 			goto errout;
 		}
@@ -868,13 +831,12 @@ static int do_setlink(struct net_device *dev, struct ifinfomsg *ifm,
 		sa->sa_family = dev->type;
 		memcpy(sa->sa_data, nla_data(tb[IFLA_ADDRESS]),
 		       dev->addr_len);
-		err = ops->ndo_set_mac_address(dev, sa);
+		err = dev->set_mac_address(dev, sa);
 		kfree(sa);
 		if (err)
 			goto errout;
 		send_addr_notify = 1;
 		modified = 1;
-		add_device_randomness(dev->dev_addr, dev->addr_len);
 	}
 
 	if (tb[IFLA_MTU]) {
@@ -1030,20 +992,12 @@ struct net_device *rtnl_create_link(struct net *net, char *ifname,
 {
 	int err;
 	struct net_device *dev;
-	unsigned int num_queues = 1;
-	unsigned int real_num_queues = 1;
 
-	if (ops->get_tx_queues) {
-		err = ops->get_tx_queues(net, tb, &num_queues, &real_num_queues);
-		if (err)
-			goto err;
-	}
 	err = -ENOMEM;
-	dev = alloc_netdev_mq(ops->priv_size, ifname, ops->setup, num_queues);
+	dev = alloc_netdev(ops->priv_size, ifname, ops->setup);
 	if (!dev)
 		goto err;
 
-	dev->real_num_tx_queues = real_num_queues;
 	if (strchr(dev->name, '%')) {
 		err = dev_alloc_name(dev, dev->name);
 		if (err < 0)
@@ -1291,8 +1245,7 @@ void rtmsg_ifinfo(int type, struct net_device *dev, unsigned change)
 		kfree_skb(skb);
 		goto errout;
 	}
-	rtnl_notify(skb, net, 0, RTNLGRP_LINK, NULL, GFP_KERNEL);
-	return;
+	err = rtnl_notify(skb, net, 0, RTNLGRP_LINK, NULL, GFP_KERNEL);
 errout:
 	if (err < 0)
 		rtnl_set_sk_err(net, RTNLGRP_LINK, err);
@@ -1392,11 +1345,13 @@ static int rtnetlink_event(struct notifier_block *this, unsigned long event, voi
 	case NETDEV_UNREGISTER:
 		rtmsg_ifinfo(RTM_DELLINK, dev, ~0U);
 		break;
+	case NETDEV_REGISTER:
+		rtmsg_ifinfo(RTM_NEWLINK, dev, ~0U);
+		break;
 	case NETDEV_UP:
 	case NETDEV_DOWN:
 		rtmsg_ifinfo(RTM_NEWLINK, dev, IFF_UP|IFF_RUNNING);
 		break;
-	case NETDEV_REGISTER:
 	case NETDEV_CHANGE:
 	case NETDEV_GOING_DOWN:
 		break;

@@ -4370,6 +4370,8 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
    AVM_PA_LOCK_DECLARE;
    int i;
 
+   if (pkts == 0 && bytes == 0) /* session not used */
+      return;
 
    AVM_PA_WRITE_LOCK();
    if ( (session = pa_session_get_unlocked(session_handle)) == 0 
@@ -4378,13 +4380,6 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
       if (net_ratelimit())
          printk(KERN_ERR "avm_pa_hardware_session_report: no session %u\n", 
                          session_handle);
-      return;
-   }
-
-   if (pkts == 0 && bytes == 0) { /* session not used */
-      pa_kill_session_unlocked(session, "hw timeout");
-      ctx->stats.sess_timedout++;
-      AVM_PA_WRITE_UNLOCK();
       return;
    }
 

@@ -14,31 +14,6 @@
 #include "pci.h"
 
 DECLARE_RWSEM(pci_bus_sem);
-
-#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
-static DEFINE_SPINLOCK(pci_bus_spinlock);
-static unsigned long pci_bus_lock_flags;
-#endif /* CONFIG_IFX_PCIE */
-
-static void pci_bus_lock(void)
-{
-#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
-	spin_lock_irqsave(&pci_bus_spinlock, pci_bus_lock_flags);
-#else
-	WARN_ON(in_interrupt());
-	down_read(&pci_bus_sem);
-#endif
-}
-
-static void pci_bus_unlock(void)
-{
-#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
-	spin_unlock_irqrestore(&pci_bus_spinlock, pci_bus_lock_flags);
-#else
-	WARN_ON(in_interrupt());
-	up_read(&pci_bus_sem);
-#endif
-}
 /*
  * find the upstream PCIE-to-PCI bridge of a PCI device
  * if the device is PCIE, return NULL
@@ -54,7 +29,7 @@ pci_find_upstream_pcie_bridge(struct pci_dev *pdev)
 	if (pdev->is_pcie)
 		return NULL;
 	while (1) {
-		if (pci_is_root_bus(pdev->bus))
+		if (!pdev->bus->self)
 			break;
 		pdev = pdev->bus->self;
 		/* a p2p bridge */
@@ -138,30 +113,66 @@ pci_find_next_bus(const struct pci_bus *from)
 	return b;
 }
 
+#ifdef CONFIG_PCI_LEGACY
 /**
- * pci_find_preexist_bus_nr - find the maximum bus number before the current bus
- * @from: the current bus number.
+ * pci_find_slot - locate PCI device from a given PCI slot
+ * @bus: number of PCI bus on which desired PCI device resides
+ * @devfn: encodes number of PCI slot in which the desired PCI
+ * device resides and the logical device number within that slot
+ * in case of multi-function devices.
  *
- * Iterates through the list of known PCI busses and return the maximum bus number
- * in front of the current bus.
+ * Given a PCI bus and slot/function number, the desired PCI device
+ * is located in system global list of PCI devices.  If the device
+ * is found, a pointer to its data structure is returned.  If no
+ * device is found, %NULL is returned.
+ *
+ * NOTE: Do not use this function any more; use pci_get_slot() instead, as
+ * the PCI device returned by this function can disappear at any moment in
+ * time.
  */
-int 
-pci_find_preexist_bus_nr(const struct pci_bus *from)
+struct pci_dev *pci_find_slot(unsigned int bus, unsigned int devfn)
 {
-	struct pci_bus *bus = NULL;
-	int max = 0; /* If only one host controller existed */
+	struct pci_dev *dev = NULL;
 
-	pci_bus_lock();
-	list_for_each_entry(bus, &pci_root_buses, node) {
-		if (bus->sysdata == from->sysdata) { /* Hit the same host controller,skip */
-        	break;
+	while ((dev = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, dev)) != NULL) {
+		if (dev->bus->number == bus && dev->devfn == devfn) {
+			pci_dev_put(dev);
+			return dev;
 		}
-		max = pci_bus_max_busnr(bus) + 1;
 	}
-	pci_bus_unlock();
-	return max;
+	return NULL;
 }
-EXPORT_SYMBOL(pci_find_preexist_bus_nr);
+EXPORT_SYMBOL(pci_find_slot);
+
+/**
+ * pci_find_device - begin or continue searching for a PCI device by vendor/device id
+ * @vendor: PCI vendor id to match, or %PCI_ANY_ID to match all vendor ids
+ * @device: PCI device id to match, or %PCI_ANY_ID to match all device ids
+ * @from: Previous PCI device found in search, or %NULL for new search.
+ *
+ * Iterates through the list of known PCI devices.  If a PCI device is found
+ * with a matching @vendor and @device, a pointer to its device structure is
+ * returned.  Otherwise, %NULL is returned.
+ * A new search is initiated by passing %NULL as the @from argument.
+ * Otherwise if @from is not %NULL, searches continue from next device
+ * on the global list.
+ *
+ * NOTE: Do not use this function any more; use pci_get_device() instead, as
+ * the PCI device returned by this function can disappear at any moment in
+ * time.
+ */
+struct pci_dev *pci_find_device(unsigned int vendor, unsigned int device,
+				struct pci_dev *from)
+{
+	struct pci_dev *pdev;
+
+	pci_dev_get(from);
+	pdev = pci_get_subsys(vendor, device, PCI_ANY_ID, PCI_ANY_ID, from);
+	pci_dev_put(pdev);
+	return pdev;
+}
+EXPORT_SYMBOL(pci_find_device);
+#endif /* CONFIG_PCI_LEGACY */
 
 /**
  * pci_get_slot - locate PCI device for a given PCI slot
@@ -182,7 +193,9 @@ struct pci_dev * pci_get_slot(struct pci_bus *bus, unsigned int devfn)
 	struct list_head *tmp;
 	struct pci_dev *dev;
 
-	pci_bus_lock();
+	WARN_ON(in_interrupt());
+	down_read(&pci_bus_sem);
+
 	list_for_each(tmp, &bus->devices) {
 		dev = pci_dev_b(tmp);
 		if (dev->devfn == devfn)
@@ -192,7 +205,7 @@ struct pci_dev * pci_get_slot(struct pci_bus *bus, unsigned int devfn)
 	dev = NULL;
  out:
 	pci_dev_get(dev);
-	pci_bus_unlock();
+	up_read(&pci_bus_sem);
 	return dev;
 }
 

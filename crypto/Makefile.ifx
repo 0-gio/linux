@@ -1,6 +1,4 @@
-obj-$(CONFIG_CRYPTO_DEV_DEU_DANUBE) += ifxmips_deu.o ifxmips_deu_danube.o
-obj-$(CONFIG_CRYPTO_DEV_DEU_AR9) += ifxmips_deu.o ifxmips_deu_ar9.o
-obj-$(CONFIG_CRYPTO_DEV_DEU_VR9) += ifxmips_deu.o ifxmips_deu_vr9.o
+obj-$(CONFIG_CRYPTO_DEV_DEU) += ifxmips_deu.o
 
 obj-$(CONFIG_CRYPTO_DEV_DES) += ifxmips_des.o ifxmips_deu.o
 obj-$(CONFIG_CRYPTO_DEV_DES_DANUBE) += ifxmips_des.o ifxmips_deu_danube.o ifxmips_deu_dma.o 
@@ -39,14 +37,4 @@ obj-$(CONFIG_CRYPTO_DEV_DMA_DANUBE) += ifxmips_deu_dma.o ifxmips_deu_danube.o
 obj-$(CONFIG_CRYPTO_DEV_DMA_AR9) += ifxmips_deu_dma.o ifxmips_deu_ar9.o
 obj-$(CONFIG_CRYPTO_DEV_DMA_VR9) += ifxmips_deu_dma.o ifxmips_deu_vr9.o
 
-#obj-$(CONFIG_CRYPTO_DEV_TCRYPT) += ifxmips_tcrypt.o ifxmips_testmgr.o
-obj-$(CONFIG_CRYPTO_DEV_TCRYPT) += ifxmips_testmgr.o ifxmips_deu.o
-
-# Async. Crypto drivers 
-
-obj-$(CONFIG_CRYPTO_ASYNC_AES_DANUBE) += ifxmips_async_aes.o ifxmips_deu_dma.o ifxmips_deu_danube.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_AES_AR9) += ifxmips_async_aes.o ifxmips_deu_dma.o ifxmips_deu_ar9.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_AES_VR9) += ifxmips_async_aes.o ifxmips_deu_dma.o ifxmips_deu_vr9.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_DES_DANUBE) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_danube.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_DES_AR9) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_ar9.o ifxmips_deu.o 
-obj-$(CONFIG_CRYPTO_ASYNC_DES_VR9) += ifxmips_async_des.o ifxmips_deu_dma.o ifxmips_deu_vr9.o ifxmips_deu.o
+obj-$(CONFIG_CRYPTO_DEV_TCRYPT) += ifxmips_tcrypt.o

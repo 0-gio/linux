@@ -22,7 +22,7 @@
 #define IFX_PSB6970_PORT_NUMBER_MAX 7
 #define IFX_PSB6970_AR9_INTSW_PORT_NUMBER 3
 #define IFX_PSB6970_TANTOSXG_PORT_NUMBER 7
-#define IFX_AR9_REGISTER_NUMBER_MAX 0x1B4
+
 /** Description */
 typedef struct 
 {
@@ -83,7 +83,6 @@ typedef struct {
    IFX_uint8_t                          RulesIndex;
    IFX_uint32_t                         Registers[IFX_PSB6970_REGISTER_NUMBER_MAX];
    IFX_ETHSW_multicastSnoopMode_t       eIGMP_Mode;
-   IFX_uint16_t							vlan_table_index;
 } IFX_PSB6970_switchDev_t;
 
 typedef struct 

@@ -299,7 +299,7 @@ int ifx_pp32_start(int pp32)
         return ret;
 
     /*  run PP32    */
-    IFX_REG_W32(DBG_CTRL_RESTART, PP32_DBG_CTRL(pp32));
+    IFX_REG_W32(DBG_CTRL_RESTART, PP32_DBG_CTRL);
 
     /*  idle for a while to let PP32 init itself    */
     udelay(10);
@@ -318,5 +318,5 @@ int ifx_pp32_start(int pp32)
 void ifx_pp32_stop(int pp32)
 {
     /*  halt PP32   */
-    IFX_REG_W32(DBG_CTRL_STOP, PP32_DBG_CTRL(pp32));
+    IFX_REG_W32(DBG_CTRL_STOP, PP32_DBG_CTRL);
 }

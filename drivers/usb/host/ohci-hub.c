@@ -461,6 +461,16 @@ static int ohci_root_hub_state_changes(struct ohci_hcd *ohci, int changed,
 	if (ohci_readl(ohci, &ohci->regs->intrenable) & OHCI_INTR_RHSC)
 		return 0;
 
+#ifdef CONFIG_FUSIV_VX185
+	/* Workaround-2: If no device is connected on both the ports, then enable the
+	 * CF bit so that the port routing defaults to EHCI controller
+	 */
+	if (!(*(volatile unsigned long *)0xb90000ec & (0x01000000))) {	
+		if (any_connected == 0)
+			*(volatile unsigned long *)0xb9120050 = 0x00000001;
+	}
+#endif
+
 	/* If status changes are pending, continue polling.
 	 * Conversely, if no status changes are pending but the RHSC
 	 * status bit was set, then RHSC may be broken so continue polling.
@@ -697,7 +707,7 @@ static int ohci_hub_control (
 	u16		wLength
 ) {
 	struct ohci_hcd	*ohci = hcd_to_ohci (hcd);
-	int		ports = ohci->num_ports;
+	int		ports = hcd_to_bus (hcd)->root_hub->maxchild;
 	u32		temp;
 	int		retval = 0;
 

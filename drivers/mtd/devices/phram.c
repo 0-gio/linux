@@ -14,9 +14,6 @@
  * Example:
  *	phram=swap,64Mi,128Mi phram=test,900Mi,1Mi
  */
-
-#define pr_fmt(fmt) "phram: " fmt
-
 #include <asm/io.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -25,6 +22,10 @@
 #include <linux/moduleparam.h>
 #include <linux/slab.h>
 #include <linux/mtd/mtd.h>
+#include <linux/mtd/partitions.h>
+#include <linux/ctype.h>
+
+#define ERROR(fmt, args...) printk(KERN_ERR "phram: " fmt , ## args)
 
 struct phram_mtd_list {
 	struct mtd_info mtd;
@@ -33,6 +34,8 @@ struct phram_mtd_list {
 
 static LIST_HEAD(phram_list);
 
+static const char *cmdline = NULL;
+static struct mtd_info *curr_mtd = NULL;
 
 static int phram_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -133,7 +136,7 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 	ret = -EIO;
 	new->mtd.priv = ioremap(start, len);
 	if (!new->mtd.priv) {
-		pr_err("ioremap failed\n");
+		ERROR("ioremap failed\n");
 		goto out1;
 	}
 
@@ -153,9 +156,12 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 
 	ret = -EAGAIN;
 	if (add_mtd_device(&new->mtd)) {
-		pr_err("Failed to register new device\n");
+		ERROR("Failed to register new device\n");
 		goto out2;
 	}
+
+    /* Save for later use */
+    curr_mtd = &new->mtd;
 
 	list_add_tail(&new->list, &phram_list);
 	return 0;
@@ -190,8 +196,12 @@ static int parse_num32(uint32_t *num32, const char *token)
 {
 	char *endp;
 	unsigned long n;
+    int base = 0;
 
-	n = ustrtoul(token, &endp, 0);
+    if (token[0] == '0' && toupper(token[1]) == 'X')
+        base = 16;
+
+    n = ustrtoul(token, &endp, base);
 	if (*endp)
 		return -EINVAL;
 
@@ -228,8 +238,8 @@ static inline void kill_final_newline(char *str)
 
 
 #define parse_err(fmt, args...) do {	\
-	pr_err(fmt , ## args);	\
-	return 1;		\
+	ERROR(fmt , ## args);	\
+	return 0;		\
 } while (0)
 
 static int phram_setup(const char *val, struct kernel_param *kp)
@@ -257,8 +267,16 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 		parse_err("not enough arguments\n");
 
 	ret = parse_name(&name, token[0]);
+	if (ret == -ENOMEM)
+    {
+        /* Try later */
+        cmdline = val;
+		parse_err("out of memory\n");
+    }
+	if (ret == -ENOSPC)
+		parse_err("name too long\n");
 	if (ret)
-		return ret;
+		return 0;
 
 	ret = parse_num32(&start, token[1]);
 	if (ret) {
@@ -272,11 +290,9 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 		parse_err("illegal device length\n");
 	}
 
-	ret = register_device(name, start, len);
-	if (!ret)
-		pr_info("%s device: %#x at %#x\n", name, len, start);
+	register_device(name, start, len);
 
-	return ret;
+	return 0;
 }
 
 module_param_call(phram, phram_setup, NULL, NULL, 000);
@@ -285,7 +301,40 @@ MODULE_PARM_DESC(phram, "Memory region to map. \"phram=<name>,<start>,<length>\"
 
 static int __init init_phram(void)
 {
-	return 0;
+    int ret = 0;
+
+    if (cmdline != NULL)
+    {
+        /* Got earlier, parse now */
+        ret = phram_setup(cmdline, NULL);
+        cmdline = NULL;
+#ifdef CONFIG_MTD_CMDLINE_PARTS
+        /* Since this is from the command line, check if there are MTD partitions on  */
+        /* this device                                                                */
+        if (curr_mtd != NULL)
+        {
+            int	 nr_parts = 0;
+            struct mtd_partition	*parts = NULL;
+            static const char *part_probes[] = { "cmdlinepart", NULL,};
+            int i;
+
+            nr_parts = parse_mtd_partitions(curr_mtd,part_probes, &parts, 0);
+
+            if (nr_parts > 0) {
+                for (i = 0; i < nr_parts; i++){
+                    printk("partitions[%d] = ""{.name = %s, .offset = 0x%.8x,"
+                          ".size = 0x%.8x (%uK) }\n",i, parts[i].name,
+                          parts[i].offset,parts[i].size,
+                          parts[i].size / 1024);
+                }
+                add_mtd_partitions(curr_mtd, parts, nr_parts);
+            }
+
+            curr_mtd = NULL;
+        }
+#endif
+    }
+    return ret;
 }
 
 static void __exit cleanup_phram(void)

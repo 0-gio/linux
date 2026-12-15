@@ -23,9 +23,11 @@
 * \param  IFX_uint32_t * value
 * \return on Success return data read from register, else return ETHSW_statusErr
 */
-IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value) 
+IFX_int32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value) 
 {
 		IFX_uint32_t regValue, regAddr, mask;
+
+        /*--- printk(KERN_ERR "[%s] offset 0x%x << 0x%x size %d ", __FUNCTION__, Offset, Shift, Size); ---*/
 		
 		/* Prepare the register address */
 		regAddr = VR9_BASE_ADDRESS + (Offset * 4);
@@ -37,10 +39,11 @@ IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offs
 		/* Prepare the mask	*/
 		mask = (1 << Size) - 1 ;
 
-		/* Bit shifting to the exract bit field */
+		/* Bit shifting to the exact bit field */
 		regValue = (regValue >> Shift);
 		
 		*value = (regValue & mask);
+        /*--- printk("Value 0x%x\n", *value); ---*/
 
 //		printk(" >> ifx_switch_hw_ll_direct_access_read => value [%x]\n",*value);
 	
@@ -59,6 +62,8 @@ IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Off
 {
 		IFX_uint32_t regValue, regAddr, mask;
 		
+        /*--- printk(KERN_ERR "[%s] offset 0x%x << 0x%x size %d Value 0x%x", __FUNCTION__, Offset, Shift, Size, value); ---*/
+
 		/* Prepare the register address */
 		regAddr = VR9_BASE_ADDRESS + (Offset * 4);
 		
