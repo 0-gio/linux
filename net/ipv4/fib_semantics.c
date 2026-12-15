@@ -88,58 +88,59 @@ u32 fib_multipath_secret __read_mostly;
 
 #define endfor_nexthops(fi) }
 
+
 const struct fib_prop fib_props[RTN_MAX + 1] = {
 	[RTN_UNSPEC] = {
-		.error = 0,
-		.scope = RT_SCOPE_NOWHERE,
+		.error	= 0,
+		.scope	= RT_SCOPE_NOWHERE,
 	},
 	[RTN_UNICAST] = {
-		.error = 0,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= 0,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_LOCAL] = {
-		.error = 0,
-		.scope = RT_SCOPE_HOST,
+		.error	= 0,
+		.scope	= RT_SCOPE_HOST,
 	},
 	[RTN_BROADCAST] = {
-		.error = 0,
-		.scope = RT_SCOPE_LINK,
+		.error	= 0,
+		.scope	= RT_SCOPE_LINK,
 	},
 	[RTN_ANYCAST] = {
-		.error = 0,
-		.scope = RT_SCOPE_LINK,
+		.error	= 0,
+		.scope	= RT_SCOPE_LINK,
 	},
 	[RTN_MULTICAST] = {
-		.error = 0,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= 0,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_BLACKHOLE] = {
-		.error = -EINVAL,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= -EINVAL,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_UNREACHABLE] = {
-		.error = -EHOSTUNREACH,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= -EHOSTUNREACH,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_PROHIBIT] = {
-		.error = -EACCES,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= -EACCES,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_THROW] = {
-		.error = -EAGAIN,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= -EAGAIN,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 	[RTN_NAT] = {
-		.error = -EINVAL,
-		.scope = RT_SCOPE_NOWHERE,
+		.error	= -EINVAL,
+		.scope	= RT_SCOPE_NOWHERE,
 	},
 	[RTN_XRESOLVE] = {
-		.error = -EINVAL,
-		.scope = RT_SCOPE_NOWHERE,
+		.error	= -EINVAL,
+		.scope	= RT_SCOPE_NOWHERE,
 	},
 	[RTN_POLICY_FAILED] = {
-		.error = -EACCES,
-		.scope = RT_SCOPE_UNIVERSE,
+		.error	= -EACCES,
+		.scope	= RT_SCOPE_UNIVERSE,
 	},
 };
 
@@ -1639,48 +1640,21 @@ int fib_sync_up(struct net_device *dev, unsigned int nh_flags)
 }
 
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
-static bool fib_good_nh(const struct fib_nh *nh)
-{
-	int state = NUD_REACHABLE;
-
-	if (nh->nh_scope == RT_SCOPE_LINK) {
-		struct neighbour *n;
-
-		rcu_read_lock_bh();
-
-		n = __ipv4_neigh_lookup_noref(nh->nh_dev,
-					      (__force u32)nh->nh_gw);
-		if (n)
-			state = n->nud_state;
-
-		rcu_read_unlock_bh();
-	}
-
-	return !!(state & NUD_VALID);
-}
 
 void fib_select_multipath(struct fib_result *res, int hash)
 {
 	struct fib_info *fi = res->fi;
-	struct net *net = fi->fib_net;
-	bool first = false;
 
 	for_nexthops(fi) {
-		if (net->ipv4.sysctl_fib_multipath_use_neigh) {
-			if (!fib_good_nh(nh))
-				continue;
-			if (!first) {
-				res->nh_sel = nhsel;
-				first = true;
-			}
-		}
-
 		if (hash > atomic_read(&nh->nh_upper_bound))
 			continue;
 
 		res->nh_sel = nhsel;
 		return;
 	} endfor_nexthops(fi);
+
+	/* Race condition: route has just become dead. */
+	res->nh_sel = 0;
 }
 #endif
 

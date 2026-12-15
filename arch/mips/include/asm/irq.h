@@ -12,9 +12,6 @@
 #include <linux/linkage.h>
 #include <linux/smp.h>
 #include <linux/irqdomain.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <asm/mipsmtregs.h>
 
@@ -56,7 +53,11 @@ static inline int irq_canonicalize(int irq)
 #define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+asmlinkage void plat_irq_dispatch(struct pt_regs *regs);
+#else
 asmlinkage void plat_irq_dispatch(void);
+#endif
 
 extern void do_IRQ(unsigned int irq);
 
@@ -80,9 +81,5 @@ extern int cp0_perfcount_irq;
 extern int cp0_fdc_irq;
 
 extern int get_c0_fdc_int(void);
-
-void arch_trigger_cpumask_backtrace(const struct cpumask *mask,
-				    bool exclude_self);
-#define arch_trigger_cpumask_backtrace arch_trigger_cpumask_backtrace
 
 #endif /* _ASM_IRQ_H */

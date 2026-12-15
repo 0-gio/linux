@@ -16,7 +16,6 @@
 #include <net/rtnetlink.h>
 #include <net/net_namespace.h>
 #include <net/sock.h>
-#include <net/switchdev.h>
 #include <uapi/linux/if_bridge.h>
 
 #include "br_private.h"
@@ -117,39 +116,33 @@ static size_t br_get_link_af_size_filtered(const struct net_device *dev,
 
 static inline size_t br_port_info_size(void)
 {
-	return nla_total_size(1) /* IFLA_BRPORT_STATE  */
-	       + nla_total_size(2) /* IFLA_BRPORT_PRIORITY */
-	       + nla_total_size(4) /* IFLA_BRPORT_COST */
-	       + nla_total_size(1) /* IFLA_BRPORT_MODE */
-	       + nla_total_size(1) /* IFLA_BRPORT_GUARD */
-	       + nla_total_size(1) /* IFLA_BRPORT_PROTECT */
-	       + nla_total_size(1) /* IFLA_BRPORT_FAST_LEAVE */
-	       + nla_total_size(1)	/* IFLA_BRPORT_MCAST_TO_UCAST */
-	       + nla_total_size(1) /* IFLA_BRPORT_LEARNING */
-	       + nla_total_size(1) /* IFLA_BRPORT_UNICAST_FLOOD */
-	       + nla_total_size(1) /* IFLA_BRPORT_MCAST_FLOOD */
-	       + nla_total_size(1) /* IFLA_BRPORT_BCAST_FLOOD */
-	       + nla_total_size(1) /* IFLA_BRPORT_PROXYARP */
-	       + nla_total_size(1) /* IFLA_BRPORT_PROXYARP_WIFI */
-	       + nla_total_size(1) /* IFLA_BRPORT_ISOLATED */
-	       + nla_total_size(sizeof(struct ifla_bridge_id)) /* IFLA_BRPORT_ROOT_ID */
-	       + nla_total_size(sizeof(struct ifla_bridge_id)) /* IFLA_BRPORT_BRIDGE_ID */
-	       + nla_total_size(sizeof(u16)) /* IFLA_BRPORT_DESIGNATED_PORT */
-	       + nla_total_size(sizeof(u16)) /* IFLA_BRPORT_DESIGNATED_COST */
-	       + nla_total_size(sizeof(u16)) /* IFLA_BRPORT_ID */
-	       + nla_total_size(sizeof(u16)) /* IFLA_BRPORT_NO */
-	       + nla_total_size(sizeof(u8)) /* IFLA_BRPORT_TOPOLOGY_CHANGE_ACK */
-	       + nla_total_size(sizeof(u8)) /* IFLA_BRPORT_CONFIG_PENDING */
-	       + nla_total_size_64bit(sizeof(u64)) /* IFLA_BRPORT_MESSAGE_AGE_TIMER */
-	       + nla_total_size_64bit(sizeof(u64)) /* IFLA_BRPORT_FORWARD_DELAY_TIMER */
-	       + nla_total_size_64bit(sizeof(u64)) /* IFLA_BRPORT_HOLD_TIMER */
+	return nla_total_size(1)	/* IFLA_BRPORT_STATE  */
+		+ nla_total_size(2)	/* IFLA_BRPORT_PRIORITY */
+		+ nla_total_size(4)	/* IFLA_BRPORT_COST */
+		+ nla_total_size(1)	/* IFLA_BRPORT_MODE */
+		+ nla_total_size(1)	/* IFLA_BRPORT_GUARD */
+		+ nla_total_size(1)	/* IFLA_BRPORT_PROTECT */
+		+ nla_total_size(1)	/* IFLA_BRPORT_FAST_LEAVE */
+		+ nla_total_size(1)	/* IFLA_BRPORT_MCAST_TO_UCAST */
+		+ nla_total_size(1)	/* IFLA_BRPORT_LEARNING */
+		+ nla_total_size(1)	/* IFLA_BRPORT_UNICAST_FLOOD */
+		+ nla_total_size(1)	/* IFLA_BRPORT_PROXYARP */
+		+ nla_total_size(1)	/* IFLA_BRPORT_PROXYARP_WIFI */
+		+ nla_total_size(sizeof(struct ifla_bridge_id))	/* IFLA_BRPORT_ROOT_ID */
+		+ nla_total_size(sizeof(struct ifla_bridge_id))	/* IFLA_BRPORT_BRIDGE_ID */
+		+ nla_total_size(sizeof(u16))	/* IFLA_BRPORT_DESIGNATED_PORT */
+		+ nla_total_size(sizeof(u16))	/* IFLA_BRPORT_DESIGNATED_COST */
+		+ nla_total_size(sizeof(u16))	/* IFLA_BRPORT_ID */
+		+ nla_total_size(sizeof(u16))	/* IFLA_BRPORT_NO */
+		+ nla_total_size(sizeof(u8))	/* IFLA_BRPORT_TOPOLOGY_CHANGE_ACK */
+		+ nla_total_size(sizeof(u8))	/* IFLA_BRPORT_CONFIG_PENDING */
+		+ nla_total_size(sizeof(u64))	/* IFLA_BRPORT_MESSAGE_AGE_TIMER */
+		+ nla_total_size(sizeof(u64))	/* IFLA_BRPORT_FORWARD_DELAY_TIMER */
+		+ nla_total_size(sizeof(u64))	/* IFLA_BRPORT_HOLD_TIMER */
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
-	       + nla_total_size(sizeof(u8)) /* IFLA_BRPORT_MULTICAST_ROUTER */
+		+ nla_total_size(sizeof(u8))	/* IFLA_BRPORT_MULTICAST_ROUTER */
 #endif
-	       + nla_total_size(4) /* IFLA_BRPORT_LEARNING_LIMIT */
-	       + nla_total_size(sizeof(u8)) /* IFLA_BRPORT_DEST_LOOKUP */
-	       + nla_total_size(sizeof(u8)) /* IFLA_BRPORT_SRC_LOOKUP */
-	       + 0;
+		+ 0;
 }
 
 static inline size_t br_nlmsg_size(struct net_device *dev, u32 filter_mask)
@@ -203,24 +196,17 @@ static int br_port_fill_attrs(struct sk_buff *skb,
 	    nla_put_u16(skb, IFLA_BRPORT_NO, p->port_no) ||
 	    nla_put_u8(skb, IFLA_BRPORT_TOPOLOGY_CHANGE_ACK,
 		       p->topology_change_ack) ||
-	    nla_put_u8(skb, IFLA_BRPORT_CONFIG_PENDING, p->config_pending) ||
-	    nla_put_u32(skb, IFLA_BRPORT_LEARNING_LIMIT, p->learning_limit) ||
-	    nla_put_u8(skb, IFLA_BRPORT_DEST_LOOKUP, !!(p->flags & BR_MCAST_DEST_LOOKUP)) ||
-	    nla_put_u8(skb, IFLA_BRPORT_SRC_LOOKUP, !!(p->flags & BR_MCAST_SRC_LOOKUP)) ||
-	    nla_put_u8(skb, IFLA_BRPORT_ISOLATED, !!(p->flags & BR_ISOLATED)))
+	    nla_put_u8(skb, IFLA_BRPORT_CONFIG_PENDING, p->config_pending))
 		return -EMSGSIZE;
 
 	timerval = br_timer_value(&p->message_age_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BRPORT_MESSAGE_AGE_TIMER, timerval,
-			      IFLA_BRPORT_PAD))
+	if (nla_put_u64(skb, IFLA_BRPORT_MESSAGE_AGE_TIMER, timerval))
 		return -EMSGSIZE;
 	timerval = br_timer_value(&p->forward_delay_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BRPORT_FORWARD_DELAY_TIMER, timerval,
-			      IFLA_BRPORT_PAD))
+	if (nla_put_u64(skb, IFLA_BRPORT_FORWARD_DELAY_TIMER, timerval))
 		return -EMSGSIZE;
 	timerval = br_timer_value(&p->hold_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BRPORT_HOLD_TIMER, timerval,
-			      IFLA_BRPORT_PAD))
+	if (nla_put_u64(skb, IFLA_BRPORT_HOLD_TIMER, timerval))
 		return -EMSGSIZE;
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -473,6 +459,7 @@ void br_ifinfo_notify(int event, struct net_bridge_port *port)
 		kfree_skb(skb);
 		goto errout;
 	}
+	__br_notify(RTNLGRP_LINK, event, port);
 	rtnl_notify(skb, net, 0, RTNLGRP_LINK, NULL, GFP_ATOMIC);
 	return;
 errout:
@@ -590,25 +577,19 @@ static int br_afspec(struct net_bridge *br,
 }
 
 static const struct nla_policy br_port_policy[IFLA_BRPORT_MAX + 1] = {
-	[IFLA_BRPORT_STATE] = { .type = NLA_U8 },
-	[IFLA_BRPORT_COST] = { .type = NLA_U32 },
-	[IFLA_BRPORT_PRIORITY] = { .type = NLA_U16 },
-	[IFLA_BRPORT_MODE] = { .type = NLA_U8 },
-	[IFLA_BRPORT_GUARD] = { .type = NLA_U8 },
-	[IFLA_BRPORT_PROTECT] = { .type = NLA_U8 },
-	[IFLA_BRPORT_FAST_LEAVE] = { .type = NLA_U8 },
-	[IFLA_BRPORT_LEARNING] = { .type = NLA_U8 },
+	[IFLA_BRPORT_STATE]	= { .type = NLA_U8 },
+	[IFLA_BRPORT_COST]	= { .type = NLA_U32 },
+	[IFLA_BRPORT_PRIORITY]	= { .type = NLA_U16 },
+	[IFLA_BRPORT_MODE]	= { .type = NLA_U8 },
+	[IFLA_BRPORT_GUARD]	= { .type = NLA_U8 },
+	[IFLA_BRPORT_PROTECT]	= { .type = NLA_U8 },
+	[IFLA_BRPORT_FAST_LEAVE]= { .type = NLA_U8 },
+	[IFLA_BRPORT_LEARNING]	= { .type = NLA_U8 },
 	[IFLA_BRPORT_UNICAST_FLOOD] = { .type = NLA_U8 },
-	[IFLA_BRPORT_PROXYARP] = { .type = NLA_U8 },
+	[IFLA_BRPORT_PROXYARP]	= { .type = NLA_U8 },
 	[IFLA_BRPORT_PROXYARP_WIFI] = { .type = NLA_U8 },
 	[IFLA_BRPORT_MULTICAST_ROUTER] = { .type = NLA_U8 },
 	[IFLA_BRPORT_MCAST_TO_UCAST] = { .type = NLA_U8 },
-	[IFLA_BRPORT_LEARNING_LIMIT] = { .type = NLA_S32 },
-	[IFLA_BRPORT_MCAST_FLOOD] = { .type = NLA_U8 },
-	[IFLA_BRPORT_BCAST_FLOOD] = { .type = NLA_U8 },
-	[IFLA_BRPORT_ISOLATED] = { .type = NLA_U8 },
-	[IFLA_BRPORT_DEST_LOOKUP] = { .type = NLA_U8 },
-	[IFLA_BRPORT_SRC_LOOKUP] = { .type = NLA_U8 },
 };
 
 /* Change the state of the port and notify spanning tree */
@@ -629,87 +610,22 @@ static int br_set_port_state(struct net_bridge_port *p, u8 state)
 		return -ENETDOWN;
 
 	br_set_state(p, state);
+	br_log_state(p);
 	br_port_state_selection(p->br);
 	return 0;
 }
 
-/* Change the state of the port and notify spanning tree */
-static int br_set_learning_limit(struct net_bridge_port *p, int learning_limit)
-{
-	struct switchdev_attr attr = {
-		.orig_dev = p->dev,
-		.id = SWITCHDEV_ATTR_ID_PORT_LEARNING_LIMIT,
-		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP,
-		.u.learning_limit = learning_limit,
-	};
-	int err;
-
-	if (learning_limit < BRPORT_LEARNING_LIMIT_UNLIMITED) {
-		br_warn(p->br, "invalid value (%i) for mac table learning on port %u(%s)\n",
-			learning_limit, (unsigned int)p->port_no, p->dev->name);
-		return -EINVAL;
-	}
-
-	p->learning_limit = learning_limit;
-
-	err = switchdev_port_attr_set(p->dev, &attr);
-	if (err && err != -EOPNOTSUPP)
-		br_warn(p->br, "error setting offload mac table learning on port %u(%s)\n",
-			(unsigned int)p->port_no, p->dev->name);
-	else
-		br_debug(p->br, "mac learning limit set to %i on port %u(%s)\n",
-			 p->learning_limit, (unsigned int)p->port_no,
-			 p->dev->name);
-
-	br_configuration_update(p->br);
-	return 0;
-}
-
-/* Change the state of the port and notify spanning tree */
-static int br_set_mcast_flood(struct net_bridge *br, enum br_mcast_flood_mode mcast_flood)
-{
-	struct switchdev_attr attr = {
-		.orig_dev = br->dev,
-		.id = SWITCHDEV_ATTR_ID_BRIDGE_MCAST_FLOOD,
-		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP,
-		.u.mcast_flood = mcast_flood,
-	};
-	int err;
-
-	br->mcast_flood = mcast_flood;
-
-	err = switchdev_port_attr_set(br->dev, &attr);
-	if (err && err != -EOPNOTSUPP)
-		br_warn(br, "error setting multicast flooding on bridge\n");
-	else
-		br_debug(br, "multicast flooding set to %i bridge\n",
-			 br->mcast_flood);
-
-	br_configuration_update(br);
-	return 0;
-}
-
 /* Set/clear or port flags based on attribute */
-static int br_set_port_flag(struct net_bridge_port *p, struct nlattr *tb[],
-			    int attrtype, unsigned long mask)
+static void br_set_port_flag(struct net_bridge_port *p, struct nlattr *tb[],
+			   int attrtype, unsigned long mask)
 {
-	unsigned long flags;
-	int err;
-
-	if (!tb[attrtype])
-		return 0;
-
-	if (nla_get_u8(tb[attrtype]))
-		flags = p->flags | mask;
-	else
-		flags = p->flags & ~mask;
-
-	err = br_switchdev_set_port_flag(p, flags, mask);
-	if (err)
-		return err;
-
-	p->flags = flags;
-	return 0;
+	if (tb[attrtype]) {
+		u8 flag = nla_get_u8(tb[attrtype]);
+		if (flag)
+			p->flags |= mask;
+		else
+			p->flags &= ~mask;
+	}
 }
 
 /* Process bridge protocol info on port */
@@ -718,61 +634,17 @@ static int br_setport(struct net_bridge_port *p, struct nlattr *tb[])
 	int err;
 	unsigned long old_flags = p->flags;
 
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_MODE, BR_HAIRPIN_MODE);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_GUARD, BR_BPDU_GUARD);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_FAST_LEAVE, BR_MULTICAST_FAST_LEAVE);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_MCAST_TO_UCAST, BR_MULTICAST_TO_UNICAST);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_PROTECT, BR_ROOT_BLOCK);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_LEARNING, BR_LEARNING);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_UNICAST_FLOOD, BR_FLOOD);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_MCAST_FLOOD, BR_MCAST_FLOOD);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_PROXYARP, BR_PROXYARP);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_PROXYARP_WIFI, BR_PROXYARP_WIFI);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_BCAST_FLOOD, BR_BCAST_FLOOD);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_ISOLATED, BR_ISOLATED);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_DEST_LOOKUP, BR_MCAST_DEST_LOOKUP);
-	if (err)
-		return err;
-
-	err = br_set_port_flag(p, tb, IFLA_BRPORT_SRC_LOOKUP, BR_MCAST_SRC_LOOKUP);
-	if (err)
-		return err;
+	br_set_port_flag(p, tb, IFLA_BRPORT_MODE, BR_HAIRPIN_MODE);
+	br_set_port_flag(p, tb, IFLA_BRPORT_GUARD, BR_BPDU_GUARD);
+	br_set_port_flag(p, tb, IFLA_BRPORT_FAST_LEAVE, BR_MULTICAST_FAST_LEAVE);
+	br_set_port_flag(p, tb, IFLA_BRPORT_MCAST_TO_UCAST, BR_MULTICAST_TO_UNICAST);
+	br_set_port_flag(p, tb, IFLA_BRPORT_PROTECT, BR_ROOT_BLOCK);
+	br_set_port_flag(p, tb, IFLA_BRPORT_LEARNING, BR_LEARNING);
+	br_set_port_flag(p, tb, IFLA_BRPORT_UNICAST_FLOOD, BR_FLOOD);
+	br_set_port_flag(p, tb, IFLA_BRPORT_MCAST_FLOOD, BR_MCAST_FLOOD);
+	br_set_port_flag(p, tb, IFLA_BRPORT_BCAST_FLOOD, BR_BCAST_FLOOD);
+	br_set_port_flag(p, tb, IFLA_BRPORT_PROXYARP, BR_PROXYARP);
+	br_set_port_flag(p, tb, IFLA_BRPORT_PROXYARP_WIFI, BR_PROXYARP_WIFI);
 
 	if (tb[IFLA_BRPORT_COST]) {
 		err = br_stp_set_path_cost(p, nla_get_u32(tb[IFLA_BRPORT_COST]));
@@ -804,12 +676,6 @@ static int br_setport(struct net_bridge_port *p, struct nlattr *tb[])
 			return err;
 	}
 #endif
-	if (tb[IFLA_BRPORT_LEARNING_LIMIT]) {
-		err = br_set_learning_limit(p, nla_get_u32(tb[IFLA_BRPORT_LEARNING_LIMIT]));
-		if (err)
-			return err;
-	}
-
 	br_port_flags_change(p, old_flags ^ p->flags);
 	return 0;
 }
@@ -926,17 +792,6 @@ static int br_validate(struct nlattr *tb[], struct nlattr *data[])
 	}
 #endif
 
-	if (data[IFLA_BR_MCAST_FLOOD]) {
-		switch (nla_get_u8(data[IFLA_BR_MCAST_FLOOD])) {
-		case BR_MCAST_FLOOD_ALL:
-		case BR_MCAST_FLOOD_DISCARD:
-		case BR_MCAST_FLOOD_CPU:
-			break;
-		default:
-			return -EPROTONOSUPPORT;
-		}
-	}
-
 	return 0;
 }
 
@@ -972,9 +827,9 @@ static size_t br_port_get_slave_size(const struct net_device *brdev,
 }
 
 static const struct nla_policy br_policy[IFLA_BR_MAX + 1] = {
-	[IFLA_BR_FORWARD_DELAY] = { .type = NLA_U32 },
-	[IFLA_BR_HELLO_TIME] = { .type = NLA_U32 },
-	[IFLA_BR_MAX_AGE] = { .type = NLA_U32 },
+	[IFLA_BR_FORWARD_DELAY]	= { .type = NLA_U32 },
+	[IFLA_BR_HELLO_TIME]	= { .type = NLA_U32 },
+	[IFLA_BR_MAX_AGE]	= { .type = NLA_U32 },
 	[IFLA_BR_AGEING_TIME] = { .type = NLA_U32 },
 	[IFLA_BR_STP_STATE] = { .type = NLA_U32 },
 	[IFLA_BR_PRIORITY] = { .type = NLA_U16 },
@@ -982,7 +837,7 @@ static const struct nla_policy br_policy[IFLA_BR_MAX + 1] = {
 	[IFLA_BR_VLAN_PROTOCOL] = { .type = NLA_U16 },
 	[IFLA_BR_GROUP_FWD_MASK] = { .type = NLA_U16 },
 	[IFLA_BR_GROUP_ADDR] = { .type = NLA_BINARY,
-				 .len = ETH_ALEN },
+				 .len  = ETH_ALEN },
 	[IFLA_BR_MCAST_ROUTER] = { .type = NLA_U8 },
 	[IFLA_BR_MCAST_SNOOPING] = { .type = NLA_U8 },
 	[IFLA_BR_MCAST_QUERY_USE_IFADDR] = { .type = NLA_U8 },
@@ -1001,11 +856,6 @@ static const struct nla_policy br_policy[IFLA_BR_MAX + 1] = {
 	[IFLA_BR_NF_CALL_IP6TABLES] = { .type = NLA_U8 },
 	[IFLA_BR_NF_CALL_ARPTABLES] = { .type = NLA_U8 },
 	[IFLA_BR_VLAN_DEFAULT_PVID] = { .type = NLA_U16 },
-	[IFLA_BR_VLAN_STATS_ENABLED] = { .type = NLA_U8 },
-	[IFLA_BR_MCAST_STATS_ENABLED] = { .type = NLA_U8 },
-	[IFLA_BR_MCAST_FLOOD] = { .type = NLA_U8 },
-	[IFLA_BR_MCAST_IGMP_VERSION] = { .type = NLA_U8 },
-	[IFLA_BR_MCAST_MLD_VERSION] = { .type = NLA_U8 },
 };
 
 static int br_changelink(struct net_device *brdev, struct nlattr *tb[],
@@ -1074,14 +924,6 @@ static int br_changelink(struct net_device *brdev, struct nlattr *tb[],
 		__u16 defpvid = nla_get_u16(data[IFLA_BR_VLAN_DEFAULT_PVID]);
 
 		err = __br_vlan_set_default_pvid(br, defpvid);
-		if (err)
-			return err;
-	}
-
-	if (data[IFLA_BR_VLAN_STATS_ENABLED]) {
-		__u8 vlan_stats = nla_get_u8(data[IFLA_BR_VLAN_STATS_ENABLED]);
-
-		err = br_vlan_set_stats(br, vlan_stats);
 		if (err)
 			return err;
 	}
@@ -1210,43 +1052,7 @@ static int br_changelink(struct net_device *brdev, struct nlattr *tb[],
 
 		br->multicast_startup_query_interval = clock_t_to_jiffies(val);
 	}
-
-	if (data[IFLA_BR_MCAST_STATS_ENABLED]) {
-		__u8 mcast_stats;
-
-		mcast_stats = nla_get_u8(data[IFLA_BR_MCAST_STATS_ENABLED]);
-		br->multicast_stats_enabled = !!mcast_stats;
-	}
-
-	if (data[IFLA_BR_MCAST_IGMP_VERSION]) {
-		__u8 igmp_version;
-
-		igmp_version = nla_get_u8(data[IFLA_BR_MCAST_IGMP_VERSION]);
-		err = br_multicast_set_igmp_version(br, igmp_version);
-		if (err)
-			return err;
-	}
-
-#if IS_ENABLED(CONFIG_IPV6)
-	if (data[IFLA_BR_MCAST_MLD_VERSION]) {
-		__u8 mld_version;
-
-		mld_version = nla_get_u8(data[IFLA_BR_MCAST_MLD_VERSION]);
-		err = br_multicast_set_mld_version(br, mld_version);
-		if (err)
-			return err;
-	}
 #endif
-#endif
-	if (data[IFLA_BR_MCAST_FLOOD]) {
-		enum br_mcast_flood_mode mcast_flood;
-
-		mcast_flood = nla_get_u8(data[IFLA_BR_MCAST_FLOOD]);
-
-		err = br_set_mcast_flood(br, mcast_flood);
-		if (err)
-			return err;
-	}
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	if (data[IFLA_BR_NF_CALL_IPTABLES]) {
 		u8 val = nla_get_u8(data[IFLA_BR_NF_CALL_IPTABLES]);
@@ -1295,54 +1101,49 @@ static int br_dev_newlink(struct net *src_net, struct net_device *dev,
 
 static size_t br_get_size(const struct net_device *brdev)
 {
-	return nla_total_size(sizeof(u32)) + /* IFLA_BR_FORWARD_DELAY  */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_HELLO_TIME */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_MAX_AGE */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_AGEING_TIME */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_STP_STATE */
-	       nla_total_size(sizeof(u16)) + /* IFLA_BR_PRIORITY */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_VLAN_FILTERING */
+	return nla_total_size(sizeof(u32)) +	/* IFLA_BR_FORWARD_DELAY  */
+	       nla_total_size(sizeof(u32)) +	/* IFLA_BR_HELLO_TIME */
+	       nla_total_size(sizeof(u32)) +	/* IFLA_BR_MAX_AGE */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_AGEING_TIME */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_STP_STATE */
+	       nla_total_size(sizeof(u16)) +    /* IFLA_BR_PRIORITY */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_VLAN_FILTERING */
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
-	       nla_total_size(sizeof(__be16)) + /* IFLA_BR_VLAN_PROTOCOL */
-	       nla_total_size(sizeof(u16)) + /* IFLA_BR_VLAN_DEFAULT_PVID */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_VLAN_STATS_ENABLED */
+	       nla_total_size(sizeof(__be16)) +	/* IFLA_BR_VLAN_PROTOCOL */
+	       nla_total_size(sizeof(u16)) +    /* IFLA_BR_VLAN_DEFAULT_PVID */
 #endif
-	       nla_total_size(sizeof(u16)) + /* IFLA_BR_GROUP_FWD_MASK */
-	       nla_total_size(sizeof(struct ifla_bridge_id)) + /* IFLA_BR_ROOT_ID */
-	       nla_total_size(sizeof(struct ifla_bridge_id)) + /* IFLA_BR_BRIDGE_ID */
-	       nla_total_size(sizeof(u16)) + /* IFLA_BR_ROOT_PORT */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_ROOT_PATH_COST */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_TOPOLOGY_CHANGE */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_TOPOLOGY_CHANGE_DETECTED */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_HELLO_TIMER */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_TCN_TIMER */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_TOPOLOGY_CHANGE_TIMER */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_GC_TIMER */
-	       nla_total_size(ETH_ALEN) + /* IFLA_BR_GROUP_ADDR */
+	       nla_total_size(sizeof(u16)) +    /* IFLA_BR_GROUP_FWD_MASK */
+	       nla_total_size(sizeof(struct ifla_bridge_id)) +   /* IFLA_BR_ROOT_ID */
+	       nla_total_size(sizeof(struct ifla_bridge_id)) +   /* IFLA_BR_BRIDGE_ID */
+	       nla_total_size(sizeof(u16)) +    /* IFLA_BR_ROOT_PORT */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_ROOT_PATH_COST */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_TOPOLOGY_CHANGE */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_TOPOLOGY_CHANGE_DETECTED */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_HELLO_TIMER */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_TCN_TIMER */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_TOPOLOGY_CHANGE_TIMER */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_GC_TIMER */
+	       nla_total_size(ETH_ALEN) +       /* IFLA_BR_GROUP_ADDR */
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_ROUTER */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_SNOOPING */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_QUERY_USE_IFADDR */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_QUERIER */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_STATS_ENABLED */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_FLOOD */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_MCAST_HASH_ELASTICITY */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_MCAST_HASH_MAX */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_MCAST_LAST_MEMBER_CNT */
-	       nla_total_size(sizeof(u32)) + /* IFLA_BR_MCAST_STARTUP_QUERY_CNT */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_LAST_MEMBER_INTVL */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_MEMBERSHIP_INTVL */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_QUERIER_INTVL */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_QUERY_INTVL */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_QUERY_RESPONSE_INTVL */
-	       nla_total_size_64bit(sizeof(u64)) + /* IFLA_BR_MCAST_STARTUP_QUERY_INTVL */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_IGMP_VERSION */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_MCAST_MLD_VERSION */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_MCAST_ROUTER */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_MCAST_SNOOPING */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_MCAST_QUERY_USE_IFADDR */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_MCAST_QUERIER */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_MCAST_HASH_ELASTICITY */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_MCAST_HASH_MAX */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_MCAST_LAST_MEMBER_CNT */
+	       nla_total_size(sizeof(u32)) +    /* IFLA_BR_MCAST_STARTUP_QUERY_CNT */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_LAST_MEMBER_INTVL */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_MEMBERSHIP_INTVL */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_QUERIER_INTVL */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_QUERY_INTVL */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_QUERY_RESPONSE_INTVL */
+	       nla_total_size(sizeof(u64)) +    /* IFLA_BR_MCAST_STARTUP_QUERY_INTVL */
 #endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_NF_CALL_IPTABLES */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_NF_CALL_IP6TABLES */
-	       nla_total_size(sizeof(u8)) + /* IFLA_BR_NF_CALL_ARPTABLES */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_NF_CALL_IPTABLES */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_NF_CALL_IP6TABLES */
+	       nla_total_size(sizeof(u8)) +     /* IFLA_BR_NF_CALL_ARPTABLES */
 #endif
 	       0;
 }
@@ -1360,17 +1161,16 @@ static int br_fill_info(struct sk_buff *skb, const struct net_device *brdev)
 	u64 clockval;
 
 	clockval = br_timer_value(&br->hello_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BR_HELLO_TIMER, clockval, IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_HELLO_TIMER, clockval))
 		return -EMSGSIZE;
 	clockval = br_timer_value(&br->tcn_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BR_TCN_TIMER, clockval, IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_TCN_TIMER, clockval))
 		return -EMSGSIZE;
 	clockval = br_timer_value(&br->topology_change_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BR_TOPOLOGY_CHANGE_TIMER, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_TOPOLOGY_CHANGE_TIMER, clockval))
 		return -EMSGSIZE;
 	clockval = br_timer_value(&br->gc_timer);
-	if (nla_put_u64_64bit(skb, IFLA_BR_GC_TIMER, clockval, IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_GC_TIMER, clockval))
 		return -EMSGSIZE;
 
 	if (nla_put_u32(skb, IFLA_BR_FORWARD_DELAY, forward_delay) ||
@@ -1395,8 +1195,7 @@ static int br_fill_info(struct sk_buff *skb, const struct net_device *brdev)
 
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	if (nla_put_be16(skb, IFLA_BR_VLAN_PROTOCOL, br->vlan_proto) ||
-	    nla_put_u16(skb, IFLA_BR_VLAN_DEFAULT_PVID, br->default_pvid) ||
-	    nla_put_u8(skb, IFLA_BR_VLAN_STATS_ENABLED, br->vlan_stats_enabled))
+	    nla_put_u16(skb, IFLA_BR_VLAN_DEFAULT_PVID, br->default_pvid))
 		return -EMSGSIZE;
 #endif
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -1405,48 +1204,32 @@ static int br_fill_info(struct sk_buff *skb, const struct net_device *brdev)
 	    nla_put_u8(skb, IFLA_BR_MCAST_QUERY_USE_IFADDR,
 		       br->multicast_query_use_ifaddr) ||
 	    nla_put_u8(skb, IFLA_BR_MCAST_QUERIER, br->multicast_querier) ||
-	    nla_put_u8(skb, IFLA_BR_MCAST_STATS_ENABLED,
-		       br->multicast_stats_enabled) ||
-	    nla_put_u8(skb, IFLA_BR_MCAST_FLOOD,
-		       br->mcast_flood) ||
 	    nla_put_u32(skb, IFLA_BR_MCAST_HASH_ELASTICITY,
 			br->hash_elasticity) ||
 	    nla_put_u32(skb, IFLA_BR_MCAST_HASH_MAX, br->hash_max) ||
 	    nla_put_u32(skb, IFLA_BR_MCAST_LAST_MEMBER_CNT,
 			br->multicast_last_member_count) ||
 	    nla_put_u32(skb, IFLA_BR_MCAST_STARTUP_QUERY_CNT,
-			br->multicast_startup_query_count) ||
-	    nla_put_u8(skb, IFLA_BR_MCAST_IGMP_VERSION,
-		       br->multicast_igmp_version))
+			br->multicast_startup_query_count))
 		return -EMSGSIZE;
-#if IS_ENABLED(CONFIG_IPV6)
-	if (nla_put_u8(skb, IFLA_BR_MCAST_MLD_VERSION,
-		       br->multicast_mld_version))
-		return -EMSGSIZE;
-#endif
+
 	clockval = jiffies_to_clock_t(br->multicast_last_member_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_LAST_MEMBER_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_LAST_MEMBER_INTVL, clockval))
 		return -EMSGSIZE;
 	clockval = jiffies_to_clock_t(br->multicast_membership_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_MEMBERSHIP_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_MEMBERSHIP_INTVL, clockval))
 		return -EMSGSIZE;
 	clockval = jiffies_to_clock_t(br->multicast_querier_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_QUERIER_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_QUERIER_INTVL, clockval))
 		return -EMSGSIZE;
 	clockval = jiffies_to_clock_t(br->multicast_query_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_QUERY_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_QUERY_INTVL, clockval))
 		return -EMSGSIZE;
 	clockval = jiffies_to_clock_t(br->multicast_query_response_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_QUERY_RESPONSE_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_QUERY_RESPONSE_INTVL, clockval))
 		return -EMSGSIZE;
 	clockval = jiffies_to_clock_t(br->multicast_startup_query_interval);
-	if (nla_put_u64_64bit(skb, IFLA_BR_MCAST_STARTUP_QUERY_INTVL, clockval,
-			      IFLA_BR_PAD))
+	if (nla_put_u64(skb, IFLA_BR_MCAST_STARTUP_QUERY_INTVL, clockval))
 		return -EMSGSIZE;
 #endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
@@ -1462,120 +1245,6 @@ static int br_fill_info(struct sk_buff *skb, const struct net_device *brdev)
 	return 0;
 }
 
-static size_t br_get_linkxstats_size(const struct net_device *dev, int attr)
-{
-	struct net_bridge_port *p = NULL;
-	struct net_bridge_vlan_group *vg;
-	struct net_bridge_vlan *v;
-	struct net_bridge *br;
-	int numvls = 0;
-
-	switch (attr) {
-	case IFLA_STATS_LINK_XSTATS:
-		br = netdev_priv(dev);
-		vg = br_vlan_group(br);
-		break;
-	case IFLA_STATS_LINK_XSTATS_SLAVE:
-		p = br_port_get_rtnl(dev);
-		if (!p)
-			return 0;
-		br = p->br;
-		vg = nbp_vlan_group(p);
-		break;
-	default:
-		return 0;
-	}
-
-	if (vg) {
-		/* we need to count all, even placeholder entries */
-		list_for_each_entry(v, &vg->vlan_list, vlist)
-			numvls++;
-	}
-
-	return numvls * nla_total_size(sizeof(struct bridge_vlan_xstats)) +
-	       nla_total_size(sizeof(struct br_mcast_stats)) +
-	       nla_total_size(0);
-}
-
-static int br_fill_linkxstats(struct sk_buff *skb,
-			      const struct net_device *dev,
-			      int *prividx, int attr)
-{
-	struct nlattr *nla __maybe_unused;
-	struct net_bridge_port *p = NULL;
-	struct net_bridge_vlan_group *vg;
-	struct net_bridge_vlan *v;
-	struct net_bridge *br;
-	struct nlattr *nest;
-	int vl_idx = 0;
-
-	switch (attr) {
-	case IFLA_STATS_LINK_XSTATS:
-		br = netdev_priv(dev);
-		vg = br_vlan_group(br);
-		break;
-	case IFLA_STATS_LINK_XSTATS_SLAVE:
-		p = br_port_get_rtnl(dev);
-		if (!p)
-			return 0;
-		br = p->br;
-		vg = nbp_vlan_group(p);
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	nest = nla_nest_start(skb, LINK_XSTATS_TYPE_BRIDGE);
-	if (!nest)
-		return -EMSGSIZE;
-
-	if (vg) {
-		u16 pvid;
-
-		pvid = br_get_pvid(vg);
-		list_for_each_entry(v, &vg->vlan_list, vlist) {
-			struct bridge_vlan_xstats vxi;
-			struct br_vlan_stats stats;
-
-			if (++vl_idx < *prividx)
-				continue;
-			memset(&vxi, 0, sizeof(vxi));
-			vxi.vid = v->vid;
-			vxi.flags = v->flags;
-			if (v->vid == pvid)
-				vxi.flags |= BRIDGE_VLAN_INFO_PVID;
-			br_vlan_get_stats(v, &stats);
-			vxi.rx_bytes = stats.rx_bytes;
-			vxi.rx_packets = stats.rx_packets;
-			vxi.tx_bytes = stats.tx_bytes;
-			vxi.tx_packets = stats.tx_packets;
-
-			if (nla_put(skb, BRIDGE_XSTATS_VLAN, sizeof(vxi), &vxi))
-				goto nla_put_failure;
-		}
-	}
-
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
-	if (++vl_idx >= *prividx) {
-		nla = nla_reserve_64bit(skb, BRIDGE_XSTATS_MCAST,
-					sizeof(struct br_mcast_stats),
-					BRIDGE_XSTATS_PAD);
-		if (!nla)
-			goto nla_put_failure;
-		br_multicast_get_stats(br, p, nla_data(nla));
-	}
-#endif
-	nla_nest_end(skb, nest);
-	*prividx = 0;
-
-	return 0;
-
-nla_put_failure:
-	nla_nest_end(skb, nest);
-	*prividx = vl_idx;
-
-	return -EMSGSIZE;
-}
 
 static struct rtnl_af_ops br_af_ops __read_mostly = {
 	.family			= AF_BRIDGE,
@@ -1594,8 +1263,6 @@ struct rtnl_link_ops br_link_ops __read_mostly = {
 	.dellink		= br_dev_delete,
 	.get_size		= br_get_size,
 	.fill_info		= br_fill_info,
-	.fill_linkxstats	= br_fill_linkxstats,
-	.get_linkxstats_size	= br_get_linkxstats_size,
 
 	.slave_maxtype		= IFLA_BRPORT_MAX,
 	.slave_policy		= br_port_policy,

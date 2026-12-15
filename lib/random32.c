@@ -121,7 +121,6 @@ void prandom_seed_full_state(struct rnd_state __percpu *pcpu_state)
 		prandom_warmup(state);
 	}
 }
-EXPORT_SYMBOL(prandom_seed_full_state);
 
 #ifdef CONFIG_RANDOM32_SELFTEST
 static struct prandom_test1 {
@@ -334,7 +333,7 @@ struct siprand_state {
 	unsigned long v3;
 };
 
-static DEFINE_PER_CPU(struct siprand_state, net_rand_state) __latent_entropy;
+static DEFINE_PER_CPU(struct siprand_state, net_rand_state);
 
 /*
  * This is the core CPRNG function.  As "pseudorandom", this is not used

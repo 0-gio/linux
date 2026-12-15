@@ -9,6 +9,7 @@
  * Copyright (C) 1996 Stoned Elipot
  * Copyright (C) 1999 Silicon Graphics, Inc.
  * Copyright (C) 2000, 2001, 2002, 2007	 Maciej W. Rozycki
+ * Copyright (C) 2013 AVM GmbH
  */
 #include <linux/init.h>
 #include <linux/ioport.h>
@@ -26,8 +27,6 @@
 #include <linux/sizes.h>
 #include <linux/device.h>
 #include <linux/dma-contiguous.h>
-#include <linux/decompress/generic.h>
-#include <linux/of_fdt.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
@@ -40,6 +39,9 @@
 #include <asm/setup.h>
 #include <asm/smp-ops.h>
 #include <asm/prom.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <avm/enh/fw_info.h>
 #include <avm/enh/module_mem.h>
@@ -48,11 +50,6 @@
 const char __section(.appended_dtb) __appended_dtb[0x100000];
 #endif /* CONFIG_MIPS_ELF_APPENDED_DTB */
 
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#include <asm/dsp.h>
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(cpu_data);
@@ -60,6 +57,13 @@ EXPORT_SYMBOL(cpu_data);
 #ifdef CONFIG_VT
 struct screen_info screen_info;
 #endif
+
+/*
+ * Despite it's name this variable is even if we don't have PCI
+ */
+unsigned int PCI_DMA_BUS_IS_PHYS;
+
+EXPORT_SYMBOL(PCI_DMA_BUS_IS_PHYS);
 
 /*
  * Setup information
@@ -95,13 +99,6 @@ void __init add_memory_region(phys_addr_t start, phys_addr_t size, long type)
 {
 	int x = boot_mem_map.nr_map;
 	int i;
-
-	/*
-	 * If the region reaches the top of the physical address space, adjust
-	 * the size slightly so that (start + size) doesn't overflow
-	 */
-	if (start + size - 1 == (phys_addr_t)ULLONG_MAX)
-		--size;
 
 	/* Sanity check */
 	if (start + size < start) {
@@ -211,6 +208,9 @@ static void __init print_memory_map(void)
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
 			break;
+		case BOOT_MEM_BOOTLOADER:
+			printk(KERN_CONT "(bootloader)\n");
+			break;
 		case BOOT_MEM_RESERVED:
 			printk(KERN_CONT "(reserved)\n");
 			break;
@@ -289,35 +289,6 @@ disable:
 	return 0;
 }
 
-/* In some conditions (e.g. big endian bootloader with a little endian
-   kernel), the initrd might appear byte swapped.  Try to detect this and
-   byte swap it if needed.  */
-static void __init maybe_bswap_initrd(void)
-{
-#if defined(CONFIG_CPU_CAVIUM_OCTEON)
-	u64 buf;
-
-	/* Check for CPIO signature */
-	if (!memcmp((void *)initrd_start, "070701", 6))
-		return;
-
-	/* Check for compressed initrd */
-	if (decompress_method((unsigned char *)initrd_start, 8, NULL))
-		return;
-
-	/* Try again with a byte swapped header */
-	buf = swab64p((u64 *)initrd_start);
-	if (!memcmp(&buf, "070701", 6) ||
-	    decompress_method((unsigned char *)(&buf), 8, NULL)) {
-		unsigned long i;
-
-		pr_info("Byteswapped initrd detected\n");
-		for (i = initrd_start; i < ALIGN(initrd_end, 8); i += 8)
-			swab64s((u64 *)i);
-	}
-#endif
-}
-
 static void __init finalize_initrd(void)
 {
 	unsigned long size = initrd_end - initrd_start;
@@ -330,8 +301,6 @@ static void __init finalize_initrd(void)
 		printk(KERN_ERR "Initrd extends beyond end of memory");
 		goto disable;
 	}
-
-	maybe_bswap_initrd();
 
 	reserve_bootmem(__pa(initrd_start), size, BOOTMEM_DEFAULT);
 	initrd_below_start_ok = 1;
@@ -379,7 +348,7 @@ static unsigned long __init bootmap_bytes(unsigned long pages)
 
 static void __init bootmem_init(void)
 {
-	unsigned long reserved_start, reserved_end;
+	unsigned long reserved_end;
 	unsigned long mapstart = ~0UL;
 	unsigned long bootmap_size;
 	bool bootmap_valid = false;
@@ -392,7 +361,6 @@ static void __init bootmem_init(void)
 	 * will reserve the area used for the initrd.
 	 */
 	init_initrd();
-	reserved_start = (unsigned long) PFN_DOWN(__pa_symbol(&_text));
 	reserved_end = (unsigned long) PFN_UP(__pa_symbol(&_end));
 
 	/*
@@ -414,19 +382,6 @@ static void __init bootmem_init(void)
 		start = PFN_UP(boot_mem_map.map[i].addr);
 		end = PFN_DOWN(boot_mem_map.map[i].addr
 				+ boot_mem_map.map[i].size);
-
-#ifndef CONFIG_HIGHMEM
-		/*
-		 * Skip highmem here so we get an accurate max_low_pfn if low
-		 * memory stops short of high memory.
-		 * If the region overlaps HIGHMEM_START, end is clipped so
-		 * max_pfn excludes the highmem portion.
-		 */
-		if (start >= PFN_DOWN(HIGHMEM_START))
-			continue;
-		if (end > PFN_DOWN(HIGHMEM_START))
-			end = PFN_DOWN(HIGHMEM_START);
-#endif
 
 		if (end > max_low_pfn)
 			max_low_pfn = end;
@@ -537,10 +492,7 @@ static void __init bootmem_init(void)
 			continue;
 #endif
 
-		if (boot_mem_map.map[i].type != BOOT_MEM_RESERVED)
-			memblock_add_node(PFN_PHYS(start), PFN_PHYS(end - start), 0);
-		else
-			memblock_reserve(PFN_PHYS(start), PFN_PHYS(end - start));
+		memblock_add_node(PFN_PHYS(start), PFN_PHYS(end - start), 0);
 	}
 
 	/*
@@ -564,7 +516,7 @@ static void __init bootmem_init(void)
 			continue;
 		default:
 			/* Not usable memory */
-			if (start >= min_low_pfn && end < max_low_pfn)
+			if (start > min_low_pfn && end < max_low_pfn)
 				reserve_bootmem(boot_mem_map.map[i].addr,
 						boot_mem_map.map[i].size,
 						BOOTMEM_DEFAULT);
@@ -577,6 +529,8 @@ static void __init bootmem_init(void)
 		 */
 		if (start >= max_low_pfn)
 			continue;
+		if (start < reserved_end)
+			start = reserved_end;
 		if (end > max_low_pfn)
 			end = max_low_pfn;
 
@@ -593,28 +547,9 @@ static void __init bootmem_init(void)
 	}
 
 	/*
-	 * Reserve the kernel
-	 */
-	reserve_bootmem(PFN_PHYS(reserved_start),
-		(reserved_end - reserved_start) << PAGE_SHIFT, BOOTMEM_DEFAULT);
-	memblock_reserve(PFN_PHYS(reserved_start),
-			 PFN_PHYS(reserved_end - reserved_start));
-
-	/*
 	 * Reserve the bootmap memory.
 	 */
 	reserve_bootmem(PFN_PHYS(mapstart), bootmap_size, BOOTMEM_DEFAULT);
-
-#if defined(CONFIG_RELOCATABLE) && defined(CONFIG_DEBUG_KERNEL) && defined(CONFIG_DEBUG_INFO)
-	{
-		/*
-		 * This information is necessary when debugging the kernel
-		 * But is a security vulnerability otherwise!
-		 */
-		extern void show_kernel_relocation(const char *level);
-		show_kernel_relocation(KERN_INFO);
-	}
-#endif
 
 	/*
 	 * Reserve initrd memory if needed.
@@ -771,14 +706,9 @@ static void __init request_crashkernel(struct resource *res)
 #define USE_PROM_CMDLINE	IS_ENABLED(CONFIG_MIPS_CMDLINE_FROM_BOOTLOADER)
 #define USE_DTB_CMDLINE		IS_ENABLED(CONFIG_MIPS_CMDLINE_FROM_DTB)
 #define EXTEND_WITH_PROM	IS_ENABLED(CONFIG_MIPS_CMDLINE_DTB_EXTEND)
-#define BUILTIN_EXTEND_WITH_PROM	\
-	IS_ENABLED(CONFIG_MIPS_CMDLINE_BUILTIN_EXTEND)
 
 static void __init arch_mem_init(char **cmdline_p)
 {
-#ifdef CONFIG_CMA_LIMIT_256M
-	phys_addr_t dma_cma_limit;
-#endif
 	struct memblock_region *reg;
 	extern void plat_mem_setup(void);
 
@@ -798,6 +728,9 @@ static void __init arch_mem_init(char **cmdline_p)
 			 PFN_DOWN(__pa_symbol(&__init_end)) << PAGE_SHIFT,
 			 BOOT_MEM_INIT_RAM);
 
+	pr_info("Determined physical RAM map:\n");
+	print_memory_map();
+
 #if defined(CONFIG_CMDLINE_BOOL) && defined(CONFIG_CMDLINE_OVERRIDE)
 	strlcpy(boot_command_line, builtin_cmdline, COMMAND_LINE_SIZE);
 #else
@@ -806,22 +739,14 @@ static void __init arch_mem_init(char **cmdline_p)
 		strlcpy(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
 
 	if (EXTEND_WITH_PROM && arcs_cmdline[0]) {
-		if (boot_command_line[0])
-			strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
+		strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
 		strlcat(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
 	}
 
 #if defined(CONFIG_CMDLINE_BOOL)
 	if (builtin_cmdline[0]) {
-		if (boot_command_line[0])
-			strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
+		strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
 		strlcat(boot_command_line, builtin_cmdline, COMMAND_LINE_SIZE);
-	}
-
-	if (BUILTIN_EXTEND_WITH_PROM && arcs_cmdline[0]) {
-		if (boot_command_line[0])
-			strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
-		strlcat(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
 	}
 #endif
 #endif
@@ -835,12 +760,6 @@ static void __init arch_mem_init(char **cmdline_p)
 		pr_info("User-defined physical RAM map:\n");
 		print_memory_map();
 	}
-
-	early_init_fdt_reserve_self();
-	early_init_fdt_scan_reserved_mem();
-
-	pr_info("Determined physical RAM map:\n");
-	print_memory_map();
 
 	bootmem_init();
 #ifdef CONFIG_PROC_VMCORE
@@ -872,24 +791,9 @@ static void __init arch_mem_init(char **cmdline_p)
 	memblock_set_bottom_up(true);
 
 	plat_swiotlb_setup();
+	paging_init();
 
-#ifdef CONFIG_CMA_LIMIT_256M
-	/*
-	 * dma_alloc_coherent will return uncached address for most legacy MIPS,
-	 * the physical RAM is 256 MB for interaptiv, physical RAM is up to 3GB,
-	 * however, the system has only 256MB uncached address available 
-	 */
-	dma_cma_limit = PHYS_OFFSET + min(ZONE_DMA_SIZE, SZ_256M);
-	if (PFN_PHYS(max_low_pfn) < dma_cma_limit)
-		dma_cma_limit = PFN_PHYS(max_low_pfn);
-
-	dma_contiguous_reserve(dma_cma_limit);
-#else
 	dma_contiguous_reserve(PFN_PHYS(max_low_pfn));
-#endif
-
-	avm_mtdram_mem_reserve();
-
 	/* Tell bootmem about cma reserved memblock section */
 	for_each_memblock(reserved, reg)
 		if (reg->size != 0)
@@ -923,23 +827,24 @@ static void __init resource_init(void)
 			end = HIGHMEM_START - 1;
 
 		res = alloc_bootmem(sizeof(struct resource));
-
-		res->start = start;
-		res->end = end;
-		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
-
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
 		case BOOT_MEM_INIT_RAM:
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
-			res->flags |= IORESOURCE_SYSRAM;
+			break;
+		case BOOT_MEM_BOOTLOADER:
+			res->name = "bootloader";
 			break;
 		case BOOT_MEM_RESERVED:
 		default:
 			res->name = "reserved";
 		}
 
+		res->start = start;
+		res->end = end;
+
+		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
 		/*
@@ -974,25 +879,20 @@ static inline void prefill_possible_map(void) {}
 
 void __init setup_arch(char **cmdline_p)
 {
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	init_dsp(); /* initialize DSP register cpu0 */
+    extern void plat_device_tree_setup(void);
+
+#if defined(CONFIG_EARLY_PRINTK) && defined(CONFIG_ATH79)
+    /* ATH79 earlyprintk can run without dt and prom */
+	setup_early_printk();
 #endif
+
 	cpu_probe();
-	mips_cm_probe();
-
-	/*
-	 * DTB was passed via firmware info so simulate
-	 * it was passed from the firmware
-	 */
-	if (!fw_passed_dtb && avm_fw_embedded_dtb())
-		fw_passed_dtb = (unsigned long)avm_fw_embedded_dtb();
-
 	prom_init();
-	write_c0_errorepc(0);
+
+    plat_device_tree_setup();
 
 	setup_early_fdc_console();
-
-#ifdef CONFIG_EARLY_PRINTK
+#if defined(CONFIG_EARLY_PRINTK) && !defined(CONFIG_ATH79)
 	setup_early_printk();
 #endif
 	cpu_report();
@@ -1012,19 +912,14 @@ void __init setup_arch(char **cmdline_p)
 	plat_smp_setup();
 	prefill_possible_map();
 
-	cpu_cache_init();
-	paging_init();
-
 	avm_fw_info_init();
 	avm_module_mem_init();
+
+	cpu_cache_init();
 }
 
 unsigned long kernelsp[NR_CPUS];
 unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
-
-#ifdef CONFIG_USE_OF
-unsigned long fw_passed_dtb;
-#endif
 
 #ifdef CONFIG_DEBUG_FS
 struct dentry *mips_debugfs_dir;
