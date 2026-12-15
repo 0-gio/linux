@@ -21,7 +21,6 @@
 #include <linux/console.h>
 #include <linux/pfn.h>
 #include <linux/debugfs.h>
-#include <linux/avm_kernel_config.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
@@ -34,9 +33,9 @@
 #include <asm/system.h>
 #include <asm/prom.h>
 
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
     #include "../mach-infineon/common/ifxmips_core.h"
-#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
@@ -108,7 +107,6 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	boot_mem_map.nr_map++;
 }
 
-#if 0
 static void __init print_memory_map(void)
 {
 	int i;
@@ -126,9 +124,6 @@ static void __init print_memory_map(void)
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
 			break;
-		case BOOT_MEM_BOOTLOADER:
-			printk(KERN_CONT "(bootloader)\n");
-			break;
 		case BOOT_MEM_RESERVED:
 			printk(KERN_CONT "(reserved)\n");
 			break;
@@ -138,7 +133,6 @@ static void __init print_memory_map(void)
 		}
 	}
 }
-#endif
 
 /*
  * Manage initrd
@@ -288,8 +282,7 @@ static void __init bootmem_init(void)
 	 * not selected. Once that done we can determine the low bound
 	 * of usable memory.
 	 */
-	reserved_end = max(init_initrd(),
-			   (unsigned long) PFN_UP(__pa_symbol(&_end)));
+	reserved_end = max(init_initrd(), PFN_UP(__pa_symbol(&_end)));
 
 	/*
 	 * max_low_pfn is not a number of pages. The number of pages
@@ -452,7 +445,7 @@ static void __init bootmem_init(void)
  * initialization hook for anything else was introduced.
  */
 
-static int usermem __initdata;
+static int usermem __initdata = 0;
 
 static int __init early_parse_mem(char *p)
 {
@@ -485,7 +478,7 @@ static void __init arch_mem_init(char **cmdline_p)
 	plat_mem_setup();
 
 	pr_info("Determined physical RAM map:\n");
-	/*--- print_memory_map(); ---*/
+	print_memory_map();
 
 	strlcpy(command_line, arcs_cmdline, sizeof(command_line));
 	strlcpy(boot_command_line, command_line, COMMAND_LINE_SIZE);
@@ -496,7 +489,7 @@ static void __init arch_mem_init(char **cmdline_p)
 
 	if (usermem) {
 		pr_info("User-defined physical RAM map:\n");
-		/*--- print_memory_map(); ---*/
+		print_memory_map();
 	}
 
 	bootmem_init();
@@ -525,57 +518,41 @@ static void __init resource_init(void)
 
 		start = boot_mem_map.map[i].addr;
 		end = boot_mem_map.map[i].addr + boot_mem_map.map[i].size - 1;
-
-        /*--- printk("[%s] boot_mem_map.map[%d].addr = 0x%lx\n", __FUNCTION__, i, start); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].end  = 0x%lx\n", __FUNCTION__, i, end); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].type = %s\n", __FUNCTION__, i, ---*/ 
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RAM ?  "BOOT_MEM_RAM" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_ROM_DATA ?  "BOOT_MEM_ROM_DATA" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_BOOTLOADER ?  "BOOT_MEM_BOOTLOADER" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RESERVED ?  "BOOT_MEM_RESERVED" : "BOOT_MEM_UNKNWON"); ---*/
-
-		if (start >= HIGHMEM_START) {
-            /*--- printk("[%s] start >= HIGHMEM_START (0x%lx)\n", __FUNCTION__, HIGHMEM_START); ---*/
+		if (start >= HIGHMEM_START)
 			continue;
-        }
 		if (end >= HIGHMEM_START)
 			end = HIGHMEM_START - 1;
 
 		res = alloc_bootmem(sizeof(struct resource));
 		switch (boot_mem_map.map[i].type) {
-		case BOOT_MEM_RAM:
-		case BOOT_MEM_ROM_DATA:
-			res->name = "System RAM";
-			break;
-        case BOOT_MEM_BOOTLOADER:
-			res->name = "bootloader";
-			break;
-		case BOOT_MEM_RESERVED:
-		default:
-			res->name = "reserved";
+            case BOOT_MEM_RAM:
+            case BOOT_MEM_ROM_DATA:
+                res->name = "System RAM";
+                break;
+            case BOOT_MEM_RESERVED:
+            default:
+                res->name = "reserved";
 		}
 
 		res->start = start;
 		res->end = end;
 
-
-        /*--- printk("[%s] reserve '%s'\n", __FUNCTION__, res->name); ---*/
 		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
-        /*
-         *  We don't know which RAM region contains kernel data,
-         *  so we try it repeatedly and let the resource manager
-         *  test it.
-         */
-        request_resource(res, &code_resource);
-        request_resource(res, &data_resource);
+		/*
+		 *  We don't know which RAM region contains kernel data,
+		 *  so we try it repeatedly and let the resource manager
+		 *  test it.
+		 */
+		request_resource(res, &code_resource);
+		request_resource(res, &data_resource);
 
         {
             static char run_once = 0;
 
             if(!run_once) {
-#if defined(CONFIG_MIPS_VPE_LOADER)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
                 extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
                 struct resource *pc55req;
                 /*--- struct resource *pmodulereq; ---*/
@@ -588,7 +565,7 @@ static void __init resource_init(void)
                                 pc55req->start, pc55req->end);
                     }
                 }
-#endif/*--- #if defined(CONFIG_MIPS_VPE_LOADER) ---*/
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 
                 {
@@ -596,15 +573,7 @@ static void __init resource_init(void)
                     extern unsigned int module_alloc_size_list_size;
                     static struct resource module_param;
                     char *arg;
-                    if(kernel_modulmemory_config) {
-                        struct _kernel_modulmemory_config *C = kernel_modulmemory_config;
-                        module_alloc_size_list_size = 0;
-                        while(C->name) {
-                            module_alloc_size_list_size += (C->size + 4096) & ~(4096 - 1);
-                            C++;
-                        }
-                        printk("[module-alloc-by-name] 'modulemem' not in use, use AVM Kernel Config (%d bytes, reserved for module mem)\n", module_alloc_size_list_size );
-                    } else if((arg = prom_getenv("modulemem")) != NULL) {
+                    if((arg = prom_getenv("modulemem")) != NULL) {
                         module_alloc_size_list_size = simple_strtoul(arg, NULL, 0);
                     }
                     if(module_alloc_size_list_size == 0UL) {
@@ -616,9 +585,9 @@ static void __init resource_init(void)
                         module_param.name  = "module memory";
                         module_param.flags = IORESOURCE_MEM | IORESOURCE_BUSY;
                         if(request_resource(res, &module_param)) {
-                            printk(KERN_ERR "[module-alloc] failed 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        } else {
                             printk(KERN_ERR "[module-alloc] use 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
+                        } else {
+                            printk(KERN_ERR "[module-alloc] failed 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
                         }
                         if(reserve_bootmem(module_param.start, module_param.end - module_param.start + 1, BOOTMEM_DEFAULT)) {
                             printk(KERN_ERR "[module-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
@@ -630,16 +599,20 @@ static void __init resource_init(void)
                 run_once = 1;
             }
         }
-    }
+	}
 }
 
 void __init setup_arch(char **cmdline_p)
 {
+    unsigned int cp0_status;
+
 	cpu_probe();
+	if(current_cpu_data.ases & MIPS_ASE_DSP){
+	    cp0_status = read_c0_status();
+	    cp0_status |= ST0_MX;
+	    write_c0_status(cp0_status);
+	}
 	prom_init();
-
-
-    init_avm_kernel_config();  /* init avm kernel config */
 
 #ifdef CONFIG_EARLY_PRINTK
 	setup_early_printk();
@@ -684,9 +657,6 @@ __setup("nodsp", dsp_disable);
 
 unsigned long kernelsp[NR_CPUS];
 unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-EXPORT_SYMBOL(kernelsp);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 #ifdef CONFIG_DEBUG_FS
 struct dentry *mips_debugfs_dir;

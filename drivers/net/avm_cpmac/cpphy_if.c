@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2014 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -206,39 +206,34 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     atomic_inc(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     cppi->TxPrioQueues.q[prio_queue].BytesDequeued += skb->len;
 
-    /* Make sure, that the transit list is parsed only for packets that should be in it */
-    if(status == CPMAC_ERR_NOERR) {
-        spin_lock_irqsave(&cppi->skb_transit_spinlock, flags);
-        transit_skb = skb_dequeue(&cppi->skbs_in_transit);
-        mb();
-        spin_unlock_irqrestore(&cppi->skb_transit_spinlock, flags);
-        if(unlikely((transit_skb != NULL) && (skb != transit_skb))) {
-            unsigned int skbs_freed = 0;
-            do {
-                if(skbs_freed < 3) {
-                    DEB_WARN("[%s] skb to complete: 0x%p; will drop expected skb 0x%p!\n", 
-                             __func__, skb, transit_skb);
-                }
-                cpphy_if_free_tx_skb(cpmac_priv, transit_skb, CPMAC_ERR_DROPPED);
-                spin_lock_irqsave(&cppi->skb_transit_spinlock, flags);
-                transit_skb = skb_dequeue(&cppi->skbs_in_transit);
-                mb();
-                spin_unlock_irqrestore(&cppi->skb_transit_spinlock, flags);
-                skbs_freed++;
-            } while(unlikely((transit_skb != NULL) && (skb != transit_skb)));
-            if(skbs_freed > 3) {
-                DEB_WARN("[%s] skb to complete: 0x%p; dropped %u expected skbs overall!\n", 
-                         __func__, skb, skbs_freed);
+    spin_lock_irqsave(&cppi->skb_transit_spinlock, flags);
+    transit_skb = skb_dequeue(&cppi->skbs_in_transit);
+    mb();
+    spin_unlock_irqrestore(&cppi->skb_transit_spinlock, flags);
+    if(unlikely((transit_skb != NULL) && (skb != transit_skb))) {
+        unsigned int skbs_freed = 0;
+        do {
+            if(skbs_freed < 3) {
+                DEB_WARN("[%s] skb to complete: 0x%p; will drop expected skb 0x%p!\n", 
+                         __func__, skb, transit_skb);
             }
+            cpphy_if_free_tx_skb(cpmac_priv, transit_skb, CPMAC_ERR_DROPPED);
+            spin_lock_irqsave(&cppi->skb_transit_spinlock, flags);
+            transit_skb = skb_dequeue(&cppi->skbs_in_transit);
+            mb();
+            spin_unlock_irqrestore(&cppi->skb_transit_spinlock, flags);
+            skbs_freed++;
+        } while(unlikely((transit_skb != NULL) && (skb != transit_skb)));
+        if(skbs_freed > 3) {
+            DEB_WARN("[%s] skb to complete: 0x%p; dropped %u expected skbs overall!\n", 
+                     __func__, skb, skbs_freed);
+        }
 
-        }
-        if(likely(skb == transit_skb)) {
-            cpphy_if_free_tx_skb(cpmac_priv, skb, status);
-        } else {
-            DEB_ERR("[%s] Could not find skb %p in tx list!\n", __func__, skb);
-        }
-    } else {
+    }
+    if(likely(skb == transit_skb)) {
         cpphy_if_free_tx_skb(cpmac_priv, skb, status);
+    } else {
+        DEB_ERR("[%s] Could not find skb %p in tx list!\n", __func__, skb);
     }
 
     /* Wakeup of queue should be here, if there is more than one caller of this function */

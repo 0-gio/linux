@@ -26,7 +26,7 @@
 # which will also be the location of that section after final link.
 # e.g.
 #
-#  .section ".sched.text", "ax"
+#  .section ".text.sched"
 #  .globl my_func
 #  my_func:
 #        [...]
@@ -39,7 +39,7 @@
 #        [...]
 #
 # Both relocation offsets for the mcounts in the above example will be
-# offset from .sched.text. If we make another file called tmp.s with:
+# offset from .text.sched. If we make another file called tmp.s with:
 #
 #  .section __mcount_loc
 #  .quad  my_func + 0x5
@@ -51,12 +51,13 @@
 # But this gets hard if my_func is not globl (a static function).
 # In such a case we have:
 #
-#  .section ".sched.text", "ax"
+#  .section ".text.sched"
 #  my_func:
 #        [...]
 #        call mcount  (offset: 0x5)
 #        [...]
 #        ret
+#  .globl my_func
 #  other_func:
 #        [...]
 #        call mcount (offset: 0x1b)
@@ -99,26 +100,18 @@ $P =~ s@.*/@@g;
 
 my $V = '0.1';
 
-if ($#ARGV < 8) {
-	print "usage: $P arch endian bits objdump objcopy cc ld nm rm mv is_module inputfile\n";
+if ($#ARGV < 6) {
+	print "usage: $P arch objdump objcopy cc ld nm rm mv inputfile\n";
 	print "version: $V\n";
 	exit(1);
 }
 
-my ($arch, $endian, $bits, $objdump, $objcopy, $cc,
-    $ld, $nm, $rm, $mv, $is_module, $inputfile) = @ARGV;
-
-# This file refers to mcount and shouldn't be ftraced, so lets' ignore it
-if ($inputfile eq "kernel/trace/ftrace.o") {
-    exit(0);
-}
+my ($arch, $bits, $objdump, $objcopy, $cc,
+    $ld, $nm, $rm, $mv, $inputfile) = @ARGV;
 
 # Acceptable sections to record.
 my %text_sections = (
      ".text" => 1,
-     ".sched.text" => 1,
-     ".spinlock.text" => 1,
-     ".irqentry.text" => 1,
 );
 
 $objdump = "objdump" if ((length $objdump) == 0);
@@ -137,13 +130,10 @@ my %weak;		# List of weak functions
 my %convert;		# List of local functions used that needs conversion
 
 my $type;
-my $nm_regex;		# Find the local functions (return function)
 my $section_regex;	# Find the start of a section
 my $function_regex;	# Find the name of a function
 			#    (return offset and func name)
 my $mcount_regex;	# Find the call site to mcount (return offset)
-my $alignment;		# The .align value to use for $mcount_section
-my $section_type;	# Section header plus possible alignment command
 
 if ($arch eq "x86") {
     if ($bits == 64) {
@@ -153,21 +143,11 @@ if ($arch eq "x86") {
     }
 }
 
-#
-# We base the defaults off of i386, the other archs may
-# feel free to change them in the below if statements.
-#
-$nm_regex = "^[0-9a-fA-F]+\\s+t\\s+(\\S+)";
-$section_regex = "Disassembly of section\\s+(\\S+):";
-$function_regex = "^([0-9a-fA-F]+)\\s+<(.*?)>:";
-$mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\smcount\$";
-$section_type = '@progbits';
-$type = ".long";
-
 if ($arch eq "x86_64") {
+    $section_regex = "Disassembly of section\\s+(\\S+):";
+    $function_regex = "^([0-9a-fA-F]+)\\s+<(.*?)>:";
     $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\smcount([+-]0x[0-9a-zA-Z]+)?\$";
     $type = ".quad";
-    $alignment = 8;
 
     # force flags for this arch
     $ld .= " -m elf_x86_64";
@@ -176,7 +156,10 @@ if ($arch eq "x86_64") {
     $cc .= " -m64";
 
 } elsif ($arch eq "i386") {
-    $alignment = 4;
+    $section_regex = "Disassembly of section\\s+(\\S+):";
+    $function_regex = "^([0-9a-fA-F]+)\\s+<(.*?)>:";
+    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\smcount\$";
+    $type = ".long";
 
     # force flags for this arch
     $ld .= " -m elf_i386";
@@ -184,119 +167,6 @@ if ($arch eq "x86_64") {
     $objcopy .= " -O elf32-i386";
     $cc .= " -m32";
 
-} elsif ($arch eq "s390" && $bits == 32) {
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):\\s*R_390_32\\s+_mcount\$";
-    $alignment = 4;
-    $ld .= " -m elf_s390";
-    $cc .= " -m31";
-
-} elsif ($arch eq "s390" && $bits == 64) {
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):\\s*R_390_(PC|PLT)32DBL\\s+_mcount\\+0x2\$";
-    $alignment = 8;
-    $type = ".quad";
-    $ld .= " -m elf64_s390";
-    $cc .= " -m64";
-
-} elsif ($arch eq "sh") {
-    $alignment = 2;
-
-    # force flags for this arch
-    $ld .= " -m shlelf_linux";
-    $objcopy .= " -O elf32-sh-linux";
-    $cc .= " -m32";
-
-} elsif ($arch eq "powerpc") {
-    $nm_regex = "^[0-9a-fA-F]+\\s+t\\s+(\\.?\\S+)";
-    $function_regex = "^([0-9a-fA-F]+)\\s+<(\\.?.*?)>:";
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s\\.?_mcount\$";
-
-    if ($bits == 64) {
-	$type = ".quad";
-    }
-
-} elsif ($arch eq "arm") {
-    $alignment = 2;
-    $section_type = '%progbits';
-
-} elsif ($arch eq "ia64") {
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s_mcount\$";
-    $type = "data8";
-
-    if ($is_module eq "0") {
-        $cc .= " -mconstant-gp";
-    }
-} elsif ($arch eq "sparc64") {
-    # In the objdump output there are giblets like:
-    # 0000000000000000 <igmp_net_exit-0x18>:
-    # As there's some data blobs that get emitted into the
-    # text section before the first instructions and the first
-    # real symbols.  We don't want to match that, so to combat
-    # this we use '\w' so we'll match just plain symbol names,
-    # and not those that also include hex offsets inside of the
-    # '<>' brackets.  Actually the generic function_regex setting
-    # could safely use this too.
-    $function_regex = "^([0-9a-fA-F]+)\\s+<(\\w*?)>:";
-
-    # Sparc64 calls '_mcount' instead of plain 'mcount'.
-    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s_mcount\$";
-
-    $alignment = 8;
-    $type = ".xword";
-    $ld .= " -m elf64_sparc";
-    $cc .= " -m64";
-    $objcopy .= " -O elf64-sparc";
-} elsif ($arch eq "mips") {
-    # To enable module support, we need to enable the -mlong-calls option
-    # of gcc for module, after using this option, we can not get the real
-    # offset of the calling to _mcount, but the offset of the lui
-    # instruction or the addiu one. herein, we record the address of the
-    # first one, and then we can replace this instruction by a branch
-    # instruction to jump over the profiling function to filter the
-    # indicated functions, or swith back to the lui instruction to trace
-    # them, which means dynamic tracing.
-    #
-    #       c:	3c030000 	lui	v1,0x0
-    #			c: R_MIPS_HI16	_mcount
-    #			c: R_MIPS_NONE	*ABS*
-    #			c: R_MIPS_NONE	*ABS*
-    #      10:	64630000 	daddiu	v1,v1,0
-    #			10: R_MIPS_LO16	_mcount
-    #			10: R_MIPS_NONE	*ABS*
-    #			10: R_MIPS_NONE	*ABS*
-    #      14:	03e0082d 	move	at,ra
-    #      18:	0060f809 	jalr	v1
-    #
-    # for the kernel:
-    #
-    #     10:   03e0082d        move    at,ra
-    #	  14:   0c000000        jal     0 <loongson_halt>
-    #                    14: R_MIPS_26   _mcount
-    #                    14: R_MIPS_NONE *ABS*
-    #                    14: R_MIPS_NONE *ABS*
-    #	 18:   00020021        nop
-    if ($is_module eq "0") {
-	    $mcount_regex = "^\\s*([0-9a-fA-F]+):.*\\s_mcount\$";
-    } else {
-	    $mcount_regex = "^\\s*([0-9a-fA-F]+): R_MIPS_HI16\\s+_mcount\$";
-    }
-    $objdump .= " -Melf-trad".$endian."mips ";
-
-    if ($endian eq "big") {
-	    $endian = " -EB ";
-	    $ld .= " -melf".$bits."btsmip";
-    } else {
-	    $endian = " -EL ";
-	    $ld .= " -melf".$bits."ltsmip";
-    }
-
-    $cc .= " -mno-abicalls -fno-pic -mabi=" . $bits . $endian;
-    $ld .= $endian;
-
-    if ($bits == 64) {
-	    $function_regex =
-		"^([0-9a-fA-F]+)\\s+<(.|[^\$]L.*?|\$[^L].*?|[^\$][^L].*?)>:";
-	    $type = ".dword";
-    }
 } else {
     die "Arch $arch is not supported with CONFIG_FTRACE_MCOUNT_RECORD";
 }
@@ -359,13 +229,14 @@ if (!$found_version) {
 	"\tDisabling local function references.\n";
 }
 
+
 #
 # Step 1: find all the local (static functions) and weak symbols.
 #        't' is local, 'w/W' is weak (we never use a weak function)
 #
 open (IN, "$nm $inputfile|") || die "error running $nm";
 while (<IN>) {
-    if (/$nm_regex/) {
+    if (/^[0-9a-fA-F]+\s+t\s+(\S+)/) {
 	$locals{$1} = 1;
     } elsif (/^[0-9a-fA-F]+\s+([wW])\s+(\S+)/) {
 	$weak{$2} = $1;
@@ -407,10 +278,6 @@ sub update_funcs
 	if (!$use_locals) {
 	    return;
 	}
-	# filter $LXXX tags
-	if ("$ref_func" =~ m/\$L/) {
-		return;
-	}
 	$convert{$ref_func} = 1;
     }
 
@@ -420,8 +287,7 @@ sub update_funcs
 	if (!$opened) {
 	    open(FILE, ">$mcount_s") || die "can't create $mcount_s\n";
 	    $opened = 1;
-	    print FILE "\t.section $mcount_section,\"a\",$section_type\n";
-	    print FILE "\t.align $alignment\n" if (defined($alignment));
+	    print FILE "\t.section $mcount_section,\"a\",\@progbits\n";
 	}
 	printf FILE "\t%s %s + %d\n", $type, $ref_func, $offsets[$i] - $offset;
     }
@@ -430,16 +296,13 @@ sub update_funcs
 #
 # Step 2: find the sections and mcount call sites
 #
-open(IN, "$objdump -hdr $inputfile|") || die "error running $objdump";
+open(IN, "$objdump -dr $inputfile|") || die "error running $objdump";
 
 my $text;
-
-my $read_headers = 1;
 
 while (<IN>) {
     # is it a section?
     if (/$section_regex/) {
-	$read_headers = 0;
 
 	# Only record text sections that we know are safe
 	if (defined($text_sections{$1})) {
@@ -448,7 +311,7 @@ while (<IN>) {
 	    $read_function = 0;
 	}
 	# print out any recorded offsets
-	update_funcs() if (defined($ref_func));
+	update_funcs() if ($text_found);
 
 	# reset all markers and arrays
 	$text_found = 0;
@@ -458,6 +321,7 @@ while (<IN>) {
     # section found, now is this a start of a function?
     } elsif ($read_function && /$function_regex/) {
 	$text_found = 1;
+	$offset = hex $1;
 	$text = $2;
 
 	# if this is either a local function or a weak function
@@ -466,30 +330,12 @@ while (<IN>) {
 	if (!defined($locals{$text}) && !defined($weak{$text})) {
 	    $ref_func = $text;
 	    $read_function = 0;
-	    $offset = hex $1;
 	} else {
 	    # if we already have a function, and this is weak, skip it
-	    if (!defined($ref_func) && !defined($weak{$text}) &&
-		 # PPC64 can have symbols that start with .L and
-		 # gcc considers these special. Don't use them!
-		 $text !~ /^\.L/) {
+	    if (!defined($ref_func) || !defined($weak{$text})) {
 		$ref_func = $text;
-		$offset = hex $1;
 	    }
 	}
-    } elsif ($read_headers && /$mcount_section/) {
-	#
-	# Somehow the make process can execute this script on an
-	# object twice. If it does, we would duplicate the mcount
-	# section and it will cause the function tracer self test
-	# to fail. Check if the mcount section exists, and if it does,
-	# warn and exit.
-	#
-	print STDERR "ERROR: $mcount_section already in $inputfile\n" .
-	    "\tThis may be an indication that your build is corrupted.\n" .
-	    "\tDelete $inputfile and try again. If the same object file\n" .
-	    "\tstill causes an issue, then disable CONFIG_DYNAMIC_FTRACE.\n";
-	exit(-1);
     }
 
     # is this a call site to mcount? If so, record it to print later
@@ -499,7 +345,7 @@ while (<IN>) {
 }
 
 # dump out anymore offsets that may have been found
-update_funcs() if (defined($ref_func));
+update_funcs() if ($text_found);
 
 # If we did not find any mcount callers, we are done (do nothing).
 if (!$opened) {

@@ -34,11 +34,12 @@
 
 #ifdef __KERNEL__
   #include <linux/version.h>
-  #include <linux/if_arp.h>
   #include <linux/if_pppox.h>
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK
   #include <net/netfilter/nf_conntrack.h>    /* protocol independent conntrack */
-#endif
+ #else
+  #include <linux/netfilter_ipv4/ip_conntrack.h>
+ #endif
 #endif  //end of __KERNEL__
 
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
@@ -58,16 +59,6 @@
  */
 #define PPA_ETH_ALEN                            ETH_ALEN
 
-/*! \def PPA_ETH_HLEN
-    \brief Macro that specifies the maximum length of an Ethernet MAC header.
- */
-#define PPA_ETH_HLEN                            ETH_HLEN
-
-/*! \def PPA_ETH_CRCLEN
-    \brief Macro that specifies the maximum length of an Ethernet CRC.
- */
-#define PPA_ETH_CRCLEN                          4
-
 /*! \def PPA_IF_NAME_SIZE
     \brief Macro that specifies the maximum size of one interface name
  */
@@ -86,7 +77,7 @@
 /*! \def PPA_USER
     \brief Macro that specifies the flag for the buffer type from User Space via ioctl
  */
-#define  PPA_USER                                       __user
+#define  PPA_USER                                       __user 
 
 /*
  *  definition for application layer
@@ -103,22 +94,7 @@
   #define IFNAMSIZ                              16
 #endif
 
-#define NIPQUAD(addr) \
-    ((unsigned char *)&addr)[0], \
-    ((unsigned char *)&addr)[1], \
-    ((unsigned char *)&addr)[2], \
-    ((unsigned char *)&addr)[3]
 
-#undef NIP6
-#define NIP6(addr) \
-         ntohs(((unsigned short *)addr)[0]), \
-         ntohs(((unsigned short *)addr)[1]), \
-         ntohs(((unsigned short *)addr)[2]), \
-         ntohs(((unsigned short *)addr)[3]), \
-         ntohs(((unsigned short *)addr)[4]), \
-         ntohs(((unsigned short *)addr)[5]), \
-         ntohs(((unsigned short *)addr)[6]), \
-         ntohs(((unsigned short *)addr)[7])
 
 /*
  * ####################################
@@ -130,7 +106,7 @@
  *  data type for application layer
  */
 #ifndef __KERNEL__
-/*!
+/*! 
     \brief This is the unsigned char 32-bit data type.
 */
   typedef unsigned long         uint32_t;
@@ -140,40 +116,33 @@
 */
   typedef unsigned short        uint16_t;
 
-/*!
+/*! 
     \brief This is the unsigned char 8-bit data type.
 */
   typedef unsigned char         uint8_t;
-
-/*!
-    \brief This is the unsigned char 64-bit data type.
-*/
-  typedef unsigned long long        uint64_t;
 
 #endif
 
 /*
  *  data type for API
  */
-/*!
+/*! 
     \brief  Pointer to interface name
 */
 typedef char                    PPA_IFNAME;
-/*!
-    \brief  This is the data structure holding the IP address. It helps to provide future compatibility for IPv6 support.
+/*! 
+    \brief  This is the data structure holding the IP address. It helps to provide future compatibility for IPv6 support. 
               Currently it only supports IPv4.
 
 */
 typedef uint32_t                IPADDR;
 
-/*!
+/*! 
     \brief Union of PPA network address
  */
   typedef union {
-	uint32_t ip;        /*!< the storage buffer for ipv4 */
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE
-	uint32_t ip6[4];    /*!< the storage buffer for ipv6 */
-#endif
+	uint32_t ip;
+	uint32_t ip6[4];
   }PPA_IPADDR;
 
 #ifdef __KERNEL__
@@ -184,30 +153,29 @@ typedef uint32_t                IPADDR;
   typedef struct sk_buff        PPA_BUF;
 
 /*!
-    \brief  Stateful Packet inspection / connection tracking session data structure.
+    \brief  Stateful Packet inspection / connection tracking session data structure. 
             A packet is classified to such a session by SPI/NAT infrastructure.
             In Linux, this is defined to the Linux ip_conntrack/nf_conntrack structure.
 */
-
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK
   typedef struct nf_conn        PPA_SESSION;
  #else
   typedef struct ip_conntrack   PPA_SESSION;
  #endif
 
 
-/*!
+/*! 
     \brief Macro that specifies PPA network interface data structure
  */
   typedef struct net_device     PPA_NETIF;
 
- /*!
+ /*! 
     \brief Macro that specifies PPA network interface status structure
  */
   typedef struct net_device_stats     PPA_NETIF_STATS;
 
 
-/*!
+/*! 
     \brief This is the data structure for the PPA ATM VC structure. In Linux, this is defined to the Linux atm_vcc structure
  */
   typedef struct atm_vcc        PPA_VCC;
@@ -252,17 +220,17 @@ typedef uint32_t                IPADDR;
 
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
 /*!
-    \brief  PPA POWER MANAGEMENT RETURN VALUE.
+    \brief  PPA POWER MANAGEMENT RETURN VALUE. 
 */
   typedef IFX_PMCU_STATE_t PPA_PWM_STATE_t;
 
 /*!
-    \brief  PPA POWER MANAGEMENT RETURN VALUE.
+    \brief  PPA POWER MANAGEMENT RETURN VALUE. 
 */
   typedef IFX_PMCU_RETURN_t   PPA_PWM_RETURN_t;
-
+  
 /*!
-    \brief  PPA POWER MANAGEMENT MODUE STATE VALUE.
+    \brief  PPA POWER MANAGEMENT MODUE STATE VALUE. 
 */
   typedef IFX_PMCU_MODULE_STATE_t   PPA_PWM_MODULE_STATE_t;
 #endif //end of CONFIG_IFX_PMCU
@@ -293,9 +261,9 @@ typedef uint32_t                IPADDR;
    \param[in] p_type Pointer to hardware type
    \param[in] p_if Pointer interface
    \param[in] p_mode Pointer mode
-   \param[in] p_major Pointer major version number
+   \param[in] p_major Pointer major version number 
    \param[in] p_mid   Pointer to min version number
-   \param[in] p_minor Pointer to minor version number
+   \param[in] p_minor Pointer to minor version number    
    \note Provide anything required to put in remark section.
 */
   void ppa_get_stack_al_id(uint32_t *p_family,
@@ -306,119 +274,107 @@ typedef uint32_t                IPADDR;
                            uint32_t *p_mid,
                            uint32_t *p_minor);
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 /*! \brief   Get the PPA session according to PPA_BUF
    \param[in] ppa_buf Pointer to the packet buffer.
    \return returns the PPA session pointer if found, otherwise return NULL
 */
   PPA_SESSION *ppa_get_session(PPA_BUF *ppa_buf);
-#endif
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 
-/*! \brief   Get the PPA buffer network protocol header.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer network protocol header.            
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the network header.
    \note Provide anything required to put in remark section.
 */
   uint8_t *skb_network_header(const PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer transport protocol header.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer transport protocol header.            
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the transport protocol header.
    \note Provide anything required to put in remark section.
 */
-//  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
+  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer MAC header.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer MAC header.            
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the MAC header.
    \note Provide anything required to put in remark section.
 */
   uint8_t *skb_mac_header(const PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv6 packet's header.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv6 packet's header.             
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the IPv6 header structure.
    \note Provide anything required to put in remark section.
 */
   struct ipv6hdr *ipv6_hdr(const PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv4 packet's header.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv4 packet's header.             
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the IPv4 header structure.
    \note Provide anything required to put in remark section.
 */
   struct iphdr *ip_hdr(const PPA_BUF *ppa_buf);
 
-/*! \brief   Returns if the IPv4 address is an IPv4 multicast packet.
-   \param[in]  addr IPv4 address value.
-   \return   This function returns the one of the following values: \n
-                           - IFX_TRUE if the packet is a IPv4 multicast packet. \n
-                           - IFX_FALSE otherwise. \n
-   \note Provide anything required to put in remark section.
-*/
-  uint32_t ipv4_is_multicast(uint32_t addr);
-
-
-#endif /*LINUX_VERSION_CODE < KERNEL_VERSION(2,6,22)*/
+#endif /*LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)*/
 
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
 
 
-/*! \brief   Get the PPA buffer IPv6 transport protocol.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv6 transport protocol.              
+   \param[in]  buf Pointer to the packet buffer.
    \return transport protocol value.
    \note Provide anything required to put in remark section.
 */
   uint8_t ppa_get_ipv6_l4_proto(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv6 packet's Type of Service value.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv6 packet's Type of Service value.              
+   \param[in]  buf Pointer to the packet buffer.
    \return Type of Service value.
    \note Provide anything required to put in remark section.
 */
   uint8_t ppa_get_ipv6_tos(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv6 packet's source IP address.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv6 packet's source IP address.              
+   \param[in]  buf Pointer to the packet buffer.
    \return source IP address value.
    \note Provide anything required to put in remark section.
 */
   PPA_IPADDR ppa_get_ipv6_saddr(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv6 packet's destination IP address.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv6 packet's destination IP address.              
+   \param[in]  buf Pointer to the packet buffer.
    \return destination IP address value.
    \note Provide anything required to put in remark section.
 */
   PPA_IPADDR ppa_get_ipv6_daddr(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 multicast packet.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 multicast packet.    
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv6 multicast packet. \n
-                           - IFX_FALSE otherwise. \n
+                           - IFX_FALSE otherwise. \n 
    \note Provide anything required to put in remark section.
 */
   int32_t ppa_is_ipv6_multicast(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 fragment packet.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 fragment packet.    
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv6 fragment packet. \n
-                           - IFX_FALSE otherwise. \n
+                           - IFX_FALSE otherwise. \n 
    \note Provide anything required to put in remark section.
 */
   uint32_t ppa_is_ipv6_fragment(PPA_BUF *ppa_buf);
@@ -426,8 +382,8 @@ typedef uint32_t                IPADDR;
 #endif /*CONFIG_IFX_PPA_IPv6_ENABLE*/
 
 
-/*! \brief   return the judgement of IPv6 packet type check.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   return the judgement of IPv6 packet type check.             
+   \param[in]  buf Pointer to the packet buffer.
    \return   The function returns one of the following. \n
                      - IFX_TRUE, if the packet is an IPv6 packet. \n
                      - IFX_FALSE, if the packet is not an IPv6 packet.
@@ -436,79 +392,79 @@ typedef uint32_t                IPADDR;
   uint8_t ppa_is_pkt_ipv6(const PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv4 packet's transport protocol value.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv4 packet's transport protocol value.              
+   \param[in]  buf Pointer to the packet buffer.
    \return transport protocol value.
    \note Provide anything required to put in remark section.
 */
   uint8_t ppa_get_ip_l4_proto(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv4 packet's Type of Service value.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv4 packet's Type of Service value.              
+   \param[in]  buf Pointer to the packet buffer.
    \return Type of Service value.
    \note Provide anything required to put in remark section.
 */
   uint8_t ppa_get_ip_tos(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv4 packet's source IP address.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv4 packet's source IP address.              
+   \param[in]  buf Pointer to the packet buffer.
    \return source IP address value.
    \note Provide anything required to put in remark section.
 */
   PPA_IPADDR ppa_get_ip_saddr(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Get the PPA buffer IPv4 packet's destination IP address.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Get the PPA buffer IPv4 packet's destination IP address.              
+   \param[in]  buf Pointer to the packet buffer.
    \return destination IP address value.
    \note Provide anything required to put in remark section.
 */
   PPA_IPADDR ppa_get_ip_daddr(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 multicast packet.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 multicast packet.    
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv4 multicast packet. \n
-                           - IFX_FALSE otherwise. \n
+                           - IFX_FALSE otherwise. \n 
    \note Provide anything required to put in remark section.
 */
   int32_t ppa_is_ip_multicast(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 fragment packet.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 fragment packet.    
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv4 fragment packet. \n
-                           - IFX_FALSE otherwise. \n
+                           - IFX_FALSE otherwise. \n 
    \note Provide anything required to put in remark section.
 */
+
   uint32_t ppa_is_ip_fragment(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Turn the given IP to string and put it to the given buffer.
-   \param[in]  ppa_ip the source ip address
-   \param[in]  flag the flag of ipv6 or ipv4: 1--ipv6, 0-ipv4
-   \param[out] strbuf contains the string format of IP ( the storage buffer should be allocated before calling the api).
+/*! \brief   Turn the given IP to string and put it to the given buffer.    
+   \param[in]  IP address, flag indicats whether it's IPv6 address.
+   \param[out] buffer contains the string format of IP.
    \return   return the point to the given buffer.
    \note Provide anything required to put in remark section.
 */
   int8_t *ppa_get_pkt_ip_string(PPA_IPADDR ppa_ip, uint32_t flag, int8_t *strbuf);
 
 
-/*! \brief   Turn the given MAC address to string and put it to the given buffer.
-   \param[in]  *mac point to MAC address buffer.
-   \param[out] *strbuf contains the string format of MAC.
+/*! \brief   Turn the given MAC address to string and put it to the given buffer.    
+   \param[in]  point to MAC address buffer.
+   \param[out] buffer contains the string format of MAC.
    \return   return the point to the given buffer.
    \note Provide anything required to put in remark section.
 */
   int8_t *ppa_get_pkt_mac_string(uint8_t *mac, int8_t *strbuf);
 
 
-/*! \brief   return the length of IP address.
-   \param[in]  ppa_buf Pointer to the packet buffer.
+/*! \brief   return the length of IP address.    
+   \param[in]  buf Pointer to the packet buffer.
    \return   return the number of bytes of the length of IP address.
    \note Provide anything required to put in remark section.
 */
@@ -516,62 +472,62 @@ typedef uint32_t                IPADDR;
 
 
 
-/*! \brief   Get the PPA buffer IP protocol
+/*! \brief   Get the PPA buffer IP protocol             
    \param[in]  buf Pointer to the packet buffer.
-   \return The return value can be IP protocol value between 0-255. A value of 0
+   \return The return value can be IP protocol value between 0-255. A value of 0 
    \note Provide anything required to put in remark section.
 */
   uint8_t ppa_get_pkt_ip_proto(PPA_BUF *buf);
 
 
 
-/*! \brief   Get the PPA buffer IP Type of Service field.
+/*! \brief   Get the PPA buffer IP Type of Service field.             
    \param[in]  buf Pointer to the packet buffer.
-   \return  The return value is IP header ToS value.
-   \note
+   \return  The return value is IP header ToS value. 
+   \note 
 */
   uint8_t ppa_get_pkt_ip_tos(PPA_BUF *buf);
 
 
 
-/*! \brief   Returns source IP address of the packet.
+/*! \brief   Returns source IP address of the packet.             
    \param[in]  buf Pointer to the Packet buffer.
-   \return  The Source IP address of the packet.
-   \note
+   \return  The Source IP address of the packet. 
+   \note 
 */
   PPA_IPADDR ppa_get_pkt_src_ip(PPA_BUF *buf);
 
 
 
-/*! \brief   Will return source IP address of a packet, it is enhancement of ppa_get_pkt_src_ip in the sense that it can be. nvoked from both Layer 2 and Layer 3. If the source IP address it multicast one it will return 0.
+/*! \brief   Will return source IP address of a packet, it is enhancement of ppa_get_pkt_src_ip in the sense that it can be. nvoked from both Layer 2 and Layer 3. If the source IP address it multicast one it will return 0.             
    \param[in]  buf Pointer to the packet buffer.
-   \return  The Source IP address of the packet.
-   \note
+   \return  The Source IP address of the packet. 
+   \note 
 */
   IPADDR ppa_get_pkt_src_ip2(PPA_BUF *buf);
 
 
 
-/*! \brief   Returns destination IP address of the packet.
+/*! \brief   Returns destination IP address of the packet.             
    \param[in]  buf Pointer to the packet buffer.
-   \return  The Destination IP address of the packet..
-   \note
+   \return  The Destination IP address of the packet.. 
+   \note 
 */
   PPA_IPADDR ppa_get_pkt_dst_ip(PPA_BUF *buf);
 
 
-/*! \brief   Returns source TCP/UDP port of the IP packet.
+/*! \brief   Returns source TCP/UDP port of the IP packet.  
    \param[in]  ppa_buf Pointer to the packet buffer.
    \return TCP/UDP Source Port of the packet.
-   \note
+   \note 
 */
   uint16_t ppa_get_pkt_src_port(PPA_BUF *ppa_buf);
 
 
-/*! \brief   Returns destination TCP/UDP port of the packet.
+/*! \brief   Returns destination TCP/UDP port of the packet.  
    \param[in]  ppa_buf Pointer to the PPA packet buffer.
    \return TCP/UDP Destination Port of the packet.
-   \note
+   \note 
 */
   uint16_t ppa_get_pkt_dst_port(PPA_BUF *ppa_buf);
 
@@ -621,15 +577,7 @@ typedef uint32_t                IPADDR;
 */
 uint32_t ppa_get_pkt_priority(PPA_BUF *ppa_buf);
 
-/*! \brief   set new skb priority of the packet: for test purpose only
-   \param[in]  ppa_buf Pointer to the PPA packet buffer.
-    \param[in]  new_pri new skb priority value
-   \return new priority if sucessful. otherwise return -1;
-*/
-uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri);
-
-
-/*!
+/*! 
    \brief   get ppoe  mac address and session id
    \param[in]  netif Pointer to pppoe network interface.
    \param[out] *pa Pointer to pppoe addres.
@@ -646,9 +594,9 @@ uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri);
    \param[in]  netif Pointer network interface structure.
    \return  The return value can be any one of the following:\n
                      - Non-zero value is PPPoE Session Id
-                     - Zero indicates no valid PPPoE session.
-   \note
-*/
+                     - Zero indicates no valid PPPoE session. 
+   \note   
+*/ 
 __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
 
 
@@ -657,18 +605,18 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
    \return  The return value can be any one of the following:\n
                      - Non-zero value is PPPoE Session Id. \n
                      - Zero indicates no valid PPPoE session i.e. not a PPPoE session packet.
-   \note
+   \note   
 */
   __u16 ppa_get_pkt_pppoe_session_id(PPA_BUF *ppa_buf);
 
 
 /*! \brief   get the pppoe's sub ethernet interface name
-   \param[in]  netif Pointer to ppp network interface
-   \param[out] pppoe_eth_ifname Provide buffer to store its sub ethernet interface name
+   \param[in]  netif Pointer to ppp network interface 
+   \param[out] pppoe_eth_ifname Provide buffer to store its sub ethernet interface name    
    \return  The return value can be any one of the following:\n
                      - Non-zero fail to get its sub ethernet interface name \n
                      - Zero indicates succeed
-   \note
+   \note   
 */
   int32_t ppa_pppoe_get_eth_netif(PPA_NETIF *netif, PPA_IFNAME pppoe_eth_ifname[PPA_IF_NAME_SIZE]);
 
@@ -681,7 +629,7 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
    \return  The return value can be any one of the following:\n
                    - IFX_SUCCESS, if PPPoE physical address retrieved ok
                    - IFX_FAILURE, on error
-   \note
+   \note   
 */
   int32_t ppa_pppoe_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy_ifname[PPA_IF_NAME_SIZE]);
 
@@ -715,17 +663,16 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
   int32_t ppa_pppoe_get_dst_mac(PPA_NETIF *netif , uint8_t mac[PPA_ETH_ALEN]);
 
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 /*! \brief   This function returns the destination MAC address to be used in the Ethernet frame when transmitted out of the router.
    \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  p_session Pointer to the NAT connection tracking session to which the packet belongs. This parameter may not be required in the function implementation, for eg. on Linux 2.4 adaptation.
    \param[out] mac The destination MAC address for the specific packet is copied into this field.
    \return  The return value can be any one of the following: \n
                    - IFX_SUCCESS, if destination MAC address is retrieved ok \n
                    - IFX_FAILURE, on error
-   \note
+   \note   
 */
-  int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN]);
-#endif
+  int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PPA_ETH_ALEN]);
 
 
 
@@ -742,7 +689,7 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
 /*! \brief   This function releases the reference to a PPA_NETIF structure obtained through the function ppa_get_netif.
    \param[in]  netif Pointer to the netif structure.
    \return   No return value.
-   \note
+   \note  
 */
   void ppa_put_netif(PPA_NETIF *netif);
 
@@ -763,24 +710,24 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
    \return The return value can be any one of the following: \n
                          - Pointer to interface name, on success. \n
                          - NULL on error.
-   \note
+   \note 
 */
  PPA_IFNAME *ppa_get_netif_name(PPA_NETIF *netif);
 
 
 
-
+  
  /*! \brief   Returns true if both the netif structure points to same physical interface.
    \param[in]  netif1  Pointer to the first network interface structure.
    \param[in]  netif2  Pointer to the second network interface structure.
    \return   Valid values are below. \n
                        - IFX_TRUE, if netif1 is same as netif2 interface \n
                        - IFX_FALSE, if interface are not equal \n
-   \note
+   \note 
 */
 uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 
-
+ 
 
 
  /*! \brief   This function returns if the Network interface structure pointer corresponds to the interface name specified.
@@ -808,7 +755,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 
 
 
-/*! \brief   Get the Physical or underlying Interface for the interface specified by netif or ifname pointers. If netif is specified, it is used for the lookup, else ifname is used.
+/*! \brief   Get the Physical or underlying Interface for the interface specified by netif or ifname pointers. If netif is specified, it is used for the lookup, else ifname is used.   
    \param[in]  netif  Pointer to the network interface structure for which physical interface needs to be determined.
    \param[in]  ifname  Pointer to the network interface name for which physical interface needs to be determined.
    \param[in] phy_ifname  Interface name buffer in which the Physical interface name is copied by the function.
@@ -828,7 +775,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   The function returns one of the following. \n
                      - IFX_TRUE, if the interface exist. \n
                      - IFX_FALSE, if the interface doesn't exist.
-   \note
+   \note 
 */
   int32_t ppa_get_underlying_vlan_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME vlan_ifname[PPA_IF_NAME_SIZE]);
 
@@ -840,7 +787,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the following values. \n
                       - IFX_SUCCESS, if the VLAN interface exist. \n
                       - IFX_FALSE, if the interface is does not exist.
-   \note
+   \note 
 */
   int32_t ppa_if_is_vlan_if(PPA_NETIF *netif, PPA_IFNAME *ifname);
 
@@ -853,7 +800,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the following values. \n
                      - IFX_TRUE, if the interface is a VLAN interface \n
                      - IFX_FAILURE, if the interface is not a VLAN interface
-   \note
+   \note 
 */
   int32_t ppa_vlan_get_underlying_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy_ifname[PPA_IF_NAME_SIZE]);
 
@@ -863,11 +810,11 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 /*! \brief   This function returns the physical or underlying interface (Ethernet-like) for a pseudo VLAN interface specified by netif structure or interface name.
    \param[in]  netif  Pointer to the VLAN network interface structure.
    \param[in]  ifname  Pointer to the VLAN interface name for which underlying interface is to be determined.
-   \param[out] phy_ifname  Buffer where the physical/underlying interface is copied by the function for the VLAN interface.
+   \param[out] phy_ifname  Buffer where the physical/underlying interface is copied by the function for the VLAN interface. 
    \return   This function returns the following values. \n
                        - IFX_SUCCESS, if the VLAN interface exist \n
                        - IFX_FAILURE, if the interface is does not exist\n
-   \note
+   \note 
 */
   int32_t ppa_vlan_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy_ifname[PPA_IF_NAME_SIZE]);
 
@@ -876,7 +823,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 /*! \brief   This function returns the VLAN Id and tag info for a VLAN interface specified by netif. This includes the VLAN tag, 802.1P bits and the CFI bit. The caller will first determine if the network interface is a VLAN  interface before invoking this function.
    \param[in]  netif  Pointer to the network interface structure for which VLANId is to be returned.
    \return   This function returns the VLAN TCI (Tag control information).
-   \note
+   \note 
 */
   uint32_t ppa_get_vlan_id(PPA_NETIF *netif);
 
@@ -886,7 +833,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
 /*! \brief   This function returns the TCI including priority and VLAN Id for a PPA buffer pointer by buf.
    \param[in]  buf  Pointer to PPA buffer.
    \return   This function returns the VLAN TCI (Tag control information).
-   \note
+   \note 
 */
  uint32_t ppa_get_vlan_tag(PPA_BUF *buf);
 
@@ -898,7 +845,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the one of the following values: \n
                     - IFX_TRUE, if the network interface is enslaved to a bridge. \n
                     - IFX_FALSE, if the network interface is not enslaved to a bridge.
-   \note
+   \note 
 */
   int32_t ppa_is_netif_bridged(PPA_IFNAME *ifname, PPA_NETIF *netif);
 
@@ -913,7 +860,7 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the one of the following values: \n
                     - IFX_TRUE, if the network interface is a bridge interface/port. \n
                     - IFX_FALSE, if the network interface is not a bridge interface/port.
-   \note
+   \note 
 */
   int32_t ppa_if_is_br_if(PPA_NETIF *netif, PPA_IFNAME *ifname);
 
@@ -923,9 +870,9 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \param[in]  buf  Pointer to the packet buffer for the frame which has to be bridged (forwarded at Layer-2).
    \param[out] p_netif  Pointer to the bridge member network interface structure to which the packet needs to be forwarded.
    \return   This function returns the one of the following values: \n
-                    - IFX_SUCCESS, if the lookup is successful in the bridge forwarding database. \n
+                    - IFX_SUCCESS, if the lookup is successful in the bridge forwarding database. \n 
                     - IFX_FAILURE, if the lookup is not successful.\n
-   \note
+   \note 
 */
   int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *buf, PPA_NETIF **p_netif);
 
@@ -937,8 +884,8 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \param[out] p_netif  Pointer to the bridge member network interface structure to which the packet needs to be forwarded.
    \return   This function returns the one of the following values: \n
                        - IFX_SUCCESS, if the lookup is successful in the bridge forwarding database. \n
-                       - IFX_FAILURE, if the lookup is not successful.
-\note
+                       - IFX_FAILURE, if the lookup is not successful.   
+\note 
 */
   int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN], PPA_NETIF **p_netif);
 
@@ -949,10 +896,10 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the one of the following values: \n
                          - IFX_SUCCESS, if the VCC structure is found for the EoATM interface \n
                          - IFX_FAILURE, on error
-\note
+\note 
 */
   int32_t ppa_br2684_get_vcc(PPA_NETIF *netif, PPA_VCC **pvcc);
-
+  
 
 
 
@@ -962,17 +909,17 @@ uint32_t ppa_is_netif_equal(PPA_NETIF *netif1, PPA_NETIF *netif2);
    \return   This function returns the one of the following values: \n
                        - IFX_TRUE, if the interface is an EoATM interface. \n
                        - IFX_FALSE, if the interface is not an EoATM interface. \n
-\note
-*/
+\note 
+*/ 
 int32_t ppa_if_is_br2684(PPA_NETIF *netif, PPA_IFNAME *ifname);
-
+  
 /*! \brief   This function checks if the interface specified by netif or ifname pointers is bridged or routed encapsulaton.
    \param[in] netif   Pointer to the network interface structure for the check is to be performed.
    \param[in] ifname  Pointer to the interface name for which the check is to be performed.
    \return   This function returns the one of the following values: \n
                        - IFX_SUCCESS,  Interface is enabled with IP encapsulation. \n
-                       - IFX_FAILURE, Error.
-\note
+                       - IFX_FAILURE, Error.   
+\note 
 */
 int32_t ppa_if_is_ipoa(PPA_NETIF *netif, PPA_IFNAME *ifname);
 
@@ -984,13 +931,13 @@ int32_t ppa_if_is_ipoa(PPA_NETIF *netif, PPA_IFNAME *ifname);
    \return   This function returns the one of the following values: \n
                          - IFX_SUCCESS, if the VCC structure is found for the PPPoATM interface. \n
                          - IFX_FAILURE, on error.
-\note
-*/
+\note 
+*/  
 int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   check whether it is a pppoa session.
-   \param[in] netif   Pointer to the interface's netif
+   \param[in] netif   Pointer to the interface's netif 
    \param[in] ifname   Pointer to interface name
    \return   This function returns the one of the following values: \n
                      - IFX_TRUE if the two session pointers are the same. \n
@@ -1000,15 +947,13 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
   int32_t ppa_if_is_pppoa(PPA_NETIF *netif, PPA_IFNAME *ifname);
 
 
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 /*! \brief   Returns true if the two sessions are the same.
    \param[in] p_session1   Pointer to the PPA session 1.
    \param[in] p_session2   Pointer to the PPA session 2.
    \return   This function returns the one of the following values: \n
                      - IFX_TRUE if the two session pointers are the same. \n
                      - IFX_FALSE if the two session pointers point to different sessions. \n
-\note
+\note 
 */
   uint32_t ppa_is_session_equal(PPA_SESSION *p_session1, PPA_SESSION *p_session2);
 
@@ -1026,20 +971,19 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Is the PPA session pointing to a special session which needs "slow path" handling due to protocol processing requirements of connection tracking, NAT or by any other criteria. Examples are  FTP control session, SIP signalling session etc.The API can check the session based on either a PPA buffer pointer or a PPA session pointer.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \param[in] p_session  Pointer to the PPA Session.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the session is a special session. \n
-                           - IFX_FALSE otherwise\note. \n
+                           - IFX_FALSE otherwise\note. \n 
    \note
 */
   uint32_t ppa_check_is_special_session(PPA_BUF *ppa_buf, PPA_SESSION *p_session);
 
-#endif
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is a fragmented IP datagram.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                       - IFX_TRUE if packet is fragment of an IP datagram. \n
                       - IFX_FALSE if the packet is a non-fragmented IP datagram. \n
@@ -1050,7 +994,7 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is addressed to the host (i.e. terminated inside the router).
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                       - IFX_TRUE if packet is addressed to host, i.e. for host output. \n
                       - IFX_FALSE if the packet is to be forwarded out of the router. \n
@@ -1061,10 +1005,10 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is a broadcast packet.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                        - IFX_TRUE if packet is a broadcast packet. \n
-                       - IFX_FALSE if the packet is not a broadcast packet. \n
+                       - IFX_FALSE if the packet is not a broadcast packet. \n 
   \note
 */
   int32_t ppa_is_pkt_broadcast(PPA_BUF *ppa_buf);
@@ -1072,10 +1016,10 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is a multicast packet.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is a multicast packet. \n
-                           - IFX_FALSE otherwise. \n
+                           - IFX_FALSE otherwise. \n 
   \note
 */
   int32_t ppa_is_pkt_multicast(PPA_BUF *ppa_buf);
@@ -1083,10 +1027,10 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is a loopback packet, i.e. output to a loopback interface in the router (and not transmitted out of the router external interfaces).
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if packet is a loopback packet.  \n
-                           - IFX_FALSE if the packet is not a loopback packet \n
+                           - IFX_FALSE if the packet is not a loopback packet \n 
    \note
 */
   int32_t ppa_is_pkt_loopback(PPA_BUF *ppa_buf);
@@ -1094,7 +1038,7 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is for local delivery, i.e. ingress packet delivered to Layer-4 and above)..
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                       - IFX_TRUE if packet is for local delivery to Layer-4 and above. \n
                       - IFX_FALSE if the packet is not a local delivery packet. \n
@@ -1105,7 +1049,7 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
  /*! \brief   Returns if the packet pointed to by ppa_buf is routed, i.e. forwarded at IP layer.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                          - IFX_TRUE if packet is forwarded at IP layer. \n
                          - IFX_FALSE if the packet is not forwarded at IP layer \n
@@ -1116,7 +1060,7 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is multicast routed.
-   \param[in] ppa_buf    Pointer to the PPA Buffer.
+   \param[in] ppa_buf    Pointer to the PPA Buffer. 
    \return   This function returns the one of the following values: \n
                         - IFX_TRUE if packet is multicast forwarded at IP layer. \n
                         - IFX_FALSE if the packet is not multicast forwarded at IP layer. \n
@@ -1126,7 +1070,6 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
   
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
  /*! \brief   Returns true if tcp connection state is established for a PPA session.
    \param[in] p_session  Pointer to ppa connection tracking session data structure. 
    \return   This function returns the one of the following values: \n
@@ -1145,12 +1088,11 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
    \note
 */
  int32_t ppa_is_tcp_open(PPA_SESSION *p_session);
-#endif
 
 
 
 /*! \brief   Initialize a lock for synchronization.
-    \param[in] p_lock  Pointer to the PPA lock variable which is allocated by the caller.
+    \param[in] p_lock  Pointer to the PPA lock variable which is allocated by the caller. 
     \return   This function returns the one of the following values: \n
                       - IFX_SUCCESS, if PPA Lock initialization is success. \n
                       - IFX_FAILURE, if the PPA Lock initialization fails.  \n
@@ -1159,7 +1101,7 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
   int32_t ppa_lock_init(PPA_LOCK *p_lock);
 
 /*! \brief   Get or Acquire a PPA lock for synchronization.
-    \param[in] p_lock  Pointer to the PPA lock variable which has been already initialized by the caller.
+    \param[in] p_lock  Pointer to the PPA lock variable which has been already initialized by the caller. 
     \return   No value returned.
     \note
 */
@@ -1167,23 +1109,23 @@ int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc);
 
 
 /*! \brief   Release a PPA Lock acquired for synchronization.
-    \param[in] p_lock  Pointer to the PPA lock variable which is to be released by the caller..
-    \return    No valure returned.
+    \param[in] p_lock  Pointer to the PPA lock variable which is to be released by the caller.. 
+    \return    No valure returned.   
     \note
 */
   void ppa_lock_release(PPA_LOCK *p_lock);
 
 
 /*! \brief   Destroy a PPA lock created with the ppa_lock_init API
-    \param[in] p_lock  Pointer to the PPA lock variable which is allocated by the caller.
-    \return   No valure returned.
+    \param[in] p_lock  Pointer to the PPA lock variable which is allocated by the caller. 
+    \return   No valure returned.   
     \note
 */
   void ppa_lock_destroy(PPA_LOCK *p_lock);
 
 
-/*! \brief   Disable interrupt processing to protect certain PPA critical regions and save current interrupt state to a global variable in the AL.
-    \return   No valure returned.
+/*! \brief   Disable interrupt processing to protect certain PPA critical regions and save current interrupt state to a global variable in the AL.  
+    \return   No valure returned.   
     \note
 */
 uint32_t ppa_disable_int(void);
@@ -1191,67 +1133,67 @@ uint32_t ppa_disable_int(void);
 
 /*! \brief   Enable interrupt processing to protect certain PPA critical regions. This must actually restore interrupt status from the last ppa_disable_int call.
     \param[in]  flag   Interrupt status flag.
-    \return   No valure returned.
+    \return   No valure returned.   
     \note
 */
 void ppa_enable_int(uint32_t flag);
 
-
+  
 /*! \brief   This function dynamically allocates memory for PPA use.
     \param[in]  size   Specifies the number of bytes to be allocated.
     \return  The return value is one of the following: \n
                     - Non-NULL value, if memory allocation is successful. \n
-                    - NULL, if the PPA Lock initialization fails.  \n
+                    - NULL, if the PPA Lock initialization fails.  \n   
     \note
 */
   void *ppa_malloc(uint32_t size);
-
+  
 /*! \brief   This function frees dynamically allocated memory.
-    \param[in] buff Pointer to buffer allocated by ppa_malloc routine, which needs to be freed.
+    \param[in] buff Pointer to buffer allocated by ppa_malloc routine, which needs to be freed.   
     \return   The return value is one of the following: \n
                            - IFX_SUCCESS, if memory free is successful. \n
-                           - IFX_FAILURE, if the memory free operation fails. \n
+                           - IFX_FAILURE, if the memory free operation fails. \n   
     \note
 */
   int32_t ppa_free(void *buff);
 
-
-
+  
+  
   /*! \brief   This function dynamically allocates memory for a cache of objects of a fixed size for PPA use.
     \param[in] name   Specifies the name of the memory cache as a string.
     \param[in]  size    Specifies the object size in bytes for the memory cache to be created.
     \param[out] pp_cache  Pointer to pointer to the memory cache to be created. *pp_cache is set by the function.
     \return   The return value is one of the following: \n
                            - IFX_SUCCESS value, if memory cache creation is successful. \n
-                           - IFX_FAILURE, if the memory cache creation fails. \n
+                           - IFX_FAILURE, if the memory cache creation fails. \n   
     \note
 */int32_t ppa_mem_cache_create(const char *name, uint32_t size, PPA_MEM_CACHE **pp_cache);
-
-
+  
+  
   /*! \brief   This function frees (or destroys) dynamically created memory cache using ppa_mem_cache_create API.
-    \param[in] p_cache  Pointer to memory cache created by ppa_mem_cache_create routine, which needs to be destroyed.
+    \param[in] p_cache  Pointer to memory cache created by ppa_mem_cache_create routine, which needs to be destroyed.   
     \return   The return value is one of the following: \n
                            - IFX_SUCCESS, if memory cache is destroyed. \n
-                           - IFX_FAILURE, if the memory cache free operation fails \n
+                           - IFX_FAILURE, if the memory cache free operation fails \n   
     \note
 */
 int32_t ppa_mem_cache_destroy(PPA_MEM_CACHE *p_cache);
-
-
+  
+  
 /*! \brief   This function allocates a memory cache object from the specified memory cache created using ppa_mem_cache_create API.
-    \param[in] p_cache Pointer to memory cache created by ppa_mem_cache_create routine, to which an object needs to be freed.
-    \return   No return value.
+    \param[in] p_cache Pointer to memory cache created by ppa_mem_cache_create routine, to which an object needs to be freed.   
+    \return   No return value.    
     \note
 */
   void *ppa_mem_cache_alloc(PPA_MEM_CACHE *p_cache);
-
-
+  
+  
 /*! \brief   This function frees (or returns) allocated memory cache object using ppa_mem_cache_alloc API back to the memory cache pool.
     \param[in] buf  Pointer to memory cache object allocated from memory cache pointed to by p_cache pointer.
     \param[in] p_cache  Pointer to memory cache created by ppa_mem_cache_create routine, which needs to be destroyed.
     \return   The return value is one of the following:  \n
                          - IFX_SUCCESS, if memory cache is destroyed. \n
-                         - IFX_FAILURE, if the memory cache free operation fails. \n
+                         - IFX_FAILURE, if the memory cache free operation fails. \n    
     \note
 */
 void ppa_mem_cache_free(void *buf, PPA_MEM_CACHE *p_cache);
@@ -1260,13 +1202,13 @@ void ppa_mem_cache_free(void *buf, PPA_MEM_CACHE *p_cache);
 /*! \brief   This function does a byte copy from source buffer to destination buffer for the specified number of bytes.
     \param[in] dst  Pointer to destination buffer to copy to.
     \param[in] src  Pointer to source buffer to copy from.
-	\param[in]  count Specifies the number of bytes to copy.
+	\param[in]  count Specifies the number of bytes to copy. 
     \return   No return value.
     \note
 */
   void ppa_memcpy(void *dst, const void *src, uint32_t count);
-
-
+  
+  
   /*! \brief   This function does a byte set to destination buffer with the specified fill byte for the specified number of bytes..
     \param[in] dst      Pointer to destination buffer to set bytes.
     \param[in]  fillbyte  Byte value to fill in the destination buffer.
@@ -1275,11 +1217,11 @@ void ppa_mem_cache_free(void *buf, PPA_MEM_CACHE *p_cache);
     \note
 */
   void ppa_memset(void *dst, uint32_t fillbyte, uint32_t count);
-
+  
   /*! \brief   This function compares  the memory areas buff1 and buff2 for specified number of bytes.
     \param[in] buff1  Pointer to destination first buffer.
     \param[in] buff2  Pointer to source second buffer.
-	\param[in]   count Specifies the number of bytes to compare.
+	\param[in]   count Specifies the number of bytes to compare. 
     \return  Returns an integer less than, equal to, or greater than zero if the first n bytes of buff1 is found, respectively, to be less than, to match, or be greater than the first n bytes of buff2.
     \note
 */
@@ -1330,14 +1272,14 @@ void ppa_timer_del(PPA_TIMER *p_timer);
 */
   uint32_t ppa_get_time_in_sec(void);
 
-
+  
 /*! \brief   Read atomic variable.
     \param[in] v  Pointer to the PPA atomic variable which is to be read.
 	\return  No return value.
     \note
 */
   int32_t ppa_atomic_read(PPA_ATOMIC *v);
-
+  
 /*! \brief   Initialize the PPA atomic variable to specified value.
     \param[in]  v  Pointer to the PPA atomic variable which is to be initalized.
 	\param[in]  i  Intended value to be set for atomic variable p_atomic.
@@ -1345,14 +1287,14 @@ void ppa_timer_del(PPA_TIMER *p_timer);
     \note
 */
   void ppa_atomic_set(PPA_ATOMIC *v, int32_t i);
-
+  
 /*! \brief   Atomic Increment of variable.
     \param[in] v  Pointer to the PPA atomic variable which is to be incremented.
 	\return  No return value.
     \note
 */
   int32_t ppa_atomic_inc(PPA_ATOMIC *v);
-
+  
 /*! \brief   Atomic decrement of variable.
     \param[in] v  Pointer to the PPA atomic variable which is to be decremented.
 	\return  No return value.
@@ -1367,9 +1309,9 @@ int32_t ppa_atomic_dec(PPA_ATOMIC *v);
     \note
 */
   PPA_BUF *ppa_buf_clone(PPA_BUF *ppa_buf, uint32_t flags);
-
-
-
+  
+  
+  
 /*! \brief   Used to check if the buffer is cloned.
     \param[in] ppa_buf  Pointer to ppa buffer.
 	\return  The return value is IFX_TRUE if the buffer is cloned and IFX_FLASE otherwise.
@@ -1398,7 +1340,7 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
 */
   void ppa_buf_free(PPA_BUF *ppa_buf);
 
-/*! \brief   copy data from username to kernel
+/*! \brief   copy data from username to kernel 
     \param[out] to  destination buffer
     \param[in] from  source buffer
     \param[in] n  bytes to copy
@@ -1406,7 +1348,7 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
 */
   uint32_t ppa_copy_from_user(void *to, const void PPA_USER  *from, uint32_t  n);
 
-/*! \brief   copy data from kernel to username
+/*! \brief   copy data from kernel to username 
     \param[out] to  destination buffer
     \param[in] from  source buffer
     \param[in] n  bytes to copy
@@ -1450,14 +1392,14 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
 
 /*! \brief   register network device, in linux, it is register_netdev
     \param[in] dev pointer to network device
-    \return
+    \return 
     \note
 */
   int32_t ppa_register_netdev(PPA_NETIF *dev);
 
 /*! \brief   unregister network device, in linux, it is unregister_netdev
     \param[in] dev pointer to network device
-    \return
+    \return 
     \note
 */
   void ppa_unregister_netdev(PPA_NETIF *dev);
@@ -1466,7 +1408,7 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
     \param[in]  major Character device major version
     \param[in]  name  Character device name
     \param[in]  fops  Character device operation pointer
-    \return
+    \return 
     \note
 */
   int32_t ppa_register_chrdev(int32_t  major, const uint8_t *name, PPA_FILE_OPERATIONS  *fops);
@@ -1474,91 +1416,90 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
 /*! \brief   unregister char devide, in linux, it is unregister_chrdev
     \param[in]  major char device major version
     \param[in]  name char device name
-    \return
+    \return 
     \note
 */
   void ppa_unregister_chrdev(int32_t  major, const uint8_t *name);
 
 /*! \brief  format a string to buffer, in linux, it is snprintf
-    \return
+    \return 
     \note
 */
   int ppa_snprintf(uint8_t* buf, size_t size, const uint8_t *fmt, ...);
 
 /*! \brief  format a string to buffer, in linux, it is sprintf
-    \return
+    \return 
     \note
 */
   int ppa_sprintf(uint8_t * buf, const uint8_t *fmt, ...);
 
 /*! \brief  get ioctl type, in linux, it is _IOC_TYPE
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_type(uint32_t);
 
 /*! \brief  get ioctl nr, in linux, it is _IOC_NR
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_nr(uint32_t);
 
 /*! \brief  get ioctl dir, in linux, it is _IOC_DIR
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_dir(uint32_t);
 
 /*! \brief  get ioctl read flag, in linux, it is _IOC_READ
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_read(void);
 
 /*! \brief  get ioctl write flag, in linux, it is _IOC_WRITE
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_write(void);
 
 /*! \brief  get ioctl size, in linux, it is _IOC_SIZE
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_size(uint32_t);
 
 /*! \brief  check ioctl access right, in linux, it is access_ok
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_access_ok(uint32_t type, uint32_t addr, uint32_t size);
 
 /*! \brief  get ioctl verify write flag, in linux it is VERIFY_WRITE
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_verify_write(void);
 
 /*! \brief  get ioctl verify read flag, in linux it is VERIFY_READ
-    \return
+    \return 
     \note
 */
   uint32_t ppa_ioc_verify_read(void);
 
 /*! \brief  print format string, in linux it is printk
-    \return
+    \return 
     \note
 */
   int32_t ppa_printk(const char *fmt, ...);
 
-/*! \brief  get egress qos mask
+/*! \brief  get egress qos mask 
     \param dev pointer to net device structure.
 	\param buf pointer to buffer.
-    \return
+    \return 
     \note
 */
   uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf);
-
 #endif  //  __KERNEL__
 /* @} */
 

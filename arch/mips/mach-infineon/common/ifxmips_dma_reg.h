@@ -180,7 +180,7 @@
 #define DMA_CGBL_SET_VAL(val)       	(((val) & 0xFFFF))
 #define DMA_CGBL_GET_VAL(val)       	(((val) & 0xFFFF) )
 /** DMA Current Descriptor Pointer Register (Supports only VR9)*/
-#define IFX_DMA_CDPTNRD_REG             (volatile u32*)(DMA_BASE_ADDR + 0x34)
+#define IFX_DMA_CDPTNRD                 (volatile u32*)(DMA_BASE_ADDR + 0x34)
 /** Port Related registers */
 /** Port select registers */
 #define DMA_PS0                         (volatile u32*)(DMA_BASE_ADDR + 0x40 )
@@ -257,7 +257,6 @@
     local_irq_save(__ilockflags);
 #define DMA_IRQ_UNLOCK(X)                   \
     local_irq_restore( __ilockflags);       \
-    wmb();                                  \
 } while (0)
 
 #define IFX_DMA_WRREG_PROT(chan,addr,value) \

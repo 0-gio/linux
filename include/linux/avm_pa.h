@@ -526,10 +526,8 @@ struct avm_pa_pkt_match {
    unsigned char               casttype;   /* unicast, multicast, broadcast */
    unsigned char               fragok:1,   /* IPv4 without DF-Bit */
                                fin:1,      /* TCP with fin or rst */
-                               syn:1,      /* TCP with syn */
-							   ack:1,      /* TCP with ack */
-							   psh:1;      /* TCP with psh */
-   /* 3 bits hole */
+                               syn:1;      /* TCP with syn */
+   /* 5 bits hole */
    u16                         pkttype;
    u32                         hash;
    u8                          hdrcopy[AVM_PA_MAX_HEADER];

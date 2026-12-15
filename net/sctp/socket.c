@@ -114,7 +114,7 @@ extern int sysctl_sctp_wmem[3];
 
 static int sctp_memory_pressure;
 static atomic_t sctp_memory_allocated;
-struct percpu_counter sctp_sockets_allocated;
+static atomic_t sctp_sockets_allocated;
 
 static void sctp_enter_memory_pressure(struct sock *sk)
 {
@@ -130,7 +130,7 @@ static inline int sctp_wspace(struct sctp_association *asoc)
 	if (asoc->ep->sndbuf_policy)
 		amt = asoc->sndbuf_used;
 	else
-		amt = sk_wmem_alloc_get(asoc->base.sk);
+		amt = atomic_read(&asoc->base.sk->sk_wmem_alloc);
 
 	if (amt >= asoc->base.sk->sk_sndbuf) {
 		if (asoc->base.sk->sk_userlocks & SOCK_SNDBUF_LOCK)
@@ -1080,13 +1080,6 @@ static int __sctp_connect(struct sock* sk,
 				err = -ENOMEM;
 				goto out_free;
 			}
-
-			err = sctp_assoc_set_bind_addr_from_ep(asoc, scope,
-							      GFP_KERNEL);
-			if (err < 0) {
-				goto out_free;
-			}
-
 		}
 
 		/* Prime the peer's transport structures.  */
@@ -1102,13 +1095,9 @@ static int __sctp_connect(struct sock* sk,
 		walk_size += af->sockaddr_len;
 	}
 
-	/* In case the user of sctp_connectx() wants an association
-	 * id back, assign one now.
-	 */
-	if (assoc_id) {
-		err = sctp_assoc_set_id(asoc, GFP_KERNEL);
-		if (err < 0)
-			goto out_free;
+	err = sctp_assoc_set_bind_addr_from_ep(asoc, GFP_KERNEL);
+	if (err < 0) {
+		goto out_free;
 	}
 
 	err = sctp_primitive_ASSOCIATE(asoc, NULL);
@@ -1131,7 +1120,7 @@ static int __sctp_connect(struct sock* sk,
 	timeo = sock_sndtimeo(sk, f_flags & O_NONBLOCK);
 
 	err = sctp_wait_for_connect(asoc, &timeo);
-	if ((err == 0 || err == -EINPROGRESS) && assoc_id)
+	if (!err && assoc_id)
 		*assoc_id = asoc->assoc_id;
 
 	/* Don't free association on exit. */
@@ -1142,14 +1131,8 @@ out_free:
 	SCTP_DEBUG_PRINTK("About to exit __sctp_connect() free asoc: %p"
 			  " kaddrs: %p err: %d\n",
 			  asoc, kaddrs, err);
-	if (asoc) {
-		/* sctp_primitive_ASSOCIATE may have added this association
-		 * To the hash table, try to unhash it, just in case, its a noop
-		 * if it wasn't hashed so we're safe
-		 */
-		sctp_unhash_established(asoc);
+	if (asoc)
 		sctp_association_free(asoc);
-	}
 	return err;
 }
 
@@ -1281,42 +1264,6 @@ SCTP_STATIC int sctp_setsockopt_connectx(struct sock* sk,
 		return assoc_id;
 }
 
-/*
- * New (hopefully final) interface for the API.
- * We use the sctp_getaddrs_old structure so that use-space library
- * can avoid any unnecessary allocations.   The only defferent part
- * is that we store the actual length of the address buffer into the
- * addrs_num structure member.  That way we can re-use the existing
- * code.
- */
-SCTP_STATIC int sctp_getsockopt_connectx3(struct sock* sk, int len,
-					char __user *optval,
-					int __user *optlen)
-{
-	struct sctp_getaddrs_old param;
-	sctp_assoc_t assoc_id = 0;
-	int err = 0;
-
-	if (len < sizeof(param))
-		return -EINVAL;
-
-	if (copy_from_user(&param, optval, sizeof(param)))
-		return -EFAULT;
-
-	err = __sctp_setsockopt_connectx(sk,
-			(struct sockaddr __user *)param.addrs,
-			param.addr_num, &assoc_id);
-
-	if (err == 0 || err == -EINPROGRESS) {
-		if (copy_to_user(optval, &assoc_id, sizeof(assoc_id)))
-			return -EFAULT;
-		if (put_user(sizeof(assoc_id), optlen))
-			return -EFAULT;
-	}
-
-	return err;
-}
-
 /* API 3.1.4 close() - UDP Style Syntax
  * Applications use close() to perform graceful shutdown (as described in
  * Section 10.1 of [SCTP]) on ALL the associations currently represented
@@ -1377,7 +1324,6 @@ SCTP_STATIC void sctp_close(struct sock *sk, long timeout)
 
 	sctp_lock_sock(sk);
 	sk->sk_shutdown = SHUTDOWN_MASK;
-	sk->sk_state = SCTP_SS_CLOSING;
 
 	ep = sctp_sk(sk)->ep;
 
@@ -1705,11 +1651,6 @@ SCTP_STATIC int sctp_sendmsg(struct kiocb *iocb, struct sock *sk,
 			goto out_unlock;
 		}
 		asoc = new_asoc;
-		err = sctp_assoc_set_bind_addr_from_ep(asoc, scope, GFP_KERNEL);
-		if (err < 0) {
-			err = -ENOMEM;
-			goto out_free;
-		}
 
 		/* If the SCTP_INIT ancillary data is specified, set all
 		 * the association init values accordingly.
@@ -1736,6 +1677,11 @@ SCTP_STATIC int sctp_sendmsg(struct kiocb *iocb, struct sock *sk,
 		/* Prime the peer's transport structures.  */
 		transport = sctp_assoc_add_peer(asoc, &to, GFP_KERNEL, SCTP_UNKNOWN);
 		if (!transport) {
+			err = -ENOMEM;
+			goto out_free;
+		}
+		err = sctp_assoc_set_bind_addr_from_ep(asoc, GFP_KERNEL);
+		if (err < 0) {
 			err = -ENOMEM;
 			goto out_free;
 		}
@@ -1830,22 +1776,20 @@ SCTP_STATIC int sctp_sendmsg(struct kiocb *iocb, struct sock *sk,
 		sctp_set_owner_w(chunk);
 
 		chunk->transport = chunk_tp;
+
+		/* Send it to the lower layers.  Note:  all chunks
+		 * must either fail or succeed.   The lower layer
+		 * works that way today.  Keep it that way or this
+		 * breaks.
+		 */
+		err = sctp_primitive_SEND(asoc, chunk);
+		/* Did the lower layer accept the chunk? */
+		if (err)
+			sctp_chunk_free(chunk);
+		SCTP_DEBUG_PRINTK("We sent primitively.\n");
 	}
 
-	/* Send it to the lower layers.  Note:  all chunks
-	 * must either fail or succeed.   The lower layer
-	 * works that way today.  Keep it that way or this
-	 * breaks.
-	 */
-	err = sctp_primitive_SEND(asoc, datamsg);
-	/* Did the lower layer accept the chunk? */
-	if (err)
-		sctp_datamsg_free(datamsg);
-	else
-		sctp_datamsg_put(datamsg);
-
-	SCTP_DEBUG_PRINTK("We sent primitively.\n");
-
+	sctp_datamsg_put(datamsg);
 	if (err)
 		goto out_free;
 	else
@@ -1857,10 +1801,8 @@ SCTP_STATIC int sctp_sendmsg(struct kiocb *iocb, struct sock *sk,
 	goto out_unlock;
 
 out_free:
-	if (new_asoc) {
-		sctp_unhash_established(asoc);
+	if (new_asoc)
 		sctp_association_free(asoc);
-	}
 out_unlock:
 	sctp_release_sock(sk);
 
@@ -1902,7 +1844,7 @@ static int sctp_skb_pull(struct sk_buff *skb, int len)
 	len -= skb_len;
 	__skb_pull(skb, skb_len);
 
-	skb_walk_frags(skb, list) {
+	for (list = skb_shinfo(skb)->frag_list; list; list = list->next) {
 		rlen = sctp_skb_pull(list, len);
 		skb->len -= (len-rlen);
 		skb->data_len -= (len-rlen);
@@ -2045,8 +1987,7 @@ out:
  * instead a error will be indicated to the user.
  */
 static int sctp_setsockopt_disable_fragments(struct sock *sk,
-					     char __user *optval,
-					     unsigned int optlen)
+					    char __user *optval, int optlen)
 {
 	int val;
 
@@ -2062,7 +2003,7 @@ static int sctp_setsockopt_disable_fragments(struct sock *sk,
 }
 
 static int sctp_setsockopt_events(struct sock *sk, char __user *optval,
-				  unsigned int optlen)
+					int optlen)
 {
 	if (optlen > sizeof(struct sctp_event_subscribe))
 		return -EINVAL;
@@ -2083,7 +2024,7 @@ static int sctp_setsockopt_events(struct sock *sk, char __user *optval,
  * association is closed.
  */
 static int sctp_setsockopt_autoclose(struct sock *sk, char __user *optval,
-				     unsigned int optlen)
+					    int optlen)
 {
 	struct sctp_sock *sp = sctp_sk(sk);
 
@@ -2262,7 +2203,7 @@ static int sctp_apply_peer_addr_params(struct sctp_paddrparams *params,
 			sctp_assoc_sync_pmtu(asoc);
 		} else if (asoc) {
 			asoc->pathmtu = params->spp_pathmtu;
-			sctp_frag_point(asoc, params->spp_pathmtu);
+			sctp_frag_point(sp, params->spp_pathmtu);
 		} else {
 			sp->pathmtu = params->spp_pathmtu;
 		}
@@ -2337,8 +2278,7 @@ static int sctp_apply_peer_addr_params(struct sctp_paddrparams *params,
 }
 
 static int sctp_setsockopt_peer_addr_params(struct sock *sk,
-					    char __user *optval,
-					    unsigned int optlen)
+					    char __user *optval, int optlen)
 {
 	struct sctp_paddrparams  params;
 	struct sctp_transport   *trans = NULL;
@@ -2450,7 +2390,7 @@ static int sctp_setsockopt_peer_addr_params(struct sock *sk,
  */
 
 static int sctp_setsockopt_delayed_ack(struct sock *sk,
-				       char __user *optval, unsigned int optlen)
+					    char __user *optval, int optlen)
 {
 	struct sctp_sack_info    params;
 	struct sctp_transport   *trans = NULL;
@@ -2464,9 +2404,9 @@ static int sctp_setsockopt_delayed_ack(struct sock *sk,
 		if (params.sack_delay == 0 && params.sack_freq == 0)
 			return 0;
 	} else if (optlen == sizeof(struct sctp_assoc_value)) {
-		printk(KERN_WARNING "SCTP: Use of struct sctp_assoc_value "
+		printk(KERN_WARNING "SCTP: Use of struct sctp_sack_info "
 		       "in delayed_ack socket option deprecated\n");
-		printk(KERN_WARNING "SCTP: Use struct sctp_sack_info instead\n");
+		printk(KERN_WARNING "SCTP: struct sctp_sack_info instead\n");
 		if (copy_from_user(&params, optval, optlen))
 			return -EFAULT;
 
@@ -2566,7 +2506,7 @@ static int sctp_setsockopt_delayed_ack(struct sock *sk,
  * by the change).  With TCP-style sockets, this option is inherited by
  * sockets derived from a listener socket.
  */
-static int sctp_setsockopt_initmsg(struct sock *sk, char __user *optval, unsigned int optlen)
+static int sctp_setsockopt_initmsg(struct sock *sk, char __user *optval, int optlen)
 {
 	struct sctp_initmsg sinit;
 	struct sctp_sock *sp = sctp_sk(sk);
@@ -2603,8 +2543,7 @@ static int sctp_setsockopt_initmsg(struct sock *sk, char __user *optval, unsigne
  *   to this call if the caller is using the UDP model.
  */
 static int sctp_setsockopt_default_send_param(struct sock *sk,
-					      char __user *optval,
-					      unsigned int optlen)
+						char __user *optval, int optlen)
 {
 	struct sctp_sndrcvinfo info;
 	struct sctp_association *asoc;
@@ -2643,7 +2582,7 @@ static int sctp_setsockopt_default_send_param(struct sock *sk,
  * association peer's addresses.
  */
 static int sctp_setsockopt_primary_addr(struct sock *sk, char __user *optval,
-					unsigned int optlen)
+					int optlen)
 {
 	struct sctp_prim prim;
 	struct sctp_transport *trans;
@@ -2672,7 +2611,7 @@ static int sctp_setsockopt_primary_addr(struct sock *sk, char __user *optval,
  *  integer boolean flag.
  */
 static int sctp_setsockopt_nodelay(struct sock *sk, char __user *optval,
-				   unsigned int optlen)
+					int optlen)
 {
 	int val;
 
@@ -2697,8 +2636,7 @@ static int sctp_setsockopt_nodelay(struct sock *sk, char __user *optval,
  * be changed.
  *
  */
-static int sctp_setsockopt_rtoinfo(struct sock *sk, char __user *optval, unsigned int optlen)
-{
+static int sctp_setsockopt_rtoinfo(struct sock *sk, char __user *optval, int optlen) {
 	struct sctp_rtoinfo rtoinfo;
 	struct sctp_association *asoc;
 
@@ -2750,7 +2688,7 @@ static int sctp_setsockopt_rtoinfo(struct sock *sk, char __user *optval, unsigne
  * See [SCTP] for more information.
  *
  */
-static int sctp_setsockopt_associnfo(struct sock *sk, char __user *optval, unsigned int optlen)
+static int sctp_setsockopt_associnfo(struct sock *sk, char __user *optval, int optlen)
 {
 
 	struct sctp_assocparams assocparams;
@@ -2779,7 +2717,7 @@ static int sctp_setsockopt_associnfo(struct sock *sk, char __user *optval, unsig
 				paths++;
 			}
 
-			/* Only validate asocmaxrxt if we have more than
+			/* Only validate asocmaxrxt if we have more then
 			 * one path/transport.  We do this because path
 			 * retransmissions are only counted when we have more
 			 * then one path.
@@ -2822,7 +2760,7 @@ static int sctp_setsockopt_associnfo(struct sock *sk, char __user *optval, unsig
  * addresses and a user will receive both PF_INET6 and PF_INET type
  * addresses on the socket.
  */
-static int sctp_setsockopt_mappedv4(struct sock *sk, char __user *optval, unsigned int optlen)
+static int sctp_setsockopt_mappedv4(struct sock *sk, char __user *optval, int optlen)
 {
 	int val;
 	struct sctp_sock *sp = sctp_sk(sk);
@@ -2840,72 +2778,32 @@ static int sctp_setsockopt_mappedv4(struct sock *sk, char __user *optval, unsign
 }
 
 /*
- * 8.1.16.  Get or Set the Maximum Fragmentation Size (SCTP_MAXSEG)
- * This option will get or set the maximum size to put in any outgoing
- * SCTP DATA chunk.  If a message is larger than this size it will be
+ * 7.1.17 Set the maximum fragrmentation size (SCTP_MAXSEG)
+ *
+ * This socket option specifies the maximum size to put in any outgoing
+ * SCTP chunk.  If a message is larger than this size it will be
  * fragmented by SCTP into the specified size.  Note that the underlying
  * SCTP implementation may fragment into smaller sized chunks when the
  * PMTU of the underlying association is smaller than the value set by
- * the user.  The default value for this option is '0' which indicates
- * the user is NOT limiting fragmentation and only the PMTU will effect
- * SCTP's choice of DATA chunk size.  Note also that values set larger
- * than the maximum size of an IP datagram will effectively let SCTP
- * control fragmentation (i.e. the same as setting this option to 0).
- *
- * The following structure is used to access and modify this parameter:
- *
- * struct sctp_assoc_value {
- *   sctp_assoc_t assoc_id;
- *   uint32_t assoc_value;
- * };
- *
- * assoc_id:  This parameter is ignored for one-to-one style sockets.
- *    For one-to-many style sockets this parameter indicates which
- *    association the user is performing an action upon.  Note that if
- *    this field's value is zero then the endpoints default value is
- *    changed (effecting future associations only).
- * assoc_value:  This parameter specifies the maximum size in bytes.
+ * the user.
  */
-static int sctp_setsockopt_maxseg(struct sock *sk, char __user *optval, unsigned int optlen)
+static int sctp_setsockopt_maxseg(struct sock *sk, char __user *optval, int optlen)
 {
-	struct sctp_assoc_value params;
 	struct sctp_association *asoc;
 	struct sctp_sock *sp = sctp_sk(sk);
 	int val;
 
-	if (optlen == sizeof(int)) {
-		printk(KERN_WARNING
-		   "SCTP: Use of int in maxseg socket option deprecated\n");
-		printk(KERN_WARNING
-		   "SCTP: Use struct sctp_assoc_value instead\n");
-		if (copy_from_user(&val, optval, optlen))
-			return -EFAULT;
-		params.assoc_id = 0;
-	} else if (optlen == sizeof(struct sctp_assoc_value)) {
-		if (copy_from_user(&params, optval, optlen))
-			return -EFAULT;
-		val = params.assoc_value;
-	} else
+	if (optlen < sizeof(int))
 		return -EINVAL;
-
+	if (get_user(val, (int __user *)optval))
+		return -EFAULT;
 	if ((val != 0) && ((val < 8) || (val > SCTP_MAX_CHUNK_LEN)))
 		return -EINVAL;
+	sp->user_frag = val;
 
-	asoc = sctp_id2assoc(sk, params.assoc_id);
-	if (!asoc && params.assoc_id && sctp_style(sk, UDP))
-		return -EINVAL;
-
-	if (asoc) {
-		if (val == 0) {
-			val = asoc->pathmtu;
-			val -= sp->pf->af->net_header_len;
-			val -= sizeof(struct sctphdr) +
-					sizeof(struct sctp_data_chunk);
-		}
-		asoc->user_frag = val;
-		asoc->frag_point = sctp_frag_point(asoc, asoc->pathmtu);
-	} else {
-		sp->user_frag = val;
+	/* Update the frag_point of the existing associations. */
+	list_for_each_entry(asoc, &(sp->ep->asocs), asocs) {
+		asoc->frag_point = sctp_frag_point(sp, asoc->pathmtu);
 	}
 
 	return 0;
@@ -2921,7 +2819,7 @@ static int sctp_setsockopt_maxseg(struct sock *sk, char __user *optval, unsigned
  *   set primary request:
  */
 static int sctp_setsockopt_peer_primary_addr(struct sock *sk, char __user *optval,
-					     unsigned int optlen)
+					     int optlen)
 {
 	struct sctp_sock	*sp;
 	struct sctp_endpoint	*ep;
@@ -2972,7 +2870,7 @@ static int sctp_setsockopt_peer_primary_addr(struct sock *sk, char __user *optva
 }
 
 static int sctp_setsockopt_adaptation_layer(struct sock *sk, char __user *optval,
-					    unsigned int optlen)
+					  int optlen)
 {
 	struct sctp_setadaptation adaptation;
 
@@ -3001,7 +2899,7 @@ static int sctp_setsockopt_adaptation_layer(struct sock *sk, char __user *optval
  * saved with outbound messages.
  */
 static int sctp_setsockopt_context(struct sock *sk, char __user *optval,
-				   unsigned int optlen)
+				   int optlen)
 {
 	struct sctp_assoc_value params;
 	struct sctp_sock *sp;
@@ -3052,7 +2950,7 @@ static int sctp_setsockopt_context(struct sock *sk, char __user *optval,
  */
 static int sctp_setsockopt_fragment_interleave(struct sock *sk,
 					       char __user *optval,
-					       unsigned int optlen)
+					       int optlen)
 {
 	int val;
 
@@ -3067,25 +2965,18 @@ static int sctp_setsockopt_fragment_interleave(struct sock *sk,
 }
 
 /*
- * 8.1.21.  Set or Get the SCTP Partial Delivery Point
+ * 7.1.25.  Set or Get the sctp partial delivery point
  *       (SCTP_PARTIAL_DELIVERY_POINT)
- *
  * This option will set or get the SCTP partial delivery point.  This
  * point is the size of a message where the partial delivery API will be
  * invoked to help free up rwnd space for the peer.  Setting this to a
- * lower value will cause partial deliveries to happen more often.  The
+ * lower value will cause partial delivery's to happen more often.  The
  * calls argument is an integer that sets or gets the partial delivery
- * point.  Note also that the call will fail if the user attempts to set
- * this value larger than the socket receive buffer size.
- *
- * Note that any single message having a length smaller than or equal to
- * the SCTP partial delivery point will be delivered in one single read
- * call as long as the user provided buffer is large enough to hold the
- * message.
+ * point.
  */
 static int sctp_setsockopt_partial_delivery_point(struct sock *sk,
 						  char __user *optval,
-						  unsigned int optlen)
+						  int optlen)
 {
 	u32 val;
 
@@ -3093,12 +2984,6 @@ static int sctp_setsockopt_partial_delivery_point(struct sock *sk,
 		return -EINVAL;
 	if (get_user(val, (int __user *)optval))
 		return -EFAULT;
-
-	/* Note: We double the receive buffer from what the user sets
-	 * it to be, also initial rwnd is based on rcvbuf/2.
-	 */
-	if (val > (sk->sk_rcvbuf >> 1))
-		return -EINVAL;
 
 	sctp_sk(sk)->pd_point = val;
 
@@ -3118,13 +3003,16 @@ static int sctp_setsockopt_partial_delivery_point(struct sock *sk,
  */
 static int sctp_setsockopt_maxburst(struct sock *sk,
 				    char __user *optval,
-				    unsigned int optlen)
+				    int optlen)
 {
 	struct sctp_assoc_value params;
 	struct sctp_sock *sp;
 	struct sctp_association *asoc;
 	int val;
 	int assoc_id = 0;
+
+	if (optlen < sizeof(int))
+		return -EINVAL;
 
 	if (optlen == sizeof(int)) {
 		printk(KERN_WARNING
@@ -3162,8 +3050,8 @@ static int sctp_setsockopt_maxburst(struct sock *sk,
  * will only effect future associations on the socket.
  */
 static int sctp_setsockopt_auth_chunk(struct sock *sk,
-				      char __user *optval,
-				      unsigned int optlen)
+				    char __user *optval,
+				    int optlen)
 {
 	struct sctp_authchunk val;
 
@@ -3194,8 +3082,8 @@ static int sctp_setsockopt_auth_chunk(struct sock *sk,
  * endpoint requires the peer to use.
  */
 static int sctp_setsockopt_hmac_ident(struct sock *sk,
-				      char __user *optval,
-				      unsigned int optlen)
+				    char __user *optval,
+				    int optlen)
 {
 	struct sctp_hmacalgo *hmacs;
 	u32 idents;
@@ -3237,7 +3125,7 @@ out:
  */
 static int sctp_setsockopt_auth_key(struct sock *sk,
 				    char __user *optval,
-				    unsigned int optlen)
+				    int optlen)
 {
 	struct sctp_authkey *authkey;
 	struct sctp_association *asoc;
@@ -3282,8 +3170,8 @@ out:
  * the association shared key.
  */
 static int sctp_setsockopt_active_key(struct sock *sk,
-				      char __user *optval,
-				      unsigned int optlen)
+					char __user *optval,
+					int optlen)
 {
 	struct sctp_authkeyid val;
 	struct sctp_association *asoc;
@@ -3310,8 +3198,8 @@ static int sctp_setsockopt_active_key(struct sock *sk,
  * This set option will delete a shared secret key from use.
  */
 static int sctp_setsockopt_del_key(struct sock *sk,
-				   char __user *optval,
-				   unsigned int optlen)
+					char __user *optval,
+					int optlen)
 {
 	struct sctp_authkeyid val;
 	struct sctp_association *asoc;
@@ -3354,7 +3242,7 @@ static int sctp_setsockopt_del_key(struct sock *sk,
  *   optlen  - the size of the buffer.
  */
 SCTP_STATIC int sctp_setsockopt(struct sock *sk, int level, int optname,
-				char __user *optval, unsigned int optlen)
+				char __user *optval, int optlen)
 {
 	int retval = 0;
 
@@ -3725,12 +3613,7 @@ SCTP_STATIC int sctp_init_sock(struct sock *sk)
 	sp->hmac = NULL;
 
 	SCTP_DBG_OBJCNT_INC(sock);
-	percpu_counter_inc(&sctp_sockets_allocated);
-
-	local_bh_disable();
-	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
-	local_bh_enable();
-
+	atomic_inc(&sctp_sockets_allocated);
 	return 0;
 }
 
@@ -3744,10 +3627,7 @@ SCTP_STATIC void sctp_destroy_sock(struct sock *sk)
 	/* Release our hold on the endpoint. */
 	ep = sctp_sk(sk)->ep;
 	sctp_endpoint_free(ep);
-	percpu_counter_dec(&sctp_sockets_allocated);
-	local_bh_disable();
-	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, -1);
-	local_bh_enable();
+	atomic_dec(&sctp_sockets_allocated);
 }
 
 /* API 4.1.7 shutdown() - TCP Style Syntax
@@ -3993,6 +3873,7 @@ SCTP_STATIC int sctp_do_peeloff(struct sctp_association *asoc,
 {
 	struct sock *sk = asoc->base.sk;
 	struct socket *sock;
+	struct inet_sock *inetsk;
 	struct sctp_af *af;
 	int err = 0;
 
@@ -4007,18 +3888,18 @@ SCTP_STATIC int sctp_do_peeloff(struct sctp_association *asoc,
 	if (err < 0)
 		return err;
 
-	sctp_copy_sock(sock->sk, sk, asoc);
+	/* Populate the fields of the newsk from the oldsk and migrate the
+	 * asoc to the newsk.
+	 */
+	sctp_sock_migrate(sk, sock->sk, asoc, SCTP_SOCKET_UDP_HIGH_BANDWIDTH);
 
 	/* Make peeled-off sockets more like 1-1 accepted sockets.
 	 * Set the daddr and initialize id to something more random
 	 */
 	af = sctp_get_af_specific(asoc->peer.primary_addr.sa.sa_family);
 	af->to_sk_daddr(&asoc->peer.primary_addr, sk);
-
-	/* Populate the fields of the newsk from the oldsk and migrate the
-	 * asoc to the newsk.
-	 */
-	sctp_sock_migrate(sk, sock->sk, asoc, SCTP_SOCKET_UDP_HIGH_BANDWIDTH);
+	inetsk = inet_sk(sock->sk);
+	inetsk->id = asoc->next_tsn ^ jiffies;
 
 	*sockp = sock;
 
@@ -4287,9 +4168,9 @@ static int sctp_getsockopt_delayed_ack(struct sock *sk, int len,
 		if (copy_from_user(&params, optval, len))
 			return -EFAULT;
 	} else if (len == sizeof(struct sctp_assoc_value)) {
-		printk(KERN_WARNING "SCTP: Use of struct sctp_assoc_value "
+		printk(KERN_WARNING "SCTP: Use of struct sctp_sack_info "
 		       "in delayed_ack socket option deprecated\n");
-		printk(KERN_WARNING "SCTP: Use struct sctp_sack_info instead\n");
+		printk(KERN_WARNING "SCTP: struct sctp_sack_info instead\n");
 		if (copy_from_user(&params, optval, len))
 			return -EFAULT;
 	} else
@@ -5211,69 +5092,30 @@ static int sctp_getsockopt_context(struct sock *sk, int len,
 }
 
 /*
- * 8.1.16.  Get or Set the Maximum Fragmentation Size (SCTP_MAXSEG)
- * This option will get or set the maximum size to put in any outgoing
- * SCTP DATA chunk.  If a message is larger than this size it will be
+ * 7.1.17 Set the maximum fragrmentation size (SCTP_MAXSEG)
+ *
+ * This socket option specifies the maximum size to put in any outgoing
+ * SCTP chunk.  If a message is larger than this size it will be
  * fragmented by SCTP into the specified size.  Note that the underlying
  * SCTP implementation may fragment into smaller sized chunks when the
  * PMTU of the underlying association is smaller than the value set by
- * the user.  The default value for this option is '0' which indicates
- * the user is NOT limiting fragmentation and only the PMTU will effect
- * SCTP's choice of DATA chunk size.  Note also that values set larger
- * than the maximum size of an IP datagram will effectively let SCTP
- * control fragmentation (i.e. the same as setting this option to 0).
- *
- * The following structure is used to access and modify this parameter:
- *
- * struct sctp_assoc_value {
- *   sctp_assoc_t assoc_id;
- *   uint32_t assoc_value;
- * };
- *
- * assoc_id:  This parameter is ignored for one-to-one style sockets.
- *    For one-to-many style sockets this parameter indicates which
- *    association the user is performing an action upon.  Note that if
- *    this field's value is zero then the endpoints default value is
- *    changed (effecting future associations only).
- * assoc_value:  This parameter specifies the maximum size in bytes.
+ * the user.
  */
 static int sctp_getsockopt_maxseg(struct sock *sk, int len,
 				  char __user *optval, int __user *optlen)
 {
-	struct sctp_assoc_value params;
-	struct sctp_association *asoc;
+	int val;
 
-	if (len == sizeof(int)) {
-		printk(KERN_WARNING
-		   "SCTP: Use of int in maxseg socket option deprecated\n");
-		printk(KERN_WARNING
-		   "SCTP: Use struct sctp_assoc_value instead\n");
-		params.assoc_id = 0;
-	} else if (len >= sizeof(struct sctp_assoc_value)) {
-		len = sizeof(struct sctp_assoc_value);
-		if (copy_from_user(&params, optval, sizeof(params)))
-			return -EFAULT;
-	} else
+	if (len < sizeof(int))
 		return -EINVAL;
 
-	asoc = sctp_id2assoc(sk, params.assoc_id);
-	if (!asoc && params.assoc_id && sctp_style(sk, UDP))
-		return -EINVAL;
+	len = sizeof(int);
 
-	if (asoc)
-		params.assoc_value = asoc->frag_point;
-	else
-		params.assoc_value = sctp_sk(sk)->user_frag;
-
+	val = sctp_sk(sk)->user_frag;
 	if (put_user(len, optlen))
 		return -EFAULT;
-	if (len == sizeof(int)) {
-		if (copy_to_user(optval, &params.assoc_value, len))
-			return -EFAULT;
-	} else {
-		if (copy_to_user(optval, &params, len))
-			return -EFAULT;
-	}
+	if (copy_to_user(optval, &val, len))
+		return -EFAULT;
 
 	return 0;
 }
@@ -5337,14 +5179,16 @@ static int sctp_getsockopt_maxburst(struct sock *sk, int len,
 	struct sctp_sock *sp;
 	struct sctp_association *asoc;
 
+	if (len < sizeof(int))
+		return -EINVAL;
+
 	if (len == sizeof(int)) {
 		printk(KERN_WARNING
 		   "SCTP: Use of int in max_burst socket option deprecated\n");
 		printk(KERN_WARNING
 		   "SCTP: Use struct sctp_assoc_value instead\n");
 		params.assoc_id = 0;
-	} else if (len >= sizeof(struct sctp_assoc_value)) {
-		len = sizeof(struct sctp_assoc_value);
+	} else if (len == sizeof (struct sctp_assoc_value)) {
 		if (copy_from_user(&params, optval, len))
 			return -EFAULT;
 	} else
@@ -5524,38 +5368,6 @@ num:
 	return 0;
 }
 
-/*
- * 8.2.5.  Get the Current Number of Associations (SCTP_GET_ASSOC_NUMBER)
- * This option gets the current number of associations that are attached
- * to a one-to-many style socket.  The option value is an uint32_t.
- */
-static int sctp_getsockopt_assoc_number(struct sock *sk, int len,
-				    char __user *optval, int __user *optlen)
-{
-	struct sctp_sock *sp = sctp_sk(sk);
-	struct sctp_association *asoc;
-	u32 val = 0;
-
-	if (sctp_style(sk, TCP))
-		return -EOPNOTSUPP;
-
-	if (len < sizeof(u32))
-		return -EINVAL;
-
-	len = sizeof(u32);
-
-	list_for_each_entry(asoc, &(sp->ep->asocs), asocs) {
-		val++;
-	}
-
-	if (put_user(len, optlen))
-		return -EFAULT;
-	if (copy_to_user(optval, &val, len))
-		return -EFAULT;
-
-	return 0;
-}
-
 SCTP_STATIC int sctp_getsockopt(struct sock *sk, int level, int optname,
 				char __user *optval, int __user *optlen)
 {
@@ -5635,9 +5447,6 @@ SCTP_STATIC int sctp_getsockopt(struct sock *sk, int level, int optname,
 		retval = sctp_getsockopt_local_addrs(sk, len, optval,
 						     optlen);
 		break;
-	case SCTP_SOCKOPT_CONNECTX3:
-		retval = sctp_getsockopt_connectx3(sk, len, optval, optlen);
-		break;
 	case SCTP_DEFAULT_SEND_PARAM:
 		retval = sctp_getsockopt_default_send_param(sk, len,
 							    optval, optlen);
@@ -5700,9 +5509,6 @@ SCTP_STATIC int sctp_getsockopt(struct sock *sk, int level, int optname,
 	case SCTP_LOCAL_AUTH_CHUNKS:
 		retval = sctp_getsockopt_local_auth_chunks(sk, len, optval,
 							optlen);
-		break;
-	case SCTP_GET_ASSOC_NUMBER:
-		retval = sctp_getsockopt_assoc_number(sk, len, optval, optlen);
 		break;
 	default:
 		retval = -ENOPROTOOPT;
@@ -5903,27 +5709,36 @@ static int sctp_get_port(struct sock *sk, unsigned short snum)
 }
 
 /*
- *  Move a socket to LISTENING state.
+ * 3.1.3 listen() - UDP Style Syntax
+ *
+ *   By default, new associations are not accepted for UDP style sockets.
+ *   An application uses listen() to mark a socket as being able to
+ *   accept new associations.
  */
-SCTP_STATIC int sctp_listen_start(struct sock *sk, int backlog)
+SCTP_STATIC int sctp_seqpacket_listen(struct sock *sk, int backlog)
 {
 	struct sctp_sock *sp = sctp_sk(sk);
 	struct sctp_endpoint *ep = sp->ep;
-	struct crypto_hash *tfm = NULL;
 
-	/* Allocate HMAC for generating cookie. */
-	if (!sctp_sk(sk)->hmac && sctp_hmac_alg) {
-		tfm = crypto_alloc_hash(sctp_hmac_alg, 0, CRYPTO_ALG_ASYNC);
-		if (IS_ERR(tfm)) {
-			if (net_ratelimit()) {
-				printk(KERN_INFO
-				       "SCTP: failed to load transform for %s: %ld\n",
-					sctp_hmac_alg, PTR_ERR(tfm));
-			}
-			return -ENOSYS;
-		}
-		sctp_sk(sk)->hmac = tfm;
+	/* Only UDP style sockets that are not peeled off are allowed to
+	 * listen().
+	 */
+	if (!sctp_style(sk, UDP))
+		return -EINVAL;
+
+	/* If backlog is zero, disable listening. */
+	if (!backlog) {
+		if (sctp_sstate(sk, CLOSED))
+			return 0;
+
+		sctp_unhash_endpoint(ep);
+		sk->sk_state = SCTP_SS_CLOSED;
+		return 0;
 	}
+
+	/* Return if we are already listening. */
+	if (sctp_sstate(sk, LISTENING))
+		return 0;
 
 	/*
 	 * If a bind() or sctp_bindx() is not called prior to a listen()
@@ -5935,6 +5750,7 @@ SCTP_STATIC int sctp_listen_start(struct sock *sk, int backlog)
 	 * extensions draft, but follows the practice as seen in TCP
 	 * sockets.
 	 *
+	 * Additionally, turn off fastreuse flag since we are not listening
 	 */
 	sk->sk_state = SCTP_SS_LISTENING;
 	if (!ep->base.bind_addr.port) {
@@ -5945,7 +5761,53 @@ SCTP_STATIC int sctp_listen_start(struct sock *sk, int backlog)
 			sk->sk_state = SCTP_SS_CLOSED;
 			return -EADDRINUSE;
 		}
+		sctp_sk(sk)->bind_hash->fastreuse = 0;
 	}
+
+	sctp_hash_endpoint(ep);
+	return 0;
+}
+
+/*
+ * 4.1.3 listen() - TCP Style Syntax
+ *
+ *   Applications uses listen() to ready the SCTP endpoint for accepting
+ *   inbound associations.
+ */
+SCTP_STATIC int sctp_stream_listen(struct sock *sk, int backlog)
+{
+	struct sctp_sock *sp = sctp_sk(sk);
+	struct sctp_endpoint *ep = sp->ep;
+
+	/* If backlog is zero, disable listening. */
+	if (!backlog) {
+		if (sctp_sstate(sk, CLOSED))
+			return 0;
+
+		sctp_unhash_endpoint(ep);
+		sk->sk_state = SCTP_SS_CLOSED;
+		return 0;
+	}
+
+	if (sctp_sstate(sk, LISTENING))
+		return 0;
+
+	/*
+	 * If a bind() or sctp_bindx() is not called prior to a listen()
+	 * call that allows new associations to be accepted, the system
+	 * picks an ephemeral port and will choose an address set equivalent
+	 * to binding with a wildcard address.
+	 *
+	 * This is not currently spelled out in the SCTP sockets
+	 * extensions draft, but follows the practice as seen in TCP
+	 * sockets.
+	 */
+	sk->sk_state = SCTP_SS_LISTENING;
+	if (!ep->base.bind_addr.port) {
+		if (sctp_autobind(sk))
+			return -EAGAIN;
+	} else
+		sctp_sk(sk)->bind_hash->fastreuse = 0;
 
 	sk->sk_max_ack_backlog = backlog;
 	sctp_hash_endpoint(ep);
@@ -5953,63 +5815,59 @@ SCTP_STATIC int sctp_listen_start(struct sock *sk, int backlog)
 }
 
 /*
- * 4.1.3 / 5.1.3 listen()
- *
- *   By default, new associations are not accepted for UDP style sockets.
- *   An application uses listen() to mark a socket as being able to
- *   accept new associations.
- *
- *   On TCP style sockets, applications use listen() to ready the SCTP
- *   endpoint for accepting inbound associations.
- *
- *   On both types of endpoints a backlog of '0' disables listening.
- *
  *  Move a socket to LISTENING state.
  */
 int sctp_inet_listen(struct socket *sock, int backlog)
 {
 	struct sock *sk = sock->sk;
-	struct sctp_endpoint *ep = sctp_sk(sk)->ep;
+	struct crypto_hash *tfm = NULL;
 	int err = -EINVAL;
 
 	if (unlikely(backlog < 0))
-		return err;
+		goto out;
 
 	sctp_lock_sock(sk);
-
-	/* Peeled-off sockets are not allowed to listen().  */
-	if (sctp_style(sk, UDP_HIGH_BANDWIDTH))
-		goto out;
 
 	if (sock->state != SS_UNCONNECTED)
 		goto out;
 
-	/* If backlog is zero, disable listening. */
-	if (!backlog) {
-		if (sctp_sstate(sk, CLOSED))
+	/* Allocate HMAC for generating cookie. */
+	if (!sctp_sk(sk)->hmac && sctp_hmac_alg) {
+		tfm = crypto_alloc_hash(sctp_hmac_alg, 0, CRYPTO_ALG_ASYNC);
+		if (IS_ERR(tfm)) {
+			if (net_ratelimit()) {
+				printk(KERN_INFO
+				       "SCTP: failed to load transform for %s: %ld\n",
+					sctp_hmac_alg, PTR_ERR(tfm));
+			}
+			err = -ENOSYS;
 			goto out;
-
-		err = 0;
-		sctp_unhash_endpoint(ep);
-		sk->sk_state = SCTP_SS_CLOSED;
-		if (sk->sk_reuse)
-			sctp_sk(sk)->bind_hash->fastreuse = 1;
-		goto out;
+		}
 	}
 
-	/* If we are already listening, just update the backlog */
-	if (sctp_sstate(sk, LISTENING))
-		sk->sk_max_ack_backlog = backlog;
-	else {
-		err = sctp_listen_start(sk, backlog);
-		if (err)
-			goto out;
+	switch (sock->type) {
+	case SOCK_SEQPACKET:
+		err = sctp_seqpacket_listen(sk, backlog);
+		break;
+	case SOCK_STREAM:
+		err = sctp_stream_listen(sk, backlog);
+		break;
+	default:
+		break;
 	}
 
-	err = 0;
+	if (err)
+		goto cleanup;
+
+	/* Store away the transform reference. */
+	if (!sctp_sk(sk)->hmac)
+		sctp_sk(sk)->hmac = tfm;
 out:
 	sctp_release_sock(sk);
 	return err;
+cleanup:
+	crypto_free_hash(tfm);
+	goto out;
 }
 
 /*
@@ -6543,7 +6401,7 @@ static int sctp_writeable(struct sock *sk)
 {
 	int amt = 0;
 
-	amt = sk->sk_sndbuf - sk_wmem_alloc_get(sk);
+	amt = sk->sk_sndbuf - atomic_read(&sk->sk_wmem_alloc);
 	if (amt < 0)
 		amt = 0;
 	return amt;
@@ -6672,6 +6530,21 @@ static void sctp_wait_for_close(struct sock *sk, long timeout)
 	finish_wait(sk->sk_sleep, &wait);
 }
 
+static void sctp_sock_rfree_frag(struct sk_buff *skb)
+{
+	struct sk_buff *frag;
+
+	if (!skb->data_len)
+		goto done;
+
+	/* Don't forget the fragments. */
+	for (frag = skb_shinfo(skb)->frag_list; frag; frag = frag->next)
+		sctp_sock_rfree_frag(frag);
+
+done:
+	sctp_sock_rfree(skb);
+}
+
 static void sctp_skb_set_owner_r_frag(struct sk_buff *skb, struct sock *sk)
 {
 	struct sk_buff *frag;
@@ -6680,53 +6553,11 @@ static void sctp_skb_set_owner_r_frag(struct sk_buff *skb, struct sock *sk)
 		goto done;
 
 	/* Don't forget the fragments. */
-	skb_walk_frags(skb, frag)
+	for (frag = skb_shinfo(skb)->frag_list; frag; frag = frag->next)
 		sctp_skb_set_owner_r_frag(frag, sk);
 
 done:
 	sctp_skb_set_owner_r(skb, sk);
-}
-
-void sctp_copy_sock(struct sock *newsk, struct sock *sk,
-		    struct sctp_association *asoc)
-{
-	struct inet_sock *inet = inet_sk(sk);
-	struct inet_sock *newinet = inet_sk(newsk);
-
-	newsk->sk_type = sk->sk_type;
-	newsk->sk_bound_dev_if = sk->sk_bound_dev_if;
-	newsk->sk_flags = sk->sk_flags;
-	newsk->sk_no_check = sk->sk_no_check;
-	newsk->sk_reuse = sk->sk_reuse;
-
-	newsk->sk_shutdown = sk->sk_shutdown;
-	newsk->sk_destruct = inet_sock_destruct;
-	newsk->sk_family = sk->sk_family;
-	newsk->sk_protocol = IPPROTO_SCTP;
-	newsk->sk_backlog_rcv = sk->sk_prot->backlog_rcv;
-	newsk->sk_sndbuf = sk->sk_sndbuf;
-	newsk->sk_rcvbuf = sk->sk_rcvbuf;
-	newsk->sk_lingertime = sk->sk_lingertime;
-	newsk->sk_rcvtimeo = sk->sk_rcvtimeo;
-	newsk->sk_sndtimeo = sk->sk_sndtimeo;
-
-	newinet = inet_sk(newsk);
-
-	/* Initialize sk's sport, dport, rcv_saddr and daddr for
-	 * getsockname() and getpeername()
-	 */
-	newinet->sport = inet->sport;
-	newinet->saddr = inet->saddr;
-	newinet->rcv_saddr = inet->rcv_saddr;
-	newinet->dport = htons(asoc->peer.port);
-	newinet->pmtudisc = inet->pmtudisc;
-	newinet->id = asoc->next_tsn ^ jiffies;
-
-	newinet->uc_ttl = inet->uc_ttl;
-	newinet->mc_loop = 1;
-	newinet->mc_ttl = 1;
-	newinet->mc_index = 0;
-	newinet->mc_list = NULL;
 }
 
 /* Populate the fields of the newsk from the oldsk and migrate the assoc
@@ -6781,6 +6612,7 @@ static void sctp_sock_migrate(struct sock *oldsk, struct sock *newsk,
 	sctp_skb_for_each(skb, &oldsk->sk_receive_queue, tmp) {
 		event = sctp_skb2event(skb);
 		if (event->asoc == assoc) {
+			sctp_sock_rfree_frag(skb);
 			__skb_unlink(skb, &oldsk->sk_receive_queue);
 			__skb_queue_tail(&newsk->sk_receive_queue, skb);
 			sctp_skb_set_owner_r_frag(skb, newsk);
@@ -6811,6 +6643,7 @@ static void sctp_sock_migrate(struct sock *oldsk, struct sock *newsk,
 		sctp_skb_for_each(skb, &oldsp->pd_lobby, tmp) {
 			event = sctp_skb2event(skb);
 			if (event->asoc == assoc) {
+				sctp_sock_rfree_frag(skb);
 				__skb_unlink(skb, &oldsp->pd_lobby);
 				__skb_queue_tail(queue, skb);
 				sctp_skb_set_owner_r_frag(skb, newsk);
@@ -6825,11 +6658,15 @@ static void sctp_sock_migrate(struct sock *oldsk, struct sock *newsk,
 
 	}
 
-	sctp_skb_for_each(skb, &assoc->ulpq.reasm, tmp)
+	sctp_skb_for_each(skb, &assoc->ulpq.reasm, tmp) {
+		sctp_sock_rfree_frag(skb);
 		sctp_skb_set_owner_r_frag(skb, newsk);
+	}
 
-	sctp_skb_for_each(skb, &assoc->ulpq.lobby, tmp)
+	sctp_skb_for_each(skb, &assoc->ulpq.lobby, tmp) {
+		sctp_sock_rfree_frag(skb);
 		sctp_skb_set_owner_r_frag(skb, newsk);
+	}
 
 	/* Set the type of socket to indicate that it is peeled off from the
 	 * original UDP-style socket or created with the accept() call on a

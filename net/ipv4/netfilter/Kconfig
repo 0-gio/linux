@@ -5,16 +5,16 @@
 menu "IP: Netfilter Configuration"
 	depends on INET && NETFILTER
 
+config IFX_NF_ADDONS
+	bool 'IFX netfilter addons'
+	depends on IFX_ADDON
+	help
+	  If chosen, all the additions done by IFX to netfilters 
+	  could be slected. It is recommended to be alwyas on.
+
 config NF_DEFRAG_IPV4
 	tristate
 	default n
-
-config LTQ_NF_ADDONS
-        bool 'LTQ netfilter addons'
-        depends on LTQ_ADDON
-        help
-          If chosen, all the additions done by LTQ to netfilters
-          could be slected. It is recommended to be alwyas on.
 
 config NF_CONNTRACK_IPV4
 	tristate "IPv4 connection tracking support (required for NAT)"
@@ -38,7 +38,7 @@ config NF_CONNTRACK_PROC_COMPAT
 	default y
 	help
 	  This option enables /proc and sysctl compatibility with the old
-	  layer 3 dependent connection tracking. This is needed to keep
+	  layer 3 dependant connection tracking. This is needed to keep
 	  old programs that have not been adapted to the new names working.
 
 	  If unsure, say Y.
@@ -102,11 +102,11 @@ config IP_NF_MATCH_ECN
 config IP_NF_MATCH_TTL
 	tristate '"ttl" match support'
 	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_MATCH_HL
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_MATCH_HL.
+	help
+	  This adds CONFIG_IP_NF_MATCH_TTL option, which enabled the user
+	  to match packets by their TTL value.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
 
 # `filter', generic and specific targets
 config IP_NF_FILTER
@@ -188,10 +188,6 @@ config IP_NF_TARGET_MASQUERADE
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
-config IP_NF_TARGET_NATTYPE
-        tristate "NATTYPE target support"
-        depends on IP_NF_IPTABLES
-
 config IP_NF_TARGET_NETMAP
 	tristate "NETMAP target support"
 	depends on NF_NAT
@@ -231,14 +227,6 @@ config NF_NAT_SNMP_BASIC
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
-config ATH_HW_NAT
-	tristate "Atheros H/W NAT Accelerator support"
-	depends on NF_NAT
-	default n
-	help
-	  This option adds the support for atheros hardware nat
-	  accelerator.
-
 # If they want FTP, set to $CONFIG_IP_NF_NAT (m or y),
 # or $CONFIG_IP_NF_FTP (m or y), whichever is weaker.
 # From kconfig-language.txt:
@@ -250,6 +238,11 @@ config NF_NAT_PROTO_DCCP
 	tristate
 	depends on NF_NAT && NF_CT_PROTO_DCCP
 	default NF_NAT && NF_CT_PROTO_DCCP
+
+config NF_NAT_PROTO_ESP
+	tristate
+	depends on NF_NAT && NF_CT_PROTO_ESP
+	default NF_NAT && NF_CT_PROTO_ESP
 
 config NF_NAT_PROTO_GRE
 	tristate
@@ -275,21 +268,6 @@ config NF_NAT_IRC
 	tristate
 	depends on NF_CONNTRACK && NF_NAT
 	default NF_NAT && NF_CONNTRACK_IRC
-
-config NF_NAT_RTSP
-	tristate
- 	depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT
- 	default NF_NAT && NF_CONNTRACK_RTSP
-
-config NF_NAT_MMS
-	tristate
-	depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT && LTQ_ADDON
-	default NF_NAT && NF_CONNTRACK_MMS
-
-config NF_NAT_TALK
-	tristate
-	depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT && LTQ_ADDON
-	default NF_NAT && NF_CONNTRACK_TALK
 
 config NF_NAT_TFTP
 	tristate
@@ -357,13 +335,19 @@ config IP_NF_TARGET_ECN
 	  To compile it as a module, choose M here.  If unsure, say N.
 
 config IP_NF_TARGET_TTL
-	tristate '"TTL" target support'
+	tristate  'TTL target support'
+	depends on IP_NF_MANGLE
 	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_TARGET_HL
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_TARGET_HL.
+	help
+	  This option adds a `TTL' target, which enables the user to modify
+	  the TTL value of the IP header.
+
+	  While it is safe to decrement/lower the TTL, this target also enables
+	  functionality to increment and set the TTL value of the IP header to
+	  arbitrary values.  This is EXTREMELY DANGEROUS since you can easily
+	  create immortal packets that loop forever on the network.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
 
 # raw + specific targets
 config IP_NF_RAW
@@ -387,81 +371,6 @@ config IP_NF_SECURITY
 	  with Mandatory Access Control (MAC) policy.
 	 
 	  If unsure, say N.
-
-config IP_NF_MATCH_LTQATTACK
-       tristate "LTQattack match support"
-       depends on IP_NF_IPTABLES && LTQ_NF_ADDONS
-       help
-         Firewall support against several common DOS attacks.
-
-config CODE_REDI
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config CODE_REDII
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config ICQ_DOS
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config IIS_FRONTPAGE
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default n
-
-config LAND_ATTACK
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config FRAGGLE
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default n
-
-config MALFORMED_MIME
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config UDP_BOMB
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config FTP_PORT_REST
-       bool
-       depends on IP_NF_MATCH_LTQATTACK
-       default y
-
-config IP_NF_MATCH_WEBSTR
-       tristate 'webstring type match support'
-       depends on IP_NF_IPTABLES && LTQ_NF_ADDONS
-       help
-         This allows one to filter packets based on the string they contain.
-
-config IP_NF_MATCH_SYNFLOOD
-       tristate "synflood match support"
-       depends on IP_NF_IPTABLES && LTQ_NF_ADDONS
-       help
-         Firewall support against synflood DOS attack.
-
-config IP_NF_TARGET_TRIGGER
-       tristate 'TRIGGER target support (port-trigger)'
-       depends on NF_NAT && LTQ_NF_ADDONS
-       help
-         Port triggering is a specialized form of port forwarding in which
-         outbound traffic on predetermined ports "triggering ports") causes
-         inbound traffic to specific incoming ports to be dynamically
-         forwarded to the initiating host while the outbound ports are in use.
-
-         To compile it as a module, choose M here.  If unsure, say N.
-
 
 endif # IP_NF_IPTABLES
 
@@ -495,24 +404,15 @@ config IP_NF_ARP_MANGLE
 	  Allows altering the ARP packet payload: source and destination
 	  hardware and network addresses.
 
-endif # IP_NF_ARPTABLES
 
-config NF_NAT_RTSP
-	tristate
-	depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT
-	default NF_NAT && NF_CONNTRACK_RTSP
 
-config NF_CONNTRACK_RTSP
-	tristate 'RTSP protocol support'
-	depends on NF_CONNTRACK
-	help
-	  Support the RTSP protocol.  This allows UDP transports to be setup
-	  properly, including RTP and RDT.
 
-	  If you want to compile it as a module, say 'M' here and read
-	  Documentation/modules.txt.  If unsure, say 'Y'.
-
+if LANTIQ
+#IFX plaform specific
 source "net/ipv4/netfilter/Kconfig.ifx"
+endif
+
+endif # IP_NF_ARPTABLES
 
 endmenu
 

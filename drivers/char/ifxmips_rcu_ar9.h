@@ -60,16 +60,6 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
         .handlers           = NULL,
     },
     {
-        //  IFX_RCU_DOMAIN_DSLDSP
-        .affected_domains   = (1 << IFX_RCU_DOMAIN_DSLDSP) | (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_ARC) | (1 << IFX_RCU_DOMAIN_DSLAFE),
-        .rst_req_value      = (1 << 3) | (1 << 11), //  bit 3 - ARC, bit 11 - accelerator, both are subset of bit 7 - DFE core (overall) reset
-        .rst_req_mask       = (1 << 3) | (1 << 11),
-        .rst_stat_mask      = (1 << 3) | (1 << 11),
-        .latch              = 0,
-        .udelay             = 0,
-        .handlers           = NULL,
-    },
-    {
         //  IFX_RCU_DOMAIN_USB1
         .affected_domains   = 1 << IFX_RCU_DOMAIN_USB1,
         .rst_req_value      = 1 << 28,
@@ -111,7 +101,7 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
     },
     {
         //  IFX_RCU_DOMAIN_DSLDFE
-        .affected_domains   = (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_DSLDSP) | (1 << IFX_RCU_DOMAIN_ARC) | (1 << IFX_RCU_DOMAIN_DSLAFE),
+        .affected_domains   = (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_ARC),
         .rst_req_value      = 1 << 7,
         .rst_req_mask       = 1 << 7,
         .rst_stat_mask      = 1 << 7,
@@ -121,7 +111,7 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
     },
     {
         //  IFX_RCU_DOMAIN_PPE
-        .affected_domains   = (1 << IFX_RCU_DOMAIN_PPE) | (1 << IFX_RCU_DOMAIN_DSLDSP) | (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_ARC) | (1 << IFX_RCU_DOMAIN_DSLAFE) | (1 << IFX_RCU_DOMAIN_DSLTC),
+        .affected_domains   = (1 << IFX_RCU_DOMAIN_PPE) | (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_ARC) | (1 << IFX_RCU_DOMAIN_DSLTC),
         .rst_req_value      = 1 << 8,
         .rst_req_mask       = 1 << 8,
         .rst_stat_mask      = 1 << 8,
@@ -152,9 +142,9 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
     {
         //  IFX_RCU_DOMAIN_DSLAFE
         .affected_domains   = 1 << IFX_RCU_DOMAIN_DSLAFE,
-        .rst_req_value      = 1 << 11,
-        .rst_req_mask       = 1 << 11,
-        .rst_stat_mask      = 1 << 11,
+        .rst_req_value      = 0,
+        .rst_req_mask       = 0,
+        .rst_stat_mask      = 0,
         .latch              = 0,
         .udelay             = 0,
         .handlers           = NULL,
@@ -261,10 +251,10 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
     },
     {
         //  IFX_RCU_DOMAIN_ARC
-        .affected_domains   = 1 << IFX_RCU_DOMAIN_ARC,
-        .rst_req_value      = 1 << 3,
-        .rst_req_mask       = 1 << 3,
-        .rst_stat_mask      = 1 << 3,
+        .affected_domains   = (1 << IFX_RCU_DOMAIN_DSLDFE) | (1 << IFX_RCU_DOMAIN_ARC),
+        .rst_req_value      = 1 << 7,
+        .rst_req_mask       = 1 << 7,
+        .rst_stat_mask      = 1 << 7,
         .latch              = 0,
         .udelay             = 0,
         .handlers           = NULL,

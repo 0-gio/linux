@@ -13,7 +13,7 @@
 
 /*-Defines----------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define AVM_CPUFREQ_DESCRIPTION    "AVM cpufreq driver for AR9+VR9+AR10"
+#define AVM_CPUFREQ_DESCRIPTION    "AVM cpufreq driver for AR9+VR9"
 #define AVM_CPUFREQ_VERSION        "0.0.1"
 
 
@@ -27,7 +27,7 @@ static struct cpufreq_frequency_table avm_cpufreq__frequency_table[] =
     { .frequency = 111111 , .index = 2 }, 
     { .frequency = CPUFREQ_TABLE_END }
 };
-#elif defined(CONFIG_VR9)
+#else /*--- #if defined(CONFIG_AR9) ---*/
 static struct cpufreq_frequency_table avm_cpufreq__frequency_table[] =
 {
     { .frequency = 500000 , .index = 0 }, 
@@ -36,15 +36,7 @@ static struct cpufreq_frequency_table avm_cpufreq__frequency_table[] =
     { .frequency = 125000 , .index = 3 }, 
     { .frequency = CPUFREQ_TABLE_END }
 };
-#else /*--- AR10 ---*/
-static struct cpufreq_frequency_table avm_cpufreq__frequency_table[] =
-{
-    { .frequency = 500000 , .index = 0 }, 
-    { .frequency = 250000 , .index = 1 }, 
-    { .frequency = 125000 , .index = 2 }, 
-    { .frequency = CPUFREQ_TABLE_END }
-};
-#endif
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AR9) ---*/
 
 static int avm_cpufreq__target(struct cpufreq_policy *policy, unsigned int target_freq, unsigned int relation) {
     unsigned int tab_index = 23;
@@ -84,7 +76,7 @@ static int avm_cpufreq__target(struct cpufreq_policy *policy, unsigned int targe
             break;
     }
     cgu_set_clock((new_speed_mhz), ddr_speed_mhz, ddr_speed_mhz);
-#elif defined(CONFIG_VR9)
+#else /*--- #if defined(CONFIG_AR9) ---*/
     // Der vr9 muss stufenweise hochgetaktet werden, sonst stuerzt er ab.
     // Deshalb der Aufwand hier...
     if(tab_index >= old_tab_index) {
@@ -133,50 +125,7 @@ static int avm_cpufreq__target(struct cpufreq_policy *policy, unsigned int targe
             cgu_set_clock((new_speed_mhz), ddr_speed_mhz, ddr_speed_mhz);
         }while(old_tab_index>tab_index);
     }
-#else /*--- AR10 ---*/
-    // Der ar10 stufenweise hoch- und runtertakten...
-    if(tab_index >= old_tab_index) {
-        new_speed_mhz = new_speed_khz / 1000;
-
-        switch(new_speed_mhz) {
-            case 500:
-                ddr_speed_mhz = 250;
-                break;
-            case 250:
-                ddr_speed_mhz = 125;
-                break;
-            case 125:
-                ddr_speed_mhz = 125;
-                break;
-        }
-
-        cgu_set_clock((new_speed_mhz), ddr_speed_mhz, ddr_speed_mhz);
-    } else {
-        do {
-            old_tab_index--;
-            new_speed_khz = avm_cpufreq__frequency_table[old_tab_index].frequency;
-            /*--- printk(KERN_ERR "[%s:%d] setting frequency to %d \n", __FUNCTION__, __LINE__, new_speed_khz); ---*/
-
-            freqs.new = new_speed_khz;
-            new_speed_mhz = new_speed_khz / 1000;
-
-            switch(new_speed_mhz) {
-                case 500:
-                    ddr_speed_mhz = 250;
-                    break;
-                case 250:
-                    ddr_speed_mhz = 125;
-                    break;
-                case 125:
-                    ddr_speed_mhz = 125;
-                    break;
-            }
-
-            cgu_set_clock((new_speed_mhz), ddr_speed_mhz, ddr_speed_mhz);
-        }while(old_tab_index>tab_index);
-    }
-
-#endif
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AR9) ---*/
     cpufreq_notify_transition(&freqs, CPUFREQ_POSTCHANGE);
 
     return 0;

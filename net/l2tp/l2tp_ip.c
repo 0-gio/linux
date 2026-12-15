@@ -192,7 +192,7 @@ pass_up:
 		read_unlock_bh(&l2tp_ip_lock);
 	}
 
-	if (sk == NULL || sock_flag(sk, SOCK_DEAD))
+	if (sk == NULL)
 		goto discard;
 
 	sock_hold(sk);
@@ -417,12 +417,12 @@ static int l2tp_ip_backlog_recv(struct sock *sk, struct sk_buff *skb)
 	if (rc < 0)
 		goto drop;
 
-	return NET_RX_SUCCESS;
+	return 0;
 
 drop:
 	IP_INC_STATS(sock_net(sk), IPSTATS_MIB_INDISCARDS);
 	kfree_skb(skb);
-	return NET_RX_DROP;
+	return -1;
 }
 
 /* Userspace will call sendmsg() on the tunnel socket to send L2TP
@@ -433,7 +433,7 @@ static int l2tp_ip_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *m
 	struct sk_buff *skb;
 	int rc;
 	struct inet_sock *inet = inet_sk(sk);
-    struct ip_options *opt = inet->opt;
+	struct ip_options *opt = inet->opt;
 	struct rtable *rt = NULL;
 	int connected = 0;
 	__be32 daddr;

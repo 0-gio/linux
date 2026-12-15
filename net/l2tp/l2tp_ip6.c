@@ -198,7 +198,7 @@ pass_up:
 		read_unlock_bh(&l2tp_ip6_lock);
 	}
 
-	if (sk == NULL || sock_flag(sk, SOCK_DEAD))
+	if (sk == NULL)
 		goto discard;
 
 	sock_hold(sk);
@@ -284,7 +284,7 @@ static int l2tp_ip6_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 
 	err = -EADDRINUSE;
 	read_lock_bh(&l2tp_ip6_lock);
-	if (__l2tp_ip6_bind_lookup(sock_net(sk), &addr->l2tp_addr,
+	if (__l2tp_ip6_bind_lookup(&init_net, &addr->l2tp_addr,
 				   sk->sk_bound_dev_if, addr->l2tp_conn_id))
 		goto out_in_use;
 	read_unlock_bh(&l2tp_ip6_lock);
@@ -449,12 +449,12 @@ static int l2tp_ip6_backlog_recv(struct sock *sk, struct sk_buff *skb)
 	if (rc < 0)
 		goto drop;
 
-	return NET_RX_SUCCESS;
+	return 0;
 
 drop:
 	IP_INC_STATS(&init_net, IPSTATS_MIB_INDISCARDS);
 	kfree_skb(skb);
-	return NET_RX_DROP;
+	return -1;
 }
 
 static int l2tp_ip6_push_pending_frames(struct sock *sk)
@@ -616,7 +616,7 @@ static int l2tp_ip6_sendmsg(struct kiocb *iocb, struct sock *sk,
 	if (final_p)
 		ipv6_addr_copy(&fl6.fl6_dst, final_p);
 
-	err = __xfrm_lookup(sock_net(sk), &dst, &fl6, sk, XFRM_LOOKUP_WAIT);
+	err = __xfrm_lookup(&dst, &fl6, sk, XFRM_LOOKUP_WAIT);
 	if (err < 0) {
 		if (err == -EREMOTE)
 			err = ip6_dst_blackhole(sk, &dst, &fl6);

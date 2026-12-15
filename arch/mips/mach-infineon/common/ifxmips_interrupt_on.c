@@ -87,7 +87,6 @@ static void ifx_irq_on_startup_work(struct work_struct *data) {
 
     switch(pwork->type) {
         case t_request_irq_on:
-            /*--- printk(KERN_ERR "[%s %d irq: %d]\n", __func__, smp_processor_id(), pwork->param.param_request_irq_on.irq); ---*/
             retval = request_irq(   pwork->param.param_request_irq_on.irq,
                                     pwork->param.param_request_irq_on.handler,
                                     pwork->param.param_request_irq_on.irqflags,
@@ -96,10 +95,9 @@ static void ifx_irq_on_startup_work(struct work_struct *data) {
                                     );
 #if defined(CONFIG_SMP)
             {
-            struct cpumask tmask = CPU_MASK_ALL;
-            /*--- cpumask_t all_cpumask = CPU_MASK_ALL; ---*/
-            /*--- int cpu; ---*/
-            int vpe;
+            cpumask_t tmask = CPU_MASK_ALL;
+            cpumask_t all_cpumask = CPU_MASK_ALL;
+            int vpe, cpu;
             vpe =  real_IFX_GET_CPU_ID(pwork->param.param_request_irq_on.irq);
 #ifdef CONFIG_MIPS_MT_SMTC
 #if 0 
@@ -114,7 +112,7 @@ static void ifx_irq_on_startup_work(struct work_struct *data) {
 #elif defined(CONFIG_MIPS_MT_SMP)
              tmask = cpumask_of_cpu(vpe);
 #endif/*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-            irq_set_affinity(pwork->param.param_request_irq_on.irq, (const struct cpumask *)&tmask);
+            irq_set_affinity(pwork->param.param_request_irq_on.irq, tmask);
             }
 #endif/*--- #if defined(CONFIG_SMP) ---*/
             break;
@@ -168,10 +166,6 @@ EXPORT_SYMBOL(request_irq_on);
 int free_irq_on(int cpu, unsigned int irq, void *dev_id) {
 #ifdef IFX_ENABLE_SMP
     struct _ifx_irq_on_work ifx_irq_on_work;
-    /*--------------------------------------------------------------------------------*\
-        mbahr: wichtiger Fix! Irq noch in diesem Kontext ausschalten:
-    \*--------------------------------------------------------------------------------*/
-    bsp_disable_irq_on(cpu, irq); 
     ifx_irq_on_work.type  = t_free_irq_on;
     SET_PARAM(param_free_irq_on, irq);
     SET_PARAM(param_free_irq_on, dev_id);

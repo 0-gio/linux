@@ -159,11 +159,6 @@
  */
 #define IFX_PMU_MODULE_AHBS       (13)
 
-/*! \def IFX_PMU_MODULE_PCIE1_PHY 
-    \brief PCIe 1 PHY module
- */
-#define IFX_PMU_MODULE_PCIE1_PHY   IFX_PMU_MODULE_AHBS
-
 /*! \def IFX_PMU_MODULE_PPE_TPE 
     \brief PPE/TPE Module
  */
@@ -179,11 +174,6 @@
  */
 #define IFX_PMU_MODULE_FPIM       (14)
 
-/*! \def IFX_PMU_MODULE_ADSL_AFE 
-    \brief AR10 ADSL AFE Module
- */
-#define IFX_PMU_MODULE_ADSL_AFE   IFX_PMU_MODULE_FPIM
-
 /*! \def IFX_PMU_MODULE_FPI0 
     \brief FPI bus 0 Module
  */
@@ -193,11 +183,6 @@
     \brief AHB Master Module
  */
 #define IFX_PMU_MODULE_AHBM       (15)
-
-/*! \def IFX_PMU_MODULE_DCDC_2V5 
-    \brief AR10 DCDC 2.5V Module
- */
-#define IFX_PMU_MODULE_DCDC_2V5   IFX_PMU_MODULE_AHBM
 
 /*! \def IFX_PMU_MODULE_AHB 
     \brief AHB  Module
@@ -219,20 +204,10 @@
  */
 #define IFX_PMU_MODULE_PPE_QSB    (18)
 
-/*! \def IFX_PMU_MODULE_DCDC_1VX 
-    \brief AR10 DCDC 1.5V and 1.8V Module
- */
-#define IFX_PMU_MODULE_DCDC_1VX    IFX_PMU_MODULE_PPE_QSB
-
 /*! \def IFX_PMU_MODULE_PPE_SLL01 
     \brief PPE SLL01 module
  */
 #define IFX_PMU_MODULE_PPE_SLL01  (19)
-
-/*! \def IFX_PMU_MODULE_DCDC_1V0 
-    \brief AR10 DCDC 1.0V Module
- */
-#define IFX_PMU_MODULE_DCDC_1V0    IFX_PMU_MODULE_PPE_SLL01
 
 /*! \def IFX_PMU_MODULE_WDT0 
     \brief WDT0 module
@@ -319,121 +294,119 @@
  */
 #define IFX_PMU_MODULE_DDR_DPD    IFX_PMU_MODULE_PPE_TOP
 
-/*! \def IFX_PMU_MODULE_GPHY0 
-    \brief GPHY0 module
- */
-#define IFX_PMU_MODULE_GPHY0    IFX_PMU_MODULE_PPE_TOP
-
-
 /*! \def IFX_PMU_MODULE_GPHY 
     \brief Internal GPHY module
  */
 #define IFX_PMU_MODULE_GPHY       (30)
-
-/*! \def IFX_PMU_MODULE_GPHY1 
-    \brief Internal GPHY1 module
- */
-#define IFX_PMU_MODULE_GPHY1       IFX_PMU_MODULE_GPHY
 
 /*! \def IFX_PMU_MODULE_PCIE_L0_CLK 
     \brief PCIe L0 Clock  module
  */
 #define IFX_PMU_MODULE_PCIE_L0_CLK (31)
 
-/*! \def IFX_PMU_MODULE_GPHY2 
-    \brief Internal GPHY2 module
- */
-#define IFX_PMU_MODULE_GPHY2      IFX_PMU_MODULE_PCIE_L0_CLK
-
 /*! \def IFX_PMU_MODULE_PCIE_PHY 
     \brief PCIe PHY module
  */
 #define IFX_PMU_MODULE_PCIE_PHY   (32)
-
-/*! \def IFX_PMU_MODULE_PCIE0_PHY 
-    \brief PCIe 0 PHY module
- */
-#define IFX_PMU_MODULE_PCIE0_PHY   IFX_PMU_MODULE_PCIE_PHY
 
 /*! \def IFX_PMU_MODULE_PCIE_CTRL 
     \brief PCIe Controller module
  */
 #define IFX_PMU_MODULE_PCIE_CTRL  (33)
 
-/*! \def IFX_PMU_MODULE_PCIE0_CTRL 
-    \brief PCIe Controller 0 module
- */
-#define IFX_PMU_MODULE_PCIE0_CTRL  IFX_PMU_MODULE_PCIE_CTRL
-
 /*! \def IFX_PMU_MODULE_AHB_ARC 
     \brief AHB ARC module
  */
 #define IFX_PMU_MODULE_AHB_ARC    (34)  /* XXX */
-
-/*! \def IFX_PMU_MODULE_PCIE1_CTRL 
-    \brief PCIe Controller 1 module
- */
-#define IFX_PMU_MODULE_PCIE1_CTRL   IFX_PMU_MODULE_AHB_ARC
 
 /*! \def IFX_PMU_MODULE_HSNAND 
     \brief High Speed NAND module
  */
 #define IFX_PMU_MODULE_HSNAND     (35)  /* XXX */
 
-/*! \def IFX_PMU_MODULE_PDI1 
-    \brief PCIe PDI 1 module
- */
-#define IFX_PMU_MODULE_PDI1       IFX_PMU_MODULE_HSNAND
-
-
 /*! \def IFX_PMU_MODULE_PDI 
     \brief PDI module
  */
 #define IFX_PMU_MODULE_PDI        (36)
-
-/*! \def IFX_PMU_MODULE_PDI0 
-    \brief PCIe PDI module
- */
-#define IFX_PMU_MODULE_PDI0       IFX_PMU_MODULE_PDI
 
 /*! \def IFX_PMU_MODULE_MSI 
     \brief PCIe MSI module
  */
 #define IFX_PMU_MODULE_MSI        (37)
 
-/*! \def IFX_PMU_MODULE_MSI0 
-    \brief PCIe MSI 0 module
- */
-#define IFX_PMU_MODULE_MSI0       IFX_PMU_MODULE_MSI
-
 /*! \def IFX_PMU_MODULE_DDR_CKE 
     \brief DDR CKE module
  */
 #define IFX_PMU_MODULE_DDR_CKE    (38)
-
-
-/*! \def IFX_PMU_MODULE_MSI1 
-    \brief PCIe MSI 1 module
- */
-#define IFX_PMU_MODULE_MSI1       (39)
-
-/* Will be exported to user space, __ prefix is used, see linux/types.h */
-typedef struct ifx_pmu_clk {
-    __u32 module;  /* Clok module index */
-    __u32 enable;  /* enable or disable  */
-} ifx_pmu_clk_t;
-
+ 
 /* Used by ioctl */
 #define IFX_PMU_IOC_MAGIC   0xe0
 
-#define IFX_PMU_IOC_CLK_ENABLE        (1)
-#define IFX_PMU_IOC_CLK_DISABLE       (2)
-#define IFX_PMU_IOC_CLK_GET           (3)
+#define IFX_PMU_IOC_SET(X)     \
+    _IOW(IFX_PMU_IOC_MAGIC, IFX_PMU_MODULE_##X, int)
 
-#define IFX_PMU_IOC_CLK_GATING_ENABLE    _IOW(IFX_PMU_IOC_MAGIC, IFX_PMU_IOC_CLK_ENABLE ,ifx_pmu_clk_t)
-#define IFX_PMU_IOC_CLK_GATING_DISABLE   _IOW(IFX_PMU_IOC_MAGIC, IFX_PMU_IOC_CLK_DISABLE ,ifx_pmu_clk_t)
-#define IFX_PMU_IOC_GET_CLK_GATING       _IOR(IFX_PMU_IOC_MAGIC, IFX_PMU_IOC_CLK_GET ,ifx_pmu_clk_t)
-
+#define IFX_PMU_IOC_SET_USB0_PHY  IFX_PMU_IOC_SET(USB0_PHY)
+#define IFX_PMU_IOC_SET_USB_PHY   IFX_PMU_IOC_SET_USB0_PHY
+#define IFX_PMU_IOC_SET_FPIS      IFX_PMU_IOC_SET(FPIS)
+#define IFX_PMU_IOC_SET_FPI1      IFX_PMU_IOC_SET_FPIS
+#define IFX_PMU_IOC_SET_FPI2      IFX_PMU_IOC_SET_FPI1
+#define IFX_PMU_IOC_SET_DFEV0     IFX_PMU_IOC_SET(DFEV0)
+#ifdef CONFIG_AMAZON_SE 
+#define IFX_PMU_IOC_SET_SDIO      IFX_PMU_IOC_SET_DFEV0
+#endif 
+#define IFX_PMU_IOC_SET_DFEV1     IFX_PMU_IOC_SET(DFEV1)
+#define IFX_PMU_IOC_SET_VO_MIPS   IFX_PMU_IOC_SET_DFEV0
+#define IFX_PMU_IOC_SET_VODEC     IFX_PMU_IOC_SET_DFEV1
+#define IFX_PMU_IOC_SET_PCI       IFX_PMU_IOC_SET(PCI)
+#define IFX_PMU_IOC_SET_DMA       IFX_PMU_IOC_SET(DMA)
+#define IFX_PMU_IOC_SET_USB0_CTRL IFX_PMU_IOC_SET(USB0_CTRL)
+#define IFX_PMU_IOC_SET_USIF      IFX_PMU_IOC_SET(USIF)
+#define IFX_PMU_IOC_SET_UART0     IFX_PMU_IOC_SET_USIF
+#define IFX_PMU_IOC_SET_EPHY      IFX_PMU_IOC_SET_UART0
+#define IFX_PMU_IOC_SET_SPI       IFX_PMU_IOC_SET(SPI)
+#define IFX_PMU_IOC_SET_DSL_DFE   IFX_PMU_IOC_SET(DSL_DFE)
+#define IFX_PMU_IOC_SET_EBU       IFX_PMU_IOC_SET(EBU)
+#define IFX_PMU_IOC_SET_LEDC      IFX_PMU_IOC_SET(LEDC)
+#define IFX_PMU_IOC_SET_GPTC      IFX_PMU_IOC_SET(GPTC)
+#define IFX_PMU_IOC_SET_AHBS      IFX_PMU_IOC_SET(AHBS)
+#define IFX_PMU_IOC_SET_VLYNQ     IFX_PMU_IOC_SET_AHBS
+#define IFX_PMU_IOC_SET_PPE_TPE   IFX_PMU_IOC_SET_AHBS
+#define IFX_PMU_IOC_SET_FPIM      IFX_PMU_IOC_SET(FPIM)
+#define IFX_PMU_IOC_SET_FPI0      IFX_PMU_IOC_SET_FPIM
+#define IFX_PMU_IOC_SET_AHBM      IFX_PMU_IOC_SET(AHBM)
+#define IFX_PMU_IOC_SET_AHB       IFX_PMU_IOC_SET_AHBM
+#ifndef CONFIG_AMAZON_SE
+#define IFX_PMU_IOC_SET_SDIO      IFX_PMU_IOC_SET(SDIO) /* XXX */
+#endif
+#define IFX_PMU_IOC_SET_UART1     IFX_PMU_IOC_SET(UART1)
+#define IFX_PMU_IOC_SET_PPE_QSB   IFX_PMU_IOC_SET(PPE_QSB)
+#define IFX_PMU_IOC_SET_PPE_SLL01 IFX_PMU_IOC_SET(PPE_SLL01)
+#define IFX_PMU_IOC_SET_WDT0      IFX_PMU_IOC_SET_PPE_QSB
+#define IFX_PMU_IOC_SET_WDT1      IFX_PMU_IOC_SET_PPE_SLL01
+#define IFX_PMU_IOC_SET_DEU       IFX_PMU_IOC_SET(DEU)
+#define IFX_PMU_IOC_SET_PPE_TC      IFX_PMU_IOC_SET(PPE_TC)
+#define IFX_PMU_IOC_SET_PPE_EMA     IFX_PMU_IOC_SET(PPE_EMA)
+#define IFX_PMU_IOC_SET_PPE_ENET1   IFX_PMU_IOC_SET_PPE_EMA
+#define IFX_PMU_IOC_SET_PPE_DPLUSM  IFX_PMU_IOC_SET(PPE_DPLUSM)
+#define IFX_PMU_IOC_SET_PPE_DPLUS   IFX_PMU_IOC_SET_PPE_DPLUSM
+#define IFX_PMU_IOC_SET_PPE_ENET0   IFX_PMU_IOC_SET_PPE_DPLUS
+#define IFX_PMU_IOC_SET_PPE_DPLUSS  IFX_PMU_IOC_SET(PPE_DPLUSS)
+#define IFX_PMU_IOC_SET_DDR_MEM     IFX_PMU_IOC_SET_PPE_DPLUSS
+#define IFX_PMU_IOC_SET_TDM         IFX_PMU_IOC_SET(TDM)
+#define IFX_PMU_IOC_SET_USB1_PHY    IFX_PMU_IOC_SET(USB1_PHY)
+#define IFX_PMU_IOC_SET_USB1_CTRL   IFX_PMU_IOC_SET(USB1_CTRL)
+#define IFX_PMU_IOC_SET_SWITCH      IFX_PMU_IOC_SET(SWITCH)
+#define IFX_PMU_IOC_SET_PPE_TOP     IFX_PMU_IOC_SET(PPE_TOP)
+#define IFX_PMU_IOC_SET_DDR_DPD     IFX_PMU_IOC_SET_PPE_TOP
+#define IFX_PMU_IOC_SET_GPHY        IFX_PMU_IOC_SET(GPHY)
+#define IFX_PMU_IOC_SET_PCIE_L0_CLK IFX_PMU_IOC_SET(PCIE_L0_CLK)
+#define IFX_PMU_IOC_SET_PCIE_PHY    IFX_PMU_IOC_SET(PCIE_PHY)
+#define IFX_PMU_IOC_SET_PCIE_CTRL   IFX_PMU_IOC_SET(PCIE_CTRL)
+#define IFX_PMU_IOC_SET_AHB_ARC     IFX_PMU_IOC_SET(AHB_ARC)
+#define IFX_PMU_IOC_SET_HSNAND      IFX_PMU_IOC_SET(HSNAND)
+#define IFX_PMU_IOC_SET_PDI         IFX_PMU_IOC_SET(PDI)
+#define IFX_PMU_IOC_SET_MSI         IFX_PMU_IOC_SET(MSI)
+#define IFX_PMU_IOC_SET_DDR_CKE     IFX_PMU_IOC_SET(DDR_CKE)
 
 #ifdef CONFIG_IFX_PMU_POWER_GATING
 
@@ -566,28 +539,18 @@ typedef struct ifx_pmu_pg {
 #define GPTC_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_GPTC, (__x))
 #define AHBS_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_AHBS, (__x))
 #define VLYNQ_PMU_SETUP(__x)      AHBS_PMU_SETUP((__x)) 
-#define PPE_TPE_PMU_SETUP(__x)    AHBS_PMU_SETUP((__x))
-#define PCIE1_PHY_PMU_SETUP(__x)  AHBS_PMU_SETUP((__x))
-
+#define PPE_TPE_PMU_SETUP(__x)    AHBS_PMU_SETUP((__x)) 
 #define FPIM_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_FPIM, (__x))
 #define FPI0_PMU_SETUP(__x)       FPIM_PMU_SETUP((__x))
-#define ADSL_AFE_PMU_SETUP(__x)   FPIM_PMU_SETUP((__x))
-
 #define AHBM_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_AHBM, (__x))
 #define AHB_PMU_SETUP(__x)        AHBM_PMU_SETUP((__x))
-#define DCDC_2V5_PMU_SETUP(__x)   AHBM_PMU_SETUP((__x))
-
 #ifndef CONFIG_AMAZON_SE
 #define SDIO_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_SDIO, (__x))
 #endif 
 #define UART1_PMU_SETUP(__x)      ifx_pmu_set(IFX_PMU_MODULE_UART1, (__x))
 #define PPE_QSB_PMU_SETUP(__x)    ifx_pmu_set(IFX_PMU_MODULE_PPE_QSB, (__x))
 #define WDT0_PMU_SETUP(__x)       PPE_QSB_PMU_SETUP((__x))
-#define DCDC_1VX_PMU_SETUP(__x)   PPE_QSB_PMU_SETUP((__x))
-
 #define PPE_SLL01_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_PPE_SLL01, (__x))
-#define DCDC_1V0_PMU_SETUP(__x)   PPE_SLL01_PMU_SETUP((__x)) 
-
 #define WDT1_PMU_SETUP(__x)       PPE_SLL01_PMU_SETUP((__x))
 #define DEU_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_DEU, (__x))
 #define PPE_TC_PMU_SETUP(__x)     ifx_pmu_set(IFX_PMU_MODULE_PPE_TC, (__x))
@@ -602,38 +565,17 @@ typedef struct ifx_pmu_pg {
 #define USB1_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_USB1_PHY, (__x))
 #define USB1_CTRL_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_USB1_CTRL, (__x))
 #define SWITCH_PMU_SETUP(__x)     ifx_pmu_set(IFX_PMU_MODULE_SWITCH, (__x))
-
 #define PPE_TOP_PMU_SETUP(__x)    ifx_pmu_set(IFX_PMU_MODULE_PPE_TOP, (__x))
-#define GPHY0_PMU_SETUP(__x)      PPE_TOP_PMU_SETUP((__x))
 #define DDR_DPD_PMU_SETUP(__x)    PPE_TOP_PMU_SETUP((__x))
-
 #define GPHY_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_GPHY, (__x))
-#define GPHY1_PMU_SETUP(__x)      GPHY_PMU_SETUP((__x))
-
 #define PCIE_L0_CLK_PMU_SETUP(__x) ifx_pmu_set(IFX_PMU_MODULE_PCIE_L0_CLK, (__x))
-#define GPHY2_PMU_SETUP(__x)       PCIE_L0_CLK_PMU_SETUP((__x))
-
 #define PCIE_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_PCIE_PHY, (__x))
-#define PCIE0_PHY_PMU_SETUP(__x)  PCIE_PHY_PMU_SETUP((__x))
-
 #define PCIE_CTRL_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_PCIE_CTRL, (__x))
-#define PCIE0_CTRL_PMU_SETUP(__x) PCIE_CTRL_PMU_SETUP((__x))
-
 #define AHB_ARC_PMU_SETUP(__x)    ifx_pmu_set(IFX_PMU_MODULE_AHB_ARC, (__x))
-#define PCIE1_CTRL_PMU_SETUP(__x) AHB_ARC_PMU_SETUP((__x))
-
 #define HSNAND_PMU_SETUP(__x)     ifx_pmu_set(IFX_PMU_MODULE_HSNAND, (__x))
-#define PDI1_PMU_SETUP(__x)       HSNAND_PMU_SETUP((__x))
-
 #define PDI_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_PDI, (__x))
-#define PDI0_PMU_SETUP(__x)       PDI_PMU_SETUP((__x))
-
 #define MSI_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_MSI, (__x))
-#define MSI0_PMU_SETUP(__x)       MSI_PMU_SETUP((__x))
-
 #define DDR_CKE_PMU_SETUP(__x)    ifx_pmu_set(IFX_PMU_MODULE_DDR_CKE, (__x))
-
-#define MSI1_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_MSI1, (__x))
 
 extern int ifx_pmu_set(int module, int value);
 extern void ifx_pmu_enable_all_modules(void);
@@ -762,11 +704,13 @@ static inline int ifx_pmu_pg_slic_tdm_disable(void)
     return 0;
 }
 
-static inline int ifx_pmu_pg_wkup_loc_setup(void *loc __attribute__((unused)))
+static inline int ifx_pmu_pg_wkup_loc_setup(void *loc)
 {
     return 0;
 }
+
 #endif /* CONFIG_IFX_PMU_POWER_GATING */
+#include <ifxmips_pmu.h>
 
 #endif /* __KERNEL__ */
 #endif /* IFX_PMU_H */

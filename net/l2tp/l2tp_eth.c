@@ -222,6 +222,11 @@ static int l2tp_eth_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	unsigned int len = skb->len;
 	int ret;
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+    /* no AP2AP speedup */
+    memset(&skb->apFlowData, 0, sizeof(struct apFlowInfo));
+#endif
+
     if (likely((skb = patchmss(session, skb)) != 0))
 	   ret = l2tp_xmit_skb(session, skb, session->hdr_len);
     else 
@@ -250,19 +255,13 @@ static struct net_device_stats *l2tp_eth_get_stats(struct net_device *dev)
 	return &dev->stats;
 }
 
-
-static struct net_device_ops l2tp_eth_netdev_ops = {
-	.ndo_init		= l2tp_eth_dev_init,
-	.ndo_uninit		= l2tp_eth_dev_uninit,
-	.ndo_start_xmit	= l2tp_eth_dev_xmit,
-	.ndo_get_stats	= l2tp_eth_get_stats,
-};
-
 static void l2tp_eth_dev_setup(struct net_device *dev)
 {
 	ether_setup(dev);
-	dev->features		|= NETIF_F_LLTX;
-	dev->netdev_ops		= &l2tp_eth_netdev_ops;
+    dev->init = l2tp_eth_dev_init;
+    dev->uninit = l2tp_eth_dev_uninit;
+    dev->hard_start_xmit = l2tp_eth_dev_xmit;
+	dev->get_stats      = l2tp_eth_get_stats;
 	dev->destructor     = free_netdev;
 }
 
@@ -311,6 +310,11 @@ static void l2tp_eth_dev_recv(struct l2tp_session *session, struct sk_buff *skb,
 		return;
     }
 	skb->protocol = eth_type_trans(skb, dev);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+    /* no AP2AP speedup */
+    memset(&skb->apFlowData, 0, sizeof(struct apFlowInfo));
+#endif
+
     if (netif_rx(skb) == NET_RX_SUCCESS) {
 		atomic_long_inc(&priv->rx_packets);
 		atomic_long_add(data_len, &priv->rx_bytes);

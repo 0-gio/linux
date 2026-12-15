@@ -1,7 +1,7 @@
 
 config IFX_IGMP_PROXY
         tristate "IGMP Proxy & Snooping support"
-	depends on m
+	depends on CONFIG_VR9 || CONFIG_AR9 || CONFIG_AMAZONE_S
 	default n
         help
           Infineon IGMP Proxy & Snooping support
@@ -11,11 +11,3 @@ config IFX_IGMP_SNOOPING
 	default n
         help
           Lantiq IGMPv3 Proxy & Snooping support
-
-config IFX_MCAST_FASTPATH
-		tristate "IPv4 Multicast Acceleration"
-		default y
-		help
-			IPv4 Multicast Acceleration.
-
-

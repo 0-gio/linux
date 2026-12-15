@@ -19,7 +19,6 @@
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/pci.h>
-#include <linux/sched.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
 #include <linux/if.h>
@@ -70,7 +69,7 @@ MODULE_LICENSE("GPL");
 #endif
 
 /*
- * Modules parameters and associated variables
+ * Modules parameters and associated varaibles
  */
 static int fst_txq_low = FST_LOW_WATER_MARK;
 static int fst_txq_high = FST_HIGH_WATER_MARK;
@@ -793,6 +792,25 @@ fst_process_rx_status(int rx_status, char *name)
 			 */
 			break;
 		}
+
+	case NET_RX_CN_LOW:
+		{
+			dbg(DBG_ASS, "%s: Receive Low Congestion\n", name);
+			break;
+		}
+
+	case NET_RX_CN_MOD:
+		{
+			dbg(DBG_ASS, "%s: Receive Moderate Congestion\n", name);
+			break;
+		}
+
+	case NET_RX_CN_HIGH:
+		{
+			dbg(DBG_ASS, "%s: Receive High Congestion\n", name);
+			break;
+		}
+
 	case NET_RX_DROP:
 		{
 			dbg(DBG_ASS, "%s: Received packet dropped\n", name);
@@ -878,6 +896,7 @@ fst_rx_dma_complete(struct fst_card_info *card, struct fst_port_info *port,
 	fst_process_rx_status(rx_status, port_to_dev(port)->name);
 	if (rx_status == NET_RX_DROP)
 		dev->stats.rx_dropped++;
+	dev->last_rx = jiffies;
 }
 
 /*
@@ -1303,6 +1322,7 @@ fst_intr_rx(struct fst_card_info *card, struct fst_port_info *port)
 		fst_process_rx_status(rx_status, port_to_dev(port)->name);
 		if (rx_status == NET_RX_DROP)
 			dev->stats.rx_dropped++;
+		dev->last_rx = jiffies;
 	} else {
 		card->dma_skb_rx = skb;
 		card->dma_port_rx = port;
@@ -2275,7 +2295,7 @@ fst_tx_timeout(struct net_device *dev)
 	port->start = 0;
 }
 
-static netdev_tx_t
+static int
 fst_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct fst_card_info *card;
@@ -2295,7 +2315,7 @@ fst_start_xmit(struct sk_buff *skb, struct net_device *dev)
 		dbg(DBG_ASS,
 		    "Tried to transmit but no carrier on card %d port %d\n",
 		    card->card_no, port->index);
-		return NETDEV_TX_OK;
+		return 0;
 	}
 
 	/* Drop it if it's too big! MTU failure ? */
@@ -2304,7 +2324,7 @@ fst_start_xmit(struct sk_buff *skb, struct net_device *dev)
 		    LEN_TX_BUFFER);
 		dev_kfree_skb(skb);
 		dev->stats.tx_errors++;
-		return NETDEV_TX_OK;
+		return 0;
 	}
 
 	/*
@@ -2338,7 +2358,7 @@ fst_start_xmit(struct sk_buff *skb, struct net_device *dev)
 		dev->stats.tx_errors++;
 		dbg(DBG_ASS, "Tx queue overflow card %d port %d\n",
 		    card->card_no, port->index);
-		return NETDEV_TX_OK;
+		return 0;
 	}
 
 	/*
@@ -2355,7 +2375,7 @@ fst_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	fst_q_work_item(&fst_work_txq, card->card_no);
 	tasklet_schedule(&fst_tx_task);
 
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 /*
@@ -2405,15 +2425,6 @@ fst_init_card(struct fst_card_info *card)
 	       port_to_dev(&card->ports[card->nports - 1])->name,
 	       type_strings[card->type], card->irq, card->nports);
 }
-
-static const struct net_device_ops fst_ops = {
-	.ndo_open       = fst_open,
-	.ndo_stop       = fst_close,
-	.ndo_change_mtu = hdlc_change_mtu,
-	.ndo_start_xmit = hdlc_start_xmit,
-	.ndo_do_ioctl   = fst_ioctl,
-	.ndo_tx_timeout = fst_tx_timeout,
-};
 
 /*
  *      Initialise card when detected.
@@ -2556,9 +2567,12 @@ fst_add_one(struct pci_dev *pdev, const struct pci_device_id *ent)
                 dev->base_addr   = card->pci_conf;
                 dev->irq         = card->irq;
 
-		dev->netdev_ops = &fst_ops;
-		dev->tx_queue_len = FST_TX_QUEUE_LEN;
-		dev->watchdog_timeo = FST_TX_TIMEOUT;
+                dev->tx_queue_len          = FST_TX_QUEUE_LEN;
+                dev->open                  = fst_open;
+                dev->stop                  = fst_close;
+                dev->do_ioctl              = fst_ioctl;
+                dev->watchdog_timeo        = FST_TX_TIMEOUT;
+                dev->tx_timeout            = fst_tx_timeout;
                 hdlc->attach = fst_attach;
                 hdlc->xmit   = fst_start_xmit;
 	}

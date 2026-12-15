@@ -44,12 +44,20 @@
 #include <linux/mtd/plat-ram.h>
 #include <linux/squashfs_fs.h>
 #include <linux/jffs2.h>
+#include <linux/tffs.h>
 
 #include <linux/mtd/nand.h>
 #include <linux/mtd/nand-direct-avm.h>
 #include <asm/mach_avm.h>
 
-#define FUSIV_MTD_DEBUG
+#ifdef CONFIG_FUSIV_VX185
+#include <fusiv_nand.h>
+#include <vx185_int.h>
+#include <asm/mach-fusiv/vx185.h>
+#include <asm/mach-fusiv/vx185_snor.h>
+#endif
+
+/*--- #define FUSIV_MTD_DEBUG ---*/
 
 #if defined(FUSIV_MTD_DEBUG)
     #define DEBUG_MTD(fmt, arg...) printk(KERN_ERR "[%d:%s/%d] " fmt "\n", smp_processor_id(), __func__, __LINE__, ##arg);
@@ -57,11 +65,42 @@
     #define DEBUG_MTD(fmt, arg...)
 #endif
 
+#if defined(CONFIG_FUSIV_VX185)
+#define FUSIV_MTD_NAND_PARTS        6
+#define FUSIV_MTD_SPI_PARTS   3
+#else
 #define FUSIV_MTD_NAND_PARTS        1
+#define FUSIV_MTD_SPI_PARTS   0
+#endif
+
 #define FUSIV_MTD_NOR_PARTS         6
 #define FUSIV_MTD_JFFS2_MIN_SIZE  6
-#define FUSIV_MTD_JFFS2_MAX_SIZE  50
-#define FUSIV_MTD_SPI_PARTS   0
+#define FUSIV_MTD_JFFS2_MAX_SIZE  16
+
+/*-------------------------------------------------------------------------------------*\
+ * Zuerst wird das JFFS2 gesucht, dann das Squash-FS!
+\*-------------------------------------------------------------------------------------*/
+static const char *probes[] = { "find_jffs2", "find_squashfs", NULL };
+
+void fusiv_ram_mtd_set_rw(struct device *pdev, int);
+extern int __init root_dev_setup(char *line);
+static unsigned int flash_erase_block_size = (1U << 16);
+static unsigned int fusiv_nor_flashsize;
+extern unsigned long g_fusiv_nor_flash_start;
+extern unsigned long g_fusiv_nor_flash_size;
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _nmi_vector_location {
+    unsigned int firmware_length;
+    unsigned int vector_gap;
+    char vector_id[32];
+};
+
+
+struct _nmi_vector_location *nmi_vector_location = (struct _nmi_vector_location *)0xbfc00040;
+extern void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -72,19 +111,6 @@ enum _flash_map_enum {
     MAP_NAND_FLASH,
     MAP_SPI_FLASH
 };
-
-/*-------------------------------------------------------------------------------------*\
- * Zuerst wird das JFFS2 gesucht, dann das Squash-FS!
-\*-------------------------------------------------------------------------------------*/
-/*--- static const char *probes[] = { NULL }; ---*/
-static const char *probes[] = { "find_jffs2", "find_squashfs", NULL };
-
-void fusiv_ram_mtd_set_rw(struct device *pdev, int);
-extern int __init root_dev_setup(char *line);
-static unsigned int flash_erase_block_size = (1U << 16);
-static unsigned int fusiv_nor_flashsize;
-extern unsigned long g_fusiv_nor_flash_start;
-extern unsigned long g_fusiv_nor_flash_size;
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -120,7 +146,7 @@ struct platform_device fusiv_nor_device[] = {
     }
 };
 
-
+#if defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
  * NAND
 \*------------------------------------------------------------------------------------------*/
@@ -212,11 +238,89 @@ struct platform_device fusiv_spi_device[] = {
     }
 };
 #endif /*--- #if defined (FUSIV_MTD_SPI_PARTS) && (FUSIV_MTD_SPI_PARTS > 0 ) ---*/
+#elif defined(CONFIG_FUSIV_VX185)
+
+#if defined(CONFIG_MTD_NAND)
+struct mtd_partition fusiv_nand_partitions[FUSIV_MTD_NAND_PARTS];
+
+static struct resource fusiv_nand_resources[] = {
+    [0] = {
+           .start = NFC_BASEADDR+NFC_DATA,
+           .end = NFC_BASEADDR+NFC_SECT7_SYNDROME78,
+           .flags = IORESOURCE_MEM,
+           },
+    [1] = {
+           .start = NAND_FLASH_INT,
+           .end = NAND_FLASH_INT,
+           .flags = IORESOURCE_IRQ,
+           },
+};
+
+static struct fusiv_nand_platform nand_platform_data = {
+    .partitions = fusiv_nand_partitions,
+    .nr_partitions = ARRAY_SIZE(fusiv_nand_partitions),
+};
+
+static struct platform_device fusiv_nand_device[] = {
+    {
+        .name = "fusiv-nand",
+        .id = 0,
+        .dev = {
+            .platform_data = &nand_platform_data,
+            },
+        .num_resources = ARRAY_SIZE(fusiv_nand_resources),
+        .resource = fusiv_nand_resources,
+    }
+};
+#endif // #if defined(CONFIG_MTD_NAND)
+
+#if defined(FUSIV_MTD_SPI_PARTS) && (FUSIV_MTD_SPI_PARTS > 0 )
+/*------------------------------------------------------------------------------------------*\
+ * SPI
+\*------------------------------------------------------------------------------------------*/
+struct mtd_partition fusiv_spi_partitions[FUSIV_MTD_SPI_PARTS];
+
+/* NOTE: CFI probe will correctly detect flash part as 32M, but EMIF
+ * limits addresses to 16M, so using addresses past 16M will wrap */
+static struct resource fusiv_spi_resource[] = {
+    {
+        .name       = "vx185_snor_fifos",
+        .start      = VX185_SPI0_RX_FIFO,
+        .end        = VX185_SPI0_TX_FIFO + 128 - 1, /* Datasheet says 256 bytes per FIFO,
+                                                     * RX/TX base addresses are
+                                                     * 128 bytes apart, example code
+                                                     * says 64 bytes... :-\
+                                                     */
+        .flags      = IORESOURCE_MEM,
+        .parent     = &sflash_resource
+    },
+};
+
+static struct vx185_snor_platform vx185_snor_data = {
+    .partitions      = fusiv_spi_partitions,
+    .nr_partitions   = ARRAY_SIZE(fusiv_spi_partitions),
+};
+
+struct platform_device fusiv_spi_device[] = {
+        {
+            .name       = "vx185_snor",
+            .id         = -1,
+            .dev        = {
+                .platform_data  = &vx185_snor_data,
+            },
+        }
+};
+#endif /*--- #if defined (FUSIV_MTD_SPI_PARTS) && (FUSIV_MTD_SPI_PARTS > 0 ) ---*/
+#endif // #if defined(FUSIV_VX180) #elif defined(CONFIG_FUSIV_VX185)
 
 /*------------------------------------------------------------------------------------------*\
  * RAM
 \*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_FUSIV_VX185
+static struct mtd_partition fusiv_ram_partitions[2];
+#else
 static struct mtd_partition fusiv_ram_partitions[1];
+#endif
 
 static struct resource fusiv_ram_resource[] = {
     {   /* für ins RAM geladenes Filesystem */
@@ -230,7 +334,11 @@ static struct platdata_mtd_ram fusiv_ram_data = {
 	.mapname       = "ram-filesystem",
 	.bankwidth	   = 4,
 	.partitions    = fusiv_ram_partitions,
+#ifdef CONFIG_FUSIV_VX185
+	.nr_partitions = 0,
+#else
 	.nr_partitions = ARRAY_SIZE(fusiv_ram_partitions),
+#endif
     .set_rw        = fusiv_ram_mtd_set_rw,
     .probes        = probes
 };
@@ -251,13 +359,24 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
     enum _flash_map_enum maptype = MAP_UNKNOWN;
     unsigned count = 1, maxcount = 0;
     
-    printk("[fusiv_squashfs_parser_function] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", mtd->name, mtd->index, param, p_mtd_pat);
+#if defined(FUSIV_MTD_DEBUG)
+    printk(KERN_ERR "[fusiv_squashfs_parser_function] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", mtd->name, mtd->index, param, p_mtd_pat);
+#endif
     
+#ifdef CONFIG_FUSIV_VX185
+    if (!strcmp(mtd->name, "ram-filesystem")) {
+#else
     if (!strcmp(mtd->name, "mtd-ram")) {
+#endif
         maptype = MAP_RAM;
     } else if (!strcmp(mtd->name, "physmap-flash")) {
         maptype = MAP_NOR_FLASH;
         flash_erase_block_size = mtd->erasesize;
+#ifdef CONFIG_FUSIV_VX185
+    } else if (!strcmp(mtd->name, "mtd-spi_nor")) {
+        maptype = MAP_SPI_FLASH;
+        flash_erase_block_size = mtd->erasesize;
+#endif
     } else {
         printk(KERN_WARNING "[fusiv_squashfs_parser_function] with unknown mtd type %s\n", mtd->name);
         return 0;
@@ -265,7 +384,6 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
 
     if(p_mtd_pat) {
         unsigned int magic = 0, readlen = 0;
-        char* p;
         loff_t pos, start_offset;
 
         if(*p_mtd_pat) 
@@ -284,15 +402,25 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
                 }
                 maxcount = ARRAY_SIZE(fusiv_ram_partitions);
                 break;
+#ifdef CONFIG_FUSIV_VX185
+            case MAP_SPI_FLASH:
+                if(*p_mtd_pat == NULL) {
+                    *p_mtd_pat = fusiv_spi_partitions;
+                }
+                maxcount = ARRAY_SIZE(fusiv_spi_partitions);
+                break;
+#endif
             default:
                 break;
         }
 
+#if defined(FUSIV_MTD_DEBUG)
         printk("[fusiv_squashfs_parser_function] try partition %s (offset 0x%x len %u blocksize=%x)\n", 
                 (*p_mtd_pat)[count].name,
                 (*p_mtd_pat)[count].offset,
                 (*p_mtd_pat)[count].size,
                 mtd->erasesize);
+#endif
 
         start_offset = pos = (*p_mtd_pat)[count].offset;
         while(pos < (*p_mtd_pat)[1].offset + (*p_mtd_pat)[count].size) {
@@ -318,9 +446,22 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
                 \*-------------------------------------------------------------------------------------*/
                 (*p_mtd_pat)[0].offset = pos;
                 (*p_mtd_pat)[0].size	 = (u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos;
+#ifdef CONFIG_FUSIV_VX180
                 (*p_mtd_pat)[0].name	 = "rootfs";
+#endif
                 (*p_mtd_pat)[1].size	 = (u_int32_t)pos - (u_int32_t)start_offset;
-                (*p_mtd_pat)[1].name     = "kernel";
+
+#ifdef CONFIG_FUSIV_VX185
+                /*
+                 * nur umbenennen, wenn es keine RAM-MTDs sind
+                 *
+                 */
+                if(maptype != MAP_RAM) {
+                    (*p_mtd_pat)[0].name     = "rootfs";
+                    (*p_mtd_pat)[1].name     = "kernel";
+                }
+#endif
+
                 printk("[fusiv_squashfs_parser_function] magic found @pos 0x%x\n", (unsigned int)pos);
                 if ((maptype == MAP_NOR_FLASH) && (memcmp(fusiv_nor_partitions[5].name, "jffs2", 4) != 0)) {
                     /* JFFS2 nicht gefunden: Wenn jffs2_size gesetzt ist, ggf. verkleinern */
@@ -328,8 +469,6 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
                     u_int32_t   jffs2_size, jffs2_start, jffs2_earliest_start;
                     struct squashfs_super_block squashfs_sb;
 
-                    p = prom_getenv((char*)"jffs2_size");
-                    /*--- printk("jffs2_size not set\n"); ---*/
                     mtd->read(mtd, (loff_t)pos, sizeof(struct squashfs_super_block), &readlen, (u_char*)&squashfs_sb);
                     jffs2_earliest_start = (u_int32_t)pos + (u_int32_t)squashfs_sb.bytes_used;
                     /*--- printk("squashfs pos: %x\n", (u_int32_t)pos); ---*/
@@ -401,18 +540,12 @@ static int fusiv_squashfs_parser_function(struct mtd_info *mtd, struct mtd_parti
 static int fusiv_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition **p_mtd_pat, unsigned long param) {
     enum _flash_map_enum maptype = MAP_UNKNOWN;
     unsigned int count = 1;
-    /*--- static unsigned int erasesize = 0; ---*/
     
-    printk("[%s] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", __func__, mtd->name, mtd->index, param, p_mtd_pat);
+    DEBUG_MTD("mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", mtd->name, mtd->index, param, p_mtd_pat);
 
     if (!strcmp(mtd->name, "ram-filesystem")) {
         maptype = MAP_RAM;
-        /*--- if(erasesize) { ---*/
-            /*--- printk(KERN_WARNING "[%s] set mtd-ram erase size from 0x%x to 0x%x\n", mtd->erasesize, erasesize); ---*/
-            /*--- mtd->erasesize = erasesize; ---*/
-        /*--- } ---*/
     } else if (!strcmp(mtd->name, "physmap-flash")) {
-        /*--- erasesize = mtd->erasesize; ---*/
         maptype = MAP_NOR_FLASH;
     } else {
         printk(KERN_WARNING "[%s] with unknown mtd type %s\n", __func__, mtd->name);
@@ -442,11 +575,13 @@ static int fusiv_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partitio
                 break;
         }
 
+#if defined(FUSIV_MTD_DEBUG)
         printk("[%s] try partition %s (offset 0x%x len %u)\n", 
                 __func__,
                 (*p_mtd_pat)[count].name,
                 (*p_mtd_pat)[count].offset,
                 (*p_mtd_pat)[count].size);
+#endif
 
         pos = (*p_mtd_pat)[count].offset;
         while(pos < (*p_mtd_pat)[count].offset + (*p_mtd_pat)[count].size) {
@@ -595,6 +730,7 @@ static int get_partition_index(struct mtd_info *mtd) {
 \*------------------------------------------------------------------------------------------*/
 extern struct mtd_info *mtd_table[MAX_MTD_DEVICES];
 extern int tffs_mtd[2];
+extern int tffs_mtd_offset[2];
 static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info *fusiv_urlader_mtd;
@@ -602,12 +738,18 @@ struct mtd_info *fusiv_urlader_mtd;
 void fusiv_mtd_add_notifier(struct mtd_info *mtd) {
 
     int i, index;
+#ifdef CONFIG_FUSIV_VX185
+    char buff[2048];
+    union _tffs_segment_entry *u;
+    size_t retlen;
+#endif
 
     if(!mtd->name) {
         DEBUG_MTD("Leeres MTD übergeben!");
         return;
     }
     DEBUG_MTD("name %s" , mtd->name);
+
 
     for (i = 0; i < sizeof(str_rootfs) / sizeof(char*) ; i++) {
         if (!strcmp(mtd->name, str_rootfs[i])) {
@@ -636,18 +778,48 @@ void fusiv_mtd_add_notifier(struct mtd_info *mtd) {
         fusiv_urlader_mtd = mtd;
 #if defined(CONFIG_TFFS)
     } else if(!strcmp(mtd->name, "tffs (1)")) {
+
         index = get_partition_index(mtd);
 
         if (index >= 0) {
-            tffs_mtd[0] = index;
+#ifdef CONFIG_FUSIV_VX185
+            mtd->read(mtd, 0, sizeof(union _tffs_segment_entry), &retlen, buff);
+            u = (union _tffs_segment_entry *) buff;
+            if(u->Entry.ID != FLASH_FS_ID_SEGMENT){
+                printk(KERN_ERR "[%s] No tffs segment header found on mtd%d, formatting it\n", __func__, index);
+                TFFS_Format(NULL, mtd);
+
+                u->Entry.ID = FLASH_FS_ID_SEGMENT;
+                u->Entry.Length = sizeof(unsigned int);
+                TFFS_SET_SEGMENT_VALUE(u, 1);
+
+                mtd->write(mtd, 0, sizeof(buff), &retlen, buff);
+            }
+#endif
             DEBUG_MTD("tffs (1) on Index %d", index);
+            tffs_mtd[0] = index;
         }
     } else if(!strcmp(mtd->name, "tffs (2)")) {
+
         index = get_partition_index(mtd);
 
         if (index >= 0) {
-            tffs_mtd[1] = index;
+#ifdef CONFIG_FUSIV_VX185
+            mtd->read(mtd, 0, sizeof(union _tffs_segment_entry), &retlen, buff);
+            u = (union _tffs_segment_entry *) buff;
+            if(u->Entry.ID != FLASH_FS_ID_SEGMENT){
+                printk(KERN_ERR "[%s] No tffs segment header found on mtd%d, formatting it\n", __func__, index);
+                TFFS_Format(NULL, mtd);
+
+                u->Entry.ID = FLASH_FS_ID_SEGMENT;
+                u->Entry.Length = sizeof(unsigned int);
+                TFFS_SET_SEGMENT_VALUE(u, 1);
+
+                mtd->write(mtd, 0, sizeof(buff), &retlen, buff);
+            }
+#endif
             DEBUG_MTD("tffs (2) on Index %d", index);
+            tffs_mtd[1] = index;
         }
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
     } else {
@@ -666,12 +838,60 @@ struct mtd_notifier fusiv_mtd_notifier = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void find_nmi_vector(void) {
+    unsigned int len;
+    if(strcmp(nmi_vector_location->vector_id, "NMI Boot Vector")) {
+        printk(KERN_ERR "[%s] no nmi vector found\n", __FUNCTION__);
+        return;
+    }
+    len  = (nmi_vector_location->firmware_length + flash_erase_block_size) & ~(flash_erase_block_size  - 1);
+    printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (erase block align 0x%x) vector gap size 0x%x bytes.\n", 
+            __FUNCTION__, nmi_vector_location->firmware_length, len, nmi_vector_location->vector_gap);
+    len += fusiv_nor_partitions[2].size;  /*--- urlader size ---*/
+    printk(KERN_ERR "[%s] add '%s' size 0x%x to length\n", __FUNCTION__, fusiv_nor_partitions[2].name, fusiv_nor_partitions[2].size);
+    
+    set_nmi_vetor_gap(0xbfc00000, len, nmi_vector_location->vector_gap);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void find_nmi_vector_gap(unsigned int base, unsigned int end) {
+    unsigned int len;
+    struct _nmi_vector_location *first_loc = (struct _nmi_vector_location *)(base + 0x40);
+    struct _nmi_vector_location *last_loc = (struct _nmi_vector_location *)(base + 0xbe0040);
+    while((unsigned long)first_loc <= (unsigned long)last_loc) {
+        /*--- if(((unsigned long)first_loc > 0x87d95a00UL) && ((unsigned long)first_loc < 0x87d96000UL)) ---*/
+            /*--- printk(KERN_ERR "[NMI] %p => %10pB\n", first_loc, first_loc); ---*/
+        if(!strcmp(first_loc->vector_id, "NMI Boot Vector")) {
+
+            len = end - ((unsigned int)first_loc - 0x40) + first_loc->vector_gap;
+
+            printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (move length 0x%x) vector gap size 0x%x bytes.\n", 
+                __FUNCTION__, first_loc->firmware_length, len, first_loc->vector_gap);
+
+            memmove((void *)((unsigned int)first_loc - 0x40), 
+                    (void *)((unsigned int)first_loc + first_loc->vector_gap - 0x40), 
+                    len);
+            return;
+        }
+        first_loc = (struct _nmi_vector_location *)((unsigned int)first_loc + 256);
+    }
+    printk(KERN_ERR "[%s] no nmi vector found at base 0x%x\n", __FUNCTION__, base);
+}
+
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int __init fusiv_mtd_init(void) {
 
     register_mtd_user(&fusiv_mtd_notifier);
     register_mtd_parser(&fusiv_jffs2_parser);
     register_mtd_parser(&fusiv_squashfs_parser);
     fusiv_init_platform_devices();
+
+    find_nmi_vector();
 
     return 0;
 }
@@ -708,6 +928,14 @@ unsigned long long parse_mtd_size(char *p) {
 \*------------------------------------------------------------------------------------------*/
 static int __init mtdram_setup(char *p) {
     char *start;
+#ifdef CONFIG_FUSIV_VX185
+    resource_size_t mem_start, mem_end, space_left;
+    static unsigned int init_done = 0;
+
+    if(init_done)
+        return 0;
+#endif
+
     if(!p)
         return 0;
 
@@ -716,7 +944,10 @@ static int __init mtdram_setup(char *p) {
         printk(KERN_ERR "dont use RAM filesystem, use NFS\n");
         return 0;
     }
+    printk(KERN_ERR "mtdram1 %s\n" , p);
     DEBUG_MTD("mtdram1 %s" , p);
+
+#if defined(CONFIG_FUSIV_VX180)
     fusiv_ram_resource[0].start  = CPHYSADDR((unsigned int)simple_strtoul(p, NULL, 16));
     fusiv_ram_resource[0].flags  = IORESOURCE_MEM;
     p = strchr(p, ',');
@@ -734,10 +965,47 @@ static int __init mtdram_setup(char *p) {
     fusiv_ram_partitions[0].mask_flags = MTD_ROM;
 
     add_to_platform_device_list(&fusiv_ram_device);
+    find_nmi_vector_gap(fusiv_ram_resource[0].start | 0x80000000, fusiv_ram_resource[0].end | 0x80000000);
+#elif defined(CONFIG_FUSIV_VX185)
+    mem_start = CPHYSADDR((unsigned int)simple_strtoul(p, NULL, 16));
+    p = strchr(p, ',');
+    if(p) {
+        p++;
+        mem_end = CPHYSADDR((unsigned int)simple_strtoul(p, NULL, 16));
+    } else {
+        mem_start = 0;
+    }
+
+    if(mem_start != 0 && mem_end != 0){
+        fusiv_ram_resource[0].start  = mem_start;
+        fusiv_ram_resource[0].end    = mem_end;
+        fusiv_ram_resource[0].flags  = IORESOURCE_MEM;
+        space_left = mem_end - mem_start + 1;
+
+        DEBUG_MTD("mtdram1 0x%08x-0x%08x" , fusiv_ram_resource[0].start, fusiv_ram_resource[0].end );
+
+        fusiv_ram_partitions[0].name       = "rootfs_ram";
+        fusiv_ram_partitions[0].offset     = 0;
+        fusiv_ram_partitions[0].size       = space_left;
+        fusiv_ram_partitions[0].mask_flags = MTD_ROM;
+//        space_left -= fusiv_ram_partitions[0].size;
+
+        fusiv_ram_partitions[1].name       = "kernel_ram";
+        fusiv_ram_partitions[1].offset     = 0;
+        fusiv_ram_partitions[1].size       = fusiv_ram_partitions[0].size;
+        fusiv_ram_partitions[1].mask_flags = MTD_ROM;
+//        space_left -= fusiv_ram_partitions[1].size;
+
+        add_to_platform_device_list(&fusiv_ram_device);
+    }
+    init_done = 1;
+#endif
+
     return 0;
 }
 __setup("mtdram1=", mtdram_setup);
 
+#if defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
      * NAND Parameter parsen
 \*------------------------------------------------------------------------------------------*/
@@ -755,6 +1023,173 @@ static int __init mtdnand_setup(char *p) {
 }
 __setup("nand_size=", mtdnand_setup);
 
+#elif defined(CONFIG_FUSIV_VX185)
+
+/*------------------------------------------------------------------------------------------*\
+     * NAND Parameter parsen
+\*------------------------------------------------------------------------------------------*/
+static int __init mtdnand_setup(char *p) {
+    unsigned long mtd_start, mtd_end;
+    unsigned long long fusiv_flashsize_nand;
+    char *_start = prom_getenv("linux_fs_start");
+    unsigned int config_size = 0, kernel_size = 0, filesystem_size = 0, current_offset = 0;
+    unsigned int skip_size = 0;
+    int i;
+    static unsigned int init_done = 0;
+
+    if(init_done)
+        return 0;
+
+
+    if(!p)
+        return 0;
+
+    if (!_start)
+        _start = "0";       /*--- default setzen ---*/
+
+    fusiv_nand_partitions[0].name = (char *)"kernel (1)";
+    fusiv_nand_partitions[1].name = (char *)"filesystem (1)";
+    fusiv_nand_partitions[2].name = (char *)"kernel (2)";
+    fusiv_nand_partitions[3].name = (char *)"filesystem (2)";
+    fusiv_nand_partitions[4].name = (char *)"config";
+    fusiv_nand_partitions[5].name = (char *)"nand-filesystem";
+
+    if(_start[0] == '0') {
+        fusiv_nand_partitions[0].name = (char *)"kernel";
+        fusiv_nand_partitions[1].name = (char *)"filesystem";
+        fusiv_nand_partitions[2].name = (char *)"reserved-kernel";
+        fusiv_nand_partitions[3].name = (char *)"reserved-filesystem";
+    }
+    if(_start[0] == '1') {
+        fusiv_nand_partitions[0].name = (char *)"reserved-kernel";
+        fusiv_nand_partitions[1].name = (char *)"reserved-filesystem";
+        fusiv_nand_partitions[2].name = (char *)"kernel";
+        fusiv_nand_partitions[3].name = (char *)"filesystem";
+    }
+
+    fusiv_flashsize_nand = parse_mtd_size(p);
+    DEBUG_MTD("nand_size = 0x%llx" , fusiv_flashsize_nand);
+    printk(KERN_ERR "[NAND] nand_size = 0x%llx\n" , fusiv_flashsize_nand);
+
+    if(fusiv_flashsize_nand == 0) {
+        return 0;
+    }
+
+    /*--------------------------------------------------------------------------------------*\
+     * Größen ermitteln
+    \*--------------------------------------------------------------------------------------*/
+#if 0
+    p = prom_getenv("mtd0");
+    if(p) {
+        DEBUG_MTD("mtd0 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            skip_size = mtd_end - mtd_start;
+        }
+    }
+#endif
+
+    /* U-Boot und FusivMTD */
+    skip_size = 0;
+
+    p = prom_getenv("mtd1");
+    if(p) {
+        DEBUG_MTD("mtd1 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            kernel_size = mtd_end - mtd_start;
+        }
+    }
+    p = prom_getenv("mtd0");
+    if(p) {
+        DEBUG_MTD("mtd0 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            filesystem_size = mtd_end - mtd_start;
+        }
+    }
+    p = prom_getenv("mtd5");
+    if(p) {
+        DEBUG_MTD("mtd5 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            config_size = mtd_end - mtd_start;
+        }
+    }
+
+/*--------------------------------------------------------------------------------------*\
+     * prüfen ob die einzelnen Teile in das Flash passen
+    \*--------------------------------------------------------------------------------------*/
+    if(filesystem_size  * 2 + kernel_size * 2 + config_size + skip_size > fusiv_flashsize_nand) {
+        panic("Filesystem and Kernel dont fit in to NAND device\n");
+    }
+
+    /*--------------------------------------------------------------------------------------*\
+     * Groessen aufsetzen
+    \*--------------------------------------------------------------------------------------*/
+
+    fusiv_nand_partitions[0].size       = kernel_size;
+    fusiv_nand_partitions[0].offset     = current_offset;
+    fusiv_flashsize_nand -= kernel_size;
+    current_offset += kernel_size;
+
+    fusiv_nand_partitions[1].size       = filesystem_size;
+    fusiv_nand_partitions[1].offset     = current_offset;
+    fusiv_flashsize_nand -= filesystem_size;
+    current_offset += filesystem_size;
+
+    fusiv_nand_partitions[2].size       = kernel_size;
+    fusiv_nand_partitions[2].offset     = current_offset;
+    fusiv_flashsize_nand -= kernel_size;
+    current_offset += kernel_size;
+
+    fusiv_nand_partitions[3].size       = filesystem_size;
+    fusiv_nand_partitions[3].offset     = current_offset;
+    fusiv_flashsize_nand -= filesystem_size;
+    current_offset += filesystem_size;
+
+    if(config_size) {
+        fusiv_nand_partitions[4].size   = config_size;
+        fusiv_nand_partitions[4].offset = current_offset;
+        fusiv_flashsize_nand -= config_size;
+        current_offset += config_size;
+    }
+
+    if(fusiv_flashsize_nand) {
+        fusiv_nand_partitions[5].size   = fusiv_flashsize_nand;
+        fusiv_nand_partitions[5].offset = current_offset;
+    }
+
+    for(i = 0; i <= 5; ++i){
+        DEBUG_MTD("mtd%d: %08x - %08x", i, fusiv_nand_partitions[i].offset, fusiv_nand_partitions[i].offset + fusiv_nand_partitions[i].size - 1);
+    }
+
+    add_to_platform_device_list(&fusiv_nand_device[0]);
+
+    init_done = 1;
+
+    return 0;
+}
+__setup("nand_size=", mtdnand_setup);
+
+#endif /* CONFIG_FUSIV_VX185 */
+
+#ifdef CONFIG_FUSIV_VX180
+extern void tffs_panic_log_register_nor(void);
+#endif
+
 /*------------------------------------------------------------------------------------------*\
      * NOR Parameter parsen
 \*------------------------------------------------------------------------------------------*/
@@ -762,9 +1197,20 @@ static int __init mtdnor_setup(char *p) {
     unsigned long flashsize_nor;
     unsigned long mtd_start, mtd_end;
     unsigned long flashoffset_nor = 0;
+#ifdef CONFIG_FUSIV_VX185
+    static unsigned int init_done = 0;
+
+    if(init_done)
+        return 0;
+#endif
 
     if(!p)
         return 0;
+
+#ifdef CONFIG_FUSIV_VX185
+    flashsize_nor = parse_mtd_size(p);
+    DEBUG_MTD("nor_size = 0x%lx" , flashsize_nor);
+#endif
 
     fusiv_nor_partitions[0].name = (char *)"filesystem";
     fusiv_nor_partitions[1].name = (char *)"kernel";
@@ -777,6 +1223,13 @@ static int __init mtdnor_setup(char *p) {
 
     flashsize_nor = parse_mtd_size(p);
     DEBUG_MTD("nor_size = 0x%lx" , flashsize_nor);
+#ifdef CONFIG_FUSIV_VX185
+    printk(KERN_ERR "[NOR] nor_size = 0x%lx\n" , flashsize_nor);
+
+    if(flashsize_nor == 0) {
+        return 0;
+    }
+#endif
 
     /*--------------------------------------------------------------------------------------*\
      * Größen ermitteln
@@ -860,6 +1313,21 @@ static int __init mtdnor_setup(char *p) {
     fusiv_nor_flashsize = flashsize_nor;
     g_fusiv_nor_flash_size = flashsize_nor;
     add_to_platform_device_list(&fusiv_nor_device[0]);
+    
+#ifdef CONFIG_FUSIV_VX180
+    /*--- MTD-Offsets für Adressierung = MTD-Offset[3/4] - Urlader-Offset ---*/
+    tffs_mtd_offset[0] = fusiv_nor_partitions[3].offset - fusiv_nor_partitions[2].offset;
+    tffs_mtd_offset[1] = fusiv_nor_partitions[4].offset - fusiv_nor_partitions[2].offset;
+#endif
+
+#if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
+    tffs_panic_log_register_nor();
+#endif
+
+#ifdef CONFIG_FUSIV_VX185
+    init_done = 1;
+#endif
+
     return 0;
 }
 __setup("nor_size=", mtdnor_setup);
@@ -868,9 +1336,16 @@ __setup("nor_size=", mtdnor_setup);
  * SPI Flash Parameter parsen
 \*------------------------------------------------------------------------------------------*/
 #if defined (FUSIV_MTD_SPI_PARTS) && (FUSIV_MTD_SPI_PARTS > 0 )
-static int __init mtdspi_setup(char *p) {
-
+static int __init mtdspi_setup(char *p)
+{
     unsigned long flashsize_spi, mtd_start, mtd_end;
+#ifdef CONFIG_FUSIV_VX185
+    static unsigned int init_done = 0;
+
+    if(init_done)
+        return 0;
+#endif
+
 
     if(!p)
         return 0;
@@ -879,6 +1354,7 @@ static int __init mtdspi_setup(char *p) {
 
     DEBUG_MTD("sflash_size = 0x%lx" , flashsize_spi);
 
+#if defined(CONFIG_FUSIV_VX180)
     p = prom_getenv("mtd2");
     if(p) {
         DEBUG_MTD("mtd2 = %s", p);
@@ -906,18 +1382,65 @@ static int __init mtdspi_setup(char *p) {
             }
         }
     }
-    {
-        int i;
-        for(i = 0 ; i < FUSIV_MTD_SPI_PARTS ; i++)
-            DEBUG_MTD("mtd%d: %20s: 0x%08x - 0x%08x (size 0x%x)",
-                    i + FUSIV_MTD_NAND_PARTS,
-                    fusiv_spi_partitions[i].name,
-                    fusiv_spi_partitions[i].offset,
-                    fusiv_spi_partitions[i].offset + fusiv_spi_partitions[i].size,
-                    fusiv_spi_partitions[i].size);
+#elif defined(CONFIG_FUSIV_VX185)
+    p = prom_getenv("mtd2");
+    if(p) {
+        DEBUG_MTD("mtd2 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            if(mtd_end && (mtd_end - mtd_start <= flashsize_spi)) {
+                fusiv_spi_partitions[0].name       = (char*)"urlader";
+                fusiv_spi_partitions[0].offset     = mtd_start;
+                fusiv_spi_partitions[0].size       = mtd_end - mtd_start;
+                fusiv_spi_partitions[0].mask_flags = 0;
+            }
+        }
     }
 
+    p = prom_getenv("mtd3");
+    if(p) {
+        DEBUG_MTD("mtd3 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            if(mtd_end && (mtd_end - mtd_start <= flashsize_spi)) {
+                fusiv_spi_partitions[1].name       = (char*)"tffs (1)";
+                fusiv_spi_partitions[1].size       = mtd_end - mtd_start;
+                fusiv_spi_partitions[1].offset     = mtd_start;
+                fusiv_spi_partitions[1].mask_flags = 0;
+            }
+        }
+    }
+
+    p = prom_getenv("mtd4");
+    if(p) {
+        DEBUG_MTD("mtd4 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            if(mtd_end && (mtd_end - mtd_start <= flashsize_spi)) {
+                fusiv_spi_partitions[2].name       = (char*)"tffs (2)";
+                fusiv_spi_partitions[2].size       = mtd_end - mtd_start;
+                fusiv_spi_partitions[2].offset     = mtd_start;
+                fusiv_spi_partitions[2].mask_flags = 0;
+            }
+        }
+    }
+#endif /* CONFIG_FUSIV_VX185 */
     add_to_platform_device_list(&fusiv_spi_device[0]);
+#ifdef CONFIG_FUSIV_VX185
+    init_done = 1;
+#endif
     return 0;
 }
 __setup("sflash_size=", mtdspi_setup);

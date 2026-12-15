@@ -47,7 +47,6 @@
 #include <linux/config.h>
 #endif /* AUTOCONF_INCLUDED */
 #include<linux/module.h>
-#include<linux/version.h>
 #include<linux/init.h>
 #include<linux/proc_fs.h>
 #include <linux/miscdevice.h>
@@ -71,50 +70,82 @@
 #endif
 
 #define IFX_PMON_VER_MAJOR          1
-#define IFX_PMON_VER_MID            2
-#define IFX_PMON_VER_MINOR          2
+#define IFX_PMON_VER_MID            0
+#define IFX_PMON_VER_MINOR          4
 
 static struct proc_dir_entry *ifx_pmon_proc;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
 static DECLARE_MUTEX(ifx_pmon_sem);
-#else
-static DEFINE_SEMAPHORE(ifx_pmon_sem);
-#endif
 
 /**
- * \fn     static int ifx_pmon_set(int event, int tc, int perf_idx)
+ * \fn     static int ifx_pmon_set(int pmon_event, int perf_idx)
  *
  * \brief  This function is used to configure event and the corresponding counter
  *
- * \param  event         module id defined in ifx_pmon.h
- * \param  tc            MT TC index
- * \param  counter       counter index 0~1
+ * \param  pmon_event    module id defined in ifx_pmon.h
+ * \param  perf_idx      external event selection source, which defines what event is defined
  *
- * \return -EINVAL       Invalid event or performance counter
+ * \return -EFAULT       Invalid event or performance counter
  * \return  0            OK
  * \ingroup  IFX_PMON_INTERNAL
  */
 static int 
-ifx_pmon_set(int event, int tc, int counter)
+ifx_pmon_set(int pmon_event, int perf_idx)
 {
     int ret = 0;
+    u32 pmon_if;
+    u32 event = 0;
+    u32 reg;
     
     /* Sanity check first */
-    if (tc < IFX_MIPS_TC0 || tc > IFX_MIPS_TC3) {
-        ret = -EINVAL;
+    if (pmon_event < IFX_PMON_EVENT_MIN || pmon_event > IFX_PMON_EVENT_MAX) {
+        ret = -EFAULT;
         goto done;
     }
-    if (counter < IFX_PMON_XTC_COUNTER0 || counter > IFX_PMON_XTC_COUNTER1) {
-        ret = -EINVAL;
+
+    if (perf_idx < IFX_PMON_PERF_MIN || perf_idx > IFX_PMON_PERF_MAX) {
+        ret = -EFAULT;
         goto done;
+    }
+
+    /* Enable the related monitoring interface */
+    if (IFX_PMON_IS_DDR_EVENT(pmon_event)) {
+        pmon_if = IFX_PMON_DDR_EN;
+    }
+    else if (IFX_PMON_IS_DMA_EVENT(pmon_event)){
+        pmon_if = IFX_PMON_DMA_EN;
+    }
+    else if(IFX_PMON_IS_AHB_EVENT(pmon_event)){
+        pmon_if = IFX_PMON_AHB_EN;
+    }
+    else {
+        pmon_if = 0; /* Disable all PMI interfaces */
     }
     
-    IFX_PMON_PRINT("%s: event %d tc %d counter %d\n", __func__, event, tc, counter);
-    /* XXX, A little over protected */
-    down(&ifx_pmon_sem);   
-    pmon_platform_event_set(event, tc, counter);
-    up(&ifx_pmon_sem);   
+    down(&ifx_pmon_sem);
+    reg = IFX_REG_R32(IFX_PMON_PMICR);
+
+    reg |= pmon_if;
+
+    /* 
+     * HW WAR, only two counters available. Don't allow three PMI at the same time.
+     * If hit, fall back to one PMI.
+     */
+    if ((reg & IFX_PMON_PMI_ALL) == IFX_PMON_PMI_ALL) {
+        reg &= ~ IFX_PMON_PMI_ALL;
+        reg = pmon_if;
+    }
+    
+    IFX_REG_W32(reg, IFX_PMON_PMICR);
+
+    if (pmon_if > 0) {
+        /* Choose which external event selection logic and event */
+        event = IFX_REG_R32(IFX_PMON_PCEESCR(perf_idx));
+        event &= ~IFX_PMON_EVENT_MASK;
+        event |= pmon_event;
+        IFX_REG_W32(event, IFX_PMON_PCEESCR(perf_idx));
+    }
+    up(&ifx_pmon_sem);
 done:
     return ret;
 }
@@ -131,7 +162,11 @@ done:
 static INLINE void
 ifx_pmon_reg_init(void) 
 {
-    pmon_platform_init();
+    IFX_REG_W32(0x0, IFX_PMON_PMICR);
+    IFX_REG_W32(0x0, IFX_PMON_PCEESCR0);
+    IFX_REG_W32(0x0, IFX_PMON_PCEESCR1);
+    IFX_REG_W32(0x0, IFX_PMON_PCEESCR2);
+    IFX_REG_W32(0x0, IFX_PMON_PCEESCR3);
 }
 
 /** 
@@ -213,7 +248,7 @@ ifx_pmon_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigne
                     ret = -EFAULT;
                     goto done;
                 }
-                if (ifx_pmon_set(event.pmon_event, event.tc, event.counter)) {
+                if (ifx_pmon_set(event.pmon_event, event.perf_idx)) {
                     ret = -EFAULT;
                     goto done;
                 }
@@ -241,27 +276,11 @@ done:
     return ret;
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
-static long 
-ifx_pmon_unlocked_ioctl(struct file *filp, unsigned int cmd,
-				       unsigned long arg)
-{
-    long ret;
-
-    ret = ifx_pmon_ioctl(filp->f_path.dentry->d_inode, filp, cmd, arg);
-    return ret;
-}
-#endif
-
 static struct file_operations ifx_pmon_fops = {
     .owner     = THIS_MODULE,
     .open      = ifx_pmon_open,
     .release   = ifx_pmon_release,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
-    .unlocked_ioctl = ifx_pmon_unlocked_ioctl,
-#else
     .ioctl     = ifx_pmon_ioctl,
-#endif
 };
 
 /**
@@ -327,18 +346,15 @@ static int
 ifx_pmon_proc_read(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
     int i;
-    int j;
-    int k = 0;
     int len = 0;
 
     len += sprintf(buf + len, "PMON Register Dump\n");
-    for (i = 0; i <= IFX_MIPS_MAX_TC; i++) { /* TC is index */
-        for (j = 0; j < IFX_PMON_MAX_PERF_CNT_PER_TC; j++) {
-            len += sprintf(buf + len, "PMON_PCEESCR%d(%p) : 0x%08x\n", 
-                       k, IFX_PMON_PCEESCR(i, j), IFX_REG_R32(IFX_PMON_PCEESCR(i, j)));
-            k++;
-        }
-    }    
+    for (i = IFX_PMON_PERF_MIN; i <=IFX_PMON_PERF_MAX; i++) {     
+        len += sprintf(buf + len, "PMON_PCEESCR%d(%p) : 0x%08x\n", 
+                   i, IFX_PMON_PCEESCR(i), IFX_REG_R32(IFX_PMON_PCEESCR(i)));
+    }
+    len += sprintf(buf + len,"PMON_PMI(%p): 0x%08x\n", IFX_PMON_PMICR, IFX_REG_R32(IFX_PMON_PMICR));
+    
     *eof = 1;
     return len;
 }

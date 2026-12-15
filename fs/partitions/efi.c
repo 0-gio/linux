@@ -98,6 +98,11 @@
 #include "check.h"
 #include "efi.h"
 
+/* 20130402 AVM/WKR Patches from Kernel 2.6.32-60 */
+  
+#define	bdev_logical_block_size(bdev) (bdev_hardsect_size(bdev))
+
+
 /* This allows a kernel command line option 'gpt' to override
  * the test for invalid PMBR.  Not __initdata because reloading
  * the partition tables happens after init too.

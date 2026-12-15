@@ -240,7 +240,6 @@ static inline unsigned int compute_mips16_insn_size(unsigned int epc)
     printk(KERN_ERR "[%s] mips16_epc=0x%x %sopcode=0x%x op_size=%d\n", __FUNCTION__, (unsigned int)mips16_epc, 
             insn.gen_format.opcode == mips16_op_ext ? "extended_" : "", (unsigned int)insn.gen_format.opcode,
             MIPS16_INSN_SIZE(insn.gen_format.opcode));
-
 #endif
     return MIPS16_INSN_SIZE(insn.gen_format.opcode);
 }

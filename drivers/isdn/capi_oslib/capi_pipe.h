@@ -14,7 +14,6 @@
 struct capi_pipe {
     char *Name;
     unsigned char *Buffer;
-    volatile unsigned int Free;
     volatile unsigned int ReadPos;
     volatile unsigned int WritePos;
     unsigned int BufferLen;

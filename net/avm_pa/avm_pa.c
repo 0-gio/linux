@@ -1,4 +1,4 @@
-#define AVM_PA_VERSION "4.1.4 2013-11-27"
+#define AVM_PA_VERSION "4.1.3 2013-11-18"
 /*
  * Packet Accelerator Interface
  *
@@ -157,7 +157,6 @@ static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
 #define PA_TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
 #define PA_TCP_SYN(tcph)        (((u8 *)tcph)[13]&0x02)
 #define PA_TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
-#define PA_TCP_PSH(tcph)        (((u8 *)tcph)[13]&0x08)
 #define PA_TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
 #define PA_TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
 #else
@@ -165,7 +164,6 @@ static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
 #define PA_TCP_FIN(tcph)        ((tcph)->fin)
 #define PA_TCP_SYN(tcph)        ((tcph)->syn)
 #define PA_TCP_RST(tcph)        ((tcph)->rst)
-#define PA_TCP_PSH(tcph)        ((tcph)->psh)
 #define PA_TCP_ACK(tcph)        ((tcph)->ack)
 #define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
 #endif
@@ -456,13 +454,16 @@ struct avm_pa_global {
    unsigned                  prioack_thresh_packets;
    unsigned                  prioack_ratio;
    unsigned                  prioack_priority;
-   unsigned                  prioack_acks;
-   unsigned                  prioack_accl_acks;
    struct avm_hardware_pa    hardware_pa;
    int                       hw_ppa_disabled;
 } pa_glob = {
+#ifdef CONFIG_MIPS_UR8
+   .disabled = 1,
+   .fw_disabled = 1,
+#else
    .disabled = 0,
    .fw_disabled = 0,
+#endif
    .dbgcapture = 0,
    .dbgsession = 0,
    .dbgnosession = 0,
@@ -494,8 +495,6 @@ struct avm_pa_global {
    .prioack_thresh_packets = AVM_PA_PRIOACK_THRESH_PKTS,
    .prioack_ratio = AVM_PA_PRIOACK_RATIO,
    .prioack_priority = AVM_PA_PRIOACK_PRIORITY,
-   .prioack_acks = 0,
-   .prioack_accl_acks = 0,
 };
 
 
@@ -700,8 +699,6 @@ static inline void pa_reset_match(struct avm_pa_pkt_match *info)
    info->fragok = 0;
    info->fin = 0;
    info->syn = 0;
-   info->psh = 0;
-   info->ack = 0;
    info->pkttype = AVM_PA_PKTTYPE_NONE;
    info->pppoe_offset = AVM_PA_OFFSET_NOT_SET;
    info->encap_offset = AVM_PA_OFFSET_NOT_SET;
@@ -743,9 +740,9 @@ static int set_pkt_match(enum avm_pa_framing framing,
    int state = 0;
    u8 *data, *p, *end;
    u32 daddr;
-   u16 ethproto = 0;
-   u8 ipproto = 0;
-   int ttl = 0;
+   u16 ethproto;
+   u8 ipproto;
+   int ttl;
 
    data = PKT_DATA(pkt);
    end = data + PKT_LEN(pkt);
@@ -959,12 +956,8 @@ static int set_pkt_match(enum avm_pa_framing framing,
                case IPPROTO_TCP:
                   if (PA_TCP_FIN_OR_RST(&hdr->tcph)) 
                      info->fin = 1;
-                  if (PA_TCP_SYN(&hdr->tcph))
+                  else if (PA_TCP_SYN(&hdr->tcph) && !PA_TCP_ACK(&hdr->tcph))
                      info->syn = 1;
-                  if (PA_TCP_ACK(&hdr->tcph))
-                     info->ack = 1;
-                  if (PA_TCP_PSH(&hdr->tcph))
-                     info->psh = 1;
                   /* no break */
                case IPPROTO_UDP:
                   info->pkttype |= ipproto;
@@ -1850,7 +1843,6 @@ static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_h
 
       pkt->priority = egress->output.priority;
       pkt->tc_index = egress->output.tc_index;
-
       if (pid->ecfg.cb_len) {
          memcpy(&pkt->cb[pid->ecfg.cb_start],
                 egress->output.cb, pid->ecfg.cb_len);
@@ -2891,10 +2883,9 @@ static void pa_session_prioack_check(struct avm_pa_session *session) {
       if (((egress->tcpack_pkts * 100) / egress->tx_pkts) > ctx->prioack_ratio) {
          if ((egress->output.priority & TC_H_MIN_MASK) > ctx->prioack_priority) {
             if (ctx->dbgprioack)
-               pa_printk(KERN_DEBUG, "pa_session_tcpack_check: ACK-Session recognized, change prio %u -> %u\n", 
+               pa_printk(KERN_DEBUG, "pa_session_tcpack_check: ACK-Session recognized, change prio %u->%u\n", 
                          (egress->output.priority & TC_H_MIN_MASK), ctx->prioack_priority);
-            egress->output.priority = 
-               TC_H_MAKE(TC_H_MAJ(egress->output.priority), ctx->prioack_priority);
+            egress->output.priority = ctx->prioack_priority;
          }
       }
 
@@ -3731,7 +3722,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    unsigned negress;
    int headroom;
    char buf[64];
-   u32 hash = 0;
+   u32 hash;
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
@@ -3743,18 +3734,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
 
    if (ctx->disabled)
       return AVM_PA_TX_OK;
-
-   if (ctx->prioack_enabled && !sk) {
-      if (info->match.syn || info->match.fin 
-         || (info->match.ack && PKT_LEN(pkt) < ctx->prioack_packet_size)) {
-         ctx->prioack_acks++;
-         /* change TCP-Ack priority */
-         if ((pkt->priority & TC_H_MIN_MASK) > ctx->prioack_priority) {
-            pkt->priority = TC_H_MAKE(TC_H_MAJ(pkt->priority), ctx->prioack_priority);
-            ctx->prioack_accl_acks++;
-         } 
-      }
-   }
 
    if (!info->can_be_accelerated) {
       ctx->stats.tx_bypass++;
@@ -4391,6 +4370,8 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
    AVM_PA_LOCK_DECLARE;
    int i;
 
+   if (pkts == 0 && bytes == 0) /* session not used */
+      return;
 
    AVM_PA_WRITE_LOCK();
    if ( (session = pa_session_get_unlocked(session_handle)) == 0 
@@ -4399,13 +4380,6 @@ void avm_pa_hardware_session_report(avm_session_handle session_handle,
       if (net_ratelimit())
          printk(KERN_ERR "avm_pa_hardware_session_report: no session %u\n", 
                          session_handle);
-      return;
-   }
-
-   if (pkts == 0 && bytes == 0) { /* session not used */
-      pa_kill_session_unlocked(session, "hw timeout");
-      ctx->stats.sess_timedout++;
-      AVM_PA_WRITE_UNLOCK();
       return;
    }
 
@@ -5792,8 +5766,6 @@ static int prioack_show(struct seq_file *seq, void *v)
    seq_printf(seq, "Ratio            : %u\n",ctx->prioack_ratio);
    seq_printf(seq, "ACK Size         : %u\n",ctx->prioack_packet_size);
    seq_printf(seq, "ACK Priority     : %u\n",ctx->prioack_priority);
-   seq_printf(seq, "Detected ACKs    : %u\n",ctx->prioack_acks);
-   seq_printf(seq, "Accelerated ACKs : %u\n",ctx->prioack_accl_acks);
    return 0;
 }
 

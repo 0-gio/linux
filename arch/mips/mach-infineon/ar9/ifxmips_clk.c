@@ -40,7 +40,6 @@
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/errno.h>
-#include <linux/delay.h>
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
 #include <asm/irq.h>
@@ -56,16 +55,6 @@
 #include <asm/avm_busmaster_handler.h>
 
 #define ENABLE_SET_CLOCK_PROFILING      0
-
-#define BARRIER __asm__ __volatile__(".set noreorder\n\t" \
-                                     "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
-                                     "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
-                                     ".set reorder\n\t")
-/*
- * MPS SRAM Base Address
- */
-#define MBX_BASEADDRESS                 0xBF200000
-#define MPS_MEM_SEG_DATASIZE            512
 
 /*
  *  Frequency of Clock Direct Feed from The Analog Line Driver Chip
@@ -203,11 +192,6 @@ static inline u32 cgu_get_pll1_fdiv(void);
 static inline u32 cgu_get_sys_freq(void);
 
 /*
- * MPS SRAM backup mem pointer
- */
-static  char    *argv;
-
-/*
  *  Proc Filesystem
  */
 static inline void proc_file_create(void);
@@ -220,7 +204,6 @@ static int proc_write_cgu(struct file *, const char *, unsigned long, void *);
   static int get_number(char **, int *, int);
   static inline void ignore_space(char **, int *);
 #endif
-EXPORT_SYMBOL(cgu_set_clockout);
 
 /*
  *  Init Help Functions
@@ -248,6 +231,12 @@ uint32_t base_ram_refresh_timing = 0;
 \*------------------------------------------------------------------------------------------*/
 static ssize_t cgu_read(struct file *file, char *buf, size_t count, loff_t *ppos) {
     return -EPERM;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline u32 cgu_get_base_freq(void) {
+    return 500000000;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -462,7 +451,6 @@ static inline u32 cgu_get_pll0_fosc(void) {
 \*------------------------------------------------------------------------------------------*/
 static inline u32 cgu_get_pll0_fps(int phase) {
     register u32 fps = cgu_get_pll0_fosc();
-
     switch ( phase ) {
         case 1:
             //  2
@@ -540,7 +528,6 @@ static inline u32 cgu_get_pll1_fps(void) {
 \*------------------------------------------------------------------------------------------*/
 static inline u32 cgu_get_pll1_fdiv(void) {
     u32 div = CGU_PLL1_CFG_PLLD + 1;
-
     return (cgu_get_pll1_fosc() + (div >> 1)) / div;
 }
 
@@ -557,7 +544,6 @@ static inline u32 cgu_get_sys_freq(void) {
         default:
             sys_clk = cgu_get_pll0_fosc();
     }
-
     return sys_clk;
 }
 
@@ -650,7 +636,7 @@ static int proc_read_cgu(char *page, char **start, off_t off, int count, int *eo
 void cgu_set_pci_clock(int pci_clk) {
     int sys_freq, divisor;
     *IFX_CGU_PCI_CR |= (1 << 31);
-    sys_freq = cgu_get_sys_freq();
+    sys_freq = cgu_get_base_freq();
     divisor = (sys_freq / pci_clk) - 1;
 
     /*--- printk(KERN_ERR "[%s] divisor=%d\n", __FUNCTION__, divisor); ---*/
@@ -662,7 +648,7 @@ void cgu_set_pci_clock(int pci_clk) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int proc_write_cgu(struct file *file, const char *buf, unsigned long count, void *data) {
-    char str[2048];
+    char str[748];
     char *p;
     int len, rlen;
 
@@ -879,7 +865,7 @@ u32 cgu_get_qsb_clock(void) {
 u32 cgu_get_pci_clock(void) {
     if ( CGU_PCI_CR_PADSEL ) {
         /*--- printk(KERN_ERR "[%s] CGU_IF_CLK_PCI_CLK %d sys_clk() %d\n", __FUNCTION__, CGU_IF_CLK_PCI_CLK, cgu_get_base_freq()); ---*/
-        return cgu_get_sys_freq() / (CGU_IF_CLK_PCI_CLK + 1);
+        return cgu_get_base_freq() / (CGU_IF_CLK_PCI_CLK + 1);
     } else {
         return 33000000;
     }
@@ -920,57 +906,56 @@ u32 cgu_get_usb_clock(void) {
     return 0;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned int clockouttable[4][4] =  {
-    { 32768          , 1536 *    1000,  8192 *    1000,   12 * 1000000 }, /*--- CLKOUT0 ---*/
-    { 40    * 1000000,   12 * 1000000,    24 * 1000000,   36 * 1000000 }, /*--- CLKOUT1 ---*/
-    { 24    * 1000000,    0          ,     0          ,    0           }, /*--- CLKOUT2 ---*/
-    { 12    * 1000000,   50 * 1000000, 32768          , 8192 *    1000 }, /*--- CLKOUT3 ---*/
-};
-static DEFINE_SPINLOCK(clklock);
-/*--------------------------------------------------------------------------------*\
- *  Description:
- *    set frequency of CLK_OUT pin
- *  Input:
- *    clkout --- int, clock out pin number
- *    clk        frequency
- *  Output:
- *    u32    --- frequency of CLK_OUT pin
-\*--------------------------------------------------------------------------------*/
-u32 cgu_set_clockout(int clkout, u32 clk) {
-    unsigned int i;
-    if ( clk == 0 || clkout > 3 || clkout < 0 ) {
-        return 0;
-    }
-    for(i = 0; i < sizeof(clockouttable) / sizeof(clockouttable[0]); i++) {
-        if(clk == clockouttable[clkout][i]) {
-            unsigned long flags;
-            spin_lock_irqsave(&clklock, flags);
-            *IFX_CGU_IF_CLK = SET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2, i);
-            spin_unlock_irqrestore(&clklock, flags);
-            return clk;
-        }
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
+/*------------------------------------------------------------------------------------------*\
  *  Description:
  *    get frequency of CLK_OUT pin
  *  Input:
  *    clkout --- int, clock out pin number
  *  Output:
  *    u32    --- frequency of CLK_OUT pin
-\*--------------------------------------------------------------------------------*/
+\*------------------------------------------------------------------------------------------*/
 u32 cgu_get_clockout(int clkout) {
-    unsigned int idx;
+  #if 0
+    u32 fosc1 = cgu_get_pll1_fosc();
 
-    if ( clkout > 3 || clkout < 0 ) {
+    if ( clkout > 3 || clkout < 0 )
         return 0;
+
+    switch ( ((u32)clkout << 2) | GET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2) )
+    {
+    case 0: /*  32.768KHz   */
+    case 15:
+        return (fosc1 + 6000) / 12000;
+    case 1: /*  1.536MHz    */
+        return (fosc1 + 128) / 256;
+    case 2: /*  2.5MHz      */
+        return (fosc2 + 60) / 120;
+    case 3: /*  12MHz       */
+    case 5:
+    case 12:
+        return (fosc2 + 12) / 25;
+    case 4: /*  40MHz       */
+        return (cgu_get_pll2_fps(2) + 3) / 6;
+    case 6: /*  24MHz       */
+        return (cgu_get_pll2_fps(2) + 5) / 10;
+    case 7: /*  48MHz       */
+        return (cgu_get_pll2_fps(2) + 2) / 5;
+    case 8: /*  25MHz       */
+    case 14:
+        return (fosc2 + 6) / 12;
+    case 9: /*  50MHz       */
+    case 13:
+        return (fosc2 + 3) / 6;
+    case 10:/*  30MHz       */
+        return (fosc2 + 5) / 10;
+    case 11:/*  60MHz       */
+        return (fosc2 + 2) / 5;
     }
-    idx =  GET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2);
-    return clockouttable[clkout][idx];
+  #endif
+
+    return 0;
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_IFX_CLOCK_CHANGE
@@ -979,203 +964,119 @@ static unsigned int g_extra_counter_start, g_extra_counter_end;
 #endif
 extern void ifx_update_asc_clock_settings(void);
 
-extern unsigned long cycles_per_jiffy;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-extern struct clocksource clocksource_mips;
-#else
-static struct clocksource clocksource_mips;
-#endif
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void __attribute__((aligned (32))) update_cgu(u32 cgu_sys, u32 mem_reconfig, u32 dll_start_point, u32 new_ram_refresh_value) {
-    void *start, *end;
     *IFX_CGU_SYS = cgu_sys;
     __sync();
 
-    /* Cache the reset code of this function */
-    __asm__ __volatile__ (
-            "       .set    push                            \n"
-            "       .set    mips3                           \n"
-            "       la      %0,startpoint                   \n"
-            "       la      %1,endpoint                     \n"
-            "       .set    pop                             \n"
-            : "=r" (start), "=r" (end)
-            :
-    );
-
-    //      printk("start = %p, end = %p", start, end);
-    memcpy((u8*)argv, (u8*)MBX_BASEADDRESS, MPS_MEM_SEG_DATASIZE);
-    memcpy((u8*)MBX_BASEADDRESS, (u8*)start, (end - start));
-
-    __asm__("jr     %0"::"r"(MBX_BASEADDRESS));
-
-    //        for (iptr = (void *)((unsigned int)start & ~(L1_CACHE_BYTES - 1));
-    //             iptr < end; iptr += L1_CACHE_BYTES)
-    //                cache_op(Fill, iptr);
-
-    __asm__ __volatile__ (
-            "startpoint:                                    \n"
-    );
-
-    BARRIER;
     if ( mem_reconfig ) {
-        //        *(volatile u32 *)0xbf801110 = 0x010d;   //Put DDR into self Refresh mode
+//        *(volatile u32 *)0xbf801110 = 0x010d;   //Put DDR into self Refresh mode
         *IFX_DDR_MC_DC17 |= 0x0100;   //Put DDR into self Refresh mode
         __sync();
-        //        *(volatile u32 *)0xbf801000 = dll_start_point;
+//        *(volatile u32 *)0xbf801000 = dll_start_point;
         *IFX_DDR_MC_DC00 = dll_start_point;
         __sync();
     }
-    BARRIER;
 
     *IFX_CGU_UPDATE = 0x01;
-    BARRIER;
     __sync();
 
     if ( mem_reconfig )
     {
-        //        *(volatile u32 *)0xbf801030 = 0x0000;   //  Stop DDR
+//        *(volatile u32 *)0xbf801030 = 0x0000;   //  Stop DDR
         *IFX_DDR_MC_DC03 = 0x0000;   //  Stop DDR
         __sync();
+
         *(volatile u32 *)0xbf8011c0 = new_ram_refresh_value & 0xfff;   //  new ram refresh cycle
-        //        *(volatile u32 *)0xbf801030 = 0x0100;   //  Restart DDR
+
+//        *(volatile u32 *)0xbf801030 = 0x0100;   //  Restart DDR
         *IFX_DDR_MC_DC03 = 0x0100;   //  Restart DDR
         __sync();
 
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
         g_extra_counter_start = read_c0_count();
  #endif
-        //        while ( (*(volatile u32 *)0xbf800070 & 0x08) == 0 );    //check for DLL relock
+//        while ( (*(volatile u32 *)0xbf800070 & 0x08) == 0 );    //check for DLL relock
         while ( (*IFX_SDRAM_MC_STAT & 0x08) == 0 );    //check for DLL relock
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
         g_extra_counter_end = read_c0_count();
  #endif
-        //        *(volatile u32 *)0xbf801110 = 0x0d; //Put DDR out of self Refresh mode
+//        *(volatile u32 *)0xbf801110 = 0x0d; //Put DDR out of self Refresh mode
         *IFX_DDR_MC_DC17 &= ~0x0100; //Put DDR out of self Refresh mode
     }
-
-        __asm__("jr     %0"::"r"( end + 16 ));
-
-    __asm__ __volatile__ (
-            "endpoint:                                      \n"
-    );
-
-    BARRIER;
-    memcpy((u8*)MBX_BASEADDRESS, (u8*)argv, MPS_MEM_SEG_DATASIZE);
-
-#if 1 
-    /* Put MVPE's into 'configuration state' */
-    set_c0_mvpcontrol(MVPCONTROL_VPC);
-
-    settc(1);
-
-    if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
-//      printk("TCSTATUS_A = 0x%p\n", (read_tc_c0_tcstatus() & TCSTATUS_A));
-//      BARRIER;
-        write_tc_c0_tchalt(read_tc_c0_tchalt() & ~TCHALT_H);
-        instruction_hazard();
-    }
-
-    /* take system out of configuration state */
-    clear_c0_mvpcontrol(MVPCONTROL_VPC);
-
-#endif
-
 }
+
+static void dummy_func(void) {}
 static unsigned int early_init_phase = 0;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-static u64 clocksource_max_deferment(struct clocksource *cs)
-{
-    u64 max_nsecs, max_cycles;
-
-    /*
-     * Calculate the maximum number of cycles that we can pass to the
-     * cyc2ns function without overflowing a 64-bit signed result. The
-     * maximum number of cycles is equal to ULLONG_MAX/cs->mult which
-     * is equivalent to the below.
-     * max_cycles < (2^63)/cs->mult
-     * max_cycles < 2^(log2((2^63)/cs->mult))
-     * max_cycles < 2^(log2(2^63) - log2(cs->mult))
-     * max_cycles < 2^(63 - log2(cs->mult))
-     * max_cycles < 1 << (63 - log2(cs->mult))
-     * Please note that we add 1 to the result of the log2 to account for
-     * any rounding errors, ensure the above inequality is satisfied and
-     * no overflow will occur.
-     */
-    max_cycles = 1ULL << (63 - (ilog2(cs->mult) + 1));
-
-    /*
-     * The actual maximum number of cycles we can defer the clocksource is
-     * determined by the minimum of max_cycles and cs->mask.
-     */
-    max_cycles = min_t(u64, max_cycles, (u64) cs->mask);
-    max_nsecs = clocksource_cyc2ns(max_cycles, cs->mult, cs->shift);
-
-    /*
-     * To ensure that the clocksource does not wrap whilst we are idle,
-     * limit the time the clocksource can be deferred by 12.5%. Please
-     * note a margin of 12.5% is used because this can be computed with
-     * a shift, versus say 10% which would require division.
-     */
-    return max_nsecs - (max_nsecs >> 5);
-}
-#endif
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline void update_sysclock(u32 cgu_sys)
+static inline void ifx_fill_lock_icache(void *addr, unsigned int len) {
+    if(early_init_phase)
+        return;
+    len += 32 - 1;
+    len &= ~(32 - 1);
+    while(len > 0) {
+        lock_icache_line((unsigned long)addr);
+        addr += 32;
+        len  -= 32;
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline void ifx_unlock_icache(void *addr, unsigned int len) {
+    if(early_init_phase)
+        return;
+    len += 32 - 1;
+    len &= ~(32 - 1);
+    while(len > 0) {
+        flush_icache_line((unsigned long)addr);
+        addr += 32;
+        len  -= 32;
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+extern struct clock_event_device per_cpu__mips_clockevent_device;
+ssize_t sysfs_override_clocksource(struct sys_device *dev,
+					  struct sysdev_attribute *attr,
+					  const char *buf, size_t count);
+static inline void update_sysclock(unsigned int cpu_clk)
 {
-    int i;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    u64 temp;
-#endif
+    char *name = "MIPS\0";
+	struct clock_event_device *cd;
+	unsigned int cpu = smp_processor_id();
+	cd = &per_cpu(mips_clockevent_device, cpu);
 
-    switch ( cgu_sys & 0x18 )
-    {
-    case 0x00: i = 333333333; break;
-    case 0x08: i = 500000000; break;
-    case 0x10: i = 393333333; break;
-    default: i = 0;
+    mips_hpt_frequency = cgu_get_cpu_clock() / 2;
+    clockevent_set_clock(cd, mips_hpt_frequency);
+
+    switch ( cpu_clk ) {
+        case 333:
+            name = "MIPS-333\0";
+            break;
+        case 166:
+            name = "MIPS-166\0";
+            break;
+        case 111:
+            name = "MIPS-111\0";
+            break;
+        case 393:
+            name = "MIPS-393\0";
+            break;
+        case 196:
+            name = "MIPS-196\0";
+            break;
+        case 131:
+            name = "MIPS-131\0";
+            break;
+        default:
+            ;
     }
-    if ( i )
-    {
-		/*If CPU frequency is the same as DDR*/
-        if ( (cgu_sys & (1 << 2)) ) /*CPU_SEL, 1:CPU=DDR,0:CPU=SYS*/
-        {
-			/*calculate the DDR frequency so we know the new CPU frequency*/
-			if ( (cgu_sys & 0x01) ) /*DDR_SEL, 1:DDR/SYS=1/3,0:DDR/SYS=1/2*/
-                i = (i + 1) / 3;
-            else
-                i = (i + 1) / 2;
-        }
-        mips_hpt_frequency = (i + 1) / 2; /*half of the CPU frequency*/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-        cycles_per_jiffy = (i + HZ) / (HZ * 2);
-#endif
-
-        /* Calclate a somewhat reasonable rating value */
-	    clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-	    /* Find a shift value */
-	    for ( i = 32; i > 0; i-- )
-	    {
-		    temp = (u64)NSEC_PER_SEC << i;
-		    do_div(temp, mips_hpt_frequency);
-		    if ( (temp >> 32) == 0 )
-			    break;
-	    }
-    	clocksource_mips.shift = i;
-    	clocksource_mips.mult = (u32)temp;
-
-    	clocksource_mips.error = 0;
-    	clocksource_mips.xtime_nsec = 0;
-    	clocksource_calculate_interval(&clocksource_mips, tick_nsec);
-#else
-//        clocksource_set_clock(&clocksource_mips, mips_hpt_frequency);
-//        clocksource_mips.max_idle_ns = clocksource_max_deferment(&clocksource_mips);
-#endif
-    }
+    sysfs_override_clocksource(NULL, NULL, name, strlen(name) + 1);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1273,39 +1174,8 @@ void show_clock_config(void) {
 #endif
 }
 
-static void dump_tc(int t)
-{
-        unsigned long val;
-
-        settc(t);
-        printk(KERN_DEBUG "VPE loader: TC index %d targtc %ld "
-               "TCStatus 0x%lx halt 0x%lx\n",
-               t, read_c0_vpecontrol() & VPECONTROL_TARGTC,
-               read_tc_c0_tcstatus(), read_tc_c0_tchalt());
-
-        printk(KERN_DEBUG " tcrestart 0x%lx\n", read_tc_c0_tcrestart());
-        printk(KERN_DEBUG " tcbind 0x%lx\n", read_tc_c0_tcbind());
-
-        val = read_c0_vpeconf0();
-        printk(KERN_DEBUG " VPEConf0 0x%lx MVP %ld\n", val,
-               (val & VPECONF0_MVP) >> VPECONF0_MVP_SHIFT);
-
-        printk(KERN_DEBUG " c0 status 0x%lx\n", read_vpe_c0_status());
-        printk(KERN_DEBUG " c0 cause 0x%lx\n", read_vpe_c0_cause());
-
-        printk(KERN_DEBUG " c0 badvaddr 0x%lx\n", read_vpe_c0_badvaddr());
-        printk(KERN_DEBUG " c0 epc 0x%lx\n", read_vpe_c0_epc());
-}
-
-void cgu_dump_vpe(int t)
-{
-        settc(t);
-
-        printk(KERN_DEBUG "VPEControl 0x%lx\n", read_vpe_c0_vpecontrol());
-        printk(KERN_DEBUG "VPEConf0 0x%lx\n", read_vpe_c0_vpeconf0());
-
-        dump_tc(t);
-}
+extern void ifx_fill_lock_icache(void *addr, u32 size);
+extern void ifx_unlock_icache(void *addr, u32 size);
 
 u32 __attribute__((aligned (32))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk)
 {
@@ -1324,7 +1194,7 @@ u32 __attribute__((aligned (32))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
         196, 196, 0x14,
         131, 131, 0x15,
     };
-    u32 cgu_sys = 0;
+    u32 cgu_sys;
     u32 mem_reconfig;
     u32 dll_start_point;
  #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
@@ -1341,6 +1211,7 @@ u32 __attribute__((aligned (32))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
         return -EFAULT;
     }
     //-------
+
     show_clock_config();
 
     if ( fpi_clk != ddr_clk && fpi_clk != ddr_clk / 2 ) {
@@ -1363,6 +1234,7 @@ u32 __attribute__((aligned (32))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
     }
 
     dll_start_point = 0x1D1D;
+
 
     mem_reconfig = ((cgu_sys ^ *IFX_CGU_SYS) & 0x0019) ? 1 : 0;
     if ( mem_reconfig && ((cgu_sys ^ *IFX_CGU_SYS) & 0x0018) == 0 /* sys clk src is not changed */ ) {
@@ -1436,38 +1308,44 @@ u32 __attribute__((aligned (32))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fp
     dmt_flag = dmt();
     vpe_flag = dvpe();
 
-#if 1 
-    /* Put MVPE's into 'configuration state' */
-    set_c0_mvpcontrol(MVPCONTROL_VPC);
-
-    settc(1);
-
-    if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
-        write_tc_c0_tchalt(TCHALT_H);
-        instruction_hazard();
+    if(((signed long)dummy_func - (signed long)update_cgu) < 0) {
+        panic("compile problem !!");
     }
-
-    /* take system out of configuration state */
-    clear_c0_mvpcontrol(MVPCONTROL_VPC);
-#endif
+    ifx_fill_lock_icache(update_cgu, (unsigned long)dummy_func - (unsigned long)update_cgu);
 
 #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
     g_extra_counter_start = g_extra_counter_end = 0;
     count_start = read_c0_count();
 #endif
-
     update_cgu(cgu_sys, mem_reconfig, dll_start_point, new_ram_refresh_timing);
 #if defined(ENABLE_SET_CLOCK_PROFILING) && ENABLE_SET_CLOCK_PROFILING
     count_end = read_c0_count();
 #endif
+#if 0
+    {
+        uint32_t stat = read_c0_status();
+
+        // set low power mode on 111 MHz
+        if(cpu_clk == 111) {
+            write_c0_status(stat | (1 << 27));
+        } else {
+            // reset low power mode
+            if(stat & (1 << 27)) {
+                write_c0_status(stat & ~(1 << 27));
+            }
+        }
+    }
+#endif
+
+    ifx_unlock_icache(update_cgu, (unsigned long)dummy_func - (unsigned long)update_cgu);
+
+    ifx_update_asc_clock_settings();
+    update_sysclock(cpu_clk);
 
     evpe(vpe_flag);
     emt(dmt_flag);
 
     local_irq_restore(sys_flag);
-
-    update_sysclock(cpu_clk);
-    ifx_update_asc_clock_settings(); // hbl <-- erzeugt eine Slave BCU Interrupt, warum der Vr9 nicht?
 
     //-------
     // Enable DMA-Channel
@@ -1507,12 +1385,7 @@ static int __init cgu_init(void)
         return ret;
     }
 
-#ifdef CONFIG_PROC_FS
     proc_file_create();
-#endif
-
-    /* malloc MPS backup mem */
-    argv = kmalloc(MPS_MEM_SEG_DATASIZE, GFP_KERNEL);
 
     ifx_cgu_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
@@ -1558,21 +1431,9 @@ static int __init cgu_init(void)
 
 static void __exit cgu_exit(void)
 {
-#ifdef CONFIG_PROC_FS
     proc_file_delete();
-#endif
 
-    /* free MPS backup mem */
-    kfree(argv);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    if ( unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu") ) {
-        printk(KERN_ERR "Can not unregister CGU device.");
-        return;
-    }
-#else
     unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu");
-#endif
 }
 
 static inline unsigned int ifx_get_sys_hz(void)
@@ -1626,7 +1487,6 @@ unsigned int ifx_get_ddr_hz(void)
     return ddr_freq;
 }
 EXPORT_SYMBOL(ifx_get_ddr_hz);
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int __init pci_clk_setup(char *p) {
