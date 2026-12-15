@@ -30,10 +30,8 @@ struct avm_net_trace {
 	struct avm_net_trace_device 	*ntd;
 	unsigned int			minor;
 	volatile int			is_open;
-	volatile int			do_trace;
 	int				got_header;
 	unsigned long			dropped;
-	int				rbuf_size;
 	wait_queue_head_t		recvwait;
 	struct sk_buff_head		recvqueue;
 	void				(*ant_state_change)(struct avm_net_trace_device *, int);
@@ -67,10 +65,10 @@ static inline int __avm_net_trace_in_progress (struct avm_net_trace_device *ntd)
 	if (ant == NULL)
 		return 0;
 
-	if (!ant->do_trace)
+	if (!ant->is_open)
 		return 0;
 
-	if ((skb_queue_len (&ant->recvqueue) > 20) && (ant->rbuf_size <= 0)) {
+	if (skb_queue_len (&ant->recvqueue) > 20) {
 		ant->dropped++;
 		return 0;
 	}
@@ -91,20 +89,6 @@ static inline int avm_net_trace_func (
 }
 
 extern int register_avm_net_trace_device (struct avm_net_trace_device *ntd);
-/**
- * \brief    Register a permanent trace point.
- * \details  The trace point is always open and can receive frames. If the queue
- *           extends it's limit the oldest frame will be discarded.
- *           If the user opens the trace point the content of the queue is
- *           delivered.
- *           While open the trace points behaves like a normal trace point. That
- *           is, frames are delivered on-the-fly.
- *           If the user closes the trace point queuing is reactivated.
- * \params   ntd        Trace point definition
- * \params   rbuf_size  The queue is working like a ring buffer. rbuf_size
- *                      determiens the max. number of frames in the buffer.
- */
-extern int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, int rbuf_size);
 extern void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd);
 
 extern int register_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd, void (*cb)(struct avm_net_trace_device *, int));

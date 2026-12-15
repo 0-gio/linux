@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -185,7 +185,8 @@ static void cpphy_main_config_apply(cpphy_global_t *cpphy_global, struct net_dev
         RxMbpEnable |= RX_NO_CHAIN;
     }
     CPMAC_RX_MBP_ENABLE(p_dev->base_addr) = RxMbpEnable;
-    DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __func__, CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
+    DEB_TRC("cpphy_main_config_apply, MBP_ENABLE 0x%08X\n",
+            CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
 
     CPMAC_MACHASH1(p_dev->base_addr) = capabilities->multicast ? 0xffffffff : 0;
     CPMAC_MACHASH2(p_dev->base_addr) = capabilities->multicast ? 0xffffffff : 0;
@@ -203,7 +204,7 @@ static void cpphy_main_config_apply(cpphy_global_t *cpphy_global, struct net_dev
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_UR8)
-void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
+static void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     cpmac_capabilities_t *capabilities = &cpmac_priv->capabilities;
     struct __nwss_channel_cfg channel_cfg_tmp;
@@ -298,24 +299,24 @@ void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *
     cpphy_main_mac_address_set(cpphy_global, p_dev);
 
     if(request_resource(&nwss_tx_queue_resource, &cpmac_resource_nwss_tx_queue)) {
-        DEB_INFO("could not get tx queue resource! conflicts will exist!\n");
+        DEB_ERR("could not get tx queue resource! conflicts will exist!\n");
     }
     if(request_resource(&nwss_tx_completion_queue_resource, &cpmac_resource_nwss_tx_completion_queue)) {
-        DEB_INFO("Could not get tx complete queue resource! Conflicts will exist!\n");
+        DEB_ERR("Could not get tx complete queue resource! Conflicts will exist!\n");
     }
     if(request_resource(&nwss_rx_queue_resource, &cpmac_resource_nwss_rx_queue)) {
-        DEB_INFO("Could not get rx queue resource! Conflicts will exist!\n");
+        DEB_ERR("Could not get rx queue resource! Conflicts will exist!\n");
     }
     if(request_resource(&nwss_free_buffer_queue_resource, &cpmac_resource_nwss_free_buffer_queue)) {
-        DEB_INFO("Could not get rx free queue resource! Conflicts will exist!\n");
+        DEB_ERR("Could not get rx free queue resource! Conflicts will exist!\n");
     }
-    DEB_TRC("[%s] Disable tx and rx channels\n", __func__);
+    DEB_TRC("Disable tx and rx channels\n");
 
     cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].tx_B.Bits.enable = 0;
     cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC1].tx_B.Bits.enable = 0;
     cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].rx_B.Bits.enable = 0;
     cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC1].rx_B.Bits.enable = 0;
-    DEB_TRC("[%s] Empty tx, rx and free buffer queues\n", __func__);
+    DEB_TRC("Empty tx, rx and free buffer queues\n");
     cpmac_priv->UR8_QUEUE->tx_emac[0].prio[0] = 0;
     cpmac_priv->UR8_QUEUE->tx_emac[0].prio[1] = 0;
     cpmac_priv->UR8_QUEUE->tx_emac[1].prio[0] = 0;
@@ -328,12 +329,11 @@ void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *
     cpmac_priv->UR8_QUEUE->free_db_queue[UR8_RX_FREE_QUEUE].pointer = 0;
 
     /* Now setup the channels */
-    DEB_TRC("[%s] Setup tx and rx channels\n", __func__);
+    DEB_TRC("Setup tx and rx channels\n");
     channel_cfg_tmp.tx_A.Register = 0;
     channel_cfg_tmp.tx_A.Bits.desc_copy_bytecnt = 0;
     cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].tx_A.Register = channel_cfg_tmp.tx_A.Register;
     channel_cfg_tmp.tx_B.Register = 0;
-    channel_cfg_tmp.tx_B.Bits.channel_mode = 0;
     channel_cfg_tmp.tx_B.Bits.packet_type = PACKET_TYPE_ETHERNET;
     channel_cfg_tmp.tx_B.Bits.cq_index = UR8_TX_COMPLETE;
     channel_cfg_tmp.tx_B.Bits.enable = 1;
@@ -348,64 +348,31 @@ void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *
     cpphy_cppi_set_multi_promiscous(&cpphy_global->cppi,
                                     (capabilities->multicast) ? 1 : 0,
                                     (capabilities->promiscous) ? 1 : 0);
+
 }
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-static void cpphy_main_close_cpmac (struct net_device *p_dev) {
-    DEB_INFOTRC("[%s] %s\n", __func__, p_dev->name);
-    /* perform normal close duties */
-    CPMAC_MACCONTROL(p_dev->base_addr) &= ~MII_EN;
-    CPMAC_TX_CONTROL(p_dev->base_addr) &= ~TX_EN;
-    CPMAC_RX_CONTROL(p_dev->base_addr) &= ~RX_EN;
+static void cpphy_main_close_cpmac (struct net_device *p_dev)
+{
+  /* perform normal close duties */
+  CPMAC_MACCONTROL(p_dev->base_addr) &= ~MII_EN;
+  CPMAC_TX_CONTROL(p_dev->base_addr) &= ~TX_EN;
+  CPMAC_RX_CONTROL(p_dev->base_addr) &= ~RX_EN;
 
-    /* disable interrupt masks */
-    CPMAC_TX_INTMASK_CLEAR(p_dev->base_addr) = 0xFF;
-    CPMAC_RX_INTMASK_CLEAR(p_dev->base_addr) = 0xFF;
+  /* disable interrupt masks */
+  CPMAC_TX_INTMASK_CLEAR(p_dev->base_addr) = 0xFF;
+  CPMAC_RX_INTMASK_CLEAR(p_dev->base_addr) = 0xFF;
 }
 
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpphy_main_init_queues(cpphy_global_t *cpphy_global) {
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
     unsigned int i;
-
-    cpphy_global->cppi.TxPrioQueues.NumberOfPrioQueues = CPPHY_PRIO_QUEUES;
-    atomic_set(&cpphy_global->cppi.TxPrioQueues.SummedFree, 0);
-
-    cpphy_global->cppi.NeededDMAtcbs = 0;
-    for(i = 0; i < CPPHY_PRIO_QUEUES; i++) {
-        cpphy_global->cppi.TxPrioQueues.q[i].MaxSize = CPPHY_MAX_TX_PRIO_QUEUE_SIZE / (i + 1);
-        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].Free, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
-        atomic_add(cpphy_global->cppi.TxPrioQueues.q[i].MaxSize, &cpphy_global->cppi.TxPrioQueues.SummedFree);
-        cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree = CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR * cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
-        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree, cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree);
-        cpphy_global->cppi.TxPrioQueues.q[i].Pause = 0;
-        cpphy_global->cppi.TxPrioQueues.q[i].PauseInit = i + 1;
-        cpphy_global->cppi.TxPrioQueues.q[i].First = NULL;
-        cpphy_global->cppi.TxPrioQueues.q[i].Last = NULL;
-        spin_lock_init(&cpphy_global->cppi.TxPrioQueues.q[i].lock);
-        DEB_INFO("Priority queue %u is size %u\n", i, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
-        cpphy_global->cppi.NeededDMAtcbs += atomic_read(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree);
-    }
-    cpphy_global->cppi.skb_transit_spinlock = SPIN_LOCK_UNLOCKED;
-    skb_queue_head_init(&cpphy_global->cppi.skbs_in_transit);
-
-    cpphy_global->cpmac_priv->TxPrioQueues = &cpphy_global->cppi.TxPrioQueues;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_dev __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-    unsigned int i;
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cpmac_err_t ret = CPMAC_ERR_NOERR;
-
-    DEB_TRC("[%s]\n", __func__);
 
     /* Decide, which TxChannel to use for transfer */
     cpphy_global->cppi.TxChannel = 0;
@@ -425,7 +392,25 @@ cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_d
 #   warning "Cleanup of queues needed for unknown architecture?"
 #   endif /*--- #else ---*/
 
-    cpphy_main_init_queues(cpphy_global);
+    cpphy_global->cppi.TxPrioQueues.NumberOfPrioQueues = CPPHY_PRIO_QUEUES;
+    atomic_set(&cpphy_global->cppi.TxPrioQueues.SummedFree, 0);
+
+    cpphy_global->cppi.NeededDMAtcbs = 0;
+    for(i = 0; i < CPPHY_PRIO_QUEUES; i++) {
+        cpphy_global->cppi.TxPrioQueues.q[i].MaxSize = CPPHY_MAX_TX_PRIO_QUEUE_SIZE / (i + 1);
+        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].Free, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
+        atomic_add(cpphy_global->cppi.TxPrioQueues.q[i].MaxSize, &cpphy_global->cppi.TxPrioQueues.SummedFree);
+        cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree = CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR * cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
+        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree, cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree);
+        cpphy_global->cppi.TxPrioQueues.q[i].Pause = 0;
+        cpphy_global->cppi.TxPrioQueues.q[i].PauseInit = i + 1;
+        cpphy_global->cppi.TxPrioQueues.q[i].First = NULL;
+        cpphy_global->cppi.TxPrioQueues.q[i].Last = NULL;
+        spin_lock_init(&cpphy_global->cppi.TxPrioQueues.q[i].lock);
+        DEB_INFO("Priority queue %u is size %u\n", i, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
+        cpphy_global->cppi.NeededDMAtcbs += atomic_read(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree);
+    }
+    cpphy_global->cpmac_priv->TxPrioQueues = &cpphy_global->cppi.TxPrioQueues;
 
     cpphy_global->cppi.cpmac_priv = cpphy_global->cpmac_priv;
     cpphy_global->cpmac_priv->cppi = &cpphy_global->cppi;
@@ -442,6 +427,14 @@ cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_d
     CPMAC_MAC_INTMASK_SET(p_dev->base_addr) |= 2;
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #else ---*/
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    cpphy_main_config_apply(cpphy_global, p_dev);  /* Apply Configuration Values to Device */
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    cpphy_main_config_g_apply(cpphy_global, p_dev);  /* Apply Configuration Values to Device */
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "Might need configuration initialization for this architecture"
 #   endif /*--- #else ---*/
 
     cpphy_mdio_init(cpphy_global);
@@ -463,7 +456,7 @@ cpmac_err_t cpphy_main_close(cpphy_cppi_t *cppi) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     struct net_device *p_dev = (struct net_device *)cppi->cpmac_priv->owner;
 
-    DEB_INFO("[%s] %s\n", __func__, p_dev->name);
+    DEB_INFO("[%s] init\n", __FUNCTION__);
 
     /* Verify proper device state */
     if(cppi->hw_state == CPPHY_HW_ST_OPENED) {
@@ -502,8 +495,6 @@ cpmac_err_t cpphy_main_close(cpphy_cppi_t *cppi) {
 \*----------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_main_register(cpphy_global_t *cpphy_global) {
     cpmac_service_funcs_t service_funcs;
-
-    DEB_TRC("[%s]\n", __func__);
 
     service_funcs.init = &cpphy_if_init;
     service_funcs.deinit = &cpphy_if_deinit;

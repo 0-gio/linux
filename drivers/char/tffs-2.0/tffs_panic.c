@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/errno.h>
 #include <linux/semaphore.h>
+#include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -38,27 +37,11 @@
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include "tffs_local.h"
 
-#include <asm/delay.h>
-#include <linux/mtd/cfi.h>
-
 unsigned int tffs_spi_mode = 0;
-unsigned int tffs_direct_nor_mode = 0;
 
 static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
 static unsigned int tffs_panic_open_flag;
-
-#if 1
-void my_udelay(unsigned int usec) {
-    udelay(usec);
-}
-EXPORT_SYMBOL(my_udelay);
-
-void my_cfi_udelay(unsigned int usec) {
-    cfi_udelay(usec);
-}
-EXPORT_SYMBOL(my_cfi_udelay);
-#endif
 
 void tffs_panic_log_open(void) {
     int ret;
@@ -81,7 +64,7 @@ void tffs_panic_log_write(char *buffer, unsigned int len) {
     if(tffs_panic_open_flag == 0)
         return;
 
-    tffs_write(&tffs_panic_file, buffer, len, &off);
+    tffs_write(&tffs_panic_file, buffer, len > 0x8000 ? 0x8000 : len, &off);
 }
 
 
@@ -91,11 +74,6 @@ void tffs_panic_log_close(void) {
     tffs_release(&tffs_panic_inode, &tffs_panic_file);
 }
 
-
 void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;
-}
-
-void tffs_panic_log_register_nor(void) {
-    tffs_direct_nor_mode = 1;
 }

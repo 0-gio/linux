@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -107,6 +107,7 @@ typedef struct {
     unsigned long set_to_close;
     unsigned long dev_size;
     struct tasklet_struct tasklet;
+    volatile unsigned int tx_timeout_tasklet_rescheduled;
     unsigned long local_stats_rx_errors;
     unsigned long local_stats_rx_length_errors;
     unsigned long local_stats_tx_errors;
@@ -138,8 +139,8 @@ typedef enum {
   CPMAC_CONTROL_REQ_MULTI_ALL = 7,
   CPMAC_CONTROL_REQ_PROMISCOUS = 8,
   CPMAC_CONTROL_REQ_HW_STATUS = 9,
-  /*--- CPMAC_CONTROL_REQ_TEARDOWN = 10, ---*/
-  /*--- CPMAC_CONTROL_REQ_START_DMA = 11, ---*/
+  CPMAC_CONTROL_REQ_TEARDOWN = 10,
+  CPMAC_CONTROL_REQ_START_DMA = 11,
   CPMAC_CONTROL_REQ_PORT_COUNT = 12,
   CPMAC_CONTROL_REQ_VLAN_CONFIG = 13,
   CPMAC_CONTROL_REQ_VLAN_GET_CONFIG = 14,
@@ -201,9 +202,6 @@ cpmac_err_t cpmac_if_data_to_phy_complete (cpmac_priv_t *cpmac_priv, struct sk_b
 
 /*--- indications and responses to commands from cpmac (line status, etc.) ---*/
 cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t control, ...);
-
-/*--- reset the tx queues ---*/
-void cpmac_if_reset_tx_queues(cpmac_priv_t *cpmac_priv);
 
 /*--- cpphy driver informs about end of teardown ---*/
 cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);

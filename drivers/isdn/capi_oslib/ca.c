@@ -90,6 +90,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
     struct _NCCIData *N;
     unsigned int      Count;
     unsigned int      n;
+    int               Status;
 
     /*--- DEB_INFO("CA_NEW_NCCI: MapperId=%u NCCI=%x WindowSize=%u BlockSize=%d (unused): start\n", MapperId, NCCI, WindowSize, BlockSize); ---*/
 
@@ -104,15 +105,16 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
         return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
     }
         
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR("optain semaphore A->Sema failed", 0);
     if(A->InUse == _entry_not_used_) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_ERR("CA_NEW_NCCI: MapperId %d not registered (released)\n", MapperId);
         return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
     }
 
     if(Appl_Find_NCCIData(A, NCCI)) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_ERR("CA_NEW_NCCI: MapperId %u, NCCI %u already exists\n", MapperId, NCCI);
         return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
     }
@@ -165,7 +167,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
             break;
         }
     }
-    appl_unlock(A);
+    up(&A->Sema);
 
     if(Count == A->NCCIs) {
         DEB_NOTE("CA_NEW_NCCI: no empty NCCI-Entry found (MapperId %u)\n", MapperId);
@@ -185,6 +187,7 @@ EXPORT_SYMBOL(CA_NEW_NCCI);
 void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
     struct _ApplData *A;
     struct _NCCIData *N;
+    int               Status;
     unsigned int      ApplId;
     unsigned int      CapiSource;
 
@@ -206,20 +209,21 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
     CapiSource = A->CapiSource;
 
     if(NCCI == (unsigned int)-1) {
-        HOST_RELEASE(CapiSource, ApplId);
+        HOST_RELEASE(A->CapiSource, A->ApplId);
     } else {
         int n;
         
-        appl_lock(A);
+        Status = down_interruptible(&A->Sema);
+        SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
         if(A->InUse == _entry_not_used_) {
-            appl_unlock(A);
+            up(&A->Sema);
             DEB_WARN("CA_FREE_NCCI: MapperId %d not registered (released)\n", MapperId);
             return;
         }
 
         N = Appl_Find_NCCIData(A, NCCI);
         if(N == NULL) {
-            appl_unlock(A);
+            up(&A->Sema);
             DEB_WARN("CA_FREE_NCCI: MapperId %d, NCCI %u: NCCI not found\n", MapperId, NCCI);
             return;
         }
@@ -239,7 +243,7 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
                 N->TxBuffer[n].Buffer = NULL;
             }
         }
-        appl_unlock(A);
+        up(&A->Sema);
     }
 
     DEB_INFO("CA_FREE_NCCI: done ");
@@ -274,6 +278,7 @@ EXPORT_SYMBOL(CA_FREE_NCCI);
 unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsigned int Index) {
     struct _ApplData *A;
     struct _NCCIData *N;
+    int               Status;
     unsigned char    *Buffer;
 
     /*--- DEB_INFO("CA_NEW_DATA_B3_IND: start "); ---*/
@@ -289,16 +294,17 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
         return NULL;
     }
         
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR("optain semaphore A->Sema failed", NULL);
     if(A->InUse == _entry_not_used_) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_ERR("CA_NEW_DATA_B3_IND: MapperId %d not registered (released)\n", MapperId);
         return NULL;
     }
 
     N = Appl_Find_NCCIData(A, NCCI);
     if(N == NULL) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_WARN("CA_NEW_DATA_B3_IND: MapperId %u: NCCI %u not found\n", MapperId, NCCI);
         return NULL;
     }
@@ -311,7 +317,7 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
         DEB_ERR("CA_NEW_DATA_B3_IND: MapperId %u, NCCI %u no buffer left\n", MapperId, NCCI);
     }
 
-    appl_unlock(A);
+    up(&A->Sema);
     /*--- DEB_INFO("CA_NEW_DATA_B3_IND: done "); ---*/
     return Buffer;
 }
@@ -325,6 +331,7 @@ EXPORT_SYMBOL(CA_NEW_DATA_B3_IND);
 unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
     struct _ApplData *A;
     struct _NCCIData *N;
+    int               Status;
     unsigned char    *Buffer;
     unsigned int      Index;
 
@@ -341,22 +348,23 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
         return NULL;
     }
         
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR("optain semaphore A->Sema failed", NULL);
     if(A->InUse == _entry_not_used_) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d not registered (released)\n", MapperId);
         return NULL;
     }
 
     N = Appl_Find_NCCIData(A, NCCI);
     if(N == NULL) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_ERR("CA_NEW_DATA_B3_REQ: MapperId %d NCCI %x not found\n", MapperId, NCCI);
         return NULL;
     }
 
     if(A->ApplContextRelease) {
-        appl_unlock(A);
+        up(&A->Sema);
         DEB_ERR("CA_NEW_DATA_B3_REQ: ERROR: MapperId %d NCCI %x: Illegal Call to CA_NEW_DATA_B3_REQ\n", MapperId, NCCI);
         return NULL;
     }
@@ -374,7 +382,7 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
         DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d NCCI %x no free buffer\n", MapperId, NCCI);
 #endif/*--- #if !defined(NDEBUG) ---*/
 
-    appl_unlock(A);
+    up(&A->Sema);
     /*--- DEB_INFO("CA_NEW_DATA_B3_REQ: done "); ---*/
     return Buffer;
 }
@@ -388,6 +396,7 @@ EXPORT_SYMBOL(CA_NEW_DATA_B3_REQ);
 void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
     struct _ApplData *A;
     struct _NCCIData *N;
+    int               Status;
     unsigned int      Count;
     unsigned int      n;
     struct _critical  C;
@@ -405,7 +414,8 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
         return;
     }
         
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_ERR("CA_FREE_DATA_B3_IND: MapperId %d not registered (released)\n", MapperId);
@@ -423,7 +433,7 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
             }
         }
     }
-    appl_unlock(A);
+    up(&A->Sema);
     DEB_INFO("CA_FREE_DATA_B3_IND: MapperId %d Data 0x%x not found\n", MapperId, (unsigned int)Data);
     return;
 }
@@ -438,6 +448,7 @@ EXPORT_SYMBOL(CA_FREE_DATA_B3_IND);
 void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
     struct _ApplData *A;
     struct _NCCIData *N;
+    int               Status;
     unsigned int      Count;
     unsigned int      n;
 
@@ -453,16 +464,17 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
         DEB_ERR("CA_FREE_DATA_B3_REQ: MapperId %d not registered\n", MapperId);
         return;
     }
-
-    appl_lock(A);    
+        
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed\n");
     if(A->InUse == _entry_not_used_) {
-        appl_unlock(A);    
+        up(&A->Sema);
         DEB_ERR("CA_FREE_DATA_B3_REQ: MapperId %d not registered (released)\n", MapperId);
         return;
     }
 
     if(A->ApplContextRelease) {
-        appl_unlock(A);    
+        up(&A->Sema);
         /*--- DEB_INFO("CA_FREE_DATA_B3_REQ: MapperId %d: ignore CA_FREE_DATA_B3_REQ\n", MapperId); ---*/
         /*--- DEB_INFO("[b3_req] Data=0x%p\n", Data); ---*/
         return;
@@ -478,13 +490,13 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
         for(Count = 0 ; Count < N->TxWindowSize ; Count++) {
             if(N->TxBuffer[Count].Buffer == Data) {
                 N->TxBuffer[Count].InUse = _entry_not_used_;
-                appl_unlock(A);    
+                up(&A->Sema);
                 /*--- DEB_INFO("CA_FREE_DATA_B3_REQ: MapperId %d Data 0x%x freeed\n", MapperId, (unsigned int)Data); ---*/
                 return;
             }
         }
     }
-    appl_unlock(A);    
+    up(&A->Sema);
     DEB_WARN("CA_FREE_DATA_B3_REQ: MapperId %d Data 0x%x not found\n", MapperId, (unsigned int)Data);
 
     return;
@@ -493,7 +505,6 @@ EXPORT_SYMBOL(CA_FREE_DATA_B3_REQ);
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
 
 /*-------------------------------------------------------------------------------------*\
- * Kontext: Capi-Scheduler
 \*-------------------------------------------------------------------------------------*/
 unsigned int CA_GET_MESSAGE(unsigned char *Msg) {
     int          Status;

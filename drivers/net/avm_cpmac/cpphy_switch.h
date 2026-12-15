@@ -39,24 +39,6 @@ enum avm_cpmac_mdio_targets {
     CPMAC_MDIO_TARGET_NONE
 };
 
-typedef struct cpmac_vid_range_struct {
-    struct cpmac_vid_range_struct *next;  /* Ptr to next VID range */
-    unsigned short                 start; /* Start of VID range */
-    unsigned short                 end;   /* End of VID range */
-} cpmac_vid_range_t;
-
-typedef struct {
-  char               name[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH]; /* Name of device */
-  unsigned char      target_mask; /* Mask for the ports that should receive tagged packets */
-  cpmac_vid_range_t *vid_range;
-} cpmac_device_new_t;
-
-typedef struct {
-  unsigned char       number_of_devices;
-  unsigned char       wanport;
-  cpmac_device_new_t  device[AVM_CPMAC_MAX_DEVS];
-} cpmac_device_configuration_t;
-
 typedef struct {
     /* New switch config */
     unsigned char  is_switch;
@@ -106,7 +88,7 @@ typedef struct {
         unsigned char mirror_to_port;
     } mirror_port;
     struct avm_cpmac_config_struct user_given_config;
-    cpmac_device_configuration_t   device_config;
+
 
     /* Old switch config */
     /*--- unsigned short map_portmap_out[AVM_CPMAC_MAX_DEVS][1 << CPMAC_MAX_EXTERN_PORTS]; ---*/

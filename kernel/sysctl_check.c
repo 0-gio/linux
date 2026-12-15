@@ -219,6 +219,8 @@ static const struct trans_ctl_table trans_net_ipv4_conf_vars_table[] = {
 	{ NET_IPV4_CONF_ARP_IGNORE,		"arp_ignore" },
 	{ NET_IPV4_CONF_PROMOTE_SECONDARIES,	"promote_secondaries" },
 	{ NET_IPV4_CONF_ARP_ACCEPT,		"arp_accept" },
+	{ NET_IPV4_CONF_ARP_NOTIFY,		"arp_notify" },
+	{ NET_IPV4_CONF_SRC_VMARK,		"src_valid_mark" },
 	{}
 };
 
@@ -389,6 +391,13 @@ static const struct trans_ctl_table trans_net_ipv4_table[] = {
 	{ NET_TCP_ALLOWED_CONG_CONTROL,		"tcp_allowed_congestion_control" },
 	{ NET_TCP_MAX_SSTHRESH,			"tcp_max_ssthresh" },
 	{ NET_TCP_FRTO_RESPONSE,		"tcp_frto_response" },
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+	{ NET_NETFILTER_PREROUTING_ENABLE,     	"netfilter_prerouting_enable" },
+	{ NET_NETFILTER_POSTROUTING_ENABLE,    	"netfilter_postrouting_enable" },
+	{ NET_NETFILTER_INPUT_ENABLE,          	"netfilter_input_enable" },
+	{ NET_NETFILTER_OUTPUT_ENABLE,        	"netfilter_output_enable" },
+	{ NET_NETFILTER_FORWARD_ENABLE,     	"netfilter_forward_enable" },
+#endif
 	{ 2088 /* NET_IPQ_QMAX */,		"ip_queue_maxlen" },
 	{}
 };
@@ -452,6 +461,13 @@ static const struct trans_ctl_table trans_net_bridge_table[] = {
 	{ NET_BRIDGE_NF_CALL_IP6TABLES,		"bridge-nf-call-ip6tables" },
 	{ NET_BRIDGE_NF_FILTER_VLAN_TAGGED,	"bridge-nf-filter-vlan-tagged" },
 	{ NET_BRIDGE_NF_FILTER_PPPOE_TAGGED,	"bridge-nf-filter-pppoe-tagged" },
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+	{ NET_BRIDGE_NF_PRE_ROUTING_ENABLE,     "bridge-nf-pre-routing-enable" },
+	{ NET_BRIDGE_NF_LOCAL_IN_ENABLE,    	"bridge-nf-local-in-enable" },
+	{ NET_BRIDGE_NF_FORWARD_ENABLE,    	"bridge-nf-forward-enable" },
+	{ NET_BRIDGE_NF_LOCAL_OUT_ENABLE,    	"bridge-nf-local-out-enable" },
+	{ NET_BRIDGE_NF_POST_ROUTING_ENABLE,    "bridge-nf-post-routing-enable" },
+#endif
 	{}
 };
 
@@ -730,7 +746,6 @@ static const struct trans_ctl_table trans_fs_quota_table[] = {
 };
 
 static const struct trans_ctl_table trans_fs_xfs_table[] = {
-	{ XFS_RESTRICT_CHOWN,	"restrict_chown" },
 	{ XFS_SGID_INHERIT,	"irix_sgid_inherit" },
 	{ XFS_SYMLINK_MODE,	"irix_symlink_mode" },
 	{ XFS_PANIC_MASK,	"panic_mask" },
@@ -1521,7 +1536,7 @@ int sysctl_check_table(struct nsproxy *namespaces, struct ctl_table *table)
 			if (!table->ctl_name && table->strategy)
 				set_fail(&fail, table, "Strategy without ctl_name");
 #endif
-#ifdef CONFIG_PROC_FS
+#ifdef CONFIG_PROC_SYSCTL
 			if (table->procname && !table->proc_handler)
 				set_fail(&fail, table, "No proc_handler");
 #endif

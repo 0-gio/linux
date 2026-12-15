@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -617,7 +617,7 @@ void cpphy_mdio_init_phy(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_mdio_init_11G(cpphy_mdio_t *mdio) {
-    unsigned short int mdio_address = mdio->phy_num; /* TODO Correct this! */
+    unsigned int mdio_address = mdio->phy_num; /* TODO Correct this! */
     unsigned char tries = 0;
 
     DEB_INFOTRC("[%s] PHY %u, mdio address %u\n", __FUNCTION__, mdio->phy_num, mdio->phy_num);
@@ -862,8 +862,6 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
 
     cpphy_mdio_t *mdio = &cpphy_global->mdio;
     cpmac_priv_t *cpmac_priv = cpphy_global->cpmac_priv;
-
-    DEB_TRC("[%s]\n", __func__);
 
     mdio->linked = 0;
     mdio->cpmac_priv = cpmac_priv;

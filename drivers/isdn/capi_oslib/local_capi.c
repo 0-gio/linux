@@ -1,7 +1,6 @@
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
-#include <linux/hardirq.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>
@@ -27,7 +26,7 @@ unsigned char *CAPI_Version;  /*--- CAPI_Version[MAX_CONTROLLERS][256] ---*/
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 struct _local_capi_appl *LocalCapiAppl[SOURCE_ANZAHL];
-static DEFINE_SPINLOCK(LocalCapiRegisterSema);
+struct semaphore         LocalCapiRegisterSema;
 struct semaphore         LocalCapiReleaseSema;
 unsigned int             LocalCapiMaxAppls;
 
@@ -41,6 +40,7 @@ void LOCAL_CAPI_INIT(enum _capi_source capi_source) {
     unsigned int Count;
 
     if(capi_source == SOURCE_UNKNOWN) {
+        sema_init(&LocalCapiRegisterSema, 1);
         sema_init(&LocalCapiReleaseSema, 0);
         LocalCapiMaxAppls = LOCAL_CAPI_APPLIKATIONS;
         DEB_INFO("LOCAL_CAPI_INIT: first done\n");
@@ -108,7 +108,6 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     unsigned int             Len, MaxLen;
     struct _local_capi_appl *LA = NULL;
     int                      Status;
-    int Lock = CAPI_LOCK;                
     char                     Name[40];
     
     if(LocalCapiAppl[capi_source] == NULL) {
@@ -119,8 +118,8 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     DEB_INFO("LOCAL_CAPI_REGISTER(%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u, ApplId=...)\n",
         capi_source_name[capi_source], MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize);
 
-    BUG_ON(in_softirq());
-    spin_lock_bh(&LocalCapiRegisterSema);
+    Status = down_interruptible(&LocalCapiRegisterSema);
+    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
     
     /*--- find free applid ---*/
     for(Count = 0 ; Count < LocalCapiMaxAppls ; Count++) {
@@ -131,7 +130,7 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     }
     if(Count == LocalCapiMaxAppls || LA == NULL) {
         DEB_WARN("LOCAL_CAPI_REGISTER: ERR_ToManyApplications\n");
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_ToManyApplications;
     }
 
@@ -151,18 +150,14 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 
     LA->PipePointer    = CA_MALLOC(Len);
     LA->Pipe           = CA_MALLOC(sizeof(struct capi_pipe) * 1);
-
-#if defined(USE_TASKLETS)
-    Lock = CAPI_NO_LOCK;
-#endif
-    Status = Capi_Create_Pipe(LA->Pipe, Name, LA->PipePointer, Len, CAPI_VARIABLE_SIZE, MaxLen, Lock); 
+    Status = Capi_Create_Pipe(LA->Pipe, Name, LA->PipePointer, Len, CAPI_VARIABLE_SIZE, MaxLen, CAPI_LOCK); 
     if(Status != 0) {
         printk(KERN_ERR "create applid receive pipe failed");
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_ResourceError;
     }
 
-    spin_unlock_bh(&LocalCapiRegisterSema);
+    up(&LocalCapiRegisterSema);
 
     HOST_REGISTER(capi_source, *ApplId, 0, MaxNCCIs, WindowSize, B3BlockSize);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_REGISTER"); ---*/
@@ -229,7 +224,7 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
 unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int ApplId) {
     unsigned char            RELEASE_REQ[8];
     struct _local_capi_appl *LA;
-    unsigned int ret;
+    unsigned int Status, ret;
 
     DEB_INFO("LOCAL_CAPI_RELEASE(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_RELEASE"); ---*/
@@ -257,8 +252,8 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
     *(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
     ret = (unsigned int)HOST_MESSAGE (capi_source, RELEASE_REQ, NULL);
-    BUG_ON(in_softirq());
-    down(&LocalCapiReleaseSema);
+    Status = down_interruptible(&LocalCapiReleaseSema);
+    SYSTEM_ERROR("down LocalCapiReleaseSema failed", ERR_ResourceError);
 
     return ret;
 }
@@ -271,12 +266,13 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
     DEB_INFO("LOCAL_CAPI_RELEASE_CONF(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
 
-    spin_lock_bh(&LocalCapiRegisterSema);
+    Status = down_interruptible(&LocalCapiRegisterSema);
+    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
 
     if(LA->InUse == _entry_not_used_) {
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_IllegalApplId;
     }
 
@@ -298,7 +294,7 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
     LA->Kennung = LOCAL_APPL_KENNUNG;
 
-    spin_unlock_bh(&LocalCapiRegisterSema);
+    up(&LocalCapiRegisterSema);
     up(&LocalCapiReleaseSema);
 
     return 0x0000;

@@ -2,17 +2,16 @@
 #define _APPL_H_
 
 #include <linux/semaphore.h>
-#include "consts.h"
+
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #define LOCAL_CAPI_APPLIKATIONS             20
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _entry_use {
-    _entry_not_used_        = 0,
-    _entry_in_use_          = 1,
-    _entry_register_pending = 2,
-    _entry_release_pending  = 3
+    _entry_not_used_       = 0,
+    _entry_in_use_         = 1,
+    _entry_release_pending = 2
 };
 
 enum _capi_source {
@@ -52,7 +51,7 @@ struct _ApplData {
     unsigned int       AllocBlockSize;      /* Alloziierte Blocksize                   */
     unsigned int       WindowSize;          /* Maximal WindowSize >= NCCIWindowsize    */
     enum _capi_source  CapiSource;          /* Capi Source HOST / ONBOARD              */
-    spinlock_t         lock; 
+    struct semaphore   Sema;                /* Semaphore zum Schutz dieser Structur    */
     void              *CapiDataStruct;      /* Stack Daten (_struct _cap20_appl)       */
     struct _NCCIData  *NCCIData;            /* Array von Verwaltungsstrukturen         */
     void             (*ApplContextRelease)(void *);     
@@ -69,6 +68,8 @@ struct _ApplsFirstNext{
 extern struct _ApplData *ApplData;
 extern unsigned int MaxApplData;            /* Array, große bei Treiber Init gesetzt   */
 extern unsigned int Karte;                  /* CAPI_INDEX                              */
+extern struct semaphore Register_Release_Sema;  /* Semaphore für Register/Release Operation*/
+/*--- extern NU_SEMAPHORE S_ToLink; ---*/               /* Semaphore zum Senden auf Linkinterface  */
 
 extern void (*Stack_Register)(void *, unsigned int); /* Callback Register im Stack */
 extern void (*Stack_Release)(void *); /* Callback Release im Stack               */
@@ -86,14 +87,4 @@ unsigned int Appl_Find_ApplId(enum _capi_source CapiSource, unsigned int ApplId)
 void Debug_PrintAppls(unsigned int MapperId);
 char *Appl_PrintOneAppl(struct _ApplData *A);
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void appl_lock(struct _ApplData *A) {
-    spin_lock_bh(&A->lock);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void appl_unlock(struct _ApplData *A) {
-    spin_unlock_bh(&A->lock);
-}
 #endif /*--- #ifndef _APPL_H_ ---*/

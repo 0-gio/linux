@@ -57,6 +57,10 @@ struct pt_regs {
 #ifdef CONFIG_MIPS_MT_SMTC
 	unsigned long cp0_tcstatus;
 #endif /* CONFIG_MIPS_MT_SMTC */
+#ifdef CONFIG_CPU_CAVIUM_OCTEON
+	unsigned long long mpl[3];        /* MTM{0,1,2} */
+	unsigned long long mtp[3];        /* MTP{0,1,2} */
+#endif
 } __attribute__ ((aligned (8)));
 
 /* Arbitrarily choose the same ptrace numbers as used by the Sparc code. */
@@ -110,7 +114,7 @@ struct pt_watch_regs {
 	enum pt_watch_style style;
 	union {
 		struct mips32_watch_regs mips32;
-		struct mips32_watch_regs mips64;
+		struct mips64_watch_regs mips64;
 	};
 };
 
@@ -151,12 +155,8 @@ extern NORET_TYPE void die(const char *, const struct pt_regs *) ATTRIB_NORET;
 
 static inline void die_if_kernel(const char *str, const struct pt_regs *regs)
 {
-	if (unlikely(!user_mode(regs))) {
-        extern unsigned int avm_nmi_taken __attribute__ ((weak));
-        if(&avm_nmi_taken)
-            avm_nmi_taken = ~0xdeadbabe;
+	if (unlikely(!user_mode(regs)))
 		die(str, regs);
-    }
 }
 
 #endif

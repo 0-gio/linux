@@ -36,7 +36,10 @@
 #include <asm/mach_avm.h>
 #include "cpphy_mgmt.h"
 
-#include <netpro/hostconfig.h>
+#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+static struct mcfw_netdriver *fusiv_mcfw_netdrv = NULL;
+extern int cpmac_mcfw_sourceid;
+#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
 /* TODO list */
 /* - Get MAC address from environment and assign it to the PHY (from cpphy_if_init) */
@@ -45,6 +48,24 @@ extern cpmac_global_t cpmac_global;
 extern unsigned int cpmac_devices_installed;
 struct semaphore mdio_semaphore;
 EXPORT_SYMBOL(mdio_semaphore);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_fusiv_register_fastforward(struct mcfw_netdriver *mcfwdrv) {
+    DEB_TRC("[%s]\n", __FUNCTION__);
+    fusiv_mcfw_netdrv = mcfwdrv;
+}
+EXPORT_SYMBOL(cpmac_fusiv_register_fastforward);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_fusiv_unregister_fastforward(void) {
+    DEB_TRC("[%s]\n", __FUNCTION__);
+    fusiv_mcfw_netdrv = NULL;
+}
+EXPORT_SYMBOL(cpmac_fusiv_unregister_fastforward);
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -83,25 +104,13 @@ void cpmac_set_vx180_dev(struct net_device *dev) {
 #   ifdef CONFIG_AVM_PA
     {
         struct avm_pa_pid_cfg cfg;
-
         snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
         cfg.framing = avm_pa_framing_dev;
         cfg.default_mtu = 1500;
         cfg.tx_func = cpmac_pa_dev_transmit;
         cfg.tx_arg = dev;
-        if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0) {
+        if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
             printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
-		} else {
-		   struct avm_pa_pid_hwinfo hwinfo;
-		   memset(&hwinfo, 0, sizeof(hwinfo));
-		   if (strcmp(dev->name, "eth0") == 0)
-		      hwinfo.apId = MAC2_ID; /* 7340 */
-		   else
-		      hwinfo.apId = MAC1_ID;
-		   if (avm_pa_pid_set_hwinfo(dev->avm_pa.devinfo.pid_handle, &hwinfo) < 0)
-			  printk(KERN_ERR "%s: failed to set HW Info for PID %d", 
-					 cfg.name, dev->avm_pa.devinfo.pid_handle);
-		}
     }
 	if (strncmp(dev->name, "cpmac", 5) != 0) {  /* z.B. 7340 */
         struct avm_pa_vpid_cfg cfg;
@@ -176,7 +185,7 @@ EXPORT_SYMBOL(cpmac_fusiv_open);
 /*------------------------------------------------------------------------------------------*\
  * TODO: The receive functions here and in cpmac_if.c should be unified
 \*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_if_rx2(struct sk_buff *skb, struct mcfw_netdriver *mcfwdrv) {
+void cpmac_fusiv_if_rx(struct sk_buff *skb) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
     unsigned char port, is_wan = 0;
     struct net_device *p_dev;
@@ -228,16 +237,14 @@ void cpmac_fusiv_if_rx2(struct sk_buff *skb, struct mcfw_netdriver *mcfwdrv) {
         mdio->switch_config.wan_receive_function(skb);
     } else {
 #       if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-        if(mcfwdrv != NULL) {
-            skb_push(skb, hlen);
-            mcfw_snoop_recv(mcfwdrv, (skb->uniq_id >> 24) & 0xff, skb);
-            skb_pull(skb, hlen);
-        }
+        skb_push(skb, hlen);
+        mcfw_snoop_recv(fusiv_mcfw_netdrv, (skb->uniq_id >> 24) & 0xff, skb);
+        skb_pull(skb, hlen);
 #       endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
         netif_rx(skb);
     }
 }
-EXPORT_SYMBOL(cpmac_fusiv_if_rx2);
+EXPORT_SYMBOL(cpmac_fusiv_if_rx);
 
 
 /*------------------------------------------------------------------------------------------*\

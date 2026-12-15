@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2012 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -29,12 +29,6 @@
 #include <linux/ioctl.h>
 #include <linux/skbuff.h>
 #include <asm/atomic.h>
-#include <linux/version.h>
-#if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE)
-#include <linux/env.h>
-#else /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
-#include <asm/mips-boards/prom.h>
-#endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
 #include <asm/mach_avm.h>
 #if defined(CONFIG_AVM_POWER)
 #include <linux/avm_power.h>
@@ -818,7 +812,7 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
 
     /*--- ar8216_mdio_write32(mdio, 0x78, (1 << 8)); ---*/
     
-    /* Enable address table entry aging (CPMAC_AR_AGE_TIME * 17 seconds) */
+    /* Enable address table entry aging (18 * 17 seconds) */
     ar8216_mdio_write32(mdio, AR8216_GLOBAL_AR_CONTROL, AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME(CPMAC_AR_AGE_TIME));
 
     /* Enable CPU port */
@@ -968,7 +962,6 @@ void ar_ar8316_mac5_enable(cpphy_mdio_t *mdio, unsigned char enable) {
 \*------------------------------------------------------------------------------------------*/
 void ar_ar8316_init(cpphy_mdio_t *mdio) {
     unsigned int tmp;
-    char *hwrev = prom_getenv("HWRevision");
 
     ar8216_softreset(mdio);
 
@@ -1064,35 +1057,6 @@ void ar_ar8316_init(cpphy_mdio_t *mdio) {
     tmp = ar8216_mdio_read32(mdio, AR8316_QM_CONTROL);
     tmp &= ~(AR8316_QM_CONTROL_IGMP_COPY_EN);
     ar8216_mdio_write32(mdio, AR8316_QM_CONTROL, tmp);
-
-    /* Enable address table entry aging (CPMAC_AR_AGE_TIME * 17 seconds) */
-    tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_CONTROL);
-    tmp &= ~(AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME_MASK);
-    tmp |= AR_CONTROL_AGE_EN | AR_CONTROL_AGE_TIME(CPMAC_AR_AGE_TIME);
-    ar8216_mdio_write32(mdio, AR8216_GLOBAL_AR_CONTROL, tmp);
-
-    /* Make the MAC aa:aa:aa:aa:aa:aa a static entry in the MAC table linking
-     * it to the port where the Magpie is connected to */
-    if(hwrev && (   (!(strncmp("157", hwrev, 3)) && (strlen(hwrev) < 5)) /* 6360 */
-                 || (!(strncmp("187", hwrev, 3)) && (strlen(hwrev) < 5)) /* 6340 */
-      )) {
-        ar8216_mdio_write32(mdio, AR8316_GLOBAL_AR_1, 0
-                            | AR8316_GLOBAL_AR_1_ADDR_BYTE0_VALUE(0xaa)
-                            | AR8316_GLOBAL_AR_1_ADDR_BYTE1_VALUE(0xaa)
-                            | AR8316_GLOBAL_AR_1_ADDR_BYTE2_VALUE(0xaa)
-                            | AR8316_GLOBAL_AR_1_ADDR_BYTE3_VALUE(0xaa)
-                           );
-        ar8216_mdio_write32(mdio, AR8316_GLOBAL_AR_2, 0
-                            | AR8316_GLOBAL_AR_2_DES_PORT_VALUE(0x20)
-                            | AR8316_GLOBAL_AR_2_AT_STATUS_VALUE(AR8316_GLOBAL_AR_2_AT_STATUS_VALUE_STATIC)
-                           );
-        ar8216_mdio_write32(mdio, AR8316_GLOBAL_AR_0, 0
-                            | AR8316_GLOBAL_AR_0_AT_BUSY 
-                            | AR8316_GLOBAL_AR_0_AT_FUNC_VALUE(AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_LOAD)
-                            | AR8316_GLOBAL_AR_0_ADDR_BYTE4_VALUE(0xaa)
-                            | AR8316_GLOBAL_AR_0_ADDR_BYTE5_VALUE(0xaa)
-                           );
-    }
 
     if(mdio->f->ar_work_item) {
         cpphy_mgmt_work_add(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, mdio->f->ar_work_item, CPMAC_ARL_UPDATE_INTERVAL);
@@ -1285,10 +1249,6 @@ void ar8316_switch_port_speed_throttle(cpphy_mdio_t *mdio,
                                        unsigned char do_throttle) {
     unsigned short RegData;
 
-    /* Special handling for 7340 */
-    if(cpmac_global.cpphy[0].config->type == CPMAC_PHY_TYPE_VITESSE) {
-        port = (port == 0) ? 1 : 0;
-    }
     do_throttle = do_throttle ? 1 : 0;
 
     cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_TICK, 5 * HZ);
@@ -1928,32 +1888,37 @@ void cpphy_ar8216_set_igmp_fwd(cpphy_mdio_t *mdio, unsigned int fwd_portmap) {
 \*------------------------------------------------------------------------------------------*/
 void cpphy_ar8327_set_igmp_fwd(cpphy_mdio_t *mdio, unsigned int fwd_portmap) {
     unsigned char port;
+    unsigned int RegData;
 
     DEB_INFO("[%s] Setting IGMP forwarding for this portmap: %#x\n", __FUNCTION__, fwd_portmap);
 
-    for(port = 1; port < 6; port++) {
+    for(port = 1; port < 4; port++) {
         unsigned char enable = fwd_portmap & (1 << (port - 1));
 
-        if(port < 4) {
-            unsigned int RegData = ar8216_mdio_read32(mdio, AR8327_FRAM_ACK_CTRL0);
-            if(enable) {
-                RegData |= AR8327_FRAM_ACK_CTRL0_IGMP_MLD_EN(port);
-            } else {
-                RegData &= ~AR8327_FRAM_ACK_CTRL0_IGMP_MLD_EN(port);
-            }
-            ar8216_mdio_write32(mdio, AR8327_FRAM_ACK_CTRL0, RegData);
+        RegData = ar8216_mdio_read32(mdio, AR8327_FRAM_ACK_CTRL0);
+        if(enable) {
+            RegData |= AR8327_FRAM_ACK_CTRL0_IGMP_MLD_EN(port);
         } else {
-            unsigned int RegData = ar8216_mdio_read32(mdio, AR8327_FRAM_ACK_CTRL1);
-            if(enable) {
-                RegData |= AR8327_FRAM_ACK_CTRL1_IGMP_MLD_EN(port);
-            } else {
-                RegData &= ~AR8327_FRAM_ACK_CTRL1_IGMP_MLD_EN(port);
-            }
-            ar8216_mdio_write32(mdio, AR8327_FRAM_ACK_CTRL1, RegData);
+            RegData &= ~AR8327_FRAM_ACK_CTRL0_IGMP_MLD_EN(port);
         }
-        DEB_INFOTRC("[%s] %sabling IGMP forwarding for ethernet port %u\n", __FUNCTION__, enable ? "En" : "Dis", port - 1);
+        ar8216_mdio_write32(mdio, AR8327_FRAM_ACK_CTRL0, RegData);
+
+        DEB_INFO("[%s] %sabling IGMP forwarding for ethernet port %u\n", __FUNCTION__, enable ? "En" : "Dis", port - 1);
     }
 
+    for(port = 4; port < 6; port++) {
+        unsigned char enable = fwd_portmap & (1 << (port - 1));
+
+        RegData = ar8216_mdio_read32(mdio, AR8327_FRAM_ACK_CTRL1);
+        if(enable) {
+            RegData |= AR8327_FRAM_ACK_CTRL1_IGMP_MLD_EN(port);
+        } else {
+            RegData &= ~AR8327_FRAM_ACK_CTRL1_IGMP_MLD_EN(port);
+        }
+        ar8216_mdio_write32(mdio, AR8327_FRAM_ACK_CTRL1, RegData);
+
+        DEB_INFO("[%s] %sabling IGMP forwarding for ethernet port %u\n", __FUNCTION__, enable ? "En" : "Dis", port - 1);
+    }
 }
 
 

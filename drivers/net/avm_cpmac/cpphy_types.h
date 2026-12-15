@@ -203,8 +203,6 @@ typedef struct cpphy_cppi_struct {
     volatile cpphy_tcb_t   *TxFirstFree;
     volatile cpphy_tcb_t   *TxLastFree;
     cpphy_tcb_prio_queues_t TxPrioQueues;
-    spinlock_t              skb_transit_spinlock;
-    struct sk_buff_head skbs_in_transit;
     unsigned long           TxLastCompleted;
     unsigned int            NeededDMAtcbs;
     struct {
@@ -275,12 +273,10 @@ typedef void           (*cpmac_function_switch_port_speed_throttle)(cpphy_mdio_t
                                                                     unsigned char do_throttle);
 typedef cpmac_err_t    (*cpmac_function_add_port_to_wan)(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid);
 typedef void           (*cpmac_function_set_igmp_fwd)(cpphy_mdio_t *mdio, unsigned int fwd_portmap);
-typedef cpmac_err_t    (*cpmac_function_add_trunk_port)(cpphy_mdio_t *mdio, cpmac_trunk_port_configuration_t trunk_config);
 
 
 struct cpmac_funcs_struct {
     cpmac_function_add_port_to_wan            add_port_to_wan;
-    cpmac_function_add_trunk_port             add_trunk_port;
     cpmac_function_ar_work_item               ar_work_item;
     cpmac_function_check_external_tagging     check_external_tagging;
     cpmac_function_check_link                 check_link;

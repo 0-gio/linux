@@ -21,14 +21,6 @@
 #include <asm/pmon.h>
 #include <asm/prom.h>
 #include <linux/initrd.h>
-#include <asm/traps.h>
-#include <asm/cacheflush.h>
-#include <fusiv_uart.h>
-
-#ifdef CONFIG_FUSIV_VX185
-#include <vx185_int.h>
-#include <vx185_scu.h>
-#endif
 
 //AVMbk
 unsigned int xtensa_mem_start = 0;
@@ -46,150 +38,14 @@ extern int plat_setup(void);
 unsigned long g_fusiv_nor_flash_start = -1;
 unsigned long g_fusiv_nor_flash_size = 0;
 
-#ifdef CONFIG_FUSIV_VX185
-#define WRREG32(b, v)   *(volatile unsigned int *)(b) = (v)
-#define RDREG32(b)      *(volatile unsigned int *)(b)
-
-extern int vsnprintf(char *buf, size_t size, const char *fmt, va_list args);
-static char sprint_buf[1024];
-
-void prom_putchar(char byte)
-{
-    while(!(RDREG32(UART1_BASE_ADDR + LSR) & LSR_THRE))
-        ;
-
-    WRREG32(UART1_BASE_ADDR, byte);
-}
-
-void prom_print(char *buff)
-{
-    while(*buff){
-        prom_putchar(*buff);
-        if(*buff == '\n'){
-            prom_putchar('\r');
-        }
-        ++buff;
-    }
-}
-
-void prom_printf(const char *fmt, ...)
-{
-    va_list args;
-
-    va_start(args, fmt);
-    vsnprintf(sprint_buf, sizeof(sprint_buf), fmt, args);
-    va_end(args);
-    prom_print(sprint_buf);
-}
-#endif /* CONFIG_FUSIV_VX185 */
-
-static void __init mips_nmi_setup(void)
-{
-	void *base;
-	extern char except_vec_nmi;
-
-	base = cpu_has_veic ?
-		(void *)(CAC_BASE + 0xa80) :
-		(void *)(CAC_BASE + 0x380);
-	memcpy(base, &except_vec_nmi, 0x80);
-    printk(KERN_ERR "[%s] setup NMI vector to base 0x%p\n", __FUNCTION__, base);
-	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
-}
-
-
-#ifdef CONFIG_FUSIV_VX185
-/*
- * Fake-Env wenn Kernel aus U-Boot gestartet wird
- */
-char *fake_fw2[] = { "HWRevision", "191",
-                     "ProductID", "Fritz_Box_Irgendwas",
-                     "SerialNumber", "0000000000000000",
-                     "annex", "B",
-                     "autoload", "yes",
-                     "bootloaderVersion", "1.1266",
-                     "bootserport", "tty0",
-                     "cpufrequency", "500000000",
-                     "firstfreeaddress", "0x810C4250",
-                     "firmware_version", "avm",
-                     "firmware_info", "84.05.09",
-                     "flashsize", "nand_size=512MB nor_size=0MB sflash_size=256KB mtdram1=0x8E000000,0x90000000",
-                     "jffs2_size", "64",
-                     "kernel_args", "ar7wdt_no_reboot=2",
-                     "kernel_args1", "cca=3",
-                     "maca", "00:24:FE:78:4D:0F",
-                     "macb", "00:24:FE:78:4D:10",
-                     "macwlan", "00:24:FE:4A:31:18",
-                     "macwlan2", "00:24:FE:78:4D:14",
-                     "macdsl", "00:24:FE:78:4D:11",
-                     "memsize", "0xE000000",        // 32MB fuer RAM-MTD
-                     "modetty0", "38400,n,8,1,hw",
-                     "modetty1", "38400,n,8,1,hw",
-                     "mtd0", "0x400000,0x3400000",
-                     "mtd1", "0x0,0x400000",
-                     "mtd2", "0x0,0x20000",
-                     "mtd3", "0x20000,0x30000",
-                     "mtd4", "0x30000,0x40000",
-                     "mtd5", "0x0,0x200000",
-                     "my_ipaddress", "192.168.178.1",
-                     "prompt", "Eva_AVM",
-                     "ptest", "",
-                     "req_fullrate_freq", "250000000",
-                     "sysfrequency", "250000000",
-                     "urlader-version", "2266",
-                     "usb_board_mac", "00:24:FE:78:4D:12",
-                     "usb_rndis_mac", "00:24:FE:78:4D:13",
-                     "usb_device_id", "0x0000",
-                     "usb_revision_id", "0x0000",
-                     "usb_device_name", "USB DSL Device",
-                     "usb_manufacturer_name", "AVM",
-                     "wlan_key", "4870561538488874",
-                     NULL, NULL
-};
-
-char *fake_fw1[] = {NULL};
-char *fake_fw3[] = {NULL, NULL, NULL, NULL};
-
-unsigned long fake_arg0 = 0;
-unsigned long fake_arg1 = (unsigned long) fake_fw1;
-unsigned long fake_arg2 = (unsigned long) fake_fw2;
-unsigned long fake_arg3 = (unsigned long) fake_fw3;
-
-#endif /* CONFIG_FUSIV_VX185 */
-
 void __init prom_init(void)
 {
     char *arg_env = NULL;
 	int argc = fw_arg0;
 	char **arg = (char **)( fw_arg1);
 	int i;
-#ifdef CONFIG_FUSIV_VX185
-    volatile scu_reg_t *scu = scu_regs;
-    unsigned int from_uboot = 0;
-
-	/*--- prom_printf("[%s] fw_arg0: %p fw_arg1: %p fw_arg2: %p fw_arg3: %p\n", __func__, fw_arg0, fw_arg1, fw_arg2, fw_arg3); ---*/
-
-	/*
-	 *
-	 * U-Boot uebergibt FW-Argumente als KSEG1-Adresse, unser Urlader als KSEG0
-	 */
-	if(fw_arg1 == KSEG1ADDR(fw_arg1)){
-        prom_printf("[%s] *******************************************************\n", __func__);
-        prom_printf("[%s] * Probably started by U-Boot, using fake environment! *\n", __func__);
-        prom_printf("[%s] *******************************************************\n", __func__);
-
-        from_uboot = 1;
-        fw_arg0 = fake_arg0;
-        fw_arg1 = fake_arg1;
-        fw_arg2 = fake_arg2;
-        fw_arg3 = fake_arg3;
-        argc = fw_arg0;
-        arg = (char **)( fw_arg1);
-        scu->bme_map0 = 0xA7800000;
-        scu->bme_mask0 = 0x0;
-	}
-    /*--- prom_printf("argc %d arg %s env %s \n",argc,*arg, *(char**)fw_arg2); ---*/
-#endif /* CONFIG_FUSIV_VX185 */
-
+    
+    printk("argc %d arg %s env %s \n",argc,*arg, *(char**)fw_arg2);
 	arcs_cmdline[0] = '\0';
 
     env_init((int*)fw_arg2, ENV_LOCATION_PHY_RAM);
@@ -197,51 +53,29 @@ void __init prom_init(void)
     if((arg_env = prom_getenv("memsize")) != NULL) {
         board_memsize = simple_strtoul((const char*)arg_env, NULL, 0);
         board_memsize = board_memsize  & 0x1FFFFFFF;
-#ifdef CONFIG_FUSIV_VX185
-        prom_printf("memsize  board_memsize = %d\n",board_memsize);
-#else
-		printk("memsize  board_memsize = %d\n",board_memsize);
-#endif
+        printk("memsize  board_memsize = %d\n",board_memsize);
 #if defined(CONFIG_FUSIV_KERNEL_BME_DRIVER_VX180_MODULE) || defined(CONFIG_FUSIV_KERNEL_BME_DRIVER_VX180)
-        {
-#ifdef CONFIG_FUSIV_VX185
-            volatile scu_reg_t *scu = scu_regs;
+        #define PSB_CTL                     0xb90000EC
+        unsigned int psb_value = *(volatile unsigned int *)PSB_CTL;
 
-            xtensa_mem_start = scu->bme_map0 & 0x1FFFFFFF;
-            xtensa_mem_size  = 8 << 20; //((psb_value << 16) | 0xFFFF) + 1;
-            prom_printf("scu->bme_map0 = 0x%08x scu->bme_mask0 = %08x memsize = 0x%08x xtensa_mem_start = 0x%08x xtensa_mem_size 0x%08x\n", scu->bme_map0, scu->bme_mask0, board_memsize, xtensa_mem_start, xtensa_mem_size);
-#else /*CONFIG_FUSIV_VX185*/
+        xtensa_mem_start = psb_value & 0x1FFF0000;
+        xtensa_mem_size  = ((psb_value << 16) | 0xFFFF) + 1;
 
-#define PSB_CTL                     0xb90000EC
-            unsigned int psb_value = *(volatile unsigned int *)PSB_CTL;
+        printk("psb_value = 0x%08x memsize = 0x%08x xtensa_mem_start = 0x%08x xtensa_mem_size 0x%08x\n", 
+                psb_value, board_memsize,
+                xtensa_mem_start, xtensa_mem_size);
 
-            xtensa_mem_start = psb_value & 0x1FFF0000;
-            xtensa_mem_size  = ((psb_value << 16) | 0xFFFF) + 1;
-			printk("psb_value = 0x%08x memsize = 0x%08x xtensa_mem_start = 0x%08x xtensa_mem_size 0x%08x\n",
-				   psb_value, board_memsize,
-				   xtensa_mem_start, xtensa_mem_size);
-#endif
-
-
-            if(xtensa_mem_start + xtensa_mem_size  > board_memsize) {
-                panic("xtensa memory not in avalible memory space, update boot loader\n");
-            }
+        if(xtensa_mem_start + xtensa_mem_size  > board_memsize) {
+           panic("xtensa memory not in avalible memory space, update boot loader\n");
         }
+
 #ifdef CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY
         wlan_mem_start = (xtensa_mem_start - (CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY_SIZE << 10)) & PAGE_MASK;
-#ifdef CONFIG_FUSIV_VX185
-        prom_printf("wlan_mem_start = 0x%08x\n", wlan_mem_start);
-#else
-		printk("wlan_mem_start = 0x%08x\n", wlan_mem_start);
-#endif
+        printk("wlan_mem_start = 0x%08x\n", wlan_mem_start);
 #endif
 #else
         board_memsize = simple_strtoul((const char*)arg_env, NULL, 0);
-#ifdef CONFIG_FUSIV_VX185
-        prom_printf("memsize  board_memsize = %d\n",board_memsize);
-#else
-		printk("memsize  board_memsize = %d\n",board_memsize);
-#endif
+        printk("memsize  board_memsize = %d\n",board_memsize);
 #endif
 
     }
@@ -257,41 +91,25 @@ void __init prom_init(void)
     }
 #endif		
 	for (i = 1; i < argc; i++) {
-	    if (strlen(arcs_cmdline) + strlen(arg[i] + 1) >= sizeof(arcs_cmdline))
+              printk("arg[%d] %s \n",i,arg[i]);
+		if (strlen(arcs_cmdline) + strlen(arg[i] + 1)
+		    >= sizeof(arcs_cmdline))
 			break;
 		strcat(arcs_cmdline, arg[i]);
 		strcat(arcs_cmdline, " ");
 		
 	}
 
-#ifdef CONFIG_FUSIV_VX185
-	// Urlader setzt MTD-Groessen in der Kernel-Cmdline, nur bei U-Boot noetig
-    if(from_uboot && (arg_env = prom_getenv("flashsize")) != NULL) {
-        strcat(arcs_cmdline, arg_env);
-        strcat(arcs_cmdline, " ");
+    if((arg_env = prom_getenv("flashsize")) != NULL) {
+        char tmp_buf[20];
+        board_flash_size = simple_strtoul((const char*)arg_env, NULL, 16);
+        printk("board_flash_size 0x%08x\n",board_flash_size);
+
+        snprintf(tmp_buf, 20, "nor_size=%u ", board_flash_size);
+        strcat(arcs_cmdline, (const char*)tmp_buf);
+        strcat(arcs_cmdline, "nand_size=512MB ");
     }
 
-    if((arg_env = prom_getenv("kernel_args")) != NULL){
-        strcat(arcs_cmdline, arg_env);
-        strcat(arcs_cmdline, " ");
-    }
-
-    if((arg_env = prom_getenv("kernel_args1")) != NULL){
-        strcat(arcs_cmdline, arg_env);
-        strcat(arcs_cmdline, " ");
-    }
-
-#else
-	if((arg_env = prom_getenv("flashsize")) != NULL) {
-	    char tmp_buf[20];
-	    board_flash_size = simple_strtoul((const char*)arg_env, NULL, 16);
-	    printk("board_flash_size 0x%08x\n",board_flash_size);
-
-	    snprintf(tmp_buf, 20, "nor_size=%u ", board_flash_size);
-	    strcat(arcs_cmdline, (const char*)tmp_buf);
-	    strcat(arcs_cmdline, "nand_size=512MB ");
-	}
-#endif
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
 	
 	/* anyone need this ? , OEM board parameters */
@@ -315,9 +133,6 @@ void __init prom_init(void)
 
  	change_c0_status(ST0_BEV,0);
 	// adi6843_setup();
-    
-	board_nmi_handler_setup = mips_nmi_setup;
-
 	plat_setup();
 }
 
@@ -345,7 +160,7 @@ EXPORT_SYMBOL(board_memsize);
 extern struct mtd_info *fusiv_urlader_mtd;
 static unsigned int wlan_dect_config[XR9_MAX_CONFIG_ENTRIES];
 
-void __init set_wlan_dect_config_address(unsigned int *pConfig) {
+void set_wlan_dect_config_address(unsigned int *pConfig) {
     int i = 0;
 
     if(pConfig == NULL)
@@ -369,7 +184,7 @@ static int wlan_dect_read_config(int offset, unsigned int len, unsigned char *bu
     unsigned char *tmpbuffer = (unsigned char *)vmalloc(len + sizeof(unsigned int));       /*--- wir brauchen einen Buffer zum umkopieren ---*/
 
     if (!tmpbuffer) {
-        printk(KERN_ERR "[%s] ERROR: no mem %d\n", __FUNCTION__, len);
+        printk("[%s] ERROR: no mem %d\n", __FUNCTION__, len);
         return -1;
     }
 
@@ -413,7 +228,6 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
     unsigned char tmpbuffer[2 * sizeof(struct wlan_dect_config)];
 
     if(fusiv_urlader_mtd == NULL) {
-        printk(KERN_ERR "[%s] no fusiv_urlader_mtd found\n", __func__);
         return -1;
     }
 

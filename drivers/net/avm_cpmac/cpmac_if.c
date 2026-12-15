@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -39,15 +39,7 @@
 #include "cpphy_types.h"
 #include "cpphy_mgmt.h"   /* for cpphy_mgmt_deinit */
 #include "cpmac_eth.h"    /* for struct cpmac_devinfo */
-#include "cpphy_main.h"   /* for cpphy_main_config_g_apply */
 #include "cpphy_ar8216.h"
-#if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/hw_nwss.h>
-#include "cpphy_if.h"
-#include "cpphy_if_g.h"
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
 
 extern dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS];
 unsigned int cpmac_devices_installed = 0;
@@ -309,52 +301,10 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_if_reset_tx_queues(cpmac_priv_t *cpmac_priv) {
-    cpmac_priv->UR8_QUEUE->tx_emac[0].prio[0] = 0;
-    cpmac_priv->UR8_QUEUE->tx_emac[0].prio[1] = 0;
-    cpmac_priv->UR8_QUEUE->tx_emac[1].prio[0] = 0;
-    cpmac_priv->UR8_QUEUE->tx_emac[1].prio[1] = 0;
-    cpmac_priv->UR8_QUEUE->tx_completion_queue[UR8_TX_COMPLETE] = 0;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
 cpmac_err_t cpmac_if_teardown_complete(cpmac_priv_t *cpmac_priv) {
-#   if defined(CONFIG_MIPS_UR8)
-    struct __nwss_channel_cfg channel_cfg_tmp;
-    struct sk_buff *transit_skb;
-    cpphy_cppi_t *cppi = cpmac_priv->cppi;
-    unsigned long flags;
-#   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
-    DEB_WARN("[%s]\n", __func__);
-
-#   if defined(CONFIG_MIPS_UR8)
-    cpmac_if_reset_tx_queues(cpmac_priv);
-    atomic_set(&cppi->TxPrioQueues.q[0].DMAFree, cppi->TxPrioQueues.q[0].MaxDMAFree);
-    atomic_set(&cppi->TxPrioQueues.q[1].DMAFree, cppi->TxPrioQueues.q[1].MaxDMAFree);
-    spin_lock_irqsave(&cppi->skb_transit_spinlock, flags);
-    while((transit_skb = skb_dequeue(&cppi->skbs_in_transit)) != NULL) {
-        cpphy_if_free_tx_skb(cpmac_priv, transit_skb, CPMAC_ERR_DROPPED);
-    }
-    mb();
-    spin_unlock_irqrestore(&cppi->skb_transit_spinlock, flags);
-    channel_cfg_tmp.tx_A.Register = 0;
-    channel_cfg_tmp.tx_A.Bits.desc_copy_bytecnt = 0;
-    cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].tx_A.Register = channel_cfg_tmp.tx_A.Register;
-    channel_cfg_tmp.tx_B.Register = 0;
-    channel_cfg_tmp.tx_B.Bits.channel_mode = 0;
-    channel_cfg_tmp.tx_B.Bits.packet_type = PACKET_TYPE_ETHERNET;
-    channel_cfg_tmp.tx_B.Bits.cq_index = UR8_TX_COMPLETE;
-    channel_cfg_tmp.tx_B.Bits.enable = 1;
-    cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].tx_B.Register = channel_cfg_tmp.tx_B.Register;
-#   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
+    DEB_WARN("[cpmac_if_teardown_complete] init\n");
     netif_wake_queue(cpmac_priv->owner);
-    cpphy_if_data_from_queues(cpmac_priv->cppi);
-
     return CPMAC_ERR_NOERR;
 }
 #endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
@@ -368,8 +318,6 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
     int failed;
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     char DevName[16];
-
-    DEB_TRC("[%s]\n", __func__);
 
     if(phy->instance >= AVM_CPMAC_MAX_PHYS) {
         DEB_ERR("[%s] phy_id %u exceeds limit\n", __FUNCTION__, phy->instance);
@@ -417,7 +365,6 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
             /* init PHY */
             g_dev_array[cpmac_priv->inst].service_funcs.init(g_dev_array[cpmac_priv->inst].phy_handle,
                                                              (void *)cpmac_priv);
-            cpphy_main_config_g_apply((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle, p_dev);
             tasklet_init(&cpmac_priv->tasklet, g_dev_array[cpmac_priv->inst].service_funcs.isr_tasklet,
                          (unsigned long)phy_handle);
 #           ifdef CONFIG_AVM_PA

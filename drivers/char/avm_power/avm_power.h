@@ -138,7 +138,6 @@ struct _power_managment_cum_info {
     unsigned long rate_dect;
     unsigned long rate_battcharge;
     unsigned long rate_usbhost;
-    unsigned long rate_lte;
     long messure_count; /*--- Anzahl der Messungen ---*/
     signed long rate_temp;
     signed char min_temp;
@@ -171,31 +170,5 @@ struct _power_managment_ressource_info {
     volatile unsigned int act_gov_cpufreqstate; /*--- Kontext des Threads ---*/
     volatile unsigned int loadcntrl; /*--- Kontext des Threads ---*/
 };
-
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-void display_pminfostat(char *prefix);
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-
-/*--- ueber die Console: ---*/
-#define ETH_THROTTLE_DEMAND_POLICY  (0x1 << 2)
-#define ETH_NORMAL_DEMAND_POLICY    (0x1 << 3)
-#define ETH_THROTTLE_ACTIVE_POLICY  (0x1 << 4)
-/*--- per Policy: ---*/
-#define ETH_THROTTLE_DEMAND_CON     (0x1 << 5)
-#define ETH_NORMAL_DEMAND_CON       (0x1 << 6)
-#define ETH_THROTTLE_ACTIVE_CON     (0x1 << 7)
-
-#define ETH_THROTTLE_DEMAND(a) ((a) & (ETH_THROTTLE_DEMAND_POLICY | ETH_THROTTLE_DEMAND_CON)) ? 1 : 0
-#define ETH_NORMAL_DEMAND(a)   ((a) & (ETH_NORMAL_DEMAND_POLICY | ETH_NORMAL_DEMAND_CON)) ? 1 : 0
-
-#define ETH_THROTTLE_ACTIVE(a) ((a) & (ETH_THROTTLE_ACTIVE_POLICY | ETH_THROTTLE_ACTIVE_CON)) ? 1 : 0
-
-#define ETH_MASK_BITS(a, clearmask, setmask) (((a) & ~(clearmask)) | (setmask))
-
-#if defined(CONFIG_AR10)
-unsigned int temperature_policy(signed int temperature);
-#else/*--- #if defined(CONFIG_AR10) ---*/
-#define temperature_policy(a) 0
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AR10) ---*/
 #endif /*--- #ifndef _AVM_POWER_H_ ---*/

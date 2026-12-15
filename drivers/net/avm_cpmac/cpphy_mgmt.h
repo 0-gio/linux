@@ -50,24 +50,16 @@ cpmac_err_t cpphy_mgmt_debug_poke(void *ptr, unsigned int size, unsigned int val
 unsigned long cpphy_mgmt_debug_work(cpphy_mdio_t *mdio);
 
 
-unsigned short cpphy_switch_get_vid_group(cpphy_mdio_t *mdio,
-                                          unsigned char bitcombination);
-unsigned int cpphy_switch_check_assigned_vid(cpphy_mdio_t *mdio,
-                                             unsigned short vid);
+unsigned short cpphy_switch_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination);
+unsigned int cpphy_switch_check_assigned_vid(cpphy_mdio_t *mdio, unsigned short vid);
 void cpphy_switch_status(cpphy_mdio_t *mdio);
-cpmac_err_t cpphy_switch_configure_special(cpphy_mdio_t *mdio, 
-                                           cpmac_switch_configuration_t *config);
-cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio,
-                               cpmac_switch_configuration_t *config);
-cpmac_err_t adm_get_config_cpmac(cpphy_mdio_t *mdio,
-                                 struct avm_cpmac_config_struct *config);
+cpmac_err_t cpphy_switch_configure_special(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config);
+cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio, cpmac_switch_configuration_t *config);
+cpmac_err_t adm_get_config_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config);
 unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f, 
                                             unsigned char                  port);
 void cpphy_switch_unregister_ffw_port(unsigned char port);
 void cpphy_switch_device_vlan_change_notify(char *devicename, unsigned short vid);
-cpmac_err_t cpphy_switch_add_trunk_port(cpphy_mdio_t *mdio, 
-                                        cpmac_trunk_port_configuration_t trunk_config);
-
 
 #endif /*--- #if !defined(_CPPHY_MGMT_H_) ---*/
 

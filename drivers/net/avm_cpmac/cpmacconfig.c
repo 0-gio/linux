@@ -1,18 +1,35 @@
+
 /*------------------------------------------------------------------------------------------*\
- * Copyright (C) 2006,...,2012 AVM GmbH <fritzbox_info@avm.de>                              *
+ * Copyright (C) 2006,2007,...,2012 AVM GmbH <fritzbox_info@avm.de>                         *
  *                                                                                          *
- *   This program is free software; you can redistribute it and/or modify                   *
- *   it under the terms of the GNU General Public License as published by                   *
- *   the Free Software Foundation version 2 of the License.                                 *
+ * All rights reserved.                                                                     *
  *                                                                                          *
- *   This program is distributed in the hope that it will be useful,                        *
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of                         *
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                           *
- *   GNU General Public License for more details.                                           *
+ * Redistribution and use in source and binary forms, with or without                       *
+ * modification, are permitted provided that the following conditions                       *
+ * are met:                                                                                 *
  *                                                                                          *
- *   You should have received a copy of the GNU General Public License                      *
- *   along with this program; if not, write to the Free Software                            *
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA              *
+ *     * Redistributions of source code must retain the above copyright                     *
+ *       notice, this list of conditions and the following disclaimer.                      *
+ *                                                                                          *
+ *     * Redistributions in binary form must reproduce the above copyright                  *
+ *       notice, this list of conditions and the following disclaimer in                    *
+ *       the documentation and/or other materials provided with the distribution.           *
+ *                                                                                          *
+ *     * Neither the name of AVM nor the names of its contributors may be used              *
+ *       to endorse or promote products derived from this software without                  *
+ *       specific prior written permission.                                                 *
+ *                                                                                          *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS                      *
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT                        *
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR                    *
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR            *
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,                    *
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,                      *
+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR                       *
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF                   *
+ * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING                     *
+ * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS                       *
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.                             *
 \*------------------------------------------------------------------------------------------*/
 
 #include <errno.h>
@@ -23,12 +40,12 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <linux/sockios.h>
-#include <linux/if_vlan.h>
 #include <string.h>
 #include <ctype.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <net/if.h>
+/*--- #include <linux/avm_cpmac.h> ---*/
 #include "linux_avm_cpmac.h"
 
 
@@ -39,8 +56,7 @@ char *usage[] = {
     "                       modes: normal, ata, split, splitata, allports",
     "  cpmacconfig <device> mode special (<dev name>,<port>[,<port>...] [optional VIDs]",
     "                       ports start at 0",
-    "  cpmacconfig <device> addporttowan <port> [<optional decimal VID>]",
-    "  cpmacconfig <device> settrunkports <portset> <name> <decimal VID range start> <decimal VID range end>",
+    "  cpmacconfig <device> addporttowan <port> [<optional hex VID>]",
     "  cpmacconfig <device> power <on interval> <off interval> <5 * (on|off|save)>",
     "  cpmacconfig <device> setreg <hex register> <hex value>",
     "  cpmacconfig <device> getreg <hex register>",
@@ -54,9 +70,6 @@ char *usage[] = {
     "  cpmacconfig <device> poke <location> <value> [size]",
     "  cpmacconfig <device> mirror <from_port> <to_port> <enable_ingress> <enable_egress>",
     "                       enable_* should be 0 or 1",
-    "  cpmacconfig <device> vlanadd <decimal VID>",
-    "                       <device> must be shorter than 16 characters",
-    "  cpmacconfig <device> vlanrem",
     0
 };
 
@@ -97,12 +110,6 @@ int main(int argc, char** argv) {
         exit(1);
     }
 
-    if(argc > 1) {
-        if(strlen(argv[1]) > 15) {
-            fprintf(stderr,"Error: device name must be 15 characters or less.\n");
-            goto usage_error;
-        }
-    }
     if((fd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
         fprintf(stderr,"cpmac_ioctl: socket(2) failed\n");
         return -1;
@@ -164,6 +171,7 @@ int main(int argc, char** argv) {
         char *mode = argv[3];
 
         /* Configure switch mode settings */
+        printf("Configure cpmac mode %s\n", mode); /* FIXME */
         if((argc < 4) || (argc > 12))
             goto usage_error;
         if(strcmp(mode, "normal") == 0) {
@@ -202,7 +210,7 @@ int main(int argc, char** argv) {
                 while(*(++ptr) != 0) {
                     char port = atoi(ptr);
                     if((port < 0) || (port >= AVM_CPMAC_MAX_PORTS)) {
-                        fprintf(stderr, "Illegal port (%i) given\n", port);
+                        printf("Illegal port (%i) given\n", port);
                         goto usage_error;
                     }
                     config.u.switch_config.device[device].target_mask |= 1 << port;
@@ -237,28 +245,12 @@ int main(int argc, char** argv) {
             goto usage_error;
         config.type = AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN;
         config.u.config_port_vlan.vid = 0; /* Default */
-        sscanf(argv[3], "%u", &value);
+        sscanf(argv[3], "%x", &value);
         config.u.config_port_vlan.port = (unsigned char) value;
         if(argc > 4) {
             sscanf(argv[4], "%x", &value);
             config.u.config_port_vlan.vid = (unsigned short) value;
         }
-        if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
-            goto ioctl_failed;
-
-    } else if(strcasecmp(cmd, "settrunkports") == 0) {
-        /* Set trunk ports */
-        if(argc != 7)
-            goto usage_error;
-
-        config.type = AVM_CPMAC_IOCTL_CONFIG_SET_TRUNK_PORTS;
-        sscanf(argv[3], "%x", &value);
-        config.u.trunk.portset = (unsigned char) value;
-        strncpy(config.u.trunk.name, argv[4], AVM_CPMAC_MAX_DEVICE_NAME_LENGTH - 1);
-        sscanf(argv[5], "%u", &value);
-        config.u.trunk.vlan_range_start = (unsigned short) value;
-        sscanf(argv[6], "%u", &value);
-        config.u.trunk.vlan_range_end = (unsigned short) value;
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
 
@@ -428,32 +420,6 @@ int main(int argc, char** argv) {
         config.u.mirror_port.enable_egress = (unsigned char) value;
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
-    } else if(strcasecmp(cmd, "vlanadd") == 0) {
-        /* Add VLAN tagged device */
-        struct vlan_ioctl_args if_request;
-
-        if(argc != 4)
-            goto usage_error;
-
-        memset(&if_request, 0, sizeof(struct vlan_ioctl_args));
-        if_request.cmd = ADD_VLAN_CMD;
-        if_request.u.name_type = VLAN_NAME_TYPE_PLUS_VID;
-        if_request.u.VID = atoi(argv[3]);
-        strncpy(if_request.device1, argv[1], 15);
-        if(ioctl(fd, SIOCSIFVLAN, &if_request) < 0)
-            goto ioctl_failed;
-    } else if(strcasecmp(cmd, "vlanrem") == 0) {
-        /* Remove VLAN tagged device */
-        struct vlan_ioctl_args if_request;
-
-        if(argc != 3)
-            goto usage_error;
-
-        memset(&if_request, 0, sizeof(struct vlan_ioctl_args));
-        if_request.cmd = DEL_VLAN_CMD;
-        strncpy(if_request.device1, argv[1], 15);
-        if(ioctl(fd, SIOCSIFVLAN, &if_request) < 0)
-            goto ioctl_failed;
     } else {
         goto usage_error;
     }
@@ -466,7 +432,7 @@ ioctl_failed:
     goto error_exit;
 
 usage_error:
-    fprintf(stderr, "argc = %u\n", argc);
+    printf("argc = %u\n", argc);
     show_usage();
 
 error_exit:

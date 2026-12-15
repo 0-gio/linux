@@ -93,7 +93,7 @@
 #define CPMAC_ARL_MAX_QUEUE_LENGTH 256        /* Maximum packets waiting in the AR queue */
 #define CPMAC_ARL_MAX_AR_ENTRIES  5000        /* Maximum AR entries */
 
-#define CPMAC_MAX_ASSIGNED_VIDS 4096
+#define CPMAC_MAX_ASSIGNED_VIDS   32
 #define CPMAC_MAX_VLAN_GROUPS   4096
 #define CPMAC_MAX_EXTERN_PORTS     4
 

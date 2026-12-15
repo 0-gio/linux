@@ -3,7 +3,6 @@
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/semaphore.h>
-#include <linux/hardirq.h>
 #include "debug.h"
 #include "capi_pipe.h"
 #include "appl.h"
@@ -19,7 +18,6 @@
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 struct capi_pipe CapiReceivePipe;
-static DEFINE_SPINLOCK(Register_Release_Sema);
 
 /*-------------------------------------------------------------------------------------*\
     locale funktionen
@@ -36,7 +34,6 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
     unsigned int  Len;
     unsigned int  Count;
     int           Status;
-    int Lock = CAPI_LOCK;                
     DEB_INFO("HOST_INIT: Source: %u AnzApp %u AnzNCCIs %u Karte %u\n", CapiSource, AnzAppliktions, AnzNCCIs, CAPI_INDEX);
 
     if(CapiSource != SOURCE_UNKNOWN) {
@@ -57,8 +54,10 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
     MaxApplData = AnzAppliktions;
     Karte       = CAPI_INDEX;
 
+    sema_init(&Register_Release_Sema, 1);
+
     for(Count = 0 ; Count < AnzAppliktions ; Count++) {
-        spin_lock_init(&ApplData[Count].lock);
+        sema_init(&(ApplData[Count].Sema), 1);
     }
 
     Len = 16 * 1024 * capi_oslib_stack->controllers;
@@ -70,10 +69,8 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
         DEB_ERR("[HOST_INIT] %s: no memory for CapiPutMessageQueue (%u bytes)\n", capi_source_name[CapiSource], Len);
         return 0;
     }
-#if defined(USE_TASKLETS)
-    Lock = CAPI_NO_LOCK;
-#endif
-    Status = Capi_Create_Pipe(&CapiReceivePipe, "P_Capi", Pointer, Len, CAPI_VARIABLE_SIZE, MAX_CAPI_MESSAGE_SIZE, Lock);
+
+    Status = Capi_Create_Pipe(&CapiReceivePipe, "P_Capi", Pointer, Len, CAPI_VARIABLE_SIZE, MAX_CAPI_MESSAGE_SIZE, CAPI_LOCK);
     SYSTEM_ERROR("create receive pipe failed", 0);
 
     LOCAL_CAPI_INIT(CapiSource);
@@ -98,6 +95,7 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
                       unsigned int B3Blocks, unsigned int SizeB3) {
     struct _ApplData *A;
     unsigned int      TmpMapperId;
+    int               Status;
     unsigned int      RegisterBlockSize = SizeB3; /*--- merken für CA_BLOCKSIZE() ---*/
 
     CA_MEM_SHOW();
@@ -108,13 +106,14 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
                 CapiSource, ApplId, AnzahlMsgs, B3Connection, B3Blocks, SizeB3);
 
     /*--- Alle Release und Register Funktionen sind mit dier Semaphore geschützt ---*/
-    spin_lock_bh(&Register_Release_Sema);
+    Status = down_interruptible(&Register_Release_Sema);
+    SYSTEM_ERROR_VOID("optain register_release_sema failed");
 
     /*--- existiert die ApplId schon ? ---*/
     TmpMapperId = Appl_Find_ApplId(CapiSource, ApplId);
     if(TmpMapperId != 0) {
         DEB_ERR("HOST_REGISTER: source %u ApplId %u: already there (MapperId %u)\n", CapiSource, ApplId, TmpMapperId);
-        spin_unlock_bh(&Register_Release_Sema);
+        up(&Register_Release_Sema);
         return;
     }
 
@@ -123,7 +122,13 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
         MapperId = Appl_Find_EmptyApplId();
         if(MapperId == 0) {
             DEB_ERR("HOST_REGISTER: source %u ApplId %u: no free entry\n", CapiSource, ApplId);
-            spin_unlock_bh(&Register_Release_Sema);
+            up(&Register_Release_Sema);
+            return;
+        }
+    } else {
+        if(ApplData[MapperId - 1].InUse == _entry_in_use_) {
+            DEB_ERR("HOST_REGISTER: source %u MapperId %u: not free\n", CapiSource, MapperId);
+            up(&Register_Release_Sema);
             return;
         }
     }
@@ -132,7 +137,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
     /*--- freinen Eintrag gefunden ---*/
     A = &ApplData[MapperId - 1];
 
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain A->Sema failed");
 
     A->ApplId            = ApplId;            /*--- host ApplId merken ---*/
     A->Nr                = MapperId - 1;      /*--- eigen Index merken ---*/
@@ -145,8 +151,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
     A->CapiDataStruct = CA_MALLOC(capi_oslib_stack->cm_bufsize() * 1);   /*--- CAPI/Stack Datenstructur ---*/
     if(A->CapiDataStruct == NULL) {
         DEB_ERR("HOST_REGISTER: no memory for CapiDataStruct\n");
-        appl_unlock(A);
-        spin_unlock_bh(&Register_Release_Sema);
+        up(&A->Sema);
+        up(&Register_Release_Sema);
         return;
     }
 
@@ -155,8 +161,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
     if(A->NCCIData == NULL) {
         DEB_ERR("HOST_REGISTER: no memory for NCCIData\n");
         CA_FREE(A->CapiDataStruct);
-        appl_unlock(A);
-        spin_unlock_bh(&Register_Release_Sema);
+        up(&A->Sema);
+        up(&Register_Release_Sema);
         return;
     }
 
@@ -167,8 +173,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
         DEB_INFO("HOST_REGISTER: source %u ApplId %u: Stack_Register not initialized\n", CapiSource, ApplId);
     }
 
-    appl_unlock(A);
-    spin_unlock_bh(&Register_Release_Sema);
+    up(&A->Sema);
+    up(&Register_Release_Sema);
 
     {
         unsigned int Len;
@@ -253,11 +259,14 @@ enum _CapiErrors HOST_MESSAGE(enum _capi_source CapiSource, unsigned char *Msg, 
         DEB_WARN("HOST_MESSAGE: message too long (%u >= %u)\n", Length, MAX_CAPI_MESSAGE_SIZE);
         return ERR_OS_Resource;
     }
-#if defined(USE_TASKLETS)
-    Suspend = CAPI_NO_SUSPEND;
-#else 
+    /*---------------------------------------------------------------------------------*\
+     * TODO !!!!!!!!!!!
+    \*---------------------------------------------------------------------------------*/
+    /*--- if(NU_Current_HISR_Pointer()) ---*/
+    /*--- Suspend = CAPI_NO_SUSPEND; ---*/
+    /*--- else ---*/
     Suspend = CAPI_SUSPEND;
-#endif
+
     Status = Capi_Send_To_Pipe(&CapiReceivePipe, Msg, Length, Suspend);
     if(Status == CAPI_PIPE_FULL) {
         DEB_WARN("HOST_MESSAGE: pipe overflow (ERR_QueueFull)\n");
@@ -282,22 +291,25 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
     unsigned int      Count;
     unsigned int      MapperId;
+    int               Status;
 
     DEB_INFO("HOST_RELEASE: source %u ApplId %u\n", CapiSource, ApplId);
 
-    /*--- Alle Release und Register Funktionen sind mit dieser Semaphore geschützt ---*/
-    spin_lock_bh(&Register_Release_Sema);
+    /*--- Alle Release und Register Funktionen sind mit dier Semaphore geschützt ---*/
+    Status = down_interruptible(&Register_Release_Sema);
+    SYSTEM_ERROR_VOID("optain semaphore Register_Release_Sema failed");
 
     MapperId = Appl_Find_ApplId(CapiSource, ApplId);     /*--- Mapper Id ermitteln ---*/
     if(MapperId == 0) {                 /*--- ist ApplId (noch) registriert ---*/
-        spin_unlock_bh(&Register_Release_Sema);
+        up(&Register_Release_Sema);
         DEB_WARN("HOST_RELEASE: ApplId %u not registered\n", ApplId);
         return;
     }
     A = &ApplData[MapperId - 1];        /*--- Appl Structur aufgrund des Index ---*/
     A->InUse = _entry_not_used_;
 
-    appl_lock(A);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
 
     if(Stack_Release) {
         Stack_Release(A->CapiDataStruct);            /*--- Stack Release, aufräumen ... ---*/
@@ -343,8 +355,8 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
     }
 /*--- DEB_TRACE("delete A->Sema "); ---*/
 
-    appl_unlock(A);
-    spin_unlock_bh(&Register_Release_Sema);
+    up(&A->Sema);
+    up(&Register_Release_Sema);
 
     LOCAL_CAPI_RELEASE_CONF(CapiSource, ApplId);
     HOST_RELEASE_B3_BUFFER(CapiSource, MapperId);

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,...,2012 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -167,8 +167,8 @@ EXPORT_SYMBOL(cpmac_device_name_get);
 \*------------------------------------------------------------------------------------------*/
 unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number) {
     if(device_number >= cpmac_global.phys) {
-        DEB_TRC("[%s] Unexpected device '%s' number %u >= %u!\n", 
-                __FUNCTION__, name, device_number, cpmac_global.phys);
+        DEB_TRC("[%s] Unexpected device number %u >= %u!\n", 
+                __FUNCTION__, device_number, cpmac_global.phys);
         return 0;
     }
     return (strncmp(name, cpmac_global.device_name[device_number], cpmac_global.device_name_length[device_number]) == 0);
@@ -373,7 +373,6 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
         case CPMAC_PHY_TYPE_AR8316:
             DEB_INFOTRC("[%s] Configure functions for AR8316\n", __FUNCTION__);
             cpphy->f->add_port_to_wan         = adm_add_port_to_wan;
-            cpphy->f->add_trunk_port          = cpphy_switch_add_trunk_port;
             cpphy->f->check_link              = ar_check_link_orig;
             cpphy->f->config_ports            = ar_config_ports;
             cpphy->f->config_vlan_group       = ar_config_vlan_group;
@@ -421,9 +420,6 @@ generic_atheros:
             cpphy->f->deinit_phy             = 0;
             cpphy->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
             cpphy->f->switch_dump            = display_mdio_regs;
-#           if defined(POWERMANAGEMENT_THROTTLE_ETH)
-            cpphy->f->switch_port_speed_throttle = ar8316_switch_port_speed_throttle;
-#           endif /*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
             cpphy->mdio.switch_config.ports  = 1;
             cpphy->mdio.switch_config.external_port_offset = cpphy->mdio.inst;
             break;
@@ -547,11 +543,6 @@ static int cpphy_entry_probe(void) {
 
     /* Print driver version */
     DEB_ERR("Version: %s\n", AVM_CPMAC_VERSION);
-
-#   if (defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7))
-    /* Changes for UR8 might have damaged the OHIO/AR7 code */
-#   error "OHIO/AR7 not supported anymore!"
-#   endif /*--- #if (defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)) ---*/
 
     /* Initialize administrative array */
     memset(&cpmac_global, 0, sizeof(cpmac_global_t));

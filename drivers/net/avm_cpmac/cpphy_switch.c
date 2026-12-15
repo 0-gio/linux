@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -302,20 +302,8 @@ cpmac_switch_configuration_t switch_configuration[CPMAC_SWITCH_CONF_MAX_PRODUCTS
     }
 };
 
-#if (CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT)
-static char *switch_mode_names[CPMAC_MODE_MAX_NO] = { "none",
-                                                      "NORMAL",
-                                                      "ATA",
-                                                      "SPLIT",
-                                                      "SPLIT_ATA",
-                                                      "ALL_PORTS",
-                                                      "SPECIAL"
-};
-
-#endif /*--- #if (CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT) ---*/
-
 #if (CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_INFOTRACE)
-static char *switch_config_names[AVM_CPMAC_IOCTL_NUMBER_OF_IOCTLS] = {
+static char *switch_config_names[] = {
                                       "",
                                       "CONFIG_GET_INFO",
                                       "CONFIG_SET_SWITCH_MODE",
@@ -340,8 +328,7 @@ static char *switch_config_names[AVM_CPMAC_IOCTL_NUMBER_OF_IOCTLS] = {
                                       "CONFIG_POKE",
                                       "CONFIG_SET_WAN_DUP",
                                       "CONFIG_MIRROR_PORT",
-                                      "CONFIG_SET_IGMP_FWD",
-                                      "CONFIG_ADD_TRUNK_PORT"
+                                      "CONFIG_SET_IGMP_FWD"
 };
 #endif /*--- #if (CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_INFOTRACE) ---*/
 
@@ -390,25 +377,27 @@ unsigned int cpphy_switch_check_assigned_vid(cpphy_mdio_t *mdio, unsigned short 
  *
  * Bitshift must be set before the first call to this function!
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_switch_set_device(cpphy_mdio_t       *mdio,
-                                    unsigned char       device_no,
-                                    cpmac_device_new_t *device) {
+static void cpphy_switch_set_device(cpphy_mdio_t   *mdio,
+                                    unsigned char   device,
+                                    unsigned char  *name,
+                                    unsigned short  portset,
+                                    unsigned short  predefined_vlans_count,
+                                    unsigned short *predefined_vlans) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
-    unsigned short vid, port, ps, external_ps;
-    cpmac_vid_range_t *vid_range = NULL;
+    unsigned short vid, vid_no, port, ps, external_ps;
 
-    if(device->name == NULL) {
+    if(name == NULL) {
         DEB_ERR("[%s] Error! Empty device name!\n", __FUNCTION__);
         return;
     }
 
-    DEB_INFO("[%s] Configure cpmac device %u '%s' with target_mask 0x%x\n", __FUNCTION__, device_no, device->name, device->target_mask);
+    DEB_INFO("[%s] Configure cpmac device '%s' with target_mask 0x%x\n", __FUNCTION__, name, portset);
 
-    strncpy(switch_config->device[device_no].name, device->name, AVM_CPMAC_MAX_DEVICE_NAME_LENGTH);
-    switch_config->device[device_no].portset = device->target_mask;
+    strncpy(switch_config->device[device].name, name, AVM_CPMAC_MAX_DEVICE_NAME_LENGTH);
+    switch_config->device[device].portset = portset;
 
     /* Define the FID for switches that can manage separate MAC tables, e.g. the Tantos */
-    switch_config->device[device_no].FID = (strncmp(device->name, "wan", 3) == 0) ? 1 : 0;
+    switch_config->device[device].FID = (strncmp(name, "wan", 3) == 0) ? 1 : 0;
 
     /* Map all ports of the port map to this device */
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
@@ -416,86 +405,73 @@ static void cpphy_switch_set_device(cpphy_mdio_t       *mdio,
             /* There should be no incoming packets from the CPU port. *\
             \* Just use device 0 for that "case" as a sane default.   */
             switch_config->map_port_to_dev[port] = 0;
+            /*--- if(portset & (1 << port)) { ---*/
+                /*--- switch_config->port[port].port_vlan_mask = portset; ---*/
+            /*--- } ---*/
             continue;
         }
-        if(device->target_mask & (1 << port)) {
-            switch_config->map_port_to_dev[port] = device_no;
+        if(portset & (1 << port)) {
+            switch_config->map_port_to_dev[port] = device;
+            /*--- switch_config->port[port].port_vlan_mask = portset; ---*/
         }
     }
 
-    switch_config->device[device_no].adm_used_bit_combinations = 0; /* Reset info */
+    switch_config->device[device].adm_used_bit_combinations = 0; /* Reset info */
 
     /* Do we have predefined VLAN IDs? */
-    vid_range = device->vid_range;
-    while(vid_range != NULL) {
-        if(strncmp(device->name, "wan", 3) == 0) {
-            switch_config->wanport_keeptags = 1;
-        }
-        for(vid = vid_range->start; vid <= vid_range->end; vid++) {
-            /* Keep tags for the predefined VLANs */
-            for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-                if(   (port != switch_config->cpu_port) 
-                   && ((1 << port) & device->target_mask)) {
-                    switch_config->port[port].keep_tag_outgoing = 1;
-                }
-            }
-            port = 0;
-            /* Find the first (perhaps only) non CPU port in the portset */
-            while(   (port == switch_config->cpu_port) 
-                  || (((1 << port) & device->target_mask) == 0)) {
-                port++;
-            }
-            assert(port < AVM_CPMAC_MAX_PORTS);
+    for(vid_no = 0; vid_no < predefined_vlans_count; vid_no++) {
+        /* Keep tags for the predefined VLANs */
+        switch_config->wanport_keeptags = 1;
+        switch_config->port[switch_config->wanport].keep_tag_outgoing = 1;
 
-            DEB_INFO("[%s] Using predefined VID %#x (%u) for device %s\n", __FUNCTION__, vid, vid, device->name);
-            /* Behaviour of the ADM6996 family:                    *\
-             *   - lower two bits are used for MAC table entries   *
-            \*   - four bits of the VID are used for the VID group */
-            switch_config->device[device_no].adm_used_bit_combinations |= 1 << (vid & 0x3);
-            switch_config->adm_used_bit_combinations |= 1 << (vid & 0x3);
-            if(mdio->f->config_vlan_group) {
-                mdio->f->config_vlan_group(mdio, vid, device->target_mask, device->target_mask, port, switch_config->device[device_no].FID, 1);
-            }
+        vid = predefined_vlans[vid_no];
+        port = 0;
+        /* Find the first (perhaps only) non CPU port in the portset */
+        while(   (port == switch_config->cpu_port) 
+              || (((1 << port) & portset) == 0)) {
+            port++;
         }
-        vid_range = vid_range->next;
+        assert(port < AVM_CPMAC_MAX_PORTS);
+
+        /* Remembering the assigned VID is important to distinguish between *\
+         * the VID that were asked for and others that happen to be         *
+        \* included in the VLAN group (at least for some switches).         */
+        if(cpphy_switch_assign_vid(mdio, vid)) {
+            DEB_ERR("[%s] Error! VID %#x (%u) already assigned!\n", __FUNCTION__, vid, vid);
+            return;
+        }
+        DEB_INFO("[%s] Using predefined VID %#x (%u) for device %s\n", __FUNCTION__, vid, vid, name);
+        /* Behaviour of the ADM6996 family:                    *\
+         *   - lower two bits are used for MAC table entries   *
+        \*   - four bits of the VID are used for the VID group */
+        switch_config->device[device].adm_used_bit_combinations |= 1 << (vid & 0x3);
+        switch_config->adm_used_bit_combinations |= 1 << (vid & 0x3);
+        if(mdio->f->config_vlan_group) {
+            mdio->f->config_vlan_group(mdio, vid, portset, portset, port, switch_config->device[device].FID, 1);
+        }
     }
 
     /* Default VID for the device */
-    switch_config->device[device_no].vid = 0;
+    switch_config->device[device].vid = 0;
     if(mdio->f->set_default_vid) {
-        mdio->f->set_default_vid(mdio, device_no, device->target_mask);
+        mdio->f->set_default_vid(mdio, device, portset);
     }
 
     /* Setup portset -> VID mappings for MC addressing */
     DEB_INFOTRC("[%s] Setup portset -> VID mappings for MC addressing\n", __FUNCTION__);
-    external_ps = device->target_mask & (0xf << switch_config->external_port_offset);
+    external_ps = portset & (0xf << switch_config->external_port_offset);
     for(ps = 1; ps <= AVM_CPMAC_MAX_PORTSET; ps++) {
         if(ps != (ps & external_ps)) { /* ps is no subset of portset */
             continue;
         }
-        /* Prevent making all possible portsets for multicast forwarding, because
-         * there are not enough VLAN groups available in all cases! */
-        if(switch_config->max_vid_groups < 32) {
-            unsigned int okay = 0, ps_test = 1;
-            while(ps_test & AVM_CPMAC_MAX_PORTSET) {
-                if(ps_test == ps) {
-                    okay = 1;
-                }
-                ps_test <<= 1;
-            }
-            if(okay == 0) {
-                continue;
-            }
-        }
-
         /* If the default vid is set, it is set for this port set */
         if(   (ps == external_ps)
-           && (switch_config->device[device_no].vid != 0)) {
-            switch_config->map_portset_out[ps] = switch_config->device[device_no].vid;
+           && (switch_config->device[device].vid != 0)) {
+            switch_config->map_portset_out[ps] = switch_config->device[device].vid;
             continue;
         }
         assert(mdio->f->get_new_vid);
-        vid = mdio->f->get_new_vid(mdio, device_no);
+        vid = mdio->f->get_new_vid(mdio, device);
         if(vid == 0) {
             DEB_ERR("[%s] Error! No unassigned VID (for MC out) available!\n", __FUNCTION__);
             return;
@@ -505,8 +481,8 @@ static void cpphy_switch_set_device(cpphy_mdio_t       *mdio,
                                    vid,
                                    ps,
                                    ps & (1 << switch_config->cpu_port),
-                                   switch_config->vidgroup[switch_config->map_vid_to_group[switch_config->device[device_no].vid]].port_in,
-                                   switch_config->device[device_no].FID,
+                                   switch_config->vidgroup[switch_config->map_vid_to_group[switch_config->device[device].vid]].port_in,
+                                   switch_config->device[device].FID,
                                    0);
         switch_config->map_portset_out[ps] = vid;
     }
@@ -520,26 +496,11 @@ static void cpphy_switch_set_device(cpphy_mdio_t       *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static cpmac_vid_range_t *new_vid_range(unsigned short start, unsigned short end) {
-    cpmac_vid_range_t *vid_range = kmalloc(sizeof(cpmac_vid_range_t), GFP_KERNEL);
-    if(vid_range != NULL) {
-        vid_range->start = start;
-        vid_range->end   = end;
-        vid_range->next  = NULL;
-    }
-    return vid_range;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
-                                               struct avm_cpmac_config_struct *config);
 static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
-    unsigned char device;
+    unsigned char device, port;
+    unsigned short ps, vid_group, vid_group_count;
     unsigned int i;
     t_cpphy_switch_config *switch_config = &(mdio->switch_config);
-    cpmac_device_configuration_t *device_config = &(switch_config->device_config);
 
     /* Assert some given things to ease Klocworks checking */
     assert(switch_config->cpu_port < AVM_CPMAC_MAX_PORTS);
@@ -610,78 +571,11 @@ static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_c
         }
     }
 
-    /* Remember the user given configuration */
-    memcpy(&switch_config->user_given_config, config, sizeof(struct avm_cpmac_config_struct));
-
-    DEB_INFO("[%s] Configure cpmac to mode %u with %u devices:\n", __FUNCTION__,
-             config->cpmac_mode, mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices);
-
-    /* Convert old config to new configuration */
-    device_config->number_of_devices = mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices;
-    device_config->wanport = mdio->switch_predefined_configs[config->cpmac_mode].wanport;
-    for(device = 0; device < mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices; device++) {
-        cpmac_vid_range_t *vid_range;
-        strncpy(device_config->device[device].name,
-                mdio->switch_predefined_configs[config->cpmac_mode].device[device].name,
-                AVM_CPMAC_MAX_DEVICE_NAME_LENGTH);
-        device_config->device[device].target_mask = mdio->switch_predefined_configs[config->cpmac_mode].device[device].target_mask;
-
-        /* Erase old VID range(s) */
-        vid_range = device_config->device[device].vid_range;
-        while(vid_range != NULL) {
-            cpmac_vid_range_t *old_range = vid_range;
-            vid_range = vid_range->next;
-            kfree(old_range);
-        }
-        device_config->device[device].vid_range = NULL;
-
-        if(   (device_config->wanport != 0xff)
-           && (device_config->device[device].target_mask & (1 << device_config->wanport))) {
-            for(i = 0; i < config->wan_vlan_number; i++) {
-                vid_range = new_vid_range(config->wan_vlan_id[i], config->wan_vlan_id[i]);
-                if(vid_range == NULL) {
-                    DEB_ERR("[%s] No memory for vid_range!\n", __FUNCTION__);
-                    return CPMAC_ERR_NOMEM;
-                }
-                vid_range->next = device_config->device[device].vid_range;
-                device_config->device[device].vid_range = vid_range;
-            }
-        }
-    }
-    return cpphy_switch_real_configure(mdio, config);
-}
-
-
-static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
-                                               struct avm_cpmac_config_struct *config) {
-    unsigned char device, port;
-    unsigned short ps, vid_group, vid_group_count;
-    unsigned int i;
-    t_cpphy_switch_config *switch_config = &(mdio->switch_config);
-    cpmac_device_configuration_t *dconfig = &(mdio->switch_config.device_config);
-
-    /* Check all vid_ranges */
-    for(device = 0; device < dconfig->number_of_devices; device++) {
-        cpmac_vid_range_t *vid_range = dconfig->device[device].vid_range;
-        while(vid_range != NULL) {
-            if(   (vid_range->start > vid_range->end)
-               || (vid_range->end >= 4096)) {
-                DEB_ERR("[%s] Illegal vid_range: start %u (%#x), end %u (%#x)\n",
-                        __func__,
-                        vid_range->start, vid_range->start,
-                        vid_range->end, vid_range->end);
-                return CPMAC_ERR_MISC;
-            }
-            vid_range = vid_range->next;
-        }
-    }
-
-
     /* Make sure, that nothing works in parallel */
     cpphy_mgmt_work_stop(mdio);
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_disable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(0);
     }
@@ -691,6 +585,12 @@ static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
         switch_config->olddevs[i] = switch_config->device[i].net_device;
         switch_config->device[i].net_device = 0;
     }
+
+    /* Remember the user given configuration */
+    memcpy(&switch_config->user_given_config, config, sizeof(struct avm_cpmac_config_struct));
+
+    switch_config->devices = mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices;
+    assert(switch_config->devices <= AVM_CPMAC_MAX_DEVS); /* To make Klocwork happy */
 
     /* RESET */ 
     if(mdio->f->vlan_clear) {
@@ -717,6 +617,7 @@ static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
         switch_config->map_portset_out[ps] = 0;
     }
     switch_config->adm_used_bit_combinations = 0;
+    /*--- switch_config->used_vidgroup_mask = 0; ---*/
     switch_config->assigned_vids_count = 0;
     switch_config->wanport_keeptags = 0;
 
@@ -724,38 +625,26 @@ static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
     cpphy_switch_unregister_ffw_port(cpmac_global.cpphy[0].mdio.switch_config.wanport);
 
     /* Now start configuration */
-    switch_config->enable_vlan = 1; /* TODO Consider old 7170 and other hardware! */
+    switch_config->enable_vlan = 1; /* FIXME Consider old 7170 and other hardware! */
     if(mdio->f->set_good_vid_bitshift != NULL) {
-        /* TODO Find a solution to get rid of config */
         mdio->f->set_good_vid_bitshift(mdio, config);
     }
-    switch_config->devices = dconfig->number_of_devices;
-    switch_config->wanport = dconfig->wanport;
-    assert(switch_config->devices <= AVM_CPMAC_MAX_DEVS); /* To make Klocwork happy */
-
-    /* Preallocate given vid_ranges */
-    for(device = 0; device < dconfig->number_of_devices; device++) {
-        cpmac_vid_range_t *vid_range = dconfig->device[device].vid_range;
-        while(vid_range != NULL) {
-            unsigned short vid;
-            for(vid = vid_range->start; vid <= vid_range->end; vid++) {
-                if(cpphy_switch_assign_vid(mdio, vid)) {
-                    DEB_ERR("[%s] Error! VID %#x (%u) already assigned!\n", __FUNCTION__, vid, vid);
-                    return CPMAC_ERR_MISC;
-                }
-            }
-            vid_range = vid_range->next;
-        }
-    }
-
-    for(device = 0; device < dconfig->number_of_devices; device++) {
+    switch_config->devices = mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices;
+    switch_config->wanport = mdio->switch_predefined_configs[config->cpmac_mode].wanport;
+    DEB_INFO("[%s] Configure cpmac to mode %u with %u devices:\n", __FUNCTION__,
+             config->cpmac_mode, switch_config->devices);
+    for(device = 0; device < switch_config->devices; device++) {
         cpphy_switch_set_device(mdio, 
                                 device,
-                                &dconfig->device[device]);
+                                mdio->switch_predefined_configs[config->cpmac_mode].device[device].name,
+                                mdio->switch_predefined_configs[config->cpmac_mode].device[device].target_mask,
+                                (strncmp(mdio->switch_predefined_configs[config->cpmac_mode].device[device].name, "wan", 3) == 0) 
+                                    ? config->wan_vlan_number : 0,
+                                config->wan_vlan_id);
     }
 
     for(device = 0; device < switch_config->devices; device++) {
-        unsigned char *name = dconfig->device[device].name;
+        unsigned char *name = mdio->switch_predefined_configs[config->cpmac_mode].device[device].name;
         unsigned short vid;
         unsigned int is_wan = (strcmp(name, "wan") == 0) ? 1 : 0;
         if(switch_config->device[device].vid == switch_config->port[switch_config->cpu_port].vid) {
@@ -811,9 +700,9 @@ static cpmac_err_t cpphy_switch_real_configure(cpphy_mdio_t *mdio,
                     switch_config->assigned_vids[i]);
     }
     DEB_TRC("\n[%s] done\n", __FUNCTION__);
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_enable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(1);
     }
@@ -864,46 +753,7 @@ void cpphy_switch_status(cpphy_mdio_t *mdio) {
     unsigned char device, port;
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
 
-    DEB_SUPPORT("General device configuration:\n");
-    DEB_SUPPORT("    wan_port = %u\n", switch_config->device_config.wanport);
-    for(device = 0; device < switch_config->device_config.number_of_devices; device++) {
-        cpmac_vid_range_t *vid_range = switch_config->device_config.device[device].vid_range;
-        DEB_SUPPORT("    %-*s: portmap %#x\n", 
-                    AVM_CPMAC_MAX_DEVICE_NAME_LENGTH,
-                    switch_config->device_config.device[device].name,
-                    switch_config->device_config.device[device].target_mask);
-        while(vid_range != NULL) {
-            DEB_SUPPORT("        VID %04u - %04u (%#03x - %#03x)\n",
-                        vid_range->start,
-                        vid_range->end,
-                        vid_range->start,
-                        vid_range->end);
-            vid_range = vid_range->next;
-        }
-    }
-    DEB_SUPPORT("\n");
-
     DEB_SUPPORT("General switch status:\n");
-    if(switch_config->user_given_config.cpmac_mode >= CPMAC_MODE_MAX_NO) {
-        DEB_ERR("[%s] Unknown cpmac_configuration %u\n", __FUNCTION__, switch_config->user_given_config.cpmac_mode);
-    } else {
-        DEB_SUPPORT("    Switch config mode %s:\n", switch_mode_names[switch_config->user_given_config.cpmac_mode]);
-        for(device = 0; device < mdio->switch_predefined_configs[switch_config->user_given_config.cpmac_mode].number_of_devices; device++) {
-            DEB_SUPPORT("        %-*s: %#x\n", 
-                         AVM_CPMAC_MAX_DEVICE_NAME_LENGTH,
-                         mdio->switch_predefined_configs[switch_config->user_given_config.cpmac_mode].device[device].name,
-                         mdio->switch_predefined_configs[switch_config->user_given_config.cpmac_mode].device[device].target_mask);
-            if(  (1 << mdio->switch_predefined_configs[switch_config->user_given_config.cpmac_mode].wanport)
-               & mdio->switch_predefined_configs[switch_config->user_given_config.cpmac_mode].device[device].target_mask) {
-                unsigned char vid_no;
-                for(vid_no = 0; vid_no < switch_config->user_given_config.wan_vlan_number; vid_no++) {
-                    DEB_SUPPORT("            VID %#x\n", switch_config->user_given_config.wan_vlan_id[vid_no]);
-                }
-            }
-        }
-        DEB_SUPPORT("\n");
-    }
-
     DEB_SUPPORT("    Devices:\n");
     for(device = 0; device < switch_config->devices; device++) {
         struct cpmac_devinfo *curr_priv_data = netdev_priv(switch_config->device[device].net_device);
@@ -965,13 +815,6 @@ void avm_cpmac_mirror_port(unsigned char enable_ingress,
 }
 EXPORT_SYMBOL(avm_cpmac_mirror_port);
 
-unsigned int avm_cpmac_get_wan_port_vlan(void) {
-    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
-    return mdio->switch_config.map_portset_out[ 
-	       1 << (0 /*Port 1*/ + mdio->switch_config.external_port_offset)];
-}
-
-EXPORT_SYMBOL(avm_cpmac_get_wan_port_vlan);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1163,7 +1006,7 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
     ret = CPMAC_ERR_NOERR;
     DEB_INFOTRC("[%s] Generic switch config '%s' (%u) called\n", 
                  __FUNCTION__,
-                 (ioctl_struct->type < AVM_CPMAC_IOCTL_NUMBER_OF_IOCTLS) ? switch_config_names[ioctl_struct->type] : "unknown",
+                 (ioctl_struct->type < 0x19) ? switch_config_names[ioctl_struct->type] : "unknown",
                  ioctl_struct->type);
     switch(ioctl_struct->type) {
         case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER:
@@ -1241,12 +1084,6 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                         ret = mdio->f->add_port_to_wan(mdio, 
                                                        ioctl_struct->u.config_port_vlan.port,
                                                        ioctl_struct->u.config_port_vlan.vid);
-                    }
-                    break;
-                case AVM_CPMAC_IOCTL_CONFIG_SET_TRUNK_PORTS:
-                    ret = CPMAC_ERR_ILL_CONTROL;
-                    if(mdio->f->add_trunk_port != NULL) {
-                        ret = mdio->f->add_trunk_port(mdio, ioctl_struct->u.trunk);
                     }
                     break;
 #               if defined(CONFIG_MIPS_UR8)
@@ -1428,9 +1265,7 @@ unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f,
         local_bh_disable();
     }
     if((port >= AVM_CPMAC_MAX_PORTS) || (cpmac_global.ffw_rx_ptr[port] != NULL)) {
-        if(irqs_are_enabled) {
-            local_bh_enable();
-        }
+        local_bh_enable();
         DEB_WARN("[%s] Illegal port (%u) or fast forward already set!\n", __FUNCTION__, port);
         return 1;
     }
@@ -1459,115 +1294,5 @@ void cpphy_switch_unregister_ffw_port(unsigned char port) {
     if(irqs_are_enabled) {
         local_bh_enable();
     }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_switch_add_trunk_port(cpphy_mdio_t *mdio,
-                                        cpmac_trunk_port_configuration_t trunk_config) {
-    cpmac_device_configuration_t *device_config = &(mdio->switch_config.device_config);
-    unsigned int device, device_exists = 0, trunk = 0;
-    cpmac_vid_range_t *vid_range;
-
-    DEB_INFO("[%s] '%s' on portset %#x in VID range %u - %u (%#x - %#x)\n", __func__,
-             trunk_config.name, trunk_config.portset,
-             trunk_config.vlan_range_start, trunk_config.vlan_range_end,
-             trunk_config.vlan_range_start, trunk_config.vlan_range_end);
-    if(trunk_config.vlan_range_start > trunk_config.vlan_range_end) {
-        DEB_WARN("[%s] Illegal VLAN range: start %u (%#x) > end %u (%#x)\n", __func__,
-                 trunk_config.vlan_range_start, trunk_config.vlan_range_start,
-                 trunk_config.vlan_range_end, trunk_config.vlan_range_end);
-        return CPMAC_ERR_MISC;
-    }
-
-    for(device = 0; device < device_config->number_of_devices; device++) {
-        if(strncmp(trunk_config.name, device_config->device[device].name, AVM_CPMAC_MAX_DEVICE_NAME_LENGTH) == 0) {
-            device_exists = 1;
-            trunk = device;
-            break;
-        }
-    }
-    if(!device_exists) {
-        if(trunk_config.portset == 0) {
-            DEB_WARN("[%s] No port mask given and device '%s' does not exist!\n", __func__, trunk_config.name);
-            return CPMAC_ERR_MISC;
-        }
-        if(device_config->number_of_devices >= AVM_CPMAC_MAX_DEVS) {
-            DEB_WARN("[%s] Can not add another device. Limit reached.\n", __func__);
-            return CPMAC_ERR_MISC;
-        }
-        for(device = device_config->number_of_devices; device > 0; device--) {
-            device_config->device[device] = device_config->device[device - 1];
-        }
-        memset(&device_config->device[0], 0, sizeof(cpmac_device_new_t));
-        strncpy(device_config->device[0].name, trunk_config.name, AVM_CPMAC_MAX_DEVICE_NAME_LENGTH);
-        device_config->number_of_devices++;
-        trunk = 0;
-    } else {
-        if(trunk_config.portset != 0) {
-            DEB_WARN("[%s] Device '%s' exists and will be modified to external port set %#x!\n",
-                     __func__, trunk_config.name, trunk_config.portset);
-        }
-    }
-
-    if(trunk_config.portset != 0) {
-        unsigned short portset;
-
-        portset = trunk_config.portset << mdio->switch_config.external_port_offset;
-
-        for(device = 0; device < device_config->number_of_devices; device++) {
-            if(device == trunk) {
-                /* This will be changed anyway */
-                continue;
-            }
-            device_config->device[device].target_mask &= ~portset;
-            if(device_config->device[device].target_mask == (1 << mdio->switch_config.cpu_port)) {
-                DEB_WARN("[%s] device '%s' has only the CPU port left!\n", __func__,
-                         device_config->device[device].name);
-                return CPMAC_ERR_MISC;
-            }
-        }
-        device_config->device[trunk].target_mask = portset | (1 << mdio->switch_config.cpu_port);
-    }
-
-    /* Erase old VID range(s) */
-    vid_range = device_config->device[trunk].vid_range;
-    while(vid_range != NULL) {
-        cpmac_vid_range_t *old_range = vid_range;
-        vid_range = vid_range->next;
-        kfree(old_range);
-    }
-    device_config->device[trunk].vid_range = NULL;
-
-    /* Check for overlapping VLAN ranges */
-    for(device = 0; device < device_config->number_of_devices; device++) {
-        vid_range = device_config->device[device].vid_range;
-        while(vid_range != NULL) {
-            if(   (   (trunk_config.vlan_range_start >= vid_range->start) 
-                   && (trunk_config.vlan_range_start <= vid_range->end))
-               || (   (trunk_config.vlan_range_end   >= vid_range->start)
-                   && (trunk_config.vlan_range_end   <= vid_range->end))
-               || (   (trunk_config.vlan_range_start <= vid_range->start)
-                   && (trunk_config.vlan_range_end   >= vid_range->end))) {
-                DEB_WARN("[%s] VLAN range %#x - %#x clashes with device '%s' (%#x - %#x)\n", __func__,
-                         trunk_config.vlan_range_start, trunk_config.vlan_range_end,
-                         device_config->device[device].name,
-                         vid_range->start, vid_range->end);
-                return CPMAC_ERR_MISC;
-            }
-            vid_range = vid_range->next;
-        }
-    }
-
-    /* Now enter the wished for VID ranges */
-    vid_range = new_vid_range(trunk_config.vlan_range_start, trunk_config.vlan_range_end);
-    if(vid_range == NULL) {
-        DEB_ERR("[%s] No memory for vid_range!\n", __FUNCTION__);
-        return CPMAC_ERR_NOMEM;
-    }
-    device_config->device[trunk].vid_range = vid_range;
-
-    return cpphy_switch_real_configure(mdio, NULL);
 }
 

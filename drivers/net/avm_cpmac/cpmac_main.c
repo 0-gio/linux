@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -45,7 +45,6 @@
 #include "cpphy_const.h"
 #include "cpphy_types.h"        /* for cpphy_global_t */
 #include "cpphy_if.h"           /* for cpphy_if_tx_complete */
-#include "cpphy_main.h"         /* for cpphy_main_init_queues and cpphy_main_config_g_apply */
 #include "cpphy_adm6996.h"      /* for ADM_GET_TAG_GROUP */
 #include "cpphy_ar8216.h"       /* for ATH_GET_TAG_GROUP */
 #include "cpphy_mgmt.h"         /* for cpphy_mdio_event_dataupdate */
@@ -110,13 +109,19 @@ static irqreturn_t cpmac_main_isr(int irq __attribute__ ((unused)), void *p_para
 
     /*--- DEB_DEBUG("[%s] received irq\n", __FUNCTION__); ---*/
 
-    /* performance-impact */
-    /*--- disable_irq_nosync(cpmac_priv->intr); ---*/
-#   if defined(CPU_PROFILE_LOG)
-    ohio_simple_profiling_text("cpmac_main_isr");
-#   endif
-    tasklet_schedule(&cpmac_priv->tasklet);
-
+    if(cpmac_priv->set_to_close) {
+        DEB_INFO("[%s] set to close\n", __FUNCTION__);
+        /* TODO: is this necessary */
+        g_dev_array[cpmac_priv->inst].service_funcs.
+                isr_end(g_dev_array[cpmac_priv->inst].phy_handle);
+    } else {
+        /* performance-impact */
+        /*--- disable_irq_nosync(cpmac_priv->intr); ---*/
+#       if defined(CPU_PROFILE_LOG)
+        ohio_simple_profiling_text("cpmac_main_isr");
+#       endif
+        tasklet_schedule(&cpmac_priv->tasklet);
+    }
     return IRQ_HANDLED;
 }
 
@@ -144,8 +149,9 @@ static unsigned int cpmac_main_setup_configuration(cpmac_capabilities_t * capabi
 #if defined(CONFIG_AVM_LED)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpmac_led_remove(int handle __attribute__ ((unused))) {
-    /* TODO Is it really necessary to do anything? */
+static void cpmac_led_remove(int handle) {
+    handle = handle; /* To make the compiler happy */
+    /* FIXME Is it really necessary to do anything? */
 }
 
 
@@ -172,17 +178,6 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
     int result;
 
     DEB_INFO("[%s] %s\n", __FUNCTION__, p_dev->name);
-    cpphy_main_init_queues((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle);
-    /* Apply Configuration Values to Device */
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-    cpphy_main_config_apply(cpphy_global, p_dev);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-    cpphy_main_config_g_apply((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle, p_dev);
-#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-#   warning "Might need configuration initialization for this architecture"
-#   endif /*--- #else ---*/
-
-    DEB_INFO("[%s] continued %s\n", __FUNCTION__, p_dev->name);
 
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
@@ -258,7 +253,7 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
     avm_int_ctrl_irq_pacing_set(cpmac_priv->irq_pace_handle, cpmac_priv->irq_pace_value);
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
-    cpphy_if_tx_restart_queue(cpmac_priv->cppi);
+    netif_start_queue(p_dev);
     DEB_INFOTRC("[%s] start queue for %s\n", __FUNCTION__, p_dev->name);
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
     /*--- netif_napi_add(p_dev, &cpmac_priv->napi, cpmac_poll, 64); ---*/
@@ -269,14 +264,10 @@ static int cpmac_main_dev_open(struct net_device *p_dev) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS];
 static int cpmac_main_dev_close(struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
-    cpphy_mdio_t *mdio = &((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio;
 
-    DEB_INFO("[%s] %s\n", __FUNCTION__, p_dev->name);
-
-    set_bit(0, &cpmac_priv->set_to_close);
+    DEB_INFO("[%s] init, %s\n", __FUNCTION__, p_dev->name);
 
     /* inform the upper layers. */
     if(!netif_queue_stopped(p_dev)) {
@@ -284,10 +275,13 @@ static int cpmac_main_dev_close(struct net_device *p_dev) {
         cpphy_if_tx_stop_queue(cpmac_priv->cppi);
     }
 
-    /* full teardown tx/rx before free int */
-    cpphy_cppi_teardown(cpmac_priv->cppi, CPPHY_RX_TEARDOWN | CPPHY_TX_TEARDOWN | CPPHY_FULL_TEARDOWN | CPPHY_BLOCKING_TEARDOWN);
-
     cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_SET_OFF);
+
+    /* full teardown tx/rx before free int */ /* FIXME UR8 */
+    g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                            CPMAC_CONTROL_REQ_TEARDOWN,
+                                                            CPPHY_RX_TEARDOWN | CPPHY_TX_TEARDOWN |
+                                                            CPPHY_FULL_TEARDOWN | CPPHY_BLOCKING_TEARDOWN);
 
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     free_irq(cpmac_priv->intr, cpmac_priv);
@@ -295,11 +289,6 @@ static int cpmac_main_dev_close(struct net_device *p_dev) {
     free_irq(UR8INT_NWSS_Tx0, cpmac_priv);
     free_irq(UR8INT_NWSS_Rx0, cpmac_priv);
 #   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-
-    cpmac_priv->cppi->TxOpen = 0;
-    cpmac_priv->cppi->RxOpen = 0;
-    cpmac_global.cpphy[mdio->inst].is_open = 0;
-    clear_bit(0, &cpmac_priv->set_to_close);
 
     return (0);
 }
@@ -388,21 +377,23 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
 #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
 static void cpmac_main_tx_timeout(struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
-    static unsigned long last_timeout = 0;
-    static unsigned int timeout_count = 0;
 
     DEB_WARN("[%s] %s, latency: %lu\n", __FUNCTION__, p_dev->name, jiffies - p_dev->trans_start);
 
-    if(time_after(jiffies, last_timeout + (300 * HZ))) {
-        timeout_count = 0;
-    }
-    timeout_count++;
-    last_timeout = jiffies;
-    if(timeout_count >= 3) {
-        panic("LAN tx problem");
+#   if defined(CONFIG_MIPS_UR8) /* TODO Find better solution */
+    if(   !time_after(jiffies, cpmac_priv->cppi->TxLastCompleted + CPMAC_TX_TIMEOUT)
+       || (cpmac_priv->tx_timeout_tasklet_rescheduled == 0)) {
+        DEB_ERR("[%s] Rescheduling tx tasklet after timeout\n", __func__); /* FIXME */
+        cpmac_priv->tx_timeout_tasklet_rescheduled = 1;
+        tasklet_schedule(&cpmac_priv->tasklet);
     } else {
-        cpphy_cppi_teardown(cpmac_priv->cppi, CPPHY_TX_TEARDOWN | CPPHY_CALLBACK_TEARDOWN);
+        panic("LAN tx problem");
     }
+#   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/ /* TODO Find better solution */
+
+#   if !defined(CONFIG_MIPS_UR8) /* FIXME Implement teardown for UR8! */
+    cpphy_cppi_teardown(cpmac_priv->cppi, CPPHY_TX_TEARDOWN | CPPHY_CALLBACK_TEARDOWN);
+#   endif /*--- #if !defined(CONFIG_MIPS_UR8) ---*/
 }
 #endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
 
@@ -413,7 +404,8 @@ static struct net_device_stats *cpmac_main_get_net_stats(struct net_device *p_de
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
 
     /* do not access the hardware if it is in the reset state. */
-    if(likely(!test_bit(0, &cpmac_priv->set_to_close))) {
+    if(!test_bit(0, &cpmac_priv->set_to_close)) {
+
         g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
                                                                 CPMAC_CONTROL_REQ_HW_STATUS,
                                                                 &cpmac_priv->net_dev_stats);

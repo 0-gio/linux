@@ -23,6 +23,10 @@
 
 
 
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
+
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kallsyms.h>
@@ -33,6 +37,7 @@
 #include <ifx_types.h>
 #include <ifx_regs.h>
 #include <common_routines.h>
+#include <ifx_pmu.h>
 
 /*
  *  Chip Specific Variable/Function
@@ -42,7 +47,6 @@
 
 void __init ifx_chip_setup(void)
 {
-//#if defined(CONFIG_MTD_IFX_NOR)  && defined(CONFIG_AMAZON_SE)
     //  This configuration is to solve following issue
     //    EBU and ARC use the same bus, if EBU is accessing NOR flash (for long time)
     //    and can not yield the bus to ARC, ARC will drop the link.
@@ -52,6 +56,10 @@ void __init ifx_chip_setup(void)
     *IFX_BIU_B2S &= ~(1 << 1);
     *IFX_MC_PRIO &= ~(3 << IFX_MC_PRIO_AHB_SHIFT);
     *IFX_MC_PRIO |= (IFX_MC_PRIO_3 << IFX_MC_PRIO_AHB_SHIFT);
-//#endif
+
+    ifx_pmu_disable_all_modules();
+#ifdef CONFIG_MTD_IFX_NOR
+    EBU_PMU_SETUP(IFX_PMU_ENABLE);
+#endif
 }
 

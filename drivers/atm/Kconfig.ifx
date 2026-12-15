@@ -1,6 +1,6 @@
 config IFX_ATM
 	tristate "IFX ATM driver"
-	depends on (DANUBE || AMAZON_SE || AR9 || VR9) && ATM && IFX_PPA_DATAPATH != y
+	depends on (DANUBE || AMAZON_SE || AR9 || VR9 || AR10) && ATM && IFX_PPA_DATAPATH != y
 	default n
 	---help---
 	Use this exclusively with PTM mode or Acceleration Package
@@ -8,16 +8,16 @@ config IFX_ATM
 config IFX_ATM_TASKLET
 	bool "Support Tasklet"
 	depends on IFX_ATM
-	default n
+	default y
 	---help---
 	Use tasklet handle incoming packet. Impact on ATM RX traffic performance.
 
 config IFX_ATM_RETX
-	bool "Support ATM ReTransmission"
-	depends on IFX_ATM
+	bool "Support ReTX"
+	depends on IFX_ATM && (DANUBE || AR9 || AR10)
 	default n
 	---help---
-	Aktivate ReTransmission support for AR9.
+	Support Retransmission.
 
 config IFX_PTM
 	tristate "IFX PTM driver"
@@ -26,7 +26,33 @@ config IFX_PTM
 	---help---
 	Use this exclusively with ATM mode or Acceleration Package
 
-#config IFX_ADSL_ATM_LED
-#        bool "Adsl Link Data LEDs"
-#        depends on VR9_ATM || VR9_PTM || IFX_PPA
-#        default y
+choice
+	prompt "RX Packet Handling Mechanism"
+	depends on IFX_PTM
+	default IFX_PTM_RX_NAPI
+
+config IFX_PTM_RX_NAPI
+	bool "NAPI"
+
+config IFX_PTM_RX_TASKLET
+	bool "Tasklet"
+	depends on DANUBE || AMAZON_SE || AR9
+
+config IFX_PTM_RX_INTERRUPT
+	bool "Interrupt"
+	depends on DANUBE || AMAZON_SE || AR9
+
+endchoice
+
+config IFX_PTM_TEST_PROC
+	bool "IFX PTM Driver Test Proc"
+	depends on IFX_PTM
+	default n
+
+config IFX_ADTRAN_PTM
+	tristate "IFX PTM driver for Adtran project"
+	depends on VR9 && IFX_PPA_DATAPATH != y
+	default n
+	---help---
+	Use this exclusively with ATM mode or Acceleration Package
+

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -221,11 +221,6 @@ void cpphy_mgmt_global_power(cpphy_mdio_t *mdio __attribute__ ((unused)) /* FIXM
             /* Initialize switch */
             if(!cpmac_global.cpphy[instance].init_ran && mdio->f->init_phy) {
                 mdio->f->init_phy(mdio);
-            }
-        } else {
-            /* Initialize switch */
-            if(cpmac_global.cpphy[instance].init_ran && mdio->f->deinit_phy) {
-                mdio->f->deinit_phy(mdio);
             }
         }
         cpmac_global.cpphy[instance].init_ran = power_on;
@@ -557,7 +552,7 @@ static void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
             if(cpmac_global.power.port_throttle[port] != cpmac_global.power.port_throttle_req[port]) {
                 cpmac_global.power.port_throttle[port] = cpmac_global.power.port_throttle_req[port];
                 if(power_mdio->f->switch_port_speed_throttle != NULL) {
-                    power_mdio->f->switch_port_speed_throttle(power_mdio, port, cpmac_global.power.port_throttle[port]);
+                    mdio->f->switch_port_speed_throttle(mdio, port, cpmac_global.power.port_throttle[port]);
                 }
             }
         }

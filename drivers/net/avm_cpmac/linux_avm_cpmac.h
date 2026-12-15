@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -154,14 +154,6 @@ typedef struct {
 } cpmac_switch_configuration_t;
 
 
-/* If no portset is given, only the VID range of the given device is replaced. */
-typedef struct {
-    unsigned char  portset;                                /* Portset for trunk (bits 0-3) */
-    char           name[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH]; /* Name of trunk port device */
-    unsigned short vlan_range_start;                       /* First VID in range for trunk port */
-    unsigned short vlan_range_end;                         /* Last VID in range for trunk port */
-} cpmac_trunk_port_configuration_t;
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum cpmac_adm_phy_power_mode {
@@ -218,8 +210,6 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16u
 #define AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT              0x17u
 #define AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD             0x18u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_TRUNK_PORTS          0x19u
-#define AVM_CPMAC_IOCTL_NUMBER_OF_IOCTLS                0x20u
 
 
 struct avm_cpmac_ioctl_struct {
@@ -254,7 +244,6 @@ struct avm_cpmac_ioctl_struct {
             unsigned char mirror_to_port;
         } mirror_port;                              /* MIRROR_PORT */
         unsigned int igmp_fwd_portmap;              /* SET_IGMP_FWD */
-        cpmac_trunk_port_configuration_t trunk;     /* ADD_TRUNK_PORT */
     } u;
 };
 
@@ -324,8 +313,6 @@ void avm_cpmac_mirror_port(unsigned char enable_ingress,
                            unsigned char enable_egress,
                            unsigned char mirror_from_port,
                            unsigned char mirror_to_port);
-
-unsigned int avm_cpmac_get_wan_port_vlan(void);
 
 char *cpmac_device_name_get(unsigned int device_number);
 unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number);

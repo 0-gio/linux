@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -21,9 +21,6 @@
 cpmac_err_t cpphy_main_open (cpphy_global_t *cpphy_global, struct net_device *p_dev);
 cpmac_err_t cpphy_main_close (cpphy_cppi_t *cppi);
 cpmac_err_t cpphy_main_register (cpphy_global_t *cpphy_global);
-void cpphy_main_init_queues(cpphy_global_t *cpphy_global);
-void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *p_dev);
-
 
 int cpphy_entry_prepare_reboot(struct notifier_block *self, unsigned long kind, void *cmd);
 

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2012 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -165,7 +165,7 @@
 #define AR8216_GLOBAL_AR_3              0x58
 #define AR_3_DES_PORT_SHIFT             0
 #define AR_3_DES_PORT_MASK              (((1<<6)-1)<< AR_3_DES_PORT_SHIFT)               
-#define AR_3_DES_PORT_VALUE(value)      (((value)<< AR_3_DES_PORT_SHIFT) & AR_3_DES_PORT_MASK)           
+#define AR_3_DES_PORT_VALUE(value)      (((value)<< AR_3_DES_PORT_SHIFT) & _MASK)           
 
 #define AR_3_AT_PRIORITY_SHIFT          10
 #define AR_3_AT_PRIORITY_MASK           (((1<<2)-1)<< AR_3_AT_PRIORITY_SHIFT)               
@@ -182,86 +182,13 @@
 #define AR_3_REDIRECT_TO_CPU         (1u << 25)
 #define AR_3_COPY_TO_CPU             (1u << 26)
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define AR8316_GLOBAL_AR_0              0x50
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE4_SHIFT         24
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE4_MASK          (((1u << 8)-1) << AR8316_GLOBAL_AR_0_ADDR_BYTE4_SHIFT)               
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE4_VALUE(value)  (((value) << AR8316_GLOBAL_AR_0_ADDR_BYTE4_SHIFT) & AR8316_GLOBAL_AR_0_ADDR_BYTE4_MASK)           
+/*--- #define _SHIFT          0 ---*/
+/*--- #define _MASK           (((1<<10)-1)<< _SHIFT) ---*/               
+/*--- #define _VALUE(value)   (((value)<< _SHIFT) & _MASK) ---*/           
 
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE5_SHIFT         16
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE5_MASK          (((1u << 8)-1) << AR8316_GLOBAL_AR_0_ADDR_BYTE5_SHIFT)               
-#define AR8316_GLOBAL_AR_0_ADDR_BYTE5_VALUE(value)  (((value) << AR8316_GLOBAL_AR_0_ADDR_BYTE5_SHIFT) & AR8316_GLOBAL_AR_0_ADDR_BYTE5_MASK)           
-
-#define AR8316_GLOBAL_AR_0_AR_FULL_VIO              (1u << 12)
-
-#define AR8316_GLOBAL_AR_0_AT_PORT_NUM_SHIFT        8
-#define AR8316_GLOBAL_AR_0_AT_PORT_NUM_MASK         (((1 << 4)-1) << AR8316_GLOBAL_AR_0_AT_PORT_NUM_SHIFT)               
-#define AR8316_GLOBAL_AR_0_AT_PORT_NUM_VALUE(value) (((value) << AR8316_GLOBAL_AR_0_AT_PORT_NUM_SHIFT) & AR8316_GLOBAL_AR_0_AT_PORT_NUM_MASK)           
-
-#define AR8316_GLOBAL_AR_0_FLUSH_STATIC_EN              (1u << 4)
-#define AR8316_GLOBAL_AR_0_AT_BUSY                      (1u << 3)
-
-#define AR8316_GLOBAL_AR_0_AT_FUNC_SHIFT                0
-#define AR8316_GLOBAL_AR_0_AT_FUNC_MASK                 (((1 << 3)-1) << AR8316_GLOBAL_AR_0_AT_FUNC_SHIFT)               
-#define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE(value)         (((value) << AR8316_GLOBAL_AR_0_AT_FUNC_SHIFT) & AR8316_GLOBAL_AR_0_AT_FUNC_MASK)           
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_NOP            0
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_FLUSH_ALL      1
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_LOAD           2
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_PURGE          3
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_FLUSH_UNLOCKED 4
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_FLUSH_PORT     5
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_NEXT           6
-#  define AR8316_GLOBAL_AR_0_AT_FUNC_VALUE_SEARCH_MAC     7
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define AR8316_GLOBAL_AR_1              0x54
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE0_SHIFT          24
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE0_MASK           (((1u << 8)-1) << AR8316_GLOBAL_AR_1_ADDR_BYTE0_SHIFT)               
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE0_VALUE(value)   (((value) << AR8316_GLOBAL_AR_1_ADDR_BYTE0_SHIFT) & AR8316_GLOBAL_AR_1_ADDR_BYTE0_MASK)           
-
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE1_SHIFT          16 
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE1_MASK           (((1u << 8)-1) << AR8316_GLOBAL_AR_1_ADDR_BYTE1_SHIFT)               
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE1_VALUE(value)   (((value) << AR8316_GLOBAL_AR_1_ADDR_BYTE1_SHIFT) & AR8316_GLOBAL_AR_1_ADDR_BYTE1_MASK)           
-
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE2_SHIFT          8
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE2_MASK           (((1u << 8)-1) << AR8316_GLOBAL_AR_1_ADDR_BYTE2_SHIFT)               
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE2_VALUE(value)   (((value) << AR8316_GLOBAL_AR_1_ADDR_BYTE2_SHIFT) & AR8316_GLOBAL_AR_1_ADDR_BYTE2_MASK)           
-
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE3_SHIFT          0
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE3_MASK           (((1u << 8)-1) << AR8316_GLOBAL_AR_1_ADDR_BYTE3_SHIFT)               
-#define AR8316_GLOBAL_AR_1_ADDR_BYTE3_VALUE(value)   (((value) << AR8316_GLOBAL_AR_1_ADDR_BYTE3_SHIFT) & AR8316_GLOBAL_AR_1_ADDR_BYTE3_MASK)           
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define AR8316_GLOBAL_AR_2              0x58
-#define AR8316_GLOBAL_AR_2_DES_PORT_SHIFT             0
-#define AR8316_GLOBAL_AR_2_DES_PORT_MASK              (((1<<6)-1)<< AR8316_GLOBAL_AR_2_DES_PORT_SHIFT)               
-#define AR8316_GLOBAL_AR_2_DES_PORT_VALUE(value)      (((value)<< AR8316_GLOBAL_AR_2_DES_PORT_SHIFT) & AR8316_GLOBAL_AR_2_DES_PORT_MASK)           
-
-#define AR8316_GLOBAL_AR_2_AT_PRIORITY_SHIFT          10
-#define AR8316_GLOBAL_AR_2_AT_PRIORITY_MASK           (((1<<2)-1)<< AR8316_GLOBAL_AR_2_AT_PRIORITY_SHIFT)               
-#define AR8316_GLOBAL_AR_2_AT_PRIORITY_VALUE(value)   (((value)<< AR8316_GLOBAL_AR_2_AT_PRIORITY_SHIFT) & AR8316_GLOBAL_AR_2_AT_PRIORITY_MASK)           
-
-#define AR8316_GLOBAL_AR_2_AT_PRIORITY_EN             (1u << 12)
-#define AR8316_GLOBAL_AR_2_AT_MIRROR_EN               (1u << 13)
-#define AR8316_GLOBAL_AR_2_SA_DROP_EN                 (1u << 14)
-#define AR8316_GLOBAL_AR_2_MAC_CLONE                  (1u << 15)
-
-#define AR8316_GLOBAL_AR_2_AT_STATUS_SHIFT            16
-#define AR8316_GLOBAL_AR_2_AT_STATUS_MASK             (((1<<4)-1)<< AR8316_GLOBAL_AR_2_AT_STATUS_SHIFT)               
-#define AR8316_GLOBAL_AR_2_AT_STATUS_VALUE(value)     (((value) << AR8316_GLOBAL_AR_2_AT_STATUS_SHIFT) & AR8316_GLOBAL_AR_2_AT_STATUS_MASK)           
-#  define AR8316_GLOBAL_AR_2_AT_STATUS_VALUE_EMPTY    0u
-#  define AR8316_GLOBAL_AR_2_AT_STATUS_VALUE_DYNAMIC  1u
-#  define AR8316_GLOBAL_AR_2_AT_STATUS_VALUE_IS_DYNAMIC(value) ((value >= 1u) && (value <= 7u))
-#  define AR8316_GLOBAL_AR_2_AT_STATUS_VALUE_STATIC   0xf
-
-#define AR8316_GLOBAL_AR_2_LEAKY_EN                   (1u << 24)
-#define AR8316_GLOBAL_AR_2_REDIRECT_TO_CPU            (1u << 25)
-#define AR8316_GLOBAL_AR_2_COPY_TO_CPU                (1u << 26)
-
+/*--- #define _SHIFT          0 ---*/
+/*--- #define _MASK           (((1<<10)-1)<< _SHIFT) ---*/               
+/*--- #define _VALUE(value)   (((value)<< _SHIFT) & _MASK) ---*/           
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

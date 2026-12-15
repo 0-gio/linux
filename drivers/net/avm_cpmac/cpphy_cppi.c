@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2013 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -138,7 +138,8 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
         CPMAC_RX_MBP_ENABLE(p_dev->base_addr) = RxMbpEnable;
         CPMAC_MACHASH1(p_dev->base_addr) = cppi->hash1;
         CPMAC_MACHASH2(p_dev->base_addr) = cppi->hash2;
-        DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __FUNCTION__, CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
+        DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __FUNCTION__,
+                CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
         /* Promiscous mode for channel 0 */
         cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Bits.rx_caf_en = promiscous ? 1 : 0;
@@ -333,6 +334,311 @@ void cpphy_cppi_free_tcb(cpphy_cppi_t *cppi) {
 
 
 /*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static cpmac_err_t cpphy_cppi_rx_teardown_int(cpphy_cppi_t *cppi) {
+    unsigned int base = ((struct net_device *)cppi->cpmac_priv->owner)->base_addr;
+
+    /* check to see if the interrupt is a teardown interrupt */
+    if(((CPMAC_RX_INT_ACK( base , 0 )) & TEARDOWN_ACK) == TEARDOWN_ACK) {
+        /* finish channel teardown */
+
+        /* Free channel resources on a FULL teardown */
+        if(cppi->RxTeardownPending & CPPHY_FULL_TEARDOWN) {
+            cpphy_cppi_free_rcb(cppi);
+        }
+
+        /* write completion pointer */
+        (CPMAC_RX_INT_ACK(base, 0)) = TEARDOWN_ACK;
+
+        /* no longer pending teardown */
+        cppi->RxTeardownPending &= ~CPPHY_RX_TEARDOWN;
+        cppi->RxOpen = 0;
+        CPMAC_RX_INTMASK_CLEAR(base) = (1<<0);
+        cppi->RxTeardownPending = 0;
+
+        return CPMAC_ERR_NOERR;
+    }
+    return CPMAC_ERR_NO_TEARDOWN;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static cpmac_err_t cpphy_cppi_tx_teardown_int(cpphy_cppi_t *cppi) {
+    unsigned int base = cppi->cpmac_priv->owner->base_addr;
+    cpphy_tcb_t *Curr;
+
+    if((CPMAC_TX_INT_ACK (base, cppi->TxChannel) & TEARDOWN_ACK) == TEARDOWN_ACK) {
+        Curr = cppi->TxCurrDequeue;
+        while(Curr->skb) {
+            cpphy_if_tx_complete(cppi, (struct sk_buff *) Curr->skb, CPMAC_ERR_TEARDOWN);
+            Curr->skb = NULL;
+            Curr = (cpphy_tcb_t *) Curr->Next;
+        }
+        cppi->TxCurrDequeue = Curr;
+
+        /* teardown for close */
+        if(cppi->TxTeardownPending & CPPHY_FULL_TEARDOWN) {
+            cpphy_cppi_free_tcb(cppi);
+        }
+
+        /* write completion pointer */
+        (CPMAC_TX_INT_ACK(base, cppi->TxChannel)) = TEARDOWN_ACK;
+
+        /* no longer pending teardown */
+        cppi->TxTeardownPending &= ~CPPHY_TX_TEARDOWN;
+        if(cppi->TxTeardownPending & CPPHY_FULL_TEARDOWN) {
+            cppi->TxOpen = 0;
+        }
+        if(cppi->TxTeardownPending & CPPHY_FULL_TEARDOWN) {
+            CPMAC_TX_INTMASK_CLEAR(base) = (1 << cppi->TxChannel);
+        }
+        cppi->TxDmaActive = 0;
+#       if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
+        if(cppi->TxTeardownPending & CPPHY_CALLBACK_TEARDOWN) {
+            cppi->TxTeardownPending = 0;
+            cpmac_if_teardown_complete(cppi->cpmac_priv);
+        } else {
+#       endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
+        cppi->TxTeardownPending = 0;
+#       if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
+        }
+#       endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
+        return CPMAC_ERR_NOERR;
+    }
+    return CPMAC_ERR_NO_TEARDOWN;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
+    char *pBuf;
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
+    cpphy_rcb_t *rcb, *rcb_last;
+    int base = ((struct net_device *) cppi->cpmac_priv->owner)->base_addr;
+
+    if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
+        return CPMAC_ERR_CHAN_NOT_OPEN;
+    }
+
+    rcb_last = cppi->RxPrevEnqueue;
+    rcb = rcb_last->Next;
+
+    if(skb) {
+        rcb->skb = skb;
+        rcb->BufPtr = CPPHY_VIRT_TO_PHYS(skb->data);
+    } else {
+        pBuf = (char *) cpphy_cppi_malloc_buffer(CPPHY_MAX_RX_BUFFER_SIZE,
+                                                 CPPHY_TOTAL_RX_BUFFER_SIZE,
+                                                 CPPHY_TOTAL_RX_RESERVED,
+                                                 cppi->cpmac_priv->owner,
+                                                 &rcb->skb);
+        if(pBuf) {
+            /* malloc succeeded, requeue the RCB to the hardware */
+            rcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
+        } else {
+            /* malloc failed, add this RCB to Needs Buffer List */
+            cppi->CurrNeedCount++;
+            ret = CPMAC_ERR_NEED_BUFFER;
+        }
+    }
+    if(ret == CPMAC_ERR_NOERR) {
+        unsigned int dma_running;
+        rcb->HNext = 0;
+        rcb->Off_BLen = CPPHY_MAX_RX_BUFFER_SIZE;
+        rcb->mode = CB_OWNERSHIP_BIT;
+
+        /*----------------------------------------------------------------------------------*\
+         * If the ownership bit of the last rcb is set, DMA is still running.               *
+        \*----------------------------------------------------------------------------------*/
+        dma_running = rcb_last->mode & CB_OWNERSHIP_BIT ? 1 : 0;
+
+        /*----------------------------------------------------------------------------------*\
+         * Add the rcb to the existing list after the last rcb                              *
+         * Attention: This may destroy the ownership bit status, if the DMA controller      *
+         *            changed it in nearly the same moment!
+        \*----------------------------------------------------------------------------------*/
+        rcb_last->HNext = CPPHY_VIRT_TO_PHYS(rcb);
+        cppi->RxPrevEnqueue = rcb;
+        /* Add one free buffer to FreeBuffer count of CPMAC */
+        CPMAC_RX_FREEBUFFER(base, 0) = 1;
+
+        if(dma_running) { /* We think DMA is still running */
+            /* Check the Rx DMA list head to see if we are really still running */
+            if((CPMAC_RX_HDP(base, 0)) != 0) {
+                /* The rcb is chained and DMA is still running. Everything okay. */
+                return ret;
+            }
+
+            /* DMA stopped. Did it complete the current rcb as well? */
+            if(!(rcb->mode & CB_OWNERSHIP_BIT)) {
+                /* Current rcb is used as well. Correct the possibly wrong mode of the *\
+                 * last packet to allow the GC to work correctly. Transmitting is      *
+                \* finished after that.                                                */
+                rcb_last->mode  = CB_SOF_BIT | CB_EOF_BIT;
+                /*--- cpphy_if_gc_tx_queue(cppi); ---*/
+                return ret;
+            }
+        }
+        /* At this point DMA is not running. Set it up again with rcb as the start */
+        (CPMAC_RX_HDP(base, 0)) = CPPHY_VIRT_TO_PHYS(rcb);
+    }
+
+    return ret;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
+/*----------------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+void cpphy_cppi_needs_check(cpphy_cppi_t *cppi) {
+    cpmac_err_t ret;
+
+    while(cppi->CurrNeedCount) {
+        ret = cpphy_cppi_rx_return(cppi, NULL);
+        if(ret == CPMAC_ERR_NOERR) {
+            cppi->CurrNeedCount--;
+        } else {
+            if(ret == CPMAC_ERR_NEED_BUFFER) {
+                /* revert the increment in cpphy_cppi_rx_return () */
+                cppi->CurrNeedCount--;
+            }
+            break;
+        }
+    }
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
+/*----------------------------------------------------------------------------------*\
+  main handler of receive interrupts
+\*----------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
+{
+  cpphy_rcb_t *rcb, *rcb_last, *rcb_ack;
+  unsigned int mode;
+  int base = ((struct net_device *)cppi->cpmac_priv->owner)->base_addr;
+
+  if(cppi->CurrNeedCount) {
+    cpphy_cppi_needs_check (cppi);
+  }
+  /* Handle teardown interrupt */
+  if(cppi->RxTeardownPending) {
+    if(cpphy_cppi_rx_teardown_int (cppi) == CPMAC_ERR_NOERR) {
+      return CPMAC_ERR_NOERR;
+    }
+  }
+
+  rcb = cppi->RxCurrDequeue;
+  rcb_ack = (cpphy_rcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_RX_INT_ACK (base , 0));
+  mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb_ack->mode));
+  if(!(mode & CB_OWNERSHIP_BIT)) {
+    struct sk_buff *skb;
+
+    /* Write the completion pointer */
+    (CPMAC_RX_INT_ACK (base, 0)) = CPPHY_VIRT_TO_PHYS(rcb_ack);
+    do {
+      skb = (struct sk_buff *)rcb->skb;
+      rcb->skb = NULL;
+
+      mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb->mode));
+      if(   (cppi->CurrNeedCount <= cppi->MaxNeedCount) 
+         && (mode & (CB_SOF_BIT | CB_EOF_BIT)) == (CB_SOF_BIT | CB_EOF_BIT)) {
+        cpmac_if_data_from_phy (cppi->cpmac_priv, skb, mode & CB_SIZE_MASK);
+        skb = NULL;
+      } else {
+        /*--- DEB_WARN("cpphy_cppi_rx_int, ignore pkt with ill flags: %#x\n", mode); ---*/
+        DEB_INFO("cpphy_cppi_rx_int, ignore pkt with ill flags: %#x\n", mode);
+        cppi->cpmac_priv->local_stats_rx_errors++;
+      }
+      cpphy_cppi_rx_return (cppi, skb);
+      rcb_last = rcb;
+      rcb = rcb->Next;
+    } while (rcb_last != rcb_ack);
+    cppi->RxCurrDequeue = rcb;
+  } else {
+    /* should never happen: rx int while no buffer received */
+    DEB_ERR("cpphy_cppi_rx_int, ill rcb_ack: %p (%p,%p)\n",
+        rcb_ack, cppi->RxFirst, cppi->RxLast);
+  }
+  return CPMAC_ERR_NOERR;
+}
+
+
+/*----------------------------------------------------------------------------------*\
+  main handler of transmit complete interrupts
+\*----------------------------------------------------------------------------------*/
+int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
+    cpphy_tcb_t *tcb, *tcb_ack, *tcb_last;
+    unsigned int mode;
+    unsigned int base = cppi->cpmac_priv->owner->base_addr;
+
+    /* Handle teardown interrupt */
+    if(cppi->TxTeardownPending) {
+        if(cpphy_cppi_tx_teardown_int(cppi) == CPMAC_ERR_NOERR) {
+            return CPMAC_ERR_NOERR;
+        }
+    }
+    tcb = cppi->TxCurrDequeue;
+    tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_TX_INT_ACK(base, cppi->TxChannel));
+    mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&tcb_ack->mode));
+    if(!(mode & CB_OWNERSHIP_BIT)) {
+        /* Write the completion pointer */
+        (CPMAC_TX_INT_ACK(base, cppi->TxChannel)) = CPPHY_VIRT_TO_PHYS(tcb_ack);
+
+        /* if there is an error trace concerning locking: start here */
+        if(*((volatile unsigned int *) &tcb_ack->HNext)) {
+            /* check possible race condition with dma */
+            if(mode & CB_EOQ_BIT) {
+                /* restart dma if halted */
+                (CPMAC_TX_HDP(base, cppi->TxChannel)) = tcb_ack->HNext;
+            }
+        } else {
+            cppi->TxDmaActive = 0;    /* signal cpphy_if_data_to_phy() to restart dma */
+            if(*((volatile unsigned int *) &tcb_ack->HNext)) {
+                /* this hopefully never happens, because of higher prio of tasklet */
+                DEB_ERR("cpphy_cppi_tx_int, need locking with cpphy_if_data_to_phy()\n");
+            }
+        }
+        /* if there is an error trace concerning locking: end here */
+
+        do {
+            cpphy_if_tx_complete(cppi, (struct sk_buff *) tcb->skb, CPMAC_ERR_NOERR);
+            tcb->skb = NULL; /* tcb may be reused immediately */
+            tcb_last = tcb;
+            tcb = (cpphy_tcb_t *) tcb->Next;
+        } while(tcb_last != tcb_ack);
+        cppi->TxCurrDequeue = tcb;
+        {
+            struct net_device *p_dev = cppi->cpmac_priv->owner;
+            struct Qdisc *q = p_dev->qdisc;
+
+            if(netif_queue_stopped(p_dev)) {
+                /*--- DEB_DEBUG("[%s] wake queue for %s\n", __FUNCTION__, p_dev->name); ---*/
+                cpphy_if_tx_restart_queue(cppi);
+            } else if(q->q.qlen) {
+                netif_schedule(p_dev);
+            }
+        }
+    } else {
+        /* should never happen: tx int while no buffer completed */
+        DEB_ERR("[%s] ill tcb_ack: %p (%p,%p)\n", __FUNCTION__,
+                tcb_ack, cppi->TxFirst, cppi->TxLast);
+    }
+    return CPMAC_ERR_NOERR;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
+/*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
 #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
@@ -344,14 +650,11 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     char *AllTcb;
     int  tcbSize, size_malloc;
 
-    DEB_TRC("[%s]\n", __func__);
-
     tcbSize = (sizeof (cpphy_tcb_t) + 0x3f) & ~0x3f;
     size_malloc = (tcbSize * Num) + 0x3f;
 
     /* if the memory has already been allocated, simply reuse it! */
     if(!(AllTcb = cppi->TcbStart)) {
-        DEB_TRC("[%s] Allocating block for tcbs\n", __func__);
         /* malloc all TCBs at once */
         if(!(AllTcb = (char *) kmalloc (size_malloc, GFP_KERNEL))) {
             ret = CPMAC_ERR_NOMEM;
@@ -364,8 +667,6 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
         }
     }
     if(AllTcb) {
-        DEB_TRC("[%s] Generating tcbs in allocated area\n", __func__);
-
         /* align to cache line */
         AllTcb = (char *) (((unsigned int) AllTcb + 0x3f) & ~0x3f);
 
@@ -424,6 +725,81 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
 #endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
+/*------------------------------------------------------------------------------------------*\
+ * Allocation of receive buffer descriptors and data buffers
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
+    int i;
+    cpphy_rcb_t *pRcb, *Next;
+    char *pBuf;
+    char *AllRcb;
+    int rcbSize;
+    int size_malloc;
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
+    unsigned int base = cppi->cpmac_priv->owner->base_addr;
+
+    /* Align on 16 byte boundary */
+    rcbSize = (sizeof(cpphy_rcb_t) + 0xf) &~ 0xf;
+    size_malloc = (rcbSize * Num) + 0xf;
+
+    if(!(AllRcb = (char *) kmalloc(size_malloc, GFP_KERNEL))) {
+        DEB_ERR("[%s] Could not allocate memory\n", __FUNCTION__);
+        ret = CPMAC_ERR_NOMEM;
+    } else {
+        dma_cache_wback_inv(AllRcb, size_malloc);
+        /* keep this address for freeing later */
+        cppi->RcbStart = AllRcb;
+
+        AllRcb = CPPHY_VIRT_TO_VIRT_NO_CACHE(AllRcb);
+        memset(AllRcb, 0, size_malloc);
+
+        /* align to cache line */
+        AllRcb = (char *) (((unsigned int) AllRcb + 0xf) & ~0xf);
+
+        cppi->MaxNeedCount = Num - 1;   /* need one complete buff to still get rx int */
+        cppi->RxCurrDequeue = (cpphy_rcb_t *) AllRcb;
+        cppi->RxFirst = cppi->RxCurrDequeue;
+        cppi->RxPrevEnqueue = (cpphy_rcb_t *) (AllRcb + ((Num - 1) *rcbSize));
+        cppi->RxLast = cppi->RxPrevEnqueue;
+
+        /* design: descriptors as logical ring buffer (with HW next ptr ring NULL terminated) */
+        Next = cppi->RxCurrDequeue;
+        pRcb = cppi->RxPrevEnqueue;
+        for(i = 0; i < Num; i++) {
+            pRcb->Next = Next;
+            pRcb->HNext = i ? CPPHY_VIRT_TO_PHYS(Next) : 0;
+            pRcb->Off_BLen = CPPHY_MAX_RX_BUFFER_SIZE;
+            pRcb->mode = CB_OWNERSHIP_BIT;
+            pBuf = (char *) cpphy_cppi_malloc_buffer_startup(Size,
+                                                             CPPHY_TOTAL_RX_BUFFER_SIZE,
+                                                             CPPHY_TOTAL_RX_RESERVED,
+                                                             cppi->cpmac_priv->owner,
+                                                             &pRcb->skb);
+            if(!pBuf) {
+                cpphy_cppi_free_rcb(cppi);
+                DEB_ERR("[%s] No buffer\n", __FUNCTION__);
+                return CPMAC_ERR_NO_BUFFER;
+            }
+            pRcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
+            Next = pRcb;
+            pRcb = (cpphy_rcb_t *) (((unsigned char *) pRcb) - rcbSize);
+        }
+
+        /* Set flow control parameters of CPMAC */
+        /* To set freebuffer count to zero we have to create an overflow of the incremental register */
+        CPMAC_RX_FREEBUFFER(base, 0) = 0x10000 - CPMAC_RX_FREEBUFFER(base, 0);
+        CPMAC_RX_FREEBUFFER(base, 0) = Num - 1;
+        CPMAC_RX_FLOWTHRESH(base, 0) = 5;
+
+        /* rx buffer chain to dma */
+        (CPMAC_RX_HDP(cppi->cpmac_priv->owner->base_addr, 0)) = CPPHY_VIRT_TO_PHYS(cppi->RxFirst);
+    }
+    return ret;
+}
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
@@ -433,7 +809,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
-    DEB_TRC("[%s] init\n", __func__);
+    DEB_TRC("cpphy_channel_start_dma, init\n");
     if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
         /* hardware has never been opened, leave immediately */
         DEB_WARN("[%s] hw not initialized (state %u)\n", __FUNCTION__, cppi->hw_state);
@@ -447,6 +823,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 #               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 CPMAC_TX_INTMASK_SET(p_dev->base_addr) = (1 << cppi->TxChannel);
 #               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+                DEB_TEST("Enable tx interrupts\n");
                 cppi->cpmac_priv->UR8_QUEUE->tx_int_enable_set.Bits.txcq0_int_enable = 1;
 #               else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #               warning "Tx-IRQ-Setup for unknown architecture missing"
@@ -473,7 +850,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 #               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                     cppi->RxOpen = 1;
                 } else {
-                    DEB_ERR("[%s] cpphy_cppi_init_rcb failed!\n", __func__);
+                    DEB_ERR("cpphy_cppi_init_rcb failed!\n");
                     if(cppi->TxOpen) {
                         cppi->TxOpen = 0;
                         cpphy_cppi_free_tcb(cppi);
@@ -523,7 +900,7 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
 
     if(Mode & CPPHY_TX_TEARDOWN) {
         if(cppi->TxTeardownPending) {
-            DEB_WARN("[%s] tx already pending\n", __func__);
+            DEB_WARN("cpphy_cppi_teardown, tx already pending\n");
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
                 /* hardware has never been opened, leave immediately */
@@ -538,8 +915,6 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
 #               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 (CPMAC_TX_TEARDOWN(p_dev->base_addr)) = cppi->TxChannel;
 #               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-                cpmac_if_reset_tx_queues(cppi->cpmac_priv);
-                cppi->cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].tx_B.Bits.teardown = 1;
 #               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
                 /* if mode is blocking: wait until teardown has completed */
@@ -549,31 +924,24 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
                         msleep_interruptible(2);
                         timeout++;
                         if(timeout > 100) {
-                            DEB_WARN("[%s] break tx wait\n", __func__);
+                            DEB_WARN("cpphy_cppi_teardown, break tx wait\n");
                             break;
                         }
                     }
                 }
-#               if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0)
-                if(cppi->TxTeardownPending & CPPHY_CALLBACK_TEARDOWN) {
-                    cppi->TxTeardownPending = 0;
-                    cpmac_if_teardown_complete(cppi->cpmac_priv);
-                }
-#               endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
-                cppi->TxTeardownPending = 0;
             }
         }
     }
 
     if(Mode & CPPHY_RX_TEARDOWN) {
         if(cppi->RxTeardownPending) {
-            DEB_WARN("[%s] rx already pending\n", __func__);
+            DEB_WARN("cpphy_cppi_teardown, rx already pending\n");
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
                 DEB_INFO("[%s] rx, hw in state %u\n", __FUNCTION__, cppi->hw_state);
             } else if(!cppi->RxOpen) {
                 /* hardware has never been opened, leave immediately */
-                DEB_WARN("[%s] rx, already torn down\n", __func__);
+                DEB_WARN("cpphy_cppi_teardown, rx, already torn down\n");
             } else {
                 /* set teardown flag for int handler */
                 cppi->RxTeardownPending = Mode;
@@ -582,7 +950,6 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
 #               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
                 CPMAC_RX_TEARDOWN(p_dev->base_addr) = 0;
 #               elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-                cppi->cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].rx_B.Bits.teardown = 1;
 #               endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
                 /* if mode is blocking: wait until teardown has completed */
@@ -592,17 +959,11 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
                         msleep_interruptible(2);
                         timeout++;
                         if(timeout > 100) {
-                            if(cppi->cpmac_priv->UR8_NWSS->Channel_Cfg[UR8_TX_MAC0].rx_B.Bits.enable == 0) {
-                                /* There might be no teardown descriptor */
-                                DEB_WARN("[%s] no rx teardown descriptor, but channel is disabled anyway.\n", __func__);
-                                break;
-                            }
-                            DEB_WARN("[%s] break rx wait\n", __func__);
+                            DEB_WARN("cpphy_cppi_teardown, break rx wait\n");
                             break;
                         }
                     }
                 }
-                cppi->RxTeardownPending = 0;
             }
         }
     }

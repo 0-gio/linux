@@ -29,7 +29,7 @@ typedef void (*fusiv_mdio_write_t)(void *port, unsigned short regadr, unsigned s
 typedef void (*fusiv_set_port_speed_t)(unsigned char instance, unsigned char speed, unsigned char fullduplex);
 
 extern struct semaphore mdio_semaphore;
-void cpmac_fusiv_if_rx2(struct sk_buff *skb, struct mcfw_netdriver *mcfwdrv);
+void cpmac_fusiv_if_rx(struct sk_buff *skb);
 void cpmac_fusiv_rx_final(struct sk_buff *skb);
 void cpmac_fusiv_open(unsigned int instance);
 void cpmac_set_vx180_dev(struct net_device *dev);
@@ -40,6 +40,8 @@ void cpmac_set_vx180_port(void                   *pPort,
                           fusiv_set_port_speed_t  set_port_speed);
 
 extern int cpmac_fusiv_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) __attribute__ ((weak));
+extern void cpmac_fusiv_register_fastforward(struct mcfw_netdriver *mcfwdrv) __attribute__ ((weak));
+extern void cpmac_fusiv_unregister_fastforward(void) __attribute__ ((weak));
 
 
 void cpmac_fusiv_set_port_speed(unsigned char port,

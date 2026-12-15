@@ -44,6 +44,7 @@
 #include <linux/string.h>
 #include <linux/crypto.h>
 #include <linux/types.h>
+#include <crypto/internal/hash.h>
 #include <asm/byteorder.h>
 
 /* Project header */
@@ -59,7 +60,7 @@
 #include "ifxmips_deu_danube.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9)
+#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
 #include "ifxmips_deu_vr9.h"
 #else
 #error "Plaform Unknwon!"
@@ -71,16 +72,15 @@
 #define MD5_HASH_WORDS      4
 #define HASH_START   IFX_HASH_CON
 
-#if 0
-     #define CRTCL_SECT_INIT        
-     #define CRTCL_SECT_START       local_irq_save(flag)
-     #define CRTCL_SECT_END         local_irq_restore(flag)
-#else
-     static spinlock_t lock;
-     #define CRTCL_SECT_INIT        spin_lock_init(&lock)
-     #define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
-     #define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
-#endif
+static spinlock_t lock;
+#define CRTCL_SECT_INIT        spin_lock_init(&lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
+
+#define MAX_MD5_ALGO 1
+#define MD5_STATUS   0
+
+static int md5_algo_status;
 
 //#define CRYPTO_DEBUG
 #ifdef CRYPTO_DEBUG
@@ -91,12 +91,12 @@ extern char debug_level;
 #endif
 
 struct md5_ctx {
+    int started;
     u32 hash[MD5_HASH_WORDS];
     u32 block[MD5_BLOCK_WORDS];
     u64 byte_count;
 };
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 void chip_version(void);
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -105,9 +105,32 @@ static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
-#else
-extern int disable_deudma;
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
+
+void set_md5_algo_status(unsigned int md5_algo, int cmd)
+{
+    md5_algo_status = cmd;
+}
+
+int read_md5_algo_status(void)
+{
+    int status;
+    unsigned long flag;
+    CRTCL_SECT_START;
+    status = md5_algo_status;
+    CRTCL_SECT_END;
+    return status;
+}
+
+void md5_init_registers(void)
+{
+    volatile struct deu_hash_t *hashs = (struct deu_hash_t *) HASH_START;
+
+    hashs->controlr.ENDI = 0;
+    hashs->controlr.SM = 1;
+    hashs->controlr.ALGO = 1;    // 1 = md5  0 = sha1
+    hashs->controlr.INIT = 1;    // Initialize the hash operation by writing a '1' to the INIT bit.
+
+}
 
 /*! \fn static u32 endian_swap(u32 input)
  *  \ingroup IFX_MD5_FUNCTIONS
@@ -127,16 +150,26 @@ static u32 endian_swap(u32 input)
  *  \param hash current hash value  
  *  \param in 64-byte block of input  
 */                                 
-static void md5_transform(u32 *hash, u32 const *in)
+static void md5_transform(struct md5_ctx *mctx, u32 *hash, u32 const *in)
 {
-        int i;
+    int i;
     volatile struct deu_hash_t *hashs = (struct deu_hash_t *) HASH_START;
-    u32 flag;
+    unsigned long flag;
 
     CRTCL_SECT_START;
+    set_md5_algo_status(MD5_STATUS, CRYPTO_STARTED);
+    powerup_deu(MD5_INIT);
+
+    if (mctx->started) { 
+        hashs->D1R = endian_swap(*((u32 *) hash + 0));
+    	hashs->D2R = endian_swap(*((u32 *) hash + 1));
+        hashs->D3R = endian_swap(*((u32 *) hash + 2));
+        hashs->D4R = endian_swap(*((u32 *) hash + 3));
+    }
 
     for (i = 0; i < 16; i++) {
         hashs->MR = endian_swap(in[i]);
+//	printk("in[%d]: %08x\n", i, endian_swap(in[i]));
     };
 
     //wait for processing
@@ -144,6 +177,15 @@ static void md5_transform(u32 *hash, u32 const *in)
         // this will not take long
     }
 
+    *((u32 *) hash + 0) = endian_swap (hashs->D1R);
+    *((u32 *) hash + 1) = endian_swap (hashs->D2R);
+    *((u32 *) hash + 2) = endian_swap (hashs->D3R);
+    *((u32 *) hash + 3) = endian_swap (hashs->D4R);
+
+    mctx->started = 1; 
+
+    set_md5_algo_status(MD5_STATUS, CRYPTO_IDLE);
+    powerdown_deu(MD5_INIT);
     CRTCL_SECT_END;
 }
 
@@ -155,7 +197,7 @@ static void md5_transform(u32 *hash, u32 const *in)
 static inline void md5_transform_helper(struct md5_ctx *ctx)
 {
     //le32_to_cpu_array(ctx->block, sizeof(ctx->block) / sizeof(u32));
-    md5_transform(ctx->hash, ctx->block);
+    md5_transform(ctx, ctx->hash, ctx->block);
 }
 
 /*! \fn static void md5_init(struct crypto_tfm *tfm)
@@ -163,19 +205,14 @@ static inline void md5_transform_helper(struct md5_ctx *ctx)
  *  \brief initialize md5 hardware   
  *  \param tfm linux crypto algo transform  
 */                                 
-static void md5_init(struct crypto_tfm *tfm)
+static int md5_init(struct shash_desc *desc)
 {
-    struct md5_ctx *mctx = crypto_tfm_ctx(tfm);
-    volatile struct deu_hash_t *hash = (struct deu_hash_t *) HASH_START;
+    struct md5_ctx *mctx = shash_desc_ctx(desc);
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    powerup_deu(MD5_INIT);
-#endif
-    hash->controlr.SM = 1;
-    hash->controlr.ALGO = 1;    // 1 = md5  0 = sha1
-    hash->controlr.INIT = 1;    // Initialize the hash operation by writing a '1' to the INIT bit.
-
+    md5_init_registers();
     mctx->byte_count = 0;
+    mctx->started = 0;
+    return 0;
 }
 
 /*! \fn static void md5_update(struct crypto_tfm *tfm, const u8 *data, unsigned int len)
@@ -185,9 +222,9 @@ static void md5_init(struct crypto_tfm *tfm)
  *  \param data input data  
  *  \param len size of input data  
 */                                 
-static void md5_update(struct crypto_tfm *tfm, const u8 *data, unsigned int len)
+static int md5_update(struct shash_desc *desc, const u8 *data, unsigned int len)
 {
-    struct md5_ctx *mctx = crypto_tfm_ctx(tfm);
+    struct md5_ctx *mctx = shash_desc_ctx(desc);
     const u32 avail = sizeof(mctx->block) - (mctx->byte_count & 0x3f);
 
     mctx->byte_count += len;
@@ -195,7 +232,7 @@ static void md5_update(struct crypto_tfm *tfm, const u8 *data, unsigned int len)
     if (avail > len) {
         memcpy((char *)mctx->block + (sizeof(mctx->block) - avail),
                data, len);
-        return;
+        return 0;
     }
 
     memcpy((char *)mctx->block + (sizeof(mctx->block) - avail),
@@ -213,6 +250,7 @@ static void md5_update(struct crypto_tfm *tfm, const u8 *data, unsigned int len)
     }
 
     memcpy(mctx->block, data, len);
+    return 0;
 }
 
 /*! \fn static void md5_final(struct crypto_tfm *tfm, u8 *out)
@@ -221,14 +259,14 @@ static void md5_update(struct crypto_tfm *tfm, const u8 *data, unsigned int len)
  *  \param tfm linux crypto algo transform  
  *  \param out final md5 output value  
 */                                 
-static void md5_final(struct crypto_tfm *tfm, u8 *out)
+static int md5_final(struct shash_desc *desc, u8 *out)
 {
-    struct md5_ctx *mctx = crypto_tfm_ctx(tfm);
+    struct md5_ctx *mctx = shash_desc_ctx(desc);
     const unsigned int offset = mctx->byte_count & 0x3f;
     char *p = (char *)mctx->block + offset;
     int padding = 56 - (offset + 1);
     volatile struct deu_hash_t *hashs = (struct deu_hash_t *) HASH_START;
-    u32 flag;
+    unsigned long flag;
 
     *p++ = 0x80;
     if (padding < 0) {
@@ -247,7 +285,7 @@ static void md5_final(struct crypto_tfm *tfm, u8 *out)
                       sizeof(u64)) / sizeof(u32));
 #endif
 
-    md5_transform(mctx->hash, mctx->block);                                                 
+    md5_transform(mctx, mctx->hash, mctx->block);                                                 
 
     CRTCL_SECT_START;
 
@@ -260,29 +298,39 @@ static void md5_final(struct crypto_tfm *tfm, u8 *out)
 
     // Wipe context
     memset(mctx, 0, sizeof(*mctx));
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    powerdown_deu(MD5_INIT);
-#endif
 
+    return 0;
 }
 
 /*
  * \brief MD5 function mappings
 */
-static struct crypto_alg ifxdeu_md5_alg = {
-    .cra_name           =   "md5",
-    .cra_driver_name    =   "ifxdeu-md5",
-    .cra_flags          =   CRYPTO_ALG_TYPE_DIGEST,
-    .cra_blocksize          =   MD5_HMAC_BLOCK_SIZE,
-    .cra_ctxsize            =   sizeof(struct md5_ctx),
-    .cra_module         =   THIS_MODULE,
-    .cra_list           =   LIST_HEAD_INIT(ifxdeu_md5_alg.cra_list),
-    .cra_u              =   { .digest = {
-    .dia_digestsize         =   MD5_DIGEST_SIZE,
-    .dia_init               =   md5_init,
-    .dia_update             =   md5_update,
-    .dia_final              =   md5_final } }
+static struct shash_alg ifxdeu_md5_alg = {
+    .digestsize         =       MD5_DIGEST_SIZE,
+    .init               =       md5_init,
+    .update             =       md5_update,
+    .final              =       md5_final,
+    .descsize           =       sizeof(struct md5_ctx),
+    .base               =       {
+                .cra_name       =       "md5",
+                .cra_driver_name=       "ifxdeu-md5",
+                .cra_flags      =       CRYPTO_ALG_TYPE_DIGEST,
+                .cra_blocksize  =       MD5_HMAC_BLOCK_SIZE,
+                .cra_module     =       THIS_MODULE,
+    }
 };
+
+void ifx_md5_toggle_algo(int mode)
+{
+    if (mode) {
+	crypto_unregister_shash(&ifxdeu_md5_alg);
+
+	ifxdeu_md5_alg.base.cra_flags = CRYPTO_ALG_TYPE_DIGEST;
+    }
+    else
+	crypto_register_shash(&ifxdeu_md5_alg);
+}
+
 
 /*! \fn int __init ifxdeu_init_md5 (void)
  *  \ingroup IFX_MD5_FUNCTIONS
@@ -292,19 +340,15 @@ int __init ifxdeu_init_md5 (void)
 {
     int ret = -ENOSYS;
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-#define IFX_DEU_DRV_VERSION         "1.0.1"
+#define IFX_DEU_DRV_VERSION         "2.0.0"
          printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
 
-#if 0
-    deu_dma_init ();
-#endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
-
-    if ((ret = crypto_register_alg(&ifxdeu_md5_alg)))
+    if ((ret = crypto_register_shash(&ifxdeu_md5_alg)))
         goto md5_err;
 
     CRTCL_SECT_INIT;
+
+    set_md5_algo_status(MD5_STATUS, CRYPTO_IDLE);
 
     printk (KERN_NOTICE "IFX DEU MD5 initialized%s.\n", disable_deudma ? "" : " (DMA)");
     return ret;
@@ -321,13 +365,10 @@ md5_err:
                
 void __exit ifxdeu_fini_md5 (void)
 {
-    crypto_unregister_alg (&ifxdeu_md5_alg);
+    crypto_unregister_shash(&ifxdeu_md5_alg);
 
-#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #if defined(CONFIG_CRYPTO_DEV_DMA)
-    ifxdeu_fini_dma();
     printk("DMA has deregistered successfully\n");
 #endif
-#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
 

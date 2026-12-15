@@ -141,7 +141,7 @@
 #  define DEB_ERR(a...) printk(KERN_ERR "[cpmac] " a);
 #endif
 #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_WARNING
-#  define DEB_WARN(a...) printk(KERN_ERR "[cpmac] " a);
+#  define DEB_WARN(a...) printk(KERN_WARNING "[cpmac] " a);
 #endif
 #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_INFO
 #  define DEB_INFO(a...) printk(KERN_ERR "[cpmac] " a);

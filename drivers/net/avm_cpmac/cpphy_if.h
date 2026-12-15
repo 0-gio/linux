@@ -32,9 +32,6 @@ void cpphy_if_isr_end(cpmac_phy_handle_t phy_handle);
 void cpphy_if_isr_tasklet (unsigned long context);
 void cpphy_if_tcb_enqueue(cpphy_cppi_t *cppi, unsigned char priority, cpphy_tcb_t *tcb);
 void cpphy_if_tick (cpmac_phy_handle_t phy_handle);
-void cpphy_if_free_tx_skb(cpmac_priv_t   *cpmac_priv,
-                          struct sk_buff *skb,
-                          unsigned int    status);
 void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           struct sk_buff *skb,
                           unsigned int status);

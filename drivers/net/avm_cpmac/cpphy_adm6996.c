@@ -1442,6 +1442,7 @@ void adm_adm6996_config_vlan_group(cpphy_mdio_t   *mdio,
      * VID. And it follows, that just one VID needs to be in     *
     \* the vidgroup.                                             */
     group = (vid >> switch_config->adm_bitshift) & 0xf;
+    /*--- switch_config->used_vidgroup_mask |= (1 << group); ---*/
     /*--- switch_config->map_vid_to_port[vid] = port; ---*/
     /*--- DEB_INFOTRC("[%s] Mapping VID %#x (%u) to port %u\n", __FUNCTION__, ---*/ 
                 /*--- vid, vid, switch_config->map_vid_to_port[vid]); ---*/
@@ -1490,6 +1491,7 @@ static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned c
 
     bitcombination >>= switch_config->adm_bitshift;
     for(vid_group = 0; vid_group < switch_config->max_vid_groups; vid_group++) {
+        /*--- if(   ((switch_config->used_vidgroup_mask & (1 << vid_group)) == 0) ---*/
         if(   (!switch_config->vidgroup[vid_group].used)
            && (   (switch_config->adm_bitshift >= 2)
                || ((vid_group & (0x3 >> switch_config->adm_bitshift)) == bitcombination))) {
@@ -1500,6 +1502,7 @@ static unsigned short cpphy_adm6996_get_vid_group(cpphy_mdio_t *mdio, unsigned c
         DEB_ERR("[%s] Error! No free VLAN groups! Using 0 anyway!\n", __FUNCTION__);
         vid_group = 0;
     }
+    /*--- switch_config->used_vidgroup_mask |= (1 << vid_group); ---*/
     switch_config->vidgroup[vid_group].used = 1;
     return vid_group;
 }

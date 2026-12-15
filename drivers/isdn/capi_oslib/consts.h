@@ -18,12 +18,9 @@
 #define USE_THREAD
 #else
 /*--- Realtime-Workqueues sind deutlich performanter als Kernelthreads! ---*/
-#if defined(CONFIG_SMP) 
 #define USE_WORKQUEUES
-#else
-#define USE_TASKLETS
 #endif
-#endif
+/*--- #define USE_TASKLETS ---*/
 
 
 #endif /*--- #ifndef _consts_h_ ---*/

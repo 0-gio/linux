@@ -9,7 +9,7 @@
 struct _ApplData *ApplData = NULL;
 unsigned int MaxApplData   = 0;             /* Array, große bei Treiber Init gesetzt   */
 unsigned int Karte;                         /* CAPI_INDEX                              */
-static DEFINE_SPINLOCK(ApplData_Sema);
+struct semaphore Register_Release_Sema;     /* Semaphore für Register/Release Operation*/
 /*--- NU_SEMAPHORE S_ToLink; ---*/                      /* Semaphore zum Senden auf Linkinterface  */
 
 void (*Stack_Register)(void *adata, unsigned int Mapper); /*  Callback Register im Stack       */
@@ -21,16 +21,12 @@ void (*Stack_Shutdown)(void);               /* Callback in Stack (E1_Exit)      
 unsigned int Appl_Find_ApplId(enum _capi_source CapiSource, unsigned int ApplId) {
     unsigned int Count;
     struct _ApplData *A;
-    spin_lock_bh(&ApplData_Sema);
     A = &ApplData[0];
     for(Count = 0 ; Count < MaxApplData ; Count++) {
-        if(A->InUse == _entry_in_use_ && A->ApplId == ApplId && A->CapiSource == CapiSource) {
-            spin_unlock_bh(&ApplData_Sema);
+        if(A->InUse == _entry_in_use_ && A->ApplId == ApplId && A->CapiSource == CapiSource)
             return Count + 1;
-        }
         A++;
     }
-    spin_unlock_bh(&ApplData_Sema);
     return 0;
 }
 
@@ -38,15 +34,10 @@ unsigned int Appl_Find_ApplId(enum _capi_source CapiSource, unsigned int ApplId)
 \*-------------------------------------------------------------------------------------*/
 unsigned int Appl_Find_EmptyApplId(void) {
     unsigned int Count;
-    spin_lock_bh(&ApplData_Sema);
     for(Count = 0 ; Count < MaxApplData ; Count++) {
-        if(ApplData[Count].InUse == _entry_not_used_) {
-            ApplData[Count].InUse = _entry_register_pending;
-            spin_unlock_bh(&ApplData_Sema);
+        if(ApplData[Count].InUse == _entry_not_used_)
             return Count + 1;
-        }
     }
-    spin_unlock_bh(&ApplData_Sema);
     return 0;
 }
 

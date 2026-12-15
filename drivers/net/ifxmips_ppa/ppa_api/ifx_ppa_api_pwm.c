@@ -39,8 +39,8 @@
 #include <asm/time.h>
 
 //PMCU specific Head File
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_pmcu.h>
+#include <ifx_types.h>
+#include <ifx_pmcu.h>
 
 //PPA Specific Head File
 #include <net/ifx_ppa_api.h>
@@ -49,6 +49,16 @@
 #include "ifx_ppa_api_pwm_logic.h"
 
 
+
+/* define dependency list;  state D0D3 means don't care */
+/* static declaration is necessary to let gcc accept this static initialisation. */
+static IFX_PMCU_MODULE_DEP_t depList=
+{
+    1,
+    {
+        {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3}
+    }
+};
 
 /*!
  \brief the callback function by pmcu to request PPA Power Mangement to change to new state
@@ -138,7 +148,7 @@ void ifx_ppa_pwm_activate_module(void)
 */
 void ifx_ppa_pwm_deactivate_module(void)
 {
-    if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D3 && ppa_pwm_post_set_current_state(IFX_PMCU_STATE_D3, 0) == IFX_SUCCESS )
+    if ( ppa_pwm_get_current_status(0) != IFX_PMCU_STATE_D3 && ppa_pwm_pre_set_current_state(IFX_PMCU_STATE_D3, 0) == IFX_SUCCESS )
         ifx_pmcu_state_req(IFX_PMCU_MODULE_PPE, 0, IFX_PMCU_STATE_D3);
 }
 
@@ -156,7 +166,7 @@ void ifx_ppa_pwm_init(void)
 
     pmcuRegister.pmcuModule     = IFX_PMCU_MODULE_PPE;
     pmcuRegister.pmcuModuleNr   = 0;
-    pmcuRegister.pmcuModuleDep  = NULL;
+    pmcuRegister.pmcuModuleDep  = &depList;
 
     /* Register callback function for PMCU*/
     pmcuRegister.pre                    = ifx_ppa_pwm_prechange;
