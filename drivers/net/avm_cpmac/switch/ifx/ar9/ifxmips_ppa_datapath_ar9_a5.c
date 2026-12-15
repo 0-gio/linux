@@ -300,7 +300,6 @@ MODULE_PARM_DESC(wanqos_en, "WAN QoS support, 1 - enabled, 0 - disabled.");
 
 #else // defined(CONFIG_AVMNET_DEBUG) 
 
-#define CONFIG_AVMNET_DEBUG                            0
 
 #define ENABLE_ASSERT                           0
 

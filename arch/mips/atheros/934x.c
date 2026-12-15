@@ -388,15 +388,26 @@ int ath_platform_init(void)
         case 190:
         case 201:
         case 194:
+        case 207:
             /*--- printk(KERN_ERR "{%s} HWRevision %d\n", __func__, HWRevision); ---*/
             ath_reg_wr(0x18116c40, 0x633c8166);
             ath_reg_wr(0x18116c44, 0x10000000);     /*--- AR_PHY_PMU2 ---*/
-            ath_reg_wr(0x18116cc0, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
-            ath_reg_wr(0x18116d00, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
+
             break;
         default:
             break;
     }
+
+#if !defined(CONFIG_PCI)
+    printk("[%s] disable PCIe\n", __func__);
+    ath_reg_wr(ATH_PCIE_PHY_REG1,    0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
+    ath_reg_wr(ATH_PCIE_EP_PHY_REG1, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
+
+	ath_reg_wr_nf(ATH_PLL_BASE + PCIE_PLL_CONFIG_OFFSET,
+		PCIE_PLL_CONFIG_REFDIV_SET(1) |
+		PCIE_PLL_CONFIG_BYPASS_SET(1) |
+		PCIE_PLL_CONFIG_PLLPWD_SET(1));
+#endif
 
 	return 0;
 }

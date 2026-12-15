@@ -72,6 +72,7 @@ static int read_rmon_all_show(struct seq_file *seq, void *data);
 static int read_rmon_all_open(struct inode *inode, struct file *file);
 static int mac_table_show(struct seq_file *seq, void *data);
 static int mac_table_open(struct inode *inode, struct file *file);
+static ssize_t proc_mac_table_write(struct file *filp, const char __user *buff, size_t len, loff_t *offset);
 
 static int proc_mirror_show(struct seq_file *seq, void *data);
 static int proc_mirror_open(struct inode *inode, struct file *file);
@@ -85,6 +86,7 @@ static const struct file_operations mac_table_fops =
 #endif
    .open    = mac_table_open,
    .read    = seq_read,
+   .write   = proc_mac_table_write,
    .llseek  = seq_lseek,
    .release = seq_release,
 };
@@ -679,11 +681,13 @@ void avmnet_swi_7port_disable_learning(avmnet_module_t *this) {
             }
         }
 
-        AVMNET_INFOTRC("[%s] setup learning limit = 0 for CPU-Port \n", __func__);
-        ifx_ethsw_ll_DirectAccessWrite(NULL,
-                                       (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * 6)),
+        AVMNET_INFOTRC("[%s] setup learning limit = 0 for CPU-Port and virtual (DSL) Ports \n", __func__);
+        for (i = 6; i < 12; i++){
+        	ifx_ethsw_ll_DirectAccessWrite(NULL,
+                                       (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * i)),
                                         VR9_PCE_PCTRL_1_LRNLIM_SHIFT,
                                         VR9_PCE_PCTRL_1_LRNLIM_SIZE, 0);
+        }
 
         AVMNET_INFOTRC("[%s] Configuring CPU-port to receive all unknown unicast frames \n", __func__);
         /*--- unicast ---*/
@@ -1303,6 +1307,83 @@ static int read_rmon_all_open(struct inode *inode, struct file *file)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+static ssize_t proc_mac_table_write(struct file *filp, const char __user *buff,
+                                    size_t len, loff_t *offset __attribute__ ((unused)) )
+{
+    char mybuff[128];
+    struct seq_file *seq;
+    avmnet_module_t *this;
+    int mac, reg, value;
+    int status;
+    struct avmnet_swi_7port_context *ctx;
+
+    if(len >= 128){
+        return -ENOMEM;
+    }
+
+    seq = (struct seq_file *) filp->private_data;
+    this = (avmnet_module_t *) seq->private;
+    ctx = (struct avmnet_swi_7port_context *) this->priv;
+
+    copy_from_user(&mybuff[0], buff, len);
+    mybuff[len] = 0;
+
+    status = len;
+
+    if(sscanf(mybuff, "read_pctrl %i", &mac) == 1){
+
+    	if (mac < 0 || mac > 11 ){
+    		status = -EINVAL;
+    	} else {
+    		unsigned int i;
+    		for (i = 0; i < 3; i++){
+    			ifx_ethsw_ll_DirectAccessRead(NULL, (0x480 + i + (0xA * mac)), 0, 16, &value);
+    			printk(KERN_ERR "[mac=%d reg=%d] = %#x\n", mac, i, value);
+    		}
+    	}
+
+    }
+    else if(sscanf(mybuff, "write_pctrl %i %i %i", &mac, &reg, &value) == 3){
+
+    	if ( ( mac < 0 ) || ( mac > 11 ) || (reg < 0 ) || (reg > 2)){
+    		status = -EINVAL;
+    	} else {
+    		ifx_ethsw_ll_DirectAccessWrite(NULL, (0x480 + reg + (0xA * mac)), 0, 16, value);
+    		printk(KERN_ERR "[write_ctl mac=%d, reg=%d] = %#x\n", mac, reg, value);
+    	}
+
+    }
+    else if(strncmp(mybuff, "reset_table", 11 ) == 0) {
+    	avmnet_swi_7port_disable_learning(avmnet_hw_config_entry->config);
+
+    }
+    else if(strncmp(mybuff, "flush_table", 11 ) == 0) {
+        ifx_ethsw_ll_DirectAccessWrite(NULL,
+                                       VR9_PCE_GCTRL_0_MTFL_OFFSET,
+                                       VR9_PCE_GCTRL_0_MTFL_SHIFT,
+                                       VR9_PCE_GCTRL_0_MTFL_SIZE,
+                                       1);
+    }
+    else if(strncmp(mybuff, "setup_non_ethernet", 18) == 0) {
+        setup_non_ethernet_deault_port();
+
+    } else {
+        status = -EINVAL;
+    }
+
+    if(status == -EINVAL){
+        printk(KERN_ERR "[%s] Usage:\n", __func__);
+        printk(KERN_ERR "[%s]     read_pctrl <mac> \n", __func__);
+        printk(KERN_ERR "[%s]     write_pctrl <mac> <reg> <value>\n", __func__);
+        printk(KERN_ERR "[%s]     flush_table \n", __func__);
+        printk(KERN_ERR "[%s]     setup_non_ethernet \n", __func__);
+        printk(KERN_ERR "[%s]     reset_table \n", __func__);
+    }
+
+    return status;
+}
+
+
 
 static int mac_table_show(struct seq_file *seq, void *data __attribute__ ((unused)) )
 {

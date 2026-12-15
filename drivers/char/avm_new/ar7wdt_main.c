@@ -41,6 +41,7 @@
 #include <linux/mm.h>
 #include <linux/vmstat.h>
 
+static void AVM_WATCHDOG_check_all_triggered(void);
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -491,6 +492,7 @@ int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len
     ar7wdt_data.appl[handle].pagefaults  = get_act_pagefaults();
     /*--- timer neu aufsetzen ---*/
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER | AVM_WATCHDOG_SET_TIMER, handle);
+    AVM_WATCHDOG_check_all_triggered();
 
 #if defined(WATCHDOG_LIST_TASK_STATISTIC)
     show_task_statistic();
@@ -746,9 +748,8 @@ static struct task_struct *watchdog_task_list(int notrigger_handle) {
     saved_printk = printk;
     set_printk(__printk); /*--- folgende Ausgaben sofort ausgeben: ---*/
     /*--- printk("utime_sum: %lld unorm %d\n", utime_sum, unorm); ---*/
-    printk(KERN_EMERG "[%lu][%x]AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s pgfault %lu)\n", 
+    printk(KERN_EMERG "[%lu]AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s pgfault %lu)\n", 
                                     jiffies,
-                                    smp_processor_id(),
                                     notrigger_handle + 1, ar7wdt_data.appl[notrigger_handle].Name, 
                                     current->comm,
                                     current->signal->cmaj_flt
@@ -868,11 +869,7 @@ int AVM_WATCHDOG_reboot(int handle) {
         return -EINVAL; /*--- inval argument ---*/
     }
     if(ar7wdt_data.states & (1 << handle)) {
-        struct task_struct *hungtask;
-        if(!ar7wdt_no_reboot) {
-            ar7wdt_hw_trigger();
-        }
-        hungtask = watchdog_task_list(handle);
+        struct task_struct *hungtask = watchdog_task_list(handle);
 #ifdef CONFIG_SCHEDSTATS
         if (ar7wdt_no_reboot == 1) {
 #if KERNEL_VERSION(2, 6, 19) >= LINUX_VERSION_CODE
@@ -935,7 +932,6 @@ int AVM_WATCHDOG_reboot(int handle) {
                 } 
             }
 #endif       
-            AVM_WATCHDOG_deinit();
             init_timer(&PanicTimer);
             PanicTimer.data     = (unsigned long)hungtask;
             PanicTimer.function = panic_function;
@@ -948,6 +944,32 @@ int AVM_WATCHDOG_reboot(int handle) {
     return 0;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void AVM_WATCHDOG_check_all_triggered(void) {
+    int i;
+    unsigned int mask    = 0;
+    unsigned int trigger = 0;
+    unsigned long flags;
+
+    spin_lock_irqsave(&ar7_wdt_lock, flags);
+    for( i = 0 ; i < MAX_WDT_APPLS ; i++) {
+        if(ar7wdt_data.mask & (1 << i)) {
+            mask |= 1 << i;
+            if(ar7wdt_data.triggered & (1 << i)) {
+                trigger |= 1 << i;
+            }
+        }
+    }
+    if(mask == trigger) {
+        ar7wdt_data.triggered = 0;
+        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+        ar7wdt_hw_trigger();
+    } else {
+        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+        DBG(KERN_INFO "%s(): not triggered mask 0x%x\n", __func__, mask ^ trigger);
+    }
+}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void AVM_WATCHDOG_timer_handler_action(unsigned int handle) {
