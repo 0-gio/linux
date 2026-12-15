@@ -387,6 +387,14 @@ config MTD_PLATRAM
 
 	  This selection automatically selects the map_ram driver.
 
+config MTD_PLATNOR
+	tristate "Map driver for platform device NOR (mtd-nor)"
+	help
+	  Map driver for NOR areas described via the platform device
+	  system.
+
+	  This selection automatically selects the map_nor driver.
+
 config MTD_VMU
 	tristate "Map driver for Dreamcast VMU"
 	depends on MAPLE
@@ -423,5 +431,10 @@ config MTD_LATCH_ADDR
           and have the upper address lines set by a board specific code.
 
           If compiled as a module, it will be called latch-addr-flash.
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/mtd/maps/Kconfig.ifx"
+endif
 
 endmenu
