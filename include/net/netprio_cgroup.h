@@ -63,7 +63,7 @@ static inline u32 task_netprioidx(struct task_struct *p)
 
 #else /* !CONFIG_NETPRIO_CGROUP */
 
-static inline u32 task_netprioidx(struct task_struct *p __maybe_unused)
+static inline u32 task_netprioidx(struct task_struct *p)
 {
 	return 0;
 }

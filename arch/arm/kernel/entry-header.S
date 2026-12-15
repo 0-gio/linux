@@ -126,8 +126,8 @@
 	.endm
 
 	.macro	get_thread_info, rd
-	mov	\rd, sp, lsr #THREAD_SIZE_SHIFT
-	mov	\rd, \rd, lsl #THREAD_SIZE_SHIFT
+	mov	\rd, sp, lsr #13
+	mov	\rd, \rd, lsl #13
 	.endm
 
 	@

@@ -377,9 +377,8 @@ static inline unsigned int dquot_generic_flag(unsigned int flags, int type)
 extern void quota_send_warning(struct kqid qid, dev_t dev,
 			       const char warntype);
 #else
-static inline void quota_send_warning(struct kqid qid __maybe_unused,
-				      dev_t dev __maybe_unused,
-				      const char warntype __maybe_unused)
+static inline void quota_send_warning(struct kqid qid, dev_t dev,
+				      const char warntype)
 {
 	return;
 }

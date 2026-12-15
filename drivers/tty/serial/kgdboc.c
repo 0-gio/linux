@@ -179,10 +179,8 @@ static int configure_kgdboc(void)
 		goto do_register;
 
 	p = tty_find_polling_driver(cptr, &tty_line);
-	if (!p) {
-		printk(KERN_ERR "kgdboc: no valid polling driver\n");
+	if (!p)
 		goto noconfig;
-	}
 
 	cons = console_drivers;
 	while (cons) {
@@ -200,10 +198,8 @@ static int configure_kgdboc(void)
 
 do_register:
 	err = kgdb_register_io_module(&kgdboc_io_ops);
-	if (err) {
-		printk(KERN_ERR "kgdboc: register io failed\n");
+	if (err)
 		goto noconfig;
-	}
 
 	err = kgdb_register_nmi_console();
 	if (err)

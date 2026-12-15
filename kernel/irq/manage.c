@@ -7,12 +7,6 @@
  * This file contains driver APIs to the irq subsystem.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #define pr_fmt(fmt) "genirq: " fmt
 
 #include <linux/irq.h>
@@ -26,10 +20,6 @@
 #include <linux/task_work.h>
 
 #include "internals.h"
-
-#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
-#include <asm/mach-fusiv/vx185_int.h>
-#endif
 
 #ifdef CONFIG_IRQ_FORCED_THREADING
 __read_mostly bool force_irqthreads;
@@ -1350,19 +1340,6 @@ void free_irq(unsigned int irq, void *dev_id)
 
 	chip_bus_lock(desc);
 	kfree(__free_irq(irq, dev_id));
-#if defined (CONFIG_FUSIV_VX185) && defined(CONFIG_CPU_MIPSR2_IRQ_VI)
-        if(cpu_has_vint) {
-            struct irq_desc *idesc;
-            struct irq_data *idata;
-
-            idesc = irq_to_desc(((fusiv_irq_params_t *) dev_id)->ipc_src );
-            idata = irq_desc_get_irq_data(idesc);
-            if(dev_id != NULL)
-                shutdown_ipc_src(idata);
-            else
-                printk(KERN_ERR "%s: ERROR unable to free ipc source...\n", __FUNCTION__);
-    }
-#endif /* CONFIG_FUSIV_VX185 && CONFIG_CPU_MIPSR2_IRQ_VI */
 	chip_bus_sync_unlock(desc);
 }
 EXPORT_SYMBOL(free_irq);
@@ -1476,18 +1453,6 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler,
 		enable_irq(irq);
 	}
 #endif
-#if defined(CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
-            if(cpu_has_vint) {
-                struct irq_desc *idesc;
-                struct irq_data *idata;
-
-                printk("\nThe devId registered is %s ipc_src: %d \n",devname, ((fusiv_irq_params_t *) dev_id)->ipc_src);
-                idesc = irq_to_desc(((fusiv_irq_params_t *) dev_id)->ipc_src );
-                idata = irq_desc_get_irq_data(idesc);
-                if (!retval)
-                    startup_ipc_src(idata);
-            }
-#endif /* CONFIG_FUSIV_VX185 && CONFIG_CPU_MIPSR2_IRQ_VI */
 	return retval;
 }
 EXPORT_SYMBOL(request_threaded_irq);
@@ -1528,19 +1493,6 @@ int request_any_context_irq(unsigned int irq, irq_handler_t handler,
 	return !ret ? IRQC_IS_HARDIRQ : ret;
 }
 EXPORT_SYMBOL_GPL(request_any_context_irq);
-
-void irq_set_pending(unsigned int irq)
-{       
-	struct irq_desc *desc = irq_to_desc(irq);
-	unsigned long flags;
-
-	if (desc) {
-		raw_spin_lock_irqsave(&desc->lock, flags);
-		desc->istate |= IRQS_PENDING;
-		raw_spin_unlock_irqrestore(&desc->lock, flags);
-	}
-}
-EXPORT_SYMBOL_GPL(irq_set_pending);
 
 void enable_percpu_irq(unsigned int irq, unsigned int type)
 {

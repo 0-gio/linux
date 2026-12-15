@@ -4,8 +4,6 @@
 #include <linux/err.h>
 #include <linux/sched.h>
 
-#define LINUX_KTHREAD_WITH_PRIO
-
 __printf(4, 5)
 struct task_struct *kthread_create_on_node(int (*threadfn)(void *data),
 					   void *data,
@@ -38,12 +36,6 @@ struct task_struct *kthread_create_on_cpu(int (*threadfn)(void *data),
 		wake_up_process(__k);					   \
 	__k;								   \
 })
-
-struct task_struct *kthread_create_with_prio(int (*threadfn)(void *data),
-                                             void *data,
-                                             const char namefmt[],
-                                             int sched_policy,
-                                             int sched_priority);
 
 void kthread_bind(struct task_struct *k, unsigned int cpu);
 int kthread_stop(struct task_struct *k);

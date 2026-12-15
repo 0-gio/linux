@@ -29,12 +29,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
- 
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
@@ -51,20 +45,6 @@
 #include <linux/leds.h>
 #include <linux/io.h>
 #include <linux/mtd/partitions.h>
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-#include <fusiv_nand.h>
-#include <vx185_scu.h>
-#if defined(CONFIG_FUSIV_VX185)
-extern unsigned int reset_reg_val;
-#endif
-#endif
-
-// AVM/TKL: check if mtd has been switched into panic mode
-static int panic_nand_write(struct mtd_info *mtd, loff_t to, size_t len,
-                size_t *retlen, const uint8_t *buf);
-static void panic_nand_wait(struct mtd_info *mtd, struct nand_chip *chip,
-                unsigned long timeo);
-#define IS_PANIC_MODE(mtd) (unlikely((mtd)->_write == panic_nand_write))
 
 /* Define default oob placement schemes for large and small page devices */
 static struct nand_ecclayout nand_oob_8 = {
@@ -151,12 +131,6 @@ static int check_offs_len(struct mtd_info *mtd,
 static void nand_release_device(struct mtd_info *mtd)
 {
 	struct nand_chip *chip = mtd->priv;
-
-	if(IS_PANIC_MODE(mtd)){
-	    chip->controller->active = NULL;
-	    chip->state = FL_READY;
-	    return;
-	}
 
 	/* Release the controller and the chip */
 	spin_lock(&chip->controller->lock);
@@ -378,7 +352,7 @@ static int nand_block_bad(struct mtd_info *mtd, loff_t ofs, int getchip)
 static int nand_default_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
 	struct nand_chip *chip = mtd->priv;
-	uint8_t buf[2] = { 2, 2 }; // hbl: 2 == user bad marked (kernel, urlader nimmt die 1)
+	uint8_t buf[2] = { 0, 0 };
 	int block, res, ret = 0, i = 0;
 	int write_oob = !(chip->bbt_options & NAND_BBT_NO_OOB_BBM);
 
@@ -462,11 +436,7 @@ static int nand_check_wp(struct mtd_info *mtd)
 
 	/* Check the WP bit */
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-	return (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_WP) ? 0 : 1;
-#else
 	return (chip->read_byte(mtd) & NAND_STATUS_WP) ? 0 : 1;
-#endif
 }
 
 /**
@@ -520,7 +490,7 @@ void nand_wait_ready(struct mtd_info *mtd)
 	unsigned long timeo = jiffies + msecs_to_jiffies(20);
 
 	/* 400ms timeout */
-	if (in_interrupt() || oops_in_progress || IS_PANIC_MODE(mtd))
+	if (in_interrupt() || oops_in_progress)
 		return panic_nand_wait_ready(mtd, 400);
 
 	led_trigger_event(nand_led_trigger, LED_FULL);
@@ -661,11 +631,6 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 	chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
 
 	if (column != -1 || page_addr != -1) {
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-			chip->cmd_ctrl(mtd, column | (page_addr << chip->page_shift),
-			       NAND_NCE | NAND_ALE);
-
-#else
 		int ctrl = NAND_CTRL_CHANGE | NAND_NCE | NAND_ALE;
 
 		/* Serially input address */
@@ -686,7 +651,6 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 				chip->cmd_ctrl(mtd, page_addr >> 16,
 					       NAND_NCE | NAND_ALE);
 		}
-#endif
 	}
 	chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
 
@@ -713,11 +677,8 @@ static void nand_command_lp(struct mtd_info *mtd, unsigned int command,
 			       NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
 		chip->cmd_ctrl(mtd, NAND_CMD_NONE,
 			       NAND_NCE | NAND_CTRL_CHANGE);
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-		while (!(fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY));
-#else
-		while (!(chip->read_byte(mtd) & NAND_STATUS_READY)) ;
-#endif
+		while (!(chip->read_byte(mtd) & NAND_STATUS_READY))
+				;
 		return;
 
 	case NAND_CMD_RNDOUT:
@@ -785,18 +746,6 @@ nand_get_device(struct mtd_info *mtd, int new_state)
 	spinlock_t *lock = &chip->controller->lock;
 	wait_queue_head_t *wq = &chip->controller->wq;
 	DECLARE_WAITQUEUE(wait, current);
-
-	// AVM/TKL: use non-blocking override when mtd is in panic mode
-	if(IS_PANIC_MODE(mtd)){
-
-	    /* Wait for the device to get ready */
-	    panic_nand_wait(mtd, chip, 400);
-
-	    chip->controller->active = chip;
-	    chip->state = new_state;
-	    return 0;
-	}
-
 retry:
 	spin_lock(lock);
 
@@ -843,13 +792,8 @@ static void panic_nand_wait(struct mtd_info *mtd, struct nand_chip *chip,
 			if (chip->dev_ready(mtd))
 				break;
 		} else {
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-		    if (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY)
-		        break;
-#else
 			if (chip->read_byte(mtd) & NAND_STATUS_READY)
 				break;
-#endif
 		}
 		mdelay(1);
 	}
@@ -880,7 +824,7 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
 
-	if (in_interrupt() || oops_in_progress || IS_PANIC_MODE(mtd))
+	if (in_interrupt() || oops_in_progress)
 		panic_nand_wait(mtd, chip, timeo);
 	else {
 		timeo = jiffies + msecs_to_jiffies(timeo);
@@ -889,31 +833,17 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 				if (chip->dev_ready(mtd))
 					break;
 			} else {
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-			    if (fusiv_nfc_readl(NFC_STATUS_0) & NAND_STATUS_READY)
-			        break;
-#else
 				if (chip->read_byte(mtd) & NAND_STATUS_READY)
 					break;
-#endif
 			}
 			cond_resched();
 		}
 	}
 	led_trigger_event(nand_led_trigger, LED_OFF);
 
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-	/* IKANOS: issue status register read command, Read status */
-	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
-	status = fusiv_nfc_readl(NFC_STATUS_0);
-	if (!(status & NAND_STATUS_TRUE_READY))
-		printk(KERN_ERR "nand status is %x \n", status);
-#else
 	status = (int)chip->read_byte(mtd);
-#endif	
 	/* This can happen if in case of timeout or buggy dev_ready */
-        // AVM/TKL: MERGE removed by Ikanos, check why 
-	//WARN_ON(!(status & NAND_STATUS_READY));
+	WARN_ON(!(status & NAND_STATUS_READY));
 	return status;
 }
 
@@ -1718,10 +1648,9 @@ static int nand_write_oob_std(struct mtd_info *mtd, struct nand_chip *chip,
 
 	chip->cmdfunc(mtd, NAND_CMD_SEQIN, mtd->writesize, page);
 	chip->write_buf(mtd, buf, length);
-#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
 	/* Send command to program the OOB data */
 	chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
-#endif
+
 	status = chip->waitfunc(mtd, chip);
 
 	return status & NAND_STATUS_FAIL ? -EIO : 0;
@@ -2203,9 +2132,8 @@ static int nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 	cached = 0;
 
 	if (!cached || !NAND_HAS_CACHEPROG(chip)) {
-#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
+
 		chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
-#endif
 		status = chip->waitfunc(mtd, chip);
 		/*
 		 * See if operation failed and additional status checks are
@@ -2600,11 +2528,7 @@ static void single_erase_cmd(struct mtd_info *mtd, int page)
 {
 	struct nand_chip *chip = mtd->priv;
 	/* Send commands to erase a block */
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-	chip->cmdfunc(mtd, NAND_CMD_ERASE1, 0, page);
-#else
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page);
-#endif
 	chip->cmdfunc(mtd, NAND_CMD_ERASE2, -1, -1);
 }
 
@@ -2670,9 +2594,8 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 	while (len) {
 		/* Check if we have a bad block, we do not erase bad blocks! */
-		if ((instr->priv != 1) &&	/*--- 1 signals force to mtd->erase ---*/
-		    (nand_block_checkbad(mtd, ((loff_t) page) <<
-					 chip->page_shift, 0, allowbbt))) {
+		if (nand_block_checkbad(mtd, ((loff_t) page) <<
+					chip->page_shift, 0, allowbbt)) {
 			pr_warn("%s: attempt to erase a bad block at page 0x%08x\n",
 				    __func__, page);
 			instr->state = MTD_ERASE_FAILED;
@@ -3176,23 +3099,6 @@ static void nand_decode_ext_id(struct mtd_info *mtd, struct nand_chip *chip,
 		extid >>= 2;
 		/* Get buswidth information */
 		*busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
-#if defined(CONFIG_FUSIV_VX185)
-            	if ((reset_reg_val & NAND_RESET_1GB_4KB_MASK)== NAND_RESET_1GB_4KB)
-            	{
-                	mtd->writesize  = NAND_PAGE_SIZE_4KB;
-	                mtd->oobsize    = NAND_OOB_224;
-         	      	mtd->erasesize  = NAND_BLOCKSIZE_512KB;
-               		busw = 0;
-             	}
-#endif  //VX185
-#if defined(CONFIG_FUSIV_VX585)
-    if (id_data[1] == 0xda || id_data[1] == 0xdc)
-    {
-        mtd->oobsize = 112;
-    } else if (id_data[1] == 0xd3) {
-        mtd->oobsize = 224;
-    }
-#endif
 	}
 }
 
@@ -3308,7 +3214,6 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	 */
 	chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
 
-#if !defined(CONFIG_FUSIV_VX185) && !defined(CONFIG_FUSIV_VX585)
 	/* Send the command for reading device ID */
 	chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
 
@@ -3328,15 +3233,7 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	/* Read entire ID string */
 	for (i = 0; i < 8; i++)
 		id_data[i] = chip->read_byte(mtd);
-#else
-	*maf_id = fusiv_nfc_readl(NFC_ID_0) & 0xFF;
-	*dev_id = fusiv_nfc_readl(NFC_ID_2) & 0xFF;
-	id_data[0] = fusiv_nfc_readl(NFC_ID_0) & 0xFF;
-	id_data[1] = fusiv_nfc_readl(NFC_ID_2) & 0xFF;
-	id_data[2] = fusiv_nfc_readl(NFC_ID_4) & 0xFF;
-	id_data[3] = fusiv_nfc_readl(NFC_ID_6) & 0xFF;
-	mdelay(1);
-#endif
+
 	if (id_data[0] != *maf_id || id_data[1] != *dev_id) {
 		pr_info("%s: second ID read did not match "
 			"%02x,%02x against %02x,%02x\n", __func__,
@@ -3396,7 +3293,7 @@ ident_done:
 		if (nand_manuf_ids[maf_idx].id == *maf_id)
 			break;
 	}
-#if !defined(CONFIG_FUSIV_VX585)
+
 	if (chip->options & NAND_BUSWIDTH_AUTO) {
 		WARN_ON(chip->options & NAND_BUSWIDTH_16);
 		chip->options |= busw;
@@ -3414,7 +3311,7 @@ ident_done:
 			   busw ? 16 : 8);
 		return ERR_PTR(-EINVAL);
 	}
-#endif  //VX585_PRESILICON
+
 	nand_decode_bbm_options(mtd, chip, id_data);
 
 	/* Calculate the address shift from the page size */
@@ -3488,12 +3385,6 @@ int nand_scan_ident(struct mtd_info *mtd, int maxchips,
 		chip->select_chip(mtd, i);
 		/* See comment in nand_get_flash_type for reset */
 		chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-		/* Read manufacturer and device IDs */
-		if (nand_maf_id != (fusiv_nfc_readl(NFC_ID_0) & 0xff) ||
-		    nand_dev_id != (fusiv_nfc_readl(NFC_ID_2) & 0xff))
-			break;
-#else
 		/* Send the command for reading device ID */
 		chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
 		/* Read manufacturer and device IDs */
@@ -3502,8 +3393,6 @@ int nand_scan_ident(struct mtd_info *mtd, int maxchips,
 			chip->select_chip(mtd, -1);
 			break;
 		}
-#endif			
-		
 		chip->select_chip(mtd, -1);
 	}
 	if (i > 1)
@@ -3638,12 +3527,10 @@ int nand_scan_tail(struct mtd_info *mtd)
 			chip->ecc.write_oob = nand_write_oob_syndrome;
 
 		if (mtd->writesize >= chip->ecc.size) {
-#if !defined(CONFIG_MACH_FUSIV) // AVM/TKL: MERGE: deactivated by Ikanos, check why
 			if (!chip->ecc.strength) {
 				pr_warn("Driver must set ecc.strength when using hardware ECC\n");
 				BUG();
 			}
-#endif
 			break;
 		}
 		pr_warn("%d byte HW ECC not possible on "
@@ -3891,23 +3778,6 @@ static void __exit nand_base_exit(void)
 {
 	led_trigger_unregister_simple(nand_led_trigger);
 }
-
-/*
- * AVM/TKL
- * nand_base_panic_reinit
- * function can be called to make the NAND base use only functions fit
- * for using during kernel oops or panic.
- * Currently just replace the standard nand_write() function pointer with
- * pointer to panic_nand_write(). Critical sections will have to check if
- * mtd->_write points to panic_nand_write() and act accordingly
- */
-void nand_base_panic_reinit(struct mtd_info *mtd)
-{
-    if(mtd->_write == nand_write){
-        mtd->_write = panic_nand_write;
-    }
-}
-EXPORT_SYMBOL_GPL(nand_base_panic_reinit);
 
 module_init(nand_base_init);
 module_exit(nand_base_exit);

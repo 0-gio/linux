@@ -22,31 +22,17 @@
 #include <linux/sysrq.h>
 #include <linux/init.h>
 #include <linux/nmi.h>
-#include <linux/ar7wdt.h>
-#include <linux/printk.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_TFFS_PANIC_LOG)
-#include <linux/tffs.h>
-#include <asm/mach_avm.h>
-
-int panic_on_oops = 1;
-#else
 int panic_on_oops = CONFIG_PANIC_ON_OOPS_VALUE;
-#endif /* AVM_ENHANCED && CONFIG_TFFS_PANIC_LOG */
-
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
 
-#ifdef CONFIG_AVM_ENHANCED
-int panic_timeout = 5;
-#else
 int panic_timeout;
-#endif
 EXPORT_SYMBOL_GPL(panic_timeout);
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
@@ -87,10 +73,6 @@ void panic(const char *fmt, ...)
 	long i, i_next = 0;
 	int state = 0;
 
-#ifdef CONFIG_AVM_ENHANCED
-    avm_set_reset_status(RS_PANIC);
-    printk_avm_console_bend(0); /*--- force serial output ---*/
-#endif
 	/*
 	 * Disable local interrupts. This will prevent panic_smp_self_stop
 	 * from deadlocking the first cpu that invokes the panic, since

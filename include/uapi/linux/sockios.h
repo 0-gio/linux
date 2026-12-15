@@ -127,10 +127,6 @@
 /* hardware time stamping: parameters in linux/net_tstamp.h */
 #define SIOCSHWTSTAMP   0x89b0
 
-/* applicaton mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
-#define SIOCSET_TC_INDEX	0x89d0
-#define SIOCGET_TC_INDEX	0x89d1
-
 /* Device private ioctl calls */
 
 /*

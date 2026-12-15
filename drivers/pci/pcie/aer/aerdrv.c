@@ -41,8 +41,6 @@ MODULE_AUTHOR(DRIVER_AUTHOR);
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-extern int ifx_pcie_rc_aer_irq_register(struct pci_dev *dev, void *context);
-
 static int aer_probe(struct pcie_device *dev);
 static void aer_remove(struct pcie_device *dev);
 static pci_ers_result_t aer_error_detected(struct pci_dev *dev,
@@ -295,14 +293,6 @@ static void aer_remove(struct pcie_device *dev)
 	}
 }
 
-struct pci_dev *aer_dev_to_pci_dev(void *context)
-{
-	struct pcie_device *dev = (struct pcie_device *)context;
-
-	return dev->port;
-}
-EXPORT_SYMBOL_GPL(aer_dev_to_pci_dev);
-
 /**
  * aer_probe - initialize resources
  * @dev: pointer to the pcie_dev data structure
@@ -329,9 +319,6 @@ static int aer_probe(struct pcie_device *dev)
 		return -ENOMEM;
 	}
 
-#ifdef CONFIG_IFX_PCIE
-	ifx_pcie_rc_aer_irq_register(dev->port, dev);
-#else
 	/* Request IRQ ISR */
 	status = request_irq(dev->irq, aer_irq, IRQF_SHARED, "aerdrv", dev);
 	if (status) {
@@ -339,7 +326,6 @@ static int aer_probe(struct pcie_device *dev)
 		aer_remove(dev);
 		return status;
 	}
-#endif /* CONFIG_IFX_PCIE */
 
 	rpc->isr = 1;
 
