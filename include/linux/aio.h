@@ -5,7 +5,6 @@
 #include <linux/workqueue.h>
 #include <linux/aio_abi.h>
 #include <linux/uio.h>
-#include <linux/rcupdate.h>
 
 #include <asm/atomic.h>
 
@@ -121,9 +120,9 @@ struct kiocb {
 
 	/*
 	 * If the aio_resfd field of the userspace iocb is not zero,
-	 * this is the underlying eventfd context to deliver events to.
+	 * this is the underlying file* to deliver event to.
 	 */
-	struct eventfd_ctx	*ki_eventfd;
+	struct file		*ki_eventfd;
 };
 
 #define is_sync_kiocb(iocb)	((iocb)->ki_key == KIOCB_SYNC_KEY)
@@ -184,7 +183,7 @@ struct kioctx {
 
 	/* This needs improving */
 	unsigned long		user_id;
-	struct hlist_node	list;
+	struct kioctx		*next;
 
 	wait_queue_head_t	wait;
 
@@ -200,8 +199,6 @@ struct kioctx {
 	struct aio_ring_info	ring_info;
 
 	struct delayed_work	wq;
-
-	struct rcu_head		rcu_head;
 };
 
 /* prototypes */
@@ -224,6 +221,8 @@ static inline void exit_aio(struct mm_struct *mm) { }
 #endif /* CONFIG_AIO */
 
 #define io_wait_to_kiocb(wait) container_of(wait, struct kiocb, ki_wait)
+
+#include <linux/aio_abi.h>
 
 static inline struct kiocb *list_kiocb(struct list_head *h)
 {

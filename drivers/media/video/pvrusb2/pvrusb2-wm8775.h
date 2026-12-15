@@ -34,9 +34,9 @@
 
 
 
-#include "pvrusb2-hdw-internal.h"
+#include "pvrusb2-i2c-core.h"
 
-void pvr2_wm8775_subdev_update(struct pvr2_hdw *, struct v4l2_subdev *sd);
+int pvr2_i2c_wm8775_setup(struct pvr2_hdw *,struct pvr2_i2c_client *);
 
 
 #endif /* __PVRUSB2_WM8775_H */

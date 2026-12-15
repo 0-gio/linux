@@ -16,7 +16,6 @@
 #include <linux/slab.h>
 #include <linux/tty.h>
 #include <linux/console.h>
-#include <linux/serial.h>
 #include <linux/usb.h>
 #include <linux/usb/serial.h>
 
@@ -64,7 +63,7 @@ static int usb_console_setup(struct console *co, char *options)
 	char *s;
 	struct usb_serial *serial;
 	struct usb_serial_port *port;
-	int retval;
+	int retval = 0;
 	struct tty_struct *tty = NULL;
 	struct ktermios *termios = NULL, dummy;
 
@@ -117,17 +116,13 @@ static int usb_console_setup(struct console *co, char *options)
 		return -ENODEV;
 	}
 
-	retval = usb_autopm_get_interface(serial->interface);
-	if (retval)
-		goto error_get_interface;
-
-	port = serial->port[co->index - serial->minor];
+	port = serial->port[0];
 	tty_port_tty_set(&port->port, NULL);
 
 	info->port = port;
 
 	++port->port.count;
-	if (!test_bit(ASYNCB_INITIALIZED, &port->port.flags)) {
+	if (port->port.count == 1) {
 		if (serial->type->set_termios) {
 			/*
 			 * allocate a fake tty so the driver can initialize
@@ -155,9 +150,9 @@ static int usb_console_setup(struct console *co, char *options)
 		/* only call the device specific open if this
 		 * is the first time the port is opened */
 		if (serial->type->open)
-			retval = serial->type->open(NULL, port);
+			retval = serial->type->open(NULL, port, NULL);
 		else
-			retval = usb_serial_generic_open(NULL, port);
+			retval = usb_serial_generic_open(NULL, port, NULL);
 
 		if (retval) {
 			err("could not open USB console port");
@@ -173,30 +168,21 @@ static int usb_console_setup(struct console *co, char *options)
 			kfree(termios);
 			kfree(tty);
 		}
-		set_bit(ASYNCB_INITIALIZED, &port->port.flags);
 	}
-	/* Now that any required fake tty operations are completed restore
-	 * the tty port count */
-	--port->port.count;
-	/* The console is special in terms of closing the device so
-	 * indicate this port is now acting as a system console. */
+
 	port->console = 1;
+	retval = 0;
 
-	mutex_unlock(&serial->disc_mutex);
+out:
 	return retval;
-
- free_termios:
+free_termios:
 	kfree(termios);
 	tty_port_tty_set(&port->port, NULL);
- free_tty:
+free_tty:
 	kfree(tty);
- reset_open_count:
+reset_open_count:
 	port->port.count = 0;
-	usb_autopm_put_interface(serial->interface);
- error_get_interface:
-	usb_serial_put(serial);
-	mutex_unlock(&serial->disc_mutex);
-	return retval;
+goto out;
 }
 
 static void usb_console_write(struct console *co,
@@ -216,7 +202,7 @@ static void usb_console_write(struct console *co,
 
 	dbg("%s - port %d, %d byte(s)", __func__, port->number, count);
 
-	if (!port->console) {
+	if (!port->port.count) {
 		dbg("%s - port not opened", __func__);
 		return;
 	}
@@ -255,25 +241,12 @@ static void usb_console_write(struct console *co,
 	}
 }
 
-static struct tty_driver *usb_console_device(struct console *co, int *index)
-{
-	struct tty_driver **p = (struct tty_driver **)co->data;
-
-	if (!*p)
-		return NULL;
-
-	*index = co->index;
-	return *p;
-}
-
 static struct console usbcons = {
 	.name =		"ttyUSB",
 	.write =	usb_console_write,
-	.device =	usb_console_device,
 	.setup =	usb_console_setup,
 	.flags =	CON_PRINTBUFFER,
 	.index =	-1,
-	.data = 	&usb_serial_tty_driver,
 };
 
 void usb_serial_console_disconnect(struct usb_serial *serial)
@@ -312,7 +285,8 @@ void usb_serial_console_exit(void)
 {
 	if (usbcons_info.port) {
 		unregister_console(&usbcons);
-		usbcons_info.port->console = 0;
+		if (usbcons_info.port->port.count)
+			usbcons_info.port->port.count--;
 		usbcons_info.port = NULL;
 	}
 }

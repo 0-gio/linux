@@ -7,6 +7,7 @@
  */
 #include <linux/signal.h>
 #include <linux/sched.h>
+#include <irq.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -18,6 +19,7 @@
 #include <linux/smp.h>
 #include <linux/vt_kern.h>		/* For unblank_screen() */
 #include <linux/module.h>
+#include <linux/avm_profile.h>
 
 #include <asm/branch.h>
 #include <asm/mmu_context.h>
@@ -41,8 +43,9 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	siginfo_t info;
 	int fault;
 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->cp0_epc, 0x1000);
 #if 0
-	printk("Cpu%d[%s:%d:%0*lx:%ld:%0*lx]\n", raw_smp_processor_id(),
+	printk(KERN_INFO "Cpu%d[%s:%d:%0*lx:%ld:%0*lx]\n", raw_smp_processor_id(),
 	       current->comm, current->pid, field, address, write,
 	       field, regs->cp0_epc);
 #endif
@@ -58,17 +61,11 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	 * only copy the information from the master page table,
 	 * nothing more.
 	 */
-#ifdef CONFIG_64BIT
-# define VMALLOC_FAULT_TARGET no_context
-#else
-# define VMALLOC_FAULT_TARGET vmalloc_fault
-#endif
-
 	if (unlikely(address >= VMALLOC_START && address <= VMALLOC_END))
-		goto VMALLOC_FAULT_TARGET;
+		goto vmalloc_fault;
 #ifdef MODULE_START
 	if (unlikely(address >= MODULE_START && address < MODULE_END))
-		goto VMALLOC_FAULT_TARGET;
+		goto vmalloc_fault;
 #endif
 
 	/*
@@ -103,12 +100,14 @@ good_area:
 			goto bad_area;
 	}
 
+survive:
 	/*
 	 * If for any reason at all we couldn't handle the fault,
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
-	fault = handle_mm_fault(mm, vma, address, write ? FAULT_FLAG_WRITE : 0);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+	fault = handle_mm_fault(mm, vma, address, write);
 	if (unlikely(fault & VM_FAULT_ERROR)) {
 		if (fault & VM_FAULT_OOM)
 			goto out_of_memory;
@@ -122,6 +121,8 @@ good_area:
 		tsk->min_flt++;
 
 	up_read(&mm->mmap_sem);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 	return;
 
 /*
@@ -134,10 +135,11 @@ bad_area:
 bad_area_nosemaphore:
 	/* User mode accesses just cause a SIGSEGV */
 	if (user_mode(regs)) {
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->cp0_epc, 0x1002);
 		tsk->thread.cp0_badvaddr = address;
 		tsk->thread.error_code = write;
-#if 0
-		printk("do_page_fault() #2: sending SIGSEGV to %s for "
+#if 1
+		printk(KERN_INFO "do_page_fault() #2: sending SIGSEGV to %s for "
 		       "invalid %s\n%0*lx (epc == %0*lx, ra == %0*lx)\n",
 		       tsk->comm,
 		       write ? "write access to" : "read access from",
@@ -150,13 +152,18 @@ bad_area_nosemaphore:
 		/* info.si_code has been set above */
 		info.si_addr = (void __user *) address;
 		force_sig_info(SIGSEGV, &info, tsk);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1002);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 		return;
 	}
 
 no_context:
 	/* Are we prepared to handle this kernel fault?  */
 	if (fixup_exception(regs)) {
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->cp0_epc, 0x1003);
 		current->thread.cp0_baduaddr = address;
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1003);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 		return;
 	}
 
@@ -172,16 +179,24 @@ no_context:
 	       field,  regs->regs[31]);
 	die("Oops", regs);
 
+/*
+ * We ran out of memory, or some other thing happened to us that made
+ * us unable to handle the page fault gracefully.
+ */
 out_of_memory:
-	/*
-	 * We ran out of memory, call the OOM killer, and return the userspace
-	 * (which will retry the fault, or kill us if we got oom-killed).
-	 */
 	up_read(&mm->mmap_sem);
-	pagefault_out_of_memory();
-	return;
+	if (is_global_init(tsk)) {
+		yield();
+		down_read(&mm->mmap_sem);
+		goto survive;
+	}
+	printk("VM: killing process %s\n", tsk->comm);
+	if (user_mode(regs))
+		do_group_exit(SIGKILL);
+	goto no_context;
 
 do_sigbus:
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->cp0_epc, 0x1004);
 	up_read(&mm->mmap_sem);
 
 	/* Kernel mode? Handle exceptions or die */
@@ -192,8 +207,8 @@ do_sigbus:
 	 * Send a sigbus, regardless of whether we were in kernel
 	 * or user mode.
 	 */
-#if 0
-		printk("do_page_fault() #3: sending SIGBUS to %s for "
+#if 1
+		printk(KERN_INFO "do_page_fault() #3: sending SIGBUS to %s for "
 		       "invalid %s\n%0*lx (epc == %0*lx, ra == %0*lx)\n",
 		       tsk->comm,
 		       write ? "write access to" : "read access from",
@@ -208,8 +223,9 @@ do_sigbus:
 	info.si_addr = (void __user *) address;
 	force_sig_info(SIGBUS, &info, tsk);
 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1004);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 	return;
-#ifndef CONFIG_64BIT
 vmalloc_fault:
 	{
 		/*
@@ -224,6 +240,7 @@ vmalloc_fault:
 		pud_t *pud, *pud_k;
 		pmd_t *pmd, *pmd_k;
 		pte_t *pte_k;
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->cp0_epc, 0x1005);
 
 		pgd = (pgd_t *) pgd_current[raw_smp_processor_id()] + offset;
 		pgd_k = init_mm.pgd + offset;
@@ -246,7 +263,9 @@ vmalloc_fault:
 		pte_k = pte_offset_kernel(pmd_k, address);
 		if (!pte_present(*pte_k))
 			goto no_context;
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1005);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 		return;
 	}
-#endif
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1000);
 }

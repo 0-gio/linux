@@ -21,12 +21,6 @@ struct call_single_data {
 	u16 priv;
 };
 
-/* total number of cpus in this system (may exceed NR_CPUS) */
-extern unsigned int total_cpus;
-
-int smp_call_function_single(int cpuid, void (*func) (void *info), void *info,
-				int wait);
-
 #ifdef CONFIG_SMP
 
 #include <linux/preempt.h>
@@ -38,7 +32,7 @@ int smp_call_function_single(int cpuid, void (*func) (void *info), void *info,
 /*
  * main cross-CPU interfaces, handles INIT, TLB flush, STOP, etc.
  * (defined in asm header):
- */
+ */ 
 
 /*
  * stops all CPUs but the current one:
@@ -70,11 +64,20 @@ extern void smp_cpus_done(unsigned int max_cpus);
  * Call a function on all other processors
  */
 int smp_call_function(void(*func)(void *info), void *info, int wait);
-void smp_call_function_many(const struct cpumask *mask,
-			    void (*func)(void *info), void *info, bool wait);
-
-void __smp_call_function_single(int cpuid, struct call_single_data *data,
+/* Deprecated: use smp_call_function_many() which uses a cpumask ptr. */
+int smp_call_function_mask(cpumask_t mask, void(*func)(void *info), void *info,
 				int wait);
+
+static inline void smp_call_function_many(const struct cpumask *mask,
+					  void (*func)(void *info), void *info,
+					  int wait)
+{
+	smp_call_function_mask(*mask, func, info, wait);
+}
+
+int smp_call_function_single(int cpuid, void (*func) (void *info), void *info,
+				int wait);
+void __smp_call_function_single(int cpuid, struct call_single_data *data);
 
 /*
  * Generic and arch helpers
@@ -113,13 +116,11 @@ extern unsigned int setup_max_cpus;
 
 #else /* !SMP */
 
-static inline void smp_send_stop(void) { }
-
 /*
  *	These macros fold the SMP functionality into a single CPU system
  */
 #define raw_smp_processor_id()			0
-static inline int up_smp_call_function(void (*func)(void *), void *info)
+static inline int up_smp_call_function(void (*func)(void *) __attribute__ ((unused)), void *info __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -132,9 +133,19 @@ static inline int up_smp_call_function(void (*func)(void *), void *info)
 		local_irq_enable();		\
 		0;				\
 	})
-static inline void smp_send_reschedule(int cpu) { }
+static inline void smp_send_reschedule(int cpu __attribute__ ((unused))) { }
 #define num_booting_cpus()			1
 #define smp_prepare_boot_cpu()			do {} while (0)
+#define smp_call_function_single(cpuid, func, info, wait) \
+({ \
+	WARN_ON(cpuid != 0);	\
+	local_irq_disable();	\
+	(func)(info);		\
+	local_irq_enable();	\
+	0;			\
+})
+#define smp_call_function_mask(mask, func, info, wait) \
+			(up_smp_call_function(func, info))
 #define smp_call_function_many(mask, func, info, wait) \
 			(up_smp_call_function(func, info))
 static inline void init_call_single_data(void)
@@ -166,12 +177,7 @@ static inline void init_call_single_data(void)
 
 #define get_cpu()		({ preempt_disable(); smp_processor_id(); })
 #define put_cpu()		preempt_enable()
-
-/*
- * Callback to arch code if there's nosmp or maxcpus=0 on the
- * boot command line:
- */
-extern void arch_disable_smp_support(void);
+#define put_cpu_no_resched()	preempt_enable_no_resched()
 
 void smp_setup_processor_id(void);
 

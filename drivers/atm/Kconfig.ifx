@@ -1,0 +1,25 @@
+config IFX_ATM
+	tristate "IFX ATM driver"
+	depends on (DANUBE || AMAZON_SE || AR9 || VR9) && ATM && IFX_PPA_DATAPATH != y
+	default n
+	---help---
+	Use this exclusively with PTM mode or Acceleration Package
+
+config IFX_ATM_TASKLET
+	bool "Support Tasklet"
+	depends on IFX_ATM
+	default n
+	---help---
+	Use tasklet handle incoming packet. Impact on ATM RX traffic performance.
+
+config IFX_PTM
+	tristate "IFX PTM driver"
+	depends on (DANUBE || AMAZON_SE || AR9 || VR9) && IFX_PPA_DATAPATH != y
+	default n
+	---help---
+	Use this exclusively with ATM mode or Acceleration Package
+
+#config IFX_ADSL_ATM_LED
+#        bool "Adsl Link Data LEDs"
+#        depends on VR9_ATM || VR9_PTM || IFX_PPA
+#        default y

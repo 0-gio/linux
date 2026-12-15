@@ -13,6 +13,31 @@
  * OHCI Root Hub ... the nonsharable stuff
  */
 
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+static void calc_roothub_powerstatus (struct usb_hcd *hcd) {
+	struct ohci_hcd	*ohci = hcd_to_ohci (hcd);
+	static unsigned short sOldPower = -1;
+	unsigned short NewPower = 0;
+	int i;
+
+	for (i = 0; i < ohci->num_ports; i++) {
+		struct usb_device *childdev = hcd->self.root_hub->children[i];
+
+		if (childdev != NULL) {
+			NewPower += (childdev->actconfig != NULL)
+							? 2 * childdev->actconfig->desc.bMaxPower
+							: 100; /* default: 100 mA*/
+		}
+	}
+	if (sOldPower != NewPower) {
+		sOldPower = NewPower;
+		//printk (KERN_ERR "OHCI: AVM Powermeter changed to %u mA\n", NewPower);
+		PowerManagmentRessourceInfo(powerdevice_usb_host2, NewPower);
+	}
+}
+#endif  /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 #define dbg_port(hc,label,num,value) \
 	ohci_dbg (hc, \
 		"%s roothub.portstatus [%d] " \
@@ -532,6 +557,9 @@ ohci_hub_status_data (struct usb_hcd *hcd, char *buf)
 			    buf [1] |= 1 << (i - 7);
 		}
 	}
+#   ifdef CONFIG_AVM_POWERMETER
+	calc_roothub_powerstatus (hcd);
+#	endif
 
 	hcd->poll_rh = ohci_root_hub_state_changes(ohci, changed,
 			any_connected, rhsc_status);
@@ -765,6 +793,14 @@ static int ohci_hub_control (
 			goto error;
 		wIndex--;
 		temp = roothub_portstatus (ohci, wIndex);
+#       ifdef CONFIG_AVM_POWERMETER
+		{
+			unsigned long	flags;
+			spin_lock_irqsave (&ohci->lock, flags);
+			calc_roothub_powerstatus (hcd);
+			spin_unlock_irqrestore (&ohci->lock, flags);
+		}
+#		endif
 		put_unaligned_le32(temp, buf);
 
 #ifndef	OHCI_VERBOSE_DEBUG
