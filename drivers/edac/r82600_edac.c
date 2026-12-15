@@ -7,7 +7,7 @@
  * Written by Tim Small <tim@buttersideup.com>, based on work by Thayne
  * Harbaugh, Dan Hollis <goemon at anime dot net> and others.
  *
- * $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/edac/r82600_edac.c#1 $
+ * $Id: //depot/sw/branches/NewmaStaging/linux/kernels/mips-linux-2.6.31/drivers/edac/r82600_edac.c#1 $
  *
  * Written with reference to 82600 High Integration Dual PCI System
  * Controller Data Book:
@@ -19,6 +19,7 @@
 #include <linux/init.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/slab.h>
 #include <linux/edac.h>
 #include "edac_core.h"
 
@@ -354,7 +355,7 @@ static int __devinit r82600_init_one(struct pci_dev *pdev,
 {
 	debugf0("%s()\n", __func__);
 
-	/* don't need to call pci_enable_device() */
+	/* don't need to call pci_device_enable() */
 	return r82600_probe1(pdev, ent->driver_data);
 }
 

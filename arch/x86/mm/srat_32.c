@@ -215,7 +215,7 @@ int __init get_memcfg_from_srat(void)
 		goto out_fail;
 
 	if (num_memory_chunks == 0) {
-		printk(KERN_DEBUG
+		printk(KERN_WARNING
 			 "could not find any ACPI SRAT memory areas.\n");
 		goto out_fail;
 	}
@@ -267,8 +267,6 @@ int __init get_memcfg_from_srat(void)
 		e820_register_active_regions(chunk->nid, chunk->start_pfn,
 					     min(chunk->end_pfn, max_pfn));
 	}
-	/* for out of order entries in SRAT */
-	sort_node_map();
 
 	for_each_online_node(nid) {
 		unsigned long start = node_start_pfn[nid];
@@ -279,7 +277,7 @@ int __init get_memcfg_from_srat(void)
 	}
 	return 1;
 out_fail:
-	printk(KERN_DEBUG "failed to get NUMA memory information from SRAT"
+	printk(KERN_ERR "failed to get NUMA memory information from SRAT"
 			" table\n");
 	return 0;
 }

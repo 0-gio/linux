@@ -17,26 +17,30 @@
 #ifndef DEBUG_H
 #define DEBUG_H
 
-#include "hw.h"
-#include "rc.h"
+enum ATH_DEBUG {
+	ATH_DBG_RESET		= 0x00000001,
+	ATH_DBG_QUEUE		= 0x00000002,
+	ATH_DBG_EEPROM		= 0x00000004,
+	ATH_DBG_CALIBRATE	= 0x00000008,
+	ATH_DBG_INTERRUPT	= 0x00000010,
+	ATH_DBG_REGULATORY	= 0x00000020,
+	ATH_DBG_ANI		= 0x00000040,
+	ATH_DBG_XMIT		= 0x00000080,
+	ATH_DBG_BEACON		= 0x00000100,
+	ATH_DBG_CONFIG		= 0x00000200,
+	ATH_DBG_FATAL		= 0x00000400,
+	ATH_DBG_PS		= 0x00000800,
+	ATH_DBG_ANY		= 0xffffffff
+};
 
-struct ath_txq;
-struct ath_buf;
+#define DBG_DEFAULT (ATH_DBG_FATAL)
 
-#ifdef CONFIG_ATH9K_DEBUGFS
-#define TX_STAT_INC(q, c) sc->debug.stats.txstats[q].c++
-#else
-#define TX_STAT_INC(q, c) do { } while (0)
-#endif
-
-#ifdef CONFIG_ATH9K_DEBUGFS
+#ifdef CONFIG_ATH9K_DEBUG
 
 /**
  * struct ath_interrupt_stats - Contains statistics about interrupts
  * @total: Total no. of interrupts generated so far
  * @rxok: RX with no errors
- * @rxlp: RX with low priority RX
- * @rxhp: RX with high priority, uapsd only
  * @rxeol: RX with no more RXDESC available
  * @rxorn: RX FIFO overrun
  * @txok: TX completed at the requested rate
@@ -53,13 +57,10 @@ struct ath_buf;
  * @cabend: RX End of CAB traffic
  * @dtimsync: DTIM sync lossage
  * @dtim: RX Beacon with DTIM
- * @bb_watchdog: Baseband watchdog
  */
 struct ath_interrupt_stats {
 	u32 total;
 	u32 rxok;
-	u32 rxlp;
-	u32 rxhp;
 	u32 rxeol;
 	u32 rxorn;
 	u32 txok;
@@ -77,7 +78,6 @@ struct ath_interrupt_stats {
 	u32 cabend;
 	u32 dtimsync;
 	u32 dtim;
-	u32 bb_watchdog;
 };
 
 struct ath_rc_stats {
@@ -87,99 +87,45 @@ struct ath_rc_stats {
 	u8 per;
 };
 
-/**
- * struct ath_tx_stats - Statistics about TX
- * @queued: Total MPDUs (non-aggr) queued
- * @completed: Total MPDUs (non-aggr) completed
- * @a_aggr: Total no. of aggregates queued
- * @a_queued: Total AMPDUs queued
- * @a_completed: Total AMPDUs completed
- * @a_retries: No. of AMPDUs retried (SW)
- * @a_xretries: No. of AMPDUs dropped due to xretries
- * @fifo_underrun: FIFO underrun occurrences
-	Valid only for:
-		- non-aggregate condition.
-		- first packet of aggregate.
- * @xtxop: No. of frames filtered because of TXOP limit
- * @timer_exp: Transmit timer expiry
- * @desc_cfg_err: Descriptor configuration errors
- * @data_urn: TX data underrun errors
- * @delim_urn: TX delimiter underrun errors
- */
-struct ath_tx_stats {
-	u32 queued;
-	u32 completed;
-	u32 a_aggr;
-	u32 a_queued;
-	u32 a_completed;
-	u32 a_retries;
-	u32 a_xretries;
-	u32 fifo_underrun;
-	u32 xtxop;
-	u32 timer_exp;
-	u32 desc_cfg_err;
-	u32 data_underrun;
-	u32 delim_underrun;
-};
-
-/**
- * struct ath_rx_stats - RX Statistics
- * @crc_err: No. of frames with incorrect CRC value
- * @decrypt_crc_err: No. of frames whose CRC check failed after
-	decryption process completed
- * @phy_err: No. of frames whose reception failed because the PHY
-	encountered an error
- * @mic_err: No. of frames with incorrect TKIP MIC verification failure
- * @pre_delim_crc_err: Pre-Frame delimiter CRC error detections
- * @post_delim_crc_err: Post-Frame delimiter CRC error detections
- * @decrypt_busy_err: Decryption interruptions counter
- * @phy_err_stats: Individual PHY error statistics
- */
-struct ath_rx_stats {
-	u32 crc_err;
-	u32 decrypt_crc_err;
-	u32 phy_err;
-	u32 mic_err;
-	u32 pre_delim_crc_err;
-	u32 post_delim_crc_err;
-	u32 decrypt_busy_err;
-	u32 phy_err_stats[ATH9K_PHYERR_MAX];
-};
-
 struct ath_stats {
 	struct ath_interrupt_stats istats;
 	struct ath_rc_stats rcstats[RATE_TABLE_SIZE];
-	struct ath_tx_stats txstats[ATH9K_NUM_TX_QUEUES];
-	struct ath_rx_stats rxstats;
 };
 
 struct ath9k_debug {
+	int debug_mask;
 	struct dentry *debugfs_phy;
-	u32 regidx;
+	struct dentry *debugfs_debug;
+	struct dentry *debugfs_dma;
+	struct dentry *debugfs_interrupt;
+	struct dentry *debugfs_rcstat;
+	struct dentry *debugfs_wiphy;
 	struct ath_stats stats;
 };
 
-int ath9k_init_debug(struct ath_hw *ah);
-void ath9k_exit_debug(struct ath_hw *ah);
-
+void DPRINTF(struct ath_softc *sc, int dbg_mask, const char *fmt, ...);
+int ath9k_init_debug(struct ath_softc *sc);
+void ath9k_exit_debug(struct ath_softc *sc);
 int ath9k_debug_create_root(void);
 void ath9k_debug_remove_root(void);
 void ath_debug_stat_interrupt(struct ath_softc *sc, enum ath9k_int status);
-void ath_debug_stat_rc(struct ath_softc *sc, int final_rate);
-void ath_debug_stat_tx(struct ath_softc *sc, struct ath_txq *txq,
-		       struct ath_buf *bf, struct ath_tx_status *ts);
-void ath_debug_stat_rx(struct ath_softc *sc, struct ath_rx_status *rs);
+void ath_debug_stat_rc(struct ath_softc *sc, struct sk_buff *skb);
 void ath_debug_stat_retries(struct ath_softc *sc, int rix,
 			    int xretries, int retries, u8 per);
 
 #else
 
-static inline int ath9k_init_debug(struct ath_hw *ah)
+static inline void DPRINTF(struct ath_softc *sc, int dbg_mask,
+			   const char *fmt, ...)
+{
+}
+
+static inline int ath9k_init_debug(struct ath_softc *sc)
 {
 	return 0;
 }
 
-static inline void ath9k_exit_debug(struct ath_hw *ah)
+static inline void ath9k_exit_debug(struct ath_softc *sc)
 {
 }
 
@@ -198,19 +144,7 @@ static inline void ath_debug_stat_interrupt(struct ath_softc *sc,
 }
 
 static inline void ath_debug_stat_rc(struct ath_softc *sc,
-				     int final_rate)
-{
-}
-
-static inline void ath_debug_stat_tx(struct ath_softc *sc,
-				     struct ath_txq *txq,
-				     struct ath_buf *bf,
-				     struct ath_tx_status *ts)
-{
-}
-
-static inline void ath_debug_stat_rx(struct ath_softc *sc,
-				     struct ath_rx_status *rs)
+				     struct sk_buff *skb)
 {
 }
 
@@ -219,6 +153,6 @@ static inline void ath_debug_stat_retries(struct ath_softc *sc, int rix,
 {
 }
 
-#endif /* CONFIG_ATH9K_DEBUGFS */
+#endif /* CONFIG_ATH9K_DEBUG */
 
 #endif /* DEBUG_H */

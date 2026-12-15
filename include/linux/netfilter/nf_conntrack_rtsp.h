@@ -52,9 +52,13 @@ extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
 				 enum ip_conntrack_info ctinfo,
 				 unsigned int matchoff, unsigned int matchlen,
 				 struct ip_ct_rtsp_expect *prtspexp,
-				 struct nf_conntrack_expect *exp);
+				 struct nf_conntrack_expect *exp,
+				 int* sizeDiff
+);
 
 extern void (*nf_nat_rtsp_hook_expectfn)(struct nf_conn *ct, struct nf_conntrack_expect *exp);
+
+extern int isSameLanAddr(unsigned int ip, char* devName);
 
 #define RTSP_PORT   554
 

@@ -2,7 +2,7 @@
  *                                                                           *
  * File: gmac.h                                                              *
  * $Revision: #1 $                                                          *
- * $Date: 2013/09/10 $                                              *
+ * $Date: 2012/02/01 $                                              *
  * Description:                                                              *
  *  Generic MAC functionality.                                               *
  *  part of the Chelsio 10Gb Ethernet Driver.                                *

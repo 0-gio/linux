@@ -48,10 +48,7 @@ cond_syscall(sys_shutdown);
 cond_syscall(sys_sendmsg);
 cond_syscall(compat_sys_sendmsg);
 cond_syscall(sys_recvmsg);
-cond_syscall(sys_recvmmsg);
 cond_syscall(compat_sys_recvmsg);
-cond_syscall(compat_sys_recvfrom);
-cond_syscall(compat_sys_recvmmsg);
 cond_syscall(sys_socketcall);
 cond_syscall(sys_futex);
 cond_syscall(compat_sys_futex);
@@ -126,7 +123,6 @@ cond_syscall(sys_setreuid16);
 cond_syscall(sys_setuid16);
 cond_syscall(sys_vm86old);
 cond_syscall(sys_vm86);
-cond_syscall(sys_ipc);
 cond_syscall(compat_sys_ipc);
 cond_syscall(compat_sys_sysctl);
 cond_syscall(sys_flock);
@@ -142,6 +138,7 @@ cond_syscall(sys_pciconfig_read);
 cond_syscall(sys_pciconfig_write);
 cond_syscall(sys_pciconfig_iobase);
 cond_syscall(sys32_ipc);
+cond_syscall(sys32_sysctl);
 cond_syscall(ppc_rtas);
 cond_syscall(sys_spu_run);
 cond_syscall(sys_spu_create);
@@ -180,22 +177,4 @@ cond_syscall(sys_eventfd);
 cond_syscall(sys_eventfd2);
 
 /* performance counters: */
-cond_syscall(sys_perf_event_open);
-
-/* fanotify! */
-cond_syscall(sys_fanotify_init);
-cond_syscall(sys_fanotify_mark);
-
-/* fs xattr support */
-cond_syscall(sys_setxattr);
-cond_syscall(sys_lsetxattr);
-cond_syscall(sys_fsetxattr);
-cond_syscall(sys_getxattr);
-cond_syscall(sys_lgetxattr);
-cond_syscall(sys_fgetxattr);
-cond_syscall(sys_listxattr);
-cond_syscall(sys_llistxattr);
-cond_syscall(sys_flistxattr);
-cond_syscall(sys_removexattr);
-cond_syscall(sys_lremovexattr);
-cond_syscall(sys_fremovexattr);
+cond_syscall(sys_perf_counter_open);

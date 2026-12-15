@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/act2000/capi.h#1 $
+/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/act2000/capi.h#1 $
  *
  * ISDN lowlevel-module for the IBM ISDN-S0 Active 2000.
  *

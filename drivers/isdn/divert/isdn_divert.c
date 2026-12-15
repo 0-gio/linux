@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/divert/isdn_divert.c#1 $
+/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/divert/isdn_divert.c#1 $
  *
  * DSS1 main diversion supplementary handling for i4l.
  *
@@ -10,7 +10,6 @@
  */
 
 #include <linux/proc_fs.h>
-#include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/jiffies.h>
 

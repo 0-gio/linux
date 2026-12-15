@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/char/applicom.h#1 $ */
+/* $Id: //depot/sw/branches/NewmaStaging/linux/kernels/mips-linux-2.6.31/drivers/char/applicom.h#1 $ */
 
 
 #ifndef __LINUX_APPLICOM_H__

@@ -28,7 +28,6 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/cpufreq.h>
@@ -41,8 +40,6 @@
 #include <acpi/acpi_bus.h>
 #include <acpi/acpi_drivers.h>
 #include <acpi/processor.h>
-
-#define PREFIX "ACPI: "
 
 #define ACPI_PROCESSOR_CLASS            "processor"
 #define _COMPONENT              ACPI_PROCESSOR_COMPONENT
@@ -78,7 +75,7 @@ static int acpi_processor_update_tsd_coord(void)
 	struct acpi_tsd_package *pdomain, *match_pdomain;
 	struct acpi_processor_throttling *pthrottling, *match_pthrottling;
 
-	if (!zalloc_cpumask_var(&covered_cpus, GFP_KERNEL))
+	if (!alloc_cpumask_var(&covered_cpus, GFP_KERNEL))
 		return -ENOMEM;
 
 	/*
@@ -106,6 +103,7 @@ static int acpi_processor_update_tsd_coord(void)
 	if (retval)
 		goto err_ret;
 
+	cpumask_clear(covered_cpus);
 	for_each_possible_cpu(i) {
 		pr = per_cpu(processors, i);
 		if (!pr)
@@ -661,7 +659,7 @@ static int acpi_processor_get_throttling_fadt(struct acpi_processor *pr)
 
 #ifdef CONFIG_X86
 static int acpi_throttling_rdmsr(struct acpi_processor *pr,
-					u64 *value)
+					acpi_integer * value)
 {
 	struct cpuinfo_x86 *c;
 	u64 msr_high, msr_low;
@@ -682,13 +680,13 @@ static int acpi_throttling_rdmsr(struct acpi_processor *pr,
 		rdmsr_safe(MSR_IA32_THERM_CONTROL,
 			(u32 *)&msr_low , (u32 *) &msr_high);
 		msr = (msr_high << 32) | msr_low;
-		*value = (u64) msr;
+		*value = (acpi_integer) msr;
 		ret = 0;
 	}
 	return ret;
 }
 
-static int acpi_throttling_wrmsr(struct acpi_processor *pr, u64 value)
+static int acpi_throttling_wrmsr(struct acpi_processor *pr, acpi_integer value)
 {
 	struct cpuinfo_x86 *c;
 	unsigned int cpu;
@@ -712,14 +710,14 @@ static int acpi_throttling_wrmsr(struct acpi_processor *pr, u64 value)
 }
 #else
 static int acpi_throttling_rdmsr(struct acpi_processor *pr,
-				u64 *value)
+				acpi_integer * value)
 {
 	printk(KERN_ERR PREFIX
 		"HARDWARE addr space,NOT supported yet\n");
 	return -1;
 }
 
-static int acpi_throttling_wrmsr(struct acpi_processor *pr, u64 value)
+static int acpi_throttling_wrmsr(struct acpi_processor *pr, acpi_integer value)
 {
 	printk(KERN_ERR PREFIX
 		"HARDWARE addr space,NOT supported yet\n");
@@ -728,7 +726,7 @@ static int acpi_throttling_wrmsr(struct acpi_processor *pr, u64 value)
 #endif
 
 static int acpi_read_throttling_status(struct acpi_processor *pr,
-					u64 *value)
+					acpi_integer *value)
 {
 	u32 bit_width, bit_offset;
 	u64 ptc_value;
@@ -747,7 +745,7 @@ static int acpi_read_throttling_status(struct acpi_processor *pr,
 				  address, (u32 *) &ptc_value,
 				  (u32) (bit_width + bit_offset));
 		ptc_mask = (1 << bit_width) - 1;
-		*value = (u64) ((ptc_value >> bit_offset) & ptc_mask);
+		*value = (acpi_integer) ((ptc_value >> bit_offset) & ptc_mask);
 		ret = 0;
 		break;
 	case ACPI_ADR_SPACE_FIXED_HARDWARE:
@@ -761,7 +759,7 @@ static int acpi_read_throttling_status(struct acpi_processor *pr,
 }
 
 static int acpi_write_throttling_state(struct acpi_processor *pr,
-				u64 value)
+				acpi_integer value)
 {
 	u32 bit_width, bit_offset;
 	u64 ptc_value;
@@ -794,7 +792,7 @@ static int acpi_write_throttling_state(struct acpi_processor *pr,
 }
 
 static int acpi_get_throttling_state(struct acpi_processor *pr,
-				u64 value)
+				acpi_integer value)
 {
 	int i;
 
@@ -809,7 +807,7 @@ static int acpi_get_throttling_state(struct acpi_processor *pr,
 }
 
 static int acpi_get_throttling_value(struct acpi_processor *pr,
-			int state, u64 *value)
+			int state, acpi_integer *value)
 {
 	int ret = -1;
 
@@ -827,7 +825,7 @@ static int acpi_processor_get_throttling_ptc(struct acpi_processor *pr)
 {
 	int state = 0;
 	int ret;
-	u64 value;
+	acpi_integer value;
 
 	if (!pr)
 		return -EINVAL;
@@ -994,7 +992,7 @@ static int acpi_processor_set_throttling_ptc(struct acpi_processor *pr,
 					     int state, bool force)
 {
 	int ret;
-	u64 value;
+	acpi_integer value;
 
 	if (!pr)
 		return -EINVAL;
@@ -1140,6 +1138,9 @@ int acpi_processor_get_throttling_info(struct acpi_processor *pr)
 			  pr->throttling.duty_offset,
 			  pr->throttling.duty_width));
 
+	if (!pr)
+		return -EINVAL;
+
 	/*
 	 * Evaluate _PTC, _TSS and _TPC
 	 * They must all be present or none of them can be used.
@@ -1215,6 +1216,7 @@ int acpi_processor_get_throttling_info(struct acpi_processor *pr)
 }
 
 /* proc interface */
+
 static int acpi_processor_throttling_seq_show(struct seq_file *seq,
 					      void *offset)
 {

@@ -29,6 +29,17 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#ifdef CONFIG_ATHRS17_HNAT
+#define CONFIG_S17_SPI
+#else
+#undef CONFIG_S17_SPI
+#endif
+
+#ifdef CONFIG_S17_SPI
+/* jhung, SPI */
+int sysctl_spi_enable = 0; 
+#endif
+
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
     If it's non-zero, we mark only out of window RST segments as INVALID. */
@@ -70,16 +81,17 @@ static const char *const tcp_conntrack_names[] = {
 static unsigned int nf_ct_tcp_timeout_max_retrans __read_mostly    =   5 MINS;
 static unsigned int nf_ct_tcp_timeout_unacknowledged __read_mostly =   5 MINS;
 
+/* shorten timeout. by HouXB, 24Nov10 */
 static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
-	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
-	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
-	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
-	[TCP_CONNTRACK_FIN_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE_WAIT]	= 60 SECS,
+	[TCP_CONNTRACK_SYN_SENT]	= 30 SECS,
+	[TCP_CONNTRACK_SYN_RECV]	= 30 SECS,
+	[TCP_CONNTRACK_ESTABLISHED]	= 30 MINS,
+	[TCP_CONNTRACK_FIN_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE_WAIT]	= 30 SECS,
 	[TCP_CONNTRACK_LAST_ACK]	= 30 SECS,
-	[TCP_CONNTRACK_TIME_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE]		= 10 SECS,
-	[TCP_CONNTRACK_SYN_SENT2]	= 2 MINS,
+	[TCP_CONNTRACK_TIME_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE]		= 1 SECS,
+	[TCP_CONNTRACK_SYN_SENT2]	= 30 SECS,
 };
 
 #define sNO TCP_CONNTRACK_NONE
@@ -492,21 +504,6 @@ static void tcp_sack(const struct sk_buff *skb, unsigned int dataoff,
 	}
 }
 
-#ifdef CONFIG_NF_NAT_NEEDED
-static inline s16 nat_offset(const struct nf_conn *ct,
-			     enum ip_conntrack_dir dir,
-			     u32 seq)
-{
-	typeof(nf_ct_nat_offset) get_offset = rcu_dereference(nf_ct_nat_offset);
-
-	return get_offset != NULL ? get_offset(ct, dir, seq) : 0;
-}
-#define NAT_OFFSET(pf, ct, dir, seq) \
-	(pf == NFPROTO_IPV4 ? nat_offset(ct, dir, seq) : 0)
-#else
-#define NAT_OFFSET(pf, ct, dir, seq)	0
-#endif
-
 static bool tcp_in_window(const struct nf_conn *ct,
 			  struct ip_ct_tcp *state,
 			  enum ip_conntrack_dir dir,
@@ -521,8 +518,12 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	struct ip_ct_tcp_state *receiver = &state->seen[!dir];
 	const struct nf_conntrack_tuple *tuple = &ct->tuplehash[dir].tuple;
 	__u32 seq, ack, sack, end, win, swin;
-	s16 receiver_offset;
 	bool res;
+#ifdef CONFIG_S17_SPI /* jhung, SPI */
+	struct iphdr *iph;
+	struct net_device *dev = skb->dev;
+	iph = ip_hdr(skb);
+#endif
 
 	/*
 	 * Get the required data from the packet.
@@ -535,16 +536,11 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	if (receiver->flags & IP_CT_TCP_FLAG_SACK_PERM)
 		tcp_sack(skb, dataoff, tcph, &sack);
 
-	/* Take into account NAT sequence number mangling */
-	receiver_offset = NAT_OFFSET(pf, ct, !dir, ack - 1);
-	ack -= receiver_offset;
-	sack -= receiver_offset;
-
 	pr_debug("tcp_in_window: START\n");
 	pr_debug("tcp_in_window: ");
 	nf_ct_dump_tuple(tuple);
-	pr_debug("seq=%u ack=%u+(%d) sack=%u+(%d) win=%u end=%u\n",
-		 seq, ack, receiver_offset, sack, receiver_offset, win, end);
+	pr_debug("seq=%u ack=%u sack=%u win=%u end=%u\n",
+		 seq, ack, sack, win, end);
 	pr_debug("tcp_in_window: sender end=%u maxend=%u maxwin=%u scale=%i "
 		 "receiver end=%u maxend=%u maxwin=%u scale=%i\n",
 		 sender->td_end, sender->td_maxend, sender->td_maxwin,
@@ -585,16 +581,8 @@ static bool tcp_in_window(const struct nf_conn *ct,
 			 * Let's try to use the data from the packet.
 			 */
 			sender->td_end = end;
-			win <<= sender->td_scale;
 			sender->td_maxwin = (win == 0 ? 1 : win);
 			sender->td_maxend = end + sender->td_maxwin;
-			/*
-			 * We haven't seen traffic in the other direction yet
-			 * but we have to tweak window tracking to pass III
-			 * and IV until that happens.
-			 */
-			if (receiver->td_maxwin == 0)
-				receiver->td_end = receiver->td_maxend = sack;
 		}
 	} else if (((state->state == TCP_CONNTRACK_SYN_SENT
 		     && dir == IP_CT_DIR_ORIGINAL)
@@ -642,8 +630,8 @@ static bool tcp_in_window(const struct nf_conn *ct,
 
 	pr_debug("tcp_in_window: ");
 	nf_ct_dump_tuple(tuple);
-	pr_debug("seq=%u ack=%u+(%d) sack=%u+(%d) win=%u end=%u\n",
-		 seq, ack, receiver_offset, sack, receiver_offset, win, end);
+	pr_debug("seq=%u ack=%u sack =%u win=%u end=%u\n",
+		 seq, ack, sack, win, end);
 	pr_debug("tcp_in_window: sender end=%u maxend=%u maxwin=%u scale=%i "
 		 "receiver end=%u maxend=%u maxwin=%u scale=%i\n",
 		 sender->td_end, sender->td_maxend, sender->td_maxwin,
@@ -657,7 +645,6 @@ static bool tcp_in_window(const struct nf_conn *ct,
 		 before(sack, receiver->td_end + 1),
 		 after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
 
-#if defined (CONFIG_RA_NAT_NONE)
 	if (before(seq, sender->td_maxend + 1) &&
 	    after(end, sender->td_end - receiver->td_maxwin - 1) &&
 	    before(sack, receiver->td_end + 1) &&
@@ -689,7 +676,7 @@ static bool tcp_in_window(const struct nf_conn *ct,
 		/*
 		 * Update receiver data.
 		 */
-		if (receiver->td_maxwin != 0 && after(end, sender->td_maxend))
+		if (after(end, sender->td_maxend))
 			receiver->td_maxwin += end - sender->td_maxend;
 		if (after(sack + win, receiver->td_maxend - 1)) {
 			receiver->td_maxend = sack + win;
@@ -730,16 +717,57 @@ static bool tcp_in_window(const struct nf_conn *ct,
 			before(seq, sender->td_maxend + 1) ?
 			after(end, sender->td_end - receiver->td_maxwin - 1) ?
 			before(sack, receiver->td_end + 1) ?
-			after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1) ? "BUG"
+			after(ack, receiver->td_end - MAXACKWINDOW(sender)) ? "BUG"
 			: "ACK is under the lower bound (possible overly delayed ACK)"
 			: "ACK is over the upper bound (ACKed data not seen yet)"
 			: "SEQ is under the lower bound (already ACKed data retransmitted)"
 			: "SEQ is over the upper bound (over the window of the receiver)");
-	}
+#ifdef CONFIG_S17_SPI
+		if( dev && (dev->name) && (strcmp(dev->name, "br0") != 0) ){
+#if 0
+			if (!before(sack, receiver->td_end + 1) && \
+				((tcph->fin) || (tcph->ack))) 
+			{ /* Chariot start with HNAT, or normal handshake packets */
+				res = true;
+			}else if (!before(seq, sender->td_maxend + 1) && \
+				!before(sack, receiver->td_end + 1) && \
+				(tcph->fin) && (tcph->rst)) 
+			{ /* Chariot end with HNAT */
+				res = true;
+			}else 
+#endif			
+			if( ! before(sack, receiver->td_end + 1) || \
+				!after(ack, receiver->td_end - MAXACKWINDOW(sender)) )
+			{
+				if ( net_ratelimit() )
+					printk(KERN_NOTICE "Blocked incoming TCP Ack packet from %u.%u.%u.%u:%hu to %u.%u.%u.%u:%hu with unexpected sequence number\n" \
+								,NIPQUAD(iph->saddr), ntohs(tcph->source), NIPQUAD(iph->daddr), ntohs(tcph->dest));
+				printk("unknown TCP control packets... ");
+				printk("tcp_in_window: I=%i II=%i III=%i IV=%i\n",
+					before(seq, sender->td_maxend + 1),
+					after(end, sender->td_end - receiver->td_maxwin - 1),
+					before(sack, receiver->td_end + 1),
+					after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
 
-#else
-	res = 1;
+				printk("syn: %i, fin: %i, ack: %i, rst: %i\n", \
+					(tcph->syn ? 1:0), (tcph->fin ? 1:0), (tcph->ack ? 1:0), \
+					(tcph->rst ? 1:0) ); 
+			}
+		}
+#if 0
+		printk("other packets... ");
+		printk("tcp_in_window: I=%i II=%i III=%i IV=%i\n",
+			before(seq, sender->td_maxend + 1),
+			after(end, sender->td_end - receiver->td_maxwin - 1),
+			before(sack, receiver->td_end + 1),
+			after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
+
+		printk("syn: %i, fin: %i, ack: %i, rst: %i\n", \
+			(tcph->syn ? 1:0), (tcph->fin ? 1:0), (tcph->ack ? 1:0), \
+			(tcph->rst ? 1:0) );			
 #endif
+#endif		
+	}
 
 	pr_debug("tcp_in_window: res=%u sender end=%u maxend=%u maxwin=%u "
 		 "receiver end=%u maxend=%u maxwin=%u\n",
@@ -749,23 +777,64 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	return res;
 }
 
-/* table of valid flag combinations - PUSH, ECE and CWR are always valid */
-static const u8 tcp_valid_flags[(TCPHDR_FIN|TCPHDR_SYN|TCPHDR_RST|TCPHDR_ACK|
-				 TCPHDR_URG) + 1] =
+#ifdef CONFIG_NF_NAT_NEEDED
+/* Update sender->td_end after NAT successfully mangled the packet */
+/* Caller must linearize skb at tcp header. */
+void nf_conntrack_tcp_update(const struct sk_buff *skb,
+			     unsigned int dataoff,
+			     struct nf_conn *ct, int dir,
+			     s16 offset)
 {
-	[TCPHDR_SYN]				= 1,
-	[TCPHDR_SYN|TCPHDR_URG]			= 1,
-	[TCPHDR_SYN|TCPHDR_ACK]			= 1,
-	[TCPHDR_RST]				= 1,
-	[TCPHDR_RST|TCPHDR_ACK]			= 1,
-	[TCPHDR_FIN|TCPHDR_ACK]			= 1,
-	[TCPHDR_FIN|TCPHDR_ACK|TCPHDR_URG]	= 1,
-	[TCPHDR_ACK]				= 1,
-	[TCPHDR_ACK|TCPHDR_URG]			= 1,
+	const struct tcphdr *tcph = (const void *)skb->data + dataoff;
+	const struct ip_ct_tcp_state *sender = &ct->proto.tcp.seen[dir];
+	const struct ip_ct_tcp_state *receiver = &ct->proto.tcp.seen[!dir];
+	__u32 end;
+
+	end = segment_seq_plus_len(ntohl(tcph->seq), skb->len, dataoff, tcph);
+
+	spin_lock_bh(&ct->lock);
+	/*
+	 * We have to worry for the ack in the reply packet only...
+	 */
+	if (ct->proto.tcp.seen[dir].td_end + offset == end)
+		ct->proto.tcp.seen[dir].td_end = end;
+	ct->proto.tcp.last_end = end;
+	spin_unlock_bh(&ct->lock);
+	pr_debug("tcp_update: sender end=%u maxend=%u maxwin=%u scale=%i "
+		 "receiver end=%u maxend=%u maxwin=%u scale=%i\n",
+		 sender->td_end, sender->td_maxend, sender->td_maxwin,
+		 sender->td_scale,
+		 receiver->td_end, receiver->td_maxend, receiver->td_maxwin,
+		 receiver->td_scale);
+}
+EXPORT_SYMBOL_GPL(nf_conntrack_tcp_update);
+#endif
+
+#define	TH_FIN	0x01
+#define	TH_SYN	0x02
+#define	TH_RST	0x04
+#define	TH_PUSH	0x08
+#define	TH_ACK	0x10
+#define	TH_URG	0x20
+#define	TH_ECE	0x40
+#define	TH_CWR	0x80
+
+/* table of valid flag combinations - PUSH, ECE and CWR are always valid */
+static const u8 tcp_valid_flags[(TH_FIN|TH_SYN|TH_RST|TH_ACK|TH_URG) + 1] =
+{
+	[TH_SYN]			= 1,
+	[TH_SYN|TH_URG]			= 1,
+	[TH_SYN|TH_ACK]			= 1,
+	[TH_RST]			= 1,
+	[TH_RST|TH_ACK]			= 1,
+	[TH_FIN|TH_ACK]			= 1,
+	[TH_FIN|TH_ACK|TH_URG]		= 1,
+	[TH_ACK]			= 1,
+	[TH_ACK|TH_URG]			= 1,
 };
 
 /* Protect conntrack agaist broken packets. Code taken from ipt_unclean.c.  */
-static int tcp_error(struct net *net, struct nf_conn *tmpl,
+static int tcp_error(struct net *net,
 		     struct sk_buff *skb,
 		     unsigned int dataoff,
 		     enum ip_conntrack_info *ctinfo,
@@ -808,7 +877,7 @@ static int tcp_error(struct net *net, struct nf_conn *tmpl,
 	}
 
 	/* Check TCP flags. */
-	tcpflags = (tcp_flag_byte(th) & ~(TCPHDR_ECE|TCPHDR_CWR|TCPHDR_PSH));
+	tcpflags = (((u_int8_t *)th)[13] & ~(TH_ECE|TH_CWR|TH_PUSH));
 	if (!tcp_valid_flags[tcpflags]) {
 		if (LOG_INVALID(net, IPPROTO_TCP))
 			nf_log_packet(pf, 0, skb, NULL, NULL, NULL,
@@ -835,7 +904,11 @@ static int tcp_packet(struct nf_conn *ct,
 	struct tcphdr _tcph;
 	unsigned long timeout;
 	unsigned int index;
-
+#ifdef CONFIG_S17_SPI
+		struct iphdr *iph;
+		struct net_device *dev = skb->dev;
+		iph = ip_hdr(skb);
+#endif
 	th = skb_header_pointer(skb, dataoff, sizeof(_tcph), &_tcph);
 	BUG_ON(th == NULL);
 
@@ -894,6 +967,28 @@ static int tcp_packet(struct nf_conn *ct,
 		 * If the ignored packet is invalid, the receiver will send
 		 * a RST we'll catch below.
 		 */
+#ifdef CONFIG_S17_SPI
+		if(sysctl_spi_enable){
+			if( (index == TCP_SYNACK_SET) && \
+				(ct->proto.tcp.last_index != TCP_SYN_SET) && \
+					(ntohl(th->ack_seq) != ct->proto.tcp.last_end) && \
+					(dev->name) && \
+					(strcmp(dev->name, "br0") != 0) )
+			{
+				if ( net_ratelimit() )
+					printk(KERN_NOTICE "Blocked incoming TCP Syn+Ack packet from %u.%u.%u.%u:%hu to %u.%u.%u.%u:%hu with unexpected sequence\n" \
+								 , NIPQUAD(iph->saddr), ntohs(th->source), NIPQUAD(iph->daddr), ntohs(th->dest));
+					
+					printk("kill the ct... \n"); 
+					spin_unlock_bh(&ct->lock);
+					nf_ct_kill(ct);
+					
+					return NF_DROP; 
+			}
+		}
+#endif
+
+#ifndef CONFIG_ATHRS17_HNAT
 		if (index == TCP_SYNACK_SET
 		    && ct->proto.tcp.last_index == TCP_SYN_SET
 		    && ct->proto.tcp.last_dir != dir
@@ -901,54 +996,24 @@ static int tcp_packet(struct nf_conn *ct,
 			/* b) This SYN/ACK acknowledges a SYN that we earlier
 			 * ignored as invalid. This means that the client and
 			 * the server are both in sync, while the firewall is
-			 * not. We get in sync from the previously annotated
-			 * values.
+			 * not. We kill this session and block the SYN/ACK so
+			 * that the client cannot but retransmit its SYN and
+			 * thus initiate a clean new session.
 			 */
-			old_state = TCP_CONNTRACK_SYN_SENT;
-			new_state = TCP_CONNTRACK_SYN_RECV;
-			ct->proto.tcp.seen[ct->proto.tcp.last_dir].td_end =
-				ct->proto.tcp.last_end;
-			ct->proto.tcp.seen[ct->proto.tcp.last_dir].td_maxend =
-				ct->proto.tcp.last_end;
-			ct->proto.tcp.seen[ct->proto.tcp.last_dir].td_maxwin =
-				ct->proto.tcp.last_win == 0 ?
-					1 : ct->proto.tcp.last_win;
-			ct->proto.tcp.seen[ct->proto.tcp.last_dir].td_scale =
-				ct->proto.tcp.last_wscale;
-			ct->proto.tcp.seen[ct->proto.tcp.last_dir].flags =
-				ct->proto.tcp.last_flags;
-			memset(&ct->proto.tcp.seen[dir], 0,
-			       sizeof(struct ip_ct_tcp_state));
-			break;
+			spin_unlock_bh(&ct->lock);
+			if (LOG_INVALID(net, IPPROTO_TCP))
+				nf_log_packet(pf, 0, skb, NULL, NULL, NULL,
+					  "nf_ct_tcp: killing out of sync session ");
+			nf_ct_kill(ct);
+			return NF_DROP;
 		}
+#endif
 		ct->proto.tcp.last_index = index;
 		ct->proto.tcp.last_dir = dir;
 		ct->proto.tcp.last_seq = ntohl(th->seq);
 		ct->proto.tcp.last_end =
 		    segment_seq_plus_len(ntohl(th->seq), skb->len, dataoff, th);
-		ct->proto.tcp.last_win = ntohs(th->window);
 
-		/* a) This is a SYN in ORIGINAL. The client and the server
-		 * may be in sync but we are not. In that case, we annotate
-		 * the TCP options and let the packet go through. If it is a
-		 * valid SYN packet, the server will reply with a SYN/ACK, and
-		 * then we'll get in sync. Otherwise, the server ignores it. */
-		if (index == TCP_SYN_SET && dir == IP_CT_DIR_ORIGINAL) {
-			struct ip_ct_tcp_state seen = {};
-
-			ct->proto.tcp.last_flags =
-			ct->proto.tcp.last_wscale = 0;
-			tcp_options(skb, dataoff, th, &seen);
-			if (seen.flags & IP_CT_TCP_FLAG_WINDOW_SCALE) {
-				ct->proto.tcp.last_flags |=
-					IP_CT_TCP_FLAG_WINDOW_SCALE;
-				ct->proto.tcp.last_wscale = seen.td_scale;
-			}
-			if (seen.flags & IP_CT_TCP_FLAG_SACK_PERM) {
-				ct->proto.tcp.last_flags |=
-					IP_CT_TCP_FLAG_SACK_PERM;
-			}
-		}
 		spin_unlock_bh(&ct->lock);
 		if (LOG_INVALID(net, IPPROTO_TCP))
 			nf_log_packet(pf, 0, skb, NULL, NULL, NULL,
@@ -996,12 +1061,29 @@ static int tcp_packet(struct nf_conn *ct,
 		/* Keep compilers happy. */
 		break;
 	}
+#ifdef CONFIG_S17_SPI
+	if (sysctl_spi_enable)
+	{
+#ifdef CONFIG_ATHRS17_HNAT
+		if (nf_athrs17_hnat)
+		{
+			;; /* do nothing */
+		} else
+#endif
+		if (!tcp_in_window(ct, &ct->proto.tcp, dir, index, \
+			skb, dataoff, th, pf)) {
 
+			spin_unlock_bh(&ct->lock);
+			return NF_DROP;
+		}
+	}
+#else	/* do not define SPI */
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
@@ -1050,7 +1132,7 @@ static int tcp_packet(struct nf_conn *ct,
 		   after SYN_RECV or a valid answer for a picked up
 		   connection. */
 		set_bit(IPS_ASSURED_BIT, &ct->status);
-		nf_conntrack_event_cache(IPCT_ASSURED, ct);
+		nf_conntrack_event_cache(IPCT_STATUS, ct);
 	}
 	nf_ct_refresh_acct(ct, ctinfo, skb, timeout);
 
@@ -1327,6 +1409,7 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.proc_handler	= proc_dointvec_jiffies,
 	},
 	{
+		.ctl_name	= NET_NF_CONNTRACK_TCP_LOOSE,
 		.procname	= "nf_conntrack_tcp_loose",
 		.data		= &nf_ct_tcp_loose,
 		.maxlen		= sizeof(unsigned int),
@@ -1334,6 +1417,7 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.proc_handler	= proc_dointvec,
 	},
 	{
+		.ctl_name	= NET_NF_CONNTRACK_TCP_BE_LIBERAL,
 		.procname       = "nf_conntrack_tcp_be_liberal",
 		.data           = &nf_ct_tcp_be_liberal,
 		.maxlen         = sizeof(unsigned int),
@@ -1341,13 +1425,26 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.proc_handler   = proc_dointvec,
 	},
 	{
+		.ctl_name	= NET_NF_CONNTRACK_TCP_MAX_RETRANS,
 		.procname	= "nf_conntrack_tcp_max_retrans",
 		.data		= &nf_ct_tcp_max_retrans,
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
-	{ }
+#ifdef CONFIG_S17_SPI
+	{ /* jhung, SPI */
+		.ctl_name	= NET_SPI_ENABLED,
+		.procname	= "spi_enable",
+		.data		= &sysctl_spi_enable,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec
+	},
+#endif
+	{
+		.ctl_name	= 0
+	}
 };
 
 #ifdef CONFIG_NF_CONNTRACK_PROC_COMPAT
@@ -1423,6 +1520,7 @@ static struct ctl_table tcp_compat_sysctl_table[] = {
 		.proc_handler	= proc_dointvec_jiffies,
 	},
 	{
+		.ctl_name	= NET_IPV4_NF_CONNTRACK_TCP_LOOSE,
 		.procname	= "ip_conntrack_tcp_loose",
 		.data		= &nf_ct_tcp_loose,
 		.maxlen		= sizeof(unsigned int),
@@ -1430,6 +1528,7 @@ static struct ctl_table tcp_compat_sysctl_table[] = {
 		.proc_handler	= proc_dointvec,
 	},
 	{
+		.ctl_name	= NET_IPV4_NF_CONNTRACK_TCP_BE_LIBERAL,
 		.procname	= "ip_conntrack_tcp_be_liberal",
 		.data		= &nf_ct_tcp_be_liberal,
 		.maxlen		= sizeof(unsigned int),
@@ -1437,13 +1536,16 @@ static struct ctl_table tcp_compat_sysctl_table[] = {
 		.proc_handler	= proc_dointvec,
 	},
 	{
+		.ctl_name	= NET_IPV4_NF_CONNTRACK_TCP_MAX_RETRANS,
 		.procname	= "ip_conntrack_tcp_max_retrans",
 		.data		= &nf_ct_tcp_max_retrans,
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
-	{ }
+	{
+		.ctl_name	= 0
+	}
 };
 #endif /* CONFIG_NF_CONNTRACK_PROC_COMPAT */
 #endif /* CONFIG_SYSCTL */

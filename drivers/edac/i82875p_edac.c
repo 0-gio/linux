@@ -8,7 +8,7 @@
  * Contributors:
  *	Wang Zhenyu at intel.com
  *
- * $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/edac/i82875p_edac.c#1 $
+ * $Id: //depot/sw/branches/NewmaStaging/linux/kernels/mips-linux-2.6.31/drivers/edac/i82875p_edac.c#1 $
  *
  * Note: E7210 appears same as D82875P - zhenyu.z.wang at intel.com
  */
@@ -17,6 +17,7 @@
 #include <linux/init.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/slab.h>
 #include <linux/edac.h>
 #include "edac_core.h"
 

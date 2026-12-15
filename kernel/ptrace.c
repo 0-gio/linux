@@ -14,6 +14,7 @@
 #include <linux/mm.h>
 #include <linux/highmem.h>
 #include <linux/pagemap.h>
+#include <linux/smp_lock.h>
 #include <linux/ptrace.h>
 #include <linux/security.h>
 #include <linux/signal.h>
@@ -21,7 +22,6 @@
 #include <linux/pid_namespace.h>
 #include <linux/syscalls.h>
 #include <linux/uaccess.h>
-#include <linux/regset.h>
 
 
 /*
@@ -75,6 +75,7 @@ void __ptrace_unlink(struct task_struct *child)
 	child->parent = child->real_parent;
 	list_del_init(&child->ptrace_entry);
 
+	arch_ptrace_untrace(child);
 	if (task_is_traced(child))
 		ptrace_untrace(child);
 }
@@ -151,7 +152,7 @@ int __ptrace_may_access(struct task_struct *task, unsigned int mode)
 	if (!dumpable && !capable(CAP_SYS_PTRACE))
 		return -EPERM;
 
-	return security_ptrace_access_check(task, mode);
+	return security_ptrace_may_access(task, mode);
 }
 
 bool ptrace_may_access(struct task_struct *task, unsigned int mode)
@@ -265,10 +266,9 @@ static int ignoring_children(struct sighand_struct *sigh)
  * or self-reaping.  Do notification now if it would have happened earlier.
  * If it should reap itself, return true.
  *
- * If it's our own child, there is no notification to do. But if our normal
- * children self-reap, then this child was prevented by ptrace and we must
- * reap it now, in that case we must also wake up sub-threads sleeping in
- * do_wait().
+ * If it's our own child, there is no notification to do.
+ * But if our normal children self-reap, then this child
+ * was prevented by ptrace and we must reap it now.
  */
 static bool __ptrace_detach(struct task_struct *tracer, struct task_struct *p)
 {
@@ -278,10 +278,8 @@ static bool __ptrace_detach(struct task_struct *tracer, struct task_struct *p)
 		if (!task_detached(p) && thread_group_empty(p)) {
 			if (!same_thread_group(p->real_parent, tracer))
 				do_notify_parent(p, p->exit_signal);
-			else if (ignoring_children(tracer->sighand)) {
-				__wake_up_parent(p, tracer);
+			else if (ignoring_children(tracer->sighand))
 				p->exit_signal = -1;
-			}
 		}
 		if (task_detached(p)) {
 			/* Mark it as in the process of being reaped. */
@@ -324,32 +322,26 @@ int ptrace_detach(struct task_struct *child, unsigned int data)
 }
 
 /*
- * Detach all tasks we were using ptrace on. Called with tasklist held
- * for writing, and returns with it held too. But note it can release
- * and reacquire the lock.
+ * Detach all tasks we were using ptrace on.
  */
 void exit_ptrace(struct task_struct *tracer)
 {
 	struct task_struct *p, *n;
 	LIST_HEAD(ptrace_dead);
 
-	if (likely(list_empty(&tracer->ptraced)))
-		return;
-
+	write_lock_irq(&tasklist_lock);
 	list_for_each_entry_safe(p, n, &tracer->ptraced, ptrace_entry) {
 		if (__ptrace_detach(tracer, p))
 			list_add(&p->ptrace_entry, &ptrace_dead);
 	}
-
 	write_unlock_irq(&tasklist_lock);
+
 	BUG_ON(!list_empty(&tracer->ptraced));
 
 	list_for_each_entry_safe(p, n, &ptrace_dead, ptrace_entry) {
 		list_del_init(&p->ptrace_entry);
 		release_task(p);
 	}
-
-	write_lock_irq(&tasklist_lock);
 }
 
 int ptrace_readdata(struct task_struct *tsk, unsigned long src, char __user *dst, int len)
@@ -516,47 +508,6 @@ static int ptrace_resume(struct task_struct *child, long request, long data)
 	return 0;
 }
 
-#ifdef CONFIG_HAVE_ARCH_TRACEHOOK
-
-static const struct user_regset *
-find_regset(const struct user_regset_view *view, unsigned int type)
-{
-	const struct user_regset *regset;
-	int n;
-
-	for (n = 0; n < view->n; ++n) {
-		regset = view->regsets + n;
-		if (regset->core_note_type == type)
-			return regset;
-	}
-
-	return NULL;
-}
-
-static int ptrace_regset(struct task_struct *task, int req, unsigned int type,
-			 struct iovec *kiov)
-{
-	const struct user_regset_view *view = task_user_regset_view(task);
-	const struct user_regset *regset = find_regset(view, type);
-	int regset_no;
-
-	if (!regset || (kiov->iov_len % regset->size) != 0)
-		return -EINVAL;
-
-	regset_no = regset - view->regsets;
-	kiov->iov_len = min(kiov->iov_len,
-			    (__kernel_size_t) (regset->n * regset->size));
-
-	if (req == PTRACE_GETREGSET)
-		return copy_regset_to_user(task, view, regset_no, 0,
-					   kiov->iov_len, kiov->iov_base);
-	else
-		return copy_regset_from_user(task, view, regset_no, 0,
-					     kiov->iov_len, kiov->iov_base);
-}
-
-#endif
-
 int ptrace_request(struct task_struct *child, long request,
 		   long addr, long data)
 {
@@ -600,32 +551,6 @@ int ptrace_request(struct task_struct *child, long request,
 		ret = ptrace_detach(child, data);
 		break;
 
-#ifdef CONFIG_BINFMT_ELF_FDPIC
-	case PTRACE_GETFDPIC: {
-		struct mm_struct *mm = get_task_mm(child);
-		unsigned long tmp = 0;
-
-		ret = -ESRCH;
-		if (!mm)
-			break;
-
-		switch (addr) {
-		case PTRACE_GETFDPIC_EXEC:
-			tmp = mm->context.exec_fdpic_loadmap;
-			break;
-		case PTRACE_GETFDPIC_INTERP:
-			tmp = mm->context.interp_fdpic_loadmap;
-			break;
-		default:
-			break;
-		}
-		mmput(mm);
-
-		ret = put_user(tmp, (unsigned long __user *) data);
-		break;
-	}
-#endif
-
 #ifdef PTRACE_SINGLESTEP
 	case PTRACE_SINGLESTEP:
 #endif
@@ -645,26 +570,6 @@ int ptrace_request(struct task_struct *child, long request,
 			return 0;
 		return ptrace_resume(child, request, SIGKILL);
 
-#ifdef CONFIG_HAVE_ARCH_TRACEHOOK
-	case PTRACE_GETREGSET:
-	case PTRACE_SETREGSET:
-	{
-		struct iovec kiov;
-		struct iovec __user *uiov = (struct iovec __user *) data;
-
-		if (!access_ok(VERIFY_WRITE, uiov, sizeof(*uiov)))
-			return -EFAULT;
-
-		if (__get_user(kiov.iov_base, &uiov->iov_base) ||
-		    __get_user(kiov.iov_len, &uiov->iov_len))
-			return -EFAULT;
-
-		ret = ptrace_regset(child, request, addr, &kiov);
-		if (!ret)
-			ret = __put_user(kiov.iov_len, &uiov->iov_len);
-		break;
-	}
-#endif
 	default:
 		break;
 	}
@@ -696,6 +601,10 @@ SYSCALL_DEFINE4(ptrace, long, request, long, pid, long, addr, long, data)
 	struct task_struct *child;
 	long ret;
 
+	/*
+	 * This lock_kernel fixes a subtle race with suid exec
+	 */
+	lock_kernel();
 	if (request == PTRACE_TRACEME) {
 		ret = ptrace_traceme();
 		if (!ret)
@@ -729,6 +638,7 @@ SYSCALL_DEFINE4(ptrace, long, request, long, pid, long, addr, long, data)
  out_put_task_struct:
 	put_task_struct(child);
  out:
+	unlock_kernel();
 	return ret;
 }
 
@@ -798,32 +708,6 @@ int compat_ptrace_request(struct task_struct *child, compat_long_t request,
 		else
 			ret = ptrace_setsiginfo(child, &siginfo);
 		break;
-#ifdef CONFIG_HAVE_ARCH_TRACEHOOK
-	case PTRACE_GETREGSET:
-	case PTRACE_SETREGSET:
-	{
-		struct iovec kiov;
-		struct compat_iovec __user *uiov =
-			(struct compat_iovec __user *) datap;
-		compat_uptr_t ptr;
-		compat_size_t len;
-
-		if (!access_ok(VERIFY_WRITE, uiov, sizeof(*uiov)))
-			return -EFAULT;
-
-		if (__get_user(ptr, &uiov->iov_base) ||
-		    __get_user(len, &uiov->iov_len))
-			return -EFAULT;
-
-		kiov.iov_base = compat_ptr(ptr);
-		kiov.iov_len = len;
-
-		ret = ptrace_regset(child, request, addr, &kiov);
-		if (!ret)
-			ret = __put_user(kiov.iov_len, &uiov->iov_len);
-		break;
-	}
-#endif
 
 	default:
 		ret = ptrace_request(child, request, addr, data);
@@ -838,6 +722,10 @@ asmlinkage long compat_sys_ptrace(compat_long_t request, compat_long_t pid,
 	struct task_struct *child;
 	long ret;
 
+	/*
+	 * This lock_kernel fixes a subtle race with suid exec
+	 */
+	lock_kernel();
 	if (request == PTRACE_TRACEME) {
 		ret = ptrace_traceme();
 		goto out;
@@ -867,6 +755,7 @@ asmlinkage long compat_sys_ptrace(compat_long_t request, compat_long_t pid,
  out_put_task_struct:
 	put_task_struct(child);
  out:
+	unlock_kernel();
 	return ret;
 }
 #endif	/* CONFIG_COMPAT */

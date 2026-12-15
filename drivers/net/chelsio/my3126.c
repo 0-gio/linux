@@ -1,4 +1,4 @@
-/* $Date: 2013/09/10 $ $RCSfile: my3126.c,v $ $Revision: #1 $ */
+/* $Date: 2012/02/01 $ $RCSfile: my3126.c,v $ $Revision: #1 $ */
 #include "cphy.h"
 #include "elmer0.h"
 #include "suni1x10gexp_regs.h"

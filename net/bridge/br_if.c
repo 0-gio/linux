@@ -13,27 +13,15 @@
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
-#include <linux/netpoll.h>
 #include <linux/ethtool.h>
 #include <linux/if_arp.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/rtnetlink.h>
 #include <linux/if_ether.h>
-#include <linux/slab.h>
 #include <net/sock.h>
 
 #include "br_private.h"
-
-#ifdef HNDCTF
-#include <ctf/hndctf.h>
-#endif /* HNDCTF */
-
-#ifdef CONFIG_BUFFALO
-unsigned nf_bypass_dev=0xffffffff;
-EXPORT_SYMBOLS(nf_bypass_dev);
-#endif/* CONFIG_BUFFALO */
-
 
 /*
  * Determine initial path cost based on speed.
@@ -143,7 +131,7 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
-	sysfs_remove_link(br->ifobj, p->dev->name);
+	sysfs_remove_link(br->ifobj, dev->name);
 
 	dev_set_promiscuity(dev, -1);
 
@@ -157,22 +145,16 @@ static void del_nbp(struct net_bridge_port *p)
 
 	list_del_rcu(&p->list);
 
-	dev->priv_flags &= ~IFF_BRIDGE_PORT;
-
-	netdev_rx_handler_unregister(dev);
-
-	br_multicast_del_port(p);
+	rcu_assign_pointer(dev->br_port, NULL);
 
 	kobject_uevent(&p->kobj, KOBJ_REMOVE);
 	kobject_del(&p->kobj);
-
-	br_netpoll_disable(p);
 
 	call_rcu(&p->rcu, destroy_nbp_rcu);
 }
 
 /* called with RTNL */
-static void del_br(struct net_bridge *br, struct list_head *head)
+static void del_br(struct net_bridge *br)
 {
 	struct net_bridge_port *p, *n;
 
@@ -183,7 +165,7 @@ static void del_br(struct net_bridge *br, struct list_head *head)
 	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
-	unregister_netdevice_queue(br->dev, head);
+	unregister_netdevice(br->dev);
 }
 
 static struct net_device *new_bridge_dev(struct net *net, const char *name)
@@ -200,12 +182,6 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 
 	br = netdev_priv(dev);
 	br->dev = dev;
-
-	br->stats = alloc_percpu(struct br_cpu_netstats);
-	if (!br->stats) {
-		free_netdev(dev);
-		return NULL;
-	}
 
 	spin_lock_init(&br->lock);
 	INIT_LIST_HEAD(&br->port_list);
@@ -230,8 +206,9 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 
 	br_netfilter_rtable_init(br);
 
+	INIT_LIST_HEAD(&br->age_list);
+
 	br_stp_timer_init(br);
-	br_multicast_init(br);
 
 	return dev;
 }
@@ -259,14 +236,8 @@ static int find_portno(struct net_bridge *br)
 }
 
 /* called with RTNL but without bridge lock */
-#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
-static struct net_bridge_port *new_nbp(struct net_bridge *br,
-				       struct net_device *dev,
-				       int rule)
-#else
 static struct net_bridge_port *new_nbp(struct net_bridge *br,
 				       struct net_device *dev)
-#endif
 {
 	int index;
 	struct net_bridge_port *p;
@@ -285,22 +256,12 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->path_cost = port_cost(dev);
 	p->priority = 0x8000 >> BR_PORT_BITS;
 	p->port_no = index;
-	p->flags = 0;
 	br_init_port(p);
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
-	br_multicast_add_port(p);
-
-#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
-	p->rule = rule;
-#endif
 
 	return p;
 }
-
-static struct device_type br_type = {
-	.name	= "bridge",
-};
 
 int br_add_bridge(struct net *net, const char *name)
 {
@@ -318,29 +279,10 @@ int br_add_bridge(struct net *net, const char *name)
 			goto out_free;
 	}
 
-	SET_NETDEV_DEVTYPE(dev, &br_type);
-
 	ret = register_netdevice(dev);
 	if (ret)
 		goto out_free;
 
-#ifdef HNDCTF
-	if ((ctf_dev_register(kcih, dev, TRUE) != BCME_OK) ||
-	    (ctf_enable(kcih, dev, TRUE, NULL) != BCME_OK)) {
-		ctf_dev_unregister(kcih, dev);
-		unregister_netdevice(dev);
-		ret = -ENXIO;
-		goto out_free;
-	}
-#endif /* HNDCTF */
-	
-#ifdef CONFIG_BUFFALO
-/* workaround for bypass netfilter to smb performance */
-	if( !strncmp(CONFIG_BCM_BYPASS_NETFILTER_DEV, dev->name, sizeof(dev->name)) ){
-		nf_bypass_dev = (unsigned)dev;
-	}
-#endif/* CONFIG_BUFFALO */
-	
 	ret = br_sysfs_addbr(dev);
 	if (ret)
 		unregister_netdevice(dev);
@@ -373,19 +315,8 @@ int br_del_bridge(struct net *net, const char *name)
 		ret = -EBUSY;
 	}
 
-	else {
-#ifdef HNDCTF
-		ctf_dev_unregister(kcih, dev);
-#endif /* HNDCTF */
-		del_br(netdev_priv(dev), NULL);
-		
-#ifdef CONFIG_BUFFALO
-/* workaround for bypass netfilter to smb performance */
-		if( !strncmp(CONFIG_BCM_BYPASS_NETFILTER_DEV, dev->name, sizeof(dev->name)) ){
-			nf_bypass_dev = 0xffffffff;
-		}
-#endif/* CONFIG_BUFFALO */
-	}
+	else
+		del_br(netdev_priv(dev));
 
 	rtnl_unlock();
 	return ret;
@@ -434,37 +365,21 @@ done:
 }
 
 /* called with RTNL */
-#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
-int br_add_if(struct net_bridge *br, struct net_device *dev, int rule)
-#else
 int br_add_if(struct net_bridge *br, struct net_device *dev)
-#endif
 {
 	struct net_bridge_port *p;
 	int err = 0;
 
-	/* Don't allow bridging non-ethernet like devices */
-	if ((dev->flags & IFF_LOOPBACK) ||
-	    dev->type != ARPHRD_ETHER || dev->addr_len != ETH_ALEN)
+	if (dev->flags & IFF_LOOPBACK || dev->type != ARPHRD_ETHER)
 		return -EINVAL;
 
-	/* No bridging of bridges */
 	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit)
 		return -ELOOP;
 
-	/* Device is already being bridged */
-	if (br_port_exists(dev))
+	if (dev->br_port != NULL)
 		return -EBUSY;
 
-	/* No bridging devices that dislike that (e.g. wireless) */
-	if (dev->priv_flags & IFF_DONT_BRIDGE)
-		return -EOPNOTSUPP;
-
-#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
-	p = new_nbp(br, dev, rule);
-#else
 	p = new_nbp(br, dev);
-#endif
 	if (IS_ERR(p))
 		return PTR_ERR(p);
 
@@ -485,15 +400,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (err)
 		goto err2;
 
-	if (br_netpoll_info(br) && ((err = br_netpoll_enable(p))))
-		goto err3;
-
-	err = netdev_rx_handler_register(dev, br_handle_frame, p);
-	if (err)
-		goto err3;
-
-	dev->priv_flags |= IFF_BRIDGE_PORT;
-
+	rcu_assign_pointer(dev->br_port, p);
 	dev_disable_lro(dev);
 
 	list_add_rcu(&p->list, &br->port_list);
@@ -514,13 +421,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
 	return 0;
-err3:
-	sysfs_remove_link(br->ifobj, p->dev->name);
 err2:
 	br_fdb_delete_by_port(br, p, 1);
 err1:
 	kobject_put(&p->kobj);
-	p = NULL; /* kobject_put frees */
 err0:
 	dev_set_promiscuity(dev, -1);
 put_back:
@@ -532,13 +436,9 @@ put_back:
 /* called with RTNL */
 int br_del_if(struct net_bridge *br, struct net_device *dev)
 {
-	struct net_bridge_port *p;
+	struct net_bridge_port *p = dev->br_port;
 
-	if (!br_port_exists(dev))
-		return -EINVAL;
-
-	p = br_port_get(dev);
-	if (p->br != br)
+	if (!p || p->br != br)
 		return -EINVAL;
 
 	del_nbp(p);
@@ -551,17 +451,18 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	return 0;
 }
 
-void __net_exit br_net_exit(struct net *net)
+void br_net_exit(struct net *net)
 {
 	struct net_device *dev;
-	LIST_HEAD(list);
 
 	rtnl_lock();
-	for_each_netdev(net, dev)
-		if (dev->priv_flags & IFF_EBRIDGE)
-			del_br(netdev_priv(dev), &list);
-
-	unregister_netdevice_many(&list);
+restart:
+	for_each_netdev(net, dev) {
+		if (dev->priv_flags & IFF_EBRIDGE) {
+			del_br(netdev_priv(dev));
+			goto restart;
+		}
+	}
 	rtnl_unlock();
 
 }

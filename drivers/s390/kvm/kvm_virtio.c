@@ -15,7 +15,6 @@
 #include <linux/err.h>
 #include <linux/virtio.h>
 #include <linux/virtio_config.h>
-#include <linux/slab.h>
 #include <linux/virtio_console.h>
 #include <linux/interrupt.h>
 #include <linux/virtio_ring.h>
@@ -341,11 +340,11 @@ static void kvm_extint_handler(u16 code)
 		return;
 
 	/* The LSB might be overloaded, we have to mask it */
-	vq = (struct virtqueue *)(S390_lowcore.ext_params2 & ~1UL);
+	vq = (struct virtqueue *) ((*(long *) __LC_PFAULT_INTPARM) & ~1UL);
 
 	/* We use the LSB of extparam, to decide, if this interrupt is a config
 	 * change or a "standard" interrupt */
-	config_changed = S390_lowcore.ext_params & 1;
+	config_changed =  (*(int *)  __LC_EXT_PARAMS & 1);
 
 	if (config_changed) {
 		struct virtio_driver *drv;
@@ -404,14 +403,10 @@ static __init int early_put_chars(u32 vtermno, const char *buf, int count)
 	return len;
 }
 
-static int __init s390_virtio_console_init(void)
+void __init s390_virtio_console_init(void)
 {
-	if (!MACHINE_IS_KVM)
-		return -ENODEV;
-	return virtio_cons_early_init(early_put_chars);
+	virtio_cons_early_init(early_put_chars);
 }
-console_initcall(s390_virtio_console_init);
-
 
 /*
  * We do this after core stuff, but before the drivers.

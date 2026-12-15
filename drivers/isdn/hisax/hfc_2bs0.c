@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/hisax/hfc_2bs0.c#1 $
+/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/hfc_2bs0.c#1 $
  *
  * specific routines for CCD's HFC 2BS0
  *
@@ -16,7 +16,6 @@
 #include "isac.h"
 #include "isdnl1.h"
 #include <linux/interrupt.h>
-#include <linux/slab.h>
 
 static inline int
 WaitForBusy(struct IsdnCardState *cs)

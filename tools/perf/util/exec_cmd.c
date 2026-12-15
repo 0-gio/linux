@@ -6,6 +6,7 @@
 
 #define MAX_ARGS	32
 
+extern char **environ;
 static const char *argv_exec_path;
 static const char *argv0_path;
 
@@ -53,8 +54,8 @@ const char *perf_extract_argv0_path(const char *argv0)
 		slash--;
 
 	if (slash >= argv0) {
-		argv0_path = strndup(argv0, slash - argv0);
-		return argv0_path ? slash + 1 : NULL;
+		argv0_path = xstrndup(argv0, slash - argv0);
+		return slash + 1;
 	}
 
 	return argv0;
@@ -116,7 +117,7 @@ void setup_path(void)
 	strbuf_release(&new_path);
 }
 
-static const char **prepare_perf_cmd(const char **argv)
+const char **prepare_perf_cmd(const char **argv)
 {
 	int argc;
 	const char **nargv;

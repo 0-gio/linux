@@ -31,8 +31,14 @@
 #ifndef __WPA_H__
 #define __WPA_H__
 
+
+#if !defined(__TTYPE_H__)
 #include "ttype.h"
+#endif
+#if !defined(__80211HDR_H__)
 #include "80211hdr.h"
+#endif
+
 
 /*---------------------  Export Definitions -------------------------*/
 
@@ -57,28 +63,36 @@
 
 
 /*---------------------  Export Functions  --------------------------*/
+#ifdef __cplusplus
+extern "C" {                            /* Assume C declarations for C++ */
+#endif /* __cplusplus */
 
-void
+VOID
 WPA_ClearRSN(
-    PKnownBSS        pBSSList
+    IN PKnownBSS        pBSSList
     );
 
-void
+VOID
 WPA_ParseRSN(
-    PKnownBSS        pBSSList,
-    PWLAN_IE_RSN_EXT pRSN
+    IN PKnownBSS        pBSSList,
+    IN PWLAN_IE_RSN_EXT pRSN
     );
 
-bool
+BOOL
 WPA_SearchRSN(
-    unsigned char byCmd,
-    unsigned char byEncrypt,
-    PKnownBSS        pBSSList
+    BYTE                byCmd,
+    BYTE                byEncrypt,
+    IN PKnownBSS        pBSSList
     );
 
-bool
+BOOL
 WPAb_Is_RSN(
-    PWLAN_IE_RSN_EXT pRSN
+    IN PWLAN_IE_RSN_EXT pRSN
     );
+
+#ifdef __cplusplus
+}                                       /* End of extern "C" { */
+#endif /* __cplusplus */
+
 
 #endif // __WPA_H__

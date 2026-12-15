@@ -22,9 +22,7 @@
 #include <linux/mtd/partitions.h>
 #include <linux/mtd/concat.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/of_platform.h>
-#include <linux/slab.h>
 
 struct of_flash_list {
 	struct mtd_info *mtd;
@@ -44,7 +42,7 @@ struct of_flash {
 #ifdef CONFIG_MTD_PARTITIONS
 #define OF_FLASH_PARTS(info)	((info)->parts)
 
-static int parse_obsolete_partitions(struct platform_device *dev,
+static int parse_obsolete_partitions(struct of_device *dev,
 				     struct of_flash *info,
 				     struct device_node *dp)
 {
@@ -94,7 +92,7 @@ static int parse_obsolete_partitions(struct platform_device *dev,
 #define parse_partitions(info, dev)	(0)
 #endif /* MTD_PARTITIONS */
 
-static int of_flash_remove(struct platform_device *dev)
+static int of_flash_remove(struct of_device *dev)
 {
 	struct of_flash *info;
 	int i;
@@ -141,10 +139,10 @@ static int of_flash_remove(struct platform_device *dev)
 /* Helper function to handle probing of the obsolete "direct-mapped"
  * compatible binding, which has an extra "probe-type" property
  * describing the type of flash probe necessary. */
-static struct mtd_info * __devinit obsolete_probe(struct platform_device *dev,
+static struct mtd_info * __devinit obsolete_probe(struct of_device *dev,
 						  struct map_info *map)
 {
-	struct device_node *dp = dev->dev.of_node;
+	struct device_node *dp = dev->node;
 	const char *of_probe;
 	struct mtd_info *mtd;
 	static const char *rom_probe_types[]
@@ -174,55 +172,14 @@ static struct mtd_info * __devinit obsolete_probe(struct platform_device *dev,
 	}
 }
 
-#ifdef CONFIG_MTD_PARTITIONS
-/* When partitions are set we look for a linux,part-probe property which
-   specifies the list of partition probers to use. If none is given then the
-   default is use. These take precedence over other device tree
-   information. */
-static const char *part_probe_types_def[] = { "cmdlinepart", "RedBoot", NULL };
-static const char ** __devinit of_get_probes(struct device_node *dp)
-{
-	const char *cp;
-	int cplen;
-	unsigned int l;
-	unsigned int count;
-	const char **res;
-
-	cp = of_get_property(dp, "linux,part-probe", &cplen);
-	if (cp == NULL)
-		return part_probe_types_def;
-
-	count = 0;
-	for (l = 0; l != cplen; l++)
-		if (cp[l] == 0)
-			count++;
-
-	res = kzalloc((count + 1)*sizeof(*res), GFP_KERNEL);
-	count = 0;
-	while (cplen > 0) {
-		res[count] = cp;
-		l = strlen(cp) + 1;
-		cp += l;
-		cplen -= l;
-		count++;
-	}
-	return res;
-}
-
-static void __devinit of_free_probes(const char **probes)
-{
-	if (probes != part_probe_types_def)
-		kfree(probes);
-}
-#endif
-
-static int __devinit of_flash_probe(struct platform_device *dev,
+static int __devinit of_flash_probe(struct of_device *dev,
 				    const struct of_device_id *match)
 {
 #ifdef CONFIG_MTD_PARTITIONS
-	const char **part_probe_types;
+	static const char *part_probe_types[]
+		= { "cmdlinepart", "RedBoot", NULL };
 #endif
-	struct device_node *dp = dev->dev.of_node;
+	struct device_node *dp = dev->node;
 	struct resource res;
 	struct of_flash *info;
 	const char *probe_type = match->data;
@@ -233,7 +190,6 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 	const u32 *p;
 	int reg_tuple_size;
 	struct mtd_info **mtd_list = NULL;
-	resource_size_t res_size;
 
 	reg_tuple_size = (of_n_addr_cells(dp) + of_n_size_cells(dp)) * sizeof(u32);
 
@@ -246,9 +202,9 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 	p = of_get_property(dp, "reg", &count);
 	if (count % reg_tuple_size != 0) {
 		dev_err(&dev->dev, "Malformed reg property on %s\n",
-				dev->dev.of_node->full_name);
+				dev->node->full_name);
 		err = -EINVAL;
-		goto err_flash_remove;
+		goto err_out;
 	}
 	count /= reg_tuple_size;
 
@@ -256,13 +212,13 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 	info = kzalloc(sizeof(struct of_flash) +
 		       sizeof(struct of_flash_list) * count, GFP_KERNEL);
 	if (!info)
-		goto err_flash_remove;
+		goto err_out;
+
+	mtd_list = kzalloc(sizeof(struct mtd_info) * count, GFP_KERNEL);
+	if (!info)
+		goto err_out;
 
 	dev_set_drvdata(&dev->dev, info);
-
-	mtd_list = kzalloc(sizeof(*mtd_list) * count, GFP_KERNEL);
-	if (!mtd_list)
-		goto err_flash_remove;
 
 	for (i = 0; i < count; i++) {
 		err = -ENXIO;
@@ -277,8 +233,8 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 			(unsigned long long)res.end);
 
 		err = -EBUSY;
-		res_size = resource_size(&res);
-		info->list[i].res = request_mem_region(res.start, res_size,
+		info->list[i].res = request_mem_region(res.start, res.end -
+						       res.start + 1,
 						       dev_name(&dev->dev));
 		if (!info->list[i].res)
 			goto err_out;
@@ -293,7 +249,7 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 
 		info->list[i].map.name = dev_name(&dev->dev);
 		info->list[i].map.phys = res.start;
-		info->list[i].map.size = res_size;
+		info->list[i].map.size = res.end - res.start + 1;
 		info->list[i].map.bankwidth = *width;
 
 		err = -ENOMEM;
@@ -349,27 +305,25 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 		goto err_out;
 
 #ifdef CONFIG_MTD_PARTITIONS
-	part_probe_types = of_get_probes(dp);
+	/* First look for RedBoot table or partitions on the command
+	 * line, these take precedence over device tree information */
 	err = parse_mtd_partitions(info->cmtd, part_probe_types,
 				   &info->parts, 0);
-	if (err < 0) {
-		of_free_probes(part_probe_types);
-		goto err_out;
-	}
-	of_free_probes(part_probe_types);
+	if (err < 0)
+		return err;
 
 #ifdef CONFIG_MTD_OF_PARTS
 	if (err == 0) {
 		err = of_mtd_parse_partitions(&dev->dev, dp, &info->parts);
 		if (err < 0)
-			goto err_out;
+			return err;
 	}
 #endif
 
 	if (err == 0) {
 		err = parse_obsolete_partitions(dev, info, dp);
 		if (err < 0)
-			goto err_out;
+			return err;
 	}
 
 	if (err > 0)
@@ -384,7 +338,6 @@ static int __devinit of_flash_probe(struct platform_device *dev,
 
 err_out:
 	kfree(mtd_list);
-err_flash_remove:
 	of_flash_remove(dev);
 
 	return err;
@@ -407,10 +360,6 @@ static struct of_device_id of_flash_match[] = {
 		.data		= (void *)"jedec_probe",
 	},
 	{
-		.compatible     = "mtd-ram",
-		.data           = (void *)"map_ram",
-	},
-	{
 		.type		= "rom",
 		.compatible	= "direct-mapped"
 	},
@@ -419,11 +368,8 @@ static struct of_device_id of_flash_match[] = {
 MODULE_DEVICE_TABLE(of, of_flash_match);
 
 static struct of_platform_driver of_flash_driver = {
-	.driver = {
-		.name = "of-flash",
-		.owner = THIS_MODULE,
-		.of_match_table = of_flash_match,
-	},
+	.name		= "of-flash",
+	.match_table	= of_flash_match,
 	.probe		= of_flash_probe,
 	.remove		= of_flash_remove,
 };

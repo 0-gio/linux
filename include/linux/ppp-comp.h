@@ -143,7 +143,7 @@ struct compressor {
  * Max # bytes for a CCP option
  */
 
-#define CCP_MAX_OPTION_LENGTH	64
+#define CCP_MAX_OPTION_LENGTH	32
 
 /*
  * Parts of a CCP packet.

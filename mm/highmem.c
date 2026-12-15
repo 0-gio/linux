@@ -26,7 +26,6 @@
 #include <linux/init.h>
 #include <linux/hash.h>
 #include <linux/highmem.h>
-#include <linux/kgdb.h>
 #include <asm/tlbflush.h>
 
 /*
@@ -38,14 +37,6 @@
  *  n means that there are (n-1) current users of it.
  */
 #ifdef CONFIG_HIGHMEM
-
-#ifndef ARCH_PKMAP_COLORING
-#define     set_pkmap_color(pg,cl)          /* */
-#define     get_last_pkmap_nr(p,cl)         (p)
-#define     get_next_pkmap_nr(p,cl)         ((p + 1) & LAST_PKMAP_MASK)
-#define     is_no_more_pkmaps(p,cl)         (!p)
-#define     get_next_pkmap_counter(c,cl)    (c - 1)
-#endif
 
 unsigned long totalhigh_pages __read_mostly;
 EXPORT_SYMBOL(totalhigh_pages);
@@ -149,24 +140,19 @@ static inline unsigned long map_new_virtual(struct page *page)
 {
 	unsigned long vaddr;
 	int count;
-	int color;
-
-	set_pkmap_color(page,color);
-	last_pkmap_nr = get_last_pkmap_nr(last_pkmap_nr,color);
 
 start:
 	count = LAST_PKMAP;
 	/* Find an empty entry */
 	for (;;) {
-		last_pkmap_nr = get_next_pkmap_nr(last_pkmap_nr,color);
-		if (is_no_more_pkmaps(last_pkmap_nr,color)) {
+		last_pkmap_nr = (last_pkmap_nr + 1) & LAST_PKMAP_MASK;
+		if (!last_pkmap_nr) {
 			flush_all_zero_pkmaps();
 			count = LAST_PKMAP;
 		}
 		if (!pkmap_count[last_pkmap_nr])
 			break;	/* Found a usable entry */
-		count = get_next_pkmap_counter(count,color);
-		if (count > 0)
+		if (--count)
 			continue;
 
 		/*
@@ -234,7 +220,7 @@ EXPORT_SYMBOL(kmap_high);
  * @page: &struct page to pin
  *
  * Returns the page's current virtual memory address, or NULL if no mapping
- * exists.  If and only if a non null address is returned then a
+ * exists.  When and only when a non null address is returned then a
  * matching call to kunmap_high() is necessary.
  *
  * This can be called from any context.
@@ -436,25 +422,20 @@ void __init page_address_init(void)
 
 #endif	/* defined(CONFIG_HIGHMEM) && !defined(WANT_PAGE_VIRTUAL) */
 
-#ifdef CONFIG_DEBUG_HIGHMEM
+#if defined(CONFIG_DEBUG_HIGHMEM) && defined(CONFIG_TRACE_IRQFLAGS_SUPPORT)
 
 void debug_kmap_atomic(enum km_type type)
 {
-	static int warn_count = 10;
+	static unsigned warn_count = 10;
 
-	if (unlikely(warn_count < 0))
+	if (unlikely(warn_count == 0))
 		return;
 
 	if (unlikely(in_interrupt())) {
-		if (in_nmi()) {
-			if (type != KM_NMI && type != KM_NMI_PTE) {
-				WARN_ON(1);
-				warn_count--;
-			}
-		} else if (in_irq()) {
+		if (in_irq()) {
 			if (type != KM_IRQ0 && type != KM_IRQ1 &&
 			    type != KM_BIO_SRC_IRQ && type != KM_BIO_DST_IRQ &&
-			    type != KM_BOUNCE_READ && type != KM_IRQ_PTE) {
+			    type != KM_BOUNCE_READ) {
 				WARN_ON(1);
 				warn_count--;
 			}
@@ -471,9 +452,7 @@ void debug_kmap_atomic(enum km_type type)
 	}
 
 	if (type == KM_IRQ0 || type == KM_IRQ1 || type == KM_BOUNCE_READ ||
-			type == KM_BIO_SRC_IRQ || type == KM_BIO_DST_IRQ ||
-			type == KM_IRQ_PTE || type == KM_NMI ||
-			type == KM_NMI_PTE ) {
+			type == KM_BIO_SRC_IRQ || type == KM_BIO_DST_IRQ) {
 		if (!irqs_disabled()) {
 			WARN_ON(1);
 			warn_count--;
@@ -484,12 +463,6 @@ void debug_kmap_atomic(enum km_type type)
 			warn_count--;
 		}
 	}
-#ifdef CONFIG_KGDB_KDB
-	if (unlikely(type == KM_KDB && atomic_read(&kgdb_active) == -1)) {
-		WARN_ON(1);
-		warn_count--;
-	}
-#endif /* CONFIG_KGDB_KDB */
 }
 
 #endif

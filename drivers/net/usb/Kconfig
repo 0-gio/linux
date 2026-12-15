@@ -154,16 +154,6 @@ config USB_NET_AX8817X
 	  This driver creates an interface named "ethX", where X depends on
 	  what other networking devices you have in use.
 
-config USB_NET_AX8817X_NEW
-	bool "New driver to support new Gigabit ASIX chips"
-	depends on USB_NET_AX8817X
-	help
-
-config USB_NET_AX88179
-	bool "ASIX AX88179 USB 3.0 Gigabit Ethernet Adapters"
-	help
-
-
 config USB_NET_CDCETHER
 	tristate "CDC Ethernet support (smart devices such as cable modems)"
 	depends on USB_USBNET
@@ -184,7 +174,7 @@ config USB_NET_CDCETHER
 	    * Ericsson Mobile Broadband Module (all variants)
  	    * Motorola (DM100 and SB4100)
  	    * Broadcom Cable Modem (reference design)
-	    * Toshiba (PCX1100U and F3507g/F3607gw)
+	    * Toshiba (PCX1100U and F3507g)
 	    * ...
 
 	  This driver creates an interface named "ethX", where X depends on
@@ -213,14 +203,6 @@ config USB_NET_DM9601
 	help
 	  This option adds support for Davicom DM9601 based USB 1.1
 	  10/100 Ethernet adapters.
-
-config USB_NET_SMSC75XX
-	tristate "SMSC LAN75XX based USB 2.0 gigabit ethernet devices"
-	depends on USB_USBNET
-	select CRC32
-	help
-	  This option adds support for SMSC LAN95XX based USB 2.0
-	  Gigabit Ethernet adapters.
 
 config USB_NET_SMSC95XX
 	tristate "SMSC LAN95XX based USB 2.0 10/100 ethernet devices"
@@ -394,26 +376,5 @@ config USB_CDC_PHONET
 	  Choose this option to support the Phonet interface to a Nokia
 	  cellular modem, as found on most Nokia handsets with the
 	  "PC suite" USB profile.
-
-config USB_IPHETH
-	tristate "Apple iPhone USB Ethernet driver"
-	default n
-	---help---
-	  Module used to share Internet connection (tethering) from your
-	  iPhone (Original, 3G and 3GS) to your system.
-	  Note that you need userspace libraries and programs that are needed
-	  to pair your device with your system and that understand the iPhone
-	  protocol.
-
-	  For more information: http://giagio.com/wiki/moin.cgi/iPhoneEthernetDriver
-
-config USB_SIERRA_NET
-	tristate "USB-to-WWAN Driver for Sierra Wireless modems"
-	depends on USB_USBNET
-	help
-	  Choose this option if you have a Sierra Wireless USB-to-WWAN device.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called sierra_net.
 
 endmenu

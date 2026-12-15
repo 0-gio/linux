@@ -2,7 +2,7 @@
  *                                                                           *
  * File: suni1x10gexp_regs.h                                                 *
  * $Revision: #1 $                                                          *
- * $Date: 2013/09/10 $                                              *
+ * $Date: 2012/02/01 $                                              *
  * Description:                                                              *
  *  PMC/SIERRA (pm3393) MAC-PHY functionality.                               *
  *  part of the Chelsio 10Gb Ethernet Driver.                                *

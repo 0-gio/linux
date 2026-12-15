@@ -1,17 +1,16 @@
 config SQUASHFS
 	tristate "SquashFS 4.0 - Squashed file system support"
-	depends on BLOCK
-	select ZLIB_INFLATE
+	select CRYPTO
 	help
 	  Saying Y here includes support for SquashFS 4.0 (a Compressed
 	  Read-Only File System).  Squashfs is a highly compressed read-only
-	  filesystem for Linux.  It uses zlib, lzo or xz compression to
-	  compress both files, inodes and directories.  Inodes in the system
-	  are very small and all blocks are packed to minimise data overhead.
-	  Block sizes greater than 4K are supported up to a maximum of 1 Mbytes
-	  (default block size 128K).  SquashFS 4.0 supports 64 bit filesystems
-	  and files (larger than 4GB), full uid/gid information, hard links and
-	  timestamps.
+	  filesystem for Linux.  It uses zlib compression to compress both
+	  files, inodes and directories.  Inodes in the system are very small
+	  and all blocks are packed to minimise data overhead. Block sizes
+	  greater than 4K are supported up to a maximum of 1 Mbytes (default
+	  block size 128K).  SquashFS 4.0 supports 64 bit filesystems and files
+	  (larger than 4GB), full uid/gid information, hard links and
+	  timestamps.  
 
 	  Squashfs is intended for general read-only filesystem use, for
 	  archival use (i.e. in cases where a .tar.gz file may be used), and in
@@ -26,53 +25,45 @@ config SQUASHFS
 
 	  If unsure, say N.
 
-config SQUASHFS_XATTR
-	bool "Squashfs XATTR support"
-	depends on SQUASHFS
-	help
-	  Saying Y here includes support for extended attributes (xattrs).
-	  Xattrs are name:value pairs associated with inodes by
-	  the kernel or by users (see the attr(5) manual page).
-
-	  If unsure, say N.
-
-config SQUASHFS_LZO
-	bool "Include support for LZO compressed file systems"
-	depends on SQUASHFS
-	select LZO_DECOMPRESS
-	help
-	  Saying Y here includes support for reading Squashfs file systems
-	  compressed with LZO compresssion.  LZO compression is mainly
-	  aimed at embedded systems with slower CPUs where the overheads
-	  of zlib are too high.
-
-	  LZO is not the standard compression used in Squashfs and so most
-	  file systems will be readable without selecting this option.
-
-	  If unsure, say N.
-
-config SQUASHFS_XZ
-	bool "Include support for XZ compressed file systems"
-	depends on SQUASHFS
-	select XZ_DEC
-	help
-	  Saying Y here includes support for reading Squashfs file systems
-	  compressed with XZ compresssion.  XZ gives better compression than
-	  the default zlib compression, at the expense of greater CPU and
-	  memory overhead.
-
-	  XZ is not the standard compression used in Squashfs and so most
-	  file systems will be readable without selecting this option.
-
-	  If unsure, say N.
-
 config SQUASHFS_EMBEDDED
-	bool "Additional option for memory-constrained systems"
+
+	bool "Additional option for memory-constrained systems" 
 	depends on SQUASHFS
+	default n
 	help
 	  Saying Y here allows you to specify cache size.
 
 	  If unsure, say N.
+
+config SQUASHFS_MTD
+	bool "Use MTD layer calls for filesystem I/O"
+	depends on SQUASHFS && !BLOCK && MTD && !MTD_BLOCK
+	default y
+	help
+	  Uses the MTD layer I/O functionality for reading filesystem I/O
+	  from flash instead of BLOCK layer.
+
+
+config SQUASHFS_SUPPORT_ZLIB
+	bool
+	prompt "Support ZLIB compression"
+	depends on SQUASHFS
+	select CRYPTO_ZLIB
+	default n
+	help
+	  ZLIB is the default compression used in squashfs. If you are
+	  using LZMA compression instead, you can remove support for ZLIB
+	  entirely.
+
+config SQUASHFS_SUPPORT_LZMA
+	bool "Support LZMA compression"
+	depends on SQUASHFS
+	select CRYPTO_UNLZMA
+	default y
+	help
+	  By default SquashFS uses ZLIB compression, however (if your tools
+	  support it, you can use LZMA instead, which saves space.
+
 
 config SQUASHFS_FRAGMENT_CACHE_SIZE
 	int "Number of fragments cached" if SQUASHFS_EMBEDDED

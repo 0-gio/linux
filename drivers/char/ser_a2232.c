@@ -1,6 +1,6 @@
 /* drivers/char/ser_a2232.c */
 
-/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/char/ser_a2232.c#1 $ */
+/* $Id: //depot/sw/branches/NewmaStaging/linux/kernels/mips-linux-2.6.31/drivers/char/ser_a2232.c#1 $ */
 
 /* Linux serial driver for the Amiga A2232 board */
 
@@ -89,7 +89,6 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
-#include <linux/sched.h>
 #include <linux/tty.h>
 
 #include <asm/setup.h>

@@ -9,11 +9,8 @@
 #include <linux/init.h>
 #include <linux/list.h>
 #include <linux/device.h>
-#include <linux/slab.h>
 #include <linux/rwsem.h>
 #include <linux/acpi.h>
-
-#include "internal.h"
 
 #define ACPI_GLUE_DEBUG	0
 #if ACPI_GLUE_DEBUG
@@ -88,7 +85,7 @@ static int acpi_find_bridge_device(struct device *dev, acpi_handle * handle)
 /* Get device's handler per its address under its parent */
 struct acpi_find_child {
 	acpi_handle handle;
-	u64 address;
+	acpi_integer address;
 };
 
 static acpi_status
@@ -96,26 +93,27 @@ do_acpi_find_child(acpi_handle handle, u32 lvl, void *context, void **rv)
 {
 	acpi_status status;
 	struct acpi_device_info *info;
+	struct acpi_buffer buffer = { ACPI_ALLOCATE_BUFFER, NULL };
 	struct acpi_find_child *find = context;
 
-	status = acpi_get_object_info(handle, &info);
+	status = acpi_get_object_info(handle, &buffer);
 	if (ACPI_SUCCESS(status)) {
-		if ((info->address == find->address)
-			&& (info->valid & ACPI_VALID_ADR))
+		info = buffer.pointer;
+		if (info->address == find->address)
 			find->handle = handle;
-		kfree(info);
+		kfree(buffer.pointer);
 	}
 	return AE_OK;
 }
 
-acpi_handle acpi_get_child(acpi_handle parent, u64 address)
+acpi_handle acpi_get_child(acpi_handle parent, acpi_integer address)
 {
 	struct acpi_find_child find = { NULL, address };
 
 	if (!parent)
 		return NULL;
 	acpi_walk_namespace(ACPI_TYPE_DEVICE, parent,
-			    1, do_acpi_find_child, NULL, &find, NULL);
+			    1, do_acpi_find_child, &find, NULL);
 	return find.handle;
 }
 
@@ -123,7 +121,7 @@ EXPORT_SYMBOL(acpi_get_child);
 
 /* Link ACPI devices with physical devices */
 static void acpi_glue_data_handler(acpi_handle handle,
-				   void *context)
+				   u32 function, void *context)
 {
 	/* we provide an empty handler */
 }

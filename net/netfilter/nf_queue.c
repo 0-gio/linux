@@ -1,5 +1,4 @@
 #include <linux/kernel.h>
-#include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/proc_fs.h>
@@ -9,7 +8,6 @@
 #include <linux/rcupdate.h>
 #include <net/protocol.h>
 #include <net/netfilter/nf_queue.h>
-#include <net/dst.h>
 
 #include "nf_internals.h"
 
@@ -37,7 +35,7 @@ void nf_unregister_queue_imq_handler(void)
 {
 	mutex_lock(&queue_handler_mutex);
 	rcu_assign_pointer(queue_imq_handler, NULL);
-  mutex_unlock(&queue_handler_mutex);
+	mutex_unlock(&queue_handler_mutex);
 }
 EXPORT_SYMBOL(nf_unregister_queue_imq_handler);
 #endif
@@ -123,6 +121,7 @@ void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 	module_put(entry->elem->owner);
 }
 EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
+
 /*
  * Any packet that leaves via this function must come back
  * through nf_reinject().
@@ -146,8 +145,10 @@ static int __nf_queue(struct sk_buff *skb,
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
 	const struct nf_queue_handler *qih = NULL;
 #endif
+
 	/* QUEUE == DROP if noone is waiting, to be safe. */
 	rcu_read_lock();
+
 	qh = rcu_dereference(queue_handler[pf]);
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
 #if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
@@ -160,7 +161,7 @@ static int __nf_queue(struct sk_buff *skb,
 	if (!qh && !qih)
 #else /* !IMQ */
 	if (!qh)
-#endif		
+#endif
 		goto err_unlock;
 
 	afinfo = nf_get_afinfo(pf);
@@ -180,18 +181,18 @@ static int __nf_queue(struct sk_buff *skb,
 		.outdev	= outdev,
 		.okfn	= okfn,
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-	.next_outfn = qh ? qh->outfn : NULL,
-	//.next_outfn = NULL,
- 	.next_queuenum = queuenum,
-#endif		
+		.next_outfn = qh ? qh->outfn : NULL,
+		.next_queuenum = queuenum,
+#endif
 	};
-	
+
 	/* If it's going away, ignore hook. */
 	if (!try_module_get(entry->elem->owner)) {
 		rcu_read_unlock();
 		kfree(entry);
 		return 0;
 	}
+
 	/* Bump dev refs so they don't vanish while packet is out */
 	if (indev)
 		dev_hold(indev);
@@ -207,8 +208,8 @@ static int __nf_queue(struct sk_buff *skb,
 			dev_hold(physoutdev);
 	}
 #endif
-	skb_dst_force(skb);
 	afinfo->saveroute(skb, entry);
+
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
 	if (qih) {
 		status = qih->outfn(entry, queuenum);
@@ -217,7 +218,7 @@ static int __nf_queue(struct sk_buff *skb,
 #endif
 
 	status = qh->outfn(entry, queuenum);
-	
+
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
 imq_skip_queue:
 #endif
@@ -227,6 +228,7 @@ imq_skip_queue:
 		nf_queue_entry_release_refs(entry);
 		goto err;
 	}
+
 	return 1;
 
 err_unlock:
@@ -247,22 +249,7 @@ int nf_queue(struct sk_buff *skb,
 {
 	struct sk_buff *segs;
 
-	/*
-	 * Seems kernel bug here.
-	 *
-	 * When LRO enabled, the ingress packets would contain GSO data
-	 * for tcp_measure_recv_mss() purpose only, but not for TSO.
-	 *
-	 * However the code here always do TSO segmentation by skb_gso_segment()
-	 * for the packets which is with GSO enabled, and leads to kernel panic
-	 * null pointer access returned from skb_gso_segment(). 
-	 *
-	 * Currently we add the hook point check here to prevent from such situation.
-	 * especially for superdmz web access. -- MTK/Ralink yyhuang
-	 */
-
-	if(	!skb_is_gso(skb) ||
-		(skb_is_gso(skb) && (hook == NF_INET_PRE_ROUTING || hook == NF_INET_LOCAL_IN)) )
+	if (!skb_is_gso(skb))
 		return __nf_queue(skb, elem, pf, hook, indev, outdev, okfn,
 				  queuenum);
 
@@ -297,7 +284,7 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 	struct sk_buff *skb = entry->skb;
 	struct list_head *elem = &entry->elem->list;
 	const struct nf_afinfo *afinfo;
- 
+
 	rcu_read_lock();
 
 	nf_queue_entry_release_refs(entry);
@@ -328,6 +315,7 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 		local_bh_disable();
 		entry->okfn(skb);
 		local_bh_enable();
+	case NF_STOLEN:
 		break;
 	case NF_QUEUE:
 		if (!__nf_queue(skb, elem, entry->pf, entry->hook,
@@ -335,12 +323,12 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 				verdict >> NF_VERDICT_BITS))
 			goto next_hook;
 		break;
-	case NF_STOLEN:
 	default:
 		kfree_skb(skb);
 	}
 	rcu_read_unlock();
 	kfree(entry);
+	return;
 }
 EXPORT_SYMBOL(nf_reinject);
 

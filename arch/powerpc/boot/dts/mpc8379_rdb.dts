@@ -171,9 +171,8 @@
 				reg = <0x2e000 0x1000>;
 				interrupts = <42 0x8>;
 				interrupt-parent = <&ipic>;
-				sdhci,wp-inverted;
 				/* Filled in by U-Boot */
-				clock-frequency = <111111111>;
+				clock-frequency = <0>;
 			};
 		};
 
@@ -435,19 +434,5 @@
 		       0xe0008300 0x8>;		/* config space access registers */
 		compatible = "fsl,mpc8349-pci";
 		device_type = "pci";
-	};
-
-	leds {
-		compatible = "gpio-leds";
-
-		pwr {
-			gpios = <&mcu_pio 0 0>;
-			default-state = "on";
-		};
-
-		hdd {
-			gpios = <&mcu_pio 1 0>;
-			linux,default-trigger = "ide-disk";
-		};
 	};
 };

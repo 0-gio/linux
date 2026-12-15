@@ -30,7 +30,9 @@
 #ifndef __AES_H__
 #define __AES_H__
 
+#if !defined(__TTYPE_H__)
 #include "ttype.h"
+#endif
 
 /*---------------------  Export Definitions -------------------------*/
 
@@ -41,6 +43,6 @@
 /*---------------------  Export Variables  --------------------------*/
 
 /*---------------------  Export Functions  --------------------------*/
-bool AESbGenCCMP(unsigned char *pbyRxKey, unsigned char *pbyFrame, unsigned short wFrameSize);
+BOOL AESbGenCCMP(PBYTE pbyRxKey, PBYTE pbyFrame, WORD wFrameSize);
 
 #endif //__AES_H__

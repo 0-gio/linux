@@ -13,7 +13,6 @@
  */
 
 #include <linux/module.h>
-#include <linux/gfp.h>
 #include <linux/init.h>
 #include <linux/platform_device.h>
 #include <linux/dma-mapping.h>

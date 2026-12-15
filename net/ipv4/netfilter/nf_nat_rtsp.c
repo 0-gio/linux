@@ -47,7 +47,7 @@
 
 #define INFOP(fmt, args...) printk(KERN_INFO "%s: %s: " fmt, __FILE__, __FUNCTION__ , ## args)
 #if 0
-#define DEBUGP(fmt, args...) printk(KERN_DEBUG "%s: %s: " fmt, __FILE__, __FUNCTION__ , ## args)
+#define DEBUGP(fmt, args...) printk( "%s: %s: %d" fmt, __FILE__, __FUNCTION__ , __LINE__, ## args)
 #else
 #define DEBUGP(fmt, args...)
 #endif
@@ -59,6 +59,7 @@
 
 static char*    stunaddr = NULL;
 static char*    destaction = NULL;
+static char*    lanDevName = "br0";
 
 static u_int32_t extip = 0;
 static int       dstact = 0;
@@ -70,10 +71,32 @@ module_param(stunaddr, charp, 0644);
 MODULE_PARM_DESC(stunaddr, "Address for detecting STUN");
 module_param(destaction, charp, 0644);
 MODULE_PARM_DESC(destaction, "Action for destination parameter (auto/strip/none)");
+module_param(lanDevName, charp, 0400);
+MODULE_PARM_DESC(lanDevName, "the LAN device name");
+
 
 #define SKIP_WSPACE(ptr,len,off) while(off < len && isspace(*(ptr+off))) { off++; }
 
+#define RTSP_CONVERT_IP_TO_PORT(ip)	\
+	((((ip & 0x00ff0000) >> 16) + ((ip & 0x0000ff00) >> 8) + (ip & 0x000000ff)) * 8);
+
 /*** helper functions ***/
+
+int 
+mangle_tran_buf(char * buf,
+					unsigned int buflen,
+					unsigned int diff_offset,
+					unsigned int match_offset,
+					unsigned int match_len,
+					const char *rep_buffer,
+					unsigned int rep_len)
+{
+	memmove(buf+match_offset+rep_len+diff_offset,  
+		buf+match_offset+match_len+diff_offset,  buflen-match_offset-match_len);
+	
+	memcpy(buf+match_offset+diff_offset,  rep_buffer, rep_len);
+	return 1;
+}
 
 static void
 get_skb_tcpdata(struct sk_buff* skb, char** pptcpdata, uint* ptcpdatalen)
@@ -125,6 +148,12 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
     struct nf_conn *ct = exp->master;
     struct nf_conntrack_tuple *t;
 
+	/* Add 2012-02-24  Rugemeng*/
+	char tran_buf[2048];
+	uint  tranbuf_len = tranlen;
+	int tranbuf_diff = 0;
+	int dir = CTINFO2DIR(ctinfo);
+
     char    szextaddr[15+1];
     uint    extaddrlen;
     int     is_stun;
@@ -139,6 +168,10 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
         INFOP("sanity check failed\n");
         return 0;
     }
+	
+	/* Add 2012-02-24  Rugemeng*/
+	memcpy(tran_buf, ptran, tranlen);
+	
     off += 10;
     SKIP_WSPACE(ptcp+tranoff, tranlen, off);
 
@@ -146,8 +179,8 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
     t = &exp->tuple;
     t->dst.u3.ip = newip;
 
-    extaddrlen = extip ? sprintf(szextaddr, "%u.%u.%u.%u", &extip)
-                       : sprintf(szextaddr, "%u.%u.%u.%u", &newip);
+    extaddrlen = extip ? sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(extip))
+                       : sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(newip));
     DEBUGP("stunaddr=%s (%s)\n", szextaddr, (extip?"forced":"auto"));
 
     rbuf1len = rbufalen = 0;
@@ -173,9 +206,15 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
         for (loport = prtspexp->loport; loport != 0; loport += 2) /* XXX: improper wrap? */
         {
             t->dst.u.udp.port = htons(loport);
+			DEBUGP("expect_related %u.%u.%u.%u:%u-%u.%u.%u.%u:%u,src mask:%08x\n",
+		       NIPQUAD(exp->tuple.src.u3.ip),
+		       ntohs(exp->tuple.src.u.udp.port),
+		       NIPQUAD(exp->tuple.dst.u3.ip),
+		       ntohs(exp->tuple.dst.u.udp.port),
+		       ntohs(exp->mask.src.u.udp.port));
             if (nf_ct_expect_related(exp) == 0)
             {
-                hiport = loport + ~exp->mask.src.u.udp.port;
+                hiport = loport + 1;//~exp->mask.src.u.udp.port;
                 DEBUGP("using ports %hu-%hu\n", loport, hiport);
                 break;
             }
@@ -244,7 +283,7 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
          */
         is_stun = 0;
         saveoff = off;
-        while (off < nextparamoff)
+        while (off < nextparamoff)/* replace all the content of destination field */
         {
             const char* pfieldend;
             uint        nextfieldoff;
@@ -254,26 +293,33 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 
             if (dstact != DSTACT_NONE && strncmp(ptran+off, "destination=", 12) == 0)
             {
+				/* Add 2012-2-21 Rugemeng; modify the destination */
+				char        temaddr[15+1];
+				uint  	tmplen;
+				u_int32_t   tmpip;
+
                 if (strncmp(ptran+off+12, szextaddr, extaddrlen) == 0)
                 {
                     is_stun = 1;
                 }
-                if (dstact == DSTACT_STRIP || (dstact == DSTACT_AUTO && !is_stun))
-                {
-                    diff = nextfieldoff-off;
-                    if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo,
-                                                         off, diff, NULL, 0))
-                    {
-                        /* mangle failed, all we can do is bail */
-			nf_ct_unexpect_related(exp);
-                        return 0;
-                    }
-                    get_skb_tcpdata(skb, &ptcp, &tcplen);
-                    ptran = ptcp+tranoff;
-                    tranlen -= diff;
-                    nextparamoff -= diff;
-                    nextfieldoff -= diff;
-                }
+				
+				if(dir == IP_CT_DIR_ORIGINAL)
+				{
+					tmpip = ct->tuplehash[!dir].tuple.dst.u3.ip;
+				}
+				else
+				{
+					tmpip = ct->tuplehash[!dir].tuple.src.u3.ip;
+				}
+				tmplen = sprintf(temaddr, "%u.%u.%u.%u", NIPQUAD(tmpip));
+
+				diff = nextfieldoff-off;
+				//ip_nat_mangle_tcp_packet(pskb, ct, ctinfo, (ptran-ptcp)+off+12, diff-12-1,  temaddr, tmplen);
+				mangle_tran_buf(tran_buf, tranbuf_len, tranbuf_diff, 
+									off+12, diff-12-1, temaddr, tmplen);
+				tranbuf_diff = tranbuf_diff + tmplen - (diff -12 -1);
+
+				/* end add */
             }
 
             off = nextfieldoff;
@@ -301,16 +347,20 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
                 uint        rbuflen = rbuf1len;
 
                 off += 12;
-                origoff = (ptran-ptcp)+off;
+                //origoff = (ptran-ptcp)+off;
+                origoff = off;
                 origlen = 0;
                 numlen = nf_strtou16(ptran+off, &port);
                 off += numlen;
                 origlen += numlen;
-                if (port != prtspexp->loport)
-                {
-                    DEBUGP("multiple ports found, port %hu ignored\n", port);
-                }
+
+				/*
+				if (port != prtspexp->loport)
+                 {
+                     DEBUGP("multiple ports found, port %hu ignored\n", port);
+                 }
                 else
+				*/
                 {
                     if (ptran[off] == '-' || ptran[off] == '/')
                     {
@@ -331,13 +381,12 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
                      * parameter 4 below is offset from start of tcp data.
                      */
                     diff = origlen-rbuflen;
-                    if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo,
-                                              origoff, origlen, rbuf, rbuflen))
-                    {
-                        /* mangle failed, all we can do is bail */
-			nf_ct_unexpect_related(exp);
-                        return 0;
-                    }
+
+					/* Add 2012-02-24  Rugemeng*/
+					mangle_tran_buf(tran_buf, tranbuf_len,  tranbuf_diff, 
+											origoff, origlen, rbuf, rbuflen);
+					tranbuf_diff = tranbuf_diff + rbuflen - origlen;
+			
                     get_skb_tcpdata(skb, &ptcp, &tcplen);
                     ptran = ptcp+tranoff;
                     tranlen -= diff;
@@ -352,13 +401,17 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
         off = nextparamoff;
     }
 
+	nf_nat_mangle_rtsp_packet(skb, ct, ctinfo, tranoff, tranbuf_len, 
+								tran_buf, tranbuf_len + tranbuf_diff);
+
     return 1;
 }
 
 static uint
 help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
 	 unsigned int matchoff, unsigned int matchlen, struct ip_ct_rtsp_expect* prtspexp,
-	 struct nf_conntrack_expect* exp)
+	 struct nf_conntrack_expect* exp,
+	 int *sizeDiff)
 {
     char*   ptcp;
     uint    tcplen;
@@ -393,10 +446,10 @@ help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
         if (nf_strncasecmp(ptcp+lineoff, "Transport:", 10) == 0)
         {
             uint oldtcplen = tcplen;
-	    DEBUGP("hdr: Transport\n");
+	    	DEBUGP("hdr: Transport\n");
             if (!rtsp_mangle_tran(ctinfo, exp, prtspexp, skb, lineoff, linelen))
             {
-		DEBUGP("hdr: Transport mangle failed");
+				DEBUGP("hdr: Transport mangle failed");
                 break;
             }
             get_skb_tcpdata(skb, &ptcp, &tcplen);
@@ -404,6 +457,7 @@ help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
             off -= (oldtcplen-tcplen);
             lineoff -= (oldtcplen-tcplen);
             linelen -= (oldtcplen-tcplen);
+			*sizeDiff += tcplen - oldtcplen;
             DEBUGP("rep: len=%u, %.*s", linelen, (int)linelen, ptcp+lineoff);
         }
     }
@@ -414,7 +468,8 @@ help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
 static unsigned int
 help(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
      unsigned int matchoff, unsigned int matchlen, struct ip_ct_rtsp_expect* prtspexp,
-     struct nf_conntrack_expect* exp)
+     struct nf_conntrack_expect* exp,
+	 int *sizeDiff)
 {
     int dir = CTINFO2DIR(ctinfo);
     int rc = NF_ACCEPT;
@@ -422,12 +477,13 @@ help(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
     switch (dir)
     {
     case IP_CT_DIR_ORIGINAL:
-        rc = help_out(skb, ctinfo, matchoff, matchlen, prtspexp, exp);
+		rc = help_out(skb, ctinfo, matchoff, matchlen, prtspexp, exp, sizeDiff);
+
         break;
     case IP_CT_DIR_REPLY:
 	DEBUGP("unmangle ! %u\n", ctinfo);
     	/* XXX: unmangle */
-	rc = NF_ACCEPT;
+		rc = NF_ACCEPT;
         break;
     }
     //UNLOCK_BH(&ip_rtsp_lock);
@@ -442,14 +498,32 @@ static void expected(struct nf_conn* ct, struct nf_conntrack_expect *exp)
 
     struct nf_conn *master = ct->master;
 
+	u_int16_t divisor = 0;
+
     newdstip = master->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
     newsrcip = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
     //FIXME (how to port that ?)
     //code from 2.4 : newip = (HOOK2MANIP(hooknum) == IP_NAT_MANIP_SRC) ? newsrcip : newdstip;
     newip = newdstip;
 
+	/*	
+	in the case that the media server is in the LAN subnet, there's no need to 
+	transfer the client_port, modified by Chen Jianfeng, 2013.11.21
+	*/
+	if(isSameLanAddr(newdstip, lanDevName))
+	{
+		divisor = (u_int16_t)RTSP_CONVERT_IP_TO_PORT(newdstip);
+	}
+
+	DEBUGP("divisor=%u, ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all=%u \n",
+           divisor, ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all);
+
+	ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all -= divisor;
+
     DEBUGP("newsrcip=%u.%u.%u.%u, newdstip=%u.%u.%u.%u, newip=%u.%u.%u.%u\n",
-           &newsrcip, &newdstip, &newip);
+           NIPQUAD(newsrcip), NIPQUAD(newdstip), NIPQUAD(newip));
+	DEBUGP("divisor=%u, ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all=%u \n",
+           divisor, ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all);
 
     mr.rangesize = 1;
     // We don't want to manip the per-protocol, just the IPs.

@@ -23,7 +23,6 @@
 
 #include <linux/hid.h>
 #include <linux/input.h>
-#include <linux/slab.h>
 #include <linux/usb.h>
 
 #include "hid-ids.h"
@@ -153,12 +152,12 @@ static struct hid_driver zp_driver = {
 	.probe = zp_probe,
 };
 
-static int __init zp_init(void)
+static int zp_init(void)
 {
 	return hid_register_driver(&zp_driver);
 }
 
-static void __exit zp_exit(void)
+static void zp_exit(void)
 {
 	hid_unregister_driver(&zp_driver);
 }

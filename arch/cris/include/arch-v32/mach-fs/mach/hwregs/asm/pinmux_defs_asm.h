@@ -8,7 +8,7 @@
  *     last modfied: Mon Apr 11 16:09:11 2005
  * 
  *   by /n/asic/design/tools/rdesc/src/rdes2c -asm --outfile asm/pinmux_defs_asm.h ../../inst/pinmux/rtl/guinness/pinmux_regs.r
- *      id: $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/arch/cris/include/arch-v32/mach-fs/mach/hwregs/asm/pinmux_defs_asm.h#1 $
+ *      id: $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/arch/cris/include/arch-v32/mach-fs/mach/hwregs/asm/pinmux_defs_asm.h#1 $
  * Any changes here will be lost.
  *
  * -*- buffer-read-only: t -*-
