@@ -23,6 +23,20 @@ menuconfig NET
 
 if NET
 
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+    default n
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -44,6 +58,23 @@ config COMPAT_NETLINK_MESSAGES
 	  compat-independent messages instead!
 
 menu "Networking options"
+
+source "net/avm_pa/Kconfig"
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	default y
+	help
+		AVM extension
+
+		Stores the lowest-level input device in skb, because iif gets overwritten as
+		the skb travels through the networking stack
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
@@ -80,6 +111,14 @@ source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
+
+config GENERIC_CONNTRACK
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -307,6 +346,10 @@ config NET_DROP_MONITOR
 endmenu
 
 endmenu
+
+config AVM_NET_LINK_AUDIO
+        tristate "The AVM netlink-audio driver"
+        default n
 
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"

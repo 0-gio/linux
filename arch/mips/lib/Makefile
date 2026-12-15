@@ -7,6 +7,8 @@ lib-y	+= bitops.o csum_partial.o delay.o memcpy.o memset.o \
 	   strnlen_user.o uncached.o
 
 obj-y			+= iomap.o
+obj-y			+= avm_membench.o
+obj-y			+= avm_busmaster_handler.o
 obj-$(CONFIG_PCI)	+= iomap-pci.o
 
 obj-$(CONFIG_CPU_GENERIC_DUMP_TLB) += dump_tlb.o
