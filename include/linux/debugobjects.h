@@ -63,7 +63,7 @@ struct debug_obj_descr {
 extern void debug_object_init      (void *addr, struct debug_obj_descr *descr);
 extern void
 debug_object_init_on_stack(void *addr, struct debug_obj_descr *descr);
-extern int debug_object_activate  (void *addr, struct debug_obj_descr *descr);
+extern void debug_object_activate  (void *addr, struct debug_obj_descr *descr);
 extern void debug_object_deactivate(void *addr, struct debug_obj_descr *descr);
 extern void debug_object_destroy   (void *addr, struct debug_obj_descr *descr);
 extern void debug_object_free      (void *addr, struct debug_obj_descr *descr);
@@ -87,9 +87,9 @@ static inline void debug_object_init(
 static inline void debug_object_init_on_stack(
 			void *addr __maybe_unused,
 			struct debug_obj_descr *descr __maybe_unused) { }
-static inline int debug_object_activate(
+static inline void debug_object_activate(
 			void *addr __maybe_unused,
-			struct debug_obj_descr *descr __maybe_unused) { return 0; }
+			struct debug_obj_descr *descr __maybe_unused) { }
 static inline void debug_object_deactivate(
 			void *addr __maybe_unused,
 			struct debug_obj_descr *descr __maybe_unused) { }

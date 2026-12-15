@@ -54,9 +54,8 @@ static void br_send_bpdu(struct net_bridge_port *p,
 
 	skb_reset_mac_header(skb);
 
-	NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, NULL, skb,
-		NULL, skb->dev,
-		dev_queue_xmit_sk);
+	NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
+		dev_queue_xmit);
 }
 
 static inline void br_set_ticks(unsigned char *dest, int j)
@@ -80,15 +79,6 @@ void br_send_config_bpdu(struct net_bridge_port *p, struct br_config_bpdu *bpdu)
 
 	if (p->br->stp_enabled != BR_KERNEL_STP)
 		return;
-
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-	// for debugging purposes only:
-	if (p->is_bpdu_blocked) {
-		printk("supressing transmission of config bpdu on port (%s)\n", p->dev->name);        
-		return;
-	}
-#endif
-    
 
 	buf[0] = 0;
 	buf[1] = 0;
@@ -134,14 +124,6 @@ void br_send_tcn_bpdu(struct net_bridge_port *p)
 
 	if (p->br->stp_enabled != BR_KERNEL_STP)
 		return;
-
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-	// for debugging purposes only:
-	if (p->is_bpdu_blocked) {
-		printk("supressing transmission of tcn bpdu on port (%s)\n", p->dev->name);		  
-		return;
-	}
-#endif
 
 	buf[0] = 0;
 	buf[1] = 0;

@@ -85,8 +85,6 @@ extern void debug_dma_sync_sg_for_device(struct device *dev,
 
 extern void debug_dma_dump_mappings(struct device *dev);
 
-extern void debug_dma_assert_idle(struct page *page);
-
 #else /* CONFIG_DMA_API_DEBUG */
 
 static inline void dma_debug_add_bus(struct bus_type *bus __maybe_unused)
@@ -102,9 +100,12 @@ static inline int dma_debug_resize_entries(u32 num_entries __maybe_unused)
 	return 0;
 }
 
-static inline void debug_dma_map_page(struct device *dev __maybe_unused, struct page *page __maybe_unused,
-				      size_t offset __maybe_unused, size_t size __maybe_unused,
-				      int direction __maybe_unused, dma_addr_t dma_addr __maybe_unused,
+static inline void debug_dma_map_page(struct device *dev __maybe_unused,
+				      struct page *page __maybe_unused,
+				      size_t offset __maybe_unused,
+				      size_t size __maybe_unused,
+				      int direction __maybe_unused,
+				      dma_addr_t dma_addr __maybe_unused,
 				      bool map_single __maybe_unused)
 {
 }
@@ -114,78 +115,94 @@ static inline void debug_dma_mapping_error(struct device *dev __maybe_unused,
 {
 }
 
-static inline void debug_dma_unmap_page(struct device *dev __maybe_unused, dma_addr_t addr __maybe_unused,
-					size_t size __maybe_unused, int direction __maybe_unused,
+static inline void debug_dma_unmap_page(struct device *dev __maybe_unused,
+					dma_addr_t addr __maybe_unused,
+					size_t size __maybe_unused,
+					int direction __maybe_unused,
 					bool map_single __maybe_unused)
 {
 }
 
-static inline void debug_dma_map_sg(struct device *dev __maybe_unused, struct scatterlist *sg __maybe_unused,
-				    int nents __maybe_unused, int mapped_ents __maybe_unused, int direction __maybe_unused)
+static inline void debug_dma_map_sg(struct device *dev __maybe_unused,
+				    struct scatterlist *sg __maybe_unused,
+				    int nents __maybe_unused,
+				    int mapped_ents __maybe_unused,
+				    int direction __maybe_unused)
 {
 }
 
 static inline void debug_dma_unmap_sg(struct device *dev __maybe_unused,
 				      struct scatterlist *sglist __maybe_unused,
-				      int nelems __maybe_unused, int dir __maybe_unused)
+				      int nelems __maybe_unused,
+				      int dir __maybe_unused)
 {
 }
 
-static inline void debug_dma_alloc_coherent(struct device *dev __maybe_unused, size_t size __maybe_unused,
-					    dma_addr_t dma_addr __maybe_unused, void *virt __maybe_unused)
+static inline void debug_dma_alloc_coherent(struct device *dev __maybe_unused,
+					    size_t size __maybe_unused,
+					    dma_addr_t dma_addr __maybe_unused,
+					    void *virt __maybe_unused)
 {
 }
 
-static inline void debug_dma_free_coherent(struct device *dev __maybe_unused, size_t size __maybe_unused,
-					   void *virt __maybe_unused, dma_addr_t addr __maybe_unused)
+static inline void debug_dma_free_coherent(struct device *dev __maybe_unused,
+					   size_t size __maybe_unused,
+					   void *virt __maybe_unused,
+					   dma_addr_t addr __maybe_unused)
 {
 }
 
-static inline void debug_dma_sync_single_for_cpu(struct device *dev __maybe_unused,
-						 dma_addr_t dma_handle __maybe_unused,
-						 size_t size __maybe_unused, int direction __maybe_unused)
+static inline void debug_dma_sync_single_for_cpu(struct device *dev
+						 __maybe_unused,
+						 dma_addr_t dma_handle
+						 __maybe_unused,
+						 size_t size __maybe_unused,
+						 int direction __maybe_unused)
 {
 }
 
-static inline void debug_dma_sync_single_for_device(struct device *dev __maybe_unused,
-						    dma_addr_t dma_handle __maybe_unused,
-						    size_t size __maybe_unused, int direction __maybe_unused)
+static inline void debug_dma_sync_single_for_device(
+			struct device *dev __maybe_unused,
+			dma_addr_t dma_handle __maybe_unused,
+			size_t size __maybe_unused,
+			int direction __maybe_unused)
 {
 }
 
-static inline void debug_dma_sync_single_range_for_cpu(struct device *dev __maybe_unused,
-						       dma_addr_t dma_handle __maybe_unused,
-						       unsigned long offset __maybe_unused,
-						       size_t size __maybe_unused,
-						       int direction __maybe_unused)
+static inline void debug_dma_sync_single_range_for_cpu(
+			struct device *dev __maybe_unused,
+			dma_addr_t dma_handle __maybe_unused,
+			unsigned long offset __maybe_unused,
+			size_t size __maybe_unused,
+			int direction __maybe_unused)
 {
 }
 
-static inline void debug_dma_sync_single_range_for_device(struct device *dev __maybe_unused,
-							  dma_addr_t dma_handle __maybe_unused,
-							  unsigned long offset __maybe_unused,
-							  size_t size __maybe_unused,
-							  int direction __maybe_unused)
+static inline void debug_dma_sync_single_range_for_device(
+			struct device *dev __maybe_unused,
+			dma_addr_t dma_handle __maybe_unused,
+			unsigned long offset __maybe_unused,
+			size_t size __maybe_unused,
+			int direction __maybe_unused)
 {
 }
 
 static inline void debug_dma_sync_sg_for_cpu(struct device *dev __maybe_unused,
-					     struct scatterlist *sg __maybe_unused,
-					     int nelems __maybe_unused, int direction __maybe_unused)
+					     struct scatterlist *sg
+					     __maybe_unused,
+					     int nelems __maybe_unused,
+					     int direction __maybe_unused)
 {
 }
 
-static inline void debug_dma_sync_sg_for_device(struct device *dev __maybe_unused,
-						struct scatterlist *sg __maybe_unused,
-						int nelems __maybe_unused, int direction __maybe_unused)
+static inline void debug_dma_sync_sg_for_device(
+			struct device *dev __maybe_unused,
+			struct scatterlist *sg __maybe_unused,
+			int nelems __maybe_unused, int direction __maybe_unused)
 {
 }
 
 static inline void debug_dma_dump_mappings(struct device *dev __maybe_unused)
-{
-}
-
-static inline void debug_dma_assert_idle(struct page *page __maybe_unused)
 {
 }
 

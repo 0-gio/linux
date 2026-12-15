@@ -20,7 +20,6 @@
 
 #include <linux/types.h>
 
-struct device;
 struct file_operations;
 
 struct debugfs_blob_wrapper {
@@ -56,20 +55,10 @@ struct dentry *debugfs_create_file(const char *name, umode_t mode,
 				   struct dentry *parent, void *data,
 				   const struct file_operations *fops);
 
-struct dentry *debugfs_create_file_size(const char *name, umode_t mode,
-					struct dentry *parent, void *data,
-					const struct file_operations *fops,
-					loff_t file_size);
-
 struct dentry *debugfs_create_dir(const char *name, struct dentry *parent);
 
 struct dentry *debugfs_create_symlink(const char *name, struct dentry *parent,
 				      const char *dest);
-
-struct dentry *debugfs_create_automount(const char *name,
-					struct dentry *parent,
-					struct vfsmount *(*f)(void *),
-					void *data);
 
 void debugfs_remove(struct dentry *dentry);
 void debugfs_remove_recursive(struct dentry *dentry);
@@ -95,8 +84,6 @@ struct dentry *debugfs_create_x64(const char *name, umode_t mode,
 				  struct dentry *parent, u64 *value);
 struct dentry *debugfs_create_size_t(const char *name, umode_t mode,
 				     struct dentry *parent, size_t *value);
-struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
-				     struct dentry *parent, atomic_t *value);
 struct dentry *debugfs_create_bool(const char *name, umode_t mode,
 				  struct dentry *parent, u32 *value);
 
@@ -108,23 +95,18 @@ struct dentry *debugfs_create_regset32(const char *name, umode_t mode,
 				     struct dentry *parent,
 				     struct debugfs_regset32 *regset);
 
-void debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
-			  int nregs, void __iomem *base, char *prefix);
+int debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
+			 int nregs, void __iomem *base, char *prefix);
 
 struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
 					struct dentry *parent,
 					u32 *array, u32 elements);
 
-struct dentry *debugfs_create_devm_seqfile(struct device *dev, const char *name,
-					   struct dentry *parent,
-					   int (*read_fn)(struct seq_file *s,
-							  void *data));
-
 bool debugfs_initialized(void);
 
 #if defined(CONFIG_AVM_ENHANCED)
 
-#define SD_MAX_INPUT_BUF 8192
+#define SD_MAX_INPUT_BUF 8192 
 
 int add_simple_debugfs_file( const char* fname, struct dentry *parent,
 			     int (*kernel_input)(char *, void *),
@@ -141,7 +123,7 @@ struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
 
 #include <linux/err.h>
 
-/*
+/* 
  * We do not return NULL from these functions if CONFIG_DEBUG_FS is not enabled
  * so users have a chance to detect if there was a real error or not.  We don't
  * want to duplicate the design decision mistakes of procfs and devfs again.
@@ -157,16 +139,9 @@ static inline struct dentry *debugfs_create_file(
 	return ERR_PTR(-ENODEV);
 }
 
-static inline struct dentry *debugfs_create_file_size(const char *name __maybe_unused, umode_t mode __maybe_unused,
-					struct dentry *parent __maybe_unused, void *data __maybe_unused,
-					const struct file_operations *fops __maybe_unused,
-					loff_t file_size __maybe_unused)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_dir(const char *name __maybe_unused,
-						struct dentry *parent __maybe_unused)
+static inline struct dentry *debugfs_create_dir(
+				const char *name __maybe_unused,
+				struct dentry *parent __maybe_unused)
 {
 	return ERR_PTR(-ENODEV);
 }
@@ -257,29 +232,20 @@ static inline struct dentry *debugfs_create_x32(
 	return ERR_PTR(-ENODEV);
 }
 
-static inline struct dentry *debugfs_create_x64(const char *name __maybe_unused, umode_t mode __maybe_unused,
-						struct dentry *parent __maybe_unused,
-						u64 *value __maybe_unused)
+static inline struct dentry *debugfs_create_size_t(
+				const char *name __maybe_unused,
+				umode_t mode __maybe_unused,
+				struct dentry *parent __maybe_unused,
+				size_t *value __maybe_unused)
 {
 	return ERR_PTR(-ENODEV);
 }
 
-static inline struct dentry *debugfs_create_size_t(const char *name __maybe_unused, umode_t mode __maybe_unused,
-				     struct dentry *parent __maybe_unused,
-				     size_t *value __maybe_unused)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_atomic_t(const char *name __maybe_unused, umode_t mode __maybe_unused,
-				     struct dentry *parent __maybe_unused, atomic_t *value __maybe_unused)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_bool(const char *name __maybe_unused, umode_t mode,
-						 struct dentry *parent __maybe_unused,
-						 u32 *value __maybe_unused)
+static inline struct dentry *debugfs_create_bool(
+				const char *name __maybe_unused,
+				umode_t mode __maybe_unused,
+				struct dentry *parent __maybe_unused,
+				u32 *value __maybe_unused)
 {
 	return ERR_PTR(-ENODEV);
 }
@@ -302,28 +268,17 @@ static inline struct dentry *debugfs_create_regset32(
 	return ERR_PTR(-ENODEV);
 }
 
-static inline void debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
-			 int nregs, void __iomem *base, char *prefix)
-{
-}
-
 static inline bool debugfs_initialized(void)
 {
 	return false;
 }
 
-static inline struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
-					struct dentry *parent,
-					u32 *array, u32 elements)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_devm_seqfile(struct device *dev,
-							 const char *name,
-							 struct dentry *parent,
-					   int (*read_fn)(struct seq_file *s,
-							  void *data))
+static inline struct dentry *debugfs_create_u32_array(
+				const char *name __maybe_unused,
+				umode_t mode __maybe_unused,
+				struct dentry *parent __maybe_unused,
+				u32 *array __maybe_unused,
+				u32 elements __maybe_unused)
 {
 	return ERR_PTR(-ENODEV);
 }

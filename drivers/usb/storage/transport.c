@@ -64,10 +64,10 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
-/* == 20180328 AVM/VGJ - Include AVM USB Suspend functions == */
+/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */
 #include "../core/usb.h"
 
-/* 20160801 AVM/VGJ USB KPI */
+/* 20160728 AVM/VGJ USB KPI */ 
 #if defined (CONFIG_AVM_KERNEL)
 
 #define BYTES_PER_GB (1024*1024*1024)
@@ -149,12 +149,7 @@ static void avm_usb_suspend_check_spinup_error(struct us_data *us)
 	if (us->resume_start > 0) {
 		if (us->pusb_dev->state == USB_STATE_NOTATTACHED) {
 			unsigned int spinup_ms = jiffies_to_msecs(jiffies - us->resume_start);
-
-			/* == 20180405 AVM/VGJ - ignore spin up time of disconnected devices ==*/
-			us->resume_start = 0;
-
 			printk(KERN_ERR "device disconnected on spin up after %d ms\n", spinup_ms);
-
 			if (spinup_ms < 3000) {
 				spinup_error_count++;
 				avm_usb_suspend_add_to_blacklist(us->pusb_dev);
@@ -749,7 +744,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 		srb->result = SAM_STAT_CHECK_CONDITION;
 		last_sector_hacks(us, srb);
 #if defined (CONFIG_AVM_USB_SUSPEND)
-		/* == 20171214 AVM/WKR - Dec use counter so device may be suspended ==*/
+		/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
 		avm_usb_suspend_put_storage(us);
 #endif
 		return;
@@ -883,7 +878,7 @@ Retry_Sense:
 			if (!(us->fflags & US_FL_SCM_MULT_TARG))
 				goto Handle_Errors;
 #if defined (CONFIG_AVM_USB_SUSPEND)
-			/* == 20171214 AVM/WKR - Dec use counter so device may be suspended ==*/
+			/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
 			avm_usb_suspend_put_storage(us);
 #endif
 			return;
@@ -997,7 +992,7 @@ Retry_Sense:
 		avm_usb_suspend_check_spinup_ms(us);
 	}
 
-	/* == 20171214 AVM/WKR - Dec use counter so device may be suspended ==*/
+	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
 	avm_usb_suspend_put_storage(us);
 
 	/* == 20180214 AVM/VGJ - schedule suspend if unit is stopped ==*/
@@ -1037,17 +1032,17 @@ Retry_Sense:
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
 	} else {
-/* 20160801 AVM/VGJ Increment reset counter */
+/* 20160707 AVM/VGJ Increment reset counter */ 
 #if defined (CONFIG_AVM_KERNEL)
 		printk(KERN_ERR "USB Storage device reset\n");
 		reset_count++;
 #endif
 	}
-
+	
 	clear_bit(US_FLIDX_RESETTING, &us->dflags);
 	last_sector_hacks(us, srb);
 #ifdef CONFIG_AVM_USB_SUSPEND
-	/* == 20180329 AVM/VGJ Some HDDs are disconnected during spin up == */
+	/* == 20180215 AVM/VGJ Some HDDs are disconnected during spin up == */
 	avm_usb_suspend_check_spinup_error(us);
 
 	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
@@ -1086,10 +1081,15 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 	/* COMMAND STAGE */
 	/* let's send the command via the control pipe */
+	/*
+	 * Command is sometime (f.e. after scsi_eh_prep_cmnd) on the stack.
+	 * Stack may be vmallocated.  So no DMA for us.  Make a copy.
+	 */
+	memcpy(us->iobuf, srb->cmnd, srb->cmd_len);
 	result = usb_stor_ctrl_transfer(us, us->send_ctrl_pipe,
 				      US_CBI_ADSC, 
 				      USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0, 
-				      us->ifnum, srb->cmnd, srb->cmd_len);
+				      us->ifnum, us->iobuf, srb->cmd_len);
 
 	/* check the return code for the command */
 	usb_stor_dbg(us, "Call to usb_stor_ctrl_transfer() returned %d\n",
@@ -1202,20 +1202,9 @@ int usb_stor_Bulk_max_lun(struct us_data *us)
 	usb_stor_dbg(us, "GetMaxLUN command result is %d, data is %d\n",
 		     result, us->iobuf[0]);
 
-	/*
-	 * If we have a successful request, return the result if valid. The
-	 * CBW LUN field is 4 bits wide, so the value reported by the device
-	 * should fit into that.
-	 */
-	if (result > 0) {
-		if (us->iobuf[0] < 16) {
-			return us->iobuf[0];
-		} else {
-			dev_info(&us->pusb_intf->dev,
-				 "Max LUN %d is not valid, using 0 instead",
-				 us->iobuf[0]);
-		}
-	}
+	/* if we have a successful request, return the result */
+	if (result > 0)
+		return us->iobuf[0];
 
 	/*
 	 * Some devices don't like GetMaxLUN.  They may STALL the control
@@ -1322,7 +1311,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 			}
 		}
 
-		/* == 20171214 == AVM/VGJ detect read error faster, skip 30s timeout == */
+		/* == 20171116 == AVM/WK detect read error faster, skip 30s timeout == */
 		if (result == USB_STOR_XFER_SHORT &&
 				srb->sc_data_direction == DMA_FROM_DEVICE &&
 				(transfer_length > 512) &&
@@ -1431,7 +1420,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
-/* 20160801 AVM/VGJ Increment bytes transferred counters */
+/* 20160728 AVM/VGJ Increment bytes transferred counters */ 
 #if defined (CONFIG_AVM_KERNEL)
 			bytes_transferred += transfer_length;
             if(bytes_transferred > BYTES_PER_GB) {
@@ -1439,7 +1428,6 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
                 bytes_transferred -= BYTES_PER_GB;
             }
 #endif
-
 			/* command good -- note that data could be short */
 			return USB_STOR_TRANSPORT_GOOD;
 

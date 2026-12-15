@@ -1,5 +1,5 @@
 /*--------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2007 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*--------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
@@ -300,7 +300,7 @@ static struct sk_buff* lremotedev_allocskb(unsigned size, unsigned char type, un
 	ethh = (struct ethhdr *)skb->data;
 	memset(ethh->h_dest, 0xff, ETH_ALEN);
 	memcpy(ethh->h_source, netdev->dev_addr, ETH_ALEN);
-	ethh->h_proto  = htons(h_proto);
+	ethh->h_proto  = htons(h_proto);  
 	rhdr		   = (struct remotedev_hdr *) (ethh + 1);
 	rhdr->type     = type;
 	rhdr->conindex = connindex;
@@ -545,7 +545,7 @@ static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, str
 	}
 	if (skb_cloned(skb) && !skb->sk) {
 		struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
-
+ 
 		if (!nskb) {
 			printk(KERN_ERR "%s: recv: skb_copy failed\n", __func__);
 			kfree_skb(skb);
@@ -560,7 +560,7 @@ static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, str
 		kfree_skb(skb);
 		return NET_RX_DROP;
 	}
-	prdevs = get_remotedev_server(ntohs(pt->type));
+	prdevs = get_remotedev_server(ntohs(pt->type)); 
 	if(prdevs == NULL) {
 		printk(KERN_ERR "%s: no entry for 0x%x\n", __func__, ntohs(pt->type));
 		kfree_skb(skb);
@@ -756,13 +756,13 @@ EXPORT_SYMBOL(remotedev_write);
 							  h_proto: ETH-Protokoll
 							  ret: NULL Verbindung ablehnen, sonst rhandle
  * nachfolgend kommen alle Daten des remotedev per remotedev_rcv() herein
- * wenn Remote-Seite Device schliesst so erfolgt remotedev_close()
+ * wenn Remote-Seite Device schliesst so erfolgt remotedev_close() 
  *
  * Der Kontext der Callbacks ist fein saeuberlich serialisert ein rx-worker-thread
 \*-------------------------------------------------------------------------------------*/
 int remotedev_server_create(unsigned short h_proto,
 			/*--------------------------------------------------------------------------------*\
-			Callback Remotseite macht open()
+			Callback Remotseite macht open() 
 			conn:    Connection-Handle
 			h_proto: ETH-Protokoll
 			ret: NULL Verbindung ablehnen, sonst rhandle
@@ -880,6 +880,7 @@ void remotedev_server_delete(unsigned short h_proto) {
 EXPORT_SYMBOL(remotedev_server_delete);
 
 #if defined(REMOTEDEV_SERVER_TEST)
+#define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
 static struct _priv_test {
 	short used;
 	unsigned short h_proto;
@@ -893,7 +894,7 @@ static char testbuf[3 * 1024];
 static const char *teststring = "Dies ist ein Test ob angeforderte Daten richtig ruebergehen\n";
 
 /*--------------------------------------------------------------------------------*\
- * Callback Remotseite macht open()
+ * Callback Remotseite macht open() 
  * conn:    Connection-Handle
  * h_proto: ETH-Protokoll
  * ret: NULL Verbindung ablehnen, sonst rhandle
@@ -907,7 +908,7 @@ static void *testremotedev_open(unsigned short h_proto){
 		}
 		testbuf[i] = teststring[ii];
 	}
-	for(i = 0; i < ARRAY_SIZE(test); i++) {
+	for(i = 0; i < ARRAY_EL(test); i++) {
 		if(test[i].used == 0) {
 			memset(&test[i], 0, sizeof(test[i]));
 			test[i].used	= 1;
@@ -963,17 +964,17 @@ static void testremotedev_demand(void *rhandle, unsigned int len){
 }
 /*--------------------------------------------------------------------------------*\
 * Callback RemoteSeite: macht close()
-* internal_error: 0 von Gegenseite, sonst getriggert aus remotedev_server_delete()
+* internal_error: 0 von Gegenseite, sonst getriggert aus remotedev_server_delete() 
 \*--------------------------------------------------------------------------------*/
 static void testremotedev_close(void *rhandle, int internal_error) {
 	unsigned int i;
 	printk(KERN_INFO "%s: %p result=%d\n", __func__, rhandle, internal_error);
-	for(i = 0; i < ARRAY_SIZE(test); i++) {
+	for(i = 0; i < ARRAY_EL(test); i++) {
 		if(&test[i] == rhandle) {
 			test[i].used = 0;
 			printk(KERN_ERR "%s: %p send: %d bytes check=%x received: %d bytes check=%x freed", __func__,
-						rhandle,
-						test[i].send_count, test[i].send_sum,
+						rhandle, 
+						test[i].send_count, test[i].send_sum, 
 						test[i].rcv_count, test[i].rcv_sum);
 			return;
 		}

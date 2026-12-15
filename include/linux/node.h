@@ -46,35 +46,35 @@ extern void register_hugetlbfs_with_node(node_registration_func_t doregister,
 					 node_registration_func_t unregister);
 #endif
 #else
-static inline int register_one_node(int nid __maybe_unused)
+static inline int register_one_node(int nid __attribute__((unused)))
 {
 	return 0;
 }
-static inline int unregister_one_node(int nid __maybe_unused)
+static inline int unregister_one_node(int nid __attribute__((unused)))
 {
 	return 0;
 }
-static inline int register_cpu_under_node(unsigned int cpu __maybe_unused, unsigned int nid __maybe_unused)
+static inline int register_cpu_under_node(unsigned int cpu __attribute__((unused)), unsigned int nid __attribute__((unused)))
 {
 	return 0;
 }
-static inline int unregister_cpu_under_node(unsigned int cpu __maybe_unused, unsigned int nid __maybe_unused)
+static inline int unregister_cpu_under_node(unsigned int cpu __attribute__((unused)), unsigned int nid __attribute__((unused)))
 {
 	return 0;
 }
-static inline int register_mem_sect_under_node(struct memory_block *mem_blk __maybe_unused,
-							int nid __maybe_unused __maybe_unused)
+static inline int register_mem_sect_under_node(struct memory_block *mem_blk __attribute__((unused)),
+							int nid __attribute__((unused)))
 {
 	return 0;
 }
-static inline int unregister_mem_sect_under_nodes(struct memory_block *mem_blk __maybe_unused,
-						  unsigned long phys_index __maybe_unused)
+static inline int unregister_mem_sect_under_nodes(struct memory_block *mem_blk __attribute__((unused)),
+						  unsigned long phys_index __attribute__((unused)))
 {
 	return 0;
 }
 
-static inline void register_hugetlbfs_with_node(node_registration_func_t reg __maybe_unused,
-						node_registration_func_t unreg __maybe_unused)
+static inline void register_hugetlbfs_with_node(node_registration_func_t reg __attribute__((unused)),
+						node_registration_func_t unreg __attribute__((unused)))
 {
 }
 #endif

@@ -23,12 +23,13 @@ static inline struct dma_map_ops *get_dma_ops(struct device *dev)
 static inline bool dma_capable(struct device *dev, dma_addr_t addr, size_t size)
 {
 	if (!dev->dma_mask)
-		return false;
+		return 0;
 
 	return addr + size <= *dev->dma_mask;
 }
 
-static inline void dma_mark_clean(void *addr, size_t size) {}
+static inline void dma_mark_clean(void *addr __maybe_unused,
+				  size_t size __maybe_unused) {}
 
 #include <asm-generic/dma-mapping-common.h>
 
@@ -49,13 +50,8 @@ static inline int dma_mapping_error(struct device *dev, u64 mask)
 static inline int
 dma_set_mask(struct device *dev, u64 mask)
 {
-	struct dma_map_ops *ops = get_dma_ops(dev);
-
 	if(!dev->dma_mask || !dma_supported(dev, mask))
 		return -EIO;
-
-	if (ops->set_dma_mask)
-		return ops->set_dma_mask(dev, mask);
 
 	*dev->dma_mask = mask;
 

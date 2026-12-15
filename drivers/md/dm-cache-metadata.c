@@ -20,13 +20,7 @@
 
 #define CACHE_SUPERBLOCK_MAGIC 06142003
 #define CACHE_SUPERBLOCK_LOCATION 0
-
-/*
- * defines a range of metadata versions that this module can handle.
- */
-#define MIN_CACHE_VERSION 1
-#define MAX_CACHE_VERSION 1
-
+#define CACHE_VERSION 1
 #define CACHE_METADATA_CACHE_SIZE 64
 
 /*
@@ -123,12 +117,6 @@ struct dm_cache_metadata {
 	unsigned policy_version[CACHE_POLICY_VERSION_SIZE];
 	size_t policy_hint_size;
 	struct dm_cache_statistics stats;
-
-	/*
-	 * Reading the space map root can fail, so we read it into this
-	 * buffer before the superblock is locked and updated.
-	 */
-	__u8 metadata_space_map_root[SPACE_MAP_ROOT_SIZE];
 };
 
 /*-------------------------------------------------------------------
@@ -147,18 +135,6 @@ static void sb_prepare_for_write(struct dm_block_validator *v,
 	disk_super->csum = cpu_to_le32(dm_bm_checksum(&disk_super->flags,
 						      sb_block_size - sizeof(__le32),
 						      SUPERBLOCK_CSUM_XOR));
-}
-
-static int check_metadata_version(struct cache_disk_superblock *disk_super)
-{
-	uint32_t metadata_version = le32_to_cpu(disk_super->version);
-	if (metadata_version < MIN_CACHE_VERSION || metadata_version > MAX_CACHE_VERSION) {
-		DMERR("Cache metadata version %u found, but only versions between %u and %u supported.",
-		      metadata_version, MIN_CACHE_VERSION, MAX_CACHE_VERSION);
-		return -EINVAL;
-	}
-
-	return 0;
 }
 
 static int sb_check(struct dm_block_validator *v,
@@ -191,7 +167,7 @@ static int sb_check(struct dm_block_validator *v,
 		return -EILSEQ;
 	}
 
-	return check_metadata_version(disk_super);
+	return 0;
 }
 
 static struct dm_block_validator sb_validator = {
@@ -225,7 +201,7 @@ static int superblock_lock(struct dm_cache_metadata *cmd,
 
 /*----------------------------------------------------------------*/
 
-static int __superblock_all_zeroes(struct dm_block_manager *bm, bool *result)
+static int __superblock_all_zeroes(struct dm_block_manager *bm, int *result)
 {
 	int r;
 	unsigned i;
@@ -241,10 +217,10 @@ static int __superblock_all_zeroes(struct dm_block_manager *bm, bool *result)
 		return r;
 
 	data_le = dm_block_data(b);
-	*result = true;
+	*result = 1;
 	for (i = 0; i < sb_block_size; i++) {
 		if (data_le[i] != zero) {
-			*result = false;
+			*result = 0;
 			break;
 		}
 	}
@@ -269,31 +245,11 @@ static void __setup_mapping_info(struct dm_cache_metadata *cmd)
 	}
 }
 
-static int __save_sm_root(struct dm_cache_metadata *cmd)
-{
-	int r;
-	size_t metadata_len;
-
-	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
-	if (r < 0)
-		return r;
-
-	return dm_sm_copy_root(cmd->metadata_sm, &cmd->metadata_space_map_root,
-			       metadata_len);
-}
-
-static void __copy_sm_root(struct dm_cache_metadata *cmd,
-			   struct cache_disk_superblock *disk_super)
-{
-	memcpy(&disk_super->metadata_space_map_root,
-	       &cmd->metadata_space_map_root,
-	       sizeof(cmd->metadata_space_map_root));
-}
-
 static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 {
 	int r;
 	struct dm_block *sblock;
+	size_t metadata_len;
 	struct cache_disk_superblock *disk_super;
 	sector_t bdev_size = i_size_read(cmd->bdev->bd_inode) >> SECTOR_SHIFT;
 
@@ -301,16 +257,12 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	if (bdev_size > DM_CACHE_METADATA_MAX_SECTORS)
 		bdev_size = DM_CACHE_METADATA_MAX_SECTORS;
 
-	r = dm_tm_pre_commit(cmd->tm);
+	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
 	if (r < 0)
 		return r;
 
-	/*
-	 * dm_sm_copy_root() can fail.  So we need to do it before we start
-	 * updating the superblock.
-	 */
-	r = __save_sm_root(cmd);
-	if (r)
+	r = dm_tm_pre_commit(cmd->tm);
+	if (r < 0)
 		return r;
 
 	r = superblock_lock_zero(cmd, &sblock);
@@ -321,19 +273,22 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	disk_super->flags = 0;
 	memset(disk_super->uuid, 0, sizeof(disk_super->uuid));
 	disk_super->magic = cpu_to_le64(CACHE_SUPERBLOCK_MAGIC);
-	disk_super->version = cpu_to_le32(MAX_CACHE_VERSION);
+	disk_super->version = cpu_to_le32(CACHE_VERSION);
 	memset(disk_super->policy_name, 0, sizeof(disk_super->policy_name));
 	memset(disk_super->policy_version, 0, sizeof(disk_super->policy_version));
 	disk_super->policy_hint_size = 0;
 
-	__copy_sm_root(cmd, disk_super);
+	r = dm_sm_copy_root(cmd->metadata_sm, &disk_super->metadata_space_map_root,
+			    metadata_len);
+	if (r < 0)
+		goto bad_locked;
 
 	disk_super->mapping_root = cpu_to_le64(cmd->root);
 	disk_super->hint_root = cpu_to_le64(cmd->hint_root);
 	disk_super->discard_root = cpu_to_le64(cmd->discard_root);
 	disk_super->discard_block_size = cpu_to_le64(cmd->discard_block_size);
 	disk_super->discard_nr_blocks = cpu_to_le64(from_dblock(cmd->discard_nr_blocks));
-	disk_super->metadata_block_size = cpu_to_le32(DM_CACHE_METADATA_BLOCK_SIZE);
+	disk_super->metadata_block_size = cpu_to_le32(DM_CACHE_METADATA_BLOCK_SIZE >> SECTOR_SHIFT);
 	disk_super->data_block_size = cpu_to_le32(cmd->data_block_size);
 	disk_super->cache_blocks = cpu_to_le32(0);
 
@@ -343,6 +298,10 @@ static int __write_initial_superblock(struct dm_cache_metadata *cmd)
 	disk_super->write_misses = cpu_to_le32(0);
 
 	return dm_tm_commit(cmd->tm, sblock);
+
+bad_locked:
+	dm_bm_unlock(sblock);
+	return r;
 }
 
 static int __format_metadata(struct dm_cache_metadata *cmd)
@@ -464,8 +423,7 @@ bad:
 static int __open_or_format_metadata(struct dm_cache_metadata *cmd,
 				     bool format_device)
 {
-	int r;
-	bool unformatted = false;
+	int r, unformatted;
 
 	r = __superblock_all_zeroes(cmd->bm, &unformatted);
 	if (r)
@@ -481,7 +439,7 @@ static int __create_persistent_data_objects(struct dm_cache_metadata *cmd,
 					    bool may_format_device)
 {
 	int r;
-	cmd->bm = dm_block_manager_create(cmd->bdev, DM_CACHE_METADATA_BLOCK_SIZE << SECTOR_SHIFT,
+	cmd->bm = dm_block_manager_create(cmd->bdev, DM_CACHE_METADATA_BLOCK_SIZE,
 					  CACHE_METADATA_CACHE_SIZE,
 					  CACHE_MAX_CONCURRENT_LOCKS);
 	if (IS_ERR(cmd->bm)) {
@@ -595,6 +553,7 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 				flags_mutator mutator)
 {
 	int r;
+	size_t metadata_len;
 	struct cache_disk_superblock *disk_super;
 	struct dm_block *sblock;
 
@@ -612,8 +571,8 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 	if (r < 0)
 		return r;
 
-	r = __save_sm_root(cmd);
-	if (r)
+	r = dm_sm_root_size(cmd->metadata_sm, &metadata_len);
+	if (r < 0)
 		return r;
 
 	r = superblock_lock(cmd, &sblock);
@@ -640,7 +599,13 @@ static int __commit_transaction(struct dm_cache_metadata *cmd,
 	disk_super->read_misses = cpu_to_le32(cmd->stats.read_misses);
 	disk_super->write_hits = cpu_to_le32(cmd->stats.write_hits);
 	disk_super->write_misses = cpu_to_le32(cmd->stats.write_misses);
-	__copy_sm_root(cmd, disk_super);
+
+	r = dm_sm_copy_root(cmd->metadata_sm, &disk_super->metadata_space_map_root,
+			    metadata_len);
+	if (r < 0) {
+		dm_bm_unlock(sblock);
+		return r;
+	}
 
 	return dm_tm_commit(cmd->tm, sblock);
 }
@@ -801,85 +766,19 @@ void dm_cache_metadata_close(struct dm_cache_metadata *cmd)
 	}
 }
 
-/*
- * Checks that the given cache block is either unmapped or clean.
- */
-static int block_unmapped_or_clean(struct dm_cache_metadata *cmd, dm_cblock_t b,
-				   bool *result)
-{
-	int r;
-	__le64 value;
-	dm_oblock_t ob;
-	unsigned flags;
-
-	r = dm_array_get_value(&cmd->info, cmd->root, from_cblock(b), &value);
-	if (r) {
-		DMERR("block_unmapped_or_clean failed");
-		return r;
-	}
-
-	unpack_value(value, &ob, &flags);
-	*result = !((flags & M_VALID) && (flags & M_DIRTY));
-
-	return 0;
-}
-
-static int blocks_are_unmapped_or_clean(struct dm_cache_metadata *cmd,
-					dm_cblock_t begin, dm_cblock_t end,
-					bool *result)
-{
-	int r;
-	*result = true;
-
-	while (begin != end) {
-		r = block_unmapped_or_clean(cmd, begin, result);
-		if (r)
-			return r;
-
-		if (!*result) {
-			DMERR("cache block %llu is dirty",
-			      (unsigned long long) from_cblock(begin));
-			return 0;
-		}
-
-		begin = to_cblock(from_cblock(begin) + 1);
-	}
-
-	return 0;
-}
-
 int dm_cache_resize(struct dm_cache_metadata *cmd, dm_cblock_t new_cache_size)
 {
 	int r;
-	bool clean;
 	__le64 null_mapping = pack_value(0, 0);
 
 	down_write(&cmd->root_lock);
 	__dm_bless_for_disk(&null_mapping);
-
-	if (from_cblock(new_cache_size) < from_cblock(cmd->cache_blocks)) {
-		r = blocks_are_unmapped_or_clean(cmd, new_cache_size, cmd->cache_blocks, &clean);
-		if (r) {
-			__dm_unbless_for_disk(&null_mapping);
-			goto out;
-		}
-
-		if (!clean) {
-			DMERR("unable to shrink cache due to dirty blocks");
-			r = -EINVAL;
-			__dm_unbless_for_disk(&null_mapping);
-			goto out;
-		}
-	}
-
 	r = dm_array_resize(&cmd->info, cmd->root, from_cblock(cmd->cache_blocks),
 			    from_cblock(new_cache_size),
 			    &null_mapping, &cmd->root);
 	if (!r)
 		cmd->cache_blocks = new_cache_size;
 	cmd->changed = true;
-
-out:
 	up_write(&cmd->root_lock);
 
 	return r;
@@ -1344,12 +1243,22 @@ static int begin_hints(struct dm_cache_metadata *cmd, struct dm_cache_policy *po
 	return 0;
 }
 
-static int save_hint(void *context, dm_cblock_t cblock, dm_oblock_t oblock, uint32_t hint)
+int dm_cache_begin_hints(struct dm_cache_metadata *cmd, struct dm_cache_policy *policy)
 {
-	struct dm_cache_metadata *cmd = context;
-	__le32 value = cpu_to_le32(hint);
 	int r;
 
+	down_write(&cmd->root_lock);
+	r = begin_hints(cmd, policy);
+	up_write(&cmd->root_lock);
+
+	return r;
+}
+
+static int save_hint(struct dm_cache_metadata *cmd, dm_cblock_t cblock,
+		     uint32_t hint)
+{
+	int r;
+	__le32 value = cpu_to_le32(hint);
 	__dm_bless_for_disk(&value);
 
 	r = dm_array_set_value(&cmd->hint_info, cmd->hint_root,
@@ -1359,31 +1268,17 @@ static int save_hint(void *context, dm_cblock_t cblock, dm_oblock_t oblock, uint
 	return r;
 }
 
-static int write_hints(struct dm_cache_metadata *cmd, struct dm_cache_policy *policy)
+int dm_cache_save_hint(struct dm_cache_metadata *cmd, dm_cblock_t cblock,
+		       uint32_t hint)
 {
 	int r;
 
-	r = begin_hints(cmd, policy);
-	if (r) {
-		DMERR("begin_hints failed");
-		return r;
-	}
-
-	return policy_walk_mappings(policy, save_hint, cmd);
-}
-
-int dm_cache_write_hints(struct dm_cache_metadata *cmd, struct dm_cache_policy *policy)
-{
-	int r;
+	if (!hints_array_initialized(cmd))
+		return 0;
 
 	down_write(&cmd->root_lock);
-	r = write_hints(cmd, policy);
+	r = save_hint(cmd, cblock, hint);
 	up_write(&cmd->root_lock);
 
 	return r;
-}
-
-int dm_cache_metadata_all_clean(struct dm_cache_metadata *cmd, bool *result)
-{
-	return blocks_are_unmapped_or_clean(cmd, 0, cmd->cache_blocks, result);
 }

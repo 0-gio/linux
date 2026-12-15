@@ -52,7 +52,7 @@ extern void ptrace_notify(int exit_code);
 extern void __ptrace_link(struct task_struct *child,
 			  struct task_struct *new_parent);
 extern void __ptrace_unlink(struct task_struct *child);
-extern void exit_ptrace(struct task_struct *tracer, struct list_head *dead);
+extern void exit_ptrace(struct task_struct *tracer);
 #define PTRACE_MODE_READ	0x01
 #define PTRACE_MODE_ATTACH	0x02
 #define PTRACE_MODE_NOAUDIT	0x04
@@ -196,6 +196,9 @@ static inline void ptrace_init_task(struct task_struct *child, bool ptrace)
 {
 	INIT_LIST_HEAD(&child->ptrace_entry);
 	INIT_LIST_HEAD(&child->ptraced);
+#ifdef CONFIG_HAVE_HW_BREAKPOINT
+	atomic_set(&child->ptrace_bp_refcnt, 1);
+#endif
 	child->jobctl = 0;
 	child->ptrace = 0;
 	child->parent = child->real_parent;
@@ -279,7 +282,8 @@ static inline void ptrace_release_task(struct task_struct *task)
  * next single instruction executes.  If arch_has_block_step() is defined,
  * this must clear the effects of user_enable_block_step() too.
  */
-static inline void user_enable_single_step(struct task_struct *task __maybe_unused)
+static inline void user_enable_single_step(struct task_struct *task
+					   __maybe_unused)
 {
 	BUG();			/* This can never be called.  */
 }
@@ -293,7 +297,8 @@ static inline void user_enable_single_step(struct task_struct *task __maybe_unus
  * of those was ever called on @task, and even if arch_has_single_step()
  * returned zero.
  */
-static inline void user_disable_single_step(struct task_struct *task __maybe_unused)
+static inline void user_disable_single_step(struct task_struct *task
+					    __maybe_unused)
 {
 }
 #else
@@ -322,7 +327,8 @@ extern void user_disable_single_step(struct task_struct *);
  * Set @task so that when it returns to user mode, it will trap after the
  * next branch or trap taken.
  */
-static inline void user_enable_block_step(struct task_struct *task __maybe_unused)
+static inline void user_enable_block_step(struct task_struct *task
+					  __maybe_unused)
 {
 	BUG();			/* This can never be called.  */
 }
@@ -334,8 +340,10 @@ extern void user_enable_block_step(struct task_struct *);
 extern void user_single_step_siginfo(struct task_struct *tsk,
 				struct pt_regs *regs, siginfo_t *info);
 #else
-static inline void user_single_step_siginfo(struct task_struct *tsk __maybe_unused,
-				struct pt_regs *regs __maybe_unused, siginfo_t *info)
+static inline void user_single_step_siginfo(struct task_struct *tsk
+					    __maybe_unused,
+					    struct pt_regs *regs __maybe_unused,
+					    siginfo_t * info)
 {
 	memset(info, 0, sizeof(*info));
 	info->si_signo = SIGTRAP;
@@ -404,5 +412,12 @@ static inline void user_single_step_siginfo(struct task_struct *tsk __maybe_unus
 extern int task_current_syscall(struct task_struct *target, long *callno,
 				unsigned long args[6], unsigned int maxargs,
 				unsigned long *sp, unsigned long *pc);
+
+#ifdef CONFIG_HAVE_HW_BREAKPOINT
+extern int ptrace_get_breakpoints(struct task_struct *tsk);
+extern void ptrace_put_breakpoints(struct task_struct *tsk);
+#else
+static inline void ptrace_put_breakpoints(struct task_struct *tsk __maybe_unused) { }
+#endif /* CONFIG_HAVE_HW_BREAKPOINT */
 
 #endif

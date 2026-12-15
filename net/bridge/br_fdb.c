@@ -11,6 +11,13 @@
  *	2 of the License, or (at your option) any later version.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
+#include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/rculist.h>
@@ -25,30 +32,11 @@
 #include <asm/unaligned.h>
 #include <linux/if_vlan.h>
 #include "br_private.h"
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-#if defined(CONFIG_BCM_KF_LOG)
-#include <linux/bcm_log.h>
-#endif
 
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-#include "br_fp.h"
-#include "br_fp_hooks.h"
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RDPA || CONFIG_BCM_RDPA_MODULE */
-#endif /* CONFIG_BCM_KF_RUNNER */
-
-#if defined(CONFIG_BCM_KF_WL)
-#include <linux/module.h>
-int (*fdb_check_expired_wl_hook)(unsigned char *addr) = NULL;
-int (*fdb_check_expired_dhd_hook)(unsigned char *addr) = NULL;
-#endif
-
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-void br_loopback_detected(struct net_bridge_port *p);
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+void (*ap2apBridgeFlowDelete_ptr)(struct net_bridge_fdb_entry *src)= NULL;
+int  (*Isap2apBridgeTraffic_ptr)(struct net_bridge_fdb_entry *fdb) = NULL;
+short (*apAddBridgePortNewHWaddr_ptr)( struct net_bridge_port* p) = NULL;
 #endif
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
@@ -86,26 +74,12 @@ void br_fdb_fini(void)
  */
 static inline unsigned long hold_time(const struct net_bridge *br)
 {
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	/* Seems one timer constant in bridge code can serve several different purposes. As we use forward_delay=0,
-	if the code left unchanged, every entry in fdb will expire immidately after a topology change and every packet
-	will flood the local ports for a period of bridge_max_age. This will result in low throughput after boot up. 
-	So we decoulpe this timer from forward_delay. */
-	return br->topology_change ? (15*HZ) : br->ageing_time;
-#else
 	return br->topology_change ? br->forward_delay : br->ageing_time;
-#endif
 }
 
 static inline int has_expired(const struct net_bridge *br,
 				  const struct net_bridge_fdb_entry *fdb)
 {
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_lock();
-	if (fdb->fdb_key != BLOG_FDB_KEY_INVALID)
-		blog_query(QUERY_BRIDGEFDB, (void*)fdb, fdb->fdb_key, 0, 0);
-	blog_unlock();
-#endif
 	return !fdb->is_static &&
 		time_before_eq(fdb->updated + hold_time(br), jiffies);
 }
@@ -114,9 +88,6 @@ static inline int br_mac_hash(const unsigned char *mac, __u16 vid)
 {
 	/* use 1 byte of OUI and 3 bytes of NIC */
 	u32 key = get_unaligned((u32 *)(mac + 2));
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-	vid = 0;
-#endif
 	return jhash_2words(key, vid, fdb_salt) & (BR_HASH_SIZE - 1);
 }
 
@@ -127,169 +98,34 @@ static void fdb_rcu_free(struct rcu_head *head)
 	kmem_cache_free(br_fdb_cache, ent);
 }
 
-/* When a static FDB entry is added, the mac address from the entry is
- * added to the bridge private HW address list and all required ports
- * are then updated with the new information.
- * Called under RTNL.
- */
-static void fdb_add_hw_addr(struct net_bridge *br, const unsigned char *addr)
+static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
-	int err;
-	struct net_bridge_port *p;
-
-	ASSERT_RTNL();
-
-	list_for_each_entry(p, &br->port_list, list) {
-		if (!br_promisc_port(p)) {
-			err = dev_uc_add(p->dev, addr);
-			if (err)
-				goto undo;
-		}
-	}
-
-	return;
-undo:
-	list_for_each_entry_continue_reverse(p, &br->port_list, list) {
-		if (!br_promisc_port(p))
-			dev_uc_del(p->dev, addr);
-	}
-}
-
-/* When a static FDB entry is deleted, the HW address from that entry is
- * also removed from the bridge private HW address list and updates all
- * the ports with needed information.
- * Called under RTNL.
- */
-static void fdb_del_hw_addr(struct net_bridge *br, const unsigned char *addr)
-{
-	struct net_bridge_port *p;
-
-	ASSERT_RTNL();
-
-	list_for_each_entry(p, &br->port_list, list) {
-		if (!br_promisc_port(p))
-			dev_uc_del(p->dev, addr);
-	}
-}
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-static int fdb_limit_port_max_check(struct net_bridge_port *port)
-{
-	if (port->max_port_fdb_entries != 0) {
-		/* Check per port max limit */
-		if ((port->num_port_fdb_entries+1) > port->max_port_fdb_entries)
-			return -1;
-	}
-	return 0;    
-}
-
-/*
-return 0 if the new learned mac will be one of the reserved mac
-return -1 if reserved mac num is not set, or the mac will occupy the non-reserved place*/
-static int fdb_limit_port_min_check(struct net_bridge_port *port)
-{
-	if (port->min_port_fdb_entries == 0) 
-        return -1;
-    /* Check per port min limit */
-    if ((port->num_port_fdb_entries+1) > port->min_port_fdb_entries)
-	    return -1;
-
-	return 0;    
-}
-
-static int fdb_limit_bridge_check(struct net_bridge *br)
-{
-	if (br->max_br_fdb_entries != 0) {
-		/* Check per br limit */
-		if ((br->used_br_fdb_entries+1) > br->max_br_fdb_entries)
-			return -1;
-	}
-
-	return 0;
-}
-
-static int fdb_limit_check(struct net_bridge *br, struct net_bridge_port *port)
-{
-    /*if excceeds port max, return fail*/
-    if(fdb_limit_port_max_check(port))
-        return -1;
-
-    /*else if still in port reserved range, return success*/
-    if(0 == fdb_limit_port_min_check(port))
-        return 0;
-    
-    /*else depend on bridge max check
-    br->used_br_fdb_entries need to be checked only when port reserved range has been excceeded*/
-    return fdb_limit_bridge_check(br);
-}
-
-static int fdb_limit_mac_move_check(struct net_bridge *br, struct net_bridge_port *from, struct net_bridge_port *to)
-{
-    /*if excceed port max, return fail*/
-    if(fdb_limit_port_max_check(to))
-        return -1;
-           
-    /*else if the mac has already excceeded the from port's reserved places
-    which means the bridge still has place for the mac*/
-    if (from->num_port_fdb_entries > from->min_port_fdb_entries)
-        return 0;
-    
-    /*else if still in to port reserved range, return success*/
-    if(0 == fdb_limit_port_min_check(to))
-        return 0;
-    
-    /*else depend on bridge max check
-    br->used_br_fdb_entries need to be checked only when port reserved range has been excceeded*/   
-    return fdb_limit_bridge_check(br);    
-}
-
-static void fdb_limit_update(struct net_bridge *br, struct net_bridge_port *port, int isAdd)
-{
-	if (isAdd) {
-		port->num_port_fdb_entries++;
-		if (port->num_port_fdb_entries > port->min_port_fdb_entries)
-			br->used_br_fdb_entries++;
-	}
-	else {
-		BUG_ON(!port->num_port_fdb_entries);
-		port->num_port_fdb_entries--;
-		if (port->num_port_fdb_entries >= port->min_port_fdb_entries)
-			br->used_br_fdb_entries--;
-	}        	
-}
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+	struct net_bridge_group_recipient *pos;
+	struct hlist_node *temp;
+	/* When deleting the fdb update each net_bridge_group_recipient which
+	 * has it as recipient. Do so in an RCU-safe manner because the recipients
+	 * might be walked concurrently in br_forward_as_unicast(). the pg_list updaters
+	 * operate so under the br->multicast_lock so sync with that*/
+	spin_lock_bh(&br->multicast_lock);
+	hlist_for_each_entry_safe(pos, temp, &f->pg_list, fdb_list)
+		br_multicast_delete_recipient(pos);
+	spin_unlock_bh(&br->multicast_lock);
 #endif
+}
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
-	if (f->is_static)
-		fdb_del_hw_addr(br, f->addr.addr);
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	br->num_fdb_entries--;
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+	if(ap2apBridgeFlowDelete_ptr != NULL)
+        {
+		(*ap2apBridgeFlowDelete_ptr)(f);
+        } else
+		printk("\nbr_fdb_put: ap2ap_lkm not initialized properly...\n");
 #endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-	if (f->is_local == 0) {
-		fdb_limit_update(br, f->dst, 0);
-	}
-#endif
-
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-	if (!f->is_local) /* Do not remove local MAC to the Runner  */
-		br_fp_hook(BR_FP_FDB_REMOVE, f, NULL);
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RDPA || CONFIG_BCM_RDPA_MODULE */
-#endif /* CONFIG_BCM_KF_RUNNER */
-
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_lock();
-	if (f->fdb_key != BLOG_FDB_KEY_INVALID)
-		blog_notify(DESTROY_BRIDGEFDB, (void*)f, f->fdb_key, 0);
-	blog_unlock();
-#endif
+	fdb_delete_recipient(br, f);
 	call_rcu(&f->rcu, fdb_rcu_free);
 }
 
@@ -357,7 +193,12 @@ void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 			if (f->dst == p && f->is_local && !f->added_by_user) {
 				/* delete old one */
 				fdb_delete_local(br, p, f);
-
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+				if(apAddBridgePortNewHWaddr_ptr != NULL)
+				{
+					(*apAddBridgePortNewHWaddr_ptr)(p);
+				}
+#endif	
 				/* if this port has no vlan information
 				 * configured, we can safely be done at
 				 * this point.
@@ -433,38 +274,20 @@ void br_fdb_cleanup(unsigned long _data)
 
 		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
 			unsigned long this_timer;
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+			if(Isap2apBridgeTraffic_ptr != NULL)
+			{
+				if (!(*Isap2apBridgeTraffic_ptr)((void *)f))
+					continue;
+			} else
+				printk("\n ap2ap module must required\n");
+#endif
+
 			if (f->is_static)
 				continue;
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-			blog_lock();
-			if (f->fdb_key != BLOG_FDB_KEY_INVALID)
-				blog_query(QUERY_BRIDGEFDB, (void*)f, f->fdb_key, 0, 0);
-			blog_unlock();
-#endif
 			this_timer = f->updated + delay;
 			if (time_before_eq(this_timer, jiffies))
-#if defined(CONFIG_BCM_KF_RUNNER) || defined(CONFIG_BCM_KF_WL)
-			{
-				int flag = 0;
-
-#if (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)) && (defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE))
-				br_fp_hook(BR_FP_FDB_CHECK_AGE, f, &flag);
-#endif /* CONFIG_BCM_RDPA && CONFIG_BCM_RDPA_BRIDGE && CONFIG_BCM_RDPA_BRIDGE_MODULE */
-				if (flag
-#if defined(CONFIG_BCM_KF_WL)
-				    || (fdb_check_expired_wl_hook && (fdb_check_expired_wl_hook(f->addr.addr) == 0))
-				    || (fdb_check_expired_dhd_hook && (fdb_check_expired_dhd_hook(f->addr.addr) == 0))
-#endif
-				    )
-				{
-					f->updated = jiffies;
-				}
-				else
-					fdb_delete(br, f);
-			}
-#else
 				fdb_delete(br, f);
-#endif
 			else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
@@ -485,22 +308,7 @@ void br_fdb_flush(struct net_bridge *br)
 		struct hlist_node *n;
 		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
 			if (!f->is_static)
-#if defined(CONFIG_BCM_KF_RUNNER) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)) && (defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE))
-			{
-				int flag = 0;
-
-				br_fp_hook(BR_FP_FDB_CHECK_AGE, f, &flag);
-				if (flag) {
-					f->updated = jiffies;
-				}
-				else
-				{
-					fdb_delete(br, f);
-				}
-			}
-#else /* CONFIG_BCM_KF_RUNNER && CONFIG_BCM_RUNNER && (CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE) */
 				fdb_delete(br, f);
-#endif /* CONFIG_BCM_KF_RUNNER && CONFIG_BCM_RUNNER && (CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE) */
 		}
 	}
 	spin_unlock_bh(&br->hash_lock);
@@ -537,85 +345,7 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	spin_unlock_bh(&br->hash_lock);
 }
 
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-/* Set FDB limit
-   lmtType  0: Bridge limit
-            1: Port limit */
-int br_set_fdb_limit(struct net_bridge *br, 
-						struct net_bridge_port *p,
-						int lmt_type,
-						int is_min,
-						int fdb_limit)
-{
-	int new_used_fdb;
-	
-	if((br == NULL) || ((p == NULL) && lmt_type))
-		return -EINVAL;
-
-	if(fdb_limit == 0) {
-		/* Disable limit */
-		if(lmt_type == 0) {
-			br->max_br_fdb_entries = 0;
-		}
-		else if(is_min) {
-			if (p->num_port_fdb_entries < p->min_port_fdb_entries) {
-				new_used_fdb = br->used_br_fdb_entries - p->min_port_fdb_entries;
-				new_used_fdb += p->num_port_fdb_entries;
-				br->used_br_fdb_entries = new_used_fdb;
-			}
-			p->min_port_fdb_entries = 0;
-		}
-		else {
-			p->max_port_fdb_entries = 0;
-		}
-	}
-	else {
-		if(lmt_type == 0) {
-			if(br->used_br_fdb_entries > fdb_limit) 
-				return -EINVAL;
-			br->max_br_fdb_entries = fdb_limit;
-		}
-		else if(is_min) {
-			new_used_fdb = max(p->num_port_fdb_entries, p->min_port_fdb_entries);
-			new_used_fdb = br->used_br_fdb_entries - new_used_fdb;
-			new_used_fdb += max(p->num_port_fdb_entries, fdb_limit);
-			if ( (br->max_br_fdb_entries != 0) &&
-				(new_used_fdb > br->max_br_fdb_entries) )
-				return -EINVAL;
-
-			p->min_port_fdb_entries = fdb_limit;
-			br->used_br_fdb_entries = new_used_fdb;
-		}
-		else {
-			if(p->num_port_fdb_entries > fdb_limit)
-				return -EINVAL;
-			p->max_port_fdb_entries = fdb_limit;
-		}
-	}
-	return 0;
-}
-#endif
-
 /* No locking or refcounting, assumes caller has rcu_read_lock */
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
-					  const unsigned char *addr,
-					  __u16 vid __attribute__((unused)))
-{
-	struct net_bridge_fdb_entry *fdb;
-
-	hlist_for_each_entry_rcu(fdb,
-				&br->hash[br_mac_hash(addr, vid)], hlist) {
-		if (ether_addr_equal(fdb->addr.addr, addr)) {
-			if (unlikely(has_expired(br, fdb)))
-				break;
-			return fdb;
-		}
-	}
-
-	return NULL;
-}
-#else 
 struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 					  const unsigned char *addr,
 					  __u16 vid)
@@ -634,7 +364,6 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 
 	return NULL;
 }
-#endif
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
@@ -660,6 +389,23 @@ int br_fdb_test_addr(struct net_device *dev, unsigned char *addr)
 }
 #endif /* CONFIG_ATM_LANE */
 
+// AVM/TKL: MERGE from Ikanos 
+#if 0
+/* Set entry up for deletion with RCU  */
+void br_fdb_put(struct net_bridge_fdb_entry *ent)
+{
+	if (atomic_dec_and_test(&ent->use_count)) {
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+		if(ap2apBridgeFlowDelete_ptr != NULL)
+        	{
+			(*ap2apBridgeFlowDelete_ptr)(ent);
+        	} else
+			printk("\nbr_fdb_put: ap2ap_lkm not initialized properly...\n");
+#endif
+		call_rcu(&ent->rcu, fdb_rcu_free);
+	}
+}
+#endif
 /*
  * Fill buffer with forwarding table records in
  * the API format.
@@ -701,9 +447,6 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 			fe->is_local = f->is_local;
 			if (!f->is_static)
 				fe->ageing_timer_value = jiffies_delta_to_clock_t(jiffies - f->updated);
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			fe->vid = f->vlan_id;
-#endif
 			++fe;
 			++num;
 		}
@@ -715,34 +458,6 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 	return num;
 }
 
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
-					     const unsigned char *addr,
-					     __u16 vid __attribute__((unused)))
-{
-	struct net_bridge_fdb_entry *fdb;
-
-	hlist_for_each_entry(fdb, head, hlist) {
-		if (ether_addr_equal(fdb->addr.addr, addr))
-			return fdb;
-	}
-	return NULL;
-}
-
-static struct net_bridge_fdb_entry *fdb_find_rcu(struct hlist_head *head,
-						 const unsigned char *addr,
-						 __u16 vid __attribute__((unused)))
-{
-	struct net_bridge_fdb_entry *fdb;
-
-	hlist_for_each_entry_rcu(fdb, head, hlist) {
-		if (ether_addr_equal(fdb->addr.addr, addr))
-			return fdb;
-	}
-	return NULL;
-}
-
-#else
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 					     const unsigned char *addr,
 					     __u16 vid)
@@ -770,46 +485,29 @@ static struct net_bridge_fdb_entry *fdb_find_rcu(struct hlist_head *head,
 	}
 	return NULL;
 }
-#endif /* defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION) */
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-static struct net_bridge_fdb_entry *fdb_create(struct net_bridge *br,
-					       struct hlist_head *head,
-					       struct net_bridge_port *source,
-					       const unsigned char *addr,
-					       __u16 vid)
-#else
 static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 					       struct net_bridge_port *source,
 					       const unsigned char *addr,
 					       __u16 vid)
-#endif
 {
 	struct net_bridge_fdb_entry *fdb;
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	if (source && source->br->num_fdb_entries >= BR_MAX_FDB_ENTRIES)
-		return NULL;
-#endif
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+		memset(fdb, 0, sizeof(*fdb));
+#endif
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
 		fdb->dst = source;
 		fdb->vlan_id = vid;
 		fdb->is_local = 0;
 		fdb->is_static = 0;
 		fdb->added_by_user = 0;
-		fdb->added_by_external_learn = 0;
 		fdb->updated = fdb->used = jiffies;
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-		fdb->fdb_key = BLOG_FDB_KEY_INVALID;
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+		INIT_HLIST_HEAD(&fdb->pg_list);
 #endif
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-		if (source)
-			source->br->num_fdb_entries++;
-#endif
-
 		hlist_add_head_rcu(&fdb->hlist, head);
 	}
 	return fdb;
@@ -837,16 +535,11 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		fdb_delete(br, fdb);
 	}
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	fdb = fdb_create(br, head, source, addr, vid);
-#else
 	fdb = fdb_create(head, source, addr, vid);
-#endif
 	if (!fdb)
 		return -ENOMEM;
 
 	fdb->is_local = fdb->is_static = 1;
-	fdb_add_hw_addr(br, addr);
 	fdb_notify(br, fdb, RTM_NEWNEIGH);
 	return 0;
 }
@@ -887,94 +580,13 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 				br_warn(br, "received packet on %s with "
 					"own address as source address\n",
 					source->dev->name);
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-			else {
-				// something's gone wrong here -- we're likely in a loop.
-				// block _outgoing_ port if stp is enabled. Count on stp to 
-				// unblock it later.
-				spin_lock_bh(&br->lock);
-				if (br->stp_enabled != BR_NO_STP) {
-					if (source->state != BR_STATE_DISABLED && source->state != BR_STATE_BLOCKING) {
-						BUG_ON(source == NULL || source->dev == NULL);
-						printk("Disabling port %s due to possible loop\n", 
-						        source->dev->name);
-						br_loopback_detected(source);
-					}
-				}
-				spin_unlock_bh(&br->lock);
-			}
-#endif
-#if defined(CONFIG_BCM_KF_BRIDGE_STATIC_FDB_MOVE)
-		} else if ( likely (fdb->is_static == 0)  ) {
-			/* don't allow static fdb entries to move */
-#else
 		} else {
-#endif
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-			struct net_bridge_port *fdb_dst = fdb->dst;
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			unsigned int fdb_vid = fdb->vlan_id;
-#endif /* CONFIG_BCM_KF_VLAN_AGGREGATION && CONFIG_BCM_VLAN_AGGREGATION */
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-			/* In case of MAC move - let ethernet driver clear switch ARL */
-			if (fdb->dst && fdb->dst->port_no != source->port_no) {
-				bcmFun_t *ethswClearArlFun;
-
-				/* Get the switch clear ARL function pointer */
-				ethswClearArlFun =  bcmFun_get(BCM_FUN_IN_ENET_CLEAR_ARL_ENTRY);
-				if ( ethswClearArlFun ) {
-					ethswClearArlFun((void*)addr);
-				}
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-				blog_lock();
-				/* Also flush the associated entries in accelerators */
-				if (fdb->fdb_key != BLOG_FDB_KEY_INVALID)
-					blog_notify(DESTROY_BRIDGEFDB, (void*)fdb, fdb->fdb_key, 0);
-				blog_unlock();
-#endif
-			}
-#endif /* CONFIG_BCM_KF_NETFILTER */
 			/* fastpath: update of existing entry */
 			if (unlikely(source != fdb->dst)) {
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-				/* Check that mac can be learned on new port */
-				if (fdb_limit_mac_move_check(br, fdb->dst, source) != 0)
-				{
-					return;
-				}
-				/* Modify both old and new port counter */
-				fdb_limit_update(br, fdb->dst, 0);
-				fdb_limit_update(br, source, 1);
-#endif /* CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT && CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT */
 				fdb->dst = source;
 				fdb_modified = true;
 			}
 			fdb->updated = jiffies;
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			fdb->vlan_id = vid;
-#endif /* CONFIG_BCM_KF_VLAN_AGGREGATION && CONFIG_BCM_VLAN_AGGREGATION */
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			/*  Do not update FastPath if the the source still == dst and vid is same */
-			if (fdb_dst != source || fdb_vid != vid)
-				br_fp_hook(BR_FP_FDB_MODIFY, fdb, NULL);
-#else
-			/*  Do not update FastPath if the the source still == dst */
-			if (fdb_dst != source)
-				br_fp_hook(BR_FP_FDB_MODIFY, fdb, NULL);
-#endif /* CONFIG_BCM_KF_VLAN_AGGREGATION && CONFIG_BCM_VLAN_AGGREGATION */
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
-
 			if (unlikely(added_by_user))
 				fdb->added_by_user = 1;
 			if (unlikely(fdb_modified))
@@ -983,30 +595,11 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	} else {
 		spin_lock(&br->hash_lock);
 		if (likely(!fdb_find(head, addr, vid))) {
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-			fdb = NULL; 
-			if (fdb_limit_check(br, source) == 0)
-#endif
-#if defined(CONFIG_BCM_KF_NETFILTER)
-			fdb = fdb_create(br, head, source, addr, vid);
-#else
 			fdb = fdb_create(head, source, addr, vid);
-#endif
 			if (fdb) {
 				if (unlikely(added_by_user))
 					fdb->added_by_user = 1;
 				fdb_notify(br, fdb, RTM_NEWNEIGH);
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-				fdb_limit_update(br, source, 1);
-#endif
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-				br_fp_hook(BR_FP_FDB_ADD, fdb, NULL);
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
 			}
 		}
 		/* else  we lose race and someone else inserts
@@ -1045,33 +638,24 @@ static int fdb_fill_info(struct sk_buff *skb, const struct net_bridge *br,
 	ndm->ndm_family	 = AF_BRIDGE;
 	ndm->ndm_pad1    = 0;
 	ndm->ndm_pad2    = 0;
-	ndm->ndm_flags	 = fdb->added_by_external_learn ? NTF_EXT_LEARNED : 0;
+	ndm->ndm_flags	 = 0;
 	ndm->ndm_type	 = 0;
 	ndm->ndm_ifindex = fdb->dst ? fdb->dst->dev->ifindex : br->dev->ifindex;
 	ndm->ndm_state   = fdb_to_nud(fdb);
 
 	if (nla_put(skb, NDA_LLADDR, ETH_ALEN, &fdb->addr))
 		goto nla_put_failure;
-	if (nla_put_u32(skb, NDA_MASTER, br->dev->ifindex))
-		goto nla_put_failure;
 	ci.ndm_used	 = jiffies_to_clock_t(now - fdb->used);
 	ci.ndm_confirmed = 0;
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_lock();
-	if (fdb->fdb_key != BLOG_FDB_KEY_INVALID)
-		blog_query(QUERY_BRIDGEFDB, (void*)fdb, fdb->fdb_key, 0, 0);
-	blog_unlock();
-#endif
 	ci.ndm_updated	 = jiffies_to_clock_t(now - fdb->updated);
 	ci.ndm_refcnt	 = 0;
 	if (nla_put(skb, NDA_CACHEINFO, sizeof(ci), &ci))
 		goto nla_put_failure;
 
-	if (fdb->vlan_id && nla_put(skb, NDA_VLAN, sizeof(u16), &fdb->vlan_id))
+	if (nla_put(skb, NDA_VLAN, sizeof(u16), &fdb->vlan_id))
 		goto nla_put_failure;
 
-	nlmsg_end(skb, nlh);
-	return 0;
+	return nlmsg_end(skb, nlh);
 
 nla_put_failure:
 	nlmsg_cancel(skb, nlh);
@@ -1082,7 +666,6 @@ static inline size_t fdb_nlmsg_size(void)
 {
 	return NLMSG_ALIGN(sizeof(struct ndmsg))
 		+ nla_total_size(ETH_ALEN) /* NDA_LLADDR */
-		+ nla_total_size(sizeof(u32)) /* NDA_MASTER */
 		+ nla_total_size(sizeof(u16)) /* NDA_VLAN */
 		+ nla_total_size(sizeof(struct nda_cacheinfo));
 }
@@ -1115,7 +698,6 @@ errout:
 int br_fdb_dump(struct sk_buff *skb,
 		struct netlink_callback *cb,
 		struct net_device *dev,
-		struct net_device *filter_dev,
 		int idx)
 {
 	struct net_bridge *br = netdev_priv(dev);
@@ -1124,29 +706,11 @@ int br_fdb_dump(struct sk_buff *skb,
 	if (!(dev->priv_flags & IFF_EBRIDGE))
 		goto out;
 
-	if (!filter_dev)
-		idx = ndo_dflt_fdb_dump(skb, cb, dev, NULL, idx);
-
 	for (i = 0; i < BR_HASH_SIZE; i++) {
 		struct net_bridge_fdb_entry *f;
 
 		hlist_for_each_entry_rcu(f, &br->hash[i], hlist) {
 			if (idx < cb->args[0])
-				goto skip;
-
-			if (filter_dev &&
-			    (!f->dst || f->dst->dev != filter_dev)) {
-				if (filter_dev != dev)
-					goto skip;
-				/* !f->dst is a special case for bridge
-				 * It means the MAC belongs to the bridge
-				 * Therefore need a little more filtering
-				 * we only want to dump the !f->dst case
-				 */
-				if (f->dst)
-					goto skip;
-			}
-			if (!filter_dev && f->dst)
 				goto skip;
 
 			if (fdb_fill_info(skb, br, f,
@@ -1178,95 +742,29 @@ static int fdb_add_entry(struct net_bridge_port *source, const __u8 *addr,
 		if (!(flags & NLM_F_CREATE))
 			return -ENOENT;
 
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-		fdb = NULL; 
-		if ((state & NUD_PERMANENT) || (fdb_limit_check(br, source) == 0))
-#endif
-#if defined(CONFIG_BCM_KF_NETFILTER)
-		fdb = fdb_create(br, head, source, addr, vid);
-#else
 		fdb = fdb_create(head, source, addr, vid);
-#endif
 		if (!fdb)
 			return -ENOMEM;
 
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-		if (!(state & NUD_PERMANENT))
-		{
-			fdb_limit_update(br, source, 1);
-		}
-#endif
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-		if (!(state & NUD_PERMANENT))
-		{
-			br_fp_hook(BR_FP_FDB_ADD, fdb, NULL);
-		}
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
 		modified = true;
 	} else {
 		if (flags & NLM_F_EXCL)
 			return -EEXIST;
 
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			/*  Do not update FastPath if the the source still == dst and vid is same */
-			if (fdb->dst != source || fdb->vlan_id != vid)
-				br_fp_hook(BR_FP_FDB_MODIFY, fdb, NULL);
-#else
-			/*  Do not update FastPath if the the source still == dst */
-			if (fdb->dst != source)
-				br_fp_hook(BR_FP_FDB_MODIFY, fdb, NULL);
-#endif /* CONFIG_BCM_KF_VLAN_AGGREGATION && CONFIG_BCM_VLAN_AGGREGATION */
-#endif /* CONFIG_BCM_RDPA_BRIDGE || CONFIG_BCM_RDPA_BRIDGE_MODULE */
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
 		if (fdb->dst != source) {
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-			if ( !fdb->is_local )
-			{
-				/* Check that mac can be learned on new port */
-				if (fdb_limit_mac_move_check(br, fdb->dst, source) != 0)
-				{
-					return -EEXIST;
-				}
-				/* Modify both of old and new port counter */
-				fdb_limit_update(br, fdb->dst, 0);
-				fdb_limit_update(br, source, 1);
-			}
-#endif /* CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT && CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT */
 			fdb->dst = source;
 			modified = true;
 		}
 	}
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-	fdb->vlan_id = vid;
-#endif /* CONFIG_BCM_KF_VLAN_AGGREGATION && CONFIG_BCM_VLAN_AGGREGATION */
+
 	if (fdb_to_nud(fdb) != state) {
-		if (state & NUD_PERMANENT) {
-			fdb->is_local = 1;
-			if (!fdb->is_static) {
-				fdb->is_static = 1;
-				fdb_add_hw_addr(br, addr);
-			}
-		} else if (state & NUD_NOARP) {
+		if (state & NUD_PERMANENT)
+			fdb->is_local = fdb->is_static = 1;
+		else if (state & NUD_NOARP) {
 			fdb->is_local = 0;
-			if (!fdb->is_static) {
-				fdb->is_static = 1;
-				fdb_add_hw_addr(br, addr);
-			}
-		} else {
-			fdb->is_local = 0;
-			if (fdb->is_static) {
-				fdb->is_static = 0;
-				fdb_del_hw_addr(br, addr);
-			}
-		}
+			fdb->is_static = 1;
+		} else
+			fdb->is_local = fdb->is_static = 0;
 
 		modified = true;
 	}
@@ -1287,11 +785,9 @@ static int __br_fdb_add(struct ndmsg *ndm, struct net_bridge_port *p,
 	int err = 0;
 
 	if (ndm->ndm_flags & NTF_USE) {
-		local_bh_disable();
 		rcu_read_lock();
 		br_fdb_update(p->br, p, addr, vid, true);
 		rcu_read_unlock();
-		local_bh_enable();
 	} else {
 		spin_lock_bh(&p->br->hash_lock);
 		err = fdb_add_entry(p, addr, ndm->ndm_state,
@@ -1305,15 +801,31 @@ static int __br_fdb_add(struct ndmsg *ndm, struct net_bridge_port *p,
 /* Add new permanent fdb entry with RTM_NEWNEIGH */
 int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 	       struct net_device *dev,
-	       const unsigned char *addr, u16 vid, u16 nlh_flags)
+	       const unsigned char *addr, u16 nlh_flags)
 {
 	struct net_bridge_port *p;
 	int err = 0;
 	struct net_port_vlans *pv;
+	unsigned short vid = VLAN_N_VID;
 
 	if (!(ndm->ndm_state & (NUD_PERMANENT|NUD_NOARP|NUD_REACHABLE))) {
 		pr_info("bridge: RTM_NEWNEIGH with invalid state %#x\n", ndm->ndm_state);
 		return -EINVAL;
+	}
+
+	if (tb[NDA_VLAN]) {
+		if (nla_len(tb[NDA_VLAN]) != sizeof(unsigned short)) {
+			pr_info("bridge: RTM_NEWNEIGH with invalid vlan\n");
+			return -EINVAL;
+		}
+
+		vid = nla_get_u16(tb[NDA_VLAN]);
+
+		if (!vid || vid >= VLAN_VID_MASK) {
+			pr_info("bridge: RTM_NEWNEIGH with invalid vlan id %d\n",
+				vid);
+			return -EINVAL;
+		}
 	}
 
 	if (is_zero_ether_addr(addr)) {
@@ -1329,7 +841,7 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 	}
 
 	pv = nbp_get_vlan_info(p);
-	if (vid) {
+	if (vid != VLAN_N_VID) {
 		if (!pv || !test_bit(vid, pv->vlan_bitmap)) {
 			pr_info("bridge: RTM_NEWNEIGH with unconfigured "
 				"vlan %d on port %s\n", vid, dev->name);
@@ -1339,13 +851,10 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 		/* VID was specified, so use it. */
 		err = __br_fdb_add(ndm, p, addr, nlh_flags, vid);
 	} else {
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-			err = __br_fdb_add(ndm, p, addr, nlh_flags, VLAN_N_VID);
-#else
-		err = __br_fdb_add(ndm, p, addr, nlh_flags, 0);
-#endif
-		if (err || !pv)
+		if (!pv || bitmap_empty(pv->vlan_bitmap, VLAN_N_VID)) {
+			err = __br_fdb_add(ndm, p, addr, nlh_flags, 0);
 			goto out;
+		}
 
 		/* We have vlans configured on this port and user didn't
 		 * specify a VLAN.  To be nice, add/update entry for every
@@ -1390,12 +899,27 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 		  struct net_device *dev,
-		  const unsigned char *addr, u16 vid)
+		  const unsigned char *addr)
 {
 	struct net_bridge_port *p;
 	int err;
 	struct net_port_vlans *pv;
+	unsigned short vid = VLAN_N_VID;
 
+	if (tb[NDA_VLAN]) {
+		if (nla_len(tb[NDA_VLAN]) != sizeof(unsigned short)) {
+			pr_info("bridge: RTM_NEWNEIGH with invalid vlan\n");
+			return -EINVAL;
+		}
+
+		vid = nla_get_u16(tb[NDA_VLAN]);
+
+		if (!vid || vid >= VLAN_VID_MASK) {
+			pr_info("bridge: RTM_NEWNEIGH with invalid vlan id %d\n",
+				vid);
+			return -EINVAL;
+		}
+	}
 	p = br_port_get_rtnl(dev);
 	if (p == NULL) {
 		pr_info("bridge: RTM_DELNEIGH %s not a bridge port\n",
@@ -1404,7 +928,7 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 	}
 
 	pv = nbp_get_vlan_info(p);
-	if (vid) {
+	if (vid != VLAN_N_VID) {
 		if (!pv || !test_bit(vid, pv->vlan_bitmap)) {
 			pr_info("bridge: RTM_DELNEIGH with unconfigured "
 				"vlan %d on port %s\n", vid, dev->name);
@@ -1413,15 +937,16 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 
 		err = __br_fdb_delete(p, addr, vid);
 	} else {
-		err = -ENOENT;
-		err &= __br_fdb_delete(p, addr, 0);
-		if (!pv)
+		if (!pv || bitmap_empty(pv->vlan_bitmap, VLAN_N_VID)) {
+			err = __br_fdb_delete(p, addr, 0);
 			goto out;
+		}
 
 		/* We have vlans configured on this port and user didn't
 		 * specify a VLAN.  To be nice, add/update entry for every
 		 * vlan on this port.
 		 */
+		err = -ENOENT;
 		for_each_set_bit(vid, pv->vlan_bitmap, VLAN_N_VID) {
 			err &= __br_fdb_delete(p, addr, vid);
 		}
@@ -1429,156 +954,24 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 out:
 	return err;
 }
-
-int br_fdb_sync_static(struct net_bridge *br, struct net_bridge_port *p)
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br,
+                                        unsigned char *addr)
 {
-	struct net_bridge_fdb_entry *fdb, *tmp;
-	int i;
-	int err;
+        struct net_bridge_fdb_entry *fdb;
 
-	ASSERT_RTNL();
-
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		hlist_for_each_entry(fdb, &br->hash[i], hlist) {
-			/* We only care for static entries */
-			if (!fdb->is_static)
-				continue;
-
-			err = dev_uc_add(p->dev, fdb->addr.addr);
-			if (err)
-				goto rollback;
-		}
-	}
-	return 0;
-
-rollback:
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		hlist_for_each_entry(tmp, &br->hash[i], hlist) {
-			/* If we reached the fdb that failed, we can stop */
-			if (tmp == fdb)
-				break;
-
-			/* We only care for static entries */
-			if (!tmp->is_static)
-				continue;
-
-			dev_uc_del(p->dev, tmp->addr.addr);
-		}
-	}
-	return err;
+        rcu_read_lock();
+        fdb = __br_fdb_get(br, addr,0); //Modified for 3.10.28
+        /*if (fdb && !atomic_inc_not_zero(&fdb->use_count))
+                fdb = NULL;*/
+        rcu_read_unlock();
+        return fdb;
 }
-
-void br_fdb_unsync_static(struct net_bridge *br, struct net_bridge_port *p)
-{
-	struct net_bridge_fdb_entry *fdb;
-	int i;
-
-	ASSERT_RTNL();
-
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		hlist_for_each_entry_rcu(fdb, &br->hash[i], hlist) {
-			/* We only care for static entries */
-			if (!fdb->is_static)
-				continue;
-
-			dev_uc_del(p->dev, fdb->addr.addr);
-		}
-	}
-}
-
-int br_fdb_external_learn_add(struct net_bridge *br, struct net_bridge_port *p,
-			      const unsigned char *addr, u16 vid)
-{
-	struct hlist_head *head;
-	struct net_bridge_fdb_entry *fdb;
-	int err = 0;
-
-	ASSERT_RTNL();
-	spin_lock_bh(&br->hash_lock);
-
-	head = &br->hash[br_mac_hash(addr, vid)];
-	fdb = fdb_find(head, addr, vid);
-	if (!fdb) {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-		fdb = fdb_create(br, head, p, addr, vid);
-#else
-		fdb = fdb_create(head, p, addr, vid);
+EXPORT_SYMBOL(br_fdb_get);
+EXPORT_SYMBOL(br_mac_hash);
+EXPORT_SYMBOL(br_fdb_update);
+EXPORT_SYMBOL(ap2apBridgeFlowDelete_ptr);
+EXPORT_SYMBOL(Isap2apBridgeTraffic_ptr);
+EXPORT_SYMBOL(fdb_delete);
+EXPORT_SYMBOL(apAddBridgePortNewHWaddr_ptr);
 #endif
-		if (!fdb) {
-			err = -ENOMEM;
-			goto err_unlock;
-		}
-		fdb->added_by_external_learn = 1;
-		fdb_notify(br, fdb, RTM_NEWNEIGH);
-	} else if (fdb->added_by_external_learn) {
-		/* Refresh entry */
-		fdb->updated = fdb->used = jiffies;
-	} else if (!fdb->added_by_user) {
-		/* Take over SW learned entry */
-		fdb->added_by_external_learn = 1;
-		fdb->updated = jiffies;
-		fdb_notify(br, fdb, RTM_NEWNEIGH);
-	}
-
-err_unlock:
-	spin_unlock_bh(&br->hash_lock);
-
-	return err;
-}
-
-int br_fdb_external_learn_del(struct net_bridge *br, struct net_bridge_port *p,
-			      const unsigned char *addr, u16 vid)
-{
-	struct hlist_head *head;
-	struct net_bridge_fdb_entry *fdb;
-	int err = 0;
-
-	ASSERT_RTNL();
-	spin_lock_bh(&br->hash_lock);
-
-	head = &br->hash[br_mac_hash(addr, vid)];
-	fdb = fdb_find(head, addr, vid);
-	if (fdb && fdb->added_by_external_learn)
-		fdb_delete(br, fdb);
-	else
-		err = -ENOENT;
-
-	spin_unlock_bh(&br->hash_lock);
-
-	return err;
-}
-
-#if defined(CONFIG_BCM_KF_WL)
-EXPORT_SYMBOL(fdb_check_expired_wl_hook);
-EXPORT_SYMBOL(fdb_check_expired_dhd_hook);
-#endif
-
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-int br_fdb_get_vid(const unsigned char *addr)
-{
-	struct net_bridge *br = NULL;
-	struct net_bridge_fdb_entry *fdb;
-	struct net_device *br_dev;
-	int addr_hash = br_mac_hash(addr, 0);
-	int vid = -1;
-
-	rcu_read_lock();
-
-	for_each_netdev(&init_net, br_dev){
-		if (br_dev->priv_flags & IFF_EBRIDGE) {
-			br = netdev_priv(br_dev);
-			hlist_for_each_entry_rcu(fdb, &br->hash[addr_hash], hlist) {
-				if (ether_addr_equal(fdb->addr.addr, addr)) {
-					if (unlikely(!has_expired(br, fdb)))
-						vid = (int)fdb->vlan_id;
-					break;
-				}
-			}
-		}          
-	}
-
-	rcu_read_unlock();
-	return vid;
-}
-EXPORT_SYMBOL(br_fdb_get_vid);
-#endif //defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)

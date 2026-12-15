@@ -44,19 +44,19 @@
 #include <linux/uaccess.h>
 #include <linux/moduleparam.h>
 #include <linux/jiffies.h>
-#include <linux/syscalls.h>
-#include <linux/of.h>
-#include <linux/rcupdate.h>
-#if defined(CONFIG_BCM_KF_WDT)
-#include <linux/watchdog.h>
-#endif
+#if defined(CONFIG_AVM_IPI_YIELD)
+#include <asm/yield_context.h>
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
 
 /* Whether we react on sysrq keys or just ignore them */
-static int __read_mostly sysrq_enabled = CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE;
+static int __read_mostly sysrq_enabled = SYSRQ_DEFAULT_ENABLE;
 static bool __read_mostly sysrq_always_enabled;
+
+unsigned short platform_sysrq_reset_seq[] __weak = { KEY_RESERVED };
+int sysrq_reset_downtime_ms __weak;
 
 static bool sysrq_on(void)
 {
@@ -89,8 +89,8 @@ static void sysrq_handle_loglevel(int key)
 	int i;
 
 	i = key - '0';
-	console_loglevel = CONSOLE_LOGLEVEL_DEFAULT;
-	pr_info("Loglevel set to %d\n", i);
+	console_loglevel = 7;
+	printk("Loglevel set to %d\n", i);
 	console_loglevel = i;
 }
 static struct sysrq_key_op sysrq_loglevel_op = {
@@ -208,42 +208,20 @@ static struct sysrq_key_op sysrq_showlocks_op = {
 #define sysrq_showlocks_op (*(struct sysrq_key_op *)NULL)
 #endif
 
-#if defined(CONFIG_SMP) || defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+#ifdef CONFIG_SMP
 static DEFINE_SPINLOCK(show_lock);
 
 static void showacpu(void *dummy)
 {
 	unsigned long flags;
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	struct pt_regs *regs = get_irq_regs();
-
-	printk("=>entered showacpu on CPU %d: (idle=%d)\n",
-	       smp_processor_id(), idle_cpu(smp_processor_id()));
-
-	if (regs) {
-		printk(KERN_INFO "=>calling show_regs:\n");
-		show_regs(regs);
-	}
-#endif
 
 	/* Idle CPUs have no interesting backtrace. */
 	if (idle_cpu(smp_processor_id()))
 		return;
 
 	spin_lock_irqsave(&show_lock, flags);
-	pr_info("CPU%d:\n", smp_processor_id());
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	printk(KERN_INFO "=>calling show_stack, current=%p ", current);
-	if (current)
-		printk(" (comm=%s)\n", current->comm);
-	else
-		printk("\n");
-
-	show_stack(current, NULL);
-#else
+	printk(KERN_INFO "CPU%d:\n", smp_processor_id());
 	show_stack(NULL, NULL);
-#endif
-
 	spin_unlock_irqrestore(&show_lock, flags);
 }
 
@@ -256,24 +234,6 @@ static DECLARE_WORK(sysrq_showallcpus, sysrq_showregs_othercpus);
 
 static void sysrq_handle_showallcpus(int key)
 {
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-
-
-	showacpu(NULL);
-
-#ifdef CONFIG_SMP
-	{
-		cpumask_t available_cpus;
-        	cpumask_copy(&available_cpus, cpu_present_mask);
-		int othercpu;
-		for_each_cpu(othercpu, &available_cpus) {
-			printk("=== Now call  CPU (%d)\n", othercpu);
-			smp_call_function_single(othercpu, showacpu, (void *) 0xeeee, 0);
-		}
-	}
-#endif /* CONFIG_SMP */
-
-#else /* CONFIG_BCM_KF_CHAR_SYSRQ */
 	/*
 	 * Fall back to the workqueue based printing if the
 	 * backtrace printing did not succeed or the
@@ -283,12 +243,11 @@ static void sysrq_handle_showallcpus(int key)
 		struct pt_regs *regs = get_irq_regs();
 
 		if (regs) {
-			pr_info("CPU%d:\n", smp_processor_id());
+			printk(KERN_INFO "CPU%d:\n", smp_processor_id());
 			show_regs(regs);
 		}
 		schedule_work(&sysrq_showallcpus);
 	}
-#endif /* CONFIG_BCM_KF_CHAR_SYSRQ */
 }
 
 static struct sysrq_key_op sysrq_showallcpus_op = {
@@ -298,13 +257,31 @@ static struct sysrq_key_op sysrq_showallcpus_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 #endif
-
-static void sysrq_handle_showregs(int key)
-{
+#if defined(CONFIG_AVM_IPI_YIELD)
+static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused) {
 	struct pt_regs *regs = get_irq_regs();
 	if (regs)
 		show_regs(regs);
 	perf_event_print_debug();
+}
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
+static void sysrq_handle_showregs(int key) {
+	struct pt_regs *regs = get_irq_regs();
+	if (regs)
+		show_regs(regs);
+	perf_event_print_debug();
+
+#if defined(CONFIG_AVM_IPI_YIELD)
+    {
+        int cpu;
+        for_each_online_cpu(cpu) {
+            if(cpu != smp_processor_id()) {
+                yield_call(cpu, per_cpu_sysrq_handle_showregs, NULL);
+            }
+        }
+    }
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
@@ -316,7 +293,6 @@ static struct sysrq_key_op sysrq_showregs_op = {
 static void sysrq_handle_showstate(int key)
 {
 	show_state();
-	show_workqueue_state();
 }
 static struct sysrq_key_op sysrq_showstate_op = {
 	.handler	= sysrq_handle_showstate,
@@ -386,7 +362,7 @@ static void send_sig_all(int sig)
 static void sysrq_handle_term(int key)
 {
 	send_sig_all(SIGTERM);
-	console_loglevel = CONSOLE_LOGLEVEL_DEBUG;
+	console_loglevel = 8;
 }
 static struct sysrq_key_op sysrq_term_op = {
 	.handler	= sysrq_handle_term,
@@ -397,9 +373,8 @@ static struct sysrq_key_op sysrq_term_op = {
 
 static void moom_callback(struct work_struct *ignored)
 {
-	if (!out_of_memory(node_zonelist(first_memory_node, GFP_KERNEL),
-			   GFP_KERNEL, 0, NULL, true))
-		pr_info("OOM request ignored because killer is disabled\n");
+	out_of_memory(node_zonelist(first_online_node, GFP_KERNEL), GFP_KERNEL,
+		      0, NULL, true);
 }
 
 static DECLARE_WORK(moom_work, moom_callback);
@@ -431,7 +406,7 @@ static struct sysrq_key_op sysrq_thaw_op = {
 static void sysrq_handle_kill(int key)
 {
 	send_sig_all(SIGKILL);
-	console_loglevel = CONSOLE_LOGLEVEL_DEBUG;
+	console_loglevel = 8;
 }
 static struct sysrq_key_op sysrq_kill_op = {
 	.handler	= sysrq_handle_kill,
@@ -451,92 +426,6 @@ static struct sysrq_key_op sysrq_unrt_op = {
 	.enable_mask	= SYSRQ_ENABLE_RTNICE,
 };
 
-#ifdef CONFIG_BCM_KF_CHAR_SYSRQ
-
-/*
- * This function is a "safe" function to call at anytime.  It should only
- * read data that do not require a lock and will not cause exceptions,
- * i.e. reading statistics but not dereferencing pointers.  It should not
- * assume interrupts are working on any of the CPU's.
- * The 'L' option is also good.
- */
-static void sysrq_handle_cpu_summary(int key)
-{
-	int cpu;
-	int max_cpu=1;
-#ifdef CONFIG_SMP
-	max_cpu=2;
-	cpumask_t available_cpus;
-
-        cpumask_copy(&available_cpus, cpu_present_mask);
-#endif
-
-
-	printk("CPU summary invoked on cpu %d\n", smp_processor_id());
-#ifdef CONFIG_SMP
-	for_each_cpu(cpu, &available_cpus) {
-#else
-	for (cpu=0; cpu < max_cpu; cpu++) {
-#endif
-		if (cpu_online(cpu)) {
-			printk("  cpu %d is online.\n", cpu);
-		}
-		else {
-			printk("  WARNING: cpu %d is offline!\n", cpu);
-		}
-	}
-	printk("\n\n");
-	// dump interrupt statistics
-	// print other CPU info that does not require getting a lock or
-	// interrupts to be enabled on that CPU
-}
-
-static struct sysrq_key_op sysrq_cpu_summary_op = {
-	.handler	= sysrq_handle_cpu_summary,
-	.help_msg	= "BRCM: show summary status on all CPUs(A)",
-	.action_msg	= "CPU Summary Status",
-	.enable_mask	= 0x4000,   /* typically all flags will be enabled */
-};
-
-
-#include <linux/seq_file.h>
-#include <linux/interrupt.h>
-
-static char intrs_output_buf[1024];
-
-static void sysrq_handle_show_intrs(int key)
-{
-	struct seq_file intrs_seq_file;
-	loff_t pos=0;
-
-	// Just initialize the parts of seq_file that seq_printf needs
-	memset(&intrs_seq_file, 0, sizeof(intrs_seq_file));
-	intrs_seq_file.buf = intrs_output_buf;
-	intrs_seq_file.size = sizeof(intrs_output_buf);
-
-	/*
-	 * Leverage the show_interrupts() function in kernel/mips/irq.c to dump
-	 * to our buffer.
-	 */
-	while (pos <= NR_IRQS)
-	{
-		memset(intrs_output_buf, 0, sizeof(intrs_output_buf));
-		intrs_seq_file.count = 0;
-		show_interrupts(&intrs_seq_file, &pos);
-		printk("%s", intrs_output_buf);
-		pos++;
-	}
-}
-
-static struct sysrq_key_op sysrq_show_intrs_op = {
-	.handler	= sysrq_handle_show_intrs,
-	.help_msg	= "BRCM: show interrupt counts on all CPUs(Y)",
-	.action_msg	= "Interrupt Counts",
-	.enable_mask	= 0x4000,   /* typically all flags will be enabled */
-};
-
-#endif /* CONFIG_BCM_KF_CHAR_SYSRQ */
-
 /* Key Operations table and lock */
 static DEFINE_SPINLOCK(sysrq_key_table_lock);
 
@@ -552,15 +441,11 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	&sysrq_loglevel_op,		/* 8 */
 	&sysrq_loglevel_op,		/* 9 */
 
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	&sysrq_cpu_summary_op,	/* a*/
-#else
 	/*
 	 * a: Don't use for system provided sysrqs, it is handled specially on
 	 * sparc and will never arrive.
 	 */
 	NULL,				/* a */
-#endif
 	&sysrq_reboot_op,		/* b */
 	&sysrq_crash_op,		/* c & ibm_emac driver debug */
 	&sysrq_showlocks_op,		/* d */
@@ -576,7 +461,7 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	NULL,				/* j */
 #endif
 	&sysrq_SAK_op,			/* k */
-#if defined(CONFIG_SMP) || defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+#ifdef CONFIG_SMP
 	&sysrq_showallcpus_op,		/* l */
 #else
 	NULL,				/* l */
@@ -597,12 +482,8 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	/* x: May be registered on ppc/powerpc for xmon */
 	/* x: May be registered on sparc64 for global PMU dump */
 	NULL,				/* x */
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	&sysrq_show_intrs_op,	/* y */
-#else
 	/* y: May be registered on sparc64 for global register dump */
 	NULL,				/* y */
-#endif
 	&sysrq_ftrace_dump_op,		/* z */
 };
 
@@ -615,10 +496,6 @@ static int sysrq_key_table_key2index(int key)
 		retval = key - '0';
 	else if ((key >= 'a') && (key <= 'z'))
 		retval = key + 10 - 'a';
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	else if ((key >= 'A') && (key <= 'Z'))
-		retval = key + 10 - 'A';
-#endif
 	else
 		retval = -1;
 	return retval;
@@ -652,20 +529,9 @@ void __handle_sysrq(int key, bool check_mask)
 	struct sysrq_key_op *op_p;
 	int orig_log_level;
 	int i;
+	unsigned long flags;
 
-#if defined(CONFIG_BCM_KF_WDT)
-#if defined(CONFIG_WATCHDOG_CORE)
-	/* Kill the watchdog */
-	watchdog_force_disable();
-#endif	
-#endif
-
-	rcu_sysrq_start();
-	rcu_read_lock();
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-	printk("SysRq: intr handled on CPU %d\n", smp_processor_id());
-#endif
-
+	spin_lock_irqsave(&sysrq_key_table_lock, flags);
 	/*
 	 * Raise the apparent loglevel to maximum so that the sysrq header
 	 * is shown to provide the user with positive feedback.  We do not
@@ -673,8 +539,8 @@ void __handle_sysrq(int key, bool check_mask)
 	 * routing in the consumers of /proc/kmsg.
 	 */
 	orig_log_level = console_loglevel;
-	console_loglevel = CONSOLE_LOGLEVEL_DEFAULT;
-	pr_info("SysRq : ");
+	console_loglevel = 7;
+	printk(KERN_INFO "SysRq : ");
 
         op_p = __sysrq_get_key_op(key);
         if (op_p) {
@@ -683,14 +549,14 @@ void __handle_sysrq(int key, bool check_mask)
 		 * should not) and is the invoked operation enabled?
 		 */
 		if (!check_mask || sysrq_on_mask(op_p->enable_mask)) {
-			pr_cont("%s\n", op_p->action_msg);
+			printk("%s\n", op_p->action_msg);
 			console_loglevel = orig_log_level;
 			op_p->handler(key);
 		} else {
-			pr_cont("This sysrq operation is disabled.\n");
+			printk("This sysrq operation is disabled.\n");
 		}
 	} else {
-		pr_cont("HELP : ");
+		printk("HELP : ");
 		/* Only print the help msg once per handler */
 		for (i = 0; i < ARRAY_SIZE(sysrq_key_table); i++) {
 			if (sysrq_key_table[i]) {
@@ -701,17 +567,13 @@ void __handle_sysrq(int key, bool check_mask)
 					;
 				if (j != i)
 					continue;
-				pr_cont("%s ", sysrq_key_table[i]->help_msg);
+				printk("%s ", sysrq_key_table[i]->help_msg);
 			}
 		}
-		pr_cont("\n");
-#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
-		printk("All commands are case insensitive.\n");
-#endif
+		printk("\n");
 		console_loglevel = orig_log_level;
 	}
-	rcu_read_unlock();
-	rcu_sysrq_end();
+	spin_unlock_irqrestore(&sysrq_key_table_lock, flags);
 }
 
 void handle_sysrq(int key)
@@ -722,7 +584,6 @@ void handle_sysrq(int key)
 EXPORT_SYMBOL(handle_sysrq);
 
 #ifdef CONFIG_INPUT
-static int sysrq_reset_downtime_ms;
 
 /* Simple translation table for the SysRq keys */
 static const unsigned char sysrq_xlate[KEY_CNT] =
@@ -746,7 +607,6 @@ struct sysrq_state {
 
 	/* reset sequence handling */
 	bool reset_canceled;
-	bool reset_requested;
 	unsigned long reset_keybit[BITS_TO_LONGS(KEY_CNT)];
 	int reset_seq_len;
 	int reset_seq_cnt;
@@ -785,26 +645,18 @@ static void sysrq_parse_reset_sequence(struct sysrq_state *state)
 	state->reset_seq_version = sysrq_reset_seq_version;
 }
 
-static void sysrq_do_reset(unsigned long _state)
+static void sysrq_do_reset(unsigned long dummy)
 {
-	struct sysrq_state *state = (struct sysrq_state *) _state;
-
-	state->reset_requested = true;
-
-	sys_sync();
-	kernel_restart(NULL);
+	__handle_sysrq(sysrq_xlate[KEY_B], false);
 }
 
 static void sysrq_handle_reset_request(struct sysrq_state *state)
 {
-	if (state->reset_requested)
-		__handle_sysrq(sysrq_xlate[KEY_B], false);
-
 	if (sysrq_reset_downtime_ms)
 		mod_timer(&state->keyreset_timer,
 			jiffies + msecs_to_jiffies(sysrq_reset_downtime_ms));
 	else
-		sysrq_do_reset((unsigned long)state);
+		sysrq_do_reset(0);
 }
 
 static void sysrq_detect_reset_sequence(struct sysrq_state *state,
@@ -839,40 +691,6 @@ static void sysrq_detect_reset_sequence(struct sysrq_state *state,
 		}
 	}
 }
-
-#ifdef CONFIG_OF
-static void sysrq_of_get_keyreset_config(void)
-{
-	u32 key;
-	struct device_node *np;
-	struct property *prop;
-	const __be32 *p;
-
-	np = of_find_node_by_path("/chosen/linux,sysrq-reset-seq");
-	if (!np) {
-		pr_debug("No sysrq node found");
-		return;
-	}
-
-	/* Reset in case a __weak definition was present */
-	sysrq_reset_seq_len = 0;
-
-	of_property_for_each_u32(np, "keyset", prop, p, key) {
-		if (key == KEY_RESERVED || key > KEY_MAX ||
-		    sysrq_reset_seq_len == SYSRQ_KEY_RESET_MAX)
-			break;
-
-		sysrq_reset_seq[sysrq_reset_seq_len++] = (unsigned short)key;
-	}
-
-	/* Get reset timeout if any. */
-	of_property_read_u32(np, "timeout-ms", &sysrq_reset_downtime_ms);
-}
-#else
-static void sysrq_of_get_keyreset_config(void)
-{
-}
-#endif
 
 static void sysrq_reinject_alt_sysrq(struct work_struct *work)
 {
@@ -1040,8 +858,7 @@ static int sysrq_connect(struct input_handler *handler,
 	sysrq->handle.handler = handler;
 	sysrq->handle.name = "sysrq";
 	sysrq->handle.private = sysrq;
-	setup_timer(&sysrq->keyreset_timer,
-		    sysrq_do_reset, (unsigned long)sysrq);
+	setup_timer(&sysrq->keyreset_timer, sysrq_do_reset, 0);
 
 	error = input_register_handle(&sysrq->handle);
 	if (error) {
@@ -1085,8 +902,8 @@ static const struct input_device_id sysrq_ids[] = {
 	{
 		.flags = INPUT_DEVICE_ID_MATCH_EVBIT |
 				INPUT_DEVICE_ID_MATCH_KEYBIT,
-		.evbit = { BIT_MASK(EV_KEY) },
-		.keybit = { BIT_MASK(KEY_LEFTALT) },
+		.evbit = { [BIT_WORD(EV_KEY)] = BIT_MASK(EV_KEY) },
+		.keybit = { [BIT_WORD(KEY_LEFTALT)] = BIT_MASK(KEY_LEFTALT) },
 	},
 	{ },
 };
@@ -1103,9 +920,17 @@ static bool sysrq_handler_registered;
 
 static inline void sysrq_register_handler(void)
 {
+	unsigned short key;
 	int error;
+	int i;
 
-	sysrq_of_get_keyreset_config();
+	for (i = 0; i < ARRAY_SIZE(sysrq_reset_seq); i++) {
+		key = platform_sysrq_reset_seq[i];
+		if (key == KEY_RESERVED || key > KEY_MAX)
+			break;
+
+		sysrq_reset_seq[sysrq_reset_seq_len++] = key;
+	}
 
 	error = input_register_handler(&sysrq_handler);
 	if (error)
@@ -1128,7 +953,7 @@ static int sysrq_reset_seq_param_set(const char *buffer,
 	unsigned long val;
 	int error;
 
-	error = kstrtoul(buffer, 0, &val);
+	error = strict_strtoul(buffer, 0, &val);
 	if (error < 0)
 		return error;
 
@@ -1186,23 +1011,16 @@ static int __sysrq_swap_key_ops(int key, struct sysrq_key_op *insert_op_p,
                                 struct sysrq_key_op *remove_op_p)
 {
 	int retval;
+	unsigned long flags;
 
-	spin_lock(&sysrq_key_table_lock);
+	spin_lock_irqsave(&sysrq_key_table_lock, flags);
 	if (__sysrq_get_key_op(key) == remove_op_p) {
 		__sysrq_put_key_op(key, insert_op_p);
 		retval = 0;
 	} else {
 		retval = -1;
 	}
-	spin_unlock(&sysrq_key_table_lock);
-
-	/*
-	 * A concurrent __handle_sysrq either got the old op or the new op.
-	 * Wait for it to go away before returning, so the code for an old
-	 * op is not freed (eg. on module unload) while it is in use.
-	 */
-	synchronize_rcu();
-
+	spin_unlock_irqrestore(&sysrq_key_table_lock, flags);
 	return retval;
 }
 

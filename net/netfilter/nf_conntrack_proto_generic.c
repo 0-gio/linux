@@ -6,7 +6,16 @@
  * published by the Free Software Foundation.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications.
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 #include <linux/types.h>
+#ifdef CONFIG_MACH_FUSIV
+#include <linux/module.h>
+#endif
 #include <linux/jiffies.h>
 #include <linux/timer.h>
 #include <linux/netfilter.h>
@@ -63,9 +72,10 @@ static bool generic_invert_tuple(struct nf_conntrack_tuple *tuple,
 }
 
 /* Print out the per-protocol part of the tuple. */
-static void generic_print_tuple(struct seq_file *s,
-				const struct nf_conntrack_tuple *tuple)
+static int generic_print_tuple(struct seq_file *s,
+			       const struct nf_conntrack_tuple *tuple)
 {
+	return 0;
 }
 
 static unsigned int *generic_get_timeouts(struct net *net)
@@ -237,3 +247,6 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_generic __read_mostly =
 	.init_net		= generic_init_net,
 	.get_net_proto		= generic_get_net_proto,
 };
+#ifdef CONFIG_MACH_FUSIV
+EXPORT_SYMBOL(nf_ct_generic_timeout);
+#endif

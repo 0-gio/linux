@@ -116,6 +116,12 @@ static inline int kmsg_dump_unregister(struct kmsg_dumper *dumper)
 {
 	return -EINVAL;
 }
+
+#if defined(CONFIG_AVM_DEBUG)
+static inline bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len){
+    return false;
+}
+#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 #endif
 
 #endif /* _LINUX_KMSG_DUMP_H */

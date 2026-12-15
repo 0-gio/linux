@@ -1,9 +1,6 @@
 #include <linux/pm.h>
 #include <linux/acpi.h>
 
-struct usb_hub_descriptor;
-struct usb_dev_state;
-
 #ifdef CONFIG_AVM_USB_SUSPEND
 
 #ifdef CONFIG_PM
@@ -23,6 +20,9 @@ struct avm_usb_suspend_blacklist {
 	unsigned int bcdDevice;
 };
 #endif
+
+struct usb_hub_descriptor;
+struct dev_state;
 
 /* Functions local to drivers/usb/core/ */
 
@@ -68,7 +68,7 @@ static inline unsigned usb_get_max_power(struct usb_device *udev,
 	return c->desc.bMaxPower * mul;
 }
 
-extern void usb_kick_hub_wq(struct usb_device *dev);
+extern void usb_kick_khubd(struct usb_device *dev);
 extern int usb_match_one_id_intf(struct usb_device *dev,
 				 struct usb_host_interface *intf,
 				 const struct usb_device_id *id);
@@ -77,15 +77,18 @@ extern int usb_match_device(struct usb_device *dev,
 extern void usb_forced_unbind_intf(struct usb_interface *intf);
 extern void usb_unbind_and_rebind_marked_interfaces(struct usb_device *udev);
 
+extern int usb_hub_claim_port(struct usb_device *hdev, unsigned port,
+		struct dev_state *owner);
+extern int usb_hub_release_port(struct usb_device *hdev, unsigned port,
+		struct dev_state *owner);
 extern void usb_hub_release_all_ports(struct usb_device *hdev,
-		struct usb_dev_state *owner);
+		struct dev_state *owner);
 extern bool usb_device_is_owned(struct usb_device *udev);
 
 extern int  usb_hub_init(void);
 extern void usb_hub_cleanup(void);
 extern int usb_major_init(void);
 extern void usb_major_cleanup(void);
-extern int usb_device_supports_lpm(struct usb_device *udev);
 
 #ifdef	CONFIG_PM
 
@@ -238,9 +241,9 @@ static inline unsigned int avm_usb_suspend_get_idle_ms(struct usb_device *udev)
 
 #else
 
-#define avm_usb_suspend_get(udev_p) do {} while (0)
+#define avm_usb_suspend_get(udev_p) (0)
 #define avm_usb_suspend_put(udev_p) do {} while (0)
-#define avm_usb_suspend_get_locked(udev_p) do {} while (0)
+#define avm_usb_suspend_get_locked(udev_p) (0)
 #define avm_usb_suspend_put_locked(udev_p) do {} while (0)
 #define avm_usb_suspend_schedule(udev_p,delay) do {} while (0)
 #define avm_usb_suspend_set_delay(udev_p,delay) do {} while (0)
@@ -250,7 +253,7 @@ static inline unsigned int avm_usb_suspend_get_idle_ms(struct usb_device *udev)
 
 #endif
 
-#ifdef CONFIG_PM
+#ifdef CONFIG_PM_RUNTIME
 
 extern void usb_autosuspend_device(struct usb_device *udev);
 extern int usb_autoresume_device(struct usb_device *udev);
@@ -284,15 +287,18 @@ static inline int usb_autoresume_device(struct usb_device *udev)
 
 #endif /* CONFIG_AVM_USB_SUSPEND */
 
-static inline int usb_set_usb2_hardware_lpm(struct usb_device *udev, int enable)
+static inline int usb_remote_wakeup(struct usb_device *udev)
 {
 	return 0;
 }
 
+static inline int usb_set_usb2_hardware_lpm(struct usb_device *udev, int enable)
+{
+	return 0;
+}
 #endif
 
 extern struct bus_type usb_bus_type;
-extern struct mutex usb_port_peer_mutex;
 extern struct device_type usb_device_type;
 extern struct device_type usb_if_device_type;
 extern struct device_type usb_ep_device_type;
@@ -344,17 +350,15 @@ extern void usbfs_conn_disc_event(void);
 extern int usb_devio_init(void);
 extern void usb_devio_cleanup(void);
 
-/*
- * Firmware specific cookie identifying a port's location. '0' == no location
- * data available
- */
-typedef u32 usb_port_location_t;
-
 /* internal notify stuff */
 extern void usb_notify_add_device(struct usb_device *udev);
 extern void usb_notify_remove_device(struct usb_device *udev);
 extern void usb_notify_add_bus(struct usb_bus *ubus);
 extern void usb_notify_remove_bus(struct usb_bus *ubus);
+extern enum usb_port_connect_type
+	usb_get_hub_port_connect_type(struct usb_device *hdev, int port1);
+extern void usb_set_hub_port_connect_type(struct usb_device *hdev, int port1,
+	enum usb_port_connect_type type);
 extern void usb_hub_adjust_deviceremovable(struct usb_device *hdev,
 		struct usb_hub_descriptor *desc);
 

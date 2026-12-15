@@ -1,10 +1,3 @@
-#if (defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX))
-/* get_user_pages_fast() is not working properly on BMIPS4350, some times wrong
- * data is seen when the pages returned by this fucntion are used. The problem might
- * be related to cache flushing. Disabling this architure related function, and
- * the kernel will fallback to use of get_user_pages(), see mm/util.c
- */
-#else
 /*
  * Lockless get_user_pages_fast for MIPS
  *
@@ -24,7 +17,7 @@
 
 static inline pte_t gup_get_pte(pte_t *ptep)
 {
-#if defined(CONFIG_PHYS_ADDR_T_64BIT) && defined(CONFIG_CPU_MIPS32)
+#if defined(CONFIG_64BIT_PHYS_ADDR) && defined(CONFIG_CPU_MIPS32)
 	pte_t pte;
 
 retry:
@@ -37,7 +30,7 @@ retry:
 
 	return pte;
 #else
-	return READ_ONCE(*ptep);
+	return ACCESS_ONCE(*ptep);
 #endif
 }
 
@@ -308,9 +301,11 @@ slow_irqon:
 	start += nr << PAGE_SHIFT;
 	pages += nr;
 
-	ret = get_user_pages_unlocked(current, mm, start,
-				      (end - start) >> PAGE_SHIFT,
-				      write, 0, pages);
+	down_read(&mm->mmap_sem);
+	ret = get_user_pages(current, mm, start,
+				(end - start) >> PAGE_SHIFT,
+				write, 0, pages, NULL);
+	up_read(&mm->mmap_sem);
 
 	/* Have to be a bit careful with return values */
 	if (nr > 0) {
@@ -321,4 +316,3 @@ slow_irqon:
 	}
 	return ret;
 }
-#endif

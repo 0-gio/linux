@@ -25,10 +25,6 @@ enum ip_conntrack_info {
 	IP_CT_NUMBER = IP_CT_IS_REPLY * 2 - 1
 };
 
-#define NF_CT_STATE_INVALID_BIT			(1 << 0)
-#define NF_CT_STATE_BIT(ctinfo)			(1 << ((ctinfo) % IP_CT_IS_REPLY + 1))
-#define NF_CT_STATE_UNTRACKED_BIT		(1 << (IP_CT_NUMBER + 1))
-
 /* Bitset representing status of connection. */
 enum ip_conntrack_status {
 	/* It's an expected connection: bit 0 set.  This bit never changed */
@@ -88,21 +84,9 @@ enum ip_conntrack_status {
 	IPS_UNTRACKED_BIT = 12,
 	IPS_UNTRACKED = (1 << IPS_UNTRACKED_BIT),
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	/* Conntrack eligible for Blogging */
-	IPS_BLOG_BIT = 13,
-	IPS_BLOG = (1 << IPS_BLOG_BIT),
-	/* Conntrack got a helper explicitly attached via CT target. */
-	IPS_HELPER_BIT = 14,	
-#else
 	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
-#endif	
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	IPS_IQOS_BIT = 19,
-	IPS_IQOS = (1 << IPS_IQOS_BIT),
-#endif
 };
 
 /* Connection tracking event types */
@@ -115,13 +99,9 @@ enum ip_conntrack_events {
 	IPCT_PROTOINFO,		/* protocol information has changed */
 	IPCT_HELPER,		/* new helper has been set */
 	IPCT_MARK,		/* new mark has been set */
-	IPCT_SEQADJ,		/* sequence adjustment has changed */
-	IPCT_NATSEQADJ = IPCT_SEQADJ,
+	IPCT_NATSEQADJ,		/* NAT is doing sequence adjustment */
 	IPCT_SECMARK,		/* new security mark has been set */
 	IPCT_LABEL,		/* new connlabel has been set */
-#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
-	IPCT_DPI,		/* dpi classification for ct is complete */
-#endif
 };
 
 enum ip_conntrack_expect_events {

@@ -23,7 +23,7 @@
 struct pt_regs {
 #ifdef CONFIG_32BIT
 	/* Pad bytes for argument save space on the stack. */
-	unsigned long pad0[8];
+	unsigned long pad0[6];
 #endif
 
 	/* Saved main processor registers. */
@@ -33,24 +33,34 @@ struct pt_regs {
 	unsigned long cp0_status;
 	unsigned long hi;
 	unsigned long lo;
+#ifdef __mips_dsp
+	unsigned long ac1hi;
+	unsigned long ac1lo;
+	unsigned long ac2hi;
+	unsigned long ac2lo;
+	unsigned long ac3hi;
+	unsigned long ac3lo;
+	unsigned long dspctrl;
+#endif /* __mips_dsp */
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	unsigned long acx;
 #endif
 	unsigned long cp0_badvaddr;
 	unsigned long cp0_cause;
 	unsigned long cp0_epc;
+#if defined(CONFIG_MIPS_MT_SMTC) || defined(CONFIG_MIPS_MT_SMP)
+	unsigned long cp0_tcstatus;
+#endif /* CONFIG_MIPS_MT_SMTC */
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
-	unsigned long long mpl[6];        /* MTM{0-5} */
-	unsigned long long mtp[6];        /* MTP{0-5} */
+	unsigned long long mpl[3];	  /* MTM{0,1,2} */
+	unsigned long long mtp[3];	  /* MTP{0,1,2} */
 #endif
 } __aligned(8);
 
 struct task_struct;
 
-extern int ptrace_getregs(struct task_struct *child,
-	struct user_pt_regs __user *data);
-extern int ptrace_setregs(struct task_struct *child,
-	struct user_pt_regs __user *data);
+extern int ptrace_getregs(struct task_struct *child, __s64 __user *data);
+extern int ptrace_setregs(struct task_struct *child, __s64 __user *data);
 
 extern int ptrace_getfpregs(struct task_struct *child, __u32 __user *data);
 extern int ptrace_setfpregs(struct task_struct *child, __u32 __user *data);
@@ -72,7 +82,7 @@ static inline int is_syscall_success(struct pt_regs *regs)
 
 static inline long regs_return_value(struct pt_regs *regs)
 {
-	if (is_syscall_success(regs))
+	if (is_syscall_success(regs) || !user_mode(regs))
 		return regs->regs[2];
 	else
 		return -regs->regs[2];

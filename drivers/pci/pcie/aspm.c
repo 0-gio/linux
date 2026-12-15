@@ -76,10 +76,6 @@ static LIST_HEAD(link_list);
 #define POLICY_DEFAULT 0	/* BIOS default setting */
 #define POLICY_PERFORMANCE 1	/* high performance */
 #define POLICY_POWERSAVE 2	/* high power saving */
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-#define POLICY_L0SPOWERSAVE 3	/* Only do L0S */
-#define POLICY_L1POWERSAVE 4	/* Typically same savings as L1+L0s */
-#endif
 
 #ifdef CONFIG_PCIEASPM_PERFORMANCE
 static int aspm_policy = POLICY_PERFORMANCE;
@@ -93,11 +89,6 @@ static const char *policy_str[] = {
 	[POLICY_DEFAULT] = "default",
 	[POLICY_PERFORMANCE] = "performance",
 	[POLICY_POWERSAVE] = "powersave"
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-        ,
-	[POLICY_L0SPOWERSAVE] = "l0s_powersave",
-	[POLICY_L1POWERSAVE] = "l1_powersave",
-#endif
 };
 
 #define LINK_RETRAIN_TIMEOUT HZ
@@ -111,14 +102,6 @@ static int policy_to_aspm_state(struct pcie_link_state *link)
 	case POLICY_POWERSAVE:
 		/* Enable ASPM L0s/L1 */
 		return ASPM_STATE_ALL;
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-	case POLICY_L0SPOWERSAVE:
-		/* Enable ASPM L0s */
-		return ASPM_STATE_L0S;
-	case POLICY_L1POWERSAVE:
-		/* Enable ASPM L1 */
-		return ASPM_STATE_L1;
-#endif
 	case POLICY_DEFAULT:
 		return link->aspm_default;
 	}
@@ -129,15 +112,9 @@ static int policy_to_clkpm_state(struct pcie_link_state *link)
 {
 	switch (aspm_policy) {
 	case POLICY_PERFORMANCE:
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-	case POLICY_L0SPOWERSAVE:
-#endif
 		/* Disable ASPM and Clock PM */
 		return 0;
 	case POLICY_POWERSAVE:
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-	case POLICY_L1POWERSAVE:
-#endif
 		/* Disable Clock PM */
 		return 1;
 	case POLICY_DEFAULT:
@@ -195,12 +172,7 @@ static void pcie_clkpm_cap_init(struct pcie_link_state *link, int blacklist)
 	}
 	link->clkpm_enabled = enabled;
 	link->clkpm_default = enabled;
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-	// Do not enable clkpm for the moment
-	link->clkpm_capable = 0;
-#else
 	link->clkpm_capable = (blacklist) ? 0 : capable;
-#endif
 }
 
 /*
@@ -538,21 +510,6 @@ static int pcie_aspm_sanity_check(struct pci_dev *pdev)
 			dev_info(&child->dev, "disabling ASPM on pre-1.1 PCIe device.  You can enable it with 'pcie_aspm=force'\n");
 			return -EINVAL;
 		}
-#if defined(CONFIG_BCM_KF_POWER_SAVE)
-		// Only enable ASPM where thoroughly tested
-		dev_printk(KERN_DEBUG, &pdev->dev, "Checking PCIe ASPM for vendor %x device %x\n", child->vendor, child->device);
-		if ((child->vendor == 0x14e4) &&
-			(child->device != 0x4360) &&  // 4360
-			(child->device != 0x43a0) &&  // 4360
-			(child->device != 0x43a1) &&  // 4360
-			(child->device != 0x43a2) &&  // 4360
-			(child->device != 0x43a9) &&  // 43217
-			(child->device != 0xa8db))    // 43217-43227
-		{
-			dev_printk(KERN_DEBUG, &pdev->dev, "Disabling PCIe ASPM for vendor %x device %x\n", child->vendor, child->device);
-			return -EINVAL;
-		}
-#endif
 	}
 	return 0;
 }
@@ -591,7 +548,7 @@ static struct pcie_link_state *alloc_pcie_link_state(struct pci_dev *pdev)
 
 /*
  * pcie_aspm_init_link_state: Initiate PCI express link state.
- * It is called after the pcie and its children devices are scanned.
+ * It is called after the pcie and its children devices are scaned.
  * @pdev: the root port or switch downstream port
  */
 void pcie_aspm_init_link_state(struct pci_dev *pdev)
@@ -757,11 +714,18 @@ void pcie_aspm_powersave_config_link(struct pci_dev *pdev)
 	up_read(&pci_bus_sem);
 }
 
+/*
+ * pci_disable_link_state - disable pci device's link state, so the link will
+ * never enter specific states
+ */
 static void __pci_disable_link_state(struct pci_dev *pdev, int state, bool sem,
 				     bool force)
 {
 	struct pci_dev *parent = pdev->bus->self;
 	struct pcie_link_state *link;
+
+	if (aspm_disabled && !force)
+		return;
 
 	if (!pci_is_pcie(pdev))
 		return;
@@ -771,19 +735,6 @@ static void __pci_disable_link_state(struct pci_dev *pdev, int state, bool sem,
 		parent = pdev;
 	if (!parent || !parent->link_state)
 		return;
-
-	/*
-	 * A driver requested that ASPM be disabled on this device, but
-	 * if we don't have permission to manage ASPM (e.g., on ACPI
-	 * systems we have to observe the FADT ACPI_FADT_NO_ASPM bit and
-	 * the _OSC method), we can't honor that request.  Windows has
-	 * a similar mechanism using "PciASPMOptOut", which is also
-	 * ignored in this situation.
-	 */
-	if (aspm_disabled && !force) {
-		dev_warn(&pdev->dev, "can't disable ASPM; OS doesn't have ASPM control\n");
-		return;
-	}
 
 	if (sem)
 		down_read(&pci_bus_sem);
@@ -810,20 +761,29 @@ void pci_disable_link_state_locked(struct pci_dev *pdev, int state)
 }
 EXPORT_SYMBOL(pci_disable_link_state_locked);
 
-/**
- * pci_disable_link_state - Disable device's link state, so the link will
- * never enter specific states.  Note that if the BIOS didn't grant ASPM
- * control to the OS, this does nothing because we can't touch the LNKCTL
- * register.
- *
- * @pdev: PCI device
- * @state: ASPM link state to disable
- */
 void pci_disable_link_state(struct pci_dev *pdev, int state)
 {
 	__pci_disable_link_state(pdev, state, true, false);
 }
 EXPORT_SYMBOL(pci_disable_link_state);
+
+void pcie_clear_aspm(struct pci_bus *bus)
+{
+	struct pci_dev *child;
+
+	if (aspm_force)
+		return;
+
+	/*
+	 * Clear any ASPM setup that the firmware has carried out on this bus
+	 */
+	list_for_each_entry(child, &bus->devices, bus_list) {
+		__pci_disable_link_state(child, PCIE_LINK_STATE_L0S |
+					 PCIE_LINK_STATE_L1 |
+					 PCIE_LINK_STATE_CLKPM,
+					 false, true);
+	}
+}
 
 static int pcie_aspm_set_policy(const char *val, struct kernel_param *kp)
 {
@@ -884,10 +844,7 @@ static ssize_t link_state_store(struct device *dev,
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
 	struct pcie_link_state *link, *root = pdev->link_state->root;
-	u32 val, state = 0;
-
-	if (kstrtouint(buf, 10, &val))
-		return -EINVAL;
+	u32 val = buf[0] - '0', state = 0;
 
 	if (aspm_disabled)
 		return -EPERM;
@@ -928,14 +885,15 @@ static ssize_t clk_ctl_store(struct device *dev,
 		size_t n)
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
-	bool state;
+	int state;
 
-	if (strtobool(buf, &state))
+	if (n < 1)
 		return -EINVAL;
+	state = buf[0]-'0';
 
 	down_read(&pci_bus_sem);
 	mutex_lock(&aspm_lock);
-	pcie_set_clkpm_nocheck(pdev->link_state, state);
+	pcie_set_clkpm_nocheck(pdev->link_state, !!state);
 	mutex_unlock(&aspm_lock);
 	up_read(&pci_bus_sem);
 
@@ -1010,6 +968,18 @@ void pcie_no_aspm(void)
 		aspm_disabled = 1;
 	}
 }
+
+/**
+ * pcie_aspm_enabled - is PCIe ASPM enabled?
+ *
+ * Returns true if ASPM has not been disabled by the command-line option
+ * pcie_aspm=off.
+ **/
+int pcie_aspm_enabled(void)
+{
+       return !aspm_disabled;
+}
+EXPORT_SYMBOL(pcie_aspm_enabled);
 
 bool pcie_aspm_support_enabled(void)
 {

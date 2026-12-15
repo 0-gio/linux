@@ -1,12 +1,7 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-if AVM_KERNEL
 
-config AVM_GPIO_ACCESS
-	bool "AVM GPIO access"
-	default y
-	help
-      This switch activates the optimized GPIO access macros for AVM's LED module.
+if AVM_KERNEL
 
 config AVM_ENHANCED
 	bool "AVM collection of various enhanced kernel-features"
@@ -19,9 +14,60 @@ config AVM_ENHANCED
 	  list of other (smaller) AVM kernel enhancements.
 
 config THREAD_SIZE_ORDER
-	int "THREAD_SIZE_ORDER"
+	int "Kernel stack size order (2^n)"
 	default 2
 	help
-      Configures the stack size
+	  Kernel stack size order (usually 1)
+	  On 4K page size:
+	    1 ==>  8K stack
+	    2 ==> 16K stack
+	    3 ==> 32K stack
+
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	help
+	  Adds support to access AVM's EVA environment variables.
+
+config AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY
+	bool "Use dummy PROM environment"
+	depends on AVM_PROM_ENVIRONMENT && ARCH_QCOM
+	default n
+	help
+	  As long as no EVA is available for IPQ806x, this dummy environment
+	  can be used for debugging purposes.
+
+config OF_AVM_DT
+	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+	help
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree and generation of AVM device tree blobs.
+
+config OF_AVM_DT_ENV
+   	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT 
+	default n   	
+	help
+     	  This option enables the reading of the environment via prom_getenv from the 
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
+
+config AVM_RTNETLINK_ENHANCEMENT
+	bool "Enable AVM rtnetlink enhancement"
+	help
+	  This enables functions like: rtnl_offload_read_lock,
+	  rtnl_offload_read_unlock, rtnl_offload_write_lock,
+	  rtnl_offload_write_unlock, wait_for_link_to_offload_cpu.
+
+config AVM_SIMPLE_PROFILING
+	bool "Enable AVM Simple Profiling"
+	depends on AVM_ENHANCED
+	default n
+
+config AVM_WIRELESS_REQUIREMENTS
+	bool "Enable requirements for AVM wireless support"
+	select WIRELESS_EXT
+	select WEXT_PRIV
+
+source "arch/mips/avm_enh/Kconfig"
 
 endif # AVM_KERNEL

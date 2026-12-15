@@ -42,6 +42,12 @@
  *		Hirokazu Takahashi:	sendfile() on UDP works now.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */  
+
 #include <asm/uaccess.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -79,8 +85,19 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <linux/tcp.h>
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
+
+// AVM/TKL: MERGE fixed relative include paths
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#include <linux/if_pppox.h>
+#include <linux/if_ether.h>
+#include <linux/if_vlan.h>
+#include <netpro/commonconfig.h>
+#include <netpro/apprehdr.h>
+#include <netpro/buftrans.h>
+#if defined(CONFIG_IPSEC_AP_SUPPORT)
+#include <netpro/cen.h>
+#include <netpro/secap_cen.h>
+#endif
 #endif
 
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
@@ -94,32 +111,30 @@ void ip_send_check(struct iphdr *iph)
 }
 EXPORT_SYMBOL(ip_send_check);
 
-int __ip_local_out_sk(struct sock *sk, struct sk_buff *skb)
+int __ip_local_out(struct sk_buff *skb)
 {
 	struct iphdr *iph = ip_hdr(skb);
 
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
-	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT, sk, skb, NULL,
-		       skb_dst(skb)->dev, dst_output_sk);
+
+	skb->protocol = htons(ETH_P_IP);
+
+	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT, skb, NULL,
+		       skb_dst(skb)->dev, dst_output);
 }
 
-int __ip_local_out(struct sk_buff *skb)
-{
-	return __ip_local_out_sk(skb->sk, skb);
-}
-
-int ip_local_out_sk(struct sock *sk, struct sk_buff *skb)
+int ip_local_out(struct sk_buff *skb)
 {
 	int err;
 
 	err = __ip_local_out(skb);
 	if (likely(err == 1))
-		err = dst_output_sk(sk, skb);
+		err = dst_output(skb);
 
 	return err;
 }
-EXPORT_SYMBOL_GPL(ip_local_out_sk);
+EXPORT_SYMBOL_GPL(ip_local_out);
 
 static inline int ip_select_ttl(struct inet_sock *inet, struct dst_entry *dst)
 {
@@ -156,7 +171,7 @@ int ip_build_and_send_pkt(struct sk_buff *skb, struct sock *sk,
 	iph->daddr    = (opt && opt->opt.srr ? opt->opt.faddr : daddr);
 	iph->saddr    = saddr;
 	iph->protocol = sk->sk_protocol;
-	ip_select_ident(sock_net(sk), skb, sk);
+	ip_select_ident(skb, sk);
 
 	if (opt && opt->opt.optlen) {
 		iph->ihl += opt->opt.optlen>>2;
@@ -171,7 +186,7 @@ int ip_build_and_send_pkt(struct sk_buff *skb, struct sock *sk,
 }
 EXPORT_SYMBOL_GPL(ip_build_and_send_pkt);
 
-static inline int ip_finish_output2(struct sock *sk, struct sk_buff *skb)
+static inline int ip_finish_output2(struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
 	struct rtable *rt = (struct rtable *)dst;
@@ -190,7 +205,7 @@ static inline int ip_finish_output2(struct sock *sk, struct sk_buff *skb)
 		struct sk_buff *skb2;
 
 		skb2 = skb_realloc_headroom(skb, LL_RESERVED_SPACE(dev));
-		if (!skb2) {
+		if (skb2 == NULL) {
 			kfree_skb(skb);
 			return -ENOMEM;
 		}
@@ -219,69 +234,64 @@ static inline int ip_finish_output2(struct sock *sk, struct sk_buff *skb)
 	return -EINVAL;
 }
 
-static int ip_finish_output_gso(struct sock *sk, struct sk_buff *skb)
+static inline int ip_skb_dst_mtu(struct sk_buff *skb)
 {
-	netdev_features_t features;
-	struct sk_buff *segs;
-	int ret = 0;
+	struct inet_sock *inet = skb->sk ? inet_sk(skb->sk) : NULL;
 
-	/* common case: locally created skb or seglen is <= mtu */
-	if (((IPCB(skb)->flags & IPSKB_FORWARDED) == 0) ||
-	      skb_gso_network_seglen(skb) <= ip_skb_dst_mtu(skb))
-		return ip_finish_output2(sk, skb);
-
-	/* Slowpath -  GSO segment length is exceeding the dst MTU.
-	 *
-	 * This can happen in two cases:
-	 * 1) TCP GRO packet, DF bit not set
-	 * 2) skb arrived via virtio-net, we thus get TSO/GSO skbs directly
-	 * from host network stack.
-	 */
-	features = netif_skb_features(skb);
-	BUILD_BUG_ON(sizeof(*IPCB(skb)) > SKB_SGO_CB_OFFSET);
-	segs = skb_gso_segment(skb, features & ~NETIF_F_GSO_MASK);
-	if (IS_ERR_OR_NULL(segs)) {
-		kfree_skb(skb);
-		return -ENOMEM;
-	}
-
-	consume_skb(skb);
-
-	do {
-		struct sk_buff *nskb = segs->next;
-		int err;
-
-		segs->next = NULL;
-		err = ip_fragment(sk, segs, ip_finish_output2);
-
-		if (err && ret == 0)
-			ret = err;
-		segs = nskb;
-	} while (segs);
-
-	return ret;
+	return (inet && inet->pmtudisc == IP_PMTUDISC_PROBE) ?
+	       skb_dst(skb)->dev->mtu : dst_mtu(skb_dst(skb));
 }
 
-static int ip_finish_output(struct sock *sk, struct sk_buff *skb)
+static int ip_finish_output(struct sk_buff *skb)
 {
+	struct rtable *rt = skb_rtable(skb);
+	struct net_device *dev = rt->dst.dev;
+
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+	unsigned int	ivlen=0,padlen=0,encap_len=0;
+#endif
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_XFRM)
 	/* Policy lookup after SNAT yielded a new policy */
-	if (skb_dst(skb)->xfrm) {
+	if (skb_dst(skb)->xfrm != NULL) {
 		IPCB(skb)->flags |= IPSKB_REROUTED;
-		return dst_output_sk(sk, skb);
+		return dst_output(skb);
 	}
 #endif
-	if (skb_is_gso(skb))
-		return ip_finish_output_gso(sk, skb);
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+    if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+    {
+        apSa_t * pApSa = (apSa_t *) skb->apFlowData.pSA; 
 
-	if (skb->len > ip_skb_dst_mtu(skb))
-		return ip_fragment(sk, skb, ip_finish_output2);
+        ivlen = pApSa->cryptoOperation.ucIvLength; 
 
-	return ip_finish_output2(sk, skb);
+        if(pApSa->cryptoOperation.eSecapOp == SECAP_ESP_TRANSPORT_OUTGOING_FLOW)
+            padlen = (skb->len+ESP_PADLEN_PROTO_FLDS_SIZE - IPV4_HDR_LEN)%ivlen; //if IP options are enabled??
+        else
+            padlen = (skb->len+ESP_PADLEN_PROTO_FLDS_SIZE)%ivlen;
+
+        if (padlen) 
+            padlen = ivlen - padlen;
+
+        encap_len = pApSa->uctunHdrLen + ESP_PADLEN_PROTO_FLDS_SIZE;
+
+        encap_len += padlen+pApSa->cryptoOperation.ucIcvTruncLength;
+    }
+#endif
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+	if ((skb->len + encap_len) > ip_skb_dst_mtu(skb) && !skb_is_gso(skb) && !(dev->features & NETIF_F_DF_RFC2473))
+#else
+	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb) && !(dev->features & NETIF_F_DF_RFC2473))
+#endif
+	{
+		return ip_fragment(skb, ip_finish_output2);
+	}
+	else
+		return ip_finish_output2(skb);
 }
 
-int ip_mc_output(struct sock *sk, struct sk_buff *skb)
+int ip_mc_output(struct sk_buff *skb)
 {
+	struct sock *sk = skb->sk;
 	struct rtable *rt = skb_rtable(skb);
 	struct net_device *dev = rt->dst.dev;
 
@@ -315,16 +325,9 @@ int ip_mc_output(struct sock *sk, struct sk_buff *skb)
 		   ) {
 			struct sk_buff *newskb = skb_clone(skb, GFP_ATOMIC);
 			if (newskb)
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-			{
-				blog_clone(skb, blog_ptr(newskb));
-#endif
 				NF_HOOK(NFPROTO_IPV4, NF_INET_POST_ROUTING,
-					sk, newskb, NULL, newskb->dev,
+					newskb, NULL, newskb->dev,
 					dev_loopback_xmit);
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-			}
-#endif
 		}
 
 		/* Multicasts with ttl 0 must not go beyond the host */
@@ -338,16 +341,16 @@ int ip_mc_output(struct sock *sk, struct sk_buff *skb)
 	if (rt->rt_flags&RTCF_BROADCAST) {
 		struct sk_buff *newskb = skb_clone(skb, GFP_ATOMIC);
 		if (newskb)
-			NF_HOOK(NFPROTO_IPV4, NF_INET_POST_ROUTING, sk, newskb,
+			NF_HOOK(NFPROTO_IPV4, NF_INET_POST_ROUTING, newskb,
 				NULL, newskb->dev, dev_loopback_xmit);
 	}
 
-	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, sk, skb, NULL,
+	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, skb, NULL,
 			    skb->dev, ip_finish_output,
 			    !(IPCB(skb)->flags & IPSKB_REROUTED));
 }
 
-int ip_output(struct sock *sk, struct sk_buff *skb)
+int ip_output(struct sk_buff *skb)
 {
 	struct net_device *dev = skb_dst(skb)->dev;
 
@@ -356,8 +359,7 @@ int ip_output(struct sock *sk, struct sk_buff *skb)
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_IP);
 
-	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, sk, skb,
-			    NULL, dev,
+	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, skb, NULL, dev,
 			    ip_finish_output,
 			    !(IPCB(skb)->flags & IPSKB_REROUTED));
 }
@@ -376,9 +378,9 @@ static void ip_copy_addrs(struct iphdr *iph, const struct flowi4 *fl4)
 	       sizeof(fl4->saddr) + sizeof(fl4->daddr));
 }
 
-/* Note: skb->sk can be different from sk, in case of tunnels */
-int ip_queue_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl)
+int ip_queue_xmit(struct sk_buff *skb, struct flowi *fl)
 {
+	struct sock *sk = skb->sk;
 	struct inet_sock *inet = inet_sk(sk);
 	struct ip_options_rcu *inet_opt;
 	struct flowi4 *fl4;
@@ -393,12 +395,12 @@ int ip_queue_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl)
 	inet_opt = rcu_dereference(inet->inet_opt);
 	fl4 = &fl->u.ip4;
 	rt = skb_rtable(skb);
-	if (rt)
+	if (rt != NULL)
 		goto packet_routed;
 
 	/* Make sure we can route this packet. */
 	rt = (struct rtable *)__sk_dst_check(sk, 0);
-	if (!rt) {
+	if (rt == NULL) {
 		__be32 daddr;
 
 		/* Use correct destination address if we have options. */
@@ -432,7 +434,7 @@ packet_routed:
 	skb_reset_network_header(skb);
 	iph = ip_hdr(skb);
 	*((__be16 *)iph) = htons((4 << 12) | (5 << 8) | (inet->tos & 0xff));
-	if (ip_dont_fragment(sk, &rt->dst) && !skb->ignore_df)
+	if (ip_dont_fragment(sk, &rt->dst) && !skb->local_df)
 		iph->frag_off = htons(IP_DF);
 	else
 		iph->frag_off = 0;
@@ -447,10 +449,8 @@ packet_routed:
 		ip_options_build(skb, &inet_opt->opt, inet->inet_daddr, rt, 0);
 	}
 
-	ip_select_ident_segs(sock_net(sk), skb, sk,
-			     skb_shinfo(skb)->gso_segs ?: 1);
+	ip_select_ident_segs(skb, sk, skb_shinfo(skb)->gso_segs ?: 1);
 
-	/* TODO : should we use skb->sk here instead of sk ? */
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
 
@@ -465,6 +465,7 @@ no_route:
 	return -EHOSTUNREACH;
 }
 EXPORT_SYMBOL(ip_queue_xmit);
+
 
 static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 {
@@ -482,10 +483,32 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
 #endif
+#ifdef CONFIG_AVM_PA
+	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo,
+								sizeof(from->avm_pa.pktinfo));
+#endif
 	nf_copy(to, from);
+#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE)
+	to->nf_trace = from->nf_trace;
+#endif
 #if defined(CONFIG_IP_VS) || defined(CONFIG_IP_VS_MODULE)
 	to->ipvs_property = from->ipvs_property;
 #endif
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        memcpy(&(to->apFlowData),&(from->apFlowData),sizeof(from->apFlowData));
+#else
+/* Copy the QOS related information from packet to the corresponding 
+   fragments also */
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+#if CONFIG_FUSIV_KERNEL_IPQOS_APQOS
+        memcpy(&(to->apFlowData.qosInfo),&(from->apFlowData.qosInfo),sizeof(from->apFlowData.qosInfo));
+#else 
+        memcpy(&(to->qosInfo),&(from->qosInfo),sizeof(from->qosInfo));
+#endif
+#endif
+#endif
+
 	skb_copy_secmark(to, from);
 }
 
@@ -496,8 +519,7 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
  *	single device frame, and queue such a frame for sending.
  */
 
-int ip_fragment(struct sock *sk, struct sk_buff *skb,
-		int (*output)(struct sock *, struct sk_buff *))
+int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff *))
 {
 	struct iphdr *iph;
 	int ptr;
@@ -508,6 +530,9 @@ int ip_fragment(struct sock *sk, struct sk_buff *skb,
 	__be16 not_last_frag;
 	struct rtable *rt = skb_rtable(skb);
 	int err = 0;
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+	unsigned int ivlen=0,padlen=0,encap_len=0;
+#endif
 
 	dev = rt->dst.dev;
 
@@ -517,37 +542,42 @@ int ip_fragment(struct sock *sk, struct sk_buff *skb,
 
 	iph = ip_hdr(skb);
 
-	mtu = ip_skb_dst_mtu(skb);
-	if (unlikely(((iph->frag_off & htons(IP_DF)) && !skb->ignore_df) ||
+	if (unlikely(((iph->frag_off & htons(IP_DF)) && !skb->local_df) ||
 		     (IPCB(skb)->frag_max_size &&
-		      IPCB(skb)->frag_max_size > mtu))) {
+		      IPCB(skb)->frag_max_size > dst_mtu(&rt->dst)))) {
 		IP_INC_STATS(dev_net(dev), IPSTATS_MIB_FRAGFAILS);
 		icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
-			  htonl(mtu));
+			  htonl(ip_skb_dst_mtu(skb)));
 		kfree_skb(skb);
 		return -EMSGSIZE;
 	}
-
-#if defined(CONFIG_BCM_KF_IP)
-   /* 
-    * Do not fragment the packets going to 4in6 tunnel:
-    * RFC2473 sec 7.2: fragmentation should happen in tunnel
-    */
-    if (strstr(dev->name, "ip6tnl"))
-    {
-        return output(sk, skb);
-    }
-#endif    
 
 	/*
 	 *	Setup starting values.
 	 */
 
 	hlen = iph->ihl * 4;
-	mtu = mtu - hlen;	/* Size of data space */
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	mtu = dst_mtu(&rt->dst) - hlen;	/* Size of data space */
+#ifdef CONFIG_BRIDGE_NETFILTER
 	if (skb->nf_bridge)
 		mtu -= nf_bridge_mtu_reduction(skb);
+#endif
+#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+    if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+    {
+        apSa_t * pApSa = (apSa_t *) skb->apFlowData.pSA; 
+        ivlen = pApSa->cryptoOperation.ucIvLength; 
+        if(pApSa->cryptoOperation.eSecapOp == SECAP_ESP_TRANSPORT_OUTGOING_FLOW)
+            padlen = (skb->len+ESP_PADLEN_PROTO_FLDS_SIZE - IPV4_HDR_LEN)%ivlen; //if IP options are enabled??
+        else
+            padlen = (skb->len+ESP_PADLEN_PROTO_FLDS_SIZE)%ivlen;
+        if (padlen) 
+            padlen = ivlen - padlen;
+
+        encap_len = pApSa->uctunHdrLen + ESP_PADLEN_PROTO_FLDS_SIZE ;
+        encap_len += padlen + pApSa->cryptoOperation.ucIcvTruncLength;
+    }
+	mtu -= encap_len;
 #endif
 	IPCB(skb)->flags |= IPSKB_FRAG_COMPLETE;
 
@@ -613,15 +643,22 @@ int ip_fragment(struct sock *sk, struct sk_buff *skb,
 				ip_copy_metadata(frag, skb);
 				if (offset == 0)
 					ip_options_fragment(frag);
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+               /* usReceivedLength of head SKB is getting duplicated for this 
+                  fragment.hence make it zero.usReceivedLength of all fragments
+                  is already summed up and stored in head skb during reassembly.
+                */
+                frag->apFlowData.bwmonInfo.usReceivedLength=0;
+#endif
 				offset += skb->len - hlen;
 				iph->frag_off = htons(offset>>3);
-				if (frag->next)
+				if (frag->next != NULL)
 					iph->frag_off |= htons(IP_MF);
 				/* Ready, complete checksum */
 				ip_send_check(iph);
 			}
 
-			err = output(sk, skb);
+			err = output(skb);
 
 			if (!err)
 				IP_INC_STATS(dev_net(dev), IPSTATS_MIB_FRAGCREATES);
@@ -665,7 +702,10 @@ slow_path:
 	left = skb->len - hlen;		/* Space per frame */
 	ptr = hlen;		/* Where to start from */
 
-	ll_rs = LL_RESERVED_SPACE(rt->dst.dev);
+	/* for bridged IP traffic encapsulated inside f.e. a vlan header,
+	 * we need to make room for the encapsulating header
+	 */
+	ll_rs = LL_RESERVED_SPACE_EXTRA(rt->dst.dev, nf_bridge_pad(skb));
 
 	/*
 	 *	Fragment the datagram.
@@ -688,10 +728,12 @@ slow_path:
 		if (len < left)	{
 			len &= ~7;
 		}
+		/*
+		 *	Allocate buffer.
+		 */
 
-		/* Allocate buffer */
-		skb2 = alloc_skb(len + hlen + ll_rs, GFP_ATOMIC);
-		if (!skb2) {
+		if ((skb2 = alloc_skb(len+hlen+ll_rs, GFP_ATOMIC)) == NULL) {
+			NETDEBUG(KERN_INFO "IP: frag: no memory for new fragment!\n");
 			err = -ENOMEM;
 			goto fail;
 		}
@@ -699,6 +741,31 @@ slow_path:
 		/*
 		 *	Set up data on packet
 		 */
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#if defined (CONFIG_FUSIV_VX185) || defined (CONFIG_FUSIV_VX585)
+		// Bug 25821@dekumar: At this point skb2->head and skb2->data points to data part of 
+		// the cluster (which is assigned in alloc_skb). We have ap_prehdr and unused length prior to 
+		// data part of cluster. we need to copy the preheader from skb to skb2, hence we need to
+		// move back skb2->head to cluster base address by size of preheader and unused length
+
+		// As of now we are allocationg buffer of size 2304 bytes by creating a new slab
+		// Its being observed that the addresses are 32 byte aligned. 
+
+		// In order to move to base of the cluster we are subtracting ap_prehdr size+unused
+		//length from skb2->head.
+
+       
+        // Size of apPreHdr is 68 bytes + unused length is 56 bytes = 124bytes (0x7C). 
+        //Total copied is size of ap pre header 
+		// Jira defect: https://jira.ikanos.com/browse/SHARK-4220
+		// Instead of manipulating the skb-> head pointer to reach to the start of the cluster
+		// use skb->apAlloAddr instead, which will contain the cluster address
+		if (SKB_APBUF_ALLOCATED (skb) && SKB_APBUF_ALLOCATED (skb2))
+		{
+			memcpy(skb2->apAllocAddr, skb->apAllocAddr, PREHDR_SIZE);
+		}
+#endif
+#endif
 
 		ip_copy_metadata(skb2, skb);
 		skb_reserve(skb2, ll_rs);
@@ -727,9 +794,6 @@ slow_path:
 			BUG();
 		left -= len;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-		blog_xfer(skb2, skb);
-#endif
 		/*
 		 *	Fill in the new header fields.
 		 */
@@ -744,6 +808,14 @@ slow_path:
 		 */
 		if (offset == 0)
 			ip_options_fragment(skb);
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+        /* usReceivedLength is used only WAN received packets this Rx length 
+           will be updated by original SKB subsequent fragments this value 
+           should be set to zero to avoid duplicate updation.
+         */
+        else
+            skb2->apFlowData.bwmonInfo.usReceivedLength=0;
+#endif
 
 		/*
 		 *	Added AC : If we are fragmenting a fragment that's not the
@@ -761,7 +833,7 @@ slow_path:
 
 		ip_send_check(iph);
 
-		err = output(sk, skb2);
+		err = output(skb2);
 		if (err)
 			goto fail;
 
@@ -781,14 +853,14 @@ EXPORT_SYMBOL(ip_fragment);
 int
 ip_generic_getfrag(void *from, char *to, int offset, int len, int odd, struct sk_buff *skb)
 {
-	struct msghdr *msg = from;
+	struct iovec *iov = from;
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL) {
-		if (copy_from_iter(to, len, &msg->msg_iter) != len)
+		if (memcpy_fromiovecend(to, iov, offset, len) < 0)
 			return -EFAULT;
 	} else {
 		__wsum csum = 0;
-		if (csum_and_copy_from_iter(to, len, &csum, &msg->msg_iter) != len)
+		if (csum_partial_copy_fromiovecend(to, iov, offset, len, &csum) < 0)
 			return -EFAULT;
 		skb->csum = csum_block_add(skb->csum, csum, odd);
 	}
@@ -821,13 +893,12 @@ static inline int ip_ufo_append_data(struct sock *sk,
 	 * device, so create one single skb packet containing complete
 	 * udp datagram
 	 */
-	skb = skb_peek_tail(queue);
-	if (!skb) {
+	if ((skb = skb_peek_tail(queue)) == NULL) {
 		skb = sock_alloc_send_skb(sk,
 			hh_len + fragheaderlen + transhdrlen + 20,
 			(flags & MSG_DONTWAIT), &err);
 
-		if (!skb)
+		if (skb == NULL)
 			return err;
 
 		/* reserve space for Hardware header */
@@ -842,19 +913,15 @@ static inline int ip_ufo_append_data(struct sock *sk,
 		/* initialize protocol header pointer */
 		skb->transport_header = skb->network_header + fragheaderlen;
 
+		skb->ip_summed = CHECKSUM_PARTIAL;
 		skb->csum = 0;
 
+		/* specify the length of each IP datagram fragment */
+		skb_shinfo(skb)->gso_size = maxfraglen - fragheaderlen;
+		skb_shinfo(skb)->gso_type = SKB_GSO_UDP;
 		__skb_queue_tail(queue, skb);
-	} else if (skb_is_gso(skb)) {
-		goto append;
 	}
 
-	skb->ip_summed = CHECKSUM_PARTIAL;
-	/* specify the length of each IP datagram fragment */
-	skb_shinfo(skb)->gso_size = maxfraglen - fragheaderlen;
-	skb_shinfo(skb)->gso_type = SKB_GSO_UDP;
-
-append:
 	return skb_append_datato_frags(sk, skb, getfrag, from,
 				       (length - transhdrlen));
 }
@@ -879,28 +946,23 @@ static int __ip_append_data(struct sock *sk,
 	int copy;
 	int err;
 	int offset = 0;
-	unsigned int maxfraglen, fragheaderlen, maxnonfragsize;
+	unsigned int maxfraglen, fragheaderlen;
 	int csummode = CHECKSUM_NONE;
 	struct rtable *rt = (struct rtable *)cork->dst;
-	u32 tskey = 0;
 
 	skb = skb_peek_tail(queue);
 
 	exthdrlen = !skb ? rt->dst.header_len : 0;
 	mtu = cork->fragsize;
-	if (cork->tx_flags & SKBTX_ANY_SW_TSTAMP &&
-	    sk->sk_tsflags & SOF_TIMESTAMPING_OPT_ID)
-		tskey = sk->sk_tskey++;
 
 	hh_len = LL_RESERVED_SPACE(rt->dst.dev);
 
 	fragheaderlen = sizeof(struct iphdr) + (opt ? opt->optlen : 0);
 	maxfraglen = ((mtu - fragheaderlen) & ~7) + fragheaderlen;
-	maxnonfragsize = ip_sk_ignore_df(sk) ? 0xFFFF : mtu;
 
-	if (cork->length + length > maxnonfragsize - fragheaderlen) {
+	if (cork->length + length > 0xFFFF - fragheaderlen) {
 		ip_local_error(sk, EMSGSIZE, fl4->daddr, inet->inet_dport,
-			       mtu - (opt ? opt->optlen : 0));
+			       mtu-exthdrlen);
 		return -EMSGSIZE;
 	}
 
@@ -915,10 +977,10 @@ static int __ip_append_data(struct sock *sk,
 		csummode = CHECKSUM_PARTIAL;
 
 	cork->length += length;
-	if (((length > mtu) || (skb && skb_is_gso(skb))) &&
+	if (((length > mtu) || (skb && skb_has_frags(skb))) &&
 	    (sk->sk_protocol == IPPROTO_UDP) &&
 	    (rt->dst.dev->features & NETIF_F_UFO) && !rt->dst.header_len &&
-	    (sk->sk_type == SOCK_DGRAM) && !sk->sk_no_check_tx) {
+	    (sk->sk_type == SOCK_DGRAM)) {
 		err = ip_ufo_append_data(sk, queue, getfrag, from, length,
 					 hh_len, fragheaderlen, transhdrlen,
 					 maxfraglen, flags);
@@ -992,10 +1054,14 @@ alloc_new_skb:
 					skb = sock_wmalloc(sk,
 							   alloclen + hh_len + 15, 1,
 							   sk->sk_allocation);
-				if (unlikely(!skb))
+				if (unlikely(skb == NULL))
 					err = -ENOBUFS;
+				else
+					/* only the initial fragment is
+					   time stamped */
+					cork->tx_flags = 0;
 			}
-			if (!skb)
+			if (skb == NULL)
 				goto error;
 
 			/*
@@ -1004,12 +1070,7 @@ alloc_new_skb:
 			skb->ip_summed = csummode;
 			skb->csum = 0;
 			skb_reserve(skb, hh_len);
-
-			/* only the initial fragment is time stamped */
 			skb_shinfo(skb)->tx_flags = cork->tx_flags;
-			cork->tx_flags = 0;
-			skb_shinfo(skb)->tskey = tskey;
-			tskey = 0;
 
 			/*
 			 *	Find where to start putting bytes.
@@ -1111,6 +1172,7 @@ error:
 static int ip_setup_cork(struct sock *sk, struct inet_cork *cork,
 			 struct ipcm_cookie *ipc, struct rtable **rtp)
 {
+	struct inet_sock *inet = inet_sk(sk);
 	struct ip_options_rcu *opt;
 	struct rtable *rt;
 
@@ -1119,10 +1181,10 @@ static int ip_setup_cork(struct sock *sk, struct inet_cork *cork,
 	 */
 	opt = ipc->opt;
 	if (opt) {
-		if (!cork->opt) {
+		if (cork->opt == NULL) {
 			cork->opt = kmalloc(sizeof(struct ip_options) + 40,
 					    sk->sk_allocation);
-			if (unlikely(!cork->opt))
+			if (unlikely(cork->opt == NULL))
 				return -ENOBUFS;
 		}
 		memcpy(cork->opt, &opt->opt, sizeof(struct ip_options) + opt->opt.optlen);
@@ -1136,13 +1198,10 @@ static int ip_setup_cork(struct sock *sk, struct inet_cork *cork,
 	 * We steal reference to this route, caller should not release it
 	 */
 	*rtp = NULL;
-	cork->fragsize = ip_sk_use_pmtu(sk) ?
-			 dst_mtu(&rt->dst) : rt->dst.dev->mtu;
+	cork->fragsize = inet->pmtudisc == IP_PMTUDISC_PROBE ?
+			 rt->dst.dev->mtu : dst_mtu(&rt->dst);
 	cork->dst = &rt->dst;
 	cork->length = 0;
-	cork->ttl = ipc->ttl;
-	cork->tos = ipc->tos;
-	cork->priority = ipc->priority;
 	cork->tx_flags = ipc->tx_flags;
 
 	return 0;
@@ -1197,7 +1256,7 @@ ssize_t	ip_append_page(struct sock *sk, struct flowi4 *fl4, struct page *page,
 	int mtu;
 	int len;
 	int err;
-	unsigned int maxfraglen, fragheaderlen, fraggap, maxnonfragsize;
+	unsigned int maxfraglen, fragheaderlen, fraggap;
 
 	if (inet->hdrincl)
 		return -EPERM;
@@ -1221,16 +1280,13 @@ ssize_t	ip_append_page(struct sock *sk, struct flowi4 *fl4, struct page *page,
 
 	fragheaderlen = sizeof(struct iphdr) + (opt ? opt->optlen : 0);
 	maxfraglen = ((mtu - fragheaderlen) & ~7) + fragheaderlen;
-	maxnonfragsize = ip_sk_ignore_df(sk) ? 0xFFFF : mtu;
 
-	if (cork->length + size > maxnonfragsize - fragheaderlen) {
-		ip_local_error(sk, EMSGSIZE, fl4->daddr, inet->inet_dport,
-			       mtu - (opt ? opt->optlen : 0));
+	if (cork->length + size > 0xFFFF - fragheaderlen) {
+		ip_local_error(sk, EMSGSIZE, fl4->daddr, inet->inet_dport, mtu);
 		return -EMSGSIZE;
 	}
 
-	skb = skb_peek_tail(&sk->sk_write_queue);
-	if (!skb)
+	if ((skb = skb_peek_tail(&sk->sk_write_queue)) == NULL)
 		return -EINVAL;
 
 	cork->length += size;
@@ -1240,6 +1296,7 @@ ssize_t	ip_append_page(struct sock *sk, struct flowi4 *fl4, struct page *page,
 		skb_shinfo(skb)->gso_size = mtu - fragheaderlen;
 		skb_shinfo(skb)->gso_type = SKB_GSO_UDP;
 	}
+
 
 	while (size > 0) {
 		int i;
@@ -1360,8 +1417,7 @@ struct sk_buff *__ip_make_skb(struct sock *sk,
 	__be16 df = 0;
 	__u8 ttl;
 
-	skb = __skb_dequeue(queue);
-	if (!skb)
+	if ((skb = __skb_dequeue(queue)) == NULL)
 		goto out;
 	tail_skb = &(skb_shinfo(skb)->frag_list);
 
@@ -1383,13 +1439,13 @@ struct sk_buff *__ip_make_skb(struct sock *sk,
 	 * to fragment the frame generated here. No matter, what transforms
 	 * how transforms change size of the packet, it will come out.
 	 */
-	skb->ignore_df = ip_sk_ignore_df(sk);
+	if (inet->pmtudisc < IP_PMTUDISC_DO)
+		skb->local_df = 1;
 
 	/* DF bit is set when we want to see DF on outgoing frames.
-	 * If ignore_df is set too, we still allow to fragment this frame
+	 * If local_df is set too, we still allow to fragment this frame
 	 * locally. */
-	if (inet->pmtudisc == IP_PMTUDISC_DO ||
-	    inet->pmtudisc == IP_PMTUDISC_PROBE ||
+	if (inet->pmtudisc >= IP_PMTUDISC_DO ||
 	    (skb->len <= dst_mtu(&rt->dst) &&
 	     ip_dont_fragment(sk, &rt->dst)))
 		df = htons(IP_DF);
@@ -1397,9 +1453,7 @@ struct sk_buff *__ip_make_skb(struct sock *sk,
 	if (cork->flags & IPCORK_OPT)
 		opt = cork->opt;
 
-	if (cork->ttl != 0)
-		ttl = cork->ttl;
-	else if (rt->rt_type == RTN_MULTICAST)
+	if (rt->rt_type == RTN_MULTICAST)
 		ttl = inet->mc_ttl;
 	else
 		ttl = ip_select_ttl(inet, &rt->dst);
@@ -1407,19 +1461,19 @@ struct sk_buff *__ip_make_skb(struct sock *sk,
 	iph = ip_hdr(skb);
 	iph->version = 4;
 	iph->ihl = 5;
-	iph->tos = (cork->tos != -1) ? cork->tos : inet->tos;
+	iph->tos = inet->tos;
 	iph->frag_off = df;
 	iph->ttl = ttl;
 	iph->protocol = sk->sk_protocol;
 	ip_copy_addrs(iph, fl4);
-	ip_select_ident(net, skb, sk);
+	ip_select_ident(skb, sk);
 
 	if (opt) {
 		iph->ihl += opt->optlen>>2;
 		ip_options_build(skb, opt, cork->addr, rt, 0);
 	}
 
-	skb->priority = (cork->tos != -1) ? cork->priority: sk->sk_priority;
+	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
 	/*
 	 * Steal rt from cork.dst to avoid a pair of atomic_inc/atomic_dec
@@ -1536,10 +1590,8 @@ static int ip_reply_glue_bits(void *dptr, char *to, int offset,
  *	Generic function to send a packet as reply to another packet.
  *	Used to send some TCP resets/acks so far.
  */
-void ip_send_unicast_reply(struct sock *sk, struct sk_buff *skb,
-			   const struct ip_options *sopt,
-			   __be32 daddr, __be32 saddr,
-			   const struct ip_reply_arg *arg,
+void ip_send_unicast_reply(struct sock *sk, struct sk_buff *skb, __be32 daddr,
+			   __be32 saddr, const struct ip_reply_arg *arg,
 			   unsigned int len)
 {
 	struct ip_options_data replyopts;
@@ -1550,14 +1602,12 @@ void ip_send_unicast_reply(struct sock *sk, struct sk_buff *skb,
 	struct sk_buff *nskb;
 	int err;
 
-	if (__ip_options_echo(&replyopts.opt.opt, skb, sopt))
+	if (ip_options_echo(&replyopts.opt.opt, skb))
 		return;
 
 	ipc.addr = daddr;
 	ipc.opt = NULL;
 	ipc.tx_flags = 0;
-	ipc.ttl = 0;
-	ipc.tos = -1;
 
 	if (replyopts.opt.opt.optlen) {
 		ipc.opt = &replyopts.opt;
@@ -1566,8 +1616,7 @@ void ip_send_unicast_reply(struct sock *sk, struct sk_buff *skb,
 			daddr = replyopts.opt.opt.faddr;
 	}
 
-	flowi4_init_output(&fl4, arg->bound_dev_if,
-			   IP4_REPLY_MARK(net, skb->mark),
+	flowi4_init_output(&fl4, arg->bound_dev_if, 0,
 			   RT_TOS(arg->tos),
 			   RT_SCOPE_UNIVERSE, ip_hdr(skb)->protocol,
 			   ip_reply_arg_flowi_flags(arg),
@@ -1610,7 +1659,258 @@ void __init ip_init(void)
 	ip_rt_init();
 	inet_initpeers();
 
-#if defined(CONFIG_IP_MULTICAST)
-	igmp_mc_init();
+#if defined(CONFIG_IP_MULTICAST) && defined(CONFIG_PROC_FS)
+	igmp_mc_proc_init();
 #endif
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+
+void fragmentPacket(struct sk_buff      *skb,
+                    struct fragmentInfo *fragInfo)
+{
+    struct sk_buff   *skb2;
+    struct iphdr     *iph      = NULL;
+    struct pppoe_hdr *pppoeHdr = NULL;
+    unsigned int     mtu, hlen = 0, left, len;
+    unsigned int     ll_rs = RESERVED_SPACE_FOR_FRAGMENT;
+    unsigned int     align = 4; /* For aligning IP header to 32-bit boundary */
+    int              raw = 0;
+    int              offset;
+    int              ptr;
+    int              err = 0;
+    int              macHdrLen = 0;
+    __be16           not_last_frag;
+
+    if (fragInfo->moduleType == MODULE_TYPE_ADSL)
+    {
+        iph  = (struct iphdr *)(skb->network_header);
+        hlen = (((unsigned char *) iph - ((unsigned char *) skb->data)) +
+                                                        (iph->ihl * 4));
+        macHdrLen = hlen - (iph->ihl * 4);
+    }
+    else if (fragInfo->moduleType == MODULE_TYPE_WLAN)
+    {
+        iph  = (struct iphdr *)(skb->data + fragInfo->l2HeaderLen);
+        hlen = fragInfo->l2HeaderLen + (iph->ihl * 4);
+        macHdrLen = fragInfo->l2HeaderLen;
+    }
+
+    if(iph->version!=4)
+    {
+    	goto fail;
+    }	
+    mtu  = fragInfo->mtuSize - hlen;
+
+    left = skb->len - hlen;         /* Space per frame */
+    ptr  = raw + hlen;              /* Where to start from */
+
+    /*
+     *      Fragment the datagram.
+     */
+
+    offset        = (ntohs(iph->frag_off) & IP_OFFSET) << 3;
+    not_last_frag = iph->frag_off & htons(IP_MF);
+
+    /*
+     *      Keep copying data until we run out.
+     */
+
+    while (left > 0)
+    {
+        len = left;
+
+        /* IF: it doesn't fit, use 'mtu' - the data space left */
+
+        if (len > mtu)
+            len = mtu;
+
+        /* IF: we are not sending upto and including the packet end
+           then align the next start on an eight byte boundary */
+
+        if (len < left)
+        {
+            len &= ~7;
+        }
+
+        /*
+         *      Allocate buffer.
+         */
+
+        if ((skb2 = dev_alloc_skb(len + hlen + ll_rs + align)) == NULL)
+        {
+             printk("fragmentPacket: no memory for new fragment!\n");
+             goto fail;
+        }
+
+        /*
+         * Align IP header on 32-bit boundary as per the source buffer
+         * alignment.
+         */
+
+        skb_reserve(skb2, ((unsigned long) skb->data & 0x3));
+
+        /*
+         * Allow skbuff to have some head room, for growing at the front,
+         * required basically for WLAN protocol to add header
+         */
+
+        skb_reserve(skb2, ll_rs);
+
+        /*
+         *      Set up data on packet
+         */
+
+        ip_copy_metadata(skb2, skb);
+        skb_put(skb2, len + hlen);
+
+        if (macHdrLen)
+            skb2->mac_header = skb2->data;
+
+        skb2->network_header = skb2->data + macHdrLen;
+        skb2->transport_header  = skb2->data + hlen;
+
+        /*
+         *      Charge the memory for the fragment to any owner
+         *      it might possess
+         */
+
+        if (skb->sk)
+            skb_set_owner_w(skb2, skb->sk);
+
+        /*
+         *      Copy the packet header into the new buffer.
+         */
+
+        if (macHdrLen)
+            memcpy(skb2->mac_header, skb->data, macHdrLen);
+
+        memcpy(skb2->network_header, skb->data + macHdrLen, hlen - macHdrLen);
+
+        /*
+         *      Copy a block of the IP datagram.
+         */
+
+        memcpy(skb2->transport_header, skb->data + ptr, len);
+
+        memcpy(skb2->cb, skb->cb, sizeof(skb->cb));
+
+        left -= len;
+
+        /* If PPPoE packet, update the total length in PPPoE Header */
+
+        if ((fragInfo->pktType & (1 << PKT_TYPE_PPPOE)) &&
+            (fragInfo->pktType & (1 << PKT_TYPE_VLAN)))
+        {
+            pppoeHdr = (struct pppoe_hdr *) ((unsigned char *) skb2->data +
+                                                   sizeof(struct ethhdr) +
+                                                  sizeof(struct vlan_hdr));
+        }
+        else if (fragInfo->pktType & (1 << PKT_TYPE_PPPOE))
+        {
+            pppoeHdr = (struct pppoe_hdr *) ((unsigned char *) skb2->data +
+                                                     sizeof(struct ethhdr));
+        }
+
+        if (pppoeHdr)
+	{
+            pppoeHdr->length = len + hlen - sizeof(struct ethhdr)
+                                          - sizeof(struct pppoe_hdr);
+
+            if(fragInfo->pktType & (1 << PKT_TYPE_VLAN))
+	    {
+	        pppoeHdr->length -=  sizeof(struct vlan_hdr);
+		
+		
+	    }
+	}
+
+
+        /*
+         *      Fill in the new header fields.
+         */
+
+        iph = (struct iphdr *)(skb2->network_header);
+        iph->frag_off = htons((offset >> 3));
+
+        /* ANK: dirty, but effective trick. Upgrade options only if
+                 * the segment to be fragmented was THE FIRST (otherwise,
+         * options are already fixed) and make it ONCE
+         * on the initial skb, so that all the following fragments
+         * will inherit fixed options.
+         */
+
+#if 0  // Commented out assuming that there will be no ip options in the pkt
+        if (offset == 0)
+            ip_options_fragment(skb);
+#endif
+
+        /*
+         *      Added AC : If we are fragmenting a fragment that's not the
+         *                 last fragment then keep MF on each bit
+         */
+
+        if (left > 0 || not_last_frag)
+            iph->frag_off |= htons(IP_MF);
+
+        ptr    += len;
+        offset += len;
+
+        /*
+         *      Put this fragment into the sending queue.
+         */
+
+        iph->tot_len = htons(len + (iph->ihl * 4));
+
+        ip_send_check(iph);
+
+        err = (fragInfo->fragment_xmit_ptr)(skb2, skb2->dev);
+
+        if (err)
+            goto fail;
+
+        IP_INC_STATS(sock_net(skb->sk), IPSTATS_MIB_FRAGCREATES);
+    }
+
+    kfree_skb(skb);
+    IP_INC_STATS(sock_net(skb->sk), IPSTATS_MIB_FRAGOKS);
+
+    return;
+
+fail:
+    kfree_skb(skb);
+    IP_INC_STATS(sock_net(skb->sk), IPSTATS_MIB_FRAGFAILS);
+
+    return;
+}
+
+void checkIfFragmentNeeded(struct sk_buff      *skb,
+                           struct fragmentInfo *fragInfo)
+{
+    unsigned short ipLen;
+
+    ipLen = fragInfo->totalLength - fragInfo->l2HeaderLen;
+
+    if ((fragInfo->mtuSize) && (ipLen > fragInfo->mtuSize))
+    {
+        struct iphdr *ipHdr;
+
+        ipHdr = (struct iphdr *)(skb->data + fragInfo->l2HeaderLen);
+
+        if (ipHdr->frag_off & htons(IP_DF))
+            kfree_skb(skb);
+        else
+            return fragmentPacket(skb, fragInfo);
+    }
+    else
+    {
+        (fragInfo->fragment_xmit_ptr)(skb, skb->dev);
+
+        return;
+    }
+}
+
+EXPORT_SYMBOL(fragmentPacket);
+EXPORT_SYMBOL(checkIfFragmentNeeded);
+
+#endif

@@ -312,19 +312,10 @@ static ssize_t group_addr_store(struct device *d,
 	    new_addr[5] == 3)		/* 802.1X PAE address */
 		return -EINVAL;
 
-	if (!rtnl_trylock())
-		return restart_syscall();
-
 	spin_lock_bh(&br->lock);
 	for (i = 0; i < 6; i++)
 		br->group_addr[i] = new_addr[i];
 	spin_unlock_bh(&br->lock);
-
-	br->group_addr_set = true;
-	br_recalculate_fwd_mask(br);
-
-	rtnl_unlock();
-
 	return len;
 }
 
@@ -629,7 +620,7 @@ static ssize_t multicast_startup_query_interval_store(
 }
 static DEVICE_ATTR_RW(multicast_startup_query_interval);
 #endif
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#ifdef CONFIG_BRIDGE_NETFILTER
 static ssize_t nf_call_iptables_show(
 	struct device *d, struct device_attribute *attr, char *buf)
 {
@@ -709,96 +700,59 @@ static ssize_t vlan_filtering_store(struct device *d,
 	return store_bridge_parm(d, buf, len, br_vlan_filter_toggle);
 }
 static DEVICE_ATTR_RW(vlan_filtering);
+#endif
 
-static ssize_t vlan_protocol_show(struct device *d,
-				  struct device_attribute *attr,
-				  char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%#06x\n", ntohs(br->vlan_proto));
-}
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
 
-static ssize_t vlan_protocol_store(struct device *d,
+static ssize_t avm_flood_ratelimit_show(struct device *d,
 				   struct device_attribute *attr,
-				   const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, br_vlan_set_proto);
-}
-static DEVICE_ATTR_RW(vlan_protocol);
-
-static ssize_t default_pvid_show(struct device *d,
-				 struct device_attribute *attr,
-				 char *buf)
+				   char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->default_pvid);
+	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
+	                                atomic_read(&br->avm_flood_credits));
 }
 
-static ssize_t default_pvid_store(struct device *d,
-				  struct device_attribute *attr,
-				  const char *buf, size_t len)
+static ssize_t avm_flood_ratelimit_store(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf, size_t len)
 {
-	return store_bridge_parm(d, buf, len, br_vlan_set_default_pvid);
-}
-static DEVICE_ATTR_RW(default_pvid);
-#endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-static ssize_t show_mac_entry_discard_counter(struct device *d,
-                struct device_attribute *attr, char *buf)
-{
-    struct net_bridge *br = to_bridge(d);
-    return sprintf(buf, "%u\n", br->mac_entry_discard_counter);
+	/* Specify an initial amount of packets that are not rate limited */
+	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
 }
 
-static int set_mac_entry_discard_counter(struct net_bridge *br, unsigned long val)
-{
-    br->mac_entry_discard_counter = val;
-    return 0;
-}
+static DEVICE_ATTR(avm_flood_ratelimit, S_IRUGO | S_IWUSR,
+		   avm_flood_ratelimit_show, avm_flood_ratelimit_store);
 
-static ssize_t store_mac_entry_discard_counter(struct device *d,
-                 struct device_attribute *attr,
-                 const char *buf, size_t len)
-{
-    return store_bridge_parm(d, buf, len, set_mac_entry_discard_counter);
-}
-static DEVICE_ATTR(mac_entry_discard_counter, S_IRUGO | S_IWUSR, show_mac_entry_discard_counter,
-        store_mac_entry_discard_counter);
-#endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-static ssize_t max_fdb_entries_show(struct device *d,
-				  struct device_attribute *attr, char *buf)
+static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
+						     struct device_attribute *attr,
+						     char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->max_br_fdb_entries);
+	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
 }
 
-static int set_max_fdb_entries(struct net_bridge *br, unsigned long val)
+static int set_rate(struct net_bridge *br, unsigned long v)
 {
-	spin_lock_bh(&br->lock);
-	br_set_fdb_limit(br, NULL, 0, 0, (int)val);
-	spin_unlock_bh(&br->lock);
+	if (v > INT_MAX)
+		return -EINVAL;
+
+	br->avm_flood_credits_recov_rate = v;
 	return 0;
 }
 
-static ssize_t max_fdb_entries_store(struct device *d,
-				   struct device_attribute *attr,
-				   const char *buf, size_t len)
+static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf, size_t len)
 {
-	return store_bridge_parm(d, buf, len, set_max_fdb_entries);
+	/* Specify packets per seconds */
+	return store_bridge_parm(d, buf, len, set_rate);
 }
-static DEVICE_ATTR_RW(max_fdb_entries);
 
-static ssize_t used_fdb_entries_show(struct device *d, struct device_attribute *attr,
-			      char *buf)
-{
-	return sprintf(buf, "%d\n", to_bridge(d)->used_br_fdb_entries);
-}
-static DEVICE_ATTR_RO(used_fdb_entries);
+static DEVICE_ATTR(avm_flood_ratelimit_recover_rate, S_IRUGO | S_IWUSR,
+		   avm_flood_ratelimit_recover_rate_show,
+		   avm_flood_ratelimit_recover_rate_store);
 #endif
-
 
 static struct attribute *bridge_attrs[] = {
 	&dev_attr_forward_delay.attr,
@@ -819,9 +773,6 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_topology_change_timer.attr,
 	&dev_attr_gc_timer.attr,
 	&dev_attr_group_addr.attr,
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-    &dev_attr_mac_entry_discard_counter.attr,
-#endif
 	&dev_attr_flush.attr,
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&dev_attr_multicast_router.attr,
@@ -839,19 +790,17 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_multicast_query_response_interval.attr,
 	&dev_attr_multicast_startup_query_interval.attr,
 #endif
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#ifdef CONFIG_BRIDGE_NETFILTER
 	&dev_attr_nf_call_iptables.attr,
 	&dev_attr_nf_call_ip6tables.attr,
 	&dev_attr_nf_call_arptables.attr,
 #endif
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	&dev_attr_vlan_filtering.attr,
-	&dev_attr_vlan_protocol.attr,
-	&dev_attr_default_pvid.attr,
 #endif
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-	&dev_attr_max_fdb_entries.attr,
-	&dev_attr_used_fdb_entries.attr,
+#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
+	&dev_attr_avm_flood_ratelimit.attr,
+	&dev_attr_avm_flood_ratelimit_recover_rate.attr,
 #endif
 	NULL
 };

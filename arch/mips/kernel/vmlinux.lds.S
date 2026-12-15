@@ -49,6 +49,12 @@ SECTIONS
 #endif
 	. = VMLINUX_LOAD_ADDRESS;
 	/* read-only */
+	bridge : {
+		*(bridge)
+	}
+	system : {
+		*(system)
+	}
 	_text = .;	/* Text and read-only data */
 	.text : {
 		TEXT_TEXT
@@ -71,6 +77,13 @@ SECTIONS
 		__stop___dbe_table = .;
 	}
 
+	/* Bug table for data bus errors */
+	__bug_debug_table : {
+		__start___bug_debug_table = .;
+		*(__bug_debug_table )
+		__stop___bug_debug_table = .;
+	}
+
 	NOTES :text :note
 	.dummy : { *(.dummy) } :text
 
@@ -78,6 +91,7 @@ SECTIONS
 	RODATA
 
 	/* writeable */
+	__data_start = .;
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 
@@ -87,6 +101,10 @@ SECTIONS
 		READ_MOSTLY_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		DATA_DATA
 		CONSTRUCTORS
+		. = ALIGN(4 * 1024);
+		__avm_kernel_config_start = .;
+		. += 64 * 1024;
+		__avm_kernel_config_end = .;
 	}
 	_gp = . + 0x8000;
 	.lit8 : {
@@ -179,6 +197,5 @@ SECTIONS
 		*(.options)
 		*(.pdr)
 		*(.reginfo)
-		*(.eh_frame)
 	}
 }

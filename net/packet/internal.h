@@ -65,7 +65,7 @@ struct packet_ring_buffer {
 	unsigned int		pg_vec_pages;
 	unsigned int		pg_vec_len;
 
-	unsigned int __percpu	*pending_refcnt;
+	atomic_t		pending;
 
 	struct tpacket_kbdq_core	prb_bdqc;
 };
@@ -74,7 +74,9 @@ extern struct mutex fanout_mutex;
 #define PACKET_FANOUT_MAX	256
 
 struct packet_fanout {
-	possible_net_t		net;
+#ifdef CONFIG_NET_NS
+	struct net		*net;
+#endif
 	unsigned int		num_members;
 	u16			id;
 	u8			type;
@@ -113,7 +115,6 @@ struct packet_sock {
 	unsigned int		tp_tx_has_off:1;
 	unsigned int		tp_tstamp;
 	struct net_device __rcu	*cached_dev;
-	int			(*xmit)(struct sk_buff *skb);
 	struct packet_type	prot_hook ____cacheline_aligned_in_smp;
 };
 

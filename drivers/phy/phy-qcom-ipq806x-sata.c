@@ -26,7 +26,6 @@
 struct qcom_ipq806x_sata_phy {
 	void __iomem *mmio;
 	struct clk *cfg_clk;
-	struct device *dev;
 };
 
 #define __set(v, a, b)	(((v) << (b)) & GENMASK(a, b))
@@ -57,6 +56,12 @@ struct qcom_ipq806x_sata_phy {
 #define SATA_PHY_P0_PARAM4		0x210
 #define SATA_PHY_REF_SSP_EN		0x2
 #define SATA_PHY_RESET			0x1
+
+static inline void qcom_ipq806x_sata_delay_us(unsigned int delay)
+{
+	/* sleep for max. 50us more to combine processor wakeups */
+	usleep_range(delay, delay + 50);
+}
 
 static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 {
@@ -98,12 +103,8 @@ static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM4);
 	reg = reg | SATA_PHY_REF_SSP_EN | SATA_PHY_RESET;
 	writel_relaxed(reg, phy->mmio + SATA_PHY_P0_PARAM4);
-
-	/* make sure all changes complete before we let the PHY out of reset */
 	mb();
-
-	/* sleep for max. 50us more to combine processor wakeups */
-	usleep_range(20, 20 + 50);
+	qcom_ipq806x_sata_delay_us(20);
 
 	/* Clearing PHY_RESET to 0 */
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM4);
@@ -142,23 +143,23 @@ static int qcom_ipq806x_sata_phy_probe(struct platform_device *pdev)
 	int ret;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
-	if (!phy)
+	if (!phy) {
+		dev_err(dev, "%s: failed to allocate phy\n", __func__);
 		return -ENOMEM;
+	}
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	phy->mmio = devm_ioremap_resource(dev, res);
 	if (IS_ERR(phy->mmio))
 		return PTR_ERR(phy->mmio);
 
-	generic_phy = devm_phy_create(dev, NULL, &qcom_ipq806x_sata_phy_ops);
+	generic_phy = devm_phy_create(dev, &qcom_ipq806x_sata_phy_ops, NULL);
 	if (IS_ERR(generic_phy)) {
 		dev_err(dev, "%s: failed to create phy\n", __func__);
 		return PTR_ERR(generic_phy);
 	}
 
-	phy->dev = dev;
 	phy_set_drvdata(generic_phy, phy);
-	platform_set_drvdata(pdev, phy);
 
 	phy->cfg_clk = devm_clk_get(dev, "cfg");
 	if (IS_ERR(phy->cfg_clk)) {
@@ -200,6 +201,7 @@ static struct platform_driver qcom_ipq806x_sata_phy_driver = {
 	.remove	= qcom_ipq806x_sata_phy_remove,
 	.driver = {
 		.name	= "qcom-ipq806x-sata-phy",
+		.owner	= THIS_MODULE,
 		.of_match_table	= qcom_ipq806x_sata_phy_of_match,
 	}
 };

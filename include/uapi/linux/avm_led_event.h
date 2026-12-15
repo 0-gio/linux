@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.28 ***/
+/*** LED-Events Version 2.29 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 28
+#define LED_EVENT_SUBVERSION 29
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -319,7 +319,8 @@ enum _led_event {
 	event_lan_pairing_timeout = 435,
 	event_lan_pairing_success = 436,
 	event_lan_pairing_done = 437,
-	LastEvent = 438
+	event_gpon_tx_disable = 440,
+	LastEvent = 441
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
@@ -376,10 +377,10 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
 /*------------------------------------------------------------------------------------------*\
  * Registriert zur group_id eine entsprechende Action-Funktion und gibt 0 bei Erfolg zurück
  * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
- * asynchron ausführen.
+ * asynchron ausführen. 
  * Parameter der Action Funktion sind:
  *   - ĺed_id        => 0..99
- *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der
+ *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
  *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
  *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()
  *                      anschließen daufgerufen werden (im Fehlerfall mit action = led_ext_error)
@@ -388,7 +389,7 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
  *     0       Aktion wurde gleich ausgeführt
  *     -EBUSY  Aktion wird asynchron ausgeführt und später per Aufruf von callback_func quittiert
  *     -EIO    Aktion ist fehlgeschlagen (z.B. ungültige led_id)
- *
+ * 
 \*------------------------------------------------------------------------------------------*/
 static inline int led_register_external(enum _led_groups group_id, led_action_t action_func) {
     if(&__led_register_external)

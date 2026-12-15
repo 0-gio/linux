@@ -13,15 +13,7 @@
 #ifndef _UAPI_LINUX_IF_BRIDGE_H
 #define _UAPI_LINUX_IF_BRIDGE_H
 
-#if !defined(CONFIG_BCM_IN_KERNEL)
-#ifndef _LINUX_IF_BRIDGE_H
-#define _LINUX_IF_BRIDGE_H
-#endif
-#endif 
-
 #include <linux/types.h>
-#include <linux/if_ether.h>
-#include <linux/in6.h>
 
 #define SYSFS_BRIDGE_ATTR	"bridge"
 #define SYSFS_BRIDGE_FDB	"brforward"
@@ -56,9 +48,6 @@
 #define BR_STATE_LEARNING 2
 #define BR_STATE_FORWARDING 3
 #define BR_STATE_BLOCKING 4
-#if defined(CONFIG_BCM_KF_BRIDGE_STP)
-#define BR_STATE_OFF 5
-#endif
 
 struct __bridge_info {
 	__u64 designated_root;
@@ -99,17 +88,13 @@ struct __port_info {
 };
 
 struct __fdb_entry {
-	__u8 mac_addr[ETH_ALEN];
+	__u8 mac_addr[6];
 	__u8 port_no;
 	__u8 is_local;
 	__u32 ageing_timer_value;
 	__u8 port_hi;
 	__u8 pad0;
-#if defined(CONFIG_BCM_KF_VLAN_AGGREGATION) && defined(CONFIG_BCM_VLAN_AGGREGATION)
-	__u16 vid;
-#else
 	__u16 unused;
-#endif
 };
 
 /* Bridge Flags */
@@ -118,7 +103,6 @@ struct __fdb_entry {
 
 #define BRIDGE_MODE_VEB		0	/* Default loopback mode */
 #define BRIDGE_MODE_VEPA	1	/* 802.1Qbg defined VEPA mode */
-#define BRIDGE_MODE_UNDEF	0xFFFF  /* mode undefined */
 
 /* Bridge management nested attributes
  * [IFLA_AF_SPEC] = {
@@ -138,8 +122,6 @@ enum {
 #define BRIDGE_VLAN_INFO_MASTER	(1<<0)	/* Operate on Bridge device as well */
 #define BRIDGE_VLAN_INFO_PVID	(1<<1)	/* VLAN is PVID, ingress untagged */
 #define BRIDGE_VLAN_INFO_UNTAGGED	(1<<2)	/* VLAN egresses untagged */
-#define BRIDGE_VLAN_INFO_RANGE_BEGIN	(1<<3) /* VLAN is start of vlan range */
-#define BRIDGE_VLAN_INFO_RANGE_END	(1<<4) /* VLAN is end of vlan range */
 
 struct bridge_vlan_info {
 	__u16 flags;

@@ -11,6 +11,12 @@
  *	2 of the License, or (at your option) any later version.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/netpoll.h>
@@ -18,67 +24,17 @@
 #include <linux/ethtool.h>
 #include <linux/list.h>
 #include <linux/netfilter_bridge.h>
+#include <linux/cpu.h>
 
 #include <asm/uaccess.h>
 #include "br_private.h"
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_IGMP_SNOOP)
+void (*br_handle_mcast_frame_ptr)(struct net_bridge *br, struct sk_buff *skb) = NULL;
 #endif
-#if defined(CONFIG_BCM_KF_WL)
-#if defined(PKTC)
-//#include <osl.h>
-//#include <wl_pktc.h>
-#include <net/bcm_pktc_defines.h>
-
-extern unsigned long (*wl_pktc_req_hook)(int req_id, unsigned long param0, unsigned long param1, unsigned long param2);
-#endif /* PKTC */
-#include <linux/bcm_skb_defines.h>
-#endif
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-
-static struct rtnl_link_stats64 *br_dev_get_c_b_stats(struct net_device *dev)
-{
-	struct net_bridge *br = netdev_priv(dev);
-
-	return &br->c_b_stats;
-}
-
-
-static void br_dev_update_blog_stats(struct net_device * dev_p, 
-                                     BlogStats_t * blogStats_p)
-{
-	struct rtnl_link_stats64 * c_b_stats_p;
-
-	if ( dev_p == (struct net_device *)NULL )
-		return;
-
-	c_b_stats_p = br_dev_get_c_b_stats(dev_p);
-
-	c_b_stats_p->rx_packets += blogStats_p->rx_packets;
-	c_b_stats_p->tx_packets += blogStats_p->tx_packets;
-	c_b_stats_p->rx_bytes   += blogStats_p->rx_bytes;
-	c_b_stats_p->tx_bytes   += blogStats_p->tx_bytes;
-	c_b_stats_p->multicast  += blogStats_p->multicast;
-#if defined(CONFIG_BCM_KF_EXTSTATS)	
-    c_b_stats_p->tx_multicast_packets += blogStats_p->tx_multicast_packets;
-    c_b_stats_p->rx_multicast_bytes   += blogStats_p->rx_multicast_bytes;
-    c_b_stats_p->tx_multicast_bytes   += blogStats_p->tx_multicast_bytes;
-#endif	
-
-	return;
-}
-
-#endif /* CONFIG_BLOG */
 
 #define COMMON_FEATURES (NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA | \
 			 NETIF_F_GSO_MASK | NETIF_F_HW_CSUM)
-
-const struct nf_br_ops __rcu *nf_br_ops __read_mostly;
-EXPORT_SYMBOL_GPL(nf_br_ops);
-
-static struct lock_class_key bridge_netdev_addr_lock_key;
 
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -87,36 +43,15 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	const unsigned char *dest = skb->data;
 	struct net_bridge_fdb_entry *dst;
 	struct net_bridge_mdb_entry *mdst;
-	struct pcpu_sw_netstats *brstats = this_cpu_ptr(br->stats);
-	const struct nf_br_ops *nf_ops;
+	struct br_cpu_netstats *brstats = this_cpu_ptr(br->stats);
 	u16 vid = 0;
 
 	rcu_read_lock();
-	nf_ops = rcu_dereference(nf_br_ops);
-	if (nf_ops && nf_ops->br_dev_xmit_hook(skb)) {
+#ifdef CONFIG_BRIDGE_NETFILTER
+	if (skb->nf_bridge && (skb->nf_bridge->mask & BRNF_BRIDGED_DNAT)) {
+		br_nf_pre_routing_finish_bridge_slow(skb);
 		rcu_read_unlock();
 		return NETDEV_TX_OK;
-	}
-
-#if defined(CONFIG_BCM_KF_EXTSTATS) && defined(CONFIG_BLOG)
-	blog_lock();
-	blog_link(IF_DEVICE, blog_ptr(skb), (void*)dev, DIR_TX, skb->len);
-	blog_unlock();
-
-	/* Gather general TX statistics */
-	dev->stats.tx_packets++;
-	dev->stats.tx_bytes += skb->len;
-
-	/* Gather packet specific packet data using pkt_type calculations from the ethernet driver */
-	switch (skb->pkt_type) {
-	case PACKET_BROADCAST:
-		dev->stats.tx_broadcast_packets++;
-		break;
-
-	case PACKET_MULTICAST:
-		dev->stats.tx_multicast_packets++;
-		dev->stats.tx_multicast_bytes += skb->len;
-		break;
 	}
 #endif
 
@@ -133,7 +68,25 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (!br_allowed_ingress(br, br_get_vlan_info(br), skb, &vid))
 		goto out;
 
-	if (is_broadcast_ether_addr(dest))
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_IGMP_SNOOP)
+	if (dest[0] == 1 ||dest[0] == 0x33 )
+	{
+		if (br->mfdb)
+		{
+			if (br_handle_mcast_frame_ptr)
+				br_handle_mcast_frame_ptr(br , skb);
+            else
+            {
+                printk("\nigmpsnoop fastpath:: br_handle_mcast_frame_ptr is not initialized\n");
+			    kfree_skb(skb);
+            }    
+            rcu_read_unlock();
+			return NETDEV_TX_OK;
+		}
+	}
+#endif
+	
+    if (is_broadcast_ether_addr(dest))
 		br_flood_deliver(br, skb, false);
 	else if (is_multicast_ether_addr(dest)) {
 		if (unlikely(netpoll_tx_running(dev))) {
@@ -152,44 +105,7 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 		else
 			br_flood_deliver(br, skb, false);
 	} else if ((dst = __br_fdb_get(br, dest, vid)) != NULL)
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	{
-		blog_lock();
-		blog_link(BRIDGEFDB, blog_ptr(skb), (void*)dst, BLOG_PARAM1_DSTFDB, 0);
-		blog_unlock();
-#if defined(CONFIG_BCM_KF_WL)
-#if defined(PKTC)
-		if (wl_pktc_req_hook && (dst->dst != NULL) &&
-			(BLOG_GET_PHYTYPE(dst->dst->dev->path.hw_port_type) == BLOG_WLANPHY) && 
-			wl_pktc_req_hook(PKTC_TBL_GET_TX_MODE, 0, 0, 0))
-		{
-			struct net_device *dst_dev_p = dst->dst->dev;
-			unsigned long chainIdx = wl_pktc_req_hook(PKTC_TBL_UPDATE, (unsigned long)&(dst->addr.addr[0]), (unsigned long)dst_dev_p, 0);
-			if (chainIdx != PKTC_INVALID_CHAIN_IDX)
-			{
-				// Update chainIdx in blog
-				if (skb->blog_p != NULL)
-				{
-					skb->blog_p->wfd.nic_ucast.is_tx_hw_acc_en = 1;
-					skb->blog_p->wfd.nic_ucast.is_wfd = 1;
-					skb->blog_p->wfd.nic_ucast.is_chain = 1;
-					skb->blog_p->wfd.nic_ucast.wfd_idx = ((chainIdx & PKTC_WFD_IDX_BITMASK) >> PKTC_WFD_IDX_BITPOS);
-					skb->blog_p->wfd.nic_ucast.chain_idx = chainIdx;
-					//printk("%s: Added ChainEntryIdx 0x%x Dev %s blogSrcAddr 0x%x blogDstAddr 0x%x DstMac %x:%x:%x:%x:%x:%x "
-					//       "wfd_q %d wl_metadata %d wl 0x%x\n", __FUNCTION__,
-					//        chainIdx, dst->dst->dev->name, skb->blog_p->rx.tuple.saddr, skb->blog_p->rx.tuple.daddr,
-					//        dst->addr.addr[0], dst->addr.addr[1], dst->addr.addr[2], dst->addr.addr[3], dst->addr.addr[4],
-					//        dst->addr.addr[5], skb->blog_p->wfd_queue, skb->blog_p->wl_metadata, skb->blog_p->wl);
-				}
-			}
-		}
-#endif
-#endif
 		br_deliver(dst->dst, skb);
-	}        
-#else
-		br_deliver(dst->dst, skb);
-#endif
 	else
 		br_flood_deliver(br, skb, true);
 
@@ -198,26 +114,15 @@ out:
 	return NETDEV_TX_OK;
 }
 
-static void br_set_lockdep_class(struct net_device *dev)
-{
-	lockdep_set_class(&dev->addr_list_lock, &bridge_netdev_addr_lock_key);
-}
-
 static int br_dev_init(struct net_device *dev)
 {
 	struct net_bridge *br = netdev_priv(dev);
-	int err;
 
-	br->stats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
+	br->stats = alloc_percpu(struct br_cpu_netstats);
 	if (!br->stats)
 		return -ENOMEM;
 
-	err = br_vlan_init(br);
-	if (err)
-		free_percpu(br->stats);
-	br_set_lockdep_class(dev);
-
-	return err;
+	return 0;
 }
 
 static int br_dev_open(struct net_device *dev)
@@ -236,12 +141,6 @@ static void br_dev_set_multicast_list(struct net_device *dev)
 {
 }
 
-static void br_dev_change_rx_flags(struct net_device *dev, int change)
-{
-	if (change & IFF_PROMISC)
-		br_manage_promisc(netdev_priv(dev));
-}
-
 static int br_dev_stop(struct net_device *dev)
 {
 	struct net_bridge *br = netdev_priv(dev);
@@ -258,61 +157,28 @@ static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
 						struct rtnl_link_stats64 *stats)
 {
 	struct net_bridge *br = netdev_priv(dev);
-	struct pcpu_sw_netstats tmp, sum = { 0 };
+	struct br_cpu_netstats tmp, sum = { 0 };
 	unsigned int cpu;
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-    {
-        struct rtnl_link_stats64 *c_b_stats_p;
-        BlogStats_t bStats;
-
-        /* Copy the cummulative blog stats */
-        c_b_stats_p = br_dev_get_c_b_stats(dev);
-        memcpy(stats, c_b_stats_p, sizeof(*stats));
-        /* fetch current running blog stats from flows */
-        memset(&bStats, 0, sizeof(BlogStats_t));
-        blog_lock();
-        blog_notify(FETCH_NETIF_STATS, (void*)dev,
-                (unsigned long)&bStats, BLOG_PARAM2_NO_CLEAR);
-        blog_unlock();
-
-        stats->rx_packets += bStats.rx_packets;
-        stats->tx_packets += bStats.tx_packets;
-        stats->rx_bytes   += bStats.rx_bytes;
-        stats->tx_bytes   += bStats.tx_bytes;
-        stats->multicast  += bStats.multicast;
-    #if defined(CONFIG_BCM_KF_EXTSTATS)	
-        stats->tx_multicast_packets += bStats.tx_multicast_packets;
-        stats->rx_multicast_bytes   += bStats.rx_multicast_bytes;
-        stats->tx_multicast_bytes   += bStats.tx_multicast_bytes;
-    #endif	
-    }
-#endif
 
 	for_each_possible_cpu(cpu) {
 		unsigned int start;
-		const struct pcpu_sw_netstats *bstats
+		const struct br_cpu_netstats *bstats
 			= per_cpu_ptr(br->stats, cpu);
 		do {
-			start = u64_stats_fetch_begin_irq(&bstats->syncp);
+			start = u64_stats_fetch_begin_bh(&bstats->syncp);
 			memcpy(&tmp, bstats, sizeof(tmp));
-		} while (u64_stats_fetch_retry_irq(&bstats->syncp, start));
+		} while (u64_stats_fetch_retry_bh(&bstats->syncp, start));
 		sum.tx_bytes   += tmp.tx_bytes;
 		sum.tx_packets += tmp.tx_packets;
 		sum.rx_bytes   += tmp.rx_bytes;
 		sum.rx_packets += tmp.rx_packets;
 	}
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	stats->tx_bytes   += sum.tx_bytes;
-	stats->tx_packets += sum.tx_packets;
-	stats->rx_bytes   += sum.rx_bytes;
-	stats->rx_packets += sum.rx_packets;
-#else
 	stats->tx_bytes   = sum.tx_bytes;
 	stats->tx_packets = sum.tx_packets;
 	stats->rx_bytes   = sum.rx_bytes;
 	stats->rx_packets = sum.rx_packets;
-#endif
+
 	return stats;
 }
 
@@ -324,7 +190,7 @@ static int br_change_mtu(struct net_device *dev, int new_mtu)
 
 	dev->mtu = new_mtu;
 
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#ifdef CONFIG_BRIDGE_NETFILTER
 	/* remember the MTU in the rtable for PMTU */
 	dst_metric_set(&br->fake_rtable.dst, RTAX_MTU, new_mtu);
 #endif
@@ -472,7 +338,6 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_get_stats64	 = br_get_stats64,
 	.ndo_set_mac_address	 = br_set_mac_address,
 	.ndo_set_rx_mode	 = br_dev_set_multicast_list,
-	.ndo_change_rx_flags	 = br_dev_change_rx_flags,
 	.ndo_change_mtu		 = br_change_mtu,
 	.ndo_do_ioctl		 = br_dev_ioctl,
 #ifdef CONFIG_NET_POLL_CONTROLLER
@@ -510,22 +375,16 @@ void br_dev_setup(struct net_device *dev)
 	eth_hw_addr_random(dev);
 	ether_setup(dev);
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	dev->put_stats = br_dev_update_blog_stats;
-	dev->clr_stats = net_dev_clear_stats;
-#endif
-
 	dev->netdev_ops = &br_netdev_ops;
 	dev->destructor = br_dev_free;
-	dev->ethtool_ops = &br_ethtool_ops;
+	SET_ETHTOOL_OPS(dev, &br_ethtool_ops);
 	SET_NETDEV_DEVTYPE(dev, &br_type);
 	dev->tx_queue_len = 0;
 	dev->priv_flags = IFF_EBRIDGE;
 
 	dev->features = COMMON_FEATURES | NETIF_F_LLTX | NETIF_F_NETNS_LOCAL |
-			NETIF_F_HW_VLAN_CTAG_TX | NETIF_F_HW_VLAN_STAG_TX;
-	dev->hw_features = COMMON_FEATURES | NETIF_F_HW_VLAN_CTAG_TX |
-			   NETIF_F_HW_VLAN_STAG_TX;
+			NETIF_F_HW_VLAN_CTAG_TX;
+	dev->hw_features = COMMON_FEATURES | NETIF_F_HW_VLAN_CTAG_TX;
 	dev->vlan_features = COMMON_FEATURES;
 
 	br->dev = dev;
@@ -540,27 +399,26 @@ void br_dev_setup(struct net_device *dev)
 
 	br->stp_enabled = BR_NO_STP;
 	br->group_fwd_mask = BR_GROUPFWD_DEFAULT;
-	br->group_fwd_mask_required = BR_GROUPFWD_DEFAULT;
 
 	br->designated_root = br->bridge_id;
 	br->bridge_max_age = br->max_age = 20 * HZ;
 	br->bridge_hello_time = br->hello_time = 2 * HZ;
 	br->bridge_forward_delay = br->forward_delay = 15 * HZ;
 	br->ageing_time = 300 * HZ;
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-	br->mac_entry_discard_counter = 0;
-#endif
 
 	br_netfilter_rtable_init(br);
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+	br->mfdb = NULL; //Init for IGMP Snoop
+#endif
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+	br->bridgeVlanAddr = 0;
+#endif
+
 	br_stp_timer_init(br);
 	br_multicast_init(br);
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	br->num_fdb_entries = 0;
-#endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-	br->max_br_fdb_entries = BR_MAX_FDB_ENTRIES;
-	br->used_br_fdb_entries = 0;
-#endif
+	br_flood_rl_setup(br);
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+EXPORT_SYMBOL(br_handle_mcast_frame_ptr);
+#endif

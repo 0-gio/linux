@@ -57,6 +57,12 @@
  *
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+ 
 #include <linux/string.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -84,12 +90,22 @@
 #include <net/sock.h>
 
 #include <asm/uaccess.h>
+#if CONFIG_IPSEC_AP_SUPPORT
+#include "netpro/cen.h"
+#include "netpro/secap_cen.h"
+
+#endif
 
 #define PPPOE_HASH_BITS 4
 #define PPPOE_HASH_SIZE (1 << PPPOE_HASH_BITS)
 #define PPPOE_HASH_MASK	(PPPOE_HASH_SIZE - 1)
 
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+unsigned char gbEnablePPPoERelay = 0;
+int (*relayGotDiscoveryPacket_ptr)(struct sk_buff *skb, struct net_device *dev,struct packet_type *pt)=NULL;
+int (*relayGotSessionPacket_ptr)(struct sk_buff *skb,struct net_device *dev, struct packet_type *pt)=NULL;
+#endif
 
 static const struct proto_ops pppoe_ops;
 static const struct ppp_channel_ops pppoe_chan_ops;
@@ -131,12 +147,12 @@ static inline struct pppoe_net *pppoe_pernet(struct net *net)
 
 static inline int cmp_2_addr(struct pppoe_addr *a, struct pppoe_addr *b)
 {
-	return a->sid == b->sid && ether_addr_equal(a->remote, b->remote);
+	return a->sid == b->sid && !memcmp(a->remote, b->remote, ETH_ALEN);
 }
 
 static inline int cmp_addr(struct pppoe_addr *a, __be16 sid, char *addr)
 {
-	return a->sid == sid && ether_addr_equal(a->remote, addr);
+	return a->sid == sid && !memcmp(a->remote, addr, ETH_ALEN);
 }
 
 #if 8 % PPPOE_HASH_BITS
@@ -337,7 +353,7 @@ static void pppoe_flush_dev(struct net_device *dev)
 static int pppoe_device_event(struct notifier_block *this,
 			      unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = (struct net_device *)ptr;
 
 	/* Only look at sockets that are using this specific device. */
 	switch (event) {
@@ -379,9 +395,6 @@ static int pppoe_rcv_core(struct sock *sk, struct sk_buff *skb)
 	 * can't change.
 	 */
 
-	if (skb->pkt_type == PACKET_OTHERHOST)
-		goto abort_kfree;
-
 	if (sk->sk_state & PPPOX_BOUND) {
 		ppp_input(&po->chan, skb);
 	} else if (sk->sk_state & PPPOX_RELAY) {
@@ -395,8 +408,6 @@ static int pppoe_rcv_core(struct sock *sk, struct sk_buff *skb)
 
 		if (!__pppoe_xmit(sk_pppox(relay_po), skb))
 			goto abort_put;
-
-		sock_put(sk_pppox(relay_po));
 	} else {
 		if (sock_queue_rcv_skb(sk, skb))
 			goto abort_kfree;
@@ -425,6 +436,21 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	struct pppoe_net *pn;
 	int len;
 
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+	if(relayGotSessionPacket_ptr == NULL)
+	{
+		printk("\npppoe: pppoerelay module not initialized properly...\n");
+		return NET_RX_SUCCESS;
+	}
+
+	if( ( gbEnablePPPoERelay ) && ( (*relayGotSessionPacket_ptr)(skb,dev,pt) == 0) )
+	{
+		//printk("PPPOE  Relay Sess Packet : FAILURE\n");
+		return NET_RX_SUCCESS;
+	}
+	else
+	{
+#endif
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto out;
@@ -457,22 +483,9 @@ drop:
 	kfree_skb(skb);
 out:
 	return NET_RX_DROP;
-}
-
-static void pppoe_unbind_sock_work(struct work_struct *work)
-{
-	struct pppox_sock *po = container_of(work, struct pppox_sock,
-					     proto.pppoe.padt_work);
-	struct sock *sk = sk_pppox(po);
-
-	lock_sock(sk);
-	if (po->pppoe_dev) {
-		dev_put(po->pppoe_dev);
-		po->pppoe_dev = NULL;
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
 	}
-	pppox_unbind_sock(sk);
-	release_sock(sk);
-	sock_put(sk);
+#endif
 }
 
 /************************************************************************
@@ -489,6 +502,20 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	struct pppox_sock *po;
 	struct pppoe_net *pn;
 
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+	if(relayGotDiscoveryPacket_ptr == NULL)
+	{
+		printk("\npppoe: pppoerealay module not initialized properly\n");
+		goto abort;
+	}
+	if( ( gbEnablePPPoERelay )&& ((*relayGotDiscoveryPacket_ptr)(skb,dev,pt) == 0))
+	{
+		//printk("PPPOE Relay Disc packet\n");
+		goto abort;
+	}
+	else
+	{
+#endif
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto out;
@@ -497,11 +524,7 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 		goto abort;
 
 	ph = pppoe_hdr(skb);
-#if defined(CONFIG_BCM_KF_PPP)
-	if ((ph->code != PADT_CODE) || (ph->sid))
-#else
 	if (ph->code != PADT_CODE)
-#endif /* CONFIG_BCM_KF_PPP */
 		goto abort;
 
 	pn = pppoe_pernet(dev_net(dev));
@@ -524,14 +547,16 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 		}
 
 		bh_unlock_sock(sk);
-		if (!schedule_work(&po->proto.pppoe.padt_work))
-			sock_put(sk);
+		sock_put(sk);
 	}
 
 abort:
 	kfree_skb(skb);
 out:
 	return NET_RX_SUCCESS; /* Lies... :-) */
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+	}
+#endif
 }
 
 static struct packet_type pppoes_ptype __read_mostly = {
@@ -573,9 +598,6 @@ static int pppoe_create(struct net *net, struct socket *sock)
 	sk->sk_type		= SOCK_STREAM;
 	sk->sk_family		= PF_PPPOX;
 	sk->sk_protocol		= PX_PROTO_OE;
-
-	INIT_WORK(&pppox_sk(sk)->proto.pppoe.padt_work,
-		  pppoe_unbind_sock_work);
 
 	return 0;
 }
@@ -670,13 +692,8 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 			po->pppoe_dev = NULL;
 		}
 
-		po->pppoe_ifindex = 0;
-		memset(&po->pppoe_pa, 0, sizeof(po->pppoe_pa));
-		memset(&po->pppoe_relay, 0, sizeof(po->pppoe_relay));
-		memset(&po->chan, 0, sizeof(po->chan));
-		po->next = NULL;
-		po->num = 0;
-
+		memset(sk_pppox(po) + 1, 0,
+		       sizeof(struct pppox_sock) - sizeof(struct sock));
 		sk->sk_state = PPPOX_NONE;
 	}
 
@@ -853,8 +870,8 @@ static int pppoe_ioctl(struct socket *sock, unsigned int cmd,
 	return err;
 }
 
-static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
-			 size_t total_len)
+static int pppoe_sendmsg(struct kiocb *iocb, struct socket *sock,
+		  struct msghdr *m, size_t total_len)
 {
 	struct sk_buff *skb;
 	struct sock *sk = sock->sk;
@@ -883,7 +900,9 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 		goto end;
 
 
-	skb = sock_wmalloc(sk, total_len + dev->hard_header_len + 32,
+// AVM/TKL: MERGE: Ikanos adds padding
+	skb = sock_wmalloc(sk, total_len + dev->hard_header_len + 32 + NET_SKB_PAD,
+//	skb = sock_wmalloc(sk, total_len + dev->hard_header_len + 32,
 			   0, GFP_KERNEL);
 	if (!skb) {
 		error = -ENOMEM;
@@ -891,7 +910,9 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	}
 
 	/* Reserve space for headers. */
-	skb_reserve(skb, dev->hard_header_len);
+// AVM/TKL: MERGE: Ikanos adds padding
+	skb_reserve(skb, dev->hard_header_len + NET_SKB_PAD);
+//	skb_reserve(skb, dev->hard_header_len);
 	skb_reset_network_header(skb);
 
 	skb->dev = dev;
@@ -902,7 +923,7 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	ph = (struct pppoe_hdr *)skb_put(skb, total_len + sizeof(struct pppoe_hdr));
 	start = (char *)&ph->tag[0];
 
-	error = memcpy_from_msg(start, m, total_len);
+	error = memcpy_fromiovec(start, m->msg_iov, total_len);
 	if (error < 0) {
 		kfree_skb(skb);
 		goto end;
@@ -934,7 +955,9 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	struct net_device *dev = po->pppoe_dev;
 	struct pppoe_hdr *ph;
 	int data_len = skb->len;
-
+#if CONFIG_IPSEC_AP_SUPPORT
+	int ivlen=0,padlen=0,data_len1=0;
+#endif
 	/* The higher-level PPP code (ppp_unregister_channel()) ensures the PPP
 	 * xmit operations conclude prior to an unregistration call.  Thus
 	 * sk->sk_state cannot change, so we don't need to do lock_sock().
@@ -963,7 +986,39 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	ph->type = 1;
 	ph->code = 0;
 	ph->sid	= po->num;
+#if CONFIG_IPSEC_AP_SUPPORT
+	data_len1 = data_len;
+#if DEBUG
+        printk("\r\n%s[%d] data_len1 = %d\n",__func__,__LINE__,data_len1);
+#endif
+	if (skb->apFlowData.encap_protocol  == PROCESS_ESP_ENCAP)
+	{
+		apSa_t * pApSa = (apSa_t *) skb->apFlowData.pSA; 
+                ivlen = pApSa->cryptoOperation.ucIvLength; 
+                /* Considering ESP Transport mode only and L2TP over IPsec mode */
+                if((pApSa->cryptoOperation.eSecapOp == SECAP_ESP_TRANSPORT_OUTGOING_FLOW) ||
+                   (pApSa->cryptoOperation.eSecapOp == SECAP_L2TP_OUTGOING_FLOW))
+                {
+		    padlen = (data_len1 - 2 + ESP_PADLEN_PROTO_FLDS_SIZE - IPV4_HDR_LEN)%ivlen;
+                }
+                else
+		    padlen = (data_len1 - 2 + ESP_PADLEN_PROTO_FLDS_SIZE)%ivlen;
+
+		if (padlen) 
+            padlen = ivlen - padlen;
+
+		data_len1 += pApSa->uctunHdrLen + ESP_PADLEN_PROTO_FLDS_SIZE;
+                data_len1 += padlen+pApSa->cryptoOperation.ucIcvTruncLength;
+#if DEBUG
+                printk("\r\n%s[%d] \nuctunHdrlen = %d\n data_len1 = %d\n ICV = %d\n padlen = %d\n ivlen=%d\n SecapOp=%d\n", \
+                __func__,__LINE__,pApSa->uctunHdrLen,data_len1,pApSa->cryptoOperation.ucIcvTruncLength,padlen, \
+                ivlen, pApSa->cryptoOperation.eSecapOp);
+#endif
+	}
+	ph->length = htons(data_len1);
+#else
 	ph->length = htons(data_len);
+#endif
 
 	skb->protocol = cpu_to_be16(ETH_P_PPP_SES);
 	skb->dev = dev;
@@ -995,8 +1050,8 @@ static const struct ppp_channel_ops pppoe_chan_ops = {
 	.start_xmit = pppoe_xmit,
 };
 
-static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
-			 size_t total_len, int flags)
+static int pppoe_recvmsg(struct kiocb *iocb, struct socket *sock,
+		  struct msghdr *m, size_t total_len, int flags)
 {
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
@@ -1014,7 +1069,7 @@ static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
 
 	if (skb) {
 		total_len = min_t(size_t, total_len, skb->len);
-		error = skb_copy_datagram_msg(skb, 0, m, total_len);
+		error = skb_copy_datagram_iovec(skb, 0, m->msg_iov, total_len);
 		if (error == 0) {
 			consume_skb(skb);
 			return total_len;
@@ -1225,6 +1280,68 @@ static void __exit pppoe_exit(void)
 	proto_unregister(&pppoe_sk_proto);
 	unregister_pernet_device(&pppoe_net_ops);
 }
+
+// AVM/TKL: MERGE no condition in Ikanos source
+#if defined(CONFIG_MACH_FUSIV)
+int isPPPModTypePPPoE(struct ppp_channel *pppchan)
+{
+    if ((pppchan->ops) &&
+        (pppchan->ops->start_xmit) &&
+        (pppchan->ops->start_xmit == pppoe_xmit))
+        return 1;
+
+    return 0;
+}
+
+char *getPPPoEIfName(struct ppp_channel *pppchan)
+{
+    struct sock *sk = (struct sock *) pppchan->private;
+    struct pppox_sock *po;
+
+    if (!sk)
+        return NULL;
+
+    po = pppox_sk(sk);
+
+    if (!po)
+        return NULL;
+
+    if (po->pppoe_dev)
+        return po->pppoe_dev->name;
+
+    return NULL;
+}
+
+int getPPPoESessIdAndAddr(struct ppp_channel *pppchan, unsigned char *addr)
+{
+    struct sock *sk = (struct sock *) pppchan->private;
+    struct pppox_sock *po;
+    int result;
+
+    if (!sk)
+        return 0;
+
+    po = pppox_sk(sk);
+
+    if (!po)
+        return 0;
+
+    for (result = 0; result < 6; result++)
+        addr[result] = po->pppoe_pa.remote[result];
+
+    return po->pppoe_pa.sid;
+}
+
+EXPORT_SYMBOL(isPPPModTypePPPoE);
+EXPORT_SYMBOL(getPPPoEIfName);
+EXPORT_SYMBOL(getPPPoESessIdAndAddr);
+
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+EXPORT_SYMBOL(gbEnablePPPoERelay);
+EXPORT_SYMBOL(relayGotDiscoveryPacket_ptr);
+EXPORT_SYMBOL(relayGotSessionPacket_ptr);
+#endif
+#endif // CONFIG_MACH_FUSIV
 
 module_init(pppoe_init);
 module_exit(pppoe_exit);

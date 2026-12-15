@@ -27,13 +27,6 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <linux/netfilter/nf_conntrack_ftp.h>
 
-#if defined(CONFIG_BCM_KF_RUNNER)
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-#include <net/bl_ops.h>
-#endif /* CONFIG_BCM_RUNNER */
-#endif /* CONFIG_BCM_KF_RUNNER */
-
-
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Rusty Russell <rusty@rustcorp.com.au>");
 MODULE_DESCRIPTION("ftp connection tracking helper");
@@ -42,9 +35,6 @@ MODULE_ALIAS_NFCT_HELPER("ftp");
 
 /* This is slow, but it's simple. --RR */
 static char *ftp_buffer;
-#if defined(CONFIG_BCM_KF_NETFILTER)
-static char *ftp_big_buffer = NULL;
-#endif
 
 static DEFINE_SPINLOCK(nf_ftp_lock);
 
@@ -65,14 +55,10 @@ unsigned int (*nf_nat_ftp_hook)(struct sk_buff *skb,
 				struct nf_conntrack_expect *exp);
 EXPORT_SYMBOL_GPL(nf_nat_ftp_hook);
 
-static int try_rfc959(const char *, size_t, struct nf_conntrack_man *,
-		      char, unsigned int *);
-static int try_rfc1123(const char *, size_t, struct nf_conntrack_man *,
-		       char, unsigned int *);
-static int try_eprt(const char *, size_t, struct nf_conntrack_man *,
-		    char, unsigned int *);
+static int try_rfc959(const char *, size_t, struct nf_conntrack_man *, char);
+static int try_eprt(const char *, size_t, struct nf_conntrack_man *, char);
 static int try_epsv_response(const char *, size_t, struct nf_conntrack_man *,
-			     char, unsigned int *);
+			     char);
 
 static struct ftp_search {
 	const char *pattern;
@@ -80,7 +66,7 @@ static struct ftp_search {
 	char skip;
 	char term;
 	enum nf_ct_ftp_type ftptype;
-	int (*getnum)(const char *, size_t, struct nf_conntrack_man *, char, unsigned int *);
+	int (*getnum)(const char *, size_t, struct nf_conntrack_man *, char);
 } search[IP_CT_DIR_MAX][2] = {
 	[IP_CT_DIR_ORIGINAL] = {
 		{
@@ -104,8 +90,10 @@ static struct ftp_search {
 		{
 			.pattern	= "227 ",
 			.plen		= sizeof("227 ") - 1,
+			.skip		= '(',
+			.term		= ')',
 			.ftptype	= NF_CT_FTP_PASV,
-			.getnum		= try_rfc1123,
+			.getnum		= try_rfc959,
 		},
 		{
 			.pattern	= "229 ",
@@ -144,9 +132,8 @@ static int try_number(const char *data, size_t dlen, u_int32_t array[],
 			i++;
 		else {
 			/* Unexpected character; true if it's the
-			   terminator (or we don't care about one)
-			   and we're finished. */
-			if ((*data == term || !term) && i == array_size - 1)
+			   terminator and we're finished. */
+			if (*data == term && i == array_size - 1)
 				return len;
 
 			pr_debug("Char %u (got %u nums) `%u' unexpected\n",
@@ -161,8 +148,7 @@ static int try_number(const char *data, size_t dlen, u_int32_t array[],
 
 /* Returns 0, or length of numbers: 192,168,1,1,5,6 */
 static int try_rfc959(const char *data, size_t dlen,
-		      struct nf_conntrack_man *cmd, char term,
-		      unsigned int *offset)
+		      struct nf_conntrack_man *cmd, char term)
 {
 	int length;
 	u_int32_t array[6];
@@ -175,33 +161,6 @@ static int try_rfc959(const char *data, size_t dlen,
 				    (array[2] << 8) | array[3]);
 	cmd->u.tcp.port = htons((array[4] << 8) | array[5]);
 	return length;
-}
-
-/*
- * From RFC 1123:
- * The format of the 227 reply to a PASV command is not
- * well standardized.  In particular, an FTP client cannot
- * assume that the parentheses shown on page 40 of RFC-959
- * will be present (and in fact, Figure 3 on page 43 omits
- * them).  Therefore, a User-FTP program that interprets
- * the PASV reply must scan the reply for the first digit
- * of the host and port numbers.
- */
-static int try_rfc1123(const char *data, size_t dlen,
-		       struct nf_conntrack_man *cmd, char term,
-		       unsigned int *offset)
-{
-	int i;
-	for (i = 0; i < dlen; i++)
-		if (isdigit(data[i]))
-			break;
-
-	if (i == dlen)
-		return 0;
-
-	*offset += i;
-
-	return try_rfc959(data + i, dlen - i, cmd, 0, offset);
 }
 
 /* Grab port: number up to delimiter */
@@ -232,7 +191,7 @@ static int get_port(const char *data, int start, size_t dlen, char delim,
 
 /* Returns 0, or length of numbers: |1|132.235.1.2|6275| or |2|3ffe::1|6275| */
 static int try_eprt(const char *data, size_t dlen, struct nf_conntrack_man *cmd,
-		    char term, unsigned int *offset)
+		    char term)
 {
 	char delim;
 	int length;
@@ -280,8 +239,7 @@ static int try_eprt(const char *data, size_t dlen, struct nf_conntrack_man *cmd,
 
 /* Returns 0, or length of numbers: |||6446| */
 static int try_epsv_response(const char *data, size_t dlen,
-			     struct nf_conntrack_man *cmd, char term,
-			     unsigned int *offset)
+			     struct nf_conntrack_man *cmd, char term)
 {
 	char delim;
 
@@ -303,10 +261,9 @@ static int find_pattern(const char *data, size_t dlen,
 			unsigned int *numlen,
 			struct nf_conntrack_man *cmd,
 			int (*getnum)(const char *, size_t,
-				      struct nf_conntrack_man *, char,
-				      unsigned int *))
+				      struct nf_conntrack_man *, char))
 {
-	size_t i = plen;
+	size_t i;
 
 	pr_debug("find_pattern `%s': dlen = %Zu\n", pattern, dlen);
 	if (dlen == 0)
@@ -314,12 +271,12 @@ static int find_pattern(const char *data, size_t dlen,
 
 	if (dlen <= plen) {
 		/* Short packet: try for partial? */
-		if (strncasecmp(data, pattern, dlen) == 0)
+		if (strnicmp(data, pattern, dlen) == 0)
 			return -1;
 		else return 0;
 	}
 
-	if (strncasecmp(data, pattern, plen) != 0) {
+	if (strnicmp(data, pattern, plen) != 0) {
 #if 0
 		size_t i;
 
@@ -336,18 +293,16 @@ static int find_pattern(const char *data, size_t dlen,
 	pr_debug("Pattern matches!\n");
 	/* Now we've found the constant string, try to skip
 	   to the 'skip' character */
-	if (skip) {
-		for (i = plen; data[i] != skip; i++)
-			if (i == dlen - 1) return -1;
+	for (i = plen; data[i] != skip; i++)
+		if (i == dlen - 1) return -1;
 
-		/* Skip over the last character */
-		i++;
-	}
+	/* Skip over the last character */
+	i++;
 
 	pr_debug("Skipped up to `%c'!\n", skip);
 
 	*numoff = i;
-	*numlen = getnum(data + i, dlen - i, cmd, term, numoff);
+	*numlen = getnum(data + i, dlen - i, cmd, term);
 	if (!*numlen)
 		return -1;
 
@@ -401,11 +356,7 @@ static int help(struct sk_buff *skb,
 	const struct tcphdr *th;
 	struct tcphdr _tcph;
 	const char *fb_ptr;
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	int ret = NF_ACCEPT;
-#else
 	int ret;
-#endif
 	u32 seq;
 	int dir = CTINFO2DIR(ctinfo);
 	unsigned int uninitialized_var(matchlen), uninitialized_var(matchoff);
@@ -438,17 +389,6 @@ static int help(struct sk_buff *skb,
 	datalen = skb->len - dataoff;
 
 	spin_lock_bh(&nf_ftp_lock);
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	/* In worst case, the packet size will increase by 20 bytes after
-	 * NAT modification */
-	if (datalen > NF_ALG_BUFFER_SIZE - 20) {
-		ftp_big_buffer = kmalloc(datalen + 20, GFP_ATOMIC);
-		if (!ftp_big_buffer)
-			goto out;
-		fb_ptr = skb_header_pointer(skb, dataoff, datalen,
-					    ftp_big_buffer);
-	} else
-#endif
 	fb_ptr = skb_header_pointer(skb, dataoff, datalen, ftp_buffer);
 	BUG_ON(fb_ptr == NULL);
 
@@ -566,14 +506,7 @@ skip_nl_seq:
 			nf_ct_helper_log(skb, ct, "cannot add expectation");
 			ret = NF_DROP;
 		} else
-#if defined(CONFIG_BCM_KF_RUNNER) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-		{
-			BL_OPS(net_netfilter_nf_conntrack_ftp(ct, ctinfo, exp, search[dir][i].ftptype));
 			ret = NF_ACCEPT;
-		}
-#else /* CONFIG_BCM_KF_RUNNER && CONFIG_BCM_RUNNER */
-			ret = NF_ACCEPT;
-#endif /* CONFIG_BCM_KF_RUNNER && CONFIG_BCM_RUNNER */
 	}
 
 out_put_expect:
@@ -585,12 +518,6 @@ out_update_nl:
 	if (ends_in_nl)
 		update_nl_seq(ct, seq, ct_ftp_info, dir, skb);
  out:
-#if defined(CONFIG_BCM_KF_NETFILTER)
- 	if (ftp_big_buffer) {
-		kfree(ftp_big_buffer);
-		ftp_big_buffer = NULL;
-	}
-#endif
 	spin_unlock_bh(&nf_ftp_lock);
 	return ret;
 }
@@ -638,11 +565,7 @@ static int __init nf_conntrack_ftp_init(void)
 {
 	int i, j = -1, ret = 0;
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	ftp_buffer = kmalloc(NF_ALG_BUFFER_SIZE, GFP_KERNEL);
-#else
 	ftp_buffer = kmalloc(65536, GFP_KERNEL);
-#endif
 	if (!ftp_buffer)
 		return -ENOMEM;
 

@@ -274,10 +274,11 @@ error_ret:
 
 static int ade7854_spi_probe(struct spi_device *spi)
 {
+	int ret;
 	struct ade7854_state *st;
 	struct iio_dev *indio_dev;
 
-	indio_dev = devm_iio_device_alloc(&spi->dev, sizeof(*st));
+	indio_dev = iio_device_alloc(sizeof(*st));
 	if (indio_dev == NULL)
 		return -ENOMEM;
 	st = iio_priv(indio_dev);
@@ -293,7 +294,12 @@ static int ade7854_spi_probe(struct spi_device *spi)
 	st->irq = spi->irq;
 	st->spi = spi;
 
-	return ade7854_probe(indio_dev, &spi->dev);
+
+	ret = ade7854_probe(indio_dev, &spi->dev);
+	if (ret)
+		iio_device_free(indio_dev);
+
+	return 0;
 }
 
 static int ade7854_spi_remove(struct spi_device *spi)

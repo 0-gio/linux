@@ -42,7 +42,7 @@ int ddebug_add_module(struct _ddebug *tab, unsigned int n,
 #if defined(CONFIG_DYNAMIC_DEBUG)
 extern int ddebug_remove_module(const char *mod_name);
 extern __printf(2, 3)
-void __dynamic_pr_debug(struct _ddebug *descriptor, const char *fmt, ...);
+int __dynamic_pr_debug(struct _ddebug *descriptor, const char *fmt, ...);
 
 extern int ddebug_dyndbg_module_param_cb(char *param, char *val,
 					const char *modname);
@@ -50,15 +50,15 @@ extern int ddebug_dyndbg_module_param_cb(char *param, char *val,
 struct device;
 
 extern __printf(3, 4)
-void __dynamic_dev_dbg(struct _ddebug *descriptor, const struct device *dev,
-		       const char *fmt, ...);
+int __dynamic_dev_dbg(struct _ddebug *descriptor, const struct device *dev,
+		      const char *fmt, ...);
 
 struct net_device;
 
 extern __printf(3, 4)
-void __dynamic_netdev_dbg(struct _ddebug *descriptor,
-			  const struct net_device *dev,
-			  const char *fmt, ...);
+int __dynamic_netdev_dbg(struct _ddebug *descriptor,
+			 const struct net_device *dev,
+			 const char *fmt, ...);
 
 #define DEFINE_DYNAMIC_DEBUG_METADATA(name, fmt)		\
 	static struct _ddebug  __aligned(8)			\
@@ -116,8 +116,8 @@ static inline int ddebug_remove_module(const char *mod __attribute__((unused)))
 	return 0;
 }
 
-static inline int ddebug_dyndbg_module_param_cb(char *param, char *val __maybe_unused,
-						const char *modname __maybe_unused)
+static inline int ddebug_dyndbg_module_param_cb(char *param, char *val __attribute__((unused)),
+						const char *modname __attribute__((unused)))
 {
 	if (strstr(param, "dyndbg")) {
 		/* avoid pr_warn(), which wants pr_fmt() fully defined */
@@ -132,6 +132,13 @@ static inline int ddebug_dyndbg_module_param_cb(char *param, char *val __maybe_u
 	do { if (0) printk(KERN_DEBUG pr_fmt(fmt), ##__VA_ARGS__); } while (0)
 #define dynamic_dev_dbg(dev, fmt, ...)					\
 	do { if (0) dev_printk(KERN_DEBUG, dev, fmt, ##__VA_ARGS__); } while (0)
+#define dynamic_hex_dump(prefix_str, prefix_type, rowsize,	\
+			 groupsize, buf, len, ascii)		\
+while (0) {							\
+		print_hex_dump(KERN_DEBUG, prefix_str,		\
+			       prefix_type, rowsize, groupsize,	\
+			       buf, len, ascii);		\
+}
 #endif
 
 #endif

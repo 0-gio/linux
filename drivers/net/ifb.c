@@ -37,6 +37,10 @@
 #include <net/pkt_sched.h>
 #include <net/net_namespace.h>
 
+#if IS_ENABLED(CONFIG_AVM_PA)
+#include <linux/avm_pa.h>
+#endif
+
 #define TX_Q_LIMIT    32
 struct ifb_private {
 	struct tasklet_struct   ifb_tasklet;
@@ -106,7 +110,11 @@ static void ri_tasklet(unsigned long dev)
 			dev_queue_xmit(skb);
 		} else if (from & AT_INGRESS) {
 			skb_pull(skb, skb->mac_len);
-			netif_receive_skb(skb);
+#if IS_ENABLED(CONFIG_AVM_PA)
+			AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
+			if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(_dev), skb) != AVM_PA_RX_STOLEN)
+#endif
+				netif_receive_skb(skb);
 		} else
 			BUG();
 	}
@@ -136,18 +144,18 @@ static struct rtnl_link_stats64 *ifb_stats64(struct net_device *dev,
 	unsigned int start;
 
 	do {
-		start = u64_stats_fetch_begin_irq(&dp->rsync);
+		start = u64_stats_fetch_begin_bh(&dp->rsync);
 		stats->rx_packets = dp->rx_packets;
 		stats->rx_bytes = dp->rx_bytes;
-	} while (u64_stats_fetch_retry_irq(&dp->rsync, start));
+	} while (u64_stats_fetch_retry_bh(&dp->rsync, start));
 
 	do {
-		start = u64_stats_fetch_begin_irq(&dp->tsync);
+		start = u64_stats_fetch_begin_bh(&dp->tsync);
 
 		stats->tx_packets = dp->tx_packets;
 		stats->tx_bytes = dp->tx_bytes;
 
-	} while (u64_stats_fetch_retry_irq(&dp->tsync, start));
+	} while (u64_stats_fetch_retry_bh(&dp->tsync, start));
 
 	stats->rx_dropped = dev->stats.rx_dropped;
 	stats->tx_dropped = dev->stats.tx_dropped;
@@ -180,13 +188,11 @@ static void ifb_setup(struct net_device *dev)
 	dev->tx_queue_len = TX_Q_LIMIT;
 
 	dev->features |= IFB_FEATURES;
-	dev->vlan_features |= IFB_FEATURES & ~(NETIF_F_HW_VLAN_CTAG_TX |
-					       NETIF_F_HW_VLAN_STAG_TX);
+	dev->vlan_features |= IFB_FEATURES;
 
 	dev->flags |= IFF_NOARP;
 	dev->flags &= ~IFF_MULTICAST;
-	dev->priv_flags &= ~IFF_TX_SKB_SHARING;
-	netif_keep_dst(dev);
+	dev->priv_flags &= ~(IFF_XMIT_DST_RELEASE | IFF_TX_SKB_SHARING);
 	eth_hw_addr_random(dev);
 }
 
@@ -264,26 +270,71 @@ static struct rtnl_link_ops ifb_link_ops __read_mostly = {
 module_param(numifbs, int, 0);
 MODULE_PARM_DESC(numifbs, "Number of ifb devices");
 
+
+#if IS_ENABLED(CONFIG_AVM_PA)
+static void ifb_dev_transmit(void *arg, struct sk_buff *skb)
+{
+	int rc;
+	struct net_device *dev_ifb = (struct net_device *) arg;
+
+	/* Clear pkt_info so that avm_pa can create one more session after
+	 * going through ifb_xmit() */
+	skb->dev = dev_ifb;
+	/* avm_pa already performs a push for certain ingress framing types */
+	skb_push(skb, skb->data - skb_mac_header(skb));
+	skb->pkt_type = PACKET_HOST;
+	rc = dev_queue_xmit(skb);
+	if (rc != 0 && net_ratelimit()) {
+		printk(KERN_ERR "ifb_dev_transmit(%s) %d\n",
+				((struct net_device *)arg)->name, rc);
+	}
+}
+
+static void register_avm_pa_pid(struct net_device *dev_ifb)
+{
+	struct avm_pa_pid_cfg cfg = {
+		.framing     = avm_pa_framing_dev,
+		.default_mtu = 1500,
+		.tx_func     = ifb_dev_transmit,
+		.tx_arg      = dev_ifb,
+		0
+	};
+	struct avm_pa_pid_ecfg ecfg = {
+		.version     = AVM_PA_PID_ECFG_VERSION,
+		.flags       = AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK,
+		0,
+	};
+
+	strlcpy(cfg.name, dev_ifb->name, sizeof(cfg.name));
+	if (avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev_ifb), &cfg) < 0)
+		printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+
+	if (avm_pa_pid_set_ecfg(AVM_PA_DEVINFO(dev_ifb)->pid_handle, &ecfg)) {
+		printk(KERN_ERR "%s: failed to set extended cfg for PA PID\n", cfg.name);
+	}
+}
+#endif
+
+
 static int __init ifb_init_one(int index)
 {
 	struct net_device *dev_ifb;
-	struct ifb_private *dp;
 	int err;
 
-	dev_ifb = alloc_netdev(sizeof(struct ifb_private), "ifb%d",
-			       NET_NAME_UNKNOWN, ifb_setup);
+	dev_ifb = alloc_netdev(sizeof(struct ifb_private),
+				 "ifb%d", ifb_setup);
 
 	if (!dev_ifb)
 		return -ENOMEM;
-
-	dp = netdev_priv(dev_ifb);
-	u64_stats_init(&dp->rsync);
-	u64_stats_init(&dp->tsync);
 
 	dev_ifb->rtnl_link_ops = &ifb_link_ops;
 	err = register_netdevice(dev_ifb);
 	if (err < 0)
 		goto err;
+
+#if IS_ENABLED(CONFIG_AVM_PA)
+	register_avm_pa_pid(dev_ifb);
+#endif
 
 	return 0;
 

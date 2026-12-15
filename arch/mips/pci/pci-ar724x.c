@@ -9,12 +9,18 @@
  *  by the Free Software Foundation.
  */
 
+#include <linux/spinlock.h>
 #include <linux/irq.h>
 #include <linux/pci.h>
 #include <linux/module.h>
+#include <linux/delay.h>
 #include <linux/platform_device.h>
 #include <asm/mach-ath79/ath79.h>
 #include <asm/mach-ath79/ar71xx_regs.h>
+
+#include <atheros.h>
+#include <atheros_gpio.h>
+#include <linux/avm_hw_config.h>
 
 #define AR724X_PCI_REG_RESET		0x18
 #define AR724X_PCI_REG_INT_STATUS	0x4c
@@ -29,11 +35,11 @@
 #define AR7240_BAR0_WAR_VALUE	0xffff
 
 #define AR724X_PCI_CMD_INIT	(PCI_COMMAND_MEMORY |		\
-				 PCI_COMMAND_MASTER |		\
-				 PCI_COMMAND_INVALIDATE |	\
-				 PCI_COMMAND_PARITY |		\
-				 PCI_COMMAND_SERR |		\
-				 PCI_COMMAND_FAST_BACK)
+				             PCI_COMMAND_MASTER |		\
+				             PCI_COMMAND_INVALIDATE |	\
+				             PCI_COMMAND_PARITY |		\
+				             PCI_COMMAND_SERR |		\
+				             PCI_COMMAND_FAST_BACK)
 
 struct ar724x_pci_controller {
 	void __iomem *devcfg_base;
@@ -46,6 +52,8 @@ struct ar724x_pci_controller {
 	bool link_up;
 	bool bar0_is_cached;
 	u32  bar0_value;
+
+	spinlock_t lock;
 
 	struct pci_controller pci_controller;
 	struct resource io_res;
@@ -72,6 +80,7 @@ pci_bus_to_ar724x_controller(struct pci_bus *bus)
 static int ar724x_pci_local_write(struct ar724x_pci_controller *apc,
 				  int where, int size, u32 value)
 {
+	unsigned long flags;
 	void __iomem *base;
 	u32 data;
 	int s;
@@ -82,6 +91,8 @@ static int ar724x_pci_local_write(struct ar724x_pci_controller *apc,
 		return PCIBIOS_DEVICE_NOT_FOUND;
 
 	base = apc->crp_base;
+
+	spin_lock_irqsave(&apc->lock, flags);
 	data = __raw_readl(base + (where & ~3));
 
 	switch (size) {
@@ -99,12 +110,14 @@ static int ar724x_pci_local_write(struct ar724x_pci_controller *apc,
 		data = value;
 		break;
 	default:
+		spin_unlock_irqrestore(&apc->lock, flags);
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 	}
 
 	__raw_writel(data, base + (where & ~3));
 	/* flush write */
 	__raw_readl(base + (where & ~3));
+	spin_unlock_irqrestore(&apc->lock, flags);
 
 	return PCIBIOS_SUCCESSFUL;
 }
@@ -113,6 +126,7 @@ static int ar724x_pci_read(struct pci_bus *bus, unsigned int devfn, int where,
 			    int size, uint32_t *value)
 {
 	struct ar724x_pci_controller *apc;
+	unsigned long flags;
 	void __iomem *base;
 	u32 data;
 
@@ -124,6 +138,8 @@ static int ar724x_pci_read(struct pci_bus *bus, unsigned int devfn, int where,
 		return PCIBIOS_DEVICE_NOT_FOUND;
 
 	base = apc->devcfg_base;
+
+	spin_lock_irqsave(&apc->lock, flags);
 	data = __raw_readl(base + (where & ~3));
 
 	switch (size) {
@@ -142,8 +158,12 @@ static int ar724x_pci_read(struct pci_bus *bus, unsigned int devfn, int where,
 	case 4:
 		break;
 	default:
+		spin_unlock_irqrestore(&apc->lock, flags);
+
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 	}
+
+	spin_unlock_irqrestore(&apc->lock, flags);
 
 	if (where == PCI_BASE_ADDRESS_0 && size == 4 &&
 	    apc->bar0_is_cached) {
@@ -160,6 +180,7 @@ static int ar724x_pci_write(struct pci_bus *bus, unsigned int devfn, int where,
 			     int size, uint32_t value)
 {
 	struct ar724x_pci_controller *apc;
+	unsigned long flags;
 	void __iomem *base;
 	u32 data;
 	int s;
@@ -193,6 +214,8 @@ static int ar724x_pci_write(struct pci_bus *bus, unsigned int devfn, int where,
 	}
 
 	base = apc->devcfg_base;
+
+	spin_lock_irqsave(&apc->lock, flags);
 	data = __raw_readl(base + (where & ~3));
 
 	switch (size) {
@@ -210,12 +233,15 @@ static int ar724x_pci_write(struct pci_bus *bus, unsigned int devfn, int where,
 		data = value;
 		break;
 	default:
+		spin_unlock_irqrestore(&apc->lock, flags);
+
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 	}
 
 	__raw_writel(data, base + (where & ~3));
 	/* flush write */
 	__raw_readl(base + (where & ~3));
+	spin_unlock_irqrestore(&apc->lock, flags);
 
 	return PCIBIOS_SUCCESSFUL;
 }
@@ -234,14 +260,13 @@ static void ar724x_pci_irq_handler(unsigned int irq, struct irq_desc *desc)
 	apc = irq_get_handler_data(irq);
 	base = apc->ctrl_base;
 
-	pending = __raw_readl(base + AR724X_PCI_REG_INT_STATUS) &
-		  __raw_readl(base + AR724X_PCI_REG_INT_MASK);
+	pending = __raw_readl(base + AR724X_PCI_REG_INT_STATUS) & __raw_readl(base + AR724X_PCI_REG_INT_MASK);
 
-	if (pending & AR724X_PCI_INT_DEV0)
+	if (pending & AR724X_PCI_INT_DEV0) {
 		generic_handle_irq(apc->irq_base + 0);
-
-	else
+    } else {
 		spurious_interrupt();
+    }
 }
 
 static void ar724x_pci_irq_unmask(struct irq_data *d)
@@ -258,8 +283,7 @@ static void ar724x_pci_irq_unmask(struct irq_data *d)
 	switch (offset) {
 	case 0:
 		t = __raw_readl(base + AR724X_PCI_REG_INT_MASK);
-		__raw_writel(t | AR724X_PCI_INT_DEV0,
-			     base + AR724X_PCI_REG_INT_MASK);
+		__raw_writel(t | AR724X_PCI_INT_DEV0, base + AR724X_PCI_REG_INT_MASK);
 		/* flush write */
 		__raw_readl(base + AR724X_PCI_REG_INT_MASK);
 	}
@@ -279,15 +303,13 @@ static void ar724x_pci_irq_mask(struct irq_data *d)
 	switch (offset) {
 	case 0:
 		t = __raw_readl(base + AR724X_PCI_REG_INT_MASK);
-		__raw_writel(t & ~AR724X_PCI_INT_DEV0,
-			     base + AR724X_PCI_REG_INT_MASK);
+		__raw_writel(t & ~AR724X_PCI_INT_DEV0, base + AR724X_PCI_REG_INT_MASK);
 
 		/* flush write */
 		__raw_readl(base + AR724X_PCI_REG_INT_MASK);
 
 		t = __raw_readl(base + AR724X_PCI_REG_INT_STATUS);
-		__raw_writel(t | AR724X_PCI_INT_DEV0,
-			     base + AR724X_PCI_REG_INT_STATUS);
+		__raw_writel(t | AR724X_PCI_INT_DEV0, base + AR724X_PCI_REG_INT_STATUS);
 
 		/* flush write */
 		__raw_readl(base + AR724X_PCI_REG_INT_STATUS);
@@ -301,8 +323,7 @@ static struct irq_chip ar724x_pci_irq_chip = {
 	.irq_mask_ack	= ar724x_pci_irq_mask,
 };
 
-static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
-				int id)
+static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc, int id)
 {
 	void __iomem *base;
 	int i;
@@ -314,15 +335,80 @@ static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
 
 	apc->irq_base = ATH79_PCI_IRQ_BASE + (id * AR724X_PCI_IRQ_COUNT);
 
-	for (i = apc->irq_base;
-	     i < apc->irq_base + AR724X_PCI_IRQ_COUNT; i++) {
-		irq_set_chip_and_handler(i, &ar724x_pci_irq_chip,
-					 handle_level_irq);
+	for (i = apc->irq_base; i < apc->irq_base + AR724X_PCI_IRQ_COUNT; i++) {
+		irq_set_chip_and_handler(i, &ar724x_pci_irq_chip, handle_level_irq);
 		irq_set_chip_data(i, apc);
 	}
 
 	irq_set_handler_data(apc->irq, apc);
 	irq_set_chained_handler(apc->irq, ar724x_pci_irq_handler);
+}
+
+static void ar724x_pci_reset(struct ar724x_pci_controller *apc) {
+
+    int gpio_pcie_reset = 0;
+
+	/*----------------------------------------------------------------------*\
+	 * Initialize PCIE PLL and get it out of RESET
+	 * reg = 0x18050010
+	\*----------------------------------------------------------------------*/
+    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_pcie_reset", &gpio_pcie_reset, NULL)) {
+        printk("[%s] <no gpio_avm_pcie_reset found>\n", __func__);
+    }
+
+	/*----------------------------------------------------------------------*\
+	 * PCIE aus dem Reset holen 
+	\*----------------------------------------------------------------------*/
+#if defined(CONFIG_SOC_AR724X)
+	ath_reg_rmw_set(ATH_RESET, RST_RESET_PCIE_PHY_SERIAL_SET(1));
+    mdelay(100);
+#endif
+
+	ath_reg_rmw_set(ATH_RESET, RST_RESET_PCIE_PHY_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_rmw_set(ATH_RESET, RST_RESET_PCIE_RESET_SET(1));
+	mdelay(10);
+
+#if ! defined(CONFIG_SOC_AR724X)
+	ath_reg_rmw_clear(RST_MISC2_ADDRESS, RST_MISC2_PERSTN_RCPHY_SET(1));
+	mdelay(10);
+
+	ath_reg_wr_nf(PCIE_RESET_ADDRESS, 0);	// Put endpoint in reset
+    if (gpio_pcie_reset)
+        ath_avm_gpio_out_bit(gpio_pcie_reset, 0);
+	mdelay(100);
+
+	ath_reg_rmw_set(RST_MISC2_ADDRESS, RST_MISC2_PERSTN_RCPHY_SET(1));
+	mdelay(10);
+#endif
+
+#if defined(CONFIG_SOC_AR724X)
+	ath_reg_rmw_clear(ATH_RESET,RST_RESET_PCIE_PHY_SERIAL_SET(1)); 
+    mdelay(10);
+#endif
+
+	ath_reg_rmw_clear(ATH_RESET, RST_RESET_PCIE_PHY_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_rmw_clear(ATH_RESET, RST_RESET_PCIE_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_wr_nf(PCIE_APP_ADDRESS, PCIE_APP_PCIE_BAR_MSN_SET(1) |
+					PCIE_APP_CFG_BE_SET(0xf) |
+					PCIE_APP_SLV_RESP_ERR_MAP_SET(0x3f) |
+					PCIE_APP_LTSSM_ENABLE_SET(1));
+
+
+	ar724x_pci_local_write(apc, PCI_COMMAND, 4, AR724X_PCI_CMD_INIT);
+	ar724x_pci_local_write(apc, 0x20, 4, 0x1ff01000);
+	ar724x_pci_local_write(apc, 0x24, 4, 0x1ff01000);
+
+    ath_reg_wr_nf(PCIE_RESET_ADDRESS, 4);
+    if (gpio_pcie_reset)
+        ath_avm_gpio_out_bit(gpio_pcie_reset, 1);
+    mdelay(100);
+
 }
 
 static int ar724x_pci_probe(struct platform_device *pdev)
@@ -335,22 +421,30 @@ static int ar724x_pci_probe(struct platform_device *pdev)
 	if (id == -1)
 		id = 0;
 
-	apc = devm_kzalloc(&pdev->dev, sizeof(struct ar724x_pci_controller),
-			    GFP_KERNEL);
+	apc = devm_kzalloc(&pdev->dev, sizeof(struct ar724x_pci_controller), GFP_KERNEL);
 	if (!apc)
 		return -ENOMEM;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ctrl_base");
+	if (!res)
+		return -EINVAL;
+
 	apc->ctrl_base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(apc->ctrl_base))
 		return PTR_ERR(apc->ctrl_base);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cfg_base");
+	if (!res)
+		return -EINVAL;
+
 	apc->devcfg_base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(apc->devcfg_base))
 		return PTR_ERR(apc->devcfg_base);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "crp_base");
+	if (!res)
+		return -EINVAL;
+
 	apc->crp_base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(apc->crp_base))
 		return PTR_ERR(apc->crp_base);
@@ -358,6 +452,8 @@ static int ar724x_pci_probe(struct platform_device *pdev)
 	apc->irq = platform_get_irq(pdev, 0);
 	if (apc->irq < 0)
 		return -EINVAL;
+
+	spin_lock_init(&apc->lock);
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_IO, "io_base");
 	if (!res)
@@ -383,13 +479,13 @@ static int ar724x_pci_probe(struct platform_device *pdev)
 	apc->pci_controller.io_resource = &apc->io_res;
 	apc->pci_controller.mem_resource = &apc->mem_res;
 
-	apc->link_up = ar724x_pci_check_link(apc);
-	if (!apc->link_up)
-		dev_warn(&pdev->dev, "PCIe link is down\n");
+    ar724x_pci_reset(apc);      /*--- reset PCI - Hardware ---*/
 
 	ar724x_pci_irq_init(apc, id);
 
-	ar724x_pci_local_write(apc, PCI_COMMAND, 4, AR724X_PCI_CMD_INIT);
+	apc->link_up = ar724x_pci_check_link(apc);
+	if (!apc->link_up)
+		dev_warn(&pdev->dev, "<PCIe link is down>\n");
 
 	register_pci_controller(&apc->pci_controller);
 
@@ -400,6 +496,7 @@ static struct platform_driver ar724x_pci_driver = {
 	.probe = ar724x_pci_probe,
 	.driver = {
 		.name = "ar724x-pci",
+		.owner = THIS_MODULE,
 	},
 };
 

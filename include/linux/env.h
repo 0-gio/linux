@@ -4,26 +4,30 @@
 #ifndef _ENV_H_
 #define _ENV_H_
 
-#ifdef CONFIG_OF
+/*------------------------------------------------------------------------------------------*\
+ * [0] : 123
+ * [1] : 1=paged flash, 0 restricted flash
+ * [2] : 0=normal audio I2C adr, 1=altenative audio I2C adr
+ * [3] : unused
+ * [4] : unused
+\*------------------------------------------------------------------------------------------*/
+extern unsigned int davinci_revision[5];
 
-extern const struct machine_desc *setup_machine_fdt(unsigned int dt_phys);
-extern void __init arm_dt_init_cpu_maps(void);
-
-#if defined(CONFIG_EARLY_PRINTK)
-extern int prom_printf(const char *fmt, ...);
-#else/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
-#define prom_printf(arg...)
-#endif/*--- #else ---*//*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
-
-extern char *prom_getenv(char *name);
-
-/* Memory descriptor management. */
-#define PROM_MAX_PMEMBLOCKS    32
-struct prom_pmemblock {
-        unsigned long base; /* Within KSEG0. */
-        unsigned int size;  /* In bytes. */
-        unsigned int type;  /* free or prom memory */
+enum _env_location {
+    ENV_LOCATION_FLASH = 0,
+    ENV_LOCATION_PHY_RAM = 1,
+    ENV_LOCATION_VIRT_RAM = 2
 };
+
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
+
+extern void env_init(int *penv, enum _env_location );
+extern char *prom_getenv(char *envname);
+extern char *getcmdline(void);
+
+#else
+#warning AVM PROM environment support is NOT enabled!
+#endif
 
 /*------------------------------------------------------------------------------------------*\
  * Header WLAN - DECT - Config
@@ -49,19 +53,17 @@ struct __attribute__ ((packed)) wlan_dect_config {
 	unsigned short		Len;		/*--- 384 - WLAN, 128 - DECT ---*/
 };
 
-extern void set_wlan_dect_config_address(unsigned int value);
+extern int set_wlan_dect_config_address(unsigned int *pConfig);
 extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned int len);
-extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 
-#else /* CONFIG_OF */
+/*--- extern int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len); ---*/
 
-static inline const struct machine_desc *setup_machine_fdt(unsigned int dt_phys)
-{
-	return NULL;
-}
 
-static inline void arm_dt_init_cpu_maps(void) { }
-
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+#if IS_ENABLED(CONFIG_MIPS)
+#include <asm/prealloc_memory.h>
 #endif
+#endif
+
 #endif
 

@@ -49,6 +49,12 @@ extern void smp_init_cpus(void);
 extern void set_smp_cross_call(void (*)(const struct cpumask *, unsigned int));
 
 /*
+ * Boot a secondary CPU, and assign it the specified idle task.
+ * This also gives us the initial stack to use for this CPU.
+ */
+extern int boot_secondary(unsigned int cpu, struct task_struct *);
+
+/*
  * Called from platform specific assembly code, this is the
  * secondary CPU entry point.
  */
@@ -59,16 +65,12 @@ asmlinkage void secondary_start_kernel(void);
  * Initial data for bringing up a secondary CPU.
  */
 struct secondary_data {
-	union {
-		unsigned long mpu_rgn_szr;
-		unsigned long pgdir;
-	};
+	unsigned long pgdir;
 	unsigned long swapper_pg_dir;
 	void *stack;
 };
 extern struct secondary_data secondary_data;
 extern volatile int pen_release;
-extern void secondary_startup(void);
 
 extern int __cpu_disable(void);
 
@@ -78,8 +80,6 @@ extern void cpu_die(void);
 extern void arch_send_call_function_single_ipi(int cpu);
 extern void arch_send_call_function_ipi_mask(const struct cpumask *mask);
 extern void arch_send_wakeup_ipi_mask(const struct cpumask *mask);
-
-extern int register_ipi_completion(struct completion *completion, int cpu);
 
 struct smp_operations {
 #ifdef CONFIG_SMP
@@ -122,10 +122,5 @@ struct of_cpu_method {
  * set platform specific SMP operations
  */
 extern void smp_set_ops(struct smp_operations *);
-
-#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
-extern int set_ipi_handler(int ipinr, void *handler, char *desc);
-extern int clear_ipi_handler(int ipinr);
-#endif
 
 #endif /* ifndef __ASM_ARM_SMP_H */

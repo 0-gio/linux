@@ -22,17 +22,13 @@
 #include <linux/fs.h>
 #include <linux/root_dev.h>
 #include <linux/screen_info.h>
-#include <linux/memblock.h>
 
 #include <asm/setup.h>
-#include <linux/env.h>
 #include <asm/system_info.h>
 #include <asm/page.h>
 #include <asm/mach/arch.h>
 
 #include "atags.h"
-
-extern char eva_urlader_env[SZ_16K];
 
 static char default_command_line[COMMAND_LINE_SIZE] __initdata = CONFIG_CMDLINE;
 
@@ -72,71 +68,6 @@ static int __init parse_tag_mem32(const struct tag *tag)
 }
 
 __tagtable(ATAG_MEM, parse_tag_mem32);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int __init parse_tag_envp(const struct tag *tag)
-{
-    char *end;
-    char **start;
-    char **envp;
-    int mem = 0;
-    /*--- printk("starting parse_tag_envp: %x\n", tag->u.envp.envp); ---*/
-    envp = phys_to_virt(tag->u.envp.envp);
-    /*--- printk("Envp-Addr= 0x%lx \n", (unsigned long)envp); ---*/
-    if ( !envp || !*envp ) {
-        printk(KERN_DEBUG "[%s] envp == NULL \n", __FUNCTION__);
-        return 0;
-    }
-
-    /*--- printk("parse_tag_envp: envp=0x%lx, *envp=%lx \n", (unsigned long)envp, ((unsigned long)(*envp))); ---*/
-    while((envp) && (*envp))
-    {
-        /*--- printk("looping\n"); ---*/
-        /*--- printk("mem=%d, [%s] \n", mem, *envp); ---*/
-        mem += strlen(*envp) + 1 + sizeof(*envp);
-        envp++;
-    }
-    mem+= sizeof(*envp); /*--- Fuer den terminalen NULL-Pointer ---*/
-
-    printk("final mem=%d \n", mem);
-    BUG_ON(sizeof(eva_urlader_env) < mem);
-    envp = phys_to_virt(tag->u.envp.envp);
-    start = (char **)eva_urlader_env;
-    end = eva_urlader_env + mem;
-
-    /*--- von vorne werden die Pointer eingefuegt von hinten die Daten ---*/
-    while(envp && *envp)
-    {
-        int length = strlen(*envp);
-
-        end -= length + 1;
-        strcpy(end, *envp);
-
-        *start++ = end;
-        BUG_ON(end <= (char *)start);
-
-        envp++;
-    }
-    *start++ = NULL; /*--- Terminiation wird durch NULL-Pointer symbolisiert ---*/
-    printk("annex: %s \n",prom_getenv("annex"));
-    return 0;
-}
-
-__tagtable(ATAG_ENVP, parse_tag_envp);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int __init parse_tag_wlandect_config(const struct tag *tag) {
-
-    unsigned int value = tag->u.wlan_dect.address;
-
-    set_wlan_dect_config_address(value);
-    return 0;
-
-}
-__tagtable(ATAG_WLAN_DECT_CONF, parse_tag_wlandect_config);
-
 
 #if defined(CONFIG_VGA_CONSOLE) || defined(CONFIG_DUMMY_CONSOLE)
 static int __init parse_tag_videotext(const struct tag *tag)
@@ -198,7 +129,7 @@ static int __init parse_tag_cmdline(const struct tag *tag)
 	strlcat(default_command_line, tag->u.cmdline.cmdline,
 		COMMAND_LINE_SIZE);
 #elif defined(CONFIG_CMDLINE_FORCE)
-	pr_warn("Ignoring tag cmdline (using the default kernel command line)\n");
+	pr_warning("Ignoring tag cmdline (using the default kernel command line)\n");
 #else
 	strlcpy(default_command_line, tag->u.cmdline.cmdline,
 		COMMAND_LINE_SIZE);
@@ -207,26 +138,6 @@ static int __init parse_tag_cmdline(const struct tag *tag)
 }
 
 __tagtable(ATAG_CMDLINE, parse_tag_cmdline);
-
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
-static int __init parse_tag_blparm(const struct tag *tag)
-{
-	/* a dummy function that it has been handled in
-	* bcm63xx's machine setup code */
-	return 0;
-}
-
-__tagtable(ATAG_BLPARM, parse_tag_blparm);
-
-static int __init parse_tag_rdpsize(const struct tag *tag)
-{
-	/* a dummy function that it has been handled in
-	* bcm63xx's machine setup code */
-	return 0;
-}
-
-__tagtable(ATAG_RDPSIZE, parse_tag_rdpsize);
-#endif /* (CONFIG_BCM_KF_ARM_BCM963XX) */
 
 /*
  * Scan the tag table for this tag, and call its parse function.
@@ -255,7 +166,8 @@ static void __init parse_tags(const struct tag *t)
 {
 	for (; t->hdr.size; t = tag_next(t))
 		if (!parse_tag(t))
-			pr_warn("Ignoring unrecognised tag 0x%08x\n",
+			printk(KERN_WARNING
+				"Ignoring unrecognised tag 0x%08x\n",
 				t->hdr.tag);
 }
 
@@ -266,11 +178,11 @@ static void __init squash_mem_tags(struct tag *tag)
 			tag->hdr.tag = ATAG_NONE;
 }
 
-const struct machine_desc * __init
-setup_machine_tags(phys_addr_t __atags_pointer, unsigned int machine_nr)
+struct machine_desc * __init setup_machine_tags(phys_addr_t __atags_pointer,
+						unsigned int machine_nr)
 {
 	struct tag *tags = (struct tag *)&default_tags;
-	const struct machine_desc *mdesc = NULL, *p;
+	struct machine_desc *mdesc = NULL, *p;
 	char *from = default_command_line;
 
 	default_tags.mem.start = PHYS_OFFSET;
@@ -280,7 +192,7 @@ setup_machine_tags(phys_addr_t __atags_pointer, unsigned int machine_nr)
 	 */
 	for_each_machine_desc(p)
 		if (machine_nr == p->nr) {
-			pr_info("Machine: %s\n", p->name);
+			printk("Machine: %s\n", p->name);
 			mdesc = p;
 			break;
 		}
@@ -310,10 +222,10 @@ setup_machine_tags(phys_addr_t __atags_pointer, unsigned int machine_nr)
 	}
 
 	if (mdesc->fixup)
-		mdesc->fixup(tags, &from);
+		mdesc->fixup(tags, &from, &meminfo);
 
 	if (tags->hdr.tag == ATAG_CORE) {
-		if (memblock_phys_mem_size())
+		if (meminfo.nr_banks != 0)
 			squash_mem_tags(tags);
 		save_atags(tags);
 		parse_tags(tags);

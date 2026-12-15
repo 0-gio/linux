@@ -11,6 +11,7 @@
  * as published by the Free Software Foundation; either version
  * 2 of the License, or (at your option) any later version.
  */
+#include <linux/cpuidle.h>
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/irqflags.h>
@@ -18,58 +19,11 @@
 #include <linux/sched.h>
 #include <asm/cpu.h>
 #include <asm/cpu-info.h>
-#include <asm/cpu-type.h>
 #include <asm/idle.h>
 #include <asm/mipsregs.h>
-
-#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX)
-/* Bcm version minimizes the chance of an irq sneaking in between checking
-need_resched and wait instruction, or eliminates it completely (depending on 
-pipeline design). This avoids delayed processing of softirq. (The delayed 
-softirq problem can happen when preemption is disabled and softirq runs in 
-process context.) */
-
-extern void BcmPwrMngtReduceCpuSpeed(void);
-extern void BcmPwrMngtResumeFullSpeed(void);
-
-static void bcm_r4k_wait(void)
-{
-#if defined(CONFIG_BCM_HOSTMIPS_PWRSAVE) || defined(CONFIG_BCM_DDR_SELF_REFRESH_PWRSAVE)
-	BcmPwrMngtReduceCpuSpeed();
-#endif
-
-	/* Always try to treat the segment below as an atomic entity and try not 
-	to insert code or move code around */
-	/* Begin fixed safe code pattern for the particular MIPS pipleline*/
-	raw_local_irq_disable();
-	if (!need_resched() &&  !(read_c0_cause() & read_c0_status())) {
-		/* Perform SYNC, enable interrupts, then WAIT */
-		__asm__ __volatile__ (
-			".set push\n"
-			".set noreorder\n"
-			".set noat\n"
-			"sync\n"
-			"mfc0	$1, $12\n"
-			"ori $1, $1, 0x1f\n"
-			"xori	$1, $1, 0x1e\n"
-			"mtc0	$1, $12\n"
-			"nop\n"  // Recommended by MIPS team
-			"wait\n"
-			"nop\n"  // Needed to ensure next instruction is safe
-			"nop\n"  // When speed is reduced to 1/8, need one more to get DG interrupt
-			"nop\n"  // Safety net...
-			".set pop\n");
-	}
-	else {
-#if defined(CONFIG_BCM_HOSTMIPS_PWRSAVE) || defined(CONFIG_BCM_DDR_SELF_REFRESH_PWRSAVE)
-		BcmPwrMngtResumeFullSpeed();
-#endif
-		raw_local_irq_enable();
-	}
-	/* End fixed code pattern */
-}
-#endif /* CONFIG_BCM_KF_MIPS_BCM963XX */
-
+#ifdef CONFIG_AVM_POWER
+#include <linux/avm_power.h>
+#endif/*--- #ifdef CONFIG_AVM_POWER ---*/
 
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
@@ -98,6 +52,9 @@ static void r39xx_wait(void)
 void r4k_wait(void)
 {
 	local_irq_enable();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	__r4k_wait();
 }
 
@@ -110,13 +67,28 @@ void r4k_wait(void)
  */
 void r4k_wait_irqoff(void)
 {
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+
 	if (!need_resched())
 		__asm__(
 		"	.set	push		\n"
-		"	.set	arch=r4000	\n"
+		"	.set	mips3		\n"
 		"	wait			\n"
 		"	.set	pop		\n");
+
+#if defined(CONFIG_AVM_POWER)
+     avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+
 	local_irq_enable();
+	__asm__(
+	"	.globl __pastwait	\n"
+	"__pastwait:			\n");
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_info();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 }
 
 /*
@@ -128,7 +100,7 @@ static void rm7k_wait_irqoff(void)
 	if (!need_resched())
 		__asm__(
 		"	.set	push					\n"
-		"	.set	arch=r4000				\n"
+		"	.set	mips3					\n"
 		"	.set	noat					\n"
 		"	mfc0	$1, $12					\n"
 		"	sync						\n"
@@ -149,7 +121,7 @@ static void au1k_wait(void)
 	unsigned long c0status = read_c0_status() | 1;	/* irqs on */
 
 	__asm__(
-	"	.set	arch=r4000			\n"
+	"	.set	mips3			\n"
 	"	cache	0x14, 0(%0)		\n"
 	"	cache	0x14, 32(%0)		\n"
 	"	sync				\n"
@@ -183,7 +155,7 @@ void __init check_wait(void)
 		return;
 	}
 
-	switch (current_cpu_type()) {
+	switch (c->cputype) {
 	case CPU_R3081:
 	case CPU_R3081E:
 		cpu_wait = r3081_wait;
@@ -207,15 +179,12 @@ void __init check_wait(void)
 	case CPU_25KF:
 	case CPU_PR4450:
 	case CPU_BMIPS3300:
-#if !defined(CONFIG_BCM_KF_MIPS_BCM963XX)
 	case CPU_BMIPS4350:
-#endif
 	case CPU_BMIPS4380:
 	case CPU_BMIPS5000:
 	case CPU_CAVIUM_OCTEON:
 	case CPU_CAVIUM_OCTEON_PLUS:
 	case CPU_CAVIUM_OCTEON2:
-	case CPU_CAVIUM_OCTEON3:
 	case CPU_JZRISC:
 	case CPU_LOONGSON1:
 	case CPU_XLR:
@@ -223,35 +192,20 @@ void __init check_wait(void)
 		cpu_wait = r4k_wait;
 		break;
 
-#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX)
-	case CPU_BMIPS4350:
-		cpu_wait = bcm_r4k_wait;
-		break;
-#endif
 	case CPU_RM7000:
 		cpu_wait = rm7k_wait_irqoff;
 		break;
 
-	case CPU_PROAPTIV:
-	case CPU_P5600:
-		/*
-		 * Incoming Fast Debug Channel (FDC) data during a wait
-		 * instruction causes the wait never to resume, even if an
-		 * interrupt is received. Avoid using wait at all if FDC data is
-		 * likely to be received.
-		 */
-		if (IS_ENABLED(CONFIG_MIPS_EJTAG_FDC_TTY))
-			break;
-		/* fall through */
 	case CPU_M14KC:
 	case CPU_M14KEC:
 	case CPU_24K:
 	case CPU_34K:
 	case CPU_1004K:
 	case CPU_1074K:
+	case CPU_PROAPTIV:
+	case CPU_P5600:
 	case CPU_INTERAPTIV:
 	case CPU_M5150:
-	case CPU_QEMU_GENERIC:
 		cpu_wait = r4k_wait;
 		if (read_c0_config7() & MIPS_CONF7_WII)
 			cpu_wait = r4k_wait_irqoff;
@@ -287,44 +241,37 @@ void __init check_wait(void)
 		   cpu_wait = r4k_wait;
 		 */
 		break;
+	case CPU_RM9000:
+		if ((c->processor_id & 0x00ff) >= 0x40)
+			cpu_wait = r4k_wait;
+		break;
 	default:
 		break;
 	}
 }
 
-#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX) && defined(CONFIG_BCM_KF_POWER_SAVE)
-/* for power management */
-static void set_cpu_r4k_wait(int enable)
+static void smtc_idle_hook(void)
 {
-	if(enable) {
-		cpu_wait = bcm_r4k_wait;
-		printk("wait instruction: enabled\n");
-    }
-	else {
-		cpu_wait = NULL;
-		printk("wait instruction: disabled\n");
-    }
+#ifdef CONFIG_MIPS_MT_SMTC
+	void smtc_idle_loop_hook(void);
+
+	smtc_idle_loop_hook();
+#endif
 }
 
-static int get_cpu_r4k_wait(void)
+static void mips_cpu_idle(void)
 {
-	if(cpu_wait == bcm_r4k_wait)
-		return 1;
-	else
-		return 0;
-}
-
-#include <linux/module.h> // just for EXPORT_SYMBOL
-EXPORT_SYMBOL(set_cpu_r4k_wait);
-EXPORT_SYMBOL(get_cpu_r4k_wait);
-#endif 
-
-void arch_cpu_idle(void)
-{
+	smtc_idle_hook();
 	if (cpu_wait)
 		cpu_wait();
 	else
 		local_irq_enable();
+}
+
+void arch_cpu_idle(void)
+{
+	if (cpuidle_idle_call())
+		mips_cpu_idle();
 }
 
 #ifdef CONFIG_CPU_IDLE
@@ -332,7 +279,7 @@ void arch_cpu_idle(void)
 int mips_cpuidle_wait_enter(struct cpuidle_device *dev,
 			    struct cpuidle_driver *drv, int index)
 {
-	arch_cpu_idle();
+	mips_cpu_idle();
 	return index;
 }
 

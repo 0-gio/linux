@@ -21,8 +21,6 @@
 #include <linux/debugfs.h>
 #include <linux/io.h>
 #include <linux/slab.h>
-#include <linux/atomic.h>
-#include <linux/device.h>
 #include <linux/vmalloc.h>
 
 static ssize_t default_read_file(struct file *file, char __user *buf,
@@ -32,7 +30,7 @@ static ssize_t default_read_file(struct file *file, char __user *buf,
 }
 
 static ssize_t default_write_file(struct file *file, const char __user *buf,
-				   size_t count, loff_t *ppos)
+				  size_t count, loff_t *ppos)
 {
 	return count;
 }
@@ -46,7 +44,7 @@ const struct file_operations debugfs_file_operations = {
 
 static void *debugfs_follow_link(struct dentry *dentry, struct nameidata *nd)
 {
-	nd_set_link(nd, d_inode(dentry)->i_private);
+	nd_set_link(nd, dentry->d_inode->i_private);
 	return NULL;
 }
 
@@ -198,7 +196,7 @@ DEFINE_SIMPLE_ATTRIBUTE(fops_u32_wo, NULL, debugfs_u32_set, "%llu\n");
  * code.
  */
 struct dentry *debugfs_create_u32(const char *name, umode_t mode,
-				 struct dentry *parent, u32 *value)
+				  struct dentry *parent, u32 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -251,7 +249,7 @@ DEFINE_SIMPLE_ATTRIBUTE(fops_u64_wo, NULL, debugfs_u64_set, "%llu\n");
  * code.
  */
 struct dentry *debugfs_create_u64(const char *name, umode_t mode,
-				 struct dentry *parent, u64 *value)
+				  struct dentry *parent, u64 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -321,7 +319,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x8);
  *         from.
  */
 struct dentry *debugfs_create_x16(const char *name, umode_t mode,
-				 struct dentry *parent, u16 *value)
+				  struct dentry *parent, u16 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -345,7 +343,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x16);
  *         from.
  */
 struct dentry *debugfs_create_x32(const char *name, umode_t mode,
-				 struct dentry *parent, u32 *value)
+				  struct dentry *parent, u32 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -369,7 +367,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x32);
  *         from.
  */
 struct dentry *debugfs_create_x64(const char *name, umode_t mode,
-				 struct dentry *parent, u64 *value)
+				  struct dentry *parent, u64 *value)
 {
 	return debugfs_create_file(name, mode, parent, value, &fops_x64);
 }
@@ -406,47 +404,6 @@ struct dentry *debugfs_create_size_t(const char *name, umode_t mode,
 }
 EXPORT_SYMBOL_GPL(debugfs_create_size_t);
 
-static int debugfs_atomic_t_set(void *data, u64 val)
-{
-	atomic_set((atomic_t *)data, val);
-	return 0;
-}
-static int debugfs_atomic_t_get(void *data, u64 *val)
-{
-	*val = atomic_read((atomic_t *)data);
-	return 0;
-}
-DEFINE_SIMPLE_ATTRIBUTE(fops_atomic_t, debugfs_atomic_t_get,
-			debugfs_atomic_t_set, "%lld\n");
-DEFINE_SIMPLE_ATTRIBUTE(fops_atomic_t_ro, debugfs_atomic_t_get, NULL, "%lld\n");
-DEFINE_SIMPLE_ATTRIBUTE(fops_atomic_t_wo, NULL, debugfs_atomic_t_set, "%lld\n");
-
-/**
- * debugfs_create_atomic_t - create a debugfs file that is used to read and
- * write an atomic_t value
- * @name: a pointer to a string containing the name of the file to create.
- * @mode: the permission that the file should have
- * @parent: a pointer to the parent dentry for this file.  This should be a
- *          directory dentry if set.  If this parameter is %NULL, then the
- *          file will be created in the root of the debugfs filesystem.
- * @value: a pointer to the variable that the file should read to and write
- *         from.
- */
-struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
-				 struct dentry *parent, atomic_t *value)
-{
-	/* if there are no write bits set, make read only */
-	if (!(mode & S_IWUGO))
-		return debugfs_create_file(name, mode, parent, value,
-					&fops_atomic_t_ro);
-	/* if there are no read bits set, make write only */
-	if (!(mode & S_IRUGO))
-		return debugfs_create_file(name, mode, parent, value,
-					&fops_atomic_t_wo);
-
-	return debugfs_create_file(name, mode, parent, value, &fops_atomic_t);
-}
-EXPORT_SYMBOL_GPL(debugfs_create_atomic_t);
 
 static ssize_t read_file_bool(struct file *file, char __user *user_buf,
 			      size_t count, loff_t *ppos)
@@ -475,7 +432,6 @@ static ssize_t write_file_bool(struct file *file, const char __user *user_buf,
 	if (copy_from_user(buf, user_buf, buf_size))
 		return -EFAULT;
 
-	buf[buf_size] = '\0';
 	if (strtobool(buf, &bv) == 0)
 		*val = bv;
 
@@ -525,7 +481,7 @@ static ssize_t read_file_blob(struct file *file, char __user *user_buf,
 {
 	struct debugfs_blob_wrapper *blob = file->private_data;
 	return simple_read_from_buffer(user_buf, count, ppos, blob->data,
-			blob->size);
+				 blob->size);
 }
 
 static const struct file_operations fops_blob = {
@@ -618,7 +574,7 @@ static ssize_t u32_array_read(struct file *file, char __user *buf, size_t len,
 	size_t size = strlen(file->private_data);
 
 	return simple_read_from_buffer(buf, len, ppos,
-					file->private_data, size);
+				 file->private_data, size);
 }
 
 static int u32_array_release(struct inode *inode, struct file *file)
@@ -656,8 +612,8 @@ static const struct file_operations u32_array_fops = {
  * enabled in the kernel, the value -%ENODEV will be returned.
  */
 struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
-					    struct dentry *parent,
-					    u32 *array, u32 elements)
+					struct dentry *parent,
+					u32 *array, u32 elements)
 {
 	struct array_data *data = kmalloc(sizeof(*data), GFP_KERNEL);
 
@@ -694,19 +650,18 @@ EXPORT_SYMBOL_GPL(debugfs_create_u32_array);
  * because some peripherals have several blocks of identical registers,
  * for example configuration of dma channels
  */
-void debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
-			  int nregs, void __iomem *base, char *prefix)
+int debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
+			 int nregs, void __iomem *base, char *prefix)
 {
-	int i;
+	int i, ret = 0;
 
 	for (i = 0; i < nregs; i++, regs++) {
 		if (prefix)
-			seq_printf(s, "%s", prefix);
-		seq_printf(s, "%#x: %s = 0x%08x\n",(unsigned int)(base + regs->offset), regs->name,
-			   readl(base + regs->offset));
-		if (seq_has_overflowed(s))
-			break;
+			ret += seq_printf(s, "%s", prefix);
+		ret += seq_printf(s, "%#x: %s = 0x%08x\n",(unsigned int)(base + regs->offset),
+			regs->name, readl(base + regs->offset));
 	}
+	return ret;
 }
 EXPORT_SYMBOL_GPL(debugfs_print_regs32);
 
@@ -815,6 +770,26 @@ exit:
 	return fs_res;
 }
 
+static int debugfs_atomic_t_set(void *data, u64 val)
+{
+	atomic_set((atomic_t *)data, val);
+	return 0;
+}
+
+static int debugfs_atomic_t_get(void *data, u64 *val)
+{
+	*val = atomic_read((atomic_t *)data);
+	return 0;
+}
+
+DEFINE_SIMPLE_ATTRIBUTE(fops_atomic_t, debugfs_atomic_t_get,
+			debugfs_atomic_t_set, "%lld\n");
+
+struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
+				struct dentry *parent, atomic_t *value)
+{
+	return debugfs_create_file(name, mode, parent, value, &fops_atomic_t);
+}
 
 #endif
 
@@ -886,59 +861,10 @@ struct dentry *debugfs_create_regset32(const char *name, umode_t mode,
 }
 EXPORT_SYMBOL_GPL(debugfs_create_regset32);
 
+
+
+
 #endif /* CONFIG_HAS_IOMEM */
-
-struct debugfs_devm_entry {
-	int (*read)(struct seq_file *seq, void *data);
-	struct device *dev;
-};
-
-static int debugfs_devm_entry_open(struct inode *inode, struct file *f)
-{
-	struct debugfs_devm_entry *entry = inode->i_private;
-
-	return single_open(f, entry->read, entry->dev);
-}
-
-static const struct file_operations debugfs_devm_entry_ops = {
-	.owner = THIS_MODULE,
-	.open = debugfs_devm_entry_open,
-	.release = single_release,
-	.read = seq_read,
-	.llseek = seq_lseek
-};
-
-/**
- * debugfs_create_devm_seqfile - create a debugfs file that is bound to device.
- *
- * @dev: device related to this debugfs file.
- * @name: name of the debugfs file.
- * @parent: a pointer to the parent dentry for this file.  This should be a
- *	directory dentry if set.  If this parameter is %NULL, then the
- *	file will be created in the root of the debugfs filesystem.
- * @read_fn: function pointer called to print the seq_file content.
- */
-struct dentry *debugfs_create_devm_seqfile(struct device *dev, const char *name,
-					   struct dentry *parent,
-					   int (*read_fn)(struct seq_file *s,
-							  void *data))
-{
-	struct debugfs_devm_entry *entry;
-
-	if (IS_ERR(parent))
-		return ERR_PTR(-ENOENT);
-
-	entry = devm_kzalloc(dev, sizeof(*entry), GFP_KERNEL);
-	if (!entry)
-		return ERR_PTR(-ENOMEM);
-
-	entry->read = read_fn;
-	entry->dev = dev;
-
-	return debugfs_create_file(name, S_IRUGO, parent, entry,
-				   &debugfs_devm_entry_ops);
-}
-EXPORT_SYMBOL_GPL(debugfs_create_devm_seqfile);
 
 #if defined(CONFIG_AVM_ENHANCED)
 

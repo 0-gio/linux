@@ -67,22 +67,6 @@ static void br_message_age_timer_expired(unsigned long arg)
 	spin_lock(&br->lock);
 	if (p->state == BR_STATE_DISABLED)
 		goto unlock;
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-	if (p->is_dedicated_stp_port)
-	{
-		/* we are no longer receiving bpdus from upstream device.  Could be due to interference
-		  or upstream device going down.  Regardless, we do not want to become the DP.
-		  If the device is lost, the connection is dead anyways -- no one to receive bpdus
-		  If this is interference / starvation, we do not want to become DP and send traffic
-			(potential loop)
-		  If a new root has been added 'downstream', then the tcn bpdu's will take care of
-			making this port the DP (and the DP has no timer, so we're good) */
-		printk("\n-------\n  [%s.%d] -- message age time expired for %s -- IGNORING!\n\n", __func__, __LINE__,
-				p->dev->name);
-		// note: this does NOT restart the timer
-		goto unlock;
-	}
-#endif
 	was_root = br_is_root_bridge(br);
 
 	br_become_designated_port(p);
@@ -103,19 +87,17 @@ static void br_forward_delay_timer_expired(unsigned long arg)
 		 (unsigned int) p->port_no, p->dev->name);
 	spin_lock(&br->lock);
 	if (p->state == BR_STATE_LISTENING) {
-		br_set_state(p, BR_STATE_LEARNING);
+		p->state = BR_STATE_LEARNING;
 		mod_timer(&p->forward_delay_timer,
 			  jiffies + br->forward_delay);
 	} else if (p->state == BR_STATE_LEARNING) {
-		br_set_state(p, BR_STATE_FORWARDING);
+		p->state = BR_STATE_FORWARDING;
 		if (br_is_designated_for_some_port(br))
 			br_topology_change_detection(br);
 		netif_carrier_on(br->dev);
 	}
 	br_log_state(p);
-	rcu_read_lock();
 	br_ifinfo_notify(RTM_NEWLINK, p);
-	rcu_read_unlock();
 	spin_unlock(&br->lock);
 }
 

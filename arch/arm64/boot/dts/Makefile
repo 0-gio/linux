@@ -1,12 +1,8 @@
-dts-dirs += amd
-dts-dirs += apm
-dts-dirs += arm
-dts-dirs += cavium
-dts-dirs += exynos
-dts-dirs += freescale
-dts-dirs += mediatek
-dts-dirs += qcom
-dts-dirs += sprd
-dts-dirs += xilinx
+dtb-$(CONFIG_ARCH_VEXPRESS) += rtsm_ve-aemv8a.dtb foundation-v8.dtb
 
-subdir-y	:= $(dts-dirs)
+targets += dtbs
+targets += $(dtb-y)
+
+dtbs: $(addprefix $(obj)/, $(dtb-y))
+
+clean-files := *.dtb

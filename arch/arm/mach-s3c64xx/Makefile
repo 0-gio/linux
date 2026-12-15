@@ -5,9 +5,14 @@
 #
 # Licensed under GPLv2
 
+obj-y				:=
+obj-m				:=
+obj-n				:=
+obj-				:=
+
 # Core
 
-obj-y				+= common.o
+obj-y				+= common.o clock.o
 
 # Core support
 
@@ -16,13 +21,12 @@ obj-$(CONFIG_CPU_S3C6410)	+= s3c6410.o
 
 # PM
 
-obj-$(CONFIG_PM)		+= pm.o
-obj-$(CONFIG_PM_SLEEP)		+= irq-pm.o sleep.o
+obj-$(CONFIG_PM)		+= pm.o irq-pm.o sleep.o
 obj-$(CONFIG_CPU_IDLE)		+= cpuidle.o
 
 # DMA support
 
-obj-$(CONFIG_S3C64XX_PL080)	+= pl080.o
+obj-$(CONFIG_S3C64XX_DMA)	+= dma.o
 
 # Device support
 
@@ -53,4 +57,3 @@ obj-$(CONFIG_MACH_SMARTQ7)		+= mach-smartq7.o
 obj-$(CONFIG_MACH_SMDK6400)		+= mach-smdk6400.o
 obj-$(CONFIG_MACH_SMDK6410)		+= mach-smdk6410.o
 obj-$(CONFIG_MACH_WLF_CRAGG_6410)	+= mach-crag6410.o mach-crag6410-module.o
-obj-$(CONFIG_MACH_S3C64XX_DT)		+= mach-s3c64xx-dt.o

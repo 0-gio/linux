@@ -1,26 +1,26 @@
 #ifndef __avm_profile_h__
 #define __avm_profile_h__
 
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 struct _cpu_nr_to_tc_core {
 	unsigned int core;
 	unsigned int tc;
 };
 extern struct _cpu_nr_to_tc_core cpu_nr_to_tc_and_core[NR_CPUS]; /*--- im jeweiligen arch_profile initialisieren ---*/
 
-/**
+/*--------------------------------------------------------------------------------*\
  * each entry means one realcore - can divided on mips in virtual cores (vpe_nr)
- */
+\*--------------------------------------------------------------------------------*/
 struct _cpucore_profile {
-	unsigned int   cpu_nr_offset;
+	unsigned int   cpu_nr_offset;     
 	unsigned int   vpe_nr;            /*--- on mips vpe_nr ---*/
 	unsigned char  linux_os_mask;     /*--- which tc has linux-os ---*/
 	const struct _cpucore_profile *next_core;
 };
 #if defined(__KERNEL__)
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 enum _simple_profile_enable_mode;
 struct _arch_profile_ctrl {
 	const struct _cpucore_profile *cpu_profile;

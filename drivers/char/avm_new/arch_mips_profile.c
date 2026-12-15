@@ -1772,7 +1772,7 @@ static void get_tcscheds(struct _yield_profiling *profile_entry)
 			evpe(vpflags);
 			continue;
 		}
-		if (unlikely(read_tc_c0_tcbind() == (unsigned int)read_c0_tcbind())) {
+		if (unlikely(read_tc_c0_tcbind() == (unsigned)read_c0_tcbind())) {
 			haltval = 0;
 			actual  = 1;
 		} else {

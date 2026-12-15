@@ -27,11 +27,11 @@ obj-$(CONFIG_MTD_NAND_NDFC)		+= ndfc.o
 obj-$(CONFIG_MTD_NAND_ATMEL)		+= atmel_nand.o
 obj-$(CONFIG_MTD_NAND_GPIO)		+= gpio.o
 obj-$(CONFIG_MTD_NAND_OMAP2) 		+= omap2.o
-obj-$(CONFIG_MTD_NAND_OMAP_BCH_BUILD)	+= omap_elm.o
 obj-$(CONFIG_MTD_NAND_CM_X270)		+= cmx270_nand.o
 obj-$(CONFIG_MTD_NAND_PXA3xx)		+= pxa3xx_nand.o
 obj-$(CONFIG_MTD_NAND_TMIO)		+= tmio_nand.o
 obj-$(CONFIG_MTD_NAND_PLATFORM)		+= plat_nand.o
+obj-$(CONFIG_MTD_ALAUDA)		+= alauda.o
 obj-$(CONFIG_MTD_NAND_PASEMI)		+= pasemi_nand.o
 obj-$(CONFIG_MTD_NAND_ORION)		+= orion_nand.o
 obj-$(CONFIG_MTD_NAND_FSL_ELBC)		+= fsl_elbc_nand.o
@@ -47,16 +47,21 @@ obj-$(CONFIG_MTD_NAND_NUC900)		+= nuc900_nand.o
 obj-$(CONFIG_MTD_NAND_MPC5121_NFC)	+= mpc5121_nfc.o
 obj-$(CONFIG_MTD_NAND_RICOH)		+= r852.o
 obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
+obj-$(CONFIG_MTD_NAND_FUSIV)            += fusiv_nand.o
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/
-obj-$(CONFIG_MTD_NAND_SUNXI)		+= sunxi_nand.o
-obj-$(CONFIG_MTD_NAND_HISI504)	        += hisi504_nand.o
 
-ifdef BCM_KF # defined (CONFIG_BCM_KF_MTD_BCM963XX)
-obj-$(CONFIG_MTD_NAND_BRCMNAND)		+= brcmnand/
-obj-$(CONFIG_MTD_BCM_SPI_NAND)		+= bcm63xx_spinand.o
-EXTRA_CFLAGS	+= -I $(TOPDIR)/include/asm-generic -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/../flash
-endif # BCM_KF # defined(CONFIG_BCM_KF_MTD_BCM963XX)
+obj-$(CONFIG_MTD_NAND_ATH)		+= ath_nand.o
+obj-$(CONFIG_MTD_QCOM_NAND)		+= qcom_nand.o
+obj-$(CONFIG_MTD_QCOM_DMA)		+= qcom_adm_dma.o
 
-nand-objs := nand_base.o nand_bbt.o nand_timings.o
+obj-$(CONFIG_MTD_NAND_DIRECT_AVM)	+= direct_avm.o
+
+CFLAGS_direct_avm.o			+= -Wextra -Werror
+
+ifeq ($(CONFIG_LANTIQ),y)
+include $(srctree)/drivers/mtd/nand/Makefile.ifx
+endif #ifeq ($(CONFIG_LANTIQ),y)
+
+nand-objs := nand_base.o nand_bbt.o

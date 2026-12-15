@@ -43,7 +43,11 @@
 #include <asm/time.h>
 #include <asm/setup.h>
 
-cpumask_t cpu_callin_map;		/* Bitmask of started secondaries */
+#ifdef CONFIG_MIPS_MT_SMTC
+#include <asm/mipsmtregs.h>
+#endif /* CONFIG_MIPS_MT_SMTC */
+
+volatile cpumask_t cpu_callin_map;	/* Bitmask of started secondaries */
 
 int __cpu_number_map[NR_CPUS];		/* Map physical to logical */
 EXPORT_SYMBOL(__cpu_number_map);
@@ -56,88 +60,38 @@ int smp_num_siblings = 1;
 EXPORT_SYMBOL(smp_num_siblings);
 
 /* representing the TCs (or siblings in Intel speak) of each logical CPU */
-cpumask_t cpu_sibling_map[NR_CPUS] __read_mostly;
-EXPORT_SYMBOL(cpu_sibling_map);
-
-/* representing the core map of multi-core chips of each logical CPU */
-cpumask_t cpu_core_map[NR_CPUS] __read_mostly;
-EXPORT_SYMBOL(cpu_core_map);
-
-/*
- * A logcal cpu mask containing only one VPE per core to
- * reduce the number of IPIs on large MT systems.
- */
-cpumask_t cpu_foreign_map __read_mostly;
-EXPORT_SYMBOL(cpu_foreign_map);
+DEFINE_PER_CPU_SHARED_ALIGNED(struct cpumask, cpu_sibling_map);
+EXPORT_PER_CPU_SYMBOL(cpu_sibling_map);
 
 /* representing cpus for which sibling maps can be computed */
 static cpumask_t cpu_sibling_setup_map;
 
-/* representing cpus for which core maps can be computed */
-static cpumask_t cpu_core_setup_map;
-
-cpumask_t cpu_coherent_mask;
-
+/* CPU siblings in MIPS:
+ *
+ *      SMVP kernel - VPEs on common core are siblings
+ *      SMTC kernel - TC's on common core are siblings
+ */
 static inline void set_cpu_sibling_map(int cpu)
 {
 	int i;
 
-	cpumask_set_cpu(cpu, &cpu_sibling_setup_map);
+	cpu_set(cpu, cpu_sibling_setup_map);
 
 	if (smp_num_siblings > 1) {
-		for_each_cpu(i, &cpu_sibling_setup_map) {
-			if (cpu_data[cpu].package == cpu_data[i].package &&
-				    cpu_data[cpu].core == cpu_data[i].core) {
-				cpumask_set_cpu(i, &cpu_sibling_map[cpu]);
-				cpumask_set_cpu(cpu, &cpu_sibling_map[i]);
+		for_each_cpu_mask(i, cpu_sibling_setup_map) {
+			if (cpu_data[cpu].core == cpu_data[i].core) {
+				cpu_set(i, per_cpu(cpu_sibling_map, cpu));
+				cpu_set(cpu, per_cpu(cpu_sibling_map, i));
 			}
 		}
 	} else
-		cpumask_set_cpu(cpu, &cpu_sibling_map[cpu]);
-}
-
-static inline void set_cpu_core_map(int cpu)
-{
-	int i;
-
-	cpumask_set_cpu(cpu, &cpu_core_setup_map);
-
-	for_each_cpu(i, &cpu_core_setup_map) {
-		if (cpu_data[cpu].package == cpu_data[i].package) {
-			cpumask_set_cpu(i, &cpu_core_map[cpu]);
-			cpumask_set_cpu(cpu, &cpu_core_map[i]);
-		}
-	}
-}
-
-/*
- * Calculate a new cpu_foreign_map mask whenever a
- * new cpu appears or disappears.
- */
-static inline void calculate_cpu_foreign_map(void)
-{
-	int i, k, core_present;
-	cpumask_t temp_foreign_map;
-
-	/* Re-calculate the mask */
-	cpumask_clear(&temp_foreign_map);
-	for_each_online_cpu(i) {
-		core_present = 0;
-		for_each_cpu(k, &temp_foreign_map)
-			if (cpu_data[i].package == cpu_data[k].package &&
-			    cpu_data[i].core == cpu_data[k].core)
-				core_present = 1;
-		if (!core_present)
-			cpumask_set_cpu(i, &temp_foreign_map);
-	}
-
-	cpumask_copy(&cpu_foreign_map, &temp_foreign_map);
+		cpu_set(cpu, per_cpu(cpu_sibling_map, cpu));
 }
 
 struct plat_smp_ops *mp_ops;
 EXPORT_SYMBOL(mp_ops);
 
-void register_smp_ops(struct plat_smp_ops *ops)
+__cpuinit void register_smp_ops(struct plat_smp_ops *ops)
 {
 	if (mp_ops)
 		printk(KERN_WARNING "Overriding previously set SMP ops\n");
@@ -149,10 +103,16 @@ void register_smp_ops(struct plat_smp_ops *ops)
  * First C code run on the secondary CPUs after being started up by
  * the master.
  */
-asmlinkage void start_secondary(void)
+asmlinkage __cpuinit void start_secondary(void)
 {
 	unsigned int cpu;
 
+#ifdef CONFIG_MIPS_MT_SMTC
+	/* Only do cpu_probe for first TC of CPU */
+	if ((read_c0_tcbind() & TCBIND_CURTC) != 0)
+		__cpu_name[smp_processor_id()] = __cpu_name[0];
+	else
+#endif /* CONFIG_MIPS_MT_SMTC */
 	cpu_probe();
 	per_cpu_trap_init(false);
 	mips_clockevent_init();
@@ -169,18 +129,15 @@ asmlinkage void start_secondary(void)
 	cpu = smp_processor_id();
 	cpu_data[cpu].udelay_val = loops_per_jiffy;
 
-	cpumask_set_cpu(cpu, &cpu_coherent_mask);
 	notify_cpu_starting(cpu);
-
-	cpumask_set_cpu(cpu, &cpu_callin_map);
-	synchronise_count_slave(cpu);
 
 	set_cpu_online(cpu, true);
 
 	set_cpu_sibling_map(cpu);
-	set_cpu_core_map(cpu);
 
-	calculate_cpu_foreign_map();
+	cpu_set(cpu, cpu_callin_map);
+
+	synchronise_count_slave(cpu);
 
 	/*
 	 * irq will be enabled in ->smp_finish(), enabling it too early
@@ -198,93 +155,21 @@ asmlinkage void start_secondary(void)
 void __irq_entry smp_call_function_interrupt(void)
 {
 	irq_enter();
+	generic_smp_call_function_single_interrupt();
 	generic_smp_call_function_interrupt();
 	irq_exit();
 }
 
-#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX)
-
-// yeah, I know, this won't work if numcpus>2, but its good enough for now
-int other_cpu_stopped=0;
-EXPORT_SYMBOL(other_cpu_stopped);
-
-void stop_other_cpu(void)
-{
-	int count=0;
-	smp_send_stop();
-
-	// make sure the other CPU is really stopped
-	do
-	{
-		udelay(1000);
-		count++;
-		if (count % 4000 == 0)
-		{
-			printk(KERN_WARNING "still waiting for other cpu to stop, "
-			                    "jiffies=%lu\n", jiffies);
-		}
-	} while (!other_cpu_stopped);
-}
-EXPORT_SYMBOL(stop_other_cpu);
-
-#endif /* CONFIG_MIPS_BCM963XX */
-
-
 static void stop_this_cpu(void *dummy)
 {
-#if defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX)
-        printk(KERN_INFO "\nstopping CPU %d\n", smp_processor_id());
-    
-        /*
-         * Do not allow any more processing of any kind on this CPU.
-         * interrupts may trigger processing, so disable it.
-         * Hmm, this may cause us problems.  If there are any threads on this
-         * CPU which is holding a mutex or spinlock which does not block
-         * interrupts, and this mutex or spinlock is needed by the other
-         * processor (e.g. to write the firmware image), we will deadlock.
-         * PROBABLY should be very rare.....
-         */
-        local_irq_disable();
-    	 /* Remove this CPU. Be a bit slow here and
-	 * set the bits for every online CPU so we don't miss
-	 * any IPI whilst taking this VPE down.
-	 */
-
-	cpumask_copy(&cpu_foreign_map, cpu_online_mask);
-
-	/* Make it visible to every other CPU */
-	smp_mb();
-
-        /*
-         * Remove this CPU:
-         */
-        set_cpu_online(smp_processor_id(), false); 
-    	calculate_cpu_foreign_map();
-        other_cpu_stopped=1;
-    
-        /*
-         * just spin, do not call cpu_wait because some implementations,
-         * namely, brcm_wait, will re-enable interrupts.
-         */
-        for (;;) {
-        }
-#else
 	/*
-	 * Remove this CPU. Be a bit slow here and
-	 * set the bits for every online CPU so we don't miss
-	 * any IPI whilst taking this VPE down.
+	 * Remove this CPU:
 	 */
-
-	cpumask_copy(&cpu_foreign_map, cpu_online_mask);
-
-	/* Make it visible to every other CPU */
-	smp_mb();
-
 	set_cpu_online(smp_processor_id(), false);
-	calculate_cpu_foreign_map();
-	local_irq_disable();
-	while (1);
-#endif /* CONFIG_BCM_KF_MIPS_BCM963XX */
+	for (;;) {
+		if (cpu_wait)
+			(*cpu_wait)();		/* Wait if available. */
+	}
 }
 
 void smp_send_stop(void)
@@ -294,6 +179,7 @@ void smp_send_stop(void)
 
 void __init smp_cpus_done(unsigned int max_cpus)
 {
+	mp_ops->cpus_done();
 }
 
 /* called from main before smp_init() */
@@ -303,12 +189,9 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
 	current_thread_info()->cpu = 0;
 	mp_ops->prepare_cpus(max_cpus);
 	set_cpu_sibling_map(0);
-	set_cpu_core_map(0);
-	calculate_cpu_foreign_map();
 #ifndef CONFIG_HOTPLUG_CPU
 	init_cpu_present(cpu_possible_mask);
 #endif
-	cpumask_copy(&cpu_coherent_mask, cpu_possible_mask);
 }
 
 /* preload SMP state for boot cpu */
@@ -316,20 +199,18 @@ void smp_prepare_boot_cpu(void)
 {
 	set_cpu_possible(0, true);
 	set_cpu_online(0, true);
-	cpumask_set_cpu(0, &cpu_callin_map);
+	cpu_set(0, cpu_callin_map);
 }
 
-int __cpu_up(unsigned int cpu, struct task_struct *tidle)
+int __cpuinit __cpu_up(unsigned int cpu, struct task_struct *tidle)
 {
 	mp_ops->boot_secondary(cpu, tidle);
 
 	/*
 	 * Trust is futile.  We should really have timeouts ...
 	 */
-	while (!cpumask_test_cpu(cpu, &cpu_callin_map)) {
+	while (!cpu_isset(cpu, cpu_callin_map))
 		udelay(100);
-		schedule();
-	}
 
 	synchronise_count_master(cpu);
 	return 0;
@@ -363,10 +244,13 @@ static void flush_tlb_mm_ipi(void *mm)
  *  o collapses to normal function call on UP kernels
  *  o collapses to normal function call on systems with a single shared
  *    primary cache.
+ *  o CONFIG_MIPS_MT_SMTC currently implies there is only one physical core.
  */
 static inline void smp_on_other_tlbs(void (*func) (void *info), void *info)
 {
+#ifndef CONFIG_MIPS_MT_SMTC
 	smp_call_function(func, info, 1);
+#endif
 }
 
 static inline void smp_on_each_tlb(void (*func) (void *info), void *info)
@@ -526,46 +410,3 @@ void dump_send_ipi(void (*dump_ipi_callback)(void *))
 }
 EXPORT_SYMBOL(dump_send_ipi);
 #endif
-
-#ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
-
-static DEFINE_PER_CPU(atomic_t, tick_broadcast_count);
-static DEFINE_PER_CPU(struct call_single_data, tick_broadcast_csd);
-
-void tick_broadcast(const struct cpumask *mask)
-{
-	atomic_t *count;
-	struct call_single_data *csd;
-	int cpu;
-
-	for_each_cpu(cpu, mask) {
-		count = &per_cpu(tick_broadcast_count, cpu);
-		csd = &per_cpu(tick_broadcast_csd, cpu);
-
-		if (atomic_inc_return(count) == 1)
-			smp_call_function_single_async(cpu, csd);
-	}
-}
-
-static void tick_broadcast_callee(void *info)
-{
-	int cpu = smp_processor_id();
-	tick_receive_broadcast();
-	atomic_set(&per_cpu(tick_broadcast_count, cpu), 0);
-}
-
-static int __init tick_broadcast_init(void)
-{
-	struct call_single_data *csd;
-	int cpu;
-
-	for (cpu = 0; cpu < NR_CPUS; cpu++) {
-		csd = &per_cpu(tick_broadcast_csd, cpu);
-		csd->func = tick_broadcast_callee;
-	}
-
-	return 0;
-}
-early_initcall(tick_broadcast_init);
-
-#endif /* CONFIG_GENERIC_CLOCKEVENTS_BROADCAST */

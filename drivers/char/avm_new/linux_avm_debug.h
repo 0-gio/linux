@@ -160,17 +160,14 @@ static inline void *avm_logger_create(size_t ringbuf_size __maybe_unused, const 
 	return NULL;
 }
 
-static inline void avm_logger_close(void *handle __maybe_unused)
-{
-}
-#define avm_logger_printk(handle, fmt, ...)		 pr_info(fmt)
+static inline void avm_logger_close(void *handle __maybe_unused){ }
+#define avm_logger_printk(handle, fmt, ...)  printk(fmt)
 #define avm_logger_printk_ratelimited(handle, fmt, ...)  printk_ratelimited(fmt)
 
 #endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 struct avm_oom_info_data {
 	__printf(2, 3) int (*printf) (struct avm_oom_info_data *data, const char *fmt, ...);
-	gfp_t flags;
 };
 
 /*

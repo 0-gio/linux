@@ -31,25 +31,23 @@
 #include <linux/smp.h>
 #include <linux/init.h>
 #include <linux/seq_file.h>
-#include <linux/ratelimit.h>
 #include <linux/errno.h>
 #include <linux/list.h>
 #include <linux/kallsyms.h>
 #include <linux/proc_fs.h>
 #include <linux/export.h>
 
-#include <asm/hardware/cache-l2x0.h>
 #include <asm/exception.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#if defined(CONFIG_AVM_POWER)
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#if defined(CONFIG_AVM_POWER) 
 #include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 unsigned long irq_err_count;
 
@@ -73,17 +71,35 @@ int arch_show_interrupts(struct seq_file *p, int prec)
  */
 void handle_IRQ(unsigned int irq, struct pt_regs *regs)
 {
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
+	struct pt_regs *old_regs = set_irq_regs(regs);
+
+	irq_enter();
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+	avm_simple_profiling_enter_irqcontext(regs->ARM_pc);
 	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_to_desc(irq)), irq);
-#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 #if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_end(); /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
-#endif  /*--- #if defined(CONFIG_AVM_POWER)  ---*/
-	__handle_domain_irq(NULL, irq, false, regs);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_cpu_wait_end();  /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+
+	/*
+	 * Some hardware gives randomly wrong interrupts.  Rather
+	 * than crashing, do something sensible.
+	 */
+	if (unlikely(irq >= nr_irqs)) {
+		if (printk_ratelimit())
+			printk(KERN_WARNING "Bad IRQ%u\n", irq);
+		ack_bad_irq(irq);
+	} else {
+		generic_handle_irq(irq);
+	}
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_to_desc(irq)), irq);
-#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+
+	irq_exit();
+	set_irq_regs(old_regs);
 }
 
 /*
@@ -100,7 +116,7 @@ void set_irq_flags(unsigned int irq, unsigned int iflags)
 	unsigned long clr = 0, set = IRQ_NOREQUEST | IRQ_NOPROBE | IRQ_NOAUTOEN;
 
 	if (irq >= nr_irqs) {
-		pr_err("Trying to set irq flags for IRQ%d\n", irq);
+		printk(KERN_ERR "Trying to set irq flags for IRQ%d\n", irq);
 		return;
 	}
 
@@ -117,22 +133,10 @@ EXPORT_SYMBOL_GPL(set_irq_flags);
 
 void __init init_IRQ(void)
 {
-	int ret;
-
 	if (IS_ENABLED(CONFIG_OF) && !machine_desc->init_irq)
 		irqchip_init();
 	else
 		machine_desc->init_irq();
-
-	if (IS_ENABLED(CONFIG_OF) && IS_ENABLED(CONFIG_CACHE_L2X0) &&
-	    (machine_desc->l2c_aux_mask || machine_desc->l2c_aux_val)) {
-		if (!outer_cache.write_sec)
-			outer_cache.write_sec = machine_desc->l2c_write_sec;
-		ret = l2x0_of_init(machine_desc->l2c_aux_val,
-				   machine_desc->l2c_aux_mask);
-		if (ret)
-			pr_err("L2C: failed to init: %d\n", ret);
-	}
 }
 
 #ifdef CONFIG_MULTI_IRQ_HANDLER
@@ -154,6 +158,7 @@ int __init arch_probe_nr_irqs(void)
 #endif
 
 #ifdef CONFIG_HOTPLUG_CPU
+
 static bool migrate_one_irq(struct irq_desc *desc)
 {
 	struct irq_data *d = irq_desc_get_irq_data(desc);
@@ -205,9 +210,9 @@ void migrate_irqs(void)
 		affinity_broken = migrate_one_irq(desc);
 		raw_spin_unlock(&desc->lock);
 
-		if (affinity_broken)
-			pr_warn_ratelimited("IRQ%u no longer affine to CPU%u\n",
-				i, smp_processor_id());
+		if (affinity_broken && printk_ratelimit())
+			pr_warning("IRQ%u no longer affine to CPU%u\n", i,
+				smp_processor_id());
 	}
 
 	local_irq_restore(flags);

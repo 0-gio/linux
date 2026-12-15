@@ -126,10 +126,10 @@ void qib_free_lkey(struct qib_mregion *mr)
 	if (!mr->lkey_published)
 		goto out;
 	if (lkey == 0)
-		RCU_INIT_POINTER(dev->dma_mr, NULL);
+		rcu_assign_pointer(dev->dma_mr, NULL);
 	else {
 		r = lkey >> (32 - ib_qib_lkey_table_size);
-		RCU_INIT_POINTER(rkt->table[r], NULL);
+		rcu_assign_pointer(rkt->table[r], NULL);
 	}
 	qib_put_mr(mr);
 	mr->lkey_published = 0;

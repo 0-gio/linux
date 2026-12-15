@@ -1,0 +1,57 @@
+/dts-v1/;
+#include <linux/avm_hw_config_def.h>
+
+/ {
+	avm-hw-revision{
+		compatible = "avm,avm_hw_revision";
+		revision = "214";
+	};
+	avm-gpio{
+		compatible = "avm,avm_gpio_generic";
+		gpio_avm_led_power{
+			value = <4>;
+		};
+		gpio_avm_led_dect{
+			value = <11>;
+		};
+		gpio_avm_led_wlan{
+			value = <21>;
+		};
+		gpio_avm_led_internet{
+			value = <22>;
+		};
+		gpio_avm_led_info{
+			value = <23>;
+		};
+		gpio_avm_uart_rx{
+			value = <9>;
+		};
+		gpio_avm_uart_tx{
+			value = <10>;
+		};
+		gpio_avm_button_wps{
+			value = <19>;
+		};
+		gpio_avm_button_wlan{
+			value = <20>;
+		};
+		gpio_avm_lte_power{
+			value = <12>;
+		};
+		gpio_avm_lte_wakeup{
+			value = <13>;
+		};
+		gpio_avm_lte_disable{
+			value = <16>;
+		};
+		gpio_avm_extphy1_reset{
+			value = <17>;
+		};
+		gpio_avm_pcie_reset{
+			value = <18>;
+		};
+		usb_hub_available{
+			value = <1>;
+		};
+	};
+};

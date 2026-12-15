@@ -56,7 +56,6 @@ struct usbhsg_gpriv {
 #define USBHSG_STATUS_REGISTERD		(1 << 1)
 #define USBHSG_STATUS_WEDGE		(1 << 2)
 #define USBHSG_STATUS_SELF_POWERED	(1 << 3)
-#define USBHSG_STATUS_SOFT_CONNECT	(1 << 4)
 };
 
 struct usbhsg_recip_handle {
@@ -78,9 +77,9 @@ struct usbhsg_recip_handle {
 		struct usbhsg_gpriv, mod)
 
 #define __usbhsg_for_each_uep(start, pos, g, i)	\
-	for ((i) = start;					\
-	     ((i) < (g)->uep_size) && ((pos) = (g)->uep + (i));	\
-	     (i)++)
+	for (i = start, pos = (g)->uep + i;	\
+	     i < (g)->uep_size;			\
+	     i++, pos = (g)->uep + i)
 
 #define usbhsg_for_each_uep(pos, gpriv, i)	\
 	__usbhsg_for_each_uep(1, pos, gpriv, i)
@@ -119,34 +118,18 @@ struct usbhsg_recip_handle {
 /*
  *		queue push/pop
  */
-static void __usbhsg_queue_pop(struct usbhsg_uep *uep,
-			       struct usbhsg_request *ureq,
-			       int status)
-{
-	struct usbhsg_gpriv *gpriv = usbhsg_uep_to_gpriv(uep);
-	struct usbhs_pipe *pipe = usbhsg_uep_to_pipe(uep);
-	struct device *dev = usbhsg_gpriv_to_dev(gpriv);
-	struct usbhs_priv *priv = usbhsg_gpriv_to_priv(gpriv);
-
-	dev_dbg(dev, "pipe %d : queue pop\n", usbhs_pipe_number(pipe));
-
-	ureq->req.status = status;
-	spin_unlock(usbhs_priv_to_lock(priv));
-	usb_gadget_giveback_request(&uep->ep, &ureq->req);
-	spin_lock(usbhs_priv_to_lock(priv));
-}
-
 static void usbhsg_queue_pop(struct usbhsg_uep *uep,
 			     struct usbhsg_request *ureq,
 			     int status)
 {
 	struct usbhsg_gpriv *gpriv = usbhsg_uep_to_gpriv(uep);
-	struct usbhs_priv *priv = usbhsg_gpriv_to_priv(gpriv);
-	unsigned long flags;
+	struct usbhs_pipe *pipe = usbhsg_uep_to_pipe(uep);
+	struct device *dev = usbhsg_gpriv_to_dev(gpriv);
 
-	usbhs_lock(priv, flags);
-	__usbhsg_queue_pop(uep, ureq, status);
-	usbhs_unlock(priv, flags);
+	dev_dbg(dev, "pipe %d : queue pop\n", usbhs_pipe_number(pipe));
+
+	ureq->req.status = status;
+	ureq->req.complete(&uep->ep, &ureq->req);
 }
 
 static void usbhsg_queue_done(struct usbhs_priv *priv, struct usbhs_pkt *pkt)
@@ -154,14 +137,10 @@ static void usbhsg_queue_done(struct usbhs_priv *priv, struct usbhs_pkt *pkt)
 	struct usbhs_pipe *pipe = pkt->pipe;
 	struct usbhsg_uep *uep = usbhsg_pipe_to_uep(pipe);
 	struct usbhsg_request *ureq = usbhsg_pkt_to_ureq(pkt);
-	unsigned long flags;
 
 	ureq->req.actual = pkt->actual;
 
-	usbhs_lock(priv, flags);
-	if (uep)
-		__usbhsg_queue_pop(uep, ureq, 0);
-	usbhs_unlock(priv, flags);
+	usbhsg_queue_pop(uep, ureq, 0);
 }
 
 static void usbhsg_queue_push(struct usbhsg_uep *uep,
@@ -505,9 +484,6 @@ static int usbhsg_irq_ctrl_stage(struct usbhs_priv *priv,
 	case NODATA_STATUS_STAGE:
 		pipe->handler = &usbhs_ctrl_stage_end_handler;
 		break;
-	case READ_STATUS_STAGE:
-	case WRITE_STATUS_STAGE:
-		usbhs_dcp_control_transfer_done(pipe);
 	default:
 		return ret;
 	}
@@ -614,13 +590,10 @@ static int usbhsg_ep_enable(struct usb_ep *ep,
 		 * use dmaengine if possible.
 		 * It will use pio handler if impossible.
 		 */
-		if (usb_endpoint_dir_in(desc)) {
+		if (usb_endpoint_dir_in(desc))
 			pipe->handler = &usbhs_fifo_dma_push_handler;
-		} else {
+		else
 			pipe->handler = &usbhs_fifo_dma_pop_handler;
-			usbhs_xxxsts_clear(priv, BRDYSTS,
-					   usbhs_pipe_number(pipe));
-		}
 
 		ret = 0;
 	}
@@ -634,13 +607,8 @@ usbhsg_ep_enable_end:
 static int usbhsg_ep_disable(struct usb_ep *ep)
 {
 	struct usbhsg_uep *uep = usbhsg_ep_to_uep(ep);
-	struct usbhs_pipe *pipe = usbhsg_uep_to_pipe(uep);
-
-	if (!pipe)
-		return -EINVAL;
 
 	usbhsg_pipe_disable(uep);
-	usbhs_pipe_free(pipe);
 
 	uep->pipe->mod_private	= NULL;
 	uep->pipe		= NULL;
@@ -760,25 +728,6 @@ static struct usb_ep_ops usbhsg_ep_ops = {
 };
 
 /*
- *		pullup control
- */
-static int usbhsg_can_pullup(struct usbhs_priv *priv)
-{
-	struct usbhsg_gpriv *gpriv = usbhsg_priv_to_gpriv(priv);
-
-	return gpriv->driver &&
-	       usbhsg_status_has(gpriv, USBHSG_STATUS_SOFT_CONNECT);
-}
-
-static void usbhsg_update_pullup(struct usbhs_priv *priv)
-{
-	if (usbhsg_can_pullup(priv))
-		usbhs_sys_function_pullup(priv, 1);
-	else
-		usbhs_sys_function_pullup(priv, 0);
-}
-
-/*
  *		usb module start/end
  */
 static int usbhsg_try_start(struct usbhs_priv *priv, u32 status)
@@ -812,9 +761,9 @@ static int usbhsg_try_start(struct usbhs_priv *priv, u32 status)
 	/*
 	 * pipe initialize and enable DCP
 	 */
-	usbhs_fifo_init(priv);
 	usbhs_pipe_init(priv,
 			usbhsg_dma_map_ctrl);
+	usbhs_fifo_init(priv);
 
 	/* dcp init instead of usbhsg_ep_enable() */
 	dcp->pipe		= usbhs_dcp_malloc(priv);
@@ -828,7 +777,6 @@ static int usbhsg_try_start(struct usbhs_priv *priv, u32 status)
 	 * - usb module
 	 */
 	usbhs_sys_function_ctrl(priv, 1);
-	usbhsg_update_pullup(priv);
 
 	/*
 	 * enable irq callback
@@ -908,10 +856,15 @@ static int usbhsg_gadget_start(struct usb_gadget *gadget,
 	return usbhsg_try_start(priv, USBHSG_STATUS_REGISTERD);
 }
 
-static int usbhsg_gadget_stop(struct usb_gadget *gadget)
+static int usbhsg_gadget_stop(struct usb_gadget *gadget,
+		struct usb_gadget_driver *driver)
 {
 	struct usbhsg_gpriv *gpriv = usbhsg_gadget_to_gpriv(gadget);
 	struct usbhs_priv *priv = usbhsg_gpriv_to_priv(gpriv);
+
+	if (!driver		||
+	    !driver->unbind)
+		return -EINVAL;
 
 	usbhsg_try_stop(priv, USBHSG_STATUS_REGISTERD);
 	gpriv->driver = NULL;
@@ -934,15 +887,8 @@ static int usbhsg_pullup(struct usb_gadget *gadget, int is_on)
 {
 	struct usbhsg_gpriv *gpriv = usbhsg_gadget_to_gpriv(gadget);
 	struct usbhs_priv *priv = usbhsg_gpriv_to_priv(gpriv);
-	unsigned long flags;
 
-	usbhs_lock(priv, flags);
-	if (is_on)
-		usbhsg_status_set(gpriv, USBHSG_STATUS_SOFT_CONNECT);
-	else
-		usbhsg_status_clr(gpriv, USBHSG_STATUS_SOFT_CONNECT);
-	usbhsg_update_pullup(priv);
-	usbhs_unlock(priv, flags);
+	usbhs_sys_function_pullup(priv, is_on);
 
 	return 0;
 }
@@ -955,8 +901,6 @@ static int usbhsg_set_selfpowered(struct usb_gadget *gadget, int is_self)
 		usbhsg_status_set(gpriv, USBHSG_STATUS_SELF_POWERED);
 	else
 		usbhsg_status_clr(gpriv, USBHSG_STATUS_SELF_POWERED);
-
-	gadget->is_selfpowered = (is_self != 0);
 
 	return 0;
 }
@@ -1054,11 +998,11 @@ int usbhs_mod_gadget_probe(struct usbhs_priv *priv)
 		/* init DCP */
 		if (usbhsg_is_dcp(uep)) {
 			gpriv->gadget.ep0 = &uep->ep;
-			usb_ep_set_maxpacket_limit(&uep->ep, 64);
+			uep->ep.maxpacket = 64;
 		}
 		/* init normal pipe */
 		else {
-			usb_ep_set_maxpacket_limit(&uep->ep, 512);
+			uep->ep.maxpacket = 512;
 			list_add_tail(&uep->ep.ep_list, &gpriv->gadget.ep_list);
 		}
 	}

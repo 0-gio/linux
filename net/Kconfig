@@ -5,8 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
-	select BPF
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -33,6 +31,12 @@ config NET_DEV_LOAD
 	  will trigger automatic module load for the network device.
 	  For desktop systems: say Y.
 
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -55,20 +59,27 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	default y
+	help
+		AVM extension
+
+		Stores the lowest-level input device in skb, because iif gets overwritten as
+		the skb travels through the networking stack
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	  AVM extension
-
-	  Stores the lowest-level input device in skb, because iif gets overwritten as
-	  the skb travels through the networking stack
 
 config INET
 	bool "TCP/IP networking"
@@ -94,65 +105,20 @@ config INET
 
 	  Short answer: say Y.
 
-config BLOG
-	bool "Enable Network Buffer Logging"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug kernel networking stack.
-
-config BLOG_IPV6
-	bool "Enable Network Buffer Logging of IPv6 packets"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of IPv6 protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug IPv6 kernel networking stack.
-
-config BLOG_MCAST
-	bool "Enable Network Buffer Logging support for Multicast packets"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of Multicast packet replication in Linux networking stack.
-
-	  Say N unless you wish to debug Multicast in networking stack.
-
-config BLOG_GRE
-	bool "Enable GRE support"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of GRE protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug GRE in networking stack.
-
-config BLOG_FEATURE
-	bool "Enable Per Packet Modification support for packet flow"
-	depends on BCM_KF_BLOG
-	---help---
-	  Enhance the flow cache to be able to modify the packets on the fly.
-
-config BLOG_L2TP
-	bool "Enable L2TP support"
-	depends on BCM_KF_BLOG
-	---help---
-	  Debug logging of L2TP protocol header information of a network packet
-	  buffer as it traverses the Linux networking stack.
-
-	  Say N unless you wish to debug l2TP in networking stack.
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
-#if defined(CONFIG_BCM_MPTCP) && defined(CONFIG_BCM_KF_MPTCP)
-source "net/mptcp/Kconfig"
-#endif
 
 endif # if INET
+
+config AVM_GENERIC_CONNTRACK
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -161,12 +127,8 @@ config NETWORK_SECMARK
 	  to nfmark, but designated for security purposes.
 	  If you are unsure how to answer this question, answer N.
 
-config NET_PTP_CLASSIFY
-	def_bool n
-
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
-	select NET_PTP_CLASSIFY
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -248,11 +210,10 @@ config NETFILTER_ADVANCED
 	  If unsure, say Y.
 
 config BRIDGE_NETFILTER
-	tristate "Bridged IP/ARP packets filtering"
-	depends on BRIDGE
-	depends on NETFILTER && INET
+	bool "Bridged IP/ARP packets filtering"
+	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default m
+	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -287,10 +248,6 @@ source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
 source "net/phonet/Kconfig"
-source "net/6lowpan/Kconfig"
-if BCM_KF_MHI
-source "net/mhi/Kconfig"
-endif
 source "net/ieee802154/Kconfig"
 source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
@@ -300,46 +257,32 @@ source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
 source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
-source "net/hsr/Kconfig"
-source "net/switchdev/Kconfig"
 
 config RPS
-	bool
-	depends on SMP && SYSFS
+	boolean
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
 
 config RFS_ACCEL
-	bool
-	depends on RPS
+	boolean
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
 config XPS
-	bool
-	depends on SMP
+	boolean
+	depends on SMP && USE_GENERIC_SMP_HELPERS
 	default y
 
-config CGROUP_NET_PRIO
-	bool "Network priority cgroup"
+config NETPRIO_CGROUP
+	tristate "Network priority cgroup"
 	depends on CGROUPS
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis.
-
-config CGROUP_NET_CLASSID
-	bool "Network classid cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use as general purpose socket classid marker that is
-	  being used in cls_cgroup and for netfilter matching.
-
-config NET_RX_BUSY_POLL
-	bool
-	default y
+	  a per-interface basis
 
 config BQL
-	bool
+	boolean
 	depends on SYSFS
 	select DQL
 	default y
@@ -355,23 +298,11 @@ config BPF_JIT
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
-config NET_FLOW_LIMIT
-	bool
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
-
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -416,6 +347,10 @@ endmenu
 
 endmenu
 
+config AVM_NET_LINK_AUDIO
+        tristate "The AVM netlink-audio driver"
+        default n
+
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -445,6 +380,16 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+config AVM_SKB_CACHE_SPLIT
+	bool "dedicated skbuff_head_cache for every softirq."
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
+	  This can help to track down "use after free" issues.
+
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"
 	depends on AVM_ENHANCED
@@ -457,6 +402,7 @@ config AVM_SK_TC_INDEX
 	Say y
 
 endif   # if NET
+
 
 # Used by archs to tell that they support BPF_JIT
 config HAVE_BPF_JIT

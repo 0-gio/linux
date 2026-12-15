@@ -10,98 +10,41 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+ 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+  
 #include <linux/kernel.h>
 #include <linux/rculist.h>
-#include <net/switchdev.h>
 
 #include "br_private.h"
 #include "br_private_stp.h"
-
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-#include <linux/bcm_log.h>
-#endif
 
 /* since time values in bpdu are in jiffies and then scaled (1/256)
  * before sending, make sure that is at least one STP tick.
  */
 #define MESSAGE_AGE_INCR	((HZ / 256) + 1)
-
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+void (*ap2apDelAllMulticastEntries_ptr) (void) = NULL;
+#endif
+#endif
 static const char *const br_port_state_names[] = {
 	[BR_STATE_DISABLED] = "disabled",
 	[BR_STATE_LISTENING] = "listening",
 	[BR_STATE_LEARNING] = "learning",
 	[BR_STATE_FORWARDING] = "forwarding",
 	[BR_STATE_BLOCKING] = "blocking",
-#if defined(CONFIG_BCM_KF_BRIDGE_STP)
-	[BR_STATE_OFF] = "STP off",
-#endif
 };
-
-#if 0 && defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-
-// leaving debug framework in, as it's useful
-#define MACADDR_FMT  "%02x%02x%02x%02x%02x%02x"
-#define MACADDR_PRMS(x)  (x)[0],(x)[1],(x)[2],(x)[3],(x)[4],(x)[5]
-
-#define BRIDGEID_FMT        "%02x%02x/" MACADDR_FMT
-#define BRIDGEID_PRMS(x)    (x).prio[0], (x).prio[1], MACADDR_PRMS(x.addr)
-
-
-#define BCMLOG_CFG_BPDU(logId, bpdu) do { \
-    BCM_LOG_DEBUG(logId, "BPDU: (%p)", bpdu); \
-    BCM_LOG_DEBUG(logId, "   topology_change:     %d ", (bpdu)->topology_change); \
-    BCM_LOG_DEBUG(logId, "   topology_change_ack: %d ", (bpdu)->topology_change_ack); \
-    BCM_LOG_DEBUG(logId, "   root :               " BRIDGEID_FMT, BRIDGEID_PRMS((bpdu)->root)); \
-    BCM_LOG_DEBUG(logId, "   root_path_cost  :    %d ", (bpdu)->root_path_cost); \
-    BCM_LOG_DEBUG(logId, "   bridge_id :          " BRIDGEID_FMT, BRIDGEID_PRMS((bpdu)->bridge_id)); \
-    BCM_LOG_DEBUG(logId, "   port_id :            %d" , (bpdu)->port_id); \
-    BCM_LOG_DEBUG(logId, "   message_age :        %d ", (bpdu)->message_age);\
-    BCM_LOG_DEBUG(logId, "   max_age :            %d ", (bpdu)->max_age);\
-    BCM_LOG_DEBUG(logId, "   hello_time :         %d ", (bpdu)->hello_time);\
-    BCM_LOG_DEBUG(logId, "   forward_delay :      %d ", (bpdu)->forward_delay);\
-} while(0)
-
-#define BCMLOG_PORT(logId, p) do { \
-    BCM_LOG_DEBUG(logId, "PORT %d: (%s)", (p)->port_id, (p)->dev->name); \
-    BCM_LOG_DEBUG(logId, "   state:               %s", br_port_state_names[(p)->state]); \
-    BCM_LOG_DEBUG(logId, "   designated_root:     " BRIDGEID_FMT, BRIDGEID_PRMS((p)->designated_root));\
-    BCM_LOG_DEBUG(logId, "   designated_bridge:   " BRIDGEID_FMT, BRIDGEID_PRMS((p)->designated_bridge));\
-    BCM_LOG_DEBUG(logId, "   designated_cost:     %d", (p)->designated_cost);\
-    BCM_LOG_DEBUG(logId, "   designated_port:     %d", (p)->designated_port);\
-    BCM_LOG_DEBUG(logId, "   path_cost:           %d", (p)->path_cost);\
-    BCM_LOG_DEBUG(logId, "   br:                  %p", (p)->br);\
-} while(0)
-
-#define BCMLOG_BR(logId, br) do { \
-    BCM_LOG_DEBUG(logId, "(br) %p (%s):", (br), (br)->dev->name);\
-    BCM_LOG_DEBUG(logId, "   bridge_id:           " BRIDGEID_FMT, BRIDGEID_PRMS((br)->bridge_id));\
-    BCM_LOG_DEBUG(logId, "   root_port:           %d", (br)->root_port);\
-    BCM_LOG_DEBUG(logId, "   root_path_cost:      %d", (br)->root_path_cost);\
-} while(0)
-
-#endif //CONFIG_BCM_KF_STP_LOOP && CONFIG_BCM_FBOND
-
 
 void br_log_state(const struct net_bridge_port *p)
 {
 	br_info(p->br, "port %u(%s) entered %s state\n",
 		(unsigned int) p->port_no, p->dev->name,
 		br_port_state_names[p->state]);
-
-#if defined(CONFIG_BCM_KF_BRIDGE_STP)
-	br_stp_notify_state_port(p);
-#endif   
-}
-
-void br_set_state(struct net_bridge_port *p, unsigned int state)
-{
-	int err;
-
-	p->state = state;
-	err = netdev_switch_port_stp_update(p->dev, state);
-	if (err && err != -EOPNOTSUPP)
-		br_warn(p->br, "error setting offload STP state on port %u(%s)\n",
-				(unsigned int) p->port_no, p->dev->name);
 }
 
 /* called under bridge lock */
@@ -175,7 +118,7 @@ static void br_root_port_block(const struct net_bridge *br,
 	br_notice(br, "port %u(%s) tried to become root port (blocked)",
 		  (unsigned int) p->port_no, p->dev->name);
 
-	br_set_state(p, BR_STATE_LISTENING);
+	p->state = BR_STATE_LISTENING;
 	br_log_state(p);
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
@@ -189,6 +132,12 @@ static void br_root_selection(struct net_bridge *br)
 	struct net_bridge_port *p;
 	u16 root_port = 0;
 
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+	if(ap2apDelAllMulticastEntries_ptr)
+		(*ap2apDelAllMulticastEntries_ptr)();
+#endif
+#endif
 	list_for_each_entry(p, &br->port_list, list) {
 		if (!br_should_become_root_port(p, root_port))
 			continue;
@@ -455,22 +404,13 @@ static void br_make_blocking(struct net_bridge_port *p)
 		    p->state == BR_STATE_LEARNING)
 			br_topology_change_detection(p->br);
 
-		br_set_state(p, BR_STATE_BLOCKING);
+		p->state = BR_STATE_BLOCKING;
 		br_log_state(p);
 		br_ifinfo_notify(RTM_NEWLINK, p);
 
 		del_timer(&p->forward_delay_timer);
 	}
 }
-
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-void br_loopback_detected(struct net_bridge_port *p) {
-    if  (p->port_no == p->br->root_port) {
-        BCM_LOG_ERROR(BCM_LOG_ID_LOG, "Loopback detected on root port %s -- making blocking\n", p->dev->name);
-        br_make_blocking(p);
-    }
-}
-#endif
 
 /* called under bridge lock */
 static void br_make_forwarding(struct net_bridge_port *p)
@@ -481,13 +421,13 @@ static void br_make_forwarding(struct net_bridge_port *p)
 		return;
 
 	if (br->stp_enabled == BR_NO_STP || br->forward_delay == 0) {
-		br_set_state(p, BR_STATE_FORWARDING);
+		p->state = BR_STATE_FORWARDING;
 		br_topology_change_detection(br);
 		del_timer(&p->forward_delay_timer);
 	} else if (br->stp_enabled == BR_KERNEL_STP)
-		br_set_state(p, BR_STATE_LISTENING);
+		p->state = BR_STATE_LISTENING;
 	else
-		br_set_state(p, BR_STATE_LEARNING);
+		p->state = BR_STATE_LEARNING;
 
 	br_multicast_enable_port(p);
 	br_log_state(p);
@@ -589,6 +529,11 @@ void br_received_tcn_bpdu(struct net_bridge_port *p)
 	}
 }
 
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
+EXPORT_SYMBOL(ap2apDelAllMulticastEntries_ptr);
+#endif
+#endif
 /* Change bridge STP parameter */
 int br_set_hello_time(struct net_bridge *br, unsigned long val)
 {
