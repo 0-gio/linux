@@ -44,11 +44,6 @@
 #include <linux/kernel.h>
 #include <linux/delay.h>
 #include <linux/sysctl.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
-#include <linux/semaphore.h>
-#else
-#include <asm/semaphore.h>
-#endif
 
 /* Project header */
 #include <ifx_types.h>
@@ -65,9 +60,14 @@
 #include "ifxmips_usif_spi_pm.h"
 #endif /* CONFIG_IFX_PMCU */
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,27)
+#include <linux/sched.h>
+#define kill_proc(p,s,v)        send_sig(s,find_task_by_vpid(p),0)
+#endif
+
 #define IFX_USIF_SPI_VER_MAJOR          1
-#define IFX_USIF_SPI_VER_MID            1
-#define IFX_USIF_SPI_VER_MINOR          8
+#define IFX_USIF_SPI_VER_MID            2
+#define IFX_USIF_SPI_VER_MINOR          1
 
 #define IFX_USIF_SPI_NAME             "ifx_usif_spi"
 
@@ -1441,33 +1441,6 @@ ifx_usif_spi_set_baudrate(struct ifx_usif_port *port, unsigned int baudrate)
     
     port->prev_baudrate = baudrate;
     return 0;
-}
-
-/**
- * \fn static inline void ifx_usif_spi_pm_enable(void)
- * \brief Clock gating on USIF module
- *
- * \return none
- * \ingroup IFX_USIF_SPI_INTERNAL 
- */
-static inline void
-ifx_usif_spi_pm_enable(void)
-{
-    /* Activate USIF SPI and AHB Slave */
-    USIF_PMU_SETUP(IFX_PMU_ENABLE);
-}
-
-/**
- * \fn static inline void ifx_usif_spi_pm_disable(void) 
- * \brief Clock gating off USIF module
- *
- * \return none
- * \ingroup IFX_USIF_SPI_INTERNAL 
- */
-static inline void
-ifx_usif_spi_pm_disable(void) 
-{
-    USIF_PMU_SETUP(IFX_PMU_DISABLE);
 }
 
 /**

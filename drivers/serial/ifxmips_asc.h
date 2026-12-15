@@ -282,8 +282,12 @@ typedef struct {                /* ifx_asc_port_priv_t */
 #  include "ifxmips_asc_ar9.h"
 #elif defined(CONFIG_VR9)
 #  include "ifxmips_asc_vr9.h"
+#elif defined(CONFIG_AR10)
+#  include "ifxmips_asc_ar10.h"
 #else
 #  error Platform is not specified!
 #endif
+
+
 
 #endif  // IFX_ASC_H

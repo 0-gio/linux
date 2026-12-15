@@ -12,7 +12,7 @@
  ****************************************************************************/
 #ifndef _IFX_ETHSW_PM_PLAT_H_
 #define _IFX_ETHSW_PM_PLAT_H_
-#include <ifx_ethsw_api.h>
+#include <switch_api/ifx_ethsw_api.h>
 
 /*********************************************/
 /* Structure and Enumeration Type Defintions */

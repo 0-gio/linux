@@ -1,556 +1,129 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.91-r1648-VID_Verw_neu-magpie_MTU_1500
-| Erzeugt mit SVN-Tagger Version 3.85.
-+----------------------------------------------------------------------+
-6360:
-  - Entferne MTU-Sonderbehandlung fuer den magpie. Die MTU ist nur fuer IP
-    relevant, doch findet ueber das magpie-Device nur Kommunikation mit dem
-    Geraet statt. Die IP-Fragmentierung ist an anderer Stelle und orientiert
-    sich nicht an dem magpie-MTU-Wert. Somit ist eine MTU von 1950 unnoetig und
-    kann an anderer Stelle zu Problemen fuehren. Sie wird nun wieder auf den
-    Wert des zugrunde liegenden Devices cpmac0 gesetzt, wo sie auf 1500 steht.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.90-r1617-VID_Verw_neu-UR8_Aenderungen_QS
-| Erzeugt mit SVN-Tagger Version 3.83.
-+----------------------------------------------------------------------+
-UR8:
-    - Fix: Nach 1.108.1.89 gab es Fehler und Abstuerze im Sendepfad
-    - Change: LAN-Tx-Haenger-Erkennung wieder vereinfacht
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.89-r1600-VID_Verw_neu-UR8_Aenderungen
-| Erzeugt mit SVN-Tagger Version 3.82.
-+----------------------------------------------------------------------+
-UR8:
-  - Fix: cpmac0: tx_queue_len = 0 wird jetzt wirklich gesetzt
-  - Change: LAN Tx-Haenger-Erkennung etwas veraendert
-  - Change: Tx-DMA-Queue-Handling veraendert
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.88-r1581-VID_Verw_neu-AVM_PA
-| Erzeugt mit SVN-Tagger Version 3.79.
-+----------------------------------------------------------------------+
-
-Fix - Ikanos/Vitesse-Fix fuer 10 MBit/s bei der 7340 aus dem Branch uebernommen.
-Fix - TL5957: 7390: keine Durchsatzanzeige im Onlinemonitor/-Zaehler/F!DSL
-                    bei Zugang via LAN.
-      Benoetigt KERNEL Tag 7.262 (2.6.28) bzw. 8.80 (2.6.32).
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.87-r1513-VID_Verw_neu-UR8_AVM_PA_Optimierung
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.32.1.14-r1523-AR9-Eth_nach_Boot_schneller_okay
 | Erzeugt mit SVN-Tagger Version 3.78.
 +----------------------------------------------------------------------+
-- UR8: Beim Paketempfang das Entfernen von VLAN-Tags erst nach dem Aufruf des
-       AVM_PA durchfuehren, um ggf. den AVM_PA die Aufgabe erledigen zu lassen.
+AR9:
+- Ports nach dem Booten schneller verfuegbar machen (keine 20s Verzoegerung mehr).
+- Rx-Delay-Korrektur fuer Gigabitphy AR8035
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.86-r1497-VID_Verw_neu-Fix_locaL_bh_enable
-| Erzeugt mit SVN-Tagger Version 3.78.
-+----------------------------------------------------------------------+
-- Wenn die wan_receive-Funktion vom kdsld registriert wird, sind die IRQs
-  abgeschaltet. local_bh_enable und local_bh_disable werden in diesem Fall weg
-  gelassen.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.85-r1486-VID_Verw_neu-Warning_beseitigt
-| Erzeugt mit SVN-Tagger Version 3.76.
-+----------------------------------------------------------------------+
-IKS: Warning beseitigt
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.84-r1480-VID_Verw_neu-AVM_PA
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.32.1.13-r1470-AR9-CtrlForceLinkUp
 | Erzeugt mit SVN-Tagger Version 3.74.
 +----------------------------------------------------------------------+
+    Force-Link-Up im MII-Port nur wenn der Phy Link-Up meldet
 
-AVM_PA: Aufruf von avm_pa_dev_vpid_snoop_transmit() fehlte.
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.32.1.12-r1467-AR9-Anpassung_K32
+| Erzeugt mit SVN-Tagger Version 3.75.
++----------------------------------------------------------------------+
+[ar9]:
+    Kompatibilitaet mit 2.6.32
 
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.83-r1429-VID_Verw_neu-eth_maxspeed
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.32.1.11-r1432-AR9-eth_maxspeed
 | Erzeugt mit SVN-Tagger Version 3.76.
 +----------------------------------------------------------------------+
-- maxspeed-Information fuer die GUI als Event hochreichen
-
-  (benoetigt mindestens Sammeltreiber 1.26.1.78)
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.82-r1416-VID_Verw_neu-AVM_PA_7340
-| Erzeugt mit SVN-Tagger Version 3.73.
-+----------------------------------------------------------------------+
-
-AVM_PA: VPID fuer eth* bei 7340 registrieren.
-
+- maxspeed ueber die Eventschnittstelle mitteilen, damit die GUI den Green
+  Eco-Mode korrekt anzeigen kann.
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.81-r1413-VID_Verw_neu-Fix_Special_Multicast
-| Erzeugt mit SVN-Tagger Version 3.74.
-+----------------------------------------------------------------------+
-- Fix: Multicast ueber Devices hinweg (im special mode) funktioniert jetzt
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.80-r1399-VID_Verw_neu-Fix_Speed_Aushandlungen
-| Erzeugt mit SVN-Tagger Version 3.73.
-+----------------------------------------------------------------------+
-Alle Gigabit-Geraete mit Ethernetbremse ("Green Eco"):
-- Fix: In vielen Konstellationen war nur Gigabit fullduplex, nicht aber
-       halfduplex moeglich
-
-PHY11G (z.B. 6320):
-- Fix: Bei Umschaltung des Powermodes (Gigabit ja/nein) konnte die Faehigkeit
-       weniger als Gigabit auszuhandeln, verloren gehen.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.79-r1387-VID_Verw_neu-Magpie_Paketpriorisierung
-| Erzeugt mit SVN-Tagger Version 3.72.
-+----------------------------------------------------------------------+
-Puma:
-    - Code zur Priorisierung des Magpie-Traffics an die CPU nach
-      Atheros-Vorschlaegen korrigiert
-
-AR8226:
-    - Switchcounter-Abfrage korrigiert
-
-Generell:
-    - AVM Packet Accelerator Support (durch #ifdef gekapselt) integriert
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.78-r1363-VID_Verw_neu-AR8226_Multicast_Fix
-| Erzeugt mit SVN-Tagger Version 3.67.
-+----------------------------------------------------------------------+
-- Fix: Weitere Unterschiede AR8216/AR8226 betrachtet und insbesondere
-       Multicasting-Support korrigiert.
-- Fix: Link-Details koennten nicht stimmen, wenn bei bestehendem Link die
-       Geschwindigkeit modifiziert wird.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.77-r1354-VID_Verw_neu-Puma_QueueMgmtFix
-| Erzeugt mit SVN-Tagger Version 3.67.
-+----------------------------------------------------------------------+
-- Fix: cpmac_puma_transfer_startstop hat auf die falsche Struktur zugegriffen,
-       um die Sendequeue anzuhalten und neu zu starten.
-       Fehler seit -r1268, also Tag 1.108.1.68 enthalten
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.76-r1351-VID_Verw_neu-AR8226_Powersettings_ohne_HWSubRevision
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Change: Auch ohne HWSubRevision funktionieren jetzt die Powersettings nach
-          dem Boot bei Produkten mit AR8226.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.75-r1342-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros_QS2
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Der AR8226 verhaelt sich natuerlich anders bei der Verwendung von Tags,
-       also auch im ATA-Mode. Jetzt sollten alle erwarteten Modi mit allen
-       Atheros-Switches funktionieren.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.74-r1338-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros_QS
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: ATA mode mit Tags funktionierte seit CPMAC-Tag 1.108.1.73 nicht korrekt.
-       Es wurden alle Tags am CPU-Port eingehend entfernt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.73-r1325-VID_Verw_neu-Fix_Tagged_ATA_fuer_Atheros
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Tagged-ATA-Mode verschluckte u.U. die voreingestellten VLAN-IDs. Das
-       betraf auch die Funktion add_port_to_wan mit VLAN.
-- Change: add_port_to_wan kann aus Hardwaregruenden nicht beim AR8216
-          funktionieren. Deshalb ist es nur fuer AR8226 und AR8316 zugelassen.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.72-r1317-VID_Verw_neu-AR8226_Fix
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: AR8226 wird nun auch ohne HWSubRevision nachtraeglich erkannt
-- Fix: Zwischen AR8216 und AR8226 sind groessere Unterschiede als anfaenglich
-       kommuniziert wurde. Dadurch funktionierte u.a. der ATA-Mode nicht mehr
-       korrekt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.71-r1311-VID_Verw_neu-SpeedInfo_AR8316_Fix
-| Erzeugt mit SVN-Tagger Version 3.66.
-+----------------------------------------------------------------------+
-- Fix: Fuer AR8316 falsche Geschwindigkeit bei Gigabit gemeldet
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.70-r1307-VID_Verw_neu-AR8x16_AddPortToWan_und_SpeedInfo
-| Erzeugt mit SVN-Tagger Version 3.64.
-+----------------------------------------------------------------------+
-- Feature: AddPortToWan for Atheros-Switches
-- Change: speed-Feld fuer ethernet-Events wird nun genutzt und kann somit alle
-          derzeitigen Ethernetgeschwindigkeiten melden
-- Change: ioctl fuer wireless extension erkennen und ohne Fehlermeldung auf der
-          Console ablehnen
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.69-r1303-VID_Verw_neu-Fix_LAN_Tx_Problemerkennung
-| Erzeugt mit SVN-Tagger Version 3.64.
-+----------------------------------------------------------------------+
-- Fix: LAN-Tx-Haenger-Erkennung funktionierte auf diesem Branch nicht korrekt.
-- Feature: Auch die virtuellen Devices (eth0, wan) koennen nun ihre Queue
-           anhalten und somit die Last in Grenzsituationen etwas reduzieren.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.68-r1268-VID_Verw_neu-6360_PD_Magpie_und_Config_Fix
-| Erzeugt mit SVN-Tagger Version 3.64.
-+----------------------------------------------------------------------+
-Betrifft 6360:
-- Fix: Waehrend der Switch-Konfiguration die Sendequeue anhalten und empfangene
-       Pakete verwerfen. (bisher kein Auftreten eines Problems bekannt)
-- Change: Solange der Magpie im Reset ist, wird auch der zugehoerige RGMII
-          deaktiviert
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.67-r1259-VID_Verw_neu-Fix_Special2Special
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.10-r1203-AR9-PHY11G_GBit_Link_Verbesserung
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-- Fix: Beim Umschalten eines Special-Modes in den naechsten konnte die
-       Plausibilitaetspruefung zu Unrecht fehlschagen.
-
-- Change: Wenn in der Produkt.init doppelte HW-Revisionen vorkommen, dann wurde
-          bisher der letzte dieser Eintraege ausgewertet. Ab jetzt wird der
-          erste genommen und jeder weitere mit einer grossen Fehlermeldung beim
-          Uebersetzen ignoriert.
-          (7270 8MB mit HWRev 122 hat regelmaessig dieses Problem)
-
-Betrifft bisher 6320:
-- PHY-11G beim Init resetten
-
-Betrifft ggf. Puma-Geraete:
-  DSDK 3.0.2.20:
-- MR#: 76816, 78456: Add LRO Capability (for evaluation)
+- Support fuer Einport-AR9-Geraete (7313)
+- Lantiq-Fixes fuer GBit: 
+  - PHY als Teil eines Multiport-Device deklarieren
+  - Automatisches Fallback auf 100 MBit/s nach drei fehlgeschlagenen
+    Autoneg.-Versuchen
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.66-r1248-VID_Verw_neu-PHY11G_Boot_Check
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.9-r1194-AR9-7322_funktioniert
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-Betrifft alle Produkte mit PHY-11G (erstmal also nur 6320)
-- PHY-11G wird nach dem Booten ueberprueft und ggf. bis zu drei mal resettet.
-  (Hintergrund: Laut Lantiq kommt der 11G manchmal nicht korrekt aus dem Reset.)
+- 7322: Beide PHYs funktionieren inkl. Green mode und Powermanagement
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.65-r1241-VID_Verw_neu-7340_Fix_nach_Porttausch2
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.8-r1191-AR9-7322_alpha
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-7340: 
-  - Fix: Versehentlich Argumente vertauscht in init_vitesse. 
-         (=> 2. Port reagierte nicht auf Link-Veraenderungen/Speed)
+- Unterstuetzung fuer AR8030 und AR8035 eingebaut
+  => 7322 funktioniert am GBit/s-Port 0. 100 MBit/s-Port 1 funktioniert noch nicht.
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.64-r1237-VID_Verw_neu-7340_Fix_nach_Porttausch
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.7-r1180-AR9-Lantiq_LAN_Tx_Fix
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-- Fix: Porttausch bei der 7340 fuehrte zur Konfiguration des jeweils falschen
-       MII. Somit stimmten die Einstellungen u.U. nicht und es gab trotz
-       bestehenden externen Links keine Datenkommunikation.
+AR9:
+- Lantiq-Fix gegen haengendes Ethernet-Tx-DMA
+- IGMP-Snooping und Multicast-fastforward fuer AR9
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.63-r1221-VID_Verw_neu-6320_Support2
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.6-r1162-AR9-7320_Fix_race_condition
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-- Fix Uebersetzungsprobleme UR8
+- Fix: dev_open des cpmac0 kehrt erst zurueck, wenn die Hardware initialisiert
+       wurde. Die race condition mit direkt danach erfolgenden Konfigurationen
+       des Switch ist damit behoben.
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.62-r1218-VID_Verw_neu-6320_Support
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.5-r1157-AR9-Fix_Makefile
 | Erzeugt mit SVN-Tagger Version 3.58.
 +----------------------------------------------------------------------+
-- 6312/6320: 10/100 MBit/s funktionieren jetzt auch
+- Fix: Fehler im Makefile verhinderte Neuuebersetzung seit 1.108.1.32.1.4
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.61-r1215-VID_Verw_neu-6320_alpha
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-- Rudimentaerer Support fuer 6312/6320
-  Nur GBit funktioniert im Kernel!
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.60-r1212-VID_Verw_neu-7390_Fix_nach_7340_Porttausch
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-- Fix: Devicenameninitialisierung war nach 7340-Porttausch kaputt. 
-       => Im ATA-Mode waren die Ethernetports nicht mehr erreichbar.
-       betraf die 7390
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.59-r1207-VID_Verw_neu-LAN_Tx_Panic_fuer_diesen_Branch
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-- Fix: Panic fuer den UR8-LAN-Tx-Haenger auf diesem Branch eingefuehrt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.58-r1200-VID_Verw_neu-Kernel_32_Fix
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-- Fix: Nach Konfiguration des ATA-Modes funktionierte das Ethernet nicht mehr.
-       (ATA wird von den Netzwerkern oft auch bei "normalen" Konfiguration
-       kurzfristig konfiguriert.)
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.57-r1186-VID_Verw_neu-AR8226_HWSubRevision
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-- Unterstuetzung AR8226 per HWSubRevision > 1 fuer 7270v3 und 7240
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.56-r1165-VID_Verw_neu-7340_Porttausch
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-7340: Ports vertauschen
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.55-r1153-VID_Verw_neu-Initcalls_korrigiert
-| Erzeugt mit SVN-Tagger Version 3.58.
-+----------------------------------------------------------------------+
-UR8-Plattformen:
-  - Fix Initcall-Levels, die seit Tag 1.108.1.54 nicht stimmten
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.54-r1146-VID_Verw_neu-MCFW_Support_Puma_Fusiv
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.4-r1142-AR9-AR9_ATA_und_PowerMgmt
 | Erzeugt mit SVN-Tagger Version 3.57.
 +----------------------------------------------------------------------+
-- Multicast-FastForward-Support fuer Puma und Fusiv eingebaut
+Entspricht dem Tag 1.108.1.32.1.2.1.1-r1139-noweb-AR9_ATA_und_PowerMgmt,
+verwendet aber kein Noweb. Also:
+
+- ATA und Powermanagement fuer AR9
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.53-r1135-VID_Verw_neu-7340_GPL_Fix
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-Benoetigt FUSIV-Tag 2.80
-
-- Fix: 7340: GPL-Aenderung bedeutete einen Fehler in set_port_speed. Jetzt ist
-             auch diese Funktion in den FUSIV-Treiber gewandert.
-  => CPMAC und FUSIV muessen gleichzeitig aktualisiert werden.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.52-r1131-VID_Verw_neu-Magpie_Fast_Forward
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.3-r1121-AR9-PHY11G_Fix
 | Erzeugt mit SVN-Tagger Version 3.57.
 +----------------------------------------------------------------------+
-- FastForward fuer Pakete vom Magpie eingebaut, um den Netzwerkstack zu umgehen
+7320:
+- Fix: PHY-11G benoetigt das Setzen eines undokumentierten Bits, um
+       Packet-Drops zu vermeiden.
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.51-r1127-VID_Verw_neu-CPMAC_FUSIV_GPL
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-- Der FUSIV-Ethernettreiber steht nicht unter der GPL. Daher alle direkten
-  Referenzen auf dessen Strukturen entfernen und Callbacks einfuehren.
-    
-  FUSIV: Dieser Treiber benoetigt mindestens die angepasste Version der
-         FUSIV-Sourcen, Tag 2.78.
-
-- Powermanagement etwas aufgeraeumt
-  => Deaktivierte Ports sind, unabhaengig vom Netzwerkkabel, nach dem Boot deaktiviert.
-     (Ausnahme: Geraete, die kein Powermanagement anbieten, z.B. AR8216)
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.50-r1114-VID_Verw_neu-32er_Kernel
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-- 7270v3: Treiber fuer den 32er-Kernel uebersetzbar
-          Achtung! NAPI-Support unvollstaendig. Treiber vermutlich noch nicht
-          maximal performant fuer diesen Kernel.
-- 6360: Magpie im Switch priorisieren
-- Alle: cpmacconfig wird nun im Kernel mit uebersetzt.
-- Fix (AR-Switches): MAC-Adressen werden aus der MAC-Verwaltung nicht
-                     automatisch entfernt, wenn sie noch in der MAC-Tabelle des
-                     Switch sind.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.49-r1102-VID_Verw_neu-7390
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-
-7390: Workaround fuer TL5646, Dauerreboot nach FW-Update.
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.48-r1099-VID_Verw_neu-AR8XX6OPT
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-
-Komplett neue Implementation der Portresolution fuer AR8XX6 Switches.
-=> Stabilitaet und Performance erhoeht, keine SKB-Leichen mehr. 
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.47-r1094-VID_Verw_neu-6360LOOPFIX
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-
-TL5561: 6360: nach initialer Passworteingabe Box nicht mehr bedienbar. (Hier: Endlosschleife in cpphy_switch_device_vlan_change_notify())
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.46-r1091-VID_Verw_neu-PowerPendingFix7390
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-    Nur für 7390: Power Managment Fix mit Hilfe von pending Variablen
-                  (alle anderen Architekturen noch ungetestet)
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.45-r1088-VID_Verw_neu-IOCTLFIX
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-
-- ioctl-fix: Zumindesten auf 6360 und 7390 wurden die CPMAC-ioctl's nicht
-  mehr an den CPMAC-Treiber weitergeleitet.
-  => Der Switch wurde nicht konfiguriert.
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.44-r1085-VID_Verw_neu-PP_VPID
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-
-6360: ETH-Devices dem Paketprocessor bekannt machen, damit eine VPID angelegt
-      wird. Benötigt passenden TAG bei KERNEL und NETWORK_SOURCE.
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.43-r1082-VID_Verw_neu-Tantos_Support_komplett
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-- Support fuer den Tantos
-- ADM6996L-Support entfernt
-- Klocwork-Warnungen beruecksichtigt
-- -Wno-unused-parameter nicht mehr notwendig, da ich die Warnungen in Kernel
-  und FUSIV beseitigt habe.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.42-r1074-VID_Verw_neu-IKANOS_SDK_6_0
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.2-r1071-AR9-Fix_7320_Port2_Status
 | Erzeugt mit SVN-Tagger Version 3.56.
 +----------------------------------------------------------------------+
-
-IKANOS mit SDK 6.0.
-
+- Fix: 7320: Aequivalent zur 7340 den Portstatus der zweiten Ports korrekt melden
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.41-r1068-VID_Verw_neu-7340_Fix_Linkstatus
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.32.1.1-r1030-AR9-AR9_funktioniert
 | Erzeugt mit SVN-Tagger Version 3.56.
 +----------------------------------------------------------------------+
-- Fix: Linkstatusmeldung fuer zweiten 7340-Port korrigiert
+Erste Version fuer den AR9:
+  - 10, 100, 1000 MBit/s werden automatisch erkannt/eingestellt
+  - Switch ist nicht als solcher konfigurierbar
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.40-r1065-VID_Verw_neu-TL5192
+| BRANCH: svn://EmbeddedVM/home/SVN/drivers/cpmac/branches/1.108.1.32.1-AR9
 | Erzeugt mit SVN-Tagger Version 3.56.
 +----------------------------------------------------------------------+
-
-6360: Bugfix: TL5192: Liste der Netzwerkgeraete fehlerhaft.
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.39-r1062-VID_Verw_neu-VID_Aenderung_Callback
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Callback-Schnittstelle eingefuehrt, die Aenderungen der Default-VID fuer
-  Devices mitteilt.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.38-r1059-VID_Verw_neu-7340_Fix
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Fix: 7340 bootet und laeuft wieder korrekt
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.37-r1054-VID_Verw_neu-Ethernetbremse2
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Fix der Ethernetbremse. Bei der Anpassung der 7340 fehlte nun ein #include.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.36-r1044-VID_Verw_neu-AR8226_CPU_Port_Enabled
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Kleiner Unterschied des AR8226 zu den anderen: CPU-Port enabled-Bit notwendig
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.35-r1039-VID_Verw_neu-PowerMgmt_Fix
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Change: Ethernet-Bremse nur fuer AR8316 implementiert, also auch nur dort
-          aufrufen.
-    
-- Fix: Portpowermanagement fuer beim Booten deaktivierte Ports fehlerhaft:
-       - werden als verbunden angegeben
-       - lassen sich nicht ohne Reboot reaktivieren
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.34-r1036-VID_Verw_neu-Ethernet_Drossel
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-- Eth-Geschwindigkeit auf Zuruf drosseln, um Strom zu sparen (Kein GBit an den gewuenschten Ports)
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.33-r1033-VID_Verw_neu-PPFIX
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-
-6360: Packetprocessor wird fuer Upstream-Pakete wieder benutzt.
-
+Branch fuer den AR9
 
 
 +----------------------------------------------------------------------+

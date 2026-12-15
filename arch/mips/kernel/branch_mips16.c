@@ -23,9 +23,11 @@
 int __compute_return_epc_mips16(struct pt_regs *regs)
 {
 	union mips16_instruction insn, next_insn;
-    short offset, rx;
 	long epc;
+#ifdef __BIG_ENDIAN
+    short offset, rx;
     unsigned int test = 0;
+#endif
 
 	/*--- unsigned int bit, fcr31, dspcontrol; ---*/
 

@@ -153,6 +153,8 @@ typedef struct {
 #include "ifxmips_sflash_ar9.h"
 #elif defined(CONFIG_VR9)
 #include "ifxmips_sflash_vr9.h"
+#elif defined(CONFIG_AR10)
+#include "ifxmips_sflash_ar10.h"
 #else
 #error "Platform not specified!"
 #endif

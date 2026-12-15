@@ -1,4 +1,4 @@
-cmd_scripts/mod/sumversion.o := gcc -Wp,-MD,scripts/mod/.sumversion.o.d -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer      -c -o scripts/mod/sumversion.o scripts/mod/sumversion.c
+cmd_scripts/mod/sumversion.o := gcc -Wp,-MD,scripts/mod/.sumversion.o.d -Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer     -c -o scripts/mod/sumversion.o scripts/mod/sumversion.c
 
 deps_scripts/mod/sumversion.o := \
   scripts/mod/sumversion.c \

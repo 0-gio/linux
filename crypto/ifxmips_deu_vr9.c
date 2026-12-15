@@ -45,8 +45,8 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <asm/io.h> //dma_cache_inv
-#include <ifx_dma_core.h>
-#include <ifx_regs.h>
+#include <asm/ifx/ifx_dma_core.h>
+#include <asm/ifx/ifx_regs.h>
 
 #include "ifxmips_deu_dma.h"
 #include "ifxmips_deu_vr9.h"
@@ -55,6 +55,7 @@
 void aes_chip_init (void);
 void des_chip_init (void);
 int deu_dma_init (void);
+void deu_dma_priv_init(void);
 u32 endian_swap(u32 input);
 u32* memory_alignment(const u8 *arg, u32 *buff_alloc, int in_out, int nbytes);
 void aes_dma_memory_copy(u32 *outcopy, u32 *out_dma, u8 *out_arg, int nbytes);
@@ -77,8 +78,20 @@ u8 *g_dma_page_ptr = NULL;
 u8 *g_dma_block = NULL;
 u8 *g_dma_block2 = NULL;
 
+deu_drv_priv_t deu_dma_priv;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
+
+void deu_dma_priv_init(void)
+{
+    DEU_WAKELIST_INIT(deu_dma_priv.deu_thread_wait);
+    deu_dma_priv.deu_event_flags = 0;
+    deu_dma_priv.des_event_flags = 0;
+    deu_dma_priv.aes_event_flags = 0;
+    deu_dma_priv.event_src = 0;
+    deu_dma_priv.deu_rx_buf = NULL;
+    deu_dma_priv.deu_rx_len = 0;
+}
 
 /*! \fn int deu_dma_init (void)
  *  \ingroup BOARD_SPECIFIC_FUNCTIONS
@@ -97,12 +110,14 @@ int deu_dma_init (void)
     struct dma_device_info *deu_dma_device_ptr;
 
     // get one free page and share between g_dma_block and g_dma_block2
-    printk("PAGE_SIZE = %ld\n", PAGE_SIZE);
+    printk("DMA Referenced PAGE_SIZE = %ld\n", PAGE_SIZE);
     g_dma_page_ptr = (u8 *)__get_free_page(GFP_KERNEL); // need 16-byte alignment memory block
     g_dma_block = g_dma_page_ptr; // need 16-byte alignment memory block
     g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); // need 16-byte alignment memory block
-   
-    //deu_dma_priv_init();
+
+#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE   
+    deu_dma_priv_init();
+#endif
 
     deu_dma_device_ptr = dma_device_reserve ("DEU");
     if (!deu_dma_device_ptr) {
@@ -112,7 +127,7 @@ int deu_dma_init (void)
     ifx_deu[0].dma_device = deu_dma_device_ptr;
 
     dma_device = deu_dma_device_ptr;
-    //dma_device->priv = &deu_dma_priv;
+    dma_device->priv = &deu_dma_priv;
     dma_device->buffer_alloc = &deu_dma_buffer_alloc;
     dma_device->buffer_free = &deu_dma_buffer_free;
     dma_device->intr_handler = &deu_dma_intr_handler;
@@ -131,13 +146,11 @@ int deu_dma_init (void)
         dma_device->rx_chan[i]->desc_len = 1;
         dma_device->rx_chan[i]->control = IFX_DMA_CH_ON;
         dma_device->rx_chan[i]->byte_offset = 0;
-       // dma_device->rx_chan[i]->chan_poll_enable = 1;      
     }
 
     for (i = 0; i < dma_device->max_tx_chan_num; i++) {
         dma_device->tx_chan[i]->control = IFX_DMA_CH_ON;
         dma_device->tx_chan[i]->desc_len = 1;
-       // dma_device->tx_chan[i]->chan_poll_enable = 1;        
     }
 
     dma_device->current_tx_chan = 0;
@@ -147,6 +160,9 @@ int deu_dma_init (void)
 
     for (i = 0; i < dma_device->max_rx_chan_num; i++) {
         (dma_device->rx_chan[i])->open (dma_device->rx_chan[i]);
+#if defined(CONFIG_CRYPTO_DEV_POLL_DMA)
+        (dma_device->rx_chan[i])->disable_irq(dma_device->rx_chan[i]);
+#endif
     }
 
     dma->controlr.BS = 0;

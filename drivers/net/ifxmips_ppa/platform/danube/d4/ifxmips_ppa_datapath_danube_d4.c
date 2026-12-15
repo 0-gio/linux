@@ -86,13 +86,13 @@
 /*
  *  Chip Specific Head File
  */
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_regs.h>
-#include <asm/ifx/common_routines.h>
-#include <asm/ifx/ifx_pmu.h>
-#include <asm/ifx/ifx_rcu.h>
-#include <asm/ifx/ifx_gpio.h>
-#include <asm/ifx/ifx_dma_core.h>
+#include <ifx_types.h>
+#include <ifx_regs.h>
+#include <common_routines.h>
+#include <ifx_pmu.h>
+#include <ifx_rcu.h>
+#include <ifx_gpio.h>
+#include <ifx_dma_core.h>
 #include <net/ifx_ppa_stack_al.h>
 #include <net/ifx_ppa_api_directpath.h>
 #include "../../ifx_ppa_datapath.h"
@@ -1103,6 +1103,10 @@ struct eth_priv_data {
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
     int                             fc_bit;                 /*  net wakeup callback                     */
 #endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+    unsigned char                   dev_addr[MAX_ADDR_LEN];
+#endif
 };
 
 
@@ -1116,7 +1120,7 @@ struct eth_priv_data {
 /*
  *  Network Operations
  */
-static int eth_init(struct net_device *);
+static void eth_init(struct net_device *);
 static struct net_device_stats *eth_get_stats(struct net_device *);
 static int eth_open(struct net_device *);
 static int eth_stop(struct net_device *);
@@ -1356,18 +1360,33 @@ static struct dma_device_info  *g_dma_device = NULL;
 //static struct sk_buff          *dma_ch2_skb_pointers[DMA_TX_CH2_DESC_NUM];
 //static u32                      dma_ch2_tx_not_run;
 
-static struct eth_priv_data g_eth_priv_data[2];
+//static struct eth_priv_data g_eth_priv_data[2];
 
-static struct net_device g_eth_net_dev[2] = {
+static struct net_device *g_eth_net_dev[2] = {0};
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+static struct net_device_ops eth_netdev_ops[2] = {
     {
-        name:   "eth0",
-        init:   eth_init,
+    .ndo_open                   = eth_open,
+    .ndo_stop                   = eth_stop,
+    .ndo_set_mac_address        = eth_set_mac_address,
+    .ndo_do_ioctl               = eth_ioctl,
+    .ndo_tx_timeout             = eth0_tx_timeout,
+    .ndo_get_stats              = eth_get_stats,
+    .ndo_start_xmit             = eth0_hard_start_xmit,
     },
     {
-        name:   "eth1",
-        init:   eth_init,
-    }
+    .ndo_open                   = eth_open,
+    .ndo_stop                   = eth_stop,
+    .ndo_set_mac_address        = eth_set_mac_address,
+    .ndo_do_ioctl               = eth_ioctl,
+    .ndo_tx_timeout             = eth1_tx_timeout,
+    .ndo_get_stats              = eth_get_stats,
+    .ndo_start_xmit             = eth1_hard_start_xmit,
+    },
 };
+#endif
+
 
 static int g_eth_prio_queue_map[2][8];
 
@@ -1408,26 +1427,32 @@ struct ppe_directpath_data g_ppe_directpath_data[5];
  * ####################################
  */
 
-static int eth_init(struct net_device *dev)
+static void eth_init(struct net_device *dev)
 {
-    int port;
+    int port = -1;
     u8 *ethaddr;
     u32 val;
     int i;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+    struct eth_priv_data *priv = netdev_priv(dev);
+#endif
 
-    if ( dev == g_eth_net_dev )
+    for(i = 0; i < NUM_ENTITY(g_eth_net_dev); i ++)
     {
-        port = 0;
-        ethaddr = MY_ETH0_ADDR;
+        if(!g_eth_net_dev[i]){
+            port = i;
+            ethaddr = i ? MY_ETH1_ADDR : MY_ETH0_ADDR;
+            break;
+        }
     }
-    else
-    {
-        port = 1;
-        ethaddr = MY_ETH1_ADDR;
+    if(port < 0){
+        printk("All eth netdevice slot are occupied\n");
+        return;
     }
 
     ether_setup(dev);   /*  assign some members */
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     /*  hook network operations */
     dev->get_stats       = eth_get_stats;
     dev->open            = eth_open;
@@ -1438,10 +1463,13 @@ static int eth_init(struct net_device *dev)
 //    dev->change_mtu      = eth_change_mtu;
     dev->tx_timeout      = port ? eth1_tx_timeout : eth0_tx_timeout;
     dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
-    dev->priv            = g_eth_priv_data + port;
 
     SET_MODULE_OWNER(dev);
-
+#else
+    dev->watchdog_timeo = ETH_WATCHDOG_TIMEOUT;
+    dev->netdev_ops = &eth_netdev_ops[port];
+    dev->dev_addr = priv->dev_addr;
+#endif
     /*  read MAC address from the MAC table and put them into device    */
     val = 0;
     for ( i = 0; i < 6; i++ )
@@ -1462,41 +1490,42 @@ static int eth_init(struct net_device *dev)
             dev->dev_addr[i] = ethaddr[i];
     }
 
-    return 0;   //  Qi Ming set 1 here in Switch driver
+    return ;   //  Qi Ming set 1 here in Switch driver
 }
 
 static struct net_device_stats *eth_get_stats(struct net_device *dev)
 {
     int port;
+    struct eth_priv_data *priv = netdev_priv(dev);
 
     port = get_eth_port(dev);
 
-    g_eth_priv_data[port].enets_igerr  += *ENETS_IGERR(port);
-    g_eth_priv_data[port].enets_igdrop += *ENETS_IGDROP(port);
-    g_eth_priv_data[port].enetf_egcol  += *ENETF_EGCOL(port);
-    g_eth_priv_data[port].enetf_egdrop += *ENETF_EGDROP(port);
+    priv->enets_igerr  += *ENETS_IGERR(port);
+    priv->enets_igdrop += *ENETS_IGDROP(port);
+    priv->enetf_egcol  += *ENETF_EGCOL(port);
+    priv->enetf_egdrop += *ENETF_EGDROP(port);
 
-    g_eth_priv_data[port].stats.rx_packets = g_eth_priv_data[port].rx_packets
+    priv->stats.rx_packets = priv->rx_packets
                                              + ITF_MIB_TBL(port)->ig_fast_rt_uni_udp_pkts
                                              + ITF_MIB_TBL(port)->ig_fast_rt_uni_tcp_pkts
                                              + ITF_MIB_TBL(port)->ig_fast_rt_mul_pkts
                                              + ITF_MIB_TBL(port)->ig_fast_brg_uni_pkts
                                              + ITF_MIB_TBL(port)->ig_fast_brg_mul_pkts;
-    g_eth_priv_data[port].stats.rx_bytes   = g_eth_priv_data[port].rx_bytes
+    priv->stats.rx_bytes   = priv->rx_bytes
                                              + ITF_MIB_TBL(port)->ig_fast_brg_bytes
                                              + ITF_MIB_TBL(port)->ig_fast_rt_bytes;
-    g_eth_priv_data[port].stats.rx_errors  = g_eth_priv_data[port].rx_errors
-                                             + g_eth_priv_data[port].enets_igerr;
-    g_eth_priv_data[port].stats.rx_dropped = g_eth_priv_data[port].rx_dropped
-                                             + g_eth_priv_data[port].enets_igdrop
+    priv->stats.rx_errors  = priv->rx_errors
+                                             + priv->enets_igerr;
+    priv->stats.rx_dropped = priv->rx_dropped
+                                             + priv->enets_igdrop
                                              + ITF_MIB_TBL(port)->ig_drop_pkts;
 
-    g_eth_priv_data[port].stats.tx_packets = g_eth_priv_data[port].tx_packets + ITF_MIB_TBL(port)->eg_fast_pkts;
-    g_eth_priv_data[port].stats.tx_bytes   = g_eth_priv_data[port].tx_bytes + ITF_MIB_TBL(port)->eg_fast_bytes;
-    g_eth_priv_data[port].stats.tx_errors  = g_eth_priv_data[port].tx_errors  + g_eth_priv_data[port].enetf_egcol;
-    g_eth_priv_data[port].stats.tx_dropped = g_eth_priv_data[port].tx_dropped + g_eth_priv_data[port].enetf_egdrop;
+    priv->stats.tx_packets = priv->tx_packets + ITF_MIB_TBL(port)->eg_fast_pkts;
+    priv->stats.tx_bytes   = priv->tx_bytes + ITF_MIB_TBL(port)->eg_fast_bytes;
+    priv->stats.tx_errors  = priv->tx_errors  + priv->enetf_egcol;
+    priv->stats.tx_dropped = priv->tx_dropped + priv->enetf_egdrop;
 
-    return &g_eth_priv_data[port].stats;
+    return &priv->stats;
 }
 
 static int eth_open(struct net_device *dev)
@@ -1528,7 +1557,8 @@ static int eth_open(struct net_device *dev)
 static int eth_stop(struct net_device *dev)
 {
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
-    int port;
+//    int port;
+    struct eth_priv_data *priv = netdev_priv(dev);
 #endif
 
     turn_off_dma_rx(get_eth_port(dev));
@@ -1536,9 +1566,9 @@ static int eth_stop(struct net_device *dev)
     netif_stop_queue(dev);
 
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
-    port = get_eth_port(dev);
-    if ( g_eth_priv_data[port].fc_bit )
-        netdev_unregister_fc(g_eth_priv_data[port].fc_bit);
+//    port = get_eth_port(dev);
+    if ( priv->fc_bit )
+        netdev_unregister_fc(priv->fc_bit);
 #endif
 
     MOD_DEC_USE_COUNT;
@@ -1687,10 +1717,10 @@ static int eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 static void eth0_tx_timeout(struct net_device *dev)
 {
     int i;
-
+    struct eth_priv_data *priv = netdev_priv(dev);
     //TODO:must restart the TX channels
 
-    g_eth_priv_data[0].tx_errors++;
+    priv->tx_errors++;
 
     for ( i = 0; i < g_dma_device->max_tx_chan_num; i++ )
     {
@@ -1707,9 +1737,9 @@ static void eth0_tx_timeout(struct net_device *dev)
 
 static void eth1_tx_timeout(struct net_device *dev)
 {
-    u32 sys_flag;
+    unsigned long sys_flag;
 
-    ASSERT(dev == g_eth_net_dev + 1, "dev != &g_eth_net_dev[1]");
+    ASSERT(dev == g_eth_net_dev[1], "dev != &g_eth_net_dev[1]");
 
     //  must restart TX channel (pending)
 
@@ -1727,7 +1757,7 @@ static void eth1_tx_timeout(struct net_device *dev)
 
 static INLINE int get_eth_port(struct net_device *dev)
 {
-    return dev == g_eth_net_dev ? 0 : 1;
+    return dev == g_eth_net_dev[0] ? 0 : 1;
 }
 
 /*
@@ -1768,6 +1798,7 @@ static INLINE int eth1_alloc_tx_desc(int ch, int *f_full)
 static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 {
     int len;
+    struct eth_priv_data *priv;
 
     len = skb->len < MIN_TX_PACKET_LENGTH ? MIN_TX_PACKET_LENGTH : skb->len;
 
@@ -1775,10 +1806,11 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 
     dump_skb(skb, DUMP_SKB_LEN, "eth0_xmit", ch, 1);
 
-    g_eth_net_dev[0].trans_start = jiffies;
+    g_eth_net_dev[0]->trans_start = jiffies;
+    priv = netdev_priv(g_eth_net_dev[0]);
 
-    g_eth_priv_data[0].tx_packets++;
-    g_eth_priv_data[0].tx_bytes += len;
+    priv->tx_packets++;
+    priv->tx_bytes += len;
 
     if ( dma_device_write(g_dma_device,
                           skb->data,
@@ -1787,8 +1819,8 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
          != len )
     {
         dev_kfree_skb_any(skb);
-        g_eth_priv_data[0].tx_errors++;
-        g_eth_priv_data[0].tx_dropped++;
+        priv->tx_errors++;
+        priv->tx_dropped++;
     }
 
     return 0;
@@ -1796,18 +1828,19 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 
 static INLINE int eth1_xmit(struct sk_buff *skb, int ch)
 {
-    u32 sys_flag;
+    unsigned long sys_flag;
     int f_full;
     int desc_pos;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
     u32 byteoff;
+    struct eth_priv_data *priv;
 
-    g_eth_net_dev[1].trans_start = jiffies;
-
-    g_eth_priv_data[1].tx_packets++;
-    g_eth_priv_data[1].tx_bytes += skb->len;
+    g_eth_net_dev[1]->trans_start = jiffies;
+    priv = netdev_priv(g_eth_net_dev[1]);
+    priv->tx_packets++;
+    priv->tx_bytes += skb->len;
 
     //  allocate descriptor
     local_irq_save(sys_flag);
@@ -1815,7 +1848,7 @@ static INLINE int eth1_xmit(struct sk_buff *skb, int ch)
     if ( f_full )
     {
         *MBOX_IGU1_ISRC = WAN_TX_SIG;
-        netif_stop_queue(g_eth_net_dev + 1);
+        netif_stop_queue(g_eth_net_dev[1]);
         g_mailbox_signal_mask |= WAN_TX_SIG;
         *MBOX_IGU1_IER = g_mailbox_signal_mask;
     }
@@ -1886,7 +1919,7 @@ static INLINE int eth1_xmit(struct sk_buff *skb, int ch)
     return 0;
 
 ETH1_XMIT_FAIL:
-    g_eth_priv_data[1].tx_dropped++;
+    priv->tx_dropped++;
     dev_kfree_skb_any(skb);
     return 0;
 }
@@ -1894,8 +1927,9 @@ ETH1_XMIT_FAIL:
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
 static void eth_xon(struct net_device *dev)
 {
-    clear_bit(g_eth_priv_data[get_eth_port(dev)].fc_bit, &netdev_fc_xoff);
-    if ( netif_running(&g_eth_net_dev[0]) || netif_running(&g_eth_net_dev[1]) )
+    struct eth_priv_data *priv = netdev_priv(dev);
+    clear_bit(priv->.fc_bit, &netdev_fc_xoff);
+    if ( netif_running(g_eth_net_dev[0]) || netif_running(g_eth_net_dev[1]) )
     {
         if ( g_dma_device->rx_chan[0]->control == IFX_DMA_CH_ON )
                 g_dma_device->rx_chan[0]->open(g_dma_device->rx_chan[0]);
@@ -2166,7 +2200,7 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
         g_mailbox_signal_mask &= ~WAN_TX_SIG;
         *MBOX_IGU1_IER = g_mailbox_signal_mask;
 
-        netif_wake_queue(&g_eth_net_dev[1]);
+        netif_wake_queue(g_eth_net_dev[1]);
     }
 
     return IRQ_HANDLED;
@@ -2248,7 +2282,7 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
         break;
     case TX_BUF_FULL_INT:
         dbg("eth0 TX buffer full!");
-        netif_stop_queue(&g_eth_net_dev[0]);
+        netif_stop_queue(g_eth_net_dev[0]);
         for( i = 0; i < g_dma_device->max_tx_chan_num; i++ )
         {
             if ( i == 2 )
@@ -2267,7 +2301,7 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
 
             g_dma_device->tx_chan[i]->disable_irq(g_dma_device->tx_chan[i]);
         }
-        netif_wake_queue(&g_eth_net_dev[0]);
+        netif_wake_queue(g_eth_net_dev[0]);
         break;
     default:
         dbg("unkown DMA interrupt event - %d", status);
@@ -2284,6 +2318,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     struct flag_header *header;
     u32 header_val;
     u32 off;
+    struct eth_priv_data *priv = NULL;
 
     len = dma_device_read(dma_dev, &buf, (void **)&skb);
     if ( !skb )
@@ -2331,8 +2366,8 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
         else
         {
             //  fill MAC info into skb, in case the driver hooked to direct path need such info
-            skb->dev = &g_eth_net_dev[0];
-            skb->protocol = eth_type_trans(skb, &g_eth_net_dev[0]);
+            skb->dev = g_eth_net_dev[0];
+            skb->protocol = eth_type_trans(skb, g_eth_net_dev[0]);
             skb_push(skb, ETH_HLEN);
 
             for ( off = 27; off < 29; off++ )
@@ -2360,29 +2395,30 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     {
     case 0: //  MII0
     case 1: //  MII1
-        if ( netif_running(&g_eth_net_dev[off]) )
+        priv = netdev_priv(g_eth_net_dev[off]);
+        if ( netif_running(g_eth_net_dev[off]) )
         {
-            skb->dev = &g_eth_net_dev[off];
-            skb->protocol = eth_type_trans(skb, &g_eth_net_dev[off]);
+            skb->dev = g_eth_net_dev[off];
+            skb->protocol = eth_type_trans(skb, g_eth_net_dev[off]);
 
             if ( netif_rx(skb) == NET_RX_DROP )
             {
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
-                if ( g_eth_priv_data[off].fc_bit && !test_and_set_bit(g_eth_priv_data[off].fc_bit, &netdev_fc_xoff) )
+                if ( priv->fc_bit && !test_and_set_bit(priv->fc_bit, &netdev_fc_xoff) )
                     g_dma_device->rx_chan[0]->close(g_dma_device->rx_chan[0]);
 #endif
-                g_eth_priv_data[off].rx_dropped++;
+                priv->rx_dropped++;
             }
             else
             {
-                g_eth_priv_data[off].rx_packets++;
-                g_eth_priv_data[off].rx_bytes += skb->len;
+                priv->rx_packets++;
+                priv->rx_bytes += skb->len;
             }
 
             return 0;
         }
         else
-            g_eth_priv_data[off].rx_dropped++;
+            priv->rx_dropped++;
         break;
     default:    //  other interface receive
         if ( (g_ppe_directpath_data[off - 3].flags & PPE_DIRECTPATH_DATA_RX_ENABLE) )
@@ -2806,7 +2842,7 @@ static INLINE int init_local_variables(void)
     else if ( ethwan == 2 )
         g_eth_wan_mode = 0;
 
-    memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
+//    memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
 
     i = 0;
     {
@@ -3533,19 +3569,21 @@ static int proc_read_mib(char *page, char **start, off_t off, int count, int *eo
 {
     int len = 0;
     int i;
+    struct eth_priv_data *priv;
 
     MOD_INC_USE_COUNT;
 
     for ( i = 0; i < 2; i++ )
     {
-        eth_get_stats(g_eth_net_dev + i);
+        eth_get_stats(g_eth_net_dev[i]);
+        priv = netdev_priv(g_eth_net_dev[i]);
 
         len += sprintf(page + off + len,         "Port %d\n", i);
         len += sprintf(page + off + len,         "  Hardware\n");
-        len += sprintf(page + off + len,         "    enets_igerr:  %u\n", g_eth_priv_data[i].enets_igerr);
-        len += sprintf(page + off + len,         "    enets_igdrop: %u\n", g_eth_priv_data[i].enets_igdrop);
-        len += sprintf(page + off + len,         "    enetf_egcol:  %u\n", g_eth_priv_data[i].enetf_egcol);
-        len += sprintf(page + off + len,         "    enetf_egdrop: %u\n", g_eth_priv_data[i].enetf_egdrop);
+        len += sprintf(page + off + len,         "    enets_igerr:  %u\n", priv->enets_igerr);
+        len += sprintf(page + off + len,         "    enets_igdrop: %u\n", priv->enets_igdrop);
+        len += sprintf(page + off + len,         "    enetf_egcol:  %u\n", priv->enetf_egcol);
+        len += sprintf(page + off + len,         "    enetf_egdrop: %u\n", priv->enetf_egdrop);
         len += sprintf(page + off + len,         "  Firmware\n");
         len += sprintf(page + off + len,         "    ig_fast_brg_uni_pkts:    %lu\n", ITF_MIB_TBL(i)->ig_fast_brg_uni_pkts);
         len += sprintf(page + off + len,         "    ig_fast_brg_mul_pkts:    %lu\n", ITF_MIB_TBL(i)->ig_fast_brg_mul_pkts);
@@ -3562,23 +3600,23 @@ static int proc_read_mib(char *page, char **start, off_t off, int count, int *eo
         len += sprintf(page + off + len,         "    eg_fast_pkts:            %lu\n", ITF_MIB_TBL(i)->eg_fast_pkts);
         len += sprintf(page + off + len,         "    eg_fast_bytes:           %lu\n", ITF_MIB_TBL(i)->eg_fast_bytes);
         len += sprintf(page + off + len,         "  Driver\n");
-        len += sprintf(page + off + len,         "    rx_packets: %u\n", g_eth_priv_data[i].rx_packets);
-        len += sprintf(page + off + len,         "    rx_bytes:   %u\n", g_eth_priv_data[i].rx_bytes);
-        len += sprintf(page + off + len,         "    rx_errors:  %u\n", g_eth_priv_data[i].rx_errors);
-        len += sprintf(page + off + len,         "    rx_dropped: %u\n", g_eth_priv_data[i].rx_dropped);
-        len += sprintf(page + off + len,         "    tx_packets: %u\n", g_eth_priv_data[i].tx_packets);
-        len += sprintf(page + off + len,         "    tx_bytes:   %u\n", g_eth_priv_data[i].tx_bytes);
-        len += sprintf(page + off + len,         "    tx_errors:  %u\n", g_eth_priv_data[i].tx_errors);
-        len += sprintf(page + off + len,         "    tx_dropped: %u\n", g_eth_priv_data[i].tx_dropped);
+        len += sprintf(page + off + len,         "    rx_packets: %u\n", priv->rx_packets);
+        len += sprintf(page + off + len,         "    rx_bytes:   %u\n", priv->rx_bytes);
+        len += sprintf(page + off + len,         "    rx_errors:  %u\n", priv->rx_errors);
+        len += sprintf(page + off + len,         "    rx_dropped: %u\n", priv->rx_dropped);
+        len += sprintf(page + off + len,         "    tx_packets: %u\n", priv->tx_packets);
+        len += sprintf(page + off + len,         "    tx_bytes:   %u\n", priv->tx_bytes);
+        len += sprintf(page + off + len,         "    tx_errors:  %u\n", priv->tx_errors);
+        len += sprintf(page + off + len,         "    tx_dropped: %u\n", priv->tx_dropped);
         len += sprintf(page + off + len,         "  Total\n");
-        len += sprintf(page + off + len,         "    rx_packets: %lu\n", g_eth_priv_data[i].stats.rx_packets);
-        len += sprintf(page + off + len,         "    rx_bytes:   %lu\n", g_eth_priv_data[i].stats.rx_bytes);
-        len += sprintf(page + off + len,         "    rx_errors:  %lu\n", g_eth_priv_data[i].stats.rx_errors);
-        len += sprintf(page + off + len,         "    rx_dropped: %lu\n", g_eth_priv_data[i].stats.rx_dropped);
-        len += sprintf(page + off + len,         "    tx_packets: %lu\n", g_eth_priv_data[i].stats.tx_packets);
-        len += sprintf(page + off + len,         "    tx_bytes:   %lu\n", g_eth_priv_data[i].stats.tx_bytes);
-        len += sprintf(page + off + len,         "    tx_errors:  %lu\n", g_eth_priv_data[i].stats.tx_errors);
-        len += sprintf(page + off + len,         "    tx_dropped: %lu\n", g_eth_priv_data[i].stats.tx_dropped);
+        len += sprintf(page + off + len,         "    rx_packets: %lu\n", priv->stats.rx_packets);
+        len += sprintf(page + off + len,         "    rx_bytes:   %lu\n", priv->stats.rx_bytes);
+        len += sprintf(page + off + len,         "    rx_errors:  %lu\n", priv->stats.rx_errors);
+        len += sprintf(page + off + len,         "    rx_dropped: %lu\n", priv->stats.rx_dropped);
+        len += sprintf(page + off + len,         "    tx_packets: %lu\n", priv->stats.tx_packets);
+        len += sprintf(page + off + len,         "    tx_bytes:   %lu\n", priv->stats.tx_bytes);
+        len += sprintf(page + off + len,         "    tx_errors:  %lu\n", priv->stats.tx_errors);
+        len += sprintf(page + off + len,         "    tx_dropped: %lu\n", priv->stats.tx_dropped);
     }
 
 #if 0
@@ -3628,6 +3666,7 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
     char *p;
     int len, rlen;
     u32 eth_clear;
+    struct eth_priv_data *priv = NULL;
 
     MOD_INC_USE_COUNT;
 
@@ -3656,14 +3695,16 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
 
     if ( (eth_clear & 1) )
     {
-        eth_get_stats(g_eth_net_dev);
-        memset(g_eth_priv_data, 0, (u32)&g_eth_priv_data->tx_dropped - (u32)g_eth_priv_data + sizeof(u32));
+        eth_get_stats(g_eth_net_dev[0]);
+        priv = netdev_priv(g_eth_net_dev[0]);
+        memset(priv, 0, (u32)&priv->tx_dropped - (u32)priv + sizeof(u32));
         memset((void *)ITF_MIB_TBL(0), 0, sizeof(struct itf_mib));
     }
     if ( (eth_clear & 2) )
     {
-        eth_get_stats(g_eth_net_dev + 1);
-        memset(g_eth_priv_data + 1, 0, (u32)&g_eth_priv_data[1].tx_dropped - (u32)(g_eth_priv_data + 1) + sizeof(u32));
+        eth_get_stats(g_eth_net_dev[1]);
+        priv = netdev_priv(g_eth_net_dev[1]);
+        memset(priv, 0, (u32)&priv->tx_dropped - (u32)(priv) + sizeof(u32));
         memset((void *)ITF_MIB_TBL(1), 0, sizeof(struct itf_mib));
     }
 
@@ -6083,6 +6124,22 @@ static int proc_read_fw(char *page, char **start, off_t off, int count, int *eof
 #endif
 
 #if defined(DEBUG_MEM_PROC) && DEBUG_MEM_PROC
+
+#define PP32_REG_ADDR_BEGIN     0x0
+#define PP32_REG_ADDR_END       0x1FFF
+#define PP32_SB_ADDR_BEGIN      0x2000
+#define PP32_SB_ADDR_END        0xFFFF
+
+static inline unsigned long sb_addr_to_fpi_addr_convert(unsigned long sb_addr)
+{
+    if ( sb_addr <= PP32_SB_ADDR_END) {
+        return (unsigned long ) SB_BUFFER(sb_addr);
+    }
+    else {
+        return sb_addr;
+    }
+}
+
 static int proc_write_mem(struct file *file, const char *buf, unsigned long count, void *data)
 {
     char *p1, *p2;
@@ -6113,6 +6170,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     {
         ignore_space(&p2, &len);
         p = (unsigned long *)get_number(&p2, &len, 1);
+        p = (unsigned long *)sb_addr_to_fpi_addr_convert((unsigned long)p);
         if ( (u32)p >= KSEG0 )
             while ( 1 )
             {
@@ -6127,6 +6185,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     {
         ignore_space(&p2, &len);
         p = (unsigned long *)get_number(&p2, &len, 1);
+        p = (unsigned long *)sb_addr_to_fpi_addr_convert((unsigned long)p);
         if ( (u32)p >= KSEG0 )
         {
             ignore_space(&p2, &len);
@@ -6556,7 +6615,7 @@ static int proc_read_burstlen(char *page, char **start, off_t off, int count, in
     int len = 0;
     u32 dma_ps;
     u32 dma_pctrl;
-    u32 sys_flag;
+    unsigned long sys_flag;
 
     MOD_INC_USE_COUNT;
 
@@ -6585,7 +6644,7 @@ static int proc_write_burstlen(struct file *file, const char *buf, unsigned long
 
     int burstlen;
     u32 dma_ps;
-    u32 sys_flag;
+    unsigned long sys_flag;
 
     MOD_INC_USE_COUNT;
 
@@ -6715,6 +6774,13 @@ static INLINE int get_number(char **p, int *len, int is_hex)
 {
     int ret = 0;
     int n = 0;
+
+    if ( (*p)[0] == '0' && (*p)[1] == 'x' )
+    {
+        is_hex = 1;
+        (*p) += 2;
+        (*len) -= 2;
+    }
 
     if ( is_hex )
     {
@@ -7491,9 +7557,17 @@ int __init danube_eth_init(void)
     //  create device
     for ( i = 0; i < 2; i++ )
     {
-        ret = register_netdev(g_eth_net_dev + i);
-        if ( ret )
+        g_eth_net_dev[i] = alloc_netdev(sizeof(struct eth_priv_data), "eth%d", eth_init);
+        if(!g_eth_net_dev[i]){
+            printk("Cannot alloc eth netdevice\n");
             goto REGISTER_NETDEV_FAIL;
+        }
+        ret = register_netdev(g_eth_net_dev[i]);
+        if ( ret ){
+            free_netdev(g_eth_net_dev[i]);
+            g_eth_net_dev[i] = NULL;
+            goto REGISTER_NETDEV_FAIL;
+        }
     }
 
     ret = request_irq(PPE_MAILBOX_IGU1_INT, mailbox_irq_handler, IRQF_DISABLED, "d4_mailbox_isr", NULL);
@@ -7535,8 +7609,11 @@ PP32_START_FAIL:
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 REQUEST_IRQ_PPE_MAILBOX_IGU1_INT_FAIL:
 REGISTER_NETDEV_FAIL:
-    while ( i-- )
-        unregister_netdev(g_eth_net_dev + i);
+    while ( i-- ){
+        unregister_netdev(g_eth_net_dev[i]);
+        free_netdev(g_eth_net_dev[i]);
+        g_eth_net_dev[i] = NULL;
+    }
     free_dma();
 ALLOC_DMA_FAIL:
     clear_local_variables();
@@ -7557,8 +7634,11 @@ void __exit danube_eth_exit(void)
 
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 
-    for ( i = 0; i < 2; i++ )
-        unregister_netdev(g_eth_net_dev + i);
+    for ( i = 0; i < 2; i++ ){
+        unregister_netdev(g_eth_net_dev[i]);
+        free_netdev(g_eth_net_dev[i]);
+        g_eth_net_dev[i] = NULL;
+    }
 
     clear_local_variables();
 }

@@ -315,16 +315,19 @@ int ifx_ppa_drv_proc_write_hal_mib(struct file *file, const char *buf, unsigned 
     {
         if(eth_clear & (1 << i))
         {
-            ppa_memset((void *)ITF_MIB_TBL(i), 0, sizeof(struct itf_mib));
+            volatile struct itf_mib *pmib = ITF_MIB_TBL(i);
+            ppa_memset((void *)pmib, 0, sizeof(struct itf_mib));
         }
     }
 
 #ifdef CONFIG_IFX_PPA_QOS
     if( eth_clear == 0xFF )
     {
+        volatile struct eth_wan_mib_table *eth_wmib;
         for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE; i++ )
         {
-            ppa_memset((void *)ETH_WAN_TX_MIB_TABLE(i), 0, sizeof(struct eth_wan_mib_table));
+            eth_wmib = ETH_WAN_TX_MIB_TABLE(i);
+            ppa_memset((void *)eth_wmib, 0, sizeof(struct eth_wan_mib_table));
         }
     }
 #endif
@@ -2585,7 +2588,7 @@ static INLINE int print_route(char *buf, int i, int f_is_lan, struct rout_forwar
     len += sprintf(buf + len,          "      tcp:         %s\n", pwaction->protocol ? "yes" : "no (UDP)");
     len += sprintf(buf + len,          "      entry valid: %s\n", pwaction->entry_vld ? "yes" : "no");
         len += sprintf(buf + len,      "      dest qid (dslwan qid): %d\n", pwaction->dest_qid);
-    len += sprintf(buf + len,          "      accl bytes: %d\n", pwaction->bytes);
+    len += sprintf(buf + len,          "      accl bytes: %u\n", pwaction->bytes);
 
     return len;
 }

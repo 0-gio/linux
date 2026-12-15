@@ -79,6 +79,11 @@
 #define MAX_DMA_DEVICE_NUM              7   
 /** Max num of dma channels */
 #define MAX_DMA_CHANNEL_NUM             28  
+#elif defined(CONFIG_AR10)
+/** Max num of ports */
+#define MAX_DMA_DEVICE_NUM              5   
+/** Max num of dma channels */
+#define MAX_DMA_CHANNEL_NUM             24  
 #else
 #error "Platform is not specified(ifx_dma_core.h)!!!\n"
 #endif
@@ -86,11 +91,11 @@
 /** Config the Num of descriptors from Kernel configurations 
 * or else if will take default number of  descriptors per channel 
 */
-#ifdef CONFIG_IFX_EXTRA_CFG
+//#ifdef CONFIG_IFX_EXTRA_CFG
 #define IFX_DMA_DESCRIPTOR_OFFSET               CONFIG_IFX_DMA_DESCRIPTOR_NUMBER
-#else
-#define IFX_DMA_DESCRIPTOR_OFFSET               32
-#endif
+//#else
+//#define IFX_DMA_DESCRIPTOR_OFFSET               32
+//#endif
 
 /*!
   \addtogroup IFX_DMA_DRV_STRUCTURE
