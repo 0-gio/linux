@@ -6,7 +6,7 @@
  *
  * GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2013-2014 Intel Corporation.
+ *  Copyright(c) 2013 Intel Corporation.
  *
  *  This program is free software; you can redistribute it and/or modify 
  *  it under the terms of version 2 of the GNU General Public License as
@@ -37,20 +37,32 @@
 #include <linux/clocksource.h>
 #include <linux/clockchips.h>
 #endif
+#include <asm/performance.h>
 #include <linux/irq.h>
 #include <asm/setup.h>
 #include <asm/param.h>
 #include <asm/mach-types.h>
 #include <asm/io.h>
+#include <asm/prom.h>
 #include <asm/mach/map.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/time.h>
-#include <asm-arm/arch-avalanche/generic/pal.h>
-#include <asm-arm/arch-avalanche/puma6/puma6_cru_ctrl.h>  /* For CRU IDs */
+#include <arch-avalanche/generic/pal.h>
+#include <arch-avalanche/puma6/puma6_cru_ctrl.h>  /* For CRU IDs */
+
+/*--- #define CONFIG_PUMA_DEBUG_TIMER ---*/
+
+#ifdef CONFIG_PUMA_DEBUG_TIMER
+#define DBGT(args...) printk(KERN_ERR args)
+#else
+#define DBGT(args...)
+#endif
+
+#include <mach/avm_fiq_os.h>
 
 void arch_init_irq(void);
 extern void create_mapping(struct map_desc *md);
-extern void puma_avalanche_setup(void);
+extern int ti_avalanche_setup(void);
 
 static unsigned int no_linux_mem_size  = CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED;
 static unsigned int no_linux_mem_last;
@@ -59,7 +71,15 @@ static int          no_linux_mem_desc_idx = -1;
 
 struct NO_OPERSYS_MEM_DESC_T no_OperSys_memory_desc[eNO_OperSys_END];
 
+/* used to compute VMALLOC_START */
+phys_addr_t puma6_memory_start;
+phys_addr_t puma6_memory_end;
+EXPORT_SYMBOL(puma6_memory_start);
+EXPORT_SYMBOL(puma6_memory_end);
+
+
 #ifdef CONFIG_HIGH_RES_TIMERS
+static unsigned int puma_cpu_cycles_factor;
 static void config_timer2(u32);
 #else
 /* For VeryPrecise clock */
@@ -73,8 +93,8 @@ static void (*late_time_init_chain)(void) = NULL;
 UINT32 sc_count_nsec = 0;
 #endif
 
-static struct map_desc puma6_io_desc[]  = {
-#ifdef CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED
+static struct map_desc puma6_io_desc[] __initdata = {
+#if CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED
     /* Note: This memory descriptor is set to be the FIRST intentionally !!! */
     /*       Do not change it's location !!!                                 */
     {
@@ -84,43 +104,73 @@ static struct map_desc puma6_io_desc[]  = {
         .type       = MT_MEMORY
     },
 #endif
-    {
-        .virtual    = IO_VIRT,
-        .pfn        = __phys_to_pfn(IO_PHY),
-        .length     = IO_SIZE,
-        .type       = MT_DEVICE
+	{
+		.virtual	= IO_VIRT,
+		.pfn		= __phys_to_pfn(IO_PHY),
+		.length		= IO_SIZE,
+		.type		= MT_DEVICE
+	},
+	{
+		.virtual	= MM_SPI_VIRT,
+		.pfn		= __phys_to_pfn(MM_SPI_PHY),
+		.length		= MM_SPI_SIZE,
+        .type		= MT_DEVICE,
     },
     {
-        .virtual    = MM_SPI_VIRT,
-        .pfn        = __phys_to_pfn(MM_SPI_PHY),
-        .length     = MM_SPI_SIZE,
-        .type       = MT_DEVICE,
+        .virtual	= SOC_IO_VIRT,
+        .pfn		= __phys_to_pfn(SOC_IO_PHY),
+        .length		= SOC_IO_SIZE,
+        .type		= MT_DEVICE
     },
+	{
+		.virtual	= INTC_VIRT,
+		.pfn		= __phys_to_pfn(INTC_PHY),
+		.length		= INTC_SIZE,
+		.type		=MT_DEVICE_NONSHARED  
+	},
     {
-        .virtual    = SOC_IO_VIRT,
-        .pfn        = __phys_to_pfn(SOC_IO_PHY),
-        .length     = SOC_IO_SIZE,
-        .type       = MT_DEVICE
+        .virtual    = ATOM_RESERVED_VIRT,
+        .pfn        = __phys_to_pfn(ATOM_RESERVED_PHY),
+        .length     = ATOM_RESERVED_SIZE,
+        .type       = MT_MEMORY
     },
+    // will be filled in if Atom has a chunk of memory following ARM memory
     {
-        .virtual    = INTC_VIRT,
-        .pfn        = __phys_to_pfn(INTC_PHY),
-        .length     = INTC_SIZE,
-        .type       =MT_DEVICE_NONSHARED
+        .virtual    = 0,
+        .pfn        = 0,
+        .length     = 0,
+        .type       = MT_MEMORY
     },
 };
+static unsigned int num_io_desc = ARRAY_SIZE(puma6_io_desc) - 1;
 
 static void __init puma6_map_io(void)
 {
-#ifdef CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED
+    unsigned long arm_memsize;
+#if CONFIG_ARM_AVALANCHE_TOP_MEM_RESERVED
     no_linux_mem_desc_idx = 0;
     puma6_io_desc[ no_linux_mem_desc_idx ].pfn    = __phys_to_pfn(no_linux_mem_start);
     puma6_io_desc[ no_linux_mem_desc_idx ].length = no_linux_mem_size;
 #endif
-    iotable_init(puma6_io_desc, ARRAY_SIZE(puma6_io_desc));
-    printk("Reserved %dk DSP memory starting from Physical 0x%p\n",
-            (int)(no_linux_mem_size/1024),
-            (void*)(no_linux_mem_start));
+
+    /* FIXME: we assume a total memory size of 512MB and a 128MB chunk at the start
+     * reserved for the Atom. Also see definition of ATOM_RESERVED_* in puma6_hardware.h
+     *
+     * rounding start down to the next lower page insures that computed
+     * ARM mem size can not be smaller than its real mem size
+     */
+    arm_memsize = puma6_memory_end - (puma6_memory_start & PAGE_MASK);
+    puma6_io_desc[num_io_desc].virtual= ATOM_RESERVED_END + 1;
+    puma6_io_desc[num_io_desc].pfn    = __phys_to_pfn(puma6_memory_end);
+//    puma6_io_desc[num_io_desc].length = ATOM_RESERVED_SIZE;
+    puma6_io_desc[num_io_desc].length = 0x20000000 - ATOM_RESERVED_SIZE - arm_memsize;
+    ++num_io_desc;
+
+    printk("puma6_memory_start: 0x%x, puma6_memory_end: 0x%x arm_memsize: 0x%x\n", puma6_memory_start, puma6_memory_end, arm_memsize);
+    iotable_init(puma6_io_desc, num_io_desc);
+    printk("Reserved %dk DSP memory starting from Physical 0x%p\n", 
+			(int)(no_linux_mem_size/1024), 
+			(void*)(no_linux_mem_start));    
 }
 
 
@@ -130,10 +180,16 @@ static void __init puma6_map_io(void)
 
 #define TIMER16_MINPRESCALE                 2
 #define TIMER16_MAXPRESCALE                 8192
-#define TIMER16_PRESCALE_DEFAULT       0x05
+/*--------------------------------------------------------------------------------*\
+#define TIMER16_PRESCALE_DEFAULT            0x05   
+ * latenter Bug (i.d.R. Timer-Event eher): 
+ * MaxTimerPeriod des NO-HZ-Timer wird mit 160 ms aufgesetzt, 
+ * bei Prescale 5 des HI_RES-Timers wuerde es schon nach 37 ms zu einem Wraparround
+ * kommen, d.h. timer_read-Fkt. wuerde keine overflows erkennen
+\*--------------------------------------------------------------------------------*/
+#define TIMER16_PRESCALE_DEFAULT            0x08   
 #define TIMER16_MIN_LOAD_VALUE              1
 #define TIMER16_MAX_LOAD_VALUE              0xFFFF
-
 #define MHZ                                 1000000
 
 /* set min clock divisor to a little higher value
@@ -144,11 +200,10 @@ static void __init puma6_map_io(void)
 #define TIMER16_MIN_CLK_DIVISOR (TIMER16_MIN_LOAD_VALUE * TIMER16_MINPRESCALE * 2)
 
 typedef struct {
-                        u32 ctrl_reg;   /* Timer Control Register */
-                        u32 load_reg;   /* Timer Load value register */
-                        u32 count_reg;  /* Timer count register */
-                        u32 intr_reg;   /* Timer Interrupt register */
-
+    volatile u32 ctrl_reg;   /* Timer Control Register */
+    volatile u32 load_reg;   /* Timer Load value register */
+    volatile u32 count_reg;  /* Timer count register */
+    volatile u32 intr_reg;   /* Timer Interrupt register */
 } puma_timer_regs_t;
 
 typedef enum
@@ -163,6 +218,32 @@ typedef enum
     TIMER16_STATUS_START
 } puma_timer_status;
 
+extern unsigned int system_rev;
+
+/*--------------------------------------------------------------------------------*\
+	   T = ( 2 ^ (prescale + 1 ) ) * range / clk 
+      return: range im usec
+\*--------------------------------------------------------------------------------*/
+static void print_timer_value(char *prefix, unsigned int clk, unsigned int prescale, unsigned int range) {
+    unsigned long long T_nsec, tmp;
+    unsigned long T_usec, TR_usec;
+
+    T_nsec = (1ULL << (prescale +1)) * 1000000ULL;
+    do_div(T_nsec, clk / 1000);
+    tmp = T_nsec;
+    do_div(tmp, 1000);
+    T_usec = (unsigned long)tmp;
+    tmp  = T_nsec * range;
+    do_div(tmp, 1000);
+    TR_usec = (unsigned long)tmp;
+
+    printk(KERN_INFO"%s  %lu.%03u us approx. range(%u) %lu.%03lu ms\n", prefix, 
+                                                                  T_usec, 
+                                                                  do_div(T_nsec, 1000),
+                                                                  range,
+                                                                  TR_usec / 1000,
+                                                                  TR_usec % 1000);
+}
 
 #ifdef CONFIG_HIGH_RES_TIMERS
 /****************************************************************************
@@ -170,6 +251,7 @@ typedef enum
  ****************************************************************************
  * Description: The routine is called to configure the timer mode and
  *              time period (in micro seconds).
+ *              returns prescale
  ***************************************************************************/
 int puma_config_timer(u32 base_address,u32 refclk_freq,
                         puma_timer_mode mode, u32 usec)
@@ -177,55 +259,74 @@ int puma_config_timer(u32 base_address,u32 refclk_freq,
     volatile puma_timer_regs_t *p_timer;
     u32 prescale;
     u32 count;
+	u32 ctrl_reg;
     u32 refclk_mhz = (refclk_freq / MHZ);
+	DBGT("[%s] base_address=%#x\n", __FUNCTION__, base_address);
+	DBGT("[%s] refclk_freq=%dMHZ\n", __FUNCTION__, refclk_mhz);
+	DBGT("[%s] usecs=%d\n", __FUNCTION__, usec);
 
-    if ((base_address == 0) || (usec == 0))
+
+    if ((base_address == 0) || (usec == 0)) {
+		printk(KERN_ERR "[%s] base_address oder usec 0", __FUNCTION__);
         return -1;
-
-    if ((mode != TIMER16_CNTRL_ONESHOT) && (mode != TIMER16_CNTRL_AUTOLOAD))
-        return -1;
-
-    /* The min time period is 1 usec and since the reference clock freq is always going
-        to be more than "min" divider value, minimum value is not checked.
-        Check the max time period that can be derived from the timer in micro-seconds
-    */
-    if (usec > ((TIMER16_MAX_CLK_DIVISOR) / refclk_mhz)) {
-        return -1;      /* input argument speed, out of range */
     }
-
-    p_timer = (puma_timer_regs_t *) (base_address);
-    count = refclk_mhz * usec;
-
-    for (prescale = 0; prescale < 12; prescale++) {
-        count = count >> 1;
-        if (count <= TIMER16_MAX_LOAD_VALUE) {
-                break;
-        }
+	if (((enum PAL_SYS_TIMER16_MODE_tag)mode != TIMER16_CNTRL_ONESHOT) && ((enum PAL_SYS_TIMER16_MODE_tag)mode != TIMER16_CNTRL_AUTOLOAD)) {
+		printk(KERN_ERR "[%s] Error: Mode AUTOLOAD oder ONESHOT wird benoetigt", __FUNCTION__);
+		return -1;
     }
+	/* The min time period is 1 usec and since the reference clock freq is always going
+		to be more than "min" divider value, minimum value is not checked.
+		Check the max time period that can be derived from the timer in micro-seconds
+	*/
+	if (usec > ((TIMER16_MAX_CLK_DIVISOR) / refclk_mhz)) {
+		printk(KERN_ERR "[%s] input argument speed out of range\n", __FUNCTION__);
+		return -1;
+	}
 
-    printk("load_value = %d prescale = %d\n", count, prescale);
-    /*write the load counter value */
-    p_timer->load_reg = count;
+	p_timer = (puma_timer_regs_t *) (base_address);
+	count = refclk_mhz * usec;
+	DBGT("[%s] initial_count=%d\n", __FUNCTION__, count);
 
-    /* write prescalar and mode to control reg */
-    p_timer->ctrl_reg =
-    mode | TIMER16_CNTRL_PRESCALE_ENABLE | (prescale << 2);
+	/*------------------------------------------------------------------------------------*\
+	 *  T = ( 2 ^ (prescale + 1 ) ) * COUNT / f_timer_clock 
+	\*------------------------------------------------------------------------------------*/
+	for (prescale = 0; prescale < 12; prescale++) {
+		count = count >> 1;
+		if (count <= TIMER16_MAX_LOAD_VALUE) {
+				break;
+		}
+	}
 
-    return 0;
+	/*write the load counter value */
+	DBGT("[%s] final_count=%d\n", __FUNCTION__, count);
+	p_timer->load_reg = count;
+	/* write prescalar and mode to control reg */
+
+	ctrl_reg = mode | TIMER16_CNTRL_PRESCALE_ENABLE | (prescale << 2);
+	DBGT("[%s] prescale=%d\n", __FUNCTION__, prescale);
+	p_timer->ctrl_reg = ctrl_reg;
+    print_timer_value("Timer0-Tick(Irq-MaxTimerPeriod)", refclk_freq, prescale, count);
+
+	return (int)prescale;
 }
 
 static void config_timer2(u32 base_address)
 {
    volatile puma_timer_regs_t *p_timer;
+    u32 ctrl_reg;
 
    p_timer = (puma_timer_regs_t *) (base_address);
 
    /*write the load counter value */
    p_timer->load_reg = TIMER16_MAX_LOAD_VALUE;
 
-   /* write prescalar and mode to control reg */
-   p_timer->ctrl_reg = TIMER16_CNTRL_AUTOLOAD
-           | TIMER16_CNTRL_PRESCALE_ENABLE |(TIMER16_PRESCALE_DEFAULT << 2);
+
+	/*-----------------------------------------------------------------*\
+	 * write prescalar and mode to control reg 
+	 * TIMER16_PRESCALE_DEFAULT = 9 
+	\*-----------------------------------------------------------------*/
+	ctrl_reg = TIMER16_CNTRL_AUTOLOAD | TIMER16_CNTRL_PRESCALE_ENABLE |(TIMER16_PRESCALE_DEFAULT << 2);
+	p_timer->ctrl_reg = ctrl_reg; 
 }
 
 /****************************************************************************
@@ -236,13 +337,13 @@ static void config_timer2(u32 base_address)
  ***************************************************************************/
 void puma_timer_ctrl(u32 base_address, puma_timer_status status)
 {
-    volatile puma_timer_regs_t *p_timer;
+	volatile puma_timer_regs_t *p_timer;
 
     if (base_address) {
-        p_timer = (puma_timer_regs_t *) (base_address);
+    	p_timer = (puma_timer_regs_t *) (base_address);
 
-        if (status == TIMER16_CTRL_START) {
-            p_timer->ctrl_reg |= TIMER16_CTRL_START;
+        if ((enum PAL_SYS_TIMER16_CTRL_tag)status == TIMER16_CTRL_START) {
+        	p_timer->ctrl_reg |= TIMER16_CTRL_START;
         } else {
             p_timer->ctrl_reg &= ~(TIMER16_CTRL_START);
         }
@@ -257,15 +358,26 @@ void puma_timer_ctrl(u32 base_address, puma_timer_status status)
  *
  ***************************************************************************/
 
-static cycle_t timer_read(void)
-{
-   volatile puma_timer_regs_t *p_timer;
-   u32 timer_value;
+static cycle_t timer_read(struct clocksource *cs __attribute__((unused))) {
+    static DEFINE_SPINLOCK(tlock);
+	static cycle_t overflow_timer_value;
+	static unsigned int last_t;
+    volatile puma_timer_regs_t *p_timer;
+    unsigned long flags = 0;
+	cycle_t timer_value;
+	register unsigned int t;
 
-   p_timer = (puma_timer_regs_t *)(AVALANCHE_TIMER2_BASE);
-   timer_value = (TIMER16_MAX_LOAD_VALUE - (p_timer->count_reg &0xffff));
+    p_timer = (puma_timer_regs_t *)(AVALANCHE_TIMER2_BASE);
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&tlock, flags));
+	t = (p_timer->load_reg & 0xffff) - (p_timer->count_reg & 0xffff);
+	if(t < last_t) 
+		overflow_timer_value += 1 << 16;
+	last_t = t;
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&tlock, flags));
 
-   return (cycles_t)timer_value;
+	timer_value = (cycle_t)t | overflow_timer_value;
+    /*--- printk("%s: %llu load_reg=%x count_reg=%x ctrl_reg=%x\n", __FUNCTION__, timer_value, p_timer->load_reg, p_timer->count_reg, p_timer->ctrl_reg); ---*/
+    return timer_value;
 }
 
 
@@ -276,12 +388,12 @@ static struct clocksource clocksource_puma = {
         .name           = "timer16bit",
         .rating         = 300,
         .read           = timer_read,
-        .mask           = CLOCKSOURCE_MASK(16),
+        .mask           = CLOCKSOURCE_MASK(64),
         .shift          = 16,
-        .is_continuous  = 1,
+        .flags          = CLOCK_SOURCE_IS_CONTINUOUS | CLOCK_SOURCE_VALID_FOR_HRES
 };
 
-static void puma_timer_set_next_event(unsigned long cycles,
+static int puma_timer_set_next_event(unsigned long cycles,
                                     struct clock_event_device *evt)
 {
    volatile puma_timer_regs_t *p_timer;
@@ -289,13 +401,16 @@ static void puma_timer_set_next_event(unsigned long cycles,
 
    /* First stop the timer */
    p_timer->ctrl_reg &= ~(TIMER16_CTRL_START);
+
    /* Load the value being passed */
-        p_timer->load_reg = cycles;
+   p_timer->load_reg = cycles;
 
    /* Now start the timer */
    p_timer->ctrl_reg |= TIMER16_CTRL_START;
+   return 0;
 }
-
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static void puma_timer_set_mode(enum clock_event_mode mode,
                               struct clock_event_device *evt)
 {
@@ -303,18 +418,23 @@ static void puma_timer_set_mode(enum clock_event_mode mode,
    p_timer = (puma_timer_regs_t *)(AVALANCHE_TIMER0_BASE);
 
    switch (mode) {
-        case CLOCK_EVT_PERIODIC:
-            /* write mode to control reg */
-            p_timer->ctrl_reg |= TIMER16_CNTRL_AUTOLOAD;
+        case CLOCK_EVT_MODE_PERIODIC:
+       		/* write mode to control reg */
+           	p_timer->ctrl_reg |= TIMER16_CNTRL_AUTOLOAD;
+        	break;
+        case CLOCK_EVT_MODE_ONESHOT:
+       		/* write mode to control reg */
+           	p_timer->ctrl_reg &= ~(TIMER16_CNTRL_AUTOLOAD);
+        	break;
+        case CLOCK_EVT_MODE_SHUTDOWN:
+       		/* stop the timer */
+       		p_timer->ctrl_reg &= ~(TIMER16_CTRL_START);
+        	break;
+        case CLOCK_EVT_MODE_UNUSED:
             break;
-        case CLOCK_EVT_ONESHOT:
-            /* write mode to control reg */
-            p_timer->ctrl_reg &= ~(TIMER16_CNTRL_AUTOLOAD);
-            break;
-        case CLOCK_EVT_SHUTDOWN:
-            /* stop the timer */
-            p_timer->ctrl_reg &= ~(TIMER16_CTRL_START);
-            break;
+        case CLOCK_EVT_MODE_RESUME:
+            printk(KERN_ERR "%s: CLOCK_EVT_MODE_RESUME\n", __FUNCTION__);
+        	break;
    }
 }
 
@@ -323,85 +443,166 @@ static void puma_timer_set_mode(enum clock_event_mode mode,
  */
 static struct clock_event_device clockevent_puma = {
         .name           = "timer16bit",
-        .capabilities   = CLOCK_CAP_NEXTEVT | CLOCK_CAP_TICK |
-                          CLOCK_CAP_UPDATE,
+        .features       = CLOCK_EVT_FEAT_ONESHOT, 
+	    .mode           = CLOCK_EVT_MODE_UNUSED,
         .shift          = 32,
         .set_next_event = puma_timer_set_next_event,
         .set_mode       = puma_timer_set_mode,
         .event_handler  = NULL,
 };
+#endif /*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
+#if 0
+/*--------------------------------------------------------------------------------*\
+ * puma6: nicht (mehr) nutzbar, da mit idle keine cycles gezaehlt werden :-(
+\*--------------------------------------------------------------------------------*/
+static void puma_cpu_cycle_init(void) {
+    union __performance_monitor_control C;
+    write_secure_debug_enable_register(0, 1);
+    C.Register                  = read_p15_performance_monitor_control();
+    C.Bits.CycleCounterDivider  = 1; /*--- / 64 ---*/
+    C.Bits.CycleCounterReset    = 1;
+    C.Bits.EnableCounters       = 1;
+    write_p15_performance_monitor_control(C.Register);
+    DBGT(KERN_ERR"%s: enable cycle_count performance-monitor-register: %x\n", __func__, read_p15_performance_monitor_control());
+}
 #endif
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+cycles_t get_puma_cpu_cycles(void) {
+	return clocksource_puma.read(&clocksource_puma) * puma_cpu_cycles_factor; /*--- konform mit MIPS-Takt ---*/
+/*---     return (cycles_t)(read_p15_cycle_counter() << 5);    ---*/
+}
+EXPORT_SYMBOL(get_puma_cpu_cycles);
 
 #ifdef CONFIG_HIGH_RES_TIMERS
-static irqreturn_t puma_timer0_interrupt(int irq, void *dev_id,
-                                            struct pt_regs *regs)
-{
+unsigned int timer_irq_count = 0;
 
-        clockevent_puma.event_handler(regs);
-        return IRQ_HANDLED;
+static irqreturn_t puma_timer0_interrupt(int irq, void *dev_id) {
+	volatile puma_timer_regs_t *p_timer;
+	if(clockevent_puma.event_handler) {
+		clockevent_puma.event_handler(&clockevent_puma);
+	} 
+	p_timer = (puma_timer_regs_t *)(AVALANCHE_TIMER0_BASE);
+	if(p_timer->ctrl_reg & TIMER16_CNTRL_AUTOLOAD) {
+		p_timer->ctrl_reg |= TIMER16_CTRL_START;
+	}
+	timer_irq_count++;
+    return IRQ_HANDLED;
 }
 #else
-static irqreturn_t
-puma_timer0_interrupt(int irq, void *dev_id)
+static irqreturn_t puma_timer0_interrupt(int irq, void *dev_id)
 {
-    timer_tick();
-    return IRQ_HANDLED;
+	timer_tick();
+	return IRQ_HANDLED;
 }
 #endif
 
 static struct irqaction puma_timer0_irq = {
-   .name = "Puma6 Timer Tick",
-        .flags          = IRQF_DISABLED | IRQF_TIMER,
-        .handler        = puma_timer0_interrupt
+    .name    = "Puma6 Timer Tick",
+    .flags      = IRQF_DISABLED | IRQF_TIMER |IRQF_IRQPOLL , /* POLL hinzugefuegt (wie bei omap1)*/
+    .handler = puma_timer0_interrupt
 };
 
 
 #ifdef CONFIG_HIGH_RES_TIMERS
+/*-------------------------------------------------------------------------------------*\
+    Euklidias Algo
+    Wenn b > a: eine Schleifenoperation mehr !!! 
+    ret = 0: wenn a oder b == 0
+\*-------------------------------------------------------------------------------------*/
+static unsigned int ggT(unsigned int a, unsigned int b) {
+    unsigned int Rest;
+
+    if(a == 0) {
+        return 0;
+    } 
+    Rest = b;
+    while(Rest) {
+        b    = Rest; 
+        Rest = a % b; 
+        a = b; 
+    } 
+    return b;    
+}
+
 /*
  * Set up timer interrupt, and return the current time in seconds.
  */
 static void __init puma6_timer_init(void)
 {
    int timer_clk;
-   int scale;
-
-   /* get the input clock frequency */
+	int scale_timer0;
+	int scale_timer2;
+    int exp_prescale_timer0;
+	int cpu = smp_processor_id();
+	unsigned int puma_cpu_clock;
+    int MaxTimerPeriod_usec = (int)((16.0 / (float)(HZ)) * 1000000.0);
+    system_rev = MACH_TYPE_PUMA6;
+    /*--- ti_avalanche_setup(); ---*/
+    /*--- puma_cpu_cycle_init(); ---*/
+	/*-------------------------------------------------------------------------------------*\
+	 *  get the input clock frequency 
+	 *  Input_Clock_Frequency =  112.5 MHz
+	\*-------------------------------------------------------------------------------------*/
    timer_clk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_TIMER0);
+	DBGT("[%s] vbus_clock=%d \n", __FUNCTION__, timer_clk); 
+	DBGT("[%s] HZ=%d \n", __FUNCTION__, HZ); 
 
-   /* timer 1 - enable timer and auto load, and go off every 1 ms */
-   PAL_sysResetCtrl(AVALANCHE_TIMER0_RESET, OUT_OF_RESET);
-   puma_config_timer(AVALANCHE_TIMER0_BASE, timer_clk,
-               TIMER16_CNTRL_AUTOLOAD,
-               (int)((1.0 / (float)(HZ)) * 1000000.0));
-   puma_timer_ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_START);
-   setup_irq(AVALANCHE_TIMER_0_INT, &puma_timer0_irq);
+	/*--------------------------------------------------------------------------------------*\
+	 * Timer 0 
+	 * berechne den benoetigten prescale-exponenten um eine MaxTimerPeriod von 16/HZ 
+	 * einzurichten
+	\*--------------------------------------------------------------------------------------*/
+    PAL_sysResetCtrl(AVALANCHE_TIMER0_RESET, OUT_OF_RESET);
+    exp_prescale_timer0 = puma_config_timer(AVALANCHE_TIMER0_BASE, timer_clk, TIMER16_CNTRL_AUTOLOAD, MaxTimerPeriod_usec);
+    puma_timer_ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_START);
+    setup_irq(AVALANCHE_TIMER_0_INT, &puma_timer0_irq);
+	scale_timer0 = (1 << (exp_prescale_timer0 + 1)); 
 
-   PAL_sysResetCtrl(AVALANCHE_TIMER2_RESET, OUT_OF_RESET);
-   config_timer2(AVALANCHE_TIMER2_BASE);
-   puma_timer_ctrl(AVALANCHE_TIMER2_BASE, TIMER16_CTRL_START);
+	/*--------------------------------------------------------------------------------------*\
+	 * Timer 2
+	\*--------------------------------------------------------------------------------------*/
+    PAL_sysResetCtrl(AVALANCHE_TIMER2_RESET, OUT_OF_RESET);
+    config_timer2(AVALANCHE_TIMER2_BASE);
+    puma_timer_ctrl(AVALANCHE_TIMER2_BASE, TIMER16_CTRL_START);
+	scale_timer2 = (( 1 << (TIMER16_PRESCALE_DEFAULT + 1))); 
+    print_timer_value("Timer2-Tick", timer_clk, TIMER16_PRESCALE_DEFAULT, TIMER16_MAX_LOAD_VALUE);
 
-   /* Get the scaler value for dividing timer frequency */
-   scale = (2*(1<<TIMER16_PRESCALE_DEFAULT));
+	/*--------------------------------------------------------------------------------------*\
+	 * setup and register clocksource (Timer 2) 
+	\*--------------------------------------------------------------------------------------*/
+	clocksource_puma.mult = clocksource_hz2mult(timer_clk/scale_timer2 /*--- Hz ---*/, clocksource_puma.shift);
+	DBGT("Mult = %u\n", clocksource_puma.mult);
+    if (clocksource_register(&clocksource_puma)) {
+        printk(KERN_ERR "%s: can't register clocksource!\n", clocksource_puma.name);
+    }
+    DBGT("%s: %d: timer_clk=%d scale2=%d clocksource_puma.mul=%d\n", __FUNCTION__, __LINE__, timer_clk, scale_timer2, clockevent_puma.mult);
+	puma_cpu_clock = PAL_sysClkcGetFreq(PAL_SYS_CLKC_ARM);
+    {
+    unsigned int timer2_clk, teiler = ggT(puma_cpu_clock, timer_clk);
+    puma_cpu_clock /= teiler, timer2_clk = timer_clk / teiler;
+	puma_cpu_cycles_factor = (unsigned int)((puma_cpu_clock / 2 * scale_timer2) / timer2_clk);
+    }
+	DBGT("[%s] puma_cpu_clock=%d, cycle-factor=%d\n", __FUNCTION__, puma_cpu_clock, puma_cpu_cycles_factor);
 
-        /* setup clocksource */
-        clocksource_puma.mult = clocksource_hz2mult(timer_clk/scale,
-                                     clocksource_puma.shift);
-   printk("Mult = %u\n", clocksource_puma.mult);
-   if (clocksource_register(&clocksource_puma))
-        printk(KERN_ERR "%s: can't register clocksource!\n",
-           clocksource_puma.name);
-
-   /* setup clockevent */
-   clockevent_puma.mult = div_sc(timer_clk/scale, NSEC_PER_SEC,
-                                         clockevent_puma.shift);
-   clockevent_puma.max_delta_ns =
-            clockevent_delta2ns(0xfffe, &clockevent_puma);
-   clockevent_puma.min_delta_ns =
-           clockevent_delta2ns(1, &clockevent_puma);
-
-   register_global_clockevent(&clockevent_puma);
-
-   printk("Puma6 Timer0 & Timer2 initialized\n");
+	/*--------------------------------------------------------------------------------------*\
+	 * setup and register clockevent (Timer 0)
+	\*--------------------------------------------------------------------------------------*/
+	if (MaxTimerPeriod_usec > (scale_timer2 * TIMER16_MAX_LOAD_VALUE) / (timer_clk / 1000 / 1000)) {
+		printk(KERN_ERR "[%s] Warning: => NoHz-Timer (%d us) might exceed clocksource-cycle-range (%u us)\n", __FUNCTION__,
+                    MaxTimerPeriod_usec,
+                    (scale_timer2 * TIMER16_MAX_LOAD_VALUE) / (timer_clk / 1000 / 1000)
+                );
+	}
+	/*--- static inline unsigned long div_sc(unsigned long ticks, unsigned long nsec, int shift) ---*/
+	clockevent_puma.mult = div_sc(timer_clk/scale_timer0, NSEC_PER_SEC, clockevent_puma.shift);
+    clockevent_puma.max_delta_ns = clockevent_delta2ns(0xfffe, &clockevent_puma);
+    clockevent_puma.min_delta_ns = clockevent_delta2ns(1, &clockevent_puma);
+	clockevent_puma.cpumask = &cpumask_of_cpu(cpu);
+	/*--- DBGT("%s: current_cpu=%i, cpumask_of_cpu=0x%lx \n", __func__, cpu, clockevent_puma.cpumask); ---*/
+    clockevents_register_device(&clockevent_puma);
+    DBGT("%s: %d: timer_clk=%d scale0=%d max_ns=%llu min_ns=%llu clockevent_puma.mul=%d\n", __FUNCTION__, __LINE__, timer_clk, scale_timer0, clockevent_puma.max_delta_ns, clockevent_puma.min_delta_ns, clockevent_puma.mult);
+    printk(KERN_INFO"Puma6 Timer0 & HRES Timer2 initialized\n");
 }
 #else
 /* For VeryPrecise clock */
@@ -466,15 +667,19 @@ static void late_time_init_f(void)
 
 static void __init puma6_timer_init(void)
 {
-    /* get the input clock frequency */
-    SC_timer_clk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_TIMER0);
+	int timer_clk;
 
-    /* timer 1 - enable timer and auto load, and go off every 1 ms */
-    PAL_sysResetCtrl(AVALANCHE_TIMER0_RESET, OUT_OF_RESET);
-    sc_timer_err_nsec = -1;
-    PAL_sysTimer16SetParams(AVALANCHE_TIMER0_BASE, SC_timer_clk,
-            TIMER16_CNTRL_AUTOLOAD, (int)((1.0/(float)(HZ)) * 1000000.0), &sc_timer_err_nsec);
-    PAL_sysTimer16Ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_START);
+    system_rev = MACH_TYPE_PUMA6;
+    /*--- ti_avalanche_setup(); ---*/
+
+	/* get the input clock frequency */
+	timer_clk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_TIMER0);
+
+	/* timer 0 - enable timer and auto load, and go off every 1 ms */
+	PAL_sysResetCtrl(AVALANCHE_TIMER0_RESET, OUT_OF_RESET);
+	PAL_sysTimer16SetParams(AVALANCHE_TIMER0_BASE, timer_clk, 
+			TIMER16_CNTRL_AUTOLOAD, (int)((1.0/(float)(HZ)) * 1000000.0));
+	PAL_sysTimer16Ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_START);
 
     /* For VeryPrecise clock */
     /* It is too early to start the FRC, start later */
@@ -485,11 +690,15 @@ static void __init puma6_timer_init(void)
     sc_count_nsec = PAL_sysTimer16GetNSecPerCount(AVALANCHE_TIMER0_BASE, NSEC_PER_SEC / HZ);
     printk("Precise sched_clock: load %d, nsec/count %d\n", PAL_sysTimer16GetLoad(AVALANCHE_TIMER0_BASE), sc_count_nsec);
 
-    setup_irq(AVALANCHE_TIMER_0_INT, &puma_timer0_irq);
+	setup_irq(AVALANCHE_TIMER_0_INT, &puma_timer0_irq);
 
-    printk("Puma6 Timer0 initialized\n");
+	printk("Puma6 Timer0 initialized\n");
 }
 #endif
+
+static struct sys_timer puma6_timer = {
+   .init = puma6_timer_init,
+};
 
 
 #ifndef CONFIG_HIGH_RES_TIMERS
@@ -554,13 +763,13 @@ unsigned long long notrace avalanche_clock_vp(void)
 }
 #endif
 
-/* This API is used to allocate specified size of memory for the
+/* This API is used to allocate specified size of memory for the 
  * specified module (DSP) from the reserved region. Currently size
  * of reserved region is decided at compile time using Kconfig variable
 */
-int avalanche_alloc_no_OperSys_memory(AVALANCHE_NO_OPERSYS_MOD_T mod,
-                                        unsigned int size,
-                                        unsigned int *phys_start)
+int avalanche_alloc_no_OperSys_memory(AVALANCHE_NO_OPERSYS_MOD_T mod, 
+										unsigned int size, 
+										unsigned int *phys_start)
 {
     unsigned int cookie;
     int ret = 0;
@@ -570,19 +779,19 @@ int avalanche_alloc_no_OperSys_memory(AVALANCHE_NO_OPERSYS_MOD_T mod,
 
     PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &cookie);
 
-    /* 32-bit align */
+	/* 32-bit align */
     size = ((size + 0x3) & (~0x3));
 
-    /* we do not have that much reserved memory */
+	/* we do not have that much reserved memory */
     if(size > no_linux_mem_size)
     {
         ret = -1;
         goto topmem_done;
     }
 
-    switch(mod)
-    {
-        case eNO_OperSys_VDSP:
+	switch(mod)
+	{
+		case eNO_OperSys_VDSP:
             /* If the memory was already allocated then simply return it */
             if(no_OperSys_memory_desc[mod].reserved)
             {
@@ -590,10 +799,10 @@ int avalanche_alloc_no_OperSys_memory(AVALANCHE_NO_OPERSYS_MOD_T mod,
                 goto topmem_done;
             }
 
-            no_linux_mem_last  -= size;
-            *phys_start           = no_linux_mem_last;
-            no_OperSys_memory_desc[mod].reserved = 1;
-            no_OperSys_memory_desc[mod].phys_start = no_linux_mem_last;
+	        no_linux_mem_last  -= size;
+    	    *phys_start           = no_linux_mem_last;
+        	no_OperSys_memory_desc[mod].reserved = 1;
+	        no_OperSys_memory_desc[mod].phys_start = no_linux_mem_last;
             no_linux_mem_size  -= size;
 
             break;
@@ -622,9 +831,9 @@ int avalanche_alloc_no_OperSys_memory(AVALANCHE_NO_OPERSYS_MOD_T mod,
             break;
         }
 
-        default:
-            ret = -1;
-    }
+		default:
+			ret = -1;
+	}
 
 topmem_done:
     PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, cookie);
@@ -681,46 +890,81 @@ EXPORT_SYMBOL(avalanche_no_OperSys_memory_virt_to_phys);
 unsigned int avalanche_mem_size;
 EXPORT_SYMBOL(avalanche_mem_size);
 
-static void __init puma6_fixup(struct tag *tag,
-         char **cmdline, struct meminfo *mi)
+static void __init puma6_fixup(struct machine_desc *desc, struct tag *tag, char **cmdline,
+                                struct meminfo *mi)
 {
-    for (; tag->hdr.size; tag = tag_next(tag)) {
-        if (tag->hdr.tag == ATAG_MEM) {
-            unsigned long size  =   tag->u.mem.size;
-            unsigned long start =   tag->u.mem.start;
+    for(; tag->hdr.size; tag = tag_next(tag) ){
+        if(tag->hdr.tag == ATAG_MEM){
+            unsigned long size = tag->u.mem.size, start = tag->u.mem.start;
 
             size -= start & ~PAGE_MASK;
 
             /* This variable is used by DSP memory allocation API */
             no_linux_mem_last = start + size;
+            puma6_memory_start = start;
+            puma6_memory_end = no_linux_mem_last;
 
             size -= no_linux_mem_size;
-
-            mi->bank[mi->nr_banks].start = PAGE_ALIGN(start);
-            mi->bank[mi->nr_banks].size  = size & PAGE_MASK;
-            mi->bank[mi->nr_banks].highmem = PHYS_TO_NID(start);
 
             /* dsp memory starts where normal memory ends */
             no_linux_mem_start = start + size;
             avalanche_mem_size += size;
+
+            mi->bank[mi->nr_banks].start = PAGE_ALIGN(start);
+            mi->bank[mi->nr_banks].size = size & PAGE_MASK;
+            mi->bank[mi->nr_banks].highmem = PHYS_TO_NID(start);
             mi->nr_banks += 1;
+
             break;
         }
     }
 }
+/*
+ * if a RAM-image has been loaded, update puma6_memory_end to point at its end
+ */
 
+extern struct meminfo meminfo;
+static int __init puma6_mtdram_init(char *p)
+{
+    phys_addr_t start = 0, end = 0;
+    char *orig_p = p;
+
+    if(p) {
+        start  = (phys_addr_t) simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            end  = (phys_addr_t) simple_strtoul(p, NULL, 16);
+        }
+
+        if(start != 0 && end != 0){
+            printk(KERN_INFO "[%s] Reserving RAM-image memory from 0x%08lx to 0x%08lx\n", __func__, (unsigned long)start, (unsigned long)end);
+            puma6_memory_end = end;
+
+            return 0;
+        }
+    }
+
+    printk(KERN_INFO "[%s] Invalid size for RAM-image given: %s\n", __func__, orig_p);
+    return 0;
+}
+early_param("mtdram1", puma6_mtdram_init);
+
+void __init __ti_avalanche_setup(void) {
+    ti_avalanche_setup();
+}
 /* boot_params:
  *  This is the location from where Linux should pick the Atag list
- *  created by the bootloader (mostly uboot)
- */
+ *  created by the bootloader (mostly uboot) 
+ */ 
 MACHINE_START(PUMA6, "puma6")
    /* .phys_io     = IO_START, */
    /* .io_pg_offst = ((IO_BASE) >> 18) & 0xfffc, */
-    .atag_offset    =   CONFIG_ARM_AVALANCHE_KERNEL_PARAMS_OFFSET,
-    .map_io         =   puma6_map_io,
-    .init_irq       =   arch_init_irq,
-    .init_early     =   puma_avalanche_setup,
-    .init_time      =   puma6_timer_init,
-    .fixup          =   puma6_fixup,
+    .boot_params = CONFIG_ARM_AVALANCHE_KERNEL_PARAMS_ADDRESS,
+    .map_io      = puma6_map_io,
+    .init_irq    = arch_init_irq,
+    .init_early  = __ti_avalanche_setup,
+    .timer       = &puma6_timer,
+    .fixup       = puma6_fixup,
 MACHINE_END
 

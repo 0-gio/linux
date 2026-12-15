@@ -56,12 +56,12 @@
 #define RESCAN_UPDATE   2
 
 #define MAX_SEGMENT_SIZE ((32 * 1024) + 16) // historic value
+#define CLEANUP_BUFFER_SIZE PAGE_SIZE  /* Something small and reasonable. */
 
 // TODO: get rid of sparsely populated array, use something like a hashmap
 static loff_t TFFS_Global_Index[FLASH_FS_ID_LAST];
 
 int tffs_mtd[2] = { CONFIG_TFFS_MTD_DEVICE_0, CONFIG_TFFS_MTD_DEVICE_1 };
-unsigned char *TFFS3_Cleanup_Buffer = NULL;
 
 //#define FORCE_DEBUG_DEFECT
 #if defined(FORCE_DEBUG_DEFECT)
@@ -1111,183 +1111,6 @@ err_out:
     return result;
 }
 
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-static int
-build_cleanup_buffer(struct tffs_lgcy_ctx *ctx, unsigned char *buffer,
-                    unsigned int *buffer_len, unsigned int *skip_cnt,
-                    unsigned int *entry_cnt)
-{
-    struct _TFFS_Entry Entry;
-    loff_t offset, end;
-    unsigned char *buff_p;
-    unsigned int flash_len, retlen, result;
-
-    offset = 0;
-    result = 0;
-    flash_len = 0;
-    buff_p = buffer;
-
-    /* if a write error was detected, stop collecting data at the
-     * faulty entry
-     */
-    end = ctx->active_mtd->size;
-    if(ctx->active_mtd->start_bad >= 0){
-        pr_err("[%s] Ignoring entries after offset 0x%llx\n", __func__, ctx->active_mtd->start_bad);
-        end = min(end, ctx->active_mtd->start_bad);
-    }
-
-    *buffer_len = 0;
-    *skip_cnt = 0;
-    *entry_cnt = 0;
-
-    memset(buff_p, 0xff, ctx->active_mtd->mtd->size);
-
-    for(offset = 0;
-        offset + sizeof(struct _TFFS_Entry) < end;
-        offset += flash_len)
-    {
-        result = MTD_READ_HDR(ctx->active_mtd, offset, &Entry);
-        if(result != 0){
-            goto err_out;
-        }
-
-        tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 0, 0); /*--- internal read ---*/
-
-        if(Entry.ID == FLASH_FS_ID_FREE){
-            pr_debug("[%s] free area found at offset 0x%llx \n", __func__, offset);
-            break;
-        }
-
-        // calculate offset to next entry header
-        flash_len = align_len(Entry.Length) + sizeof(struct _TFFS_Entry);
-
-        // check if length makes sense
-        if(Entry.Length > MAX_SEGMENT_SIZE
-           || (offset + flash_len) >= ctx->active_mtd->size)
-        {
-            pr_err("[TFFS] Entry with id 0x%x at 0x%llx has illegal length: 0x%x\n",
-                   Entry.ID, offset, Entry.Length);
-
-            result = -ENFILE;
-            break;
-        }
-
-        // Catch entries with bogus IDs.
-        if(Entry.ID >= (unsigned short) FLASH_FS_ID_LAST){
-            pr_warn("[%s] invalid entry id 0x%x with length 0x%x found at offset 0x%llx\n",
-                    __func__, Entry.ID, Entry.Length, offset);
-
-            result = -ENFILE;
-            break;
-        }
-
-        // ignore erased entries
-        if(Entry.ID == FLASH_FS_ID_SKIP){
-            ++(*skip_cnt);
-            continue;
-        }
-
-
-        result = MTD_READ(ctx->active_mtd,
-                           offset,
-                           Entry.Length + sizeof(struct _TFFS_Entry),
-                           &retlen,
-                           buff_p);
-        if(result != 0){
-            goto err_out;
-        }
-
-        tffs_write_statistic(Entry.ID, Entry.Length + sizeof(struct _TFFS_Entry), 0, 0);
-
-        buff_p += flash_len;
-        ++(*entry_cnt);
-    }
-
-    *buffer_len = buff_p - buffer;
-
-err_out:
-    return result;
-}
-
-static int write_cleanup_buffer(struct tffs_lgcy_ctx *ctx,
-                                   struct tffs_mtd *mtd,
-                                   unsigned char *buffer,
-                                   unsigned int orig_len,
-                                   unsigned int orig_cnt,
-                                   uint32_t seq_nr)
-{
-    int result;
-    size_t retlen;
-    unsigned int new_cnt, new_len;
-    union _tffs_segment_entry hdr, *hdr_p;
-
-    result = TFFS3_LGCY_Format(mtd);
-    if(result != 0){
-        pr_err("[%s] format of mtd \"%s\" failed\n", __func__, mtd->mtd->name);
-        goto err_out;
-    }
-
-    /**
-     * make sure sequence value is 0 (really 0xFFFFFFFF) so we can update it
-     * after the buffer has been written
-     */
-    hdr_p = (union _tffs_segment_entry *) buffer;
-    TFFS_SET_SEGMENT_VALUE(hdr_p, 0);
-
-    /*------------------------------------------------------------------------------------------*\
-     * write data buffer to new segment
-    \*------------------------------------------------------------------------------------------*/
-    pr_err("[TFFS] writing cleanup buffer to mtd \"%s\"\n", mtd->mtd->name);
-    result = MTD_WRITE(mtd, 0, orig_len, &retlen, buffer);
-    if(result){
-        pr_err("[TFFS] writing segment buffer failed\n");
-        goto err_out;
-    }
-
-    if(retlen != orig_len){
-        pr_err("[TFFS] aborting cleanup on incomplete buffer write\n");
-        result = -EIO;
-        goto err_out;
-    }
-
-    tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 1, 0); /*--- internal write ---*/
-
-    /**
-     * check consistency of freshly written segment
-     */
-    result = rescan_segment(ctx, mtd, RESCAN_CHECK, &new_cnt, &new_len);
-    if(result != 0){
-        pr_err("[TFFS] Created cleanup segment with inconsistent entries. Aborting.\n");
-        goto err_out;
-    }
-
-    if(new_cnt != orig_cnt || new_len != orig_len){
-        pr_err("[TFFS] Written segment has different count/size: old entries/size: %u/%u new %u/%u\n",
-               orig_cnt, orig_len, new_cnt, new_len);
-        result = -ENFILE;
-        goto err_out;
-    }
-
-    /*------------------------------------------------------------------------------------------*\
-     * data successfully written, set segment sequence number
-    \*------------------------------------------------------------------------------------------*/
-    hdr.Entry.ID = FLASH_FS_ID_SEGMENT;
-    hdr.Entry.Length = sizeof(uint32_t);
-    TFFS_SET_SEGMENT_VALUE(&hdr, seq_nr);
-
-    pr_debug("[%s] setting segment number of mtd \"%s\" to %u\n", __func__, mtd->mtd->name, seq_nr);
-    result = MTD_WRITE_SEGMENT(mtd, 0, &hdr);
-    if(result != 0){
-        goto err_out;
-    }
-
-    tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(hdr), 1, 0); /*--- internal write ---*/
-
-err_out:
-    return result;
-}
-
 static int kill_segment(struct tffs_mtd *mtd, uint32_t seg_nr)
 {
     int result;
@@ -1363,8 +1186,12 @@ static int do_cleanup(struct tffs_module *this)
     enum cleanup_mode mode;
     struct tffs_mtd *curr_mtd, *prev_mtd;
     struct tffs_lgcy_ctx *ctx;
-    union _tffs_segment_entry *hdr_p;
+    union _tffs_segment_entry hdr;
+    struct _TFFS_Entry Entry;
+    loff_t offset, dest_offset, end;
+    unsigned int flash_len;
     uint32_t current_number;
+    unsigned char *cleanup_buf = NULL;
 
     result = 0;
     skip_cnt = 0;
@@ -1378,13 +1205,11 @@ static int do_cleanup(struct tffs_module *this)
         goto err_out;
     }
 
-    if(TFFS3_Cleanup_Buffer == NULL){
-        TFFS3_Cleanup_Buffer = kmalloc(ctx->active_mtd->size, GFP_KERNEL);
-        if(TFFS3_Cleanup_Buffer == NULL ){
-            pr_debug("[%s] malloc(%u) failed\n", __func__, ctx->active_mtd->size);
-            result = -ENOMEM;
-            goto err_out;
-        }
+    cleanup_buf = kmalloc(CLEANUP_BUFFER_SIZE, GFP_KERNEL);
+    if(cleanup_buf == NULL ){
+        pr_debug("[%s] malloc(%u) failed\n", __func__, (unsigned int)CLEANUP_BUFFER_SIZE);
+        result = -ENOMEM;
+        goto err_out;
     }
 
     curr_mtd = ctx->active_mtd;
@@ -1392,22 +1217,81 @@ static int do_cleanup(struct tffs_module *this)
                           ? &(ctx->avail_mtd[1])
                           : &(ctx->avail_mtd[0]);
 
-    /*------------------------------------------------------------------------------------------*\
-     * collect valid entries and copy them en bloc to the other segment
-    \*------------------------------------------------------------------------------------------*/
-    result = build_cleanup_buffer(ctx, TFFS3_Cleanup_Buffer, &orig_entry_len, &skip_cnt, &orig_entry_cnt);
-    if(result != 0 && result != -ENFILE){
-        goto err_out;
+    end = ctx->active_mtd->size;
+    if(ctx->active_mtd->start_bad >= 0){
+        pr_err("[%s] Ignoring entries after offset 0x%llx\n", __func__, ctx->active_mtd->start_bad);
+        end = min(end, ctx->active_mtd->start_bad);
     }
 
-    /**
-     * check segment header of the cleanup buffer
-     */
-    hdr_p = (union _tffs_segment_entry *) TFFS3_Cleanup_Buffer;
-    if(be16_to_cpu(hdr_p->Entry.ID) != FLASH_FS_ID_SEGMENT){
-        pr_err("[TFFS]: invalid cleanup buffer generated from mtd \"%s\"\n", curr_mtd->mtd->name);
+    /*------------------------------------------------------------------------------------------*\
+     * collect valid entries 
+    \*------------------------------------------------------------------------------------------*/
+    /* Save old segment entry so we can write it back later. */
+    result = MTD_READ_SEGMENT(ctx->active_mtd, 0, &hdr);
+    if(result != 0){
+        pr_err("[TFFS]: cannot read segment for mtd \"%s\".\n", curr_mtd->mtd->name);
+        goto err_out;
+    }
+    tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(hdr), 0, 0); /*--- internal read ---*/
+
+    if(hdr.Entry.ID != FLASH_FS_ID_SEGMENT){
+        pr_err("[TFFS]: First entry invalid for mtd \"%s\".\n", curr_mtd->mtd->name);
         result = -ENFILE;
     } else {
+        current_number = TFFS_GET_SEGMENT_VALUE(&hdr);
+        pr_debug("[%s] current segment number %u\n", __func__, current_number);
+        /**
+         * make sure sequence value is 0 (really 0xFFFFFFFF) so we can update it
+         * after the buffer has been written
+         */
+        TFFS_SET_SEGMENT_VALUE(&hdr, 0);
+        orig_entry_cnt = 1;  /* Just parsed first entry. Start from there. */
+
+        for(offset = align_len(hdr.Entry.Length) + sizeof(struct _TFFS_Entry);
+                offset + sizeof(struct _TFFS_Entry) < end;
+                offset += flash_len){
+
+            result = MTD_READ_HDR(ctx->active_mtd, offset, &Entry);
+            if(result != 0)
+                goto err_out;
+
+            tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 0, 0); /*--- internal read ---*/
+
+            if(Entry.ID == FLASH_FS_ID_FREE){
+                pr_info("[%s] free area found at offset 0x%llx \n", __func__, offset);
+                break;
+            }
+
+            // calculate offset to next entry header
+            flash_len = align_len(Entry.Length) + sizeof(struct _TFFS_Entry);
+
+            // check if length makes sense
+            if(Entry.Length > MAX_SEGMENT_SIZE
+                    || (offset + flash_len) >= ctx->active_mtd->size)
+            {
+                pr_err("[TFFS] Entry with id 0x%x at 0x%llx has illegal length: 0x%x\n",
+                        Entry.ID, offset, Entry.Length);
+
+                result = -ENFILE;
+                break;
+            }
+
+            // Catch entries with bogus IDs.
+            if(Entry.ID >= (unsigned short) FLASH_FS_ID_LAST){
+                pr_warn("[%s] invalid entry id 0x%x with length 0x%x found at offset 0x%llx\n",
+                        __func__, Entry.ID, Entry.Length, offset);
+
+                result = -ENFILE;
+                break;
+            }
+
+            // ignore erased entries
+            if(Entry.ID == FLASH_FS_ID_SKIP){
+                ++skip_cnt;
+            } else {
+                ++orig_entry_cnt;
+            }
+        }
 
         /**
          * the current segment contains no erased or faulty entries.
@@ -1448,26 +1332,141 @@ static int do_cleanup(struct tffs_module *this)
     }
 
     if(mode == cleanup_normal){
-        current_number = TFFS_GET_SEGMENT_VALUE(hdr_p);
-        pr_debug("[%s] current segment number %u\n", __func__, current_number);
+        pr_warn("[TFFS] Format and populate new mtd \"%s\"\n", prev_mtd->mtd->name);
+        result = TFFS3_LGCY_Format(prev_mtd);
+        if(result != 0){
+            pr_err("[%s] format of mtd \"%s\" failed\n", __func__, prev_mtd->mtd->name);
+            goto fail;
+        }
 
-        result = write_cleanup_buffer(ctx, prev_mtd, TFFS3_Cleanup_Buffer, orig_entry_len,
-                                      orig_entry_cnt, current_number + 1);
+        /* Write back segment entry with id set to 0 first. */
+        result = MTD_WRITE_SEGMENT(prev_mtd, 0, &hdr);
+        if(result != 0){
+            goto fail;
+        }
 
-        if(result == 0){
-            pr_info("[TFFS] Activating new segment\n");
-            result = switch_active_segment(ctx, prev_mtd);
+        tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 1, 0); /*--- internal write ---*/
+
+        /*------------------------------------------------------------------------------------------*\
+         * collect valid entries and copy them one by one to the other segment/mtd
+         \*------------------------------------------------------------------------------------------*/
+        /* Start past first entry (segment) */
+        dest_offset = align_len(hdr.Entry.Length) + sizeof(struct _TFFS_Entry);
+        for(offset = dest_offset; offset + sizeof(struct _TFFS_Entry) < end; offset += flash_len){
+            unsigned char *buf_p;
+            unsigned int buf_len;
+
+            result = MTD_READ(ctx->active_mtd, offset, sizeof(Entry), &retlen, cleanup_buf);
+            if(result != 0 || retlen != sizeof(Entry)){
+                break;
+            }
+
+            tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 0, 0); /*--- internal read ---*/
+            memcpy(&Entry, cleanup_buf, sizeof(Entry));
+
+            if(Entry.ID == cpu_to_be16(FLASH_FS_ID_FREE)){
+                pr_debug("[%s] free area found at offset 0x%llx \n", __func__, offset);
+                break;
+            }
+
+            // calculate offset to next entry header starting AFTER current header.
+            flash_len = align_len(be16_to_cpu(Entry.Length));
+            offset += sizeof(Entry);
+            /* Skip sanity checks here. Already did that above. */
+
+            // ignore erased entries
+            if(Entry.ID == cpu_to_be16(FLASH_FS_ID_SKIP)){
+                continue;
+            }
+
+            /* Don't read the header twice. */
+            buf_p = cleanup_buf + sizeof(Entry);
+            buf_len = sizeof(Entry);
+
+            /* Copy this entry over to second mtd. */
+            do{
+                unsigned int write_retlen;
+                unsigned int read_len;
+
+                read_len = min(flash_len, (unsigned int)CLEANUP_BUFFER_SIZE - buf_len);
+                result = MTD_READ(ctx->active_mtd, offset, read_len, &retlen, buf_p);
+                if(result != 0){
+                    break;
+                }
+
+                buf_len += retlen;
+                flash_len -= retlen;
+                offset += retlen;
+                tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 0, 0); /*--- internal read ---*/
+                buf_p = cleanup_buf;
+
+                do{
+                    result = MTD_WRITE(prev_mtd, dest_offset, buf_len, &write_retlen, buf_p);
+                    if(result != 0){
+                        flash_len = 0;
+                        break;
+                    }
+
+                    tffs_write_statistic(FLASH_FS_ID_SKIP, write_retlen, 1, 0); /*--- internal write ---*/
+                    buf_len -= write_retlen;
+                    buf_p += write_retlen;
+                    dest_offset += write_retlen;
+                } while(buf_len);
+
+                buf_p = cleanup_buf;
+            } while(flash_len);
+
             if(result != 0){
-                pr_err("[TFFS] Switching to new segment failed.\n");
+                break;
             }
         }
 
+        if(result != 0){
+            goto fail;
+        }
+
+        orig_entry_len = dest_offset;
+
+        /**
+         * check consistency of freshly written segment
+         */
+        result = rescan_segment(ctx, prev_mtd, RESCAN_CHECK, &new_entry_cnt, &new_entry_len);
+        if(result != 0){
+            pr_err("[TFFS] Created cleanup segment with inconsistent entries. Aborting.\n");
+            goto fail;
+        }
+
+        if(new_entry_cnt != orig_entry_cnt || new_entry_len != orig_entry_len){
+            pr_err("[TFFS] Written segment has different count/size: old entries/size: %u/%u new %u/%u\n",
+                    orig_entry_cnt, orig_entry_len, new_entry_cnt, new_entry_len);
+            result = -ENFILE;
+            goto fail;
+        }
+
+        /*------------------------------------------------------------------------------------------*\
+         * data successfully written, set segment sequence number
+         \*------------------------------------------------------------------------------------------*/
+        ++current_number;
+        TFFS_SET_SEGMENT_VALUE(&hdr, current_number);
+
+        pr_debug("[%s] setting segment number of mtd \"%s\" to %u\n", __func__, prev_mtd->mtd->name, current_number);
+        result = MTD_WRITE_SEGMENT(prev_mtd, 0, &hdr);
+        if(result != 0){
+            goto fail;
+        }
+
+        tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(hdr), 1, 0); /*--- internal write ---*/
+
+        pr_info("[TFFS] Activating new segment\n");
+        result = switch_active_segment(ctx, prev_mtd);
         /**
          * there was either an error while writing the segment or the new
          * segment was somehow corrupted. Kill it so it won't be picked up
          * later by mistake.
          */
         if(result != 0){
+            pr_err("[TFFS] Switching to new segment failed.\n");
+fail:
             pr_err("[TFFS] killing new but corrupted mtd \"%s\", "
                     "triggering panic reboot\n", prev_mtd->mtd->name);
             (void) kill_segment(prev_mtd, 0);
@@ -1541,12 +1540,21 @@ static int do_cleanup(struct tffs_module *this)
          * with no environment name table present.
          */
         if(TFFS_Global_Index[FLASH_FS_NAME_TABLE] < 0){
-            orig_entry_len = avm_urlader_build_name_table(TFFS3_Cleanup_Buffer,
-                                                              ctx->active_mtd->size);
+            /* This needs FLASH_ENV_ENTRY_SIZE * MAX_ENV_ENTRY = 64k of buffer.
+             * TODO: May likely fail on boxes with very little RAM. Need to
+             *       re-write the build_name_table stuff if this proves to be a
+             *       real problem.
+             */
+            kfree(cleanup_buf);
+            cleanup_buf = kmalloc(FLASH_ENV_ENTRY_SIZE * MAX_ENV_ENTRY, GFP_KERNEL);
             result = -ENOMEM;
-            if(orig_entry_len > 0){
-                result = do_write(ctx, FLASH_FS_NAME_TABLE, TFFS3_Cleanup_Buffer,
-                                  orig_entry_len, &retlen, NULL);
+            if(cleanup_buf != NULL){
+                orig_entry_len = avm_urlader_build_name_table(cleanup_buf,
+                        FLASH_ENV_ENTRY_SIZE * MAX_ENV_ENTRY);
+                if(orig_entry_len > 0){
+                    result = do_write(ctx, FLASH_FS_NAME_TABLE, cleanup_buf,
+                            orig_entry_len, &retlen, NULL);
+                }
             }
 
             if(result != 0){
@@ -1578,6 +1586,7 @@ static int do_cleanup(struct tffs_module *this)
     put_mtd_device_wrapped(prev_mtd);
 
 err_out:
+    kfree(cleanup_buf);
     /**
      * trigger asynchronous panic. We can't do it directly because we are
      * still holding the TFFS semaphore and would therefore block the panic
@@ -1849,3 +1858,5 @@ err_out:
     return result;
 }
 EXPORT_SYMBOL(TFFS3_LGCY_Configure);
+
+/* vim: set sw=4 ts=4 et ai : */

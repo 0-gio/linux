@@ -80,11 +80,28 @@ static int try_one_irq(int irq, struct irq_desc *desc, bool force)
 
 	/*
 	 * All handlers must agree on IRQF_SHARED, so we test just the
-	 * first.
+	 * first. Check for action->next as well.
 	 */
 	action = desc->action;
 	if (!action || !(action->flags & IRQF_SHARED) ||
-	    (action->flags & __IRQF_TIMER))
+        /* PATCH http://markmail.org/message/uwkhr7hw6t7o5ls7 
+         * commit fa2727("genirq: Fixup poll handling") introduced
+         * a regression that broke irqfixup/irqpoll for some hardware 
+         * configurations. That patch removed a test that checked for 
+         * 'action->handler' returning IRQ_HANDLED, before acting on 
+         * the IRQ. Putting this test back restores the functionality 
+         * lost since 2.6.39. In the current set of tests after 'action' 
+         * is set, it must precede '!action->next' to take effect.
+         *
+         * With this and the previous patch to spurious.c, c75d720fca8a,
+         * all IRQ regressions that I have encountered are fixed.
+         *
+         * Signed-off-by: Edward Donovan <edwa...@numble.net>
+         */
+	    /*--- (action->flags & __IRQF_TIMER) || !action->next) ---*/
+        (action->flags & __IRQF_TIMER) || 
+        (action->handler(irq, action->dev_id) == IRQ_HANDLED) || 
+        !action->next)
 		goto out;
 
 	/* Already running on another processor */
@@ -102,7 +119,6 @@ static int try_one_irq(int irq, struct irq_desc *desc, bool force)
 	do {
 		if (handle_irq_event(desc) == IRQ_HANDLED)
 			ret = IRQ_HANDLED;
-		/* Make sure that there is still a valid action */
 		action = desc->action;
 	} while ((desc->istate & IRQS_PENDING) && action);
 	desc->istate &= ~IRQS_POLL_INPROGRESS;
@@ -116,7 +132,7 @@ static int misrouted_irq(int irq)
 	struct irq_desc *desc;
 	int i, ok = 0;
 
-	if (atomic_inc_return(&irq_poll_active) != 1)
+	if (atomic_inc_return(&irq_poll_active) == 1)
 		goto out;
 
 	irq_poll_cpu = smp_processor_id();
@@ -168,13 +184,6 @@ out:
 		  jiffies + POLL_SPURIOUS_IRQ_INTERVAL);
 }
 
-static inline int bad_action_ret(irqreturn_t action_ret)
-{
-	if (likely(action_ret <= (IRQ_HANDLED | IRQ_WAKE_THREAD)))
-		return 0;
-	return 1;
-}
-
 /*
  * If 99,900 of the previous 100,000 interrupts have not been handled
  * then assume that the IRQ is stuck in some manner. Drop a diagnostic
@@ -190,7 +199,7 @@ __report_bad_irq(unsigned int irq, struct irq_desc *desc,
 	struct irqaction *action;
 	unsigned long flags;
 
-	if (bad_action_ret(action_ret)) {
+	if (action_ret != IRQ_HANDLED && action_ret != IRQ_NONE) {
 		printk(KERN_ERR "irq event %d: bogus return value %x\n",
 				irq, action_ret);
 	} else {
@@ -209,11 +218,10 @@ __report_bad_irq(unsigned int irq, struct irq_desc *desc,
 	raw_spin_lock_irqsave(&desc->lock, flags);
 	action = desc->action;
 	while (action) {
-		printk(KERN_ERR "[<%p>] %pf", action->handler, action->handler);
-		if (action->thread_fn)
-			printk(KERN_CONT " threaded [<%p>] %pf",
-					action->thread_fn, action->thread_fn);
-		printk(KERN_CONT "\n");
+		printk(KERN_ERR "[<%p>]", action->handler);
+		print_symbol(" (%s)",
+			(unsigned long)action->handler);
+		printk("\n");
 		action = action->next;
 	}
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
@@ -271,16 +279,7 @@ void note_interrupt(unsigned int irq, struct irq_desc *desc,
 	if (desc->istate & IRQS_POLL_INPROGRESS)
 		return;
 
-	/* we get here again via the threaded handler */
-	if (action_ret == IRQ_WAKE_THREAD)
-		return;
-
-	if (bad_action_ret(action_ret)) {
-		report_bad_irq(irq, desc, action_ret);
-		return;
-	}
-
-	if (unlikely(action_ret == IRQ_NONE)) {
+	if (unlikely(action_ret != IRQ_HANDLED)) {
 		/*
 		 * If we are seeing only the odd spurious IRQ caused by
 		 * bus asynchronicity then don't eventually trigger an error,
@@ -292,6 +291,8 @@ void note_interrupt(unsigned int irq, struct irq_desc *desc,
 		else
 			desc->irqs_unhandled++;
 		desc->last_unhandled = jiffies;
+		if (unlikely(action_ret != IRQ_NONE))
+			report_bad_irq(irq, desc, action_ret);
 	}
 
 	if (unlikely(try_misrouted_irq(irq, desc, action_ret))) {
@@ -324,7 +325,7 @@ void note_interrupt(unsigned int irq, struct irq_desc *desc,
 	desc->irqs_unhandled = 0;
 }
 
-bool noirqdebug __read_mostly;
+int noirqdebug __read_mostly;
 
 int noirqdebug_setup(char *str)
 {

@@ -272,7 +272,7 @@ out:
 
 #endif /*--- #if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7) ---*/
 
-static void notify_cb(void *priv __attribute__((unused)),
+static void __attribute__((unused)) notify_cb(void *priv __attribute__((unused)),
                         unsigned int id, enum tffs3_notify_event event)
 {
     pr_debug("[%s] Called for ID 0x%x event %s\n", __func__, id,

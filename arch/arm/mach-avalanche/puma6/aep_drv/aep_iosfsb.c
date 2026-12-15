@@ -31,8 +31,8 @@
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <aep.h>
-#include "aep_iosfsb.h"
+#include <puma6_aep.h>
+#include "puma6_aep_iosfsb.h"
 
 /* Structure that hold input message format for "IOSF SB Access" IPC message */
 typedef struct _aep_iosfsb_access_input_t

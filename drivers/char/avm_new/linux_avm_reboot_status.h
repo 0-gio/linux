@@ -4,19 +4,19 @@
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 enum _avm_reset_status {
-    RS_POWERON              = 0,
-    RS_SOFTWATCHDOG         = 1,  /*--- Userland-Watchdog because Application do not trigger ---*/  
-    RS_NMIWATCHDOG          = 2,  /*--- Watchdog over NMI ---*/  
-    RS_REBOOT               = 3, 
-    RS_NMI_WA               = 4,  /*--- only atheros: NMI-Workarround ---*/ 
-    RS_FIRMWAREUPDATE       = 5,
-    RS_SHORTREBOOT          = 6,  /*--- short powercut or devil reboot without nmi-handling ---*/
-    RS_BUSERROR             = 7,  /*--- special case for atheros ---*/
-    RS_TEMP_REBOOT          = 8,  /*--- temperature - cpu to hot! ---*/
-    RS_PANIC                = 9,  /*--- panic occured  ---*/
-    RS_OOM                  = 10, /*--- oom occured  ---*/
-    RS_OOPS                 = 11, /*--- oops occured  ---*/
-    RS_REBOOT_FOR_UPDATE    = 12, /*--- reboot for a clean system - then update ---*/
+	RS_POWERON              = 0,
+	RS_SOFTWATCHDOG         = 1,  /*--- Userland-Watchdog because Application do not trigger ---*/  
+	RS_NMIWATCHDOG          = 2,  /*--- Watchdog over NMI ---*/  
+	RS_REBOOT               = 3, 
+	RS_NMI_WA               = 4,  /*--- only atheros: NMI-Workarround ---*/ 
+	RS_FIRMWAREUPDATE       = 5,
+	RS_SHORTREBOOT          = 6,  /*--- short powercut or devil reboot without nmi-handling ---*/
+	RS_BUSERROR             = 7,  /*--- special case for atheros ---*/
+	RS_TEMP_REBOOT          = 8,  /*--- temperature - cpu to hot! ---*/
+	RS_PANIC                = 9,  /*--- panic occured  ---*/
+	RS_OOM                  = 10, /*--- oom occured  ---*/
+	RS_OOPS                 = 11, /*--- oops occured  ---*/
+	RS_REBOOT_FOR_UPDATE    = 12, /*--- reboot for a clean system - then update ---*/
 };
 
 extern enum _avm_reset_status avm_reset_status(void);

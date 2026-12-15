@@ -79,7 +79,7 @@ extern unsigned int tffs_request_count;
 extern int tffs_mtd[2];
 
 #define PANIC_LOG_WRKSPC_SIZE 268000
-extern char *panic_log_workspace;
+extern char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

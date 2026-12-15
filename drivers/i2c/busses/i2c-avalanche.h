@@ -27,7 +27,7 @@
 #define I2C_ADAP_AVALANCHE_H
 
 #include <linux/i2c.h>
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 #define I2C_HW_AVALANCHE_ID             160
 #define AVALANCHE_I2C_MIN_CLOCK         1000

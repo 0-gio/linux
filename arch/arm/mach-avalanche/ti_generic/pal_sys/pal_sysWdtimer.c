@@ -47,7 +47,7 @@
  * 
  *******************************************************************************/
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 /* If PAL_SYS_WDT_NO_DEFAULT is defined then we should not use 
  * macros defined below. Instead use the macros defined in

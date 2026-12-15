@@ -24,7 +24,7 @@
 
 
 #include "_tistdtypes.h"
-#include <pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 #include "ddc_cpgmac_f_Drv.h"
 #include "ddc_switch.h"

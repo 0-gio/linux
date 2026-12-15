@@ -26,7 +26,7 @@
  * pal_sysHw.c
  */
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 BOARD_INFO_T soc[] = 
 {

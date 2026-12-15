@@ -1,7 +1,7 @@
 /*
   GPL LICENSE SUMMARY
 
-  Copyright(c) 2008-2014 Intel Corporation.
+  Copyright(c) 2008-2012 Intel Corporation.
 
   This program is free software; you can redistribute it and/or modify
   it under the terms of version 2 of the GNU General Public License as
@@ -36,9 +36,8 @@
 
 /* Header Includes */
 
-#include <asm-arm/arch-avalanche/generic/led_platform.h>
-#include <asm-arm/arch-avalanche/generic/led_hal.h>
-#include <linux/seq_file.h>
+#include <arch-avalanche/generic/led_platform.h>
+#include <arch-avalanche/generic/led_hal.h>
 /* End of Header Includes */
 
 #define REQUIRES_TIMER(x)  ((x) > LED_HAL_MODE_LED_ON)
@@ -1089,9 +1088,10 @@ static void led_assign_timer(STATE_OBJ_T *state)
  * Dump function.
  *---------------------------------------------------------------------------*/
 
-Int32 led_hal_dump_cfg_info(struct seq_file *m)
+Int32 led_hal_dump_cfg_info(Int8 *buf, Int32 size)
 {
     MOD_OBJ_T *mod_obj = mod_obj_list;
+    Int32            len = 0;
     Int8   *mode_str[] ={"led off", "led on", "led blink back", "led blink on",
                      "led flash", "led blink off", "led flash back"};
 
@@ -1101,7 +1101,7 @@ Int32 led_hal_dump_cfg_info(struct seq_file *m)
         Int32 index1    = 0;
         Int32 index2    = 0;
 
-        seq_printf(m, "Module name: %10s, instance: %5d.\n\n", mod_obj->name, mod_obj->instance);
+        if(len < size)  len += sprintf(buf + len, "Module name: %10s, instance: %5d.\n\n", mod_obj->name, mod_obj->instance);
 
         for(index = 0; index < MAX_STATES_PER_MOD; index++)
         {
@@ -1112,48 +1112,57 @@ Int32 led_hal_dump_cfg_info(struct seq_file *m)
             if(!state)
                 continue;
 
-            seq_printf(m, "\tState#: %10d, mode: %15s", index, mode_str[state->mode]);
+            if(len < size)
+                len += sprintf(buf + len, "\tState#: %10d, mode: %15s", index, mode_str[state->mode]);
 
+            if(len < size)
             if(state->param1)
-                seq_printf(m, ", param1: %5d", state->param1);
+                len += sprintf(buf + len, ", param1: %5d", state->param1);
 
-            if(state->param2)
-                seq_printf(m, ", param2: %5d", state->param2);
-            else
-                seq_printf(m, "\n");
+            if(len < size)
+            {
+                if(state->param2)
+                    len += sprintf(buf + len, ", param2: %5d", state->param2);
+                else
+                    len += sprintf(buf + len, "\n");
+            }
 
-            seq_printf(m, "\n");
+            if(len < size)
+                len += sprintf(buf + len, "\n");
 
             led = state->led;
 
-            if(led)
-                seq_printf(m, "\tLED Domain#: %5d, %5s colored,", led->domain_list->domain,
+            if(len < size)
+                if(led)
+                    len += sprintf(buf + len, "\tLED Domain#: %5d, %5s colored,", led->domain_list->domain,
                                                  led->is_single_color ? "single":"multi");
 
-            seq_printf(m, "\tbits:");
+            if(len < size)
+                len += sprintf(buf + len, "\tbits:");
 
             for (index2 = 0; index2<LED_HAL_BITMASK_REG_WIDTH; index2++)
             {
                 pos_map = led->pos_map[index2];
                 for(index1 = 0; pos_map; pos_map >>= 1, index1++)
                 {
-                    if(pos_map & 0x1)
-                        seq_printf(m, "%3d", index1 + index2*32);
+                    if(len < size)
+                        if(pos_map & 0x1)
+                            len += sprintf(buf + len, "%3d", index1 + index2*32);
                 }
             }
 
 
-            seq_printf(m, "\n");
+            if(len < size)
+                len += sprintf(buf + len, "\n");
         }
 
-        seq_printf(m, "\n");
+        if(len < size)
+        len += sprintf(buf + len, "\n");
 
         mod_obj = mod_obj->next;
-        if (m->count == m->size)
-            break;
     }
 
-    return 0;
+    return (len);
 }
 
 

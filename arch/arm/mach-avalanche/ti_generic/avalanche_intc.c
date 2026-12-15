@@ -1,6 +1,6 @@
 /*
  *
- * avalanche_intc.c
+ * avalanche_intc.c 
  * Description:
  * avalanche interrupt controller implementation
  *
@@ -21,10 +21,6 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <asm/arch/update_tag.h>
 #include <linux/init.h>
 #include <linux/sched.h>
@@ -32,7 +28,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include <linux/kernel.h>
 #include <linux/dma-mapping.h>
 
@@ -40,19 +35,19 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <asm/irq.h>
 #include <asm/atomic.h>
 #include <asm/arch/hardware.h>
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
-#ifdef CONFIG_AVALANCHE_INTC_PACING
-extern unsigned int avalanche_get_intc_input_freq( void );
+#ifdef CONFIG_AVALANCHE_INTC_PACING 
+extern unsigned int avalanche_get_intc_input_freq( void ); 
 #endif
 
 #if defined(CONFIG_ICRTL_DEBUG)
-#define DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
-#else
-#define DEBUG(fmt,arg...)
+#define DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg); 
+#else 
+#define DEBUG(fmt,arg...) 
 #endif
 
-#define ENTER DEBUG("[Ei %s-%d] \n", __FUNCTION__, __LINE__);
+#define ENTER DEBUG("[Ei %s-%d] \n", __FUNCTION__, __LINE__); 
 #define EXIT  DEBUG("[Ex %s-%d] \n", __FUNCTION__, __LINE__);
 #define INTERRUPT_PANIC(irq) \
         printk("whee, invalid irq_nr %d at %s line %d\n", \
@@ -76,11 +71,11 @@ static inline unsigned int avalanche_intc_read_revision_register( void );
 #define INTC_CNRTL_AUTO_GLB_NESTING     ( 0x00000008 )
 #define INTC_CNRTL_AUTO_INDL_NESTING    ( 0x00000004 )
 
-static unsigned int avalanche_intc_get_cntrl_mode( void );
+static unsigned int avalanche_intc_get_cntrl_mode( void ); 
 
 /* Global Nesting Level Register */
-#ifdef CONFIG_INTC_INTERRUPT_NESTING
-#define OVERRIDE_AUTO_NESTING          ( 0x10000000 )
+#ifdef CONFIG_INTC_INTERRUPT_NESTING  
+#define OVERRIDE_AUTO_NESTING	       ( 0x10000000 )
 static int avalanche_intc_set_glb_nesting_lvl ( unsigned int nesting_level );
 #endif /*ifdef CONFIG_INTC_INTERRUPT_NESTING */
 
@@ -93,7 +88,7 @@ static int avalanche_intc_set_glb_nesting_lvl ( unsigned int nesting_level );
  ****************************************************************************/
 /* Interrupt Status Index Register */
 static int avalanche_intc_clear_status( unsigned int irq );
-
+ 
 /* Secure Interrupt  Prioritized Index Register */
 #ifdef CONFIG_AVALANCHE_INTC_SECURE_INTS
 #define INTC_PRIORITY_INTERRUPT_FLAG    ( 0x00EF )
@@ -104,14 +99,14 @@ static unsigned int avalanche_intc_get_secure_priority_interrupt (void);
  * Interrupt Mapping APIs
  ****************************************************************************/
 /* Channel Map Registers */
-static int avalanche_intc_map_system_int_to_channel( unsigned int sys_irq,
+static int avalanche_intc_map_system_int_to_channel( unsigned int sys_irq, 
                                                      unsigned int channel_num);
 /* Host  Interrupt  Map Registers */
 static int avalanche_intc_map_channel_to_host_int( unsigned int channel_num,
                                                    unsigned int host_irq);
 
 /*****************************************************************************
- * Security Enable and Disable regs  per interrupt
+ * Security Enable and Disable regs  per interrupt 
  ****************************************************************************/
 #ifdef CONFIG_AVALANCHE_INTC_SECURE_INTS
 static int avalanche_intc_enable_secure_interrupt( unsigned int irq );
@@ -137,10 +132,10 @@ static int avalanche_intc_disable_secure_interrupt( unsigned int irq );
 #endif /*CONFIG_AVALANCHE_INTC_PACING */
 
 /*****************************************************************************
- * Global Data types
+ * Global Data types  
  ****************************************************************************/
 extern struct irq_desc irq_desc[NR_IRQS];
-struct avalanche_ictrl_regs  *avalanche_hw0_icregs;
+struct avalanche_ictrl_regs  *avalanche_hw0_icregs;  
 extern asmlinkage void armIRQ(void);
 
 /*****************************************************************************
@@ -164,7 +159,7 @@ static inline unsigned int avalanche_intc_read_revision_register( void )
 }
 
 
-inline static unsigned int avalanche_intc_get_cntrl_mode( void )
+inline static unsigned int avalanche_intc_get_cntrl_mode( void ) 
 {
     return((unsigned  int)avalanche_hw0_icregs->iccntlr);
 }
@@ -181,7 +176,7 @@ static int avalanche_intc_set_glb_nesting_lvl( unsigned int nesting_level )
 static int avalanche_intc_clear_status( unsigned int irq )
 {
     avalanche_hw0_icregs->icsicr = irq;
-    return(0);
+    return(0);	
 }
 
 /* Channel Map Registers */
@@ -189,10 +184,10 @@ static int avalanche_intc_map_system_int_to_channel( unsigned int sys_irq,
                                                      unsigned int channel_num )
 {
     unsigned int chnl_reg_indx = sys_irq/NUM_SYS_INTS_PER_REG;
-    /* There is one register per 4 system Interrupts, so get the proper
+    /* There is one register per 4 system Interrupts, so get the proper 
      * register base for the given interrupt.
      */
-    avalanche_hw0_icregs->icchnlmpr[chnl_reg_indx] |=
+    avalanche_hw0_icregs->icchnlmpr[chnl_reg_indx] |= 
     (channel_num << ((sys_irq % NUM_SYS_INTS_PER_REG) * 8));
     return(0);
 }
@@ -202,10 +197,10 @@ static int avalanche_intc_map_channel_to_host_int( unsigned int channel_num,
                                                    unsigned int host_irq )
 {
     unsigned int hst_int_reg_indx = channel_num /NUM_CHANNELS_PER_REG;
-    /* There is one register per 4 channels so get the proper
+    /* There is one register per 4 channels so get the proper 
      * register base for the given channel.
      */
-    avalanche_hw0_icregs->ichmpr[hst_int_reg_indx] |=
+    avalanche_hw0_icregs->ichmpr[hst_int_reg_indx] |= 
     (host_irq << ((channel_num % NUM_CHANNELS_PER_REG)* 8 ));
     return(0);
 }
@@ -214,31 +209,31 @@ static int avalanche_intc_map_channel_to_host_int( unsigned int channel_num,
 /* check include/linux/irq.h for type flags */
 int avalanche_intc_set_type(struct irq_data *data, unsigned int flow_type)
 {
-    /* identify interrupt type and set the same */
-    if((flow_type & IRQ_TYPE_EDGE_RISING) ||
-            (flow_type & IRQ_TYPE_EDGE_FALLING) ||
-                (flow_type & IRQ_TYPE_EDGE_BOTH))
-    {
-        avalanche_intc_set_interrupt_type(data->irq, 1);
-        __irq_set_handler_locked(data->irq, do_edge_IRQ);
-    }
-    else
-    {
-        avalanche_intc_set_interrupt_type(data->irq, 0);
-        __irq_set_handler_locked(data->irq, do_level_IRQ);
-    }
+	/* identify interrupt type and set the same */
+	if((flow_type & IRQ_TYPE_EDGE_RISING) || 
+			(flow_type & IRQ_TYPE_EDGE_FALLING) ||
+				(flow_type & IRQ_TYPE_EDGE_BOTH))
+	{
+		avalanche_intc_set_interrupt_type(data->irq, 1);
+		__irq_set_handler_locked(data->irq, do_edge_IRQ);
+	}
+	else
+	{
+		avalanche_intc_set_interrupt_type(data->irq, 0);
+		__irq_set_handler_locked(data->irq, do_level_IRQ);
+	}
 
-    /* identify polarity and set the same */
-    if((flow_type & IRQ_TYPE_EDGE_FALLING) ||
-            (flow_type & IRQ_TYPE_LEVEL_LOW))
-    {
-        avalanche_intc_set_interrupt_polarity(data->irq, 0);
-    }
-    else
-    {
-        avalanche_intc_set_interrupt_polarity(data->irq, 1);
-    }
-    return(0);
+	/* identify polarity and set the same */
+	if((flow_type & IRQ_TYPE_EDGE_FALLING) ||
+			(flow_type & IRQ_TYPE_LEVEL_LOW))
+	{
+		avalanche_intc_set_interrupt_polarity(data->irq, 0);	
+	}
+	else
+	{
+		avalanche_intc_set_interrupt_polarity(data->irq, 1);
+	}
+	return(0);
 }
 
 /* low level INTC type set */
@@ -246,16 +241,16 @@ int avalanche_intc_set_interrupt_type( unsigned int irq,
                                        unsigned char  int_type)
 {
     unsigned int int_reg_indx = get_reg_index( irq );
-    if (int_type)
+	if (int_type)
     {
-       avalanche_hw0_icregs->ictypr[int_reg_indx] |=
+       avalanche_hw0_icregs->ictypr[int_reg_indx] |= 
            (1 << get_bit_position( irq ));
     }
     else
     {
        avalanche_hw0_icregs->ictypr[int_reg_indx] &=
            ~(1 << get_bit_position( irq ));
-    }
+	}
     return(0);
 }
 
@@ -263,34 +258,34 @@ int avalanche_intc_set_interrupt_type( unsigned int irq,
 int avalanche_intc_get_interrupt_type( unsigned int irq )
 {
     unsigned int int_reg_indx = get_reg_index( irq );
-    return(unsigned char)((avalanche_hw0_icregs->ictypr[int_reg_indx] >>
-                                get_bit_position( irq ))&0x1);
-}
+	return(unsigned char)((avalanche_hw0_icregs->ictypr[int_reg_indx] >>
+								get_bit_position( irq ))&0x1);
+} 
 
 /* low level INTC pol set */
-int avalanche_intc_set_interrupt_polarity( unsigned int irq,
+int avalanche_intc_set_interrupt_polarity( unsigned int irq, 
                                            unsigned char int_polarity)
 {
     unsigned int int_reg_indx =  get_reg_index( irq );
     if(int_polarity)
-    {
-        avalanche_hw0_icregs->icpolr[int_reg_indx] |=
-                        (1 << get_bit_position( irq ));
-    }
-    else
-    {
-        avalanche_hw0_icregs->icpolr[int_reg_indx] &=
-                        ~(1 << get_bit_position( irq ));
-    }
+	{
+		avalanche_hw0_icregs->icpolr[int_reg_indx] |= 
+						(1 << get_bit_position( irq ));
+	}
+	else
+	{
+		avalanche_hw0_icregs->icpolr[int_reg_indx] &=
+						~(1 << get_bit_position( irq ));
+	}
     return(0);
 }
-
+	
 /* low level INTC pol get */
 int avalanche_intc_get_interrupt_polarity ( unsigned int irq )
 {
     unsigned int int_reg_indx = get_reg_index( irq );
-    return(unsigned char)((avalanche_hw0_icregs->icpolr[int_reg_indx] >>
-                            get_bit_position( irq ))&0x1);
+	return(unsigned char)((avalanche_hw0_icregs->icpolr[int_reg_indx] >>
+							get_bit_position( irq ))&0x1);
 }
 
 #ifdef CONFIG_AVALANCHE_INTC_LEGACY_SUPPORT
@@ -305,16 +300,16 @@ EXPORT_SYMBOL(avalanche_intc_get_interrupt_polarity);
 inline static unsigned int avalanche_intc_get_secure_priority_interrupt( void )
 {
     return((unsigned int)(INTC_PRIORITY_INTERRUPT_FLAG &
-                           avalanche_hw0_icregs->icsecpir ) );
+			               avalanche_hw0_icregs->icsecpir ) );
 }
-#endif /* CONFIG_AVALANCHE_INTC_SECURE_INTS */
+#endif /* CONFIG_AVALANCHE_INTC_SECURE_INTS */ 
 
 /* Security Enable and Disable regs  per interrupt */
 #ifdef CONFIG_AVALANCHE_INTC_SECURE_INTS
 static int avalanche_intc_enable_secure_interrupt( unsigned int irq )
 {
     unsigned int int_reg_indx =  get_reg_index( irq );
-    avalanche_hw0_icregs->icsecer[int_reg_indx]  |=
+    avalanche_hw0_icregs->icsecer[int_reg_indx]  |= 
                      (1 << get_bit_position( irq ));
     return(0);
 }
@@ -323,75 +318,73 @@ static int avalanche_intc_enable_secure_interrupt( unsigned int irq )
 static int avalanche_intc_disable_secure_interrupt( unsigned int irq )
 {
     unsigned int int_reg_indx =  get_reg_index( irq );
-    avalanche_hw0_icregs->icsecer[int_reg_indx] &=
+    avalanche_hw0_icregs->icsecer[int_reg_indx] &= 
                     ~(1 << get_bit_position( irq ));
     return(0);
 }
 #endif /* CONFIG_AVALANCHE_INTC_SECURE_INTS */
-
+ 
 /*****************************************************************************/
 
 static inline void avalanche_intc_enable_irq( struct irq_data *data )
 {
     avalanche_hw0_icregs->iceisr = data->irq;
-}
+}  
 
 static inline void avalanche_intc_disable_irq( struct irq_data *data )
-{
+{   
     avalanche_hw0_icregs->ichinteicr = HOST_ARM_IRQ_NUM;
     avalanche_hw0_icregs->iceicr = data->irq;
     avalanche_hw0_icregs->ichinteisr = HOST_ARM_IRQ_NUM;
 }
 
 static unsigned int avalanche_intc_startup_irq( struct irq_data *data )
-{
-    /* clear already latched interrupts */
-    avalanche_intc_clear_status(data->irq);
-
-    /* Enable IRQ */
+{  
+	/* clear already latched interrupts */
+	avalanche_intc_clear_status(data->irq);
+ 
+    /* Enable IRQ */ 
     avalanche_hw0_icregs->iceisr = data->irq;
-    return(0);
+    return(0); 
 }
 
-#if 0
-static void avalanche_intc_end_irq( struct irq_data *data )
-{
+static void avalanche_intc_end_irq( struct irq_data *data ) 
+{   
     if (! ( irq_desc[ data->irq ].status_use_accessors & ( IRQD_IRQ_DISABLED|IRQD_IRQ_INPROGRESS ) ) )
        avalanche_hw0_icregs->iceisr = data->irq; /* enable IRQ */
 }
-#endif
 
 static void avalanche_intc_ack_irq( struct irq_data *data )
-{
+{   
     /* clear status */
-    avalanche_intc_clear_status(data->irq);
+	avalanche_intc_clear_status(data->irq);
 }
 
 
-#define startup_avalanche_primary_irq         avalanche_intc_startup_irq
+#define startup_avalanche_primary_irq	      avalanche_intc_startup_irq
 #define shutdown_avalanche_primary_irq        avalanche_intc_disable_irq
 #define enable_avalanche_primary_irq          avalanche_intc_enable_irq
 #define disable_avalanche_primary_irq         avalanche_intc_disable_irq
 #define ack_avalanche_primary_irq             avalanche_intc_ack_irq
-#define mask_avalanche_primary_irq            avalanche_intc_disable_irq
-#define unmask_avalanche_primary_irq          avalanche_intc_enable_irq
+#define mask_avalanche_primary_irq  	      avalanche_intc_disable_irq
+#define unmask_avalanche_primary_irq  	      avalanche_intc_enable_irq
 #define end_avalanche_primary_irq             avalanche_intc_end_irq
 
 static struct irq_chip avalanche_primary_irq_type = {
-    .name           = "[INTC Primary]",
-    .irq_startup        = startup_avalanche_primary_irq,
-    .irq_shutdown       = shutdown_avalanche_primary_irq,
-    .irq_disable        = disable_avalanche_primary_irq,
-    .irq_unmask     = enable_avalanche_primary_irq,
-    .irq_mask       = disable_avalanche_primary_irq,
-    .irq_ack        = ack_avalanche_primary_irq,
-    .irq_set_type       = avalanche_intc_set_type,
+    .name       	= "[INTC Primary]",
+    .irq_startup    	= startup_avalanche_primary_irq,
+    .irq_shutdown   	= shutdown_avalanche_primary_irq,
+    .irq_disable   	    = disable_avalanche_primary_irq,
+    .irq_unmask		= enable_avalanche_primary_irq,
+    .irq_mask		= disable_avalanche_primary_irq,
+    .irq_ack		= ack_avalanche_primary_irq,
+    .irq_set_type		= avalanche_intc_set_type,
 };
 
-#define startup_avalanche_secondary_irq         avalanche_intc_startup_irq
+#define startup_avalanche_secondary_irq	        avalanche_intc_startup_irq
 #define shutdown_avalanche_secondary_irq        avalanche_intc_disable_irq
 #define enable_avalanche_secondary_irq          avalanche_intc_enable_irq
-#define disable_avalanche_secondary_irq         avalanche_intc_disable_irq
+#define disable_avalanche_secondary_irq	        avalanche_intc_disable_irq
 #define ack_avalanche_secondary_irq             avalanche_intc_ack_irq
 #define mask_avalanche_secondary_irq            avalanche_intc_disable_irq
 #define unmask_avalanche_secondary_irq          avalanche_intc_enable_irq
@@ -401,11 +394,11 @@ static struct irq_chip avalanche_secondary_irq_type = {
     .name       = "[INTC Secondary]",
     .irq_startup    = startup_avalanche_secondary_irq,
     .irq_shutdown   = shutdown_avalanche_secondary_irq,
-    .irq_disable    = disable_avalanche_secondary_irq,
-    .irq_unmask     = enable_avalanche_secondary_irq,
-    .irq_mask       = disable_avalanche_secondary_irq,
-    .irq_ack        = ack_avalanche_secondary_irq,
-    .irq_set_type   = avalanche_intc_set_type,
+    .irq_disable   	= disable_avalanche_secondary_irq,
+    .irq_unmask		= enable_avalanche_secondary_irq,
+    .irq_mask		= disable_avalanche_secondary_irq,
+    .irq_ack		= ack_avalanche_secondary_irq,
+	.irq_set_type	= avalanche_intc_set_type,
 };
 
 #ifdef CONFIG_AVALANCHE_INTC_PACING
@@ -413,7 +406,7 @@ int avalanche_intc_get_glb_pacer_mode ( void )
 {
     ENTER
     EXIT
-    return( INTC_GLOBAL_PACER_MODE_FLAG & avalanche_hw0_icregs->icpprer );
+    return( INTC_GLOBAL_PACER_MODE_FLAG & avalanche_hw0_icregs->icpprer ); 
 }
 EXPORT_SYMBOL(avalanche_intc_get_glb_pacer_mode);
 
@@ -423,15 +416,15 @@ int avalanche_intc_set_glb_pacer_mode ( unsigned int glb_pacer_mode )
     if( glb_pacer_mode == INTC_GLOBAL_PACER_TEST_MODE  )
     {
         avalanche_hw0_icregs->icpprer |= INTC_GLOBAL_PACER_TEST_MODE;
-    }
+    }	
     else if( glb_pacer_mode == INTC_GLOBAL_PACER_BYPASSMODE )
     {
         avalanche_hw0_icregs->icpprer |= INTC_GLOBAL_PACER_BYPASSMODE;
-    }
-    else if( glb_pacer_mode == INTC_GLOBAL_PACER_NORMALMODE )
+    }	
+    else if( glb_pacer_mode == INTC_GLOBAL_PACER_NORMALMODE )	
     {
         avalanche_hw0_icregs->icpprer &= INTC_GLOBAL_PACER_NORMALMODE ;
-    }
+    }	
     else
     {
         EXIT
@@ -445,7 +438,7 @@ EXPORT_SYMBOL(avalanche_intc_set_glb_pacer_mode);
 int avalanche_intc_set_glb_pacer_prescale_count( unsigned int prescale_cnt )
 {
     ENTER
-    if( prescale_cnt > 0 && prescale_cnt < INTC_MAX_PRESCALE_COUNT &&
+    if( prescale_cnt > 0 && prescale_cnt < INTC_MAX_PRESCALE_COUNT && 
         !( avalanche_hw0_icregs->icpprer & INTC_GLOBAL_PACER_BYPASSMODE) )
     {
         avalanche_hw0_icregs->icpprer |= prescale_cnt;
@@ -480,28 +473,28 @@ int avalanche_intc_enable_pacer_bypass( unsigned int pacer_num )
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
     return(0);
 }
 EXPORT_SYMBOL(avalanche_intc_enable_pacer_bypass);
-
+				
 int avalanche_intc_disable_pacer_bypass( unsigned int pacer_num )
 {
     ENTER
     if(  pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
-        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &=
+        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &= 
                                     INTC_DISABLE_PACER_BYPASS;
     }
     else
     {
        EXIT
        return(-1);
-    }
+    }    
     EXIT
     return(0);
-}
+}   
 EXPORT_SYMBOL(avalanche_intc_disable_pacer_bypass);
 
 int avalanche_intc_set_pacer_mode ( unsigned int pacer_num,
@@ -511,46 +504,46 @@ int avalanche_intc_set_pacer_mode ( unsigned int pacer_num,
     if( pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS &&
         ( mode == INTC_PACER_FREQ_BASED ||
           mode == INTC_PACER_TIME_BASED ||
-          mode == INTC_PACER_COUNT_BASED ||
-          mode == INTC_PACER_COUNT_AND_TIME_BASED ) )
-    {
+          mode == INTC_PACER_COUNT_BASED ||   
+          mode == INTC_PACER_COUNT_AND_TIME_BASED ) )   
+    { 
         avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &= INTC_PACER_FREQ_BASED;
-        if ( mode != INTC_PACER_FREQ_BASED )
-        {
-            avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |= mode;
-        }
+        if ( mode != INTC_PACER_FREQ_BASED ) 
+		{
+		    avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |= mode;
+		}	
     }
     else
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
-    return(0);
+    return(0);      
 }
 EXPORT_SYMBOL(avalanche_intc_set_pacer_mode);
 
-int avalanche_intc_set_pacer_count( unsigned int pacer_num,
+int avalanche_intc_set_pacer_count( unsigned int pacer_num, 
                                      unsigned int cnt_val )
 {
     ENTER
     if( pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS &&
         cnt_val > 0 && cnt_val <= INTC_MAX_COUNT_VAL )
     {
-       /* cleanup bits */
-       avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &=
+	   /* cleanup bits */
+       avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &= 
                          (0xFF00FFFF);
 
-       avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |=
+       avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |= 
                          cnt_val << INTC_PACER_COUNT_BIT_POS;
     }
     else
    {
         EXIT
         return(-1);
-   }
+   }    
    EXIT
-   return(0);
+   return(0);      
 }
 EXPORT_SYMBOL(avalanche_intc_set_pacer_count);
 
@@ -560,16 +553,16 @@ int avalanche_intc_get_pacer_count( unsigned int pacer_num )
     if( pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
         EXIT
-        return(( INTC_PACER_COUNT_FLAG &
+        return(( INTC_PACER_COUNT_FLAG & 
                 avalanche_hw0_icregs->icpacer[pacer_num].icpparamr) >>
-                    INTC_PACER_COUNT_BIT_POS);
+					INTC_PACER_COUNT_BIT_POS);
     }
     else
     {
         EXIT
         return(-1);
-    }
-}
+    }    
+}   
 EXPORT_SYMBOL(avalanche_intc_get_pacer_count);
 
 int  avalanche_intc_set_pacer_restart_mode( unsigned int pacer_num  )
@@ -577,34 +570,34 @@ int  avalanche_intc_set_pacer_restart_mode( unsigned int pacer_num  )
     ENTER
     if( pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
-        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |=
+        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |= 
                                     INTC_ENABLE_PACER_RESTART;
     }
     else
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
-    return(0);
-}
+    return(0);      
+} 
 EXPORT_SYMBOL(avalanche_intc_set_pacer_restart_mode);
-
+ 
 int avalanche_intc_clear_pacer_restart_mode( unsigned int pacer_num )
  {
     ENTER
     if( pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
-        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &=
-                               INTC_DISABLE_PACER_RESTART;
+        avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &= 
+	                           INTC_DISABLE_PACER_RESTART;
     }
     else
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
-    return(0);
+    return(0);       
 }
 EXPORT_SYMBOL(avalanche_intc_clear_pacer_restart_mode);
 
@@ -620,37 +613,37 @@ int avalanche_intc_get_serviced_int_count( unsigned int pacer_num )
     {
         EXIT
         return(-1);
-    }
-}
+    }    
+}   
 EXPORT_SYMBOL(avalanche_intc_get_serviced_int_count);
 
-int avalanche_intc_set_serviced_int_count( unsigned int pacer_num,
+int avalanche_intc_set_serviced_int_count( unsigned int pacer_num, 
                                             unsigned int cnt_val )
 {
     ENTER
-    if( pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS &&
+    if( pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS && 
         cnt_val >=0 && cnt_val < 0xFF )
     {
-    avalanche_hw0_icregs->icpacer[pacer_num].icpdecr = cnt_val;
+	avalanche_hw0_icregs->icpacer[pacer_num].icpdecr = cnt_val;
     }
     else
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
-    return(0);
-}
-EXPORT_SYMBOL(avalanche_intc_set_serviced_int_count);
+    return(0);      
+}   
+EXPORT_SYMBOL(avalanche_intc_set_serviced_int_count); 
 
-int avalanche_intc_set_pacer_max_val( unsigned int pacer_num,
+int avalanche_intc_set_pacer_max_val( unsigned int pacer_num, 
                                       unsigned int max_value )
 {
     ENTER
     if( pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS  &&
         max_value > 0 && max_value <= INTC_PACER_MAX_VAL )
     {
-        /* cleanup bits */
+		/* cleanup bits */
         avalanche_hw0_icregs->icpacer[pacer_num].icpparamr &= 0xFFFFFF00;
 
         avalanche_hw0_icregs->icpacer[pacer_num].icpparamr |= max_value;
@@ -659,48 +652,48 @@ int avalanche_intc_set_pacer_max_val( unsigned int pacer_num,
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
-    return(0);
+    return(0);      
 }
 EXPORT_SYMBOL(avalanche_intc_set_pacer_max_val);
-
+ 
 int avalanche_intc_get_pacer_max_val ( unsigned int pacer_num )
 {
     ENTER
-    if(  pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS )
+    if(  pacer_num >= 0  && pacer_num < INTC_MAX_NUMBER_PACERS ) 
     {
         EXIT
-        return( INTC_PACER_MAX_FLAG &
+        return( INTC_PACER_MAX_FLAG & 
                 avalanche_hw0_icregs->icpacer[pacer_num].icpparamr);
     }
     else
     {
         EXIT
         return(-1);
-    }
-
+    }   
+    
  }
 EXPORT_SYMBOL(avalanche_intc_get_pacer_max_val);
 
 /* Pacer Map Register */
-int avalanche_intc_map_interrupt_to_pacer( unsigned int irq,
+int avalanche_intc_map_interrupt_to_pacer( unsigned int irq, 
                                            unsigned int pacer_num )
-{
+{ 
     ENTER
     if( irq >= 0 && irq < NUM_MAX_SYSTEM_INTS &&
         pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
         /* the reg may have override interrupt val, reset the reg */
          avalanche_hw0_icregs->icpacer[pacer_num].icpmap &= 0;
-         avalanche_hw0_icregs->icpacer[pacer_num].icpmap =
-                  irq  << ENABLING_PACING_BIT_POS;
+         avalanche_hw0_icregs->icpacer[pacer_num].icpmap = 	
+	              irq  << ENABLING_PACING_BIT_POS;
     }
     else
     {
         EXIT
         return(-1);
-    }
+    }    
     EXIT
     return(0);
 }
@@ -711,7 +704,7 @@ int avalanche_intc_unmap_interrupt_to_pacer( unsigned int irq,
 {
     ENTER
     if( irq >= 0 && irq < NUM_MAX_SYSTEM_INTS &&
-        pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS )
+		pacer_num >=0 && pacer_num < INTC_MAX_NUMBER_PACERS )
     {
         /* if the reg may have enabled interrupt val,  reset the reg */
         avalanche_hw0_icregs->icpacer[pacer_num].icpmap &= 0;
@@ -721,9 +714,9 @@ int avalanche_intc_unmap_interrupt_to_pacer( unsigned int irq,
     {
        EXIT
        return(-1);
-    }
+    }    
     EXIT
-    return(0);
+    return(0); 
 }
 EXPORT_SYMBOL(avalanche_intc_unmap_interrupt_to_pacer);
 #endif
@@ -736,12 +729,12 @@ EXPORT_SYMBOL(avalanche_intc_unmap_interrupt_to_pacer);
 static void avalanche_init_intc_hw( void )
 {
     unsigned int i,cntrl_ver;
-    avalanche_hw0_icregs =
+    avalanche_hw0_icregs = 
     (struct avalanche_ictrl_regs *)AVALANCHE_INTC_BASE;
 
     /* read revision */
     cntrl_ver = *(volatile unsigned int*)(AVALANCHE_INTC_BASE);
-    printk("Interrupt controller revision : %x\n", cntrl_ver);
+    printk("Interrupt controller revision : %x\n", cntrl_ver);    
 
     /* Globally disable all hosts ints */
     avalanche_hw0_icregs->icglber = 0;
@@ -756,13 +749,13 @@ static void avalanche_init_intc_hw( void )
     {
         avalanche_hw0_icregs->icenbcr[i] = 0xFFFFFFFF;
     }
-
+ 
     /* set all s/m interrupt polarity to active high*/
     for(i=0; i < NUM_POLARITY_REGS; i++ )
     {
         avalanche_hw0_icregs->icpolr[i] = 0xFFFFFFFF;
     }
-    /* set all s/m interrupt type to level*/
+	/* set all s/m interrupt type to level*/ 
     for(i=0; i < NUM_TYPE_REGS; i++ )
     {
         avalanche_hw0_icregs->ictypr[i] =0x0;
@@ -775,126 +768,172 @@ static void avalanche_init_intc_hw( void )
     /* disable vic */
     avalanche_hw0_icregs->ichcntlr = 0;
 
-    /* enable only timer interrupt */
+	/* enable only timer interrupt */
     avalanche_hw0_icregs->icenbsr[0] = 0x10;
 
     /* clear system interrupts */
     for(i=0; i < NUM_RAW_STATUS_REGS; i++ )
     {
-        avalanche_hw0_icregs->icestar[i] = 0xFFFFFFFF;
+        avalanche_hw0_icregs->icestar[i] = 0xFFFFFFFF; 
     }
 }
 
 
+/*--------------------------------------------------------------------------------*\
+ * mbahr@avm: prioritity for interrupt system necessary
+\*--------------------------------------------------------------------------------*/
+static __init unsigned int get_irq_channel_nmb(unsigned int irq) {
+    unsigned int i;
+    static struct _irq_channel_priority {
+        unsigned int irq_nr;
+        unsigned int channel_nmb;       /*--- highest-priority: 0  ---*/
+    } irq_channel_priority[] = {
+#ifdef CONFIG_AVM_FIQ_PUMA6
+        { irq_nr: AVALANCHE_UART0_INT, channel_nmb: 3 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_UART1_INT, channel_nmb: 3 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_UART2_INT, channel_nmb: 3 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_INT_71,    channel_nmb: 1 },       /*--- C55-DSP-Interrupt: highest prio ---*/
+#else
+        { irq_nr: AVALANCHE_UART0_INT, channel_nmb: 2 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_UART1_INT, channel_nmb: 2 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_UART2_INT, channel_nmb: 2 },       /*--- Serial-Interrupt: lowest prio ---*/
+        { irq_nr: AVALANCHE_INT_71,    channel_nmb: 0 },       /*--- C55-DSP-Interrupt: highest prio ---*/
+#endif
+    };
+    for(i = 0; i < ARRAY_SIZE(irq_channel_priority); i++) {
+        if(irq_channel_priority[i].irq_nr == irq) {
+            /*--- printk(KERN_ERR"avm:set irq-prio: %d -> %d\n", irq, irq_channel_priority[i].channel_nmb); ---*/
+            return irq_channel_priority[i].channel_nmb;
+        }
+    }
+#ifdef CONFIG_AVM_FIQ_PUMA6
+    return 2;   /*--- default-prio ---*/
+#else
+    return 1;   /*--- default-prio ---*/
+#endif
+}
 
 void __init arch_init_irq( void )
 {
     int irq,chnl_num;
     unsigned int flags;
-    unsigned int sys_to_chan_map[NUM_MAX_SYSTEM_INTS];
     ENTER
-
+     	
     /* Initialize the INTC hardware */
-    avalanche_init_intc_hw();
-
-    /* extern unsigned int sys_to_chan_map[NUM_MAX_SYSTEM_INTS];
-     * Initilize the system int to channel map arry
-     * This should be done outside this file
-     * Currently all the int will be mapped to channel 0
-     */
-    memset(sys_to_chan_map, 0, (NUM_MAX_SYSTEM_INTS * sizeof(unsigned int)));
-
-    /* map all system interrupts to channel 0 */
+	avalanche_init_intc_hw();
+ 
+    /* map all system interrupts to channel x */
+    printk(KERN_ERR"avm:set well-chosen irq-priority\n");
     for( irq = 0; irq < NUM_MAX_SYSTEM_INTS; irq++ )
     {
-        avalanche_intc_map_system_int_to_channel(irq, sys_to_chan_map[irq]);
+        avalanche_intc_map_system_int_to_channel(irq, get_irq_channel_nmb(irq));
     }
 
     /* As VIC is disabled, All the channel will map to to either nFIQ or nIRQ.
-     * ARM11 have only one IRQ line,so map all the channels to this single host
+     * ARM11 have only one IRQ line,so map all the channels to this single host 
      * ARM11 IRQ line.
      */
+#ifdef CONFIG_AVM_FIQ_PUMA6
+    /*--------------------------------------------------------------------------------*\
+     * stiedemann@avm:
+     * Kanal 0 für FIQ freihalten
+    \*--------------------------------------------------------------------------------*/
+    avalanche_intc_map_channel_to_host_int(0, HOST_ARM_FIQ_NUM);
+    for( chnl_num = 1; chnl_num < (NUM_HOST_INT_MAP_REGS * NUM_CHANNELS_PER_REG); chnl_num++ )
+#else
     for( chnl_num = 0; chnl_num < (NUM_HOST_INT_MAP_REGS * NUM_CHANNELS_PER_REG); chnl_num++ )
+#endif
     {
         avalanche_intc_map_channel_to_host_int(chnl_num, HOST_ARM_IRQ_NUM);
     }
 
-    /* enable host interrupt */
+    /* enable host interrupts */
+#ifdef CONFIG_AVM_FIQ_PUMA6
+    /*--------------------------------------------------------------------------------*\
+     * stiedemann@avm:
+     * FIQ Host Interface ebenfalls einschalten
+    \*--------------------------------------------------------------------------------*/
+    avalanche_hw0_icregs->ichinteisr = HOST_ARM_FIQ_NUM;
+#endif
     avalanche_hw0_icregs->ichinteisr = HOST_ARM_IRQ_NUM;
 
     /* setup the IRQ description array. */
     for (irq = 0; irq < AVALANCHE_INT_END; irq++)
     {
         if(irq < AVALANCHE_INT_END_PRIMARY)
-            irq_set_chip(irq, &avalanche_primary_irq_type);
-        else if (irq < AVALANCHE_INT_END_SECONDARY)
+       	    irq_set_chip(irq, &avalanche_primary_irq_type);
+        else if (irq < AVALANCHE_INT_END_SECONDARY) 
             irq_set_chip(irq, &avalanche_secondary_irq_type);
-        else
+    	else
             irq_desc[irq].irq_data.chip= NULL;
-
+        
         flags = IRQF_VALID | IRQF_PROBE;
-#if defined(CONFIG_MACH_PUMA7)
+#if defined(CONFIG_MACH_PUMA6)
         if(irq == AVALANCHE_INT_71){
             /*--------------------------------------------------------------------------------*\
              * mbahr@avm:
-             * Puma6/7 liefert spurious c55-irqs (dauerhaft!), wenn C55 initial noch nicht aus dem Reset 
+             * Puma6 liefert spurious c55-irqs (dauerhaft!), wenn C55 initial noch nicht aus dem Reset 
              * deshalb enablen des irq nicht mit request_irq() sondern nach c55-unreset() 
              * ein enable_irq()
             \*--------------------------------------------------------------------------------*/
             flags |= IRQF_NOAUTOEN;
         }
-#endif/*--- #if defined(CONFIG_MACH_PUMA7) ---*/
-        set_irq_flags(irq, flags);
+#endif/*--- #if defined(CONFIG_MACH_PUMA6) ---*/
 
+        set_irq_flags(irq, flags);
         irq_set_handler(irq, do_level_IRQ);
     }
     /* set global enable */
     avalanche_hw0_icregs->icglber = INTC_SET_BIT_0;
-
+    
     /* Set Pacer global parameters */
     /* --------------------------- */
     /* Set globally to normal function (no bypass) */
-    avalanche_intc_set_glb_pacer_mode(INTC_GLOBAL_PACER_NORMALMODE);
-
+    avalanche_intc_set_glb_pacer_mode(INTC_GLOBAL_PACER_NORMALMODE); 
+    
     /* Set interrupt counter prescaler, i.e. the number of VBUSP clocks in 4us. (VBUSP = 225M clocks per second --> in 15us we get 3375 clocks) */
     avalanche_intc_set_glb_pacer_prescale_count( (avalanche_get_intc_input_freq()/1000000) * 15 );
 
-    EXIT
+    EXIT	
 }
 
-int do_print_developers_show(struct seq_file *m, void *v)
+int do_print_developers(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-    seq_printf(m, "\n" \
-    "\n" \
-    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n" \
-    "India Kernel Development Team (2007-)\n" \
-    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n" \
-    "Mansoor            - BasePort\n" \
-    "Srinath/Mansoor    - Intc/Intd\n" \
-    "Hemant             - Ethernet\n" \
-    "Sekhar             - CPPI\n" \
-    "Srinath            - I2C\n" \
-    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n" \
-    "\n" \
-    "\n");
-    return 0;
+    int len = 0;
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf+len, "India Kernel Development Team (2007-)\n");
+    len += sprintf(buf+len, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf+len, "Mansoor            - BasePort\n");
+    len += sprintf(buf+len, "Srinath/Mansoor    - Intc/Intd\n");
+    len += sprintf(buf+len, "Hemant             - Ethernet\n");
+    len += sprintf(buf+len, "Sekhar             - CPPI\n");
+    len += sprintf(buf+len, "Srinath            - I2C\n");
+    len += sprintf(buf+len, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "\n");
+    return len;
 }
 
-static int do_print_developers_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, do_print_developers_show, NULL); 
+#define PRINT_IRQ_REG(name)  #name, avalanche_hw0_icregs->name[0],  avalanche_hw0_icregs->name[1], avalanche_hw0_icregs->name[2]
+static int do_print_interrupts(char *buf, char **start, off_t offset, int count, int *eof, void *data) {
+    int len = 0;
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "%s: %08lx %08lx %08lx\n", PRINT_IRQ_REG(icenbsr));
+    len += sprintf(buf+len, "%s: %08lx %08lx %08lx\n", PRINT_IRQ_REG(icrstar));
+    len += sprintf(buf+len, "%s: %08lx %08lx %08lx\n", PRINT_IRQ_REG(icpolr));
+    len += sprintf(buf+len, "%s: %08lx %08lx %08lx\n", PRINT_IRQ_REG(ictypr));
+    len += sprintf(buf+len, "\n");
+    len += sprintf(buf+len, "\n");
+    return len;
 }
-
-static const struct file_operations proc_depelopers_ops = {
-    .open           = do_print_developers_open,
-    .read           = seq_read,
-    .llseek         = seq_lseek,
-    .release        = single_release,
-};
 
 void avalanche_proc_entries(void)
 {
-    proc_create("avalanche/developers", 0, NULL, &proc_depelopers_ops);
+    create_proc_read_entry("avalanche/developers",0,NULL,do_print_developers,NULL);
+    create_proc_read_entry("avalanche/interrupts",0,NULL,do_print_interrupts,NULL);
 }
 
 

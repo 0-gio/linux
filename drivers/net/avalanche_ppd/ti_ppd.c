@@ -21,17 +21,20 @@
  */
 
 
-#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#include <arch-avalanche/generic/pal_cppi41.h>
 
-#include <asm-arm/arch-avalanche/generic/ti_ppd.h>
+#include <arch-avalanche/generic/ti_ppd.h>
 #include "ppd_pvt.h"
 #include "ppd_os.h"
 #include <linux/in.h>
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
-#include <linux/ppp_defs.h>
 
-
+#if ((PPD_DEBUG) & PPD_DEBUG_MSG)
+extern Int32 ppd_dump_l2_hdr (Uint32* ptr, Uint8* dump_buff_p, Int32 cnt);
+extern Int32 ppd_dump_mod_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len);
+extern Int32 ppd_dump_ef_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len);
+#endif
 /* Forward declaration */
 static void  ppd_event_timer(unsigned long data);
 
@@ -239,7 +242,7 @@ static inline Int32 pdsp_rsp_status(pdsp_info_t *pdsp)
             wait_count--;
         }
     }
-
+    
     if(!wait_count)
     {
         printErr ("pdsp_rsp_status: Timeout waiting for PDSDP(%d).\n", pdsp->id);
@@ -276,7 +279,7 @@ static pdsp_info_t g_pdsp_info[ ] =
     },
 
     {   /* MPDSP */
-        .id             = TI_PP_MPDSP_FW                                /*  id  */,
+        .id             = TI_PP_MPDSP_FW                                /*  id  */,        
         .cmd_rsp_ram    = (Uint32*)ppd_os_get_io_virt(0x0300C100)       /* cmd_rsp */,
         .param_ram      = (Uint32*)ppd_os_get_io_virt(0x03110004)       /* param ram */,
         .wait_count     = 10000000                                      /* wait count */,
@@ -284,7 +287,7 @@ static pdsp_info_t g_pdsp_info[ ] =
         .rsp_sts        = pdsp_rsp_status
     },
     {   /* QPDSP */
-        .id             = TI_PP_QPDSP_FW                                /*  id  */,
+        .id             = TI_PP_QPDSP_FW                                /*  id  */,           
         .cmd_rsp_ram    = (Uint32*)ppd_os_get_io_virt(0x0300C200)       /* cmd_rsp */,
         .param_ram      = (Uint32*)ppd_os_get_io_virt(0x03120004)       /* param ram */,
         .wait_count     = 10000000                                      /* wait count */,
@@ -311,7 +314,6 @@ ppd_ses_timestamp   g_ses_timestamp [TI_PP_MAX_ACCLERABLE_SESSIONS];
 #define WORD_S0_B1_0(s0, b1, b0)  (((Uint16)s0 << 16) | ((Uint8)b1 <<  8)| ((Uint8)b0))
 #define WORD_S1_0(s1, s0)         (((Uint16)s1 << 16) | ((Uint16)s0))
 #define WORD_W0(w0)               ((Uint32)w0)
-
 
 
 static inline Int32 pdsp_cmd_rsp_by_sz(pdsp_info_t *pdsp, pdsp_cmd_t cmd_word, void *wr_ptr, Uint32 wr_word, void *rd_ptr, Uint32 rd_word)
@@ -455,7 +457,6 @@ Int32 ti_ppd_init(TI_PPD_CONFIG *cfg)
     {
         return 0;
     }
-
     /* Open command */
     sr_open_params.w0.frags             = WORD_S1_0(cfg->dflt_host_rx_dst_tag, cfg->dflt_host_rx_q);
     sr_open_params.w1.frags             = WORD_S1_0(cfg->host_q_mgr, cfg->host_ev_queue);
@@ -468,7 +469,6 @@ Int32 ti_ppd_init(TI_PPD_CONFIG *cfg)
     ppd_dump_sr_open ((Uint32*)&sr_open_params, dump_buff, sizeof(dump_buff));
     printMsg("%s\n",dump_buff);
 #endif
-
     ret_val = cpdsp_cmd_rsp_by_sz(cmd_word, &sr_open_params, SIZE_IN_WORD(sr_open_params), &ret_param, SIZE_IN_WORD(ret_param));
     printMsg ("ti_ppd_init: SR_OPEN returned %d.\n", ret_val);
     if (ret_val)
@@ -477,7 +477,7 @@ Int32 ti_ppd_init(TI_PPD_CONFIG *cfg)
         return ret_val;
     }
 
-    gp_ses_blk  =  (ppd_ses_info_blk_t *)ppd_os_get_io_virt(ret_param.ses_tbl_phy_mem);
+    gp_ses_blk         =  (ppd_ses_info_blk_t *)ppd_os_get_io_virt(ret_param.ses_tbl_phy_mem);
     gp_free_blk32_list =  (ppd_block32_t *) (((Uint8*)gp_ses_blk) + TI_PP_MAX_ACCLERABLE_SESSIONS*sizeof(ppd_ses_info_blk_t));
     {
         Uint32 last_free_blk32 = (Uint32)gp_ses_blk + ret_param.ses_byte_size - 32;
@@ -655,6 +655,7 @@ typedef struct
 
 } ppd_pid_info_blk_t;
 
+
 Int32 ti_ppd_create_pid(TI_PP_PID *params)
 {
     TI_PP_pid_t  pid         = params->pid_handle;
@@ -751,7 +752,6 @@ Int32 ti_ppd_get_vpid_stats(TI_PP_vpid_t vpid, TI_PP_VPID_STATS *stats)
 
     return (cpdsp_cmd_rsp_by_sz(cmd_word, 0, 0, stats, SIZE_IN_WORD(*stats)));
 }
-
 
 Int32 ti_ppd_clear_vpid_stats(Uint8 vpid_handle)
 {
@@ -869,7 +869,7 @@ void ppd_l2_buf_free(Uint8 *hdr)
  * CHK: Returns '0' when invalid/unsupported protocol.
  */
 static inline Uint16 ppd_get_eth_type_val (TI_PP_PACKET_DESC * ingress_l2_pkt_desc,
-                                            TI_PP_PACKET_TYPE   pkt_type)
+                                            TI_PP_PACKET_TYPE   pkt_type )
 {
     if (ingress_l2_pkt_desc->u.eth_desc.pppoe_sid != TI_PP_SESSION_PPPOE_INVALID)
     {
@@ -895,14 +895,14 @@ static inline Uint16 ppd_get_eth_type_val (TI_PP_PACKET_DESC * ingress_l2_pkt_de
 static inline Uint16 ppd_get_pkt_type_val (TI_PP_VPID_TYPE  vpid_type,
                                     TI_PP_PACKET_TYPE pkt_type)
 {
-	if (pkt_type == TI_PP_IPV4_TYPE)
-	{
-		return 0x0800;
+        if (pkt_type == TI_PP_IPV4_TYPE)
+    {
+            return 0x0800;
 	}
-	else if (pkt_type == TI_PP_IPV6_TYPE)
+        else if (pkt_type == TI_PP_IPV6_TYPE)
 	{
-		return 0x86DD;
-	}
+            return 0x86DD;
+    }
 
     return 0;
 }
@@ -914,7 +914,6 @@ typedef struct
 } ppd_lut_t;
 
 #define IDX2PID(x)                  ((x)|0x40)
-
 static Int32 ppd_wr_l2_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
 {
     Int32 ret_val = 0;
@@ -963,7 +962,7 @@ static Int32 ppd_wr_l2_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
             {
                 enable_flags |= TI_PP_L2_LUT_VLAN_ID_EN;
                 enable_flags |= TI_PP_L2_LUT_VLAN_PRI_EN;
-                vlan_id     =         l2_desc->vlan_tag & 0xFFF;
+                vlan_id     =         l2_desc->vlan_tag & 0x1FFF;
                 vlan_prty   = (Uint8)(l2_desc->vlan_tag >> 13);
             }
             else if (ingress_vpid->type == TI_PP_VLAN)
@@ -1036,7 +1035,7 @@ static Int32 ppd_wr_l3_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
 
                 if (ses_cfg->ingress.l2_packet.u.eth_desc.pppoe_sid != TI_PP_SESSION_PPPOE_INVALID)
                 {
-                	enable_flags |= TI_PP_L3_LUT_PPPOE_SES_ID_EN;
+                    enable_flags |= TI_PP_L3_LUT_PPPOE_SES_ID_EN;
                 	ppp_ses_id = __constant_htons(ses_cfg->ingress.l2_packet.u.eth_desc.pppoe_sid);
                 }
                 /* TODO: TI_PP_L3_LUT_IPV4_FRAG_FLAG_EN : Set to '0' for
@@ -1051,7 +1050,7 @@ static Int32 ppd_wr_l3_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
                 *ram_ptr++ = WORD_W0(dat->src_ip);
                 *ram_ptr++ = WORD_S1_0(dat->src_port, dat->dst_port);
                 *ram_ptr++ = WORD_S1_0(0, ppp_ses_id);
-                if (ses_cfg->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID)
+                if (ses_cfg->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_VALID)
                 {
                     *ram_ptr++ = WORD_B3_0(dat->tos,  dat->protocol, 0, TI_PP_LUT_DATA_L3_DS_GRE);
                 }
@@ -1090,11 +1089,11 @@ static Int32 ppd_wr_l3_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
                     enable_flags |= TI_PP_L3_LUT_IPV6_T_CLASS_EN;
                 if (dat->enables & TI_PP_SESSION_IPV6_FLOWLBL_VALID)
                     enable_flags |= TI_PP_L3_LUT_IPV6_FLOW_LBL_EN ;
-
+				
 				
                 if (ses_cfg->ingress.l2_packet.u.eth_desc.pppoe_sid != TI_PP_SESSION_PPPOE_INVALID)
                 {
-                	enable_flags |= TI_PP_L3_LUT_PPPOE_SES_ID_EN;
+                    enable_flags |= TI_PP_L3_LUT_PPPOE_SES_ID_EN;
                 	ppp_ses_id = __constant_htons(ses_cfg->ingress.l2_packet.u.eth_desc.pppoe_sid);
                 }
 
@@ -1110,7 +1109,7 @@ static Int32 ppd_wr_l3_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
                 else
                 {
                     *ram_ptr++ = WORD_S1_0((dat->flow_label & 0xffff), ppp_ses_id);
-                    if (ses_cfg->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID)
+                    if (ses_cfg->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_VALID)
                     {
                         *ram_ptr++ = WORD_B3_0(dat->traffic_class, dat->next_header, (dat->flow_label >> 16), TI_PP_LUT_DATA_L3_DS_GRE);
                     }
@@ -1144,7 +1143,6 @@ static Int32 ppd_wr_l3_lut(volatile Uint32 *ram_ptr, ppd_lut_t *lut_data)
     return(ret_val);
 }
 
-
 static Int32 ppd_wr_lut(volatile Uint32 *ram_ptr, void *in_obj)
 {
     Int32 ret_val;
@@ -1152,7 +1150,7 @@ static Int32 ppd_wr_lut(volatile Uint32 *ram_ptr, void *in_obj)
 
     ret_val = ppd_wr_l2_lut(ram_ptr, lut_data);
     ret_val |= ppd_wr_l3_lut(ram_ptr + 6, lut_data); /* start at 25th B */
-   
+
     return (ret_val);
 }
 
@@ -1336,7 +1334,6 @@ typedef struct {
     Uint8           l2_frame_code;
 } ppd_l2_hdr_info_t;
 
-
 Int32 ppd_get_802_3_hdr (TI_PP_ETH_DESC *out_eth, TI_PP_VPID *out_vpid, Uint8 priority, Uint8 rsv_hdr_len, Uint16 pkt_type, ppd_l2_hdr_info_t *l2_hdr_info)
 {
     Uint16 pkt_type_val;
@@ -1357,7 +1354,7 @@ Int32 ppd_get_802_3_hdr (TI_PP_ETH_DESC *out_eth, TI_PP_VPID *out_vpid, Uint8 pr
         return -1;
     }
 
-    pkt_type_val = ppd_get_pkt_type_val (out_vpid->type, pkt_type);
+    	pkt_type_val = ppd_get_pkt_type_val (out_vpid->type, pkt_type);
     if (!pkt_type_val && (pkt_type != TI_PP_NO_TYPE))
     {
         printErr ("%s: ERROR - Unsupported payload type %d for vpid type %d\n", __FUNCTION__, pkt_type, out_vpid->type);
@@ -1417,14 +1414,15 @@ Int32 ppd_get_802_3_hdr (TI_PP_ETH_DESC *out_eth, TI_PP_VPID *out_vpid, Uint8 pr
         if (pkt_type == TI_PP_IPV4_TYPE)
         {
         	val = __constant_htons(PPP_IP);
-        }
+	}
         else
-        {
+    {
         	val = __constant_htons(PPP_IPV6);
         }
         ppd_l2_buf_append(hdr_blk, (Uint8*)&val, sizeof(val));
 
         l2_hdr_info->l2_frame_code |= TI_PP_EGR_FRM_PPPOE_HDR;
+
     }
 
     /* This setting is actually only supported for PPPoE classified packets
@@ -1500,124 +1498,7 @@ Int32 ppd_get_l2_hdr(TI_PP_PACKET_DESC *out_pkt, TI_PP_VPID *out_vpid, Uint8 pri
     return -1;
 }
 
-/* Flag that indicates if to do priority mapping according to: 0.both  1.TOS fiels  2.VLAN prio field 3.Feature disabled */
-static Uint8 gTrafficPrioritizationMode = TI_PP_PRIORITY_DISABLE_PRIORITIZATION;
-
-/**************************************************************************
- * FUNCTION NAME : Int32 ti_ppd_set_traffic_prioritization_mode(Uint8 priorityMode)
- **************************************************************************
- * DESCRIPTION   :
- *  The function sets the packet processor to do traffic prioritization according to:
- *  TOS fiels only / VLAN priority field only / The highest priority between both.
- *  param[in] priority - "0" = both - default "1" = TOS only "2" = VLAN only
- * RETURNS       :
- *      0  -   Success
- *      >0  -   Error
- **************************************************************************/
-Int32 ti_ppd_set_traffic_prioritization_mode(Uint8 priorityMode)
-{
-    gTrafficPrioritizationMode = priorityMode;
-    return 0;
-}
-
-/**************************************************************************
- * FUNCTION NAME : Int32 ti_ppd_mapping_egress_queue (TI_PP_SESSION_PROPERTY * out_prop, Uint8 * priority, TI_PPD_IF * egress_if, TI_PPD_IF * ingress_if, Uint8 cluster, Uint8 is_routable)
- **************************************************************************
- * DESCRIPTION   :
- *  The function uses the information passed to set the egress queue according
- *  to the VLAN priority (0-7) and the TOS priority (0-7).
- *  param[in] out_prop - pointer to session egress information
- *            priority - pointer to Uint8 var to return the final priority (0=high priority..3=low priority)
- *            egress_if - pionter to PID information
- *            cluster - cluster ID for egress VPID
- * RETURNS       :
- *      0  -   Success
- *      >0  -   Error
- **************************************************************************/
-Int32 ti_ppd_mapping_egress_queue(TI_PP_SESSION_PROPERTY * out_prop, Uint8 * priority, TI_PPD_IF * egress_if, TI_PPD_IF * ingress_if, Uint8 cluster, Uint8 is_routable)
-{
-    Uint8 vlan_priority             = TI_PP_PRIORITY_INVALID_VALUE;
-    Uint8 tos_priority              = TI_PP_PRIORITY_INVALID_VALUE;
-    Uint8 mapping_divider           = TI_PP_MAPPING_DIVIDER_FOR_2_PRIORITIES_LEVELS; // Mapping divider for US traffic (in this value we mapp the priority for 2 levels of priority)
-    Uint8 originalPriorityValue;
-
-    /* If the session is DS session and not routeble session (bridged session) -> mapped according to DS priority (ignore VLAN/TOS priority) */
-    if ( (ingress_if->pid->type == TI_PP_PID_TYPE_DOCSIS) && (is_routable == 0) )
-    {
-        printk(KERN_DEBUG "%s : Priority mapping is according to DS traffic priority (ignoring VLAN/TOS priority)\n",__FUNCTION__);
-        return (0);
-    }
-
-    /* Set mapping divider according to number of qos queues for the relevant cluster */
-    if (egress_if->vpid->qos_cluster[cluster]->qos_q_cnt >= TI_PP_MAX_PRIORITIES_LEVELS)
-    {
-        mapping_divider = TI_PP_MAPPING_DIVIDER_FOR_4_PRIORITIES_LEVELS;
-    }
-
-    /* Set vlan_priority if there is a VLAN (VLAN packet!), and we are not in TOS_ONLY mode */
-    if ( (out_prop->l2_packet.u.eth_desc.enables  & TI_PP_SESSION_L2_VLAN_VALID ) && (gTrafficPrioritizationMode != TI_PP_PRIORITY_TOS_ONLY) )
-    {
-        originalPriorityValue = (Uint8)((out_prop->l2_packet.u.eth_desc.vlan_tag >> VLAN_PRIO_SHIFT) & TI_PP_PRIORITY_3BIT_MASK );
-        /* Highest priority in originalPriorityValue is 7 we need to invert the logic couse the highest priority queue is 0. */
-        vlan_priority = ((~originalPriorityValue) & TI_PP_PRIORITY_3BIT_MASK ) / mapping_divider ;
-        printk(KERN_DEBUG "%s : VLAN-priority:%d \n", __FUNCTION__, originalPriorityValue );
-    }
-
-    /* Set TOS priority if we are not in VLAN_ONLY mode*/
-    if (gTrafficPrioritizationMode != TI_PP_PRIORITY_VLAN_ONLY )
-    {
-        originalPriorityValue = TI_PP_PRIORITY_INVALID_VALUE;
-        /* Set tos_priority if the packet L3 is IPv4 */
-        if (out_prop->l3l4_packet.packet_type == TI_PP_IPV4_TYPE )
-        {
-            originalPriorityValue = (out_prop->l3l4_packet.u.ipv4_desc.tos >> TI_PP_PRIORITY_TOS_PRIO_SHIFT) & TI_PP_PRIORITY_3BIT_MASK;
-        }
-        else if (out_prop->l3l4_packet.packet_type == TI_PP_IPV6_TYPE )
-        {
-            originalPriorityValue = (out_prop->l3l4_packet.u.ipv6_desc.traffic_class >> TI_PP_PRIORITY_TOS_PRIO_SHIFT) & TI_PP_PRIORITY_3BIT_MASK;
-        }
-
-        if (originalPriorityValue != TI_PP_PRIORITY_INVALID_VALUE)
-        {
-            /* This is unusual case when the TOS priority == 5(EF) then set the highest priority (egress queue #0) */
-            if (originalPriorityValue >= 5 ) // DSCP >= EF  (in case priority>=5)  -> must go to queue #0
-            {
-                tos_priority = 0;
-            }
-            else
-            {
-                /* Highest priority in originalPriorityValue is 7 we need to invert the logic couse the highest priority queue is 0. */
-                tos_priority = ((~originalPriorityValue) & TI_PP_PRIORITY_3BIT_MASK ) / mapping_divider; 
-            }
-            printk(KERN_DEBUG "%s : TOS-priority:%d \n", __FUNCTION__, originalPriorityValue );
-        }
-    }
-
-    /* If we set the vlan_priority and tos_priority, set the min(vlan_priority,tos_priority) -> highest priority */
-    if ((vlan_priority != TI_PP_PRIORITY_INVALID_VALUE) && (tos_priority != TI_PP_PRIORITY_INVALID_VALUE))
-    {
-        *priority = (vlan_priority < tos_priority) ? vlan_priority : tos_priority; 
-    }
-    /* If we set the vlan_priority only -> set priority according to vlan */
-    else if (vlan_priority != TI_PP_PRIORITY_INVALID_VALUE)
-    {
-        *priority = vlan_priority;
-    }
-    /* If we set the tos_priority only -> set priority according to TOS */
-    else if (tos_priority != TI_PP_PRIORITY_INVALID_VALUE)
-    {
-        *priority = tos_priority;
-    }
-    printk(KERN_DEBUG "%s : Session was Mapped to queue #%d \n", __FUNCTION__, *priority );
-
-    return (0);
-}
-
-
-
-
 ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
-                                        TI_PPD_IF* ingress_if,
                                         TI_PP_SESSION_PROPERTY* in_prop,
                                         TI_PP_SESSION_PROPERTY* out_prop,
                                         Uint8 is_routable,
@@ -1651,6 +1532,10 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
         egress->w5_l2_hdr_ptr    = WORD_W0(0);
         egress->w6_mod_rec_ptr   = WORD_W0(0);
 
+#if ((PPD_DEBUG) & PPD_DEBUG_MSG)
+        printMsg ("Egress: %d left:\n", num_egress);
+#endif
+
         if (is_routable)
         {
             /* Note :- In case of multiple egress records, the current
@@ -1667,7 +1552,14 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
                 goto lbl_mod_err;
             }
             if(pkt_mod)
+			{
+#if ((PPD_DEBUG) & PPD_DEBUG_MSG)
+                printMsg ("Modrec:\n");
+                ppd_dump_mod_rec ((Uint32*)pkt_mod, dump_buff, sizeof(dump_buff));
+                printMsg("%s\n",dump_buff);
+#endif
                 egress->w6_mod_rec_ptr = (Uint32)ppd_os_get_io_phys(pkt_mod);
+			}
         }
 
         if(out_prop->l2_packet.packet_type != TI_PP_L2_RAW_TYPE)
@@ -1692,9 +1584,9 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
             goto lbl_hdr_err;
         }
         if (l2_hdr)
-        { 
+        {
             if ((in_prop->l3l4_packet.packet_type != out_prop->l3l4_packet.packet_type) && 
-                !(in_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID) &&
+                !(out_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID) &&
                 !(out_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_US_VALID)) // If ((in->packet_type != out->packet_type) && !gre)
             {
                 // This is a DS-Lite packet
@@ -1726,8 +1618,8 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
                     /* For US GRE - we want to add the L3/GRE/L2 template */
                     if(out_prop->l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
                     {
-                        ppd_l2_buf_append(l2_hdr, out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRaw, out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRawLen);
-                    }
+                    ppd_l2_buf_append(l2_hdr, out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRaw, out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRawLen);
+                }
                     else if(out_prop->l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
                     {
                         ppd_l2_buf_append(l2_hdr, out_prop->l3l4_packet.u.ipv6_desc.ipv6HdrRaw, out_prop->l3l4_packet.u.ipv6_desc.ipv6HdrTotalSize);
@@ -1743,6 +1635,11 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
             frame_code |= hdr_info.l2_frame_code;
 
             l2_hdr_size = ppd_l2_buf_get_len(l2_hdr);
+#if ((PPD_DEBUG) & PPD_DEBUG_MSG)
+			ppd_dump_l2_hdr ((Uint32 *)l2_hdr->data, dump_buff, l2_hdr_size);
+		    printMsg("%s\n",dump_buff);
+#endif
+
             PAL_CPPI4_CACHE_WRITEBACK_INVALIDATE((void*)l2_hdr->data, PPD_L2_FRM_MAX_HLEN);
             l2_hdr->data = (Uint8*)PAL_osMemVirt2Phy(l2_hdr->data);
             egress->w5_l2_hdr_ptr = (Uint32)WORD_W0(l2_hdr->data);
@@ -1771,36 +1668,13 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
 
         if ((0 == vpid->qos_clusters_count) || (0xFF == cluster) || (NULL == vpid->qos_cluster[cluster]))
         {
-            egress_queue = pid->tx_pri_q_map[0];
+            egress_queue = pid->tx_pri_q_map[priority];
         }
         else
         {
-            egressFlags |= TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO;// Flag to notice turbodox updates that have permission to move the session to low priority if needed.
-            if (gTrafficPrioritizationMode != TI_PP_PRIORITY_DISABLE_PRIORITIZATION)
-            {
-                /* ti_ppd_mapping_egress_queue() returned 
-                 * the priority according to the VLAN and TOS.
-                 * 0=highest priority..3=lowest priority */
-                ti_ppd_mapping_egress_queue(out_prop, &priority, egress_if, ingress_if, cluster, is_routable);
-
-                /* In order to support the mapping prioritization
-                 * in spite of turbo dox changes*/
-                if ((pid->type == TI_PP_PID_TYPE_DOCSIS) && 
-                    (out_prop->l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP) && 
-                    (out_prop->app_specific_data.u.app_desc.enables & TI_PP_SESSION_APP_RAW_INFO1_B3_VALID))
-                {
-                    if (priority)
-                    {
-                        priority = 0;
-                    }
-                    else
-                    {
-                        egressFlags &= ~TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO;
-                    }
-                }
-            }
             egress_queue = vpid->qos_cluster[cluster]->qos_q_cfg[priority].q_num;
             egress_queue += PAL_CPPI41_SR_QPDSP_QOS_Q_BASE;
+            egressFlags |= TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO;// Flag to notice turbodox updates that have permission to move the session to low priority if needed.
         }
 
         /* TODO: Add support for Ingress Priority Mode */
@@ -1809,7 +1683,18 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
 
 
 
-        if (in_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID)
+		/* In case IPSEC BP, Tunnel by pass Flag is set */
+        if ( out_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_IPSEC_BP_VALID )
+        {
+            egressFlags |= TI_PP_EGR_FLAG_TUNNEL_BP;
+        }
+		/* In case GRE BP, GRE DS Flag will be set also, must check GRE BP before GRE DS */
+        else if ( out_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_BP_VALID )
+        {
+            egressFlags |= TI_PP_EGR_FLAG_TUNNEL_BP;
+			egressFlags |= TI_PP_EGR_FLAG_STRIP_L2_EXT;			
+        } 
+        else if (out_prop->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID)
         {
             egressFlags |= TI_PP_EGR_FLAG_GRE_DS;
         }
@@ -1823,8 +1708,8 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
             }
             else
             {
-                specificProtocolExtraInfo = out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRawOffset + TI_PP_IPV4_HEADER_TOTAL_LENGTH_OFFSET;
-            }
+            specificProtocolExtraInfo = out_prop->l3l4_packet.u.ipv4_desc.ipv4HdrRawOffset + TI_PP_IPV4_HEADER_TOTAL_LENGTH_OFFSET;
+        }
         }
         else if(*dsLiteFlag == TI_PP_EGR_FLAG_DSLITE_US)
         {
@@ -1849,6 +1734,11 @@ ppd_egress_rec_t* ppd_get_egress_rec (Uint16 num_egress, TI_PPD_IF* egress_if,
             egress->w7_proto_spec = WORD_W0(0);
         }
 
+#if ((PPD_DEBUG) & PPD_DEBUG_MSG)
+        printMsg ("Egress: %d left:\n", num_egress);
+        ppd_dump_ef_rec ((Uint32 *)egress, dump_buff, sizeof(dump_buff));
+        printMsg("%s\n",dump_buff);
+#endif
 
         egress = next_egress;
         egress_if++;
@@ -1899,7 +1789,6 @@ ppd_ipv6_rec_t* ppd_get_ipv6_rec (TI_PP_IPV6_DESC *ipv6_desc,
     return ipv6_rec;
 }
 
-
 #define TDOX_QOS_QUEUE_COUNT                2
 #define TDOX_HIGH_PRIORITY_QOS_QUEUE_INDEX  0
 #define TDOX_LOW_PRIORITY_QOS_QUEUE_INDEX   1
@@ -1929,8 +1818,7 @@ void ti_ppd_session_tdox_change(unsigned char ses_id, unsigned char tdoxId, Uint
     else
     {
         egress->w1.s.frame_code &= ~TI_PP_EGR_FRM_TURBODOX_EN;
-        if (((egress->w2.s.fwd_q_index & (TDOX_QOS_QUEUE_COUNT - 1)) == TDOX_HIGH_PRIORITY_QOS_QUEUE_INDEX)
-            && (egress->w3.s.flags & TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO))   // If we want to move to low priority chack first if this session was mapped to high priority in the session creation
+        if ((egress->w2.s.fwd_q_index & (TDOX_QOS_QUEUE_COUNT - 1)) == TDOX_HIGH_PRIORITY_QOS_QUEUE_INDEX)
         {
             egress->w2.s.fwd_q_index += 1; // Move to low priority QoS queue
         }
@@ -1954,13 +1842,12 @@ Int32 ti_ppd_create_session (TI_PP_SESSION* ses_cfg, TI_PPD_IF *ingress_if, TI_P
     TI_PP_VPID *ingress_vpid    = ingress_if->vpid;
     Int32   ret_val = -1;
     Uint32  cookie;
-    Uint32 dsLiteFlag;  
+    Uint32 dsLiteFlag;
     /*
      * CHK: Always setting IDLE base timeout since there is no way to configure
      * otherwise in current data structure
      */
     Uint16  session_flags       = TI_PP_SES_FLAG_IDLE_TMOUT;
-
     ppd_ses_info_blk_t  *ses    = (ppd_ses_info_blk_t*)(gp_ses_blk + ses_id);
     ppd_egress_rec_t    *egress;
 
@@ -1981,10 +1868,13 @@ Int32 ti_ppd_create_session (TI_PP_SESSION* ses_cfg, TI_PPD_IF *ingress_if, TI_P
 
     PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, cookie);
 
+    printMsg ("=========================================\n");
+    printMsg ("ti_ppd_create_session: session @%#x start\n", (unsigned)ses);
+
     /* Clears leftover stats */
     ppd_memset_word ((Uint32 *)ses, 0, SIZE_IN_WORD(ppd_ses_info_blk_t));
 
-    egress = ppd_get_egress_rec (ses_cfg->num_egress, egress_if, ingress_if,
+    egress = ppd_get_egress_rec (ses_cfg->num_egress, egress_if,
                                     &ses_cfg->ingress, &ses_cfg->egress[0],
                                     ses_cfg->is_routable_session,
                                     ses_cfg->priority,
@@ -2031,6 +1921,7 @@ Int32 ti_ppd_create_session (TI_PP_SESSION* ses_cfg, TI_PPD_IF *ingress_if, TI_P
     {
         session_flags |= TI_PP_SES_FLAG_IP_FRAG;
     }
+    
 
     /* Set IPv6 Address Record */
     if (ses_cfg->ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
@@ -2045,7 +1936,7 @@ Int32 ti_ppd_create_session (TI_PP_SESSION* ses_cfg, TI_PPD_IF *ingress_if, TI_P
                 goto lbl_session_err;
 
             session_flags |= ipv6_addr_flags;
-            ses->w1_ipv6_rec  = ppd_os_get_io_phys(ipv6_rec);
+            ses->w1_ipv6_rec = ppd_os_get_io_phys(ipv6_rec);
         }
 
         /* Set IPv6 packet class level.
@@ -2115,6 +2006,9 @@ Int32 ti_ppd_create_session (TI_PP_SESSION* ses_cfg, TI_PPD_IF *ingress_if, TI_P
     g_ses_timestamp [ses_id].cycle_cnt_hi = g_pdsp_counts [0].cycle_sec_cnt_hi;
     g_ses_timestamp [ses_id].cycle_cnt_lo = g_pdsp_counts [0].cycle_sec_cnt_lo;
 
+    printMsg ("ti_ppd_create_session: session @%#x end\n", (unsigned)ses);
+    printMsg ("=========================================\n");
+
     return ret_val;
 
 lbl_session_err:
@@ -2156,7 +2050,6 @@ Int32 ti_ppd_delete_session(Uint8 session_handle)
     /* CHK: We are cleaning up after destroying the session. This will work if
      * the egress lists are not cleared by firmware on session remove.
      */
-
     ppd_destroy_session(ses);
 
     g_ses_timestamp [session_handle].cycle_cnt_hi = 0;
@@ -2245,7 +2138,7 @@ static void  ppd_event_timer(unsigned long data)
         {
             emDesc = (Cppi4EmbdDesc*)PAL_CPPI4_PHYS_2_VIRT(emDesc);
 
-            PAL_CPPI4_CACHE_INVALIDATE(emDesc, sizeof(Cppi4EmbdDesc)); 
+            PAL_CPPI4_CACHE_INVALIDATE(emDesc, sizeof(Cppi4EmbdDesc));
 
             printMsg("ppd_event_timer: Got event -> EPI0 = %x\n", emDesc->EPI[0]);
 
@@ -2310,14 +2203,14 @@ Int32 ti_ppd_health_check()
         if (pdspStatus[0])
         {
             ret_val |= (1<<0); /* CPDSP */
-        }
+}
         if (pdspStatus[1])
-        {
+{
             ret_val |= (1<<1); /* CPDSP */
         }
     }
 
-    return ret_val;
+        return ret_val;
 }
 
 /*
@@ -2426,8 +2319,6 @@ typedef struct
 
 } ppd_qos_qcfg_blk_t;
 
-
-
 typedef struct
 {
 
@@ -2533,7 +2424,6 @@ typedef struct
 
 } ppd_qos_clst_blk_t;
 
-
 Int32 ti_ppd_set_mta_mac_address(Uint8* mtaAddress)
 {
     Uint8* dest = (Uint8*)(PP_MTA_MAC_BASE);
@@ -2589,7 +2479,7 @@ Int32 ti_ppd_qos_cluster_setup (Uint8 clst_indx, TI_PP_QOS_CLST_CFG* clst_cfg)
         /* Store the queue number to be used for cluster setup */
         qos_qnum[i] = qos_q_cfg->q_num;
 
-        if (qos_qnum[i] > PP_QOS_QUEUE_MAX_INDX)
+        if (qos_qnum[i] > PP_QOS_QUEUE_MAX_INDX) 
         {
             return -1;
         }
@@ -2610,10 +2500,10 @@ Int32 ti_ppd_qos_cluster_setup (Uint8 clst_indx, TI_PP_QOS_CLST_CFG* clst_cfg)
 
         qcfg->w4.frags      = WORD_S1_0(qos_q_cfg->max_credit_packets, 0);
 
-
+        
         qcfg->w5.frags  = WORD_S1_0(qos_q_cfg->congst_thrsh_bytes, qos_q_cfg->congst_thrsh_packets);
 
-
+       
         qcfg->w6_fwd_pkts_cnt   = 0;
         qcfg->w7_drp_pkts_cnt   = 0;
 
@@ -2634,15 +2524,15 @@ Int32 ti_ppd_qos_cluster_setup (Uint8 clst_indx, TI_PP_QOS_CLST_CFG* clst_cfg)
 
 
     clst->w3.frags                    = WORD_B3_0(qos_qnum[2], qos_qnum[1],
-                                                  qos_qnum[0], clst_cfg->qos_q_cnt);
+                                            qos_qnum[0], clst_cfg->qos_q_cnt);
     clst->w4.frags                    = WORD_B3_0(qos_qnum[6], qos_qnum[5],
-                                                  qos_qnum[4], qos_qnum[3]);
+                                            qos_qnum[4], qos_qnum[3]);
     clst->w5.frags                    = WORD_B3_0(egr_q[0], egr_q_cnt,
-                                                  qos_qnum[8], qos_qnum[7]);
+                                            qos_qnum[8], qos_qnum[7]);
     clst->w6.frags                    = WORD_B3_0(egr_q[4], egr_q[3],
-                                                  egr_q[2], egr_q[1]);
+                                            egr_q[2], egr_q[1]);
     clst->w7.frags                    = WORD_B3_0(egr_q[8], egr_q[7],
-                                                  egr_q[6], egr_q[5]);
+                                            egr_q[6], egr_q[5]);
     clst->w8.frags                    = WORD_S1_0(clst_cfg->egr_congst_thrsh_bytes1, clst_cfg->egr_congst_thrsh_bytes2);
     clst->w9.frags                    =  WORD_S1_0(clst_cfg->egr_congst_thrsh_bytes3, clst_cfg->egr_congst_thrsh_bytes4);
 
@@ -2790,8 +2680,8 @@ Int32 ti_ppd_dispaly_session_info(int session_id)
     printk("TimeoutThresh       = %d usec\n", ses->w4.w4_ses_timeout*10);
     printk("RefernceTime        = 0x%08X\n", ses->w5.w5_ses_ref_time);
     printk("PacketCount         = %d\n\n", ses->w6_fwd_pkts_cnt);
-
-    sessionState = *(Uint16*)(PP_SES_STATE_BLK_BASE + (session_id * 2));
+ 
+    sessionState = *(Uint16*)(PP_SES_STATE_BLK_BASE + (session_id * 2)); 
 
     printk("Session State Table:\n");
     printk("--------------------\n");
@@ -2814,105 +2704,97 @@ Int32 ti_ppd_dispaly_session_info(int session_id)
     if (ses->w3_egress_ptr)
     {
         ppd_egress_rec_t *egress = (ppd_egress_rec_t *)ppd_os_get_io_virt((void*)ses->w3_egress_ptr);
-        TI_PP_VPID  vpid;
-
-        ti_ppm_get_vpid_info (egress->w1.s.egress_vpid, &vpid);
 
         printk("Egress Record:\n");
         printk("--------------\n");
 
-        if (vpid.priv_vpid_flags & TI_PP_VPID_FLG_TX_DISBL)
+        printk("NextEgressRecPtr    = 0x%08X\n", egress->w0_next_egr_ptr);
+        printk("Priority            = %d\n", egress->w1.s.priority);
+        printk("EgressVPID          = %d\n", egress->w1.s.egress_vpid);
+        flags = egress->w1.s.frame_code;
+        printk("FrameCode           = 0x%02X ", flags);
+        if (flags)
         {
-            printk("EgressVPID          = %d %s \n", egress->w1.s.egress_vpid, "[DROP]" );
+            printk("[ ");
+            if (flags & TI_PP_EGR_FRM_STRIP_L2)         {printk("fStripL2 ");}
+            if (flags & TI_PP_EGR_FRM_TURBODOX_EN)      {printk("fDoTurboDox ");}
+            if (flags & TI_PP_EGR_FRM_PPPOE_HDR)        {printk("fPatchPPPoE ");}
+            if (flags & TI_PP_EGR_FRM_REFRAME_IP)       {printk("fReframeIP ");}
+            if (flags & TI_PP_EGR_FRM_TURBODOX_ADV_EN)  {printk("fDoTurboDoxIgnoreTSOption ");}
+            printk("]");
+        }
+        printk("\n");
+        printk("TxDestTag           = 0x%02X\n", egress->w2.s.fwd_dst_tag);
+        printk("TxQueueBase         = %d [%s]\n",  egress->w2.s.fwd_q_index, PAL_CPPI41_GET_QNAME(egress->w2.s.fwd_q_index));
+
+        printk("DeviceType          = %d ", egress->w3.s.egress_dev);
+        switch (egress->w3.s.egress_dev)
+        {
+        case TI_PP_PID_TYPE_UNDEFINED:          printk("[PID_TYPE_UNDEFINED]\n");       break;
+        case TI_PP_PID_TYPE_ETHERNET:           printk("[PID_TYPE_ETHERNET]\n");        break;
+        case TI_PP_PID_TYPE_INFRASTRUCTURE:     printk("[PID_TYPE_INFRASTRUCTURE]\n");  break;
+        case TI_PP_PID_TYPE_USBBULK:            printk("[PID_TYPE_USB_RNDIS]\n");       break;
+        case TI_PP_PID_TYPE_CDC:                printk("[PID_TYPE_USB_CDC]\n");         break;
+        case TI_PP_PID_TYPE_DOCSIS:             printk("[PID_TYPE_DOCSIS]\n");          break;
+        case TI_PP_PID_TYPE_ETHERNETSWITCH:     printk("[PID_TYPE_ETHERNETSWITCH]\n");  break;
+        default:                                printk("[???]\n");                      break;
+        }
+        flags = egress->w3.s.flags;
+        printk("Flags               = 0x%02X ", flags);
+        if (flags)
+        {
+            printk("[ ");
+            if (flags & TI_PP_EGR_FLAG_DSLITE_US)   {printk("flgDSLiteUS ");}
+            if (flags & TI_PP_EGR_FLAG_DSLITE_DS)   {printk("flgDSLiteDS ");}
+            if (flags & TI_PP_EGR_FLAG_GRE_US)      {printk("flgGreUS ");}
+            if (flags & TI_PP_EGR_FLAG_GRE_DS)      {printk("flgGreDS ");}
+			if (flags & TI_PP_EGR_FLAG_TUNNEL_BP)      		{printk("flgTunnelBP ");}
+            if (flags & TI_PP_EGR_FLAG_STRIP_L2_EXT)    	{printk("fStripExtL2 ");}
+
+            printk("]");
+        }
+        printk("\n");
+        if (egress->w3.s.dsLiteIpv6PayloadLengthOffset)
+        {
+            printk("L3 'TotalLen' offst = %d\n", egress->w3.s.dsLiteIpv6PayloadLengthOffset);
+        }
+        printk("L2Size              = %d\n", egress->w1.s.l2_hdr_size);
+        printk("NewL2HeaderPtr      = 0x%08X ", egress->w5_l2_hdr_ptr);
+        if (egress->w5_l2_hdr_ptr)
+        {
+            int i, j;
+            printk("[0x");
+            for (i = 0, j = 0; i < egress->w1.s.l2_hdr_size; i += 4, j++)
+            {
+                printk("%08X.", *((Uint32*)(egress->w5_l2_hdr_ptr) + j));
+            }
+            printk("%c]\n", 8);
         }
         else
         {
-            printk("NextEgressRecPtr    = 0x%08X\n", egress->w0_next_egr_ptr);
-            printk("Priority            = %d\n", egress->w1.s.priority);
-            printk("EgressVPID          = %d\n", egress->w1.s.egress_vpid);
-            flags = egress->w1.s.frame_code;
-            printk("FrameCode           = 0x%02X ", flags);
-            if (flags)
-            {
-                printk("[ ");
-                if (flags & TI_PP_EGR_FRM_STRIP_L2)         {printk("fStripL2 ");}
-                if (flags & TI_PP_EGR_FRM_TURBODOX_EN)      {printk("fDoTurboDox ");}
-                if (flags & TI_PP_EGR_FRM_PPPOE_HDR)        {printk("fPatchPPPoE ");}
-                if (flags & TI_PP_EGR_FRM_REFRAME_IP)       {printk("fReframeIP ");}
-                if (flags & TI_PP_EGR_FRM_TURBODOX_ADV_EN)  {printk("fDoTurboDoxIgnoreTSOption ");}
-                printk("]");
-            }
             printk("\n");
-            printk("TxDestTag           = 0x%02X\n", egress->w2.s.fwd_dst_tag);
-            printk("TxQueueBase         = %d [%s]\n",  egress->w2.s.fwd_q_index, PAL_CPPI41_GET_QNAME(egress->w2.s.fwd_q_index));
+        }
+        printk("ModRecPtr           = 0x%08X\n\n", egress->w6_mod_rec_ptr);
 
-            printk("DeviceType          = %d ", egress->w3.s.egress_dev);
-            switch (egress->w3.s.egress_dev)
-            {
-            case TI_PP_PID_TYPE_UNDEFINED:          printk("[PID_TYPE_UNDEFINED]\n");       break;
-            case TI_PP_PID_TYPE_ETHERNET:           printk("[PID_TYPE_ETHERNET]\n");        break;
-            case TI_PP_PID_TYPE_INFRASTRUCTURE:     printk("[PID_TYPE_INFRASTRUCTURE]\n");  break;
-            case TI_PP_PID_TYPE_USBBULK:            printk("[PID_TYPE_USB_RNDIS]\n");       break;
-            case TI_PP_PID_TYPE_CDC:                printk("[PID_TYPE_USB_CDC]\n");         break;
-            case TI_PP_PID_TYPE_DOCSIS:             printk("[PID_TYPE_DOCSIS]\n");          break;
-            case TI_PP_PID_TYPE_ETHERNETSWITCH:     printk("[PID_TYPE_ETHERNETSWITCH]\n");  break;
-            default:                                printk("[???]\n");                      break;
-            }
-            flags = egress->w3.s.flags;
-            printk("Flags               = 0x%02X ", flags);
-            if (flags)
-            {
-                printk("[ ");
-                if (flags & TI_PP_EGR_FLAG_DSLITE_US)              {printk("flgDSLiteUS ");}
-                if (flags & TI_PP_EGR_FLAG_DSLITE_DS)              {printk("flgDSLiteDS ");}
-                if (flags & TI_PP_EGR_FLAG_GRE_US)                 {printk("flgGreUS ");}
-                if (flags & TI_PP_EGR_FLAG_GRE_DS)                 {printk("flgGreDS ");}
-                if (flags & TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO){printk("flgEgrSessMapToLowPrio ");}
-                printk("]");
-            }
+        if (egress->w6_mod_rec_ptr)
+        {
+            ppd_pkt_mod_rec_t *pkt_mod = (ppd_pkt_mod_rec_t *)ppd_os_get_io_virt((void*)egress->w6_mod_rec_ptr);
+            printk("Modification Record:\n");
+            printk("--------------------\n");
+
+            flags = pkt_mod->w0.s.flags;
+            printk("Flags               = 0x%04X\n", flags);
+            if (flags & TI_PP_MOD_IPSRC_VALID)      {printk("New IPSrc           = 0x%08X\n", pkt_mod->w1_ip_src);}
+            if (flags & TI_PP_MOD_IPDST_VALID)      {printk("New IPDst           = 0x%08X\n", pkt_mod->w2_ip_dst);}
+            if (flags & TI_PP_MOD_L3CHK_VALID)      {printk("L3ChecksumDelta     = 0x%04X\n", (pkt_mod->w4.frags >> 16) & 0xFFFF);}
+            if (flags & TI_PP_MOD_SRCPORT_VALID)    {printk("New PortSrc         = 0x%04X\n", (pkt_mod->w3.frags >> 16) & 0xFFFF);}
+            if (flags & TI_PP_MOD_DSTPORT_VALID)    {printk("New DstSrc          = 0x%04X\n", pkt_mod->w3.frags & 0xFFFF);}
+            if (flags & TI_PP_MOD_L4CHK_VALID)      {printk("L4ChecksumDelta     = 0x%04X\n", pkt_mod->w4.frags & 0xFFFF);}
+            if (flags & TI_PP_MOD_IPTOS_VALID)      {printk("New IP TOS          = 0x%02X\n", pkt_mod->w0.s.tos);}
             printk("\n");
-            if (egress->w3.s.dsLiteIpv6PayloadLengthOffset)
-            {
-                printk("L3 'TotalLen' offst = %d\n", egress->w3.s.dsLiteIpv6PayloadLengthOffset);
-            }
-            printk("L2Size              = %d\n", egress->w1.s.l2_hdr_size);
-            printk("NewL2HeaderPtr      = 0x%08X ", egress->w5_l2_hdr_ptr);
-            if (egress->w5_l2_hdr_ptr)
-            {
-                int i, j;
-                printk("[0x");
-                for (i = 0, j = 0; i < egress->w1.s.l2_hdr_size; i += 4, j++)
-                {
-                    printk("%08X.", *((Uint32*)(egress->w5_l2_hdr_ptr) + j));
-                }
-                printk("%c]\n", 8);
-            }
-            else
-            {
-                printk("\n");
-            }
-            printk("ModRecPtr           = 0x%08X\n\n", egress->w6_mod_rec_ptr);
-
-            if (egress->w6_mod_rec_ptr)
-            {
-                ppd_pkt_mod_rec_t *pkt_mod = (ppd_pkt_mod_rec_t *)ppd_os_get_io_virt((void*)egress->w6_mod_rec_ptr);
-                printk("Modification Record:\n");
-                printk("--------------------\n");
-
-                flags = pkt_mod->w0.s.flags;
-                printk("Flags               = 0x%04X\n", flags);
-                if (flags & TI_PP_MOD_IPSRC_VALID)      {printk("New IPSrc           = 0x%08X\n", pkt_mod->w1_ip_src);}
-                if (flags & TI_PP_MOD_IPDST_VALID)      {printk("New IPDst           = 0x%08X\n", pkt_mod->w2_ip_dst);}
-                if (flags & TI_PP_MOD_L3CHK_VALID)      {printk("L3ChecksumDelta     = 0x%04X\n", (pkt_mod->w4.frags >> 16) & 0xFFFF);}
-                if (flags & TI_PP_MOD_SRCPORT_VALID)    {printk("New PortSrc         = 0x%04X\n", (pkt_mod->w3.frags >> 16) & 0xFFFF);}
-                if (flags & TI_PP_MOD_DSTPORT_VALID)    {printk("New DstSrc          = 0x%04X\n", pkt_mod->w3.frags & 0xFFFF);}
-                if (flags & TI_PP_MOD_L4CHK_VALID)      {printk("L4ChecksumDelta     = 0x%04X\n", pkt_mod->w4.frags & 0xFFFF);}
-                if (flags & TI_PP_MOD_IPTOS_VALID)      {printk("New IP TOS          = 0x%02X\n", pkt_mod->w0.s.tos);}
-                printk("\n");
-            }
         }
     }
-
+       
     return 0;
 }
 
@@ -2995,7 +2877,7 @@ Int32 ti_ppd_dispaly_qos_queue_info(int queue_id)
     Uint32  temp;
     ppd_qos_qcfg_blk_t *qcfg = (ppd_qos_qcfg_blk_t*)(PP_QOS_QCFG_BLK_BASE_VIRT) + queue_id;
 
-    if (queue_id > PP_QOS_QUEUE_MAX_INDX)
+    if (queue_id > PP_QOS_QUEUE_MAX_INDX) 
     {
         printk("queue_id(%d) out of range\n", queue_id);
         return 0;
@@ -3040,9 +2922,9 @@ Int32 ti_ppd_dispaly_qos_cluster_info(int cluster_id)
 {
     Uint32  temp;
     ppd_qos_clst_blk_t *clst = (ppd_qos_clst_blk_t*)(PP_QOS_CLST_BLK_BASE_VIRT) + cluster_id;
+    
 
-
-    if (cluster_id > PP_QOS_CLST_MAX_INDX)
+    if (cluster_id > PP_QOS_CLST_MAX_INDX) 
     {
         printk("cluster_id(%d) out of range\n", cluster_id);
         return 0;
@@ -3093,7 +2975,7 @@ Int32 ti_ppd_dispaly_qos_cluster_info(int cluster_id)
     printk("ECThreshPkts2       = %d * 16 = %d\n", clst->w10.s.egr_congst_thrsh_pkts2, (clst->w10.s.egr_congst_thrsh_pkts2 * 16));
     printk("ECThreshPkts3       = %d * 16 = %d\n", clst->w10.s.egr_congst_thrsh_pkts3, (clst->w10.s.egr_congst_thrsh_pkts3 * 16));
     printk("ECThreshPkts4       = %d * 16 = %d\n", clst->w10.s.egr_congst_thrsh_pkts4, (clst->w10.s.egr_congst_thrsh_pkts4 * 16));
-
+    
     return 0;
 }
 

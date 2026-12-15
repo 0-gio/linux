@@ -37,11 +37,11 @@
  *  \version    0.1     Created
  */
 
-#include <pal.h> 
+#include <arch-avalanche/generic/pal.h>
 #include <hw_mutex_ctrl.h> 
 #include "puma6_gpio_ctrl.h"
-#include "aep_gpio.h"
-
+#include "puma6_aep_gpio.h"
+ 
 #include <linux/kernel.h>
 #include <linux/io.h>
 #include <linux/version.h>
@@ -57,7 +57,16 @@
 #include <linux/semaphore.h>
 #include <linux/ioctl.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
+
+#define PUMA6_GPIO_ASYNC_OUT
+
+#ifdef PUMA6_GPIO_ASYNC_OUT
+#include <linux/kthread.h>
+#include <asm/atomic.h>
+#include <linux/hardirq.h>
+#endif
+
+
 
 /****************************************************************************/
 /****************************************************************************/
@@ -70,15 +79,37 @@ typedef void (*gpio_reg_set_t)(unsigned int addr, unsigned int data);
 static unsigned int gpio_reg_get_default (unsigned int addr);
 static void gpio_reg_set_default(unsigned int addr,unsigned int data);
 
+#ifdef PUMA6_GPIO_ASYNC_OUT
+#define GPIO_EVENT_BUF_SIZE     (16 * 1024) /*--- muss 2^n Potenz sein ---*/
+struct _gpio_set_value {
+    UINT32 pin;
+    INT32  value;
+
+};
+
+struct _gpio_thread_t {
+    struct task_struct *thread_pid;
+    struct completion on_exit;
+    wait_queue_head_t wait_queue;
+    atomic_t Changes;
+    int read;
+    int write;
+    struct _gpio_set_value event_buffer[GPIO_EVENT_BUF_SIZE];
+};
+
+struct _gpio_thread_t gpio_thread;
+#endif /*--- #ifdef PUMA6_GPIO_ASYNC_OUT ---*/
+
 static dev_t gpio_dev_t;
 static unsigned int count = 1;
 static unsigned int ref = 0;
 static struct cdev *gpio_cdev;
 static struct class *gpio_udev_class;
 static struct proc_dir_entry *procFile;
-static int readGpioProc(struct seq_file *m, void *v);
+static int readGpioProc(char*, char**, off_t, int, int*, void*);
 gpio_reg_get_t gpio_reg_get_cb = gpio_reg_get_default;
 gpio_reg_set_t gpio_reg_set_cb = gpio_reg_set_default;
+INT32 PAL_sysGpioOutBitNoSched(UINT32 gpio_pin, INT32 value);
 
 /*******************************************************************************************
     GPIO Unit Register Map
@@ -139,9 +170,9 @@ C0h to FFh     Reserved         See Note
 /*                          GPIO Defines                                    */
 /****************************************************************************/
 /****************************************************************************/
-#define DEV_NAME          "docsis_gpio_dev"
-#define GPIO_OK           (0)
-#define GPIO_FAIL         (-1)
+#define DEV_NAME  "docsis_gpio_dev"
+#define GPIO_OK                 (0)
+#define GPIO_FAIL               (-1)
 #define DIR_OUT           "Out"
 #define DIR_IN            "In "
 
@@ -261,6 +292,7 @@ C0h to FFh     Reserved         See Note
 
 /* Defined to perform little endian accesses For ARM11 - If the CPU is running in little endian mode this macro will do nothing ! */
 #define PUMA6_GPIO_CONVERT_CPU_TO_32LE(be_value)  (cpu_to_le32(be_value))
+#define PUMA6_GPIO_CONVERT_CPU_TO_32BE(le_value)  (cpu_to_be32(le_value))
 
 /* This Macro will help to calc the GPIO reg for the 0x20 spacing , we have 4 groups of Regs to hand 128 bits of GPIOs */
 #define PUMA6_GPIO_REG_CALC_20(gpio_inx,reg)      (((int)((gpio_inx)/32))*0x20 + (reg)) 
@@ -352,6 +384,32 @@ static void gpio_reg_set_aep (unsigned int addr,unsigned int data)
 /****************************************************************************/
 /****************************************************************************/
 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define PRINT_REG_BE(prefix, REG, GPIO)  printk("[%s] %23s [%3d..%3d] (0x%08x) = 0x%08x (BE)\n", prefix, #REG, GPIO, GPIO + 31, \
+                                                                                            PUMA6_GPIO_REG_ADDR(GPIO, REG), \
+                                                                         PUMA6_GPIO_REG_GET(PUMA6_GPIO_REG_ADDR(GPIO, REG)))
+#define PRINT_REG(prefix, REG, GPIO)  printk("[%s] %23s [%3d..%3d] (0x%08x) = 0x%08x\n", prefix, #REG, GPIO, GPIO + 31, \
+                                                                                          PUMA6_GPIO_REG_ADDR(GPIO, REG), \
+                                        PUMA6_GPIO_CONVERT_CPU_TO_32BE(PUMA6_GPIO_REG_GET(PUMA6_GPIO_REG_ADDR(GPIO, REG))))
+void dump_regs(char *prefix) {
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_EN_REG, 32);
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_EN_REG, 64);
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_EN_REG, 96);
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_REG,    32);
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_REG,    64);
+    PRINT_REG(prefix, PUMA6_GPIO_OUT_REG,    96);
+    PRINT_REG(prefix, PUMA6_GPIO_INPUT_REG,  32);
+    PRINT_REG(prefix, PUMA6_GPIO_INPUT_REG,  64);
+    PRINT_REG(prefix, PUMA6_GPIO_INPUT_REG,  96);
+    PRINT_REG(prefix, PUMA6_GPIO_CLEAR_REG,  64);
+    PRINT_REG(prefix, PUMA6_GPIO_CLEAR_REG,  96);
+    PRINT_REG(prefix, PUMA6_GPIO_SET_REG,    64);
+    PRINT_REG(prefix, PUMA6_GPIO_SET_REG,    96);
+    PRINT_REG(prefix, PUMA6_GPIO_MUXCNTL_REG, 0);
+}
+
 /*
     Important Note for Puma6 SoC:
     - The CEFDK will be responsible for configuring the ATOM GPIOs.
@@ -374,6 +432,11 @@ INT32 PAL_sysGpioCtrlSetDir(UINT32 gpio_pin, PAL_SYS_GPIO_PIN_DIRECTION_T pin_di
     UINT32 gpio_out_en_reg;
 
     GPIO_DEBUG_OUTPUT("Puma6 debug %s gpio_pin=%d pin_direction=%d\n",__FUNCTION__,gpio_pin ,pin_direction);
+
+    if(gpio_pin >= PUMA6_MAX_GPIOS){
+        printk(KERN_ERR "[%s] illegal GPIO 0x%x\n", __func__, gpio_pin);
+        return GPIO_FAIL;
+    }
 
     gpio_out_en_reg = PUMA6_GPIO_REG_ADDR(gpio_pin, PUMA6_GPIO_OUT_EN_REG);
 
@@ -417,6 +480,11 @@ PAL_SYS_GPIO_PIN_DIRECTION_T PAL_sysGpioCtrlGetDir(UINT32 gpio_pin)
 
     GPIO_INFO_OUTPUT("gpio_pin=%d\n",gpio_pin);
 
+    if(gpio_pin >= PUMA6_MAX_GPIOS){
+        printk(KERN_ERR "[%s] illegal GPIO 0x%x\n", __func__, gpio_pin);
+        return GPIO_FAIL;
+    }
+
     gpio_out_en_reg = PUMA6_GPIO_REG_ADDR(gpio_pin, PUMA6_GPIO_OUT_EN_REG);
 
     GPIO_DEBUG_OUTPUT("gpio_out_en_reg = 0x%x gpio_out_en_reg val = 0x%x \n",gpio_out_en_reg,(PUMA6_GPIO_REG_GET(gpio_out_en_reg)));
@@ -435,6 +503,87 @@ PAL_SYS_GPIO_PIN_DIRECTION_T PAL_sysGpioCtrlGetDir(UINT32 gpio_pin)
 
 EXPORT_SYMBOL(PAL_sysGpioCtrlGetDir);
 
+#ifdef PUMA6_GPIO_ASYNC_OUT
+/*------------------------------------------------------------------------------------------*\
+ * geplante GPIO-Schreib-Operationen werden hier asynchron abgearbeitet
+\*------------------------------------------------------------------------------------------*/
+static int gpio_drv_set_out_bit_thread( void *data ) 
+{
+    struct _gpio_thread_t *my_thread = (struct _gpio_thread_t *)data;
+
+    GPIO_INFO_OUTPUT("[%s] asynchronous GPIO output thread started\n", __FUNCTION__);
+
+    for(;;) {
+
+        if(wait_event_interruptible( my_thread->wait_queue, atomic_read(&my_thread->Changes)))
+            break;
+
+        /*--- Ringbuffer abarbeiten bis read == write  ---*/
+        while(my_thread->read != my_thread->write)
+        {
+            int i;
+            i = my_thread->read++;
+            my_thread->read &= (GPIO_EVENT_BUF_SIZE - 1);
+            PAL_sysGpioOutBit(my_thread->event_buffer[i].pin, my_thread->event_buffer[i].value);
+
+            atomic_dec(&my_thread->Changes);
+ 
+            GPIO_DEBUG_OUTPUT(KERN_ERR "[%s] read=%d  write=%d  Changes=%d  gpio_pin=%u gpio_val=%d\n", __FUNCTION__,
+               my_thread->read, my_thread->write, atomic_read(&my_thread->Changes), 
+               my_thread->event_buffer[i].pin, my_thread->event_buffer[i].value);
+        }
+        GPIO_DEBUG_OUTPUT(KERN_ERR "[%s] sleep\n", __FUNCTION__);
+    }
+    GPIO_INFO_OUTPUT(KERN_ERR "[%s]  warning: asynchronous GPIO output thread left loop\n", __FUNCTION__);
+
+    my_thread->thread_pid = NULL;
+    complete(&my_thread->on_exit);
+    printk(KERN_ERR "[%s]  warning: asynchronous GPIO output thread terminated\n", __FUNCTION__);
+    return 0;
+}
+
+/*! \fn INT32 PAL_sysGpioOutBitNoSched(UINT32 gpio_pin, INT32 value) 
+    \brief This API outputs the specified value on the gpio pin without scheduling
+    \param gpio_pin GPIO pin number
+    \param value 0/1 (TRUE/FALSE)
+    \return Returns (GPIO_OK) on success and (GPIO_FAIL) on failure
+*/
+INT32 PAL_sysGpioOutBitNoSched(UINT32 gpio_pin, INT32 value)
+{
+    int i;
+
+    if(gpio_pin >= PUMA6_MAX_GPIOS){
+        GPIO_INFO_OUTPUT("[%s] error - invalid gpio_pin=%d (only %d pins supported\n", __FUNCTION__, gpio_pin, PUMA6_MAX_GPIOS);
+        return GPIO_FAIL;
+    }
+
+    i = gpio_thread.write++;
+    gpio_thread.write &= (GPIO_EVENT_BUF_SIZE - 1);
+
+    gpio_thread.event_buffer[i].pin   = gpio_pin;
+    gpio_thread.event_buffer[i].value = value;
+
+    if(gpio_thread.write == gpio_thread.read) {
+        printk(KERN_WARNING "[%s] warning - GPIO out bit ring buffer overflow at pos %d. Skipping oldest value for GPIO pin %u\n", 
+               __FUNCTION__, i, gpio_thread.event_buffer[i].pin);
+    }
+
+    atomic_inc(&gpio_thread.Changes);
+
+    GPIO_DEBUG_OUTPUT(KERN_ERR "[%s] read=%d  write=%d  Changes=%d  gpio_pin=%u gpio_val=%d\n", __FUNCTION__,
+               gpio_thread.read, gpio_thread.write, atomic_read(&gpio_thread.Changes), gpio_pin, value);
+
+    wake_up_interruptible(&gpio_thread.wait_queue);
+
+    return GPIO_OK;
+}
+#else /*--- #ifdef PUMA6_GPIO_ASYNC_OUT ---*/
+INT32 PAL_sysGpioOutBitNoSched(UINT32 gpio_pin, INT32 value) { 
+    PAL_sysGpioOutBit(gpio_pin, value); 
+}
+#endif /*--- #else #ifdef PUMA6_GPIO_ASYNC_OUT ---*/
+EXPORT_SYMBOL(PAL_sysGpioOutBitNoSched);
+
 
 /*! \fn INT32 PAL_sysGpioOutBit(UINT32 gpio_pin, INT32 value) 
     \brief This API outputs the specified value on the gpio pin
@@ -448,8 +597,8 @@ INT32 PAL_sysGpioOutBit(UINT32 gpio_pin, INT32 value)
 
     GPIO_INFO_OUTPUT("gpio_pin=%d value=%d \n",gpio_pin,value);
 
-    if ( gpio_pin >= PUMA6_MAX_GPIOS )
-    {
+    if(gpio_pin >= PUMA6_MAX_GPIOS) {
+        GPIO_INFO_OUTPUT("[%s] error - invalid gpio_pin=%d (only %d pins supported\n", __FUNCTION__, gpio_pin, PUMA6_MAX_GPIOS);
         return(GPIO_FAIL);
     }
 
@@ -461,15 +610,46 @@ INT32 PAL_sysGpioOutBit(UINT32 gpio_pin, INT32 value)
     {
         gpio_out_reg = PUMA6_GPIO_REG_ADDR(gpio_pin, PUMA6_GPIO_CLEAR_REG);
     }
-
     GPIO_DEBUG_OUTPUT("gpio_out_reg = 0x%x \n",gpio_out_reg);
 
-    PUMA6_GPIO_REG_SET(gpio_out_reg, PUMA6_GPIO_CONVERT_CPU_TO_32LE(BIT(gpio_pin%32))); 
+    PUMA6_GPIO_REG_SET(gpio_out_reg, PUMA6_GPIO_CONVERT_CPU_TO_32LE(BIT(gpio_pin%32)));
 
     return(GPIO_OK);
 }
-
 EXPORT_SYMBOL(PAL_sysGpioOutBit);
+
+
+/*! \fn INT32 PAL_sysGpioOutBitSync(UINT32 gpio_pin, INT32 value)
+    \brief This API outputs the specified value synchronously on the gpio pin, ignoring all mutexes
+    \param gpio_pin GPIO pin number
+    \param value 0/1 (TRUE/FALSE)
+    \return Returns (GPIO_OK) on success and (GPIO_FAIL) on failure
+*/
+INT32 PAL_sysGpioOutBitSync(UINT32 gpio_pin, INT32 value)
+{
+    UINT32 gpio_out_reg;
+
+    GPIO_INFO_OUTPUT("gpio_pin=%d value=%d \n",gpio_pin,value);
+    if(gpio_pin >= PUMA6_MAX_GPIOS) {
+        GPIO_INFO_OUTPUT("[%s] error - invalid gpio_pin=%d (only %d pins supported\n", __FUNCTION__, gpio_pin, PUMA6_MAX_GPIOS);
+        return(GPIO_FAIL);
+    }
+
+    if ( value ) { /* SET Reg */
+        gpio_out_reg = PUMA6_GPIO_REG_ADDR(gpio_pin, PUMA6_GPIO_SET_REG);
+    }
+    else { /* CLEAR Reg */
+        gpio_out_reg = PUMA6_GPIO_REG_ADDR(gpio_pin, PUMA6_GPIO_CLEAR_REG);
+    }
+    GPIO_DEBUG_OUTPUT("gpio_out_reg = 0x%x \n",gpio_out_reg);
+
+    PUMA6_GPIO_REG_SET(gpio_out_reg, PUMA6_GPIO_CONVERT_CPU_TO_32LE(BIT(gpio_pin%32)));
+
+    GPIO_DEBUG_OUTPUT(" => value=0x%08x\n", PUMA6_GPIO_CONVERT_CPU_TO_32LE(BIT(gpio_pin%32)));
+
+    return(GPIO_OK);
+}
+EXPORT_SYMBOL(PAL_sysGpioOutBitSync);
 
 
 /*! \fn INT32 PAL_sysGpioInBit(UINT32 gpio_pin)
@@ -483,14 +663,12 @@ INT32 PAL_sysGpioInBit(UINT32 gpio_pin)
     INT32 ret_val = 0;
 
     GPIO_INFO_OUTPUT("gpio_pin=%d \n",gpio_pin);
-
-    if ( gpio_pin >= PUMA6_MAX_GPIOS )
-    {
+    if(gpio_pin >= PUMA6_MAX_GPIOS) {
+        GPIO_INFO_OUTPUT("[%s] error - invalid gpio_pin=%d (only %d pins supported\n", __FUNCTION__, gpio_pin, PUMA6_MAX_GPIOS);
         return(GPIO_FAIL);
     }
 
     gpio_in_reg = PUMA6_GPIO_REG_ADDR(gpio_pin,PUMA6_GPIO_INPUT_REG);
-
     GPIO_DEBUG_OUTPUT("gpio_in_reg = 0x%x  gpio_in_reg val = 0x%x \n",gpio_in_reg, PUMA6_GPIO_REG_GET(gpio_in_reg));
 
     if ( ((PUMA6_GPIO_REG_GET(gpio_in_reg)) & (PUMA6_GPIO_CONVERT_CPU_TO_32LE(BIT(gpio_pin%32)))) )
@@ -619,17 +797,6 @@ struct file_operations gpio_drv_fops = {
         .release = gpio_drv_close,
 };
 
-static int gpio_proc_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, readGpioProc, NULL); 
-}
-
-static const struct file_operations gpio_proc_fops = {
-    .open           = gpio_proc_open,
-    .read           = seq_read,
-    .llseek         = seq_lseek,
-    .release        = single_release,
-};
 
 /**************************************************************************/
 /*! \fn static int __init gpio_drv_init(void)
@@ -686,8 +853,16 @@ static int __init gpio_drv_init(void)
 
     printk(KERN_INFO "GPIO: Create device: /dev/%s\n",DEV_NAME);
 
+
+#ifdef PUMA6_GPIO_ASYNC_OUT
+    init_waitqueue_head(&gpio_thread.wait_queue);
+    init_completion(&gpio_thread.on_exit );
+    gpio_thread.thread_pid = kthread_run(gpio_drv_set_out_bit_thread, 
+                                         (void *)&gpio_thread, "gpio_out_bit_thread");
+#endif
+
 	/* Creating proc file */
-	procFile = proc_create(GPIO_PROC_NAME, S_IFREG | S_IRUGO, NULL, &gpio_proc_fops);
+	procFile = create_proc_entry(GPIO_PROC_NAME, 0644, NULL);
 	
 	if (procFile == NULL)
 	{
@@ -696,29 +871,56 @@ static int __init gpio_drv_init(void)
 		return -ENOMEM;
 	}
 
+    procFile->read_proc = readGpioProc;
+    procFile->mode 	    = S_IFREG | S_IRUGO;
+
     printk(KERN_INFO "GPIO: Add proc file: /proc/%s\n", GPIO_PROC_NAME);
 
     return GPIO_OK;
 
 }
 
-static int readGpioProc(struct seq_file *m, void *v)
+static int readGpioProc(char *page, char **start, off_t off, int count,int *eof, void *data_unused)
 {
+	int len     = 0;
+    int l       = 0;
+    off_t begin = 0;
 	int gpioNum;
 	int gpioValue;
 	int gpioDirection;
     
-	seq_printf(m, "\n GPIO | Dir | Val\n------|-----|-----\n");
+	l = snprintf(page,count - len, "\n GPIO | Dir | Val\n------|-----|-----\n");
+    if (l >= count - len)
+        goto done;
+    len += l;
 
 	for (gpioNum = 0; gpioNum < PUMA6_MAX_GPIOS; ++gpioNum)
 	{
 		gpioDirection = PAL_sysGpioCtrlGetDir(gpioNum);
 		gpioValue     = PAL_sysGpioInBit(gpioNum);
 		
-		seq_printf(m, "  %3d | %s | %d\n", gpioNum, (gpioDirection == GPIO_OUTPUT_PIN) ? DIR_OUT : DIR_IN, gpioValue);
+		l = snprintf(page + len, count - len, "  %3d | %s | %d\n", gpioNum, (gpioDirection == GPIO_OUTPUT_PIN) ? DIR_OUT : DIR_IN, gpioValue);
+
+        if (l >= count - len)
+            goto done;
+        len += l;
+
+        if (len+begin < off)
+        {
+            begin += len;
+            len    = 0;
+        }
     }
 
-    return 0;
+    *eof = 1; /* set EOF */
+
+done:
+    if (off >= len+begin)
+    {
+        return 0;
+    }
+    *start = page + (off-begin);
+    return ((count < begin+len-off) ? count : begin+len-off);
 }
 
 /**************************************************************************/
@@ -728,6 +930,12 @@ static int readGpioProc(struct seq_file *m, void *v)
  **************************************************************************/
 static void __exit gpio_drv_exit(void)
 {
+#ifdef PUMA6_GPIO_ASYNC_OUT
+    if(gpio_thread.thread_pid) {
+        wait_for_completion( &gpio_thread.on_exit );
+    }
+#endif
+
     if (gpio_cdev)
         cdev_del(gpio_cdev);
     unregister_chrdev_region(gpio_dev_t, count);
@@ -741,6 +949,5 @@ static void __exit gpio_drv_exit(void)
 
 module_init(gpio_drv_init);
 module_exit(gpio_drv_exit);
-
 
 EXPORT_SYMBOL(PAL_sysGpioInBit);

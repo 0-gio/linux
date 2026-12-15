@@ -24,12 +24,12 @@
 /** \file   Avalanche_intd.c
     \brief  Interrupt Distributor API implementation
 
-    FOR DOCUMENTATION OF FUNCTIONS: Refer file avalanche_intd.h
+	FOR DOCUMENTATION OF FUNCTIONS: Refer file avalanche_intd.h
     \author     PSP TII
     \version    0.1
  */
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 extern AVALANCHE_SOC_INFO soc_info;
 
@@ -39,19 +39,16 @@ extern AVALANCHE_SOC_INFO soc_info;
 #define INTD_MAX_TYPE_REGS         ( 32 )
 #define INTD_MAX_COUNT_REGS        ( 64 )
 #define INTD_MAX_PACER_REGS        ( 50 )
-#define INTD_MAX_VECT_VAL          ( 255 )    
+#define INTD_MAX_VECT_VAL  	   	   ( 255 )    
 #define INTD_MAX_INTERRUPT_COUNT   ( 255 )
 #define INTD_SET_BIT_0             ( 0x00000001 )
 #define INTD_CLEAR_BIT_0           ( 0xFFFFFFFE )
 
 /*Avalanche Interrupt Distributor registers */
-struct avalanche_idist_regs *avalanche_hw0_idregs  = (struct avalanche_idist_regs*) AVALANCHE_IDIST_REGS_BASE;
-#if PUMA7_OR_NEWER_SOC_TYPE
-/* Puma7 introduce second INTD */
-struct avalanche_idist_regs *avalanche_hw0_id1regs = (struct avalanche_idist_regs*) AVALANCHE_IDIST1_REGS_BASE;
-#endif
+struct avalanche_idist_regs *avalanche_hw0_idregs = (struct avalanche_idist_regs*) AVALANCHE_IDIST_REGS_BASE;
 
-#define INTD_GLOBAL_PCAER_MODE_FLAG      ( 0xF0000000 )
+
+#define INTD_GLOBAL_PCAER_MODE_FLAG 	 ( 0xF0000000 )
 
 #define INTD_RESTART_AFTER_INT           ( 0x01000000 )
 #define INTD_PACER_NORMAL_MODE           ( 0x00000EFF )
@@ -71,8 +68,8 @@ struct avalanche_idist_regs *avalanche_hw0_id1regs = (struct avalanche_idist_reg
 
 /* Utility function */
 static inline unsigned char get_bit_position ( unsigned int ip_int_num );
-#define INTD_PACER_FREQ_MAX_VAL             0xFFFF // Check 
-#define INTD_PACER_FREQ_VAL_FLAG            0x00
+#define INTD_PACER_FREQ_MAX_VAL				0xFFFF // Check 
+#define INTD_PACER_FREQ_VAL_FLAG			0x00
 
 #define INTD_PACER_TEST_MODE               ( 0x40000000 )
 #define INTD_PACER_FREQ_BASED              ( 0xCFFFFFFF )
@@ -82,8 +79,8 @@ static inline unsigned char get_bit_position ( unsigned int ip_int_num );
 
 
 /**********************************************************************************
-*   if Required put the below function declerations in
-*   include/asm-arm/arch-avalanche/generic/avalanche_intd.h
+*	if Required put the below function declerations in
+*	include/asm-arm/arch-avalanche/generic/avalanche_intd.h
 **********************************************************************************/
 #define INTD_TYPE_LEVEL             ( 0 )
 #define INTD_TYPE_EDGE              ( 1 )
@@ -183,9 +180,10 @@ int avalanche_intd_clear_pacer_restart_mode( unsigned int host_num,
                                              unsigned int ip_int_num );
 
 /**********************************************************************************
-*   if Required put the above function declerations in
-*   include/asm-arm/arch-avalanche/generic/avalanche_intd.h
+*	if Required put the above function declerations in
+*	include/asm-arm/arch-avalanche/generic/avalanche_intd.h
 **********************************************************************************/
+
 
 
 /* Functions Definition */
@@ -325,7 +323,7 @@ int avalanche_intd_is_status_set( unsigned int host_num,
         }
     }  
     else
-    {       
+    {		
       return(-1);
     }
 }
@@ -344,16 +342,16 @@ int avalanche_intd_is_status_cleared( unsigned int host_num,
 
         if( host_sta_reg_indx < INTD_MAX_STATUS_REGS )
         {
-            return(( avalanche_hw0_idregs->idstacr[ host_sta_reg_indx ] >>
+			return(( avalanche_hw0_idregs->idstacr[ host_sta_reg_indx ] >>
                                        get_bit_position ( ip_int_num )) & 0x1 );
         }
         else
         {
-            return(-1);    
+			return(-1);    
         }
     }
     else
-    {       
+    {		
       return(-1);
     }
 }   
@@ -370,16 +368,7 @@ int avalanche_intd_write_eoi( unsigned int vect_val )
 {
     if( vect_val >= 0 && vect_val <= INTD_MAX_VECT_VAL ) 
     {
-#if PUMA7_OR_NEWER_SOC_TYPE
-        if (AVALANCHE_IDIST_SYS_INT_NUM <= vect_val)
-        {
-            avalanche_hw0_id1regs->ideoir = vect_val - AVALANCHE_IDIST_SYS_INT_NUM ;
-        }
-        else
-#endif
-        {
-            avalanche_hw0_idregs->ideoir = vect_val ;
-        }
+        avalanche_hw0_idregs->ideoir = vect_val ;
         /* printk ("Writing %x to EOI reg @ %x\n", vect_val, &avalanche_hw0_idregs->ideoir); */
         return(0);
     } 
@@ -399,14 +388,14 @@ long avalanche_intd_get_priority_interrupt_isr_addr( unsigned int host_num ,
 {
       /* do we need host for this evaluation */
     return (long)(avalanche_hw0_idregs->idintvr[priority_interrupt_vect_indx]);
-      
+	  
 /* Clarify 
     if( host_num >= 0 && host_num < soc_info.max_num_hosts &&
         priority_interrupt_vect_indx >=0 && 
         priority_interrupt_vect_indx < soc_info.host_info[host_num].max_ip_ints_mapped )
     {
             unsigned int vect_host_base_indx = host_num + 
-            ( priority_interrupt_vect_indx / NUM_INTS_PER_REG);
+			( priority_interrupt_vect_indx / NUM_INTS_PER_REG);
             
             return (long) (avalanche_hw0_idregs->idintvr[ vect_host_base_indx +
                                                 priority_interrupt_vect_indx]);
@@ -424,33 +413,23 @@ int avalanche_intd_get_interrupt_count( unsigned int host_num,
        ( ip_int_num >= 0 && ip_int_num < INTD_MAX_COUNT_REGS )&&
        ( ip_int_num < soc_info.host_info[host_num].max_ip_ints_mapped ))
    { 
-        unsigned int ip_ints_per_host = 0,counter_reg_indx = 0, i;  
+        unsigned int ip_ints_per_host = 0,counter_reg_indx = 0, i;	
 
         if(host_num > 0  )
         {
             for( i = 0; i < host_num; i++ )
             {
-             ip_ints_per_host += soc_info.host_info[i].max_ip_ints_mapped;
+	         ip_ints_per_host += soc_info.host_info[i].max_ip_ints_mapped;
             }
-            counter_reg_indx = ip_ints_per_host + ip_int_num ;
+	    	counter_reg_indx = ip_ints_per_host + ip_int_num ;
         }
         else
         {
-            counter_reg_indx = ip_int_num;
-#if PUMA7_OR_NEWER_SOC_TYPE
-            counter_reg_indx -= (AVALANCHE_IDIST_IP_INT_NUM <= ip_int_num) ? AVALANCHE_IDIST_IP_INT_NUM : 0;
-#endif
-
+            counter_reg_indx = ip_int_num ;
         }
 
         if( counter_reg_indx < INTD_MAX_COUNT_REGS )
-        {   
-#if PUMA7_OR_NEWER_SOC_TYPE
-            if (AVALANCHE_IDIST_IP_INT_NUM <= ip_int_num)
-            {
-                return (avalanche_hw0_id1regs->idcounterr[counter_reg_indx]);
-            }
-#endif
+ 		{   
             return (avalanche_hw0_idregs->idcounterr[counter_reg_indx]);
         }
         else
@@ -465,7 +444,7 @@ int avalanche_intd_get_interrupt_count( unsigned int host_num,
 }
 
 
-/* write of count_val will substruct count_val from the ip_int_num counter register */
+
 int avalanche_intd_set_interrupt_count( unsigned int host_num,
                                         unsigned int ip_int_num, 
                                         unsigned int count_val ) 
@@ -475,37 +454,25 @@ int avalanche_intd_set_interrupt_count( unsigned int host_num,
         ( ip_int_num < soc_info.host_info[host_num].max_ip_ints_mapped ) &&
         ( count_val < INTD_MAX_INTERRUPT_COUNT ) )
    { 
-        unsigned int ip_ints_per_host = 0,counter_reg_indx = 0, i;  
+        unsigned int ip_ints_per_host = 0,counter_reg_indx = 0, i;	
         if( host_num > 0 )
         {
             for( i = 0; i < host_num; i++ )
             {
-             ip_ints_per_host += soc_info.host_info[i].max_ip_ints_mapped;
+	         ip_ints_per_host += soc_info.host_info[i].max_ip_ints_mapped;
             } 
-        counter_reg_indx = ip_ints_per_host + ip_int_num ;
+	    counter_reg_indx = ip_ints_per_host + ip_int_num ;
         }
         else
         {
             counter_reg_indx = ip_int_num ;
-#if PUMA7_OR_NEWER_SOC_TYPE
-            counter_reg_indx -= (AVALANCHE_IDIST_IP_INT_NUM <= ip_int_num) ? AVALANCHE_IDIST_IP_INT_NUM : 0;
-#endif
         }
         if( counter_reg_indx < INTD_MAX_COUNT_REGS )
         {
-#if PUMA7_OR_NEWER_SOC_TYPE
-            if (AVALANCHE_IDIST_IP_INT_NUM < ip_int_num)
-            {
-                avalanche_hw0_id1regs->idcounterr[counter_reg_indx] = count_val;
-            }
-            else
-#endif
-            {
-                avalanche_hw0_idregs->idcounterr[counter_reg_indx] = count_val;
-                /* printk ("Writing %x to count reg %d @ %x\n", count_val,
-                                counter_reg_indx,
-                                &avalanche_hw0_idregs->idcounterr[counter_reg_indx]); */
-            }
+            avalanche_hw0_idregs->idcounterr[counter_reg_indx] = count_val;
+            /* printk ("Writing %x to count reg %d @ %x\n", count_val,
+                            counter_reg_indx,
+                            &avalanche_hw0_idregs->idcounterr[counter_reg_indx]); */
 
         }
         else
@@ -534,16 +501,16 @@ int  avalanche_intd_set_interrupt_polarity( unsigned int host_num,
                                     ( ip_int_num / NUM_INTS_PER_REG);
         if( pol_reg_indx < INTD_MAX_POLARITY_REGS )
         {
-            if(polarity)
-            {   
-                avalanche_hw0_idregs->idpolr[pol_reg_indx] |= 
-                   (1 << get_bit_position( ip_int_num ));
-            }
-            else
-            {
-                avalanche_hw0_idregs->idpolr[pol_reg_indx] &= 
-                   ~(1 << get_bit_position( ip_int_num ));
-            }
+			if(polarity)
+			{   
+	            avalanche_hw0_idregs->idpolr[pol_reg_indx] |= 
+    	           (1 << get_bit_position( ip_int_num ));
+			}
+			else
+			{
+	            avalanche_hw0_idregs->idpolr[pol_reg_indx] &= 
+    	           ~(1 << get_bit_position( ip_int_num ));
+			}
         }   
         else
         {
@@ -597,16 +564,16 @@ int avalanche_intd_set_interrupt_type( unsigned int host_num,
                                      (ip_int_num / NUM_INTS_PER_REG);
         if( type_reg_indx < INTD_MAX_TYPE_REGS )
         {
-            if(int_type)
-            {
-                avalanche_hw0_idregs->idtypr[type_reg_indx] |= 
-                    (1 << get_bit_position( ip_int_num ));     
-            }
-            else
-            {
-                avalanche_hw0_idregs->idtypr[type_reg_indx] &= 
-                    ~(1 << get_bit_position( ip_int_num ));     
-            }
+			if(int_type)
+			{
+	            avalanche_hw0_idregs->idtypr[type_reg_indx] |= 
+              		(1 << get_bit_position( ip_int_num ));     
+			}
+			else
+			{
+		        avalanche_hw0_idregs->idtypr[type_reg_indx] &= 
+              		~(1 << get_bit_position( ip_int_num ));     
+			}
         }
         else
         {
@@ -707,12 +674,12 @@ unsigned int avalanche_intd_get_glb_pacer_prescale_count( void )
 int avalanche_intd_enable_pacer_bypass( unsigned int host_num,
                                         unsigned int ip_int_num )
 {
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) )
     { 
-        unsigned int pacer_per_host = 0,i,pacer_reg_indx = 0;   
+        unsigned int pacer_per_host = 0,i,pacer_reg_indx = 0;	
         if(host_num > 0) 
         {
             for( i = 0; i < host_num; i++ )
@@ -723,11 +690,11 @@ int avalanche_intd_enable_pacer_bypass( unsigned int host_num,
                   */
                   pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
             } 
-            pacer_reg_indx = ip_int_num + pacer_per_host;
+		    pacer_reg_indx = ip_int_num + pacer_per_host;
         }
         else
         {
-            pacer_reg_indx = ip_int_num;
+	    	pacer_reg_indx = ip_int_num;
         }
         avalanche_hw0_idregs[pacer_reg_indx].idpacer->idpparamr |= 
                                (1 << INTD_PACER_BYPASS_BIT);
@@ -742,7 +709,7 @@ int avalanche_intd_enable_pacer_bypass( unsigned int host_num,
 int avalanche_intd_disable_pacer_bypass( unsigned int host_num,
                                          unsigned int ip_int_num )
 {
-    int i=0;
+	int i=0;
      if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) )
@@ -752,13 +719,13 @@ int avalanche_intd_disable_pacer_bypass( unsigned int host_num,
         {
             for( i = 1; i < host_num; i++ )
             {
-             pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
+	         pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
             }
-            pacer_reg_indx = ip_int_num + pacer_per_host;
+	   		pacer_reg_indx = ip_int_num + pacer_per_host;
         }
         else
         {
-            pacer_reg_indx = ip_int_num;
+		    pacer_reg_indx = ip_int_num;
         }  
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr &=
                                ~(1 << INTD_PACER_BYPASS_BIT);
@@ -774,7 +741,7 @@ int avalanche_intd_disable_pacer_bypass( unsigned int host_num,
 int avalanche_intd_enable_pacer_testmode( unsigned int host_num,
                                           unsigned int ip_int_num)
 {
-    int i = 0;
+	int i = 0;
      if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) )
@@ -784,16 +751,16 @@ int avalanche_intd_enable_pacer_testmode( unsigned int host_num,
         {
             for( i = 1; i < host_num; i++ )
             {
-             pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
+	         pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
             }
-        pacer_reg_indx = ip_int_num + pacer_per_host;
+	    pacer_reg_indx = ip_int_num + pacer_per_host;
         }
         else
         {
-        pacer_reg_indx = ip_int_num;
+	    pacer_reg_indx = ip_int_num;
         }  
         avalanche_hw0_idregs[ pacer_reg_indx].idpacer->idpparamr |=
-                                          (1 << INTD_PACER_TEST_BIT);
+										  (1 << INTD_PACER_TEST_BIT);
                                                       
       }
     else
@@ -807,7 +774,7 @@ int avalanche_intd_enable_pacer_testmode( unsigned int host_num,
 int avalanche_intd_disable_pacer_testmode( unsigned int host_num,
                                            unsigned int ip_int_num )
 {
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) )
@@ -817,13 +784,13 @@ int avalanche_intd_disable_pacer_testmode( unsigned int host_num,
         {
             for( i = 1; i < host_num; i++ )
             {
-             pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
+	         pacer_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
             }
-            pacer_reg_indx = ip_int_num + pacer_per_host;
+		    pacer_reg_indx = ip_int_num + pacer_per_host;
         }
         else
         {
-            pacer_reg_indx = ip_int_num;
+		    pacer_reg_indx = ip_int_num;
         }  
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr &= 
                                         ~(1 << INTD_PACER_TEST_BIT);
@@ -839,18 +806,18 @@ int avalanche_intd_disable_pacer_testmode( unsigned int host_num,
 int avalanche_intd_set_pacer_normalmode( unsigned int host_num,
                                          unsigned int ip_int_num )
 {    
-    int i = 0;
+	int i = 0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) )
  
    { 
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx =0;   
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx =0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
         }
-        pacer_reg_indx = ip_int_num + pacers_per_host;
+		pacer_reg_indx = ip_int_num + pacers_per_host;
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr &=
                                               INTD_PACER_NORMAL_MODE;
       }
@@ -868,7 +835,7 @@ int avalanche_intd_set_pacer_pacemode( int host_num,
                                        unsigned int pacemode )
 
 {
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) &&
@@ -877,7 +844,7 @@ int avalanche_intd_set_pacer_pacemode( int host_num,
           pacemode == INTD_PACER_COUNT_BASED ||   
           pacemode == INTD_PACER_COUNT_AND_TIME_BASED ) )   
     { 
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
 
         for( i = 1 ; i < host_num ;i++)
         {
@@ -885,9 +852,9 @@ int avalanche_intd_set_pacer_pacemode( int host_num,
         }
         pacer_reg_indx = ip_int_num + pacers_per_host;
 
-        /* cleanup bits */
+		/* cleanup bits */
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr &= 
-                                                  INTD_PACER_FREQ_BASED;
+ 							                      INTD_PACER_FREQ_BASED;
         if(pacemode != INTD_PACER_FREQ_BASED )
         {
             avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr |= 
@@ -905,17 +872,17 @@ int avalanche_intd_set_pacer_pacemode( int host_num,
 int  avalanche_intd_get_pacer_type ( unsigned int host_num,
                                      unsigned int ip_int_num )
 {    
-    int i =0;
+	int i =0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) ) 
    {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
         }
-        pacer_reg_indx = ip_int_num + pacers_per_host;
+		pacer_reg_indx = ip_int_num + pacers_per_host;
         return ( INTD_PACEMODE_FLAG &  
                  avalanche_hw0_idregs[pacer_reg_indx].idpacer->idpparamr); 
     }
@@ -930,18 +897,18 @@ int avalanche_intd_set_pacer_cnt_thresh( unsigned int host_num,
                                          unsigned int ip_int_num, 
                                          unsigned int cnt_val )
 {
-    int i=0;
+	int i=0;
      if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
          ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
          ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped) && 
          ( cnt_val > 0 && cnt_val <= INTD_MAX_PRESCALE_COUNT ) )
     {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
         }
-        pacer_reg_indx = ip_int_num + pacers_per_host;
+		pacer_reg_indx = ip_int_num + pacers_per_host;
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr |=  
                                 (cnt_val << INTD_PACER_COUNT_BIT_POS) ;
     }
@@ -956,20 +923,20 @@ int avalanche_intd_set_pacer_cnt_thresh( unsigned int host_num,
 int avalanche_intd_get_pacer_cnt_thresh( unsigned int host_num,
                                          unsigned int ip_int_num )
 {    
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
          ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
          ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped)) 
  
    {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
         }
-        
-        pacer_reg_indx = ip_int_num + pacers_per_host;
-        return ( INTD_PACER_COUNT_FLAG & 
+		
+		pacer_reg_indx = ip_int_num + pacers_per_host;
+    	return ( INTD_PACER_COUNT_FLAG & 
                 avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr );  
                                                  
     }
@@ -982,12 +949,12 @@ int avalanche_intd_get_pacer_cnt_thresh( unsigned int host_num,
 int   avalanche_intd_get_serviced_int_count( unsigned int host_num,
                                              unsigned int ip_int_num )
 {
-    int i=0;
+	int i=0;
      if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
          ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
          ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped)) 
    {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
@@ -1006,13 +973,13 @@ int avalanche_intd_set_serviced_int_count( unsigned int host_num,
                                            unsigned int ip_int_num,
                                            unsigned int cnt_val )
 {  
-    int i=0; 
+	int i=0; 
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
          ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
          ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped ) && 
          ( cnt_val >=0 && cnt_val < 0xFF ))
     {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         for( i = 1 ; i < host_num ;i++)
         {
             pacers_per_host += soc_info.host_info[i].max_ip_ints_mapped; 
@@ -1039,12 +1006,12 @@ int avalanche_intd_set_serviced_int_count( unsigned int host_num,
 int avalanche_intd_set_pacer_restart_mode( unsigned int host_num,
                                            unsigned int ip_int_num )
 {
-    int i = 0;
+	int i = 0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped )) 
     {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         if(host_num >0)
         {  
             for( i = 0; i < host_num; i++)
@@ -1058,7 +1025,7 @@ int avalanche_intd_set_pacer_restart_mode( unsigned int host_num,
             pacer_reg_indx = ip_int_num;
         }
        avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr |=
-                                          INTD_PACER_RESTART_MODE_ON;    
+                                          INTD_PACER_RESTART_MODE_ON;  	 
     }
     else
    {
@@ -1071,12 +1038,12 @@ int avalanche_intd_set_pacer_restart_mode( unsigned int host_num,
 int avalanche_intd_clear_pacer_restart_mode( unsigned int host_num,
                                              unsigned int ip_int_num )
 {
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped )) 
     {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         if(host_num >0)
         {  
             for( i = 0; i < host_num; i++)
@@ -1090,7 +1057,7 @@ int avalanche_intd_clear_pacer_restart_mode( unsigned int host_num,
             pacer_reg_indx = ip_int_num;
         }
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr  &=
-                                         INTD_PACER_RESTART_MODE_OFF;    
+                                         INTD_PACER_RESTART_MODE_OFF;  	 
     }
     else
    {
@@ -1108,13 +1075,13 @@ int avalanche_intd_set_pacer_max( unsigned int host_num,
                                   unsigned int ip_int_num, 
                                   unsigned int max_value )
 { 
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
          ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
          ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped ) && 
          ( max_value > 0 && max_value <= INTD_PACER_FREQ_MAX_VAL))
     {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         if(host_num >0)
         {  
             for( i = 0 ; i < host_num ;i++)
@@ -1127,7 +1094,7 @@ int avalanche_intd_set_pacer_max( unsigned int host_num,
         {
             pacer_reg_indx = ip_int_num;
         }
-        /* cleanup bits */
+		/* cleanup bits */
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr &= ~0xFFFF;
 
         avalanche_hw0_idregs[ pacer_reg_indx ].idpacer->idpparamr |= max_value;
@@ -1143,12 +1110,12 @@ int avalanche_intd_set_pacer_max( unsigned int host_num,
 int avalanche_intd_get_pacer_max( unsigned int host_num,
                                   unsigned int ip_int_num )
 {   
-    int i=0;
+	int i=0;
     if( ( host_num >= 0 && host_num < soc_info.max_num_hosts ) &&
         ( ip_int_num >= 0 && ip_int_num < INTD_MAX_PACER_REGS ) &&
         ( ip_int_num <= soc_info.host_info[i].max_ip_ints_mapped )) 
    {
-        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;  
+        unsigned int pacers_per_host = 0,i,pacer_reg_indx = 0;	
         if(host_num > 0)
         {
             for( i = 1 ; i < host_num ;i++)

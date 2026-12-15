@@ -6,7 +6,7 @@
  *
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2013-2014 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2013 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -37,11 +37,11 @@
 #include <linux/interrupt.h>
 #include <linux/string.h>
 #include <linux/spinlock.h>
-#include <linux/proc_fs_macros.h>
+#include <linux/proc_fs.h>
 #include <puma6.h>
 #include <sram_api.h>
 #include <docsis_ip_boot_params.h>
-#include <aep.h>
+#include <puma6_aep.h>
 
 /******************************************************/
 /** Local defines                                     */
@@ -106,7 +106,6 @@
 /* Read and Write resgister macros */
 #define reg_write_32(addr, data) (( *(volatile unsigned int *) (addr) ) = (data))
 #define reg_read_32(addr)        ( *(volatile unsigned int *) (addr) )
-
 /******************************************************/
 /** Local type definitions                            */
 /******************************************************/
@@ -147,7 +146,8 @@ static int aep_wait_for_complete(unsigned int cmd_id, unsigned int timeout_in_se
 static irqreturn_t aep_ipc_isr(int irq, void *dev_id);
 static void aep_workq_func(struct work_struct *work);
 static int get_fw_version(char *fw_ver_soc, char *fw_ver_stepping, char *fw_ver_major ,char *fw_ver_minor);
-static int aep_proc_dump_fw_version (struct seq_file *m, void *v);
+static int proc_snprintf(char **page, int *page_size, int file_offset, int *curr_offset, const char *format, ...);
+static int aep_proc_dump_fw_version (char *page, char **start, off_t off, int count, int *eof, void *data_unused);
 static void dump_regs(void);
 
 /******************************************************/
@@ -697,7 +697,7 @@ static int aep_wait_for_complete(unsigned int cmd_id, unsigned int timeout_in_se
     unsigned int mask = (AEP_IPC_STATUS_READY_MASK | AEP_IPC_STATUS_DONE_MASK); 
     unsigned int timeout = 0;
     unsigned int cmd_id_read;
-    
+
     mask = cpu_to_le32(mask); // convert mask to Little Endian
     
     /* wait for ARM to be 'not ready' and 'not done', indicate that a new command is waiting to be read in the doorbell */
@@ -712,8 +712,8 @@ static int aep_wait_for_complete(unsigned int cmd_id, unsigned int timeout_in_se
             {
                 printk(KERN_EMERG "AEP: Fatal Error - aep_wait_for_complete() failed on timeout, NP 'Ready' and 'Done' never assert (set to zero)\n");
                 g_aep_active = 0;
-                return -1;
-            }
+            return -1;
+        }
             else
             {
                 printk(KERN_ERR "AEP: Error - aep_wait_for_complete() timeout counter %d (seconds)\n",timeout_in_seconds);
@@ -747,10 +747,9 @@ static int aep_wait_for_complete(unsigned int cmd_id, unsigned int timeout_in_se
         return -1;
     }
 
-
+   
     return 0;
 }
-
 
 
 
@@ -905,14 +904,69 @@ static int get_fw_version(char *fw_ver_soc, char *fw_ver_stepping, char *fw_ver_
     return 0;
 }
 
-static int aep_proc_status (struct seq_file *m, void *v)
+
+static int proc_snprintf(char **page, int *page_size, int file_offset, int *curr_offset, const char *format, ...)
 {
-    seq_printf(m, "%s\n", ((g_aep_active!=0)?"active":"not active"));
-    return 0;
+    va_list args;
+    int ret;
+    char buff[500];
+
+    va_start(args, format);
+    ret = vsnprintf (buff, 500, format, args);
+    va_end(args);
+
+    *curr_offset += ret;
+
+    if (*curr_offset <= file_offset) 
+    {
+        /* Do nothing */
+        return 0;
+    }
+
+    if (ret > *page_size) 
+    {
+        /* Dump */
+        return -1;
+    }
+
+    memcpy(*page,buff,ret);
+    *page += ret;
+    *page_size -= ret;
+
+    return ret;
 }
 
-static int aep_proc_dump_fw_version (struct seq_file *m, void *v)
+static int aep_proc_status (char *page, char **start, off_t off, int count, int *eof, void *data_unused)
 {
+    int page_size = count;
+    char *page_off = page;
+    int len = 0;
+    int ret = 0;
+    int curr_offset = 0;
+
+    if ((len = proc_snprintf(&page_off, &page_size,off,&curr_offset, "%s\n",((g_aep_active!=0)?"active":"not active"))) == -1)
+        goto dump;
+    ret += len;
+
+
+dump:
+    /* Set next begin of page */
+    *start = page;
+    *eof = 1;  
+
+    /* return number of bytes writen */
+    return ret;
+
+}
+
+static int aep_proc_dump_fw_version (char *page, char **start, off_t off, int count, int *eof, void *data_unused)
+{
+    int page_size = count;
+    char *page_off = page;
+    int len = 0;
+    int ret = 0;
+    int curr_offset = 0;
+
     char fw_ver_minor     = 0;
     char fw_ver_major     = 0;
     char fw_ver_stepping  = 0;
@@ -921,30 +975,58 @@ static int aep_proc_dump_fw_version (struct seq_file *m, void *v)
     /* Send IPC mesage - get FW version */
     get_fw_version(&fw_ver_soc,&fw_ver_stepping,&fw_ver_major,&fw_ver_minor);
 
-    seq_printf(m, "AEP FW version = %d.%d.%d.%d\n",fw_ver_soc,fw_ver_stepping,fw_ver_major,fw_ver_minor);
-    return 0;
+    if ((len = proc_snprintf(&page_off, &page_size,off,&curr_offset, "AEP FW version = %d.%d.%d.%d\n",fw_ver_soc,fw_ver_stepping,fw_ver_major,fw_ver_minor)) == -1)
+        goto dump;
+    ret += len;
+
+
+dump:
+    /* Set next begin of page */
+    *start = page;
+    *eof = 1;  
+
+    /* return number of bytes writen */
+    return ret;
+
 }
 /* off    - offset in file */
 /* count  - page size */
-static int aep_proc_dump (struct seq_file *m, void *v)
+static int aep_proc_dump (char *page, char **start, off_t off, int count, int *eof, void *data_unused)
 {
+    int len = 0;
+    int ret = 0;
+    int curr_offset = 0;
+    int i=0;
+
+    int page_size = count;
+    char *page_off = page;
+
     char dots[AEP_MAX_REG_DESCRIPTOR] = ".................................................\0";   /* 50 dots */
     char dot = '.';
     char null_terminator = '\0';
-    int  i, dots_len = 0;
+    int  dots_len = 0;
 
-    seq_printf(m, "AEP regs:\n");
+    if ((len = proc_snprintf(&page_off, &page_size,off,&curr_offset, "AEP regs:\n")) == -1)
+        goto dump;
+    ret += len;
 
     for (i=0;i<AEP_REGS_ARRAY_SIZE;i++) 
     {
         dots_len = AEP_MAX_REG_DESCRIPTOR - strlen(g_aep_regs[i].name);
         dots[dots_len] = null_terminator;
-        seq_printf(m, "  %s %s 0x%08X\n",g_aep_regs[i].name,dots,le32_to_cpu(reg_read_32(g_aep_regs[i].offset)));
+        if ((len = proc_snprintf(&page_off, &page_size,off,&curr_offset,"  %s %s 0x%08X\n",g_aep_regs[i].name,dots,le32_to_cpu(reg_read_32(g_aep_regs[i].offset)))) == -1)
+            goto dump;
+        ret += len;
         dots[dots_len] = dot;
     }
 
+dump:
+    /* Set next begin of page */
+    *start = page;
+    *eof = 1;  
+
     /* return number of bytes writen */
-    return 0;
+    return ret;
 }
 
 #if 1
@@ -968,11 +1050,6 @@ static void dump_regs(void)
     return;
 }
 #endif
-
-DECLARE_PROCFS_READ_ENTRY(aep, aep_proc_dump)
-DECLARE_PROCFS_READ_ENTRY(aep_fw_version, aep_proc_dump_fw_version)
-DECLARE_PROCFS_READ_ENTRY(aep_status, aep_proc_status)
-
 /**************************************************************************/
 /*! \fn static int __init aep_init(void)
  **************************************************************************
@@ -1000,7 +1077,9 @@ static int __init aep_init(void)
         g_aep_active = 0;
         printk(KERN_INFO "AEP: Disabled.\n");
         return 0;
-    } 
+    }
+
+    
 
     /* Create work queue for interrupt handler*/
     g_work_queue = create_workqueue("AEP_Workqueue");
@@ -1037,19 +1116,19 @@ static int __init aep_init(void)
             return -1;
         }
 
-        if (NULL == (proc_create( "dump" , 0, dir, &aep_proc_fops)))
+        if (NULL == (create_proc_read_entry( "dump" , 0, dir, aep_proc_dump, NULL )))
         {
             printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
             return -1;
         }
 
-        if (NULL == (proc_create( "fw_version" , 0, dir, &aep_fw_version_proc_fops)))
+        if (NULL == (create_proc_read_entry( "fw_version" , 0, dir, aep_proc_dump_fw_version, NULL )))
         {
           printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
           return -1;
         }
 
-        if (NULL == (proc_create( "status" , 0, dir, &aep_status_proc_fops)))
+        if (NULL == (create_proc_read_entry( "status" , 0, dir, aep_proc_status, NULL )))
         {
           printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
           return -1;

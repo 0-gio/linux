@@ -28,10 +28,6 @@
  * Nov-2007     -   mansoor.ahamed@ti.com       : Multi manufacturer support
  * Apr-2008     -   mansoor.ahamed@ti.com       : Cleanup for multi flash probe
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/device.h>
@@ -46,13 +42,13 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/avm_led_event.h>
 #include <asm/signal.h>
 #include <mach/semaphore.h>
-
-#include "../mtdcore.h"
+#include <linux/printk.h>
 
 #if defined (CONFIG_HW_MUTEXES)
-#include <asm-arm/arch-avalanche/generic/hw_mutex_ctrl.h>
+#include <arch-avalanche/puma6/hw_mutex_ctrl.h>
 #endif
 
 extern int
@@ -61,8 +57,9 @@ kill_proc(pid_t pid, int sig, int priv);
 /********************** Debug helpers ******************/
 #define __MODULE__ "sfl"
 
+/*--- #define CONFIG_SPI_DEBUG ---*/
 #if defined(CONFIG_SPI_DEBUG)
-#define DEBUG_SFL(fmt,arg...)  printk(KERN_DEBUG "%s:%s():line %d : " fmt , __MODULE__, __FUNCTION__, __LINE__, ##arg);
+#define DEBUG_SFL(fmt,arg...)  printk(KERN_EMERG "%s:%s():line %d : " fmt , __MODULE__, __FUNCTION__, __LINE__, ##arg);
 #else
 #define DEBUG_SFL(fmt,arg...) \
 	do { } while (0)
@@ -101,8 +98,15 @@ kill_proc(pid_t pid, int sig, int priv);
 #define SR_BP3                          0x20    /* Block protect 2 */
 #define SR_SRWD                         0x80    /* SR write Disable */
 
+#ifdef CONFIG_MTD_PARTITIONS
+#define mtd_has_partitions()            (1)
+#else
+#define mtd_has_partitions()            (0)
+#endif
+
 struct sfl {
     unsigned char       command[6];
+    unsigned int        partitioned;
     struct spi_device   *spi;
     struct semaphore    lock;
     struct mtd_info     mtd;
@@ -255,6 +259,7 @@ typedef struct
 #define N25Q128_SECT_SIZE       (64*1024)
 #define S25VF064_SECT_SIZE      (4*1024)
 #define N25Q256_SECT_SIZE       (64*1024)
+#define N25Q016A_SECT_SIZE      (4*1024)  // AVM/TKL: Micron N25Q016A
 
 /* sectors per block */
 #define S25FLXXXX_SECT_PER_BLOCK    (1)
@@ -294,10 +299,12 @@ typedef struct
 #define MX25L3205_ID            (0x2016)
 #define MX25L6405_ID            (0x2017)
 #define MX25L12805_ID           (0x2018)
+#define MX25L25635_ID           (0x2019) // AVM/TKL: Macronix MX25L25635
 #define W25Q64BV_ID             (0x4017)
 #define W25Q128BV_ID            (0x4018)
 #define N25Q128_ID              (0xBA18)
 #define N25Q256_ID              (0xBA19)
+#define N25Q016A_ID             (0xBB15) // AVM/TKL: Micron N25Q016A
 #define S25VF064_ID             (0x254B)
 
 /* sector numbers in different flashes */
@@ -315,10 +322,12 @@ typedef struct
 #define N_MX25L3205_SECTORS     (1024)
 #define N_MX25L6405_SECTORS     (2048)
 #define N_MX25L12805_SECTORS    (4096)
+#define N_MX25L25635_SECTORS    (8192) // AVM/TKL: Macronix MX25L25635 
 #define N_W25Q64BV_SECTORS      (2048)
 #define N_W25Q128BV_SECTORS     (4096)
 #define N_N25Q128_SECTORS       ( 256)
 #define N_N25Q256_SECTORS       ( 512)
+#define N_N25Q016A_SECTORS      ( 512) // AVM/TKL: Micron N25Q016A
 #define N_S25VF064_SECTORS      (2048)
 
 /* protection ratio start */
@@ -336,6 +345,7 @@ typedef struct
 #define W25QXXXBV_PROT_RATIO            (0xFFFFFFFF)
 #define N25Q128_PROT_RATIO              (0xFFFFFFFF)
 #define N25Q256_PROT_RATIO              (0xFFFFFFFF)
+#define N25Q016A_PROT_RATIO             (0xFFFFFFFF)
 #define S25VF064_PROT_RATIO             (0xFFFFFFFF)
 
 /* different flashes region info */
@@ -401,6 +411,19 @@ static struct mtd_erase_region_info s25vf064_regions =
 #else /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
 static struct mtd_erase_region_info n25q256_regions =
     {0, N25Q256_SECT_SIZE, N_N25Q256_SECTORS};
+
+// AVM/TKL: Macronix MX25L160x
+static struct mtd_erase_region_info mx25l1605_regions =
+    {0, MX25LXXXX_SECT_SIZE, N_MX25L1605_SECTORS};
+
+// AVM/TKL: Macronix MX25L25635 
+static struct mtd_erase_region_info mx25l25635_regions =
+    {0, MX25LXXXX_SECT_SIZE, N_MX25L25635_SECTORS};
+
+// AVM/TKL: Micron N25Q016A
+static struct mtd_erase_region_info n25q016a_regions =
+    {0, N25Q016A_SECT_SIZE, N_N25Q016A_SECTORS};
+
 #endif /* CONFIG_MACH_PUMA5*/
 
 
@@ -416,6 +439,7 @@ static int s25fl256s_probe(struct spi_device *spi, int index);
 static int n25qxxxx_probe(struct spi_device *spi, int index);
 #else /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
 static int n25qxxxx_probe(struct spi_device   *spi, int index);
+static int mx25lxxxx_probe(struct spi_device *spi, int index);
 #endif /* CONFIG_MACH_PUMA5 */
 
 /* empty fields will be filled by probe func */
@@ -496,6 +520,21 @@ static struct sfl_flash_info sfl_data [] = {
     { "n25q256", n25qxxxx_probe, N25Q256_ID, N25Q256_SECT_SIZE,
             N_N25Q256_SECTORS, N25QXXXXX_PAGE_SIZE, 0x3C, 1,
             N25Q256_PROT_RATIO, &n25q256_regions, &n25qxxxx_cmd_table, N25QXXXXX_SECT_PER_BLOCK },
+
+    // AVM/TKL: Macronix MX25L160x
+    { "mx25l1605", mx25lxxxx_probe, MX25L1605_ID, MX25LXXXX_SECT_SIZE,
+            N_MX25L1605_SECTORS, MX25LXXXX_PAGE_SIZE, 0x3C, 1,
+            MX25LXXXX_PROT_RATIO, &mx25l1605_regions, &mx25lxxxx_cmd_table, MX25LXXXX_SECT_PER_BLOCK },
+
+    // AVM/TKL: Macronix MX25L25635 
+    { "mx25l25635", mx25lxxxx_probe, MX25L25635_ID, MX25LXXXX_SECT_SIZE,
+            N_MX25L25635_SECTORS, MX25LXXXX_PAGE_SIZE, 0x3C, 1,
+            MX25LXXXX_PROT_RATIO, &mx25l25635_regions, &mx25lxxxx_cmd_table, MX25LXXXX_SECT_PER_BLOCK },
+
+    // AVM/TKL: Micron N25Q016A
+    { "n25q016a", n25qxxxx_probe, N25Q016A_ID, N25Q016A_SECT_SIZE,
+            N_N25Q016A_SECTORS, N25QXXXXX_PAGE_SIZE, 0x3C, 1,
+            N25Q016A_PROT_RATIO, &n25q016a_regions, &n25qxxxx_cmd_table, N25QXXXXX_SECT_PER_BLOCK },
 #endif
 };
 
@@ -959,7 +998,7 @@ static int sfl_erase_slice(struct mtd_info *mtd, struct erase_info *instr)
 
     down(&flash->lock);
 
-    DEBUG_SFL( "Erasing address 0x%x, length 0x%x\n",  instr->addr, instr->len );
+    DEBUG_SFL( "Erasing address 0x%llx, length 0x%llx\n",  instr->addr, instr->len );
 
     instr->state =  MTD_ERASING;
     addr = instr->addr;
@@ -1091,30 +1130,26 @@ static int sfl_erase_slice(struct mtd_info *mtd, struct erase_info *instr)
             PRINTK("Error: flash test bank ret %d\n", fl_tst_res);
 #endif
 
-        if (sfl_addr_mode  == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-        {
+        if (sfl_addr_mode  == AVALANCHE_SPI_3_BYTE_ADDR_MODE)        {
             /* Set up command buffer. */
             flash->command[0] = block_erase ? OPCODE_BLOCK_ERASE(flash->index) : OPCODE_SECTOR_ERASE(flash->index);
-            flash->command[1] = addr >> 16;
-            flash->command[2] = addr >> 8;
-            flash->command[3] = addr;
+            flash->command[1] = (addr >> 16) & 0xff;
+            flash->command[2] = (addr >> 8) & 0xff;
+            flash->command[3] = addr & 0xff;
             cmd_len = SFL_CMD_FRAME_SIZE_4;
-        }
-        else
-        {
+        } else {
             /* Set up command buffer. */
             flash->command[0] = block_erase ? OPCODE_BLOCK_ERASE(flash->index) : OPCODE_SECTOR_ERASE(flash->index);
-            flash->command[1] = addr >> 24;
-            flash->command[2] = addr >> 16;
-            flash->command[3] = addr >> 8;
-            flash->command[4] = addr;
+            flash->command[1] = (addr >> 24) & 0xff;
+            flash->command[2] = (addr >> 16) & 0xff;
+            flash->command[3] = (addr >> 8) & 0xff;
+            flash->command[4] = addr & 0xff;
             cmd_len = SFL_CMD_FRAME_SIZE_5;
         }
 
         /* Send write enable, then erase commands. */
         write_enable(flash);
-        if(wait_till_ready(flash) )
-        {
+        if(wait_till_ready(flash) ) {
             PRINTK("wait_till_ready failed\n");
             instr->state = MTD_ERASE_FAILED;
             ret = -EBUSY;
@@ -1179,6 +1214,7 @@ static int sfl_erase(struct mtd_info *mtd, struct erase_info *instr)
     int len, size;
     unsigned int addr;
     int ret = 0;
+    static int led_val = 0;
 
     DEBUG_SFL( "Erasing address 0x%x, length 0x%x\n",  (unsigned int)instr->addr, (unsigned int)instr->len );
 
@@ -1253,21 +1289,21 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
     struct sfl_sfi_transfer_hdr_t sfi_hdr;
     unsigned int page_offset, page_size,i;
     unsigned short index = 0;
-    unsigned char old_mode,temp, read_cmd;
+	unsigned char old_mode, read_cmd;
+    unsigned char temp __attribute__((__unused__));
     int ret = 0;
 #ifdef MONOLITHIC_32MB_FLASH
     int fl_tst_res = 0; 
     size_t fl_retlen = 0;
 #endif
-    DEBUG_SFL("Read from 0x%08x, len %zd\n",(u32)from,len);
 
-    if( !len )
-    {
+    DEBUG_SFL("%s %s 0x%08x, len %zd\n ", __FUNCTION__, mtd->name, (unsigned int)from, len);
+
+    if( !len ){
         PRINTK("Invalid length\n");
         return 0;
     }
-    if( ((from + len ) > flash->mtd.size) || (retlen == NULL))
-    {
+    if( ((from + len ) > flash->mtd.size) || (retlen == NULL)){
         PRINTK("Argument exceeds partitions size \n");
         return -EINVAL;
     }
@@ -1281,7 +1317,8 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
     /* if we are working in SFI mode then do the whole read and return immediately */
     if(likely(sfl_sfi_mode))
     {
-        DEBUG_SFL("Initializing sfi_hdr index = %d \n",index);
+        DEBUG_SFL(" In function %s initializing sfi_hdr index = %d \n",
+                __FUNCTION__,index);
 
         sfi_hdr.len     = len;
         sfi_hdr.rx_buff = buf;
@@ -1294,22 +1331,19 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
 
         spi_message_add_tail(&t[index], &m);
 
-        /* Switch mode to SFI */
-        SFI_SET_MODE(flash->spi,AVALANCHE_SFI_MODE,old_mode);
-
 #if defined (CONFIG_HW_MUTEXES)
         /* Lock the HW Mutex */
         if (hw_mutex_lock_interruptible(HW_MUTEX_NOR_SPI) != 0)
         {
             PRINTK("Flash Read failed - Can't lock HW mutex \n");
 
-            /* Switch back to old mode*/
-            SFI_SET_MODE(flash->spi,old_mode,temp);
             *retlen = 0;
             ret = -EIO;
             goto read_err;
         }
 #endif
+        /* Switch mode to SFI */
+        SFI_SET_MODE(flash->spi,AVALANCHE_SFI_MODE,old_mode);
 #ifdef MONOLITHIC_32MB_FLASH
         fl_tst_res = test_flash_bank(flash, from, len, &fl_retlen);
         if (fl_tst_res == EMM_HIGH)
@@ -1347,7 +1381,7 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
                 /*Switch flash to high area*/
                 ext_mem_mode[flash->spi->chip_select] = EMM_HIGH; 
                 ret = switch_flash_bank(flash, EMM_HIGH_ADDRESS);
- 
+
                 fl_tst_res = EMM_HIGH;
                 /*Get data from high area*/
                 spi_sync(flash->spi, &m);
@@ -1363,14 +1397,13 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
         spi_sync(flash->spi, &m);
 #endif
 
+        /* Switch back to old mode*/
+        SFI_SET_MODE(flash->spi,old_mode,temp);
 
 #if defined (CONFIG_HW_MUTEXES)
         /* Un-lock the HW Mutex */
         hw_mutex_unlock(HW_MUTEX_NOR_SPI);
 #endif
-        /* Switch back to old mode*/
-        SFI_SET_MODE(flash->spi,old_mode,temp);
-
         *retlen = sfi_hdr.len;
 
         /* Semaphore */
@@ -1387,12 +1420,9 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
 
         t[index].tx_buf = flash->command;
         /* only fast read needs dummy byte address */
-        if(sfl_fast_read == SFL_NORMAL_READ)
-        {
+        if(sfl_fast_read == SFL_NORMAL_READ){
             t[index].len = SFL_CMD_FRAME_SIZE_4;
-        }
-        else
-        {
+        }else {
             /* In Fast/Dual fast read mode ADDRESS + DUMMY BYTE */
             t[index].len = (SFL_CMD_FRAME_SIZE_4 + 1);
         }
@@ -1402,7 +1432,7 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
             t[index].len++;
         }
 
-        DEBUG_SFL("length of command is %d\n",t[index].len);
+        /*--- DEBUG_SFL("length of command is %d\n",t[index].len); ---*/
         spi_message_add_tail(&t[index], &m);
         index++;
         t[index].rx_buf = buf;
@@ -1413,29 +1443,22 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
         /* sfl read in core spi mode */
         if(sfl_fast_read == SFL_NORMAL_READ)
         {
-            DEBUG_SFL("initializing the NORMAL READ CMD \n");
+        /*--- 	DEBUG_SFL("initializing the NORMAL READ CMD \n"); ---*/
             read_cmd = OPCODE_READ(flash->index);
-        }
-        else if(sfl_fast_read == SFL_FAST_READ)
-        {
+        }else if(sfl_fast_read == SFL_FAST_READ) {
             DEBUG_SFL("initializing the FAST READ CMD \n");
             read_cmd = OPCODE_FAST_READ(flash->index);
-        }
-        else
-        {
+        }else {
             DEBUG_SFL("initializing the DUAL FAST READ CMD \n");
             read_cmd = OPCODE_DUAL_FAST_READ(flash->index);
         }
-        if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-        {
+        if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE) {
             flash->command[0] = read_cmd;
             flash->command[1] = from >> 16;
             flash->command[2] = from >> 8;
             flash->command[3] = from;
             flash->command[4] = DUMMY_ADDRESS;
-        }
-        else
-        {
+        } else {
             flash->command[0] = read_cmd;
             flash->command[1] = from >> 24;
             flash->command[2] = from >> 16;
@@ -1459,13 +1482,11 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
 #endif
 
         /* do all the bytes fit onto one page? */
-        if (page_offset + len <= SFL_PAGESIZE(flash->index))
-        {
-            DEBUG_SFL("Read with in a page \n");
+        if (page_offset + len <= SFL_PAGESIZE(flash->index)) {
+            /*--- DEBUG_SFL("Read with in a page \n"); ---*/
             t[index].len = len;
             spi_sync(flash->spi, &m);
-            DEBUG_SFL("returned = %d index = %d, cmd size = %d\n",
-                   m.actual_length, index, t[0].len);
+            /*--- DEBUG_SFL("returned = %d index = %d, cmd size = %d\n", m.actual_length, index, t[0].len); ---*/
             *retlen = m.actual_length - t[0].len;
         }
         else
@@ -1487,21 +1508,18 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
                     page_size = SFL_PAGESIZE(flash->index);
                 }
 
-                if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-                {
+                if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE) {
                     flash->command[0] = read_cmd;
-                    flash->command[1] = (from + i) >> 16;
-                    flash->command[2] = (from + i) >> 8;
-                    flash->command[3] = (from + i);
+                    flash->command[1] = ((from + i) >> 16) & 0xff;
+                    flash->command[2] = ((from + i) >> 8) & 0xff;
+                    flash->command[3] = (from + i) & 0xff;
                     flash->command[4] = DUMMY_ADDRESS;
-                }
-                else
-                {
+                } else {
                     flash->command[0] = read_cmd;
-                    flash->command[1] = (from + i) >> 24;
-                    flash->command[2] = (from + i) >> 16;
-                    flash->command[3] = (from + i) >> 8;
-                    flash->command[4] = (from + i);
+                    flash->command[1] = ((from + i) >> 24) & 0xff;
+                    flash->command[2] = ((from + i) >> 16) & 0xff;
+                    flash->command[3] = ((from + i) >> 8) & 0xff;
+                    flash->command[4] = (from + i) & 0xff;
                     flash->command[5] = DUMMY_ADDRESS;
                 }
 
@@ -1518,7 +1536,7 @@ static int sfl_read( struct mtd_info *mtd, loff_t from, size_t len,
             }
         }
 
-        DEBUG_SFL("Actual Length : %d\n", *retlen);
+        /*--- DEBUG_SFL("Actual Length : %d\n", *retlen); ---*/
 #if defined (CONFIG_HW_MUTEXES)
         /* Un-lock the HW Mutex */
         hw_mutex_unlock(HW_MUTEX_NOR_SPI);
@@ -1537,7 +1555,7 @@ read_err:
 static int sfl_write_page( struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const u_char *buf)
 {
     struct sfl *flash = mtd_to_sfl(mtd);
-    unsigned int page_offset;
+    unsigned int page_offset, page_size;
     struct spi_transfer t[2];
     struct spi_message m;
     unsigned char status = 0;
@@ -1547,8 +1565,7 @@ static int sfl_write_page( struct mtd_info *mtd, loff_t to, size_t len, size_t *
     DEBUG_SFL("Writing page to 0x%08x, len %zd\n",(unsigned int)to, len);
 
     /* initialize return value */
-    if( retlen )
-    {
+    if( retlen ){
         *retlen = 0;
     }
 
@@ -1620,22 +1637,19 @@ static int sfl_write_page( struct mtd_info *mtd, loff_t to, size_t len, size_t *
             return -EROFS;
         }
     }
-    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE) {
         /* Set up the opcode in the write buffer. */
         flash->command[0] = OPCODE_PAGE_PROGRAM(flash->index);
-        flash->command[1] = to >> 16;
-        flash->command[2] = to >> 8;
-        flash->command[3] = to;
-    }
-    else
-    {
+        flash->command[1] = (to >> 16) & 0xff;
+        flash->command[2] = (to >> 8) & 0xff;
+        flash->command[3] = to & 0xff;
+    } else {
         /* Set up the opcode in the write buffer. */
         flash->command[0] = OPCODE_PAGE_PROGRAM(flash->index);
-        flash->command[1] = to >> 24;
-        flash->command[2] = to >> 16;
-        flash->command[3] = to >> 8;
-        flash->command[4] = to;
+        flash->command[1] = (to >> 24) & 0xff;
+        flash->command[2] = (to >> 16) & 0xff;
+        flash->command[3] = (to >> 8) & 0xff;
+        flash->command[4] = to & 0xff;
     }
 
     /* Initialize messages structures */
@@ -1644,12 +1658,9 @@ static int sfl_write_page( struct mtd_info *mtd, loff_t to, size_t len, size_t *
 
     /* Set first message (Command)*/
     t[0].tx_buf = flash->command;
-    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE) {
         t[0].len = SFL_CMD_FRAME_SIZE_5;
-    }
-    else
-    {
+    } else {
         t[0].len = SFL_CMD_FRAME_SIZE_4;
     }
     spi_message_add_tail(&t[0], &m);
@@ -1661,14 +1672,12 @@ static int sfl_write_page( struct mtd_info *mtd, loff_t to, size_t len, size_t *
 
 
     write_enable(flash);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         return -EBUSY;
     }
 
     spi_sync(flash->spi, &m);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         return -EBUSY;
     }
 
@@ -1687,6 +1696,7 @@ static int sfl_write( struct mtd_info *mtd, loff_t to, size_t len,
     struct sfl *flash = mtd_to_sfl(mtd);
     unsigned int page_offset;
     unsigned char old_mode;
+    unsigned char temp __attribute__((__unused__));
     int ret = 0;
     size_t retlen_page;
     size_t len_page;
@@ -1801,6 +1811,9 @@ static int sfl_write( struct mtd_info *mtd, loff_t to, size_t len,
 
     *retlen = bytes_written;
 
+    if(sfl_sfi_mode)
+        SFI_SET_MODE(flash->spi, old_mode, temp);
+
 write_err:
 #if defined (CONFIG_HW_MUTEXES)
     /* Un-lock the HW Mutex */
@@ -1833,8 +1846,7 @@ static int sfl_unlockall(struct mtd_info *mtd)
     }
 #endif
 
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto unlockall_err;
     }
@@ -1843,8 +1855,7 @@ static int sfl_unlockall(struct mtd_info *mtd)
     status = UNLOCK_ALL_SECTORS;
 
     write_enable(flash);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto unlockall_err;
     }
@@ -1855,13 +1866,12 @@ static int sfl_unlockall(struct mtd_info *mtd)
         DEBUG_SFL("Whole flash unlocked\n");
     }
 
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto unlockall_err;
     }
 
-    DEBUG_SFL(" 1 Status reg = 0x%x", read_status_reg(flash,&ret));
+    DEBUG_SFL(" 1 Status reg = 0x%x", read_status_reg(flash,&status));
 
 unlockall_err:
 #if defined (CONFIG_HW_MUTEXES)
@@ -1893,8 +1903,7 @@ static  int sfl_lock (struct mtd_info *mtd, loff_t ofs, uint64_t len)
         return -EINVAL;
     }
     down(&flash->lock);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         PRINTK("wait_till_ready failed\n");
         up(&lock);
         return -EBUSY;
@@ -1908,8 +1917,7 @@ static  int sfl_lock (struct mtd_info *mtd, loff_t ofs, uint64_t len)
     if ( status <= (unsigned char) LOCK_ALL_SECTORS(flash->index) )
     {
         write_enable(flash);
-        if(wait_till_ready(flash) )
-        {
+        if(wait_till_ready(flash) ) {
             PRINTK("wait_till_ready failed\n");
             up(&lock);
             return -EBUSY;
@@ -1951,8 +1959,7 @@ static int sfl_unlock (struct mtd_info *mtd, loff_t ofs, uint64_t len)
         return -EINVAL;
     }
     down(&flash->lock);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         PRINTK("wait_till_ready failed\n");
         up(&lock);
         return -EBUSY;
@@ -1982,8 +1989,7 @@ static int sfl_unlock (struct mtd_info *mtd, loff_t ofs, uint64_t len)
     if ( status <= (unsigned char) LOCK_ALL_SECTORS(flash->index) )
     {
         write_enable(flash);
-        if(wait_till_ready(flash) )
-        {
+        if(wait_till_ready(flash) ) {
             PRINTK("wait_till_ready failed\n");
             up(&lock);
             return -EBUSY;
@@ -2017,67 +2023,57 @@ static int sfl_suspend (struct mtd_info *mtd)
     /* operating in Core SPI Mode CMD length needed is 4 bytes no
      *  dummy byte required
      */
-    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE) {
         t[0].len = SFL_CMD_FRAME_SIZE_5;
-    }
-    else
-    {
+    } else {
         t[0].len = SFL_CMD_FRAME_SIZE_4;
     }
     spi_message_add_tail(&t[0], &m);
 
-     ENTER();
+    ENTER();
 
     /* Semaphore */
     down(&flash->lock);
 
 #if defined (CONFIG_HW_MUTEXES)
     /* Lock the HW Mutex */
-    if (hw_mutex_lock_interruptible(HW_MUTEX_NOR_SPI) != 0)
-    {
+    if (hw_mutex_lock_interruptible(HW_MUTEX_NOR_SPI) != 0) {
         PRINTK("Flash Suspend failed - Can't lock HW mutex\n");
         ret = -EIO;
         goto suspend_hwmutex_err;
     }
 #endif
 
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto suspend_err;
     }
 
     write_enable(flash);
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto suspend_err;
     }
 
-    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE) {
         /* Set up the opcode in the write buffer. */
         flash->command[0] = OPCODE_DEEP_POWER_DOWN(flash->index);
-        flash->command[1] = DUMMY_ADDRESS >> 16;
-        flash->command[2] = DUMMY_ADDRESS >> 8;
-        flash->command[3] = DUMMY_ADDRESS;
-    }
-    else
-    {
+        flash->command[1] = (DUMMY_ADDRESS >> 16) & 0xff;
+        flash->command[2] = (DUMMY_ADDRESS >> 8) & 0xff;
+        flash->command[3] = DUMMY_ADDRESS & 0xff;
+    } else {
         /* Set up the opcode in the write buffer. */
         flash->command[0] = OPCODE_DEEP_POWER_DOWN(flash->index);
-        flash->command[1] = DUMMY_ADDRESS >> 24;
-        flash->command[2] = DUMMY_ADDRESS >> 16;
-        flash->command[3] = DUMMY_ADDRESS >> 8;
-        flash->command[4] = DUMMY_ADDRESS;
+        flash->command[1] = (DUMMY_ADDRESS >> 24) & 0xff;
+        flash->command[2] = (DUMMY_ADDRESS >> 16) & 0xff;
+        flash->command[3] = (DUMMY_ADDRESS >> 8) & 0xff;
+        flash->command[4] = DUMMY_ADDRESS & 0xff;
     }
 
     DEBUG_SFL("Going to Deep Sleep ..............Bye\n");
     spi_sync(flash->spi, &m);
 
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         ret = -EBUSY;
         goto suspend_err;
     }
@@ -2109,17 +2105,14 @@ static void sfl_resume (struct mtd_info *mtd)
     /* operating in Core SPI Mode CMD length needed is 4 bytes no
      *  dummy byte required
      */
-    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_4_BYTE_ADDR_MODE) {
         t[0].len = SFL_CMD_FRAME_SIZE_5;
-    }
-    else
-    {
+    } else {
         t[0].len = SFL_CMD_FRAME_SIZE_4;
     }
     spi_message_add_tail(&t[0], &m);
 
-     ENTER();
+    ENTER();
     /* No other command works just wake up First */
     /* Semaphore */
     down(&flash->lock);
@@ -2140,29 +2133,25 @@ static void sfl_resume (struct mtd_info *mtd)
     write_enable(flash);
     /* write enable requires wait till ready */
 
-    if(wait_till_ready(flash) )
-    {
+    if(wait_till_ready(flash) ) {
         goto resume_err;
     }
 
-    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE)
-    {
+    if (sfl_addr_mode == AVALANCHE_SPI_3_BYTE_ADDR_MODE) {
         /* Set up the opcode in the write buffer. */
         flash->command[0] = OPCODE_RELEASE_POWER_DOWN(flash->index);
-        flash->command[1] = DUMMY_ADDRESS >> 16;
-        flash->command[2] = DUMMY_ADDRESS >> 8;
-        flash->command[3] = DUMMY_ADDRESS;
-    }
-    else
-    {
+        flash->command[1] = (DUMMY_ADDRESS >> 16) & 0xff;
+        flash->command[2] = (DUMMY_ADDRESS >> 8) & 0xff;
+        flash->command[3] = (DUMMY_ADDRESS) & 0xff;
+    } else {
         flash->command[0] = OPCODE_RELEASE_POWER_DOWN(flash->index);
-        flash->command[1] = DUMMY_ADDRESS >> 24;
-        flash->command[2] = DUMMY_ADDRESS >> 16;
-        flash->command[3] = DUMMY_ADDRESS >> 8;
-        flash->command[4] = DUMMY_ADDRESS;
+        flash->command[1] = (DUMMY_ADDRESS >> 24) & 0xff;
+        flash->command[2] = (DUMMY_ADDRESS >> 16) & 0xff;
+        flash->command[3] = (DUMMY_ADDRESS >> 8) & 0xff;
+        flash->command[4] = (DUMMY_ADDRESS) & 0xff;
     }
 
-    DEBUG_SFL("waking Up form ........ Deep Sleep Hi :)\n");
+    DEBUG_SFL("waking Up from ........ Deep Sleep Hi :)\n");
     spi_sync(flash->spi, &m);
 
     if(wait_till_ready(flash) )
@@ -2196,8 +2185,7 @@ int sfl_sfi_transfer(struct spi_device *spi, struct spi_transfer *t)
         (struct avalanche_sfi_dev_info_t *)spi->controller_data;
 
     ENTER();
-    if(t->rx_buf != NULL )
-    {
+    if(t->rx_buf != NULL ){
        DEBUG_SFL("t->rx_buf (sfi header) is 0x%x\n",(unsigned)t->rx_buf );
        sfi_hdr = (struct sfl_sfi_transfer_hdr_t*)(t->rx_buf);
     }
@@ -2216,7 +2204,7 @@ int sfl_sfi_transfer(struct spi_device *spi, struct spi_transfer *t)
 
         DEBUG_SFL("Doing RX \n");
 
-        DEBUG_SFL("Copyng the data to rx_bf [d_ptr=0x%0x s_ptr=0x%0x] \n",(unsigned) d_ptr,(unsigned) s_ptr);
+        DEBUG_SFL("Copying the data to rx_bf [d_ptr=0x%0x s_ptr=0x%0x] \n",(unsigned) d_ptr,(unsigned) s_ptr);
 
         /* Check alignment of requested address */
         if((((unsigned)s_ptr) & 0x03) == 0)
@@ -2275,7 +2263,7 @@ int sfl_sfi_transfer(struct spi_device *spi, struct spi_transfer *t)
 
             }
         }
-        DEBUG_SFL("\nlength: %d\n", sfi_hdr->len);
+        DEBUG_SFL("\nlength in %s : %d\n", __FUNCTION__, sfi_hdr->len);
         return (int)(sfi_hdr->len);
     }
 
@@ -2287,10 +2275,8 @@ int sfl_sfi_transfer(struct spi_device *spi, struct spi_transfer *t)
 static void sfl_read_id(struct spi_device *spi, int index, unsigned int id_size, unsigned char* id)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char cmd = OPCODE_READ_DEV_ID(index);
-
-    if(sfl_sfi_mode)
-        SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
 #if defined (CONFIG_HW_MUTEXES)
     /* Lock the HW Mutex */
@@ -2300,8 +2286,12 @@ static void sfl_read_id(struct spi_device *spi, int index, unsigned int id_size,
         return;
     }
 #endif
+    if(sfl_sfi_mode)
+        SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     spi_write_then_read(spi, &cmd, 1, id, id_size);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
 #if defined (CONFIG_HW_MUTEXES)
     /* Un-lock the HW Mutex */
@@ -2311,18 +2301,44 @@ static void sfl_read_id(struct spi_device *spi, int index, unsigned int id_size,
     return;
 }
 
-#if defined (CONFIG_MACH_PUMA5)
-
-/* returns 1 on successful s25f0xxx detection */
-static int s25fl0xxx_probe(struct spi_device   *spi, int index)
+/* returns 1 on successful mx25lxxxx  detection */
+static int mx25lxxxx_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[3];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 3, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
+
+    /* check manufacturer */
+    if(id[0] != VENDOR_MACRONIX_ID)
+        return 0;
+
+    if(id[2] != (sfl_data[index].id & 0xFF))
+        return 0;
+
+    return 1;
+}
+
+#if defined (CONFIG_MACH_PUMA5)
+/* returns 1 on successful s25f0xxx detection */
+static int s25fl0xxx_probe(struct spi_device   *spi, int index)
+{
+    unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
+    unsigned char  id[3];
+
+    if(sfl_sfi_mode)
+        SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
+
+    sfl_read_id(spi, index, 3, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_SPANSION_ID)
@@ -2338,12 +2354,15 @@ static int s25fl0xxx_probe(struct spi_device   *spi, int index)
 static int m25flxxxx_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[3];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 3, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_NUMONYX_ID)
@@ -2358,37 +2377,19 @@ static int m25flxxxx_probe(struct spi_device   *spi, int index)
     return 1;
 }
 
-/* returns 1 on successful mx25lxxxx  detection */
-static int mx25lxxxx_probe(struct spi_device   *spi, int index)
-{
-    unsigned char old_mode = 0;
-    unsigned char  id[3];
-
-    if(sfl_sfi_mode)
-        SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
-
-    sfl_read_id(spi, index, 3, id);
-
-    /* check manufacturer */
-    if(id[0] != VENDOR_MACRONIX_ID)
-        return 0;
-
-    if(id[2] != (sfl_data[index].id & 0xFF))
-        return 0;
-
-    return 1;
-}
-
 /* returns 1 on successful w25qxxxx detection */
 static int w25qxxxx_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[3];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 3, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_WINBOND_ID)
@@ -2404,12 +2405,15 @@ static int w25qxxxx_probe(struct spi_device   *spi, int index)
 static int s25vfxxxx_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[3];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 3, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_SST_ID)
@@ -2425,12 +2429,15 @@ static int s25vfxxxx_probe(struct spi_device   *spi, int index)
 static int s25fl128p_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[5];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 5, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_SPANSION_ID)
@@ -2512,12 +2519,15 @@ static int n25qxxxx_probe(struct spi_device   *spi, int index)
 static int n25qxxxx_probe(struct spi_device   *spi, int index)
 {
     unsigned char old_mode = 0;
+    unsigned char temp __attribute__((__unused__));
     unsigned char  id[5];
 
     if(sfl_sfi_mode)
         SFI_SET_MODE(spi, AVALANCHE_CORE_SPI_MODE, old_mode);
 
     sfl_read_id(spi, index, 5, id);
+
+    SFI_SET_MODE(spi, old_mode, temp);
 
     /* check manufacturer */
     if(id[0] != VENDOR_NUMONYX_ID)
@@ -2534,17 +2544,23 @@ static int n25qxxxx_probe(struct spi_device   *spi, int index)
 
 #endif
 
-static int sfl_probe(struct spi_device *spi)
+#if defined(CONFIG_MACH_PUMA6) && (defined(CONFIG_TFFS_DEV_MTDNOR) || defined(CONFIG_TFFS_DEV_LEGACY))
+#include <linux/tffs.h>
+static struct mtd_info *panic_reinit(struct mtd_info *mtd);
+#endif
+static int __devinit sfl_probe(struct spi_device *spi)
 {
     unsigned int i, index;
     struct sfl  *flash;
     struct flash_platform_data  *data;
-    int flash_found = 0, ret;
+    int s25fl_found = 0;
     struct avalanche_sfi_dev_info_t *sfi = NULL;
     struct avalanche_spi_platform_data *pdata = NULL;
+
     ENTER();
     data = spi->dev.platform_data;
 
+    DEBUG_SFL("{%s}\n", __func__);
 
     for(i = 0; i < ARRAY_SIZE(sfl_data); i++)
     {
@@ -2552,20 +2568,20 @@ static int sfl_probe(struct spi_device *spi)
         {
             if(sfl_data[i].probe(spi,i))
             {
-                printk("Serial Flash [Bus:%1d CS:%1d] : ", spi->master->bus_num, spi->chip_select);
-                printk("%s %dKB, %3d sectors each %3dKB \n",
-                    sfl_data[i].name,
-                    (sfl_data[i].sector_size*sfl_data[i].n_sectors/1024),
-                    sfl_data[i].n_sectors, (sfl_data[i].sector_size/1024));
-                flash_found     = 1;
+//                printk("Serial Flash [Bus:%1d CS:%1d] : ",
+//                    spi->master->bus_num, spi->chip_select);
+//                printk("%s %dKB, %3d sectors each %3dKB \n",
+//                    sfl_data[i].name,
+//                    (sfl_data[i].sector_size*sfl_data[i].n_sectors/1024),
+//                    sfl_data[i].n_sectors, (sfl_data[i].sector_size/1024));
+                s25fl_found     = 1;
                 index           = i;
                 break;
             }
         }
     }
 
-    if(!flash_found)
-    {
+    if(!s25fl_found){
         printk("Serial Flash [Bus:%1d CS:%1d] : ", spi->master->bus_num, spi->chip_select);
         printk("No device found\n");
         return -ENODEV;
@@ -2584,16 +2600,20 @@ static int sfl_probe(struct spi_device *spi)
     flash->mtd.erasesize    = SFL_SECTOR_SIZE(flash->index);
     flash->mtd.numeraseregions = NUM_REGIONS(flash->index);
     flash->mtd.eraseregions = ERASE_REGION(flash->index);
-    flash->mtd._erase        = sfl_erase;
-    flash->mtd._read         = sfl_read;
-    flash->mtd._write        = sfl_write;
-    flash->mtd._lock         = sfl_lock;
-    flash->mtd._unlock       = sfl_unlock;
-    flash->mtd._suspend      = sfl_suspend;
-    flash->mtd._resume       = sfl_resume;
+    flash->mtd.erase        = sfl_erase;
+    flash->mtd.read         = sfl_read;
+    flash->mtd.write        = sfl_write;
+    flash->mtd.lock         = sfl_lock;
+    flash->mtd.unlock       = sfl_unlock;
+    flash->mtd.suspend      = sfl_suspend;
+    flash->mtd.resume       = sfl_resume;
 
+    
+#if defined(CONFIG_MACH_PUMA6) && (defined(CONFIG_TFFS_DEV_MTDNOR) || defined(CONFIG_TFFS_DEV_LEGACY))
+    TFFS3_Register_Panic_CB(&flash->mtd, panic_reinit);
+#endif
 
-    DEBUG_SFL("mtd .name = %s, .size = 0x%.8x (%uM) "
+    DEBUG_SFL("mtd .name = %s, .size = 0x%.8llx (%lluM) "
           ".erasesize = 0x%.8x (%uK) .numeraseregions = %d\n",
           sfl_data[flash->index].name,  flash->mtd.size,
           flash->mtd.size / (1024*1024),flash->mtd.erasesize,
@@ -2621,18 +2641,14 @@ static int sfl_probe(struct spi_device *spi)
             /* Num adddrss byte count starts form zero i,e -1  */
             sfi->num_addr_bytes     = (SFL_NUM_ADDR_BYTES - 1);
             sfi->read_cmd           = OPCODE_READ(flash->index);
-        }
-        else if(sfl_fast_read == SFL_FAST_READ || ( OPCODE_DUAL_FAST_READ(flash->index) == OPCODE_FAST_READ(flash->index) ) )
-        {
+        }else if((sfl_fast_read == SFL_FAST_READ) || ( OPCODE_DUAL_FAST_READ(flash->index) == OPCODE_FAST_READ(flash->index) ) ) {
             /* Fast Read CMD values */
             sfi->dual_read          = SFL_NORMAL_READ;
             sfi->num_dummy_bytes    = FAST_READ_NUM_DUMMY_BYTES;
             /* Num adddrss byte count starts form zero i, e -1 */
             sfi->num_addr_bytes     = (SFL_NUM_ADDR_BYTES -1);
             sfi->read_cmd           = OPCODE_FAST_READ(flash->index);
-        }
-        else
-        {
+        }else{
             /* Dual Fast Read CMD values */
             sfi->dual_read          = 1;
             sfi->num_dummy_bytes    = FAST_READ_NUM_DUMMY_BYTES;
@@ -2658,19 +2674,49 @@ static int sfl_probe(struct spi_device *spi)
     /* partitions should match sector boundaries; and it may be good to
      * use readonly partitions for writeprotected sectors (BP2..BP0).
      */
-    ret = mtd_device_parse_register(&flash->mtd, NULL, 0,
-				    data ? data->parts : NULL,
-				    data ? data->nr_parts : 0);
-    return ret ? (-ENODEV) : sfl_unlockall(&flash->mtd);
+    if( mtd_has_partitions() ) {
+        int  nr_parts = 0;
+        struct mtd_partition    *parts = NULL;
+
+#ifdef CONFIG_MTD_CMDLINE_PARTS
+        static const char *part_probes[] = {"find_squashfs", "cmdlinepart" ,NULL, };
+        nr_parts = parse_mtd_partitions(&flash->mtd, part_probes, &parts, spi->chip_select);
+#endif
+        if( nr_parts <= 0 && data && data->parts ) {
+            parts = data->parts;
+            nr_parts = data->nr_parts;
+        }
+
+        if (nr_parts > 0) {
+            for (i = 0; i < nr_parts; i++){
+                printk("[%s] partitions[%d] = ""{.name = %s, .offset = 0x%.8llx,"
+                      ".size = 0x%.8llx (%lluK) }\n", __func__, i, parts[i].name,
+                      parts[i].offset,parts[i].size,
+                      parts[i].size / 1024);
+            }
+            flash->partitioned = 1;
+            return add_mtd_partitions(&flash->mtd, parts, nr_parts);
+        }
+    }else if( data->nr_parts ){
+        printk("ignoring %d default partitions on %s\n",data->nr_parts,
+                data->name );
+    }
+
+    return (add_mtd_device(&flash->mtd) == 1) ? (-ENODEV) : sfl_unlockall(&flash->mtd);
 }
 
-static int sfl_remove(struct spi_device *spi)
+
+static int __devexit sfl_remove(struct spi_device *spi)
 {
     struct  sfl *flash = dev_get_drvdata(&spi->dev);
     int     status;
     ENTER();
     /* Clean up MTD stuff. */
-    status = mtd_device_unregister(&flash->mtd);
+    if( mtd_has_partitions() && flash->partitioned ) {
+        status = del_mtd_partitions(&flash->mtd);
+    } else {
+        status = del_mtd_device(&flash->mtd);
+    }
 
     if (status == 0) {
         kfree(flash);
@@ -2679,43 +2725,40 @@ static int sfl_remove(struct spi_device *spi)
 }
 
 
-static struct spi_driver sfl_mtd_driver = {
+static struct spi_driver sfl0_mtd_driver = {    /*--- Chipselect CS0 ---*/
     .driver = {
-        .name       = "spansion",
+        .name       = "spansion_cs0",
         .bus        = &spi_bus_type,
         .owner      = THIS_MODULE,
     },
     .probe   = sfl_probe,
-    .remove  = sfl_remove,
+    .remove  = __devexit_p(sfl_remove),
 };
 
-static struct spi_driver sfl1_mtd_driver = {
+static struct spi_driver sfl1_mtd_driver = {    /*--- Chipselect CS1 ---*/
     .driver = {
-        .name       = "spansion1",
+        .name       = "spansion_cs1",
         .bus        = &spi_bus_type,
         .owner      = THIS_MODULE,
     },
     .probe   = sfl_probe,
-    .remove  = sfl_remove,
+    .remove  = __devexit_p(sfl_remove),
 };
 
-static int sfl_init( void )
+static int __init sfl_init( void )
 {
-    int ret0, ret1;
+    int ret0 = 0, ret1;
     ENTER();
 #ifdef CONFIG_MTD_SFL_MODULE
-    if( sfi_mode == AVALANCHE_CORE_SPI_MODE ||
-         sfi_mode == AVALANCHE_SFI_MODE ) {
+    if( sfi_mode == AVALANCHE_CORE_SPI_MODE || sfi_mode == AVALANCHE_SFI_MODE ) {
         sfl_sfi_mode = sfi_mode;
     }else{
-        DEBUG_SFL("setting sfl_sfi_mode to default SFI MODE\n");
+        DEBUG_SFL("setting sfl_sfi_mode to default  SFI MODE\n");
         sfl_sfi_mode = AVALANCHE_SFI_MODE;
     }
     DEBUG_SFL("sfl_sfi_mode = %d\n",sfl_sfi_mode);
 
-    if( fast_read == SFL_NORMAL_READ ||
-        fast_read == SFL_FAST_READ ||
-        fast_read == SFL_DUAL_FAST_READ ){
+    if( fast_read == SFL_NORMAL_READ || fast_read == SFL_FAST_READ || fast_read == SFL_DUAL_FAST_READ ){
         sfl_fast_read = fast_read;
     }else{
         DEBUG_SFL("setting sfl_fast_read to default Fast read Mode\n");
@@ -2724,17 +2767,18 @@ static int sfl_init( void )
 
     DEBUG_SFL("sfl_fast_read = %d\n",sfl_fast_read);
 #endif
-    ret0 = spi_register_driver(&sfl_mtd_driver);
+
     ret1 = spi_register_driver(&sfl1_mtd_driver);
+    ret0 = spi_register_driver(&sfl0_mtd_driver);
 
     return (ret0 == 0) ? ret1 : ret0;
 }
 
 
-static void sfl_exit( void )
+static void __exit sfl_exit( void )
 {
     ENTER();
-    spi_unregister_driver(&sfl_mtd_driver);
+    spi_unregister_driver(&sfl0_mtd_driver);
     spi_unregister_driver(&sfl1_mtd_driver);
 }
 
@@ -2749,4 +2793,749 @@ module_param(sfi_mode,int, S_IRUSR | S_IRGRP | S_IROTH);
 MODULE_PARM_DESC(sfi_mode,"\n\t\t Set sfi_mode = 1 for SFI mode, sfi_mode = 0 for CORE SPI mode<Range:0/1> Default is SFI mode");
 module_param(fast_read,int, S_IRUSR | S_IRGRP | S_IROTH);
 MODULE_PARM_DESC(fast_read,"\n\t\t Set fast_read = 0 for NORMAL READ, fast_read  = 1 for FAST READ <Range:0/1> Default is FAST READ");
+
+#if defined(CONFIG_TFFS) && defined(CONFIG_MACH_PUMA6)
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2007 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ \*------------------------------------------------------------------------------------------*/
+
+/*------------------------------------------------------------------------------------------*\
+ * Direkte Ansteuerung des SPI-Flash im Panic Mode (Urlader-Routinen)
+ \*------------------------------------------------------------------------------------------*/
+
+#include <linux/module.h>
+#include <linux/version.h>
+#include <linux/slab.h>
+#include <asm/fcntl.h>
+#include <linux/sched.h>
+#include <linux/errno.h>
+#include <linux/fs.h>
+#include <linux/io.h>
+#include <linux/delay.h>
+#include <linux/semaphore.h>
+#include <arch-avalanche/generic/pal.h>
+#include <linux/kernel.h>
+
+//#include "tffs_direct_spi_puma6.h"
+#include <asm/irq.h>
+
+#if defined (CONFIG_HW_MUTEXES)
+#include <arch-avalanche/puma6/hw_mutex_ctrl.h>
+#else
+#define hw_mutex_lock(a)    (0)
+#define hw_mutex_unlock(a)
+#endif
+
+// #define DEBUG_SPI
+#ifdef DEBUG_SPI
+#define DBG_SPI(...)        printk(__VA_ARGS__)
+#else
+#define DBG_SPI(...) 
+#endif
+
+
+#define AVM_CS_OVERRIDE
+#if defined(AVM_CS_OVERRIDE)
+#define CS0_GPIO    54
+#define CS1_GPIO    52
+#endif
+
+#define FLASH_BUFFER_SIZE       256
+#define URLADER_PROTECT_SIZE    0xC0000
+/* * Base Address */
+#define SPI_F_CSR0_MBAR 0x0FFE0100
+#define SPI_F_WIN_MBAR  0x08000000
+
+/* Register offset */
+#define MODE_CONTL_REG                          IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x00)
+#define ADDR_SPLIT_REG                          IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x04)
+#define CURRENT_ADDR_REG                        IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x08)
+#define COMMAND_DATA_REG                        IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x0C)
+#define INTERFACE_CONFIG_REG                    IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x10)
+#define HIGH_EFFICIENCY_COMMAND_DATA_REG        IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x20)
+#define HIGH_EFFICIENCY_TRANSACTION_PARAMS_REG  IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x24)
+#define HIGH_EFFICIENCY_OPCODE_REG              IO_ADDRESS((SPI_F_CSR0_MBAR) + 0x28)
+
+/* Bit definitions for MODE_CNTL_REG */
+#define MODE_CONTL_CLK_RATIOR_SHIFT             (0)
+#define MODE_CONTL_BOOT_MODE_ENABLE             (0x1 << 4)
+#define MODE_CONTL_SPI_UNIT_EN                  (0x1 << 5)
+#define MODE_CONTL_SS1_EN                       (0x1 << 6)
+
+#define MODE_CONTL_CMD_WIDTH_EQUAL_TO_DATA      (0x0 << 9)
+#define MODE_CONTL_CMD_WIDTH_1_DATA_LINE        (0x1 << 9)
+
+#define MODE_CONTL_SPI_WIDTH_1_BIT              (0x1 << 10)
+#define MODE_CONTL_SPI_WIDTH_2_BIT              (0x2 << 10)
+#define MODE_CONTL_SPI_WIDTH_4_BIT              (0x3 << 10)
+#define MODE_CONTL_SPI_WIDTH_MASK               (0x3 << 10)
+
+#define MODE_CONTL_N_ADDR_2_BYTES               (0x2 << 12)
+#define MODE_CONTL_N_ADDR_3_BYTES               (0x3 << 12)
+#define MODE_CONTL_N_ADDR_4_BYTES               (0x4 << 12)
+#define MODE_CONTL_N_ADDR_MASK                  (0xF << 12)
+
+
+#define MODE_CONTL_CS0_MODE_ENABLE              (0x1 << 16)
+#define MODE_CONTL_CS0_MODE_ENABLE_MASK         (0x3 << 16)
+#define MODE_CONTL_CS0_WP                       (0x1 << 18)
+
+#define MODE_CONTL_CS1_MODE_ENABLE              (0x1 << 20)
+#define MODE_CONTL_CS1_MODE_ENABLE_MASK         (0x3 << 20)
+#define MODE_CONTL_CS1_WP                       (0x1 << 22)
+
+#define MODE_CONTL_CS_TAR_SHIFT                 (24)
+#define MODE_CONTL_CS_TAR_MASK                  (0XF << MODE_CONTL_CS_TAR_SHIFT)
+
+/* Keep Chip Select Low (Command/Data register) */
+#define KEEP_CS_LOW_MASK    0x04000000
+
+#define N_ADDR_BYTE_MASK    0x0000F000
+#define N_ADDR_BYTE_3       0x00003000
+#define N_ADDR_BYTE_4       0x00004000
+
+
+#define SR_WIP                          0x01    /* Write in progress */
+#define SERIAL_FLASH_TIMEOUT            0xFFFF
+#define SF_CMD_SIZE                     4
+#define SF_MAX_CMD_SIZE                 5
+
+#define SPI_USE_CS0     0
+#define SPI_USE_CS1     1
+
+
+#define SPI_WRITE_ENABLE                    (0x06)       /*--- write enable ---*/
+#define SPI_WRITE_DISABLE                   (0x04)       /*--- write disable ---*/
+#define SPI_READ_ID                         (0x9F)       /*--- read identification ---*/
+#define SPI_READ_STATUS                     (0x05)       /*--- read status register ---*/
+#define SPI_WRITE_STATUS                    (0x01)       /*--- write status register ---*/
+#define SPI_READ                            (0x03)       /*--- read data ---*/
+#define SPI_FASTREAD                        (0x0B)       /*--- fast read data ---*/
+#define SPI_PARALLEL_MODE                   (0x55)       /*--- parallel mode ---*/
+#define SPI_SECTOR_ERASE                    (0xD8)       /*--- sector erase ---*/
+#define SPI_CHIP_ERASE                      (0xD7)       /*--- chip erase ---*/
+#define SPI_PAGE_PROGRAM                    (0x02)       /*--- page program ---*/
+#define SPI_DEEP_POWER_DOWN                 (0xB9)       /*--- deep power down ---*/
+/*--- #define SPI_ENTER_4K                        (0xA5) ---*/       /*--- enter 4kb ---*/
+/*--- #define SPI_EXIT_4K                         (0xB5) ---*/       /*--- exit 4kb ---*/
+#define SPI_RELEASE_POWER_DOWN              (0xAB)       /*--- release from deep power-down ---*/
+#define SPI_READ_ELECTRONIK_ID  SPI_REALEASE_POWER_DOWN        /*--- read electronic id ---*/
+#define SPI_READ_ELECTRONIC_ID_MANUFACTURE  (0x9F)       /*--- read electronic manufacturer id & device id ---*/
+
+#define SPI_FLASH_COMMAND_EN4BYTEADDR       (0xb7)        /* Enter 4-byte address mode */
+#define SPI_FLASH_COMMAND_EX4BYTEADDR       (0xe9)        /* Exit 4-byte address mode */
+#define SPI_READ_4BYTE                      (0x13)
+#define SPI_PAGE_PROGRAM_4BYTE              (0x12)       /*--- page program ---*/
+#define SPI_SECTOR_ERASE_4BYTE              (0xDC)       /*--- sector erase ---*/
+#define SPI_RESET_ENABLE                    (0x66)
+#define SPI_RESET                           (0x99)
+#define SPI_READ_CONFIG                     (0x15)
+
+/*--- status bits ---*/
+#define WIP                 (1 << 0)
+#define WEL                 (1 << 1)
+#define BP0                 (1 << 2)
+#define BP1                 (1 << 3)
+#define BP2                 (1 << 4)
+#define BP3                 (1 << 5)
+#define PROG_ERROR          (1 << 6)
+#define REG_WRITE_PROTECT   (1 << 7)
+
+/*--- config bits ---*/
+#define ODS0                (1 << 0)
+#define ODS1                (1 << 1)
+#define ODS2                (1 << 2)
+#define TB                  (1 << 3)
+/*--- bit 4 reserved ---*/
+#define MODE4B              (1 << 5)
+#define DC0                 (1 << 6)
+#define DC1                 (1 << 7)
+
+static void panic_spi_chipsel(unsigned int cs, bool on);
+
+#define panic_gpioOutBit(a, b)      PAL_sysGpioOutBitSync((a), (b))
+
+static uint32_t cntl_mode_save;
+static unsigned int spi_addr_width = 0;
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void panic_save_state(void)
+{
+    cntl_mode_save = le32_to_cpu(*((volatile uint32_t *) (MODE_CONTL_REG)));
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void panic_restore_state(void)
+{
+    /** make sure both CS lines are re-enabled.
+     *  Otherwise board might not boot after warm start
+     */
+    cntl_mode_save |= (MODE_CONTL_CS0_MODE_ENABLE | MODE_CONTL_CS1_MODE_ENABLE);
+    *((volatile uint32_t *) (MODE_CONTL_REG)) = cpu_to_le32(cntl_mode_save);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int panic_spi_xfer(size_t len, const uint8_t *dout, uint8_t *din)
+{
+    uint32_t tmpdin, tmpdout;
+    size_t bytes, bytesToSend, bytesToRead;
+    int i = 0;
+
+
+    /* write bytelen bytes to Flash */
+    if(dout != NULL){
+        bytes = 0;
+        while(bytes < len){
+            tmpdout = 0;
+
+            bytesToSend = 0;
+            while(bytes < len && bytesToSend < 3){
+                tmpdout |= (dout[bytes] << ((2 - bytesToSend) * 8));
+                ++bytesToSend;
+                ++bytes;
+            }
+
+            /* Set number of bytes to send, and set CS to stay low. */
+            tmpdout |= (KEEP_CS_LOW_MASK | (bytesToSend << 24));
+
+            /* Write data to register */
+            *((volatile uint32_t *) (COMMAND_DATA_REG)) = cpu_to_le32(tmpdout);
+#ifdef SPI_DEBUG
+            (spi_debug == 1) ? pr_err("Write : 0x%08X ",tmpdout):0;
+#endif
+
+        }
+    }
+
+    /* read bytelen bytes from Flash */
+    if(din != NULL){
+        bytes = 0;
+        while(bytes < len){
+            bytesToRead = len - bytes;
+            if(bytesToRead > 3){
+                bytesToRead = 3;
+            }
+
+            /* Write number of bytes to read */
+            tmpdin = KEEP_CS_LOW_MASK | (bytesToRead << 24);
+            *((volatile uint32_t *) (COMMAND_DATA_REG)) = cpu_to_le32(tmpdin);
+#ifdef SPI_DEBUG
+            (spi_debug == 1) ? pr_err("Read(W): 0x%08X ",tmpdin):0;
+#endif
+
+            /* Read byte */
+            tmpdin = le32_to_cpu(*((volatile uint32_t *) (COMMAND_DATA_REG)));
+#ifdef SPI_DEBUG
+            (spi_debug == 1) ? pr_err("Read(R): 0x%08X ",tmpdin):0;
+#endif
+
+            for(i = bytesToRead; i > 0; --i){
+                din[bytes] = (uint8_t) ((tmpdin >> ((i - 1) * 8) & 0xFF));
+                bytes++;
+            }
+        }
+    }
+
+#ifdef SPI_DEBUG
+    pr_err("\n");
+#endif
+
+    return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int panic_spi_send_address(uint32_t address)
+{
+    unsigned char *tmp;
+    size_t len;
+
+    tmp = (unsigned char *) &address;
+    if(spi_addr_width == 3){
+        len = 3;
+        ++tmp;
+    }else{
+        len = 4;
+    }
+
+    return panic_spi_xfer(len, tmp, NULL);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * 4 Byte aligned, wir kopieren immer 4 Bytes 
+ \*------------------------------------------------------------------------------------------*/
+static ssize_t panic_spi_read_block(struct mtd_info *mtd, loff_t address, unsigned int cs,
+                                         unsigned char *pdata, unsigned int datalen)
+{
+
+    unsigned char tmp;
+
+    datalen = min(datalen, mtd->writesize);
+
+    panic_spi_chipsel(cs, true);
+
+    tmp = SPI_READ;
+    panic_spi_xfer(1, &tmp, NULL);
+
+    panic_spi_send_address((uint32_t) address);
+
+    panic_spi_xfer(datalen, NULL, pdata);
+
+    panic_spi_chipsel(cs, false);
+
+    return datalen;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int panic_spi_read(struct mtd_info *mtd, loff_t address, size_t len,
+                          size_t *retlen, u_char *pdata)
+{
+    size_t total;
+    ssize_t read;
+    unsigned int cs;
+    int result;
+    
+    DBG_SPI("[panic_spi_read] 0x%x len %d 0x%p\n", address, len, pdata);
+
+    if(mtd == &flash_info[0].mtd){
+        cs = 0;
+    } else if(mtd == &flash_info[1].mtd){
+        cs = 1;
+    } else {
+        printk(KERN_ERR "[%s] unable to find chip select for mtd %s\n", __func__, mtd->name);
+        return -ENODEV;
+    }
+
+    panic_save_state();
+
+    total = 0;
+    result = 0;
+    while(total < len){
+        read = panic_spi_read_block(mtd, address, cs, pdata, len - total);
+        if(read <= 0){
+            pr_err("[%s] Flash read aborted at address 0x%llx result: %d\n", __func__, address, read);
+            result = -EIO;
+            goto err_out;
+        }
+
+        address += read;
+        pdata += read;
+        total += read;
+    }
+
+    *retlen = total;
+
+err_out:
+    panic_restore_state();
+
+    return result;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned char panic_spi_read_status(unsigned int cs)
+{
+    unsigned char status;
+    unsigned char cmd = SPI_READ_STATUS;
+
+    panic_spi_chipsel(cs, true);
+    panic_spi_xfer(1, &cmd, &status);
+    panic_spi_chipsel(cs, false);
+
+    return status;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void panic_spi_cmd_simple(unsigned int cs, unsigned char cmd)
+{
+
+    DBG_SPI("[%s] cs 0x%x cmd 0x%x\n", __FUNCTION__, cs, cmd);
+
+    panic_spi_chipsel(cs, true);
+
+    panic_spi_xfer(1, &cmd, NULL);
+
+    panic_spi_chipsel(cs, false);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * wir schreiben hier die Daten immer 32 Bit weise
+ \*------------------------------------------------------------------------------------------*/
+static ssize_t panic_spi_write_block(struct mtd_info *mtd, loff_t address, unsigned int cs,
+                                   const unsigned char *data, size_t datalen)
+{
+
+    unsigned char buffer[FLASH_BUFFER_SIZE];
+    unsigned char status;
+    ssize_t result;
+    char tmp;
+
+    /** limit write to buffersize and MTD's writesize */
+    datalen = min(datalen, mtd->writesize);
+    datalen = min(datalen, sizeof(buffer));
+
+    /** make sure not to cross page boundary */
+    if((mtd_mod_by_ws(address, mtd) + datalen) > mtd->writesize){
+        datalen -= mtd_mod_by_ws(address + datalen, mtd);
+    }
+
+    panic_spi_cmd_simple(cs, SPI_WRITE_ENABLE);
+    /*--- DBG_SPI("[%s] status 0x%x\n", __func__, panic_spi_read_status(cs)); ---*/
+
+    panic_spi_chipsel(cs, true);
+
+    tmp = SPI_PAGE_PROGRAM;
+    panic_spi_xfer(1, &tmp, NULL);
+
+    panic_spi_send_address((uint32_t) address);
+
+    panic_spi_xfer(datalen, data, NULL);
+
+    panic_spi_chipsel(cs, false);
+
+    do{
+        status = panic_spi_read_status(cs);
+    }while(status & WIP);
+
+    /*--- DBG_SPI("[%s] %d Bytes 0x%x\n", __func__, datalen, address); ---*/
+
+    /*--- zum Schluss noch alles Vergleichen ---*/
+    result = panic_spi_read_block(mtd, address, cs, buffer, datalen);
+    if(result != datalen){
+        goto err_out;
+    }
+
+    if(memcmp((char *) buffer, (char *) data, datalen)){
+        pr_err("[%s] ERROR datalen %d  address 0x%llx\n", __func__, datalen, address);
+        result = -1;
+        goto err_out;
+    }
+
+    DBG_SPI("[%s] wrote %d\n", __func__, datalen);
+    result = datalen;
+
+err_out:
+    return result;
+}
+
+static int panic_spi_write(struct mtd_info *mtd, loff_t address, size_t len,
+                           size_t *retlen, const u_char *pdata)
+{
+
+    size_t total;
+    ssize_t written;
+    unsigned int cs;
+    int result;
+
+    DBG_SPI("[panic_spi_write] address 0x%x len %d pdata 0x%p\n", address, len, pdata);
+
+    if(mtd == &flash_info[0].mtd){
+        cs = 0;
+    } else if(mtd == &flash_info[1].mtd){
+        cs = 1;
+    } else {
+        printk(KERN_ERR "[%s] unable to find chip select for mtd %s\n", __func__, mtd->name);
+        return -ENODEV;
+    }
+
+    panic_save_state();
+
+    total = 0;
+    result = 0;
+    while(total < len){
+        written = panic_spi_write_block(mtd, address, cs, pdata, len - total);
+        if(written <= 0){
+            pr_err("[%s] write error at address 0x%llx: result %d\n", __func__, address, written);
+            result = -EIO;
+            goto err_out;
+        }
+
+        address += written;
+        pdata += written;
+        total += written;
+    }
+
+    *retlen = total;
+
+err_out:
+    panic_restore_state();
+    return result;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int panic_spi_erase(struct mtd_info *mtd __attribute__((unused)),
+                           struct erase_info *instr __attribute__((unused)))
+{
+    return -EIO;
+}
+
+static void panic_spi_sync(struct mtd_info *mtd __attribute__((unused)))
+{
+    // dummy func
+    return;
+}
+
+/*------------------------------------------------------------------------------------------*\
+ *
+ \*------------------------------------------------------------------------------------------*/
+static void panic_spi_reset(void)
+{
+    panic_spi_chipsel(0, false);
+    udelay(500);
+    panic_spi_cmd_simple(0, SPI_RESET_ENABLE);
+
+    udelay(500);
+    panic_spi_cmd_simple(0, SPI_RESET);
+
+    // reset can take up to 100ms to complete
+    mdelay(100);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * den Flash-Controller in bootfaehige Konfiguration bringen
+ \*------------------------------------------------------------------------------------------*/
+static void panic_spi_init_hw(void)
+{
+    unsigned int modeCtl;
+
+    modeCtl = le32_to_cpu(*((volatile uint32_t *) (MODE_CONTL_REG)));
+
+    /* Boot Mode */
+    modeCtl |= MODE_CONTL_BOOT_MODE_ENABLE;
+
+    /* SS1_UNIT_EN */
+    modeCtl |= MODE_CONTL_SPI_UNIT_EN;
+
+    /* SS1_EN */
+    modeCtl |= MODE_CONTL_SS1_EN;
+
+    /* CMD WIDTH */
+    modeCtl &= ~((uint32_t) MODE_CONTL_CMD_WIDTH_1_DATA_LINE);
+    modeCtl |= MODE_CONTL_CMD_WIDTH_EQUAL_TO_DATA;
+
+    /* Set SPI_WIDTH */
+    modeCtl &= ~((uint32_t) MODE_CONTL_SPI_WIDTH_MASK);
+    modeCtl |= MODE_CONTL_SPI_WIDTH_1_BIT;
+
+    if((modeCtl & MODE_CONTL_N_ADDR_MASK) == MODE_CONTL_N_ADDR_4_BYTES){
+        spi_addr_width = 4;
+    }else{
+        spi_addr_width = 3;
+    }
+
+    /* Set chip select 0 */
+    modeCtl &= ~((uint32_t) MODE_CONTL_CS0_MODE_ENABLE_MASK);
+    modeCtl |= MODE_CONTL_CS0_MODE_ENABLE;
+
+    /* Set chip select 1 */
+    modeCtl &= ~((uint32_t) MODE_CONTL_CS1_MODE_ENABLE_MASK);
+    modeCtl |= MODE_CONTL_CS1_MODE_ENABLE;
+
+    /* CS_TAR */
+    modeCtl &= ~((uint32_t) MODE_CONTL_CS_TAR_MASK);
+    modeCtl |= 0x4 << MODE_CONTL_CS_TAR_SHIFT;
+
+    cntl_mode_save = modeCtl;
+    *((volatile uint32_t *) (MODE_CONTL_REG)) = cpu_to_le32(cntl_mode_save);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void panic_spi_chipsel(unsigned int cs, bool on)
+{
+    uint32_t modeCtrlReg, gpio;
+
+    /* Turn Off Chip Select */
+#if defined(AVM_CS_OVERRIDE)
+    panic_gpioOutBit(CS0_GPIO, 1);
+    panic_gpioOutBit(CS1_GPIO, 1);
+#endif
+
+    if(cs == 0){
+        gpio = CS0_GPIO;
+    } else {
+        gpio = CS1_GPIO;
+    }
+
+    /* Clear bits CS0 and CS1 mode bits in Mode Control Register */
+    modeCtrlReg = le32_to_cpu(*((volatile uint32_t *) (MODE_CONTL_REG)));
+    modeCtrlReg &= ~((uint32_t)(
+            MODE_CONTL_CS0_MODE_ENABLE_MASK | MODE_CONTL_CS1_MODE_ENABLE_MASK));
+    ;
+    *((volatile uint32_t *) (MODE_CONTL_REG)) = cpu_to_le32(modeCtrlReg);
+
+    if(on){
+        /* Select Chip#0 */
+
+        modeCtrlReg |= (cs == 0) ? MODE_CONTL_CS0_MODE_ENABLE : MODE_CONTL_CS1_MODE_ENABLE;
+    }else{
+        /* AVM/TKL: make sure that both CS lines are enabled, otherwise we may not be able
+         * to boot after pseudo cold reset on Puma6 */
+        modeCtrlReg |= (MODE_CONTL_CS0_MODE_ENABLE | MODE_CONTL_CS1_MODE_ENABLE);
+    }
+
+    *((volatile uint32_t *) (MODE_CONTL_REG)) = cpu_to_le32(modeCtrlReg);
+    *((volatile uint32_t *) (COMMAND_DATA_REG)) = 0;
+
+#if defined(AVM_CS_OVERRIDE)
+    udelay(500);
+    if(on){
+        panic_gpioOutBit(gpio, 0);
+    }
+#endif
+
+    return;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * auf dem Demoboard nutzen wir SERIAL_CS1
+ \*------------------------------------------------------------------------------------------*/
+static int panic_init_flash_device(struct mtd_info *mtd)
+{
+    unsigned char buffer[4];
+    unsigned char status;
+
+    panic_spi_init_hw();
+
+    panic_spi_chipsel(0, false);
+
+    panic_spi_reset();
+
+    buffer[0] = SPI_READ_ELECTRONIC_ID_MANUFACTURE;
+
+    panic_spi_chipsel(0, true);
+    panic_spi_xfer(1, buffer, NULL);
+    panic_spi_xfer(3, NULL, buffer);
+    panic_spi_chipsel(0, false);
+
+#if 0
+    Data_Register = *(unsigned int *) buffer;
+    Data_Register >>= 8;
+    DBG_SPI("Data_Register 0x%x\n", Data_Register);
+    switch(Data_Register & 0xFFFF00){
+    case ((MX_MANUFACTURE_ID << 16) + (MX_MEMORY_TYPE_SPI << 8)):
+        Flash->Device.Manufacturer = MX_MANUFACTURE_ID;
+        Flash->Device.ID = MX_MEMORY_TYPE_SPI;
+        Flash->Device.Size = 1 << (Data_Register & 0xFF);
+        Flash->Device.Geometry.writeBuffer_size = FLASH_BUFFER_SIZE;
+        Flash->Device.Geometry.num_erase_regions = 1;
+        Flash->Device.Geometry.erase_regions[0].blk_size = 0x10000;
+        Flash->Device.Geometry.erase_regions[0].size = Flash->Device.Size;
+        Flash->Device.Geometry.erase_regions[0].blk_num = Flash->Device.Size / 0x10000;
+        /*--- flash->Device.Geometry.erase_regions[i].blk_size * flash->Device.Geometry.erase_regions[i].blk_num; ---*/
+
+        Flash->Device.Organisation = UNIFORM_FLASH;
+        Flash->Device.Blockmode = TRUE;
+
+        break;
+    case ((SPANSION_MANUFACTURE_ID << 16) + (SPANSION_MEMORY_TYPE_SPI << 8)):
+        case ((SPANSION_MANUFACTURE_ID << 16) + (SPANSION_MEMORY_TYPE_II_SPI << 8)):
+        Flash->Device.Manufacturer = SPANSION_MANUFACTURE_ID;
+        Flash->Device.ID = SPANSION_MEMORY_TYPE_SPI;
+        Flash->Device.Size = 1 << (Data_Register & 0xFF);
+        Flash->Device.Geometry.writeBuffer_size = FLASH_BUFFER_SIZE;
+        Flash->Device.Geometry.num_erase_regions = 1;
+        Flash->Device.Geometry.erase_regions[0].blk_size = 0x10000;
+        Flash->Device.Geometry.erase_regions[0].size = Flash->Device.Size;
+        Flash->Device.Geometry.erase_regions[0].blk_num = Flash->Device.Size / 0x10000;
+        /*--- flash->Device.Geometry.erase_regions[i].blk_size * flash->Device.Geometry.erase_regions[i].blk_num; ---*/
+
+        Flash->Device.Organisation = UNIFORM_FLASH;
+        Flash->Device.Blockmode = TRUE;
+
+        break;
+    case ((ST_MANUFACTURE_ID << 16) + (ST_N25Q256A << 8)):
+        Flash->Device.Manufacturer = ST_MANUFACTURE_ID;
+        Flash->Device.ID = ST_MANUFACTURE_ID;
+        Flash->Device.Size = 1 << (Data_Register & 0xFF);
+        Flash->Device.Geometry.writeBuffer_size = FLASH_BUFFER_SIZE;
+        Flash->Device.Geometry.num_erase_regions = 1;
+        Flash->Device.Geometry.erase_regions[0].blk_size = 0x10000;
+        Flash->Device.Geometry.erase_regions[0].size = Flash->Device.Size;
+        Flash->Device.Geometry.erase_regions[0].blk_num = Flash->Device.Size / 0x10000;
+
+        Flash->Device.Organisation = UNIFORM_FLASH;
+        Flash->Device.Blockmode = TRUE;
+        break;
+    default:
+        pr_err("[init_spi] <no flash detected>\n");
+        return FLASH_ID_FAILED;
+    }
+#endif
+
+    if(spi_addr_width == 4){
+        panic_spi_cmd_simple(0, SPI_FLASH_COMMAND_EN4BYTEADDR);
+        udelay(50);
+
+        buffer[0] = SPI_READ_CONFIG;
+        status = 0;
+        panic_spi_chipsel(0, true);
+        panic_spi_xfer(1, &(buffer[0]), &status);
+        panic_spi_chipsel(0, false);
+
+        if(!(status & MODE4B)){
+            pr_err("[%s] switch to 4 byte address mode failed\n", __func__);
+            return -ENODEV;
+        }
+    }
+
+    mtd->read = panic_spi_read;
+    mtd->write = panic_spi_write;
+    mtd->panic_write = panic_spi_write;
+    mtd->erase = panic_spi_erase;
+    mtd->sync = panic_spi_sync;
+
+    return 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct mtd_info *panic_reinit(struct mtd_info *mtd)
+{
+    struct mtd_info *panic_mtd = NULL;
+    int result;
+
+    pr_err("Panic re-init called for mtd %s\n", __func__, mtd->name);
+    local_irq_disable();
+
+    result = hw_mutex_panic_lock(HW_MUTEX_NOR_SPI);
+    if(result != 0){
+        printk(KERN_ERR "[%s] Unable to acquire HW mutex\n", __func__);
+        goto err_out;
+    }
+
+    result = panic_init_flash_device(mtd);
+    if(result == 0){
+        panic_mtd = mtd;
+    }
+
+err_out:
+    return panic_mtd;
+}
+
+#endif
 

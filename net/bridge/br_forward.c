@@ -10,11 +10,10 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-
 /* 
  * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
- * Changed/modified portions - Copyright Â© [2011], Intel Corporation.
- */
+* Changed/modified portions - Copyright © [2011], Intel Corporation.
+*/
 
 #include <linux/err.h>
 #include <linux/slab.h>
@@ -37,11 +36,11 @@ static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
 	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		br_allowed_egress(p->br, nbp_get_vlan_info(p), skb) &&
-		p->state == BR_STATE_FORWARDING);
+		p->state == BR_STATE_FORWARDING) &&
+		!br_skb_isolated(p, skb);
 }
 
-static inline unsigned int packet_length(const struct sk_buff *skb)
+static inline unsigned packet_length(const struct sk_buff *skb)
 {
 	return skb->len - (skb->protocol == htons(ETH_P_8021Q) ? VLAN_HLEN : 0);
 }
@@ -54,7 +53,6 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 		kfree_skb(skb);
 	} else {
 		skb_push(skb, ETH_HLEN);
-		br_drop_fake_rtable(skb);
 		dev_queue_xmit(skb);
 	}
 
@@ -70,13 +68,9 @@ int br_forward_finish(struct sk_buff *skb)
 
 static void __br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 {
-	skb = br_handle_vlan(to->br, nbp_get_vlan_info(to), skb);
-	if (!skb)
-		return;
-
 	skb->dev = to->dev;
 
-	if (unlikely(netpoll_tx_running(to->br->dev))) {
+	if (unlikely(netpoll_tx_running(to->dev))) {
 		if (packet_length(skb) > skb->dev->mtu && !skb_is_gso(skb))
 			kfree_skb(skb);
 		else {
@@ -99,10 +93,6 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 		return;
 	}
 
-	skb = br_handle_vlan(to->br, nbp_get_vlan_info(to), skb);
-	if (!skb)
-		return;
-
 	indev = skb->dev;
 	skb->dev = to->dev;
 	skb_forward_csum(skb);
@@ -114,6 +104,11 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 /* called with rcu_read_lock */
 void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 {
+    /*
+     * 'to' may be null, when called from br_dev_xmit with dest mac is local.
+     * this can happen if there is a physical loop between two ports
+     * of the bridge
+     */
 	if (to && should_deliver(to, skb)) {
 		__br_deliver(to, skb);
 		return;
@@ -180,8 +175,7 @@ out:
 static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		     struct sk_buff *skb0,
 		     void (*__packet_hook)(const struct net_bridge_port *p,
-					   struct sk_buff *skb),
-		     bool unicast)
+					   struct sk_buff *skb))
 {
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
@@ -189,9 +183,6 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	prev = NULL;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
-		/* Do not flood unicast traffic to ports that turn it off */
-		if (unicast && !(p->flags & BR_FLOOD))
-			continue;
 		prev = maybe_deliver(prev, p, skb, __packet_hook);
 		if (IS_ERR(prev))
 			goto out;
@@ -213,19 +204,25 @@ out:
 
 
 /* called with rcu_read_lock */
-void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast)
+void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb)
 {
-	br_flood(br, skb, NULL, __br_deliver, unicast);
+#ifdef CONFIG_AVM_PA
+	avm_pa_do_not_accelerate(skb);
+#endif
+	br_flood(br, skb, NULL, __br_deliver);
 }
 
 /* called under bridge lock */
 void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
-		      struct sk_buff *skb2, bool unicast)
+		      struct sk_buff *skb2)
 {
+#ifdef CONFIG_AVM_PA
+	avm_pa_do_not_accelerate(skb);
+#endif
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
+	ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
 #endif// CONFIG_TI_PACKET_PROCESSOR
-	br_flood(br, skb, skb2, __br_forward, unicast);
+	br_flood(br, skb, skb2, __br_forward);
 }
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING

@@ -9,10 +9,6 @@
 
 #define AVM_NET_TRACE_VERSION		4
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0)
-#define AVM_NET_TRACE_UDEV
-#endif
-
 #define AVM_NET_TRACE_USE_SKB		0
 #define AVM_NET_TRACE_CLONE_SKB		1
 #define AVM_NET_TRACE_COPY_SKB		2
@@ -34,9 +30,7 @@ struct avm_net_trace_device;
 
 struct avm_net_trace {
 	struct avm_net_trace_device 	*ntd;
-#ifdef AVM_NET_TRACE_UDEV
 	struct device 			* udev_device;
-#endif
 	unsigned int			minor;
 	volatile int			is_open;
 	volatile int			do_trace;
@@ -127,6 +121,7 @@ static inline int avm_net_trace_func (
 		struct avm_net_trace_device *ntd, struct sk_buff *skb, 
 		int skb_property, int direction) { return 0; }
 
+static inline int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, int rbuf_size) { return 0; }
 static inline int register_avm_net_trace_device (struct avm_net_trace_device *ntd) { return 0; }
 static inline void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) { return; }
 

@@ -17,45 +17,37 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/smp.h>
-#include <linux/io.h>
 
-#include "omap-wakeupgen.h"
-#include "common.h"
-#include "powerdomain.h"
+#include <asm/cacheflush.h>
+#include <mach/omap4-common.h>
+
+int platform_cpu_kill(unsigned int cpu)
+{
+	return 1;
+}
 
 /*
  * platform-specific code to shutdown a CPU
  * Called with IRQs disabled
  */
-void __ref omap4_cpu_die(unsigned int cpu)
+void platform_cpu_die(unsigned int cpu)
 {
-	unsigned int boot_cpu = 0;
-	void __iomem *base = omap_get_wakeupgen_base();
+	flush_cache_all();
+	dsb();
 
 	/*
 	 * we're ready for shutdown now, so do it
 	 */
-	if (omap_secure_apis_support()) {
-		if (omap_modify_auxcoreboot0(0x0, 0x200) != 0x0)
-			pr_err("Secure clear status failed\n");
-	} else {
-		__raw_writel(0, base + OMAP_AUX_CORE_BOOT_0);
-	}
-
+	if (omap_modify_auxcoreboot0(0x0, 0x200) != 0x0)
+		printk(KERN_CRIT "Secure clear status failed\n");
 
 	for (;;) {
 		/*
-		 * Enter into low power state
+		 * Execute WFI
 		 */
-		omap4_hotplug_cpu(cpu, PWRDM_POWER_OFF);
+		do_wfi();
 
-		if (omap_secure_apis_support())
-			boot_cpu = omap_read_auxcoreboot0();
-		else
-			boot_cpu =
-				__raw_readl(base + OMAP_AUX_CORE_BOOT_0) >> 5;
-
-		if (boot_cpu == smp_processor_id()) {
+		if (omap_read_auxcoreboot0() == cpu) {
 			/*
 			 * OK, proper wakeup, we're done
 			 */
@@ -63,4 +55,13 @@ void __ref omap4_cpu_die(unsigned int cpu)
 		}
 		pr_debug("CPU%u: spurious wakeup call\n", cpu);
 	}
+}
+
+int platform_cpu_disable(unsigned int cpu)
+{
+	/*
+	 * we don't allow CPU 0 to be shutdown (it is still too special
+	 * e.g. clock tick interrupts)
+	 */
+	return cpu == 0 ? -EPERM : 0;
 }

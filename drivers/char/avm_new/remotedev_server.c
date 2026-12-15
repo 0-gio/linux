@@ -51,14 +51,14 @@ MODULE_LICENSE("GPL");
 \*--------------------------------------------------------------------------------*/
 struct _remotedev_server {
 	struct list_head list;			/*--- eingehaengt in remotedev_server_list ---*/
-    struct list_head conn_list;		/*--- die connection-list ---*/
+	struct list_head conn_list;		/*--- die connection-list ---*/
 	atomic_t link;
 	spinlock_t list_lock;
 	struct workqueue_struct *rcv_workqueue;
 	struct packet_type rpacket_type;
-    u16 eth_p;
+	u16 eth_p;
 	/*--------------------------------------------------------------------------------*\
-     * Callback: Remote-Device wurde geoeffnet
+	 * Callback: Remote-Device wurde geoeffnet
 	 * conn:    Connection-Handle
 	 * h_proto: ETH-Protokoll
 	 * ret: NULL Verbindung ablehnen, sonst rhandle
@@ -71,10 +71,10 @@ struct _remotedev_server {
 	\*--------------------------------------------------------------------------------*/
 	void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len);
 	/*--------------------------------------------------------------------------------*\
-     * optional: Callback RemoteSeite macht read mit angeforderter Laenge
+	 * optional: Callback RemoteSeite macht read mit angeforderter Laenge
 	 * rhandle: Handle von remotedev_open()
-     * len: die angeforderte Laenge
-    \*--------------------------------------------------------------------------------*/
+	 * len: die angeforderte Laenge
+	\*--------------------------------------------------------------------------------*/
 	void (*remotedev_demand)(void *rhandle, unsigned int demandlen);
 	/*--------------------------------------------------------------------------------*\
 	 * Callback Remote-Device wurde geschlossen
@@ -86,19 +86,19 @@ struct _remotedev_server {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _remotedev_server_conn {
-    struct list_head list;		/*--- eingehaengt in remotedev_server->conn_list ---*/
+	struct list_head list;		/*--- eingehaengt in remotedev_server->conn_list ---*/
 	atomic_t link;
 	struct _remotedev_server *prdevs;
 	void  *rhandle;
-    struct sk_buff_head recvqueue;  /* pakets */
-    struct work_struct rx_work;
-    u8 ignore_packet;
-    u8 conindex;
-    u16 send_seqnr;
-    u16 recv_seqnr;
-    u8 *recombine_buffer;           /* Buffer for recombining messages */
-    unsigned recombine_len;
-    unsigned max_recombine_len;
+	struct sk_buff_head recvqueue;  /* pakets */
+	struct work_struct rx_work;
+	u8 ignore_packet;
+	u8 conindex;
+	u16 send_seqnr;
+	u16 recv_seqnr;
+	u8 *recombine_buffer;           /* Buffer for recombining messages */
+	unsigned recombine_len;
+	unsigned max_recombine_len;
 };
 
 struct remotedev_hdr {
@@ -131,7 +131,8 @@ static DEFINE_SEMAPHORE(remotedev_server_sema);
 static struct net_device *remotedev_netdev;   /* interface if it is there */
 
 static int remotedev_netdev_notifier_event(struct notifier_block *notifier, unsigned long event, void *ptr);
-static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, struct packet_type *pt, struct net_device* orig_dev);
+static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, struct packet_type *pt,
+				struct net_device* orig_dev);
 static char g_remote_device[128];
 
 static struct notifier_block remotedev_netdev_notifier = {
@@ -163,10 +164,12 @@ static inline void remotedev_server_put(struct _remotedev_server *prdevs, const 
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline void __remotedev_conn_get(struct _remotedev_server_conn *conn, int count, const char *text __maybe_unused) {
+static inline void __remotedev_conn_get(struct _remotedev_server_conn *conn, int count,
+					const char *text __maybe_unused) {
 	atomic_add(count, &conn->link);
 	if(atomic_read(&conn->link) < 4) {
-		RDEV_LOCK_TRC("%s conn=%p conindex=%d link=%d: %s\n", __func__, conn, conn->conindex, atomic_read(&conn->link), text);
+		RDEV_LOCK_TRC("%s conn=%p conindex=%d link=%d: %s\n", __func__, conn, conn->conindex,
+				atomic_read(&conn->link), text);
 	}
 }
 /*--------------------------------------------------------------------------------*\
@@ -179,7 +182,8 @@ static inline void remotedev_conn_get(struct _remotedev_server_conn *conn, const
 static void remotedev_conn_put(struct _remotedev_server_conn *conn, const char *text __maybe_unused) {
 
 	if(atomic_read(&conn->link) == 0) {
-		printk(KERN_ERR"%s conn=%p conindex=%d error on link=%d: %s\n", __func__, conn, conn->conindex, atomic_read(&conn->link), text);
+		printk(KERN_ERR"%s conn=%p conindex=%d error on link=%d: %s\n", __func__, conn,
+				conn->conindex, atomic_read(&conn->link), text);
 		return;
 	}
 	if (atomic_dec_and_test(&conn->link)) {
@@ -195,7 +199,8 @@ static void remotedev_conn_put(struct _remotedev_server_conn *conn, const char *
 		return;
 	}
 	if(atomic_read(&conn->link) < 3) {
-		RDEV_LOCK_TRC("%s conn=%p conindex=%d link=%d: %s\n", __func__, conn, conn->conindex, atomic_read(&conn->link), text);
+		RDEV_LOCK_TRC("%s conn=%p conindex=%d link=%d: %s\n", __func__, conn, conn->conindex,
+				atomic_read(&conn->link), text);
 	}
 }
 /*--------------------------------------------------------------------------------*\
@@ -256,18 +261,20 @@ static struct _remotedev_server_conn *get_remotedev_conn_by_rhandle(struct _remo
 \*-------------------------------------------------------------------------------------*/
 static inline struct net_device *remotedev_device(void) {
    if (remotedev_netdev) {
-      return remotedev_netdev;
+	  return remotedev_netdev;
    }
    remotedev_netdev = dev_get_by_name( &init_net, g_remote_device);
    if (remotedev_netdev) {
-      printk(KERN_ERR "%s: device '%s' now there.\n", __func__, remotedev_netdev->name);
+	  printk(KERN_ERR "%s: device '%s' now there.\n", __func__, remotedev_netdev->name);
    }
    return remotedev_netdev;
 }
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static void remove_connection(struct _remotedev_server *prdevs, struct _remotedev_server_conn *conn, int internal_error) {
-    RDEV_LOCK_TRC("remotedev_remove_conn for %p connindex %d link %d\n", conn, conn->conindex, atomic_read(&conn->link));
+static void remove_connection(struct _remotedev_server *prdevs, struct _remotedev_server_conn *conn,
+				int internal_error) {
+	RDEV_LOCK_TRC("remotedev_remove_conn for %p connindex %d link %d\n", conn, conn->conindex,
+				atomic_read(&conn->link));
 	if(conn->rhandle) {
 		prdevs->remotedev_close(conn->rhandle, internal_error);
 		conn->rhandle = NULL;
@@ -276,37 +283,39 @@ static void remove_connection(struct _remotedev_server *prdevs, struct _remotede
 }
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static struct sk_buff* lremotedev_allocskb(unsigned size, unsigned char type, unsigned short h_proto, unsigned char connindex, unsigned int seqnr, struct net_device *netdev, unsigned char** dataptr, int priority) {
-    struct sk_buff* skb;
-    struct ethhdr *ethh;
-    struct remotedev_hdr *rhdr;
-    u8 *data;
+static struct sk_buff* lremotedev_allocskb(unsigned size, unsigned char type, unsigned short h_proto,
+						unsigned char connindex, unsigned int seqnr,
+						struct net_device *netdev, unsigned char** dataptr, int priority) {
+	struct sk_buff* skb;
+	struct ethhdr *ethh;
+	struct remotedev_hdr *rhdr;
+	u8 *data;
 
-    skb = alloc_skb(REMOTEDEV_RESERVE + REMOTEDEV_HEADROOM + size, priority);
-    if (unlikely(!skb))  {
+	skb = alloc_skb(REMOTEDEV_RESERVE + REMOTEDEV_HEADROOM + size, priority);
+	if (unlikely(!skb))  {
 		return NULL;
 	}
-    skb_reserve(skb, REMOTEDEV_RESERVE);                        /* reserve headroom for cpmac */
-    (void)skb_put(skb, REMOTEDEV_HEADROOM + size);              /* set length */
-    ethh = (struct ethhdr *)skb->data;
-    memset(ethh->h_dest, 0xff, ETH_ALEN);
-    memcpy(ethh->h_source, netdev->dev_addr, ETH_ALEN);
-    ethh->h_proto  = htons(h_proto);  
-    rhdr		   = (struct remotedev_hdr *) (ethh + 1);
-    rhdr->type     = type;
-    rhdr->conindex = connindex;
-    rhdr->seqnr	   = htons(seqnr);
-    rhdr->len      = htons(size);
-    data		   = (u8 *) (rhdr + 1);
-    skb->dev	   = netdev;
-    skb->protocol  = htons(h_proto);
-    skb->pkt_type  = PACKET_OUTGOING;
-    skb_reset_network_header(skb);
+	skb_reserve(skb, REMOTEDEV_RESERVE);                        /* reserve headroom for cpmac */
+	(void)skb_put(skb, REMOTEDEV_HEADROOM + size);              /* set length */
+	ethh = (struct ethhdr *)skb->data;
+	memset(ethh->h_dest, 0xff, ETH_ALEN);
+	memcpy(ethh->h_source, netdev->dev_addr, ETH_ALEN);
+	ethh->h_proto  = htons(h_proto);  
+	rhdr		   = (struct remotedev_hdr *) (ethh + 1);
+	rhdr->type     = type;
+	rhdr->conindex = connindex;
+	rhdr->seqnr	   = htons(seqnr);
+	rhdr->len      = htons(size);
+	data		   = (u8 *) (rhdr + 1);
+	skb->dev	   = netdev;
+	skb->protocol  = htons(h_proto);
+	skb->pkt_type  = PACKET_OUTGOING;
+	skb_reset_network_header(skb);
 
-    if (dataptr) {
-        *dataptr = data;
-    }
-    return skb;
+	if (dataptr) {
+		*dataptr = data;
+	}
+	return skb;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -358,7 +367,8 @@ static int lremotedev_open(struct _remotedev_server_conn *conn){
 		DBG_INFO("%s: open(%x) denied\n", __func__, conn->prdevs->eth_p);
 		netdev = remotedev_device();
 		if(netdev) {
-			bye_skb = lremotedev_allocskb(0, REMOTEDEV_TYPE_APPL_BYE, conn->prdevs->eth_p, conn->conindex, conn->send_seqnr, netdev, NULL, GFP_USER);
+			bye_skb = lremotedev_allocskb(0, REMOTEDEV_TYPE_APPL_BYE, conn->prdevs->eth_p, conn->conindex,
+							conn->send_seqnr, netdev, NULL, GFP_USER);
 			if (bye_skb) {
 				dev_queue_xmit(bye_skb); /* queue paket for transmitting */
 			}
@@ -371,15 +381,15 @@ static int lremotedev_open(struct _remotedev_server_conn *conn){
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static void lremotedev_wrkq_rcv(struct work_struct *work){
-    struct _remotedev_server_conn *conn = container_of(work, struct _remotedev_server_conn, rx_work);
-    struct remotedev_hdr *rhdr;
-    unsigned char *buf = NULL;
+	struct _remotedev_server_conn *conn = container_of(work, struct _remotedev_server_conn, rx_work);
+	struct remotedev_hdr *rhdr;
+	unsigned char *buf = NULL;
 	unsigned int pkt_len;
-    struct sk_buff* skb;
+	struct sk_buff* skb;
 
-    while((skb = skb_dequeue(&conn->recvqueue))) {
-        /*--- printk(KERN_DEBUG "%s: skb %p\n", __func__, skb); ---*/
-        rhdr = (struct remotedev_hdr *) skb->data;
+	while((skb = skb_dequeue(&conn->recvqueue))) {
+		/*--- printk(KERN_DEBUG "%s: skb %p\n", __func__, skb); ---*/
+		rhdr = (struct remotedev_hdr *) skb->data;
 		pkt_len = ntohs(rhdr->len);
 		switch(REMOTE_TYP(rhdr->type)) {
 			case REMOTEDEV_TYPE_APPL_BYE:
@@ -400,7 +410,7 @@ static void lremotedev_wrkq_rcv(struct work_struct *work){
 				remotedev_conn_put(conn, "lremotedev_wrkq_rcv: demand done");
 				return;
 		}
-        skb_pull(skb, sizeof(struct remotedev_hdr)); /* strip headers */
+		skb_pull(skb, sizeof(struct remotedev_hdr)); /* strip headers */
 		if ((rhdr->type & REMOTEDEV_TYPE_START) == REMOTEDEV_TYPE_START) {
 			if(conn->recombine_len) {
 				printk(KERN_DEBUG "%s: illegal recombine_len=%d\n", __func__, conn->recombine_len);
@@ -412,7 +422,7 @@ static void lremotedev_wrkq_rcv(struct work_struct *work){
 			printk("%s: skb_len=%d < rhdr->len=%d reduce len\n", __func__, skb->len, pkt_len);
 			pkt_len = min(skb->len, pkt_len);
 		}
-        if((rhdr->type & REMOTEDEV_TYPE_END) == REMOTEDEV_TYPE_END) {
+		if((rhdr->type & REMOTEDEV_TYPE_END) == REMOTEDEV_TYPE_END) {
 			if(unlikely(conn->ignore_packet)) {
 				pkt_len = 0;
 			} else if(conn->recombine_len == 0) {
@@ -476,7 +486,7 @@ static struct _remotedev_server_conn *get_connection(struct _remotedev_server *p
 	conn->prdevs	 = prdevs;
 	__remotedev_conn_get(conn, 2, "alloc+first_get");
 	skb_queue_head_init(&conn->recvqueue);
-    INIT_WORK(&conn->rx_work, lremotedev_wrkq_rcv);
+	INIT_WORK(&conn->rx_work, lremotedev_wrkq_rcv);
 	spin_lock_bh(&prdevs->list_lock);
 	list_add(&conn->list, &prdevs->conn_list);
 	spin_unlock_bh(&prdevs->list_lock);
@@ -507,7 +517,8 @@ static void send_pong(struct _remotedev_server *prdevs) {
 }
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, struct packet_type *pt, struct net_device* orig_dev __attribute__((unused))) {
+static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, struct packet_type *pt,
+				struct net_device* orig_dev __attribute__((unused))) {
 	struct _remotedev_server *prdevs;
 	int ret = NET_RX_SUCCESS;
 	struct timeval tv;
@@ -515,64 +526,65 @@ static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, str
 	struct _remotedev_server_conn *conn = NULL;
 
 	if (netdev != remotedev_device()) {
-        printk(KERN_ERR "%s: no netdev\n", __func__);
-        kfree_skb(skb);
-        return NET_RX_DROP;
-	}
-#ifndef this_checks_are_not_really_needed_in_our_environment
-    if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL) {
-        printk(KERN_ERR "%s: recv: skb_share_check failed\n", __func__);
-		kfree_skb(skb);
-        return NET_RX_DROP;
-    }
-    if (skb_is_nonlinear(skb)) {
-        if (skb_linearize(skb) != 0) {
-            printk(KERN_ERR "%s: recv: skb_linearize failed\n", __func__);
-			kfree_skb(skb);
-			return NET_RX_DROP;
-        }
-    }
-    if (skb_cloned(skb) && !skb->sk) {
-        struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
- 
-        if (!nskb) {
-            printk(KERN_ERR "%s: recv: skb_copy failed\n", __func__);
-			kfree_skb(skb);
-			return NET_RX_DROP;
-        }
-        kfree_skb(skb);
-        skb = nskb;
-    }
-#endif
-    if (unlikely(skb->len < sizeof(struct remotedev_hdr))) {
-        printk(KERN_ERR "%s: recv: packet too small\n", __func__);
+		printk(KERN_ERR "%s: no netdev\n", __func__);
 		kfree_skb(skb);
 		return NET_RX_DROP;
-    }
+	}
+#ifndef this_checks_are_not_really_needed_in_our_environment
+	if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL) {
+		printk(KERN_ERR "%s: recv: skb_share_check failed\n", __func__);
+		kfree_skb(skb);
+		return NET_RX_DROP;
+	}
+	if (skb_is_nonlinear(skb)) {
+		if (skb_linearize(skb) != 0) {
+			printk(KERN_ERR "%s: recv: skb_linearize failed\n", __func__);
+			kfree_skb(skb);
+			return NET_RX_DROP;
+		}
+	}
+	if (skb_cloned(skb) && !skb->sk) {
+		struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
+ 
+		if (!nskb) {
+			printk(KERN_ERR "%s: recv: skb_copy failed\n", __func__);
+			kfree_skb(skb);
+			return NET_RX_DROP;
+		}
+		kfree_skb(skb);
+		skb = nskb;
+	}
+#endif
+	if (unlikely(skb->len < sizeof(struct remotedev_hdr))) {
+		printk(KERN_ERR "%s: recv: packet too small\n", __func__);
+		kfree_skb(skb);
+		return NET_RX_DROP;
+	}
 	prdevs = get_remotedev_server(ntohs(pt->type)); 
 	if(prdevs == NULL) {
 		printk(KERN_ERR "%s: no entry for 0x%x\n", __func__, ntohs(pt->type));
-        kfree_skb(skb);
-        return NET_RX_DROP;
+		kfree_skb(skb);
+		return NET_RX_DROP;
 	}
-    rhdr = (struct remotedev_hdr *) skb->data;
-    /*--- printk(KERN_DEBUG "%s:%x conn_index=%x seqnr=%d len=%d\n", __func__, rhdr->type, rhdr->conindex, ntohs(rhdr->seqnr), ntohs(rhdr->len)); ---*/
+	rhdr = (struct remotedev_hdr *) skb->data;
+	/*--- printk(KERN_DEBUG "%s:%x conn_index=%x seqnr=%d len=%d\n", __func__, rhdr->type, rhdr->conindex, ntohs(rhdr->seqnr), ntohs(rhdr->len)); ---*/
 
-    switch (REMOTE_TYP(rhdr->type)) {
-        case REMOTEDEV_TYPE_APPL:
+	switch (REMOTE_TYP(rhdr->type)) {
+		case REMOTEDEV_TYPE_APPL:
 			conn = get_connection(prdevs, rhdr->conindex, 1);
 			if(conn == NULL) {
 				ret = NET_RX_DROP;
 				break;
 			}
-            if(ntohs(rhdr->seqnr) != conn->recv_seqnr) {
-                printk(KERN_WARNING "%s: recv: conn %d lost packet(s) seq-nr %d != %d(cdev) !\n", __func__, conn->conindex, ntohs(rhdr->seqnr), conn->recv_seqnr);
-            }
-            conn->recv_seqnr = ntohs(rhdr->seqnr) + 1;
-            skb_get_timestamp(skb, &tv);
-            if (tv.tv_sec == 0) {
-                __net_timestamp(skb);
-            }
+			if(ntohs(rhdr->seqnr) != conn->recv_seqnr) {
+				printk(KERN_WARNING "%s: recv: conn %d lost packet(s) seq-nr %d != %d(cdev) !\n",
+							__func__, conn->conindex, ntohs(rhdr->seqnr), conn->recv_seqnr);
+			}
+			conn->recv_seqnr = ntohs(rhdr->seqnr) + 1;
+			skb_get_timestamp(skb, &tv);
+			if (tv.tv_sec == 0) {
+				__net_timestamp(skb);
+			}
 			skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
 			skb = NULL;
 			if(likely((rhdr->type & REMOTEDEV_TYPE_END) == REMOTEDEV_TYPE_END)) {
@@ -585,26 +597,28 @@ static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, str
 		case REMOTEDEV_TYPE_APPL_BYE:
 			conn = get_connection(prdevs, rhdr->conindex, (REMOTE_TYP(rhdr->type) == REMOTEDEV_TYPE_APPL_BYE) ? 0 : 1);
 			if(conn == NULL) {
-				printk(KERN_ERR "%s:%x conn_index=%x seqnr=%d len=%d dropped\n", __func__, rhdr->type, rhdr->conindex, ntohs(rhdr->seqnr), ntohs(rhdr->len));
+				printk(KERN_ERR "%s:%x conn_index=%x seqnr=%d len=%d dropped\n", __func__,
+							rhdr->type, rhdr->conindex, ntohs(rhdr->seqnr), ntohs(rhdr->len));
 				ret = NET_RX_DROP;
 				break;
 			}
 			skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
 			skb = NULL;
 			/*--- das close darf aber erst NACH den letzten Paketen erfolgen, deshalb hier auch in skb_receive_queue ---*/
-            RDEV_LOCK_TRC(KERN_DEBUG "%s: %s received conindex=%d\n", __func__, rhdr->type == REMOTEDEV_TYPE_APPL_BYE ? "bye" : "demand", conn->conindex);
+			RDEV_LOCK_TRC(KERN_DEBUG "%s: %s received conindex=%d\n", __func__,
+						rhdr->type == REMOTEDEV_TYPE_APPL_BYE ? "bye" : "demand", conn->conindex);
 			if(queue_work(prdevs->rcv_workqueue, &conn->rx_work) == 0) {
 				remotedev_conn_put(conn, "remotedev_netrecv() pending wkq(#1)");
 			}
 			break;
-        case REMOTEDEV_TYPE_PING:
-            DBG_INFO("%s: ping received\n", __func__);
+		case REMOTEDEV_TYPE_PING:
+			DBG_INFO("%s: ping received\n", __func__);
 			send_pong(prdevs);
-            break;
-        default:
-            printk(KERN_ERR "%s: recv: type %x not implemented\n", __func__, REMOTE_TYP(rhdr->type));
-            break;
-    }
+			break;
+		default:
+			printk(KERN_ERR "%s: recv: type %x not implemented\n", __func__, REMOTE_TYP(rhdr->type));
+			break;
+	}
 	if(skb) {
 		kfree_skb(skb);
 	}
@@ -614,21 +628,21 @@ static int remotedev_netrecv(struct sk_buff *skb, struct net_device *netdev, str
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static int remotedev_netdev_notifier_event(struct notifier_block *notifier __attribute__((unused)),
-                                       unsigned long event, void *ptr) {
+									   unsigned long event, void *ptr) {
    struct net_device *netdev = (struct net_device *) ptr;
 
    switch (event) {
-      case NETDEV_UNREGISTER:
-         if (netdev == remotedev_netdev) {
-            printk(KERN_ERR "%s: device %s gone.\n", __func__, netdev->name);
-            remotedev_netdev = NULL;
-         }
-         break;
+	  case NETDEV_UNREGISTER:
+		 if (netdev == remotedev_netdev) {
+			printk(KERN_ERR "%s: device %s gone.\n", __func__, netdev->name);
+			remotedev_netdev = NULL;
+		 }
+		 break;
 
-      case NETDEV_REGISTER:
-         DBG_INFO("%s: device %s NETDEV_REGISTER\n", __func__, netdev->name);
-         remotedev_device();
-         break;
+	  case NETDEV_REGISTER:
+		 DBG_INFO("%s: device %s NETDEV_REGISTER\n", __func__, netdev->name);
+		 remotedev_device();
+		 break;
    }
    return NOTIFY_DONE;
 }
@@ -644,7 +658,7 @@ void remotedev_net_init(char *remote_device){
 		return;
 	}
 	snprintf(g_remote_device, sizeof(g_remote_device), "%s", remote_device);
-    register_netdevice_notifier(&remotedev_netdev_notifier);
+	register_netdevice_notifier(&remotedev_netdev_notifier);
 	up(&remotedev_server_sema);
 }
 EXPORT_SYMBOL(remotedev_net_init);
@@ -661,7 +675,7 @@ void remotedev_net_exit(void){
 	}
 	if(g_remote_device[0]) {
 		unregister_netdevice_notifier(&remotedev_netdev_notifier);
-        remotedev_netdev   = NULL;
+		remotedev_netdev   = NULL;
 		g_remote_device[0] = 0;
 	}
 	up(&remotedev_server_sema);
@@ -685,8 +699,8 @@ int remotedev_write(void *rhandle, unsigned short h_proto, unsigned char *buf, u
 	int ret = (int)len;
 
 	DBG_TRC("%s(0x%x len=%u)\n", __func__, h_proto, len);
-    netdev = remotedev_device();
-    if(unlikely(netdev == NULL)) {
+	netdev = remotedev_device();
+	if(unlikely(netdev == NULL)) {
 		printk(KERN_ERR"%s: netdev=NULL\n", __func__);
 		return -EPIPE;
 	}
@@ -713,7 +727,8 @@ int remotedev_write(void *rhandle, unsigned short h_proto, unsigned char *buf, u
 		if (tail == len) {
 			type |= REMOTEDEV_TYPE_END;
 		}
-        skb = lremotedev_allocskb(tail, type, prdevs->eth_p, conn->conindex, conn->send_seqnr, netdev, &data, GFP_KERNEL);
+		skb = lremotedev_allocskb(tail, type, prdevs->eth_p, conn->conindex, conn->send_seqnr, netdev,
+						&data, GFP_KERNEL);
 		if (unlikely(!skb)) {
 			ret = -EPIPE;
 			break;
@@ -746,31 +761,31 @@ EXPORT_SYMBOL(remotedev_write);
  * Der Kontext der Callbacks ist fein saeuberlich serialisert ein rx-worker-thread
 \*-------------------------------------------------------------------------------------*/
 int remotedev_server_create(unsigned short h_proto,
-							  /*--------------------------------------------------------------------------------*\
-							  Callback Remotseite macht open() 
-							  conn:    Connection-Handle
-							  h_proto: ETH-Protokoll
-							  ret: NULL Verbindung ablehnen, sonst rhandle
-							  \*--------------------------------------------------------------------------------*/
-							  void *(*remotedev_open)(unsigned short h_proto),
-							  /*--------------------------------------------------------------------------------*\
-							   * Callback RemoteSeite macht write()
-							   * rhandle: Handle von remotedev_open()
-							   * buf, len: die Daten
-						      \*--------------------------------------------------------------------------------*/
-							  void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len),
-							  /*--------------------------------------------------------------------------------*\
-							   * optional: Callback RemoteSeite macht read mit angeforderter Laenge
-							   * rhandle: Handle von remotedev_open()
-							   * len: die angeforderte Laenge
-						      \*--------------------------------------------------------------------------------*/
-							  void (*remotedev_demand)(void *rhandle, unsigned int len),
-							  /*--------------------------------------------------------------------------------*\
-							   * Callback RemoteSeite: macht close()
-							   * internal_error: 0 von Gegenseite, sonst internes Problem
-						      \*--------------------------------------------------------------------------------*/
-							  void (*remotedev_close)(void *rhandle, int internal_error)
-							  ){
+			/*--------------------------------------------------------------------------------*\
+			Callback Remotseite macht open() 
+			conn:    Connection-Handle
+			h_proto: ETH-Protokoll
+			ret: NULL Verbindung ablehnen, sonst rhandle
+			\*--------------------------------------------------------------------------------*/
+			void *(*remotedev_open)(unsigned short h_proto),
+			/*--------------------------------------------------------------------------------*\
+			* Callback RemoteSeite macht write()
+			* rhandle: Handle von remotedev_open()
+			* buf, len: die Daten
+			\*--------------------------------------------------------------------------------*/
+			void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len),
+			/*--------------------------------------------------------------------------------*\
+			* optional: Callback RemoteSeite macht read mit angeforderter Laenge
+			* rhandle: Handle von remotedev_open()
+			* len: die angeforderte Laenge
+			\*--------------------------------------------------------------------------------*/
+			void (*remotedev_demand)(void *rhandle, unsigned int len),
+			/*--------------------------------------------------------------------------------*\
+			* Callback RemoteSeite: macht close()
+			* internal_error: 0 von Gegenseite, sonst internes Problem
+			\*--------------------------------------------------------------------------------*/
+			void (*remotedev_close)(void *rhandle, int internal_error)
+			){
 	struct _remotedev_server *prdevs;
 	DBG_INFO("%s(0x%x)\n", __func__, h_proto);
 	if((remotedev_open == NULL) || (remotedev_close == NULL) || (remotedev_rcv == NULL)) {
@@ -796,7 +811,7 @@ int remotedev_server_create(unsigned short h_proto,
 	atomic_set(&prdevs->link, 0);
 	spin_lock_init(&prdevs->list_lock);
 	INIT_LIST_HEAD(&prdevs->conn_list);
-    prdevs->rcv_workqueue = create_workqueue("remotedev_rcv");
+	prdevs->rcv_workqueue = create_workqueue("remotedev_rcv");
 	if(prdevs->rcv_workqueue == NULL) {
 		up(&remotedev_server_sema);
 		kfree(prdevs);
@@ -816,7 +831,7 @@ int remotedev_server_create(unsigned short h_proto,
 	list_add(&prdevs->list, &remotedev_server_list); /*--- remote-server in globale Liste ---*/
 	spin_unlock_bh(&remotedev_server_list_lock);
 
-    dev_add_pack(&prdevs->rpacket_type);
+	dev_add_pack(&prdevs->rpacket_type);
 	up(&remotedev_server_sema);
 	return 0;
 }
@@ -837,7 +852,7 @@ void remotedev_server_delete(unsigned short h_proto) {
 		up(&remotedev_server_sema);
 		return;
 	}
-    dev_remove_pack(&prdevs->rpacket_type);
+	dev_remove_pack(&prdevs->rpacket_type);
 	destroy_workqueue(prdevs->rcv_workqueue);
 
 	netdev = remotedev_device();
@@ -847,7 +862,8 @@ void remotedev_server_delete(unsigned short h_proto) {
 		struct sk_buff * bye_skb;
 		DBG_INFO("%s: close(%p) by server_delete\n", __func__, conn->rhandle);
 		if(netdev) {
-			bye_skb = lremotedev_allocskb(0, REMOTEDEV_TYPE_APPL_BYE, prdevs->eth_p, conn->conindex, conn->send_seqnr, netdev, NULL, GFP_USER);
+			bye_skb = lremotedev_allocskb(0, REMOTEDEV_TYPE_APPL_BYE, prdevs->eth_p, conn->conindex,
+							conn->send_seqnr, netdev, NULL, GFP_USER);
 			if (bye_skb) {
 				dev_queue_xmit(bye_skb); /* queue paket for transmitting */
 			}
@@ -956,9 +972,10 @@ static void testremotedev_close(void *rhandle, int internal_error) {
 	for(i = 0; i < ARRAY_EL(test); i++) {
 		if(&test[i] == rhandle) {
 			test[i].used = 0;
-			printk(KERN_ERR "%s: %p send: %d bytes check=%x received: %d bytes check=%x freed", __func__, rhandle, 
-									test[i].send_count, test[i].send_sum, 
-									test[i].rcv_count, test[i].rcv_sum);
+			printk(KERN_ERR "%s: %p send: %d bytes check=%x received: %d bytes check=%x freed", __func__,
+						rhandle, 
+						test[i].send_count, test[i].send_sum, 
+						test[i].rcv_count, test[i].rcv_sum);
 			return;
 		}
 	}
@@ -973,7 +990,8 @@ int remotedev_servertest(int mode, unsigned short h_proto, char *net) {
 			break;
 		case 1:
 			if(h_proto) {
-				result = remotedev_server_create(h_proto, testremotedev_open, testremotedev_rcv, testremotedev_demand, testremotedev_close);
+				result = remotedev_server_create(h_proto, testremotedev_open, testremotedev_rcv,
+								testremotedev_demand, testremotedev_close);
 				if(result) {
 					printk(KERN_ERR "%s: cant' create remotedev_server %d\n", __func__, result);
 				}

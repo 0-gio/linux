@@ -16,7 +16,7 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 /*
  * IN_* from inotfy.h lines up EXACTLY with FS_*, this is so we can easily
@@ -54,26 +54,38 @@
 /* This inode cares about things that happen to its children.  Always set for
  * dnotify and inotify. */
 #define FS_EVENT_ON_CHILD	0x08000000
+/**
+ * This inode cares about things that happen to its children and their children.
+ * May be configured for inotify by using the IN_RECURSIVE flag.
+ */
+#define FS_EVENT_ON_CHILD_RECURSIVLY 0x10000000
 
 /* This is a list of all events that may get sent to a parernt based on fs event
  * happening to inodes inside that directory */
 #define FS_EVENTS_POSS_ON_CHILD   (FS_ACCESS | FS_MODIFY | FS_ATTRIB |\
 				   FS_CLOSE_WRITE | FS_CLOSE_NOWRITE | FS_OPEN |\
 				   FS_MOVED_FROM | FS_MOVED_TO | FS_CREATE |\
-				   FS_DELETE | FS_OPEN_PERM | FS_ACCESS_PERM)
+				   FS_DELETE)
+
+/**
+ * This is a list of all events that are allowed to propagate recursivly upwards
+ * the dentry tree
+ */
+#define FS_EVENTS_POSS_ON_CHILD_RECURSIVLY                                 \
+	(FS_CLOSE_WRITE | FS_CLOSE_NOWRITE | FS_MOVED_FROM | FS_MOVED_TO | \
+	 FS_CREATE | FS_DELETE)
 
 #define FS_MOVE			(FS_MOVED_FROM | FS_MOVED_TO)
 
 #define ALL_FSNOTIFY_PERM_EVENTS (FS_OPEN_PERM | FS_ACCESS_PERM)
 
-#define ALL_FSNOTIFY_EVENTS (FS_ACCESS | FS_MODIFY | FS_ATTRIB | \
-			     FS_CLOSE_WRITE | FS_CLOSE_NOWRITE | FS_OPEN | \
-			     FS_MOVED_FROM | FS_MOVED_TO | FS_CREATE | \
-			     FS_DELETE | FS_DELETE_SELF | FS_MOVE_SELF | \
-			     FS_UNMOUNT | FS_Q_OVERFLOW | FS_IN_IGNORED | \
-			     FS_OPEN_PERM | FS_ACCESS_PERM | FS_EXCL_UNLINK | \
-			     FS_ISDIR | FS_IN_ONESHOT | FS_DN_RENAME | \
-			     FS_DN_MULTISHOT | FS_EVENT_ON_CHILD)
+#define ALL_FSNOTIFY_EVENTS                                                   \
+	(FS_ACCESS | FS_MODIFY | FS_ATTRIB | FS_CLOSE_WRITE |                 \
+	 FS_CLOSE_NOWRITE | FS_OPEN | FS_MOVED_FROM | FS_MOVED_TO |           \
+	 FS_CREATE | FS_DELETE | FS_DELETE_SELF | FS_MOVE_SELF | FS_UNMOUNT | \
+	 FS_Q_OVERFLOW | FS_IN_IGNORED | FS_OPEN_PERM | FS_ACCESS_PERM |      \
+	 FS_EXCL_UNLINK | FS_ISDIR | FS_IN_ONESHOT | FS_DN_RENAME |           \
+	 FS_DN_MULTISHOT | FS_EVENT_ON_CHILD | FS_EVENT_ON_CHILD_RECURSIVLY)
 
 struct fsnotify_group;
 struct fsnotify_event;
@@ -88,10 +100,9 @@ struct fsnotify_event_private_data;
  *		if the group is interested in this event.
  * handle_event - main call for a group to handle an fs event
  * free_group_priv - called when a group refcnt hits 0 to clean up the private union
- * freeing_mark - called when a mark is being destroyed for some reason.  The group
- * 		MUST be holding a reference on each mark and that reference must be
- * 		dropped in this function.  inotify uses this function to send
- * 		userspace messages that marks have been removed.
+ * freeing-mark - this means that a mark has been flagged to die when everything
+ *		finishes using it.  The function is supplied with what must be a
+ *		valid group and inode to use to clean up.
  */
 struct fsnotify_ops {
 	bool (*should_send_event)(struct fsnotify_group *group, struct inode *inode,
@@ -142,13 +153,11 @@ struct fsnotify_group {
 	unsigned int priority;
 
 	/* stores all fastpath marks assoc with this group so they can be cleaned on unregister */
-	struct mutex mark_mutex;	/* protect marks_list */
+	spinlock_t mark_lock;		/* protect marks_list */
 	atomic_t num_marks;		/* 1 for each mark and 1 for not being
 					 * past the point of no return when freeing
 					 * a group */
 	struct list_head marks_list;	/* all inode marks for this group */
-
-	struct fasync_struct    *fsn_fa;    /* async notification */
 
 	/* groups can define private fields here or use the void *private */
 	union {
@@ -157,6 +166,8 @@ struct fsnotify_group {
 		struct inotify_group_private_data {
 			spinlock_t	idr_lock;
 			struct idr      idr;
+			u32             last_wd;
+			struct fasync_struct    *fa;    /* async notification */
 			struct user_struct      *user;
 		} inotify_data;
 #endif
@@ -288,6 +299,7 @@ struct fsnotify_mark {
 		struct fsnotify_inode_mark i;
 		struct fsnotify_vfsmount_mark m;
 	};
+	struct list_head free_g_list;	/* tmp list used when freeing this mark */
 	__u32 ignored_mask;		/* events types to ignore */
 #define FSNOTIFY_MARK_FLAG_INODE		0x01
 #define FSNOTIFY_MARK_FLAG_VFSMOUNT		0x02
@@ -321,6 +333,21 @@ static inline int fsnotify_inode_watches_children(struct inode *inode)
 	return inode->i_fsnotify_mask & FS_EVENTS_POSS_ON_CHILD;
 }
 
+static inline int
+fsnotify_inode_watches_children_recursivly(struct inode *inode)
+{
+	/*
+	 * FS_EVENT_ON_CHILD is set if the inode may care
+	 */
+	if (!(inode->i_fsnotify_mask & FS_EVENT_ON_CHILD_RECURSIVLY))
+		return 0;
+	/*
+	 * this inode might care about child events, does it care about the
+	 * specific set of events that can happen on a child?
+	 */
+	return inode->i_fsnotify_mask & FS_EVENTS_POSS_ON_CHILD_RECURSIVLY;
+}
+
 /*
  * Update the dentry with a flag indicating the interest of its parent to receive
  * filesystem events when those events happens to this dentry->d_inode.
@@ -343,6 +370,13 @@ static inline void __fsnotify_update_dcache_flags(struct dentry *dentry)
 		dentry->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
 	else
 		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
+
+	if (parent->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY ||
+	    (parent->d_inode &&
+	     fsnotify_inode_watches_children_recursivly(parent->d_inode)))
+		dentry->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
+	else
+		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY;
 }
 
 /*
@@ -360,16 +394,11 @@ static inline void __fsnotify_d_instantiate(struct dentry *dentry, struct inode 
 
 /* called from fsnotify listeners, such as fanotify or dnotify */
 
-/* create a new group */
+/* get a reference to an existing or create a new group */
 extern struct fsnotify_group *fsnotify_alloc_group(const struct fsnotify_ops *ops);
-/* get reference to a group */
-extern void fsnotify_get_group(struct fsnotify_group *group);
 /* drop reference on a group from fsnotify_alloc_group */
 extern void fsnotify_put_group(struct fsnotify_group *group);
-/* destroy group */
-extern void fsnotify_destroy_group(struct fsnotify_group *group);
-/* fasync handler function */
-extern int fsnotify_fasync(int fd, struct file *file, int on);
+
 /* take a reference to an event */
 extern void fsnotify_get_event(struct fsnotify_event *event);
 extern void fsnotify_put_event(struct fsnotify_event *event);
@@ -410,13 +439,8 @@ extern void fsnotify_set_mark_mask_locked(struct fsnotify_mark *mark, __u32 mask
 /* attach the mark to both the group and the inode */
 extern int fsnotify_add_mark(struct fsnotify_mark *mark, struct fsnotify_group *group,
 			     struct inode *inode, struct vfsmount *mnt, int allow_dups);
-extern int fsnotify_add_mark_locked(struct fsnotify_mark *mark, struct fsnotify_group *group,
-				    struct inode *inode, struct vfsmount *mnt, int allow_dups);
-/* given a group and a mark, flag mark to be freed when all references are dropped */
-extern void fsnotify_destroy_mark(struct fsnotify_mark *mark,
-				  struct fsnotify_group *group);
-extern void fsnotify_destroy_mark_locked(struct fsnotify_mark *mark,
-					 struct fsnotify_group *group);
+/* given a mark, flag it to be freed when all references are dropped */
+extern void fsnotify_destroy_mark(struct fsnotify_mark *mark);
 /* run all the marks in a group, and clear all of the vfsmount marks */
 extern void fsnotify_clear_vfsmount_marks_by_group(struct fsnotify_group *group);
 /* run all the marks in a group, and clear all of the inode marks */
@@ -474,6 +498,22 @@ static inline void fsnotify_unmount_inodes(struct list_head *list)
 {}
 
 #endif	/* CONFIG_FSNOTIFY */
+
+#if defined(CONFIG_FSNOTIFY) && defined(CONFIG_FSNOTIFY_RECURSIVE)
+extern int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry,
+				       struct dentry *first_parent,
+				       const char *name, __u32 mask,
+				       u32 cookie);
+#else
+static inline int __fsnotify_parent_recursive(struct path *path,
+					      struct dentry *dentry,
+					      struct dentry *first_parent,
+					      const char *name, __u32 mask,
+					      u32 cookie)
+{
+	return 0;
+}
+#endif
 
 #endif	/* __KERNEL __ */
 

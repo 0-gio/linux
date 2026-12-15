@@ -23,12 +23,14 @@
 /*--------------------------------------------------------------------------------*\
  * An/Abmelden  an der andern CPU 
 \*--------------------------------------------------------------------------------*/
-int avm_event_remote_source_register(struct _avm_event_source *source_handle, char *name, struct _avm_event_id_mask *id_mask);
+int avm_event_remote_source_register(struct _avm_event_source *source_handle, char *name,
+					struct _avm_event_id_mask *id_mask);
 int avm_event_remote_source_release(struct _avm_event_source *source_handle, struct _avm_event_id_mask *id_mask);
 /*--------------------------------------------------------------------------------*\
  * sende Event zur anderen CPU
 \*--------------------------------------------------------------------------------*/
-int avm_event_remote_source_trigger(struct _avm_event_source *event_source, enum _avm_event_id id, unsigned int data_length, void *data);
+int avm_event_remote_source_trigger(struct _avm_event_source *event_source, enum _avm_event_id id,
+					unsigned int data_length, void *data);
 
 /*--------------------------------------------------------------------------------*\
  * Notifier auf anderen CPU triggern
@@ -46,7 +48,8 @@ int avm_event_remote_notifier(struct _avm_event_open_data *open_data, struct _av
 /*--------------------------------------------------------------------------------*\
  * wird von der Remoteschnittstelle aufgerufen in handle_remote_source_register_request()
 \*--------------------------------------------------------------------------------*/
-void *avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask, void (*notify)(void *, enum _avm_event_id), void *Context);
+void *avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
+					void (*notify)(void *, enum _avm_event_id), void *Context);
 
 /*--------------------------------------------------------------------------------*\
  * wird von der Remoteschnittstelle aufgerufen installiert mit handle_remote_source_register_request()
@@ -67,11 +70,11 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id, unsigned
 typedef int (*avm_event_tffs_cb)(void *priv, struct avm_event_tffs *tffs_data);
 
 struct event_tffs_handle{
-    struct _event_node_ctrl *pctrl;
-    struct avm_event_message send_msg;
-    uint32_t id;
-    avm_event_tffs_cb callback;
-    void *cb_data;
+	struct _event_node_ctrl *pctrl;
+	struct avm_event_message send_msg;
+	uint32_t id;
+	avm_event_tffs_cb callback;
+	void *cb_data;
 };
 
 #define MAX_TFFS_HANDLES 4

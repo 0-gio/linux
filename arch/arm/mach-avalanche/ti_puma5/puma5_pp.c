@@ -27,26 +27,16 @@
  * data and the generic PPD init function gets called in the end
  * with this data.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-#include <asm-arm/arch-avalanche/generic/pal.h>
-#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
-#include <asm-arm/arch-avalanche/generic/pal_cppi41pvt.h>
+#include <arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal_cppi41.h>
+#include <arch-avalanche/generic/pal_cppi41pvt.h>
 #include <linux/netdevice.h>
 #include <linux/proc_fs.h>
-#include <linux/unistd.h>
+#include <unistd.h>
 
 #include <asm-arm/arch-avalanche/generic/ti_ppd.h>
 #include <asm-arm/arch-avalanche/puma5/puma5_pp.h>
 #include <asm-arm/arch-avalanche/puma5/puma5_cppi.h>
-
-#define MAX_PREFETCHER_INIT_CB 2 /* increase when needed */
-typedef void (*avavalnche_prefetcher_cb_func)(int fail);
-static avavalnche_prefetcher_cb_func prefetcher_init_cb[MAX_PREFETCHER_INIT_CB];
-static int prefetcher_init_cb_num = 0;
-static int prefetcher_init_status = 0xdeadf00d;
 
 /* On-Chip descriptor management
  * IMPORTANT NOTES:
@@ -114,9 +104,18 @@ typedef struct
 EmbBDCfg ppEmbBDCfg_g = 
 {
     .qMgr       = PAL_CPPI41_QUEUE_MGR_PARTITION_SR,
-    .numDesc    = 2496 + PPFW_EVENT_DESC_NUM, /* Must be same as in Cppi Cgf structure */
+    .numDesc    = 2496
+#ifdef CONFIG_AVM_WLANNI
+                  + WLAN_RX_EMBEDDED_BD_NUM + WLAN_TX_EMBEDDED_BD_NUM
+#endif
+	              + PPFW_EVENT_DESC_NUM, /* Must be same as in Cppi Cgf structure */
     .szDesc     = 64,   /* Must be same as for specific region */
-    .numBlks    = 7,    /* Change for each block added/removed */
+    .numBlks    =
+	                7
+#ifdef CONFIG_AVM_WLANNI
+                  + 2
+#endif
+	                 ,    /* Change for each block added/removed */
 
     /* Host2PP Infra 0 */
     .BDBlk[0].numDesc   = PPFW_RX_EMBEDDED_BD_NUM_LOW,
@@ -151,6 +150,18 @@ EmbBDCfg ppEmbBDCfg_g =
     .BDBlk[6].numDesc   = PPFW_EVENT_DESC_NUM,
     .BDBlk[6].qNum      = PP_HOST_EVENT_FDQ,      //PP_HOST_EVENT_FDQMGR
     .BDBlk[6].pktType   = PAL_CPPI4_HOSTDESC_PKT_TYPE_ETH,
+
+#ifdef CONFIG_AVM_WLANNI
+    /* WLAN RX */
+    .BDBlk[7].numDesc   = WLAN_RX_EMBEDDED_BD_NUM,
+    .BDBlk[7].qNum      = WLAN_IN_CPPI4x_FD_QNUM,
+    .BDBlk[7].pktType   = PAL_CPPI4_HOSTDESC_PKT_TYPE_ETH,
+
+    /* WLAN TX */
+    .BDBlk[8].numDesc   = WLAN_TX_EMBEDDED_BD_NUM,
+    .BDBlk[8].qNum      = WLAN_OUT_CPPI4x_FD_QNUM,
+    .BDBlk[8].pktType   = PAL_CPPI4_HOSTDESC_PKT_TYPE_ETH,
+#endif
 };
 
  
@@ -325,7 +336,7 @@ void pp_test_usage(void)
     printk("send pktString[hex byte string with : as delimiter] pktSize[64-1518,pktSize>=length(pktString)] pktNum srcPort[0-%d] dstQueue[0-%d]\n", PAL_CPPI41_SOURCE_PORT_DOCSIS, PAL_CPPI41_SR_QMGR_TOTAL_Q_COUNT);
 }
 
-static ssize_t pp_test(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+static int pp_test(struct file *file, const char *buffer, unsigned long count, void *data)
 {
     char    proc_cmd[2000];
     char*   argv[10];
@@ -778,6 +789,22 @@ int avalanche_ppd_init(void)
     }
     /************************************************/
 
+#ifdef CONFIG_AVM_WLANNI
+    /************************************************/
+    /*                WLAN                          */
+    /*                                              */
+    tmpBufPool.bPool    = BMGR0_POOL09;
+    if ((PAL_cppi4BufPoolInit(hnd, tmpBufPool,
+                        BMGR0_POOL09_REF_CNT,
+                        BMGR0_POOL09_BUF_SIZE,
+                        BMGR0_POOL09_BUF_COUNT )) == NULL)
+    {
+        printk ("PAL_cppi4BufPoolInit for pool %d FAILED.\n", tmpBufPool.bPool);
+        return -1;
+    }
+    /************************************************/
+#endif
+
     /******************** Buffer pool Init done *****************************/
 
 
@@ -953,29 +980,9 @@ int avalanche_ppd_init(void)
     }
     return 0;
 }
-
-static const struct file_operations pp_test_proc_fops = {
-  .write = pp_test
-};
-
-int avalanche_prefetcher_register_callback(void (*cb)(int))
-{
-    if (prefetcher_init_status != 0xdeadf00d) {
-        cb(prefetcher_init_status);
-        return 0;
-    }
-    if (prefetcher_init_cb_num == MAX_PREFETCHER_INIT_CB) {
-        printk("Failed to register prefetcher callback: too many callbacks\n");
-        return -1;
-    }
-    prefetcher_init_cb[prefetcher_init_cb_num++] = cb;
-    return 0;
-}
-
 int avalanche_prefetcher_init (void)
 {
     int i;
-    int ret = 0;
     Uint32 pRcbMem;
     APDSP_Command_Buffer_RegsOvly apdsp;
     PAL_Handle hnd, preFQHnd, preFBQHnd; 
@@ -1026,8 +1033,7 @@ int avalanche_prefetcher_init (void)
     if( i==1000000 ) { 
         printk("%s(%d): Error - APDSP firmware not responding!\n", 
                 __FUNCTION__, __LINE__); 
-        ret = -1;
-        goto out;
+        return -1; 
     }
 
     if (ACMD_GET_RETCODE(apdsp->Command) != 1)
@@ -1052,8 +1058,7 @@ int avalanche_prefetcher_init (void)
     if( i==1000000 ) { 
         printk("%s(%d): Error - APDSP firmware not responding!\n", 
                 __FUNCTION__, __LINE__); 
-        ret = -1;
-        goto out;
+        return -1; 
     }
     if (ACMD_GET_RETCODE(apdsp->Command) != 1)
         printk("%s(%d):return code 0x%02x\n", 
@@ -1072,8 +1077,7 @@ int avalanche_prefetcher_init (void)
     if( i==1000000 ) {
         printk("%s(%d): Error - APDSP firmware not responding!\n", 
                 __FUNCTION__, __LINE__); 
-        ret = -1;
-        goto out;
+        return -1; 
     }
 
     if (ACMD_GET_RETCODE(apdsp->Command) != 1)
@@ -1081,21 +1085,19 @@ int avalanche_prefetcher_init (void)
                 __FUNCTION__, __LINE__, ACMD_GET_RETCODE(apdsp->Command));
     /*********** Prefetcher setup done **************************/
     {
-        struct proc_dir_entry *pp_test_proc = proc_create("pp_test" ,0644, init_net.proc_net, &pp_test_proc_fops);
-        if(!pp_test_proc)
+        struct proc_dir_entry *pp_test_proc = create_proc_entry("pp_test" ,0644, init_net.proc_net);
+        if(pp_test_proc)
+        {
+            pp_test_proc->data = NULL;
+            pp_test_proc->write_proc = pp_test;
+            pp_test_proc->read_proc  = NULL;
+        }
+        else
         {
             printk("%s(%d): Error - pp_test proc creation failed\n", __FUNCTION__, __LINE__);
-            ret = -1;
-            goto out;
+            return -1;
         }
     }
-
-out:
-    prefetcher_init_status = ret;
-    for (i = 0; i < prefetcher_init_cb_num; i++) {
-        prefetcher_init_cb[i](ret);
-    }
-    prefetcher_init_cb_num = 0; /* just to protect from double calls. */
     return 0;
 }
 
@@ -1292,7 +1294,6 @@ Int32 ti_pp_disable_psm (void)
 
 subsys_initcall(avalanche_ppd_init);
 EXPORT_SYMBOL(avalanche_prefetcher_init);
-EXPORT_SYMBOL(avalanche_prefetcher_register_callback);
 EXPORT_SYMBOL(ti_pp_get_pref_stats);
 EXPORT_SYMBOL(ti_pp_get_n_clear_pref_stats);
 EXPORT_SYMBOL(ti_pp_enable_psm);

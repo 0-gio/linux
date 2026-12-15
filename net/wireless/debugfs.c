@@ -13,6 +13,12 @@
 #include "core.h"
 #include "debugfs.h"
 
+static int cfg80211_open_file_generic(struct inode *inode, struct file *file)
+{
+	file->private_data = inode->i_private;
+	return 0;
+}
+
 #define DEBUGFS_READONLY_FILE(name, buflen, fmt, value...)		\
 static ssize_t name## _read(struct file *file, char __user *userbuf,	\
 			    size_t count, loff_t *ppos)			\
@@ -27,7 +33,7 @@ static ssize_t name## _read(struct file *file, char __user *userbuf,	\
 									\
 static const struct file_operations name## _ops = {			\
 	.read = name## _read,						\
-	.open = simple_open,						\
+	.open = cfg80211_open_file_generic,				\
 	.llseek = generic_file_llseek,					\
 };
 
@@ -74,7 +80,7 @@ static ssize_t ht40allow_map_read(struct file *file,
 	if (!buf)
 		return -ENOMEM;
 
-	rtnl_lock();
+	mutex_lock(&cfg80211_mutex);
 
 	for (band = 0; band < IEEE80211_NUM_BANDS; band++) {
 		sband = wiphy->bands[band];
@@ -85,7 +91,7 @@ static ssize_t ht40allow_map_read(struct file *file,
 						buf, buf_size, offset);
 	}
 
-	rtnl_unlock();
+	mutex_unlock(&cfg80211_mutex);
 
 	r = simple_read_from_buffer(user_buf, count, ppos, buf, offset);
 
@@ -96,7 +102,7 @@ static ssize_t ht40allow_map_read(struct file *file,
 
 static const struct file_operations ht40allow_map_ops = {
 	.read = ht40allow_map_read,
-	.open = simple_open,
+	.open = cfg80211_open_file_generic,
 	.llseek = default_llseek,
 };
 

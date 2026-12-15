@@ -21,10 +21,7 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
+
 
 /******************************************************************************
  * FILE PURPOSE:     - LED manager module Source
@@ -47,17 +44,17 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/version.h>
-#include <linux/proc_fs_macros.h>
+#include <linux/proc_fs.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/spinlock.h> 
-#include <asm-arm/arch-avalanche/generic/avalanche_intc.h>
-#include <asm-arm/arch-avalanche/generic/led_hal.h>
-#include <asm-arm/arch-avalanche/generic/led_platform.h>
-#include <asm-arm/arch-avalanche/generic/led_manager.h>
+#include <arch-avalanche/generic/avalanche_intc.h>
+#include <arch-avalanche/generic/led_hal.h>
+#include <arch-avalanche/generic/led_platform.h>
+#include <arch-avalanche/generic/led_manager.h>
 
 /* End - Header Includes */                                                                                   
 #include <linux/moduleparam.h>
@@ -85,7 +82,7 @@ static DRIVER_ATTR(version, S_IRUGO, show_driver_version_led, NULL);
 
 /* dummy function. Necessary while initializing the device_driver structure
  * for sysfs*/
-static int led_probe_dev(struct device *dev)
+static int __devinit led_probe_dev(struct device *dev)
 {
     return 0;
 }
@@ -250,21 +247,27 @@ struct file_operations led_fops = {
 
 /* Proc function to display driver version */
 static int
-led_ver_info(struct seq_file *m, void *v)
+led_ver_info(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-    seq_printf(m,"\nTI Linux LED Driver Version %s\n",TI_LED_VERSION);
+    int len=0;
 
-    return 0;
+    len += sprintf(buf +len,"\nTI Linux LED Driver Version %s\n",TI_LED_VERSION);
+
+    return len;
 }
 
 /* proc interface /proc/avalanche/led  */
-int led_cfg_info(struct seq_file *m, void *v)
+int led_cfg_info(char* buf, char **start, off_t offset, int count,
+                 int *eof, void *data)
 {
-    return led_hal_dump_cfg_info(m);
+    int len=0;
+    int limit = count - 80;
+
+    len = led_hal_dump_cfg_info(buf, limit);
+
+    return len;
 }
 
-DECLARE_PROCFS_READ_ENTRY(led_ver_info, led_ver_info)
-DECLARE_PROCFS_READ_ENTRY(led_cfg_info, led_cfg_info)
 
 int __init led_drv_init(void)
 {
@@ -334,8 +337,9 @@ int __init led_drv_init(void)
     _led_manager_init();
 
     /* create proc entry */
-    proc_create("avalanche/led_cfg", 0, NULL, &led_cfg_info_proc_fops);
-    proc_create("avalanche/led_ver", 0, NULL, &led_ver_info_proc_fops);
+    create_proc_read_entry("avalanche/led_cfg", 0, NULL, led_cfg_info, NULL);
+    create_proc_read_entry("avalanche/led_ver", 0, NULL, led_ver_info, NULL);
+
     printk("TI LED driver initialized [major=%d]\n", tiled_major_num);
     return 0;
 

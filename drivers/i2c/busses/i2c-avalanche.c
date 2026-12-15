@@ -5,7 +5,7 @@
  * see below
  *
  *
- * Copyright (C) 2008, Texas Instruments, Incorporated
+ * Copyright (C) 2008-2014, Texas Instruments, Incorporated
  *
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
@@ -21,10 +21,6 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 
 /** \file   i2c-avalanche.c
@@ -209,8 +205,8 @@ static int iic_avalanche_init( void )
 	iic_avalanche_priv_data.polling_mode	= polling_mode;
 	iic_avalanche_priv_data.spike_filter	= spike_filter;
 
-	DEBUG_IIC_BUS("values of the parameters is \n clock = %d\n polling_mode"
-				" = %d\n spike_filter = %d\n",iic_avalanche_priv_data.clock,
+	DEBUG_IIC_BUS("values of the parameters is \n clock = %d\n  \ polling_mode \
+				 = %d\n spike_filter = %d\n",iic_avalanche_priv_data.clock,
      			iic_avalanche_priv_data.polling_mode,
                 iic_avalanche_priv_data.spike_filter);
 
@@ -266,8 +262,8 @@ static int iic_avalanche_init( void )
 		ret = -ENODEV;
 		goto i2c_avalanche_bus_fail;
 	}
-    //DEBUG_IIC_BUS("Found device at %#x irq %d.\n",
-    //         (unsigned int)iic_avalanche_priv_data.iic_base,(unsigned int)iic_avalanche_priv_data.iic_irq);
+  //  DEBUG_IIC_BUS("Found device at %#x irq %d.\n",
+   //          (unsigned int)piic->iic_base,(unsigned int)piic->iic_irq);
 	return ret;
 
 i2c_avalanche_bus_fail:

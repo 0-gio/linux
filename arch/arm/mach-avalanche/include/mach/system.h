@@ -26,11 +26,12 @@
 #ifndef __ASM_ARCH_SYSTEM_H
 #define __ASM_ARCH_SYSTEM_H
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <mach/io.h>
+#include <arch-avalanche/generic/pal.h>
 extern void avalanche_system_reset(PAL_SYS_SYSTEM_RST_MODE_T mode);
 extern void avalanche_processor_idle(void);
 
-static inline void arch_reset(char mode, const char *cmd  )
+static void arch_reset(char mode, const char *cmd  )
 {
 	local_irq_disable();
 	avalanche_system_reset((PAL_SYS_SYSTEM_RST_MODE_T)0);	

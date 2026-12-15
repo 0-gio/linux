@@ -27,7 +27,7 @@
  * ramtest.c: Generic RAM testing code. 
  */
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 static unsigned int testpat[] = { 
                                   0x55555555,0xaaaaaaaa,0x33333333,0xcccccccc,
@@ -77,7 +77,7 @@ int avalanche_ram_address_test(volatile unsigned int* base, unsigned int size)
               
     base = (volatile unsigned int*)((unsigned int)base & ~0x3); /* 32-bit align */
 
-    for(i = 0, ptr = base; i < size; i += sizeof(unsigned int), ptr++)
+    for(i = 0, ptr = base; i < size; i += sizeof(unsigned int), ptr++) 
     {
         *ptr = i;
     }
@@ -123,7 +123,7 @@ int avalanche_ram_data_test(volatile unsigned int* base, unsigned int size)
             expected = testpat[index % (sizeof(testpat)/4)];
             index++;
             ptr++;
-            error |= (expected ^ found);
+            error |= (expected ^ found);                            
         }
     }
 
@@ -151,11 +151,11 @@ int avalanche_do_ram_test(volatile unsigned int* base, unsigned int size)
     
     /* set the block back to zeros after the mess we created in it. */
     {
-        Ptr start = (Ptr) base;
+        Ptr start = (Ptr) base;            
         PAL_osMemSet(start, 0, size);
     }
 
-done:
+done:    
     return ret;
 }
 EXPORT_SYMBOL(avalanche_do_ram_test);

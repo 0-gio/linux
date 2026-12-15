@@ -5,7 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -22,8 +21,14 @@ menuconfig NET
 	  recommended to read the NET-HOWTO, available from
 	  <http://www.tldp.org/docs.html#howto>.
 
-
 if NET
+
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -47,6 +52,15 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		"Track last user of the SKBs"
+
+source "net/avm_pa/Kconfig"
+source "net/avm_rtp_timestamp/Kconfig"
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -54,8 +68,6 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	#select CRYPTO
-	#select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -83,6 +95,28 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
+config AVM_GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
+
+config AVM_NAPI_DRIVER_REGULATION
+	bool "Dynamically regulate NAPI drivers (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This enables dynamic regulation of NAPI instances in case
+	  single instances consume to much CPU load. This tries to avoid
+	  softirq starvation by a single NAPI-enabled driver, by regulating
+	  the weight that is allocated for that driver.
+
+	  This also adds the sysctl knobs net.core.netdev_min_weight[=4] and
+	  net.core.netdev_max_weight[=128] to restrict the applicable weight window
+	  for drivers.
+
 config NETWORK_SECMARK
 	bool "Security Marking"
 	help
@@ -92,6 +126,7 @@ config NETWORK_SECMARK
 
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
+	depends on EXPERIMENTAL
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -210,17 +245,14 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 source "net/dns_resolver/Kconfig"
 source "net/batman-adv/Kconfig"
-source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
 
 config RPS
 	boolean
@@ -229,60 +261,20 @@ config RPS
 
 config RFS_ACCEL
 	boolean
-	depends on RPS
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
 config XPS
 	boolean
-	depends on SMP && USE_GENERIC_SMP_HELPERS
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
-
-config NETPRIO_CGROUP
-	tristate "Network priority cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis
-
-config NET_RX_BUSY_POLL
-	boolean
-	default y
-
-config BQL
-	boolean
-	depends on SYSFS
-	select DQL
-	default y
-
-config BPF_JIT
-	bool "enable BPF Just In Time compiler"
-	depends on HAVE_BPF_JIT
-	depends on MODULES
-	---help---
-	  Berkeley Packet Filter filtering capabilities are normally handled
-	  by an interpreter. This option allows kernel to generate a native
-	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
-	  this feature changing /proc/sys/net/core/bpf_jit_enable
-
-config NET_FLOW_LIMIT
-	boolean
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
 
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -297,7 +289,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -313,8 +305,8 @@ config NET_TCPPROBE
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -358,11 +350,6 @@ source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
 source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
-source "net/nfc/Kconfig"
 
 
 endif   # if NET
-
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
-	bool

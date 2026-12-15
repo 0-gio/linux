@@ -28,22 +28,35 @@
 #* Description:
 #*
 #*/
-
-EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/generic
-EXTRA_CFLAGS += -I$(srctree)/include/linux
-EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/puma6
+EXTRA_CFLAGS += -I$(srctree)/arch/arm/mach-avalanche/include/arch-avalanche/puma6  
+EXTRA_CFLAGS += -I$(srctree)/arch/arm/mach-avalanche/include/arch-avalanche/generic
+#EXTRA_CFLAGS += -I$(srctree)include/linux
 
 obj-y := puma6_core.o \
          puma6_board_setup.o \
          puma6_cppi.o \
          puma6_pp.o \
+         puma6_intd.o \
          puma6_clk_cntl.o \
-         puma6_bootcfg_ctrl.o
+         puma6_cru_ctrl.o \
+         puma6_bootcfg_ctrl.o \
+         puma6_gpio_ctrl.o \
+         puma6_avm.o \
+	 avm_hw_config.o \
+	 prom.o
+
+obj-$(CONFIG_AVM_FIQ_PUMA6) += avm_fiqasm.o \
+			       avm_gic_fiq.o \
+			       avm_fiq.o
 
 obj-$(CONFIG_AVALANCHE_GENERIC_GPIO)    += puma6_gpio_ctrl.o
 obj-$(CONFIG_ARM_AVALANCHE_COLORED_LED) += puma6_board_led.o
 obj-$(CONFIG_ARM_AVALANCHE_SPI) 	+= puma6_spi.o
+obj-$(CONFIG_HW_MUTEXES)        	+= hw_mutex/
 obj-$(CONFIG_ARM_AVALANCHE_MMC) 	+= puma6_mmc.o
-obj-$(CONFIG_IOSFSB_DRV)                += iosfsb_drv/
-obj-$(CONFIG_P_UNIT_DRV) 	        += p_unit_drv/
+obj-$(CONFIG_IOSFSB_DRV)        	+= iosfsb_drv/
+obj-$(CONFIG_P_UNIT_DRV)        	+= p_unit_drv/
+obj-y                               += sram_drv/
+obj-y                           	+= arm_atom_mbx/
 obj-y                           	+= aep_drv/
+obj-y                               += puma6_mtd.o

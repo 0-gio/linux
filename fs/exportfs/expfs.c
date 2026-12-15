@@ -19,19 +19,19 @@
 #define dprintk(fmt, args...) do{}while(0)
 
 
-static int get_name(const struct path *path, char *name, struct dentry *child);
+static int get_name(struct vfsmount *mnt, struct dentry *dentry, char *name,
+		struct dentry *child);
 
 
 static int exportfs_get_name(struct vfsmount *mnt, struct dentry *dir,
 		char *name, struct dentry *child)
 {
 	const struct export_operations *nop = dir->d_sb->s_export_op;
-	struct path path = {.mnt = mnt, .dentry = dir};
 
 	if (nop->get_name)
 		return nop->get_name(dir, name, child);
 	else
-		return get_name(&path, name, child);
+		return get_name(mnt, dir, name, child);
 }
 
 /*
@@ -50,7 +50,7 @@ find_acceptable_alias(struct dentry *result,
 
 	inode = result->d_inode;
 	spin_lock(&inode->i_lock);
-	hlist_for_each_entry(dentry, &inode->i_dentry, d_alias) {
+	list_for_each_entry(dentry, &inode->i_dentry, d_alias) {
 		dget(dentry);
 		spin_unlock(&inode->i_lock);
 		if (toput)
@@ -212,10 +212,9 @@ reconnect_path(struct vfsmount *mnt, struct dentry *target_dir, char *nbuf)
 }
 
 struct getdents_callback {
-	struct dir_context ctx;
 	char *name;		/* name that was found. It already points to a
 				   buffer NAME_MAX+1 is size */
-	u64 ino;		/* the inum we are looking for */
+	unsigned long ino;	/* the inum we are looking for */
 	int found;		/* inode matched? */
 	int sequence;		/* sequence counter */
 };
@@ -231,7 +230,7 @@ static int filldir_one(void * __buf, const char * name, int len,
 	int result = 0;
 
 	buf->sequence++;
-	if (buf->ino == ino && len <= NAME_MAX) {
+	if (buf->ino == ino) {
 		memcpy(buf->name, name, len);
 		buf->name[len] = '\0';
 		buf->found = 1;
@@ -249,21 +248,14 @@ static int filldir_one(void * __buf, const char * name, int len,
  * calls readdir on the parent until it finds an entry with
  * the same inode number as the child, and returns that.
  */
-static int get_name(const struct path *path, char *name, struct dentry *child)
+static int get_name(struct vfsmount *mnt, struct dentry *dentry,
+		char *name, struct dentry *child)
 {
 	const struct cred *cred = current_cred();
-	struct inode *dir = path->dentry->d_inode;
+	struct inode *dir = dentry->d_inode;
 	int error;
 	struct file *file;
-	struct kstat stat;
-	struct path child_path = {
-		.mnt = path->mnt,
-		.dentry = child,
-	};
-	struct getdents_callback buffer = {
-		.ctx.actor = filldir_one,
-		.name = name,
-	};
+	struct getdents_callback buffer;
 
 	error = -ENOTDIR;
 	if (!dir || !S_ISDIR(dir->i_mode))
@@ -272,32 +264,25 @@ static int get_name(const struct path *path, char *name, struct dentry *child)
 	if (!dir->i_fop)
 		goto out;
 	/*
-	 * inode->i_ino is unsigned long, kstat->ino is u64, so the
-	 * former would be insufficient on 32-bit hosts when the
-	 * filesystem supports 64-bit inode numbers.  So we need to
-	 * actually call ->getattr, not just read i_ino:
-	 */
-	error = vfs_getattr_nosec(&child_path, &stat);
-	if (error)
-		return error;
-	buffer.ino = stat.ino;
-	/*
 	 * Open the directory ...
 	 */
-	file = dentry_open(path, O_RDONLY, cred);
+	file = dentry_open(dget(dentry), mntget(mnt), O_RDONLY, cred);
 	error = PTR_ERR(file);
 	if (IS_ERR(file))
 		goto out;
 
 	error = -EINVAL;
-	if (!file->f_op->iterate)
+	if (!file->f_op->readdir)
 		goto out_close;
 
+	buffer.name = name;
+	buffer.ino = child->d_inode->i_ino;
+	buffer.found = 0;
 	buffer.sequence = 0;
 	while (1) {
 		int old_seq = buffer.sequence;
 
-		error = iterate_dir(file, &buffer.ctx);
+		error = vfs_readdir(file, filldir_one, &buffer);
 		if (buffer.found) {
 			error = 0;
 			break;
@@ -319,36 +304,42 @@ out:
 
 /**
  * export_encode_fh - default export_operations->encode_fh function
- * @inode:   the object to encode
+ * @dentry:  the dentry to encode
  * @fh:      where to store the file handle fragment
  * @max_len: maximum length to store there
- * @parent:  parent directory inode, if wanted
+ * @connectable: whether to store parent information
  *
  * This default encode_fh function assumes that the 32 inode number
  * is suitable for locating an inode, and that the generation number
  * can be used to check that it is still valid.  It places them in the
  * filehandle fragment where export_decode_fh expects to find them.
  */
-static int export_encode_fh(struct inode *inode, struct fid *fid,
-		int *max_len, struct inode *parent)
+static int export_encode_fh(struct dentry *dentry, struct fid *fid,
+		int *max_len, int connectable)
 {
+	struct inode * inode = dentry->d_inode;
 	int len = *max_len;
 	int type = FILEID_INO32_GEN;
 
-	if (parent && (len < 4)) {
+	if (connectable && (len < 4)) {
 		*max_len = 4;
-		return FILEID_INVALID;
+		return 255;
 	} else if (len < 2) {
 		*max_len = 2;
-		return FILEID_INVALID;
+		return 255;
 	}
 
 	len = 2;
 	fid->i32.ino = inode->i_ino;
 	fid->i32.gen = inode->i_generation;
-	if (parent) {
+	if (connectable && !S_ISDIR(inode->i_mode)) {
+		struct inode *parent;
+
+		spin_lock(&dentry->d_lock);
+		parent = dentry->d_parent->d_inode;
 		fid->i32.parent_ino = parent->i_ino;
 		fid->i32.parent_gen = parent->i_generation;
+		spin_unlock(&dentry->d_lock);
 		len = 4;
 		type = FILEID_INO32_GEN_PARENT;
 	}
@@ -356,36 +347,16 @@ static int export_encode_fh(struct inode *inode, struct fid *fid,
 	return type;
 }
 
-int exportfs_encode_inode_fh(struct inode *inode, struct fid *fid,
-			     int *max_len, struct inode *parent)
-{
-	const struct export_operations *nop = inode->i_sb->s_export_op;
-
-	if (nop && nop->encode_fh)
-		return nop->encode_fh(inode, fid->raw, max_len, parent);
-
-	return export_encode_fh(inode, fid, max_len, parent);
-}
-EXPORT_SYMBOL_GPL(exportfs_encode_inode_fh);
-
 int exportfs_encode_fh(struct dentry *dentry, struct fid *fid, int *max_len,
 		int connectable)
 {
+	const struct export_operations *nop = dentry->d_sb->s_export_op;
 	int error;
-	struct dentry *p = NULL;
-	struct inode *inode = dentry->d_inode, *parent = NULL;
 
-	if (connectable && !S_ISDIR(inode->i_mode)) {
-		p = dget_parent(dentry);
-		/*
-		 * note that while p might've ceased to be our parent already,
-		 * it's still pinned by and still positive.
-		 */
-		parent = p->d_inode;
-	}
-
-	error = exportfs_encode_inode_fh(inode, fid, max_len, parent);
-	dput(p);
+	if (nop->encode_fh)
+		error = nop->encode_fh(dentry, fid->raw, max_len, connectable);
+	else
+		error = export_encode_fh(dentry, fid, max_len, connectable);
 
 	return error;
 }

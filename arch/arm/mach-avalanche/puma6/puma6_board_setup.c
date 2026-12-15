@@ -31,15 +31,13 @@
  *
  *
  */
-#include <pal.h>
+#include <arch-avalanche/generic/pal.h>
 #include <asm/arch/hardware.h>
-#include <linux/proc_fs_macros.h>
+#include <linux/proc_fs.h>
 #include <asm/uaccess.h>
-#include <asm-arm/arch-avalanche/generic/sram_api.h>
-#include <asm/system_misc.h>
-#include <puma6_cru_ctrl.h>
-#include "p_unit_api.h"
-#include <ctype.h>
+#include <arch-avalanche/puma6/puma6_cru_ctrl.h>
+#include <arch-avalanche/puma6/p_unit_api.h>
+#include <linux/ctype.h>
 
 unsigned int cpu_freq = AVALANCHE_ARM_FREQ_DEFAULT;
 unsigned long puma6_boardtype_id = 0; /* 0 - unknown boardtype */
@@ -68,8 +66,6 @@ typedef enum AVL_NS_REMAP_SIZE_tag
 }AVL_NS_REMAP_SIZE_T;
 
 #define AVL_NS_REMAP_BASE_MASK 0xFFFFF000
-
-void avalanche_restart(char mode, const char *cmd);
 
 /* This routine remaps the peripheral port remap register to the specified physical address*/
 /* argument base should be aligned to the size of remapped region */
@@ -107,73 +103,85 @@ static int __init set_boardtype_str (char *str)
     }
     else
     {
-        printk(KERN_INFO "Puma6 boardtype Id %lu \n",puma6_boardtype_id);
+        printk(KERN_INFO "Puma6 boardtype Id %ld \n",puma6_boardtype_id);
     }
     return 1;
 }
 
 __setup("boardtype=", set_boardtype_str);
 
-static int arm_proc_read_state (struct seq_file *m, void *v)
+static int arm_proc_read_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
-    seq_printf (m, "%d\n", arm_pwr_state);
+    int len;
+    if (count < 3 || !buf)
+        return -1;
 
-    return 0;
+    len = sprintf (buf, "%d\n", arm_pwr_state);
+
+    *peof = 1;
+    return len;
 }
 
-static int arm_proc_write_state (struct file *fp, const char __user *buf, size_t count, loff_t *f_pos)
+static int arm_proc_write_state (struct file *fp, const char *buf, unsigned long count, void *data)
 {
     /* In Puma-6 we cant change the ARM clock rate. */
     return -EPERM; /* Operation not permitted */
 }
 
-DECLARE_PROCFS_ENTRY(arm_state, arm_proc_read_state, arm_proc_write_state)
-
 int arm_create_pwr_state_proc (void)
 {
     gp_arm_pwr_state_file =
-        proc_create("avalanche/arm_state", 0644, NULL, &arm_state_proc_fops);
+        create_proc_entry("avalanche/arm_state", 0644, NULL);
+    if (gp_arm_pwr_state_file) {
+        gp_arm_pwr_state_file->read_proc = arm_proc_read_state;
+        gp_arm_pwr_state_file->write_proc = arm_proc_write_state;
+    }
 
     return 0;
 }
 
-static int ddr_proc_read_state_verbose (struct seq_file *m, void *v)
+static int ddr_proc_read_state_verbose (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
     return -EPERM;
 }
 
-static int ddr_proc_read_sync_state (struct seq_file *m, void *v)
+static int ddr_proc_read_sync_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
    return -EPERM;
 }
 
-static int ddr_proc_read_state (struct seq_file *m, void *v)
+static int ddr_proc_read_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
    return -EPERM;
 }
 
-static int ddr_proc_write_state (struct file *fp, const char __user *buf, size_t count, loff_t *f_pos)
+static int ddr_proc_write_state (struct file *fp, const char *buf, unsigned long count, void *data)
 {
     /* In Puma-6 we cant change the DDR regs. */
     return -EPERM; /* Operation not permitted */
 }
 
-DECLARE_PROCFS_ENTRY(ddr_state, ddr_proc_read_state, ddr_proc_write_state)
-DECLARE_PROCFS_ENTRY(ddr_state_verbose, ddr_proc_read_state_verbose, NULL)
-DECLARE_PROCFS_ENTRY(ddr_sync_state, ddr_proc_read_sync_state, NULL)
-
 int ddr_create_pwr_state_proc (void)
 {
     gp_ddr_pwr_state_file =
-        proc_create("avalanche/ddr_state", 0644, NULL, &ddr_state_proc_fops);
+        create_proc_entry("avalanche/ddr_state", 0644, NULL);
+    if (gp_ddr_pwr_state_file) {
+        gp_ddr_pwr_state_file->read_proc = ddr_proc_read_state;
+        gp_ddr_pwr_state_file->write_proc = ddr_proc_write_state;
+    }
 
     gp_ddr_pwr_state_verbose_file =
-        proc_create("avalanche/ddr_state_verbose", 0444, NULL,
-                    &ddr_state_verbose_proc_fops);
+        create_proc_entry("avalanche/ddr_state_verbose", 0444, NULL);
+    if (gp_ddr_pwr_state_verbose_file) {
+        gp_ddr_pwr_state_verbose_file->read_proc = ddr_proc_read_state_verbose;
+    }
 
     gp_ddr_sync_state_file =
-        proc_create("avalanche/ddr_sync_state", 0444, NULL,
-                    &ddr_sync_state_proc_fops);
+        create_proc_entry("avalanche/ddr_sync_state", 0444, NULL);
+    if (gp_ddr_sync_state_file) {
+        gp_ddr_sync_state_file->read_proc = ddr_proc_read_sync_state;
+    }
+
     return 0;
 }
 
@@ -202,12 +210,13 @@ void avalanche_soc_platform_init(void)
 
      PAL_sysResetCtrl(AVALANCHE_PP_RESET, OUT_OF_RESET);
 
-     /*SPI driver initialize SPCR1 register which requires TDM to be out of reset ( TDM0 is not used )*/
-     PAL_sysResetCtrl(CRU_NUM_TDM00, OUT_OF_RESET);
-     PAL_sysResetCtrl(CRU_NUM_TDM01, OUT_OF_RESET);
+     /*SPI driver initialize SPCR1 register which requires TDM to be out of reset (TDM0 is used on AVM board)*/
+     //PAL_sysResetCtrl(CRU_NUM_TDM00, OUT_OF_RESET);
+     //PAL_sysResetCtrl(CRU_NUM_TDM01, OUT_OF_RESET);
      PAL_sysResetCtrl(CRU_NUM_TDM10, OUT_OF_RESET);
      PAL_sysResetCtrl(CRU_NUM_TDM11, OUT_OF_RESET);
 
+#if 0
     /* Check silicon stepping */
     SRAM_Get_Boot_Param(SILICON_STEPPING_ID, &paramVal_silicon);
     SRAM_Get_Boot_Param(BOARD_TYPE_ID, &paramVal_boardType);
@@ -216,6 +225,7 @@ void avalanche_soc_platform_init(void)
     {
          PAL_sysResetCtrl(AVALANCHE_I2C_DMA_RESET, OUT_OF_RESET); /* new i2c_dma controller */
     }
+ #endif
  
      /***************************************************************
      * Initialize clock controller
@@ -249,8 +259,6 @@ void avalanche_soc_platform_init(void)
     PAL_sysGpioCtrl( 0, GPIO_PIN, GPIO_OUTPUT_PIN);
 #endif
     printk("Puma-6 system_rev = %d -- docsis ip rev = %d\n",system_rev, avalanche_get_chip_version_info());
-
-    arm_pm_restart = avalanche_restart;
 }
 
 #ifdef CONFIG_AVALANCHE_INTC_PACING
@@ -266,18 +274,20 @@ void avalanche_processor_idle(void)
     return ;
 }
 
+
 /*
  * Puma6 uses watch dog for resetting the device
  * NOTE: parameter mode is not used in Puma6
+ * mbahr: workarround zusaetzlich Watchdog aufsetzen - es gib Faelle, wo p_unit_reset_soc() nicht funktioniert!
  */
 void avalanche_system_reset(PAL_SYS_SYSTEM_RST_MODE_T mode)
 {
-#if 0
 /* WDT PAL layer is initialized in watchdog character driver
  * if WDT character driver was compiled out then it should be
  * initialized before triggering reset
  */
 
+	printk(KERN_CRIT"%s: WA watchdog\n", __func__);
 #if !defined(CONFIG_ARM_AVALANCHE_WDTIMER)
     /* get the Watchdog timer module out of reset */
     PAL_sysResetCtrl(AVALANCHE_WDT_RESET, OUT_OF_RESET);
@@ -288,28 +298,22 @@ void avalanche_system_reset(PAL_SYS_SYSTEM_RST_MODE_T mode)
 #endif
 
     /* disable watchdog timer */
-    if(PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE))
-       return;
-
+    if(PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE) != WDTIMER_RET_OK) {
+		printk(KERN_CRIT"%s: PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE) failed\n", __func__);
+	}
     /* set timer (in msecs) */
-    if(PAL_sysWdtimerSetPeriod(AVALANCHE_WDT_RESET_MARGIN))
-        return;
-
+    if(PAL_sysWdtimerSetPeriod(AVALANCHE_WDT_RESET_MARGIN) != WDTIMER_RET_OK) {
+		printk(KERN_CRIT"%s: PAL_sysWdtimerSetPeriod(AVALANCHE_WDT_RESET_MARGIN) failed\n", __func__);
+	}
     /* enable watchdog timer */
-    if(PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE))
-        return;
-
+    if(PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE) != WDTIMER_RET_OK) {
+		printk(KERN_CRIT"%s: PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE) failed\n", __func__);
+	}
     /* kick is required to reload the new timeout margin */
-    PAL_sysWdtimerKick();
-#else
+    if(PAL_sysWdtimerKick() != WDTIMER_RET_OK) {
+		printk(KERN_CRIT"%s: PAL_sysWdtimerKick(AVALANCHE_WDT_ENABLE_VALUE) failed\n", __func__);
+	}
     p_unit_reset_soc();
-#endif
 
     return ;
-}
-
-void avalanche_restart(char mode, const char *cmd)
-{
-	local_irq_disable();
-	avalanche_system_reset((PAL_SYS_SYSTEM_RST_MODE_T)0);
 }

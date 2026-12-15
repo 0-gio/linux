@@ -25,10 +25,7 @@
 # 
 ################################################################################
 
-EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/generic
-EXTRA_CFLAGS += -I$(srctree)/include/linux
-EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/puma6
-EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/puma5
+EXTRA_CFLAGS        += -I$(srctree)/include/asm/arch/generic -I$(srctree)/include/linux
 
 obj-$(CONFIG_ARM_AVALANCHE_PPD) += avalanche_ppd.o
 
