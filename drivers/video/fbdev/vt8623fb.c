@@ -504,8 +504,6 @@ static int vt8623fb_set_par(struct fb_info *info)
 			 (info->var.vmode & FB_VMODE_DOUBLE) ? 2 : 1, 1,
 			 1, info->node);
 
-	if (screen_size > info->screen_size)
-		screen_size = info->screen_size;
 	memset_io(info->screen_base, 0x00, screen_size);
 
 	/* Device and screen back on */
@@ -671,8 +669,10 @@ static int vt8623_pci_probe(struct pci_dev *dev, const struct pci_device_id *id)
 
 	/* Allocate and fill driver data structure */
 	info = framebuffer_alloc(sizeof(struct vt8623fb_info), &(dev->dev));
-	if (!info)
+	if (! info) {
+		dev_err(&(dev->dev), "cannot allocate memory\n");
 		return -ENOMEM;
+	}
 
 	par = info->par;
 	mutex_init(&par->open_lock);

@@ -1175,7 +1175,8 @@ static void snd_usbmidi_output_trigger(struct snd_rawmidi_substream *substream,
 		if (port->ep->umidi->disconnected) {
 			/* gobble up remaining bytes to prevent wait in
 			 * snd_rawmidi_drain_output */
-			snd_rawmidi_proceed(substream);
+			while (!snd_rawmidi_transmit_empty(substream))
+				snd_rawmidi_transmit_ack(substream, 1);
 			return;
 		}
 		tasklet_schedule(&port->ep->tasklet);
@@ -1210,7 +1211,6 @@ static void snd_usbmidi_output_drain(struct snd_rawmidi_substream *substream)
 		} while (drain_urbs && timeout);
 		finish_wait(&ep->drain_wait, &wait);
 	}
-	port->active = 0;
 	spin_unlock_irq(&ep->buffer_lock);
 }
 
@@ -1333,7 +1333,7 @@ static int snd_usbmidi_in_endpoint_create(struct snd_usb_midi *umidi,
 
  error:
 	snd_usbmidi_in_endpoint_delete(ep);
-	return err;
+	return -ENOMEM;
 }
 
 /*
@@ -1890,11 +1890,7 @@ static int snd_usbmidi_get_ms_info(struct snd_usb_midi *umidi,
 		ms_ep = find_usb_ms_endpoint_descriptor(hostep);
 		if (!ms_ep)
 			continue;
-		if (ms_ep->bLength <= sizeof(*ms_ep))
-			continue;
 		if (ms_ep->bNumEmbMIDIJack > 0x10)
-			continue;
-		if (ms_ep->bLength < sizeof(*ms_ep) + ms_ep->bNumEmbMIDIJack)
 			continue;
 		if (usb_endpoint_dir_out(ep)) {
 			if (endpoints[epidx].out_ep) {

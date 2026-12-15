@@ -1,18 +1,24 @@
-// SPDX-License-Identifier: GPL-2.0
+  /*------------------------------------------------------------------------------------------*\
+ *
+ *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+\*------------------------------------------------------------------------------------------*/
 
 #include <linux/linkage.h>
 #include <asm/assembler.h>
-
-/* ===                            UNTRUSTED ZONE                                 ===
-       For ARM platforms running a secure Kernel, we need an 'untrusted zone',
-       allowing the GIC driver to read non-secure from the Intertrupt controller
-       in order to detect a spurious (secure) FIQ.
-       On ARM platforms with TZ, i.e. Kernel runs non-secure, by default we
-       are in the correct needed mode in the GIC driver.
-       The 'untrusted zone' implements a gate function, which uses an own
-       SMC handler to switch to non-secure, then executes a register write or
-       read before switching back.
- */
 
 /* ===   AVM SECURE MONITOR CALL VECTOR  === */
 

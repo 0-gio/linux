@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/kernel/printk.c
  *
@@ -22,8 +21,6 @@
 #define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/tty.h>
@@ -37,6 +34,7 @@
 #include <linux/delay.h>
 #include <linux/smp.h>
 #include <linux/security.h>
+#include <linux/bootmem.h>
 #include <linux/memblock.h>
 #include <linux/syscalls.h>
 #include <linux/crash_core.h>
@@ -53,7 +51,6 @@
 #include <linux/sched/clock.h>
 #include <linux/sched/debug.h>
 #include <linux/sched/task_stack.h>
-
 #include <avm/rte/rte.h>
 
 #include <linux/uaccess.h>
@@ -67,13 +64,18 @@
 #include "braille.h"
 #include "internal.h"
 
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+#ifdef CONFIG_RCU_STALL_COMMON
+extern int rcu_cpu_stall_suppress;
+#endif
+#endif
+
 int console_printk[4] = {
 	CONSOLE_LOGLEVEL_DEFAULT,	/* console_loglevel */
 	MESSAGE_LOGLEVEL_DEFAULT,	/* default_message_loglevel */
 	CONSOLE_LOGLEVEL_MIN,		/* minimum_console_loglevel */
 	CONSOLE_LOGLEVEL_DEFAULT,	/* default_console_loglevel */
 };
-EXPORT_SYMBOL_GPL(console_printk);
 
 atomic_t ignore_console_lock_warning __read_mostly = ATOMIC_INIT(0);
 EXPORT_SYMBOL(ignore_console_lock_warning);
@@ -93,12 +95,6 @@ EXPORT_SYMBOL(oops_in_progress);
 static DEFINE_SEMAPHORE(console_sem);
 struct console *console_drivers;
 EXPORT_SYMBOL_GPL(console_drivers);
-
-/*
- * System may need to suppress printk message under certain
- * circumstances, like after kernel panic happens.
- */
-int __read_mostly suppress_printk;
 
 /* AVM RTE extension for caller_id */
 #define PRINTK_CALLER_IRQ     0x80000000 /* Same as in mainline */
@@ -136,38 +132,26 @@ static unsigned int __read_mostly devkmsg_log = DEVKMSG_LOG_MASK_DEFAULT;
 
 static int __control_devkmsg(char *str)
 {
-	size_t len;
-
 	if (!str)
 		return -EINVAL;
 
-	len = str_has_prefix(str, "on");
-	if (len) {
+	if (!strncmp(str, "on", 2)) {
 		devkmsg_log = DEVKMSG_LOG_MASK_ON;
-		return len;
-	}
-
-	len = str_has_prefix(str, "off");
-	if (len) {
+		return 2;
+	} else if (!strncmp(str, "off", 3)) {
 		devkmsg_log = DEVKMSG_LOG_MASK_OFF;
-		return len;
-	}
-
-	len = str_has_prefix(str, "ratelimit");
-	if (len) {
+		return 3;
+	} else if (!strncmp(str, "ratelimit", 9)) {
 		devkmsg_log = DEVKMSG_LOG_MASK_DEFAULT;
-		return len;
+		return 9;
 	}
-
 	return -EINVAL;
 }
 
 static int __init control_devkmsg(char *str)
 {
-	if (__control_devkmsg(str) < 0) {
-		pr_warn("printk.devkmsg: bad option string '%s'\n", str);
+	if (__control_devkmsg(str) < 0)
 		return 1;
-	}
 
 	/*
 	 * Set sysctl string accordingly:
@@ -186,7 +170,7 @@ static int __init control_devkmsg(char *str)
 	 */
 	devkmsg_log |= DEVKMSG_LOG_MASK_LOCK;
 
-	return 1;
+	return 0;
 }
 __setup("printk.devkmsg=", control_devkmsg);
 
@@ -231,7 +215,16 @@ int devkmsg_sysctl_set_loglvl(struct ctl_table *table, int write,
 	return 0;
 }
 
-/* Number of registered extended console drivers. */
+/*
+ * Number of registered extended console drivers.
+ *
+ * If extended consoles are present, in-kernel cont reassembly is disabled
+ * and each fragment is stored as a separate log entry with proper
+ * continuation flag so that every emitted message has full metadata.  This
+ * doesn't change the result for regular consoles or /proc/kmsg.  For
+ * /dev/kmsg, as long as the reader concatenates messages according to
+ * consecutive continuation flags, the end result should be the same too.
+ */
 static int nr_ext_console_drivers;
 
 /*
@@ -239,7 +232,7 @@ static int nr_ext_console_drivers;
  * macros instead of functions so that _RET_IP_ contains useful information.
  */
 #define down_console_sem() do { \
-	__raw_rte_down(&console_sem);\
+	down(&console_sem);\
 	mutex_acquire(&console_lock_dep_map, 0, 0, _RET_IP_);\
 } while (0)
 
@@ -254,13 +247,12 @@ static int __down_trylock_console_sem(unsigned long ip)
 	 * deadlock in printk()->down_trylock_console_sem() otherwise.
 	 */
 	printk_safe_enter_irqsave(flags);
-	lock_failed = __raw_rte_down_trylock(&console_sem);
+	lock_failed = down_trylock(&console_sem);
 	printk_safe_exit_irqrestore(flags);
 
 	if (lock_failed)
 		return 1;
-	if (!__raw_is_rte_context())
-		mutex_acquire(&console_lock_dep_map, 0, 1, ip);
+	mutex_acquire(&console_lock_dep_map, 0, 1, ip);
 	return 0;
 }
 #define down_trylock_console_sem() __down_trylock_console_sem(_RET_IP_)
@@ -269,11 +261,10 @@ static void __up_console_sem(unsigned long ip)
 {
 	unsigned long flags;
 
-	if (!__raw_is_rte_context())
-		mutex_release(&console_lock_dep_map, 1, ip);
+	mutex_release(&console_lock_dep_map, 1, ip);
 
 	printk_safe_enter_irqsave(flags);
-	__raw_rte_up(&console_sem);
+	up(&console_sem);
 	printk_safe_exit_irqrestore(flags);
 }
 #define up_console_sem() __up_console_sem(_RET_IP_)
@@ -384,6 +375,7 @@ static int console_msg_format = MSG_FORMAT_DEFAULT;
 
 enum log_flags {
 	LOG_NEWLINE	= 2,	/* text ended with a newline */
+	LOG_PREFIX	= 4,	/* text started with a prefix */
 	LOG_CONT	= 8,	/* text is a fragment of a continuation line */
 };
 
@@ -418,24 +410,24 @@ DEFINE_RAW_SPINLOCK(logbuf_lock);
 #define logbuf_lock_irq()				\
 	do {						\
 		printk_safe_enter_irq();		\
-		__raw_rte_raw_spin_lock(&logbuf_lock);		\
+		raw_spin_lock(&logbuf_lock);		\
 	} while (0)
 
 #define logbuf_unlock_irq()				\
 	do {						\
-		__raw_rte_raw_spin_unlock(&logbuf_lock);		\
+		raw_spin_unlock(&logbuf_lock);		\
 		printk_safe_exit_irq();			\
 	} while (0)
 
 #define logbuf_lock_irqsave(flags)			\
 	do {						\
 		printk_safe_enter_irqsave(flags);	\
-		__raw_rte_raw_spin_lock(&logbuf_lock);		\
+		raw_spin_lock(&logbuf_lock);		\
 	} while (0)
 
 #define logbuf_unlock_irqrestore(flags)		\
 	do {						\
-		__raw_rte_raw_spin_unlock(&logbuf_lock);		\
+		raw_spin_unlock(&logbuf_lock);		\
 		printk_safe_exit_irqrestore(flags);	\
 	} while (0)
 
@@ -480,8 +472,7 @@ static u32 clear_idx;
 #define LOG_BUF_LEN_MAX (u32)(1 << 31)
 static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
 static char *log_buf = __log_buf;
-u32 log_buf_len = __LOG_BUF_LEN;
-EXPORT_SYMBOL(log_buf_len);
+static u32 log_buf_len = __LOG_BUF_LEN;
 
 /*
  * We cannot access per-CPU data (e.g. per-CPU flush irq_work) before
@@ -825,19 +816,6 @@ struct devkmsg_user {
 	char buf[CONSOLE_EXT_LOG_MAX];
 };
 
-static __printf(3, 4) __cold
-int devkmsg_emit(int facility, int level, const char *fmt, ...)
-{
-	va_list args;
-	int r;
-
-	va_start(args, fmt);
-	r = vprintk_emit(facility, level, NULL, 0, fmt, args);
-	va_end(args);
-
-	return r;
-}
-
 static ssize_t devkmsg_write(struct kiocb *iocb, struct iov_iter *from)
 {
 	char *buf, *line;
@@ -896,7 +874,7 @@ static ssize_t devkmsg_write(struct kiocb *iocb, struct iov_iter *from)
 		}
 	}
 
-	devkmsg_emit(facility, level, "%s", line);
+	printk_emit(facility, level, NULL, 0, "%s", line);
 	kfree(buf);
 	return ret;
 }
@@ -1213,7 +1191,14 @@ void __init setup_log_buf(int early)
 	if (!new_log_buf_len)
 		return;
 
-	new_log_buf = memblock_alloc(new_log_buf_len, LOG_ALIGN);
+	if (early) {
+		new_log_buf =
+			memblock_virt_alloc(new_log_buf_len, LOG_ALIGN);
+	} else {
+		new_log_buf = memblock_virt_alloc_nopanic(new_log_buf_len,
+							  LOG_ALIGN);
+	}
+
 	if (unlikely(!new_log_buf)) {
 		pr_err("log_buf_len: %lu bytes not available\n",
 			new_log_buf_len);
@@ -1573,7 +1558,7 @@ int do_syslog(int type, char __user *buf, int len, int source)
 			return -EINVAL;
 		if (!len)
 			return 0;
-		if (!access_ok(buf, len))
+		if (!access_ok(VERIFY_WRITE, buf, len))
 			return -EFAULT;
 		error = wait_event_interruptible(log_wait,
 						 syslog_seq != log_next_seq);
@@ -1591,7 +1576,7 @@ int do_syslog(int type, char __user *buf, int len, int source)
 			return -EINVAL;
 		if (!len)
 			return 0;
-		if (!access_ok(buf, len))
+		if (!access_ok(VERIFY_WRITE, buf, len))
 			return -EFAULT;
 		error = syslog_print_all(buf, len, clear);
 		break;
@@ -1672,6 +1657,15 @@ SYSCALL_DEFINE3(syslog, int, type, char __user *, buf, int, len)
 {
 	return do_syslog(type, buf, len, SYSLOG_FROM_READER);
 }
+
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+
+static int console_trylock_spinning(void)
+{
+	return console_trylock();
+}
+
+#else
 
 /*
  * Special console_lock variants that help to reduce the risk of soft-lockups.
@@ -1812,6 +1806,7 @@ static int console_trylock_spinning(void)
 
 	return 1;
 }
+#endif
 
 /*
  * Call the console drivers, asking them to write out
@@ -1819,8 +1814,7 @@ static int console_trylock_spinning(void)
  * The console_lock must be held.
  */
 static void call_console_drivers(const char *ext_text, size_t ext_len,
-				 const char *text, size_t len,
-				 bool skip_consoles)
+				 const char *text, size_t len)
 {
 	struct console *con;
 
@@ -1830,15 +1824,13 @@ static void call_console_drivers(const char *ext_text, size_t ext_len,
 		return;
 
 	for_each_console(con) {
-		if (skip_consoles && !con->pstore_console)
-			continue;
 		if (exclusive_console && con != exclusive_console)
 			continue;
 		if (!(con->flags & CON_ENABLED))
 			continue;
 		if (!con->write)
 			continue;
-		if (!cpu_online(smp_processor_id()) &&
+		if (!cpu_online(raw_smp_processor_id()) &&
 		    !(con->flags & CON_ANYTIME))
 			continue;
 		if (con->flags & CON_EXTENDED)
@@ -1903,8 +1895,12 @@ static void cont_flush(void)
 static bool cont_add(u32 caller_id, int facility, int level,
 		     enum log_flags flags, const char *text, size_t len)
 {
-	/* If the line gets too long, split it up in separate records. */
-	if (cont.len + len > sizeof(cont.buf)) {
+	/*
+	 * If ext consoles are present, flush and skip in-kernel
+	 * continuation.  See nr_ext_console_drivers definition.  Also, if
+	 * the line gets too long, split it up in separate records.
+	 */
+	if (nr_ext_console_drivers || cont.len + len > sizeof(cont.buf)) {
 		cont_flush();
 		return false;
 	}
@@ -1926,6 +1922,9 @@ static bool cont_add(u32 caller_id, int facility, int level,
 		cont.flags |= LOG_NEWLINE;
 		cont_flush();
 	}
+
+	if (cont.len > (sizeof(cont.buf) * 80) / 100)
+		cont_flush();
 
 	return true;
 }
@@ -1993,6 +1992,9 @@ int vprintk_store(int facility, int level,
 			case '0' ... '7':
 				if (level == LOGLEVEL_DEFAULT)
 					level = kern_level - '0';
+				/* fallthrough */
+			case 'd':	/* KERN_DEFAULT */
+				lflags |= LOG_PREFIX;
 				break;
 			case 'c':	/* KERN_CONT */
 				lflags |= LOG_CONT;
@@ -2007,7 +2009,7 @@ int vprintk_store(int facility, int level,
 		level = default_message_loglevel;
 
 	if (dict)
-		lflags |= LOG_NEWLINE;
+		lflags |= LOG_PREFIX|LOG_NEWLINE;
 
 	return log_output(facility, level, lflags,
 			  dict, dictlen, text, text_len);
@@ -2021,10 +2023,6 @@ asmlinkage int vprintk_emit(int facility, int level,
 	bool in_sched = false, pending_output;
 	unsigned long flags;
 	u64 curr_log_seq;
-
-	/* Suppress unimportant messages after panic happens */
-	if (unlikely(suppress_printk))
-		return 0;
 
 	if (level == LOGLEVEL_SCHED) {
 		level = LOGLEVEL_DEFAULT;
@@ -2043,6 +2041,25 @@ asmlinkage int vprintk_emit(int facility, int level,
 
 	/* If called from the scheduler, we can not call up(). */
 	if (!in_sched && pending_output) {
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+		int may_trylock = 1;
+
+		/*
+		 * we can't take a sleeping lock with IRQs or preeption disabled
+		 * so we can't print in these contexts
+		 */
+		if(oops_in_progress || early_boot_irqs_disabled ||
+		   preempt_count() > 1 || irqs_disabled()) {
+#ifdef CONFIG_RCU_STALL_COMMON
+			/* This variable is only set when we are in a kernel panic
+			 * OR we are handling a magic sysrq. Allow prints in these
+			 * scenarios
+			 */
+			if(!rcu_cpu_stall_suppress)
+#endif
+				may_trylock = 0;
+		}
+#endif
 		/*
 		 * Disable preemption to avoid being preempted while holding
 		 * console_sem which would prevent anyone from printing to
@@ -2054,7 +2071,11 @@ asmlinkage int vprintk_emit(int facility, int level,
 		 * semaphore.  The release will print out buffers and wake up
 		 * /dev/kmsg and syslog() users.
 		 */
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+		if (may_trylock && console_trylock_spinning())
+#else
 		if (console_trylock_spinning())
+#endif
 			console_unlock();
 		preempt_enable();
 	}
@@ -2070,6 +2091,21 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 	return vprintk_func(fmt, args);
 }
 EXPORT_SYMBOL(vprintk);
+
+asmlinkage int printk_emit(int facility, int level,
+			   const char *dict, size_t dictlen,
+			   const char *fmt, ...)
+{
+	va_list args;
+	int r;
+
+	va_start(args, fmt);
+	r = vprintk_emit(facility, level, dict, dictlen, fmt, args);
+	va_end(args);
+
+	return r;
+}
+EXPORT_SYMBOL(printk_emit);
 
 int vprintk_default(const char *fmt, va_list args)
 {
@@ -2121,14 +2157,6 @@ asmlinkage __visible int printk(const char *fmt, ...)
 	return r;
 }
 EXPORT_SYMBOL(printk);
-
-#ifdef CONFIG_QCA_MINIDUMP
-void minidump_get_log_buf_info(uint64_t *plog_buf, uint64_t *plog_buf_len)
-{
-	*plog_buf = (uint64_t)(uintptr_t)log_buf;
-	*plog_buf_len = (uint64_t)__pa(&log_buf_len);
-}
-#endif /* CONFIG_QCA_MINIDUMP */
 
 #else /* CONFIG_PRINTK */
 
@@ -2235,15 +2263,8 @@ static int __init console_setup(char *str)
 	char *s, *options, *brl_options = NULL;
 	int idx;
 
-	/*
-	 * console="" or console=null have been suggested as a way to
-	 * disable console output. Use ttynull that has been created
-	 * for exacly this purpose.
-	 */
-	if (str[0] == 0 || strcmp(str, "null") == 0) {
-		__add_preferred_console("ttynull", 0, NULL, NULL);
+	if (str[0] == 0)
 		return 1;
-	}
 
 	if (_braille_console_setup(&str, &brl_options))
 		return 1;
@@ -2449,8 +2470,7 @@ void console_unlock(void)
 	static char ext_text[CONSOLE_EXT_LOG_MAX];
 	static char text[LOG_LINE_MAX + PREFIX_MAX];
 	unsigned long flags;
-	bool do_cond_resched, retry, suppress, have_pstore_console;
-	struct console *con;
+	bool do_cond_resched, retry;
 
 	if (console_suspended) {
 		up_console_sem();
@@ -2486,17 +2506,13 @@ again:
 		return;
 	}
 
-	for_each_console(con) {
-		have_pstore_console |= con->pstore_console;
-	}
-
 	for (;;) {
 		struct printk_log *msg;
 		size_t ext_len = 0;
 		size_t len;
 
 		printk_safe_enter_irqsave(flags);
-		__raw_rte_raw_spin_lock(&logbuf_lock);
+		raw_spin_lock(&logbuf_lock);
 		if (console_seq < log_first_seq) {
 			len = sprintf(text,
 				      "** %llu printk messages dropped **\n",
@@ -2513,9 +2529,7 @@ skip:
 			break;
 
 		msg = log_from_idx(console_idx);
-
-		suppress = suppress_message_printing(msg->level);
-		if (!have_pstore_console && suppress) {
+		if (suppress_message_printing(msg->level)) {
 			/*
 			 * Skip record we have buffered and already printed
 			 * directly to the console when we received it, and
@@ -2546,8 +2560,12 @@ skip:
 		}
 		console_idx = log_next(console_idx);
 		console_seq++;
-		__raw_rte_raw_spin_unlock(&logbuf_lock);
+		raw_spin_unlock(&logbuf_lock);
 
+#if defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) && defined(CONFIG_BCM_PRINTK_INT_ENABLED)
+		printk_safe_exit_irqrestore(flags);
+		call_console_drivers(ext_text, ext_len, text, len);
+#else
 		/*
 		 * While actively printing out messages, if another printk()
 		 * were to occur on another CPU, it may wait for this one to
@@ -2556,9 +2574,9 @@ skip:
 		 */
 		console_lock_spinning_enable();
 
-		__raw_rte_stop_critical_timings();	/* don't trace print latency */
-		call_console_drivers(ext_text, ext_len, text, len, suppress);
-		__raw_rte_start_critical_timings();
+		stop_critical_timings();	/* don't trace print latency */
+		call_console_drivers(ext_text, ext_len, text, len);
+		start_critical_timings();
 
 		if (console_lock_spinning_disable_and_check()) {
 			printk_safe_exit_irqrestore(flags);
@@ -2566,6 +2584,7 @@ skip:
 		}
 
 		printk_safe_exit_irqrestore(flags);
+#endif
 
 		if (do_cond_resched)
 			cond_resched();
@@ -2573,7 +2592,7 @@ skip:
 
 	console_locked = 0;
 
-	__raw_rte_raw_spin_unlock(&logbuf_lock);
+	raw_spin_unlock(&logbuf_lock);
 
 	up_console_sem();
 
@@ -2583,9 +2602,9 @@ skip:
 	 * there's a new owner and the console_unlock() from them will do the
 	 * flush, no worries.
 	 */
-	__raw_rte_raw_spin_lock(&logbuf_lock);
+	raw_spin_lock(&logbuf_lock);
 	retry = console_seq != log_next_seq;
-	__raw_rte_raw_spin_unlock(&logbuf_lock);
+	raw_spin_unlock(&logbuf_lock);
 	printk_safe_exit_irqrestore(flags);
 
 	if (retry && console_trylock())
@@ -2633,11 +2652,10 @@ void console_unblank(void)
 
 /**
  * console_flush_on_panic - flush console content on panic
- * @mode: flush all messages in buffer or just the pending ones
  *
  * Immediately output all pending messages no matter what.
  */
-void console_flush_on_panic(enum con_flush_mode mode)
+void console_flush_on_panic(void)
 {
 	/*
 	 * If someone else is holding the console lock, trylock will fail
@@ -2648,15 +2666,6 @@ void console_flush_on_panic(enum con_flush_mode mode)
 	 */
 	console_trylock();
 	console_may_schedule = 0;
-
-	if (mode == CONSOLE_REPLAY_ALL) {
-		unsigned long flags;
-
-		logbuf_lock_irqsave(flags);
-		console_seq = log_first_seq;
-		console_idx = log_first_idx;
-		logbuf_unlock_irqrestore(flags);
-	}
 	console_unlock();
 }
 
@@ -2849,7 +2858,8 @@ void register_console(struct console *newcon)
 	}
 
 	if (newcon->flags & CON_EXTENDED)
-		nr_ext_console_drivers++;
+		if (!nr_ext_console_drivers++)
+			pr_info("printk: continuation disabled due to ext consoles, expect more fragments in /dev/kmsg\n");
 
 	if (newcon->flags & CON_PRINTBUFFER) {
 		/*
@@ -2900,7 +2910,7 @@ EXPORT_SYMBOL(register_console);
 
 int unregister_console(struct console *console)
 {
-	struct console *a, *b;
+        struct console *a, *b;
 	int res;
 
 	pr_info("%sconsole [%s%d] disabled\n",
@@ -3132,6 +3142,16 @@ bool printk_timed_ratelimit(unsigned long *caller_jiffies,
 	return true;
 }
 EXPORT_SYMBOL(printk_timed_ratelimit);
+
+
+DEFINE_RATELIMIT_STATE(bcm_printk_ratelimit_state, 30 * HZ, 10);
+
+int __bcm_printk_ratelimit(const char *func)
+{
+	return ___ratelimit(&bcm_printk_ratelimit_state, func);
+}
+EXPORT_SYMBOL(__bcm_printk_ratelimit);
+
 
 static DEFINE_SPINLOCK(dump_list_lock);
 static LIST_HEAD(dump_list);

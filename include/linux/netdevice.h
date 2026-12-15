@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
  *		operating system.  INET is implemented using the  BSD Socket
@@ -16,10 +15,16 @@
  *		Bjorn Ekwall. <bj0rn@blox.se>
  *              Pekka Riikonen <priikone@poseidon.pspt.fi>
  *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
  *		Moved to /usr/include/linux for NET3
  */
 #ifndef _LINUX_NETDEVICE_H
 #define _LINUX_NETDEVICE_H
+
 
 #include <linux/timer.h>
 #include <linux/bug.h>
@@ -50,6 +55,9 @@
 #include <linux/hashtable.h>
 
 
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+#include <linux/bcm_netdevice.h>
+#endif /* CONFIG_BCM_KF_NETDEV_EXT */
 /* Do not include avm_pa.h to avoid include cycle. Since we can't determine
  * the size here we reserve some space, including some extra space for future
  * extensions without having to rebuild the world.
@@ -81,8 +89,6 @@ void netdev_set_default_ethtool_ops(struct net_device *dev,
 /* Backlog congestion levels */
 #define NET_RX_SUCCESS		0	/* keep 'em coming, baby */
 #define NET_RX_DROP		1	/* packet dropped */
-
-#define MAX_NEST_DEV 8
 
 /*
  * Transmit return codes: transmit return codes originate from three different
@@ -148,8 +154,8 @@ static inline bool dev_xmit_complete(int rc)
 
 #if defined(CONFIG_HYPERV_NET)
 # define LL_MAX_HEADER 128
-#elif defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25) || 1
-# if defined(CONFIG_MAC80211_MESH) || 1
+#elif defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25)
+# if defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -194,15 +200,26 @@ struct net_device_stats {
 	unsigned long	tx_window_errors;
 	unsigned long	rx_compressed;
 	unsigned long	tx_compressed;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	unsigned long   tx_multicast_packets;  /* multicast packets transmitted */
+	unsigned long   rx_multicast_bytes;  /* multicast bytes recieved */ 
+	unsigned long   tx_multicast_bytes;  /* multicast bytes transmitted */
+	unsigned long   rx_broadcast_packets;  /* broadcast packets recieved */
+	unsigned long   tx_broadcast_packets;  /* broadcast packets transmitted */
+	/* NOTE: Unicast packets are not counted but are instead calculated as needed
+		using total - (broadcast + multicast) */
+	unsigned long   rx_unknown_packets;  /* unknown protocol packets recieved */
+#endif
 };
+
 
 #include <linux/cache.h>
 #include <linux/skbuff.h>
 
 #ifdef CONFIG_RPS
 #include <linux/static_key.h>
-extern struct static_key_false rps_needed;
-extern struct static_key_false rfs_needed;
+extern struct static_key rps_needed;
+extern struct static_key rfs_needed;
 #endif
 
 struct neighbour;
@@ -297,6 +314,7 @@ enum netdev_state_t {
 	__LINK_STATE_DORMANT,
 };
 
+
 /*
  * This structure holds boot-time configured netdevice settings. They
  * are then used in the device probing.
@@ -342,13 +360,10 @@ struct napi_struct {
 	struct net_device	*dev;
 	struct gro_list		gro_hash[GRO_HASH_BUCKETS];
 	struct sk_buff		*skb;
-	struct list_head	rx_list; /* Pending GRO_NORMAL skbs */
-	int			rx_count; /* length of rx_list */
 	struct hrtimer		timer;
 	struct list_head	dev_list;
 	struct hlist_node	napi_hash_node;
 	unsigned int		napi_id;
-	struct work_struct	work;
 };
 
 enum {
@@ -359,7 +374,6 @@ enum {
 	NAPI_STATE_HASHED,	/* In NAPI hash (busy polling possible) */
 	NAPI_STATE_NO_BUSY_POLL,/* Do not add in napi_hash, no busy polling */
 	NAPI_STATE_IN_BUSY_POLL,/* sk_busy_loop() owns this NAPI */
-	NAPI_STATE_THREADED,	/* Use threaded NAPI */
 };
 
 enum {
@@ -370,7 +384,6 @@ enum {
 	NAPIF_STATE_HASHED	 = BIT(NAPI_STATE_HASHED),
 	NAPIF_STATE_NO_BUSY_POLL = BIT(NAPI_STATE_NO_BUSY_POLL),
 	NAPIF_STATE_IN_BUSY_POLL = BIT(NAPI_STATE_IN_BUSY_POLL),
-	NAPIF_STATE_THREADED	 = BIT(NAPI_STATE_THREADED),
 };
 
 enum gro_result {
@@ -547,32 +560,6 @@ static inline void napi_synchronize(const struct napi_struct *n)
 		barrier();
 }
 
-/**
- *	napi_if_scheduled_mark_missed - if napi is running, set the
- *	NAPIF_STATE_MISSED
- *	@n: NAPI context
- *
- * If napi is running, set the NAPIF_STATE_MISSED, and return true if
- * NAPI is scheduled.
- **/
-static inline bool napi_if_scheduled_mark_missed(struct napi_struct *n)
-{
-	unsigned long val, new;
-
-	do {
-		val = READ_ONCE(n->state);
-		if (val & NAPIF_STATE_DISABLE)
-			return true;
-
-		if (!(val & NAPIF_STATE_SCHED))
-			return false;
-
-		new = val | NAPIF_STATE_MISSED;
-	} while (cmpxchg(&n->state, val, new) != val);
-
-	return true;
-}
-
 enum netdev_queue_state_t {
 	__QUEUE_STATE_DRV_XOFF,
 	__QUEUE_STATE_STACK_XOFF,
@@ -621,9 +608,6 @@ struct netdev_queue {
 
 	/* Subordinate device that the queue has been assigned to */
 	struct net_device	*sb_dev;
-#ifdef CONFIG_XDP_SOCKETS
-	struct xdp_umem         *umem;
-#endif
 /*
  * write-mostly part
  */
@@ -642,7 +626,6 @@ struct netdev_queue {
 } ____cacheline_aligned_in_smp;
 
 extern int sysctl_fb_tunnels_only_for_init_net;
-extern int sysctl_devconf_inherit_init_net;
 
 static inline bool net_has_fallback_tunnels(const struct net *net)
 {
@@ -754,9 +737,6 @@ struct netdev_rx_queue {
 	struct kobject			kobj;
 	struct net_device		*dev;
 	struct xdp_rxq_info		xdp_rxq;
-#ifdef CONFIG_XDP_SOCKETS
-	struct xdp_umem                 *umem;
-#endif
 } ____cacheline_aligned_in_smp;
 
 /*
@@ -858,9 +838,6 @@ enum tc_setup_type {
 	TC_SETUP_QDISC_PRIO,
 	TC_SETUP_QDISC_MQ,
 	TC_SETUP_QDISC_ETF,
-	TC_SETUP_ROOT_QDISC,
-	TC_SETUP_QDISC_GRED,
-	TC_SETUP_QDISC_TAPRIO,
 };
 
 /* These structures hold the attributes of bpf state that are being passed
@@ -879,8 +856,12 @@ enum bpf_netdev_command {
 	XDP_QUERY_PROG,
 	XDP_QUERY_PROG_HW,
 	/* BPF program for offload callbacks, invoked at program load time. */
+	BPF_OFFLOAD_VERIFIER_PREP,
+	BPF_OFFLOAD_TRANSLATE,
+	BPF_OFFLOAD_DESTROY,
 	BPF_OFFLOAD_MAP_ALLOC,
 	BPF_OFFLOAD_MAP_FREE,
+	XDP_QUERY_XSK_UMEM,
 	XDP_SETUP_XSK_UMEM,
 };
 
@@ -903,21 +884,26 @@ struct netdev_bpf {
 			/* flags with which program was installed */
 			u32 prog_flags;
 		};
+		/* BPF_OFFLOAD_VERIFIER_PREP */
+		struct {
+			struct bpf_prog *prog;
+			const struct bpf_prog_offload_ops *ops; /* callee set */
+		} verifier;
+		/* BPF_OFFLOAD_TRANSLATE, BPF_OFFLOAD_DESTROY */
+		struct {
+			struct bpf_prog *prog;
+		} offload;
 		/* BPF_OFFLOAD_MAP_ALLOC, BPF_OFFLOAD_MAP_FREE */
 		struct {
 			struct bpf_offloaded_map *offmap;
 		};
-		/* XDP_SETUP_XSK_UMEM */
+		/* XDP_QUERY_XSK_UMEM, XDP_SETUP_XSK_UMEM */
 		struct {
-			struct xdp_umem *umem;
-			u16 queue_id;
+			struct xdp_umem *umem; /* out for query*/
+			u16 queue_id; /* in for query */
 		} xsk;
 	};
 };
-
-/* Flags for ndo_xsk_wakeup. */
-#define XDP_WAKEUP_RX (1 << 0)
-#define XDP_WAKEUP_TX (1 << 1)
 
 #ifdef CONFIG_XFRM_OFFLOAD
 struct xfrmdev_ops {
@@ -930,20 +916,31 @@ struct xfrmdev_ops {
 };
 #endif
 
+#if IS_ENABLED(CONFIG_TLS_DEVICE)
+enum tls_offload_ctx_dir {
+	TLS_OFFLOAD_CTX_DIR_RX,
+	TLS_OFFLOAD_CTX_DIR_TX,
+};
+
+struct tls_crypto_info;
+struct tls_context;
+
+struct tlsdev_ops {
+	int (*tls_dev_add)(struct net_device *netdev, struct sock *sk,
+			   enum tls_offload_ctx_dir direction,
+			   struct tls_crypto_info *crypto_info,
+			   u32 start_offload_tcp_sn);
+	void (*tls_dev_del)(struct net_device *netdev,
+			    struct tls_context *ctx,
+			    enum tls_offload_ctx_dir direction);
+	void (*tls_dev_resync_rx)(struct net_device *netdev,
+				  struct sock *sk, u32 seq, u64 rcd_sn);
+};
+#endif
+
 struct dev_ifalias {
 	struct rcu_head rcuhead;
 	char ifalias[];
-};
-
-struct devlink;
-struct tlsdev_ops;
-
-struct flow_offload;
-struct flow_offload_hw_path;
-
-enum flow_offload_type {
-	FLOW_OFFLOAD_ADD	= 0,
-	FLOW_OFFLOAD_DEL,
 };
 
 /*
@@ -989,7 +986,8 @@ enum flow_offload_type {
  *	those the driver believes to be appropriate.
  *
  * u16 (*ndo_select_queue)(struct net_device *dev, struct sk_buff *skb,
- *                         struct net_device *sb_dev);
+ *                         struct net_device *sb_dev,
+ *                         select_queue_fallback_t fallback);
  *	Called to decide which queue to use when device supports multiple
  *	transmit queues.
  *
@@ -1157,8 +1155,7 @@ enum flow_offload_type {
  *
  * int (*ndo_fdb_add)(struct ndmsg *ndm, struct nlattr *tb[],
  *		      struct net_device *dev,
- *		      const unsigned char *addr, u16 vid, u16 flags,
- *		      struct netlink_ext_ack *extack);
+ *		      const unsigned char *addr, u16 vid, u16 flags)
  *	Adds an FDB entry to dev for addr.
  * int (*ndo_fdb_del)(struct ndmsg *ndm, struct nlattr *tb[],
  *		      struct net_device *dev,
@@ -1171,23 +1168,12 @@ enum flow_offload_type {
  *	entries to skb and update idx with the number of entries.
  *
  * int (*ndo_bridge_setlink)(struct net_device *dev, struct nlmsghdr *nlh,
- *			     u16 flags, struct netlink_ext_ack *extack)
+ *			     u16 flags)
  * int (*ndo_bridge_getlink)(struct sk_buff *skb, u32 pid, u32 seq,
  *			     struct net_device *dev, u32 filter_mask,
  *			     int nlflags)
  * int (*ndo_bridge_dellink)(struct net_device *dev, struct nlmsghdr *nlh,
  *			     u16 flags);
- *
- * int (*ndo_flow_offload_check)(struct flow_offload_hw_path *path);
- *	For virtual devices like bridges, vlan, and pppoe, fill in the
- *	underlying network device that can be used for offloading connections.
- *	Return an error if offloading is not supported.
- *
- * int (*ndo_flow_offload)(enum flow_offload_type type,
- *			   struct flow_offload *flow,
- *			   struct flow_offload_hw_path *src,
- *			   struct flow_offload_hw_path *dest);
- *	Adds/deletes flow entry to/from net device flowtable.
  *
  * int (*ndo_change_carrier)(struct net_device *dev, bool new_carrier);
  *	Called to change device carrier. Soft-devices (like dummy, team, etc)
@@ -1202,10 +1188,6 @@ enum flow_offload_type {
  *	Called to get ID of physical port of this device. If driver does
  *	not implement this, it is assumed that the hw is not able to have
  *	multiple net devices on single physical port.
- *
- * int (*ndo_get_port_parent_id)(struct net_device *dev,
- *				 struct netdev_phys_item_id *ppid)
- *	Called to get the parent ID of the physical port of this device.
  *
  * void (*ndo_udp_tunnel_add)(struct net_device *dev,
  *			      struct udp_tunnel_info *ti);
@@ -1264,16 +1246,6 @@ enum flow_offload_type {
  *	that got dropped are freed/returned via xdp_return_frame().
  *	Returns negative number, means general error invoking ndo, meaning
  *	no frames were xmit'ed and core-caller will free all frames.
- * int (*ndo_xsk_wakeup)(struct net_device *dev, u32 queue_id, u32 flags);
- *      This function is used to wake up the softirq, ksoftirqd or kthread
- *	responsible for sending and/or receiving packets on a specific
- *	queue id bound to an AF_XDP socket. The flags field specifies if
- *	only RX, only Tx, or both should be woken up using the flags
- *	XDP_WAKEUP_RX and XDP_WAKEUP_TX.
- * struct devlink_port *(*ndo_get_devlink_port)(struct net_device *dev);
- *	Get devlink port instance associated with a given netdev.
- *	Called with a reference on the netdevice and devlink locks only,
- *	rtnl_lock is not held.
  */
 struct net_device_ops {
 	int			(*ndo_init)(struct net_device *dev);
@@ -1287,7 +1259,8 @@ struct net_device_ops {
 						      netdev_features_t features);
 	u16			(*ndo_select_queue)(struct net_device *dev,
 						    struct sk_buff *skb,
-						    struct net_device *sb_dev);
+						    struct net_device *sb_dev,
+						    select_queue_fallback_t fallback);
 	void			(*ndo_change_rx_flags)(struct net_device *dev,
 						       int flags);
 	void			(*ndo_set_rx_mode)(struct net_device *dev);
@@ -1406,8 +1379,7 @@ struct net_device_ops {
 					       struct net_device *dev,
 					       const unsigned char *addr,
 					       u16 vid,
-					       u16 flags,
-					       struct netlink_ext_ack *extack);
+					       u16 flags);
 	int			(*ndo_fdb_del)(struct ndmsg *ndm,
 					       struct nlattr *tb[],
 					       struct net_device *dev,
@@ -1418,16 +1390,10 @@ struct net_device_ops {
 						struct net_device *dev,
 						struct net_device *filter_dev,
 						int *idx);
-	int			(*ndo_fdb_get)(struct sk_buff *skb,
-					       struct nlattr *tb[],
-					       struct net_device *dev,
-					       const unsigned char *addr,
-					       u16 vid, u32 portid, u32 seq,
-					       struct netlink_ext_ack *extack);
+
 	int			(*ndo_bridge_setlink)(struct net_device *dev,
 						      struct nlmsghdr *nlh,
-						      u16 flags,
-						      struct netlink_ext_ack *extack);
+						      u16 flags);
 	int			(*ndo_bridge_getlink)(struct sk_buff *skb,
 						      u32 pid, u32 seq,
 						      struct net_device *dev,
@@ -1436,17 +1402,10 @@ struct net_device_ops {
 	int			(*ndo_bridge_dellink)(struct net_device *dev,
 						      struct nlmsghdr *nlh,
 						      u16 flags);
-	int			(*ndo_flow_offload_check)(struct flow_offload_hw_path *path);
-	int			(*ndo_flow_offload)(enum flow_offload_type type,
-						    struct flow_offload *flow,
-						    struct flow_offload_hw_path *src,
-						    struct flow_offload_hw_path *dest);
 	int			(*ndo_change_carrier)(struct net_device *dev,
 						      bool new_carrier);
 	int			(*ndo_get_phys_port_id)(struct net_device *dev,
 							struct netdev_phys_item_id *ppid);
-	int			(*ndo_get_port_parent_id)(struct net_device *dev,
-							  struct netdev_phys_item_id *ppid);
 	int			(*ndo_get_phys_port_name)(struct net_device *dev,
 							  char *name, size_t len);
 	void			(*ndo_udp_tunnel_add)(struct net_device *dev,
@@ -1458,6 +1417,7 @@ struct net_device_ops {
 	void			(*ndo_dfwd_del_station)(struct net_device *pdev,
 							void *priv);
 
+	int			(*ndo_get_lock_subclass)(struct net_device *dev);
 	int			(*ndo_set_tx_maxrate)(struct net_device *dev,
 						      int queue_index,
 						      u32 maxrate);
@@ -1473,9 +1433,8 @@ struct net_device_ops {
 	int			(*ndo_xdp_xmit)(struct net_device *dev, int n,
 						struct xdp_frame **xdp,
 						u32 flags);
-	int			(*ndo_xsk_wakeup)(struct net_device *dev,
-						  u32 queue_id, u32 flags);
-	struct devlink_port *	(*ndo_get_devlink_port)(struct net_device *dev);
+	int			(*ndo_xsk_async_xmit)(struct net_device *dev,
+						      u32 queue_id);
 };
 
 /**
@@ -1556,36 +1515,6 @@ enum netdev_priv_flags {
 	IFF_FAILOVER_SLAVE		= 1<<28,
 	IFF_L3MDEV_RX_HANDLER		= 1<<29,
 	IFF_LIVE_RENAME_OK		= 1<<30,
-	IFF_NO_IP_ALIGN			= 1<<31,
-};
-
-/**
- * enum netdev_priv_flags_ext - &struct net_device priv_flags_ext
- *
- * These flags are used to check for device type and can be
- * set and used by the drivers
- *
- * @IFF_EXT_TUN_TAP: device is a TUN/TAP device
- * @IFF_EXT_PPP_L2TPV2: device is a L2TPV2 device
- * @IFF_EXT_PPP_L2TPV3: device is a L2TPV3 PPP device
- * @IFF_EXT_PPP_PPTP: device is a PPTP device
- * @IFF_EXT_GRE_V4_TAP: device is a GRE IPv4 TAP device
- * @IFF_EXT_GRE_V6_TAP: device is a GRE IPv6 TAP device
- * @IFF_EXT_IFB: device is an IFB device
- * @IFF_EXT_MAPT: device is an MAPT device
- * @IFF_EXT_L2TPV3: device is a L2TPV3 Ethernet device
- */
-enum netdev_priv_flags_ext {
-	IFF_EXT_TUN_TAP			= 1<<0,
-	IFF_EXT_PPP_L2TPV2		= 1<<1,
-	IFF_EXT_PPP_L2TPV3		= 1<<2,
-	IFF_EXT_PPP_PPTP		= 1<<3,
-	IFF_EXT_GRE_V4_TAP		= 1<<4,
-	IFF_EXT_GRE_V6_TAP		= 1<<5,
-	IFF_EXT_IFB				= 1<<6,
-	IFF_EXT_MAPT			= 1<<7,
-	IFF_EXT_HW_NO_OFFLOAD		= 1<<8,
-	IFF_EXT_ETH_L2TPV3		= 1<<9,
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1618,13 +1547,6 @@ enum netdev_priv_flags_ext {
 #define IFF_FAILOVER_SLAVE		IFF_FAILOVER_SLAVE
 #define IFF_L3MDEV_RX_HANDLER		IFF_L3MDEV_RX_HANDLER
 #define IFF_LIVE_RENAME_OK		IFF_LIVE_RENAME_OK
-#define IFF_NO_IP_ALIGN			IFF_NO_IP_ALIGN
-
-/* Specifies the type of the struct net_device::ml_priv pointer */
-enum netdev_ml_priv_type {
-	ML_PRIV_NONE,
-	ML_PRIV_CAN,
-};
 
 /**
  *	struct net_device - The DEVICE structure.
@@ -1698,8 +1620,6 @@ enum netdev_ml_priv_type {
  *	@flags:		Interface flags (a la BSD)
  *	@priv_flags:	Like 'flags' but invisible to userspace,
  *			see if.h for the definitions
- *	@priv_flags_ext:	Extension for 'priv_flags'
- *
  *	@gflags:	Global flags ( kept as legacy )
  *	@padded:	How much padding added by alloc_netdev()
  *	@operstate:	RFC2863 operstate
@@ -1805,14 +1725,10 @@ enum netdev_ml_priv_type {
  * 	@nd_net:		Network namespace this network device is inside
  *
  * 	@ml_priv:	Mid-layer private
- *	@ml_priv_type:  Mid-layer private type
  * 	@lstats:	Loopback statistics
  * 	@tstats:	Tunnel statistics
  * 	@dstats:	Dummy statistics
  * 	@vstats:	Virtual ethernet statistics
- *
- *	@sawf_flags:	Service-aware Wi-Fi flags
- *	@sawf_stats:	Service-aware Wi-Fi latency statistics.
  *
  *	@garp_port:	GARP
  *	@mrp_port:	MRP
@@ -1839,13 +1755,9 @@ enum netdev_ml_priv_type {
  *	@phydev:	Physical device may attach itself
  *			for hardware timestamping
  *	@sfp_bus:	attached &struct sfp_bus structure.
- *	@qdisc_tx_busylock_key: lockdep class annotating Qdisc->busylock
- *				spinlock
- *	@qdisc_running_key:	lockdep class annotating Qdisc->running seqcount
- *	@qdisc_xmit_lock_key:	lockdep class annotating
- *				netdev_queue->_xmit_lock spinlock
- *	@addr_list_lock_key:	lockdep class annotating
- *				net_device->addr_list_lock spinlock
+ *
+ *	@qdisc_tx_busylock: lockdep class annotating Qdisc->busylock spinlock
+ *	@qdisc_running_key: lockdep class annotating Qdisc->running seqcount
  *
  *	@proto_down:	protocol port state information can be sent to the
  *			switch driver and used to set the phys state of the
@@ -1903,6 +1815,11 @@ struct net_device {
 
 	struct net_device_stats	stats;
 
+
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+    struct bcm_netdev_ext bcm_nd_ext;
+#endif
+
 	atomic_long_t		rx_dropped;
 	atomic_long_t		tx_dropped;
 	atomic_long_t		rx_nohandler;
@@ -1917,6 +1834,9 @@ struct net_device {
 #endif
 	const struct net_device_ops *netdev_ops;
 	const struct ethtool_ops *ethtool_ops;
+#ifdef CONFIG_NET_SWITCHDEV
+	const struct switchdev_ops *switchdev_ops;
+#endif
 #ifdef CONFIG_NET_L3_MASTER_DEV
 	const struct l3mdev_ops	*l3mdev_ops;
 #endif
@@ -1932,16 +1852,10 @@ struct net_device {
 	const struct tlsdev_ops *tlsdev_ops;
 #endif
 
-#ifdef CONFIG_ETHERNET_PACKET_MANGLE
-	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
-	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
-#endif
-
 	const struct header_ops *header_ops;
 
 	unsigned int		flags;
 	unsigned int		priv_flags;
-	unsigned int		priv_flags_ext;
 
 	unsigned short		gflags;
 	unsigned short		padded;
@@ -1983,13 +1897,12 @@ struct net_device {
 	struct netdev_hw_addr_list	mc;
 	struct netdev_hw_addr_list	dev_addrs;
 
-	unsigned char		local_addr_mask[MAX_ADDR_LEN];
-
 #ifdef CONFIG_SYSFS
 	struct kset		*queues_kset;
 #endif
 	unsigned int		promiscuity;
 	unsigned int		allmulti;
+
 
 	/* Protocol-specific pointers */
 
@@ -2010,17 +1923,16 @@ struct net_device {
 	struct dn_dev __rcu     *dn_ptr;
 #endif
 	struct inet6_dev __rcu	*ip6_ptr;
-#if IS_ENABLED(CONFIG_AX25)
+#if IS_ENABLED(CONFIG_AX25) || IS_ENABLED(CONFIG_AVM_ENHANCED)
+	/* reused by avm kdsldmod,
+	 * field is visible by default in older kernels
+	 */
 	void			*ax25_ptr;
 #endif
 	struct wireless_dev	*ieee80211_ptr;
 	struct wpan_dev		*ieee802154_ptr;
 #if IS_ENABLED(CONFIG_MPLS_ROUTING)
 	struct mpls_dev __rcu	*mpls_ptr;
-#endif
-
-#ifdef CONFIG_ETHERNET_PACKET_MANGLE
-	void			*phy_ptr; /* PHY device specific data */
 #endif
 
 /*
@@ -2107,13 +2019,12 @@ struct net_device {
 	possible_net_t			nd_net;
 
 	/* mid-layer private */
-	void				*ml_priv;
-	enum netdev_ml_priv_type	ml_priv_type;
-
 	union {
+		void					*ml_priv;
 		struct pcpu_lstats __percpu		*lstats;
 		struct pcpu_sw_netstats __percpu	*tstats;
 		struct pcpu_dstats __percpu		*dstats;
+		struct pcpu_vstats __percpu		*vstats;
 	};
 
 #ifdef CONFIG_AVM_PA
@@ -2122,10 +2033,6 @@ struct net_device {
 #else
 #define AVM_PA_DEVINFO(dev)	((struct avm_pa_dev_info *) NULL)
 #endif
-
-	uint16_t				sawf_flags;
-	struct pcpu_sawf_stats __percpu		*sawf_stats;
-
 #if IS_ENABLED(CONFIG_GARP)
 	struct garp_port __rcu	*garp_port;
 #endif
@@ -2160,10 +2067,8 @@ struct net_device {
 #endif
 	struct phy_device	*phydev;
 	struct sfp_bus		*sfp_bus;
-	struct lock_class_key	qdisc_tx_busylock_key;
-	struct lock_class_key	qdisc_running_key;
-	struct lock_class_key	qdisc_xmit_lock_key;
-	struct lock_class_key	addr_list_lock_key;
+	struct lock_class_key	*qdisc_tx_busylock;
+	struct lock_class_key	*qdisc_running_key;
 	bool			proto_down;
 	unsigned		wol_enabled:1;
 };
@@ -2241,11 +2146,26 @@ static inline void netdev_for_each_tx_queue(struct net_device *dev,
 		f(dev, &dev->_tx[i], arg);
 }
 
-u16 netdev_pick_tx(struct net_device *dev, struct sk_buff *skb,
-		     struct net_device *sb_dev);
-struct netdev_queue *netdev_core_pick_tx(struct net_device *dev,
-					 struct sk_buff *skb,
-					 struct net_device *sb_dev);
+#define netdev_lockdep_set_classes(dev)				\
+{								\
+	static struct lock_class_key qdisc_tx_busylock_key;	\
+	static struct lock_class_key qdisc_running_key;		\
+	static struct lock_class_key qdisc_xmit_lock_key;	\
+	static struct lock_class_key dev_addr_list_lock_key;	\
+	unsigned int i;						\
+								\
+	(dev)->qdisc_tx_busylock = &qdisc_tx_busylock_key;	\
+	(dev)->qdisc_running_key = &qdisc_running_key;		\
+	lockdep_set_class(&(dev)->addr_list_lock,		\
+			  &dev_addr_list_lock_key); 		\
+	for (i = 0; i < (dev)->num_tx_queues; i++)		\
+		lockdep_set_class(&(dev)->_tx[i]._xmit_lock,	\
+				  &qdisc_xmit_lock_key);	\
+}
+
+struct netdev_queue *netdev_pick_tx(struct net_device *dev,
+				    struct sk_buff *skb,
+				    struct net_device *sb_dev);
 
 /* returns the headroom that the master device needs to take in account
  * when forwarding to this dev
@@ -2265,29 +2185,6 @@ static inline void netdev_set_rx_headroom(struct net_device *dev, int new_hr)
 static inline void netdev_reset_rx_headroom(struct net_device *dev)
 {
 	netdev_set_rx_headroom(dev, -1);
-}
-
-static inline void *netdev_get_ml_priv(struct net_device *dev,
-				       enum netdev_ml_priv_type type)
-{
-	if (dev->ml_priv_type != type)
-		return NULL;
-
-	return dev->ml_priv;
-}
-
-static inline void netdev_set_ml_priv(struct net_device *dev,
-				      void *ml_priv,
-				      enum netdev_ml_priv_type type)
-{
-	WARN(dev->ml_priv_type && dev->ml_priv_type != type,
-	     "Overwriting already set ml_priv_type (%u) with different ml_priv_type (%u)!\n",
-	     dev->ml_priv_type, type);
-	WARN(!dev->ml_priv_type && dev->ml_priv,
-	     "Overwriting already set ml_priv and ml_priv_type is ML_PRIV_NONE!\n");
-
-	dev->ml_priv = ml_priv;
-	dev->ml_priv_type = type;
 }
 
 /*
@@ -2344,26 +2241,6 @@ static inline void *netdev_priv(const struct net_device *dev)
  */
 void netif_napi_add(struct net_device *dev, struct napi_struct *napi,
 		    int (*poll)(struct napi_struct *, int), int weight);
-
-/**
- *	netif_threaded_napi_add - initialize a NAPI context
- *	@dev:  network device
- *	@napi: NAPI context
- *	@poll: polling function
- *	@weight: default weight
- *
- * This variant of netif_napi_add() should be used from drivers using NAPI
- * with CPU intensive poll functions.
- * This will schedule polling from a high priority workqueue
- */
-static inline void netif_threaded_napi_add(struct net_device *dev,
-					   struct napi_struct *napi,
-					   int (*poll)(struct napi_struct *, int),
-					   int weight)
-{
-	set_bit(NAPI_STATE_THREADED, &napi->state);
-	netif_napi_add(dev, napi, poll, weight);
-}
 
 /**
  *	netif_tx_napi_add - initialize a NAPI context
@@ -2497,7 +2374,6 @@ static inline struct sk_buff *call_gro_receive_sk(gro_receive_sk_t cb,
 
 struct packet_type {
 	__be16			type;	/* This is really htons(ether_type). */
-	bool			ignore_outgoing;
 	struct net_device	*dev;	/* NULL is wildcarded here	     */
 	int			(*func) (struct sk_buff *,
 					 struct net_device *,
@@ -2508,7 +2384,6 @@ struct packet_type {
 					      struct net_device *);
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
-	struct net		*af_packet_net;
 	void			*af_packet_priv;
 	struct list_head	list;
 };
@@ -2535,34 +2410,6 @@ struct pcpu_sw_netstats {
 	u64     tx_packets;
 	u64     tx_bytes;
 	struct u64_stats_sync   syncp;
-} __aligned(4 * sizeof(u64));
-
-struct pcpu_lstats {
-	u64 packets;
-	u64 bytes;
-	struct u64_stats_sync syncp;
-} __aligned(2 * sizeof(u64));
-
-#define NETDEV_SAWF_HIST_BASE_US	1	/* Number of microseconds represented by bucket 0. */
-#define NETDEV_SAWF_DELAY_BUCKETS	8	/* Number of buckets in latency histogram. */
-#define NETDEV_SAWF_FLAG_ENABLED	0x1	/* Flag to enable SAWF features for netdevice. */
-#define NETDEV_SAWF_FLAG_RX_LAT		0x2	/* Flag to enable Rx hardware latency. */
-#define NETDEV_SAWF_FLAG_TX_LAT		0X4	/* Flag to enable Tx hardware latency. */
-#define NETDEV_SAWF_FLAG_DEBUG		0X8	/* Flag to enable debug service class latency. */
-#define NETDEV_SAWF_FLAG_DEBUG_SHIFT	8	/* Offset of debug service class ID. */
-#define NETDEV_SAWF_FLAG_DEBUG_MASK	0XFF00	/* Mask of debug service class ID. */
-#define NETDEV_SAWF_SID_MAX		256	/* Number of valid service class IDs. */
-
-struct pcpu_sawf_stats {
-	u64	total_delay[NETDEV_SAWF_SID_MAX];	/* Total delay in milliseconds */
-	u64	delay[NETDEV_SAWF_SID_MAX][NETDEV_SAWF_DELAY_BUCKETS];		/* Delay histogram; 8 bins over 256 potential service classes. */
-	u64	tx_packets[NETDEV_SAWF_SID_MAX];	/* Packets sent per service class. */
-	u64	tx_bytes[NETDEV_SAWF_SID_MAX];		/* Bytes sent per service class. */
-	u32	debug_lat_max;		/* Maximum latency for specified debug service class. */
-	u32	debug_lat_min;		/* Minimum measured latency for specified debug service class. */
-	u32	debug_lat_ewma;		/* Exponential weighted moving average latency for specified debug service class. */
-	u32	debug_lat_last;		/* Most recent latency for specified debug service class. */
-	struct u64_stats_sync	syncp;
 };
 
 #define __netdev_alloc_pcpu_stats(type, gfp)				\
@@ -2628,8 +2475,7 @@ enum netdev_cmd {
 	NETDEV_REGISTER,
 	NETDEV_UNREGISTER,
 	NETDEV_CHANGEMTU,	/* notify after mtu change happened */
-	NETDEV_CHANGEADDR,	/* notify after the address change */
-	NETDEV_PRE_CHANGEADDR,	/* notify before the address change */
+	NETDEV_CHANGEADDR,
 	NETDEV_GOING_DOWN,
 	NETDEV_CHANGENAME,
 	NETDEV_FEAT_CHANGE,
@@ -2655,8 +2501,6 @@ enum netdev_cmd {
 	NETDEV_CVLAN_FILTER_DROP_INFO,
 	NETDEV_SVLAN_FILTER_PUSH_INFO,
 	NETDEV_SVLAN_FILTER_DROP_INFO,
-	NETDEV_BR_JOIN,
-	NETDEV_BR_LEAVE,
 };
 const char *netdev_cmd_to_name(enum netdev_cmd cmd);
 
@@ -2693,11 +2537,6 @@ struct netdev_notifier_changelowerstate_info {
 	void *lower_state_info; /* is lower dev state */
 };
 
-struct netdev_notifier_pre_changeaddr_info {
-	struct netdev_notifier_info info; /* must be first */
-	const unsigned char *dev_addr;
-};
-
 static inline void netdev_notifier_info_init(struct netdev_notifier_info *info,
 					     struct net_device *dev)
 {
@@ -2718,6 +2557,7 @@ netdev_notifier_info_to_extack(const struct netdev_notifier_info *info)
 }
 
 int call_netdevice_notifiers(unsigned long val, struct net_device *dev);
+
 
 extern rwlock_t				dev_base_lock;		/* Device list lock */
 
@@ -2791,20 +2631,18 @@ struct net_device *dev_get_by_name(struct net *net, const char *name);
 struct net_device *dev_get_by_name_rcu(struct net *net, const char *name);
 struct net_device *__dev_get_by_name(struct net *net, const char *name);
 int dev_alloc_name(struct net_device *dev, const char *name);
-int dev_open(struct net_device *dev, struct netlink_ext_ack *extack);
+int dev_open(struct net_device *dev);
 void dev_close(struct net_device *dev);
 void dev_close_many(struct list_head *head, bool unlink);
 void dev_disable_lro(struct net_device *dev);
 int dev_loopback_xmit(struct net *net, struct sock *sk, struct sk_buff *newskb);
 u16 dev_pick_tx_zero(struct net_device *dev, struct sk_buff *skb,
-		     struct net_device *sb_dev);
+		     struct net_device *sb_dev,
+		     select_queue_fallback_t fallback);
 u16 dev_pick_tx_cpu_id(struct net_device *dev, struct sk_buff *skb,
-		       struct net_device *sb_dev);
+		       struct net_device *sb_dev,
+		       select_queue_fallback_t fallback);
 int dev_queue_xmit(struct sk_buff *skb);
-bool dev_fast_xmit_vp(struct sk_buff *skb, struct net_device *dev);
-bool dev_fast_xmit(struct sk_buff *skb, struct net_device *dev,
-		   netdev_features_t features);
-bool dev_fast_xmit_qdisc(struct sk_buff *skb, struct net_device *top_qdisc_dev, struct net_device *bottom_dev);
 int dev_queue_xmit_accel(struct sk_buff *skb, struct net_device *sb_dev);
 int dev_direct_xmit(struct sk_buff *skb, u16 queue_id);
 int register_netdevice(struct net_device *dev);
@@ -2828,16 +2666,6 @@ struct net_device *dev_get_by_napi_id(unsigned int napi_id);
 int netdev_get_name(struct net *net, char *name, int ifindex);
 int dev_restart(struct net_device *dev);
 int skb_gro_receive(struct sk_buff *p, struct sk_buff *skb);
-
-bool netdev_sawf_deinit(struct net_device *dev);
-bool netdev_sawf_init(struct net_device *dev, uint16_t mode);
-bool netdev_sawf_flags_update(struct net_device *dev, uint16_t mode);
-bool netdev_sawf_enable(struct net_device *dev);
-bool netdev_sawf_disable(struct net_device *dev);
-bool netdev_sawf_debug_set(struct net_device *dev, uint8_t sid);
-bool netdev_sawf_debug_unset(struct net_device *dev);
-bool netdev_sawf_debug_get(struct net_device *dev, uint8_t *sid, uint32_t *max, uint32_t *min, uint32_t *avg, uint32_t *last);
-bool netdev_sawf_lat_get(struct net_device *dev, uint8_t sid, uint64_t *hist, uint64_t *avg);
 
 static inline unsigned int skb_gro_offset(const struct sk_buff *skb)
 {
@@ -3320,7 +3148,6 @@ static inline void netif_stop_queue(struct net_device *dev)
 }
 
 void netif_tx_stop_all_queues(struct net_device *dev);
-void netdev_update_lockdep_key(struct net_device *dev);
 
 static inline bool netif_tx_queue_stopped(const struct netdev_queue *dev_queue)
 {
@@ -3407,26 +3234,6 @@ static inline void netdev_tx_sent_queue(struct netdev_queue *dev_queue,
 #endif
 }
 
-/* Variant of netdev_tx_sent_queue() for drivers that are aware
- * that they should not test BQL status themselves.
- * We do want to change __QUEUE_STATE_STACK_XOFF only for the last
- * skb of a batch.
- * Returns true if the doorbell must be used to kick the NIC.
- */
-static inline bool __netdev_tx_sent_queue(struct netdev_queue *dev_queue,
-					  unsigned int bytes,
-					  bool xmit_more)
-{
-	if (xmit_more) {
-#ifdef CONFIG_BQL
-		dql_queued(&dev_queue->dql, bytes);
-#endif
-		return netif_tx_queue_stopped(dev_queue);
-	}
-	netdev_tx_sent_queue(dev_queue, bytes);
-	return true;
-}
-
 /**
  * 	netdev_sent_queue - report the number of bytes queued to hardware
  * 	@dev: network device
@@ -3439,14 +3246,6 @@ static inline bool __netdev_tx_sent_queue(struct netdev_queue *dev_queue,
 static inline void netdev_sent_queue(struct net_device *dev, unsigned int bytes)
 {
 	netdev_tx_sent_queue(netdev_get_tx_queue(dev, 0), bytes);
-}
-
-static inline bool __netdev_sent_queue(struct net_device *dev,
-				       unsigned int bytes,
-				       bool xmit_more)
-{
-	return __netdev_tx_sent_queue(netdev_get_tx_queue(dev, 0), bytes,
-				      xmit_more);
 }
 
 static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
@@ -3465,7 +3264,7 @@ static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
 	 */
 	smp_mb();
 
-	if (unlikely(dql_avail(&dev_queue->dql) < 0))
+	if (dql_avail(&dev_queue->dql) < 0)
 		return;
 
 	if (test_and_clear_bit(__QUEUE_STATE_STACK_XOFF, &dev_queue->state))
@@ -3831,22 +3630,15 @@ int netdev_rx_handler_register(struct net_device *dev,
 			       rx_handler_func_t *rx_handler,
 			       void *rx_handler_data);
 void netdev_rx_handler_unregister(struct net_device *dev);
-void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb));
-void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb));
+
 bool dev_valid_name(const char *name);
-static inline bool is_socket_ioctl_cmd(unsigned int cmd)
-{
-	return _IOC_TYPE(cmd) == SOCK_IOC_TYPE;
-}
 int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 		bool *need_copyout);
 int dev_ifconf(struct net *net, struct ifconf *, int);
 int dev_ethtool(struct net *net, struct ifreq *);
 unsigned int dev_get_flags(const struct net_device *);
-int __dev_change_flags(struct net_device *dev, unsigned int flags,
-		       struct netlink_ext_ack *extack);
-int dev_change_flags(struct net_device *dev, unsigned int flags,
-		     struct netlink_ext_ack *extack);
+int __dev_change_flags(struct net_device *, unsigned int flags);
+int dev_change_flags(struct net_device *, unsigned int);
 void __dev_notify_flags(struct net_device *, unsigned int old_flags,
 			unsigned int gchanges);
 int dev_change_name(struct net_device *, const char *);
@@ -3861,23 +3653,13 @@ int dev_set_mtu_ext(struct net_device *dev, int mtu,
 int dev_set_mtu(struct net_device *, int);
 int dev_change_tx_queue_len(struct net_device *, unsigned long);
 void dev_set_group(struct net_device *, int);
-int dev_pre_changeaddr_notify(struct net_device *dev, const char *addr,
-			      struct netlink_ext_ack *extack);
-int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa,
-			struct netlink_ext_ack *extack);
-int dev_set_mac_address_user(struct net_device *dev, struct sockaddr *sa,
-			     struct netlink_ext_ack *extack);
-int dev_get_mac_address(struct sockaddr *sa, struct net *net, char *dev_name);
+int dev_set_mac_address(struct net_device *, struct sockaddr *);
 int dev_change_carrier(struct net_device *, bool new_carrier);
 int dev_get_phys_port_id(struct net_device *dev,
 			 struct netdev_phys_item_id *ppid);
 int dev_get_phys_port_name(struct net_device *dev,
 			   char *name, size_t len);
-int dev_get_port_parent_id(struct net_device *dev,
-			   struct netdev_phys_item_id *ppid, bool recurse);
-bool netdev_port_same_parent_id(struct net_device *a, struct net_device *b);
 int dev_change_proto_down(struct net_device *dev, bool proto_down);
-int dev_change_proto_down_generic(struct net_device *dev, bool proto_down);
 struct sk_buff *validate_xmit_skb_list(struct sk_buff *skb, struct net_device *dev, bool *again);
 struct sk_buff *dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 				    struct netdev_queue *txq, int *ret);
@@ -3909,7 +3691,6 @@ static __always_inline int ____dev_forward_skb(struct net_device *dev,
 	return 0;
 }
 
-bool dev_nit_active(struct net_device *dev);
 void dev_queue_xmit_nit(struct sk_buff *skb, struct net_device *dev);
 
 extern int		netdev_budget;
@@ -3926,8 +3707,7 @@ void netdev_run_todo(void);
  */
 static inline void dev_put(struct net_device *dev)
 {
-	if (dev)
-		this_cpu_dec(*dev->pcpu_refcnt);
+	this_cpu_dec(*dev->pcpu_refcnt);
 }
 
 /**
@@ -3938,8 +3718,7 @@ static inline void dev_put(struct net_device *dev)
  */
 static inline void dev_hold(struct net_device *dev)
 {
-	if (dev)
-		this_cpu_inc(*dev->pcpu_refcnt);
+	this_cpu_inc(*dev->pcpu_refcnt);
 }
 
 /* Carrier loss detection, dial on demand. The functions netif_carrier_on
@@ -4014,6 +3793,7 @@ static inline bool netif_dormant(const struct net_device *dev)
 {
 	return test_bit(__LINK_STATE_DORMANT, &dev->state);
 }
+
 
 /**
  *	netif_oper_up - test if device is operational
@@ -4094,8 +3874,7 @@ static inline u32 netif_msg_init(int debug_value, int default_msg_enable_bits)
 static inline void __netif_tx_lock(struct netdev_queue *txq, int cpu)
 {
 	spin_lock(&txq->_xmit_lock);
-	/* Pairs with READ_ONCE() in __dev_queue_xmit() */
-	WRITE_ONCE(txq->xmit_lock_owner, cpu);
+	txq->xmit_lock_owner = cpu;
 }
 
 static inline bool __netif_tx_acquire(struct netdev_queue *txq)
@@ -4112,32 +3891,26 @@ static inline void __netif_tx_release(struct netdev_queue *txq)
 static inline void __netif_tx_lock_bh(struct netdev_queue *txq)
 {
 	spin_lock_bh(&txq->_xmit_lock);
-	/* Pairs with READ_ONCE() in __dev_queue_xmit() */
-	WRITE_ONCE(txq->xmit_lock_owner, smp_processor_id());
+	txq->xmit_lock_owner = smp_processor_id();
 }
 
 static inline bool __netif_tx_trylock(struct netdev_queue *txq)
 {
 	bool ok = spin_trylock(&txq->_xmit_lock);
-
-	if (likely(ok)) {
-		/* Pairs with READ_ONCE() in __dev_queue_xmit() */
-		WRITE_ONCE(txq->xmit_lock_owner, smp_processor_id());
-	}
+	if (likely(ok))
+		txq->xmit_lock_owner = smp_processor_id();
 	return ok;
 }
 
 static inline void __netif_tx_unlock(struct netdev_queue *txq)
 {
-	/* Pairs with READ_ONCE() in __dev_queue_xmit() */
-	WRITE_ONCE(txq->xmit_lock_owner, -1);
+	txq->xmit_lock_owner = -1;
 	spin_unlock(&txq->_xmit_lock);
 }
 
 static inline void __netif_tx_unlock_bh(struct netdev_queue *txq)
 {
-	/* Pairs with READ_ONCE() in __dev_queue_xmit() */
-	WRITE_ONCE(txq->xmit_lock_owner, -1);
+	txq->xmit_lock_owner = -1;
 	spin_unlock_bh(&txq->_xmit_lock);
 }
 
@@ -4258,6 +4031,16 @@ static inline void netif_addr_lock(struct net_device *dev)
 	spin_lock(&dev->addr_list_lock);
 }
 
+static inline void netif_addr_lock_nested(struct net_device *dev)
+{
+	int subclass = SINGLE_DEPTH_NESTING;
+
+	if (dev->netdev_ops->ndo_get_lock_subclass)
+		subclass = dev->netdev_ops->ndo_get_lock_subclass(dev);
+
+	spin_lock_nested(&dev->addr_list_lock, subclass);
+}
+
 static inline void netif_addr_lock_bh(struct net_device *dev)
 {
 	spin_lock_bh(&dev->addr_list_lock);
@@ -4312,16 +4095,6 @@ int __hw_addr_sync_dev(struct netdev_hw_addr_list *list,
 		       int (*sync)(struct net_device *, const unsigned char *),
 		       int (*unsync)(struct net_device *,
 				     const unsigned char *));
-int __hw_addr_ref_sync_dev(struct netdev_hw_addr_list *list,
-			   struct net_device *dev,
-			   int (*sync)(struct net_device *,
-				       const unsigned char *, int),
-			   int (*unsync)(struct net_device *,
-					 const unsigned char *, int));
-void __hw_addr_ref_unsync_dev(struct netdev_hw_addr_list *list,
-			      struct net_device *dev,
-			      int (*unsync)(struct net_device *,
-					    const unsigned char *, int));
 void __hw_addr_unsync_dev(struct netdev_hw_addr_list *list,
 			  struct net_device *dev,
 			  int (*unsync)(struct net_device *,
@@ -4345,15 +4118,6 @@ int dev_uc_sync_multiple(struct net_device *to, struct net_device *from);
 void dev_uc_unsync(struct net_device *to, struct net_device *from);
 void dev_uc_flush(struct net_device *dev);
 void dev_uc_init(struct net_device *dev);
-
-/**
- *  ifb_update_offload_stats - Update the IFB interface stats
- *  @dev: IFB device to update the stats
- *  @offload_stats: per CPU stats structure
- *
- *  Allows update of IFB stats when flows are offloaded to an accelerator.
- **/
-void ifb_update_offload_stats(struct net_device *dev, struct pcpu_sw_netstats *offload_stats);
 
 /**
  *  __dev_uc_sync - Synchonize device's unicast list
@@ -4445,8 +4209,6 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 					struct rtnl_link_stats64 *storage);
 void netdev_stats_to_stats64(struct rtnl_link_stats64 *stats64,
 			     const struct net_device_stats *netdev_stats);
-void dev_fetch_sw_netstats(struct rtnl_link_stats64 *s,
-			   const struct pcpu_sw_netstats __percpu *netstats);
 
 extern int		netdev_max_backlog;
 extern int		netdev_tstamp_prequeue;
@@ -4455,7 +4217,6 @@ extern int		dev_weight_rx_bias;
 extern int		dev_weight_tx_bias;
 extern int		dev_rx_weight;
 extern int		dev_tx_weight;
-extern int		gro_normal_batch;
 
 bool netdev_has_upper_dev(struct net_device *dev, struct net_device *upper_dev);
 struct net_device *netdev_upper_get_next_dev_rcu(struct net_device *dev,
@@ -4506,8 +4267,11 @@ void *netdev_lower_get_next(struct net_device *dev,
 	     ldev; \
 	     ldev = netdev_lower_get_next(dev, &(iter)))
 
-struct net_device *netdev_next_lower_dev_rcu(struct net_device *dev,
+struct net_device *netdev_all_lower_get_next(struct net_device *dev,
 					     struct list_head **iter);
+struct net_device *netdev_all_lower_get_next_rcu(struct net_device *dev,
+						 struct list_head **iter);
+
 int netdev_walk_all_lower_dev(struct net_device *dev,
 			      int (*fn)(struct net_device *lower_dev,
 					void *data),
@@ -4521,6 +4285,9 @@ void *netdev_adjacent_get_private(struct list_head *adj_list);
 void *netdev_lower_get_first_private_rcu(struct net_device *dev);
 struct net_device *netdev_master_upper_dev_get(struct net_device *dev);
 struct net_device *netdev_master_upper_dev_get_rcu(struct net_device *dev);
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+struct net_device *bcm_netdev_master_upper_dev_get_nolock(struct net_device *dev);
+#endif /* CONFIG_BCM_KF_NETDEV_EXT */
 int netdev_upper_dev_link(struct net_device *dev, struct net_device *upper_dev,
 			  struct netlink_ext_ack *extack);
 int netdev_master_upper_dev_link(struct net_device *dev,
@@ -4529,16 +4296,6 @@ int netdev_master_upper_dev_link(struct net_device *dev,
 				 struct netlink_ext_ack *extack);
 void netdev_upper_dev_unlink(struct net_device *dev,
 			     struct net_device *upper_dev);
-int netdev_adjacent_change_prepare(struct net_device *old_dev,
-				   struct net_device *new_dev,
-				   struct net_device *dev,
-				   struct netlink_ext_ack *extack);
-void netdev_adjacent_change_commit(struct net_device *old_dev,
-				   struct net_device *new_dev,
-				   struct net_device *dev);
-void netdev_adjacent_change_abort(struct net_device *old_dev,
-				  struct net_device *new_dev,
-				  struct net_device *dev);
 void netdev_adjacent_rename_links(struct net_device *dev, char *oldname);
 void *netdev_lower_dev_get_private(struct net_device *dev,
 				   struct net_device *lower_dev);
@@ -4550,6 +4307,7 @@ void netdev_lower_state_changed(struct net_device *lower_dev,
 extern u8 netdev_rss_key[NETDEV_RSS_KEY_LEN] __read_mostly;
 void netdev_rss_key_fill(void *buffer, size_t len);
 
+int dev_get_nest_level(struct net_device *dev);
 int skb_checksum_help(struct sk_buff *skb);
 int skb_crc32c_csum_help(struct sk_buff *skb);
 int skb_csum_hwoffload_help(struct sk_buff *skb,
@@ -4604,10 +4362,9 @@ static inline bool can_checksum_protocol(netdev_features_t features,
 }
 
 #ifdef CONFIG_BUG
-void netdev_rx_csum_fault(struct net_device *dev, struct sk_buff *skb);
+void netdev_rx_csum_fault(struct net_device *dev);
 #else
-static inline void netdev_rx_csum_fault(struct net_device *dev,
-					struct sk_buff *skb)
+static inline void netdev_rx_csum_fault(struct net_device *dev)
 {
 }
 #endif
@@ -4625,7 +4382,7 @@ static inline netdev_tx_t __netdev_start_xmit(const struct net_device_ops *ops,
 					      struct sk_buff *skb, struct net_device *dev,
 					      bool more)
 {
-	__this_cpu_write(softnet_data.xmit.more, more);
+	skb->xmit_more = more ? 1 : 0;
 	return ops->ndo_start_xmit(skb, dev);
 }
 
@@ -4634,82 +4391,12 @@ static inline bool netdev_xmit_more(void)
 	return __this_cpu_read(softnet_data.xmit.more);
 }
 
-static inline bool netdev_check_sawf_debug_match(struct net_device *dev, uint8_t sid)
-{
-	return (dev->sawf_flags & NETDEV_SAWF_FLAG_DEBUG) && ((dev->sawf_flags >> NETDEV_SAWF_FLAG_DEBUG_SHIFT) == sid);
-}
-
-static inline void netdev_sawf_latency_record(struct sk_buff *skb, struct net_device *dev)
-{
-	struct pcpu_sawf_stats *sawf_stats;
-	int64_t lat;
-	uint8_t sid;
-	int bucket;
-
-	/*
-	 * Return if latency does not need to be recorded.
-	 */
-	if ((dev->sawf_flags & (NETDEV_SAWF_FLAG_ENABLED | NETDEV_SAWF_FLAG_TX_LAT)) != NETDEV_SAWF_FLAG_ENABLED) {
-		return;
-	}
-
-	sawf_stats = this_cpu_ptr(dev->sawf_stats);
-	if (!sawf_stats) {
-		return;
-	}
-
-
-	if (SKB_GET_SAWF_TAG(skb->mark) != SKB_SAWF_VALID_TAG) {
-		return;
-	}
-
-	if (!skb->tstamp) {
-		return;
-	}
-
-	lat = ktime_to_ns(net_timedelta(skb->tstamp));
-
-	sid = SKB_GET_SAWF_SERVICE_CLASS(skb->mark);
-
-	/*
-	 * Latency is divided by 1000 to convert from nanoseconds to microseconds.
-	 */
-	bucket = fls(div64_s64(lat, (1000 * NETDEV_SAWF_HIST_BASE_US))) - 1;
-	if (bucket < 0) {
-		bucket = 0;
-	} else if (bucket >= NETDEV_SAWF_DELAY_BUCKETS) {
-		bucket = NETDEV_SAWF_DELAY_BUCKETS - 1;
-	}
-
-	u64_stats_update_begin(&sawf_stats->syncp);
-	sawf_stats->delay[sid][bucket]++;
-	sawf_stats->total_delay[sid] += lat;
-	sawf_stats->tx_packets[sid]++;
-	sawf_stats->tx_bytes[sid] += skb->len;
-	u64_stats_update_end(&sawf_stats->syncp);
-
-	if (!netdev_check_sawf_debug_match(dev, sid)) {
-		return;
-	}
-
-	sawf_stats->debug_lat_last = lat;
-	sawf_stats->debug_lat_ewma = sawf_stats->debug_lat_ewma - (sawf_stats->debug_lat_ewma >> 8) + (lat >> 8);
-
-	if (lat > sawf_stats->debug_lat_max) {
-		sawf_stats->debug_lat_max = lat;
-	}
-
-	if (lat < sawf_stats->debug_lat_min || sawf_stats->debug_lat_min == 0) {
-		sawf_stats->debug_lat_min = lat;
-	}
-}
-
 static inline netdev_tx_t netdev_start_xmit(struct sk_buff *skb, struct net_device *dev,
 					    struct netdev_queue *txq, bool more)
 {
 	const struct net_device_ops *ops = dev->netdev_ops;
-	netdev_tx_t rc;
-	netdev_sawf_latency_record(skb, dev);
+	int rc;
+
 	rc = __netdev_start_xmit(ops, skb, dev, more);
 	if (rc == NETDEV_TX_OK)
 		txq_trans_update(txq);
@@ -4941,11 +4628,6 @@ static inline bool netif_is_failover_slave(const struct net_device *dev)
 	return dev->priv_flags & IFF_FAILOVER_SLAVE;
 }
 
-static inline bool netif_is_ifb_dev(const struct net_device *dev)
-{
-	return dev->priv_flags_ext & IFF_EXT_IFB;
-}
-
 /* This device needs to keep skb dst for qdisc enqueue or ndo_start_xmit() */
 static inline void netif_keep_dst(struct net_device *dev)
 {
@@ -4960,6 +4642,7 @@ static inline bool netif_reduces_vlan_mtu(struct net_device *dev)
 }
 
 extern struct pernet_operations __net_initdata loopback_net_ops;
+
 
 /* Logging, debugging and troubleshooting/diagnostic helpers. */
 
@@ -4992,22 +4675,22 @@ static inline const char *netdev_reg_state(const struct net_device *dev)
 	return " (unknown)";
 }
 
-__printf(3, 4) __cold
+__printf(3, 4)
 void netdev_printk(const char *level, const struct net_device *dev,
 		   const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_emerg(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_alert(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_crit(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_err(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_warn(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_notice(const struct net_device *dev, const char *format, ...);
-__printf(2, 3) __cold
+__printf(2, 3)
 void netdev_info(const struct net_device *dev, const char *format, ...);
 
 #define netdev_level_once(level, dev, fmt, ...)			\
@@ -5167,7 +4850,5 @@ do {								\
  */
 #define PTYPE_HASH_SIZE	(16)
 #define PTYPE_HASH_MASK	(PTYPE_HASH_SIZE - 1)
-
-extern struct net_device *blackhole_netdev;
 
 #endif	/* _LINUX_NETDEVICE_H */

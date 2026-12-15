@@ -117,16 +117,6 @@ static int jffs2_build_filesystem(struct jffs2_sb_info *c)
 	dbg_fsbuild("scanned flash completely\n");
 	jffs2_dbg_dump_block_lists_nolock(c);
 
-	if (c->flags & (1 << 7)) {
-		printk("%s(): unlocking the mtd device... ", __func__);
-		mtd_unlock(c->mtd, 0, c->mtd->size);
-		printk("done.\n");
-
-		printk("%s(): erasing all blocks after the end marker... ", __func__);
-		jffs2_erase_pending_blocks(c, -1);
-		printk("done.\n");
-	}
-
 	dbg_fsbuild("pass 1 starting\n");
 	c->flags |= JFFS2_SB_FLAG_BUILDING;
 	/* Now scan the directory tree, increasing nlink according to every dirent found. */
@@ -425,15 +415,13 @@ int jffs2_do_mount_fs(struct jffs2_sb_info *c)
 		jffs2_free_ino_caches(c);
 		jffs2_free_raw_node_refs(c);
 		ret = -EIO;
-		goto out_sum_exit;
+		goto out_free;
 	}
 
 	jffs2_calc_trigger_levels(c);
 
 	return 0;
 
- out_sum_exit:
-	jffs2_sum_exit(c);
  out_free:
 	kvfree(c->blocks);
 

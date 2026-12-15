@@ -28,7 +28,7 @@ struct usbnet {
 	/* housekeeping */
 	struct usb_device	*udev;
 	struct usb_interface	*intf;
-	const struct driver_info *driver_info;
+	struct driver_info	*driver_info;
 	const char		*driver_name;
 	void			*driver_priv;
 	wait_queue_head_t	wait;
@@ -63,7 +63,15 @@ struct usbnet {
 	unsigned		interrupt_count;
 	struct mutex		interrupt_mutex;
 	struct usb_anchor	deferred;
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
+	struct task_struct *usbnet_thread;
+	int usbnet_thread_resched;
+	wait_queue_head_t	thread_wq;
+	int pending_rx_skb_thresh;
+	int pending_rx_skb_count;
+#else
 	struct tasklet_struct	bh;
+#endif
 
 	struct pcpu_sw_netstats __percpu *stats64;
 
@@ -83,8 +91,6 @@ struct usbnet {
 #		define EVENT_LINK_CHANGE	11
 #		define EVENT_SET_RX_MODE	12
 #		define EVENT_NO_IP_ALIGN	13
-	u32			rx_speed;	/* in bps - NOT Mbps */
-	u32			tx_speed;	/* in bps - NOT Mbps */
 };
 
 static inline struct usb_driver *driver_of(struct usb_interface *intf)

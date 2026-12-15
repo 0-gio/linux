@@ -11,7 +11,6 @@
 #include <uapi/linux/pkt_sched.h>
 
 #define DEFAULT_TX_QUEUE_LEN	1000
-#define STAB_SIZE_LOG_MAX	30
 
 struct qdisc_walker {
 	int	stop;
@@ -103,7 +102,6 @@ int qdisc_set_default(const char *id);
 void qdisc_hash_add(struct Qdisc *q, bool invisible);
 void qdisc_hash_del(struct Qdisc *q);
 struct Qdisc *qdisc_lookup(struct net_device *dev, u32 handle);
-struct Qdisc *qdisc_lookup_rcu(struct net_device *dev, u32 handle);
 struct qdisc_rate_table *qdisc_get_rtab(struct tc_ratespec *r,
 					struct nlattr *tab,
 					struct netlink_ext_ack *extack);
@@ -150,28 +148,5 @@ struct tc_etf_qopt_offload {
 	u8 enable;
 	s32 queue;
 };
-
-struct tc_taprio_sched_entry {
-	u8 command; /* TC_TAPRIO_CMD_* */
-
-	/* The gate_mask in the offloading side refers to traffic classes */
-	u32 gate_mask;
-	u32 interval;
-};
-
-struct tc_taprio_qopt_offload {
-	u8 enable;
-	ktime_t base_time;
-	u64 cycle_time;
-	u64 cycle_time_extension;
-
-	size_t num_entries;
-	struct tc_taprio_sched_entry entries[0];
-};
-
-/* Reference counting */
-struct tc_taprio_qopt_offload *taprio_offload_get(struct tc_taprio_qopt_offload
-						  *offload);
-void taprio_offload_free(struct tc_taprio_qopt_offload *offload);
 
 #endif

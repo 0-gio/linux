@@ -1,6 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010 Werner Fink, Jiri Slaby
+ *
+ * Licensed under GPLv2
  */
 
 #include <linux/console.h>
@@ -92,9 +93,6 @@ static const struct seq_operations consoles_op = {
 
 static int __init proc_consoles_init(void)
 {
-	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
-		return 0;
-
 	proc_create_seq("consoles", 0, NULL, &consoles_op);
 	return 0;
 }

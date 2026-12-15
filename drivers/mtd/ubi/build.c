@@ -1,7 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (c) International Business Machines Corp., 2006
  * Copyright (c) Nokia Corporation, 2007
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+ * the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  * Author: Artem Bityutskiy (Битюцкий Артём),
  *         Frank Haverkamp
@@ -39,6 +52,11 @@
 
 /* Maximum value for the number of bad PEBs per 1024 PEBs */
 #define MAX_MTD_UBI_BEB_LIMIT 768
+
+#if defined(CONFIG_BCM_KF_UBI)
+/* Minimum Bad Erase Blocks per MTD partition */
+#define  BRCM_MIN_BEB_PER_MTDPART 4
+#endif
 
 #ifdef CONFIG_MTD_UBI_MODULE
 #define ubi_is_module() 1
@@ -350,6 +368,9 @@ static ssize_t dev_attribute_show(struct device *dev,
 	 * we still can use 'ubi->ubi_num'.
 	 */
 	ubi = container_of(dev, struct ubi_device, dev);
+	ubi = ubi_get_device(ubi->ubi_num);
+	if (!ubi)
+		return -ENODEV;
 
 	if (attr == &dev_eraseblock_size)
 		ret = sprintf(buf, "%d\n", ubi->leb_size);
@@ -378,6 +399,7 @@ static ssize_t dev_attribute_show(struct device *dev,
 	else
 		ret = -EINVAL;
 
+	ubi_put_device(ubi);
 	return ret;
 }
 
@@ -531,6 +553,20 @@ static int get_bad_peb_limit(const struct ubi_device *ubi, int max_beb_per1024)
 		return limit;
 	}
 
+#if defined(CONFIG_BCM_KF_UBI)
+	/*
+	 * Here we are using size of just the MTD partition
+	 * because we believe that it is highly unlikely that 
+	 * all of the bad eraseblocks in a chip will end up 
+	 * in any one partition. Instead we are saying that the
+	 * larger the partition, the more likely it has a higher
+	 * percentage of bad eraseblocks. We therefore scale the
+	 * reserved peb limit based upon the partition size,
+	 * while enforcing a minimum of BRCM_MIN_BEB_PER_MTDPART
+	 * for smaller partitions.
+	 */
+	device_size = ubi->mtd->size;
+#else	
 	/*
 	 * Here we are using size of the entire flash chip and
 	 * not just the MTD partition size because the maximum
@@ -541,6 +577,7 @@ static int get_bad_peb_limit(const struct ubi_device *ubi, int max_beb_per1024)
 	 * the MTD partition we are attaching (ubi->mtd).
 	 */
 	device_size = mtd_get_device_size(ubi->mtd);
+#endif
 	device_pebs = mtd_div_by_eb(device_size, ubi->mtd);
 	limit = mult_frac(device_pebs, max_beb_per1024, 1024);
 
@@ -548,7 +585,11 @@ static int get_bad_peb_limit(const struct ubi_device *ubi, int max_beb_per1024)
 	if (mult_frac(limit, 1024, max_beb_per1024) < device_pebs)
 		limit += 1;
 
+#if defined(CONFIG_BCM_KF_UBI)
+	return max(BRCM_MIN_BEB_PER_MTDPART, limit);
+#else		
 	return limit;
+#endif
 }
 
 /**
@@ -952,6 +993,9 @@ int ubi_attach_mtd_dev(struct mtd_info *mtd, int ubi_num,
 			goto out_detach;
 	}
 
+	/* Make device "available" before it becomes accessible via sysfs */
+	ubi_devices[ubi_num] = ubi;
+
 	err = uif_init(ubi);
 	if (err)
 		goto out_detach;
@@ -996,7 +1040,6 @@ int ubi_attach_mtd_dev(struct mtd_info *mtd, int ubi_num,
 	wake_up_process(ubi->bgt_thread);
 	spin_unlock(&ubi->wl_lock);
 
-	ubi_devices[ubi_num] = ubi;
 	ubi_notify_all(ubi, UBI_VOLUME_ADDED, NULL);
 	return ubi_num;
 
@@ -1005,6 +1048,7 @@ out_debugfs:
 out_uif:
 	uif_close(ubi);
 out_detach:
+	ubi_devices[ubi_num] = NULL;
 	ubi_wl_close(ubi);
 	ubi_free_internal_volumes(ubi);
 	vfree(ubi->vtbl);
@@ -1161,73 +1205,6 @@ static struct mtd_info * __init open_mtd_device(const char *mtd_dev)
 	return mtd;
 }
 
-/*
- * This function tries attaching mtd partitions named either "ubi" or "data"
- * during boot.
- */
-static void __init ubi_auto_attach(void)
-{
-	int err;
-	struct mtd_info *mtd;
-	loff_t offset = 0;
-	size_t len;
-	char magic[4];
-
-	/* try attaching mtd device named "ubi" or "data" */
-	mtd = open_mtd_device("ubi");
-	if (IS_ERR(mtd))
-		mtd = open_mtd_device("data");
-
-	if (IS_ERR(mtd))
-		return;
-
-	/* get the first not bad block */
-	if (mtd_can_have_bb(mtd))
-		while (mtd_block_isbad(mtd, offset)) {
-			offset += mtd->erasesize;
-
-			if (offset > mtd->size) {
-				pr_err("UBI error: Failed to find a non-bad "
-				       "block on mtd%d\n", mtd->index);
-				goto cleanup;
-			}
-		}
-
-	/* check if the read from flash was successful */
-	err = mtd_read(mtd, offset, 4, &len, (void *) magic);
-	if ((err && !mtd_is_bitflip(err)) || len != 4) {
-		pr_err("UBI error: unable to read from mtd%d\n", mtd->index);
-		goto cleanup;
-	}
-
-	/* check for a valid ubi magic */
-	if (strncmp(magic, "UBI#", 4)) {
-		pr_err("UBI error: no valid UBI magic found inside mtd%d\n", mtd->index);
-		goto cleanup;
-	}
-
-	/* don't auto-add media types where UBI doesn't makes sense */
-	if (mtd->type != MTD_NANDFLASH &&
-	    mtd->type != MTD_NORFLASH &&
-	    mtd->type != MTD_DATAFLASH &&
-	    mtd->type != MTD_MLCNANDFLASH)
-		goto cleanup;
-
-	mutex_lock(&ubi_devices_mutex);
-	pr_notice("UBI: auto-attach mtd%d\n", mtd->index);
-	err = ubi_attach_mtd_dev(mtd, UBI_DEV_NUM_AUTO, 0, 0);
-	mutex_unlock(&ubi_devices_mutex);
-	if (err < 0) {
-		pr_err("UBI error: cannot attach mtd%d\n", mtd->index);
-		goto cleanup;
-	}
-
-	return;
-
-cleanup:
-	put_mtd_device(mtd);
-}
-
 static int __init ubi_init(void)
 {
 	int err, i, k;
@@ -1311,12 +1288,6 @@ static int __init ubi_init(void)
 		}
 	}
 
-	/* auto-attach mtd devices only if built-in to the kernel and no ubi.mtd
-	 * parameter was given */
-	if (IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
-	    !ubi_is_module() && !mtd_devs)
-		ubi_auto_attach();
-
 	err = ubiblock_init();
 	if (err) {
 		pr_err("UBI error: block: cannot initialize, error %d\n", err);
@@ -1387,10 +1358,8 @@ static int bytes_str_to_int(const char *str)
 	switch (*endp) {
 	case 'G':
 		result *= 1024;
-		/* fall through */
 	case 'M':
 		result *= 1024;
-		/* fall through */
 	case 'K':
 		result *= 1024;
 		if (endp[1] == 'i' && endp[2] == 'B')
@@ -1413,11 +1382,8 @@ static int bytes_str_to_int(const char *str)
  * This function returns zero in case of success and a negative error code in
  * case of error.
  */
-#if ! defined(CONFIG_AVM_ENHANCED)
-static int ubi_mtd_param_parse(const char *val, const struct kernel_param *kp)
-#else
+// AVM/TKL: needs to be callable from AVM mtd parsers
 int ubi_mtd_param_parse(const char *val, const struct kernel_param *kp)
-#endif
 {
 	int i, len;
 	struct mtd_dev_param *p;

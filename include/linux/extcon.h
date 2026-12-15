@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * External Connector (extcon) framework
  * - linux/include/linux/extcon.h for extcon consumer device driver.
@@ -13,6 +12,15 @@
  * based on switch class driver
  * Copyright (C) 2008 Google, Inc.
  * Author: Mike Lockwood <lockwood@android.com>
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #ifndef __LINUX_EXTCON_H__
@@ -270,29 +278,6 @@ static inline int devm_extcon_register_notifier(struct device *dev,
 static inline  void devm_extcon_unregister_notifier(struct device *dev,
 				struct extcon_dev *edev, unsigned int id,
 				struct notifier_block *nb) { }
-
-static inline int extcon_register_notifier_all(struct extcon_dev *edev,
-					       struct notifier_block *nb)
-{
-	return 0;
-}
-
-static inline int extcon_unregister_notifier_all(struct extcon_dev *edev,
-						 struct notifier_block *nb)
-{
-	return 0;
-}
-
-static inline int devm_extcon_register_notifier_all(struct device *dev,
-						    struct extcon_dev *edev,
-						    struct notifier_block *nb)
-{
-	return 0;
-}
-
-static inline void devm_extcon_unregister_notifier_all(struct device *dev,
-						       struct extcon_dev *edev,
-						       struct notifier_block *nb) { }
 
 static inline struct extcon_dev *extcon_get_extcon_dev(const char *extcon_name)
 {

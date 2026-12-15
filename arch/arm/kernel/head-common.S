@@ -1,10 +1,14 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  *  linux/arch/arm/kernel/head-common.S
  *
  *  Copyright (C) 1994-2002 Russell King
  *  Copyright (c) 2003 ARM Limited
  *  All Rights Reserved
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
  */
 #include <asm/assembler.h>
 
@@ -95,7 +99,11 @@ __mmap_switched:
  THUMB(	ldmia	r4!, {r0, r1, r2, r3} )
  THUMB(	mov	sp, r3 )
 	sub	r2, r2, r1
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 	bl	__memcpy			@ copy .data to RAM
+#else
+	bl	memcpy				@ copy .data to RAM
+#endif
 #endif
 
    ARM(	ldmia	r4!, {r0, r1, sp} )
@@ -103,7 +111,11 @@ __mmap_switched:
  THUMB(	mov	sp, r3 )
 	sub	r2, r1, r0
 	mov	r1, #0
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 	bl	__memset			@ clear .bss
+#else
+	bl	memset				@ clear .bss
+#endif
 
 	ldmia	r4, {r0, r1, r2, r3}
 	str	r9, [r0]			@ Save processor ID
@@ -111,8 +123,10 @@ __mmap_switched:
 	str	r8, [r2]			@ Save atags pointer
 	cmp	r3, #0
 	strne	r10, [r3]			@ Save control register values
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 #ifdef CONFIG_KASAN
 	bl	kasan_early_init
+#endif
 #endif
 	mov	lr, #0
 	b	start_kernel

@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/mm/pgd.c
  *
  *  Copyright (C) 1998-2005 Russell King
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/mm.h>
 #include <linux/gfp.h>
@@ -61,21 +64,23 @@ pgd_t *pgd_alloc(struct mm_struct *mm)
 	new_pmd = pmd_alloc(mm, new_pud, 0);
 	if (!new_pmd)
 		goto no_pmd;
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 #ifdef CONFIG_KASAN
 	/*
-	 * Copy PMD table for KASAN shadow mappings.
+	 *Copy PMD table for KASAN shadow mappings.
 	 */
 	init_pgd = pgd_offset_k(TASK_SIZE);
-	init_p4d = p4d_offset(init_pgd, TASK_SIZE);
-	init_pud = pud_offset(init_p4d, TASK_SIZE);
+	init_pud = pud_offset(init_pgd, TASK_SIZE);
 	init_pmd = pmd_offset(init_pud, TASK_SIZE);
 	new_pmd = pmd_offset(new_pud, TASK_SIZE);
 	memcpy(new_pmd, init_pmd,
-	       (pmd_index(MODULES_VADDR) - pmd_index(TASK_SIZE))
-	       * sizeof(pmd_t));
-	clean_dcache_area(new_pmd, PTRS_PER_PMD * sizeof(pmd_t));
-#endif /* CONFIG_KASAN */
-#endif /* CONFIG_LPAE */
+		(pmd_index(MODULES_VADDR)-pmd_index(TASK_SIZE))
+		* sizeof(pmd_t));
+	clean_dcache_area(new_pmd, PTRS_PER_PMD*sizeof(pmd_t));
+#endif
+
+#endif
+#endif
 
 	if (!vectors_high()) {
 		/*

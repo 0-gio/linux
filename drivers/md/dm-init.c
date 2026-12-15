@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_DM_CREATE_BACKPORT)  
 // SPDX-License-Identifier: GPL-2.0
 
 /*
@@ -36,11 +37,8 @@ struct dm_device {
 	struct list_head list;
 };
 
-const char * const dm_allowed_targets[] __initconst = {
-	"req-crypt",
-	"inline-crypt",
+static const char * const dm_allowed_targets[] __initconst = {
 	"crypt",
-	"inline-crypt",
 	"delay",
 	"linear",
 	"snapshot-origin",
@@ -304,3 +302,4 @@ late_initcall(dm_init_init);
 
 module_param(create, charp, 0);
 MODULE_PARM_DESC(create, "Create a mapped device in early boot");
+#endif

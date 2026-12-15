@@ -1,13 +1,15 @@
 #ifndef _mach_avm_h_
 #define _mach_avm_h_
 
-/**
+#include <avm/enh/reboot_status.h>
+
+/*------------------------------------------------------------------------------------------*\
  * 240-254 char	LOCAL/EXPERIMENTAL USE
  * 240-254 block	LOCAL/EXPERIMENTAL USE
  *         Allocated for local/experimental use.  For devices not
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
- */
+\*------------------------------------------------------------------------------------------*/
 #define AVM_DECT_IO_MAJOR	    227
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
@@ -31,7 +33,7 @@
 #define AVM_NET_TRACE_MAJOR     255
 #define AVM_ATH_EEPROM              239
 
-/**
+/*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
  *
  * 207 char	Compaq ProLiant health feature indicate
@@ -43,49 +45,39 @@
  * 229 char	IBM iSeries virtual console
  * 230 char	IBM iSeries virtual tape
  *
- */
+\*------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_SND_SOC_IPQ)
-#include <linux/types.h>
-#include <clocksource/arm_arch_timer.h>
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define MAX_ENV_ENTRY               256
 
-#define avm_cycles_cpuclock_depend()	0
-extern unsigned int ipq_get_cyclefreq(void);
-#define avm_get_cyclefreq	ipq_get_cyclefreq
-#define avm_get_clock		avm_get_cyclefreq
-extern unsigned int ipq_get_cycles(void);
-#define avm_get_cycles		ipq_get_cycles
-extern unsigned long ipq_cycles_to_usec(unsigned long cycle);
-#define avm_cycles_to_usec	ipq_cycles_to_usec
+#ifdef CONFIG_ARM
 
-#define avm_get_profiling_clk()	(avm_get_profiling_clk_rate_MHzX10() / 10)
+#if defined(CONFIG_MACH_BCM963138)
 
-/**
- * jiffies-correction in FASTIRQ-(NMI-)Handler
- */
-extern void avm_tick_jiffies_update(void);
+#include <linux/init.h>
+#include <plat/bcm63xx_timer.h>
+#include <asm/arch_timer.h>
+#include <asm/io.h>
 
-/**
- * folgende Funktionen muessen vom snd_soc_ipq40xx_avm bereitgestellt werden (fuer pcmlink-Treiber)
- */
-int tdm_if_config_init(unsigned int slots, unsigned int rxdelay, unsigned int txdelay, unsigned int master);
-void tdm_if_config_exit(void);
-int tdm_if_dma_init(void *refhandle,
-		    int (*TxData)(void *refhandle, void *buf),
-		    int (*RxData)(void *refhandle, void *buf),
-		    unsigned int cpu,
-		    unsigned int only_rxirq,
-		    unsigned int slots,
-		    unsigned int fs_per_dma,
-		    unsigned int desc_num);
-void tdm_if_dma_start(void);
-void tdm_if_dma_stop(void);
-void tdm_if_dma_exit(void);
-void tdm_if_dma_irqcnt(unsigned long *rx_irqcnt, unsigned long *tx_irqcnt);
-void tdm_if_dma_irqcnt_reset(void);
-void tdm_if_print_status(const char *prefix, char *txt, size_t txt_size);
-int tdm_if_check_tdmclkfs(const char *prefix, char *txt, size_t txt_size);
+/* Der Timer hat nur 30Bit Aufloesung. Die obersten beiden Bits sind immer 0.
+ * Da der Profiler im Sammeltreiber nicht damit klar kommt werden die Werte des
+ * Timers um 2 Bit nach oben geshiftet. */
+#define avm_get_cycles()             (bcm63xx_read_timer_count2() << 2)
+#define avm_get_cyclefreq()          (50000000 << 2)
 
-#endif
+#elif defined(CONFIG_BCM963178)
+
+#include <linux/init.h>
+#include <asm/io.h>
+
+unsigned int avm_get_cycles(void);
+unsigned int avm_get_cyclefreq(void);
+#endif /*--- #ifdef CONFIG_MACH_BCM963138 ---*/
+
+#define avm_cycles_cpuclock_depend() (0)
+
+#endif /*--- #ifdef CONFIG_ARM ---*/
+
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

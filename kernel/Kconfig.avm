@@ -1,11 +1,13 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-
 if AVM_KERNEL
 
 config AVM_ENHANCED
 	bool "AVM collection of various enhanced kernel-features"
+	select BUG_EXTRA_INFO if MIPS
 	select AVM_PROM_ENVIRONMENT
+	select AVM_RTNETLINK_ENHANCEMENT
+	select AVM_NET_SKB_INPUT_DEV
 	help
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
@@ -32,72 +34,36 @@ config OF_AVM_DT
 	  the device tree and generation of AVM device tree blobs.
 
 config OF_AVM_DT_ENV
-   	bool "prom_getenv reads environment from the chosen node of the device tree"
-	depends on OF_AVM_DT 
-	default n   	
+	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT
+	default n
 	help
-     	  This option enables the reading of the environment via prom_getenv from the 
+	  This option enables the reading of the environment via prom_getenv from the
 	  device tree. This option may only be enabled if the environment is passed via
 	  the device tree. (e.g. 4080)
 
-config AVM_SIMPLE_PROFILING
-	bool "Enable AVM Simple Profiling"
-	depends on AVM_ENHANCED
+config AVM_WP
+	bool "AVM Watchpoint Handler"
 	default n
+	help
+	  Simple interface to configure ARM watchpoints
 
 config HAVE_NO_AVM_GPIO
-	def_bool y
+	bool
 
 config GPIOLIB_AVM_EXTENSION
-	bool "Enable AVM extensions to gpiolib"
-	depends on PINCTRL_MSM
-	default y
-
-config AVM_XHCI_BULK2INT
-	bool "Enable AVM XHCI tweak for USB bulk endpoint throtteling"
-	help
-	  Specific bulk endpoints can be handled like interrupt endpoints.
-	  This can be configured by xhci_hcd module param bulk2int.
-	depends on USB_XHCI_HCD
-	default n
+	bool
 
 source "kernel/rte/Kconfig"
-endif
 
-config AVM_WAR_FIT_PHYS_OFS
-	hex "WAR FIT PHYS OFS"
-	default 0x00000000
-	help
-	 Simple workaround to adjust FIT addresses. Try not to use this.
-config SHOW_NOTIFIER_IF_OOPS
-	bool "Show all called notifiers at panic/die"
-	default y
+endif # AVM_KERNEL
 
-config QCA_NSS_AVM_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with NSS"
-	default n
+config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
+	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
+	range 0 NR_CPUS
+	default 1
 	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having NSS
-	  inside.
-
-config QCA_PPE_AVM_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with PPE"
-	default n
-	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having PPE
-	  inside.
-
-config QCA_PPE_AVM_QCA838X_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with PPE and QCA838X"
-	default n
-	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having PPE
-	  inside and an external QCA838X switch.
-
-config NMI_TIMER_STATISTICS
-	bool "Print small timer statistic after NMI"
-	default y
-	help
-	  This option can be used for debugging the NMI mechanism. It prints out the
-	  last, current and next running timer per CPU as well as all timers that
-	  are overdue when the NMI occurs.
+	  Specify the CPU to be used by the ISDN-Stack of ubik2.  Note that the
+	  range maximum specified here is one too big, due to kconfig
+	  constraints, and must not be given here as value for
+	  PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU.

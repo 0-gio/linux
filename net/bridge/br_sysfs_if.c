@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Sysfs attributes of bridge ports
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Stephen Hemminger		<shemminger@osdl.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/capability.h>
@@ -222,30 +226,6 @@ static int store_backup_port(struct net_bridge_port *p, char *buf)
 }
 static BRPORT_ATTR_RAW(backup_port, 0644, show_backup_port, store_backup_port);
 
-static ssize_t show_sub_br_id(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->sub_br_id);
-}
-
-static BRPORT_ATTR(sub_br_id, 0644,
-		show_sub_br_id, br_port_set_sub_br_id);
-
-static ssize_t show_mac_lrn_limit(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->mac_lrn_limit);
-}
-
-static BRPORT_ATTR(mac_lrn_limit, 0644,
-			 show_mac_lrn_limit, br_port_set_mac_lrn_limit);
-
-static ssize_t show_mac_lrn_cnt(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->mac_lrn_cnt);
-}
-
-static BRPORT_ATTR(mac_lrn_cnt, 0444, show_mac_lrn_cnt, NULL);
-
-BRPORT_ATTR_FLAG(upstream_port, BR_UPSTREAM_PORT);
 BRPORT_ATTR_FLAG(hairpin_mode, BR_HAIRPIN_MODE);
 BRPORT_ATTR_FLAG(bpdu_guard, BR_BPDU_GUARD);
 BRPORT_ATTR_FLAG(root_block, BR_ROOT_BLOCK);
@@ -310,10 +290,6 @@ static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_neigh_suppress,
 	&brport_attr_isolated,
 	&brport_attr_backup_port,
-	&brport_attr_sub_br_id,
-	&brport_attr_upstream_port,
-	&brport_attr_mac_lrn_limit,
-	&brport_attr_mac_lrn_cnt,
 	NULL
 };
 
@@ -346,6 +322,9 @@ static ssize_t brport_store(struct kobject *kobj,
 
 	if (!rtnl_trylock())
 		return restart_syscall();
+
+	if (!p->dev || !p->br)
+		goto out_unlock;
 
 	if (brport_attr->store_raw) {
 		char *buf_copy;

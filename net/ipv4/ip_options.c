@@ -235,6 +235,9 @@ void ip_options_fragment(struct sk_buff *skb)
 	opt->ts_needaddr = 0;
 	opt->ts_needtime = 0;
 }
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+EXPORT_SYMBOL(ip_options_fragment);
+#endif
 
 /* helper used by ip_options_compile() to call fib_compute_spec_dst()
  * at most one time.
@@ -473,7 +476,6 @@ error:
 		*info = htonl((pp_ptr-iph)<<24);
 	return -EINVAL;
 }
-EXPORT_SYMBOL(__ip_options_compile);
 
 int ip_options_compile(struct net *net,
 		       struct ip_options *opt, struct sk_buff *skb)

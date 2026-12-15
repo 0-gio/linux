@@ -1,6 +1,19 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2007-2014 Nicira, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of version 2 of the GNU General Public
+ * License as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+ * 02110-1301, USA
  */
 
 #ifndef DATAPATH_H
@@ -139,37 +152,6 @@ struct ovs_net {
 	bool xt_label;
 };
 
-/**
- *	struct ovs_accel_callback - OVS acceleration callbacks
- *	@ovs_accel_dp_add - new data path is created
- *	@ovs_accel_dp_del - data path is deleted
- *	@ovs_accel_dp_port_add - new port is added into data path
- *	@ovs_accel_dp_port_del - port is deleted from data path
- *	@ovs_accel_dp_flow_add - new flow rule is added in data path
- *	@ovs_accel_dp_flow_del - flow rule is deleted from data path
- *	@ovs_accel_dp_flow_set - existing flow rule is modified in data path
- *	@ovs_accel_dp_flow_tbl_flush - flow table is flushed in data path
- *	@ovs_accel_dp_pkt_process - Process data path packet
- */
-struct ovs_accel_callback {
-	void (*ovs_accel_dp_add)(void *dp, struct net_device *dev);
-	void (*ovs_accel_dp_del)(void *dp, struct net_device *dev);
-	void (*ovs_accel_dp_port_add)(void *dp, void *vp,
-				      int vp_num, enum ovs_vport_type vp_type,
-				      const char *master, struct net_device *dev);
-	void (*ovs_accel_dp_port_del)(void *dp,  void *vp,
-				      struct net_device *dev);
-	void (*ovs_accel_dp_flow_add)(void *dp, struct sw_flow *sf);
-	void (*ovs_accel_dp_flow_del)(void *dp, struct sw_flow *sf);
-	void (*ovs_accel_dp_flow_set)(void *dp, struct sw_flow *sf,
-				      struct sw_flow_actions *sfa);
-	void (*ovs_accel_dp_flow_tbl_flush)(void *dp);
-	void (*ovs_accel_dp_pkt_process)(void *dp, struct sk_buff *skb,
-					 struct sw_flow_key *key,
-					 struct sw_flow *sf,
-					 struct sw_flow_actions *sfa);
-};
-
 extern unsigned int ovs_net_id;
 void ovs_lock(void);
 void ovs_unlock(void);
@@ -249,14 +231,11 @@ static inline struct datapath *get_dp(struct net *net, int dp_ifindex)
 extern struct notifier_block ovs_dp_device_notifier;
 extern struct genl_family dp_vport_genl_family;
 
-DECLARE_STATIC_KEY_FALSE(tc_recirc_sharing_support);
-
 void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key);
 void ovs_dp_detach_port(struct vport *);
 int ovs_dp_upcall(struct datapath *, struct sk_buff *,
 		  const struct sw_flow_key *, const struct dp_upcall_info *,
 		  uint32_t cutlen);
-void ovs_dp_port_del_notify(struct datapath *dp, struct vport *vp);
 
 const char *ovs_dp_name(const struct datapath *dp);
 struct sk_buff *ovs_vport_cmd_build_info(struct vport *vport, struct net *net,
@@ -269,21 +248,6 @@ void ovs_dp_notify_wq(struct work_struct *work);
 
 int action_fifos_init(void);
 void action_fifos_exit(void);
-
-int ovs_register_accelerator(struct ovs_accel_callback *oac);
-void ovs_unregister_accelerator(struct ovs_accel_callback *oac);
-int ovs_accel_flow_stats_update(void *dp, void *out_vport,
-				struct sw_flow_key *sf, int pkts, int bytes);
-struct sw_flow *ovs_accel_flow_find(void *dp, struct sw_flow_key *sfk);
-struct net_device *ovs_accel_dev_find(void *dp, int vport_no);
-struct net_device *ovs_accel_egress_dev_find(void *dp_inst,
-					     struct sw_flow_key *key,
-					     struct sk_buff *skb);
-
-struct sw_flow *ovs_accel_flow_find_by_mac(void *dp_inst,
-						struct net_device *indev,
-						struct net_device *outdev,
-						uint8_t *smac, uint8_t *dmac, uint16_t type);
 
 /* 'KEY' must not have any bits set outside of the 'MASK' */
 #define OVS_MASKED(OLD, KEY, MASK) ((KEY) | ((OLD) & ~(MASK)))

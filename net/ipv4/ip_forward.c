@@ -71,13 +71,6 @@ static int ip_forward_finish(struct net *net, struct sock *sk, struct sk_buff *s
 	__IP_INC_STATS(net, IPSTATS_MIB_OUTFORWDATAGRAMS);
 	__IP_ADD_STATS(net, IPSTATS_MIB_OUTOCTETS, skb->len);
 
-#ifdef CONFIG_NET_SWITCHDEV
-	if (skb->offload_l3_fwd_mark) {
-		consume_skb(skb);
-		return 0;
-	}
-#endif
-
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
@@ -158,6 +151,11 @@ int ip_forward(struct sk_buff *skb)
 
 	if (net->ipv4.sysctl_ip_fwd_update_priority)
 		skb->priority = rt_tos2priority(iph->tos);
+
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (skbuff_bcm_ext_map_get(skb, map_forward) != MAP_FORWARD_NONE)
+		return ip_forward_finish(net, NULL, skb);
+#endif
 
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD,
 		       net, NULL, skb, skb->dev, rt->dst.dev,

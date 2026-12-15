@@ -21,8 +21,7 @@
 
 
 void cfg80211_rx_assoc_resp(struct net_device *dev, struct cfg80211_bss *bss,
-			    const u8 *buf, size_t len, int uapsd_queues,
-			    const u8 *req_ies, size_t req_ies_len)
+			    const u8 *buf, size_t len, int uapsd_queues)
 {
 	struct wireless_dev *wdev = dev->ieee80211_ptr;
 	struct wiphy *wiphy = wdev->wiphy;
@@ -34,8 +33,6 @@ void cfg80211_rx_assoc_resp(struct net_device *dev, struct cfg80211_bss *bss,
 	cr.status = (int)le16_to_cpu(mgmt->u.assoc_resp.status_code);
 	cr.bssid = mgmt->bssid;
 	cr.bss = bss;
-	cr.req_ie = req_ies;
-	cr.req_ie_len = req_ies_len;
 	cr.resp_ie = mgmt->u.assoc_resp.variable;
 	cr.resp_ie_len =
 		len - offsetof(struct ieee80211_mgmt, u.assoc_resp.variable);
@@ -55,8 +52,7 @@ void cfg80211_rx_assoc_resp(struct net_device *dev, struct cfg80211_bss *bss,
 		return;
 	}
 
-	nl80211_send_rx_assoc(rdev, dev, buf, len, GFP_KERNEL, uapsd_queues,
-			      req_ies, req_ies_len);
+	nl80211_send_rx_assoc(rdev, dev, buf, len, GFP_KERNEL, uapsd_queues);
 	/* update current_bss etc., consumes the bss reference */
 	__cfg80211_connect_result(dev, &cr, cr.status == WLAN_STATUS_SUCCESS);
 }
@@ -86,8 +82,7 @@ static void cfg80211_process_deauth(struct wireless_dev *wdev,
 	    !ether_addr_equal(wdev->current_bss->pub.bssid, bssid))
 		return;
 
-	__cfg80211_disconnected(wdev->netdev, NULL, 0, reason_code, from_ap,
-				NL80211_MLO_INVALID_LINK_ID);
+	__cfg80211_disconnected(wdev->netdev, NULL, 0, reason_code, from_ap);
 	cfg80211_sme_deauth(wdev);
 }
 
@@ -106,8 +101,7 @@ static void cfg80211_process_disassoc(struct wireless_dev *wdev,
 		    !ether_addr_equal(wdev->current_bss->pub.bssid, bssid)))
 		return;
 
-	__cfg80211_disconnected(wdev->netdev, NULL, 0, reason_code, from_ap,
-				NL80211_MLO_INVALID_LINK_ID);
+	__cfg80211_disconnected(wdev->netdev, NULL, 0, reason_code, from_ap);
 	cfg80211_sme_disassoc(wdev);
 }
 
@@ -278,11 +272,11 @@ void cfg80211_oper_and_ht_capa(struct ieee80211_ht_cap *ht_capa,
 
 	p1 = (u8*)(ht_capa);
 	p2 = (u8*)(ht_capa_mask);
-	for (i = 0; i < sizeof(*ht_capa); i++)
+	for (i = 0; i<sizeof(*ht_capa); i++)
 		p1[i] &= p2[i];
 }
 
-/*  Do a logical vht_capa &= vht_capa_mask.  */
+/*  Do a logical ht_capa &= ht_capa_mask.  */
 void cfg80211_oper_and_vht_capa(struct ieee80211_vht_cap *vht_capa,
 				const struct ieee80211_vht_cap *vht_capa_mask)
 {
@@ -582,39 +576,6 @@ void cfg80211_mlme_purge_registrations(struct wireless_dev *wdev)
 	cfg80211_process_mlme_unregistrations(rdev);
 }
 
-static bool cfg80211_allowed_random_address(struct wireless_dev *wdev,
-					    const struct ieee80211_mgmt *mgmt)
-{
-	if (ieee80211_is_auth(mgmt->frame_control) ||
-	    ieee80211_is_deauth(mgmt->frame_control)) {
-		/* Allow random TA to be used with authentication and
-		 * deauthentication frames if the driver has indicated support.
-		 */
-		if (wiphy_ext_feature_isset(
-			    wdev->wiphy,
-			    NL80211_EXT_FEATURE_AUTH_AND_DEAUTH_RANDOM_TA))
-			return true;
-	} else if (ieee80211_is_action(mgmt->frame_control) &&
-		   mgmt->u.action.category == WLAN_CATEGORY_PUBLIC) {
-		/* Allow random TA to be used with Public Action frames if the
-		 * driver has indicated support.
-		 */
-		if (!wdev->current_bss &&
-		    wiphy_ext_feature_isset(
-			    wdev->wiphy,
-			    NL80211_EXT_FEATURE_MGMT_TX_RANDOM_TA))
-			return true;
-
-		if (wdev->current_bss &&
-		    wiphy_ext_feature_isset(
-			    wdev->wiphy,
-			    NL80211_EXT_FEATURE_MGMT_TX_RANDOM_TA_CONNECTED))
-			return true;
-	}
-
-	return false;
-}
-
 int cfg80211_mlme_mgmt_tx(struct cfg80211_registered_device *rdev,
 			  struct wireless_dev *wdev,
 			  struct cfg80211_mgmt_tx_params *params, u64 *cookie)
@@ -707,9 +668,25 @@ int cfg80211_mlme_mgmt_tx(struct cfg80211_registered_device *rdev,
 			return err;
 	}
 
-	if (!ether_addr_equal(mgmt->sa, wdev_address(wdev)) &&
-	    !cfg80211_allowed_random_address(wdev, mgmt))
-		return -EINVAL;
+	if (!ether_addr_equal(mgmt->sa, wdev_address(wdev))) {
+		/* Allow random TA to be used with Public Action frames if the
+		 * driver has indicated support for this. Otherwise, only allow
+		 * the local address to be used.
+		 */
+		if (!ieee80211_is_action(mgmt->frame_control) ||
+		    mgmt->u.action.category != WLAN_CATEGORY_PUBLIC)
+			return -EINVAL;
+		if (!wdev->current_bss &&
+		    !wiphy_ext_feature_isset(
+			    &rdev->wiphy,
+			    NL80211_EXT_FEATURE_MGMT_TX_RANDOM_TA))
+			return -EINVAL;
+		if (wdev->current_bss &&
+		    !wiphy_ext_feature_isset(
+			    &rdev->wiphy,
+			    NL80211_EXT_FEATURE_MGMT_TX_RANDOM_TA_CONNECTED))
+			return -EINVAL;
+	}
 
 	/* Transmit the Action frame as requested by user space */
 	return rdev_mgmt_tx(rdev, wdev, params, cookie);
@@ -895,17 +872,25 @@ void cfg80211_cac_event(struct net_device *netdev,
 
 	trace_cfg80211_cac_event(netdev, event);
 
+#ifndef CONFIG_BCM_KF_WL_HOSTAPD
 	if (WARN_ON(!wdev->cac_started && event != NL80211_RADAR_CAC_STARTED))
 		return;
 
 	if (WARN_ON(!wdev->chandef.chan))
 		return;
+#endif /* CONFIG_BCM_KF_WL_HOSTAPD */
 
 	switch (event) {
 	case NL80211_RADAR_CAC_FINISHED:
 		timeout = wdev->cac_start_time +
 			  msecs_to_jiffies(wdev->cac_time_ms);
+#if defined(CONFIG_BCM_KF_WL_HOSTAPD)
+		if (!wiphy_ext_feature_isset(wiphy, NL80211_EXT_FEATURE_DFS_OFFLOAD)) {
+			WARN_ON(!time_after_eq(jiffies, timeout));
+		}
+#else
 		WARN_ON(!time_after_eq(jiffies, timeout));
+#endif
 		cfg80211_set_dfs_state(wiphy, chandef, NL80211_DFS_AVAILABLE);
 		memcpy(&rdev->cac_done_chandef, chandef,
 		       sizeof(struct cfg80211_chan_def));

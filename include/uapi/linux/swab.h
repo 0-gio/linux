@@ -4,7 +4,6 @@
 
 #include <linux/types.h>
 #include <linux/compiler.h>
-#include <linux/stddef.h>
 #include <asm/bitsperlong.h>
 #include <asm/swab.h>
 

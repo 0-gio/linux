@@ -1,6 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * printk_safe.c - Safe printk for printk-deadlock-prone contexts
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
 
 #include <linux/preempt.h>
@@ -11,10 +23,11 @@
 #include <linux/irq_work.h>
 #include <linux/printk.h>
 
-#include <avm/rte/rte.h>
-
 #include "internal.h"
 
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/avm_enh/avm_fiq_os.h>
+#endif
 /*
  * printk() could not take logbuf_lock in NMI context. Instead,
  * it uses an alternative implementation that temporary stores
@@ -275,7 +288,7 @@ void printk_safe_flush_on_panic(void)
 			return;
 
 		debug_locks_off();
-		__raw_rte_raw_spin_lock_init(&logbuf_lock);
+		raw_spin_lock_init(&logbuf_lock);
 	}
 
 	if (raw_spin_is_locked(&safe_read_lock)) {
@@ -283,7 +296,7 @@ void printk_safe_flush_on_panic(void)
 			return;
 
 		debug_locks_off();
-		__raw_rte_raw_spin_lock_init(&safe_read_lock);
+		raw_spin_lock_init(&safe_read_lock);
 	}
 
 	printk_safe_flush();
@@ -369,21 +382,24 @@ void __printk_safe_exit(void)
 
 __printf(1, 0) int vprintk_func(const char *fmt, va_list args)
 {
-	unsigned long flags;
-
 	/*
 	 * Try to use the main logbuf even in NMI. But avoid calling console
 	 * drivers that might have their own locks.
 	 */
 	if ((this_cpu_read(printk_context) & PRINTK_NMI_DIRECT_CONTEXT_MASK) &&
-	    __raw_rte_raw_spin_trylock_irqsave(&logbuf_lock, flags)) {
+	    raw_spin_trylock(&logbuf_lock)) {
 		int len;
 
 		len = vprintk_store(0, LOGLEVEL_DEFAULT, NULL, 0, fmt, args);
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		raw_spin_unlock(&logbuf_lock);
 		defer_console_output();
 		return len;
 	}
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	if (firq_is_avm_rte())
+		return vprintk_nmi(fmt, args);
+#endif
 
 	/* Use extra buffer in NMI when logbuf_lock is taken or in safe mode. */
 	if (this_cpu_read(printk_context) & PRINTK_NMI_CONTEXT_MASK)

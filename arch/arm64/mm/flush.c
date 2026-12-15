@@ -1,9 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Based on arch/arm/mm/flush.c
  *
  * Copyright (C) 1995-2002 Russell King
  * Copyright (C) 2012 ARM Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 #include <linux/export.h>
@@ -56,7 +67,8 @@ void __sync_icache_dcache(pte_t pte)
 	struct page *page = pte_page(pte);
 
 	if (!test_and_set_bit(PG_dcache_clean, &page->flags))
-		sync_icache_aliases(page_address(page), page_size(page));
+		sync_icache_aliases(page_address(page),
+				    PAGE_SIZE << compound_order(page));
 }
 EXPORT_SYMBOL_GPL(__sync_icache_dcache);
 
@@ -92,39 +104,3 @@ void arch_invalidate_pmem(void *addr, size_t size)
 }
 EXPORT_SYMBOL_GPL(arch_invalidate_pmem);
 #endif
-
-void dmac_flush_range(const void *start, const void *end)
-{
-	__dma_flush_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_flush_range);
-
-void dmac_inv_range(const void *start, const void *end)
-{
-	__dma_inv_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_inv_range);
-
-void dmac_clean_range(const void *start, const void *end)
-{
-	__dma_clean_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_clean_range);
-
-void dmac_flush_range_no_dsb(const void *start, const void *end)
-{
-	__dma_flush_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_flush_range_no_dsb);
-
-void dmac_inv_range_no_dsb(const void *start, const void *end)
-{
-	__dma_inv_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_inv_range_no_dsb);
-
-void dmac_clean_range_no_dsb(const void *start, const void *end)
-{
-	__dma_clean_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_clean_range_no_dsb);

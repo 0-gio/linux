@@ -1081,7 +1081,7 @@ static int qe_uart_verify_port(struct uart_port *port,
 }
 /* UART operations
  *
- * Details on these functions can be found in Documentation/driver-api/serial/driver.rst
+ * Details on these functions can be found in Documentation/serial/driver
  */
 static const struct uart_ops qe_uart_pops = {
 	.tx_empty       = qe_uart_tx_empty,
@@ -1140,8 +1140,6 @@ static unsigned int soc_info(unsigned int *rev_h, unsigned int *rev_l)
 	if (!soc_string)
 		/* No compatible property, so try the name. */
 		soc_string = np->name;
-
-	of_node_put(np);
 
 	/* Extract the SOC number from the "PowerPC," string */
 	if ((sscanf(soc_string, "PowerPC,%u", &soc) != 1) || !soc)

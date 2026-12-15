@@ -1,16 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
-/*
- **************************************************************************
- * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
- **************************************************************************
- */
-
 /*
  *	Userspace interface
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/kernel.h>
@@ -31,10 +29,6 @@
 #include <net/net_namespace.h>
 
 #include "br_private.h"
-
-/* Hook for external forwarding logic */
-br_port_dev_get_hook_t __rcu *br_port_dev_get_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_port_dev_get_hook);
 
 /*
  * Determine initial path cost based on speed.
@@ -185,7 +179,7 @@ int nbp_backup_change(struct net_bridge_port *p,
 	ASSERT_RTNL();
 
 	if (backup_dev) {
-		if (!netif_is_bridge_port(backup_dev))
+		if (!br_port_exists(backup_dev))
 			return -ENOENT;
 
 		backup_p = br_port_get_rtnl(backup_dev);
@@ -400,7 +394,8 @@ static int find_portno(struct net_bridge *br)
 	struct net_bridge_port *p;
 	unsigned long *inuse;
 
-	inuse = bitmap_zalloc(BR_MAX_PORTS, GFP_KERNEL);
+	inuse = kcalloc(BITS_TO_LONGS(BR_MAX_PORTS), sizeof(unsigned long),
+			GFP_KERNEL);
 	if (!inuse)
 		return -ENOMEM;
 
@@ -409,7 +404,7 @@ static int find_portno(struct net_bridge *br)
 		set_bit(p->port_no, inuse);
 	}
 	index = find_first_zero_bit(inuse, BR_MAX_PORTS);
-	bitmap_free(inuse);
+	kfree(inuse);
 
 	return (index >= BR_MAX_PORTS) ? -EXFULL : index;
 }
@@ -514,14 +509,14 @@ void br_mtu_auto_adjust(struct net_bridge *br)
 	ASSERT_RTNL();
 
 	/* if the bridge MTU was manually configured don't mess with it */
-	if (br_opt_get(br, BROPT_MTU_SET_BY_USER))
+	if (br->mtu_set_by_user)
 		return;
 
 	/* change to the minimum MTU and clear the flag which was set by
 	 * the bridge ndo_change_mtu callback
 	 */
 	dev_set_mtu(br->dev, br_mtu_min(br));
-	br_opt_toggle(br, BROPT_MTU_SET_BY_USER, false);
+	br->mtu_set_by_user = false;
 }
 
 static void br_set_gso_limits(struct net_bridge *br)
@@ -569,7 +564,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	struct net_bridge_port *p;
 	int err = 0;
 	unsigned br_hr, dev_hr;
-	bool changed_addr, fdb_synced = false;
+	bool changed_addr;
 
 	/* Don't allow bridging non-ethernet like devices, or DSA-enabled
 	 * master network devices since the bridge layer rx_handler prevents
@@ -609,7 +604,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 
 	err = dev_set_allmulti(dev, 1);
 	if (err) {
-		br_multicast_del_port(p);
 		kfree(p);	/* kobject not yet init'd, manually free */
 		goto err1;
 	}
@@ -646,19 +640,6 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	list_add_rcu(&p->list, &br->port_list);
 
 	nbp_update_port_count(br);
-	if (!br_promisc_port(p) && (p->dev->priv_flags & IFF_UNICAST_FLT)) {
-		/* When updating the port count we also update all ports'
-		 * promiscuous mode.
-		 * A port leaving promiscuous mode normally gets the bridge's
-		 * fdb synced to the unicast filter (if supported), however,
-		 * `br_port_clear_promisc` does not distinguish between
-		 * non-promiscuous ports and *new* ports, so we need to
-		 * sync explicitly here.
-		 */
-		fdb_synced = br_fdb_sync_static(br, p) == 0;
-		if (!fdb_synced)
-			netdev_err(dev, "failed to sync bridge static fdb addresses to this port\n");
-	}
 
 	netdev_update_features(br->dev);
 
@@ -672,16 +653,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	if (br_fdb_insert(br, p, dev->dev_addr, 0))
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
 
-	if (br->dev->addr_assign_type != NET_ADDR_SET) {
-		/* Ask for permission to use this MAC address now, even if we
-		 * don't end up choosing it below.
-		 */
-		err = dev_pre_changeaddr_notify(br->dev, dev->dev_addr, extack);
-		if (err)
-			goto err7;
-	}
-
-	err = nbp_vlan_init(p, extack);
+	err = nbp_vlan_init(p);
 	if (err) {
 		netdev_err(dev, "failed to initialize vlan filtering on this port\n");
 		goto err7;
@@ -704,13 +676,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	br_set_gso_limits(br);
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
-	call_netdevice_notifiers(NETDEV_BR_JOIN, dev);
 
 	return 0;
 
 err7:
-	if (fdb_synced)
-		br_fdb_unsync_static(br, p);
 	list_del_rcu(&p->list);
 	br_fdb_delete_by_port(br, p, 0, 1);
 	nbp_update_port_count(br);
@@ -724,7 +693,6 @@ err4:
 err3:
 	sysfs_remove_link(br->ifobj, p->dev->name);
 err2:
-	br_multicast_del_port(p);
 	kobject_put(&p->kobj);
 	dev_set_allmulti(dev, -1);
 err1:
@@ -741,8 +709,6 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	p = br_port_get_rtnl(dev);
 	if (!p || p->br != br)
 		return -EINVAL;
-
-	call_netdevice_notifiers(NETDEV_BR_LEAVE, dev);
 
 	/* Since more than one interface can be attached to a bridge,
 	 * there still maybe an alternate path for netconsole to use;
@@ -774,148 +740,4 @@ void br_port_flags_change(struct net_bridge_port *p, unsigned long mask)
 
 	if (mask & BR_NEIGH_SUPPRESS)
 		br_recalculate_neigh_suppress_enabled(br);
-}
-
-bool br_port_flag_is_set(const struct net_device *dev, unsigned long flag)
-{
-	struct net_bridge_port *p;
-
-	p = br_port_get_rtnl_rcu(dev);
-	if (!p)
-		return false;
-
-	return p->flags & flag;
-}
-EXPORT_SYMBOL_GPL(br_port_flag_is_set);
-
-/* br_port_dev_get()
- *      If a skb is provided, and the br_port_dev_get_hook_t hook exists,
- *      use that to try and determine the egress port for that skb.
- *      If not, or no egress port could be determined, use the given addr
- *      to identify the port to which it is reachable,
- *	returing a reference to the net device associated with that port.
- *
- * NOTE: Return NULL if given dev is not a bridge or the mac has no
- * associated port.
- */
-struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
-				   struct sk_buff *skb,
-				   unsigned int cookie)
-{
-#if !IS_ENABLED(CONFIG_BRIDGE_VLAN_FILTERING)
-	struct net_bridge_fdb_entry *fdbe;
-	struct net_bridge *br;
-#endif
-	struct net_device *netdev = NULL;
-	u16 __maybe_unused vid;
-
-	/* Is this a bridge? */
-	if (!(dev->priv_flags & IFF_EBRIDGE))
-		return NULL;
-
-	rcu_read_lock();
-
-	/* If the hook exists and the skb isn't NULL, try and get the port */
-	if (skb) {
-		br_port_dev_get_hook_t *port_dev_get_hook;
-
-		port_dev_get_hook = rcu_dereference(br_port_dev_get_hook);
-		if (port_dev_get_hook) {
-			struct net_bridge_port *pdst =
-				__br_get(port_dev_get_hook, NULL, dev, skb,
-					 addr, cookie);
-			if (pdst) {
-				dev_hold(pdst->dev);
-				netdev = pdst->dev;
-				goto out;
-			}
-		}
-	}
-
-	/* Either there is no hook, or can't
-	 * determine the port to use - fall back to using FDB
-	 */
-
-#if IS_ENABLED(CONFIG_BRIDGE_VLAN_FILTERING)
-	/* Lookup the fdb entry and get reference to the port dev.
-	 * dev_hold() is done as part of br_fdb_find_vid_by_mac()
-	 */
-	netdev = br_fdb_find_vid_by_mac(dev, addr, &vid);
-#else
-	br = netdev_priv(dev);
-	fdbe = br_fdb_find_rcu(br, addr, 0);
-	if (fdbe && fdbe->dst) {
-		netdev = fdbe->dst->dev; /* port device */
-		dev_hold(netdev);
-	}
-#endif
-
-out:
-	rcu_read_unlock();
-	return netdev;
-}
-EXPORT_SYMBOL_GPL(br_port_dev_get);
-
-/* Update bridge statistics for bridge packets processed by offload engines */
-void br_dev_update_stats(struct net_device *dev,
-			 struct rtnl_link_stats64 *nlstats)
-{
-	struct net_bridge *br;
-	struct pcpu_sw_netstats *stats;
-
-	/* Is this a bridge? */
-	if (!(dev->priv_flags & IFF_EBRIDGE))
-		return;
-
-	br = netdev_priv(dev);
-	stats = this_cpu_ptr(br->stats);
-
-	local_bh_disable();
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets += nlstats->rx_packets;
-	stats->rx_bytes += nlstats->rx_bytes;
-	stats->tx_packets += nlstats->tx_packets;
-	stats->tx_bytes += nlstats->tx_bytes;
-	u64_stats_update_end(&stats->syncp);
-	local_bh_enable();
-}
-EXPORT_SYMBOL_GPL(br_dev_update_stats);
-
-/* API to know if hairpin feature is enabled/disabled on this bridge port */
-bool br_is_hairpin_enabled(struct net_device *dev)
-{
-	struct net_bridge_port *port = br_port_get_check_rcu(dev);
-
-	if (likely(port))
-		return port->flags & BR_HAIRPIN_MODE;
-	return false;
-}
-EXPORT_SYMBOL_GPL(br_is_hairpin_enabled);
-
-/*
- * Set sub bridge ID on a bridge port
- */
-int br_port_set_sub_br_id(struct net_bridge_port *p, unsigned long new_sub_br_id)
-{
-	pr_info("Set sub br id old: %d, new: %lu\n", p->sub_br_id, new_sub_br_id);
-
-	p->sub_br_id = new_sub_br_id;
-	return 0;
-}
-
-/*
- * Set per bridge port MAC learn limit
- */
-int br_port_set_mac_lrn_limit(struct net_bridge_port *p, unsigned long new_mac_lrn_limit)
-{
-	pr_info("Set mac learn limit old: %d, new: %lu\n", p->mac_lrn_limit, new_mac_lrn_limit);
-
-	p->mac_lrn_limit = new_mac_lrn_limit;
-
-	/* Reset current mac learn cnt when mac learn limit is disabled */
-	if(!p->mac_lrn_limit) {
-		p->mac_lrn_cnt = 0;
-	}
-
-	return 0;
 }

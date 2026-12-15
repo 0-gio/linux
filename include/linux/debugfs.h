@@ -35,6 +35,11 @@ struct debugfs_regset32 {
 	const struct debugfs_reg32 *regs;
 	int nregs;
 	void __iomem *base;
+#if defined(CONFIG_AVM_ENHANCED)
+	uint32_t (*reg_read_fn)(void *, uint32_t);
+	uint32_t (*reg_write_fn)(void *, uint32_t, uint32_t);
+	void *rw_context;
+#endif
 };
 
 extern struct dentry *arch_debugfs_dir;
@@ -85,8 +90,6 @@ struct dentry *debugfs_create_automount(const char *name,
 void debugfs_remove(struct dentry *dentry);
 void debugfs_remove_recursive(struct dentry *dentry);
 
-void debugfs_lookup_and_remove(const char *name, struct dentry *parent);
-
 const struct file_operations *debugfs_real_fops(const struct file *filp);
 
 int debugfs_file_get(struct dentry *dentry);
@@ -136,8 +139,9 @@ struct dentry *debugfs_create_regset32(const char *name, umode_t mode,
 void debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
 			  int nregs, void __iomem *base, char *prefix);
 
-void debugfs_create_u32_array(const char *name, umode_t mode,
-			      struct dentry *parent, u32 *array, u32 elements);
+struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
+					struct dentry *parent,
+					u32 *array, u32 elements);
 
 struct dentry *debugfs_create_devm_seqfile(struct device *dev, const char *name,
 					   struct dentry *parent,
@@ -151,6 +155,22 @@ ssize_t debugfs_read_file_bool(struct file *file, char __user *user_buf,
 
 ssize_t debugfs_write_file_bool(struct file *file, const char __user *user_buf,
 				size_t count, loff_t *ppos);
+
+#if defined(CONFIG_AVM_ENHANCED)
+
+#define SD_MAX_INPUT_BUF 8192
+
+int add_simple_debugfs_file( const char* fname, struct dentry *parent,
+			     int (*kernel_input)(char *, void *),
+			     void (*kernel_output)(struct seq_file *, void *),
+			     void *priv_data);
+
+void remove_simple_debugfs_file( struct dentry *this );
+
+struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
+				struct dentry *parent, atomic_t *value);
+
+#endif /* CONFIG_AVM_ENHANCED */
 
 #else
 
@@ -216,10 +236,6 @@ static inline void debugfs_remove(struct dentry *dentry)
 { }
 
 static inline void debugfs_remove_recursive(struct dentry *dentry)
-{ }
-
-static inline void debugfs_lookup_and_remove(const char *name,
-					     struct dentry *parent)
 { }
 
 const struct file_operations *debugfs_real_fops(const struct file *filp);
@@ -359,10 +375,11 @@ static inline bool debugfs_initialized(void)
 	return false;
 }
 
-static inline void debugfs_create_u32_array(const char *name, umode_t mode,
-					    struct dentry *parent, u32 *array,
-					    u32 elements)
+static inline struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
+					struct dentry *parent,
+					u32 *array, u32 elements)
 {
+	return ERR_PTR(-ENODEV);
 }
 
 static inline struct dentry *debugfs_create_devm_seqfile(struct device *dev,
@@ -387,6 +404,26 @@ static inline ssize_t debugfs_write_file_bool(struct file *file,
 {
 	return -ENODEV;
 }
+
+#if defined(CONFIG_AVM_ENHANCED)
+
+static inline int add_simple_debugfs_file(
+		const char *fname __maybe_unused,
+		struct dentry *parent __maybe_unused,
+		int (*kernel_input) (char *, void *) __maybe_unused,
+		void (*kernel_output) (struct seq_file *, void *) __maybe_unused,
+		void *priv_data __maybe_unused)
+{
+	return 0;
+}
+
+static inline void remove_simple_debugfs_file(
+					struct dentry *this __maybe_unused)
+{
+	return;
+}
+
+#endif /* CONFIG_AVM_ENHANCED */
 
 #endif
 

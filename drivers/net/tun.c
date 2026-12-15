@@ -1,7 +1,16 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  TUN - Universal TUN/TAP device driver.
  *  Copyright (C) 1999-2002 Maxim Krasnyansky <maxk@qualcomm.com>
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
  *
  *  $Id: tun.c,v 1.15 2002/03/01 02:44:24 maxk Exp $
  */
@@ -68,14 +77,6 @@
 #include <linux/bpf.h>
 #include <linux/bpf_trace.h>
 #include <linux/mutex.h>
-#include <linux/ieee802154.h>
-#include <linux/if_ltalk.h>
-#include <uapi/linux/if_fddi.h>
-#include <uapi/linux/if_hippi.h>
-#include <uapi/linux/if_fc.h>
-#include <net/ax25.h>
-#include <net/rose.h>
-#include <net/6lowpan.h>
 
 #include <linux/uaccess.h>
 #include <linux/proc_fs.h>
@@ -112,6 +113,7 @@ do {								\
 } while (0)
 #endif
 
+#define TUN_HEADROOM 256
 #define TUN_RX_PAD (NET_IP_ALIGN + NET_SKB_PAD)
 
 /* TUN device flags */
@@ -168,6 +170,7 @@ struct tun_pcpu_stats {
 struct tun_file {
 	struct sock sk;
 	struct socket socket;
+	struct socket_wq wq;
 	struct tun_struct __rcu *tun;
 	struct fasync_struct *fasync;
 	/* only used for fasnyc */
@@ -186,11 +189,6 @@ struct tun_file {
 	struct xdp_rxq_info xdp_rxq;
 };
 
-struct tun_page {
-	struct page *page;
-	int count;
-};
-
 struct tun_flow_entry {
 	struct hlist_node hash_link;
 	struct rcu_head rcu;
@@ -199,7 +197,7 @@ struct tun_flow_entry {
 	u32 rxhash;
 	u32 rps_rxhash;
 	int queue_index;
-	unsigned long updated ____cacheline_aligned_in_smp;
+	unsigned long updated;
 };
 
 #define TUN_NUM_FLOW_ENTRIES 1024
@@ -222,8 +220,6 @@ struct tun_struct {
 	kgid_t			group;
 
 	struct net_device	*dev;
-	struct rtnl_link_stats64 stats;
-	spinlock_t stats64_lock;	/* protects statistics counters */
 	netdev_features_t	set_features;
 #define TUN_USER_FEATURES (NETIF_F_HW_CSUM|NETIF_F_TSO_ECN|NETIF_F_TSO| \
 			  NETIF_F_TSO6)
@@ -253,8 +249,6 @@ struct tun_struct {
 	struct tun_prog __rcu *filter_prog;
 	struct ethtool_link_ksettings link_ksettings;
 };
-
-static tun_get_offload_stats_t tun_get_offload_stats_cb;
 
 struct veth {
 	__be16 h_vlan_proto;
@@ -329,12 +323,6 @@ static void tun_napi_init(struct tun_struct *tun, struct tun_file *tfile,
 				  NAPI_POLL_WEIGHT);
 		napi_enable(&tfile->napi);
 	}
-}
-
-static void tun_napi_enable(struct tun_file *tfile)
-{
-	if (tfile->napi_enabled)
-		napi_enable(&tfile->napi);
 }
 
 static void tun_napi_disable(struct tun_file *tfile)
@@ -537,17 +525,18 @@ static void tun_flow_update(struct tun_struct *tun, u32 rxhash,
 	unsigned long delay = tun->ageing_time;
 	u16 queue_index = tfile->queue_index;
 
-	head = &tun->flows[tun_hashfn(rxhash)];
+	if (!rxhash)
+		return;
+	else
+		head = &tun->flows[tun_hashfn(rxhash)];
 
 	rcu_read_lock();
 
 	e = tun_flow_find(head, rxhash);
 	if (likely(e)) {
 		/* TODO: keep queueing to old queue until it's empty? */
-		if (READ_ONCE(e->queue_index) != queue_index)
-			WRITE_ONCE(e->queue_index, queue_index);
-		if (e->updated != jiffies)
-			e->updated = jiffies;
+		e->queue_index = queue_index;
+		e->updated = jiffies;
 		sock_rps_record_flow_hash(e->rps_rxhash);
 	} else {
 		spin_lock_bh(&tun->lock);
@@ -574,11 +563,12 @@ static inline void tun_flow_save_rps_rxhash(struct tun_flow_entry *e, u32 hash)
 		e->rps_rxhash = hash;
 }
 
-/* We try to identify a flow through its rxhash. The reason that
+/* We try to identify a flow through its rxhash first. The reason that
  * we do not check rxq no. is because some cards(e.g 82599), chooses
  * the rxq based on the txq where the last packet of the flow comes. As
  * the userspace application move between processors, we may get a
- * different rxq no. here.
+ * different rxq no. here. If we could not get rxhash, then we would
+ * hope the rxq no. may help here.
  */
 static u16 tun_automq_select_queue(struct tun_struct *tun, struct sk_buff *skb)
 {
@@ -589,13 +579,18 @@ static u16 tun_automq_select_queue(struct tun_struct *tun, struct sk_buff *skb)
 	numqueues = READ_ONCE(tun->numqueues);
 
 	txq = __skb_get_hash_symmetric(skb);
-	e = tun_flow_find(&tun->flows[tun_hashfn(txq)], txq);
-	if (e) {
-		tun_flow_save_rps_rxhash(e, txq);
-		txq = e->queue_index;
-	} else {
-		/* use multiply and shift instead of expensive divide */
-		txq = ((u64)txq * numqueues) >> 32;
+	if (txq) {
+		e = tun_flow_find(&tun->flows[tun_hashfn(txq)], txq);
+		if (e) {
+			tun_flow_save_rps_rxhash(e, txq);
+			txq = e->queue_index;
+		} else
+			/* use multiply and shift instead of expensive divide */
+			txq = ((u64)txq * numqueues) >> 32;
+	} else if (likely(skb_rx_queue_recorded(skb))) {
+		txq = skb_get_rx_queue(skb);
+		while (unlikely(txq >= numqueues))
+			txq -= numqueues;
 	}
 
 	return txq;
@@ -619,7 +614,8 @@ static u16 tun_ebpf_select_queue(struct tun_struct *tun, struct sk_buff *skb)
 }
 
 static u16 tun_select_queue(struct net_device *dev, struct sk_buff *skb,
-			    struct net_device *sb_dev)
+			    struct net_device *sb_dev,
+			    select_queue_fallback_t fallback)
 {
 	struct tun_struct *tun = netdev_priv(dev);
 	u16 ret;
@@ -700,8 +696,7 @@ static void __tun_detach(struct tun_file *tfile, bool clean)
 	tun = rtnl_dereference(tfile->tun);
 
 	if (tun && clean) {
-		if (!tfile->detached)
-			tun_napi_disable(tfile);
+		tun_napi_disable(tfile);
 		tun_napi_del(tfile);
 	}
 
@@ -720,10 +715,8 @@ static void __tun_detach(struct tun_file *tfile, bool clean)
 		if (clean) {
 			RCU_INIT_POINTER(tfile->tun, NULL);
 			sock_put(&tfile->sk);
-		} else {
+		} else
 			tun_disable_queue(tun, tfile);
-			tun_napi_disable(tfile);
-		}
 
 		synchronize_net();
 		tun_flow_delete_by_queue(tun, tun->numqueues + 1);
@@ -796,7 +789,6 @@ static void tun_detach_all(struct net_device *dev)
 		sock_put(&tfile->sk);
 	}
 	list_for_each_entry_safe(tfile, tmp, &tun->disabled, next) {
-		tun_napi_del(tfile);
 		tun_enable_queue(tfile);
 		tun_queue_purge(tfile);
 		xdp_rxq_info_unreg(&tfile->xdp_rxq);
@@ -877,14 +869,10 @@ static int tun_attach(struct tun_struct *tun, struct file *file,
 
 	if (tfile->detached) {
 		tun_enable_queue(tfile);
-		tun_napi_enable(tfile);
 	} else {
 		sock_hold(&tfile->sk);
 		tun_napi_init(tun, tfile, napi, napi_frags);
 	}
-
-	if (rtnl_dereference(tun->xdp_prog))
-		sock_set_flag(&tfile->sk, SOCK_XDP);
 
 	/* device is allowed to go away first, so no need to hold extra
 	 * refcnt.
@@ -1054,17 +1042,20 @@ static int tun_net_close(struct net_device *dev)
 static void tun_automq_xmit(struct tun_struct *tun, struct sk_buff *skb)
 {
 #ifdef CONFIG_RPS
-	if (tun->numqueues == 1 && static_branch_unlikely(&rps_needed)) {
+	if (tun->numqueues == 1 && static_key_false(&rps_needed)) {
 		/* Select queue was not called for the skbuff, so we extract the
 		 * RPS hash and save it into the flow_table here.
 		 */
-		struct tun_flow_entry *e;
 		__u32 rxhash;
 
 		rxhash = __skb_get_hash_symmetric(skb);
-		e = tun_flow_find(&tun->flows[tun_hashfn(rxhash)], rxhash);
-		if (e)
-			tun_flow_save_rps_rxhash(e, rxhash);
+		if (rxhash) {
+			struct tun_flow_entry *e;
+			e = tun_flow_find(&tun->flows[tun_hashfn(rxhash)],
+					rxhash);
+			if (e)
+				tun_flow_save_rps_rxhash(e, rxhash);
+		}
 	}
 #endif
 }
@@ -1086,7 +1077,6 @@ static netdev_tx_t tun_net_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct tun_struct *tun = netdev_priv(dev);
 	int txq = skb->queue_mapping;
-	struct netdev_queue *queue;
 	struct tun_file *tfile;
 	int len = skb->len;
 
@@ -1128,14 +1118,10 @@ static netdev_tx_t tun_net_xmit(struct sk_buff *skb, struct net_device *dev)
 	 */
 	skb_orphan(skb);
 
-	nf_reset_ct(skb);
+	nf_reset(skb);
 
 	if (ptr_ring_produce(&tfile->tx_ring, skb))
 		goto drop;
-
-	/* NETIF_F_LLTX requires to do our own update of trans_start */
-	queue = netdev_get_tx_queue(dev, txq);
-	queue->trans_start = jiffies;
 
 	/* Notify and wake up reader process */
 	if (tfile->flags & TUN_FASYNC)
@@ -1188,13 +1174,6 @@ tun_net_get_stats64(struct net_device *dev, struct rtnl_link_stats64 *stats)
 	struct tun_pcpu_stats *p;
 	int i;
 
-	memset(stats, 0, sizeof(struct rtnl_link_stats64));
-
-	spin_lock(&tun->stats64_lock);
-	if (tun_get_offload_stats_cb)
-		tun_get_offload_stats_cb(dev, stats);
-	spin_unlock(&tun->stats64_lock);
-
 	for_each_possible_cpu(i) {
 		u64 rxpackets, rxbytes, txpackets, txbytes;
 		unsigned int start;
@@ -1227,28 +1206,12 @@ static int tun_xdp_set(struct net_device *dev, struct bpf_prog *prog,
 		       struct netlink_ext_ack *extack)
 {
 	struct tun_struct *tun = netdev_priv(dev);
-	struct tun_file *tfile;
 	struct bpf_prog *old_prog;
-	int i;
 
 	old_prog = rtnl_dereference(tun->xdp_prog);
 	rcu_assign_pointer(tun->xdp_prog, prog);
 	if (old_prog)
 		bpf_prog_put(old_prog);
-
-	for (i = 0; i < tun->numqueues; i++) {
-		tfile = rtnl_dereference(tun->tfiles[i]);
-		if (prog)
-			sock_set_flag(&tfile->sk, SOCK_XDP);
-		else
-			sock_reset_flag(&tfile->sk, SOCK_XDP);
-	}
-	list_for_each_entry(tfile, &tun->disabled, next) {
-		if (prog)
-			sock_set_flag(&tfile->sk, SOCK_XDP);
-		else
-			sock_reset_flag(&tfile->sk, SOCK_XDP);
-	}
 
 	return 0;
 }
@@ -1278,21 +1241,6 @@ static int tun_xdp(struct net_device *dev, struct netdev_bpf *xdp)
 	}
 }
 
-static int tun_net_change_carrier(struct net_device *dev, bool new_carrier)
-{
-	if (new_carrier) {
-		struct tun_struct *tun = netdev_priv(dev);
-
-		if (!tun->numqueues)
-			return -EPERM;
-
-		netif_carrier_on(dev);
-	} else {
-		netif_carrier_off(dev);
-	}
-	return 0;
-}
-
 static const struct net_device_ops tun_netdev_ops = {
 	.ndo_uninit		= tun_net_uninit,
 	.ndo_open		= tun_net_open,
@@ -1302,7 +1250,6 @@ static const struct net_device_ops tun_netdev_ops = {
 	.ndo_select_queue	= tun_select_queue,
 	.ndo_set_rx_headroom	= tun_set_headroom,
 	.ndo_get_stats64	= tun_net_get_stats64,
-	.ndo_change_carrier	= tun_net_change_carrier,
 };
 
 static void __tun_xdp_flush_tfile(struct tun_file *tfile)
@@ -1388,7 +1335,6 @@ static const struct net_device_ops tap_netdev_ops = {
 	.ndo_get_stats64	= tun_net_get_stats64,
 	.ndo_bpf		= tun_xdp,
 	.ndo_xdp_xmit		= tun_xdp_xmit,
-	.ndo_change_carrier	= tun_net_change_carrier,
 };
 
 static void tun_flow_init(struct tun_struct *tun)
@@ -1522,22 +1468,23 @@ static struct sk_buff *tun_napi_alloc_frags(struct tun_file *tfile,
 	skb->truesize += skb->data_len;
 
 	for (i = 1; i < it->nr_segs; i++) {
+		struct page_frag *pfrag = &current->task_frag;
 		size_t fragsz = it->iov[i].iov_len;
-		struct page *page;
-		void *frag;
 
 		if (fragsz == 0 || fragsz > PAGE_SIZE) {
 			err = -EINVAL;
 			goto free;
 		}
-		frag = netdev_alloc_frag(fragsz);
-		if (!frag) {
+
+		if (!skb_page_frag_refill(fragsz, pfrag, GFP_KERNEL)) {
 			err = -ENOMEM;
 			goto free;
 		}
-		page = virt_to_head_page(frag);
-		skb_fill_page_desc(skb, i - 1, page,
-				   frag - page_address(page), fragsz);
+
+		skb_fill_page_desc(skb, i - 1, pfrag->page,
+				   pfrag->offset, fragsz);
+		page_ref_inc(pfrag->page);
+		pfrag->offset += fragsz;
 	}
 
 	return skb;
@@ -1636,57 +1583,6 @@ static bool tun_can_build_skb(struct tun_struct *tun, struct tun_file *tfile,
 	return true;
 }
 
-static struct sk_buff *__tun_build_skb(struct tun_file *tfile,
-				       struct page_frag *alloc_frag, char *buf,
-				       int buflen, int len, int pad)
-{
-	struct sk_buff *skb = build_skb(buf, buflen);
-
-	if (!skb)
-		return ERR_PTR(-ENOMEM);
-
-	skb_reserve(skb, pad);
-	skb_put(skb, len);
-	skb_set_owner_w(skb, tfile->socket.sk);
-
-	get_page(alloc_frag->page);
-	alloc_frag->offset += buflen;
-
-	return skb;
-}
-
-static int tun_xdp_act(struct tun_struct *tun, struct bpf_prog *xdp_prog,
-		       struct xdp_buff *xdp, u32 act)
-{
-	int err;
-
-	switch (act) {
-	case XDP_REDIRECT:
-		err = xdp_do_redirect(tun->dev, xdp, xdp_prog);
-		if (err)
-			return err;
-		break;
-	case XDP_TX:
-		err = tun_xdp_tx(tun->dev, xdp);
-		if (err < 0)
-			return err;
-		break;
-	case XDP_PASS:
-		break;
-	default:
-		bpf_warn_invalid_xdp_action(act);
-		/* fall through */
-	case XDP_ABORTED:
-		trace_xdp_exception(tun->dev, xdp_prog, act);
-		/* fall through */
-	case XDP_DROP:
-		this_cpu_inc(tun->pcpu_stats->rx_dropped);
-		break;
-	}
-
-	return act;
-}
-
 static struct sk_buff *tun_build_skb(struct tun_struct *tun,
 				     struct tun_file *tfile,
 				     struct iov_iter *from,
@@ -1694,17 +1590,18 @@ static struct sk_buff *tun_build_skb(struct tun_struct *tun,
 				     int len, int *skb_xdp)
 {
 	struct page_frag *alloc_frag = &current->task_frag;
+	struct sk_buff *skb;
 	struct bpf_prog *xdp_prog;
 	int buflen = SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+	unsigned int delta = 0;
 	char *buf;
 	size_t copied;
-	int pad = TUN_RX_PAD;
-	int err = 0;
+	int err, pad = TUN_RX_PAD;
 
 	rcu_read_lock();
 	xdp_prog = rcu_dereference(tun->xdp_prog);
 	if (xdp_prog)
-		pad += XDP_PACKET_HEADROOM;
+		pad += TUN_HEADROOM;
 	buflen += SKB_DATA_ALIGN(len + pad);
 	rcu_read_unlock();
 
@@ -1723,19 +1620,17 @@ static struct sk_buff *tun_build_skb(struct tun_struct *tun,
 	 * of xdp_prog above, this should be rare and for simplicity
 	 * we do XDP on skb in case the headroom is not enough.
 	 */
-	if (hdr->gso_type || !xdp_prog) {
+	if (hdr->gso_type || !xdp_prog)
 		*skb_xdp = 1;
-		return __tun_build_skb(tfile, alloc_frag, buf, buflen, len,
-				       pad);
-	}
-
-	*skb_xdp = 0;
+	else
+		*skb_xdp = 0;
 
 	local_bh_disable();
 	rcu_read_lock();
 	xdp_prog = rcu_dereference(tun->xdp_prog);
-	if (xdp_prog) {
+	if (xdp_prog && !*skb_xdp) {
 		struct xdp_buff xdp;
+		void *orig_data;
 		u32 act;
 
 		xdp.data_hard_start = buf;
@@ -1743,35 +1638,67 @@ static struct sk_buff *tun_build_skb(struct tun_struct *tun,
 		xdp_set_data_meta_invalid(&xdp);
 		xdp.data_end = xdp.data + len;
 		xdp.rxq = &tfile->xdp_rxq;
-
+		orig_data = xdp.data;
 		act = bpf_prog_run_xdp(xdp_prog, &xdp);
-		if (act == XDP_REDIRECT || act == XDP_TX) {
+
+		switch (act) {
+		case XDP_REDIRECT:
 			get_page(alloc_frag->page);
 			alloc_frag->offset += buflen;
-		}
-		err = tun_xdp_act(tun, xdp_prog, &xdp, act);
-		if (err < 0) {
-			if (act == XDP_REDIRECT || act == XDP_TX)
-				put_page(alloc_frag->page);
-			goto out;
-		}
-
-		if (err == XDP_REDIRECT)
+			err = xdp_do_redirect(tun->dev, &xdp, xdp_prog);
 			xdp_do_flush_map();
-		if (err != XDP_PASS)
-			goto out;
-
-		pad = xdp.data - xdp.data_hard_start;
-		len = xdp.data_end - xdp.data;
+			if (err)
+				goto err_redirect;
+			rcu_read_unlock();
+			local_bh_enable();
+			return NULL;
+		case XDP_TX:
+			get_page(alloc_frag->page);
+			alloc_frag->offset += buflen;
+			if (tun_xdp_tx(tun->dev, &xdp) < 0)
+				goto err_redirect;
+			rcu_read_unlock();
+			local_bh_enable();
+			return NULL;
+		case XDP_PASS:
+			delta = orig_data - xdp.data;
+			len = xdp.data_end - xdp.data;
+			break;
+		default:
+			bpf_warn_invalid_xdp_action(act);
+			/* fall through */
+		case XDP_ABORTED:
+			trace_xdp_exception(tun->dev, xdp_prog, act);
+			/* fall through */
+		case XDP_DROP:
+			goto err_xdp;
+		}
 	}
+
+	skb = build_skb(buf, buflen);
+	if (!skb) {
+		rcu_read_unlock();
+		local_bh_enable();
+		return ERR_PTR(-ENOMEM);
+	}
+
+	skb_reserve(skb, pad - delta);
+	skb_put(skb, len);
+	skb_set_owner_w(skb, tfile->socket.sk);
+	get_page(alloc_frag->page);
+	alloc_frag->offset += buflen;
+
 	rcu_read_unlock();
 	local_bh_enable();
 
-	return __tun_build_skb(tfile, alloc_frag, buf, buflen, len, pad);
+	return skb;
 
-out:
+err_redirect:
+	put_page(alloc_frag->page);
+err_xdp:
 	rcu_read_unlock();
 	local_bh_enable();
+	this_cpu_inc(tun->pcpu_stats->rx_dropped);
 	return NULL;
 }
 
@@ -1962,8 +1889,7 @@ drop:
 	}
 
 	skb_reset_network_header(skb);
-	skb_probe_transport_header(skb);
-	skb_record_rx_queue(skb, tfile->queue_index);
+	skb_probe_transport_header(skb, 0);
 
 	if (skb_xdp) {
 		struct bpf_prog *xdp_prog;
@@ -2008,8 +1934,7 @@ drop:
 
 		/* Exercise flow dissector code path. */
 		skb_push(skb, ETH_HLEN);
-		headlen = eth_get_headlen(tun->dev, skb->data,
-					  skb_headlen(skb));
+		headlen = eth_get_headlen(skb->data, skb_headlen(skb));
 
 		if (unlikely(headlen > skb_headlen(skb))) {
 			this_cpu_inc(tun->pcpu_stats->rx_dropped);
@@ -2220,7 +2145,7 @@ static void *tun_ring_recv(struct tun_file *tfile, int noblock, int *err)
 		goto out;
 	}
 
-	add_wait_queue(&tfile->socket.wq.wait, &wait);
+	add_wait_queue(&tfile->wq.wait, &wait);
 
 	while (1) {
 		set_current_state(TASK_INTERRUPTIBLE);
@@ -2240,7 +2165,7 @@ static void *tun_ring_recv(struct tun_file *tfile, int noblock, int *err)
 	}
 
 	__set_current_state(TASK_RUNNING);
-	remove_wait_queue(&tfile->socket.wq.wait, &wait);
+	remove_wait_queue(&tfile->wq.wait, &wait);
 
 out:
 	*err = error;
@@ -2462,159 +2387,18 @@ static void tun_sock_write_space(struct sock *sk)
 	kill_fasync(&tfile->fasync, SIGIO, POLL_OUT);
 }
 
-static void tun_put_page(struct tun_page *tpage)
-{
-	if (tpage->page)
-		__page_frag_cache_drain(tpage->page, tpage->count);
-}
-
-static int tun_xdp_one(struct tun_struct *tun,
-		       struct tun_file *tfile,
-		       struct xdp_buff *xdp, int *flush,
-		       struct tun_page *tpage)
-{
-	unsigned int datasize = xdp->data_end - xdp->data;
-	struct tun_xdp_hdr *hdr = xdp->data_hard_start;
-	struct virtio_net_hdr *gso = &hdr->gso;
-	struct tun_pcpu_stats *stats;
-	struct bpf_prog *xdp_prog;
-	struct sk_buff *skb = NULL;
-	u32 rxhash = 0, act;
-	int buflen = hdr->buflen;
-	int err = 0;
-	bool skb_xdp = false;
-	struct page *page;
-
-	xdp_prog = rcu_dereference(tun->xdp_prog);
-	if (xdp_prog) {
-		if (gso->gso_type) {
-			skb_xdp = true;
-			goto build;
-		}
-		xdp_set_data_meta_invalid(xdp);
-		xdp->rxq = &tfile->xdp_rxq;
-
-		act = bpf_prog_run_xdp(xdp_prog, xdp);
-		err = tun_xdp_act(tun, xdp_prog, xdp, act);
-		if (err < 0) {
-			put_page(virt_to_head_page(xdp->data));
-			return err;
-		}
-
-		switch (err) {
-		case XDP_REDIRECT:
-			*flush = true;
-			/* fall through */
-		case XDP_TX:
-			return 0;
-		case XDP_PASS:
-			break;
-		default:
-			page = virt_to_head_page(xdp->data);
-			if (tpage->page == page) {
-				++tpage->count;
-			} else {
-				tun_put_page(tpage);
-				tpage->page = page;
-				tpage->count = 1;
-			}
-			return 0;
-		}
-	}
-
-build:
-	skb = build_skb(xdp->data_hard_start, buflen);
-	if (!skb) {
-		err = -ENOMEM;
-		goto out;
-	}
-
-	skb_reserve(skb, xdp->data - xdp->data_hard_start);
-	skb_put(skb, xdp->data_end - xdp->data);
-
-	if (virtio_net_hdr_to_skb(skb, gso, tun_is_little_endian(tun))) {
-		this_cpu_inc(tun->pcpu_stats->rx_frame_errors);
-		kfree_skb(skb);
-		err = -EINVAL;
-		goto out;
-	}
-
-	skb->protocol = eth_type_trans(skb, tun->dev);
-	skb_reset_network_header(skb);
-	skb_probe_transport_header(skb);
-	skb_record_rx_queue(skb, tfile->queue_index);
-
-	if (skb_xdp) {
-		err = do_xdp_generic(xdp_prog, skb);
-		if (err != XDP_PASS)
-			goto out;
-	}
-
-	if (!rcu_dereference(tun->steering_prog) && tun->numqueues > 1 &&
-	    !tfile->detached)
-		rxhash = __skb_get_hash_symmetric(skb);
-
-	netif_receive_skb(skb);
-
-	/* No need for get_cpu_ptr() here since this function is
-	 * always called with bh disabled
-	 */
-	stats = this_cpu_ptr(tun->pcpu_stats);
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets++;
-	stats->rx_bytes += datasize;
-	u64_stats_update_end(&stats->syncp);
-
-	if (rxhash)
-		tun_flow_update(tun, rxhash, tfile);
-
-out:
-	return err;
-}
-
 static int tun_sendmsg(struct socket *sock, struct msghdr *m, size_t total_len)
 {
-	int ret, i;
+	int ret;
 	struct tun_file *tfile = container_of(sock, struct tun_file, socket);
 	struct tun_struct *tun = tun_get(tfile);
-	struct tun_msg_ctl *ctl = m->msg_control;
-	struct xdp_buff *xdp;
 
 	if (!tun)
 		return -EBADFD;
 
-	if (m->msg_controllen == sizeof(struct tun_msg_ctl) &&
-	    ctl && ctl->type == TUN_MSG_PTR) {
-		struct tun_page tpage;
-		int n = ctl->num;
-		int flush = 0;
-
-		memset(&tpage, 0, sizeof(tpage));
-
-		local_bh_disable();
-		rcu_read_lock();
-
-		for (i = 0; i < n; i++) {
-			xdp = &((struct xdp_buff *)ctl->ptr)[i];
-			tun_xdp_one(tun, tfile, xdp, &flush, &tpage);
-		}
-
-		if (flush)
-			xdp_do_flush_map();
-
-		rcu_read_unlock();
-		local_bh_enable();
-
-		tun_put_page(&tpage);
-
-		ret = total_len;
-		goto out;
-	}
-
-	ret = tun_get_user(tun, tfile, ctl ? ctl->ptr : NULL, &m->msg_iter,
+	ret = tun_get_user(tun, tfile, m->msg_control, &m->msg_iter,
 			   m->msg_flags & MSG_DONTWAIT,
 			   m->msg_flags & MSG_MORE);
-out:
 	tun_put(tun);
 	return ret;
 }
@@ -2882,7 +2666,6 @@ static int tun_set_iff(struct net *net, struct file *file, struct ifreq *ifr)
 		dev->vlan_features = dev->features &
 				     ~(NETIF_F_HW_VLAN_CTAG_TX |
 				       NETIF_F_HW_VLAN_STAG_TX);
-		dev->priv_flags_ext |= IFF_EXT_TUN_TAP;
 
 		tun->flags = (tun->flags & ~TUN_FEATURES) |
 			      (ifr->ifr_flags & TUN_FEATURES);
@@ -2930,7 +2713,8 @@ err_free_dev:
 	return err;
 }
 
-static void tun_get_iff(struct tun_struct *tun, struct ifreq *ifr)
+static void tun_get_iff(struct net *net, struct tun_struct *tun,
+		       struct ifreq *ifr)
 {
 	tun_debug(KERN_INFO, tun, "tun_get_iff\n");
 
@@ -3080,45 +2864,6 @@ static int tun_set_ebpf(struct tun_struct *tun, struct tun_prog **prog_p,
 	return __tun_set_ebpf(tun, prog_p, prog);
 }
 
-/* Return correct value for tun->dev->addr_len based on tun->dev->type. */
-static unsigned char tun_get_addr_len(unsigned short type)
-{
-	switch (type) {
-	case ARPHRD_IP6GRE:
-	case ARPHRD_TUNNEL6:
-		return sizeof(struct in6_addr);
-	case ARPHRD_IPGRE:
-	case ARPHRD_TUNNEL:
-	case ARPHRD_SIT:
-		return 4;
-	case ARPHRD_ETHER:
-		return ETH_ALEN;
-	case ARPHRD_IEEE802154:
-	case ARPHRD_IEEE802154_MONITOR:
-		return IEEE802154_EXTENDED_ADDR_LEN;
-	case ARPHRD_PHONET_PIPE:
-	case ARPHRD_PPP:
-	case ARPHRD_NONE:
-		return 0;
-	case ARPHRD_6LOWPAN:
-		return EUI64_ADDR_LEN;
-	case ARPHRD_FDDI:
-		return FDDI_K_ALEN;
-	case ARPHRD_HIPPI:
-		return HIPPI_ALEN;
-	case ARPHRD_IEEE802:
-		return FC_ALEN;
-	case ARPHRD_ROSE:
-		return ROSE_ADDR_LEN;
-	case ARPHRD_NETROM:
-		return AX25_ADDR_LEN;
-	case ARPHRD_LOCALTLK:
-		return LTALK_ALEN;
-	default:
-		return 0;
-	}
-}
-
 static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 			    unsigned long arg, int ifreq_len)
 {
@@ -3126,12 +2871,12 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 	struct net *net = sock_net(&tfile->sk);
 	struct tun_struct *tun;
 	void __user* argp = (void __user*)arg;
-	unsigned int ifindex, carrier;
 	struct ifreq ifr;
 	kuid_t owner;
 	kgid_t group;
 	int sndbuf;
 	int vnet_hdr_sz;
+	unsigned int ifindex;
 	int le;
 	int ret;
 	bool do_notify = false;
@@ -3198,11 +2943,10 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 
 	tun_debug(KERN_INFO, tun, "tun_chr_ioctl cmd %u\n", cmd);
 
-	net = dev_net(tun->dev);
 	ret = 0;
 	switch (cmd) {
 	case TUNGETIFF:
-		tun_get_iff(tun, &ifr);
+		tun_get_iff(current->nsproxy->net_ns, tun, &ifr);
 
 		if (tfile->detached)
 			ifr.ifr_flags |= IFF_DETACH_QUEUE;
@@ -3274,7 +3018,6 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 			ret = -EBUSY;
 		} else {
 			tun->dev->type = (int) arg;
-			tun->dev->addr_len = tun_get_addr_len(tun->dev->type);
 			tun_debug(KERN_INFO, tun, "linktype set to %d\n",
 				  tun->dev->type);
 			ret = 0;
@@ -3301,7 +3044,7 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 	case SIOCGIFHWADDR:
 		/* Get hw address */
 		memcpy(ifr.ifr_hwaddr.sa_data, tun->dev->dev_addr, ETH_ALEN);
-		dev_get_mac_address(&ifr.ifr_hwaddr, net, tun->dev->name);
+		ifr.ifr_hwaddr.sa_family = tun->dev->type;
 		if (copy_to_user(argp, &ifr, ifreq_len))
 			ret = -EFAULT;
 		break;
@@ -3311,7 +3054,7 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 		tun_debug(KERN_DEBUG, tun, "set hw address: %pM\n",
 			  ifr.ifr_hwaddr.sa_data);
 
-		ret = dev_set_mac_address_user(tun->dev, &ifr.ifr_hwaddr, NULL);
+		ret = dev_set_mac_address(tun->dev, &ifr.ifr_hwaddr);
 		break;
 
 	case TUNGETSNDBUF:
@@ -3417,21 +3160,6 @@ static long __tun_chr_ioctl(struct file *file, unsigned int cmd,
 		ret = tun_set_ebpf(tun, &tun->filter_prog, argp);
 		break;
 
-	case TUNSETCARRIER:
-		ret = -EFAULT;
-		if (copy_from_user(&carrier, argp, sizeof(carrier)))
-			goto unlock;
-
-		ret = tun_net_change_carrier(tun->dev, (bool)carrier);
-		break;
-
-	case TUNGETDEVNETNS:
-		ret = -EPERM;
-		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
-			goto unlock;
-		ret = open_related_ns(&net->ns, get_net_ns);
-		break;
-
 	default:
 		ret = -EINVAL;
 		break;
@@ -3521,7 +3249,8 @@ static int tun_chr_open(struct inode *inode, struct file * file)
 	tfile->flags = 0;
 	tfile->ifindex = 0;
 
-	init_waitqueue_head(&tfile->socket.wq.wait);
+	init_waitqueue_head(&tfile->wq.wait);
+	RCU_INIT_POINTER(tfile->socket.wq, &tfile->wq);
 
 	tfile->socket.file = file;
 	tfile->socket.ops = &tun_socket_ops;
@@ -3560,7 +3289,7 @@ static void tun_chr_show_fdinfo(struct seq_file *m, struct file *file)
 	rtnl_lock();
 	tun = tun_get(tfile);
 	if (tun)
-		tun_get_iff(tun, &ifr);
+		tun_get_iff(current->nsproxy->net_ns, tun, &ifr);
 	rtnl_unlock();
 
 	if (tun)
@@ -3827,21 +3556,6 @@ struct ptr_ring *tun_get_tx_ring(struct file *file)
 	return &tfile->tx_ring;
 }
 EXPORT_SYMBOL_GPL(tun_get_tx_ring);
-
-/* Register tun offload statistics callback */
-void tun_register_offload_stats_callback(tun_get_offload_stats_t stats_cb)
-{
-	BUG_ON(tun_get_offload_stats_cb);
-	rcu_assign_pointer(tun_get_offload_stats_cb, stats_cb);
-}
-EXPORT_SYMBOL(tun_register_offload_stats_callback);
-
-/* Unregister tun offload statistics callback */
-void tun_unregister_offload_stats_callback(void)
-{
-	rcu_assign_pointer(tun_get_offload_stats_cb, NULL);
-}
-EXPORT_SYMBOL(tun_unregister_offload_stats_callback);
 
 module_init(tun_init);
 module_exit(tun_cleanup);

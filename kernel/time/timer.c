@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
+ *  linux/kernel/timer.c
+ *
  *  Kernel internal timers
  *
  *  Copyright (C) 1991, 1992  Linus Torvalds
@@ -44,24 +45,20 @@
 #include <linux/slab.h>
 #include <linux/compat.h>
 #include <linux/random.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <avm/profile/profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #include <linux/uaccess.h>
 #include <asm/unistd.h>
 #include <asm/div64.h>
 #include <asm/timex.h>
 #include <asm/io.h>
-#if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_NMI_TIMER_STATISTICS)
-#include <asm/traps.h>
-#include <avm/sammel/debug.h>
-#include <linux/module.h>
-#include <avm/watchdog/watchdog.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_NMI_TIMER_STATISTICS) ---*/
 
 #include "tick-internal.h"
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/timer.h>
-#include <avm/profile/profile.h>
 
 __visible u64 jiffies_64 __cacheline_aligned_in_smp = INITIAL_JIFFIES;
 
@@ -204,14 +201,6 @@ EXPORT_SYMBOL(jiffies_64);
 struct timer_base {
 	raw_spinlock_t		lock;
 	struct timer_list	*running_timer;
-#if defined(CONFIG_NMI_TIMER_STATISTICS)
-	void *last_fn;
-	unsigned long last_expiry;
-#endif/*--- #if defined(CONFIG_NMI_TIMER_STATISTICS) ---*/
-#ifdef CONFIG_PREEMPT_RT
-	spinlock_t		expiry_lock;
-	atomic_t		timer_waiters;
-#endif
 	unsigned long		clk;
 	unsigned long		next_expiry;
 	unsigned int		cpu;
@@ -552,8 +541,6 @@ static void enqueue_timer(struct timer_base *base, struct timer_list *timer,
 	hlist_add_head(&timer->entry, base->vectors + idx);
 	__set_bit(idx, base->pending_map);
 	timer_set_idx(timer, idx);
-
-	trace_timer_start(timer, timer->expires, timer->flags);
 }
 
 static void
@@ -673,7 +660,7 @@ static bool timer_fixup_activate(void *addr, enum debug_obj_state state)
 
 	case ODEBUG_STATE_ACTIVE:
 		WARN_ON(1);
-		/* fall through */
+
 	default:
 		return false;
 	}
@@ -781,6 +768,13 @@ static inline void debug_init(struct timer_list *timer)
 {
 	debug_timer_init(timer);
 	trace_timer_init(timer);
+}
+
+static inline void
+debug_activate(struct timer_list *timer, unsigned long expires)
+{
+	debug_timer_activate(timer);
+	trace_timer_start(timer, expires, timer->flags);
 }
 
 static inline void debug_deactivate(struct timer_list *timer)
@@ -1059,7 +1053,7 @@ __mod_timer(struct timer_list *timer, unsigned long expires, unsigned int option
 		}
 	}
 
-	debug_timer_activate(timer);
+	debug_activate(timer, expires);
 
 	timer->expires = expires;
 	/*
@@ -1193,7 +1187,7 @@ void add_timer_on(struct timer_list *timer, int cpu)
 	}
 	forward_timer_base(base);
 
-	debug_timer_activate(timer);
+	debug_activate(timer, timer->expires);
 	internal_add_timer(base, timer);
 	raw_spin_unlock_irqrestore(&base->lock, flags);
 }
@@ -1254,80 +1248,7 @@ int try_to_del_timer_sync(struct timer_list *timer)
 }
 EXPORT_SYMBOL(try_to_del_timer_sync);
 
-#ifdef CONFIG_PREEMPT_RT
-static __init void timer_base_init_expiry_lock(struct timer_base *base)
-{
-	spin_lock_init(&base->expiry_lock);
-}
-
-static inline void timer_base_lock_expiry(struct timer_base *base)
-{
-	spin_lock(&base->expiry_lock);
-}
-
-static inline void timer_base_unlock_expiry(struct timer_base *base)
-{
-	spin_unlock(&base->expiry_lock);
-}
-
-/*
- * The counterpart to del_timer_wait_running().
- *
- * If there is a waiter for base->expiry_lock, then it was waiting for the
- * timer callback to finish. Drop expiry_lock and reaquire it. That allows
- * the waiter to acquire the lock and make progress.
- */
-static void timer_sync_wait_running(struct timer_base *base)
-{
-	if (atomic_read(&base->timer_waiters)) {
-		raw_spin_unlock_irq(&base->lock);
-		spin_unlock(&base->expiry_lock);
-		spin_lock(&base->expiry_lock);
-		raw_spin_lock_irq(&base->lock);
-	}
-}
-
-/*
- * This function is called on PREEMPT_RT kernels when the fast path
- * deletion of a timer failed because the timer callback function was
- * running.
- *
- * This prevents priority inversion, if the softirq thread on a remote CPU
- * got preempted, and it prevents a life lock when the task which tries to
- * delete a timer preempted the softirq thread running the timer callback
- * function.
- */
-static void del_timer_wait_running(struct timer_list *timer)
-{
-	u32 tf;
-
-	tf = READ_ONCE(timer->flags);
-	if (!(tf & TIMER_MIGRATING)) {
-		struct timer_base *base = get_timer_base(tf);
-
-		/*
-		 * Mark the base as contended and grab the expiry lock,
-		 * which is held by the softirq across the timer
-		 * callback. Drop the lock immediately so the softirq can
-		 * expire the next timer. In theory the timer could already
-		 * be running again, but that's more than unlikely and just
-		 * causes another wait loop.
-		 */
-		atomic_inc(&base->timer_waiters);
-		spin_lock_bh(&base->expiry_lock);
-		atomic_dec(&base->timer_waiters);
-		spin_unlock_bh(&base->expiry_lock);
-	}
-}
-#else
-static inline void timer_base_init_expiry_lock(struct timer_base *base) { }
-static inline void timer_base_lock_expiry(struct timer_base *base) { }
-static inline void timer_base_unlock_expiry(struct timer_base *base) { }
-static inline void timer_sync_wait_running(struct timer_base *base) { }
-static inline void del_timer_wait_running(struct timer_list *timer) { }
-#endif
-
-#if defined(CONFIG_SMP) || defined(CONFIG_PREEMPT_RT)
+#ifdef CONFIG_SMP
 /**
  * del_timer_sync - deactivate a timer and wait for the handler to finish.
  * @timer: the timer to be deactivated
@@ -1366,8 +1287,6 @@ static inline void del_timer_wait_running(struct timer_list *timer) { }
  */
 int del_timer_sync(struct timer_list *timer)
 {
-	int ret;
-
 #ifdef CONFIG_LOCKDEP
 	unsigned long flags;
 
@@ -1385,24 +1304,17 @@ int del_timer_sync(struct timer_list *timer)
 	 * could lead to deadlock.
 	 */
 	WARN_ON(in_irq() && !(timer->flags & TIMER_IRQSAFE));
-
-	do {
-		ret = try_to_del_timer_sync(timer);
-
-		if (unlikely(ret < 0)) {
-			del_timer_wait_running(timer);
-			cpu_relax();
-		}
-	} while (ret < 0);
-
-	return ret;
+	for (;;) {
+		int ret = try_to_del_timer_sync(timer);
+		if (ret >= 0)
+			return ret;
+		cpu_relax();
+	}
 }
 EXPORT_SYMBOL(del_timer_sync);
 #endif
 
-static void call_timer_fn(struct timer_list *timer,
-			  void (*fn)(struct timer_list *),
-			  unsigned long baseclk)
+static void call_timer_fn(struct timer_list *timer, void (*fn)(struct timer_list *))
 {
 	int count = preempt_count();
 
@@ -1425,16 +1337,14 @@ static void call_timer_fn(struct timer_list *timer,
 	 */
 	lock_map_acquire(&lockdep_map);
 
-	trace_timer_expire_entry(timer, baseclk);
-	avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned long)fn, 0);
+	trace_timer_expire_entry(timer);
 	fn(timer);
-	avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned long)fn, 0);
 	trace_timer_expire_exit(timer);
 
 	lock_map_release(&lockdep_map);
 
 	if (count != preempt_count()) {
-		WARN_ONCE(1, "timer: %pS preempt leak: %08x -> %08x\n",
+		WARN_ONCE(1, "timer: %pF preempt leak: %08x -> %08x\n",
 			  fn, count, preempt_count());
 		/*
 		 * Restore the preempt count. That gives us a decent
@@ -1448,13 +1358,6 @@ static void call_timer_fn(struct timer_list *timer,
 
 static void expire_timers(struct timer_base *base, struct hlist_head *head)
 {
-	/*
-	 * This value is required only for tracing. base->clk was
-	 * incremented directly before expire_timers was called. But expiry
-	 * is related to the old base->clk value.
-	 */
-	unsigned long baseclk = base->clk - 1;
-
 	while (!hlist_empty(head)) {
 		struct timer_list *timer;
 		void (*fn)(struct timer_list *);
@@ -1468,20 +1371,25 @@ static void expire_timers(struct timer_base *base, struct hlist_head *head)
 
 		if (timer->flags & TIMER_IRQSAFE) {
 			raw_spin_unlock(&base->lock);
-			call_timer_fn(timer, fn, baseclk);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+			avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)NULL);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+			call_timer_fn(timer, fn);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+			avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)NULL);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			raw_spin_lock(&base->lock);
-			base->running_timer = NULL;
 		} else {
 			raw_spin_unlock_irq(&base->lock);
-			call_timer_fn(timer, fn, baseclk);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+			avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)NULL);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+			call_timer_fn(timer, fn);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+			avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)NULL);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			raw_spin_lock_irq(&base->lock);
-			base->running_timer = NULL;
-			timer_sync_wait_running(base);
 		}
-#if defined(CONFIG_NMI_TIMER_STATISTICS)
-		base->last_fn     = fn;
-		base->last_expiry = baseclk;
-#endif/*--- #if defined(CONFIG_NMI_TIMER_STATISTICS) ---*/
 	}
 }
 
@@ -1754,14 +1662,14 @@ void update_process_times(int user_tick)
 	/* Note: this timer irq context must be accounted for as well. */
 	account_process_tick(p, user_tick);
 	run_local_timers();
-	rcu_sched_clock_irq(user_tick);
+	rcu_check_callbacks(user_tick);
 #ifdef CONFIG_IRQ_WORK
 	if (in_irq())
 		irq_work_tick();
 #endif
 	scheduler_tick();
 	if (IS_ENABLED(CONFIG_POSIX_TIMERS))
-		run_posix_cpu_timers();
+		run_posix_cpu_timers(p);
 }
 
 /**
@@ -1776,7 +1684,6 @@ static inline void __run_timers(struct timer_base *base)
 	if (!time_after_eq(jiffies, base->clk))
 		return;
 
-	timer_base_lock_expiry(base);
 	raw_spin_lock_irq(&base->lock);
 
 	/*
@@ -1800,12 +1707,11 @@ static inline void __run_timers(struct timer_base *base)
 		levels = collect_expired_timers(base, heads);
 		base->clk++;
 
-		while (levels--) {
+		while (levels--)
 			expire_timers(base, heads + levels);
-		}
 	}
+	base->running_timer = NULL;
 	raw_spin_unlock_irq(&base->lock);
-	timer_base_unlock_expiry(base);
 }
 
 /*
@@ -2050,7 +1956,6 @@ static void __init init_timer_cpu(int cpu)
 		base->cpu = cpu;
 		raw_spin_lock_init(&base->lock);
 		base->clk = jiffies;
-		timer_base_init_expiry_lock(base);
 	}
 }
 
@@ -2121,190 +2026,3 @@ void __sched usleep_range(unsigned long min, unsigned long max)
 	}
 }
 EXPORT_SYMBOL(usleep_range);
-
-#if defined(CONFIG_AVM_ENHANCED)
-static int module_check_notifier(struct notifier_block *nb, unsigned long val, void *data);
-static struct notifier_block module_check_nb = {
-	.notifier_call = module_check_notifier,
-	.priority	   = INT_MAX,
-};
-
-#define is_in_range(pos, start, size) ((pos) >= (start) && ((pos) < (start + size)))
-#define set_varray(idx, type) varray[idx].vec = (struct tvec *)&base->type, \
-	varray[idx].slot_size = ARRAY_SIZE(base->type.vec)
-
-static int check_pending_timer_on_module_exit_on_base(int cpu, struct timer_base *base,
-							unsigned long module_addr,
-							unsigned long module_size)
-{
-	unsigned long flags;
-	struct timer_list *nte;
-	int timer_pending = 0;
-	struct hlist_head *vec;
-	int idx;
-
-	if (!raw_spin_trylock_irqsave(&base->lock, flags)) {
-		pr_err("%s: can't get lock on cpu%u\n", __func__, cpu);
-		return 0;
-	}
-
-	for (idx = 0; idx < WHEEL_SIZE; idx++) {
-		if (test_bit(idx, base->pending_map)) {
-			vec = base->vectors + idx;
-			if (hlist_empty(vec))
-				pr_err("%s vec is empty\n", __func__);
-
-			hlist_for_each_entry(nte, vec, entry) {
-				pr_debug("%s: %u: lvl%d: slot=%u expires in %d ms %pS %s\n",
-					    __func__, __LINE__,
-					    idx, idx,
-					    jiffies_to_msecs(nte->expires - jiffies),
-					    nte->function,
-					    (nte->flags & TIMER_DEFERRABLE) ?  "deferrable" : "");
-
-				if (is_in_range((unsigned long)nte->function, module_addr, module_size)) {
-					avm_DebugSignalLog(0, "great error: timer with caller %pS pending (expired in %d ms). "
-								"Can't unload module!\n",
-								nte->function,
-								jiffies_to_msecs(nte->expires - jiffies));
-					timer_pending |= 1;
-				}
-
-			}
-		}
-	}
-
-	raw_spin_unlock_irqrestore(&base->lock, flags);
-	return timer_pending;
-}
-
-static int check_pending_timer_on_module_exit(unsigned long module_addr, unsigned long module_size)
-{
-	struct timer_base *base;
-	int cpu, timer_pending = 0;
-	for_each_online_cpu(cpu) {
-		base = get_timer_cpu_base(0, cpu);
-		timer_pending |= check_pending_timer_on_module_exit_on_base(cpu, base, module_addr,
-									    module_size);
-		if (IS_ENABLED(CONFIG_NO_HZ_COMMON)) {
-			base = get_timer_cpu_base(TIMER_DEFERRABLE, cpu);
-			timer_pending |= check_pending_timer_on_module_exit_on_base(cpu, base, module_addr,
-										    module_size);
-		}
-	}
-	return timer_pending;
-}
-
-static int module_check_notifier(struct notifier_block *nb, unsigned long val, void *data)
-{
-	struct module *mod = data;
-
-	if (val != MODULE_STATE_GOING)
-		return NOTIFY_DONE;
-
-	pr_debug("%s: %u: addr=%p size=%u\n", __func__, __LINE__,
-		    mod->core_layout.base, mod->core_layout.size);
-	return check_pending_timer_on_module_exit((unsigned long)mod->core_layout.base, mod->core_layout.size)
-						    ? NOTIFY_BAD : NOTIFY_DONE;
-}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#if defined(CONFIG_NMI_TIMER_STATISTICS)
-static int nmi_timer_notifier(struct notifier_block *nb, unsigned long action, void *data);
-static struct notifier_block nmi_timer_nb = {
-	.notifier_call = nmi_timer_notifier,
-	.priority	   = INT_MAX,
-};
-
-static void small_timer_statistic(void)
-{
-	struct timer_base *base;
-	struct timer_list *pos, *next_timer;
-	struct hlist_head heads[LVL_DEPTH];
-	unsigned long flags, active_timers, baseclk;
-	unsigned int cpu, wheel_idx;
-	int levels = 0;
-
-	for_each_possible_cpu(cpu) {
-		active_timers = 0;
-		base = per_cpu_ptr(timer_bases, cpu);
-		pos = NULL;
-		next_timer = NULL;
-
-		if (!raw_spin_trylock_irqsave(&base->lock, flags)) {
-			pr_err("%s: can't get lock on cpu%u\n", __func__, cpu);
-			continue;
-		}
-
-		baseclk = base->clk - 1;
-
-		// count the number of active timers
-		for (wheel_idx = 0; wheel_idx < WHEEL_SIZE; wheel_idx++) {
-			hlist_for_each_entry(pos, &base->vectors[wheel_idx], entry) {
-				active_timers++;
-				if (time_before(pos->expires, baseclk)) {
-					// print out overdue timers
-					pr_err("timer level %lu, bucket %lu: %pS at %lu (%d ms) 'overdue'",
-						wheel_idx/LVL_SIZE,
-						wheel_idx%LVL_SIZE,
-						pos->function,
-						pos->expires,
-						jiffies_to_msecs(pos->expires - baseclk));
-				} else {
-					pr_debug("timer level %lu, bucket %lu: %pS at %lu (%d ms)",
-						wheel_idx/LVL_SIZE,
-						wheel_idx%LVL_SIZE,
-						pos->function,
-						pos->expires,
-						jiffies_to_msecs(pos->expires - baseclk));
-				}
-			}
-		}
-
-		// next_timer does not have to be the timer with the smallest expires
-		// value, since the timer implementation does not guarantee exactness.
-
-		// increase the time, until some timer expires
-		while (!levels) {
-			levels = collect_expired_timers(base, heads);
-			base->clk++;
-		}
-		base->clk = baseclk + 1;	// restore previous time
-		next_timer = hlist_entry((heads + levels - 1)->first, struct timer_list, entry);
-
-		pr_err("CPU%u: active_timers: %lu\n"
-			"      last:    %pS at %lu (%d ms)\n"
-			"      running: %pS\n"
-			"      next:    %pS at %lu (%d ms) %s\n",
-			cpu, active_timers,
-			base->last_fn, base->last_expiry, jiffies_to_msecs(baseclk - base->last_expiry),
-			base->running_timer ? base->running_timer->function : NULL,
-			next_timer->function, next_timer->expires, jiffies_to_msecs(next_timer->expires - baseclk),
-			time_before(next_timer->expires, baseclk) ? "'overdue'" : "");
-
-		raw_spin_unlock_irqrestore(&base->lock, flags);
-	}
-}
-
-static int nmi_timer_notifier(struct notifier_block *nb, unsigned long action, void *data)
-{
-	small_timer_statistic();
-	return NOTIFY_DONE;
-}
-#endif/*--- #if defined(CONFIG_NMI_TIMER_STATISTICS) ---*/
-
-static int __init small_timer_statistic_init(void)
-{
-	pr_debug("%s: init\n", __func__);
-
-#if defined(CONFIG_NMI_TIMER_STATISTICS)
-	register_nmi_notifier(&nmi_timer_nb);
-#endif/*--- #if defined(CONFIG_NMI_TIMER_STATISTICS) ---*/
-
-#if defined(CONFIG_AVM_ENHANCED)
-	register_module_notifier(&module_check_nb);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-	return 0;
-}
-late_initcall(small_timer_statistic_init);

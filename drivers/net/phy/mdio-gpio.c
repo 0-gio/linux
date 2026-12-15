@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * GPIO based MDIO bitbang driver.
  * Supports OpenFirmware.
@@ -15,13 +14,16 @@
  *
  * 2005 (c) MontaVista Software, Inc.
  * Vitaly Bordug <vbordug@ru.mvista.com>
+ *
+ * This file is licensed under the terms of the GNU General Public License
+ * version 2. This program is licensed "as is" without any warranty of any
+ * kind, whether express or implied.
  */
 
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
 #include <linux/platform_device.h>
-#include <linux/platform_data/mdio-gpio.h>
 #include <linux/mdio-bitbang.h>
 #include <linux/mdio-gpio.h>
 #include <linux/gpio/consumer.h>
@@ -31,13 +33,6 @@ struct mdio_gpio_info {
 	struct mdiobb_ctrl ctrl;
 	struct gpio_desc *mdc, *mdio, *mdo;
 };
-
-#if IS_ENABLED(CONFIG_MDIO_QCA)
-extern int qca_phy_reset(struct platform_device *pdev);
-extern void qca_mht_preinit(struct mii_bus *mii_bus);
-extern u32 qca_mii_read(struct mii_bus *mii_bus, u32 reg);
-extern void qca_mii_write(struct mii_bus *mii_bus, u32 reg, u32 val);
-#endif
 
 static int mdio_gpio_get_data(struct device *dev,
 			      struct mdio_gpio_info *bitbang)
@@ -117,15 +112,9 @@ static struct mii_bus *mdio_gpio_bus_init(struct device *dev,
 					  struct mdio_gpio_info *bitbang,
 					  int bus_id)
 {
-	struct mdio_gpio_platform_data *pdata = dev_get_platdata(dev);
 	struct mii_bus *new_bus;
 
 	bitbang->ctrl.ops = &mdio_gpio_ops;
-#if IS_ENABLED(CONFIG_MDIO_QCA)
-	bitbang->ctrl.preinit = qca_mht_preinit;
-	bitbang->ctrl.sw_read = qca_mii_read;
-	bitbang->ctrl.sw_write = qca_mii_write;
-#endif
 
 	new_bus = alloc_mdio_bitbang(&bitbang->ctrl);
 	if (!new_bus)
@@ -138,11 +127,6 @@ static struct mii_bus *mdio_gpio_bus_init(struct device *dev,
 		snprintf(new_bus->id, MII_BUS_ID_SIZE, "gpio-%x", bus_id);
 	else
 		strncpy(new_bus->id, "gpio", MII_BUS_ID_SIZE);
-
-	if (pdata) {
-		new_bus->phy_mask = pdata->phy_mask;
-		new_bus->phy_ignore_ta_mask = pdata->phy_ignore_ta_mask;
-	}
 
 	dev_set_drvdata(dev, new_bus);
 
@@ -192,16 +176,6 @@ static int mdio_gpio_probe(struct platform_device *pdev)
 	if (!new_bus)
 		return -ENODEV;
 
-#if IS_ENABLED(CONFIG_MDIO_QCA)
-	ret = qca_phy_reset(pdev);
-	if (ret) {
-		dev_warn(&pdev->dev, "failed to reset PHY by GPIO\n");
-		return ret;
-	}
-
-	bitbang->ctrl.preinit(new_bus);
-#endif
-
 	ret = of_mdiobus_register(new_bus, pdev->dev.of_node);
 	if (ret)
 		mdio_gpio_bus_deinit(&pdev->dev);
@@ -235,5 +209,5 @@ module_platform_driver(mdio_gpio_driver);
 
 MODULE_ALIAS("platform:mdio-gpio");
 MODULE_AUTHOR("Laurent Pinchart, Paulius Zaleckas");
-MODULE_LICENSE("GPL v2");
+MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Generic driver for MDIO bus emulation using GPIO");

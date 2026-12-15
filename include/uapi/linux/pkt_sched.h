@@ -2,7 +2,6 @@
 #ifndef __LINUX_PKT_SCHED_H
 #define __LINUX_PKT_SCHED_H
 
-#include <linux/const.h>
 #include <linux/types.h>
 
 /* Logical priority bands not depending on specific packet scheduler.
@@ -118,374 +117,6 @@ enum {
 };
 
 #define TCA_STAB_MAX (__TCA_STAB_MAX - 1)
-
-enum {
-	TCA_NSS_ACCEL_MODE_NSS_FW,
-	TCA_NSS_ACCEL_MODE_PPE,
-	TCA_NSS_ACCEL_MODE_MAX
-};
-
-/* NSSFIFO section */
-
-enum {
-	TCA_NSSFIFO_UNSPEC,
-	TCA_NSSFIFO_PARMS,
-	__TCA_NSSFIFO_MAX
-};
-
-#define TCA_NSSFIFO_MAX	(__TCA_NSSFIFO_MAX - 1)
-
-struct tc_nssfifo_qopt {
-	__u32	limit;		/* Queue length: bytes for bfifo, packets for pfifo */
-	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPEFIFO section */
-
-enum {
-        TCA_PPEFIFO_UNSPEC,
-        TCA_PPEFIFO_PARMS,
-        __TCA_PPEFIFO_MAX
-};
-
-#define TCA_PPEFIFO_MAX (__TCA_PPEFIFO_MAX - 1)
-
-struct tc_ppefifo_qopt {
-        __u32   limit;		/* Queue length: bytes for bfifo, packets for pfifo */
-        __u8    set_default;	/* Sets qdisc to be the default qdisc for enqueue */
-};
-
-/* NSSWRED section */
-
-enum {
-	TCA_NSSWRED_UNSPEC,
-	TCA_NSSWRED_PARMS,
-	__TCA_NSSWRED_MAX
-};
-
-#define TCA_NSSWRED_MAX (__TCA_NSSWRED_MAX - 1)
-#define NSSWRED_CLASS_MAX 6
-struct tc_red_alg_parameter {
-	__u32	min;	/* qlen_avg < min: pkts are all enqueued */
-	__u32	max;	/* qlen_avg > max: pkts are all dropped */
-	__u32	probability;/* Drop probability at qlen_avg = max */
-	__u32	exp_weight_factor;/* exp_weight_factor for calculate qlen_avg */
-};
-
-struct tc_nsswred_traffic_class {
-	__u32 limit;			/* Queue length */
-	__u32 weight_mode_value;	/* Weight mode value */
-	struct tc_red_alg_parameter rap;/* Parameters for RED alg */
-};
-
-/*
- * Weight modes for WRED
- */
-enum tc_nsswred_weight_modes {
-	TC_NSSWRED_WEIGHT_MODE_DSCP = 0,/* Weight mode is DSCP */
-	TC_NSSWRED_WEIGHT_MODES,	/* Must be last */
-};
-
-struct tc_nsswred_qopt {
-	__u32	limit;			/* Queue length */
-	enum tc_nsswred_weight_modes weight_mode;
-					/* Weight mode */
-	__u32	traffic_classes;	/* How many traffic classes: DPs */
-	__u32	def_traffic_class;	/* Default traffic if no match: def_DP */
-	__u32	traffic_id;		/* The traffic id to be configured: DP */
-	__u32	weight_mode_value;	/* Weight mode value */
-	struct tc_red_alg_parameter rap;/* RED algorithm parameters */
-	struct tc_nsswred_traffic_class tntc[NSSWRED_CLASS_MAX];
-					/* Traffic settings for dumpping */
-	__u8	ecn;			/* Setting ECN bit or dropping */
-	__u8	set_default;		/* Sets qdisc to be the default for enqueue */
-	__u8	accel_mode;		/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPERED section */
-
-enum {
-        TCA_PPERED_UNSPEC,
-        TCA_PPERED_PARMS,
-        __TCA_PPERED_MAX
-};
-
-#define TCA_PPERED_MAX (__TCA_PPERED_MAX - 1)
-
-struct tc_ppered_qopt {
-	__u32	limit;				/* Queue length */
-	struct	tc_red_alg_parameter rap;	/* RED algorithm parameters */
-	__u8	ecn;				/* Setting ECN bit or dropping */
-	__u8	set_default;			/* Sets qdisc to be the default for enqueue */
-};
-
-/* NSSCODEL section */
-
-enum {
-	TCA_NSSCODEL_UNSPEC,
-	TCA_NSSCODEL_PARMS,
-	__TCA_NSSCODEL_MAX
-};
-
-#define TCA_NSSCODEL_MAX	(__TCA_NSSCODEL_MAX - 1)
-
-struct tc_nsscodel_qopt {
-	__u32	target;		/* Acceptable queueing delay */
-	__u32	limit;		/* Max number of packets that can be held in the queue */
-	__u32	interval;	/* Monitoring interval */
-	__u32	flows;		/* Number of flow buckets */
-	__u32	quantum;	/* Weight (in bytes) used for DRR of flow buckets */
-	__u8	ecn;		/* 0 - disable ECN, 1 - enable ECN */
-	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-struct tc_nsscodel_xstats {
-	__u32 peak_queue_delay;	/* Peak delay experienced by a dequeued packet */
-	__u32 peak_drop_delay;	/* Peak delay experienced by a dropped packet */
-};
-
-/* NSSFQ_CODEL section */
-
-struct tc_nssfq_codel_xstats {
-	__u32 new_flow_count;	/* Total number of new flows seen */
-	__u32 new_flows_len;	/* Current number of new flows */
-	__u32 old_flows_len;	/* Current number of old flows */
-	__u32 ecn_mark;		/* Number of packets marked with ECN */
-	__u32 drop_overlimit;	/* Number of packets dropped due to overlimit */
-	__u32 maxpacket;	/* The largest packet seen so far in the queue */
-};
-
-/* NSSTBL section */
-
-enum {
-	TCA_NSSTBL_UNSPEC,
-	TCA_NSSTBL_PARMS,
-	__TCA_NSSTBL_MAX
-};
-
-#define TCA_NSSTBL_MAX	(__TCA_NSSTBL_MAX - 1)
-
-struct tc_nsstbl_qopt {
-	__u32	burst;		/* Maximum burst size */
-	__u32	rate;		/* Limiting rate of TBF */
-	__u32	peakrate;	/* Maximum rate at which TBF is allowed to send */
-	__u32	mtu;		/* Max size of packet, or minumim burst size */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPETBL section */
-
-enum {
-        TCA_PPETBL_UNSPEC,
-        TCA_PPETBL_PARMS,
-        __TCA_PPETBL_MAX
-};
-
-#define TCA_PPETBL_MAX  (__TCA_PPETBL_MAX - 1)
-
-struct tc_ppetbl_qopt {
-       __u32	rate;	/* Limiting rate of TBF */
-       __u32	burst;	/* Maximum burst size */
-       __u32	mtu;	/* Max size of packet, or minumim burst size */
-};
-
-/* NSSPRIO section */
-
-#define TCA_NSSPRIO_MAX_BANDS 256
-
-enum {
-	TCA_NSSPRIO_UNSPEC,
-	TCA_NSSPRIO_PARMS,
-	__TCA_NSSPRIO_MAX
-};
-
-#define TCA_NSSPRIO_MAX	(__TCA_NSSPRIO_MAX - 1)
-
-struct tc_nssprio_qopt {
-	__u32	bands;		/* Number of bands */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPEPRIO section */
-
-#define TCA_PPEPRIO_MAX_BANDS 4
-
-enum {
-        TCA_PPEPRIO_UNSPEC,
-        TCA_PPEPRIO_PARMS,
-        __TCA_PPEPRIO_MAX
-};
-
-#define TCA_PPEPRIO_MAX (__TCA_PPEPRIO_MAX - 1)
-
-struct tc_ppeprio_qopt {
-	int	bands;		/* Number of bands */
-};
-
-/* NSSBF section */
-
-enum {
-	TCA_NSSBF_UNSPEC,
-	TCA_NSSBF_CLASS_PARMS,
-	TCA_NSSBF_QDISC_PARMS,
-	__TCA_NSSBF_MAX
-};
-
-#define TCA_NSSBF_MAX	(__TCA_NSSBF_MAX - 1)
-
-struct tc_nssbf_class_qopt {
-	__u32	burst;		/* Maximum burst size */
-	__u32	rate;		/* Allowed bandwidth for this class */
-	__u32	mtu;		/* MTU of the associated interface */
-	__u32	quantum;	/* Quantum allocation for DRR */
-};
-
-struct tc_nssbf_qopt {
-	__u16	defcls;		/* Default class value */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* NSSWRR section */
-
-enum {
-	TCA_NSSWRR_UNSPEC,
-	TCA_NSSWRR_CLASS_PARMS,
-	TCA_NSSWRR_QDISC_PARMS,
-	__TCA_NSSWRR_MAX
-};
-
-#define TCA_NSSWRR_MAX	(__TCA_NSSWRR_MAX - 1)
-
-struct tc_nsswrr_class_qopt {
-	__u32	quantum;	/* Weight associated to this class */
-};
-
-struct tc_nsswrr_qopt {
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPEWRR section */
-
-enum {
-        TCA_PPEWRR_UNSPEC,
-        TCA_PPEWRR_CLASS_PARMS,
-        TCA_PPEWRR_QDISC_PARMS,
-        __TCA_PPEWRR_MAX
-};
-
-#define TCA_PPEWRR_MAX  (__TCA_PPEWRR_MAX - 1)
-
-struct tc_ppewrr_class_qopt {
-        __u32   quantum;        /* Weight associated to this class */
-};
-
-struct tc_ppewrr_qopt {
-};
-
-/* NSSWFQ section */
-
-enum {
-	TCA_NSSWFQ_UNSPEC,
-	TCA_NSSWFQ_CLASS_PARMS,
-	TCA_NSSWFQ_QDISC_PARMS,
-	__TCA_NSSWFQ_MAX
-};
-
-#define TCA_NSSWFQ_MAX	(__TCA_NSSWFQ_MAX - 1)
-
-struct tc_nsswfq_class_qopt {
-	__u32	quantum;	/* Weight associated to this class */
-};
-
-struct tc_nsswfq_qopt {
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPEWFQ section*/
-
-enum {
-        TCA_PPEWFQ_UNSPEC,
-        TCA_PPEWFQ_CLASS_PARMS,
-        TCA_PPEWFQ_QDISC_PARMS,
-        __TCA_PPEWFQ_MAX
-};
-
-#define TCA_PPEWFQ_MAX  (__TCA_PPEWFQ_MAX - 1)
-
-struct tc_ppewfq_class_qopt {
-        __u32   quantum;        /* Weight associated to this class */
-};
-
-struct tc_ppewfq_qopt {
-};
-
-/* NSSHTB section */
-
-enum {
-	TCA_NSSHTB_UNSPEC,
-	TCA_NSSHTB_CLASS_PARMS,
-	TCA_NSSHTB_QDISC_PARMS,
-	__TCA_NSSHTB_MAX
-};
-
-#define TCA_NSSHTB_MAX	(__TCA_NSSHTB_MAX - 1)
-
-struct tc_nsshtb_class_qopt {
-	__u32	burst;		/* Allowed burst size */
-	__u32	rate;		/* Allowed bandwidth for this class */
-	__u32	cburst;		/* Maximum burst size */
-	__u32	crate;		/* Maximum bandwidth for this class */
-	__u32	quantum;	/* Quantum allocation for DRR */
-	__u32	priority;	/* Priority value associated with this class */
-	__u32	overhead;	/* Overhead in bytes per packet */
-};
-
-struct tc_nsshtb_qopt {
-	__u32	r2q;		/* Rate to quantum ratio */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
-
-/* PPEHTB section */
-
-enum {
-        TCA_PPEHTB_UNSPEC,
-        TCA_PPEHTB_CLASS_PARMS,
-        TCA_PPEHTB_QDISC_PARMS,
-        __TCA_PPEHTB_MAX
-};
-
-#define TCA_PPEHTB_MAX  (__TCA_PPEHTB_MAX - 1)
-
-struct tc_ppehtb_class_qopt {
-	__u32   burst;		/* Allowed burst size */
-	__u32   rate;		/* Allowed bandwidth for this class */
-	__u32   cburst;		/* Maximum burst size */
-	__u32   crate;		/* Maximum bandwidth for this class */
-	__u32   quantum;	/* Quantum allocation for DRR */
-	__u32   priority;	/* Priority value associated with this class */
-	__u32   overhead;	/* Overhead in bytes per packet */
-};
-
-struct tc_ppehtb_qopt {
-	__u32	r2q;		/* Rate to quantum ratio */
-};
-
-/* NSSBLACKHOLE section */
-
-enum {
-	TCA_NSSBLACKHOLE_UNSPEC,
-	TCA_NSSBLACKHOLE_PARMS,
-	__TCA_NSSBLACKHOLE_MAX
-};
-
-#define TCA_NSSBLACKHOLE_MAX	(__TCA_NSSBLACKHOLE_MAX - 1)
-
-struct tc_nssblackhole_qopt {
-	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
-	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
-};
 
 /* FIFO section */
 
@@ -660,37 +291,10 @@ enum {
        TCA_GRED_DPS,
        TCA_GRED_MAX_P,
        TCA_GRED_LIMIT,
-       TCA_GRED_VQ_LIST,	/* nested TCA_GRED_VQ_ENTRY */
        __TCA_GRED_MAX,
 };
 
 #define TCA_GRED_MAX (__TCA_GRED_MAX - 1)
-
-enum {
-	TCA_GRED_VQ_ENTRY_UNSPEC,
-	TCA_GRED_VQ_ENTRY,	/* nested TCA_GRED_VQ_* */
-	__TCA_GRED_VQ_ENTRY_MAX,
-};
-#define TCA_GRED_VQ_ENTRY_MAX (__TCA_GRED_VQ_ENTRY_MAX - 1)
-
-enum {
-	TCA_GRED_VQ_UNSPEC,
-	TCA_GRED_VQ_PAD,
-	TCA_GRED_VQ_DP,			/* u32 */
-	TCA_GRED_VQ_STAT_BYTES,		/* u64 */
-	TCA_GRED_VQ_STAT_PACKETS,	/* u32 */
-	TCA_GRED_VQ_STAT_BACKLOG,	/* u32 */
-	TCA_GRED_VQ_STAT_PROB_DROP,	/* u32 */
-	TCA_GRED_VQ_STAT_PROB_MARK,	/* u32 */
-	TCA_GRED_VQ_STAT_FORCED_DROP,	/* u32 */
-	TCA_GRED_VQ_STAT_FORCED_MARK,	/* u32 */
-	TCA_GRED_VQ_STAT_PDROP,		/* u32 */
-	TCA_GRED_VQ_STAT_OTHER,		/* u32 */
-	TCA_GRED_VQ_FLAGS,		/* u32 */
-	__TCA_GRED_VQ_MAX
-};
-
-#define TCA_GRED_VQ_MAX (__TCA_GRED_VQ_MAX - 1)
 
 struct tc_gred_qopt {
 	__u32		limit;        /* HARD maximal queue length (bytes)    */
@@ -758,7 +362,7 @@ enum {
 	__TCA_LLQ_MAX,
 };
 
-#define TCA_LLQ_MAX (__TCA_LLQ_MAX - 1)
+#define TCA_LLQ_MAX	(__TCA_LLQ_MAX - 1)
 
 struct tc_llq_copt {
 	__u8 priority;
@@ -773,9 +377,9 @@ struct tc_llq_cinfo {
 };
 
 struct tc_llq_qopt {
-	__s32 maxq; /* biggest possible quantum in classes */
-	__s32 minq; /* smallest possible quantum in classes */
-	__u32 defaultclass;
+	__s32			maxq; /* biggest possible quantum in classes */
+	__s32			minq; /* smallest possible quantum in classes */
+	__u32			defaultclass;
 };
 
 /* HTB section */
@@ -819,9 +423,9 @@ enum {
 struct tc_htb_xstats {
 	__u32 lends;
 	__u32 borrows;
-	__u32 giants;	/* unused since 'Make HTB scheduler work with TSO.' */
-	__s32 tokens;
-	__s32 ctokens;
+	__u32 giants;	/* too big packets (rate will not be accurate) */
+	__u32 tokens;
+	__u32 ctokens;
 };
 
 /* HFSC section */
@@ -1203,8 +807,6 @@ struct tc_codel_xstats {
 
 /* FQ_CODEL */
 
-#define FQ_CODEL_QUANTUM_MAX (1 << 20)
-
 enum {
 	TCA_FQ_CODEL_UNSPEC,
 	TCA_FQ_CODEL_TARGET,
@@ -1290,8 +892,6 @@ enum {
 
 	TCA_FQ_LOW_RATE_THRESHOLD, /* per packet delay under this rate */
 
-	TCA_FQ_CE_THRESHOLD,	/* DCTCP-like CE-marking threshold */
-
 	__TCA_FQ_MAX
 };
 
@@ -1310,7 +910,6 @@ struct tc_fq_qd_stats {
 	__u32	inactive_flows;
 	__u32	throttled_flows;
 	__u32	unthrottle_latency_ns;
-	__u64	ce_mark;		/* packets above ce_threshold */
 };
 
 /* Heavy-Hitter Filter */
@@ -1353,7 +952,7 @@ enum {
 #define TCA_PIE_MAX   (__TCA_PIE_MAX - 1)
 
 struct tc_pie_xstats {
-	__u64 prob;             /* current probability */
+	__u32 prob;             /* current probability */
 	__u32 delay;            /* current delay in ms */
 	__u32 avg_dq_rate;      /* current average dq_rate in bits/pie_time */
 	__u32 packets_in;       /* total number of packets enqueued */
@@ -1387,9 +986,8 @@ struct tc_etf_qopt {
 	__s32 delta;
 	__s32 clockid;
 	__u32 flags;
-#define TC_ETF_DEADLINE_MODE_ON	_BITUL(0)
-#define TC_ETF_OFFLOAD_ON	_BITUL(1)
-#define TC_ETF_SKIP_SOCK_CHECK	_BITUL(2)
+#define TC_ETF_DEADLINE_MODE_ON	BIT(0)
+#define TC_ETF_OFFLOAD_ON	BIT(1)
 };
 
 enum {
@@ -1423,7 +1021,6 @@ enum {
 #define TCA_CAKE_HAVE_ACK_CLFY_PARAMS
 	TCA_CAKE_ACK_CLFY_PARAMS,
 	TCA_CAKE_SPLIT_GSO,
-	TCA_CAKE_FWMARK,
 	__TCA_CAKE_MAX
 };
 #define TCA_CAKE_MAX	(__TCA_CAKE_MAX - 1)
@@ -1525,68 +1122,4 @@ struct tc_cake_qopt {
 	unsigned int ack_clfy_pkts;
 	__u8 priomap[3];
 };
-
-/* TAPRIO */
-enum {
-	TC_TAPRIO_CMD_SET_GATES = 0x00,
-	TC_TAPRIO_CMD_SET_AND_HOLD = 0x01,
-	TC_TAPRIO_CMD_SET_AND_RELEASE = 0x02,
-};
-
-enum {
-	TCA_TAPRIO_SCHED_ENTRY_UNSPEC,
-	TCA_TAPRIO_SCHED_ENTRY_INDEX, /* u32 */
-	TCA_TAPRIO_SCHED_ENTRY_CMD, /* u8 */
-	TCA_TAPRIO_SCHED_ENTRY_GATE_MASK, /* u32 */
-	TCA_TAPRIO_SCHED_ENTRY_INTERVAL, /* u32 */
-	__TCA_TAPRIO_SCHED_ENTRY_MAX,
-};
-#define TCA_TAPRIO_SCHED_ENTRY_MAX (__TCA_TAPRIO_SCHED_ENTRY_MAX - 1)
-
-/* The format for schedule entry list is:
- * [TCA_TAPRIO_SCHED_ENTRY_LIST]
- *   [TCA_TAPRIO_SCHED_ENTRY]
- *     [TCA_TAPRIO_SCHED_ENTRY_CMD]
- *     [TCA_TAPRIO_SCHED_ENTRY_GATES]
- *     [TCA_TAPRIO_SCHED_ENTRY_INTERVAL]
- */
-enum {
-	TCA_TAPRIO_SCHED_UNSPEC,
-	TCA_TAPRIO_SCHED_ENTRY,
-	__TCA_TAPRIO_SCHED_MAX,
-};
-
-#define TCA_TAPRIO_SCHED_MAX (__TCA_TAPRIO_SCHED_MAX - 1)
-
-/* The format for the admin sched (dump only):
- * [TCA_TAPRIO_SCHED_ADMIN_SCHED]
- *   [TCA_TAPRIO_ATTR_SCHED_BASE_TIME]
- *   [TCA_TAPRIO_ATTR_SCHED_ENTRY_LIST]
- *     [TCA_TAPRIO_ATTR_SCHED_ENTRY]
- *       [TCA_TAPRIO_ATTR_SCHED_ENTRY_CMD]
- *       [TCA_TAPRIO_ATTR_SCHED_ENTRY_GATES]
- *       [TCA_TAPRIO_ATTR_SCHED_ENTRY_INTERVAL]
- */
-
-#define TCA_TAPRIO_ATTR_FLAG_TXTIME_ASSIST	_BITUL(0)
-#define TCA_TAPRIO_ATTR_FLAG_FULL_OFFLOAD	_BITUL(1)
-
-enum {
-	TCA_TAPRIO_ATTR_UNSPEC,
-	TCA_TAPRIO_ATTR_PRIOMAP, /* struct tc_mqprio_qopt */
-	TCA_TAPRIO_ATTR_SCHED_ENTRY_LIST, /* nested of entry */
-	TCA_TAPRIO_ATTR_SCHED_BASE_TIME, /* s64 */
-	TCA_TAPRIO_ATTR_SCHED_SINGLE_ENTRY, /* single entry */
-	TCA_TAPRIO_ATTR_SCHED_CLOCKID, /* s32 */
-	TCA_TAPRIO_PAD,
-	TCA_TAPRIO_ATTR_ADMIN_SCHED, /* The admin sched, only used in dump */
-	TCA_TAPRIO_ATTR_SCHED_CYCLE_TIME, /* s64 */
-	TCA_TAPRIO_ATTR_SCHED_CYCLE_TIME_EXTENSION, /* s64 */
-	TCA_TAPRIO_ATTR_FLAGS, /* u32 */
-	TCA_TAPRIO_ATTR_TXTIME_DELAY, /* u32 */
-	__TCA_TAPRIO_ATTR_MAX,
-};
-
-#define TCA_TAPRIO_ATTR_MAX (__TCA_TAPRIO_ATTR_MAX - 1)
-
 #endif

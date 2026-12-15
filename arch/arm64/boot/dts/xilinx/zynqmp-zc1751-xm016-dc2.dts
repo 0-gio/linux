@@ -89,7 +89,6 @@
 		ti,rx-internal-delay = <0x8>;
 		ti,tx-internal-delay = <0xa>;
 		ti,fifo-depth = <0x1>;
-		ti,dp83867-rxctrl-strap-quirk;
 	};
 };
 
@@ -131,7 +130,7 @@
 		reg = <0>;
 
 		partition@0 {
-			label = "spi0-data";
+			label = "data";
 			reg = <0x0 0x100000>;
 		};
 	};
@@ -149,7 +148,7 @@
 		reg = <0>;
 
 		partition@0 {
-			label = "spi1-data";
+			label = "data";
 			reg = <0x0 0x84000>;
 		};
 	};

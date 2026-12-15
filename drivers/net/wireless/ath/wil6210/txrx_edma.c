@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2018 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -26,14 +26,9 @@
 #include "txrx.h"
 #include "trace.h"
 
-/* Max number of entries (packets to complete) to update the hwtail of tx
- * status ring. Should be power of 2
- */
-#define WIL_EDMA_TX_SRING_UPDATE_HW_TAIL 128
 #define WIL_EDMA_MAX_DATA_OFFSET (2)
 /* RX buffer size must be aligned to 4 bytes */
 #define WIL_EDMA_RX_BUF_LEN_DEFAULT (2048)
-#define MAX_INVALID_BUFF_ID_RETRY (3)
 
 static void wil_tx_desc_unmap_edma(struct device *dev,
 				   union wil_tx_desc *desc,
@@ -104,7 +99,7 @@ static int wil_sring_alloc(struct wil6210_priv *wil,
 	/* Status messages are allocated and initialized to 0. This is necessary
 	 * since DR bit should be initialized to 0.
 	 */
-	sring->va = dma_alloc_coherent(dev, sz, &sring->pa, GFP_KERNEL);
+	sring->va = dma_zalloc_coherent(dev, sz, &sring->pa, GFP_KERNEL);
 	if (!sring->va)
 		return -ENOMEM;
 
@@ -165,7 +160,7 @@ static int wil_ring_alloc_skb_edma(struct wil6210_priv *wil,
 				   struct wil_ring *ring, u32 i)
 {
 	struct device *dev = wil_to_dev(wil);
-	unsigned int sz = wil->rx_buf_len;
+	unsigned int sz = ALIGN(wil->rx_buf_len, 4);
 	dma_addr_t pa;
 	u16 buff_id;
 	struct list_head *active = &wil->rx_buff_mgmt.active;
@@ -221,17 +216,10 @@ static int wil_ring_alloc_skb_edma(struct wil6210_priv *wil,
 }
 
 static inline
-void wil_get_next_rx_status_msg(struct wil_status_ring *sring, u8 *dr_bit,
-				void *msg)
+void wil_get_next_rx_status_msg(struct wil_status_ring *sring, void *msg)
 {
-	struct wil_rx_status_compressed *_msg;
-
-	_msg = (struct wil_rx_status_compressed *)
-		(sring->va + (sring->elem_size * sring->swhead));
-	*dr_bit = WIL_GET_BITS(_msg->d0, 31, 31);
-	/* make sure dr_bit is read before the rest of status msg */
-	rmb();
-	memcpy(msg, (void *)_msg, sring->elem_size);
+	memcpy(msg, (void *)(sring->va + (sring->elem_size * sring->swhead)),
+	       sring->elem_size);
 }
 
 static inline void wil_sring_advance_swhead(struct wil_status_ring *sring)
@@ -327,8 +315,7 @@ static int wil_init_rx_buff_arr(struct wil6210_priv *wil,
 	struct list_head *free = &wil->rx_buff_mgmt.free;
 	int i;
 
-	wil->rx_buff_mgmt.buff_arr = kcalloc(size + 1,
-					     sizeof(struct wil_rx_buff),
+	wil->rx_buff_mgmt.buff_arr = kcalloc(size, sizeof(struct wil_rx_buff),
 					     GFP_KERNEL);
 	if (!wil->rx_buff_mgmt.buff_arr)
 		return -ENOMEM;
@@ -337,16 +324,14 @@ static int wil_init_rx_buff_arr(struct wil6210_priv *wil,
 	INIT_LIST_HEAD(active);
 	INIT_LIST_HEAD(free);
 
-	/* Linkify the list.
-	 * buffer id 0 should not be used (marks invalid id).
-	 */
+	/* Linkify the list */
 	buff_arr = wil->rx_buff_mgmt.buff_arr;
-	for (i = 1; i <= size; i++) {
+	for (i = 0; i < size; i++) {
 		list_add(&buff_arr[i].list, free);
 		buff_arr[i].id = i;
 	}
 
-	wil->rx_buff_mgmt.size = size + 1;
+	wil->rx_buff_mgmt.size = size;
 
 	return 0;
 }
@@ -359,8 +344,8 @@ static int wil_init_rx_sring(struct wil6210_priv *wil,
 	struct wil_status_ring *sring = &wil->srings[ring_id];
 	int rc;
 
-	wil_dbg_misc(wil, "init RX sring: size=%u, ring_id=%u\n",
-		     status_ring_size, ring_id);
+	wil_dbg_misc(wil, "init RX sring: size=%u, ring_id=%u\n", sring->size,
+		     ring_id);
 
 	memset(&sring->rx_data, 0, sizeof(sring->rx_data));
 
@@ -399,15 +384,15 @@ static int wil_ring_alloc_desc_ring(struct wil6210_priv *wil,
 	if (!ring->ctx)
 		goto err;
 
-	ring->va = dma_alloc_coherent(dev, sz, &ring->pa, GFP_KERNEL);
+	ring->va = dma_zalloc_coherent(dev, sz, &ring->pa, GFP_KERNEL);
 	if (!ring->va)
 		goto err_free_ctx;
 
 	if (ring->is_rx) {
 		sz = sizeof(*ring->edma_rx_swtail.va);
 		ring->edma_rx_swtail.va =
-			dma_alloc_coherent(dev, sz, &ring->edma_rx_swtail.pa,
-					   GFP_KERNEL);
+			dma_zalloc_coherent(dev, sz, &ring->edma_rx_swtail.pa,
+					    GFP_KERNEL);
 		if (!ring->edma_rx_swtail.va)
 			goto err_free_va;
 	}
@@ -446,9 +431,6 @@ static void wil_ring_free_edma(struct wil6210_priv *wil, struct wil_ring *ring)
 			     &ring->pa, ring->ctx);
 
 		wil_move_all_rx_buff_to_free_list(wil, ring);
-		dma_free_coherent(dev, sizeof(*ring->edma_rx_swtail.va),
-				  ring->edma_rx_swtail.va,
-				  ring->edma_rx_swtail.pa);
 		goto out;
 	}
 
@@ -594,7 +576,8 @@ static bool wil_is_rx_idle_edma(struct wil6210_priv *wil)
 		if (!sring->va)
 			continue;
 
-		wil_get_next_rx_status_msg(sring, &dr_bit, msg);
+		wil_get_next_rx_status_msg(sring, msg);
+		dr_bit = wil_rx_status_get_desc_rdy_bit(msg);
 
 		/* Check if there are unhandled RX status messages */
 		if (dr_bit == sring->desc_rdy_pol)
@@ -606,7 +589,6 @@ static bool wil_is_rx_idle_edma(struct wil6210_priv *wil)
 
 static void wil_rx_buf_len_init_edma(struct wil6210_priv *wil)
 {
-	/* RX buffer size must be aligned to 4 bytes */
 	wil->rx_buf_len = rx_large_buf ?
 		WIL_MAX_ETH_MTU : WIL_EDMA_RX_BUF_LEN_DEFAULT;
 }
@@ -620,6 +602,7 @@ static int wil_rx_init_edma(struct wil6210_priv *wil, uint desc_ring_order)
 		sizeof(struct wil_rx_status_compressed) :
 		sizeof(struct wil_rx_status_extended);
 	int i;
+	u16 max_rx_pl_per_desc;
 
 	/* In SW reorder one must use extended status messages */
 	if (wil->use_compressed_rx_status && !wil->use_rx_hw_reordering) {
@@ -645,6 +628,8 @@ static int wil_rx_init_edma(struct wil6210_priv *wil, uint desc_ring_order)
 
 	wil_rx_buf_len_init_edma(wil);
 
+	max_rx_pl_per_desc = ALIGN(wil->rx_buf_len, 4);
+
 	/* Use debugfs dbg_num_rx_srings if set, reserve one sring for TX */
 	if (wil->num_rx_status_rings > WIL6210_MAX_STATUS_RINGS - 1)
 		wil->num_rx_status_rings = WIL6210_MAX_STATUS_RINGS - 1;
@@ -652,7 +637,7 @@ static int wil_rx_init_edma(struct wil6210_priv *wil, uint desc_ring_order)
 	wil_dbg_misc(wil, "rx_init: allocate %d status rings\n",
 		     wil->num_rx_status_rings);
 
-	rc = wil_wmi_cfg_def_rx_offload(wil, wil->rx_buf_len);
+	rc = wil_wmi_cfg_def_rx_offload(wil, max_rx_pl_per_desc);
 	if (rc)
 		return rc;
 
@@ -747,119 +732,11 @@ static int wil_ring_init_tx_edma(struct wil6210_vif *vif, int ring_id,
 	txdata->enabled = 0;
 	spin_unlock_bh(&txdata->lock);
 	wil_ring_free_edma(wil, ring);
-	wil->ring2cid_tid[ring_id][0] = wil->max_assoc_sta;
+	wil->ring2cid_tid[ring_id][0] = WIL6210_MAX_CID;
 	wil->ring2cid_tid[ring_id][1] = 0;
 
  out:
 	return rc;
-}
-
-static int wil_tx_ring_modify_edma(struct wil6210_vif *vif, int ring_id,
-				   int cid, int tid)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-
-	wil_err(wil, "ring modify is not supported for EDMA\n");
-
-	return -EOPNOTSUPP;
-}
-
-static int wil_check_amsdu(struct wil6210_priv *wil, void *msg, int cid,
-			   struct wil_ring_rx_data *rxdata,
-			   struct sk_buff *skb)
-{
-	u8 *sa, *da;
-	int mid, tid;
-	u16 seq;
-	struct wil6210_vif *vif;
-	struct net_device *ndev;
-	struct wil_sta_info *sta;
-
-	/* drop all WDS packets - not supported */
-	if (wil_rx_status_get_ds_type(wil, msg) == WIL_RX_EDMA_DS_TYPE_WDS) {
-		wil_dbg_txrx(wil, "WDS is not supported");
-		return -EAGAIN;
-	}
-
-	/* check amsdu packets */
-	sta = &wil->sta[cid];
-	if (!wil_rx_status_is_basic_amsdu(msg)) {
-		if (sta->amsdu_drop_sn != -1)
-			wil_sta_info_amsdu_init(sta);
-		return 0;
-	}
-
-	mid = wil_rx_status_get_mid(msg);
-	tid = wil_rx_status_get_tid(msg);
-	seq = le16_to_cpu(wil_rx_status_get_seq(wil, msg));
-	vif = wil->vifs[mid];
-
-	if (unlikely(!vif)) {
-		wil_dbg_txrx(wil, "amsdu with invalid mid %d", mid);
-		return -EAGAIN;
-	}
-
-	if (unlikely(sta->amsdu_drop)) {
-		if (sta->amsdu_drop_sn == seq && sta->amsdu_drop_tid == tid) {
-			wil_dbg_txrx(wil, "Drop AMSDU sub frame, sn=%d\n",
-				     seq);
-			return -EAGAIN;
-		}
-
-		/* previous AMSDU finished - clear drop amsdu flag */
-		sta->amsdu_drop = 0;
-	}
-
-	da = wil_skb_get_da(skb);
-	/* for all sub frame of the AMSDU, check that the SA or DA are valid
-	 * compared with client/AP mac addresses
-	 */
-	switch (vif->wdev.iftype) {
-	case NL80211_IFTYPE_STATION:
-	case NL80211_IFTYPE_P2P_CLIENT:
-		/* check if the MSDU (a sub-frame of AMSDU) is multicast */
-		if (is_multicast_ether_addr(da))
-			return 0;
-
-		/* check if the current AMSDU (MPDU) frame is a multicast.
-		 * If so we have unicast sub frame as part of a multicast
-		 * AMSDU. Current frame and all sub frames should be dropped.
-		 */
-		if (wil_rx_status_get_mcast(msg)) {
-			wil_dbg_txrx(wil,
-				     "Found unicast sub frame in a multicast mpdu. Drop it\n");
-			goto out;
-		}
-
-		/* On client side, DA should be the client mac address */
-		ndev = vif_to_ndev(vif);
-		if (ether_addr_equal(ndev->dev_addr, da))
-			return 0;
-		break;
-
-	case NL80211_IFTYPE_P2P_GO:
-	case NL80211_IFTYPE_AP:
-		sa = wil_skb_get_sa(skb);
-		/* On AP side, the packet SA should be the client mac address.
-		 * check also the DA is not rfc 1042 header
-		 */
-		if (ether_addr_equal(sta->addr, sa) &&
-		    !ether_addr_equal(rfc1042_header, da))
-			return 0;
-		break;
-	default:
-		return 0;
-	}
-
-out:
-	sta->amsdu_drop_sn = seq;
-	sta->amsdu_drop_tid = tid;
-	sta->amsdu_drop = 1;
-	wil_dbg_txrx(wil,
-		     "Drop AMSDU frame, sn=%d tid=%d. Drop this and all next sub frames\n",
-		     seq, tid);
-
-	return -EAGAIN;
 }
 
 /* This function is used only for RX SW reorder */
@@ -922,8 +799,17 @@ static int wil_rx_error_check_edma(struct wil6210_priv *wil,
 				   struct sk_buff *skb,
 				   struct wil_net_stats *stats)
 {
+	int error;
 	int l2_rx_status;
+	int l3_rx_status;
+	int l4_rx_status;
 	void *msg = wil_skb_rxstatus(skb);
+
+	error = wil_rx_status_get_error(msg);
+	if (!error) {
+		skb->ip_summed = CHECKSUM_UNNECESSARY;
+		return 0;
+	}
 
 	l2_rx_status = wil_rx_status_get_l2_rx_status(msg);
 	if (l2_rx_status != 0) {
@@ -953,7 +839,17 @@ static int wil_rx_error_check_edma(struct wil6210_priv *wil,
 		return -EFAULT;
 	}
 
-	skb->ip_summed = wil_rx_status_get_checksum(msg, stats);
+	l3_rx_status = wil_rx_status_get_l3_rx_status(msg);
+	l4_rx_status = wil_rx_status_get_l4_rx_status(msg);
+	if (!l3_rx_status && !l4_rx_status)
+		skb->ip_summed = CHECKSUM_UNNECESSARY;
+	/* If HW reports bad checksum, let IP stack re-check it
+	 * For example, HW don't understand Microsoft IP stack that
+	 * mis-calculates TCP checksum - if it should be 0x0,
+	 * it writes 0xffff in violation of RFC 1624
+	 */
+	else
+		stats->rx_csum_err++;
 
 	return 0;
 }
@@ -968,7 +864,7 @@ static struct sk_buff *wil_sring_reap_rx_edma(struct wil6210_priv *wil,
 	struct sk_buff *skb;
 	dma_addr_t pa;
 	struct wil_ring_rx_data *rxdata = &sring->rx_data;
-	unsigned int sz = wil->rx_buf_len;
+	unsigned int sz = ALIGN(wil->rx_buf_len, 4);
 	struct wil_net_stats *stats = NULL;
 	u16 dmalen;
 	int cid;
@@ -978,12 +874,12 @@ static struct sk_buff *wil_sring_reap_rx_edma(struct wil6210_priv *wil,
 	u8 data_offset;
 	struct wil_rx_status_extended *s;
 	u16 sring_idx = sring - wil->srings;
-	int invalid_buff_id_retry;
 
 	BUILD_BUG_ON(sizeof(struct wil_rx_status_extended) > sizeof(skb->cb));
 
 again:
-	wil_get_next_rx_status_msg(sring, &dr_bit, msg);
+	wil_get_next_rx_status_msg(sring, msg);
+	dr_bit = wil_rx_status_get_desc_rdy_bit(msg);
 
 	/* Completed handling all the ready status messages */
 	if (dr_bit != sring->desc_rdy_pol)
@@ -991,49 +887,25 @@ again:
 
 	/* Extract the buffer ID from the status message */
 	buff_id = le16_to_cpu(wil_rx_status_get_buff_id(msg));
-
-	invalid_buff_id_retry = 0;
-	while (!buff_id) {
-		struct wil_rx_status_extended *s;
-
-		wil_dbg_txrx(wil,
-			     "buff_id is not updated yet by HW, (swhead 0x%x)\n",
-			     sring->swhead);
-		if (++invalid_buff_id_retry > MAX_INVALID_BUFF_ID_RETRY)
-			break;
-
-		/* Read the status message again */
-		s = (struct wil_rx_status_extended *)
-			(sring->va + (sring->elem_size * sring->swhead));
-		*(struct wil_rx_status_extended *)msg = *s;
-		buff_id = le16_to_cpu(wil_rx_status_get_buff_id(msg));
-	}
-
-	if (unlikely(!wil_val_in_range(buff_id, 1, wil->rx_buff_mgmt.size))) {
+	if (unlikely(!wil_val_in_range(buff_id, 0, wil->rx_buff_mgmt.size))) {
 		wil_err(wil, "Corrupt buff_id=%d, sring->swhead=%d\n",
 			buff_id, sring->swhead);
-		wil_rx_status_reset_buff_id(sring);
 		wil_sring_advance_swhead(sring);
-		sring->invalid_buff_id_cnt++;
 		goto again;
 	}
+
+	wil_sring_advance_swhead(sring);
 
 	/* Extract the SKB from the rx_buff management array */
 	skb = wil->rx_buff_mgmt.buff_arr[buff_id].skb;
 	wil->rx_buff_mgmt.buff_arr[buff_id].skb = NULL;
 	if (!skb) {
 		wil_err(wil, "No Rx skb at buff_id %d\n", buff_id);
-		wil_rx_status_reset_buff_id(sring);
 		/* Move the buffer from the active list to the free list */
-		list_move_tail(&wil->rx_buff_mgmt.buff_arr[buff_id].list,
-			       &wil->rx_buff_mgmt.free);
-		wil_sring_advance_swhead(sring);
-		sring->invalid_buff_id_cnt++;
+		list_move(&wil->rx_buff_mgmt.buff_arr[buff_id].list,
+			  &wil->rx_buff_mgmt.free);
 		goto again;
 	}
-
-	wil_rx_status_reset_buff_id(sring);
-	wil_sring_advance_swhead(sring);
 
 	memcpy(&pa, skb->cb, sizeof(pa));
 	dma_unmap_single(dev, pa, sz, DMA_FROM_DEVICE);
@@ -1049,13 +921,13 @@ again:
 			  sizeof(struct wil_rx_status_extended), false);
 
 	/* Move the buffer from the active list to the free list */
-	list_move_tail(&wil->rx_buff_mgmt.buff_arr[buff_id].list,
-		       &wil->rx_buff_mgmt.free);
+	list_move(&wil->rx_buff_mgmt.buff_arr[buff_id].list,
+		  &wil->rx_buff_mgmt.free);
 
 	eop = wil_rx_status_get_eop(msg);
 
 	cid = wil_rx_status_get_cid(msg);
-	if (unlikely(!wil_val_in_range(cid, 0, wil->max_assoc_sta))) {
+	if (unlikely(!wil_val_in_range(cid, 0, WIL6210_MAX_CID))) {
 		wil_err(wil, "Corrupt cid=%d, sring->swhead=%d\n",
 			cid, sring->swhead);
 		rxdata->skipping = true;
@@ -1063,8 +935,8 @@ again:
 	}
 	stats = &wil->sta[cid].stats;
 
-	if (unlikely(dmalen < ETH_HLEN)) {
-		wil_dbg_txrx(wil, "Short frame, len = %d\n", dmalen);
+	if (unlikely(skb->len < ETH_HLEN)) {
+		wil_dbg_txrx(wil, "Short frame, len = %d\n", skb->len);
 		stats->rx_short_frame++;
 		rxdata->skipping = true;
 		goto skipping;
@@ -1127,8 +999,6 @@ skipping:
 		stats->last_mcs_rx = wil_rx_status_get_mcs(msg);
 		if (stats->last_mcs_rx < ARRAY_SIZE(stats->rx_per_mcs))
 			stats->rx_per_mcs[stats->last_mcs_rx]++;
-
-		stats->last_cb_mode_rx  = wil_rx_status_get_cb_mode(msg);
 	}
 
 	if (!wil->use_rx_hw_reordering && !wil->use_compressed_rx_status &&
@@ -1152,12 +1022,6 @@ skipping:
 
 	wil_hex_dump_txrx("Rx ", DUMP_PREFIX_OFFSET, 16, 1,
 			  skb->data, skb_headlen(skb), false);
-
-	if (!wil->use_compressed_rx_status &&
-	    wil_check_amsdu(wil, msg, cid, rxdata, skb)) {
-		kfree_skb(skb);
-		goto again;
-	}
 
 	/* Has to be done after dma_unmap_single as skb->cb is also
 	 * used for holding the pa
@@ -1245,15 +1109,12 @@ static int wil_tx_desc_map_edma(union wil_tx_desc *desc,
 }
 
 static inline void
-wil_get_next_tx_status_msg(struct wil_status_ring *sring, u8 *dr_bit,
+wil_get_next_tx_status_msg(struct wil_status_ring *sring,
 			   struct wil_ring_tx_status *msg)
 {
 	struct wil_ring_tx_status *_msg = (struct wil_ring_tx_status *)
 		(sring->va + (sring->elem_size * sring->swhead));
 
-	*dr_bit = _msg->desc_ready >> TX_STATUS_DESC_READY_POS;
-	/* make sure dr_bit is read before the rest of status msg */
-	rmb();
 	*msg = *_msg;
 }
 
@@ -1271,10 +1132,10 @@ int wil_tx_sring_handler(struct wil6210_priv *wil,
 	/* Total number of completed descriptors in all descriptor rings */
 	int desc_cnt = 0;
 	int cid;
-	struct wil_net_stats *stats;
+	struct wil_net_stats *stats = NULL;
 	struct wil_tx_enhanced_desc *_d;
 	unsigned int ring_id;
-	unsigned int num_descs, num_statuses = 0;
+	unsigned int num_descs;
 	int i;
 	u8 dr_bit; /* Descriptor Ready bit */
 	struct wil_ring_tx_status msg;
@@ -1282,7 +1143,8 @@ int wil_tx_sring_handler(struct wil6210_priv *wil,
 	int used_before_complete;
 	int used_new;
 
-	wil_get_next_tx_status_msg(sring, &dr_bit, &msg);
+	wil_get_next_tx_status_msg(sring, &msg);
+	dr_bit = msg.desc_ready >> TX_STATUS_DESC_READY_POS;
 
 	/* Process completion messages while DR bit has the expected polarity */
 	while (dr_bit == sring->desc_rdy_pol) {
@@ -1320,8 +1182,8 @@ int wil_tx_sring_handler(struct wil6210_priv *wil,
 		ndev = vif_to_ndev(vif);
 
 		cid = wil->ring2cid_tid[ring_id][0];
-		stats = (cid < wil->max_assoc_sta) ? &wil->sta[cid].stats :
-						     NULL;
+		if (cid < WIL6210_MAX_CID)
+			stats = &wil->sta[cid].stats;
 
 		wil_dbg_txrx(wil,
 			     "tx_status: completed desc_ring (%d), num_descs (%d)\n",
@@ -1369,10 +1231,6 @@ int wil_tx_sring_handler(struct wil6210_priv *wil,
 					if (stats)
 						stats->tx_errors++;
 				}
-
-				if (skb->protocol == cpu_to_be16(ETH_P_PAE))
-					wil_tx_complete_handle_eapol(vif, skb);
-
 				wil_consume_skb(skb, msg.status == 0);
 			}
 			memset(ctx, 0, sizeof(*ctx));
@@ -1398,23 +1256,18 @@ int wil_tx_sring_handler(struct wil6210_priv *wil,
 		}
 
 again:
-		num_statuses++;
-		if (num_statuses % WIL_EDMA_TX_SRING_UPDATE_HW_TAIL == 0)
-			/* update HW tail to allow HW to push new statuses */
-			wil_w(wil, sring->hwtail, sring->swhead);
-
 		wil_sring_advance_swhead(sring);
 
-		wil_get_next_tx_status_msg(sring, &dr_bit, &msg);
+		wil_get_next_tx_status_msg(sring, &msg);
+		dr_bit = msg.desc_ready >> TX_STATUS_DESC_READY_POS;
 	}
 
 	/* shall we wake net queues? */
 	if (desc_cnt)
 		wil_update_net_queues(wil, vif, NULL, false);
 
-	if (num_statuses % WIL_EDMA_TX_SRING_UPDATE_HW_TAIL != 0)
-		/* Update the HW tail ptr (RD ptr) */
-		wil_w(wil, sring->hwtail, (sring->swhead - 1) % sring->size);
+	/* Update the HW tail ptr (RD ptr) */
+	wil_w(wil, sring->hwtail, (sring->swhead - 1) % sring->size);
 
 	return desc_cnt;
 }
@@ -1588,7 +1441,7 @@ static int __wil_tx_ring_tso_edma(struct wil6210_priv *wil,
 	/* Rest of the descriptors are from the SKB fragments */
 	for (f = 0; f < nr_frags; f++) {
 		skb_frag_t *frag = &skb_shinfo(skb)->frags[f];
-		int len = skb_frag_size(frag);
+		int len = frag->size;
 
 		wil_dbg_txrx(wil, "TSO: frag[%d]: len %u, descs_used %d\n", f,
 			     len, descs_used);
@@ -1740,7 +1593,6 @@ void wil_init_txrx_ops_edma(struct wil6210_priv *wil)
 	wil->txrx_ops.tx_desc_map = wil_tx_desc_map_edma;
 	wil->txrx_ops.tx_desc_unmap = wil_tx_desc_unmap_edma;
 	wil->txrx_ops.tx_ring_tso = __wil_tx_ring_tso_edma;
-	wil->txrx_ops.tx_ring_modify = wil_tx_ring_modify_edma;
 	/* RX ops */
 	wil->txrx_ops.rx_init = wil_rx_init_edma;
 	wil->txrx_ops.wmi_addba_rx_resp = wmi_addba_rx_resp_edma;

@@ -28,7 +28,6 @@
 #include <linux/mutex.h>
 #include <linux/random.h>
 #include <linux/pm_qos.h>
-#include <linux/kobject.h>
 
 #include <linux/uaccess.h>
 #include <asm/byteorder.h>
@@ -36,17 +35,56 @@
 #include "hub.h"
 #include "otg_whitelist.h"
 
+#ifdef CONFIG_AVM_POWERMETER
+#include <avm/power/power.h>
+#include <linux/avm_hw_config.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 #define USB_VENDOR_GENESYS_LOGIC		0x05e3
 #define USB_VENDOR_SMSC				0x0424
 #define USB_PRODUCT_USB5534B			0x5534
-#define USB_VENDOR_CYPRESS			0x04b4
-#define USB_PRODUCT_CY7C65632			0x6570
 #define HUB_QUIRK_CHECK_PORT_AUTOSUSPEND	0x01
 #define HUB_QUIRK_DISABLE_AUTOSUSPEND		0x02
 
 #define USB_TP_TRANSMISSION_DELAY	40	/* ns */
 #define USB_TP_TRANSMISSION_DELAY_MAX	65535	/* ns */
-#define USB_PING_RESPONSE_TIME		400	/* ns */
+
+/* 20160801 AVM/VGJ USB KPI */
+#if defined(CONFIG_AVM_KERNEL)
+
+#define AVM_RECONNECT_ERROR_MS_THRESHOLD 2500
+
+static unsigned long disconnect_time[2];
+static unsigned int disconnect_device_id[2];
+
+static int reconnect_count;
+module_param(reconnect_count, int, 0644);
+MODULE_PARM_DESC(reconnect_count, "Count of reconnects");
+
+static int enum_error_count;
+module_param(enum_error_count, int, 0644);
+MODULE_PARM_DESC(enum_error_count, "Count of enumeration errors");
+
+// Overcurrent detection not yet supported in Broadcom Hardware
+static int overcurrent_error_count = -1;
+module_param(overcurrent_error_count, int, 0644);
+MODULE_PARM_DESC(overcurrent_error_count, "Count of overcurrent errors");
+
+#if defined(CONFIG_AVM_USB_SUSPEND)
+static int suspend_count;
+module_param(suspend_count, int, 0644);
+MODULE_PARM_DESC(suspend_count, "Count of suspends");
+
+static int reset_resume_count;
+module_param(reset_resume_count, int, 0644);
+MODULE_PARM_DESC(reset_resume_count, "Count of resets during resume");
+
+static int resume_error_count;
+module_param(resume_error_count, int, 0644);
+MODULE_PARM_DESC(resume_error_count, "Count of failed resumes");
+#endif
+
+#endif
 
 /* Protect struct usb_device->state and ->children members
  * Note: Both are also protected by ->dev.sem, except that ->state can
@@ -110,42 +148,6 @@ EXPORT_SYMBOL_GPL(ehci_cf_port_reset_rwsem);
 #define HUB_DEBOUNCE_TIMEOUT	2000
 #define HUB_DEBOUNCE_STEP	  25
 #define HUB_DEBOUNCE_STABLE	 100
-
-#if defined(CONFIG_AVM_ENHANCED)
-/* 20171027 AVM/VGJ USB KPI */
-
-#define AVM_RECONNECT_ERROR_MS_THRESHOLD 2500
-
-unsigned long disconnect_time[2];
-unsigned int disconnect_device_id[2];
-
-int reconnect_count;
-module_param(reconnect_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(reconnect_count, "Count of reconnects");
-
-int enum_error_count;
-module_param(enum_error_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(enum_error_count, "Count of enumeration errors");
-
-int overcurrent_error_count;
-module_param(overcurrent_error_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(overcurrent_error_count, "Count of overcurrent errors");
-
-#if defined(CONFIG_AVM_USB_PM)
-int suspend_count;
-module_param(suspend_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(suspend_count, "Count of suspends");
-
-int reset_resume_count;
-module_param(reset_resume_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(reset_resume_count, "Count of resets during resume");
-
-int resume_error_count;
-module_param(resume_error_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(resume_error_count, "Count of failed resumes");
-#endif
-
-#endif
 
 static void hub_release(struct kref *kref);
 static int usb_reset_and_verify_device(struct usb_device *udev);
@@ -217,9 +219,8 @@ int usb_device_supports_lpm(struct usb_device *udev)
 }
 
 /*
- * Set the Maximum Exit Latency (MEL) for the host to wakup up the path from
- * U1/U2, send a PING to the device and receive a PING_RESPONSE.
- * See USB 3.1 section C.1.5.2
+ * Set the Maximum Exit Latency (MEL) for the host to initiate a transition from
+ * either U1 or U2.
  */
 static void usb_set_lpm_mel(struct usb_device *udev,
 		struct usb3_lpm_parameters *udev_lpm_params,
@@ -229,37 +230,35 @@ static void usb_set_lpm_mel(struct usb_device *udev,
 		unsigned int hub_exit_latency)
 {
 	unsigned int total_mel;
+	unsigned int device_mel;
+	unsigned int hub_mel;
 
 	/*
-	 * tMEL1. time to transition path from host to device into U0.
-	 * MEL for parent already contains the delay up to parent, so only add
-	 * the exit latency for the last link (pick the slower exit latency),
-	 * and the hub header decode latency. See USB 3.1 section C 2.2.1
-	 * Store MEL in nanoseconds
+	 * Calculate the time it takes to transition all links from the roothub
+	 * to the parent hub into U0.  The parent hub must then decode the
+	 * packet (hub header decode latency) to figure out which port it was
+	 * bound for.
+	 *
+	 * The Hub Header decode latency is expressed in 0.1us intervals (0x1
+	 * means 0.1us).  Multiply that by 100 to get nanoseconds.
 	 */
 	total_mel = hub_lpm_params->mel +
-		max(udev_exit_latency, hub_exit_latency) * 1000 +
-		hub->descriptor->u.ss.bHubHdrDecLat * 100;
+		(hub->descriptor->u.ss.bHubHdrDecLat * 100);
 
 	/*
-	 * tMEL2. Time to submit PING packet. Sum of tTPTransmissionDelay for
-	 * each link + wHubDelay for each hub. Add only for last link.
-	 * tMEL4, the time for PING_RESPONSE to traverse upstream is similar.
-	 * Multiply by 2 to include it as well.
+	 * How long will it take to transition the downstream hub's port into
+	 * U0?  The greater of either the hub exit latency or the device exit
+	 * latency.
+	 *
+	 * The BOS U1/U2 exit latencies are expressed in 1us intervals.
+	 * Multiply that by 1000 to get nanoseconds.
 	 */
-	total_mel += (__le16_to_cpu(hub->descriptor->u.ss.wHubDelay) +
-		      USB_TP_TRANSMISSION_DELAY) * 2;
-
-	/*
-	 * tMEL3, tPingResponse. Time taken by device to generate PING_RESPONSE
-	 * after receiving PING. Also add 2100ns as stated in USB 3.1 C 1.5.2.4
-	 * to cover the delay if the PING_RESPONSE is queued behind a Max Packet
-	 * Size DP.
-	 * Note these delays should be added only once for the entire path, so
-	 * add them to the MEL of the device connected to the roothub.
-	 */
-	if (!hub->hdev->parent)
-		total_mel += USB_PING_RESPONSE_TIME + 2100;
+	device_mel = udev_exit_latency * 1000;
+	hub_mel = hub_exit_latency * 1000;
+	if (device_mel > hub_mel)
+		total_mel += device_mel;
+	else
+		total_mel += hub_mel;
 
 	udev_lpm_params->mel = total_mel;
 }
@@ -654,36 +653,6 @@ static int hub_port_status(struct usb_hub *hub, int port1,
 				   status, change, NULL);
 }
 
-static void hub_resubmit_irq_urb(struct usb_hub *hub)
-{
-	unsigned long flags;
-	int status;
-
-	spin_lock_irqsave(&hub->irq_urb_lock, flags);
-
-	if (hub->quiescing) {
-		spin_unlock_irqrestore(&hub->irq_urb_lock, flags);
-		return;
-	}
-
-	status = usb_submit_urb(hub->urb, GFP_ATOMIC);
-	if (status && status != -ENODEV && status != -EPERM &&
-	    status != -ESHUTDOWN) {
-		dev_err(hub->intfdev, "resubmit --> %d\n", status);
-		mod_timer(&hub->irq_urb_retry, jiffies + HZ);
-	}
-
-	spin_unlock_irqrestore(&hub->irq_urb_lock, flags);
-}
-
-static void hub_retry_irq_urb(struct timer_list *t)
-{
-	struct usb_hub *hub = from_timer(hub, t, irq_urb_retry);
-
-	hub_resubmit_irq_urb(hub);
-}
-
-
 static void kick_hub_wq(struct usb_hub *hub)
 {
 	struct usb_interface *intf;
@@ -786,7 +755,12 @@ static void hub_irq(struct urb *urb)
 	kick_hub_wq(hub);
 
 resubmit:
-	hub_resubmit_irq_urb(hub);
+	if (hub->quiescing)
+		return;
+
+	status = usb_submit_urb(hub->urb, GFP_ATOMIC);
+	if (status != 0 && status != -ENODEV && status != -EPERM)
+		dev_err(hub->intfdev, "resubmit --> %d\n", status);
 }
 
 /* USB 2.0 spec Section 11.24.2.3 */
@@ -918,7 +892,7 @@ int usb_hub_clear_tt_buffer(struct urb *urb)
 	/* info that CLEAR_TT_BUFFER needs */
 	clear->tt = tt->multi ? udev->ttport : 1;
 	clear->devinfo = usb_pipeendpoint (pipe);
-	clear->devinfo |= ((u16)udev->devaddr) << 4;
+	clear->devinfo |= udev->devnum << 4;
 	clear->devinfo |= usb_pipecontrol(pipe)
 			? (USB_ENDPOINT_XFER_CONTROL << 11)
 			: (USB_ENDPOINT_XFER_BULK << 11);
@@ -1144,10 +1118,7 @@ static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 		} else {
 			hub_power_on(hub, true);
 		}
-	/* Give some time on remote wakeup to let links to transit to U0 */
-	} else if (hub_is_superspeed(hub->hdev))
-		msleep(20);
-
+	}
  init2:
 
 	/*
@@ -1262,7 +1233,7 @@ static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 			 */
 			if (portchange || (hub_is_superspeed(hub->hdev) &&
 						port_resumed))
-				set_bit(port1, hub->event_bits);
+				set_bit(port1, hub->change_bits);
 
 		} else if (udev->persist_enabled) {
 #ifdef CONFIG_PM
@@ -1349,13 +1320,10 @@ enum hub_quiescing_type {
 static void hub_quiesce(struct usb_hub *hub, enum hub_quiescing_type type)
 {
 	struct usb_device *hdev = hub->hdev;
-	unsigned long flags;
 	int i;
 
 	/* hub_wq and related activity won't re-trigger */
-	spin_lock_irqsave(&hub->irq_urb_lock, flags);
 	hub->quiescing = 1;
-	spin_unlock_irqrestore(&hub->irq_urb_lock, flags);
 
 	if (type != HUB_SUSPEND) {
 		/* Disconnect all the children */
@@ -1366,7 +1334,6 @@ static void hub_quiesce(struct usb_hub *hub, enum hub_quiescing_type type)
 	}
 
 	/* Stop hub_wq and related activity */
-	del_timer_sync(&hub->irq_urb_retry);
 	usb_kill_urb(hub->urb);
 	if (hub->has_indicators)
 		cancel_delayed_work_sync(&hub->leds);
@@ -1853,9 +1820,7 @@ static int hub_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	 * - If user has indicated to prevent autosuspend by passing
 	 *   usbcore.autosuspend = -1 then keep autosuspend disabled.
 	 */
-
-#if defined(CONFIG_PM) && !defined(CONFIG_AVM_ENHANCED)
-	/*   AVM USB stability: no immediate hub suspend */
+#ifdef CONFIG_PM
 	if (hdev->dev.power.autosuspend_delay >= 0)
 		pm_runtime_set_autosuspend_delay(&hdev->dev, 0);
 #endif
@@ -1905,8 +1870,6 @@ static int hub_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	INIT_DELAYED_WORK(&hub->leds, led_work);
 	INIT_DELAYED_WORK(&hub->init_work, NULL);
 	INIT_WORK(&hub->events, hub_event);
-	spin_lock_init(&hub->irq_urb_lock);
-	timer_setup(&hub->irq_urb_retry, hub_retry_irq_urb, 0);
 	usb_get_intf(intf);
 	usb_get_dev(hdev);
 
@@ -2189,8 +2152,6 @@ static void update_devnum(struct usb_device *udev, int devnum)
 	/* The address for a WUSB device is managed by wusbcore. */
 	if (!udev->wusb)
 		udev->devnum = devnum;
-	if (!udev->devaddr)
-		udev->devaddr = (u8)devnum;
 }
 
 static void hub_free_dev(struct usb_device *udev)
@@ -2245,37 +2206,62 @@ void usb_disconnect(struct usb_device **pdev)
 	dev_info(&udev->dev, "USB disconnect, device number %d\n",
 			udev->devnum);
 
-#if defined(CONFIG_AVM_ENHANCED)
-	/* 20171012 AVM/VGJ store disconnect timestamp to check possible reconnects */
-	/* Only check reconnects of devices directly connected to root-hub */
-	if (udev->level == 1) {
-		int port_index;
-		unsigned int device_id;
-
-		port_index = (udev->bus->busnum < 3) ? 0 : 1;
-		disconnect_time[port_index] = jiffies;
-		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
-		disconnect_device_id[port_index] = device_id;
-	}
-#endif
-
 	/*
 	 * Ensure that the pm runtime code knows that the USB device
 	 * is in the process of being disconnected.
 	 */
 	pm_runtime_barrier(&udev->dev);
 
-	usb_lock_device(udev);
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = 0;
+		unsigned avm_powerdevice = 0;
 
-#ifdef CONFIG_AVM_USB_PM
-	/* == 20180220 AVM/VGJ - Blacklist device, if disconnected recently after suspend == */
-	if ((udev->dev.power.runtime_status == RPM_SUSPENDED) && ((jiffies - udev->dev.power.accounting_timestamp) < msecs_to_jiffies(1000))) {
-		suspend_error_count++;
-		avm_usb_pm_add_to_blacklist(udev);
+		if (udev->level == 1) {
+			if (udev->parent->maxchild > 1) {
+				avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				pr_info("Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+			} else {
+				avm_powerdevice = (udev->bus->busnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				pr_info("Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			}
+			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+		}
+	}
+#endif // CONFIG_AVM_POWERMETER
+
+/* 20160801 AVM/VGJ store disconnect timestamp to check possible reconnects */
+#if defined(CONFIG_AVM_KERNEL)
+	// Only check reconnects of devices directly connected to root-hub
+	if (udev->level == 1) {
+		int port_index;
+		unsigned int device_id;
+
+		if (udev->parent->maxchild > 1) {
+			port_index = udev->portnum & 1 ? 0 : 1;
+		} else {
+			port_index = udev->bus->busnum & 1 ? 0 : 1;
+		}
+		disconnect_time[port_index] = jiffies;
+		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
+		disconnect_device_id[port_index] = device_id;
 	}
 #endif
 
+	usb_lock_device(udev);
+
 	hub_disconnect_children(udev);
+
+#if defined(CONFIG_AVM_USB_SUSPEND)
+	/* == 20180410 AVM/VGJ - Blacklist device, if disconnected recently after suspend (fixed) == */
+	if (udev->port_is_suspended && ((jiffies - udev->avm_usb_suspend_timestamp) < msecs_to_jiffies(1000))) {
+		suspend_error_count++;
+		avm_usb_suspend_add_to_blacklist(udev);
+	}
+
+	/* == 20180328 AVM/VGJ - Deletes suspend timer and disables suspend == */
+	avm_usb_suspend_stop(udev);
+#endif
 
 	/* deallocate hcd/hardware state ... nuking all pending urbs and
 	 * cleaning up all state associated with the current configuration
@@ -2601,35 +2587,46 @@ int usb_new_device(struct usb_device *udev)
 	/* Tell the world! */
 	announce_device(udev);
 
-#if defined(CONFIG_AVM_ENHANCED)
-	/* 20171012 AVM/VGJ If connect comes too fast after disconnect -> reconnect error */
-	/* Only check reconnects of devices directly connected to root-hub */
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = (udev->speed == USB_SPEED_SUPER)? 150: 100;
+		unsigned avm_powerdevice = 0;
+
+		if (udev->level == 1) {
+			if (udev->parent->maxchild > 1) {
+				avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				pr_info("Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+			} else {
+				avm_powerdevice = (udev->bus->busnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				pr_info("Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			}
+			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+		}
+	}
+#endif // CONFIG_AVM_POWERMETER
+
+/* 20160801 AVM/VGJ If connect comes too fast after disconnect -> reconnect error */
+#if defined(CONFIG_AVM_KERNEL)
+	// Only check reconnects of devices directly connected to root-hub
 	if (udev->level == 1) {
 		unsigned long jiffies_diff;
 		unsigned int device_id;
 		int port_index;
 
-		port_index = (udev->bus->busnum < 3) ? 0 : 1;
+		if (udev->parent->maxchild > 1) {
+			port_index = udev->portnum & 1 ? 0 : 1;
+		} else {
+			port_index = udev->bus->busnum & 1 ? 0 : 1;
+		}
 		// Check device_id to make sure that the stored time belongs to the same device
 		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
 		if (device_id == disconnect_device_id[port_index]) {
 			jiffies_diff = jiffies - disconnect_time[port_index];
 			if (jiffies_diff < msecs_to_jiffies(AVM_RECONNECT_ERROR_MS_THRESHOLD)) {
-				dev_err(&udev->dev, "Spontaneous reconnect\n");
+				pr_err("Spontaneous reconnect\n");
 				reconnect_count++;
 			}
 		}
-	}
-#endif
-
-#if defined(CONFIG_AVM_USB_PM)
-	/* == 20171115 AVM/VGJ Prevent suspension of blacklisted devices == */
-	if (avm_usb_pm_is_blacklisted(udev)) {
-		pm_runtime_set_autosuspend_delay(&udev->dev, -1);
-		dev_warn(&udev->dev, "USB device %04x:%04x:%04x is blacklisted for suspension\n",
-					le16_to_cpu(udev->descriptor.idVendor),
-					le16_to_cpu(udev->descriptor.idProduct),
-					le16_to_cpu(udev->descriptor.bcdDevice));
 	}
 #endif
 
@@ -2837,7 +2834,7 @@ static bool use_new_scheme(struct usb_device *udev, int retry,
 }
 
 /* Is a USB 3.0 port in the Inactive or Compliance Mode state?
- * Port warm reset is required to recover
+ * Port worm reset is required to recover
  */
 static bool hub_port_warm_reset_required(struct usb_hub *hub, int port1,
 		u16 portstatus)
@@ -3120,7 +3117,8 @@ static void usb_unlock_port(struct usb_port *port_dev)
 	__release(&port_dev->status_lock);
 }
 
-#ifdef	CONFIG_PM
+#if defined(CONFIG_PM) || defined(CONFIG_AVM_USB_SUSPEND)
+//#ifdef	CONFIG_PM
 
 /* Check if a port is suspended(USB2.0 port) or in U3 state(USB3.0 port) */
 static int port_is_suspended(struct usb_hub *hub, unsigned portstatus)
@@ -3156,23 +3154,18 @@ static int check_port_resume_type(struct usb_device *udev,
 		/* pass */;
 	}
 	/* Is the device still present? */
-#if defined(CONFIG_AVM_ENHANCED)
-	/* AVM/VGJ 20180420 Do not treat port_is_suspended as No Device Error */
-	else if (status || !port_is_power_on(hub, portstatus)) {
-#else
-	else if (status || port_is_suspended(hub, portstatus)
-			|| !port_is_power_on(hub, portstatus)) {
-#endif
+	else if (status ||
+			/* AVM/WKR 20210723 Do not treat port_is_suspended as No Device Error */
+			(!IS_ENABLED(CONFIG_AVM_KERNEL) && port_is_suspended(hub, portstatus)) ||
+			!port_is_power_on(hub, portstatus)) {
 		if (status >= 0)
 			status = -ENODEV;
-#if defined(CONFIG_AVM_ENHANCED)
-	/* AVM/VGJ 20180420 follow up port_is_suspended with reset resume */
-	} else if (port_is_suspended(hub, portstatus)) {
+	/* AVM/WKR 20210723 follow up port_is_suspended with reset resume */
+	} else if (IS_ENABLED(CONFIG_AVM_KERNEL) && (port_is_suspended(hub, portstatus))) {
 		dev_dbg(hub->intfdev,
 				"port %d status %04x.%04x still suspended\n",
 				port1, portchange, portstatus);
 		udev->reset_resume = 1;
-#endif
 	} else if (!(portstatus & USB_PORT_STAT_CONNECTION)) {
 		if (retries--) {
 			usleep_range(200, 300);
@@ -3314,14 +3307,13 @@ static int usb_disable_remote_wakeup(struct usb_device *udev)
 }
 
 /* Count of wakeup-enabled devices at or below udev */
-unsigned usb_wakeup_enabled_descendants(struct usb_device *udev)
+static unsigned wakeup_enabled_descendants(struct usb_device *udev)
 {
 	struct usb_hub *hub = usb_hub_to_struct_hub(udev);
 
 	return udev->do_remote_wakeup +
 			(hub ? hub->wakeup_enabled_descendants : 0);
 }
-EXPORT_SYMBOL_GPL(usb_wakeup_enabled_descendants);
 
 /*
  * usb_port_suspend - suspend a usb device's upstream port
@@ -3423,7 +3415,7 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 	 * Therefore we will turn on the suspend feature if udev or any of its
 	 * descendants is enabled for remote wakeup.
 	 */
-	else if (PMSG_IS_AUTO(msg) || usb_wakeup_enabled_descendants(udev) > 0)
+	else if (PMSG_IS_AUTO(msg) || wakeup_enabled_descendants(udev) > 0)
 		status = set_port_feature(hub->hdev, port1,
 				USB_PORT_FEAT_SUSPEND);
 	else {
@@ -3447,18 +3439,33 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 		if (!PMSG_IS_AUTO(msg))
 			status = 0;
 	} else {
-#if defined(CONFIG_AVM_USB_PM)
-		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		/* == 20180328 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 		dev_info(&udev->dev, "usb %ssuspend, wakeup %d\n",
-#else
-		dev_dbg(&udev->dev, "usb %ssuspend, wakeup %d\n",
-#endif
 				(PMSG_IS_AUTO(msg) ? "auto-" : ""),
 				udev->do_remote_wakeup);
 		if (really_suspend) {
 			udev->port_is_suspended = 1;
 
-#if defined(CONFIG_AVM_USB_PM)
+#if defined(CONFIG_AVM_POWERMETER)
+			{
+				unsigned int nextmA = 50;
+				unsigned int avm_powerdevice = 0;
+
+				if (udev->level == 1) {
+					if (udev->parent->maxchild > 1) {
+						avm_powerdevice = (udev->portnum & 1) ? powerdevice_usb_host : powerdevice_usb_host2;
+						pr_info("Port#%u suspend: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+					} else {
+						avm_powerdevice = (udev->bus->busnum & 1) ? powerdevice_usb_host : powerdevice_usb_host2;
+						pr_info("Bus#%u suspend: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+					}
+					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+				}
+			}
+#endif // CONFIG_AVM_POWERMETER
+
+#if defined(CONFIG_AVM_USB_SUSPEND)
+			udev->avm_usb_suspend_timestamp = jiffies;
 			suspend_count++;
 #endif
 
@@ -3495,12 +3502,8 @@ static int finish_port_resume(struct usb_device *udev)
 	u16	devstatus = 0;
 
 	/* caller owns the udev device lock */
-#if defined(CONFIG_AVM_USB_PM)
-	/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+	/* == 20180328 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 	dev_info(&udev->dev, "%s\n",
-#else
-	dev_dbg(&udev->dev, "%s\n",
-#endif
 		udev->reset_resume ? "finish reset-resume" : "finish resume");
 
 	/* usb ch9 identifies four variants of SUSPENDED, based on what
@@ -3547,19 +3550,14 @@ static int finish_port_resume(struct usb_device *udev)
 		}
 	}
 
-#if defined(CONFIG_AVM_USB_PM)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 	if (udev->reset_resume) {
 		reset_resume_count++;
 	}
 #endif
 
 	if (status) {
-#if defined(CONFIG_AVM_USB_PM)
-		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
-		dev_info(&udev->dev, "gone after usb resume? status %d\n",
-#else
 		dev_dbg(&udev->dev, "gone after usb resume? status %d\n",
-#endif
 				status);
 	/*
 	 * There are a few quirky devices which violate the standard
@@ -3675,8 +3673,14 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 	int		status;
 	u16		portchange, portstatus;
 
+#if defined(CONFIG_AVM_USB_SUSPEND) && defined(CONFIG_BCM963178)
+#define AVM_BCM_SUSPEND_WA
+	// AVM:WKR helper flag for BCM WA
+	int		early_disconnected = 0;
+#endif
+
 	if (!test_and_set_bit(port1, hub->child_usage_bits)) {
-		status = pm_runtime_resume_and_get(&port_dev->dev);
+		status = pm_runtime_get_sync(&port_dev->dev);
 		if (status < 0) {
 			dev_dbg(&udev->dev, "can't resume usb port, status %d\n",
 					status);
@@ -3691,6 +3695,12 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 	if (status == 0 && !port_is_suspended(hub, portstatus)) {
 		if (portchange & USB_PORT_STAT_C_SUSPEND)
 			pm_wakeup_event(&udev->dev, 0);
+#ifdef AVM_BCM_SUSPEND_WA
+		if (!(portstatus & USB_PORT_STAT_CONNECTION)) {
+			dev_info(&udev->dev, "disconnected before resume %d\n", status);
+			early_disconnected = 1;
+		}
+#endif
 		goto SuspendCleared;
 	}
 
@@ -3704,12 +3714,8 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 		dev_dbg(&port_dev->dev, "can't resume, status %d\n", status);
 	} else {
 		/* drive resume for USB_RESUME_TIMEOUT msec */
-#if defined(CONFIG_AVM_USB_PM)
-		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		/* == 20180328 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 		dev_info(&udev->dev, "usb %sresume\n",
-#else
-		dev_dbg(&udev->dev, "usb %sresume\n",
-#endif
 				(PMSG_IS_AUTO(msg) ? "auto-" : ""));
 		msleep(USB_RESUME_TIMEOUT);
 
@@ -3718,6 +3724,9 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 		 * sequence.
 		 */
 		status = hub_port_status(hub, port1, &portstatus, &portchange);
+
+		/* TRSMRCY = 10 msec */
+		msleep(10);
 	}
 
  SuspendCleared:
@@ -3733,8 +3742,36 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 						USB_PORT_FEAT_C_SUSPEND);
 		}
 
-		/* TRSMRCY = 10 msec */
-		msleep(10);
+#if defined(CONFIG_AVM_POWERMETER)
+		{
+			if (udev->level == 1) {
+				unsigned int nextmA;
+				unsigned int avm_powerdevice;
+
+				if (udev->speed == USB_SPEED_SUPER) {
+					nextmA = (udev->config->desc.bMaxPower * 8);
+					if (nextmA <= 150) {
+						nextmA = 150;
+					}
+				} else {
+					nextmA = (udev->config->desc.bMaxPower * 2);
+					/* A device should display at least 100 mA in AVM_POWERMETER */
+					if (nextmA < 100) {
+						nextmA = 100;
+					}
+				}
+
+				if (udev->parent->maxchild > 1) {
+					avm_powerdevice = (udev->portnum & 1) ? powerdevice_usb_host : powerdevice_usb_host2;
+					pr_info("Port#%u resume: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+				} else {
+					avm_powerdevice = ((udev->bus->busnum & 1) == 1) ? powerdevice_usb_host : powerdevice_usb_host2;
+					pr_info("Bus#%u resume: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				}
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+		}
+#endif // CONFIG_AVM_POWERMETER
 	}
 
 	if (udev->persist_enabled)
@@ -3746,16 +3783,17 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 	if (status == 0)
 		status = finish_port_resume(udev);
 	if (status < 0) {
-
-#if defined(CONFIG_AVM_USB_PM)
-		avm_usb_pm_add_to_blacklist(udev);
-		resume_error_count++;
-		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
-		dev_info(&udev->dev, "can't resume, status %d\n", status);
-#else
-		dev_dbg(&udev->dev, "can't resume, status %d\n", status);
+#if defined(CONFIG_AVM_USB_SUSPEND)
+#ifdef AVM_BCM_SUSPEND_WA
+		if (!early_disconnected)
 #endif
-
+		{
+			avm_usb_suspend_add_to_blacklist(udev);
+			resume_error_count++;
+		}
+#endif
+		/* == 20180328 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		dev_info(&udev->dev, "can't resume, status %d\n", status);
 		hub_port_logical_disconnect(hub, port1);
 	} else  {
 		/* Try to enable USB2 hardware LPM */
@@ -3787,6 +3825,9 @@ int usb_remote_wakeup(struct usb_device *udev)
 	return status;
 }
 
+#endif	/* CONFIG_PM */
+
+#if defined(CONFIG_PM)
 /* Returns 1 if there was a remote wakeup and a connect status change. */
 static int hub_handle_remote_wakeup(struct usb_hub *hub, unsigned int port,
 		u16 portstatus, u16 portchange)
@@ -3851,6 +3892,7 @@ static int hub_suspend(struct usb_interface *intf, pm_message_t msg)
 	struct usb_hub		*hub = usb_get_intfdata(intf);
 	struct usb_device	*hdev = hub->hdev;
 	unsigned		port1;
+	int			status;
 
 	/*
 	 * Warn if children aren't already suspended.
@@ -3869,7 +3911,7 @@ static int hub_suspend(struct usb_interface *intf, pm_message_t msg)
 		}
 		if (udev)
 			hub->wakeup_enabled_descendants +=
-					usb_wakeup_enabled_descendants(udev);
+					wakeup_enabled_descendants(udev);
 	}
 
 	if (hdev->do_remote_wakeup && hub->quirk_check_port_auto_suspend) {
@@ -3884,12 +3926,12 @@ static int hub_suspend(struct usb_interface *intf, pm_message_t msg)
 	if (hub_is_superspeed(hdev) && hdev->do_remote_wakeup) {
 		/* Enable hub to send remote wakeup for all ports. */
 		for (port1 = 1; port1 <= hdev->maxchild; port1++) {
-			set_port_feature(hdev,
-					 port1 |
-					 USB_PORT_FEAT_REMOTE_WAKE_CONNECT |
-					 USB_PORT_FEAT_REMOTE_WAKE_DISCONNECT |
-					 USB_PORT_FEAT_REMOTE_WAKE_OVER_CURRENT,
-					 USB_PORT_FEAT_REMOTE_WAKE_MASK);
+			status = set_port_feature(hdev,
+					port1 |
+					USB_PORT_FEAT_REMOTE_WAKE_CONNECT |
+					USB_PORT_FEAT_REMOTE_WAKE_DISCONNECT |
+					USB_PORT_FEAT_REMOTE_WAKE_OVER_CURRENT,
+					USB_PORT_FEAT_REMOTE_WAKE_MASK);
 		}
 	}
 
@@ -4174,47 +4216,6 @@ static int usb_set_lpm_timeout(struct usb_device *udev,
 }
 
 /*
- * Don't allow device intiated U1/U2 if the system exit latency + one bus
- * interval is greater than the minimum service interval of any active
- * periodic endpoint. See USB 3.2 section 9.4.9
- */
-static bool usb_device_may_initiate_lpm(struct usb_device *udev,
-					enum usb3_link_state state)
-{
-	unsigned int sel;		/* us */
-	int i, j;
-
-	if (state == USB3_LPM_U1)
-		sel = DIV_ROUND_UP(udev->u1_params.sel, 1000);
-	else if (state == USB3_LPM_U2)
-		sel = DIV_ROUND_UP(udev->u2_params.sel, 1000);
-	else
-		return false;
-
-	for (i = 0; i < udev->actconfig->desc.bNumInterfaces; i++) {
-		struct usb_interface *intf;
-		struct usb_endpoint_descriptor *desc;
-		unsigned int interval;
-
-		intf = udev->actconfig->interface[i];
-		if (!intf)
-			continue;
-
-		for (j = 0; j < intf->cur_altsetting->desc.bNumEndpoints; j++) {
-			desc = &intf->cur_altsetting->endpoint[j].desc;
-
-			if (usb_endpoint_xfer_int(desc) ||
-			    usb_endpoint_xfer_isoc(desc)) {
-				interval = (1 << (desc->bInterval - 1)) * 125;
-				if (sel + 125 > interval)
-					return false;
-			}
-		}
-	}
-	return true;
-}
-
-/*
  * Enable the hub-initiated U1/U2 idle timeouts, and enable device-initiated
  * U1/U2 entry.
  *
@@ -4286,23 +4287,20 @@ static void usb_enable_link_state(struct usb_hcd *hcd, struct usb_device *udev,
 	 * U1/U2_ENABLE
 	 */
 	if (udev->actconfig &&
-	    usb_device_may_initiate_lpm(udev, state)) {
-		if (usb_set_device_initiated_lpm(udev, state, true)) {
-			/*
-			 * Request to enable device initiated U1/U2 failed,
-			 * better to turn off lpm in this case.
-			 */
-			usb_set_lpm_timeout(udev, state, 0);
-			hcd->driver->disable_usb3_lpm_timeout(hcd, udev, state);
-			return;
-		}
+	    usb_set_device_initiated_lpm(udev, state, true) == 0) {
+		if (state == USB3_LPM_U1)
+			udev->usb3_lpm_u1_enabled = 1;
+		else if (state == USB3_LPM_U2)
+			udev->usb3_lpm_u2_enabled = 1;
+	} else {
+		/* Don't request U1/U2 entry if the device
+		 * cannot transition to U1/U2.
+		 */
+		usb_set_lpm_timeout(udev, state, 0);
+		hcd->driver->disable_usb3_lpm_timeout(hcd, udev, state);
 	}
-
-	if (state == USB3_LPM_U1)
-		udev->usb3_lpm_u1_enabled = 1;
-	else if (state == USB3_LPM_U2)
-		udev->usb3_lpm_u2_enabled = 1;
 }
+
 /*
  * Disable the hub-initiated U1/U2 idle timeouts, and disable device-initiated
  * U1/U2 entry.
@@ -4369,7 +4367,7 @@ int usb_disable_lpm(struct usb_device *udev)
 	if (!udev || !udev->parent ||
 			udev->speed < USB_SPEED_SUPER ||
 			!udev->lpm_capable ||
-			udev->state < USB_STATE_CONFIGURED)
+			udev->state < USB_STATE_DEFAULT)
 		return 0;
 
 	hcd = bus_to_hcd(udev->bus);
@@ -4428,7 +4426,7 @@ void usb_enable_lpm(struct usb_device *udev)
 	if (!udev || !udev->parent ||
 			udev->speed < USB_SPEED_SUPER ||
 			!udev->lpm_capable ||
-			udev->state < USB_STATE_CONFIGURED)
+			udev->state < USB_STATE_DEFAULT)
 		return;
 
 	udev->lpm_disable_count--;
@@ -4519,6 +4517,8 @@ EXPORT_SYMBOL_GPL(usb_unlocked_disable_lpm);
 void usb_unlocked_enable_lpm(struct usb_device *udev) { }
 EXPORT_SYMBOL_GPL(usb_unlocked_enable_lpm);
 
+#if !defined(CONFIG_AVM_USB_SUSPEND)
+
 int usb_disable_ltm(struct usb_device *udev)
 {
 	return 0;
@@ -4527,6 +4527,8 @@ EXPORT_SYMBOL_GPL(usb_disable_ltm);
 
 void usb_enable_ltm(struct usb_device *udev) { }
 EXPORT_SYMBOL_GPL(usb_enable_ltm);
+
+#endif
 
 static int hub_handle_remote_wakeup(struct usb_hub *hub, unsigned int port,
 		u16 portstatus, u16 portchange)
@@ -4755,6 +4757,8 @@ hub_port_init(struct usb_hub *hub, struct usb_device *udev, int port1,
 	/*  be a bit pessimistic with those devices. RHbug #23670 */
 	if (oldspeed == USB_SPEED_LOW)
 		delay = HUB_LONG_RESET_TIME;
+
+	mutex_lock(hcd->address0_mutex);
 
 	/* Reset the device; full speed may morph to high speed */
 	/* FIXME a USB 2.0 device may morph into SuperSpeed on reset. */
@@ -5070,6 +5074,7 @@ fail:
 		hub_port_disable(hub, port1, 0);
 		update_devnum(udev, devnum);	/* for disconnect processing */
 	}
+	mutex_unlock(hcd->address0_mutex);
 	return retval;
 }
 
@@ -5159,7 +5164,6 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 	struct usb_port *port_dev = hub->ports[port1 - 1];
 	struct usb_device *udev = port_dev->child;
 	static int unreliable_port = -1;
-	bool retry_locked;
 
 	/* Disconnect any existing devices under this port */
 	if (udev) {
@@ -5215,11 +5219,7 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		unit_load = 100;
 
 	status = 0;
-
 	for (i = 0; i < SET_CONFIG_TRIES; i++) {
-		usb_lock_port(port_dev);
-		mutex_lock(hcd->address0_mutex);
-		retry_locked = true;
 
 		/* reallocate for each attempt, since references
 		 * to the previous one can escape in various ways
@@ -5228,8 +5228,6 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		if (!udev) {
 			dev_err(&port_dev->dev,
 					"couldn't allocate usb_device\n");
-			mutex_unlock(hcd->address0_mutex);
-			usb_unlock_port(port_dev);
 			goto done;
 		}
 
@@ -5251,13 +5249,11 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		}
 
 		/* reset (non-USB 3.0 devices) and get descriptor */
+		usb_lock_port(port_dev);
 		status = hub_port_init(hub, udev, port1, i);
+		usb_unlock_port(port_dev);
 		if (status < 0)
 			goto loop;
-
-		mutex_unlock(hcd->address0_mutex);
-		usb_unlock_port(port_dev);
-		retry_locked = false;
 
 		if (udev->quirks & USB_QUIRK_DELAY_INIT)
 			msleep(2000);
@@ -5351,10 +5347,6 @@ loop:
 		usb_ep0_reinit(udev);
 		release_devnum(udev);
 		hub_free_dev(udev);
-		if (retry_locked) {
-			mutex_unlock(hcd->address0_mutex);
-			usb_unlock_port(port_dev);
-		}
 		usb_put_dev(udev);
 		if ((status == -ENOTCONN) || (status == -ENOTSUPP))
 			break;
@@ -5371,13 +5363,14 @@ loop:
 	if (hub->hdev->parent ||
 			!hcd->driver->port_handed_over ||
 			!(hcd->driver->port_handed_over)(hcd, port1)) {
-		if (status != -ENOTCONN && status != -ENODEV)
+		if (status != -ENOTCONN && status != -ENODEV) {
 			dev_err(&port_dev->dev,
 					"unable to enumerate USB device\n");
-#if defined(CONFIG_AVM_ENHANCED)
-			/* 20171027 AVM/VGJ increment enumeration error */
+/* 20170316 AVM/VGJ increment enumeration error */
+#if defined(CONFIG_AVM_KERNEL)
 			enum_error_count++;
 #endif
+		}
 	}
 
 done:
@@ -5449,43 +5442,6 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 	usb_lock_port(port_dev);
 }
 
-/* Handle notifying userspace about hub over-current events */
-static void port_over_current_notify(struct usb_port *port_dev)
-{
-	char *envp[3];
-	struct device *hub_dev;
-	char *port_dev_path;
-
-	sysfs_notify(&port_dev->dev.kobj, NULL, "over_current_count");
-
-	hub_dev = port_dev->dev.parent;
-
-	if (!hub_dev)
-		return;
-
-	port_dev_path = kobject_get_path(&port_dev->dev.kobj, GFP_KERNEL);
-	if (!port_dev_path)
-		return;
-
-	envp[0] = kasprintf(GFP_KERNEL, "OVER_CURRENT_PORT=%s", port_dev_path);
-	if (!envp[0])
-		goto exit_path;
-
-	envp[1] = kasprintf(GFP_KERNEL, "OVER_CURRENT_COUNT=%u",
-			port_dev->over_current_count);
-	if (!envp[1])
-		goto exit;
-
-	envp[2] = NULL;
-	kobject_uevent_env(&hub_dev->kobj, KOBJ_CHANGE, envp);
-
-	kfree(envp[1]);
-exit:
-	kfree(envp[0]);
-exit_path:
-	kfree(port_dev_path);
-}
-
 static void port_event(struct usb_hub *hub, int port1)
 		__must_hold(&port_dev->status_lock)
 {
@@ -5528,7 +5484,6 @@ static void port_event(struct usb_hub *hub, int port1)
 	if (portchange & USB_PORT_STAT_C_OVERCURRENT) {
 		u16 status = 0, unused;
 		port_dev->over_current_count++;
-		port_over_current_notify(port_dev);
 
 		dev_dbg(&port_dev->dev, "over-current change #%u\n",
 			port_dev->over_current_count);
@@ -5537,15 +5492,8 @@ static void port_event(struct usb_hub *hub, int port1)
 		msleep(100);	/* Cool down */
 		hub_power_on(hub, true);
 		hub_port_status(hub, port1, &status, &unused);
-		if (status & USB_PORT_STAT_OVERCURRENT) {
+		if (status & USB_PORT_STAT_OVERCURRENT)
 			dev_err(&port_dev->dev, "over-current condition\n");
-#if defined(CONFIG_AVM_ENHANCED)
-			/* 20171027 AVM/VGJ increment overcurrent error */
-			/* Only count overcurrent events for root-hub */
-			if (hdev->level == 0)
-				overcurrent_error_count++;
-#endif
-		}
 	}
 
 	if (portchange & USB_PORT_STAT_C_RESET) {
@@ -5731,11 +5679,6 @@ static const struct usb_device_id hub_id_table[] = {
       .idVendor = USB_VENDOR_SMSC,
       .idProduct = USB_PRODUCT_USB5534B,
       .bInterfaceClass = USB_CLASS_HUB,
-      .driver_info = HUB_QUIRK_DISABLE_AUTOSUSPEND},
-    { .match_flags = USB_DEVICE_ID_MATCH_VENDOR
-                   | USB_DEVICE_ID_MATCH_PRODUCT,
-      .idVendor = USB_VENDOR_CYPRESS,
-      .idProduct = USB_PRODUCT_CY7C65632,
       .driver_info = HUB_QUIRK_DISABLE_AUTOSUSPEND},
     { .match_flags = USB_DEVICE_ID_MATCH_VENDOR
 			| USB_DEVICE_ID_MATCH_INT_CLASS,
@@ -5962,8 +5905,6 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 	bos = udev->bos;
 	udev->bos = NULL;
 
-	mutex_lock(hcd->address0_mutex);
-
 	for (i = 0; i < SET_CONFIG_TRIES; ++i) {
 
 		/* ep0 maxpacket size may change; let the HCD know about it.
@@ -5973,7 +5914,6 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 		if (ret >= 0 || ret == -ENOTCONN || ret == -ENODEV)
 			break;
 	}
-	mutex_unlock(hcd->address0_mutex);
 
 	if (ret < 0)
 		goto re_enumerate;
@@ -6078,11 +6018,6 @@ re_enumerate_no_bos:
  * the reset is over (using their post_reset method).
  *
  * Return: The same as for usb_reset_and_verify_device().
- * However, if a reset is already in progress (for instance, if a
- * driver doesn't have pre_ or post_reset() callbacks, and while
- * being unbound or re-bound during the ongoing reset its disconnect()
- * or probe() routine tries to perform a second, nested reset), the
- * routine returns -EINPROGRESS.
  *
  * Note:
  * The caller must own the device lock.  For example, it's safe to use
@@ -6115,10 +6050,6 @@ int usb_reset_device(struct usb_device *udev)
 		dev_dbg(&udev->dev, "%s for root hub!\n", __func__);
 		return -EISDIR;
 	}
-
-	if (udev->reset_in_progress)
-		return -EINPROGRESS;
-	udev->reset_in_progress = 1;
 
 	port_dev = hub->ports[udev->portnum - 1];
 
@@ -6184,7 +6115,6 @@ int usb_reset_device(struct usb_device *udev)
 
 	usb_autosuspend_device(udev);
 	memalloc_noio_restore(noio_flag);
-	udev->reset_in_progress = 0;
 	return ret;
 }
 EXPORT_SYMBOL_GPL(usb_reset_device);

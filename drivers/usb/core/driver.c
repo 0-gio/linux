@@ -305,8 +305,8 @@ static int usb_probe_interface(struct device *dev)
 		return error;
 	}
 
-#if defined(CONFIG_AVM_ENHANCED)
-	/* == 20170908 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#ifdef CONFIG_AVM_KERNEL
+	/* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
 	if (udev->noprobe) {
 		dev_err(&intf->dev, "Probing is disabled for this device\n");
 		return error;
@@ -375,6 +375,11 @@ static int usb_probe_interface(struct device *dev)
 	/* If the LPM disable succeeded, balance the ref counts. */
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
+
+	/* == 20180328 AVM/VGJ - Inc USB use counter -> prevents suspension
+	 * The interface's driver must dec the counter to allow suspension ==
+	 */
+	avm_usb_suspend_get_locked(udev);
 
 	usb_autosuspend_device(udev);
 	return error;
@@ -476,6 +481,9 @@ static int usb_unbind_interface(struct device *dev)
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
 
+	/* == 20180328 AVM/VGJ - Dec USB use counter -> allows suspension ==*/
+	avm_usb_suspend_put_locked(udev);
+
 	/* Unbound interfaces are always runtime-PM-disabled and -suspended */
 	if (driver->supports_autosuspend)
 		pm_runtime_disable(dev);
@@ -513,6 +521,7 @@ int usb_driver_claim_interface(struct usb_driver *driver,
 				struct usb_interface *iface, void *priv)
 {
 	struct device *dev;
+	struct usb_device *udev;
 	int retval = 0;
 
 	if (!iface)
@@ -526,11 +535,19 @@ int usb_driver_claim_interface(struct usb_driver *driver,
 	if (!iface->authorized)
 		return -ENODEV;
 
+	udev = interface_to_usbdev(iface);
+
 	dev->driver = &driver->drvwrap.driver;
 	usb_set_intfdata(iface, priv);
 	iface->needs_binding = 0;
 
 	iface->condition = USB_INTERFACE_BOUND;
+
+	/* == 20180328 AVM/VGJ - Inc USB use counter -> prevents suspension
+	 * The interface's driver must dec the counter to allow suspension ==
+	 */
+	avm_usb_suspend_get_locked(interface_to_usbdev(iface));
+
 
 	/* Claimed interfaces are initially inactive (suspended) and
 	 * runtime-PM-enabled, but only if the driver has autosuspend
@@ -900,7 +917,6 @@ int usb_register_device_driver(struct usb_device_driver *new_udriver,
 	new_udriver->drvwrap.driver.probe = usb_probe_device;
 	new_udriver->drvwrap.driver.remove = usb_unbind_device;
 	new_udriver->drvwrap.driver.owner = owner;
-	new_udriver->drvwrap.driver.dev_groups = new_udriver->dev_groups;
 
 	retval = driver_register(&new_udriver->drvwrap.driver);
 
@@ -963,7 +979,6 @@ int usb_register_driver(struct usb_driver *new_driver, struct module *owner,
 	new_driver->drvwrap.driver.remove = usb_unbind_interface;
 	new_driver->drvwrap.driver.owner = owner;
 	new_driver->drvwrap.driver.mod_name = mod_name;
-	new_driver->drvwrap.driver.dev_groups = new_driver->dev_groups;
 	spin_lock_init(&new_driver->dynids.lock);
 	INIT_LIST_HEAD(&new_driver->dynids.list);
 

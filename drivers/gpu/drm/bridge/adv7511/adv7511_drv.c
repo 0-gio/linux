@@ -1,24 +1,24 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Analog Devices ADV7511 HDMI transmitter driver
  *
  * Copyright 2012 Analog Devices Inc.
+ *
+ * Licensed under the GPL-2.
  */
 
-#include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/slab.h>
+#include <linux/clk.h>
 
-#include <media/cec.h>
-
+#include <drm/drmP.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_edid.h>
-#include <drm/drm_print.h>
-#include <drm/drm_probe_helper.h>
+
+#include <media/cec.h>
 
 #include "adv7511.h"
 
@@ -676,8 +676,8 @@ static enum drm_mode_status adv7511_mode_valid(struct adv7511 *adv7511,
 }
 
 static void adv7511_mode_set(struct adv7511 *adv7511,
-			     const struct drm_display_mode *mode,
-			     const struct drm_display_mode *adj_mode)
+			     struct drm_display_mode *mode,
+			     struct drm_display_mode *adj_mode)
 {
 	unsigned int low_refresh_rate;
 	unsigned int hsync_polarity = 0;
@@ -839,8 +839,8 @@ static void adv7511_bridge_disable(struct drm_bridge *bridge)
 }
 
 static void adv7511_bridge_mode_set(struct drm_bridge *bridge,
-				    const struct drm_display_mode *mode,
-				    const struct drm_display_mode *adj_mode)
+				    struct drm_display_mode *mode,
+				    struct drm_display_mode *adj_mode)
 {
 	struct adv7511 *adv = bridge_to_adv7511(bridge);
 
@@ -981,14 +981,10 @@ static int adv7511_init_cec_regmap(struct adv7511 *adv)
 {
 	int ret;
 
-	adv->i2c_cec = i2c_new_ancillary_device(adv->i2c_main, "cec",
+	adv->i2c_cec = i2c_new_secondary_device(adv->i2c_main, "cec",
 						ADV7511_CEC_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv->i2c_cec))
-		return PTR_ERR(adv->i2c_cec);
-
-	regmap_write(adv->regmap, ADV7511_REG_CEC_I2C_ADDR,
-		     adv->i2c_cec->addr << 1);
-
+	if (!adv->i2c_cec)
+		return -EINVAL;
 	i2c_set_clientdata(adv->i2c_cec, adv);
 
 	adv->regmap_cec = devm_regmap_init_i2c(adv->i2c_cec,
@@ -1169,20 +1165,20 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 
 	adv7511_packet_disable(adv7511, 0xffff);
 
-	adv7511->i2c_edid = i2c_new_ancillary_device(i2c, "edid",
+	adv7511->i2c_edid = i2c_new_secondary_device(i2c, "edid",
 					ADV7511_EDID_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv7511->i2c_edid)) {
-		ret = PTR_ERR(adv7511->i2c_edid);
+	if (!adv7511->i2c_edid) {
+		ret = -EINVAL;
 		goto uninit_regulators;
 	}
 
 	regmap_write(adv7511->regmap, ADV7511_REG_EDID_I2C_ADDR,
 		     adv7511->i2c_edid->addr << 1);
 
-	adv7511->i2c_packet = i2c_new_ancillary_device(i2c, "packet",
+	adv7511->i2c_packet = i2c_new_secondary_device(i2c, "packet",
 					ADV7511_PACKET_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv7511->i2c_packet)) {
-		ret = PTR_ERR(adv7511->i2c_packet);
+	if (!adv7511->i2c_packet) {
+		ret = -EINVAL;
 		goto err_i2c_unregister_edid;
 	}
 
@@ -1192,6 +1188,9 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	ret = adv7511_init_cec_regmap(adv7511);
 	if (ret)
 		goto err_i2c_unregister_packet;
+
+	regmap_write(adv7511->regmap, ADV7511_REG_CEC_I2C_ADDR,
+		     adv7511->i2c_cec->addr << 1);
 
 	INIT_WORK(&adv7511->hpd_work, adv7511_hpd_work);
 
@@ -1226,7 +1225,6 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	return 0;
 
 err_unregister_cec:
-	cec_unregister_adapter(adv7511->cec_adap);
 	i2c_unregister_device(adv7511->i2c_cec);
 	if (adv7511->cec_clk)
 		clk_disable_unprepare(adv7511->cec_clk);
@@ -1302,21 +1300,10 @@ static struct i2c_driver adv7511_driver = {
 
 static int __init adv7511_init(void)
 {
-	int ret;
+	if (IS_ENABLED(CONFIG_DRM_MIPI_DSI))
+		mipi_dsi_driver_register(&adv7533_dsi_driver);
 
-	if (IS_ENABLED(CONFIG_DRM_MIPI_DSI)) {
-		ret = mipi_dsi_driver_register(&adv7533_dsi_driver);
-		if (ret)
-			return ret;
-	}
-
-	ret = i2c_add_driver(&adv7511_driver);
-	if (ret) {
-		if (IS_ENABLED(CONFIG_DRM_MIPI_DSI))
-			mipi_dsi_driver_unregister(&adv7533_dsi_driver);
-	}
-
-	return ret;
+	return i2c_add_driver(&adv7511_driver);
 }
 module_init(adv7511_init);
 

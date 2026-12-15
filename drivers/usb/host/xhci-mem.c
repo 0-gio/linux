@@ -13,42 +13,10 @@
 #include <linux/slab.h>
 #include <linux/dmapool.h>
 #include <linux/dma-mapping.h>
-#include <linux/moduleparam.h>
-#include <linux/ctype.h>
 
 #include "xhci.h"
 #include "xhci-trace.h"
 #include "xhci-debugfs.h"
-
-/*
- *
- * Usage:
- * Use param bulk2int to configure BULK_IN endponints to be throttled
- * for a specific HIGH_SPEED device. (SUPER_SPEED USB 3.x is not supported).
- * Format "VVVV PPPP EEII" for a specific bulk endpoint
- * Example "CAFE 0815 8600"
- * VVVV = Vendor ID , here: 0xCAFE
- * PPPP = Product ID, here: 0x0815
- * EE = Endpoint number of BULK_IN endpoint, here: 0x86
- * II = Polling interval, 00=125us, 01=250us, 02=500us, 03=1 ms, 04=2ms, etc
- *
- * More endpoints can be attached to the list.
- * Example: "CAFE 0815 8600 8705 8403"
- *
- * Devices are separated by ":" character.
- * Example: "CAFE 0815 8600 8705 8403 : DEAD 1234 8104"
- *
- * All whitespaces are ignored.
- *
- * Examples for valid input:
- * echo "CAFE0815 8602 870D : DEAD1234 8305 8400" > /sys/module/xhci_hcd/parameters/bulk2int
- * echo "CAFE08158602870D:DEAD123483058400" > /sys/module/xhci_hcd/parameters/bulk2int
- */
-static char *bulk2int = "";
-#ifdef CONFIG_AVM_XHCI_BULK2INT
-module_param(bulk2int, charp, 0644);
-MODULE_PARM_DESC(bulk2int, "bulk2int");
-#endif
 
 /*
  * Allocates a generic ring segment from the ring pool, sets the dma address,
@@ -965,7 +933,7 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
  * that tt_info, then free the child first. Recursive.
  * We can't rely on udev at this point to find child-parent relationships.
  */
-static void xhci_free_virt_devices_depth_first(struct xhci_hcd *xhci, int slot_id)
+void xhci_free_virt_devices_depth_first(struct xhci_hcd *xhci, int slot_id)
 {
 	struct xhci_virt_device *vdev;
 	struct list_head *tt_list_head;
@@ -1447,98 +1415,6 @@ static u32 xhci_get_max_esit_payload(struct usb_device *udev,
 	return max_packet * max_burst;
 }
 
-/* Returns 1 if a bulk endpoint must be treated as intr
- *
- * This is done by checking whether vendorId, productId and endpoint address
- * meet the description in the module parameter "bulk2int". If they do, the
- * interval for the endpoint's interval is stored in the input pointer interval
- *
- * Returns 0 if the endpoint is not in bulk2int or if there is a format error
- */
-static int check_bulk2int(struct usb_device *udev, struct usb_host_endpoint *ep,
-			  unsigned char *interval)
-{
-	unsigned short bulk2int_vendorId;
-	unsigned short bulk2int_productId;
-	unsigned char bulk2int_ep;
-	unsigned char bulk2int_interval;
-	char str[10];
-	int len;
-	char *p;
-
-	if (!IS_ENABLED(CONFIG_AVM_XHCI_BULK2INT))
-		return 0;
-
-	// Ignore super speed devices
-	if (udev->speed == USB_SPEED_SUPER) {
-		return 0;
-	}
-
-	p = bulk2int;
-
-	while (*p) {
-		// Read vendorId and productId
-		len = snprintf(str, sizeof(str), "%8.8s", p);
-		if (len < 8 || sscanf(str, "%4hx%4hx", &bulk2int_vendorId, &bulk2int_productId) != 2) {
-			pr_err("%s(): invalid device string - %s\n", __func__, str);
-			return 0;
-		}
-
-		// Update string pointer
-		p += len;
-		while (isspace(*p)) {
-			p++;
-		}
-
-		// Check whether devices match
-		if ((le16_to_cpu(udev->descriptor.idVendor) == bulk2int_vendorId) &&
-				(le16_to_cpu(udev->descriptor.idProduct) == bulk2int_productId)) {
-			while (*p && (*p != ':')) {
-				// Read endpoint's address and interval
-				len = snprintf(str, sizeof(str), "%4.4s", p);
-				if (len < 4 || sscanf(str, "%2hhx%2hhx", &bulk2int_ep, &bulk2int_interval) != 2) {
-					pr_err("%s(): invalid endpoint string - %s\n", __func__, str);
-					return 0;
-				}
-
-				// Endpoint's direction must be in
-				if ((bulk2int_ep & 0xF0) != 0x80) {
-					pr_err("%s(): invalid endpoint %02x\n", __func__, bulk2int_ep);
-					return 0;
-				}
-
-				// Check endpoint's address and type - max interval allowed is 0x0D (1024 ms)
-				if ((ep->desc.bEndpointAddress == bulk2int_ep) &&
-						(usb_endpoint_type(&ep->desc) == TYPE_BULK) &&
-						(bulk2int_interval <= 0x0D)) {
-					*interval = bulk2int_interval;
-					return 1;
-				}
-
-				// Update string pointer
-				p += len;
-				while (isspace(*p)) {
-					p++;
-				}
-			}
-		}
-
-		// Check whether there are more devices
-		p = strchr(p, ':');
-		if (p == NULL) {
-			return 0;
-		}
-
-		// Update string pointer
-		p++;
-		while (isspace(*p)) {
-			p++;
-		}
-	}
-
-	return 0;
-}
-
 /* Set up an endpoint with one ring segment.  Do not allocate stream rings.
  * Drivers will have to call usb_alloc_streams() to do that.
  */
@@ -1560,27 +1436,15 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	unsigned int mult;
 	unsigned int avg_trb_len;
 	unsigned int err_count = 0;
-	int ep_bulk2int = 0;
-	unsigned char bulkt2int_interval;
 
 	ep_index = xhci_get_endpoint_index(&ep->desc);
 	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
-	ep_bulk2int = check_bulk2int(udev, ep, &bulkt2int_interval);
 
 	endpoint_type = xhci_get_endpoint_type(ep);
 	if (!endpoint_type)
 		return -EINVAL;
 
 	ring_type = usb_endpoint_type(&ep->desc);
-
-	if (ep_bulk2int) {
-		pr_info("Bulk endpoint %02x used as intr with interval %d %s\n",
-			ep->desc.bEndpointAddress,
-			(bulkt2int_interval >= 3) ? 1 << (bulkt2int_interval - 3) : 125 * (1 << bulkt2int_interval),
-			(bulkt2int_interval >= 3) ? "ms" : "us");
-		ring_type = TYPE_INTR;
-		endpoint_type = INT_IN_EP;
-	}
 
 	/*
 	 * Get values to fill the endpoint context, mostly from ep descriptor.
@@ -1603,10 +1467,6 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 
 	mult = xhci_get_endpoint_mult(udev, ep);
 	max_packet = usb_endpoint_maxp(&ep->desc);
-
-	if (ep_bulk2int)
-		max_esit_payload = max_packet;
-
 	max_burst = xhci_get_endpoint_max_burst(udev, ep);
 	avg_trb_len = max_esit_payload;
 
@@ -1644,10 +1504,6 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	ep_ctx->ep_info = cpu_to_le32(EP_MAX_ESIT_PAYLOAD_HI(max_esit_payload) |
 				      EP_INTERVAL(interval) |
 				      EP_MULT(mult));
-	if (ep_bulk2int)
-		ep_ctx->ep_info = cpu_to_le32(EP_INTERVAL(bulkt2int_interval) |
-					      EP_MULT(0));
-
 	ep_ctx->ep_info2 = cpu_to_le32(EP_TYPE(endpoint_type) |
 				       MAX_PACKET(max_packet) |
 				       MAX_BURST(max_burst) |
@@ -1822,8 +1678,8 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 	xhci->dcbaa->dev_context_ptrs[0] = cpu_to_le64(xhci->scratchpad->sp_dma);
 	for (i = 0; i < num_sp; i++) {
 		dma_addr_t dma;
-		void *buf = dma_alloc_coherent(dev, xhci->page_size, &dma,
-					       flags);
+		void *buf = dma_zalloc_coherent(dev, xhci->page_size, &dma,
+				flags);
 		if (!buf)
 			goto fail_sp4;
 
@@ -1949,8 +1805,8 @@ int xhci_alloc_erst(struct xhci_hcd *xhci,
 	struct xhci_erst_entry *entry;
 
 	size = sizeof(struct xhci_erst_entry) * evt_ring->num_segs;
-	erst->entries = dma_alloc_coherent(xhci_to_hcd(xhci)->self.sysdev,
-					   size, &erst->erst_dma_addr, flags);
+	erst->entries = dma_zalloc_coherent(xhci_to_hcd(xhci)->self.sysdev,
+					    size, &erst->erst_dma_addr, flags);
 	if (!erst->entries)
 		return -ENOMEM;
 
@@ -2073,12 +1929,11 @@ no_bw:
 	xhci->hw_ports = NULL;
 	xhci->rh_bw = NULL;
 	xhci->ext_caps = NULL;
-	xhci->port_caps = NULL;
 
 	xhci->page_size = 0;
 	xhci->page_shift = 0;
-	xhci->usb2_rhub.bus_state.bus_suspended = 0;
-	xhci->usb3_rhub.bus_state.bus_suspended = 0;
+	xhci->bus_state[0].bus_suspended = 0;
+	xhci->bus_state[1].bus_suspended = 0;
 }
 
 static int xhci_test_trb_in_td(struct xhci_hcd *xhci,
@@ -2279,15 +2134,6 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 
 	if (major_revision == 0x03) {
 		rhub = &xhci->usb3_rhub;
-		/*
-		 * Some hosts incorrectly use sub-minor version for minor
-		 * version (i.e. 0x02 instead of 0x20 for bcdUSB 0x320 and 0x01
-		 * for bcdUSB 0x310). Since there is no USB release with sub
-		 * minor version 0x301 to 0x309, we can assume that they are
-		 * incorrect and fix it here.
-		 */
-		if (minor_revision > 0x00 && minor_revision < 0x10)
-			minor_revision <<= 4;
 	} else if (major_revision <= 0x02) {
 		rhub = &xhci->usb2_rhub;
 	} else {
@@ -2354,11 +2200,23 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 	if (major_revision < 0x03 && xhci->num_ext_caps < max_caps)
 		xhci->ext_caps[xhci->num_ext_caps++] = temp;
 
-	if ((xhci->hci_version >= 0x100) && (major_revision != 0x03) &&
-		 (temp & XHCI_HLC)) {
+	/* Check the host's USB2 LPM capability */
+	if ((xhci->hci_version == 0x96) && (major_revision != 0x03) &&
+			(temp & XHCI_L1C)) {
 		xhci_dbg_trace(xhci, trace_xhci_dbg_init,
-			       "xHCI 1.0: support USB2 hardware lpm");
-		xhci->hw_lpm_support = 1;
+				"xHCI 0.96: support USB2 software lpm");
+		xhci->sw_lpm_support = 1;
+	}
+
+	if ((xhci->hci_version >= 0x100) && (major_revision != 0x03)) {
+		xhci_dbg_trace(xhci, trace_xhci_dbg_init,
+				"xHCI 1.0: support USB2 software lpm");
+		xhci->sw_lpm_support = 1;
+		if (temp & XHCI_HLC) {
+			xhci_dbg_trace(xhci, trace_xhci_dbg_init,
+					"xHCI 1.0: support USB2 hardware lpm");
+			xhci->hw_lpm_support = 1;
+		}
 	}
 
 	port_offset--;
@@ -2578,6 +2436,7 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 			flags);
 	if (!xhci->dcbaa)
 		goto fail;
+	memset(xhci->dcbaa, 0, sizeof *(xhci->dcbaa));
 	xhci->dcbaa->dma = dma;
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 			"// Device context base array address = 0x%llx (DMA), %p (virt)",
@@ -2702,11 +2561,10 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	for (i = 0; i < MAX_HC_SLOTS; i++)
 		xhci->devs[i] = NULL;
 	for (i = 0; i < USB_MAXCHILDREN; i++) {
-		xhci->usb2_rhub.bus_state.resume_done[i] = 0;
-		xhci->usb3_rhub.bus_state.resume_done[i] = 0;
+		xhci->bus_state[0].resume_done[i] = 0;
+		xhci->bus_state[1].resume_done[i] = 0;
 		/* Only the USB 2.0 completions will ever be used. */
-		init_completion(&xhci->usb2_rhub.bus_state.rexit_done[i]);
-		init_completion(&xhci->usb3_rhub.bus_state.u3exit_done[i]);
+		init_completion(&xhci->bus_state[1].rexit_done[i]);
 	}
 
 	if (scratchpad_alloc(xhci, flags))
@@ -2727,7 +2585,7 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 
 fail:
 	xhci_halt(xhci);
-	xhci_reset(xhci, XHCI_RESET_SHORT_USEC);
+	xhci_reset(xhci);
 	xhci_mem_cleanup(xhci);
 	return -ENOMEM;
 }

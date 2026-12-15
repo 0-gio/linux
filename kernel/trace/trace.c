@@ -17,7 +17,6 @@
 #include <linux/stacktrace.h>
 #include <linux/writeback.h>
 #include <linux/kallsyms.h>
-#include <linux/security.h>
 #include <linux/seq_file.h>
 #include <linux/notifier.h>
 #include <linux/irqflags.h>
@@ -45,10 +44,6 @@
 #include <linux/trace.h>
 #include <linux/sched/clock.h>
 #include <linux/sched/rt.h>
-#include <linux/platform_device.h>
-#include <linux/fsnotify.h>
-#include <linux/irq_work.h>
-#include <linux/workqueue.h>
 
 #include "trace.h"
 #include "trace_output.h"
@@ -164,9 +159,6 @@ static union trace_eval_map_item *trace_eval_maps;
 #endif /* CONFIG_TRACE_EVAL_MAP_FILE */
 
 static int tracing_set_tracer(struct trace_array *tr, const char *buf);
-static void ftrace_trace_userstack(struct trace_array *tr,
-				   struct ring_buffer *buffer,
-				   unsigned long flags, int pc);
 
 #define MAX_TRACER_SIZE		100
 static char bootup_tracer_buf[MAX_TRACER_SIZE] __initdata;
@@ -223,7 +215,7 @@ static char trace_boot_options_buf[MAX_TRACER_SIZE] __initdata;
 static int __init set_trace_boot_options(char *str)
 {
 	strlcpy(trace_boot_options_buf, str, MAX_TRACER_SIZE);
-	return 1;
+	return 0;
 }
 __setup("trace_options=", set_trace_boot_options);
 
@@ -234,16 +226,12 @@ static int __init set_trace_boot_clock(char *str)
 {
 	strlcpy(trace_boot_clock_buf, str, MAX_TRACER_SIZE);
 	trace_boot_clock = trace_boot_clock_buf;
-	return 1;
+	return 0;
 }
 __setup("trace_clock=", set_trace_boot_clock);
 
 static int __init set_tracepoint_printk(char *str)
 {
-	/* Ignore the "tp_printk_stop_on_boot" param */
-	if (*str == '_')
-		return 0;
-
 	if ((strcmp(str, "=0") != 0 && strcmp(str, "=off") != 0))
 		tracepoint_printk = 1;
 	return 1;
@@ -314,23 +302,6 @@ void trace_array_put(struct trace_array *this_tr)
 	mutex_unlock(&trace_types_lock);
 }
 
-int tracing_check_open_get_tr(struct trace_array *tr)
-{
-	int ret;
-
-	ret = security_locked_down(LOCKDOWN_TRACEFS);
-	if (ret)
-		return ret;
-
-	if (tracing_disabled)
-		return -ENODEV;
-
-	if (tr && trace_array_get(tr) < 0)
-		return -ENODEV;
-
-	return 0;
-}
-
 int call_filter_check_discard(struct trace_event_call *call, void *rec,
 			      struct ring_buffer *buffer,
 			      struct ring_buffer_event *event)
@@ -393,7 +364,7 @@ trace_ignore_this_task(struct trace_pid_list *filtered_pids, struct task_struct 
 }
 
 /**
- * trace_filter_add_remove_task - Add or remove a task from a pid_list
+ * trace_pid_filter_add_remove_task - Add or remove a task from a pid_list
  * @pid_list: The list to modify
  * @self: The current task for fork or NULL for exit
  * @task: The task to add or remove
@@ -770,7 +741,8 @@ trace_event_setup(struct ring_buffer_event *event,
 {
 	struct trace_entry *ent = ring_buffer_event_data(event);
 
-	tracing_generic_entry_update(ent, type, flags, pc);
+	tracing_generic_entry_update(ent, flags, pc);
+	ent->type = type;
 }
 
 static __always_inline struct ring_buffer_event *
@@ -925,7 +897,7 @@ int __trace_bputs(unsigned long ip, const char *str)
 EXPORT_SYMBOL_GPL(__trace_bputs);
 
 #ifdef CONFIG_TRACER_SNAPSHOT
-void tracing_snapshot_instance_cond(struct trace_array *tr, void *cond_data)
+void tracing_snapshot_instance(struct trace_array *tr)
 {
 	struct tracer *tracer = tr->current_trace;
 	unsigned long flags;
@@ -951,13 +923,8 @@ void tracing_snapshot_instance_cond(struct trace_array *tr, void *cond_data)
 	}
 
 	local_irq_save(flags);
-	update_max_tr(tr, current, smp_processor_id(), cond_data);
+	update_max_tr(tr, current, smp_processor_id());
 	local_irq_restore(flags);
-}
-
-void tracing_snapshot_instance(struct trace_array *tr)
-{
-	tracing_snapshot_instance_cond(tr, NULL);
 }
 
 /**
@@ -981,54 +948,6 @@ void tracing_snapshot(void)
 	tracing_snapshot_instance(tr);
 }
 EXPORT_SYMBOL_GPL(tracing_snapshot);
-
-/**
- * tracing_snapshot_cond - conditionally take a snapshot of the current buffer.
- * @tr:		The tracing instance to snapshot
- * @cond_data:	The data to be tested conditionally, and possibly saved
- *
- * This is the same as tracing_snapshot() except that the snapshot is
- * conditional - the snapshot will only happen if the
- * cond_snapshot.update() implementation receiving the cond_data
- * returns true, which means that the trace array's cond_snapshot
- * update() operation used the cond_data to determine whether the
- * snapshot should be taken, and if it was, presumably saved it along
- * with the snapshot.
- */
-void tracing_snapshot_cond(struct trace_array *tr, void *cond_data)
-{
-	tracing_snapshot_instance_cond(tr, cond_data);
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond);
-
-/**
- * tracing_snapshot_cond_data - get the user data associated with a snapshot
- * @tr:		The tracing instance
- *
- * When the user enables a conditional snapshot using
- * tracing_snapshot_cond_enable(), the user-defined cond_data is saved
- * with the snapshot.  This accessor is used to retrieve it.
- *
- * Should not be called from cond_snapshot.update(), since it takes
- * the tr->max_lock lock, which the code calling
- * cond_snapshot.update() has already done.
- *
- * Returns the cond_data associated with the trace array's snapshot.
- */
-void *tracing_cond_snapshot_data(struct trace_array *tr)
-{
-	void *cond_data = NULL;
-
-	arch_spin_lock(&tr->max_lock);
-
-	if (tr->cond_snapshot)
-		cond_data = tr->cond_snapshot->cond_data;
-
-	arch_spin_unlock(&tr->max_lock);
-
-	return cond_data;
-}
-EXPORT_SYMBOL_GPL(tracing_cond_snapshot_data);
 
 static int resize_buffer_duplicate_size(struct trace_buffer *trace_buf,
 					struct trace_buffer *size_buf, int cpu_id);
@@ -1109,111 +1028,12 @@ void tracing_snapshot_alloc(void)
 	tracing_snapshot();
 }
 EXPORT_SYMBOL_GPL(tracing_snapshot_alloc);
-
-/**
- * tracing_snapshot_cond_enable - enable conditional snapshot for an instance
- * @tr:		The tracing instance
- * @cond_data:	User data to associate with the snapshot
- * @update:	Implementation of the cond_snapshot update function
- *
- * Check whether the conditional snapshot for the given instance has
- * already been enabled, or if the current tracer is already using a
- * snapshot; if so, return -EBUSY, else create a cond_snapshot and
- * save the cond_data and update function inside.
- *
- * Returns 0 if successful, error otherwise.
- */
-int tracing_snapshot_cond_enable(struct trace_array *tr, void *cond_data,
-				 cond_update_fn_t update)
-{
-	struct cond_snapshot *cond_snapshot;
-	int ret = 0;
-
-	cond_snapshot = kzalloc(sizeof(*cond_snapshot), GFP_KERNEL);
-	if (!cond_snapshot)
-		return -ENOMEM;
-
-	cond_snapshot->cond_data = cond_data;
-	cond_snapshot->update = update;
-
-	mutex_lock(&trace_types_lock);
-
-	ret = tracing_alloc_snapshot_instance(tr);
-	if (ret)
-		goto fail_unlock;
-
-	if (tr->current_trace->use_max_tr) {
-		ret = -EBUSY;
-		goto fail_unlock;
-	}
-
-	/*
-	 * The cond_snapshot can only change to NULL without the
-	 * trace_types_lock. We don't care if we race with it going
-	 * to NULL, but we want to make sure that it's not set to
-	 * something other than NULL when we get here, which we can
-	 * do safely with only holding the trace_types_lock and not
-	 * having to take the max_lock.
-	 */
-	if (tr->cond_snapshot) {
-		ret = -EBUSY;
-		goto fail_unlock;
-	}
-
-	arch_spin_lock(&tr->max_lock);
-	tr->cond_snapshot = cond_snapshot;
-	arch_spin_unlock(&tr->max_lock);
-
-	mutex_unlock(&trace_types_lock);
-
-	return ret;
-
- fail_unlock:
-	mutex_unlock(&trace_types_lock);
-	kfree(cond_snapshot);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond_enable);
-
-/**
- * tracing_snapshot_cond_disable - disable conditional snapshot for an instance
- * @tr:		The tracing instance
- *
- * Check whether the conditional snapshot for the given instance is
- * enabled; if so, free the cond_snapshot associated with it,
- * otherwise return -EINVAL.
- *
- * Returns 0 if successful, error otherwise.
- */
-int tracing_snapshot_cond_disable(struct trace_array *tr)
-{
-	int ret = 0;
-
-	arch_spin_lock(&tr->max_lock);
-
-	if (!tr->cond_snapshot)
-		ret = -EINVAL;
-	else {
-		kfree(tr->cond_snapshot);
-		tr->cond_snapshot = NULL;
-	}
-
-	arch_spin_unlock(&tr->max_lock);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond_disable);
 #else
 void tracing_snapshot(void)
 {
 	WARN_ONCE(1, "Snapshot feature not enabled, but internal snapshot used");
 }
 EXPORT_SYMBOL_GPL(tracing_snapshot);
-void tracing_snapshot_cond(struct trace_array *tr, void *cond_data)
-{
-	WARN_ONCE(1, "Snapshot feature not enabled, but internal conditional snapshot used");
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond);
 int tracing_alloc_snapshot(void)
 {
 	WARN_ONCE(1, "Snapshot feature not enabled, but snapshot allocation used");
@@ -1226,21 +1046,6 @@ void tracing_snapshot_alloc(void)
 	tracing_snapshot();
 }
 EXPORT_SYMBOL_GPL(tracing_snapshot_alloc);
-void *tracing_cond_snapshot_data(struct trace_array *tr)
-{
-	return NULL;
-}
-EXPORT_SYMBOL_GPL(tracing_cond_snapshot_data);
-int tracing_snapshot_cond_enable(struct trace_array *tr, void *cond_data, cond_update_fn_t update)
-{
-	return -ENODEV;
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond_enable);
-int tracing_snapshot_cond_disable(struct trace_array *tr)
-{
-	return false;
-}
-EXPORT_SYMBOL_GPL(tracing_snapshot_cond_disable);
 #endif /* CONFIG_TRACER_SNAPSHOT */
 
 void tracer_tracing_off(struct trace_array *tr)
@@ -1309,12 +1114,10 @@ static int __init set_buf_size(char *str)
 	if (!str)
 		return 0;
 	buf_size = memparse(str, &str);
-	/*
-	 * nr_entries can not be zero and the startup
-	 * tests require some buffer space. Therefore
-	 * ensure we have at least 4096 bytes of buffer.
-	 */
-	trace_buf_size = max(4096UL, buf_size);
+	/* nr_entries can not be zero */
+	if (buf_size == 0)
+		return 0;
+	trace_buf_size = buf_size;
 	return 1;
 }
 __setup("trace_buf_size=", set_buf_size);
@@ -1508,73 +1311,6 @@ static ssize_t trace_seq_to_buffer(struct trace_seq *s, void *buf, size_t cnt)
 }
 
 unsigned long __read_mostly	tracing_thresh;
-static const struct file_operations tracing_max_lat_fops;
-
-#if (defined(CONFIG_TRACER_MAX_TRACE) || defined(CONFIG_HWLAT_TRACER)) && \
-	defined(CONFIG_FSNOTIFY)
-
-static struct workqueue_struct *fsnotify_wq;
-
-static void latency_fsnotify_workfn(struct work_struct *work)
-{
-	struct trace_array *tr = container_of(work, struct trace_array,
-					      fsnotify_work);
-	fsnotify_inode(tr->d_max_latency->d_inode, FS_MODIFY);
-}
-
-static void latency_fsnotify_workfn_irq(struct irq_work *iwork)
-{
-	struct trace_array *tr = container_of(iwork, struct trace_array,
-					      fsnotify_irqwork);
-	queue_work(fsnotify_wq, &tr->fsnotify_work);
-}
-
-static void trace_create_maxlat_file(struct trace_array *tr,
-				     struct dentry *d_tracer)
-{
-	INIT_WORK(&tr->fsnotify_work, latency_fsnotify_workfn);
-	init_irq_work(&tr->fsnotify_irqwork, latency_fsnotify_workfn_irq);
-	tr->d_max_latency = trace_create_file("tracing_max_latency", 0644,
-					      d_tracer, &tr->max_latency,
-					      &tracing_max_lat_fops);
-}
-
-__init static int latency_fsnotify_init(void)
-{
-	fsnotify_wq = alloc_workqueue("tr_max_lat_wq",
-				      WQ_UNBOUND | WQ_HIGHPRI, 0);
-	if (!fsnotify_wq) {
-		pr_err("Unable to allocate tr_max_lat_wq\n");
-		return -ENOMEM;
-	}
-	return 0;
-}
-
-late_initcall_sync(latency_fsnotify_init);
-
-void latency_fsnotify(struct trace_array *tr)
-{
-	if (!fsnotify_wq)
-		return;
-	/*
-	 * We cannot call queue_work(&tr->fsnotify_work) from here because it's
-	 * possible that we are called from __schedule() or do_idle(), which
-	 * could cause a deadlock.
-	 */
-	irq_work_queue(&tr->fsnotify_irqwork);
-}
-
-/*
- * (defined(CONFIG_TRACER_MAX_TRACE) || defined(CONFIG_HWLAT_TRACER)) && \
- *  defined(CONFIG_FSNOTIFY)
- */
-#else
-
-#define trace_create_maxlat_file(tr, d_tracer)				\
-	trace_create_file("tracing_max_latency", 0644, d_tracer,	\
-			  &tr->max_latency, &tracing_max_lat_fops)
-
-#endif
 
 #ifdef CONFIG_TRACER_MAX_TRACE
 /*
@@ -1597,7 +1333,7 @@ __update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu)
 	max_data->critical_start = data->critical_start;
 	max_data->critical_end = data->critical_end;
 
-	strncpy(max_data->comm, tsk->comm, TASK_COMM_LEN);
+	memcpy(max_data->comm, tsk->comm, TASK_COMM_LEN);
 	max_data->pid = tsk->pid;
 	/*
 	 * If tsk == current, then use current_uid(), as that does not use
@@ -1614,7 +1350,6 @@ __update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu)
 
 	/* record this tasks comm */
 	tracing_record_cmdline(tsk);
-	latency_fsnotify(tr);
 }
 
 /**
@@ -1622,14 +1357,12 @@ __update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu)
  * @tr: tracer
  * @tsk: the task with the latency
  * @cpu: The cpu that initiated the trace.
- * @cond_data: User data associated with a conditional snapshot
  *
  * Flip the buffers between the @tr and the max_tr and record information
  * about which task was the cause of this latency.
  */
 void
-update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu,
-	      void *cond_data)
+update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu)
 {
 	if (tr->stop_count)
 		return;
@@ -1650,23 +1383,17 @@ update_max_tr(struct trace_array *tr, struct task_struct *tsk, int cpu,
 	else
 		ring_buffer_record_off(tr->max_buffer.buffer);
 
-#ifdef CONFIG_TRACER_SNAPSHOT
-	if (tr->cond_snapshot && !tr->cond_snapshot->update(tr, cond_data))
-		goto out_unlock;
-#endif
 	swap(tr->trace_buffer.buffer, tr->max_buffer.buffer);
 
 	__update_max_tr(tr, tsk, cpu);
-
- out_unlock:
 	arch_spin_unlock(&tr->max_lock);
 }
 
 /**
  * update_max_tr_single - only copy one trace over, and reset the rest
- * @tr: tracer
- * @tsk: task with the latency
- * @cpu: the cpu of the buffer to copy.
+ * @tr - tracer
+ * @tsk - task with the latency
+ * @cpu - the cpu of the buffer to copy.
  *
  * Flip the trace of a single CPU buffer between the @tr and the max_tr.
  */
@@ -1707,7 +1434,7 @@ update_max_tr_single(struct trace_array *tr, struct task_struct *tsk, int cpu)
 }
 #endif /* CONFIG_TRACER_MAX_TRACE */
 
-static int wait_on_pipe(struct trace_iterator *iter, int full)
+static int wait_on_pipe(struct trace_iterator *iter, bool full)
 {
 	/* Iterators are static, they should be filled or empty */
 	if (trace_buffer_iter(iter, iter->cpu_file))
@@ -1824,10 +1551,6 @@ static __init int init_trace_selftests(void)
 
 	tracing_selftest_running = true;
 	list_for_each_entry_safe(p, n, &postponed_selftests, list) {
-		/* This loop can take minutes when sanitizers are enabled, so
-		 * lets make sure we allow RCU processing.
-		 */
-		cond_resched();
 		ret = run_tracer_selftest(p->type);
 		/* If the test fails, then warn and remove from available_tracers */
 		if (ret < 0) {
@@ -1866,7 +1589,7 @@ static void __init apply_trace_boot_options(void);
 
 /**
  * register_tracer - register a tracer with the ftrace system.
- * @type: the plugin for the tracer
+ * @type - the plugin for the tracer
  *
  * Register a new plugin tracer.
  */
@@ -1883,12 +1606,6 @@ int __init register_tracer(struct tracer *type)
 	if (strlen(type->name) >= MAX_TRACER_SIZE) {
 		pr_info("Tracer has a name longer than %d\n", MAX_TRACER_SIZE);
 		return -1;
-	}
-
-	if (security_locked_down(LOCKDOWN_TRACEFS)) {
-		pr_warning("Can not register tracer %s due to lockdown\n",
-			   type->name);
-		return -EPERM;
 	}
 
 	mutex_lock(&trace_types_lock);
@@ -1959,7 +1676,7 @@ int __init register_tracer(struct tracer *type)
 	return ret;
 }
 
-static void tracing_reset_cpu(struct trace_buffer *buf, int cpu)
+void tracing_reset(struct trace_buffer *buf, int cpu)
 {
 	struct ring_buffer *buffer = buf->buffer;
 
@@ -1969,7 +1686,7 @@ static void tracing_reset_cpu(struct trace_buffer *buf, int cpu)
 	ring_buffer_record_disable(buffer);
 
 	/* Make sure all commits have finished */
-	synchronize_rcu();
+	synchronize_sched();
 	ring_buffer_reset_cpu(buffer, cpu);
 
 	ring_buffer_record_enable(buffer);
@@ -1986,7 +1703,7 @@ void tracing_reset_online_cpus(struct trace_buffer *buf)
 	ring_buffer_record_disable(buffer);
 
 	/* Make sure all commits have finished */
-	synchronize_rcu();
+	synchronize_sched();
 
 	buf->time_start = buffer_ftrace_now(buf, buf->cpu);
 
@@ -2012,14 +1729,7 @@ void tracing_reset_all_online_cpus(void)
 	}
 }
 
-/*
- * The tgid_map array maps from pid to tgid; i.e. the value stored at index i
- * is the tgid last observed corresponding to pid=i.
- */
 static int *tgid_map;
-
-/* The maximum valid index into tgid_map. */
-static size_t tgid_map_max;
 
 #define SAVED_CMDLINES_DEFAULT 128
 #define NO_CMDLINE_MAP UINT_MAX
@@ -2033,6 +1743,9 @@ struct saved_cmdlines_buffer {
 };
 static struct saved_cmdlines_buffer *savedcmd;
 
+/* temporary disable recording */
+static atomic_t trace_record_taskinfo_disabled __read_mostly;
+
 static inline char *get_saved_cmdlines(int idx)
 {
 	return &savedcmd->saved_cmdlines[idx * TASK_COMM_LEN];
@@ -2040,7 +1753,7 @@ static inline char *get_saved_cmdlines(int idx)
 
 static inline void set_cmdline(int idx, const char *cmdline)
 {
-	strncpy(get_saved_cmdlines(idx), cmdline, TASK_COMM_LEN);
+	memcpy(get_saved_cmdlines(idx), cmdline, TASK_COMM_LEN);
 }
 
 static int allocate_cmdlines_buffer(unsigned int val,
@@ -2222,13 +1935,14 @@ static void tracing_stop_tr(struct trace_array *tr)
 
 static int trace_save_cmdline(struct task_struct *tsk)
 {
-	unsigned tpid, idx;
+	unsigned pid, idx;
 
 	/* treat recording of idle task as a success */
 	if (!tsk->pid)
 		return 1;
 
-	tpid = tsk->pid & (PID_MAX_DEFAULT - 1);
+	if (unlikely(tsk->pid > PID_MAX_DEFAULT))
+		return 0;
 
 	/*
 	 * It's not the end of the world if we don't get
@@ -2239,15 +1953,26 @@ static int trace_save_cmdline(struct task_struct *tsk)
 	if (!arch_spin_trylock(&trace_cmdline_lock))
 		return 0;
 
-	idx = savedcmd->map_pid_to_cmdline[tpid];
+	idx = savedcmd->map_pid_to_cmdline[tsk->pid];
 	if (idx == NO_CMDLINE_MAP) {
 		idx = (savedcmd->cmdline_idx + 1) % savedcmd->cmdline_num;
 
-		savedcmd->map_pid_to_cmdline[tpid] = idx;
+		/*
+		 * Check whether the cmdline buffer at idx has a pid
+		 * mapped. We are going to overwrite that entry so we
+		 * need to clear the map_pid_to_cmdline. Otherwise we
+		 * would read the new comm for the old pid.
+		 */
+		pid = savedcmd->map_cmdline_to_pid[idx];
+		if (pid != NO_CMDLINE_MAP)
+			savedcmd->map_pid_to_cmdline[pid] = NO_CMDLINE_MAP;
+
+		savedcmd->map_cmdline_to_pid[idx] = tsk->pid;
+		savedcmd->map_pid_to_cmdline[tsk->pid] = idx;
+
 		savedcmd->cmdline_idx = idx;
 	}
 
-	savedcmd->map_cmdline_to_pid[idx] = tsk->pid;
 	set_cmdline(idx, tsk->comm);
 
 	arch_spin_unlock(&trace_cmdline_lock);
@@ -2258,7 +1983,6 @@ static int trace_save_cmdline(struct task_struct *tsk)
 static void __trace_find_cmdline(int pid, char comm[])
 {
 	unsigned map;
-	int tpid;
 
 	if (!pid) {
 		strcpy(comm, "<idle>");
@@ -2270,16 +1994,16 @@ static void __trace_find_cmdline(int pid, char comm[])
 		return;
 	}
 
-	tpid = pid & (PID_MAX_DEFAULT - 1);
-	map = savedcmd->map_pid_to_cmdline[tpid];
-	if (map != NO_CMDLINE_MAP) {
-		tpid = savedcmd->map_cmdline_to_pid[map];
-		if (tpid == pid) {
-			strlcpy(comm, get_saved_cmdlines(map), TASK_COMM_LEN);
-			return;
-		}
+	if (pid > PID_MAX_DEFAULT) {
+		strcpy(comm, "<...>");
+		return;
 	}
-	strcpy(comm, "<...>");
+
+	map = savedcmd->map_pid_to_cmdline[pid];
+	if (map != NO_CMDLINE_MAP)
+		strlcpy(comm, get_saved_cmdlines(map), TASK_COMM_LEN);
+	else
+		strcpy(comm, "<...>");
 }
 
 void trace_find_cmdline(int pid, char comm[])
@@ -2293,47 +2017,32 @@ void trace_find_cmdline(int pid, char comm[])
 	preempt_enable();
 }
 
-static int *trace_find_tgid_ptr(int pid)
-{
-	/*
-	 * Pairs with the smp_store_release in set_tracer_flag() to ensure that
-	 * if we observe a non-NULL tgid_map then we also observe the correct
-	 * tgid_map_max.
-	 */
-	int *map = smp_load_acquire(&tgid_map);
-
-	if (unlikely(!map || pid > tgid_map_max))
-		return NULL;
-
-	return &map[pid];
-}
-
 int trace_find_tgid(int pid)
 {
-	int *ptr = trace_find_tgid_ptr(pid);
+	if (unlikely(!tgid_map || !pid || pid > PID_MAX_DEFAULT))
+		return 0;
 
-	return ptr ? *ptr : 0;
+	return tgid_map[pid];
 }
 
 static int trace_save_tgid(struct task_struct *tsk)
 {
-	int *ptr;
-
 	/* treat recording of idle task as a success */
 	if (!tsk->pid)
 		return 1;
 
-	ptr = trace_find_tgid_ptr(tsk->pid);
-	if (!ptr)
+	if (unlikely(!tgid_map || tsk->pid > PID_MAX_DEFAULT))
 		return 0;
 
-	*ptr = tsk->tgid;
+	tgid_map[tsk->pid] = tsk->tgid;
 	return 1;
 }
 
 static bool tracing_record_taskinfo_skip(int flags)
 {
 	if (unlikely(!(flags & (TRACE_RECORD_CMDLINE | TRACE_RECORD_TGID))))
+		return true;
+	if (atomic_read(&trace_record_taskinfo_disabled) || !tracing_is_on())
 		return true;
 	if (!__this_cpu_read(trace_taskinfo_save))
 		return true;
@@ -2343,9 +2052,9 @@ static bool tracing_record_taskinfo_skip(int flags)
 /**
  * tracing_record_taskinfo - record the task info of a task
  *
- * @task:  task to record
- * @flags: TRACE_RECORD_CMDLINE for recording comm
- *         TRACE_RECORD_TGID for recording tgid
+ * @task  - task to record
+ * @flags - TRACE_RECORD_CMDLINE for recording comm
+ *        - TRACE_RECORD_TGID for recording tgid
  */
 void tracing_record_taskinfo(struct task_struct *task, int flags)
 {
@@ -2371,10 +2080,10 @@ void tracing_record_taskinfo(struct task_struct *task, int flags)
 /**
  * tracing_record_taskinfo_sched_switch - record task info for sched_switch
  *
- * @prev: previous task during sched_switch
- * @next: next task during sched_switch
- * @flags: TRACE_RECORD_CMDLINE for recording comm
- *         TRACE_RECORD_TGID for recording tgid
+ * @prev - previous task during sched_switch
+ * @next - next task during sched_switch
+ * @flags - TRACE_RECORD_CMDLINE for recording comm
+ *          TRACE_RECORD_TGID for recording tgid
  */
 void tracing_record_taskinfo_sched_switch(struct task_struct *prev,
 					  struct task_struct *next, int flags)
@@ -2424,14 +2133,13 @@ enum print_line_t trace_handle_return(struct trace_seq *s)
 EXPORT_SYMBOL_GPL(trace_handle_return);
 
 void
-tracing_generic_entry_update(struct trace_entry *entry, unsigned short type,
-			     unsigned long flags, int pc)
+tracing_generic_entry_update(struct trace_entry *entry, unsigned long flags,
+			     int pc)
 {
 	struct task_struct *tsk = current;
 
 	entry->preempt_count		= pc & 0xff;
 	entry->pid			= (tsk) ? tsk->pid : 0;
-	entry->type			= type;
 	entry->flags =
 #ifdef CONFIG_TRACE_IRQFLAGS_SUPPORT
 		(irqs_disabled_flags(flags) ? TRACE_FLAG_IRQS_OFF : 0) |
@@ -2547,7 +2255,7 @@ void trace_buffered_event_disable(void)
 	preempt_enable();
 
 	/* Wait for all current users to finish */
-	synchronize_rcu();
+	synchronize_sched();
 
 	for_each_tracing_cpu(cpu) {
 		free_page((unsigned long)per_cpu(trace_buffered_event, cpu));
@@ -2584,7 +2292,7 @@ trace_event_buffer_lock_reserve(struct ring_buffer **current_rb,
 	    (entry = this_cpu_read(trace_buffered_event))) {
 		/* Try to use the per cpu buffer first */
 		val = this_cpu_inc_return(trace_buffered_event_cnt);
-		if ((len < (PAGE_SIZE - sizeof(*entry) - sizeof(entry->array[0]))) && val == 1) {
+		if ((len < (PAGE_SIZE - sizeof(*entry))) && val == 1) {
 			trace_event_setup(entry, type, flags, pc);
 			entry->array[0] = len;
 			return entry;
@@ -2597,7 +2305,7 @@ trace_event_buffer_lock_reserve(struct ring_buffer **current_rb,
 	/*
 	 * If tracing is off, but we have triggers enabled
 	 * we still need to look at the event data. Use the temp_buffer
-	 * to store the trace event for the trigger to use. It's recursive
+	 * to store the trace event for the tigger to use. It's recusive
 	 * safe and will not be recorded anywhere.
 	 */
 	if (!entry && trace_file->flags & EVENT_FILE_FL_TRIGGER_COND) {
@@ -2609,7 +2317,7 @@ trace_event_buffer_lock_reserve(struct ring_buffer **current_rb,
 }
 EXPORT_SYMBOL_GPL(trace_event_buffer_lock_reserve);
 
-static DEFINE_RAW_SPINLOCK(tracepoint_iter_lock);
+static DEFINE_SPINLOCK(tracepoint_iter_lock);
 static DEFINE_MUTEX(tracepoint_printk_mutex);
 
 static void output_printk(struct trace_event_buffer *fbuffer)
@@ -2630,14 +2338,14 @@ static void output_printk(struct trace_event_buffer *fbuffer)
 
 	event = &fbuffer->trace_file->event_call->event;
 
-	raw_spin_lock_irqsave(&tracepoint_iter_lock, flags);
+	spin_lock_irqsave(&tracepoint_iter_lock, flags);
 	trace_seq_init(&iter->seq);
 	iter->ent = fbuffer->entry;
 	event_call->event.funcs->trace(iter, 0, event);
 	trace_seq_putc(&iter->seq, 0);
 	printk("%s", iter->seq.buffer);
 
-	raw_spin_unlock_irqrestore(&tracepoint_iter_lock, flags);
+	spin_unlock_irqrestore(&tracepoint_iter_lock, flags);
 }
 
 int tracepoint_printk_sysctl(struct ctl_table *table, int write,
@@ -2749,16 +2457,16 @@ static inline void ftrace_exports_disable(void)
 	static_branch_disable(&ftrace_exports_enabled);
 }
 
-static void __maybe_unused ftrace_exports(struct ring_buffer_event *event)
+void ftrace_exports(struct ring_buffer_event *event)
 {
 	struct trace_export *export;
 
 	preempt_disable_notrace();
 
-	export = rcu_dereference_raw_check(ftrace_exports_list);
+	export = rcu_dereference_raw_notrace(ftrace_exports_list);
 	while (export) {
 		trace_process_export(export, event);
-		export = rcu_dereference_raw_check(export->next);
+		export = rcu_dereference_raw_notrace(export->next);
 	}
 
 	preempt_enable_notrace();
@@ -2844,147 +2552,11 @@ int unregister_ftrace_export(struct trace_export *export)
 }
 EXPORT_SYMBOL_GPL(unregister_ftrace_export);
 
-#ifdef CONFIG_SRD_TRACE
-
-#include <linux/time.h>
-#include <linux/atomic.h>
-#include <linux/dma-mapping.h>
-
-#define SRD_NUM_ENTRIES		(8 << 10)
-
-#define SRD_WITH_PARENT		0
-#define SRD_WITH_JIFFIES	0
-
-struct srd_record {
-	void		*ip;
-#if SRD_WITH_PARENT
-	void		*parent;
-#endif
-};
-
-struct srd_percpu {
-	uint32_t		index;
-#if SRD_WITH_JIFFIES
-	uint32_t		jiffies;
-#endif
-};
-
-struct silent_reboot_debug {
-	atomic_t		index;
-	struct srd_record	*r;
-	dma_addr_t		r_pa;
-	int			ncpu;
-	struct srd_percpu	cpu[CONFIG_NR_CPUS];
-} *srd;
-
-#define SRD_REC_SIZE_PER_CPU	(SRD_NUM_ENTRIES * sizeof(*srd->r))
-
-dma_addr_t srd_pa;
-struct srd_record *srd_rec[CONFIG_NR_CPUS];
-
-void srd_info_record(unsigned long ip, unsigned long parent_ip)
-{
-	unsigned long flags;
-	struct srd_record *r;
-	int cpu = smp_processor_id();
-	uint32_t index;
-
-	if (!srd || !srd->r)
-		return;
-
-	local_irq_save(flags);
-
-#if SRD_WITH_JIFFIES
-	srd->cpu[cpu].jiffies = jiffies;
-#endif
-	index = srd->cpu[cpu].index++;
-
-	r = srd_rec[cpu] + (index % SRD_NUM_ENTRIES);
-
-	r->ip = (void *)ip;
-#if SRD_WITH_PARENT
-	r->parent = (void *)parent_ip;
-#endif
-
-	local_irq_restore(flags);
-}
-
-#define SRD_PRINT_STR	"srd: 0x%p -> 0x%p 0x%zu\n"		\
-			"ip: 0x%p -> 0x%p 0x%zu\n",		\
-			srd, (void *)srd_pa, 			\
-			sizeof(*srd) / sizeof(uint32_t),	\
-			srd->r, (void *)srd->r_pa,		\
-			(SRD_REC_SIZE_PER_CPU * srd->ncpu) / sizeof(uint32_t)
-static ssize_t
-tracing_srd_read(struct file *filp, char __user *ubuf,
-	       size_t cnt, loff_t *ppos)
-{
-	char str[256];
-	int count;
-
-	if (srd && !*ppos) {
-		count = snprintf(str, sizeof(str), SRD_PRINT_STR);
-		return simple_read_from_buffer(ubuf, cnt, ppos, str, count);
-	} else {
-		return 0;
-	}
-}
-
-static const struct file_operations tracing_srd_fops = {
-	.read		= tracing_srd_read,
-};
-
-
-void srd_buf_init(struct device *dev)
-{
-	int cpu;
-
-	/*
-	 * Would have been ideal to do this in tracer_alloc_buffers.
-	 * However, the dma-map subsystem is not up during early_initcall,
-	 * and we get the following error
-	 * __dma_alloc_remap: not initialised
-	 * Backtrace:
-	 * [<c0012be8>] (dump_backtrace+0x0/0x120) from [<c040fc48>] (dump_stack+0x20/0x24)
-	 *  r6:00001000 r5:c0d7b640 r4:ddf32000 r3:c0881f44
-	 * [<c040fc28>] (dump_stack+0x0/0x24) from [<c001ab30>] (arm_dma_alloc+0x3e0/0x410)
-	 * [<c001a750>] (arm_dma_alloc+0x0/0x410) from [<c071153c>] (tracer_alloc_buffers+0x130/0x2c8)
-	 * [<c071140c>] (tracer_alloc_buffers+0x0/0x2c8) from [<c00087ac>] (do_one_initcall+0x40/0x17c)
-	 *  r7:00000000 r6:c071140c r5:c07368e4 r4:c07368e0
-	 * [<c000876c>] (do_one_initcall+0x0/0x17c) from [<c0700a3c>] (kernel_init+0x6c/0x1cc)
-	 *  r9:00000000 r8:00000000 r7:00000013 r6:c0066f28 r5:c07368e4
-	 * r4:c07368e0
-	 * [<c07009d0>] (kernel_init+0x0/0x1cc) from [<c0066f28>] (do_exit+0x0/0x864)
-	 */
-
-	srd = dma_alloc_coherent(dev, sizeof(*srd), &srd_pa, GFP_KERNEL);
-	if (!srd)
-		return;
-
-	srd->ncpu = CONFIG_NR_CPUS;
-	srd->r = dma_alloc_coherent(dev, SRD_REC_SIZE_PER_CPU * CONFIG_NR_CPUS,
-				&srd->r_pa, GFP_KERNEL);
-	if (!srd->r) {
-		dma_free_coherent(dev, sizeof(*srd), srd, srd_pa);
-		return;
-	}
-
-	for_each_possible_cpu(cpu)
-		srd_rec[cpu] = &srd->r[cpu * SRD_NUM_ENTRIES];
-
-	printk(SRD_PRINT_STR);
-
-}
-#endif /* CONFIG_SRD_TRACE */
-
 void
 trace_function(struct trace_array *tr,
 	       unsigned long ip, unsigned long parent_ip, unsigned long flags,
 	       int pc)
 {
-#ifdef CONFIG_SRD_TRACE
-	srd_info_record(ip, parent_ip);
-#else
 	struct trace_event_call *call = &event_function;
 	struct ring_buffer *buffer = tr->trace_buffer.buffer;
 	struct ring_buffer_event *event;
@@ -3003,26 +2575,16 @@ trace_function(struct trace_array *tr,
 			ftrace_exports(event);
 		__buffer_unlock_commit(buffer, event);
 	}
-#endif /* CONFIG_SRD_TRACE */
 }
 
 #ifdef CONFIG_STACKTRACE
 
-/* Allow 4 levels of nesting: normal, softirq, irq, NMI */
-#define FTRACE_KSTACK_NESTING	4
-
-#define FTRACE_KSTACK_ENTRIES	(PAGE_SIZE / FTRACE_KSTACK_NESTING)
-
+#define FTRACE_STACK_MAX_ENTRIES (PAGE_SIZE / sizeof(unsigned long))
 struct ftrace_stack {
-	unsigned long		calls[FTRACE_KSTACK_ENTRIES];
+	unsigned long		calls[FTRACE_STACK_MAX_ENTRIES];
 };
 
-
-struct ftrace_stacks {
-	struct ftrace_stack	stacks[FTRACE_KSTACK_NESTING];
-};
-
-static DEFINE_PER_CPU(struct ftrace_stacks, ftrace_stacks);
+static DEFINE_PER_CPU(struct ftrace_stack, ftrace_stack);
 static DEFINE_PER_CPU(int, ftrace_stack_reserve);
 
 static void __ftrace_trace_stack(struct ring_buffer *buffer,
@@ -3031,10 +2593,13 @@ static void __ftrace_trace_stack(struct ring_buffer *buffer,
 {
 	struct trace_event_call *call = &event_kernel_stack;
 	struct ring_buffer_event *event;
-	unsigned int size, nr_entries;
-	struct ftrace_stack *fstack;
 	struct stack_entry *entry;
-	int stackidx;
+	struct stack_trace trace;
+	int use_stack;
+	int size = FTRACE_STACK_ENTRIES;
+
+	trace.nr_entries	= 0;
+	trace.skip		= skip;
 
 	/*
 	 * Add one, for this function and the call to save_stack_trace()
@@ -3042,7 +2607,7 @@ static void __ftrace_trace_stack(struct ring_buffer *buffer,
 	 */
 #ifndef CONFIG_UNWINDER_ORC
 	if (!regs)
-		skip++;
+		trace.skip++;
 #endif
 
 	/*
@@ -3053,41 +2618,53 @@ static void __ftrace_trace_stack(struct ring_buffer *buffer,
 	 */
 	preempt_disable_notrace();
 
-	stackidx = __this_cpu_inc_return(ftrace_stack_reserve) - 1;
-
-	/* This should never happen. If it does, yell once and skip */
-	if (WARN_ON_ONCE(stackidx >= FTRACE_KSTACK_NESTING))
-		goto out;
-
+	use_stack = __this_cpu_inc_return(ftrace_stack_reserve);
 	/*
-	 * The above __this_cpu_inc_return() is 'atomic' cpu local. An
-	 * interrupt will either see the value pre increment or post
-	 * increment. If the interrupt happens pre increment it will have
-	 * restored the counter when it returns.  We just need a barrier to
-	 * keep gcc from moving things around.
+	 * We don't need any atomic variables, just a barrier.
+	 * If an interrupt comes in, we don't care, because it would
+	 * have exited and put the counter back to what we want.
+	 * We just need a barrier to keep gcc from moving things
+	 * around.
 	 */
 	barrier();
+	if (use_stack == 1) {
+		trace.entries		= this_cpu_ptr(ftrace_stack.calls);
+		trace.max_entries	= FTRACE_STACK_MAX_ENTRIES;
 
-	fstack = this_cpu_ptr(ftrace_stacks.stacks) + stackidx;
-	size = ARRAY_SIZE(fstack->calls);
+		if (regs)
+			save_stack_trace_regs(regs, &trace);
+		else
+			save_stack_trace(&trace);
 
-	if (regs) {
-		nr_entries = stack_trace_save_regs(regs, fstack->calls,
-						   size, skip);
-	} else {
-		nr_entries = stack_trace_save(fstack->calls, size, skip);
-	}
+		if (trace.nr_entries > size)
+			size = trace.nr_entries;
+	} else
+		/* From now on, use_stack is a boolean */
+		use_stack = 0;
 
-	size = nr_entries * sizeof(unsigned long);
+	size *= sizeof(unsigned long);
+
 	event = __trace_buffer_lock_reserve(buffer, TRACE_STACK,
-				    (sizeof(*entry) - sizeof(entry->caller)) + size,
-				    flags, pc);
+					    sizeof(*entry) + size, flags, pc);
 	if (!event)
 		goto out;
 	entry = ring_buffer_event_data(event);
 
-	memcpy(&entry->caller, fstack->calls, size);
-	entry->size = nr_entries;
+	memset(&entry->caller, 0, size);
+
+	if (use_stack)
+		memcpy(&entry->caller, trace.entries,
+		       trace.nr_entries * sizeof(unsigned long));
+	else {
+		trace.max_entries	= FTRACE_STACK_ENTRIES;
+		trace.entries		= entry->caller;
+		if (regs)
+			save_stack_trace_regs(regs, &trace);
+		else
+			save_stack_trace(&trace);
+	}
+
+	entry->size = trace.nr_entries;
 
 	if (!call_filter_check_discard(call, entry, buffer, event))
 		__buffer_unlock_commit(buffer, event);
@@ -3155,18 +2732,17 @@ void trace_dump_stack(int skip)
 	__ftrace_trace_stack(global_trace.trace_buffer.buffer,
 			     flags, skip, preempt_count(), NULL);
 }
-EXPORT_SYMBOL_GPL(trace_dump_stack);
 
-#ifdef CONFIG_USER_STACKTRACE_SUPPORT
 static DEFINE_PER_CPU(int, user_stack_count);
 
-static void
+void
 ftrace_trace_userstack(struct trace_array *tr,
 		       struct ring_buffer *buffer, unsigned long flags, int pc)
 {
 	struct trace_event_call *call = &event_user_stack;
 	struct ring_buffer_event *event;
 	struct userstack_entry *entry;
+	struct stack_trace trace;
 
 	if (!(tr->trace_flags & TRACE_ITER_USERSTACKTRACE))
 		return;
@@ -3197,7 +2773,12 @@ ftrace_trace_userstack(struct trace_array *tr,
 	entry->tgid		= current->tgid;
 	memset(&entry->caller, 0, sizeof(entry->caller));
 
-	stack_trace_save_user(entry->caller, FTRACE_STACK_ENTRIES);
+	trace.nr_entries	= 0;
+	trace.max_entries	= FTRACE_STACK_ENTRIES;
+	trace.skip		= 0;
+	trace.entries		= entry->caller;
+
+	save_stack_trace_user(&trace);
 	if (!call_filter_check_discard(call, entry, buffer, event))
 		__buffer_unlock_commit(buffer, event);
 
@@ -3206,13 +2787,13 @@ ftrace_trace_userstack(struct trace_array *tr,
  out:
 	preempt_enable();
 }
-#else /* CONFIG_USER_STACKTRACE_SUPPORT */
-static void ftrace_trace_userstack(struct trace_array *tr,
-				   struct ring_buffer *buffer,
-				   unsigned long flags, int pc)
+
+#ifdef UNUSED
+static void __trace_userstack(struct trace_array *tr, unsigned long flags)
 {
+	ftrace_trace_userstack(tr, flags, preempt_count());
 }
-#endif /* !CONFIG_USER_STACKTRACE_SUPPORT */
+#endif /* UNUSED */
 
 #endif /* CONFIG_STACKTRACE */
 
@@ -3222,7 +2803,7 @@ struct trace_buffer_struct {
 	char buffer[4][TRACE_BUF_SIZE];
 };
 
-static struct trace_buffer_struct __percpu *trace_percpu_buffer;
+static struct trace_buffer_struct *trace_percpu_buffer;
 
 /*
  * Thise allows for lockless recording.  If we're nested too deeply, then
@@ -3232,7 +2813,7 @@ static char *get_trace_buf(void)
 {
 	struct trace_buffer_struct *buffer = this_cpu_ptr(trace_percpu_buffer);
 
-	if (!trace_percpu_buffer || buffer->nesting >= 4)
+	if (!buffer || buffer->nesting >= 4)
 		return NULL;
 
 	buffer->nesting++;
@@ -3251,7 +2832,7 @@ static void put_trace_buf(void)
 
 static int alloc_percpu_trace_buffer(void)
 {
-	struct trace_buffer_struct __percpu *buffers;
+	struct trace_buffer_struct *buffers;
 
 	buffers = alloc_percpu(struct trace_buffer_struct);
 	if (WARN(!buffers, "Could not allocate percpu trace_printk buffer"))
@@ -3302,7 +2883,6 @@ void trace_printk_init_buffers(void)
 	if (global_trace.trace_buffer.buffer)
 		tracing_start_cmdline_record();
 }
-EXPORT_SYMBOL_GPL(trace_printk_init_buffers);
 
 void trace_printk_start_comm(void)
 {
@@ -3325,9 +2905,7 @@ static void trace_printk_start_stop_comm(int enabled)
 
 /**
  * trace_vbprintk - write binary msg to tracing buffer
- * @ip:    The address of the caller
- * @fmt:   The string format to write to the buffer
- * @args:  Arguments for @fmt
+ *
  */
 int trace_vbprintk(unsigned long ip, const char *fmt, va_list args)
 {
@@ -3468,7 +3046,6 @@ int trace_array_printk(struct trace_array *tr,
 	va_end(ap);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(trace_array_printk);
 
 __printf(3, 4)
 int trace_array_printk_buf(struct ring_buffer *buffer,
@@ -3694,6 +3271,9 @@ static void *s_start(struct seq_file *m, loff_t *pos)
 		return ERR_PTR(-EBUSY);
 #endif
 
+	if (!iter->snapshot)
+		atomic_inc(&trace_record_taskinfo_disabled);
+
 	if (*pos != iter->pos) {
 		iter->ent = NULL;
 		iter->cpu = 0;
@@ -3736,83 +3316,51 @@ static void s_stop(struct seq_file *m, void *p)
 		return;
 #endif
 
+	if (!iter->snapshot)
+		atomic_dec(&trace_record_taskinfo_disabled);
+
 	trace_access_unlock(iter->cpu_file);
 	trace_event_read_unlock();
-}
-
-static void
-get_total_entries_cpu(struct trace_buffer *buf, unsigned long *total,
-		      unsigned long *entries, int cpu)
-{
-	unsigned long count;
-
-	count = ring_buffer_entries_cpu(buf->buffer, cpu);
-	/*
-	 * If this buffer has skipped entries, then we hold all
-	 * entries for the trace and we need to ignore the
-	 * ones before the time stamp.
-	 */
-	if (per_cpu_ptr(buf->data, cpu)->skipped_entries) {
-		count -= per_cpu_ptr(buf->data, cpu)->skipped_entries;
-		/* total is the same as the entries */
-		*total = count;
-	} else
-		*total = count +
-			ring_buffer_overrun_cpu(buf->buffer, cpu);
-	*entries = count;
 }
 
 static void
 get_total_entries(struct trace_buffer *buf,
 		  unsigned long *total, unsigned long *entries)
 {
-	unsigned long t, e;
+	unsigned long count;
 	int cpu;
 
 	*total = 0;
 	*entries = 0;
 
 	for_each_tracing_cpu(cpu) {
-		get_total_entries_cpu(buf, &t, &e, cpu);
-		*total += t;
-		*entries += e;
+		count = ring_buffer_entries_cpu(buf->buffer, cpu);
+		/*
+		 * If this buffer has skipped entries, then we hold all
+		 * entries for the trace and we need to ignore the
+		 * ones before the time stamp.
+		 */
+		if (per_cpu_ptr(buf->data, cpu)->skipped_entries) {
+			count -= per_cpu_ptr(buf->data, cpu)->skipped_entries;
+			/* total is the same as the entries */
+			*total += count;
+		} else
+			*total += count +
+				ring_buffer_overrun_cpu(buf->buffer, cpu);
+		*entries += count;
 	}
-}
-
-unsigned long trace_total_entries_cpu(struct trace_array *tr, int cpu)
-{
-	unsigned long total, entries;
-
-	if (!tr)
-		tr = &global_trace;
-
-	get_total_entries_cpu(&tr->trace_buffer, &total, &entries, cpu);
-
-	return entries;
-}
-
-unsigned long trace_total_entries(struct trace_array *tr)
-{
-	unsigned long total, entries;
-
-	if (!tr)
-		tr = &global_trace;
-
-	get_total_entries(&tr->trace_buffer, &total, &entries);
-
-	return entries;
 }
 
 static void print_lat_help_header(struct seq_file *m)
 {
-	seq_puts(m, "#                    _------=> CPU#            \n"
-		    "#                   / _-----=> irqs-off        \n"
-		    "#                  | / _----=> need-resched    \n"
-		    "#                  || / _---=> hardirq/softirq \n"
-		    "#                  ||| / _--=> preempt-depth   \n"
-		    "#                  |||| /     delay            \n"
-		    "#  cmd     pid     ||||| time  |   caller      \n"
-		    "#     \\   /        |||||  \\    |   /         \n");
+	seq_puts(m, "#                  _------=> CPU#            \n"
+		    "#                 / _-----=> irqs-off        \n"
+		    "#                | / _----=> need-resched    \n"
+		    "#                || / _---=> hardirq/softirq \n"
+		    "#                ||| / _--=> preempt-depth   \n"
+		    "#                |||| /     delay            \n"
+		    "#  cmd     pid   ||||| time  |   caller      \n"
+		    "#     \\   /      |||||  \\    |   /         \n");
 }
 
 static void print_event_info(struct trace_buffer *buf, struct seq_file *m)
@@ -3833,26 +3381,33 @@ static void print_func_help_header(struct trace_buffer *buf, struct seq_file *m,
 
 	print_event_info(buf, m);
 
-	seq_printf(m, "#           TASK-PID    %s CPU#     TIMESTAMP  FUNCTION\n", tgid ? "   TGID   " : "");
-	seq_printf(m, "#              | |      %s   |         |         |\n",      tgid ? "     |    " : "");
+	seq_printf(m, "#           TASK-PID   %s  CPU#   TIMESTAMP  FUNCTION\n", tgid ? "TGID     " : "");
+	seq_printf(m, "#              | |     %s    |       |         |\n",	 tgid ? "  |      " : "");
 }
 
 static void print_func_help_header_irq(struct trace_buffer *buf, struct seq_file *m,
 				       unsigned int flags)
 {
 	bool tgid = flags & TRACE_ITER_RECORD_TGID;
-	const char *space = "            ";
-	int prec = tgid ? 12 : 2;
+	const char tgid_space[] = "          ";
+	const char space[] = "  ";
 
 	print_event_info(buf, m);
 
-	seq_printf(m, "#                            %.*s  _-----=> irqs-off\n", prec, space);
-	seq_printf(m, "#                            %.*s / _----=> need-resched\n", prec, space);
-	seq_printf(m, "#                            %.*s| / _---=> hardirq/softirq\n", prec, space);
-	seq_printf(m, "#                            %.*s|| / _--=> preempt-depth\n", prec, space);
-	seq_printf(m, "#                            %.*s||| /     delay\n", prec, space);
-	seq_printf(m, "#           TASK-PID  %.*s CPU#  ||||   TIMESTAMP  FUNCTION\n", prec, "     TGID   ");
-	seq_printf(m, "#              | |    %.*s   |   ||||      |         |\n", prec, "       |    ");
+	seq_printf(m, "#                          %s  _-----=> irqs-off\n",
+		   tgid ? tgid_space : space);
+	seq_printf(m, "#                          %s / _----=> need-resched\n",
+		   tgid ? tgid_space : space);
+	seq_printf(m, "#                          %s| / _---=> hardirq/softirq\n",
+		   tgid ? tgid_space : space);
+	seq_printf(m, "#                          %s|| / _--=> preempt-depth\n",
+		   tgid ? tgid_space : space);
+	seq_printf(m, "#                          %s||| /     delay\n",
+		   tgid ? tgid_space : space);
+	seq_printf(m, "#           TASK-PID %sCPU#  ||||    TIMESTAMP  FUNCTION\n",
+		   tgid ? "   TGID   " : space);
+	seq_printf(m, "#              | |   %s  |   ||||       |         |\n",
+		   tgid ? "     |    " : space);
 }
 
 void
@@ -4390,11 +3945,8 @@ release:
 
 int tracing_open_generic(struct inode *inode, struct file *filp)
 {
-	int ret;
-
-	ret = tracing_check_open_get_tr(NULL);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
 
 	filp->private_data = inode->i_private;
 	return 0;
@@ -4409,14 +3961,15 @@ bool tracing_is_disabled(void)
  * Open and update trace_array ref count.
  * Must have the current trace_array passed to it.
  */
-int tracing_open_generic_tr(struct inode *inode, struct file *filp)
+static int tracing_open_generic_tr(struct inode *inode, struct file *filp)
 {
 	struct trace_array *tr = inode->i_private;
-	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	filp->private_data = inode->i_private;
 
@@ -4485,11 +4038,10 @@ static int tracing_open(struct inode *inode, struct file *file)
 {
 	struct trace_array *tr = inode->i_private;
 	struct trace_iterator *iter;
-	int ret;
+	int ret = 0;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	/* If this file was open for write, then erase contents */
 	if ((file->f_mode & FMODE_WRITE) && (file->f_flags & O_TRUNC)) {
@@ -4504,7 +4056,7 @@ static int tracing_open(struct inode *inode, struct file *file)
 		if (cpu == RING_BUFFER_ALL_CPUS)
 			tracing_reset_online_cpus(trace_buf);
 		else
-			tracing_reset_cpu(trace_buf, cpu);
+			tracing_reset(trace_buf, cpu);
 	}
 
 	if (file->f_mode & FMODE_READ) {
@@ -4605,9 +4157,11 @@ static int show_traces_open(struct inode *inode, struct file *file)
 	struct seq_file *m;
 	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	ret = seq_open(file, &show_traces_seq_ops);
 	if (ret) {
@@ -4822,8 +4376,6 @@ int trace_keep_overwrite(struct tracer *tracer, u32 mask, int set)
 
 int set_tracer_flag(struct trace_array *tr, unsigned int mask, int enabled)
 {
-	int *map;
-
 	if ((mask == TRACE_ITER_RECORD_TGID) ||
 	    (mask == TRACE_ITER_RECORD_CMD))
 		lockdep_assert_held(&event_mutex);
@@ -4846,19 +4398,10 @@ int set_tracer_flag(struct trace_array *tr, unsigned int mask, int enabled)
 		trace_event_enable_cmd_record(enabled);
 
 	if (mask == TRACE_ITER_RECORD_TGID) {
-		if (!tgid_map) {
-			tgid_map_max = pid_max;
-			map = kvcalloc(tgid_map_max + 1, sizeof(*tgid_map),
-				       GFP_KERNEL);
-
-			/*
-			 * Pairs with smp_load_acquire() in
-			 * trace_find_tgid_ptr() to ensure that if it observes
-			 * the tgid_map we just allocated then it also observes
-			 * the corresponding tgid_map_max value.
-			 */
-			smp_store_release(&tgid_map, map);
-		}
+		if (!tgid_map)
+			tgid_map = kvcalloc(PID_MAX_DEFAULT + 1,
+					   sizeof(*tgid_map),
+					   GFP_KERNEL);
 		if (!tgid_map) {
 			tr->trace_flags &= ~TRACE_ITER_RECORD_TGID;
 			return -ENOMEM;
@@ -4894,15 +4437,13 @@ static int trace_set_options(struct trace_array *tr, char *option)
 	int neg = 0;
 	int ret;
 	size_t orig_len = strlen(option);
-	int len;
 
 	cmp = strstrip(option);
 
-	len = str_has_prefix(cmp, "no");
-	if (len)
+	if (strncmp(cmp, "no", 2) == 0) {
 		neg = 1;
-
-	cmp += len;
+		cmp += 2;
+	}
 
 	mutex_lock(&event_mutex);
 	mutex_lock(&trace_types_lock);
@@ -4978,9 +4519,11 @@ static int tracing_trace_options_open(struct inode *inode, struct file *file)
 	struct trace_array *tr = inode->i_private;
 	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	ret = single_open(file, tracing_trace_options_show, inode->i_private);
 	if (ret < 0)
@@ -5007,7 +4550,6 @@ static const char readme_msg[] =
 	"  trace_pipe\t\t- A consuming read to see the contents of the buffer\n"
 	"  current_tracer\t- function and latency tracers\n"
 	"  available_tracers\t- list of configured tracers for current_tracer\n"
-	"  error_log\t- error log for failed commands (that support it)\n"
 	"  buffer_size_kb\t- view and modify size of per cpu buffer\n"
 	"  buffer_total_size_kb  - view total size of all cpu buffers\n\n"
 	"  trace_clock\t\t-change the clock used to order events\n"
@@ -5028,7 +4570,7 @@ static const char readme_msg[] =
 	"  instances\t\t- Make sub-buffers with: mkdir instances/foo\n"
 	"\t\t\t  Remove sub-buffer with rmdir\n"
 	"  trace_options\t\t- Set format or modify how tracing happens\n"
-	"\t\t\t  Disable an option by prefixing 'no' to the\n"
+	"\t\t\t  Disable an option by adding a suffix 'no' to the\n"
 	"\t\t\t  option name\n"
 	"  saved_cmdlines_size\t- echo command number in here to store comm-pid list\n"
 #ifdef CONFIG_DYNAMIC_FTRACE
@@ -5093,49 +4635,31 @@ static const char readme_msg[] =
 	"\t\t\t  traces\n"
 #endif
 #endif /* CONFIG_STACK_TRACER */
-#ifdef CONFIG_DYNAMIC_EVENTS
-	"  dynamic_events\t\t- Create/append/remove/show the generic dynamic events\n"
-	"\t\t\t  Write into this file to define/undefine new trace events.\n"
-#endif
 #ifdef CONFIG_KPROBE_EVENTS
-	"  kprobe_events\t\t- Create/append/remove/show the kernel dynamic events\n"
+	"  kprobe_events\t\t- Add/remove/show the kernel dynamic events\n"
 	"\t\t\t  Write into this file to define/undefine new trace events.\n"
 #endif
 #ifdef CONFIG_UPROBE_EVENTS
-	"  uprobe_events\t\t- Create/append/remove/show the userspace dynamic events\n"
+	"  uprobe_events\t\t- Add/remove/show the userspace dynamic events\n"
 	"\t\t\t  Write into this file to define/undefine new trace events.\n"
 #endif
 #if defined(CONFIG_KPROBE_EVENTS) || defined(CONFIG_UPROBE_EVENTS)
 	"\t  accepts: event-definitions (one definition per line)\n"
 	"\t   Format: p[:[<group>/]<event>] <place> [<args>]\n"
 	"\t           r[maxactive][:[<group>/]<event>] <place> [<args>]\n"
-#ifdef CONFIG_HIST_TRIGGERS
-	"\t           s:[synthetic/]<event> <field> [<field>]\n"
-#endif
 	"\t           -:[<group>/]<event>\n"
 #ifdef CONFIG_KPROBE_EVENTS
 	"\t    place: [<module>:]<symbol>[+<offset>]|<memaddr>\n"
   "place (kretprobe): [<module>:]<symbol>[+<offset>]|<memaddr>\n"
 #endif
 #ifdef CONFIG_UPROBE_EVENTS
-  "   place (uprobe): <path>:<offset>[(ref_ctr_offset)]\n"
+	"\t    place: <path>:<offset>\n"
 #endif
 	"\t     args: <name>=fetcharg[:type]\n"
 	"\t fetcharg: %<register>, @<address>, @<symbol>[+|-<offset>],\n"
-#ifdef CONFIG_HAVE_FUNCTION_ARG_ACCESS_API
-	"\t           $stack<index>, $stack, $retval, $comm, $arg<N>,\n"
-#else
-	"\t           $stack<index>, $stack, $retval, $comm,\n"
-#endif
-	"\t           +|-[u]<offset>(<fetcharg>), \\imm-value, \\\"imm-string\"\n"
-	"\t     type: s8/16/32/64, u8/16/32/64, x8/16/32/64, string, symbol,\n"
-	"\t           b<bit-width>@<bit-offset>/<container-size>, ustring,\n"
-	"\t           <type>\\[<array-size>\\]\n"
-#ifdef CONFIG_HIST_TRIGGERS
-	"\t    field: <stype> <name>;\n"
-	"\t    stype: u8/u16/u32/u64, s8/s16/s32/s64, pid_t,\n"
-	"\t           [unsigned] char/int/long\n"
-#endif
+	"\t           $stack<index>, $stack, $retval, $comm\n"
+	"\t     type: s8/16/32/64, u8/16/32/64, x8/16/32/64, string,\n"
+	"\t           b<bit-width>@<bit-offset>/<container-size>\n"
 #endif
 	"  events/\t\t- Directory containing all trace event subsystems:\n"
 	"      enable\t\t- Write 0/1 to enable/disable tracing of all events\n"
@@ -5188,12 +4712,7 @@ static const char readme_msg[] =
 	"\t            [:size=#entries]\n"
 	"\t            [:pause][:continue][:clear]\n"
 	"\t            [:name=histname1]\n"
-	"\t            [:<handler>.<action>]\n"
 	"\t            [if <filter>]\n\n"
-	"\t    Note, special fields can be used as well:\n"
-	"\t            common_timestamp - to record current timestamp\n"
-	"\t            common_cpu - to record the CPU the event happened on\n"
-	"\n"
 	"\t    When a matching event is hit, an entry is added to a hash\n"
 	"\t    table using the key(s) and value(s) named, and the value of a\n"
 	"\t    sum called 'hitcount' is incremented.  Keys and values\n"
@@ -5233,21 +4752,8 @@ static const char readme_msg[] =
 	"\t    unchanged.\n\n"
 	"\t    The enable_hist and disable_hist triggers can be used to\n"
 	"\t    have one event conditionally start and stop another event's\n"
-	"\t    already-attached hist trigger.  The syntax is analogous to\n"
-	"\t    the enable_event and disable_event triggers.\n\n"
-	"\t    Hist trigger handlers and actions are executed whenever a\n"
-	"\t    a histogram entry is added or updated.  They take the form:\n\n"
-	"\t        <handler>.<action>\n\n"
-	"\t    The available handlers are:\n\n"
-	"\t        onmatch(matching.event)  - invoke on addition or update\n"
-	"\t        onmax(var)               - invoke if var exceeds current max\n"
-	"\t        onchange(var)            - invoke action if var changes\n\n"
-	"\t    The available actions are:\n\n"
-	"\t        trace(<synthetic_event>,param list)  - generate synthetic event\n"
-	"\t        save(field,...)                      - save current event fields\n"
-#ifdef CONFIG_TRACER_SNAPSHOT
-	"\t        snapshot()                           - snapshot the trace buffer\n"
-#endif
+	"\t    already-attached hist trigger.  The syntax is analagous to\n"
+	"\t    the enable_event and disable_event triggers.\n"
 #endif
 ;
 
@@ -5267,16 +4773,37 @@ static const struct file_operations tracing_readme_fops = {
 
 static void *saved_tgids_next(struct seq_file *m, void *v, loff_t *pos)
 {
-	int pid = ++(*pos);
+	int *ptr = v;
 
-	return trace_find_tgid_ptr(pid);
+	if (*pos || m->count)
+		ptr++;
+
+	(*pos)++;
+
+	for (; ptr <= &tgid_map[PID_MAX_DEFAULT]; ptr++) {
+		if (trace_find_tgid(*ptr))
+			return ptr;
+	}
+
+	return NULL;
 }
 
 static void *saved_tgids_start(struct seq_file *m, loff_t *pos)
 {
-	int pid = *pos;
+	void *v;
+	loff_t l = 0;
 
-	return trace_find_tgid_ptr(pid);
+	if (!tgid_map)
+		return NULL;
+
+	v = &tgid_map[0];
+	while (l <= *pos) {
+		v = saved_tgids_next(m, v, &l);
+		if (!v)
+			return NULL;
+	}
+
+	return v;
 }
 
 static void saved_tgids_stop(struct seq_file *m, void *v)
@@ -5285,14 +4812,9 @@ static void saved_tgids_stop(struct seq_file *m, void *v)
 
 static int saved_tgids_show(struct seq_file *m, void *v)
 {
-	int *entry = (int *)v;
-	int pid = entry - tgid_map;
-	int tgid = *entry;
+	int pid = (int *)v - tgid_map;
 
-	if (tgid == 0)
-		return SEQ_SKIP;
-
-	seq_printf(m, "%d %d\n", pid, tgid);
+	seq_printf(m, "%d %d\n", pid, trace_find_tgid(pid));
 	return 0;
 }
 
@@ -5305,11 +4827,8 @@ static const struct seq_operations tracing_saved_tgids_seq_ops = {
 
 static int tracing_saved_tgids_open(struct inode *inode, struct file *filp)
 {
-	int ret;
-
-	ret = tracing_check_open_get_tr(NULL);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
 
 	return seq_open(filp, &tracing_saved_tgids_seq_ops);
 }
@@ -5385,11 +4904,8 @@ static const struct seq_operations tracing_saved_cmdlines_seq_ops = {
 
 static int tracing_saved_cmdlines_open(struct inode *inode, struct file *filp)
 {
-	int ret;
-
-	ret = tracing_check_open_get_tr(NULL);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
 
 	return seq_open(filp, &tracing_saved_cmdlines_seq_ops);
 }
@@ -5553,11 +5069,8 @@ static const struct seq_operations tracing_eval_map_seq_ops = {
 
 static int tracing_eval_map_open(struct inode *inode, struct file *filp)
 {
-	int ret;
-
-	ret = tracing_check_open_get_tr(NULL);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
 
 	return seq_open(filp, &tracing_eval_map_seq_ops);
 }
@@ -5847,16 +5360,10 @@ static void tracing_set_nop(struct trace_array *tr)
 	tr->current_trace = &nop_trace;
 }
 
-static bool tracer_options_updated;
-
 static void add_tracer_options(struct trace_array *tr, struct tracer *t)
 {
 	/* Only enable if the directory has been created already. */
 	if (!tr->dir)
-		return;
-
-	/* Only create trace option files after update_tracer_options finish */
-	if (!tracer_options_updated)
 		return;
 
 	create_trace_option_files(tr, t);
@@ -5891,16 +5398,6 @@ static int tracing_set_tracer(struct trace_array *tr, const char *buf)
 	if (t == tr->current_trace)
 		goto out;
 
-#ifdef CONFIG_TRACER_SNAPSHOT
-	if (t->use_max_tr) {
-		arch_spin_lock(&tr->max_lock);
-		if (tr->cond_snapshot)
-			ret = -EBUSY;
-		arch_spin_unlock(&tr->max_lock);
-		if (ret)
-			goto out;
-	}
-#endif
 	/* Some tracers won't work on kernel command line */
 	if (system_state < SYSTEM_RUNNING && t->noboot) {
 		pr_warn("Tracer '%s' is not allowed on command line, ignored\n",
@@ -5915,7 +5412,7 @@ static int tracing_set_tracer(struct trace_array *tr, const char *buf)
 	}
 
 	/* If trace pipe files are being read, we can't change the tracer */
-	if (tr->trace_ref) {
+	if (tr->current_trace->ref) {
 		ret = -EBUSY;
 		goto out;
 	}
@@ -5927,7 +5424,7 @@ static int tracing_set_tracer(struct trace_array *tr, const char *buf)
 	if (tr->current_trace->reset)
 		tr->current_trace->reset(tr);
 
-	/* Current trace needs to be nop_trace before synchronize_rcu */
+	/* Current trace needs to be nop_trace before synchronize_sched */
 	tr->current_trace = &nop_trace;
 
 #ifdef CONFIG_TRACER_MAX_TRACE
@@ -5941,7 +5438,7 @@ static int tracing_set_tracer(struct trace_array *tr, const char *buf)
 		 * The update_max_tr is called from interrupts disabled
 		 * so a synchronized_sched() is sufficient.
 		 */
-		synchronize_rcu();
+		synchronize_sched();
 		free_snapshot(tr);
 	}
 #endif
@@ -6086,11 +5583,13 @@ static int tracing_open_pipe(struct inode *inode, struct file *filp)
 {
 	struct trace_array *tr = inode->i_private;
 	struct trace_iterator *iter;
-	int ret;
+	int ret = 0;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	mutex_lock(&trace_types_lock);
 
@@ -6131,7 +5630,7 @@ static int tracing_open_pipe(struct inode *inode, struct file *filp)
 
 	nonseekable_open(inode, filp);
 
-	tr->trace_ref++;
+	tr->current_trace->ref++;
 out:
 	mutex_unlock(&trace_types_lock);
 	return ret;
@@ -6150,7 +5649,7 @@ static int tracing_release_pipe(struct inode *inode, struct file *file)
 
 	mutex_lock(&trace_types_lock);
 
-	tr->trace_ref--;
+	tr->current_trace->ref--;
 
 	if (iter->trace->pipe_close)
 		iter->trace->pipe_close(iter);
@@ -6219,7 +5718,7 @@ static int tracing_wait_pipe(struct file *filp)
 
 		mutex_unlock(&iter->mutex);
 
-		ret = wait_on_pipe(iter, 0);
+		ret = wait_on_pipe(iter, false);
 
 		mutex_lock(&iter->mutex);
 
@@ -6336,6 +5835,7 @@ static void tracing_spd_release_pipe(struct splice_pipe_desc *spd,
 }
 
 static const struct pipe_buf_operations tracing_pipe_buf_ops = {
+	.can_merge		= 0,
 	.confirm		= generic_pipe_buf_confirm,
 	.release		= generic_pipe_buf_release,
 	.steal			= generic_pipe_buf_steal,
@@ -6615,13 +6115,13 @@ tracing_mark_write(struct file *filp, const char __user *ubuf,
 	struct ring_buffer *buffer;
 	struct print_entry *entry;
 	unsigned long irq_flags;
+	const char faulted[] = "<faulted>";
 	ssize_t written;
 	int size;
 	int len;
 
 /* Used in tracing_mark_raw_write() as well */
-#define FAULTED_STR "<faulted>"
-#define FAULTED_SIZE (sizeof(FAULTED_STR) - 1) /* '\0' is already accounted for */
+#define FAULTED_SIZE (sizeof(faulted) - 1) /* '\0' is already accounted for */
 
 	if (tracing_disabled)
 		return -EINVAL;
@@ -6653,7 +6153,7 @@ tracing_mark_write(struct file *filp, const char __user *ubuf,
 
 	len = __copy_from_user_inatomic(&entry->buf, ubuf, cnt);
 	if (len) {
-		memcpy(&entry->buf, FAULTED_STR, FAULTED_SIZE);
+		memcpy(&entry->buf, faulted, FAULTED_SIZE);
 		cnt = FAULTED_SIZE;
 		written = -EFAULT;
 	} else
@@ -6694,6 +6194,7 @@ tracing_mark_raw_write(struct file *filp, const char __user *ubuf,
 	struct ring_buffer_event *event;
 	struct ring_buffer *buffer;
 	struct raw_data_entry *entry;
+	const char faulted[] = "<faulted>";
 	unsigned long irq_flags;
 	ssize_t written;
 	int size;
@@ -6733,7 +6234,7 @@ tracing_mark_raw_write(struct file *filp, const char __user *ubuf,
 	len = __copy_from_user_inatomic(&entry->id, ubuf, cnt);
 	if (len) {
 		entry->id = -1;
-		memcpy(&entry->buf, FAULTED_STR, FAULTED_SIZE);
+		memcpy(&entry->buf, faulted, FAULTED_SIZE);
 		written = -EFAULT;
 	} else
 		written = cnt;
@@ -6828,9 +6329,11 @@ static int tracing_clock_open(struct inode *inode, struct file *file)
 	struct trace_array *tr = inode->i_private;
 	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr))
+		return -ENODEV;
 
 	ret = single_open(file, tracing_clock_show, inode->i_private);
 	if (ret < 0)
@@ -6860,9 +6363,11 @@ static int tracing_time_stamp_mode_open(struct inode *inode, struct file *file)
 	struct trace_array *tr = inode->i_private;
 	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr))
+		return -ENODEV;
 
 	ret = single_open(file, tracing_time_stamp_mode_show, inode->i_private);
 	if (ret < 0)
@@ -6915,11 +6420,10 @@ static int tracing_snapshot_open(struct inode *inode, struct file *file)
 	struct trace_array *tr = inode->i_private;
 	struct trace_iterator *iter;
 	struct seq_file *m;
-	int ret;
+	int ret = 0;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	if (file->f_mode & FMODE_READ) {
 		iter = __tracing_open(inode, file, true);
@@ -6976,13 +6480,6 @@ tracing_snapshot_write(struct file *filp, const char __user *ubuf, size_t cnt,
 		goto out;
 	}
 
-	arch_spin_lock(&tr->max_lock);
-	if (tr->cond_snapshot)
-		ret = -EBUSY;
-	arch_spin_unlock(&tr->max_lock);
-	if (ret)
-		goto out;
-
 	switch (val) {
 	case 0:
 		if (iter->cpu_file != RING_BUFFER_ALL_CPUS) {
@@ -7010,7 +6507,7 @@ tracing_snapshot_write(struct file *filp, const char __user *ubuf, size_t cnt,
 		local_irq_disable();
 		/* Now, we're going to swap */
 		if (iter->cpu_file == RING_BUFFER_ALL_CPUS)
-			update_max_tr(tr, current, smp_processor_id(), NULL);
+			update_max_tr(tr, current, smp_processor_id());
 		else
 			update_max_tr_single(tr, current, iter->cpu_file);
 		local_irq_enable();
@@ -7020,7 +6517,7 @@ tracing_snapshot_write(struct file *filp, const char __user *ubuf, size_t cnt,
 			if (iter->cpu_file == RING_BUFFER_ALL_CPUS)
 				tracing_reset_online_cpus(&tr->max_buffer);
 			else
-				tracing_reset_cpu(&tr->max_buffer, iter->cpu_file);
+				tracing_reset(&tr->max_buffer, iter->cpu_file);
 		}
 		break;
 	}
@@ -7064,7 +6561,6 @@ static int snapshot_raw_open(struct inode *inode, struct file *filp)
 	struct ftrace_buffer_info *info;
 	int ret;
 
-	/* The following checks for tracefs lockdown */
 	ret = tracing_buffers_open(inode, filp);
 	if (ret < 0)
 		return ret;
@@ -7186,261 +6682,17 @@ static const struct file_operations snapshot_raw_fops = {
 
 #endif /* CONFIG_TRACER_SNAPSHOT */
 
-#define TRACING_LOG_ERRS_MAX	8
-#define TRACING_LOG_LOC_MAX	128
-
-#define CMD_PREFIX "  Command: "
-
-struct err_info {
-	const char	**errs;	/* ptr to loc-specific array of err strings */
-	u8		type;	/* index into errs -> specific err string */
-	u8		pos;	/* MAX_FILTER_STR_VAL = 256 */
-	u64		ts;
-};
-
-struct tracing_log_err {
-	struct list_head	list;
-	struct err_info		info;
-	char			loc[TRACING_LOG_LOC_MAX]; /* err location */
-	char			cmd[MAX_FILTER_STR_VAL]; /* what caused err */
-};
-
-static DEFINE_MUTEX(tracing_err_log_lock);
-
-static struct tracing_log_err *get_tracing_log_err(struct trace_array *tr)
-{
-	struct tracing_log_err *err;
-
-	if (tr->n_err_log_entries < TRACING_LOG_ERRS_MAX) {
-		err = kzalloc(sizeof(*err), GFP_KERNEL);
-		if (!err)
-			err = ERR_PTR(-ENOMEM);
-		else
-			tr->n_err_log_entries++;
-
-		return err;
-	}
-
-	err = list_first_entry(&tr->err_log, struct tracing_log_err, list);
-	list_del(&err->list);
-
-	return err;
-}
-
-/**
- * err_pos - find the position of a string within a command for error careting
- * @cmd: The tracing command that caused the error
- * @str: The string to position the caret at within @cmd
- *
- * Finds the position of the first occurence of @str within @cmd.  The
- * return value can be passed to tracing_log_err() for caret placement
- * within @cmd.
- *
- * Returns the index within @cmd of the first occurence of @str or 0
- * if @str was not found.
- */
-unsigned int err_pos(char *cmd, const char *str)
-{
-	char *found;
-
-	if (WARN_ON(!strlen(cmd)))
-		return 0;
-
-	found = strstr(cmd, str);
-	if (found)
-		return found - cmd;
-
-	return 0;
-}
-
-/**
- * tracing_log_err - write an error to the tracing error log
- * @tr: The associated trace array for the error (NULL for top level array)
- * @loc: A string describing where the error occurred
- * @cmd: The tracing command that caused the error
- * @errs: The array of loc-specific static error strings
- * @type: The index into errs[], which produces the specific static err string
- * @pos: The position the caret should be placed in the cmd
- *
- * Writes an error into tracing/error_log of the form:
- *
- * <loc>: error: <text>
- *   Command: <cmd>
- *              ^
- *
- * tracing/error_log is a small log file containing the last
- * TRACING_LOG_ERRS_MAX errors (8).  Memory for errors isn't allocated
- * unless there has been a tracing error, and the error log can be
- * cleared and have its memory freed by writing the empty string in
- * truncation mode to it i.e. echo > tracing/error_log.
- *
- * NOTE: the @errs array along with the @type param are used to
- * produce a static error string - this string is not copied and saved
- * when the error is logged - only a pointer to it is saved.  See
- * existing callers for examples of how static strings are typically
- * defined for use with tracing_log_err().
- */
-void tracing_log_err(struct trace_array *tr,
-		     const char *loc, const char *cmd,
-		     const char **errs, u8 type, u8 pos)
-{
-	struct tracing_log_err *err;
-
-	if (!tr)
-		tr = &global_trace;
-
-	mutex_lock(&tracing_err_log_lock);
-	err = get_tracing_log_err(tr);
-	if (PTR_ERR(err) == -ENOMEM) {
-		mutex_unlock(&tracing_err_log_lock);
-		return;
-	}
-
-	snprintf(err->loc, TRACING_LOG_LOC_MAX, "%s: error: ", loc);
-	snprintf(err->cmd, MAX_FILTER_STR_VAL,"\n" CMD_PREFIX "%s\n", cmd);
-
-	err->info.errs = errs;
-	err->info.type = type;
-	err->info.pos = pos;
-	err->info.ts = local_clock();
-
-	list_add_tail(&err->list, &tr->err_log);
-	mutex_unlock(&tracing_err_log_lock);
-}
-
-static void clear_tracing_err_log(struct trace_array *tr)
-{
-	struct tracing_log_err *err, *next;
-
-	mutex_lock(&tracing_err_log_lock);
-	list_for_each_entry_safe(err, next, &tr->err_log, list) {
-		list_del(&err->list);
-		kfree(err);
-	}
-
-	tr->n_err_log_entries = 0;
-	mutex_unlock(&tracing_err_log_lock);
-}
-
-static void *tracing_err_log_seq_start(struct seq_file *m, loff_t *pos)
-{
-	struct trace_array *tr = m->private;
-
-	mutex_lock(&tracing_err_log_lock);
-
-	return seq_list_start(&tr->err_log, *pos);
-}
-
-static void *tracing_err_log_seq_next(struct seq_file *m, void *v, loff_t *pos)
-{
-	struct trace_array *tr = m->private;
-
-	return seq_list_next(v, &tr->err_log, pos);
-}
-
-static void tracing_err_log_seq_stop(struct seq_file *m, void *v)
-{
-	mutex_unlock(&tracing_err_log_lock);
-}
-
-static void tracing_err_log_show_pos(struct seq_file *m, u8 pos)
-{
-	u8 i;
-
-	for (i = 0; i < sizeof(CMD_PREFIX) - 1; i++)
-		seq_putc(m, ' ');
-	for (i = 0; i < pos; i++)
-		seq_putc(m, ' ');
-	seq_puts(m, "^\n");
-}
-
-static int tracing_err_log_seq_show(struct seq_file *m, void *v)
-{
-	struct tracing_log_err *err = v;
-
-	if (err) {
-		const char *err_text = err->info.errs[err->info.type];
-		u64 sec = err->info.ts;
-		u32 nsec;
-
-		nsec = do_div(sec, NSEC_PER_SEC);
-		seq_printf(m, "[%5llu.%06u] %s%s", sec, nsec / 1000,
-			   err->loc, err_text);
-		seq_printf(m, "%s", err->cmd);
-		tracing_err_log_show_pos(m, err->info.pos);
-	}
-
-	return 0;
-}
-
-static const struct seq_operations tracing_err_log_seq_ops = {
-	.start  = tracing_err_log_seq_start,
-	.next   = tracing_err_log_seq_next,
-	.stop   = tracing_err_log_seq_stop,
-	.show   = tracing_err_log_seq_show
-};
-
-static int tracing_err_log_open(struct inode *inode, struct file *file)
-{
-	struct trace_array *tr = inode->i_private;
-	int ret = 0;
-
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
-
-	/* If this file was opened for write, then erase contents */
-	if ((file->f_mode & FMODE_WRITE) && (file->f_flags & O_TRUNC))
-		clear_tracing_err_log(tr);
-
-	if (file->f_mode & FMODE_READ) {
-		ret = seq_open(file, &tracing_err_log_seq_ops);
-		if (!ret) {
-			struct seq_file *m = file->private_data;
-			m->private = tr;
-		} else {
-			trace_array_put(tr);
-		}
-	}
-	return ret;
-}
-
-static ssize_t tracing_err_log_write(struct file *file,
-				     const char __user *buffer,
-				     size_t count, loff_t *ppos)
-{
-	return count;
-}
-
-static int tracing_err_log_release(struct inode *inode, struct file *file)
-{
-	struct trace_array *tr = inode->i_private;
-
-	trace_array_put(tr);
-
-	if (file->f_mode & FMODE_READ)
-		seq_release(inode, file);
-
-	return 0;
-}
-
-static const struct file_operations tracing_err_log_fops = {
-	.open           = tracing_err_log_open,
-	.write		= tracing_err_log_write,
-	.read           = seq_read,
-	.llseek         = seq_lseek,
-	.release        = tracing_err_log_release,
-};
-
 static int tracing_buffers_open(struct inode *inode, struct file *filp)
 {
 	struct trace_array *tr = inode->i_private;
 	struct ftrace_buffer_info *info;
 	int ret;
 
-	ret = tracing_check_open_get_tr(tr);
-	if (ret)
-		return ret;
+	if (tracing_disabled)
+		return -ENODEV;
+
+	if (trace_array_get(tr) < 0)
+		return -ENODEV;
 
 	info = kzalloc(sizeof(*info), GFP_KERNEL);
 	if (!info) {
@@ -7460,7 +6712,7 @@ static int tracing_buffers_open(struct inode *inode, struct file *filp)
 
 	filp->private_data = info;
 
-	tr->trace_ref++;
+	tr->current_trace->ref++;
 
 	mutex_unlock(&trace_types_lock);
 
@@ -7527,7 +6779,7 @@ tracing_buffers_read(struct file *filp, char __user *ubuf,
 			if ((filp->f_flags & O_NONBLOCK))
 				return -EAGAIN;
 
-			ret = wait_on_pipe(iter, 0);
+			ret = wait_on_pipe(iter, false);
 			if (ret)
 				return ret;
 
@@ -7561,7 +6813,7 @@ static int tracing_buffers_release(struct inode *inode, struct file *file)
 
 	mutex_lock(&trace_types_lock);
 
-	iter->tr->trace_ref--;
+	iter->tr->current_trace->ref--;
 
 	__trace_array_put(iter->tr);
 
@@ -7613,6 +6865,7 @@ static bool buffer_pipe_buf_get(struct pipe_inode_info *pipe,
 
 /* Pipe buffer operations for a buffer. */
 static const struct pipe_buf_operations buffer_pipe_buf_ops = {
+	.can_merge		= 0,
 	.confirm		= generic_pipe_buf_confirm,
 	.release		= buffer_pipe_buf_release,
 	.steal			= generic_pipe_buf_nosteal,
@@ -7727,7 +6980,7 @@ tracing_buffers_splice_read(struct file *file, loff_t *ppos,
 		if ((file->f_flags & O_NONBLOCK) || (flags & SPLICE_F_NONBLOCK))
 			goto out;
 
-		ret = wait_on_pipe(iter, iter->tr->buffer_percent);
+		ret = wait_on_pipe(iter, true);
 		if (ret)
 			goto out;
 
@@ -8443,54 +7696,7 @@ static const struct file_operations rb_simple_fops = {
 	.llseek		= default_llseek,
 };
 
-static ssize_t
-buffer_percent_read(struct file *filp, char __user *ubuf,
-		    size_t cnt, loff_t *ppos)
-{
-	struct trace_array *tr = filp->private_data;
-	char buf[64];
-	int r;
-
-	r = tr->buffer_percent;
-	r = sprintf(buf, "%d\n", r);
-
-	return simple_read_from_buffer(ubuf, cnt, ppos, buf, r);
-}
-
-static ssize_t
-buffer_percent_write(struct file *filp, const char __user *ubuf,
-		     size_t cnt, loff_t *ppos)
-{
-	struct trace_array *tr = filp->private_data;
-	unsigned long val;
-	int ret;
-
-	ret = kstrtoul_from_user(ubuf, cnt, 10, &val);
-	if (ret)
-		return ret;
-
-	if (val > 100)
-		return -EINVAL;
-
-	if (!val)
-		val = 1;
-
-	tr->buffer_percent = val;
-
-	(*ppos)++;
-
-	return cnt;
-}
-
-static const struct file_operations buffer_percent_fops = {
-	.open		= tracing_open_generic_tr,
-	.read		= buffer_percent_read,
-	.write		= buffer_percent_write,
-	.release	= tracing_release_generic_tr,
-	.llseek		= default_llseek,
-};
-
-static struct dentry *trace_instance_dir;
+struct dentry *trace_instance_dir;
 
 static void
 init_tracer_tracefs(struct trace_array *tr, struct dentry *d_tracer);
@@ -8606,12 +7812,11 @@ static void __update_tracer_options(struct trace_array *tr)
 static void update_tracer_options(struct trace_array *tr)
 {
 	mutex_lock(&trace_types_lock);
-	tracer_options_updated = true;
 	__update_tracer_options(tr);
 	mutex_unlock(&trace_types_lock);
 }
 
-struct trace_array *trace_array_create(const char *name)
+static int instance_mkdir(const char *name)
 {
 	struct trace_array *tr;
 	int ret;
@@ -8650,7 +7855,6 @@ struct trace_array *trace_array_create(const char *name)
 	INIT_LIST_HEAD(&tr->systems);
 	INIT_LIST_HEAD(&tr->events);
 	INIT_LIST_HEAD(&tr->hist_vars);
-	INIT_LIST_HEAD(&tr->err_log);
 
 	if (allocate_trace_buffers(tr, trace_buf_size) < 0)
 		goto out_free_tr;
@@ -8676,7 +7880,7 @@ struct trace_array *trace_array_create(const char *name)
 	mutex_unlock(&trace_types_lock);
 	mutex_unlock(&event_mutex);
 
-	return tr;
+	return 0;
 
  out_free_tr:
 	free_trace_buffers(tr);
@@ -8688,21 +7892,33 @@ struct trace_array *trace_array_create(const char *name)
 	mutex_unlock(&trace_types_lock);
 	mutex_unlock(&event_mutex);
 
-	return ERR_PTR(ret);
-}
-EXPORT_SYMBOL_GPL(trace_array_create);
+	return ret;
 
-static int instance_mkdir(const char *name)
-{
-	return PTR_ERR_OR_ZERO(trace_array_create(name));
 }
 
-static int __remove_instance(struct trace_array *tr)
+static int instance_rmdir(const char *name)
 {
+	struct trace_array *tr;
+	int found = 0;
+	int ret;
 	int i;
 
-	if (tr->ref || (tr->current_trace && tr->trace_ref))
-		return -EBUSY;
+	mutex_lock(&event_mutex);
+	mutex_lock(&trace_types_lock);
+
+	ret = -ENODEV;
+	list_for_each_entry(tr, &ftrace_trace_arrays, list) {
+		if (tr->name && strcmp(tr->name, name) == 0) {
+			found = 1;
+			break;
+		}
+	}
+	if (!found)
+		goto out_unlock;
+
+	ret = -EBUSY;
+	if (tr->ref || (tr->current_trace && tr->current_trace->ref))
+		goto out_unlock;
 
 	list_del(&tr->list);
 
@@ -8728,55 +7944,10 @@ static int __remove_instance(struct trace_array *tr)
 	free_cpumask_var(tr->tracing_cpumask);
 	kfree(tr->name);
 	kfree(tr);
-	tr = NULL;
 
-	return 0;
-}
+	ret = 0;
 
-int trace_array_destroy(struct trace_array *this_tr)
-{
-	struct trace_array *tr;
-	int ret;
-
-	if (!this_tr)
-		return -EINVAL;
-
-	mutex_lock(&event_mutex);
-	mutex_lock(&trace_types_lock);
-
-	ret = -ENODEV;
-
-	/* Making sure trace array exists before destroying it. */
-	list_for_each_entry(tr, &ftrace_trace_arrays, list) {
-		if (tr == this_tr) {
-			ret = __remove_instance(tr);
-			break;
-		}
-	}
-
-	mutex_unlock(&trace_types_lock);
-	mutex_unlock(&event_mutex);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(trace_array_destroy);
-
-static int instance_rmdir(const char *name)
-{
-	struct trace_array *tr;
-	int ret;
-
-	mutex_lock(&event_mutex);
-	mutex_lock(&trace_types_lock);
-
-	ret = -ENODEV;
-	list_for_each_entry(tr, &ftrace_trace_arrays, list) {
-		if (tr->name && strcmp(tr->name, name) == 0) {
-			ret = __remove_instance(tr);
-			break;
-		}
-	}
-
+ out_unlock:
 	mutex_unlock(&trace_types_lock);
 	mutex_unlock(&event_mutex);
 
@@ -8846,15 +8017,11 @@ init_tracer_tracefs(struct trace_array *tr, struct dentry *d_tracer)
 	trace_create_file("timestamp_mode", 0444, d_tracer, tr,
 			  &trace_time_stamp_mode_fops);
 
-	tr->buffer_percent = 50;
-
-	trace_create_file("buffer_percent", 0444, d_tracer,
-			tr, &buffer_percent_fops);
-
 	create_trace_options_dir(tr);
 
 #if defined(CONFIG_TRACER_MAX_TRACE) || defined(CONFIG_HWLAT_TRACER)
-	trace_create_maxlat_file(tr, d_tracer);
+	trace_create_file("tracing_max_latency", 0644, d_tracer,
+			&tr->max_latency, &tracing_max_lat_fops);
 #endif
 
 	if (ftrace_create_function_files(tr, d_tracer))
@@ -8864,9 +8031,6 @@ init_tracer_tracefs(struct trace_array *tr, struct dentry *d_tracer)
 	trace_create_file("snapshot", 0644, d_tracer,
 			  tr, &snapshot_fops);
 #endif
-
-	trace_create_file("error_log", 0644, d_tracer,
-			  tr, &tracing_err_log_fops);
 
 	for_each_tracing_cpu(cpu)
 		tracing_init_tracefs_percpu(tr, cpu);
@@ -8907,11 +8071,6 @@ struct dentry *tracing_init_dentry(void)
 {
 	struct trace_array *tr = &global_trace;
 
-	if (security_locked_down(LOCKDOWN_TRACEFS)) {
-		pr_warning("Tracing disabled due to lockdown\n");
-		return ERR_PTR(-EPERM);
-	}
-
 	/* The top level trace array uses  NULL as parent */
 	if (tr->dir)
 		return NULL;
@@ -8929,6 +8088,10 @@ struct dentry *tracing_init_dentry(void)
 	 */
 	tr->dir = debugfs_create_automount("tracing", NULL,
 					   trace_automount, NULL);
+	if (!tr->dir) {
+		pr_warn_once("Could not create debugfs directory 'tracing'\n");
+		return ERR_PTR(-ENOMEM);
+	}
 
 	return NULL;
 }
@@ -9057,11 +8220,6 @@ static __init int tracer_init_tracefs(void)
 	trace_create_file("dyn_ftrace_total_info", 0444, d_tracer,
 			&ftrace_update_tot_cnt, &tracing_dyn_info_fops);
 #endif
-
-#ifdef CONFIG_SRD_TRACE
-	trace_create_file("srd", 0444, d_tracer,
-		srd, &tracing_srd_fops);
-#endif /* CONFIG_SRD_TRACE */
 
 	create_trace_instances(d_tracer);
 
@@ -9359,12 +8517,6 @@ __init static int tracer_alloc_buffers(void)
 	int ring_buf_size;
 	int ret = -ENOMEM;
 
-
-	if (security_locked_down(LOCKDOWN_TRACEFS)) {
-		pr_warning("Tracing disabled due to lockdown\n");
-		return -EPERM;
-	}
-
 	/*
 	 * Make sure we don't accidently add more trace options
 	 * than we have bits for.
@@ -9461,7 +8613,6 @@ __init static int tracer_alloc_buffers(void)
 	INIT_LIST_HEAD(&global_trace.systems);
 	INIT_LIST_HEAD(&global_trace.events);
 	INIT_LIST_HEAD(&global_trace.hist_vars);
-	INIT_LIST_HEAD(&global_trace.err_log);
 	list_add(&global_trace.list, &ftrace_trace_arrays);
 
 	apply_trace_boot_options();
@@ -9521,34 +8672,6 @@ __init static int clear_boot_tracer(void)
 	return 0;
 }
 
-#ifdef CONFIG_SRD_TRACE
-static int __init srd_probe(struct platform_device *pdev)
-{
-	srd_buf_init(&pdev->dev);
-	return 0;
-}
-
-static const struct of_device_id srd_of_table[] = {
-	{ .compatible = "srd", },
-	{}
-};
-MODULE_DEVICE_TABLE(of, srd_of_table);
-
-static struct platform_driver srd_driver = {
-	.probe = srd_probe,
-	.driver = {
-		.name	= "srd",
-		.of_match_table = srd_of_table,
-	},
-};
-
-static int __init srd_init(void)
-{
-	return platform_driver_register(&srd_driver);
-}
-
-#endif
-
 fs_initcall(tracer_init_tracefs);
 late_initcall_sync(clear_boot_tracer);
 
@@ -9557,11 +8680,6 @@ __init static int tracing_set_default_clock(void)
 {
 	/* sched_clock_stable() is determined in late_initcall */
 	if (!trace_boot_clock && !sched_clock_stable()) {
-		if (security_locked_down(LOCKDOWN_TRACEFS)) {
-			pr_warn("Can not set tracing clock due to lockdown\n");
-			return -EPERM;
-		}
-
 		printk(KERN_WARNING
 		       "Unstable clock detected, switching default tracing clock to \"global\"\n"
 		       "If you want to keep using the local clock, then add:\n"
@@ -9573,9 +8691,4 @@ __init static int tracing_set_default_clock(void)
 	return 0;
 }
 late_initcall_sync(tracing_set_default_clock);
-late_initcall(clear_boot_tracer);
-#endif
-
-#ifdef CONFIG_SRD_TRACE
-device_initcall(srd_init);
 #endif

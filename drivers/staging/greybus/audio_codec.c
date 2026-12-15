@@ -620,8 +620,8 @@ static int gbcodec_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 			break;
 	}
 	if (!data) {
-		dev_err(dai->dev, "%s DATA connection missing\n",
-			dai->name);
+		dev_err(dai->dev, "%s:%s DATA connection missing\n",
+			dai->name, module->name);
 		mutex_unlock(&codec->lock);
 		return -ENODEV;
 	}
@@ -1089,6 +1089,7 @@ static const struct of_device_id greybus_asoc_machine_of_match[]  = {
 static struct platform_driver gbaudio_codec_driver = {
 	.driver = {
 		.name = "apb-dummy-codec",
+		.owner = THIS_MODULE,
 #ifdef CONFIG_PM
 		.pm = &gbaudio_codec_pm_ops,
 #endif

@@ -32,6 +32,9 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
+#define NETLINK_AUDIO		26	/* nlaudio-port (avm-specific) */
+#define NETLINK_AUDIO_MAXPAYLOAD 3086	/* nlaudio-payload (avm-specific) */
+
 #define MAX_LINKS 32		
 
 struct sockaddr_nl {
@@ -155,7 +158,6 @@ enum nlmsgerr_attrs {
 #define NETLINK_LIST_MEMBERSHIPS	9
 #define NETLINK_CAP_ACK			10
 #define NETLINK_EXT_ACK			11
-#define NETLINK_GET_STRICT_CHK		12
 
 struct nl_pktinfo {
 	__u32	group;
