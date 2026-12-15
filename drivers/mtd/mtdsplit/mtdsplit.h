@@ -13,11 +13,14 @@
 #ifndef _MTDSPLIT_H
 #define _MTDSPLIT_H
 
-#define KERNEL_PART_NAME	"kernel"
-#define ROOTFS_PART_NAME	"rootfs"
-#define UBI_PART_NAME		"ubi"
+#define KERNEL_PART_NAME "kernel"
+#define ROOTFS_PART_NAME "filesystem"
+#define KERNEL_SLAVE_NAME "kernel_slave"
+#define ROOTFS_SLAVE_NAME "filesystem_slave"
 
-#define ROOTFS_SPLIT_NAME	"rootfs_data"
+#define UBI_PART_NAME "ubi"
+
+#define ROOTFS_SPLIT_NAME "rootfs_data"
 
 enum mtdsplit_part_type {
 	MTDSPLIT_PART_TYPE_UNK = 0,

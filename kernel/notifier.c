@@ -64,29 +64,6 @@ static int notifier_chain_unregister(struct notifier_block **nl,
 	return -ENOENT;
 }
 
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-int show_notifier_if_oops = -1;
-
-static void notifier_show_chain(void *nh, struct notifier_block **nl)
-{
-	struct notifier_block *nb;
-
-	nb = rcu_dereference_raw(*nl);
-
-	if (nb)
-		pr_info("Following notifiers will be called for chain (check System.map): %ps:\n",
-			nh);
-	else
-		/* chain is empty, no need to print out anything */
-		return;
-
-	while (nb) {
-		pr_info("  - %ps\n", nb->notifier_call);
-		nb = rcu_dereference_raw(nb->next);
-	}
-}
-#endif
-
 /**
  * notifier_call_chain - Informs the registered notifiers about an event.
  *	@nl:		Pointer to head of the blocking notifier chain
@@ -117,10 +94,6 @@ static int notifier_call_chain(struct notifier_block **nl,
 			nb = next_nb;
 			continue;
 		}
-#endif
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-		if (show_notifier_if_oops == raw_smp_processor_id())
-			pr_info("[notifier] %ps:\n", nb->notifier_call);
 #endif
 		ret = nb->notifier_call(nb, val, v);
 
@@ -212,10 +185,6 @@ int __atomic_notifier_call_chain(struct atomic_notifier_head *nh,
 	int ret;
 
 	rcu_read_lock();
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-	if (show_notifier_if_oops == raw_smp_processor_id())
-		notifier_show_chain(nh, &nh->head);
-#endif
 	ret = notifier_call_chain(&nh->head, val, v, nr_to_call, nr_calls);
 	rcu_read_unlock();
 	return ret;
@@ -350,10 +319,6 @@ int __blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 	 */
 	if (rcu_access_pointer(nh->head)) {
 		down_read(&nh->rwsem);
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-		if (show_notifier_if_oops == raw_smp_processor_id())
-			notifier_show_chain(nh, &nh->head);
-#endif
 		ret = notifier_call_chain(&nh->head, val, v, nr_to_call,
 					nr_calls);
 		up_read(&nh->rwsem);
@@ -431,10 +396,6 @@ int __raw_notifier_call_chain(struct raw_notifier_head *nh,
 			      unsigned long val, void *v,
 			      int nr_to_call, int *nr_calls)
 {
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-	if (show_notifier_if_oops == raw_smp_processor_id())
-		notifier_show_chain(nh, &nh->head);
-#endif
 	return notifier_call_chain(&nh->head, val, v, nr_to_call, nr_calls);
 }
 EXPORT_SYMBOL_GPL(__raw_notifier_call_chain);
@@ -539,10 +500,6 @@ int __srcu_notifier_call_chain(struct srcu_notifier_head *nh,
 	int idx;
 
 	idx = srcu_read_lock(&nh->srcu);
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-	if (show_notifier_if_oops == raw_smp_processor_id())
-		notifier_show_chain(nh, &nh->head);
-#endif
 	ret = notifier_call_chain(&nh->head, val, v, nr_to_call, nr_calls);
 	srcu_read_unlock(&nh->srcu, idx);
 	return ret;

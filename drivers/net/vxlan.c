@@ -31,6 +31,9 @@
 #include <net/ip6_tunnel.h>
 #include <net/ip6_checksum.h>
 #endif
+#include <ecnt_hook/ecnt_hook_net.h>
+
+#include <ecnt_hook/ecnt_hook_net.h>
 
 #define VXLAN_VERSION	"0.1"
 
@@ -84,20 +87,6 @@ struct vxlan_fdb {
 
 /* salt for hash table */
 static u32 vxlan_salt __read_mostly;
-
-ATOMIC_NOTIFIER_HEAD(vxlan_fdb_notifier_list);
-
-void vxlan_fdb_register_notify(struct notifier_block *nb)
-{
-	atomic_notifier_chain_register(&vxlan_fdb_notifier_list, nb);
-}
-EXPORT_SYMBOL(vxlan_fdb_register_notify);
-
-void vxlan_fdb_unregister_notify(struct notifier_block *nb)
-{
-	atomic_notifier_chain_unregister(&vxlan_fdb_notifier_list, nb);
-}
-EXPORT_SYMBOL(vxlan_fdb_unregister_notify);
 
 static inline bool vxlan_collect_metadata(struct vxlan_sock *vs)
 {
@@ -349,7 +338,6 @@ static void __vxlan_fdb_notify(struct vxlan_dev *vxlan, struct vxlan_fdb *fdb,
 {
 	struct net *net = dev_net(vxlan->dev);
 	struct sk_buff *skb;
-	struct vxlan_fdb_event vfe;
 	int err = -ENOBUFS;
 
 	skb = nlmsg_new(vxlan_nlmsg_size(), GFP_ATOMIC);
@@ -365,10 +353,6 @@ static void __vxlan_fdb_notify(struct vxlan_dev *vxlan, struct vxlan_fdb *fdb,
 	}
 
 	rtnl_notify(skb, net, 0, RTNLGRP_NEIGH, NULL, GFP_ATOMIC);
-	vfe.dev = vxlan->dev;
-	vfe.rdst = rd;
-	ether_addr_copy(vfe.eth_addr, fdb->eth_addr);
-	atomic_notifier_call_chain(&vxlan_fdb_notifier_list, type, (void *)&vfe);
 	return;
 errout:
 	if (err < 0)
@@ -534,46 +518,6 @@ static struct vxlan_fdb *vxlan_find_mac(struct vxlan_dev *vxlan,
 
 	return f;
 }
-
-/* Get the remote IP address of the given client */
-int vxlan_find_remote_ip(struct vxlan_dev *vxlan,
-					const u8 *mac, __be32 vni, union vxlan_addr *rip)
-{
-	struct hlist_head *head = vxlan_fdb_head(vxlan, mac, vni);
-	struct vxlan_fdb *f = NULL;
-	struct vxlan_rdst *rd = NULL;
-
-	rcu_read_lock();
-	f = __vxlan_find_mac(vxlan, mac, vni);
-	if (!f) {
-		rcu_read_unlock();
-		return -1;
-	}
-
-	list_for_each_entry(rd, &f->remotes, list) {
-		if (rd->remote_vni == vni) {
-			memcpy(rip, &rd->remote_ip, sizeof(union vxlan_addr));
-			rcu_read_unlock();
-			return 0;
-		}
-	}
-	rcu_read_unlock();
-
-	return -1;
-}
-EXPORT_SYMBOL_GPL(vxlan_find_remote_ip);
-
-/* Find and update age of fdb entry corresponding to MAC. */
-void vxlan_fdb_update_mac(struct vxlan_dev *vxlan, const u8 *mac, uint32_t vni)
-{
-	u32 hash_index;
-
-	hash_index = fdb_head_index(vxlan, mac, vni);
-	spin_lock_bh(&vxlan->hash_lock[hash_index]);
-	vxlan_find_mac(vxlan, mac, vni);
-	spin_unlock_bh(&vxlan->hash_lock[hash_index]);
-}
-EXPORT_SYMBOL(vxlan_fdb_update_mac);
 
 /* caller should hold vxlan->hash_lock */
 static struct vxlan_rdst *vxlan_fdb_find_rdst(struct vxlan_fdb *f,
@@ -755,6 +699,32 @@ static int vxlan_fdb_append(struct vxlan_fdb *f,
 
 	*rdp = rd;
 	return 1;
+}
+
+static bool vxlan_parse_gpe_proto(struct vxlanhdr *hdr, __be16 *protocol)
+{
+	struct vxlanhdr_gpe *gpe = (struct vxlanhdr_gpe *)hdr;
+
+	/* Need to have Next Protocol set for interfaces in GPE mode. */
+	if (!gpe->np_applied)
+		return false;
+	/* "The initial version is 0. If a receiver does not support the
+	 * version indicated it MUST drop the packet.
+	 */
+	if (gpe->version != 0)
+		return false;
+	/* "When the O bit is set to 1, the packet is an OAM packet and OAM
+	 * processing MUST occur." However, we don't implement OAM
+	 * processing, thus drop the packet.
+	 */
+	if (gpe->oam_flag)
+		return false;
+
+	*protocol = tun_p_to_eth_p(gpe->next_protocol);
+	if (!*protocol)
+		return false;
+
+	return true;
 }
 
 static struct vxlanhdr *vxlan_gro_remcsum(struct sk_buff *skb,
@@ -1356,6 +1326,10 @@ static bool vxlan_snoop(struct net_device *dev,
 	struct vxlan_fdb *f;
 	u32 ifindex = 0;
 
+	/* Ignore packets from invalid src-address */
+	if (!is_valid_ether_addr(src_mac))
+		return true;
+
 #if IS_ENABLED(CONFIG_IPV6)
 	if (src_ip->sa.sa_family == AF_INET6 &&
 	    (ipv6_addr_type(&src_ip->sin6.sin6_addr) & IPV6_ADDR_LINKLOCAL))
@@ -1623,35 +1597,6 @@ out:
 	unparsed->vx_flags &= ~VXLAN_GBP_USED_BITS;
 }
 
-static bool vxlan_parse_gpe_hdr(struct vxlanhdr *unparsed,
-				__be16 *protocol,
-				struct sk_buff *skb, u32 vxflags)
-{
-	struct vxlanhdr_gpe *gpe = (struct vxlanhdr_gpe *)unparsed;
-
-	/* Need to have Next Protocol set for interfaces in GPE mode. */
-	if (!gpe->np_applied)
-		return false;
-	/* "The initial version is 0. If a receiver does not support the
-	 * version indicated it MUST drop the packet.
-	 */
-	if (gpe->version != 0)
-		return false;
-	/* "When the O bit is set to 1, the packet is an OAM packet and OAM
-	 * processing MUST occur." However, we don't implement OAM
-	 * processing, thus drop the packet.
-	 */
-	if (gpe->oam_flag)
-		return false;
-
-	*protocol = tun_p_to_eth_p(gpe->next_protocol);
-	if (!*protocol)
-		return false;
-
-	unparsed->vx_flags &= ~VXLAN_GPE_USED_BITS;
-	return true;
-}
-
 static bool vxlan_set_mac(struct vxlan_dev *vxlan,
 			  struct vxlan_sock *vs,
 			  struct sk_buff *skb, __be32 vni)
@@ -1723,6 +1668,17 @@ static int vxlan_rcv(struct sock *sk, struct sk_buff *skb)
 	void *oiph;
 	__be32 vni = 0;
 
+	int ret;
+	struct net_data_s net_data;
+
+	net_data.pskb = &skb;
+	net_data.protocol = skb->protocol;
+
+	ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_RECV, &net_data);
+	if (ECNT_RETURN_DROP == ret) {
+		goto drop;
+	}
+
 	/* Need UDP and VXLAN header to be present */
 	if (!pskb_may_pull(skb, VXLAN_HLEN))
 		goto drop;
@@ -1753,8 +1709,9 @@ static int vxlan_rcv(struct sock *sk, struct sk_buff *skb)
 	 * used by VXLAN extensions if explicitly requested.
 	 */
 	if (vs->flags & VXLAN_F_GPE) {
-		if (!vxlan_parse_gpe_hdr(&unparsed, &protocol, skb, vs->flags))
+		if (!vxlan_parse_gpe_proto(&unparsed, &protocol))
 			goto drop;
+		unparsed.vx_flags &= ~VXLAN_GPE_USED_BITS;
 		raw_proto = true;
 	}
 
@@ -1830,6 +1787,13 @@ static int vxlan_rcv(struct sock *sk, struct sk_buff *skb)
 	stats->rx_packets++;
 	stats->rx_bytes += skb->len;
 	u64_stats_update_end(&stats->syncp);
+
+	net_data.pskb = &skb;
+	/*ecnt_dp_hook*/
+	ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_TUNNEL_RECV, &net_data);
+	if (ECNT_RETURN == ret) {
+		return 0;
+	}
 
 	gro_cells_receive(&vxlan->gro_cells, skb);
 
@@ -2609,10 +2573,7 @@ static void vxlan_xmit_one(struct sk_buff *skb, struct net_device *dev,
 		}
 
 		ndst = &rt->dst;
-		skb_tunnel_check_pmtu(skb, ndst, VXLAN_HEADROOM);
-
-		/* Reset the skb_iif to Tunnels interface index */
-		skb->skb_iif = dev->ifindex;
+		skb_tunnel_check_pmtu(skb, ndst, vxlan_headroom(flags & VXLAN_F_GPE));
 
 		tos = ip_tunnel_ecn_encap(tos, old_iph, skb);
 		ttl = ttl ? : ip4_dst_hoplimit(&rt->dst);
@@ -2652,7 +2613,7 @@ static void vxlan_xmit_one(struct sk_buff *skb, struct net_device *dev,
 				goto out_unlock;
 		}
 
-		skb_tunnel_check_pmtu(skb, ndst, VXLAN6_HEADROOM);
+		skb_tunnel_check_pmtu(skb, ndst, vxlan_headroom((flags & VXLAN_F_GPE) | VXLAN_F_IPV6));
 
 		tos = ip_tunnel_ecn_encap(tos, old_iph, skb);
 		ttl = ttl ? : ip6_dst_hoplimit(ndst);
@@ -2661,9 +2622,6 @@ static void vxlan_xmit_one(struct sk_buff *skb, struct net_device *dev,
 				      vni, md, flags, udp_sum);
 		if (err < 0)
 			goto tx_error;
-
-		/* Reset the skb_iif to Tunnels interface index */
-		skb->skb_iif = dev->ifindex;
 
 		udp_tunnel6_xmit_skb(ndst, sock6->sock->sk, skb, dev,
 				     &local_ip.sin6.sin6_addr,
@@ -2706,10 +2664,21 @@ static netdev_tx_t vxlan_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct vxlan_fdb *f;
 	struct ethhdr *eth;
 	__be32 vni = 0;
+	struct net_data_s net_data;
+	int ret;
 
 	info = skb_tunnel_info(skb);
-
 	skb_reset_mac_header(skb);
+
+	eth = eth_hdr(skb);
+	if (!is_multicast_ether_addr(eth->h_dest)) {
+		net_data.pskb = &skb;
+		ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_XMIT, &net_data);
+		if (ECNT_RETURN_DROP == ret) {
+			kfree_skb(skb);
+			return NETDEV_TX_OK;
+		}
+	}
 
 	if (vxlan->cfg.flags & VXLAN_F_COLLECT_METADATA) {
 		if (info && info->mode & IP_TUNNEL_INFO_BRIDGE &&
@@ -2973,14 +2942,12 @@ static int vxlan_change_mtu(struct net_device *dev, int new_mtu)
 	struct vxlan_rdst *dst = &vxlan->default_dst;
 	struct net_device *lowerdev = __dev_get_by_index(vxlan->net,
 							 dst->remote_ifindex);
-	bool use_ipv6 = !!(vxlan->cfg.flags & VXLAN_F_IPV6);
 
 	/* This check is different than dev->max_mtu, because it looks at
 	 * the lowerdev->mtu, rather than the static dev->max_mtu
 	 */
 	if (lowerdev) {
-		int max_mtu = lowerdev->mtu -
-			      (use_ipv6 ? VXLAN6_HEADROOM : VXLAN_HEADROOM);
+		int max_mtu = lowerdev->mtu - vxlan_headroom(vxlan->cfg.flags);
 		if (new_mtu > max_mtu)
 			return -EINVAL;
 	}
@@ -3579,11 +3546,11 @@ static void vxlan_config_apply(struct net_device *dev,
 	struct vxlan_dev *vxlan = netdev_priv(dev);
 	struct vxlan_rdst *dst = &vxlan->default_dst;
 	unsigned short needed_headroom = ETH_HLEN;
-	bool use_ipv6 = !!(conf->flags & VXLAN_F_IPV6);
 	int max_mtu = ETH_MAX_MTU;
+	u32 flags = conf->flags;
 
 	if (!changelink) {
-		if (conf->flags & VXLAN_F_GPE)
+		if (flags & VXLAN_F_GPE)
 			vxlan_raw_setup(dev);
 		else
 			vxlan_ether_setup(dev);
@@ -3609,8 +3576,7 @@ static void vxlan_config_apply(struct net_device *dev,
 
 		dev->needed_tailroom = lowerdev->needed_tailroom;
 
-		max_mtu = lowerdev->mtu - (use_ipv6 ? VXLAN6_HEADROOM :
-					   VXLAN_HEADROOM);
+		max_mtu = lowerdev->mtu - vxlan_headroom(flags);
 		if (max_mtu < ETH_MIN_MTU)
 			max_mtu = ETH_MIN_MTU;
 
@@ -3621,10 +3587,9 @@ static void vxlan_config_apply(struct net_device *dev,
 	if (dev->mtu > max_mtu)
 		dev->mtu = max_mtu;
 
-	if (use_ipv6 || conf->flags & VXLAN_F_COLLECT_METADATA)
-		needed_headroom += VXLAN6_HEADROOM;
-	else
-		needed_headroom += VXLAN_HEADROOM;
+	if (flags & VXLAN_F_COLLECT_METADATA)
+		flags |= VXLAN_F_IPV6;
+	needed_headroom += vxlan_headroom(flags);
 	dev->needed_headroom = needed_headroom;
 
 	memcpy(&vxlan->cfg, conf, sizeof(*conf));
@@ -3658,9 +3623,15 @@ static int __vxlan_dev_create(struct net *net, struct net_device *dev,
 	bool unregister = false;
 	struct vxlan_rdst *dst;
 	int err;
-
+	struct net_data_s net_data;
 	dst = &vxlan->default_dst;
+
 	err = vxlan_dev_configure(net, dev, conf, false, extack);
+
+	net_data.device = dev;
+	net_data.vni = conf->vni;
+	ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_NEWLINK, &net_data);
+
 	if (err)
 		return err;
 
@@ -3778,7 +3749,6 @@ static int vxlan_nl2conf(struct nlattr *tb[], struct nlattr *data[],
 
 	if (data[IFLA_VXLAN_ID]) {
 		__be32 vni = cpu_to_be32(nla_get_u32(data[IFLA_VXLAN_ID]));
-
 		if (changelink && (vni != conf->vni)) {
 			NL_SET_ERR_MSG_ATTR(extack, tb[IFLA_VXLAN_ID], "Cannot change VNI");
 			return -EOPNOTSUPP;
@@ -4028,8 +3998,9 @@ static int vxlan_newlink(struct net *src_net, struct net_device *dev,
 	int err;
 
 	err = vxlan_nl2conf(tb, data, dev, &conf, false, extack);
-	if (err)
+	if (err) {
 		return err;
+	}
 
 	return __vxlan_dev_create(src_net, dev, &conf, extack);
 }
@@ -4109,6 +4080,10 @@ static int vxlan_changelink(struct net_device *dev, struct nlattr *tb[],
 static void vxlan_dellink(struct net_device *dev, struct list_head *head)
 {
 	struct vxlan_dev *vxlan = netdev_priv(dev);
+	struct net_data_s net_data;
+
+	net_data.device = dev;
+	ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_DELLINK, &net_data);
 
 	vxlan_flush(vxlan, true);
 

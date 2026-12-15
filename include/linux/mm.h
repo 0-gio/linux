@@ -37,10 +37,7 @@ struct user_struct;
 struct writeback_control;
 struct bdi_writeback;
 
-#if defined(CONFIG_AVM_PAGE_TRACE)
-unsigned long avm_get_page_current_pc(struct page *page);
-void avm_set_page_current_pc(struct page *page, unsigned long pc);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
+extern int sysctl_page_lock_unfairness;
 
 void init_mm_internals(void);
 
@@ -769,12 +766,11 @@ static inline struct page *virt_to_head_page(const void *x)
 void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
-
 void __split_page(struct page *page, unsigned int order, unsigned long pc);
-
-#define split_page(page, order)	__split_page(page, order, _RET_IP_)
-
-int split_free_page(struct page *page);
+static __always_inline void split_page(struct page *page, unsigned int order)
+{
+	__split_page(page, order, _RET_IP_);
+}
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -2457,12 +2453,7 @@ int __must_check write_one_page(struct page *page);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#if defined(CONFIG_AVM_ENHANCED)
-	/* 20230426 AVM/WKR larger USB storage transfers for more speed */
-	#define VM_READAHEAD_PAGES	(SZ_512K / PAGE_SIZE)
-#else
-	#define VM_READAHEAD_PAGES	(SZ_128K / PAGE_SIZE)
-#endif
+#define VM_READAHEAD_PAGES	(SZ_128K / PAGE_SIZE)
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,
 			pgoff_t offset, unsigned long nr_to_read);
@@ -2578,6 +2569,8 @@ unsigned long change_prot_numa(struct vm_area_struct *vma,
 struct vm_area_struct *find_extend_vma(struct mm_struct *, unsigned long addr);
 int remap_pfn_range(struct vm_area_struct *, unsigned long addr,
 			unsigned long pfn, unsigned long size, pgprot_t);
+int remap_pfn_range_notrack(struct vm_area_struct *vma, unsigned long addr,
+		unsigned long pfn, unsigned long size, pgprot_t prot);
 int vm_insert_page(struct vm_area_struct *, unsigned long addr, struct page *);
 int vm_map_pages(struct vm_area_struct *vma, struct page **pages,
 				unsigned long num);
@@ -2944,11 +2937,6 @@ static inline int pages_identical(struct page *page1, struct page *page2)
 	return !memcmp_pages(page1, page2);
 }
 
-#ifdef CONFIG_DEBUG_MEM_USAGE
-extern int debug_mem_usage_enabled;
-void __wrap_update_call_stack(void *addr);
-#endif
-
 /**
  * seal_check_future_write - Check for F_SEAL_FUTURE_WRITE flag and handle it
  * @seals: the seals to check
@@ -2980,6 +2968,12 @@ static inline int seal_check_future_write(int seals, struct vm_area_struct *vma)
 
 	return 0;
 }
+
+#ifdef CONFIG_MTD_AVM_MTDRAM
+int __init avm_mtdram_mem_reserve(void);
+#else
+static inline int avm_mtdram_mem_reserve(void) { return 0; }
+#endif
 
 #endif /* __KERNEL__ */
 #endif /* _LINUX_MM_H */

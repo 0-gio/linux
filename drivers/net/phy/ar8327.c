@@ -142,10 +142,10 @@ ar8327_phy_rgmii_set(struct ar8xxx_priv *priv, struct phy_device *phydev)
 		return;
 	}
 	ar8xxx_phy_dbg_read(priv, phyaddr,
-				AR8327_PHY_MODE_SEL, &phy_val);
+			    AR8327_PHY_MODE_SEL, &phy_val);
 	phy_val |= AR8327_PHY_MODE_SEL_RGMII;
 	ar8xxx_phy_dbg_write(priv, phyaddr,
-				AR8327_PHY_MODE_SEL, phy_val);
+			     AR8327_PHY_MODE_SEL, phy_val);
 
 	/* set rgmii tx clock delay if needed */
 	if (!of_property_read_bool(np, "qca,txclk-delay-en")) {
@@ -153,10 +153,10 @@ ar8327_phy_rgmii_set(struct ar8xxx_priv *priv, struct phy_device *phydev)
 		return;
 	}
 	ar8xxx_phy_dbg_read(priv, phyaddr,
-				AR8327_PHY_SYS_CTRL, &phy_val);
+			    AR8327_PHY_SYS_CTRL, &phy_val);
 	phy_val |= AR8327_PHY_SYS_CTRL_RGMII_TX_DELAY;
 	ar8xxx_phy_dbg_write(priv, phyaddr,
-				AR8327_PHY_SYS_CTRL, phy_val);
+			     AR8327_PHY_SYS_CTRL, phy_val);
 
 	/* set rgmii rx clock delay if needed */
 	if (!of_property_read_bool(np, "qca,rxclk-delay-en")) {
@@ -164,10 +164,10 @@ ar8327_phy_rgmii_set(struct ar8xxx_priv *priv, struct phy_device *phydev)
 		return;
 	}
 	ar8xxx_phy_dbg_read(priv, phyaddr,
-				AR8327_PHY_TEST_CTRL, &phy_val);
+			    AR8327_PHY_TEST_CTRL, &phy_val);
 	phy_val |= AR8327_PHY_TEST_CTRL_RGMII_RX_DELAY;
 	ar8xxx_phy_dbg_write(priv, phyaddr,
-				AR8327_PHY_TEST_CTRL, phy_val);
+			     AR8327_PHY_TEST_CTRL, phy_val);
 }
 
 static void
@@ -225,27 +225,27 @@ ar8327_get_port_init_status(struct ar8327_port_cfg *cfg)
 	[_num] = { .reg = (_reg), .shift = (_shift) }
 
 static const struct ar8327_led_entry
-ar8327_led_map[AR8327_NUM_LEDS] = {
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_0, 0, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_1, 1, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_2, 2, 14),
+	ar8327_led_map[AR8327_NUM_LEDS] = {
+		AR8327_LED_ENTRY(AR8327_LED_PHY0_0, 0, 14),
+		AR8327_LED_ENTRY(AR8327_LED_PHY0_1, 1, 14),
+		AR8327_LED_ENTRY(AR8327_LED_PHY0_2, 2, 14),
 
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_0, 3, 8),
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_1, 3, 10),
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_2, 3, 12),
+		AR8327_LED_ENTRY(AR8327_LED_PHY1_0, 3, 8),
+		AR8327_LED_ENTRY(AR8327_LED_PHY1_1, 3, 10),
+		AR8327_LED_ENTRY(AR8327_LED_PHY1_2, 3, 12),
 
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_0, 3, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_1, 3, 16),
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_2, 3, 18),
+		AR8327_LED_ENTRY(AR8327_LED_PHY2_0, 3, 14),
+		AR8327_LED_ENTRY(AR8327_LED_PHY2_1, 3, 16),
+		AR8327_LED_ENTRY(AR8327_LED_PHY2_2, 3, 18),
 
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_0, 3, 20),
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_1, 3, 22),
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_2, 3, 24),
+		AR8327_LED_ENTRY(AR8327_LED_PHY3_0, 3, 20),
+		AR8327_LED_ENTRY(AR8327_LED_PHY3_1, 3, 22),
+		AR8327_LED_ENTRY(AR8327_LED_PHY3_2, 3, 24),
 
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_0, 0, 30),
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_1, 1, 30),
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_2, 2, 30),
-};
+		AR8327_LED_ENTRY(AR8327_LED_PHY4_0, 0, 30),
+		AR8327_LED_ENTRY(AR8327_LED_PHY4_1, 1, 30),
+		AR8327_LED_ENTRY(AR8327_LED_PHY4_2, 2, 30),
+	};
 
 static void
 ar8327_set_led_pattern(struct ar8xxx_priv *priv, unsigned int led_num,
@@ -360,7 +360,7 @@ ar8327_led_enable_hw_mode_store(struct device *dev,
 				const char *buf,
 				size_t size)
 {
-        struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct ar8327_led *aled = led_cdev_to_ar8327_led(led_cdev);
 	u8 pattern;
 	u8 value;
@@ -385,7 +385,7 @@ ar8327_led_enable_hw_mode_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR(enable_hw_mode,  S_IRUGO | S_IWUSR,
+static DEVICE_ATTR(enable_hw_mode, S_IRUGO | S_IWUSR,
 		   ar8327_led_enable_hw_mode_show,
 		   ar8327_led_enable_hw_mode_store);
 
@@ -545,7 +545,7 @@ ar8327_hw_config_pdata(struct ar8xxx_priv *priv,
 
 	t = ar8327_get_pad_cfg(pdata->pad0_cfg);
 	if (chip_is_ar8337(priv) && !pdata->pad0_cfg->mac06_exchange_dis)
-	    t |= AR8337_PAD_MAC06_EXCHANGE_EN;
+		t |= AR8337_PAD_MAC06_EXCHANGE_EN;
 	ar8xxx_write(priv, AR8327_REG_PAD0_MODE, t);
 
 	t = ar8327_get_pad_cfg(pdata->pad5_cfg);
@@ -803,7 +803,7 @@ ar8327_atu_flush(struct ar8xxx_priv *priv)
 	if (!ret)
 		ar8xxx_write(priv, AR8327_REG_ATU_FUNC,
 			     AR8327_ATU_FUNC_OP_FLUSH |
-			     AR8327_ATU_FUNC_BUSY);
+				     AR8327_ATU_FUNC_BUSY);
 
 	return ret;
 }
@@ -834,13 +834,13 @@ ar8327_get_port_igmp(struct ar8xxx_priv *priv, int port)
 	fwd_ctrl = (BIT(port) << AR8327_FWD_CTRL1_IGMP_S);
 	frame_ack = ((AR8327_FRAME_ACK_CTRL_IGMP_MLD |
 		      AR8327_FRAME_ACK_CTRL_IGMP_JOIN |
-		      AR8327_FRAME_ACK_CTRL_IGMP_LEAVE) <<
-		     AR8327_FRAME_ACK_CTRL_S(port));
+		      AR8327_FRAME_ACK_CTRL_IGMP_LEAVE)
+		     << AR8327_FRAME_ACK_CTRL_S(port));
 
 	return (ar8xxx_read(priv, AR8327_REG_FWD_CTRL1) &
-			fwd_ctrl) == fwd_ctrl &&
-		(ar8xxx_read(priv, AR8327_REG_FRAME_ACK_CTRL(port)) &
-			frame_ack) == frame_ack;
+		fwd_ctrl) == fwd_ctrl &&
+	       (ar8xxx_read(priv, AR8327_REG_FRAME_ACK_CTRL(port)) &
+		frame_ack) == frame_ack;
 }
 
 static void
@@ -848,9 +848,9 @@ ar8327_set_port_igmp(struct ar8xxx_priv *priv, int port, int enable)
 {
 	int reg_frame_ack = AR8327_REG_FRAME_ACK_CTRL(port);
 	u32 val_frame_ack = (AR8327_FRAME_ACK_CTRL_IGMP_MLD |
-			  AR8327_FRAME_ACK_CTRL_IGMP_JOIN |
-			  AR8327_FRAME_ACK_CTRL_IGMP_LEAVE) <<
-			 AR8327_FRAME_ACK_CTRL_S(port);
+			     AR8327_FRAME_ACK_CTRL_IGMP_JOIN |
+			     AR8327_FRAME_ACK_CTRL_IGMP_LEAVE)
+			    << AR8327_FRAME_ACK_CTRL_S(port);
 
 	if (enable) {
 		ar8xxx_rmw(priv, AR8327_REG_FWD_CTRL1,
@@ -1010,10 +1010,10 @@ ar8327_set_mirror_regs(struct ar8xxx_priv *priv)
 		   (0xF << AR8327_FWD_CTRL0_MIRROR_PORT_S));
 	for (port = 0; port < AR8327_NUM_PORTS; port++) {
 		ar8xxx_reg_clear(priv, AR8327_REG_PORT_LOOKUP(port),
-			   AR8327_PORT_LOOKUP_ING_MIRROR_EN);
+				 AR8327_PORT_LOOKUP_ING_MIRROR_EN);
 
 		ar8xxx_reg_clear(priv, AR8327_REG_PORT_HOL_CTRL1(port),
-			   AR8327_PORT_HOL_CTRL1_EG_MIRROR_EN);
+				 AR8327_PORT_HOL_CTRL1_EG_MIRROR_EN);
 	}
 
 	/* now enable mirroring if necessary */
@@ -1029,11 +1029,11 @@ ar8327_set_mirror_regs(struct ar8xxx_priv *priv)
 
 	if (priv->mirror_rx)
 		ar8xxx_reg_set(priv, AR8327_REG_PORT_LOOKUP(priv->source_port),
-			   AR8327_PORT_LOOKUP_ING_MIRROR_EN);
+			       AR8327_PORT_LOOKUP_ING_MIRROR_EN);
 
 	if (priv->mirror_tx)
 		ar8xxx_reg_set(priv, AR8327_REG_PORT_HOL_CTRL1(priv->source_port),
-			   AR8327_PORT_HOL_CTRL1_EG_MIRROR_EN);
+			       AR8327_PORT_HOL_CTRL1_EG_MIRROR_EN);
 }
 
 static int
@@ -1107,13 +1107,13 @@ static void ar8327_get_arl_entry(struct ar8xxx_priv *priv,
 
 	r1_data1 = (AR8327_REG_ATU_DATA1 >> 1) & 0x1e;
 	r1_data2 = (AR8327_REG_ATU_DATA2 >> 1) & 0x1e;
-	r1_func  = (AR8327_REG_ATU_FUNC >> 1) & 0x1e;
+	r1_func = (AR8327_REG_ATU_FUNC >> 1) & 0x1e;
 
 	switch (op) {
 	case AR8XXX_ARL_INITIALIZE:
 		/* all ATU registers are on the same page
-		* therefore set page only once
-		*/
+		 * therefore set page only once
+		 */
 		bus->write(bus, 0x18, 0, page);
 		wait_for_page_switch();
 
@@ -1126,7 +1126,7 @@ static void ar8327_get_arl_entry(struct ar8xxx_priv *priv,
 	case AR8XXX_ARL_GET_NEXT:
 		ar8xxx_mii_write32(priv, r2, r1_func,
 				   AR8327_ATU_FUNC_OP_GET_NEXT |
-				   AR8327_ATU_FUNC_BUSY);
+					   AR8327_ATU_FUNC_BUSY);
 		ar8327_wait_atu_ready(priv, r2, r1_func);
 
 		val0 = ar8xxx_mii_read32(priv, r2, r1_data0);
@@ -1159,22 +1159,21 @@ ar8327_sw_hw_apply(struct switch_dev *dev)
 	if (ret)
 		return ret;
 
-	for (i=0; i < AR8XXX_NUM_PHYS; i++) {
+	for (i = 0; i < AR8XXX_NUM_PHYS; i++) {
 		if (data->eee[i])
 			ar8xxx_reg_clear(priv, AR8327_REG_EEE_CTRL,
-			       AR8327_EEE_CTRL_DISABLE_PHY(i));
+					 AR8327_EEE_CTRL_DISABLE_PHY(i));
 		else
 			ar8xxx_reg_set(priv, AR8327_REG_EEE_CTRL,
-			       AR8327_EEE_CTRL_DISABLE_PHY(i));
+				       AR8327_EEE_CTRL_DISABLE_PHY(i));
 	}
 
 	return 0;
 }
 
-int
-ar8327_sw_get_port_igmp_snooping(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
+int ar8327_sw_get_port_igmp_snooping(struct switch_dev *dev,
+				     const struct switch_attr *attr,
+				     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int port = val->port_vlan;
@@ -1189,10 +1188,9 @@ ar8327_sw_get_port_igmp_snooping(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8327_sw_set_port_igmp_snooping(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
+int ar8327_sw_set_port_igmp_snooping(struct switch_dev *dev,
+				     const struct switch_attr *attr,
+				     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int port = val->port_vlan;
@@ -1207,10 +1205,9 @@ ar8327_sw_set_port_igmp_snooping(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8327_sw_get_igmp_snooping(struct switch_dev *dev,
-			    const struct switch_attr *attr,
-			    struct switch_val *val)
+int ar8327_sw_get_igmp_snooping(struct switch_dev *dev,
+				const struct switch_attr *attr,
+				struct switch_val *val)
 {
 	int port;
 
@@ -1224,10 +1221,9 @@ ar8327_sw_get_igmp_snooping(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8327_sw_set_igmp_snooping(struct switch_dev *dev,
-			    const struct switch_attr *attr,
-			    struct switch_val *val)
+int ar8327_sw_set_igmp_snooping(struct switch_dev *dev,
+				const struct switch_attr *attr,
+				struct switch_val *val)
 {
 	int port;
 
@@ -1240,10 +1236,9 @@ ar8327_sw_set_igmp_snooping(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8327_sw_get_igmp_v3(struct switch_dev *dev,
-		      const struct switch_attr *attr,
-		      struct switch_val *val)
+int ar8327_sw_get_igmp_v3(struct switch_dev *dev,
+			  const struct switch_attr *attr,
+			  struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	u32 val_reg;
@@ -1256,10 +1251,9 @@ ar8327_sw_get_igmp_v3(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8327_sw_set_igmp_v3(struct switch_dev *dev,
-		      const struct switch_attr *attr,
-		      struct switch_val *val)
+int ar8327_sw_set_igmp_v3(struct switch_dev *dev,
+			  const struct switch_attr *attr,
+			  struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1296,7 +1290,7 @@ ar8327_sw_set_port_vlan_prio(struct switch_dev *dev, const struct switch_attr *a
 
 static int
 ar8327_sw_get_port_vlan_prio(struct switch_dev *dev, const struct switch_attr *attr,
-                  struct switch_val *val)
+			     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int port = val->port_vlan;
@@ -1307,66 +1301,52 @@ ar8327_sw_get_port_vlan_prio(struct switch_dev *dev, const struct switch_attr *a
 }
 
 static const struct switch_attr ar8327_sw_attr_globals[] = {
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_vlan",
-		.description = "Enable VLAN mode",
-		.set = ar8xxx_sw_set_vlan,
-		.get = ar8xxx_sw_get_vlan,
-		.max = 1
-	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_vlan",
+	  .description = "Enable VLAN mode",
+	  .set = ar8xxx_sw_set_vlan,
+	  .get = ar8xxx_sw_get_vlan,
+	  .max = 1 },
 	{
 		.type = SWITCH_TYPE_NOVAL,
 		.name = "reset_mibs",
 		.description = "Reset all MIB counters",
 		.set = ar8xxx_sw_set_reset_mibs,
 	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "ar8xxx_mib_poll_interval",
-		.description = "MIB polling interval in msecs (0 to disable)",
-		.set = ar8xxx_sw_set_mib_poll_interval,
-		.get = ar8xxx_sw_get_mib_poll_interval
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "ar8xxx_mib_type",
-		.description = "MIB type (0=basic 1=extended)",
-		.set = ar8xxx_sw_set_mib_type,
-		.get = ar8xxx_sw_get_mib_type
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_mirror_rx",
-		.description = "Enable mirroring of RX packets",
-		.set = ar8xxx_sw_set_mirror_rx_enable,
-		.get = ar8xxx_sw_get_mirror_rx_enable,
-		.max = 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_mirror_tx",
-		.description = "Enable mirroring of TX packets",
-		.set = ar8xxx_sw_set_mirror_tx_enable,
-		.get = ar8xxx_sw_get_mirror_tx_enable,
-		.max = 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "mirror_monitor_port",
-		.description = "Mirror monitor port",
-		.set = ar8xxx_sw_set_mirror_monitor_port,
-		.get = ar8xxx_sw_get_mirror_monitor_port,
-		.max = AR8327_NUM_PORTS - 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "mirror_source_port",
-		.description = "Mirror source port",
-		.set = ar8xxx_sw_set_mirror_source_port,
-		.get = ar8xxx_sw_get_mirror_source_port,
-		.max = AR8327_NUM_PORTS - 1
-	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "ar8xxx_mib_poll_interval",
+	  .description = "MIB polling interval in msecs (0 to disable)",
+	  .set = ar8xxx_sw_set_mib_poll_interval,
+	  .get = ar8xxx_sw_get_mib_poll_interval },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "ar8xxx_mib_type",
+	  .description = "MIB type (0=basic 1=extended)",
+	  .set = ar8xxx_sw_set_mib_type,
+	  .get = ar8xxx_sw_get_mib_type },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_mirror_rx",
+	  .description = "Enable mirroring of RX packets",
+	  .set = ar8xxx_sw_set_mirror_rx_enable,
+	  .get = ar8xxx_sw_get_mirror_rx_enable,
+	  .max = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_mirror_tx",
+	  .description = "Enable mirroring of TX packets",
+	  .set = ar8xxx_sw_set_mirror_tx_enable,
+	  .get = ar8xxx_sw_get_mirror_tx_enable,
+	  .max = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "mirror_monitor_port",
+	  .description = "Mirror monitor port",
+	  .set = ar8xxx_sw_set_mirror_monitor_port,
+	  .get = ar8xxx_sw_get_mirror_monitor_port,
+	  .max = AR8327_NUM_PORTS - 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "mirror_source_port",
+	  .description = "Mirror source port",
+	  .set = ar8xxx_sw_set_mirror_source_port,
+	  .get = ar8xxx_sw_get_mirror_source_port,
+	  .max = AR8327_NUM_PORTS - 1 },
 	{
 		.type = SWITCH_TYPE_INT,
 		.name = "arl_age_time",
@@ -1387,22 +1367,18 @@ static const struct switch_attr ar8327_sw_attr_globals[] = {
 		.description = "Flush ARL table",
 		.set = ar8xxx_sw_set_flush_arl_table,
 	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "igmp_snooping",
-		.description = "Enable IGMP Snooping",
-		.set = ar8327_sw_set_igmp_snooping,
-		.get = ar8327_sw_get_igmp_snooping,
-		.max = 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "igmp_v3",
-		.description = "Enable IGMPv3 support",
-		.set = ar8327_sw_set_igmp_v3,
-		.get = ar8327_sw_get_igmp_v3,
-		.max = 1
-	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "igmp_snooping",
+	  .description = "Enable IGMP Snooping",
+	  .set = ar8327_sw_set_igmp_snooping,
+	  .get = ar8327_sw_get_igmp_snooping,
+	  .max = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "igmp_v3",
+	  .description = "Enable IGMPv3 support",
+	  .set = ar8327_sw_set_igmp_v3,
+	  .get = ar8327_sw_get_igmp_v3,
+	  .max = 1 },
 };
 
 static const struct switch_attr ar8327_sw_attr_port[] = {
@@ -1433,14 +1409,12 @@ static const struct switch_attr ar8327_sw_attr_port[] = {
 		.description = "Flush port's ARL table entries",
 		.set = ar8xxx_sw_set_flush_port_arl_table,
 	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "igmp_snooping",
-		.description = "Enable port's IGMP Snooping",
-		.set = ar8327_sw_set_port_igmp_snooping,
-		.get = ar8327_sw_get_port_igmp_snooping,
-		.max = 1
-	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "igmp_snooping",
+	  .description = "Enable port's IGMP Snooping",
+	  .set = ar8327_sw_set_port_igmp_snooping,
+	  .get = ar8327_sw_get_port_igmp_snooping,
+	  .max = 1 },
 	{
 		.type = SWITCH_TYPE_INT,
 		.name = "vlan_prio",

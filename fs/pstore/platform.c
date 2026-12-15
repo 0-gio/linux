@@ -510,7 +510,6 @@ static struct console pstore_console = {
 	.write	= pstore_console_write,
 	.flags	= CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME,
 	.index	= -1,
-	.pstore_console = true,
 };
 
 static void pstore_register_console(void)
@@ -712,13 +711,6 @@ static void decompress_record(struct pstore_record *record)
 	record->buf = unzipped;
 	record->size = unzipped_len;
 	record->compressed = false;
-}
-
-ssize_t pstore_copy(enum pstore_type_id type, u64 id, void **buf)
-{
-	if (!psinfo->copy)
-		return -EOPNOTSUPP;
-	return psinfo->copy(type, id, buf, psinfo);
 }
 
 /*

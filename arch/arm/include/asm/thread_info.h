@@ -13,22 +13,7 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
-#ifdef CONFIG_KASAN
-/*
- * KASan uses a lot of extra stack space so the thread size order needs to
- * be increased.
- */
-#define THREAD_SIZE_ORDER	2
-#else
-/* AVM: Changed to 16k kernel stack size. - AMY */
-/* PAGE_SIZE is 4k; shift 2 is 16k */
-#ifdef CONFIG_THREAD_SIZE_ORDER
-#define THREAD_SIZE_ORDER       CONFIG_THREAD_SIZE_ORDER
-#else
-#define THREAD_SIZE_ORDER	2
-#endif
-#endif
-
+#define THREAD_SIZE_ORDER	1
 #define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_START_SP		(THREAD_SIZE - 8)
 

@@ -34,7 +34,7 @@
 #include "lec.h"
 #include "mpc.h"
 #include "resources.h"
-#include "common.h"
+
 /*
  * mpc.c: Implementation of MPOA client kernel part
  */
@@ -644,10 +644,6 @@ static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 
 	vcc->proto_data = mpc->dev;
 	vcc->push = mpc_push;
-#if IS_ENABLED(CONFIG_ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
-        if (atm_hook_mpoa_setup) /* IPoA, LLC */
-                atm_hook_mpoa_setup(vcc, 3, 1, mpc->dev);
-#endif
 
 	return 0;
 }
@@ -1318,6 +1314,8 @@ static void MPOA_cache_impos_rcvd(struct k_message *msg,
 	holding_time = msg->content.eg_info.holding_time;
 	dprintk("(%s) entry = %p, holding_time = %u\n",
 		mpc->dev->name, entry, holding_time);
+	if (entry == NULL && !holding_time)
+		return;
 	if (entry == NULL && holding_time) {
 		entry = mpc->eg_ops->add_entry(msg, mpc);
 		mpc->eg_ops->put(entry);

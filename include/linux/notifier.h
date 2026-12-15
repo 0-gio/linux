@@ -237,9 +237,5 @@ static inline int notifier_to_errno(int ret)
 
 extern struct blocking_notifier_head reboot_notifier_list;
 
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-extern int show_notifier_if_oops;
-#endif
-
 #endif /* __KERNEL__ */
 #endif /* _LINUX_NOTIFIER_H */

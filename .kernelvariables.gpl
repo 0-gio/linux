@@ -2,16 +2,16 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.157.1.15-release_smart24p2-v1.157.15
-# while generating for alder
+# while generating for airoha01
 #
-ARCH = arm
+ARCH = arm64
 export ARCH
 
 # Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
 # overridden via command line.
-CC = arm-buildroot-linux-musleabi-gcc
+CC = aarch64-buildroot-linux-musl-gcc
 export CC
-CROSS_COMPILE = arm-buildroot-linux-musleabi-
+CROSS_COMPILE = aarch64-buildroot-linux-musl-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -30,7 +30,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.alder
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.airoha01
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -38,10 +38,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.alder
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1775126633
+export SOURCE_DATE_EPOCH = 1777548630
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-04-02
+export KBUILD_BUILD_TIMESTAMP = 2026-04-30
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the

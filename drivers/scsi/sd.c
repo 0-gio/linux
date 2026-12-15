@@ -72,6 +72,7 @@
 #include "sd.h"
 #include "scsi_priv.h"
 #include "scsi_logging.h"
+#include "ecnt_scsi.h"
 
 MODULE_AUTHOR("Eric Youngdale");
 MODULE_DESCRIPTION("SCSI disk (sd) driver");
@@ -1585,14 +1586,10 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 	 */
 	if (scsi_block_when_processing_errors(sdp)) {
 		struct scsi_sense_hdr sshdr = { 0, };
-		
-		/* == 20160222 AVM/VGJ - CHANGESET: STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/
-		/* == 20171027 AVM/VGJ - TUR wakes up suspended devices. Do it only if there is no media ==*/
-		retval = 0;
-		if (!sdkp->media_present)
-			retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
-							&sshdr);
-	
+
+		retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
+					      &sshdr);
+
 		/* failed to execute TUR, assume media not present */
 		if (host_byte(retval)) {
 			set_media_not_present(sdkp);
@@ -3405,6 +3402,7 @@ static int sd_probe(struct device *dev)
 	sd_printk(KERN_NOTICE, sdkp, "Attached SCSI %sdisk\n",
 		  sdp->removable ? "removable " : "");
 	scsi_autopm_put_device(sdp);
+	send_signal_to_app(SIGUSR1);
 
 	return 0;
 
@@ -3453,7 +3451,7 @@ static int sd_remove(struct device *dev)
 	dev_set_drvdata(dev, NULL);
 	put_device(&sdkp->dev);
 	mutex_unlock(&sd_ref_mutex);
-
+	send_signal_to_app(SIGUSR2);
 	return 0;
 }
 
@@ -3633,6 +3631,7 @@ static int __init init_sd(void)
 {
 	int majors = 0, i, err;
 
+	init_auto_mount();
 	SCSI_LOG_HLQUEUE(3, printk("init_sd: sd driver entry point\n"));
 
 	for (i = 0; i < SD_MAJORS; i++) {

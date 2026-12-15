@@ -334,6 +334,7 @@ struct mt_bdma_desc {
 #define BDMA_DESC_BUFLEN_EXT	(0xffffff) /* bit0 ~ bit23 */
 };
 
+#define ENABLE_POWER_CTRL 0
 struct msdc_dma {
 	struct scatterlist *sg;	/* I/O scatter list */
 	struct mt_gpdma_desc *gpd;		/* pointer to gpd array */
@@ -1331,7 +1332,7 @@ static void msdc_set_buswidth(struct msdc_host *host, u32 width)
 	dev_dbg(host->dev, "Bus Width = %d", width);
 }
 
-static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
+__attribute__((unused)) static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	int ret = 0;
@@ -1518,6 +1519,7 @@ static void msdc_init_hw(struct msdc_host *host)
 	sdr_set_field(host->base + MSDC_IOCON, MSDC_IOCON_DDLSEL, 0);
 	writel(0x403c0046, host->base + MSDC_PATCH_BIT);
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 1);
+	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 0x11);
 	writel(0xffff4089, host->base + MSDC_PATCH_BIT1);
 	sdr_set_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
 
@@ -1665,10 +1667,10 @@ static void msdc_init_gpd_bd(struct msdc_host *host, struct msdc_dma *dma)
 static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 {
 	struct msdc_host *host = mmc_priv(mmc);
-	int ret;
 
 	msdc_set_buswidth(host, ios->bus_width);
-
+#if ENABLE_POWER_CTRL
+	int ret;
 	/* Suspend/Resume will do power off/on */
 	switch (ios->power_mode) {
 	case MMC_POWER_UP:
@@ -1703,7 +1705,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	default:
 		break;
 	}
-
+#endif
 	if (host->mclk != ios->clock || host->timing != ios->timing)
 		msdc_set_mclk(host, ios->timing, ios->clock);
 }
@@ -2153,15 +2155,17 @@ static const struct mmc_host_ops mt_msdc_ops = {
 	.get_cd = msdc_get_cd,
 	.enable_sdio_irq = msdc_enable_sdio_irq,
 	.ack_sdio_irq = msdc_ack_sdio_irq,
+#if ENABLE_POWER_CTRL
 	.start_signal_voltage_switch = msdc_ops_switch_volt,
+#endif
 	.card_busy = msdc_card_busy,
 	.execute_tuning = msdc_execute_tuning,
 	.prepare_hs400_tuning = msdc_prepare_hs400_tuning,
 	.hw_reset = msdc_hw_reset,
 };
 
-static void msdc_of_property_parse(struct platform_device *pdev,
-				   struct msdc_host *host)
+__attribute__((unused)) static void msdc_of_property_parse(struct platform_device *pdev,
+							   struct msdc_host *host)
 {
 	of_property_read_u32(pdev->dev.of_node, "mediatek,latch-ck",
 			     &host->latch_ck);
@@ -2182,12 +2186,27 @@ static void msdc_of_property_parse(struct platform_device *pdev,
 		host->hs400_cmd_resp_sel_rising = false;
 }
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_AN7583)
+static bool is_emmc(void)
+{
+	void __iomem *reg = ioremap(0x1fb000b8, 4);
+	u32 val = readl(reg);
+	iounmap(reg);
+	return (val & (0x01 << 6));
+}
+#endif
+
 static int msdc_drv_probe(struct platform_device *pdev)
 {
 	struct mmc_host *mmc;
 	struct msdc_host *host;
 	struct resource *res;
 	int ret;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_AN7583)
+	if (!is_emmc())
+		return -EINVAL;
+#endif
 
 	if (!pdev->dev.of_node) {
 		dev_err(&pdev->dev, "No DT found\n");
@@ -2218,6 +2237,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 			host->top_base = NULL;
 	}
 
+#if ENABLE_POWER_CTRL
 	ret = mmc_regulator_get_supply(mmc);
 	if (ret)
 		goto host_free;
@@ -2246,13 +2266,15 @@ static int msdc_drv_probe(struct platform_device *pdev)
 								"hrst");
 	if (IS_ERR(host->reset))
 		return PTR_ERR(host->reset);
+#endif
 
 	host->irq = platform_get_irq(pdev, 0);
 	if (host->irq < 0) {
-		ret = -EINVAL;
+		ret = host->irq;
 		goto host_free;
 	}
 
+#if ENABLE_POWER_CTRL
 	host->pinctrl = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR(host->pinctrl)) {
 		ret = PTR_ERR(host->pinctrl);
@@ -2275,11 +2297,15 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	}
 
 	msdc_of_property_parse(pdev, host);
-
+#endif
 	host->dev = &pdev->dev;
 	host->dev_comp = of_device_get_match_data(&pdev->dev);
 	host->mmc = mmc;
+#if ENABLE_POWER_CTRL
 	host->src_clk_freq = clk_get_rate(host->src_clk);
+#else
+	host->src_clk_freq = 200000000; // clk_get_rate(host->src_clk);
+#endif
 	/* Set host parameters to mmc */
 	mmc->ops = &mt_msdc_ops;
 	if (host->dev_comp->clk_div_bits == 8)
@@ -2332,7 +2358,13 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	spin_lock_init(&host->lock);
 
 	platform_set_drvdata(pdev, mmc);
+#if ENABLE_POWER_CTRL
 	msdc_ungate_clock(host);
+#else
+	if (!mmc->ocr_avail) {
+		mmc->ocr_avail = MMC_VDD_32_33 | MMC_VDD_33_34;
+	}
+#endif
 	msdc_init_hw(host);
 
 	ret = devm_request_irq(&pdev->dev, host->irq, msdc_irq,

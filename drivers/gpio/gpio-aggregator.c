@@ -414,6 +414,14 @@ static void gpio_fwd_set_multiple(struct gpio_chip *chip, unsigned long *mask,
 		spin_unlock_irqrestore(&fwd->slock, flags);
 }
 
+static int gpio_fwd_set_config(struct gpio_chip *chip, unsigned int offset,
+			       unsigned long config)
+{
+	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
+
+	return gpiod_set_config(fwd->descs[offset], config);
+}
+
 static int gpio_fwd_to_irq(struct gpio_chip *chip, unsigned int offset)
 {
 	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
@@ -421,7 +429,7 @@ static int gpio_fwd_to_irq(struct gpio_chip *chip, unsigned int offset)
 	return gpiod_to_irq(fwd->descs[offset]);
 }
 
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
 static int gpio_fwd_get_function(struct gpio_chip *chip, unsigned int offset)
 {
 	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
@@ -475,10 +483,14 @@ static struct gpiochip_fwd *gpiochip_fwd_create(struct device *dev,
 	 * support setting configs.
 	 */
 	for (i = 0; i < ngpios; i++) {
+		struct gpio_chip *parent = gpiod_to_chip(descs[i]);
+
 		dev_dbg(dev, "%u => gpio-%d\n", i, desc_to_gpio(descs[i]));
 
 		if (gpiod_cansleep(descs[i]))
 			chip->can_sleep = true;
+		if (parent && parent->set_config)
+			chip->set_config = gpio_fwd_set_config;
 	}
 
 	chip->label = label;
@@ -494,7 +506,7 @@ static struct gpiochip_fwd *gpiochip_fwd_create(struct device *dev,
 	chip->base = -1;
 	chip->ngpio = ngpios;
 	chip->to_irq = gpio_fwd_to_irq;
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
 	chip->get_function = gpio_fwd_get_function;
 	chip->set_function = gpio_fwd_set_function;
 #endif

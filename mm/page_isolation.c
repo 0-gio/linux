@@ -327,5 +327,6 @@ int test_pages_isolated(unsigned long start_pfn, unsigned long end_pfn,
 
 struct page *alloc_migrate_target(struct page *page, unsigned long private)
 {
-	return new_page_nodemask(page, numa_node_id(), &node_states[N_MEMORY]);
+	return new_page_nodemask(page, numa_node_id(), &node_states[N_MEMORY],
+				 _RET_IP_);
 }

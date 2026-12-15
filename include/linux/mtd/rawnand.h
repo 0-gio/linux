@@ -51,21 +51,28 @@ struct nand_chip;
 #define NAND_CMD_READ0		0
 #define NAND_CMD_READ1		1
 #define NAND_CMD_RNDOUT		5
-#define NAND_CMD_PAGEPROG	0x10
 #define NAND_CMD_READOOB	0x50
+#define NAND_CMD_RNDIN 0x85
+#define NAND_CMD_PARAM 0xec
+#define NAND_CMD_GET_FEATURES 0xee
+#define NAND_CMD_SET_FEATURES 0xef
+
+#ifndef __SPI_NFI_H__
+
+#define NAND_CMD_PAGEPROG 0x10
 #define NAND_CMD_ERASE1		0x60
 #define NAND_CMD_STATUS		0x70
 #define NAND_CMD_SEQIN		0x80
-#define NAND_CMD_RNDIN		0x85
+
 #define NAND_CMD_READID		0x90
 #define NAND_CMD_ERASE2		0xd0
-#define NAND_CMD_PARAM		0xec
-#define NAND_CMD_GET_FEATURES	0xee
-#define NAND_CMD_SET_FEATURES	0xef
 #define NAND_CMD_RESET		0xff
 
 /* Extended commands for large page devices */
 #define NAND_CMD_READSTART	0x30
+
+#endif
+
 #define NAND_CMD_RNDOUTSTART	0xE0
 #define NAND_CMD_CACHEDPROG	0x15
 
@@ -221,13 +228,6 @@ enum nand_ecc_algo {
  * configuration done by the bootloader.
  */
 #define NAND_KEEP_TIMINGS	0x00800000
-
-/*
- * NAND SPI device uses two planes and needs to set a plane select bit on
- * "program load" commands according to the page which will be written by
- * the "program execute" command
- */
-#define NAND_MXIC_PLANE_SELECT 0x01000000
 
 /* Cell info constants */
 #define NAND_CI_CHIPNR_MSK	0x03
@@ -1071,6 +1071,7 @@ struct nand_legacy {
  * @lock:		lock protecting the suspended field. Also used to
  *			serialize accesses to the NAND device.
  * @suspended:		set to 1 when the device is suspended, 0 when it's not.
+ * @resume_wq:		wait queue to sleep if rawnand is in suspended state.
  * @bbt:		[INTERN] bad block table pointer
  * @bbt_td:		[REPLACEABLE] bad block table descriptor for flash
  *			lookup.
@@ -1124,6 +1125,7 @@ struct nand_chip {
 
 	struct mutex lock;
 	unsigned int suspended : 1;
+	wait_queue_head_t resume_wq;
 
 	uint8_t *oob_poi;
 	struct nand_controller *controller;

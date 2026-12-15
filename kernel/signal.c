@@ -1281,14 +1281,6 @@ __group_send_sig_info(int sig, struct kernel_siginfo *info, struct task_struct *
 	return send_signal(sig, info, p, PIDTYPE_TGID);
 }
 
-static bool sig_debug;
-static int __init sig_debug_setup(char *__unused)
-{
-	sig_debug = true;
-	return 1;
-}
-__setup("sig_debug", sig_debug_setup);
-
 int do_send_sig_info(int sig, struct kernel_siginfo *info, struct task_struct *p,
 			enum pid_type type)
 {
@@ -1296,9 +1288,6 @@ int do_send_sig_info(int sig, struct kernel_siginfo *info, struct task_struct *p
 	int ret = -ESRCH;
 
 	if (lock_task_sighand(p, &flags)) {
-		if ((sig_debug && (sig == SIGKILL || sig == SIGTERM || sig == SIGINT)))
-			pr_info("The process %d: %s sending signal %d to the process %d: %s\n",
-					task_pid_nr(current), current->comm, sig,p->pid, p->comm);
 		ret = send_signal(sig, info, p, type);
 		unlock_task_sighand(p, &flags);
 	}
@@ -1832,10 +1821,11 @@ struct sigqueue *sigqueue_alloc(void)
 
 void sigqueue_free(struct sigqueue *q)
 {
-	unsigned long flags;
 	spinlock_t *lock = &current->sighand->siglock;
+	unsigned long flags;
 
-	BUG_ON(!(q->flags & SIGQUEUE_PREALLOC));
+	if (WARN_ON_ONCE(!(q->flags & SIGQUEUE_PREALLOC)))
+		return;
 	/*
 	 * We must hold ->siglock while testing q->list
 	 * to serialize with collect_signal() or with
@@ -1863,7 +1853,10 @@ int send_sigqueue(struct sigqueue *q, struct pid *pid, enum pid_type type)
 	unsigned long flags;
 	int ret, result;
 
-	BUG_ON(!(q->flags & SIGQUEUE_PREALLOC));
+	if (WARN_ON_ONCE(!(q->flags & SIGQUEUE_PREALLOC)))
+		return 0;
+	if (WARN_ON_ONCE(q->info.si_code != SI_TIMER))
+		return 0;
 
 	ret = -1;
 	rcu_read_lock();
@@ -1882,7 +1875,6 @@ int send_sigqueue(struct sigqueue *q, struct pid *pid, enum pid_type type)
 		 * If an SI_TIMER entry is already queue just increment
 		 * the overrun count.
 		 */
-		BUG_ON(q->info.si_code != SI_TIMER);
 		q->info.si_overrun++;
 		result = TRACE_SIGNAL_ALREADY_PENDING;
 		goto out;

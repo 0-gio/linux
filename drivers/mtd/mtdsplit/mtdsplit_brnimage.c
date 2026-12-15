@@ -18,17 +18,17 @@
 
 #include "mtdsplit.h"
 
-#define BRNIMAGE_NR_PARTS	2
+#define BRNIMAGE_NR_PARTS 2
 
-#define BRNIMAGE_ALIGN_BYTES	0x400
-#define BRNIMAGE_FOOTER_SIZE	12
+#define BRNIMAGE_ALIGN_BYTES 0x400
+#define BRNIMAGE_FOOTER_SIZE 12
 
-#define BRNIMAGE_MIN_OVERHEAD	(BRNIMAGE_FOOTER_SIZE)
-#define BRNIMAGE_MAX_OVERHEAD	(BRNIMAGE_ALIGN_BYTES + BRNIMAGE_FOOTER_SIZE)
+#define BRNIMAGE_MIN_OVERHEAD (BRNIMAGE_FOOTER_SIZE)
+#define BRNIMAGE_MAX_OVERHEAD (BRNIMAGE_ALIGN_BYTES + BRNIMAGE_FOOTER_SIZE)
 
 static int mtdsplit_parse_brnimage(struct mtd_info *master,
-				const struct mtd_partition **pparts,
-				struct mtd_part_parser_data *data)
+				   const struct mtd_partition **pparts,
+				   struct mtd_part_parser_data *data)
 {
 	struct mtd_partition *parts;
 	uint32_t buf;
@@ -50,7 +50,7 @@ static int mtdsplit_parse_brnimage(struct mtd_info *master,
 		return -EINVAL;
 
 	ret = mtd_read(master, rootfs_offset - BRNIMAGE_FOOTER_SIZE, 4, &len,
-			(void *)&buf);
+		       (void *)&buf);
 	if (ret)
 		return ret;
 

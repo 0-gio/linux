@@ -57,16 +57,16 @@ enum {
 	BCM53019_DEVICE_ID = 0x53019,
 };
 
-#define B53_N_PORTS	9
-#define B53_N_PORTS_25	6
+#define B53_N_PORTS 9
+#define B53_N_PORTS_25 6
 
 struct b53_vlan {
-	unsigned int	members:B53_N_PORTS;
-	unsigned int	untag:B53_N_PORTS;
+	unsigned int members : B53_N_PORTS;
+	unsigned int untag : B53_N_PORTS;
 };
 
 struct b53_port {
-	unsigned int	pvid:12;
+	unsigned int pvid : 12;
 };
 
 struct b53_device {
@@ -94,9 +94,9 @@ struct b53_device {
 	void *priv;
 
 	/* run time configuration */
-	unsigned enable_vlan:1;
-	unsigned enable_jumbo:1;
-	unsigned allow_vid_4095:1;
+	unsigned enable_vlan : 1;
+	unsigned enable_jumbo : 1;
+	unsigned allow_vid_4095 : 1;
 
 	struct b53_port *ports;
 	struct b53_vlan *vlans;
@@ -104,11 +104,9 @@ struct b53_device {
 	char *buf;
 };
 
-#define b53_for_each_port(dev, i) \
+#define b53_for_each_port(dev, i)         \
 	for (i = 0; i < B53_N_PORTS; i++) \
 		if (dev->enabled_ports & BIT(i))
-
-
 
 static inline int is5325(struct b53_device *dev)
 {
@@ -127,21 +125,21 @@ static inline int is5365(struct b53_device *dev)
 static inline int is5397_98(struct b53_device *dev)
 {
 	return dev->chip_id == BCM5397_DEVICE_ID ||
-		dev->chip_id == BCM5398_DEVICE_ID;
+	       dev->chip_id == BCM5398_DEVICE_ID;
 }
 
 static inline int is539x(struct b53_device *dev)
 {
 	return dev->chip_id == BCM5395_DEVICE_ID ||
-		dev->chip_id == BCM5397_DEVICE_ID ||
-		dev->chip_id == BCM5398_DEVICE_ID;
+	       dev->chip_id == BCM5397_DEVICE_ID ||
+	       dev->chip_id == BCM5398_DEVICE_ID;
 }
 
 static inline int is531x5(struct b53_device *dev)
 {
 	return dev->chip_id == BCM53115_DEVICE_ID ||
-		dev->chip_id == BCM53125_DEVICE_ID ||
-		dev->chip_id == BCM53128_DEVICE_ID;
+	       dev->chip_id == BCM53125_DEVICE_ID ||
+	       dev->chip_id == BCM53128_DEVICE_ID;
 }
 
 static inline int is63xx(struct b53_device *dev)
@@ -156,14 +154,14 @@ static inline int is63xx(struct b53_device *dev)
 static inline int is5301x(struct b53_device *dev)
 {
 	return dev->chip_id == BCM53010_DEVICE_ID ||
-		dev->chip_id == BCM53011_DEVICE_ID ||
-		dev->chip_id == BCM53012_DEVICE_ID ||
-		dev->chip_id == BCM53018_DEVICE_ID ||
-		dev->chip_id == BCM53019_DEVICE_ID;
+	       dev->chip_id == BCM53011_DEVICE_ID ||
+	       dev->chip_id == BCM53012_DEVICE_ID ||
+	       dev->chip_id == BCM53018_DEVICE_ID ||
+	       dev->chip_id == BCM53019_DEVICE_ID;
 }
 
-#define B53_CPU_PORT_25	5
-#define B53_CPU_PORT	8
+#define B53_CPU_PORT_25 5
+#define B53_CPU_PORT 8
 
 static inline int is_cpu_port(struct b53_device *dev, int port)
 {
@@ -298,7 +296,7 @@ static inline int b53_write48(struct b53_device *dev, u8 page, u8 reg,
 }
 
 static inline int b53_write64(struct b53_device *dev, u8 page, u8 reg,
-			       u64 value)
+			      u64 value)
 {
 	int ret;
 

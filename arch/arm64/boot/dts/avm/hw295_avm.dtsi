@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/thermal/thermal.h>
+#include <dt-bindings/pwm/pwm.h>
+
+#include "../en7581/en7581.dtsi"
+#include "hw295.dtsi"
+
+/ {
+	compatible = "econet,en7581", "airoha,en7581";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	aliases{
+		serial0 = &uart1;
+		serial1 = &uart2;
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+
+		/* LED_POWER */
+		hui-led-power {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			location = <1>;
+			led-type = "box-power";
+			pwms = <&pwm 0 4000000>;
+			dimmable;
+		};
+		/* LED_WLAN */
+		hui-led-wlan {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			location = <2>;
+			led-type = "box-wlan";
+			pwms = <&pwm 1 4000000>;
+			dimmable;
+		};
+		/* LED_FON */
+		hui-led-fon-dect {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			location = <3>;
+			led-type = "box-fon-dect";
+			pwms = <&pwm 2 4000000>;
+			dimmable;
+		};
+		/* LED_CONNECT */
+		hui-led-connect {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			location = <4>;
+			led-type = "connect";
+			pwms = <&pwm 3 4000000>;
+			dimmable;
+		};
+		/* LED_INFO_2 (red), LED_INFO_1 (green) */
+		hui-led-info {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			location = <5>;
+			led-type = "info";
+			pwms = <&pwm 4 4000000>,
+			       <&pwm 5 4000000>;
+			pwm-names = "red", "green";
+			dimmable;
+			colors {
+				error  = <0xff>, <0>, <0>;
+				warn   = <0xff>, <0>, <0>;
+				normal = <0>, <0xff>, <0>;
+			};
+		};
+
+		/* BTN_WLAN */
+		box-wlan {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+		};
+		/* BTN_DECT_GPIO6 */
+		box-fon {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+		};
+		/* BTN_WPS */
+		box-connect {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	dect_gpio: dect-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>,
+			<&gpio1 10 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "DECT_RST", "DECT_RD";
+	};
+
+	tdmclkfs_gpio: tdm-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&gpio0  9 GPIO_ACTIVE_HIGH>,
+			<&gpio0 10 GPIO_ACTIVE_HIGH>,
+			<&gpio0 11 GPIO_ACTIVE_HIGH>,
+			<&gpio0 12 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "TDM_FS", "TDM_CLK", "TDM_RX", "TDM_TX";
+	};
+
+	/* required by the SDK drivers */
+	leds {
+		compatible = "gpio-leds";
+
+		phy_tx_power_disable {
+			label = "phy_tx_power_disable";
+			gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "dsldev";
+			default-state = "on";
+		};
+	};
+
+	gpio0: gpio@1fbf0200 {
+		compatible = "airoha,airoha-gpio";
+		gpio_base = <0>;
+		reg = <0x0 0x1fbf0204 0x0 0x4>,
+		      <0x0 0x1fbf0200 0x0 0x4>,
+		      <0x0 0x1fbf0220 0x0 0x4>,
+		      <0x0 0x1fbf0214 0x0 0x4>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	gpio1: gpio@1fbf0270 {
+		compatible = "airoha,airoha-gpio";
+		gpio_base = <32>;
+		reg = <0x0 0x1fbf0270 0x0 0x4>,
+		      <0x0 0x1fbf0260 0x0 0x4>,
+		      <0x0 0x1fbf0264 0x0 0x4>,
+		      <0x0 0x1fbf0278 0x0 0x4>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	pwm: pwm@1fbf0234{
+		compatible = "airoha,airoha-pwm";
+		reg = <0x0 0x1fbf0234 0x0 0x20>,
+		      <0x0 0x1fbf0268 0x0 0x4>,
+		      <0x0 0x1fbf0298 0x0 0x24>;
+		#pwm-cells = <2>;
+		channel-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>, /* power-led */
+				<&gpio0 15 GPIO_ACTIVE_LOW>, /* wlan-led */
+				<&gpio0 24 GPIO_ACTIVE_LOW>, /* fon-dect-led */
+				<&gpio0 22 GPIO_ACTIVE_LOW>, /* connect-led */
+				<&gpio0 18 GPIO_ACTIVE_LOW>, /* info-led */
+				<&gpio0 19 GPIO_ACTIVE_LOW>; /* info-led */
+		/* By order of channel-gpios.
+		 * duty_cycle [ns], update_cycle [ns]
+		 */
+		avm,led-init-values =   <4000000 4000000>,
+					<0	 4000000>,
+					<0	 4000000>,
+					<0	 4000000>,
+					<0	 4000000>,
+					<0	 4000000>;
+	};
+
+	gpio@1fbf0224 {
+		compatible = "econet,ecnt-gpio";
+		reg =
+			/* LED Display*/
+			<0x0 0x1fbf0218 0x0 0x08>,
+			/* SGPIO */
+			<0x0 0x1fbf0224 0x0 0x10>,
+			/* flash mode*/
+			<0x0 0x1fbf0234 0x0 0x2C>,
+			<0x0 0x1fbf0268 0x0 0x4>,
+			/* GPIO INT*/
+			<0x0 0x1fbf0208 0x0 0x0C>,
+			<0x0 0x1fbf027C 0x0 0x1C>,
+			/* PWM */
+			<0x0 0x1fbf0298 0x0 0x28>;
+	};
+
+	i2c@1fbf8000 {
+		compatible = "airoha,airoha-i2c";
+		reg = <0x0 0x1fbf8000 0x0 0x65>;
+		clock-frequency = <400000>;
+	};
+
+	i2c1@1fbf8100 {
+		compatible = "airoha,airoha-i2c";
+		reg = <0x0 0x1fbf8100 0x0 0x65>;
+		clock-frequency = <400000>;
+	};
+
+	airoha_trng@1faa1000 {
+		compatible = "airoha,airoha-trng";
+		reg = <0x0 0x1faa1000 0x0 0xc04>;
+		interrupts = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	thermal-zones {
+	cpu_thermal: cpu-thermal {
+		polling-delay-passive = <200>;
+		polling-delay = <1000>;
+		thermal-sensors = <&thermal_phy 0>;
+		trips {
+			cpu_passive: cpu-passive {
+				temperature = <300000>;
+				hysteresis = <0>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			map0 {
+				trip = <&cpu_passive>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+	};
+
+	thermal_phy: thermal_phy@1efbd000 {
+		#thermal-sensor-cells = <0>;
+		compatible = "airoha,en7581-thermal_phy";
+		reg = <0x0 0x1efbd000 0x0 0x0fff>; //ptp_thermal_ctrl
+		int_name = "ptp_therm";
+	};
+
+	uart1: serial@1fbf0000 {
+		compatible = "airoha,airoha-uart";
+		reg = <0x0 0x1fbf0000 0x0 0x30>;
+		reg-io-width = <4>;
+		reg-shift = <2>;
+		interrupts = <GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
+		clock-frequency = <1843200>;
+		status = "okay";
+	};
+
+	uart2: serial@1fbf0300 {
+		compatible = "airoha,arht-uart2";
+		reg = <0x0 0x1fbf0300 0x0 0x30>;
+		interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
+		reg-shift = <2>;
+		clock-frequency = <1843200>;
+		status = "okay";
+	};
+
+	avm-scm {
+		compatible = "avm,scm";
+	};
+};

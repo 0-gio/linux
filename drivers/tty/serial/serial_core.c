@@ -855,6 +855,14 @@ static int uart_set_info(struct tty_struct *tty, struct tty_port *port,
 	new_flags = (__force upf_t)new_info->flags;
 	old_custom_divisor = uport->custom_divisor;
 
+	if (!(uport->flags & UPF_FIXED_PORT)) {
+		unsigned int uartclk = new_info->baud_base * 16;
+		/* check needs to be done here before other settings made */
+		if (uartclk == 0) {
+			retval = -EINVAL;
+			goto exit;
+		}
+	}
 	if (!capable(CAP_SYS_ADMIN)) {
 		retval = -EPERM;
 		if (change_irq || change_port ||
@@ -2090,10 +2098,8 @@ uart_set_options(struct uart_port *port, struct console *co,
 	 * early.
 	 * If this port is a console, then the spinlock is already
 	 * initialised.
-	 * AVM: This should also hold true for devices used with tty polling.
 	 */
-	if (!((uart_console(port) && (port->cons->flags & CON_ENABLED))
-			|| port->flags)) {
+	if (!(uart_console(port) && (port->cons->flags & CON_ENABLED))) {
 		spin_lock_init(&port->lock);
 		lockdep_set_class(&port->lock, &port_lock_key);
 	}
@@ -2541,7 +2547,7 @@ static const struct tty_port_operations uart_port_ops = {
 	.shutdown	= uart_tty_port_shutdown,
 };
 
-#ifdef CONFIG_AVM_TTY_POLLING
+#if IS_ENABLED(CONFIG_AVM_TTY_POLLING)
 struct polling_tty_port {
 	struct tty_driver *driver;
 	int                line;
@@ -2676,7 +2682,7 @@ void avm_tty_poll_release(struct polling_tty_port *pport)
 		enable_irq(uport->irq);
 
 	pm_runtime_put(uport->dev);
-	// This can be omitted for Puna and GRX
+	// This can be omitted for Puma and GRX
 	uport->ops->shutdown(uport);
 	mutex_unlock(&port->mutex);
 out:
@@ -2698,7 +2704,7 @@ void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c)
 EXPORT_SYMBOL(avm_tty_poll_put_char);
 #endif /* CONFIG_AVM_TTY_POLLING */
 
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+#if IS_ENABLED(CONFIG_INTEL_UART_ENABLE_CONTROL)
 static ssize_t uart_get_attr_enable_ctrl(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {

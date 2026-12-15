@@ -15,17 +15,6 @@
 #include "xhci.h"
 #include "xhci-trace.h"
 
-#if defined(CONFIG_AVM_ENHANCED)
-#include <linux/property.h>
-/* 20239421 AVM/WKR USB3 ports switchable */
-extern int usb3port_config;
-
-enum avm_port_position {
-	AVM_USB_PORT_POSITION_ONLY_OR_BACK = 1,
-	AVM_USB_PORT_POSITION_SIDE = 2,
-};
-#endif
-
 #define	PORT_WAKE_BITS	(PORT_WKOC_E | PORT_WKDISC_E | PORT_WKCONN_E)
 #define	PORT_RWC_BITS	(PORT_CSC | PORT_PEC | PORT_WRC | PORT_OCC | \
 			 PORT_RC | PORT_PLC | PORT_PE)
@@ -1394,34 +1383,7 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			 * However, hub_wq will ignore the roothub events until
 			 * the roothub is registered.
 			 */
-#if defined(CONFIG_AVM_ENHANCED)
-			/* 20239421 AVM/WKR USB3 ports switchable */
-			/* 20250811 AVM/WKR query position in kernel 5.x */
-			if (hcd->speed == HCD_USB3) {
-				enum avm_port_position port_bit = AVM_USB_PORT_POSITION_ONLY_OR_BACK;
-				const char *position = "only";
-				struct device *parent = xhci_to_hcd(xhci)->self.controller->parent;
-
-				if (parent) {
-					device_property_read_string(parent, "avm,port_position", &position);
-				}
-				xhci_info(xhci, "AVM: port_position: %s\n", position);
-
-				if (!strcmp(position, "side")) {
-					port_bit = AVM_USB_PORT_POSITION_SIDE;
-				}
-
-				if (!(usb3port_config & port_bit)) {
-					xhci_info(xhci, "AVM: disable USB3 bus#%d port#%d config=%x\n",
-						hcd->self.busnum, wIndex, usb3port_config);
-					xhci_set_port_power(xhci, hcd, wIndex, false, &flags);
-				} else {
-					xhci_set_port_power(xhci, hcd, wIndex, true, &flags);
-				}
-			}
-#else
 			xhci_set_port_power(xhci, hcd, wIndex, true, &flags);
-#endif
 			break;
 		case USB_PORT_FEAT_RESET:
 			temp = (temp | PORT_RESET);

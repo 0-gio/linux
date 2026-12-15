@@ -10,7 +10,7 @@
  *
  */
 
-#define pr_fmt(fmt)	"mtdsplit: " fmt
+#define pr_fmt(fmt) "mtdsplit: " fmt
 
 #include <linux/export.h>
 #include <linux/init.h>
@@ -22,7 +22,7 @@
 
 #include "mtdsplit.h"
 
-#define UBI_EC_MAGIC			0x55424923	/* UBI# */
+#define UBI_EC_MAGIC 0x55424923 /* UBI# */
 
 struct squashfs_super_block {
 	__le32 s_magic;
@@ -80,7 +80,7 @@ int mtd_check_rootfs_magic(struct mtd_info *mtd, size_t offset,
 	int ret;
 
 	ret = mtd_read(mtd, offset, sizeof(magic), &retlen,
-		       (unsigned char *) &magic);
+		       (unsigned char *)&magic);
 	if (ret)
 		return ret;
 
@@ -115,7 +115,8 @@ int mtd_find_rootfs_from(struct mtd_info *mtd,
 	int err;
 
 	for (offset = from; offset < limit;
-	     offset = mtd_next_eb(mtd, offset)) {
+	     /*		offset = mtd_next_eb(mtd, offset)) {*/
+	     offset += 4) {
 		err = mtd_check_rootfs_magic(mtd, offset, type);
 		if (err)
 			continue;
@@ -127,4 +128,3 @@ int mtd_find_rootfs_from(struct mtd_info *mtd,
 	return -ENODEV;
 }
 EXPORT_SYMBOL_GPL(mtd_find_rootfs_from);
-

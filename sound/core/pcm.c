@@ -251,6 +251,7 @@ static char *snd_pcm_state_names[] = {
 	STATE(DRAINING),
 	STATE(PAUSED),
 	STATE(SUSPENDED),
+	STATE(DISCONNECTED),
 };
 
 static char *snd_pcm_access_names[] = {
@@ -692,9 +693,6 @@ int snd_pcm_new_stream(struct snd_pcm *pcm, int stream, int substream_count)
 		}
 		substream->group = &substream->self_group;
 		snd_pcm_group_init(&substream->self_group);
-#ifdef CONFIG_AUDIO_QGKI
-		spin_lock_init(&substream->runtime_lock);
-#endif
 		list_add_tail(&substream->link_list, &substream->self_group.substreams);
 		atomic_set(&substream->mmap_count, 0);
 		prev = substream;
@@ -988,15 +986,9 @@ int snd_pcm_attach_substream(struct snd_pcm *pcm, int stream,
 void snd_pcm_detach_substream(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime;
-#ifdef CONFIG_AUDIO_QGKI
-	unsigned long flags = 0;
-#endif
 
 	if (PCM_RUNTIME_CHECK(substream))
 		return;
-#ifdef CONFIG_AUDIO_QGKI
-	spin_lock_irqsave(&substream->runtime_lock, flags);
-#endif
 	runtime = substream->runtime;
 	if (runtime->private_free != NULL)
 		runtime->private_free(runtime);
@@ -1016,9 +1008,6 @@ void snd_pcm_detach_substream(struct snd_pcm_substream *substream)
 	put_pid(substream->pid);
 	substream->pid = NULL;
 	substream->pstr->substream_opened--;
-#ifdef CONFIG_AUDIO_QGKI
-	spin_unlock_irqrestore(&substream->runtime_lock, flags);
-#endif
 }
 
 static ssize_t show_pcm_class(struct device *dev,

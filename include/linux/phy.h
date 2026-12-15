@@ -203,8 +203,6 @@ static inline const char *phy_modes(phy_interface_t interface)
 
 struct device;
 struct phylink;
-struct sfp_bus;
-struct sfp_upstream_ops;
 struct sk_buff;
 
 /*
@@ -345,8 +343,6 @@ struct phy_c45_device_ids {
  * dev_flags: Device-specific flags used by the PHY driver.
  * irq: IRQ number of the PHY's interrupt (-1 if none)
  * phy_timer: The timer for handling the state machine
- * sfp_bus_attached: flag indicating whether the SFP bus has been attached
- * sfp_bus: SFP bus attached to this PHY's fiber port
  * attached_dev: The attached enet driver's device instance ptr
  * adjust_link: Callback for the enet controller to respond to
  * changes in the link state.
@@ -438,9 +434,6 @@ struct phy_device {
 
 	struct mutex lock;
 
-	/* This may be modified under the rtnl lock */
-	bool sfp_bus_attached;
-	struct sfp_bus *sfp_bus;
 	struct phylink *phylink;
 	struct net_device *attached_dev;
 
@@ -540,12 +533,6 @@ struct phy_driver {
 	/* Override default interrupt handling */
 	int (*handle_interrupt)(struct phy_device *phydev);
 
-	/*
-	 * Called before an ethernet device is detached
-	 * from the PHY.
-	 */
-	void (*detach)(struct phy_device *phydev);
-
 	/* Clears up any memory if needed */
 	void (*remove)(struct phy_device *phydev);
 
@@ -585,6 +572,17 @@ struct phy_driver {
 
 	/* See set_wol, but for checking whether Wake on LAN is enabled. */
 	void (*get_wol)(struct phy_device *dev, struct ethtool_wolinfo *wol);
+
+	/*
+	 * Some PHYs (e. g. RTL8261N) provide a proprietary phymode EEE,
+	 * allowing them to support EEE even if the MAC can't. So
+	 * get_phymode_eee PHY can be called in the ethernet driver's get_eee
+	 * function.
+	 */
+	int (*get_phymode_eee)(struct phy_device *dev);
+
+	/* See get_phymode_eee, but for en- and disabling EEE. */
+	int (*set_phymode_eee)(struct phy_device *dev, bool enable);
 
 	/*
 	 * Called to inform a PHY device driver when the core is about to
@@ -1036,10 +1034,6 @@ int phy_suspend(struct phy_device *phydev);
 int phy_resume(struct phy_device *phydev);
 int __phy_resume(struct phy_device *phydev);
 int phy_loopback(struct phy_device *phydev, bool enable);
-void phy_sfp_attach(void *upstream, struct sfp_bus *bus);
-void phy_sfp_detach(void *upstream, struct sfp_bus *bus);
-int phy_sfp_probe(struct phy_device *phydev,
-	          const struct sfp_upstream_ops *ops);
 struct phy_device *phy_attach(struct net_device *dev, const char *bus_id,
 			      phy_interface_t interface);
 struct phy_device *phy_find_first(struct mii_bus *bus);
@@ -1126,10 +1120,6 @@ int genphy_read_mmd_unsupported(struct phy_device *phdev, int devad,
 int genphy_write_mmd_unsupported(struct phy_device *phdev, int devnum,
 				 u16 regnum, u16 val);
 
-/* Clause 37 */
-int genphy_c37_config_aneg(struct phy_device *phydev);
-int genphy_c37_read_status(struct phy_device *phydev);
-
 /* Clause 45 PHY */
 int genphy_c45_restart_aneg(struct phy_device *phydev);
 int genphy_c45_check_and_restart_aneg(struct phy_device *phydev, bool restart);
@@ -1144,7 +1134,6 @@ int genphy_c45_read_mdix(struct phy_device *phydev);
 int genphy_c45_pma_read_abilities(struct phy_device *phydev);
 int genphy_c45_read_status(struct phy_device *phydev);
 int genphy_c45_config_aneg(struct phy_device *phydev);
-int genphy_c45_fast_retrain(struct phy_device *phydev, bool enable);
 
 /* The gen10g_* functions are the old Clause 45 stub */
 int gen10g_config_aneg(struct phy_device *phydev);
@@ -1203,6 +1192,8 @@ int phy_unregister_fixup_for_uid(u32 phy_uid, u32 phy_uid_mask);
 
 int phy_init_eee(struct phy_device *phydev, bool clk_stop_enable);
 int phy_get_eee_err(struct phy_device *phydev);
+int phy_set_phymode_eee(struct phy_device *phydev, bool enable);
+int phy_get_phymode_eee(struct phy_device *phydev);
 int phy_ethtool_set_eee(struct phy_device *phydev, struct ethtool_eee *data);
 int phy_ethtool_get_eee(struct phy_device *phydev, struct ethtool_eee *data);
 int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol);

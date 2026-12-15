@@ -1060,7 +1060,7 @@ int usb_stor_probe2(struct us_data *us)
 		goto HostAddErr;
 	}
 
-	#ifdef CONFIG_AVM_USB_PM
+#ifdef CONFIG_AVM_USB_PM
 	/* == 20170929 AVM/VGJ - the scsi child must be ignored for the device to suspend ==*/
 	pm_suspend_ignore_children(&us->pusb_intf->dev, true);
 #endif

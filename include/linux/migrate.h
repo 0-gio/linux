@@ -32,7 +32,9 @@ enum migrate_reason {
 extern const char *migrate_reason_names[MR_TYPES];
 
 static inline struct page *new_page_nodemask(struct page *page,
-				int preferred_nid, nodemask_t *nodemask)
+					     int preferred_nid,
+					     nodemask_t *nodemask,
+					     unsigned long pc)
 {
 	gfp_t gfp_mask = GFP_USER | __GFP_MOVABLE | __GFP_RETRY_MAYFAIL;
 	unsigned int order = 0;
@@ -50,8 +52,8 @@ static inline struct page *new_page_nodemask(struct page *page,
 	if (PageHighMem(page) || (zone_idx(page_zone(page)) == ZONE_MOVABLE))
 		gfp_mask |= __GFP_HIGHMEM;
 
-	new_page = __alloc_pages_nodemask(gfp_mask, order,
-				preferred_nid, nodemask, _RET_IP_);
+	new_page = __alloc_pages_nodemask(gfp_mask, order, preferred_nid,
+					  nodemask, pc);
 
 	if (new_page && PageTransHuge(new_page))
 		prep_transhuge_page(new_page);

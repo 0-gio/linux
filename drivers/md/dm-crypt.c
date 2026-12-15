@@ -46,11 +46,11 @@
 struct convert_context {
 	struct completion restart;
 	struct bio *bio_in;
-	struct bio *bio_out;
 	struct bvec_iter iter_in;
+	struct bio *bio_out;
 	struct bvec_iter iter_out;
-	u64 cc_sector;
 	atomic_t cc_pending;
+	u64 cc_sector;
 	union {
 		struct skcipher_request *req;
 		struct aead_request *req_aead;
@@ -1554,6 +1554,7 @@ pop_from_list:
 			io = crypt_io_from_node(rb_first(&write_tree));
 			rb_erase(&io->rb_node, &write_tree);
 			kcryptd_io_write(io);
+			cond_resched();
 		} while (!RB_EMPTY_ROOT(&write_tree));
 		blk_finish_plug(&plug);
 	}
@@ -1625,6 +1626,12 @@ static void kcryptd_crypt_write_convert(struct dm_crypt_io *io)
 
 	io->ctx.bio_out = clone;
 	io->ctx.iter_out = clone->bi_iter;
+
+	if (crypt_integrity_aead(cc)) {
+		bio_copy_data(clone, io->base_bio);
+		io->ctx.bio_in = clone;
+		io->ctx.iter_in = clone->bi_iter;
+	}
 
 	sector += bio_sectors(clone);
 
@@ -2346,7 +2353,7 @@ static int crypt_ctr_cipher_old(struct dm_target *ti, char *cipher_in, char *key
 				char **ivmode, char **ivopts)
 {
 	struct crypt_config *cc = ti->private;
-	char *tmp, *cipher, *chainmode, *keycount, *qcengine;
+	char *tmp, *cipher, *chainmode, *keycount;
 	char *cipher_api = NULL;
 	int ret = -EINVAL;
 	char dummy;
@@ -2374,11 +2381,6 @@ static int crypt_ctr_cipher_old(struct dm_target *ti, char *cipher_in, char *key
 	cc->key_parts = cc->tfms_count;
 
 	chainmode = strsep(&tmp, "-");
-	if (strnstr(tmp, "qce", sizeof("qce")))
-		qcengine = strsep(&tmp, "-");
-	else
-		qcengine = NULL;
-
 	*ivmode = strsep(&tmp, ":");
 	*ivopts = tmp;
 
@@ -2400,10 +2402,7 @@ static int crypt_ctr_cipher_old(struct dm_target *ti, char *cipher_in, char *key
 	if (!cipher_api)
 		goto bad_mem;
 
-	if (qcengine) {
-		ret = snprintf(cipher_api, CRYPTO_MAX_ALG_NAME,
-			"%s-%s-%s", chainmode, cipher, qcengine);
-	} else if (*ivmode && !strcmp(*ivmode, "essiv")) {
+	if (*ivmode && !strcmp(*ivmode, "essiv")) {
 		if (!*ivopts) {
 			ti->error = "Digest algorithm missing for ESSIV mode";
 			kfree(cipher_api);

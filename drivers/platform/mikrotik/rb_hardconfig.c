@@ -39,42 +39,42 @@
 
 #include "routerboot.h"
 
-#define RB_HARDCONFIG_VER		"0.06"
-#define RB_HC_PR_PFX			"[rb_hardconfig] "
+#define RB_HARDCONFIG_VER "0.06"
+#define RB_HC_PR_PFX "[rb_hardconfig] "
 
 /* ID values for hardware settings */
-#define RB_ID_FLASH_INFO		0x03
-#define RB_ID_MAC_ADDRESS_PACK		0x04
-#define RB_ID_BOARD_PRODUCT_CODE	0x05
-#define RB_ID_BIOS_VERSION		0x06
-#define RB_ID_SDRAM_TIMINGS		0x08
-#define RB_ID_DEVICE_TIMINGS		0x09
-#define RB_ID_SOFTWARE_ID		0x0A
-#define RB_ID_SERIAL_NUMBER		0x0B
-#define RB_ID_MEMORY_SIZE		0x0D
-#define RB_ID_MAC_ADDRESS_COUNT		0x0E
-#define RB_ID_HW_OPTIONS		0x15
-#define RB_ID_WLAN_DATA			0x16
-#define RB_ID_BOARD_IDENTIFIER		0x17
-#define RB_ID_PRODUCT_NAME		0x21
-#define RB_ID_DEFCONF			0x26
-#define RB_ID_BOARD_REVISION		0x27
+#define RB_ID_FLASH_INFO 0x03
+#define RB_ID_MAC_ADDRESS_PACK 0x04
+#define RB_ID_BOARD_PRODUCT_CODE 0x05
+#define RB_ID_BIOS_VERSION 0x06
+#define RB_ID_SDRAM_TIMINGS 0x08
+#define RB_ID_DEVICE_TIMINGS 0x09
+#define RB_ID_SOFTWARE_ID 0x0A
+#define RB_ID_SERIAL_NUMBER 0x0B
+#define RB_ID_MEMORY_SIZE 0x0D
+#define RB_ID_MAC_ADDRESS_COUNT 0x0E
+#define RB_ID_HW_OPTIONS 0x15
+#define RB_ID_WLAN_DATA 0x16
+#define RB_ID_BOARD_IDENTIFIER 0x17
+#define RB_ID_PRODUCT_NAME 0x21
+#define RB_ID_DEFCONF 0x26
+#define RB_ID_BOARD_REVISION 0x27
 
 /* Bit definitions for hardware options */
-#define RB_HW_OPT_NO_UART		BIT(0)
-#define RB_HW_OPT_HAS_VOLTAGE		BIT(1)
-#define RB_HW_OPT_HAS_USB		BIT(2)
-#define RB_HW_OPT_HAS_ATTINY		BIT(3)
-#define RB_HW_OPT_PULSE_DUTY_CYCLE	BIT(9)
-#define RB_HW_OPT_NO_NAND		BIT(14)
-#define RB_HW_OPT_HAS_LCD		BIT(15)
-#define RB_HW_OPT_HAS_POE_OUT		BIT(16)
-#define RB_HW_OPT_HAS_uSD		BIT(17)
-#define RB_HW_OPT_HAS_SIM		BIT(18)
-#define RB_HW_OPT_HAS_SFP		BIT(20)
-#define RB_HW_OPT_HAS_WIFI		BIT(21)
-#define RB_HW_OPT_HAS_TS_FOR_ADC	BIT(22)
-#define RB_HW_OPT_HAS_PLC		BIT(29)
+#define RB_HW_OPT_NO_UART BIT(0)
+#define RB_HW_OPT_HAS_VOLTAGE BIT(1)
+#define RB_HW_OPT_HAS_USB BIT(2)
+#define RB_HW_OPT_HAS_ATTINY BIT(3)
+#define RB_HW_OPT_PULSE_DUTY_CYCLE BIT(9)
+#define RB_HW_OPT_NO_NAND BIT(14)
+#define RB_HW_OPT_HAS_LCD BIT(15)
+#define RB_HW_OPT_HAS_POE_OUT BIT(16)
+#define RB_HW_OPT_HAS_uSD BIT(17)
+#define RB_HW_OPT_HAS_SIM BIT(18)
+#define RB_HW_OPT_HAS_SFP BIT(20)
+#define RB_HW_OPT_HAS_WIFI BIT(21)
+#define RB_HW_OPT_HAS_TS_FOR_ADC BIT(22)
+#define RB_HW_OPT_HAS_PLC BIT(29)
 
 /*
  * Tag ID values for ERD data.
@@ -83,12 +83,12 @@
  * separate tag. The new scheme has tag id bit 15 always set and seems to be
  * mutually exclusive with the old scheme.
  */
-#define RB_WLAN_ERD_ID_SOLO		0x0001
-#define RB_WLAN_ERD_ID_MULTI_8001	0x8001
-#define RB_WLAN_ERD_ID_MULTI_8201	0x8201
+#define RB_WLAN_ERD_ID_SOLO 0x0001
+#define RB_WLAN_ERD_ID_MULTI_8001 0x8001
+#define RB_WLAN_ERD_ID_MULTI_8201 0x8201
 
 static struct kobject *hc_kobj;
-static u8 *hc_buf;		// ro buffer after init(): no locking required
+static u8 *hc_buf; // ro buffer after init(): no locking required
 static size_t hc_buflen;
 
 /*
@@ -283,40 +283,52 @@ static struct hc_hwopt {
 	{
 		.bit = RB_HW_OPT_NO_UART,
 		.str = "no UART\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_VOLTAGE,
 		.str = "has Vreg\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_USB,
 		.str = "has usb\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_ATTINY,
 		.str = "has ATtiny\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_NO_NAND,
 		.str = "no NAND\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_LCD,
 		.str = "has LCD\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_POE_OUT,
 		.str = "has POE out\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_uSD,
 		.str = "has MicroSD\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_SIM,
 		.str = "has SIM\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_SFP,
 		.str = "has SFP\t\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_WIFI,
 		.str = "has WiFi\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_TS_FOR_ADC,
 		.str = "has TS ADC\t",
-	}, {
+	},
+	{
 		.bit = RB_HW_OPT_HAS_PLC,
 		.str = "has PLC\t\t",
 	},
@@ -341,7 +353,7 @@ static ssize_t hc_tag_show_mac(const u8 *pld, u16 pld_len, char *buf)
 static ssize_t hc_tag_show_hwoptions(const u8 *pld, u16 pld_len, char *buf)
 {
 	char *out = buf;
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 	int i;
 
 	if (sizeof(data) != pld_len)
@@ -370,7 +382,8 @@ static struct hc_wlan_attr {
 	{
 		.erd_tag_id = RB_WLAN_ERD_ID_MULTI_8001,
 		.battr = __BIN_ATTR(data_0, S_IRUSR, hc_wlan_data_bin_read, NULL, 0),
-	}, {
+	},
+	{
 		.erd_tag_id = RB_WLAN_ERD_ID_MULTI_8201,
 		.battr = __BIN_ATTR(data_2, S_IRUSR, hc_wlan_data_bin_read, NULL, 0),
 	}
@@ -387,7 +400,7 @@ static ssize_t hc_attr_show(struct kobject *kobj, struct kobj_attribute *attr,
 /* Array of known tags to publish in sysfs */
 static struct hc_attr {
 	const u16 tag_id;
-	ssize_t (* const tshow)(const u8 *pld, u16 pld_len, char *buf);
+	ssize_t (*const tshow)(const u8 *pld, u16 pld_len, char *buf);
 	struct kobj_attribute kattr;
 	u16 pld_ofs;
 	u16 pld_len;
@@ -396,50 +409,62 @@ static struct hc_attr {
 		.tag_id = RB_ID_FLASH_INFO,
 		.tshow = routerboot_tag_show_u32s,
 		.kattr = __ATTR(flash_info, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_MAC_ADDRESS_PACK,
 		.tshow = hc_tag_show_mac,
 		.kattr = __ATTR(mac_base, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_BOARD_PRODUCT_CODE,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(board_product_code, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_BIOS_VERSION,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(booter_version, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_SERIAL_NUMBER,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(board_serial, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_MEMORY_SIZE,
 		.tshow = routerboot_tag_show_u32s,
 		.kattr = __ATTR(mem_size, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_MAC_ADDRESS_COUNT,
 		.tshow = routerboot_tag_show_u32s,
 		.kattr = __ATTR(mac_count, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_HW_OPTIONS,
 		.tshow = hc_tag_show_hwoptions,
 		.kattr = __ATTR(hw_options, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_WLAN_DATA,
 		.tshow = NULL,
-	}, {
+	},
+	{
 		.tag_id = RB_ID_BOARD_IDENTIFIER,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(board_identifier, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_PRODUCT_NAME,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(product_name, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_DEFCONF,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(defconf, S_IRUSR, hc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_ID_BOARD_REVISION,
 		.tshow = routerboot_tag_show_string,
 		.kattr = __ATTR(board_revision, S_IRUSR, hc_attr_show, NULL),
@@ -471,7 +496,7 @@ static int hc_wlan_data_unpack_erd(const u16 tag_id, const u8 *inbuf, size_t inl
 		goto fail;
 	}
 
-	ret = lzo1x_decompress_safe(inbuf+lzo_ofs, lzo_len, outbuf, outlen);
+	ret = lzo1x_decompress_safe(inbuf + lzo_ofs, lzo_len, outbuf, outlen);
 	if (ret)
 		pr_debug(RB_HC_PR_PFX "LZO decompression error (%d)\n", ret);
 
@@ -532,7 +557,7 @@ static int hc_wlan_data_unpack_lzor(const u16 tag_id, const u8 *inbuf, size_t in
 	 */
 	needle = (const u32 *)tempbuf;
 	while (RB_MAGIC_ERD != *needle++) {
-		if ((u8 *)needle >= tempbuf+templen) {
+		if ((u8 *)needle >= tempbuf + templen) {
 			pr_debug(RB_HC_PR_PFX "LZOR: ERD magic not found\n");
 			ret = -ENODATA;
 			goto fail;
@@ -554,7 +579,7 @@ static int hc_wlan_data_unpack_lzor(const u16 tag_id, const u8 *inbuf, size_t in
 	}
 
 	/* RLE-decode tempbuf from needle back into the outbuf */
-	ret = routerboot_rle_decode((u8 *)needle+rle_ofs, rle_len, outbuf, outlen);
+	ret = routerboot_rle_decode((u8 *)needle + rle_ofs, rle_len, outbuf, outlen);
 	if (ret)
 		pr_debug(RB_HC_PR_PFX "LZOR: RLE decoding error (%d)\n", ret);
 
@@ -697,10 +722,13 @@ int __init rb_hardconfig_init(struct kobject *rb_kobj)
 
 	hc_buflen = mtd->size;
 	hc_buf = kmalloc(hc_buflen, GFP_KERNEL);
-	if (!hc_buf)
+	if (!hc_buf) {
+		put_mtd_device(mtd);
 		return -ENOMEM;
+	}
 
 	ret = mtd_read(mtd, 0, hc_buflen, &bytes_read, hc_buf);
+	put_mtd_device(mtd);
 
 	if (ret)
 		goto fail;
@@ -801,7 +829,7 @@ int __init rb_hardconfig_init(struct kobject *rb_kobj)
 			ret = sysfs_create_file(hc_kobj, &hc_attrs[i].kattr.attr);
 			if (ret)
 				pr_warn(RB_HC_PR_PFX "Could not create %s sysfs entry (%d)\n",
-				       hc_attrs[i].kattr.attr.name, ret);
+					hc_attrs[i].kattr.attr.name, ret);
 		}
 	}
 

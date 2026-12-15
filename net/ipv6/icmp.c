@@ -68,6 +68,7 @@
 #include <avm/pa/avm_pa.h>
 
 #include <linux/uaccess.h>
+#include "ecnt_net_ipv6.h"
 
 /*
  *	The ICMP socket(s). This is the most convenient way to flow control
@@ -411,7 +412,10 @@ static struct net_device *icmp6_dev(const struct sk_buff *skb)
 	if (unlikely(dev->ifindex == LOOPBACK_IFINDEX || netif_is_l3_master(skb->dev))) {
 		const struct rt6_info *rt6 = skb_rt6_info(skb);
 
-		if (rt6)
+		/* The destination could be an external IP in Ext Hdr (SRv6, RPL, etc.),
+		 * and ip6_null_entry could be set to skb if no route is found.
+		 */
+		if (rt6 && rt6->rt6i_idev)
 			dev = rt6->rt6i_idev->dev;
 	}
 
@@ -537,7 +541,7 @@ void icmp6_send(struct sk_buff *skb, u8 type, u8 code, __u32 info,
 	fl6.flowi6_uid = sock_net_uid(net, NULL);
 	fl6.mp_hash = rt6_multipath_hash(net, &fl6, skb, NULL);
 	security_skb_classify_flow(skb, flowi6_to_flowi(&fl6));
-
+	ecnt_icmp6_send_inline_hook(&fl6, code);
 	sk = icmpv6_xmit_lock(net);
 	if (!sk)
 		goto out_bh_enable;

@@ -78,14 +78,14 @@
 #include <linux/libfdt_env.h>
 #include <linux/string.h>
 
-#define RB_MAGIC_HARD	(('H') | ('a' << 8) | ('r' << 16) | ('d' << 24))
-#define RB_MAGIC_SOFT	(('S') | ('o' << 8) | ('f' << 16) | ('t' << 24))
-#define RB_BLOCK_SIZE	0x1000
+#define RB_MAGIC_HARD (('H') | ('a' << 8) | ('r' << 16) | ('d' << 24))
+#define RB_MAGIC_SOFT (('S') | ('o' << 8) | ('f' << 16) | ('t' << 24))
+#define RB_BLOCK_SIZE 0x1000
 
 struct routerboot_dynpart {
-	const char * const name;
+	const char *const name;
 	const u32 magic;
-	int (* const size_fixup)(struct mtd_info *, struct routerboot_dynpart *);
+	int (*const size_fixup)(struct mtd_info *, struct routerboot_dynpart *);
 	size_t offset;
 	size_t size;
 	bool found;
@@ -96,21 +96,23 @@ static int routerboot_dtbsfixup(struct mtd_info *, struct routerboot_dynpart *);
 static struct routerboot_dynpart rb_dynparts[] = {
 	{
 		.name = "hard_config",
-		.magic = RB_MAGIC_HARD,	// stored in CPU-endianness on flash
+		.magic = RB_MAGIC_HARD, // stored in CPU-endianness on flash
 		.size_fixup = NULL,
 		.offset = 0x0,
 		.size = RB_BLOCK_SIZE,
 		.found = false,
-	}, {
+	},
+	{
 		.name = "soft_config",
-		.magic = RB_MAGIC_SOFT,	// stored in CPU-endianness on flash
+		.magic = RB_MAGIC_SOFT, // stored in CPU-endianness on flash
 		.size_fixup = NULL,
 		.offset = 0x0,
 		.size = RB_BLOCK_SIZE,
 		.found = false,
-	}, {
+	},
+	{
 		.name = "dtb_config",
-		.magic = fdt32_to_cpu(OF_DT_HEADER),	// stored BE on flash
+		.magic = fdt32_to_cpu(OF_DT_HEADER), // stored BE on flash
 		.size_fixup = routerboot_dtbsfixup,
 		.offset = 0x0,
 		.size = 0x0,
@@ -229,7 +231,7 @@ static int routerboot_partitions_parse(struct mtd_info *master,
 
 	/* First count the subnodes */
 	np = 0;
-	for_each_child_of_node(rbpart_node,  pp)
+	for_each_child_of_node(rbpart_node, pp)
 		np++;
 
 	if (!np)
@@ -303,16 +305,16 @@ static int routerboot_partitions_parse(struct mtd_info *master,
 
 		if (np > 0) {
 			/* Minor sanity check for overlaps */
-			if (offset < (parts[np-1].offset + parts[np-1].size)) {
+			if (offset < (parts[np - 1].offset + parts[np - 1].size)) {
 				pr_err("%s: routerboot partition %pOF (%pOF) \"%s\" overlaps with previous partition \"%s\".\n",
 				       master->name, pp, rbpart_node,
-				       partname, parts[np-1].name);
+				       partname, parts[np - 1].name);
 				goto rbpart_fail;
 			}
 
 			/* Fixup end of previous partition if necessary */
-			if (!parts[np-1].size)
-				parts[np-1].size = (offset - parts[np-1].offset);
+			if (!parts[np - 1].size)
+				parts[np - 1].size = (offset - parts[np - 1].offset);
 		}
 
 		if ((offset + size) > master->size) {

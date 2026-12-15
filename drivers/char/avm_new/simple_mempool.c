@@ -819,7 +819,7 @@ void *simplemempool_alloc_init(const char *name, unsigned int pool_size)
 		name_len = strlen(name) + 1;
 	}
 	header_len = ALIGN_SIZE(sizeof(struct _memory_pool) + name_len) +
-		     max(sizeof(struct _memory_list), (1U << ALIGN_SHIFT));
+		     max(sizeof(struct _memory_list), (size_t)(1U << ALIGN_SHIFT));
 	pool_size = ALIGN_SIZE(pool_size);
 	pmp = alloc_pool(pool_size + header_len);
 	DBG_TRC("%s(%u)\n", __func__, pool_size);

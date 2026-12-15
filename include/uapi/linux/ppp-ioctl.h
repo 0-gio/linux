@@ -114,6 +114,10 @@ struct pppol2tp_ioc_stats {
 #define PPPIOCGCHAN	_IOR('t', 55, int)	/* get ppp channel number */
 #define PPPIOCGL2TPSTATS _IOR('t', 54, struct pppol2tp_ioc_stats)
 
+#if 0 /* IS_ENABLED(CONFIG_TCSUPPORT_CT_PPP_ONDEMAND) */
+#define PPPIOCSONDEMAND _IOW('t', 52, int) /* set ppp on-demand flags */
+#endif
+
 #define SIOCGPPPSTATS   (SIOCDEVPRIVATE + 0)
 #define SIOCGPPPVER     (SIOCDEVPRIVATE + 1)	/* NEVER change this!! */
 #define SIOCGPPPCSTATS  (SIOCDEVPRIVATE + 2)

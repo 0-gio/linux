@@ -371,7 +371,7 @@ static struct dentry *ovl_lookup_real_one(struct dentry *connected,
 {
 	struct inode *dir = d_inode(connected);
 	struct dentry *this, *parent = NULL;
-	struct name_snapshot name;
+	struct name_snapshot name = { 0 };
 	int err;
 
 	/*

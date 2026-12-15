@@ -256,6 +256,23 @@ config MTD_NETtel
 	help
 	  Support for flash chips on NETtel/SecureEdge/SnapGear boards.
 
+config MTD_TC3162
+	tristate "TrendChip TC3162/TC3262 MTD support"
+	depends on (MIPS_TC3162 || MIPS_TC3162U || MIPS_TC3262)
+	help
+	  Flash memory access on TrendChip TC3162 Boards
+
+config MTD_ECNT
+	tristate "ECONET MTD support"
+	depends on (ARCH_ECONET)
+	help
+	  Flash memory access on ECONET Boards
+
+config MTD_AIROHA
+	tristate "AIROHA MTD support"
+	help
+	  Say Y here to include support
+
 config MTD_LANTIQ
 	tristate "Lantiq SoC NOR support"
 	depends on LANTIQ

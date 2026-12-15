@@ -24,33 +24,33 @@
 
 #include "mtdsplit.h"
 
-#define char_to_num(c)		((c >= '0' && c <= '9') ? (c - '0') : (0))
+#define char_to_num(c) ((c >= '0' && c <= '9') ? (c - '0') : (0))
 
-#define BCM_WFI_PARTS		3
-#define BCM_WFI_SPLIT_PARTS	2
+#define BCM_WFI_PARTS 3
+#define BCM_WFI_SPLIT_PARTS 2
 
-#define CFERAM_NAME		"cferam"
-#define CFERAM_NAME_LEN		(sizeof(CFERAM_NAME) - 1)
-#define KERNEL_NAME		"vmlinux.lz"
-#define KERNEL_NAME_LEN		(sizeof(KERNEL_NAME) - 1)
-#define OPENWRT_NAME		"1-openwrt"
-#define OPENWRT_NAME_LEN	(sizeof(OPENWRT_NAME) - 1)
+#define CFERAM_NAME "cferam"
+#define CFERAM_NAME_LEN (sizeof(CFERAM_NAME) - 1)
+#define KERNEL_NAME "vmlinux.lz"
+#define KERNEL_NAME_LEN (sizeof(KERNEL_NAME) - 1)
+#define OPENWRT_NAME "1-openwrt"
+#define OPENWRT_NAME_LEN (sizeof(OPENWRT_NAME) - 1)
 
-#define UBI_MAGIC		0x55424923
+#define UBI_MAGIC 0x55424923
 
-#define CFE_MAGIC_PFX		"cferam."
-#define CFE_MAGIC_PFX_LEN	(sizeof(CFE_MAGIC_PFX) - 1)
-#define CFE_MAGIC		"cferam.000"
-#define CFE_MAGIC_LEN		(sizeof(CFE_MAGIC) - 1)
-#define SERCOMM_MAGIC_PFX	"eRcOmM."
-#define SERCOMM_MAGIC_PFX_LEN	(sizeof(SERCOMM_MAGIC_PFX) - 1)
-#define SERCOMM_MAGIC		"eRcOmM.000"
-#define SERCOMM_MAGIC_LEN	(sizeof(SERCOMM_MAGIC) - 1)
+#define CFE_MAGIC_PFX "cferam."
+#define CFE_MAGIC_PFX_LEN (sizeof(CFE_MAGIC_PFX) - 1)
+#define CFE_MAGIC "cferam.000"
+#define CFE_MAGIC_LEN (sizeof(CFE_MAGIC) - 1)
+#define SERCOMM_MAGIC_PFX "eRcOmM."
+#define SERCOMM_MAGIC_PFX_LEN (sizeof(SERCOMM_MAGIC_PFX) - 1)
+#define SERCOMM_MAGIC "eRcOmM.000"
+#define SERCOMM_MAGIC_LEN (sizeof(SERCOMM_MAGIC) - 1)
 
-#define PART_CFERAM		"cferam"
-#define PART_FIRMWARE		"firmware"
-#define PART_IMAGE_1		"img1"
-#define PART_IMAGE_2		"img2"
+#define PART_CFERAM "cferam"
+#define PART_FIRMWARE "firmware"
+#define PART_IMAGE_1 "img1"
+#define PART_IMAGE_2 "img2"
 
 static u32 jffs2_dirent_crc(struct jffs2_raw_dirent *node)
 {
@@ -82,7 +82,7 @@ static int jffs2_find_file(struct mtd_info *mtd, uint8_t *buf,
 
 		/* Skip CFE erased blocks */
 		rc = mtd_read(mtd, *offs, sizeof(magic), &retlen,
-			      (void *) &magic);
+			      (void *)&magic);
 		if (rc || retlen != sizeof(magic)) {
 			continue;
 		}
@@ -93,14 +93,14 @@ static int jffs2_find_file(struct mtd_info *mtd, uint8_t *buf,
 
 		/* Read full block */
 		rc = mtd_read(mtd, *offs, mtd->erasesize, &retlen,
-			      (void *) buf);
+			      (void *)buf);
 		if (rc)
 			return rc;
 		if (retlen != mtd->erasesize)
 			return -EINVAL;
 
 		while (block_offs < mtd->erasesize) {
-			node = (struct jffs2_raw_dirent *) &buf[block_offs];
+			node = (struct jffs2_raw_dirent *)&buf[block_offs];
 
 			if (!jffs2_dirent_valid(node)) {
 				block_offs += 4;
@@ -142,7 +142,7 @@ static int ubifs_find(struct mtd_info *mtd, loff_t *offs, loff_t size)
 
 	for (; *offs < end; *offs += mtd->erasesize) {
 		rc = mtd_read(mtd, *offs, sizeof(magic), &retlen,
-			      (unsigned char *) &magic);
+			      (unsigned char *)&magic);
 		if (rc || retlen != sizeof(magic))
 			continue;
 
@@ -249,7 +249,7 @@ static int mtdsplit_parse_bcm_wfi(struct mtd_info *master,
 
 static const struct of_device_id mtdsplit_bcm_wfi_of_match[] = {
 	{ .compatible = "brcm,wfi" },
-	{ },
+	{},
 };
 
 static struct mtd_part_parser mtdsplit_bcm_wfi_parser = {
@@ -368,7 +368,7 @@ static int mtdsplit_parse_bcm_wfi_split(struct mtd_info *master,
 
 static const struct of_device_id mtdsplit_bcm_wfi_split_of_match[] = {
 	{ .compatible = "brcm,wfi-split" },
-	{ },
+	{},
 };
 
 static struct mtd_part_parser mtdsplit_bcm_wfi_split_parser = {
@@ -500,7 +500,7 @@ static int mtdsplit_parse_ser_wfi(struct mtd_info *master,
 
 static const struct of_device_id mtdsplit_ser_wfi_of_match[] = {
 	{ .compatible = "sercomm,wfi" },
-	{ },
+	{},
 };
 
 static struct mtd_part_parser mtdsplit_ser_wfi_parser = {

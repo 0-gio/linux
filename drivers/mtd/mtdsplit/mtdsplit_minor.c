@@ -31,12 +31,12 @@
 
 #include "mtdsplit.h"
 
-#define YAFFS_OBJECT_TYPE_FILE	0x1
-#define YAFFS_OBJECTID_ROOT	0x1
-#define YAFFS_SUM_UNUSED	0xFFFF
-#define YAFFS_NAME		"kernel"
+#define YAFFS_OBJECT_TYPE_FILE 0x1
+#define YAFFS_OBJECTID_ROOT 0x1
+#define YAFFS_SUM_UNUSED 0xFFFF
+#define YAFFS_NAME "kernel"
 
-#define MINOR_NR_PARTS		2
+#define MINOR_NR_PARTS 2
 
 /*
  * This structure is based on yaffs_obj_hdr from yaffs_guts.h
@@ -60,7 +60,7 @@ static int mtdsplit_parse_minor(struct mtd_info *master,
 	int err;
 
 	hdr_len = sizeof(hdr);
-	err = mtd_read(master, 0, hdr_len, &retlen, (void *) &hdr);
+	err = mtd_read(master, 0, hdr_len, &retlen, (void *)&hdr);
 	if (err)
 		return err;
 

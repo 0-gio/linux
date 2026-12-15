@@ -23,13 +23,14 @@
 #include <avm/event/event.h>
 #include "event/internal.h"
 
+#include <avm/enh/cycles.h>
+
 #if defined(CONFIG_MIPS)
 #include <asm/prom.h>
 #else
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
-#include <avm/event/event.h>
 #include "avm_debug.h"
 
 #define MODULE_NAME "avm"
@@ -41,7 +42,7 @@ MODULE_LICENSE("GPL");
 extern void avm_checkpoint_init(void);
 int __init avm_sammel_init(void)
 {
-	int ret __maybe_unused;
+	int ret;
 	/*--------------------------------------------------------------------------------------*\
 	\*--------------------------------------------------------------------------------------*/
 	printk("[avm] configured: "
@@ -83,6 +84,13 @@ int __init avm_sammel_init(void)
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 	avm_checkpoint_init();
 #endif
+
+	ret = avm_cycles_init();
+	if (ret) {
+		printk("[avm]: avm_cycles_init: failed\n");
+		return ret;
+	}
+
 	return 0;
 }
 

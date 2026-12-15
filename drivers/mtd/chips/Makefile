@@ -14,3 +14,31 @@ obj-$(CONFIG_MTD_JEDECPROBE)	+= jedec_probe.o
 obj-$(CONFIG_MTD_RAM)		+= map_ram.o
 obj-$(CONFIG_MTD_ROM)		+= map_rom.o
 obj-$(CONFIG_MTD_ABSENT)	+= map_absent.o
+ifeq ($(CONFIG_TCSUPPORT_NEW_SPI),)
+ifneq ($(CONFIG_TCSUPPORT_NEW_SPIFLASH),)
+obj-$(CONFIG_MTD_SPIFLASH)	+= newspiflash.o
+endif
+ifneq ($(strip $(CONFIG_TCSUPPORT_CPU_EN7512) $(CONFIG_TCSUPPORT_CPU_EN7521)),)
+ifneq ($(strip $(CONFIG_TCSUPPORT_SPI_CONTROLLER_ECC)),)
+obj-y += spi_nand_flash_table.o
+obj-y += spi_nand_flash.o
+obj-y += spi_controller.o
+obj-y += spi_ecc.o
+obj-y += spi_nfi.o
+else
+obj-y += spi_nand_flash.o
+obj-y += spi_controller.o
+obj-y += spi_ecc.o
+obj-y += spi_nfi.o
+endif
+endif
+ifneq ($(strip $(CONFIG_TCSUPPORT_PARALLEL_NAND)),)
+obj-y += parallel_nand_flash_table.o
+obj-y += parallel_nand_flash.o
+endif
+ifneq ($(strip $(CONFIG_TCSUPPORT_CPU_EN7581)),)
+ifneq ($(strip $(CONFIG_TCSUPPORT_AUTOBENCH)),)
+obj-y += flash_test.o
+endif
+endif
+endif

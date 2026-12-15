@@ -26,21 +26,21 @@
 
 #include "b53_priv.h"
 
-#define B53_SPI_DATA		0xf0
+#define B53_SPI_DATA 0xf0
 
-#define B53_SPI_STATUS		0xfe
-#define B53_SPI_CMD_SPIF	BIT(7)
-#define B53_SPI_CMD_RACK	BIT(5)
+#define B53_SPI_STATUS 0xfe
+#define B53_SPI_CMD_SPIF BIT(7)
+#define B53_SPI_CMD_RACK BIT(5)
 
-#define B53_SPI_CMD_READ	0x00
-#define B53_SPI_CMD_WRITE	0x01
-#define B53_SPI_CMD_NORMAL	0x60
-#define B53_SPI_CMD_FAST	0x10
+#define B53_SPI_CMD_READ 0x00
+#define B53_SPI_CMD_WRITE 0x01
+#define B53_SPI_CMD_NORMAL 0x60
+#define B53_SPI_CMD_FAST 0x10
 
-#define B53_SPI_PAGE_SELECT	0xff
+#define B53_SPI_PAGE_SELECT 0xff
 
 static inline int b53_spi_read_reg(struct spi_device *spi, u8 reg, u8 *val,
-				     unsigned len)
+				   unsigned len)
 {
 	u8 txbuf[2];
 
@@ -328,13 +328,13 @@ static const struct of_device_id b53_of_match[] = {
 
 static struct spi_driver b53_spi_driver = {
 	.driver = {
-		.name	= "b53-switch",
-		.bus	= &spi_bus_type,
-		.owner	= THIS_MODULE,
+		.name = "b53-switch",
+		.bus = &spi_bus_type,
+		.owner = THIS_MODULE,
 		.of_match_table = b53_of_match,
 	},
-	.probe	= b53_spi_probe,
-	.remove	= b53_spi_remove,
+	.probe = b53_spi_probe,
+	.remove = b53_spi_remove,
 };
 
 module_spi_driver(b53_spi_driver);

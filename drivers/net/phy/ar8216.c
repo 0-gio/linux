@@ -42,20 +42,20 @@
 extern const struct ar8xxx_chip ar8327_chip;
 extern const struct ar8xxx_chip ar8337_chip;
 
-#define MIB_DESC_BASIC(_s , _o, _n)		\
-	{					\
-		.size = (_s),			\
-		.offset = (_o),			\
-		.name = (_n),			\
-		.type = AR8XXX_MIB_BASIC,	\
+#define MIB_DESC_BASIC(_s, _o, _n)        \
+	{                                 \
+		.size = (_s),             \
+		.offset = (_o),           \
+		.name = (_n),             \
+		.type = AR8XXX_MIB_BASIC, \
 	}
 
-#define MIB_DESC_EXT(_s , _o, _n)		\
-	{					\
-		.size = (_s),			\
-		.offset = (_o),			\
-		.name = (_n),			\
-		.type = AR8XXX_MIB_EXTENDED,	\
+#define MIB_DESC_EXT(_s, _o, _n)             \
+	{                                    \
+		.size = (_s),                \
+		.offset = (_o),              \
+		.name = (_n),                \
+		.type = AR8XXX_MIB_EXTENDED, \
 	}
 
 static const struct ar8xxx_mib_desc ar8216_mibs[] = {
@@ -152,25 +152,25 @@ ar8xxx_mib_stop(struct ar8xxx_priv *priv);
 static int
 ar8xxx_phy_poll_reset(struct mii_bus *bus)
 {
-        unsigned int sleep_msecs = 20;
-        int ret, elapsed, i;
+	unsigned int sleep_msecs = 20;
+	int ret, elapsed, i;
 
-        for (elapsed = sleep_msecs; elapsed <= 600;
+	for (elapsed = sleep_msecs; elapsed <= 600;
 	     elapsed += sleep_msecs) {
-                msleep(sleep_msecs);
-                for (i = 0; i < AR8XXX_NUM_PHYS; i++) {
-                        ret = mdiobus_read(bus, i, MII_BMCR);
-                        if (ret < 0)
+		msleep(sleep_msecs);
+		for (i = 0; i < AR8XXX_NUM_PHYS; i++) {
+			ret = mdiobus_read(bus, i, MII_BMCR);
+			if (ret < 0)
 				return ret;
-                        if (ret & BMCR_RESET)
+			if (ret & BMCR_RESET)
 				break;
-                        if (i == AR8XXX_NUM_PHYS - 1) {
-                                usleep_range(1000, 2000);
-                                return 0;
-                        }
-                }
-        }
-        return -ETIMEDOUT;
+			if (i == AR8XXX_NUM_PHYS - 1) {
+				usleep_range(1000, 2000);
+				return 0;
+			}
+		}
+	}
+	return -ETIMEDOUT;
 }
 
 static int
@@ -196,8 +196,7 @@ ar8xxx_phy_check_aneg(struct phy_device *phydev)
 	return phy_write(phydev, MII_BMCR, ret);
 }
 
-void
-ar8xxx_phy_init(struct ar8xxx_priv *priv)
+void ar8xxx_phy_init(struct ar8xxx_priv *priv)
 {
 	int i;
 	struct mii_bus *bus;
@@ -209,7 +208,7 @@ ar8xxx_phy_init(struct ar8xxx_priv *priv)
 
 		/* initialize the port itself */
 		mdiobus_write(bus, i, MII_ADVERTISE,
-			ADVERTISE_ALL | ADVERTISE_PAUSE_CAP | ADVERTISE_PAUSE_ASYM);
+			      ADVERTISE_ALL | ADVERTISE_PAUSE_CAP | ADVERTISE_PAUSE_ASYM);
 		if (ar8xxx_has_gige(priv))
 			mdiobus_write(bus, i, MII_CTRL1000, ADVERTISE_1000FULL);
 		mdiobus_write(bus, i, MII_BMCR, BMCR_RESET | BMCR_ANENABLE);
@@ -218,8 +217,7 @@ ar8xxx_phy_init(struct ar8xxx_priv *priv)
 	ar8xxx_phy_poll_reset(bus);
 }
 
-u32
-ar8xxx_mii_read32(struct ar8xxx_priv *priv, int phy_id, int regnum)
+u32 ar8xxx_mii_read32(struct ar8xxx_priv *priv, int phy_id, int regnum)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 lo, hi;
@@ -230,17 +228,15 @@ ar8xxx_mii_read32(struct ar8xxx_priv *priv, int phy_id, int regnum)
 	return (hi << 16) | lo;
 }
 
-void
-ar8xxx_mii_write32(struct ar8xxx_priv *priv, int phy_id, int regnum, u32 val)
+void ar8xxx_mii_write32(struct ar8xxx_priv *priv, int phy_id, int regnum, u32 val)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 lo, hi;
 
 	lo = val & 0xffff;
-	hi = (u16) (val >> 16);
+	hi = (u16)(val >> 16);
 
-	if (priv->chip->mii_lo_first)
-	{
+	if (priv->chip->mii_lo_first) {
 		bus->write(bus, phy_id, regnum, lo);
 		bus->write(bus, phy_id, regnum + 1, hi);
 	} else {
@@ -249,14 +245,13 @@ ar8xxx_mii_write32(struct ar8xxx_priv *priv, int phy_id, int regnum, u32 val)
 	}
 }
 
-u32
-ar8xxx_read(struct ar8xxx_priv *priv, int reg)
+u32 ar8xxx_read(struct ar8xxx_priv *priv, int reg)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 r1, r2, page;
 	u32 val;
 
-	split_addr((u32) reg, &r1, &r2, &page);
+	split_addr((u32)reg, &r1, &r2, &page);
 
 	mutex_lock(&bus->mdio_lock);
 
@@ -269,13 +264,12 @@ ar8xxx_read(struct ar8xxx_priv *priv, int reg)
 	return val;
 }
 
-void
-ar8xxx_write(struct ar8xxx_priv *priv, int reg, u32 val)
+void ar8xxx_write(struct ar8xxx_priv *priv, int reg, u32 val)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 r1, r2, page;
 
-	split_addr((u32) reg, &r1, &r2, &page);
+	split_addr((u32)reg, &r1, &r2, &page);
 
 	mutex_lock(&bus->mdio_lock);
 
@@ -286,14 +280,13 @@ ar8xxx_write(struct ar8xxx_priv *priv, int reg, u32 val)
 	mutex_unlock(&bus->mdio_lock);
 }
 
-u32
-ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
+u32 ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 r1, r2, page;
 	u32 ret;
 
-	split_addr((u32) reg, &r1, &r2, &page);
+	split_addr((u32)reg, &r1, &r2, &page);
 
 	mutex_lock(&bus->mdio_lock);
 
@@ -309,21 +302,19 @@ ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 
 	return ret;
 }
-void
-ar8xxx_phy_dbg_read(struct ar8xxx_priv *priv, int phy_addr,
-           u16 dbg_addr, u16 *dbg_data)
+void ar8xxx_phy_dbg_read(struct ar8xxx_priv *priv, int phy_addr,
+			 u16 dbg_addr, u16 *dbg_data)
 {
-       struct mii_bus *bus = priv->mii_bus;
+	struct mii_bus *bus = priv->mii_bus;
 
-       mutex_lock(&bus->mdio_lock);
-       bus->write(bus, phy_addr, MII_ATH_DBG_ADDR, dbg_addr);
-       *dbg_data = bus->read(bus, phy_addr, MII_ATH_DBG_DATA);
-       mutex_unlock(&bus->mdio_lock);
+	mutex_lock(&bus->mdio_lock);
+	bus->write(bus, phy_addr, MII_ATH_DBG_ADDR, dbg_addr);
+	*dbg_data = bus->read(bus, phy_addr, MII_ATH_DBG_DATA);
+	mutex_unlock(&bus->mdio_lock);
 }
 
-void
-ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
-		     u16 dbg_addr, u16 dbg_data)
+void ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
+			  u16 dbg_addr, u16 dbg_data)
 {
 	struct mii_bus *bus = priv->mii_bus;
 
@@ -341,8 +332,7 @@ ar8xxx_phy_mmd_prep(struct mii_bus *bus, int phy_addr, u16 addr, u16 reg)
 	bus->write(bus, phy_addr, MII_ATH_MMD_ADDR, addr | 0x4000);
 }
 
-void
-ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg, u16 data)
+void ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg, u16 data)
 {
 	struct mii_bus *bus = priv->mii_bus;
 
@@ -352,8 +342,7 @@ ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg, 
 	mutex_unlock(&bus->mdio_lock);
 }
 
-u16
-ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg)
+u16 ar8xxx_phy_mmd_read(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 reg)
 {
 	struct mii_bus *bus = priv->mii_bus;
 	u16 data;
@@ -495,7 +484,7 @@ ar8216_read_port_link(struct ar8xxx_priv *priv, int port,
 		link->eee = priv->chip->read_port_eee_status(priv, port);
 
 	speed = (status & AR8216_PORT_STATUS_SPEED) >>
-		 AR8216_PORT_STATUS_SPEED_S;
+		AR8216_PORT_STATUS_SPEED_S;
 
 	switch (speed) {
 	case AR8216_PORT_SPEED_10M:
@@ -579,8 +568,7 @@ ar8216_mangle_rx(struct net_device *dev, struct sk_buff *skb)
 	buf[15 + 2] = vlan & 0xff;
 }
 
-int
-ar8216_wait_bit(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
+int ar8216_wait_bit(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 {
 	int timeout = 20;
 	u32 t = 0;
@@ -598,7 +586,7 @@ ar8216_wait_bit(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 	}
 
 	pr_err("ar8216: timeout on reg %08x: %08x & %08x != %08x\n",
-	       (unsigned int) reg, t, mask, val);
+	       (unsigned int)reg, t, mask, val);
 	return -ETIMEDOUT;
 }
 
@@ -638,8 +626,7 @@ ar8216_atu_flush(struct ar8xxx_priv *priv)
 
 	ret = ar8216_wait_bit(priv, AR8216_REG_ATU_FUNC0, AR8216_ATU_ACTIVE, 0);
 	if (!ret)
-		ar8xxx_write(priv, AR8216_REG_ATU_FUNC0, AR8216_ATU_OP_FLUSH |
-							 AR8216_ATU_ACTIVE);
+		ar8xxx_write(priv, AR8216_REG_ATU_FUNC0, AR8216_ATU_OP_FLUSH | AR8216_ATU_ACTIVE);
 
 	return ret;
 }
@@ -691,18 +678,18 @@ __ar8216_setup_port(struct ar8xxx_priv *priv, int port, u32 members,
 
 	ar8xxx_rmw(priv, AR8216_REG_PORT_CTRL(port),
 		   AR8216_PORT_CTRL_LEARN | AR8216_PORT_CTRL_VLAN_MODE |
-		   AR8216_PORT_CTRL_SINGLE_VLAN | AR8216_PORT_CTRL_STATE |
-		   AR8216_PORT_CTRL_HEADER | AR8216_PORT_CTRL_LEARN_LOCK,
+			   AR8216_PORT_CTRL_SINGLE_VLAN | AR8216_PORT_CTRL_STATE |
+			   AR8216_PORT_CTRL_HEADER | AR8216_PORT_CTRL_LEARN_LOCK,
 		   AR8216_PORT_CTRL_LEARN | header |
-		   (egress << AR8216_PORT_CTRL_VLAN_MODE_S) |
-		   (AR8216_PORT_STATE_FORWARD << AR8216_PORT_CTRL_STATE_S));
+			   (egress << AR8216_PORT_CTRL_VLAN_MODE_S) |
+			   (AR8216_PORT_STATE_FORWARD << AR8216_PORT_CTRL_STATE_S));
 
 	ar8xxx_rmw(priv, AR8216_REG_PORT_VLAN(port),
 		   AR8216_PORT_VLAN_DEST_PORTS | AR8216_PORT_VLAN_MODE |
-		   AR8216_PORT_VLAN_DEFAULT_ID,
+			   AR8216_PORT_VLAN_DEFAULT_ID,
 		   (members << AR8216_PORT_VLAN_DEST_PORTS_S) |
-		   (ingress << AR8216_PORT_VLAN_MODE_S) |
-		   (pvid << AR8216_PORT_VLAN_DEFAULT_ID_S));
+			   (ingress << AR8216_PORT_VLAN_MODE_S) |
+			   (pvid << AR8216_PORT_VLAN_DEFAULT_ID_S));
 }
 
 static void
@@ -710,7 +697,7 @@ ar8216_setup_port(struct ar8xxx_priv *priv, int port, u32 members)
 {
 	return __ar8216_setup_port(priv, port, members,
 				   chip_is_ar8216(priv) && priv->vlan &&
-				   port == AR8216_PORT_CPU);
+					   port == AR8216_PORT_CPU);
 }
 
 static int
@@ -744,23 +731,23 @@ __ar8216_init_port(struct ar8xxx_priv *priv, int port,
 {
 	/* Enable port learning and tx */
 	ar8xxx_write(priv, AR8216_REG_PORT_CTRL(port),
-		AR8216_PORT_CTRL_LEARN |
-		(4 << AR8216_PORT_CTRL_STATE_S));
+		     AR8216_PORT_CTRL_LEARN |
+			     (4 << AR8216_PORT_CTRL_STATE_S));
 
 	ar8xxx_write(priv, AR8216_REG_PORT_VLAN(port), 0);
 
 	if (port == AR8216_PORT_CPU) {
 		ar8xxx_write(priv, AR8216_REG_PORT_STATUS(port),
-			AR8216_PORT_STATUS_LINK_UP |
-			(cpu_ge ? AR8216_PORT_SPEED_1000M : AR8216_PORT_SPEED_100M) |
-			AR8216_PORT_STATUS_TXMAC |
-			AR8216_PORT_STATUS_RXMAC |
-			(flow_en ? AR8216_PORT_STATUS_RXFLOW : 0) |
-			(flow_en ? AR8216_PORT_STATUS_TXFLOW : 0) |
-			AR8216_PORT_STATUS_DUPLEX);
+			     AR8216_PORT_STATUS_LINK_UP |
+				     (cpu_ge ? AR8216_PORT_SPEED_1000M : AR8216_PORT_SPEED_100M) |
+				     AR8216_PORT_STATUS_TXMAC |
+				     AR8216_PORT_STATUS_RXMAC |
+				     (flow_en ? AR8216_PORT_STATUS_RXFLOW : 0) |
+				     (flow_en ? AR8216_PORT_STATUS_TXFLOW : 0) |
+				     AR8216_PORT_STATUS_DUPLEX);
 	} else {
 		ar8xxx_write(priv, AR8216_REG_PORT_STATUS(port),
-			AR8216_PORT_STATUS_LINK_AUTO);
+			     AR8216_PORT_STATUS_LINK_AUTO);
 	}
 }
 
@@ -802,8 +789,8 @@ static void ar8216_get_arl_entry(struct ar8xxx_priv *priv,
 	switch (op) {
 	case AR8XXX_ARL_INITIALIZE:
 		/* all ATU registers are on the same page
-		* therefore set page only once
-		*/
+		 * therefore set page only once
+		 */
 		bus->write(bus, 0x18, 0, page);
 		wait_for_page_switch();
 
@@ -899,10 +886,10 @@ ar8229_hw_init(struct ar8xxx_priv *priv)
 
 	if (phy_if_mode == PHY_INTERFACE_MODE_GMII) {
 		ar8xxx_write(priv, AR8229_REG_OPER_MODE0,
-				 AR8229_OPER_MODE0_MAC_GMII_EN);
+			     AR8229_OPER_MODE0_MAC_GMII_EN);
 	} else if (phy_if_mode == PHY_INTERFACE_MODE_MII) {
 		ar8xxx_write(priv, AR8229_REG_OPER_MODE0,
-				 AR8229_OPER_MODE0_PHY_MII_EN);
+			     AR8229_OPER_MODE0_PHY_MII_EN);
 	} else {
 		pr_err("ar8229: unsupported mii mode\n");
 		return -EINVAL;
@@ -924,11 +911,10 @@ ar8229_hw_init(struct ar8xxx_priv *priv)
 static void
 ar8229_init_globals(struct ar8xxx_priv *priv)
 {
-
 	/* Enable CPU port, and disable mirror port */
 	ar8xxx_write(priv, AR8216_REG_GLOBAL_CPUPORT,
 		     AR8216_GLOBAL_CPUPORT_EN |
-		     (15 << AR8216_GLOBAL_CPUPORT_MIRROR_PORT_S));
+			     (15 << AR8216_GLOBAL_CPUPORT_MIRROR_PORT_S));
 
 	/* Setup TAG priority mapping */
 	ar8xxx_write(priv, AR8216_REG_TAG_PRIORITY, 0xfa50);
@@ -936,8 +922,8 @@ ar8229_init_globals(struct ar8xxx_priv *priv)
 	/* Enable aging, MAC replacing */
 	ar8xxx_write(priv, AR8216_REG_ATU_CTRL,
 		     0x2b /* 5 min age time */ |
-		     AR8216_ATU_CTRL_AGE_EN |
-		     AR8216_ATU_CTRL_LEARN_CHANGE);
+			     AR8216_ATU_CTRL_AGE_EN |
+			     AR8216_ATU_CTRL_LEARN_CHANGE);
 
 	/* Enable ARP frame acknowledge */
 	ar8xxx_reg_set(priv, AR8229_REG_QM_CTRL,
@@ -949,8 +935,8 @@ ar8229_init_globals(struct ar8xxx_priv *priv)
 	 */
 	ar8xxx_reg_set(priv, AR8216_REG_FLOOD_MASK,
 		       AR8229_FLOOD_MASK_BC_DP(0) |
-		       AR8229_FLOOD_MASK_MC_DP(0) |
-		       AR8229_FLOOD_MASK_UC_DP(0));
+			       AR8229_FLOOD_MASK_MC_DP(0) |
+			       AR8229_FLOOD_MASK_UC_DP(0));
 
 	/* setup MTU */
 	ar8xxx_rmw(priv, AR8216_REG_GLOBAL_CTRL,
@@ -969,7 +955,6 @@ ar8229_init_port(struct ar8xxx_priv *priv, int port)
 {
 	__ar8216_init_port(priv, port, true, true);
 }
-
 
 static int
 ar7240sw_hw_init(struct ar8xxx_priv *priv)
@@ -993,22 +978,21 @@ ar7240sw_hw_init(struct ar8xxx_priv *priv)
 static void
 ar7240sw_init_globals(struct ar8xxx_priv *priv)
 {
-
 	/* Enable CPU port, and disable mirror port */
 	ar8xxx_write(priv, AR8216_REG_GLOBAL_CPUPORT,
 		     AR8216_GLOBAL_CPUPORT_EN |
-		     (15 << AR8216_GLOBAL_CPUPORT_MIRROR_PORT_S));
+			     (15 << AR8216_GLOBAL_CPUPORT_MIRROR_PORT_S));
 
 	/* Setup TAG priority mapping */
 	ar8xxx_write(priv, AR8216_REG_TAG_PRIORITY, 0xfa50);
 
 	/* Enable ARP frame acknowledge, aging, MAC replacing */
 	ar8xxx_write(priv, AR8216_REG_ATU_CTRL,
-		AR8216_ATU_CTRL_RESERVED |
-		0x2b /* 5 min age time */ |
-		AR8216_ATU_CTRL_AGE_EN |
-		AR8216_ATU_CTRL_ARP_EN |
-		AR8216_ATU_CTRL_LEARN_CHANGE);
+		     AR8216_ATU_CTRL_RESERVED |
+			     0x2b /* 5 min age time */ |
+			     AR8216_ATU_CTRL_AGE_EN |
+			     AR8216_ATU_CTRL_ARP_EN |
+			     AR8216_ATU_CTRL_LEARN_CHANGE);
 
 	/* Enable Broadcast frames transmitted to the CPU */
 	ar8xxx_reg_set(priv, AR8216_REG_FLOOD_MASK,
@@ -1050,11 +1034,11 @@ ar8236_setup_port(struct ar8xxx_priv *priv, int port, u32 members)
 
 	ar8xxx_rmw(priv, AR8216_REG_PORT_CTRL(port),
 		   AR8216_PORT_CTRL_LEARN | AR8216_PORT_CTRL_VLAN_MODE |
-		   AR8216_PORT_CTRL_SINGLE_VLAN | AR8216_PORT_CTRL_STATE |
-		   AR8216_PORT_CTRL_HEADER | AR8216_PORT_CTRL_LEARN_LOCK,
+			   AR8216_PORT_CTRL_SINGLE_VLAN | AR8216_PORT_CTRL_STATE |
+			   AR8216_PORT_CTRL_HEADER | AR8216_PORT_CTRL_LEARN_LOCK,
 		   AR8216_PORT_CTRL_LEARN |
-		   (egress << AR8216_PORT_CTRL_VLAN_MODE_S) |
-		   (AR8216_PORT_STATE_FORWARD << AR8216_PORT_CTRL_STATE_S));
+			   (egress << AR8216_PORT_CTRL_VLAN_MODE_S) |
+			   (AR8216_PORT_STATE_FORWARD << AR8216_PORT_CTRL_STATE_S));
 
 	ar8xxx_rmw(priv, AR8236_REG_PORT_VLAN(port),
 		   AR8236_PORT_VLAN_DEFAULT_ID,
@@ -1062,9 +1046,9 @@ ar8236_setup_port(struct ar8xxx_priv *priv, int port, u32 members)
 
 	ar8xxx_rmw(priv, AR8236_REG_PORT_VLAN2(port),
 		   AR8236_PORT_VLAN2_VLAN_MODE |
-		   AR8236_PORT_VLAN2_MEMBER,
+			   AR8236_PORT_VLAN2_MEMBER,
 		   (ingress << AR8236_PORT_VLAN2_VLAN_MODE_S) |
-		   (members << AR8236_PORT_VLAN2_MEMBER_S));
+			   (members << AR8236_PORT_VLAN2_MEMBER_S));
 }
 
 static void
@@ -1076,7 +1060,7 @@ ar8236_init_globals(struct ar8xxx_priv *priv)
 
 	/* enable cpu port to receive arp frames */
 	ar8xxx_reg_set(priv, AR8216_REG_ATU_CTRL,
-		   AR8236_ATU_CTRL_RES);
+		       AR8236_ATU_CTRL_RES);
 
 	/*
 	 * Enable Broadcast/unknown multicast and unicast frames
@@ -1084,13 +1068,13 @@ ar8236_init_globals(struct ar8xxx_priv *priv)
 	 */
 	ar8xxx_reg_set(priv, AR8216_REG_FLOOD_MASK,
 		       AR8229_FLOOD_MASK_BC_DP(0) |
-		       AR8229_FLOOD_MASK_MC_DP(0) |
-		       AR8229_FLOOD_MASK_UC_DP(0));
+			       AR8229_FLOOD_MASK_MC_DP(0) |
+			       AR8229_FLOOD_MASK_UC_DP(0));
 
 	/* Enable MIB counters */
 	ar8xxx_rmw(priv, AR8216_REG_MIB_FUNC, AR8216_MIB_FUNC | AR8236_MIB_EN,
 		   (AR8216_MIB_FUNC_NO_OP << AR8216_MIB_FUNC_S) |
-		   AR8236_MIB_EN);
+			   AR8236_MIB_EN);
 }
 
 static int
@@ -1158,30 +1142,26 @@ ar8316_init_globals(struct ar8xxx_priv *priv)
 	/* Enable MIB counters */
 	ar8xxx_rmw(priv, AR8216_REG_MIB_FUNC, AR8216_MIB_FUNC | AR8236_MIB_EN,
 		   (AR8216_MIB_FUNC_NO_OP << AR8216_MIB_FUNC_S) |
-		   AR8236_MIB_EN);
+			   AR8236_MIB_EN);
 }
 
-int
-ar8xxx_sw_set_vlan(struct switch_dev *dev, const struct switch_attr *attr,
-		   struct switch_val *val)
+int ar8xxx_sw_set_vlan(struct switch_dev *dev, const struct switch_attr *attr,
+		       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	priv->vlan = !!val->value.i;
 	return 0;
 }
 
-int
-ar8xxx_sw_get_vlan(struct switch_dev *dev, const struct switch_attr *attr,
-		   struct switch_val *val)
+int ar8xxx_sw_get_vlan(struct switch_dev *dev, const struct switch_attr *attr,
+		       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->vlan;
 	return 0;
 }
 
-
-int
-ar8xxx_sw_set_pvid(struct switch_dev *dev, int port, int vlan)
+int ar8xxx_sw_set_pvid(struct switch_dev *dev, int port, int vlan)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1195,8 +1175,7 @@ ar8xxx_sw_set_pvid(struct switch_dev *dev, int port, int vlan)
 	return 0;
 }
 
-int
-ar8xxx_sw_get_pvid(struct switch_dev *dev, int port, int *vlan)
+int ar8xxx_sw_get_pvid(struct switch_dev *dev, int port, int *vlan)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1229,9 +1208,8 @@ ar8xxx_sw_get_vid(struct switch_dev *dev, const struct switch_attr *attr,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_port_link(struct switch_dev *dev, int port,
-			struct switch_port_link *link)
+int ar8xxx_sw_get_port_link(struct switch_dev *dev, int port,
+			    struct switch_port_link *link)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1309,10 +1287,10 @@ ar8216_set_mirror_regs(struct ar8xxx_priv *priv)
 		   (0xF << AR8216_GLOBAL_CPUPORT_MIRROR_PORT_S));
 	for (port = 0; port < AR8216_NUM_PORTS; port++) {
 		ar8xxx_reg_clear(priv, AR8216_REG_PORT_CTRL(port),
-			   AR8216_PORT_CTRL_MIRROR_RX);
+				 AR8216_PORT_CTRL_MIRROR_RX);
 
 		ar8xxx_reg_clear(priv, AR8216_REG_PORT_CTRL(port),
-			   AR8216_PORT_CTRL_MIRROR_TX);
+				 AR8216_PORT_CTRL_MIRROR_TX);
 	}
 
 	/* now enable mirroring if necessary */
@@ -1328,11 +1306,11 @@ ar8216_set_mirror_regs(struct ar8xxx_priv *priv)
 
 	if (priv->mirror_rx)
 		ar8xxx_reg_set(priv, AR8216_REG_PORT_CTRL(priv->source_port),
-			   AR8216_PORT_CTRL_MIRROR_RX);
+			       AR8216_PORT_CTRL_MIRROR_RX);
 
 	if (priv->mirror_tx)
 		ar8xxx_reg_set(priv, AR8216_REG_PORT_CTRL(priv->source_port),
-			   AR8216_PORT_CTRL_MIRROR_TX);
+			       AR8216_PORT_CTRL_MIRROR_TX);
 }
 
 static inline u32
@@ -1349,8 +1327,7 @@ ar8xxx_set_age_time(struct ar8xxx_priv *priv, int reg)
 	ar8xxx_rmw(priv, reg, AR8216_ATU_CTRL_AGE_TIME, age_time << AR8216_ATU_CTRL_AGE_TIME_S);
 }
 
-int
-ar8xxx_sw_hw_apply(struct switch_dev *dev)
+int ar8xxx_sw_hw_apply(struct switch_dev *dev)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	const struct ar8xxx_chip *chip = priv->chip;
@@ -1407,16 +1384,14 @@ ar8xxx_sw_hw_apply(struct switch_dev *dev)
 	return 0;
 }
 
-int
-ar8xxx_sw_reset_switch(struct switch_dev *dev)
+int ar8xxx_sw_reset_switch(struct switch_dev *dev)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	const struct ar8xxx_chip *chip = priv->chip;
 	int i;
 
 	mutex_lock(&priv->reg_mutex);
-	memset(&priv->vlan, 0, sizeof(struct ar8xxx_priv) -
-		offsetof(struct ar8xxx_priv, vlan));
+	memset(&priv->vlan, 0, sizeof(struct ar8xxx_priv) - offsetof(struct ar8xxx_priv, vlan));
 
 	for (i = 0; i < dev->vlans; i++)
 		priv->vlan_id[i] = i;
@@ -1439,10 +1414,9 @@ ar8xxx_sw_reset_switch(struct switch_dev *dev)
 	return chip->sw_hw_apply(dev);
 }
 
-int
-ar8xxx_sw_set_reset_mibs(struct switch_dev *dev,
-			 const struct switch_attr *attr,
-			 struct switch_val *val)
+int ar8xxx_sw_set_reset_mibs(struct switch_dev *dev,
+			     const struct switch_attr *attr,
+			     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	unsigned int len;
@@ -1467,10 +1441,9 @@ unlock:
 	return ret;
 }
 
-int
-ar8xxx_sw_set_mib_poll_interval(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_set_mib_poll_interval(struct switch_dev *dev,
+				    const struct switch_attr *attr,
+				    struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1484,10 +1457,9 @@ ar8xxx_sw_set_mib_poll_interval(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mib_poll_interval(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_get_mib_poll_interval(struct switch_dev *dev,
+				    const struct switch_attr *attr,
+				    struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1497,10 +1469,9 @@ ar8xxx_sw_get_mib_poll_interval(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_set_mib_type(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_set_mib_type(struct switch_dev *dev,
+			   const struct switch_attr *attr,
+			   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1510,10 +1481,9 @@ ar8xxx_sw_set_mib_type(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mib_type(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_get_mib_type(struct switch_dev *dev,
+			   const struct switch_attr *attr,
+			   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1523,10 +1493,9 @@ ar8xxx_sw_get_mib_type(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_set_mirror_rx_enable(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_set_mirror_rx_enable(struct switch_dev *dev,
+				   const struct switch_attr *attr,
+				   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1538,20 +1507,18 @@ ar8xxx_sw_set_mirror_rx_enable(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mirror_rx_enable(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_get_mirror_rx_enable(struct switch_dev *dev,
+				   const struct switch_attr *attr,
+				   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->mirror_rx;
 	return 0;
 }
 
-int
-ar8xxx_sw_set_mirror_tx_enable(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_set_mirror_tx_enable(struct switch_dev *dev,
+				   const struct switch_attr *attr,
+				   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1563,20 +1530,18 @@ ar8xxx_sw_set_mirror_tx_enable(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mirror_tx_enable(struct switch_dev *dev,
-			       const struct switch_attr *attr,
-			       struct switch_val *val)
+int ar8xxx_sw_get_mirror_tx_enable(struct switch_dev *dev,
+				   const struct switch_attr *attr,
+				   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->mirror_tx;
 	return 0;
 }
 
-int
-ar8xxx_sw_set_mirror_monitor_port(struct switch_dev *dev,
-				  const struct switch_attr *attr,
-				  struct switch_val *val)
+int ar8xxx_sw_set_mirror_monitor_port(struct switch_dev *dev,
+				      const struct switch_attr *attr,
+				      struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1588,20 +1553,18 @@ ar8xxx_sw_set_mirror_monitor_port(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mirror_monitor_port(struct switch_dev *dev,
-				  const struct switch_attr *attr,
-				  struct switch_val *val)
+int ar8xxx_sw_get_mirror_monitor_port(struct switch_dev *dev,
+				      const struct switch_attr *attr,
+				      struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->monitor_port;
 	return 0;
 }
 
-int
-ar8xxx_sw_set_mirror_source_port(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
+int ar8xxx_sw_set_mirror_source_port(struct switch_dev *dev,
+				     const struct switch_attr *attr,
+				     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 
@@ -1613,20 +1576,18 @@ ar8xxx_sw_set_mirror_source_port(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_get_mirror_source_port(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
+int ar8xxx_sw_get_mirror_source_port(struct switch_dev *dev,
+				     const struct switch_attr *attr,
+				     struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->source_port;
 	return 0;
 }
 
-int
-ar8xxx_sw_set_port_reset_mib(struct switch_dev *dev,
-			     const struct switch_attr *attr,
-			     struct switch_val *val)
+int ar8xxx_sw_set_port_reset_mib(struct switch_dev *dev,
+				 const struct switch_attr *attr,
+				 struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int port;
@@ -1678,10 +1639,9 @@ ar8xxx_byte_to_str(char *buf, int len, u64 byte)
 		snprintf(buf, len, "%lu %s", b, unit);
 }
 
-int
-ar8xxx_sw_get_port_mib(struct switch_dev *dev,
-		       const struct switch_attr *attr,
-		       struct switch_val *val)
+int ar8xxx_sw_get_port_mib(struct switch_dev *dev,
+			   const struct switch_attr *attr,
+			   struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	const struct ar8xxx_chip *chip = priv->chip;
@@ -1720,7 +1680,7 @@ ar8xxx_sw_get_port_mib(struct switch_dev *dev,
 		len += snprintf(buf + len, sizeof(priv->buf) - len,
 				"%-12s: %llu\n", mib_name, mib_data);
 		if ((!strcmp(mib_name, "TxByte") ||
-		    !strcmp(mib_name, "RxGoodByte")) &&
+		     !strcmp(mib_name, "RxGoodByte")) &&
 		    mib_data >= 1024) {
 			ar8xxx_byte_to_str(buf1, sizeof(buf1), mib_data);
 			--len; /* discard newline at the end of buf */
@@ -1744,9 +1704,8 @@ unlock:
 	return ret;
 }
 
-int
-ar8xxx_sw_set_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
-			   struct switch_val *val)
+int ar8xxx_sw_set_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
+			       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int age_time = val->value.i;
@@ -1763,19 +1722,17 @@ ar8xxx_sw_set_arl_age_time(struct switch_dev *dev, const struct switch_attr *att
 	return 0;
 }
 
-int
-ar8xxx_sw_get_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
-                   struct switch_val *val)
+int ar8xxx_sw_get_arl_age_time(struct switch_dev *dev, const struct switch_attr *attr,
+			       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	val->value.i = priv->arl_age_time;
 	return 0;
 }
 
-int
-ar8xxx_sw_get_arl_table(struct switch_dev *dev,
-			const struct switch_attr *attr,
-			struct switch_val *val)
+int ar8xxx_sw_get_arl_table(struct switch_dev *dev,
+			    const struct switch_attr *attr,
+			    struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	struct mii_bus *bus = priv->mii_bus;
@@ -1793,9 +1750,9 @@ ar8xxx_sw_get_arl_table(struct switch_dev *dev,
 
 	chip->get_arl_entry(priv, NULL, NULL, AR8XXX_ARL_INITIALIZE);
 
-	for(i = 0; i < AR8XXX_NUM_ARL_RECORDS; ++i) {
+	for (i = 0; i < AR8XXX_NUM_ARL_RECORDS; ++i) {
 		a = &priv->arl_table[i];
-		duplicate:
+duplicate:
 		chip->get_arl_entry(priv, a, &status, AR8XXX_ARL_GET_NEXT);
 
 		if (!status)
@@ -1819,7 +1776,7 @@ ar8xxx_sw_get_arl_table(struct switch_dev *dev,
 	mutex_unlock(&bus->mdio_lock);
 
 	len += snprintf(buf + len, sizeof(priv->arl_buf) - len,
-                        "address resolution table\n");
+			"address resolution table\n");
 
 	if (i == AR8XXX_NUM_ARL_RECORDS)
 		len += snprintf(buf + len, sizeof(priv->arl_buf) - len,
@@ -1847,10 +1804,9 @@ ar8xxx_sw_get_arl_table(struct switch_dev *dev,
 	return 0;
 }
 
-int
-ar8xxx_sw_set_flush_arl_table(struct switch_dev *dev,
-			      const struct switch_attr *attr,
-			      struct switch_val *val)
+int ar8xxx_sw_set_flush_arl_table(struct switch_dev *dev,
+				  const struct switch_attr *attr,
+				  struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int ret;
@@ -1862,10 +1818,9 @@ ar8xxx_sw_set_flush_arl_table(struct switch_dev *dev,
 	return ret;
 }
 
-int
-ar8xxx_sw_set_flush_port_arl_table(struct switch_dev *dev,
-				   const struct switch_attr *attr,
-				   struct switch_val *val)
+int ar8xxx_sw_set_flush_port_arl_table(struct switch_dev *dev,
+				       const struct switch_attr *attr,
+				       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	int port, ret;
@@ -1881,9 +1836,8 @@ ar8xxx_sw_set_flush_port_arl_table(struct switch_dev *dev,
 	return ret;
 }
 
-int
-ar8xxx_sw_get_port_stats(struct switch_dev *dev, int port,
-			struct switch_port_stats *stats)
+int ar8xxx_sw_get_port_stats(struct switch_dev *dev, int port,
+			     struct switch_port_stats *stats)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
 	u64 *mib_stats;
@@ -1924,66 +1878,52 @@ ar8xxx_phy_write(struct mii_bus *bus, int phy_addr, int reg_addr,
 }
 
 static const struct switch_attr ar8xxx_sw_attr_globals[] = {
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_vlan",
-		.description = "Enable VLAN mode",
-		.set = ar8xxx_sw_set_vlan,
-		.get = ar8xxx_sw_get_vlan,
-		.max = 1
-	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_vlan",
+	  .description = "Enable VLAN mode",
+	  .set = ar8xxx_sw_set_vlan,
+	  .get = ar8xxx_sw_get_vlan,
+	  .max = 1 },
 	{
 		.type = SWITCH_TYPE_NOVAL,
 		.name = "reset_mibs",
 		.description = "Reset all MIB counters",
 		.set = ar8xxx_sw_set_reset_mibs,
 	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "ar8xxx_mib_poll_interval",
-		.description = "MIB polling interval in msecs (0 to disable)",
-		.set = ar8xxx_sw_set_mib_poll_interval,
-		.get = ar8xxx_sw_get_mib_poll_interval
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "ar8xxx_mib_type",
-		.description = "MIB type (0=basic 1=extended)",
-		.set = ar8xxx_sw_set_mib_type,
-		.get = ar8xxx_sw_get_mib_type
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_mirror_rx",
-		.description = "Enable mirroring of RX packets",
-		.set = ar8xxx_sw_set_mirror_rx_enable,
-		.get = ar8xxx_sw_get_mirror_rx_enable,
-		.max = 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_mirror_tx",
-		.description = "Enable mirroring of TX packets",
-		.set = ar8xxx_sw_set_mirror_tx_enable,
-		.get = ar8xxx_sw_get_mirror_tx_enable,
-		.max = 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "mirror_monitor_port",
-		.description = "Mirror monitor port",
-		.set = ar8xxx_sw_set_mirror_monitor_port,
-		.get = ar8xxx_sw_get_mirror_monitor_port,
-		.max = AR8216_NUM_PORTS - 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "mirror_source_port",
-		.description = "Mirror source port",
-		.set = ar8xxx_sw_set_mirror_source_port,
-		.get = ar8xxx_sw_get_mirror_source_port,
-		.max = AR8216_NUM_PORTS - 1
- 	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "ar8xxx_mib_poll_interval",
+	  .description = "MIB polling interval in msecs (0 to disable)",
+	  .set = ar8xxx_sw_set_mib_poll_interval,
+	  .get = ar8xxx_sw_get_mib_poll_interval },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "ar8xxx_mib_type",
+	  .description = "MIB type (0=basic 1=extended)",
+	  .set = ar8xxx_sw_set_mib_type,
+	  .get = ar8xxx_sw_get_mib_type },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_mirror_rx",
+	  .description = "Enable mirroring of RX packets",
+	  .set = ar8xxx_sw_set_mirror_rx_enable,
+	  .get = ar8xxx_sw_get_mirror_rx_enable,
+	  .max = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_mirror_tx",
+	  .description = "Enable mirroring of TX packets",
+	  .set = ar8xxx_sw_set_mirror_tx_enable,
+	  .get = ar8xxx_sw_get_mirror_tx_enable,
+	  .max = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "mirror_monitor_port",
+	  .description = "Mirror monitor port",
+	  .set = ar8xxx_sw_set_mirror_monitor_port,
+	  .get = ar8xxx_sw_get_mirror_monitor_port,
+	  .max = AR8216_NUM_PORTS - 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "mirror_source_port",
+	  .description = "Mirror source port",
+	  .set = ar8xxx_sw_set_mirror_source_port,
+	  .get = ar8xxx_sw_get_mirror_source_port,
+	  .max = AR8216_NUM_PORTS - 1 },
 	{
 		.type = SWITCH_TYPE_STRING,
 		.name = "arl_table",
@@ -2254,7 +2194,7 @@ ar8xxx_id_chip(struct ar8xxx_priv *priv)
 	int ret;
 
 	ret = ar8xxx_read_id(priv);
-	if(ret)
+	if (ret)
 		return ret;
 
 	switch (priv->chip_ver) {
@@ -2538,6 +2478,18 @@ ar8xxx_phy_config_aneg(struct phy_device *phydev)
 	return genphy_config_aneg(phydev);
 }
 
+static int
+ar8xxx_get_features(struct phy_device *phydev)
+{
+	struct ar8xxx_priv *priv = phydev->priv;
+
+	linkmode_copy(phydev->supported, PHY_BASIC_FEATURES);
+	if (ar8xxx_has_gige(priv))
+		linkmode_set_bit(ETHTOOL_LINK_MODE_1000baseT_Full_BIT, phydev->supported);
+
+	return 0;
+}
+
 static const u32 ar8xxx_phy_ids[] = {
 	0x004dd033,
 	0x004dd034, /* AR8327 */
@@ -2635,29 +2587,14 @@ ar8xxx_phy_probe(struct phy_device *phydev)
 found:
 	priv->use_count++;
 
-	if (phydev->mdio.addr == 0) {
-		linkmode_zero(phydev->supported);
-		if (ar8xxx_has_gige(priv))
-			linkmode_set_bit(ETHTOOL_LINK_MODE_1000baseT_Full_BIT, phydev->supported);
-		else
-			linkmode_set_bit(ETHTOOL_LINK_MODE_100baseT_Full_BIT, phydev->supported);
-		linkmode_copy(phydev->advertising, phydev->supported);
+	if (phydev->mdio.addr == 0 && priv->chip->config_at_probe) {
+		priv->phy = phydev;
 
-		if (priv->chip->config_at_probe) {
-			priv->phy = phydev;
-
-			ret = ar8xxx_start(priv);
-			if (ret)
-				goto err_unregister_switch;
-		}
-	} else {
-		if (ar8xxx_has_gige(priv)) {
-			linkmode_zero(phydev->supported);
-			linkmode_set_bit(ETHTOOL_LINK_MODE_1000baseT_Full_BIT, phydev->supported);
-			linkmode_copy(phydev->advertising, phydev->supported);
-		}
-		if (priv->chip->phy_rgmii_set)
-			priv->chip->phy_rgmii_set(priv, phydev);
+		ret = ar8xxx_start(priv);
+		if (ret)
+			goto err_unregister_switch;
+	} else if (priv->chip->phy_rgmii_set) {
+		priv->chip->phy_rgmii_set(priv, phydev);
 	}
 
 	phydev->priv = priv;
@@ -2727,17 +2664,17 @@ ar8xxx_phy_soft_reset(struct phy_device *phydev)
 
 static struct phy_driver ar8xxx_phy_driver[] = {
 	{
-		.phy_id		= 0x004d0000,
-		.name		= "Atheros AR8216/AR8236/AR8316",
-		.phy_id_mask	= 0xffff0000,
-		.features	= PHY_BASIC_FEATURES,
-		.probe		= ar8xxx_phy_probe,
-		.remove		= ar8xxx_phy_remove,
-		.detach		= ar8xxx_phy_detach,
-		.config_init	= ar8xxx_phy_config_init,
-		.config_aneg	= ar8xxx_phy_config_aneg,
-		.read_status	= ar8xxx_phy_read_status,
-		.soft_reset	= ar8xxx_phy_soft_reset,
+		.phy_id = 0x004d0000,
+		.name = "Atheros AR8216/AR8236/AR8316",
+		.phy_id_mask = 0xffff0000,
+		.probe = ar8xxx_phy_probe,
+		.remove = ar8xxx_phy_remove,
+		.detach = ar8xxx_phy_detach,
+		.config_init = ar8xxx_phy_config_init,
+		.config_aneg = ar8xxx_phy_config_aneg,
+		.read_status = ar8xxx_phy_read_status,
+		.soft_reset = ar8xxx_phy_soft_reset,
+		.get_features = ar8xxx_get_features,
 	}
 };
 
@@ -2745,13 +2682,16 @@ static const struct of_device_id ar8xxx_mdiodev_of_match[] = {
 	{
 		.compatible = "qca,ar7240sw",
 		.data = &ar7240sw_chip,
-	}, {
+	},
+	{
 		.compatible = "qca,ar8229",
 		.data = &ar8229_chip,
-	}, {
+	},
+	{
 		.compatible = "qca,ar8236",
 		.data = &ar8236_chip,
-	}, {
+	},
+	{
 		.compatible = "qca,ar8327",
 		.data = &ar8327_chip,
 	},
@@ -2777,7 +2717,7 @@ ar8xxx_mdiodev_probe(struct mdio_device *mdiodev)
 
 	priv->mii_bus = mdiodev->bus;
 	priv->pdev = &mdiodev->dev;
-	priv->chip = (const struct ar8xxx_chip *) match->data;
+	priv->chip = (const struct ar8xxx_chip *)match->data;
 
 	ret = of_property_read_u32(priv->pdev->of_node, "qca,mib-poll-interval",
 				   &priv->mib_poll_interval);
@@ -2868,13 +2808,13 @@ ar8xxx_mdiodev_remove(struct mdio_device *mdiodev)
 
 	unregister_switch(&priv->dev);
 	ar8xxx_mib_stop(priv);
-	if(priv->sw_mii_bus)
+	if (priv->sw_mii_bus)
 		mdiobus_unregister(priv->sw_mii_bus);
 	ar8xxx_free(priv);
 }
 
 static struct mdio_driver ar8xxx_mdio_driver = {
-	.probe  = ar8xxx_mdiodev_probe,
+	.probe = ar8xxx_mdiodev_probe,
 	.remove = ar8xxx_mdiodev_remove,
 	.mdiodrv.driver = {
 		.name = "ar8xxx-switch",
@@ -2905,7 +2845,7 @@ static void __exit ar8216_exit(void)
 {
 	mdio_driver_unregister(&ar8xxx_mdio_driver);
 	phy_drivers_unregister(ar8xxx_phy_driver,
-			        ARRAY_SIZE(ar8xxx_phy_driver));
+			       ARRAY_SIZE(ar8xxx_phy_driver));
 }
 module_exit(ar8216_exit);
 

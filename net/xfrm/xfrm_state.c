@@ -27,6 +27,14 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 
+#include <crypto/aead.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
+
 #include "xfrm_hash.h"
 
 #define xfrm_state_deref_prot(table, net) \
@@ -658,6 +666,10 @@ int __xfrm_state_delete(struct xfrm_state *x)
 
 	if (x->km.state != XFRM_STATE_DEAD) {
 		x->km.state = XFRM_STATE_DEAD;
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+		if (x->soe_sa_create)
+			IPSEC_API_FREE_SA(x);
+#endif
 		spin_lock(&net->xfrm.xfrm_state_lock);
 		list_del(&x->km.all);
 		hlist_del_rcu(&x->bydst);
@@ -668,7 +680,6 @@ int __xfrm_state_delete(struct xfrm_state *x)
 		spin_unlock(&net->xfrm.xfrm_state_lock);
 
 		xfrm_dev_state_delete(x);
-		xfrm_state_change_notify(x, XFRM_EVENT_STATE_DEL);
 
 		/* All xfrm_state objects are created by xfrm_state_alloc.
 		 * The xfrm_state_alloc call gives a reference, and that
@@ -676,6 +687,10 @@ int __xfrm_state_delete(struct xfrm_state *x)
 		 */
 		xfrm_state_put(x);
 		err = 0;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+		CRYPTO_API_FREE_ADAPTER(ECNT_CRYPTO, x->id.spi);
+#endif
 	}
 
 	return err;
@@ -2413,6 +2428,15 @@ struct xfrm_state_afinfo *xfrm_state_afinfo_get_rcu(unsigned int family)
 }
 EXPORT_SYMBOL_GPL(xfrm_state_afinfo_get_rcu);
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* xfrm_state_afinfo_get_rcu is a GPL function and can't be used in crypto.ko, so make a copy of it */
+struct xfrm_state_afinfo *arht_xfrm_state_afinfo_get_rcu(unsigned int family)
+{
+	return xfrm_state_afinfo_get_rcu(family);
+}
+EXPORT_SYMBOL(arht_xfrm_state_afinfo_get_rcu);
+#endif
+
 struct xfrm_state_afinfo *xfrm_state_get_afinfo(unsigned int family)
 {
 	struct xfrm_state_afinfo *afinfo;
@@ -2424,20 +2448,6 @@ struct xfrm_state_afinfo *xfrm_state_get_afinfo(unsigned int family)
 		rcu_read_unlock();
 	return afinfo;
 }
-
-struct xfrm_state_afinfo *xfrm_state_update_afinfo(unsigned int family, struct xfrm_state_afinfo *new)
-{
-	struct xfrm_state_afinfo *afinfo;
-
-	spin_lock_bh(&xfrm_state_afinfo_lock);
-	afinfo = rcu_dereference_protected(xfrm_state_afinfo[family], lockdep_is_held(&xfrm_state_afinfo_lock));
-	rcu_assign_pointer(xfrm_state_afinfo[afinfo->family], new);
-	spin_unlock_bh(&xfrm_state_afinfo_lock);
-
-	synchronize_rcu();
-	return afinfo;
-}
-EXPORT_SYMBOL(xfrm_state_update_afinfo);
 
 void xfrm_flush_gc(void)
 {
@@ -2463,12 +2473,33 @@ EXPORT_SYMBOL(xfrm_state_delete_tunnel);
 u32 xfrm_state_mtu(struct xfrm_state *x, int mtu)
 {
 	const struct xfrm_type *type = READ_ONCE(x->type);
+	struct crypto_aead *aead;
+	u32 blksize, net_adj = 0;
 
-	if (x->km.state == XFRM_STATE_VALID &&
-	    type && type->get_mtu)
-		return type->get_mtu(x, mtu);
+	if (x->km.state != XFRM_STATE_VALID ||
+	    !type || type->proto != IPPROTO_ESP)
+		return mtu - x->props.header_len;
 
-	return mtu - x->props.header_len;
+	aead = x->data;
+	blksize = ALIGN(crypto_aead_blocksize(aead), 4);
+
+	switch (x->props.mode) {
+	case XFRM_MODE_TRANSPORT:
+	case XFRM_MODE_BEET:
+		if (x->props.family == AF_INET)
+			net_adj = sizeof(struct iphdr);
+		else if (x->props.family == AF_INET6)
+			net_adj = sizeof(struct ipv6hdr);
+		break;
+	case XFRM_MODE_TUNNEL:
+		break;
+	default:
+		WARN_ON_ONCE(1);
+		break;
+	}
+
+	return ((mtu - x->props.header_len - crypto_aead_authsize(aead) -
+		 net_adj) & ~(blksize - 1)) + net_adj - 2;
 }
 EXPORT_SYMBOL_GPL(xfrm_state_mtu);
 
@@ -2501,9 +2532,6 @@ int __xfrm_init_state(struct xfrm_state *x, bool init_replay, bool offload)
 
 		inner_mode = xfrm_get_mode(x->props.mode, x->props.family);
 		if (inner_mode == NULL)
-			goto error;
-
-		if (!(inner_mode->flags & XFRM_MODE_FLAG_TUNNEL))
 			goto error;
 
 		x->inner_mode = *inner_mode;
@@ -2777,39 +2805,3 @@ void xfrm_audit_state_icvfail(struct xfrm_state *x,
 }
 EXPORT_SYMBOL_GPL(xfrm_audit_state_icvfail);
 #endif /* CONFIG_AUDITSYSCALL */
-
-void xfrm_state_change_notify(struct xfrm_state *x, enum xfrm_event_type type)
-{
-	struct xfrm_event_notifier *event;
-	struct net *net = xs_net(x);
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(event, &net->xfrm.event_notifier_list, list) {
-		if (event->state_notify) {
-			event->state_notify(x, type);
-		}
-
-		BUG_ON(refcount_read(&x->refcnt) <= 0);
-	}
-
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL(xfrm_state_change_notify);
-
-int xfrm_event_register_notifier(struct net *net, struct xfrm_event_notifier *event)
-{
-	spin_lock_bh(&net->xfrm.xfrm_event_lock);
-	list_add_tail_rcu(&event->list, &net->xfrm.event_notifier_list);
-	spin_unlock_bh(&net->xfrm.xfrm_event_lock);
-	return 0;
-}
-EXPORT_SYMBOL(xfrm_event_register_notifier);
-
-void xfrm_event_unregister_notifier(struct net *net, struct xfrm_event_notifier *event)
-{
-	spin_lock_bh(&net->xfrm.xfrm_event_lock);
-	list_del_rcu(&event->list);
-	spin_unlock_bh(&net->xfrm.xfrm_event_lock);
-	synchronize_rcu();
-}
-EXPORT_SYMBOL(xfrm_event_unregister_notifier);

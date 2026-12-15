@@ -45,7 +45,6 @@ Hardware Monitoring Kernel Drivers
    da9052
    da9055
    dme1737
-   drivetemp
    ds1621
    ds620
    emc1403
@@ -140,7 +139,6 @@ Hardware Monitoring Kernel Drivers
    sht15
    sht21
    sht3x
-   sht4x
    shtc1
    sis5595
    smm665

@@ -348,6 +348,13 @@ config MTK_THERMAL
 	  Enable this option if you want to have support for thermal management
 	  controller present in Mediatek SoCs
 
+config AIROHA_THERMAL
+	tristate "Temperature sensor driver for Airoha SoCs"
+	default n
+	help
+	  Enable this option if you want to have support for thermal management
+	  controller present in Airoha SoCs
+
 menu "Intel thermal drivers"
 depends on X86 || X86_INTEL_QUARK || COMPILE_TEST
 source "drivers/thermal/intel/Kconfig"

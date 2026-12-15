@@ -17,26 +17,26 @@
 #include <linux/device.h>
 #include <linux/workqueue.h>
 
-#define SWCONFIG_LED_TIMER_INTERVAL	(HZ / 10)
-#define SWCONFIG_LED_NUM_PORTS		32
+#define SWCONFIG_LED_TIMER_INTERVAL (HZ / 10)
+#define SWCONFIG_LED_NUM_PORTS 32
 
-#define SWCONFIG_LED_PORT_SPEED_NA	0x01	/* unknown speed */
-#define SWCONFIG_LED_PORT_SPEED_10	0x02	/* 10 Mbps */
-#define SWCONFIG_LED_PORT_SPEED_100	0x04	/* 100 Mbps */
-#define SWCONFIG_LED_PORT_SPEED_1000	0x08	/* 1000 Mbps */
-#define SWCONFIG_LED_PORT_SPEED_ALL	(SWCONFIG_LED_PORT_SPEED_NA | \
-					 SWCONFIG_LED_PORT_SPEED_10 | \
-					 SWCONFIG_LED_PORT_SPEED_100 | \
-					 SWCONFIG_LED_PORT_SPEED_1000)
+#define SWCONFIG_LED_PORT_SPEED_NA 0x01 /* unknown speed */
+#define SWCONFIG_LED_PORT_SPEED_10 0x02 /* 10 Mbps */
+#define SWCONFIG_LED_PORT_SPEED_100 0x04 /* 100 Mbps */
+#define SWCONFIG_LED_PORT_SPEED_1000 0x08 /* 1000 Mbps */
+#define SWCONFIG_LED_PORT_SPEED_ALL (SWCONFIG_LED_PORT_SPEED_NA |  \
+				     SWCONFIG_LED_PORT_SPEED_10 |  \
+				     SWCONFIG_LED_PORT_SPEED_100 | \
+				     SWCONFIG_LED_PORT_SPEED_1000)
 
-#define SWCONFIG_LED_MODE_LINK		0x01
-#define SWCONFIG_LED_MODE_TX		0x02
-#define SWCONFIG_LED_MODE_RX		0x04
-#define SWCONFIG_LED_MODE_TXRX		(SWCONFIG_LED_MODE_TX   | \
-					 SWCONFIG_LED_MODE_RX)
-#define SWCONFIG_LED_MODE_ALL		(SWCONFIG_LED_MODE_LINK | \
-					 SWCONFIG_LED_MODE_TX   | \
-					 SWCONFIG_LED_MODE_RX)
+#define SWCONFIG_LED_MODE_LINK 0x01
+#define SWCONFIG_LED_MODE_TX 0x02
+#define SWCONFIG_LED_MODE_RX 0x04
+#define SWCONFIG_LED_MODE_TXRX (SWCONFIG_LED_MODE_TX | \
+				SWCONFIG_LED_MODE_RX)
+#define SWCONFIG_LED_MODE_ALL (SWCONFIG_LED_MODE_LINK | \
+			       SWCONFIG_LED_MODE_TX |   \
+			       SWCONFIG_LED_MODE_RX)
 
 struct switch_led_trigger {
 	struct led_trigger trig;
@@ -82,7 +82,7 @@ swconfig_trig_update_port_mask(struct led_trigger *trigger)
 	if (!trigger)
 		return;
 
-	sw_trig = (void *) trigger;
+	sw_trig = (void *)trigger;
 
 	port_mask = 0;
 	read_lock(&trigger->leddev_list_lock);
@@ -202,7 +202,7 @@ static DEVICE_ATTR(speed_mask, 0644, swconfig_trig_speed_mask_show,
 		   swconfig_trig_speed_mask_store);
 
 static ssize_t swconfig_trig_mode_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+				       struct device_attribute *attr, char *buf)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct swconfig_trig_data *trig_data = led_cdev->trigger_data;
@@ -224,11 +224,11 @@ static ssize_t swconfig_trig_mode_show(struct device *dev,
 		strcat(buf, "\n");
 	}
 
-	return strlen(buf)+1;
+	return strlen(buf) + 1;
 }
 
 static ssize_t swconfig_trig_mode_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
+					struct device_attribute *attr, const char *buf, size_t size)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct swconfig_trig_data *trig_data = led_cdev->trigger_data;
@@ -285,7 +285,7 @@ swconfig_trig_activate(struct led_classdev *led_cdev)
 	if (!trig_data)
 		return -ENOMEM;
 
-	sw_trig = (void *) led_cdev->trigger;
+	sw_trig = (void *)led_cdev->trigger;
 
 	rwlock_init(&trig_data->lock);
 	trig_data->led_cdev = led_cdev;
@@ -328,7 +328,7 @@ swconfig_trig_deactivate(struct led_classdev *led_cdev)
 
 	swconfig_trig_update_port_mask(led_cdev->trigger);
 
-	trig_data = (void *) led_cdev->trigger_data;
+	trig_data = (void *)led_cdev->trigger_data;
 	if (trig_data) {
 		device_remove_file(led_cdev->dev, &dev_attr_port_mask);
 		device_remove_file(led_cdev->dev, &dev_attr_speed_mask);
@@ -367,10 +367,9 @@ swconfig_trig_led_event(struct switch_led_trigger *sw_trig,
 	if (!link) {
 		if (trig_data->prev_brightness != LED_OFF)
 			swconfig_trig_set_brightness(trig_data, LED_OFF); /* and stop */
-	}
-	else {
+	} else {
 		unsigned long traffic;
-		int speedok;	/* link speed flag */
+		int speedok; /* link speed flag */
 		int i;
 
 		led_base = LED_FULL;
@@ -381,9 +380,11 @@ swconfig_trig_led_event(struct switch_led_trigger *sw_trig,
 			if (port_mask & (1 << i)) {
 				if (sw_trig->link_speed[i] & speed_mask) {
 					traffic += ((mode & SWCONFIG_LED_MODE_TX) ?
-						    sw_trig->port_tx_traffic[i] : 0) +
-						((mode & SWCONFIG_LED_MODE_RX) ?
-						 sw_trig->port_rx_traffic[i] : 0);
+							    sw_trig->port_tx_traffic[i] :
+							    0) +
+						   ((mode & SWCONFIG_LED_MODE_RX) ?
+							    sw_trig->port_rx_traffic[i] :
+							    0);
 					speedok = 1;
 				}
 			}
@@ -548,8 +549,13 @@ swconfig_destroy_led_trigger(struct switch_dev *swdev)
 
 #else /* SWCONFIG_LEDS */
 static inline int
-swconfig_create_led_trigger(struct switch_dev *swdev) { return 0; }
+swconfig_create_led_trigger(struct switch_dev *swdev)
+{
+	return 0;
+}
 
 static inline void
-swconfig_destroy_led_trigger(struct switch_dev *swdev) { }
+swconfig_destroy_led_trigger(struct switch_dev *swdev)
+{
+}
 #endif /* CONFIG_SWCONFIG_LEDS */

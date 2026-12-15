@@ -41,6 +41,8 @@
 #include <asm/tlb.h>
 #include <asm/alternative.h>
 
+#include "ecnt_arch_arm_mm.h"
+
 /*
  * We need to be able to catch inadvertent references to memstart_addr
  * that occur (potentially in generic code) before arm64_memblock_init()
@@ -50,7 +52,10 @@
 s64 memstart_addr __ro_after_init = -1;
 EXPORT_SYMBOL(memstart_addr);
 
+#ifdef CONFIG_ARCH_ECONET
 phys_addr_t arm64_dma_phys_limit __ro_after_init;
+#endif
+phys_addr_t arm64_dma32_phys_limit __ro_after_init;
 
 #ifdef CONFIG_KEXEC_CORE
 /*
@@ -163,6 +168,20 @@ static void __init reserve_elfcorehdr(void)
 {
 }
 #endif /* CONFIG_CRASH_DUMP */
+
+#ifdef CONFIG_ARCH_ECONET
+/*
+ * Return the maximum physical address for a zone with a given address size
+ * limit. It currently assumes that for memory starting above 4G, 32-bit
+ * devices will use a DMA offset.
+ */
+static phys_addr_t __init max_zone_phys(unsigned int zone_bits)
+{
+	phys_addr_t offset = memblock_start_of_DRAM() & GENMASK_ULL(63, zone_bits);
+	return min(offset + (1ULL << zone_bits), memblock_end_of_DRAM());
+}
+
+#else
 /*
  * Return the maximum physical address for ZONE_DMA32 (DMA_BIT_MASK(32)). It
  * currently assumes that for memory starting above 4G, 32-bit devices will
@@ -173,6 +192,7 @@ static phys_addr_t __init max_zone_dma_phys(void)
 	phys_addr_t offset = memblock_start_of_DRAM() & GENMASK_ULL(63, 32);
 	return min(offset + (1ULL << 32), memblock_end_of_DRAM());
 }
+#endif
 
 #ifdef CONFIG_NUMA
 
@@ -195,34 +215,65 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max)
 	struct memblock_region *reg;
 	unsigned long zone_size[MAX_NR_ZONES], zhole_size[MAX_NR_ZONES];
 	unsigned long max_dma = min;
+	unsigned long max_dma32 = min;
 
 	memset(zone_size, 0, sizeof(zone_size));
 
+#ifdef CONFIG_ARCH_ECONET
+#ifdef CONFIG_ZONE_DMA
+	max_dma = PFN_DOWN(arm64_dma_phys_limit);
+	zone_size[ZONE_DMA] = max_dma - min;
+#endif
+#endif
+
 	/* 4GB maximum for 32-bit only capable devices */
 #ifdef CONFIG_ZONE_DMA32
-	max_dma = PFN_DOWN(arm64_dma_phys_limit);
-	zone_size[ZONE_DMA32] = max_dma - min;
+	max_dma32 = PFN_DOWN(arm64_dma32_phys_limit);
+#ifdef CONFIG_ARCH_ECONET
+	zone_size[ZONE_DMA32] = max_dma32 - max_dma;
+#else
+	zone_size[ZONE_DMA32] = max_dma32 - min;
 #endif
-	zone_size[ZONE_NORMAL] = max - max_dma;
+#endif
+	zone_size[ZONE_NORMAL] = max - max_dma32;
 
 	memcpy(zhole_size, zone_size, sizeof(zhole_size));
 
 	for_each_memblock(memory, reg) {
 		unsigned long start = memblock_region_memory_base_pfn(reg);
 		unsigned long end = memblock_region_memory_end_pfn(reg);
+		unsigned long dma_last = min;
 
 		if (start >= max)
 			continue;
+#ifdef CONFIG_ARCH_ECONET
+#ifdef CONFIG_ZONE_DMA
+		dma_last = max_dma;
+		if (start < max_dma) {
+			unsigned long dma_end = min_not_zero(end, max_dma);
+			zhole_size[ZONE_DMA] -= dma_end - start;
+		}
+#endif
+#endif
 
 #ifdef CONFIG_ZONE_DMA32
-		if (start < max_dma) {
-			unsigned long dma_end = min(end, max_dma);
+		dma_last = max_dma32;
+#if defined(CONFIG_ARCH_ECONET) && defined(CONFIG_ZONE_DMA)
+		if (end > max_dma) {
+			unsigned long dma32_end = min(end, max_dma32);
+			unsigned long dma32_start = max(start, max_dma);
+			zhole_size[ZONE_DMA32] -= dma32_end - dma32_start;
+		}
+#else
+		if (start < max_dma32) {
+			unsigned long dma_end = min(end, max_dma32);
 			zhole_size[ZONE_DMA32] -= dma_end - start;
 		}
 #endif
-		if (end > max_dma) {
+#endif
+		if (end > dma_last) {
 			unsigned long normal_end = min(end, max);
-			unsigned long normal_start = max(start, max_dma);
+			unsigned long normal_start = max(start, dma_last);
 			zhole_size[ZONE_NORMAL] -= normal_end - normal_start;
 		}
 	}
@@ -420,19 +471,33 @@ void __init arm64_memblock_init(void)
 
 	early_init_fdt_scan_reserved_mem();
 
+	ecnt_arm_memblock_init_inline_hook();
+
+#ifdef CONFIG_ARCH_ECONET
+	if (IS_ENABLED(CONFIG_ZONE_DMA))
+		arm64_dma_phys_limit = max_zone_phys(ARCH_ZONE_DMA_BITS);
+#endif
+
 	/* 4GB maximum for 32-bit only capable devices */
 	if (IS_ENABLED(CONFIG_ZONE_DMA32))
-		arm64_dma_phys_limit = max_zone_dma_phys();
+#ifdef CONFIG_ARCH_ECONET
+		arm64_dma32_phys_limit = max_zone_phys(32);
+#else
+		arm64_dma32_phys_limit = max_zone_dma_phys();
+#endif
 	else
-		arm64_dma_phys_limit = PHYS_MASK + 1;
+		arm64_dma32_phys_limit = PHYS_MASK + 1;
 
 	reserve_crashkernel();
 
 	reserve_elfcorehdr();
 
 	high_memory = __va(memblock_end_of_DRAM() - 1) + 1;
-
-	dma_contiguous_reserve(arm64_dma_phys_limit);
+#ifdef CONFIG_ARCH_ECONET
+	dma_contiguous_reserve(arm64_dma_phys_limit ?: arm64_dma32_phys_limit);
+#else
+	dma_contiguous_reserve(arm64_dma32_phys_limit);
+#endif
 }
 
 void __init bootmem_init(void)
@@ -536,7 +601,11 @@ static void __init free_unused_memmap(void)
 void __init mem_init(void)
 {
 	if (swiotlb_force == SWIOTLB_FORCE ||
-	    max_pfn > (arm64_dma_phys_limit >> PAGE_SHIFT))
+#ifdef CONFIG_ARCH_ECONET
+	    max_pfn > PFN_DOWN(arm64_dma_phys_limit ?: arm64_dma32_phys_limit))
+#else
+	    max_pfn > (arm64_dma32_phys_limit >> PAGE_SHIFT))
+#endif
 		swiotlb_init(1);
 	else
 		swiotlb_force = SWIOTLB_NO_FORCE;
@@ -618,12 +687,3 @@ static int __init register_mem_limit_dumper(void)
 	return 0;
 }
 __initcall(register_mem_limit_dumper);
-
-#ifdef CONFIG_QCA_MINIDUMP
-void minidump_get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
-{
-	*pt_start = (uintptr_t)swapper_pg_dir;
-	*pt_len = SZ_4K;
-}
-#endif /* CONFIG_QCA_MINIDUMP */
-

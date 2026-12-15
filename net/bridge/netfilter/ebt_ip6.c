@@ -22,7 +22,9 @@
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter_bridge/ebtables.h>
 #include <linux/netfilter_bridge/ebt_ip6.h>
-
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PORTSLIMIT)
+#include <linux/icmpv6.h>
+#endif
 union pkthdr {
 	struct {
 		__be16 src;
@@ -33,6 +35,15 @@ union pkthdr {
 		u8 code;
 	} icmphdr;
 };
+static inline __be16 vlan_proto(const struct sk_buff *skb)
+{
+	return vlan_eth_hdr(skb)->h_vlan_encapsulated_proto;
+}
+static inline __be16 pppoe_proto(const struct sk_buff *skb)
+{
+	return *((__be16 *)(skb_mac_header(skb) + ETH_HLEN +
+			    sizeof(struct pppoe_hdr)));
+}
 
 static bool
 ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
@@ -42,14 +53,53 @@ ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	struct ipv6hdr _ip6h;
 	const union pkthdr *pptr;
 	union pkthdr _pkthdr;
+	struct in6_addr tmp_addr;
+	int i;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PORTSLIMIT)
+	const struct icmp6hdr *mptr = NULL;
+#endif
 
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+	if (skb->protocol == htons(ETH_P_IPV6))
+		ih6 = (struct ipv6hdr *)skb_header_pointer(skb, 0, sizeof(_ip6h), &_ip6h);
+	else if ((skb->protocol == htons(ETH_P_8021Q)) && (vlan_proto(skb) == htons(ETH_P_IPV6)))
+		ih6 = (struct ipv6hdr *)(skb_mac_header(skb) + VLAN_ETH_HLEN);
+	else if ((skb->protocol == htons(ETH_P_PPP_SES)) && (pppoe_proto(skb) == htons(0x0021)))
+		ih6 = (struct ipv6hdr *)(skb_mac_header(skb) + ETH_HLEN + PPPOE_SES_HLEN);
+	else
+		ih6 = (struct ipv6hdr *)skb_header_pointer(skb, 0, sizeof(_ip6h), &_ip6h);
+#else
 	ih6 = skb_header_pointer(skb, 0, sizeof(_ip6h), &_ip6h);
+#endif
 	if (ih6 == NULL)
 		return false;
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+	if (info->bitmask & EBT_IP6_TCLASS) {
+		__u8 tc = ipv6_get_dsfield((struct ipv6hdr *)ih6);
+		if (NF_INVF(info, EBT_IP6_TCLASS, tc < info->tclass[0] || tc > info->tclass[1]))
+			return false;
+	}
+#else
 	if ((info->bitmask & EBT_IP6_TCLASS) &&
 	    NF_INVF(info, EBT_IP6_TCLASS,
 		    info->tclass != ipv6_get_dsfield(ih6)))
 		return false;
+#endif
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+	for (i = 0; i < 4; i++)
+		tmp_addr.in6_u.u6_addr32[i] = ih6->saddr.in6_u.u6_addr32[i] &
+					      info->smsk.in6_u.u6_addr32[i];
+	if (info->bitmask & EBT_IP6_SOURCE &&
+	    NF_INVF(info, EBT_IP6_SOURCE, (ipv6_addr_cmp(&tmp_addr, &info->saddr) != 0)))
+		return false;
+
+	for (i = 0; i < 4; i++)
+		tmp_addr.in6_u.u6_addr32[i] = ih6->daddr.in6_u.u6_addr32[i] &
+					      info->dmsk.in6_u.u6_addr32[i];
+	if (info->bitmask & EBT_IP6_DEST &&
+	    NF_INVF(info, EBT_IP6_DEST, (ipv6_addr_cmp(&tmp_addr, &info->daddr) != 0)))
+		return false;
+#else
 	if (((info->bitmask & EBT_IP6_SOURCE) &&
 	     NF_INVF(info, EBT_IP6_SOURCE,
 		     ipv6_masked_addr_cmp(&ih6->saddr, &info->smsk,
@@ -59,6 +109,7 @@ ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		     ipv6_masked_addr_cmp(&ih6->daddr, &info->dmsk,
 					  &info->daddr))))
 		return false;
+#endif
 	if (info->bitmask & EBT_IP6_PROTO) {
 		uint8_t nexthdr = ih6->nexthdr;
 		__be16 frag_off;
@@ -67,15 +118,34 @@ ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		offset_ph = ipv6_skip_exthdr(skb, sizeof(_ip6h), &nexthdr, &frag_off);
 		if (offset_ph == -1)
 			return false;
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+		if (NF_INVF(info, EBT_IP6_PROTO, (info->protocol[0] != nexthdr) && (info->protocol[1] != nexthdr)))
+			return false;
+#else
 		if (NF_INVF(info, EBT_IP6_PROTO, info->protocol != nexthdr))
 			return false;
+#endif
 		if (!(info->bitmask & (EBT_IP6_DPORT |
-				       EBT_IP6_SPORT | EBT_IP6_ICMP6)))
+				       EBT_IP6_SPORT | EBT_IP6_ICMP6))
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PORTSLIMIT)
+		    && !(info->bitmask & EBT_IP6_ICMPV6TYPE)
+#endif
+		)
 			return true;
-
 		/* min icmpv6 headersize is 4, so sizeof(_pkthdr) is ok. */
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+		if (skb->protocol == htons(ETH_P_IPV6))
+			pptr = skb_header_pointer(skb, offset_ph, sizeof(_pkthdr), &_pkthdr);
+		else if ((skb->protocol == htons(ETH_P_8021Q)) && (vlan_proto(skb) == htons(ETH_P_IPV6)))
+			pptr = (union pkthdr *)(skb_mac_header(skb) + VLAN_ETH_HLEN + offset_ph);
+		else if ((skb->protocol == htons(ETH_P_PPP_SES)) && (pppoe_proto(skb) == htons(0x0021)))
+			pptr = (union pkthdr *)(skb_mac_header(skb) + ETH_HLEN + PPPOE_SES_HLEN + offset_ph);
+		else
+			pptr = skb_header_pointer(skb, offset_ph, sizeof(_pkthdr), &_pkthdr);
+#else
 		pptr = skb_header_pointer(skb, offset_ph, sizeof(_pkthdr),
 					  &_pkthdr);
+#endif
 		if (pptr == NULL)
 			return false;
 		if (info->bitmask & EBT_IP6_DPORT) {
@@ -99,6 +169,13 @@ ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 			    pptr->icmphdr.code < info->icmpv6_code[0] ||
 			    pptr->icmphdr.code > info->icmpv6_code[1]))
 			return false;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PORTSLIMIT)
+		if (info->bitmask & EBT_IP6_ICMPV6TYPE) {
+			mptr = (struct icmp6hdr *)pptr;
+			if (NF_INVF(info, EBT_IP6_ICMPV6TYPE, (info->icmpv6type != mptr->icmp6_type)))
+				return false;
+		}
+#endif
 	}
 	return true;
 }
@@ -115,11 +192,19 @@ static int ebt_ip6_mt_check(const struct xt_mtchk_param *par)
 	if (info->bitmask & (EBT_IP6_DPORT | EBT_IP6_SPORT)) {
 		if (info->invflags & EBT_IP6_PROTO)
 			return -EINVAL;
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+		if (info->protocol[0] != IPPROTO_TCP && info->protocol[1] != IPPROTO_TCP &&
+		    info->protocol[0] != IPPROTO_UDP && info->protocol[1] != IPPROTO_UDP &&
+		    info->protocol[0] != IPPROTO_UDPLITE && info->protocol[1] != IPPROTO_UDPLITE &&
+		    info->protocol[0] != IPPROTO_SCTP && info->protocol[1] != IPPROTO_SCTP &&
+		    info->protocol[0] != IPPROTO_DCCP && info->protocol[1] != IPPROTO_DCCP)
+#else
 		if (info->protocol != IPPROTO_TCP &&
 		    info->protocol != IPPROTO_UDP &&
 		    info->protocol != IPPROTO_UDPLITE &&
 		    info->protocol != IPPROTO_SCTP &&
 		    info->protocol != IPPROTO_DCCP)
+#endif
 			return -EINVAL;
 	}
 	if (info->bitmask & EBT_IP6_DPORT && info->dport[0] > info->dport[1])
