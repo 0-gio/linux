@@ -27,14 +27,11 @@
 
 #include <linux/compiler.h>
 #include <linux/kernel.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/semaphore.h>
 #include <linux/spinlock.h>
 #include <linux/ftrace.h>
-#if defined(CONFIG_AVM_IPI_YIELD)
-#include <asm/yield_context.h>
-#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 static noinline void __down(struct semaphore *sem);
 static noinline int __down_interruptible(struct semaphore *sem);
@@ -57,12 +54,12 @@ void down(struct semaphore *sem)
 {
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
 	else
 		__down(sem);
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 }
 EXPORT_SYMBOL(down);
 
@@ -80,12 +77,12 @@ int down_interruptible(struct semaphore *sem)
 	unsigned long flags;
 	int result = 0;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
 	else
 		result = __down_interruptible(sem);
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 
 	return result;
 }
@@ -106,12 +103,12 @@ int down_killable(struct semaphore *sem)
 	unsigned long flags;
 	int result = 0;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
 	else
 		result = __down_killable(sem);
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 
 	return result;
 }
@@ -121,7 +118,7 @@ EXPORT_SYMBOL(down_killable);
  * down_trylock - try to acquire the semaphore, without waiting
  * @sem: the semaphore to be acquired
  *
- * Try to acquire the semaphore atomically.  Returns 0 if the semaphore has
+ * Try to acquire the semaphore atomically.  Returns 0 if the mutex has
  * been acquired successfully or 1 if it it cannot be acquired.
  *
  * NOTE: This return value is inverted from both spin_trylock and
@@ -135,34 +132,15 @@ int down_trylock(struct semaphore *sem)
 	unsigned long flags;
 	int count;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	count = sem->count - 1;
 	if (likely(count >= 0))
 		sem->count = count;
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 
 	return (count < 0);
 }
 EXPORT_SYMBOL(down_trylock);
-
-#if defined(CONFIG_AVM_IPI_YIELD)
-/*--------------------------------------------------------------------------------*\
-  auch aus YIELD-Kontext verwendbar
-\*--------------------------------------------------------------------------------*/
-int yield_down_trylock(struct semaphore *sem) {
-	unsigned long flags;
-	int count;
-
-	yield_raw_spin_lock_irqsave(&sem->lock, flags);
-	count = sem->count - 1;
-	if (likely(count >= 0))
-		sem->count = count;
-	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
-
-	return (count < 0);
-}
-EXPORT_SYMBOL(yield_down_trylock);
-#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 /**
  * down_timeout - acquire the semaphore within a specified time
@@ -179,12 +157,12 @@ int down_timeout(struct semaphore *sem, long jiffies)
 	unsigned long flags;
 	int result = 0;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	if (likely(sem->count > 0))
 		sem->count--;
 	else
 		result = __down_timeout(sem, jiffies);
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 
 	return result;
 }
@@ -201,12 +179,12 @@ void up(struct semaphore *sem)
 {
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&sem->lock, flags);
+	spin_lock_irqsave(&sem->lock, flags);
 	if (likely(list_empty(&sem->wait_list)))
 		sem->count++;
 	else
 		__up(sem);
-	raw_spin_unlock_irqrestore(&sem->lock, flags);
+	spin_unlock_irqrestore(&sem->lock, flags);
 }
 EXPORT_SYMBOL(up);
 
@@ -215,31 +193,8 @@ EXPORT_SYMBOL(up);
 struct semaphore_waiter {
 	struct list_head list;
 	struct task_struct *task;
-	bool up;
+	int up;
 };
-#if defined(CONFIG_AVM_IPI_YIELD)
-/*--------------------------------------------------------------------------------*\
-  auch aus YIELD-Kontext verwendbar
-\*--------------------------------------------------------------------------------*/
-void yield_up(struct semaphore *sem) {
-    unsigned long flags;
-
-    if(yield_is_linux_context()) {
-        up(sem);
-        return;
-    }
-	yield_raw_spin_lock_irqsave(&sem->lock, flags);
-	if (likely(list_empty(&sem->wait_list))) {
-		sem->count++;
-    } else {
-        struct semaphore_waiter *waiter = list_first_entry(&sem->wait_list, struct semaphore_waiter, list);
-        list_del(&waiter->list);
-        waiter->up = true;
-        yield_wake_up_process(waiter->task);
-    }
-	yield_raw_spin_unlock_irqrestore(&sem->lock, flags);
-}
-#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 /*
  * Because this function is inlined, the 'state' parameter will be
@@ -254,17 +209,17 @@ static inline int __sched __down_common(struct semaphore *sem, long state,
 
 	list_add_tail(&waiter.list, &sem->wait_list);
 	waiter.task = task;
-	waiter.up = false;
+	waiter.up = 0;
 
 	for (;;) {
 		if (signal_pending_state(state, task))
 			goto interrupted;
-		if (unlikely(timeout <= 0))
+		if (timeout <= 0)
 			goto timed_out;
 		__set_task_state(task, state);
-		raw_spin_unlock_irq(&sem->lock);
+		spin_unlock_irq(&sem->lock);
 		timeout = schedule_timeout(timeout);
-		raw_spin_lock_irq(&sem->lock);
+		spin_lock_irq(&sem->lock);
 		if (waiter.up)
 			return 0;
 	}
@@ -303,6 +258,6 @@ static noinline void __sched __up(struct semaphore *sem)
 	struct semaphore_waiter *waiter = list_first_entry(&sem->wait_list,
 						struct semaphore_waiter, list);
 	list_del(&waiter->list);
-	waiter->up = true;
+	waiter->up = 1;
 	wake_up_process(waiter->task);
 }

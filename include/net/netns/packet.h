@@ -4,11 +4,11 @@
 #ifndef __NETNS_PACKET_H__
 #define __NETNS_PACKET_H__
 
-#include <linux/rculist.h>
-#include <linux/mutex.h>
+#include <linux/list.h>
+#include <linux/spinlock.h>
 
 struct netns_packet {
-	struct mutex		sklist_lock;
+	rwlock_t		sklist_lock;
 	struct hlist_head	sklist;
 };
 
