@@ -1,13 +1,6 @@
 #ifndef _LINUX_CDEV_H
 #define _LINUX_CDEV_H
-
-#include <linux/kobject.h>
-#include <linux/kdev_t.h>
-#include <linux/list.h>
-
-struct file_operations;
-struct inode;
-struct module;
+#ifdef __KERNEL__
 
 struct cdev {
 	struct kobject kobj;
@@ -32,4 +25,5 @@ void cd_forget(struct inode *);
 
 extern struct backing_dev_info directly_mappable_cdev_bdi;
 
+#endif
 #endif

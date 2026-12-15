@@ -15,16 +15,22 @@ int module_frob_arch_sections(Elf_Ehdr *hdr,
 
 /* Allocator used for allocating struct module, core sections and init
    sections.  Returns NULL on failure. */
-enum _module_alloc_type_ {
-    module_alloc_type_init,
-    module_alloc_type_core,
-    module_alloc_type_page,
-    module_alloc_type_unknown
-};
-void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type);
+void *module_alloc(unsigned long size);
+
+#ifdef CONFIG_PAX_KERNEXEC
+void *module_alloc_exec(unsigned long size);
+#else
+#define module_alloc_exec(x) module_alloc(x)
+#endif
 
 /* Free memory returned from module_alloc. */
 void module_free(struct module *mod, void *module_region);
+
+#ifdef CONFIG_PAX_KERNEXEC
+void module_free_exec(struct module *mod, void *module_region);
+#else
+#define module_free_exec(x, y) module_free(x, y)
+#endif
 
 /* Apply the given relocation to the (simplified) ELF.  Return -error
    or 0. */

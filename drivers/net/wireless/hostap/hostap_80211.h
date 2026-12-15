@@ -5,52 +5,52 @@
 #include <net/ieee80211_crypt.h>
 
 struct hostap_ieee80211_mgmt {
-	__le16 frame_control;
-	__le16 duration;
+	u16 frame_control;
+	u16 duration;
 	u8 da[6];
 	u8 sa[6];
 	u8 bssid[6];
-	__le16 seq_ctrl;
+	u16 seq_ctrl;
 	union {
 		struct {
-			__le16 auth_alg;
-			__le16 auth_transaction;
-			__le16 status_code;
+			u16 auth_alg;
+			u16 auth_transaction;
+			u16 status_code;
 			/* possibly followed by Challenge text */
 			u8 variable[0];
 		} __attribute__ ((packed)) auth;
 		struct {
-			__le16 reason_code;
+			u16 reason_code;
 		} __attribute__ ((packed)) deauth;
 		struct {
-			__le16 capab_info;
-			__le16 listen_interval;
+			u16 capab_info;
+			u16 listen_interval;
 			/* followed by SSID and Supported rates */
 			u8 variable[0];
 		} __attribute__ ((packed)) assoc_req;
 		struct {
-			__le16 capab_info;
-			__le16 status_code;
-			__le16 aid;
+			u16 capab_info;
+			u16 status_code;
+			u16 aid;
 			/* followed by Supported rates */
 			u8 variable[0];
 		} __attribute__ ((packed)) assoc_resp, reassoc_resp;
 		struct {
-			__le16 capab_info;
-			__le16 listen_interval;
+			u16 capab_info;
+			u16 listen_interval;
 			u8 current_ap[6];
 			/* followed by SSID and Supported rates */
 			u8 variable[0];
 		} __attribute__ ((packed)) reassoc_req;
 		struct {
-			__le16 reason_code;
+			u16 reason_code;
 		} __attribute__ ((packed)) disassoc;
 		struct {
 		} __attribute__ ((packed)) probe_req;
 		struct {
 			u8 timestamp[8];
-			__le16 beacon_int;
-			__le16 capab_info;
+			u16 beacon_int;
+			u16 capab_info;
 			/* followed by some of SSID, Supported rates,
 			 * FH Params, DS Params, CF Params, IBSS Params, TIM */
 			u8 variable[0];
@@ -70,6 +70,11 @@ struct hostap_80211_rx_status {
 	u8 noise;
 	u16 rate; /* in 100 kbps */
 };
+
+
+void hostap_80211_rx(struct net_device *dev, struct sk_buff *skb,
+		     struct hostap_80211_rx_status *rx_stats);
+
 
 /* prism2_rx_80211 'type' argument */
 enum {

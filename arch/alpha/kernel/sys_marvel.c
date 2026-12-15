@@ -22,7 +22,6 @@
 #include <asm/core_marvel.h>
 #include <asm/hwrpb.h>
 #include <asm/tlbflush.h>
-#include <asm/vga.h>
 
 #include "proto.h"
 #include "err_impl.h"
@@ -80,7 +79,7 @@ io7_get_irq_ctl(unsigned int irq, struct io7 **pio7)
 	if (!(io7 = marvel_find_io7(pid))) {
 		printk(KERN_ERR 
 		       "%s for nonexistent io7 -- vec %x, pid %d\n",
-		       __func__, irq, pid);
+		       __FUNCTION__, irq, pid);
 		return NULL;
 	}
 
@@ -90,7 +89,7 @@ io7_get_irq_ctl(unsigned int irq, struct io7 **pio7)
 	if (irq >= 0x180) {
 		printk(KERN_ERR 
 		       "%s for invalid irq -- pid %d adjusted irq %x\n",
-		       __func__, pid, irq);
+		       __FUNCTION__, pid, irq);
 		return NULL;
 	}
 
@@ -110,8 +109,8 @@ io7_enable_irq(unsigned int irq)
 
 	ctl = io7_get_irq_ctl(irq, &io7);
 	if (!ctl || !io7) {
-		printk(KERN_ERR "%s: get_ctl failed for irq %x\n",
-		       __func__, irq);
+		printk(KERN_ERR "%s: get_ctl failed for irq %x\n", 
+		       __FUNCTION__, irq);
 		return;
 	}
 		
@@ -130,8 +129,8 @@ io7_disable_irq(unsigned int irq)
 
 	ctl = io7_get_irq_ctl(irq, &io7);
 	if (!ctl || !io7) {
-		printk(KERN_ERR "%s: get_ctl failed for irq %x\n",
-		       __func__, irq);
+		printk(KERN_ERR "%s: get_ctl failed for irq %x\n", 
+		       __FUNCTION__, irq);
 		return;
 	}
 		
@@ -413,14 +412,17 @@ marvel_init_pci(void)
 
 	pci_probe_only = 1;
 	common_init_pci();
+
+#ifdef CONFIG_VGA_HOSE
 	locate_and_init_vga(NULL);
+#endif
 
 	/* Clear any io7 errors.  */
 	for (io7 = NULL; (io7 = marvel_next_io7(io7)) != NULL; ) 
 		io7_clear_errors(io7);
 }
 
-static void __init
+static void
 marvel_init_rtc(void)
 {
 	init_rtc_irq();

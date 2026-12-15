@@ -10,17 +10,14 @@
 #include <linux/env.h>
 
 #if defined(CONFIG_MIPS)
-#include <asm/prom.h>
+#include <asm/mips-boards/prom.h>
 #define EMIF_ADDRESS
 #define phys_to_virt        /*--- ist nur beim DAVINCI notwendig ---*/
 #endif
 
 
-#define DEBUG_PROM_INIT
+/*--- #define DEBUG_PROM_INIT ---*/
 
-#if defined(CONFIG_ARCH_PUMA5)
-#warning: todo ? prom_getenv in arch/arm/kernel/setup.c ?!
-#else /*--- #if defined(CONFIG_MACH_FUSIV) ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define prom_envp(index) ((char *)(long)_prom_envp[(index)])
@@ -128,9 +125,6 @@ char *prom_getenv(char *envname)
 	 */
 	int i, index=0;
 
-    if(!_prom_envp)
-        return NULL;
-
 	i = strlen(envname);
 
 	while (prom_envp(index)) {
@@ -145,4 +139,3 @@ char *prom_getenv(char *envname)
 
 EXPORT_SYMBOL(prom_getenv);
 
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MACH_FUSIV) ---*/

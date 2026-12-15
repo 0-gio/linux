@@ -9,9 +9,16 @@
 #include <linux/errno.h>
 #include <linux/dmapool.h>
 
-#include "musb_dma.h"
-#include "musb_core.h"
+#include "dma.h"
+#include "musbdefs.h"
+
+#ifdef CONFIG_ARCH_DAVINCI
 #include "davinci.h"
+#endif
+#ifdef CONFIG_MIPS_UR8
+#include "ur8.h"
+#endif
+
 
 /* hOptions bit masks for CPPI BDs */
 #define CPPI_SOP_SET	((u32)(1 << 31))
@@ -25,63 +32,25 @@
 #define CPPI_BUFFER_LEN_MASK 0xFFFF
 
 #define CPPI_TEAR_READY ((u32)(1 << 31))
-#define CPPI_CHNUM_BITS_MASK  0x3
-
-/* CPPI RX/TX state RAM */
-
-struct cppi_tx_stateram {
-	u32 tx_head;			/* "DMA packet" head descriptor */
-	u32 tx_buf;
-	u32 tx_current;			/* current descriptor */
-	u32 tx_buf_current;
-	u32 tx_info;			/* flags, remaining buflen */
-	u32 tx_rem_len;
-	u32 tx_dummy;			/* unused */
-	u32 tx_complete;
-};
-
-struct cppi_rx_stateram {
-	u32 rx_skipbytes;
-	u32 rx_head;
-	u32 rx_sop;			/* "DMA packet" head descriptor */
-	u32 rx_current;			/* current descriptor */
-	u32 rx_buf_current;
-	u32 rx_len_len;
-	u32 rx_cnt_cnt;
-	u32 rx_complete;
-};
 
 /* CPPI data structure definitions */
 
-/**
- *  CPPI  Buffer Descriptor
- *
- *  Buffer Descriptor structure for USB OTG Module CPPI.Using the same across
- *  Tx/Rx
- */
-
-#define	CPPI_DESCRIPTOR_ALIGN	16	/* bytes; 5-dec docs say 4-byte align*/
+#define	CPPI_DESCRIPTOR_ALIGN	16	// bytes; 5-dec docs say 4-byte align
 
 struct cppi_descriptor {
 	/* Hardware Overlay */
-	/**< Next(hardware) Buffer Descriptor Pointer */
-	u32 			hw_next;
-	/**<Buffer Pointer (dma_addr_t) */
-	u32 			hw_bufp;
-	/**<Buffer_offset16,buffer_length16 */
-	u32 			hw_off_len;
-	/**<Option fields for SOP,EOP etc*/
-	u32 			hw_options;
+	u32 hNext;     /**< Next(hardware) Buffer Descriptor Pointer */
+	u32 buffPtr;	   /**<Buffer Pointer (dma_addr_t) */
+	u32 bOffBLen;	    /**<Buffer_offset16,buffer_length16 */
+	u32 hOptions;	    /**<Option fields for SOP,EOP etc*/
 
-	struct cppi_descriptor *next; 	/**<Next(software) Buffer Descriptor
-					 *pointer
-					 */
-	dma_addr_t 		dma;	/* address of this descriptor */
-	/* for Rx Desc, keep track of enqueued Buffer len to detect
-	 * short packets
-	 */
-	u32 			buflen;
+	struct cppi_descriptor *next;
+	dma_addr_t dma;		/* address of this descriptor */
+
+	/* for Rx Desc, track original Buffer len to detect short packets */
+	u32 enqBuffLen;
 } __attribute__ ((aligned(CPPI_DESCRIPTOR_ALIGN)));
+
 
 /* forward declaration for CppiDmaController structure */
 struct cppi;
@@ -96,41 +65,39 @@ struct cppi_channel {
 	/* First field must be dma_channel for easy type casting
 	 * FIXME just use container_of() and be typesafe instead!
 	 */
-	struct dma_channel 	channel;
+	struct dma_channel Channel;
 
 	/* back pointer to the Dma Controller structure */
-	struct cppi 		*controller;
+	struct cppi		*pController;
 
 	/* which direction of which endpoint? */
-	struct musb_hw_ep 	*hw_ep;
-	u8 			transmit;
-	u8 			index;
+	struct musb_hw_ep	*pEndPt;
+	u8			bTransmit;
+	u8			chNo;
 
 	/* DMA modes:  RNDIS or "transparent" */
-	u8 			is_rndis;
-	u8 			autoreq;
-	/* Rx Requested mode */
-	u8 			rxmode;
-	u8 			reqcomplete;	/* zero packet handling*/
-	/* book keeping for current transfer request */
-	dma_addr_t 		buf_dma;
-	u32 			buf_len;
-	u32 			maxpacket;
-	u32 			offset;		/* requested segments */
-	u32 			actuallen;	/* completed (Channel.actual) */
+	u8			bLastModeRndis;
+	u8			bRxOnePacketMode;
 
-	void __iomem 		*state_ram;	/* CPPI state */
+	/* book keeping for current transfer request */
+	dma_addr_t		startAddr;
+	u32			transferSize;
+	u32			pktSize;
+	u32			currOffset;	/* requested segments */
+	u32			actualLen;	/* completed (Channel.actual) */
+
+	void __iomem		*stateRam;	/* CPPI state */
 
 	/* BD management fields */
-	struct cppi_descriptor 	*freelist;	/* Free BD Pool head pointer */
-	struct cppi_descriptor 	*head;
-	struct cppi_descriptor 	*tail;
-	struct cppi_descriptor 	*last_processed;
+	struct cppi_descriptor	*bdPoolHead;
+	struct cppi_descriptor	*activeQueueHead;
+	struct cppi_descriptor	*activeQueueTail;
+	struct cppi_descriptor	*lastHwBDProcessed;
 
 	/* use tx_complete in host role to track endpoints waiting for
 	 * FIFONOTEMPTY to clear.
 	 */
-	struct list_head 	tx_complete;
+	struct list_head	tx_complete;
 };
 
 /**
@@ -140,25 +107,19 @@ struct cppi_channel {
  *  structures pertaining to the CPPI Dma Controller.
  */
 struct cppi {
-	/* FIXME switchover to container_of() and remove the
-	 * unsafe typecasts...
-	 */
-	struct dma_controller 	controller;
-	struct musb 		*musb;
-	void __iomem 		*mregs;
-	void __iomem 		*tibase;
+	struct dma_controller		Controller;
+	struct musb			*musb;
+	void __iomem			*pCoreBase;
 
+	struct cppi_channel		txCppi[MUSB_C_NUM_EPT - 1];
+	struct cppi_channel		rxCppi[MUSB_C_NUM_EPR - 1];
 
-	struct cppi_channel 	tx[MUSB_C_NUM_EPT - 1];
-	struct cppi_channel 	rx[MUSB_C_NUM_EPR - 1];
+	struct dma_pool			*pool;
 
-	struct dma_pool 	*pool;
-
-	struct list_head 	tx_complete;
+	struct list_head		tx_complete;
 };
 
 /* irq handling hook */
 extern void cppi_completion(struct musb *, u32 rx, u32 tx);
 
 #endif				/* end of ifndef _CPPI_DMA_H_ */
-

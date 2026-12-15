@@ -5,14 +5,12 @@
 #####################################################################################
 
 #EXTRA_CFLAGS	+= -g -ggdb -O1
-EXTRA_CFLAGS	+= -Wall -Wextra -O2
+EXTRA_CFLAGS	+= -Wall -Wextra
 
 obj-$(CONFIG_AVM_POWER) += avm_power.o 
 
 ifeq ($(CONFIG_AVM_POWER),y)
-avm_power-objs	:=   avm_power_file.o \
-					 avm_power_loadcontrol.o \
-					 dectsync.o
+avm_power-objs	:=   avm_power_file.o 
 
 ifeq ($(CONFIG_MIPS_OHIO),y)
 avm_power-objs	+=   \
@@ -42,9 +40,9 @@ avm_power-objs	+=   \
 					 we_usb.o \
 					 we_isdn.o \
 					 we_led.o \
-					 we_wlan.o 
+					 we_wlan.o
 endif
-ifeq ($(CONFIG_FUSIV_VX180),y)
+ifeq ($(CONFIG_MIPS_FUSIV),y)
 avm_power-objs	+=   \
 					 wyatt_earp_vx180.o \
 					 i2c.o

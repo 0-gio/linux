@@ -4,7 +4,7 @@
  * This file is released under the GPL.
  */
 
-#include <linux/device-mapper.h>
+#include "dm.h"
 
 #include <linux/module.h>
 #include <linux/init.h>
@@ -43,10 +43,10 @@ static int zero_map(struct dm_target *ti, struct bio *bio,
 		break;
 	}
 
-	bio_endio(bio, 0);
+	bio_endio(bio, bio->bi_size, 0);
 
 	/* accepted bio, don't make new request */
-	return DM_MAPIO_SUBMITTED;
+	return 0;
 }
 
 static struct target_type zero_target = {

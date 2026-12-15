@@ -10,10 +10,13 @@
 @ -----------------
 @
 #define BAD_PREFETCH	0
-#define BAD_DATA	1
+#define BAD_DATA	    1
 #define BAD_ADDREXCPTN	2
-#define BAD_IRQ		3
+#define BAD_IRQ		    3
 #define BAD_UNDEFINSTR	4
+#ifdef CONFIG_SUPPORT_FIRQ
+#define BAD_FIRQ		5
+#endif /*--- #ifdef CONFIG_SUPPORT_FIRQ ---*/
 
 @
 @ Most of the stack format comes from struct pt_regs, but with
@@ -37,8 +40,8 @@
 	.endm
 
 	.macro	get_thread_info, rd
-	mov	\rd, sp, lsr #THREAD_SIZE_SHIFT
-	mov	\rd, \rd, lsl #THREAD_SIZE_SHIFT
+	mov	\rd, sp, lsr #13
+	mov	\rd, \rd, lsl #13
 	.endm
 
 	.macro	alignment_trap, rtemp

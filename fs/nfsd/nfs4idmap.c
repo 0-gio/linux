@@ -46,9 +46,11 @@
 #include <linux/nfs4.h>
 #include <linux/nfs_fs.h>
 #include <linux/nfs_page.h>
+#include <linux/smp_lock.h>
 #include <linux/sunrpc/cache.h>
 #include <linux/nfsd_idmap.h>
 #include <linux/list.h>
+#include <linux/sched.h>
 #include <linux/time.h>
 #include <linux/seq_file.h>
 #include <linux/sunrpc/svcauth.h>
@@ -138,7 +140,7 @@ idtoname_request(struct cache_detail *cd, struct cache_head *ch, char **bpp,
 	char idstr[11];
 
 	qword_add(bpp, blen, ent->authname);
-	snprintf(idstr, sizeof(idstr), "%u", ent->id);
+	snprintf(idstr, sizeof(idstr), "%d", ent->id);
 	qword_add(bpp, blen, ent->type == IDMAP_TYPE_GROUP ? "group" : "user");
 	qword_add(bpp, blen, idstr);
 
@@ -165,7 +167,7 @@ idtoname_show(struct seq_file *m, struct cache_detail *cd, struct cache_head *h)
 		return 0;
 	}
 	ent = container_of(h, struct ent, h);
-	seq_printf(m, "%s %s %u", ent->authname,
+	seq_printf(m, "%s %s %d", ent->authname,
 			ent->type == IDMAP_TYPE_GROUP ? "group" : "user",
 			ent->id);
 	if (test_bit(CACHE_VALID, &h->flags))
@@ -202,12 +204,11 @@ static struct cache_detail idtoname_cache = {
 	.alloc		= ent_alloc,
 };
 
-static int
+int
 idtoname_parse(struct cache_detail *cd, char *buf, int buflen)
 {
 	struct ent ent, *res;
 	char *buf1, *bp;
-	int len;
 	int error = -EINVAL;
 
 	if (buf[buflen - 1] != '\n')
@@ -249,16 +250,18 @@ idtoname_parse(struct cache_detail *cd, char *buf, int buflen)
 		goto out;
 
 	/* Name */
-	error = -EINVAL;
-	len = qword_get(&buf, buf1, PAGE_SIZE);
-	if (len < 0)
+	error = qword_get(&buf, buf1, PAGE_SIZE);
+	if (error == -EINVAL)
 		goto out;
-	if (len == 0)
+	if (error == -ENOENT)
 		set_bit(CACHE_NEGATIVE, &ent.h.flags);
-	else if (len >= IDMAP_NAMESZ)
-		goto out;
-	else
+	else {
+		if (error >= IDMAP_NAMESZ) {
+			error = -EINVAL;
+			goto out;
+		}
 		memcpy(ent.name, buf1, sizeof(ent.name));
+	}
 	error = -ENOMEM;
 	res = idtoname_update(&ent, res);
 	if (res == NULL)
@@ -348,7 +351,7 @@ nametoid_show(struct seq_file *m, struct cache_detail *cd, struct cache_head *h)
 			ent->type == IDMAP_TYPE_GROUP ? "group" : "user",
 			ent->name);
 	if (test_bit(CACHE_VALID, &h->flags))
-		seq_printf(m, " %u", ent->id);
+		seq_printf(m, " %d", ent->id);
 	seq_printf(m, "\n");
 	return 0;
 }
@@ -464,25 +467,20 @@ nametoid_update(struct ent *new, struct ent *old)
  * Exported API
  */
 
-int
+void
 nfsd_idmap_init(void)
 {
-	int rv;
-
-	rv = cache_register(&idtoname_cache);
-	if (rv)
-		return rv;
-	rv = cache_register(&nametoid_cache);
-	if (rv)
-		cache_unregister(&idtoname_cache);
-	return rv;
+	cache_register(&idtoname_cache);
+	cache_register(&nametoid_cache);
 }
 
 void
 nfsd_idmap_shutdown(void)
 {
-	cache_unregister(&idtoname_cache);
-	cache_unregister(&nametoid_cache);
+	if (cache_unregister(&idtoname_cache))
+		printk(KERN_ERR "nfsd: failed to unregister idtoname cache\n");
+	if (cache_unregister(&nametoid_cache))
+		printk(KERN_ERR "nfsd: failed to unregister nametoid cache\n");
 }
 
 /*
@@ -591,15 +589,6 @@ idmap_lookup(struct svc_rqst *rqstp,
 	return ret;
 }
 
-static char *
-rqst_authname(struct svc_rqst *rqstp)
-{
-	struct auth_domain *clp;
-
-	clp = rqstp->rq_gssclient ? rqstp->rq_gssclient : rqstp->rq_client;
-	return clp->name;
-}
-
 static int
 idmap_name_to_id(struct svc_rqst *rqstp, int type, const char *name, u32 namelen,
 		uid_t *id)
@@ -613,7 +602,7 @@ idmap_name_to_id(struct svc_rqst *rqstp, int type, const char *name, u32 namelen
 		return -EINVAL;
 	memcpy(key.name, name, namelen);
 	key.name[namelen] = '\0';
-	strlcpy(key.authname, rqst_authname(rqstp), sizeof(key.authname));
+	strlcpy(key.authname, rqstp->rq_client->name, sizeof(key.authname));
 	ret = idmap_lookup(rqstp, nametoid_lookup, &key, &nametoid_cache, &item);
 	if (ret == -ENOENT)
 		ret = -ESRCH; /* nfserr_badname */
@@ -633,7 +622,7 @@ idmap_id_to_name(struct svc_rqst *rqstp, int type, uid_t id, char *name)
 	};
 	int ret;
 
-	strlcpy(key.authname, rqst_authname(rqstp), sizeof(key.authname));
+	strlcpy(key.authname, rqstp->rq_client->name, sizeof(key.authname));
 	ret = idmap_lookup(rqstp, idtoname_lookup, &key, &idtoname_cache, &item);
 	if (ret == -ENOENT)
 		return sprintf(name, "%u", id);

@@ -16,6 +16,7 @@
 #include <linux/highmem.h>
 #include <linux/init.h>
 #include <linux/string.h>
+#include <linux/smp_lock.h>
 #include <linux/backing-dev.h>
 #include <linux/ramfs.h>
 #include <linux/quotaops.h>
@@ -29,9 +30,9 @@ static int ramfs_nommu_setattr(struct dentry *, struct iattr *);
 
 const struct address_space_operations ramfs_aops = {
 	.readpage		= simple_readpage,
-	.write_begin		= simple_write_begin,
-	.write_end		= simple_write_end,
-	.set_page_dirty		= __set_page_dirty_no_writeback,
+	.prepare_write		= simple_prepare_write,
+	.commit_write		= simple_commit_write,
+	.set_page_dirty = __set_page_dirty_nobuffers,
 };
 
 const struct file_operations ramfs_file_operations = {
@@ -42,12 +43,11 @@ const struct file_operations ramfs_file_operations = {
 	.write			= do_sync_write,
 	.aio_write		= generic_file_aio_write,
 	.fsync			= simple_sync_file,
-	.splice_read		= generic_file_splice_read,
-	.splice_write		= generic_file_splice_write,
+	.sendfile		= generic_file_sendfile,
 	.llseek			= generic_file_llseek,
 };
 
-const struct inode_operations ramfs_file_inode_operations = {
+struct inode_operations ramfs_file_inode_operations = {
 	.setattr		= ramfs_nommu_setattr,
 	.getattr		= simple_getattr,
 };
@@ -58,7 +58,7 @@ const struct inode_operations ramfs_file_inode_operations = {
  * size 0 on the assumption that it's going to be used for an mmap of shared
  * memory
  */
-int ramfs_nommu_expand_for_mapping(struct inode *inode, size_t newsize)
+static int ramfs_nommu_expand_for_mapping(struct inode *inode, size_t newsize)
 {
 	struct pagevec lru_pvec;
 	unsigned long npages, xpages, loop, limit;
@@ -112,12 +112,12 @@ int ramfs_nommu_expand_for_mapping(struct inode *inode, size_t newsize)
 			goto add_error;
 
 		if (!pagevec_add(&lru_pvec, page))
-			__pagevec_lru_add_file(&lru_pvec);
+			__pagevec_lru_add(&lru_pvec);
 
 		unlock_page(page);
 	}
 
-	pagevec_lru_add_file(&lru_pvec);
+	pagevec_lru_add(&lru_pvec);
 	return 0;
 
  fsize_exceeded:
@@ -180,7 +180,7 @@ static int ramfs_nommu_resize(struct inode *inode, loff_t newsize, loff_t size)
 			return ret;
 	}
 
-	ret = vmtruncate(inode, newsize);
+	ret = vmtruncate(inode, size);
 
 	return ret;
 }
@@ -195,11 +195,6 @@ static int ramfs_nommu_setattr(struct dentry *dentry, struct iattr *ia)
 	struct inode *inode = dentry->d_inode;
 	unsigned int old_ia_valid = ia->ia_valid;
 	int ret = 0;
-
-	/* POSIX UID/GID verification for setting inode attributes */
-	ret = inode_change_ok(inode, ia);
-	if (ret)
-		return ret;
 
 	/* by providing our own setattr() method, we skip this quotaism */
 	if ((old_ia_valid & ATTR_UID && ia->ia_uid != inode->i_uid) ||
@@ -239,7 +234,7 @@ unsigned long ramfs_nommu_get_unmapped_area(struct file *file,
 					    unsigned long pgoff, unsigned long flags)
 {
 	unsigned long maxpages, lpages, nr, loop, ret;
-	struct inode *inode = file->f_path.dentry->d_inode;
+	struct inode *inode = file->f_dentry->d_inode;
 	struct page **pages = NULL, **ptr, *page;
 	loff_t isize;
 
@@ -296,10 +291,5 @@ unsigned long ramfs_nommu_get_unmapped_area(struct file *file,
  */
 int ramfs_nommu_mmap(struct file *file, struct vm_area_struct *vma)
 {
-	if (!(vma->vm_flags & VM_SHARED))
-		return -ENOSYS;
-
-	file_accessed(file);
-	vma->vm_ops = &generic_file_vm_ops;
-	return 0;
+	return vma->vm_flags & VM_SHARED ? 0 : -ENOSYS;
 }

@@ -1,4 +1,4 @@
-#include <linux/version.h>
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/wait.h>
@@ -213,7 +213,7 @@ Capi_Send_To_Pipe_restart:
         /*--- wake_up(P->rx_wait_queue); ---*/
 
     if(P->scheduler_rx_work && pipe_workqueue)
-        queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, pipe_workqueue, P->scheduler_rx_work);
+        queue_work(pipe_workqueue, P->scheduler_rx_work);
 
     return 0;
 }
@@ -224,9 +224,7 @@ int Capi_Create_Pipe(struct capi_pipe *P, char *Name, unsigned char *Buffer, uns
     int len;
     len = strlen(Name);
     P->Name = CA_MALLOC(len + 1);
-    if(P->Name) {
-        strcpy(P->Name, Name);
-    }
+    strcpy(P->Name, Name);
     P->Buffer = Buffer;
     P->BufferLen = BufferLen;
     P->MaxMessageLen = MaxMessageLen;
@@ -289,16 +287,11 @@ char *Capi_Pipe_Status(struct capi_pipe *P) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int Capi_Pipe_Init(void) {
-    if(pipe_workqueue == NULL) {
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-        pipe_workqueue = create_singlethread_workqueue("capioslib_pipe");
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
-        pipe_workqueue = alloc_workqueue("capi_pipew", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-        pipe_workqueue = create_rt_workqueue("capi_pipew");
-#endif
-    }
+    pipe_workqueue = create_singlethread_workqueue("capi_oslib");
     if(pipe_workqueue == NULL)
         return -EFAULT;
     return 0;
 }
+
+
+

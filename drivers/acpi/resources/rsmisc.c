@@ -5,7 +5,7 @@
  ******************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2006, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -46,6 +46,7 @@
 
 #define _COMPONENT          ACPI_RESOURCES
 ACPI_MODULE_NAME("rsmisc")
+
 #define INIT_RESOURCE_TYPE(i)       i->resource_offset
 #define INIT_RESOURCE_LENGTH(i)     i->aml_offset
 #define INIT_TABLE_LENGTH(i)        i->value
@@ -82,7 +83,7 @@ acpi_rs_convert_aml_to_resource(struct acpi_resource *resource,
 
 	ACPI_FUNCTION_TRACE(rs_convert_aml_to_resource);
 
-	if (((acpi_size) resource) & 0x3) {
+	if (((acpi_native_uint) resource) & 0x3) {
 
 		/* Each internal resource struct is expected to be 32-bit aligned */
 
@@ -428,7 +429,8 @@ acpi_rs_convert_resource_to_aml(struct acpi_resource *resource,
 			 * Optional resource_source (Index and String)
 			 */
 			aml_length =
-			    acpi_rs_set_resource_source(aml, (acpi_rs_length)
+			    acpi_rs_set_resource_source(aml,
+							(acpi_rs_length)
 							aml_length, source);
 			acpi_rs_set_resource_length(aml_length, aml);
 			break;
@@ -494,17 +496,6 @@ acpi_rs_convert_resource_to_aml(struct acpi_resource *resource,
 				ACPI_ERROR((AE_INFO,
 					    "Invalid conversion sub-opcode"));
 				return_ACPI_STATUS(AE_BAD_PARAMETER);
-			}
-			break;
-
-		case ACPI_RSC_EXIT_EQ:
-			/*
-			 * Control - Exit conversion if equal
-			 */
-			if (*ACPI_ADD_PTR(u8, resource,
-					  COMPARE_TARGET(info)) ==
-			    COMPARE_VALUE(info)) {
-				goto exit;
 			}
 			break;
 

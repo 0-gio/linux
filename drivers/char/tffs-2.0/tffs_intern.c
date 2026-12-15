@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,13 +26,13 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <asm/semaphore.h>
 #include <asm/errno.h>
-#include <linux/semaphore.h>
 #include <linux/wait.h>
+#include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
 #define TFFS_NAME_TABLE
-#include "tffs_local.h"
 #include <linux/tffs.h>
 
 static void *avm_urlader_handle;
@@ -230,12 +229,11 @@ char *avm_urlader_env_get_value_by_id(unsigned int id) {
     }
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length + 1, GFP_KERNEL);
+    buffer = kmalloc(length, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
-    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);
@@ -273,12 +271,11 @@ char *avm_urlader_env_get_value(char *var) {
     DBG(("avm_urlader_env_get_value(%s) id=%u\n", var, id));
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length + 1, GFP_KERNEL);
+    buffer = kmalloc(length, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
-    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);
@@ -337,8 +334,6 @@ int avm_urlader_env_defrag(void) {
     tffs_unlock();
     return err;
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/

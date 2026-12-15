@@ -22,18 +22,13 @@
 
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
-#include <linux/mm.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/string.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/zugriff.h>
 #include <linux/spinlock.h>
-#include <asm/pgtable.h>	/* MODULE_START */
-
-#define CONFIG_INSMOD_KSEG0 1
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -46,154 +41,20 @@ static struct mips_hi16 *mips_hi16_list;
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _module_alloc_size_list {
-    unsigned long size;
-    unsigned int alloc;
-    unsigned long addr;
-    char name[64];
-    enum _module_alloc_type_ type;
-} module_alloc_size_list[50];
-
-unsigned long module_alloc_size_list_base;
-unsigned int module_alloc_size_list_size;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void module_alloc_size_list_free(unsigned long addr) {
-    unsigned int i;
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(module_alloc_size_list[i].addr == addr) {
-            if(module_alloc_size_list[i].alloc == 1) {
-                module_alloc_size_list[i].alloc = 0;
-                return;
-            }
-        }
-    }
-    /*--- printk(KERN_ERR "[module-alloc-by-name] pointer 0x%lx isn't in kseg0-module-list\n", addr); ---*/
-    return;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *module_load_black_list[] = { 
-    /*--- "pcmlink", "isdn_fbox_fon5", "capi_codec", "usbcore", "ifxusb_host", NULL ---*/
-    NULL
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum _module_alloc_type_ type) {
-    unsigned int i;
-    char **p;
-
-    /*--- printk(KERN_ERR "[module-alloc-by-name] module '%s' size 0x%lx type %s\n", name, size, type == module_alloc_type_core ? "core" : "init"); ---*/
-    p = module_load_black_list;
-    while(*p) {
-        if(!strcmp(*p, name)) {
-            printk(KERN_ERR "[module-alloc-by-name] module '%s' on black list, use normal alloc\n", name);
-            return 0UL;
-        }
-        p++;
-    }
-
-    /*--- printk(KERN_ERR "[module-alloc-by-name] next base is 0x%lx, rest size is 0x%x\n", module_alloc_size_list_base, module_alloc_size_list_size); ---*/
-
-    size +=  ((1 << PAGE_SHIFT) - 1);
-    size &= ~((1 << PAGE_SHIFT) - 1);
-
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(!strcmp(module_alloc_size_list[i].name, name)) { /*--- name gefunden ---*/
-            if(module_alloc_size_list[i].type == type) {
-                /*--- printk(KERN_ERR "[module-alloc-by-name] module '%s' found\n", name); ---*/
-                break;
-            }
-        }
-        if(module_alloc_size_list[i].name[0] == '\0') {
-            strcpy(module_alloc_size_list[i].name, name);
-            module_alloc_size_list[i].type = type;
-            /*--- printk(KERN_ERR "[module-alloc-by-name] new module '%s' will use entry %d\n", name, i); ---*/
-            break;
-        }
-    }
-    if(i == sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0])) {
-        printk(KERN_ERR "[module-alloc-by-name] module alloc table full\n");
-        return 0UL;
-    }
-
-    if(module_alloc_size_list[i].alloc != 0) {
-        printk(KERN_ERR "[module-alloc-by-name] segment for %s is %s\n", name,
-            module_alloc_size_list[i].alloc == 1 ? "already allocated" :
-            module_alloc_size_list[i].alloc == 2 ? "locked, because of size" : "unknown locked");
-        return 0UL;
-    }
-
-    /*--- wenn noch keine addresse, dann festlegen ---*/
-    if(module_alloc_size_list[i].addr == 0) {
-        module_alloc_size_list[i].size = size;
-        if(size > module_alloc_size_list_size) {
-            printk(KERN_ERR "[module-alloc-by-name] no kseg0-space for module '%s' (0x%lx bytes) -> use ksseg\n", name, size);
-            module_alloc_size_list[i].alloc = 2;
-            return 0UL;
-        }
-        module_alloc_size_list[i].addr = module_alloc_size_list_base;
-        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s'\n", 
-            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name);
-
-        module_alloc_size_list_size -= size;
-        module_alloc_size_list_base += size;
-        module_alloc_size_list[i].alloc = 1;
-    }
-
-    /*--- segment groesse überprüfen ---*/
-    if(module_alloc_size_list[i].size != size) {
-        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes != 0x%lx bytes (module '%s')\n", 
-            module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
-
-        if(module_alloc_size_list[i].size < size) {
-            module_alloc_size_list[i].size = size;
-        }
-        module_alloc_size_list[i].alloc = 2;
-        return 0UL;
-    }
-    return module_alloc_size_list[i].addr;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void *module_alloc(unsigned long size, char *name __attribute__ ((unused)), enum _module_alloc_type_ type __attribute__ ((unused))) {
-    void *ptr;
-    switch(type) {
-        case module_alloc_type_init:
-            ptr = vmalloc(size);
-            break;
-        case module_alloc_type_core:
-            ptr = (void *)module_alloc_size_list_alloc(size, name, type);
-            if(ptr == NULL)
-                ptr = vmalloc(size);
-            break;
-        default:
-        case module_alloc_type_page:
-            ptr = vmalloc(size);
-            break;
-    }
-    /*--- do_memory_check(); ---*/
-    return ptr;
+void *module_alloc(unsigned long size)
+{
+	if (size == 0)
+		return NULL;
+	return vmalloc(size);
 }
 
 /* Free memory returned from module_alloc */
-void module_free(struct module *mod, void *module_region) {
-    if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
-        vfree(module_region);
-        return;
-    }
-    module_alloc_size_list_free((unsigned long)module_region);
-    return;
+void module_free(struct module *mod, void *module_region)
+{
+	vfree(module_region);
+	/* FIXME: If module_region == mod->init_region, trim exception
+           table entries. */
 }
-
-
 
 int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
 			      char *secstrings, struct module *mod)
@@ -208,24 +69,15 @@ static int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-    if((u32)location & 0x3) {
-        /*--- supress unaligned trap-handling ---*/
-        u32 tmp = extract_unaligned_dword(location);
-        set_unaligned_dword(location, tmp + v);
-    } else {
-        *location += v;
-    }
+	*location += v;
+
 	return 0;
 }
 
 static int apply_r_mips_32_rela(struct module *me, u32 *location, Elf_Addr v)
 {
-    if((u32)location & 0x3) {
-        /*--- supress unaligned trap-handling ---*/
-        set_unaligned_dword(location, v);
-    } else {
-        *location = v;
-    }
+	*location = v;
+
 	return 0;
 }
 
@@ -514,7 +366,7 @@ const struct exception_table_entry *search_module_dbetables(unsigned long addr)
 	return e;
 }
 
-/* Put in dbe list if necessary. */
+/* Put in dbe list if neccessary. */
 int module_finalize(const Elf_Ehdr *hdr,
 		    const Elf_Shdr *sechdrs,
 		    struct module *me)

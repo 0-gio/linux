@@ -6,7 +6,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2006, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -104,7 +104,9 @@ acpi_status acpi_ex_opcode_0A_0T_1R(struct acpi_walk_state *walk_state)
 			status = AE_NO_MEMORY;
 			goto cleanup;
 		}
+#if ACPI_MACHINE_WIDTH != 16
 		return_desc->integer.value = acpi_os_get_timer();
+#endif
 		break;
 
 	default:		/*  Unknown opcode  */
@@ -121,7 +123,6 @@ acpi_status acpi_ex_opcode_0A_0T_1R(struct acpi_walk_state *walk_state)
 
 	if ((ACPI_FAILURE(status)) || walk_state->result_obj) {
 		acpi_ut_remove_reference(return_desc);
-		walk_state->result_obj = NULL;
 	} else {
 		/* Save the return value */
 
@@ -740,35 +741,23 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 			value = acpi_gbl_integer_byte_width;
 			break;
 
+		case ACPI_TYPE_BUFFER:
+			value = temp_desc->buffer.length;
+			break;
+
 		case ACPI_TYPE_STRING:
 			value = temp_desc->string.length;
 			break;
 
-		case ACPI_TYPE_BUFFER:
-
-			/* Buffer arguments may not be evaluated at this point */
-
-			status = acpi_ds_get_buffer_arguments(temp_desc);
-			value = temp_desc->buffer.length;
-			break;
-
 		case ACPI_TYPE_PACKAGE:
-
-			/* Package arguments may not be evaluated at this point */
-
-			status = acpi_ds_get_package_arguments(temp_desc);
 			value = temp_desc->package.count;
 			break;
 
 		default:
 			ACPI_ERROR((AE_INFO,
-				    "Operand must be Buffer/Integer/String/Package - found type %s",
+				    "Operand is not Buf/Int/Str/Pkg - found type %s",
 				    acpi_ut_get_type_name(type)));
 			status = AE_AML_OPERAND_TYPE;
-			goto cleanup;
-		}
-
-		if (ACPI_FAILURE(status)) {
 			goto cleanup;
 		}
 
@@ -825,16 +814,16 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 				 *
 				 * Must resolve/dereference the local/arg reference first
 				 */
-				switch (operand[0]->reference.class) {
-				case ACPI_REFCLASS_LOCAL:
-				case ACPI_REFCLASS_ARG:
+				switch (operand[0]->reference.opcode) {
+				case AML_LOCAL_OP:
+				case AML_ARG_OP:
 
 					/* Set Operand[0] to the value of the local/arg */
 
 					status =
 					    acpi_ds_method_data_get_value
-					    (operand[0]->reference.class,
-					     operand[0]->reference.value,
+					    (operand[0]->reference.opcode,
+					     operand[0]->reference.offset,
 					     walk_state, &temp_desc);
 					if (ACPI_FAILURE(status)) {
 						goto cleanup;
@@ -848,7 +837,7 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 					operand[0] = temp_desc;
 					break;
 
-				case ACPI_REFCLASS_REFOF:
+				case AML_REF_OF_OP:
 
 					/* Get the object to which the reference refers */
 
@@ -928,8 +917,8 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 			 * This must be a reference object produced by either the
 			 * Index() or ref_of() operator
 			 */
-			switch (operand[0]->reference.class) {
-			case ACPI_REFCLASS_INDEX:
+			switch (operand[0]->reference.opcode) {
+			case AML_INDEX_OP:
 
 				/*
 				 * The target type for the Index operator must be
@@ -965,7 +954,7 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 					return_desc->integer.value =
 					    temp_desc->buffer.
 					    pointer[operand[0]->reference.
-						    value];
+						    offset];
 					break;
 
 				case ACPI_TYPE_PACKAGE:
@@ -985,7 +974,7 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 				default:
 
 					ACPI_ERROR((AE_INFO,
-						    "Unknown Index TargetType %X in reference object %p",
+						    "Unknown Index TargetType %X in obj %p",
 						    operand[0]->reference.
 						    target_type, operand[0]));
 					status = AE_AML_OPERAND_TYPE;
@@ -993,7 +982,7 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 				}
 				break;
 
-			case ACPI_REFCLASS_REFOF:
+			case AML_REF_OF_OP:
 
 				return_desc = operand[0]->reference.object;
 
@@ -1013,9 +1002,9 @@ acpi_status acpi_ex_opcode_1A_0T_1R(struct acpi_walk_state *walk_state)
 
 			default:
 				ACPI_ERROR((AE_INFO,
-					    "Unknown class in reference(%p) - %2.2X",
+					    "Unknown opcode in reference(%p) - %X",
 					    operand[0],
-					    operand[0]->reference.class));
+					    operand[0]->reference.opcode));
 
 				status = AE_TYPE;
 				goto cleanup;

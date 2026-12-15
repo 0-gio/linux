@@ -65,16 +65,18 @@
 #include <linux/raid/md.h>
 
 
-static void faulty_fail(struct bio *bio, int error)
+static int faulty_fail(struct bio *bio, unsigned int bytes_done, int error)
 {
 	struct bio *b = bio->bi_private;
 
 	b->bi_size = bio->bi_size;
 	b->bi_sector = bio->bi_sector;
 
-	bio_put(bio);
+	if (bio->bi_size == 0)
+		bio_put(bio);
 
-	bio_io_error(b);
+	clear_bit(BIO_UPTODATE, &b->bi_flags);
+	return (b->bi_end_io)(b, bytes_done, -EIO);
 }
 
 typedef struct faulty_conf {
@@ -165,19 +167,19 @@ static void add_sector(conf_t *conf, sector_t start, int mode)
 		conf->nfaults = n+1;
 }
 
-static int make_request(struct request_queue *q, struct bio *bio)
+static int make_request(request_queue_t *q, struct bio *bio)
 {
 	mddev_t *mddev = q->queuedata;
 	conf_t *conf = (conf_t*)mddev->private;
 	int failit = 0;
 
-	if (bio_data_dir(bio) == WRITE) {
+	if (bio->bi_rw & 1) {
 		/* write request */
 		if (atomic_read(&conf->counters[WriteAll])) {
 			/* special case - don't decrement, don't generic_make_request,
 			 * just fail immediately
 			 */
-			bio_endio(bio, -EIO);
+			bio_endio(bio, bio->bi_size, -EIO);
 			return 0;
 		}
 
@@ -287,8 +289,6 @@ static int run(mddev_t *mddev)
 	int i;
 
 	conf_t *conf = kmalloc(sizeof(*conf), GFP_KERNEL);
-	if (!conf)
-		return -ENOMEM;
 
 	for (i=0; i<Modes; i++) {
 		atomic_set(&conf->counters[i], 0);
@@ -296,10 +296,10 @@ static int run(mddev_t *mddev)
 	}
 	conf->nfaults = 0;
 
-	rdev_for_each(rdev, tmp, mddev)
+	ITERATE_RDEV(mddev, rdev, tmp)
 		conf->rdev = rdev;
 
-	mddev->array_sectors = mddev->size * 2;
+	mddev->array_size = mddev->size;
 	mddev->private = conf;
 
 	reconfig(mddev, mddev->layout, -1);

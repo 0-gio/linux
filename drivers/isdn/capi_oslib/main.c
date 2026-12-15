@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -56,9 +57,6 @@ struct _stack_init_params  *capi_oslib_init_params;
 struct _stack_interrupt_library *capi_oslib_interrupt_library;
 lib_callback_t *capi_oslib_stack;
 
-static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library);
-static long int lavm_stack_detach_oncpu(lib_callback_t *stack_library);
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int __init capi_oslib_init(void) {
@@ -77,10 +75,10 @@ module_exit(capi_oslib_exit);
 #endif /*--- #if defined(CONFIG_CAPI_OSLIB_MODULE) ---*/
 
 
-/*--------------------------------------------------------------------------------*\
- * auf definierter CPU wegen PCMLINK_TASKLET_CONTROL_CPU
-\*--------------------------------------------------------------------------------*/
-static long int lavm_stack_detach_oncpu(lib_callback_t *stack_library){
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int avm_stack_detach(lib_callback_t *stack_library) {
+
     DEB_INFO("[avm_stack_detach] stack_library->cm_exit\n");
     if(stack_library && stack_library->cm_exit)
         stack_library->cm_exit();
@@ -88,29 +86,17 @@ static long int lavm_stack_detach_oncpu(lib_callback_t *stack_library){
     capi_oslib_remove_card(capi_oslib_init_params);
     capi_oslib_socket_release();
     CA_MEM_EXIT( );
-    capi_oslib_stack = NULL;
     return 0;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avm_stack_detach(lib_callback_t *stack_library) {
-    if(stack_library && (capi_oslib_stack == stack_library)) {
-#if defined(CONFIG_SMP)
-        return work_on_cpu(PCMLINK_TASKLET_CONTROL_CPU, (long int (*)(void *))lavm_stack_detach_oncpu, stack_library);
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-        return lavm_stack_detach_oncpu(stack_library);
-    }
-    return 1;
 }
 EXPORT_SYMBOL(avm_stack_detach);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_library *irq_library, struct _stack_init_params *p_params) {
+    char *hwrev;
+    char *Version;
 
-#if defined(CONFIG_SMP)
-    printk("%s: cpu%d -> cpu%d\n", __func__, smp_processor_id(), PCMLINK_TASKLET_CONTROL_CPU);
-#endif/*--- #if defined(CONFIG_SMP) ---*/
+    DEB_INFO("avm_stack_attach\n");
 
     capi_oslib_init_params        = p_params;
     capi_oslib_interrupt_library  = irq_library;
@@ -132,22 +118,7 @@ int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_libr
         capi_oslib_debug_mode = debug_mode;
         capi_oslib_trace_mode = trace_mode;
     }
-#if defined(CONFIG_SMP)
-    return work_on_cpu(PCMLINK_TASKLET_CONTROL_CPU, (long int (*)(void *))lavm_stack_attach_oncpu, stack_library);
-#else
-    return lavm_stack_attach_oncpu(stack_library);
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-}
-/*--------------------------------------------------------------------------------*\
- * auf definierter CPU wegen PCMLINK_TASKLET_CONTROL_CPU
-\*--------------------------------------------------------------------------------*/
-static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
-    char *hwrev;
-    char *Version;
 
-#if defined(CONFIG_SMP)
-    printk("%s: cpu%d\n", __func__, smp_processor_id());
-#endif/*--- #if defined(CONFIG_SMP) ---*/
     Capi_Pipe_Init();
 
     HOST_INIT(SOURCE_UNKNOWN, 25 /* max APPLs */, 100 /* max NCCIs */, 0 /* CAPI_INDEX */);
@@ -199,7 +170,7 @@ static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
     os_enable_scheduler();
     os_trigger_scheduler();
 
-    DEB_INFO("%s: cpu%d done\n", __func__, smp_processor_id());
+    DEB_INFO("[avm_stack_attach] done\n");
     return 0;
 } /* fritz_init */
 EXPORT_SYMBOL(avm_stack_attach);

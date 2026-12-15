@@ -1,54 +1,7 @@
 #ifndef _mach_avm_h_
 #define _mach_avm_h_
 
-/*------------------------------------------------------------------------------------------*\
- * 240-254 char	LOCAL/EXPERIMENTAL USE
- * 240-254 block	LOCAL/EXPERIMENTAL USE
- *         Allocated for local/experimental use.  For devices not
- *         assigned official numbers, these ranges should be
- *         used in order to avoid conflicting with future assignments.
-\*------------------------------------------------------------------------------------------*/
-#define AVM_DECT_IO_MAJOR	    227
-#define AVM_USERMAN_MAJOR	    228
-#define KDSLD_USERMAN_MAJOR	    229
-#define AVM_TIATM_MAJOR         230
-#define TFFS_MAJOR              240
-#define AVM_EVENT_MAJOR         241
-#define WATCHDOG_MAJOR          242
-#define KDSLD_MAJOR             243
-#define KDSLDPTRACE_MAJOR       244
-#define UBIK_MAJOR              245
-#define DEBUG_TRACE_MAJOR       246
-#define AVM_LED_MAJOR           247
-#define AVM_I2C_MAJOR           248
-#define YAFFS                   249
-#define AVM_AUDIO_MAJOR         250
-#define AVM_NEW_LED_MAJOR       251
-#define AVM_POWER_MAJOR         252
-#define AVM_VINAX_MAJOR		    253
-#define AVM_HSK_MAJOR		    254
-#define AVM_NET_TRACE_MAJOR     255
-
-/*------------------------------------------------------------------------------------------*\
- * zusaetzlich folgende:
- *
- * 207 char	Compaq ProLiant health feature indicate
- * 220 char	Myricom Myrinet "GM" board
- * 224 char	A2232 serial card
- * 225 char	A2232 serial card (alternate devices)
- * 227 char	IBM 3270 terminal Unix tty access
- * 228 char	IBM 3270 terminal block-mode access
- * 229 char	IBM iSeries virtual console
- * 230 char	IBM iSeries virtual tape
- *
-\*------------------------------------------------------------------------------------------*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#define FLASH_ENV_ENTRY_SIZE        64
-
-
+#include <linux/autoconf.h>
 /*------------------------------------------------------------------------------------------*\
  * OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO 
 \*------------------------------------------------------------------------------------------*/
@@ -81,6 +34,11 @@ enum _avm_clock_id {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#define MAX_ENV_ENTRY               256
+#define FLASH_ENV_ENTRY_SIZE        64
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_variable(int idx);
 char *avm_urlader_env_get_value_by_id(unsigned int id);
 char *avm_urlader_env_get_value(char *var);
@@ -100,6 +58,47 @@ int avm_urlader_env_defrag(void);
 #define avm_gpio_in_value    ohio_gpio_in_value
 #define avm_gpio_set_bitmask ohio_gpio_set_bitmask
 
+/*------------------------------------------------------------------------------------------*\
+ * 240-254 char	LOCAL/EXPERIMENTAL USE
+ * 240-254 block	LOCAL/EXPERIMENTAL USE
+ *         Allocated for local/experimental use.  For devices not
+ *         assigned official numbers, these ranges should be
+ *         used in order to avoid conflicting with future assignments.
+\*------------------------------------------------------------------------------------------*/
+#define AVM_DECT_IO_MAJOR	    227
+#define AVM_USERMAN_MAJOR	    228
+#define KDSLD_USERMAN_MAJOR	    229
+#define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
+#define AVM_EVENT_MAJOR         241
+#define WATCHDOG_MAJOR          242
+#define KDSLD_MAJOR             243
+#define KDSLDPTRACE_MAJOR       244
+#define UBIK_MAJOR              245
+#define DEBUG_TRACE_MAJOR       246
+#define AVM_LED_MAJOR           247
+#define AVM_I2C_MAJOR           248
+#define YAFFS                   249
+#define AVM_AUDIO_MAJOR         250
+#define AVM_NEW_LED_MAJOR       251
+#define AVM_POWER_MAJOR         252
+#define AVM_VINAX_MAJOR		    253
+#define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR    255
+
+/*------------------------------------------------------------------------------------------*\
+ * zusaetzlich folgende:
+ *
+ * 207 char	Compaq ProLiant health feature indicate
+ * 220 char	Myricom Myrinet "GM" board
+ * 224 char	A2232 serial card
+ * 225 char	A2232 serial card (alternate devices)
+ * 227 char	IBM 3270 terminal Unix tty access
+ * 228 char	IBM 3270 terminal block-mode access
+ * 229 char	IBM iSeries virtual console
+ * 230 char	IBM iSeries virtual tape
+ *
+\*------------------------------------------------------------------------------------------*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -204,6 +203,47 @@ int avm_urlader_env_defrag(void);
 #define avm_gpio_in_value    ar7_gpio_in_value
 #define avm_gpio_set_bitmask ar7_gpio_set_bitmask
 
+/*------------------------------------------------------------------------------------------*\
+ * 240-254 char	LOCAL/EXPERIMENTAL USE
+ * 240-254 block	LOCAL/EXPERIMENTAL USE
+ *         Allocated for local/experimental use.  For devices not
+ *         assigned official numbers, these ranges should be
+ *         used in order to avoid conflicting with future assignments.
+\*------------------------------------------------------------------------------------------*/
+#define AVM_DECT_IO_MAJOR	    227
+#define AVM_USERMAN_MAJOR	    228
+#define KDSLD_USERMAN_MAJOR	    229
+#define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
+#define AVM_EVENT_MAJOR         241
+#define WATCHDOG_MAJOR          242
+#define KDSLD_MAJOR             243
+#define KDSLDPTRACE_MAJOR       244
+#define UBIK_MAJOR              245
+#define DEBUG_TRACE_MAJOR       246
+#define AVM_LED_MAJOR           247
+#define AVM_I2C_MAJOR           248
+#define YAFFS                   249
+#define AVM_AUDIO_MAJOR         250
+#define AVM_NEW_LED_MAJOR       251
+#define AVM_POWER_MAJOR         252
+#define AVM_VINAX_MAJOR		    253
+#define AVM_HSK_MAJOR		    254
+#define AVM_NET_TRACE_MAJOR    255
+
+/*------------------------------------------------------------------------------------------*\
+ * zusaetzlich folgende:
+ *
+ * 207 char	Compaq ProLiant health feature indicate
+ * 220 char	Myricom Myrinet "GM" board
+ * 224 char	A2232 serial card
+ * 225 char	A2232 serial card (alternate devices)
+ * 227 char	IBM 3270 terminal Unix tty access
+ * 228 char	IBM 3270 terminal block-mode access
+ * 229 char	IBM iSeries virtual console
+ * 230 char	IBM iSeries virtual tape
+ *
+\*------------------------------------------------------------------------------------------*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -275,7 +315,8 @@ enum _avm_clock_id {
     avm_clock_id_c55x       = 0x40,
     avm_clock_id_ephy       = 0x80,
     avm_clock_id_pci        = 0x100,
-    avm_clock_id_tdm        = 0x200
+    avm_clock_id_tdm        = 0x200,
+    avm_clock_id_systempll  = 0x400
 };
 
 #include <asm/mips-boards/ur8_clk.h>
@@ -312,6 +353,48 @@ int avm_urlader_env_defrag(void);
 #define avm_gpio_in_value    ur8_gpio_in_value
 #define avm_gpio_set_bitmask ur8_gpio_set_bitmask
 
+/*------------------------------------------------------------------------------------------*\
+ * 240-254 char	LOCAL/EXPERIMENTAL USE
+ * 240-254 block	LOCAL/EXPERIMENTAL USE
+ *         Allocated for local/experimental use.  For devices not
+ *         assigned official numbers, these ranges should be
+ *         used in order to avoid conflicting with future assignments.
+\*------------------------------------------------------------------------------------------*/
+#define AVM_DECT_IO_MAJOR	    227
+#define AVM_USERMAN_MAJOR	    228
+#define KDSLD_USERMAN_MAJOR	    229
+#define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
+#define AVM_EVENT_MAJOR         241
+#define WATCHDOG_MAJOR          242
+#define KDSLD_MAJOR             243
+#define KDSLDPTRACE_MAJOR       244
+#define UBIK_MAJOR              245
+#define DEBUG_TRACE_MAJOR       246
+#define AVM_LED_MAJOR           247
+#define AVM_I2C_MAJOR           248
+#define YAFFS                   249
+#define AVM_AUDIO_MAJOR         250
+#define AVM_NEW_LED_MAJOR       251
+#define AVM_POWER_MAJOR         252
+#define AVM_NET_TRACE_MAJOR     255
+#define AVM_VINAX_MAJOR		    253
+#define AVM_HSK_MAJOR		    254
+#define AVM_ATH_EEPROM		    239
+
+/*------------------------------------------------------------------------------------------*\
+ * zusaetzlich folgende:
+ *
+ * 207 char	Compaq ProLiant health feature indicate
+ * 220 char	Myricom Myrinet "GM" board
+ * 224 char	A2232 serial card
+ * 225 char	A2232 serial card (alternate devices)
+ * 227 char	IBM 3270 terminal Unix tty access
+ * 228 char	IBM 3270 terminal block-mode access
+ * 229 char	IBM iSeries virtual console
+ * 230 char	IBM iSeries virtual tape
+ *
+\*------------------------------------------------------------------------------------------*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -361,190 +444,6 @@ int avm_urlader_env_defrag(void);
 #endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 
 /*------------------------------------------------------------------------------------------*\
- * DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI
-\*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_ARCH_DAVINCI
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void davinci_pre_init(void);
-#define avm_pre_init davinci_pre_init
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_system     = 0x02,
-    avm_clock_id_usb        = 0x04,
-    avm_clock_id_dsp        = 0x08,
-    avm_clock_id_vbus       = 0x10,
-    avm_clock_id_peripheral = 0x20,
-    avm_clock_id_c55x       = 0x40,
-    avm_clock_id_ephy       = 0x80,
-    avm_clock_id_pci        = 0x100,
-    avm_clock_id_tdm        = 0x200
-};
-
-/*--- #include <asm/mach-davinci/davinci_clk.h> ---*/
-
-#define avm_clk_get_pll_factor      davinci_clk_get_pll_factor
-#define avm_get_clock               davinci_get_clock
-#define avm_set_clock               davinci_set_clock
-#define avm_get_clock_notify        davinci_get_clock_notify
-#define avm_set_system_clock_notify davinci_set_system_clock_notify
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#define FLASH_ENV_ENTRY_SIZE        64
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_variable(int idx);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_defrag(void);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#include <asm/io.h>
-#include <asm/arch/irqs.h>
-#include <asm/arch/hardware.h>
-#include <asm/arch/gpio.h>
-/*--- #include <asm/mach-davinci/davinci_gpio.h> ---*/
-
-#define avm_gpio_init        davinci_gpio_init
-#define avm_gpio_ctrl        davinci_gpio_ctrl
-#define avm_gpio_out_bit     davinci_gpio_out_bit
-#define avm_gpio_in_bit      davinci_gpio_in_bit
-#define avm_gpio_in_value    davinci_gpio_in_value
-#define avm_gpio_set_bitmask davinci_gpio_set_bitmask
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-davinci/davinci_power.h> ---*/
-
-#define avm_power_down_init               davinci_power_down_init
-#define avm_put_device_into_power_down    davinci_put_device_into_power_down
-#define avm_take_device_out_of_power_down davinci_take_device_out_of_power_down
-#define avm_register_power_down_gpio      davinci_register_power_down_gpio
-#define avm_release_power_down_gpio       davinci_release_power_down_gpio
-#define avm_power_down_status             davinci_power_down_status
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-davinci/hw_reset.h> ---*/
-/*--- #include <asm/mach/davinci_reset.h> ---*/
-
-#define avm_reset_init                      davinci_reset_init
-#define avm_take_device_out_of_reset        davinci_take_device_out_of_reset
-#define avm_put_device_into_reset           davinci_put_device_into_reset
-#define avm_reset_device                    davinci_reset_device
-#define avm_reset_status                    davinci_reset_status
-#define avm_register_reset_gpio		        davinci_register_reset_gpio
-#define avm_release_reset_gpio		        davinci_release_reset_gpio
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach/davinci_vlynq.h> ---*/
-
-#define avm_vlynq_init                      davinci_vlynq_init
-#define avm_vlynq_init_link                 davinci_vlynq_init_link
-#define avm_vlynq_alloc_context             davinci_vlynq_alloc_context
-#define avm_vlynq_free_context              davinci_vlynq_free_context
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#define avm_int_init                        davinciint_init
-#define avm_int_set_type                    davinciint_set_type
-#define avm_int_ctrl_irq_pacing_setup       davinciint_ctrl_irq_pacing_setup
-#define avm_int_ctrl_irq_pacing_register    davinciint_ctrl_irq_pacing_register
-#define avm_int_ctrl_irq_pacing_unregister  davinciint_ctrl_irq_pacing_unregister
-#define avm_int_ctrl_irq_pacing_set         davinciint_ctrl_irq_pacing_set
-#define avm_nsec_timer                      davinci_nsec_timer
-
-#endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
-
-#ifdef CONFIG_ARCH_PUMA5
-/*--------------------------------------------------------------------------------*\
- * PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  
-\*--------------------------------------------------------------------------------*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_system     = 0x02, /*--- DDR and fast-peripherals ---*/
-    avm_clock_id_usb        = 0x04,
-    avm_clock_id_docsis     = 0x08,
-    avm_clock_id_gmii       = 0x10,
-    avm_clock_id_vlynq      = 0x20, /*--- vlynq and slow peripherals ---*/
-    avm_clock_id_vbus       = 0x40, /*--- vlynq and slow peripherals ---*/
-    avm_clock_id_sflash     = 0x80,
-    avm_clock_id_tdm        = 0x100
-};
-
-extern unsigned int puma_get_clock(enum _avm_clock_id clock_id);
-extern unsigned int puma_set_clock(enum _avm_clock_id clock_id, unsigned int clk);
-
-#define avm_get_clock               puma_get_clock
-#define avm_set_clock               puma_set_clock
-
-#define avm_gpio_init        puma_gpio_init
-#define avm_gpio_ctrl        puma_gpio_ctrl
-#define avm_gpio_out_bit     puma_gpio_out_bit
-#define avm_gpio_in_bit      puma_gpio_in_bit
-
-#endif/*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
-
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-/*------------------------------------------------------------------------------------------*\
- * ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  
-\*------------------------------------------------------------------------------------------*/
-enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_system     = 0x02, /*--- DDR and On-Chip Bus ---*/
-    avm_clock_id_usb        = 0x04,
-    avm_clock_id_pci        = 0x08,
-    avm_clock_id_ephy       = 0x10, /*--- Ethernet CLKO ---*/
-    avm_clock_id_eswitch    = 0x20, /*--- Ethernet Switch ---*/
-    avm_clock_id_wlan       = 0x40, /*--- for ext. wlan device ---*/
-    avm_clock_id_mdc        = 0x80, /*--- clock generated by embedded switch ---*/
-};
-
-extern unsigned int arx188_get_clock(enum _avm_clock_id clock_id);
-extern unsigned int arx188_set_clock(enum _avm_clock_id clock_id, unsigned int clk);
-
-#define avm_get_clock               arx188_get_clock
-#define avm_set_clock               arx188_set_clock
-
-#include <asm/hw_gpio.h>
-/*--- #define avm_gpio_init        arx188_gpio_init ---*/
-/*--- #define avm_gpio_ctrl        arx188_gpio_ctrl ---*/
-/*--- #define avm_gpio_out_bit     arx188_gpio_out_bit ---*/
-/*--- #define avm_gpio_in_bit      arx188_gpio_in_bit ---*/
-
-#endif/*--- #ifdef CONFIG_AMAZON_S ---*/
-
-#ifdef CONFIG_ARM
-
-char *avm_urlader_env_get_variable(int idx);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_defrag(void);
-
-#endif /*--- #ifdef CONFIG_ARM ---*/
-
-/*------------------------------------------------------------------------------------------*\
  * IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS 
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_MIPS_FUSIV
@@ -567,7 +466,7 @@ enum _avm_clock_id {
     avm_clock_id_ap         = 0x400, /*--- default: 400.000 MHz ??? ---*/
 };
 
-#include <ikan_clk.h>
+#include <asm/mach-ikan_mips/ikan_clk.h>
 
 #define avm_get_clock               ikan_get_clock
 
@@ -587,20 +486,20 @@ int avm_urlader_env_defrag(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#include <asm/mach-fusiv/hw_gpio.h>
-#include <ikan_gpio.h>
+#include <asm/mach-ikan_mips/hw_gpio.h>
+#include <asm/mach-ikan_mips/ikan_gpio.h>
 
-#define avm_gpio_init        ikan_gpio_init
-#define avm_gpio_ctrl        ikan_gpio_ctrl
-#define avm_gpio_request_irq ikan_gpio_request_irq
-#define avm_gpio_enable_irq  ikan_gpio_enable_irq
-#define avm_gpio_disable_irq ikan_gpio_disable_irq
+#define avm_gpio_init                   ikan_gpio_init
+#define avm_gpio_ctrl                   ikan_gpio_ctrl
+#define avm_gpio_request_irq            ikan_gpio_request_irq
+#define avm_gpio_enable_irq             ikan_gpio_enable_irq
+#define avm_gpio_disable_irq            ikan_gpio_disable_irq
 #define avm_read_irq_gpio               ikan_read_irq_gpio
 #define avm_gpio_set_delayed_irq_mode   ikan_gpio_set_delayed_irq_mode
-#define avm_gpio_out_bit     ikan_gpio_out_bit
-#define avm_gpio_in_bit      ikan_gpio_in_bit
-#define avm_gpio_in_value    ikan_gpio_in_value
-#define avm_gpio_set_bitmask ikan_gpio_set_bitmask
+#define avm_gpio_out_bit                ikan_gpio_out_bit
+#define avm_gpio_in_bit                 ikan_gpio_in_bit
+#define avm_gpio_in_value               ikan_gpio_in_value
+#define avm_gpio_set_bitmask            ikan_gpio_set_bitmask
 
 /*------------------------------------------------------------------------------------------*\
  * 240-254 char	LOCAL/EXPERIMENTAL USE
@@ -683,5 +582,6 @@ int avm_urlader_env_defrag(void);
 
 
 #endif /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
+
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

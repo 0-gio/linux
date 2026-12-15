@@ -85,25 +85,6 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
 \*-------------------------------------------------------------------------------------*/
 void PowerManagmentRelease(void *Handle);
 
-/*--------------------------------------------------------------------------------*\
- * Load-Control-Callback-Schnittstelle
- * load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung) 
- * context:     Pointer der in avm_powermanager_load_control_register angegeben wurde
-\*--------------------------------------------------------------------------------*/
-typedef void (*load_control_callback_t)(int load_reduce, void *context);
-/*--------------------------------------------------------------------------------*\
- * Callback registrieren
- * name: Name des Treibers
- * load_control_callback_t: Callback (s.o.)
- * context: Parameter fuer Callback
-\*--------------------------------------------------------------------------------*/
-void *avm_powermanager_load_control_register(char *name, load_control_callback_t, void *context) __attribute__ ((weak));
-/*--------------------------------------------------------------------------------*\
- * Load-Control-Callback abmelden
-\*--------------------------------------------------------------------------------*/
-void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
-
-
 #define POWERMANAGEMENT_THROTTLE_ETH
 
 /*--------------------------------------------------------------------------------*\
@@ -152,7 +133,7 @@ enum _powermanagment_device {
     powerdevice_usb_host      = 11,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_usb_client    = 12,       /*--- power_rate 100 % der Maximal-Last ---*/   
     powerdevice_charge        = 13,       /*--- power_rate in Milli-Watt ---*/
-    powerdevice_loadrate      = 14,       /*--- power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU ---*/    
+    powerdevice_loadrate      = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_temperature   = 15,       /*--- power_rate in Grad Celcius ---*/    
     powerdevice_dectsync      = 16,       /*--- power_rate clks_per_jiffies---*/    
     powerdevice_usb_host2     = 17,       /*--- power_rate in Milli-Ampere ---*/ 

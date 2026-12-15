@@ -1,4 +1,6 @@
 /*
+ * $Id: map_funcs.c,v 1.10 2005/06/06 23:04:36 tpoynor Exp $
+ *
  * Out-of-line map I/O functions for simple maps when CONFIG_COMPLEX_MAPPINGS
  * is enabled.
  */
@@ -9,11 +11,9 @@
 #include <linux/mtd/map.h>
 #include <linux/mtd/xip.h>
 
-#ifdef CONFIG_MTD_PAGEDMAP
 #include <asm/arch/io.h>
-/*--- #include <asm/arch/hardware.h> ---*/
+#include <asm/arch/hardware.h>
 #include <asm/arch/gpio.h>
-#endif /*--- #ifdef CONFIG_MTD_PAGEDMAP ---*/
 
 static map_word __xipram simple_map_read(struct map_info *map, unsigned long ofs)
 {

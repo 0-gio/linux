@@ -16,23 +16,13 @@
 
 /* Integrated highspeed/otg PHY */
 #define	USBPHY_CTL_PADDR	(DAVINCI_SYSTEM_MODULE_BASE + 0x34)
-#define USBPHY_NDATAPOL		(1 << 18)
-#define USBPHY_SESSION_VBUS	(1 << 17)
-#define USBPHY_PERI_USBID	(1 << 16)
-#define USBPHY_DATAPOL          (1 << 11)
 #define	USBPHY_PHYCLKGD		(1 << 8)
 #define	USBPHY_SESNDEN		(1 << 7)	/* v(sess_end) comparator */
 #define	USBPHY_VBDTCTEN		(1 << 6)	/* v(bus) comparator */
 #define	USBPHY_PHYPLLON		(1 << 4)	/* override pll suspend */
 #define	USBPHY_CLKO1SEL		(1 << 3)
 #define	USBPHY_OSCPDWN		(1 << 2)
-#define USBPHY_OTGPWDN		(1 << 1)
 #define	USBPHY_PHYPDWN		(1 << 0)
-
-/* On DM355 VBUS is controlled through DEEPSLEEP reg,
- * so adding this here for now
- */
-#define DM355_DEEPSLEEP_PADDR		(DAVINCI_SYSTEM_MODULE_BASE + 0x48)
 
 /* For now include usb OTG module registers here */
 #define DAVINCI_USB_VERSION_REG		0x00
@@ -49,8 +39,6 @@
 #define DAVINCI_USB_INT_SRC_MASKED_REG	0x38
 #define DAVINCI_USB_EOI_REG		0x3c
 #define DAVINCI_USB_EOI_INTVEC		0x40
-
-/* BEGIN CPPI-generic (?) */
 
 /* CPPI related registers */
 #define DAVINCI_TXCPPI_CTRL_REG		0x80
@@ -76,10 +64,10 @@
 /* CPPI state RAM entries */
 #define DAVINCI_CPPI_STATERAM_BASE_OFFSET   0x100
 
-#define DAVINCI_TXCPPI_STATERAM_OFFSET(chnum) \
-	(DAVINCI_CPPI_STATERAM_BASE_OFFSET +       ((chnum) * 0x40))
-#define DAVINCI_RXCPPI_STATERAM_OFFSET(chnum) \
-	(DAVINCI_CPPI_STATERAM_BASE_OFFSET + 0x20 + ((chnum) * 0x40))
+#define DAVINCI_TXCPPI_STATERAM_OFFSET(channelNum) \
+	(DAVINCI_CPPI_STATERAM_BASE_OFFSET +       ((channelNum)* 0x40))
+#define DAVINCI_RXCPPI_STATERAM_OFFSET(channelNum) \
+	(DAVINCI_CPPI_STATERAM_BASE_OFFSET + 0x20 +((channelNum)* 0x40))
 
 /* CPPI masks */
 #define DAVINCI_DMA_CTRL_ENABLE		1
@@ -88,7 +76,30 @@
 #define DAVINCI_DMA_ALL_CHANNELS_ENABLE	0xF
 #define DAVINCI_DMA_ALL_CHANNELS_DISABLE 0xF
 
-/* END CPPI-generic (?) */
+/* REVISIT relying on "volatile" here is wrong ... */
+
+/* define structures of Rx/Tx stateRam entries */
+struct cppi_tx_stateram {
+	volatile u32 headPtr;
+	volatile u32 sopDescPtr;
+	volatile u32 currDescPtr;
+	volatile u32 currBuffPtr;
+	volatile u32 flags;
+	volatile u32 remLength;
+	volatile u32 dummy;
+	volatile u32 completionPtr;
+};
+
+struct cppi_rx_stateram {
+	volatile u32 buffOffset;
+	volatile u32 headPtr;
+	volatile u32 sopDescPtr;
+	volatile u32 currDescPtr;
+	volatile u32 currBuffPtr;
+	volatile u32 pktLength;
+	volatile u32 byteCount;
+	volatile u32 completionPtr;
+};
 
 #define DAVINCI_USB_TX_ENDPTS_MASK	0x1f		/* ep0 + 4 tx */
 #define DAVINCI_USB_RX_ENDPTS_MASK	0x1e		/* 4 rx */
@@ -97,8 +108,6 @@
 #define DAVINCI_USB_TXINT_SHIFT		0
 #define DAVINCI_USB_RXINT_SHIFT		8
 
-#define DAVINCI_INTR_DRVVBUS		0x0100
-
 #define DAVINCI_USB_USBINT_MASK		0x01ff0000	/* 8 Mentor, DRVVBUS */
 #define DAVINCI_USB_TXINT_MASK \
 	(DAVINCI_USB_TX_ENDPTS_MASK << DAVINCI_USB_TXINT_SHIFT)
@@ -106,8 +115,5 @@
 	(DAVINCI_USB_RX_ENDPTS_MASK << DAVINCI_USB_RXINT_SHIFT)
 
 #define DAVINCI_BASE_OFFSET		0x400
-
-#define DVEVM_GPIO45_DIR		(0x01C67060)
-#define DVEVM_GPIO45_DIR_OUT		(0x00000040)
 
 #endif	/* __MUSB_HDRDF_H__ */

@@ -1,7 +1,6 @@
 config HOSTAP
 	tristate "IEEE 802.11 for Host AP (Prism2/2.5/3 and WEP/TKIP/CCMP)"
-	depends on WLAN_80211
-	select WIRELESS_EXT
+	depends on NET_RADIO
 	select IEEE80211
 	select IEEE80211_CRYPT_WEP
 	---help---

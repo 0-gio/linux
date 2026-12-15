@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -20,17 +20,18 @@
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <net/pkt_sched.h>
-#include <linux/version.h>
-#include <linux/sched.h>
-#include <linux/env.h>
+#include <asm/mips-boards/prom.h>
 #include <asm/mach_avm.h>
 #include <asm/io.h>
 #include <asm/atomic.h>
+
+
 #if !defined(CONFIG_NETCHIP_ADM69961)
 #define CONFIG_NETCHIP_ADM69961
 #endif
 #include <linux/avm_event.h>
 #include <linux/avm_cpmac.h>
+
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
@@ -48,16 +49,13 @@
 #include "adm6996.h"
 #include "cpphy_adm6996.h"
 #include "cpphy_ar8216.h"
-#include "cpphy_switch.h"
-
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     /* TODO: remove NULL checks; IRQ disabling not necessary? */
     if(tcb == NULL) {
-        DEB_ERR("[%s] tcb == NULL\n", __FUNCTION__);
+        DEB_ERR("[cpphy_if_free_tcb] tcb == NULL\n");
         return;
     }
     if(tcb->IsDynamicallyAllocated) {
@@ -67,7 +65,7 @@ void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     }
     local_irq_disable();
     if(cppi->TxLastFree == NULL) {
-        DEB_ERR("[%s] cppi->TxLastFree == NULL\n", __FUNCTION__);
+        DEB_ERR("[cpphy_if_free_tcb] cppi->TxLastFree == NULL\n");
         return;
     }
     tcb->Next = NULL;
@@ -91,11 +89,10 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
         ptr = kmalloc(tcbSize, GFP_ATOMIC);
         if(ptr == NULL) {
             local_irq_enable();
-            DEB_ERR("[%s] Unable to allocate a new tcb!\n", __FUNCTION__);
+            DEB_ERR("[cpphy_if_alloc_tcb] Unable to allocate a new tcb!\n");
             return NULL;
         }
         tcb = (cpphy_tcb_t *)(((unsigned int) ptr + 0x3f) & ~0x3f);
-        dma_cache_wback_inv((unsigned long) tcb, sizeof(cpphy_tcb_t));
         tcb = (cpphy_tcb_t *) CPPHY_VIRT_TO_VIRT_NO_CACHE(tcb);
         tcb->KMallocPtr = (void *) ptr;
         tcb->IsDynamicallyAllocated = 1;
@@ -115,57 +112,14 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_if_tx_stop_queue(cpphy_cppi_t *cppi) {
-    t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
-    unsigned char dev_num;
-
-    local_irq_disable();
-    for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
-        if(!netif_queue_stopped(switch_config->device[dev_num].net_device)) {
-            DEB_TRC("[%s] Stopping queue for device '%s'\n", __FUNCTION__,
-                    switch_config->device[dev_num].net_device->name);
-            netif_stop_queue(switch_config->device[dev_num].net_device);
-        }
-    }
-    DEB_TRC("[%s] Stopping tx queue\n", __FUNCTION__);
-    netif_stop_queue(cppi->cpmac_priv->owner);
-    local_irq_enable();
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void cpphy_if_tx_restart_queue(cpphy_cppi_t *cppi) {
-    local_irq_disable();
-    if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
-        if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
-            t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
-            unsigned char dev_num;
-
-            DEB_TRC("[%s] Starting tx queue\n", __FUNCTION__);
-            netif_start_queue(cppi->cpmac_priv->owner);
-            for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
-                if(   netif_carrier_ok(switch_config->device[dev_num].net_device)
-                        && netif_queue_stopped(switch_config->device[dev_num].net_device)) {
-                    DEB_TRC("[%s] Restarting queue for device '%s'\n", __FUNCTION__,
-                            switch_config->device[dev_num].net_device->name);
-                    netif_start_queue(switch_config->device[dev_num].net_device);
-                }
-            }
-        }
-    }
-    local_irq_enable();
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           struct sk_buff *skb,
                           unsigned int status) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
     unsigned int enough_free;
     unsigned int prio_queue;
+
+    cppi->TxLastCompleted = jiffies;
 
     if(skb == NULL) {
         DEB_ERR("[%s] skb is NULL!\n", __FUNCTION__);
@@ -175,12 +129,11 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     prio_queue = skb->uniq_id >> 24;
 
     if(status == CPMAC_ERR_NOERR) {
-        /*--- DEB_DEBUG("[%s] %u bytes sent\n", __FUNCTION__, skb->len); ---*/
-        cppi->TxLastCompleted = jiffies;
+        /*--- DEB_TRC("[cpphy_if_tx_complete] %u bytes sent\n", skb->len); ---*/
         cpmac_priv->net_dev_stats.tx_packets++;
         cpmac_priv->net_dev_stats.tx_bytes += skb->len;
     } else {
-        DEB_INFO("[%s] %u bytes dropped (%u)\n", __FUNCTION__, skb->len, status);
+        DEB_WARN("[cpphy_if_tx_complete] %u bytes dropped (%u)\n", skb->len, status);
         cpmac_priv->local_stats_tx_errors++;
     }
 
@@ -188,15 +141,18 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     atomic_inc(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     cppi->TxPrioQueues.q[prio_queue].BytesDequeued += skb->len;
 
-#   if defined(CONFIG_AVM_SIMPLE_PROFILING)
     skb_trace(skb, 20);
-#   endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
     dev_kfree_skb_any(skb);
 
     /* Wakeup of queue should be here, if there is more than one caller of this function */
 
     if(enough_free) {
-        cpphy_if_tx_restart_queue(cppi);
+        if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
+            if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
+                netif_start_queue(cppi->cpmac_priv->owner);
+                DEB_TEST("[%s] Starting tx queue\n", __FUNCTION__);
+            }
+        }
         cpphy_if_data_from_queues(cppi);
     }
 }
@@ -245,9 +201,8 @@ void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-inline void cpphy_if_tcb_enqueue(cpphy_cppi_t *cppi, unsigned char priority, cpphy_tcb_t *tcb) {
-    cpphy_tcb_queue_t *queue = &cppi->TxPrioQueues.q[priority];
-    unsigned long flags;
+inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
+    long flags;
 
     spin_lock_irqsave(&queue->lock, flags);
     tcb->Next = NULL;
@@ -259,23 +214,20 @@ inline void cpphy_if_tcb_enqueue(cpphy_cppi_t *cppi, unsigned char priority, cpp
         queue->First = tcb;
     }
     atomic_dec(&queue->Free);
-    atomic_dec(&cppi->TxPrioQueues.SummedFree);
 	spin_unlock_irqrestore(&queue->lock, flags);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_cppi_t *cppi, unsigned char priority) {
-    cpphy_tcb_queue_t *queue = &cppi->TxPrioQueues.q[priority];
+inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     cpphy_tcb_t *tcb;
-    unsigned long flags;
+    long flags;
 
     spin_lock_irqsave(&queue->lock, flags);
     tcb = (cpphy_tcb_t *) queue->First;
     if(queue->First != NULL) {
         queue->First = queue->First->Next;
-        atomic_inc(&cppi->TxPrioQueues.SummedFree);
         atomic_inc(&queue->Free);
     }
     if(queue->First == NULL) {
@@ -340,49 +292,12 @@ static void log_to_dmaqueue(int priority) {
 }
 #endif /*--- #if defined(CPMAC_DMA_TX_PRIOQUEUE_DEBUG) ---*/
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
-    cpphy_mdio_t *mdio = cppi->mdio;
-
-    if((tcb != NULL) && (CPMAC_VLAN_IS_802_1Q_FRAME(tcb->skb->data))) { /* VLAN should be used */
-        unsigned char is_tagged = mdio->switch_config.wanport_default_vid != CPMAC_VLAN_GET_VLAN_ID(tcb->skb->data);
-        unsigned char keep_tagging;
-        assert(mdio->switch_config.wanport < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
-        keep_tagging = mdio->switch_status.port[mdio->switch_config.wanport].keep_tag_outgoing;
-        if(keep_tagging != is_tagged) {
-            DEB_TRC("[%s] Need to switch tagging\n", __FUNCTION__);
-            /* Need to change the keep_tagging setting */
-            if(   (unsigned int) atomic_read(&cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].DMAFree) 
-               != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
-                /* Wait until there are no more WAN packets in *\
-                 * the DMA queue before the tagging can be     *
-                 \* switched.                                   */
-                DEB_TRC("[%s] Waiting, until the WAN DMA queue is empty\n", __FUNCTION__);
-                return 0;
-            }
-            if(mdio->wan_tagging_enable != is_tagged) {
-                mdio->wan_tagging_enable = is_tagged;
-                if(mdio->f->set_wan_keep_tagging) {
-                    cpphy_mgmt_work_add(mdio, CPMAC_WORK_TOGGLE_VLAN, mdio->f->set_wan_keep_tagging, 0);
-                }
-            } 
-            return 0;
-        }
-    }
-    return 1;
-}
-
-
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int priority, count;
+    unsigned int priority, count, all_queues_full;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
         DEB_ERR("[%s] conflict\n", __FUNCTION__); /* FIXME */
@@ -392,39 +307,56 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     /* Part 2: Find next skb from appropriate queue and send it */
     for( ;; ) {
         count = 0;
+        all_queues_full = 1;
 
         for(priority = 0; priority < CPPHY_PRIO_QUEUES; priority++) {
-            if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == (int) cppi->TxPrioQueues.q[priority].MaxSize) {
+            if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == cppi->TxPrioQueues.q[priority].MaxSize) {
+                all_queues_full = 0;
                 continue; /* TxPrioQueue is empty */
             }
             if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) <= 0) {
-                DEB_DEBUG("[%s] DMA queue %u full\n", __FUNCTION__, priority);
-                /* Always stopping the whole cpmac0 queue when one priority
-                 * queue is full is a problem, because that would prevent
-                 * traffic for the other priority queue.
-                 * As the main reason for the stop_queue is detecting the UR8
-                 * LAN tx hangup, this is only done when the current priority
-                 * queue is full and no packets have been completed by the UR8
-                 * hardware. */
+                /*--- DEB_TRC("DMA queue full\n"); ---*/
                 if(time_after(jiffies, cppi->TxLastCompleted + CPMAC_TX_TIMEOUT)) {
-                    DEB_TRC("[%s] Queue %u full, completion outstanding. Stopping tx queue.\n", __FUNCTION__, priority);
-                    cpphy_if_tx_stop_queue(cppi);
+                    DEB_TEST("[%s] Queue %u full, completion outstanding. Stopping tx queue.\n", __FUNCTION__, priority);
+                    netif_stop_queue(cppi->cpmac_priv->owner);
                 }
                 continue;
             }
+            all_queues_full = 0;
             count++;
             if(!cppi->TxPrioQueues.q[priority].Pause) {
                 tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[priority].First;
                 /* Find out, if the tagging has to be changed */
-                if(   cppi->mdio->f->check_external_tagging
-                   && (priority == CPPHY_PRIO_QUEUE_WAN)) { /* Is this WAN traffic? */
-                    if(!cppi->mdio->f->check_external_tagging(cppi, tcb)) {
+                if(   (cppi->mdio->cpmac_switch != AVM_CPMAC_SWITCH_NONE)   /* Is a switch used? */
+                   && (priority == CPPHY_PRIO_QUEUE_WAN)                    /* Is this WAN traffic? */
+                   && (cppi->mdio->cpmac_switch != AVM_CPMAC_SWITCH_TANTOS) /* No bother for Tantos */
+                   && (tcb != NULL)
+                   && (CPMAC_VLAN_IS_802_1Q_FRAME(tcb->skb->data))) {       /* VLAN should be used */
+                    unsigned int is_tagged = cppi->cpmac_priv->wanport_default_vid != CPMAC_VLAN_GET_VLAN_ID(tcb->skb->data);
+                    unsigned int keep_tagging;
+                    assert(cppi->cpmac_priv->wanport < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
+                    keep_tagging = cppi->mdio->switch_status.port[cppi->cpmac_priv->wanport].keep_tag_outgoing;
+                    if(keep_tagging != is_tagged) {
+                        DEB_TRC("[cpphy_if_data_from_queues] Need to switch tagging\n");
+                        /* Need to change the keep_tagging setting */
+                        if(atomic_read(&cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].DMAFree) != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
+                            /* Wait until there are no more WAN packets in *\
+                             * the DMA queue before the tagging can be     *
+                            \* switched.                                   */
+                            DEB_TRC("[cpphy_if_data_from_queues] Waiting, until the WAN DMA queue is empty\n");
+                            count--;
+                            continue;
+                        }
+                        if(cppi->mdio->wan_tagging_enable != is_tagged) {
+                            cppi->mdio->wan_tagging_enable = is_tagged;
+                            cpphy_mgmt_work_add(cppi->mdio, CPMAC_WORK_TOGGLE_VLAN, adm_set_wan_keep_tagging, 0);
+                        } 
                         count--;
                         continue;
                     }
                 }
 
-                tcb = cpphy_if_tcb_dequeue(cppi, priority);
+                tcb = cpphy_if_tcb_dequeue(&cppi->TxPrioQueues.q[priority]);
                 if(tcb != NULL) {
                     atomic_dec(&cppi->TxPrioQueues.q[priority].DMAFree);
 #                   ifdef CPMAC_DMA_TX_PRIOQUEUE_DEBUG
@@ -443,6 +375,10 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
                 assert(cppi->TxPrioQueues.q[priority].Pause <= cppi->TxPrioQueues.q[priority].PauseInit);
                 cppi->TxPrioQueues.q[priority].Pause--;
             }
+        }
+        if(all_queues_full) {
+            DEB_TEST("[%s] All queues full. Stopping tx queue.\n", __FUNCTION__);
+            netif_stop_queue(cppi->cpmac_priv->owner);
         }
         if((count == 0) && (atomic_sub_return(1, &cppi->dequeue_running) == 0)) {
             break;
@@ -470,12 +406,10 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
 
     /* We do not want a zero length packet */
     if(CPMAC_VLAN_IS_0_LEN_FRAME(skb->data)) {
-#       if defined(CONFIG_AVM_SIMPLE_PROFILING)
         skb_trace(skb, 21);
-#       endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
         dev_kfree_skb_any(skb);
         cppi->cpmac_priv->local_stats_tx_errors++;
-        DEB_TRC("[%s] packet dropped!\n", __FUNCTION__);
+        DEB_TRC("[cpphy_if_data_to_phy] packet dropped!\n");
         return CPMAC_ERR_NOERR;
     }
 
@@ -522,7 +456,7 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     tcb->skb      = skb;
 
     /* Enqueue tcb to the corresponding priority queue */
-    cpphy_if_tcb_enqueue(cppi, priority, tcb);
+    cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
     cppi->TxPrioQueues.q[priority].BytesEnqueued += skb->len;
     cpphy_if_data_from_queues(cppi);
 
@@ -541,8 +475,18 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
     cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
     switch(control) {
+        case CPMAC_CONTROL_REQ_UPDATE:
+        {
+            struct cpmac_event_struct *event_struct;
+
+            va_start(param, control);
+            event_struct = va_arg(param, void *);
+            cpphy_mdio_update(mdio, event_struct);
+            va_end(param);
+        }
+        break;
         case CPMAC_CONTROL_REQ_IS_SWITCH:
-            if(!mdio->switch_config.is_switch) {
+            if (!((cpphy_global_t *)phy_handle)->cpmac_switch) {
                 ret = CPMAC_ERR_NO_SWITCH;
             }
             break;
@@ -573,9 +517,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                 stats->tx_carrier_errors = 0;
                 stats->tx_errors         = 0;
                 stats->tx_fifo_errors    = 0;
-                if(mdio->f->update_hw_status) {
-                    mdio->f->update_hw_status(mdio, stats);
-                }
+                cpphy_mdio_update_hw_status(mdio, stats);
                 cpphy_cppi_update_hw_status(cppi, stats);
                 va_end(param);
             }
@@ -583,6 +525,7 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
         case CPMAC_CONTROL_REQ_TEARDOWN:
             {
                 unsigned int mode;
+                cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
                 va_start(param, control);
                 mode = va_arg(param, unsigned int);
@@ -596,25 +539,228 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
         case CPMAC_CONTROL_REQ_PORT_COUNT:
             /* to check: adjust port count in case of empty cpphy */
             /* design: abuse ret as port count */
-            /*--- ret = (cpmac_err_t)((cpphy_global_t *) phy_handle)->cpmac_switch ? 4 : 1; ---*/
-            /* TODO Should this depend on the device/PHY? */
-            ret = (cpmac_err_t) cpmac_global.ports;
+            ret = (cpmac_err_t)((cpphy_global_t *) phy_handle)->cpmac_switch ? 4 : 1;
+            break;
+        case CPMAC_CONTROL_REQ_SET_CONFIG:
+            {
+                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
+                struct avm_cpmac_config_struct *info;
+
+                va_start(param, control);
+                info = va_arg(param, void *);
+                if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
+                    ret = adm_configure_cpmac(mdio, info);
+                } else {
+                    ret = CPMAC_ERR_NO_SWITCH;
+                }
+                va_end(param);
+            }
+            break;
+        case CPMAC_CONTROL_REQ_GET_CONFIG:
+            {
+                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
+                struct avm_cpmac_config_struct *info;
+
+                va_start(param, control);
+                info = va_arg(param, void *);
+                if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
+                    ret = adm_get_config_cpmac(mdio, info);
+                } else {
+                    ret = CPMAC_ERR_NO_SWITCH;
+                }
+                va_end(param);
+            }
             break;
         case CPMAC_CONTROL_REQ_GENERIC_CONFIG:
             {
-                void *ioctl_struct;
-                struct avm_cpmac_ioctl_struct avm_ioctl;
+                cpphy_mdio_t *mdio = &((cpphy_global_t *) phy_handle)->mdio;
+                struct avm_cpmac_ioctl_struct *ioctl_struct;
 
                 va_start(param, control);
                 ioctl_struct = va_arg(param, void *);
-                copy_from_user((void *) &avm_ioctl, ioctl_struct, sizeof(struct avm_cpmac_ioctl_struct));
-                ret = cpphy_switch_ioctl(mdio, &avm_ioctl);
-                copy_to_user(ioctl_struct, (void *) &avm_ioctl, sizeof(struct avm_cpmac_ioctl_struct));
+                ret = CPMAC_ERR_NOERR;
+                DEB_TRC("[cpphy_if_control_req] Generic ioctl %u\n", ioctl_struct->type);
+                switch(ioctl_struct->type) {
+                    case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER:
+                        cpphy_mdio_user_access_write(mdio, 
+                                                     ioctl_struct->u.phy_register.reg, 
+                                                     ioctl_struct->u.phy_register.phy, 
+                                                     ioctl_struct->u.phy_register.value);
+                        break;
+                    case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER:
+                        ioctl_struct->u.phy_register.value = cpphy_mdio_user_access_read(mdio, 
+                                                                                         ioctl_struct->u.phy_register.reg,
+                                                                                         ioctl_struct->u.phy_register.phy);
+                        break;
+                    case AVM_CPMAC_IOCTL_CONFIG_GET_INFO:
+                        /*--- ioctl_struct->u.info.internal_ports = xxx ? 1 : 2; ---*/
+                        /*--- ioctl_struct->u.info.external_ports = (cpmac_err_t)((cpphy_global_t *) phy_handle)->cpmac_switch ? 4 : ioctl_struct->u.info.internal_ports; ---*/
+                        /*--- ret = CPMAC_ERR_NOERR; ---*/
+                        /* FIXME Must be corrected */
+                        ret = CPMAC_ERR_INTERNAL;
+                        break;
+                    case AVM_CPMAC_IOCTL_SUPPORT_DATA:
+                        cpphy_mgmt_support_data(mdio);
+                        break;
+#                   if defined(CPMAC_EXTERNAL_COMMAND_DEBUG)
+                    case AVM_CPMAC_IOCTL_CONFIG_TESTCMD:
+                        cpphy_mgmt_debug(mdio);
+                        break;
+#                   endif /*--- #if defined(CPMAC_EXTERNAL_COMMAND_DEBUG) ---*/
+                    default:
+#                       if defined(CONFIG_AVM_CPMAC_SWITCH)
+                        if(!((cpphy_global_t *) phy_handle)->cpmac_switch) {
+                            ret = CPMAC_ERR_ILL_CONTROL;
+                            break;
+                        }
+                        switch(ioctl_struct->type) {
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN:
+                                ioctl_struct->u.result =   cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].BytesEnqueued 
+                                                         - cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].BytesDequeued;
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE:
+                                switch(mdio->cpmac_switch) {
+                                    case AVM_CPMAC_SWITCH_ADM6996:
+                                    case AVM_CPMAC_SWITCH_ADM6996L:
+                                    case AVM_CPMAC_SWITCH_TANTOS:
+                                        ret = adm_configure_cpmac(mdio, &ioctl_struct->u.switch_mode);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_AR8216:
+                                        ret = ar_configure_cpmac(mdio, &ioctl_struct->u.switch_mode);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_NONE:
+                                    default:
+                                        ret = CPMAC_ERR_ILL_CONTROL;
+                                        break;
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN:
+                                switch(mdio->cpmac_switch) {
+                                    case AVM_CPMAC_SWITCH_TANTOS:
+                                        ret = adm_add_port_to_wan(mdio, 
+                                                                  ioctl_struct->u.config_port_vlan.port,
+                                                                  ioctl_struct->u.config_port_vlan.vid);
+                                        break;
+                                    default:
+                                        ret = CPMAC_ERR_ILL_CONTROL;
+                                        break;
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA:
+                                ret = adm_set_mode_pppoa(mdio, ioctl_struct->u.value);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE:
+                                /* This is generic enough to work with the Atheros as well */
+                                ret = adm_get_config_cpmac(mdio, &ioctl_struct->u.switch_mode);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL:
+                                switch(mdio->cpmac_switch) {
+                                    case AVM_CPMAC_SWITCH_ADM6996:
+                                    case AVM_CPMAC_SWITCH_ADM6996L:
+                                    case AVM_CPMAC_SWITCH_TANTOS:
+                                        ret = adm_configure_special(mdio, &ioctl_struct->u.switch_config);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_AR8216:
+                                    case AVM_CPMAC_SWITCH_NONE:
+                                    default:
+                                        ret = CPMAC_ERR_ILL_CONTROL;
+                                        break;
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT:
+                                /* This is generic enough to work with the Atheros as well */
+                                ret = adm_get_configured(mdio, &ioctl_struct->u.switch_config);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER:
+                                switch(mdio->cpmac_switch) {
+                                    case AVM_CPMAC_SWITCH_ADM6996:
+                                    case AVM_CPMAC_SWITCH_ADM6996L:
+                                    case AVM_CPMAC_SWITCH_TANTOS:
+                                        ADM_PUT_EEPROM_REG(mdio, ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_AR8216:
+                                        ar8216_mdio_write32(mdio, ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_NONE:
+                                    case AVM_CPMAC_SWITCH_ANY:
+                                    default:
+                                        break;
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER:
+                                switch(mdio->cpmac_switch) {
+                                    case AVM_CPMAC_SWITCH_ADM6996:
+                                    case AVM_CPMAC_SWITCH_ADM6996L:
+                                    case AVM_CPMAC_SWITCH_TANTOS:
+                                        ioctl_struct->u.switch_register.value = ADM_GET_EEPROM_REG(mdio, ioctl_struct->u.switch_register.reg);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_AR8216:
+                                        ioctl_struct->u.switch_register.value = ar8216_mdio_read32(mdio, ioctl_struct->u.switch_register.reg);
+                                        break;
+                                    case AVM_CPMAC_SWITCH_NONE:
+                                    case AVM_CPMAC_SWITCH_ANY:
+                                    default:
+                                        break;
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
+                                mdio->switch_dump_value = ioctl_struct->u.value;
+                                cpphy_mgmt_work_add(mdio, CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
+                                ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER:
+                                ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 0);
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG:
+                                ioctl_struct->u.result = mdio->cpmac_priv->wanport_keeptags;
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP:
+                                {
+                                    unsigned int port;
+                                    for(port = 0; port < 4; port++) {
+                                        switch(mdio->cpmac_switch) {
+                                            case AVM_CPMAC_SWITCH_ADM6996:
+                                            case AVM_CPMAC_SWITCH_ADM6996L:
+                                            case AVM_CPMAC_SWITCH_TANTOS:
+                                                ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port];
+                                                break;
+                                            case AVM_CPMAC_SWITCH_AR8216:
+                                                /* The external ports start at 1, not 0 */
+                                                ioctl_struct->u.port_out_vid_map[port] = mdio->cpmac_priv->map_port_out[port + 1];
+                                                break;
+                                            case AVM_CPMAC_SWITCH_NONE:
+                                            case AVM_CPMAC_SWITCH_ANY:
+                                            default:
+                                                break;
+                                        }
+                                    }
+                                }
+                                break;
+                            case AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP:
+                                {
+                                    DEB_INFOTRC("[%s] AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP %s\n", __FUNCTION__, ioctl_struct->u.value ? "on" : "off");
+                                    cpmac_wan_receive_clone_to_netif_rx(ioctl_struct->u.value);
+                                }
+                                break;
+                            default:
+                                ret = CPMAC_ERR_ILL_CONTROL;
+                                break;
+                        }
+#                       else /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
+                        ret = CPMAC_ERR_ILL_CONTROL;
+                        break;
+#                       endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
+                    }
+                if(ret == CPMAC_ERR_ILL_CONTROL) {
+                    DEB_INFO("[cpphy_if_control_req] Unknown type for CPMAC_CONTROL_REQ_GENERIC_CONFIG: %u\n", ioctl_struct->type);
+                }
                 va_end(param);
             }
             break;
         default:
-            DEB_INFO("[%s] unhandled control %u\n", __FUNCTION__, control);
+            DEB_INFO("[cpphy_if_control_req] unhandled control %u\n", control);
             ret = CPMAC_ERR_ILL_CONTROL;
             break;
     }
@@ -656,7 +802,8 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_RX_INT_OR) { /* only chan 0 in use */
         if((IntVec >> 8) & 0x7) {
-            DEB_ERR("[%s] unexpected rx chan %u\n", __FUNCTION__, (IntVec >> 8) & 0x7);
+            DEB_ERR("[cpphy_if_isr_tasklet] unexpected rx chan %u\n",
+                    (IntVec >> 8) & 0x7);
         } else {
             cpphy_cppi_rx_int(cppi);
         }
@@ -664,8 +811,7 @@ void cpphy_if_isr_tasklet(unsigned long context) {
 
     if(IntVec & MAC_IN_VECTOR_HOST_INT) {
         /* severe problem */
-        DEB_ERR("[%s] status %08X for base:%X\n",
-                __FUNCTION__,
+        DEB_ERR("[cpphy_if_isr_tasklet] status %08X for base:%X\n",
                 CPMAC_MACSTATUS(cpmac_priv->owner->base_addr),
                 (unsigned int) cpmac_priv->owner->base_addr);
         /* to do: reset hardware */
@@ -723,7 +869,7 @@ cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_pri
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cpmac_priv->UR8_QUEUE = (struct ur8_queue_manager *) UR8_NWSS_QUEUE;
     cpmac_priv->UR8_NWSS  = (struct ur8_nwss_register *)&(*(volatile unsigned int *)(UR8_NWSS_BASE));
-    if(((cpphy_global_t *) phy_handle)->mdio.high_phy) {
+    if(((cpphy_global_t *) phy_handle)->high_phy) {
         cpmac_priv->CPGMAC_F = (struct cpgmac_f_regs *) UR8_CPMAC1_BASE;
         mac_name = "macb";
     } else {
@@ -750,12 +896,12 @@ cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_pri
         DEB_ERR("    setenv %s xx.xx.xx.xx.xx.xx\n",mac_name);
         DEB_ERR("to set mac address\n");
     }
-    DEB_INFO("[%s] dev %s has mac addr: %s\n", __FUNCTION__, p_dev->name, mac_string);
+    DEB_INFO("[cpphy_if_init] dev %s has mac addr: %s\n", p_dev->name, mac_string);
     cpphy_misc_str2eaddr(p_dev->dev_addr, mac_string);
 
     /* Use the external PHY only for the switch variants of the FBox */
 #   if defined(CONFIG_MIPS_OHIO)
-    if(((cpphy_global_t *) phy_handle)->mdio.switch_config.is_switch) {
+    if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
         /* Reset PHY, leave it in reset state, because we use the external PHY */
         if(cpmac_priv->phy_reset_bit != -1) {
             avm_put_device_into_reset (cpmac_priv->phy_reset_bit);
@@ -788,10 +934,14 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
     struct net_device *p_dev = (struct net_device *) (cpmac_priv->owner);
     cpphy_cppi_t *cppi = &((cpphy_global_t *) phy_handle)->cppi;
 
-    DEB_TRC("[%s]\n", __FUNCTION__);
+    DEB_TRC("[cpphy_if_deinit]\n");
 
-    cpphy_main_close(cppi);
-    DEB_INFO("[%s] device %s closed\n", __FUNCTION__, p_dev->name);
+    if(cpphy_main_close(cppi) != CPMAC_ERR_NOERR) {
+        DEB_ERR("[cpphy_if_deinit] failed to teardown channel\n");
+    } else {
+        /* hope that the HAL closes down the tick timer.*/
+        DEB_INFO("[cpphy_if_deinit] device %s closed\n", p_dev->name);
+    }
 
     /* Buffer/descriptor resources may still need to be freed if a Close
        Mode 1 was performed prior to Shutdown - clean up here */
@@ -804,6 +954,4 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
 
     release_mem_region(p_dev->base_addr, cpmac_priv->dev_size);
 }
-
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 

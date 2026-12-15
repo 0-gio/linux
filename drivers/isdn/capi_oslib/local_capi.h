@@ -1,6 +1,7 @@
 #ifndef _local_capi_h_
 #define _local_capi_h_
 
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/wait.h>

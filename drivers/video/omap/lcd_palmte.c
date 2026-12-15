@@ -1,8 +1,10 @@
 /*
+ * File: drivers/video/omap/lcd_palmte.c
+ *
  * LCD panel support for the Palm Tungsten E
  *
- * Original version : Romain Goyet <r.goyet@gmail.com>
- * Current version : Laurent Gonzalez <palmte.linux@free.fr>
+ * Original version : Romain Goyet
+ * Current version : Laurent Gonzalez
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License as published by the
@@ -21,10 +23,11 @@
 
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/io.h>
 
-#include <mach/fpga.h>
-#include <mach/omapfb.h>
+#include <asm/io.h>
+
+#include <asm/arch/fpga.h>
+#include <asm/arch/omapfb.h>
 
 static int palmte_panel_init(struct lcd_panel *panel,
 				struct omapfb_device *fbdev)

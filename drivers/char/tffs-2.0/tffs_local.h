@@ -19,7 +19,10 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
-#include <linux/zlib.h>
+#define TFFS_BLOCK_MTD
+#ifdef TFFS_BLOCK_MTD
+#include <linux/fs.h>
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -32,16 +35,6 @@ extern unsigned char *tffs_fs_key;
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
 
-extern unsigned int tffs_panic_mode;
-#if defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_VR9))
-#define SPI_PANIC_LOG
-#endif
-
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
-#define DIRECT_NOR_PANIC_LOG
-#endif
-
-
 #if defined(TFFS_DEBUG)
 #define DBG(a)       printk a
 #else /*--- #if defined(TFFS_DEBUG) ---*/
@@ -50,9 +43,7 @@ extern unsigned int tffs_panic_mode;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#define MODULE_NAME             "tffs"
-#define MAX_ENV_ENTRY           256
-#define FLASH_ENV_ENTRY_SIZE    256
+#define MODULE_NAME     "tffs"
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -63,9 +54,6 @@ struct _tffs {
     dev_t                      device;
     struct cdev               *cdev;
     struct cdev               *cdev_ticfg;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
     /*--- devfs_handle_t devfs_handle; ---*/ /* FIXME To be deleted */
     /*--- devfs_handle_t devfs_ticfg_handle; ---*/
 	/*--- devfs_handle_t devfs_dir_handle; ---*/
@@ -89,12 +77,6 @@ extern int tffs_thread_event;
 extern enum _tffs_thread_state tffs_thread_state;
 extern unsigned int tffs_request_count;
 extern int tffs_mtd[2];
-extern unsigned int tffs_spi_mode;
-extern unsigned int tffs_direct_nor_mode;
-
-#define PANIC_LOG_BUF_SIZE 268000
-extern char *panic_log_buf;
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -117,22 +99,11 @@ struct _tffs_open {
 #endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
 };
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_defrag(void);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_variable(int idx);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv);
 ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
 ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
 int tffs_open(struct inode *inode, struct file *filp);
-int tffs_flush(struct file *filp, fl_owner_t id);
 int tffs_release(struct inode *inode, struct file *filp);
 int tffs_lock(void);
 void tffs_unlock(void);
@@ -149,5 +120,16 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
 #ifdef CONFIG_SYSCTL
 int avm_urlader_env_init(void);
 #endif /* CONFIG_SYSCTL */
+
+#ifdef TFFS_BLOCK_MTD
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _tffs_bdev {
+    uint8_t use_bdev;
+    size_t size;
+    char path[32];
+    struct file *filep;
+};
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 #endif /*--- #ifndef _tffs_local_h_ ---*/

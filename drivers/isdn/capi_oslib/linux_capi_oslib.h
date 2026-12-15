@@ -81,14 +81,4 @@ void _EnterCritical (char *, int);
 void LeaveCritical (void);
 void _LeaveCritical (char *, int);
 
-/*--------------------------------------------------------------------------------*\
- * only for test
-\*--------------------------------------------------------------------------------*/
-/*--- #define CAPIOSLIB_CHECK_LATENCY ---*/
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-extern void capi_parse_timestamp(unsigned int handle, char *name, unsigned char *data, unsigned int datalen);
-extern void capi_generate_timestamp(unsigned int handle, unsigned char *data, unsigned int datalen);
-void capi_capicodec_timestamp(unsigned char *datain, unsigned char *dataout, unsigned int datalenin, unsigned int datalenout);
-void capi_check_latency(unsigned int handle, char *name, unsigned int start);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 #endif /*--- #ifndef _linux_capi_oslib_h_ ---*/

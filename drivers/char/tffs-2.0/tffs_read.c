@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <asm/semaphore.h>
 #include <asm/errno.h>
-#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -97,12 +96,8 @@ ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, 
             }
             break;
         default:
-            if(open_data->stream.msg) {
-                printk("[tffs_read] id 0x%x msg = %s\n", open_data->id, open_data->stream.msg);
-#ifdef CONFIG_VR9
-                dump_stack();
-#endif
-            }
+            if(open_data->stream.msg)
+                printk("[tffs_read] msg = %s\n", open_data->stream.msg);
             break;
     }
     if(local_read_buffer)

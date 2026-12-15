@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 1995  Linus Torvalds
  *  Modifications for ARM processor (c) 1995-2001 Russell King
- *  Thumb alignment fault fixups (c) 2004 MontaVista Software, Inc.
+ *  Thumb aligment fault fixups (c) 2004 MontaVista Software, Inc.
  *  - Adapted from gdb/sim/arm/thumbemu.c -- Thumb instruction emulation.
  *    Copyright (C) 1996, Cygnus Software Technologies Ltd.
  *
@@ -15,10 +15,11 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/string.h>
+#include <linux/ptrace.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
-#include <linux/uaccess.h>
 
+#include <asm/uaccess.h>
 #include <asm/unaligned.h>
 
 #include "fault.h"
@@ -69,11 +70,6 @@ static unsigned long ai_word;
 static unsigned long ai_dword;
 static unsigned long ai_multi;
 static int ai_usermode;
-static int ai_kernelmode = 0;
-
-#define UM_WARN		(1 << 0)
-#define UM_FIXUP	(1 << 1)
-#define UM_SIGNAL	(1 << 2)
 
 #ifdef CONFIG_PROC_FS
 static const char *usermode_action[] = {
@@ -100,8 +96,8 @@ proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
 	if (cpu_architecture() >= CPU_ARCH_ARMv5TE)
 		p += sprintf(p, "DWord:\t\t%lu\n", ai_dword);
 	p += sprintf(p, "Multi:\t\t%lu\n", ai_multi);
-	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode, usermode_action[ai_usermode]);
-	p += sprintf(p, "Kernel faults:\t%i (%s)\n", ai_kernelmode, usermode_action[ai_kernelmode ? 3 : 2]);
+	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode,
+			usermode_action[ai_usermode]);
 
 	len = (p - page) - off;
 	if (len < 0)
@@ -121,11 +117,8 @@ static int proc_alignment_write(struct file *file, const char __user *buffer,
 	if (count > 0) {
 		if (get_user(mode, buffer))
 			return -EFAULT;
-		if (mode >= '0' && mode <= '5') {
+		if (mode >= '0' && mode <= '5')
 			ai_usermode = mode - '0';
-        } else if (mode >= '6' && mode <= '7') {
-            ai_kernelmode = mode - '6';
-        }
 	}
 	return count;
 }
@@ -623,29 +616,6 @@ thumb2arm(u16 tinstr)
 	}
 }
 
-static int 
-print_mem_config(struct mm_struct *mmm, unsigned long addr) {
-    struct vm_area_struct *vm;
-    unsigned int i = 0;
-    if(mmm == NULL) 
-        return 0;
-    vm = mmm->mmap;
-    while(vm) {
-        if((addr >= vm->vm_start) && (addr < vm->vm_end)) {
-            printk("Adresse-Segment(%d): 0x%lx: 0x%lx :0x%lx (offset 0x%lx)", 
-                    i, vm->vm_start, addr, vm->vm_end, addr - vm->vm_start);
-            if(vm->vm_file) {
-                printk(" Path='%s'", vm->vm_file->f_path.dentry->d_name.name);
-            }
-            printk("\n");
-            return 0;
-        }
-        vm = vm->vm_next;
-        i++;
-    }
-    return 1;
-}
-
 static int
 do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 {
@@ -661,7 +631,7 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 
 	fs = get_fs();
 	set_fs(KERNEL_DS);
-	if (thumb_mode(regs)) {
+	if thumb_mode(regs) {
 		fault = __get_user(tinstr, (u16 *)(instrptr & ~1));
 		if (!(fault))
 			instr = thumb2arm(tinstr);
@@ -680,17 +650,7 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	ai_sys += 1;
 
  fixup:
-    if(ai_kernelmode && !user_mode(regs)) {
-        printk(KERN_ERR "[unaligned %d] pc=0x%8p(%pF) addr=0x%08x task=%s pid=%d lr=0x%08x(%pF)\nCode: %08x <%08x> %08x\n", 
-                      ai_sys, regs->ARM_pc, regs->ARM_pc, addr, current->comm, current->pid,
-                      regs->ARM_lr, regs->ARM_lr,
-                      *(unsigned int *)(instrptr-4), *(unsigned int *)(instrptr), *(unsigned int *)(instrptr+4)
-            );
 
-        if(print_mem_config(current->active_mm, (unsigned long)regs->ARM_pc)) {
-            print_mem_config(current->mm, (unsigned long)regs->ARM_pc); 
-        }
-    }
 	regs->ARM_pc += thumb_mode(regs) ? 2 : 4;
 
 	switch (CODING_BITS(instr)) {
@@ -795,22 +755,18 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
  user:
 	ai_user += 1;
 
-	if (ai_usermode & UM_WARN) {
+	if (ai_usermode & 1)
 		printk("Alignment trap: %s (%d) PC=0x%08lx Instr=0x%0*lx "
 		       "Address=0x%08lx FSR 0x%03x\n", current->comm,
-			task_pid_nr(current), instrptr,
+			current->pid, instrptr,
 		        thumb_mode(regs) ? 4 : 8,
 		        thumb_mode(regs) ? tinstr : instr,
 		        addr, fsr);
-        if(print_mem_config(current->active_mm, (unsigned long)regs->ARM_pc)) {
-            print_mem_config(current->mm, (unsigned long)regs->ARM_pc); 
-        }
-    }
 
-	if (ai_usermode & UM_FIXUP)
+	if (ai_usermode & 2)
 		goto fixup;
 
-	if (ai_usermode & UM_SIGNAL)
+	if (ai_usermode & 4)
 		force_sig(SIGBUS, current);
 	else
 		set_cr(cr_no_alignment);
@@ -840,22 +796,6 @@ static int __init alignment_init(void)
 	res->read_proc = proc_alignment_read;
 	res->write_proc = proc_alignment_write;
 #endif
-
-	/*
-	 * ARMv6 and later CPUs can perform unaligned accesses for
-	 * most single load and store instructions up to word size.
-	 * LDM, STM, LDRD and STRD still need to be handled.
-	 *
-	 * Ignoring the alignment fault is not an option on these
-	 * CPUs since we spin re-faulting the instruction without
-	 * making any progress.
-	 */
-	if (cpu_architecture() >= CPU_ARCH_ARMv6 && (cr_alignment & CR_U)) {
-		cr_alignment &= ~CR_A;
-		cr_no_alignment &= ~CR_A;
-		set_cr(cr_alignment);
-		ai_usermode = UM_FIXUP;
-	}
 
 	hook_fault_code(1, do_alignment, SIGILL, "alignment exception");
 	hook_fault_code(3, do_alignment, SIGILL, "alignment exception");

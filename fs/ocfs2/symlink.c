@@ -50,7 +50,6 @@
 #include "inode.h"
 #include "journal.h"
 #include "symlink.h"
-#include "xattr.h"
 
 #include "buffer_head_io.h"
 
@@ -68,8 +67,15 @@ static char *ocfs2_page_getlink(struct dentry * dentry,
 	page = read_mapping_page(mapping, 0, NULL);
 	if (IS_ERR(page))
 		goto sync_fail;
+	wait_on_page_locked(page);
+	if (!PageUptodate(page))
+		goto async_fail;
 	*ppage = page;
 	return kmap(page);
+
+async_fail:
+	page_cache_release(page);
+	return ERR_PTR(-EIO);
 
 sync_fail:
 	return (char*)page;
@@ -84,7 +90,11 @@ static char *ocfs2_fast_symlink_getlink(struct inode *inode,
 
 	mlog_entry_void();
 
-	status = ocfs2_read_block(inode, OCFS2_I(inode)->ip_blkno, bh);
+	status = ocfs2_read_block(OCFS2_SB(inode->i_sb),
+				  OCFS2_I(inode)->ip_blkno,
+				  bh,
+				  OCFS2_BH_CACHED,
+				  inode);
 	if (status < 0) {
 		mlog_errno(status);
 		link = ERR_PTR(status);
@@ -116,10 +126,6 @@ static int ocfs2_readlink(struct dentry *dentry,
 		goto out;
 	}
 
-	/*
-	 * Without vfsmount we can't update atime now,
-	 * but we will update atime here ultimately.
-	 */
 	ret = vfs_readlink(dentry, buffer, buflen, link);
 
 	brelse(bh);
@@ -148,34 +154,26 @@ static void *ocfs2_follow_link(struct dentry *dentry,
 	}
 
 	status = vfs_follow_link(nd, link);
-
+	if (status && status != -ENOENT)
+		mlog_errno(status);
 bail:
 	if (page) {
 		kunmap(page);
 		page_cache_release(page);
 	}
-	brelse(bh);
+	if (bh)
+		brelse(bh);
 
 	return ERR_PTR(status);
 }
 
-const struct inode_operations ocfs2_symlink_inode_operations = {
+struct inode_operations ocfs2_symlink_inode_operations = {
 	.readlink	= page_readlink,
 	.follow_link	= ocfs2_follow_link,
 	.getattr	= ocfs2_getattr,
-	.setattr	= ocfs2_setattr,
-	.setxattr	= generic_setxattr,
-	.getxattr	= generic_getxattr,
-	.listxattr	= ocfs2_listxattr,
-	.removexattr	= generic_removexattr,
 };
-const struct inode_operations ocfs2_fast_symlink_inode_operations = {
+struct inode_operations ocfs2_fast_symlink_inode_operations = {
 	.readlink	= ocfs2_readlink,
 	.follow_link	= ocfs2_follow_link,
 	.getattr	= ocfs2_getattr,
-	.setattr	= ocfs2_setattr,
-	.setxattr	= generic_setxattr,
-	.getxattr	= generic_getxattr,
-	.listxattr	= ocfs2_listxattr,
-	.removexattr	= generic_removexattr,
 };

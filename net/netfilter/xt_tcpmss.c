@@ -20,23 +20,27 @@
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Marc Boucher <marc@mbsi.ca>");
-MODULE_DESCRIPTION("Xtables: TCP MSS match");
+MODULE_DESCRIPTION("iptables TCP MSS match module");
 MODULE_ALIAS("ipt_tcpmss");
-MODULE_ALIAS("ip6t_tcpmss");
 
-static bool
-tcpmss_mt(const struct sk_buff *skb, const struct xt_match_param *par)
+static int
+match(const struct sk_buff *skb,
+      const struct net_device *in,
+      const struct net_device *out,
+      const struct xt_match *match,
+      const void *matchinfo,
+      int offset,
+      unsigned int protoff,
+      int *hotdrop)
 {
-	const struct xt_tcpmss_match_info *info = par->matchinfo;
-	const struct tcphdr *th;
-	struct tcphdr _tcph;
+	const struct xt_tcpmss_match_info *info = matchinfo;
+	struct tcphdr _tcph, *th;
 	/* tcp.doff is only 4 bits, ie. max 15 * 4 bytes */
-	const u_int8_t *op;
-	u8 _opt[15 * 4 - sizeof(_tcph)];
+	u8 _opt[15 * 4 - sizeof(_tcph)], *op;
 	unsigned int i, optlen;
 
 	/* If we don't have the whole header, drop packet. */
-	th = skb_header_pointer(skb, par->thoff, sizeof(_tcph), &_tcph);
+	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
 	if (th == NULL)
 		goto dropit;
 
@@ -49,7 +53,7 @@ tcpmss_mt(const struct sk_buff *skb, const struct xt_match_param *par)
 		goto out;
 
 	/* Truncated options. */
-	op = skb_header_pointer(skb, par->thoff + sizeof(*th), optlen, _opt);
+	op = skb_header_pointer(skb, protoff + sizeof(*th), optlen, _opt);
 	if (op == NULL)
 		goto dropit;
 
@@ -60,9 +64,9 @@ tcpmss_mt(const struct sk_buff *skb, const struct xt_match_param *par)
 			u_int16_t mssval;
 
 			mssval = (op[i+2] << 8) | op[i+3];
-
+			
 			return (mssval >= info->mss_min &&
-				mssval <= info->mss_max) ^ info->invert;
+			        mssval <= info->mss_max) ^ info->invert;
 		}
 		if (op[i] < 2)
 			i++;
@@ -73,38 +77,39 @@ out:
 	return info->invert;
 
 dropit:
-	*par->hotdrop = true;
-	return false;
+	*hotdrop = 1;
+	return 0;
 }
 
-static struct xt_match tcpmss_mt_reg[] __read_mostly = {
+static struct xt_match xt_tcpmss_match[] = {
 	{
 		.name		= "tcpmss",
-		.family		= NFPROTO_IPV4,
-		.match		= tcpmss_mt,
+		.family		= AF_INET,
+		.match		= match,
 		.matchsize	= sizeof(struct xt_tcpmss_match_info),
 		.proto		= IPPROTO_TCP,
 		.me		= THIS_MODULE,
 	},
 	{
 		.name		= "tcpmss",
-		.family		= NFPROTO_IPV6,
-		.match		= tcpmss_mt,
+		.family		= AF_INET6,
+		.match		= match,
 		.matchsize	= sizeof(struct xt_tcpmss_match_info),
 		.proto		= IPPROTO_TCP,
 		.me		= THIS_MODULE,
 	},
 };
 
-static int __init tcpmss_mt_init(void)
+static int __init xt_tcpmss_init(void)
 {
-	return xt_register_matches(tcpmss_mt_reg, ARRAY_SIZE(tcpmss_mt_reg));
+	return xt_register_matches(xt_tcpmss_match,
+				   ARRAY_SIZE(xt_tcpmss_match));
 }
 
-static void __exit tcpmss_mt_exit(void)
+static void __exit xt_tcpmss_fini(void)
 {
-	xt_unregister_matches(tcpmss_mt_reg, ARRAY_SIZE(tcpmss_mt_reg));
+	xt_unregister_matches(xt_tcpmss_match, ARRAY_SIZE(xt_tcpmss_match));
 }
 
-module_init(tcpmss_mt_init);
-module_exit(tcpmss_mt_exit);
+module_init(xt_tcpmss_init);
+module_exit(xt_tcpmss_fini);

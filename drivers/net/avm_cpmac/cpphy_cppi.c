@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -16,7 +16,6 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/interrupt.h>
-#include <linux/version.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
@@ -24,18 +23,8 @@
 #include <linux/delay.h>
 #include <asm/mach_avm.h>
 /*--- #include <asm/mach-ohio/led_hal.h> ---*/ /* FIXME Is this still needed? */
-
-#if defined(CONFIG_MIPS_UR8)
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-#include <asm/mach-ur8/ur8.h>
-#else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
 #include <asm/mips-boards/ur8.h>
-#endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
-
 #include <asm/mach-ur8/hw_nwss.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
 #include <asm/io.h>
 
 #if !defined(CONFIG_NETCHIP_ADM69961)
@@ -57,7 +46,6 @@
 /* swap mac addr with [5 - ()] */
 #define DA(a, bit) ((unsigned int)(((a)[5-((bit)>>3)] >> ((bit) & 7)) & 1))
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 /*------------------------------------------------------------------------------------------*\
  * according to cpmac manual
 \*------------------------------------------------------------------------------------------*/
@@ -89,21 +77,19 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
         cppi->hash2 |= HashBit;
     }
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused)),
-                                     unsigned int  multi __attribute__ ((unused)),
-                                     unsigned int  promiscous __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, the FUSIV driver does this */
+void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi,
+                                     unsigned int multi,
+                                     unsigned int promiscous) {
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
-        DEB_WARN("[%s] illegal state %u\n", __FUNCTION__, cppi->hw_state);
+        DEB_WARN("[cpphy_cppi_set_multi_promiscous] illegal state %u\n", cppi->hw_state);
     } else {
-        int i;
+        unsigned int i;
 #       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
         unsigned int RxMbpEnable;
 #       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -118,8 +104,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
                 struct dev_mc_list *p_dmi = p_dev->mc_list;
 
                 for(i = 0; i < p_dev->mc_count; i++, p_dmi = p_dmi->next) {
-                    DEB_INFO("[%s] add %02x:%02x:%02x:%02x:%02x:%02x\n",
-                             __FUNCTION__,
+                    DEB_INFO("cpphy_cppi_set_multi_promiscous, add %02x:%02x:%02x:%02x:%02x:%02x\n",
                              p_dmi->dmi_addr[0],
                              p_dmi->dmi_addr[1],
                              p_dmi->dmi_addr[2],
@@ -140,7 +125,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
         CPMAC_RX_MBP_ENABLE(p_dev->base_addr) = RxMbpEnable;
         CPMAC_MACHASH1(p_dev->base_addr) = cppi->hash1;
         CPMAC_MACHASH2(p_dev->base_addr) = cppi->hash2;
-        DEB_TRC("[%s] MBP_ENABLE 0x%08X\n", __FUNCTION__,
+        DEB_TRC("[cpphy_cppi_set_multi_promiscous] MBP_ENABLE 0x%08X\n",
                 CPMAC_RX_MBP_ENABLE(p_dev->base_addr));
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
         /* Promiscous mode for channel 0 */
@@ -151,7 +136,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
         cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Bits.rx_mult_ch = 0;
         cppi->cpmac_priv->CPGMAC_F->MAC_HASH1 = cppi->hash1;
         cppi->cpmac_priv->CPGMAC_F->MAC_HASH2 = cppi->hash2;
-        DEB_TRC("[%s] MBP_ENABLE 0x%08X (%s, %s)\n", __FUNCTION__,
+        DEB_TRC("cpphy_cppi_set_multi_promiscous, MBP_ENABLE 0x%08X (%s, %s)\n",
                 cppi->cpmac_priv->CPGMAC_F->RX_MBP_ENABLE.Reg,
                 promiscous ? "promiscous" : "not promiscous",
                 multi ? "multicast" : "no multicast");
@@ -159,16 +144,13 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
 #       warning  "Multicast and promiscous mode needed for this architecture"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
 /*----------------------------------------------------------------------------------*\
   add counter to stats (may be preinitialized by cpphy_mdio_update_hw_status())
 \*----------------------------------------------------------------------------------*/
-void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
-                                 struct net_device_stats *stats __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, this is done in the FUSIV driver */
+void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi, struct net_device_stats *stats) {
     unsigned int rx_crc_errors, rx_frame_errors, rx_length_errors, rx_over_errors,
                  rx_fifo_errors, rx_missed_errors, tx_carrier_errors, tx_fifo_errors,
                  collisions;
@@ -267,7 +249,6 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
 
     stats->collisions += collisions;
     stats->tx_errors += tx_carrier_errors + tx_fifo_errors + collisions;
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
@@ -552,8 +533,8 @@ cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
       rcb->skb = NULL;
 
       mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb->mode));
-      if(   (cppi->CurrNeedCount <= cppi->MaxNeedCount) 
-         && (mode & (CB_SOF_BIT | CB_EOF_BIT)) == (CB_SOF_BIT | CB_EOF_BIT)) {
+      if((cppi->CurrNeedCount <= cppi->MaxNeedCount) &&
+          (mode & (CB_SOF_BIT | CB_EOF_BIT)) == (CB_SOF_BIT | CB_EOF_BIT)) {
         cpmac_if_data_from_phy (cppi->cpmac_priv, skb, mode & CB_SIZE_MASK);
         skb = NULL;
       } else {
@@ -626,7 +607,6 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
             struct Qdisc *q = p_dev->qdisc;
 
             if(netif_queue_stopped(p_dev)) {
-                DEB_DEBUG("[%s] wake queue for %s\n", __FUNCTION__, p_dev->name);
                 netif_wake_queue(p_dev);
             } else if(q->q.qlen) {
                 netif_schedule(p_dev);
@@ -634,7 +614,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
         }
     } else {
         /* should never happen: tx int while no buffer completed */
-        DEB_ERR("[%s] ill tcb_ack: %p (%p,%p)\n", __FUNCTION__,
+        DEB_ERR("[cpphy_cppi_tx_int] ill tcb_ack: %p (%p,%p)\n",
                 tcb_ack, cppi->TxFirst, cppi->TxLast);
     }
     return CPMAC_ERR_NOERR;
@@ -645,14 +625,13 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
 /*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-    unsigned int i;
-    unsigned int Num = CPPHY_MAX_TX_BUFFERS;
+    int i;
+    int Num = CPPHY_MAX_TX_BUFFERS;
     cpphy_tcb_t *pTcb = NULL;
     char *AllTcb;
     int  tcbSize, size_malloc;
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     tcbSize = (sizeof (cpphy_tcb_t) + 0x3f) & ~0x3f;
     size_malloc = (tcbSize * Num) + 0x3f;
@@ -660,10 +639,9 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     /* if the memory has already been allocated, simply reuse it! */
     if(!(AllTcb = cppi->TcbStart)) {
         /* malloc all TCBs at once */
-        if(!(AllTcb = (char *) kmalloc (size_malloc, GFP_KERNEL))) {
+        if(!(AllTcb = (char *)kmalloc (size_malloc, GFP_KERNEL))) {
             ret = CPMAC_ERR_NOMEM;
         } else {
-            dma_cache_wback_inv((unsigned long) AllTcb, size_malloc);
             /* keep this address for freeing later */
             cppi->TcbStart = AllTcb;
             AllTcb = (char *) CPPHY_VIRT_TO_VIRT_NO_CACHE(AllTcb);
@@ -675,7 +653,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
         AllTcb = (char *) (((unsigned int) AllTcb + 0x3f) & ~0x3f);
 
         if(Num <= cppi->NeededDMAtcbs) {
-            DEB_WARN("[%s] Need more DMA tcbs (%u) than are available (%u)!\n", __FUNCTION__,
+            DEB_WARN("[cpphy_cppi_init_tcb] Need more DMA tcbs (%u) than are available (%u)!\n",
                      cppi->NeededDMAtcbs, Num);
             return CPMAC_ERR_NOMEM;
         }
@@ -726,7 +704,6 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cppi->support.tcbs_freed = 0;
     return ret;
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -748,10 +725,9 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
     size_malloc = (rcbSize * Num) + 0xf;
 
     if(!(AllRcb = (char *) kmalloc(size_malloc, GFP_KERNEL))) {
-        DEB_ERR("[%s] Could not allocate memory\n", __FUNCTION__);
+        DEB_ERR("[cpphy_cppi_init_rcb] Could not allocate memory\n");
         ret = CPMAC_ERR_NOMEM;
     } else {
-        dma_cache_wback_inv(AllRcb, size_malloc);
         /* keep this address for freeing later */
         cppi->RcbStart = AllRcb;
 
@@ -782,7 +758,7 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
                                                              &pRcb->skb);
             if(!pBuf) {
                 cpphy_cppi_free_rcb(cppi);
-                DEB_ERR("[%s] No buffer\n", __FUNCTION__);
+                DEB_ERR("[cpphy_cppi_init_rcb] No buffer\n");
                 return CPMAC_ERR_NO_BUFFER;
             }
             pRcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
@@ -806,21 +782,20 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
-    cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
+cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     DEB_TRC("cpphy_channel_start_dma, init\n");
     if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
         /* hardware has never been opened, leave immediately */
-        DEB_WARN("[%s] hw not initialized (state %u)\n", __FUNCTION__, cppi->hw_state);
+        DEB_WARN("[cpphy_cppi_start_dma] hw not initialized (state %u)\n", cppi->hw_state);
         ret = CPMAC_ERR_HW_NOT_INITIALIZED;
     } else {
         if(cppi->TxOpen) {
-            DEB_WARN("[%s] tx, already open\n", __FUNCTION__);
+            DEB_WARN("cpphy_cppi_start_dma, tx, already open\n");
         } else {
             /* Initialize buffer memory for the tx handling */
             if((ret = cpphy_cppi_init_tcb(cppi)) == CPMAC_ERR_NOERR) {
@@ -834,12 +809,12 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
 #               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                 cppi->TxOpen = 1;
             } else {
-                DEB_ERR("[%s] failed!\n", __FUNCTION__);
+                DEB_ERR("[cpphy_cppi_init_tcb] failed!\n");
             }
         }
         if(ret == CPMAC_ERR_NOERR) {
             if(cppi->RxOpen) {
-                DEB_WARN("[%s] rx, already open\n", __FUNCTION__);
+                DEB_WARN("[cpphy_cppi_start_dma] rx, already open\n");
             } else {
                 /* Initialize buffer memory for the rx handling */
 #               if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
@@ -850,7 +825,6 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
                     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
 #               else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #               warning "Rx-IRQ-Setup for unknown architecture missing"
-                if(0) {
 #               endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
                     cppi->RxOpen = 1;
                 } else {
@@ -863,32 +837,35 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
             }
         }
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/ /* Not needed for this architecture */
     return ret;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi __attribute__ ((unused))) {
+void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_CLEAR(p_dev->base_addr) = (1 << 0);
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_clear.Register = (1 << UR8_RX_QUEUE);
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "Rx-IRQ-Setup for unknown architecture missing"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi __attribute__ ((unused))) {
+void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = cppi->cpmac_priv->owner;
     CPMAC_RX_INTMASK_SET(p_dev->base_addr) = (1 << 0);
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cppi->cpmac_priv->UR8_QUEUE->rx_int_enable_set.Register = (1 << UR8_RX_QUEUE);
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "Rx-IRQ-Setup for unknown architecture missing"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 }
 
 
@@ -907,9 +884,9 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
                 /* hardware has never been opened, leave immediately */
-                DEB_INFO("[%s] tx, hw in state %u\n", __FUNCTION__, cppi->hw_state);
+                DEB_INFO("[cpphy_cppi_teardown] tx, hw in state %u\n", cppi->hw_state);
             } else if(!cppi->TxOpen) {
-                DEB_WARN("[%s] tx, already torn down\n", __FUNCTION__);
+                DEB_WARN("[cpphy_cppi_teardown] tx, already torn down\n");
             } else {
                 /* set teardown flag for int handler */
                 cppi->TxTeardownPending = Mode;
@@ -941,7 +918,7 @@ cpmac_err_t cpphy_cppi_teardown(cpphy_cppi_t *cppi, unsigned int Mode) {
             DEB_WARN("cpphy_cppi_teardown, rx already pending\n");
         } else {
             if(cppi->hw_state < CPPHY_HW_ST_OPENED) {
-                DEB_INFO("[%s] rx, hw in state %u\n", __FUNCTION__, cppi->hw_state);
+                DEB_INFO("[cpphy_cppi_teardown] rx, hw in state %u\n", cppi->hw_state);
             } else if(!cppi->RxOpen) {
                 /* hardware has never been opened, leave immediately */
                 DEB_WARN("cpphy_cppi_teardown, rx, already torn down\n");

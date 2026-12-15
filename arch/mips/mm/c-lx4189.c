@@ -24,7 +24,6 @@
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
 
-
 static unsigned long icache_size, dcache_size;		/* Size in bytes */
 static unsigned long icache_lsize, dcache_lsize;	/* Size in bytes */
 
@@ -40,7 +39,7 @@ void wbflush(void)
 	tmp = *((volatile int*)0xa0000000);
 }
 
-static void __cpuinit lx4189_probe_cache(void)
+static void __init lx4189_probe_cache(void)
 {
 	dcache_size = 8 * 1024;
 	dcache_lsize = 32;
@@ -48,7 +47,6 @@ static void __cpuinit lx4189_probe_cache(void)
 	icache_size = 16 * 1024;
 	icache_lsize = 32;
 }
-
 
 static void lx4189_flush_icache_range(unsigned long start, unsigned long end)
 {
@@ -106,26 +104,13 @@ static inline unsigned long get_phys_page (unsigned long addr,
 					   struct mm_struct *mm)
 {
 	pgd_t *pgd;
-	pud_t *pud;
 	pmd_t *pmd;
 	pte_t *pte;
 	unsigned long physpage;
 
-	pr_debug("cpage[%08lx,%08lx]\n",
-		 cpu_context(smp_processor_id(), mm), addr);
-
-	/* No ASID => no such page in the cache.  */
-	if (cpu_context(smp_processor_id(), mm) == 0)
-		return 0;
-
 	pgd = pgd_offset(mm, addr);
-	pud = pud_offset(pgd, addr);
-	pmd = pmd_offset(pud, addr);
+	pmd = pmd_offset(pgd, addr);
 	pte = pte_offset(pmd, addr);
-
-	/* Invalid => no such page in the cache.  */
-	if (!(pte_val(*pte) & _PAGE_PRESENT))
-		return 0;
 
 	if ((physpage = pte_val(*pte)) & _PAGE_VALID)
 		return KSEG0ADDR(physpage & PAGE_MASK);
@@ -161,11 +146,10 @@ static void lx4189_flush_cache_page(struct vm_area_struct *vma,
 				   unsigned long page,unsigned long pfn)
 {
 	struct mm_struct *mm = vma->vm_mm;
-	unsigned long kaddr = KSEG0ADDR(pfn << PAGE_SHIFT);
 
 	if (mm->context && (vma->vm_flags & VM_EXEC) &&
 				get_phys_page(page, vma->vm_mm))
-		lx4189_flush_icache_range(kaddr, kaddr + PAGE_SIZE);
+		lx4189_flush_icache_range(0, 0);
 }
 
 static void lx4189_flush_data_cache_page(unsigned long addr)
@@ -173,7 +157,6 @@ static void lx4189_flush_data_cache_page(unsigned long addr)
 	/* Write-through cache, no need to flush it. */
 }
 
-#if 0
 static void lx4189_flush_icache_page(struct vm_area_struct *vma, struct page *page)
 {
 	struct mm_struct *mm = vma->vm_mm;
@@ -182,7 +165,6 @@ static void lx4189_flush_icache_page(struct vm_area_struct *vma, struct page *pa
 				get_phys_page((unsigned long)page, vma->vm_mm))
 		lx4189_flush_icache_range((unsigned long)0, (unsigned long)0);
 }
-#endif
 
 static void lx4189_flush_cache_sigtramp(unsigned long addr)
 {
@@ -200,13 +182,11 @@ static void lx4189_dma_cache_wback_inv(unsigned long start, unsigned long size)
        lx4189_flush_dcache_range(start, start + size);
 }
 
-void __cpuinit ld_mmu_lx4189(void)
+void __init ld_mmu_lx4189(void)
 {
-
 	extern void build_clear_page(void);
 	extern void build_copy_page(void);
 
-	printk("Initializing LX4189 Cache flush hooks\n");
 	lx4189_probe_cache();
 
 	flush_cache_all = lx4189_flush_cache_all;
@@ -214,9 +194,8 @@ void __cpuinit ld_mmu_lx4189(void)
 	flush_cache_mm = lx4189_flush_cache_mm;
 	flush_cache_range = lx4189_flush_cache_range;
 	flush_cache_page = lx4189_flush_cache_page;
+	flush_icache_page = lx4189_flush_icache_page;
 	flush_icache_range = lx4189_flush_icache_range;
-	local_flush_icache_range = lx4189_flush_icache_range;
-
 	flush_cache_sigtramp = lx4189_flush_cache_sigtramp;
 	flush_data_cache_page = lx4189_flush_data_cache_page;
 
@@ -231,8 +210,4 @@ void __cpuinit ld_mmu_lx4189(void)
 
 	build_clear_page();
 	build_copy_page();
-
-
 }
-
-

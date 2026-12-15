@@ -18,17 +18,23 @@
 
 #include "internals.h"
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+#include "../../../fusiv_src/kernel/profiler/perftimer.h"
+#endif
+
 /**
  * handle_bad_irq - handle spurious and unhandled irqs
  * @irq:       the interrupt number
  * @desc:      description of the interrupt
+ * @regs:      pointer to a register structure
  *
  * Handles spurious and unhandled IRQ's. It also prints a debugmessage.
  */
-void handle_bad_irq(unsigned int irq, struct irq_desc *desc)
+void fastcall
+handle_bad_irq(unsigned int irq, struct irq_desc *desc)
 {
 	print_irq_desc(irq, desc);
-	kstat_incr_irqs_this_cpu(irq, desc);
+	kstat_this_cpu.irqs[irq]++;
 	ack_bad_irq(irq);
 }
 
@@ -46,16 +52,13 @@ void handle_bad_irq(unsigned int irq, struct irq_desc *desc)
  *
  * Controller mappings for all interrupt sources:
  */
-unsigned int nr_irqs = NR_IRQS;
-EXPORT_SYMBOL_GPL(nr_irqs);
-
-struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned_in_smp = {
+struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned = {
 	[0 ... NR_IRQS-1] = {
 		.status = IRQ_DISABLED,
 		.chip = &no_irq_chip,
 		.handle_irq = handle_bad_irq,
 		.depth = 1,
-		.lock = __SPIN_LOCK_UNLOCKED(irq_desc->lock),
+		.lock = SPIN_LOCK_UNLOCKED,
 #ifdef CONFIG_SMP
 		.affinity = CPU_MASK_ALL
 #endif
@@ -68,9 +71,7 @@ struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned_in_smp = {
  */
 static void ack_bad(unsigned int irq)
 {
-	struct irq_desc *desc = irq_to_desc(irq);
-
-	print_irq_desc(irq, desc);
+	print_irq_desc(irq, irq_desc + irq);
 	ack_bad_irq(irq);
 }
 
@@ -133,13 +134,26 @@ irqreturn_t no_action(int cpl, void *dev_id)
 irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 {
 	irqreturn_t ret, retval = IRQ_NONE;
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	int profileResult;
+#endif
+
 	unsigned int status = 0;
+
+	handle_dynamic_tick(action);
 
 	if (!(action->flags & IRQF_DISABLED))
 		local_irq_enable_in_hardirq();
 
 	do {
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+		profileResult = loggerProfile(action->handler);
+#endif
 		ret = action->handler(irq, action->dev_id);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+		if(profileResult == 0)
+			loggerProfile(action->handler);
+#endif
 		if (ret == IRQ_HANDLED)
 			status |= action->flags;
 		retval |= ret;
@@ -165,30 +179,22 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
  * This is the original x86 implementation which is used for every
  * interrupt type.
  */
-unsigned int __do_IRQ(unsigned int irq)
+fastcall unsigned int __do_IRQ(unsigned int irq)
 {
-	struct irq_desc *desc = irq_to_desc(irq);
+	struct irq_desc *desc = irq_desc + irq;
 	struct irqaction *action;
 	unsigned int status;
 
-	kstat_incr_irqs_this_cpu(irq, desc);
-
-    /*--- printk("I"); ---*/
-
+	kstat_this_cpu.irqs[irq]++;
 	if (CHECK_IRQ_PER_CPU(desc->status)) {
 		irqreturn_t action_ret;
-        /*--- printk("perCPU "); ---*/
 
 		/*
 		 * No locking required for CPU-local interrupts:
 		 */
 		if (desc->chip->ack)
 			desc->chip->ack(irq);
-		if (likely(!(desc->status & IRQ_DISABLED))) {
-			action_ret = handle_IRQ_event(irq, desc->action);
-			if (!noirqdebug)
-				note_interrupt(irq, desc, action_ret);
-		}
+		action_ret = handle_IRQ_event(irq, desc->action);
 		desc->chip->end(irq);
 		return 1;
 	}
@@ -240,10 +246,10 @@ unsigned int __do_IRQ(unsigned int irq)
 		spin_unlock(&desc->lock);
 
 		action_ret = handle_IRQ_event(irq, action);
-		if (!noirqdebug)
-			note_interrupt(irq, desc, action_ret);
 
 		spin_lock(&desc->lock);
+		if (!noirqdebug)
+			note_interrupt(irq, desc, action_ret);
 		if (likely(!(desc->status & IRQ_PENDING)))
 			break;
 		desc->status &= ~IRQ_PENDING;
@@ -262,8 +268,8 @@ out:
 }
 #endif
 
-
 #ifdef CONFIG_TRACE_IRQFLAGS
+
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
@@ -271,10 +277,10 @@ static struct lock_class_key irq_desc_lock_class;
 
 void early_init_irq_lock_class(void)
 {
-	struct irq_desc *desc;
 	int i;
 
-	for_each_irq_desc(i, desc)
-		lockdep_set_class(&desc->lock, &irq_desc_lock_class);
+	for (i = 0; i < NR_IRQS; i++)
+		lockdep_set_class(&irq_desc[i].lock, &irq_desc_lock_class);
 }
+
 #endif

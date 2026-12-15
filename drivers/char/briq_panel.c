@@ -6,9 +6,9 @@
 
 #include <linux/module.h>
 
-#include <linux/smp_lock.h>
 #include <linux/types.h>
 #include <linux/errno.h>
+#include <linux/sched.h>
 #include <linux/tty.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
@@ -68,15 +68,11 @@ static void set_led(char state)
 
 static int briq_panel_open(struct inode *ino, struct file *filep)
 {
-	lock_kernel();
-	/* enforce single access, vfd_is_open is protected by BKL */
-	if (vfd_is_open) {
-		unlock_kernel();
+	/* enforce single access */
+	if (vfd_is_open)
 		return -EBUSY;
-	}
 	vfd_is_open = 1;
 
-	unlock_kernel();
 	return 0;
 }
 
@@ -95,6 +91,11 @@ static ssize_t briq_panel_read(struct file *file, char __user *buf, size_t count
 {
 	unsigned short c;
 	unsigned char cp;
+
+#if 0	/*  Can't seek (pread) on this device  */
+	if (ppos != &file->f_pos)
+		return -ESPIPE;
+#endif
 
 	if (!vfd_is_open)
 		return -ENODEV;
@@ -139,6 +140,11 @@ static ssize_t briq_panel_write(struct file *file, const char __user *buf, size_
 	size_t indx = len;
 	int i, esc = 0;
 
+#if 0	/*  Can't seek (pwrite) on this device  */
+	if (ppos != &file->f_pos)
+		return -ESPIPE;
+#endif
+
 	if (!vfd_is_open)
 		return -EBUSY;
 
@@ -181,7 +187,7 @@ static ssize_t briq_panel_write(struct file *file, const char __user *buf, size_
 	return len;
 }
 
-static const struct file_operations briq_panel_fops = {
+static struct file_operations briq_panel_fops = {
 	.owner		= THIS_MODULE,
 	.read		= briq_panel_read,
 	.write		= briq_panel_write,
@@ -197,16 +203,13 @@ static struct miscdevice briq_panel_miscdev = {
 
 static int __init briq_panel_init(void)
 {
-	struct device_node *root = of_find_node_by_path("/");
+	struct device_node *root = find_path_device("/");
 	const char *machine;
 	int i;
 
-	machine = of_get_property(root, "model", NULL);
-	if (!machine || strncmp(machine, "TotalImpact,BRIQ-1", 18) != 0) {
-		of_node_put(root);
+	machine = get_property(root, "model", NULL);
+	if (!machine || strncmp(machine, "TotalImpact,BRIQ-1", 18) != 0)
 		return -ENODEV;
-	}
-	of_node_put(root);
 
 	printk(KERN_INFO
 		"briq_panel: v%s Dr. Karsten Jeppesen (kj@totalimpact.com)\n",

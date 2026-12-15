@@ -12,7 +12,6 @@
 #include <linux/mman.h>
 #include <linux/file.h>
 #include <linux/syscalls.h>
-#include <linux/sched.h>
 
 /*
  * MS_SYNC syncs the entire file - including mappings.
@@ -28,7 +27,7 @@
  * So by _not_ starting I/O in MS_ASYNC we provide complete flexibility to
  * applications.
  */
-SYSCALL_DEFINE3(msync, unsigned long, start, size_t, len, int, flags)
+asmlinkage long sys_msync(unsigned long start, size_t len, int flags)
 {
 	unsigned long end;
 	struct mm_struct *mm = current->mm;

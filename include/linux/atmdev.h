@@ -103,10 +103,24 @@ struct atm_dev_stats {
 #define ATM_DROPPARTY 	_IOW('a', ATMIOC_SPECIAL+5,int)
 					/* drop party from p2mp call */
 
-#ifdef CONFIG_MACH_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
 #define ATM_DEL_INTERFACE _IOW('a',ATMIOC_SPECIAL+6,atm_backend_t) //FUSIV
-                                        /* use backend to delete new if */
+                                         /* use backend to delete new if */
 #endif
+
+/*! NOTE(bk): extensions for TI */
+#ifdef CONFIG_MIPS_UR8
+
+#define ATM_TXFLUSH     _IOW('a', ATMIOC_SPECIAL+6,int)
+                        /* Flush the device data cache on TI DSL modem */
+#define ATM_TXSTOP      _IOW('a', ATMIOC_SPECIAL+7,int)
+                        /* Stop the Tx on TI DSL modem device */
+#define ATM_DSL_READ_WRITE _IOW('a', ATMIOC_SPECIAL+8,int)
+                        /* read and write commands to TI DSL modem device */
+
+#endif //CONFIG_MIPS_UR8
+//end bk
+
 /*
  * These are backend handkers that can be set via the ATM_SETBACKEND call
  * above.  In the future we may support dynamic loading of these - for now,
@@ -363,7 +377,7 @@ struct atm_dev {
 	struct proc_dir_entry *proc_entry; /* proc entry */
 	char *proc_name;		/* proc entry name */
 #endif
-	struct device class_dev;	/* sysfs device */
+	struct class_device class_dev;	/* sysfs class device */
 	struct list_head dev_list;	/* linkage */
 };
 
@@ -465,7 +479,7 @@ static inline void atm_dev_put(struct atm_dev *dev)
 		BUG_ON(!test_bit(ATM_DF_REMOVED, &dev->flags));
 		if (dev->ops->dev_close)
 			dev->ops->dev_close(dev);
-		put_device(&dev->class_dev);
+		class_device_put(&dev->class_dev);
 	}
 }
 

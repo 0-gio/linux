@@ -22,7 +22,7 @@
 
 struct sir_fsm {
 	struct semaphore	sem;
-	struct delayed_work	work;
+	struct work_struct      work;
 	unsigned		state, substate;
 	int			param;
 	int			result;

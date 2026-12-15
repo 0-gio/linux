@@ -11,7 +11,7 @@
  * derived from
  *
  * Hardware driver for the AMD 768 Random Number Generator (RNG)
- * (c) Copyright 2001 Red Hat Inc
+ * (c) Copyright 2001 Red Hat Inc <alan@redhat.com>
  *
  * derived from
  *
@@ -28,7 +28,6 @@
 #include <linux/kernel.h>
 #include <linux/pci.h>
 #include <linux/hw_random.h>
-#include <linux/delay.h>
 #include <asm/io.h>
 
 
@@ -62,18 +61,11 @@ static int geode_rng_data_read(struct hwrng *rng, u32 *data)
 	return 4;
 }
 
-static int geode_rng_data_present(struct hwrng *rng, int wait)
+static int geode_rng_data_present(struct hwrng *rng)
 {
 	void __iomem *mem = (void __iomem *)rng->priv;
-	int data, i;
 
-	for (i = 0; i < 20; i++) {
-		data = !!(readl(mem + GEODE_RNG_STATUS_REG));
-		if (data || !wait)
-			break;
-		udelay(10);
-	}
-	return data;
+	return !!(readl(mem + GEODE_RNG_STATUS_REG));
 }
 
 
@@ -133,7 +125,7 @@ static void __exit mod_exit(void)
 	iounmap(mem);
 }
 
-module_init(mod_init);
+subsys_initcall(mod_init);
 module_exit(mod_exit);
 
 MODULE_DESCRIPTION("H/W RNG driver for AMD Geode LX CPUs");

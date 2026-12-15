@@ -6,6 +6,8 @@
  *  Derived from drivers/mtd/nand/edb7312.c
  *
  *
+ * $Id: ppchameleonevb.c,v 1.7 2005/11/07 11:14:31 gleixner Exp $
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
@@ -79,7 +81,7 @@ __setup("ppchameleonevb_fio_pbase=", ppchameleonevb_fio_pbase);
  */
 static struct mtd_partition partition_info_hi[] = {
       { .name = "PPChameleon HI Nand Flash",
-	.offset = 0,
+	offset = 0,
 	.size = 128 * 1024 * 1024
       }
 };
@@ -422,9 +424,9 @@ static void __exit ppchameleonevb_cleanup(void)
 
 	/* Release iomaps */
 	this = (struct nand_chip *) &ppchameleon_mtd[1];
-	iounmap((void *) this->IO_ADDR_R);
+	iounmap((void *) this->IO_ADDR_R;
 	this = (struct nand_chip *) &ppchameleonevb_mtd[1];
-	iounmap((void *) this->IO_ADDR_R);
+	iounmap((void *) this->IO_ADDR_R;
 
 	/* Free the MTD device structure */
 	kfree (ppchameleon_mtd);

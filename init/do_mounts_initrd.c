@@ -6,7 +6,6 @@
 #include <linux/romfs_fs.h>
 #include <linux/initrd.h>
 #include <linux/sched.h>
-#include <linux/freezer.h>
 
 #include "do_mounts.h"
 
@@ -55,18 +54,12 @@ static void __init handle_initrd(void)
 	sys_mount(".", "/", NULL, MS_MOVE, NULL);
 	sys_chroot(".");
 
-	/*
-	 * In case that a resume from disk is carried out by linuxrc or one of
-	 * its children, we need to tell the freezer not to wait for us.
-	 */
-	current->flags |= PF_FREEZER_SKIP;
-
+	current->flags |= PF_NOFREEZE;
 	pid = kernel_thread(do_linuxrc, "/linuxrc", SIGCHLD);
-	if (pid > 0)
+	if (pid > 0) {
 		while (pid != sys_wait4(-1, NULL, 0, NULL))
 			yield();
-
-	current->flags &= ~PF_FREEZER_SKIP;
+	}
 
 	/* move initrd to rootfs' /old */
 	sys_fchdir(old_fd);

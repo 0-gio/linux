@@ -36,7 +36,7 @@ struct avm_net_trace_device {
 	char	name[AVM_NET_TRACE_IFNAMSIZ];
 	int	minor;
 	int	iface;/* 0,1,...*/
-	int	type; /* 1 (LAN...), 2 (PVC), 3 (DSLIFACE), 4 (WLAN), 5 (USB) */
+	int	type; /* 1 (LAN...), 2 (PVC), 3 (DSLIFACE), 4 (WLAN) */
 	int	pcap_encap;
 	int	pcap_protocol;
 

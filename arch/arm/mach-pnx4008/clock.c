@@ -20,11 +20,12 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/delay.h>
-#include <linux/io.h>
 
-#include <mach/hardware.h>
+#include <asm/semaphore.h>
+#include <asm/hardware.h>
+#include <asm/io.h>
 
-#include <mach/clock.h>
+#include <asm/arch/clock.h>
 #include "clock.h"
 
 /*forward declaration*/
@@ -975,7 +976,7 @@ static int __init clk_init(void)
 				(*clkp)->set_parent((*clkp), (*clkp)->parent);
 		}
 		pr_debug("%s: clock %s, rate %ld\n",
-			__func__, (*clkp)->name, (*clkp)->rate);
+			__FUNCTION__, (*clkp)->name, (*clkp)->rate);
 	}
 
 	local_clk_use(&ck_pll4);

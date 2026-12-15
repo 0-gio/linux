@@ -29,18 +29,17 @@
 #include <linux/list.h>
 #include <linux/delay.h>
 #include <linux/clk.h>
-#include <linux/io.h>
 
-#include <asm/arch/cpu.h>
+#include <asm/io.h>
 #include <asm/arch/hardware.h>
 #include <asm/arch/memory.h>
-#include <asm/arch/mux.h>
 #include <asm/arch/gpio.h>
 #include <asm/mach-types.h>
 
-#include "musb_core.h"
+#include "musbdefs.h"
 
-#if defined(CONFIG_MACH_DAVINCI_EVM) || defined(CONFIG_MACH_DAVINCI_DM6467_EVM)
+
+#if defined (CONFIG_MACH_DAVINCI_EVM) && !defined (CONFIG_USB_MUSB_AVM_BOARD)
 #include <asm/arch/i2c-client.h>
 #endif
 
@@ -57,19 +56,15 @@
 static inline void phy_on(void)
 {
 	/* start the on-chip PHY and its PLL */
-	if (cpu_is_davinci_dm644x())
-		__raw_writel(USBPHY_SESNDEN | USBPHY_VBDTCTEN | USBPHY_PHYPLLON,
-				IO_ADDRESS(USBPHY_CTL_PADDR));
+#if defined (CONFIG_USB_MUSB_AVM_BOARD)
+/* no VBUS SWITCHING possible on AVM_BOARD */
+        __raw_writel(USBPHY_PHYPLLON, IO_ADDRESS(USBPHY_CTL_PADDR));
+#else    
+	__raw_writel(USBPHY_SESNDEN | USBPHY_VBDTCTEN | USBPHY_PHYPLLON,
+            IO_ADDRESS(USBPHY_CTL_PADDR));
+#endif
 
-	else if (cpu_is_davinci_dm355())
-		__raw_writel(USBPHY_SESNDEN | USBPHY_VBDTCTEN | USBPHY_PHYPLLON
-		    | USBPHY_DATAPOL, IO_ADDRESS(USBPHY_CTL_PADDR));
-
-	else if (cpu_is_davinci_dm6467())
-		__raw_writel(0, IO_ADDRESS(USBPHY_CTL_PADDR));
-
-	while ((__raw_readl((void __force __iomem *)
-				IO_ADDRESS(USBPHY_CTL_PADDR))
+	while ((__raw_readl(IO_ADDRESS(USBPHY_CTL_PADDR))
 			& USBPHY_PHYCLKGD) == 0)
 		cpu_relax();
 }
@@ -77,12 +72,8 @@ static inline void phy_on(void)
 static inline void phy_off(void)
 {
 	/* powerdown the on-chip PHY and its oscillator */
-	if (cpu_is_davinci_dm644x() || cpu_is_davinci_dm355())
-		__raw_writel(USBPHY_OSCPDWN | USBPHY_PHYPDWN,
-			(void __force __iomem *) IO_ADDRESS(USBPHY_CTL_PADDR));
-
-	else if (cpu_is_davinci_dm6467())
-		__raw_writel(USBPHY_PHYPDWN, IO_ADDRESS(USBPHY_CTL_PADDR));
+	__raw_writel(USBPHY_OSCPDWN | USBPHY_PHYPDWN,
+			IO_ADDRESS(USBPHY_CTL_PADDR));
 }
 
 static int dma_off = 1;
@@ -92,33 +83,24 @@ void musb_platform_enable(struct musb *musb)
 	u32	tmp, old, val;
 
 	/* workaround:  setup irqs through both register sets */
-	tmp = (musb->epmask & DAVINCI_USB_TX_ENDPTS_MASK)
+	tmp = (musb->wEndMask & DAVINCI_USB_TX_ENDPTS_MASK)
 			<< DAVINCI_USB_TXINT_SHIFT;
 	musb_writel(musb->ctrl_base, DAVINCI_USB_INT_MASK_SET_REG, tmp);
 	old = tmp;
-	tmp = (musb->epmask & (0xfffe & DAVINCI_USB_RX_ENDPTS_MASK))
+	tmp = (musb->wEndMask & (0xfffe & DAVINCI_USB_RX_ENDPTS_MASK))
 			<< DAVINCI_USB_RXINT_SHIFT;
 	musb_writel(musb->ctrl_base, DAVINCI_USB_INT_MASK_SET_REG, tmp);
 	tmp |= old;
 
-	if( is_intr_sched() )
-		val = ~0x0;
-	else
-		val = ~MUSB_INTR_SOF;
+	val = ~MGC_M_INTR_SOF;
 	tmp |= ((val & 0x01ff) << DAVINCI_USB_USBINT_SHIFT);
-
 	musb_writel(musb->ctrl_base, DAVINCI_USB_INT_MASK_SET_REG, tmp);
 
 	if (is_dma_capable() && !dma_off)
 		printk(KERN_WARNING "%s %s: dma not reactivated\n",
-				__FILE__, __func__);
+				__FILE__, __FUNCTION__);
 	else
 		dma_off = 0;
-
-	/* force a DRVVBUS irq so we can start polling for ID change */
-	if (is_otg_enabled(musb))
-		musb_writel(musb->ctrl_base, DAVINCI_USB_INT_SET_REG,
-			DAVINCI_INTR_DRVVBUS << DAVINCI_USB_USBINT_SHIFT);
 }
 
 /*
@@ -135,7 +117,7 @@ void musb_platform_disable(struct musb *musb)
 			  DAVINCI_USB_USBINT_MASK
 			| DAVINCI_USB_TXINT_MASK
 			| DAVINCI_USB_RXINT_MASK);
-	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
+	musb_writeb(musb->pRegs, MGC_O_HDRC_DEVCTL, 0);
 	musb_writel(musb->ctrl_base, DAVINCI_USB_EOI_REG, 0);
 
 	if (is_dma_capable() && !dma_off)
@@ -143,8 +125,12 @@ void musb_platform_disable(struct musb *musb)
 }
 
 
-/* REVISIT it's not clear whether DaVinci can support full OTG.  */
-
+/* REVISIT this file shouldn't modify the OTG state machine ...
+ *
+ * The OTG infrastructure needs updating, to include things like
+ * offchip DRVVBUS support and replacing MGC_OtgMachineInputs with
+ * musb struct members (so e.g. vbus_state vanishes).
+ */
 static int vbus_state = -1;
 
 #ifdef CONFIG_USB_MUSB_HDRC_HCD
@@ -153,19 +139,55 @@ static int vbus_state = -1;
 #define	portstate(stmt)
 #endif
 
+static void session(struct musb *musb, int is_on)
+{
+	void	*__iomem mregs = musb->pRegs;
+
+	if (musb->xceiv.default_a) {
+		u8	devctl = musb_readb(mregs, MGC_O_HDRC_DEVCTL);
+
+		if (is_on)
+			devctl |= MGC_M_DEVCTL_SESSION;
+		else
+			devctl &= ~MGC_M_DEVCTL_SESSION;
+		musb_writeb(mregs, MGC_O_HDRC_DEVCTL, devctl);
+	} else
+		is_on = 0;
+
+	if (is_on) {
+		/* NOTE: assumes VBUS already exceeds A-valid */
+		musb->xceiv.state = OTG_STATE_A_WAIT_BCON;
+		portstate(musb->port1_status |= USB_PORT_STAT_POWER);
+		MUSB_HST_MODE(musb);
+	} else {
+		switch (musb->xceiv.state) {
+		case OTG_STATE_UNDEFINED:
+		case OTG_STATE_B_IDLE:
+			MUSB_DEV_MODE(musb);
+			musb->xceiv.state = OTG_STATE_B_IDLE;
+			break;
+		case OTG_STATE_A_IDLE:
+			break;
+		default:
+			musb->xceiv.state = OTG_STATE_A_WAIT_VFALL;
+			break;
+		}
+		portstate(musb->port1_status &= ~USB_PORT_STAT_POWER);
+	}
+
+	DBG(2, "Default-%c, VBUS power %s, %s, devctl %02x, %s\n",
+		musb->xceiv.default_a ? 'A' : 'B',
+		is_on ? "on" : "off",
+		MUSB_MODE(musb),
+		musb_readb(musb->pRegs, MGC_O_HDRC_DEVCTL),
+		otg_state_string(musb));
+}
+
 
 /* VBUS SWITCHING IS BOARD-SPECIFIC */
 
-#if defined(CONFIG_MACH_DAVINCI_EVM) || defined(CONFIG_MACH_DAVINCI_DM6467_EVM)
+#if defined (CONFIG_MACH_DAVINCI_EVM) && !defined (CONFIG_USB_MUSB_AVM_BOARD)
 #ifndef CONFIG_MACH_DAVINCI_EVM_OTG
-
-static inline void davinci_i2c_drvvbus(int is_on)
-{
-	if (machine_is_davinci_evm())
-		davinci_i2c_expander_op(0x3a, USB_DRVVBUS, !is_on);
-	else if (machine_is_davinci_dm6467_evm())
-		davinci_i2c_expander_op(0x3a, USB_FB_DM646X, !is_on);
-}
 
 /* I2C operations are always synchronous, and require a task context.
  * With unloaded systems, using the shared workqueue seems to suffice
@@ -173,118 +195,71 @@ static inline void davinci_i2c_drvvbus(int is_on)
  */
 static void evm_deferred_drvvbus(void *_musb)
 {
-	davinci_i2c_drvvbus(vbus_state);
+	struct musb	*musb = _musb;
+	int		is_on = (musb->xceiv.state == OTG_STATE_A_IDLE);
+
+	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, USB_DRVVBUS, !is_on);
+	vbus_state = is_on;
+	session(musb, is_on);
 }
 DECLARE_WORK(evm_vbus_work, evm_deferred_drvvbus, 0);
 
 #endif	/* modified board */
 #endif	/* EVM */
 
-static void davinci_source_power(struct musb *musb, int is_on, int immediate)
+static void davinci_vbus_power(struct musb *musb, int is_on, int immediate)
 {
 	if (is_on)
 		is_on = 1;
 
 	if (vbus_state == is_on)
 		return;
-	vbus_state = is_on;		/* 0/1 vs "-1 == unknown/init" */
 
-#if defined(CONFIG_MACH_DAVINCI_EVM) || defined(CONFIG_MACH_DAVINCI_DM6467_EVM)
-	if (machine_is_davinci_evm() || machine_is_davinci_dm6467_evm()) {
-#ifdef CONFIG_USB_MUSB_OTG
+#if defined (CONFIG_MACH_DAVINCI_EVM) && !defined (CONFIG_USB_MUSB_AVM_BOARD)
+	if (machine_is_davinci_evm()) {
+#ifdef CONFIG_MACH_DAVINCI_EVM_OTG
 		/* modified EVM board switching VBUS with GPIO(6) not I2C
 		 * NOTE:  PINMUX0.RGB888 (bit23) must be clear
 		 */
-		gpio_set_value(GPIO(6), is_on);
+		if (is_on)
+			gpio_set(GPIO(6));
+		else
+			gpio_clear(GPIO(6));
 		immediate = 1;
 #else
 		if (immediate)
-			davinci_i2c_drvvbus(is_on);
+			davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, USB_DRVVBUS, !is_on);
 		else
 			schedule_work(&evm_vbus_work);
 #endif
 	}
 #endif
+	if (immediate) {
+		vbus_state = is_on;
+		session(musb, is_on);
+	} else {
+		/* REVISIT:  if is_on, start in A_WAIT_VRISE, then OTG timer
+		 * should watch for session valid before calling session().
+		 * EVM charges C133 VERY quickly (but discharge is sloooow).
+		 */
+	}
 }
 
 static void davinci_set_vbus(struct musb *musb, int is_on)
 {
 	WARN_ON(is_on && is_peripheral_active(musb));
-	davinci_source_power(musb, is_on, 0);
+	return davinci_vbus_power(musb, is_on, 0);
 }
 
-
-#define	POLL_SECONDS	2
-
-static struct timer_list otg_workaround;
-
-static void otg_timer(unsigned long _musb)
-{
-	struct musb		*musb = (void *)_musb;
-	void __iomem		*mregs = musb->mregs;
-	u8			devctl;
-	unsigned long		flags;
-
-	/* We poll because DaVinci's won't expose several OTG-critical
-	* status change events (from the transceiver) otherwise.
-	 */
-	devctl = musb_readb(mregs, MUSB_DEVCTL);
-	DBG(7, "poll devctl %02x (%s)\n", devctl, otg_state_string(musb));
-
-	spin_lock_irqsave(&musb->lock, flags);
-	switch (musb->xceiv.state) {
-	case OTG_STATE_A_WAIT_VFALL:
-		/* Wait till VBUS falls below SessionEnd (~0.2V); the 1.3 RTL
-		 * seems to mis-handle session "start" otherwise (or in our
-		 * case "recover"), in routine "VBUS was valid by the time
-		 * VBUSERR got reported during enumeration" cases.
-		 */
-		if (devctl & MUSB_DEVCTL_VBUS) {
-			mod_timer(&otg_workaround, jiffies + POLL_SECONDS * HZ);
-			break;
-		}
-		musb->xceiv.state = OTG_STATE_A_WAIT_VRISE;
-		musb_writel(musb->ctrl_base, DAVINCI_USB_INT_SET_REG,
-			MUSB_INTR_VBUSERROR << DAVINCI_USB_USBINT_SHIFT);
-		break;
-	case OTG_STATE_B_IDLE:
-		if (!is_peripheral_enabled(musb))
-			break;
-
-		/* There's no ID-changed IRQ, so we have no good way to tell
-		 * when to switch to the A-Default state machine (by setting
-		 * the DEVCTL.SESSION flag).
-		 *
-		 * Workaround:  whenever we're in B_IDLE, try setting the
-		 * session flag every few seconds.  If it works, ID was
-		 * grounded and we're now in the A-Default state machine.
-		 *
-		 * NOTE setting the session flag is _supposed_ to trigger
-		 * SRP, but clearly it doesn't.
-		 */
-		musb_writeb(mregs, MUSB_DEVCTL,
-				devctl | MUSB_DEVCTL_SESSION);
-		devctl = musb_readb(mregs, MUSB_DEVCTL);
-		if (devctl & MUSB_DEVCTL_BDEVICE)
-			mod_timer(&otg_workaround, jiffies + POLL_SECONDS * HZ);
-		else
-			musb->xceiv.state = OTG_STATE_A_IDLE;
-		break;
-	default:
-		break;
-	}
-	spin_unlock_irqrestore(&musb->lock, flags);
-}
-
-static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
+static irqreturn_t davinci_interrupt(int irq, void *__hci)
 {
 	unsigned long	flags;
 	irqreturn_t	retval = IRQ_NONE;
 	struct musb	*musb = __hci;
-	void __iomem	*tibase = musb->ctrl_base;
+	void		*__iomem tibase = musb->ctrl_base;
 	u32		tmp;
 
-	spin_lock_irqsave(&musb->lock, flags);
+	spin_lock_irqsave(&musb->Lock, flags);
 
 	/* NOTE: DaVinci shadows the Mentor IRQs.  Don't manage them through
 	 * the Mentor registers (except for setup), use the TI ones and EOI.
@@ -299,11 +274,10 @@ static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
 	 * mask, state, "vector", and EOI registers.
 	 */
 	if (is_cppi_enabled()) {
-		u32 cppi_tx = musb_readl(tibase, DAVINCI_TXCPPI_MASKED_REG);
-		u32 cppi_rx = musb_readl(tibase, DAVINCI_RXCPPI_MASKED_REG);
-
+        u32 cppi_tx = musb_readl(tibase, DAVINCI_TXCPPI_RAW_REG);
+        u32 cppi_rx = musb_readl(tibase, DAVINCI_RXCPPI_RAW_REG);
 		if (cppi_tx || cppi_rx) {
-			DBG(4, "CPPI IRQ t%x r%x\n", cppi_tx, cppi_rx);
+			DBG(4, "<== CPPI IRQ t%x r%x\n", cppi_tx, cppi_rx);
 			cppi_completion(musb, cppi_rx, cppi_tx);
 			retval = IRQ_HANDLED;
 		}
@@ -312,7 +286,6 @@ static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
 	/* ack and handle non-CPPI interrupts */
 	tmp = musb_readl(tibase, DAVINCI_USB_INT_SRC_MASKED_REG);
 	musb_writel(tibase, DAVINCI_USB_INT_SRC_CLR_REG, tmp);
-	DBG(4, "IRQ %08x\n", tmp);
 
 	musb->int_rx = (tmp & DAVINCI_USB_RXINT_MASK)
 			>> DAVINCI_USB_RXINT_SHIFT;
@@ -320,62 +293,28 @@ static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
 			>> DAVINCI_USB_TXINT_SHIFT;
 	musb->int_usb = (tmp & DAVINCI_USB_USBINT_MASK)
 			>> DAVINCI_USB_USBINT_SHIFT;
-	 musb->int_regs = r;
 
-	/* DRVVBUS irqs are the only proxy we have (a very poor one!) for
-	 * DaVinci's missing ID change IRQ.  We need an ID change IRQ to
-	 * switch appropriately between halves of the OTG state machine.
-	 * Managing DEVCTL.SESSION per Mentor docs requires we know its
-	 * value, but DEVCTL.BDEVICE is invalid without DEVCTL.SESSION set.
-	 * Also, DRVVBUS pulses for SRP (but not at 5V) ...
-	 */
-	if (tmp & (DAVINCI_INTR_DRVVBUS << DAVINCI_USB_USBINT_SHIFT)) {
+#   if !defined (CONFIG_USB_MUSB_AVM_BOARD)
+	/* treat DRVVBUS irq like an ID change IRQ (for now) */
+	if (tmp & (1 << (8 + DAVINCI_USB_USBINT_SHIFT))) {
 		int	drvvbus = musb_readl(tibase, DAVINCI_USB_STAT_REG);
-		void __iomem *mregs = musb->mregs;
-		u8	devctl = musb_readb(mregs, MUSB_DEVCTL);
-		int	err = musb->int_usb & MUSB_INTR_VBUSERROR;
 
-		err = is_host_enabled(musb)
-				&& (musb->int_usb & MUSB_INTR_VBUSERROR);
-		if (err) {
-			/* The Mentor core doesn't debounce VBUS as needed
-			 * to cope with device connect current spikes. This
-			 * means it's not uncommon for bus-powered devices
-			 * to get VBUS errors during enumeration.
-			 *
-			 * This is a workaround, but newer RTL from Mentor
-			 * seems to allow a better one: "re"starting sessions
-			 * without waiting (on EVM, a **long** time) for VBUS
-			 * to stop registering in devctl.
-			 */
-			musb->int_usb &= ~MUSB_INTR_VBUSERROR;
-			musb->xceiv.state = OTG_STATE_A_WAIT_VFALL;
-			mod_timer(&otg_workaround, jiffies + POLL_SECONDS * HZ);
-			WARN("VBUS error workaround (delay coming)\n");
-		} else if (is_host_enabled(musb) && drvvbus) {
-			musb->is_active = 1;
+		if (drvvbus) {
 			MUSB_HST_MODE(musb);
 			musb->xceiv.default_a = 1;
-			musb->xceiv.state = OTG_STATE_A_WAIT_VRISE;
-			portstate(musb->port1_status |= USB_PORT_STAT_POWER);
-			del_timer(&otg_workaround);
+			musb->xceiv.state = OTG_STATE_A_IDLE;
 		} else {
-			musb->is_active = 0;
 			MUSB_DEV_MODE(musb);
 			musb->xceiv.default_a = 0;
 			musb->xceiv.state = OTG_STATE_B_IDLE;
-			portstate(musb->port1_status &= ~USB_PORT_STAT_POWER);
 		}
 
 		/* NOTE:  this must complete poweron within 100 msec */
-		davinci_source_power(musb, drvvbus, 0);
-		DBG(2, "VBUS %s (%s)%s, devctl %02x\n",
-				drvvbus ? "on" : "off",
-				otg_state_string(musb),
-				err ? " ERROR" : "",
-				devctl);
+		davinci_vbus_power(musb, drvvbus, 0);
+		DBG(2, "DRVVBUS %d (%s)\n", drvvbus, otg_state_string(musb));
 		retval = IRQ_HANDLED;
 	}
+#   endif
 
 	if (musb->int_tx || musb->int_rx || musb->int_usb)
 		retval |= musb_interrupt(musb);
@@ -383,14 +322,7 @@ static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
 	/* irq stays asserted until EOI is written */
 	musb_writel(tibase, DAVINCI_USB_EOI_REG, 0);
 
-	musb->int_regs = NULL;
-
-	/* poll for ID change */
-	if (is_otg_enabled(musb)
-			&& musb->xceiv.state == OTG_STATE_B_IDLE)
-		mod_timer(&otg_workaround, jiffies + POLL_SECONDS * HZ);
-
-	spin_unlock_irqrestore(&musb->lock, flags);
+	spin_unlock_irqrestore(&musb->Lock, flags);
 
 	/* REVISIT we sometimes get unhandled IRQs
 	 * (e.g. ep0).  not clear why...
@@ -400,66 +332,37 @@ static irqreturn_t davinci_interrupt(int irq, void *__hci, struct pt_regs *r)
 	return IRQ_HANDLED;
 }
 
-void musb_platform_set_mode(struct musb *musb, u8 musb_mode)
+int __devinit musb_platform_init(struct musb *musb)
 {
-	WARN("FIXME: %p not implemented\n", __func__);
-}
+	void	*__iomem tibase = musb->ctrl_base;
+	u32	revision;
 
-int __init musb_platform_init(struct musb *musb)
-{
-	void __iomem	*tibase = musb->ctrl_base;
-	u32		revision, phystatus;
-	int 		status;
-
-	musb->mregs += DAVINCI_BASE_OFFSET;
-
-	musb->clock = clk_get(NULL, "USBCLK");
+	musb->pRegs += DAVINCI_BASE_OFFSET;
+#if 0
+	/* REVISIT there's something odd about clocking, this
+	 * didn't appear do the job ...
+	 */
+	musb->clock = clk_get(pDevice, "usb");
 	if (IS_ERR(musb->clock))
 		return PTR_ERR(musb->clock);
 
 	status = clk_enable(musb->clock);
 	if (status < 0)
 		return -ENODEV;
+#endif
 
 	/* returns zero if e.g. not clocked */
 	revision = musb_readl(tibase, DAVINCI_USB_VERSION_REG);
 	if (revision == 0)
 		return -ENODEV;
 
-	if (is_host_enabled(musb))
-		setup_timer(&otg_workaround, otg_timer, (unsigned long) musb);
-
-#if defined(CONFIG_MACH_DAVINCI_EVM) || defined(CONFIG_MACH_DAVINCI_DM6467_EVM)
-	evm_vbus_work.data = musb;
-#ifdef CONFIG_USB_MUSB_OTG
-	{
-		u32 tmp;
-
-		/* clear EMACEN to enble OTG GPIO 16 for VBus power control */
-		/* Set GPIO Direction */
-		tmp = davinci_readl(DVEVM_GPIO45_DIR & ~DVEVM_GPIO45_DIR_OUT);
-		davinci_writel(tmp, DVEVM_GPIO45_DIR);
-
-		davinci_cfg_reg(DM644X_GPIO3V);
-	}
+#if defined (CONFIG_MACH_DAVINCI_EVM) && !defined (CONFIG_USB_MUSB_AVM_BOARD)
+	if (machine_is_davinci_evm())
+		evm_vbus_work.data = musb;
 #endif
-#endif
+
 	musb->board_set_vbus = davinci_set_vbus;
-	davinci_source_power(musb, 0, 1);
-
-	if (machine_is_davinci_dm355_evm()) {
-		/*
-		 * On DM355 EVM USB_ID toggle is controlled via GPIO2 output
-		 */
-		if (is_peripheral_enabled(musb))
-			gpio_direction_output(2, 0);
-		else
-			gpio_direction_output(2, 1);
-
-		/* Clear DRVVBUS_OVERRIDE */
-		 davinci_writel(davinci_readl(DM355_DEEPSLEEP_PADDR) &
-					    0xfffffff0, DM355_DEEPSLEEP_PADDR);
-	}
+	davinci_vbus_power(musb, 0, 1);
 
 	/* reset the controller */
 	musb_writel(tibase, DAVINCI_USB_CTRL_REG, 0x1);
@@ -469,21 +372,10 @@ int __init musb_platform_init(struct musb *musb)
 
 	msleep(5);
 
-	if (cpu_is_davinci_dm6467()) {
-		phystatus = davinci_readl(USBPHY_CTL_PADDR);
-		if (is_host_enabled(musb))
-			davinci_writel(phystatus | USBPHY_SESSION_VBUS |
-					    USBPHY_NDATAPOL, USBPHY_CTL_PADDR);
-		else
-			davinci_writel(phystatus | USBPHY_SESSION_VBUS |
-					USBPHY_NDATAPOL | USBPHY_PERI_USBID,
-							    USBPHY_CTL_PADDR);
-	}
-
 	/* NOTE:  irqs are in mixed mode, not bypass to pure-musb */
 	pr_debug("DaVinci OTG revision %08x phy %03x control %02x\n",
-		revision, __raw_readl((void __force __iomem *)
-				IO_ADDRESS(USBPHY_CTL_PADDR)),
+		revision,
+		__raw_readl((void *__iomem) IO_ADDRESS(USBPHY_CTL_PADDR)),
 		musb_readb(tibase, DAVINCI_USB_CTRL_REG));
 
 	musb->isr = davinci_interrupt;
@@ -492,19 +384,10 @@ int __init musb_platform_init(struct musb *musb)
 
 int musb_platform_exit(struct musb *musb)
 {
-#if defined(CONFIG_MACH_DAVINCI_EVM) && defined(CONFIG_USB_MUSB_OTG)
-	/* Set EMACEN to enable OTG GPIO 16 for Emac control */
-	/* Set GPIO Direction */
-	davinci_cfg_reg(DM644X_EMACEN);
-#endif
-
-	if (is_host_enabled(musb))
-		del_timer_sync(&otg_workaround);
-
-	davinci_source_power(musb, 0 /*off*/, 1);
+	davinci_vbus_power(musb, 0 /*off*/, 1);
 
 	/* delay, to avoid problems with module reload */
-	if (is_host_enabled(musb) && musb->xceiv.default_a) {
+	if (is_host_enabled(musb)) {
 		int	maxdelay = 30;
 		u8	devctl, warn = 0;
 
@@ -512,20 +395,19 @@ int musb_platform_exit(struct musb *musb)
 		 * long time to fall, especially on EVM with huge C133.
 		 */
 		do {
-			devctl = musb_readb(musb->mregs, MUSB_DEVCTL);
-			if (!(devctl & MUSB_DEVCTL_VBUS))
+			devctl = musb_readb(musb->pRegs, MGC_O_HDRC_DEVCTL);
+			if (!(devctl & MGC_M_DEVCTL_VBUS))
 				break;
-			if ((devctl & MUSB_DEVCTL_VBUS) != warn) {
-				warn = devctl & MUSB_DEVCTL_VBUS;
-				DBG(1, "VBUS %d\n",
-					warn >> MUSB_DEVCTL_VBUS_SHIFT);
+			if ((devctl & MGC_M_DEVCTL_VBUS) != warn) {
+				warn = devctl & MGC_M_DEVCTL_VBUS;
+				DBG(1, "VBUS %d\n", warn >> MGC_S_DEVCTL_VBUS);
 			}
 			msleep(1000);
 			maxdelay--;
 		} while (maxdelay > 0);
 
 		/* in OTG mode, another host might be connected */
-		if (devctl & MUSB_DEVCTL_VBUS)
+		if (devctl & MGC_M_DEVCTL_VBUS)
 			DBG(1, "VBUS off timeout (devctl %02x)\n", devctl);
 	}
 

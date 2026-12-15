@@ -1,4 +1,4 @@
-#include <asm/unistd_32.h>
+#include <asm-sparc/unistd.h>
 
 unsigned sparc32_dir_class[] = {
 #include <asm-generic/audit_dir_write.h>
@@ -17,11 +17,6 @@ unsigned sparc32_write_class[] = {
 
 unsigned sparc32_read_class[] = {
 #include <asm-generic/audit_read.h>
-~0U
-};
-
-unsigned sparc32_signal_class[] = {
-#include <asm-generic/audit_signal.h>
 ~0U
 };
 

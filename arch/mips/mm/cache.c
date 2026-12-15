@@ -3,14 +3,10 @@
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1994 - 2003, 06, 07 by Ralf Baechle (ralf@linux-mips.org)
- * Copyright (C) 2007 MIPS Technologies, Inc.
+ * Copyright (C) 1994 - 2003 by Ralf Baechle
  */
-#include <linux/fs.h>
-#include <linux/fcntl.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
-#include <linux/linkage.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
@@ -29,10 +25,6 @@ void (*flush_cache_range)(struct vm_area_struct *vma, unsigned long start,
 void (*flush_cache_page)(struct vm_area_struct *vma, unsigned long page,
 	unsigned long pfn);
 void (*flush_icache_range)(unsigned long start, unsigned long end);
-void (*local_flush_icache_range)(unsigned long start, unsigned long end);
-
-void (*__flush_cache_vmap)(void);
-void (*__flush_cache_vunmap)(void);
 
 /* MIPS specific cache operations */
 void (*flush_cache_sigtramp)(unsigned long addr);
@@ -40,7 +32,6 @@ void (*local_flush_data_cache_page)(void * addr);
 void (*flush_data_cache_page)(unsigned long addr);
 void (*flush_icache_all)(void);
 
-EXPORT_SYMBOL_GPL(local_flush_data_cache_page);
 EXPORT_SYMBOL(flush_data_cache_page);
 
 #ifdef CONFIG_DMA_NONCOHERENT
@@ -96,24 +87,6 @@ void __flush_dcache_page(struct page *page)
 
 EXPORT_SYMBOL(__flush_dcache_page);
 
-void __flush_anon_page(struct page *page, unsigned long vmaddr)
-{
-	unsigned long addr = (unsigned long) page_address(page);
-
-	if (pages_do_alias(addr, vmaddr)) {
-		if (page_mapped(page) && !Page_dcache_dirty(page)) {
-			void *kaddr;
-
-			kaddr = kmap_coherent(page, vmaddr);
-			flush_data_cache_page((unsigned long)kaddr);
-			kunmap_coherent();
-		} else
-			flush_data_cache_page(addr);
-	}
-}
-
-EXPORT_SYMBOL(__flush_anon_page);
-
 void __update_cache(struct vm_area_struct *vma, unsigned long address,
 	pte_t pte)
 {
@@ -133,71 +106,57 @@ void __update_cache(struct vm_area_struct *vma, unsigned long address,
 	}
 }
 
-unsigned long _page_cachable_default;
-EXPORT_SYMBOL_GPL(_page_cachable_default);
+#define __weak __attribute__((weak))
 
-static inline void setup_protection_map(void)
-{
-	protection_map[0] = PAGE_NONE;
-	protection_map[1] = PAGE_READONLY;
-	protection_map[2] = PAGE_COPY;
-	protection_map[3] = PAGE_COPY;
-	protection_map[4] = PAGE_READONLY;
-	protection_map[5] = PAGE_READONLY;
-	protection_map[6] = PAGE_COPY;
-	protection_map[7] = PAGE_COPY;
-	protection_map[8] = PAGE_NONE;
-	protection_map[9] = PAGE_READONLY;
-	protection_map[10] = PAGE_SHARED;
-	protection_map[11] = PAGE_SHARED;
-	protection_map[12] = PAGE_READONLY;
-	protection_map[13] = PAGE_READONLY;
-	protection_map[14] = PAGE_SHARED;
-	protection_map[15] = PAGE_SHARED;
-}
+static char cache_panic[] __initdata = "Yeee, unsupported cache architecture.";
 
-void __devinit cpu_cache_init(void)
+void __init cpu_cache_init(void)
 {
 	if (cpu_has_3k_cache) {
 		extern void __weak r3k_cache_init(void);
+                #ifdef CONFIG_MACH_ADI_FUSIV
+                extern void ld_mmu_lx4189(void); 
 
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-		extern void ld_mmu_lx4189(void);
-
-		if((current_cpu_data.processor_id & 0xFFFF) == PRID_IMP_FUSIV_MIPS1) {
-			ld_mmu_lx4189();
-		} else
-#endif
-			r3k_cache_init();
+                if((current_cpu_data.processor_id & 0xFFFF) ==PRID_IMP_ADI_FUSIV)
+                {
+                        ld_mmu_lx4189();
+                        printk("Fusiv LX4189 CACHES \n");
+                }
+                else
+                #endif
+		   r3k_cache_init();
+		return;
 	}
 	if (cpu_has_6k_cache) {
 		extern void __weak r6k_cache_init(void);
 
 		r6k_cache_init();
+		return;
 	}
 	if (cpu_has_4k_cache) {
 		extern void __weak r4k_cache_init(void);
 
 		r4k_cache_init();
+		return;
 	}
 	if (cpu_has_8k_cache) {
 		extern void __weak r8k_cache_init(void);
 
 		r8k_cache_init();
+		return;
 	}
 	if (cpu_has_tx39_cache) {
 		extern void __weak tx39_cache_init(void);
 
 		tx39_cache_init();
+		return;
+	}
+	if (cpu_has_sb1_cache) {
+		extern void __weak sb1_cache_init(void);
+
+		sb1_cache_init();
+		return;
 	}
 
-	setup_protection_map();
-}
-
-int __weak __uncached_access(struct file *file, unsigned long addr)
-{
-	if (file->f_flags & O_SYNC)
-		return 1;
-
-	return addr >= __pa(high_memory);
+	panic(cache_panic);
 }

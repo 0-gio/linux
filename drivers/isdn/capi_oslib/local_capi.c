@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
@@ -79,12 +80,13 @@ void LOCAL_CAPI_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsi
         return;
     }
 
-#if defined(USE_WORKQUEUES) || defined(USE_THREAD)
+#if defined(USE_WORKQUEUES)
     Suspend = CAPI_SUSPEND;
 #endif
 #if defined(USE_TASKLETS)
     Suspend = CAPI_NO_SUSPEND;
 #endif
+
     Status = Capi_Send_To_Pipe(LA->Pipe, Msg, MsgLen, Suspend); /*--- maximal 100 ms warten dann message lost ---*/
     if(Status == CAPI_PIPE_TIMEOUT || Status == CAPI_PIPE_FULL) {
         DEB_WARN("to-appl-message-pipe overflow %s\n", Capi_Pipe_Status(LA->Pipe));
@@ -441,9 +443,6 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
     if(Status == CAPI_PIPE_EMPTY || Status == CAPI_PIPE_DELETED || Status == CAPI_PIPE_TIMEOUT) {
         return ERR_QueueEmpty;
     }
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-    /*--- capi_check_latency(ApplId, (char *)__func__, 1); ---*/
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
     if(Status != 0) {
         /*--- DEB_WARN("ApplId %u Suspend %x local_capi_appl (%#x) =[%*B]\n", ApplId, Suspend, A, sizeof(*A), A); ---*/
         SYSTEM_ERROR("receive from LA->Pipe failed", ERR_ResourceError);

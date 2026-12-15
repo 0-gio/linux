@@ -1,437 +1,385 @@
 /*
- * TI DaVinci EVM board support
+ * linux/arch/arm/mach-davinci/board-evm.c
  *
- * Author: Kevin Hilman, MontaVista Software, Inc. <source@mvista.com>
+ * TI DaVinci EVM board
  *
- * 2007 (c) MontaVista Software, Inc. This file is licensed under
- * the terms of the GNU General Public License version 2. This program
- * is licensed "as is" without any warranty of any kind, whether express
- * or implied.
+ * Copyright (C) 2006 Texas Instruments.
+ *
+ * ----------------------------------------------------------------------------
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ * ----------------------------------------------------------------------------
+ *
  */
+
+/**************************************************************************
+ * Included Files
+ **************************************************************************/
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/fs.h>
+#include <linux/major.h>
+#include <linux/root_dev.h>
 #include <linux/dma-mapping.h>
 #include <linux/platform_device.h>
-#include <linux/gpio.h>
-#include <linux/leds.h>
-
-#include <linux/i2c.h>
-#include <linux/i2c/pcf857x.h>
-#include <linux/i2c/at24.h>
-
-#include <linux/mtd/mtd.h>
-#include <linux/mtd/partitions.h>
-#include <linux/mtd/physmap.h>
-#include <linux/io.h>
+#include <linux/env.h>
 
 #include <asm/setup.h>
+#include <asm/io.h>
 #include <asm/mach-types.h>
 
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 #include <asm/mach/flash.h>
 
-#include <mach/hardware.h>
-#include <mach/common.h>
-#include <mach/i2c.h>
+#include <asm/arch/irqs.h>
+#include <asm/arch/common.h>
+#include <asm/arch/hardware.h>
+#include <asm/arch/system_module.h>
+#include <asm/arch/remote_keys.h>
+#include <asm/arch/hw_control.h>
+#include "clock.h"
 
-/* other misc. init functions */
-void __init davinci_psc_init(void);
-void __init davinci_irq_init(void);
-void __init davinci_map_common_io(void);
-void __init davinci_init_common_hw(void);
+#if defined(CONFIG_MTD_PHYSMAP) || defined(CONFIG_MTD_PHYSMAP_MODULE)
+#define DO_MTD
+#endif /*--- #if defined(CONFIG_MTD_PHYSMAP) || defined(CONFIG_MTD_PHYSMAP_MODULE) ---*/
 
-#if defined(CONFIG_MTD_PHYSMAP) || \
-    defined(CONFIG_MTD_PHYSMAP_MODULE)
+extern struct platform_device davinci_evm_flash_device;
+extern struct platform_device davinci_evm_ram_device;
 
-static struct mtd_partition davinci_evm_norflash_partitions[] = {
-	/* bootloader (U-Boot, etc) in first 4 sectors */
-	{
-		.name		= "bootloader",
-		.offset		= 0,
-		.size		= 4 * SZ_64K,
-		.mask_flags	= MTD_WRITEABLE, /* force read-only */
+#if defined(CONFIG_FB_DAVINCI) || defined(CONFIG_FB_DAVINCI_MODULE)
+
+static u64 davinci_fb_dma_mask = DMA_32BIT_MASK;
+
+static struct platform_device davinci_fb_device = {
+	.name		= "davincifb",
+	.id		= -1,
+	.dev = {
+		.dma_mask		    = &davinci_fb_dma_mask,
+		.coherent_dma_mask  = DMA_32BIT_MASK,
 	},
-	/* bootloader params in the next 1 sectors */
-	{
-		.name		= "params",
-		.offset		= MTDPART_OFS_APPEND,
-		.size		= SZ_64K,
-		.mask_flags	= 0,
-	},
-	/* kernel */
-	{
-		.name		= "kernel",
-		.offset		= MTDPART_OFS_APPEND,
-		.size		= SZ_2M,
-		.mask_flags	= 0
-	},
-	/* file system */
-	{
-		.name		= "filesystem",
-		.offset		= MTDPART_OFS_APPEND,
-		.size		= MTDPART_SIZ_FULL,
-		.mask_flags	= 0
-	}
+	.num_resources = 0,
 };
-
-static struct physmap_flash_data davinci_evm_norflash_data = {
-	.width		= 2,
-	.parts		= davinci_evm_norflash_partitions,
-	.nr_parts	= ARRAY_SIZE(davinci_evm_norflash_partitions),
-};
-
-/* NOTE: CFI probe will correctly detect flash part as 32M, but EMIF
- * limits addresses to 16M, so using addresses past 16M will wrap */
-static struct resource davinci_evm_norflash_resource = {
-	.start		= DAVINCI_ASYNC_EMIF_DATA_CE0_BASE,
-	.end		= DAVINCI_ASYNC_EMIF_DATA_CE0_BASE + SZ_16M - 1,
-	.flags		= IORESOURCE_MEM,
-};
-
-static struct platform_device davinci_evm_norflash_device = {
-	.name		= "physmap-flash",
-	.id		= 0,
-	.dev		= {
-		.platform_data	= &davinci_evm_norflash_data,
-	},
-	.num_resources	= 1,
-	.resource	= &davinci_evm_norflash_resource,
-};
-
 #endif
 
-#if defined(CONFIG_BLK_DEV_PALMCHIP_BK3710) || \
-    defined(CONFIG_BLK_DEV_PALMCHIP_BK3710_MODULE)
+/*
+ * USB
+ */
+#if defined(CONFIG_USB_MUSB_HDRC) || defined(CONFIG_USB_MUSB_HDRC_MODULE)
 
-static struct resource ide_resources[] = {
+#include <linux/usb/musb.h>
+
+static struct musb_hdrc_platform_data usb_data = {
+#if     defined(CONFIG_USB_MUSB_OTG)
+	/* OTG requires a Mini-AB connector */
+	.mode           = MUSB_OTG,
+#elif   defined(CONFIG_USB_MUSB_PERIPHERAL)
+	.mode           = MUSB_PERIPHERAL,
+#elif   defined(CONFIG_USB_MUSB_HOST)
+	.mode           = MUSB_HOST,
+#endif
+	/* irlml6401 switches 5V */
+	.power          = 250,          /* sustains 3.0+ Amps (!) */
+	.potpgt         = 4,            /* ~8 msec */
+
+	/* REVISIT multipoint is a _chip_ capability; not board specific */
+	.multipoint     = 1,
+};
+
+static struct resource usb_resources [] = {
 	{
-		.start          = DAVINCI_CFC_ATA_BASE,
-		.end            = DAVINCI_CFC_ATA_BASE + 0x7ff,
+		/* physical address */
+		.start          = DAVINCI_USB_OTG_BASE,
+		.end            = DAVINCI_USB_OTG_BASE + 0x5ff,
 		.flags          = IORESOURCE_MEM,
 	},
 	{
-		.start          = IRQ_IDE,
-		.end            = IRQ_IDE,
+		.start          = IRQ_USBINT,
 		.flags          = IORESOURCE_IRQ,
 	},
 };
 
-static u64 ide_dma_mask = DMA_32BIT_MASK;
+static u64 usb_dmamask = DMA_32BIT_MASK;
 
-static struct platform_device ide_dev = {
-	.name           = "palm_bk3710",
+static struct platform_device usb_dev = {
+	.name           = "musb_hdrc",
 	.id             = -1,
-	.resource       = ide_resources,
-	.num_resources  = ARRAY_SIZE(ide_resources),
 	.dev = {
-		.dma_mask		= &ide_dma_mask,
+		.platform_data		= &usb_data,
+		.dma_mask		= &usb_dmamask,
 		.coherent_dma_mask      = DMA_32BIT_MASK,
-	},
+        },
+	.resource       = usb_resources,
+	.num_resources  = ARRAY_SIZE(usb_resources),
 };
 
-#endif
-
-/*----------------------------------------------------------------------*/
-
-/*
- * I2C GPIO expanders
- */
-
-#define PCF_Uxx_BASE(x)	(DAVINCI_N_GPIO + ((x) * 8))
-
-
-/* U2 -- LEDs */
-
-static struct gpio_led evm_leds[] = {
-	{ .name = "DS8", .active_low = 1,
-		.default_trigger = "heartbeat", },
-	{ .name = "DS7", .active_low = 1, },
-	{ .name = "DS6", .active_low = 1, },
-	{ .name = "DS5", .active_low = 1, },
-	{ .name = "DS4", .active_low = 1, },
-	{ .name = "DS3", .active_low = 1, },
-	{ .name = "DS2", .active_low = 1,
-		.default_trigger = "mmc0", },
-	{ .name = "DS1", .active_low = 1,
-		.default_trigger = "ide-disk", },
-};
-
-static const struct gpio_led_platform_data evm_led_data = {
-	.num_leds	= ARRAY_SIZE(evm_leds),
-	.leds		= evm_leds,
-};
-
-static struct platform_device *evm_led_dev;
-
-static int
-evm_led_setup(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
+static inline void setup_usb(void)
 {
-	struct gpio_led *leds = evm_leds;
+	/* REVISIT:  everything except platform_data setup should be
+	* shared between all DaVinci boards using the same core.
+	*/
 	int status;
 
-	while (ngpio--) {
-		leds->gpio = gpio++;
-		leds++;
-	}
-
-	/* what an extremely annoying way to be forced to handle
-	 * device unregistration ...
-	 */
-	evm_led_dev = platform_device_alloc("leds-gpio", 0);
-	platform_device_add_data(evm_led_dev,
-			&evm_led_data, sizeof evm_led_data);
-
-	evm_led_dev->dev.parent = &client->dev;
-	status = platform_device_add(evm_led_dev);
-	if (status < 0) {
-		platform_device_put(evm_led_dev);
-		evm_led_dev = NULL;
-	}
-	return status;
-}
-
-static int
-evm_led_teardown(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
-{
-	if (evm_led_dev) {
-		platform_device_unregister(evm_led_dev);
-		evm_led_dev = NULL;
-	}
-	return 0;
-}
-
-static struct pcf857x_platform_data pcf_data_u2 = {
-	.gpio_base	= PCF_Uxx_BASE(0),
-	.setup		= evm_led_setup,
-	.teardown	= evm_led_teardown,
-};
-
-
-/* U18 - A/V clock generator and user switch */
-
-static int sw_gpio;
-
-static ssize_t
-sw_show(struct device *d, struct device_attribute *a, char *buf)
-{
-	char *s = gpio_get_value_cansleep(sw_gpio) ? "on\n" : "off\n";
-
-	strcpy(buf, s);
-	return strlen(s);
-}
-
-static DEVICE_ATTR(user_sw, S_IRUGO, sw_show, NULL);
-
-static int
-evm_u18_setup(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
-{
-	int	status;
-
-	/* export dip switch option */
-	sw_gpio = gpio + 7;
-	status = gpio_request(sw_gpio, "user_sw");
-	if (status == 0)
-		status = gpio_direction_input(sw_gpio);
-	if (status == 0)
-		status = device_create_file(&client->dev, &dev_attr_user_sw);
-	else
-		gpio_free(sw_gpio);
+	status = platform_device_register(&usb_dev);
 	if (status != 0)
-		sw_gpio = -EINVAL;
-
-	/* audio PLL:  48 kHz (vs 44.1 or 32), single rate (vs double) */
-	gpio_request(gpio + 3, "pll_fs2");
-	gpio_direction_output(gpio + 3, 0);
-
-	gpio_request(gpio + 2, "pll_fs1");
-	gpio_direction_output(gpio + 2, 0);
-
-	gpio_request(gpio + 1, "pll_sr");
-	gpio_direction_output(gpio + 1, 0);
-
-	return 0;
+		pr_debug("setup_usb --> %d\n", status);
+	else
+		board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_USB, 1);
 }
 
-static int
-evm_u18_teardown(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
-{
-	gpio_free(gpio + 1);
-	gpio_free(gpio + 2);
-	gpio_free(gpio + 3);
+#else
+#define setup_usb(void)	do {} while(0)
+#endif  /* CONFIG_USB_MUSB_HDRC */
 
-	if (sw_gpio > 0) {
-		device_remove_file(&client->dev, &dev_attr_user_sw);
-		gpio_free(sw_gpio);
-	}
-	return 0;
-}
 
-static struct pcf857x_platform_data pcf_data_u18 = {
-	.gpio_base	= PCF_Uxx_BASE(1),
-	.n_latch	= (1 << 3) | (1 << 2) | (1 << 1),
-	.setup		= evm_u18_setup,
-	.teardown	= evm_u18_teardown,
+#ifdef	CONFIG_RTC_DRV_DAVINCI_EVM
+#define DO_RTC
+#endif
+#ifdef	CONFIG_RTC_DRV_DAVINCI_EVM_MODULE
+#define DO_RTC
+#endif
+
+#ifdef	DO_RTC
+static struct platform_device rtc_dev = {
+	.name           = "rtc_davinci_evm",
+	.id             = -1,
 };
+#endif
 
-
-/* U35 - various I/O signals used to manage USB, CF, ATA, etc */
-
-static int
-evm_u35_setup(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
-{
-	/* p0 = nDRV_VBUS (initial:  don't supply it) */
-	gpio_request(gpio + 0, "nDRV_VBUS");
-	gpio_direction_output(gpio + 0, 1);
-
-	/* p1 = VDDIMX_EN */
-	gpio_request(gpio + 1, "VDDIMX_EN");
-	gpio_direction_output(gpio + 1, 1);
-
-	/* p2 = VLYNQ_EN */
-	gpio_request(gpio + 2, "VLYNQ_EN");
-	gpio_direction_output(gpio + 2, 1);
-
-	/* p3 = n3V3_CF_RESET (initial: stay in reset) */
-	gpio_request(gpio + 3, "nCF_RESET");
-	gpio_direction_output(gpio + 3, 0);
-
-	/* (p4 unused) */
-
-	/* p5 = 1V8_WLAN_RESET (initial: stay in reset) */
-	gpio_request(gpio + 5, "WLAN_RESET");
-	gpio_direction_output(gpio + 5, 1);
-
-	/* p6 = nATA_SEL (initial: select) */
-	gpio_request(gpio + 6, "nATA_SEL");
-	gpio_direction_output(gpio + 6, 0);
-
-	/* p7 = nCF_SEL (initial: deselect) */
-	gpio_request(gpio + 7, "nCF_SEL");
-	gpio_direction_output(gpio + 7, 1);
-
-	return 0;
-}
-
-static int
-evm_u35_teardown(struct i2c_client *client, int gpio, unsigned ngpio, void *c)
-{
-	gpio_free(gpio + 7);
-	gpio_free(gpio + 6);
-	gpio_free(gpio + 5);
-	gpio_free(gpio + 3);
-	gpio_free(gpio + 2);
-	gpio_free(gpio + 1);
-	gpio_free(gpio + 0);
-	return 0;
-}
-
-static struct pcf857x_platform_data pcf_data_u35 = {
-	.gpio_base	= PCF_Uxx_BASE(2),
-	.setup		= evm_u35_setup,
-	.teardown	= evm_u35_teardown,
-};
-
-/*----------------------------------------------------------------------*/
-
-/* Most of this EEPROM is unused, but U-Boot uses some data:
- *  - 0x7f00, 6 bytes Ethernet Address
- *  - 0x0039, 1 byte NTSC vs PAL (bit 0x80 == PAL)
- *  - ... newer boards may have more
- */
-static struct at24_platform_data eeprom_info = {
-	.byte_len	= (256*1024) / 8,
-	.page_size	= 64,
-	.flags		= AT24_FLAG_ADDR16,
-};
-
-static struct i2c_board_info __initdata i2c_info[] =  {
-	{
-		I2C_BOARD_INFO("pcf8574", 0x38),
-		.platform_data	= &pcf_data_u2,
-	},
-	{
-		I2C_BOARD_INFO("pcf8574", 0x39),
-		.platform_data	= &pcf_data_u18,
-	},
-	{
-		I2C_BOARD_INFO("pcf8574", 0x3a),
-		.platform_data	= &pcf_data_u35,
-	},
-	{
-		I2C_BOARD_INFO("24c256", 0x50),
-		.platform_data	= &eeprom_info,
-	},
-	/* ALSO:
-	 * - tvl320aic33 audio codec (0x1b)
-	 * - msp430 microcontroller (0x23)
-	 * - tvp5146 video decoder (0x5d)
-	 */
-};
-
-/* The msp430 uses a slow bitbanged I2C implementation (ergo 20 KHz),
- * which requires 100 usec of idle bus after i2c writes sent to it.
- */
-static struct davinci_i2c_platform_data i2c_pdata = {
-	.bus_freq	= 20 /* kHz */,
-	.bus_delay	= 100 /* usec */,
-};
-
-static void __init evm_init_i2c(void)
-{
-	davinci_init_i2c(&i2c_pdata);
-	i2c_register_board_info(1, i2c_info, ARRAY_SIZE(i2c_info));
-}
 
 static struct platform_device *davinci_evm_devices[] __initdata = {
-#if defined(CONFIG_MTD_PHYSMAP) || \
-    defined(CONFIG_MTD_PHYSMAP_MODULE)
-	&davinci_evm_norflash_device,
+#ifdef	DO_MTD
+	&davinci_evm_flash_device,
+    &davinci_evm_ram_device,
 #endif
-#if defined(CONFIG_BLK_DEV_PALMCHIP_BK3710) || \
-    defined(CONFIG_BLK_DEV_PALMCHIP_BK3710_MODULE)
-	&ide_dev,
+#if defined(CONFIG_FB_DAVINCI) || defined(CONFIG_FB_DAVINCI_MODULE)
+	&davinci_fb_device,
+#endif
+#ifdef	DO_RTC
+	&rtc_dev,
 #endif
 };
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int power_off_in_progress = 0;
+void davinci_key_to_power_control(int keycode) {
+    struct system_regs *sys = (struct system_regs *)IO_ADDRESS(DAVINCI_SYSTEM_MODULE_BASE);
+    if(power_off_in_progress == 0)
+        return;
+    switch(keycode & 0xFF) {
+        case remote_key_power:
+#if defined(CONFIG_AVM_WATCHDOG)
+            printk("[davinci_msp_callback] reboot !\n");
+            davinci_watchdog_reset();
+            break;
+#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+#if 0
+        case remote_key_1:
+	        board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_I2C, 0);
+            goto _default;
+        case remote_key_2:
+	        board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VLYNQ, 0);
+            goto _default;
+        case remote_key_3:
+	        board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_UHPI, 0);
+            goto _default;
+        case remote_key_4:
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_AEMIF, 0);
+            goto _default;
+        case remote_key_5:
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_EMAC_WRAPPER, 0);
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_EMAC, 0);
+            goto _default;
+        case remote_key_6:
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSMSTR, 0);
+            goto _default;
+        case remote_key_7:
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSSLV, 0);
+            goto _default;
+        case remote_key_8:
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM0, 0);
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM1, 0);
+            board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM2, 0);
+            goto _default;
+        case remote_key_9:
+            sys->vdd3p3v_pwdn = 3;
+            goto _default;
+        case remote_key_0:
+	        board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_DDR_EMIF, 0);
+            goto _default;
+        case remote_key_OK:
+	        board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_GPIO, 0);
+            goto _default;
+#endif
+        default:
+_default:
+            printk("[davinci_msp_callback] receive key 0x%x\n", keycode);
+    }
+    return;
+}
+
+EXPORT_SYMBOL(davinci_key_to_power_control);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void davinci_power_off(void) {
+    struct system_regs *sys = (struct system_regs *)IO_ADDRESS(DAVINCI_SYSTEM_MODULE_BASE);
+    int davinci_clock_control(unsigned int pll_index, unsigned int output_index, unsigned int frequency);
+    void davinci_video_power_off(void);
+    unsigned int i = 0;
+    printk("[davinci_power_off] \n");
+	board_setup_psc(DAVINCI_GPSC_DSPDOMAIN, DAVINCI_LPSC_GEM, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_GEM\n"); ---*/
+	board_setup_psc(DAVINCI_GPSC_DSPDOMAIN, DAVINCI_LPSC_IMCOP, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_IMCOP\n"); ---*/
+    davinci_clock_control(0, 0, 27000000);
+    /*--- printk("[davinci_power_off] PLLI1 ==> 27.000.000 Hz\n"); ---*/
+    /*--- davinci_clock_control(1, 0, 27000000); ---*/
+    /*--- printk("[davinci_power_off] PLLI2 ==> 27.000.000 Hz\n"); ---*/
+    davinci_video_power_off();
+    /*--- printk("[davinci_power_off] disable video\n"); ---*/
+    gpio_control_hw(enable_5Volt, 0);
+    gpio_control_hw(audio_reset, 1);
+    gpio_control_hw(non_wlan_reset, 0);
+    gpio_control_hw(ephy_reset, 1);
+    gpio_control_hw(scart_sig_on, 0);
+    gpio_control_hw(ephy_power_down, 1);
+    gpio_control_hw(scart_signal_rgb, 0);
+
+#if 0
+    sys->vdd3p3v_pwdn = 3;
+    /*--- printk("[davinci_power_off] 3.3 Volt off\n"); ---*/
+#endif
+
+#if 0
+    /*--- sys->vpss_clkctl  = 0; ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_I2C, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_I2C\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VLYNQ, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_VLYNQ\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_UHPI, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_UHPI\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_AEMIF, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_AEMIF\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_EMAC_WRAPPER, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_EMAC_WRAPPER\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_EMAC, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_EMAC\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSMSTR, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_VPSSMSTR\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSSLV, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_VPSSSLV\n"); ---*/
+
+	/*--- board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_GPIO, 0); ---*/
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_GPIO\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM0, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_PWM0\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM1, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_PWM1\n"); ---*/
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_PWM2, 0);
+    /*--- printk("[davinci_power_off] DAVINCI_LPSC_PWM2\n"); ---*/
+
+	/*--- board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_DDR_EMIF, 0); ---*/
+#endif
+
+    power_off_in_progress = 1;
+    while(1) {
+#if defined(CONFIG_AVM_WATCHDOG)
+        void ar7wdt_hw_trigger(void);
+        if((i-- & 0xFFFF) == 0) {
+            printk("s");
+            ar7wdt_hw_trigger();
+        }
+#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+        schedule();
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void board_init(void)
+{
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSMSTR, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_VPSSSLV, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TPCC, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TPTC0, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TPTC1, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_GPIO, 1);
+
+	/* Turn on WatchDog timer LPSC.  Needed for RESET to work */
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER0, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER1, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_TIMER2, 1);
+
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_UART1, 1);
+	board_setup_psc(DAVINCI_GPSC_ARMDOMAIN, DAVINCI_LPSC_UART2, 1);
+
+    pm_power_off = davinci_power_off;
+
+}
 
 static void __init
 davinci_evm_map_io(void)
 {
 	davinci_map_common_io();
+
+	/* Initialize the DaVinci EVM board settigs */
+	board_init ();
 }
 
 static __init void davinci_evm_init(void)
 {
-	davinci_psc_init();
-
-#if defined(CONFIG_BLK_DEV_PALMCHIP_BK3710) || \
-    defined(CONFIG_BLK_DEV_PALMCHIP_BK3710_MODULE)
-#if defined(CONFIG_MTD_PHYSMAP) || \
-    defined(CONFIG_MTD_PHYSMAP_MODULE)
+#if defined(CONFIG_BLK_DEV_DAVINCI) || defined(CONFIG_BLK_DEV_DAVINCI_MODULE)
+#ifdef	DO_MTD
 	printk(KERN_WARNING "WARNING: both IDE and NOR flash are enabled, "
-	       "but share pins.\n\t Disable IDE for NOR support.\n");
+	       "but are pin-muxed.\n\t Disable IDE for NOR support.\n");
 #endif
 #endif
 
 	platform_add_devices(davinci_evm_devices,
 			     ARRAY_SIZE(davinci_evm_devices));
-	evm_init_i2c();
 
-	/* irlml6401 sustains over 3A, switches 5V in under 8 msec */
-	setup_usb(500, 8);
+	davinci_serial_init();
+	setup_usb();
+    gpio_control_hw(enable_5Volt, 1);
 }
 
 static __init void davinci_evm_irq_init(void)
 {
 	davinci_init_common_hw();
-	davinci_irq_init();
+	davinci_irq_init(NULL);
 }
 
 MACHINE_START(DAVINCI_EVM, "DaVinci EVM")
 	/* Maintainer: MontaVista Software <source@mvista.com> */
 	.phys_io      = IO_PHYS,
-	.io_pg_offst  = (__IO_ADDRESS(IO_PHYS) >> 18) & 0xfffc,
+	.io_pg_offst  = (io_p2v(IO_PHYS) >> 18) & 0xfffc,
 	.boot_params  = (DAVINCI_DDR_BASE + 0x100),
 	.map_io	      = davinci_evm_map_io,
 	.init_irq     = davinci_evm_irq_init,

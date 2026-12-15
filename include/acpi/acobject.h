@@ -6,7 +6,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2006, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -52,15 +52,7 @@
  * to the interpreter, and to keep track of the various handlers such as
  * address space handlers and notify handlers. The object is a constant
  * size in order to allow it to be cached and reused.
- *
- * Note: The object is optimized to be aligned and will not work if it is
- * byte-packed.
  */
-#if ACPI_MACHINE_WIDTH == 64
-#pragma pack(8)
-#else
-#pragma pack(4)
-#endif
 
 /*******************************************************************************
  *
@@ -109,8 +101,7 @@ struct acpi_object_common {
 ACPI_OBJECT_COMMON_HEADER};
 
 struct acpi_object_integer {
-	ACPI_OBJECT_COMMON_HEADER u8 fill[3];	/* Prevent warning on some compilers */
-	acpi_integer value;
+	ACPI_OBJECT_COMMON_HEADER acpi_integer value;
 };
 
 /*
@@ -155,9 +146,8 @@ struct acpi_object_event {
 struct acpi_object_mutex {
 	ACPI_OBJECT_COMMON_HEADER u8 sync_level;	/* 0-15, specified in Mutex() call */
 	u16 acquisition_depth;	/* Allow multiple Acquires, same thread */
-	acpi_mutex os_mutex;	/* Actual OS synchronization object */
-	acpi_thread_id thread_id;	/* Current owner of the mutex */
 	struct acpi_thread_state *owner_thread;	/* Current owner of the mutex */
+	acpi_mutex os_mutex;	/* Actual OS synchronization object */
 	union acpi_operand_object *prev;	/* Link for list of acquired mutexes */
 	union acpi_operand_object *next;	/* Link for list of acquired mutexes */
 	struct acpi_namespace_node *node;	/* Containing namespace node */
@@ -213,11 +203,9 @@ struct acpi_object_power_resource {
 };
 
 struct acpi_object_processor {
-	ACPI_OBJECT_COMMON_HEADER
-	    /* The next two fields take advantage of the 3-byte space before NOTIFY_INFO */
-	u8 proc_id;
+	ACPI_OBJECT_COMMON_HEADER u8 proc_id;
 	u8 length;
-	ACPI_COMMON_NOTIFY_INFO acpi_io_address address;
+	 ACPI_COMMON_NOTIFY_INFO acpi_io_address address;
 };
 
 struct acpi_object_thermal_zone {
@@ -308,33 +296,17 @@ struct acpi_object_addr_handler {
  *****************************************************************************/
 
 /*
- * The Reference object is used for these opcodes:
- * Arg[0-6], Local[0-7], index_op, name_op, ref_of_op, load_op, load_table_op, debug_op
- * The Reference.Class differentiates these types.
+ * The Reference object type is used for these opcodes:
+ * Arg[0-6], Local[0-7], index_op, name_op, zero_op, one_op, ones_op, debug_op
  */
 struct acpi_object_reference {
-	ACPI_OBJECT_COMMON_HEADER u8 class;	/* Reference Class */
-	u8 target_type;		/* Used for Index Op */
-	u8 reserved;
+	ACPI_OBJECT_COMMON_HEADER u8 target_type;	/* Used for index_op */
+	u16 opcode;
 	void *object;		/* name_op=>HANDLE to obj, index_op=>union acpi_operand_object */
-	struct acpi_namespace_node *node;	/* ref_of or Namepath */
-	union acpi_operand_object **where;	/* Target of Index */
-	u32 value;		/* Used for Local/Arg/Index/ddb_handle */
+	struct acpi_namespace_node *node;
+	union acpi_operand_object **where;
+	u32 offset;		/* Used for arg_op, local_op, and index_op */
 };
-
-/* Values for Reference.Class above */
-
-typedef enum {
-	ACPI_REFCLASS_LOCAL = 0,	/* Method local */
-	ACPI_REFCLASS_ARG = 1,	/* Method argument */
-	ACPI_REFCLASS_REFOF = 2,	/* Result of ref_of() TBD: Split to Ref/Node and Ref/operand_obj? */
-	ACPI_REFCLASS_INDEX = 3,	/* Result of Index() */
-	ACPI_REFCLASS_TABLE = 4,	/* ddb_handle - Load(), load_table() */
-	ACPI_REFCLASS_NAME = 5,	/* Reference to a named object */
-	ACPI_REFCLASS_DEBUG = 6,	/* Debug object */
-
-	ACPI_REFCLASS_MAX = 6
-} ACPI_REFERENCE_CLASSES;
 
 /*
  * Extra object is used as additional storage for types that
@@ -395,13 +367,6 @@ union acpi_operand_object {
 	struct acpi_object_extra extra;
 	struct acpi_object_data data;
 	struct acpi_object_cache_list cache;
-
-	/*
-	 * Add namespace node to union in order to simplify code that accepts both
-	 * ACPI_OPERAND_OBJECTs and ACPI_NAMESPACE_NODEs. The structures share
-	 * a common descriptor_type field in order to differentiate them.
-	 */
-	struct acpi_namespace_node node;
 };
 
 /******************************************************************************
@@ -440,7 +405,5 @@ union acpi_descriptor {
 	struct acpi_namespace_node node;
 	union acpi_parse_object op;
 };
-
-#pragma pack()
 
 #endif				/* _ACOBJECT_H */

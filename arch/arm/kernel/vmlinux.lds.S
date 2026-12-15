@@ -23,15 +23,11 @@ SECTIONS
 #else
 	. = PAGE_OFFSET + TEXT_OFFSET;
 #endif
-	.text.head : {
-		_stext = .;
-		_sinittext = .;
-		*(.text.head)
-	}
-
 	.init : {			/* Init code and data		*/
-			INIT_TEXT
-		_einittext = .;
+		_stext = .;
+			_sinittext = .;
+			*(.init.text)
+			_einittext = .;
 		__proc_info_begin = .;
 			*(.proc.info.init)
 		__proc_info_end = .;
@@ -49,7 +45,13 @@ SECTIONS
 			*(.early_param.init)
 		__early_end = .;
 		__initcall_start = .;
-			INITCALLS
+			*(.initcall1.init)
+			*(.initcall2.init)
+			*(.initcall3.init)
+			*(.initcall4.init)
+			*(.initcall5.init)
+			*(.initcall6.init)
+			*(.initcall7.init)
 		__initcall_end = .;
 		__con_initcall_start = .;
 			*(.con_initcall.init)
@@ -57,28 +59,25 @@ SECTIONS
 		__security_initcall_start = .;
 			*(.security_initcall.init)
 		__security_initcall_end = .;
-#ifdef CONFIG_BLK_DEV_INITRD
 		. = ALIGN(32);
 		__initramfs_start = .;
 			usr/built-in.o(.init.ramfs)
 		__initramfs_end = .;
-#endif
-		. = ALIGN(4096);
+		. = ALIGN(64);
 		__per_cpu_start = .;
 			*(.data.percpu)
-			*(.data.percpu.shared_aligned)
 		__per_cpu_end = .;
 #ifndef CONFIG_XIP_KERNEL
 		__init_begin = _stext;
-		INIT_DATA
+		*(.init.data)
 		. = ALIGN(4096);
 		__init_end = .;
 #endif
 	}
 
 	/DISCARD/ : {			/* Exit code and data		*/
-		EXIT_TEXT
-		EXIT_DATA
+		*(.exit.text)
+		*(.exit.data)
 		*(.exitcall.exit)
 #ifndef CONFIG_MMU
 		*(.fixup)
@@ -88,13 +87,9 @@ SECTIONS
 
 	.text : {			/* Real text segment		*/
 		_text = .;		/* Text and read-only data	*/
-			__exception_text_start = .;
-			*(.exception.text)
-			__exception_text_end = .;
-			TEXT_TEXT
+			*(.text)
 			SCHED_TEXT
 			LOCK_TEXT
-			KPROBES_TEXT
 #ifdef CONFIG_MMU
 			*(.fixup)
 #endif
@@ -125,20 +120,20 @@ SECTIONS
 		 * first, the init task union, aligned
 		 * to an 8192 byte boundary.
 		 */
-		*(.data.init_task)
+		*(.init.task)
 
 #ifdef CONFIG_XIP_KERNEL
-		. = ALIGN(THREAD_HALF_SIZE);
+		. = ALIGN(4096);
 		__init_begin = .;
-		INIT_DATA
-		. = ALIGN(THREAD_HALF_SIZE);
+		*(.init.data)
+		. = ALIGN(4096);
 		__init_end = .;
 #endif
 
-		. = ALIGN(1 << PAGE_SHIFT);
+		. = ALIGN(4096);
 		__nosave_begin = .;
 		*(.data.nosave)
-		. = ALIGN(1 << PAGE_SHIFT);
+		. = ALIGN(4096);
 		__nosave_end = .;
 
 		/*
@@ -160,12 +155,11 @@ SECTIONS
 		/*
 		 * and the usual data section
 		 */
-		DATA_DATA
+		*(.data)
 		CONSTRUCTORS
 
 		_edata = .;
 	}
-	_edata_loc = __data_loc + SIZEOF(.data);
 
 	.bss : {
 		__bss_start = .;	/* BSS				*/
@@ -182,11 +176,3 @@ SECTIONS
 	.stab.indexstr 0 : { *(.stab.indexstr) }
 	.comment 0 : { *(.comment) }
 }
-
-/*
- * These must never be empty
- * If you have to comment these two assert statements out, your
- * binutils is too old (for other reasons as well)
- */
-ASSERT((__proc_info_end - __proc_info_begin), "missing CPU support")
-ASSERT((__arch_info_end - __arch_info_begin), "no machine record defined")

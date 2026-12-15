@@ -1,46 +1,80 @@
-/*
- * MUSB OTG driver debug support
- *
+/******************************************************************
  * Copyright 2005 Mentor Graphics Corporation
  * Copyright (C) 2005-2006 by Texas Instruments
- * Copyright (C) 2006-2007 Nokia Corporation
  *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
+ * This file is part of the Inventra Controller Driver for Linux.
  *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
+ * The Inventra Controller Driver for Linux is free software; you
+ * can redistribute it and/or modify it under the terms of the GNU
+ * General Public License version 2 as published by the Free Software
+ * Foundation.
+ *
+ * The Inventra Controller Driver for Linux is distributed in
+ * the hope that it will be useful, but WITHOUT ANY WARRANTY;
+ * without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+ * License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
- * 02110-1301 USA
+ * along with The Inventra Controller Driver for Linux ; if not,
+ * write to the Free Software Foundation, Inc., 59 Temple Place,
+ * Suite 330, Boston, MA  02111-1307  USA
  *
- * THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
- * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN
- * NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ * ANY DOWNLOAD, USE, REPRODUCTION, MODIFICATION OR DISTRIBUTION
+ * OF THIS DRIVER INDICATES YOUR COMPLETE AND UNCONDITIONAL ACCEPTANCE
+ * OF THOSE TERMS.THIS DRIVER IS PROVIDED "AS IS" AND MENTOR GRAPHICS
+ * MAKES NO WARRANTIES, EXPRESS OR IMPLIED, RELATED TO THIS DRIVER.
+ * MENTOR GRAPHICS SPECIFICALLY DISCLAIMS ALL IMPLIED WARRANTIES
+ * OF MERCHANTABILITY; FITNESS FOR A PARTICULAR PURPOSE AND
+ * NON-INFRINGEMENT.  MENTOR GRAPHICS DOES NOT PROVIDE SUPPORT
+ * SERVICES OR UPDATES FOR THIS DRIVER, EVEN IF YOU ARE A MENTOR
+ * GRAPHICS SUPPORT CUSTOMER.
+ ******************************************************************/
+
+/*
+ * Inventra Controller Driver (ICD) for Linux.
  *
+ * The code managing debug files (currently in procfs).
  */
 
 #include <linux/kernel.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
-#include <linux/uaccess.h>	/* FIXME remove procfs writes */
+#include <asm/uaccess.h>	/* FIXME remove procfs writes */
+
+#ifdef CONFIG_ARM
 #include <asm/arch/hardware.h>
+#endif
 
-#include "musb_core.h"
+#include "musbdefs.h"
 
+#ifdef CONFIG_ARCH_DAVINCI
 #include "davinci.h"
+#endif
+#ifdef CONFIG_MIPS_UR8
+#include "ur8.h"
+#endif
+
+
+const char *otg_state_string(struct musb *musb)
+{
+	switch (musb->xceiv.state) {
+	case OTG_STATE_A_IDLE:		return "a_idle";
+	case OTG_STATE_A_WAIT_VRISE:	return "a_wait_vrise";
+	case OTG_STATE_A_WAIT_BCON:	return "a_wait_bcon";
+	case OTG_STATE_A_HOST:		return "a_host";
+	case OTG_STATE_A_SUSPEND:	return "a_suspend";
+	case OTG_STATE_A_PERIPHERAL:	return "a_peripheral";
+	case OTG_STATE_A_WAIT_VFALL:	return "a_wait_vfall";
+	case OTG_STATE_A_VBUS_ERR:	return "a_vbus_err";
+	case OTG_STATE_B_IDLE:		return "b_idle";
+	case OTG_STATE_B_SRP_INIT:	return "b_srp_init";
+	case OTG_STATE_B_PERIPHERAL:	return "b_peripheral";
+	case OTG_STATE_B_WAIT_ACON:	return "b_wait_acon";
+	case OTG_STATE_B_HOST:		return "b_host";
+	default:			return "UNDEFINED";
+	}
+}
 
 #ifdef CONFIG_USB_MUSB_HDRC_HCD
 
@@ -48,13 +82,8 @@ static int dump_qh(struct musb_qh *qh, char *buf, unsigned max)
 {
 	int				count;
 	int				tmp;
-	struct usb_host_endpoint	*hep;
+	struct usb_host_endpoint	*hep = qh->hep;
 	struct urb			*urb;
-	
-	if (!qh)
-		return 0;
-
-	hep = qh->hep;
 
 	count = snprintf(buf, max, "    qh %p dev%d ep%d%s max%d\n",
 			qh, qh->dev->devnum, qh->epnum,
@@ -86,7 +115,6 @@ static int dump_qh(struct musb_qh *qh, char *buf, unsigned max)
 		buf += tmp;
 		max -= tmp;
 	}
-
 	return count;
 }
 
@@ -133,15 +161,15 @@ static int dump_ep(struct musb_ep *ep, char *buffer, unsigned max)
 
 		code = snprintf(buf, max,
 				"\n%s (hw%d): %s%s, csr %04x maxp %04x\n",
-				ep->name, ep->current_epnum,
+				ep->name, ep->bEndNumber,
 				mode, ep->dma ? " dma" : "",
 				musb_readw(regs,
-					(ep->is_in || !ep->current_epnum)
-						? MUSB_TXCSR
-						: MUSB_RXCSR),
+					(ep->is_in || !ep->bEndNumber)
+						? MGC_O_HDRC_TXCSR
+						: MGC_O_HDRC_RXCSR),
 				musb_readw(regs, ep->is_in
-						? MUSB_TXMAXP
-						: MUSB_RXMAXP)
+						? MGC_O_HDRC_TXMAXP
+						: MGC_O_HDRC_RXMAXP)
 				);
 		if (code <= 0)
 			break;
@@ -149,9 +177,9 @@ static int dump_ep(struct musb_ep *ep, char *buffer, unsigned max)
 		buf += code;
 		max -= code;
 
-		if (is_cppi_enabled() && ep->current_epnum) {
-			unsigned	cppi = ep->current_epnum - 1;
-			void __iomem	*base = ep->musb->ctrl_base;
+		if (is_cppi_enabled() && ep->bEndNumber) {
+			unsigned	cppi = ep->bEndNumber - 1;
+			void __iomem	*base = ep->pThis->ctrl_base;
 			unsigned	off1 = cppi << 2;
 			void __iomem	*ram = base;
 			char		tmp[16];
@@ -170,7 +198,7 @@ static int dump_ep(struct musb_ep *ep, char *buffer, unsigned max)
 					"%08x %08x, %08x %08x; "
 					"%08x %08x %08x .. %08x\n",
 				ep->is_in ? 'T' : 'R',
-				ep->current_epnum - 1, tmp,
+				ep->bEndNumber - 1, tmp,
 				musb_readl(ram, 0 * 4),
 				musb_readl(ram, 1 * 4),
 				musb_readl(ram, 2 * 4),
@@ -195,7 +223,7 @@ static int dump_ep(struct musb_ep *ep, char *buffer, unsigned max)
 			max -= code;
 			break;
 		}
-		list_for_each_entry(req, &ep->req_list, list) {
+		list_for_each_entry (req, &ep->req_list, list) {
 			code = snprintf(buf, max, "\treq %p, %s%s%d/%d\n",
 					req,
 					req->zero ? "zero, " : "",
@@ -207,43 +235,43 @@ static int dump_ep(struct musb_ep *ep, char *buffer, unsigned max)
 			buf += code;
 			max -= code;
 		}
-	} while (0);
+	} while(0);
 	return buf - buffer;
 }
 #endif
 
 static int
-dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
+dump_end_info(struct musb *pThis, u8 bEnd, char *aBuffer, unsigned max)
 {
 	int			code = 0;
 	char			*buf = aBuffer;
-	struct musb_hw_ep	*hw_ep = &musb->endpoints[epnum];
+	struct musb_hw_ep	*pEnd = &pThis->aLocalEnd[bEnd];
 
 	do {
-		musb_ep_select(musb->mregs, epnum);
+		MGC_SelectEnd(pThis->pRegs, bEnd);
 #ifdef CONFIG_USB_MUSB_HDRC_HCD
-		if (is_host_active(musb)) {
+		if (is_host_active(pThis)) {
 			int		dump_rx, dump_tx;
-			void __iomem	*regs = hw_ep->regs;
+			void __iomem	*regs = pEnd->regs;
 
 			/* TEMPORARY (!) until we have a real periodic
 			 * schedule tree ...
 			 */
-			if (!epnum) {
+			if (!bEnd) {
 				/* control is shared, uses RX queue
 				 * but (mostly) shadowed tx registers
 				 */
-				dump_tx = !list_empty(
-					&musb->endpoints[0].in_list);
+				dump_tx = !list_empty(&pThis->control);
 				dump_rx = 0;
-			} else if (hw_ep == &musb->endpoints[1]) {
-				dump_tx = !list_empty(&hw_ep->out_list);
-				dump_rx = !list_empty(&hw_ep->in_list);
-			} else if (musb->in[epnum] || musb->out[epnum]) {
-                               if (musb->in[epnum])
-                                       dump_rx = 1;
-                               else
-                                       dump_rx = 0;
+			} else if (pEnd == pThis->bulk_ep) {
+				dump_tx = !list_empty(&pThis->out_bulk);
+				dump_rx = !list_empty(&pThis->in_bulk);
+			} else if (pThis->periodic[bEnd]) {
+				struct usb_host_endpoint	*hep;
+
+				hep = pThis->periodic[bEnd]->hep;
+				dump_rx = hep->desc.bEndpointAddress
+						& USB_ENDPOINT_DIR_MASK;
 				dump_tx = !dump_rx;
 			} else
 				break;
@@ -256,23 +284,23 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 					"max %04x type %02x; "
 					"dev %d hub %d port %d"
 					"\n",
-					epnum,
-					hw_ep->rx_double_buffered
+					bEnd,
+					pEnd->rx_double_buffered
 						? "2buf" : "1buf",
-					musb_readw(regs, MUSB_RXCSR),
-					musb_readb(regs, MUSB_RXINTERVAL),
-					musb_readw(regs, MUSB_RXMAXP),
-					musb_readb(regs, MUSB_RXTYPE),
+					musb_readw(regs, MGC_O_HDRC_RXCSR),
+					musb_readb(regs, MGC_O_HDRC_RXINTERVAL),
+					musb_readw(regs, MGC_O_HDRC_RXMAXP),
+					musb_readb(regs, MGC_O_HDRC_RXTYPE),
 					/* FIXME:  assumes multipoint */
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_RXFUNCADDR)),
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_RXHUBADDR)),
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_RXHUBPORT))
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_RXFUNCADDR)),
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_RXHUBADDR)),
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_RXHUBPORT))
 					);
 				if (code <= 0)
 					break;
@@ -281,15 +309,15 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 				max -= code;
 
 				if (is_cppi_enabled()
-						&& epnum
-						&& hw_ep->rx_channel) {
-					unsigned	cppi = epnum - 1;
+						&& bEnd
+						&& pEnd->rx_channel) {
+					unsigned	cppi = bEnd - 1;
 					unsigned	off1 = cppi << 2;
 					void __iomem	*base;
 					void __iomem	*ram;
 					char		tmp[16];
 
-					base = musb->ctrl_base;
+					base = pThis->ctrl_base;
 					ram = DAVINCI_RXCPPI_STATERAM_OFFSET(
 							cppi) + base;
 					snprintf(tmp, sizeof tmp, "%d left, ",
@@ -317,20 +345,19 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 					max -= code;
 				}
 
-				if ((hw_ep == &musb->endpoints[1] ||
-					hw_ep == musb->intr_ep)
+				if (pEnd == pThis->bulk_ep
 						&& !list_empty(
-							&hw_ep->in_list)) {
-					code = dump_queue(&hw_ep->in_list,
+							&pThis->in_bulk)) {
+					code = dump_queue(&pThis->in_bulk,
 							buf, max);
 					if (code <= 0)
 						break;
 					code = min(code, (int) max);
 					buf += code;
 					max -= code;
-				} else if (musb->in[epnum]) {
-                                       code = dump_qh(musb->in[epnum],
-                                               buf, max);
+				} else if (pThis->periodic[bEnd]) {
+					code = dump_qh(pThis->periodic[bEnd],
+							buf, max);
 					if (code <= 0)
 						break;
 					code = min(code, (int) max);
@@ -345,23 +372,23 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 					"max %04x type %02x; "
 					"dev %d hub %d port %d"
 					"\n",
-					epnum,
-					hw_ep->tx_double_buffered
+					bEnd,
+					pEnd->tx_double_buffered
 						? "2buf" : "1buf",
-					musb_readw(regs, MUSB_TXCSR),
-					musb_readb(regs, MUSB_TXINTERVAL),
-					musb_readw(regs, MUSB_TXMAXP),
-					musb_readb(regs, MUSB_TXTYPE),
+					musb_readw(regs, MGC_O_HDRC_TXCSR),
+					musb_readb(regs, MGC_O_HDRC_TXINTERVAL),
+					musb_readw(regs, MGC_O_HDRC_TXMAXP),
+					musb_readb(regs, MGC_O_HDRC_TXTYPE),
 					/* FIXME:  assumes multipoint */
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_TXFUNCADDR)),
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_TXHUBADDR)),
-					musb_readb(musb->mregs,
-						MUSB_BUSCTL_OFFSET(epnum,
-						MUSB_TXHUBPORT))
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_TXFUNCADDR)),
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_TXHUBADDR)),
+					musb_readb(pThis->pRegs,
+						MGC_BUSCTL_OFFSET(bEnd,
+						MGC_O_HDRC_TXHUBPORT))
 					);
 				if (code <= 0)
 					break;
@@ -370,13 +397,13 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 				max -= code;
 
 				if (is_cppi_enabled()
-						&& epnum
-						&& hw_ep->tx_channel) {
-					unsigned	cppi = epnum - 1;
+						&& bEnd
+						&& pEnd->tx_channel) {
+					unsigned	cppi = bEnd - 1;
 					void __iomem	*base;
 					void __iomem	*ram;
 
-					base = musb->ctrl_base;
+					base = pThis->ctrl_base;
 					ram = DAVINCI_RXCPPI_STATERAM_OFFSET(
 							cppi) + base;
 					code = snprintf(buf, max,
@@ -399,30 +426,29 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 					max -= code;
 				}
 
-				if (hw_ep == musb->endpoints
-					&& !list_empty(
-						&musb->endpoints[0].in_list)) {
-					code = dump_queue(
-						&musb->endpoints[0].in_list,
-					buf, max);
-					if (code <= 0)
-						break;
-					code = min(code, (int) max);
-					buf += code;
-					max -= code;
-				} else if (hw_ep == &musb->endpoints[1]
+				if (pEnd == pThis->control_ep
 						&& !list_empty(
-							&hw_ep->out_list)) {
-					code = dump_queue(&hw_ep->out_list,
+							&pThis->control)) {
+					code = dump_queue(&pThis->control,
 							buf, max);
 					if (code <= 0)
 						break;
 					code = min(code, (int) max);
 					buf += code;
 					max -= code;
-                               } else if (musb->out[epnum]) {
-                                       code = dump_qh(musb->out[epnum],
-                                               buf, max);
+				} else if (pEnd == pThis->bulk_ep
+						&& !list_empty(
+							&pThis->out_bulk)) {
+					code = dump_queue(&pThis->out_bulk,
+							buf, max);
+					if (code <= 0)
+						break;
+					code = min(code, (int) max);
+					buf += code;
+					max -= code;
+				} else if (pThis->periodic[bEnd]) {
+					code = dump_qh(pThis->periodic[bEnd],
+							buf, max);
 					if (code <= 0)
 						break;
 					code = min(code, (int) max);
@@ -433,19 +459,19 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 		}
 #endif
 #ifdef CONFIG_USB_GADGET_MUSB_HDRC
-		if (is_peripheral_active(musb)) {
+		if (is_peripheral_active(pThis)) {
 			code = 0;
 
-			if (hw_ep->ep_in.desc || !epnum) {
-				code = dump_ep(&hw_ep->ep_in, buf, max);
+			if (pEnd->ep_in.desc || !bEnd) {
+				code = dump_ep(&pEnd->ep_in, buf, max);
 				if (code <= 0)
 					break;
 				code = min(code, (int) max);
 				buf += code;
 				max -= code;
 			}
-			if (hw_ep->ep_out.desc) {
-				code = dump_ep(&hw_ep->ep_out, buf, max);
+			if (pEnd->ep_out.desc) {
+				code = dump_ep(&pEnd->ep_out, buf, max);
 				if (code <= 0)
 					break;
 				code = min(code, (int) max);
@@ -459,29 +485,29 @@ dump_end_info(struct musb *musb, u8 epnum, char *aBuffer, unsigned max)
 	return buf - aBuffer;
 }
 
-/* Dump the current status and compile options.
- * @param musb the device driver instance
+/** Dump the current status and compile options.
+ * @param pThis the device driver instance
  * @param buffer where to dump the status; it must be big enough hold the
  * result otherwise "BAD THINGS HAPPENS(TM)".
  */
-static int dump_header_stats(struct musb *musb, char *buffer)
+static int dump_header_stats(struct musb *pThis, char *buffer)
 {
 	int code, count = 0;
-	const void __iomem *mbase = musb->mregs;
+	const void __iomem *pBase = pThis->pRegs;
 
 	*buffer = 0;
 	count = sprintf(buffer, "Status: %sHDRC, Mode=%s "
 				"(Power=%02x, DevCtl=%02x)\n",
-			(musb->is_multipoint ? "M" : ""), MUSB_MODE(musb),
-			musb_readb(mbase, MUSB_POWER),
-			musb_readb(mbase, MUSB_DEVCTL));
+			(pThis->bIsMultipoint ? "M" : ""), MUSB_MODE(pThis),
+			musb_readb(pBase, MGC_O_HDRC_POWER),
+			musb_readb(pBase, MGC_O_HDRC_DEVCTL));
 	if (count <= 0)
 		return 0;
 	buffer += count;
 
 	code = sprintf(buffer, "OTG state: %s; %sactive\n",
-			otg_state_string(musb),
-			musb->is_active ? "" : "in");
+			otg_state_string(pThis),
+			pThis->is_active ? "" : "in");
 	if (code <= 0)
 		goto done;
 	buffer += code;
@@ -489,7 +515,7 @@ static int dump_header_stats(struct musb *musb, char *buffer)
 
 	code = sprintf(buffer,
 			"Options: "
-#ifdef CONFIG_MUSB_PIO_ONLY
+#ifdef CONFIG_USB_INVENTRA_FIFO
 			"pio"
 #elif defined(CONFIG_USB_TI_CPPI_DMA)
 			"cppi-dma"
@@ -510,44 +536,34 @@ static int dump_header_stats(struct musb *musb, char *buffer)
 #endif
 			", debug=%d [eps=%d]\n",
 		debug,
-		musb->nr_endpoints);
+		pThis->bEndCount);
 	if (code <= 0)
 		goto done;
 	count += code;
 	buffer += code;
 
-#ifdef	CONFIG_USB_GADGET_MUSB_HDRC
-	code = sprintf(buffer, "Peripheral address: %02x\n",
-			musb_readb(musb->ctrl_base, MUSB_FADDR));
-	if (code <= 0)
-		goto done;
-	buffer += code;
-	count += code;
-#endif
-
-#ifdef	CONFIG_USB_MUSB_HDRC_HCD
-	code = sprintf(buffer, "Root port status: %08x\n",
-			musb->port1_status);
-	if (code <= 0)
-		goto done;
-	buffer += code;
-	count += code;
-#endif
-
-#ifdef	CONFIG_ARCH_DAVINCI
+#if defined	(CONFIG_ARCH_DAVINCI) || defined (CONFIG_MIPS_UR8)
 	code = sprintf(buffer,
-			"DaVinci: ctrl=%02x stat=%1x phy=%03x\n"
+#ifdef CONFIG_MIPS_UR8
+            "UR8: "
+#else            
+			"DaVinci: "
+#endif
+            "ctrl=%02x stat=%1x phy=%03x\n"
 			"\trndis=%05x auto=%04x intsrc=%08x intmsk=%08x"
 			"\n",
-			musb_readl(musb->ctrl_base, DAVINCI_USB_CTRL_REG),
-			musb_readl(musb->ctrl_base, DAVINCI_USB_STAT_REG),
-			__raw_readl((void __force __iomem *)
-					IO_ADDRESS(USBPHY_CTL_PADDR)),
-			musb_readl(musb->ctrl_base, DAVINCI_RNDIS_REG),
-			musb_readl(musb->ctrl_base, DAVINCI_AUTOREQ_REG),
-			musb_readl(musb->ctrl_base,
+			musb_readl(pThis->ctrl_base, DAVINCI_USB_CTRL_REG),
+            musb_readl(pThis->ctrl_base, DAVINCI_USB_STAT_REG),
+#ifdef CONFIG_MIPS_UR8
+            0xff,/*to do*/
+#else
+			__raw_readl(IO_ADDRESS(USBPHY_CTL_PADDR)),
+#endif
+			musb_readl(pThis->ctrl_base, DAVINCI_RNDIS_REG),
+			musb_readl(pThis->ctrl_base, DAVINCI_AUTOREQ_REG),
+			musb_readl(pThis->ctrl_base,
 					DAVINCI_USB_INT_SOURCE_REG),
-			musb_readl(musb->ctrl_base,
+			musb_readl(pThis->ctrl_base,
 					DAVINCI_USB_INT_MASK_REG));
 	if (code <= 0)
 		goto done;
@@ -561,37 +577,37 @@ static int dump_header_stats(struct musb *musb, char *buffer)
 			"\n\totg %03x timer %08x"
 			"\n\tprcm conf %08x mgmt %08x; int src %08x mask %08x"
 			"\n",
-			musb_readl(musb->ctrl_base, TUSB_DEV_CONF),
-			musb_readl(musb->ctrl_base, TUSB_PHY_OTG_CTRL_ENABLE),
-			musb_readl(musb->ctrl_base, TUSB_PHY_OTG_CTRL),
-			musb_readl(musb->ctrl_base, TUSB_DEV_OTG_STAT),
-			musb_readl(musb->ctrl_base, TUSB_DEV_OTG_TIMER),
-			musb_readl(musb->ctrl_base, TUSB_PRCM_CONF),
-			musb_readl(musb->ctrl_base, TUSB_PRCM_MNGMT),
-			musb_readl(musb->ctrl_base, TUSB_INT_SRC),
-			musb_readl(musb->ctrl_base, TUSB_INT_MASK));
+			musb_readl(pThis->ctrl_base, TUSB_DEV_CONF),
+			musb_readl(pThis->ctrl_base, TUSB_PHY_OTG_CTRL_ENABLE),
+			musb_readl(pThis->ctrl_base, TUSB_PHY_OTG_CTRL),
+			musb_readl(pThis->ctrl_base, TUSB_DEV_OTG_STAT),
+			musb_readl(pThis->ctrl_base, TUSB_DEV_OTG_TIMER),
+			musb_readl(pThis->ctrl_base, TUSB_PRCM_CONF),
+			musb_readl(pThis->ctrl_base, TUSB_PRCM_MNGMT),
+			musb_readl(pThis->ctrl_base, TUSB_INT_SRC),
+			musb_readl(pThis->ctrl_base, TUSB_INT_MASK));
 	if (code <= 0)
 		goto done;
 	count += code;
 	buffer += code;
 #endif	/* DAVINCI */
 
-	if (is_cppi_enabled() && musb->dma_controller) {
+	if (is_cppi_enabled() && pThis->pDmaController) {
 		code = sprintf(buffer,
 				"CPPI: txcr=%d txsrc=%01x txena=%01x; "
 				"rxcr=%d rxsrc=%01x rxena=%01x "
 				"\n",
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_TXCPPI_CTRL_REG),
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_TXCPPI_RAW_REG),
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_TXCPPI_INTENAB_REG),
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_RXCPPI_CTRL_REG),
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_RXCPPI_RAW_REG),
-				musb_readl(musb->ctrl_base,
+				musb_readl(pThis->ctrl_base,
 						DAVINCI_RXCPPI_INTENAB_REG));
 		if (code <= 0)
 			goto done;
@@ -600,10 +616,10 @@ static int dump_header_stats(struct musb *musb, char *buffer)
 	}
 
 #ifdef CONFIG_USB_GADGET_MUSB_HDRC
-	if (is_peripheral_enabled(musb)) {
+	if (is_peripheral_enabled(pThis)) {
 		code = sprintf(buffer, "Gadget driver: %s\n",
-				musb->gadget_driver
-					? musb->gadget_driver->driver.name
+				pThis->pGadgetDriver
+					? pThis->pGadgetDriver->driver.name
 					: "(none)");
 		if (code <= 0)
 			goto done;
@@ -627,88 +643,77 @@ done:
  * E rElinquish bus (OTG)
  * H request host mode
  * h cancel host request
- * T start sending TEST_PACKET
  * D<num> set/query the debug level
  */
 static int musb_proc_write(struct file *file, const char __user *buffer,
 			unsigned long count, void *data)
 {
 	char cmd;
-	u8 reg;
+	u8 bReg;
 	struct musb *musb = (struct musb *)data;
-	void __iomem *mbase = musb->mregs;
+	void __iomem *pBase = musb->pRegs;
 
 	/* MOD_INC_USE_COUNT; */
 
-	if (unlikely(copy_from_user(&cmd, buffer, 1)))
-		return -EFAULT;
-
+	copy_from_user(&cmd, buffer, 1);
 	switch (cmd) {
 	case 'C':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_POWER)
-					| MUSB_POWER_SOFTCONN;
-			musb_writeb(mbase, MUSB_POWER, reg);
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_POWER)
+					| MGC_M_POWER_SOFTCONN;
+			musb_writeb(pBase, MGC_O_HDRC_POWER, bReg);
 		}
 		break;
 
 	case 'c':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_POWER)
-					& ~MUSB_POWER_SOFTCONN;
-			musb_writeb(mbase, MUSB_POWER, reg);
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_POWER)
+					& ~MGC_M_POWER_SOFTCONN;
+			musb_writeb(pBase, MGC_O_HDRC_POWER, bReg);
 		}
 		break;
 
 	case 'I':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_POWER)
-					| MUSB_POWER_HSENAB;
-			musb_writeb(mbase, MUSB_POWER, reg);
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_POWER)
+					| MGC_M_POWER_HSENAB;
+			musb_writeb(pBase, MGC_O_HDRC_POWER, bReg);
 		}
 		break;
 
 	case 'i':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_POWER)
-					& ~MUSB_POWER_HSENAB;
-			musb_writeb(mbase, MUSB_POWER, reg);
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_POWER)
+					& ~MGC_M_POWER_HSENAB;
+			musb_writeb(pBase, MGC_O_HDRC_POWER, bReg);
 		}
 		break;
 
 	case 'F':
-		reg = musb_readb(mbase, MUSB_DEVCTL);
-		reg |= MUSB_DEVCTL_SESSION;
-		musb_writeb(mbase, MUSB_DEVCTL, reg);
+		bReg = musb_readb(pBase, MGC_O_HDRC_DEVCTL);
+		bReg |= MGC_M_DEVCTL_SESSION;
+		musb_writeb(pBase, MGC_O_HDRC_DEVCTL, bReg);
 		break;
 
 	case 'H':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_DEVCTL);
-			reg |= MUSB_DEVCTL_HR;
-			musb_writeb(mbase, MUSB_DEVCTL, reg);
-			/* MUSB_HST_MODE( ((struct musb*)data) ); */
-			/* WARN("Host Mode\n"); */
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_DEVCTL);
+			bReg |= MGC_M_DEVCTL_HR;
+			musb_writeb(pBase, MGC_O_HDRC_DEVCTL, bReg);
+			//MUSB_HST_MODE( ((struct musb*)data) );
+			//WARN("Host Mode\n");
 		}
 		break;
 
 	case 'h':
-		if (mbase) {
-			reg = musb_readb(mbase, MUSB_DEVCTL);
-			reg &= ~MUSB_DEVCTL_HR;
-			musb_writeb(mbase, MUSB_DEVCTL, reg);
+		if (pBase) {
+			bReg = musb_readb(pBase, MGC_O_HDRC_DEVCTL);
+			bReg &= ~MGC_M_DEVCTL_HR;
+			musb_writeb(pBase, MGC_O_HDRC_DEVCTL, bReg);
 		}
 		break;
 
-	case 'T':
-		if (mbase) {
-			musb_load_testpacket(musb);
-			musb_writeb(mbase, MUSB_TESTMODE,
-					MUSB_TEST_PACKET);
-		}
-		break;
-
-#if (MUSB_DEBUG > 0)
+#if (MUSB_DEBUG>0)
 		/* set/read debug level */
 	case 'D':{
 			if (count > 1) {
@@ -716,8 +721,7 @@ static int musb_proc_write(struct file *file, const char __user *buffer,
 				int i = 0, level = 0, sign = 1;
 				int len = min(count - 1, (unsigned long)8);
 
-				if (copy_from_user(&digits, &buffer[1], len))
-					return -EFAULT;
+				copy_from_user(&digits, &buffer[1], len);
 
 				/* optional sign */
 				if (*p == '-') {
@@ -746,7 +750,6 @@ static int musb_proc_write(struct file *file, const char __user *buffer,
 		INFO("I/i: hispeed enable/disable\n");
 		INFO("F: force session start\n");
 		INFO("H: host mode\n");
-		INFO("T: start sending TEST_PACKET\n");
 		INFO("D: set/read dbug level\n");
 		break;
 #endif
@@ -756,7 +759,7 @@ static int musb_proc_write(struct file *file, const char __user *buffer,
 		break;
 	}
 
-	musb_platform_try_idle(musb, 0);
+	musb_platform_try_idle(musb);
 
 	return count;
 }
@@ -767,36 +770,36 @@ static int musb_proc_read(char *page, char **start,
 	char *buffer = page;
 	int code = 0;
 	unsigned long	flags;
-	struct musb	*musb = data;
-	unsigned	epnum;
+	struct musb	*pThis = data;
+	unsigned	bEnd;
 
 	count -= off;
 	count -= 1;		/* for NUL at end */
 	if (count <= 0)
 		return -EINVAL;
 
-	spin_lock_irqsave(&musb->lock, flags);
+	spin_lock_irqsave(&pThis->Lock, flags);
 
-	code = dump_header_stats(musb, buffer);
+	code = dump_header_stats(pThis, buffer);
 	if (code > 0) {
 		buffer += code;
 		count -= code;
 	}
 
 	/* generate the report for the end points */
-	/* REVISIT ... not unless something's connected! */
-	for (epnum = 0; count >= 0 && epnum < musb->nr_endpoints;
-			epnum++) {
-		code = dump_end_info(musb, epnum, buffer, count);
+	// REVISIT ... not unless something's connected!
+	for (bEnd = 0; count >= 0 && bEnd < pThis->bEndCount;
+			bEnd++) {
+		code = dump_end_info(pThis, bEnd, buffer, count);
 		if (code > 0) {
 			buffer += code;
 			count -= code;
 		}
 	}
 
-	musb_platform_try_idle(musb, 0);
+	musb_platform_try_idle(pThis);
 
-	spin_unlock_irqrestore(&musb->lock, flags);
+	spin_unlock_irqrestore(&pThis->Lock, flags);
 	*eof = 1;
 
 	return buffer - page;
@@ -804,11 +807,11 @@ static int musb_proc_read(char *page, char **start,
 
 void __devexit musb_debug_delete(char *name, struct musb *musb)
 {
-	if (musb->proc_entry)
+	if (musb->pProcEntry)
 		remove_proc_entry(name, NULL);
 }
 
-struct proc_dir_entry *__init
+struct proc_dir_entry *__devinit
 musb_debug_create(char *name, struct musb *data)
 {
 	struct proc_dir_entry	*pde;
@@ -818,11 +821,11 @@ musb_debug_create(char *name, struct musb *data)
 	if (!name)
 		return NULL;
 
-	data->proc_entry = pde = create_proc_entry(name,
+	data->pProcEntry = pde = create_proc_entry(name,
 					S_IFREG | S_IRUGO | S_IWUSR, NULL);
 	if (pde) {
 		pde->data = data;
-		/* pde->owner = THIS_MODULE; */
+		// pde->owner = THIS_MODULE;
 
 		pde->read_proc = musb_proc_read;
 		pde->write_proc = musb_proc_write;

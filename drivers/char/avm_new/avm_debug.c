@@ -23,6 +23,7 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/autoconf.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include <asm/fcntl.h>
@@ -36,7 +37,6 @@
 #include <linux/avm_debug.h>
 #include <linux/device.h>
 #include <linux/socket.h>
-#include <linux/jiffies.h>
 #include <linux/un.h>
 #include <linux/in.h>
 #include <linux/inet.h>
@@ -95,7 +95,6 @@ struct _debugstack {
 static struct _avm_debug {
     unsigned int init;
     spinlock_t lock;
-    spinlock_t synclock;
              unsigned char *buffer;
     volatile unsigned int read;
     volatile unsigned int write;
@@ -104,7 +103,6 @@ static struct _avm_debug {
              unsigned int lost;
     volatile unsigned int is_open;
              unsigned int major;
-             unsigned int written;
              dev_t        device;
              struct cdev *cdev;
 #if defined(AVM_DEBUG_UDEV)
@@ -119,12 +117,11 @@ static struct _avm_debug {
     struct completion on_exit;
     wait_queue_head_t wait_queue;
     struct socket *s_push;
-    char comment[64];
 } avm_debug;
 
 static int avm_debug_open(struct inode *inode, struct file *filp);
 static int avm_debug_close(struct inode *inode, struct file *filp);
-static long avm_debug_ioctl(struct file *, unsigned, unsigned long);
+static int avm_debug_ioctl(struct inode *, struct file *, unsigned, unsigned long);
 static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos);
 static unsigned int avm_debug_poll(struct file *file, poll_table * wait);
 static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos);
@@ -158,7 +155,7 @@ static ssize_t avm_debug_read_dummy(struct file *filp __attribute__ ((unused)), 
     return -ENOENT;
 }
 
-static long avm_debug_ioctl_dummy(struct file *filp __attribute__ ((unused)), unsigned cmd __attribute__ ((unused)), unsigned long arg __attribute__ ((unused))) {
+static int avm_debug_ioctl_dummy(struct inode *inode __attribute__ ((unused)), struct file *filp __attribute__ ((unused)), unsigned cmd __attribute__ ((unused)), unsigned long arg __attribute__ ((unused))) {
     return -ENOENT;
 }
 
@@ -171,20 +168,11 @@ struct file_operations avm_debug_fops = {
     release: avm_debug_close,
     write:   avm_debug_write,
     read:    avm_debug_read,
-    unlocked_ioctl:   avm_debug_ioctl,
+    ioctl:   avm_debug_ioctl,
     poll:    avm_debug_poll,
 };
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void avmdebug_lock(spinlock_t *lock, unsigned long *flags) {
-    spin_lock_irqsave(lock, *flags);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void avmdebug_unlock(spinlock_t *lock, unsigned long flags) {
-    spin_unlock_irqrestore(lock, flags);
-}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avm_debug_register_minor(int minor, 
@@ -265,7 +253,6 @@ int __init avm_debug_init(void) {
         return -ERESTARTSYS;
     }
     spin_lock_init(&avm_debug.lock);
-    spin_lock_init(&avm_debug.synclock);
     init_waitqueue_head(&avm_debug.recvwait);
 
 	avm_debug.cdev->owner = avm_debug_fops.owner;
@@ -355,27 +342,20 @@ static int avm_debug_close(struct inode *inode, struct file *filp) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static long avm_debug_ioctl(struct file *filp, unsigned cmd, unsigned long args) {
+static int avm_debug_ioctl(struct inode *inode, struct file *filp, unsigned cmd, unsigned long args) {
     unsigned int minor = (unsigned int)filp->private_data;
 
     if(avm_debug_ioctl_minor[minor])
-        return (*avm_debug_ioctl_minor[minor])(filp, cmd, args);
+        return (*avm_debug_ioctl_minor[minor])(inode, filp, cmd, args);
 
     return -ENXIO;
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int inc_idx(unsigned int idx, unsigned int max_idx) {
-    if(++idx >= max_idx) {
-        return 0;
-    }
-    return idx;
-}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     char Buffer[512], *p, *pa = NULL;
-    unsigned int org_write_length __attribute__((unused));
+    unsigned int org_write_length;
     unsigned int minor = (unsigned int)filp->private_data;
 
     if(avm_debug_write_minor[minor])
@@ -420,7 +400,7 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
 
         SKIP_SPACES(p);
 #ifdef CONFIG_PRINTK
-        printk(KERN_ERR"\n[avm_debug]redirect kernel-messages (/dev/debug)\n");
+        printk("\n[avm_debug]redirect kernel-messages (/dev/debug)\n");
         set_printk(avm_kernelprintk);
         if(!IS_ERR(&set_vprintk) && &set_vprintk) {
             set_vprintk(avm_kernelvprintk);
@@ -432,24 +412,10 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
         restore_printk();   /*--- alle weiteren Ausgaben nur noch über standard-printk ---*/
 #endif /*--- #ifdef CONFIG_PRINTK ---*/
     } else if(!strncmp(AVM_DBG_EOF, p, sizeof(AVM_DBG_EOF) - 1)) {
-        int val;
         p += sizeof(AVM_DBG_EOF) - 1;
         SKIP_SPACES(p);
-        val = (*p == '1') ? 1 : 0;
-        avm_debug.eof_sync = val;
-        if(avm_debug.eof_sync) {
-            unsigned long flags;
-            /*--- Debugbuffer nochmal reaktivieren ---*/
-            avmdebug_lock(&avm_debug.lock, &flags);
-            if(avm_debug.written >= avm_debug.size) {
-                avm_debug.read = inc_idx(avm_debug.write, avm_debug.size);
-            } else {
-                avm_debug.read = 0;
-            }
-            avmdebug_unlock(&avm_debug.lock, flags);
-            printk(KERN_ERR"---> reanimated debugbuffer: read=%d write=%d, written=%d <---\n", avm_debug.read, avm_debug.write, avm_debug.written);
-        }
-        /*--- printk(KERN_ERR"\n[avm_debug]eofsync %d\n", avm_debug.eof_sync); ---*/
+        avm_debug.eof_sync = (*p == '1') ? 1 : 0;
+        /*--- __printk("\n[avm_debug]eofsync %d\n", avm_debug.eof_sync); ---*/
     } else if(!strncmp(AVM_DBG_SIGNAL, p, sizeof(AVM_DBG_SIGNAL) - 1)) {
         int val = -1;
         p += sizeof(AVM_DBG_SIGNAL) - 1;
@@ -465,7 +431,7 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
             pdbg->CallBackDebug(p + strlen(pdbg->prefix), pdbg->refdata);
 #ifdef CONFIG_PRINTK
         } else {
-            printk(KERN_ERR"\n[avm_debug]unknown mode: use: %s, %s or %s <on>\n", PRINTK_DBG_MODE, AVM_DBG_MODE, AVM_DBG_EOF);
+            printk("\n[avm_debug]unknown mode: use: %s, %s or %s <on>\n", PRINTK_DBG_MODE, AVM_DBG_MODE, AVM_DBG_EOF);
 #endif /*--- #ifdef CONFIG_PRINTK ---*/
         }
     }
@@ -477,16 +443,16 @@ static struct _debug_client *find_dbgclient_by_prefix(char *prefix){
     struct _debug_client *pdbg;
     unsigned long flags;
 
-    avmdebug_lock(&avm_debug.lock, &flags);
+    spin_lock_irqsave(&avm_debug.lock, flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(strncmp(prefix, pdbg->prefix, strlen(pdbg->prefix)) == 0) {
-            avmdebug_unlock(&avm_debug.lock, flags);
+            spin_unlock_irqrestore(&avm_debug.lock, flags);
             return pdbg;
         }
         pdbg = pdbg->next;
     }
-    avmdebug_unlock(&avm_debug.lock, flags);
+    spin_unlock_irqrestore(&avm_debug.lock, flags);
     return NULL;
 }
 /*--------------------------------------------------------------------------------*\
@@ -503,10 +469,10 @@ static struct _debug_client *add_dbgclient(char *prefix, void (*CallBackDebug)(c
     pdbg->prefix        = (char *)pdbg + sizeof(struct _debug_client);
     strcpy(pdbg->prefix, prefix);
     pdbg->next = NULL;
-    avmdebug_lock(&avm_debug.lock, &flags);
+    spin_lock_irqsave(&avm_debug.lock, flags);
     pdbg->next                = avm_debug.dbg_clientAnker;
     avm_debug.dbg_clientAnker = pdbg;
-    avmdebug_unlock(&avm_debug.lock, flags);
+    spin_unlock_irqrestore(&avm_debug.lock, flags);
     return pdbg;
 }
 /*-------------------------------------------------------------------------------------*\
@@ -542,7 +508,7 @@ void avm_DebugCallUnRegister(void *handle){
     struct _debug_client *pdbg, *prev = NULL;
     unsigned long flags;
     DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", handle);
-    avmdebug_lock(&avm_debug.lock, &flags);
+    spin_lock_irqsave(&avm_debug.lock, flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(pdbg == handle) {
@@ -551,7 +517,7 @@ void avm_DebugCallUnRegister(void *handle){
             } else {
                 prev->next = pdbg->next;
             }
-            avmdebug_unlock(&avm_debug.lock, flags);
+            spin_unlock_irqrestore(&avm_debug.lock, flags);
             kfree(pdbg);
             DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", pdbg);
             return;
@@ -559,7 +525,7 @@ void avm_DebugCallUnRegister(void *handle){
         prev = pdbg;
         pdbg = pdbg->next;
     }
-    avmdebug_unlock(&avm_debug.lock, flags);
+    spin_unlock_irqrestore(&avm_debug.lock, flags);
     DEB_ERR("[avm_debug]avm_DebugCallUnRegister: error: no handle for %p found\n", pdbg);
 }
 EXPORT_SYMBOL(avm_DebugCallUnRegister);
@@ -576,37 +542,6 @@ static unsigned int avm_debug_poll(struct file *file, poll_table * wait) {
     return mask;
 }
 #define AVM_DBGWRAP_STR "[AVMDBG_OVR]"
-
-/*------------------------------------------------------------------------------------------*\
- * wir können nur auf physikalischen Speicher zugreifen, also müssen wir direkt aus der
- * Page schreiben - max. 4k
-\*------------------------------------------------------------------------------------------*/
-void vmalloc_memcpy(char *dest, char *src, unsigned int len) {
-
-	struct page *page;
-    unsigned int offset, bytes = 0;
-    char *address;
-
-    while (len) {
-	    page = vmalloc_to_page(src + bytes);
-        if (page) {
-            address = (char *)lowmem_page_address(page);
-            offset = (unsigned int)(src + bytes) % PAGE_SIZE;
-    
-            if ((offset + len) > PAGE_SIZE) {
-                bytes = PAGE_SIZE - offset;
-            } else {
-                bytes = len;
-            }
-
-            memcpy(dest, address + offset, bytes);
-            len -= bytes;
-        } else {    /*--- keine Page gefunden ---*/
-            len = 0;
-        }
-    }
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
@@ -638,11 +573,10 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
             }
             continue;
         }
-        avmdebug_lock(&avm_debug.lock, &flags);
+        spin_lock_irqsave(&avm_debug.lock, flags);
         locked = 1;
         local_read = avm_debug.read;
         local_write = avm_debug.write;
-
         if(local_read < local_write) {
             copy_length = local_write - local_read;
         } else {
@@ -656,7 +590,7 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
                     if(read_buffer)memcpy(read_buffer, AVM_DBGWRAP_STR, wrap_length);
                 } else {
                     locked = 0;
-                    avmdebug_unlock(&avm_debug.lock, flags);
+                    spin_unlock_irqrestore(&avm_debug.lock, flags);
                     if(copy_to_user(read_buffer, AVM_DBGWRAP_STR, wrap_length)) {
                         return -EFAULT;
                     }
@@ -669,17 +603,11 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
             copy_length = max_read_length;
         }
         if(filp == NULL) {
-            if (read_buffer) {
-                if (oops_in_progress) {
-                    vmalloc_memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
-                } else {
-                    memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
-                }
-            }
+            if(read_buffer)memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
         } else {
             if(locked) {
                 locked = 0;
-                avmdebug_unlock(&avm_debug.lock, flags);
+                spin_unlock_irqrestore(&avm_debug.lock, flags);
             }
             if(copy_to_user(read_buffer, avm_debug.buffer + local_read, copy_length)) {
                 /*--- DEB_ERR("[avm_debug]: copy_to_user failed (read_pos %llu / copy length %u)\n", read_pos ? *read_pos : 0, copy_length); ---*/
@@ -687,13 +615,13 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
             }
         }
         if(locked == 0) {
-            avmdebug_lock(&avm_debug.lock, &flags);
+            spin_lock_irqsave(&avm_debug.lock, flags);
         }
         if(local_read + copy_length >= avm_debug.size)
             avm_debug.read = 0;
         else
             avm_debug.read = local_read + copy_length;
-        avmdebug_unlock(&avm_debug.lock, flags);
+        spin_unlock_irqrestore(&avm_debug.lock, flags);
         break;
     }
     if(read_pos)*read_pos += copy_length + wrap_length;
@@ -711,45 +639,40 @@ static unsigned int avm_debugfill(void) {
     }
     return size;
 }
-/*------------------------------------------------------------------------------------------*\
- * ret: letzte Zeichen war \r bzw. \n
-\*------------------------------------------------------------------------------------------*/
-int DebugPrintf_Puts(char *DebugData, unsigned int length) {
-    unsigned int local_read, local_write, wrap = 0;
-    unsigned long flags;
-    int ret = 0;
-
-    if((DebugData == NULL) || (length == 0)) {
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int inc_idx(unsigned int idx, unsigned int max_idx) {
+    if(++idx >= max_idx) {
         return 0;
     }
-    if(*(DebugData+length-1) == '\r' ||
-       *(DebugData+length-1) == '\n' ) {
-        ret = 1;
+    return idx;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void DebugPrintf_Puts(char *DebugData, unsigned int length) {
+    unsigned int local_read, local_write, wrap = 0;
+    unsigned long flags;
+
+    if(DebugData == NULL) {
+        return;
     }
-    avmdebug_lock(&avm_debug.lock, &flags);
+    spin_lock_irqsave(&avm_debug.lock, flags);
     local_write = avm_debug.write;
     local_read  = avm_debug.read;
-    avm_debug.written += length;
     while(length--) {
-        avm_debug.buffer[local_write] = *DebugData++;
         local_write = inc_idx(local_write, avm_debug.size);
         if(local_write == local_read) {
             wrap++;
         }
+        avm_debug.buffer[local_write] = *DebugData++;
     }
     if(wrap) {
         avm_debug.read = inc_idx(local_write, avm_debug.size);
         avm_debug.wrap = wrap;
     }
     avm_debug.write = local_write;
-#if defined(CONFIG_SMP)
-    __wake_up_locked(&avm_debug.recvwait, TASK_INTERRUPTIBLE); /*--- sonst Gefahr eines SPINLOCK lockup deadlock bei SMP, wenn aus Irq-Kontext ---*/
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-    avmdebug_unlock(&avm_debug.lock, flags);
-#if !defined(CONFIG_SMP)
+    spin_unlock_irqrestore(&avm_debug.lock, flags);
     wake_up_interruptible(&avm_debug.recvwait);
-#endif/*--- #if !defined(CONFIG_SMP) ---*/
-    return ret;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -862,8 +785,8 @@ struct _avmdebug_datahandler {
     unsigned int Pos; 
     unsigned int Sum; 
     int field_length, field_prec;
+    unsigned int NextIsLong;
     enum { no_extension = '\0', name_of_text_symbol = 'S', name_of_function_pointer ='F', adress_range_in_struct_resource='R', dump_memory = 'B'} p_ext;
-    unsigned char NextIsLong;
     unsigned char FillZero;
     unsigned char Leftjust;
     char SetSign;
@@ -1171,8 +1094,7 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
         pud->Pos += sizeof("(null)") - 1;
         return;
     }
-#if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
     if((((unsigned int)B < 0x80000000))) {
 #elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)B < 0x94000000) || ((unsigned int)B >= 0x98000000)) &&
@@ -1186,7 +1108,6 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
             B = tmp;
         }
     }
-#endif/*--- #if !defined(CONFIG_MACH_ATHEROS) ---*/
     if(pud->Leftjust == TRUE) { /*--- reverse ---*/
         B += pud->field_length - 1;
     }
@@ -1221,8 +1142,7 @@ STATIC void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *p
     if(pstring == NULL) {
         pstring = "(null)";
     }
-#if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
     if((((unsigned int)pstring < 0x80000000))) {
 #elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     if((((unsigned int)pstring < 0x94000000) || ((unsigned int)pstring >= 0x98000000)) &&
@@ -1236,7 +1156,6 @@ STATIC void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *p
             pstring = tmp;
         }
     }
-#endif/*--- #if !defined(CONFIG_MACH_ATHEROS) ---*/
     if (pud->field_prec == 0) {
         pud->field_prec = MAX_DEBUG_MESSAGE_LEN - pud->Pos - 2;
     }
@@ -1289,76 +1208,40 @@ unsigned char *alloc_debugstack(unsigned int **used) {
     unsigned long flags;
     unsigned int i;
     for(i = 0; i < MAX_DEBUG_STACK; i++) { 
-        avmdebug_lock(&avm_debug.lock, &flags);
+        spin_lock_irqsave(&avm_debug.lock, flags);
         if(avm_debug.debugstack[i].used == 0) {
             avm_debug.debugstack[i].used = 1;
-            avmdebug_unlock(&avm_debug.lock, flags);
+            spin_unlock_irqrestore(&avm_debug.lock, flags);
             *used = (unsigned int *)&avm_debug.debugstack[i].used;
             return avm_debug.debugstack[i].buf;
         } else {
-            avmdebug_unlock(&avm_debug.lock, flags);
+            spin_unlock_irqrestore(&avm_debug.lock, flags);
         }
     }
     return NULL;
 }
-
-#if defined(CONFIG_SMP)
-#define CPU_ARGUMENT_STRING()  "[%x] "
-#define CPU_ID()    ,smp_processor_id()
-#else
-#define CPU_ARGUMENT_STRING() " "
-#define CPU_ID()    
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-
-#if defined(CONFIG_PRINTK_TIME)
-#define TIME_ARGUMENT_STRING()  "[%5lu.%06lu]" 
-#define TIME_ARGUMENT()         (unsigned long)(clk), clk_rem / 1000
-#else
-#define TIME_ARGUMENT_STRING()  "[%08lu]"
-#define TIME_ARGUMENT()         (unsigned long)(jiffies)
-#endif
 /*-------------------------------------------------------------------------------------*\
- * Mode: in: 0x1 print timestamp
- *       out: 0x1 last was \r bzw. \n
 \*-------------------------------------------------------------------------------------*/
-int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
+int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker) {
     struct _avmdebug_datahandler ud, *pud = &ud;
     char *DebugData;
     unsigned int *used;
-    int cr = 0, len;
 
     DebugData = alloc_debugstack(&used);
     if(DebugData == NULL) {
         avm_debug.lost++;
-        if(Mode) *Mode = cr;
         return 0;
     }
     if(avm_debug.lost) {
-#if defined(CONFIG_PRINTK_TIME)
-        /* Follow the token with the time */
-		unsigned long clk_rem;
-        unsigned long long clk = cpu_clock(smp_processor_id());
-		clk_rem = do_div(clk, 1000000000);
-#endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-        len = sprintf(DebugData, "<"TIME_ARGUMENT_STRING()"debug-message lost %d >", TIME_ARGUMENT(), avm_debug.lost);
-        if(len > 0) {
-            pud->Sum = len;
-            cr = DebugPrintf_Puts(DebugData, pud->Sum);
-        }
+        sprintf(DebugData, "<[%08lu]debug-message lost %d >", jiffies, avm_debug.lost);
+        DebugPrintf_Puts(DebugData, strlen(DebugData));
+        pud->Sum = strlen(DebugData);
         avm_debug.lost = 0;
     }
-    if(Mode && (*Mode == 1)) {
-#if defined(CONFIG_PRINTK_TIME)
-        /* Follow the token with the time */
-		unsigned long clk_rem;
-        unsigned long long clk = cpu_clock(smp_processor_id());
-		clk_rem = do_div(clk, 1000000000);
-#endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-        len = sprintf(DebugData, TIME_ARGUMENT_STRING() CPU_ARGUMENT_STRING(), TIME_ARGUMENT() CPU_ID());
-        if(len > 0) {
-            pud->Sum = len;
-            cr = DebugPrintf_Puts(DebugData, pud->Sum);
-        }
+    if(Mode == 1) {
+        sprintf(DebugData, "[%08lu]", jiffies);
+        DebugPrintf_Puts(DebugData, strlen(DebugData));
+        pud->Sum        = 10;
     } else {
         pud->Sum        = 0;
     }
@@ -1493,12 +1376,10 @@ int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
 
     if(pud->Pos == 0) {
         *used = 0;
-        if(Mode) *Mode = cr;
         return pud->Sum;
     }
     *(DebugData + pud->Pos) = '\0';
-    cr = DebugPrintf_Puts(DebugData, pud->Pos);
-    if(Mode) *Mode = cr;
+    DebugPrintf_Puts(DebugData, pud->Pos);
     *used = 0;
     return pud->Pos + pud->Sum;
 }
@@ -1507,11 +1388,10 @@ EXPORT_SYMBOL(avm_DebugvPrintf);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...) {
-    int print_time = 1;
     va_list marker;
     va_start(marker,format);
     if(avm_debug.init) {
-        avm_DebugvPrintf(&print_time, format, marker);
+        avm_DebugvPrintf(1, format, marker);
     } else {
         vprintk(format, marker);
     }
@@ -1519,7 +1399,8 @@ void avm_DebugPrintf(const char *format, ...) {
 }
 
 #ifdef CONFIG_PRINTK
-static char syncbuf[257];
+static char syncbuf[256];
+static spinlock_t lock = SPIN_LOCK_UNLOCKED;
 /*--------------------------------------------------------------------------------*\
  * avm_DebugPrintf -> printk
  * aber nur das letzte 1 Kbyte
@@ -1527,12 +1408,11 @@ static char syncbuf[257];
 #define OUTPUT_LASTBUFFER       4096
 static void avmdebug_sync(void) {
     int start = 0;
-    unsigned long flags;
-    unsigned long actlen, waste = 0, mw;
+    unsigned long actlen, flags, waste = 0, mw;
     if(avm_debug.init == 0) {
         return;
     }
-    avmdebug_lock(&avm_debug.synclock, &flags);
+    spin_lock_irqsave(&lock, flags);
     actlen = avm_debugfill();
     if(actlen > OUTPUT_LASTBUFFER) {
         waste = actlen - OUTPUT_LASTBUFFER;
@@ -1558,7 +1438,7 @@ static void avmdebug_sync(void) {
     if(start) {
         __printk("\n---- eof avmdebug ----\n");
     }
-    avmdebug_unlock(&avm_debug.synclock, flags);
+    spin_unlock_irqrestore(&lock, flags);
 }
 #endif /*--- #ifdef CONFIG_PRINTK ---*/
 /*--------------------------------------------------------------------------------*\
@@ -1566,7 +1446,7 @@ static void avmdebug_sync(void) {
 static int avm_kernelvprintk(const char *format, va_list args){
     int r = 0;
 #ifdef CONFIG_PRINTK
-    r = avm_DebugvPrintf(NULL, format, args);
+    r = avm_DebugvPrintf(0, format, args);
 #endif  /*--- #ifdef CONFIG_PRINTK ---*/
     return r;
 }
@@ -1577,9 +1457,7 @@ static int avm_kernelvprintk(const char *format, va_list args){
 static int avm_kernelprintk(const char *format, ...) {
 #ifdef CONFIG_PRINTK
     va_list marker;
-    static int loglevel;
-    static int last_was_nl;
-    int print_time = 0;
+    int loglevel;
 
     if(oops_in_progress) {
         int ret;
@@ -1593,36 +1471,17 @@ static int avm_kernelprintk(const char *format, ...) {
         va_end(marker);
         return ret;
     }
-	if (format[0] == '<') {
-		unsigned char c = format[1];
-		if (c && format[2] == '>') {
-			switch (c) {
-                case '0' ... '7': /* loglevel */
-                    loglevel = c - '0';
-                    /* Fallthrough - make sure we're on a new line */
-                case 'd': /* KERN_DEFAULT */
-                    if (!last_was_nl) {
-                        last_was_nl = DebugPrintf_Puts("\n", 1);
-                    }
-#if defined(CONFIG_PRINTK_TIME)
-                    print_time = 1;
-#endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
-                /* Fallthrough - skip the loglevel */
-                case 'c': /* KERN_CONT */
-                    format += 3;
-                    break;
-			}
-        }
+    if(format[0] == '<' && format[1] >='0' &&
+       format[1] <= '7' && format[2] == '>') {
+        loglevel = format[1] - '0';
+        format  += 3;
+    } else {
+        loglevel = default_message_loglevel;
     }
-    if(loglevel < console_loglevel) {
+    if(loglevel <= console_loglevel) {
         int ret;
         va_start(marker,format);
-        ret = avm_DebugvPrintf(&print_time, format, marker);
-        last_was_nl = print_time;
-        if(last_was_nl) {
-            /*--- letzte Zeichen war \r bzw \n -> Loglevel auf Default ---*/
-            loglevel = default_message_loglevel;
-        }
+        ret = avm_DebugvPrintf(0, format, marker);
         va_end(marker);
         return ret;
     }
@@ -1637,39 +1496,18 @@ EXPORT_SYMBOL(avm_DebugPrintf);
 /*--------------------------------------------------------------------------------*\
  * signal 0 .. 31
 \*--------------------------------------------------------------------------------*/
-void avm_DebugSignal(unsigned int signal){
+void avm_DebugSignal(unsigned int signal) {
     if(avm_debug.init) {
         unsigned long flags;
         avm_DebugPrintf("%s: %x %s %d\n", __func__, signal & 0x1F, signal & 0x80000000 ? "user pid:" : "kernel info:", (signal & ~0x80000000) >> 8);
         signal &= 0x1F;
-        avmdebug_lock(&avm_debug.lock, &flags);
+        spin_lock_irqsave(&avm_debug.lock, flags);
         avm_debug.signal |= 0x1 << signal;
-#if defined(CONFIG_SMP)
-        __wake_up_locked(&avm_debug.wait_queue, TASK_INTERRUPTIBLE); /*--- sonst Gefahr eines SPINLOCK lockup deadlock bei SMP, wenn aus Irq-Kontext ---*/
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-        avmdebug_unlock(&avm_debug.lock, flags);
-#if !defined(CONFIG_SMP)
+        spin_unlock_irqrestore(&avm_debug.lock, flags);
         wake_up_interruptible(&avm_debug.wait_queue);
-#endif/*--- #if !defined(CONFIG_SMP) ---*/
     }
 }
 EXPORT_SYMBOL(avm_DebugSignal);
-
-/*--------------------------------------------------------------------------------*\
- * signal 0 .. 31
-\*--------------------------------------------------------------------------------*/
-void avm_DebugSignalLog(unsigned int signal, char *fmt, ...){
-    if(avm_debug.init) {
-        va_list marker;
-        va_start(marker,fmt);
-        avm_DebugPrintf("avm_DebugSignal:");
-        avm_DebugvPrintf(NULL, fmt, marker);
-        avm_DebugPrintf("\n");
-        va_end(marker);
-        avm_DebugSignal(signal);
-    }
-}
-EXPORT_SYMBOL(avm_DebugSignalLog);
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -1743,7 +1581,6 @@ static void push_mailexit(struct _avm_debug *pdbg) {
 #endif
     if(pdbg->s_push) {
         sock_release(pdbg->s_push);
-        pdbg->s_push = NULL;
     }
 }
 #define TIME_DIFF(act, old) ((unsigned long)(act) - (unsigned long)(old)) 
@@ -1774,10 +1611,10 @@ static int avmdebug_thread( void *data ) {
             /* interrupted by signal -> exit */ 
             break;
         }
-        avmdebug_lock(&avm_debug.lock, &flags);
+        spin_lock_irqsave(&avm_debug.lock, flags);
         sig = pdbg->signal | timeoutsignal;
         pdbg->signal = 0;
-        avmdebug_unlock(&avm_debug.lock, flags);
+        spin_unlock_irqrestore(&avm_debug.lock, flags);
         /*--- avm_DebugPrintf("[avmdebug]sig %lx tsig %lx timeout %ld\n", sig, timeoutsignal, timeout); ---*/
         while(sig) {
             switch(sig){
@@ -1790,7 +1627,7 @@ static int avmdebug_thread( void *data ) {
                     } else {
                         timeoutsignal |= 0x1 << 0;
                         timeout = min(timeout, PUSHMAIL_RETRIGGER - TIME_DIFF(jiffies, pushmail_lastjiffies));
-                        /*--- avm_DebugPrintf("[avmdebug]trigger too early: wait %d sec", timeout / HZ); ---*/
+                        /*--- avm_DebugPrintf("[avmdebug]trigger to early: wait %d sec", timeout / HZ); ---*/
                     }
                     sig &= ~(0x1 << 0);
                     break; 

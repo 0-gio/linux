@@ -36,7 +36,7 @@ enum _tffs_id {
     FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
-    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
+    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,
 
     /*-------------------------------------------------------------------------------------*\
      * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
@@ -119,7 +119,6 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
     FLASH_FS_ID_PROV_TEL_FONCTRL  = 0x003F,   /*--- /var/flash/provider-default/fonctrl ---*/
     FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
-    FLASH_FS_ID_TAM_CONFIG        = 0x0091,     /*--- /var/flash/tamconf ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
@@ -138,7 +137,7 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIGD           = 0x00A1,   /* /var/flash/configd */
 
     /*-------------------------------------------------------------------------------------*\
-     * Fritz Mini || DOCSIS (/var/flash/docsis.nvram 0x0042)
+     * Fritz Mini
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_PROV_BROWSER_DATA = 0x0042,   /*--- /var/flash/provider-default/browser-data ---*/
     FLASH_FS_ID_BROWSER_DATA      = 0x00A8,   /*--- /var/flash/browser-data ---*/
@@ -190,25 +189,11 @@ enum _tffs_id {
     FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
     FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
-    FLASH_FS_ID_FEATOVLCFG          = 0xD7,   /* /var/flash/featovl.cfg */
-    FLASH_FS_ID_USBGSMCFG           = 0xD8,   /* /var/flash/usbgsm.cfg */
-    FLASH_FS_ID_PLCPIB              = 0xD9,   /* /var/flash/plc.pib, Konfig fuer Produkte mit internem Powerline ohne eigenen Flash */
-    FLASH_FS_ID_MODULE_MEMORY       = 0xDA,   /* /var/flash/modulemem, Modulspeicherinfo */
 
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
-    /*-------------------------------------------------------------------------------------*\
-     * Home automation, AHA 
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_AHACFG              = 0xE1,   /* /var/flash/aha.cfg, Allgemeine Konfig fuer AHA -Basis- */
-    FLASH_FS_ID_AHAUSRCFG           = 0xE2,   /* /var/flash/ahausr.cfg, Konfig fuer Google-Kalender, Benutzerdaten -Networking- */
-    FLASH_FS_ID_AHASTATCFG          = 0xE3,   /* /var/flash/ahastat.cfg, Konfig fuer Profilic, Statistik und Zeitschaltwerte -Basis- */
-    FLASH_FS_ID_AHADECTCFG          = 0xE4,   /* /var/flash/ahadect.cfg, Konfig fuer DECT -Basis- */
-    FLASH_FS_ID_AHANETCFG           = 0xE5,   /* /var/flash/ahanet.cfg, Konfig fuer Vernetzung auf AHA-Ebene -Basis- */
-    FLASH_FS_ID_AHAGLOBALCFG        = 0xE6,   /* /var/flash/ahaglobal.cfg, Konfig/Speicher fuer globale Daten auf AHA-Ebene -Basis- */
-    FLASH_FS_ID_AHAPUSHMAILCFG      = 0xE7,   /* /var/flash/ahapushmail.cfg, Konfiguration fuer Pushmail auf AHA-Ebene -Basis- */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -286,7 +271,6 @@ enum _tffs_id {
     FLASH_FS_TR069_PASSPHRASE     = 0x01C1,  
     FLASH_FS_WEBGUI_PASS          = 0x01C2,
     FLASH_FS_PROVIDER_DEFAULT     = 0x01C3,
-    FLASH_FS_MODULE_MEMORY        = 0x01C4,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -416,11 +400,7 @@ static inline int provider_default_mapping(int id) {
 struct _TFFS_Name_Table {
     unsigned int id;
     char Name[64];
-}; 
-
-#if !defined(URLADER_EXTERN)
-struct _TFFS_Name_Table TFFS_Name_Table[MAX_ENV_ENTRY];
-#endif
+} TFFS_Name_Table[MAX_ENV_ENTRY];
 
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init {
@@ -429,7 +409,6 @@ struct _TFFS_Name_Table_Init {
 };
 #endif /*--- #if defined(URLADER) ---*/ 
 
-#if !defined(URLADER_EXTERN)
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init T_Init[] = 
 #else /*--- #if defined(URLADER) ---*/ 
@@ -438,7 +417,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@I" },
+    { FLASH_FS_TABLE_VERSION,     "@G" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -478,7 +457,7 @@ struct _TFFS_Name_Table T_Init[] =
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
-    { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
+    /*--- { FLASH_FS_LINUX_FS_START,    "linux_fs_start" }, ---*/
     /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },
@@ -490,7 +469,6 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MODETTY0,          "modetty0" },
     { FLASH_FS_MODETTY1,          "modetty1" },
     /*--- { FLASH_FS_MODULATION,        "modulation" }, ---*/
-    { FLASH_FS_MODULE_MEMORY,     "modulemem" },
     { FLASH_FS_MTD_0,             "mtd0" },
     { FLASH_FS_MTD_1,             "mtd1" },
     { FLASH_FS_MTD_2,             "mtd2" },
@@ -528,7 +506,6 @@ struct _TFFS_Name_Table T_Init[] =
     { 0, "zuende" }
 };
 /*--- !!! <- alphabetisch sortiert !!!!! ---*/
-#endif /*--- #if !defined(EXTERN) ---*/
 #endif /*--- #if defined(TFFS_NAME_TABLE) ---*/
 
 /*-----------------------------------------------------------------------------------------*\
@@ -623,8 +600,6 @@ extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 void tffs_panic_log_open(void);
 void tffs_panic_log_close(void);
 extern void tffs_panic_log_write(char *buffer, unsigned int len);
-extern unsigned int tffs_panic_log_suppress;
-void tffs_panic_log_register_spi(void);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #define TFFS_EVENT_CLEANUP      (1 << 0)
