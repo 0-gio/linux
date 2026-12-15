@@ -1,7 +1,7 @@
 /*
  * rtl8306.c: RTL8306S switch driver
  *
- * Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
+ * Copyright (C) 2009 Felix Fietkau <nbd@nbd.name>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -25,26 +25,27 @@
 #include <linux/switch.h>
 #include <linux/delay.h>
 #include <linux/phy.h>
+#include <linux/version.h>
 
-//#define DEBUG 1
+// #define DEBUG 1
 
 /* Global (PHY0) */
-#define RTL8306_REG_PAGE		16
-#define RTL8306_REG_PAGE_LO		(1 << 15)
-#define RTL8306_REG_PAGE_HI		(1 << 1) /* inverted */
+#define RTL8306_REG_PAGE 16
+#define RTL8306_REG_PAGE_LO (1 << 15)
+#define RTL8306_REG_PAGE_HI (1 << 1) /* inverted */
 
-#define RTL8306_NUM_VLANS		16
-#define RTL8306_NUM_PORTS		6
-#define RTL8306_PORT_CPU		5
-#define RTL8306_NUM_PAGES		4
-#define RTL8306_NUM_REGS		32
+#define RTL8306_NUM_VLANS 16
+#define RTL8306_NUM_PORTS 6
+#define RTL8306_PORT_CPU 5
+#define RTL8306_NUM_PAGES 4
+#define RTL8306_NUM_REGS 32
 
-#define RTL_NAME_S          "RTL8306S"
-#define RTL_NAME_SD         "RTL8306SD"
-#define RTL_NAME_SDM        "RTL8306SDM"
-#define RTL_NAME_UNKNOWN    "RTL8306(unknown)"
+#define RTL_NAME_S "RTL8306S"
+#define RTL_NAME_SD "RTL8306SD"
+#define RTL_NAME_SDM "RTL8306SDM"
+#define RTL_NAME_UNKNOWN "RTL8306(unknown)"
 
-#define RTL8306_MAGIC	0x8306
+#define RTL8306_MAGIC 0x8306
 
 static LIST_HEAD(phydevs);
 
@@ -94,24 +95,24 @@ struct rtl_reg {
 #define RTL_VLAN_REG(id, reg) \
 	(RTL_REG_VLAN0_##reg + (id * RTL_VLAN_REGOFS(reg)))
 
-#define RTL_GLOBAL_REGATTR(reg) \
-	.id = RTL_REG_##reg, \
+#define RTL_GLOBAL_REGATTR(reg)  \
+	.id = RTL_REG_##reg,     \
 	.type = SWITCH_TYPE_INT, \
-	.ofs = 0, \
+	.ofs = 0,                \
 	.set = rtl_attr_set_int, \
 	.get = rtl_attr_get_int
 
-#define RTL_PORT_REGATTR(reg) \
-	.id = RTL_REG_PORT0_##reg, \
-	.type = SWITCH_TYPE_INT, \
-	.ofs = RTL_PORT_REGOFS(reg), \
+#define RTL_PORT_REGATTR(reg)         \
+	.id = RTL_REG_PORT0_##reg,    \
+	.type = SWITCH_TYPE_INT,      \
+	.ofs = RTL_PORT_REGOFS(reg),  \
 	.set = rtl_attr_set_port_int, \
 	.get = rtl_attr_get_port_int
 
-#define RTL_VLAN_REGATTR(reg) \
-	.id = RTL_REG_VLAN0_##reg, \
-	.type = SWITCH_TYPE_INT, \
-	.ofs = RTL_VLAN_REGOFS(reg), \
+#define RTL_VLAN_REGATTR(reg)         \
+	.id = RTL_REG_VLAN0_##reg,    \
+	.type = SWITCH_TYPE_INT,      \
+	.ofs = RTL_VLAN_REGOFS(reg),  \
 	.set = rtl_attr_set_vlan_int, \
 	.get = rtl_attr_get_vlan_int
 
@@ -135,9 +136,9 @@ enum rtl_regidx {
 	RTL_REG_VLAN_FILTER,
 	RTL_REG_VLAN_TAG_ONLY,
 	RTL_REG_VLAN_TAG_AWARE,
-#define RTL_VLAN_ENUM(id) \
+#define RTL_VLAN_ENUM(id)       \
 	RTL_REG_VLAN##id##_VID, \
-	RTL_REG_VLAN##id##_PORTMASK
+		RTL_REG_VLAN##id##_PORTMASK
 	RTL_VLAN_ENUM(0),
 	RTL_VLAN_ENUM(1),
 	RTL_VLAN_ENUM(2),
@@ -154,19 +155,19 @@ enum rtl_regidx {
 	RTL_VLAN_ENUM(13),
 	RTL_VLAN_ENUM(14),
 	RTL_VLAN_ENUM(15),
-#define RTL_PORT_ENUM(id) \
-	RTL_REG_PORT##id##_PVID, \
-	RTL_REG_PORT##id##_NULL_VID_REPLACE, \
-	RTL_REG_PORT##id##_NON_PVID_DISCARD, \
-	RTL_REG_PORT##id##_VID_INSERT, \
-	RTL_REG_PORT##id##_TAG_INSERT, \
-	RTL_REG_PORT##id##_LINK, \
-	RTL_REG_PORT##id##_SPEED, \
-	RTL_REG_PORT##id##_NWAY, \
-	RTL_REG_PORT##id##_NRESTART, \
-	RTL_REG_PORT##id##_DUPLEX, \
-	RTL_REG_PORT##id##_RXEN, \
-	RTL_REG_PORT##id##_TXEN
+#define RTL_PORT_ENUM(id)                            \
+	RTL_REG_PORT##id##_PVID,                     \
+		RTL_REG_PORT##id##_NULL_VID_REPLACE, \
+		RTL_REG_PORT##id##_NON_PVID_DISCARD, \
+		RTL_REG_PORT##id##_VID_INSERT,       \
+		RTL_REG_PORT##id##_TAG_INSERT,       \
+		RTL_REG_PORT##id##_LINK,             \
+		RTL_REG_PORT##id##_SPEED,            \
+		RTL_REG_PORT##id##_NWAY,             \
+		RTL_REG_PORT##id##_NRESTART,         \
+		RTL_REG_PORT##id##_DUPLEX,           \
+		RTL_REG_PORT##id##_RXEN,             \
+		RTL_REG_PORT##id##_TXEN
 	RTL_PORT_ENUM(0),
 	RTL_PORT_ENUM(1),
 	RTL_PORT_ENUM(2),
@@ -176,45 +177,45 @@ enum rtl_regidx {
 };
 
 static const struct rtl_reg rtl_regs[] = {
-	[RTL_REG_CHIPID]         = { 0, 4, 30, 16,  0, 0 },
-	[RTL_REG_CHIPVER]        = { 0, 4, 31,  8,  0, 0 },
-	[RTL_REG_CHIPTYPE]       = { 0, 4, 31,  2,  8, 0 },
+	[RTL_REG_CHIPID] = { 0, 4, 30, 16, 0, 0 },
+	[RTL_REG_CHIPVER] = { 0, 4, 31, 8, 0, 0 },
+	[RTL_REG_CHIPTYPE] = { 0, 4, 31, 2, 8, 0 },
 
 	/* CPU port number */
-	[RTL_REG_CPUPORT]        = { 2, 4, 21,  3,  0, 0 },
+	[RTL_REG_CPUPORT] = { 2, 4, 21, 3, 0, 0 },
 	/* Enable CPU port function */
-	[RTL_REG_EN_CPUPORT]     = { 3, 2, 21,  1, 15, 1 },
+	[RTL_REG_EN_CPUPORT] = { 3, 2, 21, 1, 15, 1 },
 	/* Enable CPU port tag insertion */
-	[RTL_REG_EN_TAG_OUT]     = { 3, 2, 21,  1, 12, 0 },
+	[RTL_REG_EN_TAG_OUT] = { 3, 2, 21, 1, 12, 0 },
 	/* Enable CPU port tag removal */
-	[RTL_REG_EN_TAG_CLR]     = { 3, 2, 21,  1, 11, 0 },
+	[RTL_REG_EN_TAG_CLR] = { 3, 2, 21, 1, 11, 0 },
 	/* Enable CPU port tag checking */
-	[RTL_REG_EN_TAG_IN]      = { 0, 4, 21,  1,  7, 0 },
-	[RTL_REG_EN_TRUNK]       = { 0, 0, 19,  1, 11, 1 },
-	[RTL_REG_TRUNK_PORTSEL]  = { 0, 0, 16,  1,  6, 1 },
-	[RTL_REG_RESET]          = { 0, 0, 16,  1, 12, 0 },
+	[RTL_REG_EN_TAG_IN] = { 0, 4, 21, 1, 7, 0 },
+	[RTL_REG_EN_TRUNK] = { 0, 0, 19, 1, 11, 1 },
+	[RTL_REG_TRUNK_PORTSEL] = { 0, 0, 16, 1, 6, 1 },
+	[RTL_REG_RESET] = { 0, 0, 16, 1, 12, 0 },
 
-	[RTL_REG_TRAP_CPU]       = { 3, 2, 22,  1,  6, 0 },
-	[RTL_REG_CPU_LINKUP]     = { 0, 6, 22,  1, 15, 0 },
+	[RTL_REG_TRAP_CPU] = { 3, 2, 22, 1, 6, 0 },
+	[RTL_REG_CPU_LINKUP] = { 0, 6, 22, 1, 15, 0 },
 
-	[RTL_REG_VLAN_TAG_ONLY]  = { 0, 0, 16,  1,  8, 1 },
-	[RTL_REG_VLAN_FILTER]    = { 0, 0, 16,  1,  9, 1 },
-	[RTL_REG_VLAN_TAG_AWARE] = { 0, 0, 16,  1, 10, 1 },
-	[RTL_REG_VLAN_ENABLE]    = { 0, 0, 18,  1,  8, 1 },
+	[RTL_REG_VLAN_TAG_ONLY] = { 0, 0, 16, 1, 8, 1 },
+	[RTL_REG_VLAN_FILTER] = { 0, 0, 16, 1, 9, 1 },
+	[RTL_REG_VLAN_TAG_AWARE] = { 0, 0, 16, 1, 10, 1 },
+	[RTL_REG_VLAN_ENABLE] = { 0, 0, 18, 1, 8, 1 },
 
-#define RTL_VLAN_REGS(id, phy, page, regofs) \
+#define RTL_VLAN_REGS(id, phy, page, regofs)                             \
 	[RTL_REG_VLAN##id##_VID] = { page, phy, 25 + regofs, 12, 0, 0 }, \
 	[RTL_REG_VLAN##id##_PORTMASK] = { page, phy, 24 + regofs, 6, 0, 0 }
-	RTL_VLAN_REGS( 0, 0, 0, 0),
-	RTL_VLAN_REGS( 1, 1, 0, 0),
-	RTL_VLAN_REGS( 2, 2, 0, 0),
-	RTL_VLAN_REGS( 3, 3, 0, 0),
-	RTL_VLAN_REGS( 4, 4, 0, 0),
-	RTL_VLAN_REGS( 5, 0, 1, 2),
-	RTL_VLAN_REGS( 6, 1, 1, 2),
-	RTL_VLAN_REGS( 7, 2, 1, 2),
-	RTL_VLAN_REGS( 8, 3, 1, 2),
-	RTL_VLAN_REGS( 9, 4, 1, 2),
+	RTL_VLAN_REGS(0, 0, 0, 0),
+	RTL_VLAN_REGS(1, 1, 0, 0),
+	RTL_VLAN_REGS(2, 2, 0, 0),
+	RTL_VLAN_REGS(3, 3, 0, 0),
+	RTL_VLAN_REGS(4, 4, 0, 0),
+	RTL_VLAN_REGS(5, 0, 1, 2),
+	RTL_VLAN_REGS(6, 1, 1, 2),
+	RTL_VLAN_REGS(7, 2, 1, 2),
+	RTL_VLAN_REGS(8, 3, 1, 2),
+	RTL_VLAN_REGS(9, 4, 1, 2),
 	RTL_VLAN_REGS(10, 0, 1, 4),
 	RTL_VLAN_REGS(11, 1, 1, 4),
 	RTL_VLAN_REGS(12, 2, 1, 4),
@@ -222,17 +223,17 @@ static const struct rtl_reg rtl_regs[] = {
 	RTL_VLAN_REGS(14, 4, 1, 4),
 	RTL_VLAN_REGS(15, 0, 1, 6),
 
-#define REG_PORT_SETTING(port, phy) \
-	[RTL_REG_PORT##port##_SPEED] = { 0, phy, 0, 1, 13, 0 }, \
-	[RTL_REG_PORT##port##_NWAY] = { 0, phy, 0, 1, 12, 0 }, \
-	[RTL_REG_PORT##port##_NRESTART] = { 0, phy, 0, 1, 9, 0 }, \
-	[RTL_REG_PORT##port##_DUPLEX] = { 0, phy, 0, 1, 8, 0 }, \
-	[RTL_REG_PORT##port##_TXEN] = { 0, phy, 24, 1, 11, 0 }, \
-	[RTL_REG_PORT##port##_RXEN] = { 0, phy, 24, 1, 10, 0 }, \
-	[RTL_REG_PORT##port##_LINK] = { 0, phy, 1, 1, 2, 0 }, \
+#define REG_PORT_SETTING(port, phy)                                         \
+	[RTL_REG_PORT##port##_SPEED] = { 0, phy, 0, 1, 13, 0 },             \
+	[RTL_REG_PORT##port##_NWAY] = { 0, phy, 0, 1, 12, 0 },              \
+	[RTL_REG_PORT##port##_NRESTART] = { 0, phy, 0, 1, 9, 0 },           \
+	[RTL_REG_PORT##port##_DUPLEX] = { 0, phy, 0, 1, 8, 0 },             \
+	[RTL_REG_PORT##port##_TXEN] = { 0, phy, 24, 1, 11, 0 },             \
+	[RTL_REG_PORT##port##_RXEN] = { 0, phy, 24, 1, 10, 0 },             \
+	[RTL_REG_PORT##port##_LINK] = { 0, phy, 1, 1, 2, 0 },               \
 	[RTL_REG_PORT##port##_NULL_VID_REPLACE] = { 0, phy, 22, 1, 12, 0 }, \
 	[RTL_REG_PORT##port##_NON_PVID_DISCARD] = { 0, phy, 22, 1, 11, 0 }, \
-	[RTL_REG_PORT##port##_VID_INSERT] = { 0, phy, 22, 2, 9, 0 }, \
+	[RTL_REG_PORT##port##_VID_INSERT] = { 0, phy, 22, 2, 9, 0 },        \
 	[RTL_REG_PORT##port##_TAG_INSERT] = { 0, phy, 22, 2, 0, 0 }
 
 	REG_PORT_SETTING(0, 0),
@@ -251,7 +252,6 @@ static const struct rtl_reg rtl_regs[] = {
 	[RTL_REG_PORT4_PVID] = REG_PORT_PVID(4, 0, 0),
 	[RTL_REG_PORT5_PVID] = REG_PORT_PVID(0, 1, 2),
 };
-
 
 static inline void
 rtl_set_page(struct rtl_priv *priv, unsigned int page)
@@ -311,7 +311,6 @@ rtl_rmw(struct switch_dev *dev, unsigned int page, unsigned int phy, unsigned in
 	bus->write(bus, phy, reg, r);
 	return bus->read(bus, phy, reg); /* flush */
 }
-
 
 static inline int
 rtl_get(struct switch_dev *dev, enum rtl_regidx s)
@@ -544,9 +543,8 @@ rtl_attr_set_int(struct switch_dev *dev, const struct switch_attr *attr, struct 
 	/* access to phy register 22 on port 4/5
 	 * needs phy status save/restore */
 	if ((val->port_vlan > 3) &&
-		(rtl_regs[idx].reg == 22) &&
-		(rtl_regs[idx].page == 0)) {
-
+	    (rtl_regs[idx].reg == 22) &&
+	    (rtl_regs[idx].page == 0)) {
 		rtl_phy_save(dev, val->port_vlan, &port);
 		rtl_set(dev, idx, val->value.i);
 		rtl_phy_restore(dev, val->port_vlan, &port);
@@ -586,13 +584,17 @@ rtl_attr_get_port_int(struct switch_dev *dev, const struct switch_attr *attr, st
 	return rtl_attr_get_int(dev, attr, val);
 }
 
-static int 
+static int
 rtl_get_port_link(struct switch_dev *dev, int port, struct switch_port_link *link)
 {
 	if (port >= RTL8306_NUM_PORTS)
 		return -EINVAL;
 
+	/* in case the link changes from down to up, the register is only updated on read */
 	link->link = rtl_get(dev, RTL_PORT_REG(port, LINK));
+	if (!link->link)
+		link->link = rtl_get(dev, RTL_PORT_REG(port, LINK));
+
 	if (!link->link)
 		return 0;
 
@@ -690,8 +692,7 @@ rtl_set_ports(struct switch_dev *dev, struct switch_val *val)
 	unsigned int oldmask;
 	int i;
 
-	for(i = 0; i < val->len; i++)
-	{
+	for (i = 0; i < val->len; i++) {
 		struct switch_port *port = &val->value.ports[i];
 		bool tagged = false;
 
@@ -701,7 +702,7 @@ rtl_set_ports(struct switch_dev *dev, struct switch_val *val)
 			continue;
 
 		if ((i == dev->cpu_port) ||
-			(port->flags & (1 << SWITCH_PORT_FLAG_TAGGED)))
+		    (port->flags & (1 << SWITCH_PORT_FLAG_TAGGED)))
 			tagged = true;
 
 		/* fix up PVIDs for added ports */
@@ -872,7 +873,7 @@ rtl8306_config_init(struct phy_device *pdev)
 	int err;
 
 	/* Only init the switch for the primary PHY */
-	if (pdev->addr != 0)
+	if (pdev->mdio.addr != 0)
 		return 0;
 
 	val.value.i = 1;
@@ -882,12 +883,12 @@ rtl8306_config_init(struct phy_device *pdev)
 	priv->dev.ops = &rtl8306_ops;
 	priv->do_cpu = 0;
 	priv->page = -1;
-	priv->bus = pdev->bus;
+	priv->bus = pdev->mdio.bus;
 
 	chipid = rtl_get(dev, RTL_REG_CHIPID);
 	chipver = rtl_get(dev, RTL_REG_CHIPVER);
 	chiptype = rtl_get(dev, RTL_REG_CHIPTYPE);
-	switch(chiptype) {
+	switch (chiptype) {
 	case 0:
 	case 2:
 		strncpy(priv->hwname, RTL_NAME_S, sizeof(priv->hwname));
@@ -920,7 +921,6 @@ rtl8306_config_init(struct phy_device *pdev)
 	return 0;
 }
 
-
 static int
 rtl8306_fixup(struct phy_device *pdev)
 {
@@ -928,13 +928,13 @@ rtl8306_fixup(struct phy_device *pdev)
 	u16 chipid;
 
 	/* Attach to primary LAN port and WAN port */
-	if (pdev->addr != 0 && pdev->addr != 4)
+	if (pdev->mdio.addr != 0 && pdev->mdio.addr != 4)
 		return 0;
 
 	memset(&priv, 0, sizeof(priv));
 	priv.fixup = true;
 	priv.page = -1;
-	priv.bus = pdev->bus;
+	priv.bus = pdev->mdio.bus;
 	chipid = rtl_get(&priv.dev, RTL_REG_CHIPID);
 	if (chipid == 0x5988)
 		pdev->phy_id = RTL8306_MAGIC;
@@ -952,14 +952,14 @@ rtl8306_probe(struct phy_device *pdev)
 		 * share one rtl_priv instance between virtual phy
 		 * devices on the same bus
 		 */
-		if (priv->bus == pdev->bus)
+		if (priv->bus == pdev->mdio.bus)
 			goto found;
 	}
 	priv = kzalloc(sizeof(struct rtl_priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
-	priv->bus = pdev->bus;
+	priv->bus = pdev->mdio.bus;
 
 found:
 	pdev->priv = priv;
@@ -980,7 +980,7 @@ rtl8306_config_aneg(struct phy_device *pdev)
 	struct rtl_priv *priv = pdev->priv;
 
 	/* Only for WAN */
-	if (pdev->addr == 0)
+	if (pdev->mdio.addr == 0)
 		return 0;
 
 	/* Restart autonegotiation */
@@ -996,7 +996,7 @@ rtl8306_read_status(struct phy_device *pdev)
 	struct rtl_priv *priv = pdev->priv;
 	struct switch_dev *dev = &priv->dev;
 
-	if (pdev->addr == 4) {
+	if (pdev->mdio.addr == 4) {
 		/* WAN */
 		pdev->speed = rtl_get(dev, RTL_PORT_REG(4, SPEED)) ? SPEED_100 : SPEED_10;
 		pdev->duplex = rtl_get(dev, RTL_PORT_REG(4, DUPLEX)) ? DUPLEX_FULL : DUPLEX_HALF;
@@ -1025,27 +1025,23 @@ rtl8306_read_status(struct phy_device *pdev)
 	return 0;
 }
 
-
 static struct phy_driver rtl8306_driver = {
-	.name		= "Realtek RTL8306S",
-	.flags		= PHY_HAS_MAGICANEG,
-	.phy_id		= RTL8306_MAGIC,
-	.phy_id_mask	= 0xffffffff,
-	.features	= PHY_BASIC_FEATURES,
-	.probe		= &rtl8306_probe,
-	.remove		= &rtl8306_remove,
-	.config_init	= &rtl8306_config_init,
-	.config_aneg	= &rtl8306_config_aneg,
-	.read_status	= &rtl8306_read_status,
-	.driver		= { .owner = THIS_MODULE,},
+	.name = "Realtek RTL8306S",
+	.phy_id = RTL8306_MAGIC,
+	.phy_id_mask = 0xffffffff,
+	.features = PHY_BASIC_FEATURES,
+	.probe = &rtl8306_probe,
+	.remove = &rtl8306_remove,
+	.config_init = &rtl8306_config_init,
+	.config_aneg = &rtl8306_config_aneg,
+	.read_status = &rtl8306_read_status,
 };
-
 
 static int __init
 rtl_init(void)
 {
 	phy_register_fixup_for_id(PHY_ANY_ID, rtl8306_fixup);
-	return phy_driver_register(&rtl8306_driver);
+	return phy_driver_register(&rtl8306_driver, THIS_MODULE);
 }
 
 static void __exit
@@ -1057,4 +1053,3 @@ rtl_exit(void)
 module_init(rtl_init);
 module_exit(rtl_exit);
 MODULE_LICENSE("GPL");
-

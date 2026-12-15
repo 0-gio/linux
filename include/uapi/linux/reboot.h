@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _UAPI_LINUX_REBOOT_H
 #define _UAPI_LINUX_REBOOT_H
 
@@ -35,5 +36,12 @@
 #define	LINUX_REBOOT_CMD_KEXEC		0x45584543
 
 
+/*
+ * Reboot reasons passed as $REASON to kernel.poweroff_cmd.
+ *
+ * THERMAL  Thermal protection shutdown.
+ */
+
+#define LINUX_REBOOT_REASON_THERMAL	"thermal"
 
 #endif /* _UAPI_LINUX_REBOOT_H */

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015 The Linux Foundation. All rights reserved.
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/kernel.h>
@@ -20,11 +12,11 @@
 #include <linux/clk-provider.h>
 #include <linux/regmap.h>
 #include <linux/reset-controller.h>
+#include <linux/math64.h>
 #include <linux/delay.h>
 #include <linux/clk.h>
 
 #include <dt-bindings/clock/qcom,gcc-ipq4019.h>
-#include <dt-bindings/reset/qcom,gcc-ipq4019.h>
 
 #include "common.h"
 #include "clk-regmap.h"
@@ -36,11 +28,8 @@
 #define to_clk_regmap_div(_hw) container_of(to_clk_regmap(_hw),\
 					struct clk_regmap_div, clkr)
 
-#define to_clk_pll_div(_hw) container_of((to_clk_regmap_div(_hw)),\
-						struct clk_pll_div, cdiv)
-
-#define to_clk_pll_vco(_hw) container_of((to_clk_regmap_div(_hw)),\
-						struct clk_pll_vco, cdiv)
+#define to_clk_fepll(_hw) container_of(to_clk_regmap_div(_hw),\
+						struct clk_fepll, cdiv)
 
 enum {
 	P_XO,
@@ -54,30 +43,36 @@ enum {
 };
 
 /*
- * struct clk_pll_vco - vco feedback divider corresponds to PLL_DIV register
+ * struct clk_fepll_vco - vco feedback divider corresponds for FEPLL clocks
  * @fdbkdiv_shift: lowest bit for FDBKDIV
  * @fdbkdiv_width: number of bits in FDBKDIV
- * @cdiv: divider values for PLL_DIV
+ * @refclkdiv_shift: lowest bit for REFCLKDIV
+ * @refclkdiv_width: number of bits in REFCLKDIV
+ * @reg: PLL_DIV register address
  */
-struct clk_pll_vco {
+struct clk_fepll_vco {
 	u32 fdbkdiv_shift;
 	u32 fdbkdiv_width;
-	struct clk_regmap_div cdiv;
+	u32 refclkdiv_shift;
+	u32 refclkdiv_width;
+	u32 reg;
 };
 
 /*
- * struct clk_pll_div - clk divider corresponds to PLL_DIV register
+ * struct clk_fepll - clk divider corresponds to FEPLL clocks
  * @fixed_div: fixed divider value if divider is fixed
  * @parent_map: map from software's parent index to hardware's src_sel field
  * @cdiv: divider values for PLL_DIV
+ * @pll_vco: vco feedback divider
  * @div_table: mapping for actual divider value to register divider value
  *             in case of non fixed divider
  * @freq_tbl: frequency table
  */
-struct clk_pll_div {
+struct clk_fepll {
 	u32 fixed_div;
 	const u8 *parent_map;
 	struct clk_regmap_div cdiv;
+	const struct clk_fepll_vco *pll_vco;
 	const struct clk_div_table *div_table;
 	const struct freq_tbl *freq_tbl;
 };
@@ -163,14 +158,18 @@ static struct parent_map gcc_xo_ddr_500_200_map[] = {
 	{  P_DDRPLLAPSS, 1 },
 };
 
+/*
+ * Contains index for safe clock during APSS freq change.
+ * fepll500 is being used as safe clock so initialize it
+ * with its index in parents list gcc_xo_ddr_500_200.
+ */
+static const int gcc_ipq4019_cpu_safe_parent = 2;
 static const char * const gcc_xo_ddr_500_200[] = {
 	"xo",
 	"fepll200",
 	"fepll500",
 	"ddrpllapss",
 };
-
-#define F(f, s, h, m, n) { (f), (s), (2 * (h) - 1), (m), (n) }
 
 static const struct freq_tbl ftbl_gcc_audio_pwm_clk[] = {
 	F(48000000, P_XO, 1, 0, 0),
@@ -541,13 +540,13 @@ static struct clk_branch gcc_gp3_clk = {
 };
 
 static const struct freq_tbl ftbl_gcc_sdcc1_apps_clk[] = {
-	F(144000,    P_XO,       1,  3, 240),
-	F(400000,    P_XO,       1,  1, 0),
-	F(20000000,  P_FEPLL500, 1,  1, 25),
-	F(25000000,  P_FEPLL500, 1,  1, 20),
-	F(50000000,  P_FEPLL500, 1,  1, 10),
-	F(100000000, P_FEPLL500, 1,  1, 5),
-	F(192000000, P_DDRPLL,   1,  0, 0),
+	F(144000,    P_XO,			1,  3, 240),
+	F(400000,    P_XO,			1,  1, 0),
+	F(20000000,  P_FEPLL500,		1,  1, 25),
+	F(25000000,  P_FEPLL500,		1,  1, 20),
+	F(50000000,  P_FEPLL500,		1,  1, 10),
+	F(100000000, P_FEPLL500,		1,  1, 5),
+	F(192000000, P_DDRPLL,			1,  0, 0),
 	{ }
 };
 
@@ -1207,107 +1206,56 @@ static struct clk_branch gcc_wcss5g_rtc_clk = {
 	},
 };
 
-/*
- * Calculates the rate from parent rate and divider and round the rate
- * in MHz. This function takes the parent rate in kHz and returns the
- * rate in Hz.
- */
-static unsigned long clk_calc_divider_rate(unsigned long parent_rate,
-				unsigned int div)
+/* Calculates the VCO rate for FEPLL. */
+static u64 clk_fepll_vco_calc_rate(struct clk_fepll *pll_div,
+				   unsigned long parent_rate)
 {
-	u32 rate;
+	const struct clk_fepll_vco *pll_vco = pll_div->pll_vco;
+	u32 fdbkdiv, refclkdiv, cdiv;
+	u64 vco;
 
-	rate = parent_rate / div;
-
-	/*
-	 * This rate is in kHz and returned value should be rounded
-	 * in MHz. So divide the value with 1000 and multiply it with
-	 * 1000(rate value was divided with 1000) * 1000(kHz to MHz).
-	 */
-	rate /= 1000;
-	rate *= 1000000;
-
-	return rate;
-}
-
-/*
- * Calculates the VCO rate for PLL.
- * VCO rate value is greater than unsigned long limit. Since this is an
- * intermediate clock node for actual PLL dividers, so it returns the
- * rate in kHz. The child nodes will return the value in Hz after its
- * divide operation.
- */
-static unsigned long clk_regmap_vco_recalc_rate(struct clk_hw *hw,
-						unsigned long parent_rate)
-{
-	struct clk_pll_vco *rcg = to_clk_pll_vco(hw);
-	u32 fdbkdiv, refclkdiv, cdiv, vco;
-
-	regmap_read(rcg->cdiv.clkr.regmap, rcg->cdiv.reg, &cdiv);
-	refclkdiv = (cdiv >> rcg->cdiv.shift) & (BIT(rcg->cdiv.width) - 1);
-	fdbkdiv = (cdiv >> rcg->fdbkdiv_shift) & (BIT(rcg->fdbkdiv_width) - 1);
+	regmap_read(pll_div->cdiv.clkr.regmap, pll_vco->reg, &cdiv);
+	refclkdiv = (cdiv >> pll_vco->refclkdiv_shift) &
+		    (BIT(pll_vco->refclkdiv_width) - 1);
+	fdbkdiv = (cdiv >> pll_vco->fdbkdiv_shift) &
+		  (BIT(pll_vco->fdbkdiv_width) - 1);
 
 	vco = parent_rate / refclkdiv;
-	vco /= 1000;
 	vco *= 2;
 	vco *= fdbkdiv;
 
 	return vco;
 }
 
-static const struct clk_ops clk_regmap_vco_ops = {
-	.recalc_rate = clk_regmap_vco_recalc_rate,
-};
-
-static struct clk_pll_vco gcc_apps_ddrpll_vco = {
+static const struct clk_fepll_vco gcc_apss_ddrpll_vco = {
 	.fdbkdiv_shift = 16,
 	.fdbkdiv_width = 8,
-	.cdiv.reg = 0x2e020,
-	.cdiv.shift = 24,
-	.cdiv.width = 5,
-	.cdiv.clkr = {
-		.hw.init = &(struct clk_init_data){
-			.name = "gcc_apps_ddrpll_vco",
-			.parent_names = (const char *[]){
-				"xo",
-			},
-			.num_parents = 1,
-			.ops = &clk_regmap_vco_ops,
-		},
-	},
+	.refclkdiv_shift = 24,
+	.refclkdiv_width = 5,
+	.reg = 0x2e020,
 };
 
-static struct clk_pll_vco gcc_fepll_vco = {
+static const struct clk_fepll_vco gcc_fepll_vco = {
 	.fdbkdiv_shift = 16,
 	.fdbkdiv_width = 8,
-	.cdiv.reg = 0x2f020,
-	.cdiv.shift = 24,
-	.cdiv.width = 5,
-	.cdiv.clkr = {
-		.hw.init = &(struct clk_init_data){
-			.name = "gcc_fepll_vco",
-			.parent_names = (const char *[]){
-				"xo",
-			},
-			.num_parents = 1,
-			.ops = &clk_regmap_vco_ops,
-		},
-	},
+	.refclkdiv_shift = 24,
+	.refclkdiv_width = 5,
+	.reg = 0x2f020,
 };
 
 /*
- * Round rate function for APPS CPU PLL Clock divider.
+ * Round rate function for APSS CPU PLL Clock divider.
  * It looks up the frequency table and returns the next higher frequency
  * supported in hardware.
  */
 static long clk_cpu_div_round_rate(struct clk_hw *hw, unsigned long rate,
-				unsigned long *p_rate)
+				   unsigned long *p_rate)
 {
-	struct clk_pll_div *rcg = to_clk_pll_div(hw);
+	struct clk_fepll *pll = to_clk_fepll(hw);
 	struct clk_hw *p_hw;
 	const struct freq_tbl *f;
 
-	f = qcom_find_freq(rcg->freq_tbl, rate);
+	f = qcom_find_freq(pll->freq_tbl, rate);
 	if (!f)
 		return -EINVAL;
 
@@ -1318,26 +1266,26 @@ static long clk_cpu_div_round_rate(struct clk_hw *hw, unsigned long rate,
 };
 
 /*
- * Clock set rate function for APPS CPU PLL Clock divider.
+ * Clock set rate function for APSS CPU PLL Clock divider.
  * It looks up the frequency table and updates the PLL divider to corresponding
  * divider value.
  */
 static int clk_cpu_div_set_rate(struct clk_hw *hw, unsigned long rate,
-			      unsigned long parent_rate)
+				unsigned long parent_rate)
 {
-	struct clk_pll_div *rcg = to_clk_pll_div(hw);
+	struct clk_fepll *pll = to_clk_fepll(hw);
 	const struct freq_tbl *f;
 	u32 mask;
 	int ret;
 
-	f = qcom_find_freq(rcg->freq_tbl, rate);
+	f = qcom_find_freq(pll->freq_tbl, rate);
 	if (!f)
 		return -EINVAL;
 
-	mask = (BIT(rcg->cdiv.width) - 1) << rcg->cdiv.shift;
-	ret = regmap_update_bits(rcg->cdiv.clkr.regmap,
-				rcg->cdiv.reg, mask,
-				f->pre_div << rcg->cdiv.shift);
+	mask = (BIT(pll->cdiv.width) - 1) << pll->cdiv.shift;
+	ret = regmap_update_bits(pll->cdiv.clkr.regmap,
+				 pll->cdiv.reg, mask,
+				 f->pre_div << pll->cdiv.shift);
 	/*
 	 * There is no status bit which can be checked for successful CPU
 	 * divider update operation so using delay for the same.
@@ -1348,19 +1296,21 @@ static int clk_cpu_div_set_rate(struct clk_hw *hw, unsigned long rate,
 };
 
 /*
- * Clock frequency calculation function for APPS CPU PLL Clock divider.
+ * Clock frequency calculation function for APSS CPU PLL Clock divider.
  * This clock divider is nonlinear so this function calculates the actual
  * divider and returns the output frequency by dividing VCO Frequency
  * with this actual divider value.
  */
-static unsigned long clk_cpu_div_recalc_rate(struct clk_hw *hw,
-					   unsigned long parent_rate)
+static unsigned long
+clk_cpu_div_recalc_rate(struct clk_hw *hw,
+			unsigned long parent_rate)
 {
-	struct clk_pll_div *rcg = to_clk_pll_div(hw);
+	struct clk_fepll *pll = to_clk_fepll(hw);
 	u32 cdiv, pre_div;
+	u64 rate;
 
-	regmap_read(rcg->cdiv.clkr.regmap, rcg->cdiv.reg, &cdiv);
-	cdiv = (cdiv >> rcg->cdiv.shift) & (BIT(rcg->cdiv.width) - 1);
+	regmap_read(pll->cdiv.clkr.regmap, pll->cdiv.reg, &cdiv);
+	cdiv = (cdiv >> pll->cdiv.shift) & (BIT(pll->cdiv.width) - 1);
 
 	/*
 	 * Some dividers have value in 0.5 fraction so multiply both VCO
@@ -1372,7 +1322,10 @@ static unsigned long clk_cpu_div_recalc_rate(struct clk_hw *hw,
 	else
 		pre_div = cdiv + 12;
 
-	return clk_calc_divider_rate(parent_rate * 2, pre_div);
+	rate = clk_fepll_vco_calc_rate(pll, parent_rate) * 2;
+	do_div(rate, pre_div);
+
+	return rate;
 };
 
 static const struct clk_ops clk_regmap_cpu_div_ops = {
@@ -1381,7 +1334,7 @@ static const struct clk_ops clk_regmap_cpu_div_ops = {
 	.recalc_rate = clk_cpu_div_recalc_rate,
 };
 
-static const struct freq_tbl ftbl_apps_ddr_pll[] = {
+static const struct freq_tbl ftbl_apss_ddr_pll[] = {
 	{ 384000000, P_XO, 0xd, 0, 0 },
 	{ 413000000, P_XO, 0xc, 0, 0 },
 	{ 448000000, P_XO, 0xb, 0, 0 },
@@ -1399,7 +1352,7 @@ static const struct freq_tbl ftbl_apps_ddr_pll[] = {
 	{ }
 };
 
-static struct clk_pll_div gcc_apps_cpu_plldiv_clk = {
+static struct clk_fepll gcc_apss_cpu_plldiv_clk = {
 	.cdiv.reg = 0x2e020,
 	.cdiv.shift = 4,
 	.cdiv.width = 4,
@@ -1409,13 +1362,14 @@ static struct clk_pll_div gcc_apps_cpu_plldiv_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "ddrpllapss",
 			.parent_names = (const char *[]){
-				"gcc_apps_ddrpll_vco",
+				"xo",
 			},
 			.num_parents = 1,
 			.ops = &clk_regmap_cpu_div_ops,
 		},
 	},
-	.freq_tbl = ftbl_apps_ddr_pll,
+	.freq_tbl = ftbl_apss_ddr_pll,
+	.pll_vco = &gcc_apss_ddrpll_vco,
 };
 
 /* Calculates the rate for PLL divider.
@@ -1423,100 +1377,110 @@ static struct clk_pll_div gcc_apps_cpu_plldiv_clk = {
  * from divider table. Then, it calculate the clock rate by dividing the
  * parent rate with actual divider value.
  */
-static unsigned long clk_regmap_clk_div_recalc_rate(struct clk_hw *hw,
-					   unsigned long parent_rate)
+static unsigned long
+clk_regmap_clk_div_recalc_rate(struct clk_hw *hw,
+			       unsigned long parent_rate)
 {
-	struct clk_pll_div *rcg = to_clk_pll_div(hw);
+	struct clk_fepll *pll = to_clk_fepll(hw);
 	u32 cdiv, pre_div = 1;
+	u64 rate;
 	const struct clk_div_table *clkt;
 
-	if (rcg->fixed_div) {
-		pre_div = rcg->fixed_div;
+	if (pll->fixed_div) {
+		pre_div = pll->fixed_div;
 	} else {
-		regmap_read(rcg->cdiv.clkr.regmap, rcg->cdiv.reg, &cdiv);
-		cdiv = (cdiv >> rcg->cdiv.shift) & (BIT(rcg->cdiv.width) - 1);
+		regmap_read(pll->cdiv.clkr.regmap, pll->cdiv.reg, &cdiv);
+		cdiv = (cdiv >> pll->cdiv.shift) & (BIT(pll->cdiv.width) - 1);
 
-		for (clkt = rcg->div_table; clkt->div; clkt++) {
+		for (clkt = pll->div_table; clkt->div; clkt++) {
 			if (clkt->val == cdiv)
 				pre_div = clkt->div;
 		}
 	}
 
-	return clk_calc_divider_rate(parent_rate, pre_div);
+	rate = clk_fepll_vco_calc_rate(pll, parent_rate);
+	do_div(rate, pre_div);
+
+	return rate;
 };
 
-static const struct clk_ops clk_regmap_clk_div_ops = {
+static const struct clk_ops clk_fepll_div_ops = {
 	.recalc_rate = clk_regmap_clk_div_recalc_rate,
 };
 
-static struct clk_pll_div gcc_apps_sdcc_clk = {
+static struct clk_fepll gcc_apss_sdcc_clk = {
 	.fixed_div = 28,
 	.cdiv.clkr = {
 		.hw.init = &(struct clk_init_data){
 			.name = "ddrpllsdcc",
 			.parent_names = (const char *[]){
-				"gcc_apps_ddrpll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
+	.pll_vco = &gcc_apss_ddrpll_vco,
 };
 
-static struct clk_pll_div gcc_fepll125_clk = {
+static struct clk_fepll gcc_fepll125_clk = {
 	.fixed_div = 32,
 	.cdiv.clkr = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepll125",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
+	.pll_vco = &gcc_fepll_vco,
 };
 
-static struct clk_pll_div gcc_fepll125dly_clk = {
+static struct clk_fepll gcc_fepll125dly_clk = {
 	.fixed_div = 32,
 	.cdiv.clkr = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepll125dly",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
+	.pll_vco = &gcc_fepll_vco,
 };
 
-static struct clk_pll_div gcc_fepll200_clk = {
+static struct clk_fepll gcc_fepll200_clk = {
 	.fixed_div = 20,
 	.cdiv.clkr = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepll200",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
+	.pll_vco = &gcc_fepll_vco,
 };
 
-static struct clk_pll_div gcc_fepll500_clk = {
+static struct clk_fepll gcc_fepll500_clk = {
 	.fixed_div = 8,
 	.cdiv.clkr = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepll500",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
+	.pll_vco = &gcc_fepll_vco,
 };
 
 static const struct clk_div_table fepllwcss_clk_div_table[] = {
@@ -1527,7 +1491,7 @@ static const struct clk_div_table fepllwcss_clk_div_table[] = {
 	{ },
 };
 
-static struct clk_pll_div gcc_fepllwcss2g_clk = {
+static struct clk_fepll gcc_fepllwcss2g_clk = {
 	.cdiv.reg = 0x2f020,
 	.cdiv.shift = 8,
 	.cdiv.width = 2,
@@ -1535,16 +1499,17 @@ static struct clk_pll_div gcc_fepllwcss2g_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepllwcss2g",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
-	.div_table = fepllwcss_clk_div_table
+	.div_table = fepllwcss_clk_div_table,
+	.pll_vco = &gcc_fepll_vco,
 };
 
-static struct clk_pll_div gcc_fepllwcss5g_clk = {
+static struct clk_fepll gcc_fepllwcss5g_clk = {
 	.cdiv.reg = 0x2f020,
 	.cdiv.shift = 12,
 	.cdiv.width = 2,
@@ -1552,13 +1517,14 @@ static struct clk_pll_div gcc_fepllwcss5g_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "fepllwcss5g",
 			.parent_names = (const char *[]){
-				"gcc_fepll_vco",
+				"xo",
 			},
 			.num_parents = 1,
-			.ops = &clk_regmap_clk_div_ops,
+			.ops = &clk_fepll_div_ops,
 		},
 	},
-	.div_table = fepllwcss_clk_div_table
+	.div_table = fepllwcss_clk_div_table,
+	.pll_vco = &gcc_fepll_vco,
 };
 
 static const struct freq_tbl ftbl_gcc_pcnoc_ahb_clk[] = {
@@ -1658,16 +1624,14 @@ static struct clk_regmap *gcc_ipq4019_clocks[] = {
 	[GCC_WCSS5G_CLK] = &gcc_wcss5g_clk.clkr,
 	[GCC_WCSS5G_REF_CLK] = &gcc_wcss5g_ref_clk.clkr,
 	[GCC_WCSS5G_RTC_CLK] = &gcc_wcss5g_rtc_clk.clkr,
-	[GCC_APPS_DDRPLL_VCO] = &gcc_apps_ddrpll_vco.cdiv.clkr,
-	[GCC_FEPLL_VCO] = &gcc_fepll_vco.cdiv.clkr,
-	[GCC_SDCC_PLLDIV_CLK] = &gcc_apps_sdcc_clk.cdiv.clkr,
+	[GCC_SDCC_PLLDIV_CLK] = &gcc_apss_sdcc_clk.cdiv.clkr,
 	[GCC_FEPLL125_CLK] = &gcc_fepll125_clk.cdiv.clkr,
 	[GCC_FEPLL125DLY_CLK] = &gcc_fepll125dly_clk.cdiv.clkr,
 	[GCC_FEPLL200_CLK] = &gcc_fepll200_clk.cdiv.clkr,
 	[GCC_FEPLL500_CLK] = &gcc_fepll500_clk.cdiv.clkr,
 	[GCC_FEPLL_WCSS2G_CLK] = &gcc_fepllwcss2g_clk.cdiv.clkr,
 	[GCC_FEPLL_WCSS5G_CLK] = &gcc_fepllwcss5g_clk.cdiv.clkr,
-	[GCC_APPS_CPU_PLLDIV_CLK] = &gcc_apps_cpu_plldiv_clk.cdiv.clkr,
+	[GCC_APSS_CPU_PLLDIV_CLK] = &gcc_apss_cpu_plldiv_clk.cdiv.clkr,
 	[GCC_PCNOC_AHB_CLK_SRC] = &gcc_pcnoc_ahb_clk_src.clkr,
 	[GCC_PCNOC_AHB_CLK] = &pcnoc_clk_src.clkr,
 };
@@ -1744,17 +1708,6 @@ static const struct qcom_reset_map gcc_ipq4019_resets[] = {
 	[GCC_TCSR_BCR] = {0x22000, 0},
 	[GCC_MPM_BCR] = {0x24000, 0},
 	[GCC_SPDM_BCR] = {0x25000, 0},
-	[ESS_MAC1_ARES] = {0x1200C, 0},
-	[ESS_MAC2_ARES] = {0x1200C, 1},
-	[ESS_MAC3_ARES] = {0x1200C, 2},
-	[ESS_MAC4_ARES] = {0x1200C, 3},
-	[ESS_MAC5_ARES] = {0x1200C, 4},
-	[ESS_PSGMII_ARES] = {0x1200C, 5},
-	[ESS_MAC1_CLK_DIS] = {0x1200C, 8},
-	[ESS_MAC2_CLK_DIS] = {0x1200C, 9},
-	[ESS_MAC3_CLK_DIS] = {0x1200C, 10},
-	[ESS_MAC4_CLK_DIS] = {0x1200C, 11},
-	[ESS_MAC5_CLK_DIS] = {0x1200C, 12},
 };
 
 static const struct regmap_config gcc_ipq4019_regmap_config = {
@@ -1779,15 +1732,15 @@ static const struct of_device_id gcc_ipq4019_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, gcc_ipq4019_match_table);
 
-static int gcc_ipq4019_cpu_clk_notifier_fn(struct notifier_block *nb,
-			unsigned long action, void *data)
+static int
+gcc_ipq4019_cpu_clk_notifier_fn(struct notifier_block *nb,
+				unsigned long action, void *data)
 {
 	int err = 0;
 
-	if (action == PRE_RATE_CHANGE) {
+	if (action == PRE_RATE_CHANGE)
 		err = clk_rcg2_ops.set_parent(&apps_clk_src.clkr.hw,
-							P_FEPLL500);
-	}
+					      gcc_ipq4019_cpu_safe_parent);
 
 	return notifier_from_errno(err);
 }
@@ -1801,18 +1754,17 @@ static int gcc_ipq4019_probe(struct platform_device *pdev)
 	int err;
 
 	err = qcom_cc_probe(pdev, &gcc_ipq4019_desc);
+	if (err)
+		return err;
 
-	if (!err)
-		clk_notifier_register(apps_clk_src.clkr.hw.clk,
-					&gcc_ipq4019_cpu_clk_notifier);
-
-	return err;
+	return clk_notifier_register(apps_clk_src.clkr.hw.clk,
+				     &gcc_ipq4019_cpu_clk_notifier);
 }
 
 static int gcc_ipq4019_remove(struct platform_device *pdev)
 {
 	return clk_notifier_unregister(apps_clk_src.clkr.hw.clk,
-					&gcc_ipq4019_cpu_clk_notifier);
+				       &gcc_ipq4019_cpu_clk_notifier);
 }
 
 static struct platform_driver gcc_ipq4019_driver = {
@@ -1820,7 +1772,6 @@ static struct platform_driver gcc_ipq4019_driver = {
 	.remove		= gcc_ipq4019_remove,
 	.driver		= {
 		.name	= "qcom,gcc-ipq4019",
-		.owner	= THIS_MODULE,
 		.of_match_table = gcc_ipq4019_match_table,
 	},
 };

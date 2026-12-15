@@ -1,46 +1,16 @@
-ifeq ($(CONFIG_OF_AVM_DT),y)
+# SPDX-License-Identifier: GPL-2.0
+subdir-y	+= brcm
+subdir-y	+= cavium-octeon
+subdir-y	+= img
+subdir-y	+= ingenic
+subdir-y	+= lantiq
+subdir-y	+= mscc
+subdir-y	+= mti
+subdir-y	+= netlogic
+subdir-y	+= ni
+subdir-y	+= pic32
+subdir-y	+= qca
+subdir-y	+= ralink
+subdir-y	+= xilfpga
 
-# AVM product specific
-
-# drgfly
-dtb-$(CONFIG_SOC_QCA956X) += \
-	Fritz_Box_HW219-0.dtb \
-	Fritz_Box_HW240-0.dtb \
-	Fritz_Box_HW241-0.dtb \
-	Fritz_Box_HW263-0.dtb
-
-# scrpn
-dtb-$(CONFIG_SOC_QCA955X) += \
-	Fritz_Box_HW200-0.dtb \
-	Fritz_Box_HW205-0.dtb \
-	Fritz_Box_HW206-0.dtb \
-	Fritz_Box_HW206-1.dtb \
-	Fritz_Box_HW206-7.dtb \
-	Fritz_Box_HW214-0.dtb \
-	Fritz_Box_HW254-0.dtb
-
-dtb-$(CONFIG_OF_AVM_DT) += \
-	Fritz_Box_HW190-0.dtb \
-	Fritz_Box_HW201-1.dtb \
-	Fritz_Box_HW201-2.dtb
-
-else
-dts-dirs	+= brcm
-dts-dirs	+= cavium-octeon
-dts-dirs	+= ingenic
-dts-dirs	+= lantiq
-dts-dirs	+= mti
-dts-dirs	+= netlogic
-dts-dirs	+= qca
-dts-dirs	+= ralink
-dts-dirs	+= xilfpga
-endif
-
-obj-y		:= $(addsuffix /, $(dts-dirs))
-
-dtstree		:= $(srctree)/$(src)
-dtb-$(CONFIG_OF_ALL_DTBS) := $(patsubst $(dtstree)/%.dts,%.dtb, $(foreach d,$(dts-dirs), $(wildcard $(dtstree)/$(d)/*.dts)))
-
-always		:= $(dtb-y)
-subdir-y	:= $(dts-dirs)
-clean-files	:= *.dtb *.dtb.S
+obj-$(CONFIG_BUILTIN_DTB)	:= $(addsuffix /, $(subdir-y))

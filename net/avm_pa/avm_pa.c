@@ -542,7 +542,6 @@ static const char *rc2str(int rc)
       case AVM_PA_RX_ERROR_IPVERSION : return "illegal ip version";
       case AVM_PA_RX_ERROR_MATCH     : return "too much header";
       case AVM_PA_RX_ERROR_HDR       : return "too much ip header";
-      case AVM_PA_RX_ERROR_2BIG      : return "header stack too deep";
    }
    return "???";
 }
@@ -846,31 +845,6 @@ static void pa_session_put(avm_session_handle session_handle)
 /* -------- parsing of packets -------------------------------------------- */
 /* ------------------------------------------------------------------------ */
 
-static int pa_validate_iph(struct iphdr *iph)
-{
-   if (PA_IPVERSION(iph) != 4)
-      return AVM_PA_RX_ERROR_IPVERSION;
-
-   /* totlen should at least fit some L4 ports */
-   if (  PA_IPHLEN(iph) < sizeof(struct iphdr)
-      || ntohs(PA_IPTOTLEN(iph)) < (sizeof(struct iphdr) + 4))
-      return AVM_PA_RX_ERROR_LEN;
-
-   return AVM_PA_RX_OK;
-}
-
-static int pa_validate_ipv6h(struct ipv6hdr *ipv6h)
-{
-   if (PA_IPVERSION(ipv6h) != 6)
-      return AVM_PA_RX_ERROR_IPVERSION;
-
-   /* payloadlen should at least fit some L4 ports */
-   if (ntohs(PA_IP6_PAYLOADLEN(ipv6h)) < 4)
-      return AVM_PA_RX_ERROR_LEN;
-
-   return AVM_PA_RX_OK;
-}
-
 static inline void pa_reset_match(struct avm_pa_pkt_match *info)
 {
    info->hash = 0;
@@ -945,13 +919,16 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
    int full_hdrlen = 0;
    int rc = 0;
    int llc;
+   const uint hdr_max = AVM_PA_MAX_HEADER - AVM_PA_MAX_HDROFF;
+   uint len = skb_headlen(skb);
+   uint eof = min(len, hdr_max);
 
    pa_reset_match(info);
 
-   end = skb->data + skb_headlen(skb);
    switch (framing) {
    case avm_pa_framing_ip:
       p = data = skb->data + hstart;
+      end = skb->data + min(skb_headlen(skb), hdr_max);
       if ((data[0] & 0xf0) == 0x40)
          goto handle_ipv4;
       if ((data[0] & 0xf0) == 0x60)
@@ -960,16 +937,20 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
       goto err;
    case avm_pa_framing_ppp:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       goto handle_ppp;
    case avm_pa_framing_ether:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       goto handle_eth;
    case avm_pa_framing_dev:
       p = data = (u8 *)eth_hdr(skb);
+      end = skb->data + eof;
       goto handle_eth;
    case avm_pa_framing_ipdev:
    case avm_pa_framing_ptype:
       p = data = (u8 *)skb_network_header(skb);
+      end = skb->data + eof;
       if (skb->protocol == constant_htons(ETH_P_IP))
          goto handle_ipv4;
       if (skb->protocol == constant_htons(ETH_P_IPV6))
@@ -977,12 +958,13 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
       goto err_bypass;
    case avm_pa_framing_llcsnap:
       p = data = skb->data + hstart;
+      end = skb->data + eof;
       llc = data[0] | data[1] << 8 | data[2] << 16;
       /* not checking:
        * RFC1042_SNAP 0x00,0x00,0x00
        * BTEP_SNAP    0x00,0x00,0xf8
        */
-      if (llc == 0x03AAAA)
+      if (llc == 0xAAAA03)
          goto handle_llc_snap;
       goto err_bypass;
    default:
@@ -991,9 +973,6 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
 
 handle_llc_snap:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct llc_snap_hdr) > end)
-      goto err_len;
-
    if (pa_add_match(info, p - data, AVM_PA_LLC_SNAP) < 0)
       goto err_match;
    eth_proto = get_unaligned(&hdr->llcsnap.type);
@@ -1003,9 +982,6 @@ handle_llc_snap:
 inner_eth:
 handle_eth:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct ethhdr) > end)
-      goto err_len;
-
    if (hdr->ethh.h_dest[0] & 1) {
       if (hdr->ethh.h_dest[0] == 0xff) {
          rc = AVM_PA_RX_BROADCAST;
@@ -1038,9 +1014,6 @@ handle_eth_proto:
    case constant_htons(ETH_P_8021Q):
    case constant_htons(ETH_P_8021AD):
       hdr = (hdrunion_t *) p;
-      if (p + sizeof(struct vlanhdr) > end)
-         goto err_len;
-
       if (pa_add_match(info, p - data, AVM_PA_VLAN) < 0)
          goto err_match;
       eth_proto = hdr->vlanh.vlan_proto;
@@ -1058,9 +1031,6 @@ handle_pppoe:
 
 handle_ppp:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(hdr->pppproto) > end)
-      goto err_len;
-
    if (pa_add_match(info, p - data, AVM_PA_PPP) < 0)
       goto err_match;
    switch (hdr->pppproto) {
@@ -1082,13 +1052,10 @@ inner_ipv6:
    }
 handle_ipv6:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct ipv6hdr) > end)
-      goto err_len;
-
-   rc = pa_validate_ipv6h(&hdr->ipv6h);
-   if (rc != AVM_PA_RX_OK)
+   if (hdr->ipv6h.version != 6) {
+      rc = AVM_PA_RX_ERROR_IPVERSION;
       goto err;
-
+   }
    if (pa_add_match(info, p - data, AVM_PA_IPV6) < 0)
       goto err_match;
    if (hdr->ipv6h.daddr.s6_addr[0] == 0xff)
@@ -1117,9 +1084,6 @@ skip_exthdr:
    case NEXTHDR_FRAGMENT: {
       struct ipv6fraghdr *fragh = (struct ipv6fraghdr *) ep;
 
-      if ((u8 *)(fragh + 1) > end)
-         goto err_len;
-
       if (fragh->frag_off & constant_htons(IP6_OFFSET)) {
          rc = AVM_PA_RX_FRAGMENT;
          goto err;
@@ -1138,9 +1102,6 @@ skip_exthdr:
    case NEXTHDR_AUTH: {
       struct ipv6_opt_hdr *eh = (struct ipv6_opt_hdr *) ep;
 
-      if ((u8 *)(eh + 1) > end)
-         goto err_len;
-
       ep += ipv6_authlen(eh);
       nexthdr = eh->nexthdr;
       goto skip_exthdr;
@@ -1149,9 +1110,6 @@ skip_exthdr:
    case NEXTHDR_ROUTING:
    case NEXTHDR_DEST: {
       struct ipv6_opt_hdr *eh = (struct ipv6_opt_hdr *) ep;
-
-      if ((u8 *)(eh + 1) > end)
-         goto err_len;
 
       ep += ipv6_optlen(eh);
       nexthdr = eh->nexthdr;
@@ -1185,7 +1143,7 @@ skip_exthdr:
       info->ip_offset = p - data;
       /* hdroff is tied to the outer IP header */
       if (info->encap_offset == AVM_PA_OFFSET_NOT_SET)
-         info->hdroff = (4 - info->ip_offset) & 0x3;
+         info->hdroff = 4 - (info->ip_offset & 0x3);
 
       p = ep;
       ipproto = nexthdr;
@@ -1199,15 +1157,10 @@ inner_ipv4:
    }
 handle_ipv4:
    hdr = (hdrunion_t *) p;
-   if (p + sizeof(struct iphdr) > end)
-      goto err_len;
-   if (p + PA_IPHLEN(&hdr->iph) > end)
-      goto err_len;
-
-   rc = pa_validate_iph(&hdr->iph);
-   if (rc != AVM_PA_RX_OK)
+   if (hdr->iph.version != 4) {
+      rc = AVM_PA_RX_ERROR_IPVERSION;
       goto err;
-
+   }
    if (pa_add_match(info, p - data, AVM_PA_IPV4) < 0)
       goto err_match;
    if (hdr->iph.frag_off & constant_htons(IP_OFFSET)) {
@@ -1257,7 +1210,7 @@ handle_ipv4:
       info->ip_offset = p - data;
       /* hdroff is tied to the outer IP header */
       if (info->encap_offset == AVM_PA_OFFSET_NOT_SET)
-         info->hdroff = (4 - info->ip_offset) & 0x3;
+         info->hdroff = 4 - (info->ip_offset & 0x3);
 
       p += PA_IPHLEN(&hdr->iph);
       ipproto = hdr->iph.protocol;
@@ -1366,8 +1319,6 @@ handle_ip_proto:
       /* Avoid tunnel-in-tunnel */
       if (info->encap_offset != AVM_PA_OFFSET_NOT_SET)
          goto end;
-      if (p + sizeof(struct l2tp_datahdr) > end)
-         goto err_len;
       if (pa_add_match(info, p - data, AVM_PA_L2TP) < 0)
          goto err_match;
       {
@@ -1458,24 +1409,21 @@ handle_ip_proto:
    /* Assert that we reach this only via explicit goto, not by accident, */
    BUG_ON(1);
 end:
-   /* Ensure to not exceed hdrcopy, considering memcpy() targets
-    * a different alignment.
-    */
-   if ((p - data) > (sizeof(info->hdrcopy) - info->hdroff))
-      goto err_2big;
+   if ((p - data) > AVM_PA_MAX_HEADER) {
+      rc = AVM_PA_RX_ERROR_LEN;
+      goto err;
+   }
 
    info->hash = (info->hash >> 16) ^ (info->hash & 0xffff);
    info->protocol = skb->protocol;
    info->hdrlen = p - data;
    info->full_hdrlen = full_hdrlen ? full_hdrlen : info->hdrlen;
-
    memcpy(HDRCOPY(info), data, info->hdrlen);
    return AVM_PA_RX_OK;
 
 err_bypass:
    rc = AVM_PA_RX_BYPASS;
 err:
-   pa_reset_match(info);
    BUG_ON(rc == 0);
    return rc;
 err_match:
@@ -1483,9 +1431,6 @@ err_match:
    goto err;
 err_len:
    rc = AVM_PA_RX_ERROR_LEN;
-   goto err;
-err_2big:
-   rc = AVM_PA_RX_ERROR_2BIG;
    goto err;
 }
 
@@ -2435,13 +2380,10 @@ static void pa_calc_modify(struct avm_pa_session *session,
                                              HDRCOPY(ingress)+ingress->ip_offset,
                                              HDRCOPY(mod)+egress->ip_offset);
       } else {
-         struct iphdr *iph = (struct iphdr *) (HDRCOPY(mod) + egress->ip_offset);
          mod->modflags = pa_set_v6v4_mod_rec(&mod->v4_mod,
                                              test_bit(PA_S_ROUTED, &session->flags),
                                              HDRCOPY(ingress)+ingress->ip_offset,
                                              HDRCOPY(mod)+egress->ip_offset);
-         /* JZ-170217 (see below for more detail) */
-         iph->frag_off &= htons(IP_DF);
       }
       return;
    }
@@ -2492,15 +2434,6 @@ static void pa_calc_modify(struct avm_pa_session *session,
          mod->outer_ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
          mod->push_encap_len = egress->ip_offset - egress->encap_offset;
          mod->push_l2_len = egress->encap_offset;
-      }
-      /* JZ-170217: clear mf/frag_off from outer IP header which is pushed verbatim
-       * to the egress (inner header is not copied verbatim does not use flags from the
-       * mod record).
-       */
-      if (mod->push_encap_len && mod->outer_ipversion == 4) {
-         struct iphdr *iph = (struct iphdr *) (HDRCOPY(mod) + mod->push_l2_len);
-
-         iph->frag_off &= htons(IP_DF);
       }
    }
 
@@ -3121,26 +3054,11 @@ static int pa_egress_size_check(struct avm_pa_session *session, struct sk_buff *
     * we force the packet to the slow path for segmentation or generating ICMP
     * errors.
     */
-   if (AVM_PA_PKTTYPE_IP_VERSION(info->pkttype) == 4) {
+   if (AVM_PA_PKTTYPE_IP_VERSION(info->pkttype) == 4
+       && (session->mod.modflags & AVM_PA_MOD_XLAT_4TO6) == 0) {
       struct iphdr *iph = (struct iphdr *) (skb->data - hdr_off + info->ip_offset);
-      if ((session->mod.modflags & AVM_PA_MOD_XLAT_4TO6) == 0) {
-         if ((iph->frag_off & constant_htons(IP_DF)) == 0)
-            return 0;
-      } else {
-         if (iph->protocol == IPPROTO_UDP) {
-            struct udphdr *udph = (struct udphdr *) (skb->data - hdr_off + info->l4_offset);
-            size_t l4len = PKT_LEN(skb) + hdr_off - info->l4_offset;
-            /* For 4to6 and zero checksum, we must compute the checksum on egress,
-             * because UDP checksum is mandatory for IPv6. Ensure packet is complete.
-             * See pa_do_v6_mod_rec().
-             *
-             * Keep the check restricted to zero-checksum to permit GSO when we
-             * do not actually read packet data.
-             */
-            if (udph->check == 0 && ntohs(udph->len) > l4len)
-               return -1;
-         }
-      }
+      if ((iph->frag_off & constant_htons(IP_DF)) == 0)
+         return 0;
    }
 
    /* Must consider size of the resulting packet, incl. tunnel headers. It may be
@@ -5484,14 +5402,11 @@ bridged:
  * or AVM_PA_RX_OK if the check here is prohibitively expensive (route the packet to
  * avm_pa_pid_receive()).
  *
- * Also does a basic validation of the IP headers. In case of failure,
- * AVM_PA_RX_ERROR_IPVERSION or AVM_PA_RX_ERROR_LEN might be returned.
- *
  * See avm_pa_dev_pid_receive() for how the return codes are interpreted.
  */
 static int pa_check_frag_fast(struct avm_pa_session *session, struct sk_buff *skb)
 {
-   int hdroff, version, rc;
+   int hdroff, version;
    u32 encap;
 
    /* no reassembly or modification required, just forward as-is, for bridging sessions */
@@ -5510,22 +5425,15 @@ static int pa_check_frag_fast(struct avm_pa_session *session, struct sk_buff *sk
    if (version == 4) {
       struct iphdr *iph = (struct iphdr *) (skb->data + hdroff);
 
-      rc = pa_validate_iph(iph);
-      if (rc != AVM_PA_RX_OK)
-         return rc;
-
       if (unlikely(iph->frag_off & constant_htons(IP_MF|IP_OFFSET)))
          return AVM_PA_RX_FRAGMENT;
    } else {
-      struct ipv6hdr *ipv6h = (struct ipv6hdr *) (skb->data + hdroff);
+      struct ipv6hdr *ip6h = (struct ipv6hdr *) (skb->data + hdroff);
+      int nexthdr = ip6h->nexthdr;
 
-      rc = pa_validate_ipv6h(ipv6h);
-      if (rc != AVM_PA_RX_OK)
-         return rc;
-
-      if (unlikely(ipv6h->nexthdr == NEXTHDR_FRAGMENT))
+      if (unlikely(nexthdr == NEXTHDR_FRAGMENT))
          return AVM_PA_RX_FRAGMENT;
-      if (ipv6_ext_hdr(ipv6h->nexthdr)) /* regular inspection by set_pkt_match */
+      if (ipv6_ext_hdr(nexthdr)) /* regular inspection by set_pkt_match */
          return AVM_PA_RX_OK;
    }
 
@@ -6158,26 +6066,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          goto tx_bypass;
       }
    }
-
-   /* JZ-165447: do not allow local sessions with IP options */
-   if (etype == avm_pa_egresstype_local) {
-      struct iphdr *iph = epid->egress_framing == avm_pa_framing_ipdev ?
-                             ip_hdr(pkt) : (struct iphdr *) pkt->data;
-      if ((AVM_PA_PKTTYPE_IP_MASK & match.pkttype) == AVM_PA_PKTTYPE_IPV4) {
-         if (PA_IPHLEN(iph) != sizeof(struct iphdr)) {
-            ctx->stats.tx_bypass++;
-            if (ctx->dbgnosession) {
-               pa_printk(KERN_DEBUG, "Bypass         : ip opt (local)\n");
-               data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
-               pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
-               pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
-               pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
-               pa_printk(KERN_DEBUG, "---------------\n");
-            }
-            goto tx_bypass;
-         }
-      }
-   }
    
    vlan_id = pa_get_vlan_match(&match) & VLAN_VID_MASK;
    ingress_vlan_id = pa_get_vlan_match(&info->match) & VLAN_VID_MASK;
@@ -6722,15 +6610,10 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           */
          if (!test_bit(PA_S_HW_LOCAL, &session->flags) && test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
             if (ctx->hardware_pa.change_session) {
-               int rc = ctx->hardware_pa.change_session(session, pkt);
-
-               if (rc == AVM_HW_CHANGE_OK) {
+               if (ctx->hardware_pa.change_session(session, pkt) == AVM_HW_CHANGE_OK) {
                   set_bit(PA_S_HW_BOUND, &session->flags);
-               } else if (rc != AVM_HW_CHANGE_ERR_ASYNC) {
-                  /* remove later (on ERR_ASYNC only after
-                   * avm_pa_hw_async_unbind_complete())
-                   */
-                  set_bit(PA_S_HW_VOID, &session->flags);
+               } else {
+                  set_bit(PA_S_HW_VOID, &session->flags); /* remove later */
                   set_bit(PA_S_HW_UNBOUND, &session->flags);
                }
             } else {
@@ -7259,31 +7142,12 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
    /* Normally there is no way to block indefinitely, but mark killable
     * in case of a bug somewhere.
     */
-   ret = wait_for_completion_killable_timeout(&done, HZ * 5);
+   ret = wait_for_completion_killable_timeout(&done, HZ * 10);
    if (ret == 0) {
       /* Timeout. This is fatal. Maybe some session hangs? Lets print some for
        * crash reports.
        */
       int i, num_printed;
-      int hwparef = pa_hw_pa_get();
-      int retry_count = 0;
-
-      do {
-         pr_crit("ERROR in %s!\n  Waiting for PID %s removal. Refcount: %d\n",
-                 __func__, pid->cfg.name, kref_read(&pid->ref));
-         if (hwparef && ctx->hardware_pa.debug) {
-            pr_crit(">>> hardware_pa debug_unregister_short\n");
-            ctx->hardware_pa.debug(DEBUG_LOC_PID_UNREGISTER_SHORT);
-            pr_crit("<<< hardware_pa debug_unregister_short\n");
-         }
-         ret = wait_for_completion_killable_timeout(&done, HZ);
-      } while (ret == 0 && ++retry_count < 10);
-
-      if (ret != 0) {
-         if (hwparef)
-            pa_hw_pa_put();
-         goto out;
-      }
 
       /* avm_pa_dev_unregister() has decremented the control reference, therefore
        * the refcount equals the number of remaining sessions.
@@ -7320,7 +7184,7 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
       }
       pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
       pr_crit("next tick     : %ld\n", (long)(pa_glob.tick_timer.expires - jiffies));
-      if (hwparef) {
+      if (pa_hw_pa_get()) {
          if (ctx->hardware_pa.debug) {
             pr_crit(">>> hardware_pa debug_unregister\n");
             ctx->hardware_pa.debug(DEBUG_LOC_PID_UNREGISTER);
@@ -7329,10 +7193,7 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
          pa_hw_pa_put();
       }
       BUG();
-   }
-
-out:
-   if (ret < 0) {
+   } else if (ret < 0) {
       /* Apparently we can get here during reboot. We continue without completing.
        * The PID is not fully unregistered yet but we have an additional
        * safe guard at registration to prevent double registration.

@@ -16,7 +16,6 @@
 
 #include <linux/device.h>
 #include "wil_platform.h"
-#include "wil_platform_ipq.h"
 
 int __init wil_platform_modinit(void)
 {
@@ -45,11 +44,7 @@ void *wil_platform_init(struct device *dev, struct wil_platform_ops *ops,
 		return NULL;
 	}
 
-	handle = ipq_11ad_dev_init(ops, rops, wil_handle);
-	if (handle)
-		return handle;
-
-	/* other platform specific init functions should be called here */
+	/* platform specific init functions should be called here */
 
 	return handle;
 }

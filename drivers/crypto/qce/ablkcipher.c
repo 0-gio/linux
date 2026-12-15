@@ -1,28 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010-2014, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/types.h>
 #include <crypto/aes.h>
-#include <crypto/algapi.h>
-#include <crypto/des.h>
-#include <linux/cache.h>
-#include <linux/qcom_scm.h>
+#include <crypto/internal/des.h>
+#include <crypto/internal/skcipher.h>
 
-#include "regs-v5.h"
 #include "cipher.h"
-#include "core.h"
+
 static LIST_HEAD(ablkcipher_algs);
 
 static void qce_ablkcipher_done(void *data)
@@ -32,11 +21,11 @@ static void qce_ablkcipher_done(void *data)
 	struct qce_cipher_reqctx *rctx = ablkcipher_request_ctx(req);
 	struct qce_alg_template *tmpl = to_cipher_tmpl(async_req->tfm);
 	struct qce_device *qce = tmpl->qce;
-	struct qce_bam_transaction *qce_bam_txn = qce->dma.qce_bam_txn;
 	enum dma_data_direction dir_src, dir_dst;
 	u32 status;
 	int error;
 	bool diff_dst;
+
 	diff_dst = (req->src != req->dst) ? true : false;
 	dir_src = diff_dst ? DMA_TO_DEVICE : DMA_BIDIRECTIONAL;
 	dir_dst = diff_dst ? DMA_FROM_DEVICE : DMA_BIDIRECTIONAL;
@@ -51,16 +40,6 @@ static void qce_ablkcipher_done(void *data)
 	dma_unmap_sg(qce->dev, rctx->dst_sg, rctx->dst_nents, dir_dst);
 
 	sg_free_table(&rctx->dst_tbl);
-
-	if (qce->qce_cmd_desc_enable) {
-		if (qce_bam_txn->qce_read_sgl_cnt)
-			qcom_bam_unmap_sg(qce->dev, qce_bam_txn->qce_reg_read_sgl,
-				qce_bam_txn->qce_read_sgl_cnt, DMA_DEV_TO_MEM);
-
-		if (qce_bam_txn->qce_write_sgl_cnt)
-			qcom_bam_unmap_sg(qce->dev, qce_bam_txn->qce_reg_write_sgl,
-				qce_bam_txn->qce_write_sgl_cnt, DMA_MEM_TO_DEV);
-	}
 
 	error = qce_check_status(qce, &status);
 	if (error < 0)
@@ -91,15 +70,19 @@ qce_ablkcipher_async_req_handle(struct crypto_async_request *async_req)
 	dir_src = diff_dst ? DMA_TO_DEVICE : DMA_BIDIRECTIONAL;
 	dir_dst = diff_dst ? DMA_FROM_DEVICE : DMA_BIDIRECTIONAL;
 
-	/* Get the LOCK for this request */
-	if (qce->qce_cmd_desc_enable)
-		qce_read_dma_get_lock(qce);
-
 	rctx->src_nents = sg_nents_for_len(req->src, req->nbytes);
 	if (diff_dst)
 		rctx->dst_nents = sg_nents_for_len(req->dst, req->nbytes);
 	else
 		rctx->dst_nents = rctx->src_nents;
+	if (rctx->src_nents < 0) {
+		dev_err(qce->dev, "Invalid numbers of src SG.\n");
+		return rctx->src_nents;
+	}
+	if (rctx->dst_nents < 0) {
+		dev_err(qce->dev, "Invalid numbers of dst SG.\n");
+		return -rctx->dst_nents;
+	}
 
 	rctx->dst_nents += 1;
 
@@ -148,15 +131,9 @@ qce_ablkcipher_async_req_handle(struct crypto_async_request *async_req)
 
 	qce_dma_issue_pending(&qce->dma);
 
-	if (qce->qce_cmd_desc_enable) {
-		ret = qce_start_dma(async_req, tmpl->crypto_alg_type, req->nbytes, 0);
-		if (ret)
-			goto error_terminate;
-	} else {
-		ret = qce_start(async_req, tmpl->crypto_alg_type, req->nbytes, 0);
-		if (ret)
-			goto error_terminate;
-	}
+	ret = qce_start(async_req, tmpl->crypto_alg_type, req->nbytes, 0);
+	if (ret)
+		goto error_terminate;
 
 	return 0;
 
@@ -172,93 +149,62 @@ error_free:
 	return ret;
 }
 
-static int qce_setkey_sec(unsigned int keylen)
-{
-	struct qce_config_key_sec *key;
-	struct kmem_cache *qce_cache;
-	int ret;
-
-	qce_cache = kmem_cache_create("qce_sec_key", max(L1_CACHE_BYTES,
-				(int)sizeof(struct qce_config_key_sec)),
-			L1_CACHE_BYTES, SLAB_PANIC, NULL);
-	if (!qce_cache) {
-		pr_info("%s: Error in creating cache\n",__func__);
-		return -ENOMEM;
-	}
-
-	key = kmem_cache_alloc(qce_cache, GFP_KERNEL);
-	if (!key) {
-		pr_info("%s: Error in alloacting cache.\n",__func__);
-		ret = -ENOMEM;
-		goto destroy;
-	}
-
-	/*update the key length value */
-	key->keylen = keylen;
-
-	ret = qcom_set_qcekey_sec(key, sizeof(struct qce_config_key_sec));
-	if (ret) {
-		pr_err("%s: qce key configuration fail\n", __func__);
-		ret = -EINVAL;
-		goto free;
-	}
-
-free:
-	kmem_cache_free(qce_cache, key);
-
-destroy:
-	kmem_cache_destroy(qce_cache);
-
-	return ret;
-}
-
 static int qce_ablkcipher_setkey(struct crypto_ablkcipher *ablk, const u8 *key,
 				 unsigned int keylen)
 {
 	struct crypto_tfm *tfm = crypto_ablkcipher_tfm(ablk);
 	struct qce_cipher_ctx *ctx = crypto_tfm_ctx(tfm);
-	unsigned long flags = to_cipher_tmpl(tfm)->alg_flags;
 	int ret;
 
 	if (!key || !keylen)
 		return -EINVAL;
 
-	if (IS_AES(flags)) {
-		switch (keylen) {
-		case AES_KEYSIZE_128:
-		case AES_KEYSIZE_256:
-			break;
-		default:
-			goto fallback;
-		}
-	} else if (IS_DES(flags)) {
-		u32 tmp[DES_EXPKEY_WORDS];
-
-		ret = des_ekey(tmp, key);
-		if (!ret && crypto_ablkcipher_get_flags(ablk) &
-		    CRYPTO_TFM_REQ_WEAK_KEY)
-			goto weakkey;
-	}
-
-	if (use_fixed_key) {
-		ret = qce_setkey_sec(keylen);
-		if (ret){
-			pr_err("%s: qce key configuration fail\n", __func__);
-			return ret;
-		}
+	switch (keylen) {
+	case AES_KEYSIZE_128:
+	case AES_KEYSIZE_256:
+		break;
+	default:
+		goto fallback;
 	}
 
 	ctx->enc_keylen = keylen;
 	memcpy(ctx->enc_key, key, keylen);
 	return 0;
 fallback:
-	ret = crypto_ablkcipher_setkey(ctx->fallback, key, keylen);
+	ret = crypto_sync_skcipher_setkey(ctx->fallback, key, keylen);
 	if (!ret)
 		ctx->enc_keylen = keylen;
 	return ret;
-weakkey:
-	crypto_ablkcipher_set_flags(ablk, CRYPTO_TFM_RES_WEAK_KEY);
-	return -EINVAL;
+}
+
+static int qce_des_setkey(struct crypto_ablkcipher *ablk, const u8 *key,
+			  unsigned int keylen)
+{
+	struct qce_cipher_ctx *ctx = crypto_ablkcipher_ctx(ablk);
+	int err;
+
+	err = verify_ablkcipher_des_key(ablk, key);
+	if (err)
+		return err;
+
+	ctx->enc_keylen = keylen;
+	memcpy(ctx->enc_key, key, keylen);
+	return 0;
+}
+
+static int qce_des3_setkey(struct crypto_ablkcipher *ablk, const u8 *key,
+			   unsigned int keylen)
+{
+	struct qce_cipher_ctx *ctx = crypto_ablkcipher_ctx(ablk);
+	int err;
+
+	err = verify_ablkcipher_des3_key(ablk, key);
+	if (err)
+		return err;
+
+	ctx->enc_keylen = keylen;
+	memcpy(ctx->enc_key, key, keylen);
+	return 0;
 }
 
 static int qce_ablkcipher_crypt(struct ablkcipher_request *req, int encrypt)
@@ -275,10 +221,16 @@ static int qce_ablkcipher_crypt(struct ablkcipher_request *req, int encrypt)
 
 	if (IS_AES(rctx->flags) && ctx->enc_keylen != AES_KEYSIZE_128 &&
 	    ctx->enc_keylen != AES_KEYSIZE_256) {
-		ablkcipher_request_set_tfm(req, ctx->fallback);
-		ret = encrypt ? crypto_ablkcipher_encrypt(req) :
-				crypto_ablkcipher_decrypt(req);
-		ablkcipher_request_set_tfm(req, __crypto_ablkcipher_cast(tfm));
+		SYNC_SKCIPHER_REQUEST_ON_STACK(subreq, ctx->fallback);
+
+		skcipher_request_set_sync_tfm(subreq, ctx->fallback);
+		skcipher_request_set_callback(subreq, req->base.flags,
+					      NULL, NULL);
+		skcipher_request_set_crypt(subreq, req->src, req->dst,
+					   req->nbytes, req->info);
+		ret = encrypt ? crypto_skcipher_encrypt(subreq) :
+				crypto_skcipher_decrypt(subreq);
+		skcipher_request_zero(subreq);
 		return ret;
 	}
 
@@ -302,21 +254,16 @@ static int qce_ablkcipher_init(struct crypto_tfm *tfm)
 	memset(ctx, 0, sizeof(*ctx));
 	tfm->crt_ablkcipher.reqsize = sizeof(struct qce_cipher_reqctx);
 
-	ctx->fallback = crypto_alloc_ablkcipher(crypto_tfm_alg_name(tfm),
-						CRYPTO_ALG_TYPE_ABLKCIPHER,
-						CRYPTO_ALG_ASYNC |
-						CRYPTO_ALG_NEED_FALLBACK);
-	if (IS_ERR(ctx->fallback))
-		return PTR_ERR(ctx->fallback);
-
-	return 0;
+	ctx->fallback = crypto_alloc_sync_skcipher(crypto_tfm_alg_name(tfm),
+						   0, CRYPTO_ALG_NEED_FALLBACK);
+	return PTR_ERR_OR_ZERO(ctx->fallback);
 }
 
 static void qce_ablkcipher_exit(struct crypto_tfm *tfm)
 {
 	struct qce_cipher_ctx *ctx = crypto_tfm_ctx(tfm);
 
-	crypto_free_ablkcipher(ctx->fallback);
+	crypto_free_sync_skcipher(ctx->fallback);
 }
 
 struct qce_ablkcipher_def {
@@ -425,7 +372,9 @@ static int qce_ablkcipher_register_one(const struct qce_ablkcipher_def *def,
 	alg->cra_ablkcipher.ivsize = def->ivsize;
 	alg->cra_ablkcipher.min_keysize = def->min_keysize;
 	alg->cra_ablkcipher.max_keysize = def->max_keysize;
-	alg->cra_ablkcipher.setkey = qce_ablkcipher_setkey;
+	alg->cra_ablkcipher.setkey = IS_3DES(def->flags) ? qce_des3_setkey :
+				     IS_DES(def->flags) ? qce_des_setkey :
+				     qce_ablkcipher_setkey;
 	alg->cra_ablkcipher.encrypt = qce_ablkcipher_encrypt;
 	alg->cra_ablkcipher.decrypt = qce_ablkcipher_decrypt;
 
@@ -438,7 +387,6 @@ static int qce_ablkcipher_register_one(const struct qce_ablkcipher_def *def,
 	alg->cra_module = THIS_MODULE;
 	alg->cra_init = qce_ablkcipher_init;
 	alg->cra_exit = qce_ablkcipher_exit;
-	INIT_LIST_HEAD(&alg->cra_list);
 
 	INIT_LIST_HEAD(&tmpl->entry);
 	tmpl->crypto_alg_type = CRYPTO_ALG_TYPE_ABLKCIPHER;

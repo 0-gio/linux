@@ -37,7 +37,7 @@ unsigned int             LocalCapiMaxAppls;
 static inline struct _local_capi_appl *get_local_capi_appl(enum _capi_source capi_source, unsigned int ApplId,
 							   enum _entry_use old_state,
 							   enum _entry_use new_state,
-							   enum _CapiErrors *error)
+							   int *error)
 {
 	struct _local_capi_appl *LA;
 	enum _entry_use act_state;
@@ -80,7 +80,7 @@ static inline struct _local_capi_appl *get_local_capi_appl(enum _capi_source cap
 /**
  */
 static inline struct _local_capi_appl *alloc_local_capi_appl(enum _capi_source capi_source, unsigned int *ApplId,
-							     enum _CapiErrors *error)
+							     int *error)
 {
 	struct _local_capi_appl *LA = NULL;
 	unsigned int Count;
@@ -194,20 +194,13 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 {
 	unsigned int             Len, MaxLen;
 	struct _local_capi_appl *LA = NULL;
-	enum _CapiErrors error;
+	int error;
 	int Lock = CAPI_LOCK;
 	char                     Name[40];
 
 	DEB_INFO("%s:%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u\n",
 		 __func__, capi_source_name[capi_source], MessageBufferSize, MaxNCCIs,
 		 WindowSize, B3BlockSize);
-
-	if (B3BlockSize == 0)
-		return ERR_BlockToSmall;
-
-	if (B3BlockSize > USHRT_MAX)
-		return ERR_Buffer64k;
-
 	LA = alloc_local_capi_appl(capi_source, ApplId,  &error);
 	if (LA == NULL) {
 		return error;
@@ -226,28 +219,35 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
 
 	LA->PipePointer    = CA_MALLOC(Len);
 	LA->Pipe           = CA_MALLOC(sizeof(struct capi_pipe) * 1);
-	if ((LA->MessageBuffer == NULL) || (LA->PipePointer == NULL) || (LA->Pipe == NULL))
-		goto error_ret;
+
 	Capi_Create_Pipe(LA->Pipe, Name, LA->PipePointer, Len, CAPI_VARIABLE_SIZE, MaxLen, Lock);
 
-	error = HOST_REGISTER(capi_source, *ApplId, 0, MaxNCCIs, WindowSize, B3BlockSize);
-	if (error != ERR_NoError) {
-		Capi_Delete_Pipe(LA->Pipe);
-		goto error_ret;
-	}
+	HOST_REGISTER(capi_source, *ApplId, 0, MaxNCCIs, WindowSize, B3BlockSize);
 	/*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_REGISTER"); ---*/
 
 	atomic_set(&LA->InUse, _entry_in_use_);  /* jetzt erst */
 	put_local_capi_appl(LA);
 	DEB_INFO("%s ApplId=%u success\n", __func__, *ApplId);
 	return ERR_NoError;
-error_ret:
-	if (LA->PipePointer)
-		CA_FREE(LA->PipePointer);
-	if (LA->Pipe)
-		CA_FREE(LA->Pipe);
-	if (LA->MessageBuffer)
-		CA_FREE(LA->MessageBuffer);
+}
+
+/**
+ * Der Buffer mitt B3BlockSize * 8 * MaxNCCIs gross sein
+ */
+int LOCAL_CAPI_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int ApplId,
+				  struct _adr_b3_ind_data *b3Buffers, unsigned int BufferAnzahl,
+				 void (*release_buffers)(void *p), void *context)
+{
+	int error;
+	struct _local_capi_appl *LA;
+
+	DEB_INFO("%s: %s, ApplId=%u)\n", __func__,
+		 capi_source_name[capi_source], ApplId);
+	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
+	if (LA == NULL) {
+		return error;
+	}
+	error = HOST_REGISTER_B3_BUFFER(capi_source, ApplId, b3Buffers, BufferAnzahl, release_buffers, context);
 	put_local_capi_appl(LA);
 	return error;
 }
@@ -275,9 +275,9 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
  */
 unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int ApplId)
 {
-	unsigned char RELEASE_REQ[8];
+	unsigned char            RELEASE_REQ[8];
 	struct _local_capi_appl *LA;
-	enum  _CapiErrors ret;
+	int ret;
 
 	DEB_INFO("%s: %s, ApplId=%u\n", __func__, capi_source_name[capi_source], ApplId);
 	/*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_RELEASE"); ---*/
@@ -292,10 +292,9 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
 	*(unsigned char  *)(RELEASE_REQ+4) = 0xfe;                     /*----- command --###*/
 	*(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
+	ret = (unsigned int)HOST_MESSAGE(capi_source, RELEASE_REQ, NULL);
 	BUG_ON(in_softirq());
-	ret = HOST_MESSAGE(capi_source, RELEASE_REQ, NULL);
-	if (ret == ERR_NoError)
-		down(&LocalCapiReleaseSema);
+	down(&LocalCapiReleaseSema);
 
 	return ret;
 }
@@ -305,8 +304,7 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
 unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int ApplId)
 {
 	struct _local_capi_appl *LA;
-	enum _CapiErrors error;
-	int Status;
+	int Status, error;
 
 	DEB_INFO("%s: %s, ApplId=%u\n", __func__, capi_source_name[capi_source], ApplId);
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_release_pending, _entry_release_pending, &error);
@@ -335,7 +333,7 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 	atomic_set(&LA->InUse, _entry_not_used_);
 	up(&LocalCapiReleaseSema);
 
-	return ERR_NoError;
+	return 0x0000;
 }
 
 /**
@@ -366,8 +364,9 @@ unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int
 unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source,
 				    unsigned int ApplId, unsigned char *CapiMessage)
 {
+	int error;
+	/*--- unsigned char *Buffer; ---*/
 	struct _local_capi_appl *LA;
-	enum _CapiErrors error;
 
 #if defined(OSLIB_DEBUG)
 	CapiTrace(CapiMessage);
@@ -401,7 +400,7 @@ unsigned char *LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(enum _capi_source capi_source,
 unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, void *Conn)
 {
 	struct _local_capi_appl *LA;
-	enum _CapiErrors error;
+	int error;
 
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
 	if (LA == NULL) {
@@ -418,7 +417,7 @@ unsigned int LOCAL_CAPI_SET_SIGNAL(enum _capi_source capi_source, unsigned int A
 				   struct capi_events *pEvent, unsigned int Bit)
 {
 	struct _local_capi_appl *LA;
-	enum _CapiErrors error;
+	int error;
 
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
 	if (LA == NULL) {
@@ -438,7 +437,7 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 	int Status;
 	unsigned long Count;
 	struct _local_capi_appl *LA;
-	enum _CapiErrors error;
+	int error;
 
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
 	if (LA == NULL) {
@@ -468,7 +467,6 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 	if (Status != 0) {
 		pr_err("[%s]receive from LA->Pipe failed %d", __func__, ERR_ResourceError);
-		put_local_capi_appl(LA);
 		return ERR_ResourceError;
 	}
 

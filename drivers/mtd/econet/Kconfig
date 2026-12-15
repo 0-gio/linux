@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Copyright (c) 2024 AIROHA Inc
+#
+menu "Ralink Non-volatile Device Drivers"
+	depends on MTD!=n
+
+config MTD_NAND_RALINK
+	tristate "NAND Flash Support"
+	depends on MIPS_RT63365
+	select MTD_PARTITIONS
+	help
+	  support Ralink 3052 nand flash controller.
+
+endmenu

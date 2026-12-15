@@ -11,7 +11,6 @@
 #include <linux/magic.h>
 #include <linux/seq_file.h>
 #include <linux/version.h>
-#include <linux/kallsyms.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/task_stack.h>
 #endif
@@ -20,10 +19,6 @@
 #include <avm/sammel/helpers.h>
 #include <linux/mm.h>
 #include <avm/rte/rte.h>
-#include <avm/compat/misc.h>
-#if !defined(print_memory_classifier)
-#include <avm/rte/bthelper.h>
-#endif
 #include "avm_sammel.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0) && \
@@ -49,80 +44,6 @@ static inline void put_task_stack(struct task_struct *tsk)
 #define stack_addr_valid(addr) pfn_valid(stack_addr_to_pfn(addr))
 
 
-#if defined(AVM_RTE) && defined(print_memory_classifier)
-/**
- * @brief in case of a corrupted stack end marker, dump all stack pages,
- *        including memory classification of contained values.
- */
-static void dump_corrupted_stack(void *stack_page)
-{
-	u32 *row_unsafe, *word_unsafe;
-	int zero_row_count = 0;
-
-	/* 8 words of 4 bytes per row */
-	for (row_unsafe = stack_page; (void*) row_unsafe < stack_page + THREAD_SIZE; row_unsafe += 8) {
-		unsigned long row_offset = (void*) row_unsafe - stack_page;
-		u32 row[8] = {};
-		bool row_is_bad = false;
-
-		if (copy_from_kernel_nofault(row, row_unsafe, sizeof(row)) < 0)
-			row_is_bad = true;
-
-		if (!row_is_bad && mem_is_zero(row, sizeof(row))) {
-			if (!zero_row_count)
-				pr_emerg("%4lx: 0", row_offset);
-			zero_row_count++;
-			continue;
-		}
-
-		if (zero_row_count > 1)
-			pr_emerg("%4lx: .. 0 (continued for %d bytes)\n", row_offset - 8 * 4, zero_row_count * 8 * 4);
-		zero_row_count = 0;
-
-		if (row_is_bad) {
-			pr_emerg("%4lx: can't access this row!\n", row_offset);
-			continue;
-		}
-
-		pr_emerg("%4lx: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-			 row_offset, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]);
-	}
-
-	pr_emerg("Classified pointer on stack:\n");
-	for (word_unsafe = stack_page; (void*) word_unsafe < stack_page + THREAD_SIZE; word_unsafe++) {
-		char classifier_msg[KSYM_SYMBOL_LEN];
-		u32 word;
-
-		if (get_kernel_nofault(word, word_unsafe) < 0)
-			continue;
-
-		print_memory_classifier(classifier_msg, sizeof(classifier_msg), word, 0);
-		if (classifier_msg[0] == '\0')
-			continue;
-
-		pr_emerg("%08x %s\n", word, classifier_msg);
-	}
-
-	pr_emerg("Classified pointer before task:\n");
-	for (word_unsafe = stack_page - 10 * PAGE_SIZE; (void*) word_unsafe < stack_page; word_unsafe += PAGE_SIZE / 4) {
-		char classifier_msg[KSYM_SYMBOL_LEN];
-		u32 word;
-
-		if (!virt_addr_valid(word_unsafe))
-			continue;
-
-		if (get_kernel_nofault(word, word_unsafe) < 0)
-			continue;
-
-		print_memory_classifier(classifier_msg, sizeof(classifier_msg), *word_unsafe, 0);
-		if (classifier_msg[0])
-			pr_emerg("-%4lx: %08x %s\n", (unsigned long) (stack_page - (void*) word_unsafe), word, classifier_msg);
-	}
-}
-#else
-static void dump_corrupted_stack(void *stack_page) {}
-#endif /* defined(print_memory_classifier) */
-
 /**
  * @brief check if stackpointer valid and no stack overflow detected
  * return 0 success
@@ -141,7 +62,6 @@ static int check_task_stack_consistence(struct task_struct *task)
 	if (task != &init_task && task_stack_end_corrupted(task)) {
 		pr_emerg("FATAL ERROR: corrupt stack on %s (%d) (stack=%p)\n",
 			 task->comm, task_pid_nr(task), stack_page);
-		dump_corrupted_stack(stack_page);
 		/* for overflow detection */
 		return -EINVAL;
 	}

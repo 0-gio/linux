@@ -60,8 +60,6 @@ static inline const char *name_entry_in_use(enum _entry_use use)
 #define CA_IS_DATA_B3_IND(Msg)    ((Msg[4] == 0x86) && (Msg[5] == 0x82))  /*--- nur CAPI 2.0 ---*/
 #define CA_IS_DATA_B3_RESP(Msg)   ((Msg[4] == 0x86) && (Msg[5] == 0x83))  /*--- nur CAPI 2.0 ---*/
 
-#define CAPI_MAX_NCCI_LIMIT 	0xFFFU
-
 /**
  */
 void LOCAL_CAPI_INIT(enum _capi_source capi_source);
@@ -76,6 +74,7 @@ unsigned char *LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(enum _capi_source capi_source, 
 unsigned int LOCAL_CAPI_SET_SIGNAL(enum _capi_source capi_source, unsigned int ApplId, struct capi_events *pEvent, unsigned int Bit);
 unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsigned char **pCapiMessage, unsigned int Suspend);
 struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_source, unsigned int ApplId, wait_queue_head_t *rx_wait_queue, wait_queue_head_t *tx_wait_queue);
+int LOCAL_CAPI_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int ApplId, struct _adr_b3_ind_data *b3Buffers, unsigned int BufferAnzahl, void (*release_buffers)(void *), void *context);
 unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, void *Conn);
 
 #endif /*--- #ifndef _local_capi_h_ ---*/

@@ -472,10 +472,6 @@ static unsigned int avm_net_device_poll(struct file *file, poll_table * wait) {
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
 	unsigned int mask = 0;
 
-	if (!ant) {
-		return mask;
-	}
-
 	poll_wait (file, &ant->recvwait, wait);
 
 	if (skb_queue_len (&ant->recvqueue))

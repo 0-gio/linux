@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2009-2013 Felix Fietkau <nbd@openwrt.org>
+ * Copyright (C) 2009-2013 Felix Fietkau <nbd@nbd.name>
  * Copyright (C) 2009-2013 Gabor Juhos <juhosg@openwrt.org>
  * Copyright (C) 2012 Jonas Gorski <jogo@openwrt.org>
  * Copyright (C) 2013 Hauke Mehrtens <hauke@hauke-m.de>
@@ -10,7 +10,7 @@
  *
  */
 
-#define pr_fmt(fmt)	"mtdsplit: " fmt
+#define pr_fmt(fmt) "mtdsplit: " fmt
 
 #include <linux/export.h>
 #include <linux/init.h>
@@ -21,6 +21,8 @@
 #include <linux/byteorder/generic.h>
 
 #include "mtdsplit.h"
+
+#define UBI_EC_MAGIC 0x55424923 /* UBI# */
 
 struct squashfs_super_block {
 	__le32 s_magic;
@@ -70,39 +72,52 @@ static ssize_t mtd_next_eb(struct mtd_info *mtd, size_t offset)
 	return mtd_rounddown_to_eb(offset, mtd) + mtd->erasesize;
 }
 
-int mtd_check_rootfs_magic(struct mtd_info *mtd, size_t offset)
+int mtd_check_rootfs_magic(struct mtd_info *mtd, size_t offset,
+			   enum mtdsplit_part_type *type)
 {
 	u32 magic;
 	size_t retlen;
 	int ret;
 
 	ret = mtd_read(mtd, offset, sizeof(magic), &retlen,
-		       (unsigned char *) &magic);
+		       (unsigned char *)&magic);
 	if (ret)
 		return ret;
 
 	if (retlen != sizeof(magic))
 		return -EIO;
 
-	if (le32_to_cpu(magic) != SQUASHFS_MAGIC &&
-	    magic != 0x19852003)
-		return -EINVAL;
+	if (le32_to_cpu(magic) == SQUASHFS_MAGIC) {
+		if (type)
+			*type = MTDSPLIT_PART_TYPE_SQUASHFS;
+		return 0;
+	} else if (magic == 0x19852003) {
+		if (type)
+			*type = MTDSPLIT_PART_TYPE_JFFS2;
+		return 0;
+	} else if (be32_to_cpu(magic) == UBI_EC_MAGIC) {
+		if (type)
+			*type = MTDSPLIT_PART_TYPE_UBI;
+		return 0;
+	}
 
-	return 0;
+	return -EINVAL;
 }
 EXPORT_SYMBOL_GPL(mtd_check_rootfs_magic);
 
 int mtd_find_rootfs_from(struct mtd_info *mtd,
 			 size_t from,
 			 size_t limit,
-			 size_t *ret_offset)
+			 size_t *ret_offset,
+			 enum mtdsplit_part_type *type)
 {
 	size_t offset;
 	int err;
 
 	for (offset = from; offset < limit;
-	     offset = mtd_next_eb(mtd, offset)) {
-		err = mtd_check_rootfs_magic(mtd, offset);
+	     /*		offset = mtd_next_eb(mtd, offset)) {*/
+	     offset += 4) {
+		err = mtd_check_rootfs_magic(mtd, offset, type);
 		if (err)
 			continue;
 
@@ -113,4 +128,3 @@ int mtd_find_rootfs_from(struct mtd_info *mtd,
 	return -ENODEV;
 }
 EXPORT_SYMBOL_GPL(mtd_find_rootfs_from);
-
