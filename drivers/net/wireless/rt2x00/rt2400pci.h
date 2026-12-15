@@ -1,5 +1,5 @@
 /*
-	Copyright (C) 2004 - 2009 Ivo van Doorn <IvDoorn@gmail.com>
+	Copyright (C) 2004 - 2009 rt2x00 SourceForge Project
 	<http://rt2x00.serialmonkey.com>
 
 	This program is free software; you can redistribute it and/or modify
@@ -35,7 +35,7 @@
 
 /*
  * Signal information.
- * Default offset is required for RSSI <-> dBm conversion.
+ * Defaul offset is required for RSSI <-> dBm conversion.
  */
 #define DEFAULT_RSSI_OFFSET		100
 
@@ -65,7 +65,6 @@
  * CSR0: ASIC revision number.
  */
 #define CSR0				0x0000
-#define CSR0_REVISION			FIELD32(0x0000ffff)
 
 /*
  * CSR1: System control register.
@@ -660,26 +659,16 @@
 
 /*
  * GPIOCSR: GPIO control register.
- *	GPIOCSR_VALx: Actual GPIO pin x value
- *	GPIOCSR_DIRx: GPIO direction: 0 = output; 1 = input
  */
 #define GPIOCSR				0x0120
-#define GPIOCSR_VAL0			FIELD32(0x00000001)
-#define GPIOCSR_VAL1			FIELD32(0x00000002)
-#define GPIOCSR_VAL2			FIELD32(0x00000004)
-#define GPIOCSR_VAL3			FIELD32(0x00000008)
-#define GPIOCSR_VAL4			FIELD32(0x00000010)
-#define GPIOCSR_VAL5			FIELD32(0x00000020)
-#define GPIOCSR_VAL6			FIELD32(0x00000040)
-#define GPIOCSR_VAL7			FIELD32(0x00000080)
-#define GPIOCSR_DIR0			FIELD32(0x00000100)
-#define GPIOCSR_DIR1			FIELD32(0x00000200)
-#define GPIOCSR_DIR2			FIELD32(0x00000400)
-#define GPIOCSR_DIR3			FIELD32(0x00000800)
-#define GPIOCSR_DIR4			FIELD32(0x00001000)
-#define GPIOCSR_DIR5			FIELD32(0x00002000)
-#define GPIOCSR_DIR6			FIELD32(0x00004000)
-#define GPIOCSR_DIR7			FIELD32(0x00008000)
+#define GPIOCSR_BIT0			FIELD32(0x00000001)
+#define GPIOCSR_BIT1			FIELD32(0x00000002)
+#define GPIOCSR_BIT2			FIELD32(0x00000004)
+#define GPIOCSR_BIT3			FIELD32(0x00000008)
+#define GPIOCSR_BIT4			FIELD32(0x00000010)
+#define GPIOCSR_BIT5			FIELD32(0x00000020)
+#define GPIOCSR_BIT6			FIELD32(0x00000040)
+#define GPIOCSR_BIT7			FIELD32(0x00000080)
 
 /*
  * BBPPCSR: BBP Pin control register.
@@ -819,8 +808,8 @@
 /*
  * DMA descriptor defines.
  */
-#define TXD_DESC_SIZE			(8 * sizeof(__le32))
-#define RXD_DESC_SIZE			(8 * sizeof(__le32))
+#define TXD_DESC_SIZE			( 8 * sizeof(__le32) )
+#define RXD_DESC_SIZE			( 8 * sizeof(__le32) )
 
 /*
  * TX descriptor format for TX, PRIO, ATIM and Beacon Ring.
@@ -939,7 +928,7 @@
 #define RXD_W7_RESERVED			FIELD32(0xffffffff)
 
 /*
- * Macros for converting txpower from EEPROM to mac80211 value
+ * Macro's for converting txpower from EEPROM to mac80211 value
  * and from mac80211 value to register value.
  * NOTE: Logics in rt2400pci for txpower are reversed
  * compared to the other rt2x00 drivers. A higher txpower
@@ -958,6 +947,6 @@
 	((__CLAMP_TX(__txpower) - MAX_TXPOWER) + MIN_TXPOWER)
 
 #define TXPOWER_TO_DEV(__txpower) \
-	(MAX_TXPOWER - (__CLAMP_TX(__txpower) - MIN_TXPOWER))
+	MAX_TXPOWER - (__CLAMP_TX(__txpower) - MIN_TXPOWER)
 
 #endif /* RT2400PCI_H */

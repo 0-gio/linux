@@ -21,11 +21,11 @@
  * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
-#include <drm/drmP.h>
-#include <drm/via_drm.h>
+#include "drmP.h"
+#include "via_drm.h"
 #include "via_drv.h"
 
-static int via_do_init_map(struct drm_device *dev, drm_via_init_t *init)
+static int via_do_init_map(struct drm_device * dev, drm_via_init_t * init)
 {
 	drm_via_private_t *dev_priv = dev->dev_private;
 
@@ -68,7 +68,7 @@ static int via_do_init_map(struct drm_device *dev, drm_via_init_t *init)
 	return 0;
 }
 
-int via_do_cleanup_map(struct drm_device *dev)
+int via_do_cleanup_map(struct drm_device * dev)
 {
 	via_dma_cleanup(dev);
 
@@ -96,20 +96,24 @@ int via_driver_load(struct drm_device *dev, unsigned long chipset)
 	drm_via_private_t *dev_priv;
 	int ret = 0;
 
-	dev_priv = kzalloc(sizeof(drm_via_private_t), GFP_KERNEL);
+	dev_priv = drm_calloc(1, sizeof(drm_via_private_t), DRM_MEM_DRIVER);
 	if (dev_priv == NULL)
 		return -ENOMEM;
 
-	idr_init(&dev_priv->object_idr);
 	dev->dev_private = (void *)dev_priv;
 
 	dev_priv->chipset = chipset;
 
-	pci_set_master(dev->pdev);
+	ret = drm_sman_init(&dev_priv->sman, 2, 12, 8);
+	if (ret) {
+		drm_free(dev_priv, sizeof(*dev_priv), DRM_MEM_DRIVER);
+		return ret;
+	}
 
 	ret = drm_vblank_init(dev, 1);
 	if (ret) {
-		kfree(dev_priv);
+		drm_sman_takedown(&dev_priv->sman);
+		drm_free(dev_priv, sizeof(drm_via_private_t), DRM_MEM_DRIVER);
 		return ret;
 	}
 
@@ -120,9 +124,9 @@ int via_driver_unload(struct drm_device *dev)
 {
 	drm_via_private_t *dev_priv = dev->dev_private;
 
-	idr_destroy(&dev_priv->object_idr);
+	drm_sman_takedown(&dev_priv->sman);
 
-	kfree(dev_priv);
+	drm_free(dev_priv, sizeof(drm_via_private_t), DRM_MEM_DRIVER);
 
 	return 0;
 }

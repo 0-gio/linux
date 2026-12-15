@@ -22,7 +22,6 @@
  */
 
 #include <linux/kthread.h>
-#include <linux/slab.h>
 
 #include "c67x00.h"
 #include "c67x00-hcd.h"
@@ -100,7 +99,7 @@ struct c67x00_urb_priv {
 #define TD_PIDEP_OFFSET		0x04
 #define TD_PIDEPMASK_PID	0xF0
 #define TD_PIDEPMASK_EP		0x0F
-#define TD_PORTLENMASK_DL	0x03FF
+#define TD_PORTLENMASK_DL	0x02FF
 #define TD_PORTLENMASK_PN	0xC000
 
 #define TD_STATUS_OFFSET	0x07
@@ -590,7 +589,7 @@ static int c67x00_create_td(struct c67x00_hcd *c67x00, struct urb *urb,
 {
 	struct c67x00_td *td;
 	struct c67x00_urb_priv *urbp = urb->hcpriv;
-	const __u8 active_flag = 1, retry_cnt = 3;
+	const __u8 active_flag = 1, retry_cnt = 1;
 	__u8 cmd = 0;
 	int tt = 0;
 
@@ -907,7 +906,7 @@ static inline int c67x00_end_of_data(struct c67x00_td *td)
 
 /* Remove all td's from the list which come
  * after last_td and are meant for the same pipe.
- * This is used when a short packet has occurred */
+ * This is used when a short packet has occured */
 static inline void c67x00_clear_pipe(struct c67x00_hcd *c67x00,
 				     struct c67x00_td *last_td)
 {

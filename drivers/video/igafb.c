@@ -368,7 +368,7 @@ static int __init iga_init(struct fb_info *info, struct iga_par *par)
 	return 1;
 }
 
-static int __init igafb_init(void)
+int __init igafb_init(void)
 {
         struct fb_info *info;
         struct pci_dev *pdev;
@@ -395,16 +395,17 @@ static int __init igafb_init(void)
 	/* We leak a reference here but as it cannot be unloaded this is
 	   fine. If you write unload code remember to free it in unload */
 	
-	size = sizeof(struct iga_par) + sizeof(u32)*16;
+	size = sizeof(struct fb_info) + sizeof(struct iga_par) + sizeof(u32)*16;
 
-	info = framebuffer_alloc(size, &pdev->dev);
+        info = kzalloc(size, GFP_ATOMIC);
         if (!info) {
                 printk("igafb_init: can't alloc fb_info\n");
 		 pci_dev_put(pdev);
                 return -ENOMEM;
         }
 
-	par = info->par;
+	par = (struct iga_par *) (info + 1);
+	
 
 	if ((addr = pdev->resource[0].start) == 0) {
                 printk("igafb_init: no memory start\n");
@@ -428,7 +429,7 @@ static int __init igafb_init(void)
 	 *
 	 * IGS2000 has its I/O memory mapped and we want
 	 * to generate memory cycles on PCI, e.g. do ioremap(),
-	 * then readb/writeb() as in Documentation/io-mapping.txt.
+	 * then readb/writeb() as in Documentation/IO-mapping.txt.
 	 *
 	 * IGS1682 is more traditional, it responds to PCI I/O
 	 * cycles, so we want to access it with inb()/outb().
@@ -525,13 +526,13 @@ static int __init igafb_init(void)
 	info->var = default_var;
 	info->fix = igafb_fix;
 	info->pseudo_palette = (void *)(par + 1);
+	info->device = &pdev->dev;
 
 	if (!iga_init(info, par)) {
 		iounmap((void *)par->io_base);
 		iounmap(info->screen_base);
 		kfree(par->mmap_map);
 		kfree(info);
-		return -ENODEV;
         }
 
 #ifdef CONFIG_SPARC
@@ -557,7 +558,7 @@ static int __init igafb_init(void)
 	return 0;
 }
 
-static int __init igafb_setup(char *options)
+int __init igafb_setup(char *options)
 {
     char *this_opt;
 
@@ -571,7 +572,7 @@ static int __init igafb_setup(char *options)
 
 module_init(igafb_init);
 MODULE_LICENSE("GPL");
-static struct pci_device_id igafb_pci_tbl[] = {
+static struct pci_device_id igafb_pci_tbl[] __devinitdata = {
 	{ PCI_VENDOR_ID_INTERG, PCI_DEVICE_ID_INTERG_1682,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0},
 	{ }

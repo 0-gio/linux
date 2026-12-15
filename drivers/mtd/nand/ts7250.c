@@ -24,11 +24,8 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
 #include <linux/mtd/partitions.h>
-#include <linux/io.h>
-
+#include <asm/io.h>
 #include <mach/hardware.h>
-#include <mach/ts72xx.h>
-
 #include <asm/sizes.h>
 #include <asm/mach-types.h>
 
@@ -37,6 +34,7 @@
  */
 static struct mtd_info *ts7250_mtd = NULL;
 
+#ifdef CONFIG_MTD_PARTITIONS
 static const char *part_probes[] = { "cmdlinepart", NULL };
 
 #define NUM_PARTITIONS 3
@@ -78,6 +76,7 @@ static struct mtd_partition partition_info128[] = {
 		.size		= 0x002fc000,
 	},
 };
+#endif
 
 
 /*
@@ -160,14 +159,14 @@ static int __init ts7250_init(void)
 		kfree(ts7250_mtd);
 		return -ENXIO;
 	}
-
+#ifdef CONFIG_MTD_PARTITIONS
 	ts7250_mtd->name = "ts7250-nand";
 	mtd_parts_nb = parse_mtd_partitions(ts7250_mtd, part_probes, &mtd_parts, 0);
 	if (mtd_parts_nb > 0)
 		part_type = "command line";
 	else
 		mtd_parts_nb = 0;
-
+#endif
 	if (mtd_parts_nb == 0) {
 		mtd_parts = partition_info32;
 		if (ts7250_mtd->size >= (128 * 0x100000))

@@ -1,5 +1,0 @@
-#
-# AVM network configuration
-#
-source "drivers/net/avm_cpmac/Kconfig"
-

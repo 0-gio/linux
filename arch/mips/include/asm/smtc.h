@@ -14,8 +14,8 @@
 
 extern unsigned int smtc_status;
 
-#define SMTC_TLB_SHARED 0x00000001
-#define SMTC_MTC_ACTIVE 0x00000002
+#define SMTC_TLB_SHARED	0x00000001
+#define SMTC_MTC_ACTIVE	0x00000002
 
 /*
  * TLB/ASID Management information
@@ -33,15 +33,7 @@ typedef long asiduse;
 #endif
 #endif
 
-/*
- * VPE Management information
- */
-
-#define MAX_SMTC_VPES	MAX_SMTC_TLBS	/* FIXME: May not always be true. */
-
 extern asiduse smtc_live_asid[MAX_SMTC_TLBS][MAX_SMTC_ASIDS];
-
-extern struct smtc_ipi_q IPIQ[NR_CPUS];
 
 struct mm_struct;
 struct task_struct;
@@ -54,9 +46,7 @@ extern void smtc_prepare_cpus(int cpus);
 extern void smtc_smp_finish(void);
 extern void smtc_boot_secondary(int cpu, struct task_struct *t);
 extern void smtc_cpus_done(void);
-extern void smtc_init_secondary(void);
 
-extern void deferred_smtc_ipi(void);
 
 /*
  * Sharing the TLB between multiple VPEs means that the
@@ -77,7 +67,5 @@ extern void deferred_smtc_ipi(void);
 #ifndef MIPS_CPU_IPI_IRQ
 #define MIPS_CPU_IPI_IRQ 1
 #endif
-
-extern struct plat_smp_ops smtc_smp_ops;
 
 #endif /*  _ASM_SMTC_MT_H */

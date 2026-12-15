@@ -1,22 +1,18 @@
 #ifndef __ASM_BUG_H
 #define __ASM_BUG_H
 
-#include <linux/compiler.h>
 #include <asm/sgidefs.h>
-
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/bugtable.h>
-#else /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_BUG
 
 #include <asm/break.h>
 
-
 static inline void __noreturn BUG(void)
 {
 	__asm__ __volatile__("break %0" : : "i" (BRK_BUG));
-	unreachable();
+	/* Fool GCC into thinking the function doesn't return. */
+	while (1)
+		;
 }
 
 #define HAVE_ARCH_BUG
@@ -43,7 +39,6 @@ static inline void  __BUG_ON(unsigned long condition)
 
 #endif
 
-#endif/*--- #else  ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #include <asm-generic/bug.h>
 
 #endif /* __ASM_BUG_H */
