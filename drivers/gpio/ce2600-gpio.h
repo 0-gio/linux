@@ -74,7 +74,6 @@
 
 
 void ce2600_gpio_set(struct gpio_chip *chip, unsigned offset, int value);
-int ce2600_gpio_input(struct gpio_chip *chip, unsigned offset);
 int ce2600_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int value);
 int ce2600_gpio_direction_input(struct gpio_chip *chip, unsigned offset);
 int ce2600_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_num);

@@ -70,7 +70,7 @@ struct file_operations tffs_fops = {
 };
 
 struct tffs_cdev tffs;
-char panic_log_workspace[PANIC_LOG_WRKSPC_SIZE];
+char *panic_log_workspace = NULL;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -247,9 +247,10 @@ int
     avm_urlader_env_init();
 #endif /* CONFIG_SYSCTL */
 
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-    avm_prom_tffs_sync();
-#endif
+    panic_log_workspace = kmalloc(PANIC_LOG_WRKSPC_SIZE, GFP_ATOMIC);
+    if(panic_log_workspace == NULL){
+        pr_err("[%s] WARNING - no panic log buffer reserved\n", __FUNCTION__);
+    }
 
 #if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
     avm_prom_tffs_sync();

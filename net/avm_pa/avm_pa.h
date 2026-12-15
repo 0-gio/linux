@@ -38,7 +38,6 @@
 #include <linux/types.h>
 #include <linux/kconfig.h>
 #include <linux/version.h>
-#include <linux/gfp.h>
 /* including <linux/if_ether.h> would create cyclic include, since
  * if_ether.h includes skbuff.h which includes avm_pa.h */
 #include <uapi/linux/if_ether.h>
@@ -314,7 +313,7 @@ struct avm_pa_match_info {
 
 #define AVM_PA_PKTTYPE_BASE_MASK     (AVM_PA_PKTTYPE_IP_MASK|AVM_PA_PKTTYPE_PROTO_MASK)
 
-#define AVM_PA_PKTTYPE_BASE_EQ(t1,t2) (((t1) & AVM_PA_PKTTYPE_BASE_MASK) == ((t2) & AVM_PA_PKTTYPE_BASE_MASK))
+#define AVM_PA_PKTTYPE_BASE_EQ(t1,t2) ((t1) & AVM_PA_PKTTYPE_BASE_MASK) == ((t2) & AVM_PA_PKTTYPE_BASE_MASK)
 #define AVM_PA_PKTTYPE_EQ(t1,t2) (t1 == t2)
 
 
@@ -345,7 +344,7 @@ struct avm_pa_pkt_match {
    u16                         pktlen;
    u16                         vlan_tci;
 #ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
-   __be16                      vlan_proto;
+   u16                         vlan_proto;
 #endif
 };
 
@@ -371,9 +370,6 @@ struct avm_pa_pkt_info {
    struct avm_pa_pkt_match     match;
    u32                         session_uniq_id;
    unsigned int                hstart;
-   /* Internally set if set_pkt_match() must defer l2tp session lookup to softirq
-    * context */
-   __be32                      l2tp_session_id;
 };
 
 struct avm_pa_dev_info {
@@ -437,7 +433,6 @@ struct avm_pa_mod_rec {
 struct avm_pa_macaddr {
    struct avm_pa_macaddr *link;
    unsigned char          mac[ETH_ALEN];
-   u16                    vlan_id;
    avm_pid_handle         pid_handle;
    /* 1 byte hole */
    unsigned long          refcount;
@@ -519,11 +514,10 @@ struct avm_pa_session_list {
    unsigned short                  maxsessions;
 };
 
-#define AVM_PA_BSESSION_STRUCT 2 /* increase if struct avm_pa_bsession changes */
 struct avm_pa_bsession {
    struct hlist_node       hash_list;
-   struct vlan_ethhdr     *hdr;
    u32                     hash;
+   struct ethhdr           ethh;
    avm_session_handle      session_handle;
 };
 
@@ -592,16 +586,16 @@ struct avm_pa_session {
  * @param session The session
  */
 #define avm_pa_for_each_egress(egress_, session) \
-   hlist_for_each_entry_rcu((egress_), &(session)->egress_head, egress_list)
+   hlist_for_each_entry_rcu(egress_, &session->egress_head, egress_list)
 
 #else
 /* open-code updated hlist_for_each_entry_rcu() macro introduced by
  * mainline commit b67bfe0d42 */
-#define avm_pa_for_each_egress(egress_, session)                                               \
-   for ((egress_) = hlist_entry(rcu_dereference_raw(hlist_first_rcu(&(session)->egress_head)), \
-                              struct avm_pa_egress, egress_list);                              \
-        NULL != &((egress_))->egress_list;                                                     \
-        (egress_) = hlist_entry(rcu_dereference_raw(hlist_next_rcu(&(egress_)->egress_list)),  \
+#define avm_pa_for_each_egress(egress_, session)                                           \
+   for (egress_ = hlist_entry(rcu_dereference_raw(hlist_first_rcu(&session->egress_head)), \
+                              struct avm_pa_egress, egress_list);                          \
+        NULL != &(egress_)->egress_list;                                                   \
+        egress_ = hlist_entry(rcu_dereference_raw(hlist_next_rcu(&egress_->egress_list)),  \
                               struct avm_pa_egress, egress_list))
 #endif
 
@@ -612,7 +606,7 @@ struct avm_pa_session {
  *
  * @param session
  */
-#define avm_pa_first_egress(session) (&(session)->static_egress)
+#define avm_pa_first_egress(session) (&session->static_egress)
 
 #define AVM_PA_IS_ENABLED
 /*
@@ -803,7 +797,7 @@ struct avm_pa_pid_hwinfo {
 #ifdef CONFIG_MACH_FUSIV
    unsigned char apId;
 #endif
-#ifdef CONFIG_ARCH_IPQ40XX
+#ifdef CONFIG_AVM_NET_EDMA
    int port_bmp;
    int flags;
 #endif
@@ -1199,7 +1193,7 @@ int avm_pa_dev_get_ingress_prio_stats(struct avm_pa_dev_info *devinfo,
  */
 void avm_pa_telefon_state(int state);
 
-#define AVM_PA_SELECTOR_INTERFACES 2 /* increment when interfaces are added or removed */
+#define AVM_PA_SELECTOR_INTERFACES 1 /* increment when interfaces are added or removed */
 /**
  * Whether or not a session is selected by the selector list.
  *
@@ -1223,21 +1217,19 @@ int avm_pa_session_is_selected(struct list_head *selector_list, struct avm_pa_se
  *
  * @note Do not use the pid+vpid selectors when caching selector_list for longer
  * periods, since pids/vipds could be unregestiered in the meantime, which makes
- * the selector invalid. This can't be detected currently so consider the behavior
- * as undefined. If you need pid+vpid selectors always create them freshly,
- * but it's recommended to avoid them entirely if possible.
+ * the selector invalid. This can't be detected currently so consider the behavior as
+ * behavior. Best to avoid pid+vpid selectors entirely unless you really know what
+ * you're doing.
  *
  * @param selector_list The list containing applicable selectors.
- * @param buffer String containing the match.
- * @param gfp_mask gfp used for internal memory allocations.
+ * @param buffer String containing the match
  * @return 0 on success
  * @retval -EINVAL on parsing error
  * @retval -EIO on too long selector string
  * @retval -ENOMEM on out-of-memory
  */
 ssize_t avm_pa_parse_selector(struct list_head *selector_list,
-                              const char *buffer,
-                              gfp_t gfp_mask);
+                              const char *buffer);
 
 /**
  * Iterate over sessions, calling a function for selected ones.

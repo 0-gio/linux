@@ -119,6 +119,7 @@ static int avmnet_power_config(int state) {
             cmd.advertising |= ADVERTISED_1000baseT_Full;
         }
     }
+#if 0
     if(cmd.advertising != current_advertising) {
         AVMNET_INFO("[%s] %sctivating ethernet throttle for port %u\n", 
                  __FUNCTION__, pstate.Bits.throttle_eth ? "A" : "Dea", port);
@@ -128,6 +129,7 @@ static int avmnet_power_config(int state) {
             return -1;
         }
     }
+#endif
     return 0;
 }
 #endif /*--- #if defined(CONFIG_AVM_POWER) ---*/

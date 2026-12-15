@@ -60,7 +60,7 @@ static int avmnet_mgmt_init_ports(void) {
         avmnet_mgmt.number_of_ports++;
     }
     for(port = 0; port < avmnet_mgmt.number_of_ports; port++) {
-        struct ethtool_cmd cmd;
+        struct ethtool_cmd __maybe_unused cmd;
 
         device = avmnet_mgmt.ports[port].device;
 
@@ -68,7 +68,7 @@ static int avmnet_mgmt_init_ports(void) {
             AVMNET_ERR("[%s] Error! No device for external port %u! Aborting!\n", __FUNCTION__, port);
             return -1;
         }
-
+#if !defined(CONFIG_MACH_PUMA7)
         if(0 != device->device->ethtool_ops->get_settings(device->device, &cmd)) {
             AVMNET_ERR("[%s] Error! Could not get the settings for the device '%s'!\n",
                        __FUNCTION__, device->device_name);
@@ -84,6 +84,10 @@ static int avmnet_mgmt_init_ports(void) {
                   || (cmd.supported & SUPPORTED_10baseT_Half)) {
             avmnet_mgmt.ports[port].maxspeed = avm_event_ethernet_speed_10M;
         }
+#else
+        avmnet_mgmt.ports[port].maxspeed = avm_event_ethernet_speed_1G;
+#endif // !defined(CONFIG_MACH_PUMA7)
+
         AVMNET_INFO("[%s] Port %u with maxspeed %s\n", __FUNCTION__, port,
             (avmnet_mgmt.ports[port].maxspeed == avm_event_ethernet_speed_1G) ? "1G" :
             (avmnet_mgmt.ports[port].maxspeed == avm_event_ethernet_speed_100M) ? "100M" :

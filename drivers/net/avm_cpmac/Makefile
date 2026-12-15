@@ -8,12 +8,9 @@ subdir-ccflags-y += -I$(src)/include -I$(src)
 
 # GCOV_PROFILE := y
 
-ifeq ($(CONFIG_AVM_CPMAC),y)
-obj-y	+= common/ switch/ phy/ management/
+obj-y	+= common/ switch/ phy/ management/ 
 subdir-$(CONFIG_AR9)  += lib
 subdir-$(CONFIG_VR9)  += lib
 subdir-$(CONFIG_AR10) += lib
 subdir-$(CONFIG_ATH79) += lib
-endif
 
-obj-y	+= eth_oam/

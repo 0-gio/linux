@@ -362,13 +362,6 @@ enum ath_mac_unit {
     ath_gmac1
 };
 
-#define ATHR_RMON_COUNTERS 44
-#define ATHR_RMON_BITS 31
-struct athr_rmon_cache {
-	u64 sum[ATHR_RMON_COUNTERS];
-	u32 prev_val[ATHR_RMON_COUNTERS];
-};
-
 struct athmac_context {
     avmnet_module_t         *this_module;
     unsigned int            BaseAddress;
@@ -402,7 +395,6 @@ struct athmac_context {
     avmnet_device_t         *devices_lookup[GMAC_MAX_ETH_DEVS];
 
     void (*tx_reap)(struct athmac_context *mac, unsigned int sent);
-    struct athr_rmon_cache rmon_cache;
 };
 
 int athmac_init(avmnet_module_t *this_module);
@@ -442,7 +434,6 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *dev);
 void athr_gmac_tx_timeout(struct net_device *dev);
 void athr_gmac_setup_eth( struct net_device* dev);
 void athr_gmac_setup_eth_priv(avmnet_device_t *avm_device);
-struct avmnet_hw_rmon_counter *create_athr_rmon_cnt(avmnet_device_t *avm_dev);
 
 #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) ||\
     defined(CONFIG_SOC_AR724X)  || defined(CONFIG_SOC_AR934X)
@@ -451,7 +442,7 @@ int wasp_virian_setup_hw(avmnet_module_t *this);
 #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X)
 int scorpion_setup_hw(avmnet_module_t *this);
 #endif
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
 int dragonfly_setup_hw(avmnet_module_t *this);
 #endif
 #if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)

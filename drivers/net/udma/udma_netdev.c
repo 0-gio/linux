@@ -45,16 +45,12 @@
 #include <linux/if_vlan.h>
 #include <linux/cpu.h>
 #include <linux/smp.h>
-#include <linux/pm_qos_params.h>
+#include <linux/pm_qos.h>
 #include <linux/pm_runtime.h>
 #include <linux/aer.h>
 #include <asm/io.h>
 
 #include <linux/udma_skb.h>
-
-#ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#endif
 
 #define DRV_VERSION "0.1"
 
@@ -116,17 +112,11 @@ static netdev_tx_t udma_net_xmit(struct sk_buff *skb,
 
 	size =	udma_xmit_skb(port, skb);
 	if (size) {
-		netdev->stats.tx_bytes += size;
-		netdev->stats.tx_packets++;
+		//netdev->stats.tx_bytes += size;
+		//netdev->stats.tx_packets++;
 		ret = NETDEV_TX_OK;
 	} else {
-		/*
-		 * Bugfix: orginal code has called netif_stop_queue().
-		 * the stopped queue will never be restarted.
-		 *
-		 * 2017-01-12 c.paeth@avm.de
-		 */
-		netdev->stats.tx_dropped++;
+		netif_stop_queue(netdev);
 		ret = NETDEV_TX_BUSY;
 	}
 	return ret;
@@ -136,24 +126,30 @@ static void udma_net_rx_callback(struct sk_buff *skb,
 				    struct net_device *netdev)
 {
 	WARN_ON(!skb);
-	WARN_ON(!netdev);	
+	WARN_ON(!netdev);
+//	printk("Received skb from net %8x len %8d",netdev,skb->len);
 
 	netdev->stats.rx_packets++;
 	netdev->stats.rx_bytes += skb_headlen(skb);
+	//n = list_first_entry(&netdev->napi_list, struct napi_struct, dev_list);
+//	skb->ip_summed = CHECKSUM_UNNECESSARY;
 	skb->protocol = eth_type_trans(skb, skb->dev);
 	netif_receive_skb(skb);
+//	ret = napi_gro_receive(n, skb);
+//	if (ret == GRO_DROP)
+	return;
 }
 
 static int udma_net_open(struct net_device *netdev)
-{	
+{
 	struct udma_adapter *adapter = netdev_priv(netdev);
 	uint8_t port = adapter->udma_port;
 	int ret = 0;
-	
+
 	ret = udma_register(port,netdev,&udma_net_rx_callback);
 	if (ret)
 		return ret;
-	else 
+	else
 		netif_start_queue(netdev);
 	return 0;
 }
@@ -169,7 +165,7 @@ static int udma_net_open(struct net_device *netdev)
 static int udma_net_close(struct net_device *netdev)
 {
 	struct udma_adapter *adapter = netdev_priv(netdev);
-	
+
 	netif_stop_queue(netdev);
 	udma_flush(adapter->udma_port);
 	return 0;
@@ -192,58 +188,12 @@ static const struct net_device_ops udma_netdev_ops = {
 	//.ndo_get_stats64	= udma_net_get_stats64,
 };
 
-#ifdef CONFIG_AVM_PA
-static void pa_transmit(void *arg, struct sk_buff *skb)
-{
-	struct net_device *netdev = arg;
-	struct udma_adapter *adapter = netdev_priv(netdev);
-	size_t size = 0;
-
-	skb->dev = netdev;
-	/* Skip traffic shaping. QoS is done on the ARM side by the packet processor.
-	 * Back pressure via l2switch, hopefully.. */
-	if (vlan_tx_tag_present(skb)) {
-		skb = __vlan_put_tag(skb, vlan_tx_tag_get(skb));
-
-		if (unlikely(!skb)) {
-			if (net_ratelimit())
-				printk(KERN_ERR "eth_udma%d: add vlan header failed\n",
-								(int)adapter->udma_port);
-		    netdev->stats.tx_errors++;
-			return;
-		}
-		skb->vlan_tci = 0;
-	}
-	size = udma_xmit_skb(adapter->udma_port, skb);
-	if (size == 0) {
-		netdev->stats.tx_fifo_errors++;
-	} else {
-		netdev->stats.tx_bytes += size;
-		netdev->stats.tx_packets++;
-	}
-}
-static void setup_avm_pa(struct net_device *netdev)
-{
-	/* register avm_pa pid */
-	struct avm_pa_pid_cfg cfg;
-
-	memset(&cfg, 0, sizeof(cfg));
-	strlcpy(cfg.name, netdev->name, sizeof(cfg.name));
-	cfg.framing = avm_pa_framing_dev;
-	cfg.default_mtu = 1500;
-	cfg.tx_func = pa_transmit;
-	cfg.tx_arg = netdev;
-	if (avm_pa_dev_pid_register(&netdev->avm_pa.devinfo, &cfg) < 0) {
-		pr_err("AVM_PA registration failed for adapter %s. No acceleration !!!\n", cfg.name);
-	}
-}
-#endif
 
 /**
  * udma_net_init - Driver Registration Routine
  *
  * udma_net_init is the first routine called when the driver is
- * loaded. 
+ * loaded.
  **/
  #define UDMA_NET "eth_udma"
 static int __init udma_net_init(void)
@@ -257,11 +207,11 @@ static int __init udma_net_init(void)
 		if (!netdev){
 			return -ENOMEM;
 		}
-		
+
 		udma_net_dev[i] = netdev;
 		adapter = netdev_priv(netdev);
 		adapter->udma_port = i;
-		
+
 		netdev->netdev_ops = &udma_netdev_ops;
 		//netdev->features |= NETIF_F_HW_CSUM;
 		////NETIF_F_SG;
@@ -271,14 +221,12 @@ static int __init udma_net_init(void)
 			free_netdev(netdev);
 			return err;
 		}
-		
+
 		/* Currently the udma mac address is generated base on the GBE Mac address */
 		udma_set_mac_addr(i, netdev, adapter);
-#ifdef CONFIG_AVM_PA
-		setup_avm_pa(netdev);
-#endif
+
 	}
-	
+
 	printk(KERN_INFO "UDMA Network Device Driver init \n");
 	return 0;
 }
@@ -290,12 +238,14 @@ static int __init udma_net_init(void)
 static void __exit udma_net_exit(void)
 {
 	int i;
+	struct udma_adapter *adapter;
 	for (i = 0; i < UDMA_PORT_NUM_TOTAL; i++) {
+		adapter = netdev_priv(udma_net_dev[i]);
 		unregister_netdev(udma_net_dev[i]);
 		free_netdev(udma_net_dev[i]);
 		udma_net_dev[i] = NULL;
 	}
-	printk(KERN_INFO "UDMA Network Device Driver exit \n");		
+	printk(KERN_INFO "UDMA Network Device Driver exit \n");
 }
 module_init(udma_net_init);
 module_exit(udma_net_exit);

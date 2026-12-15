@@ -205,6 +205,9 @@ int ntfs_inode_attach_all_extents(struct ntfs_inode *ni);
 
 void ntfs_inode_mark_dirty(struct ntfs_inode *ni);
 
+extern void ntfs_inode_update_times(struct ntfs_inode *ni,
+				    enum ntfs_time_update_flags mask);
+
 int ntfs_inode_sync(struct ntfs_inode *ni);
 
 int ntfs_inode_sync_in_dir_open(struct ntfs_inode *ni,

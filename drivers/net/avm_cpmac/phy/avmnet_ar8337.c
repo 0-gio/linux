@@ -24,7 +24,6 @@
 #include <linux/string.h>
 #include <linux/sched.h>
 #include <linux/kthread.h>
-#include <linux/if_vlan.h>
 
 #if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
@@ -101,8 +100,6 @@ static const struct file_operations read_rmon_all_fops = {
     .llseek  = seq_lseek,
     .release = single_release,
 };
-
-static int update_rmon_cache(avmnet_module_t *sw_mod);
 
 #if defined(CONFIG_AVM_PA) && defined(CONFIG_AVM_CPMAC_ATH_PPA)
 static int acl_read_open(struct inode *inode, struct file *file);
@@ -381,8 +378,6 @@ int avmnet_ar8337_status_poll(avmnet_module_t *this) {
     /*--- uint32_t         IntStatus; ---*/
 
     AVMNET_DEBUG("[%s] on %s\n", __func__, this->name);
-    
-    update_rmon_cache(this);
 
     for (i = 0; i < this->num_children; i++) {
         /*--- AVMNET_DEBUG("[%s] call %s\n", __func__, this->children[i]->name); ---*/
@@ -623,7 +618,7 @@ static unsigned int setup_sgmii(void) {
  * bei Honeybee Powerline 1240 ist die CPU an Port2 des AR8334 angeschossen
  * am RGMII-Interface hängt der Powerlinecontroller
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)
+#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953x)
 int avmnet_ar8334_hbee_setup(avmnet_module_t *this) {
 
     int i, value; 
@@ -1544,9 +1539,6 @@ err_out:
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if !defined(set_mb)
-#define set_mb(var, value)  do { var = value;  mb(); } while (0)
-#endif
 static void bridge_work_acl(struct aths17_context *ctx)
 {
     unsigned long flags, do_add;
@@ -1641,7 +1633,6 @@ static int bridge_add_pa_session(struct avm_pa_session *avm_pa_session)
     unsigned int negress = 0;
     struct avm_pa_pid_hwinfo *ingress_hw;
     struct avm_pa_pid_hwinfo *egress_hw;
-    struct avm_pa_egress     *avm_egress;
     struct aths17_context *ctx = NULL;
     struct acl_rule *acl_rule;
     struct acl_pattern_mac *mac_pattern;
@@ -1677,41 +1668,38 @@ static int bridge_add_pa_session(struct avm_pa_session *avm_pa_session)
 
     memset(mac_pattern, 0x0, sizeof(*mac_pattern));
     memset(action, 0x0, sizeof(*action));
-#if defined(AVM_PA_BSESSION_STRUCT) && AVM_PA_BSESSION_STRUCT == 2
-#  define BSESSION_ETH(bsession) ((bsession)->hdr)
-#else
-#  define BSESSION_ETH(bsession) (&((bsession)->ethh))
-#endif
 
     mac_pattern->source_port = (1 << ingress_hw->port_number);
+    // memcpy(mac_pattern->sa, avm_pa_session->bsession->ethh.h_source,
+    // ETH_ALEN);
 #if defined(__LITTLE_ENDIAN)
     for(n = 0; n < ETH_ALEN; n++)
         mac_pattern->sa[ETH_ALEN - 1 - n] =
-          BSESSION_ETH(avm_pa_session->bsession)->h_source[n];
+          avm_pa_session->bsession->ethh.h_source[n];
 #else
-    mac_pattern->sa[0] = BSESSION_ETH(avm_pa_session->bsession)->h_source[2];
-    mac_pattern->sa[1] = BSESSION_ETH(avm_pa_session->bsession)->h_source[3];
-    mac_pattern->sa[2] = BSESSION_ETH(avm_pa_session->bsession)->h_source[4];
-    mac_pattern->sa[3] = BSESSION_ETH(avm_pa_session->bsession)->h_source[5];
-    mac_pattern->sa[4] = BSESSION_ETH(avm_pa_session->bsession)->h_source[0];
-    mac_pattern->sa[5] = BSESSION_ETH(avm_pa_session->bsession)->h_source[1];
+    mac_pattern->sa[0] = avm_pa_session->bsession->ethh.h_source[2];
+    mac_pattern->sa[1] = avm_pa_session->bsession->ethh.h_source[3];
+    mac_pattern->sa[2] = avm_pa_session->bsession->ethh.h_source[4];
+    mac_pattern->sa[3] = avm_pa_session->bsession->ethh.h_source[5];
+    mac_pattern->sa[4] = avm_pa_session->bsession->ethh.h_source[0];
+    mac_pattern->sa[5] = avm_pa_session->bsession->ethh.h_source[1];
 #endif
     // memcpy(mac_pattern->da, avm_pa_session->bsession->ethh.h_dest, ETH_ALEN);
 #if defined(__LITTLE_ENDIAN)
     for(n = 0; n < ETH_ALEN; n++)
         mac_pattern->da[ETH_ALEN - 1 - n] =
-          BSESSION_ETH(avm_pa_session->bsession)->h_dest[n];
+          avm_pa_session->bsession->ethh.h_dest[n];
 #else
-    mac_pattern->da[0] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[2];
-    mac_pattern->da[1] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[3];
-    mac_pattern->da[2] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[4];
-    mac_pattern->da[3] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[5];
-    mac_pattern->da[4] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[0];
-    mac_pattern->da[5] = BSESSION_ETH(avm_pa_session->bsession)->h_dest[1];
+    mac_pattern->da[0] = avm_pa_session->bsession->ethh.h_dest[2];
+    mac_pattern->da[1] = avm_pa_session->bsession->ethh.h_dest[3];
+    mac_pattern->da[2] = avm_pa_session->bsession->ethh.h_dest[4];
+    mac_pattern->da[3] = avm_pa_session->bsession->ethh.h_dest[5];
+    mac_pattern->da[4] = avm_pa_session->bsession->ethh.h_dest[0];
+    mac_pattern->da[5] = avm_pa_session->bsession->ethh.h_dest[1];
 #endif
 
-    avm_pa_for_each_egress(avm_egress, avm_pa_session) {
-        egress_hw = avm_pa_pid_get_hwinfo(avm_egress->pid_handle);
+    for(n = 0; n < avm_pa_session->negress; n++) {
+        egress_hw = avm_pa_pid_get_hwinfo(avm_pa_session->egress[n].pid_handle);
         if(egress_hw && (egress_hw->flags & (AVMNET_DEVICE_IFXPPA_ETH_LAN))) {
             /* TODO IFX flag?! */
             action->des_port |= 1 << (egress_hw->port_number);
@@ -2029,33 +2017,6 @@ int avmnet_ar8337_exit(avmnet_module_t *this) {
     return 0;
 }
 
-static int update_rmon_cache(avmnet_module_t *sw_mod)
-{
-	size_t reg;
-	size_t port;
-    	struct aths17_context *ctx = (struct aths17_context *)sw_mod->priv;
-
-	if(sw_mod->lock(sw_mod)) {
-		AVMNET_WARN("[%s] Interrupted while waiting for lock!\n", __func__);
-        	return -EINTR;
-	}
-
-	for (reg=0; reg < AR8337_RMON_COUNTER; reg++){
-		for (port=0; port < AR8337_PORTS; port++){
-			ctx->rmon_cache[port][reg] += avmnet_athrs37_reg_read(sw_mod, 0x1000 + (port * 0x100) + (reg*4));
-		}
-	}
-	sw_mod->unlock(sw_mod);
-	return 0;
-}
-
-
-static inline u32 read_rmon_reg_cached(avmnet_module_t *sw_mod, u32 sw_port, u32 reg)
-{
-    	struct aths17_context *ctx = (struct aths17_context *)sw_mod->priv;
-	return ctx->rmon_cache[sw_port][reg];
-}
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -2109,23 +2070,26 @@ static int read_rmon_all_show(struct seq_file *seq, void *data __attribute__ ((u
 
     this = (avmnet_module_t *) seq->private;
 
-    if (update_rmon_cache(this))
-	    return -EINTR;
+    if (this->lock(this)) {
+        AVMNET_WARN("[%s] Interrupted while waiting for lock!\n", __func__);
+        return -EINTR;
+    }
 
     seq_printf(seq, "Counters\n");
     seq_printf(seq, "                    CPU port      Port 1      Port 2      Port 3      Port 4      Port 5\n");
-    for(i = 0; i < AR8337_RMON_COUNTER; i++) {
+    for(i = 0; i <= 0xa4; i += 4) {
         seq_printf(seq, "  %14s  %10.u  %10.u  %10.u  %10.u  %10.u  %10.u\n", 
-                        cnt8316names[i],
-			read_rmon_reg_cached(this, 0, i),
-			read_rmon_reg_cached(this, 1, i),
-			read_rmon_reg_cached(this, 2, i),
-			read_rmon_reg_cached(this, 3, i),
-			read_rmon_reg_cached(this, 4, i),
-			read_rmon_reg_cached(this, 5, i));
+                        cnt8316names[i >> 2],
+                        avmnet_athrs37_reg_read(this, 0x1000 + i),
+                        avmnet_athrs37_reg_read(this, 0x1100 + i),
+                        avmnet_athrs37_reg_read(this, 0x1200 + i),
+                        avmnet_athrs37_reg_read(this, 0x1300 + i),
+                        avmnet_athrs37_reg_read(this, 0x1400 + i),
+                        avmnet_athrs37_reg_read(this, 0x1500 + i));
     }
     seq_printf(seq, "\n");
 
+    this->unlock(this);
     return 0;
 }
 
@@ -2164,7 +2128,7 @@ static void reset_switch(avmnet_module_t *this, enum rst_type type)
         mdelay(10);
     }
 }
-#elif defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)
+#elif defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953x)
 static void reset_switch(avmnet_module_t *this, enum rst_type type)
 {
     if((this->initdata.swi.flags & AVMNET_CONFIG_FLAG_RESET) == 0){
@@ -2197,71 +2161,3 @@ static void reset_switch(avmnet_module_t *this __maybe_unused, enum rst_type typ
 }
 #endif // INFINEON_CPU
 
-static inline u64 con32(u32 high, u32 low)
-{
-	return ((u64)high << 32) | (u64)low;
-}
-
-struct avmnet_hw_rmon_counter *create_ar8337_rmon_cnt(avmnet_device_t *avm_dev)
-{
-    int switch_port;
-    struct avmnet_hw_rmon_counter *res;
-    avmnet_module_t *sw_module; 
-
-    if (!avm_dev)
-        return NULL;
-
-    sw_module = get_switch_by_netdev(avm_dev->device);
-
-    if (!sw_module)
-        return NULL;
-
-    res = kzalloc(sizeof(struct avmnet_hw_rmon_counter),GFP_KERNEL);
-    if (!res)
-        return NULL;
-
-    switch_port = avm_dev->vlanID;
-    update_rmon_cache(sw_module);
-
-    res->rx_pkts_good =
-        read_rmon_reg_cached(sw_module, switch_port, 7) +
-        read_rmon_reg_cached(sw_module, switch_port, 8) +
-        read_rmon_reg_cached(sw_module, switch_port, 9) +
-        read_rmon_reg_cached(sw_module, switch_port, 10) +
-        read_rmon_reg_cached(sw_module, switch_port, 11) +
-        read_rmon_reg_cached(sw_module, switch_port, 12) +
-        read_rmon_reg_cached(sw_module, switch_port, 13);
-
-    res->tx_pkts_good = 
-        read_rmon_reg_cached(sw_module, switch_port, 25) +
-        read_rmon_reg_cached(sw_module, switch_port, 26) +
-        read_rmon_reg_cached(sw_module, switch_port, 27) +
-        read_rmon_reg_cached(sw_module, switch_port, 28) +
-        read_rmon_reg_cached(sw_module, switch_port, 29) +
-        read_rmon_reg_cached(sw_module, switch_port, 30) +
-        read_rmon_reg_cached(sw_module, switch_port, 31);
-
-    res->rx_bytes_good = con32(read_rmon_reg_cached(sw_module, switch_port, 16),
-                               read_rmon_reg_cached(sw_module, switch_port, 15));
-
-    res->tx_bytes_good = con32(read_rmon_reg_cached(sw_module, switch_port, 34),
-                               read_rmon_reg_cached(sw_module, switch_port, 33));
-
-    res->rx_pkts_pause = read_rmon_reg_cached(sw_module, switch_port, 1);
-    res->tx_pkts_pause = read_rmon_reg_cached(sw_module, switch_port, 22);
-
-    res->rx_pkts_dropped =
-        read_rmon_reg_cached(sw_module, switch_port, 3) +
-        read_rmon_reg_cached(sw_module, switch_port, 4) +
-        read_rmon_reg_cached(sw_module, switch_port, 19);
-
-    res->tx_pkts_dropped =
-        read_rmon_reg_cached(sw_module, switch_port, 24) +
-        read_rmon_reg_cached(sw_module, switch_port, 32) +
-        read_rmon_reg_cached(sw_module, switch_port, 35) +
-        read_rmon_reg_cached(sw_module, switch_port, 41);
-
-    res->rx_bytes_error = con32(read_rmon_reg_cached(sw_module, switch_port, 18),  
-                                read_rmon_reg_cached(sw_module, switch_port, 17));
-    return res;
-}

@@ -38,15 +38,7 @@ void ce2600_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 	} else {
 		intelce_gpio_mmio_write32(1 << offset, reg_base + CE2600_PUB_GPIO_CLEAR);
 	}
-}	
-
-int ce2600_gpio_input(struct gpio_chip *chip, unsigned offset)
-{
-	struct intelce_gpio_chip *c = to_intelce_gpio_chip(chip);
-
-    /*--- printk(KERN_DEBUG"%s: %p offset %d %x\n", __func__, c->reg_base, offset, intelce_gpio_mmio_read32(c->reg_base + CE2600_PUB_GPIO_INPUT)); ---*/
-	return intelce_gpio_mmio_read32(c->reg_base + CE2600_PUB_GPIO_INPUT) & (1 << offset) ? 1 : 0;
-}	
+}
 
 int ce2600_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 {
@@ -54,21 +46,19 @@ int ce2600_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 	void *reg_base = c->reg_base;
 	uint32_t orig;
 	unsigned long flags;
-
 	aep_result_t rc = AEP_SUCCESS;
 	/* Get the absolute offset to GPIO base */
 	uint32_t reg_offset = (uint32_t)reg_base -(uint32_t)c->gpio_reg_base;
-	
+
 	if (aep_is_active()) {
 		rc  = aep_gpio_write_no_lock(reg_offset + CE2600_PUB_GPIO_OUT_EN, offset, 0);
-		if (rc) 
+		if (rc)
 			return rc;
 	} else {
 #ifdef CONFIG_HW_MUTEXES
 	hw_mutex_lock(HW_MUTEX_GPIO);
-#endif	
+#endif
 	spin_lock_irqsave(&c->lock, flags);
-    /*--- printk(KERN_DEBUG"%s: %p offset %d\n", __func__, c->reg_base, offset); ---*/
 	orig = intelce_gpio_mmio_read32(reg_base + CE2600_PUB_GPIO_OUT_EN);
 	orig &= ~(1 << offset);
 	intelce_gpio_mmio_write32(orig, reg_base + CE2600_PUB_GPIO_OUT_EN);
@@ -76,9 +66,9 @@ int ce2600_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 #ifdef CONFIG_HW_MUTEXES
 	hw_mutex_unlock(HW_MUTEX_GPIO);
 #endif
-	}	
+	}
 	return 0;
-}	
+}
 
 int ce2600_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int value)
 {
@@ -96,10 +86,10 @@ int ce2600_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int va
 		rc  = aep_gpio_write_no_lock(reg_offset + CE2600_PUB_GPIO_OUT_EN, offset, 1);
 		if (rc)
 			return rc;
-	} else {	
+	} else {
 #ifdef CONFIG_HW_MUTEXES
 	hw_mutex_lock(HW_MUTEX_GPIO);
-#endif	
+#endif
 	spin_lock_irqsave(&c->lock, flags);
         orig = intelce_gpio_mmio_read32(reg_base + CE2600_PUB_GPIO_OUT);
         if (value) {
@@ -112,12 +102,12 @@ int ce2600_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int va
 	orig = intelce_gpio_mmio_read32(reg_base + CE2600_PUB_GPIO_OUT_EN);
 	orig |= (1 << offset);
 	intelce_gpio_mmio_write32(orig, reg_base + CE2600_PUB_GPIO_OUT_EN);
-	
+
 	spin_unlock_irqrestore(&c->lock, flags);
-#ifdef CONFIG_HW_MUTEXES	
+#ifdef CONFIG_HW_MUTEXES
 	hw_mutex_unlock(HW_MUTEX_GPIO);
 #endif
-	}	
+	}
 	return 0;
 }
 
@@ -140,7 +130,7 @@ int ce2600_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 			break;
 		case 116:
 		case 117:
-		case 118:			
+		case 118:
 		case 38:
 		case 39:
 		case 40:
@@ -190,11 +180,12 @@ int ce2600_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 	}
 	if (revert)
 		fn_num = !fn_num;
+
 	if (aep_is_active()) {
 		rc  = aep_gpio_write_no_lock(CE2600_PUB_GPIO_MUX_CTL, bit_num, fn_num);
 		if (rc)
 			return rc;
-	} else {	
+	} else {
 #ifdef CONFIG_HW_MUTEXES
 	hw_mutex_lock(HW_MUTEX_GPIO);
 #endif
@@ -204,7 +195,6 @@ int ce2600_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 		new_reg_value = curr_reg_value & ~(1 << bit_num);
 	else
 		new_reg_value = curr_reg_value | (1 << bit_num);
-    /*--- printk(KERN_DEBUG"%s: %p offset=%x fn_num=%x (reg=%x -> %x)\n", __func__, reg_base, offset, fn_num, curr_reg_value, new_reg_value); ---*/
 	intelce_gpio_mmio_write32(new_reg_value, reg_base);
 	spin_unlock_irqrestore(&c->lock, flags);
 #ifdef CONFIG_HW_MUTEXES
@@ -212,12 +202,12 @@ int ce2600_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 #endif
 	}
 	return 0;
-}	
+}
 
 int ce2600_get_multi_function(struct gpio_chip *chip, unsigned offset)
 {
 /*
- *  This function will set the pin associated with the gpio_num to it's alternate function. 
+ *  This function will set the pin associated with the gpio_num to it's alternate function.
  *  bit_num-----function [0] / [1]
  *  0 --- -disable / enable UART1_TXD_GPIO_50
  *  3 ---- GPIO fucntions /Smart Card0  GPIO 116, 117,118, 38, 39, 40, 41
@@ -280,7 +270,6 @@ int ce2600_get_multi_function(struct gpio_chip *chip, unsigned offset)
 			break;
 	}
 	if (-1 == bit_num) return -EINVAL;
-	
 	if (revert)
 		return !((intelce_gpio_mmio_read32(reg_base) >> bit_num) & 0x1);
 	else
@@ -335,13 +324,13 @@ static int ce2600_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 		if (rc)
 			return rc;
 	} else {
-	
+
 	mode_le_reg = c->reg_base + CE2600_PUB_GPIO_INT_MODE_LE;
 	mode_rf_reg = c->reg_base + CE2600_PUB_GPIO_INT_MODE_RF;
 
-#ifdef CONFIG_HW_MUTEXES	
+#ifdef CONFIG_HW_MUTEXES
 	hw_mutex_lock(HW_MUTEX_GPIO);
-#endif	
+#endif
 	reg1 = intelce_gpio_mmio_read32(mode_le_reg);
 	reg2 = intelce_gpio_mmio_read32(mode_rf_reg);
 
@@ -372,9 +361,9 @@ static int ce2600_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 	}
 	intelce_gpio_mmio_write32(reg1, mode_le_reg);
 	intelce_gpio_mmio_write32(reg2, mode_rf_reg);
-#ifdef CONFIG_HW_MUTEXES	
+#ifdef CONFIG_HW_MUTEXES
 	hw_mutex_unlock(HW_MUTEX_GPIO);
-#endif	
+#endif
 	}
 	return ret;
 }
@@ -386,7 +375,7 @@ static struct irq_chip ce2600_irq_chip = {
 	.irq_set_type = ce2600_gpio_irq_set_type,
 };
 
-__devinit int ce2600_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev *pdev)
+int ce2600_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev *pdev)
 {
 	int i;
 	int irq;
@@ -412,8 +401,8 @@ __devinit int ce2600_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev 
 	irq = c->irq_base;
 	for (i=0; i < c->chip.ngpio; i++) {
 		irq_set_chip_and_handler_name(irq, &ce2600_irq_chip, handle_fasteoi_irq, "gpio_irq");
-		irq_set_chip_data(irq, c);  
-		irq++;	
+		irq_set_chip_data(irq, c);
+		irq++;
 	}
 	return 0;
 
@@ -433,7 +422,7 @@ struct gpio_group {
 	uint32_t polarity;
 };
 
-struct _gpio { 
+struct _gpio {
 	uint32_t cgen;
 	uint32_t cgio;
 	uint32_t cglv;
@@ -455,7 +444,7 @@ int ce2600_gpio_suspend(void *io_mem, unsigned short io_port)
 {
 	char *virt_io_mem = (char *)io_mem;
   	int i;
-	
+
     /* Keep status of Core Well GPIO*/
 	_gpio.cgen = intelce_gpio_port_read32(io_port + CE2600_CORE_WELL_GPIO_CGEN);
 	_gpio.cgio = intelce_gpio_port_read32(io_port + CE2600_CORE_WELL_GPIO_CGIO);
@@ -465,7 +454,7 @@ int ce2600_gpio_suspend(void *io_mem, unsigned short io_port)
 	_gpio.cggpe = intelce_gpio_port_read32(io_port + CE2600_CORE_WELL_GPIO_CGGPE);
 	_gpio.cgsmi = intelce_gpio_port_read32(io_port + CE2600_CORE_WELL_GPIO_CGSMI);
 
- 
+
 	/* Keep status of general purpose GPIO*/
 	_gpio.mux_ctl = intelce_gpio_mmio_read32(virt_io_mem + CE2600_PUB_GPIO_MUX_CTL);
 	_gpio.group[0].polarity = intelce_gpio_mmio_read32(virt_io_mem + CE2600_PUB_GPIO_POLARITY0);
@@ -482,7 +471,7 @@ int ce2600_gpio_suspend(void *io_mem, unsigned short io_port)
 		virt_io_mem += 0x20;
 	}
 	return 0;
-} 
+}
 
 /* CE2600 gpio resume routine */
 int ce2600_gpio_resume(void *io_mem, unsigned short io_port)

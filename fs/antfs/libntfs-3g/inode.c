@@ -1456,3 +1456,39 @@ put_err_out:
 	}
 	return err;
 }
+
+/**
+ * ntfs_inode_update_times - update selected time fields for ntfs inode
+ * @ni:		ntfs inode for which update time fields
+ * @mask:	select which time fields should be updated
+ *
+ * This function updates time fields to current time. Fields to update are
+ * selected using @mask (see enum @ntfs_time_update_flags for posssible values).
+ */
+void ntfs_inode_update_times(struct ntfs_inode *ni,
+			     enum ntfs_time_update_flags mask)
+{
+	sle64 now;
+
+	if (IS_ERR_OR_NULL(ni)) {
+		antfs_log_error("Invalid arguments.");
+		return;
+	}
+
+	if ((ni->mft_no < FILE_FIRST_USER && ni->mft_no != FILE_ROOT) ||
+	    NVolReadOnly(ni->vol) || !mask) {
+		antfs_log_error("Invalid arguments.");
+		return;
+	}
+
+	now = ntfs_current_time();
+	if (mask & NTFS_UPDATE_ATIME)
+		ni->last_access_time = now;
+	if (mask & NTFS_UPDATE_MTIME)
+		ni->last_data_change_time = now;
+	if (mask & NTFS_UPDATE_CTIME)
+		ni->last_mft_change_time = now;
+
+	NInoFileNameSetDirty(ni);
+	NInoSetDirty(ni);
+}

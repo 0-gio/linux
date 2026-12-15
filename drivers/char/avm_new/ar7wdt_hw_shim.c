@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  * An ar7 wrapper for standard watchdog devices
  *

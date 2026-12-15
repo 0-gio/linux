@@ -707,7 +707,7 @@ static int get_config(void)
         hwrev = simple_strtoul(s, NULL, 10);
     }     
 
-    if((s == NULL) || (hwrev > 255)) {
+    if((s == NULL) || (hwrev > 512)) {
         AVMNET_ERR("[%s] error: %s HWRevision detected in environment variables: %s\n", __func__, (s ? "invalid" : "no"), s);
         BUG_ON(1);
         return -1;
@@ -865,7 +865,7 @@ arch_initcall(avmnet_cfg_init);
  * Funktion kann mehrmals aufgerufen werden, es werden Devices angelegt f�r die gilt:
  * !AVMNET_DEVICE_FLAG_WAIT_FOR_MODULE_FUNCTIONS && !AVMNET_DEVICE_FLAG_INITIALIZED
 \*------------------------------------------------------------------------------------------*/
-int avmnet_create_netdevices(void) {
+int avmnet_create_netdevices(enum create_type mode) {
     avmnet_device_t *device;
     int i;
     int ret = 0;
@@ -888,7 +888,7 @@ int avmnet_create_netdevices(void) {
             continue;
         }
 
-        if ( (device->flags & AVMNET_CONFIG_FLAG_USE_VLAN) && vlan_master == NULL ) {
+        if ( (device->flags & AVMNET_CONFIG_FLAG_USE_VLAN) && mode != avmnet_create_vlan) {
             AVMNET_INFO("[%s] %s has FLAG_USE_VLAN set but vlan_master not ready.\n",
                         __func__, device->device_name );
             continue;
@@ -946,7 +946,7 @@ static int avmnet_cfg_netinit(void)
         BUG();
     }
 
-    if (avmnet_create_netdevices() < 0) {
+    if (avmnet_create_netdevices(avmnet_create_regular) < 0) {
         BUG();
     }
 
@@ -1096,14 +1096,6 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
     }
 #endif
     avm_dev->device->features |= avm_dev->net_dev_features;
-#ifndef NETIF_F_VLAN_FEATURES
-#if defined(NETIF_F_HW_VLAN_TX) /* 2.6.39 */
-#define NETIF_F_VLAN_FEATURES (NETIF_F_HW_VLAN_TX|NETIF_F_HW_VLAN_RX|NETIF_F_HW_VLAN_FILTER)
-#elif defined(NETIF_F_HW_VLAN_CTAG_TX) /* 3.10 */
-#define NETIF_F_VLAN_FEATURES (NETIF_F_HW_VLAN_CTAG_TX|NETIF_F_HW_VLAN_CTAG_RX|NETIF_F_HW_VLAN_CTAG_FILTER)
-#endif
-#endif
-    avm_dev->device->hw_features |= avm_dev->net_dev_features & NETIF_F_VLAN_FEATURES;
 
     AVMNET_INFO("[%s] register_netdev %s \n", __func__, avm_dev->device_name);
 
@@ -1111,8 +1103,11 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         avm_dev->device_setup_priv(avm_dev);
     }
     phy = get_phy_by_netdev(avm_dev->device);
-    assemble_ethops(phy, &(avm_dev->ethtool_module_table), eth_ops);
-
+    if(phy != NULL){
+        AVMNET_INFO("[%s] Assembling ethtool ops for device %s...\n",
+                    __func__, avm_dev->device_name);
+        assemble_ethops(phy, &(avm_dev->ethtool_table), eth_ops);
+    }
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3,16,0)
     SET_ETHTOOL_OPS(avm_dev->device, eth_ops);
 #else
@@ -1154,8 +1149,8 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
             return -ENOMEM;
         }
 
-        pid_cfg->default_mtu = 1590;
-        vpid_cfg->v4_mtu = 1500;    /*--- JZ-49321 ---*/
+        pid_cfg->default_mtu = 1500;
+        vpid_cfg->v4_mtu = 1500;
         vpid_cfg->v6_mtu = 1500;
         pid_cfg->framing = avm_pa_framing_dev;
         snprintf(pid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);
@@ -1482,17 +1477,12 @@ int avmnet_netdev_stop(struct net_device *dev)
 /*------------------------------------------------------------------------------------------*\
  * assemble the net device's table of wrapper functions for ethtool operations and
  * set up a struct ethtool_ops to hand over to the kernel.
- * Should be called on a leaf node, usually a PHY.
+ * Should be called on a lead node, usually a PHY.
 \*------------------------------------------------------------------------------------------*/
 static int assemble_ethops(avmnet_module_t *module,
                            avmnet_ethtool_table_t *table,
                            struct ethtool_ops *eth_ops)
 {
-
-    // these are genric functions and do not rely on a phy module
-    eth_ops->get_sset_count = avmnet_eth_get_sset_count;
-    eth_ops->get_strings = avmnet_eth_get_strings;
-    eth_ops->get_ethtool_stats = avmnet_eth_get_ethtool_stats;
 
     // climb up the module tree and add functions found in the module but not
     //  already registered
@@ -1604,6 +1594,16 @@ static int assemble_ethops(avmnet_module_t *module,
             eth_ops->self_test = avmnet_eth_self_test;
         }
 
+        if(table->get_strings == NULL && module->ethtool_ops.get_strings != NULL){
+            table->get_strings = module;
+            eth_ops->get_strings = avmnet_eth_get_strings;
+        }
+
+        if(table->get_ethtool_stats == NULL && module->ethtool_ops.get_ethtool_stats != NULL){
+            table->get_ethtool_stats = module;
+            eth_ops->get_ethtool_stats = avmnet_eth_get_ethtool_stats;
+        }
+
         if(table->begin == NULL && module->ethtool_ops.begin != NULL){
             table->begin = module;
             eth_ops->begin = avmnet_eth_begin;
@@ -1624,6 +1624,10 @@ static int assemble_ethops(avmnet_module_t *module,
             eth_ops->set_priv_flags = avmnet_eth_set_priv_flags;
         }
 
+        if(table->get_sset_count == NULL && module->ethtool_ops.get_sset_count != NULL){
+            table->get_sset_count = module;
+            eth_ops->get_sset_count = avmnet_eth_get_sset_count;
+        }
 
         if(table->get_rxnfc == NULL && module->ethtool_ops.get_rxnfc != NULL){
             table->get_rxnfc = module;
@@ -1661,7 +1665,7 @@ static int avmnet_eth_get_settings(struct net_device *netdev, struct ethtool_cmd
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_settings;
+    module = avm_dev->ethtool_table.get_settings;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1688,7 +1692,7 @@ static int avmnet_eth_set_settings(struct net_device *netdev, struct ethtool_cmd
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_settings;
+    module = avm_dev->ethtool_table.set_settings;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1715,7 +1719,7 @@ static void avmnet_eth_get_drvinfo(struct net_device *netdev, struct ethtool_drv
         return;
     }
 
-    module = avm_dev->ethtool_module_table.get_drvinfo;
+    module = avm_dev->ethtool_table.get_drvinfo;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1742,7 +1746,7 @@ static int avmnet_eth_get_regs_len(struct net_device *netdev)
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_regs_len;
+    module = avm_dev->ethtool_table.get_regs_len;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1769,7 +1773,7 @@ static void avmnet_eth_get_regs(struct net_device *netdev, struct ethtool_regs *
         return;
     }
 
-    module = avm_dev->ethtool_module_table.get_regs;
+    module = avm_dev->ethtool_table.get_regs;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1796,7 +1800,7 @@ static void avmnet_eth_get_wol(struct net_device *netdev, struct ethtool_wolinfo
         return;
     }
 
-    module = avm_dev->ethtool_module_table.get_wol;
+    module = avm_dev->ethtool_table.get_wol;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1823,7 +1827,7 @@ static int avmnet_eth_set_wol(struct net_device *netdev, struct ethtool_wolinfo 
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_wol;
+    module = avm_dev->ethtool_table.set_wol;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1850,7 +1854,7 @@ static u32 avmnet_eth_get_msglevel(struct net_device *netdev)
         return 0;
     }
 
-    module = avm_dev->ethtool_module_table.get_msglevel;
+    module = avm_dev->ethtool_table.get_msglevel;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1876,7 +1880,7 @@ static void avmnet_eth_set_msglevel(struct net_device *netdev, u32 level)
         return;
     }
 
-    module = avm_dev->ethtool_module_table.set_msglevel;
+    module = avm_dev->ethtool_table.set_msglevel;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1903,7 +1907,7 @@ static int avmnet_eth_nway_reset(struct net_device *netdev)
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.nway_reset;
+    module = avm_dev->ethtool_table.nway_reset;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1930,7 +1934,7 @@ static u32 avmnet_eth_get_link(struct net_device *netdev)
         return 0;
     }
 
-    module = avm_dev->ethtool_module_table.get_link;
+    module = avm_dev->ethtool_table.get_link;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1957,7 +1961,7 @@ static int avmnet_eth_get_eeprom_len(struct net_device *netdev)
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_eeprom_len;
+    module = avm_dev->ethtool_table.get_eeprom_len;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -1984,7 +1988,7 @@ static int avmnet_eth_get_eeprom(struct net_device *netdev, struct ethtool_eepro
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_eeprom;
+    module = avm_dev->ethtool_table.get_eeprom;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2011,7 +2015,7 @@ static int avmnet_eth_set_eeprom(struct net_device *netdev, struct ethtool_eepro
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_eeprom;
+    module = avm_dev->ethtool_table.set_eeprom;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2038,7 +2042,7 @@ static int avmnet_eth_get_coalesce(struct net_device *netdev, struct ethtool_coa
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_coalesce;
+    module = avm_dev->ethtool_table.get_coalesce;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2065,7 +2069,7 @@ static int avmnet_eth_set_coalesce(struct net_device *netdev, struct ethtool_coa
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_coalesce;
+    module = avm_dev->ethtool_table.set_coalesce;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2092,7 +2096,7 @@ static void avmnet_eth_get_ringparam(struct net_device *netdev, struct ethtool_r
         return;
     }
 
-    module = avm_dev->ethtool_module_table.get_ringparam;
+    module = avm_dev->ethtool_table.get_ringparam;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2119,7 +2123,7 @@ static int avmnet_eth_set_ringparam(struct net_device *netdev, struct ethtool_ri
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_ringparam;
+    module = avm_dev->ethtool_table.set_ringparam;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2146,7 +2150,7 @@ static void avmnet_eth_get_pauseparam(struct net_device *netdev, struct ethtool_
         return;
     }
 
-    module = avm_dev->ethtool_module_table.get_pauseparam;
+    module = avm_dev->ethtool_table.get_pauseparam;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2173,7 +2177,7 @@ static int avmnet_eth_set_pauseparam(struct net_device *netdev, struct ethtool_p
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_pauseparam;
+    module = avm_dev->ethtool_table.set_pauseparam;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2200,7 +2204,7 @@ static void avmnet_eth_self_test(struct net_device *netdev, struct ethtool_test 
         return;
     }
 
-    module = avm_dev->ethtool_module_table.self_test;
+    module = avm_dev->ethtool_table.self_test;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2216,6 +2220,60 @@ static void avmnet_eth_self_test(struct net_device *netdev, struct ethtool_test 
 }
 
 
+static void avmnet_eth_get_strings(struct net_device *netdev, u32 stringset, u8 *data)
+{
+    avmnet_device_t *avm_dev;
+    avmnet_module_t *module;
+
+    avm_dev = get_avmdev_by_netdev(netdev);
+    if(avm_dev == NULL){
+        AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
+        return;
+    }
+
+    module = avm_dev->ethtool_table.get_strings;
+
+    if(module == NULL){
+        AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
+        return;
+    }
+
+    if(module->ethtool_ops.get_strings == NULL){
+        AVMNET_ERR("[%s] Function registered for module %s but not implemented.\n", __func__, module->name);
+        return;
+    }
+
+    module->ethtool_ops.get_strings(module, stringset, data);
+}
+
+
+static void avmnet_eth_get_ethtool_stats(struct net_device *netdev, struct ethtool_stats *stats, u64 *data)
+{
+    avmnet_device_t *avm_dev;
+    avmnet_module_t *module;
+
+    avm_dev = get_avmdev_by_netdev(netdev);
+    if(avm_dev == NULL){
+        AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
+        return;
+    }
+
+    module = avm_dev->ethtool_table.get_ethtool_stats;
+
+    if(module == NULL){
+        AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
+        return;
+    }
+
+    if(module->ethtool_ops.get_ethtool_stats == NULL){
+        AVMNET_ERR("[%s] Function registered for module %s but not implemented.\n", __func__, module->name);
+        return;
+    }
+
+    module->ethtool_ops.get_ethtool_stats(module, stats, data);
+}
+
+
 static int avmnet_eth_begin(struct net_device *netdev)
 {
     avmnet_device_t *avm_dev;
@@ -2227,7 +2285,7 @@ static int avmnet_eth_begin(struct net_device *netdev)
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.begin;
+    module = avm_dev->ethtool_table.begin;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2254,7 +2312,7 @@ static void avmnet_eth_complete(struct net_device *netdev)
         return;
     }
 
-    module = avm_dev->ethtool_module_table.complete;
+    module = avm_dev->ethtool_table.complete;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2281,7 +2339,7 @@ static u32 avmnet_eth_get_priv_flags(struct net_device *netdev)
         return 0;
     }
 
-    module = avm_dev->ethtool_module_table.get_priv_flags;
+    module = avm_dev->ethtool_table.get_priv_flags;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2308,7 +2366,7 @@ static int avmnet_eth_set_priv_flags(struct net_device *netdev, u32 flags)
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_priv_flags;
+    module = avm_dev->ethtool_table.set_priv_flags;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2323,6 +2381,34 @@ static int avmnet_eth_set_priv_flags(struct net_device *netdev, u32 flags)
     return module->ethtool_ops.set_priv_flags(module, flags);
 }
 
+
+static int avmnet_eth_get_sset_count(struct net_device *netdev, int count)
+{
+    avmnet_device_t *avm_dev;
+    avmnet_module_t *module;
+
+    avm_dev = get_avmdev_by_netdev(netdev);
+    if(avm_dev == NULL){
+        AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
+        return -ENODEV;
+    }
+
+    module = avm_dev->ethtool_table.get_sset_count;
+
+    if(module == NULL){
+        AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
+        return -EFAULT;
+    }
+
+    if(module->ethtool_ops.get_sset_count == NULL){
+        AVMNET_ERR("[%s] Function registered for module %s but not implemented.\n", __func__, module->name);
+        return -EFAULT;
+    }
+
+    return module->ethtool_ops.get_sset_count(module, count);
+}
+
+
 static int _avmnet_eth_get_rxnfc_compat(struct net_device *netdev,
                                         struct ethtool_rxnfc *rxnfc,
                                         u32 *data)
@@ -2336,7 +2422,7 @@ static int _avmnet_eth_get_rxnfc_compat(struct net_device *netdev,
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.get_rxnfc;
+    module = avm_dev->ethtool_table.get_rxnfc;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2363,7 +2449,7 @@ static int avmnet_eth_set_rxnfc(struct net_device *netdev, struct ethtool_rxnfc 
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.set_rxnfc;
+    module = avm_dev->ethtool_table.set_rxnfc;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);
@@ -2378,231 +2464,6 @@ static int avmnet_eth_set_rxnfc(struct net_device *netdev, struct ethtool_rxnfc 
     return module->ethtool_ops.set_rxnfc(module, rxnfc);
 }
 
-/*
- * this function is generic and does not rely on a phy module
- */
-static int avmnet_eth_get_sset_count(struct net_device *netdev, int string_set)
-{
-    avmnet_device_t *avm_dev;
-
-    avm_dev = get_avmdev_by_netdev(netdev);
-    switch (string_set) {
-    case ETH_SS_STATS:
-        if(avm_dev == NULL){
-            AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
-            return -ENODEV;
-        }
-        return avm_dev->etht_stat.hw_cnt + avm_dev->etht_stat.sw_cnt;
-    default:
-        return -EINVAL;
-    }
-
-}
-
-/*
- * this function is generic and does not rely on a phy module
- */
-static void avmnet_eth_get_strings(struct net_device *netdev, u32 stringset, u8 *data)
-{
-    size_t i;
-    avmnet_device_t *avm_dev;
-
-    avm_dev = get_avmdev_by_netdev(netdev);
-    if(avm_dev == NULL){
-        AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
-        return;
-    }
-    switch (stringset) {
-    case ETH_SS_STATS:
-        for (i = 0; i < avm_dev->etht_stat.hw_cnt; i++) {
-            memcpy(data + i * ETH_GSTRING_LEN,
-                   avm_dev->etht_stat.hw_entries[i].stat_string,
-                   ETH_GSTRING_LEN);
-        }
-		data += avm_dev->etht_stat.hw_cnt * ETH_GSTRING_LEN;
-        for (i = 0; i < avm_dev->etht_stat.sw_cnt; i++) {
-            memcpy(data + i * ETH_GSTRING_LEN,
-                   avm_dev->etht_stat.sw_entries[i].stat_string,
-                   ETH_GSTRING_LEN);
-        }
-        break;
-    }
-}
-
-struct avmnet_etht_stat_entry default_hw_stats[DEFAULT_HW_STAT_CNT] = {
-    AVMNET_RMON_STAT("mac_rx_pkts_good", rx_pkts_good),
-    AVMNET_RMON_STAT("mac_tx_pkts_good", tx_pkts_good),
-    AVMNET_RMON_STAT("mac_rx_bytes_good", rx_bytes_good),
-    AVMNET_RMON_STAT("mac_tx_bytes_good", tx_bytes_good),
-    AVMNET_RMON_STAT("mac_rx_pkts_pause", rx_pkts_pause),
-    AVMNET_RMON_STAT("mac_tx_pkts_pause", tx_pkts_pause),
-    AVMNET_RMON_STAT("mac_rx_pkts_dropped", rx_pkts_dropped),
-    AVMNET_RMON_STAT("mac_tx_pkts_dropped", tx_pkts_dropped),
-    AVMNET_RMON_STAT("mac_rx_bytes_error", rx_bytes_error),
-};
-
-struct avmnet_etht_stat_entry default_netdev_stats[DEFAULT_NETDEV_STAT_CNT] = {
-    LINUX_NETDEV_STAT("netif_rx_pkts_good", rx_packets),
-    LINUX_NETDEV_STAT("netif_tx_pkts_good", tx_packets),
-    LINUX_NETDEV_STAT("netif_rx_bytes_good", rx_bytes),
-    LINUX_NETDEV_STAT("netif_tx_bytes_good", tx_bytes),
-    LINUX_NETDEV_STAT("netif_rx_pkts_dropped", rx_dropped),
-    LINUX_NETDEV_STAT("netif_tx_pkts_dropped", tx_dropped),
-    LINUX_NETDEV_STAT("netif_rx_pkts_error", rx_errors),
-    LINUX_NETDEV_STAT("netif_tx_pkts_error", tx_errors),
-};
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,34)
-struct avmnet_etht_stat_entry default_netdev_stats_64[DEFAULT_NETDEV_STAT_64_CNT] = {
-    LINUX_NETDEV_STAT_64("netif_rx_pkts_good", rx_packets),
-    LINUX_NETDEV_STAT_64("netif_tx_pkts_good", tx_packets),
-    LINUX_NETDEV_STAT_64("netif_rx_bytes_good", rx_bytes),
-    LINUX_NETDEV_STAT_64("netif_tx_bytes_good", tx_bytes),
-    LINUX_NETDEV_STAT_64("netif_rx_pkts_dropped", rx_dropped),
-    LINUX_NETDEV_STAT_64("netif_tx_pkts_dropped", tx_dropped),
-    LINUX_NETDEV_STAT_64("netif_rx_pkts_error", rx_errors),
-    LINUX_NETDEV_STAT_64("netif_tx_pkts_error", tx_errors),
-};
-#endif
-
-struct avmnet_etht_stat_entry default_avmnet_stats[DEFAULT_AVMNET_STAT_CNT] = {
-    AVMNET_NETDEV_STAT("netif_rx_pkts_good", rx_packets),
-    AVMNET_NETDEV_STAT("netif_tx_pkts_good", tx_packets),
-    AVMNET_NETDEV_STAT("netif_rx_bytes_good", rx_bytes),
-    AVMNET_NETDEV_STAT("netif_tx_bytes_good", tx_bytes),
-    AVMNET_NETDEV_STAT("netif_rx_pkts_dropped", rx_dropped),
-    AVMNET_NETDEV_STAT("netif_tx_pkts_dropped", tx_dropped),
-    AVMNET_NETDEV_STAT("netif_rx_pkts_error", rx_errors),
-    AVMNET_NETDEV_STAT("netif_tx_pkts_error", tx_errors),
-};
-
-
-static bool uses_stat_type(enum avmnet_etht_stat_type type,
-                           struct avmnet_etht_stat_entry *entries,
-                           size_t nr_entries)
-{
-    size_t i;
-    for (i = 0; i < nr_entries; i++) {
-        if (entries[i].type == type)
-            return true;
-    }
-    return false;
-}
-
-
-static void gather_stats(avmnet_device_t *avm_dev,
-                           struct avmnet_etht_stat_entry *entries,
-                           size_t nr_entries,
-                           u64 *dst)
-
-{
-    struct net_device *netdev = NULL;
-    struct avmnet_hw_rmon_counter *hw_stats = NULL;
-    struct rtnl_link_stats64 *linux_netdev_stats64 = NULL;
-    void *p = NULL;
-    size_t i;
-
-    /*
-     * gather hw_stats
-     */
-    if(uses_stat_type(AVMNET_RMON_STATS, entries, nr_entries) &&
-       (avm_dev->etht_stat.gather_hw_stats)){
-        hw_stats = avm_dev->etht_stat.gather_hw_stats(avm_dev);
-        if (!hw_stats) 
-            goto free_n_exit;
-    }
-
-    /*
-     * gather netdev stats
-     */
-    netdev = avm_dev->device;
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,34)
-    if(uses_stat_type(LINUX_NETDEV_STATS_64, entries, nr_entries) &&
-       netdev->netdev_ops->ndo_get_stats64){
-        linux_netdev_stats64 = kzalloc(sizeof(struct rtnl_link_stats64), GFP_KERNEL);
-        if (!linux_netdev_stats64){
-            goto free_n_exit;
-        }
-        netdev->netdev_ops->ndo_get_stats64(netdev, linux_netdev_stats64);
-    }
-#endif
-
-    /*
-     * fill ethtool data struct
-     */
-    for (i = 0; i < nr_entries; i++){
-        switch (entries[i].type) {
-
-        case AVMNET_NETDEV_STATS:
-            p = (char *)avm_dev +
-                entries[i].stat_offset;
-            break;
-
-        case LINUX_NETDEV_STATS:
-            p = (char *)netdev +
-                entries[i].stat_offset;
-            break;
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,34)
-        case LINUX_NETDEV_STATS_64:
-            p = ((char *)linux_netdev_stats64) +
-                entries[i].stat_offset;
-            break;
-#endif
-
-        case AVMNET_RMON_STATS:
-            p = ((char *)hw_stats) +
-                entries[i].stat_offset;
-            break;
-        }
-
-        if (p == NULL) {
-            dst[i] = 0;
-        }
-        else {
-            dst[i] = (entries[i].sizeof_stat ==
-                       sizeof(u64)) ? *(u64 *)p : *(u32 *)p;
-            pr_debug("[%s] dst[%d] = %lld (%p)\n", __func__, i, dst[i], p);
-        }
-    }
-
-free_n_exit:
-    if (hw_stats)
-        kfree(hw_stats);
-
-    if (linux_netdev_stats64)
-        kfree(linux_netdev_stats64);
-
-}
-
-
-/*
- * this function is generic and does not rely on a phy module
- */
-static void avmnet_eth_get_ethtool_stats(struct net_device *netdev,
-                                         struct ethtool_stats *stats __maybe_unused,
-                                         u64 *dst)
-{
-    avmnet_device_t *avm_dev;
-
-    avm_dev = get_avmdev_by_netdev(netdev);
-    if(avm_dev == NULL){
-        AVMNET_ERR("[%s] Called for unknown device.\n", __func__);
-        return;
-    }
-
-    pr_debug("[%s] netdev=%s, avm_dev=%s, device_stat_ptr=%p\n", 
-             __func__, netdev->name, avm_dev->device_name, &avm_dev->device_stats);
-
-
-    gather_stats(avm_dev, avm_dev->etht_stat.hw_entries, 
-                 avm_dev->etht_stat.hw_cnt, dst);
-
-    gather_stats(avm_dev, avm_dev->etht_stat.sw_entries, avm_dev->etht_stat.sw_cnt, 
-                 &dst[avm_dev->etht_stat.hw_cnt]);
-
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -2617,7 +2478,7 @@ static int avmnet_eth_flash_device(struct net_device *netdev, struct ethtool_fla
         return -ENODEV;
     }
 
-    module = avm_dev->ethtool_module_table.flash_device;
+    module = avm_dev->ethtool_table.flash_device;
 
     if(module == NULL){
         AVMNET_ERR("[%s] Called but function not registered.\n", __func__);

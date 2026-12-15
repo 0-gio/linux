@@ -280,7 +280,7 @@ $types{"enum _led_event"} = {
 ##########################################################################################
 sub input_params_init {
     my $count = 0; 
-    foreach my $i ( sort keys %types) {
+    foreach my $i ( keys %types) {
         $count++;
     }
     print STDERR "[avm_dist_event_input_params_init] " . $count . " basic types defined\n";

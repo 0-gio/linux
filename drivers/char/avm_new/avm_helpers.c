@@ -1,7 +1,6 @@
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
-#include <linux/module.h>
 #include "linux_avm_helpers.h"
 
 int avm_read_from_file(const char *filename, char *str, int maxlen)
@@ -56,7 +55,7 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 	/* Schreibzugriff auf File(system) erlaubt? */
 	if (fp->f_op->write == NULL) {
 		pr_err("[avm_power]speedstep failed: write %s\n",
-			   filename);
+		       filename);
 		filp_close(fp, NULL);
 		return -EPERM;
 	}
@@ -69,11 +68,3 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 	return 0;
 }
 EXPORT_SYMBOL(avm_write_to_file);
-
-/*
- * Sometimes avm modules need symbols that are not exported by the kernel.
- *
- * To avoid the need to patch every kernel there is, we just export them
- * here. Use the GPL variant unless the exported symbol is known to be non-GPL.
- */
-EXPORT_SYMBOL_GPL(func_ptr_is_kernel_text);

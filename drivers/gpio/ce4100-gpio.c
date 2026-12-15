@@ -25,9 +25,9 @@
 int ce4100_gpio_get(struct gpio_chip *chip, unsigned offset)
 {
 	void *reg_base = to_intelce_gpio_chip(chip)->reg_base;
-	
+
 	return (intelce_gpio_mmio_read32(reg_base + CE4100_PUB_GPIO_INPUT) >> offset) & 0x1;
-}	
+}
 
 void ce4100_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 {
@@ -46,7 +46,7 @@ void ce4100_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 	intelce_gpio_mmio_write32(orig, reg_base + CE4100_PUB_GPIO_OUT);
 	spin_unlock_irqrestore(&c->lock, flags);
 
-}	
+}
 
 
 int ce4100_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
@@ -62,7 +62,7 @@ int ce4100_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 	intelce_gpio_mmio_write32(orig, reg_base + CE4100_PUB_GPIO_OUT_EN);
 	spin_unlock_irqrestore(&c->lock, flags);
 	return 0;
-}	
+}
 
 int ce4100_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int value)
 {
@@ -70,7 +70,7 @@ int ce4100_gpio_direction_output(struct gpio_chip *chip, unsigned offset, int va
 	void *reg_base = c->reg_base;
 	uint32_t orig;
 	unsigned long flags;
-	
+
 	spin_lock_irqsave(&c->lock, flags);
 	orig = intelce_gpio_mmio_read32(reg_base + CE4100_PUB_GPIO_OUT);
 	if (value) {
@@ -123,7 +123,7 @@ int ce4100_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 			break;
 	}
 	if (-1 == bit_num) return -EINVAL;
-	
+
 	spin_lock_irqsave(&c->lock, flags);
 	orig = intelce_gpio_mmio_read32(reg_base);
 	switch (fn_num) {
@@ -139,7 +139,7 @@ int ce4100_set_multi_function(struct gpio_chip *chip, unsigned offset,  int fn_n
 	}
 	spin_unlock_irqrestore(&c->lock, flags);
 	return ret;
-}	
+}
 
 int ce4100_get_multi_function(struct gpio_chip *chip, unsigned offset)
 {
@@ -174,14 +174,14 @@ int ce4100_get_multi_function(struct gpio_chip *chip, unsigned offset)
 			break;
 	}
 	if (-1 == bit_num) return -EINVAL;
-	
+
 	return (intelce_gpio_mmio_read32(reg_base) >> bit_num) & 0x1;
 }
 
 int ce4100_gpio_to_irq(struct gpio_chip *chip, unsigned offset)
 {
 	return to_intelce_gpio_chip(chip)->irq_base + offset;
-}	
+}
 
 static irqreturn_t ce4100_gpio_irq_handler(int irq, void *data)
 {
@@ -211,7 +211,7 @@ static void ce4100_gpio_irq_mask(struct irq_data *data)
 	orig = intelce_gpio_mmio_read32(reg_base + CE4100_PUB_GPIO_INT_EN);
 	orig &= ~(1 << (data->irq - c->irq_base));
 	intelce_gpio_mmio_write32(orig, reg_base + CE4100_PUB_GPIO_INT_EN);
-}	
+}
 
 static void ce4100_gpio_irq_unmask(struct irq_data *data)
 {
@@ -242,7 +242,7 @@ static int ce4100_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 
 	if (irq_offs > 12)
 		return -EINVAL;
-	
+
 	if (irq_offs < 8)
 		type_reg = c->reg_base + CE4100_PUB_GPIO_INT_TYPE0;
 	else
@@ -276,7 +276,7 @@ static struct irq_chip ce4100_irq_chip = {
 	.irq_set_type = ce4100_gpio_irq_set_type,
 };
 
-__devinit int ce4100_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev *pdev)
+int ce4100_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev *pdev)
 {
 	int i;
 	int irq;
@@ -302,8 +302,8 @@ __devinit int ce4100_gpio_irq_setup(struct intelce_gpio_chip *c, struct pci_dev 
 	irq = c->irq_base;
 	for (i=0; i < c->chip.ngpio; i++) {
 		irq_set_chip_and_handler_name(irq, &ce4100_irq_chip, handle_fasteoi_irq, "gpio_irq");
-		irq_set_chip_data(irq, c);  
-		irq++;	
+		irq_set_chip_data(irq, c);
+		irq++;
 	}
 	return 0;
 

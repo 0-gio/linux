@@ -19,6 +19,7 @@
 #define _AVMNET_DEBUG_H_
 
 #include <linux/kernel.h>
+#include <linux/printk.h>
 
 /* If temporary debug buffers are necessary, use this size */
 #define AVMNET_DEBUG_BUFFER_LENGTH 300u
@@ -48,7 +49,7 @@
 #define AVMNET_USE_DEBUG_LEVEL_SUPPORT   1u
 #define AVMNET_USE_DEBUG_LEVEL_ERROR     1u
 #define AVMNET_USE_DEBUG_LEVEL_WARNING   1u
-//#define AVMNET_USE_DEBUG_LEVEL_INFO      1u
+#define AVMNET_USE_DEBUG_LEVEL_INFO      1u
 //#define AVMNET_USE_DEBUG_LEVEL_INFOTRACE 1u
 //#define AVMNET_USE_DEBUG_LEVEL_TRACE     1u
 //#define AVMNET_USE_DEBUG_LEVEL_TEST      1u
@@ -166,28 +167,28 @@
 
 /* Now define the debug routines according to the above information */
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_SUPPORT
-#  define AVMNET_SUPPORT(a...) printk(KERN_ERR "[avmnet] " a);
+#  define AVMNET_SUPPORT(a...) printk(KERN_ERR "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_ERROR
-#  define AVMNET_ERR(a...) printk(KERN_ERR "[avmnet] " a);
+#  define AVMNET_ERR(a...) printk(KERN_ERR "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_WARNING
-#  define AVMNET_WARN(a...) printk(KERN_WARNING "[avmnet] " a);
+#  define AVMNET_WARN(a...) printk(KERN_WARNING "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_INFO
-#  define AVMNET_INFO(a...) printk (KERN_ERR "[avmnet] " a);
+#  define AVMNET_INFO(a...) printk (KERN_ERR "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_INFOTRACE
-#  define AVMNET_INFOTRC(a...) printk(KERN_ERR "[avmnet] " a);
+#  define AVMNET_INFOTRC(a...) printk(KERN_ERR "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_TRACE
-#  define AVMNET_TRC(a...) printk(KERN_ERR "[avmnet] " a);
+#  define AVMNET_TRC(a...) printk(KERN_ERR "[avmnet] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_TEST
-#  define AVMNET_TEST(a...) printk(KERN_ERR "[avmnet] [test] " a);
+#  define AVMNET_TEST(a...) printk(KERN_ERR "[avmnet] [test] " a)
 #endif
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_DEBUG
-#  define AVMNET_DEBUG(a...) printk(KERN_ERR "[avmnet] " a);
+#  define AVMNET_DEBUG(a...) printk(KERN_ERR "[avmnet] " a)
 #endif
 
 /* Now define all unused error levels as empty */

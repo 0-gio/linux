@@ -38,11 +38,6 @@ avmnet_device_t hw185_avmnet_avm_device_0 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw185_avmnet_mac_7port_4,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw185_avmnet_avm_device_1 =
@@ -67,11 +62,6 @@ avmnet_device_t hw185_avmnet_avm_device_1 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw185_avmnet_mac_7port_2,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw185_avmnet_avm_device_2 =
@@ -96,11 +86,6 @@ avmnet_device_t hw185_avmnet_avm_device_2 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw185_avmnet_mac_7port_0,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw185_avmnet_avm_device_3 =
@@ -125,11 +110,6 @@ avmnet_device_t hw185_avmnet_avm_device_3 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw185_avmnet_mac_7port_1,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw185_avmnet_avm_device_4 =
@@ -154,11 +134,6 @@ avmnet_device_t hw185_avmnet_avm_device_4 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK | AVMNET_DEVICE_FLAG_NO_MCFW,
    .mac_module        = &hw185_avmnet_mac_7port_5,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw185_avmnet_avm_device_5 =

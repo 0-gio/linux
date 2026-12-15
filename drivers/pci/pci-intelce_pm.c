@@ -69,12 +69,6 @@ static int intel_pm_pci_set_power_state(struct pci_dev *dev, pci_power_t state)
 	return rc;
 }
 
-static bool intel_pm_pci_can_wakeup(struct pci_dev *dev)
-{
-    bool rc = true;
-    CALL_EXTERNAL(rc, can_wakeup, dev);
-	return rc;
-}
 
 static int intel_pm_pci_sleep_wake(struct pci_dev *dev, bool enable)
 {
@@ -83,12 +77,11 @@ static int intel_pm_pci_sleep_wake(struct pci_dev *dev, bool enable)
 	return rc;
 }
 
-static struct pci_platform_pm_ops pci_pm = 
+static struct pci_platform_pm_ops pci_pm =
 {
 	.is_manageable = intel_pm_pci_power_manageable,
 	.set_state     = intel_pm_pci_set_power_state,
 	.choose_state  = intel_pm_pci_choose_state,
-	.can_wakeup    = intel_pm_pci_can_wakeup,
 	.sleep_wake    = intel_pm_pci_sleep_wake,
 };
 

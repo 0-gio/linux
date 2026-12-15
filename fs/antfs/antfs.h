@@ -1,5 +1,5 @@
-#ifndef _ANTFS_H
-#define _ANTFS_H
+#ifndef _FS_NTFSAVM_H
+#define _FS_NTFSAVM_H
 
 #include <linux/version.h>
 #include <linux/err.h>
@@ -350,9 +350,4 @@ static inline s64 antfs_reserved_clusters(struct ntfs_volume *vol)
 	else
 		return ANTFS_RESERVED_MEMORY >> vol->cluster_size_bits;
 }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0)
-#define current_time(x)	(CURRENT_TIME_SEC)
-#endif
-
-#endif /* _ANTFS_H */
+#endif /* _FS_NTFSAVM_H */

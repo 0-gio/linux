@@ -1789,6 +1789,8 @@ static int borrow_from_hole(struct ntfs_attr *na, struct runlist_element **prl,
 	return compressed_part;
 }
 
+static int ntfs_attr_truncate_i(struct ntfs_attr *na, const s64 newsize,
+				enum hole_type holes);
 
 /**
  * ntfs_attr_pwrite - positioned write to an ntfs attribute
@@ -6498,8 +6500,8 @@ static int ntfs_non_resident_attr_expand(struct ntfs_attr *na,
  *	EOPNOTSUPP - The desired resize is not implemented yet.
  *	EACCES	   - Encrypted attribute.
  */
-int ntfs_attr_truncate_i(struct ntfs_attr *na, const s64 newsize,
-			 enum hole_type holes)
+static int ntfs_attr_truncate_i(struct ntfs_attr *na, const s64 newsize,
+				enum hole_type holes)
 {
 	int ret = STATUS_ERROR;
 	s64 fullsize;
@@ -6515,8 +6517,7 @@ int ntfs_attr_truncate_i(struct ntfs_attr *na, const s64 newsize,
 			(unsigned long long)na->ni->mft_no,
 			le32_to_cpu(na->type), (long long)newsize);
 
-	if (na->data_size == newsize &&
-	    !(na->allocated_size > 0 && newsize == 0)) {
+	if (na->data_size == newsize) {
 		antfs_log_leave("Size is already ok");
 		ret = STATUS_OK;
 		goto out;
@@ -6633,7 +6634,7 @@ int antfs_do_cluster_alloc(struct ntfs_inode *ni, struct ntfs_attr *na, VCN vcn,
 			   size_t count, LCN *res_lcn)
 {
 	VCN start_update;
-	LCN first_lcn, next_lcn;
+	LCN first_lcn;
 	s64 org_alloc_size = na->allocated_size;
 	struct runlist_element *rl, *tmp_rl;
 	struct ntfs_volume *vol = ni->vol;
@@ -6671,11 +6672,7 @@ int antfs_do_cluster_alloc(struct ntfs_inode *ni, struct ntfs_attr *na, VCN vcn,
 	}
 #endif
 
-	next_lcn = ntfs_rl_vcn_to_lcn(na->rl, vcn - 1) + 1;
-	if (next_lcn <= 0)
-		next_lcn = rl_get_next_lcn(na->rl);
-
-	rl = ntfs_cluster_alloc(vol, vcn, count, next_lcn,
+	rl = ntfs_cluster_alloc(vol, vcn, count, rl_get_next_lcn(na->rl),
 				DATA_ZONE, na->data_size);
 	if (IS_ERR_OR_NULL(rl)) {
 		err = PTR_ERR(rl);

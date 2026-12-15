@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at build-68580-dirty
-# while generating for Fritz_Box_HW220x
+# Auto-generated at build-65027-dirty
+# while generating for Fritz_Box_HW233x
 #
 ARCH = x86
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW220x
+ADD_FILE_PID = Fritz_Box_HW233x
 export ADD_FILE_PID
 
-CROSS_COMPILE = i686-buildroot-linux-uclibc-
+CROSS_COMPILE = i686-buildroot-linux-gnu-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,9 +35,7 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export KCONFIG_CONFIG = avm/conf/linux-2.6.x86
+export KCONFIG_CONFIG = avm/conf/linux-3.12.atomp7
 
-# KCONFIG_NOTIMESTAMP is exported because it is included in $(kernelvariables_extra)
-override KCONFIG_NOTIMESTAMP := yes
-export KCONFIG_NOTIMESTAMP
+# No variables exported via $(kernelvariables_extra)
 

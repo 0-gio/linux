@@ -1369,68 +1369,6 @@ out_locked:
 	goto out;
 }
 
-/**
- * @brief (De)Allocate clusters in a file
- *
- * @param file      file to work on
- * @param mode      one of the modes defined in fallocate.h
- *                  Currently only a value of 0 and FALLOCATE_FL_KEEP_SIZE
- *                  is supported which means allocate @length bytes at @offset.
- *                  If FALLOCATE_FL_KEEP_SIZE is set, dont update data_size
- *                  and inode->i_size.
- * @param offset    Offset where we have to (de)allocate clusters.
- *                  Currently only offset 0 is supported.
- * @param length    Length of the area in bytes
- *
- * Currently this only supports allocating new clusters for files shorter than
- * @offset + @length and with an @offset of 0.
- *
- * @return 0 on success or negative error code
- */
-static long antfs_file_fallocate(struct file *file, int mode, loff_t offset,
-				 loff_t length)
-{
-	struct inode *inode = file_inode(file);
-	struct ntfs_inode *ni = ANTFS_NI(inode);
-	struct ntfs_attr *na = ANTFS_NA(ni);
-	s64 old_data_size = na->data_size;
-	int err = 0;
-
-	antfs_log_enter("ino %llu mode %x offset %llu len %llu", ni->mft_no,
-			mode, offset, length);
-
-
-	if (mode & ~FALLOC_FL_KEEP_SIZE ||
-	    offset > 0 ||
-	    offset + length < na->allocated_size ||
-	    offset + length < na->data_size ||
-	    !S_ISREG(inode->i_mode)) {
-		err = -EOPNOTSUPP;
-		goto out;
-	}
-
-	if (mutex_lock_interruptible_nested(&ni->ni_lock, NI_MUTEX_NORMAL)) {
-		err = -ERESTARTSYS;
-		goto out;
-	}
-
-	err = ntfs_attr_truncate_i(na, offset + length, HOLES_NO);
-	mutex_unlock(&ni->ni_lock);
-
-	if (err)
-		goto out;
-
-	if (mode & FALLOC_FL_KEEP_SIZE)
-		na->data_size = old_data_size;
-
-	i_size_write(inode, na->data_size);
-	mark_inode_dirty(inode);
-
-out:
-	antfs_log_leave("err: %d", err);
-	return err;
-}
-
 static const struct file_operations antfs_file_operations = {
 	.llseek = generic_file_llseek,
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
@@ -1450,7 +1388,7 @@ static const struct file_operations antfs_file_operations = {
 	.fsync = antfs_fsync,
 	.splice_read = generic_file_splice_read,
 	.splice_write = antfs_splice_write,
-	.fallocate = antfs_file_fallocate,
+/* ---  .fallocate      = antfs_file_fallocate, --- */
 };
 
 static const struct address_space_operations antfs_file_aops = {

@@ -733,7 +733,7 @@ find_selector(const char *label, const char *prefix)
 #define MAX_SELECTOR_STRING_SIZE 1024
 
 static int
-parse_selectors(struct list_head *list, int argc, const char **argv, gfp_t gfp_mask)
+parse_selectors(struct list_head *list, int argc, const char **argv)
 {
    const char *prefix = 0;
    struct pa_selector *_sel;
@@ -772,7 +772,7 @@ parse_selectors(struct list_head *list, int argc, const char **argv, gfp_t gfp_m
          goto out;
       }
 
-      sel = kmalloc(sizeof(struct pa_selector_entry), gfp_mask);
+      sel = kmalloc(sizeof(struct pa_selector_entry), GFP_KERNEL);
       if (!sel) {
          ret = -ENOMEM;
          goto out;
@@ -802,18 +802,17 @@ out:
 }
 
 int
-avm_pa_parse_selector(struct list_head *selector_list, const char *buffer, gfp_t gfp_mask)
+avm_pa_parse_selector(struct list_head *selector_list, const char *buffer)
 {
-   static const char delimitters[] = " ";
    char*   argv[48];
    int     argc = 0;
-   char*   tempbuf;
    char*   curr;
+   char*   delimitters = " ";
    char*   next;
    int     ret = 0;
    LIST_HEAD(new_selectors);
 
-   tempbuf = next = kstrdup(buffer, gfp_mask);
+   next = kstrdup(buffer, GFP_KERNEL);
    curr = strsep(&next, delimitters);
    if (curr == NULL)
       return next ? -EINVAL : -ENOMEM;
@@ -823,14 +822,15 @@ avm_pa_parse_selector(struct list_head *selector_list, const char *buffer, gfp_t
 
       if (argc >= ARRAY_SIZE(argv)) {
          pr_err("avm_pa: too many parameters dropping the command\n");
-         ret = -EIO;
-         goto out;
+         return -EIO;
       }
 
       curr = strsep(&next, delimitters);
+      if (curr && (curr[0] == 0 || curr[0] == '\n' || curr[0] == '\r'))
+         curr = NULL;
    } while (curr != NULL);
 
-   ret = parse_selectors(&new_selectors, argc, (const char **) argv, gfp_mask);
+   ret = parse_selectors(&new_selectors, argc, (const char **) argv);
 
    /* Replace current selectors on success, otherwise leave them unchanged */
    if (ret == 0) {
@@ -838,8 +838,6 @@ avm_pa_parse_selector(struct list_head *selector_list, const char *buffer, gfp_t
       list_replace(&new_selectors, selector_list);
    }
 
-out:
-   kfree(tempbuf);
    return ret;
 }
 EXPORT_SYMBOL(avm_pa_parse_selector);
@@ -923,7 +921,6 @@ avm_pa_parse_selector_user(struct list_head *selector_list,
                            size_t count)
 {
    char temp[101];
-   ssize_t end;
 
    /* Validate the length of data passed. */
    if (count >= sizeof(temp))
@@ -934,10 +931,7 @@ avm_pa_parse_selector_user(struct list_head *selector_list,
       return -EFAULT;
 
    temp[count] = '\0';
-   end = count - 1;
-   while (end >= 0 && isspace(temp[end]))
-      temp[end--] = '\0';
 
-   return avm_pa_parse_selector(selector_list, temp, GFP_KERNEL) ?: count;
+   return avm_pa_parse_selector(selector_list, temp) ?: count;
 }
 #endif

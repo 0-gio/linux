@@ -58,7 +58,7 @@
 #ifdef VERBOSE_DEBUG
 #define DEBUG_OUT (...) do {OS_INFO("DEBUG: "__VA_ARGS__); } while (0)
 #else
-#define DEBUG_OUT (...)  
+#define DEBUG_OUT (...)
 #endif
 
 

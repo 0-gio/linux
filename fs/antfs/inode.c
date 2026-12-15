@@ -38,8 +38,8 @@
 #include "volume.h"
 #include "misc.h"
 
-/* "NTFS" in hex, interpreted by "stat -f" command */
-#define ANTFS_SUPER_MAGIC 0x5346544e
+#define NTFSAVM_DEFAULT_BLKSIZE 512
+#define NTFSAVM_SUPER_MAGIC 0x65735546
 
 struct antfs_mount_data {
 	int fd;
@@ -336,7 +336,7 @@ static int antfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 	}
 
 	antfs_log_enter();
-	buf->f_type = ANTFS_SUPER_MAGIC;
+	buf->f_type = NTFSAVM_SUPER_MAGIC;
 	/*
 	 * File system block size. Used to calculate used/free space by df.
 	 * Incorrectly documented as "optimal transfer block size".
@@ -410,8 +410,6 @@ static int antfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 			(long long)buf->f_bavail, (long long)buf->f_files,
 			(long long)buf->f_ffree);
 
-	buf->f_fsid.val[0] = vol->serial_no & 0xffffffff;
-	buf->f_fsid.val[1] = (vol->serial_no >> 32) & 0xffffffff;
 	/* Maximum length of filenames. */
 	buf->f_namelen = NTFS_MAX_NAME_LEN;
 out:
@@ -452,7 +450,7 @@ int antfs_inode_init(struct inode **inode_in, enum antfs_inode_init_mode create)
 					inode->i_ino ==
 					(unsigned long)FILE_ROOT))) {
 		struct antfs_sb_info *sbi = ANTFS_SB(inode->i_sb);
-		struct TIMESPEC ts;
+		struct timespec ts;
 
 		/* Init a base mft record ("regular" inode):
 		 * this has to be done in context of either:

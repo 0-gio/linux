@@ -1,6 +1,30 @@
 #ifndef __avm_enh_h__
 #define __avm_enh_h__
 
+#include <asm/cacheflush.h>
+#include <asm/processor.h>
+
+/* for Piglet */
+extern void hsu_dectuart_init(const char *hsu_name, unsigned int baud);
+extern void hsu_dectuart_exit(void);
+extern int hsu_dectuart_get_char(void);
+extern void hsu_dectuart_put_char(unsigned char c);
+
+static inline void dma_cache_wback(void *vaddr, unsigned int size)
+{
+	void *vend = vaddr + size - 1;
+
+	mb();
+
+	for (; vaddr < vend; vaddr += boot_cpu_data.x86_clflush_size) {
+		clflush(vaddr);
+	}
+
+	/* Flush any possible final partial cacheline */
+	clflush(vend);
+	mb();
+}
+
 /**
  * vmalloc.c
  */
