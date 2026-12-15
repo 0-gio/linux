@@ -5,7 +5,7 @@
 
 struct net;
 
-static inline unsigned int net_hash_mix(struct net *net)
+static inline unsigned int net_hash_mix(struct net *net __maybe_unused)
 {
 #ifdef CONFIG_NET_NS
 	/*

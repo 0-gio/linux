@@ -17,6 +17,15 @@ extern int rtnl_put_cacheinfo(struct sk_buff *skb, struct dst_entry *dst,
 
 extern void rtmsg_ifinfo(int type, struct net_device *dev, unsigned change);
 
+#if IS_ENABLED(CONFIG_AVM_RTNETLINK_ENHANCEMENT)
+extern void rtnl_offload_read_lock(void);
+extern void rtnl_offload_read_unlock(void);
+extern void rtnl_offload_write_lock(void);
+extern void rtnl_offload_write_unlock(void);
+extern void wait_for_link_to_offload_cpu(void);
+extern void (*wait_for_link_to_offload_cpu_hook)(void);
+#endif
+
 /* RTNL is used as a global lock for all changes to network configuration  */
 extern void rtnl_lock(void);
 extern void rtnl_unlock(void);
