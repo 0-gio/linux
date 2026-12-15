@@ -79,14 +79,6 @@ struct node_permissions {
     uint32_t permission;
 };
 
-#if defined(X86_PUMA7)
-#  define AVM_EVENT_TFFS_NODE_LOCAL  AVM_EVENT_TFFS_NODE_ATOM
-#  define AVM_EVENT_TFFS_NODE_REMOTE AVM_EVENT_TFFS_NODE_ARM
-#else
-#  define AVM_EVENT_TFFS_NODE_LOCAL  AVM_EVENT_TFFS_NODE_ARM
-#  define AVM_EVENT_TFFS_NODE_REMOTE AVM_EVENT_TFFS_NODE_ATOM
-#endif
-
 /* set up access permissions for remote nodes */
 struct node_permissions node_perm_tbl[] = {
     /* read/write on special ID 0, only valid for housekeeping tasks */
@@ -98,8 +90,8 @@ struct node_permissions node_perm_tbl[] = {
     {AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_FIRMWARE_CONFIG_LAST, FLASH_FS_URLADER_VERSION, NODE_PERM_READ | NODE_PERM_WRITE },
 
     /* read/write on node's crash and panic logs */
-    {AVM_EVENT_TFFS_NODE_REMOTE, FLASH_FS_ID_CRASH2_LOG, FLASH_FS_ID_PANIC2_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
-    {AVM_EVENT_TFFS_NODE_LOCAL,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
+    {AVM_EVENT_TFFS_NODE_ATOM, FLASH_FS_ID_CRASH2_LOG, FLASH_FS_ID_PANIC2_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
+    {AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
 
 #if defined(CONFIG_TFFS_DEV_REMOTE_LIMITED)
     /* read-only on everything else */

@@ -122,7 +122,7 @@ struct ce5xx_sflash {
 	uint16_t					mode;
 	struct flash_cs_info 		*cntl_data;			/* Device size info in each chip select */
 	struct ce5xx_address_split * addr_split_methd;	/* Address Split register value for the current flash layout */
-	struct notifier_block 		*reboot_notifier;	/* Reboot notification */
+	struct notifier_block 		reboot_notifier;	/* Reboot notification */
 	int  status;
 
 	uint32_t (*transmiter)	(struct ce5xx_sflash *dev, void *buf, size_t len);

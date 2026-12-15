@@ -378,7 +378,7 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
  * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
  * asynchron ausführen. 
  * Parameter der Action Funktion sind:
- *   - ĺed_id        => 0..99
+ *   - led_id        => 0..99
  *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
  *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
  *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()

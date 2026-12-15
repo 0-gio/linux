@@ -12,10 +12,16 @@
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/rcupdate.h>
-#include <linux/bug.h>
 #include <linux/jiffies.h>
 #include <net/neighbour.h>
 #include <asm/processor.h>
+
+/*
+ * 0 - no debugging messages
+ * 1 - rare events and bugs (default)
+ * 2 - trace mode.
+ */
+#define RT_CACHE_DEBUG		0
 
 #define DST_GC_MIN	(HZ/10)
 #define DST_GC_INC	(HZ/2)
@@ -36,46 +42,20 @@ struct dst_entry {
 	struct net_device       *dev;
 	struct  dst_ops	        *ops;
 	unsigned long		_metrics;
-	unsigned long           expires;
+	unsigned long		expires;
 	struct dst_entry	*path;
-	struct dst_entry	*from;
+	struct neighbour	*neighbour;
+	struct hh_cache		*hh;
 #ifdef CONFIG_XFRM
 	struct xfrm_state	*xfrm;
 #else
 	void			*__pad1;
 #endif
-	int			(*input)(struct sk_buff *);
-	int			(*output)(struct sk_buff *);
-
-	unsigned short		flags;
-#define DST_HOST		0x0001
-#define DST_NOXFRM		0x0002
-#define DST_NOPOLICY		0x0004
-#define DST_NOHASH		0x0008
-#define DST_NOCACHE		0x0010
-#define DST_NOCOUNT		0x0020
-#define DST_NOPEER		0x0040
-#define DST_FAKE_RTABLE		0x0080
-#define DST_XFRM_TUNNEL		0x0100
-#define DST_XFRM_QUEUE		0x0200
-
-	unsigned short		pending_confirm;
+	int			(*input)(struct sk_buff*);
+	int			(*output)(struct sk_buff*);
 
 	short			error;
-
-	/* A non-zero value of dst->obsolete forces by-hand validation
-	 * of the route entry.  Positive values are set by the generic
-	 * dst layer to indicate that the entry has been forcefully
-	 * destroyed.
-	 *
-	 * Negative values are used by the implementation layer code to
-	 * force invocation of the dst_ops->check() method.
-	 */
 	short			obsolete;
-#define DST_OBSOLETE_NONE	0
-#define DST_OBSOLETE_DEAD	2
-#define DST_OBSOLETE_FORCE_CHK	-1
-#define DST_OBSOLETE_KILL	-2
 	unsigned short		header_len;	/* more space at head required */
 	unsigned short		trailer_len;	/* space to reserve at tail */
 #ifdef CONFIG_IP_ROUTE_CLASSID
@@ -89,7 +69,7 @@ struct dst_entry {
 	 * (L1_CACHE_SIZE would be too much)
 	 */
 #ifdef CONFIG_64BIT
-	long			__pad_to_align_refcnt[2];
+	long			__pad_to_align_refcnt[1];
 #endif
 	/*
 	 * __refcnt wants to be on a different cache line from
@@ -98,6 +78,12 @@ struct dst_entry {
 	atomic_t		__refcnt;	/* client references	*/
 	int			__use;
 	unsigned long		lastuse;
+	int			flags;
+#define DST_HOST		0x0001
+#define DST_NOXFRM		0x0002
+#define DST_NOPOLICY		0x0004
+#define DST_NOHASH		0x0008
+#define DST_NOCACHE		0x0010
 	union {
 		struct dst_entry	*next;
 		struct rtable __rcu	*rt_next;
@@ -106,8 +92,10 @@ struct dst_entry {
 	};
 };
 
+#ifdef __KERNEL__
+
 extern u32 *dst_cow_metrics_generic(struct dst_entry *dst, unsigned long old);
-extern const u32 dst_default_metrics[];
+extern const u32 dst_default_metrics[RTAX_MAX];
 
 #define DST_METRICS_READ_ONLY	0x1UL
 #define __DST_METRICS_PTR(Y)	\
@@ -210,13 +198,24 @@ dst_feature(const struct dst_entry *dst, u32 feature)
 
 static inline u32 dst_mtu(const struct dst_entry *dst)
 {
-	return dst->ops->mtu(dst);
+	u32 mtu = dst_metric_raw(dst, RTAX_MTU);
+
+	if (!mtu)
+		mtu = dst->ops->default_mtu(dst);
+
+	return mtu;
 }
 
 /* RTT metrics are stored in milliseconds for user ABI, but used as jiffies */
 static inline unsigned long dst_metric_rtt(const struct dst_entry *dst, int metric)
 {
 	return msecs_to_jiffies(dst_metric(dst, metric));
+}
+
+static inline void set_dst_metric_rtt(struct dst_entry *dst, int metric,
+				      unsigned long rtt)
+{
+	dst_metric_set(dst, metric, jiffies_to_msecs(rtt));
 }
 
 static inline u32
@@ -232,7 +231,7 @@ dst_metric_locked(const struct dst_entry *dst, int metric)
 	return dst_metric(dst, RTAX_LOCK) & (1<<metric);
 }
 
-static inline void dst_hold(struct dst_entry *dst)
+static inline void dst_hold(struct dst_entry * dst)
 {
 	/*
 	 * If your kernel compilation stops here, please check
@@ -255,7 +254,8 @@ static inline void dst_use_noref(struct dst_entry *dst, unsigned long time)
 	dst->lastuse = time;
 }
 
-static inline struct dst_entry *dst_clone(struct dst_entry *dst)
+static inline
+struct dst_entry * dst_clone(struct dst_entry * dst)
 {
 	if (dst)
 		atomic_inc(&dst->__refcnt);
@@ -306,63 +306,22 @@ static inline void skb_dst_force(struct sk_buff *skb)
 	}
 }
 
-/**
- * dst_hold_safe - Take a reference on a dst if possible
- * @dst: pointer to dst entry
- *
- * This helper returns false if it could not safely
- * take a reference on a dst.
- */
-static inline bool dst_hold_safe(struct dst_entry *dst)
-{
-	if (dst->flags & DST_NOCACHE)
-		return atomic_inc_not_zero(&dst->__refcnt);
-	dst_hold(dst);
-	return true;
-}
-
-/**
- * skb_dst_force_safe - makes sure skb dst is refcounted
- * @skb: buffer
- *
- * If dst is not yet refcounted and not destroyed, grab a ref on it.
- */
-static inline void skb_dst_force_safe(struct sk_buff *skb)
-{
-	if (skb_dst_is_noref(skb)) {
-		struct dst_entry *dst = skb_dst(skb);
-
-		if (!dst_hold_safe(dst))
-			dst = NULL;
-
-		skb->_skb_refdst = (unsigned long)dst;
-	}
-}
-
 
 /**
  *	__skb_tunnel_rx - prepare skb for rx reinsert
  *	@skb: buffer
  *	@dev: tunnel device
- *	@net: netns for packet i/o
  *
  *	After decapsulation, packet is going to re-enter (netif_rx()) our stack,
  *	so make some cleanups. (no accounting done)
  */
-static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
-				   struct net *net)
+static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev)
 {
 	skb->dev = dev;
-
-	/*
-	 * Clear rxhash so that we can recalulate the hash for the
-	 * encapsulated packet, unless we have already determine the hash
-	 * over the L4 4-tuple.
-	 */
-	if (!skb->l4_rxhash)
-		skb->rxhash = 0;
+	skb->rxhash = 0;
 	skb_set_queue_mapping(skb, 0);
-	skb_scrub_packet(skb, !net_eq(net, dev_net(dev)));
+	skb_dst_drop(skb);
+	nf_reset(skb);
 }
 
 /**
@@ -374,13 +333,12 @@ static inline void __skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
  *	so make some cleanups, and perform accounting.
  *	Note: this accounting is not SMP safe.
  */
-static inline void skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev,
-				 struct net *net)
+static inline void skb_tunnel_rx(struct sk_buff *skb, struct net_device *dev)
 {
 	/* TODO : stats should be SMP safe */
 	dev->stats.rx_packets++;
 	dev->stats.rx_bytes += skb->len;
-	__skb_tunnel_rx(skb, dev, net);
+	__skb_tunnel_rx(skb, dev);
 }
 
 /* Children define the path of the packet through the
@@ -396,15 +354,13 @@ static inline struct dst_entry *skb_dst_pop(struct sk_buff *skb)
 }
 
 extern int dst_discard(struct sk_buff *skb);
-extern void *dst_alloc(struct dst_ops *ops, struct net_device *dev,
-		       int initial_ref, int initial_obsolete,
-		       unsigned short flags);
-extern void __dst_free(struct dst_entry *dst);
-extern struct dst_entry *dst_destroy(struct dst_entry *dst);
+extern void *dst_alloc(struct dst_ops * ops, int initial_ref);
+extern void __dst_free(struct dst_entry * dst);
+extern struct dst_entry *dst_destroy(struct dst_entry * dst);
 
-static inline void dst_free(struct dst_entry *dst)
+static inline void dst_free(struct dst_entry * dst)
 {
-	if (dst->obsolete > 0)
+	if (dst->obsolete > 1)
 		return;
 	if (!atomic_read(&dst->__refcnt)) {
 		dst = dst_destroy(dst);
@@ -422,41 +378,8 @@ static inline void dst_rcu_free(struct rcu_head *head)
 
 static inline void dst_confirm(struct dst_entry *dst)
 {
-	dst->pending_confirm = 1;
-}
-
-static inline int dst_neigh_output(struct dst_entry *dst, struct neighbour *n,
-				   struct sk_buff *skb)
-{
-	const struct hh_cache *hh;
-
-	if (dst->pending_confirm) {
-		unsigned long now = jiffies;
-
-		dst->pending_confirm = 0;
-		/* avoid dirtying neighbour */
-		if (n->confirmed != now)
-			n->confirmed = now;
-	}
-
-	hh = &n->hh;
-	if ((n->nud_state & NUD_CONNECTED) && hh->hh_len)
-		return neigh_hh_output(hh, skb);
-	else
-		return n->output(n, skb);
-}
-
-static inline struct neighbour *dst_neigh_lookup(const struct dst_entry *dst, const void *daddr)
-{
-	struct neighbour *n = dst->ops->neigh_lookup(dst, NULL, daddr);
-	return IS_ERR(n) ? NULL : n;
-}
-
-static inline struct neighbour *dst_neigh_lookup_skb(const struct dst_entry *dst,
-						     struct sk_buff *skb)
-{
-	struct neighbour *n =  dst->ops->neigh_lookup(dst, skb, NULL);
-	return IS_ERR(n) ? NULL : n;
+	if (dst)
+		neigh_confirm(dst->neighbour);
 }
 
 static inline void dst_link_failure(struct sk_buff *skb)
@@ -501,48 +424,22 @@ extern void		dst_init(void);
 /* Flags for xfrm_lookup flags argument. */
 enum {
 	XFRM_LOOKUP_ICMP = 1 << 0,
-	XFRM_LOOKUP_QUEUE = 1 << 1,
-	XFRM_LOOKUP_KEEP_DST_REF = 1 << 2,
 };
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline struct dst_entry *xfrm_lookup(struct net *net,
-					    struct dst_entry *dst_orig,
-					    const struct flowi *fl, struct sock *sk,
-					    int flags)
+static inline struct dst_entry *xfrm_lookup(struct net *net __attribute__((unused)),
+					    struct dst_entry *dst_orig __attribute__((unused)),
+					    const struct flowi *fl __attribute__((unused)), struct sock *sk __attribute__((unused)),
+					    int flags __attribute__((unused)))
 {
 	return dst_orig;
-}
-
-static inline struct dst_entry *xfrm_lookup_route(struct net *net,
-						  struct dst_entry *dst_orig,
-						  const struct flowi *fl,
-						  struct sock *sk,
-						  int flags)
-{
-	return dst_orig;
-}
-
-static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)
-{
-	return NULL;
-}
-
+} 
 #else
 extern struct dst_entry *xfrm_lookup(struct net *net, struct dst_entry *dst_orig,
 				     const struct flowi *fl, struct sock *sk,
 				     int flags);
-
-struct dst_entry *xfrm_lookup_route(struct net *net, struct dst_entry *dst_orig,
-				    const struct flowi *fl, struct sock *sk,
-				    int flags);
-
-/* skb attached with this dst needs transformation if dst->xfrm is valid */
-static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)
-{
-	return dst->xfrm;
-}
+#endif
 #endif
 
 #endif /* _NET_DST_H */

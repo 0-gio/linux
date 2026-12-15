@@ -1,7 +1,7 @@
 /*
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2014 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2011 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -23,13 +23,13 @@
  *    2200 Mission College Blvd.
  *    Santa Clara, CA  97052
  *
- * Derived from
+ * Derived from 
  * UIO Hilscher CIF card driver
  * (C) 2007 Hans J. Koch <hjk@hansjkoch.de>
  * Original code (C) 2005 Benedikt Spranger <b.spranger@linutronix.de>
  *
  */
-
+ 
 /*
  * UIO Intel CE2600 driver for MoCA controller and L2 Switch
  */
@@ -50,7 +50,7 @@ static irqreturn_t ce2600_irqhandler(int irq, struct uio_info *dev_info)
 	return IRQ_NONE;
 }
 
-static int ce2600_pci_probe(struct pci_dev *dev,
+static int __devinit ce2600_pci_probe(struct pci_dev *dev,
 					const struct pci_device_id *id)
 {
 	struct uio_info *info;
@@ -63,7 +63,7 @@ static int ce2600_pci_probe(struct pci_dev *dev,
 		goto out_free;
 
 	if(dev->device == PCI_DEVICE_ID_INTEL_MOCA)
-		info->name = "MOCA";
+		info->name = "MOCA";	
 	else if (dev->device == PCI_DEVICE_ID_INTEL_L2SW)
 		info->name = "L2SW";
 	else
@@ -115,7 +115,7 @@ static void ce2600_pci_remove(struct pci_dev *dev)
 	kfree (info);
 }
 
-static struct pci_device_id ce2600_pci_ids[]  = {
+static struct pci_device_id ce2600_pci_ids[] __devinitdata = {
 	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_MOCA) },
 	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_L2SW) },
 	{ 0, }

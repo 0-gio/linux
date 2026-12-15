@@ -3,7 +3,6 @@
  *
  *   author: cbuettner@avm.de
  *   description: generic avm_event source for ethernet device drivers
- *   TODO: Initialize via device-tree
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -24,6 +23,7 @@
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/env.h>
+#include <linux/of.h>
 
 #if defined(CONFIG_AVM_POWER)
 #include <linux/avm_power.h>
@@ -476,9 +476,11 @@ static int avmnet_netdev_plc_event_handler(
 	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
 			__func__, event, (unsigned int)dev, dev->name);
 
-	if (plc_reset_gpio == -1)
+	if (plc_reset_gpio == -1) {
 		pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n",
 				__func__);
+		return NOTIFY_DONE;
+	}
 
 	switch (event) {
 	case NETDEV_UP:
@@ -561,8 +563,10 @@ static void setup_device_mapping(struct map_avmport_netdev map[], size_t size)
  *
  * Allocates and populates a map_avmport_netdev array from a "avm,port_netdev"
  * compatible node in device tree. The avmdev_name is derived from the child
- * node names. The netdev and wanport properties are used to set the netdev_name
- * and wanport fields respectively.
+ * node names. The netdev property is used to set the netdev_name.
+ * wanport is a boolean property to set wanport variable.
+ * Put "plcport" property below compatible to trigger installation of plc
+ * reset handlers.
  * On success, caller is responsible for freeing the pointer returned in @map.
  *
  * Example node (taken from dakota Fritz_Box_HW227-0.dts):
@@ -571,23 +575,19 @@ static void setup_device_mapping(struct map_avmport_netdev map[], size_t size)
  *
  *			lan1 {
  *				netdev = "eth0";
- *				wanport = <0>;
  *			};
  *			lan2 {
  *				netdev = "eth1";
- *				wanport = <0>;
  *			};
  *			lan3 {
  *				netdev = "eth2";
- *				wanport = <0>;
  *			};
  *			lan4 {
  *				netdev = "eth3";
- *				wanport = <0>;
  *			};
  *			wan {
  *				netdev = "wan";
- *				wanport = <1>;
+ *				wanport;
  *			};
  *		};
  *
@@ -602,7 +602,7 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 {
 #if defined(CONFIG_OF)
 	struct device_node *node = NULL, *child;
-	int result, i;
+	int result = 0, i;
 	const char *of_compatible = "avm,port_netdev";
 
 	*map = NULL;
@@ -614,7 +614,9 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	node = of_find_compatible_node(node, NULL, of_compatible);
-	result = of_get_child_count(node);
+	if(node) {
+		result = of_get_child_count(node);
+	}
 	if (result == 0) {
 		pr_debug("[%s] Compatible node %s not found.\n", __func__,
 				of_compatible);
@@ -631,10 +633,8 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	i = 0;
 	for_each_child_of_node(node, child) {
 		const char *tmpstr;
-		int v;
 
 		result = of_property_read_string(child, "netdev", &tmpstr);
-		result |= of_property_read_u32(child, "wanport", &v);
 		if (child->name == NULL || result != 0) {
 			pr_warn("[%s] Error %d reading name or netdev property for child %d. Skip.\n",
 					__func__, result, i);
@@ -642,7 +642,8 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 		}
 		strncpy((*map)[i].netdev_name, tmpstr, IFNAMSIZ - 1);
 		strncpy((*map)[i].avmdev_name, child->name, IFNAMSIZ - 1);
-		(*map)[i].wanport = v;
+		(*map)[i].wanport = of_property_read_bool(child, "wanport");
+
 		pr_debug("[%s] DT entry %d: netdev: %s; avmdev: %s; wanport: %d\n",
 				__func__, i, (*map)[i].netdev_name,
 				(*map)[i].avmdev_name, (*map)[i].wanport
@@ -654,6 +655,29 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 		result = -ENOENT;
 	else
 		result = i;
+
+	if (result > 0 && of_property_read_bool(node, "plcport")) {
+		int ret;
+
+		pr_debug("[%s] Got plcport property.\n", __func__);
+		ret = register_netdevice_notifier(
+				&avmnet_plc_event_notifier);
+		if (ret < 0) {
+			pr_warn("[%s] Failed to register plc netdevice notifier\n",
+					__func__);
+			result = -EAGAIN;
+			goto err_out;
+		}
+		ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
+				"gpio_avm_reset_plc", &plc_reset_gpio,
+				NULL);
+		if (ret < 0) {
+			pr_warn("[%s] Problem getting gpio_avm_reset_plc pin.",
+					__func__);
+			result = ret;
+			goto err_out;
+		}
+	}
 
 err_out:
 	of_node_put(node);

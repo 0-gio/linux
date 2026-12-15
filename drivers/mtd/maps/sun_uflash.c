@@ -101,14 +101,14 @@ int uflash_devinit(struct platform_device *op, struct device_node *dp)
 
 	up->mtd->owner = THIS_MODULE;
 
-	mtd_device_register(up->mtd, NULL, 0);
+	add_mtd_device(up->mtd);
 
 	dev_set_drvdata(&op->dev, up);
 
 	return 0;
 }
 
-static int uflash_probe(struct platform_device *op)
+static int __devinit uflash_probe(struct platform_device *op)
 {
 	struct device_node *dp = op->dev.of_node;
 
@@ -121,12 +121,12 @@ static int uflash_probe(struct platform_device *op)
 	return uflash_devinit(op, dp);
 }
 
-static int uflash_remove(struct platform_device *op)
+static int __devexit uflash_remove(struct platform_device *op)
 {
 	struct uflash_dev *up = dev_get_drvdata(&op->dev);
 
 	if (up->mtd) {
-		mtd_device_unregister(up->mtd);
+		del_mtd_device(up->mtd);
 		map_destroy(up->mtd);
 	}
 	if (up->map.virt) {
@@ -155,7 +155,18 @@ static struct platform_driver uflash_driver = {
 		.of_match_table = uflash_match,
 	},
 	.probe		= uflash_probe,
-	.remove		= uflash_remove,
+	.remove		= __devexit_p(uflash_remove),
 };
 
-module_platform_driver(uflash_driver);
+static int __init uflash_init(void)
+{
+	return platform_driver_register(&uflash_driver);
+}
+
+static void __exit uflash_exit(void)
+{
+	platform_driver_unregister(&uflash_driver);
+}
+
+module_init(uflash_init);
+module_exit(uflash_exit);

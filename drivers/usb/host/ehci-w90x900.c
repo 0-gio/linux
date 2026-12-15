@@ -13,12 +13,12 @@
 
 #include <linux/platform_device.h>
 
-/* enable phy0 and phy1 for w90p910 */
+/*ebable phy0 and phy1 for w90p910*/
 #define	ENPHY		(0x01<<8)
 #define PHY0_CTR	(0xA4)
 #define PHY1_CTR	(0xA8)
 
-static int usb_w90x900_probe(const struct hc_driver *driver,
+static int __devinit usb_w90x900_probe(const struct hc_driver *driver,
 		      struct platform_device *pdev)
 {
 	struct usb_hcd *hcd;
@@ -41,7 +41,7 @@ static int usb_w90x900_probe(const struct hc_driver *driver,
 	}
 
 	hcd->rsrc_start = res->start;
-	hcd->rsrc_len = resource_size(res);
+	hcd->rsrc_len = res->end - res->start + 1;
 
 	if (!request_mem_region(hcd->rsrc_start, hcd->rsrc_len, hcd_name)) {
 		retval = -EBUSY;
@@ -57,7 +57,7 @@ static int usb_w90x900_probe(const struct hc_driver *driver,
 	ehci = hcd_to_ehci(hcd);
 	ehci->caps = hcd->regs;
 	ehci->regs = hcd->regs +
-		HC_LENGTH(ehci, ehci_readl(ehci, &ehci->caps->hc_capbase));
+		 HC_LENGTH(ehci_readl(ehci, &ehci->caps->hc_capbase));
 
 	/* enable PHY 0,1,the regs only apply to w90p910
 	*  0xA4,0xA8 were offsets of PHY0 and PHY1 controller of
@@ -71,6 +71,9 @@ static int usb_w90x900_probe(const struct hc_driver *driver,
 	val |= ENPHY;
 	__raw_writel(val, ehci->regs+PHY1_CTR);
 
+	ehci->hcs_params = ehci_readl(ehci, &ehci->caps->hcs_params);
+	ehci->sbrn = 0x20;
+
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		goto err4;
@@ -78,6 +81,8 @@ static int usb_w90x900_probe(const struct hc_driver *driver,
 	retval = usb_add_hcd(hcd, irq, IRQF_SHARED);
 	if (retval != 0)
 		goto err4;
+
+	ehci_writel(ehci, 1, &ehci->regs->configured_flag);
 
 	return retval;
 err4:
@@ -113,7 +118,7 @@ static const struct hc_driver ehci_w90x900_hc_driver = {
 	/*
 	 * basic lifecycle operations
 	 */
-	.reset = ehci_setup,
+	.reset = ehci_init,
 	.start = ehci_run,
 
 	.stop = ehci_stop,
@@ -147,7 +152,7 @@ static const struct hc_driver ehci_w90x900_hc_driver = {
 	.clear_tt_buffer_complete = ehci_clear_tt_buffer_complete,
 };
 
-static int ehci_w90x900_probe(struct platform_device *pdev)
+static int __devinit ehci_w90x900_probe(struct platform_device *pdev)
 {
 	if (usb_disabled())
 		return -ENODEV;
@@ -155,7 +160,7 @@ static int ehci_w90x900_probe(struct platform_device *pdev)
 	return usb_w90x900_probe(&ehci_w90x900_hc_driver, pdev);
 }
 
-static int ehci_w90x900_remove(struct platform_device *pdev)
+static int __devexit ehci_w90x900_remove(struct platform_device *pdev)
 {
 	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
@@ -166,7 +171,7 @@ static int ehci_w90x900_remove(struct platform_device *pdev)
 
 static struct platform_driver ehci_hcd_w90x900_driver = {
 	.probe  = ehci_w90x900_probe,
-	.remove = ehci_w90x900_remove,
+	.remove = __devexit_p(ehci_w90x900_remove),
 	.driver = {
 		.name = "w90x900-ehci",
 		.owner = THIS_MODULE,

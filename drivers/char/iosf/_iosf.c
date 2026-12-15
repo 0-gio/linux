@@ -26,7 +26,7 @@
  */
 
 /*------------------------------------------------------------------------------
- * File Name:_iosf.c
+ * File Name:_iosf.c 
  * Driver for  IOSF(Intel On chip System Fabric)
  *------------------------------------------------------------------------------
  */
@@ -51,7 +51,7 @@ void iosf_core_exit(void);
 
 
 /* vendor, device, subvendor, subdevice, class, class_mask, driver_data */
-static DEFINE_PCI_DEVICE_TABLE(iosf_id_tables) = {
+static const struct pci_device_id iosf_id_tables[] __devinitdata = {
 	{ PCI_DEVICE( PCI_VENDOR_ID_INTEL, 0x0C40), .driver_data = 0},
 	{ PCI_DEVICE( PCI_VENDOR_ID_INTEL, 0x0931), .driver_data = 0},
 	{0 },
@@ -60,9 +60,9 @@ MODULE_DEVICE_TABLE(pci, iosf_id_tables);
 
 /* atom only reboot indicator
  * return 1 if it is atom only reboot
- * other: 0
- * */
-int intelce_boot_mode = 0;
+ * other: 0 
+ * */ 
+int intelce_boot_mode = 0; 
 
 struct iosf {
 	struct iosf_host	host;
@@ -74,7 +74,7 @@ static inline void iosf_config_write32(struct pci_dev *dev,unsigned offset, u32 
 {
  // 		iosf_dbg("iosf pci config write offset 0x%x, value:%x\n",offset, value);
 		pci_write_config_dword(dev, offset, value);
-}
+} 
 
 static inline u32 iosf_config_read32(struct pci_dev *dev, unsigned offset)
 {
@@ -82,7 +82,7 @@ static inline u32 iosf_config_read32(struct pci_dev *dev, unsigned offset)
  // 		iosf_dbg("iosf pci config read offset 0x%x\n",offset);
 		pci_read_config_dword(dev, offset,&value);
 		return value;
-}
+} 
 
 static inline struct iosf *to_iosf(const struct iosf_host *p)
 {
@@ -95,20 +95,20 @@ int  _common_iosf_reg_read32(struct iosf_host * host, uint8_t dest_port, uint8_t
 	struct pci_dev *dev;
 	u32 tmp;
 	unsigned long flags;
-
+	
 	iosf = to_iosf(host);
 	dev = iosf->dev;
 	spin_lock_irqsave(&iosf->lock, flags);
-
+	
 	tmp = (offset & (~0xFF));
 	iosf_config_write32(dev, CUNIT_SPRX, tmp);/* write offset[31:9] into CUNIT_SPRX[31:8] */
 	smp_mb();
-
+	
 	tmp = ((opcode << 24)|(dest_port << 16)|((offset & 0xFF) << 8)|(0xF << 4));
 	iosf_config_write32(dev, CUNIT_SPR, tmp);/* write dest_port into CUNIT_SPR[31:24] opcode into CUNIT_SPR[23:16] */
 	smp_mb();/* offset[7:0] into CUNIT_SPR[15:8], byte_enable[3:0] into CUNIT_SPR[7:4] */
 	*value = iosf_config_read32(dev,CUNIT_SDR); /*read data out of CUNIT_SDR */
-
+	
 	spin_unlock_irqrestore(&iosf->lock, flags);
 	return 0;
 }
@@ -129,11 +129,11 @@ int  _common_iosf_reg_write32(struct iosf_host * host, uint8_t dest_port, uint8_
 
 	iosf_config_write32(dev, CUNIT_SDR, value); /* write the data into CUNIT_SDR register */
 	smp_wmb();
-
+	
 	tmp = (offset & (~0xFF));
 	iosf_config_write32(dev, CUNIT_SPRX, tmp); /* write offset[31:9] into CUNIT_SPRX[31:8] */
 	smp_wmb();
-
+	
 	tmp = ((opcode << 24)|(dest_port << 16)|((offset & 0xFF) << 8)|(0xF << 4));
 	iosf_config_write32(dev, CUNIT_SPR, tmp); /* write dest_port into CUNIT_SPR[31:24] opcode into CUNIT_SPR[23:16] */
 	smp_wmb();							/* offset[7:0] into CUNIT_SPR[15:8], byte_enable[3:0] into CUNIT_SPR[7:4] */
@@ -149,7 +149,7 @@ int  _common_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint8_t
 	struct pci_dev *dev;
 	u32 tmp;
 	unsigned long flags;
-
+	
 	iosf = to_iosf(host);
 	dev = iosf->dev;
 	spin_lock_irqsave(&iosf->lock, flags);
@@ -158,11 +158,11 @@ int  _common_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint8_t
 	tmp = (offset & (~0xFF));
 	iosf_config_write32(dev, CUNIT_SPRX, tmp);/* write offset[31:9] into CUNIT_SPRX[31:8] */
 	smp_mb();
-
+	
 	tmp = ((rd_opcode << 24)|(dest_port << 16)|((offset & 0xFF) << 8)|(0xF << 4));
 	iosf_config_write32(dev, CUNIT_SPR, tmp);/* write dest_port into CUNIT_SPR[31:24] opcode into CUNIT_SPR[23:16] */
 	smp_mb();/* offset[7:0] into CUNIT_SPR[15:8], byte_enable[3:0] into CUNIT_SPR[7:4] */
-
+	
 	tmp = iosf_config_read32(dev,CUNIT_SDR); /*read data out of CUNIT_SDR */
 
 	/* mask operation */
@@ -171,11 +171,11 @@ int  _common_iosf_reg_modify(struct iosf_host * host, uint8_t dest_port, uint8_t
 	/*write operation */
 	iosf_config_write32(dev, CUNIT_SDR, value); /* write the data into CUNIT_SDR register */
 	smp_wmb();
-
+	
 	tmp = (offset & (~0xFF));
 	iosf_config_write32(dev, CUNIT_SPRX, tmp); /* write offset[31:9] into CUNIT_SPRX[31:8] */
 	smp_wmb();
-
+	
 	tmp = ((wr_opcode << 24)|(dest_port << 16)|((offset & 0xFF) << 8)|(0xF << 4));
 	iosf_config_write32(dev, CUNIT_SPR, tmp); /* write dest_port into CUNIT_SPR[31:24] opcode into CUNIT_SPR[23:16] */
 	smp_wmb();							/* offset[7:0] into CUNIT_SPR[15:8], byte_enable[3:0] into CUNIT_SPR[7:4] */
@@ -218,7 +218,7 @@ int  _common_iosf_msg_data(struct iosf_host * host, uint8_t dest_port, uint8_t o
 
 	iosf_config_write32(dev, CUNIT_SDR, data); /* write the data into CUNIT_SDR register */
 	smp_wmb();
-
+	
 	tmp = ((opcode << 24)|(dest_port << 16));
 	iosf_config_write32(dev, CUNIT_SPR, tmp); /* write dest_port into CUNIT_SPR[31:24] opcode into CUNIT_SPR[23:16] */
 	smp_wmb();							/* offset[7:0] into CUNIT_SPR[15:8], byte_enable[3:0] into CUNIT_SPR[7:4] */
@@ -246,10 +246,10 @@ static int intelce_get_boot_mode(void)
 	}
 	mode = (last_reset_event >> 16) & 0xFF;
 	if (mode == 4) {
-		intelce_boot_mode = 1;
+		intelce_boot_mode = 1;		    
         printk("This is atom only reboot\n");
     }
-
+	
 error_iosf_read:
 	iosf_release(host);
 	return ret;
@@ -271,21 +271,21 @@ static int iosf_device_resume(struct device *dev)
 
 	return ret;
 }
-static const struct dev_pm_ops iosf_pm_ops = {
+static const struct dev_pm_ops iosf_pm_ops = { 
 	.suspend    = iosf_device_suspend,
 	.resume     = iosf_device_resume,
 };
 #endif
 
 
-static int iosf_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+static int __devinit iosf_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 
 	struct iosf *iosf;
 	int ret = 0;
 
 	pci_request_regions(pdev, "iosf");
-
+	
 	iosf = kzalloc(sizeof *iosf, GFP_KERNEL);
 	if (IS_ERR(iosf)) {
 		dev_err(&pdev->dev, "failed to allocate memory\n");
@@ -310,7 +310,7 @@ static int iosf_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			iosf->host.msg= _common_iosf_msg;
 			iosf->host.msg_data= _common_iosf_msg_data;
 			break;
-
+		
 		case CE2600_SOC_DEVICE_ID:
 			iosf->host.port_is_valid = _ce2600_iosf_port_is_valid;
 			iosf->host.msg_opcode_is_valid = _ce2600_iosf_msg_opcode_is_valid;
@@ -321,10 +321,10 @@ static int iosf_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			iosf->host.msg= _common_iosf_msg;
 			iosf->host.msg_data= _common_iosf_msg_data;
 			break;
-
+		
 		default:
 			ret = -ENODEV;
-	}
+	}	
 
 	if (ret)
 		goto free_mem;
@@ -352,7 +352,7 @@ free_mem_region:
 	return ret;
 }
 
-static void iosf_remove(struct pci_dev *pdev)
+static void __devexit iosf_remove(struct pci_dev *pdev)
 {
 	struct iosf *iosf = pci_get_drvdata(pdev);
 
@@ -366,7 +366,7 @@ static void iosf_remove(struct pci_dev *pdev)
 static struct pci_driver iosf_driver = {
 	.name	= "iosf-sb",
 	.probe		= iosf_probe,
-	.remove		= iosf_remove,
+	.remove		= __devexit_p(iosf_remove),
 	.id_table	= iosf_id_tables,
 #ifdef CONFIG_PM
 	.driver.pm		= &iosf_pm_ops,

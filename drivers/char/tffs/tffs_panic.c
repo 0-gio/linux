@@ -53,10 +53,6 @@
 #endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 #include <asm/mach_avm.h>
 
-#ifdef TFFS_ARM_PUMA7
-#  define CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE
-#endif
-
 #if defined(CONFIG_MACH_AR934x)
 extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
 extern void ath_inval_log_from_ram(void);
@@ -315,7 +311,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
         return 0;
     }
     memset(saved_checksum, 0, sizeof(saved_checksum));
-    buf = kmalloc(len, GFP_KERNEL);
+    buf = vmalloc(len);
     if(buf == NULL) {
         result = -ENOMEM;
         goto err_out;
@@ -336,7 +332,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     TFFS3_Close(handle);
     if(result == 0){
         parse_crash_env(crashenv, &saved_checksum[0]);
-        snprintf_add(plog, log_len, "crashreport: readed crash-variable '%s' \n", crashenv);
+        /*--- snprintf_add(plog, log_len, "crashreport: read crash-variable '%s' \n", crashenv); ---*/
     } else {
         snprintf_add(plog, log_len, "crashreport: FLASH_FS_CRASH: TFFS3_Read() -> result=%d \n", result);
     }
@@ -347,8 +343,10 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     if((len = tffs_panic_log_read(buf, buf_len, id)) > 0) {
         unsigned int new_sum = calc_sum_and_correct(buf, len, 1);
         /*--- printk(KERN_INFO"%s: sum=%x len=%d\n", __func__, new_sum, len); ---*/
+#if 0
         snprintf_add(plog, log_len, "crashreport: old parsed checksum[%u].cs = %08x new_sum=%08x (new_len=%u)\n", 
                                      map_idx, saved_checksum[map_idx].cs, new_sum, len); 
+#endif
         if(new_sum != saved_checksum[map_idx].cs) {
             /*--- new panic-log: set struct ---*/
             new_read_mask                    = crashreport ? READ_BY_CR : (READ_BY_SD | FIRST_READ_BY_SD);
@@ -412,7 +410,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     if(result < 0) {
         snprintf_add(plog, log_len, "crashreport: FLASH_FS_CRASH: TFFS3_Write() -> result=%d \n", result);
     } else {
-        snprintf_add(plog, log_len, "crashreport: crash-variable set to '%s' \n", crashenv);
+        /*--- snprintf_add(plog, log_len, "crashreport: crash-variable set to '%s' \n", crashenv); ---*/
     }
     sprintf(&buf[len], "-----\n%s(first) sent on: %s\n", log, timestart);
     result = single_open(file, paniclog_show, buf);
@@ -420,7 +418,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     return result;
 err_out:
     if(buf != NULL){
-       kfree(buf);
+       vfree(buf);
     }
     up(&log_sema);
     return result;
@@ -489,7 +487,7 @@ static int log_proc_release(struct inode *inode, struct file *file) {
 
     if(!(file->f_flags & O_WRONLY)) {
         struct seq_file *seq = file->private_data;
-	    kfree(seq->private);
+	    vfree(seq->private);
 	    seq->private = NULL;
 		/*--- printk(KERN_INFO"%s: free after read\n", __func__); ---*/
 		return single_release(inode, file); /*---  gibt txtbuf frei ----*/
@@ -499,12 +497,12 @@ static int log_proc_release(struct inode *inode, struct file *file) {
 }
 
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
-#  define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH2_LOG
-#else
-#  define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG
-#endif
+#define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG2
+#else/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
+#define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG
+#endif/*--- #else ---*//*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 
-#define CRASHLOG_BUFSIZE        (1 << 15)
+#define CRASHLOG_BUFSIZE        (1 << CONFIG_LOG_BUF_SHIFT)
 struct _crashlog_write_priv {
     unsigned int id;
     unsigned int buf_size;
@@ -528,7 +526,7 @@ static int crashlog_open_write(struct inode *inode __attribute__((unused)), stru
         /* exit bei signal */
         return 0;
     }
-    pclog_w = kmalloc(sizeof(struct _crashlog_write_priv) + CRASHLOG_BUFSIZE, GFP_KERNEL);
+    pclog_w = vmalloc(sizeof(struct _crashlog_write_priv) + CRASHLOG_BUFSIZE);
     if(pclog_w == NULL) {
         result = -ENOMEM;
         goto err_out;
@@ -585,7 +583,7 @@ static int crashlog_open_write(struct inode *inode __attribute__((unused)), stru
     return 0;
 err_out:
     if(pclog_w) {
-        kfree(pclog_w);
+        vfree(pclog_w);
     }
     up(&log_sema);
     return result;
@@ -641,7 +639,7 @@ static int crashlog_close_write(struct inode *inode, struct file *file) {
     handle = tffs_open_kern(pclog_w->id, 1);
     if(IS_ERR_OR_NULL(handle)){
         /*--- printk(KERN_ERR"[%s] tffs_open_kern() failed\n", __func__); ---*/
-        kfree(pclog_w);
+        vfree(pclog_w);
         return (handle == NULL) ? -ENOMEM : PTR_ERR(handle);
     }
     written = tffs_write_kern(handle, pclog_w->buf, pclog_w->index, &off);
@@ -649,7 +647,7 @@ static int crashlog_close_write(struct inode *inode, struct file *file) {
         /*--- printk(KERN_ERR"[%s] tffs_release_kern() failed %d\n", __func__, written); ---*/
     }
     tffs_release_kern(handle);
-    kfree(pclog_w);
+    vfree(pclog_w);
 	return 0;
 }
 /*--------------------------------------------------------------------------------*\
@@ -684,6 +682,7 @@ static int __init prepare_log_proc(void) {
             dir_entry = proc_mkdir(logproc[i].dir, NULL);
             lastdir   = logproc[i].dir;
         }
+#if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
         if(logproc[i].dir == NULL) {
             if(!proc_create(logproc[i].name, logproc[i].mode, NULL, &logproc[i].fops)) {
                 printk(KERN_ERR"%s can't proc_create(%s)\n", __func__, logproc[i].name);
@@ -694,6 +693,7 @@ static int __init prepare_log_proc(void) {
                 printk(KERN_ERR"%s can't proc_create(%s)\n", __func__, logproc[i].name);
             }
         }
+#endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     }
     return 0;
 }

@@ -101,7 +101,9 @@ void ar7wdt_hw_init(void) {
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 	{
 	ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
-#if defined(CONFIG_MACH_AR724x) || defined(CONFIG_ATH79_MACH_AVM_HW238)
+/*--- #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_ATH79_MACH_AVM_HW238) ---*/
+#if 1
+	/*--- kein NMI sondern Reboot ---*/
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); 
 #else
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NMI);

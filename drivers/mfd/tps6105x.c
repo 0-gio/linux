@@ -86,7 +86,7 @@ fail:
 }
 EXPORT_SYMBOL(tps6105x_mask_and_set);
 
-static int tps6105x_startup(struct tps6105x *tps6105x)
+static int __devinit tps6105x_startup(struct tps6105x *tps6105x)
 {
 	int ret;
 	u8 regval;
@@ -133,7 +133,7 @@ static struct mfd_cell tps6105x_cells[] = {
 	},
 };
 
-static int tps6105x_probe(struct i2c_client *client,
+static int __devinit tps6105x_probe(struct i2c_client *client,
 			const struct i2c_device_id *id)
 {
 	struct tps6105x			*tps6105x;
@@ -147,7 +147,7 @@ static int tps6105x_probe(struct i2c_client *client,
 
 	i2c_set_clientdata(client, tps6105x);
 	tps6105x->client = client;
-	pdata = dev_get_platdata(&client->dev);
+	pdata = client->dev.platform_data;
 	tps6105x->pdata = pdata;
 	mutex_init(&tps6105x->lock);
 
@@ -183,12 +183,11 @@ static int tps6105x_probe(struct i2c_client *client,
 	/* Set up and register the platform devices. */
 	for (i = 0; i < ARRAY_SIZE(tps6105x_cells); i++) {
 		/* One state holder for all drivers, this is simple */
-		tps6105x_cells[i].platform_data = tps6105x;
-		tps6105x_cells[i].pdata_size = sizeof(*tps6105x);
+		tps6105x_cells[i].mfd_data = tps6105x;
 	}
 
 	ret = mfd_add_devices(&client->dev, 0, tps6105x_cells,
-			      ARRAY_SIZE(tps6105x_cells), NULL, 0, NULL);
+		ARRAY_SIZE(tps6105x_cells), NULL, 0);
 	if (ret)
 		goto fail;
 
@@ -199,7 +198,7 @@ fail:
 	return ret;
 }
 
-static int tps6105x_remove(struct i2c_client *client)
+static int __devexit tps6105x_remove(struct i2c_client *client)
 {
 	struct tps6105x *tps6105x = i2c_get_clientdata(client);
 
@@ -226,7 +225,7 @@ static struct i2c_driver tps6105x_driver = {
 		.name	= "tps6105x",
 	},
 	.probe		= tps6105x_probe,
-	.remove		= tps6105x_remove,
+	.remove		= __devexit_p(tps6105x_remove),
 	.id_table	= tps6105x_id,
 };
 

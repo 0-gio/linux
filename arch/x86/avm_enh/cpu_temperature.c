@@ -3,7 +3,7 @@
 #include <linux/avm_power.h>
 #include <linux/avm_helpers.h>
 
-#define TEMPERATURE_DEVICE_NAME "/sys/devices/platform/coretemp.0/temp2_input"
+#define TEMPERATURE_DEVICE_NAME "/sys/devices/platform/coretemp.0/temp1_input"
 #define TEMPERATURE_SENSOR_INDEX 0u
 
 static int cpu_temperature_callback(__maybe_unused void *handle,

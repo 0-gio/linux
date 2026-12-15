@@ -31,7 +31,7 @@ static struct ecc_settings **ecc_stngs;
  *
  *FIXME: Produce a better mapping/linearisation.
  */
-static const struct scrubrate {
+struct scrubrate {
        u32 scrubval;           /* bit pattern for scrub rate */
        u32 bandwidth;          /* bandwidth consumed (bytes/sec) */
 } scrubrates[] = {
@@ -60,8 +60,8 @@ static const struct scrubrate {
 	{ 0x00, 0UL},        /* scrubbing off */
 };
 
-int __amd64_read_pci_cfg_dword(struct pci_dev *pdev, int offset,
-			       u32 *val, const char *func)
+static int __amd64_read_pci_cfg_dword(struct pci_dev *pdev, int offset,
+				      u32 *val, const char *func)
 {
 	int err = 0;
 
@@ -98,7 +98,6 @@ int __amd64_write_pci_cfg_dword(struct pci_dev *pdev, int offset,
  *
  * F15h: we select which DCT we access using F1x10C[DctCfgSel]
  *
- * F16h: has only 1 DCT
  */
 static int k8_read_dct_pci_cfg(struct amd64_pvt *pvt, int addr, u32 *val,
 			       const char *func)
@@ -115,31 +114,21 @@ static int f10_read_dct_pci_cfg(struct amd64_pvt *pvt, int addr, u32 *val,
 	return __amd64_read_pci_cfg_dword(pvt->F2, addr, val, func);
 }
 
-/*
- * Select DCT to which PCI cfg accesses are routed
- */
-static void f15h_select_dct(struct amd64_pvt *pvt, u8 dct)
-{
-	u32 reg = 0;
-
-	amd64_read_pci_cfg(pvt->F1, DCT_CFG_SEL, &reg);
-	reg &= (pvt->model >= 0x30) ? ~3 : ~1;
-	reg |= dct;
-	amd64_write_pci_cfg(pvt->F1, DCT_CFG_SEL, reg);
-}
-
 static int f15_read_dct_pci_cfg(struct amd64_pvt *pvt, int addr, u32 *val,
 				 const char *func)
 {
+	u32 reg = 0;
 	u8 dct  = 0;
 
-	/* For F15 M30h, the second dct is DCT 3, refer to BKDG Section 2.10 */
 	if (addr >= 0x140 && addr <= 0x1a0) {
-		dct   = (pvt->model >= 0x30) ? 3 : 1;
+		dct   = 1;
 		addr -= 0x100;
 	}
 
-	f15h_select_dct(pvt, dct);
+	amd64_read_pci_cfg(pvt->F1, DCT_CFG_SEL, &reg);
+	reg &= 0xfffffffe;
+	reg |= dct;
+	amd64_write_pci_cfg(pvt->F1, DCT_CFG_SEL, reg);
 
 	return __amd64_read_pci_cfg_dword(pvt->F2, addr, val, func);
 }
@@ -172,11 +161,8 @@ static int __amd64_set_scrub_rate(struct pci_dev *ctl, u32 new_bw, u32 min_rate)
 	 * memory controller and apply to register. Search for the first
 	 * bandwidth entry that is greater or equal than the setting requested
 	 * and program that. If at last entry, turn off DRAM scrubbing.
-	 *
-	 * If no suitable bandwidth is found, turn off DRAM scrubbing entirely
-	 * by falling back to the last element in scrubrates[].
 	 */
-	for (i = 0; i < ARRAY_SIZE(scrubrates) - 1; i++) {
+	for (i = 0; i < ARRAY_SIZE(scrubrates); i++) {
 		/*
 		 * skip scrub rates which aren't recommended
 		 * (see F10 BKDG, F3x58)
@@ -186,6 +172,12 @@ static int __amd64_set_scrub_rate(struct pci_dev *ctl, u32 new_bw, u32 min_rate)
 
 		if (scrubrates[i].bandwidth <= new_bw)
 			break;
+
+		/*
+		 * if no suitable bandwidth found, turn off DRAM scrubbing
+		 * entirely by falling back to the last element in the
+		 * scrubrates array.
+		 */
 	}
 
 	scrubval = scrubrates[i].scrubval;
@@ -203,12 +195,8 @@ static int amd64_set_scrub_rate(struct mem_ctl_info *mci, u32 bw)
 	struct amd64_pvt *pvt = mci->pvt_info;
 	u32 min_scrubrate = 0x5;
 
-	if (pvt->fam == 0xf)
+	if (boot_cpu_data.x86 == 0xf)
 		min_scrubrate = 0x0;
-
-	/* Erratum #505 */
-	if (pvt->fam == 0x15 && pvt->model < 0x10)
-		f15h_select_dct(pvt, 0);
 
 	return __amd64_set_scrub_rate(pvt->F3, bw, min_scrubrate);
 }
@@ -218,10 +206,6 @@ static int amd64_get_scrub_rate(struct mem_ctl_info *mci)
 	struct amd64_pvt *pvt = mci->pvt_info;
 	u32 scrubval = 0;
 	int i, retval = -EINVAL;
-
-	/* Erratum #505 */
-	if (pvt->fam == 0x15 && pvt->model < 0x10)
-		f15h_select_dct(pvt, 0);
 
 	amd64_read_pci_cfg(pvt->F3, SCRCTRL, &scrubval);
 
@@ -241,7 +225,7 @@ static int amd64_get_scrub_rate(struct mem_ctl_info *mci)
  * DRAM base/limit associated with node_id
  */
 static bool amd64_base_limit_match(struct amd64_pvt *pvt, u64 sys_addr,
-				   u8 nid)
+				   unsigned nid)
 {
 	u64 addr;
 
@@ -267,7 +251,7 @@ static struct mem_ctl_info *find_mc_by_sys_addr(struct mem_ctl_info *mci,
 						u64 sys_addr)
 {
 	struct amd64_pvt *pvt;
-	u8 node_id;
+	unsigned node_id;
 	u32 intlv_en, bits;
 
 	/*
@@ -320,8 +304,8 @@ found:
 	return edac_mc_find((int)node_id);
 
 err_no_match:
-	edac_dbg(2, "sys_addr 0x%lx doesn't match any node\n",
-		 (unsigned long)sys_addr);
+	debugf2("sys_addr 0x%lx doesn't match any node\n",
+		(unsigned long)sys_addr);
 
 	return NULL;
 }
@@ -336,40 +320,18 @@ static void get_cs_base_and_mask(struct amd64_pvt *pvt, int csrow, u8 dct,
 	u64 csbase, csmask, base_bits, mask_bits;
 	u8 addr_shift;
 
-	if (pvt->fam == 0xf && pvt->ext_model < K8_REV_F) {
+	if (boot_cpu_data.x86 == 0xf && pvt->ext_model < K8_REV_F) {
 		csbase		= pvt->csels[dct].csbases[csrow];
 		csmask		= pvt->csels[dct].csmasks[csrow];
 		base_bits	= GENMASK(21, 31) | GENMASK(9, 15);
 		mask_bits	= GENMASK(21, 29) | GENMASK(9, 15);
 		addr_shift	= 4;
-
-	/*
-	 * F16h and F15h, models 30h and later need two addr_shift values:
-	 * 8 for high and 6 for low (cf. F16h BKDG).
-	 */
-	} else if (pvt->fam == 0x16 ||
-		  (pvt->fam == 0x15 && pvt->model >= 0x30)) {
-		csbase          = pvt->csels[dct].csbases[csrow];
-		csmask          = pvt->csels[dct].csmasks[csrow >> 1];
-
-		*base  = (csbase & GENMASK(5,  15)) << 6;
-		*base |= (csbase & GENMASK(19, 30)) << 8;
-
-		*mask = ~0ULL;
-		/* poke holes for the csmask */
-		*mask &= ~((GENMASK(5, 15)  << 6) |
-			   (GENMASK(19, 30) << 8));
-
-		*mask |= (csmask & GENMASK(5, 15))  << 6;
-		*mask |= (csmask & GENMASK(19, 30)) << 8;
-
-		return;
 	} else {
 		csbase		= pvt->csels[dct].csbases[csrow];
 		csmask		= pvt->csels[dct].csmasks[csrow >> 1];
 		addr_shift	= 8;
 
-		if (pvt->fam == 0x15)
+		if (boot_cpu_data.x86 == 0x15)
 			base_bits = mask_bits = GENMASK(19,30) | GENMASK(5,13);
 		else
 			base_bits = mask_bits = GENMASK(19,28) | GENMASK(5,13);
@@ -414,15 +376,15 @@ static int input_addr_to_csrow(struct mem_ctl_info *mci, u64 input_addr)
 		mask = ~mask;
 
 		if ((input_addr & mask) == (base & mask)) {
-			edac_dbg(2, "InputAddr 0x%lx matches csrow %d (node %d)\n",
-				 (unsigned long)input_addr, csrow,
-				 pvt->mc_node_id);
+			debugf2("InputAddr 0x%lx matches csrow %d (node %d)\n",
+				(unsigned long)input_addr, csrow,
+				pvt->mc_node_id);
 
 			return csrow;
 		}
 	}
-	edac_dbg(2, "no matching csrow for InputAddr 0x%lx (MC node %d)\n",
-		 (unsigned long)input_addr, pvt->mc_node_id);
+	debugf2("no matching csrow for InputAddr 0x%lx (MC node %d)\n",
+		(unsigned long)input_addr, pvt->mc_node_id);
 
 	return -1;
 }
@@ -447,23 +409,24 @@ int amd64_get_dram_hole_info(struct mem_ctl_info *mci, u64 *hole_base,
 			     u64 *hole_offset, u64 *hole_size)
 {
 	struct amd64_pvt *pvt = mci->pvt_info;
+	u64 base;
 
 	/* only revE and later have the DRAM Hole Address Register */
-	if (pvt->fam == 0xf && pvt->ext_model < K8_REV_E) {
-		edac_dbg(1, "  revision %d for node %d does not support DHAR\n",
-			 pvt->ext_model, pvt->mc_node_id);
+	if (boot_cpu_data.x86 == 0xf && pvt->ext_model < K8_REV_E) {
+		debugf1("  revision %d for node %d does not support DHAR\n",
+			pvt->ext_model, pvt->mc_node_id);
 		return 1;
 	}
 
 	/* valid for Fam10h and above */
-	if (pvt->fam >= 0x10 && !dhar_mem_hoist_valid(pvt)) {
-		edac_dbg(1, "  Dram Memory Hoisting is DISABLED on this system\n");
+	if (boot_cpu_data.x86 >= 0x10 && !dhar_mem_hoist_valid(pvt)) {
+		debugf1("  Dram Memory Hoisting is DISABLED on this system\n");
 		return 1;
 	}
 
 	if (!dhar_valid(pvt)) {
-		edac_dbg(1, "  Dram Memory Hoisting is DISABLED on this node %d\n",
-			 pvt->mc_node_id);
+		debugf1("  Dram Memory Hoisting is DISABLED on this node %d\n",
+			pvt->mc_node_id);
 		return 1;
 	}
 
@@ -485,15 +448,19 @@ int amd64_get_dram_hole_info(struct mem_ctl_info *mci, u64 *hole_base,
 	 * addresses in the hole so that they start at 0x100000000.
 	 */
 
-	*hole_base = dhar_base(pvt);
-	*hole_size = (1ULL << 32) - *hole_base;
+	base = dhar_base(pvt);
 
-	*hole_offset = (pvt->fam > 0xf) ? f10_dhar_offset(pvt)
-					: k8_dhar_offset(pvt);
+	*hole_base = base;
+	*hole_size = (0x1ull << 32) - base;
 
-	edac_dbg(1, "  DHAR info for node %d base 0x%lx offset 0x%lx size 0x%lx\n",
-		 pvt->mc_node_id, (unsigned long)*hole_base,
-		 (unsigned long)*hole_offset, (unsigned long)*hole_size);
+	if (boot_cpu_data.x86 > 0xf)
+		*hole_offset = f10_dhar_offset(pvt);
+	else
+		*hole_offset = k8_dhar_offset(pvt);
+
+	debugf1("  DHAR info for node %d base 0x%lx offset 0x%lx size 0x%lx\n",
+		pvt->mc_node_id, (unsigned long)*hole_base,
+		(unsigned long)*hole_offset, (unsigned long)*hole_size);
 
 	return 0;
 }
@@ -532,21 +499,22 @@ static u64 sys_addr_to_dram_addr(struct mem_ctl_info *mci, u64 sys_addr)
 {
 	struct amd64_pvt *pvt = mci->pvt_info;
 	u64 dram_base, hole_base, hole_offset, hole_size, dram_addr;
-	int ret;
+	int ret = 0;
 
 	dram_base = get_dram_base(pvt, pvt->mc_node_id);
 
 	ret = amd64_get_dram_hole_info(mci, &hole_base, &hole_offset,
 				      &hole_size);
 	if (!ret) {
-		if ((sys_addr >= (1ULL << 32)) &&
-		    (sys_addr < ((1ULL << 32) + hole_size))) {
+		if ((sys_addr >= (1ull << 32)) &&
+		    (sys_addr < ((1ull << 32) + hole_size))) {
 			/* use DHAR to translate SysAddr to DramAddr */
 			dram_addr = sys_addr - hole_offset;
 
-			edac_dbg(2, "using DHAR to translate SysAddr 0x%lx to DramAddr 0x%lx\n",
-				 (unsigned long)sys_addr,
-				 (unsigned long)dram_addr);
+			debugf2("using DHAR to translate SysAddr 0x%lx to "
+				"DramAddr 0x%lx\n",
+				(unsigned long)sys_addr,
+				(unsigned long)dram_addr);
 
 			return dram_addr;
 		}
@@ -563,8 +531,9 @@ static u64 sys_addr_to_dram_addr(struct mem_ctl_info *mci, u64 sys_addr)
 	 */
 	dram_addr = (sys_addr & GENMASK(0, 39)) - dram_base;
 
-	edac_dbg(2, "using DRAM Base register to translate SysAddr 0x%lx to DramAddr 0x%lx\n",
-		 (unsigned long)sys_addr, (unsigned long)dram_addr);
+	debugf2("using DRAM Base register to translate SysAddr 0x%lx to "
+		"DramAddr 0x%lx\n", (unsigned long)sys_addr,
+		(unsigned long)dram_addr);
 	return dram_addr;
 }
 
@@ -600,9 +569,9 @@ static u64 dram_addr_to_input_addr(struct mem_ctl_info *mci, u64 dram_addr)
 	input_addr = ((dram_addr >> intlv_shift) & GENMASK(12, 35)) +
 		      (dram_addr & 0xfff);
 
-	edac_dbg(2, "  Intlv Shift=%d DramAddr=0x%lx maps to InputAddr=0x%lx\n",
-		 intlv_shift, (unsigned long)dram_addr,
-		 (unsigned long)input_addr);
+	debugf2("  Intlv Shift=%d DramAddr=0x%lx maps to InputAddr=0x%lx\n",
+		intlv_shift, (unsigned long)dram_addr,
+		(unsigned long)input_addr);
 
 	return input_addr;
 }
@@ -618,18 +587,142 @@ static u64 sys_addr_to_input_addr(struct mem_ctl_info *mci, u64 sys_addr)
 	input_addr =
 	    dram_addr_to_input_addr(mci, sys_addr_to_dram_addr(mci, sys_addr));
 
-	edac_dbg(2, "SysAdddr 0x%lx translates to InputAddr 0x%lx\n",
-		 (unsigned long)sys_addr, (unsigned long)input_addr);
+	debugf2("SysAdddr 0x%lx translates to InputAddr 0x%lx\n",
+		(unsigned long)sys_addr, (unsigned long)input_addr);
 
 	return input_addr;
 }
 
+
+/*
+ * @input_addr is an InputAddr associated with the node represented by mci.
+ * Translate @input_addr to a DramAddr and return the result.
+ */
+static u64 input_addr_to_dram_addr(struct mem_ctl_info *mci, u64 input_addr)
+{
+	struct amd64_pvt *pvt;
+	unsigned node_id, intlv_shift;
+	u64 bits, dram_addr;
+	u32 intlv_sel;
+
+	/*
+	 * Near the start of section 3.4.4 (p. 70, BKDG #26094, K8, revA-E)
+	 * shows how to translate a DramAddr to an InputAddr. Here we reverse
+	 * this procedure. When translating from a DramAddr to an InputAddr, the
+	 * bits used for node interleaving are discarded.  Here we recover these
+	 * bits from the IntlvSel field of the DRAM Limit register (section
+	 * 3.4.4.2) for the node that input_addr is associated with.
+	 */
+	pvt = mci->pvt_info;
+	node_id = pvt->mc_node_id;
+
+	BUG_ON(node_id > 7);
+
+	intlv_shift = num_node_interleave_bits(dram_intlv_en(pvt, 0));
+	if (intlv_shift == 0) {
+		debugf1("    InputAddr 0x%lx translates to DramAddr of "
+			"same value\n",	(unsigned long)input_addr);
+
+		return input_addr;
+	}
+
+	bits = ((input_addr & GENMASK(12, 35)) << intlv_shift) +
+		(input_addr & 0xfff);
+
+	intlv_sel = dram_intlv_sel(pvt, node_id) & ((1 << intlv_shift) - 1);
+	dram_addr = bits + (intlv_sel << 12);
+
+	debugf1("InputAddr 0x%lx translates to DramAddr 0x%lx "
+		"(%d node interleave bits)\n", (unsigned long)input_addr,
+		(unsigned long)dram_addr, intlv_shift);
+
+	return dram_addr;
+}
+
+/*
+ * @dram_addr is a DramAddr that maps to the node represented by mci. Convert
+ * @dram_addr to a SysAddr.
+ */
+static u64 dram_addr_to_sys_addr(struct mem_ctl_info *mci, u64 dram_addr)
+{
+	struct amd64_pvt *pvt = mci->pvt_info;
+	u64 hole_base, hole_offset, hole_size, base, sys_addr;
+	int ret = 0;
+
+	ret = amd64_get_dram_hole_info(mci, &hole_base, &hole_offset,
+				      &hole_size);
+	if (!ret) {
+		if ((dram_addr >= hole_base) &&
+		    (dram_addr < (hole_base + hole_size))) {
+			sys_addr = dram_addr + hole_offset;
+
+			debugf1("using DHAR to translate DramAddr 0x%lx to "
+				"SysAddr 0x%lx\n", (unsigned long)dram_addr,
+				(unsigned long)sys_addr);
+
+			return sys_addr;
+		}
+	}
+
+	base     = get_dram_base(pvt, pvt->mc_node_id);
+	sys_addr = dram_addr + base;
+
+	/*
+	 * The sys_addr we have computed up to this point is a 40-bit value
+	 * because the k8 deals with 40-bit values.  However, the value we are
+	 * supposed to return is a full 64-bit physical address.  The AMD
+	 * x86-64 architecture specifies that the most significant implemented
+	 * address bit through bit 63 of a physical address must be either all
+	 * 0s or all 1s.  Therefore we sign-extend the 40-bit sys_addr to a
+	 * 64-bit value below.  See section 3.4.2 of AMD publication 24592:
+	 * AMD x86-64 Architecture Programmer's Manual Volume 1 Application
+	 * Programming.
+	 */
+	sys_addr |= ~((sys_addr & (1ull << 39)) - 1);
+
+	debugf1("    Node %d, DramAddr 0x%lx to SysAddr 0x%lx\n",
+		pvt->mc_node_id, (unsigned long)dram_addr,
+		(unsigned long)sys_addr);
+
+	return sys_addr;
+}
+
+/*
+ * @input_addr is an InputAddr associated with the node given by mci. Translate
+ * @input_addr to a SysAddr.
+ */
+static inline u64 input_addr_to_sys_addr(struct mem_ctl_info *mci,
+					 u64 input_addr)
+{
+	return dram_addr_to_sys_addr(mci,
+				     input_addr_to_dram_addr(mci, input_addr));
+}
+
+/*
+ * Find the minimum and maximum InputAddr values that map to the given @csrow.
+ * Pass back these values in *input_addr_min and *input_addr_max.
+ */
+static void find_csrow_limits(struct mem_ctl_info *mci, int csrow,
+			      u64 *input_addr_min, u64 *input_addr_max)
+{
+	struct amd64_pvt *pvt;
+	u64 base, mask;
+
+	pvt = mci->pvt_info;
+	BUG_ON((csrow < 0) || (csrow >= pvt->csels[0].b_cnt));
+
+	get_cs_base_and_mask(pvt, csrow, 0, &base, &mask);
+
+	*input_addr_min = base & ~mask;
+	*input_addr_max = base | mask;
+}
+
 /* Map the Error address to a PAGE and PAGE OFFSET. */
 static inline void error_address_to_page_and_offset(u64 error_address,
-						    struct err_info *err)
+						    u32 *page, u32 *offset)
 {
-	err->page = (u32) (error_address >> PAGE_SHIFT);
-	err->offset = ((u32) error_address) & ~PAGE_MASK;
+	*page = (u32) (error_address >> PAGE_SHIFT);
+	*offset = ((u32) error_address) & ~PAGE_MASK;
 }
 
 /*
@@ -658,12 +751,12 @@ static int get_channel_from_ecc_syndrome(struct mem_ctl_info *, u16);
  * Determine if the DIMMs have ECC enabled. ECC is enabled ONLY if all the DIMMs
  * are ECC capable.
  */
-static unsigned long amd64_determine_edac_cap(struct amd64_pvt *pvt)
+static enum edac_type amd64_determine_edac_cap(struct amd64_pvt *pvt)
 {
 	u8 bit;
-	unsigned long edac_cap = EDAC_FLAG_NONE;
+	enum dev_type edac_cap = EDAC_FLAG_NONE;
 
-	bit = (pvt->fam > 0xf || pvt->ext_model >= K8_REV_F)
+	bit = (boot_cpu_data.x86 > 0xf || pvt->ext_model >= K8_REV_F)
 		? 19
 		: 17;
 
@@ -675,55 +768,56 @@ static unsigned long amd64_determine_edac_cap(struct amd64_pvt *pvt)
 
 static void amd64_debug_display_dimm_sizes(struct amd64_pvt *, u8);
 
-static void amd64_dump_dramcfg_low(struct amd64_pvt *pvt, u32 dclr, int chan)
+static void amd64_dump_dramcfg_low(u32 dclr, int chan)
 {
-	edac_dbg(1, "F2x%d90 (DRAM Cfg Low): 0x%08x\n", chan, dclr);
+	debugf1("F2x%d90 (DRAM Cfg Low): 0x%08x\n", chan, dclr);
 
-	edac_dbg(1, "  DIMM type: %sbuffered; all DIMMs support ECC: %s\n",
-		 (dclr & BIT(16)) ?  "un" : "",
-		 (dclr & BIT(19)) ? "yes" : "no");
+	debugf1("  DIMM type: %sbuffered; all DIMMs support ECC: %s\n",
+		(dclr & BIT(16)) ?  "un" : "",
+		(dclr & BIT(19)) ? "yes" : "no");
 
-	edac_dbg(1, "  PAR/ERR parity: %s\n",
-		 (dclr & BIT(8)) ?  "enabled" : "disabled");
+	debugf1("  PAR/ERR parity: %s\n",
+		(dclr & BIT(8)) ?  "enabled" : "disabled");
 
-	if (pvt->fam == 0x10)
-		edac_dbg(1, "  DCT 128bit mode width: %s\n",
-			 (dclr & BIT(11)) ?  "128b" : "64b");
+	if (boot_cpu_data.x86 == 0x10)
+		debugf1("  DCT 128bit mode width: %s\n",
+			(dclr & BIT(11)) ?  "128b" : "64b");
 
-	edac_dbg(1, "  x4 logical DIMMs present: L0: %s L1: %s L2: %s L3: %s\n",
-		 (dclr & BIT(12)) ?  "yes" : "no",
-		 (dclr & BIT(13)) ?  "yes" : "no",
-		 (dclr & BIT(14)) ?  "yes" : "no",
-		 (dclr & BIT(15)) ?  "yes" : "no");
+	debugf1("  x4 logical DIMMs present: L0: %s L1: %s L2: %s L3: %s\n",
+		(dclr & BIT(12)) ?  "yes" : "no",
+		(dclr & BIT(13)) ?  "yes" : "no",
+		(dclr & BIT(14)) ?  "yes" : "no",
+		(dclr & BIT(15)) ?  "yes" : "no");
 }
 
 /* Display and decode various NB registers for debug purposes. */
 static void dump_misc_regs(struct amd64_pvt *pvt)
 {
-	edac_dbg(1, "F3xE8 (NB Cap): 0x%08x\n", pvt->nbcap);
+	debugf1("F3xE8 (NB Cap): 0x%08x\n", pvt->nbcap);
 
-	edac_dbg(1, "  NB two channel DRAM capable: %s\n",
-		 (pvt->nbcap & NBCAP_DCT_DUAL) ? "yes" : "no");
+	debugf1("  NB two channel DRAM capable: %s\n",
+		(pvt->nbcap & NBCAP_DCT_DUAL) ? "yes" : "no");
 
-	edac_dbg(1, "  ECC capable: %s, ChipKill ECC capable: %s\n",
-		 (pvt->nbcap & NBCAP_SECDED) ? "yes" : "no",
-		 (pvt->nbcap & NBCAP_CHIPKILL) ? "yes" : "no");
+	debugf1("  ECC capable: %s, ChipKill ECC capable: %s\n",
+		(pvt->nbcap & NBCAP_SECDED) ? "yes" : "no",
+		(pvt->nbcap & NBCAP_CHIPKILL) ? "yes" : "no");
 
-	amd64_dump_dramcfg_low(pvt, pvt->dclr0, 0);
+	amd64_dump_dramcfg_low(pvt->dclr0, 0);
 
-	edac_dbg(1, "F3xB0 (Online Spare): 0x%08x\n", pvt->online_spare);
+	debugf1("F3xB0 (Online Spare): 0x%08x\n", pvt->online_spare);
 
-	edac_dbg(1, "F1xF0 (DRAM Hole Address): 0x%08x, base: 0x%08x, offset: 0x%08x\n",
-		 pvt->dhar, dhar_base(pvt),
-		 (pvt->fam == 0xf) ? k8_dhar_offset(pvt)
-				   : f10_dhar_offset(pvt));
+	debugf1("F1xF0 (DRAM Hole Address): 0x%08x, base: 0x%08x, "
+			"offset: 0x%08x\n",
+			pvt->dhar, dhar_base(pvt),
+			(boot_cpu_data.x86 == 0xf) ? k8_dhar_offset(pvt)
+						   : f10_dhar_offset(pvt));
 
-	edac_dbg(1, "  DramHoleValid: %s\n", dhar_valid(pvt) ? "yes" : "no");
+	debugf1("  DramHoleValid: %s\n", dhar_valid(pvt) ? "yes" : "no");
 
 	amd64_debug_display_dimm_sizes(pvt, 0);
 
 	/* everything below this point is Fam10h and above */
-	if (pvt->fam == 0xf)
+	if (boot_cpu_data.x86 == 0xf)
 		return;
 
 	amd64_debug_display_dimm_sizes(pvt, 1);
@@ -732,20 +826,17 @@ static void dump_misc_regs(struct amd64_pvt *pvt)
 
 	/* Only if NOT ganged does dclr1 have valid info */
 	if (!dct_ganging_enabled(pvt))
-		amd64_dump_dramcfg_low(pvt, pvt->dclr1, 1);
+		amd64_dump_dramcfg_low(pvt->dclr1, 1);
 }
 
 /*
- * See BKDG, F2x[1,0][5C:40], F2[1,0][6C:60]
+ * see BKDG, F2x[1,0][5C:40], F2[1,0][6C:60]
  */
 static void prep_chip_selects(struct amd64_pvt *pvt)
 {
-	if (pvt->fam == 0xf && pvt->ext_model < K8_REV_F) {
+	if (boot_cpu_data.x86 == 0xf && pvt->ext_model < K8_REV_F) {
 		pvt->csels[0].b_cnt = pvt->csels[1].b_cnt = 8;
 		pvt->csels[0].m_cnt = pvt->csels[1].m_cnt = 8;
-	} else if (pvt->fam == 0x15 && pvt->model >= 0x30) {
-		pvt->csels[0].b_cnt = pvt->csels[1].b_cnt = 4;
-		pvt->csels[0].m_cnt = pvt->csels[1].m_cnt = 2;
 	} else {
 		pvt->csels[0].b_cnt = pvt->csels[1].b_cnt = 8;
 		pvt->csels[0].m_cnt = pvt->csels[1].m_cnt = 4;
@@ -768,15 +859,15 @@ static void read_dct_base_mask(struct amd64_pvt *pvt)
 		u32 *base1 = &pvt->csels[1].csbases[cs];
 
 		if (!amd64_read_dct_pci_cfg(pvt, reg0, base0))
-			edac_dbg(0, "  DCSB0[%d]=0x%08x reg: F2x%x\n",
-				 cs, *base0, reg0);
+			debugf0("  DCSB0[%d]=0x%08x reg: F2x%x\n",
+				cs, *base0, reg0);
 
-		if (pvt->fam == 0xf || dct_ganging_enabled(pvt))
+		if (boot_cpu_data.x86 == 0xf || dct_ganging_enabled(pvt))
 			continue;
 
 		if (!amd64_read_dct_pci_cfg(pvt, reg1, base1))
-			edac_dbg(0, "  DCSB1[%d]=0x%08x reg: F2x%x\n",
-				 cs, *base1, reg1);
+			debugf0("  DCSB1[%d]=0x%08x reg: F2x%x\n",
+				cs, *base1, reg1);
 	}
 
 	for_each_chip_select_mask(cs, 0, pvt) {
@@ -786,15 +877,15 @@ static void read_dct_base_mask(struct amd64_pvt *pvt)
 		u32 *mask1 = &pvt->csels[1].csmasks[cs];
 
 		if (!amd64_read_dct_pci_cfg(pvt, reg0, mask0))
-			edac_dbg(0, "    DCSM0[%d]=0x%08x reg: F2x%x\n",
-				 cs, *mask0, reg0);
+			debugf0("    DCSM0[%d]=0x%08x reg: F2x%x\n",
+				cs, *mask0, reg0);
 
-		if (pvt->fam == 0xf || dct_ganging_enabled(pvt))
+		if (boot_cpu_data.x86 == 0xf || dct_ganging_enabled(pvt))
 			continue;
 
 		if (!amd64_read_dct_pci_cfg(pvt, reg1, mask1))
-			edac_dbg(0, "    DCSM1[%d]=0x%08x reg: F2x%x\n",
-				 cs, *mask1, reg1);
+			debugf0("    DCSM1[%d]=0x%08x reg: F2x%x\n",
+				cs, *mask1, reg1);
 	}
 }
 
@@ -803,9 +894,9 @@ static enum mem_type amd64_determine_memory_type(struct amd64_pvt *pvt, int cs)
 	enum mem_type type;
 
 	/* F15h supports only DDR3 */
-	if (pvt->fam >= 0x15)
+	if (boot_cpu_data.x86 >= 0x15)
 		type = (pvt->dclr0 & BIT(16)) ?	MEM_DDR3 : MEM_RDDR3;
-	else if (pvt->fam == 0x10 || pvt->ext_model >= K8_REV_F) {
+	else if (boot_cpu_data.x86 == 0x10 || pvt->ext_model >= K8_REV_F) {
 		if (pvt->dchr0 & DDR3_MODE)
 			type = (pvt->dclr0 & BIT(16)) ?	MEM_DDR3 : MEM_RDDR3;
 		else
@@ -838,13 +929,14 @@ static int k8_early_channel_count(struct amd64_pvt *pvt)
 }
 
 /* On F10h and later ErrAddr is MC4_ADDR[47:1] */
-static u64 get_error_address(struct amd64_pvt *pvt, struct mce *m)
+static u64 get_error_address(struct mce *m)
 {
+	struct cpuinfo_x86 *c = &boot_cpu_data;
 	u64 addr;
 	u8 start_bit = 1;
 	u8 end_bit   = 47;
 
-	if (pvt->fam == 0xf) {
+	if (c->x86 == 0xf) {
 		start_bit = 3;
 		end_bit   = 39;
 	}
@@ -854,12 +946,11 @@ static u64 get_error_address(struct amd64_pvt *pvt, struct mce *m)
 	/*
 	 * Erratum 637 workaround
 	 */
-	if (pvt->fam == 0x15) {
+	if (c->x86 == 0x15) {
 		struct amd64_pvt *pvt;
 		u64 cc6_base, tmp_addr;
 		u32 tmp;
-		u16 mce_nid;
-		u8 intlv_en;
+		u8 mce_nid, intlv_en;
 
 		if ((addr & GENMASK(24, 47)) >> 24 != 0x00fdf7)
 			return addr;
@@ -899,34 +990,15 @@ static u64 get_error_address(struct amd64_pvt *pvt, struct mce *m)
 	return addr;
 }
 
-static struct pci_dev *pci_get_related_function(unsigned int vendor,
-						unsigned int device,
-						struct pci_dev *related)
-{
-	struct pci_dev *dev = NULL;
-
-	while ((dev = pci_get_device(vendor, device, dev))) {
-		if (pci_domain_nr(dev->bus) == pci_domain_nr(related->bus) &&
-		    (dev->bus->number == related->bus->number) &&
-		    (PCI_SLOT(dev->devfn) == PCI_SLOT(related->devfn)))
-			break;
-	}
-
-	return dev;
-}
-
 static void read_dram_base_limit_regs(struct amd64_pvt *pvt, unsigned range)
 {
-	struct amd_northbridge *nb;
-	struct pci_dev *f1 = NULL;
-	unsigned int pci_func;
+	struct cpuinfo_x86 *c = &boot_cpu_data;
 	int off = range << 3;
-	u32 llim;
 
 	amd64_read_pci_cfg(pvt->F1, DRAM_BASE_LO + off,  &pvt->ranges[range].base.lo);
 	amd64_read_pci_cfg(pvt->F1, DRAM_LIMIT_LO + off, &pvt->ranges[range].lim.lo);
 
-	if (pvt->fam == 0xf)
+	if (c->x86 == 0xf)
 		return;
 
 	if (!dram_rw(pvt, range))
@@ -935,75 +1007,52 @@ static void read_dram_base_limit_regs(struct amd64_pvt *pvt, unsigned range)
 	amd64_read_pci_cfg(pvt->F1, DRAM_BASE_HI + off,  &pvt->ranges[range].base.hi);
 	amd64_read_pci_cfg(pvt->F1, DRAM_LIMIT_HI + off, &pvt->ranges[range].lim.hi);
 
-	/* F15h: factor in CC6 save area by reading dst node's limit reg */
-	if (pvt->fam != 0x15)
-		return;
+	/* Factor in CC6 save area by reading dst node's limit reg */
+	if (c->x86 == 0x15) {
+		struct pci_dev *f1 = NULL;
+		u8 nid = dram_dst_node(pvt, range);
+		u32 llim;
 
-	nb = node_to_amd_nb(dram_dst_node(pvt, range));
-	if (WARN_ON(!nb))
-		return;
+		f1 = pci_get_domain_bus_and_slot(0, 0, PCI_DEVFN(0x18 + nid, 1));
+		if (WARN_ON(!f1))
+			return;
 
-	pci_func = (pvt->model == 0x30) ? PCI_DEVICE_ID_AMD_15H_M30H_NB_F1
-					: PCI_DEVICE_ID_AMD_15H_NB_F1;
+		amd64_read_pci_cfg(f1, DRAM_LOCAL_NODE_LIM, &llim);
 
-	f1 = pci_get_related_function(nb->misc->vendor, pci_func, nb->misc);
-	if (WARN_ON(!f1))
-		return;
+		pvt->ranges[range].lim.lo &= GENMASK(0, 15);
 
-	amd64_read_pci_cfg(f1, DRAM_LOCAL_NODE_LIM, &llim);
+					    /* {[39:27],111b} */
+		pvt->ranges[range].lim.lo |= ((llim & 0x1fff) << 3 | 0x7) << 16;
 
-	pvt->ranges[range].lim.lo &= GENMASK(0, 15);
+		pvt->ranges[range].lim.hi &= GENMASK(0, 7);
 
-				    /* {[39:27],111b} */
-	pvt->ranges[range].lim.lo |= ((llim & 0x1fff) << 3 | 0x7) << 16;
+					    /* [47:40] */
+		pvt->ranges[range].lim.hi |= llim >> 13;
 
-	pvt->ranges[range].lim.hi &= GENMASK(0, 7);
-
-				    /* [47:40] */
-	pvt->ranges[range].lim.hi |= llim >> 13;
-
-	pci_dev_put(f1);
+		pci_dev_put(f1);
+	}
 }
 
 static void k8_map_sysaddr_to_csrow(struct mem_ctl_info *mci, u64 sys_addr,
-				    struct err_info *err)
+				    u16 syndrome)
 {
+	struct mem_ctl_info *src_mci;
 	struct amd64_pvt *pvt = mci->pvt_info;
-
-	error_address_to_page_and_offset(sys_addr, err);
-
-	/*
-	 * Find out which node the error address belongs to. This may be
-	 * different from the node that detected the error.
-	 */
-	err->src_mci = find_mc_by_sys_addr(mci, sys_addr);
-	if (!err->src_mci) {
-		amd64_mc_err(mci, "failed to map error addr 0x%lx to a node\n",
-			     (unsigned long)sys_addr);
-		err->err_code = ERR_NODE;
-		return;
-	}
-
-	/* Now map the sys_addr to a CSROW */
-	err->csrow = sys_addr_to_csrow(err->src_mci, sys_addr);
-	if (err->csrow < 0) {
-		err->err_code = ERR_CSROW;
-		return;
-	}
+	int channel, csrow;
+	u32 page, offset;
 
 	/* CHIPKILL enabled */
 	if (pvt->nbcfg & NBCFG_CHIPKILL) {
-		err->channel = get_channel_from_ecc_syndrome(mci, err->syndrome);
-		if (err->channel < 0) {
+		channel = get_channel_from_ecc_syndrome(mci, syndrome);
+		if (channel < 0) {
 			/*
 			 * Syndrome didn't map, so we don't know which of the
 			 * 2 DIMMs is in error. So we need to ID 'both' of them
 			 * as suspect.
 			 */
-			amd64_mc_warn(err->src_mci, "unknown syndrome 0x%04x - "
-				      "possible error reporting race\n",
-				      err->syndrome);
-			err->err_code = ERR_CHANNEL;
+			amd64_mc_warn(mci, "unknown syndrome 0x%04x - possible "
+					   "error reporting race\n", syndrome);
+			edac_mc_handle_ce_no_info(mci, EDAC_MOD_STR);
 			return;
 		}
 	} else {
@@ -1015,7 +1064,30 @@ static void k8_map_sysaddr_to_csrow(struct mem_ctl_info *mci, u64 sys_addr,
 		 * was obtained from email communication with someone at AMD.
 		 * (Wish the email was placed in this comment - norsk)
 		 */
-		err->channel = ((sys_addr & BIT(3)) != 0);
+		channel = ((sys_addr & BIT(3)) != 0);
+	}
+
+	/*
+	 * Find out which node the error address belongs to. This may be
+	 * different from the node that detected the error.
+	 */
+	src_mci = find_mc_by_sys_addr(mci, sys_addr);
+	if (!src_mci) {
+		amd64_mc_err(mci, "failed to map error addr 0x%lx to a node\n",
+			     (unsigned long)sys_addr);
+		edac_mc_handle_ce_no_info(mci, EDAC_MOD_STR);
+		return;
+	}
+
+	/* Now map the sys_addr to a CSROW */
+	csrow = sys_addr_to_csrow(src_mci, sys_addr);
+	if (csrow < 0) {
+		edac_mc_handle_ce_no_info(src_mci, EDAC_MOD_STR);
+	} else {
+		error_address_to_page_and_offset(sys_addr, &page, &offset);
+
+		edac_mc_handle_ce(src_mci, page, offset, syndrome, csrow,
+				  channel, EDAC_MOD_STR);
 	}
 }
 
@@ -1043,36 +1115,12 @@ static int k8_dbam_to_chip_select(struct amd64_pvt *pvt, u8 dct,
 		return ddr2_cs_size(cs_mode, dclr & WIDTH_128);
 	}
 	else if (pvt->ext_model >= K8_REV_D) {
-		unsigned diff;
 		WARN_ON(cs_mode > 10);
 
-		/*
-		 * the below calculation, besides trying to win an obfuscated C
-		 * contest, maps cs_mode values to DIMM chip select sizes. The
-		 * mappings are:
-		 *
-		 * cs_mode	CS size (mb)
-		 * =======	============
-		 * 0		32
-		 * 1		64
-		 * 2		128
-		 * 3		128
-		 * 4		256
-		 * 5		512
-		 * 6		256
-		 * 7		512
-		 * 8		1024
-		 * 9		1024
-		 * 10		2048
-		 *
-		 * Basically, it calculates a value with which to shift the
-		 * smallest CS size of 32MB.
-		 *
-		 * ddr[23]_cs_size have a similar purpose.
-		 */
-		diff = cs_mode/3 + (unsigned)(cs_mode > 5);
-
-		return 32 << (cs_mode - diff);
+		if (cs_mode == 3 || cs_mode == 8)
+			return 32 << (cs_mode - 1);
+		else
+			return 32 << cs_mode;
 	}
 	else {
 		WARN_ON(cs_mode > 6);
@@ -1093,7 +1141,7 @@ static int f1x_early_channel_count(struct amd64_pvt *pvt)
 	int i, j, channels = 0;
 
 	/* On F10h, if we are in 128 bit mode, then we are using 2 channels */
-	if (pvt->fam == 0x10 && (pvt->dclr0 & WIDTH_128))
+	if (boot_cpu_data.x86 == 0x10 && (pvt->dclr0 & WIDTH_128))
 		return 2;
 
 	/*
@@ -1104,7 +1152,7 @@ static int f1x_early_channel_count(struct amd64_pvt *pvt)
 	 * Need to check DCT0[0] and DCT1[0] to see if only one of them has
 	 * their CSEnable bit on. If so, then SINGLE DIMM case.
 	 */
-	edac_dbg(0, "Data width is not 128 bits - need more decoding\n");
+	debugf0("Data width is not 128 bits - need more decoding\n");
 
 	/*
 	 * Check DRAM Bank Address Mapping values for each DIMM to see if there
@@ -1176,80 +1224,35 @@ static int f15_dbam_to_chip_select(struct amd64_pvt *pvt, u8 dct,
 	return ddr3_cs_size(cs_mode, false);
 }
 
-/*
- * F16h and F15h model 30h have only limited cs_modes.
- */
-static int f16_dbam_to_chip_select(struct amd64_pvt *pvt, u8 dct,
-				unsigned cs_mode)
-{
-	WARN_ON(cs_mode > 12);
-
-	if (cs_mode == 6 || cs_mode == 8 ||
-	    cs_mode == 9 || cs_mode == 12)
-		return -1;
-	else
-		return ddr3_cs_size(cs_mode, false);
-}
-
 static void read_dram_ctl_register(struct amd64_pvt *pvt)
 {
 
-	if (pvt->fam == 0xf)
+	if (boot_cpu_data.x86 == 0xf)
 		return;
 
 	if (!amd64_read_dct_pci_cfg(pvt, DCT_SEL_LO, &pvt->dct_sel_lo)) {
-		edac_dbg(0, "F2x110 (DCTSelLow): 0x%08x, High range addrs at: 0x%x\n",
-			 pvt->dct_sel_lo, dct_sel_baseaddr(pvt));
+		debugf0("F2x110 (DCTSelLow): 0x%08x, High range addrs at: 0x%x\n",
+			pvt->dct_sel_lo, dct_sel_baseaddr(pvt));
 
-		edac_dbg(0, "  DCTs operate in %s mode\n",
-			 (dct_ganging_enabled(pvt) ? "ganged" : "unganged"));
+		debugf0("  DCTs operate in %s mode.\n",
+			(dct_ganging_enabled(pvt) ? "ganged" : "unganged"));
 
 		if (!dct_ganging_enabled(pvt))
-			edac_dbg(0, "  Address range split per DCT: %s\n",
-				 (dct_high_range_enabled(pvt) ? "yes" : "no"));
+			debugf0("  Address range split per DCT: %s\n",
+				(dct_high_range_enabled(pvt) ? "yes" : "no"));
 
-		edac_dbg(0, "  data interleave for ECC: %s, DRAM cleared since last warm reset: %s\n",
-			 (dct_data_intlv_enabled(pvt) ? "enabled" : "disabled"),
-			 (dct_memory_cleared(pvt) ? "yes" : "no"));
+		debugf0("  data interleave for ECC: %s, "
+			"DRAM cleared since last warm reset: %s\n",
+			(dct_data_intlv_enabled(pvt) ? "enabled" : "disabled"),
+			(dct_memory_cleared(pvt) ? "yes" : "no"));
 
-		edac_dbg(0, "  channel interleave: %s, "
-			 "interleave bits selector: 0x%x\n",
-			 (dct_interleave_enabled(pvt) ? "enabled" : "disabled"),
-			 dct_sel_interleave_addr(pvt));
+		debugf0("  channel interleave: %s, "
+			"interleave bits selector: 0x%x\n",
+			(dct_interleave_enabled(pvt) ? "enabled" : "disabled"),
+			dct_sel_interleave_addr(pvt));
 	}
 
 	amd64_read_dct_pci_cfg(pvt, DCT_SEL_HI, &pvt->dct_sel_hi);
-}
-
-/*
- * Determine channel (DCT) based on the interleaving mode (see F15h M30h BKDG,
- * 2.10.12 Memory Interleaving Modes).
- */
-static u8 f15_m30h_determine_channel(struct amd64_pvt *pvt, u64 sys_addr,
-				     u8 intlv_en, int num_dcts_intlv,
-				     u32 dct_sel)
-{
-	u8 channel = 0;
-	u8 select;
-
-	if (!(intlv_en))
-		return (u8)(dct_sel);
-
-	if (num_dcts_intlv == 2) {
-		select = (sys_addr >> 8) & 0x3;
-		channel = select ? 0x3 : 0;
-	} else if (num_dcts_intlv == 4) {
-		u8 intlv_addr = dct_sel_interleave_addr(pvt);
-		switch (intlv_addr) {
-		case 0x4:
-			channel = (sys_addr >> 8) & 0x3;
-			break;
-		case 0x5:
-			channel = (sys_addr >> 9) & 0x3;
-			break;
-		}
-	}
-	return channel;
 }
 
 /*
@@ -1294,14 +1297,14 @@ static u8 f1x_determine_channel(struct amd64_pvt *pvt, u64 sys_addr,
 }
 
 /* Convert the sys_addr to the normalized DCT address */
-static u64 f1x_get_norm_dct_addr(struct amd64_pvt *pvt, u8 range,
+static u64 f1x_get_norm_dct_addr(struct amd64_pvt *pvt, unsigned range,
 				 u64 sys_addr, bool hi_rng,
 				 u32 dct_sel_base_addr)
 {
 	u64 chan_off;
 	u64 dram_base		= get_dram_base(pvt, range);
 	u64 hole_off		= f10_dhar_offset(pvt);
-	u64 dct_sel_base_off	= (u64)(pvt->dct_sel_hi & 0xFFFFFC00) << 16;
+	u64 dct_sel_base_off	= (pvt->dct_sel_hi & 0xFFFFFC00) << 16;
 
 	if (hi_rng) {
 		/*
@@ -1370,7 +1373,7 @@ static int f10_process_possible_spare(struct amd64_pvt *pvt, u8 dct, int csrow)
  *	-EINVAL:  NOT FOUND
  *	0..csrow = Chip-Select Row
  */
-static int f1x_lookup_addr_in_dct(u64 in_addr, u8 nid, u8 dct)
+static int f1x_lookup_addr_in_dct(u64 in_addr, u32 nid, u8 dct)
 {
 	struct mem_ctl_info *mci;
 	struct amd64_pvt *pvt;
@@ -1384,7 +1387,7 @@ static int f1x_lookup_addr_in_dct(u64 in_addr, u8 nid, u8 dct)
 
 	pvt = mci->pvt_info;
 
-	edac_dbg(1, "input addr: 0x%llx, DCT: %d\n", in_addr, dct);
+	debugf1("input addr: 0x%llx, DCT: %d\n", in_addr, dct);
 
 	for_each_chip_select(csrow, dct, pvt) {
 		if (!csrow_enabled(csrow, dct, pvt))
@@ -1392,22 +1395,19 @@ static int f1x_lookup_addr_in_dct(u64 in_addr, u8 nid, u8 dct)
 
 		get_cs_base_and_mask(pvt, csrow, dct, &cs_base, &cs_mask);
 
-		edac_dbg(1, "    CSROW=%d CSBase=0x%llx CSMask=0x%llx\n",
-			 csrow, cs_base, cs_mask);
+		debugf1("    CSROW=%d CSBase=0x%llx CSMask=0x%llx\n",
+			csrow, cs_base, cs_mask);
 
 		cs_mask = ~cs_mask;
 
-		edac_dbg(1, "    (InputAddr & ~CSMask)=0x%llx (CSBase & ~CSMask)=0x%llx\n",
-			 (in_addr & cs_mask), (cs_base & cs_mask));
+		debugf1("    (InputAddr & ~CSMask)=0x%llx "
+			"(CSBase & ~CSMask)=0x%llx\n",
+			(in_addr & cs_mask), (cs_base & cs_mask));
 
 		if ((in_addr & cs_mask) == (cs_base & cs_mask)) {
-			if (pvt->fam == 0x15 && pvt->model >= 0x30) {
-				cs_found =  csrow;
-				break;
-			}
 			cs_found = f10_process_possible_spare(pvt, dct, csrow);
 
-			edac_dbg(1, " MATCH csrow=%d\n", cs_found);
+			debugf1(" MATCH csrow=%d\n", cs_found);
 			break;
 		}
 	}
@@ -1423,9 +1423,11 @@ static u64 f1x_swap_interleaved_region(struct amd64_pvt *pvt, u64 sys_addr)
 {
 	u32 swap_reg, swap_base, swap_limit, rgn_size, tmp_addr;
 
-	if (pvt->fam == 0x10) {
+	if (boot_cpu_data.x86 == 0x10) {
 		/* only revC3 and revE have that feature */
-		if (pvt->model < 4 || (pvt->model < 0xa && pvt->stepping < 3))
+		if (boot_cpu_data.x86_model < 4 ||
+		    (boot_cpu_data.x86_model < 0xa &&
+		     boot_cpu_data.x86_mask < 3))
 			return sys_addr;
 	}
 
@@ -1450,7 +1452,7 @@ static u64 f1x_swap_interleaved_region(struct amd64_pvt *pvt, u64 sys_addr)
 
 /* For a given @dram_range, check if @sys_addr falls within it. */
 static int f1x_match_to_this_node(struct amd64_pvt *pvt, unsigned range,
-				  u64 sys_addr, int *chan_sel)
+				  u64 sys_addr, int *nid, int *chan_sel)
 {
 	int cs_found = -EINVAL;
 	u64 chan_addr;
@@ -1462,8 +1464,8 @@ static int f1x_match_to_this_node(struct amd64_pvt *pvt, unsigned range,
 	u8 intlv_en   = dram_intlv_en(pvt, range);
 	u32 intlv_sel = dram_intlv_sel(pvt, range);
 
-	edac_dbg(1, "(range %d) SystemAddr= 0x%llx Limit=0x%llx\n",
-		 range, sys_addr, get_dram_limit(pvt, range));
+	debugf1("(range %d) SystemAddr= 0x%llx Limit=0x%llx\n",
+		range, sys_addr, get_dram_limit(pvt, range));
 
 	if (dhar_valid(pvt) &&
 	    dhar_base(pvt) <= sys_addr &&
@@ -1519,155 +1521,34 @@ static int f1x_match_to_this_node(struct amd64_pvt *pvt, unsigned range,
 				     (chan_addr & 0xfff);
 	}
 
-	edac_dbg(1, "   Normalized DCT addr: 0x%llx\n", chan_addr);
+	debugf1("   Normalized DCT addr: 0x%llx\n", chan_addr);
 
 	cs_found = f1x_lookup_addr_in_dct(chan_addr, node_id, channel);
 
-	if (cs_found >= 0)
+	if (cs_found >= 0) {
+		*nid = node_id;
 		*chan_sel = channel;
-
+	}
 	return cs_found;
 }
 
-static int f15_m30h_match_to_this_node(struct amd64_pvt *pvt, unsigned range,
-					u64 sys_addr, int *chan_sel)
-{
-	int cs_found = -EINVAL;
-	int num_dcts_intlv = 0;
-	u64 chan_addr, chan_offset;
-	u64 dct_base, dct_limit;
-	u32 dct_cont_base_reg, dct_cont_limit_reg, tmp;
-	u8 channel, alias_channel, leg_mmio_hole, dct_sel, dct_offset_en;
-
-	u64 dhar_offset		= f10_dhar_offset(pvt);
-	u8 intlv_addr		= dct_sel_interleave_addr(pvt);
-	u8 node_id		= dram_dst_node(pvt, range);
-	u8 intlv_en		= dram_intlv_en(pvt, range);
-
-	amd64_read_pci_cfg(pvt->F1, DRAM_CONT_BASE, &dct_cont_base_reg);
-	amd64_read_pci_cfg(pvt->F1, DRAM_CONT_LIMIT, &dct_cont_limit_reg);
-
-	dct_offset_en		= (u8) ((dct_cont_base_reg >> 3) & BIT(0));
-	dct_sel			= (u8) ((dct_cont_base_reg >> 4) & 0x7);
-
-	edac_dbg(1, "(range %d) SystemAddr= 0x%llx Limit=0x%llx\n",
-		 range, sys_addr, get_dram_limit(pvt, range));
-
-	if (!(get_dram_base(pvt, range)  <= sys_addr) &&
-	    !(get_dram_limit(pvt, range) >= sys_addr))
-		return -EINVAL;
-
-	if (dhar_valid(pvt) &&
-	    dhar_base(pvt) <= sys_addr &&
-	    sys_addr < BIT_64(32)) {
-		amd64_warn("Huh? Address is in the MMIO hole: 0x%016llx\n",
-			    sys_addr);
-		return -EINVAL;
-	}
-
-	/* Verify sys_addr is within DCT Range. */
-	dct_base = (u64) dct_sel_baseaddr(pvt);
-	dct_limit = (dct_cont_limit_reg >> 11) & 0x1FFF;
-
-	if (!(dct_cont_base_reg & BIT(0)) &&
-	    !(dct_base <= (sys_addr >> 27) &&
-	      dct_limit >= (sys_addr >> 27)))
-		return -EINVAL;
-
-	/* Verify number of dct's that participate in channel interleaving. */
-	num_dcts_intlv = (int) hweight8(intlv_en);
-
-	if (!(num_dcts_intlv % 2 == 0) || (num_dcts_intlv > 4))
-		return -EINVAL;
-
-	channel = f15_m30h_determine_channel(pvt, sys_addr, intlv_en,
-					     num_dcts_intlv, dct_sel);
-
-	/* Verify we stay within the MAX number of channels allowed */
-	if (channel > 4 || channel < 0)
-		return -EINVAL;
-
-	leg_mmio_hole = (u8) (dct_cont_base_reg >> 1 & BIT(0));
-
-	/* Get normalized DCT addr */
-	if (leg_mmio_hole && (sys_addr >= BIT_64(32)))
-		chan_offset = dhar_offset;
-	else
-		chan_offset = dct_base << 27;
-
-	chan_addr = sys_addr - chan_offset;
-
-	/* remove channel interleave */
-	if (num_dcts_intlv == 2) {
-		if (intlv_addr == 0x4)
-			chan_addr = ((chan_addr >> 9) << 8) |
-						(chan_addr & 0xff);
-		else if (intlv_addr == 0x5)
-			chan_addr = ((chan_addr >> 10) << 9) |
-						(chan_addr & 0x1ff);
-		else
-			return -EINVAL;
-
-	} else if (num_dcts_intlv == 4) {
-		if (intlv_addr == 0x4)
-			chan_addr = ((chan_addr >> 10) << 8) |
-							(chan_addr & 0xff);
-		else if (intlv_addr == 0x5)
-			chan_addr = ((chan_addr >> 11) << 9) |
-							(chan_addr & 0x1ff);
-		else
-			return -EINVAL;
-	}
-
-	if (dct_offset_en) {
-		amd64_read_pci_cfg(pvt->F1,
-				   DRAM_CONT_HIGH_OFF + (int) channel * 4,
-				   &tmp);
-		chan_addr +=  (u64) ((tmp >> 11) & 0xfff) << 27;
-	}
-
-	f15h_select_dct(pvt, channel);
-
-	edac_dbg(1, "   Normalized DCT addr: 0x%llx\n", chan_addr);
-
-	/*
-	 * Find Chip select:
-	 * if channel = 3, then alias it to 1. This is because, in F15 M30h,
-	 * there is support for 4 DCT's, but only 2 are currently functional.
-	 * They are DCT0 and DCT3. But we have read all registers of DCT3 into
-	 * pvt->csels[1]. So we need to use '1' here to get correct info.
-	 * Refer F15 M30h BKDG Section 2.10 and 2.10.3 for clarifications.
-	 */
-	alias_channel =  (channel == 3) ? 1 : channel;
-
-	cs_found = f1x_lookup_addr_in_dct(chan_addr, node_id, alias_channel);
-
-	if (cs_found >= 0)
-		*chan_sel = alias_channel;
-
-	return cs_found;
-}
-
-static int f1x_translate_sysaddr_to_cs(struct amd64_pvt *pvt,
-					u64 sys_addr,
-					int *chan_sel)
+static int f1x_translate_sysaddr_to_cs(struct amd64_pvt *pvt, u64 sys_addr,
+				       int *node, int *chan_sel)
 {
 	int cs_found = -EINVAL;
 	unsigned range;
 
 	for (range = 0; range < DRAM_RANGES; range++) {
+
 		if (!dram_rw(pvt, range))
 			continue;
 
-		if (pvt->fam == 0x15 && pvt->model >= 0x30)
-			cs_found = f15_m30h_match_to_this_node(pvt, range,
-							       sys_addr,
-							       chan_sel);
+		if ((get_dram_base(pvt, range)  <= sys_addr) &&
+		    (get_dram_limit(pvt, range) >= sys_addr)) {
 
-		else if ((get_dram_base(pvt, range)  <= sys_addr) &&
-			 (get_dram_limit(pvt, range) >= sys_addr)) {
 			cs_found = f1x_match_to_this_node(pvt, range,
-							  sys_addr, chan_sel);
+							  sys_addr, node,
+							  chan_sel);
 			if (cs_found >= 0)
 				break;
 		}
@@ -1683,17 +1564,20 @@ static int f1x_translate_sysaddr_to_cs(struct amd64_pvt *pvt,
  * (MCX_ADDR).
  */
 static void f1x_map_sysaddr_to_csrow(struct mem_ctl_info *mci, u64 sys_addr,
-				     struct err_info *err)
+				     u16 syndrome)
 {
 	struct amd64_pvt *pvt = mci->pvt_info;
+	u32 page, offset;
+	int nid, csrow, chan = 0;
 
-	error_address_to_page_and_offset(sys_addr, err);
+	csrow = f1x_translate_sysaddr_to_cs(pvt, sys_addr, &nid, &chan);
 
-	err->csrow = f1x_translate_sysaddr_to_cs(pvt, sys_addr, &err->channel);
-	if (err->csrow < 0) {
-		err->err_code = ERR_CSROW;
+	if (csrow < 0) {
+		edac_mc_handle_ce_no_info(mci, EDAC_MOD_STR);
 		return;
 	}
+
+	error_address_to_page_and_offset(sys_addr, &page, &offset);
 
 	/*
 	 * We need the syndromes for channel detection only when we're
@@ -1701,7 +1585,18 @@ static void f1x_map_sysaddr_to_csrow(struct mem_ctl_info *mci, u64 sys_addr,
 	 * this point.
 	 */
 	if (dct_ganging_enabled(pvt))
-		err->channel = get_channel_from_ecc_syndrome(mci, err->syndrome);
+		chan = get_channel_from_ecc_syndrome(mci, syndrome);
+
+	if (chan >= 0)
+		edac_mc_handle_ce(mci, page, offset, syndrome, csrow, chan,
+				  EDAC_MOD_STR);
+	else
+		/*
+		 * Channel unknown, report all channels on this CSROW as failed.
+		 */
+		for (chan = 0; chan < mci->csrows[csrow].nr_channels; chan++)
+			edac_mc_handle_ce(mci, page, offset, syndrome,
+					  csrow, chan, EDAC_MOD_STR);
 }
 
 /*
@@ -1710,11 +1605,14 @@ static void f1x_map_sysaddr_to_csrow(struct mem_ctl_info *mci, u64 sys_addr,
  */
 static void amd64_debug_display_dimm_sizes(struct amd64_pvt *pvt, u8 ctrl)
 {
-	int dimm, size0, size1;
+	int dimm, size0, size1, factor = 0;
 	u32 *dcsb = ctrl ? pvt->csels[1].csbases : pvt->csels[0].csbases;
 	u32 dbam  = ctrl ? pvt->dbam1 : pvt->dbam0;
 
-	if (pvt->fam == 0xf) {
+	if (boot_cpu_data.x86 == 0xf) {
+		if (pvt->dclr0 & WIDTH_128)
+			factor = 1;
+
 		/* K8 families < revF not supported yet */
 	       if (pvt->ext_model < K8_REV_F)
 			return;
@@ -1726,8 +1624,7 @@ static void amd64_debug_display_dimm_sizes(struct amd64_pvt *pvt, u8 ctrl)
 	dcsb = (ctrl && !dct_ganging_enabled(pvt)) ? pvt->csels[1].csbases
 						   : pvt->csels[0].csbases;
 
-	edac_dbg(1, "F2x%d80 (DRAM Bank Address Mapping): 0x%08x\n",
-		 ctrl, dbam);
+	debugf1("F2x%d80 (DRAM Bank Address Mapping): 0x%08x\n", ctrl, dbam);
 
 	edac_printk(KERN_DEBUG, EDAC_MC, "DCT%d chip selects:\n", ctrl);
 
@@ -1745,8 +1642,8 @@ static void amd64_debug_display_dimm_sizes(struct amd64_pvt *pvt, u8 ctrl)
 						     DBAM_DIMM(dimm, dbam));
 
 		amd64_info(EDAC_MC ": %d: %5dMB %d: %5dMB\n",
-				dimm * 2,     size0,
-				dimm * 2 + 1, size1);
+				dimm * 2,     size0 << factor,
+				dimm * 2 + 1, size1 << factor);
 	}
 }
 
@@ -1784,40 +1681,24 @@ static struct amd64_family_type amd64_family_types[] = {
 			.read_dct_pci_cfg	= f15_read_dct_pci_cfg,
 		}
 	},
-	[F15_M30H_CPUS] = {
-		.ctl_name = "F15h_M30h",
-		.f1_id = PCI_DEVICE_ID_AMD_15H_M30H_NB_F1,
-		.f3_id = PCI_DEVICE_ID_AMD_15H_M30H_NB_F3,
-		.ops = {
-			.early_channel_count	= f1x_early_channel_count,
-			.map_sysaddr_to_csrow	= f1x_map_sysaddr_to_csrow,
-			.dbam_to_cs		= f16_dbam_to_chip_select,
-			.read_dct_pci_cfg	= f15_read_dct_pci_cfg,
-		}
-	},
-	[F16_CPUS] = {
-		.ctl_name = "F16h",
-		.f1_id = PCI_DEVICE_ID_AMD_16H_NB_F1,
-		.f3_id = PCI_DEVICE_ID_AMD_16H_NB_F3,
-		.ops = {
-			.early_channel_count	= f1x_early_channel_count,
-			.map_sysaddr_to_csrow	= f1x_map_sysaddr_to_csrow,
-			.dbam_to_cs		= f16_dbam_to_chip_select,
-			.read_dct_pci_cfg	= f10_read_dct_pci_cfg,
-		}
-	},
-	[F16_M30H_CPUS] = {
-		.ctl_name = "F16h_M30h",
-		.f1_id = PCI_DEVICE_ID_AMD_16H_M30H_NB_F1,
-		.f3_id = PCI_DEVICE_ID_AMD_16H_M30H_NB_F3,
-		.ops = {
-			.early_channel_count	= f1x_early_channel_count,
-			.map_sysaddr_to_csrow	= f1x_map_sysaddr_to_csrow,
-			.dbam_to_cs		= f16_dbam_to_chip_select,
-			.read_dct_pci_cfg	= f10_read_dct_pci_cfg,
-		}
-	},
 };
+
+static struct pci_dev *pci_get_related_function(unsigned int vendor,
+						unsigned int device,
+						struct pci_dev *related)
+{
+	struct pci_dev *dev = NULL;
+
+	dev = pci_get_device(vendor, device, dev);
+	while (dev) {
+		if ((dev->bus->number == related->bus->number) &&
+		    (PCI_SLOT(dev->devfn) == PCI_SLOT(related->devfn)))
+			break;
+		dev = pci_get_device(vendor, device, dev);
+	}
+
+	return dev;
+}
 
 /*
  * These are tables of eigenvectors (one per line) which can be used for the
@@ -1826,7 +1707,7 @@ static struct amd64_family_type amd64_family_types[] = {
  *
  * Algorithm courtesy of Ross LaFetra from AMD.
  */
-static const u16 x4_vectors[] = {
+static u16 x4_vectors[] = {
 	0x2f57, 0x1afe, 0x66cc, 0xdd88,
 	0x11eb, 0x3396, 0x7f4c, 0xeac8,
 	0x0001, 0x0002, 0x0004, 0x0008,
@@ -1865,7 +1746,7 @@ static const u16 x4_vectors[] = {
 	0x19a9, 0x2efe, 0xb5cc, 0x6f88,
 };
 
-static const u16 x8_vectors[] = {
+static u16 x8_vectors[] = {
 	0x0145, 0x028a, 0x2374, 0x43c8, 0xa1f0, 0x0520, 0x0a40, 0x1480,
 	0x0211, 0x0422, 0x0844, 0x1088, 0x01b0, 0x44e0, 0x23c0, 0xed80,
 	0x1011, 0x0116, 0x022c, 0x0458, 0x08b0, 0x8c60, 0x2740, 0x4e80,
@@ -1887,7 +1768,7 @@ static const u16 x8_vectors[] = {
 	0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000, 0x4000, 0x8000,
 };
 
-static int decode_syndrome(u16 syndrome, const u16 *vectors, unsigned num_vecs,
+static int decode_syndrome(u16 syndrome, u16 *vectors, unsigned num_vecs,
 			   unsigned v_dim)
 {
 	unsigned int i, err_sym;
@@ -1919,7 +1800,7 @@ static int decode_syndrome(u16 syndrome, const u16 *vectors, unsigned num_vecs,
 		}
 	}
 
-	edac_dbg(0, "syndrome(%x) not found\n", syndrome);
+	debugf0("syndrome(%x) not found\n", syndrome);
 	return -1;
 }
 
@@ -1983,56 +1864,82 @@ static int get_channel_from_ecc_syndrome(struct mem_ctl_info *mci, u16 syndrome)
 	return map_err_sym_to_channel(err_sym, pvt->ecc_sym_sz);
 }
 
-static void __log_bus_error(struct mem_ctl_info *mci, struct err_info *err,
-			    u8 ecc_type)
+/*
+ * Handle any Correctable Errors (CEs) that have occurred. Check for valid ERROR
+ * ADDRESS and process.
+ */
+static void amd64_handle_ce(struct mem_ctl_info *mci, struct mce *m)
 {
-	enum hw_event_mc_err_type err_type;
-	const char *string;
+	struct amd64_pvt *pvt = mci->pvt_info;
+	u64 sys_addr;
+	u16 syndrome;
 
-	if (ecc_type == 2)
-		err_type = HW_EVENT_ERR_CORRECTED;
-	else if (ecc_type == 1)
-		err_type = HW_EVENT_ERR_UNCORRECTED;
-	else {
-		WARN(1, "Something is rotten in the state of Denmark.\n");
+	/* Ensure that the Error Address is VALID */
+	if (!(m->status & MCI_STATUS_ADDRV)) {
+		amd64_mc_err(mci, "HW has no ERROR_ADDRESS available\n");
+		edac_mc_handle_ce_no_info(mci, EDAC_MOD_STR);
 		return;
 	}
 
-	switch (err->err_code) {
-	case DECODE_OK:
-		string = "";
-		break;
-	case ERR_NODE:
-		string = "Failed to map error addr to a node";
-		break;
-	case ERR_CSROW:
-		string = "Failed to map error addr to a csrow";
-		break;
-	case ERR_CHANNEL:
-		string = "unknown syndrome - possible error reporting race";
-		break;
-	default:
-		string = "WTF error";
-		break;
+	sys_addr = get_error_address(m);
+	syndrome = extract_syndrome(m->status);
+
+	amd64_mc_err(mci, "CE ERROR_ADDRESS= 0x%llx\n", sys_addr);
+
+	pvt->ops->map_sysaddr_to_csrow(mci, sys_addr, syndrome);
+}
+
+/* Handle any Un-correctable Errors (UEs) */
+static void amd64_handle_ue(struct mem_ctl_info *mci, struct mce *m)
+{
+	struct mem_ctl_info *log_mci, *src_mci = NULL;
+	int csrow;
+	u64 sys_addr;
+	u32 page, offset;
+
+	log_mci = mci;
+
+	if (!(m->status & MCI_STATUS_ADDRV)) {
+		amd64_mc_err(mci, "HW has no ERROR_ADDRESS available\n");
+		edac_mc_handle_ue_no_info(log_mci, EDAC_MOD_STR);
+		return;
 	}
 
-	edac_mc_handle_error(err_type, mci, 1,
-			     err->page, err->offset, err->syndrome,
-			     err->csrow, err->channel, -1,
-			     string, "");
+	sys_addr = get_error_address(m);
+
+	/*
+	 * Find out which node the error address belongs to. This may be
+	 * different from the node that detected the error.
+	 */
+	src_mci = find_mc_by_sys_addr(mci, sys_addr);
+	if (!src_mci) {
+		amd64_mc_err(mci, "ERROR ADDRESS (0x%lx) NOT mapped to a MC\n",
+				  (unsigned long)sys_addr);
+		edac_mc_handle_ue_no_info(log_mci, EDAC_MOD_STR);
+		return;
+	}
+
+	log_mci = src_mci;
+
+	csrow = sys_addr_to_csrow(log_mci, sys_addr);
+	if (csrow < 0) {
+		amd64_mc_err(mci, "ERROR_ADDRESS (0x%lx) NOT mapped to CS\n",
+				  (unsigned long)sys_addr);
+		edac_mc_handle_ue_no_info(log_mci, EDAC_MOD_STR);
+	} else {
+		error_address_to_page_and_offset(sys_addr, &page, &offset);
+		edac_mc_handle_ue(log_mci, page, offset, csrow, EDAC_MOD_STR);
+	}
 }
 
 static inline void __amd64_decode_bus_error(struct mem_ctl_info *mci,
 					    struct mce *m)
 {
-	struct amd64_pvt *pvt = mci->pvt_info;
-	u8 ecc_type = (m->status >> 45) & 0x3;
-	u8 xec = XEC(m->status, 0x1f);
 	u16 ec = EC(m->status);
-	u64 sys_addr;
-	struct err_info err;
+	u8 xec = XEC(m->status, 0x1f);
+	u8 ecc_type = (m->status >> 45) & 0x3;
 
-	/* Bail out early if this was an 'observed' error */
+	/* Bail early out if this was an 'observed' error */
 	if (PP(ec) == NBSL_PP_OBS)
 		return;
 
@@ -2040,25 +1947,15 @@ static inline void __amd64_decode_bus_error(struct mem_ctl_info *mci,
 	if (xec && xec != F10_NBSL_EXT_ERR_ECC)
 		return;
 
-	memset(&err, 0, sizeof(err));
-
-	sys_addr = get_error_address(pvt, m);
-
 	if (ecc_type == 2)
-		err.syndrome = extract_syndrome(m->status);
-
-	pvt->ops->map_sysaddr_to_csrow(mci, sys_addr, &err);
-
-	__log_bus_error(mci, &err, ecc_type);
+		amd64_handle_ce(mci, m);
+	else if (ecc_type == 1)
+		amd64_handle_ue(mci, m);
 }
 
-void amd64_decode_bus_error(int node_id, struct mce *m)
+void amd64_decode_bus_error(int node_id, struct mce *m, u32 nbcfg)
 {
-	struct mem_ctl_info *mci;
-
-	mci = edac_mc_find(node_id);
-	if (!mci)
-		return;
+	struct mem_ctl_info *mci = mcis[node_id];
 
 	__amd64_decode_bus_error(mci, m);
 }
@@ -2090,9 +1987,9 @@ static int reserve_mc_sibling_devs(struct amd64_pvt *pvt, u16 f1_id, u16 f3_id)
 
 		return -ENODEV;
 	}
-	edac_dbg(1, "F1: %s\n", pci_name(pvt->F1));
-	edac_dbg(1, "F2: %s\n", pci_name(pvt->F2));
-	edac_dbg(1, "F3: %s\n", pci_name(pvt->F3));
+	debugf1("F1: %s\n", pci_name(pvt->F1));
+	debugf1("F2: %s\n", pci_name(pvt->F2));
+	debugf1("F3: %s\n", pci_name(pvt->F3));
 
 	return 0;
 }
@@ -2109,24 +2006,25 @@ static void free_mc_sibling_devs(struct amd64_pvt *pvt)
  */
 static void read_mc_regs(struct amd64_pvt *pvt)
 {
-	unsigned range;
+	struct cpuinfo_x86 *c = &boot_cpu_data;
 	u64 msr_val;
 	u32 tmp;
+	unsigned range;
 
 	/*
 	 * Retrieve TOP_MEM and TOP_MEM2; no masking off of reserved bits since
 	 * those are Read-As-Zero
 	 */
 	rdmsrl(MSR_K8_TOP_MEM1, pvt->top_mem);
-	edac_dbg(0, "  TOP_MEM:  0x%016llx\n", pvt->top_mem);
+	debugf0("  TOP_MEM:  0x%016llx\n", pvt->top_mem);
 
 	/* check first whether TOP_MEM2 is enabled */
 	rdmsrl(MSR_K8_SYSCFG, msr_val);
 	if (msr_val & (1U << 21)) {
 		rdmsrl(MSR_K8_TOP_MEM2, pvt->top_mem2);
-		edac_dbg(0, "  TOP_MEM2: 0x%016llx\n", pvt->top_mem2);
+		debugf0("  TOP_MEM2: 0x%016llx\n", pvt->top_mem2);
 	} else
-		edac_dbg(0, "  TOP_MEM2 disabled\n");
+		debugf0("  TOP_MEM2 disabled.\n");
 
 	amd64_read_pci_cfg(pvt->F3, NBCAP, &pvt->nbcap);
 
@@ -2142,17 +2040,17 @@ static void read_mc_regs(struct amd64_pvt *pvt)
 		if (!rw)
 			continue;
 
-		edac_dbg(1, "  DRAM range[%d], base: 0x%016llx; limit: 0x%016llx\n",
-			 range,
-			 get_dram_base(pvt, range),
-			 get_dram_limit(pvt, range));
+		debugf1("  DRAM range[%d], base: 0x%016llx; limit: 0x%016llx\n",
+			range,
+			get_dram_base(pvt, range),
+			get_dram_limit(pvt, range));
 
-		edac_dbg(1, "   IntlvEn=%s; Range access: %s%s IntlvSel=%d DstNode=%d\n",
-			 dram_intlv_en(pvt, range) ? "Enabled" : "Disabled",
-			 (rw & 0x1) ? "R" : "-",
-			 (rw & 0x2) ? "W" : "-",
-			 dram_intlv_sel(pvt, range),
-			 dram_dst_node(pvt, range));
+		debugf1("   IntlvEn=%s; Range access: %s%s IntlvSel=%d DstNode=%d\n",
+			dram_intlv_en(pvt, range) ? "Enabled" : "Disabled",
+			(rw & 0x1) ? "R" : "-",
+			(rw & 0x2) ? "W" : "-",
+			dram_intlv_sel(pvt, range),
+			dram_dst_node(pvt, range));
 	}
 
 	read_dct_base_mask(pvt);
@@ -2172,14 +2070,12 @@ static void read_mc_regs(struct amd64_pvt *pvt)
 
 	pvt->ecc_sym_sz = 4;
 
-	if (pvt->fam >= 0x10) {
+	if (c->x86 >= 0x10) {
 		amd64_read_pci_cfg(pvt->F3, EXT_NB_MCA_CFG, &tmp);
-		if (pvt->fam != 0x16)
-			/* F16h has only DCT0 */
-			amd64_read_dct_pci_cfg(pvt, DBAM1, &pvt->dbam1);
+		amd64_read_dct_pci_cfg(pvt, DBAM1, &pvt->dbam1);
 
 		/* F10h, revD and later can do x8 ECC too */
-		if ((pvt->fam > 0x10 || pvt->model > 7) && tmp & BIT(25))
+		if ((c->x86 > 0x10 || c->x86_model > 7) && tmp & BIT(25))
 			pvt->ecc_sym_sz = 8;
 	}
 	dump_misc_regs(pvt);
@@ -2222,8 +2118,6 @@ static void read_mc_regs(struct amd64_pvt *pvt)
 static u32 amd64_csrow_nr_pages(struct amd64_pvt *pvt, u8 dct, int csrow_nr)
 {
 	u32 cs_mode, nr_pages;
-	u32 dbam = dct ? pvt->dbam1 : pvt->dbam0;
-
 
 	/*
 	 * The math on this doesn't look right on the surface because x/2*4 can
@@ -2232,13 +2126,19 @@ static u32 amd64_csrow_nr_pages(struct amd64_pvt *pvt, u8 dct, int csrow_nr)
 	 * number of bits to shift the DBAM register to extract the proper CSROW
 	 * field.
 	 */
-	cs_mode = DBAM_DIMM(csrow_nr / 2, dbam);
+	cs_mode = (pvt->dbam0 >> ((csrow_nr / 2) * 4)) & 0xF;
 
 	nr_pages = pvt->ops->dbam_to_cs(pvt, dct, cs_mode) << (20 - PAGE_SHIFT);
 
-	edac_dbg(0, "csrow: %d, channel: %d, DBAM idx: %d\n",
-		    csrow_nr, dct,  cs_mode);
-	edac_dbg(0, "nr_pages/channel: %u\n", nr_pages);
+	/*
+	 * If dual channel then double the memory size of single channel.
+	 * Channel count is 1 or 2
+	 */
+	nr_pages <<= (pvt->channel_count - 1);
+
+	debugf0("  (csrow=%d) DBAM map index= %d\n", csrow_nr, cs_mode);
+	debugf0("    nr_pages= %u  channel-count = %d\n",
+		nr_pages, pvt->channel_count);
 
 	return nr_pages;
 }
@@ -2249,80 +2149,73 @@ static u32 amd64_csrow_nr_pages(struct amd64_pvt *pvt, u8 dct, int csrow_nr)
  */
 static int init_csrows(struct mem_ctl_info *mci)
 {
-	struct amd64_pvt *pvt = mci->pvt_info;
 	struct csrow_info *csrow;
-	struct dimm_info *dimm;
-	enum edac_type edac_mode;
-	enum mem_type mtype;
-	int i, j, empty = 1;
-	int nr_pages = 0;
+	struct amd64_pvt *pvt = mci->pvt_info;
+	u64 input_addr_min, input_addr_max, sys_addr, base, mask;
 	u32 val;
+	int i, empty = 1;
 
 	amd64_read_pci_cfg(pvt->F3, NBCFG, &val);
 
 	pvt->nbcfg = val;
 
-	edac_dbg(0, "node %d, NBCFG=0x%08x[ChipKillEccCap: %d|DramEccEn: %d]\n",
-		 pvt->mc_node_id, val,
-		 !!(val & NBCFG_CHIPKILL), !!(val & NBCFG_ECC_ENABLE));
+	debugf0("node %d, NBCFG=0x%08x[ChipKillEccCap: %d|DramEccEn: %d]\n",
+		pvt->mc_node_id, val,
+		!!(val & NBCFG_CHIPKILL), !!(val & NBCFG_ECC_ENABLE));
 
-	/*
-	 * We iterate over DCT0 here but we look at DCT1 in parallel, if needed.
-	 */
 	for_each_chip_select(i, 0, pvt) {
-		bool row_dct0 = !!csrow_enabled(i, 0, pvt);
-		bool row_dct1 = false;
+		csrow = &mci->csrows[i];
 
-		if (pvt->fam != 0xf)
-			row_dct1 = !!csrow_enabled(i, 1, pvt);
-
-		if (!row_dct0 && !row_dct1)
+		if (!csrow_enabled(i, 0, pvt)) {
+			debugf1("----CSROW %d EMPTY for node %d\n", i,
+				pvt->mc_node_id);
 			continue;
+		}
 
-		csrow = mci->csrows[i];
+		debugf1("----CSROW %d VALID for MC node %d\n",
+			i, pvt->mc_node_id);
+
 		empty = 0;
+		csrow->nr_pages = amd64_csrow_nr_pages(pvt, 0, i);
+		find_csrow_limits(mci, i, &input_addr_min, &input_addr_max);
+		sys_addr = input_addr_to_sys_addr(mci, input_addr_min);
+		csrow->first_page = (u32) (sys_addr >> PAGE_SHIFT);
+		sys_addr = input_addr_to_sys_addr(mci, input_addr_max);
+		csrow->last_page = (u32) (sys_addr >> PAGE_SHIFT);
 
-		edac_dbg(1, "MC node: %d, csrow: %d\n",
-			    pvt->mc_node_id, i);
+		get_cs_base_and_mask(pvt, i, 0, &base, &mask);
+		csrow->page_mask = ~mask;
+		/* 8 bytes of resolution */
 
-		if (row_dct0) {
-			nr_pages = amd64_csrow_nr_pages(pvt, 0, i);
-			csrow->channels[0]->dimm->nr_pages = nr_pages;
-		}
+		csrow->mtype = amd64_determine_memory_type(pvt, i);
 
-		/* K8 has only one DCT */
-		if (pvt->fam != 0xf && row_dct1) {
-			int row_dct1_pages = amd64_csrow_nr_pages(pvt, 1, i);
-
-			csrow->channels[1]->dimm->nr_pages = row_dct1_pages;
-			nr_pages += row_dct1_pages;
-		}
-
-		mtype = amd64_determine_memory_type(pvt, i);
-
-		edac_dbg(1, "Total csrow%d pages: %u\n", i, nr_pages);
+		debugf1("  for MC node %d csrow %d:\n", pvt->mc_node_id, i);
+		debugf1("    input_addr_min: 0x%lx input_addr_max: 0x%lx\n",
+			(unsigned long)input_addr_min,
+			(unsigned long)input_addr_max);
+		debugf1("    sys_addr: 0x%lx  page_mask: 0x%lx\n",
+			(unsigned long)sys_addr, csrow->page_mask);
+		debugf1("    nr_pages: %u  first_page: 0x%lx "
+			"last_page: 0x%lx\n",
+			(unsigned)csrow->nr_pages,
+			csrow->first_page, csrow->last_page);
 
 		/*
 		 * determine whether CHIPKILL or JUST ECC or NO ECC is operating
 		 */
 		if (pvt->nbcfg & NBCFG_ECC_ENABLE)
-			edac_mode = (pvt->nbcfg & NBCFG_CHIPKILL) ?
-				    EDAC_S4ECD4ED : EDAC_SECDED;
+			csrow->edac_mode =
+			    (pvt->nbcfg & NBCFG_CHIPKILL) ?
+			    EDAC_S4ECD4ED : EDAC_SECDED;
 		else
-			edac_mode = EDAC_NONE;
-
-		for (j = 0; j < pvt->channel_count; j++) {
-			dimm = csrow->channels[j]->dimm;
-			dimm->mtype = mtype;
-			dimm->edac_mode = edac_mode;
-		}
+			csrow->edac_mode = EDAC_NONE;
 	}
 
 	return empty;
 }
 
 /* get all cores on this DCT */
-static void get_cpus_on_this_dct_cpumask(struct cpumask *mask, u16 nid)
+static void get_cpus_on_this_dct_cpumask(struct cpumask *mask, unsigned nid)
 {
 	int cpu;
 
@@ -2332,7 +2225,7 @@ static void get_cpus_on_this_dct_cpumask(struct cpumask *mask, u16 nid)
 }
 
 /* check MCG_CTL on all the cpus on this node */
-static bool amd64_nb_mce_bank_enabled_on_node(u16 nid)
+static bool amd64_nb_mce_bank_enabled_on_node(unsigned nid)
 {
 	cpumask_var_t mask;
 	int cpu, nbe;
@@ -2351,9 +2244,9 @@ static bool amd64_nb_mce_bank_enabled_on_node(u16 nid)
 		struct msr *reg = per_cpu_ptr(msrs, cpu);
 		nbe = reg->l & MSR_MCGCTL_NBE;
 
-		edac_dbg(0, "core: %u, MCG_CTL: 0x%llx, NB MSR is %s\n",
-			 cpu, reg->q,
-			 (nbe ? "enabled" : "disabled"));
+		debugf0("core: %u, MCG_CTL: 0x%llx, NB MSR is %s\n",
+			cpu, reg->q,
+			(nbe ? "enabled" : "disabled"));
 
 		if (!nbe)
 			goto out;
@@ -2365,7 +2258,7 @@ out:
 	return ret;
 }
 
-static int toggle_ecc_err_reporting(struct ecc_settings *s, u16 nid, bool on)
+static int toggle_ecc_err_reporting(struct ecc_settings *s, u8 nid, bool on)
 {
 	cpumask_var_t cmask;
 	int cpu;
@@ -2403,7 +2296,7 @@ static int toggle_ecc_err_reporting(struct ecc_settings *s, u16 nid, bool on)
 	return 0;
 }
 
-static bool enable_ecc_error_reporting(struct ecc_settings *s, u16 nid,
+static bool enable_ecc_error_reporting(struct ecc_settings *s, u8 nid,
 				       struct pci_dev *F3)
 {
 	bool ret = true;
@@ -2424,8 +2317,8 @@ static bool enable_ecc_error_reporting(struct ecc_settings *s, u16 nid,
 
 	amd64_read_pci_cfg(F3, NBCFG, &value);
 
-	edac_dbg(0, "1: node %d, NBCFG=0x%08x[DramEccEn: %d]\n",
-		 nid, value, !!(value & NBCFG_ECC_ENABLE));
+	debugf0("1: node %d, NBCFG=0x%08x[DramEccEn: %d]\n",
+		nid, value, !!(value & NBCFG_ECC_ENABLE));
 
 	if (!(value & NBCFG_ECC_ENABLE)) {
 		amd64_warn("DRAM ECC disabled on this node, enabling...\n");
@@ -2449,13 +2342,13 @@ static bool enable_ecc_error_reporting(struct ecc_settings *s, u16 nid,
 		s->flags.nb_ecc_prev = 1;
 	}
 
-	edac_dbg(0, "2: node %d, NBCFG=0x%08x[DramEccEn: %d]\n",
-		 nid, value, !!(value & NBCFG_ECC_ENABLE));
+	debugf0("2: node %d, NBCFG=0x%08x[DramEccEn: %d]\n",
+		nid, value, !!(value & NBCFG_ECC_ENABLE));
 
 	return ret;
 }
 
-static void restore_ecc_error_reporting(struct ecc_settings *s, u16 nid,
+static void restore_ecc_error_reporting(struct ecc_settings *s, u8 nid,
 					struct pci_dev *F3)
 {
 	u32 value, mask = 0x3;		/* UECC/CECC enable */
@@ -2494,7 +2387,7 @@ static const char *ecc_msg =
 	"'ecc_enable_override'.\n"
 	" (Note that use of the override may cause unknown side effects.)\n";
 
-static bool ecc_enabled(struct pci_dev *F3, u16 nid)
+static bool ecc_enabled(struct pci_dev *F3, u8 nid)
 {
 	u32 value;
 	u8 ecc_en = 0;
@@ -2518,32 +2411,26 @@ static bool ecc_enabled(struct pci_dev *F3, u16 nid)
 	return true;
 }
 
-static int set_mc_sysfs_attrs(struct mem_ctl_info *mci)
+struct mcidev_sysfs_attribute sysfs_attrs[ARRAY_SIZE(amd64_dbg_attrs) +
+					  ARRAY_SIZE(amd64_inj_attrs) +
+					  1];
+
+struct mcidev_sysfs_attribute terminator = { .attr = { .name = NULL } };
+
+static void set_mc_sysfs_attrs(struct mem_ctl_info *mci)
 {
-	struct amd64_pvt *pvt = mci->pvt_info;
-	int rc;
+	unsigned int i = 0, j = 0;
 
-	rc = amd64_create_sysfs_dbg_files(mci);
-	if (rc < 0)
-		return rc;
+	for (; i < ARRAY_SIZE(amd64_dbg_attrs); i++)
+		sysfs_attrs[i] = amd64_dbg_attrs[i];
 
-	if (pvt->fam >= 0x10) {
-		rc = amd64_create_sysfs_inject_files(mci);
-		if (rc < 0)
-			return rc;
-	}
+	if (boot_cpu_data.x86 >= 0x10)
+		for (j = 0; j < ARRAY_SIZE(amd64_inj_attrs); j++, i++)
+			sysfs_attrs[i] = amd64_inj_attrs[j];
 
-	return 0;
-}
+	sysfs_attrs[i] = terminator;
 
-static void del_mc_sysfs_attrs(struct mem_ctl_info *mci)
-{
-	struct amd64_pvt *pvt = mci->pvt_info;
-
-	amd64_remove_sysfs_dbg_files(mci);
-
-	if (pvt->fam >= 0x10)
-		amd64_remove_sysfs_inject_files(mci);
+	mci->mc_driver_sysfs_attributes = sysfs_attrs;
 }
 
 static void setup_mci_misc_attrs(struct mem_ctl_info *mci,
@@ -2577,14 +2464,10 @@ static void setup_mci_misc_attrs(struct mem_ctl_info *mci,
  */
 static struct amd64_family_type *amd64_per_family_init(struct amd64_pvt *pvt)
 {
+	u8 fam = boot_cpu_data.x86;
 	struct amd64_family_type *fam_type = NULL;
 
-	pvt->ext_model  = boot_cpu_data.x86_model >> 4;
-	pvt->stepping	= boot_cpu_data.x86_mask;
-	pvt->model	= boot_cpu_data.x86_model;
-	pvt->fam	= boot_cpu_data.x86;
-
-	switch (pvt->fam) {
+	switch (fam) {
 	case 0xf:
 		fam_type		= &amd64_family_types[K8_CPUS];
 		pvt->ops		= &amd64_family_types[K8_CPUS].ops;
@@ -2596,24 +2479,8 @@ static struct amd64_family_type *amd64_per_family_init(struct amd64_pvt *pvt)
 		break;
 
 	case 0x15:
-		if (pvt->model == 0x30) {
-			fam_type	= &amd64_family_types[F15_M30H_CPUS];
-			pvt->ops	= &amd64_family_types[F15_M30H_CPUS].ops;
-			break;
-		}
-
 		fam_type		= &amd64_family_types[F15_CPUS];
 		pvt->ops		= &amd64_family_types[F15_CPUS].ops;
-		break;
-
-	case 0x16:
-		if (pvt->model == 0x30) {
-			fam_type = &amd64_family_types[F16_M30H_CPUS];
-			pvt->ops = &amd64_family_types[F16_M30H_CPUS].ops;
-			break;
-		}
-		fam_type		= &amd64_family_types[F16_CPUS];
-		pvt->ops		= &amd64_family_types[F16_CPUS].ops;
 		break;
 
 	default:
@@ -2621,8 +2488,10 @@ static struct amd64_family_type *amd64_per_family_init(struct amd64_pvt *pvt)
 		return NULL;
 	}
 
+	pvt->ext_model = boot_cpu_data.x86_model >> 4;
+
 	amd64_info("%s %sdetected (node %d).\n", fam_type->ctl_name,
-		     (pvt->fam == 0xf ?
+		     (fam == 0xf ?
 				(pvt->ext_model >= K8_REV_F  ? "revF or later "
 							     : "revE or earlier ")
 				 : ""), pvt->mc_node_id);
@@ -2634,9 +2503,8 @@ static int amd64_init_one_instance(struct pci_dev *F2)
 	struct amd64_pvt *pvt = NULL;
 	struct amd64_family_type *fam_type = NULL;
 	struct mem_ctl_info *mci = NULL;
-	struct edac_mc_layer layers[2];
 	int err = 0, ret;
-	u16 nid = amd_get_node_id(F2);
+	u8 nid = get_node_id(F2);
 
 	ret = -ENOMEM;
 	pvt = kzalloc(sizeof(struct amd64_pvt), GFP_KERNEL);
@@ -2669,39 +2537,24 @@ static int amd64_init_one_instance(struct pci_dev *F2)
 		goto err_siblings;
 
 	ret = -ENOMEM;
-	layers[0].type = EDAC_MC_LAYER_CHIP_SELECT;
-	layers[0].size = pvt->csels[0].b_cnt;
-	layers[0].is_virt_csrow = true;
-	layers[1].type = EDAC_MC_LAYER_CHANNEL;
-
-	/*
-	 * Always allocate two channels since we can have setups with DIMMs on
-	 * only one channel. Also, this simplifies handling later for the price
-	 * of a couple of KBs tops.
-	 */
-	layers[1].size = 2;
-	layers[1].is_virt_csrow = false;
-
-	mci = edac_mc_alloc(nid, ARRAY_SIZE(layers), layers, 0);
+	mci = edac_mc_alloc(0, pvt->csels[0].b_cnt, pvt->channel_count, nid);
 	if (!mci)
 		goto err_siblings;
 
 	mci->pvt_info = pvt;
-	mci->pdev = &pvt->F2->dev;
+	mci->dev = &pvt->F2->dev;
 
 	setup_mci_misc_attrs(mci, fam_type);
 
 	if (init_csrows(mci))
 		mci->edac_cap = EDAC_FLAG_NONE;
 
+	set_mc_sysfs_attrs(mci);
+
 	ret = -ENODEV;
 	if (edac_mc_add_mc(mci)) {
-		edac_dbg(1, "failed edac_mc_add_mc()\n");
+		debugf1("failed edac_mc_add_mc()\n");
 		goto err_add_mc;
-	}
-	if (set_mc_sysfs_attrs(mci)) {
-		edac_dbg(1, "failed edac_mc_add_mc()\n");
-		goto err_add_sysfs;
 	}
 
 	/* register stuff with EDAC MCE */
@@ -2716,8 +2569,6 @@ static int amd64_init_one_instance(struct pci_dev *F2)
 
 	return 0;
 
-err_add_sysfs:
-	edac_mc_del_mc(mci->pdev);
 err_add_mc:
 	edac_mc_free(mci);
 
@@ -2731,17 +2582,17 @@ err_ret:
 	return ret;
 }
 
-static int amd64_probe_one_instance(struct pci_dev *pdev,
-				    const struct pci_device_id *mc_type)
+static int __devinit amd64_probe_one_instance(struct pci_dev *pdev,
+					     const struct pci_device_id *mc_type)
 {
-	u16 nid = amd_get_node_id(pdev);
+	u8 nid = get_node_id(pdev);
 	struct pci_dev *F3 = node_to_amd_nb(nid)->misc;
 	struct ecc_settings *s;
 	int ret = 0;
 
 	ret = pci_enable_device(pdev);
 	if (ret < 0) {
-		edac_dbg(0, "ret=%d\n", ret);
+		debugf0("ret=%d\n", ret);
 		return -EIO;
 	}
 
@@ -2780,18 +2631,14 @@ err_out:
 	return ret;
 }
 
-static void amd64_remove_one_instance(struct pci_dev *pdev)
+static void __devexit amd64_remove_one_instance(struct pci_dev *pdev)
 {
 	struct mem_ctl_info *mci;
 	struct amd64_pvt *pvt;
-	u16 nid = amd_get_node_id(pdev);
+	u8 nid = get_node_id(pdev);
 	struct pci_dev *F3 = node_to_amd_nb(nid)->misc;
 	struct ecc_settings *s = ecc_stngs[nid];
 
-	mci = find_mci_by_dev(&pdev->dev);
-	WARN_ON(!mci);
-
-	del_mc_sysfs_attrs(mci);
 	/* Remove from EDAC CORE tracking list */
 	mci = edac_mc_del_mc(&pdev->dev);
 	if (!mci)
@@ -2823,7 +2670,7 @@ static void amd64_remove_one_instance(struct pci_dev *pdev)
  * PCI core identifies what devices are on a system during boot, and then
  * inquiry this table to see if this driver is for a given device found.
  */
-static DEFINE_PCI_DEVICE_TABLE(amd64_pci_table) = {
+static const struct pci_device_id amd64_pci_table[] __devinitdata = {
 	{
 		.vendor		= PCI_VENDOR_ID_AMD,
 		.device		= PCI_DEVICE_ID_AMD_K8_NB_MEMCTL,
@@ -2848,30 +2695,6 @@ static DEFINE_PCI_DEVICE_TABLE(amd64_pci_table) = {
 		.class		= 0,
 		.class_mask	= 0,
 	},
-	{
-		.vendor		= PCI_VENDOR_ID_AMD,
-		.device		= PCI_DEVICE_ID_AMD_15H_M30H_NB_F2,
-		.subvendor	= PCI_ANY_ID,
-		.subdevice	= PCI_ANY_ID,
-		.class		= 0,
-		.class_mask	= 0,
-	},
-	{
-		.vendor		= PCI_VENDOR_ID_AMD,
-		.device		= PCI_DEVICE_ID_AMD_16H_NB_F2,
-		.subvendor	= PCI_ANY_ID,
-		.subdevice	= PCI_ANY_ID,
-		.class		= 0,
-		.class_mask	= 0,
-	},
-	{
-		.vendor		= PCI_VENDOR_ID_AMD,
-		.device		= PCI_DEVICE_ID_AMD_16H_M30H_NB_F2,
-		.subvendor	= PCI_ANY_ID,
-		.subdevice	= PCI_ANY_ID,
-		.class		= 0,
-		.class_mask	= 0,
-	},
 
 	{0, }
 };
@@ -2880,7 +2703,7 @@ MODULE_DEVICE_TABLE(pci, amd64_pci_table);
 static struct pci_driver amd64_pci_driver = {
 	.name		= EDAC_MOD_STR,
 	.probe		= amd64_probe_one_instance,
-	.remove		= amd64_remove_one_instance,
+	.remove		= __devexit_p(amd64_remove_one_instance),
 	.id_table	= amd64_pci_table,
 };
 

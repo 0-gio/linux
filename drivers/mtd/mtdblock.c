@@ -30,6 +30,7 @@
 #include <linux/vmalloc.h>
 
 #include <linux/blkdev.h>
+
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/blktrans.h>
 #include <linux/mutex.h>
@@ -37,7 +38,7 @@
 
 struct mtdblk_dev {
 	struct mtd_blktrans_dev mbd;
-        struct device dev;
+	struct device dev;
 	int count;
 	struct mutex cache_mutex;
 	unsigned char *cache_data;
@@ -46,57 +47,7 @@ struct mtdblk_dev {
 	enum { STATE_EMPTY, STATE_CLEAN, STATE_DIRTY } cache_state;
 };
 
-static DEFINE_MUTEX(mtdblks_lock);
-
-#ifdef CONFIG_PM
-static int mtdblock_dev_suspend(struct device *dev);
-static int mtdblock_dev_resume(struct device *dev);
-
-static struct dev_pm_ops mtdblock_dev_pm = {
-        .suspend = mtdblock_dev_suspend,
-        .resume = mtdblock_dev_resume,
-};
-
-static int mtdblock_dev_suspend(struct device *dev)
-{
-        struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, dev);
-
-        if (mtdblk) {
-                spin_lock_irq(mtdblk->mbd.rq->queue_lock);
-                blk_stop_queue(mtdblk->mbd.rq);
-                spin_unlock_irq(mtdblk->mbd.rq->queue_lock);
-                down(&mtdblk->mbd.thread_sem);
-        }
-        return 0;
-}
-
-static int mtdblock_dev_resume(struct device *dev)
-{
-        struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, dev);
-
-        if (mtdblk){
-                up(&mtdblk->mbd.thread_sem);
-                spin_lock_irq(mtdblk->mbd.rq->queue_lock);
-                blk_start_queue(mtdblk->mbd.rq);
-                spin_unlock_irq(mtdblk->mbd.rq->queue_lock);
-        }
-        return 0;
-}
-
-#endif
-static void mtdblk_release(struct device *dev)
-{
-        return;
-}
-
-static struct class mtdblock_class = {
-        .name = "mtdblock",
-        .owner = THIS_MODULE,
-#ifdef CONFIG_PM
-        .pm = &mtdblock_dev_pm,
-#endif
-        .dev_release = mtdblk_release,
-};
+static struct mutex mtdblks_lock;
 
 /*
  * Cache stuff...
@@ -107,6 +58,61 @@ static struct class mtdblock_class = {
  * and to speed things up, we locally cache a whole flash sector while it is
  * being written to until a different sector is required.
  */
+
+#ifdef CONFIG_PM
+static int mtdblock_dev_suspend(struct device *dev);
+static int mtdblock_dev_resume(struct device *dev);
+
+static struct dev_pm_ops mtdblock_dev_pm = {
+	.suspend = mtdblock_dev_suspend,
+	.resume = mtdblock_dev_resume,
+};
+
+static int mtdblock_dev_suspend(struct device *dev)
+{
+	struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, dev);
+
+	if (mtdblk) {
+		spin_lock_irq(mtdblk->mbd.rq->queue_lock);
+		blk_stop_queue(mtdblk->mbd.rq);
+		spin_unlock_irq(mtdblk->mbd.rq->queue_lock);
+#ifdef CONFIG_ARCH_GEN3
+		down(&mtdblk->mbd.thread_sem);
+#endif
+	}
+	return 0;
+}
+
+static int mtdblock_dev_resume(struct device *dev)
+{
+	struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, dev);
+
+	if (mtdblk){
+#ifdef CONFIG_ARCH_GEN3
+		up(&mtdblk->mbd.thread_sem);
+#endif
+		spin_lock_irq(mtdblk->mbd.rq->queue_lock);
+		blk_start_queue(mtdblk->mbd.rq);
+		spin_unlock_irq(mtdblk->mbd.rq->queue_lock);
+	}
+	return 0;
+}
+
+#endif
+
+static void mtdblk_release(struct device *dev)
+{
+	return;
+}
+
+static struct class mtdblock_class = {
+	.name = "mtdblock",
+	.owner = THIS_MODULE,
+#ifdef CONFIG_PM
+	.pm = &mtdblock_dev_pm,
+#endif
+	.dev_release = mtdblk_release,
+};
 
 static void erase_callback(struct erase_info *done)
 {
@@ -137,7 +143,7 @@ static int erase_write (struct mtd_info *mtd, unsigned long pos,
 	set_current_state(TASK_INTERRUPTIBLE);
 	add_wait_queue(&wait_q, &wait);
 
-	ret = mtd_erase(mtd, &erase);
+	ret = mtd->erase(mtd, &erase);
 	if (ret) {
 		set_current_state(TASK_RUNNING);
 		remove_wait_queue(&wait_q, &wait);
@@ -154,7 +160,7 @@ static int erase_write (struct mtd_info *mtd, unsigned long pos,
 	 * Next, write the data to flash.
 	 */
 
-	ret = mtd_write(mtd, pos, len, &retlen, buf);
+	ret = mtd->write(mtd, pos, len, &retlen, buf);
 	if (ret)
 		return ret;
 	if (retlen != len)
@@ -171,7 +177,7 @@ static int write_cached_data (struct mtdblk_dev *mtdblk)
 	if (mtdblk->cache_state != STATE_DIRTY)
 		return 0;
 
-	pr_debug("mtdblock: writing cached data for \"%s\" "
+	DEBUG(MTD_DEBUG_LEVEL2, "mtdblock: writing cached data for \"%s\" "
 			"at 0x%lx, size 0x%x\n", mtd->name,
 			mtdblk->cache_offset, mtdblk->cache_size);
 
@@ -200,11 +206,11 @@ static int do_cached_write (struct mtdblk_dev *mtdblk, unsigned long pos,
 	size_t retlen;
 	int ret;
 
-	pr_debug("mtdblock: write on \"%s\" at 0x%lx, size 0x%x\n",
+	DEBUG(MTD_DEBUG_LEVEL2, "mtdblock: write on \"%s\" at 0x%lx, size 0x%x\n",
 		mtd->name, pos, len);
 
 	if (!sect_size)
-		return mtd_write(mtd, pos, len, &retlen, buf);
+		return mtd->write(mtd, pos, len, &retlen, buf);
 
 	while (len > 0) {
 		unsigned long sect_start = (pos/sect_size)*sect_size;
@@ -236,8 +242,8 @@ static int do_cached_write (struct mtdblk_dev *mtdblk, unsigned long pos,
 			    mtdblk->cache_offset != sect_start) {
 				/* fill the cache with the current sector */
 				mtdblk->cache_state = STATE_EMPTY;
-				ret = mtd_read(mtd, sect_start, sect_size,
-					       &retlen, mtdblk->cache_data);
+				ret = mtd->read(mtd, sect_start, sect_size,
+						&retlen, mtdblk->cache_data);
 				if (ret)
 					return ret;
 				if (retlen != sect_size)
@@ -270,11 +276,11 @@ static int do_cached_read (struct mtdblk_dev *mtdblk, unsigned long pos,
 	size_t retlen;
 	int ret;
 
-	pr_debug("mtdblock: read on \"%s\" at 0x%lx, size 0x%x\n",
+	DEBUG(MTD_DEBUG_LEVEL2, "mtdblock: read on \"%s\" at 0x%lx, size 0x%x\n",
 			mtd->name, pos, len);
 
 	if (!sect_size)
-		return mtd_read(mtd, pos, len, &retlen, buf);
+		return mtd->read(mtd, pos, len, &retlen, buf);
 
 	while (len > 0) {
 		unsigned long sect_start = (pos/sect_size)*sect_size;
@@ -293,7 +299,7 @@ static int do_cached_read (struct mtdblk_dev *mtdblk, unsigned long pos,
 		    mtdblk->cache_offset == sect_start) {
 			memcpy (buf, mtdblk->cache_data + offset, size);
 		} else {
-			ret = mtd_read(mtd, pos, size, &retlen, buf);
+			ret = mtd->read(mtd, pos, size, &retlen, buf);
 			if (ret)
 				return ret;
 			if (retlen != size)
@@ -335,7 +341,7 @@ static int mtdblock_open(struct mtd_blktrans_dev *mbd)
 {
 	struct mtdblk_dev *mtdblk = container_of(mbd, struct mtdblk_dev, mbd);
 
-	pr_debug("mtdblock_open\n");
+	DEBUG(MTD_DEBUG_LEVEL1,"mtdblock_open\n");
 
 	mutex_lock(&mtdblks_lock);
 	if (mtdblk->count) {
@@ -355,16 +361,16 @@ static int mtdblock_open(struct mtd_blktrans_dev *mbd)
 
 	mutex_unlock(&mtdblks_lock);
 
-	pr_debug("ok\n");
+	DEBUG(MTD_DEBUG_LEVEL1, "ok\n");
 
 	return 0;
 }
 
-static void mtdblock_release(struct mtd_blktrans_dev *mbd)
+static int mtdblock_release(struct mtd_blktrans_dev *mbd)
 {
 	struct mtdblk_dev *mtdblk = container_of(mbd, struct mtdblk_dev, mbd);
 
-	pr_debug("mtdblock_release\n");
+   	DEBUG(MTD_DEBUG_LEVEL1, "mtdblock_release\n");
 
 	mutex_lock(&mtdblks_lock);
 
@@ -373,18 +379,17 @@ static void mtdblock_release(struct mtd_blktrans_dev *mbd)
 	mutex_unlock(&mtdblk->cache_mutex);
 
 	if (!--mtdblk->count) {
-		/*
-		 * It was the last usage. Free the cache, but only sync if
-		 * opened for writing.
-		 */
-		if (mbd->file_mode & FMODE_WRITE)
-			mtd_sync(mbd->mtd);
+		/* It was the last usage. Free the cache */
+		if (mbd->mtd->sync)
+			mbd->mtd->sync(mbd->mtd);
 		vfree(mtdblk->cache_data);
 	}
 
 	mutex_unlock(&mtdblks_lock);
 
-	pr_debug("ok\n");
+	DEBUG(MTD_DEBUG_LEVEL1, "ok\n");
+
+	return 0;
 }
 
 static int mtdblock_flush(struct mtd_blktrans_dev *dev)
@@ -394,7 +399,9 @@ static int mtdblock_flush(struct mtd_blktrans_dev *dev)
 	mutex_lock(&mtdblk->cache_mutex);
 	write_cached_data(mtdblk);
 	mutex_unlock(&mtdblk->cache_mutex);
-	mtd_sync(dev->mtd);
+
+	if (dev->mtd->sync)
+		dev->mtd->sync(dev->mtd);
 	return 0;
 }
 
@@ -410,12 +417,12 @@ static void mtdblock_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 
 	dev->mbd.size = mtd->size >> 9;
 	dev->mbd.tr = tr;
-
-        dev->dev.class = &mtdblock_class;
-        dev_set_name(&dev->dev, "mtdblock%d", mtd->index);
-        dev_set_drvdata(&dev->dev, dev);
-        if (device_register(&dev->dev) != 0)
-                return;
+	
+	dev->dev.class = &mtdblock_class;
+	dev_set_name(&dev->dev, "mtdblock%d", mtd->index);
+ 	dev_set_drvdata(&dev->dev, dev);   
+	if (device_register(&dev->dev) != 0)
+		return;
 
 	if (!(mtd->flags & MTD_WRITEABLE))
 		dev->mbd.readonly = 1;
@@ -426,11 +433,11 @@ static void mtdblock_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 
 static void mtdblock_remove_dev(struct mtd_blktrans_dev *dev)
 {
-        struct mtdblk_dev *mtdblk_dev = container_of(dev, struct mtdblk_dev, mbd);
+	struct mtdblk_dev *mtdblk_dev = container_of(dev, struct mtdblk_dev, mbd);
 
 	del_mtd_blktrans_dev(dev);
-        device_unregister(&mtdblk_dev->dev);
-        dev_set_drvdata(&mtdblk_dev->dev, NULL);
+	device_unregister(&mtdblk_dev->dev);
+ 	dev_set_drvdata(&mtdblk_dev->dev, NULL);   
 }
 
 static struct mtd_blktrans_ops mtdblock_tr = {
@@ -450,18 +457,20 @@ static struct mtd_blktrans_ops mtdblock_tr = {
 
 static int __init init_mtdblock(void)
 {
-        int ret = 0;
-        ret = class_register(&mtdblock_class);
-        if (ret)
-                return ret;
+	int ret = 0;
 
+	mutex_init(&mtdblks_lock);
+	
+	ret = class_register(&mtdblock_class);
+	if (ret)
+		return ret;
 	return register_mtd_blktrans(&mtdblock_tr);
 }
 
 static void __exit cleanup_mtdblock(void)
 {
 	deregister_mtd_blktrans(&mtdblock_tr);
-        class_unregister(&mtdblock_class);
+	class_unregister(&mtdblock_class);
 }
 
 module_init(init_mtdblock);

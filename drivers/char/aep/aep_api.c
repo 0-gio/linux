@@ -205,7 +205,6 @@ aep_result_t aep_gpio_write_no_lock(uint32_t gpio_address_offset,
 {
 
 	ipl_t *gpio_ipl;
-	aep_ipc_sizes_t io_sizes;
 	aep_result_t rc = AEP_SUCCESS;
 
 	AEP_API_ENTER(&rc);
@@ -228,8 +227,6 @@ aep_result_t aep_gpio_write_no_lock(uint32_t gpio_address_offset,
 		gpio_ipl->gpio_read_write.write_data = 0;
 	else
 		gpio_ipl->gpio_read_write.write_data = (1<<bit_num);
-
-	io_sizes.ipl_size = sizeof(ipl_gpio_read_write_t);
 
 	rc = aep_host_send_ipc_wq(IPC_AEP_READ_WRITE, gpio_ipl, NULL);
 
@@ -270,7 +267,7 @@ aep_result_t aep_get_fw(uint32_t *fw_ver)
 	io_sizes.opl_size = sizeof(fw_version);
 
 	rc = aep_host_send_ipc(IPC_AEP_FW_VER, io_sizes,
-					NULL, (opl_t *) &fw_version);
+					NULL, (opl_t *) &fw_version);	
 
 	AEP_API_EXIT();
 	return rc;

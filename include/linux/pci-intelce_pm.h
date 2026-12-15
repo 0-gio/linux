@@ -28,11 +28,12 @@
 #ifndef __PCI_INTELCE_PM_H__
 #define __PCI_INTELCE_PM_H__
 
-typedef struct intel_pm_pci_ops_t
+typedef struct intel_pm_pci_ops_t 
 {
 	bool        (*is_manageable)(struct pci_dev *dev);
 	int         (*set_state)    (struct pci_dev *dev, pci_power_t state);
 	pci_power_t (*choose_state) (struct pci_dev *dev);
+	bool        (*can_wakeup)   (struct pci_dev *dev);
 	int         (*sleep_wake)   (struct pci_dev *dev, bool enable);
 } intel_pm_pci_ops_t;
 

@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
  *
- *   mips-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -195,13 +194,13 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned int start = 0, limit = 0;
 	unsigned long stackdata;
 	unsigned long __user *sp;
-	mm_segment_t old_fs = get_fs();
+	mm_segment_t old_fs;
 
 	if(pregs == NULL) {
 		return;
 	}
 	sp = (unsigned long __user *)pregs->sp;
-
+	old_fs = get_fs();
 	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
 		if (limit > 39) {
 			break;

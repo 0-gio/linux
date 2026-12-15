@@ -91,9 +91,6 @@ endif
 ifeq ($(CONFIG_AVM_WATCHDOG),y)
     avm-objs	 += ar7wdt_main.o \
                     ar7wdt_file.o 
-ifeq ($(CONFIG_AVM_WATCHDOG_SHIM),y)
-   avm-objs += ar7wdt_hw_shim.o
-endif
 ifeq ($(CONFIG_MIPS_UR8),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
@@ -128,10 +125,8 @@ ifeq ($(CONFIG_ARCH_DAVINCI),y)
 	avm-objs     += davinci_watchdog_hw.o
 endif
 ifeq ($(CONFIG_X86),y)
-	avm-objs     += checkpoint_proc.o
-	ifneq ($(CONFIG_MACH_PUMA7),y)
-	avm-objs     += ar7wdt_hw_wdtremote.o
-	endif
+	avm-objs     += ar7wdt_hw_wdtremote.o \
+					checkpoint_proc.o
 endif
 ifeq ($(CONFIG_MACH_BCM963138),y)
 	avm-objs     += brcm_wdt.o \

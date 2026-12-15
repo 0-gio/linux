@@ -243,11 +243,6 @@ struct tffs_fops_handle *tffs_open_panic(void)
 
     handle = NULL;
 
-    if(panic_log_workspace == NULL){
-        pr_err("[%s] no panic log workspace available\n", __func__);
-        goto err_out;
-    }
-
     if(test_and_set_bit(PANIC_HANDLE_USE_BIT, &panic_handle_use)){
         pr_err("[%s] panic handle already used\n", __func__);
         goto err_out;

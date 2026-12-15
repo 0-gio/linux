@@ -1155,7 +1155,7 @@ err_out:
 static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
 {
     struct TFFS_NAND_Block *blk, *best_blk;
-    uint32_t highest_ratio, curr_ratio;
+    uint32_t highest_ratio = 0, curr_ratio;
     size_t dead_space, live_space;
     int result;
 
@@ -2323,7 +2323,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
     struct mtd_info *mtd;
     int result;
     struct TFFS_NAND_Block *nand_blk, *tmp_blk;
-    uint32_t blkseq_nr;
 
     // pr_debug("[%s] Called\n", __func__);
 
@@ -2374,7 +2373,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 #endif
     result = 0;
     blk_addr = 0;
-    blkseq_nr = 0;
     while(blk_addr < (blocks * ctx->mtd->erasesize)){
 
         nand_blk = (struct TFFS_NAND_Block *)kzalloc(sizeof(*nand_blk), GFP_KERNEL);

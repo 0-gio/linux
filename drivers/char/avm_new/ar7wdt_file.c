@@ -50,7 +50,11 @@ typedef int INT32;
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
+#if defined (CONFIG_X86_PUMA7)
+#define DEVICE_NAME "avm_watchdog" //use iTCO_wdt as local hw watchdog
+#else
 #define DEVICE_NAME "watchdog"
+#endif
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
