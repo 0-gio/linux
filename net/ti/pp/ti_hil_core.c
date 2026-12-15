@@ -2,7 +2,7 @@
   GPL LICENSE SUMMARY
 
   Copyright(c) 2020-2023 MaxLinear, Inc.
-  Copyright(c) 2016-2020 Intel Corporation.
+  Copyright(c) 2008-2020 Intel Corporation.
 
   This program is free software; you can redistribute it and/or modify
   it under the terms of version 2 of the GNU General Public License as
@@ -17,6 +17,7 @@
   along with this program; if not, see http://www.gnu.org/licenses/.
  
   SPDX-License-Identifier: GPL-2.0-only
+
 */
 
 /**************************************************************************
@@ -32,85 +33,21 @@
 #include <linux/netdevice.h>
 #include <linux/inetdevice.h>
 #include <linux/rtnetlink.h>
-#include <linux/byteorder/generic.h>
 #include <linux/ti_hil.h>
 #include <linux/notifier.h>
 
 #if PUMA7_OR_NEWER_SOC_TYPE
-# ifdef CONFIG_ARM_AVALANCHE_SOC
-#  include "synopsys_gbe_interface.h"
-# else
-#  include <linux/avalanche/puma7/synopsys_gbe_interface.h>
-#  include <linux/avalanche/puma7/puma7_defs.h>
-# endif
+#ifdef CONFIG_ARM_AVALANCHE_SOC
+#include "synopsys_gbe_interface.h"
+#else
+#include <linux/avalanche/puma7/synopsys_gbe_interface.h>
+#include <linux/avalanche/puma7/puma7_defs.h>
 #endif
-
-#ifdef CONFIG_NF_CONNTRACK
-#include <linux/netfilter.h>
-#include <net/netfilter/nf_conntrack.h>
-#include <net/netfilter/nf_conntrack_helper.h>
-#include <linux/netfilter_ipv4/ip_tables.h>
-#endif
-
-#ifdef CONFIG_APPCPU_GW_PP_HANDLE
-#include <linux/skbuff.h>
-#include <linux/netdevice.h>
 #endif
 
 /**************************************************************************
  ***************************** Static Declarations  ***********************
  **************************************************************************/
-#ifdef CONFIG_APPCPU_GW_PP_HANDLE
-static unsigned int notifier_list_was_init = 0;
-static struct   atomic_notifier_head notifier_list;
-
-#ifndef CONFIG_TI_PACKET_PROCESSOR
-static unsigned int dropped_packets_bit_map;
-#define DROPPED_PACKETS_BITMAP_IS_SET(__n)          ((dropped_packets_bit_map & (1 << (__n))) != 0)
-#endif
-
-int hil_core_register_notifier_block(struct notifier_block *nb)
-{
-    if(!notifier_list_was_init)
-    {
-        notifier_list_was_init = 1;
-        ATOMIC_INIT_NOTIFIER_HEAD(&notifier_list);
-    }
-    atomic_notifier_chain_register(&notifier_list, nb);
-    return 0;
-}
-EXPORT_SYMBOL(hil_core_register_notifier_block);
-
-int hil_core_unregister_notifier_block(struct notifier_block *nb)
-{
-    if(!notifier_list_was_init)
-    {
-        return 0;
-    }
-
-    atomic_notifier_chain_unregister(&notifier_list, nb);
-    return 0;
-}
-EXPORT_SYMBOL(hil_core_unregister_notifier_block);
-
-/*!
- * \fn create_drop_session
- * \brief store the event in the pp info and send the packet to the ARM using data pipe
- *
- * \param sk_buff* skb to be sent
- * \param event    the specific drop event value
-*/
-int create_drop_session(struct sk_buff* skb, unsigned long event)
-{
-    struct hil_core_notifier_param param;
-
-    TI_HIL_NETDEV_SET_EVENT(skb, event);
-
-    param.skb = skb;
-    atomic_notifier_call_chain(&notifier_list, 0, &param);
-    return 0;
-}
-#endif /* CONFIG_APPCPU_GW_PP_HANDLE */
 
 /* HIL Core Event Handler for all networking events. */
 static int ti_hil_net_event_handler(struct notifier_block *chain, unsigned long event, void *ptr);
@@ -161,7 +98,7 @@ RAW_NOTIFIER_HEAD(pp_chain);
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
 
-/* Mac Counter feature session notification */
+/* Mac Counter feature */
 TI_HIL_MCS_START_SESSION ti_hil_mcs_ctl_start_session_notification_cb = NULL;
 EXPORT_SYMBOL(ti_hil_mcs_ctl_start_session_notification_cb);
 
@@ -365,110 +302,10 @@ int ti_hil_initialize (void)
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
-#ifdef CONFIG_TI_PACKET_PROCESSOR
 int ti_hil_pp_event(unsigned long val, void *v)
 {
-	return raw_notifier_call_chain(&pp_chain, val, v);
+    return raw_notifier_call_chain(&pp_chain, val, v);
 }
-#else /* CONFIG_TI_PACKET_PROCESSOR */
-int ti_hil_pp_event(unsigned long event, void *v)
-{
-    struct sk_buff*              skb;
-    struct xt_table              *xt;
-    /* Handle only the events currently supported in Atom SDK */
-    switch (event)
-    {
-        case TI_BRIDGE_PACKET_FLOODED:
-        {
-            /* Event indicates that the packet will now be flooded onto all interfaces. This can happen in any of the following cases:-
-             *  a) Unicast packet but no matching FDB entry is found.
-             *  b) Broadcast packet
-             *  c) Multicast packet but no layer2 extensions eg IGMP snooping exists */
-            skb = (struct sk_buff*) v;
-
-            /* In the intrusive mode profile these packets are not considered as candidates for acceleration so mark the packet BYPASS mode so that the egress hook is bypassed */
-            TI_HIL_ADD_PP_INFO_FLAGS(skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
-            break;
-        }
-#ifdef CONFIG_APPCPU_GW_PP_HANDLE
-        case TI_IP_DISCARD_PKT_IPV4:
-        case TI_IP_DISCARD_PKT_IPV6:
-            if (((event == TI_IP_DISCARD_PKT_IPV4) && DROPPED_PACKETS_BITMAP_IS_SET(4)) ||
-                ((event == TI_IP_DISCARD_PKT_IPV6) && DROPPED_PACKETS_BITMAP_IS_SET(6)))
-            {
-                /* Hanlde event*/
-            }
-            else
-            {
-                break;  /* Appropriate bit is not set, discard event */
-            }
-#ifdef CONFIG_NF_CONNTRACK
-        case TI_CT_NETFILTER_DISCARD_PKT:
-#endif
-        {
-            struct sk_buff* new_skb  = NULL;
-            skb = (struct sk_buff *)v;
-
-            if (!skb)
-            {
-                printk(KERN_NOTICE "%s[%u]: Recevied null skb. Failed to create drop session  \n", __FUNCTION__, __LINE__);
-                break;
-            }
-
-            if (SKB_GET_PP_INFO_P(skb)->input_device_index == 0)
-            {
-                break;
-            }
-
-            if(0 == skb->len)
-            {
-                break;
-            }
-
-            new_skb  = dev_alloc_skb(2048);
-            if(!new_skb)
-            {
-                printk(KERN_NOTICE "%s[%u]: failed to alloc skb \n", __FUNCTION__, __LINE__);
-                break;
-            }
-
-            memcpy(SKB_GET_COOKIE_P(new_skb), SKB_GET_COOKIE_P(skb), sizeof(SKB_INTEL_COOKIE));
-            memcpy(new_skb->data, skb->data, skb->len);
-            skb_put(new_skb, skb->len);
-
-            create_drop_session(new_skb, event);
-            break;
-        }
-
-        case TI_CT_NETFILTER_TABLE_UPDATE:
-        {
-            xt = (struct xt_table *)v; /* Get the netfilter table */
-
-            /* Flush all sessions only for NAT... No need to do anything for Mangle and Firewall */
-            if (strcmp (xt->name, "nat") == 0 || strcmp (xt->name, "filter") == 0)
-            {
-                /*pp_client MRPC call to invoke flush avalanche API on ARM to flush the session*/
-                if (avalanche_pp_flush_sessions( AVALANCHE_PP_MAX_VPID, PP_LIST_ID_ALL ) != PP_RC_SUCCESS)
-                {
-                    printk ("Error: Unable to flush all sessions\n");
-                    return 0;
-                }
-                printk ("NAT Table update all sessions flushed\n");
-            }
-            break;
-        }
-#endif /*  CONFIG_APPCPU_GW_PP_HANDLE */
-        default:
-        {
-            printk (KERN_NOTICE "Intrusive -> Does not handle event 0x%x\n", event);
-            break;
-        }
-
-    }
-    return 0;
-}
-#endif /* ! TI_PACKET_PROCESSOR */
-
 
 #if PUMA7_OR_NEWER_SOC_TYPE
 /**************************************************************************
@@ -562,7 +399,7 @@ void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_device *o
         if (origDev->netdev_copy_priv_hook)
         {
             origDev->netdev_copy_priv_hook(newDev, origDev);
-            newDev->netdev_copy_priv_hook = origDev->netdev_copy_priv_hook;
+	        newDev->netdev_copy_priv_hook = origDev->netdev_copy_priv_hook;
         }
     }
 #endif
@@ -619,7 +456,6 @@ int ti_hil_mcs_ctl_unregister_start_session_notification(void)
 
     return 0;
 }
-
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_register_start_session_notification
@@ -734,3 +570,4 @@ EXPORT_SYMBOL(ti_hil_unregister_start_session_notification);
 EXPORT_SYMBOL(ti_hil_register_delete_session_notification);
 EXPORT_SYMBOL(ti_hil_unregister_delete_session_notification);
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
+

@@ -2308,11 +2308,11 @@ __acquires(&pool->lock)
 	 */
 	lockdep_invariant_state(true);
 	trace_workqueue_execute_start(work);
-	avm_simple_profiling_log(avm_profile_data_type_workitem_begin,
-				(unsigned long)worker->current_func, 0);
+    avm_simple_profiling_log(avm_profile_data_type_workitem_begin, (unsigned int)worker->current_func, 
+                                                                   (unsigned int)work);
 	worker->current_func(work);
-	avm_simple_profiling_log(avm_profile_data_type_workitem_end,
-				(unsigned long)worker->current_func, 0);
+    avm_simple_profiling_log(avm_profile_data_type_workitem_end, (unsigned int)worker->current_func, 
+                                                                 (unsigned int)work);
 	/*
 	 * While we must be careful to not use "work" after this, the trace
 	 * point will only record its address.

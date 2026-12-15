@@ -13,8 +13,6 @@
 #include <linux/ipv6.h>
 #include <net/ip_tunnels.h>
 
-#include <avm/pa/avm_pa.h>
-
 struct wg_device;
 struct wg_peer;
 struct multicore_worker;
@@ -104,8 +102,6 @@ static inline void wg_reset_packet(struct sk_buff *skb, bool encapsulating)
 	skb_reset_transport_header(skb);
 	skb_probe_transport_header(skb);
 	skb_reset_inner_headers(skb);
-
-	avm_pa_reset_skb(skb);
 }
 
 static inline int wg_cpumask_choose_online(int *stored_cpu, unsigned int id)

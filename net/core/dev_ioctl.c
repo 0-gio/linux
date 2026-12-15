@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/kmod.h>
 #include <linux/netdevice.h>
 #include <linux/inetdevice.h>
@@ -405,12 +410,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
 		if (cmd == SIOCGMIIPHY ||
 		    cmd == SIOCGMIIREG ||
 		    cmd == SIOCSMIIREG ||
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-		    cmd == SIOCBRADDMGREC ||
-		    cmd == SIOCBRDELMGREC ||
-		    cmd == SIOCBRSETROUTERPORT ||
-			cmd == SIOCBRENABLESNOOPING ||
-#endif
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCGHWTSTAMP) {
 			err = dev_eth_ioctl(dev, ifr, cmd);
@@ -582,12 +581,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	case SIOCBRADDMGREC:
-	case SIOCBRDELMGREC:
-	case SIOCBRSETROUTERPORT:
-	case SIOCBRENABLESNOOPING:
-#endif
 	case SIOCSHWTSTAMP:
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
@@ -628,3 +621,4 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 		return -ENOTTY;
 	}
 }
+EXPORT_SYMBOL(dev_ioctl);

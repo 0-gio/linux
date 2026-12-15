@@ -31,7 +31,6 @@
 #include <linux/ucs2_string.h>
 #include <linux/memblock.h>
 #include <linux/security.h>
-#include <linux/env.h> /* AVM prom env */
 
 #include <asm/early_ioremap.h>
 
@@ -298,50 +297,6 @@ static inline int efivar_ssdt_load(void) { return 0; }
 
 #ifdef CONFIG_DEBUG_FS
 
-static int efi_query_variable_info_nonvolatile(u64 *storage_size,
-					       u64 *remaining_size,
-					       u64 *max_size)
-{
-	u32 attributes = EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_RUNTIME_ACCESS |
-			 EFI_VARIABLE_BOOTSERVICE_ACCESS;
-	efi_status_t status;
-
-	status = efi.query_variable_info(attributes, storage_size,
-					 remaining_size, max_size);
-	return efi_status_to_err(status);
-}
-
-static u64 efivar_nv_storage_size, efivar_nv_max_variable_size;
-
-static int efivar_nv_storage_remaining_get(void *data, u64 *val)
-{
-	u64 storage_size, remaining_size, max_size;
-	int err;
-
-	err = efi_query_variable_info_nonvolatile(&storage_size, &remaining_size, &max_size);
-	if (err)
-		return err;
-	*val = remaining_size;
-	return 0;
-}
-
-DEFINE_DEBUGFS_ATTRIBUTE(efivar_nv_storage_remaining_fops,
-			 efivar_nv_storage_remaining_get,
-			 NULL, "%llu\n");
-
-static __init void efivar_debugfs_init(struct dentry *efi_debugfs)
-{
-	u64 remaining_size;
-
-	efi_query_variable_info_nonvolatile(&efivar_nv_storage_size,
-					    &remaining_size,
-					    &efivar_nv_max_variable_size);
-	debugfs_create_u64("nv_variable_storage_size", 0440, efi_debugfs, &efivar_nv_storage_size);
-	debugfs_create_u64("nv_variable_max_size", 0440, efi_debugfs, &efivar_nv_max_variable_size);
-	debugfs_create_file("remaining_nv_variable_storage_size", 0440, efi_debugfs, NULL,
-			    &efivar_nv_storage_remaining_fops);
-}
-
 #define EFI_DEBUGFS_MAX_BLOBS 32
 
 static struct debugfs_blob_wrapper debugfs_blob[EFI_DEBUGFS_MAX_BLOBS];
@@ -356,11 +311,6 @@ static void __init efi_debugfs_init(void)
 
 	efi_debugfs = debugfs_create_dir("efi", NULL);
 	if (IS_ERR_OR_NULL(efi_debugfs))
-		return;
-
-	efivar_debugfs_init(efi_debugfs);
-
-	if (!efi_enabled(EFI_DBG) || !efi_enabled(EFI_PRESERVE_BS_REGIONS))
 		return;
 
 	for_each_efi_memory_desc(md) {
@@ -466,9 +416,8 @@ static int __init efisubsys_init(void)
 		goto err_remove_group;
 	}
 
-	efi_debugfs_init();
-
-	avm_prom_env_init();
+	if (efi_enabled(EFI_DBG) && efi_enabled(EFI_PRESERVE_BS_REGIONS))
+		efi_debugfs_init();
 
 	return 0;
 

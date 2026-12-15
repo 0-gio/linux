@@ -6,11 +6,6 @@
  * Rewritten again by Rusty Russell, 2002
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
-
 #ifndef _LINUX_MODULE_H
 #define _LINUX_MODULE_H
 

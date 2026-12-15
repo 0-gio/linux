@@ -14,12 +14,6 @@
 #include <linux/fsnotify_backend.h>
 #include "fsnotify.h"
 
-#ifndef CONFIG_TRACE_FSNOTIFY_EVENTS
-#  define NOTRACE
-#endif
-#define CREATE_TRACE_POINTS
-#include "trace-fsnotify.h"
-
 /*
  * Clear all of the marks on an inode when it is being evicted from core
  */
@@ -563,8 +557,6 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 	test_mask = (mask & ALL_FSNOTIFY_EVENTS);
 	if (!(test_mask & marks_mask))
 		return 0;
-
-	trace_fsnotify_event(inode, mask, file_name->name);
 
 	iter_info.srcu_idx = srcu_read_lock(&fsnotify_mark_srcu);
 
