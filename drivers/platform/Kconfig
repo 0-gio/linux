@@ -14,10 +14,6 @@ source "drivers/platform/mellanox/Kconfig"
 
 source "drivers/platform/olpc/Kconfig"
 
-source "drivers/platform/mikrotik/Kconfig"
+source "drivers/platform/surface/Kconfig"
 
-if ARCH_QCOM
-source "drivers/platform/ipq/Kconfig"
-
-source "drivers/platform/msm/Kconfig"
-endif
+source "drivers/platform/puma7/Kconfig"

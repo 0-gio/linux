@@ -3,7 +3,7 @@
  *
  * Module Name: nsinit - namespace initialization
  *
- * Copyright (C) 2000 - 2019, Intel Corp.
+ * Copyright (C) 2000 - 2021, Intel Corp.
  *
  *****************************************************************************/
 
@@ -386,6 +386,26 @@ acpi_ns_init_one_object(acpi_handle obj_handle,
 	 * to support forward references.
 	 */
 	switch (type) {
+#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
+	case ACPI_TYPE_REGION:
+
+		info->op_region_init++;
+		status = acpi_ds_get_region_arguments(obj_desc);
+		break;
+
+	case ACPI_TYPE_BUFFER_FIELD:
+
+		info->field_init++;
+		status = acpi_ds_get_buffer_field_arguments(obj_desc);
+		break;
+
+	case ACPI_TYPE_BUFFER:
+
+		info->buffer_init++;
+		status = acpi_ds_get_buffer_arguments(obj_desc);
+		break;
+
+#endif
 	case ACPI_TYPE_LOCAL_BANK_FIELD:
 
 		/* TBD: bank_fields do not require deferred init, remove this code */

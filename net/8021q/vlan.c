@@ -33,6 +33,9 @@
 #include <linux/uaccess.h>
 
 #include <linux/if_vlan.h>
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -51,21 +54,28 @@ static int vlan_group_prealloc_vid(struct vlan_group *vg,
 				   __be16 vlan_proto, u16 vlan_id)
 {
 	struct net_device **array;
-	unsigned int pidx, vidx;
+	unsigned int vidx;
 	unsigned int size;
+	int pidx;
 
 	ASSERT_RTNL();
 
 	pidx  = vlan_proto_idx(vlan_proto);
+	if (pidx < 0)
+		return -EINVAL;
+
 	vidx  = vlan_id / VLAN_GROUP_ARRAY_PART_LEN;
 	array = vg->vlan_devices_arrays[pidx][vidx];
 	if (array != NULL)
 		return 0;
 
 	size = sizeof(struct net_device *) * VLAN_GROUP_ARRAY_PART_LEN;
-	array = kzalloc(size, GFP_KERNEL);
+	array = kzalloc(size, GFP_KERNEL_ACCOUNT);
 	if (array == NULL)
 		return -ENOBUFS;
+
+	/* paired with smp_rmb() in __vlan_group_get_device() */
+	smp_wmb();
 
 	vg->vlan_devices_arrays[pidx][vidx] = array;
 	return 0;
@@ -91,7 +101,9 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -124,7 +136,8 @@ int vlan_check_real_dev(struct net_device *real_dev,
 {
 	const char *name = real_dev->name;
 
-	if (real_dev->features & NETIF_F_VLAN_CHALLENGED) {
+	if (real_dev->features & NETIF_F_VLAN_CHALLENGED ||
+	    real_dev->type != ARPHRD_ETHER) {
 		pr_info("VLANs not supported on %s\n", name);
 		NL_SET_ERR_MSG_MOD(extack, "VLANs not supported on device");
 		return -EOPNOTSUPP;
@@ -185,6 +198,14 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	 */
 	vlan_group_set_device(grp, vlan->vlan_proto, vlan_id, dev);
 	grp->nr_vlan_devs++;
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/* Packet processor info needs to be copied from the base interface to the
+	 * new VLAN interface in order to support acceleration on VLAN interface */
+	ti_hil_clone_netdev_pp_info(dev, real_dev);
+	ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)dev);
+#endif
+	netdev_update_features(dev);
 
 	return 0;
 
@@ -270,14 +291,74 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	err = register_vlan_dev(new_dev, NULL);
 	if (err < 0)
 		goto out_free_newdev;
-
 	return 0;
 
 out_free_newdev:
-	if (new_dev->reg_state == NETREG_UNINITIALIZED ||
-	    new_dev->reg_state == NETREG_UNREGISTERED)
-		free_netdev(new_dev);
+	free_netdev(new_dev);
 	return err;
+}
+
+/*------------------------------------------------------------------------------------------*\
+AVM/TKL: AVMNET VLAN extension
+\*------------------------------------------------------------------------------------------*/
+int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev)
+{
+    struct net_device *new_dev;
+    struct net *net = dev_net(real_dev);
+    int err;
+
+    if(vlan_dev != NULL){
+        *vlan_dev = NULL;
+    }
+
+    if (vlan_id >= VLAN_VID_MASK)
+        return -ERANGE;
+
+#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
+    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021Q), vlan_id, NULL);
+#else
+    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021AD), vlan_id, NULL);
+#endif
+    if (err < 0)
+        return err;
+
+    new_dev = alloc_netdev(sizeof(struct vlan_dev_priv), name,
+		    NET_NAME_UNKNOWN, vlan_setup);
+
+    if (new_dev == NULL)
+        return -ENOBUFS;
+
+    dev_net_set(new_dev, net);
+    /* need 4 bytes for extra VLAN header info,
+     * hope the underlying device can handle it.
+     */
+    new_dev->mtu = real_dev->mtu;
+    new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
+
+#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
+    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021Q);
+#else
+    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021AD);
+#endif
+    vlan_dev_priv(new_dev)->vlan_id = vlan_id;
+    vlan_dev_priv(new_dev)->real_dev = real_dev;
+    vlan_dev_priv(new_dev)->dent = NULL;
+    vlan_dev_priv(new_dev)->flags = VLAN_FLAG_REORDER_HDR;
+
+    new_dev->rtnl_link_ops = &vlan_link_ops;
+    err = register_vlan_dev(new_dev, NULL);
+    if (err < 0)
+        goto out_free_newdev;
+
+    if(vlan_dev != NULL){
+        *vlan_dev = new_dev;
+    }
+
+    return 0;
+
+out_free_newdev:
+    free_netdev(new_dev);
+    return err;
 }
 
 static void vlan_sync_address(struct net_device *dev,
@@ -353,6 +434,35 @@ static int __vlan_device_event(struct net_device *dev, unsigned long event)
 	return err;
 }
 
+static void vlan_vid0_add(struct net_device *dev)
+{
+	struct vlan_info *vlan_info;
+	int err;
+
+	if (!(dev->features & NETIF_F_HW_VLAN_CTAG_FILTER))
+		return;
+
+	pr_info("adding VLAN 0 to HW filter on device %s\n", dev->name);
+
+	err = vlan_vid_add(dev, htons(ETH_P_8021Q), 0);
+	if (err)
+		return;
+
+	vlan_info = rtnl_dereference(dev->vlan_info);
+	vlan_info->auto_vid0 = true;
+}
+
+static void vlan_vid0_del(struct net_device *dev)
+{
+	struct vlan_info *vlan_info = rtnl_dereference(dev->vlan_info);
+
+	if (!vlan_info || !vlan_info->auto_vid0)
+		return;
+
+	vlan_info->auto_vid0 = false;
+	vlan_vid_del(dev, htons(ETH_P_8021Q), 0);
+}
+
 static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 			     void *ptr)
 {
@@ -374,15 +484,10 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 			return notifier_from_errno(err);
 	}
 
-	if ((event == NETDEV_UP) &&
-	    (dev->features & NETIF_F_HW_VLAN_CTAG_FILTER)) {
-		pr_info("adding VLAN 0 to HW filter on device %s\n",
-			dev->name);
-		vlan_vid_add(dev, htons(ETH_P_8021Q), 0);
-	}
-	if (event == NETDEV_DOWN &&
-	    (dev->features & NETIF_F_HW_VLAN_CTAG_FILTER))
-		vlan_vid_del(dev, htons(ETH_P_8021Q), 0);
+	if (event == NETDEV_UP)
+		vlan_vid0_add(dev);
+	else if (event == NETDEV_DOWN)
+		vlan_vid0_del(dev);
 
 	vlan_info = rtnl_dereference(dev->vlan_info);
 	if (!vlan_info)
@@ -627,7 +732,8 @@ static int vlan_ioctl_handler(struct net *net, void __user *arg)
 
 	case GET_VLAN_REALDEV_NAME_CMD:
 		err = 0;
-		vlan_dev_get_realdev_name(dev, args.u.device2);
+		vlan_dev_get_realdev_name(dev, args.u.device2,
+					  sizeof(args.u.device2));
 		if (copy_to_user(arg, &args,
 				 sizeof(struct vlan_ioctl_args)))
 			err = -EFAULT;

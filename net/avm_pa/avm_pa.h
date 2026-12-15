@@ -238,6 +238,9 @@ typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
 typedef unsigned char  avm_pa_node_handle; /* 1 - AVM_PA_MAX_NODE */
 typedef unsigned short avm_session_handle; /* 1 - AVM_PA_MAX_SESSION */
 
+#define AVM_PA_MAX_HEADER 128 /* maximum bytes save from header */
+#define AVM_PA_MAX_HDROFF   4 /* aligned to 4 bytes */
+
 /* Possible match types that can be recorded in a avm_pa_match_info array */
 enum avm_pa_match_type {
    AVM_PA_ETH,
@@ -314,15 +317,6 @@ struct avm_pa_match_info {
 
 
 #define AVM_PA_OFFSET_NOT_SET   0xff
- /* Maximum bytes save from header, minus aligned offset.
-  *
-  * We want to align the IP header to 4 byte addresses.
-  * Therefore the header copy typically starts at offset 2.
-  * TODO: Because that's really likely to happen it might
-  * make sense to start the array at a 2 byte offset (by
-  * putting a 16bit member before).
-  */
-#define AVM_PA_MAX_HEADER       128
 
 struct avm_pa_pkt_match {
    u32                         hash;
@@ -635,7 +629,6 @@ struct avm_pa_session {
 #define AVM_PA_RX_ERROR_IPVERSION  -3  /* illegal ip version */
 #define AVM_PA_RX_ERROR_MATCH      -4  /* too much header */
 #define AVM_PA_RX_ERROR_HDR        -5  /* too much ip header */
-#define AVM_PA_RX_ERROR_2BIG       -6  /* header stack too deep */
 
 #ifdef CONFIG_AVM_PA
 

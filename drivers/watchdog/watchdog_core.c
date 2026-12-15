@@ -34,10 +34,16 @@
 #include <linux/idr.h>		/* For ida_* macros */
 #include <linux/err.h>		/* For IS_ERR macros */
 #include <linux/of.h>		/* For of_get_timeout_sec */
+#include <linux/suspend.h>
 
 #include "watchdog_core.h"	/* For watchdog_dev_register/... */
 
 static DEFINE_IDA(watchdog_ida);
+static struct blocking_notifier_head __maybe_unused watchdog_device_notifier;
+
+static int stop_on_reboot = -1;
+module_param(stop_on_reboot, int, 0444);
+MODULE_PARM_DESC(stop_on_reboot, "Stop watchdogs on reboot (0=keep watching, 1=stop)");
 
 /*
  * Deferred Registration infrastructure.
@@ -147,6 +153,30 @@ int watchdog_init_timeout(struct watchdog_device *wdd,
 }
 EXPORT_SYMBOL_GPL(watchdog_init_timeout);
 
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
+int watchdog_register_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&watchdog_device_notifier, nb);
+}
+EXPORT_SYMBOL(watchdog_register_notifier);
+#endif
+
+static int watchdog_device_notifier_call_chain(unsigned long val, void *v)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return NOTIFY_DONE;
+
+	return blocking_notifier_call_chain(&watchdog_device_notifier, val, v);
+}
+
+static void init_watchdog_device_notifier(void)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return;
+
+	BLOCKING_INIT_NOTIFIER_HEAD(&watchdog_device_notifier);
+}
+
 static int watchdog_reboot_notifier(struct notifier_block *nb,
 				    unsigned long code, void *data)
 {
@@ -154,7 +184,7 @@ static int watchdog_reboot_notifier(struct notifier_block *nb,
 
 	wdd = container_of(nb, struct watchdog_device, reboot_nb);
 	if (code == SYS_DOWN || code == SYS_HALT) {
-		if (watchdog_active(wdd)) {
+		if (watchdog_active(wdd) || watchdog_hw_running(wdd)) {
 			int ret;
 
 			ret = wdd->ops->stop(wdd);
@@ -175,6 +205,33 @@ static int watchdog_restart_notifier(struct notifier_block *nb,
 	int ret;
 
 	ret = wdd->ops->restart(wdd, action, data);
+	if (ret)
+		return NOTIFY_BAD;
+
+	return NOTIFY_DONE;
+}
+
+static int watchdog_pm_notifier(struct notifier_block *nb, unsigned long mode,
+				void *data)
+{
+	struct watchdog_device *wdd;
+	int ret = 0;
+
+	wdd = container_of(nb, struct watchdog_device, pm_nb);
+
+	switch (mode) {
+	case PM_HIBERNATION_PREPARE:
+	case PM_RESTORE_PREPARE:
+	case PM_SUSPEND_PREPARE:
+		ret = watchdog_dev_suspend(wdd);
+		break;
+	case PM_POST_HIBERNATION:
+	case PM_POST_RESTORE:
+	case PM_POST_SUSPEND:
+		ret = watchdog_dev_resume(wdd);
+		break;
+	}
+
 	if (ret)
 		return NOTIFY_BAD;
 
@@ -254,6 +311,14 @@ static int __watchdog_register_device(struct watchdog_device *wdd)
 		}
 	}
 
+	/* Module parameter to force watchdog policy on reboot. */
+	if (stop_on_reboot != -1) {
+		if (stop_on_reboot)
+			set_bit(WDOG_STOP_ON_REBOOT, &wdd->status);
+		else
+			clear_bit(WDOG_STOP_ON_REBOOT, &wdd->status);
+	}
+
 	if (test_bit(WDOG_STOP_ON_REBOOT, &wdd->status)) {
 		if (!wdd->ops->stop)
 			pr_warn("watchdog%d: stop_on_reboot not supported\n", wdd->id);
@@ -279,6 +344,17 @@ static int __watchdog_register_device(struct watchdog_device *wdd)
 			pr_warn("watchdog%d: Cannot register restart handler (%d)\n",
 				wdd->id, ret);
 	}
+
+	if (test_bit(WDOG_NO_PING_ON_SUSPEND, &wdd->status)) {
+		wdd->pm_nb.notifier_call = watchdog_pm_notifier;
+
+		ret = register_pm_notifier(&wdd->pm_nb);
+		if (ret)
+			pr_warn("watchdog%d: Cannot register pm handler (%d)\n",
+				wdd->id, ret);
+	}
+
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_ADD_DEVICE, wdd);
 
 	return 0;
 }
@@ -322,11 +398,16 @@ static void __watchdog_unregister_device(struct watchdog_device *wdd)
 	if (wdd == NULL)
 		return;
 
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_DEL_DEVICE, wdd);
+
 	if (wdd->ops->restart)
 		unregister_restart_handler(&wdd->restart_nb);
 
 	if (test_bit(WDOG_STOP_ON_REBOOT, &wdd->status))
 		unregister_reboot_notifier(&wdd->reboot_nb);
+
+	if (test_bit(WDOG_NO_PING_ON_SUSPEND, &wdd->status))
+		unregister_pm_notifier(&wdd->pm_nb);
 
 	watchdog_dev_unregister(wdd);
 	ida_simple_remove(&watchdog_ida, wdd->id);
@@ -412,6 +493,8 @@ static int __init watchdog_init(void)
 	err = watchdog_dev_init();
 	if (err < 0)
 		return err;
+
+	init_watchdog_device_notifier();
 
 	watchdog_deferred_registration();
 	return 0;

@@ -18,6 +18,16 @@
  * 02110-1301, USA
  */
 
+/*
+ * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
+ * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
+ */
+
+/*
+  Includes MaxLinear's changes dated: 2021, 2023.
+  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
+*/
+
 #ifndef _UAPI__LINUX_OPENVSWITCH_H
 #define _UAPI__LINUX_OPENVSWITCH_H 1
 
@@ -70,6 +80,8 @@ enum ovs_datapath_cmd {
  * set on the datapath port (for OVS_ACTION_ATTR_MISS).  Only valid on
  * %OVS_DP_CMD_NEW requests. A value of zero indicates that upcalls should
  * not be sent.
+ * @OVS_DP_ATTR_PER_CPU_PIDS: Per-cpu array of PIDs for upcalls when
+ * OVS_DP_F_DISPATCH_UPCALL_PER_CPU feature is set.
  * @OVS_DP_ATTR_STATS: Statistics about packets that have passed through the
  * datapath.  Always present in notifications.
  * @OVS_DP_ATTR_MEGAFLOW_STATS: Statistics about mega flow masks usage for the
@@ -86,6 +98,10 @@ enum ovs_datapath_attr {
 	OVS_DP_ATTR_MEGAFLOW_STATS,	/* struct ovs_dp_megaflow_stats */
 	OVS_DP_ATTR_USER_FEATURES,	/* OVS_DP_F_*  */
 	OVS_DP_ATTR_PAD,
+	OVS_DP_ATTR_MASKS_CACHE_SIZE,
+	OVS_DP_ATTR_PER_CPU_PIDS,   /* Netlink PIDS to receive upcalls in
+				     * per-cpu dispatch mode
+				     */
 	__OVS_DP_ATTR_MAX
 };
 
@@ -102,8 +118,8 @@ struct ovs_dp_megaflow_stats {
 	__u64 n_mask_hit;	 /* Number of masks used for flow lookups. */
 	__u32 n_masks;		 /* Number of masks for the datapath. */
 	__u32 pad0;		 /* Pad for future expension. */
+	__u64 n_cache_hit;       /* Number of cache matches for flow lookups. */
 	__u64 pad1;		 /* Pad for future expension. */
-	__u64 pad2;		 /* Pad for future expension. */
 };
 
 struct ovs_vport_stats {
@@ -125,6 +141,9 @@ struct ovs_vport_stats {
 
 /* Allow tc offload recirc sharing */
 #define OVS_DP_F_TC_RECIRC_SHARING	(1 << 2)
+
+/* Allow per-cpu dispatch of upcalls */
+#define OVS_DP_F_DISPATCH_UPCALL_PER_CPU	(1 << 3)
 
 /* Fixed logical ports. */
 #define OVSP_LOCAL      ((__u32)0)
@@ -173,6 +192,7 @@ enum ovs_packet_cmd {
  * @OVS_PACKET_ATTR_LEN: Packet size before truncation.
  * %OVS_PACKET_ATTR_USERSPACE action specify the Maximum received fragment
  * size.
+ * @OVS_PACKET_ATTR_HASH: Packet hash info (e.g. hash, sw_hash and l4_hash in skb).
  *
  * These attributes follow the &struct ovs_header within the Generic Netlink
  * payload for %OVS_PACKET_* commands.
@@ -190,7 +210,8 @@ enum ovs_packet_attr {
 	OVS_PACKET_ATTR_PROBE,      /* Packet operation is a feature probe,
 				       error logging should be suppressed. */
 	OVS_PACKET_ATTR_MRU,	    /* Maximum received IP fragment size. */
-	OVS_PACKET_ATTR_LEN,		/* Packet size before truncation. */
+	OVS_PACKET_ATTR_LEN,	    /* Packet size before truncation. */
+	OVS_PACKET_ATTR_HASH,	    /* Packet hash. */
 	__OVS_PACKET_ATTR_MAX
 };
 
@@ -207,7 +228,17 @@ enum ovs_vport_cmd {
 	OVS_VPORT_CMD_NEW,
 	OVS_VPORT_CMD_DEL,
 	OVS_VPORT_CMD_GET,
-	OVS_VPORT_CMD_SET
+	OVS_VPORT_CMD_SET,
+	OVS_VPORT_CMD_ADDMCASTGRP,
+	OVS_VPORT_CMD_DELMCASTGRP,
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+	OVS_VPORT_CMD_NEWNEIGH,
+	OVS_VPORT_CMD_DELNEIGH,
+	OVS_VPORT_CMD_SET_FLAGS,
+	OVS_VPORT_CMD_DEL_FLAGS,
+	OVS_VPORT_CMD_SET_CARRIER,
+#endif
+	__OVS_VPORT_CMD_MAX
 };
 
 enum ovs_vport_type {
@@ -256,14 +287,25 @@ enum ovs_vport_attr {
 	OVS_VPORT_ATTR_PORT_NO,	/* u32 port number within datapath */
 	OVS_VPORT_ATTR_TYPE,	/* u32 OVS_VPORT_TYPE_* constant. */
 	OVS_VPORT_ATTR_NAME,	/* string name, up to IFNAMSIZ bytes long */
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+	OVS_VPORT_ATTR_BRNAME,	/* string bridge name, up to IFNAMSIZ bytes long */
+#endif
 	OVS_VPORT_ATTR_OPTIONS, /* nested attributes, varies by vport type */
 	OVS_VPORT_ATTR_UPCALL_PID, /* array of u32 Netlink socket PIDs for */
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+	OVS_VPORT_ATTR_MAC,     /* mac address */
+#endif
+	OVS_VPORT_ATTR_IPV4,    /* IPv4 address */
+	OVS_VPORT_ATTR_IPV6,    /* IPv6 address */
+	OVS_VPORT_ATTR_VLAN,    /* VLAN tag */
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+	OVS_VPORT_ATTR_FLAGS,   /* operational flags */
+#endif
 				/* receiving upcalls */
 	OVS_VPORT_ATTR_STATS,	/* struct ovs_vport_stats */
 	OVS_VPORT_ATTR_PAD,
 	OVS_VPORT_ATTR_IFINDEX,
 	OVS_VPORT_ATTR_NETNSID,
-	OVS_VPORT_ATTR_MASTER,	/* Master device for this vport, device name */
 	__OVS_VPORT_ATTR_MAX
 };
 
@@ -276,6 +318,7 @@ enum {
 };
 
 #define OVS_VXLAN_EXT_MAX (__OVS_VXLAN_EXT_MAX - 1)
+
 
 /* OVS_VPORT_ATTR_OPTIONS attributes for tunnels.
  */
@@ -390,6 +433,13 @@ enum ovs_frag_type {
 };
 
 #define OVS_FRAG_TYPE_MAX (__OVS_FRAG_TYPE_MAX - 1)
+
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+/* vport operational flags */
+#define	OVS_VPORT_FLAG_SET_MTU_BY_USER  (0x01u)
+#define	OVS_VPORT_FLAG_SET_MTU_AUTO     (0x02u)
+#define	OVS_VPORT_FLAG_SET_MAC		(0x04u)
+#endif
 
 struct ovs_key_ethernet {
 	__u8	 eth_src[ETH_ALEN];
@@ -571,6 +621,7 @@ enum ovs_flow_attr {
 	OVS_FLOW_ATTR_KEY,       /* Sequence of OVS_KEY_ATTR_* attributes. */
 	OVS_FLOW_ATTR_ACTIONS,   /* Nested OVS_ACTION_ATTR_* attributes. */
 	OVS_FLOW_ATTR_STATS,     /* struct ovs_flow_stats. */
+	OVS_FLOW_ATTR_TIMEOUT,   /* session timeout */
 	OVS_FLOW_ATTR_TCP_FLAGS, /* 8-bit OR'd TCP flags. */
 	OVS_FLOW_ATTR_USED,      /* u64 msecs last used in monotonic time. */
 	OVS_FLOW_ATTR_CLEAR,     /* Flag to clear stats, tcp_flags, used. */
@@ -579,11 +630,30 @@ enum ovs_flow_attr {
 				  * logging should be suppressed. */
 	OVS_FLOW_ATTR_UFID,      /* Variable length unique flow identifier. */
 	OVS_FLOW_ATTR_UFID_FLAGS,/* u32 of OVS_UFID_F_*. */
+	OVS_FLOW_ATTR_PROACTIVE_FLAG, /* Bool flag for proactive or reactive mode. */
+	OVS_FLOW_ATTR_FLOW_TYPE, /* Bool flag for proactive or reactive mode. */
 	OVS_FLOW_ATTR_PAD,
 	__OVS_FLOW_ATTR_MAX
 };
 
 #define OVS_FLOW_ATTR_MAX (__OVS_FLOW_ATTR_MAX - 1)
+
+/**
+ * Flow type attribute provide addtional info from userspace.
+ * helps to determine how decisiion to create flow was made.
+ * UNKNOWN_FLOW_TYPE - can't determine flow type 
+ * BROADCAST_FLOW_TYPE - flow created via normal rule for broadcast/multicast traffic or via FLOOD rule.
+ * UNICAST_FLOW_TYPE - flow created via fdb for specified dst mac address.
+ * MULTICAST_FLOW_TYPE - flow created for multicast data traffic when multicast snooping enabled.
+ * UNKNOWN_UNICAST_FLOW_TYPE - flow created during normal rule when fdb doesn't contains specified mac.
+*/
+enum flow_type {
+    UNKNOWN_FLOW_TYPE,
+    BROADCAST_FLOW_TYPE,
+    UNICAST_FLOW_TYPE,
+    MULTICAST_FLOW_TYPE,
+    UNKNOWN_UNICAST_FLOW_TYPE
+};
 
 /**
  * Omit attributes for notifications.
@@ -653,8 +723,26 @@ enum ovs_userspace_attr {
 
 #define OVS_USERSPACE_ATTR_MAX (__OVS_USERSPACE_ATTR_MAX - 1)
 
+/**
+ * struct ovs_action_mcast_output
+ * TODO. fill
+ */
+struct ovs_action_mcast_output {
+	uint32_t out_port;
+	__u8	 host_mac[ETH_ALEN];
+	__u8	unicast_to_mcast;
+};
 struct ovs_action_trunc {
 	__u32 max_len; /* Max packet size in bytes. */
+};
+
+struct ovs_action_set_of_mark {
+	uint32_t value;  /* Some value. */
+	uint32_t mask;   /* Some mask. */
+};
+
+struct ovs_action_skip_acc {
+	uint32_t number_of_packets;  /* Packets number to prevent acceleration */
 };
 
 /**
@@ -669,6 +757,32 @@ struct ovs_action_push_mpls {
 	__be32 mpls_lse;
 	__be16 mpls_ethertype; /* Either %ETH_P_MPLS_UC or %ETH_P_MPLS_MC */
 };
+
+/**
+ * struct ovs_action_add_mpls - %OVS_ACTION_ATTR_ADD_MPLS action
+ * argument.
+ * @mpls_lse: MPLS label stack entry to push.
+ * @mpls_ethertype: Ethertype to set in the encapsulating ethernet frame.
+ * @tun_flags: MPLS tunnel attributes.
+ *
+ * The only values @mpls_ethertype should ever be given are %ETH_P_MPLS_UC and
+ * %ETH_P_MPLS_MC, indicating MPLS unicast or multicast. Other are rejected.
+ */
+struct ovs_action_add_mpls {
+	__be32 mpls_lse;
+	__be16 mpls_ethertype; /* Either %ETH_P_MPLS_UC or %ETH_P_MPLS_MC */
+	__u16 tun_flags;
+};
+
+#define OVS_MPLS_L3_TUNNEL_FLAG_MASK  (1 << 0) /* Flag to specify the place of
+						* insertion of MPLS header.
+						* When false, the MPLS header
+						* will be inserted at the start
+						* of the packet.
+						* When true, the MPLS header
+						* will be inserted at the start
+						* of the l3 header.
+						*/
 
 /**
  * struct ovs_action_push_vlan - %OVS_ACTION_ATTR_PUSH_VLAN action argument.
@@ -847,6 +961,7 @@ struct check_pkt_len_arg {
  * enum ovs_action_attr - Action types.
  *
  * @OVS_ACTION_ATTR_OUTPUT: Output packet to port.
+ * @OVS_ACTION_ATTR_MULTICAST_OUTPUT: 
  * @OVS_ACTION_ATTR_TRUNC: Output packet to port with truncated packet size.
  * @OVS_ACTION_ATTR_USERSPACE: Send packet to userspace according to nested
  * %OVS_USERSPACE_ATTR_* attributes.
@@ -890,6 +1005,10 @@ struct check_pkt_len_arg {
  * @OVS_ACTION_ATTR_CHECK_PKT_LEN: Check the packet length and execute a set
  * of actions if greater than the specified packet length, else execute
  * another set of actions.
+ * @OVS_ACTION_ATTR_ADD_MPLS: Push a new MPLS label stack entry at the
+ * start of the packet or at the start of the l3 header depending on the value
+ * of l3 tunnel flag in the tun_flags field of OVS_ACTION_ATTR_ADD_MPLS
+ * argument.
  *
  * Only a single header can be set with a single %OVS_ACTION_ATTR_SET.  Not all
  * fields within a header are modifiable, e.g. the IPv4 protocol and fragment
@@ -902,6 +1021,7 @@ struct check_pkt_len_arg {
 enum ovs_action_attr {
 	OVS_ACTION_ATTR_UNSPEC,
 	OVS_ACTION_ATTR_OUTPUT,	      /* u32 port number. */
+	OVS_ACTION_ATTR_MULTICAST_OUTPUT, /* struct ovs_action_mcast_output */
 	OVS_ACTION_ATTR_USERSPACE,    /* Nested OVS_USERSPACE_ATTR_*. */
 	OVS_ACTION_ATTR_SET,          /* One nested OVS_KEY_ATTR_*. */
 	OVS_ACTION_ATTR_PUSH_VLAN,    /* struct ovs_action_push_vlan. */
@@ -924,7 +1044,12 @@ enum ovs_action_attr {
 	OVS_ACTION_ATTR_POP_NSH,      /* No argument. */
 	OVS_ACTION_ATTR_METER,        /* u32 meter ID. */
 	OVS_ACTION_ATTR_CLONE,        /* Nested OVS_CLONE_ATTR_*.  */
+	OVS_ACTION_ATTR_SET_OF_MARK1,  /* struct ovs_action_set_of_mark. */
+	OVS_ACTION_ATTR_SET_OF_MARK2,  /* struct ovs_action_set_of_mark. */
+	OVS_ACTION_ATTR_SKIP_ACC,     /* struct ovs_action_skip_acc */
 	OVS_ACTION_ATTR_CHECK_PKT_LEN, /* Nested OVS_CHECK_PKT_LEN_ATTR_*. */
+	OVS_ACTION_ATTR_ADD_MPLS,     /* struct ovs_action_add_mpls. */
+	OVS_ACTION_ATTR_DEC_TTL,      /* Nested OVS_DEC_TTL_ATTR_*. */
 
 	__OVS_ACTION_ATTR_MAX,	      /* Nothing past this will be accepted
 				       * from userspace. */
@@ -1016,5 +1141,96 @@ struct ovs_zone_limit {
 	__u32 limit;
 	__u32 count;
 };
+
+enum ovs_dec_ttl_attr {
+	OVS_DEC_TTL_ATTR_UNSPEC,
+	OVS_DEC_TTL_ATTR_ACTION,	/* Nested struct nlattr */
+	__OVS_DEC_TTL_ATTR_MAX
+};
+
+#define OVS_DEC_TTL_ATTR_MAX (__OVS_DEC_TTL_ATTR_MAX - 1)
+
+/* AM API */
+
+#define PP_AM_MAX_UFID_LENGTH    4 /* 128 bits */
+#define PP_AM_EGRESS_PORTS_MAX  52
+
+typedef enum {
+	PP_AM_OK,
+	PP_AM_NO_SESSIONS_LEFT,
+	PP_AM_UNSUPPORTED_PARAM,
+	PP_AM_GENERIC_FAIL,
+	PP_AM_STATS_NOT_UPDATED,
+	PP_AM_NO_SUCH_SESSION,
+	PP_AM_UNDEFINED_FUNCTION
+} pp_am_status_ret;
+
+struct pp_am_stats {
+	__u64 packets;
+	__u64 bytes;
+	__u64 last_used;
+};
+
+typedef enum {
+	PP_AM_UNDEFINED = 0, // NOP
+	PP_AM_SET_OUTPUT,
+	PP_AM_SET_DROP,
+	PP_AM_SET_FLOOD,
+	PP_AM_SET_SKIP,
+	PP_AM_SET_FORWARD_UDP,
+	PP_AM_SET_MCAST_FLOOD,
+	PP_AM_SET_MCAST_PORT_OUTPUT
+} pp_am_skb_process_action;
+
+typedef enum pp_am_port_event_type {
+	PP_AM_UNKNOWN_PORT_EVENT,
+	PP_AM_MULTICAST_JOIN,
+	PP_AM_MULTICAST_LEAVE
+} pp_am_port_event_type;
+
+struct pp_am_ip_addr {
+	union {
+		struct in_addr  ipv4;
+		struct in6_addr ipv6;
+	};
+	__u16 eth_proto;
+};
+
+struct pp_am_multicast_event_msg {
+	int ifindex;
+	struct pp_am_ip_addr ip;
+};
+
+struct pp_am_mcast_port_output {
+	int  ifindex;
+	__u8 host_mac[ETH_ALEN];
+};
+
+struct datapath;
+struct sw_flow;
+struct sw_flow_actions;
+struct net_device;
+struct sk_buff;
+
+struct ovs_acceleration_module_ops {
+	pp_am_status_ret (*pp_am_create_session)(struct datapath *dp, struct sw_flow *flow, bool proactive_flag);
+	pp_am_status_ret (*pp_am_modify_session)(struct datapath *dp, struct sw_flow *flow, struct sw_flow_actions *old_acts);
+	pp_am_status_ret (*pp_am_delete_session)(struct sw_flow *flow, struct pp_am_stats *stats_out);
+	pp_am_status_ret (*pp_am_get_session_stats)(__u32 pp_am_id, struct pp_am_stats *stats_out);
+	pp_am_status_ret (*pp_am_skb_preprocess)(pp_am_skb_process_action action, __u32 ufid[4], __u32 pp_am_id, struct sk_buff *skb);
+	pp_am_status_ret (*pp_am_skb_postprocess)(pp_am_skb_process_action action, void *data, __u32 ufid[4], __u32 pp_am_id, struct sk_buff *skb);
+	pp_am_status_ret (*pp_am_port_event)(pp_am_port_event_type type, struct pp_am_multicast_event_msg *msg);
+	bool             (*pp_am_can_accelerate_ports)(const unsigned int *ports, const size_t ports_len);
+};
+
+pp_am_status_ret ovs_acceleration_module_register(struct ovs_acceleration_module_ops *ops);
+
+pp_am_status_ret ovs_acceleration_module_unregister(void);
+
+pp_am_status_ret ovs_notify_am_id(__u32 ufid[PP_AM_MAX_UFID_LENGTH], __u32 am_id, __u32 *old_am_id, __u32 session_timeout);
+
+struct net_device * ovs_get_net_device_rcu(const struct datapath *dp, int port_no);
+
+struct net_device * ovs_get_net_device(const struct datapath *dp, int port_no);
 
 #endif /* _LINUX_OPENVSWITCH_H */
