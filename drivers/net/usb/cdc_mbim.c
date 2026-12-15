@@ -262,6 +262,12 @@ static struct sk_buff *cdc_mbim_tx_fixup(struct usbnet *dev, struct sk_buff *skb
 		if (vlan_get_tag(skb, &tci) < 0 && skb->len > VLAN_ETH_HLEN &&
 		    __vlan_get_tag(skb, &tci) == 0) {
 			is_ip = is_ip_proto(vlan_eth_hdr(skb)->h_vlan_encapsulated_proto);
+#ifdef AVM_VLAN_MAC_MAPPING
+			/* save mac_addr of first incoming VLAN packet */
+			if (tci && (tci <= AVM_VLAN_ID_MAX) && avm_is_mac_empty(avm_vlan_mac_addr[tci])) {
+				memcpy(avm_vlan_mac_addr[tci], eth_hdr(skb)->h_source, ETH_ALEN);
+			}
+#endif
 			skb_pull(skb, VLAN_ETH_HLEN);
 		} else {
 			is_ip = is_ip_proto(eth_hdr(skb)->h_proto);
@@ -277,13 +283,6 @@ static struct sk_buff *cdc_mbim_tx_fixup(struct usbnet *dev, struct sk_buff *skb
 			if (tci == MBIM_IPS0_VID)
 				tci = 0;
 		}
-
-#ifdef AVM_VLAN_MAC_MAPPING
-		/* save mac_addr of first incoming VLAN packet */
-		if (tci && (tci <= AVM_VLAN_ID_MAX) && avm_is_mac_empty(avm_vlan_mac_addr[tci])) {
-			memcpy(avm_vlan_mac_addr[tci], eth_hdr(skb)->h_source, ETH_ALEN);
-		}
-#endif
 
 		/* mapping VLANs to MBIM sessions:
 		 *   no tag     => IPS session <0> if !FLAG_IPS0_VLAN

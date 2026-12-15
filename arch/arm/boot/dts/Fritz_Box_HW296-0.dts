@@ -45,7 +45,7 @@
 			};
 		};
 
-		repeater-connect {
+		ms-connect {    /*--- meshset-connect ---*/
 			compatible = "avm,hui-generic-button-gpio";
 			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
 		};
