@@ -35,13 +35,6 @@
 #ifndef _MUSB_HOST_H
 #define _MUSB_HOST_H
 
-#ifdef CONFIG_MUSB_RESERVE_ISO_EP
-#define RESERVE_EP 2
-#endif
-#ifdef CONFIG_MUSB_SCHEDULE_INTR_EP
-#define RESERVE_EP 4
-#endif
-
 static inline struct usb_hcd *musb_to_hcd(struct musb *musb)
 {
 	return container_of((void *) musb, struct usb_hcd, hcd_priv);
@@ -60,7 +53,7 @@ struct musb_qh {
 
 	struct list_head	ring;		/* of musb_qh */
 	/* struct musb_qh		*next; */	/* for periodic tree */
-	u8                      mux;            /* qh multiplexed to hw_ep */
+	u8			mux;		/* qh multiplexed to hw_ep */
 
 	unsigned		offset;		/* in urb->transfer_buffer */
 	unsigned		segsize;	/* current xfer fragment */
@@ -74,6 +67,7 @@ struct musb_qh {
 	u8			is_ready;	/* safe to modify hw_ep */
 	u8			type;		/* XFERTYPE_* */
 	u8			epnum;
+	u8			hb_mult;	/* high bandwidth pkts per uf */
 	u16			maxpacket;
 	u16			frame;		/* for periodic schedule */
 	unsigned		iso_idx;	/* in urb->iso_frame_desc[] */
@@ -86,10 +80,7 @@ static inline struct musb_qh *first_qh(struct list_head *q)
 		return NULL;
 	return list_entry(q->next, struct musb_qh, ring);
 }
-extern void musb_h_fifo_check_complete(struct musb_hw_ep *ep);
-extern int is_intr_sched(void);
 
-extern void musb_host_intr_schedule(struct musb *musb);
 
 extern void musb_root_disconnect(struct musb *musb);
 
