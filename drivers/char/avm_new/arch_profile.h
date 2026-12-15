@@ -21,7 +21,8 @@
 #include "arch_profile_brcma.h"
 #elif defined(CONFIG_X86)
 #include "arch_profile_x86.h"
-#elif defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) ||              \
+	defined(CONFIG_MACH_PUMA7)
 #include "arch_profile_pumaX.h"
 #elif defined(CONFIG_MIPS)
 #if defined(ARCH_MIPS_PROFILE_C)

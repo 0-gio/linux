@@ -324,7 +324,6 @@ enum _tffs_id {
     FLASH_FS_MAC_WLAN3            = 0x01CA,
 	FLASH_FS_HWFEATURES			  = 0x01CB,
 	FLASH_FS_SWFEATURES		      = 0x01CC,
-	FLASH_FS_LINUX_FS_STATUS      = 0x01CD,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -472,7 +471,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-	{ FLASH_FS_TABLE_VERSION,     "@N" },
+    { FLASH_FS_TABLE_VERSION,     "@M" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -516,7 +515,6 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
     { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
-	{ FLASH_FS_LINUX_FS_STATUS,   "linux_fs_status" },
     /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },

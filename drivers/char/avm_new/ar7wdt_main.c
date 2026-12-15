@@ -337,8 +337,8 @@ int AVM_WATCHDOG_init_start(int handle, char *name, int len)
  */
 int AVM_WATCHDOG_init_done(int handle, char *name, int len)
 {
-	pr_crit("AVM_WATCHDOG: System Init Ueberwachung abgeschlossen (%lu s noch verfuegbar)\n",
-		(ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies) / HZ);
+	pr_crit("AVM_WATCHDOG: System Init Ueberwachung abgeschlossen (%lu ms noch verfuegbar)\n",
+		10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	boot_profiling_stop();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
@@ -532,7 +532,7 @@ int AVM_WATCHDOG_poll(int handle)
 		    handle);
 		return -EINVAL; /*--- inval argument ---*/
 	}
-	return test_bit(idx, ar7wdt_data.requested) != 0;
+	return test_bit(idx, ar7wdt_data.requested);
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_poll);
 
@@ -658,7 +658,8 @@ int AVM_WATCHDOG_trigger(int handle, char *time, int len)
 		ar7wdt_data.appl[idx].avg_trigger +=
 			((signed long)((jiffies -
 					ar7wdt_data.appl[idx].req_jiffies) -
-					ar7wdt_data.appl[idx].avg_trigger)) >> 3;
+				       ar7wdt_data.appl[idx].avg_trigger)) >>
+			3;
 	} else {
 		ar7wdt_data.appl[idx].avg_trigger =
 			(jiffies - ar7wdt_data.appl[idx].req_jiffies);
@@ -1126,9 +1127,17 @@ int AVM_WATCHDOG_reboot(int handle)
 		hungtask = watchdog_task_list(idx);
 #ifdef CONFIG_SCHEDSTATS
 		if (ar7wdt_no_reboot == 1) {
+#if KERNEL_VERSION(2, 6, 19) >= LINUX_VERSION_CODE
+			show_sched_stats();
+#endif
 			show_state();
 		}
 #endif
+#if defined(CONFIG_PROC_FS)
+#if defined(CONFIG_MIPS_OHIO) && defined(CONFIG_SCHEDSTATS)
+		show_process_eip(ar7wdt_data.appl[idx].Name);
+#endif
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 		if (ar7wdt_no_reboot == 0) {
 			avm_set_reset_status(RS_SOFTWATCHDOG);
 			avm_stack_check(NULL);

@@ -21,14 +21,35 @@
 #include <linux/threads.h> // für NR_CPUS
 #pragma GCC pop_options
 
+/*------------------------------------------------------------------------------------------*\
+ *  2.6 Kernel H-Files
+\*------------------------------------------------------------------------------------------*/
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 #include <linux/cdev.h>
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+ *  2.4 Kernel H-Files
+\*------------------------------------------------------------------------------------------*/
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+#include <linux/devfs_fs_kernel.h>
+#include <asm-mips/avalanche/sangam/sangam.h>
+#include <asm-mips/avalanche/sangam/sangam_clk_cntl.h>
+#include <asm/avalanche/generic/led_config.h>
+#include <asm/avalanche/generic/avalanche_misc.h>
+#include <asm/smplock.h>
+#endif
 
 #include <avm/watchdog/watchdog.h>
 #include <avm/event/event.h>
 #include "avm_event_intern.h"
 
 #if defined(CONFIG_MIPS)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+#include <asm/mips-boards/prom.h>
+#else /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #include <asm/prom.h>
+#endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #else
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/

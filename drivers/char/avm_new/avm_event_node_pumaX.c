@@ -1563,7 +1563,7 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 		DBG_ERR("[%s] event-node interface established\n", __func__);
 		schedule_work(
 			&cb_nodes_work); /*--- established - schedule callbacks ---*/
-		/* fall-through */
+		/*--- kein break ---*/
 	case NODE_PING_SENT:
 	case NODE_RUNNING:
 #if defined(REMOTE_EVENT_PUMA7_X86)

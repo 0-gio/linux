@@ -582,6 +582,9 @@ static int profilestat_close(struct inode *inode, struct file *file)
 /**
  */
 static const struct file_operations profilestat_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
 	.open = profilestat_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
