@@ -105,7 +105,7 @@ mod-subdirs	:= serial
 ifeq ($(CONFIG_USB_AHCI),m)
   ifeq ($(CONFIG_USB_AHCI_TEST_MODE),y)
     # Version for Chip Testing
-    subdir-m	+= ahcicheck
+    subdir-m	+= ahci_check
   else
     # Working Version for good AHCI Chips ;-D
     subdir-m	+= ahci

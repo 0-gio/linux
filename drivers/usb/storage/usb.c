@@ -88,6 +88,15 @@ MODULE_AUTHOR("Matthew Dharm <mdharm-usb@one-eyed-alien.net>");
 MODULE_DESCRIPTION("USB Mass Storage driver for Linux");
 MODULE_LICENSE("GPL");
 
+/* <<<< =OS= 20060106 */
+
+static unsigned delay_use = 5;
+/* Stolen from 2.6 kernel source... needs some work:
+ * 
+ * module_param(delay_use, unsigned, S_IRUGO | S_IWUSR);
+ * MODULE_PARM_DESC(delay_use, "seconds to delay before using a new device");
+ */
+
 /*
  * Per device data
  */
@@ -543,166 +552,76 @@ static int usb_stor_allocate_irq(struct us_data *ss)
 	return 0;
 }
 
-/* Probe to see if a new device is actually a SCSI device */
-static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
-			    const struct usb_device_id *id)
-{
-	int i;
-	const int id_index = id - storage_usb_ids; 
-	char mf[USB_STOR_STRING_LEN];		     /* manufacturer */
-	char prod[USB_STOR_STRING_LEN];		     /* product */
-	char serial[USB_STOR_STRING_LEN];	     /* serial number */
-	GUID(guid);			   /* Global Unique Identifier */
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
+/* the_chore(), delayed_worker() and storage_probe() have been introduced
+ * or heavily changed resp. in order to work similar to the 2.6.x storage
+ * handler, i.e. with a settlement delay between USB attach and SCSI scan
+ * which is to give the device some time to sort things...
+ *
+ * =OS= 20060106
+ */
+typedef struct __ctx {
+
+	struct us_data *			us;
+	struct usb_device *			dev;
+	struct us_unusual_dev *			undev;
+	struct usb_endpoint_descriptor *	ep_in;
+	struct usb_endpoint_descriptor *	ep_out;
+	struct usb_endpoint_descriptor *	ep_int;
+	struct completion			notify;
+	char					mf[USB_STOR_STRING_LEN];	/* manufacturer */
+	char					prod[USB_STOR_STRING_LEN];	/* product */
+	char					serial[USB_STOR_STRING_LEN];	/* serial number */
+	int					us0;
+	int					ifnum;
+
+	/* As proposed by Andrew Morton to prevent thread zombies, see:
+	 * http://www.ussg.iu.edu/hypermail/linux/kernel/0103.2/0878.html
+	 *
+	 * =OS= 20060123
+	 */
+	struct tq_struct			tq;
+	
+} context_t, * context_p;
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+static void * the_chore (context_p ctx) {
+	u8 subclass = 0;
+	u8 protocol = 0;
 	unsigned int flags;
-	struct us_unusual_dev *unusual_dev;
-	struct us_data *ss = NULL;
+	struct us_data *ss;
+	struct usb_device *dev;
+	int ifnum;
 #ifdef CONFIG_USB_STORAGE_SDDR09
 	int result;
 #endif
 
-	/* these are temporary copies -- we test on these, then put them
-	 * in the us-data structure 
-	 */
-	struct usb_endpoint_descriptor *ep_in = NULL;
-	struct usb_endpoint_descriptor *ep_out = NULL;
-	struct usb_endpoint_descriptor *ep_int = NULL;
-	u8 subclass = 0;
-	u8 protocol = 0;
-
-	/* the altsettting on the interface we're probing that matched our
-	 * usb_match_id table
-	 */
-	struct usb_interface *intf = dev->actconfig->interface;
-	struct usb_interface_descriptor *altsetting =
-		intf[ifnum].altsetting + intf[ifnum].act_altsetting;
-	US_DEBUGP("act_altsettting is %d\n", intf[ifnum].act_altsetting);
-
-	/* clear the temporary strings */
-	memset(mf, 0, sizeof(mf));
-	memset(prod, 0, sizeof(prod));
-	memset(serial, 0, sizeof(serial));
-
-	/* 
-	 * Can we support this device, either because we know about it
-	 * from our unusual device list, or because it advertises that it's
-	 * compliant to the specification?
-	 *
-	 * id_index is calculated in the declaration to be the index number
-	 * of the match from the usb_device_id table, so we can find the
-	 * corresponding entry in the private table.
-	 */
-	US_DEBUGP("id_index calculated to be: %d\n", id_index);
-	US_DEBUGP("Array length appears to be: %d\n", sizeof(us_unusual_dev_list) / sizeof(us_unusual_dev_list[0]));
-	if (id_index <
-	    sizeof(us_unusual_dev_list) / sizeof(us_unusual_dev_list[0])) {
-		unusual_dev = &us_unusual_dev_list[id_index];
-		if (unusual_dev->vendorName)
-			US_DEBUGP("Vendor: %s\n", unusual_dev->vendorName);
-		if (unusual_dev->productName)
-			US_DEBUGP("Product: %s\n", unusual_dev->productName);
-	} else
-		/* no, we can't support it */
-		return NULL;
-
-	/* At this point, we know we've got a live one */
-	US_DEBUGP("USB Mass Storage device detected\n");
-
-	/* Determine subclass and protocol, or copy from the interface */
-	subclass = unusual_dev->useProtocol;
-	protocol = unusual_dev->useTransport;
-	flags = unusual_dev->flags;
-
-	/*
-	 * Find the endpoints we need
-	 * We are expecting a minimum of 2 endpoints - in and out (bulk).
-	 * An optional interrupt is OK (necessary for CBI protocol).
-	 * We will ignore any others.
-	 */
-	for (i = 0; i < altsetting->bNumEndpoints; i++) {
-		/* is it an BULK endpoint? */
-		if ((altsetting->endpoint[i].bmAttributes & 
-		     USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_BULK) {
-			/* BULK in or out? */
-			if (altsetting->endpoint[i].bEndpointAddress & 
-			    USB_DIR_IN)
-				ep_in = &altsetting->endpoint[i];
-			else
-				ep_out = &altsetting->endpoint[i];
-		}
-
-		/* is it an interrupt endpoint? */
-		if ((altsetting->endpoint[i].bmAttributes & 
-		     USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_INT) {
-			ep_int = &altsetting->endpoint[i];
-		}
-	}
-	US_DEBUGP("Endpoints: In: 0x%p Out: 0x%p Int: 0x%p (Period %d)\n",
-		  ep_in, ep_out, ep_int, ep_int ? ep_int->bInterval : 0);
-
-#ifdef CONFIG_USB_STORAGE_SDDR09
-	if (protocol == US_PR_EUSB_SDDR09 || protocol == US_PR_DPCM_USB) {
-		/* set the configuration -- STALL is an acceptable response here */
-		result = usb_set_configuration(dev, 1);
-
-		US_DEBUGP("Result from usb_set_configuration is %d\n", result);
-		if (result == -EPIPE) {
-			US_DEBUGP("-- clearing stall on control interface\n");
-			usb_clear_halt(dev, usb_sndctrlpipe(dev, 0));
-		} else if (result != 0) {
-			/* it's not a stall, but another error -- time to bail */
-			US_DEBUGP("-- Unknown error.  Rejecting device\n");
-			return NULL;
-		}
-	}
-#endif
-
-	/* Do some basic sanity checks, and bail if we find a problem */
-	if (!ep_in || !ep_out || (protocol == US_PR_CBI && !ep_int)) {
-		US_DEBUGP("Endpoint sanity check failed! Rejecting dev.\n");
+        /*-------------------------------------------------------------------*\
+        \*-------------------------------------------------------------------*/
+	if (ctx == NULL) {
+		printk (KERN_INFO "NULL context in the_chore().\n");
 		return NULL;
 	}
+	ss = ctx->us;
+	dev = ctx->dev;
+	ifnum = ctx->ifnum;
+	subclass = ctx->undev->useProtocol;
+	protocol = ctx->undev->useTransport;
+	flags = ctx->undev->flags;
 
-	/* At this point, we're committed to using the device */
-	usb_inc_dev_use(dev);
-
-	/* clear the GUID and fetch the strings */
-	GUID_CLEAR(guid);
-	if (dev->descriptor.iManufacturer)
-		usb_string(dev, dev->descriptor.iManufacturer, 
-			   mf, sizeof(mf));
-	if (dev->descriptor.iProduct)
-		usb_string(dev, dev->descriptor.iProduct, 
-			   prod, sizeof(prod));
-	if (dev->descriptor.iSerialNumber && !(flags & US_FL_IGNORE_SER))
-		usb_string(dev, dev->descriptor.iSerialNumber, 
-			   serial, sizeof(serial));
-
-	/* Create a GUID for this device */
-	if (dev->descriptor.iSerialNumber && serial[0]) {
-		/* If we have a serial number, and it's a non-NULL string */
-		make_guid(guid, dev->descriptor.idVendor, 
-			  dev->descriptor.idProduct, serial);
-	} else {
-		/* We don't have a serial number, so we use 0 */
-		make_guid(guid, dev->descriptor.idVendor, 
-			  dev->descriptor.idProduct, "0");
-	}
-
-	/*
-	 * Now check if we have seen this GUID before
-	 * We're looking for a device with a matching GUID that isn't
-	 * already on the system
-	 */
-	ss = us_list;
-	while ((ss != NULL) && 
-	       ((ss->pusb_dev) || !GUID_EQUAL(guid, ss->guid)))
-		ss = ss->next;
-
-	if (ss != NULL) {
-		/* Existing device -- re-connect */
-		US_DEBUGP("Found existing GUID " GUID_FORMAT "\n",
-			  GUID_ARGS(guid));
-
+        /*-------------------------------------------------------------------*\
+        \*-------------------------------------------------------------------*/
+	if (!ctx->us0) {
+		/* All relevant players have been set up the last time this 
+		 * structure was used, it is save to unplug now!
+		 * (=OS= 20060427)
+		 */
+		ss->flags &= ~US_FL_CHORE_DELAY;
+		
 		/* lock the device pointers */
 		down(&(ss->dev_semaphore));
 
@@ -711,13 +630,13 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 		ss->pusb_dev = dev;
 
 		/* copy over the endpoint data */
-		if (ep_in)
-			ss->ep_in = ep_in->bEndpointAddress & 
+		if (ctx->ep_in)
+			ss->ep_in = ctx->ep_in->bEndpointAddress & 
 				USB_ENDPOINT_NUMBER_MASK;
-		if (ep_out)
-			ss->ep_out = ep_out->bEndpointAddress & 
+		if (ctx->ep_out)
+			ss->ep_out = ctx->ep_out->bEndpointAddress & 
 				USB_ENDPOINT_NUMBER_MASK;
-		ss->ep_int = ep_int;
+		ss->ep_int = ctx->ep_int;
 
 		/* allocate an IRQ callback if one is needed */
 		if ((ss->protocol == US_PR_CBI) && usb_stor_allocate_irq(ss)) {
@@ -733,24 +652,13 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 		}
 
                 /* Re-Initialize the device if it needs it */
-		if (unusual_dev && unusual_dev->initFunction)
-			(unusual_dev->initFunction)(ss);
+		if (ctx->undev && ctx->undev->initFunction)
+			(ctx->undev->initFunction)(ss);
 
 		/* unlock the device pointers */
 		up(&(ss->dev_semaphore));
 
 	} else { 
-		/* New device -- allocate memory and initialize */
-		US_DEBUGP("New GUID " GUID_FORMAT "\n", GUID_ARGS(guid));
-
-		if ((ss = (struct us_data *)kmalloc(sizeof(struct us_data), 
-						    GFP_KERNEL)) == NULL) {
-			printk(KERN_WARNING USB_STORAGE "Out of memory\n");
-			usb_dec_dev_use(dev);
-			return NULL;
-		}
-		memset(ss, 0, sizeof(struct us_data));
-
 		/* allocate the URB we're going to use */
 		ss->current_urb = usb_alloc_urb(0);
 		if (!ss->current_urb) {
@@ -770,37 +678,37 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 		/* copy over the subclass and protocol data */
 		ss->subclass = subclass;
 		ss->protocol = protocol;
-		ss->flags = flags;
-		ss->unusual_dev = unusual_dev;
+		ss->flags = flags;		/* <--- clears US_FL_CHORE_DELAY! */
+		ss->unusual_dev = ctx->undev;
 
 		/* copy over the endpoint data */
-		if (ep_in)
-			ss->ep_in = ep_in->bEndpointAddress & 
+		if (ctx->ep_in)
+			ss->ep_in = ctx->ep_in->bEndpointAddress & 
 				USB_ENDPOINT_NUMBER_MASK;
-		if (ep_out)
-			ss->ep_out = ep_out->bEndpointAddress & 
+		if (ctx->ep_out)
+			ss->ep_out = ctx->ep_out->bEndpointAddress & 
 				USB_ENDPOINT_NUMBER_MASK;
-		ss->ep_int = ep_int;
+		ss->ep_int = ctx->ep_int;
 
 		/* establish the connection to the new device */
 		ss->ifnum = ifnum;
 		ss->pusb_dev = dev;
 
 		/* copy over the identifiying strings */
-		strncpy(ss->vendor, mf, USB_STOR_STRING_LEN);
-		strncpy(ss->product, prod, USB_STOR_STRING_LEN);
-		strncpy(ss->serial, serial, USB_STOR_STRING_LEN);
+		strncpy(ss->vendor, ctx->mf, USB_STOR_STRING_LEN);
+		strncpy(ss->product, ctx->prod, USB_STOR_STRING_LEN);
+		strncpy(ss->serial, ctx->serial, USB_STOR_STRING_LEN);
 		if (strlen(ss->vendor) == 0) {
-			if (unusual_dev->vendorName)
-				strncpy(ss->vendor, unusual_dev->vendorName,
+			if (ctx->undev->vendorName)
+				strncpy(ss->vendor, ctx->undev->vendorName,
 					USB_STOR_STRING_LEN);
 			else
 				strncpy(ss->vendor, "Unknown",
 					USB_STOR_STRING_LEN);
 		}
 		if (strlen(ss->product) == 0) {
-			if (unusual_dev->productName)
-				strncpy(ss->product, unusual_dev->productName,
+			if (ctx->undev->productName)
+				strncpy(ss->product, ctx->undev->productName,
 					USB_STOR_STRING_LEN);
 			else
 				strncpy(ss->product, "Unknown",
@@ -808,9 +716,6 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 		}
 		if (strlen(ss->serial) == 0)
 			strncpy(ss->serial, "None", USB_STOR_STRING_LEN);
-
-		/* copy the GUID we created before */
-		memcpy(ss->guid, guid, sizeof(guid));
 
 		/* 
 		 * Set the handler pointers based on the protocol
@@ -898,7 +803,6 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 			kfree(ss);
 			usb_dec_dev_use(dev);
 			return NULL;
-			break;
 		}
 		US_DEBUGP("Transport: %s\n", ss->transport_name);
 
@@ -952,7 +856,6 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 			kfree(ss->current_urb);
 			kfree(ss);
 			return NULL;
-			break;
 		}
 		US_DEBUGP("Protocol: %s\n", ss->protocol_name);
 
@@ -982,12 +885,11 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 
 		/* Just before we start our control thread, initialize
 		 * the device if it needs initialization */
-		if (unusual_dev && unusual_dev->initFunction)
-			unusual_dev->initFunction(ss);
+		if (ctx->undev && ctx->undev->initFunction)
+			ctx->undev->initFunction(ss);
 
 		/* start up our control thread */
-		ss->pid = kernel_thread(usb_stor_control_thread, ss,
-					CLONE_VM);
+		ss->pid = kernel_thread(usb_stor_control_thread, ss, CLONE_VM);
 		if (ss->pid < 0) {
 			printk(KERN_WARNING USB_STORAGE 
 			       "Unable to start control thread\n");
@@ -1015,18 +917,302 @@ static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
 		up(&us_list_semaphore);
 	}
 
+	return ss;
+} /* the_chore */
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+static int delayed_worker (void * arx) {
+	context_p		ctx = (context_p) arx;
+	struct us_data *	ss  = ctx->us;
+        lock_kernel();
+	exit_files(current);
+	current->files = init_task.files;
+	atomic_inc(&current->files->count);
+	daemonize();
+
+	/* set our name for identification purposes */
+	sprintf (current->comm, "us-worker-%d", ctx->dev->devnum);
+        unlock_kernel();
+
+	/* signal that we've started the thread */
+	complete(&ctx->notify);
+
+        /* Wait for the timeout to expire
+	 * 
+	 * TODO Stop waiting for disconnects
+	 */
+	if (delay_use > 0) {
+		printk (
+			KERN_INFO "%s: waiting %u secs for device to settle...\n", 
+			current->comm, 
+			delay_use
+		);
+		set_current_state (TASK_INTERRUPTIBLE);
+		schedule_timeout (delay_use * HZ);
+	}
+
+	if (0 != (US_FL_CHORE_BREAK & ss->flags)) {
+		/* Oops! The device has been removed in the meantime, reset the
+		 * flags, the structure gets re-used for the next device...
+		 * (=OS= 20060427)
+		 */
+		ss->flags &= ~(US_FL_CHORE_DELAY | US_FL_CHORE_BREAK);
+		printk (KERN_INFO "%s: device unplugged!\n", current->comm);
+		return 0;
+	}
+
+	if (ctx->dev != NULL) {
+		ss = the_chore (ctx);
+		if (ss == NULL) kfree (ctx);
+	}
+	
+	return 0;
+} /* delayed_worker */
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+static void helper (void * data) {
+	context_p		ctx = (context_p) data;
+	struct us_data *	ss;
+	int			res;
+	
+	/* This is to move 'delayed_worker' into the context of 'keventd' 
+	 * which is supposed to know how to handle zombies...
+	 */
+	res = kernel_thread (delayed_worker, ctx, CLONE_VM);
+	if (res < 0) {
+		printk (KERN_INFO "Could not delay my work...\n");
+		ss = the_chore (ctx);
+		if (ss == NULL) kfree (ctx);
+	} else {
+		wait_for_completion(&ctx->notify);
+	}
+} /* helper */
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
+/* Probe to see if a new device is actually a SCSI device */
+static void * storage_probe(struct usb_device *dev, unsigned int ifnum,
+			    const struct usb_device_id *id)
+{
+	int i;
+	const int id_index = id - storage_usb_ids; 
+	struct us_data * ss = NULL;
+	GUID(guid);			   /* Global Unique Identifier */
+	unsigned int flags;
+	u8 subclass = 0;
+	u8 protocol = 0;
+	context_p ctx;
+
+
+	/* Filter out AVM mass storage devices... =OS= 20060127 */
+	static struct { unsigned short vendorId, deviceId; } black_list[] = {
+
+		{ 0x057c, 0x62FF },
+		{ 0x0000, 0x0000 }	/* Terminating entry */
+	} ;
+	
+	for (i = 0; black_list[i].vendorId != 0; i++) {
+		if (	(black_list[i].vendorId == dev->descriptor.idVendor)
+		&&	(black_list[i].deviceId == dev->descriptor.idProduct)
+		) {
+			printk (
+				KERN_INFO "Ignoring mass storage function of device %04x:%04x...\n",
+				dev->descriptor.idVendor, dev->descriptor.idProduct
+			);
+			return NULL;
+		}
+	}
+	
+	
+	/* the altsettting on the interface we're probing that matched our
+	 * usb_match_id table
+	 */
+	struct usb_interface *intf = dev->actconfig->interface;
+	struct usb_interface_descriptor *altsetting =
+		intf[ifnum].altsetting + intf[ifnum].act_altsetting;
+	US_DEBUGP("act_altsettting is %d\n", intf[ifnum].act_altsetting);
+
+	/* setup thread context */
+	if (NULL == (ctx = (context_p) kmalloc (sizeof (context_t), GFP_KERNEL))) {
+		US_DEBUGP("not enough memory for thread context\n");
+		return NULL;
+	}
+	memset (ctx, 0, sizeof (context_t));	/* ... until we have kcalloc()  ;-) */
+
+	/* 
+	 * Can we support this device, either because we know about it
+	 * from our unusual device list, or because it advertises that it's
+	 * compliant to the specification?
+	 *
+	 * id_index is calculated in the declaration to be the index number
+	 * of the match from the usb_device_id table, so we can find the
+	 * corresponding entry in the private table.
+	 */
+	US_DEBUGP("id_index calculated to be: %d\n", id_index);
+	US_DEBUGP("Array length appears to be: %d\n", sizeof(us_unusual_dev_list) / sizeof(us_unusual_dev_list[0]));
+	if (id_index <
+	    sizeof(us_unusual_dev_list) / sizeof(us_unusual_dev_list[0])) {
+		ctx->undev = &us_unusual_dev_list[id_index];
+		if (ctx->undev->vendorName)
+			US_DEBUGP("Vendor: %s\n", ctx->undev->vendorName);
+		if (ctx->undev->productName)
+			US_DEBUGP("Product: %s\n", ctx->undev->productName);
+	} else
+		/* no, we can't support it */
+		return NULL;
+
+	/* At this point, we know we've got a live one */
+	US_DEBUGP("USB Mass Storage device detected\n");
+
+	/* Determine subclass and protocol, or copy from the interface */
+	subclass = ctx->undev->useProtocol;
+	protocol = ctx->undev->useTransport;
+	flags = ctx->undev->flags;
+
+	/*
+	 * Find the endpoints we need
+	 * We are expecting a minimum of 2 endpoints - in and out (bulk).
+	 * An optional interrupt is OK (necessary for CBI protocol).
+	 * We will ignore any others.
+	 */
+	for (i = 0; i < altsetting->bNumEndpoints; i++) {
+		/* is it an BULK endpoint? */
+		if ((altsetting->endpoint[i].bmAttributes & 
+		     USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_BULK) {
+			/* BULK in or out? */
+			if (altsetting->endpoint[i].bEndpointAddress & 
+			    USB_DIR_IN)
+				ctx->ep_in = &altsetting->endpoint[i];
+			else
+				ctx->ep_out = &altsetting->endpoint[i];
+		}
+
+		/* is it an interrupt endpoint? */
+		if ((altsetting->endpoint[i].bmAttributes & 
+		     USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_INT) {
+			ctx->ep_int = &altsetting->endpoint[i];
+		}
+	}
+	US_DEBUGP("Endpoints: In: 0x%p Out: 0x%p Int: 0x%p (Period %d)\n",
+		  ctx->ep_in, ctx->ep_out, ctx->ep_int, ctx->ep_int ? ctx->ep_int->bInterval : 0);
+
+#ifdef CONFIG_USB_STORAGE_SDDR09
+	if (protocol == US_PR_EUSB_SDDR09 || protocol == US_PR_DPCM_USB) {
+		/* set the configuration -- STALL is an acceptable response here */
+		result = usb_set_configuration(dev, 1);
+
+		US_DEBUGP("Result from usb_set_configuration is %d\n", result);
+		if (result == -EPIPE) {
+			US_DEBUGP("-- clearing stall on control interface\n");
+			usb_clear_halt(dev, usb_sndctrlpipe(dev, 0));
+		} else if (result != 0) {
+			/* it's not a stall, but another error -- time to bail */
+			US_DEBUGP("-- Unknown error.  Rejecting device\n");
+			return NULL;
+		}
+	}
+#endif
+
+	/* Do some basic sanity checks, and bail if we find a problem */
+	if (!ctx->ep_in || !ctx->ep_out || (protocol == US_PR_CBI && !ctx->ep_int)) {
+		US_DEBUGP("Endpoint sanity check failed! Rejecting dev.\n");
+		return NULL;
+	}
+
+	/* At this point, we're committed to using the device */
+	usb_inc_dev_use(dev);
+
+	/* clear the GUID and fetch the strings */
+	GUID_CLEAR(guid);
+	if (dev->descriptor.iManufacturer)
+		usb_string(dev, dev->descriptor.iManufacturer, 
+			   ctx->mf, sizeof(ctx->mf));
+	if (dev->descriptor.iProduct)
+		usb_string(dev, dev->descriptor.iProduct, 
+			   ctx->prod, sizeof(ctx->prod));
+	if (dev->descriptor.iSerialNumber && !(flags & US_FL_IGNORE_SER))
+		usb_string(dev, dev->descriptor.iSerialNumber, 
+			   ctx->serial, sizeof(ctx->serial));
+
+	/* Create a GUID for this device */
+	if (dev->descriptor.iSerialNumber && ctx->serial[0]) {
+		/* If we have a serial number, and it's a non-NULL string */
+		make_guid(guid, dev->descriptor.idVendor, 
+			  dev->descriptor.idProduct, ctx->serial);
+	} else {
+		/* We don't have a serial number, so we use 0 */
+		make_guid(guid, dev->descriptor.idVendor, 
+			  dev->descriptor.idProduct, "0");
+	}
+
+	/* Now check if we have seen this GUID before We're looking for a 
+	 * device with a matching GUID that isn't already on the system
+	 */
+	ss = us_list;
+	while ((ss != NULL) && ((ss->pusb_dev) || !GUID_EQUAL(guid, ss->guid)))
+		ss = ss->next;
+	ctx->us0 = (ss == NULL);
+	if (ctx->us0) {
+		/* New device -- allocate memory and initialize */
+		US_DEBUGP("New GUID " GUID_FORMAT "\n", GUID_ARGS(guid));
+
+		ss = (struct us_data *) kmalloc (sizeof (struct us_data), GFP_KERNEL);
+		if (ss == NULL) {
+			printk(KERN_INFO USB_STORAGE "Out of memory\n");
+			usb_dec_dev_use(dev);
+			return NULL;
+		}
+		memset (ss, 0, sizeof (struct us_data));
+
+		/* copy the GUID we created before */
+		memcpy (ss->guid, guid, sizeof(guid));
+	} else {
+		/* Existing device -- re-connect */
+		US_DEBUGP("Found existing GUID " GUID_FORMAT "\n", GUID_ARGS(guid));
+
+		/* My thread context is new, we would produce memory leaks
+		 * without the following line:
+		 *
+		 * =OS= 20060411
+		 */
+		if (ss->vctx != NULL) kfree (ss->vctx);
+	}
+	ss->vctx = ctx;
+
+	/* Marking the us_data structure as incomplete, the_chore() has
+	 * not run yet... This will be reset for reused us_data objects
+	 * and overwritten (using ctx->udev->flags) for new objects.
+	 * (=OS= 20060427)
+	 */
+	ss->flags |= US_FL_CHORE_DELAY;
+
+	ctx->us = ss;
+	ctx->dev = dev;
+	ctx->ifnum = ifnum;
+	init_completion (&ctx->notify);
+	
+	ctx->tq.data = ctx;			/* See comment in helper(). :-) */
+	ctx->tq.routine = helper;
+	INIT_LIST_HEAD(&ctx->tq.list);
+	schedule_task (&ctx->tq);
+	
 	printk(KERN_DEBUG 
 	       "WARNING: USB Mass Storage data integrity not assured\n");
 	printk(KERN_DEBUG 
 	       "USB Mass Storage device found at %d\n", dev->devnum);
 
-	/* return a pointer for the disconnect function */
 	return ss;
+	/*-------------------------------------------------------------------*\
+	\*-------------------------------------------------------------------*/
 }
 
 /* Handle a disconnect event from the USB core */
 static void storage_disconnect(struct usb_device *dev, void *ptr)
 {
+	context_p ctx;
 	struct us_data *ss = ptr;
 	int result;
 
@@ -1037,7 +1223,18 @@ static void storage_disconnect(struct usb_device *dev, void *ptr)
 		US_DEBUGP("-- device was not in use\n");
 		return;
 	}
+	ctx = (context_p) ss->vctx;
+	ctx->dev = NULL;
 
+	/* Prevent Oopsing during hotplug processing. i.e. when the_chore() has not
+	 * been scheduled to run. Since it sets up various objects used here, is it
+	 * a MUST to detect this condition and to exit early!         =OS= 20060427
+	 */
+	if (0 != (US_FL_CHORE_DELAY & ss->flags)) {
+		ss->flags |= US_FL_CHORE_BREAK;
+		return;
+	}
+	
 	/* lock access to the device data structure */
 	down(&(ss->dev_semaphore));
 
@@ -1134,6 +1331,8 @@ void __exit usb_stor_exit(void)
 		}
 
 		/* free the structure itself */
+		if (us_list->vctx != NULL)
+			kfree (us_list->vctx);
                 kfree (us_list);
 
 		/* advance the list pointer */

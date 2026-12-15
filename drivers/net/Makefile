@@ -81,12 +81,12 @@ endif
 #
 
 ifeq ($(CONFIG_MIPS_AVALANCHE_USB),y)
-   obj-$(CONFIG_MIPS_AVALANCHE_USB) += avalanche_usb/avalanche_usb.o
-   subdir-$(CONFIG_MIPS_AVALANCHE_USB) += avalanche_usb
+   obj-$(CONFIG_MIPS_AVALANCHE_USB) += avm_usb/avm_usb.o
+   subdir-$(CONFIG_MIPS_AVALANCHE_USB) += avm_usb
 endif
 
 ifeq ($(CONFIG_MIPS_AVALANCHE_USB),m)
-   subdir-$(CONFIG_MIPS_AVALANCHE_USB) += avalanche_usb
+   subdir-$(CONFIG_MIPS_AVALANCHE_USB) += avm_usb
 endif
 
 #

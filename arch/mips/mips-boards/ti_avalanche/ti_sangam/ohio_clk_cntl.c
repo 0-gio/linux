@@ -836,12 +836,36 @@ int avalanche_clkc_set_freq
         ("avalanche_clkc_set_freq leave. clk_id=%s invalid\n", OhioClockIdName(ExternToInternClkId(clk_id)));
         return -1;
     }
-    if (clk_id == CLKC_ADSLSS)
+    if ( clk_id == CLKC_ADSLSS )
     {
-        DBGCLK
-        ("avalanche_clkc_set_freq leave. clk_id=%s invalid\n", OhioClockIdName(ExternToInternClkId(clk_id)));
-        return -1;
-    }
+    	if( OutputFrequency == CLK_MHZ(250) )
+  		{
+	 		// boost dsp clock to 250Mhz
+	 		DBGCLK("Ohio: boost dsp to 250\n");
+
+			/* Clear Ohio250_mode bit in VSerClkSelR => DSP Freq = System Freq * 2 */
+			REG32_DATA( AVALANCHE_DCL_BOOTCR + 0x10 ) |= CClock_VSerClkSelR_Ohio250ModeBit;
+	      	DBGCLK("REG_VSERCLKSELR<-0x100\n");
+	      	return 0;
+   		}
+   		else if ( OutputFrequency == CLK_MHZ(212) )
+   		{
+   			/* boost dsp clock to 212Mhz*/
+		 	DBGCLK(4, "Ohio clock boost 212\n");
+
+			/* Clear Ohio250_mode bit in VSerClkSelR => DSP Freq = Mips Freq */
+			REG32_DATA( AVALANCHE_DCL_BOOTCR + 0x10 ) &= ~CClock_VSerClkSelR_Ohio250ModeBit;
+	      	DBGCLK("REG_VSERCLKSELR<-0x100\n");
+	      	return 0;
+	  	}
+    	else
+	    {
+    	    DBGCLK
+	        ("avalanche_clkc_set_freq leave. clk_id=%s have invalid frequenz.\n", OhioClockIdName(ExternToInternClkId(clk_id)));
+    	    return -1;
+	    }
+	}
+	
     DBGCLK
     ( "avalanche_clkc_set_freq enter. clk_id=%s Frequency=%s)\n", OhioClockIdName(ExternToInternClkId(clk_id)),
       ShowInt(OutputFrequency)

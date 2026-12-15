@@ -297,6 +297,9 @@ void proc_print_scsidevice(Scsi_Device * scd, char *buffer, int *size, int len)
 	else
 		y += sprintf(buffer + len + y, "\n");
 
+	/* <<<< =OS= 20060113 */
+	y += sprintf(buffer + len + y, "  New:    %s\n", scd->host->new_stuff ? "YES" : "NO");
+
 	*size = y;
 	return;
 }

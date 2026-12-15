@@ -218,16 +218,16 @@ subdir-$(CONFIG_UBIK2) += ubik2
 endif
 
 #
-# AVM Xilinx driver
+# AVM Piglet driver
 # 
-ifeq ($(CONFIG_AVM_XILINX),y)
-obj-$(CONFIG_AVM_XILINX) += xilinx/avm_xilinx.o
-subdir-$(CONFIG_AVM_XILINX) += xilinx
+ifeq ($(CONFIG_PIGLET),y)
+obj-$(CONFIG_PIGLET) += Piglet/Piglet.o
+subdir-$(CONFIG_PIGLET) += Piglet
 endif
 
-ifeq ($(CONFIG_AVM_XILINX),m)
-obj-$(CONFIG_AVM_XILINX) += xilinx/avm_xilinx.o
-subdir-$(CONFIG_AVM_XILINX) += xilinx
+ifeq ($(CONFIG_PIGLET),m)
+obj-$(CONFIG_PIGLET) += Piglet/Piglet.o
+subdir-$(CONFIG_PIGLET) += Piglet
 endif
 
 #
@@ -243,6 +243,18 @@ endif
 #subdir-$(CONFIG_AVM_EVENT) += avm_event
 #endif
 
+#
+# AVM flash_update driver
+# 
+ifeq ($(CONFIG_FLASH_UPDATE),y)
+obj-$(CONFIG_FLASH_UPDATE) += flash_update/flash_update.o
+subdir-$(CONFIG_FLASH_UPDATE) += flash_update
+endif
+
+ifeq ($(CONFIG_FLASH_UPDATE),m)
+obj-$(CONFIG_FLASH_UPDATE) += flash_update/flash_update.o
+subdir-$(CONFIG_FLASH_UPDATE) += flash_update
+endif
 
 #                                                        
 # Texas Instruments Keypad  driver                       
@@ -303,18 +315,43 @@ endif
 #subdir-$(CONFIG_MIPS_AVALANCHE_LED) += avalanche_led
 #endif
 
-
 #
 # AVM Sammel driver
 # 
 ifeq ($(CONFIG_AVM_SAMMEL),y)
-obj-$(CONFIG_AVM_SAMMEL) += avm/avm.o
-subdir-$(CONFIG_AVM_SAMMEL) += avm
+obj-$(CONFIG_AVM_SAMMEL) += avm_new/avm.o
+subdir-$(CONFIG_AVM_SAMMEL) += avm_new
 endif
 
 ifeq ($(CONFIG_AVM_SAMMEL),m)
-obj-$(CONFIG_AVM_SAMMEL) += avm/avm.o
-subdir-$(CONFIG_AVM_SAMMEL) += avm
+obj-$(CONFIG_AVM_SAMMEL) += avm_new/avm.o
+subdir-$(CONFIG_AVM_SAMMEL) += avm_new
+endif
+
+#
+# AVM LED
+# 
+# ifeq ($(CONFIG_AVM_LED),y)
+# obj-$(CONFIG_AVM_LED) += avm_led/avm_led.o
+# subdir-$(CONFIG_AVM_LED) += avm_led
+# endif
+
+# ifeq ($(CONFIG_AVM_LED),m)
+# obj-$(CONFIG_AVM_LED) += avm_led/avm_led.o
+# subdir-$(CONFIG_AVM_LED) += avm_led
+# endif
+
+#
+# AVM POWERMANAGMENT driver
+# 
+ifeq ($(CONFIG_AVM_POWER),y)
+obj-$(CONFIG_AVM_POWER) += avm_power/avm_power.o
+subdir-$(CONFIG_AVM_POWER) += avm_power
+endif
+
+ifeq ($(CONFIG_AVM_POWER),m)
+obj-$(CONFIG_AVM_POWER) += avm_power/avm_power.o
+subdir-$(CONFIG_AVM_POWER) += avm_power
 endif
 
 #

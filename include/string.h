@@ -22,15 +22,22 @@
 
 #ifndef	_STRING_H
 #define	_STRING_H	1
-
 #include <features.h>
-
 __BEGIN_DECLS
 
 /* Get size_t and NULL from <stddef.h>.  */
 #define	__need_size_t
 #define	__need_NULL
 #include <stddef.h>
+
+/*
+ mbahr: 
+linux/string.h  muss hier eingebunden werden, da eine Reihe von Funktione schon als
+inline-(Assembler) verwendet werden (siehe <asm/string.h>. In diesem Fall werden mittels
+HAVE_... define die entsprechenden Funktionen in lib/string.c nicht eingebunden!
+keine 
+*/
+#include <linux/string.h>
 
 
 __BEGIN_NAMESPACE_STD
@@ -387,7 +394,6 @@ extern void *memfrob (void *__s, size_t __n) __THROW;
 extern char *basename (__const char *__filename) __THROW;
 # endif
 #endif
-
 
 #if 0
 #if defined __GNUC__ && __GNUC__ >= 2

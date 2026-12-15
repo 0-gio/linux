@@ -43,6 +43,7 @@ extern void (*cpu_wait)(void);
 extern void r3081_wait(void);
 extern void r39xx_wait(void);
 extern void r4k_wait(void);
+extern void r4k_wait_idle(void);
 extern void sr7100_wait(void);
 
 extern struct cpuinfo_mips cpu_data[];

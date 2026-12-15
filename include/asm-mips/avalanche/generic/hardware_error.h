@@ -31,7 +31,7 @@
 #define CPU_ERR_LED                     10
 
 #define WLAN_ERR_LED                    11 /*--- wlan ---*/
-#define XILINX_ERR_LED                  11 /*--- bluetooth ---*/
+#define PIGLET_ERR_LED                  11 /*--- bluetooth ---*/
 #define BT_RADIO_ERR_16MHZ              12 
 #define BT_RADIO_ERR_LED                13
 

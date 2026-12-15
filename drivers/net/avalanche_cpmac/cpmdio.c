@@ -50,7 +50,6 @@ extern struct adm_struct adm_serial_register;
 static void cpmac_event_dataupdate(PHY_DEVICE *PhyDev);
 static void cpmac_event_update(void);
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 typedef struct _phy_device
@@ -472,12 +471,12 @@ void _MdioInitState(PHY_DEVICE *PhyDev) {
             else
                 PhyDev->cpmac_switch = 0;
             break;
-        case 2:
-            /* 3070 mit OHIO, also nur einem PHY */
+        case 2: case 3: case 4:
+            /* 3070, 7170 mit OHIO, also nur einem PHY */
             if((CONFIG_MIPS_OHIO != 1) || (PhyDev->inst != 0)) {
                 PhyDev->cpmac_switch = 0;
 #               if !defined(CONFIG_NO_PRINTK)
-                mdioPrintf("[cpmac] _MdioInitState: Illegal configuration for cpmac_switch.\n");
+                mdioPrintf("[cpmac] _MdioInitState error: Illegal configuration for cpmac_switch.\n");
 #               endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
             } else {
                 PhyDev->cpmac_switch = 1;
@@ -485,28 +484,19 @@ void _MdioInitState(PHY_DEVICE *PhyDev) {
             break;
         default:
 #           if !defined(CONFIG_NO_PRINTK)
-            mdioPrintf("[cpmac] _MdioInitState: Unknown cpmac_switch value: %u\n", cpmac_switch);
+            mdioPrintf("[cpmac] _MdioInitState error: Unknown cpmac_switch value: %u\n", cpmac_switch);
 #           endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
             PhyDev->cpmac_switch = 0;
             break;
     }
 
     if(PhyDev->cpmac_switch == 1) {
-        unsigned int RegData;
-
         CurrentState = 0;
         CurrentState = (CurrentState&~PHY_TIM_MASK);
         CurrentState = (CurrentState & ~PHY_DEV_MASK) | ((1 & PHY_DEV_MASK) << PHY_DEV_OFFSET);
-        RegData = ADM_GET_SERIAL_REG(REG_ADM_STATUS1);
-        CurrentState = CurrentState & ~PHY_SPEED_MASK;
-        if(RegData & ADM_STATUS1_PORT5_SPEED)
-            CurrentState |= 1 << PHY_SPEED_OFFSET; /* 100 MBit auf dem MII */
-        CurrentState = CurrentState & ~PHY_DUPLEX_MASK;
-        if(RegData & ADM_STATUS1_PORT5_DUPLEX)
-           CurrentState |= 1 << PHY_DUPLEX_OFFSET; /* full duplex */
+        CurrentState = (CurrentState & ~PHY_SPEED_MASK) | (1 << PHY_SPEED_OFFSET); /* 100 MBit auf dem MII */
+        CurrentState = (CurrentState & ~PHY_DUPLEX_MASK) | (1 << PHY_DUPLEX_OFFSET); /* full duplex */
         
-        adm_vlan_fbox_ata(FALSE);
-
         CurrentState = (CurrentState & ~PHY_STATE_MASK) | (NWAY_WAIT);
     }
 #   endif /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
@@ -725,12 +715,9 @@ void _MdioNwayWaitState(PHY_DEVICE *PhyDev) {
 
 #   if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996)
     if(PhyDev->cpmac_switch == 1) {
-        unsigned int ports = (  ADM_CABLEBROKEN_PORT0 | ADM_CABLEBROKEN_PORT1 
-                              | ADM_CABLEBROKEN_PORT2 | ADM_CABLEBROKEN_PORT3);
-        if(ports != (ADM_GET_SERIAL_REG(REG_ADM_CABLEBROKENSTATUS) & ports)) {
-            *PhyState=(*PhyState&~PHY_STATE_MASK)|LINK_WAIT;
-            *PhyState|=PHY_CHANGE;
-        }
+        /* Negotiation nicht notwendig */
+        *PhyState=(*PhyState&~PHY_STATE_MASK)|LINK_WAIT;
+        *PhyState|=PHY_CHANGE;
         return;
     }
 #   endif /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
@@ -823,8 +810,7 @@ void _MdioLinkWaitState(PHY_DEVICE *PhyDev) {
 
 #   if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996)
     if(PhyDev->cpmac_switch == 1) {
-        if(ADM_GET_SERIAL_REG(REG_ADM_STATUS0) & (  ADM_STATUS0_PORT0_LINKUP | ADM_STATUS0_PORT1_LINKUP 
-                                                  | ADM_STATUS0_PORT2_LINKUP | ADM_STATUS0_PORT3_LINKUP)) {
+        if(adm_check_link()) {
             *PhyState=(*PhyState&~PHY_STATE_MASK)|LINKED;
             *PhyState|=PHY_CHANGE;
             cpmac_event_dataupdate(PhyDev); /* Status changed to LINKED */
@@ -898,6 +884,7 @@ void _MdioLoopbackState(PHY_DEVICE *PhyDev) {
     return;
 }
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void _MdioLinkedState(PHY_DEVICE *PhyDev) {
@@ -906,8 +893,7 @@ void _MdioLinkedState(PHY_DEVICE *PhyDev) {
 
 #   if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996)
     if(PhyDev->cpmac_switch == 1) {
-        if(ADM_GET_SERIAL_REG(REG_ADM_STATUS0) & (  ADM_STATUS0_PORT0_LINKUP | ADM_STATUS0_PORT1_LINKUP 
-                                                  | ADM_STATUS0_PORT2_LINKUP | ADM_STATUS0_PORT3_LINKUP)) {
+        if(adm_check_link()) {
             cpmac_event_dataupdate(PhyDev); /* Linked ports could have changed */
             return;
         }
@@ -1360,6 +1346,7 @@ static void cpmac_event_dataupdate(PHY_DEVICE *PhyDev) {
     cpmac_event_data.port[PhyDev->inst].speed100 = (state & (NWAY_FD100 | NWAY_HD100)) != 0;
     cpmac_event_data.port[PhyDev->inst].fullduplex = (state & (NWAY_FD100 | NWAY_FD10)) != 0;
 };
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

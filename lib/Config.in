@@ -6,12 +6,16 @@
 # need to be made here about how to include library elements.
 #
 
-if [ "$CONFIG_JFFS2_FS" = "y" -o \
-	"$CONFIG_PPP_DEFLATE" = "y" ]; then
-   define_tristate CONFIG_ZLIB y
-else
-   if [ "$CONFIG_JFFS2_FS" = "m" -o \
-   	"$CONFIG_PPP_DEFLATE" = "m" ]; then
-      define_tristate CONFIG_ZLIB m
-   fi
-fi
+# Commented out, because it should not be defined twice! (It is defined
+# for TFFS2 already.
+#
+#if [ "$CONFIG_JFFS2_FS" = "y" -o \
+#	"$CONFIG_PPP_DEFLATE" = "y" ]; then
+#   define_tristate CONFIG_ZLIB y
+#else
+#   if [ "$CONFIG_JFFS2_FS" = "m" -o \
+#   	"$CONFIG_PPP_DEFLATE" = "m" ]; then
+#      define_tristate CONFIG_ZLIB m
+#   fi
+#fi
+

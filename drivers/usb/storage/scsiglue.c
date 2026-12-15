@@ -76,6 +76,8 @@ static int detect(struct SHT *sht)
 	struct us_data *us;
 	char local_name[32];
 
+	printk (KERN_INFO "<<<< DETECT >>>>\n");
+
 	/* This is not nice at all, but how else are we to get the
 	 * data here? */
 	us = (struct us_data *)sht->proc_dir;
@@ -95,6 +97,10 @@ static int detect(struct SHT *sht)
 	if (us->host) {
 		us->host->hostdata[0] = (unsigned long)us;
 		us->host_no = us->host->host_no;
+
+		printk (KERN_INFO "<<<< TAGGED >>>>\n");
+		us->host->new_stuff = 1;
+		
 		return 1;
 	}
 

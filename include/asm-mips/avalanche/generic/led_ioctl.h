@@ -26,11 +26,21 @@ typedef struct led_state {
     void *param;
 } LED_STATE_T;
 
+/*------------------------------------------------------------------------------------------*\
+ * spezielle states
+\*------------------------------------------------------------------------------------------*/
+#define LED_STATE_OFF           0
+#define LED_STATE_IGNORE_STATE  255
+#define LED_STATE_LAST_STATE    256
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #define LED_CONFIG           0
 #define LED_GET_HANDLE       1
 #define LED_ACTION           2
 #define LED_RELEASE_HANDLE   3
 #define LED_CONFIG_DONE      4
 #define LED_EVENT_ACTION     5
+#define LED_REMAP_ACTION     6
 
 #endif /*  __LED_IOCTL__ */

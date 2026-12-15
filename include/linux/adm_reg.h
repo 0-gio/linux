@@ -129,6 +129,14 @@ struct adm_struct {
 };
 extern struct adm_struct adm_serial_register;
 
+/*------------------------------------------------------------------------------------------*\
+ * Variable to hold the used switch type                                                    *
+\*------------------------------------------------------------------------------------------*/
+#define AVM_CPMAC_SWITCH_NONE             0
+#define AVM_CPMAC_SWITCH_ADM6996L         1
+#define AVM_CPMAC_SWITCH_ADM6996LC_BROKEN 3
+#define AVM_CPMAC_SWITCH_ADM6996LC        4
+extern unsigned int avm_cpmac_switch_type;
 
 /****************************************************************************/
 /*                                                                          */

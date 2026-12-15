@@ -8,9 +8,12 @@
 #include "sangam_atm/tn7dsl.h"
 #include "sangam_atm/tn7sar.h"
 #include "sangam_atm/dsl_hal_register.h"
+#include "sangam_atm/dsl_hal_ubik2.h"
+
 /*--- #include <dsl_hal_support.h> ---*/
 /*--- #include <dsl_hal_logtable.h> ---*/
 /*--- #include <dsl_hal_version.h> ---*/
+
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -61,14 +64,17 @@ int _atm_do_ptest(int func, char **ppBuff) {
 #endif
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_UBIK2) || defined(CONFIG_UBIK2_MODULE)
-void *atm_dsp_register_ubik2(unsigned int (*ubik2_ToMIPS_notify)(void)) {
+void *atm_dsp_register_ubik2(unsigned int (*ubik2_ToMIPS_notify)(unsigned int), void (*UbikPrintf)(const char* format, ...) ) {
     void *init;
     unsigned int chip_id = DSLHAL_REG32(REG_CVR) & 0xFFFF;
     
+#ifdef CONFIG_AVM_DSP_PRINTF
+    dslhal_api_ubik2_printf=UbikPrintf;
+    printk("UbikPrintf = 0x%p\n",dslhal_api_ubik2_printf);
+#endif
     printk("atm_dsp_register_ubik2: ubik2_ToMIPS_notify=0x%p\n", ubik2_ToMIPS_notify);
     init = tn7dsl_get_tidsl_ptr();
     if(init)
@@ -92,6 +98,9 @@ void *atm_dsp_register_ubik2(unsigned int (*ubik2_ToMIPS_notify)(void)) {
 \*------------------------------------------------------------------------------------------*/
 void atm_dsp_release_ubik2(void) {
     printk("atm_dsp_release_ubik2:\n");
+#ifdef CONFIG_AVM_DSP_PRINTF
+    dslhal_api_ubik2_printf=printk;
+#endif
 	dslhal_api_ubik2_Exit();
 }
 

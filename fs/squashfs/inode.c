@@ -21,7 +21,7 @@
  * inode.c
  */
 
-#define SQUASHFS_1_0_COMPATIBILITY
+/*--- #define SQUASHFS_1_0_COMPATIBILITY ---*/
 
 #include <linux/types.h>
 
@@ -38,9 +38,9 @@
 #include <asm/uaccess.h>
 #include <linux/wait.h>
 #include <asm/semaphore.h>
-/*--- #include <linux/zlib.h> ---*/
 #include <linux/blkdev.h>
 #include <linux/vmalloc.h>
+#include <linux/LzmaDecode.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -48,6 +48,8 @@
 #define zlib_inflate                zlib_fs_inflate
 #define zlib_inflateEnd             zlib_fs_inflateEnd
 #define zlib_inflate_workspacesize  zlib_fs_inflate_workspacesize
+
+/*--- #define SQUASHFS_TRACE ---*/
 
 #ifdef SQUASHFS_TRACE
 #define TRACE(s, args...)				printk(KERN_NOTICE "SQUASHFS: "s, ## args)
@@ -88,6 +90,8 @@ static unsigned int read_blocklist_1(struct inode *inode, int index, int readahe
 DECLARE_MUTEX(read_data_mutex);
 
 static z_stream stream;
+static int use_lzma;
+static CLzmaDecoderState lzma_decoder_state;
 
 static DECLARE_FSTYPE_DEV(squashfs_fs_type, "squashfs", squashfs_read_super);
 
@@ -250,21 +254,35 @@ static unsigned int read_data(struct super_block *s, char *buffer,
 	 * uncompress block
 	 */
 	if(compressed) {
-		int zlib_err;
+        if (use_lzma) {
+            int result;
+            unsigned int processed_in = 0, processed_out = 0;
 
-		stream.next_in = c_buffer;
-		stream.avail_in = c_byte;
-		stream.next_out = buffer;
-		stream.avail_out = msBlk->read_size;
-		if(((zlib_err = zlib_inflateInit(&stream)) != Z_OK) ||
-				((zlib_err = zlib_inflate(&stream, Z_FINISH)) != Z_STREAM_END) ||
-				((zlib_err = zlib_inflateEnd(&stream)) != Z_OK)) {
-			ERROR("zlib_fs returned unexpected result 0x%x\n", zlib_err);
-			bytes = 0;
-		} else
-			bytes = stream.total_out;
-		up(&read_data_mutex);
-	}
+            result = LzmaDecode(&lzma_decoder_state, c_buffer, c_byte, &processed_in, buffer, msBlk->read_size, &processed_out);
+            if ((result != LZMA_RESULT_OK) || !processed_in) { 
+                ERROR("<LzmaDecode returned Error 0x%x>\n",result);
+                bytes = 0;
+            } else {
+                bytes = processed_out;
+            }
+            up(&read_data_mutex);
+        } else {
+            int zlib_err;
+
+            stream.next_in = c_buffer;
+            stream.avail_in = c_byte;
+            stream.next_out = buffer;
+            stream.avail_out = msBlk->read_size;
+            if(((zlib_err = zlib_inflateInit(&stream)) != Z_OK) ||
+                    ((zlib_err = zlib_inflate(&stream, Z_FINISH)) != Z_STREAM_END) ||
+                    ((zlib_err = zlib_inflateEnd(&stream)) != Z_OK)) {
+                ERROR("zlib_fs returned unexpected result 0x%x\n", zlib_err);
+                bytes = 0;
+            } else
+                bytes = stream.total_out;
+            up(&read_data_mutex);
+        }
+    }
 
 	if(next_index)
 		*next_index = index + c_byte + (length ? 0 : (SQUASHFS_CHECK_DATA(msBlk->sBlk.flags) ? 3 : 2));
@@ -907,7 +925,7 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 	if(sBlk->s_major == 1)
 		sBlk->block_size = sBlk->block_size_1;
 #else
-	if(sBlk->s_major != SQUASHFS_MAJOR || sBlk->s_minor > SQUASHFS_MINOR) {
+	if(sBlk->s_major != SQUASHFS_MAJOR || ((sBlk->s_minor > SQUASHFS_MINOR) && (sBlk->s_minor != SQUASHFS_MINOR_LZMA))) {
 		SERROR("Major/Minor mismatch, filesystem is (%d:%d), I support (%d: <= %d)\n",
 				sBlk->s_major, sBlk->s_minor, SQUASHFS_MAJOR, SQUASHFS_MINOR);
 		goto failed_mount;
@@ -927,9 +945,23 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 	TRACE("Number of gids %d\n", sBlk->no_guids);
 	TRACE("sBlk->inode_table_start %x\n", sBlk->inode_table_start);
 	TRACE("sBlk->directory_table_start %x\n", sBlk->directory_table_start);
-		if(sBlk->s_major > 1)
-	TRACE("sBlk->fragment_table_start %x\n", sBlk->fragment_table_start);
+    if(sBlk->s_major > 1)
+        TRACE("sBlk->fragment_table_start %x\n", sBlk->fragment_table_start);
 	TRACE("sBlk->uid_start %x\n", sBlk->uid_start);
+    if (sBlk->s_minor == SQUASHFS_MINOR_LZMA) {
+        printk("use lzma compression \n");
+        vfree(stream.workspace);    /*--- alloc new buffer for decompression, free zlib ---*/ 
+        lzma_decoder_state.Properties.lc = 3;  /*--- parameter mit denen komprimiert wurde ---*/
+        lzma_decoder_state.Properties.lp = 0;
+        lzma_decoder_state.Properties.pb = 2;
+        TRACE("alloc %d Bytes memory for lzma\n", LzmaGetNumProbs(&lzma_decoder_state.Properties) * sizeof(CProb));
+        lzma_decoder_state.Probs = (CProb *)vmalloc(LzmaGetNumProbs(&lzma_decoder_state.Properties) * sizeof(CProb));
+        if (!lzma_decoder_state.Probs) {
+            ERROR("Failed to allocate memory for lzma\n");
+            goto failed_mount;
+        }
+        use_lzma = 1;
+    }
 
 	s->s_flags |= MS_RDONLY;
 	s->s_op = &squashfs_ops;
@@ -1441,7 +1473,15 @@ static int get_dir_index_using_name(struct super_block *s, unsigned int *next_bl
 
 	TRACE("Entered get_dir_index_using_name, i_count %d\n", i_count);
 
-	strncpy(str, name, size);
+    /*------------------------------------------------------------------------------------------*\
+     * mapom: auf calle's anregung
+    \*------------------------------------------------------------------------------------------*/
+    if(size > SQUASHFS_NAME_LEN) {
+        printk(KERN_ERR "squashfs: name to long\n");
+        return -ENAMETOOLONG;
+    }
+
+	strncpy(str, name, size );
 	str[size] = '\0';
 
 	for(i = 0; i < i_count; i++) {
@@ -1568,6 +1608,14 @@ static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry)
 
 	TRACE("Entered squashfs_lookup [%x:%x]\n", next_block, next_offset);
 
+    /*------------------------------------------------------------------------------------------*\
+     * mapom: auf calle's anregung
+    \*------------------------------------------------------------------------------------------*/
+    if(dentry->d_name.len > SQUASHFS_NAME_LEN) {
+        printk(KERN_ERR "squashfs: (squashfs_looup) name to long\n");
+        return ERR_PTR(-ENAMETOOLONG);
+    }
+
 	length = get_dir_index_using_name(i->i_sb, &next_block, &next_offset, i->u.squashfs_i.u.s2.directory_index_start,
 		i->u.squashfs_i.u.s2.directory_index_offset, i->u.squashfs_i.u.s2.directory_index_count, name, len);
 
@@ -1666,20 +1714,28 @@ static void squashfs_put_super(struct super_block *s)
 
 static int __init init_squashfs_fs(void)
 {
+	int err;
 
-	printk(KERN_INFO "Squashfs 2.1-r2 (released 2004/12/15) (C) 2002-2004 Phillip Lougher\n");
+	printk(KERN_INFO "Squashfs 2.1-r2b (released 2004/12/15) (C) 2002-2004 Phillip Lougher\n");
 
 	if(!(stream.workspace = (char *) vmalloc(zlib_inflate_workspacesize()))) {
 		ERROR("Failed to allocate zlib workspace\n");
 		return -ENOMEM;
 	}
-	return register_filesystem(&squashfs_fs_type);
+
+	if((err = register_filesystem(&squashfs_fs_type))) {
+		vfree(stream.workspace);
+
+	}
+
+	return err;
 }
 
 
 static void __exit exit_squashfs_fs(void)
 {
-	vfree(stream.workspace);
+    if (!use_lzma)
+        vfree(stream.workspace);
 	unregister_filesystem(&squashfs_fs_type);
 }
 

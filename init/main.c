@@ -785,6 +785,9 @@ extern void initrd_load(void);
 /*
  * Prepare the namespace - decide what/where to mount, load ramdisks, etc.
  */
+
+unsigned int mtd_root_minor = (unsigned int)-1;
+
 static void prepare_namespace(void)
 {
 #ifdef CONFIG_BLK_DEV_INITRD
@@ -807,7 +810,10 @@ static void prepare_namespace(void)
 
 
 #if defined(CONFIG_MIPS_AVALANCHE_SOC) 
- ROOT_DEV = name_to_kdev_t("/dev/mtdblock/0");
+ /*--- ROOT_DEV = name_to_kdev_t("/dev/mtdblock/0"); ---*/
+ /*--- ROOT_DEV = name_to_kdev_t("/dev/mtdblock/6"); ---*/
+ /*--- ROOT_DEV = MKDEV(0x1F, 6); ---*/
+    ROOT_DEV = MKDEV(0x1F, mtd_root_minor);
 #endif
 
 	/* Mount the root filesystem.. */

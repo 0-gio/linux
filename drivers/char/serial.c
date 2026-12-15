@@ -1871,15 +1871,16 @@ static void change_speed(struct async_struct *info,
 
 	/* Set up FIFO's */
 	if (uart_config[info->state->type].flags & UART_USE_FIFO) {
-		if ((info->state->baud_base / quot) < 2400)
-			fcr = UART_FCR_ENABLE_FIFO | UART_FCR_TRIGGER_1;
-#ifdef CONFIG_SERIAL_RSA
-		else if (info->state->type == PORT_RSA)
-			fcr = UART_FCR_ENABLE_FIFO | UART_FCR_TRIGGER_14;
-#endif
-		else
+		/*--- if ((info->state->baud_base / quot) < 2400) ---*/
+			/*--- fcr = UART_FCR_ENABLE_FIFO | UART_FCR_TRIGGER_1; ---*/
+/*--- #ifdef CONFIG_SERIAL_RSA ---*/
+		/*--- else if (info->state->type == PORT_RSA) ---*/
+			/*--- fcr = UART_FCR_ENABLE_FIFO | UART_FCR_TRIGGER_14; ---*/
+/*--- #endif ---*/
+		/*--- else ---*/
 			fcr = UART_FCR_ENABLE_FIFO | UART_FCR_TRIGGER_8;
 	}
+
 	if (info->state->type == PORT_16750)
 		fcr |= UART_FCR7_64BYTE;
 	

@@ -632,6 +632,11 @@ struct usb_device {
   
 	void *hcpriv;			/* Host Controller private data */
 	
+	/* >>>> WK cache workaround for usb storage 18012006*/
+	struct usb_string_descriptor *pManuString;
+	struct usb_string_descriptor *pProductString;
+	struct usb_string_descriptor *pSerialString;
+	
         /* usbdevfs inode list */
 	struct list_head inodes;
 	struct list_head filelist;

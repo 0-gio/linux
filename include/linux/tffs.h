@@ -76,7 +76,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_USER2         = 0x008A,   /*--- /var/flash/ansage_user2 ---*/
     FLASH_FS_ID_TEL_USER3         = 0x008B,   /*--- /var/flash/ansage_user3 ---*/
     FLASH_FS_ID_TEL_USER4         = 0x008C,   /*--- /var/flash/ansage_user4 ---*/
-    /*--- FLASH_FS_ID_TEL_              = 0x008D, ---*/   /*--- /var/flash/ ---*/
+    FLASH_FS_ID_TEL_CALLLOG       = 0x008D,   /*--- /var/flash/calllog ---*/
     /*--- FLASH_FS_ID_TEL_              = 0x008E, ---*/   /*--- /var/flash/ ---*/
     /*--- FLASH_FS_ID_TEL_              = 0x008F, ---*/   /*--- /var/flash/ ---*/
 
@@ -156,6 +156,7 @@ enum _tffs_id {
     FLASH_FS_MTD_6                = 0x01B6,
     FLASH_FS_MTD_7                = 0x01B7,
     FLASH_FS_WLAN_CAL             = 0x01B8,
+    FLASH_FS_JFFS2_SIZE           = 0x01B9,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -209,7 +210,7 @@ struct _TFFS_Name_Table T_Init[] =
 #endif /*--- #else ---*/ /*--- #if defined(URLADER) ---*/ 
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@6" },
+    { FLASH_FS_TABLE_VERSION,     "@7" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -234,6 +235,7 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_FIRMWARE_INFO,     "firmware_info" },
     { FLASH_FS_FLASHSIZE,         "flashsize" },
     { FLASH_FS_HTTP_KEY,          "http_key" },
+    { FLASH_FS_JFFS2_SIZE,        "jffs2_size" },
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },

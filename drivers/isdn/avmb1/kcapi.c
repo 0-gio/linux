@@ -1293,6 +1293,7 @@ static __u16 capi_get_serial(__u32 contr, __u8 serial[CAPI_SERIAL_LEN])
 
 static __u16 capi_get_profile(__u32 contr, struct capi_profile *profp)
 {
+printk(KERN_INFO "kcapi: capi_get_profile(%u) ncards(%u)\n", contr, ncards);
 	if (contr == 0) {
 		profp->ncontroller = ncards;
 		return CAPI_NOERROR;
@@ -1302,6 +1303,8 @@ static __u16 capi_get_profile(__u32 contr, struct capi_profile *profp)
 
 	memcpy((void *) profp, &CARD(contr)->profile,
 			sizeof(struct capi_profile));
+	profp->ncontroller = ncards;
+	
 	return CAPI_NOERROR;
 }
 

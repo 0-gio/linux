@@ -68,7 +68,11 @@ static struct usb_busmap busmap;
 
 static struct usb_driver *usb_minors[16];
 
-#define CONFIG_USB_HOST_LIMIT_DEVICES
+/* #define CONFIG_USB_HOST_LIMIT_DEVICES
+ *
+ * In order to produce event log messages, device counting and
+ * rejecting has been moved to /etc/hotplug/usb.pandu...
+ */
 #define CONFIG_USB_HOST_MAX_DEVICES	5	/* = Root hub, hub + three devices... */
 
 #if defined(CONFIG_USB_HOST_LIMIT_DEVICES)
@@ -1585,6 +1589,11 @@ void usb_destroy_configuration(struct usb_device *dev)
 
 		kfree(dev->rawdescriptors);
 	}
+	
+	/* >>>> WK cache workaround for usb storage 18012006*/
+	if (dev->pManuString) kfree (dev->pManuString);
+	if (dev->pProductString) kfree (dev->pProductString);
+	if (dev->pSerialString) kfree (dev->pSerialString);
 
 	for (c = 0; c < dev->descriptor.bNumConfigurations; c++) {
 		struct usb_config_descriptor *cf = &dev->config[c];
@@ -2131,43 +2140,77 @@ err:
  */
 int usb_string(struct usb_device *dev, int index, char *buf, size_t size)
 {
-	unsigned char *tbuf;
+	unsigned char *tbuf = 0;
+	/* >>>> WK cache workaround for usb storage 18012006*/
+	unsigned char *pCache = 0;
 	int err;
 	unsigned int u, idx;
 
 	if (size <= 0 || !buf || !index)
 		return -EINVAL;
 	buf[0] = 0;
-	tbuf = kmalloc(256, GFP_KERNEL);
-	if (!tbuf)
-		return -ENOMEM;
 
-	/* get langid for strings if it's not yet known */
-	if (!dev->have_langid) {
-		err = usb_get_string(dev, 0, 0, tbuf, 4);
-		if (err < 0) {
-			err("error getting string descriptor 0 (error=%d)", err);
-			goto errout;
-		} else if (tbuf[0] < 4) {
-			err("string descriptor 0 too short");
-			err = -EINVAL;
-			goto errout;
-		} else {
-			dev->have_langid = -1;
-			dev->string_langid = tbuf[2] | (tbuf[3]<< 8);
-				/* always use the first langid listed */
-			dbg("USB device number %d default language ID 0x%x",
-				dev->devnum, dev->string_langid);
+	/* >>>> WK cache workaround for usb storage 18012006*/
+	if (index != 0) {
+		if (index == dev->descriptor.iManufacturer) {
+			pCache = dev->pManuString;
+		} else if (index == dev->descriptor.iProduct) {
+			pCache = dev->pProductString;
+		} else if (index == dev->descriptor.iSerialNumber) {
+			pCache = dev->pSerialString;
 		}
 	}
 
-	/*
-	 * Just ask for a maximum length string and then take the length
-	 * that was returned.
-	 */
-	err = usb_get_string(dev, dev->string_langid, index, tbuf, 255);
-	if (err < 0)
-		goto errout;
+	if (pCache != 0) {
+		tbuf = pCache;
+		/* assign length */
+		err = pCache[0];
+	} else {
+		tbuf = kmalloc(256, GFP_KERNEL);
+		
+		if (!tbuf)
+			return -ENOMEM;
+			
+		/* get langid for strings if it's not yet known */
+		if (!dev->have_langid) {
+			err = usb_get_string(dev, 0, 0, tbuf, 4);
+			if (err < 0) {
+				err("error getting string descriptor 0 (error=%d)", err);
+				goto errout;
+			} else if (tbuf[0] < 4) {
+				err("string descriptor 0 too short");
+				err = -EINVAL;
+				goto errout;
+			} else {
+				dev->have_langid = -1;
+				dev->string_langid = tbuf[2] | (tbuf[3]<< 8);
+					/* always use the first langid listed */
+				dbg("USB device number %d default language ID 0x%x",
+					dev->devnum, dev->string_langid);
+			}
+		}
+
+		/*
+		 * Just ask for a maximum length string and then take the length
+		 * that was returned.
+		 */
+		err = usb_get_string(dev, dev->string_langid, index, tbuf, 255);
+		if (err < 0)
+			goto errout;
+
+		if (index != 0) {
+			if (index == dev->descriptor.iManufacturer) {
+				dev->pManuString = tbuf;
+				pCache = tbuf;
+			} else if (index == dev->descriptor.iProduct) {
+				dev->pProductString = tbuf;
+				pCache = tbuf;
+			} else if (index == dev->descriptor.iSerialNumber) {
+				dev->pSerialString = tbuf;
+				pCache = tbuf;
+			}
+		}
+	}
 
 	size--;		/* leave room for trailing NULL char in output buffer */
 	for (idx = 0, u = 2; u < err; u += 2) {
@@ -2182,7 +2225,10 @@ int usb_string(struct usb_device *dev, int index, char *buf, size_t size)
 	err = idx;
 
  errout:
-	kfree(tbuf);
+	/* >>>> WK cache workaround for usb storage 18012006*/
+ 	if (tbuf != pCache) {
+		kfree(tbuf);
+	}
 	return err;
 }
 

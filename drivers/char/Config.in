@@ -28,6 +28,23 @@ if [ "$CONFIG_SERIAL_EXTENDED" = "y" ]; then
    bool '  Support the Bell Technologies HUB6 card' CONFIG_HUB6
 fi
 
+tristate 'Enable AVM LED support' CONFIG_AVM_LED
+if [ "$CONFIG_AVM_LED" != "n" ]; then
+   bool '  Support drive LEDs via GPIO' CONFIG_AVM_LED_OUTPUT_GPIO
+   if [ "$CONFIG_AVM_LED_OUTPUT_GPIO" != "n" ]; then
+        bool '  Support drive LEDs mode <Bier holen>' CONFIG_AVM_LED_BIER_HOLEN
+   fi
+
+   bool '  Support drive LEDs via shift register' CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+
+   if [ "$CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER" != "n" ]; then
+        int '     GPIO used for MASTER RESET' CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_MASTER_RESET 
+        int '     GPIO used for SHIFT CLOCK' CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_SHIFT_CLOCK
+        int '     GPIO used for STORAGE CLOCK' CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_STORAGE_CLOCK 
+        int '     GPIO used for SERIAL DATA' CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_DATA
+   fi
+fi
+
 tristate 'Enable AVM Sammel support' CONFIG_AVM_SAMMEL
 # if [ "$CONFIG_AVM_SAMMEL" = "y" ]; then
 #     define_tristate CONFIG_MIPS_AVALANCHE_LED y
@@ -39,10 +56,14 @@ tristate 'Enable AVM Sammel support' CONFIG_AVM_SAMMEL
 #     define_tristate CONFIG_AVM_EVENT          m
 #     define_tristate CONFIG_AR7WDT             m
 # fi
+tristate 'Enable AVM power managment support' CONFIG_AVM_POWER
 
 
 if [ "$CONFIG_MIPS_SANGAM" = "y" ]; then
    tristate 'Enable LED support' CONFIG_MIPS_AVALANCHE_LED
+   if [ "$CONFIG_MIPS_AVALANCHE_LED" != "n" ]; then
+      bool '    Enable dynamic LED remap support' CONFIG_LED_REMAP
+   fi
 fi
 
 bool 'Non-standard serial port support' CONFIG_SERIAL_NONSTANDARD
@@ -360,11 +381,13 @@ if [ "$CONFIG_AVM_EVENT" = "y" -o "$CONFIG_AVM_EVENT" == "m" ]; then
     fi
 fi
 tristate 'AVM UBIK2 device support' CONFIG_UBIK2
-tristate 'AVM Xilinx device support' CONFIG_AVM_XILINX
-if [ "$CONFIG_AVM_XILINX" = "y" -o "$CONFIG_AVM_XILINX" == "m" ]; then
-   bool '  AVM Xilinx char device' CONFIG_XILINX_DEVICE
+tristate 'AVM Piglet device support' CONFIG_PIGLET
+if [ "$CONFIG_PIGLET" = "y" -o "$CONFIG_PIGLET" == "m" ]; then
+   bool '  AVM Piglet char device' CONFIG_PIGLET_DEVICE
 fi
 tristate 'AVM ATA device support' CONFIG_AVM_ATA
 tristate 'AVM I2C support' CONFIG_AVM_I2C
+
+tristate 'AVM FLASH_UPDATE support' CONFIG_FLASH_UPDATE
 
 endmenu

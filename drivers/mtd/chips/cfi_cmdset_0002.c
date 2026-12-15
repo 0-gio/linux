@@ -545,13 +545,12 @@ retry:
             return -EINVAL;
         }
 
-        /*--- printk("[cfi_write] addr 0x%x val 0x%x\n", adr+i, datum); ---*/
         cfi_write(map, datum, adr+i);
         i += CFIDEV_BUSWIDTH;
     }
 
     /*--- write buffer command ---*/
-    cfi_send_gen_cmd(0x29, adr, chip->start, map, cfi, cfi->device_type, NULL);
+    cfi_send_gen_cmd(0x29, adr + (*retlen)-CFIDEV_BUSWIDTH, chip->start, map, cfi, CFI_DEVICETYPE_X8, NULL);
 
 #ifdef BLOCKING_WRITE	
 	udelay(chip->word_write_time);

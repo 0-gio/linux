@@ -858,7 +858,7 @@ static int sd_init_onedisk(int i)
 		else
 			printk("ready\n");
 	}
-	retries = 3;
+	retries = 6;	// <<<< was: 3;   =OS= 20060110
 	do {
 		cmd[0] = READ_CAPACITY;
 		cmd[1] = (rscsi_disks[i].device->scsi_level <= SCSI_2) ?
@@ -1216,6 +1216,9 @@ static void sd_finish()
 						rscsi_disks[i].capacity);
 				rscsi_disks[i].has_part_table = 1;
 			}
+
+			printk (KERN_INFO "<<<< UNTAGGED >>>>\n");
+			rscsi_disks[i].device->host->new_stuff = 0;
 		}
 	/* If our host adapter is capable of scatter-gather, then we increase
 	 * the read-ahead to 60 blocks (120 sectors).  If not, we use

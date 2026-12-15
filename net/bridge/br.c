@@ -82,7 +82,11 @@ static void __exit br_deinit(void)
 #endif
 }
 
+#if 1 /* UDO FAST FORWARD HACK */
+EXPORT_SYMBOL(br_fdb_get);
+#else
 EXPORT_NO_SYMBOLS;
+#endif
 
 module_init(br_init)
 module_exit(br_deinit)

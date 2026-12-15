@@ -60,10 +60,12 @@
 
 #include <asm/uaccess.h>
 #include <asm/system.h>
+#include <asm/atomic.h>
 
 int sysctl_hot_list_len = 128;
 
 static kmem_cache_t *skbuff_head_cache;
+static atomic_t global_skb_id;
 
 static union {
 	struct sk_buff_head	list;
@@ -197,6 +199,9 @@ struct sk_buff *alloc_skb(unsigned int size,int gfp_mask)
 
 	/* XXX: does not include slab overhead */ 
 	skb->truesize = size + sizeof(struct sk_buff);
+
+    skb->uniq_id = atomic_inc_return(&global_skb_id);
+    skb->destructor_info = NULL;
 
 	/* Load the data pointers. */
 	skb->head = data;
@@ -384,6 +389,8 @@ struct sk_buff *skb_clone(struct sk_buff *skb, int gfp_mask)
 	C(pkt_type);
 	C(ip_summed);
 	C(priority);
+	C(destructor_info);
+    C(uniq_id);
 	atomic_set(&n->users, 1);
 	C(protocol);
 	C(security);

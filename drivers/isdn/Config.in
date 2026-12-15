@@ -158,12 +158,14 @@ if [ "$CONFIG_ISDN_CAPI" != "n" ]; then
           define_bool CONFIG_ISDN_NT_MICRO_FAX n
           define_bool CONFIG_ISDN_NT_MICRO_MODEM n
           define_bool CONFIG_ISDN_NT_MICRO_DTMF n
+          define_bool CONFIG_ISDN_NT_MICRO_PLC n
           define_bool CONFIG_ISDN_NT_MICRO_COMPRESS n
       else
           bool  '  AVM AR7 ISDN_NT_MICRO driver with FAX support' CONFIG_ISDN_NT_MICRO_FAX
           bool  '  AVM AR7 ISDN_NT_MICRO driver with Compression support' CONFIG_ISDN_NT_MICRO_COMPRESS
           bool  '  AVM AR7 ISDN_NT_MICRO driver with MODEM support' CONFIG_ISDN_NT_MICRO_MODEM
           bool  '  AVM AR7 ISDN_NT_MICRO driver with DTMF support' CONFIG_ISDN_NT_MICRO_DTMF
+          bool  '  AVM AR7 ISDN_NT_MICRO driver with PLC support' CONFIG_ISDN_NT_MICRO_PLC
       fi
       bool  '  AVM AR7 ISDN_NT_MICRO virtual controller support' CONFIG_ISDN_NT_MICRO_VCTRLS
       if [ "$CONFIG_ISDN_NT_MICRO_VCTRLS" == "y" ]; then
@@ -191,12 +193,14 @@ if [ "$CONFIG_ISDN_CAPI" != "n" ]; then
           define_bool CONFIG_ISDN_NT_DECT_FAX n
           define_bool CONFIG_ISDN_NT_DECT_MODEM n
           define_bool CONFIG_ISDN_NT_DECT_DTMF n
+          define_bool CONFIG_ISDN_NT_DECT_PLC n
           define_bool CONFIG_ISDN_NT_DECT_COMPRESS n
       else
           bool  '  AVM AR7 ISDN_NT_DECT driver with FAX support' CONFIG_ISDN_NT_DECT_FAX
           bool  '  AVM AR7 ISDN_NT_DECT driver with Compression support' CONFIG_ISDN_NT_DECT_COMPRESS
           bool  '  AVM AR7 ISDN_NT_DECT driver with MODEM support' CONFIG_ISDN_NT_DECT_MODEM
           bool  '  AVM AR7 ISDN_NT_DECT driver with DTMF support' CONFIG_ISDN_NT_DECT_DTMF
+          bool  '  AVM AR7 ISDN_NT_DECT driver with PLC support' CONFIG_ISDN_NT_DECT_PLC
       fi
       bool  '  AVM AR7 ISDN_NT_DECT virtual controller support' CONFIG_ISDN_NT_DECT_VCTRLS
       if [ "$CONFIG_ISDN_NT_DECT_VCTRLS" == "y" ]; then
@@ -224,12 +228,14 @@ if [ "$CONFIG_ISDN_CAPI" != "n" ]; then
           define_bool CONFIG_ISDN_MICRO_FAX n
           define_bool CONFIG_ISDN_MICRO_MODEM n
           define_bool CONFIG_ISDN_MICRO_DTMF n
+          define_bool CONFIG_ISDN_MICRO_PLC n
           define_bool CONFIG_ISDN_MICRO_COMPRESS n
       else
           bool  '  AVM AR7 ISDN_MICRO driver with FAX support' CONFIG_ISDN_MICRO_FAX
           bool  '  AVM AR7 ISDN_MICRO driver with Compression support' CONFIG_ISDN_MICRO_COMPRESS
           bool  '  AVM AR7 ISDN_MICRO driver with MODEM support' CONFIG_ISDN_MICRO_MODEM
           bool  '  AVM AR7 ISDN_MICRO driver with DTMF support' CONFIG_ISDN_MICRO_DTMF
+          bool  '  AVM AR7 ISDN_MICRO driver with PLC support' CONFIG_ISDN_MICRO_PLC
       fi
       bool  '  AVM AR7 ISDN_MICRO virtual controller support' CONFIG_ISDN_MICRO_VCTRLS
       if [ "$CONFIG_ISDN_MICRO_VCTRLS" == "y" ]; then
@@ -257,12 +263,14 @@ if [ "$CONFIG_ISDN_CAPI" != "n" ]; then
           define_bool CONFIG_ISDN_NT_FAX n
           define_bool CONFIG_ISDN_NT_MODEM n
           define_bool CONFIG_ISDN_NT_DTMF n
+          define_bool CONFIG_ISDN_NT_PLC n
           define_bool CONFIG_ISDN_NT_COMPRESS n
       else
           bool  '  AVM AR7 ISDN-NT driver with FAX support' CONFIG_ISDN_NT_FAX
           bool  '  AVM AR7 ISDN-NT driver with Compression support' CONFIG_ISDN_NT_COMPRESS
           bool  '  AVM AR7 ISDN-NT driver with MODEM support' CONFIG_ISDN_NT_MODEM
           bool  '  AVM AR7 ISDN-NT driver with DTMF support' CONFIG_ISDN_NT_DTMF
+          bool  '  AVM AR7 ISDN-NT driver with PLC support' CONFIG_ISDN_NT_PLC
       fi
       bool  '  AVM AR7 ISDN-NT virtual controller support' CONFIG_ISDN_NT_VCTRLS
       if [ "$CONFIG_ISDN_NT_VCTRLS" == "y" ]; then
@@ -289,6 +297,7 @@ if [ "$CONFIG_ISDN_CAPI" != "n" ]; then
       bool  '  AVM AR7 ISDN-TE driver with Compression support' CONFIG_FCCLASSIC_COMPRESS
       bool  '  AVM AR7 ISDN-TE driver with MODEM support' CONFIG_FCCLASSIC_MODEM
       bool  '  AVM AR7 ISDN-TE driver with DTMF support' CONFIG_FCCLASSIC_DTMF
+      bool  '  AVM AR7 ISDN-TE driver with PLC support' CONFIG_FCCLASSIC_PLC
       bool  '  AVM AR7 ISDN-TE virtual controller support' CONFIG_FCCLASSIC_VCTRLS
       if [ "$CONFIG_FCCLASSIC_VCTRLS" == "y" ]; then
           int ' Anzahl der unterstuetzten Controller' CONFIG_FCCLASSIC_VCTRLS_NUMBER

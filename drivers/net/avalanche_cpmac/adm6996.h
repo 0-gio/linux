@@ -32,6 +32,8 @@
 #ifndef _ADM_6996_MODULE_H_
 #define _ADM_6996_MODULE_H_
 
+#include <linux/avm_cpmac.h>
+
 /* command codes */
 #define ADM_SW_SMI_READ     0x02
 #define ADM_SW_SMI_WRITE    0x01
@@ -51,8 +53,8 @@
 #define ADM_SW_BIT_MASK_32  0x80000000
 
 /* delay timers */
-#define ADM_SW_MDC_DOWN_DELAY   5
-#define ADM_SW_MDC_UP_DELAY     5
+#define ADM_SW_MDC_DOWN_DELAY   1
+#define ADM_SW_MDC_UP_DELAY     1
 #define ADM_SW_CS_DELAY         5
 
 /* MDIO modes */
@@ -97,12 +99,12 @@
 #define ADM_SW_PORT_PVID_BITS   4
 
 /* VLAN */
-#define ADM_SW_VLAN_PORT0   0x1
-#define ADM_SW_VLAN_PORT1   0x2
-#define ADM_SW_VLAN_PORT2   0x10
-#define ADM_SW_VLAN_PORT3   0x40
-#define ADM_SW_VLAN_PORT4   0x80
-#define ADM_SW_VLAN_PORT5   0x100
+#define ADM_SW_VLAN_PORT0   (1 << 0)
+#define ADM_SW_VLAN_PORT1   (1 << 2)
+#define ADM_SW_VLAN_PORT2   (1 << 4)
+#define ADM_SW_VLAN_PORT3   (1 << 6)
+#define ADM_SW_VLAN_PORT4   (1 << 7)
+#define ADM_SW_VLAN_PORT5   (1 << 8)
 
 
 /* GPIO 012 enabled, output mode */
@@ -161,23 +163,36 @@ typedef struct _REGRW_
 #define REG_WRITE   0x1
 
 
-void adm_init(void);
-unsigned int adm_read(unsigned int addr);
+void adm_init(unsigned int switch_type);
+unsigned int adm_read(unsigned int addr, unsigned int serial);
 int adm_write(unsigned int addr, unsigned int dat);
 void adm_update_cache(void);
+unsigned int adm_check_link(void);
 /*------------------------------------------------------------------------------------------*\
- * Switch mit VLAN konfigurieren, um den ATA-Mode unterstuetzen zu koennen                  *
- *                                                                                          *
- * Argument: ata_mode - Switch fuer ATA-Mode konfigurieren oder ruecksetzen                 *
+ * Reset the VLAN settings of the switch                                                    *
 \*------------------------------------------------------------------------------------------*/
-void adm_vlan_fbox_ata(unsigned int ata_mode);
-#define ADM_DEVICE_ADDRESS 0x100
-#define ADM_GET_SERIAL_REG(addr) adm_read((addr) + ADM_DEVICE_ADDRESS + 0x200) 
-#define ADM_GET_EEPROM_REG(addr) adm_read((addr) + ADM_DEVICE_ADDRESS) 
-/*--- #define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr) + 0x0, (dat)) ---*/ 
-#define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr) + 0x80, (dat)) 
-/*--- #define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr) + 0x100, (dat)) ---*/ 
-/*--- #define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr) + 0x180, (dat)) ---*/ 
+void adm_vlan_fbox_reset(void);
+/*------------------------------------------------------------------------------------------*\
+ * Configure VLAN on the switch                                                             *
+ *                                                                                          *
+ * Argument: config - Configuration structure                                               *
+ *                                                                                          *
+ * Return: 0 - everything okay, negative value otherwise                                    *
+\*------------------------------------------------------------------------------------------*/
+int adm_vlan_fbox_config(struct avm_switch_struct *config);
+/*------------------------------------------------------------------------------------------*\
+ * Invalidate the given cache value                                                         *
+ *                                                                                          *
+ * Argument: addr - Address of the register whose cache should be invalidated, thus forcing *
+ *                  refetching it the next time                                             *
+\*------------------------------------------------------------------------------------------*/
+void adm_invalidate_register_cache(unsigned int addr);
+
+/*--- #define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr) + 0x80, (dat)) ---*/ 
+
+#define ADM_GET_EEPROM_REG(addr) adm_read((addr), 0)
+#define ADM_GET_SERIAL_REG(addr) adm_read((addr), 1)
+#define ADM_PUT_EEPROM_REG(addr, dat) adm_write((addr), (dat)) 
 
 
 #endif

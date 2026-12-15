@@ -417,7 +417,12 @@ struct Scsi_Host
      * when the device becomes less busy that we need to feed them.
      */
     unsigned some_device_starved:1;
-   
+  
+    /*
+     * For USB mass storage: this host belongs to a newly attached device
+     */
+    unsigned new_stuff:1;
+
     void (*select_queue_depths)(struct Scsi_Host *, Scsi_Device *);
 
     /*

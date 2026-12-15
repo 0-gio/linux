@@ -37,7 +37,7 @@ O_TARGET := mipsboards.o
 obj-y				:= mipsIRQ.o reset.o display.o init.o \
 				   memory.o printf.o cmdline.o time.o
 
-export-objs := time.o
+export-objs := time.o cmdline.o
 
 
 ifdef CONFIG_PCI

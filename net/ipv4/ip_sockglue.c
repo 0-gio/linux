@@ -485,7 +485,9 @@ int ip_setsockopt(struct sock *sk, int level, int optname, char *optval, int opt
                         sk->priority = 0xFFFF; /* EF1 -- No mapping */
                     else
                         sk->priority = 6;
+#if 0 /* calle */
                     printk("DEBUG: Extension Mode SKB->Priority=0x%x\n",sk->priority);
+#endif
 
                     /* Reset the extension bits. */
                     val = val & 0xFF;
@@ -512,7 +514,9 @@ int ip_setsockopt(struct sock *sk, int level, int optname, char *optval, int opt
     				sk->priority = rt_tos2priority(val);
 	    		sk_dst_reset(sk);
             }
+#if 0 /* calle */
             printk("DEBUG: SKB->Priority=0x%x\n",sk->priority);
+#endif
 			break;
         }
 		case IP_TTL:

@@ -58,6 +58,14 @@ static unsigned int adm_vlan_port[6] = {0, 2, 4, 6, 7, 8};
 #define admlc   1
 #define adml    2
 
+unsigned int avm_cpmac_switch_type;
+static unsigned int adm_read_mask;
+
+static struct {
+    unsigned int disabled;
+    unsigned long state_since;
+} adm_switch_port[4];
+
 /*--- #define ADM6996i ---*/
 #ifdef ADM6996i
 static unsigned int adm_mode=admi;
@@ -164,6 +172,7 @@ static void adm_mdc_pulse(void) {
     adm_mdc_lo();
 }
 
+
 /*------------------------------------------------------------------------------------------*\
  * mdc toggle
  * 1 -> 0
@@ -175,20 +184,6 @@ static void adm_mdc_toggle(void) {
     adm_mdc_lo();
     udelay(ADM_SW_MDC_DOWN_DELAY);
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #define adm_write_bits_pulsed(value, bits) { \ ---*/
-    /*--- unsigned int op = 1 << ((bits) - 1); \ ---*/
-    /*--- while (op) { \ ---*/
-        /*--- if (op & (value)) \ ---*/
-            /*--- adm_mdio_hi(); \ ---*/
-        /*--- else \ ---*/
-            /*--- adm_mdio_lo(); \ ---*/
-        /*--- adm_mdc_pulse(); \ ---*/
-        /*--- op >>= 1; \ ---*/
-    /*--- } \ ---*/
-/*--- } ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -211,7 +206,6 @@ static void adm_eeprom_write_enable(void) {
     adm_mdc_pulse();
 
     /* eeprom write enable */
-    /*--- adm_write_bits_pulsed(ADM_SW_EEPROM_WRITE_ENABLE, 4); ---*/
     op = ADM_SW_BIT_MASK_4;
     while (op) {
         if (op & ADM_SW_EEPROM_WRITE_ENABLE)
@@ -229,11 +223,13 @@ static void adm_eeprom_write_enable(void) {
         adm_mdc_pulse();
         op >>= 1;
     }
+
     /* disable chip select */
     adm_mdcs_lo();
     udelay(ADM_SW_CS_DELAY);
     adm_mdc_pulse();
 }
+
 
 /*------------------------------------------------------------------------------------------*\
  * disable eeprom write
@@ -254,7 +250,6 @@ static void adm_eeprom_write_disable(void) {
     adm_mdio_hi();
     adm_mdc_pulse();
     /* eeprom write disable */
-    /*--- adm_write_bits_pulsed(ADM_SW_EEPROM_WRITE_DISABLE, 4); ---*/
     op = ADM_SW_BIT_MASK_4;
     while (op) {
         if (op & ADM_SW_EEPROM_WRITE_DISABLE)
@@ -279,124 +274,6 @@ static void adm_eeprom_write_disable(void) {
     adm_mdc_pulse();
 }
 
-/*------------------------------------------------------------------------------------------*\
-  read registers from ADM6996
-  serial registers start at 0x200 (addr bit 9 = 1b)
-  EEPROM registers -> 16bits; Serial registers -> 32bits
-\*------------------------------------------------------------------------------------------*/
-#ifdef ADM6996i
-static unsigned int adm_read_admi(unsigned int addr) {
-
-    unsigned int op, dat;
-
-    adm_gpio_init();
-
-    adm_mdcs_hi();
-    udelay(ADM_SW_CS_DELAY);
-
-    adm_mdcs_lo();
-    adm_mdc_lo();
-    adm_mdio_lo();
-
-    udelay(ADM_SW_CS_DELAY);
-
-    /* preamble, 32 bit 1 */
-    adm_mdio_hi();
-    op = ADM_SW_BIT_MASK_32;
-    while (op) {
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    /* command start (01b) */
-    op = ADM_SW_BIT_MASK_2;
-    while (op) {
-        if (op & ADM_SW_SMI_START)
-            adm_mdio_hi();
-        else
-            adm_mdio_lo();
-
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    /* read command (10b) */
-    op = ADM_SW_BIT_MASK_2;
-    while (op) {
-        if (op & ADM_SW_SMI_READ)
-            adm_mdio_hi();
-        else
-            adm_mdio_lo();
-
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    /* send address A9 ~ A0 */
-    op = ADM_SW_BIT_MASK_10;
-    while (op) {
-        if (op & addr)
-            adm_mdio_hi();
-        else
-            adm_mdio_lo();
-
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    /* set MDIO pin to input mode */
-    adm_mdio_mode(ADM_SW_MDIO_INPUT);
-
-    /* turnaround bits */
-    op = ADM_SW_BIT_MASK_2;
-    adm_mdio_hi();
-    while (op) {
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    udelay(ADM_SW_MDC_DOWN_DELAY);
-
-    /* start read data */
-    dat = 0;
-//admi    op = ADM_SW_BIT_MASK_32;
-    op = ADM_SW_BIT_MASK_16;//admi
-    while (op) {
-        dat <<= 1;
-        if (adm_mdio_readbit()) dat |= 1;
-        adm_mdc_toggle();
-
-        op >>= 1;
-    }
-
-    /* set MDIO to output mode */
-    adm_mdio_mode(ADM_SW_MDIO_OUTPUT);
-
-    /* dummy clock */
-    op = ADM_SW_BIT_MASK_4;
-    adm_mdio_lo();
-    while(op) {
-        adm_mdc_pulse();
-        op >>= 1;
-    }
-
-    adm_mdc_lo();
-    adm_mdio_lo();
-    adm_mdcs_hi();
-
-    /* EEPROM registers */
-//admi    if (!(addr & 0x200))
-//admi    {
-//admi        if (addr % 2)
-//admi            dat >>= 16;
-//admi        else
-//admi        dat &= 0xffff;
-//admi    }
-
-    return dat;
-}
-#endif /*--- #ifdef ADM6996i ---*/ 
-
 
 /*------------------------------------------------------------------------------------------*\
   --- adm ---
@@ -410,10 +287,6 @@ static unsigned int adm_read_adml(unsigned int addr) {
 
     adm_gpio_init();
 
-    adm_mdcs_hi();
-    udelay(ADM_SW_CS_DELAY);
-
-    adm_mdcs_lo();
     adm_mdc_lo();
     adm_mdio_lo();
 
@@ -428,7 +301,6 @@ static unsigned int adm_read_adml(unsigned int addr) {
     }
 
     /* command start (01b) */
-    /*--- adm_write_bits_pulsed(ADM_SW_SMI_START, 2); ---*/
     op = ADM_SW_BIT_MASK_2;
     while (op) {
         if (op & ADM_SW_SMI_START)
@@ -441,7 +313,6 @@ static unsigned int adm_read_adml(unsigned int addr) {
     }
 
     /* read command (10b) */
-    /*--- adm_write_bits_pulsed(ADM_SW_SMI_READ, 2); ---*/
     op = ADM_SW_BIT_MASK_2;
     while (op) {
         if (op & ADM_SW_SMI_READ)
@@ -454,7 +325,6 @@ static unsigned int adm_read_adml(unsigned int addr) {
     }
 
     /* send address A9 ~ A0 */
-    /*--- adm_write_bits_pulsed(addr, 10); ---*/
     op = ADM_SW_BIT_MASK_10;
     while (op) {
         if (op & addr)
@@ -481,7 +351,7 @@ static unsigned int adm_read_adml(unsigned int addr) {
 
     /* start read data */
     dat = 0;
-    op = ADM_SW_BIT_MASK_32;
+    op = adm_read_mask;
     while (op) {
         dat <<= 1;
         if (adm_mdio_readbit()) dat |= 1;
@@ -503,44 +373,44 @@ static unsigned int adm_read_adml(unsigned int addr) {
 
     adm_mdc_lo();
     adm_mdio_lo();
-    adm_mdcs_hi();
-
-    /* EEPROM registers */
-    if (!(addr & 0x200))
-    {
-        if (addr % 2)
-            dat >>= 16;
-        else
-        dat &= 0xffff;
-    }
 
     return dat;
 }
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int adm_read(unsigned int addr) {
-    unsigned int address = addr & 0x7F;
-    if((addr & 0x200)) {
+unsigned int adm_read(unsigned int addr, unsigned int serial) {
+
+    unsigned int address = addr;
+
+    if(avm_cpmac_switch_type != AVM_CPMAC_SWITCH_ADM6996LC) {
+        address |= 0x100; /* Device address */
+    }
+
+    if(serial) {
         /* Serielles Register lesen */
-        if(   (serial_register_timestamp[address] + MAX_SERIAL_REGISTER_AGE < jiffies) 
-           || (serial_register_timestamp[address] > jiffies)) {
+        if(   (serial_register_timestamp[addr] + MAX_SERIAL_REGISTER_AGE < jiffies) 
+           || (serial_register_timestamp[addr] > jiffies)) {
             /* Register-Cache ungueltig */
-#           ifdef ADM6996i
-            if (adm_mode==admi) 
-                serial_register[address] =  adm_read_admi(addr);
-#           endif /*--- #ifdef ADM6996i ---*/
-                serial_register[address] =  adm_read_adml(addr);
-            serial_register_timestamp[address] = jiffies;
+            if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996LC) {
+                serial_register[addr] =  adm_read_adml((address * 2 + 0xa0)) | (adm_read_adml(address * 2 + 0xa1) << 16);
+            } else {
+                serial_register[addr] =  adm_read_adml(address | 0x200);
+            }
+            serial_register_timestamp[addr] = jiffies;
         }
-        return serial_register[address];
+        return serial_register[addr];
     } else {
-#       ifdef ADM6996i
-        if (adm_mode==admi) 
-            return adm_read_admi(addr);
-        else 
-#       endif
-            return adm_read_adml(addr);
+        unsigned int dat = adm_read_adml(address);
+
+        if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996L) {
+            if (addr % 2)
+                return (dat >> 16);
+            else
+                return (dat & 0xffff);
+        } else
+            return dat;
     }
 }
 
@@ -555,20 +425,21 @@ void adm_update_cache(void) {
     }
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void adm_invalidate_register_cache(unsigned int addr) {
+    serial_register_timestamp[addr & 0x7F] += MAX_SERIAL_REGISTER_AGE + 1;
+}
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#ifdef ADM6996i
-static int adm_write_admi(unsigned int addr, unsigned int dat) {
+static int adm_write_admlc(unsigned int addr, unsigned int dat) {
 
     unsigned int op;
 
     adm_gpio_init();
 
-    adm_mdcs_hi();
-    udelay(ADM_SW_CS_DELAY);
-
-    adm_mdcs_lo();
     adm_mdc_lo();
     adm_mdio_lo();
 
@@ -629,8 +500,6 @@ static int adm_write_admi(unsigned int addr, unsigned int dat) {
         op >>= 1;
     }
 
-    udelay(ADM_SW_MDC_DOWN_DELAY);
-
     /* start write data */
     op = ADM_SW_BIT_MASK_16;
     while (op) {
@@ -639,37 +508,15 @@ static int adm_write_admi(unsigned int addr, unsigned int dat) {
         else
             adm_mdio_lo();
 
-        adm_mdc_toggle();
-        op >>= 1;
-    }
-
- //   /* set MDIO to output mode */
- //   adm_mdio_mode(ADM_SW_MDIO_OUTPUT);
-
-    /* dummy clock */
-    op = ADM_SW_BIT_MASK_4;
-    adm_mdio_lo();
-    while(op) {
         adm_mdc_pulse();
         op >>= 1;
     }
 
-    adm_mdc_lo();
-    adm_mdio_lo();
-    adm_mdcs_hi();
-
-    /* EEPROM registers */
-//admi    if (!(addr & 0x200))
-//admi    {
-//admi        if (addr % 2)
-//admi            *dat >>= 16;
-//admi        else
-//admi        *dat &= 0xffff;
-//admi    }
-
+    /* dummy clock */
+    adm_mdio_hi();
+    adm_mdc_pulse();
     return 0;
 }
-#endif /*--- #ifdef ADM6996i ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -739,19 +586,24 @@ static int adm_write_adml(unsigned int addr, unsigned int dat) {
     return 0;
 }
 
+
 /*------------------------------------------------------------------------------------------*\
  * write register to ADM6996 eeprom registers
 \*------------------------------------------------------------------------------------------*/
 int adm_write(unsigned int addr, unsigned int dat) {
 
-#ifdef ADM6996i
-	if (adm_mode==admi) 
-        adm_write_admi(addr, dat);
-    else 
-#endif
-        adm_write_adml(addr, dat);
-	return 0;
-	
+    switch(avm_cpmac_switch_type) {
+        case AVM_CPMAC_SWITCH_ADM6996L:
+            return adm_write_adml(addr + 0x80, dat);
+        case AVM_CPMAC_SWITCH_ADM6996LC:
+            return adm_write_admlc(addr, dat);
+        case AVM_CPMAC_SWITCH_ADM6996LC_BROKEN:
+        case AVM_CPMAC_SWITCH_NONE:
+        default:
+            return 1; /* Did not write! */
+    }
+
+	return 2;
 }
 
 /*
@@ -760,9 +612,7 @@ int adm_write(unsigned int addr, unsigned int dat) {
 int adm_reset(void) {
 
     /* reset PHY */
-    adm_write(ADM_SW_PHY_RESET, 0);
-
-    return 0;
+    return adm_write(ADM_SW_PHY_RESET, 0);
 }
 
 /*
@@ -777,7 +627,7 @@ int adm_check_port_status(int port) {
         return -1;
     }
 
-    val = adm_read(adm_conf[port]);
+    val = adm_read(adm_conf[port], 0);
     if (adm_conf[port]%2) val >>= 16;
     /* only 16bits are effective */
     val &= 0xFFFF;
@@ -836,8 +686,7 @@ int adm_check_port_status(int port) {
 \*------------------------------------------------------------------------------------------*/
 int adm_vlan_init(int vlanid) {
 
-    adm_write(ADM_SW_VLAN0_CONF + vlanid, 0);
-    return 0;
+    return adm_write(ADM_SW_VLAN0_CONF + vlanid, 0);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -851,11 +700,9 @@ int adm_vlan_add(int port, int vlanid) {
         adm_printf("Port number or VLAN number ERROR!!\n");
         return -1;
     }
-    reg = adm_read(ADM_SW_VLAN0_CONF + vlanid);
+    reg = adm_read(ADM_SW_VLAN0_CONF + vlanid, 0);
     reg |= (1 << adm_vlan_port[port]);
-    adm_write(ADM_SW_VLAN0_CONF + vlanid, reg);
-
-    return 0;
+    return adm_write(ADM_SW_VLAN0_CONF + vlanid, reg);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -869,11 +716,9 @@ int adm_vlan_del(int port, int vlanid) {
         adm_printf("Port number or VLAN number ERROR!!\n");
         return -1;
     }
-    reg = adm_read(ADM_SW_VLAN0_CONF + vlanid);
+    reg = adm_read(ADM_SW_VLAN0_CONF + vlanid, 0);
     reg &= ~(1 << adm_vlan_port[port]);
-    adm_write(ADM_SW_VLAN0_CONF + vlanid, reg);
-
-    return 0;
+    return adm_write(ADM_SW_VLAN0_CONF + vlanid, reg);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -881,65 +726,183 @@ int adm_vlan_del(int port, int vlanid) {
  * port 0~3 as untag port and PVID = 1
  * VLAN1: port 0~3 and port 5 (MII)
 \*------------------------------------------------------------------------------------------*/
-void adm_init(void) {
+void adm_init(unsigned int switch_type) {
 
     unsigned int i;
+
+    for(i = 0; i <= 3 ; i++)
+        adm_switch_port[i].disabled = 1;
+
+    avm_cpmac_switch_type = switch_type;
+    if(   (avm_cpmac_switch_type == AVM_CPMAC_CONF_OHIO_ADM6996L) 
+       || (avm_cpmac_switch_type == AVM_CPMAC_CONF_SANGAM_ADM6996L))
+        avm_cpmac_switch_type = AVM_CPMAC_SWITCH_ADM6996L;
+
+    if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996LC) {
+        adm_read_mask = ADM_SW_BIT_MASK_16;
+    } else {
+        adm_read_mask = ADM_SW_BIT_MASK_32;
+    }
 
     for(i = 0; i < NUMBER_OF_SERIAL_REGISTERS; i++) {
         serial_register[i] = 0;
         serial_register_timestamp[i] = 0;
     }
+    adm_vlan_fbox_reset();
+    printk(KERN_ERR "CPMAC ADM: ID serial 0x%x  EEPROM 0x%x\n", ADM_GET_SERIAL_REG(0), ADM_GET_EEPROM_REG(0));
 }
 
 /*------------------------------------------------------------------------------------------*\
- * Switch mit VLAN konfigurieren, um den ATA-Mode unterstuetzen zu koennen                  *
- *                                                                                          *
- * Argument: ata_mode - Switch fuer ATA-Mode konfigurieren oder ruecksetzen                 *
+ * Reset the VLAN settings of the switch                                                    *
 \*------------------------------------------------------------------------------------------*/
-void adm_vlan_fbox_ata(unsigned int ata_mode) {
-    unsigned int RegData;
+void adm_vlan_fbox_reset(void) {
+    unsigned int RegData, group;
 
-    if(ata_mode) {
-        /* MAC clone, 802.1q based VLAN */
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN_MODE, 0xff30);
-        
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | ADM_SW_PORT_TAG
-                  | (0 << ADM_SW_PORT_PVID_SHIFT);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT5_CONF, RegData);
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | (2 << ADM_SW_PORT_PVID_SHIFT);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT0_CONF, RegData);
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | (3 << ADM_SW_PORT_PVID_SHIFT);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT1_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT2_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT3_CONF, RegData);
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | (0 << ADM_SW_PORT_PVID_SHIFT)
-                  | ADM_SW_PORT_DISABLE;
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT4_CONF, RegData);
-        /* Setzen der VLAN-Gruppen. Konfiguration oben nicht vergessen!!! */
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF+2, 0xFF01);
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF+3, 0xFF54);
-    } else {
-        /* VLAN abschalten */
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN_MODE, 0xff00);
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF+2, 0xFF00);
-        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF+3, 0xFF00);
-        
-        /* Konfigurieren der Ports */
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | (0 << ADM_SW_PORT_PVID_SHIFT);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT5_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT0_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT1_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT2_CONF, RegData);
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT3_CONF, RegData);
-        RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
-                  | (0 << ADM_SW_PORT_PVID_SHIFT)
-                  | ADM_SW_PORT_DISABLE;
-        ADM_PUT_EEPROM_REG(ADM_SW_PORT4_CONF, RegData);
+    if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996LC_BROKEN)
+        return;
+
+    /* VLAN abschalten */
+    ADM_PUT_EEPROM_REG(ADM_SW_VLAN_MODE, 0xff00);
+    for(group = 0; group < 16; group++)
+        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF + group, 0xFFFF);
+    
+    /* Alle aktiven Portsder VLAN-Gruppe 0 zuordnen, kein Tagging aktiv */
+    RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
+              | (0 << ADM_SW_PORT_PVID_SHIFT);
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT5_CONF, RegData);
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT0_CONF, RegData);
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT1_CONF, RegData);
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT2_CONF, RegData);
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT3_CONF, RegData);
+
+    /* Port 4 ist nicht verbunden, also abschalten */
+    RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
+              | (0 << ADM_SW_PORT_PVID_SHIFT)
+              | ADM_SW_PORT_DISABLE;
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT4_CONF, RegData);
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Configure VLAN on the switch                                                             *
+ *                                                                                          *
+ * Argument: config - Configuration structure                                               *
+ *                                                                                          *
+ * Return: 0 - everything okay, negative value otherwise                                    *
+\*------------------------------------------------------------------------------------------*/
+int adm_vlan_fbox_config(struct avm_switch_struct *config) {
+    unsigned int RegData, vlan_mapping, group, port;
+
+    if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996LC_BROKEN)
+        return -1;
+    
+    /* VLAN reseten */
+    adm_vlan_fbox_reset();
+
+    if(config->groups == 0) /* Reset VLAN only */
+        return 0;
+    
+    /* MAC clone, 802.1q based VLAN */
+    ADM_PUT_EEPROM_REG(ADM_SW_VLAN_MODE, 0xff30);
+    
+    /* Keep tags for outgoing packets from internal port */
+    RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M 
+              | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX | ADM_SW_PORT_TAG;
+    ADM_PUT_EEPROM_REG(ADM_SW_PORT5_CONF, RegData);
+
+    for(group = 0; group < config->groups; group++) {
+        vlan_mapping = 0x7f << 9;
+        for(port = 0; port < 5; port++) {
+            if(config->vlan[group].source_mask & (1 << port)) {
+                RegData =   ADM_SW_PORT_FLOWCTL | ADM_SW_PORT_AN | ADM_SW_PORT_100M 
+                          | ADM_SW_PORT_FULL | ADM_SW_PORT_MDIX
+                          | (config->vlan[group].id << ADM_SW_PORT_PVID_SHIFT);
+                switch(port) {
+                    case 0: /* Keep tags for outgoing packets from internal port */
+                        RegData |= ADM_SW_PORT_TAG;
+                        ADM_PUT_EEPROM_REG(ADM_SW_PORT5_CONF, RegData); break;
+                    case 1: ADM_PUT_EEPROM_REG(ADM_SW_PORT0_CONF, RegData); break;
+                    case 2: ADM_PUT_EEPROM_REG(ADM_SW_PORT1_CONF, RegData); break;
+                    case 3: ADM_PUT_EEPROM_REG(ADM_SW_PORT2_CONF, RegData); break;
+                    case 4: ADM_PUT_EEPROM_REG(ADM_SW_PORT3_CONF, RegData); break;
+                }
+            }
+
+            if(config->vlan[group].target_mask & (1 << port)) {
+                switch(port) {
+                    case 0: vlan_mapping |= 1 << 8; break; /* Internal port */
+                    case 1: vlan_mapping |= 1 << 0; break; /* External port 1 */
+                    case 2: vlan_mapping |= 1 << 2; break; /* External port 1 */
+                    case 3: vlan_mapping |= 1 << 4; break; /* External port 1 */
+                    case 4: vlan_mapping |= 1 << 6; break; /* External port 1 */
+                    default: 
+#                       if !defined(CONFIG_NO_PRINTK)
+                        printk(KERN_ERR "CPMAC ADM: Illegal port?\n");
+#                       endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+                        break;
+                }
+            }
+        }
+        ADM_PUT_EEPROM_REG(ADM_SW_VLAN0_CONF + config->vlan[group].id, vlan_mapping);
     }
+
+    return 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int adm_check_link(void) {
+    unsigned int i, status, linked, change = 0;
+   
+    status = ADM_GET_SERIAL_REG(REG_ADM_STATUS0);
+    linked = status & (  ADM_STATUS0_PORT0_LINKUP | ADM_STATUS0_PORT1_LINKUP 
+                       | ADM_STATUS0_PORT2_LINKUP | ADM_STATUS0_PORT3_LINKUP);
+
+#if 0
+    /* Scheint nicht mit mehreren Ports zu funktionieren! */
+
+    /* Powerdown-Support fuer den ADM6996L. Nicht fuer den ADM6996LC geeignet! */
+    if(avm_cpmac_switch_type == AVM_CPMAC_SWITCH_ADM6996L) {
+        for(i = 0; i <= 3; i++) {
+            adm_switch_port[i].state_since++;
+            if(adm_switch_port[i].disabled) {
+                if(adm_switch_port[i].state_since > 400) {
+                    adm_switch_port[i].disabled = 0;
+                    change = 1;
+                }
+            } else {
+                /* Statusberechnung funktioniert nur fuer die ersten vier Ports! */
+                if(status & (ADM_STATUS_LINKUP << (8 * i)))
+                    continue;
+                else if(adm_switch_port[i].state_since > 110) {
+                    adm_switch_port[i].disabled = 1;
+                    change = 1;
+                }
+            }
+            if(change) {
+                unsigned int reg, RegData;
+
+                adm_switch_port[i].state_since = 0;
+                /*--- printk(KERN_ERR "Switch port %u disable %u\n", i, adm_switch_port[i].disabled); ---*/
+                switch(i) {
+                    case 0: reg = ADM_SW_PORT0_CONF; break;
+                    case 1: reg = ADM_SW_PORT1_CONF; break;
+                    case 2: reg = ADM_SW_PORT2_CONF; break;
+                    case 3: reg = ADM_SW_PORT3_CONF; break;
+                }
+                RegData = ADM_GET_EEPROM_REG(reg);
+                if(adm_switch_port[i].disabled)
+                    RegData |= ADM_SW_PORT_DISABLE;
+                else
+                    RegData &= ~ADM_SW_PORT_DISABLE;
+                adm_invalidate_register_cache(REG_ADM_STATUS0);
+                ADM_PUT_EEPROM_REG(reg, RegData);
+            }
+            change = 0;
+        }
+    }
+#endif /*--- #if 0 ---*/
+
+    return linked;
 }
 

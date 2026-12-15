@@ -9,7 +9,6 @@
 
 O_TARGET := 8021q.o
 
-export-objs :=	vlan.o
 obj-y := vlan.o vlanproc.o vlan_dev.o
 obj-m := $(O_TARGET)
 

@@ -53,5 +53,33 @@ typedef struct led_config {
     char event_name[80];
 } LED_CONFIG_T;
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_LED_REMAP)
+#define CONFIG_LED_STATE_MEMORY     20
+#define CONFIG_LED_REMAP_STATES     10
+
+/*------------------------------------------------------------------------------------------*\
+ * DEBUG FLAGS
+ *  0x01  push pop states
+ *  0x02  register remap led
+ *  0x04  remap check (all)
+ *  0x08  remap check (match)
+ *  0x10  led register
+\*------------------------------------------------------------------------------------------*/
+#define CONFIG_LED_STATE_MEMORY_DEBUG 0
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _remap_led_table {
+    unsigned int in_use;        /* true fuer aktivieren, false fuer deaktivieren */
+    void *from_module;          /* handle welches durch register_module erhalten wurde */
+    void *to_module;            /* handle welches durch register_module erhalten wurde */
+    unsigned int remapped_only; /* true wenn original LED nicht mehr angesteuert werden soll */
+    unsigned int from_state[CONFIG_LED_REMAP_STATES];
+    unsigned int to_state[CONFIG_LED_REMAP_STATES];
+};
+#endif /*--- #if defined(CONFIG_LED_REMAP) ---*/
+
 
 #endif /* __LED_CONFIG__ */

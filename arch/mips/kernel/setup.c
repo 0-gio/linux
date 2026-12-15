@@ -43,6 +43,8 @@
 #include <asm/sgialib.h>
 #endif
 
+#include <asm/mips-boards/prom.h>
+
 #ifndef CONFIG_SMP
 struct cpuinfo_mips cpu_data[1];
 #endif
@@ -158,8 +160,15 @@ static inline void check_wait(void)
     case CPU_4KC:   /*--- add: mapom ---*/
     case CPU_4KEC:  /*--- add: mapom ---*/
 	case CPU_4KSC:  /*--- add: mapom ---*/
-		cpu_wait = r4k_wait;
-		printk(" available.\n");
+        {
+            if(!strcmp(prom_getcmdline(), "idle")) {
+                cpu_wait = r4k_wait_idle;
+                printk(" with idle values available.\n");
+            } else {
+                cpu_wait = r4k_wait;
+                printk(" available.\n");
+            }
+        }
 		break;
 	default:
 		printk(" unavailable.\n");
@@ -1132,6 +1141,43 @@ void r39xx_wait(void)
 {
 	unsigned long cfg = read_32bit_cp0_register(CP0_CONF);
 	write_32bit_cp0_register(CP0_CONF, cfg|TX39_CONF_HALT);
+}
+
+
+unsigned int r4k_wait_count, r4k_run_count, r4k_sum_count;
+void r4k_wait_idle(void) {
+    static unsigned int last_value = 0;
+    unsigned int count, tmp;
+	count = read_32bit_cp0_register(CP0_COUNT);
+    if(last_value) {
+        if(last_value < count)
+            tmp = count - last_value ;
+        else
+            tmp = last_value - count;
+        r4k_run_count += tmp;
+        r4k_sum_count += tmp;
+    }
+    last_value = count;
+	__asm__(".set\tmips3\n\t"
+		"wait\n\t"
+		".set\tmips0");
+	count = read_32bit_cp0_register(CP0_COUNT);
+    if(last_value < count)
+        tmp = count - last_value ;
+    else
+        tmp = last_value - count;
+    r4k_wait_count += tmp;
+    r4k_sum_count  += tmp;
+    last_value = count;
+    if(r4k_sum_count  > (1 << 30)) {
+        /*--- printk("r4k_wait: sum %u wait %u run %u\n", r4k_sum_count, r4k_wait_count, r4k_run_count); ---*/
+        printk("[idle]: %u%% (run %u%%)\n", 
+                ((r4k_wait_count >> 8) * 100) / (r4k_sum_count >> 8),
+                ((r4k_run_count >> 8) * 100) / (r4k_sum_count >> 8));
+        r4k_sum_count >>= 1;
+        r4k_wait_count >>= 1;
+        r4k_run_count >>= 1;
+    }
 }
 
 void r4k_wait(void)

@@ -30,11 +30,12 @@
 #ifdef CONFIG_VLAN_8021Q
 #include <linux/if_vlan.h>
 #include <linux/file.h>
-#include "../../../net/8021q/vlan.h"
 #endif /*--- #ifdef CONFIG_VLAN_8021Q ---*/
 #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996)
 #include "adm6996.h"
-#endif /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
+#else /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
+#include <linux/avm_cpmac.h>
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
 
 #include <asm/mips-boards/prom.h>
 #include <linux/string.h>
@@ -1323,10 +1324,9 @@ static int cpmac_dev_init(struct net_device *p_dev)
     p_cpmac_priv->non_data_irq_expected = 0;
 
 #if defined (CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) 
-    if((p_cpmac_priv->led_handle = avalanche_led_register("cpmac", instance_num)) == NULL)
-    {
+    if((p_cpmac_priv->led_handle = avalanche_led_register("cpmac", instance_num)) == NULL) {
         errPrint("Could not allocate handle for CPMAC[%d] LED.\n", instance_num);
-        goto cpmac_init_mod_error;
+        /*--- goto cpmac_init_mod_error; ---*/
     }
 #endif
 
@@ -1503,27 +1503,67 @@ static int cpmac_dev_open(struct net_device *p_dev)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int cpmac_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
+    CPMAC_PRIVATE_INFO_T *p_cpmac_priv   = dev->priv;
     if((cmd < SIOCDEVPRIVATE) || (cmd > SIOCDEVPRIVATE + 1)) {
         printk(KERN_ERR "**** Error! Illegal command for ioctl! ****\n");
         return (-1);
     } else {
-        cmd -= SIOCDEVPRIVATE;
         switch(cmd) {
-            case 0: case 1:
+            case AVM_CPMAC_IOCTL_INFO:
                 {
-#                   ifdef CONFIG_VLAN_8021Q
-                    if(cmd == 0) {/* add */
-                        printk(KERN_ERR "**** VLAN add for %s ****\n", dev->name); /* FIXME */
-                        adm_vlan_fbox_ata(TRUE);
-                    } else { /* del */
-                        printk(KERN_ERR "**** VLAN del for %s ****\n", dev->name); /* FIXME */
-                        adm_vlan_fbox_ata(FALSE);
-                    }
+                    struct avm_switch_info *info = (struct avm_switch_info *) ifr->ifr_data;
 
-                    printk(KERN_ERR "**** IOCTL done\n"); /* FIXME */
-#                   endif /*--- #ifdef CONFIG_VLAN_8021Q ---*/
-                    return 0;
+                    info->internal_ports = cpmac_instances;
+                    switch(cpmac_switch) {
+                        case 0: 
+                            info->external_ports = 1; 
+                            break;
+                        case 1: /* Switchprodukt mit Sangam */
+                            if(p_cpmac_priv->instance_num == 0) {
+                                info->external_ports = 0;
+                            } else {
+                                info->external_ports = 4;
+                            }
+                            break;
+                        case 2: /* Switchprodukt mit Ohio */
+                            info->external_ports = 4;
+                            break;
+                        default:
+#                           if !defined(CONFIG_NO_PRINTK)
+                            printk(KERN_ERR "CPMAC: Unknown cpmac_switch value %u!\n", cpmac_switch);
+#                           endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+                            return (-2);
+                    }
                 }
+                break;
+#           ifdef CONFIG_VLAN_8021Q
+            case AVM_CPMAC_IOCTL_CONFIG:
+                switch(cpmac_switch) {
+                    case 0:
+#                       if !defined(CONFIG_NO_PRINTK)
+                        printk(KERN_ERR "CPMAC: No switch to configure!\n");
+#                       endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+                        return (-3);
+                    case 1: case 2: case 3: case 4:
+                        /* Sangam with switch at instance 1 or OHIO with switch at instance 0 */
+                        if(   ((cpmac_switch == 1) && (p_cpmac_priv->instance_num == 1)) 
+                           || ((cpmac_switch != 1) && (p_cpmac_priv->instance_num == 0))) {
+                            adm_vlan_fbox_config((struct avm_switch_struct *) ifr->ifr_data);
+                        } else {
+#                           if !defined(CONFIG_NO_PRINTK)
+                            printk(KERN_ERR "CPMAC: No switch to configure!\n");
+#                           endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+                            return (-4);
+                        }
+                        break;
+                    default:
+#                       if !defined(CONFIG_NO_PRINTK)
+                        printk(KERN_ERR "CPMAC: Unknown cpmac_switch value %u!\n", cpmac_switch);
+#                       endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+                        return (-5);
+                }
+                break;
+#           endif /*--- #ifdef CONFIG_VLAN_8021Q ---*/
             default:
 #               if !defined(CONFIG_NO_PRINTK)
                 printk(KERN_ERR "Error! cpmac received unknown user defined ioctl %u!\n", cmd);
@@ -1531,6 +1571,7 @@ static int cpmac_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
                 return (-1);
         }
     }
+    return 0;
 }
 
 
@@ -2207,9 +2248,9 @@ static int __init cpmac_dev_probe(void)
     cpmac_event_data.event_header.id = avm_event_id_ethernet_connect_status;
 
 #   if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996)
-    if(cpmac_switch) {
+    if(!(cpmac_switch == AVM_CPMAC_CONF_NO_SWITCH)) {
         cpmac_event_data.ports = 4;
-        adm_init();
+        adm_init(cpmac_switch);
     }
 #   endif /*--- #if defined(CONFIG_MIPS_AVALANCHE_CPMAC_ADM6996) ---*/
     cpmac_event_handle = avm_event_source_register("Ethernet status", 
