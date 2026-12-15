@@ -1,4 +1,3 @@
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * UHID Example
  *
@@ -380,4 +379,3 @@ int main(int argc, char **argv)
 	destroy(fd);
 	return EXIT_SUCCESS;
 }
-#endif

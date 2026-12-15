@@ -14,15 +14,13 @@
 #include <linux/capability.h>
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
+#include <linux/etherdevice.h>
 #include <linux/if_bridge.h>
 #include <linux/rtnetlink.h>
 #include <linux/spinlock.h>
 #include <linux/times.h>
 
 #include "br_private.h"
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-#include "br_igmp.h"
-#endif
 
 #define to_dev(obj)	container_of(obj, struct device, kobj)
 #define to_bridge(cd)	((struct net_bridge *)netdev_priv(to_net_dev(cd)))
@@ -39,7 +37,7 @@ static ssize_t store_bridge_parm(struct device *d,
 	unsigned long val;
 	int err;
 
-	if (!capable(CAP_NET_ADMIN))
+	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -66,71 +64,6 @@ static ssize_t store_forward_delay(struct device *d,
 }
 static DEVICE_ATTR(forward_delay, S_IRUGO | S_IWUSR,
 		   show_forward_delay, store_forward_delay);
-
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-static ssize_t show_igmp_snooping(struct device *d,
-				  struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-        if (br->igmp_snooping==SNOOPING_DISABLED_MODE) 
-		return sprintf(buf, "Disabled(%d)\n",br->igmp_snooping);
-	else if (br->igmp_snooping==SNOOPING_ENABLED_MODE) 
-		return sprintf(buf, "Enabled(%d)\n",br->igmp_snooping);
-	else 
-		return sprintf(buf, "Blocking(%d)\n",br->igmp_snooping);
-}
-static int set_igmp_snooping(struct net_bridge *br, unsigned long val)
-{
-	br->igmp_snooping=(val>SNOOPING_BLOCKING_MODE)?SNOOPING_DISABLED_MODE:(int)val;
-	return 0;
-}
-
-static ssize_t store_igmp_snooping(struct device *d,
-				   struct device_attribute *attr,
-				   const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_igmp_snooping);
-}
-
-static DEVICE_ATTR(igmp_snooping, S_IRUGO | S_IWUSR,
-		   show_igmp_snooping, store_igmp_snooping);
-
-
-#endif
-#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
-//added to sysfs for show and configure MLD parameters.
-static ssize_t show_mld_snooping(struct device *d,
-				  struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-        if (br->mld_snooping==SNOOPING_DISABLED_MODE) 
-		return sprintf(buf, "Disabled(%d)\n",br->mld_snooping);
-	else if (br->mld_snooping==SNOOPING_ENABLED_MODE) 
-		return sprintf(buf, "Enabled(%d)\n",br->mld_snooping);
-	else 
-		return sprintf(buf, "Blocking(%d)\n",br->mld_snooping);
-}
-
-static int set_mld_snooping(struct net_bridge *br, unsigned long val)
-{
-	br->mld_snooping=(val>SNOOPING_BLOCKING_MODE)?SNOOPING_DISABLED_MODE:(int)val;
-	if(br->mld_snooping==SNOOPING_DISABLED_MODE) 
-		br_mcast_wl_flush(br) ;
-	return 0;
-}
-
-static ssize_t store_mld_snooping(struct device *d,
-				   struct device_attribute *attr,
-				   const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_mld_snooping);
-}
-
-static DEVICE_ATTR(mld_snooping, S_IRUGO | S_IWUSR,
-		   show_mld_snooping, store_mld_snooping);
-
-#endif
-
 
 static ssize_t show_hello_time(struct device *d, struct device_attribute *attr,
 			       char *buf)
@@ -200,7 +133,7 @@ static ssize_t store_stp_state(struct device *d,
 	char *endp;
 	unsigned long val;
 
-	if (!capable(CAP_NET_ADMIN))
+	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -233,7 +166,7 @@ static ssize_t store_group_fwd_mask(struct device *d,
 	char *endp;
 	unsigned long val;
 
-	if (!capable(CAP_NET_ADMIN))
+	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -365,23 +298,18 @@ static ssize_t store_group_addr(struct device *d,
 				const char *buf, size_t len)
 {
 	struct net_bridge *br = to_bridge(d);
-	unsigned new_addr[6];
+	u8 new_addr[6];
 	int i;
 
-	if (!capable(CAP_NET_ADMIN))
+	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
-	if (sscanf(buf, "%x:%x:%x:%x:%x:%x",
+	if (sscanf(buf, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
 		   &new_addr[0], &new_addr[1], &new_addr[2],
 		   &new_addr[3], &new_addr[4], &new_addr[5]) != 6)
 		return -EINVAL;
 
-	/* Must be 01:80:c2:00:00:0X */
-	for (i = 0; i < 5; i++)
-		if (new_addr[i] != br_group_address[i])
-			return -EINVAL;
-
-	if (new_addr[5] & ~0xf)
+	if (!is_link_local_ether_addr(new_addr))
 		return -EINVAL;
 
 	if (new_addr[5] == 1 ||		/* 802.3x Pause address */
@@ -405,7 +333,7 @@ static ssize_t store_flush(struct device *d,
 {
 	struct net_bridge *br = to_bridge(d);
 
-	if (!capable(CAP_NET_ADMIN))
+	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
 	br_fdb_flush(br);
@@ -446,6 +374,23 @@ static ssize_t store_multicast_snooping(struct device *d,
 }
 static DEVICE_ATTR(multicast_snooping, S_IRUGO | S_IWUSR,
 		   show_multicast_snooping, store_multicast_snooping);
+
+static ssize_t show_multicast_querier(struct device *d,
+				      struct device_attribute *attr,
+				      char *buf)
+{
+	struct net_bridge *br = to_bridge(d);
+	return sprintf(buf, "%d\n", br->multicast_querier);
+}
+
+static ssize_t store_multicast_querier(struct device *d,
+				       struct device_attribute *attr,
+				       const char *buf, size_t len)
+{
+	return store_bridge_parm(d, buf, len, br_multicast_set_querier);
+}
+static DEVICE_ATTR(multicast_querier, S_IRUGO | S_IWUSR,
+		   show_multicast_querier, store_multicast_querier);
 
 static ssize_t show_hash_elasticity(struct device *d,
 				    struct device_attribute *attr, char *buf)
@@ -746,31 +691,24 @@ static ssize_t store_nf_call_arptables(
 static DEVICE_ATTR(nf_call_arptables, S_IRUGO | S_IWUSR,
 		   show_nf_call_arptables, store_nf_call_arptables);
 #endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-static ssize_t show_mac_entry_discard_counter(struct device *d,
-                struct device_attribute *attr, char *buf)
+#ifdef CONFIG_BRIDGE_VLAN_FILTERING
+static ssize_t show_vlan_filtering(struct device *d,
+				   struct device_attribute *attr,
+				   char *buf)
 {
-    struct net_bridge *br = to_bridge(d);
-    return sprintf(buf, "%u\n", br->mac_entry_discard_counter);
+	struct net_bridge *br = to_bridge(d);
+	return sprintf(buf, "%d\n", br->vlan_enabled);
 }
 
-static int set_mac_entry_discard_counter(struct net_bridge *br, unsigned long val)
+static ssize_t store_vlan_filtering(struct device *d,
+				    struct device_attribute *attr,
+				    const char *buf, size_t len)
 {
-    br->mac_entry_discard_counter = val;
-    return 0;
+	return store_bridge_parm(d, buf, len, br_vlan_filter_toggle);
 }
-
-static ssize_t store_mac_entry_discard_counter(struct device *d,
-                 struct device_attribute *attr,
-                 const char *buf, size_t len)
-{
-    return store_bridge_parm(d, buf, len, set_mac_entry_discard_counter);
-}
-static DEVICE_ATTR(mac_entry_discard_counter, S_IRUGO | S_IWUSR, show_mac_entry_discard_counter,
-        store_mac_entry_discard_counter);
+static DEVICE_ATTR(vlan_filtering, S_IRUGO | S_IWUSR,
+		   show_vlan_filtering, store_vlan_filtering);
 #endif
-
 
 static struct attribute *bridge_attrs[] = {
 	&dev_attr_forward_delay.attr,
@@ -791,19 +729,11 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_topology_change_timer.attr,
 	&dev_attr_gc_timer.attr,
 	&dev_attr_group_addr.attr,
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-    &dev_attr_mac_entry_discard_counter.attr,
-#endif
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-	&dev_attr_igmp_snooping.attr,
-#endif
-#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
-	&dev_attr_mld_snooping.attr,
-#endif
 	&dev_attr_flush.attr,
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&dev_attr_multicast_router.attr,
 	&dev_attr_multicast_snooping.attr,
+	&dev_attr_multicast_querier.attr,
 	&dev_attr_hash_elasticity.attr,
 	&dev_attr_hash_max.attr,
 	&dev_attr_multicast_last_member_count.attr,
@@ -819,6 +749,9 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_nf_call_iptables.attr,
 	&dev_attr_nf_call_ip6tables.attr,
 	&dev_attr_nf_call_arptables.attr,
+#endif
+#ifdef CONFIG_BRIDGE_VLAN_FILTERING
+	&dev_attr_vlan_filtering.attr,
 #endif
 	NULL
 };

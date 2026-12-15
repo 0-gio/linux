@@ -18,10 +18,6 @@
 #include <net/protocol.h>
 #include <net/udp.h>
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
@@ -140,35 +136,13 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	int sglists;
 	int seqhilen;
 	__be32 *seqhi;
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	u8 next_hdr;
-#endif
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-	struct crypto_tfm *ctfm;
-	struct crypto_alg *calg;
-#endif
-#endif
-	/* skb is pure payload to encrypt */
 
-	err = -ENOMEM;
+	/* skb is pure payload to encrypt */
 
 	esp = x->data;
 	aead = esp->aead;
 	alen = crypto_aead_authsize(aead);
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-	ctfm = crypto_aead_tfm(aead);
-	calg = ctfm->__crt_alg;
-	if ( !(calg->cra_flags & CRYPTO_ALG_BLOG) )
-	{
-		blog_skip(skb);
-	}
-#else
-	blog_skip(skb);
-#endif
-#endif
 	tfclen = 0;
 	if (x->tfcpad) {
 		struct xfrm_dst *dst = (struct xfrm_dst *)skb_dst(skb);
@@ -200,8 +174,10 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	}
 
 	tmp = esp_alloc_tmp(aead, nfrags + sglists, seqhilen);
-	if (!tmp)
+	if (!tmp) {
+		err = -ENOMEM;
 		goto error;
+	}
 
 	seqhi = esp_tmp_seqhi(tmp);
 	iv = esp_tmp_iv(aead, tmp, seqhilen);
@@ -222,9 +198,6 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	} while (0);
 	tail[plen - 2] = plen - 2;
 	tail[plen - 1] = *skb_mac_header(skb);
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && (defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	next_hdr = *skb_mac_header(skb);
-#endif
 	pskb_put(skb, trailer, clen - skb->len + alen);
 
 	skb_push(skb, -skb_network_offset(skb));
@@ -290,25 +263,6 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 			      XFRM_SKB_CB(skb)->seq.output.low);
 
 	ESP_SKB_CB(skb)->tmp = tmp;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-	req->areq.data_offset = (unsigned char *)esph - skb->data;
-	req->areq.next_hdr    = next_hdr;
-#else
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 16))
-	{
-		req->areq.alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->areq.alloc_buff_spu = 0;
-	}
-	req->areq.headerLen = esph->enc_data + crypto_aead_ivsize(aead) - skb->data;
-#endif
-#endif
 	err = crypto_aead_givencrypt(req);
 	if (err == -EINPROGRESS)
 		goto error;
@@ -392,7 +346,10 @@ static int esp_input_done2(struct sk_buff *skb, int err)
 
 	pskb_trim(skb, skb->len - alen - padlen - 2);
 	__skb_pull(skb, hlen);
-	skb_set_transport_header(skb, -ihl);
+	if (x->props.mode == XFRM_MODE_TUNNEL)
+		skb_reset_transport_header(skb);
+	else
+		skb_set_transport_header(skb, -ihl);
 
 	err = nexthdr[1];
 
@@ -434,25 +391,7 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct scatterlist *sg;
 	struct scatterlist *asg;
 	int err = -EINVAL;
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	int macLen;
-#endif
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-	struct crypto_tfm *ctfm;
-	struct crypto_alg *calg;
 
-	ctfm = crypto_aead_tfm(aead);
-	calg = ctfm->__crt_alg;
-
-	if ( !(calg->cra_flags & CRYPTO_ALG_BLOG) )
-	{
-		blog_skip(skb);
-	}
-#else
-	blog_skip(skb);
-#endif
-#endif
 	if (!pskb_may_pull(skb, sizeof(*esph) + crypto_aead_ivsize(aead)))
 		goto out;
 
@@ -508,27 +447,6 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	aead_request_set_crypt(req, sg, sg, elen, iv);
 	aead_request_set_assoc(req, asg, assoclen);
 
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE))
-#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
-	req->data_offset = 0;
-	req->next_hdr    = 0;
-#else
-	/* ensure there is enough headroom and tailroom for HW info */
-	if ( (skb->data >= skb_mac_header(skb)) &&
-	     (skb_headroom(skb) >= ((skb->data - skb_mac_header(skb)) + 12)) &&
-	     (skb_tailroom(skb) >= 16))
-	{
-		macLen = skb->data - skb_mac_header(skb);
-		req->alloc_buff_spu = 0;
-	}
-	else
-	{
-		macLen = 0;
-		req->alloc_buff_spu = 1;
-	}
-	req->headerLen = sizeof(*esph) + crypto_aead_ivsize(aead) + macLen;
-#endif
-#endif
 	err = crypto_aead_decrypt(req);
 	if (err == -EINPROGRESS)
 		goto out;
@@ -569,16 +487,28 @@ static void esp4_err(struct sk_buff *skb, u32 info)
 	struct ip_esp_hdr *esph = (struct ip_esp_hdr *)(skb->data+(iph->ihl<<2));
 	struct xfrm_state *x;
 
-	if (icmp_hdr(skb)->type != ICMP_DEST_UNREACH ||
-	    icmp_hdr(skb)->code != ICMP_FRAG_NEEDED)
+	switch (icmp_hdr(skb)->type) {
+	case ICMP_DEST_UNREACH:
+		if (icmp_hdr(skb)->code != ICMP_FRAG_NEEDED)
+			return;
+	case ICMP_REDIRECT:
+		break;
+	default:
 		return;
+	}
 
 	x = xfrm_state_lookup(net, skb->mark, (const xfrm_address_t *)&iph->daddr,
 			      esph->spi, IPPROTO_ESP, AF_INET);
 	if (!x)
 		return;
-	NETDEBUG(KERN_DEBUG "pmtu discovery on SA ESP/%08x/%08x\n",
-		 ntohl(esph->spi), ntohl(iph->daddr));
+
+	if (icmp_hdr(skb)->type == ICMP_DEST_UNREACH) {
+		atomic_inc(&flow_cache_genid);
+		rt_genid_bump(net);
+
+		ipv4_update_pmtu(skb, net, info, 0, 0, IPPROTO_ESP, 0);
+	} else
+		ipv4_redirect(skb, net, 0, 0, IPPROTO_ESP, 0);
 	xfrm_state_put(x);
 }
 

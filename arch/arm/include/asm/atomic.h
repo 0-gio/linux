@@ -149,64 +149,6 @@ static inline void atomic_clear_mask(unsigned long mask, unsigned long *addr)
 	: "cc");
 }
 
-static inline int atomic_inc_with_max_return(atomic_t *v, unsigned int max_value)
-{
-	int oldval, newval;
-	unsigned long tmp;
-        max_value -= 1;
-
-	smp_mb();
-
-	__asm__ __volatile__ ("@ atomic_inc_with_max_return\n"
-"1:	ldrex	%0, [%4]\n"
-"	teq	%0, %5\n"
-"	beq	2f\n"
-"	add	%1, %0, #1\n"
-"	strex	%2, %1, [%4]\n"
-"	teq	%2, #0\n"
-"	bne	1b\n"
-"2:"
-	: "=&r" (oldval), "=&r" (newval), "=&r" (tmp), "+Qo" (v->counter)
-	: "r" (&v->counter), "r" (max_value)
-	: "cc");
-
-	if (likely((unsigned int)oldval != max_value))
-	{
-	   smp_mb();
-
-	   return newval;
-	}
-
-	return -1;
-}
-
-static inline int atomic_inc_with_wrap_return(atomic_t *v, unsigned int max_value)
-{
-	int oldval, newval;
-	unsigned long tmp;
-        max_value -= 1;
-
-	smp_mb();
-
-	__asm__ __volatile__ ("@ atomic_inc_with_wrap_return\n"
-"1:	ldrex	%0, [%4]\n"
-"	teq	%0, %5\n"
-"	moveq	%1, #0\n"
-"	addne	%1, %0, #1\n"
-"	strex	%2, %1, [%4]\n"
-"	teq	%2, #0\n"
-"	bne	1b\n"
-"2:"
-	: "=&r" (oldval), "=&r" (newval), "=&r" (tmp), "+Qo" (v->counter)
-	: "r" (&v->counter), "r" (max_value)
-	: "cc");
-
-	smp_mb();
-
-        return newval;
-	
-}
-
 #else /* ARM_ARCH_6 */
 
 #ifdef CONFIG_SMP
@@ -301,6 +243,29 @@ typedef struct {
 
 #define ATOMIC64_INIT(i) { (i) }
 
+#ifdef CONFIG_ARM_LPAE
+static inline u64 atomic64_read(const atomic64_t *v)
+{
+	u64 result;
+
+	__asm__ __volatile__("@ atomic64_read\n"
+"	ldrd	%0, %H0, [%1]"
+	: "=&r" (result)
+	: "r" (&v->counter), "Qo" (v->counter)
+	);
+
+	return result;
+}
+
+static inline void atomic64_set(atomic64_t *v, u64 i)
+{
+	__asm__ __volatile__("@ atomic64_set\n"
+"	strd	%2, %H2, [%1]"
+	: "=Qo" (v->counter)
+	: "r" (&v->counter), "r" (i)
+	);
+}
+#else
 static inline u64 atomic64_read(const atomic64_t *v)
 {
 	u64 result;
@@ -327,6 +292,7 @@ static inline void atomic64_set(atomic64_t *v, u64 i)
 	: "r" (&v->counter), "r" (i)
 	: "cc");
 }
+#endif
 
 static inline void atomic64_add(u64 i, atomic64_t *v)
 {

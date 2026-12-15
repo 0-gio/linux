@@ -52,30 +52,11 @@ obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
-obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
-obj-$(CONFIG_AVM_POWER)     += avm_power/
-# AVM SAMMEL Beginn
-obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
-# AVM SAMMEL Ende
-obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
-
-# AVM TFFS Beginn
-obj-$(CONFIG_TFFS)		+= tffs/
-# AVM TFFS Ende
-obj-$(CONFIG_UBIK2)		+= ubik2/
-obj-$(CONFIG_AVM_DECT_IO)		+= dect_io/
-
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
-ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
-ifneq ($(strip $(CONFIG_BCM_ANDROID)),)
-obj-$(CONFIG_DCC_TTY)		+= dcc_tty.o
-endif
-endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
-obj-$(CONFIG_RAMOOPS)		+= ramoops.o
 
 obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o

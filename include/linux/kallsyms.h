@@ -36,6 +36,7 @@ const char *kallsyms_lookup(unsigned long addr,
 
 /* Look up a kernel symbol and return it in a text buffer. */
 extern int sprint_symbol(char *buffer, unsigned long address);
+extern int sprint_symbol_no_offset(char *buffer, unsigned long address);
 extern int sprint_backtrace(char *buffer, unsigned long address);
 
 /* Look up a kernel symbol and print it to the kernel messages. */
@@ -80,6 +81,12 @@ static inline int sprint_symbol(char *buffer, unsigned long addr)
 	return 0;
 }
 
+static inline int sprint_symbol_no_offset(char *buffer, unsigned long addr)
+{
+	*buffer = '\0';
+	return 0;
+}
+
 static inline int sprint_backtrace(char *buffer, unsigned long addr)
 {
 	*buffer = '\0';
@@ -102,7 +109,7 @@ static inline int lookup_symbol_attrs(unsigned long addr, unsigned long *size, u
 
 /* This macro allows us to keep printk typechecking */
 static __printf(1, 2)
-void __check_printsym_format(const char *fmt __maybe_unused, ...)
+void __check_printsym_format(const char *fmt, ...)
 {
 }
 
@@ -115,14 +122,7 @@ static inline void print_symbol(const char *fmt, unsigned long addr)
 
 static inline void print_ip_sym(unsigned long ip)
 {
-#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
-    if (((ip & 0xF0000000) == 0x80000000) || ((ip & 0xF0000000) == 0xc0000000))
 	printk("[<%p>] %pS\n", (void *) ip, (void *) ip);
-    else
-    	printk("[<%p>] (suspected corrupt symbol)\n", (void *) ip);
-#else
-	printk("[<%p>] %pS\n", (void *) ip, (void *) ip);
-#endif
 }
 
 #endif /*_LINUX_KALLSYMS_H*/

@@ -21,83 +21,6 @@
 
 #include <asm/uaccess.h>
 #include "br_private.h"
-#if defined(CONFIG_BCM_KF_WL) 
-#include "linux/bcm_skb_defines.h"
-#endif
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#if defined(CONFIG_BCM_KF_WL)
-#if defined(PKTC)
-#include <linux_osl_dslcpe_pktc.h>
-extern uint32_t (*wl_pktc_req_hook)(int req_id, uint32_t param0, uint32_t param1, uint32_t param2);
-#endif /* PKTC */
-#endif
-#endif
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-#include "br_igmp.h"
-#endif
-#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
-#include "br_mld.h"
-#endif
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-static struct net_device_stats *br_dev_get_stats(struct net_device *dev)
-{
-	//struct net_bridge *br = netdev_priv(dev);
-	//return &br->statistics;
-	return &dev->stats;
-	
-}
-
-static BlogStats_t * br_dev_get_bstats(struct net_device *dev)
-{
-	struct net_bridge *br = netdev_priv(dev);
-
-	return &br->bstats;
-}
-
-static struct net_device_stats *br_dev_get_cstats(struct net_device *dev)
-{
-	struct net_bridge *br = netdev_priv(dev);
-
-	return &br->cstats;
-}
-
-
-static void *br_dev_get_stats_p(struct net_device * dev_p,char type) {
-
-	switch (type) {
-		case 'd':
-			return br_dev_get_stats(dev_p);
-		case 'c':
-			return  br_dev_get_cstats(dev_p);
-		case 'b':
-			return  br_dev_get_bstats(dev_p);
-	}
-	return NULL;
-}
-                                
-static void br_dev_update_stats(struct net_device * dev_p, 
-                                BlogStats_t * blogStats_p)
-{
-	BlogStats_t * bStats_p;
-
-	if ( dev_p == (struct net_device *)NULL )
-		return;
-
-	bStats_p = br_dev_get_bstats(dev_p);
-
-	bStats_p->rx_packets += blogStats_p->rx_packets;
-	bStats_p->tx_packets += blogStats_p->tx_packets;
-	bStats_p->rx_bytes   += blogStats_p->rx_bytes;
-	bStats_p->tx_bytes   += blogStats_p->tx_bytes;
-	bStats_p->multicast  += blogStats_p->multicast;
-
-	return;
-}
-
-#endif /* CONFIG_BLOG */
 
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -107,86 +30,29 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct net_bridge_fdb_entry *dst;
 	struct net_bridge_mdb_entry *mdst;
 	struct br_cpu_netstats *brstats = this_cpu_ptr(br->stats);
-#if (defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP))
-	struct iphdr *pipmcast = NULL;
-	struct igmphdr *pigmp = NULL;
-#endif
-#if (defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP))
-	struct ipv6hdr *pipv6mcast = NULL;
-	struct icmp6hdr *picmpv6 = NULL;
-#endif
+	u16 vid = 0;
 
+	rcu_read_lock();
 #ifdef CONFIG_BRIDGE_NETFILTER
 	if (skb->nf_bridge && (skb->nf_bridge->mask & BRNF_BRIDGED_DNAT)) {
 		br_nf_pre_routing_finish_bridge_slow(skb);
+		rcu_read_unlock();
 		return NETDEV_TX_OK;
 	}
 #endif
 
-#if defined(CONFIG_BCM_KF_EXTSTATS) && defined(CONFIG_BLOG)
-	blog_lock();
-	blog_link(IF_DEVICE, blog_ptr(skb), (void*)dev, DIR_TX, skb->len);
-	blog_unlock();
-
-	/* Gather general TX statistics */
-	dev->stats.tx_packets++;
-	dev->stats.tx_bytes += skb->len;
-
-	/* Gather packet specific packet data using pkt_type calculations from the ethernet driver */
-	switch (skb->pkt_type) {
-	case PACKET_BROADCAST:
-		dev->stats.tx_broadcast_packets++;
-		break;
-
-	case PACKET_MULTICAST:
-		dev->stats.tx_multicast_packets++;
-		dev->stats.tx_multicast_bytes += skb->len;
-		break;
-	}
-#endif
-
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	u64_stats_update_begin(&brstats->syncp);
 	brstats->tx_packets++;
 	brstats->tx_bytes += skb->len;
 	u64_stats_update_end(&brstats->syncp);
 
-#endif
+	if (!br_allowed_ingress(br, br_get_vlan_info(br), skb, &vid))
+		goto out;
+
 	BR_INPUT_SKB_CB(skb)->brdev = dev;
 
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
-
-#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
-	u64_stats_update_begin(&brstats->syncp);
-	brstats->tx_packets++;
-	/* Exclude ETH_HLEN from byte stats for consistency with Rx chain */
-	brstats->tx_bytes += skb->len;
-	u64_stats_update_end(&brstats->syncp);
-
-#endif
-	rcu_read_lock();
-
-#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
-	br_mld_get_ip_icmp_hdrs(skb, &pipv6mcast, &picmpv6, NULL);
-	if (pipv6mcast != NULL) {
-		if (br_mld_mc_forward(br, skb, 0, 1)) {
-			/* skb consumed so exit */
-			goto out;
-		}
-	}
-	else
-#endif
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-	br_igmp_get_ip_igmp_hdrs(skb, &pipmcast, &pigmp, NULL);
-	if ( pipmcast != NULL )
-	{
-		if (br_igmp_mc_forward(br, skb, 0, 1)) {
-			/* skb consumed so exit */
-			goto out;
-		}
-	}
-#endif
 
 	if (is_broadcast_ether_addr(dest))
 		br_flood_deliver(br, skb);
@@ -200,50 +66,13 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			goto out;
 		}
 
-		mdst = br_mdb_get(br, skb);
+		mdst = br_mdb_get(br, skb, vid);
 		if (mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb))
 			br_multicast_deliver(mdst, skb);
 		else
 			br_flood_deliver(br, skb);
-	} else if ((dst = __br_fdb_get(br, dest)) != NULL)
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	{
-		blog_lock();
-		blog_link(BRIDGEFDB, blog_ptr(skb), (void*)dst, BLOG_PARAM1_DSTFDB, 0);
-		blog_unlock();
-#if defined(CONFIG_BCM_KF_WL)
-#if defined(PKTC)
-		if (wl_pktc_req_hook && (dst->dst != NULL) &&
-			(BLOG_GET_PHYTYPE(dst->dst->dev->path.hw_port_type) == BLOG_WLANPHY) && 
-			wl_pktc_req_hook(GET_PKTC_TX_MODE, 0, 0, 0))
-		{
-			struct net_device *dst_dev_p = dst->dst->dev;
-			uint32_t chainIdx = wl_pktc_req_hook(UPDATE_BRC_HOT, (uint32_t)&(dst->addr.addr[0]), (uint32_t)dst_dev_p, 0);
-			if (chainIdx != INVALID_CHAIN_IDX)
-			{
-				// Update chainIdx in blog
-				if (skb->blog_p != NULL)
-				{
-					skb->blog_p->wfd.nic_ucast.is_tx_hw_acc_en = 1;
-					skb->blog_p->wfd.nic_ucast.is_wfd = 1;
-					skb->blog_p->wfd.nic_ucast.is_chain = 1;
-					skb->blog_p->wfd.nic_ucast.wfd_idx = ((chainIdx & WFD_IDX_UINT16_BIT_MASK) >> WFD_IDX_UINT16_BIT_POS);
-					skb->blog_p->wfd.nic_ucast.chain_idx = chainIdx;
-					//printk("%s: Added ChainEntryIdx 0x%x Dev %s blogSrcAddr 0x%x blogDstAddr 0x%x DstMac %x:%x:%x:%x:%x:%x "
-					//       "wfd_q %d wl_metadata %d wl 0x%x\n", __FUNCTION__,
-					//        chainIdx, dst->dst->dev->name, skb->blog_p->rx.tuple.saddr, skb->blog_p->rx.tuple.daddr,
-					//        dst->addr.addr[0], dst->addr.addr[1], dst->addr.addr[2], dst->addr.addr[3], dst->addr.addr[4],
-					//        dst->addr.addr[5], skb->blog_p->wfd_queue, skb->blog_p->wl_metadata, skb->blog_p->wl);
-				}
-			}
-		}
-#endif
-#endif
+	} else if ((dst = __br_fdb_get(br, dest, vid)) != NULL)
 		br_deliver(dst->dst, skb);
-	}        
-#else
-		br_deliver(dst->dst, skb);
-#endif
 	else
 		br_flood_deliver(br, skb);
 
@@ -291,7 +120,6 @@ static int br_dev_stop(struct net_device *dev)
 	return 0;
 }
 
-#if !(defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG))
 static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
 						struct rtnl_link_stats64 *stats)
 {
@@ -304,9 +132,9 @@ static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
 		const struct br_cpu_netstats *bstats
 			= per_cpu_ptr(br->stats, cpu);
 		do {
-			start = u64_stats_fetch_begin(&bstats->syncp);
+			start = u64_stats_fetch_begin_bh(&bstats->syncp);
 			memcpy(&tmp, bstats, sizeof(tmp));
-		} while (u64_stats_fetch_retry(&bstats->syncp, start));
+		} while (u64_stats_fetch_retry_bh(&bstats->syncp, start));
 		sum.tx_bytes   += tmp.tx_bytes;
 		sum.tx_packets += tmp.tx_packets;
 		sum.rx_bytes   += tmp.rx_bytes;
@@ -320,7 +148,6 @@ static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
 
 	return stats;
 }
-#endif
 
 static int br_change_mtu(struct net_device *dev, int new_mtu)
 {
@@ -348,13 +175,11 @@ static int br_set_mac_address(struct net_device *dev, void *p)
 		return -EADDRNOTAVAIL;
 
 	spin_lock_bh(&br->lock);
-	if (compare_ether_addr(dev->dev_addr, addr->sa_data)) {
-		dev->addr_assign_type &= ~NET_ADDR_RANDOM;
+	if (!ether_addr_equal(dev->dev_addr, addr->sa_data)) {
 		memcpy(dev->dev_addr, addr->sa_data, ETH_ALEN);
 		br_fdb_change_mac_address(br, addr->sa_data);
 		br_stp_change_bridge_id(br, addr->sa_data);
 	}
-	br->flags |= BR_SET_MAC_ADDR;
 	spin_unlock_bh(&br->lock);
 
 	return 0;
@@ -362,10 +187,10 @@ static int br_set_mac_address(struct net_device *dev, void *p)
 
 static void br_getinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 {
-	strcpy(info->driver, "bridge");
-	strcpy(info->version, BR_VERSION);
-	strcpy(info->fw_version, "N/A");
-	strcpy(info->bus_info, "N/A");
+	strlcpy(info->driver, "bridge", sizeof(info->driver));
+	strlcpy(info->version, BR_VERSION, sizeof(info->version));
+	strlcpy(info->fw_version, "N/A", sizeof(info->fw_version));
+	strlcpy(info->bus_info, "N/A", sizeof(info->bus_info));
 }
 
 static netdev_features_t br_fix_features(struct net_device *dev,
@@ -384,24 +209,23 @@ static void br_poll_controller(struct net_device *br_dev)
 static void br_netpoll_cleanup(struct net_device *dev)
 {
 	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_port *p, *n;
+	struct net_bridge_port *p;
 
-	list_for_each_entry_safe(p, n, &br->port_list, list) {
+	list_for_each_entry(p, &br->port_list, list)
 		br_netpoll_disable(p);
-	}
 }
 
-static int br_netpoll_setup(struct net_device *dev, struct netpoll_info *ni)
+static int br_netpoll_setup(struct net_device *dev, struct netpoll_info *ni,
+			    gfp_t gfp)
 {
 	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_port *p, *n;
+	struct net_bridge_port *p;
 	int err = 0;
 
-	list_for_each_entry_safe(p, n, &br->port_list, list) {
+	list_for_each_entry(p, &br->port_list, list) {
 		if (!p->dev)
 			continue;
-
-		err = br_netpoll_enable(p);
+		err = br_netpoll_enable(p, gfp);
 		if (err)
 			goto fail;
 	}
@@ -414,20 +238,17 @@ fail:
 	goto out;
 }
 
-int br_netpoll_enable(struct net_bridge_port *p)
+int br_netpoll_enable(struct net_bridge_port *p, gfp_t gfp)
 {
 	struct netpoll *np;
 	int err = 0;
 
-	np = kzalloc(sizeof(*p->np), GFP_KERNEL);
+	np = kzalloc(sizeof(*p->np), gfp);
 	err = -ENOMEM;
 	if (!np)
 		goto out;
 
-	np->dev = p->dev;
-	strlcpy(np->dev_name, p->dev->name, IFNAMSIZ);
-
-	err = __netpoll_setup(np);
+	err = __netpoll_setup(np, p->dev, gfp);
 	if (err) {
 		kfree(np);
 		goto out;
@@ -448,11 +269,7 @@ void br_netpoll_disable(struct net_bridge_port *p)
 
 	p->np = NULL;
 
-	/* Wait for transmitting packets to finish before freeing. */
-	synchronize_rcu_bh();
-
-	__netpoll_cleanup(np);
-	kfree(np);
+	__netpoll_free_async(np);
 }
 
 #endif
@@ -482,11 +299,7 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_stop		 = br_dev_stop,
 	.ndo_init		 = br_dev_init,
 	.ndo_start_xmit		 = br_dev_xmit,
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	.ndo_get_stats		 = net_dev_collect_stats,
-#else
 	.ndo_get_stats64	 = br_get_stats64,
-#endif
 	.ndo_set_mac_address	 = br_set_mac_address,
 	.ndo_set_rx_mode	 = br_dev_set_multicast_list,
 	.ndo_change_mtu		 = br_change_mtu,
@@ -499,6 +312,12 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_add_slave		 = br_add_slave,
 	.ndo_del_slave		 = br_del_slave,
 	.ndo_fix_features        = br_fix_features,
+	.ndo_fdb_add		 = br_fdb_add,
+	.ndo_fdb_del		 = br_fdb_delete,
+	.ndo_fdb_dump		 = br_fdb_dump,
+	.ndo_bridge_getlink	 = br_getlink,
+	.ndo_bridge_setlink	 = br_setlink,
+	.ndo_bridge_dellink	 = br_dellink,
 };
 
 static void br_dev_free(struct net_device *dev)
@@ -520,12 +339,6 @@ void br_dev_setup(struct net_device *dev)
 	eth_hw_addr_random(dev);
 	ether_setup(dev);
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	dev->put_stats = br_dev_update_stats;
-	dev->get_stats_pointer = br_dev_get_stats_p;
-	dev->clr_stats = net_dev_clear_stats;
-#endif
-
 	dev->netdev_ops = &br_netdev_ops;
 	dev->destructor = br_dev_free;
 	SET_ETHTOOL_OPS(dev, &br_ethtool_ops);
@@ -535,10 +348,10 @@ void br_dev_setup(struct net_device *dev)
 
 	dev->features = NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA |
 			NETIF_F_GSO_MASK | NETIF_F_HW_CSUM | NETIF_F_LLTX |
-			NETIF_F_NETNS_LOCAL | NETIF_F_HW_VLAN_TX;
+			NETIF_F_NETNS_LOCAL | NETIF_F_HW_VLAN_CTAG_TX;
 	dev->hw_features = NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA |
 			   NETIF_F_GSO_MASK | NETIF_F_HW_CSUM |
-			   NETIF_F_HW_VLAN_TX;
+			   NETIF_F_HW_VLAN_CTAG_TX;
 
 	br->dev = dev;
 	spin_lock_init(&br->lock);
@@ -548,7 +361,7 @@ void br_dev_setup(struct net_device *dev)
 	br->bridge_id.prio[0] = 0x80;
 	br->bridge_id.prio[1] = 0x00;
 
-	memcpy(br->group_addr, br_group_address, ETH_ALEN);
+	memcpy(br->group_addr, eth_reserved_addr_base, ETH_ALEN);
 
 	br->stp_enabled = BR_NO_STP;
 	br->group_fwd_mask = BR_GROUPFWD_DEFAULT;
@@ -558,28 +371,8 @@ void br_dev_setup(struct net_device *dev)
 	br->bridge_hello_time = br->hello_time = 2 * HZ;
 	br->bridge_forward_delay = br->forward_delay = 15 * HZ;
 	br->ageing_time = 300 * HZ;
-#if defined(CONFIG_BCM_KF_BRIDGE_COUNTERS)
-	br->mac_entry_discard_counter = 0;
-#endif
 
 	br_netfilter_rtable_init(br);
 	br_stp_timer_init(br);
 	br_multicast_init(br);
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	br->num_fdb_entries = 0;
-#endif
-
-#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
-	br->max_br_fdb_entries = BR_MAX_FDB_ENTRIES;
-	br->used_br_fdb_entries = 0;
-#endif
-
-#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
-	br_igmp_snooping_br_init(br);
-#endif
-
-#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
-	br_mld_snooping_br_init(br);
-#endif
 }

@@ -25,12 +25,6 @@
 #include <asm/system_misc.h>
 #include <asm/system_info.h>
 #include <asm/tlbflush.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#if defined(CONFIG_AVM_POWER) 
-#include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #include "fault.h"
 
@@ -250,14 +244,7 @@ good_area:
 		goto out;
 	}
 
-#if defined(CONFIG_AVM_POWER)
-    avm_page_statistic_fault_get();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-	fault = handle_mm_fault(mm, vma, addr & PAGE_MASK, flags);
-#if defined(CONFIG_AVM_POWER)
-    avm_page_statistic_fault_put();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-    return fault;
+	return handle_mm_fault(mm, vma, addr & PAGE_MASK, flags);
 
 check_stack:
 	/* Don't allow expansion below FIRST_USER_ADDRESS */
@@ -278,14 +265,6 @@ do_page_fault(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	unsigned int flags = FAULT_FLAG_ALLOW_RETRY | FAULT_FLAG_KILLABLE |
 				(write ? FAULT_FLAG_WRITE : 0);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-#if defined(avm_simple_profiling_enter_irq_context)
-    avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-#else/*--- #if defined(avm_simple_profiling_enter_irq_context) ---*/
-    avm_simple_profiling_enter_irqcontext(regs->ARM_pc);
-#endif/*--- #else ---*//*--- #if defined(avm_simple_profiling_enter_irq_context) ---*/
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-
 	if (notify_page_fault(regs, fsr))
 		return 0;
 
@@ -300,11 +279,7 @@ do_page_fault(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	 * If we're in an interrupt or have no user
 	 * context, we must not take the fault..
 	 */
-#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
-	if (!mm || pagefault_disabled())
-#else
-	if (!mm || irqs_disabled() || pagefault_disabled())
-#endif
+	if (in_atomic() || !mm)
 		goto no_context;
 
 	/*
@@ -331,13 +306,7 @@ retry:
 #endif
 	}
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	fault = __do_page_fault(mm, addr, fsr, flags, tsk);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	/* If we need to retry but a fatal signal is pending, handle the
 	 * signal first. We do not need to release the mmap_sem because
@@ -367,6 +336,7 @@ retry:
 			/* Clear FAULT_FLAG_ALLOW_RETRY to avoid any risk
 			* of starvation. */
 			flags &= ~FAULT_FLAG_ALLOW_RETRY;
+			flags |= FAULT_FLAG_TRIED;
 			goto retry;
 		}
 	}
@@ -458,22 +428,11 @@ do_translation_fault(unsigned long addr, unsigned int fsr,
 	if (addr < TASK_SIZE)
 		return do_page_fault(addr, fsr, regs);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-#if defined(avm_simple_profiling_enter_irq_context)
-    avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-#else/*--- #if defined(avm_simple_profiling_enter_irq_context) ---*/
-    avm_simple_profiling_enter_irqcontext(regs->ARM_pc);
-#endif/*--- #else ---*//*--- #if defined(avm_simple_profiling_enter_irq_context) ---*/
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-
 	if (user_mode(regs))
 		goto bad_area;
 
 	index = pgd_index(addr);
 
-	/*
-	 * FIXME: CP15 C1 is write only on ARMv3 architectures.
-	 */
 	pgd = cpu_get_pgd() + index;
 	pgd_k = init_mm.pgd + index;
 

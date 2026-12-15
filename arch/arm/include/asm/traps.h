@@ -28,7 +28,7 @@ static inline int __in_irqentry_text(unsigned long ptr)
 	       ptr < (unsigned long)&__irqentry_text_end;
 }
 #else
-static inline int __in_irqentry_text(unsigned long ptr __maybe_unused)
+static inline int __in_irqentry_text(unsigned long ptr)
 {
 	return 0;
 }
