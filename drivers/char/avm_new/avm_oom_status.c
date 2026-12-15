@@ -6,10 +6,6 @@
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/mm.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/mm.h>
-#endif
 #include <linux/swap.h>
 #include <linux/swapops.h>
 #include <linux/oom.h>
@@ -465,13 +461,8 @@ void avm_oom_show_memstat(unsigned int force)
 		return;
 	}
 	if (!(force & 0x2)) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
-		slab_pages = global_zone_page_state(NR_SLAB_RECLAIMABLE) +
-			     global_zone_page_state(NR_SLAB_UNRECLAIMABLE);
-#else
 		slab_pages = global_page_state(NR_SLAB_RECLAIMABLE) +
 			     global_page_state(NR_SLAB_UNRECLAIMABLE);
-#endif
 		low_watermark = watermark_under_low();
 	} else {
 		low_watermark = 1;
@@ -487,11 +478,7 @@ void avm_oom_show_memstat(unsigned int force)
 
 		pr_debug(
 			"-------------------- memory-situation --------------------\n");
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-		show_mem(0, NULL);
-#else
 		show_mem(0);
-#endif
 		atomic_notifier_call_chain(&oom_info_chain, 0, seq);
 		if (!IS_ERR_OR_NULL(&show_slab)) {
 			show_slab();

@@ -274,10 +274,6 @@ static int antfs_check_bh(struct ntfs_volume *vol, LCN lcn, LCN zone_end)
 	int err;
 	int buf_size;
 
-	/* Only look until the end of the zone */
-	if (lcn > zone_end)
-		return -EINVAL;
-
 	block_to_lcnbits = 3 + vol->dev->d_sb->s_blocksize_bits;
 	/* lcn as block number in cluster bitmap */
 	curr_bh_pos = lcn >> block_to_lcnbits;
@@ -502,14 +498,6 @@ struct runlist_element *ntfs_cluster_alloc(struct ntfs_volume *vol,
 		if (search_zone & vol->full_zones)
 			goto skip_zone;
 
-		/* Not sure how, but this can happen as seen in CRV.
-		 * antfs_check_bh would return a negative buf_size that isn't
-		 * an error code which confuses functions calling
-		 * ntfs_cluster_alloc
-		 */
-		if (lcn > zone_end)
-			goto skip_zone;
-
 		buf_size = antfs_check_bh(vol, lcn, zone_end);
 		if (buf_size < 0) {
 			err = (int)buf_size;
@@ -598,14 +586,12 @@ struct runlist_element *ntfs_cluster_alloc(struct ntfs_volume *vol,
 			/* Allocate the bitmap bit. */
 			*byte |= bit;
 			mark_buffer_dirty(vol->lcnbmp_bh);
-			if (NVolFreeSpaceKnown(vol)) {
-				if (vol->free_clusters <= 0)
-					antfs_log_error("Non-positive free"
-							" clusters (%lld)!\n",
-							(long long)vol->free_clusters);
-				else
-					vol->free_clusters--;
-			}
+			if (vol->free_clusters <= 0)
+				antfs_log_error("Non-positive free clusters "
+						"(%lld)!",
+						(long long)vol->free_clusters);
+			else
+				vol->free_clusters--;
 
 			/*
 			 * Coalesce with previous run if adjacent LCNs.
@@ -885,8 +871,7 @@ int ntfs_cluster_free_from_rl(struct ntfs_volume *vol,
 	}
 out:
 	vol->free_clusters += nr_freed;
-	if (NVolFreeSpaceKnown(vol)
-	    && (vol->free_clusters > vol->nr_clusters)) {
+	if (vol->free_clusters > vol->nr_clusters) {
 		antfs_logger(vol->dev->d_sb->s_id,
 				"Too many free clusters (%lld > %lld)!",
 				(long long)vol->free_clusters,

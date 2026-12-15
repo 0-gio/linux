@@ -15,6 +15,7 @@
  * introducing a dependency on the actual kernel.
  */
 extern struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
+extern struct _avm_kernel_version_info *avm_kernel_version_info;
 extern struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
 
 /*
@@ -24,11 +25,31 @@ extern struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
  * the fw_info mechanism. So define weak symbols to provide an empty api.
  */
 __weak struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
+__weak struct _avm_kernel_version_info *avm_kernel_version_info;
 __weak struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
-__weak struct avm_firmware_build_info *avm_fw_build_info;
 
 __init void avm_fw_info_init(void)
 {
+}
+
+const char *avm_fw_version(void)
+{
+	if (!avm_kernel_version_info)
+		return NULL;
+
+	return avm_kernel_version_info->firmwarestring;
+}
+
+bool avm_fw_is_internal(void)
+{
+	int len;
+
+	if (!avm_kernel_version_info)
+		return NULL;
+
+	len = strlen(avm_kernel_version_info->svnversion);
+
+	return len && avm_kernel_version_info->svnversion[len - 1] == 'M';
 }
 
 struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void)
@@ -53,8 +74,6 @@ static __init int fw_info_print_banner(void)
 	else
 		pr_err("Version %s\n", version);
 
-	pr_debug("fw=%s buildnr=%s buildtype=%d builddirty=%d\n",
-		 version, avm_fw_buildnumber(), avm_fw_buildtype(), avm_fw_is_modified());
 	return 0;
 }
 postcore_initcall(fw_info_print_banner);

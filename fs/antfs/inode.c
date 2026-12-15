@@ -445,7 +445,7 @@ int antfs_inode_init(struct inode **inode_in, enum antfs_inode_init_mode create)
 	struct ntfs_inode *ni = ANTFS_NI(inode);
 	int err = 0;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+#if KERNEL_VERSION(4, 0, 0) > LINUX_VERSION_CODE
 	inode->i_data.backing_dev_info = inode->i_sb->s_bdi;
 #endif
 	inode->i_ino = (loff_t)ni->mft_no;

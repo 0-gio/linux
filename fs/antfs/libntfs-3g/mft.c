@@ -151,14 +151,6 @@ int ntfs_mft_records_write(const struct ntfs_volume *vol, const MFT_REF mref,
 		cnt = vol->mftmirr_size - m;
 		if (cnt > count)
 			cnt = count;
-		if ((m + cnt) > vol->mftmirr_na->initialized_size >>
-		    vol->mft_record_size_bits) {
-			antfs_log_error("Trying to write non-allocated mftmirr"
-					" records (%lld > %lld)", (long long)m + cnt,
-					(long long)vol->mftmirr_na->initialized_size >>
-					vol->mft_record_size_bits);
-			return -ESPIPE;
-		}
 		bmirr = ntfs_malloc(cnt * vol->mft_record_size);
 		if (!bmirr)
 			return -ENOMEM;
@@ -199,26 +191,11 @@ int ntfs_mft_records_write(const struct ntfs_volume *vol, const MFT_REF mref,
 	return res;
 }
 
-/*
- *		Check the consistency of an MFT record
- *
- *	Make sure its general fields are safe, then examine all its
- *	attributes and apply generic checks to them.
- *	The attribute checks are skipped when a record is being read in
- *	order to collect its sequence number for creating a new record.
- *
- *	Returns 0 if the checks are successful
- *		-EIO otherwise
- */
-
 int ntfs_mft_record_check(const struct ntfs_volume *vol, const MFT_REF mref,
 			  struct MFT_RECORD *m)
 {
 	struct ATTR_RECORD *a;
-	enum ATTR_TYPES previous_type;
 	int ret = -EIO;
-	u32 offset;
-	s32 space;
 
 	if (!ntfs_is_file_record(m->magic)) {
 		if (!NVolNoFixupWarn(vol))
@@ -236,58 +213,11 @@ int ntfs_mft_record_check(const struct ntfs_volume *vol, const MFT_REF mref,
 		goto err_out;
 	}
 
-	if (!NVolNoFixupWarn(vol)
-	    && (le32_to_cpu(m->bytes_in_use) > vol->mft_record_size)) {
-		antfs_log_error("Record %llu has corrupt in-use size "
-				"(%u > %u)\n", (unsigned long long)MREF(mref),
-				(int)le32_to_cpu(m->bytes_in_use),
-				(int)vol->mft_record_size);
-		goto err_out;
-	}
-	if (le16_to_cpu(m->attrs_offset) & 7) {
-		antfs_log_error("Attributes badly aligned in record %llu\n",
-				(unsigned long long)MREF(mref));
-		goto err_out;
-	}
-
 	a = (struct ATTR_RECORD *) ((char *)m + le16_to_cpu(m->attrs_offset));
 	if (p2n(a) < p2n(m) || (char *)a > (char *)m + vol->mft_record_size) {
 		antfs_log_error("Record %llu is corrupt",
 				(unsigned long long)MREF(mref));
 		goto err_out;
-	}
-
-	if (!NVolNoFixupWarn(vol)) {
-		offset = le16_to_cpu(m->attrs_offset);
-		space = le32_to_cpu(m->bytes_in_use) - offset;
-		a = (struct ATTR_RECORD *)((char *)m + offset);
-		previous_type = AT_STANDARD_INFORMATION;
-		while ((space >= (s32)offsetof(struct ATTR_RECORD, resident_end))
-		       && (a->type != AT_END)
-		       && (le32_to_cpu(a->type) >= le32_to_cpu(previous_type))) {
-			if ((le32_to_cpu(a->length) <= (u32)space)
-			    && !(le32_to_cpu(a->length) & 7)) {
-				ret = ntfs_attr_inconsistent(a, mref);
-				if (!ret) {
-					previous_type = a->type;
-					offset += le32_to_cpu(a->length);
-					space -= le32_to_cpu(a->length);
-					a = (struct ATTR_RECORD *)((char *)m + offset);
-				} else {
-					goto err_out;
-				}
-			} else {
-				antfs_log_error("Corrupted MFT record %llu\n",
-						(unsigned long long)MREF(mref));
-				goto err_out;
-			}
-		}
-		/* We are supposed to reach an AT_END */
-		if ((space < 4) || (a->type != AT_END)) {
-			antfs_log_error("Bad end of MFT record %llu\n",
-					(unsigned long long)MREF(mref));
-			goto err_out;
-		}
 	}
 
 	ret = 0;
@@ -1835,7 +1765,7 @@ took_free_rec:
 					"wasn't marked in "
 					"$MFT bitmap. Fixed, but this is a "
 					"serious Problem!", (long long)bit);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)
+#if KERNEL_VERSION(2, 6, 37) <= LINUX_VERSION_CODE
 			antfs_log_error("Colliding inode i_mode: 0x%lx"
 					" i_count: %ld; "
 					"i_nlink: %d; "

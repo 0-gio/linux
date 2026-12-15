@@ -1,0 +1,10 @@
+#include "unodue.dtsi"
+#include "prx_gsw.dtsi"
+
+/ {
+	model = "AVM FRITZ!Box 5530";
+};
+
+&gsw_ext {
+	avm,gsw_ext-reset-gpio = <&gpio0 19 GPIO_ACTIVE_LOW>;
+};

@@ -6,7 +6,6 @@
 #include <linux/kern_levels.h>
 #include <linux/linkage.h>
 #include <linux/cache.h>
-#include <linux/avm_printk.h>
 
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
@@ -146,8 +145,6 @@ static inline void printk_nmi_flush(void) { }
 static inline void printk_nmi_flush_on_panic(void) { }
 #endif /* PRINTK_NMI */
 
-struct task_struct;
-
 #ifdef CONFIG_PRINTK
 asmlinkage __printf(5, 0)
 int vprintk_emit(int facility, int level,
@@ -164,6 +161,14 @@ int printk_emit(int facility, int level,
 
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
+
+#ifdef CONFIG_AVM_ENHANCED
+asmlinkage __printf(1, 2) __cold int printk_linux(const char *fmt, ...);
+
+extern void
+vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+extern int printk_avm_console_bend(unsigned int activate);
+#endif
 
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
@@ -195,8 +200,8 @@ u32 log_buf_len_get(void);
 void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
 __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
-void dump_stack_print_info(const char *log_lvl, struct task_struct *task);
-void show_regs_print_info(const char *log_lvl, struct task_struct *task);
+void dump_stack_print_info(const char *log_lvl);
+void show_regs_print_info(const char *log_lvl);
 #else
 static inline __printf(1, 0)
 int vprintk(const char *s, va_list args)
@@ -210,6 +215,33 @@ int printk(const char *s, ...)
 }
 static inline __printf(1, 2) __cold
 int printk_deferred(const char *s, ...)
+{
+	return 0;
+}
+#ifdef CONFIG_AVM_ENHANCED
+static inline __printf(1, 2) __cold
+	int printk_linux(const char *fmt __maybe_unused, ...)
+{
+	return 0;
+}
+static inline int printk_avm_console_bend(unsigned int activate __maybe_unused)
+{
+	return 0;
+}
+#endif
+
+static inline __printf(5, 0) __cold
+	int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+			 const char *dict __maybe_unused,
+			 size_t dictlen __maybe_unused,
+			 const char *fmt __maybe_unused,
+			 va_list args __maybe_unused)
+{
+	return 0;
+}
+
+static inline __printf(1, 2) __cold
+	int printk_deferred(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
@@ -249,13 +281,23 @@ static inline __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...)
 {
 }
 
-static inline void dump_stack_print_info(const char *log_lvl, struct task_struct *task)
+static inline void dump_stack_print_info(const char *log_lvl)
 {
 }
 
-static inline void show_regs_print_info(const char *log_lvl, struct task_struct *task)
+static inline void show_regs_print_info(const char *log_lvl)
 {
 }
+#endif
+
+#ifdef CONFIG_AVM_ENHANCED
+static __printf(1, 2) int _printk(const char *fmt, ...)
+	__attribute__((weakref("printk")))
+	__attribute__((deprecated("Neuer Name 'printk()'")));
+
+static __printf(1, 2) int __printk(const char *fmt, ...)
+	__attribute__((weakref("printk_linux")))
+	__attribute__((deprecated("Neuer Name 'printk_linux()'")));
 #endif
 
 extern asmlinkage void dump_stack(void) __cold;

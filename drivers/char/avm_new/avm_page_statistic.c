@@ -21,7 +21,6 @@
 #include <linux/oom.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/debug.h>
-#include <avm/sammel/helpers.h>
 #pragma GCC pop_options
 
 #include <avm/enh/semi_seq.h>
@@ -35,8 +34,7 @@ static inline bool pgdat_is_empty(pg_data_t *pgdat)
 }
 #endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0) && \
-	!LINUX_STABLE_VERSION_HAS_SUBLEVEL(4, 4, 216)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
 static inline int page_ref_count(struct page *page)
 {
 	return atomic_read(&page->_count);

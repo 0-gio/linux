@@ -79,7 +79,14 @@ config BRIDGE_VLAN_FILTERING
 
 	  If unsure, say Y.
 
-config LTQ_MCAST_SNOOPING
+config MCAST_PROXY
+	tristate "MCAST Proxy support"
+	depends on m
+	default n
+	help
+	  Lantiq Multicast Proxy support
+
+config MCAST_SNOOPING
 	bool "MCAST Snooping support"
 	default n
 	help

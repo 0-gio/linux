@@ -1008,12 +1008,6 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 		f->hs_descriptors = usb_copy_descriptors(midi_function);
 		if (!f->hs_descriptors)
 			goto fail_f_midi;
-
-		if (gadget_is_superspeed_plus(c->cdev->gadget)) {
-			f->ssp_descriptors = usb_copy_descriptors(midi_function);
-			if (!f->ssp_descriptors)
-				goto fail_f_midi;
-		}
 	}
 
 	kfree(midi_function);
@@ -1262,7 +1256,7 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 	midi->id = kstrdup(opts->id, GFP_KERNEL);
 	if (opts->id && !midi->id) {
 		status = -ENOMEM;
-		goto midi_free;
+		goto setup_fail;
 	}
 	midi->in_ports = opts->in_ports;
 	midi->out_ports = opts->out_ports;
@@ -1273,7 +1267,7 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 
 	status = kfifo_alloc(&midi->in_req_fifo, midi->qlen, GFP_KERNEL);
 	if (status)
-		goto midi_free;
+		goto setup_fail;
 
 	spin_lock_init(&midi->transmit_lock);
 
@@ -1289,13 +1283,9 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 
 	return &midi->func;
 
-midi_free:
-	if (midi)
-		kfree(midi->id);
-	kfree(midi);
 setup_fail:
 	mutex_unlock(&opts->lock);
-
+	kfree(midi);
 	return ERR_PTR(status);
 }
 

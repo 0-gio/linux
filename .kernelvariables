@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.106-v1.106
-# while generating for 
+# Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
+# while generating for prxI
 #
-ARCH = x86
+ARCH = mips
 export ARCH
 
-ADD_FILE_PID = 
+ADD_FILE_PID = prxI
 export ADD_FILE_PID
 
-CROSS_COMPILE = i686-buildroot-linux-gnu-
+CROSS_COMPILE = mips-buildroot-linux-musl-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -20,26 +20,22 @@ export LOCALVERSION
 
 INSTALL_HDR_PATH = ../filesystem/
 INSTALL_MOD_PATH = ../filesystem/
-INSTALL_MOD_STRIP =
+INSTALL_MOD_STRIP = 1
 
 override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
 override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
-export INSTALL_HDR_PATH INSTALL_MOD_PATH
+override INSTALL_MOD_STRIP := $(INSTALL_MOD_STRIP)
+export INSTALL_HDR_PATH INSTALL_MOD_PATH INSTALL_MOD_STRIP
 
-EXTRA_CFLAGS = $(ADD_FILE_PID)
+EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.9.atomp7
+ECHO ?= /bin/echo -e
+export ECHO
 
-# Enable reproducibility by setting 'reproducibility' to any nonempty value;
-# defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
-# where used to create the officially delivered F!OS kernel.
-#reproducibility = yes
+CP ?= /bin/cp
+export CP
 
-ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1651059310
-export KBUILD_BUILD_USER = kbuild-team
-export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2022-04-27
-endif
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.9.prxI
+
 # No variables exported via $(kernelvariables_extra)
 

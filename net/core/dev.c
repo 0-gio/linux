@@ -71,13 +71,6 @@
  * 		J Hadi Salim	:	- Backlog queue sampling
  *				        - netif_rx() feedback
  */
-/*
- * Includes Maxlinear's changes dated: 2021.
- * Changed portions - Copyright © 2021, MaxLinear, Inc.
- * Includes Intel Corporation's changes dated: 2016, 2020.
- * Changed portions - Copyright © 2016-2020, Intel Corporation.
- */
-
 
 #include <asm/uaccess.h>
 #include <linux/bitops.h>
@@ -107,7 +100,10 @@
 #include <net/sock.h>
 #include <net/busy_poll.h>
 #include <linux/rtnetlink.h>
+#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
+#endif
+#include <avm/profile/profile.h>
 #include <linux/stat.h>
 #include <net/dst.h>
 #include <net/dst_metadata.h>
@@ -126,7 +122,6 @@
 #include <linux/dmaengine.h>
 #include <linux/err.h>
 #include <linux/ctype.h>
-#include <linux/ti_hil.h>
 #include <linux/if_arp.h>
 #include <linux/if_vlan.h>
 #include <linux/ip.h>
@@ -152,11 +147,10 @@
 #include <linux/sctp.h>
 #include <linux/crash_dump.h>
 
-#include "net-sysfs.h"
-
-#ifndef CONFIG_ARM_AVALANCHE_SOC
-#include <linux/avalanche/puma7/puma7_defs.h>
+#if IS_ENABLED(CONFIG_PPA_API_SW_FASTPATH)
+#include <net/ppa/ppa_api.h>
 #endif
+#include "net-sysfs.h"
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -170,15 +164,21 @@ struct list_head ptype_base[PTYPE_HASH_SIZE] __read_mostly;
 struct list_head ptype_all __read_mostly;	/* Taps */
 static struct list_head offload_base __read_mostly;
 
+#ifdef CONFIG_NETWORK_EXTMARK
+#define match_extmark_filtertap(skb) (skb->extmark & FILTERTAP_MASK)
+#else
+#define match_extmark_filtertap(skb) 0
+#endif
+
+#if IS_ENABLED(CONFIG_MCAST_HELPER)
+int (*mcast_helper_sig_check_update_ptr)(struct sk_buff *skb) = NULL;
+EXPORT_SYMBOL(mcast_helper_sig_check_update_ptr);
+#endif
+
 static int netif_rx_internal(struct sk_buff *skb);
 static int call_netdevice_notifiers_info(unsigned long val,
 					 struct net_device *dev,
 					 struct netdev_notifier_info *info);
-
-#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
-int (*mcast_helper_sig_check_update_ptr)(struct sk_buff *skb) = NULL;
-EXPORT_SYMBOL(mcast_helper_sig_check_update_ptr);
-#endif
 
 /*
  * The @dev_base_head list is protected by @dev_base_lock and the rtnl
@@ -371,25 +371,6 @@ static inline void netdev_set_addr_lockdep_class(struct net_device *dev)
 }
 #endif
 
-#ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
-extern int ti_protocol_handler (struct net_device* dev, struct sk_buff *skb);
-#endif
-#ifdef CONFIG_TI_DEVICE_INDEX_REUSE
-extern int ti_dev_new_index(struct net *net);
-#endif /* CONFIG_TI_DEVICE_INDEX_REUSE */
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-extern void ti_save_netdevice_info(struct net_device *dev);
-extern void ti_free_netdevice_info(struct net_device *dev);
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-#ifdef CONFIG_TI_EGRESS_HOOK
-extern int ti_egress_hook_handler (struct net_device* dev, struct sk_buff *skb);
-#endif /* CONFIG_TI_EGRESS_HOOK */
-#ifdef CONFIG_TI_DOCSIS_EGRESS_HOOK
-extern int ti_docsis_egress_hook_handler (struct net_device* dev, struct sk_buff *skb);
-#endif /* CONFIG_TI_DOCSIS_EGRESS_HOOK */
-#ifdef CONFIG_TI_GW_EGRESS_HOOK
-extern int ti_gw_egress_hook_handler (struct net_device* dev, struct sk_buff *skb);
-#endif /* CONFIG_TI_GW_EGRESS_HOOK */
 /*******************************************************************************
 
 		Protocol management and registration routines
@@ -3019,24 +3000,31 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+#ifdef CONFIG_AVM_PA
 	/* At this point all offload features are handled and the skb is
 	 * optimized for the driver.
 	 */
 	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
-
-	if (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all))
-		dev_queue_xmit_nit(skb, dev);
-
-	len = skb->len;
-
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	if (!more)
-		skb_track_funccall(skb, dev->ops->ndo_start_xmit);
 #endif
 
-	trace_net_dev_start_xmit(skb, dev);
-	rc = netdev_start_xmit(skb, dev, txq, more);
-	trace_net_dev_xmit(skb, rc, dev, len);
+	if (!match_extmark_filtertap(skb) &&
+	    (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all)))
+		dev_queue_xmit_nit(skb, dev);
+
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	if (!dev->eth_mangle_tx ||
+	    (skb = dev->eth_mangle_tx(dev, skb)) != NULL)
+#else
+	if (1)
+#endif
+	{
+		len = skb->len;
+		trace_net_dev_start_xmit(skb, dev);
+		rc = netdev_start_xmit(skb, dev, txq, more);
+		trace_net_dev_xmit(skb, rc, dev, len);
+	} else {
+		rc = NETDEV_TX_OK;
+	}
 
 	return rc;
 }
@@ -3130,7 +3118,7 @@ out_null:
 
 struct sk_buff *validate_xmit_skb_list(struct sk_buff *skb, struct net_device *dev)
 {
-	struct sk_buff *next, *head = NULL, *tail;
+	struct sk_buff *next, *head = NULL, *tail = NULL;
 
 	for (; skb != NULL; skb = next) {
 		next = skb->next;
@@ -3242,7 +3230,9 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 
 		rc = NET_XMIT_SUCCESS;
 	} else {
+#if defined(CONFIG_AVM_PA) && defined(AVM_PA_MARK_SHAPED)
 		avm_pa_mark_shaped(skb);
+#endif
 		rc = q->enqueue(skb, q, &to_free) & NET_XMIT_MASK;
 		if (qdisc_run_begin(q)) {
 			if (unlikely(contended)) {
@@ -3334,6 +3324,7 @@ sch_handle_egress(struct sk_buff *skb, int *ret, struct net_device *dev)
 		return NULL;
 	case TC_ACT_STOLEN:
 	case TC_ACT_QUEUED:
+	case TC_ACT_TRAP:
 		*ret = NET_XMIT_SUCCESS;
 		consume_skb(skb);
 		return NULL;
@@ -3431,34 +3422,6 @@ struct netdev_queue *netdev_pick_tx(struct net_device *dev,
 	return netdev_get_tx_queue(dev, queue_index);
 }
 
-static int (*toe_dev_queue_xmit_hook)(struct sk_buff *skb) = NULL;
-
-int toe_xmit_hook_register(int (*hook_fn)(struct sk_buff *))
-{
-        if (unlikely(toe_dev_queue_xmit_hook)) {
-                pr_warning("toe_dev_queue_xmit_hook already registered!");
-                return -EPERM;
-        }
-
-        toe_dev_queue_xmit_hook = hook_fn;
-        pr_info("toe_ingress_hook function registered (=%p)", hook_fn);
-        return 0;
-}
-EXPORT_SYMBOL(toe_xmit_hook_register);
-
-int toe_xmit_hook_unregister(void)
-{
-        if (unlikely(!toe_dev_queue_xmit_hook)) {
-                pr_warning("toe_dev_queue_xmit_hook not registered!");
-                return -EPERM;
-        }
-
-        toe_dev_queue_xmit_hook = NULL;
-        pr_info("toe_dev_queue_xmit_hook function unregistered");
-        return 0;
-}
-EXPORT_SYMBOL(toe_xmit_hook_unregister);
-
 /**
  *	__dev_queue_xmit - transmit a buffer
  *	@skb: buffer to transmit
@@ -3487,64 +3450,36 @@ EXPORT_SYMBOL(toe_xmit_hook_unregister);
  */
 static int __dev_queue_xmit(struct sk_buff *skb, void *accel_priv)
 {
-	struct net_device *dev;
+	struct net_device *dev = skb->dev;
 	struct netdev_queue *txq;
 	struct Qdisc *q;
 	int rc = -ENOMEM;
-#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
-	int ret=0;
-#endif
-
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
 
 	skb_reset_mac_header(skb);
 
-	if (toe_dev_queue_xmit_hook)
-		toe_dev_queue_xmit_hook(skb);
-
-	dev = skb->dev;
-
-    /* Print the Message on the console indicating that the meta-data is succesfully available
-     * till the core networking device layers. */
-#ifdef CONFIG_TI_META_DATA_CONSOLE_DUMP
-    if (skb->ti_meta_info != 0x0)
-        printk ("Core Networking Device Layer: %s SKB 0x%p has META Data 0x%x\n", skb->dev->name, skb, skb->ti_meta_info);
-#endif /* CONFIG_TI_META_DATA_CONSOLE_DUMP */
-#ifdef CONFIG_TI_GW_EGRESS_HOOK
-    if (ti_gw_egress_hook_handler(dev, skb) < 0)
-       return rc;
-#endif /* CONFIG_TI_GW_EGRESS_HOOK */
-#ifdef CONFIG_TI_EGRESS_HOOK
-    if (ti_egress_hook_handler(dev, skb) < 0)
-       return rc;
-#endif /* CONFIG_TI_EGRESS_HOOK */
-#ifdef CONFIG_TI_DOCSIS_EGRESS_HOOK
-    if (ti_docsis_egress_hook_handler(dev, skb) < 0)
-       return rc;
-#endif /* CONFIG_TI_DOCSIS_EGRESS_HOOK */
-
 	if (unlikely(skb_shinfo(skb)->tx_flags & SKBTX_SCHED_TSTAMP))
 		__skb_tstamp_tx(skb, NULL, skb->sk, SCM_TSTAMP_SCHED);
+
+	avm_simple_profiling_skb(0, skb);
 
 	/* Disable soft irqs for various locks below. Also
 	 * stops preemption for RCU.
 	 */
 	rcu_read_lock_bh();
 
-#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
-	if(mcast_helper_sig_check_update_ptr != NULL)
-	{
-		ret = mcast_helper_sig_check_update_ptr(skb);
-		if (ret == 1)
+#if IS_ENABLED(CONFIG_MCAST_HELPER)
+	if (mcast_helper_sig_check_update_ptr != NULL) {
+		/*ret = mcast_helper_sig_check_update_ptr(skb);*/
+		mcast_helper_sig_check_update_ptr(skb);
+		/*if (ret == 1)
 		{
 			//dev_kfree_skb_any(skb);
 			//rcu_read_unlock_bh();
 			//return rc;
-		}
+		}*/
 	}
 #endif
+
 	skb_update_prio(skb);
 
 	qdisc_pkt_len_init(skb);
@@ -3988,10 +3923,6 @@ static int netif_rx_internal(struct sk_buff *skb)
 {
 	int ret;
 
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
-
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	trace_netif_rx(skb);
@@ -4161,6 +4092,7 @@ sch_handle_ingress(struct sk_buff *skb, struct packet_type **pt_prev, int *ret,
 		return NULL;
 	case TC_ACT_STOLEN:
 	case TC_ACT_QUEUED:
+	case TC_ACT_TRAP:
 		consume_skb(skb);
 		return NULL;
 	case TC_ACT_REDIRECT:
@@ -4309,17 +4241,6 @@ static int __netif_receive_skb_core(struct sk_buff *skb, bool pfmemalloc)
 	pt_prev = NULL;
 
 another_round:
-#ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
-    /* Pass the packet to the device specific protocol handler */
-    if (ti_protocol_handler (skb->dev, skb) < 0)
-    {
-        /* Device Specific Protocol handler has "captured" the packet
-         * and does not want to send it up the networking stack; so
-         * return immediately. */
-        ret = NET_RX_SUCCESS;
-		goto out;
-    }
-#endif /* CONFIG_TI_DEVICE_PROTOCOL_HANDLING */
 	skb->skb_iif = skb->dev->ifindex;
 
 	__this_cpu_inc(softnet_data.processed);
@@ -4371,14 +4292,16 @@ ncls:
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
 
+
+#ifdef CONFIG_AVM_PA
 #ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
 	skb_track_funccall(skb, avm_pa_dev_receive);
 #endif
-
 	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
 		ret = NET_RX_SUCCESS;
 		goto out;
 	}
+#endif
 
 #ifdef CONFIG_AVM_RECV_HOOKS
 	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
@@ -4422,16 +4345,6 @@ ncls:
 		}
 	}
 
-#ifdef CONFIG_AVM_RECV_HOOKS
-	if (avm_recvhook && (*avm_recvhook)(skb)) {
-		/*
-		 * paket consumed by hook
-		 */
-		ret = NET_RX_SUCCESS;
-		goto out;
-	}
-#endif
-
 	if (unlikely(skb_vlan_tag_present(skb))) {
 		if (skb_vlan_tag_get_id(skb))
 			skb->pkt_type = PACKET_OTHERHOST;
@@ -4441,6 +4354,16 @@ ncls:
 		 */
 		skb->vlan_tci = 0;
 	}
+
+#ifdef CONFIG_AVM_RECV_HOOKS
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
 
 	type = skb->protocol;
 
@@ -4484,6 +4407,14 @@ out:
 static int __netif_receive_skb(struct sk_buff *skb)
 {
 	int ret;
+
+#if IS_ENABLED(CONFIG_PPA_API_SW_FASTPATH)
+	/* Try for PPA software acceleration, if possible */
+	if (ppa_hook_sw_fastpath_send_fn) {
+		if (ppa_hook_sw_fastpath_send_fn(skb) == 0)
+			return NET_RX_SUCCESS;
+	}
+#endif
 
 	if (sk_memalloc_socks() && skb_pfmemalloc(skb)) {
 		unsigned long pflags = current->flags;
@@ -4573,7 +4504,7 @@ static void flush_backlog(struct work_struct *work)
 	skb_queue_walk_safe(&sd->input_pkt_queue, skb, tmp) {
 		if (skb->dev->reg_state == NETREG_UNREGISTERING) {
 			__skb_unlink(skb, &sd->input_pkt_queue);
-			dev_kfree_skb_irq(skb);
+			kfree_skb(skb);
 			input_queue_head_incr(sd);
 		}
 	}
@@ -4749,6 +4680,9 @@ static enum gro_result dev_gro_receive(struct napi_struct *napi, struct sk_buff 
 	enum gro_result ret;
 	int grow;
 
+	if (skb->gro_skip)
+		goto normal;
+
 	if (!(skb->dev->features & NETIF_F_GRO))
 		goto normal;
 
@@ -4879,10 +4813,6 @@ EXPORT_SYMBOL(gro_find_complete_by_type);
 
 static void napi_skb_free_stolen_head(struct sk_buff *skb)
 {
-#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
-	kfree_skb_intel_cookie(skb);
-#endif
-
 	skb_dst_drop(skb);
 	kmem_cache_free(skbuff_head_cache, skb);
 }
@@ -4900,9 +4830,9 @@ static gro_result_t napi_skb_finish(gro_result_t ret, struct sk_buff *skb)
 		break;
 
 	case GRO_MERGED_FREE:
-		if (NAPI_GRO_CB(skb)->free == NAPI_GRO_FREE_STOLEN_HEAD) {
+		if (NAPI_GRO_CB(skb)->free == NAPI_GRO_FREE_STOLEN_HEAD)
 			napi_skb_free_stolen_head(skb);
-		} else
+		else
 			__kfree_skb(skb);
 		break;
 
@@ -5183,18 +5113,11 @@ EXPORT_SYMBOL(__napi_schedule);
  * __napi_schedule_irqoff - schedule for receive
  * @n: entry to schedule
  *
- * Variant of __napi_schedule() assuming hard irqs are masked.
- *
- * On PREEMPT_RT enabled kernels this maps to __napi_schedule()
- * because the interrupt disabled assumption might not be true
- * due to force-threaded interrupts and spinlock substitution.
+ * Variant of __napi_schedule() assuming hard irqs are masked
  */
 void __napi_schedule_irqoff(struct napi_struct *n)
 {
-	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
-		____napi_schedule(this_cpu_ptr(&softnet_data), n);
-	else
-		__napi_schedule(n);
+	____napi_schedule(this_cpu_ptr(&softnet_data), n);
 }
 EXPORT_SYMBOL(__napi_schedule_irqoff);
 
@@ -5380,14 +5303,13 @@ void netif_napi_add(struct net_device *dev, struct napi_struct *napi,
 		pr_err_once("netif_napi_add() called with weight %d on device %s\n",
 			    weight, dev->name);
 	napi->weight = weight;
+	list_add(&napi->dev_list, &dev->napi_list);
 	napi->dev = dev;
 #ifdef CONFIG_NETPOLL
 	spin_lock_init(&napi->poll_lock);
 	napi->poll_owner = -1;
 #endif
 	set_bit(NAPI_STATE_SCHED, &napi->state);
-	set_bit(NAPI_STATE_NPSVC, &napi->state);
-	list_add_rcu(&napi->dev_list, &dev->napi_list);
 	napi_hash_add(napi);
 }
 EXPORT_SYMBOL(netif_napi_add);
@@ -6056,6 +5978,48 @@ static void __netdev_adjacent_dev_unlink_neighbour(struct net_device *dev,
 					   &upper_dev->adj_list.lower);
 }
 
+static void __netdev_addr_mask(unsigned char *mask, const unsigned char *addr,
+			       struct net_device *dev)
+{
+	int i;
+
+	for (i = 0; i < dev->addr_len; i++)
+		mask[i] |= addr[i] ^ dev->dev_addr[i];
+}
+
+static void __netdev_upper_mask(unsigned char *mask, struct net_device *dev,
+				struct net_device *lower)
+{
+	struct net_device *cur;
+	struct list_head *iter;
+
+	netdev_for_each_upper_dev_rcu (dev, cur, iter) {
+		__netdev_addr_mask(mask, cur->dev_addr, lower);
+		__netdev_upper_mask(mask, cur, lower);
+	}
+}
+
+static void __netdev_update_addr_mask(struct net_device *dev)
+{
+	unsigned char mask[MAX_ADDR_LEN];
+	struct net_device *cur;
+	struct list_head *iter;
+
+	memset(mask, 0, sizeof(mask));
+	__netdev_upper_mask(mask, dev, dev);
+	memcpy(dev->local_addr_mask, mask, dev->addr_len);
+
+	netdev_for_each_lower_dev (dev, cur, iter)
+		__netdev_update_addr_mask(cur);
+}
+
+static void netdev_update_addr_mask(struct net_device *dev)
+{
+	rcu_read_lock();
+	__netdev_update_addr_mask(dev);
+	rcu_read_unlock();
+}
+
 static int __netdev_upper_dev_link(struct net_device *dev,
 				   struct net_device *upper_dev, bool master,
 				   void *upper_priv, void *upper_info)
@@ -6128,6 +6092,7 @@ static int __netdev_upper_dev_link(struct net_device *dev,
 			goto rollback_lower_mesh;
 	}
 
+	netdev_update_addr_mask(dev);
 	ret = call_netdevice_notifiers_info(NETDEV_CHANGEUPPER, dev,
 					    &changeupper_info.info);
 	ret = notifier_to_errno(ret);
@@ -6254,6 +6219,7 @@ void netdev_upper_dev_unlink(struct net_device *dev,
 	list_for_each_entry(i, &upper_dev->all_adj_list.upper, list)
 		__netdev_adjacent_dev_unlink(dev, i->dev, i->ref_nr);
 
+	netdev_update_addr_mask(dev);
 	call_netdevice_notifiers_info(NETDEV_CHANGEUPPER, dev,
 				      &changeupper_info.info);
 }
@@ -6792,18 +6758,9 @@ int dev_set_mtu(struct net_device *dev, int new_mtu)
 	if (new_mtu == dev->mtu)
 		return 0;
 
-	/* MTU must be positive, and in range */
-	if (new_mtu < 0 || new_mtu < dev->min_mtu) {
-		net_err_ratelimited("%s: Invalid MTU %d requested, hw min %d\n",
-				    dev->name, new_mtu, dev->min_mtu);
+	/*	MTU must be positive.	 */
+	if (new_mtu < 0)
 		return -EINVAL;
-	}
-
-	if (dev->max_mtu > 0 && new_mtu > dev->max_mtu) {
-		net_err_ratelimited("%s: Invalid MTU %d requested, hw max %d\n",
-				    dev->name, new_mtu, dev->min_mtu);
-		return -EINVAL;
-	}
 
 	if (!netif_device_present(dev))
 		return -ENODEV;
@@ -6866,6 +6823,7 @@ int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa)
 	if (err)
 		return err;
 	dev->addr_assign_type = NET_ADDR_SET;
+	netdev_update_addr_mask(dev);
 	call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
 	add_device_randomness(dev->dev_addr, dev->addr_len);
 	return 0;
@@ -6990,14 +6948,6 @@ EXPORT_SYMBOL(dev_change_xdp_fd);
  */
 static int dev_new_index(struct net *net)
 {
-#ifdef CONFIG_TI_DEVICE_INDEX_REUSE
-    /* Original implementation does not limit the number of indexes that
-     * can be allocated. This can cause data overflow.
-     * The "index reuse feature" limits the number of devices to 32 and reuses
-     * freed up indexes.
-    */
-    return (ti_dev_new_index(net));
-#else
 	int ifindex = net->ifindex;
 	for (;;) {
 		if (++ifindex <= 0)
@@ -7005,7 +6955,6 @@ static int dev_new_index(struct net *net)
 		if (!__dev_get_by_index(net, ifindex))
 			return net->ifindex = ifindex;
 	}
-#endif /* CONFIG_TI_DEVICE_INDEX_REUSE */
 }
 
 /* Delayed registration/unregisteration */
@@ -7484,22 +7433,8 @@ int register_netdevice(struct net_device *dev)
 	}
 
 	ret = -EBUSY;
-	if (!dev->ifindex) {
+	if (!dev->ifindex)
 		dev->ifindex = dev_new_index(net);
-#ifdef CONFIG_TI_DEVICE_INDEX_REUSE
-		/* Original dev_new_index() implementation gaurantees a unique device
-		 * index by not limiting on the number of devices that can be registered.
-		 * The "index reuse feature" limits the number of devices to 32. Free
-		 * the allocated divert_blk
-		 */
-
-		if (dev->ifindex == -1)
-		{
-			ret = -EINVAL;
-			goto err_uninit;
-		}
-#endif /* CONFIG_TI_DEVICE_INDEX_REUSE */
-	}
 	else if (__dev_get_by_index(net, dev->ifindex))
 		goto err_uninit;
 
@@ -7562,10 +7497,6 @@ int register_netdevice(struct net_device *dev)
 
 	dev_init_scheduler(dev);
 	dev_hold(dev);
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-    /* Store the netdevice pointer in global array */
-    ti_save_netdevice_info(dev);
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 	list_netdevice(dev);
 	add_device_randomness(dev->dev_addr, dev->addr_len);
 
@@ -7804,7 +7735,6 @@ void netdev_run_todo(void)
 		dev->reg_state = NETREG_UNREGISTERED;
 
 		netdev_wait_allrefs(dev);
-		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
 
 		/* paranoia */
 		BUG_ON(netdev_refcnt_read(dev));
@@ -7814,6 +7744,9 @@ void netdev_run_todo(void)
 		WARN_ON(rcu_access_pointer(dev->ip6_ptr));
 		WARN_ON(dev->dn_ptr);
 
+#ifdef CONFIG_AVM_PA
+		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
+#endif
 		if (dev->destructor)
 			dev->destructor(dev);
 
@@ -7883,12 +7816,6 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	storage->rx_dropped += (unsigned long)atomic_long_read(&dev->rx_dropped);
 	storage->tx_dropped += (unsigned long)atomic_long_read(&dev->tx_dropped);
 	storage->rx_nohandler += (unsigned long)atomic_long_read(&dev->rx_nohandler);
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (dev->add_offload_stats)
-		dev->add_offload_stats(dev, storage);
-#endif
-
 	return storage;
 }
 EXPORT_SYMBOL(dev_get_stats);
@@ -8011,27 +7938,9 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	hash_init(dev->qdisc_hash);
 #endif
 	dev->priv_flags = IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* Initialize the PID and VPID handle. By default the devices are not attached
-	 * to the Packet Processor PDSP. The PID handle will be overwritten by the
-	 * driver if this networking device is also a PHYSICAL device. The VPID handle
-	 * is overwritten by the PROFILE if this networking device is a networking
-	 * endpoint i.e. connected to the bridge or IP stack. */
-	dev->pid_handle     = -1;
-	dev->vpid_handle    = -1;
-	memset ((void *)&dev->vpid_block, 0xFF, sizeof(dev->vpid_block));
-#if !(PUMA7_OR_NEWER_SOC_TYPE)
-	dev->vpid_block.qos_clusters_count = 0;
-#endif
-#ifdef CONFIG_MACH_PUMA5
-	dev->vpid_block.priv_vpid_flags = 0;
-#else
-	dev->vpid_block.flags = 0;
-#endif
-	dev->qos_virtual_scheme_idx = NETDEV_PP_QOS_PROFILE_DEFAULT;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+#ifdef CONFIG_AVM_PA
 	avm_pa_dev_init(AVM_PA_DEVINFO(dev));
+#endif
 	setup(dev);
 
 	if (!dev->tx_queue_len) {
@@ -8149,10 +8058,6 @@ EXPORT_SYMBOL(synchronize_net);
 void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 {
 	ASSERT_RTNL();
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-    /* Clear the netdevice pointer stored in the global array */
-    ti_free_netdevice_info(dev);
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 
 	if (head) {
 		list_move_tail(&dev->unreg_list, head);
@@ -8560,7 +8465,7 @@ static void __net_exit default_device_exit(struct net *net)
 			continue;
 
 		/* Leave virtual devices for the generic cleanup */
-		if (dev->rtnl_link_ops && !dev->rtnl_link_ops->netns_refund)
+		if (dev->rtnl_link_ops)
 			continue;
 
 		/* Push remaining network devices to init_net */
@@ -8677,32 +8582,6 @@ static int __init net_dev_init(void)
 	if (register_pernet_subsys(&netdev_net_ops))
 		goto out;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Initialize the HIL Core Layer. */
-    if (ti_hil_initialize() < 0)
-    {
-        printk ("Error: Unable to initialize the HIL Core\n");
-        return -1;
-    }
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-#ifdef CONFIG_TI_HIL_PROFILE_INTRUSIVE
-    {
-        extern TI_HIL_PROFILE hil_intrusive_profile;
-
-        /* Load the Intrusive mode HIL Profile for the system */
-        if (ti_hil_register_profile(&hil_intrusive_profile) < 0)
-            return -1;
-    }
-#endif /* CONFIG_TI_HIL_PROFILE_INTRUSIVE */
-#ifdef CONFIG_TI_HIL_PROFILE_STATIC
-    {
-        extern TI_HIL_PROFILE hil_static_profile;
-
-        /* Load the Static HIL Profile for the system */
-        if (ti_hil_register_profile(&hil_static_profile) < 0)
-            return -1;
-    }
-#endif /* CONFIG_TI_HIL_PROFILE_STATIC */
 	/*
 	 *	Initialise the packet receive queues.
 	 */

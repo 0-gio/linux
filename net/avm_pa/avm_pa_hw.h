@@ -89,31 +89,10 @@ struct avm_hardware_pa {
    int  (*alloc_tx_channel)(avm_pid_handle pid_handle);
    int  (*free_rx_channel)(avm_pid_handle pid_handle);
    int  (*free_tx_channel)(avm_pid_handle pid_handle);
-   /** Try to offload a packet as early as possible
-    *
-    * The intent is to send the packet to a special code path that ultimately
-    * results in the packet transmission being offloaded. Therefore, depending
-    * on the return code, avm_pa assumes the packet is gone.
-    *
-    * You can use the alloc_rx_channel callback to prepare such a code path
-    * for a given pid.
-    *
-    * Alternatively you can use avm_pa_pid_session_receive() if you can
-    * extract the avm_pa session from the packet, this counts as offloaded.
-    *
-    * avm_pa calls this function only from avm_pa_dev_pid_receive() (and not
-    * avm_pa_dev_receve()!) so this call must be integrated into the relevant
-    * networking drivers.
-    *
-    * @param pid_handle The avm_pa pid handle on which the packet is received
-    * @param skb The packet
-    *
-    * @retval AVM_PA_RX_ERROR_* There was an error and the packet has been dropped
-    * @revtal AVM_PA_RX_STOLEN The packet has been consumed (e.g. offloaded)
-    * @retval AVM_PA_RX_OK The packet cannot be offloaded and avm_pa should accelerate
-    * @retval AVM_PA_RX_BYPASS The packet cannot be offloaded and avm_pa should not process it any further
-    */
    int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
+
+   /* telephon state */
+   void (*telephony_state)(int active);
 
    /* hardware statistic, values since last call */
 #define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS
@@ -140,8 +119,6 @@ struct avm_hardware_pa {
     */
 #define AVM_HW_CHK_FLUSH 0x1
 };
-
-#ifdef CONFIG_AVM_PA
 
 /**
  * Register a hardware_pa implementation.
@@ -213,30 +190,6 @@ static inline void avm_pa_set_hw_session( struct avm_pa_session *session,
    session->hw_session = hw_session;
    smp_wmb();
 }
-
-/** Modify and forward a packet directly
- *
- * If the session can be looked up by the hardware_pa, then this function
- * can enable an even faster fast path by avoiding to parse the packet.
- *
- * The packet will be modified and forwarded directly, according to the session.
- * The packet is still verified, e.g. to detect TCP FIN. Thus, acceleration
- * may not succeed.
- *
- * @param pid_handle ingress pid
- * @param session_handle session handle to which the packet belongs to
- * @param skb the packet to forward
- */
-int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb);
-#define AVM_PA_PID_SESSION_RECEIVE 1
-
-#else
-/* TODO: add stubs for !CONFIG_AVM_PA when necessasry */
-static inline int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb)
-{
-   return AVM_PA_RX_OK;
-}
-#endif
 
 /* ------------------------------------------------------------------------ */
 

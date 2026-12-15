@@ -43,7 +43,9 @@
 #include <net/netns/generic.h>
 #include <linux/etherdevice.h>
 
+#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
+#endif
 
 static int xfrmi_dev_init(struct net_device *dev);
 static void xfrmi_dev_setup(struct net_device *dev);
@@ -244,6 +246,10 @@ static int xfrmi_rcv_cb(struct sk_buff *skb, int err)
 	tstats->rx_bytes += skb->len;
 	u64_stats_update_end(&tstats->syncp);
 
+#ifdef CONFIG_AVM_PA
+	AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
+	AVM_PKT_INFO(skb)->do_not_accelerate = 0;
+#endif
 	return 0;
 }
 
@@ -572,6 +578,7 @@ static void xfrmi_dev_setup(struct net_device *dev)
 	eth_broadcast_addr(dev->broadcast);
 }
 
+#ifdef CONFIG_AVM_PA
 static void xfrmi_avm_pa_transmit(void *arg, struct sk_buff *skb)
 {
 	struct net_device *dev = arg;
@@ -597,6 +604,7 @@ static void xfrmi_avm_pa_register(struct net_device *dev)
 	if (err < 0)
 		pr_err("%s: register failed: %d\n", __func__, err);
 }
+#endif
 
 static int xfrmi_dev_init(struct net_device *dev)
 {
@@ -630,7 +638,9 @@ static int xfrmi_dev_init(struct net_device *dev)
 		eth_broadcast_addr(dev->broadcast);
 	}
 
+#ifdef CONFIG_AVM_PA
 	xfrmi_avm_pa_register(dev);
+#endif
 	return 0;
 }
 

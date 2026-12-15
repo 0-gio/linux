@@ -10,10 +10,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2019.
- * Changed/modified portions - Copyright (c) 2019, Intel Corporation.
- */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/capability.h>
@@ -354,6 +350,7 @@ static struct ip6_tnl *ip6gre_tunnel_locate(struct net *net,
 	if (!(nt->parms.o_flags & TUNNEL_SEQ))
 		dev->features |= NETIF_F_LLTX;
 
+	dev_hold(dev);
 	ip6gre_tunnel_link(ign, nt);
 	return nt;
 
@@ -530,10 +527,6 @@ static netdev_tx_t __gre6_xmit(struct sk_buff *skb,
 
 	if (tunnel->parms.o_flags & TUNNEL_SEQ)
 		tunnel->o_seqno++;
-
-	/* Check if headroom is enough */
-	if (skb_cow_head(skb, dev->hard_header_len ?: tunnel->hlen))
-		return -ENOMEM;
 
 	/* Push GRE header. */
 	protocol = (dev->type == ARPHRD_ETHER) ? htons(ETH_P_TEB) : proto;
@@ -1096,6 +1089,8 @@ static void ip6gre_fb_tunnel_init(struct net_device *dev)
 	strcpy(tunnel->parms.name, dev->name);
 
 	tunnel->hlen		= sizeof(struct ipv6hdr) + 4;
+
+	dev_hold(dev);
 }
 
 
@@ -1139,16 +1134,15 @@ static void ip6gre_destroy_tunnels(struct net *net, struct list_head *head)
 static int __net_init ip6gre_init_net(struct net *net)
 {
 	struct ip6gre_net *ign = net_generic(net, ip6gre_net_id);
-	struct net_device *ndev;
 	int err;
 
-	ndev = alloc_netdev(sizeof(struct ip6_tnl), "ip6gre0",
-			    NET_NAME_UNKNOWN, ip6gre_tunnel_setup);
-	if (!ndev) {
+	ign->fb_tunnel_dev = alloc_netdev(sizeof(struct ip6_tnl), "ip6gre0",
+					  NET_NAME_UNKNOWN,
+					  ip6gre_tunnel_setup);
+	if (!ign->fb_tunnel_dev) {
 		err = -ENOMEM;
 		goto err_alloc_dev;
 	}
-	ign->fb_tunnel_dev = ndev;
 	dev_net_set(ign->fb_tunnel_dev, net);
 	/* FB netdevice is special: we have one, and only one per netns.
 	 * Allowing to move it to another netns is clearly unsafe.
@@ -1168,7 +1162,7 @@ static int __net_init ip6gre_init_net(struct net *net)
 	return 0;
 
 err_reg_dev:
-	ip6gre_dev_free(ndev);
+	ip6gre_dev_free(ign->fb_tunnel_dev);
 err_alloc_dev:
 	return err;
 }
@@ -1582,6 +1576,20 @@ static struct rtnl_link_ops ip6gre_tap_ops __read_mostly = {
 	.get_link_net	= ip6_tnl_get_link_net,
 };
 
+#if IS_ENABLED(CONFIG_PPA)
+extern uint32_t (*ppa_is_ipv6_gretap_fn)(struct net_device *dev);
+
+static u32 ppa_is_ipv6_gretap(struct net_device *dev)
+{
+	/* NOTE:
+	 * To include acelerated counters in ip6gre_tap net_device stats,
+	 * ip6gre_tap netdev_ops pointer (i.e., @ip6gre_tap_netdev_ops) can be modified with a new one.
+	 * This is specifically to overload @ndo_get_stats64, but @ndo_init remains unchanged.
+	 */
+	return (dev && dev->netdev_ops && (dev->netdev_ops->ndo_init == ip6gre_tap_netdev_ops.ndo_init));
+}
+#endif
+
 /*
  *	And now the modules code and kernel interface.
  */
@@ -1610,6 +1618,10 @@ static int __init ip6gre_init(void)
 	if (err < 0)
 		goto tap_ops_failed;
 
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_is_ipv6_gretap_fn = ppa_is_ipv6_gretap;
+#endif
+
 out:
 	return err;
 
@@ -1624,6 +1636,9 @@ add_proto_failed:
 
 static void __exit ip6gre_fini(void)
 {
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_is_ipv6_gretap_fn = NULL;
+#endif
 	rtnl_link_unregister(&ip6gre_tap_ops);
 	rtnl_link_unregister(&ip6gre_link_ops);
 	inet6_del_protocol(&ip6gre_protocol, IPPROTO_GRE);

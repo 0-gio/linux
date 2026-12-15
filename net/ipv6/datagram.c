@@ -146,12 +146,10 @@ int __ip6_datagram_connect(struct sock *sk, struct sockaddr *uaddr,
 	struct sockaddr_in6	*usin = (struct sockaddr_in6 *) uaddr;
 	struct inet_sock	*inet = inet_sk(sk);
 	struct ipv6_pinfo	*np = inet6_sk(sk);
-	struct in6_addr		*daddr, old_daddr;
-	__be32			fl6_flowlabel = 0;
-	__be32			old_fl6_flowlabel;
-	__be32			old_dport;
+	struct in6_addr		*daddr;
 	int			addr_type;
 	int			err;
+	__be32			fl6_flowlabel = 0;
 
 	if (usin->sin6_family == AF_INET) {
 		if (__ipv6_only_sock(sk))
@@ -241,13 +239,9 @@ ipv4_connected:
 		}
 	}
 
-	/* save the current peer information before updating it */
-	old_daddr = sk->sk_v6_daddr;
-	old_fl6_flowlabel = np->flow_label;
-	old_dport = inet->inet_dport;
-
 	sk->sk_v6_daddr = *daddr;
 	np->flow_label = fl6_flowlabel;
+
 	inet->inet_dport = usin->sin6_port;
 
 	/*
@@ -256,15 +250,8 @@ ipv4_connected:
 	 */
 
 	err = ip6_datagram_dst_update(sk, true);
-	if (err) {
-		/* Restore the socket peer info, to keep it consistent with
-		 * the old socket state
-		 */
-		sk->sk_v6_daddr = old_daddr;
-		np->flow_label = old_fl6_flowlabel;
-		inet->inet_dport = old_dport;
+	if (err)
 		goto out;
-	}
 
 	sk->sk_state = TCP_ESTABLISHED;
 	sk_set_txhash(sk);
@@ -611,20 +598,6 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
 	struct ipv6_pinfo *np = inet6_sk(sk);
 	struct inet6_skb_parm *opt = IP6CB(skb);
 	unsigned char *nh = skb_network_header(skb);
-
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	if (np->rxopt.bits.ti_rxinfo) {
-		struct ti_pktinfo info;
-		struct ethhdr *ehdr;
-#ifdef CONFIG_TI_META_DATA
-		info.ifcpe_side = skb->ti_meta_info;
-		skb->ti_meta_info=0;
-#endif
-		ehdr = eth_hdr(skb);
-		memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
-		put_cmsg(msg, SOL_IPV6, TI_IPV6_PKTINFO, sizeof(info), &info);
-	}
-#endif
 
 	if (np->rxopt.bits.rxhlim) {
 		int hlim = ipv6_hdr(skb)->hop_limit;

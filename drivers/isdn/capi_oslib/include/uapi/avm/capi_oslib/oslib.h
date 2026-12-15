@@ -1,6 +1,15 @@
 #ifndef _linux_capi_oslib_h_
 #define _linux_capi_oslib_h_
 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _stack_interrupt_library {
+	void (*enable_irq)( void );
+	void (*disable_irq)( void );
+	void (*tasklet_func)(unsigned long);
+};
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _stack_init_params {
@@ -48,10 +57,11 @@ typedef struct __cb {
 
 #ifdef __CAPI_OSLIB__
 extern struct _stack_init_params  *capi_oslib_init_params;
+extern struct _stack_interrupt_library *capi_oslib_interrupt_library;
 extern lib_callback_t *capi_oslib_stack;
 #endif /*--- #ifdef __CAPI_OSLIB__ ---*/
 
-int avm_stack_attach(lib_callback_t *stack_library, struct _stack_init_params *p_params);
+int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_library *irq_library, struct _stack_init_params *p_params);
 int avm_stack_detach(lib_callback_t *stack_library);
 
 /*------------------------------------------------------------------------------------------*\

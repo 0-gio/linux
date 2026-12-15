@@ -1,11 +1,12 @@
 /******************************************************************************
+                Copyright (c) 2016, 2017 Intel Corporation
 
-                         Copyright (c) 2012, 2014, 2015
-                            Lantiq Deutschland GmbH
-
-  For licensing information, see the file 'LICENSE' in the root folder of
-  this software module.
-
+******************************************************************************/
+/*****************************************************************************
+                Copyright (c) 2012, 2014, 2015
+                    Lantiq Deutschland GmbH
+    For licensing information, see the file 'LICENSE' in the root folder of
+    this software module.
 ******************************************************************************/
 
 #ifndef _LTQ_ETHSW_FLOW_LL_H_
@@ -78,7 +79,7 @@
    - An error code in case an error occurs
 */
 GSW_return_t GSW_8021X_EAPOL_RuleGet(void *cdev,
-	GSW_8021X_EAPOL_Rule_t *parm);
+				     GSW_8021X_EAPOL_Rule_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -97,7 +98,7 @@ GSW_return_t GSW_8021X_EAPOL_RuleGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_8021X_EAPOL_RuleSet(void *cdev,
-	GSW_8021X_EAPOL_Rule_t *parm);
+				     GSW_8021X_EAPOL_Rule_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -118,7 +119,7 @@ GSW_return_t GSW_8021X_EAPOL_RuleSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_8021X_PortCfgGet(void *cdev,
-	GSW_8021X_portCfg_t *parm);
+				  GSW_8021X_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -139,7 +140,7 @@ GSW_return_t GSW_8021X_PortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_8021X_PortCfgSet(void *cdev,
-	GSW_8021X_portCfg_t *parm);
+				  GSW_8021X_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -176,7 +177,7 @@ GSW_return_t GSW_MAC_TableClear(void *cdev);
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MAC_TableEntryAdd(void *cdev,
-	GSW_MAC_tableAdd_t *parm);
+				   GSW_MAC_tableAdd_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -197,7 +198,7 @@ GSW_return_t GSW_MAC_TableEntryAdd(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MAC_TableEntryQuery(void *cdev,
-	GSW_MAC_tableQuery_t *parm);
+				     GSW_MAC_tableQuery_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -218,7 +219,7 @@ GSW_return_t GSW_MAC_TableEntryQuery(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MAC_TableEntryRead(void *cdev,
-	GSW_MAC_tableRead_t *parm);
+				    GSW_MAC_tableRead_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -238,7 +239,7 @@ GSW_return_t GSW_MAC_TableEntryRead(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MAC_TableEntryRemove(void *cdev,
-	GSW_MAC_tableRemove_t *parm);
+				      GSW_MAC_tableRemove_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -257,7 +258,7 @@ GSW_return_t GSW_MAC_TableEntryRemove(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_STP_BPDU_RuleGet(void *cdev,
-	GSW_STP_BPDU_Rule_t *parm);
+				  GSW_STP_BPDU_Rule_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -276,7 +277,7 @@ GSW_return_t GSW_STP_BPDU_RuleGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_STP_BPDU_RuleSet(void *cdev,
-	GSW_STP_BPDU_Rule_t *parm);
+				  GSW_STP_BPDU_Rule_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -295,7 +296,7 @@ GSW_return_t GSW_STP_BPDU_RuleSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_STP_PortCfgGet(void *cdev,
-	GSW_STP_portCfg_t *parm);
+				GSW_STP_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -314,7 +315,7 @@ GSW_return_t GSW_STP_PortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_STP_PortCfgSet(void *cdev,
-	GSW_STP_portCfg_t *parm);
+				GSW_STP_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -334,7 +335,7 @@ GSW_return_t GSW_STP_PortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_TrunkingCfgGet(void *cdev,
-	GSW_trunkingCfg_t *parm);
+				GSW_trunkingCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -354,7 +355,7 @@ GSW_return_t GSW_TrunkingCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_TrunkingCfgSet(void *cdev,
-	GSW_trunkingCfg_t *parm);
+				GSW_trunkingCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -374,7 +375,7 @@ GSW_return_t GSW_TrunkingCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_TrunkingPortCfgGet(void *cdev,
-	GSW_trunkingPortCfg_t *parm);
+				    GSW_trunkingPortCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -394,7 +395,7 @@ GSW_return_t GSW_TrunkingPortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_TrunkingPortCfgSet(void *cdev,
-	GSW_trunkingPortCfg_t *parm);
+				    GSW_trunkingPortCfg_t *parm);
 
 /*@}*/ /* FLOW_LL_BRIDGE */
 /** \addtogroup FLOW_LL_VLAN */
@@ -417,7 +418,7 @@ GSW_return_t GSW_TrunkingPortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_SVLAN_CfgGet(void *cdev,
-	GSW_SVLAN_cfg_t *parm);
+			      GSW_SVLAN_cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -437,7 +438,7 @@ GSW_return_t GSW_SVLAN_CfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_SVLAN_CfgSet(void *cdev,
-	GSW_SVLAN_cfg_t *parm);
+			      GSW_SVLAN_cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -459,7 +460,7 @@ GSW_return_t GSW_SVLAN_CfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_SVLAN_PortCfgGet(void *cdev,
-	GSW_SVLAN_portCfg_t *parm);
+				  GSW_SVLAN_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -479,7 +480,7 @@ GSW_return_t GSW_SVLAN_PortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_SVLAN_PortCfgSet(void *cdev,
-	GSW_SVLAN_portCfg_t *parm);
+				  GSW_SVLAN_portCfg_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_VLAN_MEMBER_INIT command.
@@ -498,7 +499,7 @@ GSW_return_t GSW_SVLAN_PortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_Member_Init(void *cdev,
-	GSW_VLAN_memberInit_t *parm);
+				  GSW_VLAN_memberInit_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_VLAN_ID_CREATE command.
@@ -517,7 +518,7 @@ GSW_return_t GSW_VLAN_Member_Init(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_IdCreate(void *cdev,
-	GSW_VLAN_IdCreate_t *parm);
+			       GSW_VLAN_IdCreate_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -540,7 +541,7 @@ GSW_return_t GSW_VLAN_IdCreate(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_IdDelete(void *cdev,
-	GSW_VLAN_IdDelete_t *parm);
+			       GSW_VLAN_IdDelete_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -559,7 +560,7 @@ GSW_return_t GSW_VLAN_IdDelete(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_IdGet(void *cdev,
-	GSW_VLAN_IdGet_t *parm);
+			    GSW_VLAN_IdGet_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -581,7 +582,7 @@ GSW_return_t GSW_VLAN_IdGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_PortCfgGet(void *cdev,
-	GSW_VLAN_portCfg_t *parm);
+				 GSW_VLAN_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -601,7 +602,7 @@ GSW_return_t GSW_VLAN_PortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_PortCfgSet(void *cdev,
-	GSW_VLAN_portCfg_t *parm);
+				 GSW_VLAN_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -621,7 +622,7 @@ GSW_return_t GSW_VLAN_PortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_PortMemberAdd(void *cdev,
-	GSW_VLAN_portMemberAdd_t *parm);
+				    GSW_VLAN_portMemberAdd_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -641,7 +642,7 @@ GSW_return_t GSW_VLAN_PortMemberAdd(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_PortMemberRead(void *cdev,
-	GSW_VLAN_portMemberRead_t *parm);
+				     GSW_VLAN_portMemberRead_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -661,7 +662,7 @@ GSW_return_t GSW_VLAN_PortMemberRead(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_PortMemberRemove(void *cdev,
-	GSW_VLAN_portMemberRemove_t *parm);
+				       GSW_VLAN_portMemberRemove_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -681,7 +682,7 @@ GSW_return_t GSW_VLAN_PortMemberRemove(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_ReservedAdd(void *cdev,
-	GSW_VLAN_reserved_t *parm);
+				  GSW_VLAN_reserved_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -701,7 +702,7 @@ GSW_return_t GSW_VLAN_ReservedAdd(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_VLAN_ReservedRemove(void *cdev,
-	GSW_VLAN_reserved_t *parm);
+				     GSW_VLAN_reserved_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -721,7 +722,7 @@ GSW_return_t GSW_VLAN_ReservedRemove(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_PCE_EG_VLAN_CfgSet(void *cdev,
-	GSW_PCE_EgVLAN_Cfg_t *parm);
+				    GSW_PCE_EgVLAN_Cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -741,7 +742,7 @@ GSW_return_t GSW_PCE_EG_VLAN_CfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_PCE_EG_VLAN_CfgGet(void *cdev,
-	GSW_PCE_EgVLAN_Cfg_t *parm);
+				    GSW_PCE_EgVLAN_Cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -761,7 +762,7 @@ GSW_return_t GSW_PCE_EG_VLAN_CfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_PCE_EG_VLAN_EntryWrite(void *cdev,
-	GSW_PCE_EgVLAN_Entry_t *parm);
+					GSW_PCE_EgVLAN_Entry_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -781,7 +782,47 @@ GSW_return_t GSW_PCE_EG_VLAN_EntryWrite(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_PCE_EG_VLAN_EntryRead(void *cdev,
-	GSW_PCE_EgVLAN_Entry_t *parm);
+				       GSW_PCE_EgVLAN_Entry_t *parm);
+
+/**
+  This is the switch API low-level function for
+  the \ref GSW_VXLAN_CFG_GET command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to an \ref gsw_vxlan_cfg_t
+      structure element.
+
+	\remarks The function returns an error code in case an error occurs.
+		The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t gsw_vxlan_cfg_get(void *cdev,
+			       gsw_vxlan_cfg_t *parm);
+
+/**
+  This is the switch API low-level function for
+   the \ref GSW_VXLAN_CFG_SET command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to an \ref gsw_vxlan_cfg_t
+      structure element.
+
+	\remarks The function returns an error code in case an error occurs.
+		The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t gsw_vxlan_cfg_set(void *cdev,
+			       gsw_vxlan_cfg_t *parm);
 
 /*@}*/ /* FLOW_LL_VLAN */
 /** \addtogroup FLOW_LL_QOS */
@@ -804,7 +845,7 @@ GSW_return_t GSW_PCE_EG_VLAN_EntryRead(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ClassDSCP_Get(void *cdev,
-	GSW_QoS_ClassDSCP_Cfg_t *parm);
+				   GSW_QoS_ClassDSCP_Cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -824,7 +865,7 @@ GSW_return_t GSW_QoS_ClassDSCP_Get(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ClassDSCP_Set(void *cdev,
-	GSW_QoS_ClassDSCP_Cfg_t *parm);
+				   GSW_QoS_ClassDSCP_Cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -844,7 +885,7 @@ GSW_return_t GSW_QoS_ClassDSCP_Set(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ClassPCP_Get(void *cdev,
-	GSW_QoS_ClassPCP_Cfg_t *parm);
+				  GSW_QoS_ClassPCP_Cfg_t *parm);
 
 /**
 	This is the switch API low-level function for
@@ -864,7 +905,7 @@ GSW_return_t GSW_QoS_ClassPCP_Get(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ClassPCP_Set(void *cdev,
-	GSW_QoS_ClassPCP_Cfg_t *parm);
+				  GSW_QoS_ClassPCP_Cfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -884,7 +925,7 @@ GSW_return_t GSW_QoS_ClassPCP_Set(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_DSCP_ClassGet(void *cdev,
-	GSW_QoS_DSCP_ClassCfg_t *parm);
+				   GSW_QoS_DSCP_ClassCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -904,7 +945,7 @@ GSW_return_t GSW_QoS_DSCP_ClassGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_DSCP_ClassSet(void *cdev,
-	GSW_QoS_DSCP_ClassCfg_t *parm);
+				   GSW_QoS_DSCP_ClassCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -925,7 +966,7 @@ GSW_return_t GSW_QoS_DSCP_ClassSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_DSCP_DropPrecedenceCfgGet(void *cdev,
-	GSW_QoS_DSCP_DropPrecedenceCfg_t *parm);
+					       GSW_QoS_DSCP_DropPrecedenceCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -946,7 +987,7 @@ GSW_return_t GSW_QoS_DSCP_DropPrecedenceCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_DSCP_DropPrecedenceCfgSet(void *cdev,
-	GSW_QoS_DSCP_DropPrecedenceCfg_t *parm);
+					       GSW_QoS_DSCP_DropPrecedenceCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -963,7 +1004,7 @@ GSW_return_t GSW_QoS_DSCP_DropPrecedenceCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_FlowctrlCfgGet(void *cdev,
-	GSW_QoS_FlowCtrlCfg_t *parm);
+				    GSW_QoS_FlowCtrlCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -980,7 +1021,7 @@ GSW_return_t GSW_QoS_FlowctrlCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_FlowctrlCfgSet(void *cdev,
-	GSW_QoS_FlowCtrlCfg_t *parm);
+				    GSW_QoS_FlowCtrlCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -997,7 +1038,7 @@ GSW_return_t GSW_QoS_FlowctrlCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_FlowctrlPortCfgGet(void *cdev,
-	GSW_QoS_FlowCtrlPortCfg_t *parm);
+					GSW_QoS_FlowCtrlPortCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1014,7 +1055,7 @@ GSW_return_t GSW_QoS_FlowctrlPortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_FlowctrlPortCfgSet(void *cdev,
-	GSW_QoS_FlowCtrlPortCfg_t *parm);
+					GSW_QoS_FlowCtrlPortCfg_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_QOS_METER_CFG_GET command.
@@ -1030,7 +1071,7 @@ GSW_return_t GSW_QoS_FlowctrlPortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_MeterCfgGet(void *cdev,
-	GSW_QoS_meterCfg_t *parm);
+				 GSW_QoS_meterCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1047,7 +1088,7 @@ GSW_return_t GSW_QoS_MeterCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_MeterCfgSet(void *cdev,
-	GSW_QoS_meterCfg_t *parm);
+				 GSW_QoS_meterCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1064,7 +1105,7 @@ GSW_return_t GSW_QoS_MeterCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_MeterPortAssign(void *cdev,
-	GSW_QoS_meterPort_t *parm);
+				     GSW_QoS_meterPort_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1081,7 +1122,7 @@ GSW_return_t GSW_QoS_MeterPortAssign(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_MeterPortDeassign(void *cdev,
-	GSW_QoS_meterPort_t *parm);
+				       GSW_QoS_meterPort_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1098,7 +1139,7 @@ GSW_return_t GSW_QoS_MeterPortDeassign(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_MeterPortGet(void *cdev,
-	GSW_QoS_meterPortGet_t *parm);
+				  GSW_QoS_meterPortGet_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1118,7 +1159,7 @@ GSW_return_t GSW_QoS_MeterPortGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PCP_ClassGet(void *cdev,
-	GSW_QoS_PCP_ClassCfg_t *parm);
+				  GSW_QoS_PCP_ClassCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1138,7 +1179,7 @@ GSW_return_t GSW_QoS_PCP_ClassGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PCP_ClassSet(void *cdev,
-	GSW_QoS_PCP_ClassCfg_t *parm);
+				  GSW_QoS_PCP_ClassCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1158,7 +1199,7 @@ GSW_return_t GSW_QoS_PCP_ClassSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PortCfgGet(void *cdev,
-	GSW_QoS_portCfg_t *parm);
+				GSW_QoS_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1178,7 +1219,7 @@ GSW_return_t GSW_QoS_PortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PortCfgSet(void *cdev,
-	GSW_QoS_portCfg_t *parm);
+				GSW_QoS_portCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1198,7 +1239,7 @@ GSW_return_t GSW_QoS_PortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PortRemarkingCfgGet(void *cdev,
-	GSW_QoS_portRemarkingCfg_t *parm);
+					 GSW_QoS_portRemarkingCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1218,7 +1259,7 @@ GSW_return_t GSW_QoS_PortRemarkingCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_PortRemarkingCfgSet(void *cdev,
-	GSW_QoS_portRemarkingCfg_t *parm);
+					 GSW_QoS_portRemarkingCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1235,7 +1276,7 @@ GSW_return_t GSW_QoS_PortRemarkingCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_QueueBufferReserveCfgGet(void *cdev,
-	GSW_QoS_QueueBufferReserveCfg_t *parm);
+					      GSW_QoS_QueueBufferReserveCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1252,7 +1293,7 @@ GSW_return_t GSW_QoS_QueueBufferReserveCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_QueueBufferReserveCfgSet(void *cdev,
-	GSW_QoS_QueueBufferReserveCfg_t *parm);
+					      GSW_QoS_QueueBufferReserveCfg_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_QOS_QUEUE_PORT_GET command.
@@ -1268,7 +1309,7 @@ GSW_return_t GSW_QoS_QueueBufferReserveCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_QueuePortGet(void *cdev,
-	GSW_QoS_queuePort_t *parm);
+				  GSW_QoS_queuePort_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1285,7 +1326,7 @@ GSW_return_t GSW_QoS_QueuePortGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_QueuePortSet(void *cdev,
-	GSW_QoS_queuePort_t *parm);
+				  GSW_QoS_queuePort_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1305,7 +1346,7 @@ GSW_return_t GSW_QoS_QueuePortSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SVLAN_ClassPCP_PortGet(void *cdev,
-	GSW_QoS_SVLAN_ClassPCP_PortCfg_t *parm);
+					    GSW_QoS_SVLAN_ClassPCP_PortCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1325,7 +1366,7 @@ GSW_return_t GSW_QoS_SVLAN_ClassPCP_PortGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SVLAN_ClassPCP_PortSet(void *cdev,
-	GSW_QoS_SVLAN_ClassPCP_PortCfg_t *parm);
+					    GSW_QoS_SVLAN_ClassPCP_PortCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1345,7 +1386,7 @@ GSW_return_t GSW_QoS_SVLAN_ClassPCP_PortSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SVLAN_PCP_ClassGet(void *cdev,
-	GSW_QoS_SVLAN_PCP_ClassCfg_t *parm);
+					GSW_QoS_SVLAN_PCP_ClassCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1365,7 +1406,7 @@ GSW_return_t GSW_QoS_SVLAN_PCP_ClassGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SVLAN_PCP_ClassSet(void *cdev,
-	GSW_QoS_SVLAN_PCP_ClassCfg_t *parm);
+					GSW_QoS_SVLAN_PCP_ClassCfg_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_QOS_SCHEDULER_CFG_GET command.
@@ -1381,7 +1422,7 @@ GSW_return_t GSW_QoS_SVLAN_PCP_ClassSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SchedulerCfgGet(void *cdev,
-	GSW_QoS_schedulerCfg_t *parm);
+				     GSW_QoS_schedulerCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1398,7 +1439,7 @@ GSW_return_t GSW_QoS_SchedulerCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_SchedulerCfgSet(void *cdev,
-	GSW_QoS_schedulerCfg_t *parm);
+				     GSW_QoS_schedulerCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1415,7 +1456,7 @@ GSW_return_t GSW_QoS_SchedulerCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ShaperCfgGet(void *cdev,
-	GSW_QoS_ShaperCfg_t *parm);
+				  GSW_QoS_ShaperCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1432,7 +1473,7 @@ GSW_return_t GSW_QoS_ShaperCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ShaperCfgSet(void *cdev,
-	GSW_QoS_ShaperCfg_t *parm);
+				  GSW_QoS_ShaperCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1449,7 +1490,7 @@ GSW_return_t GSW_QoS_ShaperCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ShaperQueueAssign(void *cdev,
-	GSW_QoS_ShaperQueue_t *parm);
+				       GSW_QoS_ShaperQueue_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1466,7 +1507,7 @@ GSW_return_t GSW_QoS_ShaperQueueAssign(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ShaperQueueDeassign(void *cdev,
-	GSW_QoS_ShaperQueue_t *parm);
+					 GSW_QoS_ShaperQueue_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1483,7 +1524,7 @@ GSW_return_t GSW_QoS_ShaperQueueDeassign(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_ShaperQueueGet(void *cdev,
-	GSW_QoS_ShaperQueueGet_t *parm);
+				    GSW_QoS_ShaperQueueGet_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1564,7 +1605,7 @@ GSW_return_t GSW_QoS_WredCfgSet(void *cdev, GSW_QoS_WRED_Cfg_t *parm);
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_WredPortCfgGet(void *cdev,
-	GSW_QoS_WRED_PortCfg_t *parm);
+				    GSW_QoS_WRED_PortCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1581,7 +1622,7 @@ GSW_return_t GSW_QoS_WredPortCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_WredPortCfgSet(void *cdev,
-	GSW_QoS_WRED_PortCfg_t *parm);
+				    GSW_QoS_WRED_PortCfg_t *parm);
 /**
    This is the switch API low-level function for
    the \ref GSW_QOS_WRED_QUEUE_CFG_GET command.
@@ -1597,7 +1638,7 @@ GSW_return_t GSW_QoS_WredPortCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_WredQueueCfgGet(void *cdev,
-	GSW_QoS_WRED_QueueCfg_t *parm);
+				     GSW_QoS_WRED_QueueCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1614,7 +1655,7 @@ GSW_return_t GSW_QoS_WredQueueCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_QoS_WredQueueCfgSet(void *cdev,
-	GSW_QoS_WRED_QueueCfg_t *parm);
+				     GSW_QoS_WRED_QueueCfg_t *parm);
 
 /*@}*/ /* FLOW_LL_QOS */
 /** \addtogroup FLOW_LL_MULTICAST */
@@ -1636,7 +1677,7 @@ GSW_return_t GSW_QoS_WredQueueCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastRouterPortAdd(void *cdev,
-	GSW_multicastRouter_t *parm);
+					GSW_multicastRouter_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1656,7 +1697,7 @@ GSW_return_t GSW_MulticastRouterPortAdd(void *cdev,
    (e.g. Ethernet port parameter out of range)
 */
 GSW_return_t GSW_MulticastRouterPortRead(void *cdev,
-	GSW_multicastRouterRead_t *parm);
+					 GSW_multicastRouterRead_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1676,7 +1717,7 @@ GSW_return_t GSW_MulticastRouterPortRead(void *cdev,
    (e.g. Ethernet port parameter out of range)
 */
 GSW_return_t GSW_MulticastRouterPortRemove(void *cdev,
-	GSW_multicastRouter_t *parm);
+					   GSW_multicastRouter_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1700,7 +1741,7 @@ GSW_return_t GSW_MulticastRouterPortRemove(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastSnoopCfgGet(void *cdev,
-	GSW_multicastSnoopCfg_t *parm);
+				      GSW_multicastSnoopCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1724,7 +1765,7 @@ GSW_return_t GSW_MulticastSnoopCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastSnoopCfgSet(void *cdev,
-	GSW_multicastSnoopCfg_t *parm);
+				      GSW_multicastSnoopCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1747,7 +1788,7 @@ GSW_return_t GSW_MulticastSnoopCfgSet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastTableEntryAdd(void *cdev,
-	GSW_multicastTable_t *parm);
+					GSW_multicastTable_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1769,7 +1810,7 @@ GSW_return_t GSW_MulticastTableEntryAdd(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastTableEntryRead(void *cdev,
-	GSW_multicastTableRead_t *parm);
+					 GSW_multicastTableRead_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1792,7 +1833,7 @@ GSW_return_t GSW_MulticastTableEntryRead(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MulticastTableEntryRemove(void *cdev,
-	GSW_multicastTable_t *parm);
+					   GSW_multicastTable_t *parm);
 
 /*@}*/ /* FLOW_LL_MULTICAST */
 /** \addtogroup FLOW_LL_OAM */
@@ -1853,7 +1894,7 @@ GSW_return_t GSW_CPU_PortCfgSet(void *cdev, GSW_CPU_PortCfg_t *parm);
 
 */
 GSW_return_t GSW_CPU_PortExtendCfgGet(void *cdev,
-	GSW_CPU_PortExtendCfg_t *parm);
+				      GSW_CPU_PortExtendCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -1873,7 +1914,7 @@ GSW_return_t GSW_CPU_PortExtendCfgGet(void *cdev,
    - An error code in case an error occurs
 */
 GSW_return_t GSW_CPU_PortExtendCfgSet(void *cdev,
-	GSW_CPU_PortExtendCfg_t *parm);
+				      GSW_CPU_PortExtendCfg_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -2095,6 +2136,96 @@ GSW_return_t GSW_MmdDataRead(void *cdev, GSW_MMD_data_t *parm);
    - An error code in case an error occurs
 */
 GSW_return_t GSW_MmdDataWrite(void *cdev, GSW_MMD_data_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the GSW_XGMAC_CFG command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to \ref GSW_MAC_cfg_t.
+
+	\remarks The function returns an error code in case an error occurs.
+			The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_XgmacCfg(void *cdev, GSW_MAC_Cli_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the GSW_GSWSS_CFG command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to \ref GSW_MAC_cfg_t.
+
+	\remarks The function returns an error code in case an error occurs.
+			The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_GswssCfg(void *cdev, GSW_MAC_Cli_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the GSW_LMAC_CFG command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to \ref GSW_MAC_cfg_t.
+
+	\remarks The function returns an error code in case an error occurs.
+			The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_LmacCfg(void *cdev, GSW_MAC_Cli_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the GSW_MACSEC_CFG command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to \ref GSW_MAC_cfg_t.
+
+	\remarks The function returns an error code in case an error occurs.
+			The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_MacsecCfg(void *cdev, GSW_MAC_cfg_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the GSW_DUMP_MEM command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm Pointer to \ref GSW_debug_t.
+
+	\remarks The function returns an error code in case an error occurs.
+			The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_DumpTable(void *cdev, GSW_table_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -2346,6 +2477,67 @@ GSW_return_t GSW_PortRedirectSet(void *cdev, GSW_portRedirectCfg_t *parm);
    - An error code in case an error occurs
 */
 GSW_return_t GSW_RMON_Clear(void *cdev, GSW_RMON_clear_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the \ref GSW_RMON_TFLOW_CLEAR command.
+
+   \param cdev This parameter is a pointer to the device context which contains
+   all information related to this special instance of the device.
+
+   \param parm  Pointer to a pre-allocated \ref GSW_RMON_extendGet_t structure.
+   The structure element 'nPortId' is an input parameter stating on which
+   TFLOW's index to clear RMON counters.
+   By default it clears at index 0.
+
+   \remarks The function returns an error in case the given 'nPortId' is
+   out of range.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_RmonTflowClear(void *cdev, GSW_RMON_flowGet_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the \ref GSW_TFLOW_COUNT_MODE_SET command.
+
+   \param cdev This parameter is a pointer to the device context which contains
+   all information related to this special instance of the device.
+
+   \param parm  Pointer to a pre-allocated \ref GSW_TflowCmodeConf_t structure.
+   The structure element 'eCountType' is the optional input parameter
+   stating on to which PCE counting mode config to set.
+   By default it sets all PCE Rx/Tx/Bp-Tx configs to same value.
+
+   \remarks The function return an error as it validates all input params except
+   'nPortId' and returns an error if fails.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_TflowCountModeSet(void *cdev, GSW_TflowCmodeConf_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the \ref GSW_TFLOW_COUNT_MODE_GET command.
+
+   \param cdev This parameter is a pointer to the device context which contains
+   all information related to this special instance of the device.
+   \param parm  Pointer to a pre-allocated \ref GSW_TflowCmodeConf_t structure.
+   The structure element 'eCountType' is the only and optional input parameter
+   stating on to which PCE counting mode config to get.
+   By default it gets PCE Rx config register.
+
+   \remarks The function does validate input params.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_TflowCountModeGet(void *cdev, GSW_TflowCmodeConf_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -2667,6 +2859,32 @@ GSW_return_t GSW_PceRuleWrite(void *cdev, GSW_PCE_rule_t *parm);
    - An error code in case an error occurs
 */
 GSW_return_t GSW_RMON_ExtendGet(void *cdev, GSW_RMON_extendGet_t *parm);
+
+/**
+   This is the switch API low-level function for
+   the \ref GSW_RMON_FLOW_GET command.
+
+   \param cdev This parameter is a pointer to the device context
+   which contains all information related to this special
+   instance of the device.
+   \param parm  Pointer to a pre-allocated
+   \ref GSW_RMON_flowGet_t structure. The structure element 'nIndex' is
+   an input parameter that describes index of RMON counter to read.
+   All remaining structure elements are filled with the counter values.
+   The counter assignment needs to be done during the flow definition,
+   for example in \ref GSW_PCE_RULE_WRITE.
+
+	\remarks The function returns an error in case the given 'nPortId' is
+		out of range.
+
+	\remarks The function returns an error code in case an error occurs.
+		The error code is described in \ref GSW_status_t.
+
+   \return Return value as follows:
+   - GSW_statusOk: if successful
+   - An error code in case an error occurs
+*/
+GSW_return_t GSW_RMON_FlowGet(void *cdev, GSW_RMON_flowGet_t *parm);
 
 /**
    This is the switch API low-level function for
@@ -3029,8 +3247,86 @@ GSW_return_t GSW_PMAC_GLBL_CfgSet(void *cdev, GSW_PMAC_Glbl_Cfg_t *parm);
 */
 GSW_return_t GSW_PMAC_GLBL_CfgGet(void *cdev, GSW_PMAC_Glbl_Cfg_t *parm);
 
-/*@}*/ /* FLOW_LL_OAM */
+/*GSWIP 3.1 New API*/
+GSW_return_t GSW_QOS_ColorMarkingTableSet(void *cdev, GSW_QoS_colorMarkingEntry_t *parm);
+GSW_return_t GSW_QOS_ColorMarkingTableGet(void *cdev, GSW_QoS_colorMarkingEntry_t *parm);
+GSW_return_t GSW_QOS_ColorReMarkingTableSet(void *cdev, GSW_QoS_colorRemarkingEntry_t *parm);
+GSW_return_t GSW_QOS_ColorReMarkingTableGet(void *cdev, GSW_QoS_colorRemarkingEntry_t *parm);
+GSW_return_t GSW_QOS_Dscp2PcpTableSet(void *cdev, GSW_DSCP2PCP_map_t *parm);
+GSW_return_t GSW_QOS_Dscp2PcpTableGet(void *cdev, GSW_DSCP2PCP_map_t *parm);
+GSW_return_t GSW_QOS_PmapperTableSet(void *cdev, GSW_PMAPPER_t *parm);
+GSW_return_t GSW_QOS_PmapperTableGet(void *cdev, GSW_PMAPPER_t *parm);
+GSW_return_t GSW_QOS_MeterAlloc(void *cdev, GSW_QoS_meterCfg_t *parm);
+GSW_return_t GSW_QOS_MeterFree(void *cdev, GSW_QoS_meterCfg_t *parm);
 
+GSW_return_t GSW_ExtendedVlanAlloc(void *cdev, GSW_EXTENDEDVLAN_alloc_t *parm);
+GSW_return_t GSW_ExtendedVlanSet(void *cdev, GSW_EXTENDEDVLAN_config_t *parm);
+GSW_return_t GSW_ExtendedVlanGet(void *cdev, GSW_EXTENDEDVLAN_config_t *parm);
+GSW_return_t GSW_ExtendedVlanFree(void *cdev, GSW_EXTENDEDVLAN_alloc_t *parm);
+
+GSW_return_t GSW_VlanFilterAlloc(void *cdev, GSW_VLANFILTER_alloc_t *param);
+GSW_return_t GSW_VlanFilterSet(void *cdev, GSW_VLANFILTER_config_t *parm);
+GSW_return_t GSW_VlanFilterGet(void *cdev, GSW_VLANFILTER_config_t *parm);
+GSW_return_t GSW_VlanFilterFree(void *cdev, GSW_VLANFILTER_alloc_t *parm);
+
+GSW_return_t GSW_BridgeAlloc(void *cdev, GSW_BRIDGE_alloc_t *param);
+GSW_return_t GSW_BridgeConfigSet(void *cdev, GSW_BRIDGE_config_t *parm);
+GSW_return_t GSW_BridgeConfigGet(void *cdev, GSW_BRIDGE_config_t *parm);
+GSW_return_t GSW_BridgeFree(void *cdev, GSW_BRIDGE_alloc_t *parm);
+
+GSW_return_t GSW_BridgePortAlloc(void *cdev, GSW_BRIDGE_portAlloc_t *param);
+GSW_return_t GSW_BridgePortConfigSet(void *cdev, GSW_BRIDGE_portConfig_t *parm);
+GSW_return_t GSW_BridgePortConfigGet(void *cdev, GSW_BRIDGE_portConfig_t *parm);
+GSW_return_t GSW_BridgePortFree(void *cdev, GSW_BRIDGE_portAlloc_t *parm);
+
+GSW_return_t GSW_CTP_PortAssignmentSet(void *cdev, GSW_CTP_portAssignment_t *parm);
+GSW_return_t GSW_CTP_PortAssignmentGet(void *cdev, GSW_CTP_portAssignment_t *parm);
+GSW_return_t GSW_CTP_PortAssignmentAlloc(void *cdev, GSW_CTP_portAssignment_t *parm);
+GSW_return_t GSW_CTP_PortAssignmentFree(void *cdev, GSW_CTP_portAssignment_t *parm);
+GSW_return_t GSW_CtpPortConfigSet(void *cdev, GSW_CTP_portConfig_t *parm);
+GSW_return_t GSW_CtpPortConfigGet(void *cdev, GSW_CTP_portConfig_t *parm);
+GSW_return_t GSW_CtpPortConfigReset(void *cdev, GSW_CTP_portConfig_t *parm);
+
+GSW_return_t GSW_DefaultMacFilterSet(void *cdev, GSW_MACFILTER_default_t *parm);
+GSW_return_t GSW_DefaultMacFilterGet(void *cdev, GSW_MACFILTER_default_t *parm);
+
+GSW_return_t GSW_PceRuleAlloc(void *cdev, GSW_PCE_rule_alloc_t *parm);
+GSW_return_t GSW_PceRuleFree(void *cdev, GSW_PCE_rule_alloc_t *parm);
+
+GSW_return_t GSW_PceRuleEnable(void *cdev, GSW_PCE_rule_t *parm);
+GSW_return_t GSW_PceRuleDisable(void *cdev, GSW_PCE_rule_t *parm);
+
+GSW_return_t GSW_Debug_CtpTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_BrgPortTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_BrgTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_ExvlanTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_VlanFilterTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_MeterTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_Dscp2PcpTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PmapperTableStatus(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PmacBpTable(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PmacEgTable(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PmacIgTable(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PceBypassTable(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PceQTable(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_GetLpStatistics(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_GetCtpStatistics(void *cdev, GSW_debug_t *parm);
+GSW_return_t GSW_Debug_PrintPceIrqList(void *cdev);
+GSW_return_t GSW_Debug_RMON_Port_Get(void *cdev, GSW_Debug_RMON_Port_cnt_t *parm);
+GSW_return_t GSW_Debug_PceRuleTableStatus(void *cdev, GSW_debug_t *parm);
+
+GSW_return_t GSW_Irq_register(void *cdev, GSW_Irq_Op_t *irq);
+GSW_return_t GSW_Irq_unregister(void *cdev, GSW_Irq_Op_t *irq);
+GSW_return_t GSW_Irq_enable(void *cdev, GSW_Irq_Op_t *irq);
+GSW_return_t GSW_Irq_disable(void *cdev, GSW_Irq_Op_t *irq);
+
+GSW_return_t GSW_Irq_init(void *cdev);
+GSW_return_t GSW_Irq_deinit(void *cdev);
+
+void GSW_Irq_tasklet(unsigned long prvdata);
+
+/*@}*/ /* FLOW_LL_OAM */
+#ifdef __KERNEL__
 /** \addtogroup GSWIP_ROUTE */
 /*@{*/
 /**
@@ -3146,7 +3442,7 @@ int GSW_ROUTE_TunnelEntryRead(void *cdev, GSW_ROUTE_Tunnel_Entry_t *pTunnel);
    - An error code < 0 in case an error occurs
 */
 int GSW_ROUTE_L2NATCfgWrite(void *cdev,
-	GSW_ROUTE_EgPort_L2NAT_Cfg_t *pL2NatCfg);
+			    GSW_ROUTE_EgPort_L2NAT_Cfg_t *pL2NatCfg);
 
 /**
    \brief This function reads currently configured L2NAT entry in
@@ -3161,7 +3457,7 @@ int GSW_ROUTE_L2NATCfgWrite(void *cdev,
    - An error code in case an error occurs
 */
 int GSW_ROUTE_L2NATCfgRead(void *cdev,
-	GSW_ROUTE_EgPort_L2NAT_Cfg_t *pL2NatCfg);
+			   GSW_ROUTE_EgPort_L2NAT_Cfg_t *pL2NatCfg);
 
 /**
    \brief This function reads or reads-n-clears Session Hit
@@ -3190,5 +3486,5 @@ int GSW_ROUTE_SessHitOp(void *cdev, GSW_ROUTE_Session_Hit_t *pHitOp);
 int GSW_ROUTE_SessDestModify(void *cdev, GSW_ROUTE_Session_Dest_t *pDestCfg);
 
 /*@}*/ /* GSWIP_ROUTE */
-
+#endif
 #endif /* _LTQ_ETHSW_FLOW_LL_H_ */

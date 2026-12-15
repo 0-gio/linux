@@ -1,7 +1,8 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
 #ifndef _capi_file_h_
 #define _capi_file_h_
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int __init capi_oslib_file_init(void);
 #if defined(CONFIG_CAPI_OSLIB_MODULE)
 void capi_oslib_file_cleanup(void);

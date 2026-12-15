@@ -1,6 +1,9 @@
+
+
 config NET_VENDOR_LANTIQ
         bool "Lantiq network devices"
-        default n
+        default y
+        depends on  SOC_XWAY || SOC_GRX500
         ---help---
           If you have a network (Ethernet) card belonging to this class, say Y
           and read the Ethernet-HOWTO, available from
@@ -8,90 +11,103 @@ config NET_VENDOR_LANTIQ
 
 if NET_VENDOR_LANTIQ
 
-config LANTIQ_VRX320
-	tristate "VRX320 SmartPHY PCIe EP driver"
+config LANTIQ_VRX318
+	tristate "VRX318 SmartPHY PCIe EP driver"
+	depends on PCIE_LANTIQ
 	default n
 	---help---
-	Supported VRX320 smartPHY PCIe EP
+	Supported VRX318 smartPHY PCIe EP
 
-config LANTIQ_VRX320_TEST
-	tristate "VRX320 SmartPHY PCIe EP driver test module"
+config LANITQ_VRX318_PCIE_SWITCH_DSL_BONDING
+	tristate "VRX318 SmartPHY DSL bonding with PCIe Switch"
+	depends on LANTIQ_VRX318
 	default n
 	---help---
-	VRX320 smartPHY PCIe EP test module
+	Supported VRX318 smartPHY PCIe DSL Bonding with PCIe switch
 
+config LANTIQ_ETH_FRAMEWORK
+	bool "Lantiq framework for ethernet drivers"
+	depends on LANTIQ
+	default n
+	---help---
+	Lantiq framework for ethernet drivers
+
+config LTQ_ETH_XRX500
+        tristate "Lantiq Ethernet driver for XRX500 series"
+        depends on LANTIQ && SOC_GRX500 && LTQ_ETHSW_API && (LTQ_CBM || LTQ_DATAPATH_LIBRARY)
+        default n
+        ---help---
+        Lantiq Ethernet driver for XRX500 series.
+
+config INTEL_PON_HGU_VUNI 
+        tristate "Intel PON HGU vUNI driver"
+        depends on (LTQ_DATAPATH || PRX300_CQM)
+        ---help---
+        Intel PON HGU vUNI driver.
+
+config INTEL_GINT_ETH
+        tristate "INTEL G.INT Ethernet driver"
+        depends on (LTQ_DATAPATH || PRX300_CQM)
+        default n
+        ---help---
+        INTEL G.INT Ethernet driver.
+
+config XRX500_ETH_DRV_THERMAL_SUPPORT
+	bool "ThermaL support in the ethernet driver"
+	depends on LTQ_ETH_XRX500 && THERMAL
+	---help---
+	Thermal support in the Ethernet driver of XRX500 series
+
+config SW_ROUTING_MODE
+        bool "Enable the SW routing mode in ethernet driver"
+	depends on LTQ_ETH_XRX500
+	default y
+        ---help---
+        Lantiq Ethernet driver routing mode
+
+config HAPS_CPU_LOOPBACK_TEST 
+        bool "Enable CPU enqueue and dequeue loopback"
+	depends on LTQ_ETH_XRX500
+	default n
+        ---help---
+        Lantiq Ethernet driver CPU Enqueue and Dequeue test
+
+config XRX500_PHY_FW
+	tristate "XRX500 PHY firmware loader"
+	depends on SOC_GRX500
+	default n
+        ---help---
+        GPHY FW loader on GRX500 platforms
+
+config INTEL_UMT_CQEM_MODE
+        bool "Intel UMT in CQEM mode"
+        depends on PRX300_CQM
+        help
+          In cqem mode, UMT (User Message Transfer) HW
+          is able to support max three UMT port.
+          CBM port and DMA channels that associated with
+          the UMT port can be configurable.
+
+config LTQ_TOE_DRIVER
+	bool "Enable the TOE (TCP Offload Engine) driver for XRX500"
+        depends on LTQ_ETH_XRX500
+        default n
+        ---help---
+        Lantiq TOE (TCP Offload Engine) driver for XRX500 series.
+
+config INTEL_XPCS
+	tristate "Intel XPCS driver support"
+        select GENERIC_PHY
+	---help---
+	  This driver provides support for Xpcs for 10G.
+
+
+source "drivers/net/datapath/Kconfig"
+source "drivers/net/ethernet/lantiq/e160/Kconfig"
 source "drivers/net/ethernet/lantiq/switch-api/Kconfig"
-
-#
-# DirectConnect Datapath Driver
-#
-config DIRECTCONNECT_DP_API
-        tristate "DirectConnect Datapath driver API"
-        default n
-        depends on LTQ_DATAPATH
-        ---help---
-          DirectConnect Datapath driver. DirectConnect provides a common
-          interface for network devices to receive partial or full acceleration
-          services from the underlaying packet acceleration engine.
-
-config DIRECTCONNECT_DP_XRX750
-        tristate "DirectConnect Datapath driver for Puma7"
-        default n
-        depends on DIRECTCONNECT_DP_API && LTQ_DATAPATH_GRX750
-        ---help---
-          Lantiq DirectConnect Datapath driver for Puma7. Provides common
-          interface for network devices to get partial or full acceleration
-          services from the Puma7 packet processor.
-
-config DIRECTCONNECT_DP_LITEPATH
-        tristate "DirectConnect Datapath driver Litepath Support"
-        default n
-        depends on DIRECTCONNECT_DP_API
-        ---help---
-          DirectConnect Datapath driver LitePath Support. This flag provides
-          LitePath API support in Directconnect for WiFi drivers using full or
-          partial offload mechanism. Currently, only full offload is supported.
-
-config DIRECTCONNECT_DP_DBG
-        tristate "DirectConnect Datapath driver Debug Tool"
-        default n
-        depends on DIRECTCONNECT_DP_API
-        ---help---
-          Directconnect Datapath Debug Tool is used to provide simple debug proc tool
-          Each flag can be enabled/disabled easily.
-          Once this flag is enabled, the debugging information will be printed out
-          otherwise, no debugging information for this flag will be printed.
-
-#
-# Datapath Lib
-#
-config LTQ_DATAPATH
-        bool "Datapath Lib"
-        default n
-	depends on WIFI_PROXY
-        ---help---
-        Datapath Lib is to provide common rx/tx wrapper API without taking
-        care of much HW knowledge and also provide common interface for legacy
-        devices and different HW like to CBM or LRO.
-        Take note: All devices need to register to datapath API first
-
-config LTQ_DATAPATH_GRX750
-        bool "Datapath Lib for GRX750"
-        depends on LTQ_DATAPATH
-        default n
-        ---help---
-        Datapath Lib for GRX750 platform. This option enables the datapath
-        library implementation for GRX750. This library provides an abstraction
-        layer above GRX750 cppi interface for partial or full offload.
-
-config LTQ_DATAPATH_DBG
-        bool "Datapath Debug Tool"
-        default y
-        depends on LTQ_DATAPATH
-        ---help---
-        Datapath Debug Tool is used to provide simple debug proc tool
-        Each flag can be enabled/disabled easily
-        Once this flag is enabled, the debugging information will be printed out
-        otherwise, no debugging information for this flag will be printed
-
+source "drivers/net/ethernet/lantiq/cqm/Kconfig"
+source "drivers/net/ethernet/lantiq/tmu/Kconfig"
+source "drivers/net/ethernet/lantiq/ppa/Kconfig"
+source "drivers/net/ethernet/lantiq/qos_mgr/Kconfig"
+source "drivers/net/ethernet/lantiq/directconnect_dp/Kconfig"
 endif # NET_VENDOR_LANTIQ

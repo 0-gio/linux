@@ -382,18 +382,14 @@ out:
  * corresponding vfs inode will be allocated and updated. After all zero will
  * be returned.
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 3, 0)
+#if KERNEL_VERSION(3, 3, 0) > LINUX_VERSION_CODE
 static int antfs_create(struct inode *dir, struct dentry *entry, int mode,
 			struct nameidata *nd __attribute__ ((unused)))
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)
+#elif KERNEL_VERSION(3, 6, 0) > LINUX_VERSION_CODE
 static int antfs_create(struct inode *dir, struct dentry *entry, umode_t mode,
 			struct nameidata *nd __attribute__ ((unused)))
 #else
-static int antfs_create(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-			struct user_namespace *mnt_userns,
-#endif
-			struct inode *dir, struct dentry *entry, umode_t mode,
+static int antfs_create(struct inode *dir, struct dentry *entry, umode_t mode,
 			bool excl __attribute__((unused)))
 #endif
 {
@@ -446,11 +442,7 @@ static int antfs_create(
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 3, 0)
 static int antfs_mkdir(struct inode *dir, struct dentry *entry, int mode)
 #else
-static int antfs_mkdir(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-	struct user_namespace *mnt_userns,
-#endif
-	struct inode *dir, struct dentry *entry, umode_t mode)
+static int antfs_mkdir(struct inode *dir, struct dentry *entry, umode_t mode)
 #endif
 {
 	return antfs_create_i(dir, entry, mode | S_IFDIR);
@@ -667,11 +659,7 @@ out:
  * as long as the link count is greater than 0.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
-static int antfs_rename(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-			struct user_namespace *mnt_userns,
-#endif
-			struct inode *olddir, struct dentry *oldent,
+static int antfs_rename(struct inode *olddir, struct dentry *oldent,
 			struct inode *newdir, struct dentry *newent,
 			unsigned int flags)
 #else
@@ -1101,11 +1089,7 @@ static int antfs_iterate(struct file *filp, struct dir_context *ctx)
  * 4.) set timestamps for atime, and/or mtime. The timestamps can either be
  *	stored beforehand in @attr, or the actual now can be used.
  */
-static int antfs_setattr(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-	struct user_namespace *mnt_userns,
-#endif
-	struct dentry *entry, struct iattr *attr)
+static int antfs_setattr(struct dentry *entry, struct iattr *attr)
 {
 	struct inode *inode = entry->d_inode;
 	struct ntfs_inode *ni = ANTFS_NI(inode);
@@ -1119,11 +1103,7 @@ static int antfs_setattr(
 	}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
-	setattr_copy(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-		mnt_userns,
-#endif
-		inode, attr);
+	setattr_copy(inode, attr);
 	mark_inode_dirty(inode);
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35)
 	generic_setattr(inode, attr);
@@ -1224,11 +1204,7 @@ end_size:
  * stat.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-static int antfs_getattr(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-			struct user_namespace *mnt_userns,
-#endif
-			const struct path *path, struct kstat *stat,
+static int antfs_getattr(const struct path *path, struct kstat *stat,
 			 u32 request_mask __attribute__((unused)),
 			 unsigned int flags __attribute__((unused)))
 {
@@ -1245,11 +1221,7 @@ static int antfs_getattr(struct vfsmount *mnt __attribute__((unused)),
 		err = -EIO;
 		goto out;
 	}
-	generic_fillattr(
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-		mnt_userns,
-#endif
-		inode, stat);
+	generic_fillattr(inode, stat);
 out:
 	return err;
 }

@@ -67,6 +67,10 @@
 
 #include "ip6_offload.h"
 
+#ifdef CONFIG_AVM_PA
+#include <avm/pa/avm_pa.h>
+#endif
+
 MODULE_AUTHOR("Cast of dozens");
 MODULE_DESCRIPTION("IPv6 protocol stack for Linux");
 MODULE_LICENSE("GPL");
@@ -744,12 +748,28 @@ static struct packet_type ipv6_packet_type __read_mostly = {
 
 static int __init ipv6_packet_init(void)
 {
+#ifdef CONFIG_AVM_PA
+	struct avm_pa_dev_info *ip6_dev = AVM_PA_PTYPE_DEVINFO(&ipv6_packet_type);
+	struct avm_pa_pid_cfg cfg = {0};
+
+	snprintf(cfg.name, sizeof(cfg.name), "ipv6");
+	cfg.framing = avm_pa_framing_ptype;
+	cfg.default_mtu = 0xffff;
+	cfg.ptype = &ipv6_packet_type;
+	if (avm_pa_dev_pid_register(ip6_dev, &cfg) < 0) {
+		pr_err("%s: Cannot register avm_pa pid %s\n",
+		       __func__, cfg.name);
+	}
+#endif
 	dev_add_pack(&ipv6_packet_type);
 	return 0;
 }
 
 static void ipv6_packet_cleanup(void)
 {
+#ifdef CONFIG_AVM_PA
+	avm_pa_dev_unregister_sync(AVM_PA_PTYPE_DEVINFO(&ipv6_packet_type));
+#endif
 	dev_remove_pack(&ipv6_packet_type);
 }
 
@@ -1013,8 +1033,6 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
-	ip6_input_init();
-
 out:
 	return err;
 

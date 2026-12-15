@@ -140,10 +140,6 @@ struct ntfs_index_context *ntfs_index_ctx_get(struct ntfs_inode *ni,
 void ntfs_index_ctx_put(struct ntfs_index_context *ictx);
 void ntfs_index_ctx_reinit(struct ntfs_index_context *ictx);
 
-int ntfs_index_block_inconsistent(const struct INDEX_BLOCK *ib, u32 block_size,
-				  u64 inum, VCN vcn);
-int ntfs_index_entry_inconsistent(const struct INDEX_ENTRY *ie,
-				  enum COLLATION_RULES collation_rule, u64 inum);
 int ntfs_index_lookup(const void *key, const int key_len,
 	    struct ntfs_index_context *ictx) __attribute_warn_unused_result__;
 

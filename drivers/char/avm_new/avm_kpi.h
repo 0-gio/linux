@@ -9,11 +9,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <avm/sammel/kpi.h>
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kobject.h>
-#pragma GCC pop_options
 
 struct kpi_node *create_kpi_node(const char *name, struct kobject *parent);
 void destroy_kpi_node(struct kpi_node *node);

@@ -289,8 +289,6 @@ static int antfs_open_device(struct super_block *sb)
 		goto out;
 	}
 
-	NVolSetFreeSpaceKnown(vol);
-
 	/*FIXME we show system and hidden files and hide dot files by default.
 	 *      later on there should be a way to set up what files we want
 	 *      to be visible. Maybe there is a better way to do this through

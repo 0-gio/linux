@@ -229,10 +229,6 @@ struct inet_sock {
 #define IP_CMSG_ORIGDSTADDR	BIT(6)
 #define IP_CMSG_CHECKSUM	BIT(7)
 
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#define TI_IP_CMSG_PKTINFO	BIT(8)
-#endif
-
 /**
  * sk_to_full_sk - Access to a full socket
  * @sk: pointer to a socket

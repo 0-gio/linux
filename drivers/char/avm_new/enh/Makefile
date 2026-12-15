@@ -8,6 +8,4 @@ endif
 
 obj-y += semi_seq.o
 
-obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += fw_info_common.o
-
 obj-$(CONFIG_AVM_MODULE_MEM) += module_mem.o

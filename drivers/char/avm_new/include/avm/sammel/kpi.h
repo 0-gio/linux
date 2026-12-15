@@ -3,11 +3,7 @@
 #ifndef AVM_KPI_H
 #define AVM_KPI_H
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
-#pragma GCC pop_options
 
 /**
  * DOC: Using key performance indicators from kernel space.

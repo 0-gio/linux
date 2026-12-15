@@ -910,6 +910,7 @@ static struct miscdevice watchdog_miscdev = {
 #endif
 
 static struct class watchdog_class = {
+	.name =		"watchdog",
 	.name =		WATCHDOG_NAME,
 	.owner =	THIS_MODULE,
 	.dev_groups =	wdt_groups,
@@ -942,9 +943,9 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 
 	INIT_DELAYED_WORK(&wd_data->work, watchdog_ping_work);
 
-	if (wdd->id == 0 && IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
-		pr_info("AVM driver enabled, not creating device file for %s\n",
-				wdd->info->identity);
+	if (IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
+		pr_info("AVM driver enabled, not creating device file #%d for %s\n",
+				wdd->id, wdd->info->identity);
 		goto skip_cdev;
 	}
 

@@ -1,14 +1,12 @@
 /*
- * Bridge multicast snooping.
  *
- * Copyright (c) 2013 Lantiq Deutschland GMBH
- *
- *
- *
- *
+ *Bridge multicast t snooping.
+ * Copyright (c) 2011-2013 Lantiq Deutschland GMBH
+ * Copyright (c) 2017 Intel Corporation
  *
  *
  */
+
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
@@ -20,64 +18,62 @@
 #include <linux/igmp.h>
 #include <linux/jhash.h>
 #include <linux/timer.h>
-#include <linux/proc_fs.h>
 #include <net/addrconf.h>
+#include "br_private.h"
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
 #endif
-#include "br_private.h"
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
+
+#ifdef CONFIG_PROC_FS
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #endif
 
 int bridge_igmp_snooping = 0;
 int bridge_mld_snooping = 0;
 int bridge_igmp_snooping_dbg = 0;
-
-void (*ovs_brc_mcsnoop_hook)(int type, int br_snooping);
-EXPORT_SYMBOL(ovs_brc_mcsnoop_hook);
+int bridge_lanserver_hook = 0;
 
 #ifdef CONFIG_SYSCTL
 static struct ctl_table_header *br_mcast_sysctl_header;
 
-static
-int br_mcast_sysctl_call_tables(struct ctl_table *ctl, int write,
-				void __user *buffer, size_t *lenp, loff_t *ppos)
+static int br_mcast_sysctl_call_tables(struct ctl_table *ctl, int write,
+				       void __user *buffer, size_t *lenp, loff_t *ppos)
 {
 	int ret;
-	int type = strcmp(ctl->procname, "bridge-igmp-snooping") ? 1 : 0;
 
 	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
 
 	if (write && *(int *)(ctl->data))
 		*(int *)(ctl->data) = 1;
-
-	if (ovs_brc_mcsnoop_hook) {
-		if (!rtnl_trylock())
-			return restart_syscall();
-		ovs_brc_mcsnoop_hook(type, type ? bridge_mld_snooping : bridge_igmp_snooping);
-		rtnl_unlock();
-	}
-
 	return ret;
 }
 
 static struct ctl_table br_mcast_table[] = {
 	{
-		.procname	= "bridge-igmp-snooping",
-		.data		= &bridge_igmp_snooping,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= br_mcast_sysctl_call_tables,
+
+		.procname = "bridge-igmp-snooping",
+		.data = &bridge_igmp_snooping,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = br_mcast_sysctl_call_tables,
 	},
 	{
-		.procname	= "bridge-mld-snooping",
-		.data		= &bridge_mld_snooping,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= br_mcast_sysctl_call_tables,
+
+		.procname = "bridge-mld-snooping",
+		.data = &bridge_mld_snooping,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = br_mcast_sysctl_call_tables,
 	},
-	{ }
+	{
+		.procname = "bridge_lanserver_hook",
+		.data = &bridge_lanserver_hook,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = br_mcast_sysctl_call_tables,
+	},
+	{}
 };
 
 #endif
@@ -87,31 +83,25 @@ static char *__printip(ipaddr_t *addr)
 	static char ipstr[64];
 
 	memset(ipstr, 0, 64);
-
-	if (!addr) {
-		ipstr[0] = '\0';
-		return ipstr;
-	}
-
 	if (addr->type == IPV4) {
 		sprintf(ipstr, "%08X", addr->addr.ip4.s_addr);
 	} else if (addr->type == IPV6) {
 		sprintf(ipstr, "%04X:%04X:%04X:%04X:%04X:%04X:%04X:%04X",
-				addr->addr.ip6.s6_addr16[0],
-				addr->addr.ip6.s6_addr16[1],
-				addr->addr.ip6.s6_addr16[2],
-				addr->addr.ip6.s6_addr16[3],
-				addr->addr.ip6.s6_addr16[4],
-				addr->addr.ip6.s6_addr16[5],
-				addr->addr.ip6.s6_addr16[6],
-				addr->addr.ip6.s6_addr16[7]);
+			addr->addr.ip6.s6_addr16[0],
+			addr->addr.ip6.s6_addr16[1],
+			addr->addr.ip6.s6_addr16[2],
+			addr->addr.ip6.s6_addr16[3],
+			addr->addr.ip6.s6_addr16[4],
+			addr->addr.ip6.s6_addr16[5],
+			addr->addr.ip6.s6_addr16[6],
+			addr->addr.ip6.s6_addr16[7]);
 	} else
 		ipstr[0] = '\0';
 
 	return ipstr;
 }
 
-static struct proc_dir_entry *g_mcast_proc_dir;
+static struct proc_dir_entry *g_mcast_proc_dir = NULL;
 static int br_mcast_proc_show(struct seq_file *m, void *v)
 {
 	int len = 0, i, j;
@@ -124,7 +114,7 @@ static int br_mcast_proc_show(struct seq_file *m, void *v)
 		return len;
 
 	br = netdev_priv(dev);
-	list_for_each_entry_rcu(p, &br->port_list, list) {
+	list_for_each_entry_rcu (p, &br->port_list, list) {
 		spin_lock(&p->mghash_lock);
 
 		seq_printf(m, "%s\n", p->dev->name);
@@ -133,7 +123,7 @@ static int br_mcast_proc_show(struct seq_file *m, void *v)
 			struct net_bridge_mg_entry *entry;
 			struct hlist_node *n;
 
-			hlist_for_each_entry_safe(entry, n, &p->mghash[i], hlist) {
+			hlist_for_each_entry_safe (entry, n, &p->mghash[i], hlist) {
 				seq_printf(m, "\t%s", __printip(&entry->gaddr));
 				seq_printf(m, "\t%s\n", entry->filter_mode ? "IN" : "EX");
 				for (j = 0; j < entry->saddr_cnt; j++)
@@ -149,18 +139,14 @@ static int br_mcast_proc_show(struct seq_file *m, void *v)
 
 static int br_mcast_proc_open(struct inode *inode, struct file *file)
 {
-	if (!file) {
-		printk(KERN_WARNING "Failed to open the file.\n");
-		return false;
-	}
 	return single_open(file, br_mcast_proc_show, NULL);
 }
 
 static const struct file_operations br_mcast_proc_fops = {
-	.open		= br_mcast_proc_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= single_release,
+	.open = br_mcast_proc_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
 };
 
 void br_mcast_snoop_init(void)
@@ -169,11 +155,13 @@ void br_mcast_snoop_init(void)
 
 #ifdef CONFIG_SYSCTL
 	br_mcast_sysctl_header = register_net_sysctl(&init_net, "net/bridge", br_mcast_table);
-	if (!br_mcast_sysctl_header) {
+	if (br_mcast_sysctl_header == NULL) {
 		printk(KERN_WARNING "Failed to register bridge mcast snoop sysctl table.\n");
 		return;
 	}
+
 #endif
+
 	g_mcast_proc_dir = proc_mkdir("swmcastsnoop", NULL);
 
 	res = proc_create("brgrptable", 0, g_mcast_proc_dir, &br_mcast_proc_fops);
@@ -204,9 +192,6 @@ static void mld_router_timer_handler(unsigned long data)
 
 void br_mcast_port_init(struct net_bridge_port *port)
 {
-	if (!port)
-		return;
-
 	/* init mghash secret */
 	get_random_bytes(&port->mghash_secret, sizeof(port->mghash_secret));
 	get_random_bytes(&port->mghash_secret6, sizeof(port->mghash_secret6));
@@ -223,16 +208,13 @@ void br_mcast_port_init(struct net_bridge_port *port)
 
 void br_mcast_port_cleanup(struct net_bridge_port *port)
 {
-	if (!port)
-		return;
-
 	del_timer(&port->igmp_router_timer);
 	del_timer(&port->mld_router_timer);
 }
 
 static void init_ipaddr(ipaddr_t *addr, ptype_t type, void *addrp)
 {
-	if (!addr)
+	if (addr == NULL)
 		return;
 
 	if (type == IPV4) {
@@ -243,7 +225,6 @@ static void init_ipaddr(ipaddr_t *addr, ptype_t type, void *addrp)
 			addr->addr.ip4.s_addr = 0;
 	} else if (type == IPV6) {
 		struct in6_addr *in6 = (struct in6_addr *)addrp;
-
 		addr->type = IPV6;
 		if (in6) {
 			addr->addr.ip6.s6_addr32[0] = in6->s6_addr32[0];
@@ -261,7 +242,7 @@ static void init_ipaddr(ipaddr_t *addr, ptype_t type, void *addrp)
 
 static int is_same_ipaddr(ipaddr_t *addr1, ipaddr_t *addr2)
 {
-	if (!addr1 || !addr2)
+	if (addr1 == NULL || addr2 == NULL)
 		return false;
 
 	if (addr1->type == IPV4 && addr2->type == IPV4) {
@@ -278,7 +259,7 @@ static int is_same_ipaddr(ipaddr_t *addr1, ipaddr_t *addr2)
 
 static void copy_ipaddr(ipaddr_t *to, ipaddr_t *from)
 {
-	if (!to || !from)
+	if (to == NULL || from == NULL)
 		return;
 
 	memcpy(to, from, sizeof(ipaddr_t));
@@ -293,6 +274,7 @@ static int IS_ADDR_UNSPECIFIED(ipaddr_t *addr)
 		       (addr->addr.ip6.s6_addr32[1] == 0) &&
 		       (addr->addr.ip6.s6_addr32[2] == 0) &&
 		       (addr->addr.ip6.s6_addr32[3] == 0);
+
 	return 0;
 }
 
@@ -302,11 +284,9 @@ static inline u32 br_gaddr_hash(struct net_bridge_port *port, ipaddr_t *gaddr)
 
 	if (gaddr->type == IPV4) {
 		u32 initval = gaddr->addr.ip4.s_addr;
-
 		hash = jhash_1word(initval, port->mghash_secret) & (BR_HASH_SIZE - 1);
 	} else if (gaddr->type == IPV6) {
 		u32 *k = (u32 *)&gaddr->addr.ip6.s6_addr32[0];
-
 		hash = jhash2(k, 4, port->mghash_secret6) & (BR_HASH_SIZE - 1);
 	}
 
@@ -318,7 +298,7 @@ static inline struct net_bridge_mg_entry *_br_mg_get_entry(struct hlist_head *he
 {
 	struct net_bridge_mg_entry *entry;
 
-	hlist_for_each_entry_rcu(entry, head, hlist) {
+	hlist_for_each_entry_rcu (entry, head, hlist) {
 		if (is_same_ipaddr(&entry->gaddr, gaddr))
 			return entry;
 	}
@@ -342,9 +322,6 @@ static void _br_mg_free_entry(struct rcu_head *head)
 {
 	struct net_bridge_mg_entry *entry =
 		container_of(head, struct net_bridge_mg_entry, rcu);
-
-	if (!entry)
-		return;
 
 	kfree(entry);
 }
@@ -394,7 +371,7 @@ static void br_mg_del_table(struct net_bridge_port *port)
 		struct net_bridge_mg_entry *entry;
 		struct hlist_node *n;
 
-		hlist_for_each_entry_safe(entry, n, &port->mghash[i], hlist) {
+		hlist_for_each_entry_safe (entry, n, &port->mghash[i], hlist) {
 			br_mg_delete_entry(entry);
 		}
 	}
@@ -414,22 +391,14 @@ int br_mg_del_record(struct net_bridge_port *port, ipaddr_t *gaddr)
 
 	if (!IS_ADDR_UNSPECIFIED(gaddr)) {
 		entry = _br_mg_get_entry(head, gaddr);
-		if (entry) br_mg_delete_entry(entry);
+		if (entry)
+			br_mg_delete_entry(entry);
 	} else {
 		br_mg_del_table(port);
 	}
 
 	spin_unlock(&port->mghash_lock);
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (port->dev && (gaddr->type == IPV4 || gaddr->type==IPV6)) {
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = (gaddr->type == IPV4)?HIL_MR_IPV4:HIL_MR_IPV6;
-		memcpy(&(hil_ip.addr), &(gaddr->addr), sizeof(struct in6_addr));
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_DEL_MEMBER, (void *)&hil_ip);
-	}
-#endif
 	return 0;
 }
 
@@ -472,16 +441,6 @@ int br_mg_add_entry(struct net_bridge_port *port,
 
 	spin_unlock(&port->mghash_lock);
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if (port->dev && (gaddr->type == IPV4 || gaddr->type==IPV6)) {
-		struct hil_mr_ipaddr hil_ip;
-		hil_ip.type = (gaddr->type == IPV4)?HIL_MR_IPV4:HIL_MR_IPV6;
-		memcpy(&(hil_ip.addr), &(gaddr->addr), sizeof(struct in6_addr));
-		hil_ip.vpid = port->dev->vpid_handle;
-		ti_hil_pp_event (MC_SESSION_ADD_MEMBER, (void *)&hil_ip);
-	}
-#endif
-
 	return 0;
 }
 
@@ -497,7 +456,7 @@ static int br_forward_query(struct net_bridge_port *port, ipaddr_t *gaddr, int v
 		return 0;
 	}
 
-	rcu_read_lock();	// XXX: needed ???
+	rcu_read_lock(); // XXX: needed ???
 	compat_mode = entry->compat_mode;
 	rcu_read_unlock();
 	if (compat_mode == ver)
@@ -514,11 +473,15 @@ static int br_snoop_multicast_data(struct net_bridge_port *port, ipaddr_t *gaddr
 	int i, found = 0, filter_mode = 1, ret = 1;
 
 	if (NULL == (entry = br_mg_get_entry(port, gaddr))) {
-		/* no matching group found */
-		return 0;
+		if (bridge_lanserver_hook) {
+			return 1;
+		} else {
+			/* no matching group found */
+			return 0;
+		}
 	}
 
-	rcu_read_lock();	// XXX: needed ???
+	rcu_read_lock(); // XXX: needed ???
 	filter_mode = entry->filter_mode;
 
 	for (i = 0; i < entry->saddr_cnt; i++) {
@@ -546,13 +509,13 @@ struct mld2_query {
 	__be16 resv1;
 	struct in6_addr mca;
 #if defined(__LITTLE_ENDIAN_BITFIELD)
-	__u8 qrv:3,
-	suppress:1,
-	resv2:4;
+	__u8 qrv : 3,
+		suppress : 1,
+		resv2 : 4;
 #elif defined(__BIG_ENDIAN_BITFIELD)
-	__u8 resv2:4,
-	suppress:1,
-	qrv:3;
+	__u8 resv2 : 4,
+		suppress : 1,
+		qrv : 3;
 #else
 #error "Please fix <asm/byteorder.h>"
 #endif
@@ -561,7 +524,7 @@ struct mld2_query {
 	struct in6_addr srcs[0];
 };
 
-#define IN6_IS_ADDR_MULTICAST(a) (((__const uint8_t *) (a))[0] == 0xff)
+#define IN6_IS_ADDR_MULTICAST(a) (((__const uint8_t *)(a))[0] == 0xff)
 
 static int br_selective_flood6(struct net_bridge_port *p, struct sk_buff *skb)
 {
@@ -569,7 +532,6 @@ static int br_selective_flood6(struct net_bridge_port *p, struct sk_buff *skb)
 	ipaddr_t daddr, gaddr, saddr;
 	int mldlen;
 	int ver = 3;
-	struct udphdr *udp_header;
 
 	iph = (struct ipv6hdr *)skb_network_header(skb);
 
@@ -578,8 +540,7 @@ static int br_selective_flood6(struct net_bridge_port *p, struct sk_buff *skb)
 		return 1;
 
 	/* Allow all node multicast address */
-	if (ipv6_addr_is_ll_all_nodes(&iph->daddr))
-	{
+	if (ipv6_addr_is_ll_all_nodes(&iph->daddr)) {
 		return 1;
 	}
 
@@ -594,34 +555,30 @@ static int br_selective_flood6(struct net_bridge_port *p, struct sk_buff *skb)
 			struct icmp6hdr *icmp6h = (struct icmp6hdr *)((void *)opt + ipv6_optlen(opt));
 
 			switch (icmp6h->icmp6_type) {
-				case ICMPV6_MGM_QUERY:
-					if (p->mld_router_port) {
-						return 0;
-					}
-					query = (struct mld2_query *)icmp6h;
-					mldlen = ntohs(iph->payload_len) - ipv6_optlen(opt);
-					if (mldlen == 24) {
-						ver = MLDV1;
-					} else if (mldlen >= 28) {
-						ver = MLDV2;
-					} else
-						return 1; /* Do not handle malformed MLD query packet */
-					init_ipaddr(&gaddr, IPV6, &query->mca);
-					return br_forward_query(p, &gaddr, ver);
-				case ICMPV6_MGM_REPORT:
-				case ICMPV6_MGM_REDUCTION:
-				case ICMPV6_MLD2_REPORT:
+			case ICMPV6_MGM_QUERY:
+				if (p->mld_router_port) {
 					return 0;
-				default:
-					break;
+				}
+				query = (struct mld2_query *)icmp6h;
+				mldlen = ntohs(iph->payload_len) - ipv6_optlen(opt);
+				if (mldlen == 24) {
+					ver = MLDV1;
+				} else if (mldlen >= 28) {
+					ver = MLDV2;
+				} else
+					return 1; /* Do not handle malformed MLD query packet */
+				init_ipaddr(&gaddr, IPV6, &query->mca);
+				return br_forward_query(p, &gaddr, ver);
+			case ICMPV6_MGM_REPORT:
+			case ICMPV6_MGM_REDUCTION:
+			case ICMPV6_MLD2_REPORT:
+				return 1; /* Allow control packets */
+			default:
+				break;
 			}
 		}
 	} else if (iph->nexthdr == IPPROTO_ICMPV6) {
-		return 1;       /* Allow all other ICMPv6 packets  */
-	} else if (iph->nexthdr == IPPROTO_UDP) {
-		udp_header = (struct udphdr *)(skb_transport_header(skb)+40);        
-		if (ntohs(udp_header->source) == 546 || ntohs(udp_header->dest) == 547)
-			return 1;   /* Allow DHCPv6 packets */
+		return 1; /* Allow all other ICMPv6 packets  */
 	}
 
 	return br_snoop_multicast_data(p, &daddr, &saddr);
@@ -643,6 +600,8 @@ static int br_selective_flood4(struct net_bridge_port *p, struct sk_buff *skb)
 	if (!IN_MULTICAST(ntohl(iph->daddr)))
 		return 1;
 
+	if ((ntohl(iph->daddr) & 0xff000000U) == 0xef000000U)
+		return 1;
 	init_ipaddr(&daddr, IPV4, &iph->daddr);
 	init_ipaddr(&saddr, IPV4, &iph->saddr);
 
@@ -653,22 +612,30 @@ static int br_selective_flood4(struct net_bridge_port *p, struct sk_buff *skb)
 		case IGMP_HOST_MEMBERSHIP_QUERY:
 			if (p->igmp_router_port)
 				return 0;
+			if ((ntohl(iph->daddr) & 0xffffffff) == 0xe0000001)
+				return 1; /* Allow general query packets */
 			igmph3 = (struct igmpv3_query *)igmph;
 			igmplen = ntohs((int)iph->tot_len) - 4 * (int)iph->ihl;
 			if (igmplen == 8) {
 				ver = igmph->code == 0 ? 1 : 2;
 			} else if (igmplen > 8 && igmplen < 12)
-				return 1;	/* Do not handle malformed IGMP query packet */
+				return 1; /* Do not handle malformed IGMP query packet */
 			init_ipaddr(&gaddr, IPV4, &igmph->group);
 			return br_forward_query(p, &gaddr, ver);
 		case IGMP_HOST_MEMBERSHIP_REPORT:
 		case IGMPV2_HOST_MEMBERSHIP_REPORT:
 		case IGMPV3_HOST_MEMBERSHIP_REPORT:
 		case IGMP_HOST_LEAVE_MESSAGE:
-                        return 0;
+			if ((ntohl(iph->daddr) & 0xffffff00U) == 0xe0000000U) {
+				if (p->igmp_router_port)
+					return 1;
+				else
+					return 0; /* Allow control packets */
+			}
 		default:
 			break;
 		}
+
 		return ret;
 	}
 

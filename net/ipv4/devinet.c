@@ -912,7 +912,7 @@ static int inet_abc_len(__be32 addr)
 {
 	int rc = -1;	/* Something else, probably a multicast. */
 
-	if (ipv4_is_zeronet(addr))
+	if (ipv4_is_zeronet(addr) || ipv4_is_lbcast(addr))
 		rc = 0;
 	else {
 		__u32 haddr = ntohl(addr);
@@ -923,6 +923,8 @@ static int inet_abc_len(__be32 addr)
 			rc = 16;
 		else if (IN_CLASSC(haddr))
 			rc = 24;
+		else if (IN_CLASSE(haddr))
+			rc = 32;
 	}
 
 	return rc;
@@ -2406,18 +2408,10 @@ static __net_exit void devinet_exit_net(struct net *net)
 	unregister_net_sysctl_table(net->ipv4.forw_hdr);
 	__devinet_sysctl_unregister(net->ipv4.devconf_dflt);
 	__devinet_sysctl_unregister(net->ipv4.devconf_all);
-
-	if (!net_eq(net, &init_net)) {
-		kfree(tbl);
-		kfree(net->ipv4.devconf_dflt);
-		kfree(net->ipv4.devconf_all);
-	}
-#else
-	if (!net_eq(net, &init_net)) {
-		kfree(net->ipv4.devconf_dflt);
-		kfree(net->ipv4.devconf_all);
-	}
+	kfree(tbl);
 #endif
+	kfree(net->ipv4.devconf_dflt);
+	kfree(net->ipv4.devconf_all);
 }
 
 static __net_initdata struct pernet_operations devinet_ops = {

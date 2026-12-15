@@ -355,10 +355,8 @@ static int inet_req_diag_fill(struct sock *sk, struct sk_buff *skb,
 	r->idiag_inode	= 0;
 
 	if (net_admin && nla_put_u32(skb, INET_DIAG_MARK,
-				     inet_rsk(reqsk)->ir_mark)) {
-		nlmsg_cancel(skb, nlh);
+				     inet_rsk(reqsk)->ir_mark))
 		return -EMSGSIZE;
-	}
 
 	nlmsg_end(skb, nlh);
 	return 0;
@@ -457,7 +455,7 @@ int inet_diag_dump_one_icsk(struct inet_hashinfo *hashinfo,
 		goto out;
 	}
 	err = netlink_unicast(net->diag_nlsk, rep, NETLINK_CB(in_skb).portid,
-			      MSG_DONTWAIT, 0);
+			      MSG_DONTWAIT);
 	if (err > 0)
 		err = 0;
 

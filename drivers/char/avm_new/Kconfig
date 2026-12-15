@@ -13,7 +13,19 @@ config AVM_SAMMEL
 	  To compile this driver as a module, choose M here. The module
 	  will be called avm.
 
-source "drivers/char/avm_new/event/Kconfig"
+config AVM_EVENT
+	bool "AVM event support"
+	depends on AVM_SAMMEL
+	default y
+	help
+	  This driver provides support for event handling.
+
+config AVM_EVENT_20
+	bool "AVM event support Version 2.0"
+	depends on AVM_EVENT
+	default y
+	help
+	  This driver provides support for event handling.
 
 config AVM_PWM
 	bool "AVM pwm support"
@@ -22,7 +34,65 @@ config AVM_PWM
 	help
 	  This driver enables PWM support for LEDs.
 
-source "drivers/char/avm_new/watchdog/Kconfig"
+config AVM_EVENTNODE_PUMA6
+	bool "Remote AVM events on Puma6"
+	depends on AVM_EVENT_20 && (MACH_PUMA6 || ARCH_GEN3)
+	default n
+	help
+		This driver enables distribution of AVM events between Atom and ARM core on Puma6.
+
+config AVM_EVENTNODE_PUMA7
+	bool "Remote AVM events on Puma7"
+	depends on AVM_EVENT_20 && (MACH_PUMA7)
+	default n
+	help
+		This driver enables distribution of AVM events between Atom and ARM core on Puma7.
+
+config AVM_WATCHDOG
+	bool "Watchdog support"
+	depends on AVM_SAMMEL
+	default n
+	help
+	  This driver provides the watchdog support.
+
+config AVM_WATCHDOG_SHIM
+	bool "Watchdog driver shim for standard watchdog drivers"
+	depends on AVM_WATCHDOG && AVM_WATCHDOG_SHIM_SUPPORT
+	help
+	  This watchdog sub-driver adds support for attaching the AVM ar7
+	  watchdog driver to any standard watchdog device driver supported by
+	  the watchdog core.
+
+config AVM_WATCHDOG_SHIM_LOCKUP_PANIC
+	bool "Panic on lockups"
+	default y
+	depends on AVM_WATCHDOG_SHIM
+	help
+	  Panic when the watchdog shim driver detects a lockup.  The driver
+	  will trigger backtraces on all cpus before doing so.
+
+	  Say Y here unless the kernel does the backtracing on its own, e.g.
+	  when the machine dies.
+
+config AVM_LOCKUP_DETECTOR
+	bool "NMI timer based lockup detector"
+	depends on AVM_WATCHDOG_SHIM
+	help
+	  Let the shim driver do lockup detection in the NMI handler, assuming
+	  the NMI is triggered periodically.
+
+	  Enable this if the watchdog device on the system does not support
+	  triggering an NMI, but an NMI-capable timer is available. It is up
+	  to the platform kernel to setup such a timer.
+
+if AVM_WATCHDOG && !AVM_WATCHDOG_SHIM
+config AVM_WATCHDOG_GRX500
+	def_bool y
+	depends on LANTIQ && SOC_GRX500
+config AVM_WATCHDOG_IFXMIPS
+	def_bool y
+	depends on LANTIQ && !SOC_GRX500
+endif
 
 config AVM_DEBUG
 	bool "support for AVM Debug"
@@ -50,7 +120,29 @@ config AVM_LED_EVENTS
 	depends on AVM_SAMMEL
 	default n
 
-source "drivers/char/avm_new/profiling/Kconfig"
+config AVM_SIMPLE_PROFILING
+	bool "Simple Kernel-Profiler"
+	depends on AVM_SAMMEL
+	select PERF_EVENTS
+	select AVM_PROM_ENVIRONMENT
+	default y
+	help
+      Use cat cat /proc/avm/profile/help to get more information.
+
+config ENABLE_SKB_PROFILING_HOOKS
+	bool "Enable SKB-Profiling"
+	depends on AVM_SIMPLE_PROFILING
+	default n
+
+config ENABLE_SPINLOCK_PROFILING_HOOKS
+	bool "Enable Spinlock-Profiling"
+	depends on AVM_SIMPLE_PROFILING
+	default n
+
+config ENABLE_IRQ_PROFILING_HOOKS
+	bool "Enable IrqEnable/Disable-Profiling"
+	depends on AVM_SIMPLE_PROFILING
+	default n
 
 config AVM_PAGE_TRACE
 	bool "Enhanced Page-Tracing"
@@ -142,16 +234,5 @@ config AVM_PROMCONFIG_FORCE_WORDALIGNED_ACCESS
 	help
 	    Force word-alignment for all reads of the prom-config flash area.
 	    You should not need this on new F!Boxen.
-
-config AVM_COMPANION_PANIC
-	tristate "AVM helper for synchronized panics via GPIOs"
-	depends on GPIOLIB
-	help
-	    Say Y to enable support for the avm,companion-panic platform
-	    device.
-
-	    This driver will notify the companion CPU of a panic via GPIO and
-	    react to panics of the companion CPUs as notified by them by
-	    panicking.
 
 endmenu

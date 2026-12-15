@@ -382,6 +382,5 @@ int ntfs_attr_exist(struct ntfs_inode *ni, const enum ATTR_TYPES type,
 int ntfs_attr_remove(struct ntfs_inode *ni, const enum ATTR_TYPES type,
 			    ntfschar *name, u32 name_len);
 s64 ntfs_attr_get_free_bits(struct ntfs_attr *na);
-int ntfs_attr_inconsistent(const struct ATTR_RECORD *a, const MFT_REF mref);
 
 #endif /* defined _NTFS_ATTRIB_H */

@@ -31,11 +31,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
- * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
- */
-
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -221,9 +216,17 @@ static struct rtnl_link_stats64 *bond_get_stats(struct net_device *bond_dev,
 static void bond_slave_arr_handler(struct work_struct *work);
 static bool bond_time_in_interval(struct bonding *bond, unsigned long last_act,
 				  int mod);
+#ifdef CONFIG_PPA
+static struct net_device *ppa_get_bond_xmit_xor_intrf(struct sk_buff *skb, struct net_device *bond_dev);
+extern struct net_device *(*ppa_get_bond_xmit_xor_intrf_hook)(struct sk_buff *skb, struct net_device *bond_dev);
+#endif
 static void bond_netdev_notify_work(struct work_struct *work);
 
 /*---------------------------- General routines -----------------------------*/
+#define IS_UP(dev)                              \
+	((((dev)->flags & IFF_UP) == IFF_UP) && \
+	 netif_running(dev) &&                  \
+	 netif_carrier_ok(dev))
 
 const char *bond_mode_name(int mode)
 {
@@ -385,13 +388,6 @@ static int bond_update_speed_duplex(struct slave *slave)
 	struct net_device *slave_dev = slave->dev;
 	struct ethtool_link_ksettings ecmd;
 	int res;
-
-	if (slave->man_link != -1)
-	{
-		slave->speed = slave->man_speed;
-		slave->duplex = slave->man_duplex;
-		return 1;
-	}
 
 	slave->speed = SPEED_UNKNOWN;
 	slave->duplex = DUPLEX_UNKNOWN;
@@ -1141,7 +1137,6 @@ static void bond_setup_by_slave(struct net_device *bond_dev,
 
 	bond_dev->type		    = slave_dev->type;
 	bond_dev->hard_header_len   = slave_dev->hard_header_len;
-	bond_dev->needed_headroom   = slave_dev->needed_headroom;
 	bond_dev->addr_len	    = slave_dev->addr_len;
 
 	memcpy(bond_dev->broadcast, slave_dev->broadcast,
@@ -1250,39 +1245,7 @@ static void bond_upper_dev_unlink(struct bonding *bond, struct slave *slave)
 	rtmsg_ifinfo(RTM_NEWLINK, slave->dev, IFF_SLAVE, GFP_KERNEL);
 }
 
-static void slave_kobj_release(struct kobject *kobj)
-{
-	struct slave *slave = to_slave(kobj);
-	struct bonding *bond = bond_get_bond_by_slave(slave);
-
-	cancel_delayed_work_sync(&slave->notify_work);
-	if (BOND_MODE(bond) == BOND_MODE_8023AD)
-		kfree(SLAVE_AD_INFO(slave));
-
-	kfree(slave);
-}
-
-static struct kobj_type slave_ktype = {
-	.release = slave_kobj_release,
-#ifdef CONFIG_SYSFS
-	.sysfs_ops = &slave_sysfs_ops,
-#endif
-};
-
-static int bond_kobj_init(struct slave *slave)
-{
-	int err;
-
-	err = kobject_init_and_add(&slave->kobj, &slave_ktype,
-				   &(slave->dev->dev.kobj), "bonding_slave");
-	if (err)
-		kobject_put(&slave->kobj);
-
-	return err;
-}
-
-static struct slave *bond_alloc_slave(struct bonding *bond,
-				      struct net_device *slave_dev)
+static struct slave *bond_alloc_slave(struct bonding *bond)
 {
 	struct slave *slave = NULL;
 
@@ -1290,23 +1253,28 @@ static struct slave *bond_alloc_slave(struct bonding *bond,
 	if (!slave)
 		return NULL;
 
-	slave->bond = bond;
-	slave->dev = slave_dev;
-	INIT_DELAYED_WORK(&slave->notify_work, bond_netdev_notify_work);
-
-	if (bond_kobj_init(slave))
-		return NULL;
-
 	if (BOND_MODE(bond) == BOND_MODE_8023AD) {
 		SLAVE_AD_INFO(slave) = kzalloc(sizeof(struct ad_slave_info),
 					       GFP_KERNEL);
 		if (!SLAVE_AD_INFO(slave)) {
-			kobject_put(&slave->kobj);
+			kfree(slave);
 			return NULL;
 		}
 	}
+	INIT_DELAYED_WORK(&slave->notify_work, bond_netdev_notify_work);
 
 	return slave;
+}
+
+static void bond_free_slave(struct slave *slave)
+{
+	struct bonding *bond = bond_get_bond_by_slave(slave);
+
+	cancel_delayed_work_sync(&slave->notify_work);
+	if (BOND_MODE(bond) == BOND_MODE_8023AD)
+		kfree(SLAVE_AD_INFO(slave));
+
+	kfree(slave);
 }
 
 static void bond_fill_ifbond(struct bonding *bond, struct ifbond *info)
@@ -1488,36 +1456,14 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 	    bond->dev->addr_assign_type == NET_ADDR_RANDOM)
 		bond_set_dev_addr(bond->dev, slave_dev);
 
-	new_slave = bond_alloc_slave(bond, slave_dev);
+	new_slave = bond_alloc_slave(bond);
 	if (!new_slave) {
 		res = -ENOMEM;
 		goto err_undo_flags;
 	}
 
-	/* Create manual link params override sysfs */
-	new_slave->man_speed = SPEED_UNKNOWN;
-	new_slave->man_duplex = DUPLEX_UNKNOWN;
-	new_slave->man_link = -1; /* no define for unk */
-
-	sysfs_attr_init(&new_slave->man_linkprop.attr);
-	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
-	if (!new_slave->man_linkprop.attr.name) {
-		res = -ENOMEM;
-		goto err_undo_flags;
-	}
-	sprintf((char *)new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
-
-	new_slave->man_linkprop.attr.mode = 0644;
-	new_slave->man_linkprop.show = bonding_show_man_linkprop;
-	new_slave->man_linkprop.store = bonding_store_man_linkprop;
-
-	res = sysfs_add_file_to_group(&bond_dev->dev.kobj, &new_slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
-	if (res)
-	{
-		pr_debug("Error %d calling sysfs_add_file_to_group\n", res);
-		goto err_free;
-	}
-
+	new_slave->bond = bond;
+	new_slave->dev = slave_dev;
 	/* Set the new_slave's queue_id to be zero.  Queue ID mapping
 	 * is set via sysfs or module option if desired.
 	 */
@@ -1842,9 +1788,7 @@ err_restore_mtu:
 	dev_set_mtu(slave_dev, new_slave->original_mtu);
 
 err_free:
-	if (new_slave->man_linkprop.attr.name)
-		kfree(new_slave->man_linkprop.attr.name);
-	kobject_put(&new_slave->kobj);
+	bond_free_slave(new_slave);
 
 err_undo_flags:
 	/* Enslave of first slave has failed and we need to fix master's mac */
@@ -2028,10 +1972,7 @@ static int __bond_release_one(struct net_device *bond_dev,
 	if (!netif_is_bond_master(slave_dev))
 		slave_dev->priv_flags &= ~IFF_BONDING;
 
-	/* remove slave attribute from sysfs sysfs */
-	sysfs_remove_file_from_group(&bond_dev->dev.kobj, &slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
-	kfree(slave->man_linkprop.attr.name);
-	kobject_put(&slave->kobj);
+	bond_free_slave(slave);
 
 	return 0;
 }
@@ -2052,8 +1993,7 @@ static int  bond_release_and_destroy(struct net_device *bond_dev,
 	int ret;
 
 	ret = bond_release(bond_dev, slave_dev);
-	if (ret == 0 && !bond_has_slaves(bond) &&
-	    bond_dev->reg_state != NETREG_UNREGISTERING) {
+	if (ret == 0 && !bond_has_slaves(bond)) {
 		bond_dev->priv_flags |= IFF_DISABLE_NETPOLL;
 		netdev_info(bond_dev, "Destroying bond %s\n",
 			    bond_dev->name);
@@ -2101,16 +2041,9 @@ static int bond_miimon_inspect(struct bonding *bond)
 	ignore_updelay = !rcu_dereference(bond->curr_active_slave);
 
 	bond_for_each_slave_rcu(bond, slave, iter) {
-
 		slave->new_link = BOND_LINK_NOCHANGE;
 
-		/* override, upcasting  */
-		if (slave->man_link != -1) {
-			link_state = slave->man_link ? BMSR_LSTATUS : 0;
-		}
-		else {
-			link_state = bond_check_dev_link(bond, slave->dev, 0);
-		}
+		link_state = bond_check_dev_link(bond, slave->dev, 0);
 
 		switch (slave->link) {
 		case BOND_LINK_UP:
@@ -3112,7 +3045,7 @@ static int bond_master_netdev_event(unsigned long event,
 	return NOTIFY_DONE;
 }
 
-int bond_slave_netdev_event(unsigned long event,
+static int bond_slave_netdev_event(unsigned long event,
 				   struct net_device *slave_dev)
 {
 	struct slave *slave = bond_slave_get_rtnl(slave_dev), *primary;
@@ -4206,23 +4139,13 @@ static netdev_tx_t bond_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	return ret;
 }
 
-static u32 bond_mode_bcast_speed(struct slave *slave, u32 speed)
-{
-	if (speed == 0 || speed == SPEED_UNKNOWN)
-		speed = slave->speed;
-	else
-		speed = min(speed, slave->speed);
-
-	return speed;
-}
-
 static int bond_ethtool_get_settings(struct net_device *bond_dev,
 				     struct ethtool_cmd *ecmd)
 {
 	struct bonding *bond = netdev_priv(bond_dev);
+	unsigned long speed = 0;
 	struct list_head *iter;
 	struct slave *slave;
-	u32 speed = 0;
 
 	ecmd->duplex = DUPLEX_UNKNOWN;
 	ecmd->port = PORT_OTHER;
@@ -4234,13 +4157,8 @@ static int bond_ethtool_get_settings(struct net_device *bond_dev,
 	 */
 	bond_for_each_slave(bond, slave, iter) {
 		if (bond_slave_can_tx(slave)) {
-			if (slave->speed != SPEED_UNKNOWN) {
-				if (BOND_MODE(bond) == BOND_MODE_BROADCAST)
-					speed = bond_mode_bcast_speed(slave,
-								      speed);
-				else
-					speed += slave->speed;
-			}
+			if (slave->speed != SPEED_UNKNOWN)
+				speed += slave->speed;
 			if (ecmd->duplex == DUPLEX_UNKNOWN &&
 			    slave->duplex != DUPLEX_UNKNOWN)
 				ecmd->duplex = slave->duplex;
@@ -4905,7 +4823,9 @@ static int __init bonding_init(void)
 		if (res)
 			goto err;
 	}
-
+#ifdef CONFIG_PPA
+	ppa_get_bond_xmit_xor_intrf_hook = ppa_get_bond_xmit_xor_intrf;
+#endif
 	register_netdevice_notifier(&bond_netdev_notifier);
 out:
 	return res;
@@ -4913,6 +4833,9 @@ err:
 	bond_destroy_debugfs();
 	bond_netlink_fini();
 err_link:
+#ifdef CONFIG_PPA
+	ppa_get_bond_xmit_xor_intrf_hook = NULL;
+#endif
 	unregister_pernet_subsys(&bond_net_ops);
 	goto out;
 
@@ -4926,6 +4849,9 @@ static void __exit bonding_exit(void)
 
 	bond_netlink_fini();
 	unregister_pernet_subsys(&bond_net_ops);
+#ifdef CONFIG_PPA
+	ppa_get_bond_xmit_xor_intrf_hook = NULL;
+#endif
 
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	/* Make sure we don't have an imbalance on our netpoll blocking */
@@ -4933,6 +4859,43 @@ static void __exit bonding_exit(void)
 #endif
 }
 
+#ifdef CONFIG_PPA
+/*
+ * In ppa_get_bond_xmit_xor_intrf() , we determine the output device by using a pre-
+ * determined xmit_hash_policy(), If the selected device is not enabled,
+ * find the next active slave.
+ */
+static struct net_device *ppa_get_bond_xmit_xor_intrf(struct sk_buff *skb, struct net_device *bond_dev)
+{
+	struct bonding *bond = netdev_priv(bond_dev);
+	struct slave *slave;
+	struct bond_up_slave *slaves;
+	unsigned int count;
+	slaves = rcu_dereference(bond->slave_arr);
+	count = slaves ? ACCESS_ONCE(slaves->count) : 0;
+	if (likely(count)) {
+		slave = slaves->arr[bond_xmit_hash(bond, skb) % count];
+	} else {
+		pr_err("slaves count is zero\n");
+		goto ret;
+	}
+
+	if (!slave) {
+		pr_err("slave is null\n");
+		goto ret;
+	}
+	if (slave->dev) {
+		if (IS_UP(slave->dev) &&
+		    (slave->link == BOND_LINK_UP) &&
+		    bond_is_active_slave(slave)) {
+			return slave->dev;
+		}
+	}
+ret:
+	return NULL;
+}
+EXPORT_SYMBOL(ppa_get_bond_xmit_xor_intrf);
+#endif
 module_init(bonding_init);
 module_exit(bonding_exit);
 MODULE_LICENSE("GPL");

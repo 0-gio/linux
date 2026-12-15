@@ -46,7 +46,9 @@
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
+#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
+#endif
 
 #define DRIVER_VERSION		"22-Aug-2005"
 
@@ -1699,7 +1701,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		status = info->bind (dev, udev);
 		if (status < 0)
 			goto out1;
-		
+
 /*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
 #if 0
 		// heuristic:  "usb%d" for links we know are two-host,
@@ -1790,7 +1792,9 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
 
+#ifdef CONFIG_AVM_PA
 	avm_pa_dev_register(dev->net);
+#endif
 
 	return 0;
 

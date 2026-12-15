@@ -70,9 +70,6 @@
 #include <linux/sysctl.h>
 #endif
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 enum rt6_nud_state {
 	RT6_NUD_FAIL_HARD = -3,
 	RT6_NUD_FAIL_PROBE = -2,
@@ -94,8 +91,8 @@ static int		ip6_pkt_discard(struct sk_buff *skb);
 static int		ip6_pkt_discard_out(struct net *net, struct sock *sk, struct sk_buff *skb);
 static int		ip6_pkt_prohibit(struct sk_buff *skb);
 static int		ip6_pkt_prohibit_out(struct net *net, struct sock *sk, struct sk_buff *skb);
-static int		ip6_pkt_policy_failed(struct sk_buff *skb);
-static int		ip6_pkt_policy_failed_out(struct net *net, struct sock *sk, struct sk_buff *skb);
+static int ip6_pkt_policy_failed(struct sk_buff *skb);
+static int ip6_pkt_policy_failed_out(struct net *net, struct sock *sk, struct sk_buff *skb);
 static void		ip6_link_failure(struct sk_buff *skb);
 static void		ip6_rt_update_pmtu(struct dst_entry *dst, struct sock *sk,
 					   struct sk_buff *skb, u32 mtu);
@@ -307,17 +304,17 @@ static const struct rt6_info ip6_prohibit_entry_template = {
 
 static const struct rt6_info ip6_policy_failed_entry_template = {
 	.dst = {
-		.__refcnt       = ATOMIC_INIT(1),
-		.__use          = 1,
-		.obsolete       = DST_OBSOLETE_FORCE_CHK,
-		.error          = -EPERM,
-		.input          = ip6_pkt_policy_failed,
-		.output         = ip6_pkt_policy_failed_out,
+		.__refcnt = ATOMIC_INIT(1),
+		.__use = 1,
+		.obsolete = DST_OBSOLETE_FORCE_CHK,
+		.error = -EACCES,
+		.input = ip6_pkt_policy_failed,
+		.output = ip6_pkt_policy_failed_out,
 	},
-	.rt6i_flags     = (RTF_REJECT | RTF_NONEXTHOP),
-	.rt6i_protocol  = RTPROT_KERNEL,
-	.rt6i_metric    = ~(u32) 0,
-	.rt6i_ref       = ATOMIC_INIT(1),
+	.rt6i_flags = (RTF_REJECT | RTF_NONEXTHOP),
+	.rt6i_protocol = RTPROT_KERNEL,
+	.rt6i_metric = ~(u32)0,
+	.rt6i_ref = ATOMIC_INIT(1),
 };
 
 static const struct rt6_info ip6_blk_hole_entry_template = {
@@ -660,7 +657,7 @@ static int rt6_score_route(struct rt6_info *rt, int oif,
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	m |= IPV6_DECODE_PREF(IPV6_EXTRACT_PREF(rt->rt6i_flags)) << 2;
 #endif
-	if ((strict & RT6_LOOKUP_F_REACHABLE) || (rt->rt6i_idev->cnf.accept_ra == 2)) {
+	if (strict & RT6_LOOKUP_F_REACHABLE) {
 		int n = rt6_check_neigh(rt);
 		if (n < 0)
 			return n;
@@ -693,7 +690,7 @@ static struct rt6_info *find_match(struct rt6_info *rt, int oif, int strict,
 		goto out;
 	}
 
-	if ((strict & RT6_LOOKUP_F_REACHABLE) || (rt->rt6i_idev->cnf.accept_ra == 2))
+	if (strict & RT6_LOOKUP_F_REACHABLE)
 		rt6_probe(rt);
 
 	/* note that m can be RT6_NUD_FAIL_PROBE at this point */
@@ -1998,7 +1995,7 @@ static struct rt6_info *ip6_route_info_create(struct fib6_config *cfg)
 			rt->dst.input = ip6_pkt_prohibit;
 			break;
 		case RTN_POLICY_FAILED:
-			rt->dst.error = -EPERM;
+			rt->dst.error = -EACCES;
 			rt->dst.output = ip6_pkt_policy_failed_out;
 			rt->dst.input = ip6_pkt_policy_failed;
 			break;
@@ -2625,12 +2622,7 @@ static int ip6_pkt_drop(struct sk_buff *skb, u8 code, int ipstats_mib_noroutes)
 
 static int ip6_pkt_discard(struct sk_buff *skb)
 {
-	int ret;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	ti_hil_pp_event (TI_IP_DISCARD_PKT_IPV6, (void *)skb);
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-	ret = ip6_pkt_drop(skb, ICMPV6_NOROUTE, IPSTATS_MIB_INNOROUTES);
-	return ret;
+	return ip6_pkt_drop(skb, ICMPV6_NOROUTE, IPSTATS_MIB_INNOROUTES);
 }
 
 static int ip6_pkt_discard_out(struct net *net, struct sock *sk, struct sk_buff *skb)
@@ -3117,11 +3109,9 @@ static int ip6_route_multipath_add(struct fib6_config *cfg)
 		 * nexthops have been replaced by first new, the rest should
 		 * be added to it.
 		 */
-		if (cfg->fc_nlinfo.nlh) {
-			cfg->fc_nlinfo.nlh->nlmsg_flags &= ~(NLM_F_EXCL |
-							     NLM_F_REPLACE);
-			cfg->fc_nlinfo.nlh->nlmsg_flags |= NLM_F_CREATE;
-		}
+		cfg->fc_nlinfo.nlh->nlmsg_flags &= ~(NLM_F_EXCL |
+						     NLM_F_REPLACE);
+		cfg->fc_nlinfo.nlh->nlmsg_flags |= NLM_F_CREATE;
 		nhn++;
 	}
 
@@ -3391,7 +3381,7 @@ static int rt6_fill_node(struct net *net,
 		goto nla_put_failure;
 
 	nlmsg_end(skb, nlh);
-	return 0;
+	return skb->len;
 
 nla_put_failure:
 	nlmsg_cancel(skb, nlh);
@@ -3504,7 +3494,7 @@ static int inet6_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh)
 	err = rt6_fill_node(net, skb, rt, &fl6.daddr, &fl6.saddr, iif,
 			    RTM_NEWROUTE, NETLINK_CB(in_skb).portid,
 			    nlh->nlmsg_seq, 0, 0, 0);
-	if (err < 0) {
+	if (err <= 0) {
 		kfree_skb(skb);
 		goto errout;
 	}
@@ -3799,7 +3789,7 @@ static int __net_init ip6_route_net_init(struct net *net)
 		(struct dst_entry *)net->ipv6.ip6_policy_failed_entry;
 	net->ipv6.ip6_policy_failed_entry->dst.ops = &net->ipv6.ip6_dst_ops;
 	dst_init_metrics(&net->ipv6.ip6_policy_failed_entry->dst,
-			ip6_template_metrics, true);
+			 ip6_template_metrics, true);
 #endif
 
 	net->ipv6.sysctl.flush_delay = 0;
@@ -3912,8 +3902,9 @@ void __init ip6_route_init_special_entries(void)
 	init_net.ipv6.ip6_blk_hole_entry->dst.dev = init_net.loopback_dev;
 	init_net.ipv6.ip6_blk_hole_entry->rt6i_idev = in6_dev_get(init_net.loopback_dev);
 	init_net.ipv6.ip6_policy_failed_entry->dst.dev = init_net.loopback_dev;
-	init_net.ipv6.ip6_policy_failed_entry->rt6i_idev = in6_dev_get(init_net.loopback_dev);
-  #endif
+	init_net.ipv6.ip6_policy_failed_entry->rt6i_idev =
+		in6_dev_get(init_net.loopback_dev);
+#endif
 }
 
 int __init ip6_route_init(void)

@@ -5,7 +5,11 @@
 #include <linux/err.h>
 
 #ifdef CONFIG_AVM_ENHANCED
+#if __has_include(<avm/sammel/debug.h>)
 #include <avm/sammel/debug.h>
+#else
+#include <linux/avm_debug.h>
+#endif
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 33)
@@ -351,7 +355,7 @@ int antfs_get_block(struct inode *inode, sector_t iblock,
 #endif
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0)
+#if KERNEL_VERSION(3, 2, 0) > LINUX_VERSION_CODE
 static inline void set_nlink(struct inode *inode, unsigned int nlink)
 {
 	inode->i_nlink = nlink;

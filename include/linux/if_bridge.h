@@ -51,17 +51,10 @@ struct br_ip_list {
 
 #define BR_DEFAULT_AGEING_TIME	(300 * HZ)
 
-typedef int (*br_ioctl_hook_t)(struct net *, unsigned int, void __user *arg);
-extern br_ioctl_hook_t brioctl_get(void);
-
 extern void brioctl_set(int (*ioctl_hook)(struct net *, unsigned int, void __user *));
 
 typedef int br_should_route_hook_t(struct sk_buff *skb);
 extern br_should_route_hook_t __rcu *br_should_route_hook;
-
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-extern void (*ovs_brc_mcsnoop_hook)(int type, int br_snooping);
-#endif
 
 #if IS_ENABLED(CONFIG_BRIDGE) && IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
 int br_multicast_list_adjacent(struct net_device *dev,
