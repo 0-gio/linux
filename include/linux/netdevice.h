@@ -22,8 +22,19 @@
  *
  *		Moved to /usr/include/linux for NET3
  */
+ /*
+ * Includes Maxlinear's changes dated: 2021.
+ * Changed portions - Copyright (c) 2021 MaxLinear, Inc.
+ * Includes Intel Corporation's changes dated: 2014, 2018.
+ * Changed portions - Copyright (c) 2014-2018, Intel Corporation.
+ */
+
 #ifndef _LINUX_NETDEVICE_H
 #define _LINUX_NETDEVICE_H
+
+#ifndef CONFIG_ARM_AVALANCHE_SOC
+#include <linux/avalanche/puma7/puma7_defs.h>
+#endif
 
 #include <linux/timer.h>
 #include <linux/bug.h>
@@ -36,6 +47,14 @@
 #include <linux/percpu.h>
 #include <linux/rculist.h>
 #include <linux/dmaengine.h>
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#ifndef CONFIG_ARM_AVALANCHE_SOC
+#include <linux/avalanche/generic/avalanche_pp_api.h>
+#else
+#include <linux/ti_ppm.h>
+#include <asm-arm/arch-avalanche/generic/avalanche_pp_api.h>
+#endif
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 #include <linux/workqueue.h>
 #include <linux/dynamic_queue_limits.h>
 
@@ -163,6 +182,15 @@ static inline bool dev_xmit_complete(int rc)
 #else
 #define MAX_HEADER (LL_MAX_HEADER + 48)
 #endif
+
+#ifdef CONFIG_TI_DEVICE_INDEX_REUSE
+/* Maximum number of net devices supported. TI L2 Selective forwarder uses
+ * 64 bits to mark the packet to indicate the device on which the packets should
+ * be forwarded. Hence Max Device Index is limited to 64.
+ * Do not increment the number.
+ */
+#define TI_MAX_DEVICE_INDEX     256
+#endif /* CONFIG_TI_DEVICE_INDEX_REUSE */
 
 /*
  *	Old network device statistics. Fields are native words
@@ -336,6 +364,7 @@ struct napi_struct {
 	struct list_head	dev_list;
 	struct hlist_node	napi_hash_node;
 	unsigned int		napi_id;
+	struct task_struct	*thread;
 };
 
 enum {
@@ -344,6 +373,8 @@ enum {
 	NAPI_STATE_NPSVC,	/* Netpoll - don't dequeue from poll_list */
 	NAPI_STATE_HASHED,	/* In NAPI hash (busy polling possible) */
 	NAPI_STATE_NO_BUSY_POLL,/* Do not add in napi_hash, no busy polling */
+	NAPI_STATE_THREADED,		/* The poll is performed inside its own thread*/
+	NAPI_STATE_SCHED_THREADED,	/* Napi is currently scheduled in threaded mode */
 };
 
 enum gro_result {
@@ -477,6 +508,8 @@ static inline void napi_complete(struct napi_struct *n)
 	return napi_complete_done(n, 0);
 }
 
+int dev_set_threaded(struct net_device *dev, bool threaded);
+
 /**
  *	napi_hash_add - add a NAPI to global hashtable
  *	@napi: NAPI context
@@ -511,20 +544,7 @@ bool napi_hash_del(struct napi_struct *napi);
  */
 void napi_disable(struct napi_struct *n);
 
-/**
- *	napi_enable - enable NAPI scheduling
- *	@n: NAPI context
- *
- * Resume NAPI from being scheduled on this context.
- * Must be paired with napi_disable.
- */
-static inline void napi_enable(struct napi_struct *n)
-{
-	BUG_ON(!test_bit(NAPI_STATE_SCHED, &n->state));
-	smp_mb__before_atomic();
-	clear_bit(NAPI_STATE_SCHED, &n->state);
-	clear_bit(NAPI_STATE_NPSVC, &n->state);
-}
+void napi_enable(struct napi_struct *n);
 
 /**
  *	napi_synchronize - wait until NAPI is not running
@@ -800,10 +820,6 @@ enum {
 	TC_SETUP_CLSFLOWER,
 	TC_SETUP_MATCHALL,
 	TC_SETUP_CLSBPF,
-	TC_SETUP_QDISC_RED,
-	TC_SETUP_QDISC_PRIO,
-	TC_SETUP_DRR,
-	TC_SETUP_TBF,
 };
 
 struct tc_cls_u32_offload;
@@ -811,15 +827,11 @@ struct tc_cls_u32_offload;
 struct tc_to_netdev {
 	unsigned int type;
 	union {
+		u8 tc;
 		struct tc_cls_u32_offload *cls_u32;
 		struct tc_cls_flower_offload *cls_flower;
 		struct tc_cls_matchall_offload *cls_mall;
 		struct tc_cls_bpf_offload *cls_bpf;
-		struct tc_mqprio_qopt *mqprio;
-		struct tc_red_qopt_offload *sch_red;
-		struct tc_prio_qopt_offload *sch_prio;
-		struct tc_drr_qopt_offload *sch_drr;
-		struct tc_tbf_qopt_offload *sch_tbf;
 	};
 };
 
@@ -1389,36 +1401,36 @@ struct net_device_ops {
  * @IFF_L3MDEV_RX_HANDLER: only invoke the rx handler of L3 master device
  */
 enum netdev_priv_flags {
-	IFF_802_1Q_VLAN = 1 << 0,
-	IFF_EBRIDGE = 1 << 1,
-	IFF_BONDING = 1 << 2,
-	IFF_ISATAP = 1 << 3,
-	IFF_WAN_HDLC = 1 << 4,
-	IFF_XMIT_DST_RELEASE = 1 << 5,
-	IFF_DONT_BRIDGE = 1 << 6,
-	IFF_DISABLE_NETPOLL = 1 << 7,
-	IFF_MACVLAN_PORT = 1 << 8,
-	IFF_BRIDGE_PORT = 1 << 9,
-	IFF_OVS_DATAPATH = 1 << 10,
-	IFF_TX_SKB_SHARING = 1 << 11,
-	IFF_UNICAST_FLT = 1 << 12,
-	IFF_TEAM_PORT = 1 << 13,
-	IFF_SUPP_NOFCS = 1 << 14,
-	IFF_LIVE_ADDR_CHANGE = 1 << 15,
-	IFF_MACVLAN = 1 << 16,
-	IFF_XMIT_DST_RELEASE_PERM = 1 << 17,
-	IFF_IPVLAN_MASTER = 1 << 18,
-	IFF_IPVLAN_SLAVE = 1 << 19,
-	IFF_L3MDEV_MASTER = 1 << 20,
-	IFF_NO_QUEUE = 1 << 21,
-	IFF_OPENVSWITCH = 1 << 22,
-	IFF_L3MDEV_SLAVE = 1 << 23,
-	IFF_TEAM = 1 << 24,
-	IFF_RXFH_CONFIGURED = 1 << 25,
-	IFF_PHONY_HEADROOM = 1 << 26,
-	IFF_MACSEC = 1 << 27,
-	IFF_L3MDEV_RX_HANDLER = 1 << 28,
-	IFF_NO_IP_ALIGN = 1 << 29,
+	IFF_802_1Q_VLAN			= 1<<0,
+	IFF_EBRIDGE			= 1<<1,
+	IFF_BONDING			= 1<<2,
+	IFF_ISATAP			= 1<<3,
+	IFF_WAN_HDLC			= 1<<4,
+	IFF_XMIT_DST_RELEASE		= 1<<5,
+	IFF_DONT_BRIDGE			= 1<<6,
+	IFF_DISABLE_NETPOLL		= 1<<7,
+	IFF_MACVLAN_PORT		= 1<<8,
+	IFF_BRIDGE_PORT			= 1<<9,
+	IFF_OVS_DATAPATH		= 1<<10,
+	IFF_TX_SKB_SHARING		= 1<<11,
+	IFF_UNICAST_FLT			= 1<<12,
+	IFF_TEAM_PORT			= 1<<13,
+	IFF_SUPP_NOFCS			= 1<<14,
+	IFF_LIVE_ADDR_CHANGE		= 1<<15,
+	IFF_MACVLAN			= 1<<16,
+	IFF_XMIT_DST_RELEASE_PERM	= 1<<17,
+	IFF_IPVLAN_MASTER		= 1<<18,
+	IFF_IPVLAN_SLAVE		= 1<<19,
+	IFF_L3MDEV_MASTER		= 1<<20,
+	IFF_NO_QUEUE			= 1<<21,
+	IFF_OPENVSWITCH			= 1<<22,
+	IFF_L3MDEV_SLAVE		= 1<<23,
+	IFF_TEAM			= 1<<24,
+	IFF_RXFH_CONFIGURED		= 1<<25,
+	IFF_PHONY_HEADROOM		= 1<<26,
+	IFF_MACSEC			= 1<<27,
+	IFF_L3MDEV_RX_HANDLER		= 1<<28,
+	IFF_AVM_INTERNAL_VLAN_DEV	= 1<<29,
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1449,7 +1461,10 @@ enum netdev_priv_flags {
 #define IFF_RXFH_CONFIGURED		IFF_RXFH_CONFIGURED
 #define IFF_MACSEC			IFF_MACSEC
 #define IFF_L3MDEV_RX_HANDLER		IFF_L3MDEV_RX_HANDLER
-#define IFF_NO_IP_ALIGN IFF_NO_IP_ALIGN
+
+#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
+int intel_ns_handler (struct net_device *dev, const struct in6_addr* dst_addr, unsigned char banned_flags);
+#endif
 
 /**
  *	struct net_device - The DEVICE structure.
@@ -1530,6 +1545,8 @@ enum netdev_priv_flags {
  *	@if_port:	Selectable AUI, TP, ...
  *	@dma:		DMA channel
  *	@mtu:		Interface MTU value
+ *	@min_mtu:	Interface Minimum MTU value
+ *	@max_mtu:	Interface Maximum MTU value
  *	@type:		Interface hardware type
  *	@hard_header_len: Maximum hardware header length.
  *	@min_header_len:  Minimum hardware header length
@@ -1659,6 +1676,8 @@ enum netdev_priv_flags {
  *			switch driver and used to set the phys state of the
  *			switch port.
  *
+ *	@threaded:	napi threaded mode is enabled
+ *
  *	FIXME: cleanup struct net_device such that network protocol info
  *	moves out.
  */
@@ -1736,11 +1755,6 @@ struct net_device {
 	const struct ndisc_ops *ndisc_ops;
 #endif
 
-#ifdef CONFIG_ETHERNET_PACKET_MANGLE
-	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
-	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
-#endif
-
 	const struct header_ops *header_ops;
 
 	unsigned int		flags;
@@ -1761,6 +1775,8 @@ struct net_device {
 	 * and to use WRITE_ONCE() to annotate the writes.
 	 */
 	unsigned int		mtu;
+	unsigned int		min_mtu;
+	unsigned int		max_mtu;
 	unsigned short		type;
 	unsigned short		hard_header_len;
 	unsigned short		min_header_len;
@@ -1781,8 +1797,6 @@ struct net_device {
 	struct netdev_hw_addr_list	uc;
 	struct netdev_hw_addr_list	mc;
 	struct netdev_hw_addr_list	dev_addrs;
-
-	unsigned char local_addr_mask[MAX_ADDR_LEN];
 
 #ifdef CONFIG_SYSFS
 	struct kset		*queues_kset;
@@ -1813,11 +1827,7 @@ struct net_device {
 	struct mpls_dev __rcu	*mpls_ptr;
 #endif
 
-#ifdef CONFIG_ETHERNET_PACKET_MANGLE
-	void *phy_ptr; /* PHY device specific data */
-#endif
-
-	/*
+/*
  * Cache lines mostly used on receive path (including eth_type_trans())
  */
 	unsigned long		last_rx;
@@ -1945,10 +1955,92 @@ struct net_device {
 #if IS_ENABLED(CONFIG_CGROUP_NET_PRIO)
 	struct netprio_map __rcu *priomap;
 #endif
+#ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
+	int (*packet_handler)(struct sk_buff *skb);
+#endif
+
+#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
+	int (*ns_handler)(struct net_device *dev, const struct in6_addr* dst_addr, unsigned char banned_flags);
+#endif
+
+#ifdef CONFIG_TI_EGRESS_HOOK
+	int (*egress_hook)(struct sk_buff *skb);
+#endif
+
+#ifdef CONFIG_TI_DOCSIS_EGRESS_HOOK
+	int (*docsis_egress_hook)(struct sk_buff *skb);
+#endif
+
+#ifdef CONFIG_TI_GW_EGRESS_HOOK
+	int (*gw_egress_hook)(struct sk_buff *skb);
+#endif
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/* PPM Device Information. Each networking device can be considered as a VPID
+	 * instance executing on a PID. The PID is created when the hardware associated
+	 * with the device has been initialized; the VPID Information is initialized and
+	 * every subsequent call to bring the interface UP and DOWN results in VPID
+	 * creation and deletion. Virtual networking interfaces do not have a matching
+	 * VPID. So if the PID handle is -1 then there is no VPID manipulation done on the
+	 * device. */
+	int         pid_handle;
+	int         vpid_handle;
+
+	/* netdev_ops->ndo_get_stats / netdev_ops->ndo_get_stats64 returns
+	   the statistics of the traffic at the slow path.
+	   The function below adds the statistics of the fast path traffic*/
+	void (*add_offload_stats)(struct net_device *dev,
+	      struct rtnl_link_stats64 *storage);
+
+	/* The VPID Information block which is associated with the networking device.
+	 * This field is kept in the networking device because it gives us a convenient
+	 * place to store all the VPID specific information. As mentioned above not all
+	 * networking devices are a networking endpoint. In such cases the values in this
+	 * structure are ignored. */
+#ifdef CONFIG_MACH_PUMA5
+	TI_PP_VPID                  vpid_block;
+#else
+	AVALANCHE_PP_VPID_INFO_t    vpid_block;
+#endif
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+	int (*netdev_copy_priv_hook)(struct net_device *newDev, struct net_device *origDev);
+
+	/* For GMAC it will be set with NULL. for VLAN netdev we will set the original netdev pointer */
+	struct net_device   *parentDev;
+
+	/* Hook for letting the net device set its own PSI during session creation */
+	int (*netdev_set_psi_hook)(Uint32 *psi, struct sk_buff *skb, struct net_device *dev);
+#endif
+
+	/* There QoS may be defined either for physical or virtual device
+	 The QoS setting hooks are being triggered by PID creation.
+	 In case there is a need in alternative QoS scheme to be created it can be
+	 specified by setting the  qos_virtual_scheme_idx to a valid non default index
+	 This alternative scheme creation is being triggered from VPID creation.
+	 It has to be defined by the appropriate device drived */
+#define NETDEV_PP_QOS_PROFILE_DEFAULT   (-1)
+	int qos_virtual_scheme_idx;
+
+	int (*qos_setup_hook)   (struct net_device *dev_p);
+	int (*qos_shutdown_hook)(struct net_device *dev_p);
+	int (*qos_select_hook)  (struct sk_buff    *skb);
+	void (*qos_get_params_hook)  (struct net_device *dev, Uint16 *egressQ, Uint32 *rate, Uint32 *shaper);
+	int devInstance;
+#else
+#ifdef CONFIG_PUMA_LITEPATH
+	/* pid handle for network device */
+	unsigned int pid_handle;
+
+	/* virtual pid handle for network device */
+	unsigned int vpid_handle;
+#endif /* CONFIG_PUMA_LITEPATH */
+#endif
 	struct phy_device	*phydev;
 	struct lock_class_key	*qdisc_tx_busylock;
 	struct lock_class_key	*qdisc_running_key;
 	bool			proto_down;
+	unsigned		threaded:1;
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -2518,7 +2610,7 @@ void synchronize_net(void);
 int init_dummy_netdev(struct net_device *dev);
 
 DECLARE_PER_CPU(int, xmit_recursion);
-#define XMIT_RECURSION_LIMIT	10
+#define XMIT_RECURSION_LIMIT	8
 
 static inline int dev_recursion_level(void)
 {
@@ -2878,6 +2970,7 @@ extern int netdev_flow_limit_table_len;
  */
 struct softnet_data {
 	struct list_head	poll_list;
+	struct napi_struct	*current_napi;
 	struct sk_buff_head	process_queue;
 
 	/* stats */
@@ -3375,6 +3468,7 @@ struct sk_buff *napi_get_frags(struct napi_struct *napi);
 gro_result_t napi_gro_frags(struct napi_struct *napi);
 struct packet_offload *gro_find_receive_by_type(__be16 type);
 struct packet_offload *gro_find_complete_by_type(__be16 type);
+extern struct napi_struct *get_current_napi_context(void);
 
 static inline void napi_free_frags(struct napi_struct *napi)
 {
@@ -3739,6 +3833,7 @@ static inline void netif_tx_disable(struct net_device *dev)
 
 	local_bh_disable();
 	cpu = smp_processor_id();
+	spin_lock(&dev->tx_global_lock);
 	for (i = 0; i < dev->num_tx_queues; i++) {
 		struct netdev_queue *txq = netdev_get_tx_queue(dev, i);
 
@@ -3746,6 +3841,7 @@ static inline void netif_tx_disable(struct net_device *dev)
 		netif_tx_stop_queue(txq);
 		__netif_tx_unlock(txq);
 	}
+	spin_unlock(&dev->tx_global_lock);
 	local_bh_enable();
 }
 
@@ -4501,6 +4597,12 @@ do {								\
 	0;							\
 })
 #endif
+
+
+#ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
+extern int ti_register_protocol_handler (struct net_device* dev, int (*packet_handler)(struct sk_buff *skb));
+extern int ti_deregister_protocol_handler (struct net_device* dev);
+#endif /* CONFIG_TI_DEVICE_PROTOCOL_HANDLING */
 
 /*
  *	The list of packet types we will receive (as opposed to discard)

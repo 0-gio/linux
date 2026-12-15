@@ -32,17 +32,15 @@
 
 #include "hub.h"
 #include "otg_whitelist.h"
-
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter  == */
 #ifdef CONFIG_AVM_POWERMETER
 #include <avm/power/power.h>
-#include <linux/avm_hw_config.h>
 #endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 #define USB_VENDOR_GENESYS_LOGIC		0x05e3
 #define HUB_QUIRK_CHECK_PORT_AUTOSUSPEND	0x01
 
-/* 20170227 AVM/VGJ USB KPI */
+/* 20171012 AVM/VGJ USB KPI */
 #if defined (CONFIG_AVM_KERNEL)
 
 #define AVM_RECONNECT_ERROR_MS_THRESHOLD 2500
@@ -62,7 +60,7 @@ int overcurrent_error_count = 0;
 module_param(overcurrent_error_count, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(overcurrent_error_count, "Count of overcurrent errors");
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined (CONFIG_AVM_USB_PM)
 int suspend_count = 0;
 module_param(suspend_count, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(suspend_count, "Count of suspends");
@@ -1233,6 +1231,11 @@ static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 #ifdef CONFIG_PM
 			udev->reset_resume = 1;
 #endif
+			/* Don't set the change_bits when the device
+			 * was powered off.
+			 */
+			if (test_bit(port1, hub->power_bits))
+				set_bit(port1, hub->change_bits);
 
 		} else {
 			/* The power session is gone; tell hub_wq */
@@ -2168,54 +2171,47 @@ void usb_disconnect(struct usb_device **pdev)
 	dev_info(&udev->dev, "USB disconnect, device number %d\n",
 			udev->devnum);
 
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
-	if (udev->level == 1) {
-		unsigned nextmA = 0;
-		unsigned avm_powerdevice;
-
-		// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-		avm_powerdevice = (udev->bus->busnum < 3) ?
-					  powerdevice_usb_host :
-					  powerdevice_usb_host2;
-		printk(KERN_INFO
-		       "Bus#%u disconnect: AVM Powermeter changed to %u mA\n",
-		       udev->bus->busnum, nextmA);
-		PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-	}
-#endif // CONFIG_AVM_POWERMETER
-
-/* 20170227 AVM/VGJ store disconnect timestamp to check possible reconnects */ 
-#if defined (CONFIG_AVM_KERNEL)
-	// Only check reconnects of devices directly connected to root-hub
-	if (udev->level == 1) {
-		int port_index;
-		unsigned int device_id;
-		port_index = (udev->bus->busnum < 3)? 0 : 1;	
-		disconnect_time[port_index] = jiffies;
-		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
-		disconnect_device_id[port_index] = device_id;
-	}
-#endif
-
 	/*
 	 * Ensure that the pm runtime code knows that the USB device
 	 * is in the process of being disconnected.
 	 */
 	pm_runtime_barrier(&udev->dev);
 
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER)
+	if (udev->level == 1) {
+		unsigned nextmA = 0;
+		unsigned avm_powerdevice;
+
+		avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+		printk (KERN_INFO "Port#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+		PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+	}
+#endif // CONFIG_AVM_POWERMETER
+
+/* 20171012 AVM/VGJ store disconnect timestamp to check possible reconnects */
+#if defined (CONFIG_AVM_KERNEL)
+	// Only check reconnects of devices directly connected to root-hub
+	if (udev->level == 1) {
+		int port_index;
+		unsigned int device_id;
+		port_index = (udev->portnum & 1)? 0 : 1;
+		disconnect_time[port_index] = jiffies;
+		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
+		disconnect_device_id[port_index] = device_id;
+	}
+#endif
+
 	usb_lock_device(udev);
 
-#ifdef CONFIG_AVM_USB_SUSPEND
-	/* == 20180220 AVM/VGJ - Blacklist device, if disconnected recently after suspend (fixed) == */
-	if (udev->port_is_suspended && ((jiffies - udev->avm_usb_suspend_timestamp) < msecs_to_jiffies(1000))) {
+#ifdef CONFIG_AVM_USB_PM
+	/* == 20180305 AVM/VGJ - Blacklist device, if disconnected recently after suspend == */
+	if ((udev->dev.power.runtime_status == RPM_SUSPENDED) && ((jiffies - udev->dev.power.accounting_timestamp) < msecs_to_jiffies(1000))) {
 		suspend_error_count++;
-		avm_usb_suspend_add_to_blacklist(udev);
+		avm_usb_pm_add_to_blacklist(udev);
 	}
-
-	/* == 20170209 AVM/VGJ - Deletes suspend timer and disables suspend == */
-	avm_usb_suspend_stop(udev);
-#endif	
+#endif
 
 	hub_disconnect_children(udev);
 
@@ -2368,6 +2364,7 @@ static int usb_enumerate_device_otg(struct usb_device *udev)
 #endif
 	return err;
 }
+
 
 /**
  * usb_enumerate_device - Read device configs/intfs/otg (usbcore-internal)
@@ -2538,40 +2535,47 @@ int usb_new_device(struct usb_device *udev)
 	/* Tell the world! */
 	announce_device(udev);
 
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER)
 	if (udev->level == 1) {
-		unsigned nextmA = (udev->speed == USB_SPEED_SUPER) ? 150 : 100;
+		unsigned nextmA = (udev->speed == USB_SPEED_SUPER)? 150: 100;
 		unsigned avm_powerdevice;
 
-		// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-		avm_powerdevice = (udev->bus->busnum < 3) ?
-					  powerdevice_usb_host :
-					  powerdevice_usb_host2;
-		printk(KERN_INFO
-		       "Bus#%u connect: AVM Powermeter changed to %u mA\n",
-		       udev->bus->busnum, nextmA);
+		avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+		printk (KERN_INFO "Port#%u connect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 		PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 	}
 #endif // CONFIG_AVM_POWERMETER
 
-/* 20170227 AVM/VGJ If connect comes too fast after disconnect -> reconnect error */ 
+/* 20171012 AVM/VGJ If connect comes too fast after disconnect -> reconnect error */
 #if defined (CONFIG_AVM_KERNEL)
 	// Only check reconnects of devices directly connected to root-hub
 	if (udev->level == 1) {
 		unsigned long jiffies_diff;
 		unsigned int device_id;
 		int port_index;
-		port_index = (udev->bus->busnum < 3)? 0 : 1;
-		// Check device_id to make sure that the stored time belongs to the same device 
+		port_index = (udev->portnum & 1)? 0 : 1;
+		// Check device_id to make sure that the stored time belongs to the same device
 		device_id = (udev->descriptor.idVendor << 16) | udev->descriptor.idProduct;
 		if ( device_id == disconnect_device_id[port_index] ) {
-			jiffies_diff = jiffies - disconnect_time[port_index];	
+			jiffies_diff = jiffies - disconnect_time[port_index];
 			if ( jiffies_diff < msecs_to_jiffies(AVM_RECONNECT_ERROR_MS_THRESHOLD) ) {
 				printk(KERN_ERR "Spontaneous reconnect\n");
 				reconnect_count++;
 			}
 		}
+	}
+#endif
+
+/* == 20171115 AVM/VGJ Prevent suspension of blacklisted devices == */
+#if defined (CONFIG_AVM_USB_PM)
+	if (avm_usb_pm_is_blacklisted(udev)) {
+		pm_runtime_set_autosuspend_delay(&udev->dev, -1);
+		printk(KERN_INFO "USB device %04x:%04x:%04x is blacklisted for suspension\n",
+							le16_to_cpu(udev->descriptor.idVendor),
+							le16_to_cpu(udev->descriptor.idProduct),
+							le16_to_cpu(udev->descriptor.bcdDevice));
 	}
 #endif
 
@@ -3038,8 +3042,7 @@ static void usb_unlock_port(struct usb_port *port_dev)
 	__release(&port_dev->status_lock);
 }
 
-#if defined (CONFIG_PM) || defined (CONFIG_AVM_USB_SUSPEND)
-//#ifdef	CONFIG_PM
+#ifdef	CONFIG_PM
 
 /* Check if a port is suspended(USB2.0 port) or in U3 state(USB3.0 port) */
 static int port_is_suspended(struct usb_hub *hub, unsigned portstatus)
@@ -3075,23 +3078,15 @@ static int check_port_resume_type(struct usb_device *udev,
 		/* pass */;
 	}
 	/* Is the device still present? */
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined (CONFIG_AVM_KERNEL)
 	/* AVM/VGJ 20180420 Do not treat port_is_suspended as No Device Error */
-	else if (status ||
+	if (status ||
 #else
-	else if (status || port_is_suspended(hub, portstatus) ||
+	if (status || port_is_suspended(hub, portstatus) ||
 #endif
 			!port_is_power_on(hub, portstatus)) {
 		if (status >= 0)
 			status = -ENODEV;
-#if defined (CONFIG_AVM_USB_SUSPEND)
-	/* AVM/VGJ 20180420 follow up port_is_suspended with reset resume */
-	} else if (port_is_suspended(hub, portstatus)) {
-		dev_info(hub->intfdev,
-				"port %d status %04x.%04x still suspended\n",
-				port1, portchange, portstatus);
-		udev->reset_resume = 1;
-#endif
 	} else if (!(portstatus & USB_PORT_STAT_CONNECTION)) {
 		if (retries--) {
 			usleep_range(200, 300);
@@ -3100,6 +3095,14 @@ static int check_port_resume_type(struct usb_device *udev,
 			goto retry;
 		}
 		status = -ENODEV;
+#if defined (CONFIG_AVM_KERNEL)
+	/* AVM/VGJ 20180420 follow up port_is_suspended with reset resume */
+	} else if (port_is_suspended(hub, portstatus)) {
+		dev_dbg(hub->intfdev,
+				"port %d status %04x.%04x still suspended\n",
+				port1, portchange, portstatus);
+		udev->reset_resume = 1;
+#endif
 	}
 
 	/* Can't do a normal resume if the port isn't enabled,
@@ -3124,6 +3127,15 @@ static int check_port_resume_type(struct usb_device *udev,
 		if (portchange & USB_PORT_STAT_C_ENABLE)
 			usb_clear_port_feature(hub->hdev, port1,
 					USB_PORT_FEAT_C_ENABLE);
+
+		/*
+		 * Whatever made this reset-resume necessary may have
+		 * turned on the port1 bit in hub->change_bits.  But after
+		 * a successful reset-resume we want the bit to be clear;
+		 * if it was on it would indicate that something happened
+		 * following the reset-resume.
+		 */
+		clear_bit(port1, hub->change_bits);
 	}
 
 	return status;
@@ -3364,30 +3376,30 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 		if (!PMSG_IS_AUTO(msg))
 			status = 0;
 	} else {
-		/* == 20170209 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 		dev_info(&udev->dev, "usb %ssuspend, wakeup %d\n",
 				(PMSG_IS_AUTO(msg) ? "auto-" : ""),
 				udev->do_remote_wakeup);
 		if (really_suspend) {
 			udev->port_is_suspended = 1;
 
-/* == 20171110 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
-	if (udev->level == 1) {
-		unsigned nextmA = 50;
-		unsigned avm_powerdevice;
-
-		// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-		avm_powerdevice = (udev->bus->busnum < 3)? powerdevice_usb_host : powerdevice_usb_host2;
-		printk (KERN_INFO "Bus#%u suspend: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
-		PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-	}
-#endif // CONFIG_AVM_POWERMETER
-
-#if defined (CONFIG_AVM_USB_SUSPEND)
-			udev->avm_usb_suspend_timestamp = jiffies;
+#if defined (CONFIG_AVM_USB_PM)
 			suspend_count++;
 #endif
+
+/* == 20170929 AVM/VGJ - CHANGESET: AVM Power Meter change for suspended device == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER) && defined (CONFIG_AVM_USB_PM)
+			if (udev->level == 1) {
+				unsigned nextmA = 50;
+				unsigned avm_powerdevice;
+
+				avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+				printk (KERN_INFO "Port#%u suspend: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+#endif // CONFIG_AVM_POWERMETER
+
 			/* device has up to 10 msec to fully suspend */
 			msleep(10);
 		}
@@ -3421,7 +3433,7 @@ static int finish_port_resume(struct usb_device *udev)
 	u16	devstatus = 0;
 
 	/* caller owns the udev device lock */
-	/* == 20170209 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+	/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 	dev_info(&udev->dev, "%s\n",
 		udev->reset_resume ? "finish reset-resume" : "finish resume");
 
@@ -3469,14 +3481,15 @@ static int finish_port_resume(struct usb_device *udev)
 		}
 	}
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined (CONFIG_AVM_USB_PM)
 	if (udev->reset_resume) {
 		reset_resume_count++;
 	}
 #endif
 
 	if (status) {
-		dev_dbg(&udev->dev, "gone after usb resume? status %d\n",
+		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		dev_info(&udev->dev, "gone after usb resume? status %d\n",
 				status);
 	/*
 	 * There are a few quirky devices which violate the standard
@@ -3621,7 +3634,7 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 		dev_dbg(&port_dev->dev, "can't resume, status %d\n", status);
 	} else {
 		/* drive resume for USB_RESUME_TIMEOUT msec */
-		/* == 20180328 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 		dev_info(&udev->dev, "usb %sresume\n",
 				(PMSG_IS_AUTO(msg) ? "auto-" : ""));
 		msleep(USB_RESUME_TIMEOUT);
@@ -3631,9 +3644,6 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 		 * sequence.
 		 */
 		status = hub_port_status(hub, port1, &portstatus, &portchange);
-
-		/* TRSMRCY = 10 msec */
-		msleep(10);
 	}
 
  SuspendCleared:
@@ -3649,32 +3659,31 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 						USB_PORT_FEAT_C_SUSPEND);
 		}
 
-/* == 20171110 AVM/VGJ - Reset AVM Power Meter with active values == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
+		/* TRSMRCY = 10 msec */
+		msleep(10);
+
+/* == 20170929 AVM/VGJ - CHANGESET: AVM Power Meter change for resumed device == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER) && defined (CONFIG_AVM_USB_PM)
 		if (udev->level == 1) {
 			unsigned nextmA;
 			unsigned avm_powerdevice;
 
-			if (udev->config) {
-				if (udev->speed == USB_SPEED_SUPER) {
-					nextmA = (udev->config->desc.bMaxPower * 8);
-					if (nextmA <= 150) {
-						nextmA = 150;
-					}
-				} else {
-					nextmA = (udev->config->desc.bMaxPower * 2);
-					/* A device should display at least 100 mA in AVM_POWERMETER */
-					if (nextmA < 100) {
-						nextmA = 100;
-					}
+			if (udev->speed == USB_SPEED_SUPER) {
+				nextmA = (udev->config->desc.bMaxPower * 8);
+				if (nextmA <= 150) {
+					nextmA = 150;
 				}
 			} else {
-				nextmA = (udev->speed == USB_SPEED_SUPER)? 150: 100;
+				nextmA = (udev->config->desc.bMaxPower * 2);
+				/* A device should display at least 100 mA in AVM_POWERMETER */
+				if (nextmA < 100) {
+					nextmA = 100;
+				}
 			}
 
-			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-			avm_powerdevice = (udev->bus->busnum < 3)? powerdevice_usb_host : powerdevice_usb_host2;
-			printk (KERN_INFO "Bus#%u resume: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+			printk (KERN_INFO "Port#%u resume: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 		}
 #endif // CONFIG_AVM_POWERMETER
@@ -3689,11 +3698,11 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 	if (status == 0)
 		status = finish_port_resume(udev);
 	if (status < 0) {
-#if defined (CONFIG_AVM_USB_SUSPEND)
-		avm_usb_suspend_add_to_blacklist(udev);
+#if defined (CONFIG_AVM_USB_PM)
+		avm_usb_pm_add_to_blacklist(udev);
 		resume_error_count++;
-#endif 
-		/* == 20170228 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
+#endif
+		/* == 20170929 AVM/VGJ - Show also without CONFIG_USB_DEBUG == */
 		dev_info(&udev->dev, "can't resume, status %d\n", status);
 		hub_port_logical_disconnect(hub, port1);
 	} else  {
@@ -4073,6 +4082,47 @@ static int usb_set_lpm_timeout(struct usb_device *udev,
 }
 
 /*
+ * Don't allow device intiated U1/U2 if the system exit latency + one bus
+ * interval is greater than the minimum service interval of any active
+ * periodic endpoint. See USB 3.2 section 9.4.9
+ */
+static bool usb_device_may_initiate_lpm(struct usb_device *udev,
+					enum usb3_link_state state)
+{
+	unsigned int sel;		/* us */
+	int i, j;
+
+	if (state == USB3_LPM_U1)
+		sel = DIV_ROUND_UP(udev->u1_params.sel, 1000);
+	else if (state == USB3_LPM_U2)
+		sel = DIV_ROUND_UP(udev->u2_params.sel, 1000);
+	else
+		return false;
+
+	for (i = 0; i < udev->actconfig->desc.bNumInterfaces; i++) {
+		struct usb_interface *intf;
+		struct usb_endpoint_descriptor *desc;
+		unsigned int interval;
+
+		intf = udev->actconfig->interface[i];
+		if (!intf)
+			continue;
+
+		for (j = 0; j < intf->cur_altsetting->desc.bNumEndpoints; j++) {
+			desc = &intf->cur_altsetting->endpoint[j].desc;
+
+			if (usb_endpoint_xfer_int(desc) ||
+			    usb_endpoint_xfer_isoc(desc)) {
+				interval = (1 << (desc->bInterval - 1)) * 125;
+				if (sel + 125 > interval)
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
+/*
  * Enable the hub-initiated U1/U2 idle timeouts, and enable device-initiated
  * U1/U2 entry.
  *
@@ -4144,20 +4194,23 @@ static void usb_enable_link_state(struct usb_hcd *hcd, struct usb_device *udev,
 	 * U1/U2_ENABLE
 	 */
 	if (udev->actconfig &&
-	    usb_set_device_initiated_lpm(udev, state, true) == 0) {
-		if (state == USB3_LPM_U1)
-			udev->usb3_lpm_u1_enabled = 1;
-		else if (state == USB3_LPM_U2)
-			udev->usb3_lpm_u2_enabled = 1;
-	} else {
-		/* Don't request U1/U2 entry if the device
-		 * cannot transition to U1/U2.
-		 */
-		usb_set_lpm_timeout(udev, state, 0);
-		hcd->driver->disable_usb3_lpm_timeout(hcd, udev, state);
+	    usb_device_may_initiate_lpm(udev, state)) {
+		if (usb_set_device_initiated_lpm(udev, state, true)) {
+			/*
+			 * Request to enable device initiated U1/U2 failed,
+			 * better to turn off lpm in this case.
+			 */
+			usb_set_lpm_timeout(udev, state, 0);
+			hcd->driver->disable_usb3_lpm_timeout(hcd, udev, state);
+			return;
+		}
 	}
-}
 
+	if (state == USB3_LPM_U1)
+		udev->usb3_lpm_u1_enabled = 1;
+	else if (state == USB3_LPM_U2)
+		udev->usb3_lpm_u2_enabled = 1;
+}
 /*
  * Disable the hub-initiated U1/U2 idle timeouts, and disable device-initiated
  * U1/U2 entry.
@@ -4992,22 +5045,6 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 	if (portchange & (USB_PORT_STAT_C_CONNECTION |
 				USB_PORT_STAT_C_ENABLE)) {
 		status = hub_port_debounce_be_stable(hub, port1);
-
-#ifdef CONFIG_AVM_USB_SUSPEND
-		/* == 20200819 AVM/WKR - Reset Workaorund for GRX: extra USB 2.0 reset helps USB 3.0 device to switch device to super-speed ==*/
-		if (status > 0
-		    && (status & USB_PORT_STAT_CONNECTION)
-		    && (hcd->driver->flags & HCD_USB3)
-		    && (!hdev->parent)
-		    && !hub_is_superspeed(hdev)
-		    && (portchange & USB_PORT_STAT_C_CONNECTION) ) {
-			dev_info(&port_dev->dev,
-				"reset USB 2.0 root port %d after connect debounce\n", port1);
-			set_port_feature(hdev, port1, USB_PORT_FEAT_RESET);
-			status = hub_port_debounce_be_stable(hub, port1);
-		}
-#endif
-
 		if (status < 0) {
 			if (status != -ENODEV &&
 				port1 != unreliable_port &&
@@ -5192,7 +5229,7 @@ loop:
 		if (status != -ENOTCONN && status != -ENODEV) {
 			dev_err(&port_dev->dev,
 					"unable to enumerate USB device\n");
-/* 20170316 AVM/VGJ increment enumeration error */
+/* 20171012 AVM/VGJ increment enumeration error */
 #if defined (CONFIG_AVM_KERNEL)
 			enum_error_count++;
 #endif
@@ -5316,6 +5353,12 @@ static void port_event(struct usb_hub *hub, int port1)
 		msleep(100);	/* Cool down */
 		hub_power_on(hub, true);
 		hub_port_status(hub, port1, &status, &unused);
+/* 20171012 AVM/VGJ increment overcurrent error */
+#if defined (CONFIG_AVM_KERNEL)
+		// Only count overcurrent events for root-hub
+		if(hdev->level == 0)
+			overcurrent_error_count++;
+#endif
 		if (status & USB_PORT_STAT_OVERCURRENT)
 			dev_err(&port_dev->dev, "over-current condition\n");
 	}
@@ -5480,6 +5523,12 @@ static void hub_event(struct work_struct *work)
 			msleep(500);	/* Cool down */
 			hub_power_on(hub, true);
 			hub_hub_status(hub, &status, &unused);
+/* 20171012 AVM/VGJ increment overcurrent error */
+#if defined (CONFIG_AVM_KERNEL)
+			// Only count overcurrent events for root-hub
+			if(hdev->level == 0)
+				overcurrent_error_count++;
+#endif
 			if (status & HUB_STATUS_OVERCURRENT)
 				dev_err(hub_dev, "over-current condition\n");
 		}

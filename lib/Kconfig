@@ -241,12 +241,6 @@ config LZ4_DECOMPRESS
 
 source "lib/xz/Kconfig"
 
-config LZMA_COMPRESS
-    tristate
-
-config LZMA_DECOMPRESS
-    tristate
-
 #
 # These all provide a common interface (hence the apparent duplication with
 # ZLIB_INFLATE; DECOMPRESS_GZIP is just a wrapper.)
@@ -340,16 +334,16 @@ config BCH_CONST_T
 # Textsearch support is select'ed if needed
 #
 config TEXTSEARCH
-	bool "Textsearch support"
+	bool
 
 config TEXTSEARCH_KMP
-	tristate "Textsearch KMP"
+	tristate
 
 config TEXTSEARCH_BM
-	tristate "Textsearch BM"
+	tristate
 
 config TEXTSEARCH_FSM
-	tristate "Textsearch FSM"
+	tristate
 
 config BTREE
 	bool
@@ -555,5 +549,14 @@ config STACKDEPOT
 
 config SBITMAP
 	bool
+
+config QMI_ENCDEC
+	bool "QMI Encode/Decode Library"
+	help
+	 Library to encode & decode QMI messages from within
+	 the kernel. The kernel drivers encode the C structure into
+	 QMI message wire format and then send it over a transport.
+	 The kernel drivers receive the QMI message over a transport
+	 and then decode it into a C structure.
 
 endmenu

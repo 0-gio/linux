@@ -390,8 +390,7 @@ static void sctp_packet_set_owner_w(struct sk_buff *skb, struct sock *sk)
 	skb_orphan(skb);
 	skb->sk = sk;
 	skb->destructor = sctp_packet_release_owner;
-
-#ifdef CONFIG_AVM_SK_TC_INDEX
+#ifdef CONFIG_NET_SCHED
 	skb->tc_index = sk->sk_tc_index;
 #endif
 

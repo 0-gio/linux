@@ -1062,14 +1062,6 @@ config GPIO_WM8994
 	  Say yes here to access the GPIO signals of WM8994 audio hub
 	  CODECs from Wolfson Microelectronics.
 
-config GPIO_INTEL_SSO
-	bool "Intel SSO GPIO support"
-	depends on GPIOLIB
-	depends on MFD_SYSCON
-	help
-	  This driver enables GPIO function of SSO.
-	  SSO support upto 32 pins in output mode only.
-
 endmenu
 
 menu "PCI GPIO expanders"
@@ -1210,6 +1202,19 @@ endmenu
 menu "USB GPIO expanders"
 	depends on USB
 
+config GPIO_INTELCE2700
+        bool "Intel Puma7 GPIO gpio support"
+        depends on X86_PUMA7
+        depends on GPIOLIB && ACPI && X86
+        select IRQ_DOMAIN
+        help
+          This driver is for Intel CherryView.
+          Cherryview GPIO controllers provide electrical control and
+          functional muxing between all units and the GPIOs/CFIOs in
+          CHV SoC.
+
+          Say Y here to support IntelCE 2700 GPIO.
+
 config GPIO_VIPERBOARD
 	tristate "Viperboard GPIO a & b support"
 	depends on MFD_VIPERBOARD
@@ -1222,17 +1227,5 @@ config GPIO_VIPERBOARD
           of the module parameters.
 
 endmenu
-
-config GPIO_AGGREGATOR
-	tristate "GPIO Aggregator"
-	help
-	  Say yes here to enable the GPIO Aggregator, which provides a way to
-	  aggregate existing GPIO lines into a new virtual GPIO chip.
-	  This can serve the following purposes:
-	    - Assign permissions for a collection of GPIO lines to a user,
-	    - Export a collection of GPIO lines to a virtual machine,
-	    - Provide a generic driver for a GPIO-operated device in an
-	      industrial control context, to be operated from userspace using
-	      the GPIO chardev interface.
 
 endif

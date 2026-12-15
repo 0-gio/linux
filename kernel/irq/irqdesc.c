@@ -19,10 +19,6 @@
 
 #include "internals.h"
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <avm/profile/profile.h>
-#endif
-
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
@@ -412,6 +408,7 @@ static void free_desc(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
 
+	irq_remove_debugfs_entry(desc);
 	unregister_irq_proc(irq, desc);
 
 	/*
@@ -605,14 +602,7 @@ int generic_handle_irq(unsigned int irq)
 
 	if (!desc)
 		return -EINVAL;
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_enter_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	generic_handle_irq_desc(desc);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_leave_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);

@@ -278,8 +278,13 @@ static int hpet_open(struct inode *inode, struct file *file)
 			}
 
 	if (!devp) {
+		char comm[TASK_COMM_LEN];
+
 		spin_unlock_irq(&hpet_lock);
 		mutex_unlock(&hpet_mutex);
+		pr_warning("hpet: No free device for process %d (comm=%s)\n",
+				task_pid_nr(current),
+				get_task_comm(comm, current));
 		return -EBUSY;
 	}
 
@@ -976,6 +981,8 @@ static acpi_status hpet_resources(struct acpi_resource *res, void *data)
 	if (ACPI_SUCCESS(status)) {
 		hdp->hd_phys_address = addr.address.minimum;
 		hdp->hd_address = ioremap(addr.address.minimum, addr.address.address_length);
+		if (!hdp->hd_address)
+			return AE_ERROR;
 
 		if (hpet_is_known(hdp)) {
 			iounmap(hdp->hd_address);
@@ -989,6 +996,8 @@ static acpi_status hpet_resources(struct acpi_resource *res, void *data)
 		hdp->hd_phys_address = fixmem32->address;
 		hdp->hd_address = ioremap(fixmem32->address,
 						HPET_RANGE_SIZE);
+		if (!hdp->hd_address)
+			return AE_ERROR;
 
 		if (hpet_is_known(hdp)) {
 			iounmap(hdp->hd_address);

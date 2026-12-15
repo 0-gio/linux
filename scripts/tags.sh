@@ -29,13 +29,13 @@ fi
 ignore="$ignore ( -path ${tree}tools ) -prune -o"
 
 # get all AVM subprojects, with an optional path suffix
-path_for_each_avm_subproject()
+avm_subprojects_path()
 {
-	local relpath="$1"
+	local suffix="$1"
 	local path
 
 	for subproject in ${AVM_SUBPROJECTS_PATHS}; do
-		path="${tree}${subproject}/${relpath}"
+		path="${tree}${subproject}/${suffix}"
 		if [ -e "${path}" ]; then
 			echo "${path}"
 		fi
@@ -82,7 +82,7 @@ find_arch_include_sources()
 # find sources in include/
 find_include_sources()
 {
-	find ${tree}include $(path_for_each_avm_subproject include) $ignore \
+	find ${tree}include $(avm_subprojects_path include) $ignore \
 		-name config -prune -o -name "$1" -not -type l -print;
 }
 
@@ -359,18 +359,4 @@ esac
 # Remove structure forward declarations.
 if [ -n "$remove_structs" ]; then
     LANG=C sed -i -e '/^\([a-zA-Z_][a-zA-Z0-9_]*\)\t.*\t\/\^struct \1;.*\$\/;"\tx$/d' $1
-fi
-
-if [ "$1" != "cscope" ] ; then
-	LANG=C sed -i -e '
-		# "original" location is now drivers/net/ethernet/avm/avm_cpmac/
-		s,\(drivers\/net\/\)\(avm_cpmac\/\),\1ethernet\/avm\/\2,;
-
-		# filter out some strange files that should not appear in tags
-		/\sdrivers\/char\/avm_new\/test_event.h\s/d;
-		/\sdrivers\/char\/flash_update\/urlader_eva\/include\//d;
-		/\sdrivers\/char\/flash_update\/urlader_eva\/src\//d;
-		/\sdrivers\/char\/flash_update\/urlader_eva\/tools\//d;
-		/\sdrivers\/char\/flash_update\/urlader_eva\/zlib-1.2.2\//d;
-	' $1
 fi

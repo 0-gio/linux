@@ -151,18 +151,6 @@ config SGI_IOC4
 	  If you have an SGI Altix with an IOC4-based card say Y.
 	  Otherwise say N.
 
-config OWL_LOADER
-	tristate "Owl loader for initializing Atheros PCI(e) Wifi chips"
-	depends on PCI
-	---help---
-	This kernel module helps to initialize certain Qualcomm
-	Atheros' PCI(e) Wifi chips, which have the init data
-	(which contains the PCI device ID for example) stored
-	together with the calibration data in the file system.
-
-	This is necessary for devices like the Cisco Meraki Z1, say M.
-	Otherwise say N.
-
 config TIFM_CORE
 	tristate "TI Flash Media interface support"
 	depends on PCI
@@ -778,6 +766,14 @@ config PANEL_BOOT_MESSAGE
 	  An empty message will only clear the display at driver init time. Any other
 	  printf()-formatted message is valid with newline and escape codes.
 
+config  CE_MAILBOX
+        tristate "CE Mailbox support for Intel Puma7 platform"
+        depends on (HW_MAILBOX && X86_PUMA7)
+        default y
+        help
+         This is a simple CE mailbox driver support for communication
+         between NPCPU and APPCPU processor. If unsure, say Y.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
@@ -785,6 +781,7 @@ source "drivers/misc/ti-st/Kconfig"
 source "drivers/misc/lis3lv02d/Kconfig"
 source "drivers/misc/altera-stapl/Kconfig"
 source "drivers/misc/mei/Kconfig"
+source "drivers/misc/heci/Kconfig"
 source "drivers/misc/vmw_vmci/Kconfig"
 source "drivers/misc/mic/Kconfig"
 source "drivers/misc/genwqe/Kconfig"

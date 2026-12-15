@@ -42,6 +42,7 @@
 #include <asm/x86_init.h>
 #include <asm/pgalloc.h>
 #include <linux/atomic.h>
+#include <asm/barrier.h>
 #include <asm/mpspec.h>
 #include <asm/i8259.h>
 #include <asm/proto.h>
@@ -57,6 +58,12 @@
 #include <asm/tsc.h>
 #include <asm/hypervisor.h>
 #include <asm/irq_regs.h>
+#if defined(CONFIG_AVM_POWER)
+#include <avm/power/power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <avm/profile/profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 unsigned int num_processors;
 
@@ -475,6 +482,9 @@ static int lapic_next_deadline(unsigned long delta,
 			       struct clock_event_device *evt)
 {
 	u64 tsc;
+
+	/* This MSR is special and need a special fence: */
+	weak_wrmsr_fence();
 
 	tsc = rdtsc();
 	wrmsrl(MSR_IA32_TSC_DEADLINE, tsc + (((u64) delta) * TSC_DIVISOR));
@@ -996,7 +1006,16 @@ __visible void __irq_entry smp_apic_timer_interrupt(struct pt_regs *regs)
 	 * interrupt lock, which is the WrongThing (tm) to do.
 	 */
 	entering_ack_irq();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();  /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)smp_apic_timer_interrupt, 0x105);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	local_apic_timer_interrupt();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)smp_apic_timer_interrupt, 0x105);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	exiting_irq();
 
 	set_irq_regs(old_regs);
@@ -1015,8 +1034,17 @@ __visible void __irq_entry smp_trace_apic_timer_interrupt(struct pt_regs *regs)
 	 * interrupt lock, which is the WrongThing (tm) to do.
 	 */
 	entering_ack_irq();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();  /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 	trace_local_timer_entry(LOCAL_TIMER_VECTOR);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)smp_trace_apic_timer_interrupt, 0x105);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	local_apic_timer_interrupt();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)smp_trace_apic_timer_interrupt, 0x105);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	trace_local_timer_exit(LOCAL_TIMER_VECTOR);
 	exiting_irq();
 

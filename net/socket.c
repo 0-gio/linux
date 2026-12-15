@@ -378,6 +378,9 @@ static struct file_system_type sock_fs_type = {
 	.kill_sb =	kill_anon_super,
 };
 
+int (*toe_acceleration_flag_set_hook)(struct sock *, struct pid *, enum toe_acceleration_flag_set_act);
+EXPORT_SYMBOL(toe_acceleration_flag_set_hook);
+
 /*
  *	Obtains the first available file descriptor and sets it up for use.
  *
@@ -400,6 +403,7 @@ struct file *sock_alloc_file(struct socket *sock, int flags, const char *dname)
 	struct qstr name = { .name = "" };
 	struct path path;
 	struct file *file;
+	struct pid *toe_pid;
 
 	if (dname) {
 		name.name = dname;
@@ -427,6 +431,13 @@ struct file *sock_alloc_file(struct socket *sock, int flags, const char *dname)
 	sock->file = file;
 	file->f_flags = O_RDWR | (flags & O_NONBLOCK);
 	file->private_data = sock;
+	if (sock->sk) {
+		if (toe_acceleration_flag_set_hook) {
+			toe_pid = find_get_pid(task_pid_nr(current));
+			toe_acceleration_flag_set_hook(sock->sk, toe_pid, SOCKET_ALLOCATE);
+			put_pid(toe_pid);
+		}
+	}
 	return file;
 }
 EXPORT_SYMBOL(sock_alloc_file);
@@ -498,7 +509,7 @@ static struct socket *sockfd_lookup_light(int fd, int *err, int *fput_needed)
 	if (f.file) {
 		sock = sock_from_file(f.file, err);
 		if (likely(sock)) {
-			*fput_needed = f.flags;
+			*fput_needed = f.flags & FDPUT_FPUT;
 			return sock;
 		}
 		fdput(f);
@@ -594,6 +605,14 @@ EXPORT_SYMBOL(sock_alloc);
 
 void sock_release(struct socket *sock)
 {
+	struct pid * toe_pid;
+	if (sock->sk) {
+		if (toe_acceleration_flag_set_hook) {
+			toe_pid = find_get_pid(task_pid_nr(current));
+			toe_acceleration_flag_set_hook(sock->sk, toe_pid, SOCKET_RELEASE);
+			put_pid(toe_pid);
+		}
+	}
 	if (sock->ops) {
 		struct module *owner = sock->ops->owner;
 
@@ -861,6 +880,12 @@ void brioctl_set(int (*hook) (struct net *, unsigned int, void __user *))
 	mutex_unlock(&br_ioctl_mutex);
 }
 EXPORT_SYMBOL(brioctl_set);
+
+br_ioctl_hook_t brioctl_get(void)
+{
+	return br_ioctl_hook;
+}
+EXPORT_SYMBOL(brioctl_get);
 
 static DEFINE_MUTEX(vlan_ioctl_mutex);
 static int (*vlan_ioctl_hook) (struct net *, void __user *arg);
@@ -3353,3 +3378,49 @@ int kernel_sock_shutdown(struct socket *sock, enum sock_shutdown_cmd how)
 	return sock->ops->shutdown(sock, how);
 }
 EXPORT_SYMBOL(kernel_sock_shutdown);
+
+/* This routine returns the IP overhead imposed by a socket i.e.
+ * the length of the underlying IP header, depending on whether
+ * this is an IPv4 or IPv6 socket and the length from IP options turned
+ * on at the socket. Assumes that the caller has a lock on the socket.
+ */
+u32 kernel_sock_ip_overhead(struct sock *sk)
+{
+	struct inet_sock *inet;
+	struct ip_options_rcu *opt;
+	u32 overhead = 0;
+	bool owned_by_user;
+#if IS_ENABLED(CONFIG_IPV6)
+	struct ipv6_pinfo *np;
+	struct ipv6_txoptions *optv6 = NULL;
+#endif /* IS_ENABLED(CONFIG_IPV6) */
+
+	if (!sk)
+		return overhead;
+
+	owned_by_user = sock_owned_by_user(sk);
+	switch (sk->sk_family) {
+	case AF_INET:
+		inet = inet_sk(sk);
+		overhead += sizeof(struct iphdr);
+		opt = rcu_dereference_protected(inet->inet_opt,
+						owned_by_user);
+		if (opt)
+			overhead += opt->opt.optlen;
+		return overhead;
+#if IS_ENABLED(CONFIG_IPV6)
+	case AF_INET6:
+		np = inet6_sk(sk);
+		overhead += sizeof(struct ipv6hdr);
+		if (np)
+			optv6 = rcu_dereference_protected(np->opt,
+							  owned_by_user);
+		if (optv6)
+			overhead += (optv6->opt_flen + optv6->opt_nflen);
+		return overhead;
+#endif /* IS_ENABLED(CONFIG_IPV6) */
+	default: /* Returns 0 overhead if the socket is not ipv4 or ipv6 */
+		return overhead;
+	}
+}
+EXPORT_SYMBOL(kernel_sock_ip_overhead);

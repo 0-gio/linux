@@ -28,6 +28,7 @@
 #include <linux/acpi.h>
 #include <linux/ucs2_string.h>
 #include <linux/memblock.h>
+#include <linux/env.h> /* AVM prom env */
 
 #include <asm/early_ioremap.h>
 
@@ -198,7 +199,7 @@ static void generic_ops_unregister(void)
 	efivars_unregister(&generic_efivars);
 }
 
-#if IS_ENABLED(CONFIG_ACPI)
+#ifdef CONFIG_EFI_CUSTOM_SSDT_OVERLAYS
 #define EFIVAR_SSDT_NAME_MAX	16
 static char efivar_ssdt[EFIVAR_SSDT_NAME_MAX] __initdata;
 static int __init efivar_ssdt_setup(char *str)
@@ -336,6 +337,8 @@ static int __init efisubsys_init(void)
 		pr_err("efivars: Subsystem registration failed.\n");
 		goto err_remove_group;
 	}
+
+	avm_prom_env_init();
 
 	return 0;
 

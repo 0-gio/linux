@@ -165,10 +165,20 @@ struct slave {
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll *np;
 #endif
+	struct device_attribute man_linkprop; /* For manual link status override */
+	int man_speed;
+	int man_duplex;
+	int man_link;
+
 	struct delayed_work notify_work;
 	struct kobject kobj;
 	struct rtnl_link_stats64 slave_stats;
 };
+
+static inline struct slave *to_slave(struct kobject *kobj)
+{
+	return container_of(kobj, struct slave, kobj);
+}
 
 struct bond_up_slave {
 	unsigned int	count;
@@ -593,6 +603,13 @@ struct bond_vlan_tag *bond_verify_device_path(struct net_device *start_dev,
 					      int level);
 int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave);
 void bond_slave_arr_work_rearm(struct bonding *bond, unsigned long delay);
+ssize_t bonding_store_man_linkprop(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count);
+ssize_t bonding_show_man_linkprop(struct device *dev,
+				  struct device_attribute *attr,char *buf);
+int bond_slave_netdev_event(unsigned long event,
+                                  struct net_device *slave_dev);
 
 #ifdef CONFIG_PROC_FS
 void bond_create_proc_entry(struct bonding *bond);
@@ -693,6 +710,9 @@ extern struct bond_parm_tbl ad_select_tbl[];
 
 /* exported from bond_netlink.c */
 extern struct rtnl_link_ops bond_link_ops;
+
+/* exported from bond_sysfs_slave.c */
+extern const struct sysfs_ops slave_sysfs_ops;
 
 static inline void bond_tx_drop(struct net_device *dev, struct sk_buff *skb)
 {

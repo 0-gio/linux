@@ -14,6 +14,10 @@
  * This software may be used and distributed according to the terms
  * of the GNU General Public License, incorporated herein by reference.
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
 
 #include <linux/init.h>
 #include <linux/module.h>
@@ -56,6 +60,10 @@
 
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
+
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+#include <linux/ti_hil.h>
+#endif /* CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL */
 
 MODULE_LICENSE("GPL");
 
@@ -1031,6 +1039,8 @@ ctnetlink_parse_tuple(const struct nlattr * const cda[],
 	if (!tb[CTA_TUPLE_IP])
 		return -EINVAL;
 
+	if (l3num != NFPROTO_IPV4 && l3num != NFPROTO_IPV6)
+		return -EOPNOTSUPP;
 	tuple->src.l3num = l3num;
 
 	err = ctnetlink_parse_tuple_ip(tb[CTA_TUPLE_IP], tuple);
@@ -1122,9 +1132,17 @@ static int ctnetlink_flush_conntrack(struct net *net,
 		if (IS_ERR(filter))
 			return PTR_ERR(filter);
 	}
-
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+	/* For PP on ATOM, all active PP sessions to be deleted and disable PP to
+	 * avoid any new session creation when connection tracking entry is getting
+	 * flushed. This change is specific to PP on ATOM configuration only. */
+	ti_hil_pp_event (NETFILTER_CT_FLUSH_START, (void *)NULL);
+#endif
 	nf_ct_iterate_cleanup(net, ctnetlink_filter_match, filter,
 			      portid, report);
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+	ti_hil_pp_event (NETFILTER_CT_FLUSH_END, (void *)NULL);
+#endif
 	kfree(filter);
 
 	return 0;
@@ -1252,7 +1270,8 @@ static int ctnetlink_get_conntrack(struct net *net, struct sock *ctnl,
 	if (err <= 0)
 		goto free;
 
-	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid,
+					MSG_DONTWAIT, 0);
 	if (err < 0)
 		goto out;
 
@@ -2109,7 +2128,8 @@ static int ctnetlink_stat_ct(struct net *net, struct sock *ctnl,
 	if (err <= 0)
 		goto free;
 
-	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid,
+					MSG_DONTWAIT, 0);
 	if (err < 0)
 		goto out;
 
@@ -2863,7 +2883,8 @@ static int ctnetlink_get_expect(struct net *net, struct sock *ctnl,
 	if (err <= 0)
 		goto free;
 
-	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid,
+					MSG_DONTWAIT, 0);
 	if (err < 0)
 		goto out;
 

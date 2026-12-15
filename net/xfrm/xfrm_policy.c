@@ -766,12 +766,7 @@ static void xfrm_policy_requeue(struct xfrm_policy *old,
 static bool xfrm_policy_mark_match(struct xfrm_policy *policy,
 				   struct xfrm_policy *pol)
 {
-	u32 mark = policy->mark.v & policy->mark.m;
-
-	if (policy->mark.v == pol->mark.v && policy->mark.m == pol->mark.m)
-		return true;
-
-	if ((mark & pol->mark.m) == pol->mark.v &&
+	if (policy->mark.v == pol->mark.v &&
 	    policy->priority == pol->priority)
 		return true;
 
@@ -2632,29 +2627,22 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
 		 * some barriers, but at the moment barriers
 		 * are implied between each two transformations.
 		 */
-#if IS_ENABLED(CONFIG_PPA_MPE_IP97)
-		/*skip policy checks if MPE has already decrypted 
-		the packet, skb->DW1 is set to 0x30000 by DP*/
-		if ((skb->DW1 & 0x30000) == 0x0) {
-#endif
-			for (i = xfrm_nr - 1, k = 0; i >= 0; i--) {
-				k = xfrm_policy_ok(tpp[i], sp, k, family);
-				if (k < 0) {
-					if (k < -1)
-						/* "-2 - errored_index" returned */
-						xerr_idx = -(2 + k);
-					XFRM_INC_STATS(net, LINUX_MIB_XFRMINTMPLMISMATCH);
-					goto reject;
-				}
-			}
-
-			if (secpath_has_nontransport(sp, k, &xerr_idx)) {
+		for (i = xfrm_nr-1, k = 0; i >= 0; i--) {
+			k = xfrm_policy_ok(tpp[i], sp, k, family);
+			if (k < 0) {
+				if (k < -1)
+					/* "-2 - errored_index" returned */
+					xerr_idx = -(2+k);
 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINTMPLMISMATCH);
 				goto reject;
 			}
-#if IS_ENABLED(CONFIG_PPA_MPE_IP97)
 		}
-#endif
+
+		if (secpath_has_nontransport(sp, k, &xerr_idx)) {
+			XFRM_INC_STATS(net, LINUX_MIB_XFRMINTMPLMISMATCH);
+			goto reject;
+		}
+
 		xfrm_pols_put(pols, npols);
 		return 1;
 	}

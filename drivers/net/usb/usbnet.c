@@ -1699,7 +1699,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		status = info->bind (dev, udev);
 		if (status < 0)
 			goto out1;
-
+		
 /*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
 #if 0
 		// heuristic:  "usb%d" for links we know are two-host,

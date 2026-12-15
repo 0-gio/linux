@@ -478,6 +478,12 @@ static void __init mm_init(void)
 	kaiser_init();
 }
 
+static void avm_reset_console(void)
+{
+	if (IS_ENABLED(CONFIG_AVM_KERNEL))
+		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
+}
+
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -490,9 +496,9 @@ asmlinkage __visible void __init start_kernel(void)
 	/*
 	 * Set up the the initial canary ASAP:
 	 */
-	add_latent_entropy();
 	boot_init_stack_canary();
 
+	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();
@@ -513,7 +519,7 @@ asmlinkage __visible void __init start_kernel(void)
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
 	boot_cpu_hotplug_init();
 
-	build_all_zonelists(NULL, NULL);
+	build_all_zonelists(NULL, NULL, false);
 	page_alloc_init();
 
 	pr_notice("Kernel command line: %s\n", boot_command_line);
@@ -663,6 +669,8 @@ asmlinkage __visible void __init start_kernel(void)
 
 	/* Do the rest non-__init'ed, we're now alive */
 	rest_init();
+
+	prevent_tail_call_optimization();
 }
 
 /* Call all constructor functions linked into the kernel. */
@@ -1004,7 +1012,7 @@ static noinline void __init kernel_init_freeable(void)
 	 */
 	set_cpus_allowed_ptr(current, cpu_all_mask);
 
-	cad_pid = task_pid(current);
+	cad_pid = get_pid(task_pid(current));
 
 	smp_prepare_cpus(setup_max_cpus);
 

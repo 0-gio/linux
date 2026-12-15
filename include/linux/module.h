@@ -6,6 +6,10 @@
  * Rewritten by Richard Henderson <rth@tamu.edu> Dec 1996
  * Rewritten again by Rusty Russell, 2002
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
 #include <linux/list.h>
 #include <linux/stat.h>
 #include <linux/compiler.h>
@@ -23,6 +27,7 @@
 
 #include <linux/percpu.h>
 #include <asm/module.h>
+#include <linux/static_notifier.h>
 
 /* In stripped ARM and x86-64 modules, ~ is surprisingly rare. */
 #define MODULE_SIG_STRING "~Module signature appended~\n"
@@ -86,6 +91,14 @@ extern void cleanup_module(void);
 #define module_init(x)	__initcall(x);
 
 /**
+ * static_notifier_module_init() - driver initialization entry point
+ * @x: function to be run if module is compiled as built-in. We setup
+ * static notifier and wait for some event.
+   Otherwise just run module_init() function in time of insmod
+ */
+#define static_notifier_module_init(s,f)	STATIC_NOTIFIER_REGISTER(s,f)
+
+/**
  * module_exit() - driver exit entry point
  * @x: function to be run when driver is removed
  *
@@ -137,6 +150,7 @@ extern void cleanup_module(void);
 	{ return exitfn; }					\
 	void cleanup_module(void) __copy(exitfn) __attribute__((alias(#exitfn)));
 
+#define static_notifier_module_init(s,f)	module_init(f)
 #endif
 
 /* This means "can be init if no module support, otherwise module load
@@ -159,7 +173,6 @@ extern void cleanup_module(void);
 
 /* Generic info of form tag = "info" */
 #define MODULE_INFO(tag, info) __MODULE_INFO(tag, tag, info)
-#define MODULE_INFO_STRIP(tag, info) __MODULE_INFO_STRIP(tag, tag, info)
 
 /* For userspace: you can also call me... */
 #define MODULE_ALIAS(_alias) MODULE_INFO(alias, _alias)
@@ -203,12 +216,12 @@ extern void cleanup_module(void);
  * Author(s), use "Name <email>" or just "Name", for multiple
  * authors use multiple MODULE_AUTHOR() statements/lines.
  */
-#define MODULE_AUTHOR(_author) MODULE_INFO_STRIP(author, _author)
+#define MODULE_AUTHOR(_author) MODULE_INFO(author, _author)
 
 /* What your module does. */
-#define MODULE_DESCRIPTION(_description) MODULE_INFO_STRIP(description, _description)
+#define MODULE_DESCRIPTION(_description) MODULE_INFO(description, _description)
 
-#if defined(MODULE) && !defined(CONFIG_MODULE_STRIPPED)
+#ifdef MODULE
 /* Creates an alias so file2alias.c can find device table. */
 #define MODULE_DEVICE_TABLE(type, name)					\
 extern const typeof(name) __mod_##type##__##name##_device_table		\
@@ -235,9 +248,7 @@ extern const typeof(name) __mod_##type##__##name##_device_table		\
  */
 
 #if defined(MODULE) || !defined(CONFIG_SYSFS)
-#define MODULE_VERSION(_version) MODULE_INFO_STRIP(version, _version)
-#elif defined(CONFIG_MODULE_STRIPPED)
-#define MODULE_VERSION(_version) __MODULE_INFO_DISABLED(version)
+#define MODULE_VERSION(_version) MODULE_INFO(version, _version)
 #else
 #define MODULE_VERSION(_version)					\
 	static struct module_version_attribute ___modver_attr = {	\
@@ -259,7 +270,7 @@ extern const typeof(name) __mod_##type##__##name##_device_table		\
 /* Optional firmware file (or files) needed by the module
  * format is simply firmware file name.  Multiple firmware
  * files require multiple MODULE_FIRMWARE() specifiers */
-#define MODULE_FIRMWARE(_firmware) MODULE_INFO_STRIP(firmware, _firmware)
+#define MODULE_FIRMWARE(_firmware) MODULE_INFO(firmware, _firmware)
 
 struct notifier_block;
 

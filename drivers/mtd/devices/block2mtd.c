@@ -26,11 +26,12 @@
 #include <linux/list.h>
 #include <linux/init.h>
 #include <linux/mtd/mtd.h>
-#include <linux/mtd/partitions.h>
 #include <linux/mutex.h>
 #include <linux/mount.h>
 #include <linux/slab.h>
 #include <linux/major.h>
+#include <linux/mmc/host.h>
+#include <linux/mmc/card.h>
 
 /* Info for the block device */
 struct block2mtd_dev {
@@ -38,6 +39,9 @@ struct block2mtd_dev {
 	struct block_device *blkdev;
 	struct mtd_info mtd;
 	struct mutex write_mutex;
+#if defined(CONFIG_TFFS_PANIC_LOG)
+	bool in_panic;  // AVM: Set for synchronous access
+#endif
 };
 
 
@@ -82,6 +86,12 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 	}
 	return 0;
 }
+
+static sector_t to_sector(const struct block_device *bdev, loff_t off)
+{
+	return bdev->bd_part->start_sect + (off >> 9);
+}
+
 static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
 	struct block2mtd_dev *dev = mtd->priv;
@@ -89,6 +99,33 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	size_t len = instr->len;
 	int err;
 
+#if defined(CONFIG_TFFS_PANIC_LOG)
+	if (dev->in_panic) {
+		struct block_device *bdev = dev->blkdev;
+		struct mmc_host *mmc;
+		u8 erasedblock[512];
+		sector_t sect;
+		size_t blocks;
+
+		mmc = mmc_blk_get_host(bdev->bd_disk);
+		if (IS_ERR_OR_NULL(mmc))
+			return -ENODEV;
+
+		memset(erasedblock, 0xFF, sizeof(erasedblock));
+		blocks = DIV_ROUND_UP(len, sizeof(erasedblock));
+		sect = to_sector(bdev, from);
+
+		while (blocks) {
+			err = mmc->ops->avm_sync_io_rw_blocks(mmc, sect,
+					sizeof(erasedblock), erasedblock, NULL);
+			if (err)
+				break;
+			--blocks;
+			++sect;
+		}
+		return err;
+	}
+#endif
 	instr->state = MTD_ERASING;
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_erase(dev, from, len);
@@ -103,6 +140,28 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	return err;
 }
 
+#ifdef CONFIG_TFFS_PANIC_LOG
+static int block2mtd_sync_io_blocks(struct block2mtd_dev *dev, loff_t off, size_t len,
+		size_t *retlen, u_char *in, const u_char *out)
+{
+	struct block_device *bdev = dev->blkdev;
+	struct mmc_host *mmc;
+	int ret;
+
+	if (!dev->in_panic)
+		return -EBUSY;
+
+	mmc = mmc_blk_get_host(bdev->bd_disk);
+	if (IS_ERR_OR_NULL(mmc))
+		return -ENODEV;
+
+	ret = mmc->ops->avm_sync_io_rw_blocks(mmc, to_sector(bdev, off),
+			len, in, out);
+	if (retlen)
+		*retlen = ret ? 0 : len;
+	return ret;
+}
+#endif
 
 static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, u_char *buf)
@@ -113,6 +172,11 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 	int offset = from & (PAGE_SIZE-1);
 	int cpylen;
 
+#if defined(CONFIG_TFFS_PANIC_LOG)
+	if (dev->in_panic)
+		return block2mtd_sync_io_blocks(dev, from, len, retlen,
+				buf, NULL);
+#endif
 	while (len) {
 		if ((offset + len) > PAGE_SIZE)
 			cpylen = PAGE_SIZE - offset;	// multiple pages
@@ -184,6 +248,11 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 	struct block2mtd_dev *dev = mtd->priv;
 	int err;
 
+#if defined(CONFIG_TFFS_PANIC_LOG)
+	if (dev->in_panic)
+		return block2mtd_sync_io_blocks(dev, to, len, retlen,
+				NULL, buf);
+#endif
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_write(dev, buf, to, len, retlen);
 	mutex_unlock(&dev->write_mutex);
@@ -197,9 +266,52 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 static void block2mtd_sync(struct mtd_info *mtd)
 {
 	struct block2mtd_dev *dev = mtd->priv;
+
+#if defined(CONFIG_TFFS_PANIC_LOG)
+	/* We are always synced in panic. */
+	if (dev->in_panic)
+		return;
+#endif
 	sync_blockdev(dev->blkdev);
 	return;
 }
+
+#if defined(CONFIG_TFFS_PANIC_LOG)
+/*
+ * Call this to start using synchronous low level read/write functions in case
+ * of panic.
+ *
+ * Note: This only works if the bdev attached to this block2mtd is a emmc
+ *       flash with sdhci host.
+ */
+static struct mtd_info *block2mtd_sync_io_init(struct mtd_info *mtd)
+{
+	struct block2mtd_dev *dev = mtd->priv;
+	struct gendisk *disk = dev->blkdev->bd_disk;
+	struct mmc_host *mmc;
+
+	mmc = mmc_blk_get_host(disk);
+	if (IS_ERR_OR_NULL(mmc))
+		return NULL;
+
+	if (!mmc->ops->avm_sync_io_init || !mmc->ops->avm_sync_io_rw_blocks ||
+			!mmc->ops->avm_sync_io_init) {
+		dev_err(disk_to_dev(disk),
+				"%s: disk driver does not support "
+					"synchronous panic I/O\n",
+				__func__);
+		return NULL;
+	}
+
+	/* If this fails we might as well crash... */
+	if (mmc->ops->avm_sync_io_init(mmc))
+		return NULL;
+
+	dev->in_panic = true;
+
+	return mtd;
+}
+#endif
 
 
 static void block2mtd_free_device(struct block2mtd_dev *dev)
@@ -218,8 +330,9 @@ static void block2mtd_free_device(struct block2mtd_dev *dev)
 	kfree(dev);
 }
 
+
 static struct block2mtd_dev *add_device(char *devname, int erase_size,
-					const char *mtdname, int timeout)
+		int timeout)
 {
 #ifndef MODULE
 	int i;
@@ -227,7 +340,6 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	const fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
 	struct block_device *bdev = ERR_PTR(-ENODEV);
 	struct block2mtd_dev *dev;
-	struct mtd_partition *part;
 	char *name;
 
 	if (!devname)
@@ -284,16 +396,13 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 
 	/* Setup the MTD structure */
 	/* make the name contain the block device in */
-	if (!mtdname)
-		mtdname = devname;
-	name = kmalloc(strlen(mtdname) + 1, GFP_KERNEL);
+	name = kasprintf(GFP_KERNEL, "block2mtd: %s", devname);
 	if (!name)
 		goto err_destroy_mutex;
 
-	strcpy(name, mtdname);
 	dev->mtd.name = name;
 
-	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK & ~(erase_size - 1);
+	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK;
 	dev->mtd.erasesize = erase_size;
 	dev->mtd.writesize = 1;
 	dev->mtd.writebufsize = PAGE_SIZE;
@@ -305,12 +414,12 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	dev->mtd._read = block2mtd_read;
 	dev->mtd.priv = dev;
 	dev->mtd.owner = THIS_MODULE;
+#ifdef CONFIG_TFFS_PANIC_LOG
+	dev->mtd.dev.parent = part_to_dev(bdev->bd_part);
+	dev->mtd.avm_sync_io_init = block2mtd_sync_io_init;
+#endif
 
-	part = kzalloc(sizeof(struct mtd_partition), GFP_KERNEL);
-	part->name = name;
-	part->offset = 0;
-	part->size = dev->mtd.size;
-	if (mtd_device_register(&dev->mtd, part, 1)) {
+	if (mtd_device_register(&dev->mtd, NULL, 0)) {
 		/* Device didn't get added, so free the entry */
 		goto err_destroy_mutex;
 	}
@@ -318,7 +427,8 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	list_add(&dev->list, &blkmtd_device_list);
 	pr_info("mtd%d: [%s] erase_size = %dKiB [%d]\n",
 		dev->mtd.index,
-		mtdname, dev->mtd.erasesize >> 10, dev->mtd.erasesize);
+		dev->mtd.name + strlen("block2mtd: "),
+		dev->mtd.erasesize >> 10, dev->mtd.erasesize);
 	return dev;
 
 err_destroy_mutex:
@@ -327,7 +437,6 @@ err_free_block2mtd:
 	block2mtd_free_device(dev);
 	return NULL;
 }
-
 
 /* This function works similar to reguler strtoul.  In addition, it
  * allows some suffixes for a more human-readable number format:
@@ -391,7 +500,7 @@ static int block2mtd_setup2(const char *val)
 	/* 80 for device, 12 for erase size, 80 for name, 8 for timeout */
 	char buf[80 + 12 + 80 + 8];
 	char *str = buf;
-	char *token[4];
+	char *token[2];
 	char *name;
 	size_t erase_size = PAGE_SIZE;
 	unsigned long timeout = MTD_DEFAULT_TIMEOUT;
@@ -405,7 +514,7 @@ static int block2mtd_setup2(const char *val)
 	strcpy(str, val);
 	kill_final_newline(str);
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 2; i++)
 		token[i] = strsep(&str, ",");
 
 	if (str) {
@@ -431,17 +540,11 @@ static int block2mtd_setup2(const char *val)
 			return 0;
 		}
 	}
-	if (token[2] && (strlen(token[2]) + 1 > 80))
-		pr_err("mtd device name too long\n");
 
-	if (token[3] && kstrtoul(token[3], 0, &timeout))
-		pr_err("invalid timeout\n");
-
-	add_device(name, erase_size, token[2], timeout);
+	add_device(name, erase_size, timeout);
 
 	return 0;
 }
-
 
 static int block2mtd_setup(const char *val, struct kernel_param *kp)
 {
@@ -471,7 +574,7 @@ static int block2mtd_setup(const char *val, struct kernel_param *kp)
 
 
 module_param_call(block2mtd, block2mtd_setup, NULL, NULL, 0200);
-MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>[,<name>[,<timeout>]]]\"");
+MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>]\"");
 
 static int __init block2mtd_init(void)
 {

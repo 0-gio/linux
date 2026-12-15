@@ -22,7 +22,7 @@
 #ifndef _UAPI_LINUX_SYSCTL_H
 #define _UAPI_LINUX_SYSCTL_H
 
-#include <linux/kernel.h>
+#include <linux/const.h>
 #include <linux/types.h>
 #include <linux/compiler.h>
 
@@ -769,7 +769,7 @@ enum {
 	NET_SCTP_RCVBUF_POLICY		 = 17,
 };
 
-#ifdef CONFIG_MCAST_SNOOPING
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
 enum {
 	NET_BRIDGE_IGMP_SNOOPING = 1,
 	NET_BRIDGE_MLD_SNOOPING = 2,

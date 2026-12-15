@@ -27,8 +27,8 @@
 #include "xhci.h"
 #include "xhci-trace.h"
 
-#if defined (CONFIG_GRX5_AVM_FRITZ_BOX)
-/* 20190827 AVM/WKR USB3 ports switchable */
+#if defined (CONFIG_AVM_KERNEL)
+/* 20160219 AVM/VGJ USB3 ports switchable */
 extern int usb3port_config;
 #endif
 
@@ -628,15 +628,6 @@ static void xhci_hub_report_usb3_link_state(struct xhci_hcd *xhci,
 {
 	u32 pls = status_reg & PORT_PLS_MASK;
 
-	/* resume state is a xHCI internal state.
-	 * Do not report it to usb core, instead, pretend to be U3,
-	 * thus usb core knows it's not ready for transfer
-	 */
-	if (pls == XDEV_RESUME) {
-		*status |= USB_SS_PORT_LS_U3;
-		return;
-	}
-
 	/* When the CAS bit is set then warm reset
 	 * should be performed on port
 	 */
@@ -658,6 +649,16 @@ static void xhci_hub_report_usb3_link_state(struct xhci_hcd *xhci,
 		 */
 		pls |= USB_PORT_STAT_CONNECTION;
 	} else {
+		/*
+		 * Resume state is an xHCI internal state.  Do not report it to
+		 * usb core, instead, pretend to be U3, thus usb core knows
+		 * it's not ready for transfer.
+		 */
+		if (pls == XDEV_RESUME) {
+			*status |= USB_SS_PORT_LS_U3;
+			return;
+		}
+
 		/*
 		 * If CAS bit isn't set but the Port is already at
 		 * Compliance Mode, fake a connection so the USB core
@@ -1127,18 +1128,19 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			 * However, hub_wq will ignore the roothub events until
 			 * the roothub is registered.
 			 */
-#if defined (CONFIG_GRX5_AVM_FRITZ_BOX)
-			/* 20190827 AVM/WKR USB3 ports switchable */
-			temp |= PORT_POWER;
-			if (hcd->speed >= HCD_USB3) {
-				const int port_bit = (hcd->self.busnum < 3) ? 1: 2;
-				if (!(usb3port_config & port_bit)) {
-					temp &= ~PORT_POWER;
-					pr_info("AVM: disable USB3 bus#%d port#%d config=%x\n",
-						hcd->self.busnum, wIndex, usb3port_config);
+#if defined (CONFIG_AVM_KERNEL)
+			{
+				/* 20170911 AVM/VGJ USB3 ports switchable - only ports 2 and 3 are relevant */
+				const int port_bit = (wIndex < 3) ? wIndex : 0;
+				temp |= PORT_POWER;
+				/* 20180719 AVM/VGJ make sure selected USB3 ports are enabled */
+				if ((hcd->speed == HCD_USB3) && (usb3port_config & port_bit)) {
+					xhci_warn(xhci, "AVM: enable USB3 bus#%d port#%d config=%x temp=%x\n", hcd->self.busnum, wIndex, usb3port_config, temp);
+					xhci_set_link_state(xhci, port_array, wIndex, USB_SS_PORT_LS_RX_DETECT);
 				}
+
+				writel(temp, port_array[wIndex]);
 			}
-			writel(temp, port_array[wIndex]);
 #else
 			writel(temp | PORT_POWER, port_array[wIndex]);
 #endif
@@ -1310,11 +1312,12 @@ int xhci_hub_status_data(struct usb_hcd *hcd, char *buf)
 	 * Inform the usbcore about resume-in-progress by returning
 	 * a non-zero value even if there are no status changes.
 	 */
+	spin_lock_irqsave(&xhci->lock, flags);
+
 	status = bus_state->resuming_ports;
 
 	mask = PORT_CSC | PORT_PEC | PORT_OCC | PORT_PLC | PORT_WRC | PORT_CEC;
 
-	spin_lock_irqsave(&xhci->lock, flags);
 	/* For each port, did anything change?  If so, set that bit in buf. */
 	for (i = 0; i < max_ports; i++) {
 		temp = readl(port_array[i]);
@@ -1442,6 +1445,10 @@ int xhci_bus_suspend(struct usb_hcd *hcd)
 	hcd->state = HC_STATE_SUSPENDED;
 	bus_state->next_statechange = jiffies + msecs_to_jiffies(10);
 	spin_unlock_irqrestore(&xhci->lock, flags);
+
+	if (bus_state->bus_suspended)
+		usleep_range(5000, 10000);
+
 	return 0;
 }
 

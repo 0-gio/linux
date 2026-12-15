@@ -381,16 +381,6 @@ config MTK_THERMAL
 	  Enable this option if you want to have support for thermal management
 	  controller present in Mediatek SoCs
 
-config LTQ_THERMAL
-	tristate "Temperature sensor driver for Lantiq SoCs"
-	depends on HAS_IOMEM
-	depends on MIPS || COMPILE_TEST
-	depends on OF
-	depends on THERMAL_OF
-	help
-	  Enable this option if you want to have support for thermal management
-	  present in Lantiq SoCs
-
 menu "Texas Instruments thermal drivers"
 depends on ARCH_HAS_BANDGAP || COMPILE_TEST
 depends on HAS_IOMEM
@@ -443,5 +433,24 @@ menu "Qualcomm thermal drivers"
 depends on (ARCH_QCOM && OF) || COMPILE_TEST
 source "drivers/thermal/qcom/Kconfig"
 endmenu
+
+config PUMA_THERMAL_USE_IOSF_PRIMARY
+   tristate "Puma Thermal driver to use IOSF primary"
+   depends on PUMA_THERMAL
+   depends on PCI
+   default y
+   help
+      This option enables IOSF primary thermal register access support for 
+      Puma. 
+
+config PUMA_THERMAL
+	bool "PUMA thermal management"
+	depends on X86_PUMA7
+	depends on X86
+	default y
+	help
+	  Adds PUMA thermal management implementation according to the thermal
+	  management framework. A thermal zone with several trip points will be
+	  created.
 
 endif

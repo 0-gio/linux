@@ -17,6 +17,10 @@
  * the Free Software Foundation; either version 2 of the License, or
  * (at your option) any later version.
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
+ * Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
+ */
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -44,6 +48,8 @@
 #include <asm/irq.h>
 
 #include "8250.h"
+
+#include <asm/intel-ce2700.h>
 
 /*
  * Configuration:
@@ -529,6 +535,7 @@ static void __init serial8250_isa_init_ports(void)
 		 */
 		up->mcr_mask = ~ALPHA_KLUDGE_MCR;
 		up->mcr_force = ALPHA_KLUDGE_MCR;
+		serial8250_set_defaults(up);
 	}
 
 	/* chain base port ops to support Remote Supervisor Adapter */
@@ -552,7 +559,6 @@ static void __init serial8250_isa_init_ports(void)
 		port->membase  = old_serial_port[i].iomem_base;
 		port->iotype   = old_serial_port[i].io_type;
 		port->regshift = old_serial_port[i].iomem_reg_shift;
-		serial8250_set_defaults(up);
 
 		port->irqflags |= irqflag;
 		if (serial8250_isa_config != NULL)
@@ -1046,8 +1052,10 @@ int serial8250_register_8250_port(struct uart_8250_port *up)
 
 			ret = uart_add_one_port(&serial8250_reg,
 						&uart->port);
-			if (ret == 0)
-				ret = uart->port.line;
+			if (ret)
+				goto err;
+
+			ret = uart->port.line;
 		} else {
 			dev_info(uart->port.dev,
 				"skipping CIR port at 0x%lx / 0x%llx, IRQ %d\n",
@@ -1060,6 +1068,11 @@ int serial8250_register_8250_port(struct uart_8250_port *up)
 	}
 	mutex_unlock(&serial_mutex);
 
+	return ret;
+
+err:
+	uart->port.dev = NULL;
+	mutex_unlock(&serial_mutex);
 	return ret;
 }
 EXPORT_SYMBOL(serial8250_register_8250_port);
@@ -1117,6 +1130,13 @@ static int __init serial8250_init(void)
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
 #else
 	serial8250_reg.nr = UART_NR;
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+	if (uart_sysfs_create_uart_enable_ctrl()) {
+		ret = -ENOMEM;
+		goto out;
+	}
+#endif
 	ret = uart_register_driver(&serial8250_reg);
 #endif
 	if (ret)
@@ -1155,6 +1175,9 @@ unreg_uart_drv:
 	uart_unregister_driver(&serial8250_reg);
 #endif
 out:
+#ifndef CONFIG_INTEL_UART_ENABLE
+	intel_ce2700_config_atom_uartctrl(0);
+#endif
 	return ret;
 }
 

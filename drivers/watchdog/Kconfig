@@ -5,6 +5,7 @@
 
 menuconfig WATCHDOG
 	bool "Watchdog Timer Support"
+	default y
 	---help---
 	  If you say Y here (and to one of the following options) and create a
 	  character special file /dev/watchdog with major number 10 and minor
@@ -984,6 +985,23 @@ config ITCO_WDT
 	  To compile this driver as a module, choose M here: the
 	  module will be called iTCO_wdt.
 
+config ITCO_WDT_KEEP_RUNNING_ON_PROBE
+	bool "Keep the Intel TCO timer running after the driver is probed"
+	depends on ITCO_WDT
+	default n
+	---help---
+	  By default, the Intel TCO timer driver stops the timer (disabling
+	  the watchdog) once the driver has been probed. It will be restarted
+	  only when the watchdog device is opened and written, e.g. by a
+	  watchdog daemon. Enable this option if you want to have the driver
+	  leave the timer running, but ping it once when initially probing the
+	  device. This will give an additional heartbeat interval for a
+	  software daemon to start pinging the watchdog, but will reset the
+	  platform if it fails to start.
+
+	  Only enable this option if you have a watchdog daemon configured to
+	  run at boot!
+
 config ITCO_VENDOR_SUPPORT
 	bool "Intel TCO Timer/Watchdog Specific Vendor Support"
 	depends on ITCO_WDT
@@ -1047,7 +1065,6 @@ config KEMPLD_WDT
 config HPWDT_NMI_DECODING
 	bool "NMI decoding support for the HP ProLiant iLO2+ Hardware Watchdog Timer"
 	depends on HP_WATCHDOG
-	default y
 	help
 	  When an NMI occurs this feature will make the necessary BIOS calls to
 	  log the cause of the NMI.
@@ -1514,28 +1531,6 @@ config LANTIQ_WDT
 	depends on LANTIQ
 	help
 	  Hardware driver for the Lantiq SoC Watchdog Timer.
-
-config GRX500_IAP_WDT
-        tristate "GRX500 SoC watchdog for InterAptiv core"
-        depends on SOC_GRX500
-	select WATCHDOG_CORE
-        help
-          Hardware driver for the GRX500 SoC Watchdog Timer for
-	  InterAptiv core.
-
-config AVM_GRX500_IAP_WDT_NMI
-	bool "Use NMI for the watchdog's barking irq"
-	depends on GRX500_IAP_WDT && AVM_WATCHDOG_SHIM
-	help
-	  Configure the barking irq of the InterAptiv watchdog as an NMI.
-
-config GRX500_BOOTCORE_WDT
-        tristate "GRX500 SoC watchdog for Bootcore"
-        depends on SOC_TYPE_GRX500_TEP 
-	select WATCHDOG_CORE
-        help
-          Hardware driver for the GRX500 SoC Watchdog Timer for
-	  Bootcore core.
 
 config RALINK_WDT
 	tristate "Ralink SoC watchdog"

@@ -71,6 +71,16 @@
 #include "xhci-trace.h"
 #include "xhci-mtk.h"
 
+#if defined (CONFIG_AVM_KERNEL)
+/* 20180719 AVM/VGJ USB3 ports switchable */
+extern int usb3port_config;
+
+#define HUB_DEBOUNCE_TIMEOUT	2000
+#define HUB_DEBOUNCE_STEP	25
+#define HUB_DEBOUNCE_STABLE	100
+#endif
+
+
 /*
  * Returns zero if the TRB isn't in this segment, otherwise it returns the DMA
  * address of the TRB.
@@ -692,11 +702,16 @@ void xhci_unmap_td_bounce_buffer(struct xhci_hcd *xhci, struct xhci_ring *ring,
 	dma_unmap_single(dev, seg->bounce_dma, ring->bounce_buf_len,
 			 DMA_FROM_DEVICE);
 	/* for in tranfers we need to copy the data from bounce to sg */
-	len = sg_pcopy_from_buffer(urb->sg, urb->num_sgs, seg->bounce_buf,
-			     seg->bounce_len, seg->bounce_offs);
-	if (len != seg->bounce_len)
-		xhci_warn(xhci, "WARN Wrong bounce buffer read length: %zu != %d\n",
-				len, seg->bounce_len);
+	if (urb->num_sgs) {
+		len = sg_pcopy_from_buffer(urb->sg, urb->num_sgs, seg->bounce_buf,
+					   seg->bounce_len, seg->bounce_offs);
+		if (len != seg->bounce_len)
+			xhci_warn(xhci, "WARN Wrong bounce buffer read length: %zu != %d\n",
+				  len, seg->bounce_len);
+	} else {
+		memcpy(urb->transfer_buffer + seg->bounce_offs, seg->bounce_buf,
+		       seg->bounce_len);
+	}
 	seg->bounce_len = 0;
 	seg->bounce_offs = 0;
 }
@@ -1604,6 +1619,51 @@ static void handle_port_status(struct xhci_hcd *xhci,
 			port_id);
 
 	temp = readl(port_array[faked_port_index]);
+
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20180719 AVM/VGJ Disable USB3 if necessary when a device is connected */
+	if ((hcd->speed == HCD_USB3) && (temp & PORT_CONNECT)) {
+		if (!(usb3port_config & faked_port_index)) {
+			int total_time;
+
+			/* Disable Port as in xhci_hub_control */
+			xhci_warn(xhci, "Disable port %d\n", faked_port_index);
+			temp = xhci_port_state_to_neutral(temp);
+			/*
+			 * Clear all change bits, so that we get a new
+			 * connection event.
+			 */
+			temp |= PORT_CSC | PORT_PEC | PORT_WRC |
+				PORT_OCC | PORT_RC | PORT_PLC |
+				PORT_CEC;
+			writel(temp | PORT_PE,
+				port_array[faked_port_index]);
+			temp = readl(port_array[faked_port_index]);
+
+			/* Wait for the link to enter the disabled state as in hub_usb3_port_disable */
+			for (total_time = 0; ; total_time += HUB_DEBOUNCE_STEP) {
+				temp = readl(port_array[faked_port_index]);
+				xhci_warn(xhci, "waiting for port %d to disable, status = 0x%x\n", faked_port_index, temp);
+
+				if ((temp & USB_PORT_STAT_LINK_STATE) ==
+						USB_SS_PORT_LS_SS_DISABLED)
+					break;
+				if (total_time >= HUB_DEBOUNCE_TIMEOUT)
+					break;
+				msleep(HUB_DEBOUNCE_STEP);
+			}
+		}
+	}
+
+	/* 20180719 AVM/VGJ Enable USB3 if necessary when a device is disconnected */
+	if ((hcd->speed != HCD_USB3) && (temp & PORT_CSC) && !(temp & PORT_CONNECT)) {
+		if (!(usb3port_config & faked_port_index)) {
+			/* Enable port */
+			xhci_warn(xhci, "Enable port %d\n", faked_port_index);
+			xhci_set_link_state(xhci, xhci->usb3_ports, faked_port_index, USB_SS_PORT_LS_RX_DETECT);
+		}
+	}
+#endif
 	if (hcd->state == HC_STATE_SUSPENDED) {
 		xhci_dbg(xhci, "resume root hub\n");
 		usb_hcd_resume_root_hub(hcd);
@@ -2851,6 +2911,8 @@ static void queue_trb(struct xhci_hcd *xhci, struct xhci_ring *ring,
 	trb->field[0] = cpu_to_le32(field1);
 	trb->field[1] = cpu_to_le32(field2);
 	trb->field[2] = cpu_to_le32(field3);
+	/* make sure TRB is fully written before giving it to the controller */
+	wmb();
 	trb->field[3] = cpu_to_le32(field4);
 	inc_enq(xhci, ring, more_trbs_coming);
 }
@@ -3194,12 +3256,16 @@ static int xhci_align_td(struct xhci_hcd *xhci, struct urb *urb, u32 enqd_len,
 
 	/* create a max max_pkt sized bounce buffer pointed to by last trb */
 	if (usb_urb_dir_out(urb)) {
-		len = sg_pcopy_to_buffer(urb->sg, urb->num_sgs,
-				   seg->bounce_buf, new_buff_len, enqd_len);
-		if (len != new_buff_len)
-			xhci_warn(xhci,
-				"WARN Wrong bounce buffer write length: %zu != %d\n",
-				len, new_buff_len);
+		if (urb->num_sgs) {
+			len = sg_pcopy_to_buffer(urb->sg, urb->num_sgs,
+						 seg->bounce_buf, new_buff_len, enqd_len);
+			if (len != new_buff_len)
+				xhci_warn(xhci, "WARN Wrong bounce buffer write length: %zu != %d\n",
+					  len, new_buff_len);
+		} else {
+			memcpy(seg->bounce_buf, urb->transfer_buffer + enqd_len, new_buff_len);
+		}
+
 		seg->bounce_dma = dma_map_single(dev, seg->bounce_buf,
 						 max_pkt, DMA_TO_DEVICE);
 	} else {
@@ -3347,8 +3413,8 @@ int xhci_queue_bulk_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 			/* New sg entry */
 			--num_sgs;
 			sent_len -= block_len;
-			if (num_sgs != 0) {
-				sg = sg_next(sg);
+			sg = sg_next(sg);
+			if (num_sgs != 0 && sg) {
 				block_len = sg_dma_len(sg);
 				addr = (u64) sg_dma_address(sg);
 				addr += sent_len;

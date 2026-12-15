@@ -17,6 +17,10 @@
  * The list_for_each() macro wasn't appropriate for the sysctl loop.
  *  Removed it and replaced it with older style, 03/23/00, Bill Wendling
  */
+/*
+ * Includes Intel Corporation's changes dated: 2019.
+ * Changed portions - Copyright 2019, Intel Corporation.
+ */
 
 #include <linux/module.h>
 #include <linux/aio.h>
@@ -93,6 +97,10 @@
 
 #ifdef CONFIG_LOCKUP_DETECTOR
 #include <linux/nmi.h>
+#endif
+
+#ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
+extern int mount_exec_disabled;
 #endif
 
 #if defined(CONFIG_SYSCTL)
@@ -426,7 +434,7 @@ static struct ctl_table kern_table[] = {
 	},
 	{
 		.procname	= "sched_rr_timeslice_ms",
-		.data		= &sched_rr_timeslice,
+		.data		= &sysctl_sched_rr_timeslice,
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= sched_rr_handler,
@@ -663,6 +671,18 @@ static struct ctl_table kern_table[] = {
 	{
 		.procname	= "modules_disabled",
 		.data		= &modules_disabled,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		/* only handle a transition from default "0" to "1" */
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &one,
+		.extra2		= &one,
+	},
+#endif
+#ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
+	{
+		.procname	= "mount_exec_disabled",
+		.data		= &mount_exec_disabled,
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		/* only handle a transition from default "0" to "1" */

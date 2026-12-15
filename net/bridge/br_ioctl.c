@@ -104,8 +104,7 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 
 	return ret;
 }
-
-#ifdef CONFIG_MCAST_SNOOPING
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
 
 /* Set router port ioctl request */
 static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
@@ -132,14 +131,10 @@ static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
 
 	if (rp.type == IPV4) {
 		port->igmp_router_port = 1;
-		if (rp.expires) {
-			mod_timer(&port->igmp_router_timer, jiffies + rp.expires * HZ);
-		}
+		mod_timer(&port->igmp_router_timer, jiffies + rp.expires * HZ);
 	} else if (rp.type == IPV6) {
 		port->mld_router_port = 1;
-		if (rp.expires) {
-			mod_timer(&port->mld_router_timer, jiffies + rp.expires * HZ);
-		}
+		mod_timer(&port->mld_router_timer, jiffies + rp.expires * HZ);
 	} else {
 		dev_put(dev);
 		return -EINVAL;
@@ -172,7 +167,7 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 
 	/* allocate buffer large enough to accommodate the src list also */
 	buf = kmalloc(sizeof(struct br_grp_rec) + nsrc * sizeof(ipaddr_t), GFP_KERNEL);
-	if (buf == NULL)
+	if(buf == NULL)
 		return -ENOMEM;
 
 	/* Step 2. now copy the entire record */
@@ -206,7 +201,22 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 	kfree(buf);
 	return ret;
 }
-#endif /* CONFIG_MCAST_SNOOPING */
+
+/* Enable / Disable multicast snooping for particular bridge only */
+static int snooping_for_br_enable(struct net_bridge *br, struct ifreq *rq)
+{
+	bool   br_snooping_enabled;
+
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+
+	if (copy_from_user((void *) &br_snooping_enabled, rq->ifr_data, sizeof(bool)))
+		return -EFAULT;
+
+	br->this_br_snooping_enabled = br_snooping_enabled;
+	return 0;
+}
+#endif /* CONFIG_LTQ_MCAST_SNOOPING */
 
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
@@ -497,13 +507,16 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
-#ifdef CONFIG_MCAST_SNOOPING
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
 	case SIOCBRADDMGREC:
 	case SIOCBRDELMGREC:
 		return add_del_mg_entry(br, rq, cmd == SIOCBRADDMGREC);
 	case SIOCBRSETROUTERPORT:
 		return mcast_snoop_set_router_port(br, rq);
-#endif /* CONFIG_MCAST_SNOOPING */
+	case SIOCBRENABLESNOOPING:
+		return snooping_for_br_enable(br, rq);
+
+#endif /* CONFIG_LTQ_MCAST_SNOOPING */
 	}
 
 	br_debug(br, "Bridge does not support ioctl 0x%x\n", cmd);

@@ -1449,8 +1449,8 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 	retval = -ENODEV;
 
 	if (scsi_block_when_processing_errors(sdp)) {
-		/* == 20160222 AVM/VGJ - CHANGESET: STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/
-		/* == 20180329 AVM/VGJ - TUR wakes up suspended devices. Do it only if there is no media ==*/
+		/* == 20150928 AVM/WKR - STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/
+		/* == 20170208 AVM/VGJ - TUR wakes up suspended devices. Do it only if there is no media ==*/
 		retval = 0;
 		if (!sdkp->media_present) {
 			sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);

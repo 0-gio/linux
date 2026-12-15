@@ -35,6 +35,8 @@ KBUILD_CFLAGS += -mno-mmx -mno-sse
 KBUILD_CFLAGS += $(call cc-option,-ffreestanding)
 KBUILD_CFLAGS += $(call cc-option,-fno-stack-protector)
 KBUILD_CFLAGS += $(call cc-disable-warning, address-of-packed-member)
+# Disable relocation relaxation in case the link is not PIE.
+KBUILD_CFLAGS += $(call as-option,-Wa$(comma)-mrelax-relocations=no)
 
 KBUILD_AFLAGS  := $(KBUILD_CFLAGS) -D__ASSEMBLY__
 GCOV_PROFILE := n
@@ -110,7 +112,16 @@ quiet_cmd_check-and-link-vmlinux = LD      $@
 $(obj)/vmlinux: $(vmlinux-objs-y) FORCE
 	$(call if_changed,check-and-link-vmlinux)
 
-OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S
+# Strip comment section and export symbols for dissassemble-helper in avmterm
+OBJCOPYFLAGS_vmlinux.bin := -R .comment -S
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_addresses
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_names
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_num_syms
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_offsets
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_relative_base
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_token_index
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_token_table
+
 $(obj)/vmlinux.bin: vmlinux FORCE
 	$(call if_changed,objcopy)
 
