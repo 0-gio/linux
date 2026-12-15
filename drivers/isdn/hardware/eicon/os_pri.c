@@ -18,7 +18,6 @@
 #include "pc_maint.h"
 #include "dsp_tst.h"
 #include "diva_dma.h"
-#include "dsrv_pri.h"
 
 /* --------------------------------------------------------------------------
    OS Dependent part of XDI driver for DIVA PRI Adapter
@@ -487,7 +486,7 @@ diva_pri_start_adapter(PISDN_ADAPTER IoAdapter,
 	}
 	DIVA_OS_MEM_DETACH_ADDRESS(IoAdapter, boot);
 
-	IoAdapter->Initialized = true;
+	IoAdapter->Initialized = TRUE;
 
 	/*
 	   Check Interrupt
@@ -504,7 +503,7 @@ diva_pri_start_adapter(PISDN_ADAPTER IoAdapter,
 	if (!IoAdapter->IrqCount) {
 		DBG_ERR(("A: A(%d) interrupt test failed",
 			 IoAdapter->ANum))
-		IoAdapter->Initialized = false;
+		IoAdapter->Initialized = FALSE;
 		IoAdapter->stop(IoAdapter);
 		return (-1);
 	}
@@ -513,7 +512,7 @@ diva_pri_start_adapter(PISDN_ADAPTER IoAdapter,
 
 	diva_xdi_display_adapter_features(IoAdapter->ANum);
 
-	DBG_LOG(("A(%d) PRI adapter successfully started", IoAdapter->ANum))
+	DBG_LOG(("A(%d) PRI adapter successfull started", IoAdapter->ANum))
 	/*
 	   Register with DIDD
 	 */

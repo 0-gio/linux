@@ -7,20 +7,15 @@
  * Copyright (C) 1997, 1998, 1999, 2000, 2001, 2002 Ralf Baechle (ralf@gnu.org)
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  */
-#include <linux/hardirq.h>
+#include <linux/config.h>
 #include <linux/init.h>
-#include <linux/highmem.h>
 #include <linux/kernel.h>
-#include <linux/linkage.h>
 #include <linux/sched.h>
-#include <linux/smp.h>
 #include <linux/mm.h>
-#include <linux/module.h>
 #include <linux/bitops.h>
 
 #include <asm/bcache.h>
 #include <asm/bootinfo.h>
-#include <asm/cache.h>
 #include <asm/cacheops.h>
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
@@ -28,62 +23,28 @@
 #include <asm/page.h>
 #include <asm/pgtable.h>
 #include <asm/r4kcache.h>
-#include <asm/sections.h>
 #include <asm/system.h>
 #include <asm/mmu_context.h>
 #include <asm/war.h>
-#include <asm/cacheflush.h> /* for run_uncached() */
 
-
-/*
- * Special Variant of smp_call_function for use by cache functions:
- *
- *  o No return value
- *  o collapses to normal function call on UP kernels
- *  o collapses to normal function call on systems with a single shared
- *    primary cache.
- */
-static inline void r4k_on_each_cpu(void (*func) (void *info), void *info,
-                                   int wait)
-{
-	preempt_disable();
-
-#if !defined(CONFIG_MIPS_MT_SMP) && !defined(CONFIG_MIPS_MT_SMTC)
-	smp_call_function(func, info, wait);
-#endif
-	func(info);
-	preempt_enable();
-}
-
-#if defined(CONFIG_MIPS_CMP)
-#define cpu_has_safe_index_cacheops 0
-#else
-#define cpu_has_safe_index_cacheops 1
-#endif
-
-/*
- * Must die.
- */
-static unsigned long icache_size __read_mostly;
-static unsigned long dcache_size __read_mostly;
-static unsigned long scache_size __read_mostly;
+static unsigned long icache_size, dcache_size, scache_size;
 
 /*
  * Dummy cache handling routines for machines without boardcaches
  */
-static void cache_noop(void) {}
+static void no_sc_noop(void) {}
 
 static struct bcache_ops no_sc_ops = {
-	.bc_enable = (void *)cache_noop,
-	.bc_disable = (void *)cache_noop,
-	.bc_wback_inv = (void *)cache_noop,
-	.bc_inv = (void *)cache_noop
+	.bc_enable = (void *)no_sc_noop,
+	.bc_disable = (void *)no_sc_noop,
+	.bc_wback_inv = (void *)no_sc_noop,
+	.bc_inv = (void *)no_sc_noop
 };
 
 struct bcache_ops *bcops = &no_sc_ops;
 
-#define cpu_is_r4600_v1_x()	((read_c0_prid() & 0xfffffff0) == 0x00002010)
-#define cpu_is_r4600_v2_x()	((read_c0_prid() & 0xfffffff0) == 0x00002020)
+#define cpu_is_r4600_v1_x()	((read_c0_prid() & 0xfffffff0) == 0x2010)
+#define cpu_is_r4600_v2_x()	((read_c0_prid() & 0xfffffff0) == 0x2020)
 
 #define R4600_HIT_CACHEOP_WAR_IMPL					\
 do {									\
@@ -101,56 +62,38 @@ static inline void r4k_blast_dcache_page_dc32(unsigned long addr)
 	blast_dcache32_page(addr);
 }
 
-static inline void r4k_blast_dcache_page_dc64(unsigned long addr)
-{
-	R4600_HIT_CACHEOP_WAR_IMPL;
-	blast_dcache64_page(addr);
-}
-
-static void __cpuinit r4k_blast_dcache_page_setup(void)
+static inline void r4k_blast_dcache_page_setup(void)
 {
 	unsigned long  dc_lsize = cpu_dcache_line_size();
 
-	if (dc_lsize == 0)
-		r4k_blast_dcache_page = (void *)cache_noop;
-	else if (dc_lsize == 16)
+	if (dc_lsize == 16)
 		r4k_blast_dcache_page = blast_dcache16_page;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache_page = r4k_blast_dcache_page_dc32;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache_page = r4k_blast_dcache_page_dc64;
 }
 
 static void (* r4k_blast_dcache_page_indexed)(unsigned long addr);
 
-static void __cpuinit r4k_blast_dcache_page_indexed_setup(void)
+static inline void r4k_blast_dcache_page_indexed_setup(void)
 {
 	unsigned long dc_lsize = cpu_dcache_line_size();
 
-	if (dc_lsize == 0)
-		r4k_blast_dcache_page_indexed = (void *)cache_noop;
-	else if (dc_lsize == 16)
+	if (dc_lsize == 16)
 		r4k_blast_dcache_page_indexed = blast_dcache16_page_indexed;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache_page_indexed = blast_dcache32_page_indexed;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache_page_indexed = blast_dcache64_page_indexed;
 }
 
 static void (* r4k_blast_dcache)(void);
 
-static void __cpuinit r4k_blast_dcache_setup(void)
+static inline void r4k_blast_dcache_setup(void)
 {
 	unsigned long dc_lsize = cpu_dcache_line_size();
 
-	if (dc_lsize == 0)
-		r4k_blast_dcache = (void *)cache_noop;
-	else if (dc_lsize == 16)
+	if (dc_lsize == 16)
 		r4k_blast_dcache = blast_dcache16;
 	else if (dc_lsize == 32)
 		r4k_blast_dcache = blast_dcache32;
-	else if (dc_lsize == 64)
-		r4k_blast_dcache = blast_dcache64;
 }
 
 /* force code alignment (used for TX49XX_ICACHE_INDEX_INV_WAR) */
@@ -183,14 +126,14 @@ static inline void tx49_blast_icache32(void)
 
 	CACHE32_UNROLL32_ALIGN2;
 	/* I'm in even chunk.  blast odd chunks */
-	for (ws = 0; ws < ws_end; ws += ws_inc)
-		for (addr = start + 0x400; addr < end; addr += 0x400 * 2)
-			cache32_unroll32(addr|ws, Index_Invalidate_I);
+	for (ws = 0; ws < ws_end; ws += ws_inc) 
+		for (addr = start + 0x400; addr < end; addr += 0x400 * 2) 
+			cache32_unroll32(addr|ws,Index_Invalidate_I);
 	CACHE32_UNROLL32_ALIGN;
 	/* I'm in odd chunk.  blast even chunks */
-	for (ws = 0; ws < ws_end; ws += ws_inc)
-		for (addr = start; addr < end; addr += 0x400 * 2)
-			cache32_unroll32(addr|ws, Index_Invalidate_I);
+	for (ws = 0; ws < ws_end; ws += ws_inc) 
+		for (addr = start; addr < end; addr += 0x400 * 2) 
+			cache32_unroll32(addr|ws,Index_Invalidate_I);
 }
 
 static inline void blast_icache32_r4600_v1_page_indexed(unsigned long page)
@@ -204,8 +147,7 @@ static inline void blast_icache32_r4600_v1_page_indexed(unsigned long page)
 
 static inline void tx49_blast_icache32_page_indexed(unsigned long page)
 {
-	unsigned long indexmask = current_cpu_data.icache.waysize - 1;
-	unsigned long start = INDEX_BASE + (page & indexmask);
+	unsigned long start = page;
 	unsigned long end = start + PAGE_SIZE;
 	unsigned long ws_inc = 1UL << current_cpu_data.icache.waybit;
 	unsigned long ws_end = current_cpu_data.icache.ways <<
@@ -214,25 +156,23 @@ static inline void tx49_blast_icache32_page_indexed(unsigned long page)
 
 	CACHE32_UNROLL32_ALIGN2;
 	/* I'm in even chunk.  blast odd chunks */
-	for (ws = 0; ws < ws_end; ws += ws_inc)
-		for (addr = start + 0x400; addr < end; addr += 0x400 * 2)
-			cache32_unroll32(addr|ws, Index_Invalidate_I);
+	for (ws = 0; ws < ws_end; ws += ws_inc) 
+		for (addr = start + 0x400; addr < end; addr += 0x400 * 2) 
+			cache32_unroll32(addr|ws,Index_Invalidate_I);
 	CACHE32_UNROLL32_ALIGN;
 	/* I'm in odd chunk.  blast even chunks */
-	for (ws = 0; ws < ws_end; ws += ws_inc)
-		for (addr = start; addr < end; addr += 0x400 * 2)
-			cache32_unroll32(addr|ws, Index_Invalidate_I);
+	for (ws = 0; ws < ws_end; ws += ws_inc) 
+		for (addr = start; addr < end; addr += 0x400 * 2) 
+			cache32_unroll32(addr|ws,Index_Invalidate_I);
 }
 
 static void (* r4k_blast_icache_page)(unsigned long addr);
 
-static void __cpuinit r4k_blast_icache_page_setup(void)
+static inline void r4k_blast_icache_page_setup(void)
 {
 	unsigned long ic_lsize = cpu_icache_line_size();
 
-	if (ic_lsize == 0)
-		r4k_blast_icache_page = (void *)cache_noop;
-	else if (ic_lsize == 16)
+	if (ic_lsize == 16)
 		r4k_blast_icache_page = blast_icache16_page;
 	else if (ic_lsize == 32)
 		r4k_blast_icache_page = blast_icache32_page;
@@ -243,21 +183,19 @@ static void __cpuinit r4k_blast_icache_page_setup(void)
 
 static void (* r4k_blast_icache_page_indexed)(unsigned long addr);
 
-static void __cpuinit r4k_blast_icache_page_indexed_setup(void)
+static inline void r4k_blast_icache_page_indexed_setup(void)
 {
 	unsigned long ic_lsize = cpu_icache_line_size();
 
-	if (ic_lsize == 0)
-		r4k_blast_icache_page_indexed = (void *)cache_noop;
-	else if (ic_lsize == 16)
+	if (ic_lsize == 16)
 		r4k_blast_icache_page_indexed = blast_icache16_page_indexed;
 	else if (ic_lsize == 32) {
-		if (R4600_V1_INDEX_ICACHEOP_WAR && cpu_is_r4600_v1_x())
-			r4k_blast_icache_page_indexed =
-				blast_icache32_r4600_v1_page_indexed;
-		else if (TX49XX_ICACHE_INDEX_INV_WAR)
+		if (TX49XX_ICACHE_INDEX_INV_WAR)
 			r4k_blast_icache_page_indexed =
 				tx49_blast_icache32_page_indexed;
+		else if (R4600_V1_INDEX_ICACHEOP_WAR && cpu_is_r4600_v1_x())
+			r4k_blast_icache_page_indexed =
+				blast_icache32_r4600_v1_page_indexed;
 		else
 			r4k_blast_icache_page_indexed =
 				blast_icache32_page_indexed;
@@ -267,13 +205,11 @@ static void __cpuinit r4k_blast_icache_page_indexed_setup(void)
 
 static void (* r4k_blast_icache)(void);
 
-static void __cpuinit r4k_blast_icache_setup(void)
+static inline void r4k_blast_icache_setup(void)
 {
 	unsigned long ic_lsize = cpu_icache_line_size();
 
-	if (ic_lsize == 0)
-		r4k_blast_icache = (void *)cache_noop;
-	else if (ic_lsize == 16)
+	if (ic_lsize == 16)
 		r4k_blast_icache = blast_icache16;
 	else if (ic_lsize == 32) {
 		if (R4600_V1_INDEX_ICACHEOP_WAR && cpu_is_r4600_v1_x())
@@ -288,13 +224,11 @@ static void __cpuinit r4k_blast_icache_setup(void)
 
 static void (* r4k_blast_scache_page)(unsigned long addr);
 
-static void __cpuinit r4k_blast_scache_page_setup(void)
+static inline void r4k_blast_scache_page_setup(void)
 {
 	unsigned long sc_lsize = cpu_scache_line_size();
 
-	if (scache_size == 0)
-		r4k_blast_scache_page = (void *)cache_noop;
-	else if (sc_lsize == 16)
+	if (sc_lsize == 16)
 		r4k_blast_scache_page = blast_scache16_page;
 	else if (sc_lsize == 32)
 		r4k_blast_scache_page = blast_scache32_page;
@@ -306,13 +240,11 @@ static void __cpuinit r4k_blast_scache_page_setup(void)
 
 static void (* r4k_blast_scache_page_indexed)(unsigned long addr);
 
-static void __cpuinit r4k_blast_scache_page_indexed_setup(void)
+static inline void r4k_blast_scache_page_indexed_setup(void)
 {
 	unsigned long sc_lsize = cpu_scache_line_size();
 
-	if (scache_size == 0)
-		r4k_blast_scache_page_indexed = (void *)cache_noop;
-	else if (sc_lsize == 16)
+	if (sc_lsize == 16)
 		r4k_blast_scache_page_indexed = blast_scache16_page_indexed;
 	else if (sc_lsize == 32)
 		r4k_blast_scache_page_indexed = blast_scache32_page_indexed;
@@ -324,13 +256,11 @@ static void __cpuinit r4k_blast_scache_page_indexed_setup(void)
 
 static void (* r4k_blast_scache)(void);
 
-static void __cpuinit r4k_blast_scache_setup(void)
+static inline void r4k_blast_scache_setup(void)
 {
 	unsigned long sc_lsize = cpu_scache_line_size();
 
-	if (scache_size == 0)
-		r4k_blast_scache = (void *)cache_noop;
-	else if (sc_lsize == 16)
+	if (sc_lsize == 16)
 		r4k_blast_scache = blast_scache16;
 	else if (sc_lsize == 32)
 		r4k_blast_scache = blast_scache32;
@@ -340,66 +270,56 @@ static void __cpuinit r4k_blast_scache_setup(void)
 		r4k_blast_scache = blast_scache128;
 }
 
+/*
+ * This is former mm's flush_cache_all() which really should be
+ * flush_cache_vunmap these days ...
+ */
+static inline void local_r4k_flush_cache_all(void * args)
+{
+	r4k_blast_dcache();
+	r4k_blast_icache();
+}
+
+static void r4k_flush_cache_all(void)
+{
+	if (!cpu_has_dc_aliases)
+		return;
+
+	on_each_cpu(local_r4k_flush_cache_all, NULL, 1, 1);
+}
+
 static inline void local_r4k___flush_cache_all(void * args)
 {
-#if defined(CONFIG_CPU_LOONGSON2)
-	r4k_blast_scache();
-	return;
-#endif
 	r4k_blast_dcache();
 	r4k_blast_icache();
 
-	switch (current_cpu_type()) {
+	switch (current_cpu_data.cputype) {
 	case CPU_R4000SC:
 	case CPU_R4000MC:
 	case CPU_R4400SC:
 	case CPU_R4400MC:
 	case CPU_R10000:
 	case CPU_R12000:
-	case CPU_R14000:
 		r4k_blast_scache();
 	}
 }
 
 static void r4k___flush_cache_all(void)
 {
-	r4k_on_each_cpu(local_r4k___flush_cache_all, NULL, 1);
-}
-
-static inline int has_valid_asid(const struct mm_struct *mm)
-{
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
-	int i;
-
-	for_each_online_cpu(i)
-		if (cpu_context(i, mm))
-			return 1;
-
-	return 0;
-#else
-	return cpu_context(smp_processor_id(), mm);
-#endif
-}
-
-static void r4k__flush_cache_vmap(void)
-{
-	r4k_blast_dcache();
-}
-
-static void r4k__flush_cache_vunmap(void)
-{
-	r4k_blast_dcache();
+	on_each_cpu(local_r4k___flush_cache_all, NULL, 1, 1);
 }
 
 static inline void local_r4k_flush_cache_range(void * args)
 {
 	struct vm_area_struct *vma = args;
-	int exec = vma->vm_flags & VM_EXEC;
+	int exec;
 
-	if (!(has_valid_asid(vma->vm_mm)))
+	if (!(cpu_context(smp_processor_id(), vma->vm_mm)))
 		return;
 
-	r4k_blast_dcache();
+	exec = vma->vm_flags & VM_EXEC;
+	if (cpu_has_dc_aliases || exec)
+		r4k_blast_dcache();
 	if (exec)
 		r4k_blast_icache();
 }
@@ -407,34 +327,28 @@ static inline void local_r4k_flush_cache_range(void * args)
 static void r4k_flush_cache_range(struct vm_area_struct *vma,
 	unsigned long start, unsigned long end)
 {
-	int exec = vma->vm_flags & VM_EXEC;
-
-	if (cpu_has_dc_aliases || (exec && !cpu_has_ic_fills_f_dc))
-		r4k_on_each_cpu(local_r4k_flush_cache_range, vma, 1);
+	on_each_cpu(local_r4k_flush_cache_range, vma, 1, 1);
 }
 
 static inline void local_r4k_flush_cache_mm(void * args)
 {
 	struct mm_struct *mm = args;
 
-	if (!has_valid_asid(mm))
+	if (!cpu_context(smp_processor_id(), mm))
 		return;
+
+	r4k_blast_dcache();
+	r4k_blast_icache();
 
 	/*
 	 * Kludge alert.  For obscure reasons R4000SC and R4400SC go nuts if we
 	 * only flush the primary caches but R10000 and R12000 behave sane ...
-	 * R4000SC and R4400SC indexed S-cache ops also invalidate primary
-	 * caches, so we can bail out early.
 	 */
-	if (current_cpu_type() == CPU_R4000SC ||
-	    current_cpu_type() == CPU_R4000MC ||
-	    current_cpu_type() == CPU_R4400SC ||
-	    current_cpu_type() == CPU_R4400MC) {
+	if (current_cpu_data.cputype == CPU_R4000SC ||
+	    current_cpu_data.cputype == CPU_R4000MC ||
+	    current_cpu_data.cputype == CPU_R4400SC ||
+	    current_cpu_data.cputype == CPU_R4400MC)
 		r4k_blast_scache();
-		return;
-	}
-
-	r4k_blast_dcache();
 }
 
 static void r4k_flush_cache_mm(struct mm_struct *mm)
@@ -442,99 +356,91 @@ static void r4k_flush_cache_mm(struct mm_struct *mm)
 	if (!cpu_has_dc_aliases)
 		return;
 
-	r4k_on_each_cpu(local_r4k_flush_cache_mm, mm, 1);
+	on_each_cpu(local_r4k_flush_cache_mm, mm, 1, 1);
 }
 
 struct flush_cache_page_args {
 	struct vm_area_struct *vma;
-	unsigned long addr;
-	unsigned long pfn;
+	unsigned long page;
 };
 
 static inline void local_r4k_flush_cache_page(void *args)
 {
 	struct flush_cache_page_args *fcp_args = args;
 	struct vm_area_struct *vma = fcp_args->vma;
-	unsigned long addr = fcp_args->addr;
-	struct page *page = pfn_to_page(fcp_args->pfn);
+	unsigned long page = fcp_args->page;
 	int exec = vma->vm_flags & VM_EXEC;
 	struct mm_struct *mm = vma->vm_mm;
-	int map_coherent = 0;
 	pgd_t *pgdp;
-	pud_t *pudp;
 	pmd_t *pmdp;
 	pte_t *ptep;
-	void *vaddr;
 
-	/*
-	 * If ownes no valid ASID yet, cannot possibly have gotten
-	 * this page into the cache.
-	 */
-	if (!has_valid_asid(mm))
-		return;
-
-	addr &= PAGE_MASK;
-	pgdp = pgd_offset(mm, addr);
-	pudp = pud_offset(pgdp, addr);
-	pmdp = pmd_offset(pudp, addr);
-	ptep = pte_offset(pmdp, addr);
+	page &= PAGE_MASK;
+	pgdp = pgd_offset(mm, page);
+	pmdp = pmd_offset(pgdp, page);
+	ptep = pte_offset(pmdp, page);
 
 	/*
 	 * If the page isn't marked valid, the page cannot possibly be
 	 * in the cache.
 	 */
-	if (!(pte_present(*ptep)))
+	if (!(pte_val(*ptep) & _PAGE_PRESENT))
 		return;
 
-	if ((mm == current->active_mm) && (pte_val(*ptep) & _PAGE_VALID))
-		vaddr = NULL;
-	else {
-		/*
-		 * Use kmap_coherent or kmap_atomic to do flushes for
-		 * another ASID than the current one.
-		 */
-		map_coherent = (cpu_has_dc_aliases &&
-				page_mapped(page) && !Page_dcache_dirty(page));
-		if (map_coherent)
-			vaddr = kmap_coherent(page, addr);
-		else
-			vaddr = kmap_atomic(page, KM_USER0);
-		addr = (unsigned long)vaddr;
+	/*
+	 * Doing flushes for another ASID than the current one is
+	 * too difficult since stupid R4k caches do a TLB translation
+	 * for every cache flush operation.  So we do indexed flushes
+	 * in that case, which doesn't overly flush the cache too much.
+	 */
+	if ((mm == current->active_mm) && (pte_val(*ptep) & _PAGE_VALID)) {
+		if (cpu_has_dc_aliases || (exec && !cpu_has_ic_fills_f_dc)) {
+			r4k_blast_dcache_page(page);
+			if (exec && !cpu_icache_snoops_remote_store)
+				r4k_blast_scache_page(page);
+		}
+		if (exec)
+			r4k_blast_icache_page(page);
+
+		return;
 	}
 
+	/*
+	 * Do indexed flush, too much work to get the (possible) TLB refills
+	 * to work correctly.
+	 */
+	page = INDEX_BASE + (page & (dcache_size - 1));
 	if (cpu_has_dc_aliases || (exec && !cpu_has_ic_fills_f_dc)) {
-		r4k_blast_dcache_page(addr);
+		r4k_blast_dcache_page_indexed(page);
 		if (exec && !cpu_icache_snoops_remote_store)
-			r4k_blast_scache_page(addr);
+			r4k_blast_scache_page_indexed(page);
 	}
 	if (exec) {
-		if (vaddr && cpu_has_vtag_icache && mm == current->active_mm) {
+		if (cpu_has_vtag_icache) {
 			int cpu = smp_processor_id();
 
-			if (cpu_context(cpu, mm) != 0)
-				drop_mmu_context(mm, cpu);
+			if (cpu_context(cpu, vma->vm_mm) != 0)
+				drop_mmu_context(vma->vm_mm, cpu);
 		} else
-			r4k_blast_icache_page(addr);
-	}
-
-	if (vaddr) {
-		if (map_coherent)
-			kunmap_coherent();
-		else
-			kunmap_atomic(vaddr, KM_USER0);
+			r4k_blast_icache_page_indexed(page);
 	}
 }
 
-static void r4k_flush_cache_page(struct vm_area_struct *vma,
-	unsigned long addr, unsigned long pfn)
+static void r4k_flush_cache_page(struct vm_area_struct *vma, unsigned long page, unsigned long pfn)
 {
 	struct flush_cache_page_args args;
 
-	args.vma = vma;
-	args.addr = addr;
-	args.pfn = pfn;
+	/*
+	 * If ownes no valid ASID yet, cannot possibly have gotten
+	 * this page into the cache.
+	 */
+	if (cpu_context(smp_processor_id(), vma->vm_mm) == 0)
+		return;
 
-	r4k_on_each_cpu(local_r4k_flush_cache_page, &args, 1);
+	args.vma = vma;
+	args.page = page;
+
+	on_each_cpu(local_r4k_flush_cache_page, &args, 1, 1);
 }
 
 static inline void local_r4k_flush_data_cache_page(void * addr)
@@ -544,11 +450,7 @@ static inline void local_r4k_flush_data_cache_page(void * addr)
 
 static void r4k_flush_data_cache_page(unsigned long addr)
 {
-	if (in_atomic())
-		local_r4k_flush_data_cache_page((void *)addr);
-	else
-		r4k_on_each_cpu(local_r4k_flush_data_cache_page, (void *) addr,
-			        1);
+	on_each_cpu(local_r4k_flush_data_cache_page, (void *) addr, 1, 1);
 }
 
 struct flush_icache_range_args {
@@ -556,30 +458,63 @@ struct flush_icache_range_args {
 	unsigned long end;
 };
 
-static inline void local_r4k_flush_icache_range(unsigned long start, unsigned long end)
+static inline void local_r4k_flush_icache_range(void *args)
 {
+	struct flush_icache_range_args *fir_args = args;
+	unsigned long dc_lsize = current_cpu_data.dcache.linesz;
+	unsigned long ic_lsize = current_cpu_data.icache.linesz;
+	unsigned long sc_lsize = current_cpu_data.scache.linesz;
+	unsigned long start = fir_args->start;
+	unsigned long end = fir_args->end;
+	unsigned long addr, aend;
+
 	if (!cpu_has_ic_fills_f_dc) {
-		if (end - start >= dcache_size) {
+		if (end - start > dcache_size) {
 			r4k_blast_dcache();
 		} else {
-			R4600_HIT_CACHEOP_WAR_IMPL;
-			protected_blast_dcache_range(start, end);
+			addr = start & ~(dc_lsize - 1);
+			aend = (end - 1) & ~(dc_lsize - 1);
+
+			while (1) {
+				/* Hit_Writeback_Inv_D */
+				protected_writeback_dcache_line(addr);
+				if (addr == aend)
+					break;
+				addr += dc_lsize;
+			}
+		}
+
+		if (!cpu_icache_snoops_remote_store) {
+			if (end - start > scache_size) {
+				r4k_blast_scache();
+			} else {
+				addr = start & ~(sc_lsize - 1);
+				aend = (end - 1) & ~(sc_lsize - 1);
+
+				while (1) {
+					/* Hit_Writeback_Inv_D */
+					protected_writeback_scache_line(addr);
+					if (addr == aend)
+						break;
+					addr += sc_lsize;
+				}
+			}
 		}
 	}
 
 	if (end - start > icache_size)
 		r4k_blast_icache();
-	else
-		protected_blast_icache_range(start, end);
-}
-
-static inline void local_r4k_flush_icache_range_ipi(void *args)
-{
-	struct flush_icache_range_args *fir_args = args;
-	unsigned long start = fir_args->start;
-	unsigned long end = fir_args->end;
-
-	local_r4k_flush_icache_range(start, end);
+	else {
+		addr = start & ~(ic_lsize - 1);
+		aend = (end - 1) & ~(ic_lsize - 1);
+		while (1) {
+			/* Hit_Invalidate_I */
+			protected_flush_icache_line(addr);
+			if (addr == aend)
+				break;
+			addr += ic_lsize;
+		}
+	}
 }
 
 static void r4k_flush_icache_range(unsigned long start, unsigned long end)
@@ -589,22 +524,110 @@ static void r4k_flush_icache_range(unsigned long start, unsigned long end)
 	args.start = start;
 	args.end = end;
 
-	r4k_on_each_cpu(local_r4k_flush_icache_range_ipi, &args, 1);
-	instruction_hazard();
+	on_each_cpu(local_r4k_flush_icache_range, &args, 1, 1);
 }
+
+/*
+ * Ok, this seriously sucks.  We use them to flush a user page but don't
+ * know the virtual address, so we have to blast away the whole icache
+ * which is significantly more expensive than the real thing.  Otoh we at
+ * least know the kernel address of the page so we can flush it
+ * selectivly.
+ */
+
+struct flush_icache_page_args {
+	struct vm_area_struct *vma;
+	struct page *page;
+};
+
+static inline void local_r4k_flush_icache_page(void *args)
+{
+	struct flush_icache_page_args *fip_args = args;
+	struct vm_area_struct *vma = fip_args->vma;
+	struct page *page = fip_args->page;
+
+	/*
+	 * Tricky ...  Because we don't know the virtual address we've got the
+	 * choice of either invalidating the entire primary and secondary
+	 * caches or invalidating the secondary caches also.  With the subset
+	 * enforcment on R4000SC, R4400SC, R10000 and R12000 invalidating the
+	 * secondary cache will result in any entries in the primary caches
+	 * also getting invalidated which hopefully is a bit more economical.
+	 */
+	if (cpu_has_subset_pcaches) {
+		unsigned long addr = (unsigned long) page_address(page);
+
+		r4k_blast_scache_page(addr);
+		ClearPageDcacheDirty(page);
+
+		return;
+	}
+
+	if (!cpu_has_ic_fills_f_dc) {
+		unsigned long addr = (unsigned long) page_address(page);
+		r4k_blast_dcache_page(addr);
+		if (!cpu_icache_snoops_remote_store)
+			r4k_blast_scache_page(addr);
+		ClearPageDcacheDirty(page);
+	}
+
+	/*
+	 * We're not sure of the virtual address(es) involved here, so
+	 * we have to flush the entire I-cache.
+	 */
+	if (cpu_has_vtag_icache) {
+		int cpu = smp_processor_id();
+
+		if (cpu_context(cpu, vma->vm_mm) != 0)
+			drop_mmu_context(vma->vm_mm, cpu);
+	} else
+		r4k_blast_icache();
+}
+
+static void r4k_flush_icache_page(struct vm_area_struct *vma,
+	struct page *page)
+{
+	struct flush_icache_page_args args;
+
+	/*
+	 * If there's no context yet, or the page isn't executable, no I-cache
+	 * flush is needed.
+	 */
+	if (!(vma->vm_flags & VM_EXEC))
+		return;
+
+	args.vma = vma;
+	args.page = page;
+
+	on_each_cpu(local_r4k_flush_icache_page, &args, 1, 1);
+}
+
 
 #ifdef CONFIG_DMA_NONCOHERENT
 
 static void r4k_dma_cache_wback_inv(unsigned long addr, unsigned long size)
 {
+	unsigned long end, a;
+
 	/* Catch bad driver code */
 	BUG_ON(size == 0);
 
-	if (cpu_has_inclusive_pcaches) {
-		if (size >= scache_size)
+	if (cpu_has_subset_pcaches) {
+		unsigned long sc_lsize = current_cpu_data.scache.linesz;
+
+		if (size >= scache_size) {
 			r4k_blast_scache();
-		else
-			blast_scache_range(addr, addr + size);
+			return;
+		}
+
+		a = addr & ~(sc_lsize - 1);
+		end = (addr + size - 1) & ~(sc_lsize - 1);
+		while (1) {
+			flush_scache_line(a);	/* Hit_Writeback_Inv_SD */
+			if (a == end)
+				break;
+			a += sc_lsize;
+		}
 		return;
 	}
 
@@ -613,11 +636,20 @@ static void r4k_dma_cache_wback_inv(unsigned long addr, unsigned long size)
 	 * subset property so we have to flush the primary caches
 	 * explicitly
 	 */
-	if (cpu_has_safe_index_cacheops && size >= dcache_size) {
+	if (size >= dcache_size) {
 		r4k_blast_dcache();
 	} else {
+		unsigned long dc_lsize = current_cpu_data.dcache.linesz;
+
 		R4600_HIT_CACHEOP_WAR_IMPL;
-		blast_dcache_range(addr, addr + size);
+		a = addr & ~(dc_lsize - 1);
+		end = (addr + size - 1) & ~(dc_lsize - 1);
+		while (1) {
+			flush_dcache_line(a);	/* Hit_Writeback_Inv_D */
+			if (a == end)
+				break;
+			a += dc_lsize;
+		}
 	}
 
 	bc_wback_inv(addr, size);
@@ -625,42 +657,44 @@ static void r4k_dma_cache_wback_inv(unsigned long addr, unsigned long size)
 
 static void r4k_dma_cache_inv(unsigned long addr, unsigned long size)
 {
+	unsigned long end, a;
+
 	/* Catch bad driver code */
 	BUG_ON(size == 0);
 
-	if (cpu_has_inclusive_pcaches) {
-		if (size >= scache_size)
-			r4k_blast_scache();
-		else {
-			unsigned long lsize = cpu_scache_line_size();
-			unsigned long almask = ~(lsize - 1);
+	if (cpu_has_subset_pcaches) {
+		unsigned long sc_lsize = current_cpu_data.scache.linesz;
 
-			/*
-			 * There is no clearly documented alignment requirement
-			 * for the cache instruction on MIPS processors and
-			 * some processors, among them the RM5200 and RM7000
-			 * QED processors will throw an address error for cache
-			 * hit ops with insufficient alignment.  Solved by
-			 * aligning the address to cache line size.
-			 */
-			cache_op(Hit_Writeback_Inv_SD, addr & almask);
-			cache_op(Hit_Writeback_Inv_SD,
-				 (addr + size - 1) & almask);
-			blast_inv_scache_range(addr, addr + size);
+		if (size >= scache_size) {
+			r4k_blast_scache();
+			return;
+		}
+
+		a = addr & ~(sc_lsize - 1);
+		end = (addr + size - 1) & ~(sc_lsize - 1);
+		while (1) {
+			flush_scache_line(a);	/* Hit_Writeback_Inv_SD */
+			if (a == end)
+				break;
+			a += sc_lsize;
 		}
 		return;
 	}
 
-	if (cpu_has_safe_index_cacheops && size >= dcache_size) {
+	if (size >= dcache_size) {
 		r4k_blast_dcache();
 	} else {
-		unsigned long lsize = cpu_dcache_line_size();
-		unsigned long almask = ~(lsize - 1);
+		unsigned long dc_lsize = current_cpu_data.dcache.linesz;
 
 		R4600_HIT_CACHEOP_WAR_IMPL;
-		cache_op(Hit_Writeback_Inv_D, addr & almask);
-		cache_op(Hit_Writeback_Inv_D, (addr + size - 1)  & almask);
-		blast_inv_dcache_range(addr, addr + size);
+		a = addr & ~(dc_lsize - 1);
+		end = (addr + size - 1) & ~(dc_lsize - 1);
+		while (1) {
+			flush_dcache_line(a);	/* Hit_Writeback_Inv_D */
+			if (a == end)
+				break;
+			a += dc_lsize;
+		}
 	}
 
 	bc_inv(addr, size);
@@ -674,27 +708,25 @@ static void r4k_dma_cache_inv(unsigned long addr, unsigned long size)
  */
 static void local_r4k_flush_cache_sigtramp(void * arg)
 {
-	unsigned long ic_lsize = cpu_icache_line_size();
-	unsigned long dc_lsize = cpu_dcache_line_size();
-	unsigned long sc_lsize = cpu_scache_line_size();
+	unsigned long ic_lsize = current_cpu_data.icache.linesz;
+	unsigned long dc_lsize = current_cpu_data.dcache.linesz;
+	unsigned long sc_lsize = current_cpu_data.scache.linesz;
 	unsigned long addr = (unsigned long) arg;
 
 	R4600_HIT_CACHEOP_WAR_IMPL;
-	if (dc_lsize)
-		protected_writeback_dcache_line(addr & ~(dc_lsize - 1));
-	if (!cpu_icache_snoops_remote_store && scache_size)
+	protected_writeback_dcache_line(addr & ~(dc_lsize - 1));
+	if (!cpu_icache_snoops_remote_store)
 		protected_writeback_scache_line(addr & ~(sc_lsize - 1));
-	if (ic_lsize)
-		protected_flush_icache_line(addr & ~(ic_lsize - 1));
+	protected_flush_icache_line(addr & ~(ic_lsize - 1));
 	if (MIPS4K_ICACHE_REFILL_WAR) {
 		__asm__ __volatile__ (
 			".set push\n\t"
 			".set noat\n\t"
 			".set mips3\n\t"
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 			"la	$at,1f\n\t"
 #endif
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 			"dla	$at,1f\n\t"
 #endif
 			"cache	%0,($at)\n\t"
@@ -710,7 +742,7 @@ static void local_r4k_flush_cache_sigtramp(void * arg)
 
 static void r4k_flush_cache_sigtramp(unsigned long addr)
 {
-	r4k_on_each_cpu(local_r4k_flush_cache_sigtramp, (void *) addr, 1);
+	on_each_cpu(local_r4k_flush_cache_sigtramp, (void *) addr, 1, 1);
 }
 
 static void r4k_flush_icache_all(void)
@@ -730,7 +762,6 @@ static inline void rm7k_erratum31(void)
 
 	for (addr = INDEX_BASE; addr <= INDEX_BASE + 4096; addr += ic_lsize) {
 		__asm__ __volatile__ (
-			".set push\n\t"
 			".set noreorder\n\t"
 			".set mips3\n\t"
 			"cache\t%1, 0(%0)\n\t"
@@ -745,17 +776,18 @@ static inline void rm7k_erratum31(void)
 			"cache\t%1, 0x1000(%0)\n\t"
 			"cache\t%1, 0x2000(%0)\n\t"
 			"cache\t%1, 0x3000(%0)\n\t"
-			".set pop\n"
+			".set\tmips0\n\t"
+			".set\treorder\n\t"
 			:
 			: "r" (addr), "i" (Index_Store_Tag_I), "i" (Fill));
 	}
 }
 
-static char *way_string[] __cpuinitdata = { NULL, "direct mapped", "2-way",
+static char *way_string[] __initdata = { NULL, "direct mapped", "2-way",
 	"3-way", "4-way", "5-way", "6-way", "7-way", "8-way"
 };
 
-static void __cpuinit probe_pcache(void)
+static void __init probe_pcache(void)
 {
 	struct cpuinfo_mips *c = &current_cpu_data;
 	unsigned int config = read_c0_config();
@@ -771,12 +803,12 @@ static void __cpuinit probe_pcache(void)
 		icache_size = 1 << (12 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 2;
-		c->icache.waybit = __ffs(icache_size/2);
+		c->icache.waybit = ffs(icache_size/2) - 1;
 
 		dcache_size = 1 << (12 + ((config & CONF_DC) >> 6));
 		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
 		c->dcache.ways = 2;
-		c->dcache.waybit= __ffs(dcache_size/2);
+		c->dcache.waybit= ffs(dcache_size/2) - 1;
 
 		c->options |= MIPS_CPU_CACHE_CDEX_P;
 		break;
@@ -793,7 +825,7 @@ static void __cpuinit probe_pcache(void)
 		c->dcache.ways = 2;
 		c->dcache.waybit = 0;
 
-		c->options |= MIPS_CPU_CACHE_CDEX_P | MIPS_CPU_PREFETCH;
+		c->options |= MIPS_CPU_CACHE_CDEX_P;
 		break;
 
 	case CPU_TX49XX:
@@ -808,7 +840,6 @@ static void __cpuinit probe_pcache(void)
 		c->dcache.waybit = 0;
 
 		c->options |= MIPS_CPU_CACHE_CDEX_P;
-		c->options |= MIPS_CPU_PREFETCH;
 		break;
 
 	case CPU_R4000PC:
@@ -833,7 +864,6 @@ static void __cpuinit probe_pcache(void)
 
 	case CPU_R10000:
 	case CPU_R12000:
-	case CPU_R14000:
 		icache_size = 1 << (12 + ((config & R10K_CONF_IC) >> 29));
 		c->icache.linesz = 64;
 		c->icache.ways = 2;
@@ -848,27 +878,26 @@ static void __cpuinit probe_pcache(void)
 		break;
 
 	case CPU_VR4133:
-		write_c0_config(config & ~VR41_CONF_P4K);
+		write_c0_config(config & ~CONF_EB);
 	case CPU_VR4131:
 		/* Workaround for cache instruction bug of VR4131 */
 		if (c->processor_id == 0x0c80U || c->processor_id == 0x0c81U ||
 		    c->processor_id == 0x0c82U) {
-			config |= 0x00400000U;
-			if (c->processor_id == 0x0c80U)
-				config |= VR41_CONF_BP;
+			config &= ~0x00000030U;
+			config |= 0x00410000U;
 			write_c0_config(config);
-		} else
-			c->options |= MIPS_CPU_CACHE_CDEX_P;
-
+		}
 		icache_size = 1 << (10 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 2;
-		c->icache.waybit = __ffs(icache_size/2);
+		c->icache.waybit = ffs(icache_size/2) - 1;
 
 		dcache_size = 1 << (10 + ((config & CONF_DC) >> 6));
 		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
 		c->dcache.ways = 2;
-		c->dcache.waybit = __ffs(dcache_size/2);
+		c->dcache.waybit = ffs(dcache_size/2) - 1;
+
+		c->options |= MIPS_CPU_CACHE_CDEX_P;
 		break;
 
 	case CPU_VR41XX:
@@ -897,35 +926,17 @@ static void __cpuinit probe_pcache(void)
 		icache_size = 1 << (12 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 4;
-		c->icache.waybit = __ffs(icache_size / c->icache.ways);
+		c->icache.waybit = ffs(icache_size / c->icache.ways) - 1;
 
 		dcache_size = 1 << (12 + ((config & CONF_DC) >> 6));
 		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
 		c->dcache.ways = 4;
-		c->dcache.waybit = __ffs(dcache_size / c->dcache.ways);
+		c->dcache.waybit = ffs(dcache_size / c->dcache.ways) - 1;
 
 #if !defined(CONFIG_SMP) || !defined(RM9000_CDEX_SMP_WAR)
 		c->options |= MIPS_CPU_CACHE_CDEX_P;
 #endif
 		c->options |= MIPS_CPU_PREFETCH;
-		break;
-
-	case CPU_LOONGSON2:
-		icache_size = 1 << (12 + ((config & CONF_IC) >> 9));
-		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
-		if (prid & 0x3)
-			c->icache.ways = 4;
-		else
-			c->icache.ways = 2;
-		c->icache.waybit = 0;
-
-		dcache_size = 1 << (12 + ((config & CONF_DC) >> 6));
-		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
-		if (prid & 0x3)
-			c->dcache.ways = 4;
-		else
-			c->dcache.ways = 2;
-		c->dcache.waybit = 0;
 		break;
 
 	default:
@@ -948,7 +959,7 @@ static void __cpuinit probe_pcache(void)
 		icache_size = c->icache.sets *
 		              c->icache.ways *
 		              c->icache.linesz;
-		c->icache.waybit = __ffs(icache_size/c->icache.ways);
+		c->icache.waybit = ffs(icache_size/c->icache.ways) - 1;
 
 		if (config & 0x8)		/* VI bit */
 			c->icache.flags |= MIPS_CACHE_VTAG;
@@ -968,7 +979,7 @@ static void __cpuinit probe_pcache(void)
 		dcache_size = c->dcache.sets *
 		              c->dcache.ways *
 		              c->dcache.linesz;
-		c->dcache.waybit = __ffs(dcache_size/c->dcache.ways);
+		c->dcache.waybit = ffs(dcache_size/c->dcache.ways) - 1;
 
 		c->options |= MIPS_CPU_PREFETCH;
 		break;
@@ -991,10 +1002,8 @@ static void __cpuinit probe_pcache(void)
 	c->icache.waysize = icache_size / c->icache.ways;
 	c->dcache.waysize = dcache_size / c->dcache.ways;
 
-	c->icache.sets = c->icache.linesz ?
-		icache_size / (c->icache.linesz * c->icache.ways) : 0;
-	c->dcache.sets = c->dcache.linesz ?
-		dcache_size / (c->dcache.linesz * c->dcache.ways) : 0;
+	c->icache.sets = icache_size / (c->icache.linesz * c->icache.ways);
+	c->dcache.sets = dcache_size / (c->dcache.linesz * c->dcache.ways);
 
 	/*
 	 * R10000 and R12000 P-caches are odd in a positive way.  They're 32kB
@@ -1002,33 +1011,9 @@ static void __cpuinit probe_pcache(void)
 	 * normally they'd suffer from aliases but magic in the hardware deals
 	 * with that for us so we don't need to take care ourselves.
 	 */
-	switch (c->cputype) {
-	case CPU_20KC:
-	case CPU_25KF:
-	case CPU_SB1:
-	case CPU_SB1A:
-		c->dcache.flags |= MIPS_CACHE_PINDEX;
-		break;
-
-	case CPU_R10000:
-	case CPU_R12000:
-	case CPU_R14000:
-		break;
-
-	case CPU_24K:
-	case CPU_34K:
-	case CPU_74K:
-	case CPU_1004K:
-		if ((read_c0_config7() & (1 << 16))) {
-			/* effectively physically indexed dcache,
-			   thus no virtual aliases. */
-			c->dcache.flags |= MIPS_CACHE_PINDEX;
-			break;
-		}
-	default:
+	if (c->cputype != CPU_R10000 && c->cputype != CPU_R12000)
 		if (c->dcache.waysize > PAGE_SIZE)
-			c->dcache.flags |= MIPS_CACHE_ALIASES;
-	}
+		        c->dcache.flags |= MIPS_CACHE_ALIASES;
 
 	switch (c->cputype) {
 	case CPU_20KC:
@@ -1039,30 +1024,18 @@ static void __cpuinit probe_pcache(void)
 		c->icache.flags |= MIPS_CACHE_VTAG;
 		break;
 
-	case CPU_ALCHEMY:
+	case CPU_AU1500:
 		c->icache.flags |= MIPS_CACHE_IC_F_DC;
 		break;
 	}
 
-#ifdef  CONFIG_CPU_LOONGSON2
-	/*
-	 * LOONGSON2 has 4 way icache, but when using indexed cache op,
-	 * one op will act on all 4 ways
-	 */
-	c->icache.ways = 1;
-#endif
-
 	printk("Primary instruction cache %ldkB, %s, %s, linesize %d bytes.\n",
 	       icache_size >> 10,
-	       c->icache.flags & MIPS_CACHE_VTAG ? "VIVT" : "VIPT",
+	       cpu_has_vtag_icache ? "virtually tagged" : "physically tagged",
 	       way_string[c->icache.ways], c->icache.linesz);
 
-	printk("Primary data cache %ldkB, %s, %s, %s, linesize %d bytes\n",
-	       dcache_size >> 10, way_string[c->dcache.ways],
-	       (c->dcache.flags & MIPS_CACHE_PINDEX) ? "PIPT" : "VIPT",
-	       (c->dcache.flags & MIPS_CACHE_ALIASES) ?
-			"cache aliases" : "no aliases",
-	       c->dcache.linesz);
+	printk("Primary data cache %ldkB, %s, linesize %d bytes.\n",
+	       dcache_size >> 10, way_string[c->dcache.ways], c->dcache.linesz);
 }
 
 /*
@@ -1071,16 +1044,18 @@ static void __cpuinit probe_pcache(void)
  * executes in KSEG1 space or else you will crash and burn badly.  You have
  * been warned.
  */
-static int __cpuinit probe_scache(void)
+static int __init probe_scache(void)
 {
+	extern unsigned long stext;
 	unsigned long flags, addr, begin, end, pow2;
 	unsigned int config = read_c0_config();
 	struct cpuinfo_mips *c = &current_cpu_data;
+	int tmp;
 
 	if (config & CONF_SC)
 		return 0;
 
-	begin = (unsigned long) &_stext;
+	begin = (unsigned long) &stext;
 	begin &= ~((4 * 1024 * 1024) - 1);
 	end = begin + (4 * 1024 * 1024);
 
@@ -1108,6 +1083,7 @@ static int __cpuinit probe_scache(void)
 
 	/* Now search for the wrap around point. */
 	pow2 = (128 * 1024);
+	tmp = 0;
 	for (addr = begin + (128 * 1024); addr < end; addr = begin + pow2) {
 		cache_op(Index_Load_Tag_SD, addr);
 		__asm__ __volatile__("nop; nop; nop; nop;"); /* hazard... */
@@ -1126,52 +1102,35 @@ static int __cpuinit probe_scache(void)
 	return 1;
 }
 
-#if defined(CONFIG_CPU_LOONGSON2)
-static void __init loongson2_sc_init(void)
-{
-	struct cpuinfo_mips *c = &current_cpu_data;
-
-	scache_size = 512*1024;
-	c->scache.linesz = 32;
-	c->scache.ways = 4;
-	c->scache.waybit = 0;
-	c->scache.waysize = scache_size / (c->scache.ways);
-	c->scache.sets = scache_size / (c->scache.linesz * c->scache.ways);
-	pr_info("Unified secondary cache %ldkB %s, linesize %d bytes.\n",
-	       scache_size >> 10, way_string[c->scache.ways], c->scache.linesz);
-
-	c->options |= MIPS_CPU_INCLUSIVE_CACHES;
-}
-#endif
-
+typedef int (*probe_func_t)(unsigned long);
 extern int r5k_sc_init(void);
 extern int rm7k_sc_init(void);
-extern int mips_sc_init(void);
 
-static void __cpuinit setup_scache(void)
+static void __init setup_scache(void)
 {
 	struct cpuinfo_mips *c = &current_cpu_data;
 	unsigned int config = read_c0_config();
+	probe_func_t probe_scache_kseg1;
 	int sc_present = 0;
 
 	/*
 	 * Do the probing thing on R4000SC and R4400SC processors.  Other
 	 * processors don't have a S-cache that would be relevant to the
-	 * Linux memory management.
+	 * Linux memory managment.
 	 */
 	switch (c->cputype) {
 	case CPU_R4000SC:
 	case CPU_R4000MC:
 	case CPU_R4400SC:
 	case CPU_R4400MC:
-		sc_present = run_uncached(probe_scache);
+		probe_scache_kseg1 = (probe_func_t) (CKSEG1ADDR(&probe_scache));
+		sc_present = probe_scache_kseg1(config);
 		if (sc_present)
 			c->options |= MIPS_CPU_CACHE_CDEX_S;
 		break;
 
 	case CPU_R10000:
 	case CPU_R12000:
-	case CPU_R14000:
 		scache_size = 0x80000 << ((config & R10K_CONF_SS) >> 16);
 		c->scache.linesz = 64 << ((config >> 13) & 1);
 		c->scache.ways = 2;
@@ -1193,35 +1152,17 @@ static void __cpuinit setup_scache(void)
 #endif
 		return;
 
-#if defined(CONFIG_CPU_LOONGSON2)
-	case CPU_LOONGSON2:
-		loongson2_sc_init();
-		return;
-#endif
-
 	default:
-		if (c->isa_level == MIPS_CPU_ISA_M32R1 ||
-		    c->isa_level == MIPS_CPU_ISA_M32R2 ||
-		    c->isa_level == MIPS_CPU_ISA_M64R1 ||
-		    c->isa_level == MIPS_CPU_ISA_M64R2) {
-#ifdef CONFIG_MIPS_CPU_SCACHE
-			if (mips_sc_init ()) {
-				scache_size = c->scache.ways * c->scache.sets * c->scache.linesz;
-				printk("MIPS secondary cache %ldkB, %s, linesize %d bytes.\n",
-				       scache_size >> 10,
-				       way_string[c->scache.ways], c->scache.linesz);
-			}
-#else
-			if (!(c->scache.flags & MIPS_CACHE_NOT_PRESENT))
-				panic("Dunno how to handle MIPS32 / MIPS64 second level cache");
-#endif
-			return;
-		}
 		sc_present = 0;
 	}
 
 	if (!sc_present)
 		return;
+
+	if ((c->isa_level == MIPS_CPU_ISA_M32 ||
+	     c->isa_level == MIPS_CPU_ISA_M64) &&
+	    !(c->scache.flags & MIPS_CACHE_NOT_PRESENT))
+		panic("Dunno how to handle MIPS32 / MIPS64 second level cache");
 
 	/* compute a couple of other cache variables */
 	c->scache.waysize = scache_size / c->scache.ways;
@@ -1231,75 +1172,12 @@ static void __cpuinit setup_scache(void)
 	printk("Unified secondary cache %ldkB %s, linesize %d bytes.\n",
 	       scache_size >> 10, way_string[c->scache.ways], c->scache.linesz);
 
-	c->options |= MIPS_CPU_INCLUSIVE_CACHES;
+	c->options |= MIPS_CPU_SUBSET_CACHES;
 }
 
-void au1x00_fixup_config_od(void)
+static inline void coherency_setup(void)
 {
-	/*
-	 * c0_config.od (bit 19) was write only (and read as 0)
-	 * on the early revisions of Alchemy SOCs.  It disables the bus
-	 * transaction overlapping and needs to be set to fix various errata.
-	 */
-	switch (read_c0_prid()) {
-	case 0x00030100: /* Au1000 DA */
-	case 0x00030201: /* Au1000 HA */
-	case 0x00030202: /* Au1000 HB */
-	case 0x01030200: /* Au1500 AB */
-	/*
-	 * Au1100 errata actually keeps silence about this bit, so we set it
-	 * just in case for those revisions that require it to be set according
-	 * to the (now gone) cpu table.
-	 */
-	case 0x02030200: /* Au1100 AB */
-	case 0x02030201: /* Au1100 BA */
-	case 0x02030202: /* Au1100 BC */
-		set_c0_config(1 << 19);
-		break;
-	}
-}
-
-/* CP0 hazard avoidance. */
-#define NXP_BARRIER()							\
-	 __asm__ __volatile__(						\
-	".set noreorder\n\t"						\
-	"nop; nop; nop; nop; nop; nop;\n\t"				\
-	".set reorder\n\t")
-
-static void nxp_pr4450_fixup_config(void)
-{
-	unsigned long config0;
-
-	config0 = read_c0_config();
-
-	/* clear all three cache coherency fields */
-	config0 &= ~(0x7 | (7 << 25) | (7 << 28));
-	config0 |= (((_page_cachable_default >> _CACHE_SHIFT) <<  0) |
-		    ((_page_cachable_default >> _CACHE_SHIFT) << 25) |
-		    ((_page_cachable_default >> _CACHE_SHIFT) << 28));
-	write_c0_config(config0);
-	NXP_BARRIER();
-}
-
-static int __cpuinitdata cca = -1;
-
-static int __init cca_setup(char *str)
-{
-	get_option(&str, &cca);
-
-	return 1;
-}
-
-__setup("cca=", cca_setup);
-
-static void __cpuinit coherency_setup(void)
-{
-	if (cca < 0 || cca > 7)
-		cca = read_c0_config() & CONF_CM_CMASK;
-	_page_cachable_default = cca << _CACHE_SHIFT;
-
-	pr_debug("Using cache attribute %d\n", cca);
-	change_c0_config(CONF_CM_CMASK, cca);
+	change_c0_config(CONF_CM_CMASK, CONF_CM_DEFAULT);
 
 	/*
 	 * c0_status.cu=0 specifies that updates by the sc instruction use
@@ -1308,7 +1186,7 @@ static void __cpuinit coherency_setup(void)
 	 * this bit and; some wire it to zero, others like Toshiba had the
 	 * silly idea of putting something else there ...
 	 */
-	switch (current_cpu_type()) {
+	switch (current_cpu_data.cputype) {
 	case CPU_R4000PC:
 	case CPU_R4000SC:
 	case CPU_R4000MC:
@@ -1317,253 +1195,29 @@ static void __cpuinit coherency_setup(void)
 	case CPU_R4400MC:
 		clear_c0_config(CONF_CU);
 		break;
-	/*
-	 * We need to catch the early Alchemy SOCs with
-	 * the write-only co_config.od bit and set it back to one on:
-	 * Au1000 rev DA, HA, HB;  Au1100 AB, BA, BC, Au1500 AB
-	 */
-	case CPU_ALCHEMY:
-		au1x00_fixup_config_od();
-		break;
-
-	case PRID_IMP_PR4450:
-		nxp_pr4450_fixup_config();
-		break;
 	}
 }
 
-#if defined(CONFIG_DMA_NONCOHERENT)
-
-static int __cpuinitdata coherentio;
-
-static int __init setcoherentio(char *str)
-{
-	coherentio = 1;
-
-	return 1;
-}
-
-__setup("coherentio", setcoherentio);
-#endif
-
-#ifdef CONFIG_IFX_VPE_CACHE_SPLIT /* Code for splitting the cache ways among VPEs. */
-
-#include <asm/mipsmtregs.h>
-#include <asm/setup.h>
-
-/*
- * By default, vpe_icache_shared and vpe_dcache_shared
- * values are 1 i.e., both icache and dcache are shared
- * among the VPEs.
- */
-
-int vpe_icache_shared = 1;
-static int __init vpe_icache_shared_val(char *str)
-{
-       get_option(&str, &vpe_icache_shared);
-       return 1;
-}
-__setup("vpe_icache_shared=", vpe_icache_shared_val);
-EXPORT_SYMBOL(vpe_icache_shared);
-int vpe_dcache_shared = 1;
-static int __init vpe_dcache_shared_val(char *str)
-{
-       get_option(&str, &vpe_dcache_shared);
-       return 1;
-}
-__setup("vpe_dcache_shared=", vpe_dcache_shared_val);
-EXPORT_SYMBOL(vpe_dcache_shared);
-
-/*
- * Software is required to make atleast one icache
- * way available for a VPE at all times i.e., one
- * can't assign all the icache ways to one VPE.
- */
-
-int icache_way0 = 0;
-static int __init icache_way0_val(char *str)
-{
-       get_option(&str, &icache_way0);
-       return 1;
-}
-__setup("icache_way0=", icache_way0_val);
-
-int icache_way1 = 0;
-static int __init icache_way1_val(char *str)
-{
-       get_option(&str, &icache_way1);
-       return 1;
-}
-__setup("icache_way1=", icache_way1_val);
-
-int icache_way2 = 0;
-static int __init icache_way2_val(char *str)
-{
-       get_option(&str, &icache_way2);
-       return 1;
-}
-__setup("icache_way2=", icache_way2_val);
-
-int icache_way3 = 0;
-static int __init icache_way3_val(char *str)
-{
-       get_option(&str, &icache_way3);
-       return 1;
-}
-__setup("icache_way3=", icache_way3_val);
-
-int dcache_way0 = 0;
-static int __init dcache_way0_val(char *str)
-{
-       get_option(&str, &dcache_way0);
-       return 1;
-}
-__setup("dcache_way0=", dcache_way0_val);
-
-int dcache_way1 = 0;
-static int __init dcache_way1_val(char *str)
-{
-       get_option(&str, &dcache_way1);
-       return 1;
-}
-__setup("dcache_way1=", dcache_way1_val);
- 
-int dcache_way2 = 0;
-static int __init dcache_way2_val(char *str)
-{
-       get_option(&str, &dcache_way2);
-       return 1;
-}
-__setup("dcache_way2=", dcache_way2_val);
-
-int dcache_way3 = 0;
-static int __init dcache_way3_val(char *str)
-{
-	get_option(&str, &dcache_way3);
-	return 1;
-}
-__setup("dcache_way3=", dcache_way3_val);
-
-#endif /* endif CONFIG_IFX_VPE_CACHE_SPLIT */
-
-/*--- #define DISPLAY_CACHE_ENTRIES ---*/
-#if defined(DISPLAY_CACHE_ENTRIES)
-#define CACHE_DISPLAY(a) printk("%s waysize: %d, sets: %d, ways: %d, linesz: %d, waybit: %d, flags: %d\n", #a, \
-                                                                    current_cpu_data.a.waysize, \
-                                                                    current_cpu_data.a.sets, \
-                                                                    current_cpu_data.a.ways, \
-                                                                    current_cpu_data.a.linesz, \
-                                                                    current_cpu_data.a.waybit, \
-                                                                    current_cpu_data.a.flags \
-                            );
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void display_cache_value(void) {
-    CACHE_DISPLAY(scache);
-    CACHE_DISPLAY(icache);
-    CACHE_DISPLAY(dcache);
-    CACHE_DISPLAY(tcache);
-}
-#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
-void __cpuinit r4k_cache_init(void)
+void __init ld_mmu_r4xx0(void)
 {
 	extern void build_clear_page(void);
 	extern void build_copy_page(void);
-	extern char __weak except_vec2_generic;
-	extern char __weak except_vec2_sb1;
+	extern char except_vec2_generic;
+	extern char except_vec2_generic_end;
 	struct cpuinfo_mips *c = &current_cpu_data;
+    unsigned int len;
 
-    /*--------------------------------------------------------------------------------------*\
-     * ENABLE for write back allocate
-    \*--------------------------------------------------------------------------------------*/
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
-	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
-#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
-
-	switch (c->cputype) {
-	case CPU_SB1:
-	case CPU_SB1A:
-		set_uncached_handler(0x100, &except_vec2_sb1, 0x80);
-		break;
-
-	default:
-		set_uncached_handler(0x100, &except_vec2_generic, 0x80);
-		break;
-	}
-
-#ifdef CONFIG_IFX_VPE_CACHE_SPLIT
-       /*
-        * We split the cache ways appropriately among the VPEs
-        * based on cache ways values we received as command line
-        * arguments
-        */
-       if ( (!vpe_icache_shared) || (!vpe_dcache_shared) ){
-
-               /* PCP bit must be 1 to split the cache */
-              if(read_c0_mvpconf0() & MVPCONF0_PCP) {
-
-                       /* Set CPA bit which enables us to modify VPEOpt register */
-                       write_c0_mvpcontrol((read_c0_mvpcontrol()) | MVPCONTROL_CPA);
-
-                       if ( !vpe_icache_shared ){
-                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_ICS);
-                               /*
-                                * If any cache way is 1, then that way is denied
-                                * in VPE0. Otherwise assign that way to VPE0.
-                                */
-                               printk(KERN_DEBUG "icache is split\n");
-                               printk(KERN_DEBUG "icache_way0=%d icache_way1=%d icache_way2=%d icache_way3=%d\n",
-                                       icache_way0, icache_way1,icache_way2, icache_way3);
-                               if (icache_way0)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX0 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX0 );
-                               if (icache_way1)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX1 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX1 );
-                               if (icache_way2)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX2 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX2 );
-                               if (icache_way3)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX3 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX3 );
-                       }
-                       if ( !vpe_dcache_shared ) {
-                               /*
-                                * If any cache way is 1, then that way is denied
-                                * in VPE0. Otherwise assign that way to VPE0.
-                                */
-                               printk(KERN_DEBUG "dcache is split\n");
-                               printk(KERN_DEBUG "dcache_way0=%d dcache_way1=%d dcache_way2=%d dcache_way3=%d\n",
-                                       dcache_way0, dcache_way1, dcache_way2, dcache_way3);
-                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_DCS);
-                               if (dcache_way0)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX0 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX0 );
-                               if (dcache_way1)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX1 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX1 );
-                               if (dcache_way2)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX2 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX2 );
-                               if (dcache_way3)
-                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX3 );
-                               else
-                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX3 );
-                       }
-               }
-       }
-#endif /* endif CONFIG_IFX_VPE_CACHE_SPLIT */
+	/* Default cache error handler for R4000 and R5000 family */
+    len = (unsigned int)&except_vec2_generic_end - (unsigned int)&except_vec2_generic;
+    printk("[ld_mmu_r4xx0] memcpy((void *)(CAC_BASE   + 0x100), &except_vec2_generic, 0x%x)\n", len);
+	memcpy((void *)(CAC_BASE   + 0x100), &except_vec2_generic, len);
+	memcpy((void *)(UNCAC_BASE + 0x100), &except_vec2_generic, len);
 
 	probe_pcache();
 	setup_scache();
+
+	if (c->dcache.sets * c->dcache.ways > PAGE_SIZE)
+		c->dcache.flags |= MIPS_CACHE_ALIASES;
 
 	r4k_blast_dcache_page_setup();
 	r4k_blast_dcache_page_indexed_setup();
@@ -1580,48 +1234,31 @@ void __cpuinit r4k_cache_init(void)
 	 * This code supports virtually indexed processors and will be
 	 * unnecessarily inefficient on physically indexed processors.
 	 */
-	if (c->dcache.linesz)
-		shm_align_mask = max_t( unsigned long,
-					c->dcache.sets * c->dcache.linesz - 1,
-					PAGE_SIZE - 1);
-	else
-		shm_align_mask = PAGE_SIZE-1;
+	shm_align_mask = max_t( unsigned long,
+				c->dcache.sets * c->dcache.linesz - 1,
+				PAGE_SIZE - 1);
 
-	__flush_cache_vmap	= r4k__flush_cache_vmap;
-	__flush_cache_vunmap	= r4k__flush_cache_vunmap;
-
-	flush_cache_all		= cache_noop;
+	flush_cache_all		= r4k_flush_cache_all;
 	__flush_cache_all	= r4k___flush_cache_all;
 	flush_cache_mm		= r4k_flush_cache_mm;
 	flush_cache_page	= r4k_flush_cache_page;
+	flush_icache_page	= r4k_flush_icache_page;
 	flush_cache_range	= r4k_flush_cache_range;
 
 	flush_cache_sigtramp	= r4k_flush_cache_sigtramp;
 	flush_icache_all	= r4k_flush_icache_all;
-	local_flush_data_cache_page	= local_r4k_flush_data_cache_page;
 	flush_data_cache_page	= r4k_flush_data_cache_page;
 	flush_icache_range	= r4k_flush_icache_range;
-	local_flush_icache_range	= local_r4k_flush_icache_range;
 
-#if defined(CONFIG_DMA_NONCOHERENT)
-	if (coherentio) {
-		_dma_cache_wback_inv	= (void *)cache_noop;
-		_dma_cache_wback	= (void *)cache_noop;
-		_dma_cache_inv		= (void *)cache_noop;
-	} else {
-		_dma_cache_wback_inv	= r4k_dma_cache_wback_inv;
-		_dma_cache_wback	= r4k_dma_cache_wback_inv;
-		_dma_cache_inv		= r4k_dma_cache_inv;
-	}
+#ifdef CONFIG_DMA_NONCOHERENT
+	_dma_cache_wback_inv	= r4k_dma_cache_wback_inv;
+	_dma_cache_wback	= r4k_dma_cache_wback_inv;
+	_dma_cache_inv		= r4k_dma_cache_inv;
 #endif
+
+	__flush_cache_all();
+	coherency_setup();
 
 	build_clear_page();
 	build_copy_page();
-#if !defined(CONFIG_MIPS_CMP)
-	local_r4k___flush_cache_all(NULL);
-#endif
-	coherency_setup();
-#if defined(DISPLAY_CACHE_ENTRIES)
-    display_cache_value();
-#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 }

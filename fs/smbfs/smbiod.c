@@ -5,6 +5,7 @@
  *  Copyright (C) 2001, Urban Widmark
  */
 
+#include <linux/config.h>
 
 #include <linux/sched.h>
 #include <linux/kernel.h>
@@ -16,9 +17,9 @@
 #include <linux/init.h>
 #include <linux/file.h>
 #include <linux/dcache.h>
+#include <linux/smp_lock.h>
 #include <linux/module.h>
 #include <linux/net.h>
-#include <linux/kthread.h>
 #include <net/ip.h>
 
 #include <linux/smb_fs.h>
@@ -39,13 +40,13 @@ enum smbiod_state {
 };
 
 static enum smbiod_state smbiod_state = SMBIOD_DEAD;
-static struct task_struct *smbiod_thread;
+static pid_t smbiod_pid;
 static DECLARE_WAIT_QUEUE_HEAD(smbiod_wait);
 static LIST_HEAD(smb_servers);
 static DEFINE_SPINLOCK(servers_lock);
 
 #define SMBIOD_DATA_READY	(1<<0)
-static unsigned long smbiod_flags;
+static long smbiod_flags;
 
 static int smbiod(void *);
 static int smbiod_start(void);
@@ -66,29 +67,20 @@ void smbiod_wake_up(void)
  */
 static int smbiod_start(void)
 {
-	struct task_struct *tsk;
-	int err = 0;
-
+	pid_t pid;
 	if (smbiod_state != SMBIOD_DEAD)
 		return 0;
 	smbiod_state = SMBIOD_STARTING;
 	__module_get(THIS_MODULE);
 	spin_unlock(&servers_lock);
-	tsk = kthread_run(smbiod, NULL, "smbiod");
-	if (IS_ERR(tsk)) {
-		err = PTR_ERR(tsk);
+	pid = kernel_thread(smbiod, NULL, 0);
+	if (pid < 0)
 		module_put(THIS_MODULE);
-	}
 
 	spin_lock(&servers_lock);
-	if (err < 0) {
-		smbiod_state = SMBIOD_DEAD;
-		smbiod_thread = NULL;
-	} else {
-		smbiod_state = SMBIOD_RUNNING;
-		smbiod_thread = tsk;
-	}
-	return err;
+	smbiod_state = pid < 0 ? SMBIOD_DEAD : SMBIOD_RUNNING;
+	smbiod_pid = pid;
+	return pid;
 }
 
 /*
@@ -151,7 +143,7 @@ int smbiod_retry(struct smb_sb_info *server)
 {
 	struct list_head *head;
 	struct smb_request *req;
-	struct pid *pid = get_pid(server->conn_pid);
+	pid_t pid = server->conn_pid;
 	int result = 0;
 
 	VERBOSE("state: %d\n", server->state);
@@ -191,7 +183,8 @@ int smbiod_retry(struct smb_sb_info *server)
 		if (req->rq_flags & SMB_REQ_RETRY) {
 			/* must move the request to the xmitq */
 			VERBOSE("retrying request %p on recvq\n", req);
-			list_move(&req->rq_queue, &server->xmitq);
+			list_del(&req->rq_queue);
+			list_add(&req->rq_queue, &server->xmitq);
 			continue;
 		}
 #endif
@@ -206,7 +199,7 @@ int smbiod_retry(struct smb_sb_info *server)
 
 	smb_close_socket(server);
 
-	if (!pid) {
+	if (pid == 0) {
 		/* FIXME: this is fatal, umount? */
 		printk(KERN_ERR "smb_retry: no connection process\n");
 		server->state = CONN_RETRIED;
@@ -221,18 +214,17 @@ int smbiod_retry(struct smb_sb_info *server)
 	/*
 	 * Note: use the "priv" flag, as a user process may need to reconnect.
 	 */
-	result = kill_pid(pid, SIGUSR1, 1);
+	result = kill_proc(pid, SIGUSR1, 1);
 	if (result) {
 		/* FIXME: this is most likely fatal, umount? */
 		printk(KERN_ERR "smb_retry: signal failed [%d]\n", result);
 		goto out;
 	}
-	VERBOSE("signalled pid %d\n", pid_nr(pid));
+	VERBOSE("signalled pid %d\n", pid);
 
 	/* FIXME: The retried requests should perhaps get a "time boost". */
 
 out:
-	put_pid(pid);
 	return result;
 }
 
@@ -298,6 +290,10 @@ out:
  */
 static int smbiod(void *unused)
 {
+	daemonize("smbiod");
+
+	allow_signal(SIGKILL);
+
 	VERBOSE("SMB Kernel thread starting (%d) ...\n", current->pid);
 
 	for (;;) {

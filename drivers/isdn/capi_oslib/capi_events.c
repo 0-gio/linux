@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/semaphore.h>
 #include "capi_events.h"

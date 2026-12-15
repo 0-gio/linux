@@ -19,7 +19,7 @@
 #ifndef _AVM_EVENT_H_
 #define _AVM_EVENT_H_
 
-#include <linux/kernel.h>
+
 #include "avm_sammel.h"
 
 #if !defined(DEBUG_SAMMEL)

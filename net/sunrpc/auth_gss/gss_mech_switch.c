@@ -6,14 +6,14 @@
  *
  *  J. Bruce Fields   <bfields@umich.edu>
  *
- *  Redistribution and use in source and binary forms, with or without
+ *  Redistribution and use in source and binary forms, with or without 
  *  modification, are permitted provided that the following conditions
  *  are met:
  *
  *  1. Redistributions of source code must retain the above copyright
  *     notice, this list of conditions and the following disclaimer.
  *  2. Redistributions in binary form must reproduce the above copyright
- *     notice, this list of conditions and the following disclaimer in the
+ *     notice, this list of conditions and the following disclaimer in the 
  *     documentation and/or other materials provided with the distribution.
  *  3. Neither the name of the University nor the names of its
  *     contributors may be used to endorse or promote products derived
@@ -35,6 +35,7 @@
 
 #include <linux/types.h>
 #include <linux/slab.h>
+#include <linux/socket.h>
 #include <linux/module.h>
 #include <linux/sunrpc/msg_prot.h>
 #include <linux/sunrpc/gss_asn1.h>
@@ -60,7 +61,8 @@ gss_mech_free(struct gss_api_mech *gm)
 
 	for (i = 0; i < gm->gm_pf_num; i++) {
 		pf = &gm->gm_pfs[i];
-		kfree(pf->auth_domain_name);
+		if (pf->auth_domain_name)
+			kfree(pf->auth_domain_name);
 		pf->auth_domain_name = NULL;
 	}
 }
@@ -113,11 +115,11 @@ gss_mech_register(struct gss_api_mech *gm)
 	spin_lock(&registered_mechs_lock);
 	list_add(&gm->gm_list, &registered_mechs);
 	spin_unlock(&registered_mechs_lock);
-	dprintk("RPC:       registered gss mechanism %s\n", gm->gm_name);
+	dprintk("RPC:      registered gss mechanism %s\n", gm->gm_name);
 	return 0;
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_register);
+EXPORT_SYMBOL(gss_mech_register);
 
 void
 gss_mech_unregister(struct gss_api_mech *gm)
@@ -125,11 +127,11 @@ gss_mech_unregister(struct gss_api_mech *gm)
 	spin_lock(&registered_mechs_lock);
 	list_del(&gm->gm_list);
 	spin_unlock(&registered_mechs_lock);
-	dprintk("RPC:       unregistered gss mechanism %s\n", gm->gm_name);
+	dprintk("RPC:      unregistered gss mechanism %s\n", gm->gm_name);
 	gss_mech_free(gm);
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_unregister);
+EXPORT_SYMBOL(gss_mech_unregister);
 
 struct gss_api_mech *
 gss_mech_get(struct gss_api_mech *gm)
@@ -138,7 +140,7 @@ gss_mech_get(struct gss_api_mech *gm)
 	return gm;
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_get);
+EXPORT_SYMBOL(gss_mech_get);
 
 struct gss_api_mech *
 gss_mech_get_by_name(const char *name)
@@ -158,7 +160,7 @@ gss_mech_get_by_name(const char *name)
 
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_get_by_name);
+EXPORT_SYMBOL(gss_mech_get_by_name);
 
 static inline int
 mech_supports_pseudoflavor(struct gss_api_mech *gm, u32 pseudoflavor)
@@ -191,21 +193,7 @@ gss_mech_get_by_pseudoflavor(u32 pseudoflavor)
 	return gm;
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_get_by_pseudoflavor);
-
-u32
-gss_svc_to_pseudoflavor(struct gss_api_mech *gm, u32 service)
-{
-	int i;
-
-	for (i = 0; i < gm->gm_pf_num; i++) {
-		if (gm->gm_pfs[i].service == service) {
-			return gm->gm_pfs[i].pseudoflavor;
-		}
-	}
-	return RPC_AUTH_MAXFLAVOR; /* illegal value */
-}
-EXPORT_SYMBOL_GPL(gss_svc_to_pseudoflavor);
+EXPORT_SYMBOL(gss_mech_get_by_pseudoflavor);
 
 u32
 gss_pseudoflavor_to_service(struct gss_api_mech *gm, u32 pseudoflavor)
@@ -219,7 +207,7 @@ gss_pseudoflavor_to_service(struct gss_api_mech *gm, u32 pseudoflavor)
 	return 0;
 }
 
-EXPORT_SYMBOL_GPL(gss_pseudoflavor_to_service);
+EXPORT_SYMBOL(gss_pseudoflavor_to_service);
 
 char *
 gss_service_to_auth_domain_name(struct gss_api_mech *gm, u32 service)
@@ -233,16 +221,15 @@ gss_service_to_auth_domain_name(struct gss_api_mech *gm, u32 service)
 	return NULL;
 }
 
-EXPORT_SYMBOL_GPL(gss_service_to_auth_domain_name);
+EXPORT_SYMBOL(gss_service_to_auth_domain_name);
 
 void
 gss_mech_put(struct gss_api_mech * gm)
 {
-	if (gm)
-		module_put(gm->gm_owner);
+	module_put(gm->gm_owner);
 }
 
-EXPORT_SYMBOL_GPL(gss_mech_put);
+EXPORT_SYMBOL(gss_mech_put);
 
 /* The mech could probably be determined from the token instead, but it's just
  * as easy for now to pass it in. */
@@ -251,8 +238,9 @@ gss_import_sec_context(const void *input_token, size_t bufsize,
 		       struct gss_api_mech	*mech,
 		       struct gss_ctx		**ctx_id)
 {
-	if (!(*ctx_id = kzalloc(sizeof(**ctx_id), GFP_KERNEL)))
-		return -ENOMEM;
+	if (!(*ctx_id = kmalloc(sizeof(**ctx_id), GFP_KERNEL)))
+		return GSS_S_FAILURE;
+	memset(*ctx_id, 0, sizeof(**ctx_id));
 	(*ctx_id)->mech_type = gss_mech_get(mech);
 
 	return mech->gm_ops
@@ -263,11 +251,13 @@ gss_import_sec_context(const void *input_token, size_t bufsize,
 
 u32
 gss_get_mic(struct gss_ctx	*context_handle,
+	    u32			qop,
 	    struct xdr_buf	*message,
 	    struct xdr_netobj	*mic_token)
 {
 	 return context_handle->mech_type->gm_ops
 		->gss_get_mic(context_handle,
+			      qop,
 			      message,
 			      mic_token);
 }
@@ -277,33 +267,15 @@ gss_get_mic(struct gss_ctx	*context_handle,
 u32
 gss_verify_mic(struct gss_ctx		*context_handle,
 	       struct xdr_buf		*message,
-	       struct xdr_netobj	*mic_token)
+	       struct xdr_netobj	*mic_token,
+	       u32			*qstate)
 {
 	return context_handle->mech_type->gm_ops
 		->gss_verify_mic(context_handle,
 				 message,
-				 mic_token);
+				 mic_token,
+				 qstate);
 }
-
-u32
-gss_wrap(struct gss_ctx	*ctx_id,
-	 int		offset,
-	 struct xdr_buf	*buf,
-	 struct page	**inpages)
-{
-	return ctx_id->mech_type->gm_ops
-		->gss_wrap(ctx_id, offset, buf, inpages);
-}
-
-u32
-gss_unwrap(struct gss_ctx	*ctx_id,
-	   int			offset,
-	   struct xdr_buf	*buf)
-{
-	return ctx_id->mech_type->gm_ops
-		->gss_unwrap(ctx_id, offset, buf);
-}
-
 
 /* gss_delete_sec_context: free all resources associated with context_handle.
  * Note this differs from the RFC 2744-specified prototype in that we don't
@@ -312,16 +284,17 @@ gss_unwrap(struct gss_ctx	*ctx_id,
 u32
 gss_delete_sec_context(struct gss_ctx	**context_handle)
 {
-	dprintk("RPC:       gss_delete_sec_context deleting %p\n",
+	dprintk("RPC:      gss_delete_sec_context deleting %p\n",
 			*context_handle);
 
 	if (!*context_handle)
 		return(GSS_S_NO_CONTEXT);
-	if ((*context_handle)->internal_ctx_id)
+	if ((*context_handle)->internal_ctx_id != 0)
 		(*context_handle)->mech_type->gm_ops
 			->gss_delete_sec_context((*context_handle)
 							->internal_ctx_id);
-	gss_mech_put((*context_handle)->mech_type);
+	if ((*context_handle)->mech_type)
+		gss_mech_put((*context_handle)->mech_type);
 	kfree(*context_handle);
 	*context_handle=NULL;
 	return GSS_S_COMPLETE;

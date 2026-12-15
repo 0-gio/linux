@@ -1,6 +1,5 @@
 %option backup nostdinit noyywrap never-interactive full ecs
 %option 8bit backup nodefault perf-report perf-report
-%option noinput
 %x COMMAND HELP STRING PARAM
 %{
 /*
@@ -19,12 +18,8 @@
 
 #define START_STRSIZE	16
 
-static struct {
-	struct file *file;
-	int lineno;
-} current_pos;
-
-static char *text;
+char *text;
+static char *text_ptr;
 static int text_size, text_asize;
 
 struct buffer {
@@ -37,31 +32,32 @@ struct buffer *current_buf;
 static int last_ts, first_ts;
 
 static void zconf_endhelp(void);
-static void zconf_endfile(void);
+static struct buffer *zconf_endfile(void);
 
-static void new_string(void)
+void new_string(void)
 {
 	text = malloc(START_STRSIZE);
 	text_asize = START_STRSIZE;
+	text_ptr = text;
 	text_size = 0;
-	*text = 0;
+	*text_ptr = 0;
 }
 
-static void append_string(const char *str, int size)
+void append_string(const char *str, int size)
 {
 	int new_size = text_size + size + 1;
 	if (new_size > text_asize) {
-		new_size += START_STRSIZE - 1;
-		new_size &= -START_STRSIZE;
 		text = realloc(text, new_size);
 		text_asize = new_size;
+		text_ptr = text + text_size;
 	}
-	memcpy(text + text_size, str, size);
+	memcpy(text_ptr, str, size);
+	text_ptr += size;
 	text_size += size;
-	text[text_size] = 0;
+	*text_ptr = 0;
 }
 
-static void alloc_string(const char *str, int size)
+void alloc_string(const char *str, int size)
 {
 	text = malloc(size + 1);
 	memcpy(text, str, size);
@@ -76,13 +72,10 @@ n	[A-Za-z0-9_]
 	int str = 0;
 	int ts, i;
 
-[ \t]*#.*\n	|
-[ \t]*\n	{
-	current_file->lineno++;
-	return T_EOL;
-}
+[ \t]*#.*\n	current_file->lineno++;
 [ \t]*#.*
 
+[ \t]*\n	current_file->lineno++; return T_EOL;
 
 [ \t]+	{
 	BEGIN(COMMAND);
@@ -95,25 +88,42 @@ n	[A-Za-z0-9_]
 
 
 <COMMAND>{
+	"mainmenu"		BEGIN(PARAM); return T_MAINMENU;
+	"menu"			BEGIN(PARAM); return T_MENU;
+	"endmenu"		BEGIN(PARAM); return T_ENDMENU;
+	"source"		BEGIN(PARAM); return T_SOURCE;
+	"choice"		BEGIN(PARAM); return T_CHOICE;
+	"endchoice"		BEGIN(PARAM); return T_ENDCHOICE;
+	"comment"		BEGIN(PARAM); return T_COMMENT;
+	"config"		BEGIN(PARAM); return T_CONFIG;
+	"menuconfig"		BEGIN(PARAM); return T_MENUCONFIG;
+	"help"			BEGIN(PARAM); return T_HELP;
+	"if"			BEGIN(PARAM); return T_IF;
+	"endif"			BEGIN(PARAM); return T_ENDIF;
+	"depends"		BEGIN(PARAM); return T_DEPENDS;
+	"requires"		BEGIN(PARAM); return T_REQUIRES;
+	"optional"		BEGIN(PARAM); return T_OPTIONAL;
+	"default"		BEGIN(PARAM); return T_DEFAULT;
+	"prompt"		BEGIN(PARAM); return T_PROMPT;
+	"tristate"		BEGIN(PARAM); return T_TRISTATE;
+	"def_tristate"		BEGIN(PARAM); return T_DEF_TRISTATE;
+	"bool"			BEGIN(PARAM); return T_BOOLEAN;
+	"boolean"		BEGIN(PARAM); return T_BOOLEAN;
+	"def_bool"		BEGIN(PARAM); return T_DEF_BOOLEAN;
+	"def_boolean"		BEGIN(PARAM); return T_DEF_BOOLEAN;
+	"int"			BEGIN(PARAM); return T_INT;
+	"hex"			BEGIN(PARAM); return T_HEX;
+	"string"		BEGIN(PARAM); return T_STRING;
+	"select"		BEGIN(PARAM); return T_SELECT;
+	"enable"		BEGIN(PARAM); return T_SELECT;
+	"range"			BEGIN(PARAM); return T_RANGE;
 	{n}+	{
-		struct kconf_id *id = kconf_id_lookup(yytext, yyleng);
-		BEGIN(PARAM);
-		current_pos.file = current_file;
-		current_pos.lineno = current_file->lineno;
-		if (id && id->flags & TF_COMMAND) {
-			zconflval.id = id;
-			return id->token;
-		}
 		alloc_string(yytext, yyleng);
 		zconflval.string = text;
 		return T_WORD;
 	}
 	.
-	\n	{
-		BEGIN(INITIAL);
-		current_file->lineno++;
-		return T_EOL;
-	}
+	\n	current_file->lineno++; BEGIN(INITIAL);
 }
 
 <PARAM>{
@@ -124,6 +134,8 @@ n	[A-Za-z0-9_]
 	"!"	return T_NOT;
 	"="	return T_EQUAL;
 	"!="	return T_UNEQUAL;
+	"if"	return T_IF;
+	"on"	return T_ON;
 	\"|\'	{
 		str = yytext[0];
 		new_string();
@@ -132,11 +144,6 @@ n	[A-Za-z0-9_]
 	\n	BEGIN(INITIAL); current_file->lineno++; return T_EOL;
 	---	/* ignore */
 	({n}|[-/.])+	{
-		struct kconf_id *id = kconf_id_lookup(yytext, yyleng);
-		if (id && id->flags & TF_PARAM) {
-			zconflval.id = id;
-			return id->token;
-		}
 		alloc_string(yytext, yyleng);
 		zconflval.string = text;
 		return T_WORD;
@@ -218,11 +225,6 @@ n	[A-Za-z0-9_]
 		append_string("\n", 1);
 	}
 	[^ \t\n].* {
-		while (yyleng) {
-			if ((yytext[yyleng-1] != ' ') && (yytext[yyleng-1] != '\t'))
-				break;
-			yyleng--;
-		}
 		append_string(yytext, yyleng);
 		if (!first_ts)
 			first_ts = last_ts;
@@ -234,9 +236,9 @@ n	[A-Za-z0-9_]
 }
 
 <<EOF>>	{
-	if (current_file) {
+	if (current_buf) {
 		zconf_endfile();
-		return T_EOL;
+		return T_EOF;
 	}
 	fclose(yyin);
 	yyterminate();
@@ -271,7 +273,7 @@ FILE *zconf_fopen(const char *name)
 	FILE *f;
 
 	f = fopen(name, "r");
-	if (!f && name != NULL && name[0] != '/') {
+	if (!f && name[0] != '/') {
 		env = getenv(SRCTREE);
 		if (env) {
 			sprintf(fullname, "%s/%s", env, name);
@@ -314,14 +316,11 @@ void zconf_nextfile(const char *name)
 	current_buf = buf;
 
 	if (file->flags & FILE_BUSY) {
-		printf("%s:%d: do not source '%s' from itself\n",
-		       zconf_curname(), zconf_lineno(), name);
+		printf("recursive scan (%s)?\n", name);
 		exit(1);
 	}
 	if (file->flags & FILE_SCANNED) {
-		printf("%s:%d: file '%s' is already sourced from '%s'\n",
-		       zconf_curname(), zconf_lineno(), name,
-		       file->parent->name);
+		printf("file %s already scanned?\n", name);
 		exit(1);
 	}
 	file->flags |= FILE_BUSY;
@@ -330,7 +329,7 @@ void zconf_nextfile(const char *name)
 	current_file = file;
 }
 
-static void zconf_endfile(void)
+static struct buffer *zconf_endfile(void)
 {
 	struct buffer *parent;
 
@@ -346,14 +345,22 @@ static void zconf_endfile(void)
 	}
 	free(current_buf);
 	current_buf = parent;
+
+	return parent;
 }
 
 int zconf_lineno(void)
 {
-	return current_pos.lineno;
+	if (current_buf)
+		return current_file->lineno - 1;
+	else
+		return 0;
 }
 
 char *zconf_curname(void)
 {
-	return current_pos.file ? current_pos.file->name : "<none>";
+	if (current_buf)
+		return current_file->name;
+	else
+		return "<none>";
 }

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2001-2004 by David Brownell
- *
+ * 
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License as published by the
  * Free Software Foundation; either version 2 of the License, or (at your
@@ -28,307 +28,111 @@
 
 /*-------------------------------------------------------------------------*/
 
-#define	PORT_WAKE_BITS	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
-
 #ifdef	CONFIG_PM
 
-static int ehci_hub_control(
-	struct usb_hcd	*hcd,
-	u16		typeReq,
-	u16		wValue,
-	u16		wIndex,
-	char		*buf,
-	u16		wLength
-);
-
-/* After a power loss, ports that were owned by the companion must be
- * reset so that the companion can still own them.
- */
-static void ehci_handover_companion_ports(struct ehci_hcd *ehci)
-{
-	u32 __iomem	*reg;
-	u32		status;
-	int		port;
-	__le32		buf;
-	struct usb_hcd	*hcd = ehci_to_hcd(ehci);
-
-	if (!ehci->owned_ports)
-		return;
-
-	/* Give the connections some time to appear */
-	msleep(20);
-
-	port = HCS_N_PORTS(ehci->hcs_params);
-	while (port--) {
-		if (test_bit(port, &ehci->owned_ports)) {
-			reg = &ehci->regs->port_status[port];
-			status = ehci_readl(ehci, reg) & ~PORT_RWC_BITS;
-
-			/* Port already owned by companion? */
-			if (status & PORT_OWNER)
-				clear_bit(port, &ehci->owned_ports);
-			else if (test_bit(port, &ehci->companion_ports))
-				ehci_writel(ehci, status & ~PORT_PE, reg);
-			else
-				ehci_hub_control(hcd, SetPortFeature,
-						USB_PORT_FEAT_RESET, port + 1,
-						NULL, 0);
-		}
-	}
-
-	if (!ehci->owned_ports)
-		return;
-	msleep(90);		/* Wait for resets to complete */
-
-	port = HCS_N_PORTS(ehci->hcs_params);
-	while (port--) {
-		if (test_bit(port, &ehci->owned_ports)) {
-			ehci_hub_control(hcd, GetPortStatus,
-					0, port + 1,
-					(char *) &buf, sizeof(buf));
-
-			/* The companion should now own the port,
-			 * but if something went wrong the port must not
-			 * remain enabled.
-			 */
-			reg = &ehci->regs->port_status[port];
-			status = ehci_readl(ehci, reg) & ~PORT_RWC_BITS;
-			if (status & PORT_OWNER)
-				ehci_writel(ehci, status | PORT_CSC, reg);
-			else {
-				ehci_dbg(ehci, "failed handover port %d: %x\n",
-						port + 1, status);
-				ehci_writel(ehci, status & ~PORT_PE, reg);
-			}
-		}
-	}
-
-	ehci->owned_ports = 0;
-}
-
-static int ehci_bus_suspend (struct usb_hcd *hcd)
+static int ehci_hub_suspend (struct usb_hcd *hcd)
 {
 	struct ehci_hcd		*ehci = hcd_to_ehci (hcd);
 	int			port;
-	int			mask;
-	u32 __iomem		*hostpc_reg = NULL;
-
-	ehci_dbg(ehci, "suspend root hub\n");
 
 	if (time_before (jiffies, ehci->next_statechange))
 		msleep(5);
-	del_timer_sync(&ehci->watchdog);
-	del_timer_sync(&ehci->iaa_watchdog);
 
+	port = HCS_N_PORTS (ehci->hcs_params);
 	spin_lock_irq (&ehci->lock);
-
-	/* Once the controller is stopped, port resumes that are already
-	 * in progress won't complete.  Hence if remote wakeup is enabled
-	 * for the root hub and any ports are in the middle of a resume or
-	 * remote wakeup, we must fail the suspend.
-	 */
-	if (hcd->self.root_hub->do_remote_wakeup) {
-		port = HCS_N_PORTS(ehci->hcs_params);
-		while (port--) {
-			if (ehci->reset_done[port] != 0) {
-				spin_unlock_irq(&ehci->lock);
-				ehci_dbg(ehci, "suspend failed because "
-						"port %d is resuming\n",
-						port + 1);
-				return -EBUSY;
-			}
-		}
-	}
 
 	/* stop schedules, clean any completed work */
 	if (HC_IS_RUNNING(hcd->state)) {
 		ehci_quiesce (ehci);
 		hcd->state = HC_STATE_QUIESCING;
 	}
-	ehci->command = ehci_readl(ehci, &ehci->regs->command);
-	ehci_work(ehci);
+	ehci->command = readl (&ehci->regs->command);
+	if (ehci->reclaim)
+		ehci->reclaim_ready = 1;
+	ehci_work(ehci, NULL);
 
-	/* Unlike other USB host controller types, EHCI doesn't have
-	 * any notion of "global" or bus-wide suspend.  The driver has
-	 * to manually suspend all the active unsuspended ports, and
-	 * then manually resume them in the bus_resume() routine.
-	 */
-	ehci->bus_suspended = 0;
-	ehci->owned_ports = 0;
-	port = HCS_N_PORTS(ehci->hcs_params);
+	/* suspend any active/unsuspended ports, maybe allow wakeup */
 	while (port--) {
 		u32 __iomem	*reg = &ehci->regs->port_status [port];
-		u32		t1 = ehci_readl(ehci, reg) & ~PORT_RWC_BITS;
+		u32		t1 = readl (reg);
 		u32		t2 = t1;
 
-		if (ehci->has_hostpc)
-			hostpc_reg = (u32 __iomem *)((u8 *)ehci->regs
-				+ HOSTPC0 + 4 * (port & 0xff));
-		/* keep track of which ports we suspend */
-		if (t1 & PORT_OWNER)
-			set_bit(port, &ehci->owned_ports);
-		else if ((t1 & PORT_PE) && !(t1 & PORT_SUSPEND)) {
+		if ((t1 & PORT_PE) && !(t1 & PORT_OWNER))
 			t2 |= PORT_SUSPEND;
-			set_bit(port, &ehci->bus_suspended);
-		}
-
-		/* enable remote wakeup on all ports */
-		if (hcd->self.root_hub->do_remote_wakeup) {
-			/* only enable appropriate wake bits, otherwise the
-			 * hardware can not go phy low power mode. If a race
-			 * condition happens here(connection change during bits
-			 * set), the port change detection will finally fix it.
-			 */
-			if (t1 & PORT_CONNECT) {
-				t2 |= PORT_WKOC_E | PORT_WKDISC_E;
-				t2 &= ~PORT_WKCONN_E;
-			} else {
-				t2 |= PORT_WKOC_E | PORT_WKCONN_E;
-				t2 &= ~PORT_WKDISC_E;
-			}
-		} else
-			t2 &= ~PORT_WAKE_BITS;
+		if (hcd->remote_wakeup)
+			t2 |= PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E;
+		else
+			t2 &= ~(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E);
 
 		if (t1 != t2) {
 			ehci_vdbg (ehci, "port %d, %08x -> %08x\n",
 				port + 1, t1, t2);
-			ehci_writel(ehci, t2, reg);
-			if (hostpc_reg) {
-				u32	t3;
-
-				msleep(5);/* 5ms for HCD enter low pwr mode */
-				t3 = ehci_readl(ehci, hostpc_reg);
-				ehci_writel(ehci, t3 | HOSTPC_PHCD, hostpc_reg);
-				t3 = ehci_readl(ehci, hostpc_reg);
-				ehci_dbg(ehci, "Port%d phy low pwr mode %s\n",
-					port, (t3 & HOSTPC_PHCD) ?
-					"succeeded" : "failed");
-			}
+			writel (t2, reg);
 		}
 	}
 
-	/* Apparently some devices need a >= 1-uframe delay here */
-	if (ehci->bus_suspended)
-		udelay(150);
-
 	/* turn off now-idle HC */
+	del_timer_sync (&ehci->watchdog);
 	ehci_halt (ehci);
 	hcd->state = HC_STATE_SUSPENDED;
 
-	if (ehci->reclaim)
-		end_unlink_async(ehci);
-
-	/* allow remote wakeup */
-	mask = INTR_MASK;
-	if (!hcd->self.root_hub->do_remote_wakeup)
-		mask &= ~STS_PCD;
-	ehci_writel(ehci, mask, &ehci->regs->intr_enable);
-	ehci_readl(ehci, &ehci->regs->intr_enable);
-
 	ehci->next_statechange = jiffies + msecs_to_jiffies(10);
 	spin_unlock_irq (&ehci->lock);
-
-	/* ehci_work() may have re-enabled the watchdog timer, which we do not
-	 * want, and so we must delete any pending watchdog timer events.
-	 */
-	del_timer_sync(&ehci->watchdog);
 	return 0;
 }
 
 
 /* caller has locked the root hub, and should reset/reinit on error */
-static int ehci_bus_resume (struct usb_hcd *hcd)
+static int ehci_hub_resume (struct usb_hcd *hcd)
 {
 	struct ehci_hcd		*ehci = hcd_to_ehci (hcd);
 	u32			temp;
-	u32			power_okay;
 	int			i;
-	unsigned long		resume_needed = 0;
+	int			intr_enable;
 
 	if (time_before (jiffies, ehci->next_statechange))
 		msleep(5);
 	spin_lock_irq (&ehci->lock);
-	if (!test_bit(HCD_FLAG_HW_ACCESSIBLE, &hcd->flags)) {
-		spin_unlock_irq(&ehci->lock);
-		return -ESHUTDOWN;
-	}
 
-	if (unlikely(ehci->debug)) {
-		if (ehci->debug && !dbgp_reset_prep())
-			ehci->debug = NULL;
-		else
-			dbgp_external_startup();
-	}
-
-	/* Ideally and we've got a real resume here, and no port's power
-	 * was lost.  (For PCI, that means Vaux was maintained.)  But we
-	 * could instead be restoring a swsusp snapshot -- so that BIOS was
-	 * the last user of the controller, not reset/pm hardware keeping
-	 * state we gave to it.
-	 */
-	power_okay = ehci_readl(ehci, &ehci->regs->intr_enable);
+	/* re-init operational registers in case we lost power */
+	if (readl (&ehci->regs->intr_enable) == 0) {
+ 		/* at least some APM implementations will try to deliver
+		 * IRQs right away, so delay them until we're ready.
+ 		 */
+ 		intr_enable = 1;
+		writel (0, &ehci->regs->segment);
+		writel (ehci->periodic_dma, &ehci->regs->frame_list);
+		writel ((u32)ehci->async->qh_dma, &ehci->regs->async_next);
+	} else
+		intr_enable = 0;
 	ehci_dbg(ehci, "resume root hub%s\n",
-			power_okay ? "" : " after power loss");
-
-	/* at least some APM implementations will try to deliver
-	 * IRQs right away, so delay them until we're ready.
-	 */
-	ehci_writel(ehci, 0, &ehci->regs->intr_enable);
-
-	/* re-init operational registers */
-	ehci_writel(ehci, 0, &ehci->regs->segment);
-	ehci_writel(ehci, ehci->periodic_dma, &ehci->regs->frame_list);
-	ehci_writel(ehci, (u32) ehci->async->qh_dma, &ehci->regs->async_next);
+			intr_enable ? " after power loss" : "");
 
 	/* restore CMD_RUN, framelist size, and irq threshold */
-	ehci_writel(ehci, ehci->command, &ehci->regs->command);
+	writel (ehci->command, &ehci->regs->command);
 
-	/* Some controller/firmware combinations need a delay during which
-	 * they set up the port statuses.  See Bugzilla #8190. */
-	spin_unlock_irq(&ehci->lock);
-	msleep(8);
-	spin_lock_irq(&ehci->lock);
-
-	/* manually resume the ports we suspended during bus_suspend() */
+	/* take ports out of suspend */
 	i = HCS_N_PORTS (ehci->hcs_params);
 	while (i--) {
-		/* clear phy low power mode before resume */
-		if (ehci->has_hostpc) {
-			u32 __iomem	*hostpc_reg =
-				(u32 __iomem *)((u8 *)ehci->regs
-				+ HOSTPC0 + 4 * (i & 0xff));
-			temp = ehci_readl(ehci, hostpc_reg);
-			ehci_writel(ehci, temp & ~HOSTPC_PHCD,
-				hostpc_reg);
-			mdelay(5);
-		}
-		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
-		temp &= ~(PORT_RWC_BITS | PORT_WAKE_BITS);
-		if (test_bit(i, &ehci->bus_suspended) &&
-				(temp & PORT_SUSPEND)) {
+		temp = readl (&ehci->regs->port_status [i]);
+		temp &= ~(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E);
+		if (temp & PORT_SUSPEND) {
+			ehci->reset_done [i] = jiffies + msecs_to_jiffies (20);
 			temp |= PORT_RESUME;
-			set_bit(i, &resume_needed);
 		}
-		ehci_writel(ehci, temp, &ehci->regs->port_status [i]);
+		writel (temp, &ehci->regs->port_status [i]);
 	}
-
-	/* msleep for 20ms only if code is trying to resume port */
-	if (resume_needed) {
-		spin_unlock_irq(&ehci->lock);
-		msleep(20);
-		spin_lock_irq(&ehci->lock);
-	}
-
 	i = HCS_N_PORTS (ehci->hcs_params);
+	mdelay (20);
 	while (i--) {
-		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
-		if (test_bit(i, &resume_needed)) {
-			temp &= ~(PORT_RWC_BITS | PORT_RESUME);
-			ehci_writel(ehci, temp, &ehci->regs->port_status [i]);
-			ehci_vdbg (ehci, "resumed port %d\n", i + 1);
-		}
+		temp = readl (&ehci->regs->port_status [i]);
+		if ((temp & PORT_SUSPEND) == 0)
+			continue;
+		temp &= ~PORT_RESUME;
+		writel (temp, &ehci->regs->port_status [i]);
+		ehci_vdbg (ehci, "resumed port %d\n", i + 1);
 	}
-	(void) ehci_readl(ehci, &ehci->regs->command);
+	(void) readl (&ehci->regs->command);
 
 	/* maybe re-activate the schedule(s) */
 	temp = 0;
@@ -338,147 +142,38 @@ static int ehci_bus_resume (struct usb_hcd *hcd)
 		temp |= CMD_PSE;
 	if (temp) {
 		ehci->command |= temp;
-		ehci_writel(ehci, ehci->command, &ehci->regs->command);
+		writel (ehci->command, &ehci->regs->command);
 	}
 
 	ehci->next_statechange = jiffies + msecs_to_jiffies(5);
 	hcd->state = HC_STATE_RUNNING;
 
 	/* Now we can safely re-enable irqs */
-	ehci_writel(ehci, INTR_MASK, &ehci->regs->intr_enable);
+	if (intr_enable)
+		writel (INTR_MASK, &ehci->regs->intr_enable);
 
 	spin_unlock_irq (&ehci->lock);
-	ehci_handover_companion_ports(ehci);
 	return 0;
 }
 
 #else
 
-#define ehci_bus_suspend	NULL
-#define ehci_bus_resume		NULL
+#define ehci_hub_suspend	NULL
+#define ehci_hub_resume		NULL
 
 #endif	/* CONFIG_PM */
-
-/*-------------------------------------------------------------------------*/
-
-/* Display the ports dedicated to the companion controller */
-static ssize_t show_companion(struct device *dev,
-			      struct device_attribute *attr,
-			      char *buf)
-{
-	struct ehci_hcd		*ehci;
-	int			nports, index, n;
-	int			count = PAGE_SIZE;
-	char			*ptr = buf;
-
-	ehci = hcd_to_ehci(bus_to_hcd(dev_get_drvdata(dev)));
-	nports = HCS_N_PORTS(ehci->hcs_params);
-
-	for (index = 0; index < nports; ++index) {
-		if (test_bit(index, &ehci->companion_ports)) {
-			n = scnprintf(ptr, count, "%d\n", index + 1);
-			ptr += n;
-			count -= n;
-		}
-	}
-	return ptr - buf;
-}
-
-/*
- * Sets the owner of a port
- */
-static void set_owner(struct ehci_hcd *ehci, int portnum, int new_owner)
-{
-	u32 __iomem		*status_reg;
-	u32			port_status;
-	int 			try;
-
-	status_reg = &ehci->regs->port_status[portnum];
-
-	/*
-	 * The controller won't set the OWNER bit if the port is
-	 * enabled, so this loop will sometimes require at least two
-	 * iterations: one to disable the port and one to set OWNER.
-	 */
-	for (try = 4; try > 0; --try) {
-		spin_lock_irq(&ehci->lock);
-		port_status = ehci_readl(ehci, status_reg);
-		if ((port_status & PORT_OWNER) == new_owner
-				|| (port_status & (PORT_OWNER | PORT_CONNECT))
-					== 0)
-			try = 0;
-		else {
-			port_status ^= PORT_OWNER;
-			port_status &= ~(PORT_PE | PORT_RWC_BITS);
-			ehci_writel(ehci, port_status, status_reg);
-		}
-		spin_unlock_irq(&ehci->lock);
-		if (try > 1)
-			msleep(5);
-	}
-}
-
-/*
- * Dedicate or undedicate a port to the companion controller.
- * Syntax is "[-]portnum", where a leading '-' sign means
- * return control of the port to the EHCI controller.
- */
-static ssize_t store_companion(struct device *dev,
-			       struct device_attribute *attr,
-			       const char *buf, size_t count)
-{
-	struct ehci_hcd		*ehci;
-	int			portnum, new_owner;
-
-	ehci = hcd_to_ehci(bus_to_hcd(dev_get_drvdata(dev)));
-	new_owner = PORT_OWNER;		/* Owned by companion */
-	if (sscanf(buf, "%d", &portnum) != 1)
-		return -EINVAL;
-	if (portnum < 0) {
-		portnum = - portnum;
-		new_owner = 0;		/* Owned by EHCI */
-	}
-	if (portnum <= 0 || portnum > HCS_N_PORTS(ehci->hcs_params))
-		return -ENOENT;
-	portnum--;
-	if (new_owner)
-		set_bit(portnum, &ehci->companion_ports);
-	else
-		clear_bit(portnum, &ehci->companion_ports);
-	set_owner(ehci, portnum, new_owner);
-	return count;
-}
-static DEVICE_ATTR(companion, 0644, show_companion, store_companion);
-
-static inline void create_companion_file(struct ehci_hcd *ehci)
-{
-	int	i __maybe_unused__;
-
-	/* with integrated TT there is no companion! */
-	if (!ehci_is_TDI(ehci))
-		i = device_create_file(ehci_to_hcd(ehci)->self.controller,
-				       &dev_attr_companion);
-}
-
-static inline void remove_companion_file(struct ehci_hcd *ehci)
-{
-	/* with integrated TT there is no companion! */
-	if (!ehci_is_TDI(ehci))
-		device_remove_file(ehci_to_hcd(ehci)->self.controller,
-				   &dev_attr_companion);
-}
-
 
 /*-------------------------------------------------------------------------*/
 
 static int check_reset_complete (
 	struct ehci_hcd	*ehci,
 	int		index,
-	u32 __iomem	*status_reg,
 	int		port_status
 ) {
-	if (!(port_status & PORT_CONNECT))
+	if (!(port_status & PORT_CONNECT)) {
+		ehci->reset_done [index] = 0;
 		return port_status;
+	}
 
 	/* if reset finished and it's still not enabled -- handoff */
 	if (!(port_status & PORT_PE)) {
@@ -496,18 +191,10 @@ static int check_reset_complete (
 
 		// what happens if HCS_N_CC(params) == 0 ?
 		port_status |= PORT_OWNER;
-		port_status &= ~PORT_RWC_BITS;
-		ehci_writel(ehci, port_status, status_reg);
+		writel (port_status, &ehci->regs->port_status [index]);
 
-		/* ensure 440EPX ohci controller state is operational */
-		if (ehci->has_amcc_usb23)
-			set_ohci_hcfs(ehci, 1);
-	} else {
+	} else
 		ehci_dbg (ehci, "port %d high speed\n", index + 1);
-		/* ensure 440EPx ohci controller state is suspended */
-		if (ehci->has_amcc_usb23)
-			set_ohci_hcfs(ehci, 0);
-	}
 
 	return port_status;
 }
@@ -522,7 +209,6 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 {
 	struct ehci_hcd	*ehci = hcd_to_ehci (hcd);
 	u32		temp, status = 0;
-	u32		mask;
 	int		ports, i, retval = 1;
 	unsigned long	flags;
 
@@ -537,43 +223,28 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 		buf [1] = 0;
 		retval++;
 	}
-
-	/* Some boards (mostly VIA?) report bogus overcurrent indications,
-	 * causing massive log spam unless we completely ignore them.  It
-	 * may be relevant that VIA VT8235 controllers, where PORT_POWER is
-	 * always set, seem to clear PORT_OCC and PORT_CSC when writing to
-	 * PORT_POWER; that's surprising, but maybe within-spec.
-	 */
-	if (!ignore_oc)
-		mask = PORT_CSC | PORT_PEC | PORT_OCC;
-	else
-		mask = PORT_CSC | PORT_PEC;
-	// PORT_RESUME from hardware ~= PORT_STAT_C_SUSPEND
-
+	
 	/* no hub change reports (bit 0) for now (power, ...) */
 
 	/* port N changes (bit N)? */
 	spin_lock_irqsave (&ehci->lock, flags);
 	for (i = 0; i < ports; i++) {
-		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
-
-#ifdef CONFIG_MACH_AR934x
-		if ((ehci->is_port_active) && (temp & PORT_CONNECT) && (!(temp & (PORT_PE | PORT_PEC | PORT_RESET | PORT_SUSPEND)))) {
-			printk(KERN_INFO "%s setting PORT_CSC (babble error wa)\n", __FUNCTION__);
-			temp |= PORT_CSC;
+		temp = readl (&ehci->regs->port_status [i]);
+		if (temp & PORT_OWNER) {
+			/* don't report this in GetPortStatus */
+			if (temp & PORT_CSC) {
+				temp &= ~PORT_CSC;
+				writel (temp, &ehci->regs->port_status [i]);
+			}
+			continue;
 		}
-#endif
-
-		/*
-		 * Return status information even for ports with OWNER set.
-		 * Otherwise khubd wouldn't see the disconnect event when a
-		 * high-speed device is switched over to the companion
-		 * controller by the user.
-		 */
-
-		if ((temp & mask) != 0 || test_bit(i, &ehci->port_c_suspend)
-				|| (ehci->reset_done[i] && time_after_eq(
-					jiffies, ehci->reset_done[i]))) {
+		if (!(temp & PORT_CONNECT))
+			ehci->reset_done [i] = 0;
+		if ((temp & (PORT_CSC | PORT_PEC | PORT_OCC)) != 0
+				// PORT_STAT_C_SUSPEND?
+				|| ((temp & PORT_RESUME) != 0
+					&& time_after (jiffies,
+						ehci->reset_done [i]))) {
 			if (i < 7)
 			    buf [0] |= 1 << (i + 1);
 			else
@@ -618,10 +289,12 @@ ehci_hub_descriptor (
 	if (HCS_INDICATOR (ehci->hcs_params))
 		temp |= 0x0080;		/* per-port indicators (LEDs) */
 #endif
-	desc->wHubCharacteristics = cpu_to_le16(temp);
+	desc->wHubCharacteristics = (__force __u16)cpu_to_le16 (temp);
 }
 
 /*-------------------------------------------------------------------------*/
+
+#define	PORT_WAKE_BITS 	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
 
 static int ehci_hub_control (
 	struct usb_hcd	*hcd,
@@ -633,13 +306,9 @@ static int ehci_hub_control (
 ) {
 	struct ehci_hcd	*ehci = hcd_to_ehci (hcd);
 	int		ports = HCS_N_PORTS (ehci->hcs_params);
-	u32 __iomem	*status_reg = &ehci->regs->port_status[
-				(wIndex & 0xff) - 1];
-	u32 __iomem	*hostpc_reg = NULL;
-	u32		temp, temp1, status;
+	u32		temp, status;
 	unsigned long	flags;
 	int		retval = 0;
-	unsigned	selector;
 
 	/*
 	 * FIXME:  support SetPortFeatures USB_PORT_FEAT_INDICATOR.
@@ -648,9 +317,6 @@ static int ehci_hub_control (
 	 * power, "this is the one", etc.  EHCI spec supports this.
 	 */
 
-	if (ehci->has_hostpc)
-		hostpc_reg = (u32 __iomem *)((u8 *)ehci->regs
-				+ HOSTPC0 + 4 * ((wIndex & 0xff) - 1));
 	spin_lock_irqsave (&ehci->lock, flags);
 	switch (typeReq) {
 	case ClearHubFeature:
@@ -667,65 +333,47 @@ static int ehci_hub_control (
 		if (!wIndex || wIndex > ports)
 			goto error;
 		wIndex--;
-		temp = ehci_readl(ehci, status_reg);
-
-		/*
-		 * Even if OWNER is set, so the port is owned by the
-		 * companion controller, khubd needs to be able to clear
-		 * the port-change status bits (especially
-		 * USB_PORT_FEAT_C_CONNECTION).
-		 */
+		temp = readl (&ehci->regs->port_status [wIndex]);
+		if (temp & PORT_OWNER)
+			break;
 
 		switch (wValue) {
 		case USB_PORT_FEAT_ENABLE:
-			ehci_writel(ehci, temp & ~PORT_PE, status_reg);
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 0;
-#endif
+			writel (temp & ~PORT_PE,
+				&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_C_ENABLE:
-			ehci_writel(ehci, (temp & ~PORT_RWC_BITS) | PORT_PEC,
-					status_reg);
+			writel (temp | PORT_PEC,
+				&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_SUSPEND:
 			if (temp & PORT_RESET)
 				goto error;
-			if (ehci->no_selective_suspend)
-				break;
 			if (temp & PORT_SUSPEND) {
 				if ((temp & PORT_PE) == 0)
 					goto error;
-				/* clear phy low power mode before resume */
-				if (hostpc_reg) {
-					temp1 = ehci_readl(ehci, hostpc_reg);
-					ehci_writel(ehci, temp1 & ~HOSTPC_PHCD,
-						hostpc_reg);
-					mdelay(5);
-				}
 				/* resume signaling for 20 msec */
-				temp &= ~(PORT_RWC_BITS | PORT_WAKE_BITS);
-				ehci_writel(ehci, temp | PORT_RESUME,
-						status_reg);
+				writel ((temp & ~PORT_WAKE_BITS) | PORT_RESUME,
+					&ehci->regs->port_status [wIndex]);
 				ehci->reset_done [wIndex] = jiffies
 						+ msecs_to_jiffies (20);
 			}
 			break;
 		case USB_PORT_FEAT_C_SUSPEND:
-			clear_bit(wIndex, &ehci->port_c_suspend);
+			/* we auto-clear this feature */
 			break;
 		case USB_PORT_FEAT_POWER:
 			if (HCS_PPC (ehci->hcs_params))
-				ehci_writel(ehci,
-					  temp & ~(PORT_RWC_BITS | PORT_POWER),
-					  status_reg);
+				writel (temp & ~PORT_POWER,
+					&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_C_CONNECTION:
-			ehci_writel(ehci, (temp & ~PORT_RWC_BITS) | PORT_CSC,
-					status_reg);
+			writel (temp | PORT_CSC,
+				&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_C_OVER_CURRENT:
-			ehci_writel(ehci, (temp & ~PORT_RWC_BITS) | PORT_OCC,
-					status_reg);
+			writel (temp | PORT_OCC,
+				&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_C_RESET:
 			/* GetPortStatus clears reset */
@@ -733,7 +381,7 @@ static int ehci_hub_control (
 		default:
 			goto error;
 		}
-		ehci_readl(ehci, &ehci->regs->command);	/* unblock posted write */
+		readl (&ehci->regs->command);	/* unblock posted write */
 		break;
 	case GetHubDescriptor:
 		ehci_hub_descriptor (ehci, (struct usb_hub_descriptor *)
@@ -749,109 +397,53 @@ static int ehci_hub_control (
 			goto error;
 		wIndex--;
 		status = 0;
-		temp = ehci_readl(ehci, status_reg);
+		temp = readl (&ehci->regs->port_status [wIndex]);
 
-#ifdef CONFIG_MACH_AR934x
-		if ((ehci->is_port_active) && (temp & PORT_CONNECT) && (!(temp & (PORT_PE | PORT_PEC | PORT_RESET | PORT_SUSPEND)))) {
-			printk(KERN_INFO "%s setting PORT_CSC (babble error wa) %x\n", __FUNCTION__, temp);
-			temp |= PORT_CSC;
-		}
-	
-		if (!(temp & PORT_PE)) {
-			ehci->is_port_active = 0;
-		}
-#endif
 		// wPortChange bits
 		if (temp & PORT_CSC)
 			status |= 1 << USB_PORT_FEAT_C_CONNECTION;
 		if (temp & PORT_PEC)
 			status |= 1 << USB_PORT_FEAT_C_ENABLE;
-
-		if ((temp & PORT_OCC) && !ignore_oc){
+		if (temp & PORT_OCC)
 			status |= 1 << USB_PORT_FEAT_C_OVER_CURRENT;
 
-			/*
-			 * Hubs should disable port power on over-current.
-			 * However, not all EHCI implementations do this
-			 * automatically, even if they _do_ support per-port
-			 * power switching; they're allowed to just limit the
-			 * current.  khubd will turn the power back on.
-			 */
-			if ((temp & PORT_OC) && HCS_PPC(ehci->hcs_params)) {
-				ehci_writel(ehci,
-					temp & ~(PORT_RWC_BITS | PORT_POWER),
-					status_reg);
-				temp = ehci_readl(ehci, status_reg);
-			}
-		}
-
 		/* whoever resumes must GetPortStatus to complete it!! */
-		if (temp & PORT_RESUME) {
+		if ((temp & PORT_RESUME)
+				&& time_after (jiffies,
+					ehci->reset_done [wIndex])) {
+			status |= 1 << USB_PORT_FEAT_C_SUSPEND;
+			ehci->reset_done [wIndex] = 0;
 
-			/* Remote Wakeup received? */
-			if (!ehci->reset_done[wIndex]) {
-				/* resume signaling for 20 msec */
-				ehci->reset_done[wIndex] = jiffies
-						+ msecs_to_jiffies(20);
-				/* check the port again */
-				mod_timer(&ehci_to_hcd(ehci)->rh_timer,
-						ehci->reset_done[wIndex]);
+			/* stop resume signaling */
+			temp = readl (&ehci->regs->port_status [wIndex]);
+			writel (temp & ~PORT_RESUME,
+				&ehci->regs->port_status [wIndex]);
+			retval = handshake (
+					&ehci->regs->port_status [wIndex],
+					PORT_RESUME, 0, 2000 /* 2msec */);
+			if (retval != 0) {
+				ehci_err (ehci, "port %d resume error %d\n",
+					wIndex + 1, retval);
+				goto error;
 			}
-
-			/* resume completed? */
-			else if (time_after_eq(jiffies,
-					ehci->reset_done[wIndex])) {
-				clear_bit(wIndex, &ehci->suspended_ports);
-				set_bit(wIndex, &ehci->port_c_suspend);
-				ehci->reset_done[wIndex] = 0;
-
-				/* stop resume signaling */
-				temp = ehci_readl(ehci, status_reg);
-				ehci_writel(ehci,
-					temp & ~(PORT_RWC_BITS | PORT_RESUME),
-					status_reg);
-				retval = handshake(ehci, status_reg,
-					   PORT_RESUME, 0, 2000 /* 2msec */);
-				if (retval != 0) {
-					ehci_err(ehci,
-						"port %d resume error %d\n",
-						wIndex + 1, retval);
-					goto error;
-				}
-				temp &= ~(PORT_SUSPEND|PORT_RESUME|(3<<10));
-			}
+			temp &= ~(PORT_SUSPEND|PORT_RESUME|(3<<10));
 		}
 
 		/* whoever resets must GetPortStatus to complete it!! */
 		if ((temp & PORT_RESET)
-				&& time_after_eq(jiffies,
-					ehci->reset_done[wIndex])) {
+				&& time_after (jiffies,
+					ehci->reset_done [wIndex])) {
 			status |= 1 << USB_PORT_FEAT_C_RESET;
 			ehci->reset_done [wIndex] = 0;
 
-#ifdef CONFIG_FUSIV_VX180
-			/* == AVM/WK 200110601 FIX: PEC Error prevention   ==
-			**		               do PHY reinit during reset **
-			*/
-			{
-				int val = *((int *)0xb90000dc);
-
-				/* Reinit Phy Port */
-				val &= ~((wIndex == 0) ? 0x00000002: 0x00000004);
-				*((int *)0xb90000dc) = val;
-				msleep(50);
-				val |= ((wIndex == 0) ?  0x00000002: 0x00000004);
-				*((int *)0xb90000dc) = val;
-				msleep(50);
-			}
-#endif
 			/* force reset to complete */
-			ehci_writel(ehci, temp & ~(PORT_RWC_BITS | PORT_RESET),
-					status_reg);
+			writel (temp & ~PORT_RESET,
+					&ehci->regs->port_status [wIndex]);
 			/* REVISIT:  some hardware needs 550+ usec to clear
 			 * this bit; seems too long to spin routinely...
 			 */
-			retval = handshake(ehci, status_reg,
+			retval = handshake (
+					&ehci->regs->port_status [wIndex],
 					PORT_RESET, 0, 750);
 			if (retval != 0) {
 				ehci_err (ehci, "port %d reset error %d\n",
@@ -859,115 +451,36 @@ static int ehci_hub_control (
 				goto error;
 			}
 
-#ifdef CONFIG_FUSIV_VX180
-			/* == AVM/WK 20110601 improved Workaround for Ikanos VX180 ==
-			* Phy reinit recovers from PEC error
-			* Will retry USB reset
-			*/
-			msleep(10);
-			{
-				unsigned temp2 = ehci_readl (ehci, status_reg);
-				if (temp2 & PORT_PEC) {
-					int val = *((int *)0xb90000dc);
-				
-					temp = ehci_readl (ehci, status_reg);
-					ehci_err (ehci, "AVM EHCI PEC Recovery for port %d, val %x\n", (wIndex + 1), temp);
-
-					/* Reinit Phy Port */
-					val &= ~((wIndex == 0) ? 0x00000002: 0x00000004);
-					*((int *)0xb90000dc) = val;
-					msleep(5);
-
-					val |= ((wIndex == 0) ?  0x00000010: 0x00000020);
-					*((int *)0xb90000dc) = val;
-					msleep(50);
-
-					val &= ~((wIndex == 0) ? 0x00000010: 0x00000020);
-					*((int *)0xb90000dc) = val;
-					msleep(50);
-
-					val |= ((wIndex == 0) ?  0x00000002: 0x00000004);
-					*((int *)0xb90000dc) = val;
-					msleep(5);
-
-					ehci_writel(ehci, PORT_PEC|(temp2 & ~(PORT_RWC_BITS)), status_reg);
-
-					/* let's repeat USB reset */
-					goto error;
-				}
-				/* == AVM/WK 20110601 FIX: Handle spurious disconnects ==*/
-				if ((temp2 & (PORT_CSC|PORT_CONNECT)) == (PORT_CSC|PORT_CONNECT)) {
-					ehci_err (ehci, "AVM EHCI spurious disconnect after reset port %d, val %x\n", (wIndex + 1), temp2);
-					/* let's repeat USB reset */
-					ehci_writel(ehci, PORT_CSC|(temp2 & ~(PORT_RWC_BITS)), status_reg);
-					goto error;
-				}
-			}
-#endif
 			/* see what we found out */
-			temp = check_reset_complete (ehci, wIndex, status_reg,
-					ehci_readl(ehci, status_reg));
+			temp = check_reset_complete (ehci, wIndex,
+				readl (&ehci->regs->port_status [wIndex]));
 		}
 
-		if (!(temp & (PORT_RESUME|PORT_RESET)))
-			ehci->reset_done[wIndex] = 0;
-
-		/* transfer dedicated ports to the companion hc */
-		if ((temp & PORT_CONNECT) &&
-				test_bit(wIndex, &ehci->companion_ports)) {
-			temp &= ~PORT_RWC_BITS;
-			temp |= PORT_OWNER;
-			ehci_writel(ehci, temp, status_reg);
-			ehci_dbg(ehci, "port %d --> companion\n", wIndex + 1);
-			temp = ehci_readl(ehci, status_reg);
-		}
-
-		/*
-		 * Even if OWNER is set, there's no harm letting khubd
-		 * see the wPortStatus values (they should all be 0 except
-		 * for PORT_POWER anyway).
-		 */
-
-		if (temp & PORT_CONNECT) {
-			status |= 1 << USB_PORT_FEAT_CONNECTION;
-			// status may be from integrated TT
-			if (ehci->has_hostpc) {
-				temp1 = ehci_readl(ehci, hostpc_reg);
-				status |= ehci_port_speed(ehci, temp1);
-			} else
+		// don't show wPortStatus if it's owned by a companion hc
+		if (!(temp & PORT_OWNER)) {
+			if (temp & PORT_CONNECT) {
+				status |= 1 << USB_PORT_FEAT_CONNECTION;
+				// status may be from integrated TT
 				status |= ehci_port_speed(ehci, temp);
-		}
-		if (temp & PORT_PE) {
-			status |= 1 << USB_PORT_FEAT_ENABLE;
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 1;
-#endif
-		}
-
-		/* maybe the port was unsuspended without our knowledge */
-		if (temp & (PORT_SUSPEND|PORT_RESUME)) {
-			status |= 1 << USB_PORT_FEAT_SUSPEND;
-		} else if (test_bit(wIndex, &ehci->suspended_ports)) {
-			clear_bit(wIndex, &ehci->suspended_ports);
-			ehci->reset_done[wIndex] = 0;
+			}
 			if (temp & PORT_PE)
-				set_bit(wIndex, &ehci->port_c_suspend);
+				status |= 1 << USB_PORT_FEAT_ENABLE;
+			if (temp & (PORT_SUSPEND|PORT_RESUME))
+				status |= 1 << USB_PORT_FEAT_SUSPEND;
+			if (temp & PORT_OC)
+				status |= 1 << USB_PORT_FEAT_OVER_CURRENT;
+			if (temp & PORT_RESET)
+				status |= 1 << USB_PORT_FEAT_RESET;
+			if (temp & PORT_POWER)
+				status |= 1 << USB_PORT_FEAT_POWER;
 		}
 
-		if (temp & PORT_OC)
-			status |= 1 << USB_PORT_FEAT_OVER_CURRENT;
-		if (temp & PORT_RESET)
-			status |= 1 << USB_PORT_FEAT_RESET;
-		if (temp & PORT_POWER)
-			status |= 1 << USB_PORT_FEAT_POWER;
-		if (test_bit(wIndex, &ehci->port_c_suspend))
-			status |= 1 << USB_PORT_FEAT_C_SUSPEND;
-
-#ifndef	VERBOSE_DEBUG
+#ifndef	EHCI_VERBOSE_DEBUG
 	if (status & ~0xffff)	/* only if wPortChange is interesting */
 #endif
 		dbg_port (ehci, "GetStatus", wIndex + 1, temp);
-		put_unaligned_le32(status, buf);
+		// we "know" this alignment is good, caller used kmalloc()...
+		*((__le32 *) buf) = cpu_to_le32 (status);
 		break;
 	case SetHubFeature:
 		switch (wValue) {
@@ -980,60 +493,27 @@ static int ehci_hub_control (
 		}
 		break;
 	case SetPortFeature:
-		selector = wIndex >> 8;
-		wIndex &= 0xff;
-		if (unlikely(ehci->debug)) {
-			/* If the debug port is active any port
-			 * feature requests should get denied */
-			if (wIndex == HCS_DEBUG_PORT(ehci->hcs_params) &&
-			    (readl(&ehci->debug->control) & DBGP_ENABLED)) {
-				retval = -ENODEV;
-				goto error_exit;
-			}
-		}
 		if (!wIndex || wIndex > ports)
 			goto error;
 		wIndex--;
-		temp = ehci_readl(ehci, status_reg);
+		temp = readl (&ehci->regs->port_status [wIndex]);
 		if (temp & PORT_OWNER)
 			break;
 
-		temp &= ~PORT_RWC_BITS;
 		switch (wValue) {
 		case USB_PORT_FEAT_SUSPEND:
-			if (ehci->no_selective_suspend)
-				break;
 			if ((temp & PORT_PE) == 0
 					|| (temp & PORT_RESET) != 0)
 				goto error;
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 0;
-#endif
-			ehci_writel(ehci, temp | PORT_SUSPEND, status_reg);
-			/* After above check the port must be connected.
-			 * Set appropriate bit thus could put phy into low power
-			 * mode if we have hostpc feature
-			 */
-			if (hostpc_reg) {
-				temp &= ~PORT_WKCONN_E;
-				temp |= (PORT_WKDISC_E | PORT_WKOC_E);
-				ehci_writel(ehci, temp | PORT_SUSPEND,
-							status_reg);
-				msleep(5);/* 5ms for HCD enter low pwr mode */
-				temp1 = ehci_readl(ehci, hostpc_reg);
-				ehci_writel(ehci, temp1 | HOSTPC_PHCD,
-					hostpc_reg);
-				temp1 = ehci_readl(ehci, hostpc_reg);
-				ehci_dbg(ehci, "Port%d phy low pwr mode %s\n",
-					wIndex, (temp1 & HOSTPC_PHCD) ?
-					"succeeded" : "failed");
-			}
-			set_bit(wIndex, &ehci->suspended_ports);
+			if (hcd->remote_wakeup)
+				temp |= PORT_WAKE_BITS;
+			writel (temp | PORT_SUSPEND,
+				&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_POWER:
 			if (HCS_PPC (ehci->hcs_params))
-				ehci_writel(ehci, temp | PORT_POWER,
-						status_reg);
+				writel (temp | PORT_POWER,
+					&ehci->regs->port_status [wIndex]);
 			break;
 		case USB_PORT_FEAT_RESET:
 			if (temp & PORT_RESUME)
@@ -1053,9 +533,6 @@ static int ehci_hub_control (
 				ehci_vdbg (ehci, "port %d reset\n", wIndex + 1);
 				temp |= PORT_RESET;
 				temp &= ~PORT_PE;
-#ifdef CONFIG_MACH_AR934x
-				ehci->is_port_active = 0;
-#endif
 
 				/*
 				 * caller must wait, then call GetPortStatus
@@ -1064,28 +541,12 @@ static int ehci_hub_control (
 				ehci->reset_done [wIndex] = jiffies
 						+ msecs_to_jiffies (50);
 			}
-			ehci_writel(ehci, temp, status_reg);
+			writel (temp, &ehci->regs->port_status [wIndex]);
 			break;
-
-		/* For downstream facing ports (these):  one hub port is put
-		 * into test mode according to USB2 11.24.2.13, then the hub
-		 * must be reset (which for root hub now means rmmod+modprobe,
-		 * or else system reboot).  See EHCI 2.3.9 and 4.14 for info
-		 * about the EHCI-specific stuff.
-		 */
-		case USB_PORT_FEAT_TEST:
-			if (!selector || selector > 5)
-				goto error;
-			ehci_quiesce(ehci);
-			ehci_halt(ehci);
-			temp |= selector << 16;
-			ehci_writel(ehci, temp, status_reg);
-			break;
-
 		default:
 			goto error;
 		}
-		ehci_readl(ehci, &ehci->regs->command);	/* unblock posted writes */
+		readl (&ehci->regs->command);	/* unblock posted writes */
 		break;
 
 	default:
@@ -1093,29 +554,6 @@ error:
 		/* "stall" on error */
 		retval = -EPIPE;
 	}
-error_exit:
 	spin_unlock_irqrestore (&ehci->lock, flags);
 	return retval;
-}
-
-static void ehci_relinquish_port(struct usb_hcd *hcd, int portnum) __maybe_unused__;
-static void ehci_relinquish_port(struct usb_hcd *hcd, int portnum)
-{
-	struct ehci_hcd		*ehci = hcd_to_ehci(hcd);
-
-	if (ehci_is_TDI(ehci))
-		return;
-	set_owner(ehci, --portnum, PORT_OWNER);
-}
-
-static int ehci_port_handed_over(struct usb_hcd *hcd, int portnum) __maybe_unused__;
-static int ehci_port_handed_over(struct usb_hcd *hcd, int portnum)
-{
-	struct ehci_hcd		*ehci = hcd_to_ehci(hcd);
-	u32 __iomem		*reg;
-
-	if (ehci_is_TDI(ehci))
-		return 0;
-	reg = &ehci->regs->port_status[portnum - 1];
-	return ehci_readl(ehci, reg) & PORT_OWNER;
 }

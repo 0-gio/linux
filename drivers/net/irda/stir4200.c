@@ -15,7 +15,8 @@
 *
 *	This program is free software; you can redistribute it and/or modify
 *	it under the terms of the GNU General Public License as published by
-*	the Free Software Foundation; either version 2 of the License.
+*	the Free Software Foundation; either version 2 of the License, or
+*	(at your option) any later version.
 *
 *	This program is distributed in the hope that it will be useful,
 *	but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -49,16 +50,15 @@
 #include <linux/delay.h>
 #include <linux/usb.h>
 #include <linux/crc32.h>
-#include <linux/kthread.h>
-#include <linux/freezer.h>
 #include <net/irda/irda.h>
+#include <net/irda/irlap.h>
 #include <net/irda/irda_device.h>
 #include <net/irda/wrapper.h>
 #include <net/irda/crc.h>
 #include <asm/byteorder.h>
 #include <asm/unaligned.h>
 
-MODULE_AUTHOR("Stephen Hemminger <shemminger@linux-foundation.org>");
+MODULE_AUTHOR("Stephen Hemminger <shemminger@osdl.org>");
 MODULE_DESCRIPTION("IrDA-USB Dongle Driver for SigmaTel STIr4200");
 MODULE_LICENSE("GPL");
 
@@ -142,9 +142,14 @@ enum StirCtrl2Mask {
 };
 
 enum StirFifoCtlMask {
+	FIFOCTL_EOF = 0x80,
+	FIFOCTL_UNDER = 0x40,
+	FIFOCTL_OVER = 0x20,
 	FIFOCTL_DIR = 0x10,
 	FIFOCTL_CLR = 0x08,
 	FIFOCTL_EMPTY = 0x04,
+	FIFOCTL_RXERR = 0x02,
+	FIFOCTL_TXERR = 0x01,
 };
 
 enum StirDiagMask {
@@ -164,11 +169,13 @@ struct stir_cb {
         struct usb_device *usbdev;      /* init: probe_irda */
         struct net_device *netdev;      /* network layer */
         struct irlap_cb   *irlap;       /* The link layer we are binded to */
-
+        struct net_device_stats stats;	/* network statistics */
         struct qos_info   qos;
 	unsigned 	  speed;	/* Current speed */
 
-        struct task_struct *thread;     /* transmit thread */
+	wait_queue_head_t thr_wait;	/* transmit thread wakeup */
+	struct completion thr_exited;
+	pid_t		  thr_pid;
 
 	struct sk_buff	  *tx_pending;
 	void		  *io_buf;	/* transmit/receive buffer */
@@ -323,16 +330,16 @@ static void fir_eof(struct stir_cb *stir)
 		pr_debug("%s: short frame len %d\n",
 			 stir->netdev->name, len);
 
-		++stir->netdev->stats.rx_errors;
-		++stir->netdev->stats.rx_length_errors;
+		++stir->stats.rx_errors;
+		++stir->stats.rx_length_errors;
 		return;
 	}
 
 	fcs = ~(crc32_le(~0, rx_buff->data, len));
-	if (fcs != get_unaligned_le32(rx_buff->data + len)) {
+	if (fcs != le32_to_cpu(get_unaligned((u32 *)(rx_buff->data+len)))) {
 		pr_debug("crc error calc 0x%x len %d\n", fcs, len);
-		stir->netdev->stats.rx_errors++;
-		stir->netdev->stats.rx_crc_errors++;
+		stir->stats.rx_errors++;
+		stir->stats.rx_crc_errors++;
 		return;
 	}
 
@@ -340,16 +347,16 @@ static void fir_eof(struct stir_cb *stir)
 	if (len < IRDA_RX_COPY_THRESHOLD) {
 		nskb = dev_alloc_skb(len + 1);
 		if (unlikely(!nskb)) {
-			++stir->netdev->stats.rx_dropped;
+			++stir->stats.rx_dropped;
 			return;
 		}
 		skb_reserve(nskb, 1);
 		skb = nskb;
-		skb_copy_to_linear_data(nskb, rx_buff->data, len);
+		memcpy(nskb->data, rx_buff->data, len);
 	} else {
 		nskb = dev_alloc_skb(rx_buff->truesize);
 		if (unlikely(!nskb)) {
-			++stir->netdev->stats.rx_dropped;
+			++stir->stats.rx_dropped;
 			return;
 		}
 		skb_reserve(nskb, 1);
@@ -360,14 +367,14 @@ static void fir_eof(struct stir_cb *stir)
 
 	skb_put(skb, len);
 
-	skb_reset_mac_header(skb);
+	skb->mac.raw  = skb->data;
 	skb->protocol = htons(ETH_P_IRDA);
 	skb->dev = stir->netdev;
 
 	netif_rx(skb);
 
-	stir->netdev->stats.rx_packets++;
-	stir->netdev->stats.rx_bytes += len;
+	stir->stats.rx_packets++;
+	stir->stats.rx_bytes += len;
 
 	rx_buff->data = rx_buff->head;
 	rx_buff->len = 0;
@@ -437,7 +444,7 @@ static void stir_fir_chars(struct stir_cb *stir,
 		if (unlikely(rx_buff->len >= rx_buff->truesize)) {
 			pr_debug("%s: fir frame exceeds %d\n",
 				 stir->netdev->name, rx_buff->truesize);
-			++stir->netdev->stats.rx_over_errors;
+			++stir->stats.rx_over_errors;
 			goto error_recovery;
 		}
 
@@ -445,10 +452,10 @@ static void stir_fir_chars(struct stir_cb *stir,
 		continue;
 
 	frame_error:
-		++stir->netdev->stats.rx_frame_errors;
+		++stir->stats.rx_frame_errors;
 
 	error_recovery:
-		++stir->netdev->stats.rx_errors;
+		++stir->stats.rx_errors;
 		rx_buff->state = OUTSIDE_FRAME;
 		rx_buff->in_frame = FALSE;
 	}
@@ -461,7 +468,7 @@ static void stir_sir_chars(struct stir_cb *stir,
 	int i;
 
 	for (i = 0; i < len; i++)
-		async_unwrap_char(stir->netdev, &stir->netdev->stats,
+		async_unwrap_char(stir->netdev, &stir->stats,
 				  &stir->rx_buff, bytes[i]);
 }
 
@@ -506,7 +513,7 @@ static int change_speed(struct stir_cb *stir, unsigned speed)
 			goto found;
 	}
 
-	dev_warn(&stir->netdev->dev, "invalid speed %d\n", speed);
+	warn("%s: invalid speed %d", stir->netdev->name, speed);
 	return -EINVAL;
 
  found:
@@ -560,8 +567,7 @@ static int change_speed(struct stir_cb *stir, unsigned speed)
 /*
  * Called from net/core when new frame is available.
  */
-static netdev_tx_t stir_hard_xmit(struct sk_buff *skb,
-					struct net_device *netdev)
+static int stir_hard_xmit(struct sk_buff *skb, struct net_device *netdev)
 {
 	struct stir_cb *stir = netdev_priv(netdev);
 
@@ -571,7 +577,7 @@ static netdev_tx_t stir_hard_xmit(struct sk_buff *skb,
 	SKB_LINEAR_ASSERT(skb);
 
 	skb = xchg(&stir->tx_pending, skb);
-        wake_up_process(stir->thread);
+	wake_up(&stir->thr_wait);
 	
 	/* this should never happen unless stop/wakeup problem */
 	if (unlikely(skb)) {
@@ -579,7 +585,7 @@ static netdev_tx_t stir_hard_xmit(struct sk_buff *skb,
 		dev_kfree_skb(skb);
 	}
 
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 /*
@@ -592,15 +598,14 @@ static int fifo_txwait(struct stir_cb *stir, int space)
 {
 	int err;
 	unsigned long count, status;
-	unsigned long prev_count = 0x1fff;
 
 	/* Read FIFO status and count */
-	for (;; prev_count = count) {
+	for(;;) {
 		err = read_reg(stir, REG_FIFOCTL, stir->fifo_status, 
 				   FIFO_REGS_SIZE);
 		if (unlikely(err != FIFO_REGS_SIZE)) {
-			dev_warn(&stir->netdev->dev,
-				 "FIFO register read error: %d\n", err);
+			warn("%s: FIFO register read error: %d", 
+			     stir->netdev->name, err);
 
 			return err;
 		}
@@ -610,6 +615,19 @@ static int fifo_txwait(struct stir_cb *stir, int space)
 			| stir->fifo_status[1];
 
 		pr_debug("fifo status 0x%lx count %lu\n", status, count);
+
+		/* error when receive/transmit fifo gets confused */
+		if (status & FIFOCTL_RXERR) {
+			stir->stats.rx_fifo_errors++;
+			stir->stats.rx_errors++;
+			break;
+		}
+
+		if (status & FIFOCTL_TXERR) {
+			stir->stats.tx_fifo_errors++;
+			stir->stats.tx_errors++;
+			break;
+		}
 
 		/* is fifo receiving already, or empty */
 		if (!(status & FIFOCTL_DIR)
@@ -627,10 +645,6 @@ static int fifo_txwait(struct stir_cb *stir, int space)
 		/* only waiting for some space */
 		if (space >= 0 && STIR_FIFO_SIZE - 4 > space + count)
 			return 0;
-
-		/* queue confused */
-		if (prev_count < count)
-			break;
 
 		/* estimate transfer time for remaining chars */
 		msleep((count * 8000) / stir->speed);
@@ -664,9 +678,10 @@ static void turnaround_delay(const struct stir_cb *stir, long us)
 		return;
 
 	ticks = us / (1000000 / HZ);
-	if (ticks > 0)
-		schedule_timeout_interruptible(1 + ticks);
-	else
+	if (ticks > 0) {
+		current->state = TASK_INTERRUPTIBLE;
+		schedule_timeout(1 + ticks);
+	} else
 		udelay(us);
 }
 
@@ -693,7 +708,7 @@ static void receive_stop(struct stir_cb *stir)
 	usb_kill_urb(stir->rx_urb);
 
 	if (stir->rx_buff.in_frame) 
-		stir->netdev->stats.collisions++;
+		stir->stats.collisions++;
 }
 /*
  * Wrap data in socket buffer and send it.
@@ -719,15 +734,15 @@ static void stir_send(struct stir_cb *stir, struct sk_buff *skb)
 	if (!first_frame)
 		fifo_txwait(stir, wraplen);
 
-	stir->netdev->stats.tx_packets++;
-	stir->netdev->stats.tx_bytes += skb->len;
+	stir->stats.tx_packets++;
+	stir->stats.tx_bytes += skb->len;
 	stir->netdev->trans_start = jiffies;
 	pr_debug("send %d (%d)\n", skb->len, wraplen);
 
 	if (usb_bulk_msg(stir->usbdev, usb_sndbulkpipe(stir->usbdev, 1),
 			 stir->io_buf, wraplen,
 			 NULL, TRANSMIT_TIMEOUT))
-		stir->netdev->stats.tx_errors++;
+		stir->stats.tx_errors++;
 }
 
 /*
@@ -739,7 +754,13 @@ static int stir_transmit_thread(void *arg)
 	struct net_device *dev = stir->netdev;
 	struct sk_buff *skb;
 
-        while (!kthread_should_stop()) {
+	daemonize("%s", dev->name);
+	allow_signal(SIGTERM);
+
+	while (netif_running(dev)
+	       && netif_device_present(dev)
+	       && !signal_pending(current))
+	{
 #ifdef CONFIG_PM
 		/* if suspending, then power off and wait */
 		if (unlikely(freezing(current))) {
@@ -784,9 +805,8 @@ static int stir_transmit_thread(void *arg)
 
 			if (unlikely(receive_start(stir))) {
 				if (net_ratelimit())
-					dev_info(&dev->dev,
-						 "%s: receive usb submit failed\n",
-						 stir->netdev->name);
+					info("%s: receive usb submit failed",
+					     stir->netdev->name);
 				stir->receiving = 0;
 				msleep(10);
 				continue;
@@ -794,11 +814,10 @@ static int stir_transmit_thread(void *arg)
 		}
 
 		/* sleep if nothing to send */
-                set_current_state(TASK_INTERRUPTIBLE);
-                schedule();
-
+		wait_event_interruptible(stir->thr_wait, stir->tx_pending);
 	}
-        return 0;
+
+	complete_and_exit (&stir->thr_exited, 0);
 }
 
 
@@ -807,7 +826,7 @@ static int stir_transmit_thread(void *arg)
  * Wakes up every ms (usb round trip) with wrapped 
  * data.
  */
-static void stir_rcv_irq(struct urb *urb)
+static void stir_rcv_irq(struct urb *urb, struct pt_regs *regs)
 {
 	struct stir_cb *stir = urb->context;
 	int err;
@@ -825,6 +844,7 @@ static void stir_rcv_irq(struct urb *urb)
 		unwrap_chars(stir, urb->transfer_buffer,
 			     urb->actual_length);
 		
+		stir->netdev->last_rx = jiffies;
 		do_gettimeofday(&stir->rx_time);
 	}
 
@@ -837,10 +857,10 @@ static void stir_rcv_irq(struct urb *urb)
 
 	/* in case of error, the kernel thread will restart us */
 	if (err) {
-		dev_warn(&stir->netdev->dev, "usb receive submit error: %d\n",
-			 err);
+		warn("%s: usb receive submit error: %d",
+			stir->netdev->name, err);
 		stir->receiving = 0;
-		wake_up_process(stir->thread);
+		wake_up(&stir->thr_wait);
 	}
 }
 
@@ -909,10 +929,10 @@ static int stir_net_open(struct net_device *netdev)
 	}
 
 	/** Start kernel thread for transmit.  */
-	stir->thread = kthread_run(stir_transmit_thread, stir,
-				   "%s", stir->netdev->name);
-        if (IS_ERR(stir->thread)) {
-                err = PTR_ERR(stir->thread);
+	stir->thr_pid = kernel_thread(stir_transmit_thread, stir,
+				      CLONE_FS|CLONE_FILES);
+	if (stir->thr_pid < 0) {
+		err = stir->thr_pid;
 		err("stir4200: unable to start kernel thread");
 		goto err_out6;
 	}
@@ -949,7 +969,8 @@ static int stir_net_close(struct net_device *netdev)
 	netif_stop_queue(netdev);
 
 	/* Kill transmit thread */
-	kthread_stop(stir->thread);
+	kill_proc(stir->thr_pid, SIGTERM, 1);
+	wait_for_completion(&stir->thr_exited);
 	kfree(stir->fifo_status);
 
 	/* Mop up receive urb's */
@@ -1008,12 +1029,14 @@ static int stir_net_ioctl(struct net_device *netdev, struct ifreq *rq, int cmd)
 	return ret;
 }
 
-static const struct net_device_ops stir_netdev_ops = {
-	.ndo_open       = stir_net_open,
-	.ndo_stop       = stir_net_close,
-	.ndo_start_xmit = stir_hard_xmit,
-	.ndo_do_ioctl   = stir_net_ioctl,
-};
+/*
+ * Get device stats (for /proc/net/dev and ifconfig)
+ */
+static struct net_device_stats *stir_net_get_stats(struct net_device *netdev)
+{
+	struct stir_cb *stir = netdev_priv(netdev);
+	return &stir->stats;
+}
 
 /*
  * This routine is called by the USB subsystem for each new device
@@ -1035,6 +1058,7 @@ static int stir_probe(struct usb_interface *intf,
 	if(!net)
 		goto err_out1;
 
+	SET_MODULE_OWNER(net);
 	SET_NETDEV_DEV(net, &intf->dev);
 	stir = netdev_priv(net);
 	stir->netdev = net;
@@ -1061,15 +1085,21 @@ static int stir_probe(struct usb_interface *intf,
 	stir->qos.min_turn_time.bits   &= qos_mtt_bits;
 	irda_qos_bits_to_value(&stir->qos);
 
+	init_completion (&stir->thr_exited);
+	init_waitqueue_head (&stir->thr_wait);
+
 	/* Override the network functions we need to use */
-	net->netdev_ops = &stir_netdev_ops;
+	net->hard_start_xmit = stir_hard_xmit;
+	net->open            = stir_net_open;
+	net->stop            = stir_net_close;
+	net->get_stats	     = stir_net_get_stats;
+	net->do_ioctl        = stir_net_ioctl;
 
 	ret = register_netdev(net);
 	if (ret != 0)
 		goto err_out2;
 
-	dev_info(&intf->dev, "IrDA: Registered SigmaTel device %s\n",
-		 net->name);
+	info("IrDA: Registered SigmaTel device %s", net->name);
 
 	usb_set_intfdata(intf, stir);
 
@@ -1123,6 +1153,7 @@ static int stir_resume(struct usb_interface *intf)
  * USB device callbacks
  */
 static struct usb_driver irda_driver = {
+	.owner		= THIS_MODULE,
 	.name		= "stir4200",
 	.probe		= stir_probe,
 	.disconnect	= stir_disconnect,

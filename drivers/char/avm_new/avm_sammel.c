@@ -16,9 +16,11 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <asm/fcntl.h>
@@ -29,8 +31,7 @@
 #include <linux/poll.h>
 #include <linux/timer.h>
 #include <linux/fs.h>
-#include <linux/proc_fs.h>
-/*--- #include <asm/semaphore.h> ---*/
+#include <asm/semaphore.h>
 
 /*------------------------------------------------------------------------------------------*\
  *  2.6 Kernel H-Files
@@ -56,33 +57,29 @@
 #include <linux/ar7wdt.h>
 #include <linux/avm_event.h>
 
-#if defined(CONFIG_MIPS)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 #include <asm/mips-boards/prom.h>
-#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
-#include <asm/prom.h>
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
-#else
-#include <linux/env.h>
-#include <asm/setup.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
+#include "avm_led.h"
 #include "avm_event.h"
 #include "avm_debug.h"
 #include "ar7wdt.h"
 
+#define LOCAL_ENABLE_LED
+
 #define MODULE_NAME     "avm"
 MODULE_DESCRIPTION("AR7 Watchdog Timer + LED Driver + AVM Central Event distribution");
-MODULE_LICENSE("GPL");
+MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004, 2005, 2006, 2007 AVM");
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ar7wdt_no_reboot = 0;
-module_param(ar7wdt_no_reboot, int,  0744);
+MODULE_PARM(ar7wdt_no_reboot, "i");
+MODULE_PARM_DESC(ar7wdt_no_reboot, "Watchdog no reboot");
 
 int avm_event_enable_push_button = 0;
-module_param(avm_event_enable_push_button, int, 0744);
+MODULE_PARM(avm_event_enable_push_button, "i");
+MODULE_PARM_DESC(avm_event_enable_push_button, "enable push putton funktionality");
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -98,47 +95,86 @@ int __init avm_sammel_init(void) {
         char buff[20];
         char *p;
 
-        snprintf(buff, sizeof(buff), "%s ", hwrev);
+        strcpy(buff, hwrev);
+        strcat(buff, " ");
         /*----------------------------------------------------------------------------------*\
          * aus "94.0.0.1 "  -->   "94 " erzeugen
         \*----------------------------------------------------------------------------------*/
         p = strchr(buff, '.');
         if(p) {
             *p++ = ' ';
-            *p   = '\0';
+            *p++ = '\0';
+        }
+
+        if(strstr(AVM_NEW_HWREV_LIST, buff)) {
+            avm_event_enable_push_button = 1;
         }
     }
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     printk("[avm] configured: "
-#ifdef CONFIG_AVM_WATCHDOG
+#ifdef CONFIG_AR7WDT
             "watchdog "
 #endif
-#ifdef CONFIG_AVM_WATCHDOG_MODULE
+#ifdef CONFIG_AR7WDT_MODULE
             "watchdog (module) "
 #endif
 #ifdef CONFIG_AVM_EVENT
-            "event "
+            "event"
 #endif
 #ifdef CONFIG_AVM_DEBUG
-            "debug "
+            "debug"
 #endif
 #ifdef CONFIG_AVM_EVENT_MODULE
             "event (module) "
 #endif
-          );
+#ifdef CONFIG_AVM_LED
+            "led "
+#endif
+#ifdef CONFIG_AVM_LED_MODULE
+            "led (module) "
+#endif
+#ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+            "enable shift register "
+#endif 
+#ifdef CONFIG_AVM_LED_OUTPUT_GPIO
+            "enable direct gpio "
+#endif
+            "\n");
+#ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+    printk("\tgpio usage: "
+            "reset=%u "
+            "clock=%u "
+            "store=%u "
+            "data=%u ",
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_MASTER_RESET,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_SHIFT_CLOCK,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_STORAGE_CLOCK,
+            CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_DATA);
+#endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER ---*/
     printk("\n");
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_AVM_WATCHDOG) || defined(CONFIG_AVM_WATCHDOG_MODULE)
+#if defined(CONFIG_AR7WDT) || defined(CONFIG_AR7WDT_MODULE)
     ret = ar7wdt_init();
     if(ret) {
         printk("[avm]: ar7wdt_init: failed\n");
         return ret;
     }
-#endif /*--- #if (CONFIG_AVM_WATCHDOG == 1) || (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
+#endif /*--- #if (CONFIG_AR7WDT == 1) || (CONFIG_AR7WDT_MODULE == 1) ---*/
+#ifdef LOCAL_ENABLE_LED
+#ifdef CONFIG_AVM_LED_MODULE
+    ret = avm_led_init() || avm_led_load_config();
+#else /*--- #ifdef CONFIG_AVM_LED_MODULE ---*/
+    ret = avm_led_init();
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_AVM_LED_MODULE ---*/
+    if(ret) {
+        printk("[avm]: led_init: failed\n");
+        return ret;
+    }
+#endif /*--- #ifdef LOCAL_ENABLE_LED ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
     ret = avm_event_init();
     if(ret) {
@@ -159,28 +195,18 @@ int __init avm_sammel_init(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
-/*--------------------------------------------------------------------------------*\
- * neccessary: early install the '/proc/avm' directory 
-\*--------------------------------------------------------------------------------*/
 
-struct proc_dir_entry *proc_avm __attribute__((weak));
-
-static int __init early_avm_proc_init(void)
-{
-	if (!proc_avm)
-		proc_avm = proc_mkdir("avm", NULL);
-
-	return 0;
-}
-fs_initcall(early_avm_proc_init);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(AVM_SAMMEL_MODULE)
 int avm_sammel_deinit(void) {
-#if (CONFIG_AVM_WATCHDOG_MODULE == 1)
+#if (CONFIG_AR7WDT_MODULE == 1)
     ar7wdt_cleanup();
-#endif /*--- #if (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
+#endif /*--- #if (CONFIG_AR7WDT_MODULE == 1) ---*/
+#ifdef LOCAL_ENABLE_LED
+    avm_led_cleanup();
+#endif /*--- #ifdef LOCAL_ENABLE_LED ---*/
 #if (CONFIG_AVM_EVENT_MODULE == 1)
     avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/

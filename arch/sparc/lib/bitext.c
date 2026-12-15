@@ -9,7 +9,7 @@
  * fragmentation.
  */
 
-#include <linux/string.h>
+#include <linux/smp_lock.h>
 #include <linux/bitops.h>
 
 #include <asm/bitext.h>

@@ -12,11 +12,12 @@
  */
 #include <linux/linkage.h>
 #include <asm/assembler.h>
+#include <asm/hardware.h>
 
 		.text
 		.align
 
-.Liosl_warning:
+.iosl_warning:
 		.ascii	"<4>insl/outsl not implemented, called from %08lX\0"
 		.align
 
@@ -26,6 +27,6 @@
  */
 ENTRY(insl)
 ENTRY(outsl)
-		adr	r0, .Liosl_warning
+		adr	r0, .iosl_warning
 		mov	r1, lr
 		b	printk

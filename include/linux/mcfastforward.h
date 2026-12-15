@@ -50,7 +50,6 @@
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/ip.h>
-#include <linux/in.h>
 
 #define MCFWDRV_NAMSIZ	16
 
@@ -174,12 +173,6 @@ int mcfw_multicast_forward_ethernet_add(int sourceid,
                                         unsigned short vlanid,
 									    unsigned short pppoesid,
 										void *iface);
-
-#ifdef CONFIG_AVM_PA
-#define MCFW_SET_AVM_PA_DEV_INFO
-int mcfw_set_avm_pa_dev_info(int id, struct avm_pa_dev_info *devinfo);
-#endif
-
 
 /*
  * returns:

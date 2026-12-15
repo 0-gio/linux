@@ -8,37 +8,42 @@
  * Copyright (C) 1994, 95, 96, 97, 98, 99, 2000, 01, 02, 03  Ralf Baechle
  * Copyright (C) 1996 Stoned Elipot
  * Copyright (C) 1999 Silicon Graphics, Inc.
- * Copyright (C) 2000, 2001, 2002, 2007  Maciej W. Rozycki
+ * Copyright (C) 2000 2001, 2002  Maciej W. Rozycki
  */
+#include <linux/config.h>
+#include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/ioport.h>
+#include <linux/sched.h>
+#include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/module.h>
-#include <linux/screen_info.h>
+#include <linux/stddef.h>
+#include <linux/string.h>
+#include <linux/unistd.h>
+#include <linux/slab.h>
+#include <linux/user.h>
+#include <linux/utsname.h>
+#include <linux/a.out.h>
+#include <linux/tty.h>
 #include <linux/bootmem.h>
 #include <linux/initrd.h>
+#include <linux/major.h>
+#include <linux/kdev_t.h>
 #include <linux/root_dev.h>
 #include <linux/highmem.h>
 #include <linux/console.h>
-#include <linux/pfn.h>
-#include <linux/debugfs.h>
-#include <linux/avm_kernel_config.h>
+#include <linux/mmzone.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
-#include <asm/bugs.h>
-#include <asm/cache.h>
 #include <asm/cpu.h>
 #include <asm/sections.h>
 #include <asm/setup.h>
-#include <asm/smp-ops.h>
 #include <asm/system.h>
-#include <asm/prom.h>
+#include <asm/mips-boards/prom.h>
 
-#if defined(CONFIG_LANTIQ)
-    #include "../mach-infineon/common/ifxmips_core.h"
-#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
-
-struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
+struct cpuinfo_mips cpu_data[NR_CPUS];
 
 EXPORT_SYMBOL(cpu_data);
 
@@ -58,9 +63,11 @@ EXPORT_SYMBOL(PCI_DMA_BUS_IS_PHYS);
  *
  * These are initialized so they are in the .data section
  */
-unsigned long mips_machtype __read_mostly = MACH_UNKNOWN;
+unsigned long mips_machtype = MACH_UNKNOWN;
+unsigned long mips_machgroup = MACH_GROUP_UNKNOWN;
 
 EXPORT_SYMBOL(mips_machtype);
+EXPORT_SYMBOL(mips_machgroup);
 
 struct boot_mem_map boot_mem_map;
 
@@ -71,8 +78,15 @@ static char command_line[CL_SIZE];
  * mips_io_port_base is the begin of the address space to which x86 style
  * I/O ports are mapped.
  */
-const unsigned long mips_io_port_base __read_mostly = -1;
+const unsigned long mips_io_port_base = -1;
 EXPORT_SYMBOL(mips_io_port_base);
+
+/*
+ * isa_slot_offset is the address where E(ISA) busaddress 0 is mapped
+ * for the processor.
+ */
+unsigned long isa_slot_offset;
+EXPORT_SYMBOL(isa_slot_offset);
 
 static struct resource code_resource = { .name = "Kernel code", };
 static struct resource data_resource = { .name = "Kernel data", };
@@ -82,12 +96,8 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	int x = boot_mem_map.nr_map;
 	struct boot_mem_map_entry *prev = boot_mem_map.map + x - 1;
 
-	/* Sanity check */
-	if (start + size < start) {
-		pr_warning("Trying to add an invalid memory region, skipped\n");
-		return;
-	}
-
+    /*--- prom_printf("[add_memory_region] start=0x%x size=0x%x type=%u\n", start, size, type); ---*/
+    /*--- printk("[add_memory_region] start=0x%x size=0x%x type=%u\n", start, size, type); ---*/
 	/*
 	 * Try to merge with previous entry if any.  This is far less than
 	 * perfect but is sufficient for most real world cases.
@@ -98,7 +108,7 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	}
 
 	if (x == BOOT_MEM_MAP_MAX) {
-		pr_err("Ooops! Too many entries in the memory map!\n");
+		printk("Ooops! Too many entries in the memory map!\n");
 		return;
 	}
 
@@ -106,201 +116,208 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	boot_mem_map.map[x].size = size;
 	boot_mem_map.map[x].type = type;
 	boot_mem_map.nr_map++;
+
+    /*--- prom_printf("[add_memory_region] done (nr_map=%u\n", boot_mem_map.nr_map); ---*/
 }
 
-#if 0
 static void __init print_memory_map(void)
 {
 	int i;
 	const int field = 2 * sizeof(unsigned long);
 
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
-		printk(KERN_INFO " memory: %0*Lx @ %0*Lx ",
+		printk(" memory: %0*Lx @ %0*Lx ",
+		/*--- prom_printf(" memory: %0*Lx @ %0*Lx ", ---*/
 		       field, (unsigned long long) boot_mem_map.map[i].size,
 		       field, (unsigned long long) boot_mem_map.map[i].addr);
 
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
-			printk(KERN_CONT "(usable)\n");
+			printk("(usable)\n");
+			/*--- prom_printf("(usable)\n"); ---*/
 			break;
 		case BOOT_MEM_ROM_DATA:
-			printk(KERN_CONT "(ROM data)\n");
-			break;
-		case BOOT_MEM_BOOTLOADER:
-			printk(KERN_CONT "(bootloader)\n");
+			printk("(ROM data)\n");
+			/*--- prom_printf("(ROM data)\n"); ---*/
 			break;
 		case BOOT_MEM_RESERVED:
-			printk(KERN_CONT "(reserved)\n");
+			printk("(reserved)\n");
+			/*--- prom_printf("(reserved)\n"); ---*/
 			break;
 		default:
-			printk(KERN_CONT "type %lu\n", boot_mem_map.map[i].type);
+			printk("type %lu\n", boot_mem_map.map[i].type);
+			/*--- prom_printf("type %lu\n", boot_mem_map.map[i].type); ---*/
 			break;
 		}
 	}
 }
-#endif
 
-/*
- * Manage initrd
- */
-#ifdef CONFIG_BLK_DEV_INITRD
-
-static int __init rd_start_early(char *p)
+static inline void parse_cmdline_early(void)
 {
-	unsigned long start = memparse(p, &p);
+	char c = ' ', *to = command_line, *from = saved_command_line;
+	unsigned long start_at, mem_size;
+	int len = 0;
+	int usermem = 0;
 
-#ifdef CONFIG_64BIT
-	/* Guess if the sign extension was forgotten by bootloader */
-	if (start < XKPHYS)
-		start = (int)start;
-#endif
-	initrd_start = start;
-	initrd_end += start;
-	return 0;
-}
-early_param("rd_start", rd_start_early);
+	/*--- prom_printf("Determined physical RAM map:\n"); ---*/
+	printk("Determined physical RAM map:\n");
+	print_memory_map();
 
-static int __init rd_size_early(char *p)
-{
-	initrd_end += memparse(p, &p);
-	return 0;
-}
-early_param("rd_size", rd_size_early);
-
-/* it returns the next free pfn after initrd */
-static unsigned long __init init_initrd(void)
-{
-	unsigned long end;
-
-	/*
-	 * Board specific code or command line parser should have
-	 * already set up initrd_start and initrd_end. In these cases
-	 * perfom sanity checks and use them if all looks good.
-	 */
-	if (!initrd_start || initrd_end <= initrd_start) {
-#ifdef CONFIG_PROBE_INITRD_HEADER
-		u32 *initrd_header;
-
+	for (;;) {
 		/*
-		 * See if initrd has been added to the kernel image by
-		 * arch/mips/boot/addinitrd.c. In that case a header is
-		 * prepended to initrd and is made up by 8 bytes. The first
-		 * word is a magic number and the second one is the size of
-		 * initrd.  Initrd start must be page aligned in any cases.
+		 * "mem=XXX[kKmM]" defines a memory region from
+		 * 0 to <XXX>, overriding the determined size.
+		 * "mem=XXX[KkmM]@YYY[KkmM]" defines a memory region from
+		 * <YYY> to <YYY>+<XXX>, overriding the determined size.
 		 */
-		initrd_header = __va(PAGE_ALIGN(__pa_symbol(&_end) + 8)) - 8;
-		if (initrd_header[0] != 0x494E5244)
-			goto disable;
-		initrd_start = (unsigned long)(initrd_header + 2);
-		initrd_end = initrd_start + initrd_header[1];
-#else
-		goto disable;
-#endif
+		if (c == ' ' && !memcmp(from, "mem=", 4)) {
+			if (to != command_line)
+				to--;
+			/*
+			 * If a user specifies memory size, we
+			 * blow away any automatically generated
+			 * size.
+			 */
+			if (usermem == 0) {
+				boot_mem_map.nr_map = 0;
+				usermem = 1;
+			}
+			mem_size = memparse(from + 4, &from);
+			if (*from == '@')
+				start_at = memparse(from + 1, &from);
+			else
+				start_at = 0;
+			add_memory_region(start_at, mem_size, BOOT_MEM_RAM);
+		}
+		c = *(from++);
+		if (!c)
+			break;
+		if (CL_SIZE <= ++len)
+			break;
+		*(to++) = c;
 	}
+	*to = '\0';
 
-	if (initrd_start & ~PAGE_MASK) {
-		pr_err("initrd start must be page aligned\n");
-		goto disable;
+	if (usermem) {
+		printk("User-defined physical RAM map:\n");
+		print_memory_map();
 	}
-	if (initrd_start < PAGE_OFFSET) {
-		pr_err("initrd start < PAGE_OFFSET\n");
-		goto disable;
-	}
+}
 
+static inline int parse_rd_cmdline(unsigned long* rd_start, unsigned long* rd_end)
+{
 	/*
-	 * Sanitize initrd addresses. For example firmware
-	 * can't guess if they need to pass them through
-	 * 64-bits values if the kernel has been built in pure
-	 * 32-bit. We need also to switch from KSEG0 to XKPHYS
-	 * addresses now, so the code can now safely use __pa().
+	 * "rd_start=0xNNNNNNNN" defines the memory address of an initrd
+	 * "rd_size=0xNN" it's size
 	 */
-	end = __pa(initrd_end);
-	initrd_end = (unsigned long)__va(end);
-	initrd_start = (unsigned long)__va(__pa(initrd_start));
+	unsigned long start = 0;
+	unsigned long size = 0;
+	unsigned long end;
+	char cmd_line[CL_SIZE];
+	char *start_str;
+	char *size_str;
+	char *tmp;
 
-	ROOT_DEV = Root_RAM0;
-	return PFN_UP(end);
-disable:
-	initrd_start = 0;
-	initrd_end = 0;
-	return 0;
-}
-
-static void __init finalize_initrd(void)
-{
-	unsigned long size = initrd_end - initrd_start;
-
-	if (size == 0) {
-		printk(KERN_INFO "Initrd not found or empty");
-		goto disable;
+	strcpy(cmd_line, command_line);
+	*command_line = 0;
+	tmp = cmd_line;
+	/* Ignore "rd_start=" strings in other parameters. */
+	start_str = strstr(cmd_line, "rd_start=");
+	if (start_str && start_str != cmd_line && *(start_str - 1) != ' ')
+		start_str = strstr(start_str, " rd_start=");
+	while (start_str) {
+		if (start_str != cmd_line)
+			strncat(command_line, tmp, start_str - tmp);
+		start = memparse(start_str + 9, &start_str);
+		tmp = start_str + 1;
+		start_str = strstr(start_str, " rd_start=");
 	}
-	if (__pa(initrd_end) > PFN_PHYS(max_low_pfn)) {
-		printk(KERN_ERR "Initrd extends beyond end of memory");
-		goto disable;
+	if (*tmp)
+		strcat(command_line, tmp);
+
+	strcpy(cmd_line, command_line);
+	*command_line = 0;
+	tmp = cmd_line;
+	/* Ignore "rd_size" strings in other parameters. */
+	size_str = strstr(cmd_line, "rd_size=");
+	if (size_str && size_str != cmd_line && *(size_str - 1) != ' ')
+		size_str = strstr(size_str, " rd_size=");
+	while (size_str) {
+		if (size_str != cmd_line)
+			strncat(command_line, tmp, size_str - tmp);
+		size = memparse(size_str + 8, &size_str);
+		tmp = size_str + 1;
+		size_str = strstr(size_str, " rd_size=");
 	}
+	if (*tmp)
+		strcat(command_line, tmp);
 
-	reserve_bootmem(__pa(initrd_start), size, BOOTMEM_DEFAULT);
-	initrd_below_start_ok = 1;
-
-	pr_info("Initial ramdisk at: 0x%lx (%lu bytes)\n",
-		initrd_start, size);
-	return;
-disable:
-	printk(KERN_CONT " - disabling initrd\n");
-	initrd_start = 0;
-	initrd_end = 0;
-}
-
-#else  /* !CONFIG_BLK_DEV_INITRD */
-
-static unsigned long __init init_initrd(void)
-{
-	return 0;
-}
-
-#define finalize_initrd()	do {} while (0)
-
+#ifdef CONFIG_MIPS64
+	/* HACK: Guess if the sign extension was forgotten */
+	if (start > 0x0000000080000000 && start < 0x00000000ffffffff)
+		start |= 0xffffffff00000000;
 #endif
 
-/*
- * Initialize the bootmem allocator. It also setup initrd related data
- * if needed.
- */
-#ifdef CONFIG_SGI_IP27
-
-static void __init bootmem_init(void)
-{
-	init_initrd();
-	finalize_initrd();
+	end = start + size;
+	if (start && end) {
+		*rd_start = start;
+		*rd_end = end;
+		return 1;
+	}
+	return 0;
 }
 
-#else  /* !CONFIG_SGI_IP27 */
+#define PFN_UP(x)	(((x) + PAGE_SIZE - 1) >> PAGE_SHIFT)
+#define PFN_DOWN(x)	((x) >> PAGE_SHIFT)
+#define PFN_PHYS(x)	((x) << PAGE_SHIFT)
 
-static void __init bootmem_init(void)
+#define MAXMEM		HIGHMEM_START
+#define MAXMEM_PFN	PFN_DOWN(MAXMEM)
+
+static inline void bootmem_init(void)
 {
-	unsigned long reserved_end;
-	unsigned long mapstart = ~0UL;
+	unsigned long start_pfn;
+	unsigned long reserved_end = (unsigned long)&_end;
+#ifndef CONFIG_SGI_IP27
+	unsigned long first_usable_pfn;
 	unsigned long bootmap_size;
 	int i;
+#endif
+#ifdef CONFIG_BLK_DEV_INITRD
+	int initrd_reserve_bootmem = 0;
+
+	/* Board specific code should have set up initrd_start and initrd_end */
+ 	ROOT_DEV = Root_RAM0;
+	if (parse_rd_cmdline(&initrd_start, &initrd_end)) {
+		reserved_end = max(reserved_end, initrd_end);
+		initrd_reserve_bootmem = 1;
+	} else {
+		unsigned long tmp;
+		u32 *initrd_header;
+
+		tmp = ((reserved_end + PAGE_SIZE-1) & PAGE_MASK) - sizeof(u32) * 2;
+		if (tmp < reserved_end)
+			tmp += PAGE_SIZE;
+		initrd_header = (u32 *)tmp;
+		if (initrd_header[0] == 0x494E5244) {
+			initrd_start = (unsigned long)&initrd_header[2];
+			initrd_end = initrd_start + initrd_header[1];
+			reserved_end = max(reserved_end, initrd_end);
+			initrd_reserve_bootmem = 1;
+		}
+	}
+#endif	/* CONFIG_BLK_DEV_INITRD */
 
 	/*
-	 * Init any data related to initrd. It's a nop if INITRD is
-	 * not selected. Once that done we can determine the low bound
-	 * of usable memory.
+	 * Partially used pages are not usable - thus
+	 * we are rounding upwards.
 	 */
-	reserved_end = max(init_initrd(),
-			   (unsigned long) PFN_UP(__pa_symbol(&_end)));
+	start_pfn = PFN_UP(CPHYSADDR(reserved_end));
 
-	/*
-	 * max_low_pfn is not a number of pages. The number of pages
-	 * of the system is given by 'max_low_pfn - min_low_pfn'.
-	 */
-	min_low_pfn = ~0UL;
-	max_low_pfn = 0;
-
-	/*
-	 * Find the highest page frame number we have available.
-	 */
+#ifndef CONFIG_SGI_IP27
+	/* Find the highest page frame number we have available.  */
+	max_pfn = 0;
+	first_usable_pfn = -1UL;
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
 		unsigned long start, end;
 
@@ -309,81 +326,60 @@ static void __init bootmem_init(void)
 
 		start = PFN_UP(boot_mem_map.map[i].addr);
 		end = PFN_DOWN(boot_mem_map.map[i].addr
-				+ boot_mem_map.map[i].size);
+		      + boot_mem_map.map[i].size);
 
-		if (end > max_low_pfn)
-			max_low_pfn = end;
-		if (start < min_low_pfn)
-			min_low_pfn = start;
-		if (end <= reserved_end)
+		if (start >= end)
 			continue;
-		if (start >= mapstart)
-			continue;
-		mapstart = max(reserved_end, start);
+		if (end > max_pfn)
+			max_pfn = end;
+		if (start < first_usable_pfn) {
+			if (start > start_pfn) {
+				first_usable_pfn = start;
+			} else if (end > start_pfn) {
+				first_usable_pfn = start_pfn;
+			}
+		}
 	}
-
-	if (min_low_pfn >= max_low_pfn)
-		panic("Incorrect memory mapping !!!");
-	if (min_low_pfn > ARCH_PFN_OFFSET) {
-		pr_info("Wasting %lu bytes for tracking %lu unused pages\n",
-			(min_low_pfn - ARCH_PFN_OFFSET) * sizeof(struct page),
-			min_low_pfn - ARCH_PFN_OFFSET);
-	} else if (min_low_pfn < ARCH_PFN_OFFSET) {
-		pr_info("%lu free pages won't be used\n",
-			ARCH_PFN_OFFSET - min_low_pfn);
-	}
-	min_low_pfn = ARCH_PFN_OFFSET;
 
 	/*
 	 * Determine low and high memory ranges
 	 */
-	max_pfn = max_low_pfn;
-	if (max_low_pfn > PFN_DOWN(HIGHMEM_START)) {
-#ifdef CONFIG_HIGHMEM
-		highstart_pfn = PFN_DOWN(HIGHMEM_START);
-		highend_pfn = max_low_pfn;
-#endif
-		max_low_pfn = PFN_DOWN(HIGHMEM_START);
-	}
-
-	/*
-	 * Initialize the boot-time allocator with low memory only.
-	 */
-	bootmap_size = init_bootmem_node(NODE_DATA(0), mapstart,
-					 min_low_pfn, max_low_pfn);
-
-
-	for (i = 0; i < boot_mem_map.nr_map; i++) {
-		unsigned long start, end;
-
-		start = PFN_UP(boot_mem_map.map[i].addr);
-		end = PFN_DOWN(boot_mem_map.map[i].addr
-				+ boot_mem_map.map[i].size);
-
-		if (start <= min_low_pfn)
-			start = min_low_pfn;
-		if (start >= end)
-			continue;
-
+	max_low_pfn = max_pfn;
+	if (max_low_pfn > MAXMEM_PFN) {
+		max_low_pfn = MAXMEM_PFN;
 #ifndef CONFIG_HIGHMEM
-		if (end > max_low_pfn)
-			end = max_low_pfn;
+		/* Maximum memory usable is what is directly addressable */
+		printk(KERN_WARNING "Warning only %ldMB will be used.\n",
+		       MAXMEM >> 20);
+		printk(KERN_WARNING "Use a HIGHMEM enabled kernel.\n");
+#endif
+	}
 
-		/*
-		 * ... finally, is the area going away?
-		 */
-		if (end <= start)
-			continue;
+    /*--- printk("[bootmem_init]: max_low_pfn 0x%x  first_usable_pfn 0x%x\n", max_low_pfn, first_usable_pfn); ---*/
+
+#ifdef CONFIG_HIGHMEM
+	/*
+	 * Crude, we really should make a better attempt at detecting
+	 * highstart_pfn
+	 */
+	highstart_pfn = highend_pfn = max_pfn;
+	if (max_pfn > MAXMEM_PFN) {
+		highstart_pfn = MAXMEM_PFN;
+		printk(KERN_NOTICE "%ldMB HIGHMEM available.\n",
+		       (highend_pfn - highstart_pfn) >> (20 - PAGE_SHIFT));
+	}
 #endif
 
-		add_active_range(0, start, end);
-	}
+	memory_present(0, first_usable_pfn, max_low_pfn);
+
+	/* Initialize the boot-time allocator with low memory only.  */
+	bootmap_size = init_bootmem(first_usable_pfn, max_low_pfn);
 
 	/*
 	 * Register fully available low RAM pages with the bootmem allocator.
 	 */
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
-		unsigned long start, end, size;
+		unsigned long curr_pfn, last_pfn, size;
 
 		/*
 		 * Reserve usable memory.
@@ -391,130 +387,146 @@ static void __init bootmem_init(void)
 		if (boot_mem_map.map[i].type != BOOT_MEM_RAM)
 			continue;
 
-		start = PFN_UP(boot_mem_map.map[i].addr);
-		end   = PFN_DOWN(boot_mem_map.map[i].addr
-				    + boot_mem_map.map[i].size);
 		/*
-		 * We are rounding up the start address of usable memory
-		 * and at the end of the usable range downwards.
+		 * We are rounding up the start address of usable memory:
 		 */
-		if (start >= max_low_pfn)
+		curr_pfn = PFN_UP(boot_mem_map.map[i].addr);
+		if (curr_pfn >= max_low_pfn)
 			continue;
-		if (start < reserved_end)
-			start = reserved_end;
-		if (end > max_low_pfn)
-			end = max_low_pfn;
+		if (curr_pfn < start_pfn)
+			curr_pfn = start_pfn;
 
 		/*
-		 * ... finally, is the area going away?
+		 * ... and at the end of the usable range downwards:
 		 */
-		if (end <= start)
+		last_pfn = PFN_DOWN(boot_mem_map.map[i].addr
+				    + boot_mem_map.map[i].size);
+
+		if (last_pfn > max_low_pfn)
+			last_pfn = max_low_pfn;
+
+		/*
+		 * Only register lowmem part of lowmem segment with bootmem.
+		 */
+		size = last_pfn - curr_pfn;
+		if (curr_pfn > PFN_DOWN(HIGHMEM_START))
 			continue;
-		size = end - start;
+		if (curr_pfn + size - 1 > PFN_DOWN(HIGHMEM_START))
+			size = PFN_DOWN(HIGHMEM_START) - curr_pfn;
+		if (!size)
+			continue;
+
+		/*
+		 * ... finally, did all the rounding and playing
+		 * around just make the area go away?
+		 */
+		if (last_pfn <= curr_pfn)
+			continue;
 
 		/* Register lowmem ranges */
-		free_bootmem(PFN_PHYS(start), size << PAGE_SHIFT);
-		memory_present(0, start, end);
+		free_bootmem(PFN_PHYS(curr_pfn), PFN_PHYS(size));
 	}
 
-	/*
-	 * Reserve the bootmap memory.
-	 */
-	reserve_bootmem(PFN_PHYS(mapstart), bootmap_size, BOOTMEM_DEFAULT);
+    /*--- printk("[bootmem_init] bootmap_size=0x%x\n", bootmap_size); ---*/
+	/* Reserve the bootmap memory.  */
+	reserve_bootmem(PFN_PHYS(first_usable_pfn), bootmap_size);
+#endif /* CONFIG_SGI_IP27 */
 
-	/*
-	 * Reserve initrd memory if needed.
-	 */
-	finalize_initrd();
-}
+#ifdef CONFIG_BLK_DEV_INITRD
+	initrd_below_start_ok = 1;
+	if (initrd_start) {
+		unsigned long initrd_size = ((unsigned char *)initrd_end) - ((unsigned char *)initrd_start);
+		printk("Initial ramdisk at: 0x%p (%lu bytes)\n",
+		       (void *)initrd_start, initrd_size);
 
-#endif	/* CONFIG_SGI_IP27 */
+		if (CPHYSADDR(initrd_end) > PFN_PHYS(max_low_pfn)) {
+			printk("initrd extends beyond end of memory "
+			       "(0x%0*Lx > 0x%0*Lx)\ndisabling initrd\n",
+			       sizeof(long) * 2,
+			       (unsigned long long)CPHYSADDR(initrd_end),
+			       sizeof(long) * 2,
+			       (unsigned long long)PFN_PHYS(max_low_pfn));
+			initrd_start = initrd_end = 0;
+			initrd_reserve_bootmem = 0;
+		}
 
-/*
- * arch_mem_init - initialize memory management subsystem
- *
- *  o plat_mem_setup() detects the memory configuration and will record detected
- *    memory areas using add_memory_region.
- *
- * At this stage the memory configuration of the system is known to the
- * kernel but generic memory management system is still entirely uninitialized.
- *
- *  o bootmem_init()
- *  o sparse_init()
- *  o paging_init()
- *
- * At this stage the bootmem allocator is ready to use.
- *
- * NOTE: historically plat_mem_setup did the entire platform initialization.
- *       This was rather impractical because it meant plat_mem_setup had to
- * get away without any kind of memory allocator.  To keep old code from
- * breaking plat_setup was just renamed to plat_setup and a second platform
- * initialization hook for anything else was introduced.
- */
-
-static int usermem __initdata;
-
-static int __init early_parse_mem(char *p)
-{
-	unsigned long start, size;
-
-	/*
-	 * If a user specifies memory size, we
-	 * blow away any automatically generated
-	 * size.
-	 */
-	if (usermem == 0) {
-		boot_mem_map.nr_map = 0;
-		usermem = 1;
- 	}
-	start = 0;
-	size = memparse(p, &p);
-	if (*p == '@')
-		start = memparse(p + 1, &p);
-
-	add_memory_region(start, size, BOOT_MEM_RAM);
-	return 0;
-}
-early_param("mem", early_parse_mem);
-
-static void __init arch_mem_init(char **cmdline_p)
-{
-	extern void plat_mem_setup(void);
-
-	/* call board setup routine */
-	plat_mem_setup();
-
-	pr_info("Determined physical RAM map:\n");
-	/*--- print_memory_map(); ---*/
-
-	strlcpy(command_line, arcs_cmdline, sizeof(command_line));
-	strlcpy(boot_command_line, command_line, COMMAND_LINE_SIZE);
-
-	*cmdline_p = command_line;
-
-	parse_early_param();
-
-	if (usermem) {
-		pr_info("User-defined physical RAM map:\n");
-		/*--- print_memory_map(); ---*/
+		if (initrd_reserve_bootmem)
+			reserve_bootmem(CPHYSADDR(initrd_start), initrd_size);
 	}
+#endif /* CONFIG_BLK_DEV_INITRD  */
 
-	bootmem_init();
-	sparse_init();
-	paging_init();
+
+    /* ram bug fix */
+    if ( ! strstr( prom_getcmdline(), "CPU_NR=2" ))
+    {
+        struct _ram_bug {
+            unsigned int start;  /* physikalische Adresse */
+            unsigned int length;
+        };
+        char *urlader = prom_getenv("mtd2");
+        char *memsize_str = prom_getenv("memsize");
+        unsigned int urlader_start, urlader_end, memsize;
+        struct _ram_bug *B;
+
+        if (!memsize_str) {
+             memsize = 0x02000000;
+        } else {
+             memsize = simple_strtol(memsize_str, NULL, 0);
+        }
+
+        if(urlader) {
+             urlader_start = simple_strtol(urlader, NULL, 0);
+             urlader = strchr(urlader,',');
+             if(urlader) {
+                 urlader++;
+                urlader_end = simple_strtol(urlader, NULL, 0);
+                B = (struct _ram_bug *)urlader_end;
+
+                while((--B)->start != 0xFFFFFFFF) {
+                    printk("&B 0x%p B->start 0x%x B->length 0x%x\n", B, B->start, B->length);
+                    if(B->start < 0x94000000) {
+                        printk("[reserve] start addr 0x%x to low\n", B->start);
+                        break;
+                    }
+                    if(B->start >= 0x94000000 + memsize) {
+                        printk("[reserve] start addr 0x%x to high\n", B->start);
+                        break;
+                    }
+                    if(B->length > (1 << 20)) {
+                        printk("[reserve] length %u grater then 1 MByte\n", B->length);
+                        break;
+                    }
+                    if(B->start < (unsigned int)&_end) {
+                        printk("[reserve] memory from 0x%x to 0x%x (inside kernel)\n", B->start, B->start + B->length);
+                    } else {
+                        printk("[reserve] memory from 0x%x to 0x%x\n", B->start, B->start + B->length);
+                        reserve_bootmem_node(NODE_DATA(0), B->start & ~0xE0000000, B->length);
+                    }
+                }
+            }
+        }
+    }
 }
 
-static void __init resource_init(void)
+static inline void resource_init(void)
 {
 	int i;
 
-	if (UNCAC_BASE != IO_BASE)
-		return;
-
-	code_resource.start = __pa_symbol(&_text);
-	code_resource.end = __pa_symbol(&_etext) - 1;
-	data_resource.start = __pa_symbol(&_etext);
-	data_resource.end = __pa_symbol(&_edata) - 1;
+#if defined(CONFIG_MIPS64) && !defined(CONFIG_BUILD_ELF64)
+	/*
+	 * The 64bit code in 32bit object format trick can't represent
+	 * 64bit wide relocations for linker script symbols.
+	 */
+	code_resource.start = CPHYSADDR(&_text);
+	code_resource.end = CPHYSADDR(&_etext) - 1;
+	data_resource.start = CPHYSADDR(&_etext);
+	data_resource.end = CPHYSADDR(&_edata) - 1;
+#else
+	code_resource.start = virt_to_phys(&_text);
+	code_resource.end = virt_to_phys(&_etext) - 1;
+	data_resource.start = virt_to_phys(&_etext);
+	data_resource.end = virt_to_phys(&_edata) - 1;
+#endif
 
 	/*
 	 * Request address space for all standard RAM.
@@ -525,30 +537,16 @@ static void __init resource_init(void)
 
 		start = boot_mem_map.map[i].addr;
 		end = boot_mem_map.map[i].addr + boot_mem_map.map[i].size - 1;
-
-        /*--- printk("[%s] boot_mem_map.map[%d].addr = 0x%lx\n", __FUNCTION__, i, start); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].end  = 0x%lx\n", __FUNCTION__, i, end); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].type = %s\n", __FUNCTION__, i, ---*/ 
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RAM ?  "BOOT_MEM_RAM" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_ROM_DATA ?  "BOOT_MEM_ROM_DATA" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_BOOTLOADER ?  "BOOT_MEM_BOOTLOADER" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RESERVED ?  "BOOT_MEM_RESERVED" : "BOOT_MEM_UNKNWON"); ---*/
-
-		if (start >= HIGHMEM_START) {
-            /*--- printk("[%s] start >= HIGHMEM_START (0x%lx)\n", __FUNCTION__, HIGHMEM_START); ---*/
+		if (start >= MAXMEM)
 			continue;
-        }
-		if (end >= HIGHMEM_START)
-			end = HIGHMEM_START - 1;
+		if (end >= MAXMEM)
+			end = MAXMEM - 1;
 
 		res = alloc_bootmem(sizeof(struct resource));
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
-			break;
-        case BOOT_MEM_BOOTLOADER:
-			res->name = "bootloader";
 			break;
 		case BOOT_MEM_RESERVED:
 		default:
@@ -558,145 +556,92 @@ static void __init resource_init(void)
 		res->start = start;
 		res->end = end;
 
-
-        /*--- printk("[%s] reserve '%s'\n", __FUNCTION__, res->name); ---*/
 		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
-        /*
-         *  We don't know which RAM region contains kernel data,
-         *  so we try it repeatedly and let the resource manager
-         *  test it.
-         */
-        request_resource(res, &code_resource);
-        request_resource(res, &data_resource);
+		/*
+		 *  We don't know which RAM region contains kernel data,
+		 *  so we try it repeatedly and let the resource manager
+		 *  test it.
+		 */
+		request_resource(res, &code_resource);
+		request_resource(res, &data_resource);
+	}
+}
 
-        {
-            static char run_once = 0;
+#undef PFN_UP
+#undef PFN_DOWN
+#undef PFN_PHYS
 
-            if(!run_once) {
-#if defined(CONFIG_MIPS_VPE_LOADER)
-                extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
-                struct resource *pc55req;
-                /*--- struct resource *pmodulereq; ---*/
-                pc55req = ar9vr9_alloc_c55_code(res->start, res->end);
-                if(pc55req) {
-                    request_resource(res, pc55req);
-                    /*--- reserved memory for all time: ---*/
-                    if(reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT)) {
-                        printk(KERN_ERR "[c55-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
-                                pc55req->start, pc55req->end);
-                    }
-                }
-#endif/*--- #if defined(CONFIG_MIPS_VPE_LOADER) ---*/
+#undef MAXMEM
+#undef MAXMEM_PFN
+
+static int __initdata earlyinit_debug;
+
+static int __init earlyinit_debug_setup(char *str)
+{
+	earlyinit_debug = 1;
+	return 1;
+}
+__setup("earlyinit_debug", earlyinit_debug_setup);
+
+extern initcall_t __earlyinitcall_start, __earlyinitcall_end;
+
+#include <linux/kallsyms.h>
+static void __init do_earlyinitcalls(void)
+{
+	initcall_t *call, *start, *end;
+
+	start = &__earlyinitcall_start;
+	end = &__earlyinitcall_end;
+
+	for (call = start; call < end; call++) {
+		if (earlyinit_debug)
+			printk("calling earlyinitcall 0x%p\n", *call);
 
 
-                {
-                    extern unsigned long module_alloc_size_list_base;
-                    extern unsigned int module_alloc_size_list_size;
-                    static struct resource module_param;
-                    char *arg;
-                    if(kernel_modulmemory_config) {
-                        struct _kernel_modulmemory_config *C = kernel_modulmemory_config;
-                        module_alloc_size_list_size = 0;
-                        while(C->name) {
-                            module_alloc_size_list_size += (C->size + 4096) & ~(4096 - 1);
-                            C++;
-                        }
-                        printk("[module-alloc-by-name] 'modulemem' not in use, use AVM Kernel Config (%d bytes, reserved for module mem)\n", module_alloc_size_list_size );
-                    } else if((arg = prom_getenv("modulemem")) != NULL) {
-                        module_alloc_size_list_size = simple_strtoul(arg, NULL, 0);
-                    }
-                    if(module_alloc_size_list_size == 0UL) {
-                        printk("[module-alloc-by-name] 'modulemem' not set, function disabled\n");
-                    } else {
-                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages(module_alloc_size_list_size + (1 << PAGE_SHIFT));
-                        module_param.start = CPHYSADDR(module_alloc_size_list_base);
-                        module_param.end = CPHYSADDR(module_alloc_size_list_base + module_alloc_size_list_size);
-                        module_param.name  = "module memory";
-                        module_param.flags = IORESOURCE_MEM | IORESOURCE_BUSY;
-                        if(request_resource(res, &module_param)) {
-                            printk(KERN_ERR "[module-alloc] failed 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        } else {
-                            printk(KERN_ERR "[module-alloc] use 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        }
-                        if(reserve_bootmem(module_param.start, module_param.end - module_param.start + 1, BOOTMEM_DEFAULT)) {
-                            printk(KERN_ERR "[module-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
-                                    module_param.start, module_param.end);
-                        }
-                    }
-                }
-                run_once = 1;
-            }
-        }
-    }
+        /*--- prom_printf("[do_earlyinitcalls]: call 0x%x", *call); ---*/
+	    /*--- print_symbol("%s\n", (unsigned int)*call); ---*/
+		(*call)();
+	}
 }
 
 void __init setup_arch(char **cmdline_p)
 {
 	cpu_probe();
 	prom_init();
-
-    init_avm_kernel_config();  /* init avm kernel config */
-
-#ifdef CONFIG_EARLY_PRINTK
-	setup_early_printk();
-#endif
 	cpu_report();
-	check_bugs_early();
 
 #if defined(CONFIG_VT)
 #if defined(CONFIG_VGA_CONSOLE)
-	conswitchp = &vga_con;
+        conswitchp = &vga_con;
 #elif defined(CONFIG_DUMMY_CONSOLE)
-	conswitchp = &dummy_con;
+        conswitchp = &dummy_con;
 #endif
 #endif
 
-	arch_mem_init(cmdline_p);
+	/* call board setup routine */
+	do_earlyinitcalls();
 
+	strlcpy(command_line, arcs_cmdline, sizeof(command_line));
+
+	strlcpy(saved_command_line, command_line, COMMAND_LINE_SIZE);
+
+	*cmdline_p = command_line;
+
+	parse_cmdline_early();
+
+	bootmem_init();
+	sparse_init();
+	paging_init();
 	resource_init();
-	plat_smp_setup();
 }
 
-static int __init fpu_disable(char *s)
+int __init fpu_disable(char *s)
 {
-	int i;
-
-	for (i = 0; i < NR_CPUS; i++)
-		cpu_data[i].options &= ~MIPS_CPU_FPU;
+	cpu_data[0].options &= ~MIPS_CPU_FPU;
 
 	return 1;
 }
 
 __setup("nofpu", fpu_disable);
-
-static int __init dsp_disable(char *s)
-{
-	cpu_data[0].ases &= ~MIPS_ASE_DSP;
-
-	return 1;
-}
-
-__setup("nodsp", dsp_disable);
-
-unsigned long kernelsp[NR_CPUS];
-unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-EXPORT_SYMBOL(kernelsp);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-
-#ifdef CONFIG_DEBUG_FS
-struct dentry *mips_debugfs_dir;
-static int __init debugfs_mips(void)
-{
-	struct dentry *d;
-
-	d = debugfs_create_dir("mips", NULL);
-	if (!d)
-		return -ENOMEM;
-	mips_debugfs_dir = d;
-	return 0;
-}
-arch_initcall(debugfs_mips);
-#endif

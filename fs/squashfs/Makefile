@@ -3,9 +3,5 @@
 #
 
 obj-$(CONFIG_SQUASHFS) += squashfs.o
-squashfs-y += inode.o
-squashfs-y += squashfs2_0.o
-squashfs-y += LzmaDecode.o 
 
-
-EXTRA_CFLAGS += -DSQUASHFS_TRACE
+squashfs-objs := inode.o lzma_decode.a

@@ -15,6 +15,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
@@ -54,7 +55,7 @@
 
 /* -------------------------------------------------------------------- */
 #define LLQ_TRACE   0	/* trace output for most functions */
-#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/drop */
+#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/requeue/drop */
 #define LLQ_DEBUG   0   /* show class structure after change */
 /* -------------------------------------------------------------------- */
 
@@ -76,10 +77,13 @@ struct llq_class
 
     struct tc_llq_copt params;
 
-    struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
-    struct gnet_stats_queue           qstats;
-    struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
-	struct gnet_stats_rate_est        rate_est;
+    struct gnet_stats_basic    bstats; /* enqueued bytes */
+    struct gnet_stats_queue    qstats;
+    struct gnet_stats_basic    tbstats; /* transmitted bytes */
+#ifdef CONFIG_NET_ESTIMATOR
+	struct gnet_stats_rate_est rate_est;
+	spinlock_t		          *stats_lock;
+#endif
 
     int                        refcnt;
 
@@ -310,7 +314,7 @@ llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 {
    llq_qtrace("llq_enqueue: start"); 
 
-   if (sch->q.qlen <= qdisc_dev(sch)->tx_queue_len) {
+   if (sch->q.qlen <= sch->dev->tx_queue_len) {
       struct llq_class *cl = llq_classify(skb, sch);
 	  if (cl) {
 		 if (cl->q->enqueue(skb, cl->q) == NET_XMIT_SUCCESS) {
@@ -323,7 +327,7 @@ llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 			head = cl->head;
 			if (head->qlen++ == 0)
 			   llq_activate_head(head);
-			if (sch->q.qlen <= qdisc_dev(sch)->tx_queue_len) {
+			if (sch->q.qlen <= sch->dev->tx_queue_len) {
 			   llq_qtrace("llq_enqueue: done"); 
 			   return NET_XMIT_SUCCESS;
 			}
@@ -342,6 +346,45 @@ llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
    sch->qstats.drops++;
    kfree_skb(skb);
    llq_qtrace("llq_enqueue: dropped (no class)"); 
+   return NET_XMIT_DROP;
+}
+
+static int
+llq_requeue(struct sk_buff *skb, struct Qdisc *sch)
+{
+   //struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
+   struct llq_class *cl = llq_classify(skb, sch);
+   int err = NET_XMIT_CN;
+
+   llq_qtrace("llq_requeue: start"); 
+
+   if (cl) {
+	   struct llq_class_head *head = cl->head;
+	   cl->tbstats.packets--;
+	   cl->tbstats.bytes -= skb->len;
+	   if (head->nclasses > 1) {
+		  cl->deficit += skb->len;
+		  head->classes = cl;
+	   }
+	   if ((err = cl->q->ops->requeue(skb, cl->q)) == NET_XMIT_SUCCESS) {
+		  sch->qstats.requeues++;
+		  cl->qstats.requeues++;
+		  sch->q.qlen++;
+		  head = cl->head;
+		  if (head->qlen++ == 0)
+			 llq_activate_head(head);
+		  llq_qtrace("llq_requeue: done"); 
+		  return NET_XMIT_SUCCESS;
+	   }
+	   sch->qstats.drops++;
+	   cl->qstats.drops++;
+	   llq_qtrace("llq_requeue: requeue failed"); 
+	   return err;
+   }
+   sch->qstats.drops++;
+   cl->qstats.drops++;
+   kfree_skb(skb);
+   llq_qtrace("llq_requeue: drop, no class"); 
    return NET_XMIT_DROP;
 }
 
@@ -525,18 +568,14 @@ static void llq_reset(struct Qdisc* sch)
 	llq_trace("llq_reset: done");
 }
 
-static const struct nla_policy llq_policy[TCA_LLQ_MAX + 1] = {
-	[TCA_LLQ_OPTIONS]	= { .len = sizeof(struct tc_llq_copt) },
-};
-
-static int llq_init(struct Qdisc *sch, struct nlattr *opt)
+static int llq_init(struct Qdisc *sch, struct rtattr *opt)
 {
     struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
-    struct tc_llq_qopt *qopt = nla_data(opt);
+    struct tc_llq_qopt *qopt = RTA_DATA(opt);
 
 	llq_trace("llq_init: start");
 
-    if (opt == 0 || nla_len(opt) < sizeof(*qopt)) {
+    if (opt->rta_len < RTA_LENGTH(sizeof(*qopt))) {
 	    llq_trace("llq_init: failed");
         return -EINVAL;
 	}
@@ -545,25 +584,25 @@ static int llq_init(struct Qdisc *sch, struct nlattr *opt)
     return 0;
 }
 
-static int llq_change(struct Qdisc *sch, struct nlattr *opt)
+static int llq_change(struct Qdisc *sch, struct rtattr *opt)
 {
     struct llq_sched_data *llq = qdisc_priv(sch);
-    struct tc_llq_qopt *ctl = nla_data(opt);
+    struct tc_llq_qopt *ctl = RTA_DATA(opt);
     u32 classid;
 
-    if (opt == 0 || nla_len(opt) < sizeof(*ctl)) {
-	   llq_trace("llq_change: failed (opt/len)");
+    if (opt->rta_len < RTA_LENGTH(sizeof(*ctl))) {
+	   llq_trace("llq_change: failed (rta_len)");
        return -EINVAL;
 	}
 
     if (llq->params.minq == 0) llq->params.minq = 10;
-    if (llq->params.maxq == 0) llq->params.maxq = psched_mtu(qdisc_dev(sch));
+    if (llq->params.maxq == 0) llq->params.maxq = psched_mtu(sch->dev);
 
     if (llq->params.maxq < 100 || llq->params.minq < 1) {
 	   llq_trace("llq_change: failed (maxq/minq)");
        return -EINVAL;
 	}
-    if (llq->params.maxq > 4*psched_mtu(qdisc_dev(sch))) {
+    if (llq->params.maxq > 4*psched_mtu(sch->dev)) {
 	   llq_trace("llq_change: failed (maxq)");
        return -EINVAL;
 	}
@@ -584,13 +623,12 @@ static int llq_change(struct Qdisc *sch, struct nlattr *opt)
 static int llq_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
     struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
-	unsigned char *b = skb_tail_pointer(skb);
-
-    NLA_PUT(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
+    unsigned char    *b = skb->tail;
+    RTA_PUT(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
     return skb->len;
 
-nla_put_failure:
-	nlmsg_trim(skb, b);
+rtattr_failure:
+    skb_trim(skb, b - skb->data);
     return -1;
 }
 
@@ -603,7 +641,7 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
     //struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
     struct llq_class *cl = (struct llq_class*)arg;
     struct tc_llq_cinfo cinfo;
-	unsigned char *b = skb_tail_pointer(skb);
+    unsigned char    *b = skb->tail;
 
     tcm->tcm_parent = sch->handle;
     tcm->tcm_handle = cl->classid;
@@ -613,11 +651,10 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
 	cinfo.weight = cl->params.weight;
 	cinfo.deficit = cl->deficit;
 	cinfo.quantum = cl->quantum;
-    NLA_PUT(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
+    RTA_PUT(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
     return skb->len;
-
-nla_put_failure:
-	nlmsg_trim(skb, b);
+rtattr_failure:
+    skb_trim(skb, b - skb->data);
     return -1;
 }
 
@@ -631,7 +668,9 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
     cl->qstats.qlen = cl->q->q.qlen;
 
     if (   gnet_stats_copy_basic(d, &cl->bstats) < 0
+#ifdef CONFIG_NET_ESTIMATOR
 	    || gnet_stats_copy_rate_est(d, &cl->rate_est) < 0
+#endif
         || gnet_stats_copy_queue(d, &cl->qstats) < 0)
         return -1;
 	return gnet_stats_copy_app(d, &cl->tbstats, sizeof(cl->tbstats));
@@ -653,8 +692,7 @@ static int llq_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 				  (unsigned)cl->params.priority,
 				  (unsigned)cl->params.weight);
         if (new == NULL) {
-            if ((new = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
-			                             &pfifo_qdisc_ops, cl->classid)) == NULL)
+            if ((new = qdisc_create_dflt(sch->dev, &pfifo_qdisc_ops)) == NULL)
                 return -ENOBUFS;
         } 
         if ((*old = xchg(&cl->q, new)) != NULL)
@@ -707,7 +745,9 @@ static void llq_destroy_class(struct llq_class *cl)
    llq_trace("llq_destroy_class: start");
 
    qdisc_destroy(cl->q);
+#ifdef CONFIG_NET_ESTIMATOR
    gen_kill_estimator(&cl->tbstats, &cl->rate_est);
+#endif
    kfree(cl);
 
    llq_trace("llq_destroy_class: end");
@@ -845,7 +885,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 		 printk(KERN_ERR "llq: too much different priorities\n");
 		 return -ENOBUFS;
 	  }
-      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
+      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
       if (nhead == 0)
          return -ENOMEM;
       memset(nhead, 0, sizeof(*nhead));
@@ -890,24 +930,25 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 }
 
 static int
-llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
-                 struct nlattr **tca, unsigned long *arg)
+llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid, struct rtattr **tca,
+         unsigned long *arg)
 {
    struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
    struct llq_class *cl = (struct llq_class *)*arg;
-   struct nlattr *opt = tca[TCA_OPTIONS];
-   struct nlattr *tb[TCA_LLQ_MAX + 1];
+   struct rtattr *opt = tca[TCA_OPTIONS-1];
+   struct rtattr *tb[TCA_LLQ_MAX];
    struct tc_llq_copt *params;
    int err = -EINVAL;
 
    llq_trace("llq_change_class: start");
 
-   if (opt == NULL || nla_parse_nested(tb, TCA_LLQ_MAX, opt, llq_policy))
+   if (opt == NULL || rtattr_parse_nested(tb, TCA_LLQ_MAX, opt))
 	  goto failure;
 
-   if (!tb[TCA_LLQ_OPTIONS])
+   if (   !tb[TCA_LLQ_OPTIONS-1]
+	   || RTA_PAYLOAD(tb[TCA_LLQ_OPTIONS-1]) < sizeof(struct tc_llq_copt))
 	  goto failure;
-   params = nla_data(tb[TCA_LLQ_OPTIONS]);
+   params = RTA_DATA(tb[TCA_LLQ_OPTIONS-1]);
 
    if (cl == 0) {
       struct llq_class **pp, *p;
@@ -917,9 +958,11 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	  if ((cl = kmalloc(sizeof(*cl), GFP_KERNEL)) == 0)
 		  goto failure;
 	  memset(cl, 0, sizeof(*cl));
+#ifdef CONFIG_NET_ESTIMATOR
+	  cl->stats_lock = &sch->dev->queue_lock;
+#endif
 	  cl->refcnt = 1;
-	  if (!(cl->q = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
-	                                  &pfifo_qdisc_ops, classid))) {
+	  if (!(cl->q = qdisc_create_dflt(sch->dev, &pfifo_qdisc_ops))) {
 		  printk(KERN_ERR "llq: create pfifo qdisc failed, using noop\n");
 		  cl->q = &noop_qdisc;
 	  }
@@ -943,11 +986,11 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	  }
 	  cl->next = *pp;
 	  *pp = cl;
-	  if (tca[TCA_RATE])
-		 gen_replace_estimator(&cl->tbstats,
-		                       &cl->rate_est,
-				               qdisc_root_sleeping_lock(sch),
-							   tca[TCA_RATE]);
+#ifdef CONFIG_NET_ESTIMATOR
+	  if (tca[TCA_RATE-1])
+		 gen_replace_estimator(&cl->tbstats, &cl->rate_est,
+				               cl->stats_lock, tca[TCA_RATE-1]);
+#endif
 	  sch_tree_unlock(sch);
 	  llq_trace("llq_change_class: done");
 #if LLQ_DEBUG
@@ -956,11 +999,11 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	  return 0;
    }
 
-	if (tca[TCA_RATE])
-		gen_new_estimator(&cl->tbstats,
-		                  &cl->rate_est,
-			              qdisc_root_sleeping_lock(sch),
-						  tca[TCA_RATE]);
+#ifdef CONFIG_NET_ESTIMATOR
+	if (tca[TCA_RATE-1])
+		gen_new_estimator(&cl->tbstats, &cl->rate_est,
+			cl->stats_lock, tca[TCA_RATE-1]);
+#endif
 
    if (cl->params.priority != params->priority) {
 	  llq_trace("llq_change_class: prio %u changed to %u",
@@ -1106,7 +1149,7 @@ struct Qdisc_ops llq_qdisc_ops =
     .priv_size  =   sizeof(struct llq_sched_data),
     .enqueue    =   llq_enqueue,
     .dequeue    =   llq_dequeue,
-	.peek       =   qdisc_peek_dequeued,
+    .requeue    =   llq_requeue,
     .drop       =   llq_drop,
     .init       =   llq_init,
     .reset      =   llq_reset,

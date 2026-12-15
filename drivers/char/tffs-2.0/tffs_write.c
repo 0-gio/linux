@@ -22,11 +22,12 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
+#include <linux/devfs_fs_kernel.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
@@ -50,22 +51,15 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
 
     DBG((KERN_DEBUG "%s: tffs_write(%u bytes)\n", MODULE_NAME, write_length));
 
-    if(write_length == 0) {
-        return (unsigned int)-EFAULT;
-    }
     if(open_data->id == 0) {
         DBG((KERN_ERR "tffs_write: no read supported on minor 0\n"));
         return -EOPNOTSUPP;
     }
     if(open_data->panic_mode) {
-        local_write_buffer = (char *)write_buffer;
+        local_write_buffer = write_buffer;
     } else {
         local_write_buffer = vmalloc(write_length);
-        if (local_write_buffer == NULL) {
-            return (unsigned int)-ENOMEM;
-        }
         if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
-            vfree(local_write_buffer);
             return (unsigned int)-EFAULT;
         }
     }
@@ -77,14 +71,14 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
             (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,
             (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out));
 
-    status = zlib_deflate(&open_data->stream, Z_NO_FLUSH);
+    status = zlib_deflate(&open_data->stream, 0);
 
     DBG((KERN_INFO "after: deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n", 
             (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,
             (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out,
             status));
 
-    if(!tffs_panic_mode && (open_data->panic_mode == 0)) {
+    if(open_data->panic_mode == 0) {
         vfree(local_write_buffer);
     }
 

@@ -25,16 +25,16 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <linux/device.h>
 
 #define AVM_EVENT_INTERNAL
 #include <linux/avm_event.h>
@@ -48,10 +48,6 @@
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
 #endif 
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define AVM_EVENT_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  *  2.4 Kernel H-Files
@@ -79,9 +75,9 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait);
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event avm_event;
 struct semaphore avm_event_sema;
-unsigned long long avm_event_source_mask; /*--- globale Maske zur Konfliktermittlung bei doppelter Sourceanmeldung ---*/
+unsigned long long avm_event_source_mask;
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
-DEFINE_SPINLOCK(avm_event_lock);
+spinlock_t avm_event_lock = SPIN_LOCK_UNLOCKED;
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 
 /*------------------------------------------------------------------------------------------*\
@@ -105,12 +101,8 @@ int __init avm_event_init(void) {
     int reason;
 
     DEB_INFO("[avm_event] register_chrdev_region()\n");
-#if defined(AVM_EVENT_UDEV)
-    reason = alloc_chrdev_region(&avm_event.device, 0, 1, "avm_event");
-#else /*--- #if defined(AVM_EVENT_UDEV) ---*/
     avm_event.device = MKDEV(AVM_EVENT_MAJOR, 0);
     reason = register_chrdev_region(avm_event.device, 1, "avm_event");
-#endif
     if(reason) {
         DEB_ERR("[avm_event] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
@@ -142,7 +134,7 @@ int __init avm_event_init(void) {
 
     sema_init(&avm_event_sema, 1);
 
-    avm_event_init2(512 /* max_items */, 512 /* max_datas */);
+    avm_event_init2(100 /* max_items */, 100 /* max_datas */);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) 
 	if(cdev_add(avm_event.cdev, avm_event.device, 1)) {
@@ -151,11 +143,6 @@ int __init avm_event_init(void) {
         DEB_ERR("[avm_event] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
-#if defined(AVM_EVENT_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    avm_event.osclass = class_create(THIS_MODULE, "avm_event");
-    device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
 #else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/ 
     avm_event.minor   = 0;
 	avm_event.devfs_handle = devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT, avm_event.major, avm_event.minor,
@@ -167,7 +154,6 @@ int __init avm_event_init(void) {
     avm_event_push_button_init();
 #endif /*--- #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 
-    avm_event_proc_init();
     return 0;
 }
 
@@ -178,7 +164,6 @@ int __init avm_event_init(void) {
 #if defined(AVM_EVENT_MODULE)
 void avm_event_cleanup(void) {
     DEB_INFO("[%s]: unregister_chrdev(%u)\n", "avm_event", avm_event.major);
-    avm_event_proc_exit();
 #if defined(CONFIG_AVM_PUSH_BUTTON)
     avm_event_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
@@ -186,10 +171,6 @@ void avm_event_cleanup(void) {
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
-#if defined(AVM_EVENT_UDEV)
-    device_destroy(avm_event.osclass, 1);
-    class_destroy(avm_event.osclass);
-#endif/*--- #if defined(AVM_EVENT_UDEV) ---*/
     cdev_del(avm_event.cdev); /* Delete char device */
     avm_event_deinit2();
     unregister_chrdev_region(avm_event.device, 1);
@@ -219,20 +200,18 @@ static int avm_event_fasync(int fd, struct file *filp, int mode) {
 static unsigned int avm_event_poll(struct file *filp, poll_table *wait) {
     struct _avm_event_open_data *open_data = (struct _avm_event_open_data *)filp->private_data;
 
+    DEB_INFO("[%s] avm_event_poll:\n", "avm_event");
 	poll_wait (filp, &(open_data->wait_queue), wait);
 
-    if(open_data->item) {
-        DEB_INFO("[%s] avm_event_poll: POLLIN (%s)\n", "avm_event", current->comm);
+    if(open_data->item)
 	    return POLLIN | POLLRDNORM;
-    }
-    DEB_INFO("[%s] avm_event_poll: (%s)\n", "avm_event", current->comm);
 
     return 0;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_event_open(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_event_open(struct inode *inode, struct file *filp) {
     struct _avm_event_open_data *open_data;
 
     DEB_INFO("[%s]: avm_event_open:\n", "avm_event");
@@ -274,7 +253,7 @@ static int avm_event_open(struct inode *inode __attribute__((unused)), struct fi
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_event_close(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_event_close(struct inode *inode, struct file *filp) {
 
     DEB_INFO("[%s]: avm_event_close:\n", "avm_event");
 
@@ -332,7 +311,6 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id) {
 
         D = (struct _avm_event_data *)avm_event_alloc_data();
         if(D == NULL) {
-            kfree(N);
             DEB_ERR("[avm_event_source_user_mode_notify]: out of memory\n");
             return;
         }
@@ -347,7 +325,7 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos __attribute__((unused))) {
+static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     unsigned int status;
     unsigned char *data;
     unsigned int data_length;
@@ -388,7 +366,7 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
             break;
 
         case avm_event_cmd_trigger:
-            DEB_INFO("[%s]: avm_event_cmd_trigger\n", "avm_event_write");
+            DEB_INFO("[%s]: avm_event_cmd_release\n", "avm_event_write");
             status = avm_event_trigger(open_data, &Buffer.param.avm_event_cmd_param_trigger);
             break;
 
@@ -431,7 +409,6 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
                 break;
             }
             if(copy_from_user(data, write_buffer + sizeof(struct _avm_event_cmd), data_length)) {
-				kfree(data);
                 DEB_ERR("%s: avm_event_write: copy_from_user failed\n", "avm_event_write");
                 return -EFAULT;
             }
@@ -454,6 +431,7 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_event_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
+    int status;
     unsigned int event_pos;
     unsigned int copy_length = 0;
     unsigned int rx_buffer_length = 0;
@@ -468,12 +446,12 @@ avm_event_read_retry:
         DEB_ERR("%s down_interruptible() failed\n", "avm_event_read");
         return -ERESTARTSYS;
     }
-    avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
+    status = avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
     /*--------------------------------------------------------------------------------------*\
      * sind überhaupt Daten vorhanden
     \*--------------------------------------------------------------------------------------*/
     if(rx_buffer_length) {
-        DEB_INFO("[%s] '%s' rx_buffer_length = %u *read_pos = %Lu (%s)\n", "avm_event_read", open_data->Name, rx_buffer_length, *read_pos, current->comm);
+        DEB_INFO("[%s] rx_buffer_length = %u *read_pos = %Lu\n", "avm_event_read", rx_buffer_length, *read_pos);
         copy_length = rx_buffer_length - *read_pos;
         if(copy_length <= max_read_length) {
             commit = 1;

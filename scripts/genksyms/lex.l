@@ -62,8 +62,6 @@ MC_TOKEN		([~%^&*+=|<>/-]=)|(&&)|("||")|(->)|(<<)|(>>)
 /* We don't do multiple input files.  */
 %option noyywrap
 
-%option noinput
-
 %%
 
 
@@ -394,7 +392,7 @@ repeat:
       break;
 
     default:
-      exit(1);
+      abort();
     }
 fini:
 

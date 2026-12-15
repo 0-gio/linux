@@ -1,10 +1,13 @@
 /*
- * Linux driver for digital TV devices equipped with B2C2 FlexcopII(b)/III
+ * This file is part of linux driver the digital TV devices equipped with B2C2 FlexcopII(b)/III
+ *
  * flexcop-reg.h - register abstraction for FlexCopII, FlexCopIIb and FlexCopIII
- * see flexcop.c for copyright information
+ *
+ * see flexcop.c for copyright information.
  */
 #ifndef __FLEXCOP_REG_H__
 #define __FLEXCOP_REG_H__
+
 
 typedef enum {
 	FLEXCOP_UNK = 0,
@@ -13,17 +16,16 @@ typedef enum {
 	FLEXCOP_III,
 } flexcop_revision_t;
 
+extern const char *flexcop_revision_names[];
+
 typedef enum {
 	FC_UNK = 0,
-	FC_CABLE,
-	FC_AIR_DVBT,
+	FC_AIR_DVB,
 	FC_AIR_ATSC1,
 	FC_AIR_ATSC2,
-	FC_AIR_ATSC3,
-	FC_SKY_REV23,
-	FC_SKY_REV26,
-	FC_SKY_REV27,
-	FC_SKY_REV28,
+	FC_SKY,
+	FC_SKY_OLD,
+	FC_CABLE,
 } flexcop_device_type_t;
 
 typedef enum {
@@ -31,15 +33,15 @@ typedef enum {
 	FC_PCI,
 } flexcop_bus_t;
 
+extern const char *flexcop_device_names[];
+
 /* FlexCop IBI Registers */
 #if defined(__LITTLE_ENDIAN)
-#include "flexcop_ibi_value_le.h"
+	#include "flexcop_ibi_value_le.h"
+#elif defined(__BIG_ENDIAN)
+	#include "flexcop_ibi_value_be.h"
 #else
-#if defined(__BIG_ENDIAN)
-#include "flexcop_ibi_value_be.h"
-#else
-#error no endian defined
-#endif
+	#error no endian defined
 #endif
 
 #define fc_data_Tag_ID_DVB  0x3e

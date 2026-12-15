@@ -10,14 +10,6 @@
 #define NULL ((void *)0)
 #endif
 
-#ifdef __KERNEL__
-
-enum {
-	false	= 0,
-	true	= 1
-};
-#endif /* __KERNEL__ */
-
 #undef offsetof
 #ifdef __compiler_offsetof
 #define offsetof(TYPE,MEMBER) __compiler_offsetof(TYPE,MEMBER)

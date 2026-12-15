@@ -22,11 +22,12 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
+#include <linux/devfs_fs_kernel.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
@@ -62,7 +63,7 @@ ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, 
     }
 
     if(open_data->stream.avail_in == 0) {
-        DBG((KERN_INFO "tff_read: input stream empty, return 0 bytes\n"));
+        DBG((KERN_INFO "tff_read: input streem empty, return 0 bytes\n"));
         vfree(local_read_buffer);
         return 0;
     }
@@ -88,14 +89,6 @@ ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, 
             /*--- kein break ---*/
         case Z_OK:
             copy_count = max_read_length - open_data->stream.avail_out;
-            if(open_data->kernel_context) {
-                /*--- read-access in kernel-context (for panic-log read) ---*/
-                memcpy(read_buffer, local_read_buffer, copy_count);
-                *offp += open_data->stream.total_out;
-                DBG((KERN_INFO "%s: tffs_read (kernel): status %d read %u bytes\n", MODULE_NAME, status, copy_count));
-                vfree(local_read_buffer);
-                return (int)copy_count;
-            }
             if(!copy_to_user(read_buffer, local_read_buffer, copy_count)) {
                 *offp += open_data->stream.total_out;
                 DBG((KERN_INFO "%s: tffs_read: status %d read %u bytes\n", MODULE_NAME, status, copy_count));
@@ -104,12 +97,8 @@ ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, 
             }
             break;
         default:
-            if(open_data->stream.msg) {
-                printk("[tffs_read] id 0x%x msg = %s\n", open_data->id, open_data->stream.msg);
-#ifdef CONFIG_VR9
-                dump_stack();
-#endif
-            }
+            if(open_data->stream.msg)
+                printk("[tffs_read] msg = %s\n", open_data->stream.msg);
             break;
     }
     if(local_read_buffer)

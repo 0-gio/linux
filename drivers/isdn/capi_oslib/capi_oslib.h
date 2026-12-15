@@ -68,13 +68,8 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 int capi_oslib_install_card (struct _stack_init_params *card);
 void capi_oslib_remove_card (struct _stack_init_params *card);
 
-#if 0
-unsigned long EnterCritical(void);
-void LeaveCritical(unsigned long flags);
-#else
 void EnterCritical(void);
 void LeaveCritical(void);
-#endif/*--- #else ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

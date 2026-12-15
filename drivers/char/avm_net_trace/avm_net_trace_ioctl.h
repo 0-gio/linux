@@ -9,7 +9,6 @@
 #define AVM_NET_TRACE_TYPE_PVC      2
 #define AVM_NET_TRACE_TYPE_DSLIFACE 3 /* internet, voip, ... */
 #define AVM_NET_TRACE_TYPE_WLAN     4
-#define AVM_NET_TRACE_TYPE_USB      5
 
 #define AVM_NET_TRACE_IFNAMSIZ     32
 

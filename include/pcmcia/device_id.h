@@ -1,18 +1,9 @@
 /*
- * device_id.h -- PCMCIA driver matching helpers
+ * Copyright (2003-2004) 	Dominik Brodowski <linux@brodo.de>
+ *				David Woodhouse
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * (C) 2003 - 2004	David Woodhouse
- * (C) 2003 - 2004	Dominik Brodowski
+ * License: GPL v2
  */
-
-#ifndef _LINUX_PCMCIA_DEVICE_ID_H
-#define _LINUX_PCMCIA_DEVICE_ID_H
-
-#ifdef __KERNEL__
 
 #define PCMCIA_DEVICE_MANF_CARD(manf, card) { \
 	.match_flags = PCMCIA_DEV_ID_MATCH_MANF_ID| \
@@ -80,15 +71,6 @@
 			PCMCIA_DEV_ID_MATCH_PROD_ID4, \
 	.prod_id = { (v1), (v2), (v3), (v4) }, \
 	.prod_id_hash = { (vh1), (vh2), (vh3), (vh4) }, }
-
-#define PCMCIA_DEVICE_MANF_CARD_PROD_ID1(manf, card, v1, vh1) { \
-	.match_flags = PCMCIA_DEV_ID_MATCH_MANF_ID| \
-			PCMCIA_DEV_ID_MATCH_CARD_ID| \
-			PCMCIA_DEV_ID_MATCH_PROD_ID1, \
-	.manf_id = (manf), \
-	.card_id = (card), \
-	.prod_id = { (v1), NULL, NULL, NULL }, \
-	.prod_id_hash = { (vh1), 0, 0, 0 }, }
 
 
 /* multi-function devices */
@@ -265,6 +247,3 @@
 
 
 #define PCMCIA_DEVICE_NULL { .match_flags = 0, }
-
-#endif /* __KERNEL__ */
-#endif /* _LINUX_PCMCIA_DEVICE_ID_H */

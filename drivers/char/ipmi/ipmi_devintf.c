@@ -31,20 +31,23 @@
  *  675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/errno.h>
 #include <asm/system.h>
-#include <linux/poll.h>
 #include <linux/sched.h>
+#include <linux/poll.h>
 #include <linux/spinlock.h>
 #include <linux/slab.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/ipmi.h>
-#include <linux/mutex.h>
+#include <asm/semaphore.h>
 #include <linux/init.h>
 #include <linux/device.h>
 #include <linux/compat.h>
-#include <linux/smp_lock.h>
+
+#define IPMI_DEVINTF_VERSION "v33"
 
 struct ipmi_file_private
 {
@@ -54,7 +57,7 @@ struct ipmi_file_private
 	struct file          *file;
 	struct fasync_struct *fasync_queue;
 	wait_queue_head_t    wait;
-	struct mutex	     recv_mutex;
+	struct semaphore     recv_sem;
 	int                  default_retries;
 	unsigned int         default_retry_time_ms;
 };
@@ -89,7 +92,7 @@ static unsigned int ipmi_poll(struct file *file, poll_table *wait)
 
 	spin_lock_irqsave(&priv->recv_msg_lock, flags);
 
-	if (!list_empty(&(priv->recv_msgs)))
+	if (! list_empty(&(priv->recv_msgs)))
 		mask |= (POLLIN | POLLRDNORM);
 
 	spin_unlock_irqrestore(&priv->recv_msg_lock, flags);
@@ -102,9 +105,7 @@ static int ipmi_fasync(int fd, struct file *file, int on)
 	struct ipmi_file_private *priv = file->private_data;
 	int                      result;
 
-	lock_kernel(); /* could race against open() otherwise */
 	result = fasync_helper(fd, file, on, &priv->fasync_queue);
-	unlock_kernel();
 
 	return (result);
 }
@@ -125,7 +126,6 @@ static int ipmi_open(struct inode *inode, struct file *file)
 	if (!priv)
 		return -ENOMEM;
 
-	lock_kernel();
 	priv->file = file;
 
 	rv = ipmi_create_user(if_num,
@@ -134,7 +134,7 @@ static int ipmi_open(struct inode *inode, struct file *file)
 			      &(priv->user));
 	if (rv) {
 		kfree(priv);
-		goto out;
+		return rv;
 	}
 
 	file->private_data = priv;
@@ -143,15 +143,13 @@ static int ipmi_open(struct inode *inode, struct file *file)
 	INIT_LIST_HEAD(&(priv->recv_msgs));
 	init_waitqueue_head(&priv->wait);
 	priv->fasync_queue = NULL;
-	mutex_init(&priv->recv_mutex);
+	sema_init(&(priv->recv_sem), 1);
 
 	/* Use the low-level defaults. */
 	priv->default_retries = -1;
 	priv->default_retry_time_ms = 0;
 
-out:
-	unlock_kernel();
-	return rv;
+	return 0;
 }
 
 static int ipmi_release(struct inode *inode, struct file *file)
@@ -162,6 +160,8 @@ static int ipmi_release(struct inode *inode, struct file *file)
 	rv = ipmi_destroy_user(priv->user);
 	if (rv)
 		return rv;
+
+	ipmi_fasync (-1, file, 0);
 
 	/* FIXME - free the messages in the list. */
 	kfree(priv);
@@ -287,15 +287,15 @@ static int ipmi_ioctl(struct inode  *inode,
 			break;
 		}
 
-		/* We claim a mutex because we don't want two
+		/* We claim a semaphore because we don't want two
                    users getting something from the queue at a time.
                    Since we have to release the spinlock before we can
                    copy the data to the user, it's possible another
                    user will grab something from the queue, too.  Then
                    the messages might get out of order if something
                    fails and the message gets put back onto the
-                   queue.  This mutex prevents that problem. */
-		mutex_lock(&priv->recv_mutex);
+                   queue.  This semaphore prevents that problem. */
+		down(&(priv->recv_sem));
 
 		/* Grab the message off the list. */
 		spin_lock_irqsave(&(priv->recv_msg_lock), flags);
@@ -354,7 +354,7 @@ static int ipmi_ioctl(struct inode  *inode,
 			goto recv_putback_on_err;
 		}
 
-		mutex_unlock(&priv->recv_mutex);
+		up(&(priv->recv_sem));
 		ipmi_free_recv_msg(msg);
 		break;
 
@@ -364,11 +364,11 @@ static int ipmi_ioctl(struct inode  *inode,
 		spin_lock_irqsave(&(priv->recv_msg_lock), flags);
 		list_add(entry, &(priv->recv_msgs));
 		spin_unlock_irqrestore(&(priv->recv_msg_lock), flags);
-		mutex_unlock(&priv->recv_mutex);
+		up(&(priv->recv_sem));
 		break;
 
 	recv_err:
-		mutex_unlock(&priv->recv_mutex);
+		up(&(priv->recv_sem));
 		break;
 	}
 
@@ -381,8 +381,7 @@ static int ipmi_ioctl(struct inode  *inode,
 			break;
 		}
 
-		rv = ipmi_register_for_cmd(priv->user, val.netfn, val.cmd,
-					   IPMI_CHAN_ALL);
+		rv = ipmi_register_for_cmd(priv->user, val.netfn, val.cmd);
 		break;
 	}
 
@@ -395,36 +394,7 @@ static int ipmi_ioctl(struct inode  *inode,
 			break;
 		}
 
-		rv = ipmi_unregister_for_cmd(priv->user, val.netfn, val.cmd,
-					     IPMI_CHAN_ALL);
-		break;
-	}
-
-	case IPMICTL_REGISTER_FOR_CMD_CHANS:
-	{
-		struct ipmi_cmdspec_chans val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		rv = ipmi_register_for_cmd(priv->user, val.netfn, val.cmd,
-					   val.chans);
-		break;
-	}
-
-	case IPMICTL_UNREGISTER_FOR_CMD_CHANS:
-	{
-		struct ipmi_cmdspec_chans val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		rv = ipmi_unregister_for_cmd(priv->user, val.netfn, val.cmd,
-					     val.chans);
+		rv = ipmi_unregister_for_cmd(priv->user, val.netfn, val.cmd);
 		break;
 	}
 
@@ -441,7 +411,6 @@ static int ipmi_ioctl(struct inode  *inode,
 		break;
 	}
 
-	/* The next four are legacy, not per-channel. */
 	case IPMICTL_SET_MY_ADDRESS_CMD:
 	{
 		unsigned int val;
@@ -451,25 +420,22 @@ static int ipmi_ioctl(struct inode  *inode,
 			break;
 		}
 
-		rv = ipmi_set_my_address(priv->user, 0, val);
+		ipmi_set_my_address(priv->user, val);
+		rv = 0;
 		break;
 	}
 
 	case IPMICTL_GET_MY_ADDRESS_CMD:
 	{
-		unsigned int  val;
-		unsigned char rval;
+		unsigned int val;
 
-		rv = ipmi_get_my_address(priv->user, 0, &rval);
-		if (rv)
-			break;
-
-		val = rval;
+		val = ipmi_get_my_address(priv->user);
 
 		if (copy_to_user(arg, &val, sizeof(val))) {
 			rv = -EFAULT;
 			break;
 		}
+		rv = 0;
 		break;
 	}
 
@@ -482,94 +448,24 @@ static int ipmi_ioctl(struct inode  *inode,
 			break;
 		}
 
-		rv = ipmi_set_my_LUN(priv->user, 0, val);
+		ipmi_set_my_LUN(priv->user, val);
+		rv = 0;
 		break;
 	}
 
 	case IPMICTL_GET_MY_LUN_CMD:
 	{
-		unsigned int  val;
-		unsigned char rval;
+		unsigned int val;
 
-		rv = ipmi_get_my_LUN(priv->user, 0, &rval);
-		if (rv)
-			break;
-
-		val = rval;
+		val = ipmi_get_my_LUN(priv->user);
 
 		if (copy_to_user(arg, &val, sizeof(val))) {
 			rv = -EFAULT;
 			break;
 		}
+		rv = 0;
 		break;
 	}
-
-	case IPMICTL_SET_MY_CHANNEL_ADDRESS_CMD:
-	{
-		struct ipmi_channel_lun_address_set val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		return ipmi_set_my_address(priv->user, val.channel, val.value);
-		break;
-	}
-
-	case IPMICTL_GET_MY_CHANNEL_ADDRESS_CMD:
-	{
-		struct ipmi_channel_lun_address_set val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		rv = ipmi_get_my_address(priv->user, val.channel, &val.value);
-		if (rv)
-			break;
-
-		if (copy_to_user(arg, &val, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-		break;
-	}
-
-	case IPMICTL_SET_MY_CHANNEL_LUN_CMD:
-	{
-		struct ipmi_channel_lun_address_set val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		rv = ipmi_set_my_LUN(priv->user, val.channel, val.value);
-		break;
-	}
-
-	case IPMICTL_GET_MY_CHANNEL_LUN_CMD:
-	{
-		struct ipmi_channel_lun_address_set val;
-
-		if (copy_from_user(&val, arg, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-
-		rv = ipmi_get_my_LUN(priv->user, val.channel, &val.value);
-		if (rv)
-			break;
-
-		if (copy_to_user(arg, &val, sizeof(val))) {
-			rv = -EFAULT;
-			break;
-		}
-		break;
-	}
-
 	case IPMICTL_SET_TIMING_PARMS_CMD:
 	{
 		struct ipmi_timing_parms parms;
@@ -598,31 +494,6 @@ static int ipmi_ioctl(struct inode  *inode,
 		}
 
 		rv = 0;
-		break;
-	}
-
-	case IPMICTL_GET_MAINTENANCE_MODE_CMD:
-	{
-		int mode;
-
-		mode = ipmi_get_maintenance_mode(priv->user);
-		if (copy_to_user(arg, &mode, sizeof(mode))) {
-			rv = -EFAULT;
-			break;
-		}
-		rv = 0;
-		break;
-	}
-
-	case IPMICTL_SET_MAINTENANCE_MODE_CMD:
-	{
-		int mode;
-
-		if (copy_from_user(&mode, arg, sizeof(mode))) {
-			rv = -EFAULT;
-			break;
-		}
-		rv = ipmi_set_maintenance_mode(priv->user, mode);
 		break;
 	}
 	}
@@ -792,8 +663,7 @@ static long compat_ipmi_ioctl(struct file *filep, unsigned int cmd,
 	case COMPAT_IPMICTL_RECEIVE_MSG:
 	case COMPAT_IPMICTL_RECEIVE_MSG_TRUNC:
 	{
-		struct ipmi_recv   __user *precv64;
-		struct ipmi_recv   recv64;
+		struct ipmi_recv   *precv64, recv64;
 
 		if (get_compat_ipmi_recv(&recv64, compat_ptr(arg)))
 			return -EFAULT;
@@ -802,11 +672,11 @@ static long compat_ipmi_ioctl(struct file *filep, unsigned int cmd,
 		if (copy_to_user(precv64, &recv64, sizeof(recv64)))
 			return -EFAULT;
 
-		rc = ipmi_ioctl(filep->f_path.dentry->d_inode, filep,
+		rc = ipmi_ioctl(filep->f_dentry->d_inode, filep,
 				((cmd == COMPAT_IPMICTL_RECEIVE_MSG)
 				 ? IPMICTL_RECEIVE_MSG
 				 : IPMICTL_RECEIVE_MSG_TRUNC),
-				(unsigned long) precv64);
+				(long) precv64);
 		if (rc != 0)
 			return rc;
 
@@ -819,12 +689,12 @@ static long compat_ipmi_ioctl(struct file *filep, unsigned int cmd,
 		return rc;
 	}
 	default:
-		return ipmi_ioctl(filep->f_path.dentry->d_inode, filep, cmd, arg);
+		return ipmi_ioctl(filep->f_dentry->d_inode, filep, cmd, arg);
 	}
 }
 #endif
 
-static const struct file_operations ipmi_fops = {
+static struct file_operations ipmi_fops = {
 	.owner		= THIS_MODULE,
 	.ioctl		= ipmi_ioctl,
 #ifdef CONFIG_COMPAT
@@ -838,7 +708,7 @@ static const struct file_operations ipmi_fops = {
 
 #define DEVICE_NAME     "ipmidev"
 
-static int ipmi_major;
+static int ipmi_major = 0;
 module_param(ipmi_major, int, 0);
 MODULE_PARM_DESC(ipmi_major, "Sets the major number of the IPMI device.  By"
 		 " default, or if you set it to zero, it will choose the next"
@@ -846,50 +716,22 @@ MODULE_PARM_DESC(ipmi_major, "Sets the major number of the IPMI device.  By"
 		 " interface.  Other values will set the major device number"
 		 " to that value.");
 
-/* Keep track of the devices that are registered. */
-struct ipmi_reg_list {
-	dev_t            dev;
-	struct list_head link;
-};
-static LIST_HEAD(reg_list);
-static DEFINE_MUTEX(reg_list_mutex);
-
 static struct class *ipmi_class;
 
-static void ipmi_new_smi(int if_num, struct device *device)
+static void ipmi_new_smi(int if_num)
 {
 	dev_t dev = MKDEV(ipmi_major, if_num);
-	struct ipmi_reg_list *entry;
 
-	entry = kmalloc(sizeof(*entry), GFP_KERNEL);
-	if (!entry) {
-		printk(KERN_ERR "ipmi_devintf: Unable to create the"
-		       " ipmi class device link\n");
-		return;
-	}
-	entry->dev = dev;
+	devfs_mk_cdev(dev, S_IFCHR | S_IRUSR | S_IWUSR,
+		      "ipmidev/%d", if_num);
 
-	mutex_lock(&reg_list_mutex);
-	device_create(ipmi_class, device, dev, NULL, "ipmi%d", if_num);
-	list_add(&entry->link, &reg_list);
-	mutex_unlock(&reg_list_mutex);
+	class_device_create(ipmi_class, dev, NULL, "ipmi%d", if_num);
 }
 
 static void ipmi_smi_gone(int if_num)
 {
-	dev_t dev = MKDEV(ipmi_major, if_num);
-	struct ipmi_reg_list *entry;
-
-	mutex_lock(&reg_list_mutex);
-	list_for_each_entry(entry, &reg_list, link) {
-		if (entry->dev == dev) {
-			list_del(&entry->link);
-			kfree(entry);
-			break;
-		}
-	}
-	device_destroy(ipmi_class, dev);
-	mutex_unlock(&reg_list_mutex);
+	class_device_destroy(ipmi_class, MKDEV(ipmi_major, if_num));
+	devfs_remove("ipmidev/%d", if_num);
 }
 
 static struct ipmi_smi_watcher smi_watcher =
@@ -906,7 +748,8 @@ static __init int init_ipmi_devintf(void)
 	if (ipmi_major < 0)
 		return -EINVAL;
 
-	printk(KERN_INFO "ipmi device interface\n");
+	printk(KERN_INFO "ipmi device interface version "
+	       IPMI_DEVINTF_VERSION "\n");
 
 	ipmi_class = class_create(THIS_MODULE, "ipmi");
 	if (IS_ERR(ipmi_class)) {
@@ -925,6 +768,8 @@ static __init int init_ipmi_devintf(void)
 		ipmi_major = rv;
 	}
 
+	devfs_mk_dir(DEVICE_NAME);
+
 	rv = ipmi_smi_watcher_register(&smi_watcher);
 	if (rv) {
 		unregister_chrdev(ipmi_major, DEVICE_NAME);
@@ -939,21 +784,11 @@ module_init(init_ipmi_devintf);
 
 static __exit void cleanup_ipmi(void)
 {
-	struct ipmi_reg_list *entry, *entry2;
-	mutex_lock(&reg_list_mutex);
-	list_for_each_entry_safe(entry, entry2, &reg_list, link) {
-		list_del(&entry->link);
-		device_destroy(ipmi_class, entry->dev);
-		kfree(entry);
-	}
-	mutex_unlock(&reg_list_mutex);
 	class_destroy(ipmi_class);
 	ipmi_smi_watcher_unregister(&smi_watcher);
+	devfs_remove(DEVICE_NAME);
 	unregister_chrdev(ipmi_major, DEVICE_NAME);
 }
 module_exit(cleanup_ipmi);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Corey Minyard <minyard@mvista.com>");
-MODULE_DESCRIPTION("Linux device interface for the IPMI message handler.");
-MODULE_ALIAS("platform:ipmi_si");

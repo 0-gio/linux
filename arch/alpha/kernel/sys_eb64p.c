@@ -8,6 +8,7 @@
  * Code supporting the EB64+ and EB66.
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/mm.h>
@@ -69,8 +70,8 @@ eb64p_end_irq(unsigned int irq)
 		eb64p_enable_irq(irq);
 }
 
-static struct irq_chip eb64p_irq_type = {
-	.name		= "EB64P",
+static struct hw_interrupt_type eb64p_irq_type = {
+	.typename	= "EB64P",
 	.startup	= eb64p_startup_irq,
 	.shutdown	= eb64p_disable_irq,
 	.enable		= eb64p_enable_irq,
@@ -80,7 +81,7 @@ static struct irq_chip eb64p_irq_type = {
 };
 
 static void 
-eb64p_device_interrupt(unsigned long vector)
+eb64p_device_interrupt(unsigned long vector, struct pt_regs *regs)
 {
 	unsigned long pld;
 	unsigned int i;
@@ -97,9 +98,9 @@ eb64p_device_interrupt(unsigned long vector)
 		pld &= pld - 1;	/* clear least bit set */
 
 		if (i == 5) {
-			isa_device_interrupt(vector);
+			isa_device_interrupt(vector, regs);
 		} else {
-			handle_irq(16 + i);
+			handle_irq(16 + i, regs);
 		}
 	}
 }
@@ -136,7 +137,7 @@ eb64p_init_irq(void)
 
 	for (i = 16; i < 32; ++i) {
 		irq_desc[i].status = IRQ_DISABLED | IRQ_LEVEL;
-		irq_desc[i].chip = &eb64p_irq_type;
+		irq_desc[i].handler = &eb64p_irq_type;
 	}		
 
 	common_init_isa_dma();

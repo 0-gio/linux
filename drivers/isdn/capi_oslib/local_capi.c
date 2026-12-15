@@ -1,7 +1,7 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/semaphore.h>
-#include <linux/hardirq.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>
@@ -27,7 +27,7 @@ unsigned char *CAPI_Version;  /*--- CAPI_Version[MAX_CONTROLLERS][256] ---*/
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 struct _local_capi_appl *LocalCapiAppl[SOURCE_ANZAHL];
-static DEFINE_SPINLOCK(LocalCapiRegisterSema);
+struct semaphore         LocalCapiRegisterSema;
 struct semaphore         LocalCapiReleaseSema;
 unsigned int             LocalCapiMaxAppls;
 
@@ -41,6 +41,7 @@ void LOCAL_CAPI_INIT(enum _capi_source capi_source) {
     unsigned int Count;
 
     if(capi_source == SOURCE_UNKNOWN) {
+        sema_init(&LocalCapiRegisterSema, 1);
         sema_init(&LocalCapiReleaseSema, 0);
         LocalCapiMaxAppls = LOCAL_CAPI_APPLIKATIONS;
         DEB_INFO("LOCAL_CAPI_INIT: first done\n");
@@ -79,12 +80,13 @@ void LOCAL_CAPI_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsi
         return;
     }
 
-#if defined(USE_WORKQUEUES) || defined(USE_THREAD)
+#if defined(USE_WORKQUEUES)
     Suspend = CAPI_SUSPEND;
 #endif
 #if defined(USE_TASKLETS)
     Suspend = CAPI_NO_SUSPEND;
 #endif
+
     Status = Capi_Send_To_Pipe(LA->Pipe, Msg, MsgLen, Suspend); /*--- maximal 100 ms warten dann message lost ---*/
     if(Status == CAPI_PIPE_TIMEOUT || Status == CAPI_PIPE_FULL) {
         DEB_WARN("to-appl-message-pipe overflow %s\n", Capi_Pipe_Status(LA->Pipe));
@@ -108,7 +110,6 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     unsigned int             Len, MaxLen;
     struct _local_capi_appl *LA = NULL;
     int                      Status;
-    int Lock = CAPI_LOCK;                
     char                     Name[40];
     
     if(LocalCapiAppl[capi_source] == NULL) {
@@ -119,8 +120,8 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     DEB_INFO("LOCAL_CAPI_REGISTER(%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u, ApplId=...)\n",
         capi_source_name[capi_source], MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize);
 
-    BUG_ON(in_softirq());
-    spin_lock_bh(&LocalCapiRegisterSema);
+    Status = down_interruptible(&LocalCapiRegisterSema);
+    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
     
     /*--- find free applid ---*/
     for(Count = 0 ; Count < LocalCapiMaxAppls ; Count++) {
@@ -131,7 +132,7 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     }
     if(Count == LocalCapiMaxAppls || LA == NULL) {
         DEB_WARN("LOCAL_CAPI_REGISTER: ERR_ToManyApplications\n");
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_ToManyApplications;
     }
 
@@ -147,22 +148,18 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     LA->TmpBuffer      = NULL;
     LA->SignalEvent    = NULL;
 
-    snprintf(Name, sizeof(Name), "%s-%s-%u", capi_source_name[capi_source], current->comm, Count + 1);
+    sprintf(Name, "%s-%s-%u", capi_source_name[capi_source], current->comm, Count + 1);
 
     LA->PipePointer    = CA_MALLOC(Len);
     LA->Pipe           = CA_MALLOC(sizeof(struct capi_pipe) * 1);
-
-#if defined(USE_TASKLETS)
-    Lock = CAPI_NO_LOCK;
-#endif
-    Status = Capi_Create_Pipe(LA->Pipe, Name, LA->PipePointer, Len, CAPI_VARIABLE_SIZE, MaxLen, Lock); 
+    Status = Capi_Create_Pipe(LA->Pipe, Name, LA->PipePointer, Len, CAPI_VARIABLE_SIZE, MaxLen, CAPI_LOCK); 
     if(Status != 0) {
         printk(KERN_ERR "create applid receive pipe failed");
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_ResourceError;
     }
 
-    spin_unlock_bh(&LocalCapiRegisterSema);
+    up(&LocalCapiRegisterSema);
 
     HOST_REGISTER(capi_source, *ApplId, 0, MaxNCCIs, WindowSize, B3BlockSize);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_REGISTER"); ---*/
@@ -229,7 +226,7 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
 unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int ApplId) {
     unsigned char            RELEASE_REQ[8];
     struct _local_capi_appl *LA;
-    unsigned int ret;
+    unsigned int Status, ret;
 
     DEB_INFO("LOCAL_CAPI_RELEASE(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_RELEASE"); ---*/
@@ -257,8 +254,8 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
     *(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
     ret = (unsigned int)HOST_MESSAGE (capi_source, RELEASE_REQ, NULL);
-    BUG_ON(in_softirq());
-    down(&LocalCapiReleaseSema);
+    Status = down_interruptible(&LocalCapiReleaseSema);
+    SYSTEM_ERROR("down LocalCapiReleaseSema failed", ERR_ResourceError);
 
     return ret;
 }
@@ -271,12 +268,13 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
     DEB_INFO("LOCAL_CAPI_RELEASE_CONF(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
 
-    spin_lock_bh(&LocalCapiRegisterSema);
+    Status = down_interruptible(&LocalCapiRegisterSema);
+    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
 
     if(LA->InUse == _entry_not_used_) {
-        spin_unlock_bh(&LocalCapiRegisterSema);
+        up(&LocalCapiRegisterSema);
         return ERR_IllegalApplId;
     }
 
@@ -298,7 +296,7 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
     LA->Kennung = LOCAL_APPL_KENNUNG;
 
-    spin_unlock_bh(&LocalCapiRegisterSema);
+    up(&LocalCapiRegisterSema);
     up(&LocalCapiReleaseSema);
 
     return 0x0000;
@@ -383,14 +381,14 @@ unsigned char *LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(enum _capi_source capi_source, 
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, void *Conn) {
+unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int ApplId, struct work_struct *scheduler_rx_work) {
     struct _local_capi_appl *LA;
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
     if(LA->InUse != _entry_in_use_) {
         return ERR_IllegalApplId;
     }
-    LA->Pipe->Conn = Conn;
+    LA->Pipe->scheduler_rx_work = scheduler_rx_work;
     return ERR_NoError;
 }
 
@@ -445,9 +443,6 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
     if(Status == CAPI_PIPE_EMPTY || Status == CAPI_PIPE_DELETED || Status == CAPI_PIPE_TIMEOUT) {
         return ERR_QueueEmpty;
     }
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-    /*--- capi_check_latency(ApplId, (char *)__func__, 1); ---*/
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
     if(Status != 0) {
         /*--- DEB_WARN("ApplId %u Suspend %x local_capi_appl (%#x) =[%*B]\n", ApplId, Suspend, A, sizeof(*A), A); ---*/
         SYSTEM_ERROR("receive from LA->Pipe failed", ERR_ResourceError);

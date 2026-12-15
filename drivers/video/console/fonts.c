@@ -12,17 +12,18 @@
  * for more details.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/string.h>
-#if defined(__mc68000__)
+#if defined(__mc68000__) || defined(CONFIG_APUS)
 #include <asm/setup.h>
 #endif
 #include <linux/font.h>
 
 #define NO_FONTS
 
-static const struct font_desc *fonts[] = {
+static struct font_desc *fonts[] = {
 #ifdef CONFIG_FONT_8x8
 #undef NO_FONTS
     &font_vga_8x8,
@@ -65,7 +66,7 @@ static const struct font_desc *fonts[] = {
 #endif
 };
 
-#define num_fonts ARRAY_SIZE(fonts)
+#define num_fonts (sizeof(fonts)/sizeof(*fonts))
 
 #ifdef NO_FONTS
 #error No fonts configured.
@@ -83,7 +84,7 @@ static const struct font_desc *fonts[] = {
  *
  */
 
-const struct font_desc *find_font(const char *name)
+struct font_desc *find_font(char *name)
 {
    unsigned int i;
 
@@ -98,8 +99,6 @@ const struct font_desc *find_font(const char *name)
  *	get_default_font - get default font
  *	@xres: screen size of X
  *	@yres: screen size of Y
- *      @font_w: bit array of supported widths (1 - 32)
- *      @font_h: bit array of supported heights (1 - 32)
  *
  *	Get the default font for a specified screen size.
  *	Dimensions are in pixels.
@@ -109,18 +108,17 @@ const struct font_desc *find_font(const char *name)
  *
  */
 
-const struct font_desc *get_default_font(int xres, int yres, u32 font_w,
-					 u32 font_h)
+struct font_desc *get_default_font(int xres, int yres)
 {
     int i, c, cc;
-    const struct font_desc *f, *g;
+    struct font_desc *f, *g;
 
     g = NULL;
     cc = -10000;
     for(i=0; i<num_fonts; i++) {
 	f = fonts[i];
 	c = f->pref;
-#if defined(__mc68000__)
+#if defined(__mc68000__) || defined(CONFIG_APUS)
 #ifdef CONFIG_FONT_PEARL_8x8
 	if (MACH_IS_AMIGA && f->idx == PEARL8x8_IDX)
 	    c = 100;
@@ -132,11 +130,6 @@ const struct font_desc *get_default_font(int xres, int yres, u32 font_w,
 #endif
 	if ((yres < 400) == (f->height <= 8))
 	    c += 1000;
-
-	if ((font_w & (1 << (f->width - 1))) &&
-	    (font_h & (1 << (f->height - 1))))
-	    c += 1000;
-
 	if (c > cc) {
 	    cc = c;
 	    g = f;
@@ -145,6 +138,7 @@ const struct font_desc *get_default_font(int xres, int yres, u32 font_w,
     return g;
 }
 
+EXPORT_SYMBOL(fonts);
 EXPORT_SYMBOL(find_font);
 EXPORT_SYMBOL(get_default_font);
 

@@ -19,8 +19,10 @@
  */
 
 
+#include <sound/driver.h>
 #include <linux/init.h>
 #include <linux/i2c.h>
+#include <linux/i2c-dev.h>
 #include <linux/kmod.h>
 #include <linux/slab.h>
 #include <sound/core.h>
@@ -38,18 +40,18 @@
 #define DACA_VOL_MAX	0x38
 
 
-struct pmac_daca {
-	struct pmac_keywest i2c;
+typedef struct pmac_daca_t {
+	pmac_keywest_t i2c;
 	int left_vol, right_vol;
 	unsigned int deemphasis : 1;
 	unsigned int amp_on : 1;
-};
+} pmac_daca_t;
 
 
 /*
  * initialize / detect DACA
  */
-static int daca_init_client(struct pmac_keywest *i2c)
+static int daca_init_client(pmac_keywest_t *i2c)
 {
 	unsigned short wdata = 0x00;
 	/* SR: no swap, 1bit delay, 32-48kHz */
@@ -64,7 +66,7 @@ static int daca_init_client(struct pmac_keywest *i2c)
 /*
  * update volume
  */
-static int daca_set_volume(struct pmac_daca *mix)
+static int daca_set_volume(pmac_daca_t *mix)
 {
 	unsigned char data[2];
   
@@ -82,7 +84,7 @@ static int daca_set_volume(struct pmac_daca *mix)
 	data[1] |= mix->deemphasis ? 0x40 : 0;
 	if (i2c_smbus_write_block_data(mix->i2c.client, DACA_REG_AVOL,
 				       2, data) < 0) {
-		snd_printk(KERN_ERR "failed to set volume \n");
+		snd_printk("failed to set volume \n");
 		return -EINVAL;
 	}
 	return 0;
@@ -90,39 +92,43 @@ static int daca_set_volume(struct pmac_daca *mix)
 
 
 /* deemphasis switch */
-#define daca_info_deemphasis		snd_ctl_boolean_mono_info
-
-static int daca_get_deemphasis(struct snd_kcontrol *kcontrol,
-			       struct snd_ctl_elem_value *ucontrol)
+static int daca_info_deemphasis(snd_kcontrol_t *kcontrol, snd_ctl_elem_info_t *uinfo)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
+	uinfo->count = 1;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = 1;
+	return 0;
+}
+
+static int daca_get_deemphasis(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
+{
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
 	ucontrol->value.integer.value[0] = mix->deemphasis ? 1 : 0;
 	return 0;
 }
 
-static int daca_put_deemphasis(struct snd_kcontrol *kcontrol,
-			       struct snd_ctl_elem_value *ucontrol)
+static int daca_put_deemphasis(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	int change;
 
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
 	change = mix->deemphasis != ucontrol->value.integer.value[0];
 	if (change) {
-		mix->deemphasis = !!ucontrol->value.integer.value[0];
+		mix->deemphasis = ucontrol->value.integer.value[0];
 		daca_set_volume(mix);
 	}
 	return change;
 }
 
 /* output volume */
-static int daca_info_volume(struct snd_kcontrol *kcontrol,
-			    struct snd_ctl_elem_info *uinfo)
+static int daca_info_volume(snd_kcontrol_t *kcontrol, snd_ctl_elem_info_t *uinfo)
 {
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
 	uinfo->count = 2;
@@ -131,11 +137,10 @@ static int daca_info_volume(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int daca_get_volume(struct snd_kcontrol *kcontrol,
-			   struct snd_ctl_elem_value *ucontrol)
+static int daca_get_volume(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
 	ucontrol->value.integer.value[0] = mix->left_vol;
@@ -143,25 +148,19 @@ static int daca_get_volume(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int daca_put_volume(struct snd_kcontrol *kcontrol,
-			   struct snd_ctl_elem_value *ucontrol)
+static int daca_put_volume(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
-	unsigned int vol[2];
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	int change;
 
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
-	vol[0] = ucontrol->value.integer.value[0];
-	vol[1] = ucontrol->value.integer.value[1];
-	if (vol[0] > DACA_VOL_MAX || vol[1] > DACA_VOL_MAX)
-		return -EINVAL;
-	change = mix->left_vol != vol[0] ||
-		mix->right_vol != vol[1];
+	change = mix->left_vol != ucontrol->value.integer.value[0] ||
+		mix->right_vol != ucontrol->value.integer.value[1];
 	if (change) {
-		mix->left_vol = vol[0];
-		mix->right_vol = vol[1];
+		mix->left_vol = ucontrol->value.integer.value[0];
+		mix->right_vol = ucontrol->value.integer.value[1];
 		daca_set_volume(mix);
 	}
 	return change;
@@ -170,36 +169,34 @@ static int daca_put_volume(struct snd_kcontrol *kcontrol,
 /* amplifier switch */
 #define daca_info_amp	daca_info_deemphasis
 
-static int daca_get_amp(struct snd_kcontrol *kcontrol,
-			struct snd_ctl_elem_value *ucontrol)
+static int daca_get_amp(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
 	ucontrol->value.integer.value[0] = mix->amp_on ? 1 : 0;
 	return 0;
 }
 
-static int daca_put_amp(struct snd_kcontrol *kcontrol,
-			struct snd_ctl_elem_value *ucontrol)
+static int daca_put_amp(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
-	struct pmac_daca *mix;
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
+	pmac_daca_t *mix;
 	int change;
 
 	if (! (mix = chip->mixer_data))
 		return -ENODEV;
 	change = mix->amp_on != ucontrol->value.integer.value[0];
 	if (change) {
-		mix->amp_on = !!ucontrol->value.integer.value[0];
+		mix->amp_on = ucontrol->value.integer.value[0];
 		i2c_smbus_write_byte_data(mix->i2c.client, DACA_REG_GCFG,
 					  mix->amp_on ? 0x05 : 0x04);
 	}
 	return change;
 }
 
-static struct snd_kcontrol_new daca_mixers[] = {
+static snd_kcontrol_new_t daca_mixers[] = {
 	{ .iface = SNDRV_CTL_ELEM_IFACE_MIXER,
 	  .name = "Deemphasis Switch",
 	  .info = daca_info_deemphasis,
@@ -222,9 +219,9 @@ static struct snd_kcontrol_new daca_mixers[] = {
 
 
 #ifdef CONFIG_PM
-static void daca_resume(struct snd_pmac *chip)
+static void daca_resume(pmac_t *chip)
 {
-	struct pmac_daca *mix = chip->mixer_data;
+	pmac_daca_t *mix = chip->mixer_data;
 	i2c_smbus_write_byte_data(mix->i2c.client, DACA_REG_SR, 0x08);
 	i2c_smbus_write_byte_data(mix->i2c.client, DACA_REG_GCFG,
 				  mix->amp_on ? 0x05 : 0x04);
@@ -233,9 +230,9 @@ static void daca_resume(struct snd_pmac *chip)
 #endif /* CONFIG_PM */
 
 
-static void daca_cleanup(struct snd_pmac *chip)
+static void daca_cleanup(pmac_t *chip)
 {
-	struct pmac_daca *mix = chip->mixer_data;
+	pmac_daca_t *mix = chip->mixer_data;
 	if (! mix)
 		return;
 	snd_pmac_keywest_cleanup(&mix->i2c);
@@ -244,16 +241,20 @@ static void daca_cleanup(struct snd_pmac *chip)
 }
 
 /* exported */
-int __devinit snd_pmac_daca_init(struct snd_pmac *chip)
+int __init snd_pmac_daca_init(pmac_t *chip)
 {
 	int i, err;
-	struct pmac_daca *mix;
+	pmac_daca_t *mix;
 
-	request_module("i2c-powermac");
+#ifdef CONFIG_KMOD
+	if (current->fs->root)
+		request_module("i2c-keywest");
+#endif /* CONFIG_KMOD */	
 
-	mix = kzalloc(sizeof(*mix), GFP_KERNEL);
+	mix = kmalloc(sizeof(*mix), GFP_KERNEL);
 	if (! mix)
 		return -ENOMEM;
+	memset(mix, 0, sizeof(*mix));
 	chip->mixer_data = mix;
 	chip->mixer_free = daca_cleanup;
 	mix->amp_on = 1; /* default on */

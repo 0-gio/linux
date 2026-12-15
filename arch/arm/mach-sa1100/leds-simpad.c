@@ -3,12 +3,13 @@
  *
  * Author: Juergen Messerer <juergen.messerer@siemens.ch>
  */
+#include <linux/config.h>
 #include <linux/init.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/leds.h>
 #include <asm/system.h>
-#include <mach/simpad.h>
+#include <asm/arch/simpad.h>
 
 #include "leds.h"
 

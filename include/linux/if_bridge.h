@@ -4,6 +4,8 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
+ *	$Id: if_bridge.h,v 1.1 2000/02/18 16:47:01 davem Exp $
+ *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
  *	as published by the Free Software Foundation; either version
@@ -95,86 +97,16 @@ struct __fdb_entry
 	__u8 port_no;
 	__u8 is_local;
 	__u32 ageing_timer_value;
-	__u8 port_hi;
-	__u8 pad0;
-	__u16 unused;
+	__u32 unused;
 };
-
-/* +++
- * AVM: backport from 3.15
- */
-/* Bridge multicast database attributes
- * [MDBA_MDB] = {
- *     [MDBA_MDB_ENTRY] = {
- *         [MDBA_MDB_ENTRY_INFO]
- *     }
- * }
- * [MDBA_ROUTER] = {
- *    [MDBA_ROUTER_PORT]
- * }
- */
-enum {
-    MDBA_UNSPEC,
-    MDBA_MDB,
-    MDBA_ROUTER,
-    __MDBA_MAX,
-};
-#define MDBA_MAX (__MDBA_MAX - 1)
-
-enum {
-    MDBA_MDB_UNSPEC,
-    MDBA_MDB_ENTRY,
-    __MDBA_MDB_MAX,
-};
-#define MDBA_MDB_MAX (__MDBA_MDB_MAX - 1)
-
-enum {
-    MDBA_MDB_ENTRY_UNSPEC,
-    MDBA_MDB_ENTRY_INFO,
-    __MDBA_MDB_ENTRY_MAX,
-};
-#define MDBA_MDB_ENTRY_MAX (__MDBA_MDB_ENTRY_MAX - 1)
-
-enum {
-    MDBA_ROUTER_UNSPEC,
-    MDBA_ROUTER_PORT,
-    __MDBA_ROUTER_MAX,
-};
-#define MDBA_ROUTER_MAX (__MDBA_ROUTER_MAX - 1)
-
-struct br_port_msg {
-    __u8  family;
-    __u32 ifindex;
-};
-
-struct br_mdb_entry {
-    __u32 ifindex;
-#define MDB_TEMPORARY 0
-#define MDB_PERMANENT 1
-    __u8 state;
-    struct {
-        union {
-            __be32  ip4;
-            struct in6_addr ip6;
-        } u;
-        __be16      proto;
-    } addr;
-};
-
-enum {
-	MDBA_SET_ENTRY_UNSPEC,
-	MDBA_SET_ENTRY,
-	__MDBA_SET_ENTRY_MAX,
-};
-#define MDBA_SET_ENTRY_MAX (__MDBA_SET_ENTRY_MAX - 1)
-/* +++ */
 
 #ifdef __KERNEL__
 
 #include <linux/netdevice.h>
 
-extern void brioctl_set(int (*ioctl_hook)(struct net *, unsigned int, void __user *));
-extern int (*br_should_route_hook)(struct sk_buff *skb);
+extern void brioctl_set(int (*ioctl_hook)(unsigned int, void __user *));
+extern int (*br_handle_frame_hook)(struct net_bridge_port *p, struct sk_buff **pskb);
+extern int (*br_should_route_hook)(struct sk_buff **pskb);
 
 #endif
 

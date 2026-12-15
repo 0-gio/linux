@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -201,10 +202,6 @@ EXPORT_SYMBOL(CAPI_GET_PROFILE);
 unsigned int CAPI_INSTALLED(unsigned int Controller) {
     DEB_INFO("CAPI_INSTALLED(Controller=%u)\n", Controller);
     Controller -= Karte;
-
-	if(capi_oslib_stack == NULL)
-        return ERR_IllegalController;
-
     if(Controller > capi_oslib_stack->controllers)
         return ERR_IllegalController;
     return ERR_NoError;

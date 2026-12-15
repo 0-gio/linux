@@ -55,7 +55,7 @@ struct qcam_device {
 	struct video_device vdev;
 	struct pardevice *pdev;
 	struct parport *pport;
-	struct mutex lock;
+	struct semaphore lock;
 	int width, height;
 	int bpp;
 	int mode;
@@ -65,5 +65,4 @@ struct qcam_device {
 	int top, left;
 	int status;
 	unsigned int saved_bits;
-	unsigned long in_use;
 };

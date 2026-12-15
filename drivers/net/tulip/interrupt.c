@@ -1,6 +1,7 @@
 /*
 	drivers/net/tulip/interrupt.c
 
+	Maintained by Jeff Garzik <jgarzik@pobox.com>
 	Copyright 2000,2001  The Linux Kernel Team
 	Written/copyright 1994-2001 by Donald Becker.
 
@@ -8,13 +9,14 @@
 	of the GNU General Public License, incorporated herein by reference.
 
 	Please refer to Documentation/DocBook/tulip-user.{pdf,ps,html}
-	for more information on this driver.
-        Please submit bugs to http://bugzilla.kernel.org/ .
+	for more information on this driver, or visit the project
+	Web page at http://sourceforge.net/projects/tulip/
 
 */
 
 #include <linux/pci.h>
 #include "tulip.h"
+#include <linux/config.h>
 #include <linux/etherdevice.h>
 
 int tulip_rx_copybreak;
@@ -102,26 +104,28 @@ int tulip_refill_rx(struct net_device *dev)
 void oom_timer(unsigned long data)
 {
         struct net_device *dev = (struct net_device *)data;
-	struct tulip_private *tp = netdev_priv(dev);
-	napi_schedule(&tp->napi);
+	netif_rx_schedule(dev);
 }
 
-int tulip_poll(struct napi_struct *napi, int budget)
+int tulip_poll(struct net_device *dev, int *budget)
 {
-	struct tulip_private *tp = container_of(napi, struct tulip_private, napi);
-	struct net_device *dev = tp->dev;
+	struct tulip_private *tp = netdev_priv(dev);
 	int entry = tp->cur_rx % RX_RING_SIZE;
-	int work_done = 0;
-#ifdef CONFIG_TULIP_NAPI_HW_MITIGATION
+	int rx_work_limit = *budget;
 	int received = 0;
-#endif
+
+	if (!netif_running(dev))
+		goto done;
+
+	if (rx_work_limit > dev->quota)
+		rx_work_limit = dev->quota;
 
 #ifdef CONFIG_TULIP_NAPI_HW_MITIGATION
 
 /* that one buffer is needed for mit activation; or might be a
    bug in the ring buffer code; check later -- JHS*/
 
-        if (budget >=RX_RING_SIZE) budget--;
+        if (rx_work_limit >=RX_RING_SIZE) rx_work_limit--;
 #endif
 
 	if (tulip_debug > 4)
@@ -135,45 +139,24 @@ int tulip_poll(struct napi_struct *napi, int budget)
 		}
                /* Acknowledge current RX interrupt sources. */
                iowrite32((RxIntr | RxNoBuf), tp->base_addr + CSR5);
-
-
+ 
+ 
                /* If we own the next entry, it is a new packet. Send it up. */
                while ( ! (tp->rx_ring[entry].status & cpu_to_le32(DescOwned))) {
                        s32 status = le32_to_cpu(tp->rx_ring[entry].status);
-		       short pkt_len;
-
+ 
+ 
                        if (tp->dirty_rx + RX_RING_SIZE == tp->cur_rx)
                                break;
-
+ 
                        if (tulip_debug > 5)
                                printk(KERN_DEBUG "%s: In tulip_rx(), entry %d %8.8x.\n",
                                       dev->name, entry, status);
-
-		       if (++work_done >= budget)
+                       if (--rx_work_limit < 0)
                                goto not_done;
-
-		       /*
-			* Omit the four octet CRC from the length.
-			* (May not be considered valid until we have
-			* checked status for RxLengthOver2047 bits)
-			*/
-		       pkt_len = ((status >> 16) & 0x7ff) - 4;
-
-		       /*
-			* Maximum pkt_len is 1518 (1514 + vlan header)
-			* Anything higher than this is always invalid
-			* regardless of RxLengthOver2047 bits
-			*/
-
-		       if ((status & (RxLengthOver2047 |
-				      RxDescCRCError |
-				      RxDescCollisionSeen |
-				      RxDescRunt |
-				      RxDescDescErr |
-				      RxWholePkt)) != RxWholePkt
-			   || pkt_len > 1518) {
-			       if ((status & (RxLengthOver2047 |
-					      RxWholePkt)) != RxWholePkt) {
+ 
+                       if ((status & 0x38008300) != 0x0300) {
+                               if ((status & 0x38000300) != 0x0300) {
                                 /* Ingore earlier buffers. */
                                        if ((status & 0xffff) != 0x7fff) {
                                                if (tulip_debug > 1)
@@ -182,34 +165,42 @@ int tulip_poll(struct napi_struct *napi, int budget)
                                                               dev->name, status);
                                                tp->stats.rx_length_errors++;
                                        }
-			       } else {
+                               } else if (status & RxDescFatalErr) {
                                 /* There was a fatal error. */
                                        if (tulip_debug > 2)
                                                printk(KERN_DEBUG "%s: Receive error, Rx status %8.8x.\n",
                                                       dev->name, status);
                                        tp->stats.rx_errors++; /* end of a packet.*/
-				       if (pkt_len > 1518 ||
-					   (status & RxDescRunt))
-					       tp->stats.rx_length_errors++;
-
+                                       if (status & 0x0890) tp->stats.rx_length_errors++;
                                        if (status & 0x0004) tp->stats.rx_frame_errors++;
                                        if (status & 0x0002) tp->stats.rx_crc_errors++;
                                        if (status & 0x0001) tp->stats.rx_fifo_errors++;
                                }
                        } else {
+                               /* Omit the four octet CRC from the length. */
+                               short pkt_len = ((status >> 16) & 0x7ff) - 4;
                                struct sk_buff *skb;
-
+  
+#ifndef final_version
+                               if (pkt_len > 1518) {
+                                       printk(KERN_WARNING "%s: Bogus packet size of %d (%#x).\n",
+                                              dev->name, pkt_len, pkt_len);
+                                       pkt_len = 1518;
+                                       tp->stats.rx_length_errors++;
+                               }
+#endif
                                /* Check if the packet is long enough to accept without copying
                                   to a minimally-sized skbuff. */
                                if (pkt_len < tulip_rx_copybreak
                                    && (skb = dev_alloc_skb(pkt_len + 2)) != NULL) {
+                                       skb->dev = dev;
                                        skb_reserve(skb, 2);    /* 16 byte align the IP header */
                                        pci_dma_sync_single_for_cpu(tp->pdev,
 								   tp->rx_buffers[entry].mapping,
 								   pkt_len, PCI_DMA_FROMDEVICE);
 #if ! defined(__alpha__)
-                                       skb_copy_to_linear_data(skb, tp->rx_buffers[entry].skb->data,
-                                                        pkt_len);
+                                       eth_copy_and_sum(skb, tp->rx_buffers[entry].skb->data,
+                                                        pkt_len, 0);
                                        skb_put(skb, pkt_len);
 #else
                                        memcpy(skb_put(skb, pkt_len),
@@ -222,7 +213,7 @@ int tulip_poll(struct napi_struct *napi, int budget)
                                } else {        /* Pass up the skb already on the Rx ring. */
                                        char *temp = skb_put(skb = tp->rx_buffers[entry].skb,
                                                             pkt_len);
-
+  
 #ifndef final_version
                                        if (tp->rx_buffers[entry].mapping !=
                                            le32_to_cpu(tp->rx_ring[entry].buffer1)) {
@@ -234,33 +225,32 @@ int tulip_poll(struct napi_struct *napi, int budget)
                                                       skb->head, temp);
                                        }
 #endif
-
+  
                                        pci_unmap_single(tp->pdev, tp->rx_buffers[entry].mapping,
                                                         PKT_BUF_SZ, PCI_DMA_FROMDEVICE);
-
+  
                                        tp->rx_buffers[entry].skb = NULL;
                                        tp->rx_buffers[entry].mapping = 0;
                                }
                                skb->protocol = eth_type_trans(skb, dev);
-
+  
                                netif_receive_skb(skb);
-
+ 
+                               dev->last_rx = jiffies;
                                tp->stats.rx_packets++;
                                tp->stats.rx_bytes += pkt_len;
                        }
-#ifdef CONFIG_TULIP_NAPI_HW_MITIGATION
-		       received++;
-#endif
+                       received++;
 
                        entry = (++tp->cur_rx) % RX_RING_SIZE;
                        if (tp->cur_rx - tp->dirty_rx > RX_RING_SIZE/4)
                                tulip_refill_rx(dev);
-
+ 
                 }
-
+ 
                /* New ack strategy... irq does not ack Rx any longer
                   hopefully this helps */
-
+ 
                /* Really bad things can happen here... If new packet arrives
                 * and an irq arrives (tx or just due to occasionally unset
                 * mask), it will be acked by irq handler, but new thread
@@ -269,26 +259,28 @@ int tulip_poll(struct napi_struct *napi, int budget)
                 * tomorrow (night 011029). If it will not fail, we won
                 * finally: amount of IO did not increase at all. */
        } while ((ioread32(tp->base_addr + CSR5) & RxIntr));
-
+ 
+done:
+ 
  #ifdef CONFIG_TULIP_NAPI_HW_MITIGATION
-
+  
           /* We use this simplistic scheme for IM. It's proven by
              real life installations. We can have IM enabled
-            continuesly but this would cause unnecessary latency.
-            Unfortunely we can't use all the NET_RX_* feedback here.
-            This would turn on IM for devices that is not contributing
-            to backlog congestion with unnecessary latency.
-
-             We monitor the device RX-ring and have:
-
+            continuesly but this would cause unnecessary latency. 
+            Unfortunely we can't use all the NET_RX_* feedback here. 
+            This would turn on IM for devices that is not contributing 
+            to backlog congestion with unnecessary latency. 
+  
+             We monitor the the device RX-ring and have:
+  
              HW Interrupt Mitigation either ON or OFF.
-
-            ON:  More then 1 pkt received (per intr.) OR we are dropping
+  
+            ON:  More then 1 pkt received (per intr.) OR we are dropping 
              OFF: Only 1 pkt received
-
+            
              Note. We only use min and max (0, 15) settings from mit_table */
-
-
+  
+  
           if( tp->flags &  HAS_INTR_MITIGATION) {
                  if( received > 1 ) {
                          if( ! tp->mit_on ) {
@@ -305,18 +297,20 @@ int tulip_poll(struct napi_struct *napi, int budget)
           }
 
 #endif /* CONFIG_TULIP_NAPI_HW_MITIGATION */
-
+ 
+         dev->quota -= received;
+         *budget -= received;
+ 
          tulip_refill_rx(dev);
-
+         
          /* If RX ring is not full we are out of memory. */
-         if (tp->rx_buffers[tp->dirty_rx % RX_RING_SIZE].skb == NULL)
-		 goto oom;
-
+         if (tp->rx_buffers[tp->dirty_rx % RX_RING_SIZE].skb == NULL) goto oom;
+ 
          /* Remove us from polling list and enable RX intr. */
-
-         napi_complete(napi);
+ 
+         netif_rx_complete(dev);
          iowrite32(tulip_tbl[tp->chip_id].valid_intrs, tp->base_addr+CSR7);
-
+ 
          /* The last op happens after poll completion. Which means the following:
           * 1. it can race with disabling irqs in irq handler
           * 2. it can race with dise/enabling irqs in other poll threads
@@ -327,32 +321,40 @@ int tulip_poll(struct napi_struct *napi, int budget)
           * due to races in masking and due to too late acking of already
           * processed irqs. But it must not result in losing events.
           */
-
-         return work_done;
-
+ 
+         return 0;
+ 
  not_done:
+         if (!received) {
+
+                 received = dev->quota; /* Not to happen */
+         }
+         dev->quota -= received;
+         *budget -= received;
+ 
          if (tp->cur_rx - tp->dirty_rx > RX_RING_SIZE/2 ||
              tp->rx_buffers[tp->dirty_rx % RX_RING_SIZE].skb == NULL)
                  tulip_refill_rx(dev);
-
-         if (tp->rx_buffers[tp->dirty_rx % RX_RING_SIZE].skb == NULL)
-		 goto oom;
-
-         return work_done;
-
+ 
+         if (tp->rx_buffers[tp->dirty_rx % RX_RING_SIZE].skb == NULL) goto oom;
+ 
+         return 1;
+ 
+ 
  oom:    /* Executed with RX ints disabled */
-
+ 
+         
          /* Start timer, stop polling, but do not enable rx interrupts. */
          mod_timer(&tp->oom_timer, jiffies+1);
-
+       
          /* Think: timer_pending() was an explicit signature of bug.
           * Timer can be pending now but fired and completed
-          * before we did napi_complete(). See? We would lose it. */
-
+          * before we did netif_rx_complete(). See? We would lose it. */
+ 
          /* remove ourselves from the polling list */
-         napi_complete(napi);
-
-         return work_done;
+         netif_rx_complete(dev);
+ 
+         return 0;
 }
 
 #else /* CONFIG_TULIP_NAPI */
@@ -370,35 +372,14 @@ static int tulip_rx(struct net_device *dev)
 	/* If we own the next entry, it is a new packet. Send it up. */
 	while ( ! (tp->rx_ring[entry].status & cpu_to_le32(DescOwned))) {
 		s32 status = le32_to_cpu(tp->rx_ring[entry].status);
-		short pkt_len;
 
 		if (tulip_debug > 5)
 			printk(KERN_DEBUG "%s: In tulip_rx(), entry %d %8.8x.\n",
 				   dev->name, entry, status);
 		if (--rx_work_limit < 0)
 			break;
-
-		/*
-		  Omit the four octet CRC from the length.
-		  (May not be considered valid until we have
-		  checked status for RxLengthOver2047 bits)
-		*/
-		pkt_len = ((status >> 16) & 0x7ff) - 4;
-		/*
-		  Maximum pkt_len is 1518 (1514 + vlan header)
-		  Anything higher than this is always invalid
-		  regardless of RxLengthOver2047 bits
-		*/
-
-		if ((status & (RxLengthOver2047 |
-			       RxDescCRCError |
-			       RxDescCollisionSeen |
-			       RxDescRunt |
-			       RxDescDescErr |
-			       RxWholePkt))        != RxWholePkt
-		     || pkt_len > 1518) {
-			if ((status & (RxLengthOver2047 |
-			     RxWholePkt))         != RxWholePkt) {
+		if ((status & 0x38008300) != 0x0300) {
+			if ((status & 0x38000300) != 0x0300) {
 				/* Ingore earlier buffers. */
 				if ((status & 0xffff) != 0x7fff) {
 					if (tulip_debug > 1)
@@ -407,33 +388,43 @@ static int tulip_rx(struct net_device *dev)
 							   dev->name, status);
 					tp->stats.rx_length_errors++;
 				}
-			} else {
+			} else if (status & RxDescFatalErr) {
 				/* There was a fatal error. */
 				if (tulip_debug > 2)
 					printk(KERN_DEBUG "%s: Receive error, Rx status %8.8x.\n",
 						   dev->name, status);
 				tp->stats.rx_errors++; /* end of a packet.*/
-				if (pkt_len > 1518 ||
-				    (status & RxDescRunt))
-					tp->stats.rx_length_errors++;
+				if (status & 0x0890) tp->stats.rx_length_errors++;
 				if (status & 0x0004) tp->stats.rx_frame_errors++;
 				if (status & 0x0002) tp->stats.rx_crc_errors++;
 				if (status & 0x0001) tp->stats.rx_fifo_errors++;
 			}
 		} else {
+			/* Omit the four octet CRC from the length. */
+			short pkt_len = ((status >> 16) & 0x7ff) - 4;
 			struct sk_buff *skb;
+
+#ifndef final_version
+			if (pkt_len > 1518) {
+				printk(KERN_WARNING "%s: Bogus packet size of %d (%#x).\n",
+					   dev->name, pkt_len, pkt_len);
+				pkt_len = 1518;
+				tp->stats.rx_length_errors++;
+			}
+#endif
 
 			/* Check if the packet is long enough to accept without copying
 			   to a minimally-sized skbuff. */
 			if (pkt_len < tulip_rx_copybreak
 				&& (skb = dev_alloc_skb(pkt_len + 2)) != NULL) {
+				skb->dev = dev;
 				skb_reserve(skb, 2);	/* 16 byte align the IP header */
 				pci_dma_sync_single_for_cpu(tp->pdev,
 							    tp->rx_buffers[entry].mapping,
 							    pkt_len, PCI_DMA_FROMDEVICE);
 #if ! defined(__alpha__)
-				skb_copy_to_linear_data(skb, tp->rx_buffers[entry].skb->data,
-						 pkt_len);
+				eth_copy_and_sum(skb, tp->rx_buffers[entry].skb->data,
+						 pkt_len, 0);
 				skb_put(skb, pkt_len);
 #else
 				memcpy(skb_put(skb, pkt_len),
@@ -469,6 +460,7 @@ static int tulip_rx(struct net_device *dev)
 
 			netif_rx(skb);
 
+			dev->last_rx = jiffies;
 			tp->stats.rx_packets++;
 			tp->stats.rx_bytes += pkt_len;
 		}
@@ -505,7 +497,7 @@ static inline unsigned int phy_interrupt (struct net_device *dev)
 
 /* The interrupt handler does all of the Rx thread work and cleans up
    after the Tx thread. */
-irqreturn_t tulip_interrupt(int irq, void *dev_instance)
+irqreturn_t tulip_interrupt(int irq, void *dev_instance, struct pt_regs *regs)
 {
 	struct net_device *dev = (struct net_device *)dev_instance;
 	struct tulip_private *tp = netdev_priv(dev);
@@ -529,9 +521,9 @@ irqreturn_t tulip_interrupt(int irq, void *dev_instance)
 	/* Let's see whether the interrupt really is for us */
 	csr5 = ioread32(ioaddr + CSR5);
 
-        if (tp->flags & HAS_PHY_IRQ)
+        if (tp->flags & HAS_PHY_IRQ) 
 	        handled = phy_interrupt (dev);
-
+    
 	if ((csr5 & (NormalIntr|AbnormalIntr)) == 0)
 		return IRQ_RETVAL(handled);
 
@@ -545,18 +537,18 @@ irqreturn_t tulip_interrupt(int irq, void *dev_instance)
 			rxd++;
 			/* Mask RX intrs and add the device to poll list. */
 			iowrite32(tulip_tbl[tp->chip_id].valid_intrs&~RxPollInt, ioaddr + CSR7);
-			napi_schedule(&tp->napi);
-
+			netif_rx_schedule(dev);
+			
 			if (!(csr5&~(AbnormalIntr|NormalIntr|RxPollInt|TPLnkPass)))
                                break;
 		}
-
+		
                /* Acknowledge the interrupt sources we handle here ASAP
                   the poll function does Rx and RxNoBuf acking */
-
+		
 		iowrite32(csr5 & 0x0001ff3f, ioaddr + CSR5);
 
-#else
+#else 
 		/* Acknowledge all of the current interrupt sources ASAP. */
 		iowrite32(csr5 & 0x0001ffff, ioaddr + CSR5);
 
@@ -567,11 +559,11 @@ irqreturn_t tulip_interrupt(int irq, void *dev_instance)
 		}
 
 #endif /*  CONFIG_TULIP_NAPI */
-
+		
 		if (tulip_debug > 4)
 			printk(KERN_DEBUG "%s: interrupt  csr5=%#8.8x new csr5=%#8.8x.\n",
 			       dev->name, csr5, ioread32(ioaddr + CSR5));
-
+		
 
 		if (csr5 & (TxNoBuf | TxDied | TxIntr | TimerInt)) {
 			unsigned int dirty_tx;
@@ -684,7 +676,7 @@ irqreturn_t tulip_interrupt(int irq, void *dev_instance)
 				if (tp->link_change)
 					(tp->link_change)(dev, csr5);
 			}
-			if (csr5 & SystemError) {
+			if (csr5 & SytemError) {
 				int error = (csr5 >> 23) & 7;
 				/* oops, we hit a PCI error.  The code produced corresponds
 				 * to the reason:
@@ -745,17 +737,17 @@ irqreturn_t tulip_interrupt(int irq, void *dev_instance)
 #ifdef CONFIG_TULIP_NAPI
 		if (rxd)
 			csr5 &= ~RxPollInt;
-	} while ((csr5 & (TxNoBuf |
-			  TxDied |
-			  TxIntr |
+	} while ((csr5 & (TxNoBuf | 
+			  TxDied | 
+			  TxIntr | 
 			  TimerInt |
 			  /* Abnormal intr. */
-			  RxDied |
-			  TxFIFOUnderflow |
-			  TxJabber |
-			  TPLnkFail |
-			  SystemError )) != 0);
-#else
+			  RxDied | 
+			  TxFIFOUnderflow | 
+			  TxJabber | 
+			  TPLnkFail |  
+			  SytemError )) != 0);
+#else 
 	} while ((csr5 & (NormalIntr|AbnormalIntr)) != 0);
 
 	tulip_refill_rx(dev);
