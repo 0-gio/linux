@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /* PF_KEY user interface, this is defined by rfc2367 so
  * do not make arbitrary modifications or else this header
  * file will not be compliant.
@@ -39,6 +38,7 @@ struct sadb_sa {
 	__u8		sadb_sa_auth;
 	__u8		sadb_sa_encrypt;
 	__u32	sadb_sa_flags;
+	__u32	sadb_sa_encap_mode;
 } __attribute__((packed));
 /* sizeof(struct sadb_sa) == 16 */
 

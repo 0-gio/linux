@@ -27,6 +27,7 @@
 
 static const struct nvkm_xtensa_func
 g84_bsp = {
+	.pmc_enable = 0x04008000,
 	.fifo_val = 0x1111,
 	.unkd28 = 0x90044,
 	.sclass = {
@@ -36,9 +37,8 @@ g84_bsp = {
 };
 
 int
-g84_bsp_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
-	    struct nvkm_engine **pengine)
+g84_bsp_new(struct nvkm_device *device, int index, struct nvkm_engine **pengine)
 {
-	return nvkm_xtensa_new_(&g84_bsp, device, type, inst,
+	return nvkm_xtensa_new_(&g84_bsp, device, index,
 				device->chipset != 0x92, 0x103000, pengine);
 }

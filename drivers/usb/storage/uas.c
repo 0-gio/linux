@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * USB Attached SCSI
  * Note that this is not the same as the USB Mass Storage driver
@@ -6,6 +5,8 @@
  * Copyright Hans de Goede <hdegoede@redhat.com> for Red Hat, Inc. 2013 - 2016
  * Copyright Matthew Wilcox for Intel Corp, 2010
  * Copyright Sarah Sharp for Intel Corp, 2010
+ *
+ * Distributed under the terms of the GNU GPL, version two.
  */
 
 #include <linux/blkdev.h>
@@ -279,17 +280,17 @@ static bool uas_evaluate_response_iu(struct response_iu *riu, struct scsi_cmnd *
 
 	switch (response_code) {
 	case RC_INCORRECT_LUN:
-		set_host_byte(cmnd, DID_BAD_TARGET);
+		cmnd->result = DID_BAD_TARGET << 16;
 		break;
 	case RC_TMF_SUCCEEDED:
-		set_host_byte(cmnd, DID_OK);
+		cmnd->result = DID_OK << 16;
 		break;
 	case RC_TMF_NOT_SUPPORTED:
-		set_host_byte(cmnd, DID_TARGET_FAILURE);
+		cmnd->result = DID_TARGET_FAILURE << 16;
 		break;
 	default:
 		uas_log_cmd_state(cmnd, "response iu", response_code);
-		set_host_byte(cmnd, DID_ERROR);
+		cmnd->result = DID_ERROR << 16;
 		break;
 	}
 
@@ -396,18 +397,24 @@ static void uas_data_cmplt(struct urb *urb)
 	struct scsi_cmnd *cmnd = urb->context;
 	struct uas_cmd_info *cmdinfo = (void *)&cmnd->SCp;
 	struct uas_dev_info *devinfo = (void *)cmnd->device->hostdata;
-	struct scsi_data_buffer *sdb = &cmnd->sdb;
+	struct scsi_data_buffer *sdb = NULL;
 	unsigned long flags;
 	int status = urb->status;
 
 	spin_lock_irqsave(&devinfo->lock, flags);
 
 	if (cmdinfo->data_in_urb == urb) {
+		sdb = scsi_in(cmnd);
 		cmdinfo->state &= ~DATA_IN_URB_INFLIGHT;
 		cmdinfo->data_in_urb = NULL;
 	} else if (cmdinfo->data_out_urb == urb) {
+		sdb = scsi_out(cmnd);
 		cmdinfo->state &= ~DATA_OUT_URB_INFLIGHT;
 		cmdinfo->data_out_urb = NULL;
+	}
+	if (sdb == NULL) {
+		WARN_ON_ONCE(1);
+		goto out;
 	}
 
 	if (devinfo->resetting)
@@ -423,9 +430,9 @@ static void uas_data_cmplt(struct urb *urb)
 		if (status != -ENOENT && status != -ECONNRESET && status != -ESHUTDOWN)
 			uas_log_cmd_state(cmnd, "data cmplt err", status);
 		/* error: no data transfered */
-		scsi_set_resid(cmnd, sdb->length);
+		sdb->resid = sdb->length;
 	} else {
-		scsi_set_resid(cmnd, sdb->length - urb->actual_length);
+		sdb->resid = sdb->length - urb->actual_length;
 	}
 	uas_try_complete(cmnd, __func__);
 out:
@@ -448,7 +455,8 @@ static struct urb *uas_alloc_data_urb(struct uas_dev_info *devinfo, gfp_t gfp,
 	struct usb_device *udev = devinfo->udev;
 	struct uas_cmd_info *cmdinfo = (void *)&cmnd->SCp;
 	struct urb *urb = usb_alloc_urb(0, gfp);
-	struct scsi_data_buffer *sdb = &cmnd->sdb;
+	struct scsi_data_buffer *sdb = (dir == DMA_FROM_DEVICE)
+		? scsi_in(cmnd) : scsi_out(cmnd);
 	unsigned int pipe = (dir == DMA_FROM_DEVICE)
 		? devinfo->data_in_pipe : devinfo->data_out_pipe;
 
@@ -660,7 +668,7 @@ static int uas_queuecommand_lck(struct scsi_cmnd *cmnd,
 	spin_lock_irqsave(&devinfo->lock, flags);
 
 	if (devinfo->resetting) {
-		set_host_byte(cmnd, DID_ERROR);
+		cmnd->result = DID_ERROR << 16;
 		cmnd->scsi_done(cmnd);
 		goto zombie;
 	}
@@ -687,10 +695,8 @@ static int uas_queuecommand_lck(struct scsi_cmnd *cmnd,
 		break;
 	case DMA_BIDIRECTIONAL:
 		cmdinfo->state |= ALLOC_DATA_IN_URB | SUBMIT_DATA_IN_URB;
-		fallthrough;
 	case DMA_TO_DEVICE:
 		cmdinfo->state |= ALLOC_DATA_OUT_URB | SUBMIT_DATA_OUT_URB;
-		break;
 	case DMA_NONE:
 		break;
 	}
@@ -705,7 +711,7 @@ static int uas_queuecommand_lck(struct scsi_cmnd *cmnd,
 	 * of queueing, no matter how fatal the error
 	 */
 	if (err == -ENODEV) {
-		set_host_byte(cmnd, DID_ERROR);
+		cmnd->result = DID_ERROR << 16;
 		cmnd->scsi_done(cmnd);
 		goto zombie;
 	}
@@ -857,46 +863,6 @@ static int uas_slave_configure(struct scsi_device *sdev)
 	if (devinfo->flags & US_FL_BROKEN_FUA)
 		sdev->broken_fua = 1;
 
-	/* UAS also needs to support FL_ALWAYS_SYNC */
-	if (devinfo->flags & US_FL_ALWAYS_SYNC) {
-		sdev->skip_ms_page_3f = 1;
-		sdev->skip_ms_page_8 = 1;
-		sdev->wce_default_on = 1;
-	}
-
-	/* Some disks cannot handle READ_CAPACITY_16 */
-	if (devinfo->flags & US_FL_NO_READ_CAPACITY_16)
-		sdev->no_read_capacity_16 = 1;
-
-	/* Some disks cannot handle WRITE_SAME */
-	if (devinfo->flags & US_FL_NO_SAME)
-		sdev->no_write_same = 1;
-	/*
-	 * Some disks return the total number of blocks in response
-	 * to READ CAPACITY rather than the highest block number.
-	 * If this device makes that mistake, tell the sd driver.
-	 */
-	if (devinfo->flags & US_FL_FIX_CAPACITY)
-		sdev->fix_capacity = 1;
-
-	/*
-	 * in some cases we have to guess
-	 */
-	if (devinfo->flags & US_FL_CAPACITY_HEURISTICS)
-		sdev->guess_capacity = 1;
-
-	/*
-	 * Some devices don't like MODE SENSE with page=0x3f,
-	 * which is the command used for checking if a device
-	 * is write-protected.  Now that we tell the sd driver
-	 * to do a 192-byte transfer with this command the
-	 * majority of devices work fine, but a few still can't
-	 * handle it.  The sd driver will simply assume those
-	 * devices are write-enabled.
-	 */
-	if (devinfo->flags & US_FL_NO_WP_DETECT)
-		sdev->skip_ms_page_3f = 1;
-
 	scsi_change_queue_depth(sdev, devinfo->qdepth - 2);
 	return 0;
 }
@@ -911,8 +877,8 @@ static struct scsi_host_template uas_host_template = {
 	.eh_abort_handler = uas_eh_abort_handler,
 	.eh_device_reset_handler = uas_eh_device_reset_handler,
 	.this_id = -1,
+	.sg_tablesize = SG_NONE,
 	.skip_settle_delay = 1,
-	.dma_boundary = PAGE_SIZE - 1,
 };
 
 #define UNUSUAL_DEV(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax, \
@@ -1283,6 +1249,5 @@ module_init(uas_init);
 module_exit(uas_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_IMPORT_NS(USB_STORAGE);
 MODULE_AUTHOR(
 	"Hans de Goede <hdegoede@redhat.com>, Matthew Wilcox and Sarah Sharp");

@@ -21,9 +21,6 @@
 #include <linux/irq.h>
 #include <linux/kdebug.h>
 #include <linux/module.h>
-#include <linux/sched/mm.h>
-#include <linux/sched/hotplug.h>
-#include <linux/sched/task_stack.h>
 #include <linux/reboot.h>
 #include <linux/seq_file.h>
 #include <linux/smp.h>
@@ -53,12 +50,16 @@ static void system_flush_invalidate_dcache_range(unsigned long start,
 #define IPI_IRQ	0
 
 static irqreturn_t ipi_interrupt(int irq, void *dev_id);
+static struct irqaction ipi_irqaction = {
+	.handler =	ipi_interrupt,
+	.flags =	IRQF_PERCPU,
+	.name =		"ipi",
+};
 
 void ipi_init(void)
 {
 	unsigned irq = irq_create_mapping(NULL, IPI_IRQ);
-	if (request_irq(irq, ipi_interrupt, IRQF_PERCPU, "ipi", NULL))
-		pr_err("Failed to request irq %u (ipi)\n", irq);
+	setup_irq(irq, &ipi_irqaction);
 }
 
 static inline unsigned int get_core_count(void)
@@ -122,7 +123,7 @@ void secondary_start_kernel(void)
 
 	init_mmu();
 
-#ifdef CONFIG_DEBUG_MISC
+#ifdef CONFIG_DEBUG_KERNEL
 	if (boot_secondary_processors == 0) {
 		pr_debug("%s: boot_secondary_processors:%d; Hanging cpu:%d\n",
 			__func__, boot_secondary_processors, cpu);
@@ -139,12 +140,13 @@ void secondary_start_kernel(void)
 
 	/* All kernel threads share the same mm context. */
 
-	mmget(mm);
-	mmgrab(mm);
+	atomic_inc(&mm->mm_users);
+	atomic_inc(&mm->mm_count);
 	current->active_mm = mm;
 	cpumask_set_cpu(cpu, mm_cpumask(mm));
 	enter_lazy_tlb(mm, current);
 
+	preempt_disable();
 	trace_hardirqs_off();
 
 	calibrate_delay();
@@ -160,7 +162,7 @@ void secondary_start_kernel(void)
 
 	complete(&cpu_running);
 
-	cpu_startup_entry(CPUHP_AP_ONLINE_IDLE);
+	cpu_startup_entry(CPUHP_ONLINE);
 }
 
 static void mx_cpu_start(void *p)
@@ -367,7 +369,8 @@ static void send_ipi_message(const struct cpumask *callmask,
 	unsigned long mask = 0;
 
 	for_each_cpu(index, callmask)
-		mask |= 1 << index;
+		if (index != smp_processor_id())
+			mask |= 1 << index;
 
 	set_er(mask, MIPISET(msg_id));
 }
@@ -406,31 +409,22 @@ irqreturn_t ipi_interrupt(int irq, void *dev_id)
 {
 	unsigned int cpu = smp_processor_id();
 	struct ipi_data *ipi = &per_cpu(ipi_data, cpu);
+	unsigned int msg;
+	unsigned i;
 
-	for (;;) {
-		unsigned int msg;
-
-		msg = get_er(MIPICAUSE(cpu));
-		set_er(msg, MIPICAUSE(cpu));
-
-		if (!msg)
-			break;
-
-		if (msg & (1 << IPI_CALL_FUNC)) {
-			++ipi->ipi_count[IPI_CALL_FUNC];
-			generic_smp_call_function_interrupt();
+	msg = get_er(MIPICAUSE(cpu));
+	for (i = 0; i < IPI_MAX; i++)
+		if (msg & (1 << i)) {
+			set_er(1 << i, MIPICAUSE(cpu));
+			++ipi->ipi_count[i];
 		}
 
-		if (msg & (1 << IPI_RESCHEDULE)) {
-			++ipi->ipi_count[IPI_RESCHEDULE];
-			scheduler_ipi();
-		}
-
-		if (msg & (1 << IPI_CPU_STOP)) {
-			++ipi->ipi_count[IPI_CPU_STOP];
-			ipi_cpu_stop(cpu);
-		}
-	}
+	if (msg & (1 << IPI_RESCHEDULE))
+		scheduler_ipi();
+	if (msg & (1 << IPI_CALL_FUNC))
+		generic_smp_call_function_interrupt();
+	if (msg & (1 << IPI_CPU_STOP))
+		ipi_cpu_stop(cpu);
 
 	return IRQ_HANDLED;
 }

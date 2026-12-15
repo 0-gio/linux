@@ -53,8 +53,6 @@
 #define AT49BV32XT	0x00C9
 
 /* Eon */
-#define EN29LV400AT	0x22B9
-#define EN29LV400AB	0x22BA
 #define EN29SL800BB	0x226B
 #define EN29SL800BT	0x22EA
 
@@ -150,6 +148,7 @@
 #define SST39LF160	0x2782
 #define SST39VF1601	0x234b
 #define SST39VF3201	0x235b
+#define SST39VF6401B	0x236d
 #define SST39WF1601	0x274b
 #define SST39WF1602	0x274a
 #define SST39LF512	0x00D4
@@ -642,36 +641,6 @@ static const struct amd_flash_info jedec_table[] = {
 		.regions	= {
 			ERASEINFO(0x10000,63),
 			ERASEINFO(0x02000,8)
-		}
-	}, {
-		.mfr_id		= CFI_MFR_EON,
-		.dev_id		= EN29LV400AT,
-		.name		= "Eon EN29LV400AT",
-		.devtypes	= CFI_DEVICETYPE_X16|CFI_DEVICETYPE_X8,
-		.uaddr		= MTD_UADDR_0x0AAA_0x0555,
-		.dev_size	= SIZE_512KiB,
-		.cmd_set	= P_ID_AMD_STD,
-		.nr_regions	= 4,
-		.regions	= {
-			ERASEINFO(0x10000,7),
-			ERASEINFO(0x08000,1),
-			ERASEINFO(0x02000,2),
-			ERASEINFO(0x04000,1),
-		}
-	}, {
-		.mfr_id		= CFI_MFR_EON,
-		.dev_id		= EN29LV400AB,
-		.name		= "Eon EN29LV400AB",
-		.devtypes	= CFI_DEVICETYPE_X16|CFI_DEVICETYPE_X8,
-		.uaddr		= MTD_UADDR_0x0AAA_0x0555,
-		.dev_size	= SIZE_512KiB,
-		.cmd_set	= P_ID_AMD_STD,
-		.nr_regions	= 4,
-		.regions	= {
-			ERASEINFO(0x04000,1),
-			ERASEINFO(0x02000,2),
-			ERASEINFO(0x08000,1),
-			ERASEINFO(0x10000,7),
 		}
 	}, {
 		.mfr_id		= CFI_MFR_EON,
@@ -1599,6 +1568,18 @@ static const struct amd_flash_info jedec_table[] = {
 		.nr_regions	= 1,
 		.regions	= {
 			ERASEINFO(0x10000,64),
+		}
+	}, {
+		.mfr_id         = CFI_MFR_SST,
+		.dev_id         = SST39VF6401B,
+		.name           = "SST 39VF6401B",
+		.devtypes       = CFI_DEVICETYPE_X16,
+		.uaddr          = MTD_UADDR_0xAAAA_0x5555,
+		.dev_size       = SIZE_8MiB,
+		.cmd_set        = P_ID_AMD_STD,
+		.nr_regions     = 1,
+		.regions        = {
+			ERASEINFO(0x10000,128)
 		}
 	}, {
 		.mfr_id		= CFI_MFR_ST,

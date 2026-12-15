@@ -1,8 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /* Storage object read/write
  *
  * Copyright (C) 2007 Red Hat, Inc. All Rights Reserved.
  * Written by David Howells (dhowells@redhat.com)
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public Licence
+ * as published by the Free Software Foundation; either version
+ * 2 of the Licence, or (at your option) any later version.
  */
 
 #include <linux/mount.h>
@@ -17,23 +21,24 @@
  * - we use this to detect read completion of backing pages
  * - the caller holds the waitqueue lock
  */
-static int cachefiles_read_waiter(wait_queue_entry_t *wait, unsigned mode,
+static int cachefiles_read_waiter(wait_queue_t *wait, unsigned mode,
 				  int sync, void *_key)
 {
 	struct cachefiles_one_read *monitor =
 		container_of(wait, struct cachefiles_one_read, monitor);
 	struct cachefiles_object *object;
 	struct fscache_retrieval *op = monitor->op;
-	struct wait_page_key *key = _key;
+	struct wait_bit_key *key = _key;
 	struct page *page = wait->private;
 
 	ASSERT(key);
 
 	_enter("{%lu},%u,%d,{%p,%u}",
 	       monitor->netfs_page->index, mode, sync,
-	       key->page, key->bit_nr);
+	       key->flags, key->bit_nr);
 
-	if (key->page != page || key->bit_nr != PG_locked)
+	if (key->flags != &page->flags ||
+	    key->bit_nr != PG_locked)
 		return 0;
 
 	_debug("--- monitor %p %lx ---", page, page->flags);
@@ -44,7 +49,7 @@ static int cachefiles_read_waiter(wait_queue_entry_t *wait, unsigned mode,
 	}
 
 	/* remove from the waitqueue */
-	list_del(&wait->entry);
+	list_del(&wait->task_list);
 
 	/* move onto the action list and queue for FS-Cache thread pool */
 	ASSERT(op);
@@ -197,10 +202,10 @@ static void cachefiles_read_copier(struct fscache_operation *_op)
 			error = -EIO;
 		}
 
-		put_page(monitor->back_page);
+		page_cache_release(monitor->back_page);
 
 		fscache_end_io(op, monitor->netfs_page, error);
-		put_page(monitor->netfs_page);
+		page_cache_release(monitor->netfs_page);
 		fscache_retrieval_complete(op, 1);
 		fscache_put_retrieval(op);
 		kfree(monitor);
@@ -259,7 +264,8 @@ static int cachefiles_read_backing_file_one(struct cachefiles_object *object,
 			goto backing_page_already_present;
 
 		if (!newpage) {
-			newpage = __page_cache_alloc(cachefiles_gfp);
+			newpage = __page_cache_alloc(cachefiles_gfp |
+						     __GFP_COLD);
 			if (!newpage)
 				goto nomem_monitor;
 		}
@@ -290,8 +296,8 @@ monitor_backing_page:
 	_debug("- monitor add");
 
 	/* install the monitor */
-	get_page(monitor->netfs_page);
-	get_page(backpage);
+	page_cache_get(monitor->netfs_page);
+	page_cache_get(backpage);
 	monitor->back_page = backpage;
 	monitor->monitor.private = backpage;
 	add_page_wait_queue(backpage, &monitor->monitor);
@@ -312,7 +318,7 @@ backing_page_already_present:
 	_debug("- present");
 
 	if (newpage) {
-		put_page(newpage);
+		page_cache_release(newpage);
 		newpage = NULL;
 	}
 
@@ -344,7 +350,7 @@ success:
 
 out:
 	if (backpage)
-		put_page(backpage);
+		page_cache_release(backpage);
 	if (monitor) {
 		fscache_put_retrieval(monitor->op);
 		kfree(monitor);
@@ -365,7 +371,7 @@ io_error:
 	goto out;
 
 nomem_page:
-	put_page(newpage);
+	page_cache_release(newpage);
 nomem_monitor:
 	fscache_put_retrieval(monitor->op);
 	kfree(monitor);
@@ -396,9 +402,9 @@ int cachefiles_read_or_alloc_page(struct fscache_retrieval *op,
 	struct cachefiles_object *object;
 	struct cachefiles_cache *cache;
 	struct inode *inode;
-	sector_t block;
+	sector_t block0, block;
 	unsigned shift;
-	int ret, ret2;
+	int ret;
 
 	object = container_of(op->op.object,
 			      struct cachefiles_object, fscache);
@@ -412,6 +418,8 @@ int cachefiles_read_or_alloc_page(struct fscache_retrieval *op,
 
 	inode = d_backing_inode(object->backer);
 	ASSERT(S_ISREG(inode->i_mode));
+	ASSERT(inode->i_mapping->a_ops->bmap);
+	ASSERT(inode->i_mapping->a_ops->readpages);
 
 	/* calculate the shift required to use bmap */
 	shift = PAGE_SHIFT - inode->i_sb->s_blocksize_bits;
@@ -426,14 +434,12 @@ int cachefiles_read_or_alloc_page(struct fscache_retrieval *op,
 	 *   enough for this as it doesn't indicate errors, but it's all we've
 	 *   got for the moment
 	 */
-	block = page->index;
-	block <<= shift;
+	block0 = page->index;
+	block0 <<= shift;
 
-	ret2 = bmap(inode, &block);
-	ASSERT(ret2 == 0);
-
+	block = inode->i_mapping->a_ops->bmap(inode->i_mapping, block0);
 	_debug("%llx -> %llx",
-	       (unsigned long long) (page->index << shift),
+	       (unsigned long long) block0,
 	       (unsigned long long) block);
 
 	if (block) {
@@ -495,7 +501,8 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 				goto backing_page_already_present;
 
 			if (!newpage) {
-				newpage = __page_cache_alloc(cachefiles_gfp);
+				newpage = __page_cache_alloc(cachefiles_gfp |
+							     __GFP_COLD);
 				if (!newpage)
 					goto nomem;
 			}
@@ -531,10 +538,7 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 					    netpage->index, cachefiles_gfp);
 		if (ret < 0) {
 			if (ret == -EEXIST) {
-				put_page(backpage);
-				backpage = NULL;
-				put_page(netpage);
-				netpage = NULL;
+				page_cache_release(netpage);
 				fscache_retrieval_complete(op, 1);
 				continue;
 			}
@@ -542,10 +546,10 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 		}
 
 		/* install a monitor */
-		get_page(netpage);
+		page_cache_get(netpage);
 		monitor->netfs_page = netpage;
 
-		get_page(backpage);
+		page_cache_get(backpage);
 		monitor->back_page = backpage;
 		monitor->monitor.private = backpage;
 		add_page_wait_queue(backpage, &monitor->monitor);
@@ -559,10 +563,10 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 			unlock_page(backpage);
 		}
 
-		put_page(backpage);
+		page_cache_release(backpage);
 		backpage = NULL;
 
-		put_page(netpage);
+		page_cache_release(netpage);
 		netpage = NULL;
 		continue;
 
@@ -607,10 +611,7 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 					    netpage->index, cachefiles_gfp);
 		if (ret < 0) {
 			if (ret == -EEXIST) {
-				put_page(backpage);
-				backpage = NULL;
-				put_page(netpage);
-				netpage = NULL;
+				page_cache_release(netpage);
 				fscache_retrieval_complete(op, 1);
 				continue;
 			}
@@ -619,14 +620,14 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 
 		copy_highpage(netpage, backpage);
 
-		put_page(backpage);
+		page_cache_release(backpage);
 		backpage = NULL;
 
 		fscache_mark_page_cached(op, netpage);
 
 		/* the netpage is unlocked and marked up to date here */
 		fscache_end_io(op, netpage, 0);
-		put_page(netpage);
+		page_cache_release(netpage);
 		netpage = NULL;
 		fscache_retrieval_complete(op, 1);
 		continue;
@@ -639,11 +640,11 @@ static int cachefiles_read_backing_file(struct cachefiles_object *object,
 out:
 	/* tidy up */
 	if (newpage)
-		put_page(newpage);
+		page_cache_release(newpage);
 	if (netpage)
-		put_page(netpage);
+		page_cache_release(netpage);
 	if (backpage)
-		put_page(backpage);
+		page_cache_release(backpage);
 	if (monitor) {
 		fscache_put_retrieval(op);
 		kfree(monitor);
@@ -651,7 +652,7 @@ out:
 
 	list_for_each_entry_safe(netpage, _n, list, lru) {
 		list_del(&netpage->lru);
-		put_page(netpage);
+		page_cache_release(netpage);
 		fscache_retrieval_complete(op, 1);
 	}
 
@@ -711,11 +712,13 @@ int cachefiles_read_or_alloc_pages(struct fscache_retrieval *op,
 
 	inode = d_backing_inode(object->backer);
 	ASSERT(S_ISREG(inode->i_mode));
+	ASSERT(inode->i_mapping->a_ops->bmap);
+	ASSERT(inode->i_mapping->a_ops->readpages);
 
 	/* calculate the shift required to use bmap */
 	shift = PAGE_SHIFT - inode->i_sb->s_blocksize_bits;
 
-	pagevec_init(&pagevec);
+	pagevec_init(&pagevec, 0);
 
 	op->op.flags &= FSCACHE_OP_KEEP_FLAGS;
 	op->op.flags |= FSCACHE_OP_ASYNC;
@@ -726,7 +729,7 @@ int cachefiles_read_or_alloc_pages(struct fscache_retrieval *op,
 
 	ret = space ? -ENODATA : -ENOBUFS;
 	list_for_each_entry_safe(page, _n, pages, lru) {
-		sector_t block;
+		sector_t block0, block;
 
 		/* we assume the absence or presence of the first block is a
 		 * good enough indication for the page as a whole
@@ -734,14 +737,13 @@ int cachefiles_read_or_alloc_pages(struct fscache_retrieval *op,
 		 *   good enough for this as it doesn't indicate errors, but
 		 *   it's all we've got for the moment
 		 */
-		block = page->index;
-		block <<= shift;
+		block0 = page->index;
+		block0 <<= shift;
 
-		ret2 = bmap(inode, &block);
-		ASSERT(ret2 == 0);
-
+		block = inode->i_mapping->a_ops->bmap(inode->i_mapping,
+						      block0);
 		_debug("%llx -> %llx",
-		       (unsigned long long) (page->index << shift),
+		       (unsigned long long) block0,
 		       (unsigned long long) block);
 
 		if (block) {
@@ -850,7 +852,7 @@ int cachefiles_allocate_pages(struct fscache_retrieval *op,
 
 	ret = cachefiles_has_space(cache, 0, *nr_pages);
 	if (ret == 0) {
-		pagevec_init(&pagevec);
+		pagevec_init(&pagevec, 0);
 
 		list_for_each_entry(page, pages, lru) {
 			if (pagevec_add(&pagevec, page) == 0)
@@ -935,7 +937,7 @@ int cachefiles_write_page(struct fscache_storage *op, struct page *page)
 	}
 
 	data = kmap(page);
-	ret = kernel_write(file, data, len, &pos);
+	ret = __kernel_write(file, data, len, &pos);
 	kunmap(page);
 	fput(file);
 	if (ret != len)
@@ -960,7 +962,6 @@ error:
  * - cache withdrawal is prevented by the caller
  */
 void cachefiles_uncache_page(struct fscache_object *_object, struct page *page)
-	__releases(&object->fscache.cookie->lock)
 {
 	struct cachefiles_object *object;
 

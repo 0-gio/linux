@@ -2,12 +2,12 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.141.1.9-release_smart24-v1.141.9
-# while generating for armp7
+# while generating for qcaarmv8
 #
 ARCH = arm
 export ARCH
 
-CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
+CROSS_COMPILE = arm-buildroot-linux-musleabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -26,7 +26,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.armp7
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.qcaarmv8
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -39,11 +39,5 @@ export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
 export KBUILD_BUILD_TIMESTAMP = 2024-12-05
 endif
-# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
-override DOCSIS_SOC := PUMA7
-export DOCSIS_SOC
-
-# KCFLAGS is exported because it is included in $(kernelvariables_extra)
-override KCFLAGS := -mno-unaligned-access
-export KCFLAGS
+# No variables exported via $(kernelvariables_extra)
 
