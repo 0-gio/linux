@@ -10,6 +10,13 @@
  */
 #define BSS_FIRST_SECTIONS *(.bss..swapper_pg_dir)
 
+/* Cavium Octeon should not have a separate PT_NOTE Program Header. */
+#ifndef CONFIG_CAVIUM_OCTEON_SOC
+#define EMITS_PT_NOTE
+#endif
+
+#define RUNTIME_DISCARD_EXIT
+
 #include <asm-generic/vmlinux.lds.h>
 
 #undef mips
@@ -76,16 +83,35 @@ SECTIONS
 		__stop___dbe_table = .;
 	}
 
-#ifdef CONFIG_CAVIUM_OCTEON_SOC
-#define NOTES_HEADER
-#else /* CONFIG_CAVIUM_OCTEON_SOC */
-#define NOTES_HEADER :note
-#endif /* CONFIG_CAVIUM_OCTEON_SOC */
-	NOTES :text NOTES_HEADER
-	.dummy : { *(.dummy) } :text
-
 	_sdata = .;			/* Start of data section */
-	RODATA
+	RO_DATA(4096)
+
+	. = ALIGN(4);
+	.nand_spif_probe_func : {
+		LS_start_of_nand_spif_probe_func = .;
+		*(.nand_spif_probe_func);
+		LS_end_of_nand_spif_probe_func = .;
+	}
+
+	. = ALIGN(4);
+	.snaf_init_rest_func : {
+		LS_start_of_snaf_init_rest_func = .;
+		KEEP(*(.snaf_init_rest_func));
+		LS_end_of_snaf_init_rest_func = .;
+	}
+
+	.onfi_probe_func : {
+		LS_start_of_nand_onfi_probe_func = .;
+		*(.onfi_probe_func);
+		LS_end_of_nand_onfi_probe_func = .;
+	}
+
+	.nor_spif_probe_func : {
+	 LS_start_of_nor_spif_probe_func = .;
+	 *(.nor_spif_probe_func);
+	 LS_end_of_nor_spif_probe_func = .;
+	}
+
 
 	/* writeable */
 	.data : {	/* Data */
@@ -206,6 +232,7 @@ SECTIONS
 
 	STABS_DEBUG
 	DWARF_DEBUG
+	ELF_DETAILS
 
 	/* These must appear regardless of  .  */
 	.gptab.sdata : {

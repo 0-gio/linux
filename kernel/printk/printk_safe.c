@@ -6,12 +6,12 @@
 #include <linux/preempt.h>
 #include <linux/spinlock.h>
 #include <linux/debug_locks.h>
+#include <linux/kdb.h>
 #include <linux/smp.h>
 #include <linux/cpumask.h>
 #include <linux/irq_work.h>
 #include <linux/printk.h>
-
-#include <avm/rte/rte.h>
+#include <linux/kprobes.h>
 
 #include "internal.h"
 
@@ -22,7 +22,7 @@
  * is later flushed into the main ring buffer via IRQ work.
  *
  * The alternative implementation is chosen transparently
- * by examinig current printk() context mask stored in @printk_context
+ * by examining current printk() context mask stored in @printk_context
  * per-CPU variable.
  *
  * The implementation allows to flush the strings also from another CPU.
@@ -275,7 +275,7 @@ void printk_safe_flush_on_panic(void)
 			return;
 
 		debug_locks_off();
-		__raw_rte_raw_spin_lock_init(&logbuf_lock);
+		raw_spin_lock_init(&logbuf_lock);
 	}
 
 	if (raw_spin_is_locked(&safe_read_lock)) {
@@ -283,7 +283,7 @@ void printk_safe_flush_on_panic(void)
 			return;
 
 		debug_locks_off();
-		__raw_rte_raw_spin_lock_init(&safe_read_lock);
+		raw_spin_lock_init(&safe_read_lock);
 	}
 
 	printk_safe_flush();
@@ -303,14 +303,14 @@ static __printf(1, 0) int vprintk_nmi(const char *fmt, va_list args)
 	return printk_safe_log_store(s, fmt, args);
 }
 
-void notrace printk_nmi_enter(void)
+void noinstr printk_nmi_enter(void)
 {
-	this_cpu_or(printk_context, PRINTK_NMI_CONTEXT_MASK);
+	this_cpu_add(printk_context, PRINTK_NMI_CONTEXT_OFFSET);
 }
 
-void notrace printk_nmi_exit(void)
+void noinstr printk_nmi_exit(void)
 {
-	this_cpu_and(printk_context, ~PRINTK_NMI_CONTEXT_MASK);
+	this_cpu_sub(printk_context, PRINTK_NMI_CONTEXT_OFFSET);
 }
 
 /*
@@ -369,18 +369,22 @@ void __printk_safe_exit(void)
 
 __printf(1, 0) int vprintk_func(const char *fmt, va_list args)
 {
-	unsigned long flags;
+#ifdef CONFIG_KGDB_KDB
+	/* Allow to pass printk() to kdb but avoid a recursion. */
+	if (unlikely(kdb_trap_printk && kdb_printf_cpu < 0))
+		return vkdb_printf(KDB_MSGSRC_PRINTK, fmt, args);
+#endif
 
 	/*
 	 * Try to use the main logbuf even in NMI. But avoid calling console
 	 * drivers that might have their own locks.
 	 */
 	if ((this_cpu_read(printk_context) & PRINTK_NMI_DIRECT_CONTEXT_MASK) &&
-	    __raw_rte_raw_spin_trylock_irqsave(&logbuf_lock, flags)) {
+	    raw_spin_trylock(&logbuf_lock)) {
 		int len;
 
-		len = vprintk_store(0, LOGLEVEL_DEFAULT, NULL, 0, fmt, args);
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		len = vprintk_store(0, LOGLEVEL_DEFAULT, NULL, fmt, args);
+		raw_spin_unlock(&logbuf_lock);
 		defer_console_output();
 		return len;
 	}

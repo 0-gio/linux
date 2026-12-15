@@ -93,7 +93,6 @@
 #define PSR_s		0x00ff0000	/* Status		*/
 #define PSR_x		0x0000ff00	/* Extension		*/
 #define PSR_c		0x000000ff	/* Control		*/
-#define PSR_r		0x00003C00	/* Reserved		*/
 
 /*
  * ARMv7 groups of PSR bits

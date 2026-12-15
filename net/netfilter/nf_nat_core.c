@@ -24,7 +24,6 @@
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_helper.h>
 #include <uapi/linux/netfilter/nf_nat.h>
-#include <linux/netfilter_bridge.h>
 
 #include "nf_internals.h"
 
@@ -263,7 +262,7 @@ static bool l4proto_in_range(const struct nf_conntrack_tuple *tuple,
 /* If we source map this tuple so reply looks like reply_tuple, will
  * that meet the constraints of range.
  */
-static int in_range(const struct nf_conntrack_tuple *tuple,
+static int nf_in_range(const struct nf_conntrack_tuple *tuple,
 		    const struct nf_nat_range2 *range)
 {
 	/* If we are supposed to map IPs, then we must be in the
@@ -312,7 +311,7 @@ find_appropriate_src(struct net *net,
 				       &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
 			result->dst = tuple->dst;
 
-			if (in_range(result, range))
+			if (nf_in_range(result, range))
 				return 1;
 		}
 	}
@@ -409,7 +408,7 @@ static void nf_nat_l4proto_unique_tuple(struct nf_conntrack_tuple *tuple,
 	static const unsigned int max_attempts = 128;
 
 	switch (tuple->dst.protonum) {
-	case IPPROTO_ICMP: /* fallthrough */
+	case IPPROTO_ICMP:
 	case IPPROTO_ICMPV6:
 		/* id is same for either direction... */
 		keyptr = &tuple->src.u.icmp.id;
@@ -443,11 +442,11 @@ static void nf_nat_l4proto_unique_tuple(struct nf_conntrack_tuple *tuple,
 		}
 		goto find_free_id;
 #endif
-	case IPPROTO_UDP:	/* fallthrough */
-	case IPPROTO_UDPLITE:	/* fallthrough */
-	case IPPROTO_TCP:	/* fallthrough */
-	case IPPROTO_SCTP:	/* fallthrough */
-	case IPPROTO_DCCP:	/* fallthrough */
+	case IPPROTO_UDP:
+	case IPPROTO_UDPLITE:
+	case IPPROTO_TCP:
+	case IPPROTO_SCTP:
+	case IPPROTO_DCCP:
 		if (maniptype == NF_NAT_MANIP_SRC)
 			keyptr = &tuple->src.u.all;
 		else
@@ -544,7 +543,7 @@ get_unique_tuple(struct nf_conntrack_tuple *tuple,
 	if (maniptype == NF_NAT_MANIP_SRC &&
 	    !(range->flags & NF_NAT_RANGE_PROTO_RANDOM_ALL)) {
 		/* try the original tuple first */
-		if (in_range(orig_tuple, range)) {
+		if (nf_in_range(orig_tuple, range)) {
 			if (!nf_nat_used_tuple(orig_tuple, ct)) {
 				*tuple = *orig_tuple;
 				return;
@@ -605,6 +604,10 @@ nf_nat_setup_info(struct nf_conn *ct,
 	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_tuple curr_tuple, new_tuple;
 
+	/* Can't setup nat info for confirmed ct. */
+	if (nf_ct_is_confirmed(ct))
+		return NF_ACCEPT;
+
 	WARN_ON(maniptype != NF_NAT_MANIP_SRC &&
 		maniptype != NF_NAT_MANIP_DST);
 
@@ -620,13 +623,6 @@ nf_nat_setup_info(struct nf_conn *ct,
 			   &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
 
 	get_unique_tuple(&new_tuple, &curr_tuple, range, ct, maniptype);
-
-#if IS_ENABLED(CONFIG_NF_NAT_TRY_NEXT_RULE)
-	if (curr_tuple.src.u.all != 0 && curr_tuple.dst.u.all != 0 &&
-		new_tuple.src.u.all != 0 && new_tuple.dst.u.all != 0 &&
-		nf_nat_used_tuple(&new_tuple, ct))
-		return XT_CONTINUE;
-#endif
 
 	if (!nf_ct_tuple_equal(&new_tuple, &curr_tuple)) {
 		struct nf_conntrack_tuple reply;
@@ -654,19 +650,16 @@ nf_nat_setup_info(struct nf_conn *ct,
 				      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
 		lock = &nf_nat_locks[srchash % CONNTRACK_LOCKS];
 		spin_lock_bh(lock);
-		/* The ct could be already in nf_nat_bysource in some race condition cases.*/
-		if(!(ct->status & IPS_SRC_NAT_DONE)){
-			hlist_add_head_rcu(&ct->nat_bysource,
-				 &nf_nat_bysource[srchash]);
-			ct->status |= IPS_SRC_NAT_DONE;
-		}
-
+		hlist_add_head_rcu(&ct->nat_bysource,
+				   &nf_nat_bysource[srchash]);
 		spin_unlock_bh(lock);
 	}
 
 	/* It's done. */
 	if (maniptype == NF_NAT_MANIP_DST)
 		ct->status |= IPS_DST_NAT_DONE;
+	else
+		ct->status |= IPS_SRC_NAT_DONE;
 
 	return NF_ACCEPT;
 }
@@ -752,30 +745,6 @@ nf_nat_inet_fn(void *priv, struct sk_buff *skb,
 	case IP_CT_RELATED_REPLY:
 		/* Only ICMPs can be IP_CT_IS_REPLY.  Fallthrough */
 	case IP_CT_NEW:
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-		/* when skb is forwarding between ports of a bridge,the
-		 * nf_bridge will be set and nf_bridge->physoutdev is not null,
-		 * We can assume that it is not expecting NAT operation.
-		 * when BR_HOOK is enabled, multicast packets will reach
-		 * postrouting twice,the first time is when it is forwarded
-		 * between ports of a bridge, the second time is that it is
-		 * forwarded to upstream port.
-		 *
-		 * It will perform traversing of the NAT table at the first
-		 * time, the next time, it will use the result of first time.
-		 * since forwarding betweeng ports of a bridge, it won't hit
-		 * rules of SNAT, it cause NO NAT operation on this skb when
-		 * forwarding to the upstream port.
-		 * To avoid the scenario above, accept it when it is forwarding
-		 * between ports of a bridge for multicast.
-		 */
-		if (skb->pkt_type == PACKET_MULTICAST) {
-			struct nf_bridge_info *nf_bridge =
-				nf_bridge_info_get(skb);
-			if (nf_bridge && nf_bridge->physoutdev)
-				return NF_ACCEPT;
-		}
-#endif
 		/* Seen it before?  This can happen for loopback, retrans,
 		 * or local packets.
 		 */

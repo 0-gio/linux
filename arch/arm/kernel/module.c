@@ -17,7 +17,6 @@
 #include <linux/string.h>
 #include <linux/gfp.h>
 
-#include <asm/pgtable.h>
 #include <asm/sections.h>
 #include <asm/smp_plat.h>
 #include <asm/unwind.h>
@@ -105,10 +104,6 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 			       rel->r_offset, dstsec->sh_size);
 			return -ENOEXEC;
 		}
-
-		if ((IS_ERR_VALUE(sym->st_value) || !sym->st_value) &&
-		    ELF_ST_BIND(sym->st_info) == STB_WEAK)
-			continue;
 
 		loc = dstsec->sh_addr + rel->r_offset;
 

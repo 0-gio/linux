@@ -1,1 +1,0 @@
-../../../../../drivers/char/avm_new/include/uapi/avm/dt-bindings/porttype.h

@@ -55,8 +55,10 @@ void __sync_icache_dcache(pte_t pte)
 {
 	struct page *page = pte_page(pte);
 
-	if (!test_and_set_bit(PG_dcache_clean, &page->flags))
+	if (!test_bit(PG_dcache_clean, &page->flags)) {
 		sync_icache_aliases(page_address(page), page_size(page));
+		set_bit(PG_dcache_clean, &page->flags);
+	}
 }
 EXPORT_SYMBOL_GPL(__sync_icache_dcache);
 
@@ -92,39 +94,3 @@ void arch_invalidate_pmem(void *addr, size_t size)
 }
 EXPORT_SYMBOL_GPL(arch_invalidate_pmem);
 #endif
-
-void dmac_flush_range(const void *start, const void *end)
-{
-	__dma_flush_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_flush_range);
-
-void dmac_inv_range(const void *start, const void *end)
-{
-	__dma_inv_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_inv_range);
-
-void dmac_clean_range(const void *start, const void *end)
-{
-	__dma_clean_area(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_clean_range);
-
-void dmac_flush_range_no_dsb(const void *start, const void *end)
-{
-	__dma_flush_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_flush_range_no_dsb);
-
-void dmac_inv_range_no_dsb(const void *start, const void *end)
-{
-	__dma_inv_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_inv_range_no_dsb);
-
-void dmac_clean_range_no_dsb(const void *start, const void *end)
-{
-	__dma_clean_area_no_dsb(start, (void *)(end) - (void *)(start));
-}
-EXPORT_SYMBOL(dmac_clean_range_no_dsb);

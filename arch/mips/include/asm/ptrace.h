@@ -60,11 +60,13 @@ static inline void instruction_pointer_set(struct pt_regs *regs,
                                            unsigned long val)
 {
 	regs->cp0_epc = val;
+	regs->cp0_cause &= ~CAUSEF_BD;
 }
 
 /* Query offset/name of register from its name/offset */
 extern int regs_query_register_offset(const char *name);
-#define MAX_REG_OFFSET (offsetof(struct pt_regs, __last))
+#define MAX_REG_OFFSET \
+	(offsetof(struct pt_regs, __last) - sizeof(unsigned long))
 
 /**
  * regs_get_register() - get register value from its offset
@@ -135,6 +137,19 @@ extern int ptrace_get_watch_regs(struct task_struct *child,
 extern int ptrace_set_watch_regs(struct task_struct *child,
 	struct pt_watch_regs __user *addr);
 
+#ifdef CONFIG_CPU_RLX
+/* Set wmpu */
+#define WMPU_DW 0x1
+#define WMPU_DR 0x2
+#define WMPU_IX 0x4
+#define MODE_MP 0x1
+#define MODE_WP 0x0
+
+extern int ptrace_wmpu_set(unsigned long, unsigned long,
+			   unsigned char, unsigned char);
+extern void ptrace_wmpu_clear(int);
+#endif
+
 /*
  * Does the process account for user or for system time?
  */
@@ -156,7 +171,7 @@ static inline long regs_return_value(struct pt_regs *regs)
 #define instruction_pointer(regs) ((regs)->cp0_epc)
 #define profile_pc(regs) instruction_pointer(regs)
 
-extern asmlinkage long syscall_trace_enter(struct pt_regs *regs, long syscall);
+extern asmlinkage long syscall_trace_enter(struct pt_regs *regs);
 extern asmlinkage void syscall_trace_leave(struct pt_regs *regs);
 
 extern void die(const char *, struct pt_regs *) __noreturn;

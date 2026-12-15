@@ -16,9 +16,15 @@ int fw_argc;
 int *_fw_argv;
 int *_fw_envp;
 
+#ifndef CONFIG_HAVE_PLAT_FW_INIT_CMDLINE
 void __init fw_init_cmdline(void)
 {
 	int i;
+#if defined(CONFIG_MTD_NOR_SPIF_G3)
+	char old_map_dev_name[] = "mtdparts=rtk_spi_nor_mtd";
+	char new_map_dev_name[] = "  mtdparts=physmap-flash";
+	char *map_dev_name_pos;
+#endif
 
 	/* Validate command line parameters. */
 	if ((fw_arg0 >= CKSEG0) || (fw_arg1 < CKSEG0)) {
@@ -40,7 +46,16 @@ void __init fw_init_cmdline(void)
 		if (i < (fw_argc - 1))
 			strlcat(arcs_cmdline, " ", COMMAND_LINE_SIZE);
 	}
+#if defined(CONFIG_MTD_NOR_SPIF_G3)
+	map_dev_name_pos = strstr(arcs_cmdline, old_map_dev_name);
+	if (map_dev_name_pos) {
+		printk(KERN_INFO "II: Kernel command line modified: %s -> %s\n",
+		       old_map_dev_name, new_map_dev_name);
+		strncpy(map_dev_name_pos, new_map_dev_name, sizeof(new_map_dev_name) - 1);
+	}
+#endif
 }
+#endif
 
 char * __init fw_getcmdline(void)
 {
@@ -51,7 +66,7 @@ char *fw_getenv(char *envname)
 {
 	char *result = NULL;
 
-	if (_fw_envp != NULL) {
+	if (_fw_envp != NULL && fw_envp(0) != NULL) {
 		/*
 		 * Return a pointer to the given environment variable.
 		 * YAMON uses "name", "value" pairs, while U-Boot uses
