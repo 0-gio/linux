@@ -700,11 +700,13 @@ static int populate_ablock_with_values(struct dm_array_info *info, struct array_
 {
 	int r;
 	unsigned i;
+	uint32_t nr_entries;
 	struct dm_btree_value_type *vt = &info->value_type;
 
 	BUG_ON(le32_to_cpu(ab->nr_entries));
 	BUG_ON(new_nr > le32_to_cpu(ab->max_entries));
 
+	nr_entries = le32_to_cpu(ab->nr_entries);
 	for (i = 0; i < new_nr; i++) {
 		r = fn(base + i, element_at(info, ab, i), context);
 		if (r)
@@ -907,27 +909,23 @@ static int load_ablock(struct dm_array_cursor *c)
 	if (c->block)
 		unlock_ablock(c->info, c->block);
 
+	c->block = NULL;
+	c->ab = NULL;
 	c->index = 0;
 
 	r = dm_btree_cursor_get_value(&c->cursor, &key, &value_le);
 	if (r) {
 		DMERR("dm_btree_cursor_get_value failed");
-		goto out;
+		dm_btree_cursor_end(&c->cursor);
 
 	} else {
 		r = get_ablock(c->info, le64_to_cpu(value_le), &c->block, &c->ab);
 		if (r) {
 			DMERR("get_ablock failed");
-			goto out;
+			dm_btree_cursor_end(&c->cursor);
 		}
 	}
 
-	return 0;
-
-out:
-	dm_btree_cursor_end(&c->cursor);
-	c->block = NULL;
-	c->ab = NULL;
 	return r;
 }
 
@@ -950,10 +948,10 @@ EXPORT_SYMBOL_GPL(dm_array_cursor_begin);
 
 void dm_array_cursor_end(struct dm_array_cursor *c)
 {
-	if (c->block)
+	if (c->block) {
 		unlock_ablock(c->info, c->block);
-
-	dm_btree_cursor_end(&c->cursor);
+		dm_btree_cursor_end(&c->cursor);
+	}
 }
 EXPORT_SYMBOL_GPL(dm_array_cursor_end);
 
@@ -979,28 +977,6 @@ int dm_array_cursor_next(struct dm_array_cursor *c)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(dm_array_cursor_next);
-
-int dm_array_cursor_skip(struct dm_array_cursor *c, uint32_t count)
-{
-	int r;
-
-	do {
-		uint32_t remaining = le32_to_cpu(c->ab->nr_entries) - c->index;
-
-		if (count < remaining) {
-			c->index += count;
-			return 0;
-		}
-
-		count -= remaining;
-		c->index += (remaining - 1);
-		r = dm_array_cursor_next(c);
-
-	} while (!r);
-
-	return r;
-}
-EXPORT_SYMBOL_GPL(dm_array_cursor_skip);
 
 void dm_array_cursor_get_value(struct dm_array_cursor *c, void **value_le)
 {

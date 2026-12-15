@@ -89,15 +89,23 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
 
 /**
  */
-void HOST_REGISTER(enum _capi_source CapiSource,
-		   unsigned int ApplId,
-		   unsigned int AnzahlMsgs __attribute__((unused)),
-		   unsigned int B3Connection,
-		   unsigned int B3Blocks, unsigned int SizeB3)
+void HOST_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned int AnzahlMsgs,
+		   unsigned int B3Connection, unsigned int B3Blocks, unsigned int SizeB3)
 {
-	unsigned int MapperId;
-	struct _NCCIData *N = NULL;
+	HOST_RE_REGISTER(CapiSource, ApplId, 0, AnzahlMsgs, B3Connection, B3Blocks, SizeB3);
+}
+
+/**
+ */
+void HOST_RE_REGISTER(enum _capi_source CapiSource,
+		       unsigned int ApplId,
+		       unsigned int MapperId,
+		       unsigned int AnzahlMsgs __attribute__((unused)),
+		       unsigned int B3Connection,
+		       unsigned int B3Blocks, unsigned int SizeB3)
+{
 	struct _ApplData *A;
+	unsigned int      TmpMapperId;
 	unsigned int      RegisterBlockSize = SizeB3; /*--- merken für CA_BLOCKSIZE() ---*/
 
 	CA_MEM_SHOW();
@@ -112,20 +120,23 @@ void HOST_REGISTER(enum _capi_source CapiSource,
 	spin_lock_bh(&Register_Release_Sema);
 
 	/*--- existiert die ApplId schon ? ---*/
-	MapperId = Appl_Find_ApplId(CapiSource, ApplId);
-	if (MapperId != 0) {
+	TmpMapperId = Appl_Find_ApplId(CapiSource, ApplId);
+	if (TmpMapperId != 0) {
 		DEB_ERR("[%s] source %u ApplId %u: already there (MapperId %u)\n",
-			__func__, CapiSource, ApplId, MapperId);
+			__func__, CapiSource, ApplId, TmpMapperId);
 		spin_unlock_bh(&Register_Release_Sema);
 		return;
 	}
-	/*--- neuen Eintrag suchen ---*/
-	MapperId = Appl_Find_EmptyApplId();
+
 	if (MapperId == 0) {
-		DEB_ERR("[%s] source %u ApplId %u: no free entry\n",
-			__func__, CapiSource, ApplId);
-		spin_unlock_bh(&Register_Release_Sema);
-		return;
+		/*--- neuen Eintrag suchen ---*/
+		MapperId = Appl_Find_EmptyApplId();
+		if (MapperId == 0) {
+			DEB_ERR("[%s] source %u ApplId %u: no free entry\n",
+				__func__, CapiSource, ApplId);
+			spin_unlock_bh(&Register_Release_Sema);
+			return;
+		}
 	}
 	DEB_INFO("[%s] MapperId=%u\n", __func__, MapperId);
 
@@ -133,13 +144,13 @@ void HOST_REGISTER(enum _capi_source CapiSource,
 	A = &ApplData[MapperId - 1];
 
 	appl_lock(A);
-	WARN_ON(B3Blocks > ARRAY_SIZE(N->RxBuffer));
+
 	A->ApplId            = ApplId;            /*--- host ApplId merken ---*/
 	A->Nr                = MapperId - 1;      /*--- eigen Index merken ---*/
 	A->NCCIs             = B3Connection;      /*--- maxNCCIs ---*/
 	A->B3BlockSize       = SizeB3;            /*--- B3 Block Size der Applikation ---*/
 	A->RegisterBlockSize = RegisterBlockSize; /*--- merken für CA_BLOCKSIZE() ---*/
-	A->WindowSize        = min(B3Blocks, ARRAY_SIZE(N->RxBuffer));  /*--- maximale Windowsize (<= NCCI WindowSize)---*/
+	A->WindowSize        = B3Blocks;          /*--- maximal Windowsize (>= NCCI WindowSize)---*/
 	A->CapiSource        = CapiSource;        /*--- welches capi ist gemeint ---*/
 
 	A->CapiDataStruct = CA_MALLOC(capi_oslib_stack->cm_bufsize() * 1);   /*--- CAPI/Stack Datenstructur ---*/

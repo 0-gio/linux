@@ -87,16 +87,19 @@ int vpe_run(struct vpe *v)
 	 */
 	val = read_tc_c0_tcstatus();
 	val = (val & ~(TCSTATUS_DA | TCSTATUS_IXMT)) | TCSTATUS_A;
+	// allow DSP instructions
+	val = val | TCSTATUS_TMX;
 	write_tc_c0_tcstatus(val);
 
 	write_tc_c0_tchalt(read_tc_c0_tchalt() & ~TCHALT_H);
 
 	/*
-	 * We don't pass the memsize here, so VPE programs need to be
-	 * compiled with DFLT_STACK_SIZE and DFLT_HEAP_SIZE defined.
+	 * The sde-kit passes 'memsize' to __start in $a3, so set something
+	 * here...  Or set $a3 to zero and define DFLT_STACK_SIZE and
+	 * DFLT_HEAP_SIZE when you compile your program
 	 */
-	mttgpr(7, 0);
 	mttgpr(6, v->ntcs);
+	mttgpr(7, physical_memsize);
 
 	/* set up VPE1 */
 	/*

@@ -1,8 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * arch/arm/kernel/unwind.c
  *
  * Copyright (C) 2008 ARM Limited
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  *
  * Stack unwinding support for ARM
  *
@@ -300,29 +313,6 @@ static int unwind_exec_pop_subset_r0_to_r3(struct unwind_ctrl_block *ctrl,
 	return URC_OK;
 }
 
-static unsigned long unwind_decode_uleb128(struct unwind_ctrl_block *ctrl)
-{
-	unsigned long bytes = 0;
-	unsigned long insn;
-	unsigned long result = 0;
-
-	/*
-	 * unwind_get_byte() will advance `ctrl` one instruction at a time, so
-	 * loop until we get an instruction byte where bit 7 is not set.
-	 *
-	 * Note: This decodes a maximum of 4 bytes to output 28 bits data where
-	 * max is 0xfffffff: that will cover a vsp increment of 1073742336, hence
-	 * it is sufficient for unwinding the stack.
-	 */
-	do {
-		insn = unwind_get_byte(ctrl);
-		result |= (insn & 0x7f) << (bytes * 7);
-		bytes++;
-	} while (!!(insn & 0x80) && (bytes != sizeof(result)));
-
-	return result;
-}
-
 /*
  * Execute the current unwind instruction.
  */
@@ -376,7 +366,7 @@ static int unwind_exec_insn(struct unwind_ctrl_block *ctrl)
 		if (ret)
 			goto error;
 	} else if (insn == 0xb2) {
-		unsigned long uleb128 = unwind_decode_uleb128(ctrl);
+		unsigned long uleb128 = unwind_get_byte(ctrl);
 
 		ctrl->vrs[SP] += 0x204 + (uleb128 << 2);
 	} else {

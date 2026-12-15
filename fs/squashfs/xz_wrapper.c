@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010
  * Phillip Lougher <phillip@squashfs.org.uk>
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2,
+ * or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  * xz_wrapper.c
  */
@@ -26,10 +39,28 @@ struct squashfs_xz {
 	struct xz_buf buf;
 };
 
+/*
+ * These changes are needed for OpenWrt till and including version 15.5 CC
+ * because the default squashfs tool uses a different format. Upstream squashfs
+ * tools and the squashfs tools shipped with LEDE are using the default format.
+ * If this is not fixed, Squash over UBIFS will fail to mount.
+ * Use the GCC version to detect if we are in a OpenWrt CC environment or in
+ * something else, GCC version < 5 means we are in OpenWrt CC.
+ * TODO: try to get rid of this hack
+ */
+#if GCC_VERSION < 50000
+struct disk_comp_opts {
+	__le32 flags;
+	__le16 bit_opts;
+	__le16 fb;
+	__le32 dictionary_size;
+};
+#else
 struct disk_comp_opts {
 	__le32 dictionary_size;
 	__le32 flags;
 };
+#endif
 
 struct comp_opts {
 	int dict_size;

@@ -1,57 +1,60 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2024 AIROHA Inc
- */
-#ifndef __ASM_ARM_IRQ_H
-#define __ASM_ARM_IRQ_H
+#ifndef __ASM_IRQ_H
+#define __ASM_IRQ_H
 
-#include <linux/version.h>
-#define NR_IRQS_LEGACY 64
+#define IRQ_STACK_SIZE			THREAD_SIZE
+#define IRQ_STACK_START_SP		THREAD_START_SP
 
-#ifndef CONFIG_SPARSE_IRQ
-#include <mach/irqs.h>
-#else
-#define NR_IRQS NR_IRQS_LEGACY
-#endif
+#ifndef __ASSEMBLER__
 
-#ifndef irq_canonicalize
-#define irq_canonicalize(i) (i)
-#endif
+#include <linux/percpu.h>
 
-/*
- * Use this value to indicate lack of interrupt
- * capability
- */
-#ifndef NO_IRQ
-#define NO_IRQ ((unsigned int)(-1))
-#endif
+#include <asm-generic/irq.h>
+#include <asm/thread_info.h>
 
-#ifndef __ASSEMBLY__
-#include <linux/cpumask.h>
-
-struct irqaction;
 struct pt_regs;
-extern void migrate_irqs(void);
 
-extern void asm_do_IRQ(unsigned int, struct pt_regs *);
-void handle_IRQ(unsigned int, struct pt_regs *);
-void init_IRQ(void);
+DECLARE_PER_CPU(unsigned long [IRQ_STACK_SIZE/sizeof(long)], irq_stack);
 
-#ifdef CONFIG_MULTI_IRQ_HANDLER
-extern void (*handle_arch_irq)(struct pt_regs *);
+/*
+ * The highest address on the stack, and the first to be used. Used to
+ * find the dummy-stack frame put down by el?_irq() in entry.S, which
+ * is structured as follows:
+ *
+ *       ------------
+ *       |          |  <- irq_stack_ptr
+ *   top ------------
+ *       |   x19    | <- irq_stack_ptr - 0x08
+ *       ------------
+ *       |   x29    | <- irq_stack_ptr - 0x10
+ *       ------------
+ *
+ * where x19 holds a copy of the task stack pointer where the struct pt_regs
+ * from kernel_entry can be found.
+ *
+ */
+#define IRQ_STACK_PTR(cpu) ((unsigned long)per_cpu(irq_stack, cpu) + IRQ_STACK_START_SP)
+
+/*
+ * The offset from irq_stack_ptr where entry.S will store the original
+ * stack pointer. Used by unwind_frame() and dump_backtrace().
+ */
+#define IRQ_STACK_TO_TASK_STACK(ptr) (*((unsigned long *)((ptr) - 0x08)))
+
 extern void set_handle_irq(void (*handle_irq)(struct pt_regs *));
-#endif
-
-#ifdef CONFIG_SMP
-void arch_trigger_cpumask_backtrace(const cpumask_t *mask, int exclude_cpu);
-#define arch_trigger_cpumask_backtrace arch_trigger_cpumask_backtrace
-#endif
 
 static inline int nr_legacy_irqs(void)
 {
-	return NR_IRQS_LEGACY;
+	return 0;
 }
 
-#endif
+static inline bool on_irq_stack(unsigned long sp, int cpu)
+{
+	/* variable names the same as kernel/stacktrace.c */
+	unsigned long low = (unsigned long)per_cpu(irq_stack, cpu);
+	unsigned long high = low + IRQ_STACK_START_SP;
 
+	return (low <= sp && sp <= high);
+}
+
+#endif /* !__ASSEMBLER__ */
 #endif

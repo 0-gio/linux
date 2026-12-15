@@ -156,8 +156,9 @@ void ar7wdt_hw_init(void)
 					 (smp_call_func_t)setup_watchog_per_cpu,
 					 &wd_irq, true);
 	}
-	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++)
+	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
+	}
 }
 
 /**
@@ -196,8 +197,9 @@ void ar7wdt_hw_deinit(void)
 {
 	int cpu;
 
-	for_each_online_cpu(cpu)
+	for_each_online_cpu(cpu) {
 		smp_call_function_single(cpu, stop_per_cpu_wdt, NULL, true);
+	}
 }
 
 /**

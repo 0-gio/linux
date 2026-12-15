@@ -8,6 +8,5 @@ endif
 
 obj-y += semi_seq.o
 obj-y += fw_info_common.o
-obj-y += cycles.o
 
 obj-$(CONFIG_AVM_MODULE_MEM) += module_mem.o

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/hfsplus/btree.c
  *
@@ -391,12 +390,6 @@ struct hfs_bnode *hfs_bmap_alloc(struct hfs_btree *tree)
 		return node;
 	len = hfs_brec_lenoff(node, 2, &off16);
 	off = off16;
-
-	if (!is_bnode_offset_valid(node, off)) {
-		hfs_bnode_put(node);
-		return ERR_PTR(-EIO);
-	}
-	len = check_and_correct_requested_length(node, off, len);
 
 	off += node->page_offset;
 	pagep = node->page + (off >> PAGE_SHIFT);

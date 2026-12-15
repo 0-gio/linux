@@ -108,7 +108,7 @@ static void avm_watchdog_reboot(int hung_idx);
 /**
  */
 static struct _ar7wdt_data ar7wdt_data;
-static struct ar7wdt_hw_timer ar7wdt_hw_timer __maybe_unused;
+static struct ar7wdt_hw_timer ar7wdt_hw_timer;
 static struct ar7wdt_panic_timer ar7wdt_panic_timer;
 static struct ar7wdt_reboot_work ar7wdt_reboot_work;
 
@@ -148,7 +148,6 @@ static int _AVM_WATCHDOG_atoi(char *p)
 	return value;
 }
 
-#ifdef CONFIG_AVM_WATCHDOG_HW
 static void watchdog_hw_trigger(void)
 {
 	spin_lock_bh(&ar7_wdt_lock);
@@ -223,10 +222,6 @@ static void avm_watchdog_start_hw_timer(void)
 	put_cpu();
 }
 
-#else /* !CONFIG_AVM_WATCHDOG_HW */
-static void watchdog_hw_trigger(void) { }
-#endif
-
 #define AVM_WATCHDOG_DEL_TIMER 0x01
 #define AVM_WATCHDOG_SET_TIMER 0x02
 static void _AVM_WATCHDOG_ctrl_timer(int flags, int i)
@@ -273,12 +268,11 @@ int __init AVM_WATCHDOG_init(void)
 	memset(&ar7wdt_data, 0x00, sizeof(ar7wdt_data));
 	ar7wdt_data.wq = alloc_workqueue("ar7wdt_reboot_wq",
 					 WQ_HIGHPRI | WQ_UNBOUND, 1);
-#ifdef CONFIG_AVM_WATCHDOG_HW
 	timer_setup(&ar7wdt_hw_timer.timer, avm_watchdog_hw_timer_handler, 0);
+
+	add_simple_proc_file("avm/wdt", NULL, lproc_wdt, NULL);
 	ar7wdt_hw_init();
 	avm_watchdog_start_hw_timer();
-#endif
-	add_simple_proc_file("avm/wdt", NULL, lproc_wdt, NULL);
 
 	return 0;
 }
@@ -861,8 +855,9 @@ void show_page_statistic(int now)
 		lastjiffies = jiffies;
 
 		__all_vm_events((unsigned long *)&new);
-		for (i = 0; i < NR_VM_EVENT_ITEMS; i++)
+		for (i = 0; i < NR_VM_EVENT_ITEMS; i++) {
 			old.event[i] = new.event[i] - old.event[i];
+		}
 		tdiff /= HZ;
 		if (tdiff == 0)
 			tdiff = 1;
@@ -879,83 +874,37 @@ void show_page_statistic(int now)
 }
 
 /**
- * Resolve user address with elfname and offset:
- * format like user-backtrace: "<addr> 0+0x<addr> (<offset> at <elf>)"
- *
- * If no elf-file found, only the address is printed.
  */
-static int symbolresolve_useraddress(char *text, size_t textlen, struct task_struct *task, unsigned long user_pc)
+static void __sched_show_user_task(struct task_struct *task)
 {
-	unsigned long flags;
+	char txtbuf[2][64];
+	struct pt_regs *preg __maybe_unused;
 	struct mm_struct *mm;
-	int ret = 0;
-	char *path;
-	unsigned long offset = 0;
-	struct vm_area_struct *vma;
-	struct file *file;
-	char pathbuf[256];
 
-	snprintf(text, textlen, "%px", (void *)user_pc);
-	/* prevent possibly deadlock if interrupted and then
-	 * called from irq/rte-context
-	 */
-	rte_local_irq_save(flags);
 	mm = get_task_mm(task);
 	if (mm == NULL) {
-		rte_local_irq_restore(flags);
-		return -EINVAL;
+		pr_cont("no usercontext\n");
+		return;
 	}
-	/* try to lock the mm_struct */
-	if (!mmap_read_trylock(mm)) {
-		mmput_avm_context(mm);
-		rte_local_irq_restore(flags);
-		return -EBUSY;
-	}
-	/* trying to find the VMA containing the user_pc */
-	vma = find_vma(mm, user_pc);
-	if (!vma || user_pc < vma->vm_start) {
-		ret = -EFAULT;
-		goto end;
-	}
-	file = vma->vm_file;
-	if (!file || !S_ISREG(file->f_inode->i_mode)) {
-		ret = -EFAULT;
-		goto end;
-	}
-	path = d_path(&file->f_path, pathbuf, sizeof(pathbuf));
-	if (IS_ERR(path)) {
-		ret = -EFAULT;
-		goto end;
-	}
-	/* Calculate the offset from the start of the VMA */
-	offset = user_pc - vma->vm_start;
-	/* example: '07abcdef 0+0x07abcdef (/bin/crashtest at 00001f34)' */
-	snprintf(text, textlen, "%px 0+0x%px (%s at %lx)", (void *)user_pc, (void *)user_pc, path, offset);
-end:
-	mmap_read_unlock(mm);
-	mmput_avm_context(mm);
-	rte_local_irq_restore(flags);
-	return ret;
-}
-
-/**
- */
-static void __arch_sched_show_user_task(struct task_struct *task)
-{
-	char txtbuf[2][128];
-	struct pt_regs *preg;
-
 #if defined(CONFIG_MIPS)
-	unsigned long eip;
-	unsigned long ra;
-
 	preg = ((struct pt_regs *)__KSTK_TOS(task));
-	eip  =  KSTK_EIP(task);
-	ra   = preg->regs[30];
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
 
-	symbolresolve_useraddress(txtbuf[0], sizeof(txtbuf[0]), task, eip);
-	symbolresolve_useraddress(txtbuf[1], sizeof(txtbuf[1]), task, ra);
+#ifdef CONFIG_AVM_SIMPLE_PROFILING
+	if (__get_userinfo(txtbuf[0], sizeof(txtbuf[0]), mm, KSTK_EIP(task))) {
+		txtbuf[0][0] = 0;
+	}
+#if defined(CONFIG_MIPS)
+	if (__get_userinfo(txtbuf[1], sizeof(txtbuf[1]), mm, preg->regs[31])) {
+		txtbuf[1][0] = 0;
+	}
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
+#else /*--- #ifdef CONFIG_AVM_SIMPLE_PROFILING ---*/
+	txtbuf[0][0] = txtbuf[1][0] = '\0';
+#endif /*--- CONFIG_AVM_SIMPLE_PROFILING ---*/
+
 	pr_cont("\n"
+#if defined(CONFIG_MIPS)
 		"\tat: %08lx v0: %08lx v1: %08lx\n"
 		"\ta0: %08lx a1: %08lx a2: %08lx a3: %08lx\n"
 		"\tt0: %08lx t1: %08lx t2: %08lx t3: %08lx\n"
@@ -964,99 +913,29 @@ static void __arch_sched_show_user_task(struct task_struct *task)
 		"\ts4: %08lx s5: %08lx s6: %08lx s7: %08lx\n"
 		"\tt8: %08lx t9: %08lx\n"
 		"\tgp: %08lx fp: %08lx\n"
-		"\tsp:  %08lx\n"
-		"\tepc: %s\n"
-		"\tra:  %s\n",
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
+		"\tsp:  %p (start_stack %p)\n"
+		"\tepc: %p %s\n"
+#if defined(CONFIG_MIPS)
+		"\tra:  %p %s\n",
 		preg->regs[1], preg->regs[2], preg->regs[3], preg->regs[4],
 		preg->regs[5], preg->regs[6], preg->regs[7], preg->regs[8],
 		preg->regs[9], preg->regs[10], preg->regs[11], preg->regs[12],
 		preg->regs[13], preg->regs[14], preg->regs[15], preg->regs[16],
 		preg->regs[17], preg->regs[18], preg->regs[19], preg->regs[20],
 		preg->regs[21], preg->regs[22], preg->regs[23], preg->regs[24],
-		preg->regs[25], preg->regs[28], preg->regs[30],
-		KSTK_ESP(task), txtbuf[0], txtbuf[1]);
-#elif defined(CONFIG_ARM)
-	unsigned long eip;
-	unsigned long lr;
-
-	preg = task_pt_regs(task);
-	eip  = KSTK_EIP(task);
-	lr   = preg->ARM_lr;
-
-	symbolresolve_useraddress(txtbuf[0], sizeof(txtbuf[0]), task, eip);
-	symbolresolve_useraddress(txtbuf[1], sizeof(txtbuf[1]), task, lr);
-	pr_cont("\n"
-		"\tPC is at %s\n"
-		"\tLR is at %s\n"
-		"\tpc :[<%08lx>] lr :[<%08lx>] psr: %08lx\n"
-		"\tsp : %08lx   ip : %08lx   fp : %08lx\n"
-		"\tr10: %08lx   r9 : %08lx   r8 : %08lx\n"
-		"\tr7 : %08lx   r6 : %08lx   r5 : %08lx r4 : %08lx\n"
-		"\tr3 : %08lx   r2 : %08lx   r1 : %08lx r0 : %08lx\n",
-		txtbuf[0], txtbuf[1],
-		eip, lr, preg->ARM_cpsr,
-		preg->ARM_sp, preg->ARM_ip, preg->ARM_fp,
-		preg->ARM_r10, preg->ARM_r9, preg->ARM_r8,
-		preg->ARM_r7, preg->ARM_r6, preg->ARM_r5, preg->ARM_r4,
-		preg->ARM_r3, preg->ARM_r2, preg->ARM_r1, preg->ARM_r0);
-#elif defined(CONFIG_ARM64)
-	int i, top_reg;
-	u64 lr, sp, eip;
-
-	preg = task_pt_regs(task);
-	eip  = KSTK_EIP(task);
-
-	if (compat_user_mode(preg)) {
-		lr = preg->compat_lr;
-		sp = preg->compat_sp;
-		top_reg = 12;
-	} else {
-		lr = preg->regs[30];
-		sp = preg->sp;
-		top_reg = 29;
-	}
-	symbolresolve_useraddress(txtbuf[0], sizeof(txtbuf[0]), task, eip);
-	symbolresolve_useraddress(txtbuf[1], sizeof(txtbuf[1]), task, lr);
-
-	pr_cont("\n"
-		"\tsp : %016llx\n"
-		"\tpc : %s\n"
-		"\tlr : %s\n\t", sp, txtbuf[0], txtbuf[1]);
-
-	i = top_reg;
-	while (i >= 0) {
-		pr_cont("x%-2d: %016llx ", i, preg->regs[i]);
-		i--;
-
-		if (i % 2 == 0) {
-			pr_cont("x%-2d: %016llx ", i, preg->regs[i]);
-			i--;
-		}
-
-		pr_cont("\n\t");
-	}
-#elif defined(CONFIG_X86)
-	unsigned long eip;
-
-	preg = task_pt_regs(task);
-	eip  = KSTK_EIP(task);
-
-	symbolresolve_useraddress(txtbuf[0], sizeof(txtbuf[0]), task, eip);
-	pr_cont("\n"
-		"\teax: %08lx ebx: %08lx ecx: %08lx edx: %08lx\n"
-		"\tesi: %08lx edi: %08lx ebp: %08lx esp: %08lx\n"
-		"\tPC %s\n",
-		preg->ax, preg->bx, preg->cx, preg->dx,
-		preg->si, preg->di, preg->bp, preg->sp,
-		txtbuf[0]);
-#endif
-}
-
-/**
- */
-static void __sched_show_user_task(struct task_struct *task)
-{
-	__arch_sched_show_user_task(task);
+		preg->regs[25], preg->regs[28], preg->regs[30]
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
+		,
+		(void *)KSTK_ESP(task), (void *)mm->start_stack,
+		(void *)KSTK_EIP(task), txtbuf[0]
+#if defined(CONFIG_MIPS)
+		,
+		(void *)preg->regs[31], txtbuf[1]
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
+	);
+	/*--- print_stack(mm, KSTK_ESP(task)); ---*/
+	mmput_avm_context(mm);
 }
 
 /**
@@ -1176,8 +1055,7 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 		pr_emerg("avm_watchdog_reboot: kernel context for %s (pid= %d):\n",
 			 hungtask->comm, task_pid_nr(hungtask));
 		sched_show_task(hungtask);
-		pr_emerg("avm_watchdog_reboot: user context for %s: (pid= %d)",
-			 hungtask->comm, task_pid_nr(hungtask));
+		pr_emerg("avm_watchdog_reboot: user context for %s:", hungtask->comm);
 		__sched_show_user_task(hungtask);
 	}
 
@@ -1347,7 +1225,6 @@ static void AVM_WATCHDOG_timer_handler(struct timer_list *timer)
 	AVM_WATCHDOG_timer_handler_action(idx);
 }
 
-#ifdef CONFIG_AVM_WATCHDOG_HW
 /**
  */
 void AVM_WATCHDOG_emergency_retrigger(void)
@@ -1361,7 +1238,6 @@ void AVM_WATCHDOG_emergency_retrigger(void)
 		ar7wdt_hw_trigger();
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_emergency_retrigger);
-#endif
 
 /**
  * \brief
@@ -1387,8 +1263,9 @@ int AVM_WATCHDOG_Crashlog_notify(void)
 	idx = handle - 1;
 
 	spin_lock_bh(&ar7_wdt_lock);
-	if (test_bit(idx, ar7wdt_data.mask))
+	if (test_bit(idx, ar7wdt_data.mask)) {
 		ar7wdt_data.appl[idx].crashlog_read_forbidden = 1;
+	}
 	spin_unlock_bh(&ar7_wdt_lock);
 	/*--- notify that crashlog was written (reset on next watchdog trigger) ---*/
 	return 0;

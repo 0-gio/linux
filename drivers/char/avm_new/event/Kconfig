@@ -18,6 +18,6 @@ config AVM_EVENTNODE_PUMA7
 	depends on AVM_EVENT_20 && (MACH_PUMA7)
 	default n
 	help
-	  This driver enables distribution of AVM events between Atom and ARM core on Puma7.
+		This driver enables distribution of AVM events between Atom and ARM core on Puma7.
 
 endif

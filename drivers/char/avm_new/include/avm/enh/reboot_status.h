@@ -42,8 +42,6 @@ struct avm_pltfm_reset_status {
 	const char *message;
 };
 
-#define AVM_REBOOT_INFO_SIZE   400
-
 #if IS_ENABLED(CONFIG_AVM_REBOOT_STATUS)
 extern enum _avm_reset_status avm_reset_status(void);
 extern enum _avm_reset_status avm_next_reset_status(void);
@@ -66,6 +64,7 @@ extern int avm_sysctl_set_reset_status(const char *status);
 extern const char *avm_sysctl_reset_status(void);
 
 extern void avm_get_firmware_uptime(struct avm_firmware_uptime *tm);
+#define AVM_REBOOT_INFO_SIZE   400
 extern size_t avm_snprint_reboot_info(const struct avm_reboot_info *info,
 				      char *buf, size_t bufsiz);
 

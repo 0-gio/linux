@@ -11,8 +11,8 @@ obj-$(CONFIG_AVM_PA)               += avm_pa_path.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_netdev.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_selector.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_sessiongroups.o
-obj-$(CONFIG_AVM_PA_SKB_TRACE)     += kskbtrace.o
 obj-$(CONFIG_AVM_PA_SCH_LLQ)       += sch_llq.o
+obj-$(CONFIG_AVM_PA_SCH_TACK)      += sch_tack.o
 obj-$(CONFIG_AVM_PA_GENERIC_CT)    += generic_ct/
 obj-$(CONFIG_AVM_PA_SCH_CAKE)      += sch_cake/
 

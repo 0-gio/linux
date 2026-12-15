@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef __LINUX_BRIDGE_EBT_VLAN_H
 #define __LINUX_BRIDGE_EBT_VLAN_H
 
@@ -11,13 +10,8 @@
 #define EBT_VLAN_MATCH "vlan"
 
 struct ebt_vlan_info {
-#if !1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
-	__u16 id[2]; /* VLAN ID {1-4095} */
-	__u8 prio[2]; /* VLAN User Priority {0-7} */
-#else
 	__u16 id;		/* VLAN ID {1-4095} */
 	__u8 prio;		/* VLAN User Priority {0-7} */
-#endif
 	__be16 encap;		/* VLAN Encapsulated frame code {0-65535} */
 	__u8 bitmask;		/* Args bitmask bit 1=1 - ID arg,
 				   bit 2=1 User-Priority arg, bit 3=1 encap*/

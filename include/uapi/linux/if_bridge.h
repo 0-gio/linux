@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /*
  *	Linux ethernet bridge
  *
@@ -23,11 +22,6 @@
 #define SYSFS_BRIDGE_PORT_SUBDIR "brif"
 #define SYSFS_BRIDGE_PORT_ATTR	"brport"
 #define SYSFS_BRIDGE_PORT_LINK	"bridge"
-
-/*IS_ENABLED(CONFIG_TCSUPPORT_SNOOPING_SEPERATION)*/
-#define BRCTL_IGMPSNOOPING_OFFSET 1
-#define BRCTL_MLDSNOOPING_OFFSET 2
-/*IS_ENABLED(CONFIG_TCSUPPORT_SNOOPING_SEPERATION)*/
 
 #define BRCTL_VERSION 1
 
@@ -57,21 +51,6 @@
 #define BR_STATE_FORWARDING 3
 #define BR_STATE_BLOCKING 4
 
-#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) */
-/*IGMP Snooping*/
-#define BRCTL_SET_IGMPSNOOPING_STATE 19
-#define BRCTL_SET_IGMPSNOOPING_AGEING_TIME 20
-#define BRCTL_GET_MC_FDB_ENTRIES 21
-#define BRCTL_SET_IGMPSNOOPING_QUICKLEAVE 22
-#define BRCTL_SET_IGMPSNOOPING_DBG 23
-#endif
-#if /*TCSUPPORT_COMPILE*/ 0 /* IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SET_GROUP) */
-#define BRCTL_SET_IGMPSNOOPING_MAX_GROUP 28
-#endif /*TCSUPPORT_COMPILE*/
-
-#if /*TCSUPPORT_COMPILE*/ 1 /* IS_ENABLED(CONFIG_TCSUPPORT_XPON_IGMP) */
-#define BRCTL_XPON_IGMP_CMD 1000
-#endif /*TCSUPPORT_COMPILE*/
 struct __bridge_info {
 	__u64 designated_root;
 	__u64 bridge_id;
@@ -92,14 +71,6 @@ struct __bridge_info {
 	__u32 tcn_timer_value;
 	__u32 topology_change_timer_value;
 	__u32 gc_timer_value;
-#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) */
-	__u8 igmpsnoop_enabled;
-	__u8 mldsnoop_enabled;
-	__u8 igmpsnoop_quickleave;
-	__u8 igmpsnoop_dbg;
-	__u32 igmpsnoop_ageing_time;
-#endif
-	__u32 igmpsnoop_max_group;
 };
 
 struct __port_info {
@@ -116,24 +87,7 @@ struct __port_info {
 	__u32 message_age_timer_value;
 	__u32 forward_delay_timer_value;
 	__u32 hold_timer_value;
-#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) */
-	__u8 is_router;
-#endif
 };
-
-#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) */
-struct __mc_fdb_entry {
-	__u8 group_addr[40];
-	__u8 host_addr[6];
-	__u8 group_mac[6];
-	__u16 port_no;
-	__u32 ageing_timer_value;
-	__u8 src_addr[40];
-	__u8 filter_mode;
-	__u8 version;
-	__u32 unused;
-};
-#endif
 
 struct __fdb_entry {
 	__u8 mac_addr[ETH_ALEN];
@@ -164,7 +118,6 @@ enum {
 	IFLA_BRIDGE_FLAGS,
 	IFLA_BRIDGE_MODE,
 	IFLA_BRIDGE_VLAN_INFO,
-	IFLA_BRIDGE_VLAN_TUNNEL_INFO,
 	__IFLA_BRIDGE_MAX,
 };
 #define IFLA_BRIDGE_MAX (__IFLA_BRIDGE_MAX - 1)
@@ -180,16 +133,6 @@ struct bridge_vlan_info {
 	__u16 flags;
 	__u16 vid;
 };
-
-enum {
-	IFLA_BRIDGE_VLAN_TUNNEL_UNSPEC,
-	IFLA_BRIDGE_VLAN_TUNNEL_ID,
-	IFLA_BRIDGE_VLAN_TUNNEL_VID,
-	IFLA_BRIDGE_VLAN_TUNNEL_FLAGS,
-	__IFLA_BRIDGE_VLAN_TUNNEL_MAX,
-};
-
-#define IFLA_BRIDGE_VLAN_TUNNEL_MAX (__IFLA_BRIDGE_VLAN_TUNNEL_MAX - 1)
 
 struct bridge_vlan_xstats {
 	__u64 rx_bytes;
@@ -282,7 +225,6 @@ struct br_mdb_entry {
 #define MDB_PERMANENT 1
 	__u8 state;
 #define MDB_FLAGS_OFFLOAD	(1 << 0)
-#define MDB_FLAGS_FAST_LEAVE	(1 << 1)
 	__u8 flags;
 	__u16 vid;
 	struct {
@@ -337,26 +279,5 @@ struct br_mcast_stats {
 
 	__u64 mcast_bytes[BR_MCAST_DIR_SIZE];
 	__u64 mcast_packets[BR_MCAST_DIR_SIZE];
-};
-
-/* bridge boolean options
- * BR_BOOLOPT_NO_LL_LEARN - disable learning from link-local packets
- *
- * IMPORTANT: if adding a new option do not forget to handle
- *            it in br_boolopt_toggle/get and bridge sysfs
- */
-enum br_boolopt_id {
-	BR_BOOLOPT_NO_LL_LEARN,
-	BR_BOOLOPT_MAX
-};
-
-/* struct br_boolopt_multi - change multiple bridge boolean options
- *
- * @optval: new option values (bit per option)
- * @optmask: options to change (bit per option)
- */
-struct br_boolopt_multi {
-	__u32 optval;
-	__u32 optmask;
 };
 #endif /* _UAPI_LINUX_IF_BRIDGE_H */

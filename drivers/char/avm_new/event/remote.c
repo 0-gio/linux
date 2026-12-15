@@ -88,11 +88,13 @@ int avm_event_remote_source_release(struct _avm_event_source *source_handle,
 
 	DBG_INFO("[%s]: event_source=%p %llx\n", __func__, source_handle,
 		 id_mask->mask[0]);
-	if (!source_handle)
+	if (source_handle == NULL) {
 		return ret;
+	}
 	node_handle = node_findhandle_by_source(source_handle);
-	if (!node_handle)
+	if (node_handle == NULL) {
 		return ret;
+	}
 	return node_source_unregister(node_handle, id_mask);
 }
 
@@ -116,8 +118,9 @@ int avm_event_remote_source_trigger(struct _avm_event_source *event_source,
 	node_handle = node_findhandle_by_source(event_source);
 	DBG_INFO("%s: event_source=%p node_handle=%p, id=%d, data_length=%u\n",
 		 __func__, event_source, node_handle, id, data_length);
-	if (!node_handle)
+	if (node_handle == NULL) {
 		return -ENODEV;
+	}
 	ret = node_source_send(node_handle, id, data_length, data);
 	return (ret == 0) ? 1 : ret;
 }
@@ -158,8 +161,9 @@ int avm_event_remote_notifier(struct _avm_event_open_data *open_data,
 	node_handle = node_findhandle_by_source(open_data->event_source_handle);
 	DBG_INFO("%s: event_source=%p node_handle=%p, id=%d\n", __func__,
 		 open_data->event_source_handle, node_handle, data->id);
-	if (!node_handle)
+	if (node_handle == NULL) {
 		return -ENODEV;
+	}
 	return node_source_notifier(node_handle, data->id);
 }
 
@@ -195,13 +199,14 @@ _avm_event_log_register_source(void *private,
 {
 	struct _avm_event_id_mask id_mask;
 
-	if (event_log_handle)
+	if (event_log_handle) {
 		return;
+	}
 	event_log_handle = avm_event_source_register(
 		"event_log",
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_log),
 		avm_event_log_notify, NULL);
-	if (!event_log_handle) {
+	if (event_log_handle == NULL) {
 		pr_err("%s not registered\n", __func__);
 		return;
 	}
@@ -229,8 +234,9 @@ static unsigned int log_cpy(unsigned char *dst, const unsigned char *buffer,
 	while (count--) {
 		unsigned char val = *buffer++;
 
-		if (val == 0)
+		if (val == 0) {
 			val = ' ';
+		}
 		*dst++ = val;
 		csum += val;
 	}
@@ -252,7 +258,7 @@ void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
 	struct _avm_event_log *event;
 	unsigned int offset = 0;
 
-	if (!event_log_handle) {
+	if (event_log_handle == NULL) {
 		pr_warn("%s (remote): no event_handle %p\n", __func__,
 			event_log_handle);
 		return;
@@ -266,8 +272,9 @@ void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
 			log_idx += copy;
 		}
 		if ((flag & FLAG_REMOTELOG_APPEND_FINISHED) !=
-		    FLAG_REMOTELOG_APPEND_FINISHED)
+		    FLAG_REMOTELOG_APPEND_FINISHED) {
 			return;
+		}
 		buffer = logbuffer;
 		len = log_idx;
 		log_idx = 0;
@@ -278,7 +285,7 @@ void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
 	} else {
 		event = kzalloc(sizeof(struct _avm_event_log), GFP_ATOMIC);
 	}
-	if (!event) {
+	if (event == NULL) {
 		pr_warn("%s (remote): can't alloc event\n", __func__);
 		return;
 	}
@@ -297,7 +304,7 @@ void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
 #else
 	consistent_sync(logbuffer, len, DMA_BIDIRECTIONAL);
 #endif
-	/*--- pr_info("%s: %p %p %x\n", __FUNCTION__, logbuffer, event->logpointer, event->checksum); ---*/
+	/*--- printk(KERN_INFO"%s: %p %p %x\n", __FUNCTION__, logbuffer, event->logpointer, event->checksum); ---*/
 	avm_event_source_trigger(event_log_handle, avm_event_id_log,
 				 sizeof(struct _avm_event_log), event);
 }

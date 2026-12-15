@@ -9,6 +9,7 @@ extern struct semaphore S_ToHost;
 
 unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions, unsigned int AnzNCCIs, unsigned int CAPI_INDEX);
 void HOST_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned int AnzahlMsgs, unsigned int B3Connection, unsigned int B3Blocks, unsigned int SizeB3);
+void HOST_RE_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned int MapperId, unsigned int AnzahlMsgs, unsigned int B3Connection, unsigned int B3Blocks, unsigned int SizeB3);
 unsigned int HOST_MAP_APPL_ID(enum _capi_source CapiSource, unsigned char *Msg);
 enum _CapiErrors HOST_MESSAGE(enum _capi_source CapiSource, unsigned char *Msg, unsigned char *Buffer);
 void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId);

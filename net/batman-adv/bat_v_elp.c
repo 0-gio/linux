@@ -1,7 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0
-/* Copyright (C) 2011-2019  B.A.T.M.A.N. contributors:
+/* Copyright (C) 2011-2016 B.A.T.M.A.N. contributors:
  *
  * Linus Lüssing, Marek Lindner
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of version 2 of the GNU General Public
+ * License as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
 
 #include "bat_v_elp.h"
@@ -13,12 +24,11 @@
 #include <linux/errno.h>
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
-#include <linux/gfp.h>
+#include <linux/fs.h>
 #include <linux/if_ether.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/kref.h>
-#include <linux/list.h>
 #include <linux/netdevice.h>
 #include <linux/nl80211.h>
 #include <linux/random.h>
@@ -26,36 +36,23 @@
 #include <linux/rcupdate.h>
 #include <linux/rtnetlink.h>
 #include <linux/skbuff.h>
-#include <linux/slab.h>
 #include <linux/stddef.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 #include <net/cfg80211.h>
-#include <uapi/linux/batadv_packet.h>
 
 #include "bat_algo.h"
 #include "bat_v_ogm.h"
 #include "hard-interface.h"
 #include "log.h"
 #include "originator.h"
+#include "packet.h"
 #include "routing.h"
 #include "send.h"
 
 /**
- * struct batadv_v_metric_queue_entry - list of hardif neighbors which require
- *  and metric update
- */
-struct batadv_v_metric_queue_entry {
-	/** @hardif_neigh: hardif neighbor scheduled for metric update */
-	struct batadv_hardif_neigh_node *hardif_neigh;
-
-	/** @list: list node for metric_queue */
-	struct list_head list;
-};
-
-/**
- * batadv_v_elp_start_timer() - restart timer for ELP periodic work
+ * batadv_v_elp_start_timer - restart timer for ELP periodic work
  * @hard_iface: the interface for which the timer has to be reset
  */
 static void batadv_v_elp_start_timer(struct batadv_hard_iface *hard_iface)
@@ -70,89 +67,58 @@ static void batadv_v_elp_start_timer(struct batadv_hard_iface *hard_iface)
 }
 
 /**
- * batadv_v_elp_get_throughput() - get the throughput towards a neighbour
+ * batadv_v_elp_get_throughput - get the throughput towards a neighbour
  * @neigh: the neighbour for which the throughput has to be obtained
- * @pthroughput: calculated throughput towards the given neighbour in multiples
- *  of 100kpbs (a value of '1' equals 0.1Mbps, '10' equals 1Mbps, etc).
  *
- * Return: true when value behind @pthroughput was set
+ * Return: The throughput towards the given neighbour in multiples of 100kpbs
+ *         (a value of '1' equals to 0.1Mbps, '10' equals 1Mbps, etc).
  */
-static bool batadv_v_elp_get_throughput(struct batadv_hardif_neigh_node *neigh,
-					u32 *pthroughput)
+static u32 batadv_v_elp_get_throughput(struct batadv_hardif_neigh_node *neigh)
 {
 	struct batadv_hard_iface *hard_iface = neigh->if_incoming;
-	struct net_device *soft_iface = hard_iface->soft_iface;
 	struct ethtool_link_ksettings link_settings;
-	struct net_device *real_netdev;
 	struct station_info sinfo;
 	u32 throughput;
 	int ret;
-
-	/* don't query throughput when no longer associated with any
-	 * batman-adv interface
-	 */
-	if (!soft_iface)
-		return false;
 
 	/* if the user specified a customised value for this interface, then
 	 * return it directly
 	 */
 	throughput =  atomic_read(&hard_iface->bat_v.throughput_override);
-	if (throughput != 0) {
-		*pthroughput = throughput;
-		return true;
-	}
+	if (throughput != 0)
+		return throughput;
 
 	/* if this is a wireless device, then ask its throughput through
 	 * cfg80211 API
 	 */
-	if (batadv_is_wifi_hardif(hard_iface)) {
-		if (!batadv_is_cfg80211_hardif(hard_iface))
-			/* unsupported WiFi driver version */
-			goto default_throughput;
+	if (batadv_is_wifi_netdev(hard_iface->net_dev)) {
+		if (hard_iface->net_dev->ieee80211_ptr) {
+			ret = cfg80211_get_station(hard_iface->net_dev,
+						   neigh->addr, &sinfo);
+			if (ret == -ENOENT) {
+				/* Node is not associated anymore! It would be
+				 * possible to delete this neighbor. For now set
+				 * the throughput metric to 0.
+				 */
+				return 0;
+			}
+			if (ret)
+				goto default_throughput;
+			if (!(sinfo.filled & BIT(NL80211_STA_INFO_EXPECTED_THROUGHPUT)))
+				goto default_throughput;
 
-		real_netdev = batadv_get_real_netdev(hard_iface->net_dev);
-		if (!real_netdev)
-			goto default_throughput;
-
-		ret = cfg80211_get_station(real_netdev, neigh->addr, &sinfo);
-
-		if (!ret) {
-			/* free the TID stats immediately */
-			cfg80211_sinfo_release_content(&sinfo);
+			return sinfo.expected_throughput / 100;
 		}
 
-		dev_put(real_netdev);
-		if (ret == -ENOENT) {
-			/* Node is not associated anymore! It would be
-			 * possible to delete this neighbor. For now set
-			 * the throughput metric to 0.
-			 */
-			*pthroughput = 0;
-			return true;
-		}
-		if (ret)
-			goto default_throughput;
-		if (!(sinfo.filled & BIT(NL80211_STA_INFO_EXPECTED_THROUGHPUT)))
-			goto default_throughput;
-
-		*pthroughput = sinfo.expected_throughput / 100;
-		return true;
+		/* unsupported WiFi driver version */
+		goto default_throughput;
 	}
-
-	memset(&link_settings, 0, sizeof(link_settings));
-
-	/* only use rtnl_trylock because the elp worker will be cancelled while
-	 * the rntl_lock is held. the cancel_delayed_work_sync() would otherwise
-	 * wait forever when the elp work_item was started and it is then also
-	 * trying to rtnl_lock
-	 */
-	if (!rtnl_trylock())
-		return false;
 
 	/* if not a wifi interface, check if this device provides data via
 	 * ethtool (e.g. an Ethernet adapter)
 	 */
+	memset(&link_settings, 0, sizeof(link_settings));
+	rtnl_lock();
 	ret = __ethtool_get_link_ksettings(hard_iface->net_dev, &link_settings);
 	rtnl_unlock();
 	if (ret == 0) {
@@ -163,15 +129,13 @@ static bool batadv_v_elp_get_throughput(struct batadv_hardif_neigh_node *neigh,
 			hard_iface->bat_v.flags &= ~BATADV_FULL_DUPLEX;
 
 		throughput = link_settings.base.speed;
-		if (throughput && throughput != SPEED_UNKNOWN) {
-			*pthroughput = throughput * 10;
-			return true;
-		}
+		if (throughput && (throughput != SPEED_UNKNOWN))
+			return throughput * 10;
 	}
 
 default_throughput:
 	if (!(hard_iface->bat_v.flags & BATADV_WARNING_DEFAULT)) {
-		batadv_info(soft_iface,
+		batadv_info(hard_iface->soft_iface,
 			    "WiFi driver or ethtool info does not provide information about link speeds on interface %s, therefore defaulting to hardcoded throughput values of %u.%1u Mbps. Consider overriding the throughput manually or checking your driver.\n",
 			    hard_iface->net_dev->name,
 			    BATADV_THROUGHPUT_DEFAULT_VALUE / 10,
@@ -180,30 +144,35 @@ default_throughput:
 	}
 
 	/* if none of the above cases apply, return the base_throughput */
-	*pthroughput = BATADV_THROUGHPUT_DEFAULT_VALUE;
-	return true;
+	return BATADV_THROUGHPUT_DEFAULT_VALUE;
 }
 
 /**
- * batadv_v_elp_throughput_metric_update() - worker updating the throughput
- *  metric of a single hop neighbour
- * @neigh: the neighbour to probe
+ * batadv_v_elp_throughput_metric_update - worker updating the throughput metric
+ *  of a single hop neighbour
+ * @work: the work queue item
  */
-static void
-batadv_v_elp_throughput_metric_update(struct batadv_hardif_neigh_node *neigh)
+void batadv_v_elp_throughput_metric_update(struct work_struct *work)
 {
-	u32 throughput;
-	bool valid;
+	struct batadv_hardif_neigh_node_bat_v *neigh_bat_v;
+	struct batadv_hardif_neigh_node *neigh;
 
-	valid = batadv_v_elp_get_throughput(neigh, &throughput);
-	if (!valid)
-		return;
+	neigh_bat_v = container_of(work, struct batadv_hardif_neigh_node_bat_v,
+				   metric_work);
+	neigh = container_of(neigh_bat_v, struct batadv_hardif_neigh_node,
+			     bat_v);
 
-	ewma_throughput_add(&neigh->bat_v.throughput, throughput);
+	ewma_throughput_add(&neigh->bat_v.throughput,
+			    batadv_v_elp_get_throughput(neigh));
+
+	/* decrement refcounter to balance increment performed before scheduling
+	 * this task
+	 */
+	batadv_hardif_neigh_put(neigh);
 }
 
 /**
- * batadv_v_elp_wifi_neigh_probe() - send link probing packets to a neighbour
+ * batadv_v_elp_wifi_neigh_probe - send link probing packets to a neighbour
  * @neigh: the neighbour to probe
  *
  * Sends a predefined number of unicast wifi packets to a given neighbour in
@@ -222,9 +191,10 @@ batadv_v_elp_wifi_neigh_probe(struct batadv_hardif_neigh_node *neigh)
 	struct sk_buff *skb;
 	int probe_len, i;
 	int elp_skb_len;
+	void *tmp;
 
 	/* this probing routine is for Wifi neighbours only */
-	if (!batadv_is_wifi_hardif(hard_iface))
+	if (!batadv_is_wifi_netdev(hard_iface->net_dev))
 		return true;
 
 	/* probe the neighbor only if no unicast packets have been sent
@@ -253,7 +223,8 @@ batadv_v_elp_wifi_neigh_probe(struct batadv_hardif_neigh_node *neigh)
 		 * the packet to be exactly of that size to make the link
 		 * throughput estimation effective.
 		 */
-		skb_put_zero(skb, probe_len - hard_iface->bat_v.elp_skb->len);
+		tmp = skb_put(skb, probe_len - hard_iface->bat_v.elp_skb->len);
+		memset(tmp, 0, probe_len - hard_iface->bat_v.elp_skb->len);
 
 		batadv_dbg(BATADV_DBG_BATMAN, bat_priv,
 			   "Sending unicast (probe) ELP packet on interface %s to %pM\n",
@@ -266,23 +237,21 @@ batadv_v_elp_wifi_neigh_probe(struct batadv_hardif_neigh_node *neigh)
 }
 
 /**
- * batadv_v_elp_periodic_work() - ELP periodic task per interface
+ * batadv_v_elp_periodic_work - ELP periodic task per interface
  * @work: work queue item
  *
  * Emits broadcast ELP message in regular intervals.
  */
 static void batadv_v_elp_periodic_work(struct work_struct *work)
 {
-	struct batadv_v_metric_queue_entry *metric_entry;
-	struct batadv_v_metric_queue_entry *metric_safe;
 	struct batadv_hardif_neigh_node *hardif_neigh;
 	struct batadv_hard_iface *hard_iface;
 	struct batadv_hard_iface_bat_v *bat_v;
 	struct batadv_elp_packet *elp_packet;
-	struct list_head metric_queue;
 	struct batadv_priv *bat_priv;
 	struct sk_buff *skb;
 	u32 elp_interval;
+	bool ret;
 
 	bat_v = container_of(work, struct batadv_hard_iface_bat_v, elp_wq.work);
 	hard_iface = container_of(bat_v, struct batadv_hard_iface, bat_v);
@@ -292,8 +261,8 @@ static void batadv_v_elp_periodic_work(struct work_struct *work)
 		goto out;
 
 	/* we are in the process of shutting this interface down */
-	if (hard_iface->if_status == BATADV_IF_NOT_IN_USE ||
-	    hard_iface->if_status == BATADV_IF_TO_BE_REMOVED)
+	if ((hard_iface->if_status == BATADV_IF_NOT_IN_USE) ||
+	    (hard_iface->if_status == BATADV_IF_TO_BE_REMOVED))
 		goto out;
 
 	/* the interface was enabled but may not be ready yet */
@@ -317,8 +286,6 @@ static void batadv_v_elp_periodic_work(struct work_struct *work)
 	batadv_send_broadcast_skb(skb, hard_iface);
 
 	atomic_inc(&hard_iface->bat_v.elp_seqno);
-
-	INIT_LIST_HEAD(&metric_queue);
 
 	/* The throughput metric is updated on each sent packet. This way, if a
 	 * node is dead and no longer sends packets, batman-adv is still able to
@@ -344,27 +311,15 @@ static void batadv_v_elp_periodic_work(struct work_struct *work)
 
 		/* Reading the estimated throughput from cfg80211 is a task that
 		 * may sleep and that is not allowed in an rcu protected
-		 * context. Therefore add it to metric_queue and process it
-		 * outside rcu protected context.
+		 * context. Therefore schedule a task for that.
 		 */
-		metric_entry = kzalloc(sizeof(*metric_entry), GFP_ATOMIC);
-		if (!metric_entry) {
-			batadv_hardif_neigh_put(hardif_neigh);
-			continue;
-		}
+		ret = queue_work(batadv_event_workqueue,
+				 &hardif_neigh->bat_v.metric_work);
 
-		metric_entry->hardif_neigh = hardif_neigh;
-		list_add(&metric_entry->list, &metric_queue);
+		if (!ret)
+			batadv_hardif_neigh_put(hardif_neigh);
 	}
 	rcu_read_unlock();
-
-	list_for_each_entry_safe(metric_entry, metric_safe, &metric_queue, list) {
-		batadv_v_elp_throughput_metric_update(metric_entry->hardif_neigh);
-
-		batadv_hardif_neigh_put(metric_entry->hardif_neigh);
-		list_del(&metric_entry->list);
-		kfree(metric_entry);
-	}
 
 restart_timer:
 	batadv_v_elp_start_timer(hard_iface);
@@ -373,7 +328,7 @@ out:
 }
 
 /**
- * batadv_v_elp_iface_enable() - setup the ELP interface private resources
+ * batadv_v_elp_iface_enable - setup the ELP interface private resources
  * @hard_iface: interface for which the data has to be prepared
  *
  * Return: 0 on success or a -ENOMEM in case of failure.
@@ -393,9 +348,10 @@ int batadv_v_elp_iface_enable(struct batadv_hard_iface *hard_iface)
 		goto out;
 
 	skb_reserve(hard_iface->bat_v.elp_skb, ETH_HLEN + NET_IP_ALIGN);
-	elp_buff = skb_put_zero(hard_iface->bat_v.elp_skb,
-				BATADV_ELP_HLEN + tvlv_padding);
+	elp_buff = skb_put(hard_iface->bat_v.elp_skb,
+			   BATADV_ELP_HLEN + tvlv_padding);
 	elp_packet = (struct batadv_elp_packet *)elp_buff;
+	memset(elp_packet, 0, BATADV_ELP_HLEN + tvlv_padding);
 
 	elp_packet->packet_type = BATADV_ELP;
 	elp_packet->version = BATADV_COMPAT_VERSION;
@@ -410,7 +366,7 @@ int batadv_v_elp_iface_enable(struct batadv_hard_iface *hard_iface)
 	/* warn the user (again) if there is no throughput data is available */
 	hard_iface->bat_v.flags &= ~BATADV_WARNING_DEFAULT;
 
-	if (batadv_is_wifi_hardif(hard_iface))
+	if (batadv_is_wifi_netdev(hard_iface->net_dev))
 		hard_iface->bat_v.flags &= ~BATADV_FULL_DUPLEX;
 
 	INIT_DELAYED_WORK(&hard_iface->bat_v.elp_wq,
@@ -423,7 +379,7 @@ out:
 }
 
 /**
- * batadv_v_elp_iface_disable() - release ELP interface private resources
+ * batadv_v_elp_iface_disable - release ELP interface private resources
  * @hard_iface: interface for which the resources have to be released
  */
 void batadv_v_elp_iface_disable(struct batadv_hard_iface *hard_iface)
@@ -435,7 +391,7 @@ void batadv_v_elp_iface_disable(struct batadv_hard_iface *hard_iface)
 }
 
 /**
- * batadv_v_elp_iface_activate() - update the ELP buffer belonging to the given
+ * batadv_v_elp_iface_activate - update the ELP buffer belonging to the given
  *  hard-interface
  * @primary_iface: the new primary interface
  * @hard_iface: interface holding the to-be-updated buffer
@@ -456,7 +412,7 @@ void batadv_v_elp_iface_activate(struct batadv_hard_iface *primary_iface,
 }
 
 /**
- * batadv_v_elp_primary_iface_set() - change internal data to reflect the new
+ * batadv_v_elp_primary_iface_set - change internal data to reflect the new
  *  primary interface
  * @primary_iface: the new primary interface
  */
@@ -476,7 +432,7 @@ void batadv_v_elp_primary_iface_set(struct batadv_hard_iface *primary_iface)
 }
 
 /**
- * batadv_v_elp_neigh_update() - update an ELP neighbour node
+ * batadv_v_elp_neigh_update - update an ELP neighbour node
  * @bat_priv: the bat priv with all the soft interface information
  * @neigh_addr: the neighbour interface address
  * @if_incoming: the interface the packet was received through
@@ -536,7 +492,7 @@ orig_free:
 }
 
 /**
- * batadv_v_elp_packet_recv() - main ELP packet handler
+ * batadv_v_elp_packet_recv - main ELP packet handler
  * @skb: the received packet
  * @if_incoming: the interface this packet was received through
  *
@@ -549,23 +505,21 @@ int batadv_v_elp_packet_recv(struct sk_buff *skb,
 	struct batadv_priv *bat_priv = netdev_priv(if_incoming->soft_iface);
 	struct batadv_elp_packet *elp_packet;
 	struct batadv_hard_iface *primary_if;
-	struct ethhdr *ethhdr;
-	bool res;
-	int ret = NET_RX_DROP;
+	struct ethhdr *ethhdr = (struct ethhdr *)skb_mac_header(skb);
+	bool ret;
 
-	res = batadv_check_management_packet(skb, if_incoming, BATADV_ELP_HLEN);
-	if (!res)
-		goto free_skb;
+	ret = batadv_check_management_packet(skb, if_incoming, BATADV_ELP_HLEN);
+	if (!ret)
+		return NET_RX_DROP;
 
-	ethhdr = eth_hdr(skb);
 	if (batadv_is_my_mac(bat_priv, ethhdr->h_source))
-		goto free_skb;
+		return NET_RX_DROP;
 
 	/* did we receive a B.A.T.M.A.N. V ELP packet on an interface
 	 * that does not have B.A.T.M.A.N. V ELP enabled ?
 	 */
 	if (strcmp(bat_priv->algo_ops->name, "BATMAN_V") != 0)
-		goto free_skb;
+		return NET_RX_DROP;
 
 	elp_packet = (struct batadv_elp_packet *)skb->data;
 
@@ -576,19 +530,14 @@ int batadv_v_elp_packet_recv(struct sk_buff *skb,
 
 	primary_if = batadv_primary_if_get_selected(bat_priv);
 	if (!primary_if)
-		goto free_skb;
+		goto out;
 
 	batadv_v_elp_neigh_update(bat_priv, ethhdr->h_source, if_incoming,
 				  elp_packet);
 
-	ret = NET_RX_SUCCESS;
-	batadv_hardif_put(primary_if);
-
-free_skb:
-	if (ret == NET_RX_SUCCESS)
-		consume_skb(skb);
-	else
-		kfree_skb(skb);
-
-	return ret;
+out:
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	consume_skb(skb);
+	return NET_RX_SUCCESS;
 }

@@ -14,7 +14,6 @@
 #include <asm/mach_avm.h>
 #include <linux/threads.h>
 #include <linux/seq_file.h>
-#include <avm/compat/misc.h>
 
 #include "avm_profile.h"
 #include "arch_profile.h"
@@ -139,7 +138,7 @@ static void __init init_roundrobin_perfctrlstat(
 			table->sum_perf_time[reg] = 0;
 			event = perf_ctrl_ref[i].perf_ctrl[reg];
 
-			if (!GET_ARM_PERFORMANCE_EVENT_NAME(event)) {
+			if (GET_ARM_PERFORMANCE_EVENT_NAME(event) == NULL) {
 				pr_err("[simple-profiling]Warning: Performance-Counter ctrl%u Option %u do not exist\n",
 				       reg, event);
 				continue;
@@ -160,14 +159,15 @@ static char *get_percent(char *txt, int size, unsigned long cnt,
 {
 	unsigned long long val_main, val_remainder;
 
-	if (norm == 0)
+	if (norm == 0) {
 		return "   ?   ";
+	}
 	val_main = (unsigned long long)cnt * 100;
 
-	val_main = div64_ul(val_main, norm);
+	do_div(val_main, norm);
 	val_remainder = (unsigned long long)cnt * (100 * 100);
 
-	val_remainder = div64_ul(val_remainder, norm);
+	do_div(val_remainder, norm);
 	snprintf(txt, size, "%3lu.%02lu %%", (unsigned long)val_main,
 		 (unsigned long)val_remainder % 100);
 	return txt;
@@ -182,8 +182,9 @@ static inline unsigned long norm_per_sec(unsigned long long count,
 	unsigned long long sec = cycle;
 
 	do_div(sec, ((gCycle_per_usec * 1000 * 1000) >> SHIFT_FACTOR));
-	if (sec == 0)
+	if (sec == 0) {
 		return 0;
+	}
 	count <<= SHIFT_FACTOR;
 	do_div(count, sec);
 	return (unsigned long)count;
@@ -204,8 +205,9 @@ clean_roundrobin_perfstat(struct _roundrobin_perf_ctrlstat *roundrobin_perfstat)
 			table->sum_perf_time[reg] = 0;
 		}
 		table = table->next;
-		if (table == roundrobin_perfstat)
+		if (table == roundrobin_perfstat) {
 			break;
+		}
 	}
 }
 
@@ -298,8 +300,9 @@ static void update_simple_perfstat(struct _simple_perfstat *simple_perfstat,
 	unsigned int reg;
 
 	for (reg = 0; reg < ARRAY_SIZE(psimple_perfstat->sum_perf_count);
-	     reg++)
+	     reg++) {
 		psimple_perfstat->sum_perf_count[reg] += perf_cnt[reg];
+	}
 }
 #endif /*--- #if defined(PROFILING_IN_FIQ) ---*/
 
@@ -335,11 +338,12 @@ read_perfcounter_per_cpu(struct _perfctl_param_read *param)
 	for (reg_cnt = 0; reg_cnt < max_perf; reg_cnt++) {
 		unsigned int cnt, ctl;
 
-		if (((1 << reg_cnt) & param->counting_reg_mask) == 0)
+		if (((1 << reg_cnt) & param->counting_reg_mask) == 0) {
 			continue;
+		}
 		cnt = read_p15_performance_counter(reg_cnt);
 		ctl = read_p15_performance_event_type(reg_cnt);
-		if (!str_buf) {
+		if (str_buf == NULL) {
 			pr_info("perf%u: cnt=0x%08x ctl=0x%08x \"%s\"\n",
 				reg_cnt, cnt, ctl,
 				GET_ARM_PERFORMANCE_EVENT_NAME(ctl));
@@ -357,10 +361,11 @@ read_perfcounter_per_cpu(struct _perfctl_param_read *param)
 			}
 		}
 	}
-	if (str_buf)
+	if (str_buf) {
 		param->str_len = str_buf - param->str_buf;
-	else
+	} else {
 		param->str_len = 0;
+	}
 #endif /*--- #if defined(PROFILING_IN_FIQ) ---*/
 }
 
@@ -419,13 +424,15 @@ static void print_performance_options(void)
 	unsigned int max_perf, i;
 
 	max_perf = arm_get_performance_counter_nr();
-	if (max_perf == 0)
+	if (max_perf == 0) {
 		return;
+	}
 	for (i = 0; i < ARRAY_SIZE(performance_counter_options); i++) {
-		const char *name = GET_ARM_PERFORMANCE_EVENT_NAME(i);
-
-		if (name)
-			pr_info("\tctrl:[%3d]: %s\n", i, name);
+		if (GET_ARM_PERFORMANCE_EVENT_NAME(i) == NULL) {
+			continue;
+		}
+		pr_info("\tctrl:[%3d]: %s\n", i,
+			GET_ARM_PERFORMANCE_EVENT_NAME(i));
 	}
 }
 
@@ -516,7 +523,8 @@ static int check_setting_param_cb(unsigned int perf_reg, unsigned int option)
 		       perf_reg, perf_max_registers);
 		return 1;
 	}
-	if (!GET_ARM_PERFORMANCE_EVENT_NAME(option)) {
+	if (option >= ARRAY_SIZE(performance_counter_options) ||
+	    (GET_ARM_PERFORMANCE_EVENT_NAME(option) == NULL)) {
 		pr_err("error: invalid param2 on set %u <%u>\n", perf_reg,
 		       option);
 		print_performance_options();
@@ -631,10 +639,11 @@ static char *build_cpuinfo_string(char *txt, size_t size,
 {
 	if (size)
 		txt[0] = 0;
-	if (val >= max)
+	if (val >= max) {
 		snprintf(txt, size, "all %ss", prefix);
-	else
+	} else {
 		snprintf(txt, size, "%s%u", prefix, val);
+	}
 	return txt;
 }
 
@@ -746,8 +755,9 @@ static void arm_performance_counter_action(char *p)
 	memset(field, 0xFF, sizeof(field));
 	memset(&perfctl_param, 0x0, sizeof(perfctl_param));
 	perf_max_registers = arm_get_performance_counter_nr();
-	if (perf_max_registers == 0)
+	if (perf_max_registers == 0) {
 		return;
+	}
 	while (pph->name) {
 		char *p1;
 		unsigned int tmp[2];
@@ -771,18 +781,20 @@ static void arm_performance_counter_action(char *p)
 					sscanf(p1, "%u", &tmp[idx]);
 				/* FALLTHRU */
 			case no_param:
-				if (pph->func)
+				if (pph->func) {
 					ret = pph->func(tmp[0], tmp[1]);
-				else if (pph->type == no_param)
+				} else if (pph->type == no_param) {
 					tmp[0] = 1; /*--- als bool-Wert ---*/
+				}
 				if (pph->field_idx < MAX_IDX) {
 					field[pph->field_idx][0] = tmp[0];
 					field[pph->field_idx][1] = tmp[1];
 				}
 				break;
 			}
-			if (ret)
+			if (ret) {
 				return;
+			}
 		}
 		pph++;
 	}
@@ -795,8 +807,9 @@ static void arm_performance_counter_action(char *p)
 			field[TRACE_ROUNDROBIN_IDX][0] =
 				1; /*--- CPU Performance (Round-Robin) ---*/
 	}
-	if (field[TRACE_SIMPLE_IDX][0] == 1)
+	if (field[TRACE_SIMPLE_IDX][0] == 1) {
 		field[TRACE_ROUNDROBIN_IDX][0] = 0;
+	}
 #if defined(PROFILING_IN_FIQ)
 	print_performance_trace_mode_by_cpu(field[CPU_IDX][0],
 					    field[TRACE_ROUNDROBIN_IDX][0]);
@@ -815,8 +828,9 @@ static void arm_performance_counter_action(char *p)
 		setup_all_perfcounter(&perfctl_param, field[CPU_IDX][0]);
 	}
 #if defined(PROFILING_IN_FIQ)
-	if (field[START_IDX][0] == 1)
+	if (field[START_IDX][0] == 1) {
 		arm_profiling_special_enable(sp_enable_perform, 0);
+	}
 #endif /*--- #if defined(PROFILING_IN_FIQ) ---*/
 }
 
@@ -888,8 +902,9 @@ static irqreturn_t profiling_fiq_handler(int irq, void *handle)
 		}
 		if (sp) {
 			pthread = thread_info_by_sp(sp);
-			if (pthread)
-				curr_tsk = thread_task(pthread);
+			if (pthread) {
+				curr_tsk = pthread->task;
+			}
 		}
 		/*--- pr_err("%s:cpsr=0x%lx pc=0x%lx lr=0x%lx sp=0x%lx (%lx / %lx)\n", curr_tsk ? curr_tsk->comm : "?",regs.ARM_cpsr, regs.ARM_pc, regs.ARM_lr, regs.ARM_sp, sp, get_fiq_regs()->ARM_sp); ---*/
 		__avm_simple_profiling_code_from_other_context(
@@ -971,8 +986,9 @@ static void simple_performance_statistic(struct _fiq_profiling *profile_entry,
 	struct _simple_perfstat *psimple_perfstat =
 		&profile_entry->simple_perfstat;
 
-	if (profile_entry->act_roundrobin_perfstat)
+	if (profile_entry->act_roundrobin_perfstat) {
 		return;
+	}
 	perf_per_sec = norm_per_sec(
 		psimple_perfstat->sum_perf_count[PROFILING_CYCLE_REGISTER],
 		profile_entry->tsum);
@@ -984,8 +1000,9 @@ static void simple_performance_statistic(struct _fiq_profiling *profile_entry,
 		(unsigned long)perf_per_sec / 1000 / 1000,
 		(perf_per_sec / 1000) % 1000);
 	for (reg = 0; reg < PROFILING_MAX_PERF_REGISTER; reg++) {
-		if (((profile_entry->perf_readmask) & (1 << reg)) == 0)
+		if (((profile_entry->perf_readmask) & (1 << reg)) == 0) {
 			continue;
+		}
 		if (psimple_perfstat->sum_perf_count[reg]) {
 			perf_per_sec = norm_per_sec(
 				psimple_perfstat->sum_perf_count[reg],
@@ -1022,8 +1039,9 @@ sum_roundrobin_perfcount_by_event(unsigned long performance_event,
 			}
 		}
 		table = table->next;
-		if (table == start)
+		if (table == start) {
 			break;
+		}
 	}
 	if (time)
 		*time = perf_time;
@@ -1056,8 +1074,9 @@ static void roundrobin_performance_statistic_processor(
 						      table, &time);
 	msec = time;
 	do_div(msec, (gCycle_per_usec * 1000));
-	if (msec == 0)
+	if (msec == 0) {
 		return;
+	}
 	cnt_per_sec = norm_per_sec(cycle_cnt, time);
 
 #if defined(CONFIG_MACH_PUMA7)
@@ -1108,19 +1127,24 @@ static void roundrobin_performance_statistic_processor(
 			}
 		}
 		for (perf_event = 0; perf_event < PM_EVENT_LAST; perf_event++) {
-			if (!GET_ARM_PERFORMANCE_EVENT_NAME(perf_event))
+			if (GET_ARM_PERFORMANCE_EVENT_NAME(perf_event) ==
+			    NULL) {
 				continue;
+			}
 			if (GET_ARM_PERFORMANCE_EVENT_NORMFACTOR(perf_event) !=
-			    norm_factor)
+			    norm_factor) {
 				continue;
+			}
 			perf_cnt = sum_roundrobin_perfcount_by_event(
 				perf_event, table, &time);
-			if (perf_cnt == 0)
+			if (perf_cnt == 0) {
 				continue;
+			}
 			msec = time;
 			do_div(msec, (gCycle_per_usec * 1000));
-			if (msec == 0)
+			if (msec == 0) {
 				continue;
+			}
 			perf_per_sec = norm_per_sec(perf_cnt, time);
 			if (format == 0) {
 				seq_printf(seq, "%u;%u;%u;%u;%llu;%lu;%s\n",
@@ -1170,8 +1194,9 @@ static void arm_profiling_performance_statistic(int cpu, struct seq_file *seq,
 	}
 	seq_printf(seq, " (Measure-Time %s):\n",
 		   human_time((unsigned long)tsum_msec, txt));
-	if (format)
+	if (format) {
 		simple_performance_statistic(profile_entry, seq);
+	}
 	/*--- die Round-Robin-Statistik: ---*/
 	if (profile_entry->act_roundrobin_perfstat) {
 		/*--- Statistik eines Cores ---*/
@@ -1256,8 +1281,9 @@ arm_profiling_special_enable(enum _simple_profile_enable_mode on,
 			if (profile_entry->id >= 0) {
 				if ((simple_profiling.mask &
 				     (1
-				      << avm_profile_data_type_code_address_info)))
+				      << avm_profile_data_type_code_address_info))) {
 					new_event = pseudo_random_value();
+				}
 				/*--- pr_info("%s: id=%x\n", __func__, profile_entry->id); ---*/
 				arch_set_next_trigger(new_event,
 						      profile_entry->id);

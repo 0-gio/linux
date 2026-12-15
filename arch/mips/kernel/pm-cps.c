@@ -1,20 +1,24 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (C) 2014 Imagination Technologies
- * Author: Paul Burton <paul.burton@mips.com>
+ * Author: Paul Burton <paul.burton@imgtec.com>
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation;  either version 2 of the  License, or (at your
+ * option) any later version.
  */
 
 #include <linux/cpuhotplug.h>
 #include <linux/init.h>
 #include <linux/percpu.h>
 #include <linux/slab.h>
-#include <linux/suspend.h>
 
 #include <asm/asm-offsets.h>
 #include <asm/cacheflush.h>
 #include <asm/cacheops.h>
 #include <asm/idle.h>
-#include <asm/mips-cps.h>
+#include <asm/mips-cm.h>
+#include <asm/mips-cpc.h>
 #include <asm/mipsmtregs.h>
 #include <asm/pm.h>
 #include <asm/pm-cps.h>
@@ -45,7 +49,7 @@ static DEFINE_PER_CPU_READ_MOSTLY(cps_nc_entry_fn[CPS_PM_STATE_COUNT],
 				  nc_asm_enter);
 
 /* Bitmap indicating which states are supported by the system */
-static DECLARE_BITMAP(state_support, CPS_PM_STATE_COUNT);
+DECLARE_BITMAP(state_support, CPS_PM_STATE_COUNT);
 
 /*
  * Indicates the number of coupled VPEs ready to operate in a non-coherent
@@ -56,7 +60,10 @@ static DEFINE_PER_CPU_ALIGNED(u32*, ready_count);
 /* Indicates online CPUs coupled with the current CPU */
 static DEFINE_PER_CPU_ALIGNED(cpumask_t, online_coupled);
 
-/* Used to synchronize entry to deep idle states */
+/*
+ * Used to synchronize entry to deep idle states. Actually per-core rather
+ * than per-CPU.
+ */
 static DEFINE_PER_CPU_ALIGNED(atomic_t, pm_barrier);
 
 /* Saved CPU state across the CPS_PM_POWER_GATED state */
@@ -107,7 +114,7 @@ static void coupled_barrier(atomic_t *a, unsigned online)
 int cps_pm_enter_state(enum cps_pm_state state)
 {
 	unsigned cpu = smp_processor_id();
-	unsigned core = cpu_core(&current_cpu_data);
+	unsigned core = current_cpu_data.core;
 	unsigned online, left;
 	cpumask_t *coupled_mask = this_cpu_ptr(&online_coupled);
 	u32 *core_ready_count, *nc_core_ready_count;
@@ -115,10 +122,9 @@ int cps_pm_enter_state(enum cps_pm_state state)
 	cps_nc_entry_fn entry;
 	struct core_boot_config *core_cfg;
 	struct vpe_boot_config *vpe_cfg;
-	atomic_t *barrier;
 
 	/* Check that there is an entry function for this state */
-	entry = per_cpu(nc_asm_enter, cpu)[state];
+	entry = per_cpu(nc_asm_enter, core)[state];
 	if (!entry)
 		return -EINVAL;
 
@@ -154,16 +160,15 @@ int cps_pm_enter_state(enum cps_pm_state state)
 	smp_mb__after_atomic();
 
 	/* Create a non-coherent mapping of the core ready_count */
-	core_ready_count = per_cpu(ready_count, cpu);
+	core_ready_count = per_cpu(ready_count, core);
 	nc_addr = kmap_noncoherent(virt_to_page(core_ready_count),
 				   (unsigned long)core_ready_count);
 	nc_addr += ((unsigned long)core_ready_count & ~PAGE_MASK);
 	nc_core_ready_count = nc_addr;
 
 	/* Ensure ready_count is zero-initialised before the assembly runs */
-	WRITE_ONCE(*nc_core_ready_count, 0);
-	barrier = &per_cpu(pm_barrier, cpumask_first(&cpu_sibling_map[cpu]));
-	coupled_barrier(barrier, online);
+	ACCESS_ONCE(*nc_core_ready_count) = 0;
+	coupled_barrier(&per_cpu(pm_barrier, core), online);
 
 	/* Run the generated entry code */
 	left = entry(online, nc_core_ready_count);
@@ -481,7 +486,7 @@ static void *cps_gen_entry_code(unsigned cpu, enum cps_pm_state state)
 		* defined by the interAptiv & proAptiv SUMs as ensuring that the
 		*  operation resulting from the preceding store is complete.
 		*/
-		uasm_i_addiu(&p, t0, zero, 1 << cpu_core(&cpu_data[cpu]));
+		uasm_i_addiu(&p, t0, zero, 1 << cpu_data[cpu].core);
 		uasm_i_sw(&p, t0, 0, r_pcohctl);
 		uasm_i_lw(&p, t0, 0, r_pcohctl);
 
@@ -564,8 +569,8 @@ static void *cps_gen_entry_code(unsigned cpu, enum cps_pm_state state)
 	 * rest will just be performing a rather unusual nop.
 	 */
 	uasm_i_addiu(&p, t0, zero, mips_cm_revision() < CM_REV_CM3
-				? CM_GCR_Cx_COHERENCE_COHDOMAINEN
-				: CM3_GCR_Cx_COHERENCE_COHEN);
+				? CM_GCR_Cx_COHERENCE_COHDOMAINEN_MSK
+				: CM3_GCR_Cx_COHERENCE_COHEN_MSK);
 
 	uasm_i_sw(&p, t0, 0, r_pcohctl);
 	uasm_i_lw(&p, t0, 0, r_pcohctl);
@@ -634,14 +639,12 @@ out_err:
 
 static int cps_pm_online_cpu(unsigned int cpu)
 {
-	unsigned int sibling, core;
-	void *entry_fn, *core_rc;
 	enum cps_pm_state state;
-
-	core = cpu_core(&cpu_data[cpu]);
+	unsigned core = cpu_data[cpu].core;
+	void *entry_fn, *core_rc;
 
 	for (state = CPS_PM_NC_WAIT; state < CPS_PM_STATE_COUNT; state++) {
-		if (per_cpu(nc_asm_enter, cpu)[state])
+		if (per_cpu(nc_asm_enter, core)[state])
 			continue;
 		if (!test_bit(state, state_support))
 			continue;
@@ -653,50 +656,19 @@ static int cps_pm_online_cpu(unsigned int cpu)
 			clear_bit(state, state_support);
 		}
 
-		for_each_cpu(sibling, &cpu_sibling_map[cpu])
-			per_cpu(nc_asm_enter, sibling)[state] = entry_fn;
+		per_cpu(nc_asm_enter, core)[state] = entry_fn;
 	}
 
-	if (!per_cpu(ready_count, cpu)) {
+	if (!per_cpu(ready_count, core)) {
 		core_rc = kmalloc(sizeof(u32), GFP_KERNEL);
 		if (!core_rc) {
 			pr_err("Failed allocate core %u ready_count\n", core);
 			return -ENOMEM;
 		}
-
-		for_each_cpu(sibling, &cpu_sibling_map[cpu])
-			per_cpu(ready_count, sibling) = core_rc;
+		per_cpu(ready_count, core) = core_rc;
 	}
 
 	return 0;
-}
-
-static int cps_pm_power_notifier(struct notifier_block *this,
-				 unsigned long event, void *ptr)
-{
-	unsigned int stat;
-
-	switch (event) {
-	case PM_SUSPEND_PREPARE:
-		stat = read_cpc_cl_stat_conf();
-		/*
-		 * If we're attempting to suspend the system and power down all
-		 * of the cores, the JTAG detect bit indicates that the CPC will
-		 * instead put the cores into clock-off state. In this state
-		 * a connected debugger can cause the CPU to attempt
-		 * interactions with the powered down system. At best this will
-		 * fail. At worst, it can hang the NoC, requiring a hard reset.
-		 * To avoid this, just block system suspend if a JTAG probe
-		 * is detected.
-		 */
-		if (stat & CPC_Cx_STAT_CONF_EJTAG_PROBE) {
-			pr_warn("JTAG probe is connected - abort suspend\n");
-			return NOTIFY_BAD;
-		}
-		return NOTIFY_DONE;
-	default:
-		return NOTIFY_DONE;
-	}
 }
 
 static int __init cps_pm_init(void)
@@ -720,7 +692,7 @@ static int __init cps_pm_init(void)
 	/* Detect whether a CPC is present */
 	if (mips_cpc_present()) {
 		/* Detect whether clock gating is implemented */
-		if (read_cpc_cl_stat_conf() & CPC_Cx_STAT_CONF_CLKGAT_IMPL)
+		if (read_cpc_cl_stat_conf() & CPC_Cx_STAT_CONF_CLKGAT_IMPL_MSK)
 			set_bit(CPS_PM_CLOCK_GATED, state_support);
 		else
 			pr_warn("pm-cps: CPC does not support clock gating\n");
@@ -734,9 +706,7 @@ static int __init cps_pm_init(void)
 		pr_warn("pm-cps: no CPC, clock & power gating unavailable\n");
 	}
 
-	pm_notifier(cps_pm_power_notifier, 0);
-
-	return cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "mips/cps_pm:online",
+	return cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "AP_PM_CPS_CPU_ONLINE",
 				 cps_pm_online_cpu, NULL);
 }
 arch_initcall(cps_pm_init);

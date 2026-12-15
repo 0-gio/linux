@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /* -*- mode: c; c-basic-offset: 8; -*-
  * vim: noexpandtab sw=8 ts=8 sts=0:
  *
@@ -7,6 +6,21 @@
  * Defines functions of journalling api
  *
  * Copyright (C) 2003, 2004 Oracle.  All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program; if not, write to the
+ * Free Software Foundation, Inc., 59 Temple Place - Suite 330,
+ * Boston, MA 021110-1307, USA.
  */
 
 #include <linux/fs.h>
@@ -159,7 +173,7 @@ static void ocfs2_queue_replay_slots(struct ocfs2_super *osb,
 	replay_map->rm_state = REPLAY_DONE;
 }
 
-void ocfs2_free_replay_slots(struct ocfs2_super *osb)
+static void ocfs2_free_replay_slots(struct ocfs2_super *osb)
 {
 	struct ocfs2_replay_map *replay_map = osb->replay_map;
 
@@ -175,7 +189,7 @@ int ocfs2_recovery_init(struct ocfs2_super *osb)
 	struct ocfs2_recovery_map *rm;
 
 	mutex_init(&osb->recovery_lock);
-	osb->recovery_state = OCFS2_REC_ENABLED;
+	osb->disable_recovery = 0;
 	osb->recovery_thread_task = NULL;
 	init_waitqueue_head(&osb->recovery_event);
 
@@ -194,44 +208,13 @@ int ocfs2_recovery_init(struct ocfs2_super *osb)
 	return 0;
 }
 
+/* we can't grab the goofy sem lock from inside wait_event, so we use
+ * memory barriers to make sure that we'll see the null task before
+ * being woken up */
 static int ocfs2_recovery_thread_running(struct ocfs2_super *osb)
 {
+	mb();
 	return osb->recovery_thread_task != NULL;
-}
-
-static void ocfs2_recovery_disable(struct ocfs2_super *osb,
-				   enum ocfs2_recovery_state state)
-{
-	mutex_lock(&osb->recovery_lock);
-	/*
-	 * If recovery thread is not running, we can directly transition to
-	 * final state.
-	 */
-	if (!ocfs2_recovery_thread_running(osb)) {
-		osb->recovery_state = state + 1;
-		goto out_lock;
-	}
-	osb->recovery_state = state;
-	/* Wait for recovery thread to acknowledge state transition */
-	wait_event_cmd(osb->recovery_event,
-		       !ocfs2_recovery_thread_running(osb) ||
-				osb->recovery_state >= state + 1,
-		       mutex_unlock(&osb->recovery_lock),
-		       mutex_lock(&osb->recovery_lock));
-out_lock:
-	mutex_unlock(&osb->recovery_lock);
-
-	/*
-	 * At this point we know that no more recovery work can be queued so
-	 * wait for any recovery completion work to complete.
-	 */
-	if (osb->ocfs2_wq)
-		flush_workqueue(osb->ocfs2_wq);
-}
-
-void ocfs2_recovery_disable_quota(struct ocfs2_super *osb)
-{
-	ocfs2_recovery_disable(osb, OCFS2_REC_QUOTA_WANT_DISABLE);
 }
 
 void ocfs2_recovery_exit(struct ocfs2_super *osb)
@@ -240,7 +223,16 @@ void ocfs2_recovery_exit(struct ocfs2_super *osb)
 
 	/* disable any new recovery threads and wait for any currently
 	 * running ones to exit. Do this before setting the vol_state. */
-	ocfs2_recovery_disable(osb, OCFS2_REC_WANT_DISABLE);
+	mutex_lock(&osb->recovery_lock);
+	osb->disable_recovery = 1;
+	mutex_unlock(&osb->recovery_lock);
+	wait_event(osb->recovery_event, !ocfs2_recovery_thread_running(osb));
+
+	/* At this point, we know that no more recovery threads can be
+	 * launched, so wait for any recovery completion work to
+	 * complete. */
+	if (osb->ocfs2_wq)
+		flush_workqueue(osb->ocfs2_wq);
 
 	/*
 	 * Now that recovery is shut down, and the osb is about to be
@@ -997,7 +989,7 @@ void ocfs2_journal_shutdown(struct ocfs2_super *osb)
 	if (!igrab(inode))
 		BUG();
 
-	num_running_trans = atomic_read(&(journal->j_num_trans));
+	num_running_trans = atomic_read(&(osb->journal->j_num_trans));
 	trace_ocfs2_journal_shutdown(num_running_trans);
 
 	/* Do a commit_cache here. It will flush our journal, *and*
@@ -1016,10 +1008,9 @@ void ocfs2_journal_shutdown(struct ocfs2_super *osb)
 		osb->commit_task = NULL;
 	}
 
-	BUG_ON(atomic_read(&(journal->j_num_trans)) != 0);
+	BUG_ON(atomic_read(&(osb->journal->j_num_trans)) != 0);
 
-	if (ocfs2_mount_local(osb) &&
-	    (journal->j_journal->j_flags & JBD2_LOADED)) {
+	if (ocfs2_mount_local(osb)) {
 		jbd2_journal_lock_updates(journal->j_journal);
 		status = jbd2_journal_flush(journal->j_journal);
 		jbd2_journal_unlock_updates(journal->j_journal);
@@ -1365,6 +1356,7 @@ void ocfs2_complete_mount_recovery(struct ocfs2_super *osb)
 	ocfs2_schedule_truncate_log_flush(osb, 0);
 
 	osb->local_alloc_copy = NULL;
+	osb->dirty = 0;
 
 	/* queue to recover orphan slots for all offline slots */
 	ocfs2_replay_map_set_state(osb, REPLAY_NEEDED);
@@ -1394,37 +1386,17 @@ static int __ocfs2_recovery_thread(void *arg)
 	int rm_quota_used = 0, i;
 	struct ocfs2_quota_recovery *qrec;
 
-	/* Whether the quota supported. */
-	int quota_enabled = OCFS2_HAS_RO_COMPAT_FEATURE(osb->sb,
-			OCFS2_FEATURE_RO_COMPAT_USRQUOTA)
-		|| OCFS2_HAS_RO_COMPAT_FEATURE(osb->sb,
-			OCFS2_FEATURE_RO_COMPAT_GRPQUOTA);
-
 	status = ocfs2_wait_on_mount(osb);
 	if (status < 0) {
 		goto bail;
 	}
 
-	if (quota_enabled) {
-		rm_quota = kcalloc(osb->max_slots, sizeof(int), GFP_NOFS);
-		if (!rm_quota) {
-			status = -ENOMEM;
-			goto bail;
-		}
+	rm_quota = kzalloc(osb->max_slots * sizeof(int), GFP_NOFS);
+	if (!rm_quota) {
+		status = -ENOMEM;
+		goto bail;
 	}
 restart:
-	if (quota_enabled) {
-		mutex_lock(&osb->recovery_lock);
-		/* Confirm that recovery thread will no longer recover quotas */
-		if (osb->recovery_state == OCFS2_REC_QUOTA_WANT_DISABLE) {
-			osb->recovery_state = OCFS2_REC_QUOTA_DISABLED;
-			wake_up(&osb->recovery_event);
-		}
-		if (osb->recovery_state >= OCFS2_REC_QUOTA_DISABLED)
-			quota_enabled = 0;
-		mutex_unlock(&osb->recovery_lock);
-	}
-
 	status = ocfs2_super_lock(osb, 1);
 	if (status < 0) {
 		mlog_errno(status);
@@ -1458,14 +1430,9 @@ restart:
 		 * then quota usage would be out of sync until some node takes
 		 * the slot. So we remember which nodes need quota recovery
 		 * and when everything else is done, we recover quotas. */
-		if (quota_enabled) {
-			for (i = 0; i < rm_quota_used
-					&& rm_quota[i] != slot_num; i++)
-				;
-
-			if (i == rm_quota_used)
-				rm_quota[rm_quota_used++] = slot_num;
-		}
+		for (i = 0; i < rm_quota_used && rm_quota[i] != slot_num; i++);
+		if (i == rm_quota_used)
+			rm_quota[rm_quota_used++] = slot_num;
 
 		status = ocfs2_recover_node(osb, node_num, slot_num);
 skip_recovery:
@@ -1493,19 +1460,16 @@ skip_recovery:
 	/* Now it is right time to recover quotas... We have to do this under
 	 * superblock lock so that no one can start using the slot (and crash)
 	 * before we recover it */
-	if (quota_enabled) {
-		for (i = 0; i < rm_quota_used; i++) {
-			qrec = ocfs2_begin_quota_recovery(osb, rm_quota[i]);
-			if (IS_ERR(qrec)) {
-				status = PTR_ERR(qrec);
-				mlog_errno(status);
-				continue;
-			}
-			ocfs2_queue_recovery_completion(osb->journal,
-					rm_quota[i],
-					NULL, NULL, qrec,
-					ORPHAN_NEED_TRUNCATE);
+	for (i = 0; i < rm_quota_used; i++) {
+		qrec = ocfs2_begin_quota_recovery(osb, rm_quota[i]);
+		if (IS_ERR(qrec)) {
+			status = PTR_ERR(qrec);
+			mlog_errno(status);
+			continue;
 		}
+		ocfs2_queue_recovery_completion(osb->journal, rm_quota[i],
+						NULL, NULL, qrec,
+						ORPHAN_NEED_TRUNCATE);
 	}
 
 	ocfs2_super_unlock(osb, 1);
@@ -1522,8 +1486,7 @@ bail:
 
 	ocfs2_free_replay_slots(osb);
 	osb->recovery_thread_task = NULL;
-	if (osb->recovery_state == OCFS2_REC_WANT_DISABLE)
-		osb->recovery_state = OCFS2_REC_DISABLED;
+	mb(); /* sync with ocfs2_recovery_thread_running */
 	wake_up(&osb->recovery_event);
 
 	mutex_unlock(&osb->recovery_lock);
@@ -1538,16 +1501,14 @@ bail:
 
 void ocfs2_recovery_thread(struct ocfs2_super *osb, int node_num)
 {
-	int was_set = -1;
-
 	mutex_lock(&osb->recovery_lock);
-	if (osb->recovery_state < OCFS2_REC_WANT_DISABLE)
-		was_set = ocfs2_recovery_map_set(osb, node_num);
 
 	trace_ocfs2_recovery_thread(node_num, osb->node_num,
-		osb->recovery_state, osb->recovery_thread_task, was_set);
+		osb->disable_recovery, osb->recovery_thread_task,
+		osb->disable_recovery ?
+		-1 : ocfs2_recovery_map_set(osb, node_num));
 
-	if (osb->recovery_state >= OCFS2_REC_WANT_DISABLE)
+	if (osb->disable_recovery)
 		goto out;
 
 	if (osb->recovery_thread_task)
@@ -1994,7 +1955,7 @@ static void ocfs2_queue_orphan_scan(struct ocfs2_super *osb)
 	 */
 	seqno++;
 	os->os_count++;
-	os->os_scantime = ktime_get_seconds();
+	os->os_scantime = CURRENT_TIME;
 unlock:
 	ocfs2_orphan_scan_unlock(osb, seqno);
 out:
@@ -2051,7 +2012,7 @@ void ocfs2_orphan_scan_start(struct ocfs2_super *osb)
 	struct ocfs2_orphan_scan *os;
 
 	os = &osb->osb_orphan_scan;
-	os->os_scantime = ktime_get_seconds();
+	os->os_scantime = CURRENT_TIME;
 	if (ocfs2_is_hard_readonly(osb) || ocfs2_mount_local(osb))
 		atomic_set(&os->os_state, ORPHAN_SCAN_INACTIVE);
 	else {

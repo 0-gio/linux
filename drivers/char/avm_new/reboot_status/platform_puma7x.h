@@ -15,22 +15,9 @@
 #define MAILBOX_STRING_YEAR "2017"
 #define EFIVAR_REBOOTSTATUS "reboot_status"
 
-static bool hw_mbox_sram_is_usable(void)
-{
-	/*
-	 * On early FB 6591 with EVA hack Urlader, for some reason mailbox
-	 * sram does not survive kernel panics.  A box has EVA hack iff the
-	 * bootloader version is not available.
-	 */
-	return !!prom_getenv("bootloaderVersion");
-}
-
 static __init int puma7_kill_reboot_status_efivar(void)
 {
 	int ret;
-
-	if (!hw_mbox_sram_is_usable())
-		return 0;
 
 	ret = avm_efivar_delete(EFIVAR_REBOOTSTATUS);
 	/*
@@ -57,7 +44,8 @@ static char *arch_get_mailbox(void)
 	return (char *)mbox;
 }
 
-static int puma7_read_mailbox_sram(char *mbox, size_t size)
+#define arch_read_mailbox puma7_read_mailbox
+static int puma7_read_mailbox(char *mbox, size_t size)
 {
 	const volatile void __iomem *hw_mbox_sram;
 	size_t sram_size;
@@ -70,37 +58,7 @@ static int puma7_read_mailbox_sram(char *mbox, size_t size)
 	return 0;
 }
 
-static int puma7_read_mailbox_efivar(char *mbox, size_t size)
-{
-	char *static_mbox;
-	int mblen;
-
-	if (size > MAILBOX_SIZE)
-		size = MAILBOX_SIZE;
-
-	mblen = avm_efivar_get_one(EFIVAR_REBOOTSTATUS, mbox, size);
-	if (mblen < 0)
-		return mblen;
-	if (mblen > size)
-		return -ERANGE;
-
-	static_mbox = arch_get_mailbox();
-	memcpy(static_mbox, mbox, mblen);
-
-	return 0;
-}
-
-#define arch_read_mailbox puma7_read_mailbox
-static int puma7_read_mailbox(char *mbox, size_t size)
-{
-	if (!hw_mbox_sram_is_usable()) {
-		pr_notice("EVA hack Urlader detected, saving reboot status to EFI variable\n");
-		return puma7_read_mailbox_efivar(mbox, size);
-	}
-	return puma7_read_mailbox_sram(mbox, size);
-}
-
-static int arch_flush_mailbox_sram(char *mbox, size_t len)
+static int arch_flush_mailbox(char *mbox, size_t len)
 {
 	volatile void __iomem *hw_mbox_sram;
 	size_t sram_size;
@@ -111,27 +69,6 @@ static int arch_flush_mailbox_sram(char *mbox, size_t len)
 	BUG_ON(len > sram_size);
 	memcpy_toio(hw_mbox_sram, mbox, len);
 	return 0;
-}
-
-static int arch_flush_mailbox_efivar(char *mbox, size_t len)
-{
-	int ret;
-
-	ret = avm_efivar_set_one_atomic(EFIVAR_REBOOTSTATUS,
-					(uint8_t *)mbox,
-					len);
-	if (ret != 0)
-		pr_err("Error setting value for %s: %d\n",
-		       EFIVAR_REBOOTSTATUS, ret);
-
-	return ret;
-}
-
-static int arch_flush_mailbox(char *mbox, size_t len)
-{
-	return hw_mbox_sram_is_usable() ?
-		arch_flush_mailbox_sram(mbox, len) :
-		arch_flush_mailbox_efivar(mbox, len);
 }
 
 static int arch_x86_die_notifier(struct notifier_block *self,
@@ -146,6 +83,7 @@ static int arch_x86_die_notifier(struct notifier_block *self,
 	console_verbose();
 	bust_spinlocks(1);
 
+	show_regs(regs);
 	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
 	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
 

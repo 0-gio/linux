@@ -82,14 +82,15 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 {
 	unsigned int i;
 
-	Items = kmalloc(
+	Items = (struct _avm_event_item *)kmalloc(
 		sizeof(struct _avm_event_item) * max_items, GFP_ATOMIC);
-	if (!Items)
+	if (Items == NULL) {
 		return -ENOMEM;
+	}
 	max_Items = max_items;
 
 	free_Items.data = kmalloc(sizeof(void *) * (max_items + 1), GFP_ATOMIC);
-	if (!free_Items.data) {
+	if (free_Items.data == NULL) {
 		kfree(Items);
 		return -ENOMEM;
 	}
@@ -111,7 +112,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 	free_Items.size = max_items + 1;
 
 	Datas = kmalloc(sizeof(struct _avm_event_data) * max_datas, GFP_ATOMIC);
-	if (!Datas) {
+	if (Datas == NULL) {
 		kfree(Items);
 		kfree(free_Items.data);
 		return -ENOMEM;
@@ -119,7 +120,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 	max_Datas = max_datas;
 
 	free_Datas.data = kmalloc(sizeof(void *) * (max_datas + 1), GFP_ATOMIC);
-	if (!free_Datas.data) {
+	if (free_Datas.data == NULL) {
 		kfree(Items);
 		kfree(Datas);
 		kfree(free_Items.data);
@@ -180,8 +181,9 @@ void avm_event_free_data(struct _avm_event_data *D)
 {
 	unsigned long flags;
 
-	if (atomic_dec_and_test(&D->link_count) == 0)
+	if (atomic_dec_and_test(&D->link_count) == 0) {
 		return;
+	}
 	kfree(D->data);
 	D->data = NULL;
 
@@ -226,8 +228,9 @@ void avm_event_free_item(struct _avm_event_item *I)
 {
 	unsigned long flags;
 
-	if (I->data)
+	if (I->data) {
 		avm_event_free_data((struct _avm_event_data *)I->data);
+	}
 	I->next = (struct _avm_event_item *)((unsigned long)-1);
 	I->data = NULL;
 

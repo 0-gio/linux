@@ -1,17 +1,15 @@
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
 #include <linux/mtd/mtd.h>
+#include <linux/mtd/plat-ram.h>
 #include <linux/mtd/partitions.h>
 #if defined(CONFIG_TFFS)
 #include <avm/tffs/tffs.h>
 #endif
 #include <linux/slab.h>
+#include <linux/env.h>
 #include <linux/moduleparam.h>
-#include <linux/mtd/avm_mtd.h>
 #include <linux/mtd/ubi.h>
-
-#include <avm/sammel/dt_urlader_env.h>
-#include <avm/enh/prom_env.h>
 
 /*
  * Container-Aufbau:
@@ -19,7 +17,9 @@
  *
  * Ablauf:
  *
- * 1. init registriert notification handler
+ * (0. mtdram1= ist gesetzt und prepare_ram_resource bereitet
+ * avm_mtd_ram_resource vor.)
+ * 1. init registriert notification handler und ggf. ein neues platram device
  * 2. mtd_add_handler wird über neue devices in RAM oder NAND informiert.
  *    a) abhängig von mtd->name wird der root= parameter gesetzt, wobei RAM
  *    priorisiert wird
@@ -31,6 +31,28 @@
  * Wenn UBI_BLOCK vorhanden ist, wird alternativ zu 3. der ubi_add_notifier
  * benutzt.
  */
+
+struct resource avm_mtd_ram_resource[] = { {
+	/* for RAM loaded filesystem */
+	.start = 0, // set by mtdram_setup()
+	.end = 0, // dito
+	.flags = IORESOURCE_MEM,
+} };
+
+static struct platdata_mtd_ram ram_data = {
+	.mapname = "ram-filesystem",
+	.bankwidth = 4, /* TODO warum 4? -phu */
+	//    .partitions    =
+	//    .nr_partitions =
+};
+
+static struct platform_device ram_device = {
+	.name = "mtd-ram",
+	.id = -1,
+	.dev = { .platform_data = &ram_data },
+	.num_resources = 1,
+	//.resource       =
+};
 
 struct mtd_entry {
 	char *urlader_name;
@@ -48,11 +70,11 @@ struct mtd_entry mtd_names_ubi[] = {
 
 static int prioritize_ram = 0;
 
-extern int __init ubiblock_set_param(const char *val, const struct kernel_param *kp);
 extern int __init root_dev_setup(char *line);
-extern int ubi_mtd_param_parse(const char *val, struct kernel_param *kp);
+extern int __init ubi_mtd_param_parse(const char *val, struct kernel_param *kp);
+extern struct mtd_part_parser avm_mtd_parser;
 
-/* check for the rootfs partition name */
+/* check for the partition name set by avmpart parser */
 static int mtd_is_ram(struct mtd_info *mtd)
 {
 	return (mtd && !strcmp(mtd->name, "rootfs_ram"));
@@ -99,11 +121,11 @@ static void announce_root(struct mtd_info *mtd)
  * search a name table for runtime MTD name. Returns original name if no
  * substitution is found
  */
-static const char *get_name(struct mtd_entry *nametable, const char *name)
+static char *get_name(struct mtd_entry *nametable, const char *name)
 {
 	unsigned int i;
 	unsigned long linux_fs_start;
-	const char *p, *new_name;
+	char *p, *new_name;
 	int res;
 
 	linux_fs_start = 0;
@@ -140,7 +162,7 @@ static const char *get_name(struct mtd_entry *nametable, const char *name)
 
 void rename_ubi(struct mtd_info *mtd)
 {
-	const char *mtdname, *oldname;
+	char *mtdname, *oldname;
 
 	pr_debug("[%s] entering\n", __func__);
 	if (!mtd->name) {
@@ -177,7 +199,7 @@ void rename_ubi(struct mtd_info *mtd)
 /* called by the mtd driver whenever a new mtd device is being added */
 void __init mtd_add_handler(struct mtd_info *mtd)
 {
-	const char *recover = NULL, *p = prom_getenv("firmware_info");
+	unsigned char *recover = NULL, *p = prom_getenv("firmware_info");
 
 	pr_debug("[%s] entered\n", __func__);
 
@@ -185,34 +207,27 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 	 * beim recover soll das UBI gelöscht und neu angelegt werden, also wird bei
 	 * gesetzten recover nicht das UBI gemountet
 	\*--------------------------------------------------------------------------------*/
-	if (p)
+	if (p) {
 		recover = strstr(p, "recovered=2");
+	}
 
 	if (mtd->type == MTD_UBIVOLUME)
 		rename_ubi(mtd);
 
-	/* ubi volumes don't get associated mtdblock devices on linux 5.14.
-	 * (See mtd_blkdevs.c) They can be accessed via /dev/ubiblock?_? instead.
-	 * Changes to those get notified via ubi_add_notifier()
-	 */
-	if (mtd_is_rootfs(mtd) && !prioritize_ram && mtd->type != MTD_UBIVOLUME) {
+	if (mtd_is_rootfs(mtd) && !prioritize_ram) {
 		prioritize_ram = mtd_is_ram(mtd);
 		announce_root(mtd);
 #if defined(CONFIG_TFFS)
 	} else if (!strcmp(mtd->name, "nand-tffs")) {
-		if (!avm_dt_urlader_env_is_enabled()) {
-			TFFS3_Register_NAND(mtd);
-			pr_debug("[%s] tffs3 on MTD %s\n", __func__, mtd->name);
-		} else {
-			pr_debug("[%s] ignored tffs3 on MTD %s: using the device tree\n", __func__, mtd->name);
-		}
+		TFFS3_Register_NAND(mtd);
+		pr_debug("[%s] tffs3 on MTD %s\n", __func__, mtd->name);
 #endif
 	} else if (!strcmp(mtd->name, "ubi")) {
 		if (!recover) {
 			ubi_mtd_param_parse(mtd->name, NULL);
 			pr_debug("[%s] UBI on MTD %s\n", __func__, mtd->name);
 		} else {
-			pr_debug("[%s] box recovered - %s\n", __func__,
+			pr_debug(KERN_ERR "{%s} box recovered - %s\n", __func__,
 				 recover);
 		}
 	} else {
@@ -226,15 +241,24 @@ void mtd_rm_handler(struct mtd_info *mtd)
 	pr_debug("[%s] mtd \"%s\" passing by.\n", __func__, mtd->name);
 }
 
-static struct mtd_notifier mtd_notifier_ops = {
-	.add = mtd_add_handler,
-	.remove = mtd_rm_handler
-};
+static struct mtd_notifier mtd_notifier_ops = { .add = mtd_add_handler,
+						.remove = mtd_rm_handler };
 
 static struct mtd_notifier mtd_postinit_notifier_ops = {
 	.add = rename_ubi,
 	.remove = mtd_rm_handler
 };
+
+static int register_ram_device(struct resource *ram_resource)
+{
+	pr_debug("[%s] registering ram device now\n", __func__);
+	ram_device.resource = &ram_resource[0];
+	if (platform_device_register(&ram_device)) {
+		pr_debug("[%s] failed to register plat_mem device\n", __func__);
+	}
+
+	return 0;
+}
 
 #if defined(CONFIG_MTD_UBI_BLOCK)
 /*------------------------------------------------------------------------------------------*\
@@ -247,7 +271,6 @@ void __init ubi_add_notifier(struct ubi_device_info *di __attribute__((unused)),
 {
 	unsigned long ret;
 	char root_dev[64];
-	char ubiblock_info[64];
 	char *name;
 
 	// skip check if a RAM MTD has already been registered
@@ -262,7 +285,8 @@ void __init ubi_add_notifier(struct ubi_device_info *di __attribute__((unused)),
 
 	// just a sanity check. There should not be a volume called "filesystem"
 	if (!strcmp(vi->name, "filesystem")) {
-		pr_warn("[%s] found UBI volume named \"filesystem\". Potential problems ahead!\n",
+		pr_warn("[%s] found UBI volume named \"filesystem\". Potential "
+			"problems ahead!\n",
 			__func__);
 		return;
 	}
@@ -275,16 +299,9 @@ void __init ubi_add_notifier(struct ubi_device_info *di __attribute__((unused)),
 			       vi->ubi_num, vi->vol_id);
 
 		if (ret >= sizeof(root_dev)) {
-			pr_emerg("[%s] Unable to generate root device name /dev/ubiblock%d_%d!\n",
-					name, vi->ubi_num, vi->vol_id);
-			return;
-		}
-
-		ret = snprintf(ubiblock_info, sizeof(ubiblock_info), "%d,%d",
-			       vi->ubi_num, vi->vol_id);
-		if (ret >= sizeof(ubiblock_info)) {
-			pr_emerg("[%s] Unable to generate ubiblock info for /dev/ubiblock%d_%d!\n",
-					name, vi->ubi_num, vi->vol_id);
+			pr_emerg(
+				"[%s] Unable to generate root device name /dev/ubiblock%d_%d!\n",
+				name, vi->ubi_num, vi->vol_id);
 			return;
 		}
 
@@ -292,7 +309,6 @@ void __init ubi_add_notifier(struct ubi_device_info *di __attribute__((unused)),
 			root_dev, vi->name);
 
 		root_dev_setup(root_dev);
-		ubiblock_set_param(ubiblock_info, NULL);
 	} else {
 		pr_err("skip %s\n", vi->name);
 	}
@@ -328,10 +344,16 @@ static int __init avm_mtd_init(void)
 {
 	pr_debug("[%s] entered\n", __func__);
 
+	register_mtd_parser(&avm_mtd_parser);
 	register_mtd_user(&mtd_notifier_ops);
 #if defined(CONFIG_MTD_UBI_BLOCK)
 	ubi_register_volume_notifier(&ubi_notifier, 1);
 #endif
+
+	if (avm_mtd_ram_resource[0].start != avm_mtd_ram_resource[0].end) {
+		/* register plat_ram mtd device as per cmdline request */
+		register_ram_device(avm_mtd_ram_resource);
+	}
 
 	return 0;
 }
@@ -344,9 +366,10 @@ void __init avm_mtd_cleanup(void)
 	register_mtd_user(&mtd_postinit_notifier_ops);
 
 #if defined(CONFIG_MTD_UBI_BLOCK)
-	ubi_unregister_volume_notifier(&ubi_notifier);
+	ubi_unregister_volume_notifier(&ubi_notifier, 1);
 #endif
 	unregister_mtd_user(&mtd_notifier_ops);
+	deregister_mtd_parser(&avm_mtd_parser);
 }
 
 subsys_initcall(avm_mtd_init);

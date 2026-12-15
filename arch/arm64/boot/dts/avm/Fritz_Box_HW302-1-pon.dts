@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: GPL-2.0-only
-
-/dts-v1/;
-
-#define BOOTARGS_RFB_CFG rfb_cfg=000,112,001,001,000,aaa,bbb
-
-#include "hw302-1.dtsi"

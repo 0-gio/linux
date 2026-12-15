@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  fs/partitions/check.c
  *
@@ -33,7 +32,6 @@
 #include "ibm.h"
 #include "ultrix.h"
 #include "efi.h"
-#include "fit.h"
 #include "karma.h"
 #include "sysv68.h"
 #include "cmdline.h"
@@ -41,10 +39,10 @@
 int warn_no_part = 1; /*This is ugly: should make genhd removable media aware*/
 
 static int (*check_part[])(struct parsed_partitions *) = {
-/*
- * Probe partition formats with tables at disk address 0
- * that also have an ADFS boot block at 0xdc0.
- */
+	/*
+	 * Probe partition formats with tables at disk address 0
+	 * that also have an ADFS boot block at 0xdc0.
+	 */
 #ifdef CONFIG_ACORN_PARTITION_ICS
 	adfspart_check_ICS,
 #endif
@@ -55,12 +53,12 @@ static int (*check_part[])(struct parsed_partitions *) = {
 	adfspart_check_EESOX,
 #endif
 
-/*
- * Now move on to formats that only have partition info at
- * disk address 0xdc0.  Since these may also have stale
- * PC/BIOS partition tables, they need to come before
- * the msdos entry.
- */
+	/*
+	 * Now move on to formats that only have partition info at
+	 * disk address 0xdc0.  Since these may also have stale
+	 * PC/BIOS partition tables, they need to come before
+	 * the msdos entry.
+	 */
 #ifdef CONFIG_ACORN_PARTITION_CUMANA
 	adfspart_check_CUMANA,
 #endif
@@ -72,16 +70,13 @@ static int (*check_part[])(struct parsed_partitions *) = {
 	cmdline_partition,
 #endif
 #ifdef CONFIG_EFI_PARTITION
-	efi_partition, /* this must come before msdos */
-#endif
-#ifdef CONFIG_FIT_PARTITION
-	fit_partition,
+	efi_partition,		/* this must come before msdos */
 #endif
 #ifdef CONFIG_SGI_PARTITION
 	sgi_partition,
 #endif
 #ifdef CONFIG_LDM_PARTITION
-	ldm_partition, /* this must come before msdos */
+	ldm_partition,		/* this must come before msdos */
 #endif
 #ifdef CONFIG_MSDOS_PARTITION
 	msdos_partition,
@@ -126,7 +121,7 @@ static struct parsed_partitions *allocate_partitions(struct gendisk *hd)
 		return NULL;
 
 	nr = disk_max_parts(hd);
-	state->parts = vzalloc(array_size(nr, sizeof(state->parts[0])));
+	state->parts = vzalloc(nr * sizeof(state->parts[0]));
 	if (!state->parts) {
 		kfree(state);
 		return NULL;
@@ -162,7 +157,7 @@ check_partition(struct gendisk *hd, struct block_device *bdev)
 	state->bdev = bdev;
 	disk_name(hd, 0, state->name);
 	snprintf(state->pp_buf, PAGE_SIZE, " %s:", state->name);
-	if (isdigit(state->name[strlen(state->name) - 1]))
+	if (isdigit(state->name[strlen(state->name)-1]))
 		sprintf(state->name, "p");
 
 	i = res = err = 0;
@@ -171,11 +166,12 @@ check_partition(struct gendisk *hd, struct block_device *bdev)
 		res = check_part[i++](state);
 		if (res < 0) {
 			/* We have hit an I/O error which we don't report now.
-			 * But record it, and let the others do their job.
-			 */
+		 	* But record it, and let the others do their job.
+		 	*/
 			err = res;
 			res = 0;
 		}
+
 	}
 	if (res > 0) {
 		printk(KERN_INFO "%s", state->pp_buf);
@@ -186,7 +182,7 @@ check_partition(struct gendisk *hd, struct block_device *bdev)
 	if (state->access_beyond_eod)
 		err = -ENOSPC;
 	if (err)
-		/* The partition is unrecognized. So report I/O errors if there were any */
+	/* The partition is unrecognized. So report I/O errors if there were any */
 		res = err;
 	if (res) {
 		if (warn_no_part)

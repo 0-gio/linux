@@ -1,13 +1,16 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ACPI AML interfacing support
  *
  * Copyright (C) 2015, Intel Corporation
  * Authors: Lv Zheng <lv.zheng@intel.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 /* #define DEBUG */
-#define pr_fmt(fmt) "ACPI: AML: " fmt
+#define pr_fmt(fmt) "ACPI : AML: " fmt
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -387,7 +390,7 @@ again:
 	return size > 0 ? size : ret;
 }
 
-static int acpi_aml_thread(void *unused)
+static int acpi_aml_thread(void *unsed)
 {
 	acpi_osd_exec_callback function = NULL;
 	void *context;
@@ -576,11 +579,11 @@ static int acpi_aml_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static ssize_t acpi_aml_read_user(char __user *buf, size_t len)
+static int acpi_aml_read_user(char __user *buf, int len)
 {
+	int ret;
 	struct circ_buf *crc = &acpi_aml_io.out_crc;
-	ssize_t ret;
-	size_t n;
+	int n;
 	char *p;
 
 	ret = acpi_aml_lock_read(crc, ACPI_AML_OUT_USER);
@@ -589,7 +592,7 @@ static ssize_t acpi_aml_read_user(char __user *buf, size_t len)
 	/* sync head before removing logs */
 	smp_rmb();
 	p = &crc->buf[crc->tail];
-	n = min_t(size_t, len, circ_count_to_end(crc));
+	n = min(len, circ_count_to_end(crc));
 	if (copy_to_user(buf, p, n)) {
 		ret = -EFAULT;
 		goto out;
@@ -606,12 +609,12 @@ out:
 static ssize_t acpi_aml_read(struct file *file, char __user *buf,
 			     size_t count, loff_t *ppos)
 {
-	ssize_t ret = 0;
-	ssize_t size = 0;
+	int ret = 0;
+	int size = 0;
 
 	if (!count)
 		return 0;
-	if (!access_ok(buf, count))
+	if (!access_ok(VERIFY_WRITE, buf, count))
 		return -EFAULT;
 
 	while (count > 0) {
@@ -646,11 +649,11 @@ again:
 	return size > 0 ? size : ret;
 }
 
-static ssize_t acpi_aml_write_user(const char __user *buf, size_t len)
+static int acpi_aml_write_user(const char __user *buf, int len)
 {
+	int ret;
 	struct circ_buf *crc = &acpi_aml_io.in_crc;
-	ssize_t ret;
-	size_t n;
+	int n;
 	char *p;
 
 	ret = acpi_aml_lock_write(crc, ACPI_AML_IN_USER);
@@ -659,7 +662,7 @@ static ssize_t acpi_aml_write_user(const char __user *buf, size_t len)
 	/* sync tail before inserting cmds */
 	smp_mb();
 	p = &crc->buf[crc->head];
-	n = min_t(size_t, len, circ_space_to_end(crc));
+	n = min(len, circ_space_to_end(crc));
 	if (copy_from_user(p, buf, n)) {
 		ret = -EFAULT;
 		goto out;
@@ -670,18 +673,18 @@ static ssize_t acpi_aml_write_user(const char __user *buf, size_t len)
 	ret = n;
 out:
 	acpi_aml_unlock_fifo(ACPI_AML_IN_USER, ret >= 0);
-	return ret;
+	return n;
 }
 
 static ssize_t acpi_aml_write(struct file *file, const char __user *buf,
 			      size_t count, loff_t *ppos)
 {
-	ssize_t ret = 0;
-	ssize_t size = 0;
+	int ret = 0;
+	int size = 0;
 
 	if (!count)
 		return 0;
-	if (!access_ok(buf, count))
+	if (!access_ok(VERIFY_READ, buf, count))
 		return -EFAULT;
 
 	while (count > 0) {
@@ -715,15 +718,15 @@ again:
 	return size > 0 ? size : ret;
 }
 
-static __poll_t acpi_aml_poll(struct file *file, poll_table *wait)
+static unsigned int acpi_aml_poll(struct file *file, poll_table *wait)
 {
-	__poll_t masks = 0;
+	int masks = 0;
 
 	poll_wait(file, &acpi_aml_io.wait, wait);
 	if (acpi_aml_user_readable())
-		masks |= EPOLLIN | EPOLLRDNORM;
+		masks |= POLLIN | POLLRDNORM;
 	if (acpi_aml_user_writable())
-		masks |= EPOLLOUT | EPOLLWRNORM;
+		masks |= POLLOUT | POLLWRNORM;
 
 	return masks;
 }
@@ -747,7 +750,12 @@ static const struct acpi_debugger_ops acpi_aml_debugger = {
 
 int __init acpi_aml_init(void)
 {
-	int ret;
+	int ret = 0;
+
+	if (!acpi_debugfs_dir) {
+		ret = -ENOENT;
+		goto err_exit;
+	}
 
 	if (acpi_disabled)
 		return -ENODEV;
@@ -757,29 +765,36 @@ int __init acpi_aml_init(void)
 	init_waitqueue_head(&acpi_aml_io.wait);
 	acpi_aml_io.out_crc.buf = acpi_aml_io.out_buf;
 	acpi_aml_io.in_crc.buf = acpi_aml_io.in_buf;
-
 	acpi_aml_dentry = debugfs_create_file("acpidbg",
 					      S_IFREG | S_IRUGO | S_IWUSR,
 					      acpi_debugfs_dir, NULL,
 					      &acpi_aml_operations);
-
+	if (acpi_aml_dentry == NULL) {
+		ret = -ENODEV;
+		goto err_exit;
+	}
 	ret = acpi_register_debugger(THIS_MODULE, &acpi_aml_debugger);
+	if (ret)
+		goto err_fs;
+	acpi_aml_initialized = true;
+
+err_fs:
 	if (ret) {
 		debugfs_remove(acpi_aml_dentry);
 		acpi_aml_dentry = NULL;
-		return ret;
 	}
-
-	acpi_aml_initialized = true;
-	return 0;
+err_exit:
+	return ret;
 }
 
 void __exit acpi_aml_exit(void)
 {
 	if (acpi_aml_initialized) {
 		acpi_unregister_debugger(&acpi_aml_debugger);
-		debugfs_remove(acpi_aml_dentry);
-		acpi_aml_dentry = NULL;
+		if (acpi_aml_dentry) {
+			debugfs_remove(acpi_aml_dentry);
+			acpi_aml_dentry = NULL;
+		}
 		acpi_aml_initialized = false;
 	}
 }

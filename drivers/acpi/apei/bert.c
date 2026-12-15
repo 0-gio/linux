@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * APEI Boot Error Record Table (BERT) support
  *
@@ -17,6 +16,9 @@
  *
  * For more information about BERT, please refer to ACPI Specification
  * version 4.0, section 17.3.1
+ *
+ * This file is licensed under GPLv2.
+ *
  */
 
 #include <linux/kernel.h>
@@ -29,53 +31,40 @@
 
 #undef pr_fmt
 #define pr_fmt(fmt) "BERT: " fmt
-
-#define ACPI_BERT_PRINT_MAX_RECORDS 5
 #define ACPI_BERT_PRINT_MAX_LEN 1024
 
 static int bert_disable;
 
-/*
- * Print "all" the error records in the BERT table, but avoid huge spam to
- * the console if the BIOS included oversize records, or too many records.
- * Skipping some records here does not lose anything because the full
- * data is available to user tools in:
- *	/sys/firmware/acpi/tables/data/BERT
- */
 static void __init bert_print_all(struct acpi_bert_region *region,
 				  unsigned int region_len)
 {
 	struct acpi_hest_generic_status *estatus =
 		(struct acpi_hest_generic_status *)region;
 	int remain = region_len;
-	int printed = 0, skipped = 0;
 	u32 estatus_len;
 
-	while (remain >= sizeof(struct acpi_bert_region)) {
+	if (!estatus->block_status)
+		return;
+
+	while (remain > sizeof(struct acpi_bert_region)) {
+		if (cper_estatus_check(estatus)) {
+			pr_err(FW_BUG "Invalid error record.\n");
+			return;
+		}
+
 		estatus_len = cper_estatus_len(estatus);
 		if (remain < estatus_len) {
 			pr_err(FW_BUG "Truncated status block (length: %u).\n",
 			       estatus_len);
-			break;
+			return;
 		}
 
-		/* No more error records. */
-		if (!estatus->block_status)
-			break;
-
-		if (cper_estatus_check(estatus)) {
-			pr_err(FW_BUG "Invalid error record.\n");
-			break;
-		}
-
-		if (estatus_len < ACPI_BERT_PRINT_MAX_LEN &&
-		    printed < ACPI_BERT_PRINT_MAX_RECORDS) {
-			pr_info_once("Error records from previous boot:\n");
+		pr_info_once("Error records from previous boot:\n");
+		if (region_len < ACPI_BERT_PRINT_MAX_LEN)
 			cper_estatus_print(KERN_INFO HW_ERR, estatus);
-			printed++;
-		} else {
-			skipped++;
-		}
+		else
+			pr_info_once("Max print length exceeded, table data is available at:\n"
+				     "/sys/firmware/acpi/tables/data/BERT");
 
 		/*
 		 * Because the boot error source is "one-time polled" type,
@@ -85,18 +74,19 @@ static void __init bert_print_all(struct acpi_bert_region *region,
 		estatus->block_status = 0;
 
 		estatus = (void *)estatus + estatus_len;
+		/* No more error records. */
+		if (!estatus->block_status)
+			return;
+
 		remain -= estatus_len;
 	}
-
-	if (skipped)
-		pr_info(HW_ERR "Skipped %d error records\n", skipped);
 }
 
 static int __init setup_bert_disable(char *str)
 {
 	bert_disable = 1;
 
-	return 1;
+	return 0;
 }
 __setup("bert_disable", setup_bert_disable);
 
@@ -111,7 +101,6 @@ static int __init bert_check_table(struct acpi_table_bert *bert_tab)
 
 static int __init bert_init(void)
 {
-	struct apei_resources bert_resources;
 	struct acpi_bert_region *boot_error_region;
 	struct acpi_table_bert *bert_tab;
 	unsigned int region_len;
@@ -142,14 +131,13 @@ static int __init bert_init(void)
 	}
 
 	region_len = bert_tab->region_length;
-	apei_resources_init(&bert_resources);
-	rc = apei_resources_add(&bert_resources, bert_tab->address,
-				region_len, true);
-	if (rc)
-		return rc;
-	rc = apei_resources_request(&bert_resources, "APEI BERT");
-	if (rc)
-		goto out_fini;
+	if (!request_mem_region(bert_tab->address, region_len, "APEI BERT")) {
+		pr_err("Can't request iomem region <%016llx-%016llx>.\n",
+		       (unsigned long long)bert_tab->address,
+		       (unsigned long long)bert_tab->address + region_len - 1);
+		return -EIO;
+	}
+
 	boot_error_region = ioremap_cache(bert_tab->address, region_len);
 	if (boot_error_region) {
 		bert_print_all(boot_error_region, region_len);
@@ -158,9 +146,7 @@ static int __init bert_init(void)
 		rc = -ENOMEM;
 	}
 
-	apei_resources_release(&bert_resources);
-out_fini:
-	apei_resources_fini(&bert_resources);
+	release_mem_region(bert_tab->address, region_len);
 
 	return rc;
 }

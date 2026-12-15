@@ -1,8 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Description: EBTables 802.1Q match extension kernelspace module.
  * Authors: Nick Fedchik <nick@fedchik.org.ua>
  *          Bart De Schuymer <bdschuym@pandora.be>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
 
 #include <linux/if_ether.h>
@@ -61,25 +73,11 @@ ebt_vlan_mt(const struct sk_buff *skb, struct xt_action_param *par)
 
 	/* Checking VLAN Identifier (VID) */
 	if (GET_BITMASK(EBT_VLAN_ID))
-#if IS_ENABLED(CONFIG_TCSUPPORT_CT)
-	{
-		if (NF_INVF(info, EBT_VLAN_ID, id < info->id[0] || id > info->id[1]))
-			return false;
-	}
-#else
 		EXIT_ON_MISMATCH(id, EBT_VLAN_ID);
-#endif
 
 	/* Checking user_priority */
 	if (GET_BITMASK(EBT_VLAN_PRIO))
-#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
-	{
-		if (NF_INVF(info, EBT_VLAN_PRIO, prio < info->prio[0] || prio > info->prio[1]))
-			return false;
-	}
-#else
 		EXIT_ON_MISMATCH(prio, EBT_VLAN_PRIO);
-#endif
 
 	/* Checking Encapsulated Proto (Length/Type) field */
 	if (GET_BITMASK(EBT_VLAN_ENCAP))
@@ -124,14 +122,6 @@ static int ebt_vlan_mt_check(const struct xt_mtchk_param *par)
 	 * if_vlan.h: VLAN_N_VID 4096.
 	 */
 	if (GET_BITMASK(EBT_VLAN_ID)) {
-#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
-		if ((info->id[0] != 0) || (info->id[1] != 0)) { /* if id!=0 => check vid range */
-			if ((info->id[0] > VLAN_N_VID) || (info->id[1] > VLAN_N_VID) || (info->id[0] > info->id[1])) {
-				pr_debug("Vlan id  is out of range (1-4096)\n");
-				return -EINVAL;
-			}
-		}
-#else
 		if (!!info->id) { /* if id!=0 => check vid range */
 			if (info->id > VLAN_N_VID) {
 				pr_debug("id %d is out of range (1-4096)\n",
@@ -146,22 +136,14 @@ static int ebt_vlan_mt_check(const struct xt_mtchk_param *par)
 			info->bitmask &= ~EBT_VLAN_PRIO;
 		}
 		/* Else, id=0 (null VLAN ID)  => user_priority range (any?) */
-#endif
 	}
 
 	if (GET_BITMASK(EBT_VLAN_PRIO)) {
-#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
-		if ((info->prio[0] > 7) || (info->prio[1] > 7) || (info->prio[0] > info->prio[1])) {
-			pr_debug("prio is out of range!!\n");
-			return -EINVAL;
-		}
-#else
 		if ((unsigned char) info->prio > 7) {
 			pr_debug("prio %d is out of range (0-7)\n",
 				 info->prio);
 			return -EINVAL;
 		}
-#endif
 	}
 	/* Check for encapsulated proto range - it is possible to be
 	 * any value for u_short range.

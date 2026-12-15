@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  * This file define a set of standard wireless extensions
  *
@@ -73,12 +72,6 @@
 #include <linux/types.h>		/* for __u* and __s* typedefs */
 #include <linux/socket.h>		/* for "struct sockaddr" et al	*/
 #include <linux/if.h>			/* for IFNAMSIZ and co... */
-
-#ifdef __KERNEL__
-#	include <linux/stddef.h>	/* for offsetof */
-#else
-#	include <stddef.h>		/* for offsetof */
-#endif
 
 /***************************** VERSION *****************************/
 /*
@@ -544,7 +537,7 @@
 #define IW_SCAN_TYPE_ACTIVE 0
 #define IW_SCAN_TYPE_PASSIVE 1
 /* Maximum size of returned data */
-#define IW_SCAN_MAX_DATA 16384 /* In bytes */
+#define IW_SCAN_MAX_DATA	4096	/* In bytes */
 
 /* Scan capability flags - in (struct iw_range *)->scan_capa */
 #define IW_SCAN_CAPA_NONE		0x00
@@ -678,10 +671,10 @@
  *	Generic format for most parameters that fit in an int
  */
 struct iw_param {
-	__u64 value; /* The value of the parameter itself */
-	__u8 fixed; /* Hardware should not use auto select */
-	__u8 disabled; /* Disable the feature */
-	__u16 flags; /* Various specifc flags (if any) */
+  __s32		value;		/* The value of the parameter itself */
+  __u8		fixed;		/* Hardware should not use auto select */
+  __u8		disabled;	/* Disable the feature */
+  __u16		flags;		/* Various specifc flags (if any) */
 };
 
 /*
@@ -1096,7 +1089,8 @@ struct iw_event {
 /* iw_point events are special. First, the payload (extra data) come at
  * the end of the event, so they are bigger than IW_EV_POINT_LEN. Second,
  * we omit the pointer, so start at an offset. */
-#define IW_EV_POINT_OFF offsetof(struct iw_point, length)
+#define IW_EV_POINT_OFF (((char *) &(((struct iw_point *) NULL)->length)) - \
+			  (char *) NULL)
 #define IW_EV_POINT_LEN	(IW_EV_LCP_LEN + sizeof(struct iw_point) - \
 			 IW_EV_POINT_OFF)
 

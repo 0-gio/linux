@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 #include <linux/types.h>
 #include <linux/ioport.h>
 #include <linux/slab.h>
@@ -99,14 +98,16 @@ static int chameleon_parse_gdd(struct mcb_bus *bus,
 	mdev->mem.end = mdev->mem.start + size - 1;
 	mdev->mem.flags = IORESOURCE_MEM;
 
+	mdev->is_added = false;
+
 	ret = mcb_device_register(bus, mdev);
 	if (ret < 0)
-		return ret;
+		goto err;
 
 	return 0;
 
 err:
-	mcb_free_dev(mdev);
+	put_device(&mdev->dev);
 
 	return ret;
 }
@@ -128,7 +129,7 @@ static void chameleon_parse_bar(void __iomem *base,
 	}
 }
 
-static int chameleon_get_bar(void __iomem **base, phys_addr_t mapbase,
+static int chameleon_get_bar(char __iomem **base, phys_addr_t mapbase,
 			     struct chameleon_bar **cb)
 {
 	struct chameleon_bar *c;
@@ -148,7 +149,7 @@ static int chameleon_get_bar(void __iomem **base, phys_addr_t mapbase,
 		reg = readl(*base);
 
 		bar_count = BAR_CNT(reg);
-		if (bar_count <= 0 || bar_count > CHAMELEON_BAR_MAX)
+		if (bar_count <= 0 && bar_count > CHAMELEON_BAR_MAX)
 			return -ENODEV;
 
 		c = kcalloc(bar_count, sizeof(struct chameleon_bar),
@@ -177,13 +178,12 @@ int chameleon_parse_cells(struct mcb_bus *bus, phys_addr_t mapbase,
 {
 	struct chameleon_fpga_header *header;
 	struct chameleon_bar *cb;
-	void __iomem *p = base;
+	char __iomem *p = base;
 	int num_cells = 0;
 	uint32_t dtype;
 	int bar_count;
-	int ret;
+	int ret = 0;
 	u32 hsize;
-	u32 table_size;
 
 	hsize = sizeof(struct chameleon_fpga_header);
 
@@ -210,10 +210,8 @@ int chameleon_parse_cells(struct mcb_bus *bus, phys_addr_t mapbase,
 		 header->filename);
 
 	bar_count = chameleon_get_bar(&p, mapbase, &cb);
-	if (bar_count < 0) {
-		ret = bar_count;
+	if (bar_count < 0)
 		goto free_header;
-	}
 
 	for_each_chameleon_cell(dtype, p) {
 		switch (dtype) {
@@ -238,16 +236,12 @@ int chameleon_parse_cells(struct mcb_bus *bus, phys_addr_t mapbase,
 		num_cells++;
 	}
 
-	if (num_cells == 0) {
-		ret = -EINVAL;
-		goto free_bar;
-	}
+	if (num_cells == 0)
+		num_cells = -EINVAL;
 
-	table_size = p - base;
-	pr_debug("%d cell(s) found. Chameleon table size: 0x%04x bytes\n", num_cells, table_size);
 	kfree(cb);
 	kfree(header);
-	return table_size;
+	return num_cells;
 
 free_bar:
 	kfree(cb);

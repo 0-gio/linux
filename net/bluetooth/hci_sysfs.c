@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /* Bluetooth HCI driver model support. */
 
 #include <linux/module.h>
@@ -14,21 +13,26 @@ static void bt_link_release(struct device *dev)
 	kfree(conn);
 }
 
-static const struct device_type bt_link = {
+static struct device_type bt_link = {
 	.name    = "link",
 	.release = bt_link_release,
 };
 
-static int __match_any(struct device *dev, void *unused)
+/*
+ * The rfcomm tty device will possibly retain even when conn
+ * is down, and sysfs doesn't support move zombie device,
+ * so we should move the device before conn device is destroyed.
+ */
+static int __match_tty(struct device *dev, void *data)
 {
-	return 1;
+	return !strncmp(dev_name(dev), "rfcomm", 6);
 }
 
 void hci_conn_init_sysfs(struct hci_conn *conn)
 {
 	struct hci_dev *hdev = conn->hdev;
 
-	bt_dev_dbg(hdev, "conn %p", conn);
+	BT_DBG("conn %p", conn);
 
 	conn->dev.type = &bt_link;
 	conn->dev.class = bt_class;
@@ -41,44 +45,41 @@ void hci_conn_add_sysfs(struct hci_conn *conn)
 {
 	struct hci_dev *hdev = conn->hdev;
 
-	bt_dev_dbg(hdev, "conn %p", conn);
+	BT_DBG("conn %p", conn);
 
 	if (device_is_registered(&conn->dev))
 		return;
 
 	dev_set_name(&conn->dev, "%s:%d", hdev->name, conn->handle);
 
-	if (device_add(&conn->dev) < 0)
-		bt_dev_err(hdev, "failed to register connection device");
+	if (device_add(&conn->dev) < 0) {
+		BT_ERR("Failed to register connection device");
+		return;
+	}
+
+	hci_dev_hold(hdev);
 }
 
 void hci_conn_del_sysfs(struct hci_conn *conn)
 {
 	struct hci_dev *hdev = conn->hdev;
 
-	bt_dev_dbg(hdev, "conn %p", conn);
-
-	if (!device_is_registered(&conn->dev)) {
-		/* If device_add() has *not* succeeded, use *only* put_device()
-		 * to drop the reference count.
-		 */
-		put_device(&conn->dev);
+	if (!device_is_registered(&conn->dev))
 		return;
-	}
 
-	/* If there are devices using the connection as parent reset it to NULL
-	 * before unregistering the device.
-	 */
 	while (1) {
 		struct device *dev;
-		dev = device_find_child(&conn->dev, NULL, __match_any);
+
+		dev = device_find_child(&conn->dev, NULL, __match_tty);
 		if (!dev)
 			break;
 		device_move(dev, NULL, DPM_ORDER_DEV_LAST);
 		put_device(dev);
 	}
 
-	device_unregister(&conn->dev);
+	device_del(&conn->dev);
+
+	hci_dev_put(hdev);
 }
 
 static void bt_host_release(struct device *dev)
@@ -91,7 +92,7 @@ static void bt_host_release(struct device *dev)
 	module_put(THIS_MODULE);
 }
 
-static const struct device_type bt_host = {
+static struct device_type bt_host = {
 	.name    = "host",
 	.release = bt_host_release,
 };

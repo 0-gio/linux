@@ -47,11 +47,8 @@
 #include <linux/ppp-ioctl.h>
 #include <linux/ppp_channel.h>
 #include <linux/atmppp.h>
-#include <linux/version.h>
 
 #include "common.h"
-#include <ecnt_hook/ecnt_hook.h>
-#include "ecnt_net_atm.h"
 
 enum pppoatm_encaps {
 	e_autodetect = PPPOATM_ENCAPS_AUTODETECT,
@@ -91,6 +88,39 @@ struct pppoatm_vcc {
  */
 static const unsigned char pppllc[6] = { 0xFE, 0xFE, 0x03, 0xCF, 0xC0, 0x21 };
 #define LLC_LEN		(4)
+
+#if IS_ENABLED(CONFIG_PPA)
+enum {
+	PPA_PPPOA_GET_VCC = 1,
+	PPA_PPPOA_CHECK_IFACE,
+};
+
+extern int32_t (*ppa_get_pppoa_info_fn)(struct net_device *dev,
+					void *pvcc, uint32_t pppoa_id, void *value);
+
+static int get_pppoa_info(struct net_device *dev, void *pvcc,
+			  unsigned int pppoa_id, void *value)
+{
+	struct atm_vcc **patmvcc = (struct atm_vcc **)value;
+	struct pppoatm_vcc *p_atm_vcc = (struct pppoatm_vcc *)pvcc;
+
+	if (!p_atm_vcc)
+		return -1;
+
+	if (p_atm_vcc->chan.private != pvcc)
+		return -1;
+
+	switch (pppoa_id) {
+	case PPA_PPPOA_GET_VCC:
+		*patmvcc = p_atm_vcc->atmvcc;
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+#endif /* CONFIG_PPA */
 
 static inline struct pppoatm_vcc *atmvcc_to_pvcc(const struct atm_vcc *atmvcc)
 {
@@ -184,7 +214,6 @@ static void pppoatm_unassign_vcc(struct atm_vcc *atmvcc)
 /* Called when an AAL5 PDU comes in */
 static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
-	int ret;
 	struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
 	pr_debug("\n");
 	if (skb == NULL) {			/* VCC was closed */
@@ -198,49 +227,38 @@ static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 		return;
 	}
 	atm_return(atmvcc, skb->truesize);
-
-	ret = ecnt_pppoatm_push_hook_inline_hook(atmvcc, skb);
-
-	if (ret) {
-		if (ret == ECNT_HOOK_ERROR)
+	switch (pvcc->encaps) {
+	case e_llc:
+		if (skb->len < LLC_LEN ||
+		    memcmp(skb->data, pppllc, LLC_LEN))
 			goto error;
-		else if (ret == ECNT_RETURN)
+		skb_pull(skb, LLC_LEN);
+		break;
+	case e_autodetect:
+		if (pvcc->chan.ppp == NULL) {	/* Not bound yet! */
+			kfree_skb(skb);
 			return;
-	} else {
-		switch (pvcc->encaps) {
-		case e_llc:
-			if (skb->len < LLC_LEN ||
-			    memcmp(skb->data, pppllc, LLC_LEN))
-				goto error;
+		}
+		if (skb->len >= sizeof(pppllc) &&
+		    !memcmp(skb->data, pppllc, sizeof(pppllc))) {
+			pvcc->encaps = e_llc;
 			skb_pull(skb, LLC_LEN);
 			break;
-		case e_autodetect:
-			if (pvcc->chan.ppp == NULL) { /* Not bound yet! */
-				kfree_skb(skb);
-				return;
-			}
-			if (skb->len >= sizeof(pppllc) &&
-			    !memcmp(skb->data, pppllc, sizeof(pppllc))) {
-				pvcc->encaps = e_llc;
-				skb_pull(skb, LLC_LEN);
-				break;
-			}
-			if (skb->len >= (sizeof(pppllc) - LLC_LEN) &&
-			    !memcmp(skb->data, &pppllc[LLC_LEN],
-				    sizeof(pppllc) - LLC_LEN)) {
-				pvcc->encaps = e_vc;
-				pvcc->chan.mtu += LLC_LEN;
-				break;
-			}
-			pr_debug("Couldn't autodetect yet (skb: %02X %02X %02X %02X %02X %02X)\n",
-				 skb->data[0], skb->data[1], skb->data[2],
-				 skb->data[3], skb->data[4], skb->data[5]);
-			goto error;
-		case e_vc:
+		}
+		if (skb->len >= (sizeof(pppllc) - LLC_LEN) &&
+		    !memcmp(skb->data, &pppllc[LLC_LEN],
+		    sizeof(pppllc) - LLC_LEN)) {
+			pvcc->encaps = e_vc;
+			pvcc->chan.mtu += LLC_LEN;
 			break;
 		}
+		pr_debug("Couldn't autodetect yet (skb: %02X %02X %02X %02X %02X %02X)\n",
+			 skb->data[0], skb->data[1], skb->data[2],
+			 skb->data[3], skb->data[4], skb->data[5]);
+		goto error;
+	case e_vc:
+		break;
 	}
-
 	ppp_input(&pvcc->chan, skb);
 	return;
 
@@ -251,8 +269,6 @@ error:
 
 static int pppoatm_may_send(struct pppoatm_vcc *pvcc, int size)
 {
-	if (ecnt_pppoatm_may_send_pppoa_inline_hook() == ECNT_RETURN_DROP)
-		return 1;
 	/*
 	 * It's not clear that we need to bother with using atm_may_send()
 	 * to check we don't exceed sk->sk_sndbuf. If userspace sets a
@@ -261,7 +277,7 @@ static int pppoatm_may_send(struct pppoatm_vcc *pvcc, int size)
 	 * the packet count limit, so...
 	 */
 	if (atm_may_send(pvcc->atmvcc, size) &&
-	    atomic_inc_not_zero(&pvcc->inflight))
+	    atomic_inc_not_zero_hint(&pvcc->inflight, NONE_INFLIGHT))
 		return 1;
 
 	/*
@@ -354,9 +370,7 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 			}
 		} else if (!pppoatm_may_send(pvcc, skb->truesize))
 			goto nospace;
-#if 0 // !IS_ENABLED(CONFIG_TCSUPPORT_CPU_MT7510) && !IS_ENABLED(CONFIG_TCSUPPORT_CPU_MT7505)
 		memcpy(skb_push(skb, LLC_LEN), pppllc, LLC_LEN);
-#endif
 		break;
 	case e_vc:
 		if (!pppoatm_may_send(pvcc, skb->truesize))
@@ -369,7 +383,7 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 		return 1;
 	}
 
-	atomic_add(skb->truesize, (atomic_t *)&sk_atm(ATM_SKB(skb)->vcc)->sk_wmem_alloc);
+	atomic_add(skb->truesize, &sk_atm(ATM_SKB(skb)->vcc)->sk_wmem_alloc);
 	ATM_SKB(skb)->atm_options = ATM_SKB(skb)->vcc->atm_options;
 	pr_debug("atm_skb(%p)->vcc(%p)->dev(%p)\n",
 		 skb, ATM_SKB(skb)->vcc, ATM_SKB(skb)->vcc->dev);
@@ -395,7 +409,6 @@ static int pppoatm_devppp_ioctl(struct ppp_channel *chan, unsigned int cmd,
 {
 	switch (cmd) {
 	case PPPIOCGFLAGS:
-		ecnt_pppoatm_devppp_ioctl_config_inline_hook();
 		return put_user(chan_to_pvcc(chan)->flags, (int __user *) arg)
 		    ? -EFAULT : 0;
 	case PPPIOCSFLAGS:
@@ -419,16 +432,12 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	 * Each PPPoATM instance has its own tasklet - this is just a
 	 * prototypical one used to initialize them
 	 */
-	static const DECLARE_TASKLET_OLD(tasklet_proto, pppoatm_wakeup_sender);
+	static const DECLARE_TASKLET(tasklet_proto, pppoatm_wakeup_sender, 0);
 	if (copy_from_user(&be, arg, sizeof be))
 		return -EFAULT;
 	if (be.encaps != PPPOATM_ENCAPS_AUTODETECT &&
 	    be.encaps != PPPOATM_ENCAPS_VC && be.encaps != PPPOATM_ENCAPS_LLC)
 		return -EINVAL;
-
-	if (ecnt_pppoatm_assign_vcc_init_inline_hook(atmvcc, be.encaps, &err) == ECNT_RETURN)
-		return err;
-
 	pvcc = kzalloc(sizeof(*pvcc), GFP_KERNEL);
 	if (pvcc == NULL)
 		return -ENOMEM;
@@ -455,6 +464,12 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
+#if IS_ENABLED(CONFIG_ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
+	if (atm_hook_mpoa_setup) /* PPPoA */
+		atm_hook_mpoa_setup(atmvcc, 2,
+				    pvcc->encaps == e_llc ? 1 : 0,
+				    ppp_device(&pvcc->chan));
+#endif
 	atmvcc->release_cb = pppoatm_release_cb;
 	__module_get(THIS_MODULE);
 	atmvcc->owner = THIS_MODULE;
@@ -505,20 +520,26 @@ static struct atm_ioctl pppoatm_ioctl_ops = {
 	.ioctl	= pppoatm_ioctl,
 };
 
-int pppoatm_init(void)
+static int __init pppoatm_init(void)
 {
 	register_atm_ioctl(&pppoatm_ioctl_ops);
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_get_pppoa_info_fn = get_pppoa_info;
+#endif
 	return 0;
 }
 
-void pppoatm_exit(void)
+static void __exit pppoatm_exit(void)
 {
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_get_pppoa_info_fn = NULL;
+#endif
 	deregister_atm_ioctl(&pppoatm_ioctl_ops);
 }
-#if 0
+
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);
-#endif
+
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("RFC2364 PPP over ATM/AAL5");
 MODULE_LICENSE("GPL");

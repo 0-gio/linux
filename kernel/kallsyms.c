@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * kallsyms.c: in-kernel printing of symbolic oopses and stack traces.
  *
@@ -13,6 +12,7 @@
  *      compression (see scripts/kallsyms.c for a more complete description)
  */
 #include <linux/kallsyms.h>
+#include <linux/module.h>
 #include <linux/init.h>
 #include <linux/seq_file.h>
 #include <linux/fs.h>
@@ -20,16 +20,18 @@
 #include <linux/err.h>
 #include <linux/proc_fs.h>
 #include <linux/sched.h>	/* for cond_resched */
+#include <linux/mm.h>
 #include <linux/ctype.h>
 #include <linux/slab.h>
-#include <linux/filter.h>
-#include <linux/ftrace.h>
 #include <linux/compiler.h>
-#include <linux/mm.h>
-#include <linux/vmalloc.h>
-#include <linux/sched/task_stack.h>
-#include <avm/sammel/debug.h>
-#include <avm/sammel/page-trace.h>
+
+#include <asm/sections.h>
+
+#ifdef CONFIG_KALLSYMS_ALL
+#define all_var 1
+#else
+#define all_var 0
+#endif
 
 /*
  * These will be re-linked against their real values
@@ -43,7 +45,7 @@ extern const u8 kallsyms_names[] __weak;
  * Tell the compiler that the count isn't in the small data section if the arch
  * has one (eg: FRV).
  */
-extern const unsigned int kallsyms_num_syms
+extern const unsigned long kallsyms_num_syms
 __attribute__((weak, section(".rodata")));
 
 extern const unsigned long kallsyms_relative_base
@@ -52,7 +54,38 @@ __attribute__((weak, section(".rodata")));
 extern const u8 kallsyms_token_table[] __weak;
 extern const u16 kallsyms_token_index[] __weak;
 
-extern const unsigned int kallsyms_markers[] __weak;
+extern const unsigned long kallsyms_markers[] __weak;
+
+static inline int is_kernel_inittext(unsigned long addr)
+{
+	if (addr >= (unsigned long)_sinittext
+	    && addr <= (unsigned long)_einittext)
+		return 1;
+	return 0;
+}
+
+static inline int is_kernel_text(unsigned long addr)
+{
+	if ((addr >= (unsigned long)_stext && addr <= (unsigned long)_etext) ||
+	    arch_is_kernel_text(addr))
+		return 1;
+	return in_gate_area_no_mm(addr);
+}
+
+static inline int is_kernel(unsigned long addr)
+{
+	if (addr >= (unsigned long)_stext && addr <= (unsigned long)_end)
+		return 1;
+	return in_gate_area_no_mm(addr);
+}
+
+static int is_ksym_addr(unsigned long addr)
+{
+	if (all_var)
+		return is_kernel(addr);
+
+	return is_kernel_text(addr) || is_kernel_inittext(addr);
+}
 
 /*
  * Expand a compressed symbol data into the resulting uncompressed string,
@@ -80,6 +113,11 @@ static unsigned int kallsyms_expand_symbol(unsigned int off,
 	 * For every byte on the compressed symbol data, copy the table
 	 * entry for that byte.
 	 */
+#ifdef CONFIG_KALLSYMS_UNCOMPRESSED
+	memcpy(result, data + 1, len - 1);
+	result += len - 1;
+	len = 0;
+#endif
 	while (len) {
 		tptr = &kallsyms_token_table[kallsyms_token_index[*data]];
 		data++;
@@ -112,6 +150,9 @@ tail:
  */
 static char kallsyms_get_symbol_type(unsigned int off)
 {
+#ifdef CONFIG_KALLSYMS_UNCOMPRESSED
+	return kallsyms_names[off + 1];
+#endif
 	/*
 	 * Get just the first code, look it up in the token table,
 	 * and return the first char from this token.
@@ -246,7 +287,7 @@ static unsigned long get_symbol_pos(unsigned long addr,
 	if (!symbol_end) {
 		if (is_kernel_inittext(addr))
 			symbol_end = (unsigned long)_einittext;
-		else if (IS_ENABLED(CONFIG_KALLSYMS_ALL))
+		else if (all_var)
 			symbol_end = (unsigned long)_end;
 		else
 			symbol_end = (unsigned long)_etext;
@@ -267,13 +308,10 @@ int kallsyms_lookup_size_offset(unsigned long addr, unsigned long *symbolsize,
 				unsigned long *offset)
 {
 	char namebuf[KSYM_NAME_LEN];
+	if (is_ksym_addr(addr))
+		return !!get_symbol_pos(addr, symbolsize, offset);
 
-	if (is_ksym_addr(addr)) {
-		get_symbol_pos(addr, symbolsize, offset);
-		return 1;
-	}
-	return !!module_address_lookup(addr, symbolsize, offset, NULL, namebuf) ||
-	       !!__bpf_address_lookup(addr, symbolsize, offset, namebuf);
+	return !!module_address_lookup(addr, symbolsize, offset, NULL, namebuf);
 }
 
 /*
@@ -288,8 +326,6 @@ const char *kallsyms_lookup(unsigned long addr,
 			    unsigned long *offset,
 			    char **modname, char *namebuf)
 {
-	const char *ret;
-
 	namebuf[KSYM_NAME_LEN - 1] = 0;
 	namebuf[0] = 0;
 
@@ -305,17 +341,9 @@ const char *kallsyms_lookup(unsigned long addr,
 		return namebuf;
 	}
 
-	/* See if it's in a module or a BPF JITed image. */
-	ret = module_address_lookup(addr, symbolsize, offset,
-				    modname, namebuf);
-	if (!ret)
-		ret = bpf_address_lookup(addr, symbolsize,
-					 offset, modname, namebuf);
-
-	if (!ret)
-		ret = ftrace_mod_address_lookup(addr, symbolsize,
-						offset, modname, namebuf);
-	return ret;
+	/* See if it's in a module. */
+	return module_address_lookup(addr, symbolsize, offset, modname,
+				     namebuf);
 }
 
 int lookup_symbol_name(unsigned long addr, char *symname)
@@ -437,282 +465,35 @@ int sprint_backtrace(char *buffer, unsigned long address)
 	return __sprint_symbol(buffer, address, -1, 1);
 }
 
-static void snprint_kaddr(char *buffer, size_t size, unsigned long addr)
+/* Look up a kernel symbol and print it to the kernel messages. */
+void __print_symbol(const char *fmt, unsigned long address)
 {
-	char sym[KSYM_SYMBOL_LEN], saddr[KSYM_SYMBOL_LEN];
-	int ret;
+	char buffer[KSYM_SYMBOL_LEN];
 
-	/*
-	 * If kallsyms_lookup() returns no name, __sprint_symbol() prints
-	 * only the address into sym. However, we only want to use the printed
-	 * string, if it contains more than just the address.
-	 *
-	 * Instead of partially reimplementing __sprint_symbol(), check if the
-	 * content of sym is only the address. To make sure the comparison is
-	 * valid, explicitly use __sprint_symbol() instead of sprint_symbol().
-	 */
-	snprintf(saddr, sizeof(saddr), "0x%lx", addr);
+	sprint_symbol(buffer, address);
 
-	ret = __sprint_symbol(sym, addr, 0, 1);
-	if (ret < 0 || strcmp(sym, saddr) == 0)
-		return;
-
-#ifdef CONFIG_AVM_MODULE_MEM
-/*
- * Include this error to not miss this part if this AVM extension is enabled.
- * See the GRX implementation on how to use get_modulealloc_area().
- */
-#error "resolving avm module mem addresses missing"
-#endif
-
-	/* allow truncating of sym */
-	strscpy(buffer, sym, size);
+	printk(fmt, buffer);
 }
-
-static void snprint_vm_flags(char *buffer, size_t size, unsigned long vm_flags)
-{
-	static const char * const names[] = { "ioremap", "vmalloc", "vmap",
-					      "user", "kasan" };
-	const unsigned long flags[] = { VM_IOREMAP, VM_ALLOC, VM_MAP,
-					VM_USERMAP, VM_KASAN };
-	char *next = buffer;
-	size_t i;
-
-	/*
-	 * This flag shouldn't be used with other flags so check for equality
-	 * instead of bitwise-and.
-	 */
-	if (vm_flags == VM_INVALID) {
-		snprintf(next, size, "no-flags");
-		return;
-	}
-
-	for (i = 0; i < ARRAY_SIZE(flags); i++) {
-		if (vm_flags & flags[i]) {
-			int ret;
-
-			ret = snprintf(next, size, "%s,", names[i]);
-			if (ret < 0 || (size_t)ret >= size)
-				return;
-
-			next += ret;
-			size -= ret;
-		}
-	}
-
-	if (next == buffer)
-		snprintf(next, size, "vm-flags=0x%lx", vm_flags);
-	else
-		/* remove trailing "," of last vm flag */
-		next[-1] = 0;
-}
-
-static void snprint_vmap(char *buffer, size_t size, unsigned long addr)
-{
-	unsigned long start, area_size, caller, vm_flags;
-	char flags_str[64];
-
-	if (get_vmap_area(addr, &start, &area_size, &caller, &vm_flags))
-		return;
-
-	snprint_vm_flags(flags_str, sizeof(flags_str), vm_flags);
-
-	snprintf(buffer, size,
-		 "[%s: size:%lu start:0x%p+0x%lx allocated-by:%pS]",
-		 flags_str,
-		 area_size, (void *)start, addr - start,
-		 (void *)caller);
-}
-
-static int snprint_taskstack_area(char *buffer, size_t size, unsigned long addr)
-{
-	char comm[TASK_COMM_LEN + 10];
-	unsigned long start;
-
-	start = get_taskstack_area(addr, comm, sizeof(comm),
-				   !!object_is_on_stack((void *)addr));
-	if (!start)
-		return 0;
-
-	return snprintf(buffer, size, "[%s: 0x%p+0x%lx]",
-			comm, (void *)start, addr - start);
-}
-
-static int snprint_page(char *buffer, size_t size, unsigned long addr)
-{
-	char sym[KSYM_SYMBOL_LEN];
-	unsigned long flags;
-	struct page *page;
-	struct zone *zone;
-	int ret = 0;
-
-	if (!virt_addr_valid(addr))
-		return 0;
-
-	page = virt_to_head_page((void *)addr);
-	zone = page_zone(page);
-	if (!spin_trylock_irqsave(&zone->lock, flags))
-		return 0;
-
-	if (PageSlab(page)) {
-		unsigned long start, caller, area_size;
-		struct kmem_cache *s;
-		bool allocated;
-
-		if (get_kmem_cache_area(addr, &s, &start, &area_size))
-			goto exit;
-
-		sym[0] = 0;
-		if (!kmem_cache_addr_caller(s, addr, &caller, &allocated))
-			snprintf(sym, sizeof(sym), "%s-by:%pS",
-				 allocated ? "allocated" : "freed",
-				 (void *)caller);
-
-		ret = snprintf(buffer, size,
-			       "[slab: type:%s size:%lu start:0x%p+0x%lx %s]",
-			       kmem_cache_name(s), area_size, (void *)start,
-			       addr - start, sym);
-	} else if (PageReserved(page)) {
-		ret = snprintf(buffer, size, "[page: type:reserved]");
-	} else if (page_ref_count(page)) {
-		char order_buffer[32];
-		unsigned int order;
-		unsigned long pc;
-
-		pc = avm_get_page_current_pc(page);
-
-		sym[0] = 0;
-		if (pc)
-			snprintf(sym, sizeof(sym), "-by:%pS", (void *)pc);
-
-		order = compound_order(page);
-
-		order_buffer[0] = 0;
-		if (order)
-			snprintf(order_buffer, sizeof(order_buffer),
-				 "-O%u[%lu]",
-				 order,
-				 page_to_pfn(virt_to_page(addr)) -
-				 page_to_pfn(page));
-
-		ret = snprintf(buffer, size, "[page%s: type:allocated%s]",
-			       order_buffer, sym);
-	}
-
-exit:
-	spin_unlock_irqrestore(&zone->lock, flags);
-	return ret;
-}
-
-char *snprint_memory_classifier(char *buffer, size_t size, unsigned long addr,
-				bool with_prefix)
-{
-	char *next = buffer;
-
-	if (!size)
-		return buffer;
-
-	buffer[0] = 0;
-	if (with_prefix) {
-		int ret;
-
-		ret = snprintf(buffer, size, "0x%lx ", addr);
-		if (ret < 0 || (size_t)ret >= size)
-			return buffer;
-
-		next += ret;
-		size -= ret;
-	}
-
-	if (is_kernel(addr) || is_module_text_address(addr)) {
-		snprint_kaddr(next, size, addr);
-		return buffer;
-	}
-
-	if (is_vmalloc_addr((void *)addr)) {
-		snprint_vmap(next, size, addr);
-		return buffer;
-	}
-
-	if (snprint_taskstack_area(next, size, addr))
-		return buffer;
-
-	snprint_page(next, size, addr);
-
-	return buffer;
-}
-EXPORT_SYMBOL(snprint_memory_classifier);
+EXPORT_SYMBOL(__print_symbol);
 
 /* To avoid using get_symbol_offset for every symbol, we carry prefix along. */
 struct kallsym_iter {
 	loff_t pos;
-	loff_t pos_arch_end;
-	loff_t pos_mod_end;
-	loff_t pos_ftrace_mod_end;
 	unsigned long value;
 	unsigned int nameoff; /* If iterating in core kernel symbols. */
 	char type;
 	char name[KSYM_NAME_LEN];
 	char module_name[MODULE_NAME_LEN];
 	int exported;
-	int show_value;
 };
-
-int __weak arch_get_kallsym(unsigned int symnum, unsigned long *value,
-			    char *type, char *name)
-{
-	return -EINVAL;
-}
-
-static int get_ksymbol_arch(struct kallsym_iter *iter)
-{
-	int ret = arch_get_kallsym(iter->pos - kallsyms_num_syms,
-				   &iter->value, &iter->type,
-				   iter->name);
-
-	if (ret < 0) {
-		iter->pos_arch_end = iter->pos;
-		return 0;
-	}
-
-	return 1;
-}
 
 static int get_ksymbol_mod(struct kallsym_iter *iter)
 {
-	int ret = module_get_kallsym(iter->pos - iter->pos_arch_end,
-				     &iter->value, &iter->type,
-				     iter->name, iter->module_name,
-				     &iter->exported);
-	if (ret < 0) {
-		iter->pos_mod_end = iter->pos;
+	if (module_get_kallsym(iter->pos - kallsyms_num_syms, &iter->value,
+				&iter->type, iter->name, iter->module_name,
+				&iter->exported) < 0)
 		return 0;
-	}
-
 	return 1;
-}
-
-static int get_ksymbol_ftrace_mod(struct kallsym_iter *iter)
-{
-	int ret = ftrace_mod_get_kallsym(iter->pos - iter->pos_mod_end,
-					 &iter->value, &iter->type,
-					 iter->name, iter->module_name,
-					 &iter->exported);
-	if (ret < 0) {
-		iter->pos_ftrace_mod_end = iter->pos;
-		return 0;
-	}
-
-	return 1;
-}
-
-static int get_ksymbol_bpf(struct kallsym_iter *iter)
-{
-	strlcpy(iter->module_name, "bpf", MODULE_NAME_LEN);
-	iter->exported = 0;
-	return bpf_get_kallsym(iter->pos - iter->pos_ftrace_mod_end,
-			       &iter->value, &iter->type,
-			       iter->name) < 0 ? 0 : 1;
 }
 
 /* Returns space to next name. */
@@ -735,43 +516,16 @@ static void reset_iter(struct kallsym_iter *iter, loff_t new_pos)
 	iter->name[0] = '\0';
 	iter->nameoff = get_symbol_offset(new_pos);
 	iter->pos = new_pos;
-	if (new_pos == 0) {
-		iter->pos_arch_end = 0;
-		iter->pos_mod_end = 0;
-		iter->pos_ftrace_mod_end = 0;
-	}
-}
-
-/*
- * The end position (last + 1) of each additional kallsyms section is recorded
- * in iter->pos_..._end as each section is added, and so can be used to
- * determine which get_ksymbol_...() function to call next.
- */
-static int update_iter_mod(struct kallsym_iter *iter, loff_t pos)
-{
-	iter->pos = pos;
-
-	if ((!iter->pos_arch_end || iter->pos_arch_end > pos) &&
-	    get_ksymbol_arch(iter))
-		return 1;
-
-	if ((!iter->pos_mod_end || iter->pos_mod_end > pos) &&
-	    get_ksymbol_mod(iter))
-		return 1;
-
-	if ((!iter->pos_ftrace_mod_end || iter->pos_ftrace_mod_end > pos) &&
-	    get_ksymbol_ftrace_mod(iter))
-		return 1;
-
-	return get_ksymbol_bpf(iter);
 }
 
 /* Returns false if pos at or past end of file. */
 static int update_iter(struct kallsym_iter *iter, loff_t pos)
 {
 	/* Module symbols can be accessed randomly. */
-	if (pos >= kallsyms_num_syms)
-		return update_iter_mod(iter, pos);
+	if (pos >= kallsyms_num_syms) {
+		iter->pos = pos;
+		return get_ksymbol_mod(iter);
+	}
 
 	/* If we're not on the desired position, reset to new position. */
 	if (pos != iter->pos)
@@ -805,14 +559,11 @@ static void s_stop(struct seq_file *m, void *p)
 
 static int s_show(struct seq_file *m, void *p)
 {
-	void *value;
 	struct kallsym_iter *iter = m->private;
 
 	/* Some debugging symbols have no name.  Ignore them. */
 	if (!iter->name[0])
 		return 0;
-
-	value = iter->show_value ? (void *)iter->value : NULL;
 
 	if (iter->module_name[0]) {
 		char type;
@@ -823,10 +574,10 @@ static int s_show(struct seq_file *m, void *p)
 		 */
 		type = iter->exported ? toupper(iter->type) :
 					tolower(iter->type);
-		seq_printf(m, "%px %c %s\t[%s]\n", value,
+		seq_printf(m, "%pK %c %s\t[%s]\n", (void *)iter->value,
 			   type, iter->name, iter->module_name);
 	} else
-		seq_printf(m, "%px %c %s\n", value,
+		seq_printf(m, "%pK %c %s\n", (void *)iter->value,
 			   iter->type, iter->name);
 	return 0;
 }
@@ -837,41 +588,6 @@ static const struct seq_operations kallsyms_op = {
 	.stop = s_stop,
 	.show = s_show
 };
-
-static inline int kallsyms_for_perf(void)
-{
-#ifdef CONFIG_PERF_EVENTS
-	extern int sysctl_perf_event_paranoid;
-	if (sysctl_perf_event_paranoid <= 1)
-		return 1;
-#endif
-	return 0;
-}
-
-/*
- * We show kallsyms information even to normal users if we've enabled
- * kernel profiling and are explicitly not paranoid (so kptr_restrict
- * is clear, and sysctl_perf_event_paranoid isn't set).
- *
- * Otherwise, require CAP_SYSLOG (assuming kptr_restrict isn't set to
- * block even that).
- */
-bool kallsyms_show_value(const struct cred *cred)
-{
-	switch (kptr_restrict) {
-	case 0:
-		if (kallsyms_for_perf())
-			return true;
-	/* fallthrough */
-	case 1:
-		if (security_capable(cred, &init_user_ns, CAP_SYSLOG,
-				     CAP_OPT_NOAUDIT) == 0)
-			return true;
-	/* fallthrough */
-	default:
-		return false;
-	}
-}
 
 static int kallsyms_open(struct inode *inode, struct file *file)
 {
@@ -886,11 +602,6 @@ static int kallsyms_open(struct inode *inode, struct file *file)
 		return -ENOMEM;
 	reset_iter(iter, 0);
 
-	/*
-	 * Instead of checking this on every s_show() call, cache
-	 * the result here at open time.
-	 */
-	iter->show_value = kallsyms_show_value(file->f_cred);
 	return 0;
 }
 

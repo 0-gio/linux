@@ -36,7 +36,6 @@ static inline void put_task_stack(struct task_struct *tsk)
 #ifdef CONFIG_VMAP_STACK
 #define stack_addr_to_pfn(addr) vmalloc_to_pfn(addr)
 #elif defined(CONFIG_X86) || defined(CONFIG_MIPS) /* WTF, no virt_to_pfn */
-#include <asm/io.h>
 #define stack_addr_to_pfn(addr) PFN_DOWN(virt_to_phys(addr))
 #else
 #define stack_addr_to_pfn(addr) virt_to_pfn(addr)
@@ -102,8 +101,9 @@ static int get_taskstack_minfree(char *comm, int *pid,
 				       min_pid = 0;
 	struct task_struct *g, *task, *err_task = NULL, *prev_task = NULL, *min_task = NULL;
 
-	if (comm)
+	if (comm) {
 		comm[0] = 0;
+	}
 
 	if (!rte_tasklist_read_trylock())
 		return -EBUSY;
@@ -144,8 +144,9 @@ static int get_taskstack_minfree(char *comm, int *pid,
 		put_task_stack(task);
 	}
 stackfree_return:
-	if (min_task && comm)
-		strscpy(comm, min_task->comm, TASK_COMM_LEN);
+	if (min_task && comm) {
+		strlcpy(comm, min_task->comm, TASK_COMM_LEN);
+	}
 	rte_tasklist_read_unlock();
 	if (pid)
 		*pid = min_pid;
@@ -200,8 +201,9 @@ static unsigned long check_task_area(struct task_struct *task,
 {
 	if ((addr >= (unsigned long)task) &&
 	    (addr < (unsigned long)(task + 1))) {
-		if (comm)
+		if (comm) {
 			snprintf(comm, commlen, "task_struct(%s)", task->comm);
+		}
 		return (unsigned long)task;
 	}
 	return 0;
@@ -244,8 +246,9 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
 
 	if (only_current) {
 		start = check_task_area(current, addr, comm, commlen);
-		if (start)
+		if (start) {
 			return start;
+		}
 		return check_stack_area(current, addr, comm, commlen);
 	}
 
@@ -285,8 +288,9 @@ static void avm_stack_all_tasks(struct seq_file *seq, void *priv)
 	char comm[TASK_COMM_LEN];
 	int min_stack_free, pid;
 
-	if (!seq)
+	if (!seq) {
 		return;
+	}
 	min_stack_free = get_taskstack_minfree(comm, &pid, seq);
 	switch (min_stack_free) {
 	case -EBUSY:

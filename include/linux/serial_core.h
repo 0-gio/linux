@@ -1,15 +1,27 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  *  linux/drivers/char/serial_core.h
  *
  *  Copyright (C) 2000 Deep Blue Solutions Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 #ifndef LINUX_SERIAL_CORE_H
 #define LINUX_SERIAL_CORE_H
 
-#include <linux/bitops.h>
+
 #include <linux/compiler.h>
-#include <linux/console.h>
 #include <linux/interrupt.h>
 #include <linux/circ_buf.h>
 #include <linux/spinlock.h>
@@ -32,7 +44,7 @@ struct device;
 
 /*
  * This structure describes all the operations that can be done on the
- * physical hardware.  See Documentation/driver-api/serial/driver.rst for details.
+ * physical hardware.  See Documentation/serial/driver for details.
  */
 struct uart_ops {
 	unsigned int	(*tx_empty)(struct uart_port *);
@@ -99,8 +111,8 @@ struct uart_icount {
 	__u32	buf_overrun;
 };
 
-typedef unsigned int __bitwise upf_t;
-typedef unsigned int __bitwise upstat_t;
+typedef unsigned int __bitwise__ upf_t;
+typedef unsigned int __bitwise__ upstat_t;
 
 struct uart_port {
 	spinlock_t		lock;			/* port lock */
@@ -111,17 +123,8 @@ struct uart_port {
 	void			(*set_termios)(struct uart_port *,
 				               struct ktermios *new,
 				               struct ktermios *old);
-	void			(*set_ldisc)(struct uart_port *,
-					     struct ktermios *);
 	unsigned int		(*get_mctrl)(struct uart_port *);
 	void			(*set_mctrl)(struct uart_port *, unsigned int);
-	unsigned int		(*get_divisor)(struct uart_port *,
-					       unsigned int baud,
-					       unsigned int *frac);
-	void			(*set_divisor)(struct uart_port *,
-					       unsigned int baud,
-					       unsigned int quot,
-					       unsigned int quot_frac);
 	int			(*startup)(struct uart_port *port);
 	void			(*shutdown)(struct uart_port *port);
 	void			(*throttle)(struct uart_port *port);
@@ -132,8 +135,6 @@ struct uart_port {
 	void			(*handle_break)(struct uart_port *);
 	int			(*rs485_config)(struct uart_port *,
 						struct serial_rs485 *rs485);
-	int			(*iso7816_config)(struct uart_port *,
-						  struct serial_iso7816 *iso7816);
 	unsigned int		irq;			/* irq number */
 	unsigned long		irqflags;		/* irq flags  */
 	unsigned int		uartclk;		/* base uart clock */
@@ -141,7 +142,7 @@ struct uart_port {
 	unsigned char		x_char;			/* xon/xoff char */
 	unsigned char		regshift;		/* reg offset shift */
 	unsigned char		iotype;			/* io access style */
-	unsigned char		quirks;			/* internal quirks */
+	unsigned char		unused1;
 
 #define UPIO_PORT		(SERIAL_IO_PORT)	/* 8b I/O port access */
 #define UPIO_HUB6		(SERIAL_IO_HUB6)	/* Hub6 ISA card */
@@ -151,9 +152,6 @@ struct uart_port {
 #define UPIO_TSI		(SERIAL_IO_TSI)		/* Tsi108/109 type IO */
 #define UPIO_MEM32BE		(SERIAL_IO_MEM32BE)	/* 32b big endian */
 #define UPIO_MEM16		(SERIAL_IO_MEM16)	/* 16b little endian */
-
-	/* quirks must be updated while holding port mutex */
-#define UPQ_NO_TXEN_TEST	BIT(0)
 
 	unsigned int		read_status_mask;	/* driver specific */
 	unsigned int		ignore_status_mask;	/* driver specific */
@@ -176,6 +174,7 @@ struct uart_port {
 	 * [for bit definitions in the UPF_CHANGE_MASK]
 	 *
 	 * Bits [0..UPF_LAST_USER] are userspace defined/visible/changeable
+	 * except bit 15 (UPF_NO_TXEN_TEST) which is masked off.
 	 * The remaining bits are serial-core specific and not modifiable by
 	 * userspace.
 	 */
@@ -192,9 +191,10 @@ struct uart_port {
 #define UPF_SPD_SHI		((__force upf_t) ASYNC_SPD_SHI        /* 12 */ )
 #define UPF_LOW_LATENCY		((__force upf_t) ASYNC_LOW_LATENCY    /* 13 */ )
 #define UPF_BUGGY_UART		((__force upf_t) ASYNC_BUGGY_UART     /* 14 */ )
+#define UPF_NO_TXEN_TEST	((__force upf_t) (1 << 15))
 #define UPF_MAGIC_MULTIPLIER	((__force upf_t) ASYNC_MAGIC_MULTIPLIER /* 16 */ )
+#define UPF_AVM_POLLING		((__force upf_t) (1 << 17))
 
-#define UPF_NO_THRE_TEST	((__force upf_t) (1 << 19))
 /* Port has hardware-assisted h/w flow control */
 #define UPF_AUTO_CTS		((__force upf_t) (1 << 20))
 #define UPF_AUTO_RTS		((__force upf_t) (1 << 21))
@@ -231,7 +231,6 @@ struct uart_port {
 #define UPSTAT_AUTORTS		((__force upstat_t) (1 << 2))
 #define UPSTAT_AUTOCTS		((__force upstat_t) (1 << 3))
 #define UPSTAT_AUTOXOFF		((__force upstat_t) (1 << 4))
-#define UPSTAT_SYNC_FIFO	((__force upstat_t) (1 << 5))
 
 	int			hw_stopped;		/* sw-assisted CTS flow state */
 	unsigned int		mctrl;			/* current modem ctrl settings */
@@ -246,93 +245,13 @@ struct uart_port {
 	struct device		*dev;			/* parent device */
 	unsigned char		hub6;			/* this should be in the 8250 driver */
 	unsigned char		suspended;
+	unsigned char		irq_wake;
 	unsigned char		unused[2];
-	const char		*name;			/* port name */
 	struct attribute_group	*attr_group;		/* port specific attributes */
 	const struct attribute_group **tty_groups;	/* all attributes (serial core use only) */
 	struct serial_rs485     rs485;
-	struct serial_iso7816   iso7816;
 	void			*private_data;		/* generic platform data pointer */
 };
-
-/**
- * uart_port_lock - Lock the UART port
- * @up:		Pointer to UART port structure
- */
-static inline void uart_port_lock(struct uart_port *up)
-{
-	spin_lock(&up->lock);
-}
-
-/**
- * uart_port_lock_irq - Lock the UART port and disable interrupts
- * @up:		Pointer to UART port structure
- */
-static inline void uart_port_lock_irq(struct uart_port *up)
-{
-	spin_lock_irq(&up->lock);
-}
-
-/**
- * uart_port_lock_irqsave - Lock the UART port, save and disable interrupts
- * @up:		Pointer to UART port structure
- * @flags:	Pointer to interrupt flags storage
- */
-static inline void uart_port_lock_irqsave(struct uart_port *up, unsigned long *flags)
-{
-	spin_lock_irqsave(&up->lock, *flags);
-}
-
-/**
- * uart_port_trylock - Try to lock the UART port
- * @up:		Pointer to UART port structure
- *
- * Returns: True if lock was acquired, false otherwise
- */
-static inline bool uart_port_trylock(struct uart_port *up)
-{
-	return spin_trylock(&up->lock);
-}
-
-/**
- * uart_port_trylock_irqsave - Try to lock the UART port, save and disable interrupts
- * @up:		Pointer to UART port structure
- * @flags:	Pointer to interrupt flags storage
- *
- * Returns: True if lock was acquired, false otherwise
- */
-static inline bool uart_port_trylock_irqsave(struct uart_port *up, unsigned long *flags)
-{
-	return spin_trylock_irqsave(&up->lock, *flags);
-}
-
-/**
- * uart_port_unlock - Unlock the UART port
- * @up:		Pointer to UART port structure
- */
-static inline void uart_port_unlock(struct uart_port *up)
-{
-	spin_unlock(&up->lock);
-}
-
-/**
- * uart_port_unlock_irq - Unlock the UART port and re-enable interrupts
- * @up:		Pointer to UART port structure
- */
-static inline void uart_port_unlock_irq(struct uart_port *up)
-{
-	spin_unlock_irq(&up->lock);
-}
-
-/**
- * uart_port_unlock_irqrestore - Unlock the UART port, restore interrupts
- * @up:		Pointer to UART port structure
- * @flags:	The saved interrupt flags for restore
- */
-static inline void uart_port_unlock_irqrestore(struct uart_port *up, unsigned long flags)
-{
-	spin_unlock_irqrestore(&up->lock, flags);
-}
 
 static inline int serial_port_in(struct uart_port *up, int offset)
 {
@@ -480,10 +399,10 @@ extern int of_setup_earlycon(const struct earlycon_id *match,
 			     const char *options);
 
 #ifdef CONFIG_SERIAL_EARLYCON
-extern bool earlycon_acpi_spcr_enable __initdata;
+extern bool earlycon_init_is_deferred __initdata;
 int setup_earlycon(char *buf);
 #else
-static const bool earlycon_acpi_spcr_enable EARLYCON_USED_OR_UNUSED;
+static const bool earlycon_init_is_deferred;
 static inline int setup_earlycon(char *buf) { return 0; }
 #endif
 
@@ -491,7 +410,7 @@ struct uart_port *uart_get_console(struct uart_port *ports, int nr,
 				   struct console *c);
 int uart_parse_earlycon(char *p, unsigned char *iotype, resource_size_t *addr,
 			char **options);
-void uart_parse_options(const char *options, int *baud, int *parity, int *bits,
+void uart_parse_options(char *options, int *baud, int *parity, int *bits,
 			int *flow);
 int uart_set_options(struct uart_port *port, struct console *co, int baud,
 		     int parity, int bits, int flow);
@@ -638,19 +557,5 @@ static inline int uart_handle_break(struct uart_port *port)
 #define UART_ENABLE_MS(port,cflag)	((port)->flags & UPF_HARDPPS_CD || \
 					 (cflag) & CRTSCTS || \
 					 !((cflag) & CLOCAL))
-
-void uart_get_rs485_mode(struct device *dev, struct serial_rs485 *rs485conf);
-
-/* for Piglet - serial_core.c */
-#if IS_ENABLED(CONFIG_AVM_TTY_POLLING)
-struct polling_tty_port;
-
-struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname);
-int  avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
-			    int parity, int bits, int flow);
-void avm_tty_poll_release(struct polling_tty_port *pport);
-int  avm_tty_poll_get_char(struct polling_tty_port *pport);
-void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c);
-#endif
 
 #endif /* LINUX_SERIAL_CORE_H */

@@ -64,7 +64,7 @@ MODULE_ALIAS("arusb_lnx");
  * http://wireless.kernel.org/en/users/Drivers/ar9170/devices ),
  * whenever you add a new device.
  */
-static const struct usb_device_id carl9170_usb_ids[] = {
+static struct usb_device_id carl9170_usb_ids[] = {
 	/* Atheros 9170 */
 	{ USB_DEVICE(0x0cf3, 0x9170) },
 	/* Atheros TG121N */
@@ -438,21 +438,14 @@ static void carl9170_usb_rx_complete(struct urb *urb)
 
 		if (atomic_read(&ar->rx_anch_urbs) == 0) {
 			/*
-			 * At this point, either the system is too slow to
-			 * cope with the enormous workload (so we have simply
-			 * run out of active rx urbs and this unfortunately
-			 * leads to an unpredictable device), or the device
-			 * is not fully functional after an unsuccessful
-			 * firmware loading attempts (so it doesn't pass
-			 * ieee80211_register_hw() and there is no internal
-			 * workqueue at all).
+			 * The system is too slow to cope with
+			 * the enormous workload. We have simply
+			 * run out of active rx urbs and this
+			 * unfortunately leads to an unpredictable
+			 * device.
 			 */
 
-			if (ar->registered)
-				ieee80211_queue_work(ar->hw, &ar->ping_work);
-			else
-				pr_warn_once("device %s is not registered\n",
-					     dev_name(&ar->udev->dev));
+			ieee80211_queue_work(ar->hw, &ar->ping_work);
 		}
 	} else {
 		/*
@@ -1076,38 +1069,6 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 			ar->usb_ep_cmd_is_bulk = true;
 	}
 
-	/* Verify that all expected endpoints are present */
-	if (ar->usb_ep_cmd_is_bulk) {
-		u8 bulk_ep_addr[] = {
-			AR9170_USB_EP_RX | USB_DIR_IN,
-			AR9170_USB_EP_TX | USB_DIR_OUT,
-			AR9170_USB_EP_CMD | USB_DIR_OUT,
-			0};
-		u8 int_ep_addr[] = {
-			AR9170_USB_EP_IRQ | USB_DIR_IN,
-			0};
-		if (!usb_check_bulk_endpoints(intf, bulk_ep_addr) ||
-		    !usb_check_int_endpoints(intf, int_ep_addr))
-			err = -ENODEV;
-	} else {
-		u8 bulk_ep_addr[] = {
-			AR9170_USB_EP_RX | USB_DIR_IN,
-			AR9170_USB_EP_TX | USB_DIR_OUT,
-			0};
-		u8 int_ep_addr[] = {
-			AR9170_USB_EP_IRQ | USB_DIR_IN,
-			AR9170_USB_EP_CMD | USB_DIR_OUT,
-			0};
-		if (!usb_check_bulk_endpoints(intf, bulk_ep_addr) ||
-		    !usb_check_int_endpoints(intf, int_ep_addr))
-			err = -ENODEV;
-	}
-
-	if (err) {
-		carl9170_free(ar);
-		return err;
-	}
-
 	usb_set_intfdata(intf, ar);
 	SET_IEEE80211_DEV(ar->hw, &intf->dev);
 
@@ -1146,10 +1107,12 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 static void carl9170_usb_disconnect(struct usb_interface *intf)
 {
 	struct ar9170 *ar = usb_get_intfdata(intf);
+	struct usb_device *udev;
 
 	if (WARN_ON(!ar))
 		return;
 
+	udev = ar->udev;
 	wait_for_completion(&ar->fw_load_wait);
 
 	if (IS_INITIALIZED(ar)) {

@@ -18,9 +18,7 @@
 #include <avm/tffs/tffs.h>
 #include <linux/zlib.h>
 #include <linux/version.h>
-#if defined(CONFIG_TFFS_EFI_SYNC)
 #include <linux/env.h>
-#endif
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -43,11 +41,9 @@ MODULE_VERSION(TFFS3_MODULE_VERSION);
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+static void tffs_cleanup(void);
 
 struct tffs_cdev tffs;
-
-static const struct tffs_name_table tffs_fs_name_table[] =
-	TFFS_FS_NAMETABLE_INITIALIZER;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -100,6 +96,7 @@ static int tffs_thread(void *data)
 	pr_info("[%s] event thread dead\n", __func__);
 
 	my_tffs->thread_state = tffs3_thread_state_down;
+	my_tffs->kthread      = NULL;
 
 	return result;
 }
@@ -125,96 +122,90 @@ void tffs_send_event(unsigned long event)
 	wake_up_interruptible_sync(&tffs.event_wq);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void tffs_init_cleanup(void)
+{
+#if defined(CONFIG_PROC_FS)
+	tffs_proc_remove(&tffs);
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
+
+	device_destroy(tffs.osclass, tffs.device);
+	device_destroy(tffs.osclass, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_PANIC_LOG));
+	device_destroy(tffs.osclass, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_USER_LOG));
+	class_destroy(tffs.osclass);
+
+	if (tffs.cdev_ticfg) {
+		kobject_put(&tffs.cdev_ticfg->kobj);
+		cdev_del(tffs.cdev_ticfg);
+	}
+
+	if (tffs.cdev) {
+		kobject_put(&tffs.cdev->kobj);
+		cdev_del(tffs.cdev);
+	}
+	unregister_chrdev_region(tffs.device, 1);
+}
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-
-#ifdef CONFIG_TFFS_HAS_CONFIG_FILES
-static void __tffs_init tffs_create_config_files(void)
-{
-	const struct tffs_name_table *tbl;
-	struct device *dev;
-	dev_t devt;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(tffs_fs_name_table); ++i) {
-		tbl = &tffs_fs_name_table[i];
-		devt = MKDEV(MAJOR(tffs.device), tbl->id);
-
-		dev = device_create(tffs.osclass, NULL, devt, NULL,
-				    "%s/%s", TFFS_ROOT_DIR, tbl->name);
-		if (IS_ERR(dev))
-			pr_err("Error creating device %s/%s: %ld\n",
-			       TFFS_ROOT_DIR, tbl->name, PTR_ERR(dev));
-	}
-}
-#else
-static void __tffs_init tffs_create_config_files(void) { }
-#endif
 
 static int __tffs_init tffs_do_init(void)
 {
 	unsigned int dummy __maybe_unused;
-	const char *action;
-	struct device *dev;
-	int major;
 	int reason;
 
 	memset(&tffs, 0x0, sizeof(tffs));
 
+	tffs.device = MKDEV(0, 0);
 	/*--- reason = register_chrdev_region(tffs.device, 1, "tffs"); ---*/
-	major = register_chrdev(0, "tffs", &tffs_fops);
-	if (major < 0) {
-		pr_err("[%s] __register_chrdev failed: %d\n", __func__, major);
-		return major;
+	reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs");
+	if (reason < 0) {
+		pr_err("[%s] register_chrdev_region failed: reason %d!\n", __func__, reason);
+		return reason;
 	}
-	tffs.device = MKDEV(major, 0);
 
-	reason = -ENODEV;
+	tffs.cdev_ticfg = 0;
+	tffs.cdev	= cdev_alloc();
+	if (!tffs.cdev) {
+		pr_debug("[tffs] cdev_alloc failed!\n");
+		tffs_cleanup();
+		return -ENODEV;
+	}
+
+	tffs.cdev->owner = tffs_fops.owner;
+	tffs.cdev->ops	 = &tffs_fops;
+	kobject_set_name(&(tffs.cdev->kobj), "tffs0");
+
+	if (cdev_add(tffs.cdev, tffs.device, 256)) {
+		pr_debug("[tffs] cdev_add failed!\n");
+		tffs_cleanup();
+		tffs_init_cleanup();
+		return -ENODEV;
+	}
 
 	init_waitqueue_head(&tffs.event_wq);
 
 	if (TFFS3_Init()) {
-		action = "Calling TFFS_Init";
-		goto unregister_chrdev;
+		tffs_cleanup();
+		tffs_init_cleanup();
+		pr_debug("[tffs] TFFS_Init failed!\n");
+		return -ENODEV;
 	}
 
 	pr_debug("[tffs] Character device init successful\n");
 
 	tffs.thread_state = tffs3_thread_state_off;
 	tffs.kthread	  = kthread_run(tffs_thread, (void *)&tffs, "tffsd");
-	if ((reason = PTR_ERR_OR_ZERO(tffs.kthread))) {
-		action = "Creating kthread";
-		goto unregister_chrdev;
-	}
-
-	tffs.osclass = class_create(THIS_MODULE, "tffs");
-	if ((reason = PTR_ERR_OR_ZERO(tffs.osclass))) {
-		action = "Creating class";
-		goto stop_kthread;
-	}
-
-	action = "Creating devices";
-	dev = device_create(tffs.osclass, NULL, tffs.device, NULL, "tffs");
-	if ((reason = PTR_ERR_OR_ZERO(dev)))
-		goto destroy_class;
-	dev = device_create(tffs.osclass, NULL,
-			    MKDEV(major, FLASH_FS_ID_PANIC_LOG),
-			    NULL, "tffs_panic");
-	if ((reason = PTR_ERR_OR_ZERO(dev)))
-		goto destroy_devs1;
-	dev = device_create(tffs.osclass, NULL,
-			    MKDEV(major, FLASH_FS_ID_USER_LOG),
-			    NULL, "tffs_userlog");
-	if ((reason = PTR_ERR_OR_ZERO(dev)))
-		goto destroy_devs2;
+	BUG_ON((tffs.kthread == NULL) || IS_ERR((void *)tffs.kthread));
+	pr_info("TFFS: tiny flash file system driver. GPL (c) AVM Berlin (Version %s)\n",
+		TFFS3_MODULE_VERSION);
 
 #ifdef CONFIG_PROC_FS
 	tffs_proc_init(&tffs);
 #endif
-	avm_urlader_env_init();
 
-	pr_info("TFFS: tiny flash file system driver. GPL (c) AVM Berlin (Version %s)\n",
-		TFFS3_MODULE_VERSION);
+	avm_urlader_env_init();
 
 #if defined(CONFIG_TFFS_EFI_SYNC)
 	/* Check for TFFS marker set by bootloader. If this is found, the *\
@@ -226,25 +217,15 @@ static int __tffs_init tffs_do_init(void)
 	}
 #endif
 
+	tffs.osclass = class_create(THIS_MODULE, "tffs");
+	device_create(tffs.osclass, NULL, tffs.device, NULL, "tffs");
+	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_PANIC_LOG), NULL, "tffs_panic");
+	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_USER_LOG), NULL, "tffs_userlog");
+
 	if (tffs_erase_stat_init())
 		pr_err("[%s] Failed to init NAND erase_cnt stats\n", __func__);
 
-	tffs_create_config_files();
-
 	return 0;
-
-destroy_devs2:
-	device_destroy(tffs.osclass, MKDEV(major, FLASH_FS_ID_PANIC_LOG));
-destroy_devs1:
-	device_destroy(tffs.osclass, tffs.device);
-destroy_class:
-	class_destroy(tffs.osclass);
-stop_kthread:
-	kthread_stop(tffs.kthread);
-unregister_chrdev:
-	unregister_chrdev(major, "tffs");
-	pr_err("Error initializing tffs: %s: %d\n", action, reason);
-	return reason;
 }
 
 #ifdef CONFIG_TFFS_AUTO_INIT
@@ -260,3 +241,11 @@ int tffs_init(void)
 	return tffs_do_init();
 }
 #endif
+
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+static void tffs_cleanup(void)
+{
+}
+
+module_exit(tffs_cleanup);

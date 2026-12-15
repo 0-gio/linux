@@ -3613,10 +3613,6 @@ int ntfs_attr_inconsistent(const struct ATTR_RECORD *a, const MFT_REF mref)
 			if (a->non_resident
 			    || (le32_to_cpu(a->value_length)
 				< offsetof(struct INDEX_ROOT, index.reserved))
-			    || (le32_to_cpu(ir->index_block_size)
-				< NTFS_BLOCK_SIZE)
-			    || (le32_to_cpu(ir->index_block_size)
-				& (le32_to_cpu(ir->index_block_size) - 1))
 			    || (le32_to_cpu(ir->index.entries_offset)
 				< sizeof(struct INDEX_HEADER))
 			    || (le32_to_cpu(ir->index.index_length)
@@ -3629,8 +3625,6 @@ int ntfs_attr_inconsistent(const struct ATTR_RECORD *a, const MFT_REF mref)
 				antfs_log_error("Corrupt index root"
 						" in MFT record %lld.\n",
 						(long long)inum);
-				ret = -EIO;
-			} else if (ntfs_ie_stream_inconsistent(&ir->index, inum)) {
 				ret = -EIO;
 			}
 			break;

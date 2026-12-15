@@ -60,8 +60,9 @@ struct avm_event_message *recv_msg(struct _event_node_ctrl *pctrl)
 	struct avm_event_message *pmsg;
 	unsigned int len;
 
-	if (!msg)
+	if (msg == NULL) {
 		msg = calloc(1, sizeof(struct avm_event_message));
+	}
 	len = read(pipefd[0], msg, sizeof(struct avm_event_message));
 	if (len == sizeof(struct avm_event_message)) {
 		printf("####[%u]rcv msg %x: '%s' flags=%x rh=%x th=%x pos=%d\n",
@@ -81,11 +82,13 @@ static void prepare_all(char *exec, int child)
 	int pid, result;
 	if (child == 0) {
 		result = mkfifo("event_fifo_1", S_IRUSR | S_IWUSR);
-		if (result < 0)
+		if (result < 0) {
 			perror("mkfifo");
+		}
 		result = mkfifo("event_fifo_2", S_IRUSR | S_IWUSR);
-		if (result < 0)
+		if (result < 0) {
 			perror("mkfifo");
+		}
 		exec = strdup(exec);
 		/*--- spawn process ---*/
 		pid = fork();
@@ -179,8 +182,9 @@ int main(int argc, char *argv[])
 			}
 			break;
 		case 7:
-			if (event_handle)
+			if (event_handle) {
 				avm_event_source_release(event_handle);
+			}
 			break;
 		case 10:
 			avm_event_sink_release(sink_handle);

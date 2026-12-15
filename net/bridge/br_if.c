@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Userspace interface
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/kernel.h>
@@ -18,14 +22,11 @@
 #include <linux/rtnetlink.h>
 #include <linux/if_ether.h>
 #include <linux/slab.h>
-#include <net/dsa.h>
 #include <net/sock.h>
 #include <linux/if_vlan.h>
 #include <net/switchdev.h>
-#include <net/net_namespace.h>
 
 #include "br_private.h"
-#include "ecnt_br.h"
 
 /*
  * Determine initial path cost based on speed.
@@ -62,7 +63,7 @@ static int port_cost(struct net_device *dev)
 
 
 /* Check for port carrier transitions. */
-void br_port_carrier_check(struct net_bridge_port *p, bool *notified)
+void br_port_carrier_check(struct net_bridge_port *p)
 {
 	struct net_device *dev = p->dev;
 	struct net_bridge *br = p->br;
@@ -71,21 +72,16 @@ void br_port_carrier_check(struct net_bridge_port *p, bool *notified)
 	    netif_running(dev) && netif_oper_up(dev))
 		p->path_cost = port_cost(dev);
 
-	*notified = false;
 	if (!netif_running(br->dev))
 		return;
 
 	spin_lock_bh(&br->lock);
 	if (netif_running(dev) && netif_oper_up(dev)) {
-		if (p->state == BR_STATE_DISABLED) {
+		if (p->state == BR_STATE_DISABLED)
 			br_stp_enable_port(p);
-			*notified = true;
-		}
 	} else {
-		if (p->state != BR_STATE_DISABLED) {
+		if (p->state != BR_STATE_DISABLED)
 			br_stp_disable_port(p);
-			*notified = true;
-		}
 	}
 	spin_unlock_bh(&br->lock);
 }
@@ -141,7 +137,7 @@ void br_manage_promisc(struct net_bridge *br)
 	/* If vlan filtering is disabled or bridge interface is placed
 	 * into promiscuous mode, place all ports in promiscuous mode.
 	 */
-	if ((br->dev->flags & IFF_PROMISC) || !br_vlan_enabled(br->dev))
+	if ((br->dev->flags & IFF_PROMISC) || !br_vlan_enabled(br))
 		set_all = true;
 
 	list_for_each_entry(p, &br->port_list, list) {
@@ -158,66 +154,13 @@ void br_manage_promisc(struct net_bridge *br)
 			 * This lets us disable promiscuous mode and write
 			 * this config to hw.
 			 */
-			if ((p->dev->priv_flags & IFF_UNICAST_FLT) &&
-			    (br->auto_cnt == 0 ||
-			     (br->auto_cnt == 1 && br_auto_port(p))))
+			if (br->auto_cnt == 0 ||
+			    (br->auto_cnt == 1 && br_auto_port(p)))
 				br_port_clear_promisc(p);
 			else
 				br_port_set_promisc(p);
 		}
 	}
-}
-
-int nbp_backup_change(struct net_bridge_port *p,
-		      struct net_device *backup_dev)
-{
-	struct net_bridge_port *old_backup = rtnl_dereference(p->backup_port);
-	struct net_bridge_port *backup_p = NULL;
-
-	ASSERT_RTNL();
-
-	if (backup_dev) {
-		if (!netif_is_bridge_port(backup_dev))
-			return -ENOENT;
-
-		backup_p = br_port_get_rtnl(backup_dev);
-		if (backup_p->br != p->br)
-			return -EINVAL;
-	}
-
-	if (p == backup_p)
-		return -EINVAL;
-
-	if (old_backup == backup_p)
-		return 0;
-
-	/* if the backup link is already set, clear it */
-	if (old_backup)
-		old_backup->backup_redirected_cnt--;
-
-	if (backup_p)
-		backup_p->backup_redirected_cnt++;
-	rcu_assign_pointer(p->backup_port, backup_p);
-
-	return 0;
-}
-
-static void nbp_backup_clear(struct net_bridge_port *p)
-{
-	nbp_backup_change(p, NULL);
-	if (p->backup_redirected_cnt) {
-		struct net_bridge_port *cur_p;
-
-		list_for_each_entry(cur_p, &p->br->port_list, list) {
-			struct net_bridge_port *backup_p;
-
-			backup_p = rtnl_dereference(cur_p->backup_port);
-			if (backup_p == p)
-				nbp_backup_change(cur_p, NULL);
-		}
-	}
-
-	WARN_ON(rcu_access_pointer(p->backup_port) || p->backup_redirected_cnt);
 }
 
 static void nbp_update_port_count(struct net_bridge *br)
@@ -255,19 +198,11 @@ static void release_nbp(struct kobject *kobj)
 	kfree(p);
 }
 
-static void brport_get_ownership(struct kobject *kobj, kuid_t *uid, kgid_t *gid)
-{
-	struct net_bridge_port *p = kobj_to_brport(kobj);
-
-	net_ns_get_ownership(dev_net(p->dev), uid, gid);
-}
-
 static struct kobj_type brport_ktype = {
 #ifdef CONFIG_SYSFS
 	.sysfs_ops = &brport_sysfs_ops,
 #endif
 	.release = release_nbp,
-	.get_ownership = brport_get_ownership,
 };
 
 static void destroy_nbp(struct net_bridge_port *p)
@@ -327,6 +262,10 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
+#ifdef CONFIG_MCAST_SNOOPING
+	br_mcast_port_cleanup(p);
+#endif
+
 	sysfs_remove_link(br->ifobj, p->dev->name);
 
 	nbp_delete_promisc(p);
@@ -335,7 +274,7 @@ static void del_nbp(struct net_bridge_port *p)
 	br_stp_disable_port(p);
 	spin_unlock_bh(&br->lock);
 
-	br_ifinfo_notify(RTM_DELLINK, NULL, p);
+	br_ifinfo_notify(RTM_DELLINK, p);
 
 	list_del_rcu(&p->list);
 	if (netdev_get_fwd_headroom(dev) == br->dev->needed_headroom)
@@ -345,7 +284,6 @@ static void del_nbp(struct net_bridge_port *p)
 	nbp_vlan_flush(p);
 	br_fdb_delete_by_port(br, p, 0, 1);
 	switchdev_deferred_process();
-	nbp_backup_clear(p);
 
 	nbp_update_port_count(br);
 
@@ -371,17 +309,15 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *p, *n;
 
-	ecnt_br_dev_delete_inline_hook(br);
-
 	list_for_each_entry_safe(p, n, &br->port_list, list) {
 		del_nbp(p);
 	}
 
-	br_recalculate_neigh_suppress_enabled(br);
-
 	br_fdb_delete_by_port(br, NULL, 0, 1);
 
-	cancel_delayed_work_sync(&br->gc_work);
+	br_vlan_flush(br);
+	br_multicast_dev_del(br);
+	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
 	unregister_netdevice_queue(br->dev, head);
@@ -394,7 +330,8 @@ static int find_portno(struct net_bridge *br)
 	struct net_bridge_port *p;
 	unsigned long *inuse;
 
-	inuse = bitmap_zalloc(BR_MAX_PORTS, GFP_KERNEL);
+	inuse = kcalloc(BITS_TO_LONGS(BR_MAX_PORTS), sizeof(unsigned long),
+			GFP_KERNEL);
 	if (!inuse)
 		return -ENOMEM;
 
@@ -403,7 +340,7 @@ static int find_portno(struct net_bridge *br)
 		set_bit(p->port_no, inuse);
 	}
 	index = find_first_zero_bit(inuse, BR_MAX_PORTS);
-	bitmap_free(inuse);
+	kfree(inuse);
 
 	return (index >= BR_MAX_PORTS) ? -EXFULL : index;
 }
@@ -427,10 +364,17 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	dev_hold(dev);
 	p->dev = dev;
 	p->path_cost = port_cost(dev);
+	p->learning_limit = BRPORT_LEARNING_LIMIT_UNLIMITED;
 	p->priority = 0x8000 >> BR_PORT_BITS;
 	p->port_no = index;
 	p->flags = BR_LEARNING | BR_FLOOD | BR_MCAST_FLOOD | BR_BCAST_FLOOD;
 	br_init_port(p);
+
+#ifdef CONFIG_MCAST_SNOOPING
+	br_mcast_port_init(p);
+	spin_lock_init(&p->mghash_lock);
+#endif
+
 	br_set_state(p, BR_STATE_DISABLED);
 	br_stp_port_timer_init(p);
 	err = br_multicast_add_port(p);
@@ -458,10 +402,8 @@ int br_add_bridge(struct net *net, const char *name)
 	dev->rtnl_link_ops = &br_link_ops;
 
 	res = register_netdev(dev);
-	if (res) {
-		ecnt_br_add_bridge_2_inline_hook(dev);
+	if (res)
 		free_netdev(dev);
-	}
 	return res;
 }
 
@@ -510,14 +452,14 @@ void br_mtu_auto_adjust(struct net_bridge *br)
 	ASSERT_RTNL();
 
 	/* if the bridge MTU was manually configured don't mess with it */
-	if (br_opt_get(br, BROPT_MTU_SET_BY_USER))
+	if (br->mtu_set_by_user)
 		return;
 
 	/* change to the minimum MTU and clear the flag which was set by
 	 * the bridge ndo_change_mtu callback
 	 */
 	dev_set_mtu(br->dev, br_mtu_min(br));
-	br_opt_toggle(br, BROPT_MTU_SET_BY_USER, false);
+	br->mtu_set_by_user = false;
 }
 
 static void br_set_gso_limits(struct net_bridge *br)
@@ -559,8 +501,7 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 }
 
 /* called with RTNL */
-int br_add_if(struct net_bridge *br, struct net_device *dev,
-	      struct netlink_ext_ack *extack)
+int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
@@ -580,22 +521,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 		return -EINVAL;
 
 	/* No bridging of bridges */
-	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit) {
-		NL_SET_ERR_MSG(extack,
-			       "Can not enslave a bridge to a bridge");
+	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit)
 		return -ELOOP;
-	}
 
 	/* Device has master upper dev */
 	if (netdev_master_upper_dev_get(dev))
 		return -EBUSY;
 
 	/* No bridging devices that dislike that (e.g. wireless) */
-	if (dev->priv_flags & IFF_DONT_BRIDGE) {
-		NL_SET_ERR_MSG(extack,
-			       "Device does not allow enslaving to a bridge");
+	if (dev->priv_flags & IFF_DONT_BRIDGE)
 		return -EOPNOTSUPP;
-	}
 
 	p = new_nbp(br, dev);
 	if (IS_ERR(p))
@@ -629,7 +564,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 
 	dev->priv_flags |= IFF_BRIDGE_PORT;
 
-	err = netdev_master_upper_dev_link(dev, br->dev, NULL, NULL, extack);
+	err = netdev_master_upper_dev_link(dev, br->dev, NULL, NULL);
 	if (err)
 		goto err5;
 
@@ -668,16 +603,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	if (br_fdb_insert(br, p, dev->dev_addr, 0))
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
 
-	if (br->dev->addr_assign_type != NET_ADDR_SET) {
-		/* Ask for permission to use this MAC address now, even if we
-		 * don't end up choosing it below.
-		 */
-		err = dev_pre_changeaddr_notify(br->dev, dev->dev_addr, extack);
-		if (err)
-			goto err7;
-	}
-
-	err = nbp_vlan_init(p, extack);
+	err = nbp_vlan_init(p);
 	if (err) {
 		netdev_err(dev, "failed to initialize vlan filtering on this port\n");
 		goto err7;
@@ -691,7 +617,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 		br_stp_enable_port(p);
 	spin_unlock_bh(&br->lock);
 
-	br_ifinfo_notify(RTM_NEWLINK, NULL, p);
+	br_ifinfo_notify(RTM_NEWLINK, p);
 
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
@@ -700,6 +626,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev,
 	br_set_gso_limits(br);
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
+
+#ifdef CONFIG_MCAST_SNOOPING
+	br_ifinfo_notify(RTM_NEWLINK, p);
+#endif
 
 	return 0;
 
@@ -755,6 +685,10 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 
 	netdev_update_features(br->dev);
 
+#ifdef CONFIG_MCAST_SNOOPING
+	br_ifinfo_notify(RTM_DELLINK, p);
+#endif
+
 	return 0;
 }
 
@@ -764,19 +698,4 @@ void br_port_flags_change(struct net_bridge_port *p, unsigned long mask)
 
 	if (mask & BR_AUTO_MASK)
 		nbp_update_port_count(br);
-
-	if (mask & BR_NEIGH_SUPPRESS)
-		br_recalculate_neigh_suppress_enabled(br);
 }
-
-bool br_port_flag_is_set(const struct net_device *dev, unsigned long flag)
-{
-	struct net_bridge_port *p;
-
-	p = br_port_get_rtnl_rcu(dev);
-	if (!p)
-		return false;
-
-	return p->flags & flag;
-}
-EXPORT_SYMBOL_GPL(br_port_flag_is_set);

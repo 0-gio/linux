@@ -1,9 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0+
 /* MDIO Bus interface
  *
  * Author: Andy Fleming
  *
  * Copyright (c) 2004 Freescale Semiconductor, Inc.
+ *
+ * This program is free software; you can redistribute  it and/or modify it
+ * under  the terms of  the GNU General  Public License as published by the
+ * Free Software Foundation;  either version 2 of the  License, or (at your
+ * option) any later version.
+ *
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -17,14 +22,10 @@
 #include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/device.h>
-#include <linux/gpio.h>
-#include <linux/gpio/consumer.h>
 #include <linux/of_device.h>
 #include <linux/of_mdio.h>
-#include <linux/of_gpio.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
-#include <linux/reset.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
 #include <linux/mm.h>
@@ -35,69 +36,12 @@
 #include <linux/io.h>
 #include <linux/uaccess.h>
 
-#define CREATE_TRACE_POINTS
-#include <trace/events/mdio.h>
-
-#include "mdio-boardinfo.h"
-
-static int mdiobus_register_gpiod(struct mdio_device *mdiodev)
-{
-	int error;
-
-	/* Deassert the optional reset signal */
-	mdiodev->reset_gpio = gpiod_get_optional(&mdiodev->dev,
-						 "reset", GPIOD_OUT_LOW);
-	error = PTR_ERR_OR_ZERO(mdiodev->reset_gpio);
-	if (error)
-		return error;
-
-	if (mdiodev->reset_gpio)
-		gpiod_set_consumer_name(mdiodev->reset_gpio, "PHY reset");
-
-	return 0;
-}
-
-static int mdiobus_register_reset(struct mdio_device *mdiodev)
-{
-	struct reset_control *reset = NULL;
-
-	if (mdiodev->dev.of_node)
-		reset = of_reset_control_get_exclusive(mdiodev->dev.of_node,
-						       "phy");
-	if (IS_ERR(reset)) {
-		if (PTR_ERR(reset) == -ENOENT || PTR_ERR(reset) == -ENOTSUPP)
-			reset = NULL;
-		else
-			return PTR_ERR(reset);
-	}
-
-	mdiodev->reset_ctrl = reset;
-
-	return 0;
-}
+#include <asm/irq.h>
 
 int mdiobus_register_device(struct mdio_device *mdiodev)
 {
-	int err;
-
 	if (mdiodev->bus->mdio_map[mdiodev->addr])
 		return -EBUSY;
-
-	if (mdiodev->flags & MDIO_DEVICE_FLAG_PHY) {
-		err = mdiobus_register_gpiod(mdiodev);
-		if (err)
-			return err;
-
-		err = mdiobus_register_reset(mdiodev);
-		if (err) {
-			gpiod_put(mdiodev->reset_gpio);
-			mdiodev->reset_gpio = NULL;
-			return err;
-		}
-
-		/* Assert the reset signal */
-		mdio_device_reset(mdiodev, 1);
-	}
 
 	mdiodev->bus->mdio_map[mdiodev->addr] = mdiodev;
 
@@ -110,8 +54,6 @@ int mdiobus_unregister_device(struct mdio_device *mdiodev)
 	if (mdiodev->bus->mdio_map[mdiodev->addr] != mdiodev)
 		return -EINVAL;
 
-	reset_control_put(mdiodev->reset_ctrl);
-
 	mdiodev->bus->mdio_map[mdiodev->addr] = NULL;
 
 	return 0;
@@ -120,12 +62,7 @@ EXPORT_SYMBOL(mdiobus_unregister_device);
 
 struct phy_device *mdiobus_get_phy(struct mii_bus *bus, int addr)
 {
-	struct mdio_device *mdiodev;
-
-	if (addr < 0 || addr >= ARRAY_SIZE(bus->mdio_map))
-		return NULL;
-
-	mdiodev = bus->mdio_map[addr];
+	struct mdio_device *mdiodev = bus->mdio_map[addr];
 
 	if (!mdiodev)
 		return NULL;
@@ -269,6 +206,11 @@ static struct class mdio_bus_class = {
 };
 
 #if IS_ENABLED(CONFIG_OF_MDIO)
+/* Helper function for of_mdio_find_bus */
+static int of_mdio_bus_match(struct device *dev, const void *mdio_bus_np)
+{
+	return dev->of_node == mdio_bus_np;
+}
 /**
  * of_mdio_find_bus - Given an mii_bus node, find the mii_bus.
  * @mdio_bus_np: Pointer to the mii_bus.
@@ -289,7 +231,9 @@ struct mii_bus *of_mdio_find_bus(struct device_node *mdio_bus_np)
 	if (!mdio_bus_np)
 		return NULL;
 
-	d = class_find_device_by_of_node(&mdio_bus_class, mdio_bus_np);
+	d = class_find_device(&mdio_bus_class, NULL,  mdio_bus_np,
+			      of_mdio_bus_match);
+
 	return d ? to_mii_bus(d) : NULL;
 }
 EXPORT_SYMBOL(of_mdio_find_bus);
@@ -311,14 +255,24 @@ static void of_mdiobus_link_mdiodev(struct mii_bus *bus,
 
 	for_each_available_child_of_node(bus->dev.of_node, child) {
 		int addr;
+		int ret;
 
-		addr = of_mdio_parse_addr(dev, child);
-		if (addr < 0)
+		ret = of_property_read_u32(child, "reg", &addr);
+		if (ret < 0) {
+			dev_err(dev, "%s has invalid MDIO address\n",
+				child->full_name);
 			continue;
+		}
+
+		/* A MDIO device must have a reg property in the range [0-31] */
+		if (addr >= PHY_MAX_ADDR) {
+			dev_err(dev, "%s MDIO address %i is too large\n",
+				child->full_name, addr);
+			continue;
+		}
 
 		if (addr == mdiodev->addr) {
 			dev->of_node = child;
-			dev->fwnode = of_fwnode_handle(child);
 			return;
 		}
 	}
@@ -329,36 +283,6 @@ static inline void of_mdiobus_link_mdiodev(struct mii_bus *mdio,
 {
 }
 #endif
-
-/**
- * mdiobus_create_device_from_board_info - create a full MDIO device given
- * a mdio_board_info structure
- * @bus: MDIO bus to create the devices on
- * @bi: mdio_board_info structure describing the devices
- *
- * Returns 0 on success or < 0 on error.
- */
-static int mdiobus_create_device(struct mii_bus *bus,
-				 struct mdio_board_info *bi)
-{
-	struct mdio_device *mdiodev;
-	int ret = 0;
-
-	mdiodev = mdio_device_create(bus, bi->mdio_addr);
-	if (IS_ERR(mdiodev))
-		return -ENODEV;
-
-	strncpy(mdiodev->modalias, bi->modalias,
-		sizeof(mdiodev->modalias));
-	mdiodev->bus_match = mdio_device_bus_match;
-	mdiodev->dev.platform_data = (void *)bi->platform_data;
-
-	ret = mdio_device_register(mdiodev);
-	if (ret)
-		mdio_device_free(mdiodev);
-
-	return ret;
-}
 
 /**
  * __mdiobus_register - bring up all the PHYs on a given bus and attach them to bus
@@ -378,7 +302,6 @@ int __mdiobus_register(struct mii_bus *bus, struct module *owner)
 {
 	struct mdio_device *mdiodev;
 	int i, err;
-	struct gpio_desc *gpiod;
 
 	if (NULL == bus || NULL == bus->name ||
 	    NULL == bus->read || NULL == bus->write)
@@ -408,21 +331,6 @@ int __mdiobus_register(struct mii_bus *bus, struct module *owner)
 
 	mutex_init(&bus->mdio_lock);
 
-	/* de-assert bus level PHY GPIO reset */
-	gpiod = devm_gpiod_get_optional(&bus->dev, "reset", GPIOD_OUT_LOW);
-	if (IS_ERR(gpiod)) {
-		dev_err(&bus->dev, "mii_bus %s couldn't get reset GPIO\n",
-			bus->id);
-		device_del(&bus->dev);
-		return PTR_ERR(gpiod);
-	} else	if (gpiod) {
-		bus->reset_gpiod = gpiod;
-
-		gpiod_set_value_cansleep(gpiod, 1);
-		udelay(bus->reset_delay_us);
-		gpiod_set_value_cansleep(gpiod, 0);
-	}
-
 	if (bus->reset)
 		bus->reset(bus);
 
@@ -438,8 +346,6 @@ int __mdiobus_register(struct mii_bus *bus, struct module *owner)
 		}
 	}
 
-	mdiobus_setup_mdiodev_from_board_info(bus, mdiobus_create_device);
-
 	bus->state = MDIOBUS_REGISTERED;
 	dev_dbg(&bus->dev, "probed\n");
 	return 0;
@@ -453,11 +359,6 @@ error:
 		mdiodev->device_remove(mdiodev);
 		mdiodev->device_free(mdiodev);
 	}
-
-	/* Put PHYs in RESET to save power */
-	if (bus->reset_gpiod)
-		gpiod_set_value_cansleep(bus->reset_gpiod, 1);
-
 	device_del(&bus->dev);
 	return err;
 }
@@ -477,17 +378,9 @@ void mdiobus_unregister(struct mii_bus *bus)
 		if (!mdiodev)
 			continue;
 
-		if (mdiodev->reset_gpio)
-			gpiod_put(mdiodev->reset_gpio);
-
 		mdiodev->device_remove(mdiodev);
 		mdiodev->device_free(mdiodev);
 	}
-
-	/* Put PHYs in RESET to save power */
-	if (bus->reset_gpiod)
-		gpiod_set_value_cansleep(bus->reset_gpiod, 1);
-
 	device_del(&bus->dev);
 }
 EXPORT_SYMBOL(mdiobus_unregister);
@@ -553,159 +446,6 @@ struct phy_device *mdiobus_scan(struct mii_bus *bus, int addr)
 EXPORT_SYMBOL(mdiobus_scan);
 
 /**
- * __mdiobus_read - Unlocked version of the mdiobus_read function
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @regnum: register number to read
- *
- * Read a MDIO bus register. Caller must hold the mdio bus lock.
- *
- * NOTE: MUST NOT be called from interrupt context.
- */
-int __mdiobus_read(struct mii_bus *bus, int addr, u32 regnum)
-{
-	int retval;
-
-	WARN_ON_ONCE(!mutex_is_locked(&bus->mdio_lock));
-
-	if (addr >= PHY_MAX_ADDR)
-		return -ENXIO;
-
-	if (bus->read)
-		retval = bus->read(bus, addr, regnum);
-	else
-		retval = -EOPNOTSUPP;
-
-	trace_mdio_access(bus, 1, addr, regnum, retval, retval);
-
-	return retval;
-}
-EXPORT_SYMBOL(__mdiobus_read);
-
-/**
- * __mdiobus_write - Unlocked version of the mdiobus_write function
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @regnum: register number to write
- * @val: value to write to @regnum
- *
- * Write a MDIO bus register. Caller must hold the mdio bus lock.
- *
- * NOTE: MUST NOT be called from interrupt context.
- */
-int __mdiobus_write(struct mii_bus *bus, int addr, u32 regnum, u16 val)
-{
-	int err;
-
-	WARN_ON_ONCE(!mutex_is_locked(&bus->mdio_lock));
-
-	if (addr >= PHY_MAX_ADDR)
-		return -ENXIO;
-
-	if (bus->write)
-		err = bus->write(bus, addr, regnum, val);
-	else
-		err = -EOPNOTSUPP;
-
-	trace_mdio_access(bus, 0, addr, regnum, val, err);
-
-	return err;
-}
-EXPORT_SYMBOL(__mdiobus_write);
-
-/**
- * __mdiobus_c45_read - Unlocked version of the mdiobus_c45_read function
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to read
- *
- * Read a MDIO bus register. Caller must hold the mdio bus lock.
- *
- * NOTE: MUST NOT be called from interrupt context.
- */
-int __mdiobus_c45_read(struct mii_bus *bus, int addr, int devad, u32 regnum)
-{
-	int retval;
-
-	lockdep_assert_held_once(&bus->mdio_lock);
-
-	if (bus->read_c45)
-		retval = bus->read_c45(bus, addr, devad, regnum);
-	else
-		retval = bus->read(bus, addr, mdiobus_c45_addr(devad, regnum));
-
-	trace_mdio_access(bus, 1, addr, regnum, retval, retval);
-
-	return retval;
-}
-EXPORT_SYMBOL(__mdiobus_c45_read);
-
-/**
- * __mdiobus_c45_write - Unlocked version of the mdiobus_write function
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to write
- * @val: value to write to @regnum
- *
- * Write a MDIO bus register. Caller must hold the mdio bus lock.
- *
- * NOTE: MUST NOT be called from interrupt context.
- */
-int __mdiobus_c45_write(struct mii_bus *bus, int addr, int devad, u32 regnum,
-			u16 val)
-{
-	int err;
-
-	lockdep_assert_held_once(&bus->mdio_lock);
-
-	if (bus->write_c45)
-		err = bus->write_c45(bus, addr, devad, regnum, val);
-	else
-		err = bus->write(bus, addr, mdiobus_c45_addr(devad, regnum),
-				 val);
-
-	trace_mdio_access(bus, 0, addr, regnum, val, err);
-
-	return err;
-}
-EXPORT_SYMBOL(__mdiobus_c45_write);
-
-/**
- * __mdiobus_c45_modify_changed - Unlocked version of the mdiobus_modify function
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to modify
- * @mask: bit mask of bits to clear
- * @set: bit mask of bits to set
- *
- * Read, modify, and if any change, write the register value back to the
- * device. Any error returns a negative number.
- *
- * NOTE: MUST NOT be called from interrupt context.
- */
-static int __mdiobus_c45_modify_changed(struct mii_bus *bus, int addr,
-					int devad, u32 regnum, u16 mask,
-					u16 set)
-{
-	int new, ret;
-
-	ret = __mdiobus_c45_read(bus, addr, devad, regnum);
-	if (ret < 0)
-		return ret;
-
-	new = (ret & ~mask) | set;
-	if (new == ret)
-		return 0;
-
-	ret = __mdiobus_c45_write(bus, addr, devad, regnum, new);
-
-	return ret < 0 ? ret : 1;
-}
-
-/**
  * mdiobus_read_nested - Nested version of the mdiobus_read function
  * @bus: the mii_bus struct
  * @addr: the phy address
@@ -725,7 +465,7 @@ int mdiobus_read_nested(struct mii_bus *bus, int addr, u32 regnum)
 	BUG_ON(in_interrupt());
 
 	mutex_lock_nested(&bus->mdio_lock, MDIO_MUTEX_NESTED);
-	retval = __mdiobus_read(bus, addr, regnum);
+	retval = bus->read(bus, addr, regnum);
 	mutex_unlock(&bus->mdio_lock);
 
 	return retval;
@@ -749,35 +489,12 @@ int mdiobus_read(struct mii_bus *bus, int addr, u32 regnum)
 	BUG_ON(in_interrupt());
 
 	mutex_lock(&bus->mdio_lock);
-	retval = __mdiobus_read(bus, addr, regnum);
+	retval = bus->read(bus, addr, regnum);
 	mutex_unlock(&bus->mdio_lock);
 
 	return retval;
 }
 EXPORT_SYMBOL(mdiobus_read);
-
-/**
- * mdiobus_c45_read - Convenience function for reading a given MII mgmt register
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to read
- *
- * NOTE: MUST NOT be called from interrupt context,
- * because the bus read/write functions may wait for an interrupt
- * to conclude the operation.
- */
-int mdiobus_c45_read(struct mii_bus *bus, int addr, int devad, u32 regnum)
-{
-	int retval;
-
-	mutex_lock(&bus->mdio_lock);
-	retval = __mdiobus_c45_read(bus, addr, devad, regnum);
-	mutex_unlock(&bus->mdio_lock);
-
-	return retval;
-}
-EXPORT_SYMBOL(mdiobus_c45_read);
 
 /**
  * mdiobus_write_nested - Nested version of the mdiobus_write function
@@ -800,7 +517,7 @@ int mdiobus_write_nested(struct mii_bus *bus, int addr, u32 regnum, u16 val)
 	BUG_ON(in_interrupt());
 
 	mutex_lock_nested(&bus->mdio_lock, MDIO_MUTEX_NESTED);
-	err = __mdiobus_write(bus, addr, regnum, val);
+	err = bus->write(bus, addr, regnum, val);
 	mutex_unlock(&bus->mdio_lock);
 
 	return err;
@@ -825,84 +542,12 @@ int mdiobus_write(struct mii_bus *bus, int addr, u32 regnum, u16 val)
 	BUG_ON(in_interrupt());
 
 	mutex_lock(&bus->mdio_lock);
-	err = __mdiobus_write(bus, addr, regnum, val);
+	err = bus->write(bus, addr, regnum, val);
 	mutex_unlock(&bus->mdio_lock);
 
 	return err;
 }
 EXPORT_SYMBOL(mdiobus_write);
-
-/**
- * mdiobus_c45_write - Convenience function for writing a given MII mgmt register
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to write
- * @val: value to write to @regnum
- *
- * NOTE: MUST NOT be called from interrupt context,
- * because the bus read/write functions may wait for an interrupt
- * to conclude the operation.
- */
-int mdiobus_c45_write(struct mii_bus *bus, int addr, int devad, u32 regnum,
-		      u16 val)
-{
-	int err;
-
-	mutex_lock(&bus->mdio_lock);
-	err = __mdiobus_c45_write(bus, addr, devad, regnum, val);
-	mutex_unlock(&bus->mdio_lock);
-
-	return err;
-}
-EXPORT_SYMBOL(mdiobus_c45_write);
-
-/**
- * mdiobus_c45_modify - Convenience function for modifying a given mdio device
- *	register
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to write
- * @mask: bit mask of bits to clear
- * @set: bit mask of bits to set
- */
-int mdiobus_c45_modify(struct mii_bus *bus, int addr, int devad, u32 regnum,
-		       u16 mask, u16 set)
-{
-	int err;
-
-	mutex_lock(&bus->mdio_lock);
-	err = __mdiobus_c45_modify_changed(bus, addr, devad, regnum,
-					   mask, set);
-	mutex_unlock(&bus->mdio_lock);
-
-	return err < 0 ? err : 0;
-}
-EXPORT_SYMBOL_GPL(mdiobus_c45_modify);
-
-/**
- * mdiobus_c45_modify_changed - Convenience function for modifying a given mdio
- *	device register and returning if it changed
- * @bus: the mii_bus struct
- * @addr: the phy address
- * @devad: device address to read
- * @regnum: register number to write
- * @mask: bit mask of bits to clear
- * @set: bit mask of bits to set
- */
-int mdiobus_c45_modify_changed(struct mii_bus *bus, int devad, int addr,
-			       u32 regnum, u16 mask, u16 set)
-{
-	int err;
-
-	mutex_lock(&bus->mdio_lock);
-	err = __mdiobus_c45_modify_changed(bus, addr, devad, regnum, mask, set);
-	mutex_unlock(&bus->mdio_lock);
-
-	return err;
-}
-EXPORT_SYMBOL_GPL(mdiobus_c45_modify_changed);
 
 /**
  * mdio_bus_match - determine if given MDIO driver supports the given
@@ -928,22 +573,57 @@ static int mdio_bus_match(struct device *dev, struct device_driver *drv)
 	return 0;
 }
 
-static int mdio_uevent(struct device *dev, struct kobj_uevent_env *env)
+#ifdef CONFIG_PM
+static int mdio_bus_suspend(struct device *dev)
 {
-	int rc;
+	struct mdio_device *mdio = to_mdio_device(dev);
 
-	/* Some devices have extra OF data and an OF-style MODALIAS */
-	rc = of_device_uevent_modalias(dev, env);
-	if (rc != -ENODEV)
-		return rc;
+	if (mdio->pm_ops && mdio->pm_ops->suspend)
+		return mdio->pm_ops->suspend(dev);
 
 	return 0;
 }
 
+static int mdio_bus_resume(struct device *dev)
+{
+	struct mdio_device *mdio = to_mdio_device(dev);
+
+	if (mdio->pm_ops && mdio->pm_ops->resume)
+		return mdio->pm_ops->resume(dev);
+
+	return 0;
+}
+
+static int mdio_bus_restore(struct device *dev)
+{
+	struct mdio_device *mdio = to_mdio_device(dev);
+
+	if (mdio->pm_ops && mdio->pm_ops->restore)
+		return mdio->pm_ops->restore(dev);
+
+	return 0;
+}
+
+static const struct dev_pm_ops mdio_bus_pm_ops = {
+	.suspend = mdio_bus_suspend,
+	.resume = mdio_bus_resume,
+	.freeze = mdio_bus_suspend,
+	.thaw = mdio_bus_resume,
+	.restore = mdio_bus_restore,
+};
+
+#define MDIO_BUS_PM_OPS (&mdio_bus_pm_ops)
+
+#else
+
+#define MDIO_BUS_PM_OPS NULL
+
+#endif /* CONFIG_PM */
+
 struct bus_type mdio_bus_type = {
 	.name		= "mdio_bus",
 	.match		= mdio_bus_match,
-	.uevent		= mdio_uevent,
+	.pm		= MDIO_BUS_PM_OPS,
 };
 EXPORT_SYMBOL(mdio_bus_type);
 
@@ -961,16 +641,8 @@ int __init mdio_bus_init(void)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_PHYLIB)
 void mdio_bus_exit(void)
 {
 	class_unregister(&mdio_bus_class);
 	bus_unregister(&mdio_bus_type);
 }
-EXPORT_SYMBOL_GPL(mdio_bus_exit);
-#else
-module_init(mdio_bus_init);
-/* no module_exit, intentional */
-MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("MDIO bus/device layer");
-#endif

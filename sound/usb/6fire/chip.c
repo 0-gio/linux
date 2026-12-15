@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Linux driver for TerraTec DMX 6Fire USB
  *
@@ -7,6 +6,11 @@
  * Author:	Torsten Schenk <torsten.schenk@zoho.com>
  * Created:	Jan 01, 2011
  * Copyright:	(C) Torsten Schenk
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  */
 
 #include "chip.h"
@@ -62,10 +66,8 @@ static void usb6fire_chip_abort(struct sfire_chip *chip)
 	}
 }
 
-static void usb6fire_card_free(struct snd_card *card)
+static void usb6fire_chip_destroy(struct sfire_chip *chip)
 {
-	struct sfire_chip *chip = card->private_data;
-
 	if (chip) {
 		if (chip->pcm)
 			usb6fire_pcm_destroy(chip);
@@ -75,6 +77,8 @@ static void usb6fire_card_free(struct snd_card *card)
 			usb6fire_comm_destroy(chip);
 		if (chip->control)
 			usb6fire_control_destroy(chip);
+		if (chip->card)
+			snd_card_free(chip->card);
 	}
 }
 
@@ -137,43 +141,49 @@ static int usb6fire_chip_probe(struct usb_interface *intf,
 	chip->regidx = regidx;
 	chip->intf_count = 1;
 	chip->card = card;
-	card->private_free = usb6fire_card_free;
 
 	ret = usb6fire_comm_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_midi_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_pcm_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_control_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = snd_card_register(card);
 	if (ret < 0) {
 		dev_err(&intf->dev, "cannot register card.");
-		goto destroy_chip;
+		usb6fire_chip_destroy(chip);
+		return ret;
 	}
 	usb_set_intfdata(intf, chip);
 	return 0;
-
-destroy_chip:
-	snd_card_free(card);
-	return ret;
 }
 
 static void usb6fire_chip_disconnect(struct usb_interface *intf)
 {
 	struct sfire_chip *chip;
+	struct snd_card *card;
 
 	chip = usb_get_intfdata(intf);
 	if (chip) { /* if !chip, fw upload has been performed */
+		card = chip->card;
 		chip->intf_count--;
 		if (!chip->intf_count) {
 			mutex_lock(&register_mutex);
@@ -183,11 +193,12 @@ static void usb6fire_chip_disconnect(struct usb_interface *intf)
 
 			chip->shutdown = true;
 			usb6fire_chip_abort(chip);
+			usb6fire_chip_destroy(chip);
 		}
 	}
 }
 
-static const struct usb_device_id device_table[] = {
+static struct usb_device_id device_table[] = {
 	{
 		.match_flags = USB_DEVICE_ID_MATCH_DEVICE,
 		.idVendor = 0x0ccd,

@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2024 AIROHA Inc
- */
 /*
  * Ethernet netdevice using ATM AAL5 as underlying carrier
  * (RFC1483 obsoleted by RFC2684) for Linux
@@ -32,8 +28,6 @@
 #include <linux/atmbr2684.h>
 
 #include "common.h"
-#include "ecnt_net_atm.h"
-#include <ecnt_hook/ecnt_hook.h>
 
 static void skb_debug(const struct sk_buff *skb)
 {
@@ -44,7 +38,10 @@ static void skb_debug(const struct sk_buff *skb)
 #endif
 }
 
+#define BR2684_LLC_LEN 3
+#define BR2684_SNAP_LEN 3
 #define BR2684_ETHERTYPE_LEN	2
+#define BR2684_PID_LEN 2
 #define BR2684_PAD_LEN		2
 
 #define LLC		0xaa, 0xaa, 0x03
@@ -213,7 +210,6 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 		((brdev->payload == p_bridged) ?
 			sizeof(llc_oui_pid_pad) : sizeof(llc_oui_ipv4)) :
 		((brdev->payload == p_bridged) ? BR2684_PAD_LEN : 0);
-	int ret = 0;
 
 	if (skb_headroom(skb) < minheadroom) {
 		struct sk_buff *skb2 = skb_realloc_headroom(skb, minheadroom);
@@ -225,51 +221,45 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 		}
 		skb = skb2;
 	}
-	ret = ecnt_br2684_xmit_vcc_if_inline_hook(skb, dev, brvcc->encaps, brvcc->atmvcc);
-	if (ret) {
-		if (ret != ECNT_CONTINUE)
-			return 0;
-	} else {
-		if (brvcc->encaps == e_llc) {
-			if (brdev->payload == p_bridged) {
-				skb_push(skb, sizeof(llc_oui_pid_pad));
-				skb_copy_to_linear_data(skb, llc_oui_pid_pad,
-							sizeof(llc_oui_pid_pad));
-			} else if (brdev->payload == p_routed) {
-				unsigned short prot = ntohs(skb->protocol);
 
-				skb_push(skb, sizeof(llc_oui_ipv4));
-				switch (prot) {
-				case ETH_P_IP:
-					skb_copy_to_linear_data(skb, llc_oui_ipv4,
-								sizeof(llc_oui_ipv4));
-					break;
-				case ETH_P_IPV6:
-					skb_copy_to_linear_data(skb, llc_oui_ipv6,
-								sizeof(llc_oui_ipv6));
-					break;
-				default:
-					dev_kfree_skb(skb);
-					return 0;
-				}
+	if (brvcc->encaps == e_llc) {
+		if (brdev->payload == p_bridged) {
+			skb_push(skb, sizeof(llc_oui_pid_pad));
+			skb_copy_to_linear_data(skb, llc_oui_pid_pad,
+						sizeof(llc_oui_pid_pad));
+		} else if (brdev->payload == p_routed) {
+			unsigned short prot = ntohs(skb->protocol);
+
+			skb_push(skb, sizeof(llc_oui_ipv4));
+			switch (prot) {
+			case ETH_P_IP:
+				skb_copy_to_linear_data(skb, llc_oui_ipv4,
+							sizeof(llc_oui_ipv4));
+				break;
+			case ETH_P_IPV6:
+				skb_copy_to_linear_data(skb, llc_oui_ipv6,
+							sizeof(llc_oui_ipv6));
+				break;
+			default:
+				dev_kfree_skb(skb);
+				return 0;
 			}
-		} else { /* e_vc */
-			if (brdev->payload == p_bridged) {
-				skb_push(skb, 2);
-				memset(skb->data, 0, 2);
-			}
+		}
+	} else { /* e_vc */
+		if (brdev->payload == p_bridged) {
+			skb_push(skb, 2);
+			memset(skb->data, 0, 2);
 		}
 	}
 	skb_debug(skb);
 
 	ATM_SKB(skb)->vcc = atmvcc = brvcc->atmvcc;
 	pr_debug("atm_skb(%p)->vcc(%p)->dev(%p)\n", skb, atmvcc, atmvcc->dev);
-	atomic_add(skb->truesize, (atomic_t *)&sk_atm(atmvcc)->sk_wmem_alloc);
+	atomic_add(skb->truesize, &sk_atm(atmvcc)->sk_wmem_alloc);
 	ATM_SKB(skb)->atm_options = atmvcc->atm_options;
 	dev->stats.tx_packets++;
 	dev->stats.tx_bytes += skb->len;
 
-#if !defined(CONFIG_CPU_TC3162) && !defined(CONFIG_MIPS_TC3262)
 	if (atomic_dec_return(&brvcc->qspace) < 1) {
 		/* No more please! */
 		netif_stop_queue(brvcc->device);
@@ -277,7 +267,7 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 		if (unlikely(atomic_read(&brvcc->qspace) > 0))
 			netif_wake_queue(brvcc->device);
 	}
-#endif
+
 	/* If this fails immediately, the skb will be freed and br2684_pop()
 	   will wake the queue if appropriate. Just return an error so that
 	   the stats are updated correctly */
@@ -301,8 +291,8 @@ static inline struct br2684_vcc *pick_outgoing_vcc(const struct sk_buff *skb,
 	return list_empty(&brdev->brvccs) ? NULL : list_entry_brvcc(brdev->brvccs.next);	/* 1 vcc/dev right now */
 }
 
-netdev_tx_t br2684_start_xmit(struct sk_buff *skb,
-			      struct net_device *dev)
+static netdev_tx_t br2684_start_xmit(struct sk_buff *skb,
+				     struct net_device *dev)
 {
 	struct br2684_dev *brdev = BRPRIV(dev);
 	struct br2684_vcc *brvcc;
@@ -320,10 +310,6 @@ netdev_tx_t br2684_start_xmit(struct sk_buff *skb,
 		dev_kfree_skb(skb);
 		goto out_devs;
 	}
-
-	if (ecnt_br2684_start_xmit_padpkt_inline_hook(&skb, &brvcc->copies_failed, &devs_lock, dev) != ECNT_CONTINUE)
-		return NETDEV_TX_OK;
-
 	atmvcc = brvcc->atmvcc;
 
 	bh_lock_sock(sk_atm(atmvcc));
@@ -442,12 +428,10 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
 	struct net_device *net_dev = brvcc->device;
 	struct br2684_dev *brdev = BRPRIV(net_dev);
-	int err = 0;
 
 	pr_debug("\n");
 
 	if (unlikely(skb == NULL)) {
-		ecnt_br2684_push_destroy_inline_hook(atmvcc, net_dev);
 		/* skb==NULL means VCC is being destroyed */
 		br2684_close_vcc(brvcc);
 		if (list_empty(&brdev->brvccs)) {
@@ -463,63 +447,57 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	skb_debug(skb);
 	atm_return(atmvcc, skb->truesize);
 	pr_debug("skb from brdev %p\n", brdev);
+	if (brvcc->encaps == e_llc) {
 
-	err = ecnt_br2684_push_hook_inline_hook(atmvcc, skb);
-	if (err != ECNT_RETURN_DROP) {
-		if (err == ECNT_RETURN)
-			goto error;
-	} else {
-		if (brvcc->encaps == e_llc) {
-			if (skb->len > 7 && skb->data[7] == 0x01)
-				__skb_trim(skb, skb->len - 4);
+		if (skb->len > 7 && skb->data[7] == 0x01)
+			__skb_trim(skb, skb->len - 4);
 
-			/* accept packets that have "ipv[46]" in the snap header */
-			if ((skb->len >= (sizeof(llc_oui_ipv4))) &&
-			    (memcmp(skb->data, llc_oui_ipv4,
-				    sizeof(llc_oui_ipv4) - BR2684_ETHERTYPE_LEN) == 0)) {
-				if (memcmp(skb->data + 6, ethertype_ipv6,
-					   sizeof(ethertype_ipv6)) == 0)
-					skb->protocol = htons(ETH_P_IPV6);
-				else if (memcmp(skb->data + 6, ethertype_ipv4,
-						sizeof(ethertype_ipv4)) == 0)
-					skb->protocol = htons(ETH_P_IP);
-				else
-					goto error;
-				skb_pull(skb, sizeof(llc_oui_ipv4));
-				skb_reset_network_header(skb);
-				skb->pkt_type = PACKET_HOST;
-				/*
-				 * Let us waste some time for checking the encapsulation.
-				 * Note, that only 7 char is checked so frames with a valid FCS
-				 * are also accepted (but FCS is not checked of course).
-				 */
-			} else if ((skb->len >= sizeof(llc_oui_pid_pad)) &&
-				   (memcmp(skb->data, llc_oui_pid_pad, 7) == 0)) {
-				skb_pull(skb, sizeof(llc_oui_pid_pad));
-				skb->protocol = eth_type_trans(skb, net_dev);
-			} else
+		/* accept packets that have "ipv[46]" in the snap header */
+		if ((skb->len >= (sizeof(llc_oui_ipv4))) &&
+		    (memcmp(skb->data, llc_oui_ipv4,
+			    sizeof(llc_oui_ipv4) - BR2684_ETHERTYPE_LEN) == 0)) {
+			if (memcmp(skb->data + 6, ethertype_ipv6,
+				   sizeof(ethertype_ipv6)) == 0)
+				skb->protocol = htons(ETH_P_IPV6);
+			else if (memcmp(skb->data + 6, ethertype_ipv4,
+					sizeof(ethertype_ipv4)) == 0)
+				skb->protocol = htons(ETH_P_IP);
+			else
 				goto error;
+			skb_pull(skb, sizeof(llc_oui_ipv4));
+			skb_reset_network_header(skb);
+			skb->pkt_type = PACKET_HOST;
+		/*
+		 * Let us waste some time for checking the encapsulation.
+		 * Note, that only 7 char is checked so frames with a valid FCS
+		 * are also accepted (but FCS is not checked of course).
+		 */
+		} else if ((skb->len >= sizeof(llc_oui_pid_pad)) &&
+			   (memcmp(skb->data, llc_oui_pid_pad, 7) == 0)) {
+			skb_pull(skb, sizeof(llc_oui_pid_pad));
+			skb->protocol = eth_type_trans(skb, net_dev);
+		} else
+			goto error;
 
-		} else { /* e_vc */
-			if (brdev->payload == p_routed) {
-				struct iphdr *iph;
+	} else { /* e_vc */
+		if (brdev->payload == p_routed) {
+			struct iphdr *iph;
 
-				skb_reset_network_header(skb);
-				iph = ip_hdr(skb);
-				if (iph->version == 4)
-					skb->protocol = htons(ETH_P_IP);
-				else if (iph->version == 6)
-					skb->protocol = htons(ETH_P_IPV6);
-				else
-					goto error;
-				skb->pkt_type = PACKET_HOST;
-			} else { /* p_bridged */
-				/* first 2 chars should be 0 */
-				if (memcmp(skb->data, pad, BR2684_PAD_LEN) != 0)
-					goto error;
-				skb_pull(skb, BR2684_PAD_LEN);
-				skb->protocol = eth_type_trans(skb, net_dev);
-			}
+			skb_reset_network_header(skb);
+			iph = ip_hdr(skb);
+			if (iph->version == 4)
+				skb->protocol = htons(ETH_P_IP);
+			else if (iph->version == 6)
+				skb->protocol = htons(ETH_P_IPV6);
+			else
+				goto error;
+			skb->pkt_type = PACKET_HOST;
+		} else { /* p_bridged */
+			/* first 2 chars should be 0 */
+			if (memcmp(skb->data, pad, BR2684_PAD_LEN) != 0)
+				goto error;
+			skb_pull(skb, BR2684_PAD_LEN);
+			skb->protocol = eth_type_trans(skb, net_dev);
 		}
 	}
 
@@ -537,9 +515,6 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	net_dev->stats.rx_packets++;
 	net_dev->stats.rx_bytes += skb->len;
 	memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
-	err = ecnt_br2684_push_hwnat_inline_hook(skb);
-	if (err)
-		return;
 	netif_rx(skb);
 	return;
 
@@ -566,10 +541,6 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 
 	if (copy_from_user(&be, arg, sizeof be))
 		return -EFAULT;
-
-	if (ecnt_br2684_regvcc_init_inline_hook(atmvcc, be.encaps, &err) == ECNT_RETURN)
-		return err;
-
 	brvcc = kzalloc(sizeof(struct br2684_vcc), GFP_KERNEL);
 	if (!brvcc)
 		return -ENOMEM;
@@ -628,6 +599,11 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 	atmvcc->push = br2684_push;
 	atmvcc->pop = br2684_pop;
 	atmvcc->release_cb = br2684_release_cb;
+#if IS_ENABLED(CONFIG_ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
+	if (atm_hook_mpoa_setup) /* IPoA or EoA w/o FCS */
+		atm_hook_mpoa_setup(atmvcc, brdev->payload == p_routed ? 3 : 0,
+				    brvcc->encaps == BR2684_ENCAPS_LLC ? 1 : 0, net_dev);
+#endif
 	atmvcc->owner = THIS_MODULE;
 
 	/* initialize netdev carrier state */
@@ -649,18 +625,83 @@ error:
 	return err;
 }
 
+#if IS_ENABLED(CONFIG_ATM_BR2684_MINI_JUMBO_FRAME_SUPPORT)
+#define MINI_JUMBO_ETH_DATA_LEN 1586 /* Max. octets in payload        */
+
+/**
+ * eth_change_mtu - set new MTU size
+ * @dev: network device
+ * @new_mtu: new Maximum Transfer Unit
+ *
+ * Allow changing MTU size. Needs to be overridden for devices
+ * supporting jumbo frames.
+ */
+
+int br2684_change_mtu(struct net_device *dev, int new_mtu)
+{
+	if (new_mtu < 68 || new_mtu > MINI_JUMBO_ETH_DATA_LEN)
+		return -EINVAL;
+	dev->mtu = new_mtu;
+	return 0;
+}
+EXPORT_SYMBOL(br2684_change_mtu);
+#endif
+
 static const struct net_device_ops br2684_netdev_ops = {
 	.ndo_start_xmit = br2684_start_xmit,
 	.ndo_set_mac_address = br2684_mac_addr,
+#if IS_ENABLED(CONFIG_ATM_BR2684_MINI_JUMBO_FRAME_SUPPORT)
+	.ndo_change_mtu = br2684_change_mtu,
+#else
 	.ndo_change_mtu = eth_change_mtu,
+#endif
 	.ndo_validate_addr = eth_validate_addr,
 };
 
 static const struct net_device_ops br2684_netdev_ops_routed = {
 	.ndo_start_xmit = br2684_start_xmit,
 	.ndo_set_mac_address = br2684_mac_addr,
+#if IS_ENABLED(CONFIG_LTQ_MINI_JUMBO_FRAME_SUPPORT)
+	.ndo_change_mtu = br2684_change_mtu,
+#else
 	.ndo_change_mtu = eth_change_mtu
+#endif
 };
+
+static int br2684_unregvcc(struct atm_vcc *atmvcc, void __user *arg)
+{
+	int err;
+	struct br2684_vcc *brvcc;
+	struct br2684_dev *brdev;
+	struct net_device *net_dev;
+	struct atm_backend_br2684 be;
+
+	if (copy_from_user(&be, arg, sizeof be))
+		return -EFAULT;
+	/* write_lock_irq(&devs_lock); */
+	net_dev = br2684_find_dev(&be.ifspec);
+	if (net_dev == NULL) {
+		printk(KERN_ERR
+		       "br2684: tried to unregister to non-existant device\n");
+		err = -ENXIO;
+		goto error;
+	}
+	brdev = BRPRIV(net_dev);
+	while (!list_empty(&brdev->brvccs)) {
+		brvcc = list_entry_brvcc(brdev->brvccs.next);
+		br2684_close_vcc(brvcc);
+	}
+	list_del(&brdev->br2684_devs);
+	/* write_unlock_irq(&devs_lock); */
+	unregister_netdev(net_dev);
+	free_netdev(net_dev);
+	atmvcc->push = NULL;
+	vcc_release_async(atmvcc, -ETIMEDOUT);
+	return 0;
+error:
+	/* write_unlock_irq(&devs_lock); */
+	return err;
+}
 
 static void br2684_setup(struct net_device *netdev)
 {
@@ -685,8 +726,7 @@ static void br2684_setup_routed(struct net_device *netdev)
 	netdev->addr_len = 0;
 	netdev->mtu = 1500;
 	netdev->type = ARPHRD_PPP;
-	/*netdev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;*/
-	ecnt_br2684_setup_routed_flags_inline_hook(netdev);
+	netdev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
 	netdev->tx_queue_len = 100;
 	INIT_LIST_HEAD(&brdev->brvccs);
 }
@@ -730,12 +770,12 @@ static int br2684_create(void __user *arg)
 		free_netdev(netdev);
 		return err;
 	}
+	/* Mark br2684 device */
+	netdev->priv_flags |= IFF_BR2684;
 
 	write_lock_irq(&devs_lock);
 
 	brdev->payload = payload;
-
-	ecnt_br2684_create_config_inline_hook(payload);
 
 	if (list_empty(&br2684_devs)) {
 		/* 1st br2684 device */
@@ -763,6 +803,7 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 	switch (cmd) {
 	case ATM_SETBACKEND:
 	case ATM_NEWBACKENDIF:
+	case ATM_DELBACKENDIF:
 		err = get_user(b, (atm_backend_t __user *) argp);
 		if (err)
 			return -EFAULT;
@@ -774,6 +815,8 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 			if (sock->state != SS_CONNECTED)
 				return -EINVAL;
 			return br2684_regvcc(atmvcc, argp);
+		} else if (cmd == ATM_DELBACKENDIF) {
+			return br2684_unregvcc(atmvcc, argp);
 		} else {
 			return br2684_create(argp);
 		}
@@ -837,14 +880,10 @@ static int br2684_seq_show(struct seq_file *seq, void *v)
 			   (brdev->payload == p_bridged) ? "bridged" : "routed",
 			   brvcc->copies_failed, brvcc->copies_needed);
 #ifdef CONFIG_ATM_BR2684_IPFILTER
-#define b1(var, byte) ((u8 *)&brvcc->filter.var)[byte]
-#define bs(var) b1(var, 0), b1(var, 1), b1(var, 2), b1(var, 3)
 		if (brvcc->filter.netmask != 0)
-			seq_printf(seq, "    filter=%d.%d.%d.%d/"
-					"%d.%d.%d.%d\n",
-				   bs(prefix), bs(netmask));
-#undef bs
-#undef b1
+			seq_printf(seq, "    filter=%pI4/%pI4\n",
+				   &brvcc->filter.prefix,
+				   &brvcc->filter.netmask);
 #endif /* CONFIG_ATM_BR2684_IPFILTER */
 	}
 	return 0;
@@ -873,7 +912,80 @@ static const struct file_operations br2684_proc_ops = {
 extern struct proc_dir_entry *atm_proc_root;	/* from proc.c */
 #endif /* CONFIG_PROC_FS */
 
-int br2684_init(void)
+#if IS_ENABLED(CONFIG_PPA)
+extern int32_t (*ppa_if_is_ipoa_fn)(struct net_device *netdev, char *ifname);
+extern int32_t (*ppa_if_is_br2684_fn)(struct net_device *netdev, char *ifname);
+extern int32_t (*ppa_br2684_get_vcc_fn)(struct net_device *netdev, struct atm_vcc **pvcc);
+
+static int br2684_get_vcc(struct net_device *netdev, struct atm_vcc **pvcc)
+{
+	struct br2684_dev *brdev = NULL;
+	struct br2684_vcc *brvcc = NULL;
+
+	if (netdev && (br2684_start_xmit ==
+		       netdev->netdev_ops->ndo_start_xmit)) {
+		brdev = (struct br2684_dev *)BRPRIV(netdev);
+		if (brdev) {
+			brvcc = list_empty(&brdev->brvccs) ? NULL :
+							     list_entry(brdev->brvccs.next,
+									struct br2684_vcc, brvccs);
+			if (brvcc) {
+				*pvcc = brvcc->atmvcc;
+				return 0;
+			}
+		}
+	}
+	return -1;
+}
+
+static int if_is_br2684(struct net_device *netdev, char *ifname)
+{
+	int ret = 0;
+	struct net_device *tdev = NULL;
+
+	if (!netdev) {
+		tdev = netdev = dev_get_by_name(&init_net, ifname);
+		if (!netdev)
+			return 0;
+	}
+
+	ret = (br2684_start_xmit ==
+	       netdev->netdev_ops->ndo_start_xmit) ?
+		      1 :
+		      0;
+
+	if (tdev)
+		dev_put(tdev);
+
+	return ret;
+}
+
+static int if_is_ipoa(struct net_device *netdev, char *ifname)
+{
+	int ret = 0;
+	struct br2684_dev *brdev = NULL;
+	struct net_device *tdev = NULL;
+
+	if (!netdev) {
+		tdev = netdev = dev_get_by_name(&init_net, ifname);
+		if (!netdev)
+			return 0;
+	}
+
+	if (if_is_br2684(netdev, ifname)) {
+		brdev = BRPRIV(netdev);
+		if (brdev)
+			ret = ((brdev->payload == p_routed) ? 1 : 0);
+	}
+
+	if (tdev)
+		dev_put(tdev);
+
+	return ret;
+}
+#endif /* CONFIG_PPA */
+
+static int __init br2684_init(void)
 {
 #ifdef CONFIG_PROC_FS
 	struct proc_dir_entry *p;
@@ -883,14 +995,26 @@ int br2684_init(void)
 #endif
 	register_atm_ioctl(&br2684_ioctl_ops);
 	register_atmdevice_notifier(&atm_dev_notifier);
+
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_if_is_br2684_fn = if_is_br2684;
+	ppa_if_is_ipoa_fn = if_is_ipoa;
+	ppa_br2684_get_vcc_fn = br2684_get_vcc;
+#endif
 	return 0;
 }
 
-void br2684_exit(void)
+static void __exit br2684_exit(void)
 {
 	struct net_device *net_dev;
 	struct br2684_dev *brdev;
 	struct br2684_vcc *brvcc;
+
+#if IS_ENABLED(CONFIG_PPA)
+	ppa_if_is_br2684_fn = NULL;
+	ppa_if_is_ipoa_fn = NULL;
+	ppa_br2684_get_vcc_fn = NULL;
+#endif
 	deregister_atm_ioctl(&br2684_ioctl_ops);
 
 #ifdef CONFIG_PROC_FS
@@ -914,10 +1038,8 @@ void br2684_exit(void)
 	}
 }
 
-#if 0 //! IS_ENABLED(CONFIG_TCSUPPORT_CPU_MT7510) && !IS_ENABLED(CONFIG_TCSUPPORT_CPU_MT7505) && !IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7512)
 module_init(br2684_init);
 module_exit(br2684_exit);
-#endif
 
 MODULE_AUTHOR("Marcell GAL");
 MODULE_DESCRIPTION("RFC2684 bridged protocols over ATM/AAL5");

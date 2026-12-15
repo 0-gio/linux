@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0
 # List of programs to build
 hostprogs-y := hid-example
 

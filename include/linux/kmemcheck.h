@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2024 AIROHA Inc
- */
 #ifndef LINUX_KMEMCHECK_H
 #define LINUX_KMEMCHECK_H
 
@@ -65,29 +61,30 @@ bool kmemcheck_is_obj_initialized(unsigned long addr, size_t size);
  *     struct a *a = kmalloc(sizeof(struct a), GFP_KERNEL);
  *     kmemcheck_annotate_bitfield(a, flags);
  */
-#define kmemcheck_bitfield_begin(name) \
+#define kmemcheck_bitfield_begin(name)	\
 	int name##_begin[0];
 
-#define kmemcheck_bitfield_end(name) \
+#define kmemcheck_bitfield_end(name)	\
 	int name##_end[0];
 
-#define kmemcheck_annotate_bitfield(ptr, name)                                  \
-	do {                                                                    \
-		int _n;                                                         \
-                                                                                \
-		if (!ptr)                                                       \
-			break;                                                  \
-                                                                                \
-		_n = (long)&((ptr)->name##_end) - (long)&((ptr)->name##_begin); \
-		BUILD_BUG_ON(_n < 0);                                           \
-                                                                                \
-		kmemcheck_mark_initialized(&((ptr)->name##_begin), _n);         \
+#define kmemcheck_annotate_bitfield(ptr, name)				\
+	do {								\
+		int _n;							\
+									\
+		if (!ptr)						\
+			break;						\
+									\
+		_n = (long) &((ptr)->name##_end)			\
+			- (long) &((ptr)->name##_begin);		\
+		BUILD_BUG_ON(_n < 0);					\
+									\
+		kmemcheck_mark_initialized(&((ptr)->name##_begin), _n);	\
 	} while (0)
 
-#define kmemcheck_annotate_variable(var)                         \
-	do {                                                     \
-		kmemcheck_mark_initialized(&(var), sizeof(var)); \
-	} while (0)
+#define kmemcheck_annotate_variable(var)				\
+	do {								\
+		kmemcheck_mark_initialized(&(var), sizeof(var));	\
+	} while (0)							\
 
 #else
 #define kmemcheck_enabled 0
@@ -114,7 +111,7 @@ static inline void kmemcheck_slab_free(struct kmem_cache *s, void *object,
 }
 
 static inline void kmemcheck_pagealloc_alloc(struct page *p,
-					     unsigned int order, gfp_t gfpflags)
+	unsigned int order, gfp_t gfpflags)
 {
 }
 
@@ -161,12 +158,12 @@ static inline bool kmemcheck_is_obj_initialized(unsigned long addr, size_t size)
 
 #define kmemcheck_bitfield_begin(name)
 #define kmemcheck_bitfield_end(name)
-#define kmemcheck_annotate_bitfield(ptr, name) \
-	do {                                   \
+#define kmemcheck_annotate_bitfield(ptr, name)	\
+	do {					\
 	} while (0)
 
-#define kmemcheck_annotate_variable(var) \
-	do {                             \
+#define kmemcheck_annotate_variable(var)	\
+	do {					\
 	} while (0)
 
 #endif /* CONFIG_KMEMCHECK */

@@ -9,7 +9,7 @@
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
-#include <avm/enh/prom_env.h>
+#include <linux/env.h>
 #include <linux/of.h>
 
 #if defined(CONFIG_AVM_POWER)
@@ -164,8 +164,9 @@ static void avm_event_handler(void *context, enum _avm_event_id id)
 	if (id != avm_event_id_ethernet_connect_status)
 		return;
 	if (!avm_event_source_check_id(event_handle,
-				       avm_event_id_ethernet_connect_status))
+				       avm_event_id_ethernet_connect_status)) {
 		return;
+	}
 	pr_debug("connection status requested\n");
 	avm_event_trigger(event_handle);
 }
@@ -251,8 +252,9 @@ static struct _avmnet_linkstate_cache *lookup_cache(struct net_device *netdev)
 	size_t i;
 
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-		if (avmnet_linkstate_cache[i].netdev == netdev)
+		if (avmnet_linkstate_cache[i].netdev == netdev) {
 			return &avmnet_linkstate_cache[i];
+		}
 	}
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
 		if (strncmp(avmnet_linkstate_cache[i].netdev_name, netdev->name,
@@ -449,8 +451,9 @@ avmnet_netdev_event_handler(struct notifier_block *ev_block,
 		struct _avmnet_linkstate_cache *cache_entry =
 			update_cache_for_dev(dev);
 
-		if (cache_entry)
+		if (cache_entry) {
 			notify_avm_listeners(cache_entry);
+		}
 		break;
 	}
 	case NETDEV_UNREGISTER:
@@ -516,8 +519,9 @@ avmnet_module_event_handler(struct notifier_block *self,
 		 * led module is up.
 		 */
 		for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-			if (avmnet_linkstate_cache[i].led_event_pending)
+			if (avmnet_linkstate_cache[i].led_event_pending) {
 				notify_led(&avmnet_linkstate_cache[i]);
+			}
 		}
 	}
 	return 0;
@@ -542,10 +546,10 @@ static void setup_device_mapping(struct map_avmport_netdev map[], size_t size)
 
 	avmnet_linkstate_cache_size = size;
 	pr_debug("[%s]\n", __func__);
-	avmnet_linkstate_cache = kcalloc(size,
-					 sizeof(struct _avmnet_linkstate_cache),
-					 GFP_KERNEL);
-	BUG_ON(!avmnet_linkstate_cache);
+	avmnet_linkstate_cache = kzalloc(
+		size * sizeof(struct _avmnet_linkstate_cache), GFP_KERNEL);
+	if (!avmnet_linkstate_cache)
+		BUG();
 
 	for (i = 0; i < size; i++) {
 		strncpy(avmnet_linkstate_cache[i].avmdev_name,
@@ -615,8 +619,9 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	node = of_find_compatible_node(node, NULL, of_compatible);
-	if (node)
+	if (node) {
 		result = of_get_child_count(node);
+	}
 	if (result == 0) {
 		pr_debug("[%s] Compatible node %s not found.\n", __func__,
 			 of_compatible);
@@ -625,7 +630,7 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	*map = kmalloc_array(result, sizeof(**map), GFP_KERNEL);
-	if (!*map) {
+	if (*map == NULL) {
 		result = -ENOMEM;
 		goto err_out;
 	}

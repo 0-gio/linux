@@ -62,11 +62,13 @@ EXPORT_SYMBOL(avm_simple_profiling_is_enabled_func);
  */
 unsigned int avm_get_cycles_func(void)
 {
-	if (!(avm_simple_profiling_is_enabled()))
+	if (!(avm_simple_profiling_is_enabled())) {
 		return 0;
+	}
 	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_trace_spinlock)))
+	      (1 << avm_profile_data_type_trace_spinlock))) {
 		return 0;
+	}
 	return avm_get_cycles();
 }
 EXPORT_SYMBOL(avm_get_cycles_func);
@@ -83,15 +85,17 @@ static inline unsigned int lavm_simple_profiling_incpos(
 	if (simple_profiling.enabled == 1) {
 		pos = atomic_inc_with_max_return(&simple_profiling.pos,
 						 simple_profiling.len);
-		if (unlikely(pos == (unsigned int)-1))
+		if (unlikely(pos == (unsigned int)-1)) {
 			simple_profiling.enabled = 0;
+		}
 	} else if (simple_profiling.enabled == 2) {
 		unsigned int lastpos = atomic_read(&simple_profiling.pos);
 
 		pos = atomic_inc_with_wrap_return(&simple_profiling.pos,
 						  simple_profiling.len);
-		if (unlikely(lastpos > pos))
+		if (unlikely(lastpos > pos)) {
 			simple_profiling.wraparround++;
+		}
 	}
 	if (sp)
 		*sp = arch_profile_sp();
@@ -137,8 +141,9 @@ void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
 
 	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id, &total_access,
 					   &total_activate, &sp);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	sp &= THREAD_MASK;
 
 	data = profiling_data(pos);
@@ -179,8 +184,9 @@ void __avm_simple_profiling_irqcontext(unsigned long epc,
 
 	pos = lavm_simple_profiling_incpos(&time, &curr_param, &cpu_id,
 					   &total_access, &total_activate, &sp);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	sp &= THREAD_MASK;
 
 	data = profiling_data(pos);
@@ -221,8 +227,9 @@ void __avm_simple_profiling_spinlock(unsigned long addr, unsigned long lock,
 
 	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL,
 					   NULL);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	data = profiling_data(pos);
 	data->id = id;
 	data->cpu_id = cpu_id;
@@ -254,8 +261,9 @@ void __avm_simple_profiling_skb(unsigned long addr,
 
 	pos = lavm_simple_profiling_incpos(&time, NULL, &cpu_id, NULL, NULL,
 					   NULL);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	data = profiling_data(pos);
 	data->id = skb ? (skb_cloned(skb) & 0xFFFF) : 0;
 	data->cpu_id = cpu_id;
@@ -304,17 +312,20 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	int cpu_id;
 	struct _avm_profile_data *data;
 
-	if (!(simple_profiling.mask & (1 << type)))
+	if (!(simple_profiling.mask & (1 << type))) {
 		return;
+	}
 	if ((type == avm_profile_data_type_code_begin) ||
-	    (type == avm_profile_data_type_code_end))
+	    (type == avm_profile_data_type_code_end)) {
 		pcurr = NULL;
-	else
+	} else {
 		pcurr = &curr_param;
+	}
 	pos = lavm_simple_profiling_incpos(&time, pcurr, &cpu_id, &total_access,
 					   &total_activate, &sp);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	sp &= THREAD_MASK;
 
 	data = profiling_data(pos);
@@ -408,11 +419,13 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 	int id = 0;
 
 	if (!(simple_profiling.mask &
-	      (1 << avm_profile_data_type_code_address_info)))
+	      (1 << avm_profile_data_type_code_address_info))) {
 		return;
+	}
 	pos = lavm_simple_profiling_incpos(&time, NULL, NULL, NULL, NULL, NULL);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	sp &= THREAD_MASK;
 	data = profiling_data(pos);
 	if (curr_tsk) {
@@ -450,11 +463,13 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 	int id = 0;
 	unsigned int bt[3] = { 0, 0, 0 };
 
-	if (!(simple_profiling.mask & (1 << avm_profile_data_type_backtrace)))
+	if (!(simple_profiling.mask & (1 << avm_profile_data_type_backtrace))) {
 		return;
+	}
 	pos = lavm_simple_profiling_incpos(&time, NULL, NULL, NULL, NULL, NULL);
-	if (pos == (unsigned int)-1)
+	if (pos == (unsigned int)-1) {
 		return;
+	}
 	data = profiling_data(pos);
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
@@ -464,10 +479,11 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 		data->comm[0] = 0;
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
-	if (unlikely(no_backtrace))
+	if (unlikely(no_backtrace)) {
 		bt[0] = lr;
-	else
+	} else {
 		arch_backtrace(sp, pc, lr, bt, ARRAY_SIZE(bt));
+	}
 	stack_pos = sp & THREAD_MASK;
 
 	data->id = id & 0xFFFF;
@@ -490,15 +506,17 @@ static int alloc_profiler_memory(void)
 {
 	unsigned int i;
 
-	simple_profiling.data = kcalloc(profile_BlockNeeded, sizeof(void *),
-					GFP_ATOMIC);
-	if (!simple_profiling.data)
+	simple_profiling.data =
+		kmalloc(sizeof(void *) * profile_BlockNeeded, GFP_ATOMIC);
+	if (simple_profiling.data == NULL) {
 		return -ENOMEM;
+	}
+	memset(simple_profiling.data, 0, sizeof(void *) * profile_BlockNeeded);
 	simple_profiling.len = profile_DataSetsPerBlock * profile_BlockNeeded;
 	for (i = 0; i < profile_BlockNeeded; i++) {
 		struct page *ptr = alloc_pages(__GFP_NORETRY, 0);
 
-		if (!ptr) {
+		if (ptr == NULL) {
 			simple_profiling.len = profile_DataSetsPerBlock * i;
 			pr_info("[simple-profiling]resize %d pages instead %d pages\n",
 				i, profile_BlockNeeded);
@@ -519,10 +537,12 @@ static void free_profiler_memory(void)
 {
 	unsigned int i;
 
-	if (!simple_profiling.data)
+	if (simple_profiling.data == NULL) {
 		return;
-	for (i = 0; i < profile_BlockNeeded; i++)
+	}
+	for (i = 0; i < profile_BlockNeeded; i++) {
 		free_pages((unsigned long)simple_profiling.data[i], 0);
+	}
 	kfree(simple_profiling.data);
 	atomic_set(&simple_profiling.pos, 0);
 	simple_profiling.len = 0;
@@ -546,7 +566,7 @@ void avm_simple_profiling_memresize(unsigned int BlockNeeded)
  */
 static inline __u32 CLK_TO_MSEC(__u64 cycles)
 {
-	cycles = div64_ul(cycles, gCycle_per_usec * 1000UL);
+	do_div(cycles, gCycle_per_usec * 1000UL);
 	return (__u32)cycles;
 }
 
@@ -558,20 +578,23 @@ unsigned long timediff_msec(unsigned int count)
 	unsigned long i, msec = 0, last_time = 0;
 	unsigned long long cycle_time = 0;
 
-	if (likely(pdata))
+	if (likely(pdata)) {
 		last_time = pdata->time;
+	}
 	for (i = 1; i < count; i++) {
 		pdata = avm_simple_profiling_by_idx(i);
 		if (likely(pdata)) {
 			unsigned long diff_time = (pdata->time - last_time);
 
-			if (likely(diff_time < UINT_MAX / 2))
+			if (likely(diff_time < UINT_MAX / 2)) {
 				cycle_time += (__u64)diff_time;
+			}
 			last_time = pdata->time;
 		}
 	}
-	if (gCycle_per_usec)
+	if (gCycle_per_usec) {
 		msec = CLK_TO_MSEC(cycle_time);
+	}
 	return msec;
 }
 
@@ -631,7 +654,7 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 			profile_current_mask = mask;
 			profile_current_start_handle = on;
 		}
-		if (!simple_profiling.data) {
+		if (simple_profiling.data == NULL) {
 			if (alloc_profiler_memory()) {
 				pr_err("[simple-profiling]can't enable profiler (memory-error)\n");
 				return -1;
@@ -676,23 +699,28 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		add_timer(&profilestatus_timer);
 		return 0;
 	}
-	if (set_busy)
+	if (set_busy) {
 		atomic_set(&simple_profiling.busy, 1);
+	}
 	disabled = simple_profiling.enabled;
 	//    if(simple_profiling.enabled) {
 	simple_profiling.enabled = 0;
-	if (arch_profile_ctrl.profiling_special_enable)
+	if (arch_profile_ctrl.profiling_special_enable) {
 		arch_profile_ctrl.profiling_special_enable(0, enable_perfcnt);
+	}
 	//    }
-	if (simple_profiling.wraparround == 0)
+	if (simple_profiling.wraparround == 0) {
 		_count = atomic_read(&simple_profiling.pos);
-	else
+	} else {
 		_count = simple_profiling.len;
-	if (count)
+	}
+	if (count) {
 		*count = _count;
+	}
 	td = timediff_msec(_count);
-	if (timediff)
+	if (timediff) {
 		*timediff = td;
+	}
 	if (disabled) {
 		char tmp[64];
 
@@ -732,16 +760,18 @@ struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx)
 	if (simple_profiling.wraparround == 0) {
 		pos = idx +
 		      1; /*--- die Eintraege sind mit ein pre-inkrement angelegt! ---*/
-		if (pos <= (unsigned int)atomic_read(&simple_profiling.pos))
+		if (pos <= (unsigned int)atomic_read(&simple_profiling.pos)) {
 			return profiling_data(pos);
+		}
 		return NULL;
 	}
 	pos = atomic_read(&simple_profiling.pos) + idx +
 	      1 /*--- pre-inkrement ---*/;
 	if (pos >= simple_profiling.len) {
 		pos -= simple_profiling.len;
-		if (pos >= (unsigned int)atomic_read(&simple_profiling.pos))
+		if (pos >= (unsigned int)atomic_read(&simple_profiling.pos)) {
 			return NULL;
+		}
 	}
 
 	return profiling_data(pos);

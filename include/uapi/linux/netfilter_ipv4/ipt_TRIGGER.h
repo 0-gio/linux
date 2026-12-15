@@ -1,11 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note
-/*
- * Copyright (c) 2024 AIROHA Inc
- */
 #ifndef _IPT_TRIGGER_H_target
 #define _IPT_TRIGGER_H_target
 
-#define TRIGGER_TIMEOUT 600 /* 600 secs */
+#define TRIGGER_TIMEOUT 30 /* 30 secs */
 
 enum ipt_trigger_type {
 	IPT_TRIGGER_DNAT = 1,

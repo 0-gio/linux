@@ -6,7 +6,8 @@
 
 #include <linux/kconfig.h>
 #include <linux/of.h>
-#include <linux/types.h>
+
+#include <stdbool.h>
 
 #if IS_ENABLED(CONFIG_AVM_DT_URLADER_ENV)
 static inline bool avm_dt_urlader_env_is_enabled(void)
