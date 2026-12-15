@@ -42,12 +42,25 @@
 	chosen {
 		bootargs-append = "console=ttyMSM0,115200,n8 swiotlb=1 audit=1";
 	};
+
+	/* AVM: It is a reference point to the boot shared memory (from SBL to Kernel).
+	 * Boot shared memory is declared in 'boot_ram_init.c' file of SBL.
+	 */
+	avm_boot_shared_imem {
+		base_reg = <0x08600000>;
+		sbl_version = <1213>;
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "rtc_avm", "krtp", "ulpcmlink", "nlaudio";
+	};
 };
 
 
 &tlmm {
-	pinctrl-0 = <&btcoex_pins>;
-	pinctrl-names = "default";
+	/*--- pinctrl-0 = <&btcoex_pins>; ---*/
+	/*--- pinctrl-names = "default"; ---*/
 
 	btcoex_pins: btcoex_pins {
 		mux_0 {
@@ -218,11 +231,35 @@
 		};
 	};
 
+	uniphy_pins: uniphy_pinmux {
+		mux {
+			pins = "gpio60";
+			function = "rx2";
+			bias-disable;
+		};
+
+		sfp_tx {
+			pins = "gpio59";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-down;
+			output-low;
+		};
+	};
+
 	pwm_pins: pwm_pinmux {
 		mux_1 {
 			pins = "gpio25";
 			function = "pwm02";
 			drive-strength = <8>;
+		};
+	};
+
+	button_pins: button_pins {
+		button_connect {
+			pins = "gpio46";
+			function = "gpio";
+			bias-disable;
 		};
 	};
 };
@@ -244,6 +281,9 @@
 	};
 
 	ess-switch@3a000000 {
+		pinctrl-0 = <&uniphy_pins>;
+		pinctrl-names = "default";
+
 		port_scheduler_resource {
 			port@0 {
 				port_id = <0>;

@@ -3,7 +3,6 @@ menu "Diag Support"
 config DIAG_CHAR
 	tristate "char driver interface and diag forwarding to/from modem"
 	default m
-	depends on USB_F_DIAG || USB_FUNCTION_DIAG || USB_QCOM_MAEMO
 	depends on ARCH_QCOM
 	select CRC_CCITT
 	help
@@ -19,6 +18,16 @@ config DIAG_OVER_USB
 	default y
 	help
 	 This feature helps segregate code required for DIAG traffic to go over USB.
+endmenu
+
+menu "DIAG traffic over QRTR"
+
+config DIAG_OVER_QRTR
+	bool "Enable DIAG traffic to go over QRTR"
+        depends on QRTR
+	default n
+	help
+	 This feature helps segregate code required for DIAG traffic to go over QRTR.
 endmenu
 
 menu "HSIC/SMUX support for DIAG"

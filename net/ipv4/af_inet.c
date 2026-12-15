@@ -1813,13 +1813,17 @@ static int __init inet_init(void)
 
 #ifdef CONFIG_AVM_PA
 	{
-		struct avm_pa_pid_cfg cfg;
+		struct avm_pa_dev_info *ip_dev = AVM_PA_PTYPE_DEVINFO(&ip_packet_type);
+		struct avm_pa_pid_cfg cfg = {0};
+
 		snprintf(cfg.name, sizeof(cfg.name), "ipv4");
 		cfg.framing = avm_pa_framing_ptype;
 		cfg.default_mtu = 0xffff;
 		cfg.ptype = &ip_packet_type;
-		if(avm_pa_dev_pid_register(AVM_PA_PTYPE_DEVINFO(&ip_packet_type), &cfg) < 0)
-			printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+		if (avm_pa_dev_pid_register(ip_dev, &cfg) < 0) {
+			pr_err("%s: Cannot register avm_pa pid %s\n",
+			       __func__, cfg.name);
+		}
 	}
 #endif
 

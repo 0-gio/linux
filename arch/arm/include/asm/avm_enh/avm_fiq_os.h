@@ -340,7 +340,6 @@ struct _firq_to_linux_ipi {
 		panic_type,
 		call_type,
 		wake_up_state_type,
-		up_type,
 		max_ipi_type
 	} ipi_func_type;
 	union  _firq_to_linux_ipi_params {
@@ -379,9 +378,6 @@ struct _firq_to_linux_ipi {
 			struct task_struct *tsk;
 			unsigned int state;
 		} wake_up_state_param;
-		struct _firq_up_param {
-			struct semaphore *sem;
-		} up_param;
 	} u;
 	unsigned long cycle;
 	unsigned long ts_jiffies;
@@ -603,15 +599,18 @@ static inline int firq_wake_up_process(struct task_struct *p)
  */
 static inline void firq_up(struct semaphore *sem)
 {
-	struct _firq_to_linux_ipi params;
+	unsigned long flags;
+	struct task_struct *waiter = NULL;
 
-	if (!firq_is_avm_rte()) {
-		up(sem);
-		return;
-	}
-	params.ipi_func_type     = up_type;
-	params.u.up_param.sem    = sem;
-	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
+	firq_raw_spin_lock_irqsave(&sem->lock, flags);
+	if (likely(list_empty(&sem->wait_list)))
+		sem->count++;
+	else
+		waiter = __rte_sem_partial_wake(sem);
+	firq_raw_spin_unlock_irqrestore(&sem->lock, flags);
+
+	if (waiter)
+		firq_wake_up_process(waiter);
 }
 
 /**

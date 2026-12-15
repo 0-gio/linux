@@ -56,6 +56,8 @@
 #include <asm/avm_enh/avm_fiq.h>
 #endif
 
+#include <avm/rte/ipi.h>
+
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
  * so we need some other way of telling a new secondary core
@@ -505,6 +507,8 @@ void show_ipi_list(struct seq_file *p, int prec)
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
+
+	avm_rte_ipi_show_list(p, prec, false);
 }
 
 u64 smp_irq_stat_cpu(unsigned int cpu)
@@ -658,8 +662,9 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 		break;
 
 	default:
-		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-		        cpu, ipinr);
+		if (avm_rte_ipi_handle(ipinr, regs) != IRQ_HANDLED)
+			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
+					cpu, ipinr);
 		break;
 	}
 

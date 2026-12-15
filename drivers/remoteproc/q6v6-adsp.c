@@ -40,6 +40,8 @@
 #include <linux/of.h>
 #include <linux/timer.h>
 #include <linux/stringify.h>
+#include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include "rproc_mdt_loader.h"
 
 enum rproc_adsp_state {
@@ -69,7 +71,9 @@ static int debug_adsp;
 #define QDSP6SS_XO_CBCR 0x38
 #define QDSP6SS_MEM_PWR_CTL 0xb0
 #define QDSP6SS_SLEEP_CBCR 0x3C
+#define QDSP6SS_CLOCK_SPDM_MON 0x48
 #define QDSP6SS_BHS_STATUS 0x78
+#define QDSP6SS_CP_CLK_CTL 0x508
 #define LPASS_QDSP6SS_CORE_CBCR_ADDR 0x20
 #define QDSP6SS_PWR_CTL 0x30
 #define LPASS_QDSP6SS_CORE_CFG_RCGR 0x2c
@@ -83,6 +87,7 @@ static int debug_adsp;
 #define LPASS_Q6SS_BCR	0xA000
 #define LPASS_Q6SS_BCR_SLP_CBCR 0xA004
 #define LPASS_AUDIO_CORE_GDSCR	0xB000
+#define LPASS_AON_CMD_RCGR	0x14000
 #define LPASS_AON_CFG_RCGR	0x14004
 #define LPASS_AUDIO_WRAPPER_AON_CBCR	0x14098
 #define LPASS_AUDIO_CORE_AUD_SLIMBUS_CORE_CBCR	0x17018
@@ -90,6 +95,8 @@ static int debug_adsp;
 #define LPASS_AUDIO_CORE_LPM_CORE_CBCR	0x1E000
 #define LPASS_AUDIO_CORE_CORE_CBCR	0x1F000
 #define LPASS_Q6SS_AHBM_AON_CBCR	0x26000
+#define LPASS_Q6SS_ALT_RESET_AON_CBCR	0x2A000
+#define LPASS_Q6SS_Q6_AXIM_CBCR		0x2D000
 #define LPASS_Q6SS_AHBS_AON_CBCR	0x33000
 #define LPASS_AUDIO_CORE_LPAIF_RXTX_WR_MEM_CBCR	0x40000
 #define LPASS_AUDIO_CORE_LPAIF_RXTX_RD_MEM_CBCR	0x40004
@@ -99,13 +106,13 @@ static int debug_adsp;
 #define TCSR_GLOBAL_CFG0 0x0
 #define TCSR_GLOBAL_CFG1 0x4
 
-#define TCSR_LPASS_PWR_ON 			0x0
-#define TCSR_LPASS2SNOC_HALTREQ 		0x4
-#define TCSR_LPASS_CORE_AXIM_HALTREQ 		0x8
-#define TCSR_LPASS2SNOC_HALTACK 		0xC
-#define TCSR_LPASS_CORE_AXIM_HALTACK 		0x10
-#define TCSR_LPASS2SNOC_MASTER_IDLE 		0x14
-#define TCSR_LPASS_CORE_AXIM_MASTER_IDLE 	0x18
+#define TCSR_LPASS_PWR_ON			0x0
+#define TCSR_LPASS2SNOC_HALTREQ			0x4
+#define TCSR_LPASS_CORE_AXIM_HALTREQ		0x8
+#define TCSR_LPASS2SNOC_HALTACK			0xC
+#define TCSR_LPASS_CORE_AXIM_HALTACK		0x10
+#define TCSR_LPASS2SNOC_MASTER_IDLE		0x14
+#define TCSR_LPASS_CORE_AXIM_MASTER_IDLE	0x18
 #define TCSR_LPASS2SNOC_MASTER_REQPEND		0x1C
 
 #define SSCAON_CONFIG 0x8
@@ -155,6 +162,7 @@ struct q6v6_rproc_pdata {
 	int spurios_irqs;
 	void *reg_save_buffer;
 	unsigned int img_addr;
+	u32 reset_cmd_id;
 };
 
 static struct q6v6_rproc_pdata *q6v6_rproc_pdata;
@@ -165,6 +173,7 @@ static struct q6v6_rproc_pdata *q6v6_rproc_pdata;
 
 #define	OPEN_TIMEOUT	5000
 #define	DUMP_TIMEOUT	10000
+#define	NUM_LPASS_CLKS	11
 
 static struct timer_list dump_timeout;
 static struct completion dump_complete;
@@ -189,10 +198,47 @@ static struct dumpdev {
 	const struct file_operations *fops;
 	fmode_t fmode;
 	char ss_name[8];
-	phys_addr_t dump_phy_addr;
-	size_t dump_size;
+	u32 dump_phy_addr;
+	u32 dump_size;
 } q6dump = {"adsp_q6mem", &q6_dump_ops,
 		FMODE_UNSIGNED_OFFSET | FMODE_EXCL, "lpass"};
+
+
+static int lpass_clks_enable(struct device *dev)
+{
+	int ret, i;
+	const char *lpass_clk_names[NUM_LPASS_CLKS] = {
+						"mem_noc_lpass_clk",
+						"snoc_lpass_cfg_clk",
+						"lpass_core_axim_clk",
+						"lpass_snoc_cfg_clk",
+						"lpass_q6_axim_clk",
+						"lpass_q6_atbm_at_clk",
+						"lpass_q6_pclkdbg_clk",
+						"lpass_q6ss_tsctr_1to2_clk",
+						"lpass_q6ss_trig_clk",
+						"lpass_tbu_clk",
+						"pcnoc_lpass_clk"
+					};
+	struct clk *lpass_clks[NUM_LPASS_CLKS];
+
+	for (i = 0; i < NUM_LPASS_CLKS; i++) {
+		lpass_clks[i] = devm_clk_get(dev, lpass_clk_names[i]);
+		if (IS_ERR(lpass_clks[i])) {
+			pr_err("unable to get clock %s\n", lpass_clk_names[i]);
+			return PTR_ERR(lpass_clks[i]);
+		}
+
+		ret = clk_prepare_enable(lpass_clks[i]);
+		if (ret) {
+			pr_err("unable to enable clock %s\n",
+						lpass_clk_names[i]);
+			return ret;
+		}
+	}
+
+	return 0;
+}
 
 static void open_timeout_func(unsigned long data)
 {
@@ -338,7 +384,7 @@ static ssize_t q6_dump_read(struct file *file, char __user *buf, size_t count,
 		buffer = ioremap(q6dump.dump_phy_addr + dfp->rel_addr_off,
 				count);
 		if (!buffer) {
-			pr_err("can not map physical address %x : %d\n",
+			pr_err("can not map physical address %x : %zd\n",
 					(unsigned int)q6dump.dump_phy_addr +
 					dfp->rel_addr_off, count);
 			return -ENOMEM;
@@ -466,15 +512,6 @@ static struct resource_table *q6v6_find_loaded_rsc_table(struct rproc *rproc,
 	return &(q6v6_rtable.rtable);
 }
 
-static struct resource_table *q6v6_find_rsc_table(struct rproc *rproc,
-	const struct firmware *fw, int *tablesz)
-{
-	*tablesz = sizeof(struct q6v6_rtable);
-
-	q6v6_rtable.rtable.offset[0] = sizeof(struct resource_table);
-	return &(q6v6_rtable.rtable);
-}
-
 static void adsp_powerdown(struct q6v6_rproc_pdata *pdata)
 {
 	unsigned long val = 0;
@@ -536,6 +573,11 @@ static void q6_powerdown(struct q6v6_rproc_pdata *pdata)
 		}
 	}
 
+	/*HVX*/
+	val = readl(pdata->q6_base + QDSP6SS_CP_CLK_CTL);
+	val &= ~(BIT(0));
+	writel(val, pdata->q6_base + QDSP6SS_CP_CLK_CTL);
+
 	/*  enable the sleep clock branch*/
 	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_BCR_SLP_CBCR);
 	val |= 0x1;
@@ -573,7 +615,6 @@ static void q6_powerdown(struct q6v6_rproc_pdata *pdata)
 static void save_adsp_regs(struct q6v6_rproc_pdata *pdata)
 {
 	int i = 0;
-	unsigned long val = 0;
 	unsigned int *buffer = NULL;
 
 	if (!(debug_adsp & DEBUG_DUMP_Q6_REG))
@@ -713,28 +754,14 @@ static int q6_rproc_start(struct rproc *rproc)
 	atomic_set(&q6v6_rproc_pdata->running, RPROC_Q6V6_STARTING);
 	if (pdata->secure) {
 		ret = qcom_scm_pas_auth_and_reset(ADSP_PAS_ID,
-			(debug_adsp & DEBUG_ADSP_BREAK_AT_START));
+			(debug_adsp & DEBUG_ADSP_BREAK_AT_START),
+				pdata->reset_cmd_id);
 		if (ret) {
 			dev_err(dev, "q6-adsp reset failed\n");
 			return ret;
 		}
 		goto skip_reset;
 	}
-
-
-	/*  enable LPASS XO clock */
-	val = readl(pdata->q6_base + QDSP6SS_XO_CBCR);
-	val |= 0x1;
-	writel(val, pdata->q6_base + QDSP6SS_XO_CBCR);
-
-	/*  enable LPASS core clock */
-	writel(0x1, pdata->q6_base + LPASS_QDSP6SS_CORE_CBCR_ADDR);
-
-	/*  enable LPASS sleep clock */
-	val = readl(pdata->q6_base + QDSP6SS_SLEEP_CBCR);
-	val |= 0x1;
-	writel(val, pdata->q6_base + QDSP6SS_SLEEP_CBCR);
-
 	/*  configure root clock generator(RCG) configuration register */
 	val = readl(pdata->q6_base + LPASS_QDSP6SS_CORE_CFG_RCGR);
 	val &= 0xFFFFF8E0;
@@ -745,23 +772,63 @@ static int q6_rproc_start(struct rproc *rproc)
 	val |= 0x1;
 	writel(val, pdata->q6_base + LPASS_QDSP6SS_CORE_CMD_RCGR);
 
-	pr_debug("Enable_Talos_Turing And GCC_clks complete\n");
-
-	val = readl(pdata->q6ss_cc_base + LPASS_AUDIO_WRAPPER_AON_CBCR);
+	/*  enable LPASS SLP clock */
+	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_BCR_SLP_CBCR);
 	val |= 0x1;
-	writel(val, pdata->q6ss_cc_base + LPASS_AUDIO_WRAPPER_AON_CBCR);
+	writel(val, pdata->q6ss_cc_base + LPASS_Q6SS_BCR_SLP_CBCR);
 
+	/*Configure AON bus to use XO*/
 	val = readl(pdata->q6ss_cc_base + LPASS_AON_CFG_RCGR);
 	val &= ~(GENMASK(10, 8));
-	writel(val, pdata->q6ss_cc_base + LPASS_AON_CFG_RCGR);
+	writel(0x0, pdata->q6ss_cc_base + LPASS_AON_CFG_RCGR);
 
+	val = readl(pdata->q6ss_cc_base + LPASS_AON_CMD_RCGR);
+	val |= 1;
+	writel(val, pdata->q6ss_cc_base + LPASS_AON_CMD_RCGR);
+
+	/*AHBS*/
 	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_AHBS_AON_CBCR);
 	val |= 0x1;
 	writel(val, pdata->q6ss_cc_base + LPASS_Q6SS_AHBS_AON_CBCR);
 
+	/*AHBM*/
 	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_AHBM_AON_CBCR);
 	val |= 0x1;
 	writel(val, pdata->q6ss_cc_base + LPASS_Q6SS_AHBM_AON_CBCR);
+
+	/*AXIM*/
+	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_Q6_AXIM_CBCR);
+	val |= 0x1;
+	writel(val, pdata->q6ss_cc_base + LPASS_Q6SS_Q6_AXIM_CBCR);
+
+	/*Enable core CBCR*/
+	val = readl(pdata->q6_base + QDSP6SS_XO_CBCR);
+	val |= 0x1;
+	writel(val, pdata->q6_base + QDSP6SS_XO_CBCR);
+
+	/*  enable LPASS sleep clock */
+	val = readl(pdata->q6_base + QDSP6SS_SLEEP_CBCR);
+	val |= 0x1;
+	writel(val, pdata->q6_base + QDSP6SS_SLEEP_CBCR);
+
+	/*  enable LPASS core clock */
+	writel(0x1, pdata->q6_base + LPASS_QDSP6SS_CORE_CBCR_ADDR);
+
+	pr_debug("Enable_Talos_Turing And GCC_clks complete\n");
+
+	/*Turn on aon wrapper clock and alt reset*/
+	val = readl(pdata->q6ss_cc_base + LPASS_AUDIO_WRAPPER_AON_CBCR);
+	val |= 1;
+	writel(val, pdata->q6ss_cc_base + LPASS_AUDIO_WRAPPER_AON_CBCR);
+
+	val = readl(pdata->q6ss_cc_base + LPASS_Q6SS_ALT_RESET_AON_CBCR);
+	val |= 0x1;
+	writel(val, pdata->q6ss_cc_base + LPASS_Q6SS_ALT_RESET_AON_CBCR);
+
+	/*HVX clock*/
+	val = readl(pdata->q6_base + QDSP6SS_CP_CLK_CTL);
+	val |= 1;
+	writel(val, pdata->q6_base + QDSP6SS_CP_CLK_CTL);
 
 	/*  set boot address in EVB so that Q6LPASS will jump there after reset */
 	writel(rproc->bootaddr >> 4, pdata->q6_base + QDSP6SS_RST_EVB);
@@ -960,7 +1027,7 @@ static int stop_q6(const struct subsys_desc *subsys, bool force_stop)
 	struct rproc *rproc = pdata->rproc;
 	int ret = 0;
 
-	if (!subsys_get_crash_status(pdata->subsys) && force_stop) {
+	if (!subsys_get_crash_status(pdata->subsys) && !force_stop) {
 		qcom_smem_state_update_bits(pdata->state,
 			BIT(pdata->stop_bit), BIT(pdata->stop_bit));
 
@@ -1084,6 +1151,14 @@ static int q6_rproc_probe(struct platform_device *pdev)
 							GFP_KERNEL);
 	if (q6v6_rproc_pdata->reg_save_buffer == NULL)
 		goto free_rproc;
+
+	if (!q6v6_rproc_pdata->secure && lpass_clks_enable(&pdev->dev))
+		goto free_rproc;
+
+	ret = of_property_read_u32(pdev->dev.of_node, "qca,sec-reset-cmd",
+					&q6v6_rproc_pdata->reset_cmd_id);
+	if (ret)
+		q6v6_rproc_pdata->reset_cmd_id = QCOM_SCM_PAS_AUTH_DEBUG_RESET_CMD;
 
 	if (!q6v6_rproc_pdata->secure) {
 		resource = platform_get_resource_byname(pdev, IORESOURCE_MEM,

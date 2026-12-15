@@ -42,6 +42,7 @@
 	};
 
 	chosen {
+		bootargs = "console=ttyS0,115200n8r nor_size=0 sflash_size=0MB nand_size=0MB";
 	};
 
 	avm-gpio{

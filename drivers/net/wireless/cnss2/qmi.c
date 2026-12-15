@@ -66,6 +66,7 @@ MODULE_PARM_DESC(bdf_bypass, "If BDF is not found, send dummy BDF to FW");
 struct qmi_history qmi_log[QMI_HISTORY_SIZE];
 int qmi_history_index;
 DEFINE_SPINLOCK(qmi_log_spinlock);
+struct wlfw_request_mem_ind_msg_v01 ind_message = {0};
 
 void cnss_dump_qmi_history(void)
 {
@@ -223,7 +224,7 @@ static int cnss_wlfw_host_cap_send_sync(struct cnss_plat_data *plat_priv)
 
 	req.mem_cfg_mode = plat_priv->tgt_mem_cfg_mode;
 	req.mem_cfg_mode_valid = 1;
-	cnss_pr_info("device_id : 0x%x mem mode : [%d]\n",
+	cnss_pr_info("device_id : %lu mem mode : [%d]\n",
 		     plat_priv->device_id,
 		     plat_priv->tgt_mem_cfg_mode);
 
@@ -346,34 +347,33 @@ static int cnss_wlfw_request_mem_ind_hdlr(struct cnss_plat_data *plat_priv,
 					  void *msg, unsigned int msg_len)
 {
 	struct msg_desc ind_desc;
-	struct wlfw_request_mem_ind_msg_v01 ind_msg = {0};
 	int ret, i;
 
 	ind_desc.msg_id = QMI_WLFW_REQUEST_MEM_IND_V01;
 	ind_desc.max_msg_len = WLFW_REQUEST_MEM_IND_MSG_V01_MAX_MSG_LEN;
 	ind_desc.ei_array = wlfw_request_mem_ind_msg_v01_ei;
 
-	ret = qmi_kernel_decode(&ind_desc, &ind_msg, msg, msg_len);
+	ret = qmi_kernel_decode(&ind_desc, &ind_message, msg, msg_len);
 	if (ret < 0) {
 		cnss_pr_err("Failed to decode request memory indication, msg_len: %u, err = %d\n",
 			    ret, msg_len);
 		goto out;
 	}
 
-	if (ind_msg.mem_seg_len == 0 ||
-	    ind_msg.mem_seg_len > QMI_WLFW_MAX_NUM_MEM_SEG_V01) {
+	if (ind_message.mem_seg_len == 0 ||
+	    ind_message.mem_seg_len > QMI_WLFW_MAX_NUM_MEM_SEG_V01) {
 		cnss_pr_err("Invalid memory segment length: %u\n",
-			    ind_msg.mem_seg_len);
+			    ind_message.mem_seg_len);
 		ret = -EINVAL;
 		goto out;
 	}
 
-	cnss_pr_dbg("FW memory segment count is %u\n", ind_msg.mem_seg_len);
-	plat_priv->fw_mem_seg_len = ind_msg.mem_seg_len;
+	cnss_pr_dbg("FW memory segment count is %u\n", ind_message.mem_seg_len);
+	plat_priv->fw_mem_seg_len = ind_message.mem_seg_len;
 
 	for (i = 0; i < plat_priv->fw_mem_seg_len; i++) {
-		plat_priv->fw_mem[i].type = ind_msg.mem_seg[i].type;
-		plat_priv->fw_mem[i].size = ind_msg.mem_seg[i].size;
+		plat_priv->fw_mem[i].type = ind_message.mem_seg[i].type;
+		plat_priv->fw_mem[i].size = ind_message.mem_seg[i].size;
 	}
 
 	cnss_driver_event_post(plat_priv, CNSS_DRIVER_EVENT_REQUEST_MEM,
@@ -389,7 +389,7 @@ static int cnss_qmi_pin_result_ind_hdlr(struct cnss_plat_data *plat_priv,
 					void *msg, unsigned int msg_len)
 {
 	struct msg_desc ind_desc;
-	struct wlfw_pin_connect_result_ind_msg_v01 ind_msg;
+	struct wlfw_pin_connect_result_ind_msg_v01 ind_msg = {0};
 	int ret = 0;
 
 	memset(&ind_msg, 0, sizeof(ind_msg));
@@ -560,12 +560,13 @@ int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 	int ret;
 	char filename[30];
 	const struct firmware *fw;
-	char *bdf_addr;
+	char *bdf_addr, *folder;
 	unsigned int bdf_addr_pa, location[3], board_id;
 	int size;
 	struct device *dev;
 
 	dev = &plat_priv->plat_dev->dev;
+	folder = (plat_priv->device_id == 0xFFFD) ? "IPQ6018/" : "IPQ8074/";
 
 	switch (bdf_type) {
 	case BDF_TYPE_GOLDEN:
@@ -574,10 +575,11 @@ int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 			if ((board_id == 0xFF) &&
 			    (plat_priv->board_info.board_id == 0xFF)) {
 				snprintf(filename, sizeof(filename),
-					 "IPQ8074/" DEFAULT_BDF_FILE_NAME);
+					 "%s" DEFAULT_BDF_FILE_NAME, folder);
 			} else if (board_id == 0xFF) {
 				snprintf(filename, sizeof(filename),
-					 "IPQ8074/" BDF_FILE_NAME_PREFIX "%02x",
+					 "%s" BDF_FILE_NAME_PREFIX "%02x",
+					 folder,
 					 plat_priv->board_info.board_id);
 			} else {
 				if (board_id != plat_priv->board_info.board_id)
@@ -587,24 +589,25 @@ int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 					plat_priv->board_info.board_id);
 
 				snprintf(filename, sizeof(filename),
-					 "IPQ8074/" BDF_FILE_NAME_PREFIX "%02x",
-					 board_id);
+					 "%s" BDF_FILE_NAME_PREFIX "%02x",
+					 folder, board_id);
 			}
 		} else {
 			cnss_pr_info("No board_id entry in device tree\n");
 			if (plat_priv->board_info.board_id == 0xFF)
 				snprintf(filename, sizeof(filename),
-					 "IPQ8074/" DEFAULT_BDF_FILE_NAME);
+					 "%s" DEFAULT_BDF_FILE_NAME, folder);
 			else
 				snprintf(filename, sizeof(filename),
-					 "IPQ8074/" BDF_FILE_NAME_PREFIX "%02x",
+					 "%s" BDF_FILE_NAME_PREFIX "%02x",
+					 folder,
 					 plat_priv->board_info.board_id);
 		}
 		break;
 	case BDF_TYPE_CALDATA:
 		if (bdf_type == BDF_TYPE_CALDATA)
 			snprintf(filename, sizeof(filename),
-					"IPQ8074/" DEFAULT_CAL_FILE_NAME);
+					"%s" DEFAULT_CAL_FILE_NAME, folder);
 		break;
 	default:
 		return -EINVAL;
@@ -616,7 +619,7 @@ int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 		return ret;
 	}
 	size = fw->size;
-	if (of_property_read_u32_array(dev->of_node, "qcom,bdf-addr", &location,
+	if (of_property_read_u32_array(dev->of_node, "qcom,bdf-addr", location,
 				       ARRAY_SIZE(location))) {
 		pr_err("Error: No bdf_addr in device_tree\n");
 		CNSS_ASSERT(0);
@@ -632,12 +635,12 @@ int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 	}
 	if (size != 0 && size <= BDF_MAX_SIZE) {
 		if (bdf_type == BDF_TYPE_GOLDEN) {
-			cnss_pr_info("BDF location : 0x%p\n", bdf_addr_pa);
+			cnss_pr_info("BDF location : 0x%pK\n", bdf_addr_pa);
 			cnss_pr_info("BDF %s size %d\n", filename, fw->size);
 			memcpy(bdf_addr, fw->data, fw->size);
 		}
 		if (bdf_type == BDF_TYPE_CALDATA) {
-			cnss_pr_info("per device BDF location : 0x%p\n",
+			cnss_pr_info("per device BDF location : 0x%pK\n",
 				     CALDATA_OFFSET(bdf_addr_pa));
 			memcpy(CALDATA_OFFSET(bdf_addr), fw->data, fw->size);
 			cnss_pr_info("CALDATA %s size %d offset 0x%x\n",
@@ -1150,10 +1153,12 @@ out:
 }
 
 static void cnss_wlfw_qdss_trace_req_mem_ind_cb(struct cnss_plat_data
-						*plat_priv, const void *data)
+						*plat_priv, void *msg,
+						unsigned int msg_len)
 {
-	const struct wlfw_qdss_trace_req_mem_ind_msg_v01 *ind_msg = data;
-	int i;
+	struct msg_desc ind_desc;
+	struct wlfw_qdss_trace_req_mem_ind_msg_v01 ind_msg;
+	int ret, i;
 
 	cnss_pr_dbg("Received QMI WLFW QDSS trace request mem indication\n");
 
@@ -1163,12 +1168,29 @@ static void cnss_wlfw_qdss_trace_req_mem_ind_cb(struct cnss_plat_data
 		return;
 	}
 
-	plat_priv->qdss_mem_seg_len = ind_msg->mem_seg_len;
+	ind_desc.msg_id = QMI_WLFW_QDSS_TRACE_REQ_MEM_IND_V01;
+	ind_desc.max_msg_len = WLFW_QDSS_TRACE_REQ_MEM_IND_MSG_V01_MAX_MSG_LEN;
+	ind_desc.ei_array = wlfw_qdss_trace_req_mem_ind_msg_v01_ei;
+
+	ret = qmi_kernel_decode(&ind_desc, &ind_msg, msg, msg_len);
+	if (ret < 0) {
+		cnss_pr_err("Failed to decode QDSS mem req ind, msg_len: %u, err = %d\n",
+			    ret, msg_len);
+		return;
+	}
+
+	plat_priv->qdss_mem_seg_len = ind_msg.mem_seg_len;
+	if (ind_msg.mem_seg_len > 1) {
+		cnss_pr_dbg("FW requests %d segments, overwriting it with 1",
+			    ind_message.mem_seg_len);
+		plat_priv->qdss_mem_seg_len = 1;
+	}
+
 	for (i = 0; i < plat_priv->qdss_mem_seg_len; i++) {
 		cnss_pr_dbg("QDSS requests for memory, size: 0x%zx, type: %u\n",
-			    ind_msg->mem_seg[i].size, ind_msg->mem_seg[i].type);
-		plat_priv->qdss_mem[i].type = ind_msg->mem_seg[i].type;
-		plat_priv->qdss_mem[i].size = ind_msg->mem_seg[i].size;
+			    ind_msg.mem_seg[i].size, ind_msg.mem_seg[i].type);
+		plat_priv->qdss_mem[i].type = ind_msg.mem_seg[i].type;
+		plat_priv->qdss_mem[i].size = ind_msg.mem_seg[i].size;
 	}
 
 	cnss_driver_event_post(plat_priv, CNSS_DRIVER_EVENT_QDSS_TRACE_REQ_MEM,
@@ -1205,7 +1227,7 @@ static void cnss_wlfw_qdss_trace_save_ind_cb(struct cnss_plat_data *plat_priv,
 		cnss_pr_dbg("QDSS_trace_save seg len %u\n",
 			    ind_msg->mem_seg_len);
 		event_data->mem_seg_len = ind_msg->mem_seg_len;
-		for (i = 0; i < ind_msg->mem_seg_len; i) {
+		for (i = 0; i < ind_msg->mem_seg_len; i++) {
 			event_data->mem_seg[i].addr = ind_msg->mem_seg[i].addr;
 			event_data->mem_seg[i].size = ind_msg->mem_seg[i].size;
 			cnss_pr_dbg("seg-%d: addr 0x%llx size 0x%x\n",
@@ -1264,9 +1286,14 @@ static void cnss_wlfw_clnt_ind(struct qmi_handle *handle,
 		cnss_wlfw_request_mem_ind_hdlr(plat_priv, msg, msg_len);
 		break;
 	case QMI_WLFW_FW_MEM_READY_IND_V01:
-		cnss_driver_event_post(plat_priv,
-				       CNSS_DRIVER_EVENT_FW_MEM_READY,
-				       false, NULL);
+	/* WAR Conditional check of driver state to hinder processing */
+	/* FW_mem_ready msg i.e. received twice from QMI stack occasionally */
+		if (!test_bit(CNSS_FW_MEM_READY, &plat_priv->driver_state))
+			cnss_driver_event_post(plat_priv,
+					       CNSS_DRIVER_EVENT_FW_MEM_READY,
+					       false, NULL);
+		else
+			cnss_pr_err("FW_Mem_Ready_Ind received twice\n");
 		break;
 	case QMI_WLFW_FW_READY_IND_V01:
 		cnss_driver_event_post(plat_priv,
@@ -1282,7 +1309,7 @@ static void cnss_wlfw_clnt_ind(struct qmi_handle *handle,
 		cnss_qmi_pin_result_ind_hdlr(plat_priv, msg, msg_len);
 		break;
 	case QMI_WLFW_QDSS_TRACE_REQ_MEM_IND_V01:
-		cnss_wlfw_qdss_trace_req_mem_ind_cb(plat_priv, msg);
+		cnss_wlfw_qdss_trace_req_mem_ind_cb(plat_priv, msg, msg_len);
 		break;
 	case QMI_WLFW_QDSS_TRACE_SAVE_IND_V01:
 		cnss_wlfw_qdss_trace_save_ind_cb(plat_priv, msg);
@@ -1321,10 +1348,8 @@ int cnss_wlfw_qdss_trace_mem_info_send_sync(struct cnss_plat_data *plat_priv)
 
 	req->mem_seg_len = plat_priv->qdss_mem_seg_len;
 	for (i = 0; i < req->mem_seg_len; i++) {
-		cnss_pr_dbg("Memory for FW, va: 0x%pK, pa: %pa, size: 0x%zx, type: %u\n",
-			    qdss_mem[i].va, &qdss_mem[i].pa,
-			    qdss_mem[i].size, qdss_mem[i].type);
-
+		cnss_pr_dbg("Memory for FW, pa: 0x%x, size: 0x%x, type: %u\n",
+			    qdss_mem[i].pa, qdss_mem[i].size, qdss_mem[i].type);
 		req->mem_seg[i].addr = qdss_mem[i].pa;
 		req->mem_seg[i].size = qdss_mem[i].size;
 		req->mem_seg[i].type = qdss_mem[i].type;
@@ -1345,7 +1370,7 @@ int cnss_wlfw_qdss_trace_mem_info_send_sync(struct cnss_plat_data *plat_priv)
 		goto out;
 	}
 
-	cnss_pr_err("QDSS trace mem info response , result: %d, err: 0x%X\n",
+	cnss_pr_dbg("QDSS trace mem info response , result: %d, err: 0x%X\n",
 		    resp.resp.result, resp.resp.error);
 	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
 		cnss_pr_err("QDSS trace meminfo req failed,res: %d,err: 0x%X\n",

@@ -126,11 +126,14 @@
 		};
 	};
 
+/* TZAPP is enabled only in default memory profile */
+#if !defined(__IPQ_MEM_PROFILE_256_MB__) && !defined(__IPQ_MEM_PROFILE_512_MB__)
 	qseecom {
 		compatible = "ipq807x-qseecom";
 		mem-start = <0x4a400000>;
 		mem-size = <0x200000>;
 	};
+#endif
 
 	soc: soc {
 		#address-cells = <0x1>;
@@ -295,7 +298,7 @@
 		};
 
 		q6v5_wcss: q6v5_wcss@CD00000 {
-			compatible = "qca,q6v5-wcss-rproc";
+			compatible = "qca,q6v5-wcss-rproc-ipq807x";
 			firmware = "IPQ8074/q6_fw.mdt";
 			reg = <0xCD00000 0x4040>,
 				<0x194f000 0x10>,
@@ -315,6 +318,7 @@
 			qca,extended-intc;
 			qca,dump-q6-reg;
 			qca,secure;
+			memory-region = <&q6_region>, <&q6_etr_region>;
 			interrupts-extended = <&intc 0 325 1>,
 					<&wcss_smp2p_in 0 0>,
 					<&wcss_smp2p_in 1 0>,
@@ -522,6 +526,8 @@
 		tzlog: qca,tzlog {
 			compatible = "qca,tz64-hv-log";
 			interrupts = <0 244 1>;
+			qca,tzbsp-diag-buf-size = <0x2000>;
+			qca,hyp-enabled;
 		};
 
 		tcsr_mutex_block: syscon@1905000 {
@@ -605,6 +611,8 @@
 			compatible = "qcom,ess-switch-ipq807x";
 			reg = <0x3a000000 0x1000000>;
 			switch_access_mode = "local bus";
+			switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
+			switch_inner_bmp = <0x80>; /*inner port bitmap*/
 			clocks = <&gcc GCC_CMN_12GPLL_AHB_CLK>,
 				 <&gcc GCC_CMN_12GPLL_SYS_CLK>,
 				 <&gcc GCC_UNIPHY0_AHB_CLK>,
@@ -813,6 +821,7 @@
 			qcom,l2tpv2-enabled;
 			qcom,gre-enabled;
 			qcom,gre-redir-enabled;
+			qcom,gre-redir-mark-enabled;
 			qcom,map-t-enabled;
 			qcom,portid-enabled;
 			qcom,ppe-enabled;
@@ -822,6 +831,7 @@
 			qcom,shaping-enabled;
 			qcom,wlan-dataplane-offload-enabled;
 			qcom,vlan-enabled;
+			qcom,igs-enabled;
 			npu-supply = <&npu_vreg>;
 			mx-supply = <&ipq807x_s5_corner>;
 		};
@@ -878,10 +888,14 @@
 			qcom,ipsec-enabled;
 			qcom,qvpn-enabled;
 			qcom,pvxlan-enabled;
+			qcom,clmap-enabled;
+			qcom,rmnet_rx-enabled;
 		};
 
 		nss_crypto: qcom,nss_crypto {
 			compatible = "qcom,nss-crypto";
+			#address-cells = <1>;
+			#size-cells = <1>;
 			qcom,max-contexts = <64>;
 			qcom,max-context-size = <32>;
 			status = "ok";
@@ -944,6 +958,18 @@
 				qcom,aes192-ctr-sha256-hmac;
 				qcom,aes256-ctr-sha256-hmac;
 				qcom,3des-cbc-sha256-hmac;
+				qcom,aes128-cbc-sha384-hmac;
+				qcom,aes192-cbc-sha384-hmac;
+				qcom,aes256-cbc-sha384-hmac;
+				qcom,aes128-ctr-sha384-hmac;
+				qcom,aes192-ctr-sha384-hmac;
+				qcom,aes256-ctr-sha384-hmac;
+				qcom,aes128-cbc-sha512-hmac;
+				qcom,aes192-cbc-sha512-hmac;
+				qcom,aes256-cbc-sha512-hmac;
+				qcom,aes128-ctr-sha512-hmac;
+				qcom,aes192-ctr-sha512-hmac;
+				qcom,aes256-ctr-sha512-hmac;
 
 				engine0 {
 					reg_offset = <0x80000>;
@@ -1347,12 +1373,10 @@
 			  compatible = "qcom,qusb2phy";
 			  reg = <0x079000 0x180>,
 				<0x08af8800 0x400>,
-				<0x01841030 0x4>,
-				<0x08A0C12C 0x4>;
+				<0x01841030 0x4>;
 			  reg-names = "qusb_phy_base",
 				  "qscratch_base",
-				  "ref_clk_addr",
-				  "usb3_guctl_addr";
+				  "ref_clk_addr";
 
 			  qcom,qusb-phy-init-seq = <0xF8 0x80
 				  0x83 0x84
@@ -1376,12 +1400,10 @@
 			  compatible = "qcom,qusb2phy";
 			  reg = <0x059000 0x180>,
 				<0x08cf8800 0x400>,
-				<0x01841030 0x4>,
-				<0x08C0C12C 0x4>;
+				<0x01841030 0x4>;
 			  reg-names = "qusb_phy_base",
 				  "qscratch_base",
-				  "ref_clk_addr",
-				  "usb3_guctl_addr";
+				  "ref_clk_addr";
 			  qcom,qusb-phy-init-seq = <0xF8 0x80
 				  0x83 0x84
 				  0x83 0x88
@@ -1453,6 +1475,7 @@
 				snps,hird-threshold = /bits/ 8 <0x0>;
 				snps,dis_u2_susphy_quirk;
 				snps,dis_u3_susphy_quirk;
+				snps,quirk-ref-clock-period = <0x32>;
 				usb2-susphy-quirk;
 				qcom,emulation = <1>;
 				dr_mode = "host";
@@ -1460,7 +1483,7 @@
 
 		};
 
-                qcom,usbbam@8B04000 {
+		qcom,usbbam@8B04000 {
 			compatible = "qcom,usb-bam-msm";
 			reg = <0x8B04000 0x17000>;
 			interrupt-parent = <&intc>;
@@ -1538,6 +1561,7 @@
 				snps,hird-threshold = /bits/ 8 <0x0>;
 				snps,dis_u2_susphy_quirk;
 				snps,dis_u3_susphy_quirk;
+				snps,quirk-ref-clock-period = <0x32>;
 				usb2-susphy-quirk;
 				qcom,emulation = <1>;
 				dr_mode = "host";
@@ -1589,9 +1613,9 @@
 			phy-names = "pciephy-gen2", "pciephy-gen3";
 
 			ranges = <0x81000000 0 0x20200000 0x20200000
-				  0 0x00100000   /* downstream I/O */
-				  0x82000000 0 0x20300000 0x20300000
-				  0 0x00d00000>; /* non-prefetchable memory */
+				  0 0x0010000   /* downstream I/O */
+				  0x82000000 0 0x20220000 0x20220000
+				  0 0x0fde0000>; /* non-prefetchable memory */
 
 			interrupts = <0 52 0>, <0 416 0>, <0 417 0>,
 					<0 418 0>, <0 419 0>, <0 420 0>,
@@ -1606,7 +1630,6 @@
 					"msi_8", "msi_9", "msi_10",
 					"msi_11", "msi_12", "msi_13",
 					"msi_14", "msi_15";
-
 
 			#interrupt-cells = <1>;
 			interrupt-map-mask = <0 0 0 0x7>;
@@ -1657,8 +1680,11 @@
 			qcom,msi-gicm-base = <0x1c0>;
 
 			status = "ok";
-		};
 
+			pcie0_rp: pcie0_rp {
+				reg = <0 0 0 0 0>;
+			};
+		};
 
 		pcie_phy1: phy@8e000 {
 			compatible = "qca,pcie-qmp-phy";
@@ -1691,9 +1717,9 @@
 			phy-names = "pciephy";
 
 			ranges = <0x81000000 0 0x10200000 0x10200000
-				  0 0x00100000   /* downstream I/O */
-				  0x82000000 0 0x10300000 0x10300000
-				  0 0x00d00000>; /* non-prefetchable memory */
+				  0 0x00010000   /* downstream I/O */
+				  0x82000000 0 0x10220000 0x10220000
+				  0 0x0fde0000>; /* non-prefetchable memory */
 
 			interrupts = <0 85 0>, <0 432 0>, <0 433 0>,
 					<0 434 0>, <0 435 0>, <0 436 0>,
@@ -2017,6 +2043,12 @@
 				"wbm2host-tx-completions-ring1",
 				"tcl2host-status-ring";
 			status = "ok";
+			qcom,pta-num = <0>;
+			qcom,coex-mode = <0x2>;
+			qcom,bt-active-time = <0x12>;
+			qcom,bt-priority-time = <0x0c>;
+			qcom,coex-algo = <0x1>;
+			qcom,pta-priority = <0x80800505>;
 		};
 		wifi3: wifi3@f00000 {
 			compatible  = "qcom,cnss-qca6290";

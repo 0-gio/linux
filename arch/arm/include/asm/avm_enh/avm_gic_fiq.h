@@ -55,6 +55,5 @@ void set_ICDICER(unsigned int pinNr, unsigned int val, gic_reg_atomic_t is_atomi
 void set_ICDISER(unsigned int pinNr, unsigned int val, gic_reg_atomic_t is_atomic);
 void set_ICCICR(unsigned int val);
 unsigned int get_ICCIAR(gic_reg_atomic_t is_atomic);
-uint32_t get_rt_nr_offset(void);
 
 #endif // #ifndef _AVM_GIC_FIQ_H_

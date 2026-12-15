@@ -59,6 +59,13 @@ config AVM_RTNETLINK_ENHANCEMENT
 	  rtnl_offload_read_unlock, rtnl_offload_write_lock,
 	  rtnl_offload_write_unlock, wait_for_link_to_offload_cpu.
 
+config AVM_FIT_IMAGE_FW
+	bool "Enable FIT Image support"
+	default n
+	help
+	  This Kernel-Config-Flag ensures FIT-AVM-FeatureFlag-Support. By setting this Flag,
+	  the Flatted Image Tree (FIT) is used in stead of no-FIT (Legacy-case).
+
 config AVM_SIMPLE_PROFILING
 	bool "Enable AVM Simple Profiling"
 	depends on AVM_ENHANCED
@@ -68,6 +75,22 @@ config AVM_WIRELESS_REQUIREMENTS
 	bool "Enable requirements for AVM wireless support"
 	select WIRELESS_EXT
 	select WEXT_PRIV
+
+config ESSEDMA_RXLOOP
+	bool "ESSEDMA packet acceleration"
+	default n
+	---help---
+	 This enables the ESSEDMA packet acceleration which can be used to accelerate the
+	 dsl data path.
+
+	 It is only available on IPQ40XX aka dakota platforms.
+
+config ESSEDMA_RXLOOP_RAW
+	bool "ESSEDMA RAW packet acceleration"
+	depends on ESSEDMA_RXLOOP
+	default n
+	---help---
+	 Only enable it if you know what you are doing.
 
 config AVM_THIN_SYSFS
 	bool "Enable AVM thin sysfs mode"
@@ -79,3 +102,8 @@ config AVM_THIN_SYSFS
 source "arch/mips/avm_enh/Kconfig"
 endif
 
+config AVM_WAR_FIT_PHYS_OFS
+	hex "WAR FIT PHYS OFS"
+	default 0x00000000
+	help
+	 Simple workaround to adjust FIT addresses. Try not to use this.

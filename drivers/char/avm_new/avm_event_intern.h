@@ -118,6 +118,14 @@ struct _avm_event_node {
 	unsigned int synced;
 };
 
+struct event_node_stats {
+	unsigned int recv_len;
+	unsigned int recv_min_free;
+	unsigned int send_len;
+	unsigned int send_min_free;
+	unsigned int dropped;
+};
+
 #define AVM_EVENT_MASK_BITS (sizeof(avm_event_mask_fieldentry) * 8)
 #define AVM_EVENT_MASK_BITMASK (AVM_EVENT_MASK_BITS - 1)
 
@@ -155,6 +163,14 @@ int node_event_established_callback(
 				     unsigned int param2),
 	void *context, unsigned int param1, unsigned int param2);
 
+#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
+const struct event_node_stats *event_node_get_stats(void);
+#else
+static inline const struct event_node_stats *event_node_get_stats(void)
+{
+	return NULL;
+}
+#endif
 /**
  */
 extern int avm_event_register(struct _avm_event_open_data *open_data,
@@ -182,5 +198,4 @@ struct _avm_event_item *avm_event_alloc_item(void);
 void avm_event_free_item(struct _avm_event_item *I);
 void avm_event_proc_init(void);
 void avm_event_proc_exit(void);
-
 #endif /*--- #ifndef __avm_event_intern_h__ ---*/

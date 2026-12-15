@@ -2752,6 +2752,13 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+#ifdef CONFIG_AVM_PA
+	/* At this point all offload features are handled and the skb is
+	 * optimized for the driver.
+	 */
+	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
+#endif
+
 	/* If this skb has been fast forwarded then we don't want it to
 	 * go to any taps (by definition we're trying to bypass them).
 	 */
@@ -2786,10 +2793,6 @@ struct sk_buff *dev_hard_start_xmit(struct sk_buff *first, struct net_device *de
 {
 	struct sk_buff *skb = first;
 	int rc = NETDEV_TX_OK;
-
-#ifdef CONFIG_AVM_PA
-	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
-#endif
 
 	while (skb) {
 		struct sk_buff *next = skb->next;
@@ -6606,6 +6609,18 @@ static netdev_features_t netdev_fix_features(struct net_device *dev,
 #endif
 		features &= ~NETIF_F_BUSY_POLL;
 
+	if (!(features & NETIF_F_RXCSUM)) {
+		/* NETIF_F_GRO_HW implies doing RXCSUM since every packet
+		 * successfully merged by hardware must also have the
+		 * checksum verified by hardware.  If the user does not
+		 * want to enable RXCSUM, logically, we should disable GRO_HW.
+		 */
+		if (features & NETIF_F_GRO_HW) {
+			netdev_dbg(dev, "Dropping NETIF_F_GRO_HW since no RXCSUM feature.\n");
+			features &= ~NETIF_F_GRO_HW;
+		}
+	}
+
 	return features;
 }
 
@@ -7146,11 +7161,7 @@ void netdev_run_todo(void)
 		WARN_ON(rcu_access_pointer(dev->ip6_ptr));
 		WARN_ON(dev->dn_ptr);
 #ifdef CONFIG_AVM_PA
-#ifdef AVM_PA_DEV_UNREGISTER_SYNC
 		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
-#else
-		avm_pa_dev_unregister(AVM_PA_DEVINFO(dev));
-#endif
 #endif
 		if (dev->destructor)
 			dev->destructor(dev);

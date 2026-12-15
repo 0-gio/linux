@@ -24,10 +24,54 @@
 	compatible = "qcom,ipq6018-cp03", "qcom,ipq6018";
 	interrupt-parent = <&intc>;
 
+	aliases {
+		/*
+		 * Aliases as required by u-boot
+		 * to patch MAC addresses
+		 */
+		ethernet0 = "/soc/dp1";
+		ethernet1 = "/soc/dp2";
+	};
+
 	chosen {
 		bootargs = "console=ttyMSM0,115200,n8 rw init=/init";
-		bootargs-append = " swiotlb=1";
+		bootargs-append = " swiotlb=1 coherent_pool=2M";
 	};
+
+	/*
+	 * +=========+==============+========================+
+	 * |        |              |                         |
+	 * | Region | Start Offset |          Size           |
+	 * |        |              |                         |
+	 * +--------+--------------+-------------------------+
+	 * |        |              |                         |
+	 * |        |              |                         |
+	 * |        |              |                         |
+	 * |        |              |                         |
+	 * | Linux  |  0x41000000  |         139MB           |
+	 * |        |              |                         |
+	 * |        |              |                         |
+	 * |        |              |                         |
+	 * +--------+--------------+-------------------------+
+	 * | TZ App |  0x49B00000  |           6MB           |
+	 * +--------+--------------+-------------------------+
+	 *
+	 * From the available 145 MB for Linux in the first 256 MB,
+	 * we are reserving 6 MB for TZAPP.
+	 *
+	 * Refer arch/arm64/boot/dts/qcom/qcom-ipq6018-memory.dtsi
+	 * for memory layout.
+	 */
+
+/* TZAPP is enabled only in default memory profile */
+#if !defined(__IPQ_MEM_PROFILE_256_MB__) && !defined(__IPQ_MEM_PROFILE_512_MB__)
+	reserved-memory {
+		tzapp:tzapp@49B00000 {	/* TZAPPS */
+			no-map;
+			reg = <0x0 0x49B00000 0x0 0x00600000>;
+		};
+	};
+#endif
 };
 
 &tlmm {
@@ -35,17 +79,8 @@
 		mux {
 			pins = "gpio44", "gpio45";
 			function = "blsp2_uart";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
-		};
-	};
-
-	i2c_0_pins: i2c_0_pinmux {
-		mux {
-			pins = "gpio46", "gpio47";
-			function = "blsp5_i2c";
-			drive-strength = <2>;
-			bias-pull-up;
 		};
 	};
 
@@ -62,56 +97,56 @@
 		data_0 {
 			pins = "gpio15";
 			function = "qpic_pad0";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_1 {
 			pins = "gpio12";
 			function = "qpic_pad1";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_2 {
 			pins = "gpio13";
 			function = "qpic_pad2";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_3 {
 			pins = "gpio14";
 			function = "qpic_pad3";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_4 {
 			pins = "gpio5";
 			function = "qpic_pad4";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_5 {
 			pins = "gpio6";
 			function = "qpic_pad5";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_6 {
 			pins = "gpio7";
 			function = "qpic_pad6";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		data_7 {
 			pins = "gpio8";
 			function = "qpic_pad7";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 		qpic_pad {
 			pins = "gpio1", "gpio3", "gpio4",
 			       "gpio10", "gpio11", "gpio17";
 			function = "qpic_pad";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
 		};
 	};
@@ -120,8 +155,121 @@
 		wps_button {
 			pins = "gpio9";
 			function = "gpio";
-			drive-strength = <2>;
+			drive-strength = <8>;
 			bias-pull-down;
+		};
+	};
+
+	mdio_pins: mdio_pinmux {
+		mux_0 {
+			pins = "gpio64";
+			function = "mdc";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+		mux_1 {
+			pins = "gpio65";
+			function = "mdio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+		mux_2 {
+			pins = "gpio75";
+			function = "gpio";
+			bias-pull-up;
+		};
+	};
+
+	leds_pins: leds_pins {
+		led_5g {
+			pins = "gpio35";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-down;
+		};
+		led_2g {
+			pins = "gpio37";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-down;
+		};
+	};
+};
+
+&soc {
+	mdio@90000 {
+		pinctrl-0 = <&mdio_pins>;
+		pinctrl-names = "default";
+		phy-reset-gpio = <&tlmm 75 0>;
+		status = "ok";
+		phy0: ethernet-phy@0 {
+			reg = <3>;
+		};
+		phy1: ethernet-phy@1 {
+			reg = <4>;
+		};
+	};
+
+	ess-switch@3a000000 {
+		switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
+		switch_lan_bmp = <0x08>; /* lan port bitmap */
+		switch_wan_bmp = <0x10>; /* wan port bitmap */
+		switch_inner_bmp = <0xc0>; /*inner port bitmap*/
+		switch_mac_mode = <0x0>; /* mac mode for uniphy instance0*/
+		switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1*/
+		switch_mac_mode2 = <0xff>; /* mac mode for uniphy instance2*/
+		qcom,port_phyinfo {
+			port@3 {
+				port_id = <3>;
+				phy_address = <4>;
+			};
+			port@4 {
+				port_id = <4>;
+				phy_address = <3>;
+			};
+		};
+	};
+
+	dp1 {
+		device_type = "network";
+		compatible = "qcom,nss-dp";
+		qcom,id = <3>;
+		reg = <0x3a001400 0x200>;
+		qcom,mactype = <0>;
+		local-mac-address = [000000000000];
+		qcom,link-poll = <1>;
+		qcom,phy-mdio-addr = <4>;
+		phy-mode = "sgmii";
+	};
+
+	dp2 {
+		device_type = "network";
+		compatible = "qcom,nss-dp";
+		qcom,id = <4>;
+		reg = <0x3a001600 0x200>;
+		qcom,mactype = <0>;
+		local-mac-address = [000000000000];
+		qcom,link-poll = <1>;
+		qcom,phy-mdio-addr = <3>;
+		phy-mode = "sgmii";
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-0 = <&leds_pins>;
+		pinctrl-names = "default";
+
+		led@35 {
+			label = "led_5g";
+			gpios = <&tlmm 35 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "led_5g";
+			default-state = "off";
+		};
+		led@37 {
+			label = "led_2g";
+			gpios = <&tlmm 37 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "led_2g";
+			default-state = "off";
 		};
 	};
 };
@@ -149,10 +297,6 @@
 	};
 };
 
-&i2c_0 {
-	status = "ok";
-};
-
 &qpic_bam {
 	status = "ok";
 };
@@ -163,6 +307,10 @@
 	status = "ok";
 };
 
+&ssphy_0 {
+	status = "ok";
+};
+
 &qusb_phy_0 {
 	status = "ok";
 };
@@ -170,3 +318,29 @@
 &usb3 {
 	status = "ok";
 };
+
+&nss_crypto {
+	status = "ok";
+};
+
+&cpu0_opp_table {
+	compatible = "operating-points-v2";
+	opp-shared;
+	opp03 {
+		opp-hz = /bits/ 64 <1200000000>;
+		opp-microvolt = <3>;
+		clock-latency-ns = <200000>;
+	};
+	/delete-node/ opp04;
+	/delete-node/ opp05;
+	/delete-node/ opp06;
+};
+
+/* TZAPP is enabled in default memory profile only */
+#if !defined(__IPQ_MEM_PROFILE_256_MB__) && !defined(__IPQ_MEM_PROFILE_512_MB__)
+&qseecom {
+	mem-start = <0x49B00000>;
+	mem-size = <0x600000>;
+	status = "ok";
+};
+#endif

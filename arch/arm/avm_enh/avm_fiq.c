@@ -47,6 +47,8 @@
 #include <avm/power/power.h>
 #include <avm/profile/profile.h>
 
+#include <avm/enh/semi_seq.h>
+
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif
@@ -70,6 +72,8 @@ void avm_secmon_fiqhandler_cleanup(unsigned int mvbar);
 #define avm_secmon_fiqhandler_install(r) (r = avm_secmon_fiqhandler_prepare())
 #define avm_secmon_fiqhandler_uninstall(r) (avm_secmon_fiqhandler_cleanup(r))
 #endif
+
+#include <avm/rte/ipi.h>
 
 #define FASTIRQ_HANDLED         1
 #define MAX_FIQ_NAME_SIZE      63
@@ -565,9 +569,7 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 			atomic_set(&reg_entry->busy, 1);
 
 			/*--- Watchdog- und Sync-Trigger Handling beim Backtrace aussparen ---*/
-			if (likely(intNr < AVM_IRQ_MONITOR_START)) {
-				set_fiq_regs(regs);
-			}
+			set_fiq_regs(regs);
 			atomic_inc(&reg_entry->count);
 			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)reg_entry, intNr);
 
@@ -614,9 +616,11 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr,
 		}
 	} else {
 		if (intNr <= 15) {
-			dsb();
-			pr_err("%s: inval IPI irq=%u\n", __func__, intNr);
-			/*--- writel_relaxed( ((1 << ((intNr >> 10) & 0x7)) << 16) | (1 << 15) | (intNr & 0xF), DIST_BASE + GIC_DIST_SOFTINT ); ---*/
+			if (avm_rte_ipi_handle(intNr, regs) != IRQ_HANDLED) {
+				dsb();
+				pr_err("%s: inval IPI irq=%u\n", __func__, intNr);
+				/*--- writel_relaxed( ((1 << ((intNr >> 10) & 0x7)) << 16) | (1 << 15) | (intNr & 0xF), DIST_BASE + GIC_DIST_SOFTINT ); ---*/
+			}
 		} else {
 			// 1023 is the spurious interrupt number
 			if (intNr != 1023 && intNr != 1022) {
@@ -1051,7 +1055,6 @@ struct thread_info *current_thread_info_depend_on_context(struct pt_regs *regs)
 	return current_thread_info();
 }
 #if defined(CONFIG_PROC_FS)
-#define local_print(m, args ...) { if (m) seq_printf(m, args); else pr_err(args); }
 
 /**
  */
@@ -1059,24 +1062,25 @@ static int fiq_proc_stat(struct seq_file *m, void *data __maybe_unused)
 {
 	int cpu, irq, nr_ints = avm_gic_fiq_nr_ints();
 	unsigned long unhandled_count = 0;
-	char txtbuf[256];
+	char line[256];
 	char txtstat[128];
-	char *ptxt;
-	unsigned int written, len;
 	unsigned long consume_promille[NR_CPUS];
+	bool lock = !!m;
+	struct semi_seq sseq;
 
-	if (m)
+	if (lock)
 		mutex_lock(&avm_fiq_lock);
-	ptxt = txtbuf, len = sizeof(txtbuf);
-	written = snprintf(ptxt, len, "%8s", "");
-	written = min(written, len); ptxt += written, len -= written;
+
+	if (!m)
+		m = sseq_create(&sseq, KERN_ERR, line, sizeof(line));
+
+	seq_printf(m, "%8s", "");
 
 	for_each_possible_cpu(cpu) {
 		consume_promille[cpu] = 0;
-		written = snprintf(ptxt, len, "%11s%u", "CPU", cpu);
-		written = min(written, len); ptxt += written, len -= written;
+		seq_printf(m, "%10s%u", "CPU", cpu);
 	}
-	local_print(m, "%s\n", txtbuf);
+	sseq_puts(m, "\n");
 
 	for (irq = 0; irq < nr_ints; irq++) {
 		char *name = "";
@@ -1106,52 +1110,47 @@ static int fiq_proc_stat(struct seq_file *m, void *data __maybe_unused)
 		if (set == 0) {
 			continue;
 		}
-		ptxt = txtbuf, len = sizeof(txtbuf);
-		written = snprintf(ptxt, len, "%8u:", irq);
-		written = min(written, len); ptxt += written, len -= written;
+
+		seq_printf(m, "%8u: ", irq);
 		for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
 			avm_fiq_registration_entry_t *reg_entry = &(avm_fiq_registrations[cpu][irq]);
 
-			written = snprintf(ptxt, len, "%11u ", atomic_read(&reg_entry->count));
-			written = min(written, len); ptxt += written, len -= written;
+			seq_printf(m, "%10u ", atomic_read(&reg_entry->count));
 		}
-		written = snprintf(ptxt, len, "\t%-14s %c %s", name, busy ? '*' : ' ', txtstat);
-		written = min(written, len); ptxt += written, len -= written;
-		if (unhandled_count) {
-			written = snprintf(ptxt, len, "unhandled: %lu", unhandled_count);
-			written = min(written, len); ptxt += written, len -= written;
-		}
-		local_print(m, "%s\n", txtbuf);
+		seq_printf(m, " %-14s %c %s", name, busy ? '*' : ' ', txtstat);
+
+		if (unhandled_count)
+			seq_printf(m, "unhandled: %lu", unhandled_count);
+
+		sseq_puts(m, "\n");
 	}
 
-	ptxt = txtbuf, len = sizeof(txtbuf);
-	written = snprintf(ptxt, len, "preempts:");
-	written = min(written, len); ptxt += written, len -= written;
-	for_each_possible_cpu(cpu) {
-		written = snprintf(ptxt, len, "%11u ", per_cpu(fiq_fiq_preemptions, cpu));
-		written = min(written, len); ptxt += written, len -= written;
-	}
-	local_print(m, "%s\n", txtbuf);
-	ptxt = txtbuf, len = sizeof(txtbuf);
-	written = snprintf(ptxt, len, "spurious:");
-	written = min(written, len); ptxt += written, len -= written;
-	for_each_possible_cpu(cpu) {
-		written = snprintf(ptxt, len, "%11u ", per_cpu(spurious_count, cpu));
-		written = min(written, len); ptxt += written, len -= written;
-	}
-	local_print(m, "%s\n", txtbuf);
+	avm_rte_ipi_show_list(m, 8, true);
+
+	seq_puts(m, "preempts: ");
+
+	for_each_possible_cpu(cpu)
+		seq_printf(m, "%10u ", per_cpu(fiq_fiq_preemptions, cpu));
+
+	sseq_puts(m, "\n");
+
+	seq_puts(m, "spurious: ");
+
+	for_each_possible_cpu(cpu)
+		seq_printf(m, "%10u ", per_cpu(spurious_count, cpu));
+
+	sseq_puts(m, "\n");
+
 #if defined(FIQ_STATISTIC)
-	ptxt = txtbuf, len = sizeof(txtbuf);
-	written = snprintf(ptxt, len, "  consum:");
-	written = min(written, len); ptxt += written, len -= written;
-	for_each_possible_cpu(cpu) {
-		written = snprintf(ptxt, len, "%9lu.%lu ", consume_promille[cpu] / 10, consume_promille[cpu] % 10);
-		written = min(written, len); ptxt += written, len -= written;
-	}
-	local_print(m, "%s %%\n", txtbuf);
+	seq_puts(m, "  consum: ");
+
+	for_each_possible_cpu(cpu)
+		seq_printf(m, "%8lu.%lu ", consume_promille[cpu] / 10, consume_promille[cpu] % 10);
+
+	sseq_puts(m, "\n");
 #endif/*--- #if defined(FIQ_STATISTIC) ---*/
 
-	if (m)
+	if (lock)
 		mutex_unlock(&avm_fiq_lock);
 	return 0;
 }

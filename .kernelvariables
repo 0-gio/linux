@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
-# while generating for cortexa9
+# while generating for qcaarmv8
 #
 ARCH = arm
 export ARCH
 
-ADD_FILE_PID = cortexa9
+ADD_FILE_PID = qcaarmv8
 export ADD_FILE_PID
 
-CROSS_COMPILE = arm-buildroot-linux-uclibcgnueabi-
+CROSS_COMPILE = arm-buildroot-linux-musleabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,7 +35,7 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.qcaarmv8
 
 # No variables exported via $(kernelvariables_extra)
 

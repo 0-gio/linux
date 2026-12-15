@@ -38,6 +38,8 @@
 
 #include "mm.h"
 
+#include <asm/avm_enh/avm_mtd.h>
+
 #ifdef CONFIG_CPU_CP15_MMU
 unsigned long __init __clear_cr(unsigned long mask)
 {
@@ -268,7 +270,9 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 	/* reserve any platform specific memblock areas */
 	if (mdesc->reserve)
 		mdesc->reserve();
-
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+	avm_mtd_remove_and_reserve_mem_area();
+#endif
 	early_init_fdt_reserve_self();
 	early_init_fdt_scan_reserved_mem();
 

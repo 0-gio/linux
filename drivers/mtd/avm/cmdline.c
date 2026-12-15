@@ -1,22 +1,25 @@
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
-extern struct resource avm_mtd_ram_resource[];
-static int __init prepare_ram_resource(char *p)
+#include <asm/avm_enh/avm_mtd.h>
+
+static int __init __prepare_ram_resource(char *p, char *name,
+					int group_selector)
 {
 	char *np;
 	unsigned long start, end;
-	int result;
+	int result = 0;
 
 	pr_err("[%s] entered\n", __func__);
 
-	if(p == NULL) {
-		return 0;
+	if (p == NULL) {
+		result = -EINVAL;
+		goto err_out;
 	}
 
-	pr_debug("[%s] [mtdram1] %s\n", __func__, p);
-
+	/* parse start and end addresses */
 	np = strchr(p, ',');
-	if(np == NULL) {
+	if (np == NULL) {
+		result = -EINVAL;
 		goto err_out;
 	}
 
@@ -33,22 +36,43 @@ static int __init prepare_ram_resource(char *p)
 		goto err_out;
 	}
 
-	if(start >= end) {
+	if (start >= end) {
+		result = -ENOSPC;
 		goto err_out;
 	}
 
-	avm_mtd_ram_resource[0].start = start;
-	avm_mtd_ram_resource[0].end = end - 1;
-	avm_mtd_ram_resource[0].flags = IORESOURCE_MEM;
+	result = avm_mtd_set_mtdram_info(name, group_selector, start, end,
+					IORESOURCE_MEM);
+	if (result != 0)
+		goto err_out;
 
-	pr_info("[%s] mtdram1 0x%08x-0x%08x\n", __func__,
-	        avm_mtd_ram_resource[0].start, avm_mtd_ram_resource[0].end);
+	pr_info("[%s] mtdram 0x%08lx-0x%08lx\n", __func__, start, end);
 
-	return 0;
+	return result;
 
 err_out:
 	pr_err("[%s] error parsing setup string: %s\n", __func__, p);
-	return 0;
+	return result;
 }
 
-__setup("mtdram1=", prepare_ram_resource);
+static int __init prepare_ram_resource0(char *p)
+{
+	return __prepare_ram_resource(p, AVM_DEFAULT_MTD_NAME, GROUP_MTDS);
+}
+
+static int __init prepare_ram_resource_n(char *p)
+{
+	char *name;
+
+	/* parse device name */
+	name = p;
+	strsep(&p, ",");
+
+	if (!p)
+		return -EINVAL;
+
+	return __prepare_ram_resource(p, name, GROUP_FILESYSTEMS);
+}
+
+early_param("mtdram1", prepare_ram_resource0);
+early_param("mtdram", prepare_ram_resource_n);

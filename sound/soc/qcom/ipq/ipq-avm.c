@@ -99,6 +99,7 @@ static struct ipq_configs *ipq_cfgs;
 #define MBOX_PHYS_DMA_ADDRESS(pmbox, a) (((dma_addr_t)(a)) & pmbox->mbox_mask)
 
 /*--- #define DBG_REGISTER ---*/
+/*--- #define DBG_IRQ_MEASURE ---*/
 
 /*--- #define DBG_TRC_API(args...) pr_info(args) ---*/
 #define DBG_TRC_API(args...)	   no_printk(args)
@@ -151,6 +152,7 @@ struct _mbox_dma {
 	enum {irq_uninitialized = 0, irq_initialized, irq_progress} irq_active;
 	unsigned int err_cnt;
 	unsigned long irq_cnt;
+	unsigned long bi_irq_cnt;
 	unsigned int own_udr;
 	unsigned int own_ovr;
 	int dir;
@@ -658,11 +660,11 @@ static uint32_t mbox_get_desc_size(void)
 	uint32_t ipq_desc_size;
 
 	if (is_IPQ4019())
-		ipq_desc_size = (sizeof(desc[0]));
+		ipq_desc_size = sizeof(desc[0]);
 	else
-		ipq_desc_size = (sizeof(desc[0]) - sizeof(desc[0].vuc_dword));
+		ipq_desc_size = sizeof(desc[0]) - sizeof(desc[0].vuc_dword);
 
-	return ipq_desc_size;
+	return L1_CACHE_ALIGN(ipq_desc_size);
 }
 
 /**
@@ -693,6 +695,95 @@ static void mbox_interrupt_ack(int dma_id, unsigned int status, unsigned int mas
 	_mbox_write(dma_id, status, ADSS_MBOXn_MBOX_INT_STATUS_REG, NULL);
 }
 
+#if defined(DBG_IRQ_MEASURE)
+/**
+ */
+static inline int mbox_count_ownzero(struct _mbox_dma *pmbox_dma)
+{
+	struct _mbox_desc *desc;
+	unsigned int i;
+	int ownzero = 0;
+
+	desc = pmbox_dma->virt_desc;
+	for (i = 0; i < pmbox_dma->ndescs; i++) {
+		dmac_inv_range(desc, ((unsigned char *)desc) + mbox_get_desc_size() - 1);
+		if (desc->OWN == 0)
+			ownzero++;
+		desc  = ipq_desc_ptr(pmbox_dma, desc, 1);
+	}
+	return ownzero;
+}
+
+static void mbox_check_completion_time(void)
+{
+	unsigned int i, rx_i = 0, tx_i = 0, rx_status, tx_status;
+	struct _priv_ts  {
+		unsigned long ts_rx;
+		unsigned long ts_tx;
+		unsigned int own_rxzero;
+		unsigned int own_txzero;
+	} ts[4] = {0};
+	unsigned long ts_start = avm_get_cycles();
+	unsigned long cycle_per_usec = avm_get_cyclefreq() / 1000000;
+
+	while ((rx_i < ARRAY_SIZE(ts)) || (tx_i < ARRAY_SIZE(ts))) {
+		unsigned long act_ts = avm_get_cycles();
+
+		rx_status = _mbox_read(mbox_dma[CAPTURE].dma_id, ADSS_MBOXn_MBOX_INT_STATUS_REG, NULL);
+		if (rx_status & MBOX_INT_STATUS_TX_DMA_COMPLETE) {
+			mbox_interrupt_ack(mbox_dma[CAPTURE].dma_id, rx_status, rx_status);
+			if (rx_i < ARRAY_SIZE(ts)) {
+				ts[rx_i].own_rxzero = mbox_count_ownzero(&mbox_dma[CAPTURE]);
+				ts[rx_i].ts_rx = act_ts;
+				rx_i++;
+			}
+		}
+		tx_status = _mbox_read(mbox_dma[PLAYBACK].dma_id, ADSS_MBOXn_MBOX_INT_STATUS_REG, NULL);
+		if (tx_status & MBOX_INT_STATUS_RX_DMA_COMPLETE) {
+			mbox_interrupt_ack(mbox_dma[PLAYBACK].dma_id, tx_status, tx_status);
+			if (tx_i < ARRAY_SIZE(ts)) {
+				ts[rx_i].own_txzero = mbox_count_ownzero(&mbox_dma[PLAYBACK]);
+				ts[tx_i].ts_tx = act_ts;
+				tx_i++;
+			}
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(ts); i++) {
+		unsigned long dt_rx, dt_tx;
+
+		dt_tx = ts[i].ts_tx - ((i == 0) ? ts_start : ts[i-1].ts_tx);
+		dt_rx = ts[i].ts_rx - ((i == 0) ? ts_start : ts[i-1].ts_rx);
+		pr_err("%s: [TX-TS:%06lu] dt-tx %lu (%lu us) ownzero=%d [RX-TS:%06lu] dt-rx %lu (%lu us) ownzero=%d rx-tx-diff= %ld (%ld us)\n",
+		       __func__,
+		       ts[i].ts_tx - ts_start,
+		       dt_tx,  dt_tx / cycle_per_usec,
+		       ts[i].own_txzero,
+		       ts[i].ts_rx - ts_start,
+		       dt_rx,  dt_rx / cycle_per_usec,
+		       ts[i].own_rxzero,
+		       (signed long)(ts[i].ts_rx - ts[i].ts_tx),
+		       (signed long)(ts[i].ts_rx - ts[i].ts_tx) / cycle_per_usec);
+	}
+}
+#endif/*--- #if defined(DBG_IRQ_MEASURE) ---*/
+
+/**
+ * wird initial zum synchronisieren benötigt
+ */
+static void mbox_wait_for_dma_completion(struct _mbox_dma *pmbox_dma)
+{
+	unsigned int mask, status;
+
+	mask = (pmbox_dma->dir == PLAYBACK) ? MBOX_INT_STATUS_RX_DMA_COMPLETE : MBOX_INT_STATUS_TX_DMA_COMPLETE;
+
+	do {
+		status = _mbox_read(pmbox_dma->dma_id, ADSS_MBOXn_MBOX_INT_STATUS_REG, NULL);
+	} while ((status & mask) == 0);
+
+	mbox_interrupt_ack(pmbox_dma->dma_id, status, status);
+}
+
+
 /**
  * call the installed rx- and tx-callbacks
  * also manage cache-validation
@@ -704,6 +795,7 @@ static inline void mbox_ack_desc(struct _mbox_dma *pmbox_dma)
 
 	desc = pmbox_dma->virt_desc;
 	for (i = 0; i < pmbox_dma->ndescs; i++) {
+		dmac_inv_range(desc, ((unsigned char *)desc) + mbox_get_desc_size() - 1);
 		if (desc->OWN == 0) {
 			unsigned int index = (MBOX_PHYS_DMA_ADDRESS(pmbox_dma, pmbox_dma->phys_buf[0]) ==
 					      MBOX_PHYS_DMA_ADDRESS(pmbox_dma, desc->BufPtr)) ? 0 : 1;
@@ -749,11 +841,11 @@ static inline void mbox_ack_desc(struct _mbox_dma *pmbox_dma)
 			desc->length  = desc->size;
 			desc->OWN = 1;
 			desc->ei  = 1;
+			dmac_flush_range(desc, ((unsigned char *)desc) + mbox_get_desc_size() - 1);
 			own_cnt++;
 		}
 		desc  = ipq_desc_ptr(pmbox_dma, desc, 1);
 	}
-	dmac_flush_range(pmbox_dma->virt_desc, ((unsigned char *)desc) - 1);
 	if (own_cnt > 1) {
 		pmbox_dma->own_ovr += own_cnt - 1;
 	} else if (own_cnt == 0) {
@@ -777,26 +869,29 @@ static irqreturn_t mbox_dma_irq(int irq, void *dev_id)
 		mbox_ack_desc(pmbox_dma);
 		pmbox_dma->irq_cnt++;
 		ret = IRQ_HANDLED;
+		status &= ~MBOX_INT_STATUS_RX_DMA_COMPLETE;
 	}
 	if (status & MBOX_INT_STATUS_TX_DMA_COMPLETE) {
 		mbox_interrupt_ack(dma_id, status, MBOX_INT_STATUS_TX_DMA_COMPLETE);
 		mbox_ack_desc(pmbox_dma);
 		pmbox_dma->irq_cnt++;
 		ret = IRQ_HANDLED;
+		status &= ~MBOX_INT_STATUS_TX_DMA_COMPLETE;
 	}
 	if ((status & MBOX_INT_STATUS_RX_UNDERFLOW) || (status & MBOX_INT_STATUS_RX_FIFO_UNDERFLOW)) {
-		mbox_interrupt_ack(dma_id, status,
-				   status & (MBOX_INT_STATUS_RX_UNDERFLOW | MBOX_INT_STATUS_RX_FIFO_UNDERFLOW));
 		pmbox_dma->err_cnt++;
 		ret = IRQ_HANDLED;
 	}
 	if ((status & MBOX_INT_STATUS_TX_OVERFLOW) || (status & MBOX_INT_STATUS_TX_FIFO_OVERFLOW)) {
-		mbox_interrupt_ack(dma_id, status,
-				   status & (MBOX_INT_STATUS_TX_OVERFLOW | MBOX_INT_STATUS_TX_FIFO_OVERFLOW));
 		pmbox_dma->err_cnt++;
 		ret = IRQ_HANDLED;
 	}
-	mbox_interrupt_ack(dma_id, status, status);
+	if (status & MBOX_INT_STATUS_BI_TX_RX)
+		pmbox_dma->bi_irq_cnt++;
+
+	if (status)
+		mbox_interrupt_ack(dma_id, status, status);
+
 	if (pmbox_dma->irqcontext_mbox) {
 		unsigned int status2;
 		struct _mbox_dma *pmbox_dma2 = (struct _mbox_dma *)pmbox_dma->irqcontext_mbox;
@@ -1197,10 +1292,11 @@ static void mbox_dma_prepare_desc(struct _mbox_dma *pmbox_dma)
 		virt_desc  = ipq_desc_ptr(pmbox_dma, virt_desc, 1);
 	}
 	dmac_flush_range(pmbox_dma->virt_desc, ((unsigned char *)virt_desc) - 1);
-	pmbox_dma->irq_cnt = 0;
-	pmbox_dma->err_cnt = 0;
-	pmbox_dma->own_udr = 0;
-	pmbox_dma->own_ovr = 0;
+	pmbox_dma->irq_cnt     = 0;
+	pmbox_dma->bi_irq_cnt  = 0;
+	pmbox_dma->err_cnt     = 0;
+	pmbox_dma->own_udr     = 0;
+	pmbox_dma->own_ovr     = 0;
 }
 
 /**
@@ -2105,12 +2201,28 @@ void tdm_if_dma_start(void)
 	mbox_dma_prepare_desc(&mbox_dma[CAPTURE]);
 	mbox_dma_prepare_reg(&mbox_dma[CAPTURE]);
 
-	local_irq_save(flags);
 	/*--- sehr zeitnah starten, damit dma-buffer zur gleichen Zeit fertig! ---*/
+	firq_local_irq_save(flags);
 	mbox_dma_start(&mbox_dma[PLAYBACK]);
-	udelay(250); /*--- ca. 2 Framsesyncs spaeter erst den Rx-DMA aufsetzen ---*/
+
+	/**
+	 * die TDM-FIFO ist recht gross, so dass nach Aufsetzen des DMA sofort
+	 * Daten die einen Zeitraum von ca. 800 us entsprechen aufgsaugt werden
+	 * (Indiz: Completion kommt schon nach 3.2 ms statt 4 ms).
+	 * Der Abstand von 800 us ist zwar in die richtige Richtung (erst Tx dann Rx) aber
+	 * doch etwas zu gross
+	 */
+	mbox_wait_for_dma_completion(&mbox_dma[PLAYBACK]);
+	udelay(125);	/* insgesamt damit ca. 330 us später den Rx aufsetzen (gemessen mit mbox_check_completion_time) */
+
+
 	mbox_dma_start(&mbox_dma[CAPTURE]);
-	local_irq_restore(flags);
+
+#if defined(DBG_IRQ_MEASURE)
+	mbox_check_completion_time();
+#endif
+	firq_local_irq_restore(flags);
+
 }
 EXPORT_SYMBOL(tdm_if_dma_start);
 
@@ -2164,6 +2276,8 @@ void tdm_if_dma_irqcnt_reset(void)
 {
 	mbox_dma[PLAYBACK].irq_cnt = 0;
 	mbox_dma[CAPTURE].irq_cnt  = 0;
+	mbox_dma[CAPTURE].bi_irq_cnt  = 0;
+	mbox_dma[PLAYBACK].bi_irq_cnt  = 0;
 }
 EXPORT_SYMBOL(tdm_if_dma_irqcnt_reset);
 
@@ -2180,21 +2294,23 @@ void tdm_if_print_status(const char *prefix, char *txt, unsigned int txt_size)
 	pmbox_dma = &mbox_dma[CAPTURE];
 
 	snprintf_add(txt, txt_size, "%s\n", prefix);
-	snprintf_add(txt, txt_size, "Rx(%s):Irqs=%lu ErrCnt=%u OWN-UDR=%u OWN-OVR=%u ReOffset=%u\n",
-				 pmbox_dma->irq_active == irq_uninitialized ? "off"  :
-				 pmbox_dma->irq_active == irq_initialized   ? "init" :
-				 pmbox_dma->irq_active == irq_progress      ? "run"  :  "?",
-				 pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
-				 pmbox_dma->reoffset);
+	snprintf_add(txt, txt_size, "Rx(%s):Irqs=%lu(BI-Irqs=%lu) ErrCnt=%u OWN-UDR=%u OWN-OVR=%u ReOffset=%u\n",
+		     pmbox_dma->irq_active == irq_uninitialized ? "off"  :
+		     pmbox_dma->irq_active == irq_initialized   ? "init" :
+		     pmbox_dma->irq_active == irq_progress      ? "run"  :  "?",
+		     pmbox_dma->irq_cnt, pmbox_dma->bi_irq_cnt,
+		     pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
+		     pmbox_dma->reoffset);
 	txt_size = snprintf_dump_slots(txt ? &txt : NULL, txt_size, pmbox_dma);
 
 	pmbox_dma = &mbox_dma[PLAYBACK];
 	snprintf_add(txt, txt_size, "Tx(%s):Irqs=%lu ErrCnt=%u OWN-UDR=%u OWN-OVR=%u ReOffset=%u\n",
-				 pmbox_dma->irq_active == irq_uninitialized ? "off"  :
-				 pmbox_dma->irq_active == irq_initialized   ? "init" :
-				 pmbox_dma->irq_active == irq_progress      ? "run"  :  "?",
-				 pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
-				 pmbox_dma->reoffset);
+		     pmbox_dma->irq_active == irq_uninitialized ? "off"  :
+		     pmbox_dma->irq_active == irq_initialized   ? "init" :
+		     pmbox_dma->irq_active == irq_progress      ? "run"  :  "?",
+		     pmbox_dma->irq_cnt,
+		     pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
+		     pmbox_dma->reoffset);
 	txt_size = snprintf_dump_slots(txt ? &txt : NULL, txt_size, pmbox_dma);
 
 	snprint_all_register(txt ? &txt : NULL, txt_size, (1 << 0) | (1 << 3));
@@ -2685,13 +2801,13 @@ static int startup_tdm(unsigned int bclk, unsigned int mclk, unsigned int slots)
 		mbox_dma_prepare_desc(&mbox_dma[CAPTURE]);
 		mbox_dma_prepare_reg(&mbox_dma[CAPTURE]);
 
-		local_irq_save(flags);
+		firq_local_irq_save(flags);
 		old_trace_mode = trace_mode;
 		trace_mode     = 0;
 		mbox_dma_start(&mbox_dma[PLAYBACK]);
 		mbox_dma_start(&mbox_dma[CAPTURE]);
 		trace_mode = old_trace_mode;
-		local_irq_restore(flags);
+		firq_local_irq_restore(flags);
 	}
 	return res;
 }

@@ -20,6 +20,7 @@ struct sbl_boot_status{
     unsigned int sbl_version;
     unsigned int sbl_modified;
 };
-struct sbl_boot_status * sbl_reboot_info;
+
+struct sbl_boot_status *get_sbl_boot_status(void);
 
 #endif

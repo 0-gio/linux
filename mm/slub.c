@@ -5740,7 +5740,7 @@ ssize_t slabinfo_write(struct file *file, const char __user *buffer,
 
 #if defined(CONFIG_AVM_ENHANCED)
 /**
- * @brief get kmemalloc-area if addr in range 
+ * @brief get kmemalloc-area if addr in range
  *		  attention! function unsaved for cachep - zone-page-spinlock necessary
  * @return start (zero if not exist)
  */
@@ -5793,6 +5793,119 @@ unsigned long get_kmemalloc_area(unsigned long addr,
 #endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
+
+/*--- #define DBG_TRC(args...)	pr_info(args) ---*/
+#define DBG_TRC(args...)	no_printk(args)
+
+static inline int page_ref_count(struct page *page)
+{
+	return atomic_read(&page->_count);
+}
+/**
+ * @brief
+ * Die geallocten slab's werden nur fuer Debugzwecken in list->full und list->parital gehalten.
+ * Diese Listen sind also je nach verwendeten Slub-Debugoptionen unvollständig.
+ * In dieser Funktion wird deshalb brute-force alle existierenden Pages nach Slab-Pages durchforstet.
+ * Falls eine Page entsprechend dem Cachepool gefunden wird, so wird die Callback aufgerufen.
+ *
+ * @param s       kmem_cache-pool
+ * @param ref     reference for callback
+ * @param page_cb callback - called if page from kmem_cache-pool
+ * @return slab_count
+ */
+static unsigned int kmem_cache_parse_all_pages(struct kmem_cache *s, void *ref,
+					       int (*page_cb)(void *ref, struct kmem_cache *s, struct page *page))
+{
+	unsigned int slab_count = 0;
+	unsigned int order;
+	unsigned long flags;
+	unsigned int _count;
+	struct page *page;
+	struct zone *zone;
+	pg_data_t *pgdat;
+	unsigned int page_count;
+
+	for (pgdat = first_online_pgdat(); pgdat; pgdat = next_online_pgdat(pgdat)) {
+
+		if (pgdat_is_empty(pgdat)) {
+			DBG_TRC("[%s] pgdat 0x%lx is empty\n", __func__, (unsigned long)pgdat);
+			continue;
+		}
+		DBG_TRC("[%s] scan pgdat: start 0x%lx(mem_map=0x%p) present 0x%lx spanned 0x%lx\n",
+			__func__, pgdat->node_start_pfn,
+			pgdat_page_nr(pgdat, 0), pgdat->node_present_pages,
+			pgdat->node_spanned_pages);
+
+		for (page_count = 0; page_count < pgdat->node_spanned_pages; page_count++) {
+
+			if (!pfn_valid(pgdat->node_start_pfn + page_count)) {
+				/* es kann gaps in der page struct-Table geben,
+				 * da auch der memory gaps enthalten kann !
+				 */
+				continue;
+			}
+			page = pgdat_page_nr(pgdat, page_count);
+			zone = page_zone(page);
+			spin_lock_irqsave(&zone->lock, flags);
+
+			if (PageBuddy(page)) {
+				order = page_private(page); /*--- PageBuddy must check ! ---*/
+				spin_unlock_irqrestore(&zone->lock, flags);
+				if (likely(order <= MAX_ORDER)) {
+					DBG_TRC("Buddy: page=0x%p pfn=%lu-%lu (addr=0x%p) order %2u\n",
+						page, page_to_pfn(page),
+						page_to_pfn(page) + (1 << order) - 1,
+						page_address(page), order);
+					page_count += (1 << order) - 1;
+				} else {
+					pr_warn_ratelimited("obscure Buddy: page=0x%p pfn=%lu (addr=0x%p) order %2u\n",
+							    page, page_to_pfn(page),
+							    page_address(page), order);
+				}
+				continue;
+			}
+			order = 0;
+			if (PageHead(page)) {
+				order = compound_order(page);
+				if (unlikely(order > MAX_ORDER)) {
+					spin_unlock_irqrestore(&zone->lock, flags);
+					pr_warn_ratelimited("obscure Head: page=0x%p pfn=%lu (addr=0x%p) invalid order %2u\n",
+							    page, page_to_pfn(page),
+							    page_address(page), order);
+					continue;
+				}
+				_count = page_ref_count(page);
+				if (unlikely(_count == 0)) {
+					pr_warn_ratelimited("obscure Head: page=0x%p pfn=%lu (addr=0x%p) order %2u invalid _count=%u\n",
+							    page, page_to_pfn(page),
+							    page_address(page),
+							    order, _count);
+				} else {
+					DBG_TRC("Head: page=0x%p pfn=%lu (addr=0x%p) order=%2u\n",
+						page, page_to_pfn(page),
+						page_address(page), order);
+				}
+			}
+			if (PageSlab(page) && (page->slab_cache == s)) {
+				slab_count++;
+				if (page_cb(ref, s, page)) {
+					spin_unlock_irqrestore(&zone->lock, flags);
+					pgdat = NULL;
+					break;
+				}
+			} else if (PageReserved(page)) {
+				order = compound_order(page);
+				DBG_TRC("Reserved: page=0x%p pfn=%lu (addr=0x%p) order=%2u\n",
+					page, page_to_pfn(page),
+					page_address(page), order);
+			}
+			page_count += (1 << order) - 1;
+			spin_unlock_irqrestore(&zone->lock, flags);
+		}
+	}
+	return slab_count;
+}
+
 /**
  * @brief sorted on caller
  * divide et impera to make caller-history (like add_caller()-function but this struct ;-)*
@@ -5881,6 +5994,50 @@ static void sort_topalloclist(struct _slab_avm_topalloclist *ptoplist)
 	}
 }
 
+struct _avm_topalloc_list_ref {
+	signed long tresh_jiffiesdiff;
+	struct _slab_avm_topalloclist *ptoplist;
+	unsigned long act_jiffies;
+};
+
+/**
+ * callback for kmem_cache_parse_all_pages() - called from cache_avm_topalloc_list()
+ */
+static int avm_topalloc_list_cb(void *ref, struct kmem_cache *s, struct page *page)
+{
+	struct _avm_topalloc_list_ref *ptref = (struct _avm_topalloc_list_ref *)ref;
+	signed long act_diff;
+	struct track *pt;
+	void *addr, *p;
+
+	slab_lock(page);
+	addr = page_address(page);
+
+	for_each_object(p, s, addr, page->objects) {
+		if (on_freelist(s, page, p))
+			continue;
+
+		if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE))) {
+			/* no track-info exist */
+			ptref->ptoplist->ignored++;
+			continue;
+		}
+		pt = get_track(s, p, TRACK_ALLOC);
+		if ((pt->addr == 0) || (pt->when == 0)) {
+			/* all pt->when with zero: do not trace initial alloc's (see set_track)*/
+			continue;
+		}
+		act_diff = ptref->act_jiffies - pt->when;
+		if (act_diff < ptref->tresh_jiffiesdiff) {
+			/*--- too young ---*/
+			continue;
+		}
+		mark_in_toplist(ptref->ptoplist, pt->addr, act_diff);
+	}
+	slab_unlock(page);
+	return 0;
+}
+
 /**
  * @brief fill allocator-toplist for cachep
  * @param ptoplist			pointer for toplist to fill
@@ -5892,76 +6049,91 @@ void cache_avm_topalloc_list(struct _slab_avm_topalloclist *ptoplist,
 			    struct kmem_cache *s,
 			    unsigned long tresh_jiffiesdiff)
 {
-	void *addr;
-	unsigned long act_jiffies = jiffies;
-	unsigned long act_diff;
-	struct track *pt;
+	struct _avm_topalloc_list_ref tref;
 	int node;
-	void *p;
 	struct kmem_cache_node *n;
+	unsigned int nr_slabs = 0;
 
 	memset(ptoplist, 0, sizeof(*ptoplist));
+	tref.act_jiffies       = jiffies;
+	tref.ptoplist	       = ptoplist;
+	tref.tresh_jiffiesdiff = (signed long)tresh_jiffiesdiff > 0 ? (signed long)tresh_jiffiesdiff : 0;
 
-	for_each_kmem_cache_node(s, node, n) {
-		unsigned long flags;
-		struct page *page;
+	flush_all(s); /* be sure that all objects in lists (flush freelist's) */
+	for_each_kmem_cache_node(s, node, n)
+		nr_slabs += node_nr_slabs(n);
 
-		flush_all(s); /* be sure that all objects in lists (flush freelist's) */
+	if (nr_slabs) {
+		unsigned int slab_count __maybe_unused;
 
-		if (!atomic_long_read(&n->nr_slabs))
-			continue;
-		spin_lock_irqsave(&n->list_lock, flags);
-		list_for_each_entry(page, &n->partial, lru) {
-
-			slab_lock(page);
-			addr = page_address(page);
-			for_each_object(p, s, addr, page->objects) {
-				if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE))) {
-					continue;
-				}
-				if (on_freelist(s, page, p)) {
-					continue;
-				}
-				pt = get_track(s, p, TRACK_ALLOC);
-				if ((pt->addr == 0) || (pt->when == 0)) {
-					/*--- all pt->when with zero: do not trace initial alloc's (see set_track)---*/
-					continue;
-				}
-				act_diff = act_jiffies - pt->when;
-				if (act_diff < tresh_jiffiesdiff) {
-					/*--- too young ---*/
-					continue;
-				}
-				mark_in_toplist(ptoplist, pt->addr, act_diff);
-			}
-			slab_unlock(page);
+		slab_count = kmem_cache_parse_all_pages(s, &tref, avm_topalloc_list_cb);
+		if (nr_slabs != slab_count) {
+			pr_debug("%s: %s slb_nr=%u versus counted slabs=%u\n", __func__, s->name, nr_slabs, slab_count);
 		}
-		list_for_each_entry(page, &n->full, lru) {
-
-			slab_lock(page);
-			addr = page_address(page);
-			for_each_object(p, s, addr, page->objects) {
-				if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE))) {
-					continue;
-				}
-				pt = get_track(s, p, TRACK_ALLOC);
-				if ((pt->addr == 0) || (pt->when == 0)) {
-					/*--- all pt->when with zero: do not trace initial alloc's (see set_track) ---*/
-					continue;
-				}
-				act_diff = act_jiffies - pt->when;
-				if (act_diff < tresh_jiffiesdiff) {
-					/*--- too young ---*/
-					continue;
-				}
-				mark_in_toplist(ptoplist, pt->addr, act_diff);
-			}
-			slab_unlock(page);
-		}
-		spin_unlock_irqrestore(&n->list_lock, flags);
+		sort_topalloclist(ptoplist);
+		ptoplist->sum_count = sum_toplist_entries(ptoplist) + ptoplist->ignored;
 	}
-	sort_topalloclist(ptoplist);
-	ptoplist->sum_count = sum_toplist_entries(ptoplist) + ptoplist->ignored;
 }
 
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+struct _all_object_cb_ref {
+	void *ref;
+	int (*object_pointer)(void *ref, void *p);
+};
+
+/**
+ * callback for kmem_cache_parse_all_pages() - called from kmem_cache_list_all_objects()
+ */
+static int all_object_cb(void *ref, struct kmem_cache *s, struct page *page)
+{
+	struct _all_object_cb_ref *pcref = (struct _all_object_cb_ref *)ref;
+	void *addr, *p;
+	int ret = 0;
+
+	slab_lock(page);
+	addr = page_address(page);
+
+	for_each_object(p, s, addr, page->objects) {
+		if (on_freelist(s, page, p))
+			continue;
+
+		if (pcref->object_pointer(pcref->ref, p)) {
+			ret = 1;
+			break;
+		}
+	}
+	slab_unlock(page);
+	return ret;
+}
+
+/**
+ * @brief
+ * deliver all active object-pointer from kmem_cache-pool s
+ *
+ * if callback returns non-zero: stop listing
+ */
+void kmem_cache_list_all_objects(struct kmem_cache *s,
+				 void *ref,
+				 int (*object_pointer)(void *ref, void *p))
+{
+	struct _all_object_cb_ref cref;
+	int node;
+	unsigned int nr_slabs = 0;
+	struct kmem_cache_node *n = NULL;
+
+	cref.ref	    = ref;
+	cref.object_pointer = object_pointer;
+
+	flush_all(s); /* be sure that all objects in lists (flush freelist's) */
+	for_each_kmem_cache_node(s, node, n) {
+		nr_slabs += node_nr_slabs(n);
+	}
+	if (nr_slabs) {
+		unsigned int slab_count __maybe_unused;
+
+		slab_count = kmem_cache_parse_all_pages(s, &cref, all_object_cb);
+		if (nr_slabs != slab_count) {
+			pr_debug("%s: %s slb_nr=%u versus counted slabs=%u\n", __func__, s->name, nr_slabs, slab_count);
+		}
+	}
+}
+#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/

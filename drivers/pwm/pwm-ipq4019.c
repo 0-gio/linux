@@ -235,6 +235,16 @@ static uint32_t pwm_readl_v1(struct pwm_device *pwm, uint32_t cfg_reg)
 {
 	return ipq_audio_adss_readl(pwm_ctrl_register[pwm->hwpwm]);
 }
+#elif CONFIG_SND_SOC_IPQ_AVM
+static void pwm_writel_v1(struct pwm_device *pwm, uint32_t val, uint32_t cfg_reg)
+{
+	_adss_audio_write(val, pwm_ctrl_register[pwm->hwpwm], 0);
+}
+
+static uint32_t pwm_readl_v1(struct pwm_device *pwm, uint32_t cfg_reg)
+{
+	return _adss_audio_read(pwm_ctrl_register[pwm->hwpwm], 0);
+}
 #else
 static void pwm_writel_v1(struct pwm_device *pwm, uint32_t val, uint32_t cfg_reg)
 {
@@ -273,6 +283,9 @@ static void config_div_and_duty(struct pwm_device *pwm, int pre_div,
 	unsigned long long quotient;
 	unsigned long ctrl_reg_val = 0;
 	struct ipq4019_pwm_chip *ipq_chip = to_ipq4019_pwm_chip(pwm->chip);
+
+	if (pwm->polarity == PWM_POLARITY_INVERSED)
+		duty_ns = period_ns - duty_ns;
 
 	/* high duration = pwm duty * ( pwm div + 1)
 	 * pwm duty = duty_ns / period_ns
@@ -335,8 +348,8 @@ static int ipq4019_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
 			period_ns < ipq4019_chip->ops->min_period_ns) {
 		pr_err("PWM Frequency range supported is %dHz to %dHz\n"
 			"Switching to default configuration values\n",
-			NSEC_PER_SEC / ipq4019_chip->ops->max_period_ns,
-			NSEC_PER_SEC / ipq4019_chip->ops->min_period_ns);
+		       (int)NSEC_PER_SEC / ipq4019_chip->ops->max_period_ns,
+		       (int)NSEC_PER_SEC / ipq4019_chip->ops->min_period_ns);
 		period_ns = DEFAULT_PERIOD_NS;
 		duty_ns = DEFAULT_DUTY_CYCLE_NS;
 		pwm->period = period_ns;
@@ -378,7 +391,8 @@ static int ipq4019_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
 	/* config divider values for the closest possible frequency */
 	config_div_and_duty(pwm, close_pre_div, close_pwm_div,
 					period_ns, duty_ns);
-	ipq4019_pwm_enable(chip, pwm);
+	if (pwm_is_enabled(pwm))
+		ipq4019_pwm_enable(chip, pwm);
 
 	return 0;
 }
@@ -388,11 +402,6 @@ static int ipq4019_pwm_request(struct pwm_chip *chip, struct pwm_device *pwm)
 	if (!used_pwm[pwm->hwpwm])
 		return -EINVAL;
 
-	pwm->period = DEFAULT_PERIOD_NS;
-	pwm->duty_cycle = DEFAULT_DUTY_CYCLE_NS;
-
-	ipq4019_pwm_config(chip, pwm, pwm->duty_cycle, pwm->period);
-
 	return 0;
 }
 
@@ -401,11 +410,27 @@ static void ipq4019_pwm_free(struct pwm_chip *chip, struct pwm_device *pwm)
 	ipq4019_pwm_disable(chip, pwm);
 }
 
+static int ipq4019_pwm_set_polarity(struct pwm_chip *chip, struct pwm_device *pwm,
+		enum pwm_polarity polarity)
+{
+	/*
+	 * The pwm-core will only set the polarity after we've returned, but we
+	 * do inversion in software, therefore we need to set it now.
+	 */
+	pwm->polarity = polarity;
+
+	/* Update the config with the new divider */
+	ipq4019_pwm_config(chip, pwm, pwm->duty_cycle, pwm->period);
+
+	return 0;
+}
+
 
 static struct pwm_ops ipq4019_pwm_ops = {
 	.request = ipq4019_pwm_request,
 	.free = ipq4019_pwm_free,
 	.config = ipq4019_pwm_config,
+	.set_polarity = ipq4019_pwm_set_polarity,
 	.enable = ipq4019_pwm_enable,
 	.disable = ipq4019_pwm_disable,
 	.owner = THIS_MODULE,
@@ -436,7 +461,7 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 	}
 
 	pwm->ops = (struct ipq_pwm_ops*) dev_data;
-	of_property_read_u64(dev->of_node, "src-freq", src_freq);
+	of_property_read_u64(dev->of_node, "src-freq", (u64 *)src_freq);
 
 	pwm->clk = devm_clk_get(dev, "core");
 	if (!IS_ERR(pwm->clk)) {
@@ -469,6 +494,8 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 	pwm->chip.ops = &ipq4019_pwm_ops;
 	pwm->chip.base = base_index;
 	pwm->chip.npwm = count;
+	pwm->chip.of_xlate = of_pwm_xlate_with_flags;
+	pwm->chip.of_pwm_n_cells = 3;
 
 	ret = pwmchip_add(&pwm->chip);
 	if (ret < 0) {

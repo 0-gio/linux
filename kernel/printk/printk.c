@@ -1747,8 +1747,10 @@ asmlinkage int vprintk_emit(int facility, int level,
 	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 		boot_delay_msec(level);
 		printk_delay();
-	} else
+	} else {
 		this_cpu |= 0x80;
+		in_sched = true;
+	}
 
 	/* This stops the holder of console_sem just where we want him */
 	_BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);

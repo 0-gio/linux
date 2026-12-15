@@ -27,16 +27,17 @@
 
 	avm-rt-framework {
 		compatible = "avm,rt_framework";
-		/* AMY: IRQs 170-180 are unused. -- crashes if used!
-		 *      IRQs 217-226 are also unused. -- This works!
-		 *      IRQs 250-255 are connected to edma_int_vec[31..26] but internally not
-		 *                   used according to Charlie/qca.
-		 */
-		/* For now only the highest ascending number is used */
-		monitor = <250 251 252 253>;
-		ipi = <254 255 256 257>;
+
+		ipi-gic-sgi = <9>, <10>, <11>, <12>, <13>, <14>;
 	};
 
+	/* AVM: It is a reference point to the boot shared memomy (from SBL to Kernel).
+	 * Boot shared memory is declared in 'boot_ram_init.c' file of SBL.
+	 */
+	avm_boot_shared_imem {
+		base_reg = <0x086074B0>;
+		sbl_version = <1222>;
+	};
 	avm-module-mem {
 		compatible = "avm,module-mem";
 		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "rtc_avm", "krtp", "ulpcmlink", "nlaudio", "essedma";
@@ -70,7 +71,7 @@
 	};
 
 	chosen {
-		bootargs-append = " clk_ignore_unused audit=1 slub_debug=FL";
+		bootargs-prepend = " clk_ignore_unused audit=1 slub_debug=FL ";
 	};
 
 	soc {

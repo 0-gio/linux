@@ -40,6 +40,8 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 
+#include <avm/rte/ipi.h>
+
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif
@@ -48,6 +50,7 @@
 #define MAX_FASTIRQ_TO_LINUX_IPI_ENTRIES_ORDER  7
 #define MAX_FASTIRQ_TO_LINUX_IPI_ENTRIES  (1 << MAX_FASTIRQ_TO_LINUX_IPI_ENTRIES_ORDER)
 
+static int rte_linux_ipi;
 
 #define DEBUG_EXTENDED_IPI
 /**
@@ -66,7 +69,6 @@ struct _firq_to_linux_ipi_queue {
 	unsigned int trigger_cnt;
 	unsigned int trigger_cycle;
 	atomic_t     queue_ovr;
-	int          ipi_irq;
 	int          initialized;
 #if defined(DEBUG_EXTENDED_IPI)
 	unsigned long stat_count[max_ipi_type][2];
@@ -106,7 +108,6 @@ static const char * const name_ipi_type[] = {
 		   [panic_type]                 "panic_type",
 		   [call_type]                  "call_type",
 		   [wake_up_state_type]         "wake_up_state_type",
-		   [up_type]                    "up_type",
 };
 #if defined(DEBUG_EXTENDED_IPI)
 
@@ -234,12 +235,11 @@ static int fastirq_ipi_proc_init(void)
 
 /**
  */
-static void fastirq_queue_init(struct _firq_to_linux_ipi_queue *pq, int ipi_irq)
+static void fastirq_queue_init(struct _firq_to_linux_ipi_queue *pq)
 {
 	firq_spin_lock_init(&pq->qlock);
 	atomic_set(&pq->read_idx, 0);
 	atomic_set(&pq->write_idx, 0);
-	pq->ipi_irq = ipi_irq;
 	pq->initialized = 1;
 }
 
@@ -322,7 +322,7 @@ int firq_trigger_linux_ipi(int cpu, struct _firq_to_linux_ipi *obj)
 		atomic_inc(&pq->queue_ovr);
 		ret = -1;
 	}
-	avm_gic_fiq_raise_irq(pq->ipi_irq);/*--- trigger ipi irq ---*/
+	avm_rte_ipi_trigger_on(cpu, rte_linux_ipi);
 	return ret;
 }
 EXPORT_SYMBOL(firq_trigger_linux_ipi);
@@ -330,9 +330,9 @@ EXPORT_SYMBOL(firq_trigger_linux_ipi);
 /**
  * der (Linux-)IRQ-Kontext fuer Fastirq-to_Linux-IPI (per-cpu)
  */
-static irqreturn_t fastirq_to_linux_ipi_irq(int irq __attribute__((unused)), void *handle)
+static irqreturn_t fastirq_to_linux_ipi_irq(unsigned int ipi, struct pt_regs *regs, void *ctx)
 {
-	struct _firq_to_linux_ipi_queue *pq = (struct _firq_to_linux_ipi_queue *)handle;
+	struct _firq_to_linux_ipi_queue *pq = raw_cpu_ptr(gFastirq_to_linux_ipi_queue);
 	struct _firq_to_linux_ipi params;
 	unsigned int max_handled = 0, timediff;
 
@@ -388,9 +388,6 @@ static irqreturn_t fastirq_to_linux_ipi_irq(int irq __attribute__((unused)), voi
 			wake_up_state(params.u.wake_up_state_param.tsk, params.u.wake_up_state_param.state);
 			put_task_struct(params.u.wake_up_state_param.tsk);
 			break;
-		case up_type:
-			up(params.u.up_param.sem);
-			break;
 		default:
 			pr_err("%s:unknown type %u\n", __func__, params.ipi_func_type);
 			break;
@@ -444,7 +441,7 @@ int firq_to_linux_sync_ipi(int timeout)
 		struct _firq_to_linux_ipi_queue *pq = per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
 
 		fastirq_enqueue(pq, &params, _RET_IP_);
-		avm_gic_fiq_raise_irq(pq->ipi_irq);/*--- trigger ipi irq ---*/
+		avm_rte_ipi_trigger_on(cpu, rte_linux_ipi);
 	}
 	for (;;) {
 		for_each_cpu(cpu, &cpu_ipi_mask) {
@@ -456,7 +453,7 @@ int firq_to_linux_sync_ipi(int timeout)
 				pr_err("%s: cpu=%u: %p queue empty\n", __func__, cpu, pq);
 			} else {
 				/*--- not really necessary, but ... ---*/
-				avm_gic_fiq_raise_irq(pq->ipi_irq);/*--- trigger ipi irq ---*/
+				avm_rte_ipi_trigger_on(cpu, rte_linux_ipi);
 			}
 		}
 		if (cpumask_empty(&cpu_ipi_mask)) {
@@ -482,7 +479,7 @@ EXPORT_SYMBOL(firq_to_linux_sync_ipi);
 static int fastirq_to_linux_ipi_init(void)
 {
 	/*--- struct cpumask tmask; ---*/
-	int cpu;
+	int cpu, ret;
 
 	gFastirq_to_linux_ipi_queue = alloc_percpu(struct _firq_to_linux_ipi_queue);
 	if (!gFastirq_to_linux_ipi_queue) {
@@ -492,18 +489,17 @@ static int fastirq_to_linux_ipi_init(void)
 
 	for_each_cpu(cpu, cpu_online_mask) {
 		struct _firq_to_linux_ipi_queue *pq = per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
-		int ipi_irq = AVM_IRQ_MESSAGING_START + cpu;
 
-		fastirq_queue_init(pq, ipi_irq);
-		/*--- pr_err("%s: cpu=%u install irq=%u\n", __func__, cpu, ipi_irq); ---*/
-		if (request_irq_on(cpu, avm_gic_fiq_virq(ipi_irq), fastirq_to_linux_ipi_irq, IRQF_TRIGGER_RISING, "FASTIRQ_TO_LINUX_IPI", pq)) {
-			pr_err("%s: error on install irq=%u\n", __func__, ipi_irq);
-			return 1;
-		} else {
-			pr_err("%s: successfully installed irq=%u\n", __func__, ipi_irq);
-			avm_gic_fiq_setup(ipi_irq, 1 << cpu, 0x80, 0x1, 0x1);
-		}
+		fastirq_queue_init(pq);
 	}
+
+	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, fastirq_to_linux_ipi_irq, NULL, 0, 0x80, "RTE linux");
+
+	if (ret < 0)
+		pr_err("%s: error on install irq=%u: %d\n", __func__, 11, ret);
+	else
+		rte_linux_ipi = ret;
+
 #if defined(CONFIG_PROC_FS)
 	fastirq_ipi_proc_init();
 #endif/*--- #if defined(CONFIG_PROC_FS) ---*/

@@ -31,6 +31,7 @@
 #include <linux/idr.h>
 #include <linux/sysfs.h>
 #include <avm/sammel/debug.h>
+#include <avm/enh/semi_seq.h>
 
 #include "zram_drv.h"
 
@@ -1188,7 +1189,7 @@ static struct attribute_group zram_disk_attr_group = {
 static int oom_info_callback(struct notifier_block *block, unsigned long event, void *_data)
 {
 	struct zram *zram = container_of(block, struct zram, oom_info_block);
-	struct avm_oom_info_data *data = _data;
+	struct seq_file *file = _data;
 	struct zs_pool_stats pool_stats;
 	u64 orig_size, mem_used = 0;
 	long max_used;
@@ -1209,7 +1210,7 @@ static int oom_info_callback(struct notifier_block *block, unsigned long event, 
 	orig_size = atomic64_read(&zram->stats.pages_stored);
 	max_used = atomic_long_read(&zram->stats.max_used_pages);
 
-	data->printf(data,
+	sseq_printf(file,
 			"%s: orig:%lluKiB compr:%lluKiB used:%lluKiB limit:%luKiB max:%ldKiB zero:%llu compact:%lu\n",
 			zram->disk->disk_name,
 			orig_size << (PAGE_SHIFT - 10),

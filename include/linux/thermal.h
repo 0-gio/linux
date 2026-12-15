@@ -198,6 +198,7 @@ struct thermal_attr {
  * @lock:	lock to protect thermal_instances list
  * @node:	node in thermal_tz_list (in thermal_core.c)
  * @poll_queue:	delayed work for polling
+ * @avm_power_handle:	AVM Power Temperature registration handle
  */
 struct thermal_zone_device {
 	int id;
@@ -228,6 +229,7 @@ struct thermal_zone_device {
 	struct mutex lock;
 	struct list_head node;
 	struct delayed_work poll_queue;
+	void *avm_power_handle;
 };
 
 /**
