@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <linux/etherdevice.h>
-#include <linux/kernel.h>
 #include <linux/of.h>
 #include <linux/of_net.h>
 #include <linux/version.h>
@@ -35,40 +34,13 @@ compat_of_get_mac_address(struct device_node *np, u8 *mac)
 {
 	const void *mac_dt = of_get_mac_address(np);
 
-	/* Return values of of_get_mac_address():
-	 * - a potentially-null pointer before 5.2,
-	 * - a valid pointer or ERR_PTR from 5.2 to 5.12,
-	 * - an errno since 5.13.
-	 */
-	if (IS_ERR_OR_NULL(mac_dt))
-		return -ENODEV;
+	if (IS_ERR(mac_dt))
+		return PTR_ERR(mac_dt);
 
 	memcpy(mac, mac_dt, ETH_ALEN);
 	return 0;
 }
 #endif
-
-static int
-chosen_get_mac_address(const char *name, u8 buf[ETH_ALEN])
-{
-	const char *c_tmpstr;
-	struct device_node *np;
-
-	np = of_find_node_by_path("/chosen");
-	if (!np)
-		return -ENODEV;
-
-	if (of_property_read_string(np, name, &c_tmpstr))
-		return -ENODEV;
-
-	if (!mac_pton(c_tmpstr, buf))
-		return -EINVAL;
-
-	if (!is_valid_ether_addr(buf))
-		return -EINVAL;
-
-	return 0;
-}
 
 int
 avm_get_mac_address(const char *name, u8 buf[ETH_ALEN])
@@ -85,10 +57,6 @@ avm_get_mac_address(const char *name, u8 buf[ETH_ALEN])
 		if (!strcmp(prop, name))
 			return compat_of_get_mac_address(np, buf);
 	}
-
-	/* Fallback for the legacy scheme with MAC addr in urlader */
-	if (of_find_node_with_property(NULL, "avm,mac-legacy"))
-		return chosen_get_mac_address(name, buf);
 
 	return -ENODEV;
 }

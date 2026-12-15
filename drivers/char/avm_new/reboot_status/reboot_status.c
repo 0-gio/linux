@@ -209,7 +209,7 @@ static struct _reboot_info reboot_info[] = {
 	REBOOT_INFO    (RS_SOFTWATCHDOG,      "Softwatchdog-Reboot",   "software",           NULL,               "Software-Watchdog",  "WD",                RI_PANICKING),
 	REBOOT_INFO    (RS_NMIWATCHDOG,       "NMI-Watchdog-Reset",    "watchdog",           NULL,               "NMI-Watchdog",       "NMI",               RI_PANICKING),
 	REBOOT_INFO    (RS_SHORTREBOOT,       "Short-PowerOff-Reboot", "short-reboot",       NULL,               "Power-On-Reboot",    "SHORTPOWERCUT",     RI_PROVISIONAL | RI_CNT_ON_BOOTUP),
-	REBOOT_INFO    (RS_TEMP_REBOOT,       "Temperature-Reboot",    "temperature-reboot", "temperature",      "Temperature-Reboot", "TEMPERATURE",       RI_PANICKING /* XXX User-space should trigger panic then */),
+	REBOOT_INFO    (RS_TEMP_REBOOT,       "Temperature-Reboot",    "temperature-reboot", "temperature",      "Temperature-Reboot", "TEMPERATURE",       0),
 	REBOOT_INFO    (RS_FIRMWAREUPDATE,    "Fw-Update",             "firmware_update",    "FW-Update",        "Firmware-Update",    NULL,                RI_CLEARALL_ON_BOOTUP),
 	/*              status                status_name              sysctl_name_read,     sysctl_name_write,  mbx_status_name,      mbx_cntr,	    flags */
 	REBOOT_INFO    (RS_DYING_GASP,        "Soft-Reboot",           "dying-gasp",         NULL,               "Software-Reboot",    "DG",		    RI_PROVISIONAL | RI_OTHER_EVENT | RI_RESET_ON_BOOTUP),
@@ -284,7 +284,7 @@ foundkey:
 	if (!e)
 		return -EILSEQ;
 
-	strscpy(buf, s, e-s+1);
+	strlcpy(buf, s, e-s+1);
 
 	return 0;
 }
@@ -342,27 +342,27 @@ static void mailbox_get_reboot_info(const char *mbox, struct avm_reboot_info *in
 
 	err = mailbox_get_value(mbox, "FW", val, sizeof(val));
 	if (!err)
-		strscpy(info->fw.fw_version, val, sizeof(info->fw.fw_version));
+		strlcpy(info->fw.fw_version, val, sizeof(info->fw.fw_version));
 
 	err = mailbox_get_value(mbox, "HW", val, sizeof(val));
 	if (!err)
-		strscpy(info->fw.hw_revision, val, sizeof(info->fw.hw_revision));
+		strlcpy(info->fw.hw_revision, val, sizeof(info->fw.hw_revision));
 
 	err = mailbox_get_value(mbox, "HWS", val, sizeof(val));
 	if (!err)
-		strscpy(info->fw.hw_subrevision, val, sizeof(info->fw.hw_subrevision));
+		strlcpy(info->fw.hw_subrevision, val, sizeof(info->fw.hw_subrevision));
 
 	bi = info->fw.build;
-	if (!bi)
+	if (bi == NULL)
 		return;
 
 	err = mailbox_get_value(mbox, "BN", val, sizeof(val));
 	if (!err)
-		strscpy(bi->buildnumber, val, sizeof(bi->buildnumber));
+		strlcpy(bi->buildnumber, val, sizeof(bi->buildnumber));
 
 	err = mailbox_get_value(mbox, "FS", val, sizeof(val));
 	if (!err)
-		strscpy(bi->firmwarestring, val, sizeof(bi->firmwarestring));
+		strlcpy(bi->firmwarestring, val, sizeof(bi->firmwarestring));
 
 	err = mailbox_get_value(mbox, "BT", val, sizeof(val));
 	if (!err)
@@ -401,8 +401,9 @@ static void clear_reboot_counters(void)
 {
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(reboot_info); i++)
+	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
 		reboot_info[i].reboot_count = 0;
+	}
 }
 
 static size_t write_reboot_counters_array(char *str, size_t size, enum reboot_array_format mbs_format)
@@ -489,7 +490,7 @@ static size_t write_reboot_counters(char *mbox, int maxlen)
 			"BV",  info->fw.bootloader_version);
 
 	bi = info->fw.build;
-	if (!bi)
+	if (bi == NULL)
 		return len;
 
 	avail = max(0, maxlen - len);
@@ -632,12 +633,7 @@ static bool accept_new_reboot_status(const struct _reboot_info *new_ri)
 	if (status == RS_UNSPECIFIED)
 		return true;
 
-	if (new_ri->status == RS_NMIWATCHDOG)
-		return true;
-
 	ri = get_reboot_info_struct(status);
-	if (WARN_ON(!ri))
-		return false;
 	if (ri->flags & RI_PROVISIONAL)
 		return true;
 	if (ri->flags & RI_PANICKING)
@@ -836,9 +832,6 @@ static struct _reboot_info *fixup_reboot_status(struct _reboot_info *ri,
 		tffs_write_pltfm_paniclog(prs->message);
 
 	pri = get_reboot_info_struct(prs->status);
-	if (WARN_ON(!pri))
-		return ri;
-
 	inc_reboot_counter(pri);
 
 	return pri;
@@ -1051,8 +1044,9 @@ static int proc_reboot_info_write(char *buf, void *priv)
 static __init int proc_reboot_status(void)
 {
 	rebootprocdir = proc_mkdir(PROC_REBOOTDIR, NULL);
-	if (!rebootprocdir)
+	if (rebootprocdir == NULL) {
 		return 0;
+	}
 	return add_simple_proc_file("avm/reboot/info",
 		proc_reboot_info_write, proc_reboot_info_read, NULL);
 }

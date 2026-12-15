@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 #ifndef _LINUX_SLAB_DEF_H
 #define	_LINUX_SLAB_DEF_H
 
+#include <linux/kfence.h>
 #include <linux/reciprocal_div.h>
 
 /*
@@ -72,9 +77,6 @@ struct kmem_cache {
 	int obj_offset;
 #endif /* CONFIG_DEBUG_SLAB */
 
-#ifdef CONFIG_MEMCG
-	struct memcg_cache_params memcg_params;
-#endif
 #ifdef CONFIG_KASAN
 	struct kasan_cache kasan_info;
 #endif
@@ -113,5 +115,15 @@ static inline unsigned int obj_to_index(const struct kmem_cache *cache,
 	u32 offset = (obj - page->s_mem);
 	return reciprocal_divide(offset, cache->reciprocal_buffer_size);
 }
+
+static inline int objs_per_slab_page(const struct kmem_cache *cache,
+				     const struct page *page)
+{
+	if (is_kfence_address(page_address(page)))
+		return 1;
+	return cache->num;
+}
+
+#define kmem_cache_t kmem_cache
 
 #endif	/* _LINUX_SLAB_DEF_H */

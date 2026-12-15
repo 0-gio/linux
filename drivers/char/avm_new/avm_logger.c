@@ -82,7 +82,7 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
 	struct _logger_priv *plogpriv = (struct _logger_priv *)handle;
 	unsigned long flags;
 
-	if (!plogpriv) {
+	if (plogpriv == NULL) {
 		DBG_LOG_TRC("%s: invalid handle %p on %pS\n", __func__,
 			    plogpriv, (void *)_RET_IP_);
 		return NULL;
@@ -104,7 +104,7 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
  */
 static void free_logger(struct _logger_priv *plogpriv)
 {
-	if (!plogpriv)
+	if (plogpriv == NULL)
 		return;
 	plogpriv->magic = 0;
 	if (*plogpriv->log_name)
@@ -163,8 +163,9 @@ static void put_logger_handle(struct _logger_priv *plogpriv)
 static inline unsigned int norm_position(struct _logger_priv *plogpriv,
 					 unsigned int pos)
 {
-	if (pos >= plogpriv->logbuf_size)
+	if (pos >= plogpriv->logbuf_size) {
 		pos -= plogpriv->logbuf_size;
+	}
 	return pos;
 }
 
@@ -173,12 +174,13 @@ static inline unsigned int norm_position(struct _logger_priv *plogpriv,
 static inline unsigned int tag_overlap(unsigned int start, unsigned int end,
 				       unsigned int pos)
 {
-	if (start < end)
+	if (start < end) {
 		return (pos >= start) && (pos < end);
-	else if (pos >= start)
+	} else if (pos >= start) {
 		return 1;
-	else if (pos < end)
+	} else if (pos < end) {
 		return 1;
+	}
 	return 0;
 }
 
@@ -268,10 +270,11 @@ static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv,
 {
 	unsigned int size;
 
-	if (logtag_len > max_dst_size - 1)
+	if (logtag_len > max_dst_size - 1) {
 		size = max_dst_size - 1;
-	else
+	} else {
 		size = logtag_len;
+	}
 	if ((pos + size) > plogpriv->logbuf_size) {
 		unsigned int split;
 
@@ -297,8 +300,9 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text,
 	unsigned int spos, epos;
 	unsigned int old_first;
 
-	if (unlikely(textlen == 0))
+	if (unlikely(textlen == 0)) {
 		return;
+	}
 	spos = norm_position(plogpriv, plogpriv->logbuf_write_pos);
 	epos = norm_position(plogpriv, spos + textlen + 2 * sizeof(struct _logger_tag));
 	/*--- new tag ovelaps old tag ?  - change first_valid_tag ---*/
@@ -307,16 +311,18 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text,
 	old_first = plogpriv->first_valid_tag;
 	while (tag_overlap(spos, epos, plogpriv->first_valid_tag)) {
 		fill_logtagstruct(plogpriv, plogpriv->first_valid_tag, &logtag);
-		if (unlikely(logtag.len == 0))
+		if (unlikely(logtag.len == 0)) {
 			break;
+		}
 		plogpriv->first_valid_tag = norm_position(
 			plogpriv, plogpriv->first_valid_tag + logtag.len);
 		/*--- signalize to proc-interface, that tags overwritten ---*/
 		DBG_TRC("\t\t-> new first_valid_tag=%u\n",
 			plogpriv->first_valid_tag);
 		if (tag_overlap(old_first, plogpriv->first_valid_tag,
-				plogpriv->proc_read_pos))
+				plogpriv->proc_read_pos)) {
 			plogpriv->proc_read_pos = plogpriv->first_valid_tag;
+		}
 	}
 	logtag.len = textlen + sizeof(struct _logger_tag);
 	logtag.marker = 0;
@@ -401,8 +407,9 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos)
 
 	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__,
 		    plogpriv->proc_read_pos, plogpriv->proc_read_eof);
-	if (plogpriv->proc_read_eof)
+	if (plogpriv->proc_read_eof) {
 		return NULL;
+	}
 	return p;
 }
 
@@ -440,16 +447,18 @@ static int s_show(struct seq_file *m, void *p)
 	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__,
 		    plogpriv->proc_read_pos, plogpriv->proc_read_eof);
 	rte_spin_lock_irqsave(&plogpriv->lock, flags);
-	if (plogpriv->proc_last_read_pos != plogpriv->proc_read_pos)
+	if (plogpriv->proc_last_read_pos != plogpriv->proc_read_pos) {
 		lost = 1;
+	}
 	plogpriv->proc_read_eof = 0;
 	plogpriv->proc_read_pos = get_text(plogpriv, plogpriv->proc_read_pos,
 					   textbuf, sizeof(textbuf), &cpu,
 					   &ts_nsec, plogpriv->proc_marker);
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
 	rte_spin_unlock_irqrestore(&plogpriv->lock, flags);
-	if (lost)
+	if (lost) {
 		seq_puts( m, "logger: some lines lost here - logger-memory too small?");
+	}
 	if (textbuf[0]) {
 		seq_printf(m, "%s%s%s",
 			   plogpriv->last_is_no_cr ? "" : print_time(ts_nsec, txttime),
@@ -484,8 +493,9 @@ static int proc_logger_open(struct inode *inode, struct file *file)
 
 	if (file->f_path.dentry) {
 		proc_name = file->f_path.dentry->d_name.name;
-		if (file->f_path.dentry->d_parent)
+		if (file->f_path.dentry->d_parent) {
 			path = file->f_path.dentry->d_parent->d_name.name;
+		}
 	}
 	snprintf(fullpath, sizeof(fullpath), "%s%s/%s", PROC_AVM_PREFIX, path,
 		 proc_name);
@@ -506,13 +516,16 @@ static int proc_logger_open(struct inode *inode, struct file *file)
 			break;
 		}
 	}
-	if (found)
+	if (found) {
 		__get_logger_handle(plogpriv);
+	}
 	rte_spin_unlock_irqrestore(&avm_logger_lock, flags);
-	if (found == 0)
+	if (found == 0) {
 		return -ENODEV;
-	if (down_interruptible(&plogpriv->sema))
+	}
+	if (down_interruptible(&plogpriv->sema)) {
 		return -EBUSY;
+	}
 	plogpriv->proc_marker = cr;
 	plogpriv->proc_read_eof = 0;
 	rte_spin_lock_irqsave(&plogpriv->lock, flags);
@@ -574,13 +587,16 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name,
 	struct _logger_priv *plogpriv = NULL;
 	char *logbuf;
 
-	if (ringbuf_size < PAGE_SIZE)
+	if (ringbuf_size < PAGE_SIZE) {
 		ringbuf_size = PAGE_SIZE;
-	if (!logger_name)
+	}
+	if (logger_name == NULL) {
 		return ERR_PTR(-EINVAL);
+	}
 	logbuf = kzalloc(ringbuf_size, GFP_KERNEL);
-	if (!logbuf)
+	if (logbuf == NULL) {
 		return ERR_PTR(-ENOMEM);
+	}
 	DBG_LOG_TRC("%s(%s size=%zu)\n", __func__, logger_name, ringbuf_size);
 	name_len = strlen(logger_name) + 1;
 	plogpriv = kzalloc(sizeof(struct _logger_priv) + 3 * (name_len + 1) +
@@ -588,7 +604,7 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name,
 				   sizeof(PROC_PREFIX_CR) +
 				   sizeof(PROC_PREFIX_LOG),
 			   GFP_KERNEL);
-	if (!plogpriv) {
+	if (plogpriv == NULL) {
 		result = -ENOMEM;
 		goto fail;
 	}
@@ -671,13 +687,15 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv,
 
 	ts_nsec = rte_local_clock();
 	cpu = get_cpu();
-	if (nonlinux_context)
+	if (nonlinux_context) {
 		cpu |= ((nonlinux_context - 1) << 4) | 0x80;
+	}
 	rte_spin_lock_irqsave(&plogpriv->lock, flags);
 	text_len = vscnprintf(plogpriv->textbuf, sizeof(plogpriv->textbuf), fmt,
 			      args);
-	if ((plogpriv->logger_flag & logger_no_printk_trace) == 0)
+	if ((plogpriv->logger_flag & logger_no_printk_trace) == 0) {
 		pr_info("%s", plogpriv->textbuf);
+	}
 	text = printk_skip_level(plogpriv->textbuf);
 	text_len -= text - plogpriv->textbuf;
 
@@ -753,7 +771,7 @@ asmlinkage int avm_logger_printk(void *handle, const char *fmt, ...)
 	int r;
 
 	va_start(args, fmt);
-	if (!plogpriv) {
+	if (plogpriv == NULL) {
 		/*--- fallback if logger-handle invalid ---*/
 		r = vprintk(fmt, args);
 	} else {

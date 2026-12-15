@@ -34,11 +34,7 @@ void set_watchdog_in_progress(void);
  */
 #define AVM_OOM_MEMSTAT_ONCE 1
 #define AVM_OOM_MEMSTAT_ALL  2
-#if IS_ENABLED(CONFIG_AVM_OOM_STATUS)
 void avm_oom_show_memstat(unsigned int force);
-#else
-static inline void avm_oom_show_memstat(unsigned int force) { }
-#endif
 
 /**
  * @brief mmput() with none-forced might_sleep()
@@ -51,11 +47,7 @@ void mmput_avm_context(struct mm_struct *mm);
  * @brief stack checking
  * @param task == NULL over all threads
  */
-#if IS_ENABLED(CONFIG_AVM_STACK_USAGE)
 void avm_stack_check(struct task_struct *task);
-#else
-static inline void avm_stack_check(struct task_struct *task) { };
-#endif
 
 /*
  * Handle varying return values of oom_badness, depending on Linux version.

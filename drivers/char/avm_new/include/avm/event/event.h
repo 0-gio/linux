@@ -25,6 +25,11 @@ int avm_event_node_established(avm_event_established_cb callback,
 void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
 			const char *buffer, unsigned int len);
 
+/**
+ * ist in den arm2atom/atom2arm-irq einzuklinken:
+ */
+unsigned int handle_remotecpuirq(unsigned int cause);
+
 typedef int (*avm_event_tffs_cb)(void *priv,
 				 struct avm_event_tffs *tffs_data);
 void *avm_event_register_tffs(uint32_t id,

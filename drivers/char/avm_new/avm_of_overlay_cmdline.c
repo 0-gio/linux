@@ -82,7 +82,7 @@ static __init int avm_of_overlay_cmdline_apply_one(struct dt_overlay_mem *mem)
 		return -ENOMEM;
 	}
 
-	err = of_overlay_fdt_apply(mem->dtbo, mem->size, &ovcs_id, NULL);
+	err = of_overlay_fdt_apply(mem->dtbo, mem->size, &ovcs_id);
 
 	/* The mapping is needed to export the dtbo's later on.
 	 * Which means cleaup would need to happen way later, after boot.

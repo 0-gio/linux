@@ -5,8 +5,6 @@
 
 #include <linux/types.h>
 
-#define TFFS_ROOT_DIR "tffs.d"
-
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
 enum _tffs_id {
@@ -21,7 +19,6 @@ enum _tffs_id {
 	 * Minor ID's  (0x0001 - 0x00FF)
 	\*-------------------------------------------------------------------------------------*/
 	/*--- 0x0050 bis 0x005A ist reserviert ---*/
-	FLASH_FS_ID_FWATTRIB	     = 0x0057,
 	/*-------------------------------------------------------------------------------------*\
 	 * Bei Werkseinstellungen werden alle IDs von 0x5B - 0xFF geloescht
 	\*-------------------------------------------------------------------------------------*/
@@ -35,8 +32,8 @@ enum _tffs_id {
 	FLASH_FS_ID_RC_USER	     = 0x0062,
 	FLASH_FS_ID_TEL_DEFAULT	     = 0x0063, /*--- /var/flash/fx_def ---*/
 
-	FLASH_FS_ID_TICFG	     = 0x0064,
-	FLASH_FS_ID_UART2_LOG        = 0x0065,
+	FLASH_FS_ID_TICFG = 0x0064,
+	/*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
 
 	FLASH_FS_ID_PROVIDERADD_0 =
 		0x001D, /*--- /var/flash/provider-additive/? (konfig des nachladbaren Internetanbieters, nicht durch WE geloescht) ---*/
@@ -210,8 +207,6 @@ enum _tffs_id {
 	FLASH_FS_ID_MOVETRACE = 0xDD, /* /var/flash/movetrace.cfg, Boxwechsel-Reporting */
 	FLASH_FS_ID_IPBLOCKLIST = 0xDE, /* /var/flash/ipblocklist.cfg */
 	FLASH_FS_ID_AUTODETECT = 0xDF,  /* /var/flash/autodetect.cfg */
-	FLASH_FS_ID_DNSFILTER  = 0x93,  /*--- /var/flash/dnsfilter.cfg ---*/
-	FLASH_FS_ID_LANCFG  = 0x94,  /*--- /var/flash/lan.cfg ---*/
 
 	/*-------------------------------------------------------------------------------------*\
 	 * Home automation,
@@ -468,22 +463,21 @@ static inline int provider_default_mapping(int id)
 
 #define TFFS_MAX_ENV_ENTRY    256   /* Maximum number of environment entries */
 #define URLADER_ENV_NAME_MAX  64    /* Maximum size of an env variable name, including nul */
-#define TFFS_NAME_MAX         64    /* Maximum size of a tffs (device) filename */
 #define URLADER_ENV_VALUE_MAX 256   /* Maximum size of an env entry, including nul */
+
+/* Environment entry count for the current kernel, as per nametable */
+#define URLADER_ENV_NAMETABLE_SIZE						\
+	(sizeof((struct _TFFS_Name_Table[]) TFFS_NAMETABLE_INITIALIZER) /	\
+	 sizeof(struct _TFFS_Name_Table))
 
 struct _TFFS_Name_Table {
 	unsigned int id;
 	char Name[URLADER_ENV_NAME_MAX];
 };
 
-struct tffs_name_table {
-	unsigned int id;
-	const char *name;
-};
-
 struct tffs_name_table_ondisk {
 	__be32 id;
-	char name[];
+	char name[0];
 } __packed;
 
 struct __tffs_name_table_ondisk_storage {
@@ -491,7 +485,10 @@ struct __tffs_name_table_ondisk_storage {
 	char name[URLADER_ENV_NAME_MAX];
 } __packed;
 
-/* Nametable of Urlader environment variables. */
+/*
+ * The AVM Urlader is not exactly userspace, but it needs a copy of the
+ * initial nametable, so we provide it here.
+ */
 #define TFFS_NAMETABLE_INITIALIZER							\
 	/*--- !!! alphabetisch sortiert -> !!! ---*/					\
 	{										\
@@ -591,112 +588,10 @@ struct __tffs_name_table_ondisk_storage {
 											\
 		/*--- ende ---*/							\
 											\
+		{ 0,					"zuende"		}	\
+											\
 		/*--- !!! <- alphabetisch sortiert !!!!! ---*/				\
 }
-
-/* Environment entry count for the current kernel, as per nametable */
-#define URLADER_ENV_NAMETABLE_SIZE						\
-	(sizeof((struct _TFFS_Name_Table[]) TFFS_NAMETABLE_INITIALIZER) /	\
-	 sizeof(struct _TFFS_Name_Table))
-
-/* Nametable of devices exposed in /var/flash (sorted by ID) */
-#define TFFS_FS_NAMETABLE_INITIALIZER {										\
-	{ /* 0x1c */ FLASH_FS_ID_PROV_CONFIG_16,		"provider_default/tr369.cfg.diff"	},	\
-	{ /* 0x1d */ FLASH_FS_ID_PROVIDERADD_0,			"provideradditive.tar"			},	\
-	{ /* 0x1f */ FLASH_FS_ID_PROV_CONFIG_1,			"provider_default/ar7.cfg.diff"		},	\
-	{ /* 0x22 */ FLASH_FS_ID_PROV_CONFIG_2,			"provider_default/voip.cfg.diff"	},	\
-	{ /* 0x23 */ FLASH_FS_ID_PROV_CONFIG_3,			"provider_default/wlan.cfg.diff"	},	\
-	{ /* 0x26 */ FLASH_FS_ID_PROV_CONFIG_6,			"provider_default/vpn.cfg.diff"		},	\
-	{ /* 0x27 */ FLASH_FS_ID_PROV_CONFIG_7,			"provider_default/tr069.cfg.diff"	},	\
-	{ /* 0x28 */ FLASH_FS_ID_PROV_CONFIG_8,			"provider_default/user.cfg.diff"	},	\
-	{ /* 0x29 */ FLASH_FS_ID_PROV_CONFIG_9,			"provider_default/userstat.cfg.diff"	},	\
-	{ /* 0x31 */ FLASH_FS_ID_PROV_TEL_CONFIG,		"provider_default/fx_conf"		},	\
-	{ /* 0x32 */ FLASH_FS_ID_PROV_TEL_LCR,			"provider_default/fx_lcr"		},	\
-	{ /* 0x34 */ FLASH_FS_ID_PROV_TEL_CG,			"provider_default/fx_cg"		},	\
-	{ /* 0x35 */ FLASH_FS_ID_PROV_TELCFG_MISC,		"provider_default/telefon_misc"		},	\
-	{ /* 0x3d */ FLASH_FS_ID_PROV_TEL_CALLLOG,		"provider_default/calllog"		},	\
-	{ /* 0x3e */ FLASH_FS_ID_PROV_TEL_PHONEBOOK,		"provider_default/phonebook"		},	\
-	{ /* 0x3f */ FLASH_FS_ID_PROV_TEL_FONCTRL,		"provider_default/fonctrl"		},	\
-	{ /* 0x44 */ FLASH_FS_ID_PROV_DECT_MISC,  		"provider_default/dect_misc"		},	\
-	{ /* 0x45 */ FLASH_FS_ID_PROV_DECT_EEPROM,		"provider_default/dect_eeprom"		},	\
-	{ /* 0x46 */ FLASH_FS_ID_PROV_DECT_HANDSET_USER,	"provider_default/dmgr_handset_user"	},	\
-	{ /* 0x4a */ FLASH_FS_ID_PROV_USBCFG,			"provider_default/usb.cfg.diff"		},	\
-	{ /* 0x4b */ FLASH_FS_ID_PROV_XDSLMODE,			"provider_default/broadband.cfg.diff"	},	\
-	{ /* 0x4c */ FLASH_FS_ID_PROV_UMTSCFG,			"provider_default/umts.cfg"		},	\
-	{ /* 0x4f */ FLASH_FS_ID_PROV_CONFIGD,			"provider_default/configd"		},	\
-	{ /* 0x57 */ FLASH_FS_ID_FWATTRIB,			"fw_attrib"				},	\
-	{ /* 0x5b */ FLASH_FS_ID_USER2_LOG,			"user2.log"				},	\
-	{ /* 0x5d */ FLASH_FS_ID_CRASH2_LOG,			"crash2.log"				},	\
-	{ /* 0x5e */ FLASH_FS_ID_PANIC2_LOG,			"panic2.log"				},	\
-	{ /* 0x70 */ FLASH_FS_ID_CONFIG_0,			"multid.leases"				},	\
-	{ /* 0x71 */ FLASH_FS_ID_CONFIG_1,			"ar7.cfg"				},	\
-	{ /* 0x72 */ FLASH_FS_ID_CONFIG_2,			"voip.cfg"				},	\
-	{ /* 0x73 */ FLASH_FS_ID_CONFIG_3,			"wlan.cfg"				},	\
-	{ /* 0x74 */ FLASH_FS_ID_CONFIG_4,			"stat.cfg"				},	\
-	{ /* 0x75 */ FLASH_FS_ID_CONFIG_5,			"net.update"				},	\
-	{ /* 0x76 */ FLASH_FS_ID_CONFIG_6,			"vpn.cfg"				},	\
-	{ /* 0x77 */ FLASH_FS_ID_CONFIG_7,			"tr069.cfg"				},	\
-	{ /* 0x78 */ FLASH_FS_ID_CONFIG_8,			"user.cfg"				},	\
-	{ /* 0x79 */ FLASH_FS_ID_CONFIG_9,			"userstat.cfg"				},	\
-	{ /* 0x7a */ FLASH_FS_ID_CONFIG_10,			"voipd_call_stat"			},	\
-	{ /* 0x7b */ FLASH_FS_ID_CONFIG_11,			"rext.cfg"				},	\
-	{ /* 0x7c */ FLASH_FS_ID_CONFIG_12,			"nlr.cfg"				},	\
-	{ /* 0x81 */ FLASH_FS_ID_TEL_CONFIG,			"fx_conf"				},	\
-	{ /* 0x82 */ FLASH_FS_ID_TEL_LCR,			"fx_lcr"				},	\
-	{ /* 0x83 */ FLASH_FS_ID_TEL_MOH,			"fx_moh"				},	\
-	{ /* 0x84 */ FLASH_FS_ID_TEL_CG,			"fx_cg"					},	\
-	{ /* 0x85 */ FLASH_FS_ID_TELCFG_MISC,			"telefon_misc"				},	\
-	{ /* 0x8d */ FLASH_FS_ID_TEL_CALLLOG,			"calllog"				},	\
-	{ /* 0x8e */ FLASH_FS_ID_TEL_PHONEBOOK,			"phonebook"				},	\
-	{ /* 0x8f */ FLASH_FS_ID_TEL_FONCTRL,			"fonctrl"				},	\
-	{ /* 0x91 */ FLASH_FS_ID_TAM_CONFIG,			"tamconf"				},	\
-	{ /* 0x92 */ FLASH_FS_ID_CONFIG_16,			"tr369.cfg"				},	\
-	{ /* 0x93 */ FLASH_FS_ID_DNSFILTER,			"dnsfilter.cfg"				},	\
-	{ /* 0x94 */ FLASH_FS_ID_LANCFG,			"lan.cfg"				},	\
-	{ /* 0xa0 */ FLASH_FS_ID_AURA_USB,			"aura-usb"				},	\
-	{ /* 0xa1 */ FLASH_FS_ID_CONFIGD,			"configd"				},	\
-	{ /* 0xa2 */ FLASH_FS_ID_EWNWSTATUS,			"ewnwstatus.cfg"			},	\
-	{ /* 0xa3 */ FLASH_FS_ID_FWUPDATETRACE,			"fwupdatetrace.cfg"			},	\
-	{ /* 0xa8 */ FLASH_FS_ID_BROWSER_DATA,			"browser-data"				},	\
-	{ /* 0xb0 */ FLASH_FS_ID_DECT_MISC,			"dect_misc"				},	\
-	{ /* 0xb1 */ FLASH_FS_ID_DECT_EEPROM,			"dect_eeprom"				},	\
-	{ /* 0xb2 */ FLASH_FS_ID_DECT_HANDSET_USER,		"dmgr_handset_user"			},	\
-	{ /* 0xc9 */ FLASH_FS_ID_TR064,				"websrv_ssl_key.pem"			},	\
-	{ /* 0xca */ FLASH_FS_ID_ZERTIFIKAT,			"websrv_ssl_cert.pem"			},	\
-	{ /* 0xcb */ FLASH_FS_ID_LETSENCRYPT_KEY,		"letsencrypt_key.pem"			},	\
-	{ /* 0xcc */ FLASH_FS_ID_LETSENCRYPT_CERT,		"letsencrypt_cert.pem"			},	\
-	{ /* 0xcd */ FLASH_FS_ID_AVMNEXUS,			"avmnexus.cfg"				},	\
-	{ /* 0xce */ FLASH_FS_ID_MESHD,				"meshd.cfg"				},	\
-	{ /* 0xd0 */ FLASH_FS_ID_CERTCFG,			"cert.cfg"				},	\
-	{ /* 0xd1 */ FLASH_FS_ID_USBCFG,			"usb.cfg"				},	\
-	{ /* 0xd2 */ FLASH_FS_ID_XDSLMODE,			"broadband.cfg"				},	\
-	{ /* 0xd3 */ FLASH_FS_ID_UMTSCFG,			"umts.cfg"				},	\
-	{ /* 0xd4 */ FLASH_FS_ID_MAILDXML,			"maild.xml"				},	\
-	{ /* 0xd5 */ FLASH_FS_ID_TIMEPROFILECFG,		"timeprofile.cfg"			},	\
-	{ /* 0xd7 */ FLASH_FS_ID_FEATOVLCFG,			"featovl.cfg"				},	\
-	{ /* 0xd8 */ FLASH_FS_ID_USBGSMCFG,			"usbgsm.cfg"				},	\
-	{ /* 0xd9 */ FLASH_FS_ID_PLCPIB,			"plc.pib"				},	\
-	{ /* 0xda */ FLASH_FS_ID_MODULE_MEMORY,			"modulemem"				},	\
-	{ /* 0xdb */ FLASH_FS_ID_DVBCFG,			"dvb.cfg"				},	\
-	{ /* 0xdc */ FLASH_FS_ID_LRWPAN,			"lrwpan.cfg"				},	\
-	{ /* 0xdd */ FLASH_FS_ID_MOVETRACE,			"movetrace.cfg"				},	\
-	{ /* 0xde */ FLASH_FS_ID_IPBLOCKLIST,			"ipblocklist.cfg"			},	\
-	{ /* 0xdf */ FLASH_FS_ID_AUTODETECT,			"autodetect.cfg"			},	\
-	{ /* 0xe0 */ FLASH_FS_ID_SMART_METER_CFG,		"smartmeter.cfg"			},	\
-	{ /* 0xe1 */ FLASH_FS_ID_AHACFG,			"aha.cfg"				},	\
-	{ /* 0xe2 */ FLASH_FS_ID_AHAUSRCFG,			"ahausr.cfg"				},	\
-	{ /* 0xe3 */ FLASH_FS_ID_AHASTATCFG,			"ahastat.cfg"				},	\
-	{ /* 0xe4 */ FLASH_FS_ID_AHADECTCFG,			"ahadect.cfg"				},	\
-	{ /* 0xe5 */ FLASH_FS_ID_AHANETCFG,			"ahanet.cfg"				},	\
-	{ /* 0xe6 */ FLASH_FS_ID_AHAGLOBALCFG,			"ahaglobal.cfg"				},	\
-	{ /* 0xe7 */ FLASH_FS_ID_AHAPUSHMAILCFG,		"ahapushmail.cfg"			},	\
-	{ /* 0xf0 */ FLASH_FS_ID_ASEC,				"asec"					},	\
-	{ /* 0xf1 */ FLASH_FS_ID_ASEC_IMPORT_TMP,		"import_asec.tmp"			},	\
-}
-
-#define TFFS_FS_NAMETABLE_SIZE							\
-	(sizeof((struct tffs_name_table[]) TFFS_FS_NAMETABLE_INITIALIZER) /	\
-	 sizeof(struct tffs_name_table))
 
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/

@@ -195,9 +195,9 @@ struct avm_hardware_pa {
     * @retval AVM_HW_UNBIND_ERR session not unbound, retry
     */
    int (*unbind_session)(struct avm_pa_session *s);
-#define AVM_HW_UNBIND_ASYNC    2
 #define AVM_HW_UNBIND_STATS    1
 #define AVM_HW_UNBIND_OK       0
+#define AVM_HW_UNBIND_ASYNC    AVM_HW_UNBIND_OK
 #define AVM_HW_UNBIND_ERR      -1
    /** Change an existing session to add an egress.
     *
@@ -422,10 +422,6 @@ static inline void avm_pa_set_hw_session( struct avm_pa_session *session,
    smp_wmb();
 }
 
-void avm_pa_hw_async_bind_complete(struct avm_pa_session *session, int rc);
-void avm_pa_hw_async_unbind_complete(struct avm_pa_session *session, int rc);
-void avm_pa_hw_async_remove_complete(struct avm_pa_session *session, int rc);
-
 /** Modify and forward a packet directly
  *
  * If the session can be looked up by the hardware_pa, then this function
@@ -442,40 +438,12 @@ void avm_pa_hw_async_remove_complete(struct avm_pa_session *session, int rc);
 int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb);
 #define AVM_PA_PID_SESSION_RECEIVE 1
 
-/** Peek if a session can be looked up
- *
- * This can be used to get an early indication whether a packet could be accelerated.
- *
- * Due to layer 2 forwarding this may indicate a session without fully parsing the
- * packet.
- *
- * The packet still needs to be passed to one of the receive hooks for acceleration.
- * And there may additional restriction that prevent acceleration (e.g. the session
- * may timeout in the meantime).
- *
- * @note if you intend to pass the peeked session to avm_pa_pid_session_receive(),
- * without any other means to ensure the session handle remains valid,
- * it's strongly recommend to make both calls within a RCU reader section.
- *
- * @param pid_handle ingress pid
- * @param skb the packet to forward
- * @param[out] session_handle session handle output
- *
- * @return AVM_PA_RX_OK if the packet could be accelerated, otherwise one of the
- *         other AVM_PA_RX_* values (except AVM_PA_RX_STOLEN or
- *         AVM_PA_RX_ACCELERATED).
- */
-int avm_pa_peek_session(avm_pid_handle pid_handle,
-                        struct sk_buff *skb,
-                        avm_session_handle *sess_out);
-#define AVM_PA_PARSE_SKB 1
 #else
 /* TODO: add stubs for !CONFIG_AVM_PA when necessasry */
 static inline int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb)
 {
    return AVM_PA_RX_OK;
 }
-static inline int avm_pa_peek_session(avm_pid_handle pid_handle, struct sk_buff *skb, avm_session_handle *sess_out) { *sess_out = 0; return AVM_PA_RX_OK; }
 #endif
 
 /* ------------------------------------------------------------------------ */

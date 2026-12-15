@@ -12,8 +12,6 @@
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
-#include <linux/device.h>
-#include <avm/compat/misc.h>
 
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
 DEFINE_SPINLOCK(avm_net_trace_lock);
@@ -151,9 +149,6 @@ static long _device_ioctl_buffer_size_set(
 	static const int BUFFER_SIZE_MAX = 5000;
 	int buffer_size = 0;
 
-	if (!ant)
-		return -EINVAL;
-
 	if (-1 == ant->rbuf_size) {
 		/* not a permanent trace point */
 		return -EPERM;
@@ -184,9 +179,6 @@ static long _device_ioctl_buffer_size_get(
 		struct avm_net_trace * ant,
 		unsigned long          arg)
 {
-	if (!ant)
-		return -EINVAL;
-
 	if (-1 == ant->rbuf_size) {
 		/* not a permanent trace point */
 		return -EPERM;
