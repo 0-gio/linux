@@ -16,8 +16,6 @@
 #include <linux/plist.h>
 #include <linux/spinlock_types.h>
 
-extern int max_lock_depth; /* for sysctl */
-
 /**
  * The rt_mutex structure
  *
@@ -26,7 +24,7 @@ extern int max_lock_depth; /* for sysctl */
  * @owner:	the mutex owner
  */
 struct rt_mutex {
-	raw_spinlock_t		wait_lock;
+	spinlock_t		wait_lock;
 	struct plist_head	wait_list;
 	struct task_struct	*owner;
 #ifdef CONFIG_DEBUG_RT_MUTEXES
@@ -45,9 +43,8 @@ struct hrtimer_sleeper;
 						unsigned long len);
  extern void rt_mutex_debug_check_no_locks_held(struct task_struct *task);
 #else
- static inline int rt_mutex_debug_check_no_locks_freed(
-					const void *from __maybe_unused,
-					unsigned long len __maybe_unused)
+ static inline int rt_mutex_debug_check_no_locks_freed(const void *from,
+						       unsigned long len)
  {
 	return 0;
  }
@@ -66,8 +63,8 @@ struct hrtimer_sleeper;
 #endif
 
 #define __RT_MUTEX_INITIALIZER(mutexname) \
-	{ .wait_lock = __RAW_SPIN_LOCK_UNLOCKED(mutexname.wait_lock) \
-	, .wait_list = PLIST_HEAD_INIT(mutexname.wait_list) \
+	{ .wait_lock = __SPIN_LOCK_UNLOCKED(mutexname.wait_lock) \
+	, .wait_list = PLIST_HEAD_INIT(mutexname.wait_list, mutexname.wait_lock) \
 	, .owner = NULL \
 	__DEBUG_RT_MUTEX_INITIALIZER(mutexname)}
 
@@ -101,7 +98,7 @@ extern void rt_mutex_unlock(struct rt_mutex *lock);
 
 #ifdef CONFIG_RT_MUTEXES
 # define INIT_RT_MUTEXES(tsk)						\
-	.pi_waiters	= PLIST_HEAD_INIT(tsk.pi_waiters),	\
+	.pi_waiters	= PLIST_HEAD_INIT(tsk.pi_waiters, tsk.pi_lock),	\
 	INIT_RT_MUTEX_DEBUG(tsk)
 #else
 # define INIT_RT_MUTEXES(tsk)

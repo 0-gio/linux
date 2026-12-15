@@ -20,21 +20,18 @@
 #include <linux/clockchips.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
-#include <linux/smp.h>
 #include <linux/cpumask.h>
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/module.h>
-#include <linux/ftrace.h>
-#include <linux/slab.h>
 
 #include <asm/cpu.h>
 #include <asm/processor.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
+#include <asm/system.h>
 #include <asm/hardirq.h>
 #include <asm/hazards.h>
 #include <asm/irq.h>
-#include <asm/idle.h>
 #include <asm/mmu_context.h>
 #include <asm/mipsregs.h>
 #include <asm/cacheflush.h>
@@ -42,7 +39,6 @@
 #include <asm/addrspace.h>
 #include <asm/smtc.h>
 #include <asm/smtc_proc.h>
-#include <asm/setup.h>
 
 /*
  * SMTC Kernel needs to manipulate low-level CPU interrupt mask
@@ -78,6 +74,7 @@ unsigned long irq_hwmask[NR_IRQS];
 
 asiduse smtc_live_asid[MAX_SMTC_TLBS][MAX_SMTC_ASIDS];
 
+
 /*
  * Number of InterProcessor Interrupt (IPI) message buffers to allocate
  */
@@ -86,13 +83,6 @@ asiduse smtc_live_asid[MAX_SMTC_TLBS][MAX_SMTC_ASIDS];
 
 struct smtc_ipi_q IPIQ[NR_CPUS];
 static struct smtc_ipi_q freeIPIq;
-
-
-/*
- * Number of FPU contexts for each VPE
- */
-
-static int smtc_nconf1[MAX_SMTC_VPES];
 
 
 /* Forward declarations */
@@ -104,14 +94,14 @@ void init_smtc_stats(void);
 
 /* Global SMTC Status */
 
-unsigned int smtc_status;
+unsigned int smtc_status = 0;
 
 /* Boot command line configuration overrides */
 
 static int vpe0limit;
-static int ipibuffers;
-static int nostlb;
-static int asidmask;
+static int ipibuffers = 0;
+static int nostlb = 0;
+static int asidmask = 0;
 unsigned long smtc_asid_mask = 0xff;
 
 static int __init vpe0tcs(char *str)
@@ -160,7 +150,7 @@ __setup("asidmask=", asidmask_set);
 
 #ifdef CONFIG_SMTC_IDLE_HOOK_DEBUG
 
-static int hang_trig;
+static int hang_trig = 0;
 
 static int __init hangtrig_enable(char *s)
 {
@@ -183,14 +173,14 @@ static int __init tintq(char *str)
 
 __setup("tintq=", tintq);
 
-static int imstuckcount[MAX_SMTC_VPES][8];
+static int imstuckcount[2][8];
 /* vpemask represents IM/IE bits of per-VPE Status registers, low-to-high */
-static int vpemask[MAX_SMTC_VPES][8] = {
+static int vpemask[2][8] = {
 	{0, 0, 1, 0, 0, 0, 0, 1},
 	{0, 0, 0, 0, 0, 0, 0, 1}
 };
 int tcnoprog[NR_CPUS];
-static atomic_t idle_hook_initialized = ATOMIC_INIT(0);
+static atomic_t idle_hook_initialized = {0};
 static int clock_hang_reported[NR_CPUS];
 
 #endif /* CONFIG_SMTC_IDLE_HOOK_DEBUG */
@@ -237,7 +227,7 @@ static void smtc_configure_tlb(void)
 		    mips_ihb();
 		    /* No need to un-Halt - that happens later anyway */
 		    for (i=0; i < vpes; i++) {
-			write_tc_c0_tcbind(i);
+		    	write_tc_c0_tcbind(i);
 			/*
 			 * To be 100% sure we're really getting the right
 			 * information, we exit the configuration state
@@ -288,7 +278,7 @@ static void smtc_configure_tlb(void)
 
 /*
  * Incrementally build the CPU map out of constituent MIPS MT cores,
- * using the specified available VPEs and TCs.	Plaform code needs
+ * using the specified available VPEs and TCs.  Plaform code needs
  * to ensure that each MIPS MT core invokes this routine on reset,
  * one at a time(!).
  *
@@ -300,7 +290,7 @@ static void smtc_configure_tlb(void)
  * possibly leave some TCs/VPEs as "slave" processors.
  *
  * Use c0_MVPConf0 to find out how many TCs are available, setting up
- * cpu_possible_mask and the logical/physical mappings.
+ * cpu_possible_map and the logical/physical mappings.
  */
 
 int __init smtc_build_cpu_map(int start_cpu_slot)
@@ -314,7 +304,7 @@ int __init smtc_build_cpu_map(int start_cpu_slot)
 	 */
 	ntcs = ((read_c0_mvpconf0() & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
 	for (i=start_cpu_slot; i<NR_CPUS && i<ntcs; i++) {
-		set_cpu_possible(i, true);
+		cpu_set(i, cpu_possible_map);
 		__cpu_number_map[i] = i;
 		__cpu_logical_map[i] = i;
 	}
@@ -331,7 +321,7 @@ int __init smtc_build_cpu_map(int start_cpu_slot)
 
 /*
  * Common setup before any secondaries are started
- * Make sure all CPUs are in a sensible state before we boot any of the
+ * Make sure all CPU's are in a sensible state before we boot any of the
  * secondaries.
  *
  * For MIPS MT "SMTC" operation, we set up all TCs, spread as evenly
@@ -340,22 +330,6 @@ int __init smtc_build_cpu_map(int start_cpu_slot)
 
 static void smtc_tc_setup(int vpe, int tc, int cpu)
 {
-	static int cp1contexts[MAX_SMTC_VPES];
-
-	/*
-	 * Make a local copy of the available FPU contexts in order
-	 * to keep track of TCs that can have one.
-	 */
-	if (tc == 1)
-	{
-		/*
-		 * FIXME: Multi-core SMTC hasn't been tested and the
-		 *	  maximum number of VPEs may change.
-		 */
-		cp1contexts[0] = smtc_nconf1[0] - 1;
-		cp1contexts[1] = smtc_nconf1[1];
-	}
-
 	settc(tc);
 	write_tc_c0_tchalt(TCHALT_H);
 	mips_ihb();
@@ -365,33 +339,26 @@ static void smtc_tc_setup(int vpe, int tc, int cpu)
 	/*
 	 * TCContext gets an offset from the base of the IPIQ array
 	 * to be used in low-level code to detect the presence of
-	 * an active IPI queue.
+	 * an active IPI queue
 	 */
 	write_tc_c0_tccontext((sizeof(struct smtc_ipi_q) * cpu) << 16);
-
-	/* Bind TC to VPE. */
+	/* Bind tc to vpe */
 	write_tc_c0_tcbind(vpe);
-
-	/* In general, all TCs should have the same cpu_data indications. */
+	/* In general, all TCs should have the same cpu_data indications */
 	memcpy(&cpu_data[cpu], &cpu_data[0], sizeof(struct cpuinfo_mips));
-
-	/* Check to see if there is a FPU context available for this TC. */
-	if (!cp1contexts[vpe])
+	/* For 34Kf, start with TC/CPU 0 as sole owner of single FPU context */
+	if (cpu_data[0].cputype == CPU_34K ||
+	    cpu_data[0].cputype == CPU_1004K)
 		cpu_data[cpu].options &= ~MIPS_CPU_FPU;
-	else
-		cp1contexts[vpe]--;
-
-	/* Store the TC and VPE into the cpu_data structure. */
 	cpu_data[cpu].vpe_id = vpe;
 	cpu_data[cpu].tc_id = tc;
-
-	/* FIXME: Multi-core SMTC hasn't been tested, but be prepared. */
+	/* Multi-core SMTC hasn't been tested, but be prepared */
 	cpu_data[cpu].core = (read_vpe_c0_ebase() >> 1) & 0xff;
 }
 
 /*
- * Tweak to get Count registers synced as closely as possible. The
- * value seems good for 34K-class cores.
+ * Tweak to get Count registes in as close a sync as possible.
+ * Value seems good for 34K-class cores.
  */
 
 #define CP0_SKEW 8
@@ -420,7 +387,6 @@ void smtc_prepare_cpus(int cpus)
 		IPIQ[i].head = IPIQ[i].tail = NULL;
 		spin_lock_init(&IPIQ[i].lock);
 		IPIQ[i].depth = 0;
-		atomic_set(&IPIQ[i].resched_flag, 0); /* No reschedules queued initially */
 	}
 
 	/* cpu_data index starts at zero */
@@ -498,26 +464,11 @@ void smtc_prepare_cpus(int cpus)
 	smtc_configure_tlb();
 
 	for (tc = 0, vpe = 0 ; (vpe < nvpe) && (tc < ntc) ; vpe++) {
-		/* Get number of CP1 contexts for each VPE. */
-		if (tc == 0)
-		{
-			/*
-			 * Do not call settc() for TC0 or the FPU context
-			 * value will be incorrect. Besides, we know that
-			 * we are TC0 anyway.
-			 */
-			smtc_nconf1[0] = ((read_vpe_c0_vpeconf1() &
-				VPECONF1_NCP1) >> VPECONF1_NCP1_SHIFT);
-			if (nvpe == 2)
-			{
-				settc(1);
-				smtc_nconf1[1] = ((read_vpe_c0_vpeconf1() &
-					VPECONF1_NCP1) >> VPECONF1_NCP1_SHIFT);
-				settc(0);
-			}
-		}
-		if (tcpervpe[vpe] == 0)
-			continue;
+		/*
+		 * Set the MVP bits.
+		 */
+		settc(tc);
+		write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() | VPECONF0_MVP);
 		if (vpe != 0)
 			printk(", ");
 		printk("VPE %d: TC", vpe);
@@ -529,30 +480,12 @@ void smtc_prepare_cpus(int cpus)
 			 */
 			if (tc != 0) {
 				smtc_tc_setup(vpe, tc, cpu);
-				if (vpe != 0) {
-					/*
-					 * Set MVP bit (possibly again).  Do it
-					 * here to catch CPUs that have no TCs
-					 * bound to the VPE at reset.  In that
-					 * case, a TC must be bound to the VPE
-					 * before we can set VPEControl[MVP]
-					 */
-					write_vpe_c0_vpeconf0(
-						read_vpe_c0_vpeconf0() |
-						VPECONF0_MVP);
-				}
 				cpu++;
 			}
 			printk(" %d", tc);
 			tc++;
 		}
 		if (vpe != 0) {
-			/*
-			 * Allow this VPE to control others.
-			 */
-			write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() |
-					      VPECONF0_MVP);
-
 			/*
 			 * Clear any stale software interrupts from VPE's Cause
 			 */
@@ -588,8 +521,8 @@ void smtc_prepare_cpus(int cpus)
 	 * Pull any physically present but unused TCs out of circulation.
 	 */
 	while (tc < (((val & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1)) {
-		set_cpu_possible(tc, false);
-		set_cpu_present(tc, false);
+		cpu_clear(tc, cpu_possible_map);
+		cpu_clear(tc, cpu_present_map);
 		tc++;
 	}
 
@@ -647,7 +580,7 @@ void smtc_prepare_cpus(int cpus)
  */
 void __cpuinit smtc_boot_secondary(int cpu, struct task_struct *idle)
 {
-	extern unsigned long kernelsp[NR_CPUS];
+	extern u32 kernelsp[NR_CPUS];
 	unsigned long flags;
 	int mtflags;
 
@@ -659,10 +592,6 @@ void __cpuinit smtc_boot_secondary(int cpu, struct task_struct *idle)
 
 	/* pc */
 	write_tc_c0_tcrestart((unsigned long)&smp_bootstrap);
-
-#ifdef CONFIG_AVM_ENHANCED
-    write_tc_c0_tcstatus(read_tc_c0_tcstatus() | TCSTATUS_TMX); /* allow DSP instructions */
-#endif
 
 	/* stack pointer */
 	kernelsp[cpu] = __KSTK_TOS(idle);
@@ -681,6 +610,7 @@ void __cpuinit smtc_boot_secondary(int cpu, struct task_struct *idle)
 
 void smtc_init_secondary(void)
 {
+	local_irq_enable();
 }
 
 void smtc_smp_finish(void)
@@ -695,8 +625,6 @@ void smtc_smp_finish(void)
 	 */
 	if (cpu > 0 && (cpu_data[cpu].vpe_id != cpu_data[cpu - 1].vpe_id))
 		write_c0_compare(read_c0_count() + mips_hpt_frequency/HZ);
-
-	local_irq_enable();
 
 	printk("TC %d going on-line as CPU %d\n",
 		cpu_data[smp_processor_id()].tc_id, smp_processor_id());
@@ -743,9 +671,8 @@ void smtc_set_irq_affinity(unsigned int irq, cpumask_t affinity)
 	 */
 }
 
-void smtc_forward_irq(struct irq_data *d)
+void smtc_forward_irq(unsigned int irq)
 {
-	unsigned int irq = d->irq;
 	int target;
 
 	/*
@@ -759,7 +686,7 @@ void smtc_forward_irq(struct irq_data *d)
 	 * and efficiency, we just pick the easiest one to find.
 	 */
 
-	target = cpumask_first(d->affinity);
+	target = cpumask_first(irq_desc[irq].affinity);
 
 	/*
 	 * We depend on the platform code to have correctly processed
@@ -767,17 +694,19 @@ void smtc_forward_irq(struct irq_data *d)
 	 * mask has been purged of bits corresponding to nonexistent and
 	 * offline "CPUs", and to TCs bound to VPEs other than the VPE
 	 * connected to the physical interrupt input for the interrupt
-	 * in question.	 Otherwise we have a nasty problem with interrupt
+	 * in question.  Otherwise we have a nasty problem with interrupt
 	 * mask management.  This is best handled in non-performance-critical
-	 * platform IRQ affinity setting code,	to minimize interrupt-time
+	 * platform IRQ affinity setting code,  to minimize interrupt-time
 	 * checks.
 	 */
 
 	/* If no one is eligible, service locally */
-	if (target >= NR_CPUS)
+	if (target >= NR_CPUS) {
 		do_IRQ_no_affinity(irq);
-	else
-		smtc_send_ipi(target, IRQ_AFFINITY_IPI, irq);
+		return;
+	}
+
+	smtc_send_ipi(target, IRQ_AFFINITY_IPI, irq);
 }
 
 #endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
@@ -808,24 +737,11 @@ void smtc_forward_irq(struct irq_data *d)
 static void smtc_ipi_qdump(void)
 {
 	int i;
-	struct smtc_ipi *temp;
 
 	for (i = 0; i < NR_CPUS ;i++) {
-		pr_info("IPIQ[%d]: head = 0x%x, tail = 0x%x, depth = %d\n",
+		printk("IPIQ[%d]: head = 0x%x, tail = 0x%x, depth = %d\n",
 			i, (unsigned)IPIQ[i].head, (unsigned)IPIQ[i].tail,
 			IPIQ[i].depth);
-		temp = (struct smtc_ipi *) IPIQ[i].head;
-
-		while (temp != IPIQ[i].tail) {
-			pr_debug("%d %d %d: ", temp->type, temp->dest,
-			       (int)temp->arg);
-#ifdef	SMTC_IPI_DEBUG
-		    pr_debug("%u %lu\n", temp->sender, temp->stamp);
-#else
-		    pr_debug("\n");
-#endif
-		    temp = temp->flink;
-		}
 	}
 }
 
@@ -863,31 +779,24 @@ void smtc_send_ipi(int cpu, int type, unsigned int action)
 	unsigned long flags;
 	int mtflags;
 	unsigned long tcrestart;
-	int set_resched_flag = (type == LINUX_SMP_IPI &&
-				action == SMP_RESCHEDULE_YOURSELF);
+	extern void r4k_wait_irqoff(void), __pastwait(void);
 
 	if (cpu == smp_processor_id()) {
 		printk("Cannot Send IPI to self!\n");
 		return;
 	}
-	if (set_resched_flag && atomic_read(&IPIQ[cpu].resched_flag) != 0)
-		return; /* There is a reschedule queued already */
-
 	/* Set up a descriptor, to be delivered either promptly or queued */
 	pipi = smtc_ipi_dq(&freeIPIq);
 	if (pipi == NULL) {
 		bust_spinlocks(1);
-		mips_mt_regdump(0);
-		panic("IPI Msg. Buffers Depleted");
+		mips_mt_regdump(dvpe());
+		panic("IPI Msg. Buffers Depleted\n");
 	}
 	pipi->type = type;
 	pipi->arg = (void *)action;
 	pipi->dest = cpu;
 	if (cpu_data[cpu].vpe_id != cpu_data[smp_processor_id()].vpe_id) {
 		/* If not on same VPE, enqueue and send cross-VPE interrupt */
-		if (set_resched_flag)
-			atomic_set(&IPIQ[cpu].resched_flag, set_resched_flag);
-		smp_mb();
 		smtc_ipi_nq(&IPIQ[cpu], pipi);
 		LOCK_CORE_PRA();
 		settc(cpu_data[cpu].tc_id);
@@ -906,10 +815,10 @@ void smtc_send_ipi(int cpu, int type, unsigned int action)
 		mips_ihb();
 
 		/*
-		 * Inspect TCStatus - if IXMT is set, we have to queue
+	 	 * Inspect TCStatus - if IXMT is set, we have to queue
 		 * a message. Otherwise, we set up the "interrupt"
 		 * of the other TC
-		 */
+	 	 */
 		tcstatus = read_tc_c0_tcstatus();
 
 		if ((tcstatus & TCSTATUS_IXMT) != 0) {
@@ -920,7 +829,8 @@ void smtc_send_ipi(int cpu, int type, unsigned int action)
 			 */
 			if (cpu_wait == r4k_wait_irqoff) {
 				tcrestart = read_tc_c0_tcrestart();
-				if (address_is_in_r4k_wait_irqoff(tcrestart)) {
+				if (tcrestart >= (unsigned long)r4k_wait_irqoff
+				    && tcrestart < (unsigned long)__pastwait) {
 					write_tc_c0_tcrestart(__pastwait);
 					tcstatus &= ~TCSTATUS_IXMT;
 					write_tc_c0_tcstatus(tcstatus);
@@ -933,9 +843,6 @@ void smtc_send_ipi(int cpu, int type, unsigned int action)
 			 */
 			write_tc_c0_tchalt(0);
 			UNLOCK_CORE_PRA();
-			if (set_resched_flag)
-				atomic_set(&IPIQ[cpu].resched_flag, set_resched_flag);
-			smp_mb();
 			smtc_ipi_nq(&IPIQ[cpu], pipi);
 		} else {
 postdirect:
@@ -954,7 +861,7 @@ static void post_direct_ipi(int cpu, struct smtc_ipi *pipi)
 	struct pt_regs *kstack;
 	unsigned long tcstatus;
 	unsigned long tcrestart;
-	extern unsigned long kernelsp[NR_CPUS];
+	extern u32 kernelsp[NR_CPUS];
 	extern void __smtc_ipi_vector(void);
 //printk("%s: on %d for %d\n", __func__, smp_processor_id(), cpu);
 
@@ -972,7 +879,7 @@ static void post_direct_ipi(int cpu, struct smtc_ipi *pipi)
 	 * CU bit of Status is indicator that TC was
 	 * already running on a kernel stack...
 	 */
-	if (tcstatus & ST0_CU0)	 {
+	if (tcstatus & ST0_CU0)  {
 		/* Note that this "- 1" is pointer arithmetic */
 		kstack = ((struct pt_regs *)read_tc_gpr_sp()) - 1;
 	} else {
@@ -997,7 +904,7 @@ static void post_direct_ipi(int cpu, struct smtc_ipi *pipi)
 
 static void ipi_resched_interrupt(void)
 {
-	scheduler_ipi();
+	/* Return from interrupt should be enough to cause scheduler check */
 }
 
 static void ipi_call_interrupt(void)
@@ -1008,42 +915,35 @@ static void ipi_call_interrupt(void)
 
 DECLARE_PER_CPU(struct clock_event_device, mips_clockevent_device);
 
-static void __irq_entry smtc_clock_tick_interrupt(void)
+void ipi_decode(struct smtc_ipi *pipi)
 {
 	unsigned int cpu = smp_processor_id();
 	struct clock_event_device *cd;
-	int irq = MIPS_CPU_IRQ_BASE + 1;
-
-	irq_enter();
-	kstat_incr_irqs_this_cpu(irq, irq_to_desc(irq));
-	cd = &per_cpu(mips_clockevent_device, cpu);
-	cd->event_handler(cd);
-	irq_exit();
-}
-
-void ipi_decode(struct smtc_ipi *pipi)
-{
 	void *arg_copy = pipi->arg;
 	int type_copy = pipi->type;
+	int irq = MIPS_CPU_IRQ_BASE + 1;
 
 	smtc_ipi_nq(&freeIPIq, pipi);
-
 	switch (type_copy) {
 	case SMTC_CLOCK_TICK:
-		smtc_clock_tick_interrupt();
+		irq_enter();
+		kstat_incr_irqs_this_cpu(irq, irq_to_desc(irq));
+		cd = &per_cpu(mips_clockevent_device, cpu);
+		cd->event_handler(cd);
+		irq_exit();
 		break;
 
 	case LINUX_SMP_IPI:
 		switch ((int)arg_copy) {
 		case SMP_RESCHEDULE_YOURSELF:
 			ipi_resched_interrupt();
-			atomic_set(&IPIQ[smp_processor_id()].resched_flag, 0);
 			break;
 		case SMP_CALL_FUNCTION:
 			ipi_call_interrupt();
 			break;
 		default:
-			printk("Impossible SMTC IPI Argument %p\n", arg_copy);
+			printk("Impossible SMTC IPI Argument 0x%x\n",
+				(int)arg_copy);
 			break;
 		}
 		break;
@@ -1091,22 +991,19 @@ void deferred_smtc_ipi(void)
 		 * already enabled.
 		 */
 		local_irq_save(flags);
+
 		spin_lock(&q->lock);
 		pipi = __smtc_ipi_dq(q);
 		spin_unlock(&q->lock);
-		if (pipi != NULL) {
-			if (pipi->type == LINUX_SMP_IPI &&
-			    (int)pipi->arg == SMP_RESCHEDULE_YOURSELF)
-				atomic_set(&IPIQ[cpu].resched_flag, 0);
+		if (pipi != NULL)
 			ipi_decode(pipi);
-		}
 		/*
 		 * The use of the __raw_local restore isn't
 		 * as obviously necessary here as in smtc_ipi_replay(),
 		 * but it's more efficient, given that we're already
 		 * running down the IPI queue.
 		 */
-		__arch_local_irq_restore(flags);
+		__raw_local_irq_restore(flags);
 	}
 }
 
@@ -1119,54 +1016,16 @@ void deferred_smtc_ipi(void)
 
 static int cpu_ipi_irq = MIPS_CPU_IRQ_BASE + MIPS_CPU_IPI_IRQ;
 
-static inline void ipi_interrupt_dequeue_and_handle(int cpu)
-{
-	struct smtc_ipi *pipi;
-	unsigned long tcstatus;
-	unsigned long flags;
-	unsigned int mtflags;
-	int my_tc = cpu_data[smp_processor_id()].tc_id;
-	int sent;
-
-	do {
-		pipi = smtc_ipi_dq(&IPIQ[cpu]);
-		if (!pipi)
-			break;
-
-		if (cpu_data[cpu].tc_id != my_tc) {
-			sent = 0;
-			LOCK_CORE_PRA();
-			settc(cpu_data[cpu].tc_id);
-			write_tc_c0_tchalt(TCHALT_H);
-			mips_ihb();
-			tcstatus = read_tc_c0_tcstatus();
-			if ((tcstatus & TCSTATUS_IXMT) == 0) {
-				post_direct_ipi(cpu, pipi);
-				sent = 1;
-			}
-			write_tc_c0_tchalt(0);
-			UNLOCK_CORE_PRA();
-			if (!sent) {
-				smtc_ipi_req(&IPIQ[cpu], pipi);
-			}
-		} else {
-			/*
-			 * ipi_decode() should be called
-			 * with interrupts off
-			 */
-			if (pipi->type == LINUX_SMP_IPI &&
-			    (int)pipi->arg == SMP_RESCHEDULE_YOURSELF)
-				atomic_set(&IPIQ[cpu].resched_flag, 0);
-			ipi_decode(pipi);
-		}
-	} while (pipi);
-}
-
 static irqreturn_t ipi_interrupt(int irq, void *dev_idm)
 {
 	int my_vpe = cpu_data[smp_processor_id()].vpe_id;
+	int my_tc = cpu_data[smp_processor_id()].tc_id;
 	int cpu;
+	struct smtc_ipi *pipi;
+	unsigned long tcstatus;
+	int sent;
 	unsigned long flags;
+	unsigned int mtflags;
 	unsigned int vpflags;
 
 	/*
@@ -1177,32 +1036,52 @@ static irqreturn_t ipi_interrupt(int irq, void *dev_idm)
 	 */
 	local_irq_save(flags);
 	vpflags = dvpe();
-
-	while (read_c0_cause() & (0x100 << MIPS_CPU_IPI_IRQ)) {
-		clear_c0_cause(0x100 << MIPS_CPU_IPI_IRQ);
-		set_c0_status(0x100 << MIPS_CPU_IPI_IRQ);
-		irq_enable_hazard();
-		evpe(vpflags);
-
-		/*
-		 * Cross-VPE Interrupt handler: Try to directly deliver IPIs
-		 * queued for TCs on this VPE other than the current one.
-		 * Return-from-interrupt should cause us to drain the queue
-		 * for the current TC, so we ought not to have to do it explicitly here.
-		 */
-
-		for_each_online_cpu(cpu) {
-			if (cpu_data[cpu].vpe_id != my_vpe)
-				continue;
-
-			ipi_interrupt_dequeue_and_handle(cpu);
-		}
-
-		vpflags = dvpe();
-	}
-
+	clear_c0_cause(0x100 << MIPS_CPU_IPI_IRQ);
+	set_c0_status(0x100 << MIPS_CPU_IPI_IRQ);
+	irq_enable_hazard();
 	evpe(vpflags);
 	local_irq_restore(flags);
+
+	/*
+	 * Cross-VPE Interrupt handler: Try to directly deliver IPIs
+	 * queued for TCs on this VPE other than the current one.
+	 * Return-from-interrupt should cause us to drain the queue
+	 * for the current TC, so we ought not to have to do it explicitly here.
+	 */
+
+	for_each_online_cpu(cpu) {
+		if (cpu_data[cpu].vpe_id != my_vpe)
+			continue;
+
+		pipi = smtc_ipi_dq(&IPIQ[cpu]);
+		if (pipi != NULL) {
+			if (cpu_data[cpu].tc_id != my_tc) {
+				sent = 0;
+				LOCK_MT_PRA();
+				settc(cpu_data[cpu].tc_id);
+				write_tc_c0_tchalt(TCHALT_H);
+				mips_ihb();
+				tcstatus = read_tc_c0_tcstatus();
+				if ((tcstatus & TCSTATUS_IXMT) == 0) {
+					post_direct_ipi(cpu, pipi);
+					sent = 1;
+				}
+				write_tc_c0_tchalt(0);
+				UNLOCK_MT_PRA();
+				if (!sent) {
+					smtc_ipi_req(&IPIQ[cpu], pipi);
+				}
+			} else {
+				/*
+				 * ipi_decode() should be called
+				 * with interrupts off
+				 */
+				local_irq_save(flags);
+				ipi_decode(pipi);
+				local_irq_restore(flags);
+			}
+		}
+	}
 
 	return IRQ_HANDLED;
 }
@@ -1214,8 +1093,9 @@ static void ipi_irq_dispatch(void)
 
 static struct irqaction irq_ipi = {
 	.handler	= ipi_interrupt,
-	.flags		= IRQF_PERCPU,
-	.name		= "SMTC_IPI"
+	.flags		= IRQF_DISABLED,
+	.name		= "SMTC_IPI",
+	.flags		= IRQF_PERCPU
 };
 
 static void setup_cross_vpe_interrupts(unsigned int nvpe)
@@ -1230,7 +1110,7 @@ static void setup_cross_vpe_interrupts(unsigned int nvpe)
 
 	setup_irq_smtc(cpu_ipi_irq, &irq_ipi, (0x100 << MIPS_CPU_IPI_IRQ));
 
-	irq_set_handler(cpu_ipi_irq, handle_percpu_irq);
+	set_irq_handler(cpu_ipi_irq, handle_percpu_irq);
 }
 
 /*
@@ -1273,7 +1153,7 @@ void smtc_ipi_replay(void)
 		/*
 		 ** But use a raw restore here to avoid recursion.
 		 */
-		__arch_local_irq_restore(flags);
+		__raw_local_irq_restore(flags);
 
 		if (pipi) {
 			self_ipi(pipi);
@@ -1312,7 +1192,7 @@ void smtc_idle_loop_hook(void)
 			for (tc = 0; tc < hook_ntcs; tc++) {
 				tcnoprog[tc] = 0;
 				clock_hang_reported[tc] = 0;
-			}
+	    		}
 			for (vpe = 0; vpe < 2; vpe++)
 				for (im = 0; im < 8; im++)
 					imstuckcount[vpe][im] = 0;
@@ -1325,13 +1205,13 @@ void smtc_idle_loop_hook(void)
 		}
 	}
 
-    /* Prüfung vom 3.14.40 Kernel übernommen */
 	/* Have we stupidly left IXMT set somewhere? */
 	if (read_c0_tcstatus() & 0x400) {
 		write_c0_tcstatus(read_c0_tcstatus() & ~0x400);
 		ehb();
 		printk("Dangling IXMT in cpu_idle()\n");
 	}
+
 	/* Have we stupidly left an IM bit turned off? */
 #define IM_LIMIT 2000
 	local_irq_save(flags);
@@ -1373,16 +1253,16 @@ void smtc_soft_dump(void)
 {
 	int i;
 
-	printk(KERN_EMERG"Counter Interrupts taken per CPU (TC)\n");
+	printk("Counter Interrupts taken per CPU (TC)\n");
 	for (i=0; i < NR_CPUS; i++) {
 		printk("%d: %ld\n", i, smtc_cpu_stats[i].timerints);
 	}
-	printk(KERN_EMERG"Self-IPI invocations:\n");
+	printk("Self-IPI invocations:\n");
 	for (i=0; i < NR_CPUS; i++) {
 		printk("%d: %ld\n", i, smtc_cpu_stats[i].selfipis);
 	}
 	smtc_ipi_qdump();
-	printk(KERN_EMERG"%d Recoveries of \"stolen\" FPU\n",
+	printk("%d Recoveries of \"stolen\" FPU\n",
 	       atomic_read(&smtc_fpu_recoveries));
 }
 
@@ -1421,7 +1301,7 @@ void smtc_get_new_mmu_context(struct mm_struct *mm, unsigned long cpu)
 		if (!((asid += ASID_INC) & ASID_MASK) ) {
 			if (cpu_has_vtag_icache)
 				flush_icache_all();
-			/* Traverse all online CPUs (hack requires contiguous range) */
+			/* Traverse all online CPUs (hack requires contigous range) */
 			for_each_online_cpu(i) {
 				/*
 				 * We don't need to worry about our own CPU, nor those of
@@ -1509,7 +1389,7 @@ static int halt_state_save[NR_CPUS];
 
 /*
  * To really, really be sure that nothing is being done
- * by other TCs, halt them all.	 This code assumes that
+ * by other TCs, halt them all.  This code assumes that
  * a DVPE has already been done, so while their Halted
  * state is theoretically architecturally unstable, in
  * practice, it's not going to change while we're looking
@@ -1541,6 +1421,7 @@ void smtc_cflush_release(void)
 	 * that all CACHE ops have played through.
 	 */
 	mips_ihb();
+
 	for_each_online_cpu(cpu) {
 		if (cpu != smp_processor_id()) {
 			settc(cpu_data[cpu].tc_id);

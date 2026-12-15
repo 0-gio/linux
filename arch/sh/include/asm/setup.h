@@ -1,8 +1,9 @@
 #ifndef _SH_SETUP_H
 #define _SH_SETUP_H
 
-#include <uapi/asm/setup.h>
+#define COMMAND_LINE_SIZE 256
 
+#ifdef __KERNEL__
 /*
  * This is set up by the setup-routine at boot-time
  */
@@ -17,8 +18,9 @@
 /* ... */
 #define COMMAND_LINE ((char *) (PARAM+0x100))
 
+int setup_early_printk(char *);
 void sh_mv_setup(void);
-void check_for_initrd(void);
-void per_cpu_trap_init(void);
+
+#endif /* __KERNEL__ */
 
 #endif /* _SH_SETUP_H */

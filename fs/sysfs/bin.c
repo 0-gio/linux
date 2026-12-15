@@ -40,28 +40,28 @@ struct bin_buffer {
 	struct mutex			mutex;
 	void				*buffer;
 	int				mmapped;
-	const struct vm_operations_struct *vm_ops;
+	struct vm_operations_struct 	*vm_ops;
 	struct file			*file;
 	struct hlist_node		list;
 };
 
 static int
-fill_read(struct file *file, char *buffer, loff_t off, size_t count)
+fill_read(struct dentry *dentry, char *buffer, loff_t off, size_t count)
 {
-	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
+	struct sysfs_dirent *attr_sd = dentry->d_fsdata;
 	struct bin_attribute *attr = attr_sd->s_bin_attr.bin_attr;
 	struct kobject *kobj = attr_sd->s_parent->s_dir.kobj;
 	int rc;
 
 	/* need attr_sd for attr, its parent for kobj */
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return -ENODEV;
 
 	rc = -EIO;
 	if (attr->read)
-		rc = attr->read(file, kobj, attr, buffer, off, count);
+		rc = attr->read(kobj, attr, buffer, off, count);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 
 	return rc;
 }
@@ -70,7 +70,8 @@ static ssize_t
 read(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 {
 	struct bin_buffer *bb = file->private_data;
-	int size = file_inode(file)->i_size;
+	struct dentry *dentry = file->f_path.dentry;
+	int size = dentry->d_inode->i_size;
 	loff_t offs = *off;
 	int count = min_t(size_t, bytes, PAGE_SIZE);
 	char *temp;
@@ -91,7 +92,7 @@ read(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 
 	mutex_lock(&bb->mutex);
 
-	count = fill_read(file, bb->buffer, offs, count);
+	count = fill_read(dentry, bb->buffer, offs, count);
 	if (count < 0) {
 		mutex_unlock(&bb->mutex);
 		goto out_free;
@@ -116,22 +117,22 @@ read(struct file *file, char __user *userbuf, size_t bytes, loff_t *off)
 }
 
 static int
-flush_write(struct file *file, char *buffer, loff_t offset, size_t count)
+flush_write(struct dentry *dentry, char *buffer, loff_t offset, size_t count)
 {
-	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
+	struct sysfs_dirent *attr_sd = dentry->d_fsdata;
 	struct bin_attribute *attr = attr_sd->s_bin_attr.bin_attr;
 	struct kobject *kobj = attr_sd->s_parent->s_dir.kobj;
 	int rc;
 
 	/* need attr_sd for attr, its parent for kobj */
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return -ENODEV;
 
 	rc = -EIO;
 	if (attr->write)
-		rc = attr->write(file, kobj, attr, buffer, offset, count);
+		rc = attr->write(kobj, attr, buffer, offset, count);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 
 	return rc;
 }
@@ -140,7 +141,8 @@ static ssize_t write(struct file *file, const char __user *userbuf,
 		     size_t bytes, loff_t *off)
 {
 	struct bin_buffer *bb = file->private_data;
-	int size = file_inode(file)->i_size;
+	struct dentry *dentry = file->f_path.dentry;
+	int size = dentry->d_inode->i_size;
 	loff_t offs = *off;
 	int count = min_t(size_t, bytes, PAGE_SIZE);
 	char *temp;
@@ -163,13 +165,12 @@ static ssize_t write(struct file *file, const char __user *userbuf,
 
 	memcpy(bb->buffer, temp, count);
 
-	count = flush_write(file, bb->buffer, offs, count);
+	count = flush_write(dentry, bb->buffer, offs, count);
 	mutex_unlock(&bb->mutex);
 
 	if (count > 0)
 		*off = offs + count;
 
-	kfree(temp);
 	return count;
 }
 
@@ -179,16 +180,32 @@ static void bin_vma_open(struct vm_area_struct *vma)
 	struct bin_buffer *bb = file->private_data;
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->open)
 		return;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return;
 
-	if (bb->vm_ops->open)
-		bb->vm_ops->open(vma);
+	bb->vm_ops->open(vma);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
+}
+
+static void bin_vma_close(struct vm_area_struct *vma)
+{
+	struct file *file = vma->vm_file;
+	struct bin_buffer *bb = file->private_data;
+	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
+
+	if (!bb->vm_ops || !bb->vm_ops->close)
+		return;
+
+	if (!sysfs_get_active_two(attr_sd))
+		return;
+
+	bb->vm_ops->close(vma);
+
+	sysfs_put_active_two(attr_sd);
 }
 
 static int bin_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
@@ -198,17 +215,15 @@ static int bin_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 	int ret;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->fault)
 		return VM_FAULT_SIGBUS;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return VM_FAULT_SIGBUS;
 
-	ret = VM_FAULT_SIGBUS;
-	if (bb->vm_ops->fault)
-		ret = bb->vm_ops->fault(vma, vmf);
+	ret = bb->vm_ops->fault(vma, vmf);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return ret;
 }
 
@@ -222,16 +237,15 @@ static int bin_page_mkwrite(struct vm_area_struct *vma, struct vm_fault *vmf)
 	if (!bb->vm_ops)
 		return VM_FAULT_SIGBUS;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!bb->vm_ops->page_mkwrite)
+		return 0;
+
+	if (!sysfs_get_active_two(attr_sd))
 		return VM_FAULT_SIGBUS;
 
-	ret = 0;
-	if (bb->vm_ops->page_mkwrite)
-		ret = bb->vm_ops->page_mkwrite(vma, vmf);
-	else
-		file_update_time(file);
+	ret = bb->vm_ops->page_mkwrite(vma, vmf);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return ret;
 }
 
@@ -243,17 +257,15 @@ static int bin_access(struct vm_area_struct *vma, unsigned long addr,
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 	int ret;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->access)
 		return -EINVAL;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return -EINVAL;
 
-	ret = -EINVAL;
-	if (bb->vm_ops->access)
-		ret = bb->vm_ops->access(vma, addr, buf, len, write);
+	ret = bb->vm_ops->access(vma, addr, buf, len, write);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return ret;
 }
 
@@ -265,17 +277,15 @@ static int bin_set_policy(struct vm_area_struct *vma, struct mempolicy *new)
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 	int ret;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->set_policy)
 		return 0;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return -EINVAL;
 
-	ret = 0;
-	if (bb->vm_ops->set_policy)
-		ret = bb->vm_ops->set_policy(vma, new);
+	ret = bb->vm_ops->set_policy(vma, new);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return ret;
 }
 
@@ -287,17 +297,15 @@ static struct mempolicy *bin_get_policy(struct vm_area_struct *vma,
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 	struct mempolicy *pol;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->get_policy)
 		return vma->vm_policy;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return vma->vm_policy;
 
-	pol = vma->vm_policy;
-	if (bb->vm_ops->get_policy)
-		pol = bb->vm_ops->get_policy(vma, addr);
+	pol = bb->vm_ops->get_policy(vma, addr);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return pol;
 }
 
@@ -309,23 +317,22 @@ static int bin_migrate(struct vm_area_struct *vma, const nodemask_t *from,
 	struct sysfs_dirent *attr_sd = file->f_path.dentry->d_fsdata;
 	int ret;
 
-	if (!bb->vm_ops)
+	if (!bb->vm_ops || !bb->vm_ops->migrate)
 		return 0;
 
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return 0;
 
-	ret = 0;
-	if (bb->vm_ops->migrate)
-		ret = bb->vm_ops->migrate(vma, from, to, flags);
+	ret = bb->vm_ops->migrate(vma, from, to, flags);
 
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return ret;
 }
 #endif
 
-static const struct vm_operations_struct bin_vm_ops = {
+static struct vm_operations_struct bin_vm_ops = {
 	.open		= bin_vma_open,
+	.close		= bin_vma_close,
 	.fault		= bin_fault,
 	.page_mkwrite	= bin_page_mkwrite,
 	.access		= bin_access,
@@ -348,14 +355,14 @@ static int mmap(struct file *file, struct vm_area_struct *vma)
 
 	/* need attr_sd for attr, its parent for kobj */
 	rc = -ENODEV;
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		goto out_unlock;
 
 	rc = -EINVAL;
 	if (!attr->mmap)
 		goto out_put;
 
-	rc = attr->mmap(file, kobj, attr, vma);
+	rc = attr->mmap(kobj, attr, vma);
 	if (rc)
 		goto out_put;
 
@@ -371,20 +378,12 @@ static int mmap(struct file *file, struct vm_area_struct *vma)
 	if (bb->mmapped && bb->vm_ops != vma->vm_ops)
 		goto out_put;
 
-	/*
-	 * It is not possible to successfully wrap close.
-	 * So error if someone is trying to use close.
-	 */
-	rc = -EINVAL;
-	if (vma->vm_ops && vma->vm_ops->close)
-		goto out_put;
-
 	rc = 0;
 	bb->mmapped = 1;
 	bb->vm_ops = vma->vm_ops;
 	vma->vm_ops = &bin_vm_ops;
 out_put:
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 out_unlock:
 	mutex_unlock(&bb->mutex);
 
@@ -399,7 +398,7 @@ static int open(struct inode * inode, struct file * file)
 	int error;
 
 	/* binary file operations requires both @sd and its parent */
-	if (!sysfs_get_active(attr_sd))
+	if (!sysfs_get_active_two(attr_sd))
 		return -ENODEV;
 
 	error = -EACCES;
@@ -426,11 +425,11 @@ static int open(struct inode * inode, struct file * file)
 	mutex_unlock(&sysfs_bin_lock);
 
 	/* open succeeded, put active references */
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	return 0;
 
  err_out:
-	sysfs_put_active(attr_sd);
+	sysfs_put_active_two(attr_sd);
 	kfree(bb);
 	return error;
 }
@@ -461,14 +460,15 @@ const struct file_operations bin_fops = {
 void unmap_bin_file(struct sysfs_dirent *attr_sd)
 {
 	struct bin_buffer *bb;
+	struct hlist_node *tmp;
 
 	if (sysfs_type(attr_sd) != SYSFS_KOBJ_BIN_ATTR)
 		return;
 
 	mutex_lock(&sysfs_bin_lock);
 
-	hlist_for_each_entry(bb, &attr_sd->s_bin_attr.buffers, list) {
-		struct inode *inode = file_inode(bb->file);
+	hlist_for_each_entry(bb, tmp, &attr_sd->s_bin_attr.buffers, list) {
+		struct inode *inode = bb->file->f_path.dentry->d_inode;
 
 		unmap_mapping_range(inode->i_mapping, 0, 0, 1);
 	}
@@ -482,8 +482,7 @@ void unmap_bin_file(struct sysfs_dirent *attr_sd)
  *	@attr:	attribute descriptor.
  */
 
-int sysfs_create_bin_file(struct kobject *kobj,
-			  const struct bin_attribute *attr)
+int sysfs_create_bin_file(struct kobject * kobj, struct bin_attribute * attr)
 {
 	BUG_ON(!kobj || !kobj->sd || !attr);
 
@@ -497,10 +496,9 @@ int sysfs_create_bin_file(struct kobject *kobj,
  *	@attr:	attribute descriptor.
  */
 
-void sysfs_remove_bin_file(struct kobject *kobj,
-			   const struct bin_attribute *attr)
+void sysfs_remove_bin_file(struct kobject * kobj, struct bin_attribute * attr)
 {
-	sysfs_hash_and_remove(kobj->sd, NULL, attr->attr.name);
+	sysfs_hash_and_remove(kobj->sd, attr->attr.name);
 }
 
 EXPORT_SYMBOL_GPL(sysfs_create_bin_file);

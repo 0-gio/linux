@@ -2,7 +2,7 @@
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008
- * Phillip Lougher <phillip@squashfs.org.uk>
+ * Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -57,13 +57,12 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/dcache.h>
-#include <linux/xattr.h>
+#include <linux/zlib.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
 #include "squashfs_fs_i.h"
 #include "squashfs.h"
-#include "xattr.h"
 
 /*
  * Lookup name in the directory index, returning the location of the metadata
@@ -102,7 +101,7 @@ static int get_dir_index_using_name(struct super_block *sb,
 			break;
 
 
-		size = squash_le32_to_cpu(index->size) + 1;
+		size = le32_to_cpu(index->size) + 1;
 
 		err = squashfs_read_metadata(sb, index->name, &index_start,
 					&index_offset, size);
@@ -114,8 +113,8 @@ static int get_dir_index_using_name(struct super_block *sb,
 		if (strcmp(index->name, str) > 0)
 			break;
 
-		length = squash_le32_to_cpu(index->index);
-		*next_block = squash_le32_to_cpu(index->start_block) +
+		length = le32_to_cpu(index->index);
+		*next_block = le32_to_cpu(index->start_block) +
 					msblk->directory_table;
 	}
 
@@ -134,7 +133,7 @@ out:
 
 
 static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
-				 unsigned int flags)
+				 struct nameidata *nd)
 {
 	const unsigned char *name = dentry->d_name.name;
 	int len = dentry->d_name.len;
@@ -144,7 +143,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 	struct squashfs_dir_entry *dire;
 	u64 block = squashfs_i(dir)->start + msblk->directory_table;
 	int offset = squashfs_i(dir)->offset;
-	int err, length, dir_count, size;
+	int err, length = 0, dir_count, size;
 
 	TRACE("Entered squashfs_lookup [%llx:%x]\n", block, offset);
 
@@ -175,11 +174,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 
 		length += sizeof(dirh);
 
-		dir_count = squash_le32_to_cpu(dirh.count) + 1;
-
-		if (dir_count > SQUASHFS_DIR_COUNT)
-			goto data_error;
-
+		dir_count = le32_to_cpu(dirh.count) + 1;
 		while (dir_count--) {
 			/*
 			 * Read directory entry.
@@ -189,11 +184,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (err < 0)
 				goto read_failure;
 
-			size = squash_le16_to_cpu(dire->size) + 1;
-
-			/* size should never be larger than SQUASHFS_NAME_LEN */
-			if (size > SQUASHFS_NAME_LEN)
-				goto data_error;
+			size = le16_to_cpu(dire->size) + 1;
 
 			err = squashfs_read_metadata(dir->i_sb, dire->name,
 					&block, &offset, size);
@@ -208,10 +199,10 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (len == size && !strncmp(name, dire->name, len)) {
 				unsigned int blk, off, ino_num;
 				long long ino;
-				blk = squash_le32_to_cpu(dirh.start_block);
-				off = squash_le16_to_cpu(dire->offset);
-				ino_num = squash_le32_to_cpu(dirh.inode_number) +
-					(short) squash_le16_to_cpu(dire->inode_number);
+				blk = le32_to_cpu(dirh.start_block);
+				off = le16_to_cpu(dire->offset);
+				ino_num = le32_to_cpu(dirh.inode_number) +
+					(short) le16_to_cpu(dire->inode_number);
 				ino = SQUASHFS_MKINODE(blk, off);
 
 				TRACE("calling squashfs_iget for directory "
@@ -219,6 +210,11 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 					blk, off, ino_num);
 
 				inode = squashfs_iget(dir->i_sb, ino, ino_num);
+				if (IS_ERR(inode)) {
+					err = PTR_ERR(inode);
+					goto failed;
+				}
+
 				goto exit_lookup;
 			}
 		}
@@ -226,10 +222,10 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 
 exit_lookup:
 	kfree(dire);
-	return d_splice_alias(inode, dentry);
-
-data_error:
-	err = -EIO;
+	if (inode)
+		return d_splice_alias(inode, dentry);
+	d_add(dentry, inode);
+	return ERR_PTR(0);
 
 read_failure:
 	ERROR("Unable to read directory block [%llx:%x]\n",
@@ -242,7 +238,5 @@ failed:
 
 
 const struct inode_operations squashfs_dir_inode_ops = {
-	.lookup = squashfs_lookup,
-	.getxattr = generic_getxattr,
-	.listxattr = squashfs_listxattr
+	.lookup = squashfs_lookup
 };
