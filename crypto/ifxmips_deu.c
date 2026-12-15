@@ -53,6 +53,7 @@
 #include <linux/crypto.h>
 #include <linux/proc_fs.h>
 #include <linux/fs.h>       /* Stuff about file systems that we need */
+#include <linux/cpufreq.h>
 #include <asm/byteorder.h>
 #include <ifx_types.h>
 #include <ifx_regs.h>
@@ -73,13 +74,13 @@
 #else 
 #error "Platform unknown!"
 #endif /* CONFIG_xxxx */
-
 #ifdef CONFIG_CRYPTO_DEV_DMA
 static int init_dma = 0;
 void deu_dma_priv_init(void);
 #endif
 static u32 deu_power_flag;
 spinlock_t pwr_lock;
+spinlock_t global_deu_lock;
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
 void aes_chip_init(void);
@@ -88,6 +89,68 @@ void des_chip_init(void);
 void chip_version(void);
 extern struct deu_proc ifx_deu_algo[];
 struct proc_dir_entry *g_deu_proc_dir = NULL;
+
+#ifdef CONFIG_CPU_FREQ
+/* Linux CPUFREQ support start */
+static IFX_PMCU_RETURN_t ifx_deu_stateGet(IFX_PMCU_STATE_t *pmcuModState);
+static IFX_PMCU_RETURN_t ifx_deu_postChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+static IFX_PMCU_RETURN_t ifx_deu_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState);
+static IFX_PMCU_RETURN_t ifx_deu_stateChange(IFX_PMCU_STATE_t newState);
+static IFX_PMCU_RETURN_t ifx_deu_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna);
+
+extern struct list_head ltq_lxfreq_head_mod_list_g;
+
+struct LTQ_LXFREQ_MODSTRUCT ifx_deu_lxfreq_mod_g = {
+	.name							= "DEU clock gating support",
+	.pmcuModule						= IFX_PMCU_MODULE_DEU,
+	.pmcuModuleNr					= 0,
+	.powerFeatureStat				= IFX_PMCU_PWR_STATE_ON,
+	.ltq_lxfreq_state_get			= ifx_deu_stateGet,
+	.ltq_lxfreq_pwr_feature_switch	= ifx_deu_pwrFeatureSwitch,
+};
+
+static int ifx_deu_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data);
+static struct notifier_block ifx_deu_cpufreq_notifier_block = {
+	.notifier_call  = ifx_deu_cpufreq_notifier
+};
+
+/* keep track of frequency transitions */
+static int
+ifx_deu_cpufreq_notifier(struct notifier_block *nb, unsigned long val, void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	IFX_PMCU_STATE_t new_State, old_State;
+	IFX_PMCU_RETURN_t ret;
+
+	new_State = ltq_lxfreq_get_ps_from_khz(freq->new);
+	if(new_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_DEU<<4);
+	}
+	old_State = ltq_lxfreq_get_ps_from_khz(freq->old);
+	if(old_State == IFX_PMCU_STATE_INVALID) {
+		return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_DEU<<4);
+	}
+	if (val == CPUFREQ_PRECHANGE){
+		ret = ifx_deu_preChange(IFX_PMCU_MODULE_DEU, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_DEU<<4);
+		}
+		ret = ifx_deu_stateChange(new_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_DEU<<4);
+		}
+	} else if (val == CPUFREQ_POSTCHANGE){
+		ret = ifx_deu_postChange(IFX_PMCU_MODULE_DEU, new_State, old_State);
+		if (ret == IFX_PMCU_RETURN_DENIED) {
+			return NOTIFY_STOP_MASK | (IFX_PMCU_MODULE_DEU<<4);
+		}
+	}else{
+		return NOTIFY_OK | (IFX_PMCU_MODULE_DEU<<4);
+	}
+	return NOTIFY_OK | (IFX_PMCU_MODULE_DEU<<4);
+}
+#endif
+/* Linux CPUFREQ support end */
 
 /* CoC flag, 1: CoC is turned on. 0: CoC is turned off. */    
 static int deu_power_status;
@@ -122,7 +185,7 @@ static int ifx_deu_write_proc(struct file *file, const char *buf,
 	    case '-':
 	    case '=':
 	        add = buf[pos];
-		pos++;
+			pos++;
 		break;
 
 	    default:
@@ -138,30 +201,30 @@ static int ifx_deu_write_proc(struct file *file, const char *buf,
 	    substring[i] = *x;
 
         substring[i]='\0';
-	printk("substring: %s\n", substring);
+		printk("substring: %s\n", substring);
 
         for (i = 0; i < MAX_DEU_ALGO; i++) {
-	    if (strcmp(substring, ifx_deu_algo[i].name) == 0) {
-		done = 0;
-		mask_name = ifx_deu_algo[i].name;	
-		printk("mask name: %s\n", mask_name);
-		break;	
-	    }
+	    	if (strcmp(substring, ifx_deu_algo[i].name) == 0) {
+				done = 0;
+				mask_name = ifx_deu_algo[i].name;	
+				printk("mask name: %s\n", mask_name);
+				break;	
+	    	}
         }
 
 	if (mask_name != NULL) {
 	    switch(add) {
 		case '+':
 		    if (ifx_deu_algo[i].deu_status == 0) {
-			ifx_deu_algo[i].deu_status = 1;
-		 	ifx_deu_algo[i].toggle_algo(0);
+				ifx_deu_algo[i].deu_status = 1;
+		 		ifx_deu_algo[i].toggle_algo(0);
 		    }
 		    break;
 		case '-':
-                    if (ifx_deu_algo[i].deu_status == 1) {
-                        ifx_deu_algo[i].deu_status = 0;
-			ifx_deu_algo[i].toggle_algo(1);
-                    }
+            if (ifx_deu_algo[i].deu_status == 1) {
+                ifx_deu_algo[i].deu_status = 0;
+				ifx_deu_algo[i].toggle_algo(1);
+            }
 		    break;
 		default:
 		    break;
@@ -239,6 +302,7 @@ static int ifx_deu_proc_create(void)
     return 0;
 }
 
+#if defined (CONFIG_CPU_FREQ) || defined (CONFIG_IFX_PMCU)
 static IFX_PMCU_RETURN_t ifx_deu_preChange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
     return IFX_PMCU_RETURN_SUCCESS;
@@ -262,9 +326,7 @@ static IFX_PMCU_RETURN_t ifx_deu_stateChange(IFX_PMCU_STATE_t newState)
 
 static IFX_PMCU_RETURN_t ifx_deu_stateGet(IFX_PMCU_STATE_t *pmcuModState)
 {
-    unsigned long flag;
 
-    PWR_CRTCL_SECT_START;
     if (deu_power_status == 0)
 	    *pmcuModState = IFX_PMCU_STATE_INVALID;
 
@@ -275,13 +337,16 @@ static IFX_PMCU_RETURN_t ifx_deu_stateGet(IFX_PMCU_STATE_t *pmcuModState)
         *pmcuModState = IFX_PMCU_STATE_D0;
     }
 
-    PWR_CRTCL_SECT_END;
-    //printk("%s: deu_power_flag: %08x\n", __func__, deu_power_flag);
     return IFX_PMCU_RETURN_SUCCESS;
 }
+#endif /* CONFIG_CPU_FREQ || CONFIG_IFX_PMCU */
 
 static void power_on_deu_module(char *algo_name)
 {
+	unsigned long flag; 
+
+	CRTCL_SECT_START;
+
     if (strcmp(algo_name, "aes") == 0) {
         powerup_deu(AES_INIT);
     }
@@ -304,11 +369,17 @@ static void power_on_deu_module(char *algo_name)
         powerup_deu(SHA1_HMAC_INIT);
     }
 
+	CRTCL_SECT_END;
+
     return;
 }
 
 static void power_off_deu_module(char *algo_name)
 {
+	unsigned long flag;
+
+	CRTCL_SECT_START;
+
     if (strcmp(algo_name, "aes") == 0) {
 	powerdown_deu(AES_INIT);
     }
@@ -331,9 +402,12 @@ static void power_off_deu_module(char *algo_name)
 	powerdown_deu(SHA1_HMAC_INIT);
     }
   
+  	CRTCL_SECT_END; 
+
     return;
 }
 
+#if defined (CONFIG_CPU_FREQ) || defined (CONFIG_IFX_PMCU)
 /*! \fn static IFX_PMCU_RETURN_t ifx_deu_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna)
  *  \ingroup IFX_DEU_FUNCTIONS
  *  \brief switches the PMCU state to ON or OFF state
@@ -343,7 +417,7 @@ static void power_off_deu_module(char *algo_name)
 static IFX_PMCU_RETURN_t ifx_deu_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuPwrStateEna)
 {
     int i;
-
+   
     /* 1. When there is a PMCU request to switch on, we need to power off the algos which are idling. 
      *    This is done by toggling the deu_power_flag. 
      * 2. When we are toggling to switch on/off, we must make sure that no ALGO is currenly running. 
@@ -362,29 +436,28 @@ static IFX_PMCU_RETURN_t ifx_deu_pwrFeatureSwitch(IFX_PMCU_PWR_STATE_ENA_t pmcuP
         for (i = 0; i < MAX_DEU_ALGO; i++) {
             if (ifx_deu_algo[i].get_deu_algo_state() == CRYPTO_IDLE) {
                 /* check power flag, if ON, switch off */
-		power_off_deu_module(ifx_deu_algo[i].name);
-	    }
+		        power_off_deu_module(ifx_deu_algo[i].name);
+	        }
         }
     }
     else if (pmcuPwrStateEna == IFX_PMCU_PWR_STATE_OFF) {
         if (deu_power_status == 0)
-	    return IFX_PMCU_RETURN_SUCCESS;
+	        return IFX_PMCU_RETURN_SUCCESS;
 
         for (i = 0; i < MAX_DEU_ALGO; i++) {
             if (ifx_deu_algo[i].get_deu_algo_state() == CRYPTO_IDLE) {
                 /* if idle, switch on the algo */
-		power_on_deu_module(ifx_deu_algo[i].name);
+		       power_on_deu_module(ifx_deu_algo[i].name);
             }
         }
 
         deu_power_status = 0;
     }
     else 
-	printk("Unknown power state feature command!\n");
+	    printk("Unknown power state feature command!\n");
 
     return IFX_PMCU_RETURN_SUCCESS;
 }
-
 
 /*! \fn void ifx_deu_pmcu_init (void)
  *  \ingroup IFX_DEU_FUNCTIONS
@@ -411,7 +484,7 @@ void ifx_deu_pmcu_init(void)
     deu_power_status = 1;
 
 }
-
+#endif /* CONFIG_CPU_FREQ || CONFIG_IFX_PMCU */
 
 /*! \fn static int __init deu_init (void)
  *  \ingroup IFX_DEU_FUNCTIONS
@@ -422,24 +495,30 @@ void ifx_deu_pmcu_init(void)
 static int __init deu_init (void)
 {
     int ret = -ENOSYS;
-    unsigned long flag;
 
     deu_power_flag = 0;
+
+#if defined (CONFIG_CPU_FREQ) || defined (CONFIG_IFX_PMCU)
     ifx_deu_pmcu_init();
+#else
+	/* if PMCU/CPU CLK gating is not enabled, we should enable the DEU
+	 * drivers during init
+	 */
+	START_DEU_POWER
+	deu_power_flag = 0x0F;
+#endif  /* CONFIG_CPU_FREQ || CONFIG_IFX_PMCU */
 
-    PWR_CRTCL_SECT_INIT;
-    PWR_CRTCL_SECT_START;
-
-    //START_DEU_POWER;
-
-    PWR_CRTCL_SECT_END;
+	CRTCL_SECT_INIT;
 
     /* Initialize the dma priv members
      * have to do here otherwise the tests will fail
      * caused by exceptions. Only needed in DMA mode. 
-    */
+     */
 #ifdef CONFIG_CRYPTO_DEV_DMA
     deu_dma_priv_init();
+	deu_dma_init();
+
+	init_dma = 0;
 #endif
 
 #define IFX_DEU_DRV_VERSION         "2.0.0"
@@ -512,38 +591,38 @@ static int __init deu_init (void)
 */                                 
 void __exit deu_fini (void)
 {
-    #if defined(CONFIG_CRYPTO_DEV_DES)
+#if defined(CONFIG_CRYPTO_DEV_DES)
     ifxdeu_fini_des ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_AES)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_AES)
     ifxdeu_fini_aes ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_ARC4)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_ARC4)
     ifxdeu_fini_arc4 ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_SHA1)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_SHA1)
     ifxdeu_fini_sha1 ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_MD5)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_MD5)
     ifxdeu_fini_md5 ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_SHA1_HMAC)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_SHA1_HMAC)
     ifxdeu_fini_sha1_hmac ();
-    #endif
-    #if defined(CONFIG_CRYPTO_DEV_MD5_HMAC)
+#endif
+#if defined(CONFIG_CRYPTO_DEV_MD5_HMAC)
     ifxdeu_fini_md5_hmac ();
-    #endif
+#endif
     printk("DEU has exited successfully\n");
 
-    #if defined(CONFIG_CRYPTO_DEV_DMA)
+#if defined(CONFIG_CRYPTO_DEV_DMA)
     ifxdeu_fini_dma();
     printk("DMA has deregistered successfully\n");
-    #endif
+#endif
 
-    #if defined(CONFIG_CRYPTO_ASYNC_AES)
+#if defined(CONFIG_CRYPTO_ASYNC_AES)
     lqdeu_fini_async_aes();
     printk("Async AES has deregistered successfully\n");
-    #endif
+#endif
 }
 
 /*! \fn void powerup_deu(int crypto)
@@ -555,27 +634,23 @@ void __exit deu_fini (void)
 
 void powerup_deu(int crypto)
 {
+#if defined (CONFIG_CPU_FREQ) || defined (CONFIG_IFX_PMCU)
     u32 temp;
-    unsigned long flag;
-    PWR_CRTCL_SECT_START;
     temp = 0;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
-    if (!init_dma)
-    {
-        deu_dma_init();
+    if (!init_dma) {
         init_dma = 1;
+		START_DEU_POWER;
     }
-#endif
+#endif /* CONFIG_CRYPTO_DEV_DMA */
 
     temp = 1 << crypto;
 
-    switch (crypto)
-    {
+    switch (crypto)  {
 #if  defined(CONFIG_CRYPTO_DEV_AES) || defined(CONFIG_ASYNC_AES)
         case AES_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
@@ -584,8 +659,7 @@ void powerup_deu(int crypto)
 #endif
 #if defined(CONFIG_CRYPTO_DEV_DES) || defined(CONFIG_ASYNC_DES)
         case DES_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
@@ -594,28 +668,25 @@ void powerup_deu(int crypto)
 #endif
 #ifdef CONFIG_CRYPTO_DEV_SHA1
         case SHA1_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
-	    SHA_HASH_INIT;
+	    	SHA_HASH_INIT;
             break;
 #endif
 #ifdef CONFIG_CRYPTO_DEV_MD5
         case MD5_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
-	    md5_init_registers();
+	    	md5_init_registers();
             break;
 #endif
 #ifdef CONFIG_CRYPTO_DEV_ARC4
         case ARC4_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
@@ -624,8 +695,7 @@ void powerup_deu(int crypto)
 #endif
 #ifdef CONFIG_CRYPTO_DEV_MD5_HMAC
         case MD5_HMAC_INIT:  
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
@@ -633,19 +703,19 @@ void powerup_deu(int crypto)
 #endif
 #ifdef CONFIG_CRYPTO_DEV_SHA1_HMAC
        case SHA1_HMAC_INIT:
-            if (!(deu_power_flag & temp))
-            {
+            if (!(deu_power_flag & temp)) {
                 START_DEU_POWER;
                 deu_power_flag |= temp;
             }
             break;
 #endif
         default:
-            printk("Error finding initialization crypto\n");
+            printk(KERN_ERR "Error finding initialization crypto\n");
             break;
     }
 
-    PWR_CRTCL_SECT_END;
+#endif /* CONFIG_CPU_FREQ || CONFIG_IFX_PMCU */
+	return;
 }
 
 /*! \fn void powerdown_deu(int crypto)
@@ -658,36 +728,35 @@ void powerup_deu(int crypto)
 
 void powerdown_deu(int crypto)
 {
+#if defined (CONFIG_CPU_FREQ) || defined (CONFIG_IFX_PMCU)
     u32 temp;
-    unsigned long flag;
-    PWR_CRTCL_SECT_START;
 
     if (deu_power_status == 0 ) {
-        PWR_CRTCL_SECT_END;
-	return;
+	   return;
     }
 
     temp = 0;
     
     temp = 1 << crypto;
 
-    if (!(temp & deu_power_flag)) 
-    {
-	//printk("Module already switched off\n");
-        PWR_CRTCL_SECT_END;
-	return;
+    if (!(temp & deu_power_flag)) {
+		/* Uncomment to debug, else leave it commented */
+		/* printk(KERN_DEBUG "Module already switched off\n"); */
+	    return;
     }
 
-    if ((deu_power_flag &= ~temp))
-    { 
-        //printk("DEU power down not permitted. DEU modules still in use! \n");
-        PWR_CRTCL_SECT_END;
+    if ((deu_power_flag &= ~temp)) { 
+        /* printk(KERN_DEBUG "DEU power down not permitted. DEU modules still in use! \n"); */
         return;
     }
      
     STOP_DEU_POWER;    
-    //printk("DEU Module is turned OFF, deu_power_flag: %08x\n", deu_power_flag);
-    PWR_CRTCL_SECT_END;
+    /* printk(KERN_DEBUG "DEU Module is turned OFF, deu_power_flag: %08x, algo: %d\n",
+	 *		deu_power_flag, crypto);
+	 */
+
+#endif /* CONFIG_CPU_FREQ || CONFIG_IFX_PMCU */
+	return;
 }
 
 module_init (deu_init);

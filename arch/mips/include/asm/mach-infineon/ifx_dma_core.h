@@ -88,6 +88,16 @@
 #error "Platform is not specified(ifx_dma_core.h)!!!\n"
 #endif
 
+/** Not start of Packet */
+#define IFX_DMA_NOT_SOP             (1 << 31)
+
+/** Not end of Packet */
+#define IFX_DMA_NOT_EOP             (1 << 30)
+
+/** IFX_DMA_CHANNEL_LOCK was acquired by upper layer **/
+#define IFX_DMA_LOCK_BY_UPPER_LAYER (1 << 29)
+
+
 /** Config the Num of descriptors from Kernel configurations 
 * or else if will take default number of  descriptors per channel 
 */
@@ -195,6 +205,9 @@ typedef struct dma_channel_info {
     int packet_size;        /*!< Size of the packet length */
     int channel_packet_drop_enable; /*!< Config channel based packet drop(supported only VR9)*/
     int channel_packet_drop_counter;/*!< Channel based packet drop counter */
+    int channel_complete_irq_counter;
+    int channel_full_irq_counter;
+    unsigned long channel_hangs_since;
     int peri_to_peri;       /*!< Config Peripheral to Peripheral(not supported Danube) */
     int no_cpu_data;	    /* added by avm: this channel is a direct path channel (data is not going through mips-cpu) */
     int global_buffer_len;  /*!< Config global buffer length, valid only when enabled peri_to_peri) */
@@ -202,6 +215,7 @@ typedef struct dma_channel_info {
     int loopback_channel_number;    /*!< Config the loopback Channel number (supported only VRx) */
     int req_irq_to_free;    /*!< Release the DMA channel IRQ, which was already requested */
     int dur;                /*!< Flag for Descriptor underrun interrupt */
+    int scatter_gather_channel;
     spinlock_t  irq_lock;   /*!< spin lock */
     ifx_dma_channel_onOff_t control;    /*!< Channel on/off flag */
     void* opt[IFX_DMA_DESCRIPTOR_OFFSET];   /*!< Optional info*/
@@ -231,10 +245,10 @@ typedef struct dma_device_info {
     int mem_port_control;       /*!< Configure the mem port control, only used Memory Ports */
     ifx_dma_endian_t tx_endianness_mode;    /*!< Configure the Endiannes in Tx direction */
     ifx_dma_endian_t rx_endianness_mode;    /*!< Configure the Endiannes in Rx direction */
-    int	num_tx_chan;            /*!< Config the num of Tx channels for device */
-    int	num_rx_chan;            /*!< Config the num of Rx channels for device */
-    int max_rx_chan_num;        /*!< Max number of Rx channels supported */
-    int max_tx_chan_num;        /*!< Max number of Tx channels supported */
+    unsigned int	num_tx_chan;            /*!< Config the num of Tx channels for device */
+    unsigned int	num_rx_chan;            /*!< Config the num of Rx channels for device */
+    unsigned int max_rx_chan_num;        /*!< Max number of Rx channels supported */
+    unsigned int max_tx_chan_num;        /*!< Max number of Tx channels supported */
     spinlock_t  irq_lock;       /*!< spin lock */
     _dma_arbitration_info arbitration_info; /*!< Structure of the arbitration config*/
     _dma_channel_info* tx_chan[MAX_DMA_CHANNEL_NUM];    /*!< Max number of Channesl */
@@ -307,4 +321,8 @@ extern int dma_device_poll(struct dma_device_info* info, int work_to_do, int *wo
 *   This function setup the class of service value for DMA channel.*/
 extern void dma_device_setup_class_val(_dma_channel_info* pCh, int cls);
 
+extern unsigned long acquire_channel_lock(struct dma_device_info* dma_dev, int tx_chan_no);
+extern void free_channel_lock(struct dma_device_info* dma_dev, int tx_chan_no, unsigned long lock_flags);
+
+extern int tx_channels_busy(struct dma_device_info* dma_dev);
 #endif /* _IFX_DMA_CORE_H_ */

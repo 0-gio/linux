@@ -71,8 +71,12 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 194, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 310 ---*/
     { 195, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6842 LTE ---*/
     { 96,  CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box ATH DB120 ---*/
+    { 201, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Powerline 546E ---*/
 /*--- Scorpian ---*/
     { 200, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 450 ---*/
+    { 205, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater DVB-C ---*/
+    { 206, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 11ac ---*/
+    { 207, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box AVM 6842 LTE ---*/
 };
 
 

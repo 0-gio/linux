@@ -48,11 +48,11 @@
 #define AVMNET_USE_DEBUG_LEVEL_SUPPORT   1u
 #define AVMNET_USE_DEBUG_LEVEL_ERROR     1u
 #define AVMNET_USE_DEBUG_LEVEL_WARNING   1u
-/*--- #define AVMNET_USE_DEBUG_LEVEL_INFO      1u ---*/
-/*--- #define AVMNET_USE_DEBUG_LEVEL_INFOTRACE 1u ---*/
-/*--- #define AVMNET_USE_DEBUG_LEVEL_TRACE     1u ---*/
-/*--- #define AVMNET_USE_DEBUG_LEVEL_TEST      1u ---*/
-/*--- #define AVMNET_USE_DEBUG_LEVEL_DEBUG     1u ---*/
+//#define AVMNET_USE_DEBUG_LEVEL_INFO      1u
+//#define AVMNET_USE_DEBUG_LEVEL_INFOTRACE 1u
+//#define AVMNET_USE_DEBUG_LEVEL_TRACE     1u
+//#define AVMNET_USE_DEBUG_LEVEL_TEST      1u
+//#define AVMNET_USE_DEBUG_LEVEL_DEBUG     1u
 
 
 /* Debug level values */

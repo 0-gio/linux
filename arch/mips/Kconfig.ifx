@@ -480,14 +480,14 @@ config AR9VR9_C55_MEMORY_START
 
 config AR9VR9_AVM_CPUFREQ
     bool "CPUFREQ interface support"
-    depends on AR9 || VR9
+    depends on AR9 || VR9 || AR10
     default no
 	help
 	  This option will enable CPUFREQ interface support on AR)/VR9
 
 config AR9VR9_AVM_CPUIDLE
     bool "CPUIDLE interface support"
-    depends on AR9 || VR9
+    depends on AR9 || VR9 || AR10
     default no
 	help
 	  This option will enable CPUIDLE interface support on AR)/VR9

@@ -25,6 +25,7 @@
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
+#include <linux/ethtool.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -219,5 +220,109 @@ unsigned int avmnet_tokenize(char          *str,
     return number_of_tokens;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+unsigned int calc_advertise_pause_param( unsigned int mac_support_sym, unsigned int mac_support_asym, enum avmnet_pause_setup pause_setup){
+    unsigned int advertise  = 0;
 
 
+    switch(pause_setup){
+        case avmnet_pause_rx:
+            if ( mac_support_asym ){
+                /*
+                 * there is no way to advertise rx-pause only
+                 * we have to advertise both and disable tx later on
+                */
+                advertise  |= ADVERTISED_Pause;
+                advertise  |= ADVERTISED_Asym_Pause;
+            }
+            break;
+
+        case avmnet_pause_tx:
+            if ( mac_support_asym ){
+                advertise  |= ADVERTISED_Asym_Pause;
+            }
+            break;
+
+        case avmnet_pause_rx_tx:
+            if ( mac_support_asym ){
+                advertise  |= ADVERTISED_Pause;
+                advertise  |= ADVERTISED_Asym_Pause;
+            }
+            else if ( mac_support_sym ){
+               advertise |= ADVERTISED_Pause;
+            }
+
+            break;
+
+        case avmnet_pause_none:
+        default:
+            advertise = 0;
+            break;
+
+    }
+    return advertise;
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Steuern der GPIOs die an den Phys angeschlossen sind
+ *  0 -  7  eth0
+ *  7 - 15  eth1
+ * 16 - 23  eth2
+ * 24 - 31  eth3
+ * 32 - 39  eth4
+ *  ....
+\*------------------------------------------------------------------------------------------*/
+int avmnet_gpio(unsigned int gpio, unsigned int on) {
+    unsigned int device_index = gpio / 8;
+    avmnet_module_t *module = NULL;
+    static avmnet_device_t *dev_lookup[8]    = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    static avmnet_module_t *module_lookup[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    int i;
+
+    AVMNET_DEBUG("{%s} gpio %d on %d\n", __func__, gpio, on);
+
+    if(avmnet_hw_config_entry == NULL) {
+        return -EIO;
+    }
+
+    if (device_index > 7)
+        return -EIO;
+
+    AVMNET_DEBUG("{%s} device_index %d\n", __func__, device_index);
+
+    if(dev_lookup[device_index] == NULL) {  /* das richtige Device ermitteln */
+        for(i = 0 ; i < avmnet_hw_config_entry->nr_avm_devices ; i++) {
+            static const char *eth_names[8] = { "eth0", "eth1", "eth2", "eth3", NULL, NULL, NULL, "plc" };
+            avmnet_device_t *dev = avmnet_hw_config_entry->avm_devices[i];
+            if(eth_names[device_index] && !strcmp(dev->device_name, eth_names[device_index])) {
+                dev_lookup[device_index] = dev;
+                break;
+            }
+        }
+    }
+    if(dev_lookup[device_index] == NULL) {
+        return -EIO;
+    }
+    module = dev_lookup[device_index]->mac_module;
+    if(module == NULL) {
+        return -EIO;  /* kein zuständiges Modul gefunden */
+    }
+    if(module_lookup[device_index] == NULL) {
+        /* nach unten durchhangeln */
+        while(module->num_children) {
+            module = module->children[0]; /* jeweils das erste Child innerhalb eines Devices ist für die GPIOs zuständig */
+        }
+        module_lookup[device_index] = module;
+    }
+    if(module_lookup[device_index] == NULL) {
+        return -EIO;
+    }
+    if(module_lookup[device_index]->set_gpio) {
+        return module_lookup[device_index]->set_gpio(module_lookup[device_index], gpio & 0xFF, on);
+    }
+    return -EIO;
+}
+
+EXPORT (avmnet_gpio);

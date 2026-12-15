@@ -961,7 +961,7 @@ extern int32_t ifx_ppa_hook_reset_qos_wfq( uint32_t portid, uint32_t queueid, ui
 #endif /*end of CONFIG_IFX_PPA_QOS_WFQ*/
 #endif /*end of CONFIG_IFX_PPA_QOS*/
 
-#ifdef CONFIG_IFX_PPA_MFE
+#if defined(CONFIG_IFX_PPA_MFE)
 /*! 
     \brief This is to enable/disable multiple field function
     \param[in] enable,  1--enable/0--disable multiple field
@@ -1099,6 +1099,21 @@ extern int32_t ppa_get_6rd_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
 #endif
 
 /*!
+    \brief This is to get ipv6 tunnel's destination mac address
+    \param[in] network device pointer
+    \param[out] buffer to store ethernet mac address
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+#ifdef NO_DOXY
+extern int32_t (*ppa_get_ip4ip6_dmac_fn)(PPA_NETIF *netif, uint8_t *mac);
+#else
+extern int32_t ppa_get_ip4ip6_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
+#endif
+
+
+/*!
     \brief This is to get 6rd tunnel's underlayer device
     \param[in] network device pointer
     \return int32_t, The return value can be any one of the following:  \n
@@ -1109,6 +1124,19 @@ extern int32_t ppa_get_6rd_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
 extern PPA_NETIF* (*ppa_get_6rd_phyif_fn)(PPA_NETIF *netif);
 #else
 extern PPA_NETIF* ppa_get_6rd_phyif_fn(PPA_NETIF *netif);
+
+#endif
+/*!
+    \brief This is to get ipv6  tunnel's underlayer device
+    \param[in] network device pointer
+    \return int32_t, The return value can be any one of the following:  \n
+               pointer to the ipv6 tunnel's underlayer device \n
+               NULL on error
+*/
+#ifdef NO_DOXY
+extern PPA_NETIF* (*ppa_get_ip4ip6_phyif_fn)(PPA_NETIF *netif);
+#else
+extern PPA_NETIF* ppa_get_ip4ip6_phyif_fn(PPA_NETIF *netif);
 
 #endif
 

@@ -9,7 +9,7 @@
 
 #include <atheros.h>
 
-extern avmnet_module_t hw200_gmac0;
+extern avmnet_module_t hw200_gmac1, hw200_module_eth0;
 
 avmnet_device_t avmnet_hw200_avm_device_0 ____cacheline_aligned =
 {
@@ -24,8 +24,8 @@ avmnet_device_t avmnet_hw200_avm_device_0 ____cacheline_aligned =
                           .ndo_tx_timeout       = athr_gmac_tx_timeout,
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
-   .mac_module        = &hw200_gmac0,
-   /*--- .vlanID      = 0, ---*/ /*--- 0 ist keine gültige vlanID - eth0 hat hier kein VLAN ---*/
+   .mac_module        = &hw200_gmac1,
+   .vlanID            = 0, // GMAC0
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
@@ -48,19 +48,19 @@ avmnet_module_t avmnet_hw200 ____cacheline_aligned =
     
     .parent         = NULL,
     .num_children   = 1,
-    .children       = { &hw200_gmac0 }
+    .children       = { &hw200_gmac1 }
 };
 
-extern avmnet_module_t hw200_module_eth0;
-avmnet_device_t *hw200_mac0_net_devices[] = { &avmnet_hw200_avm_device_0 };
-
-avmnet_module_t hw200_gmac0 ____cacheline_aligned =
+avmnet_module_t hw200_gmac1 ____cacheline_aligned =
 {
     .name           = "gmac0",
     .type           = avmnet_modtype_switch,
     .priv           = NULL,
-    .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | AVMNET_CONFIG_FLAG_IRQ, 
+    .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
+                                 AVMNET_CONFIG_FLAG_IRQ | 
+                                 AVMNET_CONFIG_FLAG_BASEADDR_MDIO,
                         .base_addr = ATH_GE0_BASE, 
+                        .base_mdio = ATH_GE1_BASE,
                         .irq = ATH_CPU_IRQ_GE0,
                         .mac_nr = 0 
                       },
@@ -81,33 +81,44 @@ avmnet_module_t hw200_gmac0 ____cacheline_aligned =
     .parent         = &avmnet_hw200,
     .num_children   = 1,
     .children       = { &hw200_module_eth0 },
-    .num_net_devices = 1,
-    .net_devices    = &hw200_mac0_net_devices[0]
-
 };
 
 avmnet_module_t hw200_module_eth0 ____cacheline_aligned =
 {
-    .name           = "ar803x0",
+    .name           = "ar8033",
     .device_id      = &avmnet_hw200_avm_device_0,
     .type           = avmnet_modtype_phy,
     .priv           = NULL,
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
                                  | AVMNET_CONFIG_FLAG_IRQ
-                                 | AVMNET_CONFIG_FLAG_MDIOADDR
-                                 | AVMNET_CONFIG_FLAG_TX_DELAY,
-                                 .tx_delay = 0x2d47,
+                                 | AVMNET_CONFIG_FLAG_MDIOADDR,
                                  .mdio_addr = 0, 
-                                 .irq = ATH_GPIO_IRQn(11), 
-                                 .reset = 12 
+                                 .irq = ATH_MISC_IRQ_ENET_LINK,
+                                 .reset = 11
                       },
 
-     AR803X_STDFUNCS,
+    .init               = avmnet_ar8033_init,            
+    .setup              = avmnet_ar8033_setup,           
+    .exit               = avmnet_ar8033_exit,            
+    .reg_read           = avmnet_ar8033_reg_read,        
+    .reg_write          = avmnet_ar8033_reg_write,       
+    .lock               = avmnet_ar8033_lock,            
+    .unlock             = avmnet_ar8033_unlock,          
+    .status_changed     = avmnet_ar8033_status_changed,  
+    .poll               = avmnet_ar8033_status_poll,     
+    .setup_irq          = avmnet_ar8033_setup_interrupt, 
+    .powerup            = avmnet_ar8033_powerup,         
+    .powerdown          = avmnet_ar8033_powerdown,       
+    .suspend            = avmnet_ar8033_suspend,         
+    .resume             = avmnet_ar8033_resume,          
+    .reinit             = avmnet_ar8033_reinit,
 
-    .ethtool_ops    = AR803X_ETHOPS,
+    .set_gpio           = avmnet_ar8033_gpio_set,
 
-    .parent         = &hw200_gmac0,
+    .ethtool_ops    = AR8033_ETHOPS,
+
+    .parent         = &hw200_gmac1,
     .num_children   = 0,
     .children       = {}
 };

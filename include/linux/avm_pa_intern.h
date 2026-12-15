@@ -82,6 +82,11 @@ struct llc_snap_hdr {
 	u16 type;    /* Ether type (for IP)              (0x0800)   */
 };
 
+struct l2tp_datahdr {
+	u32 session_id;
+	u32 default_l2_specific_sublayer;
+};
+
 /* ------------------------------------------------------------------------ */
 
 union hdrunion {
@@ -97,9 +102,13 @@ union hdrunion {
    struct icmphdr  icmph;
    struct icmp6hdr icmpv6h;
    struct llc_snap_hdr llcsnap;
+   struct l2tp_datahdr l2tp;
 };
 
 typedef union hdrunion hdrunion_t;
+
+#define LISP_DATAHDR_SIZE	8
+#define L2TP_DATAHDR_SIZE	8
 
 /* ------------------------------------------------------------------------ */
 

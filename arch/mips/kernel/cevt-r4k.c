@@ -44,9 +44,9 @@ void mips_set_clock_mode(enum clock_event_mode mode,
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
-int cp0_timer_irq_installed[2];
 
 #ifndef CONFIG_MIPS_MT_SMTC
+int cp0_timer_irq_installed[NR_CPUS];
 
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 {

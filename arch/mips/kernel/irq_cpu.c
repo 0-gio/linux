@@ -70,15 +70,21 @@ static struct irq_chip mips_cpu_irq_controller = {
 #define unmask_mips_mt_irq	unmask_mips_irq
 #define mask_mips_mt_irq	mask_mips_irq
 
+DEFINE_SPINLOCK(ipi_irq_lock);
+
 static unsigned int mips_mt_cpu_irq_startup(unsigned int irq)
 {
-	unsigned int vpflags = dvpe();
+	/*--- unsigned int vpflags = dvpe(); ---*/
+	unsigned long mtflags, flags;			
+	mtflags = dmt();                
+    spin_lock_irqsave(&ipi_irq_lock, flags);
 
 	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
-	/*--- evpe(vpflags); ---*/
 	unmask_mips_mt_irq(irq);
-	evpe(vpflags);
+	/*--- evpe(vpflags); ---*/
 
+    spin_unlock_irqrestore(&ipi_irq_lock, flags); 
+	emt(mtflags);			   	   
 	return 0;
 }
 
@@ -88,10 +94,17 @@ static unsigned int mips_mt_cpu_irq_startup(unsigned int irq)
  */
 static void mips_mt_cpu_irq_ack(unsigned int irq)
 {
-	unsigned int vpflags = dvpe();
+	/*--- unsigned int vpflags = dvpe(); ---*/
+	unsigned long mtflags, flags;			
+	mtflags = dmt();                
+    spin_lock_irqsave(&ipi_irq_lock, flags);
+
 	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
 	mask_mips_mt_irq(irq);
-	evpe(vpflags);
+	/*--- evpe(vpflags); ---*/
+
+    spin_unlock_irqrestore(&ipi_irq_lock, flags); 
+	emt(mtflags);			   	   
 }
 
 static struct irq_chip mips_mt_cpu_irq_controller = {

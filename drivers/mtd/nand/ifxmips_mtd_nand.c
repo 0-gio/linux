@@ -444,7 +444,8 @@ void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
         chip_dev_id = READ_NAND;
 
         if(   (chip_maf_id == 0x2c)
-           && (chip_dev_id == 0xf1)) {
+           && (   chip_dev_id == 0xf1       // MT29F1G08ABADA
+               || chip_dev_id == 0xdc)) {   // MT29F4G08ABADA
             int no_tries = 0;
 try_again:
             // use setfeature option to turn on internal ecc
@@ -480,20 +481,24 @@ try_again:
                 }
             }
 
-            this->ecc.mode = NAND_ECC_NONE;
             if(!result) {
                 this->ecc.layout = &nand_oob_64_NANDwithHWEcc_FAILURE;
 
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!! MT29F1 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC  !!");
-                PRINT_TO_SCREEN("!!   -Fallback-Layout wird genutzt, welches ein Lesen der Daten erlaubt           !!");
-                PRINT_TO_SCREEN("!!   -YAFFS wird trotzdem massenhaft Warnungen auswerfen -> ECC stimmt halt nicht !!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!! MT29F1/MT29F4 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC !!");
+                PRINT_TO_SCREEN("!!   -Fallback-Layout wird genutzt, welches ein Lesen der Daten erlaubt                 !!");
+                PRINT_TO_SCREEN("!!   -YAFFS wird trotzdem massenhaft Warnungen auswerfen -> ECC stimmt halt nicht       !!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
             } else {
                 PRINT_TO_SCREEN("Hardware-ECC activated");
                 this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
+                this->ecc.mode = NAND_ECC_NONE;
+
+                // Option, damit der generische nand-Part weiß, dass er nach einer Leseoperation noch
+                // den Status auf ECC-Fehler abfragen muss
+                this->options |= NAND_FLASH_HWECC;
             }
         }
     }

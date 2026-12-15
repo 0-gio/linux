@@ -841,5 +841,6 @@ subsys_initcall(atm_init);
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_NETPROTO(PF_ATMPVC);
 MODULE_ALIAS_NETPROTO(PF_ATMSVC);
-void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
-EXPORT_SYMBOL(ppa_hook_mpoa_setup);
+
+
+

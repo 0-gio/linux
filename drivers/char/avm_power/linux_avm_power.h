@@ -159,7 +159,8 @@ enum _powermanagment_device {
     powerdevice_usb_host3     = 18,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_dsp_loadrate  = 19,       /*--- (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
-    powerdevice_maxdevices    = 21
+    powerdevice_lte           = 21,       /*--- power_rate in Milli-Ampere ---*/
+    powerdevice_maxdevices    = 22
 };
 
 /*--------------------------------------------------------------------------------*\

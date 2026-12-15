@@ -118,8 +118,7 @@ unsigned int LOCAL_CAPI_REGISTER(enum _capi_source capi_source, unsigned int Mes
     DEB_INFO("LOCAL_CAPI_REGISTER(%s, MessageBufferSize=%u, MaxNCCIs=%u, WindowSize=%u, B3BlockSize=%u, ApplId=...)\n",
         capi_source_name[capi_source], MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize);
 
-    Status = down_interruptible(&LocalCapiRegisterSema);
-    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
+    down(&LocalCapiRegisterSema);
     
     /*--- find free applid ---*/
     for(Count = 0 ; Count < LocalCapiMaxAppls ; Count++) {
@@ -224,7 +223,7 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
 unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int ApplId) {
     unsigned char            RELEASE_REQ[8];
     struct _local_capi_appl *LA;
-    unsigned int Status, ret;
+    unsigned int ret;
 
     DEB_INFO("LOCAL_CAPI_RELEASE(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_RELEASE"); ---*/
@@ -252,8 +251,7 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
     *(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
     ret = (unsigned int)HOST_MESSAGE (capi_source, RELEASE_REQ, NULL);
-    Status = down_interruptible(&LocalCapiReleaseSema);
-    SYSTEM_ERROR("down LocalCapiReleaseSema failed", ERR_ResourceError);
+    down(&LocalCapiReleaseSema);
 
     return ret;
 }
@@ -266,8 +264,7 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
     DEB_INFO("LOCAL_CAPI_RELEASE_CONF(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
 
-    Status = down_interruptible(&LocalCapiRegisterSema);
-    SYSTEM_ERROR("down LocalCapiRegisterSema failed", ERR_ResourceError);
+    down(&LocalCapiRegisterSema);
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
 

@@ -591,56 +591,58 @@ u32 cgu_get_usb_clock(void)
     }
     return 0;
 }
-
-/*
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static unsigned int clockouttable[4][4] =  {
+    { 32768          , 1536 *    1000,  8192 *    1000,   12 * 1000000 }, /*--- CLKOUT0 ---*/
+    { 40    * 1000000,   12 * 1000000,    24 * 1000000,   36 * 1000000 }, /*--- CLKOUT1 ---*/
+    { 24    * 1000000,    0          ,     0          ,    0           }, /*--- CLKOUT2 ---*/
+    { 12    * 1000000,   50 * 1000000, 32768          , 8192 *    1000 }, /*--- CLKOUT3 ---*/
+};
+static DEFINE_SPINLOCK(clklock);
+/*--------------------------------------------------------------------------------*\
+ *  Description:
+ *    set frequency of CLK_OUT pin
+ *  Input:
+ *    clkout --- int, clock out pin number
+ *    clk        frequency
+ *  Output:
+ *    u32    --- frequency of CLK_OUT pin
+\*--------------------------------------------------------------------------------*/
+u32 cgu_set_clockout(int clkout, u32 clk) {
+    unsigned int i;
+    /*--- printk("%s(%d,%d)\n", __func__, clkout, clk); ---*/
+    if ( clk == 0 || clkout > 3 || clkout < 0 ) {
+        return 0;
+    }
+    for(i = 0; i < sizeof(clockouttable) / sizeof(clockouttable[0]); i++) {
+        if(clk == clockouttable[clkout][i]) {
+            unsigned long flags;
+            spin_lock_irqsave(&clklock, flags);
+            *IFX_CGU_IF_CLK = SET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2, i);
+            spin_unlock_irqrestore(&clklock, flags);
+            /*--- printk("%s(%d,%d) -> %p:%x\n", __func__, clkout, clk, IFX_CGU_IF_CLK, *IFX_CGU_IF_CLK); ---*/
+            return clk;
+        }
+    }
+    return 0;
+}
+/*--------------------------------------------------------------------------------*\
  *  Description:
  *    get frequency of CLK_OUT pin
  *  Input:
  *    clkout --- int, clock out pin number
  *  Output:
  *    u32    --- frequency of CLK_OUT pin
- */
-u32 cgu_get_clockout(int clkout)
-{
-  #if 0
-    u32 fosc1 = cgu_get_pll1_fosc();
+\*--------------------------------------------------------------------------------*/
+u32 cgu_get_clockout(int clkout) {
+    unsigned int idx;
 
-    if ( clkout > 3 || clkout < 0 )
+    if ( clkout > 3 || clkout < 0 ) {
         return 0;
-
-    switch ( ((u32)clkout << 2) | GET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2) )
-    {
-    case 0: /*  32.768KHz   */
-    case 15:
-        return (fosc1 + 6000) / 12000;
-    case 1: /*  1.536MHz    */
-        return (fosc1 + 128) / 256;
-    case 2: /*  2.5MHz      */
-        return (fosc2 + 60) / 120;
-    case 3: /*  12MHz       */
-    case 5:
-    case 12:
-        return (fosc2 + 12) / 25;
-    case 4: /*  40MHz       */
-        return (cgu_get_pll2_fps(2) + 3) / 6;
-    case 6: /*  24MHz       */
-        return (cgu_get_pll2_fps(2) + 5) / 10;
-    case 7: /*  48MHz       */
-        return (cgu_get_pll2_fps(2) + 2) / 5;
-    case 8: /*  25MHz       */
-    case 14:
-        return (fosc2 + 6) / 12;
-    case 9: /*  50MHz       */
-    case 13:
-        return (fosc2 + 3) / 6;
-    case 10:/*  30MHz       */
-        return (fosc2 + 5) / 10;
-    case 11:/*  60MHz       */
-        return (fosc2 + 2) / 5;
     }
-  #endif
-
-    return 0;
+    idx =  GET_BITS(*IFX_CGU_IF_CLK, 15 - clkout * 2, 14 - clkout * 2);
+    return clockouttable[clkout][idx];
 }
 #ifdef CONFIG_PROC_FS
 static inline void proc_file_create(void)
@@ -742,9 +744,22 @@ static int proc_write_cgu(struct file *file, const char *buf, unsigned long coun
     }
 
 #ifdef CONFIG_IFX_CLOCK_CHANGE
+
     if ( stricmp(p, "help") == 0 ) {
         printk("echo <cpu clk> <ddr clk> <fpi clk> > /proc/driver/ifx_cgu/clk_setting\n");
         printk("<cpu clk> 600, 500, 393, 333, 125\n");
+        printk("echo clkout > <out> <clk> > /proc/driver/ifx_cgu/clk_setting\n");
+    } else if(p == strstr(p, "clkout")) {
+        p += sizeof("clkout") - 1;
+        ignore_space(&p, &rlen);
+        if ( rlen > 0 ) {
+            int clkout = get_number(&p, &rlen, 0);
+            ignore_space(&p, &rlen);
+            if ( rlen > 0 ) {
+                int clk = get_number(&p, &rlen, 0);
+                cgu_set_clockout(clkout, clk);
+            }
+        }
     } else {
         int cpu_clk = 0, ddr_clk = 0, fpi_clk = 0;
 
@@ -955,9 +970,6 @@ void cgu_dump_vpe(int t)
 }
 #endif
 
-//extern void ifx_fill_icache(void *addr, u32 size);
-extern void ifx_fill_lock_icache(void *addr, u32 size);
-extern void ifx_unlock_icache(void *addr, u32 size);
 u32 __attribute__((aligned (64))) cgu_set_clock(u32 cpu_clk, u32 ddr_clk, u32 fpi_clk) {
     void *start, *end;
 
@@ -1363,6 +1375,8 @@ EXPORT_SYMBOL(cgu_get_clockout);
 #ifdef CONFIG_IFX_CLOCK_CHANGE
   EXPORT_SYMBOL(cgu_set_clock);
 #endif
+
+EXPORT_SYMBOL(cgu_set_clockout);
 
 module_init(cgu_init);
 module_exit(cgu_exit);

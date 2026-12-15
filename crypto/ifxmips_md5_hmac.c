@@ -38,7 +38,6 @@
  \ingroup IFX_DEU
  \brief ifx md5-hmac driver functions
 */
-
 /* Project Header files */
 #include <linux/init.h>
 #include <linux/module.h>
@@ -70,17 +69,12 @@
 #define MD5_HMAC_DBN_TEMP_SIZE  1024 // size in dword, needed for dbn workaround 
 #define HASH_START   IFX_HASH_CON
 
-static spinlock_t lock;
-#define CRTCL_SECT_INIT        spin_lock_init(&lock)
-#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
-#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
-
 #define MAX_MD5_HMAC_ALGO 1
 #define MD5_HMAC_STATUS   0
 
 static int algo_status[MAX_MD5_HMAC_ALGO];
 
-//#define CRYPTO_DEBUG
+/* #define CRYPTO_DEBUG */
 #ifdef CRYPTO_DEBUG
 extern char debug_level;
 #define DPRINTF(level, format, args...) if (level < debug_level) printk(KERN_INFO "[%s %s %d]: " format, __FILE__, __func__, __LINE__, ##args);
@@ -96,10 +90,9 @@ struct md5_hmac_ctx {
     u32 block[MD5_BLOCK_WORDS];
     u64 byte_count;
     u32 dbn;
+	u32 temp[MD5_HMAC_DBN_TEMP_SIZE];
     unsigned int keylen;
 };
-
-static u32 temp[MD5_HMAC_DBN_TEMP_SIZE];
 
 void chip_version(void);
 void powerup_deu(int crypto);
@@ -110,42 +103,37 @@ static int disable_deudma = 0;
 static int disable_deudma = 1;
 #endif
 
+static spinlock_t power_lock;
+
 void set_md5_hmac_algo_status(unsigned int md5_hmac_algo, int cmd)
 {
-#if 0
     unsigned long flag;
-    CRTCL_SECT_START;
 
     if (md5_hmac_algo > MAX_MD5_HMAC_ALGO) {
-        CRTCL_SECT_END;
         printk("algo choice error!!\n");
         return;
     }
+	
+    spin_lock_irqsave(&power_lock, flag);
     algo_status[md5_hmac_algo] = cmd;
-    CRTCL_SECT_END;
-#else
-    algo_status[md5_hmac_algo] = cmd;
-#endif
+    spin_unlock_irqrestore(&power_lock, flag);
 }
 
 int read_md5_hmac_algo_status(void)
 {
-#if 0
     int i;
     unsigned long flag;
-    CRTCL_SECT_START;
+
+    spin_lock_irqsave(&power_lock, flag);
+
     for (i = 0; i < MAX_MD5_HMAC_ALGO; i++) {
         if (algo_status[i] != CRYPTO_IDLE) {
-            CRTCL_SECT_END;
+    	    spin_unlock_irqrestore(&power_lock, flag);
             return CRYPTO_STARTED;
          }
     }
-    CRTCL_SECT_END;
+	spin_unlock_irqrestore(&power_lock, flag);
     return CRYPTO_IDLE;
-#else 
-    return algo_status[0];
-#endif
-
 }
 
 
@@ -170,13 +158,12 @@ static u32 endian_swap(u32 input)
 static void md5_hmac_transform(struct shash_desc *desc, u32 const *in)
 {
     struct md5_hmac_ctx *mctx = crypto_shash_ctx(desc->tfm);
-
-    memcpy(&temp[mctx->dbn<<4], in, 64); //dbn workaround
+	/* dbn workaround */
+    memcpy(&mctx->temp[mctx->dbn<<4], in, 64); 
     mctx->dbn += 1;
     
-    if ( (mctx->dbn<<4) > MD5_HMAC_DBN_TEMP_SIZE )
-    {
-        printk("MD5_HMAC_DBN_TEMP_SIZE exceeded\n");
+    if ( (mctx->dbn<<4) > MD5_HMAC_DBN_TEMP_SIZE ) {
+        printk("MD5_HMAC_DBN_TEMP_SIZE exceeded, %d\n", (mctx->dbn << 4));
     }
 
 }
@@ -192,17 +179,21 @@ static int md5_hmac_setkey(struct crypto_shash *tfm, const u8 *key, unsigned int
 {
     struct md5_hmac_ctx *mctx = crypto_shash_ctx(tfm);
     volatile struct deu_hash_t *hash = (struct deu_hash_t *) HASH_START;
-    //printk("copying keys to context with length %d\n", keylen);
+	unsigned long flag;
 
     if (keylen > MAX_HASH_KEYLEN) {
-	printk("Key length more than what DEU hash can handle\n");
-	return -EINVAL;
+		printk("Key length more than what DEU hash can handle\n");
+		return -EINVAL;
     }
  
     set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
     powerup_deu(MD5_HMAC_INIT);
 
-    hash->KIDX |= 0x80000000; // reset all 16 words of the key to '0'
+	CRTCL_SECT_START;
+	/* reset all 16 words of the key to '0' */
+    hash->KIDX |= 0x80000000; 
+	CRTCL_SECT_END;
+
     memcpy(&mctx->key, key, keylen);
     mctx->keylen = keylen;
 
@@ -225,17 +216,16 @@ static int md5_hmac_setkey_hw(const u8 *key, unsigned int keylen)
     int i, j;
     u32 *in_key = (u32 *)key;        
 
-    //printk("\nsetkey keylen: %d\n key: ", keylen);
+    printk(KERN_DEBUG "\nsetkey keylen: %d\n key: ", keylen);
     
     CRTCL_SECT_START;
     j = 0;
-    for (i = 0; i < keylen; i+=4)
-    {
-         hash->KIDX = j;
-         asm("sync");
-         hash->KEY = *((u32 *) in_key + j); 
-         asm("sync");
-         j++;
+    for (i = 0; i < keylen; i+=4) {
+		hash->KIDX = j;
+		asm("sync");
+		hash->KEY = *((u32 *) in_key + j); 
+		asm("sync");
+		j++;
     }
     CRTCL_SECT_END;
 
@@ -252,10 +242,10 @@ static int md5_hmac_init(struct shash_desc *desc)
 
     struct md5_hmac_ctx *mctx = crypto_shash_ctx(desc->tfm);
     
-    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
+    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_STARTED);
     powerup_deu(MD5_HMAC_INIT);
 
-    mctx->dbn = 0; //dbn workaround
+    mctx->dbn = 0; 
     md5_hmac_setkey_hw(mctx->key, mctx->keylen);
 
     return 0;
@@ -317,7 +307,7 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
     unsigned long flag;
     int i = 0;
     int dbn;
-    u32 *in = &temp[0];
+    u32 *in = &mctx->temp[0];
 
     *p++ = 0x80;
     if (padding < 0) {
@@ -334,16 +324,16 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
     md5_hmac_transform(desc, mctx->block);
 
     CRTCL_SECT_START;
+    powerup_deu(MD5_HMAC_INIT);
 
-    //printk("\ndbn = %d\n", mctx->dbn); 
+    /* printk("\ndbn = %d\n", mctx->dbn);  */
     hashs->DBN = mctx->dbn;
     asm("sync");
+	/* khs, go, init, ndc, endi, kyue, hmen, md5 	 */
 
-    *IFX_HASH_CON = 0x0703002D; //khs, go, init, ndc, endi, kyue, hmen, md5 	
+    *IFX_HASH_CON = 0x0703002D;
 
-    //wait for processing
     while (hashs->controlr.BSY) {
-        // this will not take long
     }
 
     for (dbn = 0; dbn < mctx->dbn; dbn++)
@@ -351,25 +341,16 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
         for (i = 0; i < 16; i++) {
             hashs->MR = in[i];
         };
-
         hashs->controlr.GO = 1;
         asm("sync");
-
-        //wait for processing
+		
         while (hashs->controlr.BSY) {
-           // this will not take long
         }
-    
         in += 16;
 }
 
-
-#if 1
-    //wait for digest ready
-    while (! hashs->controlr.DGRY) {
-        // this will not take long
+    while (!hashs->controlr.DGRY) {
     }
-#endif
 
     *((u32 *) out + 0) = hashs->D1R;
     *((u32 *) out + 1) = hashs->D2R;
@@ -381,14 +362,13 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
     mctx->byte_count = 0;
     memset(&mctx->hash[0], 0, sizeof(MD5_HASH_WORDS));
     memset(&mctx->block[0], 0, sizeof(MD5_BLOCK_WORDS));
-    memset(&temp[0], 0, MD5_HMAC_DBN_TEMP_SIZE);
+    memset(&mctx->temp[0], 0, MD5_HMAC_DBN_TEMP_SIZE);
 
-    CRTCL_SECT_END;
-
-    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
     powerdown_deu(MD5_HMAC_INIT);
+    CRTCL_SECT_END;
+    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
 
-   return 0;
+    return 0;
 }
 
 EXPORT_SYMBOL(md5_hmac_final);
@@ -403,11 +383,10 @@ static struct shash_alg ifxdeu_md5_hmac_alg = {
     .update             =       md5_hmac_update,
     .final              =       md5_hmac_final,
     .setkey             =       md5_hmac_setkey,
-    .descsize           =       sizeof(struct md5_hmac_ctx),
     .base               =       {
         .cra_name       =       "hmac(md5)",
         .cra_driver_name=       "ifxdeu-md5_hmac",
-        .cra_ctxsize    =	sizeof(struct md5_hmac_ctx),
+        .cra_ctxsize    =		sizeof(struct md5_hmac_ctx),
         .cra_flags      =       CRYPTO_ALG_TYPE_DIGEST,
         .cra_blocksize  =       MD5_HMAC_BLOCK_SIZE,
         .cra_module     =       THIS_MODULE,
@@ -440,8 +419,7 @@ int __init ifxdeu_init_md5_hmac (void)
     if ((ret = crypto_register_shash(&ifxdeu_md5_hmac_alg)))
         goto md5_hmac_err;
 
-    CRTCL_SECT_INIT;
-
+	spin_lock_init(&power_lock);
     for (i = 0; i < MAX_MD5_HMAC_ALGO; i++)
         set_md5_hmac_algo_status(i, CRYPTO_IDLE);
 

@@ -5,7 +5,15 @@
 
 avmnet_includes := ../../../include/avmnet_module.h ../../../include/avmnet_config.h
 
-obj-y	+=  swi_ifx_common.o
-obj-$(CONFIG_AVM_PA)				+= avm_pa_ifx_multiplexer.o
+obj-$(CONFIG_IFX_PPA) += ifx_ppe_drv_wrapper.o ifx_ppa_mini_stack.o
 
+obj-m += ifx_ppa_mini_sessions.o
+
+ifeq ($(CONFIG_IFX_PPA_QOS),y)
+obj-m += ifx_ppa_mini_qos.o
+endif
+
+obj-$(CONFIG_AVM_PA) += avm_pa_ifx_multiplexer.o
+
+obj-y	+=  swi_ifx_common.o
 

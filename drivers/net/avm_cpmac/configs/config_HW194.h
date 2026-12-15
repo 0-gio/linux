@@ -9,7 +9,7 @@
 
 #include <atheros.h>
 
-extern avmnet_module_t hw194_gmac1;
+extern avmnet_module_t hw194_gmac1, hw194_ath_switch, hw194_module_eth0;
 
 avmnet_device_t avmnet_hw194_avm_device_0 ____cacheline_aligned =
 {
@@ -25,7 +25,7 @@ avmnet_device_t avmnet_hw194_avm_device_0 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &hw194_gmac1,
-   .vlanID            = 1,
+   .vlanID            = 1, // GMAC1, SW MAC 1
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
@@ -50,10 +50,6 @@ avmnet_module_t avmnet_HW194 ____cacheline_aligned =
     .num_children   = 1,
     .children       = { &hw194_gmac1 }
 };
-
-extern avmnet_module_t hw194_ath_switch, hw194_module_eth0;
-
-avmnet_device_t *hw194_mac1_net_devices[] = { &avmnet_hw194_avm_device_0 };
 
 avmnet_module_t hw194_gmac1 ____cacheline_aligned =
 {
@@ -84,8 +80,6 @@ avmnet_module_t hw194_gmac1 ____cacheline_aligned =
     .parent         = &avmnet_HW194,
     .num_children   = 1,
     .children       = { &hw194_ath_switch },
-    .num_net_devices = 1,
-    .net_devices    = &hw194_mac1_net_devices[0]
 };
 
 avmnet_module_t hw194_ath_switch ____cacheline_aligned =

@@ -35,7 +35,7 @@
 #include <asm/mach-atheros/atheros_gpio.h>
 
 #define MODULE_NAME "AVMNET_AR8326"
-#define AR8326_MAX_PHYS 4
+#define AR8326_MAX_PHYS 5
 
 static struct resource ar8326_gpio = {
     .name  = "ar8326_reset",
@@ -316,7 +316,6 @@ int avmnet_ar8326_set_status(avmnet_module_t *this,
 int avmnet_ar8326_setup_interrupt(avmnet_module_t *this, unsigned int on_off) {
 
 #if !defined(CONFIG_MACH_QCA955x)
-    avmnet_module_t *parent = this->parent;
     uint32_t    intr_reg_val;
     struct aths27_context *ctx;
 
@@ -368,6 +367,7 @@ void avmnet_ar8326_status_changed(avmnet_module_t *this, avmnet_module_t *caller
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar8326_setup(avmnet_module_t *this) {
     int    i, value, result;
+    unsigned int port;
     struct aths27_context *ctx;
 
     AVMNET_DEBUG("[%s]\n", __func__);
@@ -418,8 +418,8 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
 
     if (is_ar934x()) {
         value = avmnet_athrs27_reg_read(this, S27_FLD_MASK_REG);
-//        avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, value | ((1<<26) | (1<<16) | 0x1));  /* Set GMII mode */
-        avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, value | ((1<<25) | (1<<16) | 0x1));  /* Set GMII mode */
+        // send unknown uni-, broad- and multicast frames to CPU port
+        avmnet_athrs27_reg_write(this, S27_FLD_MASK_REG, value | ((1<<25) | (1<<16) | 0x1));
     } 
 
     value = avmnet_athrs27_reg_read(this, S27_GLOBAL_INTR_REG);   /* clear Interrupts */
@@ -437,76 +437,19 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
         }
     }
 
-    /* disable all ports status */
-    for (i = 1; i < 6; i++) {
-        if((i < this->num_children + 1) && (this->children[i - 1])) {
-            avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(i), S27_PORT_STATUS_DEFAULT);
-            /*--- enable VLAN ---*/
-            avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 
-                                           /*--- S27_EAPOL_EN | ---*/
-                                           /*--- S27_ARP_LEAKY_EN | ---*/
-                                           /*--- S27_IGMP_LEAVE_EN | ---*/
-                                           /*--- S27_IGMP_JOIN_EN | ---*/
-                                           /*--- S27_DHCP_EN | ---*/
-                                           /*--- S27_IPG_DEC_EN | ---*/
-                                           /*--- S27_ING_MIRROR_EN | ---*/
-                                           /*--- S27_EG_MIRROT_EN | ---*/
-                                           /*--- S27_LEARN_EN | ---*/
-                                           /*--- S27_MAC_LOOP_BACK | ---*/
-                                           /*--- S27_HEADER_EN | ---*/
-                                           /*--- S27_IGMP_MLD_EN | ---*/
-                                           /*--- S27_EG_VLAN_MODE( S27_VLAN_UNMODIFIED ) | ---*/
-                                           S27_EG_VLAN_MODE( S27_VLAN_WITHOUT ) |
-                                           /*--- S27_EG_VLAN_MODE( S27_VLAN_WITH ) | ---*/
-                                           /*--- S27_LEARN_ONE_LOCK | ---*/
-                                           S27_PORT_LOCK_EN |
-                                           /*--- S27_PORT_DROP_EN | ---*/
-                                           S27_PORT_MODE_FWD |
-                                           0);
-
-#if 0
-            avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN_REG(i), 
-                                           /*--- S27_VLAN_FORCE_PORT_VLAN_EN | ---*/
-                                           S27_VLAN_DEFAULT_CVID(4 + i) | 
-                                           /*--- S27_VLAN_PORT_CLOSE_EN | ---*/
-                                           /*--- S27_VLAN_PORT_VLAN_PROP_EN | ---*/
-                                           /*--- S27_VLAN_PORT_TLS_MODE | ---*/
-                                           /*--- S27_VLAN_FORCE_DEF_VID_EN | ---*/
-                                           S27_VLAN_DEFAULT_SVID(4 + i) |
-                                           0);
-
-            /*--- value = avmnet_athrs27_reg_read(this, S27_PORT_BASE_VLAN2_REG(i)); ---*/
-            /*--- avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN2_REG(i), value | S27_VLAN2_MODE_FALLBACK); ---*/
-                    /*--- value | S27_VLAN2_MODE_FALLBACK); ---*/
-            avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN2_REG(i), 
-                                           /*--- alternativ ---*/
-                                           /*--- S27_VLAN2_MODE_DISABLE | ---*/
-                                           S27_VLAN2_MODE_FALLBACK |
-                                           /*--- S27_VLAN2_MODE_CHECK | ---*/
-                                           /*--- S27_VLAN2_MODE_SECURE | ---*/
-                                           /*--- single ---*/
-                                           /*--- S27_VLAN2_CORE_PORT | ---*/
-                                           /*--- alternativ ---*/
-                                           S27_VLAN2_ING_VLAN_MODE_ALL |
-                                           /*--- S27_VLAN2_ING_VLAN_MODE_WITH | ---*/
-                                           /*--- S27_VLAN2_ING_VLAN_MODE_WITHOUT | ---*/
-                                           /*--- single---*/
-                                           S27_VLAN2_VID_MEM(((1 << 6) - 1) & ~(1 << i)) |
-                                           /*--- S27_VLAN2_UNI_LEAKY_EN | ---*/
-                                           /*--- S27_VLAN2_MULTI_LEAKY_EN | ---*/
-                                           0);
-#endif
-        } else {
-            avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 0);
-        }
+    /* disable all external ports. PHYs connected to MACs 1 to AR8326_MAX_PHYS */
+    for (i = 1; i <= AR8326_MAX_PHYS; i++) {
+        avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(i), 0);
+        avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 0);
     }
 
     /* config CPU Port */
-    avmnet_athrs27_reg_write(this, S27_CPU_PORT_REG, S27_CPU_PORT_REG_ENABLE | S27_CPU_PORT_REG_MIRROR_MASK(S27_CPU_PORT_REG_MIRROR_MASK_DISABLE));
+    avmnet_athrs27_reg_write(this, S27_CPU_PORT_REG,
+                                   S27_CPU_PORT_REG_ENABLE |
+                                   S27_CPU_PORT_REG_MIRROR_MASK(S27_CPU_PORT_REG_MIRROR_MASK_DISABLE)
+                                   );
 
-    /*--- avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(0), (S27_LEARN_EN | S27_PORT_MODE_FWD | S27_EG_VLAN_MODE(S27_VLAN_UNMODIFIED))); ---*/
-    i = 0;
-    avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(i), 
+    avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(0),
                                    /*--- S27_EAPOL_EN | ---*/
                                    /*--- S27_ARP_LEAKY_EN | ---*/
                                    /*--- S27_IGMP_LEAVE_EN | ---*/
@@ -528,42 +471,45 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
                                    S27_PORT_MODE_FWD |
                                    0);
 
-#if 0
-    avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN_REG(i), 
-                                   /*--- S27_VLAN_FORCE_PORT_VLAN_EN | ---*/
-                                   S27_VLAN_DEFAULT_CVID(1) | 
-                                   /*--- S27_VLAN_PORT_CLOSE_EN | ---*/
-                                   /*--- S27_VLAN_PORT_VLAN_PROP_EN | ---*/
-                                   /*--- S27_VLAN_PORT_TLS_MODE | ---*/
-                                   /*--- S27_VLAN_FORCE_DEF_VID_EN | ---*/
-                                   S27_VLAN_DEFAULT_SVID(1) |
-                                   0);
 
+    /* enable external ports for which a config entry exists */
+    for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; ++i){
+        port = avmnet_hw_config_entry->avm_devices[i]->vlanID;
 
-    /*--- value = avmnet_athrs27_reg_read(this, S27_PORT_BASE_VLAN2_REG(0)); ---*/
-    /*--- avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN2_REG(0), value | S27_VLAN2_MODE_FALLBACK); ---*/
+        // port numbers 1 to AR8326_MAX_PHYS are for SW MACs
+        if(port > 0 && port <= AR8326_MAX_PHYS){
+            avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(port), S27_PORT_STATUS_DEFAULT);
 
-    avmnet_athrs27_reg_write(this, S27_PORT_BASE_VLAN2_REG(i), 
-                                   /*--- alternativ ---*/
-                                   /*--- S27_VLAN2_MODE_DISABLE | ---*/
-                                   S27_VLAN2_MODE_FALLBACK |
-                                   /*--- S27_VLAN2_MODE_CHECK | ---*/
-                                   /*--- S27_VLAN2_MODE_SECURE | ---*/
-                                   /*--- single ---*/
-                                   /*--- S27_VLAN2_CORE_PORT | ---*/
-                                   /*--- alternativ ---*/
-                                   /*--- S27_VLAN2_ING_VLAN_MODE_ALL | ---*/
-                                   S27_VLAN2_ING_VLAN_MODE_WITH |
-                                   /*--- S27_VLAN2_ING_VLAN_MODE_WITHOUT | ---*/
-                                   /*--- single---*/
-                                   S27_VLAN2_VID_MEM(((1 << 6) - 1) & ~(1 << i)) |
-                                   /*--- S27_VLAN2_UNI_LEAKY_EN | ---*/
-                                   /*--- S27_VLAN2_MULTI_LEAKY_EN | ---*/
-                                   0);
-#endif
+            /*--- enable VLAN ---*/
+            avmnet_athrs27_reg_write(this, S27_PORT_CONTROL_REG(port),
+                                       /*--- S27_EAPOL_EN | ---*/
+                                       /*--- S27_ARP_LEAKY_EN | ---*/
+                                       /*--- S27_IGMP_LEAVE_EN | ---*/
+                                       /*--- S27_IGMP_JOIN_EN | ---*/
+                                       /*--- S27_DHCP_EN | ---*/
+                                       /*--- S27_IPG_DEC_EN | ---*/
+                                       /*--- S27_ING_MIRROR_EN | ---*/
+                                       /*--- S27_EG_MIRROT_EN | ---*/
+                                       /*--- S27_LEARN_EN | ---*/
+                                       /*--- S27_MAC_LOOP_BACK | ---*/
+                                       /*--- S27_HEADER_EN | ---*/
+                                       /*--- S27_IGMP_MLD_EN | ---*/
+                                       /*--- S27_EG_VLAN_MODE( S27_VLAN_UNMODIFIED ) | ---*/
+                                       S27_EG_VLAN_MODE( S27_VLAN_WITHOUT ) |
+                                       /*--- S27_EG_VLAN_MODE( S27_VLAN_WITH ) | ---*/
+                                       /*--- S27_LEARN_ONE_LOCK | ---*/
+                                       S27_PORT_LOCK_EN |
+                                       /*--- S27_PORT_DROP_EN | ---*/
+                                       S27_PORT_MODE_FWD |
+                                       0);
+        }
+    }
 
     /* clear MAC table */
-    avmnet_athrs27_reg_write(this, S27_VLAN_TABLE_REG0, S27_VLAN_TABLE_REG0_VLAN_OP(S27_VLAN_TABLE_REG0_VLAN_OP_FLUSH) | S27_VLAN_TABLE_REG0_BUSY);
+    avmnet_athrs27_reg_write(this, S27_VLAN_TABLE_REG0,
+                                   S27_VLAN_TABLE_REG0_VLAN_OP(S27_VLAN_TABLE_REG0_VLAN_OP_FLUSH) |
+                                   S27_VLAN_TABLE_REG0_BUSY
+                                   );
 
     /* Enable MIB counters */
     avmnet_athrs27_reg_write(this, S27_MIB_FUNCTION, S27_MIB_FUNCTION_MIB_EN);
@@ -593,27 +539,28 @@ int avmnet_ar8326_setup(avmnet_module_t *this) {
     AVMNET_DEBUG("PORT_STATUS_REG(2)  :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_STATUS_REG(2) ));
     AVMNET_DEBUG("PORT_STATUS_REG(3)  :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_STATUS_REG(3) ));
     AVMNET_DEBUG("PORT_STATUS_REG(4)  :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_STATUS_REG(4) ));
+    AVMNET_DEBUG("PORT_STATUS_REG(5)  :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_STATUS_REG(5) ));
 
     AVMNET_DEBUG("PORT_CONTROL_REG(0) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(0) ));
     AVMNET_DEBUG("PORT_CONTROL_REG(1) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(1) ));
     AVMNET_DEBUG("PORT_CONTROL_REG(2) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(2) ));
     AVMNET_DEBUG("PORT_CONTROL_REG(3) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(3) ));
     AVMNET_DEBUG("PORT_CONTROL_REG(4) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(4) ));
+    AVMNET_DEBUG("PORT_CONTROL_REG(5) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_CONTROL_REG(5) ));
 
     AVMNET_DEBUG("PORT_BASE_VLAN_REG(0) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(0) ));
     AVMNET_DEBUG("PORT_BASE_VLAN_REG(1) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(1) ));
     AVMNET_DEBUG("PORT_BASE_VLAN_REG(2) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(2) ));
     AVMNET_DEBUG("PORT_BASE_VLAN_REG(3) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(3) ));
     AVMNET_DEBUG("PORT_BASE_VLAN_REG(4) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(4) ));
+    AVMNET_DEBUG("PORT_BASE_VLAN_REG(5) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN_REG(5) ));
 
     AVMNET_DEBUG("PORT_BASE_VLAN2_REG(0) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(0) ));
     AVMNET_DEBUG("PORT_BASE_VLAN2_REG(1) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(1) ));
     AVMNET_DEBUG("PORT_BASE_VLAN2_REG(2) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(2) ));
     AVMNET_DEBUG("PORT_BASE_VLAN2_REG(3) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(3) ));
     AVMNET_DEBUG("PORT_BASE_VLAN2_REG(4) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(4) ));
-
-    /* Disable WAN mac (MAC4) inside S27 */
-    avmnet_athrs27_reg_write(this, S27_PORT_STATUS_REG(5), 0x0);
+    AVMNET_DEBUG("PORT_BASE_VLAN2_REG(5) :%x\n", avmnet_athrs27_reg_read (this,  S27_PORT_BASE_VLAN2_REG(5) ));
 
 #if 0
     /* Change HOL settings 

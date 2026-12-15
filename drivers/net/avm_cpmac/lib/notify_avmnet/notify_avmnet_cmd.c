@@ -10,6 +10,7 @@
 static void print_usage(){
 
     printf("USAGE: notify_avmnet { --broadband_type DSL/ATA }  [ hw_start_tm_atm | \n"
+            "                                                    hw_start_tm_atm_no_dsl_init | \n"
             "                                                    hw_start_tm_ptm | \n"
             "                                                    hw_link_established_atm | \n"
             "                                                    hw_link_established_ptm | \n"
@@ -27,6 +28,7 @@ int main(int argc, char **argv) {
     int argpos = 1;
 
     void (*hw_start_selected_tm)( uint32_t transfer_mode, uint32_t broadband_type );
+    void (*hw_start_selected_tm_no_dsl_init)( uint32_t transfer_mode, uint32_t broadband_type );
     void (*hw_link_established)( uint32_t transfer_mode, uint32_t broadband_type );
     void (*hw_disable_phy)( uint32_t broadband_type );
     void (*hw_exit)( uint32_t broadband_type );
@@ -46,6 +48,7 @@ int main(int argc, char **argv) {
     }
 
     hw_start_selected_tm    = dlsym( dl_handle, "notify_avmnet_hw_start_selected_tm" );
+    hw_start_selected_tm_no_dsl_init    = dlsym( dl_handle, "notify_avmnet_hw_start_selected_tm_no_dsl_init" );
     hw_link_established     = dlsym( dl_handle, "notify_avmnet_hw_link_established" );
     hw_disable_phy          = dlsym( dl_handle, "notify_avmnet_hw_disable_phy" );
     hw_setup_ata_eth_dev    = dlsym( dl_handle, "notify_avmnet_hw_setup_ata_eth_dev" );
@@ -86,6 +89,10 @@ int main(int argc, char **argv) {
 
     if (strncmp(argv[argpos], "hw_start_tm_atm", sizeof("hw_start_tm_atm")) == 0){
         hw_start_selected_tm( TRANSFER_MODE_ATM, broadband_type );
+    }
+    
+    else if (strncmp(argv[argpos], "hw_start_tm_atm_no_dsl_init", sizeof("hw_start_tm_atm_no_dsl_init")) == 0){
+        hw_start_selected_tm_no_dsl_init ( TRANSFER_MODE_ATM, broadband_type );
     }
    
     else if (strncmp(argv[argpos], "hw_start_tm_ptm", sizeof("hw_start_tm_ptm")) == 0){
@@ -134,6 +141,10 @@ int main(int argc, char **argv) {
     }
     
     else if (strncmp(argv[argpos], "hw_link_established_atm", sizeof("hw_link_established_atm")) == 0){
+        hw_link_established( TRANSFER_MODE_ATM, broadband_type );
+    }
+    
+    else if (strncmp(argv[argpos], "hw_link_established_atm_no_dsl_init", sizeof("hw_link_established_atm_no_dsl_init")) == 0){
         hw_link_established( TRANSFER_MODE_ATM, broadband_type );
     }
 

@@ -164,6 +164,7 @@ void __init ifx_chip_setup(void)
 
 #define IFX_RCU_RESET_STATUS                  ((volatile u32*)(0xBF203014))
 unsigned int avm_reset_status(void) {
+#if 0
 
     u32 reg;
 
@@ -179,6 +180,11 @@ unsigned int avm_reset_status(void) {
         default:
             return (reg >> 24) & 0xF;
     }
+#else
+    extern unsigned int ifx_reboot_status;
+    return ifx_reboot_status;
+#endif
+
 }
 
 EXPORT_SYMBOL(avm_reset_status);

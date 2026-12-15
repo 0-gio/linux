@@ -217,6 +217,8 @@ extern void prom_printf(const char *, ...);
 extern unsigned int* ifx_get_cp1_base(void);
 extern unsigned int ifx_get_cp1_size(void);
 
+extern void ifx_fill_lock_icache(void *addr, u32 size);
+extern void ifx_unlock_icache(void *addr, u32 size);
 
 
 #endif  //  COMMON_ROUTINES_H

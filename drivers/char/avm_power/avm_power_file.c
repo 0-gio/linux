@@ -63,6 +63,39 @@
 
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
+#if defined(CONFIG_AR10) || defined(CONFIG_VR9)
+extern int ifx_ts_get_temp(int *p_temp);
+/*--------------------------------------------------------------------------------*\
+ * CPU-Temperatur verwenden
+\*--------------------------------------------------------------------------------*/
+static inline int get_temperature(struct _power_managment_ressource_info *pm_info __attribute__((unused))) {
+    int temperature, rest;
+    if(ifx_ts_get_temp(&temperature)){
+        return 0;
+    }
+    rest = temperature % 10;
+    temperature /= 10;
+    if(rest >= 5)  {
+        /*--- aufrunden ---*/
+        rest = 1;
+    } else {
+        /*--- unter Null Grad wird der Chip sowieso nicht arbeiten ... ---*/
+        rest = 0;
+    }
+    /*--- printk("[avm_power]temp %d\n", temperature + rest); ---*/
+    return temperature + rest; 
+}
+#else
+/*--------------------------------------------------------------------------------*\
+ * Temperatursensor nicht unterstuetzt
+ * langfristig powerdevice_temperature aus Dect-Treiber entfernen
+\*--------------------------------------------------------------------------------*/
+static inline int get_temperature(struct _power_managment_ressource_info *pm_info __attribute__((unused))) {
+    return 0;
+/*--- 	return pm_info->deviceinfo[powerdevice_temperature].power_rate; ---*/
+}
+#endif/*--- #if defined(CONFIG_AR10) || defined(CONFIG_VR9) ---*/
+
 /*--- fiktive Werte: ---*/
 #define MIN_SYSTEMCLK           120000000
 #define STD_SYSTEMCLK           120000000
@@ -116,8 +149,7 @@ static unsigned int WyattEarpMode = 0x1FFF;
 #endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_FUSIV_VX180) ---*/
 
 int avm_power_disp_loadrate = 0; 
-#define ETH_THROTTLE_DEMAND     (0x1 << 2)
-#define ETH_THROTTLE_ACTIVE     (0x1 << 3)
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static struct _telefonieprofile {
@@ -142,9 +174,7 @@ static void avm_event_powermanagment_status_notify(void *context, enum _avm_even
 #include "dectsync.h"
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
 
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force);
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
+static int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force);
 
 /*-------------------------------------------------------------------------------------*\
  * Liste von registrierten Treibern, die den PowermanagmentCallback-Befehl bekommen
@@ -801,7 +831,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
     } else if(!strncmp(ETH_MODE, p, sizeof(ETH_MODE) - 1)) {
         union  _powermanagment_ethernet_state eth;
-        unsigned int tmp, throttle = 0;
+        unsigned int tmp, throttle = ETH_NORMAL_DEMAND_CON;
         eth.Register = 0;
         p += sizeof(ETH_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -832,7 +862,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
                 eth.Bits.status = tmp;
                 break;        
             case 1: 
-                throttle = ETH_THROTTLE_DEMAND;
+                throttle = ETH_THROTTLE_DEMAND_CON;
                 eth.Bits.status = tmp;
                 break;
             case 3:
@@ -840,28 +870,16 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
                 break;
         }
 
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
         if(eth.Bits.port < AVMPOWER_MAX_ETHERNETPORTS) {
-            pm_ressourceinfo.eth_status[eth.Bits.port] = eth.Bits.status | throttle;
+            pm_ressourceinfo.eth_status[eth.Bits.port] = ETH_MASK_BITS(pm_ressourceinfo.eth_status[eth.Bits.port], 0x3 | ETH_THROTTLE_DEMAND_CON | ETH_NORMAL_DEMAND_CON, throttle) | eth.Bits.status;
             tmp = limit_set_eth(&pm_ressourceinfo, eth.Bits.port, 1);
         } else {
             tmp = 1;
         }
-#else
-        tmp = powermode_action_nolist("ethernet", eth.Register);
-#endif
         if(tmp == 2) {
             DEB_ERR("[avm_power] : ethernet not registered\n");
         } else if(tmp) {
             DEB_ERR("[avm_power] : ethernet switch failed\n");
-#if !defined(POWERMANAGEMENT_THROTTLE_ETH)
-        } else {
-            /*--- Zustand merken, fuer Statistik ---*/
-            if(eth.Bits.port < AVMPOWER_MAX_ETHERNETPORTS) {
-                DEB_ERR("[avm_power]: ethernet port %d status %d throttle %d\n", eth.Bits.port, eth.Bits.status, throttle);
-                pm_ressourceinfo.eth_status[eth.Bits.port] = eth.Bits.status | throttle;
-            }
-#endif
         }
         return write_length;
     } else if(!strncmp(LOAD_MODE, p, sizeof(LOAD_MODE) - 1)) {
@@ -889,7 +907,8 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             return write_length;
         }
         SKIP_SPACES(p);
-        sscanf(p, "%u", &avm_power_disp_loadrate);
+        sscanf(p, "%x", &avm_power_disp_loadrate);
+        printk(KERN_ERR"mode=0x%x\n", avm_power_disp_loadrate);
         return write_length;
     } else {
         avm_power_writeformaterror("[avm_power] format error: \""CMD_MODE" = <powermode>\"");
@@ -1349,13 +1368,11 @@ static int avm_power_adsl_event_Callback(int state){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     avm_event_powermanagment_status_notify(&powermanagment_status_event, avm_event_id_powermanagment_status);
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
     if(pm_ressourceinfo.thread_id) {
         /*--- triggere thread  ---*/
         pm_ressourceinfo.Changes++;
         wake_up_interruptible(&pm_ressourceinfo.wait_queue);
     }
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
     return 0;
 }
 #ifdef CONFIG_AVM_POWERMETER
@@ -1447,7 +1464,7 @@ static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
         return;
     }
 	event->event_header.id = id;
-	event->temperature     = pm_info->deviceinfo[powerdevice_temperature].power_rate;
+	event->temperature     = get_temperature(pm_info);
 
     if(avm_power_disp_loadrate & 8) {
         printk(KERN_ERR "[avm_power]temperature event: %d\n", event->temperature);
@@ -1550,6 +1567,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
     int rate_dectcum = 0;
     int rate_battcum = 0; 
     int rate_usbhostcum = 0; 
+    int rate_ltecum = 0; 
     int rate_temp = 0;
     signed char min_temp, max_temp; 
 
@@ -1576,6 +1594,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             pcum->rate_dect         =  PM_CALC_SUM(pcum->rate_dect,   pm_info->stat.rate_dectact,   tail_messure);
             pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact, tail_messure);
             pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost,    pm_info->stat.rate_usbhostact,   tail_messure);
+            pcum->rate_lte          =  PM_CALC_SUM(pcum->rate_lte,    pm_info->stat.rate_lteact,   tail_messure);
             pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp, pm_info->stat.act_temperature,   tail_messure);
 
             if(pcum->min_temp > pm_info->stat.act_temperature){
@@ -1614,6 +1633,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             rate_dectcum    += pcum->rate_dect;
             rate_battcum    += pcum->rate_battcharge;
             rate_usbhostcum += pcum->rate_usbhost;
+            rate_ltecum     += pcum->rate_lte;
             rate_temp       += pcum->rate_temp;
             if(min_temp > pcum->min_temp){
                 min_temp = pcum->min_temp;
@@ -1635,6 +1655,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         pm_info->stat.rate_dectcum       = (unsigned char)min(100, rate_dectcum    / intervall);  /*--- kumulierter Verbrauch DECT in Prozent ---*/
         pm_info->stat.rate_battchargecum = (unsigned char)min(100, rate_battcum    / intervall);  /*--- kumulierter Verbrauch Battery-Charge in Prozent ---*/
         pm_info->stat.rate_usbhostcum    = (unsigned char)min(100, rate_usbhostcum / intervall);  /*--- kumulierter Verbrauch USB-Host in Prozent ---*/
+        pm_info->stat.rate_ltecum        = (unsigned char)min(100, rate_ltecum     / intervall);  /*--- kumulierter Verbrauch LTE in Prozent ---*/
         pm_info->stat.avg_temperature    = rate_temp / intervall;
         pm_info->stat.min_temperature    = min_temp;
         pm_info->stat.max_temperature    = max_temp;
@@ -1664,45 +1685,45 @@ static void convert_isdnpowerstate(unsigned int *SaveValue, unsigned int Value) 
     /*--- DBG_ERR(("convert_isdnpowerstate: %x\n", *SaveValue)); ---*/
 }
 
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int check_throttle_eth_condition(struct _power_managment_ressource_info *pm_info __attribute__((unused))) {
-#if 0
-    unsigned int usbmA;
-    if((powermanagment_status_event.dsl_status != 10)) {
-        return 0;
-    }
-    usbmA = pm_info->deviceinfo[powerdevice_usb_host].power_rate +
-            pm_info->deviceinfo[powerdevice_usb_host2].power_rate +
-            pm_info->deviceinfo[powerdevice_usb_host3].power_rate;
-    if(usbmA < 250) {
-        return 0;
-    }
-#endif
-    return 1;
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force) {
     union  _powermanagment_ethernet_state eth;
-    unsigned int throttle = 0;
-   
-    if(pm_info->eth_status[eth_idx] & ETH_THROTTLE_DEMAND) {
-        throttle = check_throttle_eth_condition(pm_info);
-        if(throttle) {
-            if((pm_info->eth_status[eth_idx] & ETH_THROTTLE_ACTIVE) == 0) {
-                /*--- wir muessen throttlen sind aber momentan nicht im Zustand  ---*/
-                pm_info->eth_status[eth_idx] |= ETH_THROTTLE_ACTIVE;
-                force = 1;
-            }
-        } else {
-            if(((pm_info->eth_status[eth_idx] & ETH_THROTTLE_ACTIVE) == ETH_THROTTLE_ACTIVE)) {
-                /*--- throttlen aufheben sind aber momentan nicht im Zustand  ---*/
-                pm_info->eth_status[eth_idx] &= ~ETH_THROTTLE_ACTIVE;
-                force = 1;
-            }
+    unsigned int eth_status = pm_info->eth_status[eth_idx];
+
+    if(ETH_THROTTLE_DEMAND(eth_status)) {
+        /*--- printk("[avm_power] eth: port %u throttle demand %s%s (t%d) status=%x\n", eth_idx, eth_status & ETH_THROTTLE_DEMAND_POLICY ? " POLICY" : "", eth_status & ETH_THROTTLE_DEMAND_CON    ? " CON" : "", pm_info->stat.act_temperature, eth_status); ---*/
+        force   |= !ETH_THROTTLE_ACTIVE(eth_status); /*--- wenn vorher keine aktiv dann mit Sicherheit jetzt ---*/
+        if(force) {
+            printk("[avm_power] eth: port %u force throttle %s%s t%d\n", eth_idx,   
+                    eth_status & ETH_THROTTLE_DEMAND_POLICY ? " POLICY" : "", 
+                    eth_status & ETH_THROTTLE_DEMAND_CON    ? " CON" : "",
+                    pm_info->stat.act_temperature);
         }
+        if(eth_status & ETH_THROTTLE_DEMAND_POLICY) {
+            eth_status = ETH_MASK_BITS(eth_status, ETH_THROTTLE_DEMAND_POLICY, ETH_THROTTLE_ACTIVE_POLICY);
+        }
+        if(eth_status & ETH_THROTTLE_DEMAND_CON) {
+            eth_status = ETH_MASK_BITS(eth_status, ETH_THROTTLE_DEMAND_CON, ETH_THROTTLE_ACTIVE_CON);
+        }
+        pm_info->eth_status[eth_idx] = eth_status;
+    } else if(ETH_NORMAL_DEMAND(eth_status)) {
+        unsigned int active = ETH_THROTTLE_ACTIVE(eth_status);
+        /*--- printk("[avm_power] eth: port %u normal demand %s%s t%d status=%x\n", eth_idx, eth_status & ETH_NORMAL_DEMAND_POLICY ? " POLICY" : "", eth_status & ETH_NORMAL_DEMAND_CON    ? " CON" : "",  pm_info->stat.act_temperature, eth_status); ---*/
+        if(eth_status & ETH_NORMAL_DEMAND_POLICY) {
+            eth_status = ETH_MASK_BITS(eth_status, ETH_NORMAL_DEMAND_POLICY | ETH_THROTTLE_ACTIVE_POLICY, 0);
+        }
+        if(eth_status & ETH_NORMAL_DEMAND_CON) {
+            eth_status = ETH_MASK_BITS(eth_status, ETH_NORMAL_DEMAND_CON | ETH_THROTTLE_ACTIVE_CON, 0);
+        }
+        force   |= (active != ETH_THROTTLE_ACTIVE(eth_status)) ? 1 : 0;
+        if(force) {
+            printk("[avm_power] eth: port %u force normal %s%s t%d\n", eth_idx, 
+                    pm_info->eth_status[eth_idx] & ETH_NORMAL_DEMAND_POLICY ? " POLICY" : "", 
+                    pm_info->eth_status[eth_idx] & ETH_NORMAL_DEMAND_CON ? " CON" : "",  
+                    pm_info->stat.act_temperature );
+        }
+        pm_info->eth_status[eth_idx] = eth_status;
     }
     if(force == 0) {
         return 0;
@@ -1710,20 +1731,22 @@ int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int 
     eth.Register           = 0;
     eth.Bits.port          = eth_idx;
     eth.Bits.status        = pm_info->eth_status[eth_idx] & 0x3;
-    eth.Bits.throttle_eth  = throttle;
-    printk("eth: port %d status %d throttle %d\n", eth.Bits.port, eth.Bits.status, eth.Bits.throttle_eth);
+    eth.Bits.throttle_eth  = ETH_THROTTLE_ACTIVE(eth_status);
     if(avm_power_disp_loadrate & 0x10) {
-        printk("[avm_power]eth: port %x status %x throttle %x\n", eth.Bits.port, eth.Bits.status, eth.Bits.throttle_eth);
+        printk("[avm_power] eth: port %d status %d throttle %d%s%s t%d\n", 
+                eth.Bits.port, eth.Bits.status, eth.Bits.throttle_eth, 
+                eth_status & ETH_THROTTLE_ACTIVE_POLICY ? " POLICY" : "", 
+                eth_status & ETH_THROTTLE_ACTIVE_CON    ? " CON" : "",
+                pm_info->stat.act_temperature);
     }
     return powermode_action_nolist("ethernet", eth.Register);
 }
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int pm_ressourceinfo_thread( void *data ) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)data;
     unsigned long flags;
+    unsigned int policy;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     int device, mWatt, norm_p, rate, normmwatt, usbmwatt;
     int init = 1, activ_ethports, i;
@@ -1745,7 +1768,7 @@ static int pm_ressourceinfo_thread( void *data ) {
             pm_info->LastMessureTimeStamp = jiffies;
             pm_info->ActTimeEntry = 0;
         }
-        pm_info->stat.act_temperature    = (signed char)pm_info->deviceinfo[powerdevice_temperature].power_rate;
+        pm_info->stat.act_temperature    = (signed char)get_temperature(pm_info);
         /*--- auf Grundlage der letzten Werte kummulierte Werte ermitteln ---*/
         pm_process_cum(pm_info);
         mWatt = 0;
@@ -1777,11 +1800,13 @@ static int pm_ressourceinfo_thread( void *data ) {
                                       (PM_GET_RATE(pm_info->deviceinfo[powerdevice_ethernet].power_rate * 100) / 
                                        PM_GET_RATE(pm_info->deviceinfo[powerdevice_ethernet].norm_power_rate));      /*--- aktueller Ethernet-Verbrauch in Prozent ---*/
         activ_ethports              = PM_ETHERNET_GET_DEVICEMASK(pm_info->deviceinfo[powerdevice_ethernet].power_rate); /*--- Maske je Bit ein LAN-Port Bit0: Lan1 ... ---*/
+        policy = temperature_policy(pm_info->stat.act_temperature);
         pm_info->stat.eth_status = 0;
         for(i = 0; i < AVMPOWER_MAX_ETHERNETPORTS; i++) {
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
+            if(policy){
+                pm_info->eth_status[i] = ETH_MASK_BITS(pm_info->eth_status[i], ETH_THROTTLE_DEMAND_POLICY | ETH_NORMAL_DEMAND_POLICY, policy);
+            }
             limit_set_eth(pm_info, i, 0);
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
             pm_info->stat.eth_status |=  ((activ_ethports & (1 << i)) ? (3 << (i * 2)) : (pm_info->eth_status[i] & 0x3) << (i * 2));
         }
         pm_info->stat.isdn_status = 0;
@@ -1815,6 +1840,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         }
         pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
+        pm_info->stat.rate_lteact        = PM_GET_RATE(pm_info->deviceinfo[powerdevice_lte].power_rate);                 /*--- aktueller Verbrauch LTE Prozent ---*/
         avm_power_speedstep_mode();
 #if 0
         printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
@@ -1935,6 +1961,7 @@ static const char *pm_name_device(enum  _powermanagment_device device) {
         case powerdevice_usb_host3:     return "powerdevice_usb_host3";
         case powerdevice_dsp_loadrate:  return "powerdevice_dsp_loadrate";
         case powerdevice_vdsp_loadrate: return "powerdevice_vdsp_loadrate";
+        case powerdevice_lte:           return "powerdevice_lte";
         case powerdevice_maxdevices:    return "powerdevice_maxdevices";
     }
     return "powerdevice_unknown";
@@ -2116,4 +2143,31 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
     return 0;
 }
 EXPORT_SYMBOL(PowerManagmentRessourceInfo);
+
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void display_pminfostat(char *prefix) {
+    struct _avm_event_pm_info_stat *pstat = &pm_ressourceinfo.stat;
+    unsigned int i;
+    char tmp[128], *p;
+    tmp[0] = 0;
+    p = tmp;
+    /*--- printk("eth_status=0x%x %x", pstat->eth_status, pm_ressourceinfo.deviceinfo[powerdevice_ethernet].power_rate); ---*/
+    for(i = 0; i < AVMPOWER_MAX_ETHERNETPORTS; i++) {
+        if((((pstat->eth_status >> (i * 2)) & 0x3) == 0x3)) {
+            sprintf(p, "LAN%x ", i+1);
+            p += strlen(p);
+        }
+    }
+    printk(KERN_ERR"%sCPUs-Activity=%d %% DSL-Acitvity=%d %% WLAN-Activity=%d %% WLAN-Devices=%d%s USB=%d %% %s\n",
+            prefix ? prefix : "",
+            pm_ressourceinfo.deviceinfo[powerdevice_loadrate].power_rate,
+            pstat->rate_dspact,
+            pstat->rate_wlanact,
+            pstat->wlan_devices,
+            pstat->wlan_status ? "ECO" : "",
+            pstat->rate_usbhostact, tmp);
+}       
+#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/

@@ -705,10 +705,8 @@ retry:
 	}
 #if ATH_NF_HW_ECC
 	else {
-#define DDR_WB_FLUSH_USB_ADDRESS		0x180000a4
-
-		ath_reg_wr(DDR_WB_FLUSH_USB_ADDRESS, 1);
-		while (ath_reg_rd(DDR_WB_FLUSH_USB_ADDRESS) & 1);
+		ath_reg_wr(ATH_DDR_USB_FLUSH, 1);
+		while (ath_reg_rd(ATH_DDR_USB_FLUSH) & 1);
 		udelay(50);
 
 		if (ecc_needed && (ecc & ATH_NF_ECC_ERROR)) {

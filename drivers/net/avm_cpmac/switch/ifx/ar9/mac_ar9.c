@@ -345,7 +345,16 @@ static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
         break;
     }
 
-    rgmii_ctl |= (status.Details.flowcontrol) ? RGMII_CTL_FCE(mac_nr) : 0;
+    if (( status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX ) && !( status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX )){
+        AVMNET_ERR("[%s] Enable TX-Pause, Disable RX-Pause: Not possible - we don't support ASYM_FC\n", __func__);
+    }
+    else if ( !(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX) && ( status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX )){
+        AVMNET_ERR("[%s] Disable TX-Pause, Enable RX-Pause: Not possible - we don't support ASYM_FC\n", __func__);
+    }
+    else{
+        rgmii_ctl |= ( status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX ) ? RGMII_CTL_FCE(mac_nr) : 0;
+    }
+
     rgmii_ctl |= (status.Details.fullduplex) ? RGMII_CTL_DUP(mac_nr) : 0;
 
 
@@ -362,14 +371,14 @@ static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
 
     IFX_REG_W32(port_ctl, IFX_AR9_ETH_CTL(mac_nr));
 
-    AVMNET_INFO("[%s] mac_nr: %d eth_ctl: 0x%08x rgmii_ctl: 0x%08x\n",
-                      __func__, mac_nr, IFX_REG_R32(IFX_AR9_ETH_CTL(mac_nr)), rgmii_ctl);
+    AVMNET_INFO("[%s] mac_nr: %d eth_ctl: 0x%08x rgmii_ctl: 0x%08x, flow_ctrl=%d\n",
+                      __func__, mac_nr, IFX_REG_R32(IFX_AR9_ETH_CTL(mac_nr)), rgmii_ctl, (rgmii_ctl & RGMII_CTL_FCE(mac_nr)) );
 
     this->parent->unlock(this->parent);
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller) {
+int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attribute__((unused))) {
     int port_ctrl_reg;
     int mac_nr = this->initdata.mac.mac_nr;
     struct avmnet_mac_ar9_context *ctx;
@@ -402,8 +411,6 @@ int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_resume(avmnet_module_t *this, avmnet_module_t *caller) {
-    int port_ctrl_reg;
-    int mac_nr = this->initdata.mac.mac_nr;
     struct avmnet_mac_ar9_context *ctx;
 
     ctx = (struct avmnet_mac_ar9_context *) this->priv;

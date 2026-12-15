@@ -23,6 +23,7 @@
 #include <linux/mutex.h>
 #include <linux/freezer.h>
 #include <linux/usb/quirks.h>
+#include <linux/random.h>
 
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
@@ -101,6 +102,11 @@ struct usb_hub {
 #include <ar7240.h>
 #endif
 
+static inline int hub_is_superspeed(struct usb_device *hdev)
+{
+        return (hdev->descriptor.bDeviceProtocol == 3);
+}
+
 /* Protect struct usb_device->state and ->children members
  * Note: Both are also protected by ->dev.sem, except that ->state can
  * change to USB_STATE_NOTATTACHED even when the semaphore isn't held. */
@@ -167,11 +173,13 @@ EXPORT_SYMBOL_GPL(ehci_cf_port_reset_rwsem);
 #define HUB_DEBOUNCE_STABLE	 100
 
 #ifdef CONFIG_MACH_QCA955x
-static inline void ath_usb_set_phy_type(struct usb_device  *hdev,struct usb_device  *udev,u32 ath_port_reg)
+
+#define SERIAL_MODE   1
+#define PARALLEL_MODE 0
+
+static inline void ath_usb_set_phy_type(int mode, u32 ath_port_reg)
 {
-	if ((hdev->bus->root_hub->children[0]) &&
-			((hdev->bus->root_hub->children[0]->speed == USB_SPEED_FULL)) ||
-			((hdev->level==0) && (udev->speed == USB_SPEED_LOW))) {
+	if(mode == SERIAL_MODE) {
 		/* Set PHY type in serial mode*/
 		ath_reg_wr(ath_port_reg,((ath_reg_rd(ath_port_reg) | ATH_USB_SET_SERIAL_MODE)));
 	} else {
@@ -238,11 +246,19 @@ static struct usb_hub *hdev_to_hub(struct usb_device *hdev)
 static int get_hub_descriptor(struct usb_device *hdev, void *data, int size)
 {
 	int i, ret;
+	unsigned dtype;
+	
+	dtype = USB_DT_HUB;
+	
+	if (hub_is_superspeed(hdev)) {
+		dtype +=1;
+		size=12;
+	}
 
 	for (i = 0; i < 3; i++) {
 		ret = usb_control_msg(hdev, usb_rcvctrlpipe(hdev, 0),
 			USB_REQ_GET_DESCRIPTOR, USB_DIR_IN | USB_RT_HUB,
-			USB_DT_HUB << 8, 0, data, size,
+			dtype << 8, 0, data, size,
 			USB_CTRL_GET_TIMEOUT);
 		if (ret >= (USB_DT_HUB_NONVAR_SIZE + 2))
 			return ret;
@@ -389,7 +405,8 @@ static int get_hub_status(struct usb_device *hdev,
 {
 	int i, status = -ETIMEDOUT;
 
-	for (i = 0; i < USB_STS_RETRIES && status == -ETIMEDOUT; i++) {
+	for (i = 0; i < USB_STS_RETRIES &&
+			(status == -ETIMEDOUT || status == -EPIPE); i++) {
 		status = usb_control_msg(hdev, usb_rcvctrlpipe(hdev, 0),
 			USB_REQ_GET_STATUS, USB_DIR_IN | USB_RT_HUB, 0, 0,
 			data, sizeof(*data), USB_STS_TIMEOUT);
@@ -405,7 +422,8 @@ static int get_port_status(struct usb_device *hdev, int port1,
 {
 	int i, status = -ETIMEDOUT;
 
-	for (i = 0; i < USB_STS_RETRIES && status == -ETIMEDOUT; i++) {
+	for (i = 0; i < USB_STS_RETRIES &&
+			(status == -ETIMEDOUT || status == -EPIPE); i++) {
 		status = usb_control_msg(hdev, usb_rcvctrlpipe(hdev, 0),
 			USB_REQ_GET_STATUS, USB_DIR_IN | USB_RT_PORT, 0, port1,
 			data, sizeof(*data), USB_STS_TIMEOUT);
@@ -519,10 +537,8 @@ hub_clear_tt_buffer (struct usb_device *hdev, u16 devinfo, u16 tt)
  * talking to TTs must queue control transfers (not just bulk and iso), so
  * both can talk to the same hub concurrently.
  */
-static void hub_tt_work(struct work_struct *work)
+void _hub_tt_work(struct usb_hub *hub)
 {
-	struct usb_hub		*hub =
-		container_of(work, struct usb_hub, tt.clear_work);
 	unsigned long		flags;
 	int			limit = 100;
 
@@ -555,6 +571,14 @@ static void hub_tt_work(struct work_struct *work)
 		spin_lock_irqsave(&hub->tt.lock, flags);
 	}
 	spin_unlock_irqrestore (&hub->tt.lock, flags);
+}
+
+void hub_tt_work(struct work_struct *work)
+{
+	struct usb_hub		*hub =
+		container_of(work, struct usb_hub, tt.clear_work);
+
+	_hub_tt_work(hub);
 }
 
 /**
@@ -604,7 +628,20 @@ int usb_hub_clear_tt_buffer(struct urb *urb)
 	/* tell keventd to clear state for this TT */
 	spin_lock_irqsave (&tt->lock, flags);
 	list_add_tail (&clear->clear_list, &tt->clear_list);
-	schedule_work(&tt->clear_work);
+	/* don't schedule on kevent if we're running on keventd (e.g.,
+	 * in hid_reset we can get here on kevent) unless on >=2.6.36
+	 */
+	if (!current_is_keventd())
+		/* put it on keventd */
+		schedule_work(&tt->clear_work);
+	else {
+		/* let khubd do it */
+		struct usb_hub		*hub =
+			container_of(&tt->clear_work, struct usb_hub,
+					tt.clear_work);
+		kick_khubd(hub);
+	}
+
 	spin_unlock_irqrestore (&tt->lock, flags);
 	return 0;
 }
@@ -800,8 +837,21 @@ static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 				!(portstatus & USB_PORT_STAT_CONNECTION) ||
 				!udev ||
 				udev->state == USB_STATE_NOTATTACHED)) {
-			clear_port_feature(hdev, port1, USB_PORT_FEAT_ENABLE);
-			portstatus &= ~USB_PORT_STAT_ENABLE;
+		/* 20131204 AVM/WK Fix ported from Kernel 2.6.39 */
+			
+			/*
+			 * USB3 protocol ports will automatically transition
+			 * to Enabled state when detect an USB3.0 device attach.
+			 * Do not disable USB3 protocol ports.
+			 */
+			if (!hub_is_superspeed(hdev)) {
+				clear_port_feature(hdev, port1,
+						   USB_PORT_FEAT_ENABLE);
+				portstatus &= ~USB_PORT_STAT_ENABLE;
+			} else {
+				/* Pretend that power was lost for USB3 devs */
+				portstatus &= ~USB_PORT_STAT_ENABLE;
+			}
 		}
 
 		/* Clear status-change flags; we'll debounce later */
@@ -972,6 +1022,18 @@ static int hub_configure(struct usb_hub *hub,
 	if (!hub->descriptor) {
 		ret = -ENOMEM;
 		goto fail;
+	}
+
+	if (hub_is_superspeed(hdev) && (hdev->parent != NULL)) {
+		ret = usb_control_msg(hdev, usb_sndctrlpipe(hdev, 0),
+				HUB_SET_DEPTH, USB_RT_HUB,
+				hdev->level - 1, 0, NULL, 0,
+				USB_CTRL_SET_TIMEOUT);
+
+		if (ret < 0) {
+			message = "can't set hub depth";
+			goto fail;
+		}
 	}
 
 	/* Request the entire hub descriptor.
@@ -1648,7 +1710,7 @@ void usb_disconnect(struct usb_device **pdev)
 		int	hub_port;
 		enum _avm_hw_param param;
 
-#if defined (CONFIG_MACH_AR934x)
+#if defined (CONFIG_MACH_AR934x) || defined (CONFIG_MACH_QCA955x)
 		//check if internal hub is not present
 		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
 #else
@@ -2006,7 +2068,7 @@ noclass:
 		int	hub_port;
 		enum _avm_hw_param param;
 
-#if defined (CONFIG_MACH_AR934x)
+#if defined (CONFIG_MACH_AR934x) || defined (CONFIG_MACH_QCA955x)
 		//check if internal hub is not present
 		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
 #else
@@ -2041,6 +2103,14 @@ noclass:
 		}
 	}
 #endif // CONFIG_AVM_POWERMETER
+
+	if (udev->serial)
+		add_device_randomness(udev->serial, strlen(udev->serial));
+	if (udev->product)
+		add_device_randomness(udev->product, strlen(udev->product));
+	if (udev->manufacturer)
+		add_device_randomness(udev->manufacturer,
+				      strlen(udev->manufacturer));
 
 	/* Register the device.  The device driver is responsible
 	 * for configuring the device and invoking the add-device
@@ -2448,6 +2518,10 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 				USB_DEVICE_REMOTE_WAKEUP, 0,
 				NULL, 0,
 				USB_CTRL_SET_TIMEOUT);
+
+		/* System sleep transitions should never fail */
+		if (!(msg.event & PM_EVENT_AUTO))
+			status = 0;
 	} else {
 		/* device has up to 10 msec to fully suspend */
 		dev_dbg(&udev->dev, "usb %ssuspend\n",
@@ -2687,16 +2761,15 @@ static int hub_suspend(struct usb_interface *intf, pm_message_t msg)
 	struct usb_device	*hdev = hub->hdev;
 	unsigned		port1;
 
-	/* fail if children aren't already suspended */
+	/* Warn if children aren't already suspended */
 	for (port1 = 1; port1 <= hdev->maxchild; port1++) {
 		struct usb_device	*udev;
 
 		udev = hdev->children [port1-1];
 		if (udev && udev->can_submit) {
-			if (!(msg.event & PM_EVENT_AUTO))
-				dev_dbg(&intf->dev, "port %d nyet suspended\n",
-						port1);
-			return -EBUSY;
+			dev_warn(&intf->dev, "port %d nyet suspended\n", port1);
+			if (msg.event & PM_EVENT_AUTO)
+				return -EBUSY;
 		}
 	}
 
@@ -2877,7 +2950,9 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	enum usb_device_speed	oldspeed = udev->speed;
 	char 			*speed, *type;
 	int			devnum = udev->devnum;
-
+#ifdef CONFIG_MACH_QCA955x
+	u32 portscx_add;
+#endif
 	/* root hub ports have a slightly longer reset period
 	 * (from USB 2.0 spec, section 7.1.7.5)
 	 */
@@ -2886,6 +2961,8 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 		if (port1 == hdev->bus->otg_port)
 			hdev->bus->b_hnp_enable = 0;
 	}
+		dev_dbg(&udev->dev,
+				"hub_port_init oldspeed=%x config=%p HCD3flag=%x\n", oldspeed, udev->config, (hcd->driver->flags & HCD_USB3));
 
 	/* Some low speed devices have problems with the quick delay, so */
 	/*  be a bit pessimistic with those devices. RHbug #23670 */
@@ -2969,19 +3046,24 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	 * High speed devices will continue to operate in default parallel mode
 	 */
 	if(!(udev->bus->controller->driver->mod_name)) {
-		/*
-		 * Host controller 1
-		 */
-		ath_usb_set_phy_type(hdev,udev,ATH_USB_PORTSCX);
+		/* Host controller 1 */
+		portscx_add = ATH_USB_PORTSCX;
+
 	} else {
-		/*
-		 * Host controller 2
-		 */
-		ath_usb_set_phy_type(hdev,udev,ATH_USB2_PORTSCX);
+		/* Host controller 2 */
+		 portscx_add = ATH_USB2_PORTSCX;
 	}
-	retval = hub_port_reset(hub, port1, udev, delay);
-	if (retval < 0)         /* error or disconnect */
-		goto fail;
+	if (((hdev->bus->root_hub->children[0]) &&
+			((hdev->bus->root_hub->children[0]->speed == USB_SPEED_FULL))) ||
+			((hdev->level==0) && (udev->speed == USB_SPEED_LOW))) {
+		ath_usb_set_phy_type(SERIAL_MODE, portscx_add);
+		retval = hub_port_reset(hub, port1, udev, delay);
+		if (retval < 0)		/* error or disconnect */
+			goto fail;
+	} else {
+		ath_usb_set_phy_type(PARALLEL_MODE, portscx_add);
+	}
+
 #endif /* CONFIG_MACH_QCA955x */
 
 	if (udev->speed != USB_SPEED_SUPER)
@@ -3384,14 +3466,19 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 		 * an external USB 3.0 hub, but this isn't handled correctly yet
 		 * FIXME.
 		 */
+	dev_dbg(hub->intfdev, "hub_cc hub_is_superspeed = %x parent %p portstatus %x\n" ,
+ hub_is_superspeed(hdev), hdev->parent,portstatus);
 
 		if (!(hcd->driver->flags & HCD_USB3))
 			udev->speed = USB_SPEED_UNKNOWN;
-		else if ((hdev->parent == NULL) &&
-				(portstatus & (1 << USB_PORT_FEAT_SUPERSPEED)))
+//		else if ((hdev->parent == NULL) &&
+//				(portstatus & (1 << USB_PORT_FEAT_SUPERSPEED)))
+		else if (hub_is_superspeed(hdev) && ((hdev->parent != NULL) || (portstatus & (1 << USB_PORT_FEAT_SUPERSPEED)) ) )
 			udev->speed = USB_SPEED_SUPER;
 		else
 			udev->speed = USB_SPEED_UNKNOWN;
+
+	dev_dbg(hub->intfdev, "hub_cc speed = %s\n" , (udev->speed ==  USB_SPEED_SUPER)? "SUPER":"UNKNOWN" );
 
 		/*
 		 * xHCI needs to issue an address device command later
@@ -3587,6 +3674,10 @@ static void hub_events(void)
 		/* If this is an inactive hub, do nothing */
 		if (hub->quiescing)
 			goto loop_autopm;
+
+		/* _hub_tt_work usually run on keventd */
+		if (!list_empty(&hub->tt.clear_list))
+			_hub_tt_work(hub);
 
 		if (hub->error) {
 			dev_dbg (hub_dev, "resetting for error %d\n",

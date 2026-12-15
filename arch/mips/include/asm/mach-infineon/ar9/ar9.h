@@ -1050,6 +1050,10 @@ enum {
 #define IFX_MPS_GIRR                            ((volatile u32*)(IFX_MPS + 0x0078))
 #define IFX_MPS_GIER                            ((volatile u32*)(IFX_MPS + 0x007C))
 
+#define IFX_MPS_CPU_BINSEM(cpu,semnr)           ((volatile u32*)(IFX_MPS + (0x00100 * (cpu+1)) + (4 * semnr)))
+#define IFX_MPS_CPU_BINSEM0                     0
+#define IFX_MPS_CPU_BINSEM1                     1
+
 #define IFX_MPS_SRAM                            ((volatile u32*)(KSEG1 | 0x1F200000))
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))

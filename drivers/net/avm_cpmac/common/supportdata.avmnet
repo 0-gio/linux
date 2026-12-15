@@ -5,6 +5,10 @@ echo --------
 cat /proc/driver/avmnet/swi_*/rmon_all 
 cat /proc/driver/ifx_dma/ifx_dma_register 
 
+echo PHY MDIO Register Dump
+echo --------
+cat /proc/driver/avmnet/phy_*/mdio_regs 
+
 echo
 echo IFX PPA 
 echo --------
@@ -15,14 +19,19 @@ if [ -e /proc/eth/wanmib ] ; then  cat /proc/eth/wanmib ; fi
 
 if [ -e /proc/eth/mib ] ; then  cat /proc/eth/mib ; fi
 
-if [ -e /proc/ppa/api/session ] ; then  
+if [ -e /proc/driver/avmnet/swi_*/ppe_sessions ] ; then  
     echo "IFX PPA HW Sessions:"
-    cat /proc/ppa/api/session 
+    cat /proc/driver/avmnet/swi_*/ppe_sessions
 fi
 
-if [ -e /proc/driver/avmnet/swi_vr9/pa_pce_sessions ] ; then  
+if [ -e /proc/driver/avmnet/swi_*/pa_pce_sessions ] ; then  
     echo "IFX PCE HW Sessions:"
-    cat /proc/driver/avmnet/swi_vr9/pa_pce_sessions
+    cat /proc/driver/avmnet/swi_*/pa_pce_sessions
+fi
+
+if [ -e /proc/driver/avmnet/swi_*/avm_pa_ifx_multiplexer ] ; then  
+    echo "IFX PPA MULTIPLEXER:"
+    cat /proc/driver/avmnet/swi_*/avm_pa_ifx_multiplexer
 fi
 
 if [ -e /var/log/notify_avmnet.log ] ; then  

@@ -718,14 +718,13 @@ __u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif);
 #if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 /*! \brief   This function returns the destination MAC address to be used in the Ethernet frame when transmitted out of the router.
    \param[in]  ppa_buf Pointer to the packet buffer.
-   \param[in]  p_session Pointer to the NAT connection tracking session to which the packet belongs. This parameter may not be required in the function implementation, for eg. on Linux 2.4 adaptation.
    \param[out] mac The destination MAC address for the specific packet is copied into this field.
    \return  The return value can be any one of the following: \n
                    - IFX_SUCCESS, if destination MAC address is retrieved ok \n
                    - IFX_FAILURE, on error
    \note
 */
-  int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PPA_ETH_ALEN]);
+  int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN]);
 #endif
 
 

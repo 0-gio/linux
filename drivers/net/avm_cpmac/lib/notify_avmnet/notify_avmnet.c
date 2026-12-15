@@ -16,10 +16,11 @@
 #define ERROR             -1
 #define MODULE_BUFFER_SIZE 1024
 #define DEVNAME_MAX_LEN    64
+#define DATAPATH_PARAM_SIZE 128
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static enum reboot_request {
+enum reboot_request {
     DONT_REBOOT_IF_MODULE_PRESENT = 0,
     REBOOT_IF_MODULE_PRESENT      = 1
 };
@@ -27,7 +28,7 @@ static enum reboot_request {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static enum system_state {
+enum system_state {
     NO_REBOOT = 0,
     REBOOT    = 1  
 };
@@ -35,7 +36,7 @@ static enum system_state {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static enum module_state {
+enum module_state {
     MODULE_NOT_PRESENT  = 0,
     MODULE_PRESENT      = 1,
     MODULE_CHECK_FAILED = 2
@@ -75,17 +76,17 @@ static char module_buffer[MODULE_BUFFER_SIZE];
 
 #if defined(CONFIG_VR9)
 #define CPU "vr9"
-#define HW_NEEDS_REBOOT_IF_MP REBOOT_IF_MODULE_PRESENT
+#define HW_NEEDS_REBOOT_IF_MP DONT_REBOOT_IF_MODULE_PRESENT
 #endif
 
 #if defined(CONFIG_AR9)
 #define CPU "ar9"
-#define HW_NEEDS_REBOOT_IF_MP REBOOT_IF_MODULE_PRESENT
+#define HW_NEEDS_REBOOT_IF_MP DONT_REBOOT_IF_MODULE_PRESENT
 #endif
 
 #if defined(CONFIG_AR10)
 #define CPU "ar10"
-#define HW_NEEDS_REBOOT_IF_MP REBOOT_IF_MODULE_PRESENT
+#define HW_NEEDS_REBOOT_IF_MP DONT_REBOOT_IF_MODULE_PRESENT
 #endif
 
 #ifndef CPU
@@ -93,8 +94,8 @@ static char module_buffer[MODULE_BUFFER_SIZE];
 #endif
 
 static const char *all_modules_list[] = {
-        "ifx_ppa_api_proc",
-        "ifx_ppa_api",
+        "ifx_ppa_mini_qos",
+        "ifx_ppa_mini_sessions",
         "ifxmips_ppa_hal_" CPU "_e5",
         "ifxmips_ppa_datapath_" CPU "_e5",
         "ifxmips_ppa_hal_" CPU "_a5",
@@ -163,8 +164,12 @@ static enum system_state unload_all_ppa_modules( enum reboot_request reboot_if_m
                 snprintf( module_buffer, MODULE_BUFFER_SIZE - 1, "rmmod %s", all_modules_list[i] );
                 DBG_PRINT("run cmd '%s' ", module_buffer );
                 system ( module_buffer );
+                // sleep(5); // bringt gar nichts
                 if ( check_module_present( all_modules_list[i] ) == MODULE_PRESENT ) {
                     DBG_PRINT("ERROR: unload '%s' did not work", all_modules_list[i] );
+                    CONSOLE_PRINT("ERROR: unload '%s' did not work", all_modules_list[i] );
+                    CONSOLE_PRINT("\nAVMNET:PPA Module %s present -> we need to reboot the box\n", all_modules_list[i]);
+                    system( "reboot" );
                 }
             }
         } else {
@@ -263,10 +268,23 @@ static int kernel_read_current_wan_mode() {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-void notify_avmnet_hw_start_selected_tm( uint32_t new_transfer_mode, uint32_t broadband_type ){
+static void notify_avmnet_hw_start_selected_tm_generic( uint32_t new_transfer_mode, uint32_t broadband_type, uint32_t no_dsl_init ){
 
 	int current_transfer_mode;
-	DBG_PRINT("called");
+	const char *datapath_param = NULL;
+	char buffer[DATAPATH_PARAM_SIZE];
+
+	DBG_PRINT("called, avm_dsl_no_init=%d",no_dsl_init );
+
+	if ( no_dsl_init ) {
+#if(CONFIG_VR9)
+        snprintf( buffer, DATAPATH_PARAM_SIZE - 1, "avm_dsl_no_init=%d", no_dsl_init );
+        datapath_param = buffer;
+#else
+	    DBG_PRINT("avm_dsl_no_init not supported on this platform!" );
+#endif
+	}
+
     if (broadband_type != BROADBAND_TYPE_DSL){
         DBG_PRINT("ignoring unknown broadband type: %d", broadband_type);
         return;
@@ -287,7 +305,7 @@ void notify_avmnet_hw_start_selected_tm( uint32_t new_transfer_mode, uint32_t br
         if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT)
             return;
 
-        modprobe_once("ifxmips_ppa_datapath_" CPU "_a5", NULL);
+        modprobe_once("ifxmips_ppa_datapath_" CPU "_a5", datapath_param );
     
     } else if( new_transfer_mode == TRANSFER_MODE_PTM ) {
 
@@ -295,9 +313,23 @@ void notify_avmnet_hw_start_selected_tm( uint32_t new_transfer_mode, uint32_t br
         if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT)
             return;
 
-        modprobe_once("ifxmips_ppa_datapath_" CPU "_e5", NULL);
+        modprobe_once("ifxmips_ppa_datapath_" CPU "_e5", datapath_param );
 
     }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+void notify_avmnet_hw_start_selected_tm( uint32_t new_transfer_mode, uint32_t broadband_type ){
+   notify_avmnet_hw_start_selected_tm_generic( new_transfer_mode, broadband_type, 0);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+void notify_avmnet_hw_start_selected_tm_no_dsl_init( uint32_t new_transfer_mode, uint32_t broadband_type ){
+   notify_avmnet_hw_start_selected_tm_generic( new_transfer_mode, broadband_type, 1 );
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -325,8 +357,8 @@ void notify_avmnet_hw_link_established( uint32_t transfer_mode, uint32_t broadba
     }
     
     if (( transfer_mode == TRANSFER_MODE_ATM ) || ( transfer_mode == TRANSFER_MODE_PTM ) ){
-        modprobe_once("ifx_ppa_api", NULL);
-        modprobe_once("ifx_ppa_api_proc", NULL);
+        modprobe_once("ifx_ppa_mini_sessions", NULL);
+        modprobe_once("ifx_ppa_mini_qos", NULL);
     }
 }
 
@@ -361,8 +393,8 @@ void notify_avmnet_hw_disable_phy( uint32_t broadband_type ) {
     modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" ,"ethwan=2" );
     modprobe_once("ifxmips_ppa_hal_" CPU "_a5", NULL);
 #endif
-    modprobe_once("ifx_ppa_api", NULL);
-    modprobe_once("ifx_ppa_api_proc", NULL);
+    modprobe_once("ifx_ppa_mini_sessions", NULL);
+    modprobe_once("ifx_ppa_mini_qos", NULL);
 #else //#if defined(USE_HW_DISABLE_PHY) && USE_HW_DISABLE_PHY
 
     DBG_PRINT("called, but obsolete - use notify_avmnet_hw_setup_wan_dev instead");
@@ -383,7 +415,6 @@ void notify_avmnet_hw_setup_ata_kdev( char *wan_dev_name ){
 void notify_avmnet_hw_setup_ata_eth_dev( char *wan_dev_name ){
 
 	int current_transfer_mode;
-#define DATAPATH_PARAM_SIZE 128
 	char datapath_param[DATAPATH_PARAM_SIZE];
 
     DBG_PRINT("called, wan_dev=%s", wan_dev_name?wan_dev_name:"NO_WAN_DEV");
@@ -420,15 +451,15 @@ void notify_avmnet_hw_setup_ata_eth_dev( char *wan_dev_name ){
 
 #if defined(CONFIG_AR9) || defined(CONFIG_AR10)
     //ethwan=2 --> EthernetWan
-    modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" ,datapath_param );
+    modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" , datapath_param );
     modprobe_once("ifxmips_ppa_hal_" CPU "_a5", NULL);
 #else
     //ethwan=2 --> EthernetWan
     modprobe_once("ifxmips_ppa_datapath_" CPU "_e5" ,datapath_param );
     modprobe_once("ifxmips_ppa_hal_" CPU "_e5", NULL);
 #endif
-    modprobe_once("ifx_ppa_api", NULL);
-    modprobe_once("ifx_ppa_api_proc", NULL);
+    modprobe_once("ifx_ppa_mini_sessions", NULL);
+    modprobe_once("ifx_ppa_mini_qos", NULL);
 }
 
 /*------------------------------------------------------------------------------------------*\

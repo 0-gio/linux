@@ -5,7 +5,6 @@
  * DESCRIPTION  : cpuidle interface                                           *
  *                                                                            *
  *****************************************************************************/
-#include <linux/avm_printk.h>
 #include <linux/cpuidle.h>
 #include <ifx_pmcu.h>
 
@@ -158,7 +157,7 @@ static void avm_ifx_cpuidle_init(void) {
         goto err_dev;
     }
 
-    AVM_PRINTK_MSG("%s v%s started", AVM_CPUIDLE_DESCRIPTION, AVM_CPUIDLE_VERSION);
+    printk("%s v%s started", AVM_CPUIDLE_DESCRIPTION, AVM_CPUIDLE_VERSION);
 
     return;
 
@@ -174,7 +173,7 @@ err_drv:
 static void avm_ifx_cpuidle_exit(void) {
     cpuidle_unregister_device(&avm_ifx_cpuidle_dev);
 
-    AVM_PRINTK_MSG("%s v%s terminated", AVM_CPUIDLE_DESCRIPTION, AVM_CPUIDLE_VERSION);
+    printk("%s v%s terminated", AVM_CPUIDLE_DESCRIPTION, AVM_CPUIDLE_VERSION);
 }
 
 module_init(avm_ifx_cpuidle_init);

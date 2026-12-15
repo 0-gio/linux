@@ -73,16 +73,77 @@
 
 #endif /*-- CONFIG_USB_ARCH_HAS_HCD --*/
 
+extern unsigned int avm_nmi_taken;
+char *reboot_cause_written = NULL;
+
+static void set_reboot_status(char *);
+
+#define UPDATE_REBOOT_STATUS_TEXT   "(c) AVM 2013, Reboot Status is: Firmware-Update" \
+                                    "(c) AVM 2013, Reboot Status is: Firmware-Update" \
+                                    "(c) AVM 2013, Reboot Status is: Firmware-Update"
+#define SOFT_REBOOT_STATUS_TEXT     "(c) AVM 2013, Reboot Status is: Software-Reboot" \
+                                    "(c) AVM 2013, Reboot Status is: Software-Reboot" \
+                                    "(c) AVM 2013, Reboot Status is: Software-Reboot"
+#define NMI_REBOOT_STATUS_TEXT      "(c) AVM 2013, Reboot Status is: Software-NMI-Watchdog" \
+                                    "(c) AVM 2013, Reboot Status is: Software-NMI-Watchdog" \
+                                    "(c) AVM 2013, Reboot Status is: Software-NMI-Watchdog"
+#define POWERON_REBOOT_STATUS_TEXT  "(c) AVM 2013, Reboot Status is: Power-On-Reboot" \
+                                    "(c) AVM 2013, Reboot Status is: Power-On-Reboot" \
+                                    "(c) AVM 2013, Reboot Status is: Power-On-Reboot"
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void set_reboot_status_to_NMI(void) {
+    set_reboot_status(NMI_REBOOT_STATUS_TEXT);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void set_reboot_status_to_Update(void) {
+    set_reboot_status(UPDATE_REBOOT_STATUS_TEXT);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define IFX_WDT_PW1 0x000000BE /**< First password for access */
+#define IFX_WDT_PW2 0x000000DC /**< Second password for access */
 
 static void ifx_machine_restart(char *command)
 {
+
     local_irq_disable();
+    if (avm_nmi_taken == ~0xdeadbabe) {
+        printk(KERN_ERR "[IFX] double NMI and Oops\n");
+    }
 
     reset_usb_ports();
 
+
+    if (avm_nmi_taken != 0xdeadbabe) {
+        set_reboot_status(SOFT_REBOOT_STATUS_TEXT);
+    } else {
+        set_reboot_status(NMI_REBOOT_STATUS_TEXT);
+    } 
 #if defined(CONFIG_AR9)
     *IFX_RCU_PPE_CONF &= ~(3 << 30);   //  workaround for AFE (enable_afe) abnormal behavior
 #endif
+
+    {
+        u32 wdt_cr;
+
+        /*--- hier den Watchdog ausschalten ---*/
+        *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW1);   /* Write first part of password access */
+
+        wdt_cr = *IFX_WDT_CR;
+        wdt_cr &= ~IFX_WDT_CR_GEN;
+        wdt_cr |=  IFX_WDT_CR_PW_SET(IFX_WDT_PW2);
+
+        /* Set reload value in second password access */
+        *IFX_WDT_CR = wdt_cr;
+    }
+
+
     *IFX_RCU_RST_REQ = IFX_RCU_RST_REQ_ALL;
     for (;;) {
         ; /* Do nothing */
@@ -194,3 +255,61 @@ static int __init wait_setup(char *p) {
 __setup("wait=", wait_setup);
 
 late_initcall(ifx_system_gpio_setup);
+unsigned int ifx_reboot_status;
+
+int get_reboot_status(void) {
+    static char Buffer[512];
+    volatile unsigned char *mailbox = (volatile unsigned char *)(0xA1000000 - 512);
+    memcpy(Buffer, (void *)mailbox, 512);
+    Buffer[511] = '\0';
+    printk("Reboot Status: %s\n", Buffer);
+
+    if(!strcmp(Buffer, UPDATE_REBOOT_STATUS_TEXT)) {
+        printk("Reboot Status is: FW-Update\n");
+        ifx_reboot_status = 3;
+        set_reboot_status(POWERON_REBOOT_STATUS_TEXT);
+        reboot_cause_written = NULL;
+        return 0;
+    }
+    if(!strcmp(Buffer, NMI_REBOOT_STATUS_TEXT)) {
+        printk("Reboot Status is: NMI-Watchdog-Reboot\n");
+        ifx_reboot_status = 2;
+        set_reboot_status(POWERON_REBOOT_STATUS_TEXT);
+        reboot_cause_written = NULL;
+        return 0;
+    }
+    if(!strcmp(Buffer, SOFT_REBOOT_STATUS_TEXT)) {
+        printk("Reboot Status is: Soft-Reboot\n");
+        set_reboot_status(POWERON_REBOOT_STATUS_TEXT);
+        reboot_cause_written = NULL;
+        ifx_reboot_status = 1;
+        return 0;
+    }
+    if(!strcmp(Buffer, POWERON_REBOOT_STATUS_TEXT)) {
+        printk("Reboot Status is: Short-PowerOff-Reboot\n");
+        set_reboot_status(POWERON_REBOOT_STATUS_TEXT);
+        reboot_cause_written = NULL;
+        ifx_reboot_status = 0;
+        return 0;
+    }
+    printk("Reboot Status is: Power-On\n");
+    set_reboot_status(POWERON_REBOOT_STATUS_TEXT);
+    reboot_cause_written = NULL;
+    ifx_reboot_status = 0;
+    return 0;
+}
+
+static void set_reboot_status(char *text) {
+    volatile unsigned char *mailbox = (volatile unsigned char *)(0xA1000000 - 512);
+    int len;
+    if((reboot_cause_written != NULL) && (reboot_cause_written != text)) {
+        return;
+    }
+    reboot_cause_written = text;
+    len = strlen(text);
+    memcpy((char *)mailbox, text, len);
+    mailbox += len;
+    *mailbox = '\0';
+}
+
+arch_initcall(get_reboot_status);

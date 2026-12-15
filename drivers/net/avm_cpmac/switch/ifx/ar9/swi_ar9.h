@@ -20,6 +20,7 @@ extern struct net_device *g_eth_net_dev[MAX_ETH_INF];
 extern int num_ar9_eth_devs;
 extern struct dma_device_info *g_dma_device_ppe;
 extern volatile int g_stop_datapath;
+DECLARE_PER_CPU(struct softnet_data, g_ar9_eth_queue);
 
 int proc_read_pp32(char *page, char **start, off_t off, int count, int *eof, void *data);
 int proc_write_pp32(struct file *file, const char *buf, unsigned long count, void *data);

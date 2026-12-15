@@ -60,7 +60,7 @@
  \brief Sets the final status of an URB and returns it to the device driver. Any
   required cleanup of the URB is performed.
  */
-void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _status)
+void local_ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _status)
 {
 	struct urb *urb=NULL;
 	unsigned long flags;
@@ -99,22 +99,7 @@ void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _stat
 		}
 	#endif
 
-	if (!_urbd->epqh)
-		IFX_ERROR("%s: invalid epqd\n",__func__);
-
-	#if   defined(__UNALIGNED_BUFFER_ADJ__)
-		else if(_urbd->is_active)
-		{
-			if( _urbd->epqh->aligned_checked   &&
-			    _urbd->epqh->using_aligned_buf &&
-			    _urbd->xfer_buff &&
-			    _urbd->is_in )
-				memcpy(_urbd->xfer_buff,_urbd->epqh->aligned_buf,_urbd->xfer_len);
-			_urbd->epqh->using_aligned_buf=0;
-			_urbd->epqh->using_aligned_setup=0;
-			_urbd->epqh->aligned_checked=0;
-		}
-	#endif
+	/* AVM/BC 20131115 FIX: Unaligned processing done earlier */
 
 	urb->status = _status;
 	urb->hcpriv=NULL;
@@ -132,6 +117,28 @@ void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _stat
 
 }
 
+/* AVM/BC 20131115 FIX:  Unaligned processing before completion */
+void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _status) {
+
+	/* AVM/BC 20131115 Fix: from old ifxhcd_complete_urb */
+	if (!_urbd->epqh) {
+		IFX_ERROR("%s: invalid epqd\n",__func__);
+#if defined(__UNALIGNED_BUFFER_ADJ__)
+	} else if(_urbd->is_active)	{
+		if( _urbd->epqh->aligned_checked   &&
+		    _urbd->epqh->using_aligned_buf &&
+		    _urbd->xfer_buff &&
+		    _urbd->is_in )
+			memcpy(_urbd->xfer_buff,_urbd->epqh->aligned_buf,_urbd->xfer_len);
+		_urbd->epqh->using_aligned_buf=0;
+		_urbd->epqh->using_aligned_setup=0;
+		_urbd->epqh->aligned_checked=0;
+	}
+#endif
+
+	local_ifxhcd_complete_urb(_ifxhcd, _urbd, _status);
+}
+
 /*== AVM/BC 20101111 URB Complete deferred
  * Must be called with Spinlock
  */
@@ -144,6 +151,25 @@ void defer_ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int
 {
 
 	_urbd->status = _status;
+
+	/* AVM/BC 20131115 Fix: from old ifxhcd_complete_urb */
+	if (!_urbd->epqh) {
+		IFX_ERROR("%s: invalid epqd\n",__func__);
+
+#if defined(__UNALIGNED_BUFFER_ADJ__)
+	} else if(_urbd->is_active) {
+
+		if( _urbd->epqh->aligned_checked   &&
+		    _urbd->epqh->using_aligned_buf &&
+		    _urbd->xfer_buff &&
+		    _urbd->is_in )
+			memcpy(_urbd->xfer_buff,_urbd->epqh->aligned_buf,_urbd->xfer_len);
+
+		_urbd->epqh->using_aligned_buf=0;
+		_urbd->epqh->using_aligned_setup=0;
+		_urbd->epqh->aligned_checked=0;
+	}
+#endif
 
 	//Unlink Urbd from epqh / Insert it into the complete list
 	list_move_tail(&_urbd->urbd_list_entry, &_ifxhcd->urbd_complete_list);
@@ -1394,8 +1420,11 @@ static int assign_and_init_hc(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 	}
 
 	ifxhc->do_ping=0;
+	/* 20131126 AVM/WK - FIX: never start new URB with PING, some USB devices don't like it. */ 
+#if 0
 	if (_ifxhcd->core_if.snpsid < 0x4f54271a && ifxhc->speed == IFXUSB_EP_SPEED_HIGH)
 		ifxhc->do_ping=1;
+#endif
 
 
 	/* Set the split attributes */
@@ -1630,7 +1659,7 @@ static void select_eps_sub(ifxhcd_hcd_t *_ifxhcd)
 
 		urbd = list_entry(urbd_ptr, ifxhcd_urbd_t, urbd_list_entry);
 
-		ifxhcd_complete_urb(_ifxhcd, urbd, urbd->status);
+		local_ifxhcd_complete_urb(_ifxhcd, urbd, urbd->status);
 
 	}
 
@@ -1737,8 +1766,19 @@ static void process_unaligned( ifxhcd_epqh_t *_epqh)
 				{
 					if(!_epqh->urbd->is_in)
 						memcpy(_epqh->aligned_buf, _epqh->urbd->xfer_buff, xfer_len);
+
+					BUG_ON(_epqh->using_aligned_buf != 0);
+
 					_epqh->using_aligned_buf=1;
-					_epqh->hc->xfer_buff = _epqh->aligned_buf;
+
+					/* AVM/BC 20131115 Fix: Do not overwrite buffer when CTRL */
+					if (_epqh->ep_type != IFXUSB_EP_TYPE_CTRL) {
+						_epqh->hc->xfer_buff = _epqh->aligned_buf;
+					} else {
+						/* AVM/BC 20131115: aligned_check must only happen once (by setup)! */
+						BUG_ON(_epqh->hc->control_phase != IFXHCD_CONTROL_SETUP);
+					}
+
 				}
 				else
 					IFX_WARN("%s():%d\n",__func__,__LINE__);
@@ -1753,10 +1793,14 @@ static void process_unaligned( ifxhcd_epqh_t *_epqh)
 					if(_epqh->aligned_setup)
 					{
 						memcpy(_epqh->aligned_setup, _epqh->urbd->setup_buff, 8);
+
+						BUG_ON(_epqh->using_aligned_setup != 0);
+
 						_epqh->using_aligned_setup=1;
 					}
-					else
+					else {
 						IFX_WARN("%s():%d\n",__func__,__LINE__);
+					}
 					_epqh->hc->xfer_buff = _epqh->aligned_setup;
 				}
 			}
@@ -1999,8 +2043,12 @@ void ifxhcd_hc_start(ifxusb_core_if_t *_core_if, ifxhcd_hc_t *_ifxhc)
 
 	_ifxhc->nak_countdown=_ifxhc->nak_countdown_r;
 
-	/* AVM/BC 20101111 Workaround: Always PING if HI-Speed Out and xfer_len > 0 */
-	if(/*_ifxhc->do_ping &&*/
+/* AVM/WK 20131126 Fix: Only start PING if necessary
+	(if do_ping is set (after NAK/NYET), mostly on AR9)
+	VR9 and AR10 should handle automatically 
+*/
+
+	if(_ifxhc->do_ping &&
 		(!_ifxhc->is_in) &&
 		(_ifxhc->speed == IFXUSB_EP_SPEED_HIGH) &&
 		((_ifxhc->ep_type == IFXUSB_EP_TYPE_BULK) || ((_ifxhc->ep_type == IFXUSB_EP_TYPE_CTRL) && (_ifxhc->control_phase != IFXHCD_CONTROL_SETUP))) &&

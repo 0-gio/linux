@@ -7,4 +7,5 @@ avmnet_includes := ../../../include/avmnet_module.h ../../../include/avmnet_conf
 
 obj-y	+= mac_ar9.o swi_ar9.o 
 
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_datapath_ar9_a5.o 
+obj-m	+= ifxmips_ppa_datapath_ar9_a5.o 
+obj-m	+= ifxmips_ppa_hal_ar9_a5.o 

@@ -49,6 +49,7 @@ enum wlan_dect_type {
     WLAN2,
     ZERTIFIKATE,
     DOCSIS,
+    DSL,
     MAX_TYPE
 };
 

@@ -96,7 +96,7 @@
 
 extern struct mtd_partition ifx_spi_partitions[IFX_MTD_SPI_PARTS];
 
-static struct semaphore ifx_sflash_sem;
+struct semaphore ifx_sflash_sem;
 
 static ifx_spi_dev_t *spi_sflash = NULL;
 
@@ -187,6 +187,7 @@ static struct ifx_sflash_manufacturer_info flash_manufacturers[] = {
         .name = "Winbond",
         .id = JED_MANU_WINBOND,
         .flashes = {
+            { "w25x10", 0x4014, 8 * 1024 * 1024, 256, SECT_4K, },
             { "w25x10", 0x3011, 64 * 1024, 2, SECT_4K, },
             { "w25x20", 0x3012, 64 * 1024, 4, SECT_4K, },
             { "w25x40", 0x3013, 64 * 1024, 8, SECT_4K, },
@@ -791,6 +792,7 @@ ifx_spi_flash_register(char *dev_name)
     ssc_cfg.maxFIFOSize  = IFX_SFLASH_MAXFIFOSIZE;
     ssc_cfg.ssc_mode     = IFX_SFLASH_MODE;
     ssc_cfg.ssc_prio     = IFX_SFLASH_PRIORITY;
+    ssc_cfg.duplex_mode  = IFX_SSC_HALF_DUPLEX;
     return ifx_sscAllocConnection(dev_name, &ssc_cfg);
 }
 

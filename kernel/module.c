@@ -617,6 +617,7 @@ MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
+static unsigned long last_unloaded_module_jiffies;
 
 #ifdef CONFIG_MODULE_UNLOAD
 /* Init the unload section of the module. */
@@ -872,6 +873,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	mutex_lock(&module_mutex);
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
+    last_unloaded_module_jiffies = jiffies;
 	free_module(mod);
 
  out:
@@ -1952,8 +1954,13 @@ static unsigned long layout_symtab(struct module *mod,
 			++ndst;
 		}
 
+    /*--- printk(KERN_ERR "[%s] module '%s' core size %d + %d symbols %d each = %d byte\n", ---*/
+            /*--- __FUNCTION__, mod->name, mod->core_size, ndst, sizeof(Elf_Sym), sizeof(Elf_Sym) * ndst); ---*/
+
 	/* Append room for core symbols at end of core part. */
 	symoffs = ALIGN(mod->core_size, symsect->sh_addralign ?: 1);
+    /*--- printk(KERN_ERR "[%s] module '%s' symoffs %d\n", __FUNCTION__, mod->name, symoffs); ---*/
+
 	mod->core_size = symoffs + ndst * sizeof(Elf_Sym);
 
 	/* Put string table section at end of init part of module. */
@@ -1966,6 +1973,10 @@ static unsigned long layout_symtab(struct module *mod,
 	*pstroffs = mod->core_size;
 	__set_bit(0, strmap);
 	mod->core_size += bitmap_weight(strmap, strsect->sh_size);
+
+    /*--- printk(KERN_ERR "[%s] module '%s' core_size %d (bitmap_weight %d ( strmap %ld sh_size %d)\n", ---*/ 
+            /*--- __FUNCTION__, mod->name, mod->core_size, bitmap_weight(strmap, strsect->sh_size), ---*/
+            /*--- *strmap, strsect->sh_size); ---*/
 
 	return symoffs;
 }
@@ -3105,8 +3116,11 @@ void print_modules(void)
 	list_for_each_entry_rcu(mod, &modules, list)
 		printk(" %s%s", mod->name, module_flags(mod, buf));
 	preempt_enable();
-	if (last_unloaded_module[0])
-		printk(" [last unloaded: %s]", last_unloaded_module);
+	if (last_unloaded_module[0]) {
+        struct timespec sincetime;
+        jiffies_to_timespec(jiffies - last_unloaded_module_jiffies, &sincetime);
+		printk(" [last unloaded: %s before %lu.%03lu s]", last_unloaded_module, sincetime.tv_sec, sincetime.tv_nsec / (1000* 1000));
+    }
 	printk("\n");
 }
 

@@ -54,6 +54,11 @@ static int xhci_pci_setup(struct usb_hcd *hcd)
 	struct pci_dev		*pdev = to_pci_dev(hcd->self.controller);
 	int			retval;
 
+#ifdef XHCI_FWDOWNLOAD_72020x
+    XHCI_FWDOWNLOAD(hcd);
+    XHCI_FWUNLOAD(hcd);
+#endif
+
 	xhci->cap_regs = hcd->regs;
 	xhci->op_regs = hcd->regs +
 		HC_LENGTH(xhci_readl(xhci, &xhci->cap_regs->hc_capbase));

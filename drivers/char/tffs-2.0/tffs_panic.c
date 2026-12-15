@@ -64,7 +64,7 @@ void tffs_panic_log_write(char *buffer, unsigned int len) {
     if(tffs_panic_open_flag == 0)
         return;
 
-    tffs_write(&tffs_panic_file, buffer, len > 0x8000 ? 0x8000 : len, &off);
+    tffs_write(&tffs_panic_file, buffer, len, &off);
 }
 
 

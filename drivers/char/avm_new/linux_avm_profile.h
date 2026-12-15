@@ -138,6 +138,7 @@ enum _avm_profile_data_type {
     avm_profile_data_type_func_end = 22,
     avm_profile_data_type_trigger_tasklet_begin = 23,
     avm_profile_data_type_trigger_tasklet_end = 24,
+    avm_profile_data_type_code_address_yield = 25,
     avm_profile_data_type_unknown
 };
 
@@ -169,26 +170,71 @@ struct _simple_profiling {
     unsigned long start_time;
     unsigned long end_time;
     unsigned int wraparround;
+#ifdef CONFIG_AVM_SIMPLE_PROFILING_YIELD
+#define NO_YIELD_HANDLER -1
+    int yield_handler;
+    void *yield_ref;
+    int yield_signal;
+    int yield_timer_no;
+#endif
     spinlock_t lock;
 };
 #endif/*--- #if defined(AVM_PROFILING_VERSION) ---*/
 
 extern struct _simple_profiling simple_profiling;
+#define avm_simple_profiling_is_enabled()       unlikely(simple_profiling.enabled)
 
-
-void avm_simple_profiling_text(const  char *text);
-void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile struct sk_buff *skb);
-void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
-unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num);
+extern void __avm_simple_profiling_text(const  char *text);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void avm_simple_profiling_text(const  char *text){
+    if(avm_simple_profiling_is_enabled()) {
+        __avm_simple_profiling_text(text);
+    }
+}
+extern void __avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb){
+    if(avm_simple_profiling_is_enabled()) {
+        __avm_simple_profiling_skb(addr, where, skb);
+    }
+}
+extern void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id){
+    if(avm_simple_profiling_is_enabled()) {
+        __avm_simple_profiling_log(type, addr, id);
+    }
+}
+extern unsigned int __avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num){
+    if(avm_simple_profiling_is_enabled()) {
+        return __avm_simple_profiling(regs, irq_num);
+    }
+    return 0;
+}
 void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int *count, unsigned long *timediff);
 struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx);
 void avm_simple_profiling_restart(void);
 
+
+#ifdef CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT
+extern unsigned int ack_irqs_reload_counter(void);
+extern unsigned int read_c0_perfcnt(unsigned int count_reg, unsigned int tc);
+#endif
+#define avm_simple_profiling_disable()          simple_profiling.enabled = 0, avm_profile_counter_exit()
+
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #define avm_simple_profiling_text(text)
 #define avm_simple_profiling_log(addr, id)
-#define avm_simple_profiling(regs)
+#define avm_simple_profiling(regs, irq)
 #define avm_simple_profiling_enable(on, count, timediff)
+#define avm_simple_profiling_is_enabled()           0
+#define avm_simple_profiling_disable()
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #endif /*--- #ifndef _avm_profile_h_ ---*/

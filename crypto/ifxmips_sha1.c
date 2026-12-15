@@ -71,10 +71,6 @@
 #define SHA1_DIGEST_SIZE    20
 #define SHA1_HMAC_BLOCK_SIZE    64
 
-static spinlock_t lock;
-#define CRTCL_SECT_INIT        spin_lock_init(&lock)
-#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
-#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
 
 #define MAX_SHA1_ALGO 1
 #define SHA1_STATUS   0
@@ -117,10 +113,7 @@ void set_sha1_algo_status(unsigned int sha1_algo, int cmd)
 int read_sha1_algo_status(void)
 {
     int status;
-    unsigned long flag;
-    CRTCL_SECT_START;
     status = sha1_algo_status;
-    CRTCL_SECT_END;
     return status;
 }
 
@@ -137,9 +130,9 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
     volatile struct deu_hash_t *hashs = (struct deu_hash_t *) HASH_START;
     unsigned long flag;
     
+    set_sha1_algo_status(SHA1_STATUS, CRYPTO_STARTED);
     CRTCL_SECT_START;
 
-    set_sha1_algo_status(SHA1_STATUS, CRYPTO_STARTED);
     powerup_deu(SHA1_INIT);
 
     /* For context switching purposes, the previous hash output
@@ -173,10 +166,10 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
 
     sctx->started = 1;
 
-    set_sha1_algo_status(SHA1_STATUS, CRYPTO_IDLE);
     powerdown_deu(SHA1_INIT);
 
     CRTCL_SECT_END;
+    set_sha1_algo_status(SHA1_STATUS, CRYPTO_IDLE);
 }
 
 /*! \fn static void sha1_init(struct crypto_tfm *tfm)
@@ -187,8 +180,11 @@ static void sha1_transform (struct sha1_ctx *sctx, u32 *state, const u32 *in)
 static int sha1_init(struct shash_desc *desc)
 {
     struct sha1_ctx *sctx = shash_desc_ctx(desc);    
+	unsigned long flag;
 
+	CRTCL_SECT_START;
     SHA_HASH_INIT;
+	CRTCL_SECT_END;
 
     sctx->started = 0;
     sctx->count = 0;
@@ -334,7 +330,6 @@ int __init ifxdeu_init_sha1 (void)
     if ((ret = crypto_register_shash(&ifxdeu_sha1_alg)))
         goto sha1_err;
 
-    CRTCL_SECT_INIT;
 
     set_sha1_algo_status(SHA1_STATUS, CRYPTO_IDLE);
 

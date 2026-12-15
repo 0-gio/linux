@@ -450,6 +450,7 @@ do {									\
 #define write_tc_gpr_sp(val)		mttgpr(29, val)
 #define read_tc_gpr_gp()		mftgpr(28)
 #define write_tc_gpr_gp(val)		mttgpr(28, val)
+#define read_tc_gpr_ra()		mftgpr(31)
 
 __BUILD_SET_C0(mvpcontrol)
 

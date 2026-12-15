@@ -2037,8 +2037,10 @@ IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle)
                 table_printed = 1;
                 IFXOS_PRINT_INT_RAW("\nContent Protocl Table\n=====================\n");
             }
-        // IFXOS_PRINT_INT_RAW("\t%d: VLAN ID 0x%04X, Repl. Flag %d, FID %d\n",i,  \
+#if 0
+            IFXOS_PRINT_INT_RAW("\t%d: VLAN ID 0x%04X, Repl. Flag %d, FID %d\n",i,  \
             pTmHandle->vlan_act_tbl[i].vid, pTmHandle->vlan_act_tbl[i].repl_flg, pTmHandle->vlan_act_tbl[i].fid);
+#endif
         }
     }
     return 0;

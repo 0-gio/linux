@@ -409,8 +409,8 @@ static unsigned int uart_avm_ath_hi_get_serial_clock(void) {
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void uart_avm_ath_hi_set_wordsize(struct uart_port *port, int wordsize) {
-	struct avm_serial_priv *port_priv_data = port->private_data;
+static void uart_avm_ath_hi_set_wordsize(struct uart_port *port __attribute__((unused)), int wordsize __attribute__((unused))) {
+/*--- 	struct avm_serial_priv *port_priv_data = port->private_data; ---*/
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

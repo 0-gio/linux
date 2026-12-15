@@ -104,24 +104,28 @@ int uart_avm_8250_setup_port(struct uart_port *port, int *is_console) {
 static void uart_avm_8250_enable_tx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier |= UART_IER_THRI; /* Enable Transmitter Holding Register Empty Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_disable_tx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier &= ~UART_IER_THRI; /* Disable Transmitter Holding Register Empty Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_enable_rx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier |= (UART_IER_RLSI | UART_IER_RDI); /* 0x04 Enable RX Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_disable_rx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier &= ~(UART_IER_RLSI | UART_IER_RDI); /* 0x04 Disable RX Interrupt */
+    wmb();
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -245,11 +249,11 @@ static irqreturn_t uart_avm_8250_irq(int irq, void *dev_id) {
 		unsigned int lsr;
 		lsr = base_8250->lsr; 
 
-		if ( rx_enabled(port) && (lsr & (UART_LSR_DR | UART_LSR_BI))){
+		if ( port_priv_data->rx_enabled && (lsr & (UART_LSR_DR | UART_LSR_BI))){
 			uart_avm_8250_rx_chars(port, &lsr);
 			handled = 1;
 		}
-		if ( tx_enabled(port) && (lsr & UART_LSR_THRE)) { 
+		if ( port_priv_data->tx_enabled && (lsr & UART_LSR_THRE)) { 
             /* tx_fifo komplett leer */
             uart_avm_8250_tx_chars(port);
             handled = 1;

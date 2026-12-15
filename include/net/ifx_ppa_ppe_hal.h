@@ -226,7 +226,10 @@ typedef enum {
   PPA_GENERIC_HAL_GET_PPPOE_ENTRY,   //get a ppoe entry
   PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY,  //add a 6rd tunnel entry
   PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY,  //del a 6rd tunnel entry
-  PPA_GENERIC_HAL_GET_6RD_TUNNEL_ENTRY,  //get a tunnel entry
+  PPA_GENERIC_HAL_GET_6RD_TUNNEL_ENTRY,  //get a 6rd tunnel entry
+  PPA_GENERIC_HAL_ADD_DSLITE_TUNNEL_ENTRY,  //add a dslite tunnel entry
+  PPA_GENERIC_HAL_DEL_DSLITE_TUNNEL_ENTRY,  //del a dslite tunnel entry
+  PPA_GENERIC_HAL_GET_DSLITE_TUNNEL_ENTRY,  //get a dslite tunnel entry
   PPA_GENERIC_HAL_ADD_MTU_ENTRY,   //and a MTU entry
   PPA_GENERIC_HAL_DEL_MTU_ENTRY,    //del a MTU entry
   PPA_GENERIC_HAL_GET_MTU_ENTRY,    //get a MUT entry
@@ -273,6 +276,20 @@ typedef enum {
   /*make sure it is the last one */
   PPA_GENERIC_HAL_MAX_FLAG
 }PPA_GENERIC_HOOK_CMD;
+
+typedef enum {
+  PPA_GENERIC_DATAPATH_GET_PPE_VERION,  //for VR9 E5 only so far for there is two PP32 core
+
+
+  /*make sure it is the last one */
+  PPA_GENERIC_DATAPATH_TSET,   //test only
+  PPA_GENERIC_DATAPATH_ADDR_TO_FPI_ADDR,  //change to FPI address
+
+
+  /*last one for place holder */
+  PPA_GENERIC_DATAPATH_MAX_FLAG
+} PPA_GENERIC_DATAPATH_HOOK_CMD;
+
 
 #define IFX_PPA_PWM_LEVEL_D0                            0
 #define IFX_PPA_PWM_LEVEL_D1                            1

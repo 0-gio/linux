@@ -659,7 +659,7 @@ void find_nmi_vector_gap(unsigned int base, unsigned int end) {
     struct _nmi_vector_location *first_loc = (struct _nmi_vector_location *)(base + 0x40);
     struct _nmi_vector_location *last_loc = (struct _nmi_vector_location *)(base + 0xbe0040);
     while((unsigned long)first_loc <= (unsigned long)last_loc) {
-        if(first_loc >= end)
+        if((unsigned int)first_loc >= end)
             break;
         /*--- if(((unsigned long)first_loc > 0x87d95a00UL) && ((unsigned long)first_loc < 0x87d96000UL)) ---*/
             /*--- printk(KERN_ERR "[NMI] %p => %10pB\n", first_loc, first_loc); ---*/

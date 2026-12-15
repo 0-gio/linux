@@ -21,7 +21,7 @@
 #define CONFIG_AG7240_LEN_PER_TX_DS         256
 #endif
 #if !defined(CONFIG_AG7240_NUMBER_TX_PKTS)
-#define CONFIG_AG7240_NUMBER_TX_PKTS        100
+#define CONFIG_AG7240_NUMBER_TX_PKTS        128
 #endif
 #if !defined(CONFIG_AG7240_NUMBER_RX_PKTS)
 #define CONFIG_AG7240_NUMBER_RX_PKTS        252
@@ -173,7 +173,7 @@
 #define ATHR_GMAC_MII_MGMT_CFG               0x20
 #define ATHR_GMAC_MGMT_CFG_CLK_DIV_20        0x06
 #define ATHR_GMAC_MII_MGMT_CMD               0x24
-#  define ATHR_GMAC_MII_MGMT_CMD_READ                0x1
+#define ATHR_GMAC_MII_MGMT_CMD_READ          (1 << 0)
 #define ATHR_GMAC_MII_MGMT_ADDRESS           0x28
 #define ATHR_GMAC_ADDR_SHIFT                 8
 #define ATHR_GMAC_MII_MGMT_CTRL              0x2c
@@ -231,6 +231,21 @@
 #define ATHR_GMAC_TX_TUND_CNTR		     0x128 			/*TX under size frame counter */
 #define ATHR_GMAC_TX_TFRG_CNTR		     0x12c			/*TX Fragments frame counter */
 
+#define CONFIG_ATHR_GMAC_LEN_PER_TX_DS       CONFIG_AG7240_LEN_PER_TX_DS
+
+#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS      CONFIG_AG7240_NUMBER_TX_PKTS
+#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS      CONFIG_AG7240_NUMBER_RX_PKTS
+
+#if ATHR_GMAC_NMACS > 1
+#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1    CONFIG_AG7240_NUMBER_TX_PKTS_1
+#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1    CONFIG_AG7240_NUMBER_RX_PKTS_1
+#else
+#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1    
+#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1    
+#endif
+
+#define ATHR_SRAM_START 		     0xbd000000
+
 /*------------------------------------------------------------------------------------------*\
  * Ethernet config registers 
 \*------------------------------------------------------------------------------------------*/
@@ -253,45 +268,16 @@
 #  define ATHR_GMAC_ETH_CFG_RMII_GE0           (1 << 10)
 #  define ATHR_GMAC_ETH_CFG_RMII_HISPD_GE0     (1 << 11)
 #  define ATHR_GMAC_ETH_CFG_RMII_MASTER_MODE   (1 << 12)
+
 #  define ATHR_GMAC_ETH_CFG_RXD_DELAY          (1 << 14)
 #  define ATHR_GMAC_ETH_CFG_RDV_DELAY          (1 << 16)
+#  define ATHR_GMAC_ETH_CFG_TXD_DELAY          (1 << 18)
+#  define ATHR_GMAC_ETH_CFG_TDV_DELAY          (1 << 20)
 
-/*------------------------------------------------------------------------------------------*\
- * Chip reset bit definitions
-\*------------------------------------------------------------------------------------------*/
-#define ATHR_RESET_EXTERNAL               (1 << 28)
-#define ATHR_RESET_WMAC                   (1 << 27)
-#define ATHR_RESET_FULL_CHIP              (1 << 24)
-#define ATHR_RESET_CPU_NMI                (1 << 21)
-#define ATHR_RESET_CPU_COLD_RESET_MASK    (1 << 20)
-#define ATHR_RESET_DDR                    (1 << 16)
-#define ATHR_RESET_GE1_MAC                (1 << 13)
-#define ATHR_RESET_GE1_MDIO               (1 << 23)
-#define ATHR_RESET_GE1_PHY                (1 << 12) /* Not valid */
-#define ATHR_RESET_PCIE_PHY_SERIAL        (1 << 10)
-#define ATHR_RESET_GE0_MAC                (1 << 9)
-#define ATHR_RESET_GE0_MDIO               (1 << 22)
-#define ATHR_RESET_GE0_PHY                (1 << 8) /* Switch reset */
-#define ATHR_RESET_PCIE_PHY               (1 << 7)
-#define ATHR_RESET_PCIE                   (1 << 6)
-#define ATHR_RESET_USB_HOST               (1 << 5)
-#define ATHR_RESET_USB_OHCI_DLL           (1 << 3)
+/*--- QCA955x specific ---*/
+#define ATHR_GMAC_ETH_CFG_RGMII_EN              (1 << 0)
+#define ATHR_GMAC_ETH_CFG_SGMII_GE0             (1 << 6)
 
-
-#define CONFIG_ATHR_GMAC_LEN_PER_TX_DS       CONFIG_AG7240_LEN_PER_TX_DS
-
-#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS      CONFIG_AG7240_NUMBER_TX_PKTS
-#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS      CONFIG_AG7240_NUMBER_RX_PKTS
-
-#if ATHR_GMAC_NMACS > 1
-#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1    CONFIG_AG7240_NUMBER_TX_PKTS_1
-#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1    CONFIG_AG7240_NUMBER_RX_PKTS_1
-#else
-#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1    
-#define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1    
-#endif
-
-#define ATHR_SRAM_START 		     0xbd000000
 
 extern uint32_t ath_ahb_freq;
 int ar934x_gmac_attach(void *arg);

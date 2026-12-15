@@ -146,6 +146,9 @@ static int __init power_managment_setup(void) {
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLTC, 0);
     ifx_rcu_rst(IFX_RCU_DOMAIN_ARC, 0);
 
+    prom_printf("[%s] reset 'LDO'\n", __FUNCTION__);
+    ifx_rcu_rst(IFX_RCU_DOMAIN_LDO, 0);
+
     prom_printf("[%s] power down 'PPE TC, PPE EMA, LEDC, DFEV1, DFEV0'\n", __FUNCTION__);
     ifx_pmu_set(IFX_PMU_MODULE_PPE_TC, 0);
     ifx_pmu_set(IFX_PMU_MODULE_PPE_EMA, 0);
@@ -153,6 +156,12 @@ static int __init power_managment_setup(void) {
     ifx_pmu_set(IFX_PMU_MODULE_DFEV1, 0);
     ifx_pmu_set(IFX_PMU_MODULE_DFEV0, 0);
 
+    prom_printf("[%s] power down 'MSI1, PDI1 PCIE1 PCIE1_PHY'\n", __FUNCTION__);
+    ifx_pmu_set(IFX_PMU_MODULE_PDI1, 0);
+    ifx_pmu_set(IFX_PMU_MODULE_MSI1, 0);
+    ifx_pmu_set(IFX_PMU_MODULE_PCIE1_CTRL, 0);
+    ifx_pmu_set(IFX_PMU_MODULE_PCIE1_PHY, 0);
+    
     ifx_pmu_set(IFX_PMU_MODULE_DSL_DFE, 0);
     prom_printf("[%s] disable power domain 'DSL + DFE'\n", __FUNCTION__);
     ifx_pmu_pg_dsl_dfe_disable();

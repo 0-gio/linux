@@ -101,6 +101,9 @@
 #  define MDIO_EXT_STATUS_1000_T2_FD     (1u << 13)
 #  define MDIO_EXT_STATUS_1000_T2_HD     (1u << 12)
 
+#define MDIO_PHY_SPECIFIC               0x11u
+#  define MDIO_PHY_SPECIFIC_FC_TX       (1u <<  3)
+#  define MDIO_PHY_SPECIFIC_FC_RX       (1u <<  2)
 
 #endif /*--- #define _MDIO_H_ ---*/
 

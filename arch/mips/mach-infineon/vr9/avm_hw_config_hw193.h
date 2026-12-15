@@ -325,6 +325,28 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
     },
 
 
+    /*--------------------------------------------------------------------------------------*\
+     * UART fix 3390 UART-Verbindung zum WASP
+    \*--------------------------------------------------------------------------------------*/
+    {
+        .name   = "gpio_avm_uart_tx",
+        .value  =  11,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_USIF_UART,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR 
+        }
+    },
+    {
+        .name   = "gpio_avm_uart_rx",
+        .value  =  12,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_USIF_UART,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR 
+        }
+    },
+
 
     {   .name   = NULL }
 };

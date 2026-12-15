@@ -79,8 +79,9 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 
 	ath_usb_debug_fn("__enter %s\n", __FUNCTION__);
 
+	/* == AVM/BC 20130923 usb_hub_available bedeutet usb_available */
 	/* == AVM/HSCH 20120420 USB je nach HWConfig == */
-    if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_available", 0, 0) < 0)
+	if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_available", 0, 0) < 0)
 		return -ENODEV;
 
 	/*
@@ -264,12 +265,37 @@ int ath_usb_ehci_probe(struct hc_driver *driver,
 		ath_reg_rmw_clear(USB_PHY_CTRL1_ADDRESS, (USB_PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
 					USB_PHY_CTRL1_RX_LOWR_PDET_MASK));
 		ath_usb_host_reset(ATH_USB_RESET);
+
+		/* AVM/BC 25.01.2013: Soft Reset Sequence from WASP */
+
+		/* USB Soft Reset Sequence - Power Down the USB PHY PLL */
+		ath_usb_reg_rmw_set(ATH_USB_RESET,
+					ATH_RESET_USBSUS_OVRIDE | ATH_RESET_USB_PHY_ANALOG |
+					ATH_RESET_USB_PHY_PLL_PWD_EXT);
+		mdelay(10);
+
+		/* USB Soft Reset Sequence - Power Up the USB PHY PLL */
+		ath_usb_reg_wr(ATH_USB_RESET,(ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_RESET_USB_PHY_PLL_PWD_EXT)));
+		mdelay(10);
+
+		ath_usb_reg_wr(ATH_USB_RESET,
+					((ath_usb_reg_rd(ATH_USB_RESET) & ~(ATH_USB_RESET_USB_HOST))
+					| ATH_RESET_USBSUS_OVRIDE));
+		mdelay(10);
+
+		ath_usb_reg_wr(ATH_USB_RESET,
+					((ath_usb_reg_rd(ATH_USB_RESET) &
+					~(ATH_USB_RESET_USB_PHY | ATH_RESET_USB_PHY_ANALOG)) |
+					ATH_RESET_USBSUS_OVRIDE));
+		mdelay(10);
+
+
 	} else if(pdev->id == ATH_USB_HOST1) {
 		ath_reg_rmw_clear(USB2_PHY_CTRL1_ADDRESS, (USB2_PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
 					USB2_PHY_CTRL1_RX_LOWR_PDET_MASK));
 		ath_usb_host_reset(ATH_USB2_RESET);
     } else {
-		dev_dbg(&pdev->id, "error in host selection\n");
+		dev_dbg(&pdev->dev, "error in host selection\n");
 	}
 #else
 	#error :Host selection need to be defined.
@@ -334,7 +360,7 @@ static struct platform_driver ath_usb_ehci_hcd_driver = {
 	},
 };
 
-#ifdef CONFIG_MACH_QCA955x
+#if 0   /*--- #ifdef CONFIG_MACH_QCA955x ---*/
 static struct platform_driver ath_usb_ehci_hcd_driver_1 = {
 	.probe = ath_usb_ehci_drv_probe,
 	.remove = ath_usb_ehci_drv_remove,

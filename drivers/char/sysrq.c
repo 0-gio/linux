@@ -228,7 +228,9 @@ static void sysrq_showregs_othercpus(struct work_struct *dummy)
 #if defined(CONFIG_MIPS)
     {
     int cpu;
-    unsigned long flags, cpuflags = dvpe();
+    unsigned long flags, cpuflags;
+	local_irq_save(flags);
+    cpuflags = dvpe();
     for_each_online_cpu(cpu) {
         /*--- get stackpointer form all cpus ---*/
         struct task_struct *task = curr_task(cpu);
@@ -236,6 +238,7 @@ static void sysrq_showregs_othercpus(struct work_struct *dummy)
         cpu_stackp[cpu] = task && (idle_cpu(cpu) == 0) ? task->thread.reg29 : NULL;
     }
     evpe(cpuflags);
+	local_irq_restore(flags);
     }
 #endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS) ---*/
 	smp_call_function(showacpu, NULL, 0);
