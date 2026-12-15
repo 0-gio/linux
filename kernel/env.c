@@ -187,3 +187,4 @@ char *prom_getenv(char *envname)
 EXPORT_SYMBOL(prom_getenv);
 
 #endif
+

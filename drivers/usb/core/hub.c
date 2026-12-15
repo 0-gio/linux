@@ -1718,18 +1718,12 @@ void usb_disconnect(struct usb_device **pdev)
 #endif
 			if (udev->level == 1) {
 #if defined (CONFIG_FUSIV_VX180)
-				if (1) {
-#elif defined(CONFIG_VR9)
-				if (bus_to_hcd(udev->bus)->driver->flags & HCD_USB3) {
+				avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Port#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 #else
-				if (0) {
+				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
 #endif
-					avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
-					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-				} else {
-					avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-					printk (KERN_INFO "Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
-				}
 				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 			}
 		} else {
@@ -2082,21 +2076,12 @@ noclass:
 #endif
 			if (udev->level == 1) {
 #if defined (CONFIG_FUSIV_VX180)
-				if (1) {
-#elif defined(CONFIG_VR9)
-				if (bus_to_hcd(udev->bus)->driver->flags & HCD_USB3) {
+				avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Port#%u connect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 #else
-				if (0) {
+				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
 #endif
-					avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
-					if (udev->portnum <= 2) {
-						nextmA = 150;
-					}
-					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-				} else {
-					avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-					printk (KERN_INFO "Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
-				}
 				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 			}
 		} else {
@@ -2349,9 +2334,7 @@ static int hub_port_reset(struct usb_hub *hub, int port1,
 				struct usb_device *udev, unsigned int delay)
 {
 	int i, status;
-	struct usb_hcd *hcd;
 
-	hcd = bus_to_hcd(udev->bus);
 	/* Block EHCI CF initialization during the port reset.
 	 * Some companion controllers don't like it when they mix.
 	 */
@@ -2379,15 +2362,6 @@ static int hub_port_reset(struct usb_hub *hub, int port1,
 			/* TRSTRCY = 10 ms; plus some extra */
 			msleep(10 + 40);
 			update_address(udev, 0);
-			/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-			if (hcd->driver->reset_device) {
-				status = hcd->driver->reset_device(hcd, udev);
-				if (status < 0) {
-					dev_err(&udev->dev, "Cannot reset "
-							"HCD device state\n");
-					break;
-				}
-			}
 			/* FALL THROUGH */
 		case -ENOTCONN:
 		case -ENODEV:
@@ -2999,13 +2973,24 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 
 	mutex_lock(&usb_address0_mutex);
 
-	/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-	/* Reset the device; full speed may morph to high speed */
-	/* FIXME a USB 2.0 device may morph into SuperSpeed on reset. */
-	retval = hub_port_reset(hub, port1, udev, delay);
-	if (retval < 0)		/* error or disconnect */
+	if ((hcd->driver->flags & HCD_USB3) && udev->config) {
+		/* FIXME this will need special handling by the xHCI driver. */
+		dev_dbg(&udev->dev,
+				"xHCI reset of configured device "
+				"not supported yet.\n");
+		retval = -EINVAL;
 		goto fail;
-	/* success, speed is known */
+//	} else if (!udev->config && oldspeed == USB_SPEED_SUPER) {
+//		/* Don't reset USB 3.0 devices during an initial setup */
+//		usb_set_device_state(udev, USB_STATE_DEFAULT);
+	} else {
+		/* Reset the device; full speed may morph to high speed */
+		/* FIXME a USB 2.0 device may morph into SuperSpeed on reset. */
+		retval = hub_port_reset(hub, port1, udev, delay);
+		if (retval < 0)		/* error or disconnect */
+			goto fail;
+		/* success, speed is known */
+	}
 	retval = -ENODEV;
 
 	if (oldspeed != USB_SPEED_UNKNOWN && oldspeed != udev->speed) {
@@ -3083,9 +3068,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 
 #endif /* CONFIG_MACH_QCA955x */
 
-/* --20140828 AVM/WKR don't exclude USB 3.0 --*/
-//	if (udev->speed != USB_SPEED_SUPER)
-
+	if (udev->speed != USB_SPEED_SUPER)
 		dev_info(&udev->dev,
 				"%s %s speed %sUSB device using %s and address %d\n",
 				(udev->config) ? "reset" : "new", speed, type,
@@ -3227,9 +3210,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 			msleep(10);
 			if (USE_NEW_SCHEME(retry_counter) && !(hcd->driver->flags & HCD_USB3))
 				break;
-		}
-/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
-		msleep (50);
+  		}
 
 		retval = usb_get_device_descriptor(udev, 8);
 		if (retval < 8) {
@@ -3966,8 +3947,7 @@ static int descriptors_changed(struct usb_device *udev,
 			changed = 1;
 			break;
 		}
-	
-	if (memcmp (buf, udev->rawdescriptors[index], old_length)
+		if (memcmp (buf, udev->rawdescriptors[index], old_length)
 				!= 0) {
 			dev_dbg(&udev->dev, "config index %d changed (#%d)\n",
 				index,
@@ -4029,7 +4009,6 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 {
 	struct usb_device		*parent_hdev = udev->parent;
 	struct usb_hub			*parent_hub;
-	struct usb_hcd			*hcd = bus_to_hcd(udev->bus);
 	struct usb_device_descriptor	descriptor = udev->descriptor;
 	int 				i, ret = 0;
 	int				port1 = udev->portnum;
@@ -4050,7 +4029,7 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 
 	set_bit(port1, parent_hub->busy_bits);
 	for (i = 0; i < SET_CONFIG_TRIES; ++i) {
-		
+
 		/* ep0 maxpacket size may change; let the HCD know about it.
 		 * Other endpoints will be handled by re-enumeration. */
 		usb_ep0_reinit(udev);
@@ -4073,17 +4052,6 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 	/* Restore the device's previous configuration */
 	if (!udev->actconfig)
 		goto done;
-
-	/* -- 20140828 AVM/WK use mutex for XHCI --*/
-	mutex_lock(&hcd->bandwidth_mutex);
-	ret = usb_hcd_alloc_bandwidth(udev, udev->actconfig, NULL, NULL);
-	if (ret < 0) {
-		dev_warn(&udev->dev,
-				"Busted HC?  Not enough HCD resources for "
-				"old configuration.\n");
-		mutex_unlock(&hcd->bandwidth_mutex);
-		goto re_enumerate;
-	}
 	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 			USB_REQ_SET_CONFIGURATION, 0,
 			udev->actconfig->desc.bConfigurationValue, 0,
@@ -4092,10 +4060,8 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 		dev_err(&udev->dev,
 			"can't restore configuration #%d (error=%d)\n",
 			udev->actconfig->desc.bConfigurationValue, ret);
-		mutex_unlock(&hcd->bandwidth_mutex);
 		goto re_enumerate;
-	}
-	mutex_unlock(&hcd->bandwidth_mutex);
+  	}
 	usb_set_device_state(udev, USB_STATE_CONFIGURED);
 
 	/* Put interfaces back into the same altsettings as before.
@@ -4105,8 +4071,7 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 	 * endpoint state.
 	 */
 	for (i = 0; i < udev->actconfig->desc.bNumInterfaces; i++) {
-		struct usb_host_config *config = udev->actconfig;
-		struct usb_interface *intf = config->interface[i];
+		struct usb_interface *intf = udev->actconfig->interface[i];
 		struct usb_interface_descriptor *desc;
 
 		desc = &intf->cur_altsetting->desc;
@@ -4115,15 +4080,8 @@ static int usb_reset_and_verify_device(struct usb_device *udev)
 			usb_enable_interface(udev, intf, true);
 			ret = 0;
 		} else {
-			/* Let the bandwidth allocation function know that this
-			 * device has been reset, and it will have to use
-			 * alternate setting 0 as the current alternate setting.
-			 */
-			intf->resetting_device = 1;
-
 			ret = usb_set_interface(udev, desc->bInterfaceNumber,
 					desc->bAlternateSetting);
-			intf->resetting_device = 0;
 		}
 		if (ret < 0) {
 			dev_err(&udev->dev, "failed to restore interface %d "

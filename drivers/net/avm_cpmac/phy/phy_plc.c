@@ -59,7 +59,7 @@ int avmnet_phy_plc_init(avmnet_module_t *this)
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET){
         plc->reset = this->initdata.phy.reset;
 
-#if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
+#if defined(CONFIG_MACH_ATHEROS)
         if(plc->reset < 100){
             /*--- Hängt nicht am Shift-Register => GPIO Resourcen anmelden ---*/
             plc->gpio.name = "plc_reset",
@@ -74,8 +74,6 @@ int avmnet_phy_plc_init(avmnet_module_t *this)
         }
 #endif
     }
-
-    sema_init(&(plc->mutex), 1);
 
     result = 0;
     for(i = 0; i < this->num_children; ++i){
@@ -92,13 +90,16 @@ int avmnet_phy_plc_init(avmnet_module_t *this)
 int avmnet_phy_plc_setup(avmnet_module_t *this)
 {
     int i, result;
-    struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
+    struct avmnet_phy_plc_context *plc;
 
     AVMNET_INFO("[%s] Setup on module %s called.\n", __func__, this->name);
 
     /*
      * do cunning setup-stuff
      */
+
+    plc = (struct avmnet_phy_plc_context *) this->priv;
+    sema_init(&(plc->mutex), 1);
     down(&(plc->mutex)); // should not be necessary, just to shut up reset_plc()
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET){
@@ -146,7 +147,7 @@ int avmnet_phy_plc_exit(avmnet_module_t *this)
 
     plc = (struct avmnet_phy_plc_context *) this->priv;
 
-#if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
+#if defined(CONFIG_MACH_ATHEROS)
         if(plc->reset < 100){
             release_resource(&(plc->gpio));
         }
@@ -170,23 +171,29 @@ int avmnet_phy_plc_setup_irq(avmnet_module_t *this __attribute__ ((unused)),
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int avmnet_phy_plc_reg_read(avmnet_module_t *this, unsigned int addr, unsigned int reg)
+unsigned int avmnet_phy_plc_reg_read(avmnet_module_t *this __attribute__ ((unused)),
+                                        unsigned int addr __attribute__ ((unused)),
+                                        unsigned int reg __attribute__ ((unused)))
 {
-    return this->parent->reg_read(this->parent, addr, reg);
+    return 0xffff;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_plc_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val)
+int avmnet_phy_plc_reg_write(avmnet_module_t *this __attribute__ ((unused)),
+                                unsigned int addr __attribute__ ((unused)),
+                                unsigned int reg __attribute__ ((unused)),
+                                unsigned int val __attribute__ ((unused)))
 {
-    return this->parent->reg_write(this->parent, addr, reg, val);
+    return -EINVAL;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_plc_lock(avmnet_module_t *this)
+int avmnet_phy_plc_lock(avmnet_module_t *this __attribute__ ((unused)))
 {
-    struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
+    struct avmnet_phy_plc_context *plc;
+    plc = (struct avmnet_phy_plc_context *) this->priv;
 
     return down_interruptible(&(plc->mutex));
 
@@ -195,9 +202,10 @@ int avmnet_phy_plc_lock(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_phy_plc_unlock(avmnet_module_t *this)
+void avmnet_phy_plc_unlock(avmnet_module_t *this __attribute__ ((unused)))
 {
-    struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
+    struct avmnet_phy_plc_context *plc;
+    plc = (struct avmnet_phy_plc_context *) this->priv;
 
     up(&(plc->mutex));
 }
@@ -237,46 +245,6 @@ int avmnet_phy_plc_poll(avmnet_module_t *this)
 {
     int i, result;
 
-#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953x)
-    {
-        avmnet_linkstatus_t status;
-        struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
-
-        status.Status = 0;
-
-        if ( ! plc->powerdown) {
-            uint16_t phyStatus, phyControl;
-
-            if(down_interruptible(&(plc->mutex))){
-                return -EINTR;
-            }
-
-            phyStatus  = avmnet_mdio_read(this, MDIO_STATUS);
-            phyControl = avmnet_mdio_read(this, MDIO_CONTROL);
-
-            AVMNET_TRC("{%s} %s phyControl 0x%x phyStatus 0x%x\n", __func__, this->name, phyControl, phyStatus);
-
-            // first check that  phy is not in power-down mode
-            if( ! (phyControl & MDIO_CONTROL_POWERDOWN)) {
-                status.Details.powerup = 1;
-
-                if (phyStatus & MDIO_STATUS_LINK) {
-                    status.Details.link = 1;
-
-                    if (phyControl & MDIO_CONTROL_FULLDUPLEX) {
-                        status.Details.fullduplex = 1;
-                    }
-
-                    status.Details.speed  = ((phyControl & MDIO_CONTROL_SPEEDSEL_MSB) >> 4);
-                    status.Details.speed |= ((phyControl & MDIO_CONTROL_SPEEDSEL_LSB) >> 13);
-                }
-            }
-            up(&(plc->mutex));
-        }
-        this->parent->set_status(this->parent, this->device_id, status);
-    }
-#endif
-
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->poll(this->children[i]);
         if(result < 0){
@@ -297,9 +265,9 @@ int avmnet_phy_plc_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_plc_powerdown(avmnet_module_t *this) {
-
-    struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
+int avmnet_phy_plc_powerdown(avmnet_module_t *this __attribute__ ((unused)))
+{
+    struct avmnet_phy_plc_context *plc;
 
     AVMNET_INFO("[%s] Powerdown on module %s called.\n", __func__, this->name);
 
@@ -307,6 +275,8 @@ int avmnet_phy_plc_powerdown(avmnet_module_t *this) {
         AVMNET_WARN("[%s] Module %s: no reset configured.\n", __func__, this->name);
         return 0;
     }
+
+    plc = (struct avmnet_phy_plc_context *) this->priv;
 
     if(down_interruptible(&(plc->mutex))){
         return -EINTR;
@@ -322,9 +292,9 @@ int avmnet_phy_plc_powerdown(avmnet_module_t *this) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_plc_powerup(avmnet_module_t *this) {
-
-    struct avmnet_phy_plc_context *plc = (struct avmnet_phy_plc_context *) this->priv;
+int avmnet_phy_plc_powerup(avmnet_module_t *this __attribute__ ((unused)))
+{
+    struct avmnet_phy_plc_context *plc;
 
     AVMNET_INFO("[%s] Powerup on module %s called.\n", __func__, this->name);
 
@@ -333,36 +303,14 @@ int avmnet_phy_plc_powerup(avmnet_module_t *this) {
         return 0;
     }
 
+    plc = (struct avmnet_phy_plc_context *) this->priv;
+
     if(down_interruptible(&(plc->mutex))){
         return -EINTR;
     }
 
     reset_plc(this, rst_off);
     plc->powerdown = 0;
-
-#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953x)
-    {
-        int i;
-
-        /*--- reset PHY ---*/
-        avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_AUTONEG_ENABLE | MDIO_CONTROL_RESET);
-        mdelay(100);
-
-        i = 0;
-        while((avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF) && (i < 10)){
-            ++i;
-            AVMNET_WARN("[%s] Waiting for PHY %s\n", __func__, this->name);
-            mdelay(1000);
-        }
-
-        if(i >= 10){
-            AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
-            return -EFAULT;
-        }
-        AVMNET_DEBUG(KERN_ERR "{%s} PHY_ID 0x%x 0x%x\n", __func__, 
-                avmnet_mdio_read(this, MDIO_PHY_ID1), avmnet_mdio_read(this, MDIO_PHY_ID2));
-    }
-#endif
 
     up(&(plc->mutex));
 

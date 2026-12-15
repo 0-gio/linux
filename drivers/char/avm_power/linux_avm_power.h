@@ -186,8 +186,7 @@ enum _powermanagment_device {
     powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_lte           = 21,       /*--- power_rate in Milliwatt ---*/
     powerdevice_loadrate2     = 22,       /*--- remote-cpu power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU ---*/    
-    powerdevice_dvbc          = 23,       /*--- power_rate in % (100 - % Idle-Wert) ---*/
-    powerdevice_maxdevices    = 24
+    powerdevice_maxdevices    = 23
 };
 #endif /*--- #if !defined(CONFIG_AVM_EVENT_20) ---*/
 
@@ -262,13 +261,13 @@ extern unsigned int avm_page_faultlink_cnt[NR_CPUS];
  * call by start of mm-fault-handler
 \*--------------------------------------------------------------------------------*/
 static inline void avm_page_statistic_fault_get(void) {
-    atomic_inc(&avm_page_faultlink[raw_smp_processor_id()]);
+    atomic_inc(&avm_page_faultlink[smp_processor_id()]);
 }
 /*--------------------------------------------------------------------------------*\
  * call by end of mm-fault-handler
 \*--------------------------------------------------------------------------------*/
 static inline void avm_page_statistic_fault_put(void) {
-    unsigned int cpu=  raw_smp_processor_id();
+    unsigned int cpu=  smp_processor_id();
     int max = atomic_dec_return(&avm_page_faultlink[cpu]) + 1;
 
     if(unlikely(max > avm_page_faultlink_max[cpu])) {

@@ -73,9 +73,8 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
 \*--------------------------------------------------------------------------------*/
 int avm_power_cpuidle_init(void){
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-	struct _avm_event_id_mask id_mask;
-    cpu_idle_eventhandle =  avm_event_source_register( "cpu_idle",
-												   avm_event_build_id_mask(&id_mask, 1, avm_event_id_cpu_idle),
+    cpu_idle_eventhandle =  avm_event_source_register( "cpu_idle", (
+                                                   (((unsigned long long) 1) << avm_event_id_cpu_idle)),
                                                    avmevent_cpu_idle_notify,
                                                    &pm_ressourceinfo
                                                    );

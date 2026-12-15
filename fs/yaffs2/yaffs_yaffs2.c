@@ -944,13 +944,14 @@ static inline int yaffs2_scan_chunk(struct yaffs_dev *dev,
 	int is_shrink;
 	int is_unlinked;
 	struct yaffs_ext_tags tags;
+	int result;
 	int alloc_failed = 0;
 	int chunk = blk * dev->param.chunks_per_block + chunk_in_block;
 	struct yaffs_file_var *file_var;
 	struct yaffs_hardlink_var *hl_var;
 	struct yaffs_symlink_var *sl_var;
 
-	yaffs_rd_chunk_tags_nand(dev, chunk, NULL, &tags);
+	result = yaffs_rd_chunk_tags_nand(dev, chunk, NULL, &tags);
 
 	/* Let's have a good look at this chunk... */
 
@@ -1100,7 +1101,10 @@ static inline int yaffs2_scan_chunk(struct yaffs_dev *dev,
 			 * invalid data until needed.
 			 */
 
-			yaffs_rd_chunk_tags_nand(dev, chunk, chunk_data, NULL);
+			result = yaffs_rd_chunk_tags_nand(dev,
+						  chunk,
+						  chunk_data,
+						  NULL);
 
 			oh = (struct yaffs_obj_hdr *)chunk_data;
 
@@ -1332,6 +1336,7 @@ int yaffs2_scan_backwards(struct yaffs_dev *dev)
 	int n_to_scan = 0;
 	enum yaffs_block_state state;
 	int c;
+	int deleted;
 	LIST_HEAD(hard_list);
 	struct yaffs_block_info *bi;
 	u32 seq_number;
@@ -1448,6 +1453,7 @@ int yaffs2_scan_backwards(struct yaffs_dev *dev)
 		/* get the block to scan in the correct order */
 		blk = block_index[block_iter].block;
 		bi = yaffs_get_block_info(dev, blk);
+		deleted = 0;
 
 		/* For each chunk in each block that needs scanning.... */
 		found_chunks = 0;

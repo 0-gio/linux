@@ -28,7 +28,7 @@ struct capi_pipe {
     struct completion complete;
     wait_queue_head_t *rx_wait_queue;
     wait_queue_head_t *tx_wait_queue;
-    void *Conn;
+    struct work_struct *scheduler_rx_work;
 };
 
 #define CAPI_VARIABLE_SIZE           0

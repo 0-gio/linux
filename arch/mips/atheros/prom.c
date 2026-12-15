@@ -90,7 +90,7 @@ void __init prom_free_prom_memory(void) {
 \*------------------------------------------------------------------------------------------*/
 //#define DEBUG_WLAN_DECT_CONFIG
 #if defined(DEBUG_WLAN_DECT_CONFIG)
-#define DBG_WLAN_DECT(arg...) printk(KERN_ERR arg)
+#define DBG_WLAN_DECT(arg...) printk(arg)
 #else
 #define DBG_WLAN_DECT(arg...) 
 #endif
@@ -98,7 +98,6 @@ void __init prom_free_prom_memory(void) {
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <linux/vmalloc.h>
-#include <linux/zlib.h>
 
 #if defined(CONFIG_SERIAL_8250)
 extern void serial_print(char *fmt, ...);
@@ -123,78 +122,36 @@ static void __init set_wlan_dect_config_address(unsigned int *pConfig) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, unsigned char *buffer, unsigned int bufferlen) {
+static int wlan_dect_read_config(int offset, unsigned int len, unsigned char *buffer) {
 
-    unsigned int readlen, status; 
-    unsigned int configlen = config->Len + sizeof(struct wlan_dect_config);     /*--- den Header mitlesen ---*/
-    unsigned char *tmpbuffer;
-    z_stream stream;
+    unsigned int readlen;
+    unsigned char *tmpbuffer = (unsigned char *)vmalloc(len + sizeof(unsigned int));       /*--- wir brauchen einen Buffer zum umkopieren ---*/
 
-    memset(&stream, 0, sizeof(stream));
-
-    tmpbuffer = vmalloc(configlen + sizeof(unsigned int));       /*--- wir brauchen einen Buffer zum umkopieren ---*/
     if (!tmpbuffer) {
-        printk(KERN_ERR "[%s] ERROR: no mem %d\n", __FUNCTION__, configlen);
+        printk("[%s] ERROR: no mem %d\n", __FUNCTION__, len);
         return -1;
     }
 
-    ath_urlader_mtd->read(ath_urlader_mtd, offset & ~1, configlen + sizeof(unsigned int), &readlen, tmpbuffer);
+    ath_urlader_mtd->read(  ath_urlader_mtd,
+                                offset & ~1, 
+                                len + sizeof(unsigned int),
+                                &readlen,
+                                tmpbuffer);
 
-    if (readlen != (configlen + sizeof(unsigned int))) {
-        printk(KERN_ERR"[%s] ERROR: read Data\n", __FUNCTION__);
+    if (readlen != (len + sizeof(unsigned int))) {
+        DBG_WLAN_DECT("[%s] ERROR: read Data\n", __FUNCTION__);
         return -5;
     }
 
-    if ((config->Type == WLAN_ZIP) || (config->Type == WLAN2_ZIP)) {
-        struct wlan_dect_config *pconfig;
+    memcpy(buffer, &tmpbuffer[offset & 1], len);
 
-        stream.workspace = vmalloc(zlib_deflate_workspacesize());
-        if ( ! stream.workspace) {
-            printk(KERN_ERR "[%s] no space for workspace\n", __func__);
-            return -7;
-        }
-
-        stream.data_type = Z_BINARY;
-        stream.total_in  = 0;
-
-        zlib_inflateInit(&stream);
-
-        memcpy(buffer, tmpbuffer, sizeof(struct wlan_dect_config));
-
-        stream.next_in  = tmpbuffer + sizeof(struct wlan_dect_config);
-        stream.avail_in = config->Len;
-
-        stream.next_out  = buffer + sizeof(struct wlan_dect_config);
-        stream.avail_out = bufferlen - sizeof(struct wlan_dect_config);
-
-        status = zlib_inflate(&stream, Z_SYNC_FLUSH);
-        switch (status) {
-            case Z_STREAM_END:
-                zlib_inflateEnd(&stream);
-            case Z_OK:
-                break;
-            default:
-                printk(KERN_ERR "[%s] ERROR: zlib_inflate Type %d %s %d\n", __func__, config->Type, stream.msg, status);
-        }
-        vfree(stream.workspace);
-
-        pconfig = (struct wlan_dect_config *)buffer;
-        pconfig->Len = stream.total_out;
-        if (config->Type == WLAN_ZIP) 
-            config->Type = pconfig->Type = WLAN;
-        else
-            config->Type = pconfig->Type = WLAN2;
-    } else {
-        memcpy(buffer, &tmpbuffer[offset & 1], config->Len + sizeof(struct wlan_dect_config));
-    }
     vfree(tmpbuffer);
 
 #if defined(DEBUG_WLAN_DECT_CONFIG) 
     {
         int x;
-        printk(KERN_ERR "0x");
-        for (x=0;x<config->Len;x++)
-            printk("%02x ", buffer[x]);
+        for (x=0;x<len;x++)
+            printk("0x%x ", buffer[x]);
         printk("\n");
     }
 #endif
@@ -224,7 +181,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
             DBG_WLAN_DECT("[%s] offset 0x%x readlen %d\n", __FUNCTION__, offset, readlen);
 
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
-                printk(KERN_ERR"[%s] ERROR: read wlan_dect_config\n", __FUNCTION__);
+                DBG_WLAN_DECT("[%s] ERROR: read wlan_dect_config\n", __FUNCTION__);
                 return -1;
             }
             memcpy(&config, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
@@ -233,26 +190,11 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
             switch (config.Version) {
 	            case 1:
                 case 2:
-                    if ((Type == WLAN) || (Type == WLAN2)) {
-                        if ((config.Type == WLAN_ZIP) || (config.Type == WLAN2_ZIP)) {
-                            int status = wlan_dect_read_config(&config, offset, buffer, len);
-                            if (status < 0) {
-                                DBG_WLAN_DECT("[%s]ERROR: read ZIP Data\n", __func__);
-                                return -6;
-                            }
-                            DBG_WLAN_DECT("{%s} Type %d config.Type %d\n", __func__, Type, config.Type);
-                            if (Type == config.Type)
-                                return 0;
-                        }
-                    }
                     if (Type != config.Type) {
-                        DBG_WLAN_DECT("[%s/%d] config.Type(%d) != Type(%d)\n", __FUNCTION__, __LINE__, config.Type, Type);
                         break;                      /*--- nächster Konfigeintrag ---*/
                     }
-                    if ( ! (len >= config.Len + sizeof(struct wlan_dect_config))) {
-                        DBG_WLAN_DECT("[%s/%d] config.Type(%d) != Type(%d)\n", __FUNCTION__, __LINE__, config.Type, Type);
+                    if (!(len >= config.Len + sizeof(struct wlan_dect_config)))
                         return -2;                  /*--- buffer zu klein ---*/
-                    }
                     DBG_WLAN_DECT("[%s] read ", __FUNCTION__);
                     switch (config.Type) {
                         case WLAN:
@@ -265,9 +207,6 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                         case DOCSIS:
                             DBG_WLAN_DECT("DOCSIS\n");
                             break;
-                        case DSL:
-                            DBG_WLAN_DECT("DSL\n");
-                            break;
                         case ZERTIFIKATE:
                             DBG_WLAN_DECT("ZERTIFIKATE\n");
                             break;
@@ -275,9 +214,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                             DBG_WLAN_DECT("Type unknown\n");
                             return -3;
                     }
-                    DBG_WLAN_DECT("[%s] ath_uralder_mtd='%s', offset=%d, len=%d \n", __FUNCTION__, ath_urlader_mtd->name, offset,config.Len + sizeof(struct wlan_dect_config));
-
-                    if (wlan_dect_read_config(&config, offset, buffer, len) < 0) {
+                    if (wlan_dect_read_config(offset, config.Len + sizeof(struct wlan_dect_config), buffer) < 0) {
                         DBG_WLAN_DECT("ERROR: read Data\n");
                         return -5;
                     }
@@ -356,12 +293,10 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
                 case 2:
                     switch (config.Type) {
                         case WLAN:
-                        case WLAN_ZIP:
                             strcat(buffer, "WLAN\n");
                             tmp = strlen("WLAN\n");
                             break;
                         case WLAN2:
-                        case WLAN2_ZIP:
                             strcat(buffer, "WLAN2\n");
                             tmp = strlen("WLAN2\n");
                             break;
@@ -372,10 +307,6 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
                         case DOCSIS:
                             strcat(buffer, "DOCSIS\n");
                             tmp = strlen("DOCSIS\n");
-                            break;
-                        case DSL:
-                            strcat(buffer, "DSL\n");
-                            tmp = strlen("DSL\n");
                             break;
                         case ZERTIFIKATE:
                             strcat(buffer, "ZERTIFIKATE\n");
@@ -422,7 +353,7 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
 int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
 
     struct wlan_dect_config config;
-    char *ConfigStrings[10] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS", "DSL" , "PROLIFIC", "WLAN_ZIP", "WLAN2_ZIP", "UNKNOWN"};
+    char *ConfigStrings[MAX_TYPE] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS", "DSL"};
     enum wlan_dect_type Type;
     char *p, *vbuffer, *map_buffer;
     struct file *fp;

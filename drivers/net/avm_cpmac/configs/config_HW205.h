@@ -38,7 +38,7 @@ avmnet_device_t *avmnet_hw205_avm_devices[] = {
 avmnet_module_t avmnet_hw205 ____cacheline_aligned =
 {
     .name           = "athmac",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata       = { .mac = { .flags = 0 }},
 
@@ -55,13 +55,10 @@ avmnet_module_t avmnet_hw205 ____cacheline_aligned =
 avmnet_module_t hw205_gmac0 ____cacheline_aligned =
 {
     .name           = "gmac0",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
-                                 AVMNET_CONFIG_FLAG_SGMII_ENABLE |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM |
                                  AVMNET_CONFIG_FLAG_BASEADDR_MDIO,
                         .base_addr = ATH_GE0_BASE, 
                         .base_mdio = ATH_GE1_BASE,
@@ -81,7 +78,6 @@ avmnet_module_t hw205_gmac0 ____cacheline_aligned =
     .status_changed = athmac_status_changed,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = scorpion_setup_hw,
 
     .reinit         = athgmac_reinit,   /*--- wird beim AR8033 für fast_reset bei Linkup genutzt ---*/
 
@@ -99,9 +95,7 @@ avmnet_module_t hw205_module_eth0 ____cacheline_aligned =
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
                                  | AVMNET_CONFIG_FLAG_IRQ
-                                 | AVMNET_CONFIG_FLAG_MDIOADDR
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX,
+                                 | AVMNET_CONFIG_FLAG_MDIOADDR,
                                  .mdio_addr = 0, 
                                  .irq = ATH_MISC_IRQ_ENET_LINK,
                                  .reset = 11

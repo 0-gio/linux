@@ -39,7 +39,7 @@
 #endif
 
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-static DEFINE_SPINLOCK(nmi_lock);
+static spinlock_t nmi_lock = SPIN_LOCK_UNLOCKED;
 
 /*--- #define FLASH_ACCESS_STATISTIC ---*/
 #if defined(FLASH_ACCESS_STATISTIC)
@@ -166,57 +166,14 @@ ar7240_flash_geom_t flash_geom_tbl[AR7240_FLASH_MAX_BANKS] = {
 
 static DECLARE_MUTEX(ar7240_flash_sem);
 
-#if !defined(CONFIG_NMI_ARBITER_WORKAROUND)
-static DEFINE_SPINLOCK(wd_lock);
-static unsigned int ControlMode;
-#endif/*--- #if !defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-/*--------------------------------------------------------------------------------*\
- * mode: 0x0: change to RESET-Mode
- *       0x1: change to NMI-Mode
-\*--------------------------------------------------------------------------------*/
-static void ar7240_change_wd_mode(unsigned int mode) {
-#if !defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    unsigned int control = ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL) & ATH_WD_ACT_MASK;
-    wmb();
-    if(mode == 0) {
-        ControlMode = control;
-    }
-    switch(control) {
-        case ATH_WD_ACT_NONE:
-        case ATH_WD_ACT_GP_INTR:
-            break;
-        case ATH_WD_ACT_NMI:
-            if(mode) {
-                break;
-            }
-            /*--- printk(KERN_ERR"%s -> reset-mode\n", __func__); ---*/
-            ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); 
-            wmb();
-            break;
-        case ATH_WD_ACT_RESET:
-            if(mode == 0) {
-                break;
-            }
-            if(ControlMode == control) {
-                break;
-            }
-            ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NMI); 
-            wmb();
-            /*--- printk(KERN_ERR"%s -> nmi-mode\n", __func__); ---*/
-            break;
-    }
-#endif/*--- #if !defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-}
 /*------------------------------------------------------------------------------------------*\
  * Locking API
 \*------------------------------------------------------------------------------------------*/
 void ar7240_flash_spi_down(void) {
   down(&ar7240_flash_sem);
-  ar7240_change_wd_mode(0); /*--- NMI trigger + happens: reset ---*/
 }
 
 void ar7240_flash_spi_up(void) {
-  ar7240_change_wd_mode(1); /*--- NMI trigger + happens: NMI-Handler ---*/
   up(&ar7240_flash_sem);
 }
 
@@ -255,7 +212,7 @@ static int ar7240_flash_erase(struct mtd_info *mtd,struct erase_info *instr) {
     ar7240_flash_spi_up();
 
     if (instr->callback) {
-        instr->state |= MTD_ERASE_DONE;
+	instr->state |= MTD_ERASE_DONE;
         instr->callback (instr);
     }
 #if defined(FLASH_ACCESS_STATISTIC)
@@ -463,13 +420,14 @@ static int __devinit ar7240_flash_probe(struct platform_device* pdev) {
 #ifdef MTD_AVM_PARTITION_PARSER
 	if (np > 0) {
 		/*-----------------------------------------------------------------*\
-		 * Partitionen gefunen, add_mtd_partions traegt diese als
+		 * Partitionenen gefunen, add_mtd_partions traegt diese als
 		 * mtds in 'mtd_table' ein
 		\*-----------------------------------------------------------------*/
 		add_mtd_partitions(mtd, mtd_parts, np);
 		return 0;
 
 	} else {
+
 		printk("[%s] No partitions found\n", __FUNCTION__);
 	}
 #endif
@@ -529,6 +487,7 @@ static int ar7240_flash_remove(struct platform_device *dev) {
 /*------------------------------------------------------------------------------------------*\
  * Primitives to implement flash operations (spi functions)
 \*------------------------------------------------------------------------------------------*/
+
 static void ar7240_spi_write_enable()  {
     do {
         ath_reg_wr_nf(ATH_SPI_FS, 1);
@@ -537,7 +496,6 @@ static void ar7240_spi_write_enable()  {
     ar7240_spi_bit_banger(ATH_SPI_CMD_WREN);             
     ar7240_spi_go();
 }
-
 static void ar7240_spi_poll(unsigned int locked) {
     int rd;                                                 
     /*--------------------------------------------------------------------------------*\
@@ -573,10 +531,8 @@ static void ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len) {
     spin_lock_irqsave(&nmi_lock, flags);
     cycles = get_cycles();
     ath_workaround_nmi_suspendresume(0x1 | 0x2);
-#else/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-    unsigned long flags;
-    spin_lock_irqsave(&wd_lock, flags);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+
     ar7240_spi_write_enable();
     ar7240_spi_bit_banger(ATH_SPI_CMD_PAGE_PROG);
     ar7240_spi_send_addr(addr);
@@ -598,9 +554,6 @@ static void ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len) {
     generic_stat(&write_stat, get_cycles() - cycles);
 #endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
     spin_unlock_irqrestore(&nmi_lock, flags);
-#else
-    ar7240_spi_done();
-    spin_unlock_irqrestore(&wd_lock, flags);
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 }
 
@@ -612,10 +565,7 @@ static void ar7240_spi_sector_erase(uint32_t addr) {
     unsigned long cycles __attribute__((unused));
     cycles = get_cycles();
     ath_workaround_nmi_suspendresume(0x1 | 0x4);
-#else/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-    unsigned long flags;
-    spin_lock_irqsave(&wd_lock, flags);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 	ar7240_spi_write_enable();
 	ar7240_spi_bit_banger(ATH_SPI_CMD_SECTOR_ERASE);
 	ar7240_spi_send_addr(addr);
@@ -635,9 +585,6 @@ static void ar7240_spi_sector_erase(uint32_t addr) {
 #if defined(FLASH_ACCESS_STATISTIC)
     generic_stat(&erase_stat, get_cycles() - cycles);
 #endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-#else
-    ar7240_spi_done();
-    spin_unlock_irqrestore(&wd_lock, flags);
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 }

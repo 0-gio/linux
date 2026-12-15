@@ -271,6 +271,7 @@ static void bitbang_work(struct work_struct *work)
 		struct spi_device	*spi;
 		unsigned		nsecs;
 		struct spi_transfer	*t = NULL;
+		unsigned		tmp;
 		unsigned		cs_change;
 		int			status;
 
@@ -286,6 +287,7 @@ static void bitbang_work(struct work_struct *work)
 		nsecs = 100;
 
 		spi = m->spi;
+		tmp = 0;
 		cs_change = 1;
 		status = 0;
 

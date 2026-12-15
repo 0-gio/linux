@@ -198,7 +198,7 @@ static void machine_stopped(void) {
 #else
 	restore_printk();
 #endif
-    /*--- printk_sync(KERN_ERR"%s cpu=%x\n", __func__, raw_smp_processor_id());  ---*/
+    /*--- printk_sync(KERN_ERR"%s cpu=%x\n", __func__, smp_processor_id());  ---*/
     init_leds();
     AVM_WATCHDOG_disable(0, NULL, 0);
     for(;;) {
@@ -211,7 +211,7 @@ static void machine_stopped(void) {
                 panic("chilled: t%d\n", temperature);
             }
             if(abs(temperature - old_temperature) > 3) {
-                printk(KERN_ERR"[%x]<machine stopped:t%d>\n", raw_smp_processor_id(), temperature);
+                printk(KERN_ERR"[%x]<machine stopped:t%d>\n", smp_processor_id(), temperature);
                 old_temperature = temperature;
             }
             toogle_leds();

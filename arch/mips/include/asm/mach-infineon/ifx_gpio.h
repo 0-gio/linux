@@ -118,7 +118,6 @@ enum {
     IFX_GPIO_MODULE_WLAN_PEACOCK_RESET,
     IFX_GPIO_MODULE_PLL,
     IFX_GPIO_MODULE_SHIFT_REG,
-    IFX_GPIO_MODULE_WLAN_OFFLOAD_SCRPN_UART,
     //  add more component in the future
     IFX_GPIO_MODULE_MAX,
     //  flag to init module during system bootup no matter whether this module is loaded or not
@@ -171,8 +170,7 @@ enum {
         "WLAN_OFFLOAD_WASP_RESET",          \
         "WLAN_PEACOCK_RESET",               \
         "PLL",                              \
-        "SHIFT_REG",                        \
-        "WLAN_OFFLOAD_SCRPN_UART"           \
+        "SHIFT_REG"                         \
     }
 
 

@@ -302,15 +302,6 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET
         }
     },
-    {
-        .name   = "gpio_avm_offload_scrpn_uart",
-        .value  =  31,
-        .param  = avm_hw_param_gpio_out_active_high,
-        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_WLAN_OFFLOAD_SCRPN_UART,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR| IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET
-        }
-    },
     /*----
     {
         .name   = "gpio_avm_offload_mac",

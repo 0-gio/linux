@@ -42,12 +42,12 @@
 #include "swi_ifx_common.h"
 #include "ifx_ppe_drv_wrapper.h"
 
-#ifdef CONFIG_AVM_PA
 struct avm_pa_virt_rx_dev *ppa_virt_rx_devs[MAX_PPA_PUSHTHROUGH_DEVICES];
 struct avm_pa_virt_tx_dev *ppa_virt_tx_devs[MAX_PPA_PUSHTHROUGH_DEVICES];
 EXPORT_SYMBOL(ppa_virt_rx_devs);
 EXPORT_SYMBOL(ppa_virt_tx_devs);
-#endif
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 
 unsigned int push_through_devs_supported_by_datapath = 0;
 EXPORT_SYMBOL(push_through_devs_supported_by_datapath);
@@ -94,7 +94,6 @@ EXPORT_SYMBOL(avm_dev_to_mac_nr);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#ifdef CONFIG_AVM_PA
 static void proc_avm_ata_dev_output(struct seq_file *m, void *data __maybe_unused){
 	char avm_ata_dev_name[NETDEV_NAME_LEN];
 
@@ -104,7 +103,6 @@ static void proc_avm_ata_dev_output(struct seq_file *m, void *data __maybe_unuse
 		seq_printf(m, "NONE");
 
 }
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -268,10 +266,7 @@ void ifx_proc_file_create(void) {
    proc_mkdir("eth", NULL);
 
    add_simple_proc_file( "eth/avm_wan_mode", NULL, proc_avm_wan_mode_output, NULL);
-
-#ifdef CONFIG_AVM_PA
    add_simple_proc_file( "eth/avm_ata_dev", NULL, proc_avm_ata_dev_output, NULL);
-#endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
    add_simple_proc_file( "eth/dbg", proc_dbg_input, proc_dbg_output, &g_dbg_datapath);
@@ -380,11 +375,9 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
 	AVMNET_INFO("[%s] %s\n", __func__, devname);
 
     for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; i++){
-#ifdef CONFIG_AVM_PA
         struct avm_pa_pid_hwinfo *hw_info = NULL;
         if (avmnet_hw_config_entry->avm_devices[i]->device)
                 hw_info = avm_pa_pid_get_hwinfo(avmnet_hw_config_entry->avm_devices[i]->device->avm_pa.devinfo.pid_handle);
-#endif
 
     	if (avmnet_hw_config_entry->avm_devices[i]->device_name &&
     	        ( strncmp( avmnet_hw_config_entry->avm_devices[i]->device_name, devname, NETDEV_NAME_LEN ) == 0)) {
@@ -393,13 +386,11 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
     	        // add if to wan_phy_mask
     		    wan_phy_mask |= ( 1 << avmnet_hw_config_entry->avm_devices[i]->mac_module->initdata.mac.mac_nr );
 
-#ifdef CONFIG_AVM_PA
     		    //set ATA FLAG in AVM_PA HWINFO
     		    if (hw_info){
                 	AVMNET_INFO("[%s] set hw info ATA\n", __func__);
                     hw_info->flags |= AVMNET_DEVICE_IFXPPA_ETH_WAN;
     		    }
-#endif
 
     	    }
 
@@ -409,7 +400,6 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
             }
 
     	} else {
-#ifdef CONFIG_AVM_PA
             //reset ATA FLAG in AVM_PA HWINFO
             if ( avmnet_hw_config_entry->avm_devices[i]->mac_module
                     && hw_info
@@ -417,7 +407,6 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
                 AVMNET_INFO("[%s] reset hw info ATA\n", __func__);
                 hw_info->flags &= ~AVMNET_DEVICE_IFXPPA_ETH_WAN;
             }
-#endif
 
     	    // register ATA DEV in MULTICAST-Device-Group
             if(avmnet_hw_config_entry->avm_devices[i]->device != NULL) { /* NULL before netdev initialization */
@@ -431,39 +420,36 @@ EXPORT_SYMBOL(avmnet_swi_ifx_common_set_ethwan_dev_by_name);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_AVM_PA
 int avmnet_swi_ifx_common_get_ethwan_ata_devname( char *devname ) {
 	int i;
 	int wan_phy_mask = 0;
 
-	for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; i++){
-		struct avm_pa_pid_hwinfo *hw_info = NULL;
+    for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; i++){
+        struct avm_pa_pid_hwinfo *hw_info = NULL;
 
-		if ( !avmnet_hw_config_entry->avm_devices[i]->mac_module )
-			continue;
+   	    if ( !avmnet_hw_config_entry->avm_devices[i]->mac_module )
+   	        continue;
 
-		if (avmnet_hw_config_entry->avm_devices[i]->device)
-			hw_info = avm_pa_pid_get_hwinfo(avmnet_hw_config_entry->avm_devices[i]->device->avm_pa.devinfo.pid_handle);
+   	    if (avmnet_hw_config_entry->avm_devices[i]->device)
+            hw_info = avm_pa_pid_get_hwinfo(avmnet_hw_config_entry->avm_devices[i]->device->avm_pa.devinfo.pid_handle);
 
-		if (hw_info && (hw_info->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN)){
+ 		if (hw_info && (hw_info->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN)){
 
-			wan_phy_mask = ( 1 << avmnet_hw_config_entry->avm_devices[i]->mac_module->initdata.mac.mac_nr );
+   		    wan_phy_mask = ( 1 << avmnet_hw_config_entry->avm_devices[i]->mac_module->initdata.mac.mac_nr );
 
-			if ( avmnet_hw_config_entry->avm_devices[i]->device_name )
-				snprintf(devname, NETDEV_NAME_LEN , "%s", avmnet_hw_config_entry->avm_devices[i]->device_name );
+ 		    if ( avmnet_hw_config_entry->avm_devices[i]->device_name )
+                snprintf(devname, NETDEV_NAME_LEN , "%s", avmnet_hw_config_entry->avm_devices[i]->device_name );
 
-			return wan_phy_mask;
-		}
-	}
+            return wan_phy_mask;
+ 		}
+    }
 
-	*devname = 0;
-	return 0;
+    *devname = 0;
+    return 0;
 }
 EXPORT_SYMBOL(avmnet_swi_ifx_common_get_ethwan_ata_devname);
-#endif
 
 
-#ifdef CONFIG_AVM_PA
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define PUSHTHROUGH_DATA_PATH_NOT_READY   2
@@ -721,7 +707,6 @@ void ifx_ppa_show_virtual_devices(struct seq_file *seq){
     return;
 }
 EXPORT_SYMBOL(ifx_ppa_show_virtual_devices);
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -830,9 +815,7 @@ int avmnet_set_wan_tx_rate_shaping( unsigned int kbps ){
     } else if (avm_wan_mode == AVM_WAN_MODE_ATM) {
         dbg("wan_tx_rate_shaping not supported in ATM Mode, tx acl will be disabled\n" );
 
-#ifdef CONFIG_AVM_PA
         avm_pa_disable_atm_hw_tx_acl();
-#endif
         res = 1;
         goto EXIT_RS;
 
@@ -887,9 +870,7 @@ int avmnet_disable_wan_tx_rate_shaping(void){
 
     } else if (avm_wan_mode == AVM_WAN_MODE_ATM) {
         dbg(" disable rate shaping in ATM devices, tx acl will be (re)enabled\n" );
-#ifdef CONFIG_AVM_PA
         avm_pa_enable_atm_hw_tx_acl();
-#endif
     }
 
 EXIT_RS:
@@ -960,9 +941,7 @@ int avmnet_set_wan_tx_queue_rate_shaping( unsigned int qid, unsigned int kbps ){
     } else if (avm_wan_mode == AVM_WAN_MODE_ATM) {
 
         dbg("wan_tx_rate_shaping not supported in ATM Mode, tx acl will be disabled\n" );
-#ifdef CONFIG_AVM_PA
         avm_pa_disable_atm_hw_tx_acl();
-#endif
         res = 1;
         goto EXIT_RS;
 

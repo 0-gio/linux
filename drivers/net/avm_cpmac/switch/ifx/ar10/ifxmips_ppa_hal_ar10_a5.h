@@ -91,7 +91,7 @@
 #define MAX_CLASSIFICATION_ENTRIES              32
 #define MAX_6RD_TUNNEL_ENTRIES                  4
 #define MAX_DSLITE_TUNNEL_ENTRIES               4
-#define MAX_WAN_QOS_QUEUES                      8
+
 
 /*
  *  DWORD-Length of Memory Blocks
@@ -314,9 +314,7 @@
 /*
  *  Helper Macro
  */
-#ifndef NUM_ENTITY
-#define NUM_ENTITY ARRAY_SIZE
-#endif
+#define NUM_ENTITY(x)                           (sizeof(x) / sizeof(*(x)))
 #define BITSIZEOF_UINT32                        (sizeof(uint32_t) * 8)
 #define BITSIZEOF_UINT16                        (sizeof(uint16_t) * 8)
 

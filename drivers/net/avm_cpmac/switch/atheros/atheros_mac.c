@@ -16,7 +16,6 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
-#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <asm/byteorder.h>
@@ -119,13 +118,9 @@ void athrs_sgmii_res_cal(void) {
 	reversed_sgmii_value &= 0xf;
 
 	// To Check the locking of the SGMII PLL
-	read_data = (ath_reg_rd(SGMII_SERDES_ADDRESS) & ~SGMII_SERDES_RES_CALIBRATION_MASK) | 
-        SGMII_SERDES_RES_CALIBRATION_SET(reversed_sgmii_value);
+	read_data = (ath_reg_rd(SGMII_SERDES_ADDRESS) & ~SGMII_SERDES_RES_CALIBRATION_MASK) | SGMII_SERDES_RES_CALIBRATION_SET(reversed_sgmii_value);
 	ath_reg_wr(SGMII_SERDES_ADDRESS, read_data);
-	ath_reg_wr(ETH_SGMII_SERDES_ADDRESS, 
-            ETH_SGMII_SERDES_EN_LOCK_DETECT_MASK | 
-            ETH_SGMII_SERDES_PLL_REFCLK_SEL_MASK | 
-            ETH_SGMII_SERDES_EN_PLL_MASK);
+	ath_reg_wr(ETH_SGMII_SERDES_ADDRESS, ETH_SGMII_SERDES_EN_LOCK_DETECT_MASK | ETH_SGMII_SERDES_PLL_REFCLK_SEL_MASK | ETH_SGMII_SERDES_EN_PLL_MASK);
 
     AVMNET_DEBUG("{%s} SGMII_SERDES_CTRL 0x%x\n", __func__,  ath_reg_rd(SGMII_SERDES_ADDRESS));
 
@@ -141,7 +136,7 @@ void athrs_sgmii_res_cal(void) {
                              );
 
         sgmii_serdes_ctl |= ( SGMII_SERDES_CDR_BW_SET(3) |
-			                  SGMII_SERDES_TX_DR_CTRL_SET(1) |        /*--- 600mV Amplitude ---*/
+			                  SGMII_SERDES_TX_DR_CTRL_SET(4) |        /*--- 900mV Amplitude ---*/
 			                  SGMII_SERDES_PLL_BW_SET(1) |
                               SGMII_SERDES_EN_SIGNAL_DETECT_SET(1) |
                               SGMII_SERDES_FIBER_SDO_SET(1) |
@@ -154,85 +149,13 @@ void athrs_sgmii_res_cal(void) {
 
     AVMNET_DEBUG("{%s} SGMII_SERDES_CTRL 0x%x\n", __func__,  ath_reg_rd(SGMII_SERDES_ADDRESS));
 
-	ath_reg_rmw_clear(ATH_RST_RESET, ATH_RESET_GE1_PHY);
+	ath_reg_rmw_clear(ATH_RESET, ATH_RESET_GE1_PHY);
 	udelay(500);
-	ath_reg_rmw_clear(ATH_RST_RESET, ATH_RESET_GE0_PHY);
+	ath_reg_rmw_clear(ATH_RESET, ATH_RESET_GE0_PHY);
 
 	while (!(ath_reg_rd(SGMII_SERDES_ADDRESS) & SGMII_SERDES_LOCK_DETECT_STATUS_MASK));
 }
 #endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) ---*/
-
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
-void athrs_sgmii_res_cal(void) {
-
-	unsigned int v;
-	unsigned int reversed_sgmii_value;
-	unsigned int i=0;
-	unsigned int vco_fast,vco_slow;
-	unsigned int startValue=0, endValue=0;
-
-	ath_reg_wr (ATH_PLL_ETH_SGMII_SERDES, 
-            ATH_PLL_ETH_SGMII_SERDES_EN_LOCK_DETECT_MASK | ATH_PLL_ETH_SGMII_SERDES_PLL_EN_MASK);
-
-	v = ath_reg_rd (ATH_GMAC_SGMII_SERDES);
-
-    // [GJu] Diese Bits sind laut Datenblatt reserviert. Im Zweifel kommt immer 0 raus ..
-	vco_fast = ATH_GMAC_SGMII_SERDES_VCO_FAST_GET (v);
-	vco_slow = ATH_GMAC_SGMII_SERDES_VCO_SLOW_GET (v);
-
-	/* set resistor Calibration from 0000 -> 1111 */
-	for (i = 0; i < 0x10; i++) {
-		v = (ath_reg_rd ( ATH_GMAC_SGMII_SERDES) & ~ATH_GMAC_SGMII_SERDES_RES_CALIBRATION_MASK) | 
-            ATH_GMAC_SGMII_SERDES_RES_CALIBRATION_SET (i); 
-		ath_reg_wr (ATH_GMAC_SGMII_SERDES, v);
-		udelay (50);
-		v = ath_reg_rd (ATH_GMAC_SGMII_SERDES);
-
-		if ( (ATH_GMAC_SGMII_SERDES_VCO_FAST_GET (v) != vco_fast) || 
-                 (ATH_GMAC_SGMII_SERDES_VCO_SLOW_GET (v) != vco_slow) ) {
-			if (startValue == 0) {
-				startValue = endValue = i;
-			} else {
-				endValue = i;
-			}
-		}
-
-		vco_fast = ATH_GMAC_SGMII_SERDES_VCO_FAST_GET (v);
-		vco_slow = ATH_GMAC_SGMII_SERDES_VCO_SLOW_GET (v);		
-	}
-	
-	if (0 == startValue) {
-		/* No boundary found, use middle value for resistor calibration value */
-		reversed_sgmii_value = 0x7;
-	} else { 
-		/* get resistor calibration from the middle of boundary */
-		reversed_sgmii_value = (startValue + endValue) / 2; 
-	}
-
-	v = (ath_reg_rd ( ATH_GMAC_SGMII_SERDES) & ~ATH_GMAC_SGMII_SERDES_RES_CALIBRATION_MASK) | 
-        ATH_GMAC_SGMII_SERDES_RES_CALIBRATION_SET (reversed_sgmii_value);
-
-	ath_reg_wr (ATH_GMAC_SGMII_SERDES, v);
-
-	ath_reg_wr ( ATH_PLL_ETH_SGMII_SERDES,  
-            ATH_PLL_ETH_SGMII_SERDES_EN_LOCK_DETECT_MASK | 
-            ATH_PLL_ETH_SGMII_SERDES_PLL_EN_MASK );
-
-	ath_reg_rmw_set ( ATH_GMAC_SGMII_SERDES,
-			ATH_GMAC_SGMII_SERDES_CDR_BW_SET           (3) |
-			ATH_GMAC_SGMII_SERDES_TX_DR_CTRL_SET       (1) |          /*--- 600mV ---*/
-			ATH_GMAC_SGMII_SERDES_PLL_BW_SET           (1) |
-			ATH_GMAC_SGMII_SERDES_EN_SIGNAL_DETECT_SET (1) |
-			ATH_GMAC_SGMII_SERDES_FIBER_SDO_SET        (1) |
-			ATH_GMAC_SGMII_SERDES_VCO_REG_SET          (3) );
-
-	ath_reg_rmw_clear ( ATH_RST_RESET, ATH_RESET_GE1_PHY);      /*--- SGMII-Reset ---*/
-	udelay (500);
-	ath_reg_rmw_clear ( ATH_RST_RESET, ATH_RESET_GE0_PHY);      /*--- SGMII-Reset ---*/
-
-	while (!(ath_reg_rd (ATH_GMAC_SGMII_SERDES) & ATH_GMAC_SGMII_SERDES_LOCK_DETECT_STATUS_MASK)) ;
-}
-#endif /*--- #if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -276,8 +199,37 @@ static int athr_gmac_do_ioctl(struct net_device *dev __attribute__((unused)),str
   
   return ret;
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void athr_gmac_vet_tx_len_per_pkt(unsigned int *len) {
+    unsigned int l;
+
+    /* make it into words */
+    l = *len & ~3;
+
+    /* 
+    * Not too small 
+    */
+    if (l < ATHR_GMAC_TX_MIN_DS_LEN) {
+        l = ATHR_GMAC_TX_MIN_DS_LEN;
+    }
+    else {
+    /* Avoid len where we know we will deadlock, that
+    * is the range between fif_len/2 and the MTU size
+    */
+        if (l > ATHR_GMAC_TX_FIFO_LEN/2) {
+            if (l < ATHR_GMAC_TX_MTU_LEN)
+                l = ATHR_GMAC_TX_MTU_LEN;
+            else if (l > ATHR_GMAC_TX_MAX_DS_LEN)
+                l = ATHR_GMAC_TX_MAX_DS_LEN;
+            *len = l;
+        }
+    }
+}
 #endif
 
+int fifo_3 = 0x1f00140;     /*--- "fifo cfg 3 settings" ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int athmac_setup(avmnet_module_t *this) {
@@ -285,55 +237,37 @@ int athmac_setup(avmnet_module_t *this) {
     int i, result;
     
     AVMNET_INFO("[%s] Setup on module %s called.\n", __func__, this->name);
+    
+    if (0 == fifo_3)
+        fifo_3 = 0x000001ff | ((ATHR_GMAC_TX_FIFO_LEN - CONFIG_ATHR_GMAC_LEN_PER_TX_DS)/4)<<16;
 
     /*--- reset Hardware ---*/
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
-    ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
-#else /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
-    ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
-    mdelay(50);
-    ath_reg_rmw_clear(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
-    mdelay(200);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_QCA95xx) ---*/
-    ath_reg_rmw_set(ATH_RST_RESET, 
-            ATH_RESET_GE0_MAC | 
-            ATH_RESET_GE1_MAC | 
-            ATH_RESET_GE0_MDIO | 
-            ATH_RESET_GE1_MDIO);
-    mdelay(100);
-    ath_reg_rmw_clear(ATH_RST_RESET, 
-            ATH_RESET_GE0_MAC | 
-            ATH_RESET_GE1_MAC | 
-            ATH_RESET_GE0_MDIO | 
-            ATH_RESET_GE1_MDIO);
-
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
-    ath_reg_wr ( ATH_PLL_ETH_SGMII_SERDES, 
-            ATH_PLL_ETH_SGMII_SERDES_PLL_REFCLK_SEL_SET(1) | 
-            ATH_PLL_ETH_SGMII_SERDES_EN_LOCK_DETECT_SET(1) );
-
-    {
-        unsigned int usb_clock, switch_source = ath_reg_rd (ATH_PLL_SWITCH_CLOCK_CONTROL);
-
-        usb_clock = switch_source & ATH_PLL_SWITCH_CLOCK_CONTROL_USB_REFCLK_FREQ_SEL_MASK;
-
-        switch_source = usb_clock | ATH_PLL_SWITCH_CLOCK_CONTROL_MDIO_CLK_SEL1_1_SET (1);
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
-        switch_source |= 
-            ATH_PLL_SWITCH_CLOCK_CONTROL_OEN_CLK125M_SEL_SET (1) | 
-            ATH_PLL_SWITCH_CLOCK_CONTROL_EN_PLL_TOP_SET      (1) ;
-
-        if (0x200 == usb_clock) {
-            switch_source |= ATH_PLL_SWITCH_CLOCK_CONTROL_SWITCHCLK_SEL_SET (1);
-        }
-#endif
-
-        ath_reg_wr (ATH_PLL_SWITCH_CLOCK_CONTROL, switch_source);
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X)
+    ath_reg_rmw_set(ATH_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
+#if 0
+    if ( ! is_qca9556()) {      /*--- beim qca9556 bleibt das analoge Interface im Reset ---*/
+        mdelay(50);
+        ath_reg_rmw_clear(ATH_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
+        mdelay(200);
     }
+#endif
+#else /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
+    ath_reg_rmw_set(ATH_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
+    mdelay(50);
+    ath_reg_rmw_clear(ATH_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
+    mdelay(200);
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
+    ath_reg_rmw_set(ATH_RESET, ATH_RESET_GE0_MAC | ATH_RESET_GE1_MAC | ATH_RESET_GE0_MDIO | ATH_RESET_GE1_MDIO);
+    mdelay(100);
+    ath_reg_rmw_clear(ATH_RESET, ATH_RESET_GE0_MAC | ATH_RESET_GE1_MAC | ATH_RESET_GE0_MDIO | ATH_RESET_GE1_MDIO);
+
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X)
+    ath_reg_wr(ETH_SGMII_SERDES_ADDRESS, ETH_SGMII_SERDES_PLL_REFCLK_SEL_SET(1) | ETH_SGMII_SERDES_EN_LOCK_DETECT_SET(1));
+    ath_reg_wr(SWITCH_CLOCK_SPARE_ADDRESS, 0x520);
+
     athrs_sgmii_res_cal();
-#endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA955X) ---*/
+#endif /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
+
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
@@ -346,69 +280,6 @@ int athmac_setup(avmnet_module_t *this) {
 
     return 0;
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
-int athmac_setup_hw219(avmnet_module_t *this) {
-
-    int i, result;
-    
-    AVMNET_INFO("[%s] Setup on module %s called.\n", __func__, this->name);
-
-    /*--- reset Hardware ---*/
-    ath_reg_rmw_set( ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY );    /*--- SGMII-Reset / SGMII-Analog-Reset ---*/
-    ath_reg_rmw_set( ATH_RST_RESET, 
-                     ATH_RESET_GE1_MDIO |
-                     ATH_RESET_GE0_MDIO | 
-                     ATH_RESET_GE1_MAC  | 
-                     ATH_RESET_GE0_MAC  | 
-                     ATH_RESET_ETH_SWITCH_ANALOG_RESET );
-    mdelay(10);
-    ath_reg_rmw_set ( ATH_RST_RESET, ATH_RESET_ETH_SWITCH_RESET );
-
-    {
-        unsigned int v, usb_clock;
-
-        usb_clock = v = ath_reg_rd (ATH_PLL_SWITCH_CLOCK_CONTROL) & 
-                                    ATH_PLL_SWITCH_CLOCK_CONTROL_USB_REFCLK_FREQ_SEL_MASK;
-
-        v |= ATH_PLL_SWITCH_CLOCK_CONTROL_OEN_CLK125M_SEL_SET (1) |
-             ATH_PLL_SWITCH_CLOCK_CONTROL_EN_PLL_TOP_SET      (1) |
-             ATH_PLL_SWITCH_CLOCK_CONTROL_MDIO_CLK_SEL1_1_SET (1);
-
-        if (0x200 == usb_clock) {
-            v |= ATH_PLL_SWITCH_CLOCK_CONTROL_SWITCHCLK_SEL_SET (1);
-        }
-
-        ath_reg_wr (ATH_PLL_SWITCH_CLOCK_CONTROL, v);
-    }
-
-    mdelay (100);
-    ath_reg_rmw_clear( ATH_RST_RESET, 
-                       ATH_RESET_GE1_MDIO | 
-                       ATH_RESET_GE0_MDIO | 
-                       ATH_RESET_GE1_MAC  | 
-                       ATH_RESET_GE0_MAC  | 
-                       ATH_RESET_GE0_PHY  |    /*--- SGMII-Reset ---*/ 
-                       ATH_RESET_GE1_PHY  |    /*--- SGMII-Analog-Reset ---*/
-                       ATH_RESET_ETH_SWITCH_RESET );
-    mdelay (10);
-    ath_reg_rmw_clear( ATH_RST_RESET, ATH_RESET_ETH_SWITCH_ANALOG_RESET );
-    mdelay (10);
-
-    for(i = 0; i < this->num_children; ++i){
-        result = this->children[i]->setup(this->children[i]);
-        if(result != 0){
-            // handle error
-        }
-    }
-
-    avmnet_cfg_register_module (this);
-
-    return 0;
-}
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

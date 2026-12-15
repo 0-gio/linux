@@ -22,7 +22,7 @@
 #endif
 #if defined(CONFIG_MIPS_UR8)
     #include <ur8_clk.h>
-#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
+#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
     #include <atheros.h>
     #include <asm/mach_avm.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
@@ -42,11 +42,11 @@
     #define CPU_CLOCK           ath_cpu_freq
     #define BUS_CLOCK           ath_ddr_freq
     #define WORTBREITE          16
-#elif defined(CONFIG_MACH_AR934x)  || defined(CONFIG_MACH_QCA953x)
+#elif defined(CONFIG_MACH_AR934x) 
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          (is_ar9341() ? 16 : 32)
-#elif defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
+#elif defined(CONFIG_MACH_QCA955x)
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          16
@@ -934,7 +934,7 @@ static int do_help(char *buf, char **start, off_t off, int count, int *eof, void
     len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_read -> Lantiq Read Bench\n");
     len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_write-> Lantiq Schreib Bench\n");
     len += sprintf(buf + off + len, "\n");
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
     len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros_pctrace  ->  performance counter log (on idle)\n");
     len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros__hogging ->  ddr hogging test\n");
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
@@ -1058,7 +1058,7 @@ static int do_dettmer_write(char *buf, char **start, off_t off, int count, int *
 /*------------------------------------------------------------------------------------------*\
  * ATHEROS
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
 
 #define DDRMON_CTL_CLEAR_ALL_CNT            (1 << 0)
 #define DDRMON_CTL_CLEAR_MAX_LATENCY_CNT    (1 << 1)
@@ -1361,7 +1361,7 @@ void early_membench(void) {
 \*------------------------------------------------------------------------------------------*/
 static struct proc_dir_entry *dir;
 
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
 static struct proc_dir_entry *ath_pctrace;
 #endif
 
@@ -1379,7 +1379,7 @@ int __init avm_membench_init(void) {
     create_proc_read_entry("do_write",         0, dir, do_write, NULL);
     create_proc_read_entry("do_dettmer_read",  0, dir, do_dettmer_read, NULL);
     create_proc_read_entry("do_dettmer_write", 0, dir, do_dettmer_write, NULL);
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
     ath_pctrace = create_proc_entry("do_atheros_hogging", 0222, dir);
     if (ath_pctrace) {
         ath_pctrace->write_proc = do_atheros_hogging;
@@ -1404,7 +1404,7 @@ void avm_membench_exit(void) {
     remove_proc_entry("do_write",         dir);
     remove_proc_entry("do_dettmer_read",  dir);
     remove_proc_entry("do_dettmer_write", dir);
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#ifdef CONFIG_MACH_AR934x
     remove_proc_entry("do_atheros_hogging", dir);
     remove_proc_entry("do_atheros_pctrace", dir);
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/

@@ -32,11 +32,11 @@ avmnet_device_t avmnet_hw201v2_avm_device_plc ____cacheline_aligned =
    .device_setup_priv = athr_gmac_setup_eth_priv,
 };
 
-avmnet_device_t avmnet_hw201v2_avm_device_eth1 ____cacheline_aligned =
+avmnet_device_t avmnet_hw201v2_avm_device_eth0 ____cacheline_aligned =
 {
    .device            = NULL,
-   .device_name       = "eth1",
-   .external_port_no  = 1,
+   .device_name       = "eth0",
+   .external_port_no  = 2,
    .device_ops        = {
                           /*--- .ndo_get_stats        = athr_gmac_get_stats, ---*/
                           .ndo_open             = avmnet_netdev_open,
@@ -46,17 +46,17 @@ avmnet_device_t avmnet_hw201v2_avm_device_eth1 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &HW201v2_gmac1,
-   .vlanID            = 3, // GMAC1, SW MAC 3
+   .vlanID            = 3, // GMAC1, SW MAC 1
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
 };
 
-avmnet_device_t avmnet_hw201v2_avm_device_eth0 ____cacheline_aligned =
+avmnet_device_t avmnet_hw201v2_avm_device_eth1 ____cacheline_aligned =
 {
    .device            = NULL,
-   .device_name       = "eth0",
-   .external_port_no  = 0,
+   .device_name       = "eth1",
+   .external_port_no  = 1,
    .device_ops        = {
                           /*--- .ndo_get_stats        = athr_gmac_get_stats, ---*/
                           .ndo_open             = avmnet_netdev_open,
@@ -127,7 +127,6 @@ avmnet_module_t HW201v2_gmac1 ____cacheline_aligned =
     .poll           = athmac_poll,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = wasp_virian_setup_hw,
 
     .parent         = &avmnet_HW201v2,
     .num_children   = 1,
@@ -226,8 +225,8 @@ avmnet_module_t HW201v2_module_plc ____cacheline_aligned =
 
 avmnet_module_t HW201v2_module_eth0 ____cacheline_aligned =
 {
-    .name           = "ar803x1",
-    .device_id      = &avmnet_hw201v2_avm_device_eth1,
+    .name           = "ar803x0",
+    .device_id      = &avmnet_hw201v2_avm_device_eth0,
     .type           = avmnet_modtype_phy,
     .priv           = NULL,
     .initdata.phy   = {
@@ -250,8 +249,8 @@ avmnet_module_t HW201v2_module_eth0 ____cacheline_aligned =
 
 avmnet_module_t HW201v2_module_eth1 ____cacheline_aligned =
 {
-    .name           = "ar803x0",
-    .device_id      = &avmnet_hw201v2_avm_device_eth0,
+    .name           = "ar803x1",
+    .device_id      = &avmnet_hw201v2_avm_device_eth1,
     .type           = avmnet_modtype_phy,
     .priv           = NULL,
     .initdata.phy   = {

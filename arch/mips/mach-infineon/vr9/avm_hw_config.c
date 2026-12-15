@@ -17,7 +17,6 @@
 #include "avm_hw_config_hw203.h"
 #include "avm_hw_config_hw209.h"
 #include "avm_hw_config_hw212.h"
-#include "avm_hw_config_hw218.h"
 
 
 extern void prom_printf(const char * fmt, ...);
@@ -38,7 +37,6 @@ struct _avm_hw_config_table avm_hw_config_tables[] = {
     { .hwrev = 203,                .table = avm_hardware_config_hw203 },          /*--- FRITZ!Box Fon 7362 SL (identische GPIOs zur 7362) ---*/
     { .hwrev = 209,                .table = avm_hardware_config_hw209 },          /*--- FRITZ!Box Fon 7412 ---*/
     { .hwrev = 212,                .table = avm_hardware_config_hw212 },          /*--- FRITZ!Box Fon 3490 ---*/
-    { .hwrev = 218,                .table = avm_hardware_config_hw218 },          /*--- FRITZ!Box Fon 7430 ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 

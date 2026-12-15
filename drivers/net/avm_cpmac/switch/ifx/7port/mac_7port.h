@@ -26,6 +26,12 @@ int avmnet_mac_vr9_resume(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_mac_vr9_reinit(avmnet_module_t *this);
 void avmnet_mac_vr9_disable_all(void);
 
+#define MAC_MODE_AUTO       0
+#define MAC_MODE_MII        1
+#define MAC_MODE_RMII       2
+#define MAC_MODE_GMII       3
+#define MAC_MODE_RGMII_100  4
+#define MAC_MODE_RGMII_1000 5
 
 struct avmnet_mac_vr9_context
 {

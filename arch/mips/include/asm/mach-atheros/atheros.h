@@ -38,15 +38,9 @@
 
 #define is_wasp()	(0)
 
+
 #define is_qca955x()	(0)
-#define is_qca9556()    (0)
-#define is_qca9558()    (0)
 #define is_sco()	(0)
-
-#define is_qca9531()    (0)
-#define is_qca953x()    (0)
-
-#define is_qca956x()    (0)
 
 #define ATH_CONSOLE_BAUD	115200
 #define ATH_MAX_PCI_BUS		1
@@ -117,8 +111,6 @@ typedef unsigned int ath_reg_t;
 #define DDRMON_CTL_OFFSET		0x00e8
 #define DDRMON_GNT_OFFSET		0x00f8
 
-#include "ath_reg_compatibility.h"
-
 #if defined(CONFIG_MACH_AR724x)
 #	include <724x.h>
 #elif defined(CONFIG_MACH_AR933x)
@@ -130,10 +122,6 @@ typedef unsigned int ath_reg_t;
 #	error "Cannot build for QCA 955x without DSP ASE support"
 #	endif
 #	include <955x.h>
-#elif defined(CONFIG_MACH_QCA953x)
-#	include <953x.h>
-#elif defined(CONFIG_MACH_QCA956x)
-#	include <956x.h>
 #else
 #	error "Building atheros BSP for unknown device"
 #endif
@@ -251,10 +239,8 @@ static inline void
 ath_spi_enable_cs1(void)
 {
 	unsigned int cs;
-#if defined(CONFIG_MACH_AR934x)	 || \
-    defined(CONFIG_MACH_QCA953x) || \
-    defined(CONFIG_MACH_QCA955x) || \
-    defined(CONFIG_MACH_QCA956x)
+#if defined(CONFIG_MACH_AR934x)	|| \
+    defined(CONFIG_MACH_QCA955x)
 	ath_spi_down();
 	ath_spi_init();
 	ath_spi_enable_soft_access();

@@ -1074,13 +1074,6 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         }
         p_item->nat_port = avm_session->mod.v4_mod.sport;
         p_item->flags |= SESSION_VALID_NAT_PORT ;
-        
-		if ( !(p_item->flags & SESSION_VALID_NAT_IP)){
-			// lantiq ppa braucht bei nicht transparentemp nat port auch
-			// explizit eine nat ip address (die entspricht der dst_ip)
-        	p_item->nat_ip.ip = avm_session->mod.v4_mod.saddr;
-        	p_item->flags |= SESSION_VALID_NAT_IP;
-		}
     }
 
     if (avm_session->mod.v4_mod.flags & AVM_PA_V4_MOD_DPORT) {
@@ -1090,13 +1083,6 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         }
         p_item->nat_port = avm_session->mod.v4_mod.dport;
         p_item->flags |= SESSION_VALID_NAT_PORT;
-
-        if ( !(p_item->flags & SESSION_VALID_NAT_IP)){
-			// lantiq ppa braucht bei nicht transparentemp nat port auch
-			// explizit eine nat ip address (die entspricht der dst_ip)
-        	p_item->nat_ip.ip = avm_session->mod.v4_mod.daddr;
-        	p_item->flags |= SESSION_VALID_NAT_IP;
-		}
     }
 
      /*--------------------*\

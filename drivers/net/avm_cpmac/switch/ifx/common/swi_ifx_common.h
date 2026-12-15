@@ -37,8 +37,6 @@
 
 #define INIT_HW                                 1
 
-#define ENABLE_DBG_SKB_FREE						1
-
 #if defined(CONFIG_AVMNET_DEBUG) 
 #define DEBUG_DUMP_INIT                         0
 #define DEBUG_DUMP_SKB                          1
@@ -75,12 +73,6 @@
 
 #else
   #define ENABLE_DBG_PROC                       0
-#endif
-
-#if defined(ENABLE_DBG_SKB_FREE) && ENABLE_DBG_SKB_FREE
-#define DBG_SKB_FREE(format, arg...)                     do { printk(KERN_ERR format "\n", ##arg); } while ( 0 )
-#else
-#define DBG_SKB_FREE(format, arg...)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
@@ -225,7 +217,6 @@ extern struct avm_pa_virt_tx_dev *ppa_virt_tx_devs[MAX_PPA_PUSHTHROUGH_DEVICES];
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#ifdef CONFIG_AVM_PA
 extern int ifx_ppa_try_to_accelerate( avm_pid_handle pid_handle, struct sk_buff *skb );
 
 extern int ifx_ppa_alloc_virtual_rx_device( avm_pid_handle pid_handle );
@@ -234,9 +225,6 @@ extern int ifx_ppa_free_virtual_rx_device( avm_pid_handle pid_handle );
 extern int ifx_ppa_free_virtual_tx_device( avm_pid_handle pid_handle );
 
 extern void ifx_ppa_show_virtual_devices(struct seq_file *seq);
-
-#endif /* CONFIG_AVM_PA */
-
 
 extern int (*ppa_pushthrough_hook)(uint32_t, struct sk_buff*, int32_t , uint32_t);
 /*------------------------------------------------------------------------------------------*\

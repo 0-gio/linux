@@ -8,10 +8,6 @@
 
 int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 
-extern int avmnet_generic_init(avmnet_module_t *this);
-extern int avmnet_generic_setup(avmnet_module_t *this);
-extern int avmnet_generic_exit(avmnet_module_t *this __maybe_unused);
-
 int avmnet_timer_add(avmnet_module_t *module, avmnet_timer_enum_t type);
 int avmnet_timer_del(avmnet_module_t *module, avmnet_timer_enum_t type);
 
@@ -32,6 +28,5 @@ unsigned int calc_advertise_pause_param( unsigned int mac_support_sym, unsigned 
 #endif
 
 extern const char *avmnet_version;
-extern int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 
 #endif

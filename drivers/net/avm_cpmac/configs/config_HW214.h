@@ -38,7 +38,7 @@ avmnet_device_t *avmnet_hw214_avm_devices[] = {
 avmnet_module_t avmnet_hw214 ____cacheline_aligned =
 {
     .name           = "athmac",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata       = { .mac = { .flags = 0 }},
 
@@ -55,7 +55,7 @@ avmnet_module_t avmnet_hw214 ____cacheline_aligned =
 avmnet_module_t hw214_gmac0 ____cacheline_aligned =
 {
     .name           = "gmac0",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
@@ -78,7 +78,6 @@ avmnet_module_t hw214_gmac0 ____cacheline_aligned =
     .status_changed = athmac_status_changed,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = scorpion_setup_hw,
 
     .reinit         = athgmac_reinit,   /*--- wird beim AR8033 für fast_reset bei Linkup genutzt ---*/
 
@@ -95,12 +94,12 @@ avmnet_module_t hw214_module_eth0 ____cacheline_aligned =
     .priv           = NULL,
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
-                                 /*--- | AVMNET_CONFIG_FLAG_IRQ ---*/
+                                 | AVMNET_CONFIG_FLAG_IRQ
                                  | AVMNET_CONFIG_FLAG_MDIOADDR
                                  | AVMNET_CONFIG_FLAG_TX_DELAY,
                                  .mdio_addr = 0, 
                                  .tx_delay = 0x2d47,
-                                 /*--- .irq = ATH_GPIO_IRQn(18), ---*/
+                                 .irq = ATH_GPIO_IRQn(18),
                                  .reset = 17
                       },
 

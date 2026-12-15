@@ -106,8 +106,6 @@ extern void nand_wait_ready(struct mtd_info *mtd);
 #define NAND_CMD_CACHEREAD_SEQ_CONTINUE     0x31
 #define NAND_CMD_CACHEREAD_SEQ_STOP         0x3F
 
-#define NAND_CMD_ECCSTATUS      0x7A
-
 #define NAND_CMD_NONE		-1
 
 /* Status bits */

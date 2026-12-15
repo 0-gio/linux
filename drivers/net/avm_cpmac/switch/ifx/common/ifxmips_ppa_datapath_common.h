@@ -184,26 +184,11 @@ static int avm_get_atm_qid(struct atm_vcc *vcc, unsigned int prio);
 /*
  *  Buffer Management
  */
-static struct sk_buff* skb_break_away_from_protocol_avm(struct sk_buff *);
-
+static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *);
 static INLINE void __get_skb_from_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define get_skb_from_dbg_pool(skb)  __get_skb_from_dbg_pool(skb, __FUNCTION__, __LINE__)
-
-static INLINE void __free_skb_clear_dataptr( unsigned int dataptr, const char *func_name, unsigned int line_num);
-
-#define free_skb_clear_dataptr(descr)   \
-	do { \
-		smp_mb(); \
-		__free_skb_clear_dataptr((descr)->dataptr, __FUNCTION__, __LINE__); \
-	} while(0)
-
-#define free_skb_clear_dataptr_shift(descr, shift)    \
-	do { \
-		smp_mb(); \
-		__free_skb_clear_dataptr((((descr)->dataptr) << (shift)), __FUNCTION__, __LINE__); \
-	} while(0)
-
-
+static INLINE struct sk_buff *__get_skb_pointer(unsigned int, const char *, unsigned int);
+#define get_skb_pointer(dataptr)    __get_skb_pointer(dataptr, __FUNCTION__, __LINE__)
 static INLINE void __put_skb_to_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define put_skb_to_dbg_pool(skb)    __put_skb_to_dbg_pool(skb, __FUNCTION__, __LINE__)
 
@@ -3701,7 +3686,8 @@ static int ppe_send_cell(int conn, void *cell) {
 	ASSERT((reg_desc.dataptr & (DMA_TX_ALIGNMENT - 1)) == 0,
 			"reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned",
 			reg_desc.dataptr);
-	free_skb_clear_dataptr(&reg_desc);
+	skb_to_free = get_skb_pointer(reg_desc.dataptr);
+	dev_kfree_skb_any(skb_to_free);
 	put_skb_to_dbg_pool(skb);
 
 	/*  setup descriptor    */
@@ -6013,25 +5999,39 @@ static int avm_get_eth_qid(unsigned int mac_nr __maybe_unused,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static struct sk_buff* skb_break_away_from_protocol_avm(struct sk_buff *skb) {
-	skb = skb_share_check(skb, GFP_ATOMIC);
-	if (skb == NULL)
-		return NULL;
+static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *skb) {
+	struct sk_buff *new_skb;
 
-	skb_dst_drop(skb);
+	if (skb_shared(skb)) {
+		// destructor is NULL after skb_clone
+		new_skb = skb_clone(skb, GFP_ATOMIC);
+		if (new_skb == NULL)
+			return NULL;
+	} else
+		new_skb = skb_get(skb);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+	dst_release(new_skb->dst);
+	new_skb->dst = NULL;
+#else
+	skb_dst_drop(new_skb);
+#endif
 #ifdef CONFIG_XFRM
-	secpath_put(skb->sp);
-	skb->sp = NULL;
+	secpath_put(new_skb->sp);
+	new_skb->sp = NULL;
 #endif
 	/*
-	 *  ccb: use orphan instead of lantiq concept
+	 *  ccb: why does lantiq not use skb_orphan?
 	 */
-	skb_orphan(skb);
-	return skb;
+    if ( new_skb->destructor )
+    {
+        WARN_ON(in_irq());
+        new_skb->destructor(new_skb);
+        new_skb->destructor = NULL;
+    }
+	return new_skb;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static INLINE void __get_skb_from_dbg_pool(
 		struct sk_buff *skb __attribute__((unused)),
 		const char *func_name __attribute__((unused)),
@@ -6050,8 +6050,34 @@ static INLINE void __get_skb_from_dbg_pool(
 #endif
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+static INLINE struct sk_buff *__get_skb_pointer(unsigned int dataptr, const char *func_name, unsigned int line_num)
+{
+    unsigned int skb_dataptr;
+    struct sk_buff *skb;
+
+    //  usually, CPE memory is less than 256M bytes
+    //  so NULL means invalid pointer
+    if ( dataptr == 0 ) {
+        dbg("dataptr is 0, it's supposed to be invalid pointer");
+        return NULL;
+    }
+
+    skb_dataptr = (dataptr - 4) | KSEG1;
+    skb = *(struct sk_buff **)skb_dataptr;
+
+    __get_skb_from_dbg_pool(skb, func_name, line_num);
+
+	ASSERT((unsigned int)skb >= KSEG0, "%s:%d: invalid skb - skb = %#08x, dataptr = %#08x", func_name, line_num, (unsigned int)skb, dataptr);
+	ASSERT( (((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_RX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1) ||
+			(((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_TX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1),
+			"%s:%d: invalid skb - skb = %#08x, skb->data = %#08x, dataptr = %#08x",
+			func_name, line_num, (unsigned int)skb, (unsigned int)skb->data, dataptr
+			);
+
+    return skb;
+}
+
+
 static INLINE void __put_skb_to_dbg_pool(struct sk_buff *skb __attribute__((unused)),
 		const char *func_name __attribute__((unused)), unsigned int line_num __attribute__((unused))) {
 #if defined(DEBUG_SKB_SWAP) && DEBUG_SKB_SWAP
@@ -6066,299 +6092,5 @@ static INLINE void __put_skb_to_dbg_pool(struct sk_buff *skb __attribute__((unus
 	g_dbg_skb_swap_pool[i] = skb;
 #endif
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-
-static INLINE struct sk_buff **dmadataptr_to_skbptr(unsigned int dataptr){
-    unsigned int skb_dataptr;
-
-    skb_dataptr = (dataptr - 4) | KSEG1;
-    return (struct sk_buff **)skb_dataptr;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-
-static INLINE void __free_skb_clear_dataptr(unsigned int dataptr, const char *func_name, unsigned int line_num) {
-    struct sk_buff **skbp;
-    struct sk_buff *skb;
-
-
-    /*
-     * usually, CPE memory is less than 256M bytes
-     * so NULL means invalid pointer
-     */
-    if ( dataptr == 0 ) {
-        DBG_SKB_FREE("dataptr is 0, caller=%s at line %d\n", func_name, line_num);
-        return;
-    }
-
-    skbp = dmadataptr_to_skbptr( dataptr );
-    skb = *skbp;
-    if (!skb){
-        DBG_SKB_FREE("implicit skb at dma dataptr %#x is 0, caller=%s at line %d\n", dataptr, func_name, line_num);
-    	return;
-    }
-    *skbp = NULL;
-
-    dev_kfree_skb_any(skb);
-
-    __get_skb_from_dbg_pool(skb, func_name, line_num);
-
-	ASSERT((unsigned int)skb >= KSEG0, "%s:%d: invalid skb - skb = %#08x, dataptr = %#08x", func_name, line_num, (unsigned int)skb, dataptr);
-	ASSERT( (((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_RX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1) ||
-			(((unsigned int)skb->data & (0x1FFFFFFF ^ (DMA_TX_ALIGNMENT - 1))) | KSEG1) == (dataptr | KSEG1),
-			"%s:%d: invalid skb - skb = %#08x, skb->data = %#08x, dataptr = %#08x",
-			func_name, line_num, (unsigned int)skb, (unsigned int)skb->data, dataptr
-			);
-
-	smp_mb();
-
-    return;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#if defined(DATAPATH_7PORT)
-/*
- * dma u. directpath Routinen unterscheiden sich auf dem AR9 
- */
-
-static inline int dma_rx_int_handler(struct dma_device_info* dma_dev, int dma_chan_no)
-{
-    unsigned char* buf = NULL;
-    int len = 0;
-    struct sk_buff *skb = NULL;
-    struct softnet_data *queue;
-    unsigned long flags;
-
-    len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
-
-    dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
-
-    if(unlikely(skb == NULL)){
-        err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
-        return 0;
-    }
-
-    get_skb_from_dbg_pool(skb);
-
-    if(unlikely(g_stop_datapath)){
-        dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    if(unlikely((len > (skb->end - skb->data)) || (len < 64))){
-        err( "%s[%d]: Packet is too large/small (%d)!!!\n", __func__,__LINE__,len);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    /* do not remove CRC */
-    // len -= 4;
-    if(unlikely(len > (skb->end - skb->tail))){
-        err( "%s[%d]: len:%d end:%p tail:%p Err!!!\n", __func__, __LINE__, len, skb->end, skb->tail);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    skb_put(skb, len);
-
-    if(buf){
-        dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler", 0, dma_chan_no, 0, 0);
-    }
-
-    local_irq_save(flags);
-    queue = &__get_cpu_var(g_7port_eth_queue);
-
-    if(likely(queue->input_pkt_queue.qlen <= 1000)){
-        if(unlikely(queue->input_pkt_queue.qlen == 0)){
-            napi_schedule(&queue->backlog);
-        }
-
-        __skb_queue_tail(&queue->input_pkt_queue, skb);
-    } else {
-        dev_kfree_skb_any(skb);
-    }
-
-    local_irq_restore(flags);
-
-    return 0;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-static int dma_int_handler(struct dma_device_info *dma_dev, int status, int chan_no) {
-	int ret = 0;
-	unsigned long sys_flag;
-
-	switch (status) {
-	case RCV_INT:
-		ret = dma_rx_int_handler(dma_dev, chan_no);
-		break;
-	case TX_BUF_FULL_INT:
-		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer full!");
-			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-
-			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-				struct net_device *dev = g_eth_net_dev[dev_nr];
-				avmnet_netdev_priv_t *priv = netdev_priv(dev);
-				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-				avm_dev->flags |= AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-				netif_stop_queue(dev);
-				AVMNET_DBG_TX_QUEUE_RATE("TX_BUF_FULL_INT stop device %s" ,dev->name);
-			}
-
-			if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]->control == IFX_DMA_CH_ON){
-				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
-					->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
-			}
-			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-
-		}
-#ifdef CONFIG_AVM_PA
-		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
-			unsigned int i;
-			dbg("directpath TX (CPU->PPE) buffer full!");
-			// hier wird der Spinlock g_directpath_tx_spinlock bereits gehalten
-			//
-			// man kommt immer aus dem Kontext
-			// ppe_directpath_send->eth_xmit->dma_device_write 
-			if (!g_directpath_dma_full) {
-				g_directpath_dma_full = 1;
-				if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]->control == IFX_DMA_CH_ON){
-					g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
-						->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
-				}
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-						avm_pa_rx_channel_suspend( ppa_virt_rx_devs[i]->pid_handle );
-			}
-		}
-#endif /* CONFIG_AVM_PA */
-		else {
-			err( "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)", chan_no);
-		}
-		break;
-	case TRANSMIT_CPT_INT:
-		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX ) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer released!");
-			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-			g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
-				->disable_irq(g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
-
-			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-				struct net_device *dev = g_eth_net_dev[dev_nr];
-				avmnet_netdev_priv_t *priv = netdev_priv(dev);
-				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-				avm_dev->flags &= ~AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-				netif_wake_queue( dev );
-				AVMNET_DBG_TX_QUEUE_RATE("TRANSMIT_CPT_INT wake device %s" ,dev->name);
-			}
-
-			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-		}
-#ifdef CONFIG_AVM_PA
-		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
-			unsigned int i;
-			dbg("directpath TX (CPU->PPE) buffer released");
-			spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-			if (g_directpath_dma_full) {
-				g_directpath_dma_full = 0;
-				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
-					->disable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-						avm_pa_rx_channel_resume( ppa_virt_rx_devs[i]->pid_handle );
-			}
-			spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-		}
-#endif /* CONFIG_AVM_PA */
-		else {
-			err(
-			    "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)",
-			    chan_no);
-		}
-		break;
-	default:
-		err("unkown DMA interrupt event - %d", status);
-	}
-
-	return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#ifdef CONFIG_AVM_PA
-static int ppe_directpath_send(uint32_t off, struct sk_buff *skb,
-		int32_t len __attribute__ ((unused)),
-		uint32_t flags __attribute__ ((unused))) {
-
-    unsigned long sys_flag;
-    uint32_t if_id = PPA_VDEV_ID(off);
-    int res = 0;
-
-    //  Careful, no any safety check here.
-    //  Parameters must be correct.
-
-    dbg_trace_ppa_data("directpath send if:%d", if_id);
-    if ( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )
-    {
-        struct sk_buff *new_skb;
-
-        new_skb = alloc_skb_tx(skb->len + sizeof(struct sw_eg_pkt_header));
-        if ( !new_skb )
-        {
-            dev_kfree_skb_any(skb);
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-            return -1;
-        }
-        else
-        {
-            skb_reserve(new_skb, sizeof(struct sw_eg_pkt_header));
-            skb_put(new_skb, skb->len);
-            memcpy(new_skb->data, skb->data, skb->len);
-            dev_kfree_skb_any(skb);
-            skb = new_skb;
-        }
-    }
-
-    spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-    if (eth_xmit(skb, if_id /* dummy */, DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE, if_id /* spid */, 0 /* lowest priority */)) {
-        if ( ppa_virt_rx_devs[ off ] ){
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-        }
-        res = -1;
-    } else {
-        res = 0;
-    }
-
-    spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-    return res;
-}
-
-#else/* CONFIG_AVM_PA */
-
-static int ppe_directpath_send(uint32_t off __maybe_unused,
-			        struct sk_buff *skb __maybe_unused,
-				int32_t len __maybe_unused,
-				uint32_t flags __maybe_unused)
-{
-	BUG();
-	return 0;
-}
-#endif /* CONFIG_AVM_PA */
-
-#endif // defined(DATAPATH_7PORT)
 
 #endif // #ifndef _IFXMIPS_PPA_DATAPATH_COMMON

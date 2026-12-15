@@ -29,7 +29,6 @@ system("ln -fs `pwd`/include/linux_ifx_ppa_api.h ../../../include/net/ifx_ppa_ap
 system("ln -fs `pwd`/include/linux_ifx_ppa_hook.h ../../../include/net/ifx_ppa_hook.h");
 system("ln -fs `pwd`/include/linux_ifx_ppa_ppe_hal.h ../../../include/net/ifx_ppa_ppe_hal.h");
 system("ln -fs `pwd`/include/linux_ifx_ppa_stack_al.h ../../../include/net/ifx_ppa_stack_al.h");
-system("ln -fs `pwd`/include/linux_ltq_eth_oam_handler.h ../../../include/net/ltq_eth_oam_handler.h");
 
 if($KERNEL_CLASS eq "") {
     $KERNEL_CLASS = 26;

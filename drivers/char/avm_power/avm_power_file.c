@@ -82,7 +82,7 @@ struct _avm_power_open_data {
 #define IDLE_MODE    "IDLE_MODE"
 #define LOAD_MODE    "LOAD_MODE"
 
-unsigned int avm_power_disp_loadrate = 0; 
+int avm_power_disp_loadrate = 0; 
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -194,9 +194,7 @@ static int avm_power_close(struct inode *inode __attribute__((unused)), struct f
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     char Buffer[256], *p;
-#if defined(AVM_POWER_DEBUG)
-    unsigned int org_write_length;
-#endif
+    unsigned int org_write_length __attribute__((unused));
     struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL; 
 #if defined(CONFIG_FUSIV_VX180)
     int Mask;
@@ -205,9 +203,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
     if(write_pos != NULL) {
         DEB_INFO("[%s]: %s write_length = %u *write_pos = 0x%LX\n", MODULE_NAME,  __func__, write_length, *write_pos);
     }
-#if defined(AVM_POWER_DEBUG)
     org_write_length = write_length;
-#endif
 
     if(write_length >= sizeof(Buffer)) {
         write_length = sizeof(Buffer) - 1;
@@ -399,7 +395,7 @@ unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen) {
     int bytesRead;
 
     fp = filp_open(filename, O_RDONLY, 00);
-    if(IS_ERR(fp) || (fp->f_op == 0)) {
+    if(IS_ERR(fp)) {
         str[0] = 0;
         /*--- printk(KERN_ERR " failed: open: %s\n", filename); ---*/
         return 0;

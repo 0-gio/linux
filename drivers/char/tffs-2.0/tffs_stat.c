@@ -283,9 +283,7 @@ static const struct file_operations tffsstat_fops = {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int tffs_procstat_init(void) {
-    if(tffs2_active()){
-        proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
-    }
+    proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
     return 0;
 }
 late_initcall(tffs_procstat_init);

@@ -71,7 +71,6 @@
 #define IFF_WAN_HDLC	0x200		/* WAN HDLC device		*/
 #define IFF_XMIT_DST_RELEASE 0x400	/* dev_hard_start_xmit() is allowed release skb->dst */
 #define IFF_AVM_WLAN_OFFLOAD_DEVICE 0x1000 /* wlan offload devices need special handling in ioctrl code */
-#define IFF_BRIDGE_PORT	0x8000		/* device used as bridge port */
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

@@ -22,16 +22,7 @@ struct _avm_hw_config avm_hardware_config_hw209[] = {
     \*------------------------------------------------------------------------------------------*/
     {
         .name   = "gpio_avm_led_power",
-        .value  = 6,
-        .param  = avm_hw_param_gpio_out_active_low,
-        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_LED,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        }
-    },
-    {
-        .name   = "gpio_avm_led_power_red",
-        .value  = 5,
+        .value  = 35,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -49,15 +40,6 @@ struct _avm_hw_config avm_hardware_config_hw209[] = {
     },
     {
         .name   = "gpio_avm_led_dect",
-        .value  = 15,
-        .param  = avm_hw_param_gpio_out_active_low,
-        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_LED,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
-        }
-    },
-    {
-        .name   = "gpio_avm_led_wlan",
         .value  = 0,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -66,8 +48,26 @@ struct _avm_hw_config avm_hardware_config_hw209[] = {
         }
     },
     {
+        .name   = "gpio_avm_led_wlan",
+        .value  = 15,
+        .param  = avm_hw_param_gpio_out_active_low,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_LED,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
+        }
+    },
+    {
         .name   = "gpio_avm_led_info",
-        .value  = 35,
+        .value  = 6,
+        .param  = avm_hw_param_gpio_out_active_low,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_LED,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
+        }
+    },
+    {
+        .name   = "gpio_avm_led_info_red",
+        .value  = 5,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -206,9 +206,6 @@ struct _avm_hw_config avm_hardware_config_hw209[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
-    /*--------------------------------------------------------------------------------------*\
-     * SPI
-    \*--------------------------------------------------------------------------------------*/
     {
         .name   = "gpio_avm_spi_clk",
         .value  = 18,

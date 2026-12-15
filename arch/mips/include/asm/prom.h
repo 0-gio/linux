@@ -44,16 +44,13 @@ struct prom_pmemblock {
 #define XR9_MAX_CONFIG_ENTRIES  8
 
 enum wlan_dect_type {
-    WLAN,           /*--- 0 ---*/
-    DECT,           /*--- 1 ---*/
-    WLAN2,          /*--- 2 ---*/
-    ZERTIFIKATE,    /*--- 3 ---*/
-    DOCSIS,         /*--- 4 ---*/
-    DSL,            /*--- 5 ---*/
-    PROLIFIC,       /*--- 6 ---*/
-    WLAN_ZIP,       /*--- 7 ---*/
-    WLAN2_ZIP,      /*--- 8 ---*/
-    MAX_TYPE        /*--- 9 ---*/
+    WLAN,
+    DECT,
+    WLAN2,
+    ZERTIFIKATE,
+    DOCSIS,
+    DSL,
+    MAX_TYPE
 };
 
 struct __attribute__ ((packed)) wlan_dect_config {

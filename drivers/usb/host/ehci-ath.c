@@ -140,18 +140,6 @@ static int ath_usb_ehci_init(struct usb_hcd *hcd)
 		}
 	}
 
-	/* == AVM/BC 20141010 activate USB power (F!Box 4020) == */
-	{
-		int pin, ret;
-		enum _avm_hw_param param;
-
-		//Check if "power" can be enable
-		ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb_reset", &pin, &param);
-		if(ret == 0) {
-			avm_gpio_out_bit(pin, 1);
-		}
-	}
-
 	return ret;
 }
 
@@ -284,7 +272,7 @@ int ath_usb_ehci_probe(struct hc_driver *driver,
 				ATH_RESET_USBSUS_OVRIDE));
 	mdelay(10);
 
-#elif defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
+#elif defined(CONFIG_MACH_QCA955x)
 	if(pdev->id == ATH_USB_HOST0) {
 		ath_reg_rmw_clear(USB_PHY_CTRL1_ADDRESS, (USB_PHY_CTRL1_USE_PLL_LOCKDETECT_MASK | 
 					USB_PHY_CTRL1_RX_LOWR_PDET_MASK));
@@ -384,7 +372,7 @@ static struct platform_driver ath_usb_ehci_hcd_driver = {
 	},
 };
 
-#if defined(CONFIG_MACH_QCA955x)||defined(CONFIG_MACH_QCA956x)
+#if 0   /*--- #ifdef CONFIG_MACH_QCA955x ---*/
 static struct platform_driver ath_usb_ehci_hcd_driver_1 = {
 	.probe = ath_usb_ehci_drv_probe,
 	.remove = ath_usb_ehci_drv_remove,
@@ -393,7 +381,7 @@ static struct platform_driver ath_usb_ehci_hcd_driver_1 = {
 		   .mod_name = "ath-ehci-host2",
 	},
 };
-#endif /* CONFIG_MACH_QCA955x || CONFIG_MACH_QCA956x*/
+#endif /* CONFIG_MACH_QCA955x */
 #else
 
 int usb_otg_ath_usb_probe(struct hc_driver *driver)

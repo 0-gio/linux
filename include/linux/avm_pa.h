@@ -303,14 +303,14 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
  *    <0: pid not registered
  */
 
-#if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA)
-#define AVMNET_DEVICE_IFXPPA_ETH_WAN         (1 << 10)
-#define AVMNET_DEVICE_IFXPPA_ETH_LAN         (1 << 11)
-#define AVMNET_DEVICE_IFXPPA_PTM_WAN         (1 << 12)
-#define AVMNET_DEVICE_IFXPPA_ATM_WAN         (1 << 13)
-#define AVMNET_DEVICE_IFXPPA_VIRT_RX         (1 << 14)
-#define AVMNET_DEVICE_IFXPPA_VIRT_TX         (1 << 15)
-#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL  (1 << 16)
+#ifdef CONFIG_IFX_PPA
+#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
+#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
+#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
+#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
+#define AVMNET_DEVICE_IFXPPA_VIRT_RX 			     (1 << 14)
+#define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
+#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL         (1 << 16)
 #endif
 
 #ifdef CONFIG_MACH_FUSIV
@@ -325,11 +325,6 @@ struct avm_pa_pid_hwinfo {
    int mac_nr;
    int flags;
 #endif
-#if defined(CONFIG_AVM_CPMAC_ATH_PPA)
-   void *avmnet_switch_module;
-   int   port_number;
-   int   flags;
-#endif /*--- #if defined(CONFIG_AVM_CPMAC_ATH_PPA) ---*/
 #ifdef CONFIG_MACH_FUSIV
    unsigned char apId;
 #endif

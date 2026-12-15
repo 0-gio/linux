@@ -9,5 +9,5 @@ unsigned long timer_dectsynchandler(unsigned long cycles_per_unit);
 int updaterun_dectsync(int run);
 int display_dectsync(int loadcontrol);
 
-extern unsigned int avm_power_disp_loadrate; 
+extern int avm_power_disp_loadrate; 
 #endif/*--- #ifndef __dectsync_h__ ---*/

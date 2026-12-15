@@ -240,6 +240,8 @@ MODULE_PARM_DESC(wanqos_en, "WAN QoS support, 1 - enabled, 0 - disabled.");
 
 #define ENABLE_LED_FRAMEWORK                    0
 
+#define ENABLE_NO_DELAY_ATM_SKB_FREE            1
+
 #define ENABLE_CONFIGURABLE_DSL_VLAN            1
 
 #if defined(CONFIG_IFX_PPA_DIRECTPATH_TX_QUEUE_SIZE)
@@ -1408,12 +1410,16 @@ static INLINE int find_vcc(struct atm_vcc *);
 static INLINE struct sk_buff *alloc_skb_rx(void);
 static struct sk_buff *alloc_skb_tx_aligned(struct sk_buff *, int);
 static INLINE struct sk_buff *alloc_skb_tx(int);
+static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *);
 static INLINE void __get_skb_from_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define get_skb_from_dbg_pool(skb)  __get_skb_from_dbg_pool(skb, __FUNCTION__, __LINE__)
+static INLINE struct sk_buff *__get_skb_pointer(unsigned int, const char *, unsigned int);
+#define get_skb_pointer(dataptr)    __get_skb_pointer(dataptr, __FUNCTION__, __LINE__)
 static INLINE void __put_skb_to_dbg_pool(struct sk_buff *, const char *, unsigned int);
 #define put_skb_to_dbg_pool(skb)    __put_skb_to_dbg_pool(skb, __FUNCTION__, __LINE__)
 static struct sk_buff* atm_alloc_tx(struct atm_vcc *, unsigned int);
 static INLINE void atm_free_tx_skb_vcc(struct sk_buff *skb);
+static INLINE void atm_free_tx_skb_vcc_delayed(struct sk_buff *skb);
 
 /*
  *  Mailbox handler
@@ -2177,9 +2183,11 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
         return -EBUSY;
     }
 
+#if defined(ENABLE_NO_DELAY_ATM_SKB_FREE) && ENABLE_NO_DELAY_ATM_SKB_FREE
     skb_get(skb);
     atm_free_tx_skb_vcc(skb);
     ATM_SKB(skb)->vcc = NULL;
+#endif
 
     conn = find_vcc(vcc);
     if ( conn < 0 )
@@ -2320,6 +2328,10 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
         /*  write back to physical memory   */
         dma_cache_wback((u32)skb->data - byteoff - sizeof(struct sk_buff *), skb->len + byteoff + sizeof(struct sk_buff *));
 #endif
+#if !defined(ENABLE_NO_DELAY_ATM_SKB_FREE) || !ENABLE_NO_DELAY_ATM_SKB_FREE
+        /*  before putting in TX queue, do something to prevent atm_may_send fail   */
+        atomic_sub(skb->truesize, &sk_atm(vcc)->sk_wmem_alloc);
+#endif
 		dma_alignment_atm_good_count++;
 #if defined(CONFIG_AVMNET_DEBUG) 
 		if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_ALIGNMENT )
@@ -2346,15 +2358,13 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
 
     /*  free previous skb   */
     ASSERT((reg_desc.dataptr & (DMA_TX_ALIGNMENT - 1)) == 0, "reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned", reg_desc.dataptr);
-	free_skb_clear_dataptr(&reg_desc);
+    skb_to_free = get_skb_pointer(reg_desc.dataptr);
+    atm_free_tx_skb_vcc_delayed(skb_to_free);
 
     /*  detach from protocol    */
     skb_to_free = skb;
-
-    if( (skb = skb_break_away_from_protocol_avm(skb)) == NULL) {
-        skb = skb_to_free;
-		goto ALLOC_SKB_TX_FAIL;
-    }
+    skb = skb_break_away_from_protocol(skb);
+    dev_kfree_skb_any(skb_to_free);
 
     put_skb_to_dbg_pool(skb);
 
@@ -2430,7 +2440,11 @@ NO_FREE_DESC:
     if ( vcc->qos.aal == ATM_AAL5 )
         g_atm_priv_data.wtx_drop_pdu++;
     UPDATE_VCC_STAT(conn, tx_dropped, 1);
+#if defined(ENABLE_NO_DELAY_ATM_SKB_FREE) && ENABLE_NO_DELAY_ATM_SKB_FREE
     atm_free_tx_skb_vcc(skb);
+#else
+    atm_free_tx_skb_vcc_delayed(skb);
+#endif
     return ret;
 }
 
@@ -2496,8 +2510,8 @@ static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
 
     /*  free previous skb   */
     ASSERT((reg_desc.dataptr & (DMA_TX_ALIGNMENT - 1)) == 0, "reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned", reg_desc.dataptr);
-
-	free_skb_clear_dataptr(&reg_desc);
+    skb_to_free = get_skb_pointer(reg_desc.dataptr);
+    atm_free_tx_skb_vcc_delayed(skb_to_free);
     put_skb_to_dbg_pool(skb);
 
     /*  setup descriptor    */
@@ -2757,15 +2771,13 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
 
     /*  free previous skb   */
     ASSERT((reg_desc.dataptr & (DMA_TX_ALIGNMENT - 1)) == 0, "reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned", reg_desc.dataptr);
-
-    free_skb_clear_dataptr(desc);
+    skb_to_free = get_skb_pointer(reg_desc.dataptr);
+    dev_kfree_skb_any(skb_to_free);
 
     /*  detach from protocol    */
     skb_to_free = skb;
-    if( (skb = skb_break_away_from_protocol_avm(skb)) == NULL) {
-        skb = skb_to_free;
-		goto ALLOC_SKB_TX_FAIL;
-    }
+    skb = skb_break_away_from_protocol(skb);
+    dev_kfree_skb_any(skb_to_free);
 
     put_skb_to_dbg_pool(skb);
 
@@ -3921,6 +3933,36 @@ static INLINE void atm_free_tx_skb_vcc(struct sk_buff *skb)
     }
 }
 
+static INLINE void atm_free_tx_skb_vcc_delayed(struct sk_buff *skb)
+{
+#if !defined(ENABLE_NO_DELAY_ATM_SKB_FREE) || !ENABLE_NO_DELAY_ATM_SKB_FREE
+    struct atm_vcc* vcc;
+    int i;
+
+    ASSERT((u32)skb > 0x80000000, "atm_free_tx_skb_vcc: skb = %08X", (u32)skb);
+
+    vcc = ATM_SKB(skb)->vcc;
+
+    if ( (unsigned int)vcc >= KSEG0 && (unsigned int)vcc->pop >= KSEG0 )
+    {
+        for ( i = 0; i < ATM_PORT_NUMBER; i++ )
+            if ( vcc->dev == g_atm_priv_data.port[i].dev )
+                break;
+
+        if ( i < ATM_PORT_NUMBER && find_vcc(vcc) >= 0 )
+        {
+            ASSERT(atomic_read(&skb->users) != 0, "atm_free_tx_skb_vcc(vcc->pop): skb->users == 0, skb = %08X", (u32)skb);
+            atomic_add(skb->truesize, &sk_atm(vcc)->sk_wmem_alloc);
+            vcc->pop(vcc, skb);
+            return;
+        }
+    }
+#endif
+
+    //  Else
+    ASSERT(atomic_read(&skb->users) != 0, "atm_free_tx_skb_vcc(dev_kfree_skb_any): skb->users == 0, skb = %08X", (u32)skb);
+    dev_kfree_skb_any(skb);
+}
 
 static irqreturn_t mailbox0_irq_handler(int irq, void *dev_id)
 {
@@ -4051,7 +4093,9 @@ static irqreturn_t mailbox1_irq_handler(int irq, void *dev_id)
                 g_cpu_to_wan_swap_desc_pos = 0;
 
             /*  free previous skb   */
-            free_skb_clear_dataptr(desc);
+            skb_to_free = get_skb_pointer(desc->dataptr);
+            if ( skb_to_free != NULL )
+                dev_kfree_skb_any(skb_to_free);
             put_skb_to_dbg_pool(new_skb);
 
             /*  update descriptor   */
@@ -4448,7 +4492,8 @@ void ifx_ppa_atm_hard_start_xmit(struct sk_buff *skb,
 	else
 		dma_alignment_atm_bad_count++;
 
-	free_skb_clear_dataptr(&reg_desc);
+	skb_to_free = get_skb_pointer(reg_desc.dataptr);
+	dev_kfree_skb_any(skb_to_free);
 	put_skb_to_dbg_pool(skb);
 
 	/*  update descriptor   */
@@ -4921,17 +4966,17 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							*(u16 *) skb->data = (u16) proto_type;
 							break;
 						case 3: //  IPoA oder RAW-Packet fuer kdsld-probe
-							if ( fheader->ip_outer_offset ) {
-								skb->data += fheader->ip_outer_offset ;
-								skb->len -= fheader->ip_outer_offset ;
+							if ( fheader->ip_inner_offset ) {
+								skb->data += fheader->ip_inner_offset ;
+								skb->len -= fheader->ip_inner_offset ;
 								//skb->tail -= ETH_CRC_LENGTH;
-								//skb->len  -= header->ip_outer_offset + ETH_CRC_LENGTH;
+								//skb->len  -= header->ip_inner_offset + ETH_CRC_LENGTH;
 							} else {
 								int default_raw_offset = 14;
 								skb->data += default_raw_offset;
 								skb->len -= default_raw_offset;
 								ASSERT( (skb->len == fheader->pkt_len - 4), "raw offset does not fit to packet length" );
-								dbg("seems to be raw packet, default_raw_offset=%d (current ip_inner_offset = %d, ip_outer_offset=%d)", default_raw_offset, fheader->ip_inner_offset, fheader->ip_outer_offset);
+								dbg("seems to be raw packet, default_raw_offset=%d (current_ip_inner_offset = %d)", default_raw_offset, fheader->ip_inner_offset);
 							}
 							break;
 						}
@@ -6581,23 +6626,21 @@ static INLINE void free_dma(void)
     struct sk_buff *skb_to_free;
     int i;
 
-    dma_device_unregister(g_dma_device_ppe);
-    dma_device_release(g_dma_device_ppe);
-    g_dma_device_ppe = NULL;
-
     if ( g_eth_wan_mode == 0 || g_wanqos_en )
     {
         p = (volatile struct tx_descriptor *)CPU_TO_WAN_TX_DESC_BASE;
         for ( i = 0; i < CPU_TO_WAN_TX_DESC_NUM; i++ )
         {
-            free_skb_clear_dataptr(p);
+            skb_to_free = get_skb_pointer(p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
 
         p = (volatile struct tx_descriptor *)DSL_WAN_TX_DESC_BASE(0);
         for ( i = 0; i < WAN_TX_DESC_NUM_TOTAL; i++ )
         {
-            free_skb_clear_dataptr_shift(p, (g_eth_wan_mode == 0)?2:0 );
+            skb_to_free = get_skb_pointer(g_eth_wan_mode == 0 ? p->dataptr << 2 : p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
     }
@@ -6607,14 +6650,16 @@ static INLINE void free_dma(void)
         p = (volatile struct tx_descriptor *)WAN_RX_DESC_BASE(0);
         for ( i = 0; i < WAN_RX_DESC_NUM(0); i++ )
         {
-            free_skb_clear_dataptr(p);
+            skb_to_free = get_skb_pointer(p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
 
         p = (volatile struct tx_descriptor *)WAN_RX_DESC_BASE(1);
         for ( i = 0; i < WAN_RX_DESC_NUM(1); i++ )
         {
-            free_skb_clear_dataptr_shift(p, 2);
+            skb_to_free = get_skb_pointer(p->dataptr << 2);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
     }
@@ -6622,14 +6667,16 @@ static INLINE void free_dma(void)
     p = (volatile struct tx_descriptor *)DMA_RX_CH1_DESC_BASE;
     for ( i = 0; i < DMA_RX_CH1_DESC_NUM; i++ )
     {
-        free_skb_clear_dataptr(p);
+        skb_to_free = get_skb_pointer(p->dataptr);
+        dev_kfree_skb_any(skb_to_free);
         p++;
     }
 
     p = (volatile struct tx_descriptor *)DMA_RX_CH2_DESC_BASE;
     for ( i = 0; i < DMA_RX_CH2_DESC_NUM; i++ )
     {
-        free_skb_clear_dataptr(p);
+        skb_to_free = get_skb_pointer(p->dataptr);
+        dev_kfree_skb_any(skb_to_free);
         p++;
     }
 
@@ -6638,11 +6685,15 @@ static INLINE void free_dma(void)
         p = (volatile struct tx_descriptor *)DMA_TX_CH1_DESC_BASE;
         for ( i = 0; i < DMA_TX_CH1_DESC_NUM; i++ )
         {
-        	free_skb_clear_dataptr(p);
+            skb_to_free = get_skb_pointer(p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
     }
 
+    dma_device_unregister(g_dma_device_ppe);
+    dma_device_release(g_dma_device_ppe);
+    g_dma_device_ppe = NULL;
 
 #if defined(DEBUG_SKB_SWAP) && DEBUG_SKB_SWAP
     for ( i = 0; i < NUM_ENTITY(g_dbg_skb_swap_pool); i++ )
@@ -7234,10 +7285,9 @@ static int __init ppe_a5_init(void)
 
     printk("[%s] reached line=%d\n", __FUNCTION__, __LINE__);
     ppa_hook_mpoa_setup = mpoa_setup;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = vcc_map_skb_prio_qos_queue_datapath;
     vcc_set_nr_qos_queues = vcc_set_nr_qos_queues_datapath;
-#endif
+
 
     for ( i = 0; i < ATM_PORT_NUMBER; i++ )
     {
@@ -7444,10 +7494,8 @@ ATM_DEV_REGISTER_FAIL:
     while ( i-- )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
     free_dma();
 ALLOC_DMA_FAIL:
@@ -7559,10 +7607,8 @@ static void __exit ppe_a5_exit(void)
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
 
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
 
     free_dma();

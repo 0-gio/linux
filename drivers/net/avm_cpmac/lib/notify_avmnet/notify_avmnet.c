@@ -380,8 +380,8 @@ void notify_avmnet_hw_disable_phy( uint32_t broadband_type ) {
 \*------------------------------------------------------------------------------------------*/
 
 void notify_avmnet_hw_setup_ata_kdev( char *wan_dev_name ){
-
-    DBG_PRINT("setup_ata_kdev - just keep old state\n");
+    DBG_PRINT("warning: just ATA via Ethernet supported so far by IFX_PPA, unload PPA modules");
+    unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP );
     return;
 }
 

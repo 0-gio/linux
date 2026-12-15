@@ -32,16 +32,17 @@
 #if defined(CONFIG_GPHY_DRIVER)
 #error AVM-Treiber kollidiert mit IFX-Treiber
 #else
-#include "firmware/vr9_phy11g_a1x.h"
-#include "firmware/vr9_phy11g_a2x.h"
-#include "firmware/vr9_phy22f_a1x.h"
-#include "firmware/vr9_phy22f_a2x.h"
+#include <switch_api/gphy_fw_ge.h>
+#include <switch_api/gphy_fw_fe.h>
 #endif
 
 #include <switch_api/ifxmips_sw_reg.h>
+#include <switch_api/gphy_fw.h>
 #include <ifx_gpio.h>
 #include <ifx_types.h>
 
+// #include <switch_api/gphy_fw_fe.h>
+// #include <switch_api/gphy_fw_ge.h>
 #include <ifx_pmu.h>
 #include <ifx_rcu.h>
 #include <ifx_regs.h>
@@ -142,7 +143,7 @@ int avmnet_phy_11G_init(avmnet_module_t *this)
 #endif
 
     // put PHY into reset
-//    AVMNET_INFO("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, avmnet_mdio_read(this, MDIO_CONTROL) );
+//    AVMNET_INFO("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
     reset_phy(this, rst_on);
 
     for(i = 0; i < this->num_children; ++i){
@@ -260,7 +261,7 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
 
     mdelay(200);
 
-    AVMNET_INFO("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, avmnet_mdio_read(this, MDIO_CONTROL) );
+    AVMNET_INFO("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
 
     /*
      * check for hanging PHY.
@@ -268,7 +269,7 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
      * reset it again up to three times.
      */
     i = 0;
-    while(avmnet_mdio_read(this, MDIO_CONTROL) == 0xffff){
+    while(MDIO_READ(MDIO_CONTROL) == 0xffff){
 
         if(i >= 3){
             AVMNET_ERR("[%s] Giving up on hanging PHY %s.\n", __func__, this->name);
@@ -294,51 +295,51 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
         ++i;
     }
 
-    avmnet_mdio_write(this, MDIO_CONTROL, (MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE));
+    MDIO_WRITE(MDIO_CONTROL, (MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE));
 
     /* Check certain FW version. Only enable compatibility */
-    if(avmnet_mdio_read(this, MDIO_PHY_ID1) == 0x0302
-       && avmnet_mdio_read(this, MDIO_PHY_ID2) == 0x60d1
-       && (avmnet_mdio_read(this, PHY11G_FWV) & 0x7FFF) >= 0x20A)
+    if(MDIO_READ(MDIO_PHY_ID1) == 0x0302
+       && MDIO_READ(MDIO_PHY_ID2) == 0x60d1
+       && (MDIO_READ(PHY11G_FWV) & 0x7FFF) >= 0x20A)
     {
         AVMNET_INFO("[%s] Setting compatibility bit\n", __func__);
         /* The following 4 MMD Register accesses are required to set the Compatibility bit for GPHYv1.4 and later */
-        avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x001F);
+        MDIO_WRITE(MDIO_MMD_CTRL, 0x001F);
         /* make an MMD access to internal registers */
         mdelay(10);
-        avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x01FF);
+        MDIO_WRITE(MDIO_MMD_ADDR, 0x01FF);
         /* Address of the internal register */
         mdelay(10);
-        avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x401F);
+        MDIO_WRITE(MDIO_MMD_CTRL, 0x401F);
         /* Make a Data Access to it */
         mdelay(10);
-        avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x0001);
+        MDIO_WRITE(MDIO_MMD_ADDR, 0x0001);
         /* Set the Compatibility Bit */
         mdelay(10);
-        avmnet_mdio_write(this, 0x0014, 0x8106);
+        MDIO_WRITE(0x0014, 0x8106);
         /*--- Undokumentiertes lantiq feature (sticky) ---*/
         mdelay(10);
-        avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x9000);
+        MDIO_WRITE(MDIO_MMD_CTRL, 0x9000);
         /*--- Reset, Enable Autoneg ---*/
         mdelay(30);
     }
 
     /*--- disable EEE Autoneg ---*/
-    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x0007);
+    MDIO_WRITE(MDIO_MMD_ADDR, 0x0007);
     mdelay(10);
-    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x003C);
+    MDIO_WRITE(MDIO_MMD_CTRL, 0x003C);
     mdelay(10);
-    avmnet_mdio_write(this, MDIO_MMD_ADDR, 0x4007);
+    MDIO_WRITE(MDIO_MMD_ADDR, 0x4007);
     mdelay(10);
-    avmnet_mdio_write(this, MDIO_MMD_CTRL, 0x0);
+    MDIO_WRITE(MDIO_MMD_CTRL, 0x0);
     mdelay(10);
 
     /*--- Setup mdio master slave behavior, autoneg features ---*/
-    avmnet_mdio_write(this, MDIO_MASTER_SLAVE_CTRL, MDIO_MASTER_SLAVE_CTRL_MSPT);
+    MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, MDIO_MASTER_SLAVE_CTRL_MSPT);
     mdelay(30);
 
     /*--- PHY Optimierung: WRITE MDIO.PHY.TPGDATA=0x0100 ---*/
-    avmnet_mdio_write(this, 0x1D, 0x0100);
+    MDIO_WRITE(0x1D, 0x0100);
 
 
     set_config(this);
@@ -417,7 +418,7 @@ int avmnet_phy_11G_setup_irq(avmnet_module_t *this, unsigned int on)
                   | PHY11G_IMASK_LSTC;
     }
 
-    result = avmnet_mdio_write(this, PHY11G_IMASK, irqmask);
+    result = MDIO_WRITE(PHY11G_IMASK, irqmask);
 
     return result;
 }
@@ -503,10 +504,10 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
     down(&(ctx->mutex));
 
     // first check if PHY is powered up
-    phy_ctrl = avmnet_mdio_read(this, MDIO_CONTROL);
-    phy_status = avmnet_mdio_read(this, MDIO_STATUS);
-    phy_ctl1 = avmnet_mdio_read(this, PHY11G_PHYCTL1);
-    phy_stat1 = avmnet_mdio_read(this, PHY11G_PHYSTAT1);
+    phy_ctrl = MDIO_READ(MDIO_CONTROL);
+    phy_status = MDIO_READ(MDIO_STATUS);
+    phy_ctl1 = MDIO_READ(PHY11G_PHYCTL1);
+    phy_stat1 = MDIO_READ(PHY11G_PHYSTAT1);
 
     if(ctx->polarity_state == POL_STATE_RESET && !(phy_ctrl & MDIO_CONTROL_POWERDOWN)){
         AVMNET_INFO("[%s] PHY %s: in state RESET but not in Powerdown. Resetting polarity config.\n", __func__, this->name);
@@ -520,13 +521,13 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                      );
 
         phy_ctl1 |= PHY11G_PHYCTL1_AMDIX;
-        avmnet_mdio_write(this, PHY11G_PHYCTL1, phy_ctl1);
+        MDIO_WRITE(PHY11G_PHYCTL1, phy_ctl1);
 
-        avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
+        MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
         ctx->polarity_timer = jiffies;
 
         mdelay(5);
-        phy_ctrl = avmnet_mdio_read(this, MDIO_CONTROL);
+        phy_ctrl = MDIO_READ(MDIO_CONTROL);
     }
 
     /*
@@ -541,7 +542,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
     {
         if(time_is_before_jiffies(ctx->polarity_timer + POL_PD_TIME)){
             AVMNET_SUPPORT("[%s] Getting PHY %s out of power-down from polarity correction.\n", __func__, this->name);
-            avmnet_mdio_write(this, MDIO_CONTROL, (phy_ctrl & ~MDIO_CONTROL_POWERDOWN));
+            MDIO_WRITE(MDIO_CONTROL, (phy_ctrl & ~MDIO_CONTROL_POWERDOWN));
             mdelay(5);
 
             if(ctx->polarity_state == POL_STATE_RESET){
@@ -561,7 +562,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
          * Check for SNR degradation
          */
         if((phy_status & MDIO_STATUS_LINK) && ctx->config.autoneg == AUTONEG_ENABLE){
-            phy_perf = avmnet_mdio_read(this, PHY11G_PHYPERF);
+            phy_perf = MDIO_READ(PHY11G_PHYPERF);
             phy_perf &= PHY11G_PHYPERF_SNR;
             phy_perf >>= 4;
 
@@ -576,7 +577,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                 if(time_is_before_eq_jiffies(ctx->snr_bad_time + SNR_BAD_TIME)){
 #if 0
                     AVMNET_SUPPORT("[%s] PHY %s: SNR degradation detected, restarting auto-negotiation.\n", __func__, this->name);
-                    avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_AUTONEG_RESTART);
+                    MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_AUTONEG_RESTART);
                     phy_status &= ~MDIO_STATUS_LINK;
 #endif
                     ctx->snr_bad_time = jiffies;
@@ -599,7 +600,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
             }
         }
 
-        phy_speed = avmnet_mdio_read(this, PHY11G_MIISTAT);
+        phy_speed = MDIO_READ(PHY11G_MIISTAT);
 
         /*
          * Check for link. If auto-negotiation is enabled, also check that
@@ -732,10 +733,10 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                      */
 
                     AVMNET_INFO("[%s] PHY %s: Setting polarity correction and terminating link.\n", __func__, this->name);
-                    avmnet_mdio_write(this, PHY11G_PHYCTL1, phy_ctl1);
+                    MDIO_WRITE(PHY11G_PHYCTL1, phy_ctl1);
 
                     // the link needs to be terminated. Send PHY into power-down
-                    avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
+                    MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
 
                     ctx->polarity_state = POL_STATE_SET;
                     ctx->polarity_timer = jiffies;
@@ -760,7 +761,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                 ctx->polarity_state = POL_STATE_UP_COR;
             }else if(ctx->polarity_state == POL_STATE_RESET){
                 AVMNET_INFO("[%s] PHY %s: in state RESET but not in Powerdown?!\n", __func__, this->name);
-                avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
+                MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
                 status.Status = 0;
                 ctx->polarity_timer = jiffies;
             }
@@ -782,7 +783,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
                 break;
             case POL_STATE_RESET:
                 AVMNET_ERR("[%s] PHY %s: in state RESET but not in Powerdown?!\n", __func__, this->name);
-                avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
+                MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
                 status.Status = 0;
                 ctx->polarity_timer = jiffies;
                 break;
@@ -814,10 +815,10 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 
                     phy_ctl1 |= PHY11G_PHYCTL1_AMDIX;
 
-                    avmnet_mdio_write(this, PHY11G_PHYCTL1, phy_ctl1);
+                    MDIO_WRITE(PHY11G_PHYCTL1, phy_ctl1);
 
                     // make sure that no link goes up before this settings take hold
-                    avmnet_mdio_write(this, MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
+                    MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_POWERDOWN);
 
                     ctx->polarity_state = POL_STATE_RESET;
                     ctx->polarity_timer = jiffies;
@@ -882,8 +883,8 @@ int avmnet_phy_11G_powerdown(avmnet_module_t *this)
 
     down(&(ctx->mutex));
 
-    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
-    phyCtl1 = avmnet_mdio_read(this, PHY11G_PHYCTL1);
+    phyCtrl = MDIO_READ(MDIO_CONTROL);
+    phyCtl1 = MDIO_READ(PHY11G_PHYCTL1);
 
     phyCtl1 &= ~(  PHY11G_PHYCTL1_POLA
                   | PHY11G_PHYCTL1_POLB
@@ -894,7 +895,7 @@ int avmnet_phy_11G_powerdown(avmnet_module_t *this)
                  );
 
     phyCtl1 |= PHY11G_PHYCTL1_AMDIX;
-    avmnet_mdio_write(this, PHY11G_PHYCTL1, phyCtl1);
+    MDIO_WRITE(PHY11G_PHYCTL1, phyCtl1);
 
     ctx->powerdown = 1;
     if(ctx->polarity_state != POL_STATE_INIT && ctx->polarity_state != POL_STATE_UP){
@@ -903,7 +904,7 @@ int avmnet_phy_11G_powerdown(avmnet_module_t *this)
     }
 
     phyCtrl |= (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE);
-    avmnet_mdio_write(this, MDIO_CONTROL, phyCtrl);
+    MDIO_WRITE(MDIO_CONTROL, phyCtrl);
 
     up(&(ctx->mutex));
 
@@ -921,12 +922,12 @@ int avmnet_phy_11G_powerup(avmnet_module_t *this)
 
     down(&(ctx->mutex));
 
-    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
+    phyCtrl = MDIO_READ(MDIO_CONTROL);
 
     if(phyCtrl & (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE)){
         phyCtrl &= ~(MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE);
 
-        avmnet_mdio_write(this, MDIO_CONTROL, phyCtrl);
+        MDIO_WRITE(MDIO_CONTROL, phyCtrl);
     }
 
     ctx->powerdown = 0;
@@ -988,9 +989,9 @@ int avmnet_phy_11G_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cm
 
     cmd->advertising = 0;
 
-    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
-    phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
-    phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
+    phyCtrl = MDIO_READ(MDIO_CONTROL);
+    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
+    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
     if(phyCtrl & MDIO_CONTROL_AUTONEG_ENABLE){
         cmd->autoneg = AUTONEG_ENABLE;
 
@@ -1128,7 +1129,7 @@ static int set_config(avmnet_module_t *this)
 
     down(&(ctx->mutex));
 
-    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
+    phyCtrl = MDIO_READ(MDIO_CONTROL);
     phyCtrl &= ~(MDIO_CONTROL_RESET
                  | MDIO_CONTROL_AUTONEG_ENABLE
                  | MDIO_CONTROL_AUTONEG_RESTART
@@ -1136,12 +1137,12 @@ static int set_config(avmnet_module_t *this)
                  | MDIO_CONTROL_SPEEDSEL_MSB
                  | MDIO_CONTROL_SPEEDSEL_LSB);
 
-    phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
+    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
     phyAdv &= ~(MDIO_AUTONEG_ADV_SPEED_MASK
                 | MDIO_AUTONEG_ADV_PAUSE_SYM
                 | MDIO_AUTONEG_ADV_PAUSE_ASYM);
 
-    phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
+    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
     phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
 
     if(ctx->config.advertise & ADVERTISED_10baseT_Half){
@@ -1208,9 +1209,9 @@ static int set_config(avmnet_module_t *this)
 
 //    AVMNET_ERR("[%s] phyCtrl: 0x%04x phyAdv: 0x%04x phyGCtrl: 0x%04x\n", __func__, phyCtrl, phyAdv, phyGCtrl);
 
-    avmnet_mdio_write(this, MDIO_AUTONEG_ADV, phyAdv);
-    avmnet_mdio_write(this, MDIO_MASTER_SLAVE_CTRL, phyGCtrl);
-    avmnet_mdio_write(this, MDIO_CONTROL, phyCtrl);
+    MDIO_WRITE(MDIO_AUTONEG_ADV, phyAdv);
+    MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, phyGCtrl);
+    MDIO_WRITE(MDIO_CONTROL, phyCtrl);
 
     up(&(ctx->mutex));
 
@@ -1337,7 +1338,7 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
     seq_printf(seq, "dumping regs for phy %s [mdio:%#x]\n", this->name, mdio_addr);
 
     for(mdio_reg = 0; mdio_reg < 0x20; mdio_reg++){
-        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, avmnet_mdio_read(this, mdio_reg));
+        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, MDIO_READ(mdio_reg));
     }
     seq_printf(seq, "----------------------------------------\n");
 
@@ -1375,7 +1376,7 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff,
 
     if(sscanf(mybuff, "%u %u", &reg, &value) == 2){
         down(&(ctx->mutex));
-        avmnet_mdio_write(this, reg, value);
+        MDIO_WRITE(reg, value);
         up(&(ctx->mutex));
     }
 
@@ -1432,7 +1433,7 @@ static void reset_int_phy(avmnet_module_t *this, enum rst_type type)
     if(!(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT)){
         if(type == rst_on || type == rst_pulse){
             AVMNET_ERR("[%s] Can not hard reset split GPHY %s, doing MDIO reset\n", __func__, this->name);
-            avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET);
+            MDIO_WRITE(MDIO_CONTROL, MDIO_CONTROL_RESET);
         }
 
         return;
@@ -1529,11 +1530,11 @@ static int load_firmware(avmnet_module_t *this)
     switch(phy_rev){
     case 1:
         if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT){
-            fw_addr = virt_to_phys(&vr9_phy11g_a1x_bin[0]);
+            fw_addr = virt_to_phys(&gphy_ge_fw_data[0]);
             AVMNET_INFO("[%s] Loading GBit FW A1x\n", __func__);
         }else{
-            fw_addr = virt_to_phys(&vr9_phy22f_a1x_bin[0]);
-            AVMNET_INFO("[%s] Loading FE FW A1x\n", __func__);
+            fw_addr = virt_to_phys(&gphy_fe_fw_data[0]);
+            AVMNET_INFO("[%s] Loading standard FE FW\n", __func__);
         }
         break;
     default:
@@ -1541,11 +1542,11 @@ static int load_firmware(avmnet_module_t *this)
         /* fall through */
     case 2:
         if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT){
-            fw_addr = virt_to_phys(&vr9_phy11g_a2x_bin[0]);
-            AVMNET_INFO("[%s] Loading GBit FW A2x\n", __func__);
+            fw_addr = virt_to_phys(&gphy_ge_fw_data_a21[0]);
+            AVMNET_INFO("[%s] Loading GBit FW A21\n", __func__);
         }else{
-            fw_addr = virt_to_phys(&vr9_phy22f_a2x_bin[0]);
-            AVMNET_INFO("[%s] Loading FE FW A2x\n", __func__);
+            fw_addr = virt_to_phys(&gphy_fe_fw_data_a12[0]);
+            AVMNET_INFO("[%s] Loading FE FW A12\n", __func__);
         }
         break;
     }
@@ -1566,8 +1567,8 @@ static int load_firmware(avmnet_module_t *this)
 #if defined(CONFIG_AR10)
     AVMNET_ERR("[%s] Pre: GFS_ADD2:   0x%08x\n", __func__, SW_READ_REG32(GFS_ADD2));
 #endif
-    /*--- AVMNET_ERR("[%s] Pre: FW     %p CRC32: %08x\n", __func__, &gphy_ge_fw_data[0], crc32_be(0, &gphy_ge_fw_data[0], sizeof(gphy_ge_fw_data))); ---*/
-    /*--- AVMNET_ERR("[%s] Pre: FW-a21 %p CRC32: %08x\n", __func__, &gphy_ge_fw_data_a21[0], crc32_be(0, &gphy_ge_fw_data_a21[0], sizeof(gphy_ge_fw_data_a21))); ---*/
+    AVMNET_ERR("[%s] Pre: FW     %p CRC32: %08x\n", __func__, &gphy_ge_fw_data[0], crc32_be(0, &gphy_ge_fw_data[0], sizeof(gphy_ge_fw_data)));
+    AVMNET_ERR("[%s] Pre: FW-a21 %p CRC32: %08x\n", __func__, &gphy_ge_fw_data_a21[0], crc32_be(0, &gphy_ge_fw_data_a21[0], sizeof(gphy_ge_fw_data_a21)));
 #endif // defined(DEBUG_11G_FIRWMWARE_LOAD)
 
     // check if FW is 14-bit aligned

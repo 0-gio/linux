@@ -52,15 +52,7 @@ unsigned int avm_page_faultlink_cnt[NR_CPUS];
 #elif defined(CONFIG_LANTIQ)
 #define CPU_TIMEOUT_10S (500 / 2)
 #elif defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
-#if defined(CONFIG_MACH_QCA956x)
-#define CPU_TIMEOUT_10S (775 / 2)
-#elif defined(CONFIG_MACH_QCA955x)
-#define CPU_TIMEOUT_10S (720 / 2)
-#elif defined(CONFIG_MACH_QCA953x)
-#define CPU_TIMEOUT_10S (550 / 2)
-#else
 #define CPU_TIMEOUT_10S (560 / 2)
-#endif
 #elif defined(CONFIG_X86)
 #define CPU_TIMEOUT_1S (cpu_khz / 1000)  /*--- because wraparround 1.2 GHz after 3.5 Seconds ! ---*/
 #elif defined(CONFIG_ARCH_PUMA5)
@@ -116,7 +108,7 @@ unsigned int avm_cpu_idle_state(int vpe) {
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_start(void) {
     unsigned int count, tmp;
-    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[raw_smp_processor_id()];
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[smp_processor_id()];
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     avm_simple_profiling_enter_idle((unsigned int)avm_cpu_wait_start);
@@ -241,7 +233,7 @@ static void accumulate_time(struct _accumulate_output *ao) {
  * call at the end of idle in wait_irq_off-function or direct in the irq-function
 \*--------------------------------------------------------------------------------------*/
 int avm_cpu_wait_end(void) {
-    unsigned int cpu =  raw_smp_processor_id();
+    unsigned int cpu =  smp_processor_id();
     unsigned int cpu_run = 0;
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
 
@@ -336,7 +328,7 @@ int avm_cpu_wait_end(void) {
  * trigger powermanagment to inform about idle-rate
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_info(void) {
-    unsigned int cpu =  raw_smp_processor_id();
+    unsigned int cpu =  smp_processor_id();
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
     register unsigned int sum_count =  pcpuidle->sum_count;
     unsigned int cpu_run = 0;

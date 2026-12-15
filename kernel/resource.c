@@ -96,22 +96,12 @@ struct resource sflash_resource = {
 };
 EXPORT_SYMBOL(sflash_resource);
 
-#if defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x) 
-#include "atheros.h"
-struct resource nand_flash_resource = {
-    .name   = "NAND",
-    .start  = ATH_NAND_FLASH_BASE,
-    .end    = ATH_NAND_FLASH_BASE + 0x300,
-    .flags  = IORESOURCE_MEM,
-};
-#else
 struct resource nand_flash_resource = {
     .name   = "NAND",
     .start  = 0,
-    .end    = 1024*1024,
+    .end    = 1024*1024, /*--- Angaben in MByte ---*/ 
     .flags  = IORESOURCE_MEM,
 };
-#endif
 EXPORT_SYMBOL(nand_flash_resource);
 
 struct resource gpio_resource = {
@@ -121,7 +111,7 @@ struct resource gpio_resource = {
     .end    = 31,
 #   elif defined (CONFIG_MIPS_UR8)
     .end    = 43,
-#   elif defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x) 
+#   elif defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
     .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
 #   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     .end    = 64,

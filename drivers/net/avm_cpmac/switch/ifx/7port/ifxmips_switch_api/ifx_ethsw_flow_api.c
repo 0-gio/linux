@@ -14,6 +14,7 @@
 #include <switch_api/ifx_ethsw_pce.h>
 #include <switch_api/ifx_ethsw_flow_ll.h>
 #include <switch_api/ifx_ethsw_core_platform.h>
+#include <switch_api/ifx_ethsw_api.h>
 #ifdef IFX_ETHSW_API_COC
 	#include <switch_api/ifx_ethsw_pm.h>
 #endif

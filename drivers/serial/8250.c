@@ -1252,7 +1252,7 @@ static void autoconfig(struct uart_8250_port *up, unsigned int probeflags)
 		up->bugs |= UART_BUG_NOMSR;
 #endif
 
-#if defined(CONFIG_AR9100) || defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#if defined(CONFIG_AR9100) || defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
         up->bugs |= UART_BUG_NOMSR;
 #endif
 

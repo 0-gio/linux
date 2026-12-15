@@ -237,7 +237,7 @@ static int __init ath_flash_init(void)
 	ath_spi_flash_unblock();
 	ath_reg_wr(ATH_SPI_FS, 0);
 #else
-#if ! defined(CONFIG_MACH_AR934x) && ! defined(CONFIG_MACH_QCA953x)
+#ifndef CONFIG_MACH_AR934x
 	ath_reg_wr_nf(ATH_SPI_CLOCK, 0x43);
 #endif
 #endif

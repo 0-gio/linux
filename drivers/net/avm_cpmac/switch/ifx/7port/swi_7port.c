@@ -838,7 +838,7 @@ int avmnet_swi_7port_setup_irq(avmnet_module_t *this __attribute__ ((unused)),
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this  __maybe_unused,
+unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this,
                                      unsigned int addr, unsigned int reg)
 {
     // struct avmnet_swi_7port_context *ctx __maybe_unused;
@@ -865,7 +865,7 @@ unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this  __maybe_unused,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_swi_7port_reg_write(avmnet_module_t *this  __maybe_unused, unsigned int addr,
+int avmnet_swi_7port_reg_write(avmnet_module_t *this, unsigned int addr,
                                 unsigned int reg, unsigned int val)
 {
     // struct avmnet_swi_7port_context *ctx __maybe_unused;
@@ -1348,7 +1348,7 @@ static int read_rmon_all_open(struct inode *inode, struct file *file)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t proc_mac_table_write(struct file *filp __maybe_unused, const char __user *buff,
+static ssize_t proc_mac_table_write(struct file *filp, const char __user *buff,
                                     size_t len, loff_t *offset __attribute__ ((unused)) )
 {
     char mybuff[128];

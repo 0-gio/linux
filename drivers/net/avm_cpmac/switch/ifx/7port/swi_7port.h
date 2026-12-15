@@ -40,6 +40,7 @@ int ifx_ppa_eth_stop(struct net_device *);
 int ifx_ppa_eth_hard_start_xmit(struct sk_buff *, struct net_device *);
 int ifx_ppa_eth_hard_start_xmit_e5(struct sk_buff *, struct net_device *);
 int ifx_ppa_eth_qos_hard_start_xmit(struct sk_buff *, struct net_device *);
+int ifx_ppa_eth_set_mac_address(struct net_device *, void *);
 int ifx_ppa_eth_ioctl(struct net_device *, struct ifreq *, int);
 void ifx_ppa_eth_tx_timeout(struct net_device *);
 void ifx_ppa_eth_tx_timeout_e5(struct net_device *dev);

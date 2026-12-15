@@ -26,10 +26,10 @@
     \*------------------------------------------------------------------------------------------*/
 #define CONFIG_ATHR_GMAC_LEN_PER_TX_DS       256
 
-#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS        252
+#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS        (252>>1)    /*--- wir nutzen immer 2 Descriptoren ---*/          
 #define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS        252
 
-#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1      (252>>1)    /*--- wir nutzen immer 2 Descriptoren ---*/          
+#define CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1      (128>>1)
 #define CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1      252
 
 
@@ -250,18 +250,15 @@
 #  define ATHR_GMAC_ETH_CFG_RMII_HISPD_GE0     (1 << 11)
 #  define ATHR_GMAC_ETH_CFG_RMII_MASTER_MODE   (1 << 12)
 
-#  define ATHR_GMAC_ETH_CFG_RXD_DELAY(a)       ((a) << 14)
-#  define ATHR_GMAC_ETH_CFG_RDV_DELAY(a)       ((a) << 16)
-#  define ATHR_GMAC_ETH_CFG_TXD_DELAY(a)       ((a) << 18)
-#  define ATHR_GMAC_ETH_CFG_TDV_DELAY(a)       ((a) << 20)
+#  define ATHR_GMAC_ETH_CFG_RXD_DELAY          (1 << 14)
+#  define ATHR_GMAC_ETH_CFG_RDV_DELAY          (1 << 16)
+#  define ATHR_GMAC_ETH_CFG_TXD_DELAY          (1 << 18)
+#  define ATHR_GMAC_ETH_CFG_TDV_DELAY          (1 << 20)
 
 /*--- QCA955x specific ---*/
 #define ATHR_GMAC_ETH_CFG_RGMII_EN              (1 << 0)
 #define ATHR_GMAC_ETH_CFG_SGMII_GE0             (1 << 6)
 
-/*--- QCA956x specific ---*/
-#define ATHR_GMAC_ETH_CFG_SGMII_GE0             (1 << 6)
-#define ATHR_GMAC_ETH_CFG_SW_ONLY_MODE          (1 << 6)
 
 extern uint32_t ath_ahb_freq;
 int ar934x_gmac_attach(void *arg);

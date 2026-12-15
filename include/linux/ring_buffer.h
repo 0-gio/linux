@@ -52,7 +52,6 @@ struct ring_buffer_event {
  *				  size = 4 + length (bytes)
  */
 enum ring_buffer_type {
-    RINGBUF_TYPE_NODATA,
 	RINGBUF_TYPE_DATA_TYPE_LEN_MAX = 28,
 	RINGBUF_TYPE_PADDING,
 	RINGBUF_TYPE_TIME_EXTEND,

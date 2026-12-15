@@ -3760,7 +3760,7 @@
 #define SGMII_RESOLVE_DUPLEX_MODE_GET(x)                       (((x) & SGMII_RESOLVE_DUPLEX_MODE_MASK) >> SGMII_RESOLVE_DUPLEX_MODE_LSB)
 #define SGMII_RESOLVE_DUPLEX_MODE_SET(x)                       (((x) << SGMII_RESOLVE_DUPLEX_MODE_LSB) & SGMII_RESOLVE_DUPLEX_MODE_MASK)
 #define SGMII_RESOLVE_DUPLEX_MODE_RESET                        0x0 // 1
-#define SGMII_RESOLVE_ADDRESS                                  0x18070054
+#define SGMII_RESOLVE_ADDRESS                                  0x18070038
 
 
 // 32'h18070058 (SGMII_DEBUG)
@@ -5101,8 +5101,5 @@
 		ATH_PCI_CTRL_DESCRIPTOR(0)
 #	undef ATH_PCI_RC2_IRQ
 #endif /* CONFIG_ATH_HAS_PCI_RC2 */
-
-#define	ATH_SRAM_BASE_UNCACHED	0xbd000000
-#define	ATH_SRAM_SIZE	        (1 << 15)
 
 #endif /* _955x_H */

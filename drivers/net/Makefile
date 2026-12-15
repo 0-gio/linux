@@ -291,6 +291,7 @@ obj-$(CONFIG_SFC) += sfc/
 
 obj-$(CONFIG_WIMAX) += wimax/
 
+obj-$(CONFIG_AG7240) += ag7240/
 ifeq ($(CONFIG_LANTIQ),y)
 -include $(srctree)/drivers/net/Makefile.ifx
 endif #ifeq ($(CONFIG_LANTIQ),y)

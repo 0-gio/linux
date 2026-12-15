@@ -15,24 +15,41 @@
 #include "capi_pipe.h"
 #include "socket_if.h"
 
-#define ETH_P_RCAPI		0x8888
-#define ETH_DEV_RCAPI	"lan"
-
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
 int		io_addr		= 0;
 int		irq_num		= 0;
+static int		dect_hw		= 0;
+static int		dect_on		= 1;
+static int		local_ec	= 0;
+static int		debug_mode	= 0;
 static int		trace_mode	= 0;
+int		capi_oslib_dect_hw		= 0;
+int		capi_oslib_dect_on		= 1;
+int		capi_oslib_local_ec    = 0;
+int		capi_oslib_debug_mode	= 0;
 int		capi_oslib_trace_mode	= 0;
 
+EXPORT_SYMBOL(capi_oslib_dect_hw);
+EXPORT_SYMBOL(capi_oslib_dect_on);
+EXPORT_SYMBOL(capi_oslib_debug_mode);
 EXPORT_SYMBOL(capi_oslib_trace_mode);
+EXPORT_SYMBOL(capi_oslib_local_ec);
 
 module_param (io_addr, int, 0 );
 module_param (irq_num, int, 0 );
+module_param (dect_hw, int, 0 );
+module_param (dect_on, int, 1 );
+module_param (local_ec, int, 0 );
+module_param (debug_mode, int, 0 );
 module_param (trace_mode, int, 0 );
 
 MODULE_PARM_DESC (io_addr, "io_addr: I/O address");
 MODULE_PARM_DESC (irq_num, "irq_num: IRQ number");
+MODULE_PARM_DESC (dect_hw, "dect_hw: DECT_HW_Version");
+MODULE_PARM_DESC (dect_on, "dect_on: DECT activation");
+MODULE_PARM_DESC (local_ec, "local_ec: 1: echo-canceler 2: dtmf-scanner 3: all");
+MODULE_PARM_DESC (debug_mode, "debug mode");
 MODULE_PARM_DESC (trace_mode, "trace mode");
 
 struct _stack_init_params  *capi_oslib_init_params;
@@ -92,7 +109,7 @@ EXPORT_SYMBOL(avm_stack_detach);
 int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_library *irq_library, struct _stack_init_params *p_params) {
 
 #if defined(CONFIG_SMP)
-    printk("%s: cpu%d -> cpu%d\n", __func__, raw_smp_processor_id(), PCMLINK_TASKLET_CONTROL_CPU);
+    printk("%s: cpu%d -> cpu%d\n", __func__, smp_processor_id(), PCMLINK_TASKLET_CONTROL_CPU);
 #endif/*--- #if defined(CONFIG_SMP) ---*/
 
     capi_oslib_init_params        = p_params;
@@ -103,8 +120,16 @@ int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_libr
         printk(KERN_INFO "driver params overwritten io_addr=0x%x irq_num=%u\n", p_params->io_addr, p_params->irq_num);
         io_addr = p_params->io_addr;
         irq_num = p_params->irq_num;
+        dect_hw = p_params->dect_hw;
+        dect_on = p_params->dect_on;
+        local_ec = p_params->local_ec;
+        debug_mode = p_params->debug_mode;
         trace_mode = p_params->trace_mode;
 
+        capi_oslib_dect_hw	  = dect_hw;
+        capi_oslib_dect_on	  = dect_on;
+        capi_oslib_local_ec   = local_ec;
+        capi_oslib_debug_mode = debug_mode;
         capi_oslib_trace_mode = trace_mode;
     }
 #if defined(CONFIG_SMP)
@@ -117,10 +142,11 @@ int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_libr
  * auf definierter CPU wegen PCMLINK_TASKLET_CONTROL_CPU
 \*--------------------------------------------------------------------------------*/
 static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
+    char *hwrev;
     char *Version;
 
 #if defined(CONFIG_SMP)
-    printk("%s: cpu%d\n", __func__, raw_smp_processor_id());
+    printk("%s: cpu%d\n", __func__, smp_processor_id());
 #endif/*--- #if defined(CONFIG_SMP) ---*/
     Capi_Pipe_Init();
 
@@ -131,10 +157,15 @@ static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
 
     DEB_INFO("[avm_stack_attach] capi_oslib_file_activate\n");
     capi_oslib_file_activate();
-#if defined(CONFIG_MACH_PUMA6)
-	printk(KERN_INFO"[avm_stack_attach] remote-capi dev=%s eth_proto=0x%x\n", ETH_DEV_RCAPI, ETH_P_RCAPI);
-    capi_oslib_socket_init(ETH_DEV_RCAPI, ETH_P_RCAPI);
-#endif/*--- #if defined(CONFIG_MACH_PUMA6) ---*/
+
+    hwrev = prom_getenv("HWRevision");
+    if(hwrev) {
+        if ((strcmp(hwrev, "103") == 0) || (strcmp(hwrev, "104") == 0)) {
+            /* 5144 || 5188 */
+            DEB_INFO("[avm_stack_attach] capi_oslib_socket_init\n");
+            capi_oslib_socket_init();
+        }
+    }
 
     DEB_INFO("[avm_stack_attach] CAPI_INIT\n");
     CAPI_INIT(); /*--- kernel capi init ---*/
@@ -167,7 +198,7 @@ static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
 
     os_trigger_scheduler();
 
-    DEB_INFO("%s: cpu%d done\n", __func__, raw_smp_processor_id());
+    DEB_INFO("%s: cpu%d done\n", __func__, smp_processor_id());
     return 0;
 } /* fritz_init */
 EXPORT_SYMBOL(avm_stack_attach);

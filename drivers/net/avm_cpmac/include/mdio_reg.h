@@ -19,35 +19,9 @@
 #ifndef _MDIO_H_
 #define _MDIO_H_
 
-/* avmnet convenience functions */
-
-static inline unsigned int avmnet_mdio_read(avmnet_module_t *this,
-                                            unsigned int reg) __maybe_unused;
-static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
-                                    unsigned int value) __maybe_unused;
-
-
-static inline unsigned int avmnet_mdio_read(avmnet_module_t *this,
-                                            unsigned int reg)
-{
-        BUG_ON(!this || !this->parent);
-        BUG_ON(!this->parent->reg_read);
-
-        return this->parent->reg_read(this->parent,
-                                      this->initdata.phy.mdio_addr, reg);
-}
-
-static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
-                                    unsigned int value)
-{
-        BUG_ON(!this || !this->parent);
-        BUG_ON(!this->parent->reg_write);
-
-        return this->parent->reg_write(this->parent,
-                                       this->initdata.phy.mdio_addr, reg,
-                                       value);
-}
-
+/* avmnet convenience macros */
+#define MDIO_READ(a)        (this->parent->reg_read(this->parent, this->initdata.phy.mdio_addr, a))
+#define MDIO_WRITE(a, b)    (this->parent->reg_write(this->parent, this->initdata.phy.mdio_addr, a, b))
 
 /* PHY control */
 #define MDIO_CONTROL                     0x00u

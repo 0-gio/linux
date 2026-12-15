@@ -32,8 +32,8 @@
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
-#include "tffs_local.h"
 #define TFFS_NAME_TABLE
+#include "tffs_local.h"
 #include <linux/tffs.h>
 
 static void *avm_urlader_handle;
