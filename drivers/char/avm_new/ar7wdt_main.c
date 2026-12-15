@@ -29,11 +29,11 @@
 #include <asm/uaccess.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <linux/timer.h>
 #include <linux/ar7wdt.h>
+#include <linux/timer.h>
 
 /*--- #include <linux/proc_fs.h> ---*/
-#include <linux/sched.h>
+/*--- #include <linux/sched.h> ---*/
 #include <linux/unistd.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
@@ -124,11 +124,9 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
 
     if(i == -1) {
         timer = &ar7wdt_timer;
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_MIPS_FUSIV)
         default_time = 5;
-#elif defined(CONFIG_ARCH_PUMA5)
-        default_time = 10;
-#else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+#else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
         default_time = 20;
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     } else {
@@ -165,7 +163,7 @@ void AVM_WATCHDOG_deinit(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_find_handle(char *name, int len __attribute__((unused))) {
+int AVM_WATCHDOG_find_handle(char *name, int len) {
     int i;
     DBG(KERN_ERR "AVM_WATCHDOG_find_handle('%s', len=%u):\n", name, len);
     for( i = 0 ; i < MAX_WDT_APPLS ; i++) {
@@ -198,7 +196,7 @@ int AVM_WATCHDOG_strip_name(char **name, int len) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle __attribute__((unused))) {
+static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle) {
     if(ar7wdt_no_reboot == 0) {
         panic("ar7wdt_hw_reboot: init sequence hangs !\n");
     }
@@ -206,7 +204,7 @@ static void AVM_WATCHDOG_timer_init_ctrl_handler(unsigned long _handle __attribu
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int len __attribute__((unused))) {
+int AVM_WATCHDOG_init_start(int handle, char *name, int len) {
     /*--- ignore handle ---*/
     unsigned int Sekunden = _AVM_WATCHDOG_atoi(name);
     if(Sekunden == 0) Sekunden = 120; /*--- 2 Minuten ---*/
@@ -230,7 +228,7 @@ int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_init_done(int handle, char *name __attribute__((unused)), int len __attribute__((unused))) {
+int AVM_WATCHDOG_init_done(int handle, char *name, int len) {
 #ifdef CONFIG_PRINTK
     printk("AVM_WATCHDOG: System Init UEberwachung abgeschlossen (%lu ms noch verfuegbar)\n", 10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
 #endif /*--- #ifdef CONFIG_PRINTK ---*/
@@ -257,7 +255,7 @@ void AVM_WATCHDOG_ungraceful_release(int handle)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_register(int handle __attribute__((unused)), char *name, int len) {
+int AVM_WATCHDOG_register(int handle, char *name, int len) {
     int i;
     DBG(KERN_INFO "AVM_WATCHDOG_register(%s): start\n", name);
 
@@ -391,7 +389,7 @@ int AVM_WATCHDOG_release(int handle, char *name, int len) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_set_timeout(int handle, char *time, int len __attribute__((unused))) {
+int AVM_WATCHDOG_set_timeout(int handle, char *time, int len) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
         DBG(KERN_ERR "AVM_WATCHDOG_set_timeout(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
@@ -412,7 +410,7 @@ int AVM_WATCHDOG_set_timeout(int handle, char *time, int len __attribute__((unus
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len __attribute__((unused))) {
+int AVM_WATCHDOG_trigger(int handle, char *time, int len) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
         DBG(KERN_ERR "AVM_WATCHDOG_trigger(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
@@ -437,7 +435,7 @@ int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int AVM_WATCHDOG_disable(int handle __attribute__((unused)), char *time __attribute__((unused)), int len __attribute__((unused))) {
+int AVM_WATCHDOG_disable(int handle, char *time, int len) {
     int i;
     printk(KERN_INFO "AVM_WATCHDOG_disable()\n");
     printk(KERN_INFO "registered appls:\n");
@@ -514,17 +512,10 @@ int AVM_WATCHDOG_reboot(int handle) {
             restore_printk();
         }
         if (ar7wdt_no_reboot == 1) {
-#if KERNEL_VERSION(2, 6, 19) >= LINUX_VERSION_CODE
             show_sched_stats();
-#endif
             show_state();
         }
 #endif
-#if defined(CONFIG_PROC_FS)
-#if defined(CONFIG_MIPS_OHIO) && defined(CONFIG_SCHEDSTATS)
-        show_process_eip(ar7wdt_data.appl[handle].Name);
-#endif
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
         if(ar7wdt_no_reboot == 0) {
 #if defined(CONFIG_ARCH_DAVINCI)    /*--- erstmal den Handle ausblinken und nicht rebooten ---*/
 #include <linux/kernel.h>

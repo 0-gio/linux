@@ -19,11 +19,6 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
-#define TFFS_BLOCK_MTD
-#ifdef TFFS_BLOCK_MTD
-#include <linux/fs.h>
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_TFFS_CRYPT)
@@ -120,16 +115,5 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
 #ifdef CONFIG_SYSCTL
 int avm_urlader_env_init(void);
 #endif /* CONFIG_SYSCTL */
-
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _tffs_bdev {
-    uint8_t use_bdev;
-    size_t size;
-    char path[32];
-    struct file *filep;
-};
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 #endif /*--- #ifndef _tffs_local_h_ ---*/

@@ -101,7 +101,7 @@ extern void free_ipc_ns(struct kref *kref);
 extern int copy_ipcs(unsigned long flags, struct task_struct *tsk);
 extern int unshare_ipcs(unsigned long flags, struct ipc_namespace **ns);
 #else
-static inline int copy_ipcs(unsigned long flags __attribute__((unused)), struct task_struct *tsk __attribute__((unused)))
+static inline int copy_ipcs(unsigned long flags, struct task_struct *tsk)
 {
 	return 0;
 }
@@ -116,7 +116,7 @@ static inline struct ipc_namespace *get_ipc_ns(struct ipc_namespace *ns)
 	return ns;
 }
 
-static inline void put_ipc_ns(struct ipc_namespace *ns __attribute__((unused)))
+static inline void put_ipc_ns(struct ipc_namespace *ns)
 {
 #ifdef CONFIG_IPC_NS
 	kref_put(&ns->kref, free_ipc_ns);

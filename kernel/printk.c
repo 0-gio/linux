@@ -528,11 +528,6 @@ static int have_callable_console(void)
  * printf(3)
  */
 
-#undef vprintk
-asmlinkage int vprintk(const char *fmt, va_list args);
-asmlinkage int (*__vprintk)(const char * fmt, va_list args) = vprintk;
-asmlinkage int (*_vprintk)(const char * fmt, va_list args)  = vprintk;
-
 #undef printk
 asmlinkage int printk(const char *fmt, ...)
 {
@@ -550,8 +545,6 @@ asmlinkage int (*_printk)(const char * fmt, ...) __attribute__ ((format (printf,
 
 EXPORT_SYMBOL(__printk);  /* zeigt immer auf printk */
 EXPORT_SYMBOL(_printk);   /* wird umgesetzt */
-EXPORT_SYMBOL(__vprintk);  /* zeigt immer auf vprintk */
-EXPORT_SYMBOL(_vprintk);   /* wird umgesetzt */
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -562,28 +555,8 @@ EXPORT_SYMBOL(set_printk);
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-void set_vprintk(int (*__vprint)(const char * fmt, va_list args)) {
-    _vprintk = __vprint;
-} 
-EXPORT_SYMBOL(set_vprintk);
-
-#if defined(CONFIG_AVM_SAMMEL)
-void (*debug_sync)(void);
-EXPORT_SYMBOL(debug_sync);
-#endif/*--- #if defined(CONFIG_AVM_SAMMEL) ---*/
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 void restore_printk(void) {
-    if(_printk != printk) {
-#if defined(CONFIG_AVM_SAMMEL)
-        if(debug_sync) {
-            debug_sync();  /*--- avm_debug -> printk ---*/
-        }
-#endif/*--- #if defined(CONFIG_AVM_SAMMEL) ---*/
-        _vprintk = vprintk;
-        _printk = printk;
-    }
+    _printk = printk;
 } 
 EXPORT_SYMBOL(restore_printk);
 

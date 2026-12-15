@@ -2922,10 +2922,5 @@ config NET_POLL_CONTROLLER
 
 config REMOTE_FRITZ_CONTROL
         tristate "Remote Fritz!Control"
-        default n
-
-config AVM_NET_LINK_AUDIO
-        tristate "The AVM netlink-audio driver"
-        default n
 
 endmenu

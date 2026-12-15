@@ -218,5 +218,4 @@ obj-$(CONFIG_ENP2611_MSF_NET) += ixp2000/
 obj-$(CONFIG_NETCONSOLE) += netconsole.o
 
 obj-$(CONFIG_FS_ENET) += fs_enet/
-obj-$(CONFIG_AVM_NET_LINK_AUDIO) += nlaudio/
 

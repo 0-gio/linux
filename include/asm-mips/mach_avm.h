@@ -489,17 +489,15 @@ int avm_urlader_env_defrag(void);
 #include <asm/mach-ikan_mips/hw_gpio.h>
 #include <asm/mach-ikan_mips/ikan_gpio.h>
 
-#define avm_gpio_init                   ikan_gpio_init
-#define avm_gpio_ctrl                   ikan_gpio_ctrl
-#define avm_gpio_request_irq            ikan_gpio_request_irq
-#define avm_gpio_enable_irq             ikan_gpio_enable_irq
-#define avm_gpio_disable_irq            ikan_gpio_disable_irq
-#define avm_read_irq_gpio               ikan_read_irq_gpio
-#define avm_gpio_set_delayed_irq_mode   ikan_gpio_set_delayed_irq_mode
-#define avm_gpio_out_bit                ikan_gpio_out_bit
-#define avm_gpio_in_bit                 ikan_gpio_in_bit
-#define avm_gpio_in_value               ikan_gpio_in_value
-#define avm_gpio_set_bitmask            ikan_gpio_set_bitmask
+#define avm_gpio_init        ikan_gpio_init
+#define avm_gpio_ctrl        ikan_gpio_ctrl
+#define avm_gpio_request_irq ikan_gpio_request_irq
+#define avm_gpio_enable_irq  ikan_gpio_enable_irq
+#define avm_gpio_disable_irq ikan_gpio_disable_irq
+#define avm_gpio_out_bit     ikan_gpio_out_bit
+#define avm_gpio_in_bit      ikan_gpio_in_bit
+#define avm_gpio_in_value    ikan_gpio_in_value
+#define avm_gpio_set_bitmask ikan_gpio_set_bitmask
 
 /*------------------------------------------------------------------------------------------*\
  * 240-254 char	LOCAL/EXPERIMENTAL USE

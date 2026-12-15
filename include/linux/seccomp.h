@@ -29,7 +29,7 @@ typedef struct { } seccomp_t;
 
 #define secure_computing(x) do { } while (0)
 /* static inline to preserve typechecking */
-static inline int has_secure_computing(struct thread_info *ti __attribute__((unused)))
+static inline int has_secure_computing(struct thread_info *ti)
 {
 	return 0;
 }

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -58,37 +58,37 @@ typedef union PACKET_TAGS {
 /* TODO Unite rcb and tcb? */
 typedef struct {
 #   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
-    volatile unsigned int   HNext;
-    volatile unsigned int   BufPtr;
-    volatile unsigned int   Off_BLen;
-    volatile unsigned int   mode;
+    unsigned int    HNext;
+    unsigned int    BufPtr;
+    unsigned int    Off_BLen;
+    unsigned int    mode;
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
     volatile void          *NextPacket;
-    volatile PACKET_TAGS    Tags;
-    volatile PACKET         Packet;
-    volatile unsigned int   pData;
-    volatile BUFFER         Buffer;
+    PACKET_TAGS             Tags;
+    PACKET                  Packet;
+    unsigned int            pData;
+    BUFFER                  Buffer;
     volatile void          *NextDescr;
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No rcb definition available!"
 #   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-    volatile void           *Next;
-    volatile struct sk_buff *skb;
-    volatile void           *KMallocPtr;
+    void           *Next;
+    struct sk_buff *skb;
+    void           *KMallocPtr;
 } cpphy_rcb_t;
 
 typedef struct {
 #   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
-    volatile unsigned int HNext;
-    volatile unsigned int BufPtr;
-    volatile unsigned int Off_BLen;
-    volatile unsigned int mode;
+    unsigned int HNext;
+    unsigned int BufPtr;
+    unsigned int Off_BLen;
+    unsigned int mode;
 #   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
     volatile void          *NextPacket;
-    volatile PACKET_TAGS    Tags;
-    volatile PACKET         Packet;
-    volatile unsigned int   pData;
-	volatile BUFFER         Buffer;
+    PACKET_TAGS             Tags;
+    PACKET                  Packet;
+    unsigned int            pData;
+	BUFFER                  Buffer;
     volatile void          *NextDescr;
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No tcb definition available!"
@@ -100,7 +100,7 @@ typedef struct {
 } cpphy_tcb_t;
 
 typedef struct {
-    atomic_t               Free;
+    volatile unsigned int  Free;
     atomic_t               DMAFree;
     spinlock_t             lock;
              unsigned int  MaxSize;

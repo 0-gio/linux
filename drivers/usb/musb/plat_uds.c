@@ -490,8 +490,7 @@ static irqreturn_t musb_stage0_irq(struct musb * pThis, u8 bIntrUSB,
 						(power & MGC_M_POWER_SUSPENDM)
 						? TRUE : FALSE);
 
-	/* == AVM/WK 20100715 No musb_irq_work needed in host mode == */
-	/* schedule_work(&pThis->irq_work); */
+			schedule_work(&pThis->irq_work);
 #endif            
 		}
 
@@ -580,9 +579,8 @@ static irqreturn_t musb_stage2_irq(struct musb * pThis, u8 bIntrUSB,
 
 		/* REVISIT all OTG state machine transitions */
 		otg_input_changed_X(pThis, FALSE, FALSE);
-		
-		/* == AVM/WK 20100715 No irq_work needed in host mode == */
-		/* schedule_work(&pThis->irq_work);*/
+
+		schedule_work(&pThis->irq_work);
 	}
 
 	if (bIntrUSB & MGC_M_INTR_SUSPEND) {
@@ -1471,8 +1469,6 @@ static DEVICE_ATTR(cable, S_IRUGO, musb_cable_show, NULL);
 
 #endif
 
-/* == AVM/WK 20100715 No musb_irq_work needed in host mode == */
-#if 0
 /* Only used to provide cable state change events */
 static void musb_irq_work(void *data)
 {
@@ -1480,7 +1476,6 @@ static void musb_irq_work(void *data)
 
 	sysfs_notify(&musb->controller->kobj, NULL, "cable");
 }
-#endif
 
 /* --------------------------------------------------------------------------
  * Init support
@@ -1739,10 +1734,8 @@ fail:
 		musb_free(pThis);
 		return status;
 	}
-	
-	/* == AVM/WK 20100715 No musb_irq_work needed in host mode == */
-	/*INIT_WORK(&pThis->irq_work, musb_irq_work, pThis);*/
 
+	INIT_WORK(&pThis->irq_work, musb_irq_work, pThis);
 
 #ifdef CONFIG_SYSFS
 	status = device_create_file(dev, &dev_attr_mode);

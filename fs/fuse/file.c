@@ -13,8 +13,6 @@
 #include <linux/kernel.h>
 #include <linux/sched.h>
 
-#define FUSE_WRITE_CACHE (1 << 0)
-
 static const struct file_operations fuse_direct_io_file_operations;
 
 static int fuse_send_open(struct inode *inode, struct file *file, int isdir,
@@ -49,18 +47,14 @@ static int fuse_send_open(struct inode *inode, struct file *file, int isdir,
 struct fuse_file *fuse_file_alloc(void)
 {
 	struct fuse_file *ff;
-
 	ff = kmalloc(sizeof(struct fuse_file), GFP_KERNEL);
-	if(!ff) return NULL;
-
-	ff->reserved_req = fuse_request_alloc();
-	if (!ff->reserved_req) {
+	if (ff) {
+		ff->reserved_req = fuse_request_alloc();
+		if (!ff->reserved_req) {
 			kfree(ff);
-			return NULL;
+			ff = NULL;
+		}
 	}
-
-	INIT_LIST_HEAD(&ff->write_entry);
-	ff->write_req = NULL;
 	return ff;
 }
 
@@ -79,12 +73,6 @@ void fuse_finish_open(struct inode *inode, struct file *file,
 		invalidate_mapping_pages(inode->i_mapping, 0, -1);
 	ff->fh = outarg->fh;
 	file->private_data = ff;
-	/*
-	 * Writes are synchronous anyway, and the page syncing in
-	 * generic_file_aio_write_nolock() interferes with our special
-	 * batched write thingy
-	 */
-	file->f_flags &= ~O_SYNC;
 }
 
 int fuse_open_common(struct inode *inode, struct file *file, int isdir)
@@ -92,8 +80,6 @@ int fuse_open_common(struct inode *inode, struct file *file, int isdir)
 	struct fuse_open_out outarg;
 	struct fuse_file *ff;
 	int err;
-
-	memset(&outarg, 0, sizeof(outarg));
 
 	/* VFS checks this, but only _after_ ->open() */
 	if (file->f_flags & O_DIRECT)
@@ -140,6 +126,8 @@ struct fuse_req *fuse_release_fill(struct fuse_file *ff, u64 nodeid, int flags,
 	req->in.numargs = 1;
 	req->in.args[0].size = sizeof(struct fuse_release_in);
 	req->in.args[0].value = inarg;
+	kfree(ff);
+
 	return req;
 }
 
@@ -155,20 +143,13 @@ int fuse_release_common(struct inode *inode, struct file *file, int isdir)
 
 		/* Hold vfsmount and dentry until release is finished */
 #if 1 /* AVM - old kernel */
-        req->vfsmount = mntget(file->f_vfsmnt);
+                req->vfsmount = mntget(file->f_vfsmnt);
 		req->dentry = dget(file->f_dentry);
 #else
 		req->vfsmount = mntget(file->f_path.mnt);
 		req->dentry = dget(file->f_path.dentry);
 #endif
 		request_send_background(fc, req);
-		
-		spin_lock(&fc->lock);
-		list_del(&ff->write_entry);
-		spin_unlock(&fc->lock);
-
-		kfree(ff);
-		file->private_data = 0;
 	}
 
 	/* Return value is ignored by VFS */
@@ -447,51 +428,31 @@ out:
 	return err;
 }
 
-static void fuse_write_fill(struct fuse_req *req, 
-							struct fuse_file *ff,
-							struct inode *inode,
-							loff_t pos,
-							size_t count,
-							int writepage)
-{
- struct fuse_write_in *inarg = &req->misc.write.in;
- struct fuse_write_out *outarg = &req->misc.write.out;
- 
- memset(inarg, 0, sizeof(struct fuse_write_in));
- inarg->fh = ff->fh;
- inarg->offset = pos;
- inarg->size = count;
- inarg->write_flags = writepage ? FUSE_WRITE_CACHE : 0;
-
- req->in.h.opcode = FUSE_WRITE;
- req->in.h.nodeid = get_node_id(inode);
- req->in.argpages = 1;
- req->in.numargs = 2;
- req->in.args[0].size = sizeof(struct fuse_write_in);
- req->in.args[0].value = inarg;
- req->in.args[1].size = count;
- req->out.numargs = 1;
- req->out.args[0].size = sizeof(struct fuse_write_out);
- req->out.args[0].value = outarg;
-}
-
 static size_t fuse_send_write(struct fuse_req *req, struct file *file,
-			      struct inode *inode, loff_t pos, size_t count /*,fl_owner_t owner*/ )
+			      struct inode *inode, loff_t pos, size_t count)
 {
 	struct fuse_conn *fc = get_fuse_conn(inode);
+	struct fuse_file *ff = file->private_data;
+	struct fuse_write_in inarg;
+	struct fuse_write_out outarg;
 
-	fuse_write_fill(req,file->private_data, inode, pos, count,0);
-/*
-	if (owner != NULL) {
-		struct fuse_write_in *inarg = &req->misc.write.in;
-		inarg->write_flags |= FUSE_WRITE_LOCKOWNER;
-		inarg->lock_owner = fuse_lock_owner_id(fc, owner);
-	}
-*/
+	memset(&inarg, 0, sizeof(struct fuse_write_in));
+	inarg.fh = ff->fh;
+	inarg.offset = pos;
+	inarg.size = count;
+	req->in.h.opcode = FUSE_WRITE;
+	req->in.h.nodeid = get_node_id(inode);
+	req->in.argpages = 1;
+	req->in.numargs = 2;
+	req->in.args[0].size = sizeof(struct fuse_write_in);
+	req->in.args[0].value = &inarg;
+	req->in.args[1].size = count;
+	req->out.numargs = 1;
+	req->out.args[0].size = sizeof(struct fuse_write_out);
+	req->out.args[0].value = &outarg;
 	request_send(fc, req);
-	return req->misc.write.out.size;
+	return outarg.size;
 }
-
 
 static int fuse_prepare_write(struct file *file, struct page *page,
 			      unsigned offset, unsigned to)
@@ -500,145 +461,44 @@ static int fuse_prepare_write(struct file *file, struct page *page,
 	return 0;
 }
 
-static int fuse_send_write_chunk(struct fuse_file *ff, struct inode *inode)
-{
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct fuse_req *req = ff->write_req;
-	struct fuse_write_in *inarg = &req->misc.write.in;
-	struct fuse_write_out *outarg = &req->misc.write.out;
-	loff_t pos = inarg->offset + inarg->size;
-	int err;
-	int i;
-
-	req->in.args[1].size = inarg->size;
-	request_send(fc, req);
-	err = req->out.h.error;
-
-	if (!err && outarg->size != inarg->size)
-		err = -EIO;
-
-	for (i = 0; i < req->num_pages; i++) {
-		struct page *page = req->pages[i];
-		if (err)
-			ClearPageUptodate(page);
-		end_page_writeback(page);
-	}
-
-
-	fuse_put_request(fc, req);
-	ff->write_req = NULL;
-	if (!err) {
-		spin_lock(&fc->lock);
-		if (pos > inode->i_size)
-			i_size_write(inode, pos);
-		spin_unlock(&fc->lock);
-	}
-	fuse_invalidate_attr(inode);
-	return err;
-}
-
-static int fuse_alloc_write_chunk(struct fuse_file *ff, struct inode *inode,
-				  struct page *page, unsigned offset)
-{
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct fuse_req *req = fuse_get_req(fc);
-
-	if (IS_ERR(req)) {
-		ClearPageUptodate(page);
-		return PTR_ERR(req);
-	}
-
-	fuse_write_fill(req, ff, inode, page_offset(page) + offset, 0, 0);
-	req->page_offset = offset;
-	ff->write_req = req;
-	return 0;
-}
-
-/*
- * Fuse wants synchronous, interruptible writes, so this is slightly
- * unconventional.
- *
- * Instead of just dirtying pages, they are accumulated in
- * ff->write_req, in WriteBack state.  When the request is full or the
- * number of bytes exceeds max_write, then the request is sent and a
- * new one is started.
- */
 static int fuse_commit_write(struct file *file, struct page *page,
 			     unsigned offset, unsigned to)
 {
 	int err;
+	size_t nres;
 	unsigned count = to - offset;
 	struct inode *inode = page->mapping->host;
 	struct fuse_conn *fc = get_fuse_conn(inode);
-	struct fuse_file *ff = file->private_data;
-	struct fuse_req *req = ff->write_req;
+	loff_t pos = page_offset(page) + offset;
+	struct fuse_req *req;
 
 	if (is_bad_inode(inode))
 		return -EIO;
 
-	BUG_ON(!count);
-	if (req) {
-		struct fuse_write_in *inarg = &req->misc.write.in;
-		/* Writes are always contiguous */
-		BUG_ON(inarg->offset+inarg->size != page_offset(page)+offset);
+	req = fuse_get_req(fc);
+	if (IS_ERR(req))
+		return PTR_ERR(req);
 
-		if ((!offset && req->num_pages == FUSE_MAX_PAGES_PER_REQ) ||  inarg->size + count > fc->max_write) {
-			err = fuse_send_write_chunk(ff, inode);
-			if (err){
-				return err;
-			}
-		}
+	req->num_pages = 1;
+	req->pages[0] = page;
+	req->page_offset = offset;
+	nres = fuse_send_write(req, file, inode, pos, count);
+	err = req->out.h.error;
+	fuse_put_request(fc, req);
+	if (!err && nres != count)
+		err = -EIO;
+	if (!err) {
+		pos += count;
+		spin_lock(&fc->lock);
+		if (pos > inode->i_size)
+			i_size_write(inode, pos);
+		spin_unlock(&fc->lock);
+
+		if (offset == 0 && to == PAGE_CACHE_SIZE)
+			SetPageUptodate(page);
 	}
-
-	if (!ff->write_req) {
-		err = fuse_alloc_write_chunk(ff, inode, page, offset);
-		if (err){
-			return err;
-		}
-	}
-
-	req = ff->write_req;
-
-	/* Whole page has been overwritten, it's now clean and up-to-date */
-	if (to == PAGE_CACHE_SIZE &&   (!req->page_offset || req->num_pages > 1)) {
-		clear_page_dirty_for_io(page);
-		SetPageUptodate(page);
-	}
-
-	if (!req->num_pages || req->pages[req->num_pages - 1] != page) {
-		req->pages[req->num_pages] = page;
-		req->num_pages++;
-		wait_on_page_writeback(page);
-		set_page_writeback(page);
-	}
-	req->misc.write.in.size += count;
-	return 0;
-}
-
-static ssize_t fuse_file_aio_write(struct kiocb *iocb, const struct iovec *iov,
-				   unsigned long nr_segs, loff_t pos)
-{
-	ssize_t ret;
-	struct file *file = iocb->ki_filp;
-	struct inode *inode = file->f_mapping->host;
-	struct fuse_file *ff = file->private_data;
-	struct fuse_req *req = 0;
-
-	BUG_ON(iocb->ki_pos != pos);
-
-	mutex_lock(&inode->i_mutex);
-	BUG_ON(ff->write_req);
-
-	ret = generic_file_aio_write_nolock(iocb, iov, nr_segs, iocb->ki_pos);
-	if (ff->write_req) {
-		req = ff->write_req;
-		ssize_t written = ff->write_req->misc.write.in.offset - pos;
-		int err = fuse_send_write_chunk(ff, inode);
-		if (err)
-			ret = written ? written : err;
-	}
-	mutex_unlock(&inode->i_mutex);
-	return ret;
+	fuse_invalidate_attr(inode);
+	return err;
 }
 
 static void fuse_release_user_pages(struct fuse_req *req, int write)
@@ -710,7 +570,6 @@ static ssize_t fuse_direct_io(struct file *file, const char __user *buf,
 		}
 		nbytes = (req->num_pages << PAGE_SHIFT) - req->page_offset;
 		nbytes = min(count, nbytes);
-
 		if (write)
 			nres = fuse_send_write(req, file, inode, pos, nbytes);
 		else
@@ -978,7 +837,7 @@ static const struct file_operations fuse_file_operations = {
 	.read		= do_sync_read,
 	.aio_read	= generic_file_aio_read,
 	.write		= do_sync_write,
-	.aio_write	= fuse_file_aio_write,
+	.aio_write	= generic_file_aio_write,
 	.mmap		= fuse_file_mmap,
 	.open		= fuse_open,
 	.flush		= fuse_flush,

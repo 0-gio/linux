@@ -41,16 +41,6 @@
 #include <linux/usb.h>
 #include <linux/usb/serial.h>
 
-
-static __u16 vendor  = 0;
-static __u16 product = 0;
-
-module_param(vendor, ushort, 0);
-MODULE_PARM_DESC(vendor, "User specified USB idVendor");
-
-module_param(product, ushort, 0);
-MODULE_PARM_DESC(product, "User specified USB idProduct");
-
 /* Function prototypes */
 
 	/* NEW: WK: 20081013: Patch for some UMTS Sticks */
@@ -80,40 +70,27 @@ static int  option_tiocmset(struct usb_serial_port *port, struct file *file,
 static int  option_send_setup(struct usb_serial_port *port);
 
 
-#if 0
 /* Vendor and product IDs */
 #define OPTION_VENDOR_ID                0x0AF0
-#define OPTION_VENDOR_ID_I210	        0x1E0E
 #define HUAWEI_VENDOR_ID                0x12D1
 #define AUDIOVOX_VENDOR_ID              0x0F3D
 #define NOVATELWIRELESS_VENDOR_ID       0x1410
 #define SIERRAWIRELESS_VENDOR_ID        0x1199
 #define ANYDATA_VENDOR_ID               0x16d5
 #define FOUR_G_SYSTEMS_VENDOR_ID       	0x16d8
-#define FOUR_G_SYSTEMS_2ND_VENDOR_ID   	0x1c9e
 #define ZTE_SYSTEMS_VENDOR_ID       	0x19d2
-#define NOKIA_VENDOR_ID			0x0421
-#define ALCATEL_VENDOR_ID		0x1bbb
 
 #define OPTION_PRODUCT_OLD              0x5000
 #define OPTION_PRODUCT_ICON_225			0x6971
 #define OPTION_PRODUCT_ICON_7_2			0x6911
 #define OPTION_PRODUCT_ICON_HSUPA		0x7251
 #define OPTION_PRODUCT_ICON_401			0x7401
-#define OPTION_PRODUCT_ICON_210 		0x9000
-#define OPTION_PRODUCT_ICON_210_CD  	0xf000
 #define OPTION_PRODUCT_FUSION           0x6000
 #define OPTION_PRODUCT_FUSION2          0x6300
 #define OPTION_PRODUCT_COBRA            0x6500
 #define OPTION_PRODUCT_COBRA2           0x6600
 #define HUAWEI_PRODUCT_E600             0x1001
 #define HUAWEI_PRODUCT_E220             0x1003
-#define HUAWEI_PRODUCT_E161             0x1446
-#define HUAWEI_PRODUCT_E1692            0x140c
-#define HUAWEI_PRODUCT_E510             0x1411
-#define HUAWEI_PRODUCT_E182             0x14ac
-
-
 #define AUDIOVOX_PRODUCT_AIRCARD        0x0112
 #define NOVATELWIRELESS_PRODUCT_U740    0x1400
 #define NOVATELWIRELESS_PRODUCT_CD  	0x5010
@@ -121,17 +98,10 @@ static int  option_send_setup(struct usb_serial_port *port);
 #define ANYDATA_PRODUCT_ID              0x6501
 #define _4GSYSTEMS_PRODUCT_XSW12		0x628a
 #define _4GSYSTEMS_PRODUCT_XSW12_CD		0xF000
-#define _4GSYSTEMS_PRODUCT_XSW14		0x9603
-#define _4GSYSTEMS_PRODUCT_XSW14_CD		0xF000
 #define SIERRAWIRELESS_PRODUCT_CD  		0x0FFF
 #define SIERRAWIRELESS_PRODUCT_C885		0x6880
 #define ZTE_SYSTEMS_PRODUCT_MF622      	0x0001
-#define ZTE_SYSTEMS_PRODUCT_MF628      	0x0015
-#define ZTE_SYSTEMS_PRODUCT_MF626      	0x0031
-#define ZTE_SYSTEMS_PRODUCT_K3565      	0x0063
 #define ZTE_SYSTEMS_PRODUCT_CD       	0x2000
-#define NOKIA_PRODUCT_CS_15		0x0612
-#define ALCATEL_PRODUCT_X200S	0x0000
 
 static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_OLD) },
@@ -139,14 +109,8 @@ static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_FUSION2) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA2) },
-	{ USB_DEVICE(OPTION_VENDOR_ID_I210, OPTION_PRODUCT_ICON_210) },
-	{ USB_DEVICE(OPTION_VENDOR_ID_I210, OPTION_PRODUCT_ICON_210_CD) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E161) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E1692) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E182) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E510) },
 	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
@@ -156,19 +120,12 @@ static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
 	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
 	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
-	{ USB_DEVICE(FOUR_G_SYSTEMS_2ND_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW14) },
-	{ USB_DEVICE(FOUR_G_SYSTEMS_2ND_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW14_CD) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
 	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF622) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF626) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF628) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_K3565) },
 	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_CD) },
-	{ USB_DEVICE(NOKIA_VENDOR_ID, NOKIA_PRODUCT_CS_15) },
-	{ USB_DEVICE(ALCATEL_VENDOR_ID, ALCATEL_PRODUCT_X200S) },
 	{ } /* Terminating entry */
 };
 
@@ -178,14 +135,8 @@ static struct usb_device_id option_ids1[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_FUSION2) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA2) },
-	{ USB_DEVICE(OPTION_VENDOR_ID_I210, OPTION_PRODUCT_ICON_210) },
-	{ USB_DEVICE(OPTION_VENDOR_ID_I210, OPTION_PRODUCT_ICON_210_CD) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E161) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E1692) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E182) },
-	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E510) },
 	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
@@ -195,37 +146,22 @@ static struct usb_device_id option_ids1[] = {
 	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
 	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
 	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
-	{ USB_DEVICE(FOUR_G_SYSTEMS_2ND_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW14) },
-	{ USB_DEVICE(FOUR_G_SYSTEMS_2ND_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW14_CD) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
 	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF622) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF626) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF628) },
-	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_K3565) },
 	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_CD) },
-	{ USB_DEVICE(NOKIA_VENDOR_ID, NOKIA_PRODUCT_CS_15) },
-	{ USB_DEVICE(ALCATEL_VENDOR_ID, ALCATEL_PRODUCT_X200S) },
-	{ } /* Terminating entry */
-};
-#endif
-
-static struct usb_device_id option_param_ids[] = {
-	{ },
 	{ } /* Terminating entry */
 };
 
-//MODULE_DEVICE_TABLE(usb, option_ids);
-MODULE_DEVICE_TABLE(usb, option_param_ids);
+MODULE_DEVICE_TABLE(usb, option_ids);
 
 static struct usb_driver option_driver = {
 	.name       = "option",
 	.probe      = usb_serial_probe,
 	.disconnect = usb_serial_disconnect,
-	//.id_table   = option_ids,
-	.id_table   = option_param_ids,
+	.id_table   = option_ids,
 	.no_dynamic_id = 	1,
 };
 
@@ -239,8 +175,7 @@ static struct usb_serial_driver option_1port_device = {
 		.name =		"option1",
 	},
 	.description       = "GSM modem (1-port)",
-	//.id_table          = option_ids1,
-	.id_table          = option_param_ids,
+	.id_table          = option_ids1,
 	.num_interrupt_in  = NUM_DONT_CARE,
 	.num_bulk_in       = NUM_DONT_CARE,
 	.num_bulk_out      = NUM_DONT_CARE,
@@ -298,18 +233,7 @@ struct option_port_private {
 /* Functions used by new usb-serial code. */
 static int __init option_init(void)
 {
-	int retval = -ENODEV;
-	/* AVM/WK 20100726 Use params instead of default tables */
-	if (vendor == 0) {
-		printk (KERN_ERR "option: vendor and product params missing!\n");
-		return retval;
-	}
-	printk (KERN_INFO "option: use params vendor=%x product=%x\n", vendor, product);
-		
-	option_param_ids[0].idVendor = vendor;
-	option_param_ids[0].idProduct = product;
-	option_param_ids[0].match_flags = USB_DEVICE_ID_MATCH_VENDOR | USB_DEVICE_ID_MATCH_PRODUCT;
-
+	int retval;
 	retval = usb_serial_register(&option_1port_device);
 	if (retval)
 		goto failed_1port_device_register;
@@ -772,8 +696,7 @@ static int option_send_setup(struct usb_serial_port *port)
 {
 	struct usb_serial *serial = port->serial;
 	struct option_port_private *portdata;
-	/* AVM/WK 20100616 Fix: (from kernel 2.6.28) use USB interface for port settings*/
-	int ifNum = serial->interface->cur_altsetting->desc.bInterfaceNumber;
+
 	dbg("%s", __FUNCTION__);
 
 	portdata = usb_get_serial_port_data(port);
@@ -784,12 +707,10 @@ static int option_send_setup(struct usb_serial_port *port)
 			val |= 0x01;
 		if (portdata->rts_state)
 			val |= 0x02;
-		/* AVM/WK 20100430 Fix: not recvctrlpipe but sndctrlpipe
-		 * USB Status Phase never worked
-		 */
+
 		return usb_control_msg(serial->dev,
-				usb_sndctrlpipe(serial->dev, 0),
-				0x22,0x21,val,ifNum,NULL,0,USB_CTRL_SET_TIMEOUT);
+				usb_rcvctrlpipe(serial->dev, 0),
+				0x22,0x21,val,0,NULL,0,USB_CTRL_SET_TIMEOUT);
 	}
 
 	return 0;

@@ -26,7 +26,6 @@ obj-$(CONFIG_MTD_NAND_OMAP) 		+= omap-nand-flash.o
 obj-$(CONFIG_MTD_NAND_OMAP_HW)		+= omap-hw.o
 obj-$(CONFIG_MTD_NAND_DAVINCI)      += nand_davinci.o
 obj-$(CONFIG_MTD_NAND_DIRECT_AVM)   += direct_avm.o
-obj-$(CONFIG_MTD_NAND_COMPLETE_AVM) += avm_nand/
 
 CFLAGS_direct_avm.o                 += -Wextra -Werror
    

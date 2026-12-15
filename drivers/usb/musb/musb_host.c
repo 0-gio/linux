@@ -106,6 +106,8 @@
  * of transfers between endpoints, or anything clever.
  */
 
+
+
 /*************************** NAK Timer ***************************
 AVM/WK 2008:
 Is needed for FULL speed and LOW speed on HIGH speed Hubs only (TT mode).
@@ -1005,12 +1007,11 @@ static void musb_ep_program(struct musb *pThis, u8 bEnd,
 
 				/* unless caller treats short rx transfers as
 				 * errors, we dare not queue multiple transfers.
-				 * WK patch: must be multiple of 4K Block
 				 */
 				bDmaOk = pDmaController->channel_program(
 						pDmaChannel, wPacketSize,
-						((!(pUrb->transfer_flags & URB_SHORT_NOT_OK)) 
-						 || ((pUrb->transfer_buffer_length % 4096) != 0)),
+						!(pUrb->transfer_flags
+							& URB_SHORT_NOT_OK),
 						pUrb->transfer_dma,
 						qh->segsize);
 				if (!bDmaOk) {
@@ -1229,13 +1230,10 @@ irqreturn_t musb_h_ep0_irq(struct musb *pThis)
 			pThis->bEnd0Stage = MGC_END0_STATUS;
 
 			DBG(5, "ep0 STATUS, csr %04x\n", wCsrVal);
+            
+            /*WK 20070604 fixes endless NAK error*/
+            MGC_WriteCsr8(pBase, MGC_O_HDRC_NAKLIMIT0, 0, 8);
 
-			/*AVM/WK 20070604 fixes endless NAK error*/
-			/*AVM/WK 20100603 NAK limit only for PING/OUT 0 case*/
-			if (usb_pipein(pUrb->pipe)) {
-				/*AVM/WK 20091009 increase NAK timeout to 128 ms due to slow storage sticks*/
-				MGC_WriteCsr8(pBase, MGC_O_HDRC_NAKLIMIT0, 0, 11);
-			}
 		}
 		MGC_WriteCsr16(pBase, MGC_O_HDRC_CSR0, 0, wCsrVal);
 		retval = IRQ_HANDLED;

@@ -1054,16 +1054,12 @@ static int inetdev_event(struct notifier_block *this, unsigned long event,
 	ASSERT_RTNL();
 
 	if (!in_dev) {
-		if (event == NETDEV_REGISTER) {
+		if (event == NETDEV_REGISTER && dev == &loopback_dev) {
 			in_dev = inetdev_init(dev);
-		    if (dev == &loopback_dev) {
-			   if (!in_dev)
-				   panic("devinet: Failed to create loopback\n");
-			   in_dev->cnf.no_xfrm = 1;
-			   in_dev->cnf.no_policy = 1;
-			} else {
-			   return NOTIFY_DONE;
-			}
+			if (!in_dev)
+				panic("devinet: Failed to create loopback\n");
+			in_dev->cnf.no_xfrm = 1;
+			in_dev->cnf.no_policy = 1;
 		}
 		goto out;
 	}

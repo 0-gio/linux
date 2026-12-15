@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -292,7 +292,7 @@ static void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_d
     cpphy_main_mac_address_set(cpphy_global, p_dev);
 
     if(request_resource(&nwss_tx_queue_resource, &cpmac_resource_nwss_tx_queue)) {
-        DEB_ERR("Could not get tx queue resource! conflicts will exist!\n");
+        DEB_ERR("could not get tx queue resource! conflicts will exist!\n");
     }
     if(request_resource(&nwss_tx_completion_queue_resource, &cpmac_resource_nwss_tx_completion_queue)) {
         DEB_ERR("Could not get tx complete queue resource! Conflicts will exist!\n");
@@ -387,7 +387,7 @@ cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_d
     cpphy_global->cppi.NeededDMAtcbs = 0;
     for(i = 0; i < CPPHY_PRIO_QUEUES; i++) {
         cpphy_global->cppi.TxPrioQueues.q[i].MaxSize = CPPHY_MAX_TX_PRIO_QUEUE_SIZE / (i + 1);
-        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].Free, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
+        cpphy_global->cppi.TxPrioQueues.q[i].Free = cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
         cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree = CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR * cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
         atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree, cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree);
         cpphy_global->cppi.TxPrioQueues.q[i].Pause = 0;

@@ -309,10 +309,9 @@ struct musb {
     irqreturn_t     (*isr)(int, void *);
 #ifdef CONFIG_MIPS_UR8    
 //    irqreturn_t     (*isr4dma)(int, void *);
-#endif
+#endif    
+	struct work_struct	irq_work;
 
-	/* == AVM/WK 20100715 No irq_work needed in host mode == */
-	/*struct work_struct	irq_work;*/
 #ifdef CONFIG_USB_MUSB_HDRC_HCD
 
 	u32			port1_status;
@@ -331,9 +330,7 @@ struct musb {
 	struct list_head	control;	/* of musb_qh */
 	struct list_head	in_bulk;	/* of musb_qh */
 	struct list_head	out_bulk;	/* of musb_qh */
-
 	struct musb_qh		*periodic[32];	/* tree of interrupt+iso */
-
 #endif
 
 	/* called with IRQs blocked; ON/nonzero implies starting a session,

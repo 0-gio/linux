@@ -367,8 +367,8 @@ static irqreturn_t ur8musb_interrupt(int irq, void *__hci)
      * mask, state, "vector", and EOI registers.
      */
     if (is_cppi_enabled()) {
-        u32 cppi_tx = musb_readl(tibase, DAVINCI_TXCPPI_RAW_REG);
-        u32 cppi_rx = musb_readl(tibase, DAVINCI_RXCPPI_RAW_REG);
+        u32 cppi_tx = musb_readl(tibase, DAVINCI_TXCPPI_MASKED_REG);
+        u32 cppi_rx = musb_readl(tibase, DAVINCI_RXCPPI_MASKED_REG);
 
         if (cppi_tx || cppi_rx) {
             DBG(4, "<== CPPI IRQ t%x r%x\n", cppi_tx, cppi_rx);

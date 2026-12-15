@@ -84,15 +84,8 @@ extern void nand_wait_ready(struct mtd_info *mtd);
 #define NAND_CMD_ERASE2		0xd0
 #define NAND_CMD_RESET		0xff
 
-/*
- * Standard NAND adresses
- */
-#define NAND_ADR_ID         0x00
-
 /* Extended commands for large page devices */
 #define NAND_CMD_READSTART	0x30
-#define NAND_CMD_CACHEREADSTART	0x31
-#define NAND_CMD_CACHEREADSTOP 	0x34
 #define NAND_CMD_RNDOUTSTART	0xE0
 #define NAND_CMD_CACHEDPROG	0x15
 

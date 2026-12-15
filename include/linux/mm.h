@@ -493,7 +493,7 @@ static inline struct zone *page_zone(struct page *page)
 	return zone_table[page_zone_id(page)];
 }
 
-static inline unsigned long zone_to_nid(struct zone *zone __attribute__((unused)))
+static inline unsigned long zone_to_nid(struct zone *zone)
 {
 #ifdef CONFIG_NUMA
 	return zone->node;
@@ -679,20 +679,20 @@ int shmem_lock(struct file *file, int lock, struct user_struct *user);
 #else
 #define shmem_nopage filemap_nopage
 
-static inline int shmem_lock(struct file *file __attribute__((unused)), int lock __attribute__((unused)),
-			     struct user_struct *user __attribute__((unused)))
+static inline int shmem_lock(struct file *file, int lock,
+			     struct user_struct *user)
 {
 	return 0;
 }
 
-static inline int shmem_set_policy(struct vm_area_struct *vma __attribute__((unused)),
-				   struct mempolicy *new __attribute__((unused)))
+static inline int shmem_set_policy(struct vm_area_struct *vma,
+				   struct mempolicy *new)
 {
 	return 0;
 }
 
-static inline struct mempolicy *shmem_get_policy(struct vm_area_struct *vma __attribute__((unused)),
-						 unsigned long addr __attribute__((unused)))
+static inline struct mempolicy *shmem_get_policy(struct vm_area_struct *vma,
+						 unsigned long addr)
 {
 	return NULL;
 }
@@ -1151,7 +1151,7 @@ static inline void vm_stat_account(struct mm_struct *mm,
 
 #ifndef CONFIG_DEBUG_PAGEALLOC
 static inline void
-kernel_map_pages(struct page *page __attribute__((unused)), int numpages __attribute__((unused)), int enable __attribute__((unused))) {}
+kernel_map_pages(struct page *page, int numpages, int enable) {}
 #endif
 
 extern struct vm_area_struct *get_gate_vma(struct task_struct *tsk);
@@ -1181,7 +1181,7 @@ __attribute__((weak)) const char *arch_vma_name(struct vm_area_struct *vma);
 #ifdef CONFIG_ARCH_TRACK_EXEC_LIMIT
 extern void track_exec_limit(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long prot);
 #else
-static inline void track_exec_limit(struct mm_struct *mm __attribute__((unused)), unsigned long start __attribute__((unused)), unsigned long end __attribute__((unused)), unsigned long prot __attribute__((unused))) {}
+static inline void track_exec_limit(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long prot) {}
 #endif
 
 #endif /* __KERNEL__ */

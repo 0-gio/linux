@@ -115,7 +115,6 @@ struct _hw_gpio_irqhandle {
     int enabled;
     unsigned int mask;
     unsigned int is_edge, is_both_edges, is_active_low;
-    int delayed_irq;
     int (*func)(unsigned int mask);
     struct _hw_gpio_irqhandle *next;
 };

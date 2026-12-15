@@ -125,7 +125,7 @@ static inline void disable_irq_nosync_lockdep(unsigned int irq)
 #endif
 }
 
-static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags __attribute__((unused)))
+static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags)
 {
 	disable_irq_nosync(irq);
 #ifdef CONFIG_LOCKDEP
@@ -149,7 +149,7 @@ static inline void enable_irq_lockdep(unsigned int irq)
 	enable_irq(irq);
 }
 
-static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags __attribute__((unused)))
+static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags)
 {
 #ifdef CONFIG_LOCKDEP
 	local_irq_restore(*flags);

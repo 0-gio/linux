@@ -44,7 +44,7 @@ char * __init prom_getcmdline(void)
 
 #ifdef        CONFIG_DEBUG_LL
 int prom_putchar(char c) {
-	volatile unsigned char *SIO = (volatile unsigned char *)(ADI_6843_UART1_ADDR);
+	volatile unsigned char *SIO = (volatile unsigned char)(ADI_6843_UART1_ADDR);
     while((*(SIO + 0x14) & (1 << 6)) == 0)
         ;
     *(SIO) = c;

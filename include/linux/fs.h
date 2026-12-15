@@ -1786,7 +1786,7 @@ extern ssize_t xip_file_write(struct file *filp, const char __user *buf,
 			      size_t len, loff_t *ppos);
 extern int xip_truncate_page(struct address_space *mapping, loff_t from);
 #else
-static inline int xip_truncate_page(struct address_space *mapping __attribute__((unused)), loff_t from __attribute__((unused)))
+static inline int xip_truncate_page(struct address_space *mapping, loff_t from)
 {
 	return 0;
 }
@@ -1999,7 +1999,7 @@ static struct file_operations __fops = {				\
 };
 
 static inline void __attribute__((format(printf, 1, 2)))
-__simple_attr_check_format(const char *fmt __attribute__((unused)), ...)
+__simple_attr_check_format(const char *fmt, ...)
 {
 	/* don't do anything, just let the compiler check the arguments; */
 }
@@ -2030,7 +2030,7 @@ static inline char *alloc_secdata(void)
 	return (char *)1;
 }
 
-static inline void free_secdata(void *secdata __attribute__((unused)))
+static inline void free_secdata(void *secdata)
 { }
 #endif	/* CONFIG_SECURITY */
 

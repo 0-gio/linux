@@ -62,17 +62,10 @@ int avm_rtc_external_interrupt(void *handle, unsigned int interval, unsigned int
     static unsigned long last_timer_update = 0;
     unsigned long long local_rtc_avm_time;
 
-
     if(failed && ((unsigned int)jiffies < 5)) {
         failed = 0;
     }
-
-	/* 
-	 * im failed Fall muss das Intervall nicht angepasst werden, 
-	 * das wird bereits durch das aufrufende pcmlink_II erledigt 
-	 */
-    rtc_avm_time_msec += (unsigned long long)interval; 
-
+    rtc_avm_time_msec += (unsigned long long)(interval * (failed + 1));
     if(rtc_avm_time_msec > 1000) {
         rtc_avm_time_msec -= 1000;
         rtc_avm_time++;
@@ -162,9 +155,6 @@ static int avm_rtc_read_time(struct device *dev, struct rtc_time *tm) {
 	unsigned long flags;
     time = rtc_avm_time;
 
-#ifdef RTC_AVM_DEBUG
-    printk(KERN_ERR "[avm-rtc]:[%s]\n", __FUNCTION__);
-#endif /*--- #ifdef RTC_AVM_DEBUG ---*/
 	rtc_time_to_tm((unsigned int)(time), tm);
 #ifdef RTC_AVM_DEBUG
     printk(KERN_ERR "[avm-rtc]: avm_rtc_read_time (%s) %02d:%02d:%02d:  %d.%d.%d\n",

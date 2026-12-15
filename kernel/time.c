@@ -203,14 +203,6 @@ asmlinkage long sys_settimeofday(struct timeval __user *tv,
 			return -EFAULT;
 	}
 
-	{
-	   char name[TASK_COMM_LEN+1];
-	   get_task_comm(name, current);
-	   name[TASK_COMM_LEN] = 0;
-	   printk(KERN_ERR "settimeofday called from %s pid %d (%lu)\n", 
-					   name, current->pid, new_ts.tv_sec);
-    }
-
 	gr_log_timechange();
 
 	return do_sys_settimeofday(tv ? &new_ts : NULL, tz ? &new_tz : NULL);

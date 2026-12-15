@@ -174,8 +174,6 @@ extern unsigned long isa_slot_offset;
 extern void __iomem * __ioremap(phys_t offset, phys_t size, unsigned long flags);
 extern void __iounmap(const volatile void __iomem *addr);
 
-extern int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsigned int wrprotect);
-
 static inline void __iomem * __ioremap_mode(phys_t offset, unsigned long size,
 	unsigned long flags)
 {

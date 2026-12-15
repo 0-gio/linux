@@ -18,8 +18,7 @@
 #include <asm/mach-ikan_mips/vx180.h>
 #include <asm/mach-ikan_mips/hw_gpio.h>
 
-/*--- #define AR7GPIO_DEBUG ---*/
-#undef AR7GPIO_DEBUG
+#define AR7GPIO_DEBUG
 
 #if defined(AR7GPIO_DEBUG)
 #define DBG(...)  printk(KERN_INFO __VA_ARGS__)
@@ -33,14 +32,6 @@
 #define GPIO_IRQ2_REGISTERED    2 /*--- für GPIOs 16..31 ---*/
 #define GPIO_IRQ1_ENABLED       4 /*--- für GPIOs  0..15 ---*/
 #define GPIO_IRQ2_ENABLED       8 /*--- für GPIOs 16..31 ---*/
-
-/*--- #define GPIO_IRQEN(PIN, FLAG) VX180_GPIO_IRQEN(PIN, FLAG) ---*/
-#define GPIO_IRQEN(PIN, FLAG) { \
-            VX180_GPIO_IRQEN(PIN, FLAG); \
-            if(FLAG) ikan_gpio_irq_global_mask |= (1 << PIN);  \
-            else     ikan_gpio_irq_global_mask &= ~(1 << PIN); \
-        }
-
 int ikan_gpio_irq_flags;
 int ikan_gpio_irq_global_mask;
 static spinlock_t ikan_gpio_spinlock;
@@ -86,7 +77,8 @@ void dump_registers(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int __init ikan_gpio_init(void) {
+static int __init ikan_gpio_init(void) {
+
     printk("[ikan_gpio_init]\n");
     spin_lock_init(&ikan_gpio_spinlock);
 
@@ -117,7 +109,7 @@ int ikan_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum 
     spin_lock_irqsave(&ikan_gpio_spinlock, flags);
     irq_restore = pirq->outputBits.flag_set & (1 << (gpio_pin % 16));
     if(irq_restore)
-        GPIO_IRQEN(gpio_pin, 0); /*--- Interrupt maskieren (unerwünschte Interrupts unterbinden) ---*/
+        VX180_GPIO_IRQEN(gpio_pin, 0); /*--- Interrupt maskieren (unerwünschte Interrupts unterbinden) ---*/
     if(pin_mode == GPIO_PIN) {
         switch(gpio_pin) {
             case 0 ... 2:  /*--- MISC_CTL_REGISTER ---*/
@@ -165,10 +157,11 @@ int ikan_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum 
             VX180_GPIO_SETDIR(gpio_pin, VX180_GPIO_AS_OUTPUT);
     }
     if(irq_restore)
-        GPIO_IRQEN(gpio_pin, 1); /*--- u.U. deaktivierten Interrupt wieder aktivieren ---*/
+        VX180_GPIO_IRQEN(gpio_pin, 1); /*--- u.U. deaktivierten Interrupt wieder aktivieren ---*/
     spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
     return (0);
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -201,40 +194,14 @@ union __vx180_gpio_both_edges *pboth = (union __vx180_gpio_both_edges *)VX180_GP
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int ikan_read_irq_gpio(struct _hw_gpio_irqhandle *handle, unsigned int gpio_pin, unsigned int mask) {
-    int value;
-    if(gpio_pin > 31) {
-        printk("[GPIO] invallid gpio pin %d\n", gpio_pin);
-        return(-1);
-    }
-    if(!handle->delayed_irq)
-        ikan_gpio_disable_irq(handle);
-
-    if(handle->is_both_edges)
-        VX180_GPIO_BOTHEDGES(gpio_pin, 0);
-    if(handle->is_edge)
-        VX180_GPIO_SENSITIVE(gpio_pin, 0);
-
-    /*--- printk("gpio(%d)=0x%x/%x", gpio_pin, pflag->outputBits.flag_set, pflag->outputBits.flag_clr); ---*/
-
-    value = VX180_GPIO_INPUT(gpio_pin);
-
-    if(handle->is_both_edges)
-            VX180_GPIO_BOTHEDGES(gpio_pin, 1);
-    if(handle->is_edge)
-        VX180_GPIO_SENSITIVE(gpio_pin, 1);
-
-    ikan_gpio_set_bitmask(mask, 0);  /*--- Interrupt Acknowledge ---*/
-    ikan_gpio_enable_irq(handle);
-    return value;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 irqreturn_t ikan_gpio_manage_irq(int irq, void *dev_id) {
     unsigned int flags;
     static int gpio_pin, gpio_last_pin;
     static unsigned int value_mask;
     static struct _hw_gpio_irqhandle *handle;
+   
+    /*--- printk(KERN_ERR "[ikan_gpio_manage_irq] triggered by irq %u (gpio %s)\n", ---*/  
+            /*--- irq, (irq == INT_GPIO) ? "0..15" : "16..31" ); ---*/
 
     value_mask = ikan_gpio_in_value();
     if(irq == INT_GPIO)
@@ -244,39 +211,39 @@ irqreturn_t ikan_gpio_manage_irq(int irq, void *dev_id) {
 
     for(handle = ikan_gpio_first_handle; handle; handle = handle->next) {
         if( handle->enabled && (value_mask & handle->mask) ) {
-            /*--- union __vx180_gpio_flag *pflag; ---*/
-            unsigned int bit;
-            bit = ffs(value_mask & handle->mask) - 1;
+            unsigned int bit = ffs(value_mask & handle->mask);
+            union __vx180_gpio_flag *pflag;
+            if(bit == 0)
+                printk("ERROR: kein Bit gesetzt");
+            else
+                bit--;
 
             ikan_gpio_disable_irq(handle);
 
-            /*--- if(bit > 15) { ---*/
-                /*--- pflag = (union __vx180_gpio_flag *)VX180_GPIO_FLAG_BASE(1); ---*/
-            /*--- } else { ---*/
-                /*--- pflag = (union __vx180_gpio_flag *)VX180_GPIO_FLAG_BASE(0); ---*/
-            /*--- } ---*/
+            if(bit > 15) {
+                pflag = (union __vx180_gpio_flag *)VX180_GPIO_FLAG_BASE(1);
+            } else {
+                pflag = (union __vx180_gpio_flag *)VX180_GPIO_FLAG_BASE(0);
+            }
 
             ikan_gpio_set_bitmask(value_mask & handle->mask, 0);  /*--- Interrupt Acknowledge ---*/
-            if(!handle->delayed_irq) {
-                if(handle->is_both_edges)
+
+            if(handle->is_both_edges)
+                VX180_GPIO_SENSITIVE(bit, 0);
+            if(handle->is_edge)
                     VX180_GPIO_BOTHEDGES(bit, 0);
-                if(handle->is_edge)
-                    VX180_GPIO_SENSITIVE(bit, 0);
-            }
+
             /*--- printk("gpio(%d)=0x%x/%x", bit, pflag->outputBits.flag_set, pflag->outputBits.flag_clr); ---*/
 
-            /*--- pflag->outputBits.flag_clr = (unsigned short) --*/
-            (*handle->func)(value_mask & handle->mask);
+            handle->func(value_mask & handle->mask);
 
-            if(!handle->delayed_irq) {
-                if(handle->is_both_edges)
-                        VX180_GPIO_BOTHEDGES(bit, 1);
-                if(handle->is_edge)
-                        VX180_GPIO_SENSITIVE(bit, 1);
+            if(handle->is_both_edges)
+                    VX180_GPIO_SENSITIVE(bit, 1);
+            if(handle->is_edge)
+                    VX180_GPIO_BOTHEDGES(bit, 1);
 
-                ikan_gpio_set_bitmask(value_mask & handle->mask, 0);  /*--- Interrupt Acknowledge ---*/
-                ikan_gpio_enable_irq(handle);
-            }
+            ikan_gpio_set_bitmask(value_mask & handle->mask, 0);  /*--- Interrupt Acknowledge ---*/
+            ikan_gpio_enable_irq(handle);
 
         }
     }
@@ -295,7 +262,7 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
     int gpio_pin;
     struct _hw_gpio_irqhandle *handle;
 
-    /*--- DBG( "[ikan_gpio_request_irq] gpio_mask=0x%X, polarity=%s, sensitivity=%s\n", mask, ---*/ 
+    /*--- printk(KERN_ERR "[ikan_gpio_request_irq] gpio_mask=0x%X, polarity=%s, sensitivity=%s\n", mask, ---*/ 
             /*--- mode ? "active_low" : "active_high", ---*/ 
             /*--- (edge == 2) ? "both_edges" : ((edge == 1) ? "edge" : "level")); ---*/
 
@@ -305,7 +272,7 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
         /*--- Interrupts für GPIOs 0..15 deaktivieren: ---*/
         for(gpio_pin = 0; gpio_pin < 16; gpio_pin++) {
                 spin_lock_irqsave(&ikan_gpio_spinlock, flags);
-                GPIO_IRQEN(gpio_pin, 0);
+                VX180_GPIO_IRQEN(gpio_pin, 0);
                 spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
         }
         if( request_irq(INT_GPIO, ikan_gpio_manage_irq, SA_INTERRUPT, "gpio 0..15", NULL) == 0 ) {
@@ -323,7 +290,7 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
         /*--- Interrupts für GPIOs 16..31 deaktivieren: ---*/
         for(gpio_pin = 16; gpio_pin < 32; gpio_pin++) {
                 spin_lock_irqsave(&ikan_gpio_spinlock, flags);
-                GPIO_IRQEN(gpio_pin, 0);
+                VX180_GPIO_IRQEN(gpio_pin, 0);
                 spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
         }
         if( request_irq(INT_GPIO2, ikan_gpio_manage_irq, SA_INTERRUPT, "gpio 16..31", NULL) == 0 ) {
@@ -352,14 +319,12 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
                 case GPIO_LEVEL_SENSITIVE:
                     printk(KERN_ERR "[gpio %d]: GPIO_LEVEL_SENSITIVE\n", gpio_pin);
                     VX180_GPIO_SENSITIVE(gpio_pin, 0);
-                    VX180_GPIO_BOTHEDGES(gpio_pin, 0);
                     handle->is_edge = 0;
                     handle->is_both_edges = 0;
                     break;
                 case GPIO_EDGE_SENSITIVE:
                     printk(KERN_ERR "[gpio %d]: GPIO_EDGE_SENSITIVE\n", gpio_pin);
                     VX180_GPIO_SENSITIVE(gpio_pin, 1);
-                    VX180_GPIO_BOTHEDGES(gpio_pin, 0);
                     handle->is_edge = 1;
                     handle->is_both_edges = 0;
                     break;
@@ -379,28 +344,6 @@ struct _hw_gpio_irqhandle *ikan_gpio_request_irq(unsigned int mask, enum _hw_gpi
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ikan_gpio_set_delayed_irq_mode(struct _hw_gpio_irqhandle *handle, int delayed) {
-    /*--- DBG( "[ikan_gpio_set_delayed_irq_mode] IRQ delay mode %s\n", delayed ? "set" : "cleared"); ---*/
-    handle->delayed_irq = delayed;
-}
-
-static inline void disable_irq_save(int irq, unsigned int *p_gpio_irq_flags, unsigned int gpio_irq_bit) {
-    unsigned int flags;
-    int do_irq_disable = 0;
-    spin_lock_irqsave(&ikan_gpio_spinlock, flags);
-    if(*p_gpio_irq_flags & gpio_irq_bit) {
-        *p_gpio_irq_flags &= ~gpio_irq_bit;
-        do_irq_disable = 1;
-    }
-    spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
-    if(do_irq_disable) {
-        disable_irq(irq);
-        *p_gpio_irq_flags &= ~gpio_irq_bit; /*--- => falls in der Zwischenzeit noch ein Interrupt kam ---*/
-    }
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int ikan_gpio_enable_irq(struct _hw_gpio_irqhandle *handle) {
     unsigned int flags;
     int gpio_pin;
@@ -408,16 +351,18 @@ int ikan_gpio_enable_irq(struct _hw_gpio_irqhandle *handle) {
     if(!handle || !handle->func)
         return (-1);
 
-    DBG("[gpio_enable_irq] gpio_mask=0x%X => currently %s\n", 
-           handle->mask, handle->enabled ? "enabled" : "disabled" );
+    /*--- printk("[ikan_gpio_enable_irq] gpio_mask=0x%X => currently %s\n", ---*/ 
+           /*--- handle->mask, handle->enabled ? "enabled" : "disabled" ); ---*/
 
-    if(handle->mask & 0x0000FFFF) {
-        disable_irq_save(INT_GPIO, &ikan_gpio_irq_flags, GPIO_IRQ1_ENABLED);
-        DBG( "[gpio_enable_irq] temporarily disable base irq for GPIO_IRQ1\n");
+    if((handle->mask & 0xFFFF) && !(ikan_gpio_irq_flags & GPIO_IRQ1_ENABLED)) {
+        /*--- printk(KERN_ERR "[gpio] enable base irq for GPIO_IRQ1\n"); ---*/
+        enable_irq(INT_GPIO);
+        ikan_gpio_irq_flags |= GPIO_IRQ1_ENABLED;
     }
-    if(handle->mask & 0xFFFF0000) {
-        disable_irq_save(INT_GPIO2, &ikan_gpio_irq_flags, GPIO_IRQ2_ENABLED);
-        DBG( "[gpio_enable_irq] temporarily disable base irq for GPIO_IRQ2\n");
+    if((handle->mask >> 16) && !(ikan_gpio_irq_flags & GPIO_IRQ2_ENABLED)) {
+        /*--- printk(KERN_ERR "[gpio] enable base irq for GPIO_IRQ2\n"); ---*/
+        enable_irq(INT_GPIO2);
+        ikan_gpio_irq_flags |= GPIO_IRQ2_ENABLED;
     }
 
     /*--- GPIO-Interrupts entsprechend der Maske aktivieren: ---*/
@@ -425,20 +370,10 @@ int ikan_gpio_enable_irq(struct _hw_gpio_irqhandle *handle) {
         if(handle->mask & (1 << gpio_pin) ) {
             spin_lock_irqsave(&ikan_gpio_spinlock, flags);
             handle->enabled = 1;
-            GPIO_IRQEN(gpio_pin, 1);
+            /*--- printk(KERN_ERR "[gpio] enable irq for gpio %d\n", gpio_pin); ---*/
+            VX180_GPIO_IRQEN(gpio_pin, 1);
             spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
         }
-    }
-
-    if((handle->mask & 0x0000FFFF) && (ikan_gpio_irq_global_mask & 0x0000FFFF)) {
-        DBG( "[gpio_enable_irq] enable base irq for GPIO_IRQ1\n");
-        ikan_gpio_irq_flags |= GPIO_IRQ1_ENABLED;
-        enable_irq(INT_GPIO);
-    }
-    if((handle->mask & 0xFFFF0000) && (ikan_gpio_irq_global_mask & 0xFFFF0000)) {
-        DBG( "[gpio_enable_irq] enable base irq for GPIO_IRQ2\n");
-        ikan_gpio_irq_flags |= GPIO_IRQ2_ENABLED;
-        enable_irq(INT_GPIO2);
     }
 
     return (0);
@@ -447,44 +382,37 @@ int ikan_gpio_enable_irq(struct _hw_gpio_irqhandle *handle) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ikan_gpio_disable_irq(struct _hw_gpio_irqhandle *handle) {
-    unsigned int flags, mask;
+    unsigned int flags;
     int gpio_pin;
 
-    DBG("[gpio_disable_irq] gpio_mask=0x%X => currently %s\n", 
-           handle->mask, handle->enabled ? "enabled" : "disabled" );
+    /*--- printk("[ikan_gpio_disable_irq] gpio_mask=0x%X => currently %s\n", ---*/ 
+           /*--- handle->mask, handle->enabled ? "enabled" : "disabled" ); ---*/
 
     if(!handle)
         return (-1);
 
-    if(handle->mask & 0x0000FFFF) {
-        disable_irq_save(INT_GPIO, &ikan_gpio_irq_flags, GPIO_IRQ1_ENABLED);
-        DBG( "[gpio_disable_irq] disable base irq for GPIO_IRQ1\n");
+    if((handle->mask & 0xFFFF) && (ikan_gpio_irq_flags & GPIO_IRQ1_ENABLED)) {
+        /*--- printk(KERN_ERR "[gpio] disable base irq for GPIO_IRQ1\n"); ---*/
+        disable_irq(INT_GPIO);
+        ikan_gpio_irq_flags &= ~GPIO_IRQ1_ENABLED;
     }
-    if(handle->mask & 0xFFFF0000) {
-        disable_irq_save(INT_GPIO2, &ikan_gpio_irq_flags, GPIO_IRQ2_ENABLED);
-        DBG( "[gpio_disable_irq] disable base irq for GPIO_IRQ2\n");
+    if((handle->mask >> 16) && (ikan_gpio_irq_flags & GPIO_IRQ2_ENABLED)) {
+        /*--- printk(KERN_ERR "[gpio] disable base irq for GPIO_IRQ2\n"); ---*/
+        disable_irq(INT_GPIO2);
+        ikan_gpio_irq_flags &= ~GPIO_IRQ2_ENABLED;
     }
 
-    /*--- GPIO-Interrupts entsprechend der Maske deaktivieren: ---*/
+    /*--- GPIO-Interrupts entsprechend der Maske aktivieren: ---*/
     for(gpio_pin = 0; gpio_pin < GPIO_BITS; gpio_pin++) {
         if(handle->mask & (1 << gpio_pin) ) {
             spin_lock_irqsave(&ikan_gpio_spinlock, flags);
             handle->enabled = 0;
-            ikan_gpio_irq_global_mask &= ~(1 << gpio_pin);
-            GPIO_IRQEN(gpio_pin, 0);
+            /*--- printk(KERN_ERR "[gpio] disable irq for gpio %d\n", gpio_pin); ---*/
+            VX180_GPIO_IRQEN(gpio_pin, 0);
             spin_unlock_irqrestore(&ikan_gpio_spinlock, flags);
         }
     }
-    if((handle->mask & 0x0000FFFF) && (ikan_gpio_irq_global_mask & 0x0000FFFF)) {
-        DBG( "[gpio_disable_irq] re-enable base irq for GPIO_IRQ1\n");
-        ikan_gpio_irq_flags |= GPIO_IRQ1_ENABLED;
-        enable_irq(INT_GPIO);
-    }
-    if((handle->mask & 0xFFFF0000) && (ikan_gpio_irq_global_mask & 0xFFFF0000)) {
-        DBG( "[gpio_disable_irq] re-enable base irq for GPIO_IRQ2\n");
-        ikan_gpio_irq_flags |= GPIO_IRQ2_ENABLED;
-        enable_irq(INT_GPIO2);
-    }
+
     return (0);
 }
 
@@ -493,7 +421,9 @@ int ikan_gpio_disable_irq(struct _hw_gpio_irqhandle *handle) {
 int ikan_gpio_out_bit(unsigned int gpio_pin, int value) {
     unsigned int flags;
 
-    /*--- printk("[ikan_gpio_out_bit] gpio=%u value=%u\n", gpio_pin, value); ---*/
+    /*--- if((gpio_pin == 29) || (gpio_pin == 31)) { ---*/
+        /*--- printk("[ikan_gpio_out_bit] gpio=%u value=%u\n", gpio_pin, value); ---*/
+    /*--- } ---*/
 
     if(gpio_pin > 31) {
         printk("[GPIO] invallid gpio pin %d\n", gpio_pin);
@@ -573,10 +503,8 @@ void ikan_gpio_set_bitmask(unsigned int mask, unsigned int value) {
 
 EXPORT_SYMBOL(ikan_gpio_ctrl);
 EXPORT_SYMBOL(ikan_gpio_request_irq);
-EXPORT_SYMBOL(ikan_gpio_set_delayed_irq_mode);
 EXPORT_SYMBOL(ikan_gpio_enable_irq);
 EXPORT_SYMBOL(ikan_gpio_disable_irq);
-EXPORT_SYMBOL(ikan_read_irq_gpio);
 EXPORT_SYMBOL(ikan_gpio_out_bit);
 EXPORT_SYMBOL(ikan_gpio_in_bit);
 EXPORT_SYMBOL(ikan_gpio_in_value);

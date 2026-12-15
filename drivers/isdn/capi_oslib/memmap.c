@@ -148,8 +148,8 @@ int capi_oslib_register_user_space_blocks(struct _capi_oslib_open_data *open_dat
     /*--------------------------------------------------------------------------------------*\
      * Mapping Tabelle fuellen
     \*--------------------------------------------------------------------------------------*/
-    for(ncci = 0, index = 0, b3 = 0, u = open_data->data_buffer->user, p = NULL ; ncci < (int)MaxNCCIs ; ncci++) {
-        for(window = 0 ; window < (int)WindowSize ; window++) {
+    for(ncci = 0, index = 0, b3 = 0, u = open_data->data_buffer->user, p = NULL ; ncci < MaxNCCIs ; ncci++) {
+        for(window = 0 ; window < WindowSize ; window++) {
             if(p == NULL)
                 p = lowmem_page_address(open_data->data_buffer->pages[index].P);
             if(p == NULL) {
@@ -170,7 +170,7 @@ int capi_oslib_register_user_space_blocks(struct _capi_oslib_open_data *open_dat
             } else {
                 DEB_INFO("next page\n");
                 index++, p = NULL;
-                if(index >= (int)open_data->data_buffer->size) {
+                if(index >= open_data->data_buffer->size) {
                     DEB_ERR("[map_register_block] ERROR: %u b3 blocks %u pages avail (too little)\n", b3, open_data->data_buffer->size);
                     return -EFAULT;
                 }

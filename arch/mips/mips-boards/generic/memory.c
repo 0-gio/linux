@@ -159,7 +159,7 @@ struct prom_pmemblock * __init prom_getmdesc(void)
     prom_printf("&_end=0x%p PFN_ALIGN(&_end)=0x%lx CPHYSADDR(PFN_ALIGN(&_end))=0x%x memsize=0x%x\n",
 	    &_end, PFN_ALIGN(&_end), CPHYSADDR(PFN_ALIGN(&_end)), memsize);
 
-#if CONFIG_MIPS_UR8_C55_MEMORY == 0 && CONFIG_MIPS_UR8_WLAN_MEMORY == 0
+#if CONFIG_MIPS_UR8_C55_MEMORY == 0
     /*--- kernel ---*/
 	mdesc[0].type = yamon_free;
 	mdesc[0].base = CPHYSADDR(PFN_ALIGN(&_text));
@@ -177,49 +177,45 @@ struct prom_pmemblock * __init prom_getmdesc(void)
     mdesc[3].base = 0;
     mdesc[3].size = 0;
 
-#else /*--- #if CONFIG_MIPS_UR8_C55_MEMORY == 0 && CONFIG_MIPS_UR8_WLAN_MEMORY == 0 ---*/
+#else /*--- #if CONFIG_MIPS_UR8_C55_MEMORY == 0 ---*/
     /*--------------------------------------------------------------------------------------*\
-     * Der C55 benötigt einen Speicher dessen obergrenze an einer 16 MByte Grenze liegen muss
+     * Der C55 benötigt einen Speicher dessen obergrenze en einer 4 MByte Grenze liegen muss
     \*--------------------------------------------------------------------------------------*/
     {
         unsigned int membase  = CPHYSADDR(PFN_ALIGN(&_text));
         unsigned int memtop   = CPHYSADDR(PFN_ALIGN(&_text)) + memsize;
-        unsigned int memsegment1  = (1 << 10) * (CONFIG_MIPS_UR8_C55_MEMORY + CONFIG_MIPS_UR8_WLAN_MEMORY);
+        unsigned int memsegment1  = (1 << 10) * CONFIG_MIPS_UR8_C55_MEMORY;
         unsigned int memsegment2  = memsize - (memsize & ~((16 * (1 << 20)) - 1));
 
-        prom_printf("[c55/wlan] membase = 0x%x memtop = 0x%x memsize = 0x%x\n", membase, memtop, memsize);
-        prom_printf("[c55/wlan] memsegment0(size) = %x wlan(size) = 0x%x c55(size) = 0x%x memsegment2(size) = 0x%x\n",
-                        memsize - memsegment1 - memsegment2, 
-                        memsegment1 - (CONFIG_MIPS_UR8_C55_MEMORY << 10),
-                        memsegment1 - (CONFIG_MIPS_UR8_WLAN_MEMORY << 10),
-                        memsegment2);
+        prom_printf("[c55] membase = 0x%x memtop = 0x%x memsize = 0x%x\n", membase, memtop, memsize);
+        prom_printf("[c55] memsegment1(size) = 0x%x memsegment2(size) = 0x%x\n", memsegment1, memsegment2);
 
         /*--- kernel ---*/
         mdesc[0].type = yamon_free;
         mdesc[0].base = membase;
         mdesc[0].size = memsize - memsegment1 - memsegment2;
 
-        prom_printf("[c55/wlan] mdesc[%d]: base = 0x%x size = 0x%x\n", 0, mdesc[0].base,  mdesc[0].size);
+        prom_printf("[c55] mdesc[%d]: base = 0x%x size = 0x%x\n", 0, mdesc[0].base,  mdesc[0].size);
 
         mdesc[1].type = yamon_dontuse;
         mdesc[1].base = membase + mdesc[0].size;
         mdesc[1].size = memsegment1;
 
-        prom_printf("[c55/wlan] mdesc[%d]: base = 0x%x size = 0x%x\n", 1, mdesc[1].base,  mdesc[1].size);
+        prom_printf("[c55] mdesc[%d]: base = 0x%x size = 0x%x\n", 1, mdesc[1].base,  mdesc[1].size);
 
         mdesc[2].type = yamon_free;
         mdesc[2].base = membase + mdesc[0].size + mdesc[1].size;
         mdesc[2].size = memsegment2;
 
-        prom_printf("[c55/wlan] mdesc[%d]: base = 0x%x size = 0x%x\n", 2, mdesc[2].base,  mdesc[2].size);
+        prom_printf("[c55] mdesc[%d]: base = 0x%x size = 0x%x\n", 2, mdesc[2].base,  mdesc[2].size);
 
         mdesc[3].type = yamon_dontuse;
         mdesc[3].base = 0;
         mdesc[3].size = 0;
 
-        prom_printf("[c55/wlan] mdesc[%d]: base = 0x%x size = 0x%x\n", 3, mdesc[3].base,  mdesc[3].size);
+        prom_printf("[c55] mdesc[%d]: base = 0x%x size = 0x%x\n", 3, mdesc[3].base,  mdesc[3].size);
     }
-#endif /*--- #else ---*/ /*--- #if CONFIG_MIPS_UR8_C55_MEMORY == 0 && CONFIG_MIPS_UR8_WLAN_MEMORY == 0 ---*/
+#endif /*--- #else ---*/ /*--- #if CONFIG_MIPS_UR8_C55_MEMORY == 0 ---*/
     mdesc[4].type = yamon_dontuse;
     mdesc[4].base = 0x10000000;
     mdesc[4].size = flashsize;
@@ -230,28 +226,17 @@ struct prom_pmemblock * __init prom_getmdesc(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if CONFIG_MIPS_UR8_C55_MEMORY != 0
+#if defined(CONFIG_MIPS_UR8_C55_MEMORY) && CONFIG_MIPS_UR8_C55_MEMORY != 0
 int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
     if(base)
-        *base = mdesc[1].base + (CONFIG_MIPS_UR8_WLAN_MEMORY << 10);
+        *base = mdesc[1].base;
     if(len)
-        *len = mdesc[1].size - (CONFIG_MIPS_UR8_WLAN_MEMORY << 10);
+        *len = mdesc[1].size;
     return 0;
 }
 
 EXPORT_SYMBOL(prom_c55_get_base_memory);
-#endif /*--- #if CONFIG_MIPS_UR8_C55_MEMORY != 0 ---*/
-
-#if CONFIG_MIPS_UR8_WLAN_MEMORY != 0
-int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len) {
-    if(base)
-        *base = mdesc[1].base;
-    if(len)
-        *len = mdesc[1].size - (CONFIG_MIPS_UR8_C55_MEMORY << 10);
-    return 0;
-}
-EXPORT_SYMBOL(prom_wlan_get_base_memory);
-#endif /* CONFIG_MIPS_UR8_WLAN_MEMORY != 0 */
+#endif /*--- #if defined(CONFIG_MIPS_UR8_C55_MEMORY) && CONFIG_MIPS_UR8_C55_MEMORY != 0 ---*/
 
 static int __init prom_memtype_classify (unsigned int type)
 {

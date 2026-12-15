@@ -1,9 +1,8 @@
 #include <linux/autoconf.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/interrupt.h>

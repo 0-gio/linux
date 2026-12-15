@@ -70,29 +70,6 @@ struct fuse_inode {
 
 	/** Time in jiffies until the file attributes are valid */
 	u64 i_time;
-
-	/** The sticky bit in inode->i_mode may have been removed, so
-	    preserve the original mode */
-	mode_t orig_i_mode;
-
-	/** Version of last attribute change */
-	u64 attr_version;
-
-	/** Files usable in writepage.  Protected by fc->lock */
-	struct list_head write_files;
-
-	/** Writepages pending on truncate or fsync */
-	struct list_head queued_writes;
-
-	/** Number of sent writes, a negative bias (FUSE_NOWRITE)
-	 * means more writes are blocked */
-	int writectr;
-
-	/** Waitq for writepage completion */
-	wait_queue_head_t page_waitq;
-
-	/** List of writepage requestst (pending or sent) */
-	struct list_head writepages;
 };
 
 /** FUSE specific file data */
@@ -102,12 +79,6 @@ struct fuse_file {
 
 	/** File handle used by userspace */
 	u64 fh;
-
- 	/** Entry on inode's write_files list */
- 	struct list_head write_entry;
-
-	/** Request used in synchronous writes */
-	struct fuse_req *write_req;
 };
 
 /** One input argument of a request */
@@ -239,10 +210,6 @@ struct fuse_req {
 		struct fuse_init_in init_in;
 		struct fuse_init_out init_out;
 		struct fuse_read_in read_in;
-		struct {
-			struct fuse_write_in in;
-			struct fuse_write_out out;
-		} write;
 		struct fuse_lk_in lk_in;
 	} misc;
 

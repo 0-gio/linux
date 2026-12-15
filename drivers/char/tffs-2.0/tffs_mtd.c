@@ -36,9 +36,27 @@
 /*--- #define TFFS_DEBUG ---*/
 #include "tffs_local.h"
 
-#ifdef TFFS_BLOCK_MTD
-extern struct _tffs_bdev tffs_bdev;
-#endif
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+__inline int MTD_READ(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
+    if(TFFS_mtd->read == NULL) {
+        printk("[MTD_READ] mtd_info->read is NULL\n");
+        return -EFAULT;
+    }
+	return (*TFFS_mtd->read)(TFFS_mtd, from, len, retlen, buf);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+__inline int MTD_WRITE(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
+    if(TFFS_mtd->read == NULL) {
+        printk("[MTD_WRITE] mtd_info->read is NULL\n");
+        return -EFAULT;
+    }
+	return (*TFFS_mtd->write)(TFFS_mtd, from, len, retlen, buf);
+}
+
+/*--- static unsigned int test_count; ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -56,98 +74,16 @@ unsigned char *TFFS_Cleanup_Buffer = NULL;
 struct semaphore tffs_mtd_sema;
 unsigned int tffs_written;
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-__inline int MTD_READ(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        if(!tffs_bdev.filep) {
-            printk("[MTD_READ] mtd_info->read is NULL\n");
-            return -EFAULT;
-        }
-        tffs_bdev.filep->f_op->llseek(tffs_bdev.filep, current_mtd ? (tffs_bdev.size + from) : from, 0);
-        return tffs_bdev.filep->f_op->read(tffs_bdev.filep, buf, len, &tffs_bdev.filep->f_pos);
-    }
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-
-    if((TFFS_mtd == NULL) || TFFS_mtd->read == NULL) {
-        printk("[MTD_READ] mtd_info/mtd_info->read is NULL\n");
-        return -EFAULT;
-    }
-    return (*TFFS_mtd->read)(TFFS_mtd, from, len, retlen, buf);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-__inline int MTD_WRITE(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        if(!tffs_bdev.filep) {
-            printk("[MTD_READ] mtd_info->read is NULL\n");
-            return -EFAULT;
-        }
-        tffs_bdev.filep->f_op->llseek(tffs_bdev.filep, current_mtd ? (tffs_bdev.size + from) : from, 0);
-        *retlen = tffs_bdev.filep->f_op->write(tffs_bdev.filep, buf, len, &tffs_bdev.filep->f_pos);
-        return *retlen;
-    }
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-
-    if((TFFS_mtd == NULL) || (TFFS_mtd->write == NULL)) {
-        printk("[MTD_WRITE] mtd_info/mtd_info->write is NULL\n");
-        return -EFAULT;
-    }
-	return (*TFFS_mtd->write)(TFFS_mtd, from, len, retlen, buf);
-}
-
-/*--- static unsigned int test_count; ---*/
-
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline struct mtd_info *get_mtd_device_wrapped(struct mtd_info *mtd, int num) {
-printk(KERN_ERR "[%s] 1: %d\n", __FUNCTION__, num);
-    if(!tffs_bdev.use_bdev) {
-printk(KERN_ERR "[%s] 2\n", __FUNCTION__);
-        return get_mtd_device(mtd, num);
-    }
-printk(KERN_ERR "[%s] 3\n", __FUNCTION__);
-    return (struct mtd_info *)&tffs_bdev;
-    
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline void put_mtd_device_wrapped(struct mtd_info *mtd) {
-printk(KERN_ERR "[%s] 1\n", __FUNCTION__);
-    if(!tffs_bdev.use_bdev) {
-printk(KERN_ERR "[%s] 2\n", __FUNCTION__);
-        put_mtd_device(mtd);
-    }
-printk(KERN_ERR "[%s] 3\n", __FUNCTION__);
-}
-#else /*--- #ifdef TFFS_BLOCK_MTD ---*/
-#define get_mtd_device_wrapped get_mtd_device
-#define put_mtd_device_wrapped put_mtd_device
-#endif /*--- #else ---*/ /*--- #ifdef TFFS_BLOCK_MTD ---*/
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
-
-#ifdef TFFS_BLOCK_MTD
-printk(KERN_ERR "[%s] 1: mtd_number: %u | mtd_number2: %u\n", __FUNCTION__, mtd_number, mtd_number2);
-    if(tffs_bdev.use_bdev) {
-printk(KERN_ERR "[%s] 2\n", __FUNCTION__);
-        tffs_bdev.filep = filp_open(tffs_bdev.path, O_RDWR, 0);
-    }
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
     DBG((KERN_INFO "TFFS_Init(mtd%u, mtd%u)\n", mtd_number, mtd_number2));
     TFFS_mtd_number = mtd_number;
 
     sema_init(&tffs_mtd_sema, 1);
 
-	TFFS_mtd = get_mtd_device_wrapped(NULL, TFFS_mtd_number);
+	TFFS_mtd = get_mtd_device(NULL, TFFS_mtd_number);
     if(TFFS_mtd == 0) {
         DBG((KERN_ERR "TFFS_Init: can't get mtd%u\n", TFFS_mtd_number));
         return (unsigned int)-ENXIO;
@@ -160,7 +96,6 @@ printk(KERN_ERR "[%s] 2\n", __FUNCTION__);
         int ret, retlen;
         unsigned int segment[2] = { 0, 0 };
         union _tffs_segment_entry u;
-printk(KERN_ERR "[%s] 3\n", __FUNCTION__);
         ret = MTD_READ(TFFS_mtd, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[0] = TFFS_GET_SEGMENT_VALUE(&u);
@@ -169,17 +104,14 @@ printk(KERN_ERR "[%s] 3\n", __FUNCTION__);
             DBG((KERN_INFO "double_buffer(0): no SEGMENT VALUE (0x%x)\n", u));
         }
 
-printk(KERN_ERR "[%s] 4.0\n", __FUNCTION__);
-        put_mtd_device_wrapped(TFFS_mtd);
-        TFFS_mtd = get_mtd_device_wrapped(NULL, TFFS_mtd_number2);
+        put_mtd_device(TFFS_mtd);
+        TFFS_mtd = get_mtd_device(NULL, TFFS_mtd_number2);
         if(TFFS_mtd == 0) {
-printk(KERN_ERR "[%s] 4.1\n", __FUNCTION__);
             DBG((KERN_ERR "TFFS_Init: can't get mtd%u\n", TFFS_mtd_number2));
             return (unsigned int)-ENXIO;
         }
         current_mtd = TFFS_mtd_number2;
 
-printk(KERN_ERR "[%s] 5\n", __FUNCTION__);
         ret = MTD_READ(TFFS_mtd, 0, sizeof(union _tffs_segment_entry), &retlen, u.Buffer);
         if(u.Entry.ID == FLASH_FS_ID_SEGMENT) {
             segment[1] = TFFS_GET_SEGMENT_VALUE(&u);
@@ -188,30 +120,20 @@ printk(KERN_ERR "[%s] 5\n", __FUNCTION__);
             DBG((KERN_INFO "double_buffer(1): no SEGMENT VALUE (0x%x)\n", u));
         }
 
-printk(KERN_ERR "[%s] 6\n", __FUNCTION__);
         if(segment[0] > segment[1]) {
-            put_mtd_device_wrapped(TFFS_mtd);
-            TFFS_mtd = get_mtd_device_wrapped(NULL, TFFS_mtd_number);
+            put_mtd_device(TFFS_mtd);
+            TFFS_mtd = get_mtd_device(NULL, TFFS_mtd_number);
             current_mtd = TFFS_mtd_number;
         }
-printk(KERN_ERR "[%s] 7\n", __FUNCTION__);
         if(segment[0] == 0 && segment[1] == 0) {
             panic("TFFS: no vallid filesystem");
         }
-printk(KERN_ERR "[%s] 8\n", __FUNCTION__);
         avail_mtd[0] = TFFS_mtd_number;
         avail_mtd[1] = TFFS_mtd_number2;
         DBG((KERN_INFO "double_buffer: use segment %u (avail: %u + %u)\n", current_mtd, avail_mtd[0], avail_mtd[1]));
     }
 
-printk(KERN_ERR "[%s] 9\n", __FUNCTION__);
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        DBG((KERN_INFO "Not using a mtd partition -> using a direct partition.. size = 0x%x\n", tffs_bdev.size));
-    } else
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        DBG((KERN_INFO "mtd%u size=0x%x erasesize=0x%x\n", TFFS_mtd_number, TFFS_mtd->size, TFFS_mtd->erasesize));
-
+    DBG((KERN_INFO "mtd%u size=0x%x erasesize=0x%x\n", TFFS_mtd_number, TFFS_mtd->size, TFFS_mtd->erasesize));
     return 0;
 }
 
@@ -220,7 +142,7 @@ printk(KERN_ERR "[%s] 9\n", __FUNCTION__);
 void TFFS_Deinit(void) {
     DBG((KERN_INFO "TFFS_Deinit()\n"));
 	if(TFFS_mtd)
-	    put_mtd_device_wrapped(TFFS_mtd);
+	    put_mtd_device(TFFS_mtd);
     TFFS_mtd_number = (unsigned int)-1;
 	TFFS_mtd        = NULL;
 }
@@ -242,14 +164,8 @@ void *TFFS_Open(void) {
     }
     memset(TFFS, 0, sizeof(struct _tffs_open));
 
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        DBG((KERN_INFO "TFFS_Open: mtd open success (direct partition) size = 0x%x\n", tffs_bdev.size));
-    } else 
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        DBG((KERN_INFO "TFFS_Open: mtd open success (erasesize 0x%x size 0x%x flags 0x%x)\n",
-                    TFFS_mtd->erasesize, TFFS_mtd->size, TFFS_mtd->flags));
-    
+    DBG((KERN_INFO "TFFS_Open: mtd open success (erasesize 0x%x size 0x%x flags 0x%x)\n",
+        TFFS_mtd->erasesize, TFFS_mtd->size, TFFS_mtd->flags));
 
     if(TFFS_Global_Index_created == 0) {
         TFFS_Create_Index();
@@ -267,20 +183,8 @@ void TFFS_Close(void *handle) {
     struct _tffs_open *TFFS = (struct _tffs_open *)handle;
     DBG((KERN_INFO "TFFS_Close(0x%x):", (int)handle));
 
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        if(!tffs_bdev.filep) {
-            printk("[%s] mtd_info->read is NULL\n", __FUNCTION__);
-            kfree(TFFS);
-            return;
-        }
-        tffs_bdev.filep->f_op->fsync(tffs_bdev.filep, tffs_bdev.filep->f_dentry, 0xff);
-    }
-    else 
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        if( TFFS_mtd->sync ) 
-            TFFS_mtd->sync(TFFS_mtd);
-    
+	if( TFFS_mtd->sync ) 
+		TFFS_mtd->sync(TFFS_mtd);
 
     kfree(TFFS);
     DBG((KERN_INFO " success\n"));
@@ -308,77 +212,54 @@ static void TFFS_Format_Callback(struct erase_info *instr) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 unsigned int TFFS_Format(void *handle, struct mtd_info *mtd) {
+    struct erase_info *erase;
 	int ret=0;
+	DECLARE_WAITQUEUE(wait,current);
+	wait_queue_head_t wait_q;
 
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-        char erase_buff[1024];
-        int i;
-        size_t retlen;
+	init_waitqueue_head(&wait_q);
 
-        for(i = 0; i < 1024; i++) {
-            erase_buff[i] = 0xFF;
-        }
-        if(!tffs_bdev.filep) {
-            printk("[MTD_READ] mtd_info->read is NULL\n");
-            return -EFAULT;
-        }
-        for(i = 0; i < tffs_bdev.size / 1024; i++)
-            MTD_WRITE(NULL, i*1024, 1024, &retlen, erase_buff);
-        if(tffs_bdev.size % 1024) 
-            MTD_WRITE(NULL, i*1024, tffs_bdev.size % 1024, &retlen, erase_buff);
+    erase = (struct erase_info *)kmalloc(sizeof(struct erase_info), GFP_KERNEL);
+    if(erase == NULL) {
+        DBG((KERN_ERR "TFFS_Format: malloc(%u) failed\n", sizeof(struct erase_info)));
+        return (unsigned int)-ENOMEM;
     }
-    else 
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-    {
-        struct erase_info *erase;
 
-        DECLARE_WAITQUEUE(wait,current);
-        wait_queue_head_t wait_q;
+    DBG((KERN_INFO "TFFS_Format: malloc(%u) success\n", sizeof(struct erase_info)));
+	memset(erase, 0, sizeof(struct erase_info));
 
-        init_waitqueue_head(&wait_q);
+    erase->mtd      = mtd;
+    erase->addr     = 0;
+    erase->len      = mtd->size;
+    erase->callback = TFFS_Format_Callback;
+    erase->priv     = (u_long)&wait_q;
+    erase->next     = NULL;
 
-        erase = (struct erase_info *)kmalloc(sizeof(struct erase_info), GFP_KERNEL);
-        if(erase == NULL) {
-            DBG((KERN_ERR "TFFS_Format: malloc(%u) failed\n", sizeof(struct erase_info)));
-            return (unsigned int)-ENOMEM;
+    DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: addr %x len %x\n", (unsigned int)handle, erase->addr, erase->len));
+
+    ret = mtd->erase(mtd, erase);
+
+    DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: ret 0x%x\n", (unsigned int)handle, ret));
+	if( !ret ) {
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		add_wait_queue( &wait_q, &wait);
+		if( erase->state != MTD_ERASE_DONE && erase->state != MTD_ERASE_FAILED) {
+			schedule();
+		}
+		
+		remove_wait_queue(&wait_q, &wait);
+		set_current_state(TASK_RUNNING);
+		
+		ret = (erase->state == MTD_ERASE_FAILED) ? -EIO : 0;
+        if(ret) {
+		    DBG((KERN_ERR "Failed (callback) to erase mtd, region [0x%x, 0x%x]\n", erase->addr,erase->len));
         }
+	} else {
+		DBG((KERN_ERR "Failed to erase mtd, region [0x%x, 0x%x]\n", erase->addr,erase->len));
+        ret = -EIO;
+	}
+	kfree(erase);
 
-        DBG((KERN_INFO "TFFS_Format: malloc(%u) success\n", sizeof(struct erase_info)));
-        memset(erase, 0, sizeof(struct erase_info));
-
-        erase->mtd      = mtd;
-        erase->addr     = 0;
-        erase->len      = mtd->size;
-        erase->callback = TFFS_Format_Callback;
-        erase->priv     = (u_long)&wait_q;
-        erase->next     = NULL;
-
-        DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: addr %x len %x\n", (unsigned int)handle, erase->addr, erase->len));
-
-        ret = mtd->erase(mtd, erase);
-
-        DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: ret 0x%x\n", (unsigned int)handle, ret));
-        if( !ret ) {
-            set_current_state(TASK_UNINTERRUPTIBLE);
-            add_wait_queue( &wait_q, &wait);
-            if( erase->state != MTD_ERASE_DONE && erase->state != MTD_ERASE_FAILED) {
-                schedule();
-            }
-
-            remove_wait_queue(&wait_q, &wait);
-            set_current_state(TASK_RUNNING);
-
-            ret = (erase->state == MTD_ERASE_FAILED) ? -EIO : 0;
-            if(ret) {
-                DBG((KERN_ERR "Failed (callback) to erase mtd, region [0x%x, 0x%x]\n", erase->addr,erase->len));
-            }
-        } else {
-            DBG((KERN_ERR "Failed to erase mtd, region [0x%x, 0x%x]\n", erase->addr,erase->len));
-            ret = -EIO;
-        }
-        kfree(erase);
-    }
     return (unsigned int)ret;
 }
 
@@ -451,11 +332,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
     down(&tffs_mtd_sema);
 
     E = (struct _TFFS_Entry *)0;
-#ifdef TFFS_BLOCK_MTD
-    while((unsigned int)E + sizeof(struct _TFFS_Entry) + write_length < ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size)) {
-#else
     while((unsigned int)E + sizeof(struct _TFFS_Entry) + write_length < TFFS_mtd->size) {
-#endif
         ret = MTD_READ(TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry);
         if(ret) {
             up(&tffs_mtd_sema);
@@ -588,11 +465,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             if(level == 0) {  /*--- recursives cleanup vermeiden, level ist im kernel Mode 1 ---*/
                 unsigned int Fuell = (unsigned int)E + Entry.Length; /*--- aktueller Fuellstand ---*/
                 Fuell *= 100;
-#ifdef TFFS_BLOCK_MTD
-                Fuell /= ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size);
-#else
                 Fuell /= TFFS_mtd->size;
-#endif
 
                 DBG((KERN_INFO "fuellstand %u%%\n", Fuell));
                 if(Fuell > 75) {
@@ -664,11 +537,7 @@ unsigned int TFFS_Create_Index(void) {
     E = (struct _TFFS_Entry *)0;
     DBG((KERN_INFO "TFFS_Create_Index(): "));
 
-#ifdef TFFS_BLOCK_MTD
-    while((unsigned int)E + sizeof(struct _TFFS_Entry) < ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size)) {
-#else
     while((unsigned int)E + sizeof(struct _TFFS_Entry) < TFFS_mtd->size) {
-#endif
         ret = MTD_READ(TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry);
         if(ret) return ret;
 
@@ -706,11 +575,7 @@ unsigned int Build_Cleanup_Buffer(unsigned char *Cleanup_Buffer, unsigned int *C
 
     E = (struct _TFFS_Entry *)0;
     P = Cleanup_Buffer;
-#ifdef TFFS_BLOCK_MTD
-    while((unsigned int)E + sizeof(struct _TFFS_Entry) < ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size)) {
-#else
     while((unsigned int)E + sizeof(struct _TFFS_Entry) < TFFS_mtd->size) {
-#endif
 
         pEntry = (struct _TFFS_Entry *)P;
         ret = MTD_READ(TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)pEntry);
@@ -757,24 +622,12 @@ unsigned int TFFS_Cleanup(void *handle) {
     DBG((KERN_INFO "TFFS_Cleanup(handle=%x): ", (unsigned int)handle));
 
     if(TFFS_Cleanup_Buffer == NULL) {
-#ifdef TFFS_BLOCK_MTD
-        TFFS_Cleanup_Buffer = vmalloc(((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size));
-#else
         TFFS_Cleanup_Buffer = vmalloc(TFFS_mtd->size);
-#endif
         if(TFFS_Cleanup_Buffer == NULL) {
-#ifdef TFFS_BLOCK_MTD
-            DBG((KERN_ERR "TFFS_Cleanup: malloc(%u) failed\n", ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size)));
-#else
             DBG((KERN_ERR "TFFS_Cleanup: malloc(%u) failed\n", TFFS_mtd->size));
-#endif
             return (unsigned int)-ENOMEM;
         }
-#ifdef TFFS_BLOCK_MTD
-        DBG((KERN_INFO "TFFS_Cleanup: malloc(%u) success\n", ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size)));
-#else
         DBG((KERN_INFO "TFFS_Cleanup: malloc(%u) success\n", TFFS_mtd->size));
-#endif
     }
 
     /*------------------------------------------------------------------------------------------*\
@@ -787,7 +640,7 @@ unsigned int TFFS_Cleanup(void *handle) {
         tffs_written = 0;
         other = (current_mtd == avail_mtd[0]) ? avail_mtd[1] : avail_mtd[0];
         DBG((KERN_INFO " [double buffer: close old mtd, open mtd%u]\n", other));
-        mtd = get_mtd_device_wrapped(NULL, other);
+        mtd = get_mtd_device(NULL, other);
         if(mtd == 0) {
             panic("TFFS_Cleanup: can't get mtd%u\n", other);
             return (unsigned int)-ENXIO;
@@ -864,7 +717,7 @@ unsigned int TFFS_Cleanup(void *handle) {
     \*------------------------------------------------------------------------------------------*/
     DBG((KERN_INFO "TFFS_Cleanup: set mtd to %d\n", other));
     current_mtd = other;
-    put_mtd_device_wrapped(TFFS_mtd);
+    put_mtd_device(TFFS_mtd);
     TFFS_mtd = mtd;
 
     DBG((KERN_INFO " [recreate index]\n"));
@@ -906,11 +759,7 @@ unsigned int TFFS_Info(void *handle, unsigned int *Fill) {
     DBG((KERN_INFO " [<0x%x> %u bytes]\n", Entry.ID, Entry.Length));
     Max += Entry.Length;
 
-#ifdef TFFS_BLOCK_MTD
-    *Fill = (Max * 100) / ((tffs_bdev.use_bdev) ? tffs_bdev.size : TFFS_mtd->size);
-#else
     *Fill = (Max * 100) / TFFS_mtd->size;
-#endif
     DBG((KERN_INFO "TFFS_Info: Fill=%u%% success\n", *Fill));
     return 0;
 }

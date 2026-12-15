@@ -145,16 +145,12 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 
 /* zeigt immer auf printk */
 extern asmlinkage int (*__printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
-extern asmlinkage int (*__vprintk)(const char * fmt, va_list args);
 
 /* wird ggf. auf andere Funktion umgebogen */
 #define printk  _printk
-#define vprintk _vprintk
 extern asmlinkage int (*_printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
-extern asmlinkage int (*_vprintk)(const char * fmt, va_list args);
 
 void set_printk(int (*__print)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2))));
-void set_vprintk(int (*__vprint)(const char * fmt, va_list args));
 void restore_printk(void);
 
 #else
@@ -229,7 +225,7 @@ extern void dump_stack(void);
 #define pr_debug(fmt,arg...) \
 	printk(KERN_DEBUG fmt,##arg)
 #else
-static inline int __attribute__ ((format (printf, 1, 2))) pr_debug(const char * fmt __attribute__((unused)), ...)
+static inline int __attribute__ ((format (printf, 1, 2))) pr_debug(const char * fmt, ...)
 {
 	return 0;
 }

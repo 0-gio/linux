@@ -54,27 +54,27 @@ extern void percpu_free(void *__pdata);
 
 #define percpu_ptr(ptr, cpu) ({ (void)(cpu); (ptr); })
 
-static inline void percpu_depopulate(void *__pdata __attribute__((unused)), int cpu __attribute__((unused)))
+static inline void percpu_depopulate(void *__pdata, int cpu)
 {
 }
 
-static inline void __percpu_depopulate_mask(void *__pdata __attribute__((unused)), cpumask_t *mask __attribute__((unused)))
+static inline void __percpu_depopulate_mask(void *__pdata, cpumask_t *mask)
 {
 }
 
-static inline void *percpu_populate(void *__pdata, size_t size __attribute__((unused)), gfp_t gfp __attribute__((unused)),
-				    int cpu __attribute__((unused)))
+static inline void *percpu_populate(void *__pdata, size_t size, gfp_t gfp,
+				    int cpu)
 {
 	return percpu_ptr(__pdata, cpu);
 }
 
-static inline int __percpu_populate_mask(void *__pdata __attribute__((unused)), size_t size __attribute__((unused)), gfp_t gfp __attribute__((unused)),
-					 cpumask_t *mask __attribute__((unused)))
+static inline int __percpu_populate_mask(void *__pdata, size_t size, gfp_t gfp,
+					 cpumask_t *mask)
 {
 	return 0;
 }
 
-static __always_inline void *__percpu_alloc_mask(size_t size, gfp_t gfp, cpumask_t *mask __attribute__((unused)))
+static __always_inline void *__percpu_alloc_mask(size_t size, gfp_t gfp, cpumask_t *mask)
 {
 	return kzalloc(size, gfp);
 }

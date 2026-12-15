@@ -47,14 +47,6 @@
 #include <linux/leds.h>
 #include <asm/io.h>
 
-#define NAND_USE_SEMAPHORE
-
-#if defined(NAND_USE_SEMAPHORE)
-#include <asm/semaphore.h>
-struct semaphore nand_device_sema;
-#endif /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
-
-
 #ifdef CONFIG_MTD_PARTITIONS
 #include <linux/mtd/partitions.h>
 #endif
@@ -126,10 +118,6 @@ DEFINE_LED_TRIGGER(nand_led_trigger);
 static void nand_release_device(struct mtd_info *mtd)
 {
 	struct nand_chip *chip = mtd->priv;
-#if defined(NAND_USE_SEMAPHORE)
-    up(&nand_device_sema);
-	chip->state = FL_READY;
-#else /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 
 	/* De-select the NAND device */
 	chip->select_chip(mtd, -1);
@@ -140,7 +128,6 @@ static void nand_release_device(struct mtd_info *mtd)
 	chip->state = FL_READY;
 	wake_up(&chip->controller->wq);
 	spin_unlock(&chip->controller->lock);
-#endif /*--- #else ---*/ /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 }
 
 /**
@@ -459,7 +446,6 @@ void nand_wait_ready(struct mtd_info *mtd)
 #if defined(CONFIG_NEW_LEDS)
 	led_trigger_event(nand_led_trigger, LED_OFF);
 #endif
-
 }
 EXPORT_SYMBOL_GPL(nand_wait_ready);
 
@@ -570,8 +556,7 @@ static void nand_command(struct mtd_info *mtd, unsigned int command,
 	 * any case on any machine. */
 	ndelay(100);
 
-    if(command != NAND_CMD_READID)
-	    nand_wait_ready(mtd);
+	nand_wait_ready(mtd);
 }
 
 /**
@@ -707,14 +692,6 @@ static int
 nand_get_device(struct nand_chip *chip, struct mtd_info *mtd, int new_state)
 {
 	spinlock_t *lock = &chip->controller->lock;
-#if defined(NAND_USE_SEMAPHORE)
-    int ret;
-    ret = down_interruptible(&nand_device_sema);
-    if(ret == 0) {
-		chip->state = new_state;
-    }
-    return ret;
-#else /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 	wait_queue_head_t *wq = &chip->controller->wq;
 	DECLARE_WAITQUEUE(wait, current);
  retry:
@@ -740,7 +717,6 @@ nand_get_device(struct nand_chip *chip, struct mtd_info *mtd, int new_state)
 	schedule();
 	remove_wait_queue(wq, &wait);
 	goto retry;
-#endif /*--- #else ---*/ /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 }
 
 /**
@@ -1571,14 +1547,12 @@ static int nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 		status = chip->waitfunc(mtd, chip);
 	}
 
-#if 0
 #ifdef CONFIG_MTD_NAND_VERIFY_WRITE
 	/* Send command to read back the data */
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0, page);
 
 	if (chip->verify_buf(mtd, buf, mtd->writesize))
 		return -EIO;
-#endif
 #endif
 	return 0;
 }
@@ -2263,11 +2237,11 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 		mtd->writesize = 1024 << (extid & 0x3);
 		extid >>= 2;
 		/* Calc oobsize */
-        /*--- if (*maf_id == NAND_MFR_MICRON) { ---*/
-		    /*--- mtd->oobsize = (extid & 0x01) ? 218 : 0; ---*/
-        /*--- } else { ---*/
+        if (*maf_id == NAND_MFR_MICRON) {
+		    mtd->oobsize = (extid & 0x01) ? 218 : 0;
+        } else {
 		    mtd->oobsize = (8 << (extid & 0x01)) * (mtd->writesize >> 9);
-        /*--- } ---*/
+        }
 		extid >>= 2;
 		/* Calc blocksize. Blocksize is multiples of 64KiB */
 		mtd->erasesize = (64 * 1024) << (extid & 0x03);
@@ -2655,9 +2629,6 @@ EXPORT_SYMBOL_GPL(nand_release);
 
 static int __init nand_base_init(void)
 {
-#if defined(NAND_USE_SEMAPHORE)
-    sema_init(&nand_device_sema, 1);
-#endif /*--- #if defined(NAND_USE_SEMAPHORE) ---*/ 
 #if defined(CONFIG_NEW_LEDS)
 	led_trigger_register_simple("nand-disk", &nand_led_trigger);
 #endif

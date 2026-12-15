@@ -240,7 +240,7 @@ extern void __suspend_report_result(const char *function, void *fn, int ret);
 
 #else /* !CONFIG_PM */
 
-static inline int device_suspend(pm_message_t state __attribute__((unused)))
+static inline int device_suspend(pm_message_t state)
 {
 	return 0;
 }
@@ -248,12 +248,12 @@ static inline int device_suspend(pm_message_t state __attribute__((unused)))
 #define device_set_wakeup_enable(dev,val)	do{}while(0)
 #define device_may_wakeup(dev)			(0)
 
-static inline int dpm_runtime_suspend(struct device * dev __attribute__((unused)), pm_message_t state __attribute__((unused)))
+static inline int dpm_runtime_suspend(struct device * dev, pm_message_t state)
 {
 	return 0;
 }
 
-static inline void dpm_runtime_resume(struct device * dev __attribute__((unused)))
+static inline void dpm_runtime_resume(struct device * dev)
 {
 }
 

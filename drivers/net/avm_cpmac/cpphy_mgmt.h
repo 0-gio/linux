@@ -35,7 +35,6 @@ void cpphy_mgmt_work_stop(cpphy_mdio_t *mdio);
 cpmac_err_t cpphy_mgmt_init(cpphy_mdio_t *mdio);
 void cpphy_mgmt_deinit(cpphy_mdio_t *mdio);
 void cpphy_mgmt_support_data(cpphy_mdio_t *mdio);
-void cpphy_mgmt_debug(cpphy_mdio_t *mdio);
 
 #endif /*--- #if !defined(_CPPHY_MGMT_H_) ---*/
 

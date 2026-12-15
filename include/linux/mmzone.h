@@ -386,7 +386,7 @@ extern int init_currently_empty_zone(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid __attribute__((unused)), unsigned long start __attribute__((unused)), unsigned long end __attribute__((unused))) {}
+static inline void memory_present(int nid, unsigned long start, unsigned long end) {}
 #endif
 
 #ifdef CONFIG_NEED_NODE_MEMMAP_SIZE
@@ -403,7 +403,7 @@ static inline int populated_zone(struct zone *zone)
 	return (!!zone->present_pages);
 }
 
-static inline int is_highmem_idx(enum zone_type idx __attribute__((unused)))
+static inline int is_highmem_idx(enum zone_type idx)
 {
 #ifdef CONFIG_HIGHMEM
 	return (idx == ZONE_HIGHMEM);
@@ -423,7 +423,7 @@ static inline int is_normal_idx(enum zone_type idx)
  *              to ZONE_{DMA/NORMAL/HIGHMEM/etc} in general code to a minimum.
  * @zone - pointer to struct zone variable
  */
-static inline int is_highmem(struct zone *zone __attribute__((unused)))
+static inline int is_highmem(struct zone *zone)
 {
 #ifdef CONFIG_HIGHMEM
 	return zone == zone->zone_pgdat->node_zones + ZONE_HIGHMEM;
@@ -437,7 +437,7 @@ static inline int is_normal(struct zone *zone)
 	return zone == zone->zone_pgdat->node_zones + ZONE_NORMAL;
 }
 
-static inline int is_dma32(struct zone *zone __attribute__((unused)))
+static inline int is_dma32(struct zone *zone)
 {
 #ifdef CONFIG_ZONE_DMA32
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA32;

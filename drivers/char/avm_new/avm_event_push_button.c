@@ -29,7 +29,7 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -173,7 +173,7 @@ static struct _avm_event_push_config {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unused))) {
+void avm_event_push_button_timer_handler(unsigned long Data) {
     unsigned int state, TriggerEvent;
     struct _avm_event_push_config *P = &avm_event_push_config[0];
 
@@ -268,7 +268,7 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_event_push_button_notify(void *Context __attribute__((unused)), enum _avm_event_id id __attribute__((unused))) {
+void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
     struct _avm_event_push_button *event;
     struct _avm_event_push_config *P = &avm_event_push_config[0];
     unsigned int state;

@@ -5,7 +5,7 @@
 #include <linux/new_capi.h>
 #include <linux/string.h>
 #include <linux/wait.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include "capi_pipe.h"
 #include "appl.h"
 #include "ca.h"
@@ -86,7 +86,7 @@ EXPORT_SYMBOL(CA_INIT);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if !defined(NO_BCHANNEL)
-unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int WindowSize, unsigned int BlockSize __attribute__((unused))) {
+unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int WindowSize, unsigned int BlockSize) {
     struct _ApplData *A;
     struct _NCCIData *N;
     unsigned int      Count;
@@ -230,14 +230,14 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
         }
 
         N->InUse    = _entry_not_used_;
-        for(n = 0 ; n < (int)N->RxWindowSize ; n++) {
+        for(n = 0 ; n < N->RxWindowSize ; n++) {
             N->RxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->RxBuffer[n].Buffer)) {
                 CA_FREE(N->RxBuffer[n].Buffer);
                 N->RxBuffer[n].Buffer = NULL;
             }
         }
-        for(n = 0 ; n < (int)N->TxWindowSize ; n++) {
+        for(n = 0 ; n < N->TxWindowSize ; n++) {
             N->TxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->TxBuffer[n].Buffer)) {
                 CA_FREE(N->TxBuffer[n].Buffer);

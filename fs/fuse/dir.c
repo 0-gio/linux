@@ -141,8 +141,6 @@ static int fuse_dentry_revalidate(struct dentry *entry, struct nameidata *nd)
 		struct fuse_req *forget_req;
 		struct dentry *parent;
 
-		memset(&outarg, 0, sizeof(struct fuse_entry_out));
-
 		/* For negative dentries, always do a fresh lookup */
 		if (!inode)
 			return 0;
@@ -231,8 +229,6 @@ static struct dentry *fuse_lookup(struct inode *dir, struct dentry *entry,
 	struct fuse_req *req;
 	struct fuse_req *forget_req;
 
-	memset(&outarg, 0, sizeof(struct fuse_entry_out));
-
 	if (entry->d_name.len > FUSE_NAME_MAX)
 		return ERR_PTR(-ENAMETOOLONG);
 
@@ -295,11 +291,9 @@ static void fuse_sync_release(struct fuse_conn *fc, struct fuse_file *ff,
 	struct fuse_req *req;
 
 	req = fuse_release_fill(ff, nodeid, flags, FUSE_RELEASE);
-	kfree(ff); // jetzt hier weiles nicht mehr in fuse_release_fill aufgerufen wird
 	req->force = 1;
 	request_send(fc, req);
 	fuse_put_request(fc, req);
-
 }
 
 /*

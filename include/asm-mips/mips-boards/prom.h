@@ -67,6 +67,5 @@ struct __attribute__ ((packed)) wlan_dect_config {
 extern void set_wlan_dect_config_address(unsigned int *pConfig);
 extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned short len);
 extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
-extern int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len);
 
 #endif /* !(_MIPS_PROM_H) */

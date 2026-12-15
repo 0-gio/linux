@@ -2,13 +2,6 @@
 #define _ASM_GENERIC_BUG_H
 
 #include <linux/compiler.h>
-#if defined(CONFIG_AVM_DEBUG)
-#include <stdarg.h>
-#include <linux/avm_debug.h>
-#define AVM_DEBUGSIGNAL(arg) avm_DebugSignal(arg)
-#else
-#define AVM_DEBUGSIGNAL(arg)
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 #ifdef CONFIG_PRINTK
 #define BUG_ERR        "<3>"   /* error conditions            */
@@ -34,10 +27,9 @@ extern void panic(const char * fmt, ...);
 #define WARN_ON(condition) ({						\
 	typeof(condition) __ret_warn_on = (condition);			\
 	if (unlikely(__ret_warn_on)) {					\
-		__printk(BUG_ERR "WARN_ON: warning at %s:%d/%s()\n", __FILE__,	\
+		__printk(BUG_ERR "BUG: warning at %s:%d/%s()\n", __FILE__,	\
 			__LINE__, __FUNCTION__);			\
 		dump_stack();						\
-        AVM_DEBUGSIGNAL(0);          \
 	}								\
 	unlikely(__ret_warn_on);					\
 })

@@ -80,7 +80,7 @@ void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
 \*------------------------------------------------------------------------------------------*/
 cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int tcbSize = sizeof (cpphy_tcb_t) + 0x3f; /* Enough size for aligning struct */
+    unsigned int tcbSize = (sizeof (cpphy_tcb_t) + 0x3f) & ~0x3f;
 
     local_irq_disable();
     if(cppi->TxFirstFree->Next == NULL) {
@@ -93,7 +93,6 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
             return NULL;
         }
         tcb = (cpphy_tcb_t *)(((unsigned int) ptr + 0x3f) & ~0x3f);
-        tcb = (cpphy_tcb_t *) CPPHY_VIRT_TO_VIRT_NO_CACHE(tcb);
         tcb->KMallocPtr = (void *) ptr;
         tcb->IsDynamicallyAllocated = 1;
         cppi->support.tcbs_alloced_dynamic++;
@@ -117,16 +116,7 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           unsigned int status) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
     unsigned int enough_free;
-    unsigned int prio_queue;
-
-    cppi->TxLastCompleted = jiffies;
-
-    if(skb == NULL) {
-        DEB_ERR("[%s] skb is NULL!\n", __FUNCTION__);
-        return;
-    }
-
-    prio_queue = skb->uniq_id >> 24;
+    unsigned int prio_queue = skb->uniq_id >> 24;
 
     if(status == CPMAC_ERR_NOERR) {
         /*--- DEB_TRC("[cpphy_if_tx_complete] %u bytes sent\n", skb->len); ---*/
@@ -137,7 +127,7 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
         cpmac_priv->local_stats_tx_errors++;
     }
 
-    enough_free = !atomic_read(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
+    enough_free = atomic_read(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     atomic_inc(&cppi->TxPrioQueues.q[prio_queue].DMAFree);
     cppi->TxPrioQueues.q[prio_queue].BytesDequeued += skb->len;
 
@@ -146,13 +136,7 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
 
     /* Wakeup of queue should be here, if there is more than one caller of this function */
 
-    if(enough_free) {
-        if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
-            if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
-                netif_start_queue(cppi->cpmac_priv->owner);
-                DEB_TEST("[%s] Starting tx queue\n", __FUNCTION__);
-            }
-        }
+    if(!enough_free) {
         cpphy_if_data_from_queues(cppi);
     }
 }
@@ -213,7 +197,7 @@ inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
     if(queue->First == NULL) {
         queue->First = tcb;
     }
-    atomic_dec(&queue->Free);
+    queue->Free--;
 	spin_unlock_irqrestore(&queue->lock, flags);
 }
 
@@ -228,7 +212,7 @@ inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     tcb = (cpphy_tcb_t *) queue->First;
     if(queue->First != NULL) {
         queue->First = queue->First->Next;
-        atomic_inc(&queue->Free);
+        queue->Free++;
     }
     if(queue->First == NULL) {
         queue->Last = NULL;
@@ -242,7 +226,7 @@ inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-void cpphy_if_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
+void cpphy_if_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     cpphy_tcb_t *TmpPrevEnqueue;
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
     unsigned int base = cpmac_priv->owner->base_addr;
@@ -254,6 +238,9 @@ void cpphy_if_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *newtcb) {
     memcpy(tcb, newtcb, 16);
     tcb->skb = newtcb->skb;
     cpphy_if_free_tcb(cppi, newtcb);
+
+    /* prepare current buffer descriptor to be available for dma */
+    dma_cache_wback_inv((unsigned long)(void *)tcb, 16);
 
     /* increment management ptr */
     TmpPrevEnqueue = cppi->TxPrevEnqueue;
@@ -297,32 +284,25 @@ static void log_to_dmaqueue(int priority) {
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int priority, count, all_queues_full;
+    unsigned int priority, count;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
-        DEB_ERR("[%s] conflict\n", __FUNCTION__); /* FIXME */
+        DEB_ERR("[cpphy_if_data_from_queues] conflict\n"); /* FIXME */
         return;
     }
 
     /* Part 2: Find next skb from appropriate queue and send it */
     for( ;; ) {
         count = 0;
-        all_queues_full = 1;
 
         for(priority = 0; priority < CPPHY_PRIO_QUEUES; priority++) {
-            if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == cppi->TxPrioQueues.q[priority].MaxSize) {
-                all_queues_full = 0;
+            if(cppi->TxPrioQueues.q[priority].Free == cppi->TxPrioQueues.q[priority].MaxSize) {
                 continue; /* TxPrioQueue is empty */
             }
-            if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) <= 0) {
+            if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) == 0) {
                 /*--- DEB_TRC("DMA queue full\n"); ---*/
-                if(time_after(jiffies, cppi->TxLastCompleted + CPMAC_TX_TIMEOUT)) {
-                    DEB_TEST("[%s] Queue %u full, completion outstanding. Stopping tx queue.\n", __FUNCTION__, priority);
-                    netif_stop_queue(cppi->cpmac_priv->owner);
-                }
                 continue;
             }
-            all_queues_full = 0;
             count++;
             if(!cppi->TxPrioQueues.q[priority].Pause) {
                 tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[priority].First;
@@ -376,10 +356,6 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
                 cppi->TxPrioQueues.q[priority].Pause--;
             }
         }
-        if(all_queues_full) {
-            DEB_TEST("[%s] All queues full. Stopping tx queue.\n", __FUNCTION__);
-            netif_stop_queue(cppi->cpmac_priv->owner);
-        }
         if((count == 0) && (atomic_sub_return(1, &cppi->dequeue_running) == 0)) {
             break;
         }
@@ -399,8 +375,8 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     cpphy_tcb_t *tcb;
 
     if(!cppi->TxOpen || cppi->TxTeardownPending || (mdio->state != CPPHY_MDIO_ST_LINKED)) {
-        DEB_INFO("[%s] Channel closing or not opened (TxOpen = %#x, TeardownPend = %#x, state = %#x)\n",
-                 __FUNCTION__, cppi->TxOpen, cppi->TxTeardownPending, mdio->state);
+        DEB_INFO("[cpphy_if_data_to_phy] chan closing or not opened (%u:%u)\n",
+            cppi->hw_state, cppi->TxTeardownPending);
         return CPMAC_ERR_CHAN_NOT_OPEN;
     }
 
@@ -439,7 +415,7 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     /* prepare tx data to be available for dma */
     dma_cache_wback_inv((unsigned long) skb->data, frame_length);
 
-    if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == 0)
+    if(cppi->TxPrioQueues.q[priority].Free == 0)
         return CPMAC_ERR_NO_BUFFER;
 
     /* Allocate tcb, set it up with the skb data */
@@ -452,6 +428,7 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     tcb->BufPtr   = CPPHY_VIRT_TO_PHYS((unsigned int *)skb->data);
     tcb->Off_BLen = frame_length;
     tcb->mode     = (frame_length | CB_SOF_BIT | CB_EOF_BIT | CB_OWNERSHIP_BIT);
+    dma_cache_wback_inv((unsigned long)(void *)tcb, 16);
     tcb->Next     = NULL;
     tcb->skb      = skb;
 
@@ -495,10 +472,10 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             break;
         case CPMAC_CONTROL_REQ_MULTI_ALL:
             cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi, 1, 0);
-            break;
+        break;
         case CPMAC_CONTROL_REQ_PROMISCOUS:
             cpphy_cppi_set_multi_promiscous (&((cpphy_global_t *)phy_handle)->cppi, 0, 1);
-            break;
+        break;
         case CPMAC_CONTROL_REQ_HW_STATUS:
             {
                 struct net_device_stats *stats;
@@ -634,18 +611,6 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                                         break;
                                 }
                                 break;
-                            case AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ret = adm_add_port_to_wan(mdio, 
-                                                                  ioctl_struct->u.config_port_vlan.port,
-                                                                  ioctl_struct->u.config_port_vlan.vid);
-                                        break;
-                                    default:
-                                        ret = CPMAC_ERR_ILL_CONTROL;
-                                        break;
-                                }
-                                break;
                             case AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA:
                                 ret = adm_set_mode_pppoa(mdio, ioctl_struct->u.value);
                                 break;
@@ -736,12 +701,6 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                                                 break;
                                         }
                                     }
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP:
-                                {
-                                    DEB_INFOTRC("[%s] AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP %s\n", __FUNCTION__, ioctl_struct->u.value ? "on" : "off");
-                                    cpmac_wan_receive_clone_to_netif_rx(ioctl_struct->u.value);
                                 }
                                 break;
                             default:
@@ -899,7 +858,7 @@ cpmac_err_t cpphy_if_init(cpmac_phy_handle_t phy_handle, cpmac_priv_t *cpmac_pri
     DEB_INFO("[cpphy_if_init] dev %s has mac addr: %s\n", p_dev->name, mac_string);
     cpphy_misc_str2eaddr(p_dev->dev_addr, mac_string);
 
-    /* Use the external PHY only for the switch variants of the FBox */
+    /* Use the external PHY only for the switch variants if the FBox */
 #   if defined(CONFIG_MIPS_OHIO)
     if(((cpphy_global_t *) phy_handle)->cpmac_switch) {
         /* Reset PHY, leave it in reset state, because we use the external PHY */

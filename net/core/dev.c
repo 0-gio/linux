@@ -234,12 +234,16 @@ extern void netdev_unregister_sysfs(struct net_device *);
 
 void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
 {
+	spin_lock_bh(&ptype_lock);
 	avm_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
 }
 
 void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
 {
+	spin_lock_bh(&ptype_lock);
 	avm_early_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
 }
 
 /*

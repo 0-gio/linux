@@ -114,7 +114,7 @@ static inline enum zone_type gfp_zone(gfp_t flags)
  */
 
 #ifndef HAVE_ARCH_FREE_PAGE
-static inline void arch_free_page(struct page *page __attribute__((unused)), int order __attribute__((unused))) { }
+static inline void arch_free_page(struct page *page, int order) { }
 #endif
 
 extern struct page *
@@ -175,7 +175,7 @@ void page_alloc_init(void);
 #ifdef CONFIG_NUMA
 void drain_node_pages(int node);
 #else
-static inline void drain_node_pages(int node __attribute__((unused))) { };
+static inline void drain_node_pages(int node) { };
 #endif
 
 #endif /* __LINUX_GFP_H */

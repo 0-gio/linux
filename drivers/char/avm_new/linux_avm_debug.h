@@ -4,13 +4,11 @@
  * die /dev/debug-Schnittstelle
 \*--------------------------------------------------------------------------------*/
 #include <linux/types.h>
-#include <stdarg.h>
 
 /*--------------------------------------------------------------------------------*\
  * alle Daten koennen mit cat /dev/debug abgeholt werden
 \*--------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...);
-int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker);
 
 /*-------------------------------------------------------------------------------------*\
  * Debug-Funktion am Treiber anmelden
@@ -26,12 +24,6 @@ void *avm_DebugCallRegister(char *prefix, void (*CallBackDebug)(char *string, vo
  * Debug-Funktion am Treiber abmelden
 \*--------------------------------------------------------------------------------*/
 void avm_DebugCallUnRegister(void *handle);
-
-/*--------------------------------------------------------------------------------*\
- * signal 0 ...31 
- * signal: 0 supportdata per pushmail
-\*--------------------------------------------------------------------------------*/
-void avm_DebugSignal(unsigned int signal);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

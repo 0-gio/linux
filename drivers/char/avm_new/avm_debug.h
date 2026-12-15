@@ -20,6 +20,7 @@
 #define _AVM_DEBUG_H_
 
 #include "avm_sammel.h"
+#include "avm_debug.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -34,4 +35,11 @@ void avm_debug_cleanup(void);
 void __init avm_profiler_init(void);
 void avm_profiler_exit(void);
 
+
+/*--------------------------------------------------------------------------------*\
+ * fuer Testzwecke
+\*--------------------------------------------------------------------------------*/
+unsigned int avm_DebugAddWatchBuffer(unsigned char *pa, unsigned long size, const char *file, unsigned int line_nmb);
+int avm_DebugWatchBuffer(unsigned char *p, unsigned int idx, const char *file, unsigned int line_nmb);
+void avm_DebugDelWatchBuffer(unsigned int idx);
 #endif/*--- #ifndef _AVM_DEBUG_H_ ---*/

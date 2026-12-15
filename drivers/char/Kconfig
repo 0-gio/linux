@@ -1143,13 +1143,6 @@ config AVM_DECT_IO
 	  To compile this driver as a module, choose M here. The module
 	  will be called avm.
 
-config AVM_DECT_SYNC
-	int "AVM dect sync support"
-    depends on AVM_DECT_IO
-	default -1
-	help
-	  the number of gpio for sync-usage, -1: ignore sync 
-
 config AVM_SAMMEL
 	tristate "AVM general support (LED, Event, Watchdog)"
 	default y

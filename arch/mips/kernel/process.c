@@ -58,12 +58,11 @@ static struct _cpu_idlecount {
     unsigned int r4k_run_count;
     unsigned int r4k_sum_count;
     unsigned int show;
-    unsigned int fullrun;
 } cpu_idlecount;
 
 extern char *prom_getcmdline(void);
 
-#define COUNT_DIFF(act, last)   ((act) - (last))
+#define COUNT_DIFF(act, last)   ((act) < (last)) ? ((last) - (act)) : ((act) - (last))
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void checkidleparam(void) {
@@ -83,7 +82,6 @@ static void cpu_wait_start(void) {
     }
     cpu_idlecount.last_value      = count;
     cpu_idlecount.last_value_done = 0;
-    cpu_idlecount.fullrun         = 0;
 }
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
@@ -97,13 +95,6 @@ int cpu_wait_end(void) {
         cpu_idlecount.last_value      = count;
         return 0;
     }
-#ifdef CONFIG_AVM_POWERMETER
-    if((cpu_idlecount.fullrun == 0) && (COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000000 /* usec */ * 180))) { 
-        cpu_idlecount.fullrun = 1;
-        /*--- printk("<R>"); ---*/
-        PowerManagmentRessourceInfo(powerdevice_loadrate, 100);
-    }
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
     return 1;
 }
 

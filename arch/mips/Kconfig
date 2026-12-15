@@ -912,11 +912,6 @@ config MIPS_UR8_C55_MEMORY
     depends on MIPS_UR8
     default 0
 
-config MIPS_UR8_WLAN_MEMORY
-    hex "UR8 WLAN Memory allocation in KBytes (0 disabled)"
-    depends on MIPS_UR8
-    default 0
-
 config MIPS_OHIO_PHY_MEMSTART
 	hex "Ohio physical ram start"
 	depends on MIPS_OHIO

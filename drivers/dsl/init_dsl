@@ -14,11 +14,4 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     ln -fvs $source $dest
 done
 
-if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
-    if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
-        mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
-    fi
-    cp -vf `pwd`/../../include/linux/dsl_avm_event.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/dsl_avm_event.h 
-fi
-
 exit 0

@@ -800,7 +800,7 @@ extern int groups_search(struct group_info *group_info, gid_t grp);
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t __attribute__((unused))) { }
+static inline void prefetch_stack(struct task_struct *t) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -1198,7 +1198,7 @@ static inline void put_task_struct(struct task_struct *t)
 #ifdef CONFIG_SMP
 extern int set_cpus_allowed(struct task_struct *p, cpumask_t new_mask);
 #else
-static inline int set_cpus_allowed(struct task_struct *p __attribute__((unused)), cpumask_t new_mask)
+static inline int set_cpus_allowed(struct task_struct *p, cpumask_t new_mask)
 {
 	if (!cpu_isset(0, new_mask))
 		return -EINVAL;
@@ -1301,7 +1301,7 @@ extern void FASTCALL(wake_up_new_task(struct task_struct * tsk,
 #ifdef CONFIG_SMP
  extern void kick_process(struct task_struct *tsk);
 #else
- static inline void kick_process(struct task_struct *tsk __attribute__((unused))) { }
+ static inline void kick_process(struct task_struct *tsk) { }
 #endif
 extern void FASTCALL(sched_fork(struct task_struct * p, int clone_flags));
 extern void FASTCALL(sched_exit(struct task_struct * p));
@@ -1599,7 +1599,7 @@ extern int cond_resched_softirq(void);
  * Does a critical section need to be broken due to another
  * task waiting or preemption being signalled:
  */
-static inline int lock_need_resched(spinlock_t *lock __attribute__((unused)))
+static inline int lock_need_resched(spinlock_t *lock)
 {
 	if (need_lockbreak(lock) || need_resched())
 		return 1;
@@ -1632,12 +1632,12 @@ static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
 
 #else
 
-static inline unsigned int task_cpu(const struct task_struct *p __attribute__((unused)))
+static inline unsigned int task_cpu(const struct task_struct *p)
 {
 	return 0;
 }
 
-static inline void set_task_cpu(struct task_struct *p __attribute__((unused)), unsigned int cpu __attribute__((unused)))
+static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
 {
 }
 
@@ -1738,11 +1738,11 @@ static inline int try_to_freeze(void)
 		return 0;
 }
 #else
-static inline int frozen(struct task_struct *p __attribute__((unused))) { return 0; }
-static inline int freezing(struct task_struct *p __attribute__((unused))) { return 0; }
-static inline void freeze(struct task_struct *p __attribute__((unused))) { BUG(); }
-static inline int thaw_process(struct task_struct *p __attribute__((unused))) { return 1; }
-static inline void frozen_process(struct task_struct *p __attribute__((unused))) { BUG(); }
+static inline int frozen(struct task_struct *p) { return 0; }
+static inline int freezing(struct task_struct *p) { return 0; }
+static inline void freeze(struct task_struct *p) { BUG(); }
+static inline int thaw_process(struct task_struct *p) { return 1; }
+static inline void frozen_process(struct task_struct *p) { BUG(); }
 
 static inline void refrigerator(void) {}
 static inline int freeze_processes(void) { BUG(); return 0; }

@@ -884,7 +884,6 @@ static void __slab_error(const char *function, struct kmem_cache *cachep,
 	printk(KERN_ERR "slab error in %s(): cache `%s': %s\n",
 	       function, cachep->name, msg);
 	dump_stack();
-    BUG();
 }
 
 #ifdef CONFIG_NUMA
@@ -2223,21 +2222,21 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	 * overridden by architecture or caller mandated alignment if either
 	 * is greater than BYTES_PER_WORD.
 	 */
-	if (flags & (SLAB_RED_ZONE|SLAB_STORE_USER))
+	if (flags & SLAB_RED_ZONE || flags & SLAB_STORE_USER)
 		ralign = BYTES_PER_WORD;
 
-	/* 2) arch mandated alignment */
+	/* 2) arch mandated alignment: disables debug if necessary */
 	if (ralign < ARCH_SLAB_MINALIGN) {
 		ralign = ARCH_SLAB_MINALIGN;
+		if (ralign > BYTES_PER_WORD)
+			flags &= ~(SLAB_RED_ZONE | SLAB_STORE_USER);
 	}
-	/* 3) caller mandated alignment */
+	/* 3) caller mandated alignment: disables debug if necessary */
 	if (ralign < align) {
 		ralign = align;
+		if (ralign > BYTES_PER_WORD)
+			flags &= ~(SLAB_RED_ZONE | SLAB_STORE_USER);
 	}
-	/* disable debug if necessary */
-	if (ralign > BYTES_PER_WORD)
-		flags &= ~SLAB_RED_ZONE;
-
 	/*
 	 * 4) Store it.
 	 */
@@ -4221,6 +4220,8 @@ static int leaks_show(struct seq_file *m, void *p)
 	int i;
 
 	if (!(cachep->flags & SLAB_STORE_USER))
+		return 0;
+	if (!(cachep->flags & SLAB_RED_ZONE))
 		return 0;
 
 	/* OK, we can do it */

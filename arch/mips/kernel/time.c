@@ -110,13 +110,8 @@ static void c0_timer_ack(void)
 	unsigned int count;
 
 #if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH)
-    unsigned int cmp;
     /*--- Dectsync-Mode: BlocktimeMax: 0 - 5 msec, Irq nach: 10 msec - BlocktimeMax Interrupt (je nach Last) ---*/
-    if((cmp = PowerManagmentRessourceInfo(powerdevice_dectsync, cycles_per_jiffy)) == 0) {
-        expirelo += cycles_per_jiffy;
-    } else {
-        expirelo = cmp;
-    }
+    expirelo += PowerManagmentRessourceInfo(powerdevice_dectsync, cycles_per_jiffy);
 #else 
 #ifndef CONFIG_SOC_PNX8550	/* pnx8550 resets to zero */
 	/* Ack this timer interrupt and set the next one.  */
@@ -129,17 +124,8 @@ static void c0_timer_ack(void)
 	/* Check to see if we have missed any timer interrupts.  */
 	while (((count = read_c0_count()) - expirelo) < 0x7fffffff) {
 		/* missed_timer_count++; */
-#if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH)
-        unsigned int cmp;
-        if((cmp = PowerManagmentRessourceInfo(powerdevice_dectsync, cycles_per_jiffy)) == 0) {
-            expirelo = count + cycles_per_jiffy;
-        } else {
-            expirelo = cmp;
-        }
-#else/*--- #if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH) ---*/
+        /*--- printk("<K>"); ---*/
 		expirelo = count + cycles_per_jiffy;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH) ---*/
-        /*--- printk("<T>"); ---*/
 		write_c0_compare(expirelo);
 	}
 }

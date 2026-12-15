@@ -50,7 +50,7 @@ static inline unsigned long pages_do_alias(unsigned long addr1,
 struct page;
 
 static inline void clear_user_page(void *addr, unsigned long vaddr,
-	struct page *page __attribute__((unused)))
+	struct page *page)
 {
 	extern void (*flush_data_cache_page)(unsigned long addr);
 
@@ -60,7 +60,7 @@ static inline void clear_user_page(void *addr, unsigned long vaddr,
 }
 
 static inline void copy_user_page(void *vto, void *vfrom, unsigned long vaddr,
-	struct page *to __attribute__((unused)))
+	struct page *to)
 {
 	extern void (*flush_data_cache_page)(unsigned long addr);
 

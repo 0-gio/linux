@@ -1,0 +1,14 @@
+#
+# VINAX device configuration
+#
+
+menu "VDSL2 drivers"
+	depends on NETDEVICES
+
+config VINAX
+	tristate "Infineon VINAX Driver"
+	help
+	  Infineon VINAX Driver for VDSL2. 
+
+endmenu
+

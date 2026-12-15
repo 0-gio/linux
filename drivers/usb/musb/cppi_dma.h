@@ -77,7 +77,6 @@ struct cppi_channel {
 
 	/* DMA modes:  RNDIS or "transparent" */
 	u8			bLastModeRndis;
-	u8			bRxOnePacketMode;
 
 	/* book keeping for current transfer request */
 	dma_addr_t		startAddr;

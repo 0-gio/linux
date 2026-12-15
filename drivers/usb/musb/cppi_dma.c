@@ -468,7 +468,7 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
 {
 	u32	val;
 
-#if 1 //def	RNDIS_RX_IS_USABLE
+#ifdef	RNDIS_RX_IS_USABLE
 	u32	tmp;
 	/* assert(is_host_active(musb)) */
 
@@ -480,7 +480,7 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
 	 * for all but the last one, maybe in two segments.
 	 */
 	if (!onepacket) {
-#if 1 // 0
+#if 0
 		/* use two segments, autoreq "all" then the last "never" */
 		val |= ((0x3) << (rx->chNo * 2));
 		n_bds--;
@@ -509,14 +509,13 @@ static inline int cppi_autoreq_update(struct cppi_channel *rx,
 		void		*__iomem regs = rx->pEndPt->regs;
 
 		val = musb_readw(regs, MGC_O_HDRC_RXCSR);
-		if ((val & (MGC_M_RXCSR_H_REQPKT | MGC_M_RXCSR_FIFOFULL | MGC_M_RXCSR_RXPKTRDY)) == 0) {
-			
+		if (!(val & MGC_M_RXCSR_H_REQPKT)) {
 			val |= MGC_M_RXCSR_H_REQPKT | MGC_M_RXCSR_H_WZC_BITS;
 			musb_writew(regs, MGC_O_HDRC_RXCSR, val);
 			/* flush writebufer */
 			val = musb_readw(regs, MGC_O_HDRC_RXCSR);
-		//} else {
-        //    ERR ("MGC_M_RXCSR_H_REQPKT was set:%x\n",val);
+		} else {
+            ERR ("MGC_M_RXCSR_H_REQPKT was set:%x\n",val);
 		}
 	}
 	return n_bds;
@@ -788,7 +787,6 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 		n_bds = 1;
 
 		/* maybe apply the heuristic above */
-#if 0
 		if (cppi_rx_rndis
 				&& is_peripheral_active(musb)
 				&& length > maxpacket
@@ -798,7 +796,6 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 			maxpacket = length;
 			is_rndis = 1;
 		}
-#endif
 	} else {
 		/* virtually nothing except mass storage class */
 		if (length > 0xffff) {
@@ -815,8 +812,6 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 			n_bds = min(n_bds, (unsigned) NUM_RXCHAN_BD);
 	}
 
-	rx->bRxOnePacketMode = onepacket;
-
 	/* In host mode, autorequest logic can generate some IN tokens; it's
 	 * tricky since we can't leave REQPKT set in RXCSR after the transfer
 	 * finishes. So:  multipacket transfers involve two or more segments.
@@ -825,7 +820,7 @@ cppi_next_rx_segment(struct musb *musb, struct cppi_channel *rx, int onepacket)
 	if (is_host_active(musb))
 		n_bds = cppi_autoreq_update(rx, tibase, onepacket, n_bds);
 
-	//cppi_rndis_update(rx, 1, musb->ctrl_base, is_rndis);
+	cppi_rndis_update(rx, 1, musb->ctrl_base, is_rndis);
 
 	length = min(n_bds * maxpacket, length);
 
@@ -1192,8 +1187,6 @@ static int cppi_rx_scan(struct cppi *cppi, unsigned ch)
 		 * WK/JB 20080114
 		 * REVISIT: How to detect those races ?
 		 */
-		 
-		 /*
 		csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
 		if (is_host_active(cppi->musb)
 				&& bd
@@ -1203,7 +1196,6 @@ static int cppi_rx_scan(struct cppi *cppi, unsigned ch)
 					MGC_M_RXCSR_H_WZC_BITS | csr);
 			csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
 		}
-		*/
         if(ch == 0)musb_NAK_timer_control(1);
 
 	} else {
@@ -1213,7 +1205,6 @@ static int cppi_rx_scan(struct cppi *cppi, unsigned ch)
 		   was generated. Why is unclear, issue is worked-around
 		   in musb_host_rx() */
 		int	csr;
-		/*
 		csr = musb_readw(rx->pEndPt->regs, MGC_O_HDRC_RXCSR);
 		if (csr & (MGC_M_RXCSR_H_REQPKT | 
 			   MGC_M_RXCSR_FIFOFULL | 
@@ -1222,7 +1213,6 @@ static int cppi_rx_scan(struct cppi *cppi, unsigned ch)
 			ERR("CPPI interrupt: %04x. (avm)\n", csr);
 			cppi_dump_rxq(3, "/WK/JB/23", rx);
 		}
-		*/
 		/* /20080114 */
 		
 		rx->activeQueueHead = NULL;
@@ -1400,7 +1390,7 @@ void cppi_completion(struct musb *pThis, u32 rx, u32 tx)
 			if (rxChannel->actualLen != rxChannel->transferSize
 					&& rxChannel->actualLen
 						== rxChannel->currOffset) {
-				cppi_next_rx_segment(pThis, rxChannel, rxChannel->bRxOnePacketMode);
+				cppi_next_rx_segment(pThis, rxChannel, 1);
 				continue;
 			}
 

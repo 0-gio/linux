@@ -96,10 +96,6 @@ config CAPI_CODEC_G726
     bool "capi driver codec G726"
     depends on CAPI_CODEC
 
-config CAPI_CODEC_G722
-    bool "capi driver codec G722"
-    depends on CAPI_CODEC
-
 config CAPI_CODEC_VAD
     bool "capi driver codec VAD"
     depends on CAPI_CODEC

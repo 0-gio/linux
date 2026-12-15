@@ -59,7 +59,6 @@
 \*------------------------------------------------------------------------------------------*/
 #define MAX_FLASH_MTD   6
 #define JFFS2_MIN_SIZE  6
-#define JFFS2_MAX_SIZE  50
 
 static struct mtd_partition ur8_partitions[MAX_FLASH_MTD];
 /*-------------------------------------------------------------------------------------*\
@@ -288,15 +287,7 @@ static int ur8_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                             jffs2_start = jffs2_earliest_start + ((jffs2_size - JFFS2_MIN_SIZE) * mtd->erasesize);
                             jffs2_size = JFFS2_MIN_SIZE * (mtd->erasesize/0x10000);
                         } else {
-                            /* Für 7270v3 mit vergeigter Produktion (ohne JFFS_SIZE im Urlader-Env.) die Größe
-                             * auf 50 begrenzen und nach hinten schieben, damit nicht bei jedem FW Update das
-                             * JFFS überschrieben wird */
-                            if (jffs2_size > JFFS2_MAX_SIZE) {
-                                jffs2_start = jffs2_earliest_start + (jffs2_size - JFFS2_MAX_SIZE) * 0x10000;
-                                jffs2_size = JFFS2_MAX_SIZE;
-                            } else {
-                                jffs2_start = jffs2_earliest_start;
-                            }
+                            jffs2_start = jffs2_earliest_start;
                         }
                         ur8_partitions[5].offset = jffs2_start;
                         ur8_partitions[5].size   = jffs2_size * 0x10000;
