@@ -36,7 +36,7 @@ static bool mac_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		return false;
 	if (skb_mac_header(skb) + ETH_HLEN > skb->data)
 		return false;
-	ret  = ether_addr_equal(eth_hdr(skb)->h_source, info->srcaddr);
+	ret  = compare_ether_addr(eth_hdr(skb)->h_source, info->srcaddr) == 0;
 	ret ^= info->invert;
 	return ret;
 }
@@ -48,8 +48,7 @@ static struct xt_match mac_mt_reg __read_mostly = {
 	.match     = mac_mt,
 	.matchsize = sizeof(struct xt_mac_info),
 	.hooks     = (1 << NF_INET_PRE_ROUTING) | (1 << NF_INET_LOCAL_IN) |
-	             (1 << NF_INET_FORWARD) | (1 << NF_INET_POST_ROUTING) |
-		     (1 << NF_INET_LOCAL_OUT),
+	             (1 << NF_INET_FORWARD),
 	.me        = THIS_MODULE,
 };
 

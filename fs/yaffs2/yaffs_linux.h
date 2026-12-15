@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet another Flash File System . A NAND-flash specific file system.
  *
@@ -45,4 +46,5 @@ struct yaffs_linux_context {
 #define WRITE_SIZE(mtd) ((mtd)->oobblock)
 #endif
 
+#endif
 #endif

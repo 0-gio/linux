@@ -5,7 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -23,12 +22,6 @@ menuconfig NET
 	  <http://www.tldp.org/docs.html#howto>.
 
 if NET
-
-config ETHERNET_PACKET_MANGLE
-	bool
-	help
-	  This option can be selected by phy drivers that need to mangle
-	  packets going in or out of an ethernet device.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -59,8 +52,6 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -81,6 +72,64 @@ config INET
 
 	  Short answer: say Y.
 
+config BLOG
+	bool "Enable Network Buffer Logging"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
+
+	  Say N unless you wish to debug kernel networking stack.
+
+config BLOG_IPV6
+	bool "Enable Network Buffer Logging of IPv6 packets"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of IPv6 protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
+
+	  Say N unless you wish to debug IPv6 kernel networking stack.
+
+config BLOG_MCAST
+	bool "Enable Network Buffer Logging support for Multicast packets"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of Multicast packet replication in Linux networking stack.
+
+	  Say N unless you wish to debug Multicast in networking stack.
+
+config BLOG_GRE
+	bool "Enable GRE support"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of GRE protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
+
+	  Say N unless you wish to debug GRE in networking stack.
+
+config BLOG_FEATURE
+	bool "Enable Per Packet Modification support for packet flow"
+	depends on BCM_KF_BLOG
+	---help---
+	  Enhance the flow cache to be able to modify the packets on the fly.
+
+config BRCM_DPI
+	bool "Enable Deep Packet Inspection"
+	depends on BCM_KF_DPI
+	---help---
+	  Deep packet inspection support
+
+	  Say N unless you wish to peek deeper.
+
+config BLOG_L2TP
+	bool "Enable L2TP support"
+	depends on BCM_KF_BLOG
+	---help---
+	  Debug logging of L2TP protocol header information of a network packet
+	  buffer as it traverses the Linux networking stack.
+
+	  Say N unless you wish to debug l2TP in networking stack.
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
@@ -88,8 +137,21 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
-config SOCK_DIAG
-	bool
+config ANDROID_PARANOID_NETWORK
+	bool "Only allow certain groups to create sockets"
+	depends on BCM_KF_ANDROID && BCM_ANDROID
+	default y
+	help
+		none
+
+config NET_ACTIVITY_STATS
+	bool "Network activity statistics tracking"
+	depends on BCM_KF_ANDROID && BCM_ANDROID
+	default y
+	help
+	 Network activity statistics are useful for tracking wireless
+	 modem activity on 2G, 3G, 4G wireless networks. Counts number of
+	 transmissions and groups them in specified time buckets.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -100,6 +162,7 @@ config NETWORK_SECMARK
 
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
+	depends on EXPERIMENTAL
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -218,58 +281,50 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
+if BCM_KF_MHI
+source "net/mhi/Kconfig"
+endif
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 source "net/dns_resolver/Kconfig"
 source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
-source "net/hsr/Kconfig"
 
 config RPS
 	boolean
-	depends on SMP && SYSFS
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
 
 config RFS_ACCEL
 	boolean
-	depends on RPS
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
 config XPS
 	boolean
-	depends on SMP
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
 
-config CGROUP_NET_PRIO
+config NETPRIO_CGROUP
 	tristate "Network priority cgroup"
 	depends on CGROUPS
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis.
-
-config CGROUP_NET_CLASSID
-	boolean "Network classid cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use as general purpose socket classid marker that is
-	  being used in cls_cgroup and for netfilter matching.
-
-config NET_RX_BUSY_POLL
-	boolean
-	default y
+	  a per-interface basis
 
 config BQL
 	boolean
 	depends on SYSFS
 	select DQL
 	default y
+
+config HAVE_BPF_JIT
+	bool
 
 config BPF_JIT
 	bool "enable BPF Just In Time compiler"
@@ -282,54 +337,11 @@ config BPF_JIT
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
-config NET_FLOW_LIMIT
-	boolean
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
-
-config SKB_RECYCLER
-	bool "Generic skb recycling"
-	default y
-	---help---
-	 Enables RX-to-RX skb recycling scheme for bridging and
-	 routing workloads, reducing skbuff freeing/reallocation
-	 overhead.
-
-config SKB_RECYCLER_MULTI_CPU
-	bool "Cross-CPU recycling for CPU-locked workloads"
-	depends on SMP && SKB_RECYCLER
-	default n
-
-config SKB_RECYCLER_PREALLOC
-	bool "Enable preallocation of SKBs"
-	depends on SKB_RECYCLER
-	default n
-	---help---
-	 Preallocates SKBs in recycling lists and the number of
-	 SKBs are configured through CONFIG_SKB_RECYCLE_MAX_PREALLOC_SKBS.
-	 This needs SKB_RECYCLER to be enabled.
-	 The number of preallocated SKBs can be passed using
-	 SKB_RECYCLE_MAX_PREALLOC_SKBS.
-
-config SKB_RECYCLE_MAX_PREALLOC_SKBS
-	int "Number of SKBs to be preallocated"
-	depends on SKB_RECYCLER_PREALLOC
-	default 16384
-	---help---
-	 Number of SKBs each of 4K size to be preallocated for recycling
-
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -344,7 +356,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -360,8 +372,8 @@ config NET_TCPPROBE
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -403,9 +415,4 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
-
 endif   # if NET
-
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
-	bool

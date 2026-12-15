@@ -13,9 +13,10 @@
  */
 
 #include <linux/ftrace.h>
-#include <linux/uaccess.h>
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 #include <linux/module.h>
-#include <linux/stop_machine.h>
+#endif
+#include <linux/uaccess.h>
 
 #include <asm/cacheflush.h>
 #include <asm/opcodes.h>
@@ -35,22 +36,6 @@
 #define OLD_FTRACE_ADDR ((unsigned long) ftrace_caller_old)
 
 #define	OLD_NOP		0xe1a00000	/* mov r0, r0 */
-
-static int __ftrace_modify_code(void *data)
-{
-	int *command = data;
-
-	set_kernel_text_rw();
-	ftrace_modify_all_code(*command);
-	set_kernel_text_ro();
-
-	return 0;
-}
-
-void arch_ftrace_update_code(int command)
-{
-	stop_machine(__ftrace_modify_code, &command, NULL);
-}
 
 static unsigned long ftrace_nop_replace(struct dyn_ftrace *rec)
 {
@@ -81,8 +66,10 @@ static unsigned long adjust_address(struct dyn_ftrace *rec, unsigned long addr)
 }
 #endif
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 int ftrace_arch_code_modify_prepare(void)
 {
+	set_kernel_text_rw();
 	set_all_modules_text_rw();
 	return 0;
 }
@@ -90,11 +77,11 @@ int ftrace_arch_code_modify_prepare(void)
 int ftrace_arch_code_modify_post_process(void)
 {
 	set_all_modules_text_ro();
-	/* Make sure any TLB misses during machine stop are cleared. */
-	flush_tlb_all();
+	set_kernel_text_ro();
 	return 0;
 }
 
+#endif
 static unsigned long ftrace_call_replace(unsigned long pc, unsigned long addr)
 {
 	return arm_gen_branch_link(pc, addr);
@@ -211,12 +198,27 @@ void prepare_ftrace_return(unsigned long *parent, unsigned long self_addr,
 	old = *parent;
 	*parent = return_hooker;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	err = ftrace_push_return_trace(old, self_addr, &trace.depth,
+				       frame_pointer);
+	if (err == -EBUSY) {
+		*parent = old;
+		return;
+	}
+
+#endif
 	trace.func = self_addr;
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 	trace.depth = current->curr_ret_stack + 1;
+#endif
 
 	/* Only trace if the calling function expects to */
 	if (!ftrace_graph_entry(&trace)) {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		current->curr_ret_stack--;
+#endif
 		*parent = old;
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 		return;
 	}
 
@@ -225,6 +227,7 @@ void prepare_ftrace_return(unsigned long *parent, unsigned long self_addr,
 	if (err == -EBUSY) {
 		*parent = old;
 		return;
+#endif
 	}
 }
 

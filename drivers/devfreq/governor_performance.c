@@ -10,8 +10,9 @@
  */
 
 #include <linux/devfreq.h>
-#include <linux/module.h>
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 #include "governor.h"
+#endif
 
 static int devfreq_performance_func(struct devfreq *df,
 				    unsigned long *freq)
@@ -27,41 +28,18 @@ static int devfreq_performance_func(struct devfreq *df,
 	return 0;
 }
 
-static int devfreq_performance_handler(struct devfreq *devfreq,
-				unsigned int event, void *data)
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+static int performance_init(struct devfreq *devfreq)
 {
-	int ret = 0;
-
-	if (event == DEVFREQ_GOV_START) {
-		mutex_lock(&devfreq->lock);
-		ret = update_devfreq(devfreq);
-		mutex_unlock(&devfreq->lock);
-	}
-
-	return ret;
+	return update_devfreq(devfreq);
 }
 
-static struct devfreq_governor devfreq_performance = {
+#endif
+const struct devfreq_governor devfreq_performance = {
 	.name = "performance",
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	.init = performance_init,
+#endif
 	.get_target_freq = devfreq_performance_func,
-	.event_handler = devfreq_performance_handler,
+	.no_central_polling = true,
 };
-
-static int __init devfreq_performance_init(void)
-{
-	return devfreq_add_governor(&devfreq_performance);
-}
-subsys_initcall(devfreq_performance_init);
-
-static void __exit devfreq_performance_exit(void)
-{
-	int ret;
-
-	ret = devfreq_remove_governor(&devfreq_performance);
-	if (ret)
-		pr_err("%s: failed remove governor %d\n", __func__, ret);
-
-	return;
-}
-module_exit(devfreq_performance_exit);
-MODULE_LICENSE("GPL");

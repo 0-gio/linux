@@ -23,6 +23,30 @@
 #include <linux/bitops.h>
 #include <asm/types.h>
 
+#if defined(CONFIG_BCM_KF_LINKWATCH_WQ)
+#include <linux/init.h>
+/*
+ * Problem scenario: wlmngr does an ioctl, and the upper layers
+ * of ioctl code grabs the rtnl lock before calling the wlan ioctl code.
+ * Wlan ioctl code calls flush_workqueue, but there is a linkwatch_event
+ * function on the work queue.  Linkwatch_event function tries to grab the
+ * rtnl lock, but cannot, so now the event thread is deadlocked.
+ * Partial solution: put linkwatch_event on its own workqueue so that
+ * the wlan events can get flushed without having to run the linkwatch_event.
+ * Eventually, the wlan events should also get moved off of the common
+ * event workqueue.
+ */
+static struct workqueue_struct *lw_wq=NULL;
+
+int __init init_linkwatch(void)
+{
+	lw_wq = create_singlethread_workqueue("linkwatch");
+
+	return 0;
+}
+
+__initcall(init_linkwatch);
+#endif
 
 enum lw_bits {
 	LW_URGENT = 0,
@@ -76,23 +100,12 @@ static void rfc2863_policy(struct net_device *dev)
 }
 
 
-void linkwatch_init_dev(struct net_device *dev)
-{
-	/* Handle pre-registration link state changes */
-	if (!netif_carrier_ok(dev) || netif_dormant(dev))
-		rfc2863_policy(dev);
-}
-
-
 static bool linkwatch_urgent_event(struct net_device *dev)
 {
 	if (!netif_running(dev))
 		return false;
 
 	if (dev->ifindex != dev->iflink)
-		return true;
-
-	if (dev->priv_flags & IFF_TEAM_PORT)
 		return true;
 
 	return netif_carrier_ok(dev) &&	qdisc_tx_changing(dev);
@@ -131,13 +144,30 @@ static void linkwatch_schedule_work(int urgent)
 		delay = 0;
 
 	/*
-	 * If urgent, schedule immediate execution; otherwise, don't
-	 * override the existing timer.
+	 * This is true if we've scheduled it immeditately or if we don't
+	 * need an immediate execution and it's already pending.
 	 */
-	if (test_bit(LW_URGENT, &linkwatch_flags))
-		mod_delayed_work(system_wq, &linkwatch_work, 0);
-	else
-		schedule_delayed_work(&linkwatch_work, delay);
+#if defined(CONFIG_BCM_KF_LINKWATCH_WQ)
+	if (queue_delayed_work(lw_wq, &linkwatch_work, delay) == !delay)
+#else
+	if (schedule_delayed_work(&linkwatch_work, delay) == !delay)
+#endif
+		return;
+
+	/* Don't bother if there is nothing urgent. */
+	if (!test_bit(LW_URGENT, &linkwatch_flags))
+		return;
+
+	/* It's already running which is good enough. */
+	if (!__cancel_delayed_work(&linkwatch_work))
+		return;
+
+	/* Otherwise we reschedule it again for immediate execution. */
+#if defined(CONFIG_BCM_KF_LINKWATCH_WQ)
+	queue_delayed_work(lw_wq, &linkwatch_work, 0);
+#else
+	schedule_delayed_work(&linkwatch_work, 0);
+#endif
 }
 
 

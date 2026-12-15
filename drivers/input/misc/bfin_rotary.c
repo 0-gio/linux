@@ -6,6 +6,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/pm.h>
@@ -89,9 +90,9 @@ static irqreturn_t bfin_rotary_isr(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
-static int bfin_rotary_probe(struct platform_device *pdev)
+static int __devinit bfin_rotary_probe(struct platform_device *pdev)
 {
-	struct bfin_rotary_platform_data *pdata = dev_get_platdata(&pdev->dev);
+	struct bfin_rotary_platform_data *pdata = pdev->dev.platform_data;
 	struct bfin_rot *rotary;
 	struct input_dev *input;
 	int error;
@@ -195,7 +196,7 @@ out1:
 	return error;
 }
 
-static int bfin_rotary_remove(struct platform_device *pdev)
+static int __devexit bfin_rotary_remove(struct platform_device *pdev)
 {
 	struct bfin_rot *rotary = platform_get_drvdata(pdev);
 
@@ -207,6 +208,7 @@ static int bfin_rotary_remove(struct platform_device *pdev)
 	peripheral_free_list(per_cnt);
 
 	kfree(rotary);
+	platform_set_drvdata(pdev, NULL);
 
 	return 0;
 }
@@ -253,7 +255,7 @@ static const struct dev_pm_ops bfin_rotary_pm_ops = {
 
 static struct platform_driver bfin_rotary_device_driver = {
 	.probe		= bfin_rotary_probe,
-	.remove		= bfin_rotary_remove,
+	.remove		= __devexit_p(bfin_rotary_remove),
 	.driver		= {
 		.name	= "bfin-rotary",
 		.owner	= THIS_MODULE,

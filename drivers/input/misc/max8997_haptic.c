@@ -23,6 +23,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/platform_device.h>
 #include <linux/err.h>
@@ -240,18 +241,16 @@ static void max8997_haptic_close(struct input_dev *dev)
 	max8997_haptic_disable(chip);
 }
 
-static int max8997_haptic_probe(struct platform_device *pdev)
+static int __devinit max8997_haptic_probe(struct platform_device *pdev)
 {
 	struct max8997_dev *iodev = dev_get_drvdata(pdev->dev.parent);
 	const struct max8997_platform_data *pdata =
 					dev_get_platdata(iodev->dev);
-	const struct max8997_haptic_platform_data *haptic_pdata = NULL;
+	const struct max8997_haptic_platform_data *haptic_pdata =
+					pdata->haptic_pdata;
 	struct max8997_haptic *chip;
 	struct input_dev *input_dev;
 	int error;
-
-	if (pdata)
-		haptic_pdata = pdata->haptic_pdata;
 
 	if (!haptic_pdata) {
 		dev_err(&pdev->dev, "no haptic platform data\n");
@@ -355,7 +354,7 @@ err_free_mem:
 	return error;
 }
 
-static int max8997_haptic_remove(struct platform_device *pdev)
+static int __devexit max8997_haptic_remove(struct platform_device *pdev)
 {
 	struct max8997_haptic *chip = platform_get_drvdata(pdev);
 
@@ -397,7 +396,7 @@ static struct platform_driver max8997_haptic_driver = {
 		.pm	= &max8997_haptic_pm_ops,
 	},
 	.probe		= max8997_haptic_probe,
-	.remove		= max8997_haptic_remove,
+	.remove		= __devexit_p(max8997_haptic_remove),
 	.id_table	= max8997_haptic_id,
 };
 module_platform_driver(max8997_haptic_driver);

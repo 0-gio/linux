@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet another Flash File System . A NAND-flash specific file system.
  *
@@ -30,4 +31,5 @@ int yaffs_check_chunk_bit(struct yaffs_dev *dev, int blk, int chunk);
 int yaffs_still_some_chunks(struct yaffs_dev *dev, int blk);
 int yaffs_count_chunk_bits(struct yaffs_dev *dev, int blk);
 
+#endif
 #endif

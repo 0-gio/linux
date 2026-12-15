@@ -33,10 +33,10 @@
 
 #include "i740_reg.h"
 
-static char *mode_option;
+static char *mode_option __devinitdata;
 
 #ifdef CONFIG_MTRR
-static int mtrr = 1;
+static int mtrr __devinitdata = 1;
 #endif
 
 struct i740fb_par {
@@ -91,7 +91,7 @@ struct i740fb_par {
 #define DACSPEED24_SD	128
 #define DACSPEED32	86
 
-static struct fb_fix_screeninfo i740fb_fix = {
+static struct fb_fix_screeninfo i740fb_fix __devinitdata = {
 	.id =		"i740fb",
 	.type =		FB_TYPE_PACKED_PIXELS,
 	.visual =	FB_VISUAL_TRUECOLOR,
@@ -163,7 +163,7 @@ static int i740fb_ddc_getsda(void *data)
 	return !!(i740inreg(par, XRX, REG_DDC_STATE) & DDC_SDA);
 }
 
-static int i740fb_setup_ddc_bus(struct fb_info *info)
+static int __devinit i740fb_setup_ddc_bus(struct fb_info *info)
 {
 	struct i740fb_par *par = info->par;
 
@@ -203,7 +203,8 @@ static int i740fb_release(struct fb_info *info, int user)
 
 	mutex_lock(&(par->open_lock));
 	if (par->ref_count == 0) {
-		fb_err(info, "release called with zero refcount\n");
+		printk(KERN_ERR "fb%d: release called with zero refcount\n",
+			info->node);
 		mutex_unlock(&(par->open_lock));
 		return -EINVAL;
 	}
@@ -496,7 +497,7 @@ static int i740fb_decode_var(const struct fb_var_screeninfo *var,
 
 	mem = vxres * vyres * ((bpp + 1) / 8);
 	if (mem > info->screen_size) {
-		dev_err(info->device, "not enough video memory (%d KB requested, %ld KB available)\n",
+		dev_err(info->device, "not enough video memory (%d KB requested, %ld KB avaliable)\n",
 			mem >> 10, info->screen_size >> 10);
 		return -ENOMEM;
 	}
@@ -727,7 +728,7 @@ static void vga_protect(struct i740fb_par *par)
 	i740outreg_mask(par, VGA_SEQ_I, VGA_SEQ_CLOCK_MODE, 0x20, 0x20);
 
 	i740inb(par, 0x3DA);
-	i740outb(par, VGA_ATT_W, 0x00);	/* enable palette access */
+	i740outb(par, VGA_ATT_W, 0x00);	/* enable pallete access */
 }
 
 static void vga_unprotect(struct i740fb_par *par)
@@ -736,7 +737,7 @@ static void vga_unprotect(struct i740fb_par *par)
 	i740outreg_mask(par, VGA_SEQ_I, VGA_SEQ_CLOCK_MODE, 0, 0x20);
 
 	i740inb(par, 0x3DA);
-	i740outb(par, VGA_ATT_W, 0x20);	/* disable palette access */
+	i740outb(par, VGA_ATT_W, 0x20);	/* disable pallete access */
 }
 
 static int i740fb_set_par(struct fb_info *info)
@@ -1006,7 +1007,8 @@ static struct fb_ops i740fb_ops = {
 
 /* ------------------------------------------------------------------------- */
 
-static int i740fb_probe(struct pci_dev *dev, const struct pci_device_id *ent)
+static int __devinit i740fb_probe(struct pci_dev *dev,
+				  const struct pci_device_id *ent)
 {
 	struct fb_info *info;
 	struct i740fb_par *par;
@@ -1066,7 +1068,7 @@ static int i740fb_probe(struct pci_dev *dev, const struct pci_device_id *ent)
 	par->has_sgram = !((tmp & DRAM_RAS_TIMING) ||
 			   (tmp & DRAM_RAS_PRECHARGE));
 
-	fb_info(info, "Intel740 on %s, %ld KB %s\n",
+	printk(KERN_INFO "fb%d: Intel740 on %s, %ld KB %s\n", info->node,
 		pci_name(dev), info->screen_size >> 10,
 		par->has_sgram ? "SGRAM" : "SDRAM");
 
@@ -1142,7 +1144,8 @@ static int i740fb_probe(struct pci_dev *dev, const struct pci_device_id *ent)
 		goto err_reg_framebuffer;
 	}
 
-	fb_info(info, "%s frame buffer device\n", info->fix.id);
+	printk(KERN_INFO "fb%d: %s frame buffer device\n",
+		info->node, info->fix.id);
 	pci_set_drvdata(dev, info);
 #ifdef CONFIG_MTRR
 	if (mtrr) {
@@ -1171,7 +1174,7 @@ err_enable_device:
 	return ret;
 }
 
-static void i740fb_remove(struct pci_dev *dev)
+static void __devexit i740fb_remove(struct pci_dev *dev)
 {
 	struct fb_info *info = pci_get_drvdata(dev);
 
@@ -1192,6 +1195,7 @@ static void i740fb_remove(struct pci_dev *dev)
 		pci_iounmap(dev, info->screen_base);
 		pci_release_regions(dev);
 /*		pci_disable_device(dev); */
+		pci_set_drvdata(dev, NULL);
 		framebuffer_release(info);
 	}
 }
@@ -1271,7 +1275,7 @@ static struct pci_driver i740fb_driver = {
 	.name		= "i740fb",
 	.id_table	= i740fb_id_table,
 	.probe		= i740fb_probe,
-	.remove		= i740fb_remove,
+	.remove		= __devexit_p(i740fb_remove),
 	.suspend	= i740fb_suspend,
 	.resume		= i740fb_resume,
 };
@@ -1299,7 +1303,7 @@ static int  __init i740fb_setup(char *options)
 }
 #endif
 
-static int __init i740fb_init(void)
+int __init i740fb_init(void)
 {
 #ifndef MODULE
 	char *option = NULL;

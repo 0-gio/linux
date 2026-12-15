@@ -1,20 +1,4 @@
 /*
- **************************************************************************
- * Copyright (c) 2015, The Linux Foundation.  All rights reserved.
- * Permission to use, copy, modify, and/or distribute this software for
- * any purpose with or without fee is hereby granted, provided that the
- * above copyright notice and this permission notice appear in all copies.
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
- * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- **************************************************************************
- */
-
-/*
  *  Point-to-Point Tunneling Protocol for Linux
  *
  *	Authors: Dmitry Kozlov <xeb@mail.ru>
@@ -57,21 +41,26 @@
 #include <net/gre.h>
 
 #include <linux/uaccess.h>
-
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
 #define PPTP_DRIVER_VERSION "0.8.5"
 
 #define MAX_CALLID 65535
 
 static DECLARE_BITMAP(callid_bitmap, MAX_CALLID + 1);
-static struct pppox_sock __rcu **callid_sock;
+static struct pppox_sock **callid_sock;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+void pptp_xmit_update(uint16_t call_id, uint32_t seqNum, uint32_t ackNum, uint32_t daddr);
+int pptp_xmit_get(uint16_t call_id, uint32_t* seqNum, uint32_t* ackNum, uint32_t daddr);
+int pptp_rcv_check(uint16_t call_id, uint32_t *rcv_pktSeq, uint32_t rcv_pktAck, uint32_t saddr);  
+#endif
 static DEFINE_SPINLOCK(chan_lock);
 
 static struct proto pptp_sk_proto __read_mostly;
 static const struct ppp_channel_ops pptp_chan_ops;
 static const struct proto_ops pptp_ops;
-
-static pptp_gre_seq_offload_callback_t __rcu pptp_gre_offload_xmit_cb;
 
 #define PPP_LCP_ECHOREQ 0x09
 #define PPP_LCP_ECHOREP 0x0A
@@ -101,11 +90,11 @@ static pptp_gre_seq_offload_callback_t __rcu pptp_gre_offload_xmit_cb;
 struct pptp_gre_header {
 	u8  flags;
 	u8  ver;
-	__be16 protocol;
-	__be16 payload_len;
-	__be16 call_id;
-	__be32 seq;
-	__be32 ack;
+	u16 protocol;
+	u16 payload_len;
+	u16 call_id;
+	u32 seq;
+	u32 ack;
 } __packed;
 
 static struct pppox_sock *lookup_chan(u16 call_id, __be32 s_addr)
@@ -134,8 +123,8 @@ static int lookup_chan_dst(u16 call_id, __be32 d_addr)
 	int i;
 
 	rcu_read_lock();
-	i = 1;
-	for_each_set_bit_from(i, callid_bitmap, MAX_CALLID) {
+	for (i = find_next_bit(callid_bitmap, MAX_CALLID, 1); i < MAX_CALLID;
+	     i = find_next_bit(callid_bitmap, MAX_CALLID, i + 1)) {
 		sock = rcu_dereference(callid_sock[i]);
 		if (!sock)
 			continue;
@@ -147,55 +136,6 @@ static int lookup_chan_dst(u16 call_id, __be32 d_addr)
 	rcu_read_unlock();
 
 	return i < MAX_CALLID;
-}
-
-/*
- * Search a pptp session based on peer call id and peer ip address
- */
-static int lookup_session_dst(struct pptp_opt *opt, u16 call_id, __be32 d_addr)
-{
-	struct pppox_sock *sock;
-	int i = 1;
-
-	rcu_read_lock();
-	for_each_set_bit_from(i, callid_bitmap, MAX_CALLID) {
-		sock = rcu_dereference(callid_sock[i]);
-		if (!sock)
-			continue;
-
-		if (sock->proto.pptp.dst_addr.call_id == call_id &&
-			  sock->proto.pptp.dst_addr.sin_addr.s_addr == d_addr) {
-			sock_hold(sk_pppox(sock));
-			memcpy(opt, &sock->proto.pptp, sizeof(struct pptp_opt));
-			sock_put(sk_pppox(sock));
-			rcu_read_unlock();
-			return 0;
-		}
-	}
-	rcu_read_unlock();
-	return -EINVAL;
-}
-
-/*
- * If offload mode set then this function sends all packets to
- * offload module instead of network stack
- */
-static int pptp_client_skb_xmit(struct sk_buff *skb, struct net_device *pptp_dev)
-{
-	pptp_gre_seq_offload_callback_t pptp_gre_offload_cb_f;
-	int ret;
-
-	rcu_read_lock();
-	pptp_gre_offload_cb_f = rcu_dereference(pptp_gre_offload_xmit_cb);
-
-	if (!pptp_gre_offload_cb_f) {
-		rcu_read_unlock();
-		return -1;
-	}
-
-	ret = pptp_gre_offload_cb_f(skb, pptp_dev);
-	rcu_read_unlock();
-	return ret;
 }
 
 static int add_chan(struct pppox_sock *sock)
@@ -250,16 +190,17 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 
 	struct rtable *rt;
 	struct net_device *tdev;
-	struct net_device *pptp_dev;
 	struct iphdr  *iph;
 	int    max_headroom;
-	int    pptp_ifindex;
-	int ret;
 
 	if (sk_pppox(po)->sk_state & PPPOX_DEAD)
 		goto tx_error;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	rt = ip_route_output_ports(&init_net, &fl4, NULL,
+#else
 	rt = ip_route_output_ports(sock_net(sk), &fl4, NULL,
+#endif
 				   opt->dst_addr.sin_addr.s_addr,
 				   opt->src_addr.sin_addr.s_addr,
 				   0, 0, IPPROTO_GRE,
@@ -279,7 +220,7 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 		}
 		if (skb->sk)
 			skb_set_owner_w(new_skb, skb->sk);
-		consume_skb(skb);
+		kfree_skb(skb);
 		skb = new_skb;
 	}
 
@@ -351,37 +292,10 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	nf_reset(skb);
 
 	skb->ip_summed = CHECKSUM_NONE;
-	ip_select_ident(skb, NULL);
+	ip_select_ident(iph, &rt->dst, NULL);
 	ip_send_check(iph);
 
-	pptp_ifindex = ppp_dev_index(chan);
-
-	/* set incoming interface as the ppp interface */
-	if (skb->skb_iif)
-		skb->skb_iif = pptp_ifindex;
-
-	/*
-	 * If the PPTP GRE seq number offload module is not enabled yet
-	 * then sends all PPTP GRE packets through linux network stack
-	 */
-	if (!opt->pptp_offload_mode) {
-		ip_local_out(skb);
-		return 1;
-	}
-
-	pptp_dev = dev_get_by_index(&init_net, pptp_ifindex);
-	if (!pptp_dev)
-		goto tx_error;
-
-	/*
-	 * If PPTP offload module is enabled then forward all PPTP GRE
-	 * packets to PPTP GRE offload module
-	 */
-	ret = pptp_client_skb_xmit(skb, pptp_dev);
-	dev_put(pptp_dev);
-	if (ret < 0)
-		goto tx_error;
-
+	ip_local_out(skb);
 	return 1;
 
 tx_error:
@@ -439,14 +353,10 @@ static int pptp_rcv_core(struct sock *sk, struct sk_buff *skb)
 		goto drop;
 
 	payload = skb->data + headersize;
-
-	/*
-	 * If offload is enabled, we expect the offload module
-	 * to handle PPTP GRE sequence number checks.
-	 */
-	if (opt->pptp_offload_mode)
-		goto allow_packet;
-
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG) 
+    if (!blog_gre_tunnel_accelerated())
+    {   
+#endif
 	/* check for expected sequence number */
 	if (seq < opt->seq_recv + 1 || WRAPPED(opt->seq_recv, seq)) {
 		if ((payload[0] == PPP_ALLSTATIONS) && (payload[1] == PPP_UI) &&
@@ -476,6 +386,40 @@ allow_packet:
 
 		return NET_RX_SUCCESS;
 	}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+    }
+    else /* blog_gre_tunnel_accelerated is true, so opt->seq_recv and opt->ack_recv have been ++ by  pptp_rcv_check() */
+    {
+        /* check for expected sequence number */
+        if ( seq < opt->seq_recv || WRAPPED(opt->seq_recv, seq) )
+        {
+            if ( (payload[0] == PPP_ALLSTATIONS) && (payload[1] == PPP_UI) && (PPP_PROTOCOL(payload) == PPP_LCP) &&
+                ((payload[4] == PPP_LCP_ECHOREQ) || (payload[4] == PPP_LCP_ECHOREP)) )
+                goto allow_packet2;
+        }
+        else
+        {
+allow_packet2:         
+            //printk(" PPTP: blog_gre_tunnel_accelerated!\n");
+            skb_pull(skb,headersize);
+            if (payload[0] == PPP_ALLSTATIONS && payload[1] == PPP_UI)
+            {
+                /* chop off address/control */
+                if (skb->len < 3)
+                    goto drop;
+                skb_pull(skb,2);
+            }
+            if ((*skb->data) & 1){
+                /* protocol is compressed */
+                skb_push(skb, 1)[0] = 0;
+            }
+            skb->ip_summed=CHECKSUM_NONE;
+            skb_set_network_header(skb,skb->head-skb->data);
+            ppp_input(&po->chan,skb);
+            return NET_RX_SUCCESS;  
+        }
+    }       
+#endif
 drop:
 	kfree_skb(skb);
 	return NET_RX_DROP;
@@ -509,7 +453,6 @@ static int pptp_rcv(struct sk_buff *skb)
 	if (po) {
 		skb_dst_drop(skb);
 		nf_reset(skb);
-		skb->skb_iif = ppp_dev_index(&po->chan);
 		return sk_receive_skb(sk_pppox(po), skb, 0);
 	}
 drop:
@@ -525,9 +468,6 @@ static int pptp_bind(struct socket *sock, struct sockaddr *uservaddr,
 	struct pppox_sock *po = pppox_sk(sk);
 	struct pptp_opt *opt = &po->proto.pptp;
 	int error = 0;
-
-	if (sockaddr_len < sizeof(struct sockaddr_pppox))
-		return -EINVAL;
 
 	lock_sock(sk);
 
@@ -549,9 +489,6 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	struct rtable *rt;
 	struct flowi4 fl4;
 	int error = 0;
-
-	if (sockaddr_len < sizeof(struct sockaddr_pppox))
-		return -EINVAL;
 
 	if (sp->sa_protocol != PX_PROTO_PPTP)
 		return -EINVAL;
@@ -580,7 +517,11 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	po->chan.private = sk;
 	po->chan.ops = &pptp_chan_ops;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	rt = ip_route_output_ports(&init_net, &fl4, sk,
+#else
 	rt = ip_route_output_ports(sock_net(sk), &fl4, sk,
+#endif
 				   opt->dst_addr.sin_addr.s_addr,
 				   opt->src_addr.sin_addr.s_addr,
 				   0, 0,
@@ -605,7 +546,6 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	}
 
 	opt->dst_addr = sp->sa_addr.pptp;
-	opt->pptp_offload_mode = false;
 	sk->sk_state = PPPOX_CONNECTED;
 
  end:
@@ -619,9 +559,7 @@ static int pptp_getname(struct socket *sock, struct sockaddr *uaddr,
 	int len = sizeof(struct sockaddr_pppox);
 	struct sockaddr_pppox sp;
 
-	memset(&sp.sa_addr, 0, sizeof(sp.sa_addr));
-
-	sp.sa_family    = AF_PPPOX;
+	sp.sa_family	  = AF_PPPOX;
 	sp.sa_protocol  = PX_PROTO_PPTP;
 	sp.sa_addr.pptp = pppox_sk(sock->sk)->proto.pptp.src_addr;
 
@@ -739,168 +677,9 @@ static int pptp_ppp_ioctl(struct ppp_channel *chan, unsigned int cmd,
 	return err;
 }
 
-/*
- * pptp_channel_addressing_get()
- *	Return PPTP channel specific addressing information.
- */
-void pptp_channel_addressing_get(struct pptp_opt *opt, struct ppp_channel *chan)
-{
-	struct sock *sk;
-	struct pppox_sock *po;
-
-	if (!opt)
-		return;
-
-	sk = (struct sock *)chan->private;
-	if (!sk)
-		return;
-
-	sock_hold(sk);
-
-	/* This is very unlikely, but check the socket is connected state */
-	if (unlikely(sock_flag(sk, SOCK_DEAD) || !(sk->sk_state & PPPOX_CONNECTED))) {
-		sock_put(sk);
-		return;
-	}
-
-	po = pppox_sk(sk);
-	memcpy(opt, &po->proto.pptp, sizeof(struct pptp_opt));
-	sock_put(sk);
-}
-EXPORT_SYMBOL(pptp_channel_addressing_get);
-
-/*
- * pptp_session_find()
- *	Search and return a PPTP session info based on peer callid and IP address.
- *	The function accepts the parameters in network byte order
- */
-int pptp_session_find(struct pptp_opt *opt, __be16 peer_call_id, __be32 peer_ip_addr)
-{
-	if (!opt)
-		return -EINVAL;
-	return lookup_session_dst(opt, ntohs(peer_call_id), peer_ip_addr);
-}
-EXPORT_SYMBOL(pptp_session_find);
-
-/*
- * pptp_set_offload_mode()
- * 	Function to change the offload mode true/false for a PPTP session
- */
-static int pptp_set_offload_mode(bool accel_mode, __be16 peer_call_id, __be32 peer_ip_addr)
-{
-	struct pppox_sock *sock;
-	int i = 1;
-
-	rcu_read_lock();
-	for_each_set_bit_from(i, callid_bitmap, MAX_CALLID) {
-		sock = rcu_dereference(callid_sock[i]);
-		if (!sock)
-			continue;
-
-		if (sock->proto.pptp.dst_addr.call_id == peer_call_id &&
-			  sock->proto.pptp.dst_addr.sin_addr.s_addr == peer_ip_addr) {
-			sock_hold(sk_pppox(sock));
-			sock->proto.pptp.pptp_offload_mode = accel_mode;
-			sock_put(sk_pppox(sock));
-			rcu_read_unlock();
-			return 0;
-		}
-	}
-	rcu_read_unlock();
-	return -EINVAL;
-}
-
-/*
- * pptp_session_enable_offload_mode()
- *	Enable the PPTP session offload flag
- */
-int pptp_session_enable_offload_mode(__be16 peer_call_id, __be32 peer_ip_addr)
-{
-	return pptp_set_offload_mode(true, peer_call_id, peer_ip_addr);
-}
-EXPORT_SYMBOL(pptp_session_enable_offload_mode);
-
-/*
- * pptp_session_disable_offload_mode()
- *	Disable the PPTP session offload flag
- */
-int pptp_session_disable_offload_mode(__be16 peer_call_id, __be32 peer_ip_addr)
-{
-	return pptp_set_offload_mode(false, peer_call_id, peer_ip_addr);
-}
-EXPORT_SYMBOL(pptp_session_disable_offload_mode);
-
-/*
- * pptp_register_gre_seq_offload_callback()
- * 	Register the offload callback function on behalf of the module which
- * 	will own the sequence and acknowledgement number updates for all
- * 	PPTP GRE packets. All PPTP GRE packets are then transmitted to this
- * 	module after encapsulation in order to ensure the correct seq/ack fields
- * 	are set in the packets before transmission. This is required when PPTP
- * 	flows are offloaded to acceleration engines, in-order to ensure consistency
- * 	in sequence and ack numbers between PPTP control (PPP LCP) and data packets.
- */
-int pptp_register_gre_seq_offload_callback(pptp_gre_seq_offload_callback_t pptp_gre_offload_cb)
-{
-	pptp_gre_seq_offload_callback_t pptp_gre_offload_cb_f;
-
-	rcu_read_lock();
-	pptp_gre_offload_cb_f = rcu_dereference(pptp_gre_offload_xmit_cb);
-
-	if (pptp_gre_offload_cb_f) {
-		rcu_read_unlock();
-		return 1;
-	}
-
-	rcu_assign_pointer(pptp_gre_offload_xmit_cb, pptp_gre_offload_cb);
-	rcu_read_unlock();
-	return 0;
-}
-EXPORT_SYMBOL(pptp_register_gre_seq_offload_callback);
-
-/*
- * pptp_register_gre_seq_offload_callback()
- * 	Unregister the PPTP GRE packets sequence number offload callback
- */
-void pptp_unregister_gre_seq_offload_callback(void)
-{
-	rcu_assign_pointer(pptp_gre_offload_xmit_cb, NULL);
-}
-EXPORT_SYMBOL(pptp_unregister_gre_seq_offload_callback);
-
-/*
- * pptp_hold_chan()
- */
-static void pptp_hold_chan(struct ppp_channel *chan)
-{
-       struct sock *sk = (struct sock *)chan->private;
-       sock_hold(sk);
-}
-
-/*
- * pptp_release_chan()
- */
-static void pptp_release_chan(struct ppp_channel *chan)
-{
-       struct sock *sk = (struct sock *)chan->private;
-       sock_put(sk);
-}
-
-/*
- * pptp_get_channel_protocol()
- *     Return the protocol type of the PPTP over PPP protocol
- */
-static int pptp_get_channel_protocol(struct ppp_channel *chan)
-{
-       return PX_PROTO_PPTP;
-}
-
 static const struct ppp_channel_ops pptp_chan_ops = {
 	.start_xmit = pptp_xmit,
 	.ioctl      = pptp_ppp_ioctl,
-	.get_channel_protocol = pptp_get_channel_protocol,
-	.hold = pptp_hold_chan,
-	.release = pptp_release_chan,
 };
 
 static struct proto pptp_sk_proto __read_mostly = {
@@ -965,6 +744,11 @@ static int __init pptp_init_module(void)
 		goto out_unregister_sk_proto;
 	}
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG) 
+    blog_pptp_xmit_update_fn = (blog_pptp_xmit_upd_t) pptp_xmit_update; 
+    blog_pptp_xmit_get_fn = (blog_pptp_xmit_get_t) pptp_xmit_get;
+    blog_pptp_rcv_check_fn = (blog_pptp_rcv_check_t) pptp_rcv_check;
+#endif
 	return 0;
 
 out_unregister_sk_proto:
@@ -984,6 +768,124 @@ static void __exit pptp_exit_module(void)
 	gre_del_protocol(&gre_pptp_protocol, GREPROTO_PPTP);
 	vfree(callid_sock);
 }
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+void pptp_xmit_update(uint16_t call_id, uint32_t seqNum, uint32_t ackNum, uint32_t daddr)
+{
+    struct pppox_sock *sock;
+    struct pptp_opt *opt;
+    int i;
+    
+    rcu_read_lock();
+
+    for(i = find_next_bit(callid_bitmap,MAX_CALLID,1); i < MAX_CALLID; i = find_next_bit(callid_bitmap, MAX_CALLID, i + 1))
+    {
+        sock = rcu_dereference(callid_sock[i]);
+        if (!sock)
+            continue;
+            
+        opt = &sock->proto.pptp;
+        if (opt->dst_addr.call_id == call_id && opt->dst_addr.sin_addr.s_addr == daddr) 
+        {   
+            //printk(KERN_INFO "PPTP: find the channel!\n");
+            if( opt->seq_sent != seqNum && seqNum > 0)
+            {   
+                //printk(KERN_INFO "PPTP: update seq_sent!\n");
+                opt->seq_sent = seqNum;
+            }
+            if( opt->ack_sent != ackNum && ackNum > 0)
+            {   
+                //printk(KERN_INFO "PPTP: update ack_sent!\n");
+                opt->ack_sent = ackNum; 
+            }           
+            break;
+        }
+    }
+    
+    rcu_read_unlock();
+
+    return;
+}
+
+int pptp_xmit_get(uint16_t call_id, uint32_t* seqNum, uint32_t* ackNum, uint32_t daddr)
+{
+    struct pppox_sock *sock;
+    struct pptp_opt *opt;
+    int i, ack_flag = PPTP_NOT_ACK;
+    
+    rcu_read_lock();
+
+    for(i = find_next_bit(callid_bitmap,MAX_CALLID,1); i < MAX_CALLID; i = find_next_bit(callid_bitmap, MAX_CALLID, i + 1))
+    {
+        sock = rcu_dereference(callid_sock[i]);
+        if (!sock)
+            continue;
+            
+        opt = &sock->proto.pptp;
+        if (opt->dst_addr.call_id == call_id && opt->dst_addr.sin_addr.s_addr == daddr) 
+        {   
+            //printk(KERN_INFO "PPTP: seq_sent = %d, ack_sent = %d \n", opt->seq_sent, opt->ack_sent);
+            opt->seq_sent += 1;
+            *seqNum = opt->seq_sent;
+            *ackNum = opt->ack_sent;
+            
+            if (opt->ack_sent != opt->seq_recv)
+            {   
+                ack_flag = PPTP_WITH_ACK;
+                *ackNum = opt->ack_sent = opt->seq_recv;            
+            }   
+            break;
+        }
+    }
+    
+    rcu_read_unlock();
+
+    return ack_flag;
+}
+
+int pptp_rcv_check(uint16_t call_id, uint32_t *rcv_pktSeq, uint32_t rcv_pktAck, uint32_t saddr)
+{
+    struct pppox_sock *sock;
+    struct pptp_opt *opt;
+    int ret = BLOG_PPTP_RCV_NO_TUNNEL;
+    
+    rcu_read_lock();
+    sock = rcu_dereference(callid_sock[call_id]);
+    if (sock) 
+    {
+        opt=&sock->proto.pptp;
+        if (opt->dst_addr.sin_addr.s_addr!=saddr) 
+		{
+            sock=NULL;
+		}
+        else 
+        {   
+            sock_hold(sk_pppox(sock));
+            //printk(KERN_INFO "PPTP: pptp_rcv_check() current seq_recv is %d \n", opt->seq_recv);
+            if (opt->seq_recv && ((*rcv_pktSeq) > opt->seq_recv)) 
+            {
+                opt->seq_recv = (*rcv_pktSeq);
+                ret = BLOG_PPTP_RCV_IN_SEQ;
+            } else if (opt->seq_recv && ((*rcv_pktSeq) - opt->seq_recv) <= 0) {
+                printk(KERN_INFO "pptp_rcv_check():[BLOG_PPTP_RCV_OOS_LT] current seq_recv is %d \n", opt->seq_recv);
+                ret = BLOG_PPTP_RCV_OOS_LT;
+            } else {
+                printk(KERN_INFO "pptp_rcv_check():[BLOG_PPTP_RCV_OOS_GT] current seq_recv is %d \n", opt->seq_recv);
+                opt->seq_recv = (*rcv_pktSeq);
+                ret = BLOG_PPTP_RCV_OOS_GT;
+            }       
+            if (rcv_pktAck > opt->ack_recv) opt->ack_recv = rcv_pktAck;    
+        }
+            
+    }          
+    rcu_read_unlock();
+    return ret;
+}
+
+EXPORT_SYMBOL(pptp_xmit_update);
+EXPORT_SYMBOL(pptp_xmit_get);
+EXPORT_SYMBOL(pptp_rcv_check);
+#endif
 
 module_init(pptp_init_module);
 module_exit(pptp_exit_module);

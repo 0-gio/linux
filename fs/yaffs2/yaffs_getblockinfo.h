@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet another Flash File System . A NAND-flash specific file system.
  *
@@ -32,4 +33,5 @@ static inline struct yaffs_block_info *yaffs_get_block_info(struct yaffs_dev
 	return &dev->block_info[blk - dev->internal_start_block];
 }
 
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet Another Flash File System. A NAND-flash specific file system.
  *
@@ -276,8 +277,7 @@ struct mtd_info * yaffs_get_mtd_device(dev_t sdev)
 	return mtd;
 }
 
-int yaffs_verify_mtd(struct mtd_info *mtd, int yaffs_version, int inband_tags,
-		     int tags_9bytes)
+int yaffs_verify_mtd(struct mtd_info *mtd, int yaffs_version, int inband_tags)
 {
 	if (yaffs_version == 2) {
 		if ((WRITE_SIZE(mtd) < YAFFS_MIN_YAFFS2_CHUNK_SIZE ||
@@ -296,12 +296,6 @@ int yaffs_verify_mtd(struct mtd_info *mtd, int yaffs_version, int inband_tags,
 			);
 			return -1;
 		}
-
-		if (tags_9bytes && mtd->oobavail < 9) {
-			yaffs_trace(YAFFS_TRACE_ALWAYS,
-				    "MTD device does not support 9-byte tags");
-			return -1;
-		}
 	}
 
 	return 0;
@@ -313,3 +307,4 @@ void yaffs_put_mtd_device(struct mtd_info *mtd)
 	if(mtd)
 		put_mtd_device(mtd);
 }
+#endif

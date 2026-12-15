@@ -17,6 +17,16 @@
 
 #include "br_private.h"
 
+#if defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP)
+#include "br_igmp.h"
+#endif
+#if defined(CONFIG_BCM_KF_MLD) && defined(CONFIG_BR_MLD_SNOOP)
+#include "br_mld.h"
+#endif
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG) && (defined(CONFIG_BCM_KF_IGMP) || defined(CONFIG_BCM_KF_MLD))
+#include "br_mcast.h"
+#endif
+
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr);
 
 struct notifier_block br_device_notifier = {
@@ -31,15 +41,28 @@ struct notifier_block br_device_notifier = {
  */
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct net_bridge_port *p;
 	struct net_bridge *br;
 	bool changed_addr;
 	int err;
 
+#if (defined(CONFIG_BCM_KF_IGMP) && defined(CONFIG_BR_IGMP_SNOOP))  || (defined(CONFIG_BCM_KF_MLD) &&  defined(CONFIG_BR_MLD_SNOOP))
+	br_mcast_handle_netdevice_events(dev, event);
+#endif
+
 	/* register of bridge completed, add sysfs entries */
 	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
+#if defined(CONFIG_BCM_KF_KERN_WARNING) 
+#if defined(CONFIG_SYSFS)
+		// This was causing a warning: statement with no effect [-Werror=unused-value]
+		// if SYSFS is not defined, br_sysfs_addbr(dev) resolves to (0), so don't call
+		// it if sysfs is not defined
 		br_sysfs_addbr(dev);
+#endif
+#else
+		br_sysfs_addbr(dev);
+#endif
 		return NOTIFY_DONE;
 	}
 
@@ -82,7 +105,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_UP:
-		if (netif_running(br->dev) && netif_oper_up(dev)) {
+		if (netif_carrier_ok(dev) && (br->dev->flags & IFF_UP)) {
 			spin_lock_bh(&br->lock);
 			br_stp_enable_port(p);
 			spin_unlock_bh(&br->lock);
@@ -102,11 +125,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_PRE_TYPE_CHANGE:
 		/* Forbid underlaying device to change its type. */
 		return NOTIFY_BAD;
-
-	case NETDEV_RESEND_IGMP:
-		/* Propagate to master device */
-		call_netdevice_notifiers(event, br->dev);
-		break;
 	}
 
 	/* Events that may cause spanning tree to refresh */

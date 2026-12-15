@@ -46,8 +46,7 @@ static LIST_HEAD(shutdown_files);
 
 static const struct file_operations snd_shutdown_f_ops;
 
-/* locked for registering/using */
-static DECLARE_BITMAP(snd_cards_lock, SNDRV_CARDS);
+static unsigned int snd_cards_lock;	/* locked for registering/using */
 struct snd_card *snd_cards[SNDRV_CARDS];
 EXPORT_SYMBOL(snd_cards);
 
@@ -66,7 +65,7 @@ static int module_slot_match(struct module *module, int idx)
 #ifdef MODULE
 	const char *s1, *s2;
 
-	if (!module || !*module->name || !slots[idx])
+	if (!module || !module->name || !slots[idx])
 		return 0;
 
 	s1 = module->name;
@@ -131,31 +130,6 @@ static inline int init_info_for_card(struct snd_card *card)
 #define init_info_for_card(card)
 #endif
 
-static int check_empty_slot(struct module *module, int slot)
-{
-	return !slots[slot] || !*slots[slot];
-}
-
-/* return an empty slot number (>= 0) found in the given bitmask @mask.
- * @mask == -1 == 0xffffffff means: take any free slot up to 32
- * when no slot is available, return the original @mask as is.
- */
-static int get_slot_from_bitmask(int mask, int (*check)(struct module *, int),
-				 struct module *module)
-{
-	int slot;
-
-	for (slot = 0; slot < SNDRV_CARDS; slot++) {
-		if (slot < 32 && !(mask & (1U << slot)))
-			continue;
-		if (!test_bit(slot, snd_cards_lock)) {
-			if (check(module, slot))
-				return slot; /* found */
-		}
-	}
-	return mask; /* unchanged */
-}
-
 /**
  *  snd_card_create - create and initialize a soundcard structure
  *  @idx: card index (address) [0 ... (SNDRV_CARDS-1)]
@@ -170,14 +144,14 @@ static int get_slot_from_bitmask(int mask, int (*check)(struct module *, int),
  *  space for the driver to use freely.  The allocated struct is stored
  *  in the given card_ret pointer.
  *
- *  Return: Zero if successful or a negative error code.
+ *  Returns zero if successful or a negative error code.
  */
 int snd_card_create(int idx, const char *xid,
 		    struct module *module, int extra_size,
 		    struct snd_card **card_ret)
 {
 	struct snd_card *card;
-	int err;
+	int err, idx2;
 
 	if (snd_BUG_ON(!card_ret))
 		return -EINVAL;
@@ -192,14 +166,30 @@ int snd_card_create(int idx, const char *xid,
 		strlcpy(card->id, xid, sizeof(card->id));
 	err = 0;
 	mutex_lock(&snd_card_mutex);
-	if (idx < 0) /* first check the matching module-name slot */
-		idx = get_slot_from_bitmask(idx, module_slot_match, module);
-	if (idx < 0) /* if not matched, assign an empty slot */
-		idx = get_slot_from_bitmask(idx, check_empty_slot, module);
+	if (idx < 0) {
+		for (idx2 = 0; idx2 < SNDRV_CARDS; idx2++)
+			/* idx == -1 == 0xffff means: take any free slot */
+			if (~snd_cards_lock & idx & 1<<idx2) {
+				if (module_slot_match(module, idx2)) {
+					idx = idx2;
+					break;
+				}
+			}
+	}
+	if (idx < 0) {
+		for (idx2 = 0; idx2 < SNDRV_CARDS; idx2++)
+			/* idx == -1 == 0xffff means: take any free slot */
+			if (~snd_cards_lock & idx & 1<<idx2) {
+				if (!slots[idx2] || !*slots[idx2]) {
+					idx = idx2;
+					break;
+				}
+			}
+	}
 	if (idx < 0)
 		err = -ENODEV;
 	else if (idx < snd_ecards_limit) {
-		if (test_bit(idx, snd_cards_lock))
+		if (snd_cards_lock & (1 << idx))
 			err = -EBUSY;	/* invalid */
 	} else if (idx >= SNDRV_CARDS)
 		err = -ENODEV;
@@ -209,7 +199,7 @@ int snd_card_create(int idx, const char *xid,
 			 idx, snd_ecards_limit - 1, err);
 		goto __error;
 	}
-	set_bit(idx, snd_cards_lock);		/* lock it */
+	snd_cards_lock |= 1 << idx;		/* lock it */
 	if (idx >= snd_ecards_limit)
 		snd_ecards_limit = idx + 1; /* increase the limit */
 	mutex_unlock(&snd_card_mutex);
@@ -218,13 +208,14 @@ int snd_card_create(int idx, const char *xid,
 	INIT_LIST_HEAD(&card->devices);
 	init_rwsem(&card->controls_rwsem);
 	rwlock_init(&card->ctl_files_rwlock);
-	mutex_init(&card->user_ctl_lock);
 	INIT_LIST_HEAD(&card->controls);
 	INIT_LIST_HEAD(&card->ctl_files);
 	spin_lock_init(&card->files_lock);
 	INIT_LIST_HEAD(&card->files_list);
 	init_waitqueue_head(&card->shutdown_sleep);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 	atomic_set(&card->refcount, 0);
+#endif
 #ifdef CONFIG_PM
 	mutex_init(&card->power_lock);
 	init_waitqueue_head(&card->power_sleep);
@@ -260,7 +251,7 @@ int snd_card_locked(int card)
 	int locked;
 
 	mutex_lock(&snd_card_mutex);
-	locked = test_bit(card, snd_cards_lock);
+	locked = snd_cards_lock & (1 << card);
 	mutex_unlock(&snd_card_mutex);
 	return locked;
 }
@@ -348,7 +339,7 @@ static const struct file_operations snd_shutdown_f_ops =
  *
  *  Disconnects all APIs from the file-operations (user space).
  *
- *  Return: Zero, otherwise a negative error code.
+ *  Returns zero, otherwise a negative error code.
  *
  *  Note: The current implementation replaces all active file->f_op with special
  *        dummy file operations (they do nothing except release).
@@ -372,7 +363,7 @@ int snd_card_disconnect(struct snd_card *card)
 	/* phase 1: disable fops (user space) operations for ALSA API */
 	mutex_lock(&snd_card_mutex);
 	snd_cards[card->number] = NULL;
-	clear_bit(card->number, snd_cards_lock);
+	snd_cards_lock &= ~(1 << card->number);
 	mutex_unlock(&snd_card_mutex);
 	
 	/* phase 2: replace file->f_op with special dummy operations */
@@ -426,7 +417,7 @@ EXPORT_SYMBOL(snd_card_disconnect);
  *  devices automatically.  That is, you don't have to release the devices
  *  by yourself.
  *
- *  Return: Zero. Frees all associated devices and frees the control
+ *  Returns zero. Frees all associated devices and frees the control
  *  interface associated to given soundcard.
  */
 static int snd_card_do_free(struct snd_card *card)
@@ -458,6 +449,7 @@ static int snd_card_do_free(struct snd_card *card)
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /**
  * snd_card_unref - release the reference counter
  * @card: the card instance
@@ -475,19 +467,40 @@ void snd_card_unref(struct snd_card *card)
 }
 EXPORT_SYMBOL(snd_card_unref);
 
+#endif
 int snd_card_free_when_closed(struct snd_card *card)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	int free_now = 0;
+	int ret = snd_card_disconnect(card);
+	if (ret)
+		return ret;
+#else
 	int ret;
+#endif
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	spin_lock(&card->files_lock);
+	if (list_empty(&card->files_list))
+		free_now = 1;
+	else
+		card->free_on_last_close = 1;
+	spin_unlock(&card->files_lock);
+#else
 	atomic_inc(&card->refcount);
 	ret = snd_card_disconnect(card);
 	if (ret) {
 		atomic_dec(&card->refcount);
 		return ret;
 	}
+#endif
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	if (free_now)
+#else
 	card->free_on_last_close = 1;
 	if (atomic_dec_and_test(&card->refcount))
+#endif
 		snd_card_do_free(card);
 	return 0;
 }
@@ -501,7 +514,11 @@ int snd_card_free(struct snd_card *card)
 		return ret;
 
 	/* wait, until all devices are ready for the free operation */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	wait_event(card->shutdown_sleep, list_empty(&card->files_list));
+#else
 	wait_event(card->shutdown_sleep, !atomic_read(&card->refcount));
+#endif
 	snd_card_do_free(card);
 	return 0;
 }
@@ -560,6 +577,7 @@ static void snd_card_set_id_no_lock(struct snd_card *card, const char *src,
 				    const char *nid)
 {
 	int len, loops;
+	bool with_suffix;
 	bool is_default = false;
 	char *id;
 	
@@ -575,23 +593,26 @@ static void snd_card_set_id_no_lock(struct snd_card *card, const char *src,
 		is_default = true;
 	}
 
-	len = strlen(id);
+	with_suffix = false;
 	for (loops = 0; loops < SNDRV_CARDS; loops++) {
-		char *spos;
-		char sfxstr[5]; /* "_012" */
-		int sfxlen;
-
 		if (card_id_ok(card, id))
 			return; /* OK */
 
-		/* Add _XYZ suffix */
-		sprintf(sfxstr, "_%X", loops + 1);
-		sfxlen = strlen(sfxstr);
-		if (len + sfxlen >= sizeof(card->id))
-			spos = id + sizeof(card->id) - sfxlen - 1;
-		else
-			spos = id + len;
-		strcpy(spos, sfxstr);
+		len = strlen(id);
+		if (!with_suffix) {
+			/* add the "_X" suffix */
+			char *spos = id + len;
+			if (len >  sizeof(card->id) - 3)
+				spos = id + sizeof(card->id) - 3;
+			strcpy(spos, "_1");
+			with_suffix = true;
+		} else {
+			/* modify the existing suffix */
+			if (id[len - 1] != '9')
+				id[len - 1]++;
+			else
+				id[len - 1] = 'A';
+		}
 	}
 	/* fallback to the default id */
 	if (!is_default) {
@@ -601,7 +622,7 @@ static void snd_card_set_id_no_lock(struct snd_card *card, const char *src,
 	/* last resort... */
 	snd_printk(KERN_ERR "unable to set card id (%s)\n", id);
 	if (card->proc_root->name)
-		strlcpy(card->id, card->proc_root->name, sizeof(card->id));
+		strcpy(card->id, card->proc_root->name);
 }
 
 /**
@@ -684,7 +705,7 @@ static struct device_attribute card_number_attrs =
  *  external accesses.  Thus, you should call this function at the end
  *  of the initialization of the card.
  *
- *  Return: Zero otherwise a negative error code if the registration failed.
+ *  Returns zero otherwise a negative error code if the registration failed.
  */
 int snd_card_register(struct snd_card *card)
 {
@@ -856,7 +877,7 @@ int __exit snd_card_info_done(void)
  *  This function adds the component id string to the supported list.
  *  The component can be referred from the alsa-lib.
  *
- *  Return: Zero otherwise a negative error code.
+ *  Returns zero otherwise a negative error code.
  */
   
 int snd_component_add(struct snd_card *card, const char *component)
@@ -890,7 +911,7 @@ EXPORT_SYMBOL(snd_component_add);
  *  This linked-list is used to keep tracking the connection state,
  *  and to avoid the release of busy resources by hotplug.
  *
- *  Return: zero or a negative error code.
+ *  Returns zero or a negative error code.
  */
 int snd_card_file_add(struct snd_card *card, struct file *file)
 {
@@ -909,7 +930,9 @@ int snd_card_file_add(struct snd_card *card, struct file *file)
 		return -ENODEV;
 	}
 	list_add(&mfile->list, &card->files_list);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 	atomic_inc(&card->refcount);
+#endif
 	spin_unlock(&card->files_lock);
 	return 0;
 }
@@ -927,11 +950,14 @@ EXPORT_SYMBOL(snd_card_file_add);
  *  called beforehand, it processes the pending release of
  *  resources.
  *
- *  Return: Zero or a negative error code.
+ *  Returns zero or a negative error code.
  */
 int snd_card_file_remove(struct snd_card *card, struct file *file)
 {
 	struct snd_monitor_file *mfile, *found = NULL;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	int last_close = 0;
+#endif
 
 	spin_lock(&card->files_lock);
 	list_for_each_entry(mfile, &card->files_list, list) {
@@ -946,13 +972,26 @@ int snd_card_file_remove(struct snd_card *card, struct file *file)
 			break;
 		}
 	}
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	if (list_empty(&card->files_list))
+		last_close = 1;
+#endif
 	spin_unlock(&card->files_lock);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	if (last_close) {
+		wake_up(&card->shutdown_sleep);
+		if (card->free_on_last_close)
+			snd_card_do_free(card);
+	}
+#endif
 	if (!found) {
 		snd_printk(KERN_ERR "ALSA card file remove problem (%p)\n", file);
 		return -ENOENT;
 	}
 	kfree(found);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 	snd_card_unref(card);
+#endif
 	return 0;
 }
 
@@ -965,8 +1004,6 @@ EXPORT_SYMBOL(snd_card_file_remove);
  *  @power_state: expected power state
  *
  *  Waits until the power-state is changed.
- *
- *  Return: Zero if successful, or a negative error code.
  *
  *  Note: the power lock must be active before call.
  */

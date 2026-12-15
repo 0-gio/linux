@@ -29,7 +29,6 @@
  */
 #include <linux/pid_namespace.h>
 #include <linux/clocksource.h>
-#include <linux/serial_core.h>
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
 #include <linux/console.h>
@@ -49,7 +48,6 @@
 #include <linux/pid.h>
 #include <linux/smp.h>
 #include <linux/mm.h>
-#include <linux/vmacache.h>
 #include <linux/rcupdate.h>
 
 #include <asm/cacheflush.h>
@@ -87,6 +85,12 @@ static int kgdb_use_con;
 bool dbg_is_early = true;
 /* Next cpu to become the master debug core */
 int dbg_switch_cpu;
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+/* Flag for entering kdb when a panic occurs */
+static bool break_on_panic = true;
+/* Flag for entering kdb when an exception occurs */
+static bool break_on_exception = true;
+#endif
 
 /* Use kdb or gdbserver mode */
 int dbg_kdb_mode = 1;
@@ -101,6 +105,10 @@ early_param("kgdbcon", opt_kgdb_con);
 
 module_param(kgdb_use_con, int, 0644);
 module_param(kgdbreboot, int, 0644);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+module_param(break_on_panic, bool, 0644);
+module_param(break_on_exception, bool, 0644);
+#endif
 
 /*
  * Holds information about breakpoints in a kernel. These breakpoints are
@@ -225,17 +233,10 @@ static void kgdb_flush_swbreak_addr(unsigned long addr)
 	if (!CACHE_FLUSH_IS_SAFE)
 		return;
 
-	if (current->mm) {
-		int i;
-
-		for (i = 0; i < VMACACHE_SIZE; i++) {
-			if (!current->vmacache[i])
-				continue;
-			flush_cache_range(current->vmacache[i],
-					  addr, addr + BREAK_INSTR_SIZE);
-		}
+	if (current->mm && current->mm->mmap_cache) {
+		flush_cache_range(current->mm->mmap_cache,
+				  addr, addr + BREAK_INSTR_SIZE);
 	}
-
 	/* Force flush instruction cache if it was outside the mm */
 	flush_icache_range(addr, addr + BREAK_INSTR_SIZE);
 }
@@ -583,12 +584,8 @@ return_normal:
 		raw_spin_lock(&dbg_slave_lock);
 
 #ifdef CONFIG_SMP
-	/* If send_ready set, slaves are already waiting */
-	if (ks->send_ready)
-		atomic_set(ks->send_ready, 1);
-
 	/* Signal the other CPUs to enter kgdb_wait() */
-	else if ((!kgdb_single_step) && kgdb_do_roundup)
+	if ((!kgdb_single_step) && kgdb_do_roundup)
 		kgdb_roundup_cpus(flags);
 #endif
 
@@ -685,45 +682,26 @@ kgdb_handle_exception(int evector, int signo, int ecode, struct pt_regs *regs)
 {
 	struct kgdb_state kgdb_var;
 	struct kgdb_state *ks = &kgdb_var;
-	int ret = 0;
 
-	if (arch_kgdb_ops.enable_nmi)
-		arch_kgdb_ops.enable_nmi(0);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	if (unlikely(signo != SIGTRAP && !break_on_exception))
+		return 1;
 
-	memset(ks, 0, sizeof(struct kgdb_state));
+#endif
 	ks->cpu			= raw_smp_processor_id();
 	ks->ex_vector		= evector;
 	ks->signo		= signo;
 	ks->err_code		= ecode;
+	ks->kgdb_usethreadid	= 0;
 	ks->linux_regs		= regs;
 
 	if (kgdb_reenter_check(ks))
-		goto out; /* Ouch, double exception ! */
+		return 0; /* Ouch, double exception ! */
 	if (kgdb_info[ks->cpu].enter_kgdb != 0)
-		goto out;
+		return 0;
 
-	ret = kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
-out:
-	if (arch_kgdb_ops.enable_nmi)
-		arch_kgdb_ops.enable_nmi(1);
-	return ret;
+	return kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
 }
-
-/*
- * GDB places a breakpoint at this function to know dynamically
- * loaded objects. It's not defined static so that only one instance with this
- * name exists in the kernel.
- */
-
-static int module_event(struct notifier_block *self, unsigned long val,
-	void *data)
-{
-	return 0;
-}
-
-static struct notifier_block dbg_module_load_nb = {
-	.notifier_call	= module_event,
-};
 
 int kgdb_nmicallback(int cpu, void *regs)
 {
@@ -738,31 +716,6 @@ int kgdb_nmicallback(int cpu, void *regs)
 	if (kgdb_info[ks->cpu].enter_kgdb == 0 &&
 			raw_spin_is_locked(&dbg_master_lock)) {
 		kgdb_cpu_enter(ks, regs, DCPU_IS_SLAVE);
-		return 0;
-	}
-#endif
-	return 1;
-}
-
-int kgdb_nmicallin(int cpu, int trapnr, void *regs, int err_code,
-							atomic_t *send_ready)
-{
-#ifdef CONFIG_SMP
-	if (!kgdb_io_ready(0) || !send_ready)
-		return 1;
-
-	if (kgdb_info[cpu].enter_kgdb == 0) {
-		struct kgdb_state kgdb_var;
-		struct kgdb_state *ks = &kgdb_var;
-
-		memset(ks, 0, sizeof(struct kgdb_state));
-		ks->cpu			= cpu;
-		ks->ex_vector		= trapnr;
-		ks->signo		= SIGTRAP;
-		ks->err_code		= err_code;
-		ks->linux_regs		= regs;
-		ks->send_ready		= send_ready;
-		kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
 		return 0;
 	}
 #endif
@@ -812,7 +765,7 @@ static void sysrq_handle_dbg(int key)
 
 static struct sysrq_key_op sysrq_dbg_op = {
 	.handler	= sysrq_handle_dbg,
-	.help_msg	= "debug(g)",
+	.help_msg	= "debug(G)",
 	.action_msg	= "DEBUG",
 };
 #endif
@@ -821,6 +774,11 @@ static int kgdb_panic_event(struct notifier_block *self,
 			    unsigned long val,
 			    void *data)
 {
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	if (!break_on_panic)
+		return NOTIFY_DONE;
+
+#endif
 	if (dbg_kdb_mode)
 		kdb_printf("PANIC: %s\n", (char *)data);
 	kgdb_breakpoint();
@@ -878,7 +836,6 @@ static void kgdb_register_callbacks(void)
 		kgdb_arch_init();
 		if (!dbg_is_early)
 			kgdb_arch_late();
-		register_module_notifier(&dbg_module_load_nb);
 		register_reboot_notifier(&dbg_reboot_notifier);
 		atomic_notifier_chain_register(&panic_notifier_list,
 					       &kgdb_panic_event_nb);
@@ -902,7 +859,6 @@ static void kgdb_unregister_callbacks(void)
 	if (kgdb_io_module_registered) {
 		kgdb_io_module_registered = 0;
 		unregister_reboot_notifier(&dbg_reboot_notifier);
-		unregister_module_notifier(&dbg_module_load_nb);
 		atomic_notifier_chain_unregister(&panic_notifier_list,
 					       &kgdb_panic_event_nb);
 		kgdb_arch_exit();

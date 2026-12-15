@@ -11,6 +11,20 @@
 #include <linux/smp.h>
 #include <linux/percpu.h>
 
+#if defined(CONFIG_BCM_KF_IKOS) && defined(CONFIG_BRCM_IKOS)
+void __cpuinit calibrate_delay(void)
+{
+	printk("IKOS bypassing delay loop calibration, using ");
+#if defined(CONFIG_BCM63138_SIM) || defined(CONFIG_BCM63148_SIM)
+	loops_per_jiffy = 800000;
+#else
+	loops_per_jiffy = 500000;
+#endif
+	printk("%lu.%02lu BogoMIPS\n",
+		loops_per_jiffy/(500000/HZ),
+		(loops_per_jiffy/(5000/HZ)) % 100);
+}
+#else
 unsigned long lpj_fine;
 unsigned long preset_lpj;
 static int __init lpj_setup(char *str)
@@ -31,7 +45,7 @@ __setup("lpj=", lpj_setup);
 #define DELAY_CALIBRATION_TICKS			((HZ < 100) ? 1 : (HZ/100))
 #define MAX_DIRECT_CALIBRATION_RETRIES		5
 
-static unsigned long calibrate_delay_direct(void)
+static unsigned long __cpuinit calibrate_delay_direct(void)
 {
 	unsigned long pre_start, start, post_start;
 	unsigned long pre_end, end, post_end;
@@ -166,10 +180,7 @@ static unsigned long calibrate_delay_direct(void)
 	return 0;
 }
 #else
-static unsigned long calibrate_delay_direct(void)
-{
-	return 0;
-}
+static unsigned long __cpuinit calibrate_delay_direct(void) {return 0;}
 #endif
 
 /*
@@ -183,7 +194,7 @@ static unsigned long calibrate_delay_direct(void)
  */
 #define LPS_PREC 8
 
-static unsigned long calibrate_delay_converge(void)
+static unsigned long __cpuinit calibrate_delay_converge(void)
 {
 	/* First stage - slowly accelerate to find initial bounds */
 	unsigned long lpj, lpj_base, ticks, loopadd, loopadd_base, chop_limit;
@@ -257,12 +268,12 @@ static DEFINE_PER_CPU(unsigned long, cpu_loops_per_jiffy) = { 0 };
  * Architectures should override this function if a faster calibration
  * method is available.
  */
-unsigned long __attribute__((weak)) calibrate_delay_is_known(void)
+unsigned long __attribute__((weak)) __cpuinit calibrate_delay_is_known(void)
 {
 	return 0;
 }
 
-void calibrate_delay(void)
+void __cpuinit calibrate_delay(void)
 {
 	unsigned long lpj;
 	static bool printed;
@@ -302,3 +313,4 @@ void calibrate_delay(void)
 	loops_per_jiffy = lpj;
 	printed = true;
 }
+#endif

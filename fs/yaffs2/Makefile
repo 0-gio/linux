@@ -1,3 +1,4 @@
+ifdef BCM_KF # defined(CONFIG_BCM_KF_ANDROID)
 #
 # Makefile for the linux YAFFS filesystem routines.
 #
@@ -16,3 +17,5 @@ yaffs-y += yaffs_bitmap.o
 yaffs-y += yaffs_summary.o
 yaffs-y += yaffs_verify.o
 
+
+endif # BCM_KF # defined(CONFIG_BCM_KF_ANDROID)

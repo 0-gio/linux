@@ -53,7 +53,11 @@
 /*
  * Some little utilities for moving node data around.
  */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void node_shift(struct node *n, int shift)
+#else
 static void node_shift(struct btree_node *n, int shift)
+#endif
 {
 	uint32_t nr_entries = le32_to_cpu(n->header.nr_entries);
 	uint32_t value_size = le32_to_cpu(n->header.value_size);
@@ -79,7 +83,11 @@ static void node_shift(struct btree_node *n, int shift)
 	}
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void node_copy(struct node *left, struct node *right, int shift)
+#else
 static void node_copy(struct btree_node *left, struct btree_node *right, int shift)
+#endif
 {
 	uint32_t nr_left = le32_to_cpu(left->header.nr_entries);
 	uint32_t value_size = le32_to_cpu(left->header.value_size);
@@ -108,7 +116,11 @@ static void node_copy(struct btree_node *left, struct btree_node *right, int shi
 /*
  * Delete a specific entry from a leaf node.
  */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void delete_at(struct node *n, unsigned index)
+#else
 static void delete_at(struct btree_node *n, unsigned index)
+#endif
 {
 	unsigned nr_entries = le32_to_cpu(n->header.nr_entries);
 	unsigned nr_to_copy = nr_entries - (index + 1);
@@ -128,7 +140,11 @@ static void delete_at(struct btree_node *n, unsigned index)
 	n->header.nr_entries = cpu_to_le32(nr_entries - 1);
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static unsigned merge_threshold(struct node *n)
+#else
 static unsigned merge_threshold(struct btree_node *n)
+#endif
 {
 	return le32_to_cpu(n->header.max_entries) / 3;
 }
@@ -136,11 +152,26 @@ static unsigned merge_threshold(struct btree_node *n)
 struct child {
 	unsigned index;
 	struct dm_block *block;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *n;
+#else
 	struct btree_node *n;
+#endif
 };
 
-static int init_child(struct dm_btree_info *info, struct dm_btree_value_type *vt,
-		      struct btree_node *parent,
+static struct dm_btree_value_type le64_type = {
+	.context = NULL,
+	.size = sizeof(__le64),
+	.inc = NULL,
+	.dec = NULL,
+	.equal = NULL
+};
+
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static int init_child(struct dm_btree_info *info, struct node *parent,
+#else
+static int init_child(struct dm_btree_info *info, struct btree_node *parent,
+#endif
 		      unsigned index, struct child *result)
 {
 	int r, inc;
@@ -157,7 +188,7 @@ static int init_child(struct dm_btree_info *info, struct dm_btree_value_type *vt
 	result->n = dm_block_data(result->block);
 
 	if (inc)
-		inc_children(info->tm, result->n, vt);
+		inc_children(info->tm, result->n, &le64_type);
 
 	*((__le64 *) value_ptr(parent, index)) =
 		cpu_to_le64(dm_block_location(result->block));
@@ -170,7 +201,11 @@ static int exit_child(struct dm_btree_info *info, struct child *c)
 	return dm_tm_unlock(info->tm, c->block);
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void shift(struct node *left, struct node *right, int count)
+#else
 static void shift(struct btree_node *left, struct btree_node *right, int count)
+#endif
 {
 	uint32_t nr_left = le32_to_cpu(left->header.nr_entries);
 	uint32_t nr_right = le32_to_cpu(right->header.nr_entries);
@@ -196,11 +231,20 @@ static void shift(struct btree_node *left, struct btree_node *right, int count)
 	right->header.nr_entries = cpu_to_le32(nr_right + count);
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void __rebalance2(struct dm_btree_info *info, struct node *parent,
+#else
 static void __rebalance2(struct dm_btree_info *info, struct btree_node *parent,
+#endif
 			 struct child *l, struct child *r)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *left = l->n;
+	struct node *right = r->n;
+#else
 	struct btree_node *left = l->n;
 	struct btree_node *right = r->n;
+#endif
 	uint32_t nr_left = le32_to_cpu(left->header.nr_entries);
 	uint32_t nr_right = le32_to_cpu(right->header.nr_entries);
 	unsigned threshold = 2 * merge_threshold(left) + 1;
@@ -229,19 +273,23 @@ static void __rebalance2(struct dm_btree_info *info, struct btree_node *parent,
 }
 
 static int rebalance2(struct shadow_spine *s, struct dm_btree_info *info,
-		      struct dm_btree_value_type *vt, unsigned left_index)
+		      unsigned left_index)
 {
 	int r;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *parent;
+#else
 	struct btree_node *parent;
+#endif
 	struct child left, right;
 
 	parent = dm_block_data(shadow_current(s));
 
-	r = init_child(info, vt, parent, left_index, &left);
+	r = init_child(info, parent, left_index, &left);
 	if (r)
 		return r;
 
-	r = init_child(info, vt, parent, left_index + 1, &right);
+	r = init_child(info, parent, left_index + 1, &right);
 	if (r) {
 		exit_child(info, &left);
 		return r;
@@ -263,9 +311,17 @@ static int rebalance2(struct shadow_spine *s, struct dm_btree_info *info,
  * in right, then rebalance2.  This wastes some cpu, but I want something
  * simple atm.
  */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void delete_center_node(struct dm_btree_info *info, struct node *parent,
+#else
 static void delete_center_node(struct dm_btree_info *info, struct btree_node *parent,
+#endif
 			       struct child *l, struct child *c, struct child *r,
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+			       struct node *left, struct node *center, struct node *right,
+#else
 			       struct btree_node *left, struct btree_node *center, struct btree_node *right,
+#endif
 			       uint32_t nr_left, uint32_t nr_center, uint32_t nr_right)
 {
 	uint32_t max_entries = le32_to_cpu(left->header.max_entries);
@@ -294,59 +350,72 @@ static void delete_center_node(struct dm_btree_info *info, struct btree_node *pa
 /*
  * Redistributes entries among 3 sibling nodes.
  */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void redistribute3(struct dm_btree_info *info, struct node *parent,
+#else
 static void redistribute3(struct dm_btree_info *info, struct btree_node *parent,
+#endif
 			  struct child *l, struct child *c, struct child *r,
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+			  struct node *left, struct node *center, struct node *right,
+#else
 			  struct btree_node *left, struct btree_node *center, struct btree_node *right,
+#endif
 			  uint32_t nr_left, uint32_t nr_center, uint32_t nr_right)
 {
 	int s;
 	uint32_t max_entries = le32_to_cpu(left->header.max_entries);
-	unsigned total = nr_left + nr_center + nr_right;
-	unsigned target_right = total / 3;
-	unsigned remainder = (target_right * 3) != total;
-	unsigned target_left = target_right + remainder;
-
-	BUG_ON(target_left > max_entries);
-	BUG_ON(target_right > max_entries);
+	unsigned target = (nr_left + nr_center + nr_right) / 3;
+	BUG_ON(target > max_entries);
 
 	if (nr_left < nr_right) {
-		s = nr_left - target_left;
+		s = nr_left - target;
 
 		if (s < 0 && nr_center < -s) {
 			/* not enough in central node */
-			shift(left, center, -nr_center);
-			s += nr_center;
+			shift(left, center, nr_center);
+			s = nr_center - target;
 			shift(left, right, s);
 			nr_right += s;
 		} else
 			shift(left, center, s);
 
-		shift(center, right, target_right - nr_right);
+		shift(center, right, target - nr_right);
 
 	} else {
-		s = target_right - nr_right;
+		s = target - nr_right;
 		if (s > 0 && nr_center < s) {
 			/* not enough in central node */
 			shift(center, right, nr_center);
-			s -= nr_center;
+			s = target - nr_center;
 			shift(left, right, s);
 			nr_left -= s;
 		} else
 			shift(center, right, s);
 
-		shift(left, center, nr_left - target_left);
+		shift(left, center, nr_left - target);
 	}
 
 	*key_ptr(parent, c->index) = center->keys[0];
 	*key_ptr(parent, r->index) = right->keys[0];
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static void __rebalance3(struct dm_btree_info *info, struct node *parent,
+#else
 static void __rebalance3(struct dm_btree_info *info, struct btree_node *parent,
+#endif
 			 struct child *l, struct child *c, struct child *r)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *left = l->n;
+	struct node *center = c->n;
+	struct node *right = r->n;
+#else
 	struct btree_node *left = l->n;
 	struct btree_node *center = c->n;
 	struct btree_node *right = r->n;
+#endif
 
 	uint32_t nr_left = le32_to_cpu(left->header.nr_entries);
 	uint32_t nr_center = le32_to_cpu(center->header.nr_entries);
@@ -366,26 +435,30 @@ static void __rebalance3(struct dm_btree_info *info, struct btree_node *parent,
 }
 
 static int rebalance3(struct shadow_spine *s, struct dm_btree_info *info,
-		      struct dm_btree_value_type *vt, unsigned left_index)
+		      unsigned left_index)
 {
 	int r;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *parent = dm_block_data(shadow_current(s));
+#else
 	struct btree_node *parent = dm_block_data(shadow_current(s));
+#endif
 	struct child left, center, right;
 
 	/*
 	 * FIXME: fill out an array?
 	 */
-	r = init_child(info, vt, parent, left_index, &left);
+	r = init_child(info, parent, left_index, &left);
 	if (r)
 		return r;
 
-	r = init_child(info, vt, parent, left_index + 1, &center);
+	r = init_child(info, parent, left_index + 1, &center);
 	if (r) {
 		exit_child(info, &left);
 		return r;
 	}
 
-	r = init_child(info, vt, parent, left_index + 2, &right);
+	r = init_child(info, parent, left_index + 2, &right);
 	if (r) {
 		exit_child(info, &left);
 		exit_child(info, &center);
@@ -419,7 +492,11 @@ static int get_nr_entries(struct dm_transaction_manager *tm,
 {
 	int r;
 	struct dm_block *block;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *n;
+#else
 	struct btree_node *n;
+#endif
 
 	r = dm_tm_read_lock(tm, b, &btree_node_validator, &block);
 	if (r)
@@ -432,12 +509,15 @@ static int get_nr_entries(struct dm_transaction_manager *tm,
 }
 
 static int rebalance_children(struct shadow_spine *s,
-			      struct dm_btree_info *info,
-			      struct dm_btree_value_type *vt, uint64_t key)
+			      struct dm_btree_info *info, uint64_t key)
 {
 	int i, r, has_left_sibling, has_right_sibling;
 	uint32_t child_entries;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *n;
+#else
 	struct btree_node *n;
+#endif
 
 	n = dm_block_data(shadow_current(s));
 
@@ -471,18 +551,22 @@ static int rebalance_children(struct shadow_spine *s,
 	has_right_sibling = i < (le32_to_cpu(n->header.nr_entries) - 1);
 
 	if (!has_left_sibling)
-		r = rebalance2(s, info, vt, i);
+		r = rebalance2(s, info, i);
 
 	else if (!has_right_sibling)
-		r = rebalance2(s, info, vt, i - 1);
+		r = rebalance2(s, info, i - 1);
 
 	else
-		r = rebalance3(s, info, vt, i - 1);
+		r = rebalance3(s, info, i - 1);
 
 	return r;
 }
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static int do_leaf(struct node *n, uint64_t key, unsigned *index)
+#else
 static int do_leaf(struct btree_node *n, uint64_t key, unsigned *index)
+#endif
 {
 	int i = lower_bound(n, key);
 
@@ -505,7 +589,11 @@ static int remove_raw(struct shadow_spine *s, struct dm_btree_info *info,
 		      uint64_t key, unsigned *index)
 {
 	int i = *index, r;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *n;
+#else
 	struct btree_node *n;
+#endif
 
 	for (;;) {
 		r = shadow_step(s, root, vt);
@@ -528,7 +616,7 @@ static int remove_raw(struct shadow_spine *s, struct dm_btree_info *info,
 		if (le32_to_cpu(n->header.flags) & LEAF_NODE)
 			return do_leaf(n, key, index);
 
-		r = rebalance_children(s, info, vt, key);
+		r = rebalance_children(s, info, key);
 		if (r)
 			break;
 
@@ -555,15 +643,17 @@ int dm_btree_remove(struct dm_btree_info *info, dm_block_t root,
 	unsigned level, last_level = info->levels - 1;
 	int index = 0, r = 0;
 	struct shadow_spine spine;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct node *n;
+#else
 	struct btree_node *n;
-	struct dm_btree_value_type le64_vt;
+#endif
 
-	init_le64_type(info->tm, &le64_vt);
 	init_shadow_spine(&spine, info);
 	for (level = 0; level < info->levels; level++) {
 		r = remove_raw(&spine, info,
 			       (level == last_level ?
-				&info->value_type : &le64_vt),
+				&info->value_type : &le64_type),
 			       root, keys[level], (unsigned *)&index);
 		if (r < 0)
 			break;

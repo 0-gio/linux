@@ -2684,7 +2684,7 @@ void txAbort(tid_t tid, int dirty)
 	 * mark filesystem dirty
 	 */
 	if (dirty)
-		jfs_error(tblk->sb, "\n");
+		jfs_error(tblk->sb, "txAbort");
 
 	return;
 }
@@ -2977,9 +2977,12 @@ int jfs_sync(void *arg)
 				 * put back on the anon_list.
 				 */
 
-				/* Move from anon_list to anon_list2 */
-				list_move(&jfs_ip->anon_inode_list,
-					  &TxAnchor.anon_list2);
+				/* Take off anon_list */
+				list_del(&jfs_ip->anon_inode_list);
+
+				/* Put on anon_list2 */
+				list_add(&jfs_ip->anon_inode_list,
+					 &TxAnchor.anon_list2);
 
 				TXN_UNLOCK();
 				iput(ip);

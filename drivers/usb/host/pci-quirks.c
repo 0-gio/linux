@@ -12,6 +12,7 @@
 #include <linux/kconfig.h>
 #include <linux/kernel.h>
 #include <linux/pci.h>
+#include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/acpi.h>
@@ -74,36 +75,19 @@
 #define	NB_PIF0_PWRDOWN_1	0x01100013
 
 #define USB_INTEL_XUSB2PR      0xD0
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 #define USB_INTEL_USB2PRM      0xD4
+#endif
 #define USB_INTEL_USB3_PSSEN   0xD8
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 #define USB_INTEL_USB3PRM      0xDC
-
-/*
- * amd_chipset_gen values represent AMD different chipset generations
- */
-enum amd_chipset_gen {
-	NOT_AMD_CHIPSET = 0,
-	AMD_CHIPSET_SB600,
-	AMD_CHIPSET_SB700,
-	AMD_CHIPSET_SB800,
-	AMD_CHIPSET_HUDSON2,
-	AMD_CHIPSET_BOLTON,
-	AMD_CHIPSET_YANGTZE,
-	AMD_CHIPSET_UNKNOWN,
-};
-
-struct amd_chipset_type {
-	enum amd_chipset_gen gen;
-	u8 rev;
-};
-
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
+#endif
 
 static struct amd_chipset_info {
 	struct pci_dev	*nb_dev;
 	struct pci_dev	*smbus_dev;
 	int nb_type;
-	struct amd_chipset_type sb_type;
+	int sb_type;
 	int isoc_reqs;
 	int probe_count;
 	int probe_result;
@@ -111,66 +95,9 @@ static struct amd_chipset_info {
 
 static DEFINE_SPINLOCK(amd_lock);
 
-/*
- * amd_chipset_sb_type_init - initialize amd chipset southbridge type
- *
- * AMD FCH/SB generation and revision is identified by SMBus controller
- * vendor, device and revision IDs.
- *
- * Returns: 1 if it is an AMD chipset, 0 otherwise.
- */
-static int amd_chipset_sb_type_init(struct amd_chipset_info *pinfo)
-{
-	u8 rev = 0;
-	pinfo->sb_type.gen = AMD_CHIPSET_UNKNOWN;
-
-	pinfo->smbus_dev = pci_get_device(PCI_VENDOR_ID_ATI,
-			PCI_DEVICE_ID_ATI_SBX00_SMBUS, NULL);
-	if (pinfo->smbus_dev) {
-		rev = pinfo->smbus_dev->revision;
-		if (rev >= 0x10 && rev <= 0x1f)
-			pinfo->sb_type.gen = AMD_CHIPSET_SB600;
-		else if (rev >= 0x30 && rev <= 0x3f)
-			pinfo->sb_type.gen = AMD_CHIPSET_SB700;
-		else if (rev >= 0x40 && rev <= 0x4f)
-			pinfo->sb_type.gen = AMD_CHIPSET_SB800;
-	} else {
-		pinfo->smbus_dev = pci_get_device(PCI_VENDOR_ID_AMD,
-				PCI_DEVICE_ID_AMD_HUDSON2_SMBUS, NULL);
-
-		if (!pinfo->smbus_dev) {
-			pinfo->sb_type.gen = NOT_AMD_CHIPSET;
-			return 0;
-		}
-
-		rev = pinfo->smbus_dev->revision;
-		if (rev >= 0x11 && rev <= 0x14)
-			pinfo->sb_type.gen = AMD_CHIPSET_HUDSON2;
-		else if (rev >= 0x15 && rev <= 0x18)
-			pinfo->sb_type.gen = AMD_CHIPSET_BOLTON;
-		else if (rev >= 0x39 && rev <= 0x3a)
-			pinfo->sb_type.gen = AMD_CHIPSET_YANGTZE;
-	}
-
-	pinfo->sb_type.rev = rev;
-	return 1;
-}
-
-void sb800_prefetch(struct device *dev, int on)
-{
-	u16 misc;
-	struct pci_dev *pdev = to_pci_dev(dev);
-
-	pci_read_config_word(pdev, 0x50, &misc);
-	if (on == 0)
-		pci_write_config_word(pdev, 0x50, misc & 0xfcff);
-	else
-		pci_write_config_word(pdev, 0x50, misc | 0x0300);
-}
-EXPORT_SYMBOL_GPL(sb800_prefetch);
-
 int usb_amd_find_chipset_info(void)
 {
+	u8 rev = 0;
 	unsigned long flags;
 	struct amd_chipset_info info;
 	int ret;
@@ -186,17 +113,27 @@ int usb_amd_find_chipset_info(void)
 	memset(&info, 0, sizeof(info));
 	spin_unlock_irqrestore(&amd_lock, flags);
 
-	if (!amd_chipset_sb_type_init(&info)) {
-		ret = 0;
-		goto commit;
+	info.smbus_dev = pci_get_device(PCI_VENDOR_ID_ATI, 0x4385, NULL);
+	if (info.smbus_dev) {
+		rev = info.smbus_dev->revision;
+		if (rev >= 0x40)
+			info.sb_type = 1;
+		else if (rev >= 0x30 && rev <= 0x3b)
+			info.sb_type = 3;
+	} else {
+		info.smbus_dev = pci_get_device(PCI_VENDOR_ID_AMD,
+						0x780b, NULL);
+		if (!info.smbus_dev) {
+			ret = 0;
+			goto commit;
+		}
+
+		rev = info.smbus_dev->revision;
+		if (rev >= 0x11 && rev <= 0x18)
+			info.sb_type = 2;
 	}
 
-	/* Below chipset generations needn't enable AMD PLL quirk */
-	if (info.sb_type.gen == AMD_CHIPSET_UNKNOWN ||
-			info.sb_type.gen == AMD_CHIPSET_SB600 ||
-			info.sb_type.gen == AMD_CHIPSET_YANGTZE ||
-			(info.sb_type.gen == AMD_CHIPSET_SB700 &&
-			info.sb_type.rev > 0x3b)) {
+	if (info.sb_type == 0) {
 		if (info.smbus_dev) {
 			pci_dev_put(info.smbus_dev);
 			info.smbus_dev = NULL;
@@ -251,39 +188,6 @@ commit:
 }
 EXPORT_SYMBOL_GPL(usb_amd_find_chipset_info);
 
-int usb_hcd_amd_remote_wakeup_quirk(struct pci_dev *pdev)
-{
-	/* Make sure amd chipset type has already been initialized */
-	usb_amd_find_chipset_info();
-	if (amd_chipset.sb_type.gen != AMD_CHIPSET_YANGTZE)
-		return 0;
-
-	dev_dbg(&pdev->dev, "QUIRK: Enable AMD remote wakeup fix\n");
-	return 1;
-}
-EXPORT_SYMBOL_GPL(usb_hcd_amd_remote_wakeup_quirk);
-
-bool usb_amd_hang_symptom_quirk(void)
-{
-	u8 rev;
-
-	usb_amd_find_chipset_info();
-	rev = amd_chipset.sb_type.rev;
-	/* SB600 and old version of SB700 have hang symptom bug */
-	return amd_chipset.sb_type.gen == AMD_CHIPSET_SB600 ||
-			(amd_chipset.sb_type.gen == AMD_CHIPSET_SB700 &&
-			 rev >= 0x3a && rev <= 0x3b);
-}
-EXPORT_SYMBOL_GPL(usb_amd_hang_symptom_quirk);
-
-bool usb_amd_prefetch_quirk(void)
-{
-	usb_amd_find_chipset_info();
-	/* SB800 needs pre-fetch fix */
-	return amd_chipset.sb_type.gen == AMD_CHIPSET_SB800;
-}
-EXPORT_SYMBOL_GPL(usb_amd_prefetch_quirk);
-
 /*
  * The hardware normally enables the A-link power management feature, which
  * lets the system lower the power consumption in idle states.
@@ -316,9 +220,7 @@ static void usb_amd_quirk_pll(int disable)
 		}
 	}
 
-	if (amd_chipset.sb_type.gen == AMD_CHIPSET_SB800 ||
-			amd_chipset.sb_type.gen == AMD_CHIPSET_HUDSON2 ||
-			amd_chipset.sb_type.gen == AMD_CHIPSET_BOLTON) {
+	if (amd_chipset.sb_type == 1 || amd_chipset.sb_type == 2) {
 		outb_p(AB_REG_BAR_LOW, 0xcd6);
 		addr_low = inb_p(0xcd7);
 		outb_p(AB_REG_BAR_HIGH, 0xcd6);
@@ -329,8 +231,7 @@ static void usb_amd_quirk_pll(int disable)
 		outl_p(0x40, AB_DATA(addr));
 		outl_p(0x34, AB_INDX(addr));
 		val = inl_p(AB_DATA(addr));
-	} else if (amd_chipset.sb_type.gen == AMD_CHIPSET_SB700 &&
-			amd_chipset.sb_type.rev <= 0x3b) {
+	} else if (amd_chipset.sb_type == 3) {
 		pci_read_config_dword(amd_chipset.smbus_dev,
 					AB_REG_BAR_SB700, &addr);
 		outl(AX_INDXC, AB_INDX(addr));
@@ -443,7 +344,7 @@ void usb_amd_dev_put(void)
 	amd_chipset.nb_dev = NULL;
 	amd_chipset.smbus_dev = NULL;
 	amd_chipset.nb_type = 0;
-	memset(&amd_chipset.sb_type, 0, sizeof(amd_chipset.sb_type));
+	amd_chipset.sb_type = 0;
 	amd_chipset.isoc_reqs = 0;
 	amd_chipset.probe_result = 0;
 
@@ -455,10 +356,6 @@ void usb_amd_dev_put(void)
 		pci_dev_put(smbus);
 }
 EXPORT_SYMBOL_GPL(usb_amd_dev_put);
-
-#endif /* CONFIG_PCI_DISABLE_COMMON_QUIRKS */
-
-#if IS_ENABLED(CONFIG_USB_UHCI_HCD)
 
 /*
  * Make sure the controller is completely inactive, unable to
@@ -539,16 +436,7 @@ reset_needed:
 	uhci_reset_hc(pdev, base);
 	return 1;
 }
-#else
-int uhci_check_and_reset_hc(struct pci_dev *pdev, unsigned long base)
-{
-	return 0;
-}
-
-#endif
 EXPORT_SYMBOL_GPL(uhci_check_and_reset_hc);
-
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
 
 static inline int io_type_enabled(struct pci_dev *pdev, unsigned int mask)
 {
@@ -559,7 +447,7 @@ static inline int io_type_enabled(struct pci_dev *pdev, unsigned int mask)
 #define pio_enabled(dev) io_type_enabled(dev, PCI_COMMAND_IO)
 #define mmio_enabled(dev) io_type_enabled(dev, PCI_COMMAND_MEMORY)
 
-static void quirk_usb_handoff_uhci(struct pci_dev *pdev)
+static void __devinit quirk_usb_handoff_uhci(struct pci_dev *pdev)
 {
 	unsigned long base = 0;
 	int i;
@@ -577,17 +465,16 @@ static void quirk_usb_handoff_uhci(struct pci_dev *pdev)
 		uhci_check_and_reset_hc(pdev, base);
 }
 
-static int mmio_resource_enabled(struct pci_dev *pdev, int idx)
+static int __devinit mmio_resource_enabled(struct pci_dev *pdev, int idx)
 {
 	return pci_resource_start(pdev, idx) && mmio_enabled(pdev);
 }
 
-static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
+static void __devinit quirk_usb_handoff_ohci(struct pci_dev *pdev)
 {
 	void __iomem *base;
 	u32 control;
-	u32 fminterval = 0;
-	bool no_fminterval = false;
+	u32 fminterval;
 	int cnt;
 
 	if (!mmio_resource_enabled(pdev, 0))
@@ -596,13 +483,6 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 	base = pci_ioremap_bar(pdev, 0);
 	if (base == NULL)
 		return;
-
-	/*
-	 * ULi M5237 OHCI controller locks the whole system when accessing
-	 * the OHCI_FMINTERVAL offset.
-	 */
-	if (pdev->vendor == PCI_VENDOR_ID_AL && pdev->device == 0x5237)
-		no_fminterval = true;
 
 	control = readl(base + OHCI_CONTROL);
 
@@ -642,9 +522,7 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 	}
 
 	/* software reset of the controller, preserving HcFmInterval */
-	if (!no_fminterval)
-		fminterval = readl(base + OHCI_FMINTERVAL);
-
+	fminterval = readl(base + OHCI_FMINTERVAL);
 	writel(OHCI_HCR, base + OHCI_CMDSTATUS);
 
 	/* reset requires max 10 us delay */
@@ -653,15 +531,13 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 			break;
 		udelay(1);
 	}
-
-	if (!no_fminterval)
-		writel(fminterval, base + OHCI_FMINTERVAL);
+	writel(fminterval, base + OHCI_FMINTERVAL);
 
 	/* Now the controller is safely in SUSPEND and nothing can wake it up */
 	iounmap(base);
 }
 
-static const struct dmi_system_id ehci_dmi_nohandoff_table[] = {
+static const struct dmi_system_id __devinitconst ehci_dmi_nohandoff_table[] = {
 	{
 		/*  Pegatron Lucid (ExoPC) */
 		.matches = {
@@ -673,6 +549,9 @@ static const struct dmi_system_id ehci_dmi_nohandoff_table[] = {
 		/*  Pegatron Lucid (Ordissimo AIRIS) */
 		.matches = {
 			DMI_MATCH(DMI_BOARD_NAME, "M11JB"),
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+			DMI_MATCH(DMI_BIOS_VERSION, "Lucid-GE-133"),
+#else
 			DMI_MATCH(DMI_BIOS_VERSION, "Lucid-"),
 		},
 	},
@@ -681,33 +560,21 @@ static const struct dmi_system_id ehci_dmi_nohandoff_table[] = {
 		.matches = {
 			DMI_MATCH(DMI_BOARD_NAME, "Ordissimo"),
 			DMI_MATCH(DMI_BIOS_VERSION, "Lucid-"),
-		},
-	},
-	{
-		/* HASEE E200 */
-		.matches = {
-			DMI_MATCH(DMI_BOARD_VENDOR, "HASEE"),
-			DMI_MATCH(DMI_BOARD_NAME, "E210"),
-			DMI_MATCH(DMI_BIOS_VERSION, "6.00"),
+#endif
 		},
 	},
 	{ }
 };
 
-static void ehci_bios_handoff(struct pci_dev *pdev,
+static void __devinit ehci_bios_handoff(struct pci_dev *pdev,
 					void __iomem *op_reg_base,
 					u32 cap, u8 offset)
 {
 	int try_handoff = 1, tried_handoff = 0;
 
-	/*
-	 * The Pegatron Lucid tablet sporadically waits for 98 seconds trying
-	 * the handoff on its unused controller.  Skip it.
-	 *
-	 * The HASEE E200 hangs when the semaphore is set (bugzilla #77021).
-	 */
-	if (pdev->vendor == 0x8086 && (pdev->device == 0x283a ||
-			pdev->device == 0x27cc)) {
+	/* The Pegatron Lucid tablet sporadically waits for 98 seconds trying
+	 * the handoff on its unused controller.  Skip it. */
+	if (pdev->vendor == 0x8086 && pdev->device == 0x283a) {
 		if (dmi_check_system(ehci_dmi_nohandoff_table))
 			try_handoff = 0;
 	}
@@ -767,7 +634,7 @@ static void ehci_bios_handoff(struct pci_dev *pdev,
 		writel(0, op_reg_base + EHCI_CONFIGFLAG);
 }
 
-static void quirk_usb_disable_ehci(struct pci_dev *pdev)
+static void __devinit quirk_usb_disable_ehci(struct pci_dev *pdev)
 {
 	void __iomem *base, *op_reg_base;
 	u32	hcc_params, cap, val;
@@ -863,6 +730,38 @@ static int handshake(void __iomem *ptr, u32 mask, u32 done,
 	return -ETIMEDOUT;
 }
 
+#define PCI_DEVICE_ID_INTEL_LYNX_POINT_XHCI	0x8C31
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+#define PCI_DEVICE_ID_INTEL_LYNX_POINT_LP_XHCI	0x9C31
+#endif
+
+bool usb_is_intel_ppt_switchable_xhci(struct pci_dev *pdev)
+{
+	return pdev->class == PCI_CLASS_SERIAL_USB_XHCI &&
+		pdev->vendor == PCI_VENDOR_ID_INTEL &&
+		pdev->device == PCI_DEVICE_ID_INTEL_PANTHERPOINT_XHCI;
+}
+
+/* The Intel Lynx Point chipset also has switchable ports. */
+bool usb_is_intel_lpt_switchable_xhci(struct pci_dev *pdev)
+{
+	return pdev->class == PCI_CLASS_SERIAL_USB_XHCI &&
+		pdev->vendor == PCI_VENDOR_ID_INTEL &&
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		pdev->device == PCI_DEVICE_ID_INTEL_LYNX_POINT_XHCI;
+#else
+		(pdev->device == PCI_DEVICE_ID_INTEL_LYNX_POINT_XHCI ||
+		 pdev->device == PCI_DEVICE_ID_INTEL_LYNX_POINT_LP_XHCI);
+#endif
+}
+
+bool usb_is_intel_switchable_xhci(struct pci_dev *pdev)
+{
+	return usb_is_intel_ppt_switchable_xhci(pdev) ||
+		usb_is_intel_lpt_switchable_xhci(pdev);
+}
+EXPORT_SYMBOL_GPL(usb_is_intel_switchable_xhci);
+
 /*
  * Intel's Panther Point chipset has two host controllers (EHCI and xHCI) that
  * share some number of ports.  These ports can be switched between either
@@ -881,30 +780,9 @@ static int handshake(void __iomem *ptr, u32 mask, u32 done,
  * terminations before switching the USB 2.0 wires over, so that USB 3.0
  * devices connect at SuperSpeed, rather than at USB 2.0 speeds.
  */
-void usb_enable_intel_xhci_ports(struct pci_dev *xhci_pdev)
+void usb_enable_xhci_ports(struct pci_dev *xhci_pdev)
 {
 	u32		ports_available;
-	bool		ehci_found = false;
-	struct pci_dev	*companion = NULL;
-
-	/* Sony VAIO t-series with subsystem device ID 90a8 is not capable of
-	 * switching ports from EHCI to xHCI
-	 */
-	if (xhci_pdev->subsystem_vendor == PCI_VENDOR_ID_SONY &&
-	    xhci_pdev->subsystem_device == 0x90a8)
-		return;
-
-	/* make sure an intel EHCI controller exists */
-	for_each_pci_dev(companion) {
-		if (companion->class == PCI_CLASS_SERIAL_USB_EHCI &&
-		    companion->vendor == PCI_VENDOR_ID_INTEL) {
-			ehci_found = true;
-			break;
-		}
-	}
-
-	if (!ehci_found)
-		return;
 
 	/* Don't switchover the ports if the user hasn't compiled the xHCI
 	 * driver.  Otherwise they will see "dead" USB ports that don't power
@@ -916,10 +794,15 @@ void usb_enable_intel_xhci_ports(struct pci_dev *xhci_pdev)
 				"defaulting to EHCI.\n");
 		dev_warn(&xhci_pdev->dev,
 				"USB 3.0 devices will work at USB 2.0 speeds.\n");
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 		usb_disable_xhci_ports(xhci_pdev);
+#endif
 		return;
 	}
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	ports_available = 0xffffffff;
+#else
 	/* Read USB3PRM, the USB 3.0 Port Routing Mask Register
 	 * Indicate the ports that can be changed from OS.
 	 */
@@ -929,18 +812,22 @@ void usb_enable_intel_xhci_ports(struct pci_dev *xhci_pdev)
 	dev_dbg(&xhci_pdev->dev, "Configurable ports to enable SuperSpeed: 0x%x\n",
 			ports_available);
 
+#endif
 	/* Write USB3_PSSEN, the USB 3.0 Port SuperSpeed Enable
-	 * Register, to turn on SuperSpeed terminations for the
-	 * switchable ports.
+	 * Register, to turn on SuperSpeed terminations for all
+	 * available ports.
 	 */
 	pci_write_config_dword(xhci_pdev, USB_INTEL_USB3_PSSEN,
-			ports_available);
+			cpu_to_le32(ports_available));
 
 	pci_read_config_dword(xhci_pdev, USB_INTEL_USB3_PSSEN,
 			&ports_available);
 	dev_dbg(&xhci_pdev->dev, "USB 3.0 ports that are now enabled "
 			"under xHCI: 0x%x\n", ports_available);
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	ports_available = 0xffffffff;
+#else
 	/* Read XUSB2PRM, xHCI USB 2.0 Port Routing Mask Register
 	 * Indicate the USB 2.0 ports to be controlled by the xHCI host.
 	 */
@@ -951,19 +838,20 @@ void usb_enable_intel_xhci_ports(struct pci_dev *xhci_pdev)
 	dev_dbg(&xhci_pdev->dev, "Configurable USB 2.0 ports to hand over to xCHI: 0x%x\n",
 			ports_available);
 
+#endif
 	/* Write XUSB2PR, the xHC USB 2.0 Port Routing Register, to
 	 * switch the USB 2.0 power and data lines over to the xHCI
 	 * host.
 	 */
 	pci_write_config_dword(xhci_pdev, USB_INTEL_XUSB2PR,
-			ports_available);
+			cpu_to_le32(ports_available));
 
 	pci_read_config_dword(xhci_pdev, USB_INTEL_XUSB2PR,
 			&ports_available);
 	dev_dbg(&xhci_pdev->dev, "USB 2.0 ports that are now switched over "
 			"to xHCI: 0x%x\n", ports_available);
 }
-EXPORT_SYMBOL_GPL(usb_enable_intel_xhci_ports);
+EXPORT_SYMBOL_GPL(usb_enable_xhci_ports);
 
 void usb_disable_xhci_ports(struct pci_dev *xhci_pdev)
 {
@@ -980,19 +868,26 @@ EXPORT_SYMBOL_GPL(usb_disable_xhci_ports);
  * and then waits 5 seconds for the BIOS to hand over control.
  * If we timeout, assume the BIOS is broken and take control anyway.
  */
-static void quirk_usb_handoff_xhci(struct pci_dev *pdev)
+static void __devinit quirk_usb_handoff_xhci(struct pci_dev *pdev)
 {
 	void __iomem *base;
 	int ext_cap_offset;
 	void __iomem *op_reg_base;
 	u32 val;
 	int timeout;
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 	int len = pci_resource_len(pdev, 0);
+#endif
 
 	if (!mmio_resource_enabled(pdev, 0))
 		return;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	base = ioremap_nocache(pci_resource_start(pdev, 0),
+				pci_resource_len(pdev, 0));
+#else
 	base = ioremap_nocache(pci_resource_start(pdev, 0), len);
+#endif
 	if (base == NULL)
 		return;
 
@@ -1002,6 +897,7 @@ static void quirk_usb_handoff_xhci(struct pci_dev *pdev)
 	 */
 	ext_cap_offset = xhci_find_next_cap_offset(base, XHCI_HCC_PARAMS_OFFSET);
 	do {
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 		if ((ext_cap_offset + sizeof(val)) > len) {
 			/* We're reading garbage from the controller */
 			dev_warn(&pdev->dev,
@@ -1009,10 +905,10 @@ static void quirk_usb_handoff_xhci(struct pci_dev *pdev)
 			return;
 		}
 
+#endif
 		if (!ext_cap_offset)
 			/* We've reached the end of the extended capabilities */
 			goto hc_init;
-
 		val = readl(base + ext_cap_offset);
 		if (XHCI_EXT_CAPS_ID(val) == XHCI_EXT_CAPS_LEGACY)
 			break;
@@ -1043,10 +939,14 @@ static void quirk_usb_handoff_xhci(struct pci_dev *pdev)
 	/* Disable any BIOS SMIs and clear all SMI events*/
 	writel(val, base + ext_cap_offset + XHCI_LEGACY_CONTROL_OFFSET);
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 hc_init:
-	if (pdev->vendor == PCI_VENDOR_ID_INTEL)
-		usb_enable_intel_xhci_ports(pdev);
-
+#endif
+	if (usb_is_intel_switchable_xhci(pdev))
+		usb_enable_xhci_ports(pdev);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+hc_init:
+#endif
 	op_reg_base = base + XHCI_HC_LENGTH(readl(base));
 
 	/* Wait for the host controller to be ready before writing any
@@ -1080,8 +980,14 @@ hc_init:
 	iounmap(base);
 }
 
-static void quirk_usb_early_handoff(struct pci_dev *pdev)
+static void __devinit quirk_usb_early_handoff(struct pci_dev *pdev)
 {
+
+#if (defined(CONFIG_BCM_KF_MIPS_BCM963XX) && defined(CONFIG_MIPS_BCM963XX))
+    /*as 963xx chips fake USB controllers as PCI, just return from here*/
+	if(pdev->vendor == PCI_VENDOR_ID_BROADCOM)
+		return;
+#endif
 	/* Skip Netlogic mips SoC's internal PCI USB controller.
 	 * This device does not need/support EHCI/OHCI handoff
 	 */
@@ -1110,4 +1016,3 @@ static void quirk_usb_early_handoff(struct pci_dev *pdev)
 }
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID,
 			PCI_CLASS_SERIAL_USB, 8, quirk_usb_early_handoff);
-#endif

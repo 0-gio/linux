@@ -1,7 +1,7 @@
 /*
- * OMAP4+ Power Management Routines
+ * OMAP4 Power Management Routines
  *
- * Copyright (C) 2010-2013 Texas Instruments, Inc.
+ * Copyright (C) 2010-2011 Texas Instruments, Inc.
  * Rajendra Nayak <rnayak@ti.com>
  * Santosh Shilimkar <santosh.shilimkar@ti.com>
  *
@@ -18,13 +18,10 @@
 #include <linux/slab.h>
 #include <asm/system_misc.h>
 
-#include "soc.h"
 #include "common.h"
 #include "clockdomain.h"
 #include "powerdomain.h"
 #include "pm.h"
-
-u16 pm44xx_errata;
 
 struct power_state {
 	struct powerdomain *pwrdm;
@@ -72,27 +69,18 @@ static int omap4_pm_suspend(void)
 	list_for_each_entry(pwrst, &pwrst_list, node) {
 		state = pwrdm_read_prev_pwrst(pwrst->pwrdm);
 		if (state > pwrst->next_state) {
-			pr_info("Powerdomain (%s) didn't enter target state %d\n",
-				pwrst->pwrdm->name, pwrst->next_state);
+			pr_info("Powerdomain (%s) didn't enter "
+			       "target state %d\n",
+			       pwrst->pwrdm->name, pwrst->next_state);
 			ret = -1;
 		}
 		omap_set_pwrdm_state(pwrst->pwrdm, pwrst->saved_state);
 		pwrdm_set_logic_retst(pwrst->pwrdm, pwrst->saved_logic_state);
 	}
-	if (ret) {
+	if (ret)
 		pr_crit("Could not enter target state in pm_suspend\n");
-		/*
-		 * OMAP4 chip PM currently works only with certain (newer)
-		 * versions of bootloaders. This is due to missing code in the
-		 * kernel to properly reset and initialize some devices.
-		 * Warn the user about the bootloader version being one of the
-		 * possible causes.
-		 * http://www.spinics.net/lists/arm-kernel/msg218641.html
-		 */
-		pr_warn("A possible cause could be an old bootloader - try u-boot >= v2012.07\n");
-	} else {
+	else
 		pr_info("Successfully put all powerdomains to target state\n");
-	}
 
 	return 0;
 }
@@ -113,6 +101,13 @@ static int __init pwrdms_setup(struct powerdomain *pwrdm, void *unused)
 	if (!strncmp(pwrdm->name, "cpu", 3))
 		return 0;
 
+	/*
+	 * FIXME: Remove this check when core retention is supported
+	 * Only MPUSS power domain is added in the list.
+	 */
+	if (strcmp(pwrdm->name, "mpu_pwrdm"))
+		return 0;
+
 	pwrst = kmalloc(sizeof(struct power_state), GFP_ATOMIC);
 	if (!pwrst)
 		return -ENOMEM;
@@ -128,25 +123,45 @@ static int __init pwrdms_setup(struct powerdomain *pwrdm, void *unused)
  * omap_default_idle - OMAP4 default ilde routine.'
  *
  * Implements OMAP4 memory, IO ordering requirements which can't be addressed
- * with default cpu_do_idle() hook. Used by all CPUs with !CONFIG_CPU_IDLE and
- * by secondary CPU with CONFIG_CPU_IDLE.
+ * with default cpu_do_idle() hook. Used by all CPUs with !CONFIG_CPUIDLE and
+ * by secondary CPU with CONFIG_CPUIDLE.
  */
 static void omap_default_idle(void)
 {
+	local_fiq_disable();
+
 	omap_do_wfi();
+
+	local_fiq_enable();
 }
 
 /**
- * omap4_init_static_deps - Add OMAP4 static dependencies
+ * omap4_pm_init - Init routine for OMAP4 PM
  *
- * Add needed static clockdomain dependencies on OMAP4 devices.
- * Return: 0 on success or 'err' on failures
+ * Initializes all powerdomain and clockdomain target states
+ * and all PRCM settings.
  */
-static inline int omap4_init_static_deps(void)
+static int __init omap4_pm_init(void)
 {
-	struct clockdomain *emif_clkdm, *mpuss_clkdm, *l3_1_clkdm;
-	struct clockdomain *ducati_clkdm, *l3_2_clkdm;
-	int ret = 0;
+	int ret;
+	struct clockdomain *emif_clkdm, *mpuss_clkdm, *l3_1_clkdm, *l4wkup;
+	struct clockdomain *ducati_clkdm, *l3_2_clkdm, *l4_per_clkdm;
+
+	if (!cpu_is_omap44xx())
+		return -ENODEV;
+
+	if (omap_rev() == OMAP4430_REV_ES1_0) {
+		WARN(1, "Power Management not supported on OMAP4430 ES1.0\n");
+		return -ENODEV;
+	}
+
+	pr_err("Power Management for TI OMAP4.\n");
+
+	ret = pwrdm_for_each(pwrdms_setup, NULL);
+	if (ret) {
+		pr_err("Failed to setup powerdomains\n");
+		goto err2;
+	}
 
 	/*
 	 * The dynamic dependency between MPUSS -> MEMIF and
@@ -162,74 +177,24 @@ static inline int omap4_init_static_deps(void)
 	emif_clkdm = clkdm_lookup("l3_emif_clkdm");
 	l3_1_clkdm = clkdm_lookup("l3_1_clkdm");
 	l3_2_clkdm = clkdm_lookup("l3_2_clkdm");
+	l4_per_clkdm = clkdm_lookup("l4_per_clkdm");
+	l4wkup = clkdm_lookup("l4_wkup_clkdm");
 	ducati_clkdm = clkdm_lookup("ducati_clkdm");
-	if ((!mpuss_clkdm) || (!emif_clkdm) || (!l3_1_clkdm) ||
-		(!l3_2_clkdm) || (!ducati_clkdm))
-		return -EINVAL;
+	if ((!mpuss_clkdm) || (!emif_clkdm) || (!l3_1_clkdm) || (!l4wkup) ||
+		(!l3_2_clkdm) || (!ducati_clkdm) || (!l4_per_clkdm))
+		goto err2;
 
 	ret = clkdm_add_wkdep(mpuss_clkdm, emif_clkdm);
 	ret |= clkdm_add_wkdep(mpuss_clkdm, l3_1_clkdm);
 	ret |= clkdm_add_wkdep(mpuss_clkdm, l3_2_clkdm);
+	ret |= clkdm_add_wkdep(mpuss_clkdm, l4_per_clkdm);
+	ret |= clkdm_add_wkdep(mpuss_clkdm, l4wkup);
 	ret |= clkdm_add_wkdep(ducati_clkdm, l3_1_clkdm);
 	ret |= clkdm_add_wkdep(ducati_clkdm, l3_2_clkdm);
 	if (ret) {
-		pr_err("Failed to add MPUSS -> L3/EMIF/L4PER, DUCATI -> L3 wakeup dependency\n");
-		return -EINVAL;
-	}
-
-	return ret;
-}
-
-/**
- * omap4_pm_init_early - Does early initialization necessary for OMAP4+ devices
- *
- * Initializes basic stuff for power management functionality.
- */
-int __init omap4_pm_init_early(void)
-{
-	if (cpu_is_omap446x())
-		pm44xx_errata |= PM_OMAP4_ROM_SMP_BOOT_ERRATUM_GICD;
-
-	return 0;
-}
-
-/**
- * omap4_pm_init - Init routine for OMAP4+ devices
- *
- * Initializes all powerdomain and clockdomain target states
- * and all PRCM settings.
- * Return: Returns the error code returned by called functions.
- */
-int __init omap4_pm_init(void)
-{
-	int ret = 0;
-
-	if (omap_rev() == OMAP4430_REV_ES1_0) {
-		WARN(1, "Power Management not supported on OMAP4430 ES1.0\n");
-		return -ENODEV;
-	}
-
-	pr_info("Power Management for TI OMAP4+ devices.\n");
-
-	/*
-	 * OMAP4 chip PM currently works only with certain (newer)
-	 * versions of bootloaders. This is due to missing code in the
-	 * kernel to properly reset and initialize some devices.
-	 * http://www.spinics.net/lists/arm-kernel/msg218641.html
-	 */
-	if (cpu_is_omap44xx())
-		pr_warn("OMAP4 PM: u-boot >= v2012.07 is required for full PM support\n");
-
-	ret = pwrdm_for_each(pwrdms_setup, NULL);
-	if (ret) {
-		pr_err("Failed to setup powerdomains.\n");
+		pr_err("Failed to add MPUSS -> L3/EMIF/L4PER, DUCATI -> L3 "
+				"wakeup dependency\n");
 		goto err2;
-	}
-
-	if (cpu_is_omap44xx()) {
-		ret = omap4_init_static_deps();
-		if (ret)
-			goto err2;
 	}
 
 	ret = omap4_mpuss_init();
@@ -247,9 +212,9 @@ int __init omap4_pm_init(void)
 	/* Overwrite the default cpu_do_idle() */
 	arm_pm_idle = omap_default_idle;
 
-	if (cpu_is_omap44xx())
-		omap4_idle_init();
+	omap4_idle_init();
 
 err2:
 	return ret;
 }
+late_initcall(omap4_pm_init);

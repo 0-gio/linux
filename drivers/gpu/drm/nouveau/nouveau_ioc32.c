@@ -33,9 +33,10 @@
 
 #include <linux/compat.h>
 
-#include <drm/drmP.h>
+#include "drmP.h"
+#include "drm.h"
 
-#include "nouveau_ioctl.h"
+#include "nouveau_drv.h"
 
 /**
  * Called whenever a 32-bit process running under a 64-bit kernel
@@ -63,7 +64,7 @@ long nouveau_compat_ioctl(struct file *filp, unsigned int cmd,
 	if (fn != NULL)
 		ret = (*fn)(filp, cmd, arg);
 	else
-		ret = nouveau_drm_ioctl(filp, cmd, arg);
+		ret = drm_ioctl(filp, cmd, arg);
 
 	return ret;
 }

@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet Another Flash File System. A NAND-flash specific file system.
  *
@@ -195,3 +196,4 @@ void yaffs_unpack_tags2(struct yaffs_ext_tags *t, struct yaffs_packed_tags2 *pt,
 	yaffs_dump_packed_tags2(pt);
 	yaffs_dump_tags2(t);
 }
+#endif

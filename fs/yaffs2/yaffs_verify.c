@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet Another Flash File System. A NAND-flash specific file system.
  *
@@ -527,3 +528,4 @@ int yaffs_verify_file_sane(struct yaffs_obj *in)
 	(void) in;
 	return YAFFS_OK;
 }
+#endif

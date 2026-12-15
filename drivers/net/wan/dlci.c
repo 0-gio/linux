@@ -71,8 +71,11 @@ static int dlci_header(struct sk_buff *skb, struct net_device *dev,
 		       const void *saddr, unsigned len)
 {
 	struct frhdr		hdr;
+	struct dlci_local	*dlp;
 	unsigned int		hlen;
 	char			*dest;
+
+	dlp = netdev_priv(dev);
 
 	hdr.control = FRAD_I_UI;
 	switch (type)
@@ -104,9 +107,11 @@ static int dlci_header(struct sk_buff *skb, struct net_device *dev,
 
 static void dlci_receive(struct sk_buff *skb, struct net_device *dev)
 {
+	struct dlci_local *dlp;
 	struct frhdr		*hdr;
 	int					process, header;
 
+	dlp = netdev_priv(dev);
 	if (!pskb_may_pull(skb, sizeof(*hdr))) {
 		netdev_notice(dev, "invalid data no header\n");
 		dev->stats.rx_errors++;
@@ -379,37 +384,21 @@ static int dlci_del(struct dlci_add *dlci)
 	struct frad_local	*flp;
 	struct net_device	*master, *slave;
 	int			err;
-	bool			found = false;
-
-	rtnl_lock();
 
 	/* validate slave device */
 	master = __dev_get_by_name(&init_net, dlci->devname);
-	if (!master) {
-		err = -ENODEV;
-		goto out;
-	}
-
-	list_for_each_entry(dlp, &dlci_devs, list) {
-		if (dlp->master == master) {
-			found = true;
-			break;
-		}
-	}
-	if (!found) {
-		err = -ENODEV;
-		goto out;
-	}
+	if (!master)
+		return -ENODEV;
 
 	if (netif_running(master)) {
-		err = -EBUSY;
-		goto out;
+		return -EBUSY;
 	}
 
 	dlp = netdev_priv(master);
 	slave = dlp->slave;
 	flp = netdev_priv(slave);
 
+	rtnl_lock();
 	err = (*flp->deassoc)(slave, master);
 	if (!err) {
 		list_del(&dlp->list);
@@ -418,8 +407,8 @@ static int dlci_del(struct dlci_add *dlci)
 
 		dev_put(slave);
 	}
-out:
 	rtnl_unlock();
+
 	return err;
 }
 
@@ -488,7 +477,7 @@ static void dlci_setup(struct net_device *dev)
 static int dlci_dev_event(struct notifier_block *unused,
 			  unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = (struct net_device *) ptr;
 
 	if (dev_net(dev) != &init_net)
 		return NOTIFY_DONE;

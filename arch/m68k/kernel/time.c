@@ -28,10 +28,6 @@
 #include <linux/timex.h>
 #include <linux/profile.h>
 
-
-unsigned long (*mach_random_get_entropy)(void);
-
-
 /*
  * timer_interrupt() needs to keep up the real-time clock,
  * as well as call the "xtime_update()" routine every clocktick
@@ -84,7 +80,17 @@ void read_persistent_clock(struct timespec *ts)
 	}
 }
 
-#ifdef CONFIG_ARCH_USES_GETTIMEOFFSET
+void __init time_init(void)
+{
+	mach_sched_init(timer_interrupt);
+}
+
+#ifdef CONFIG_M68KCLASSIC
+
+u32 arch_gettimeoffset(void)
+{
+	return mach_gettimeoffset() * 1000;
+}
 
 static int __init rtc_init(void)
 {
@@ -94,14 +100,12 @@ static int __init rtc_init(void)
 		return -ENODEV;
 
 	pdev = platform_device_register_simple("rtc-generic", -1, NULL, 0);
-	return PTR_ERR_OR_ZERO(pdev);
+	if (IS_ERR(pdev))
+		return PTR_ERR(pdev);
+
+	return 0;
 }
 
 module_init(rtc_init);
 
-#endif /* CONFIG_ARCH_USES_GETTIMEOFFSET */
-
-void __init time_init(void)
-{
-	mach_sched_init(timer_interrupt);
-}
+#endif /* CONFIG_M68KCLASSIC */

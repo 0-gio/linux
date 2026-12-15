@@ -11,10 +11,9 @@
  * by the Free Software Foundation.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/types.h>
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -170,14 +169,14 @@ static int ks8995_write(struct ks8995_switch *ks, char *buf,
 
 static inline int ks8995_read_reg(struct ks8995_switch *ks, u8 addr, u8 *buf)
 {
-	return ks8995_read(ks, buf, addr, 1) != 1;
+	return (ks8995_read(ks, buf, addr, 1) != 1);
 }
 
 static inline int ks8995_write_reg(struct ks8995_switch *ks, u8 addr, u8 val)
 {
 	char buf = val;
 
-	return ks8995_write(ks, &buf, addr, 1) != 1;
+	return (ks8995_write(ks, &buf, addr, 1) != 1);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -263,7 +262,7 @@ static struct bin_attribute ks8995_registers_attr = {
 
 /* ------------------------------------------------------------------------ */
 
-static int ks8995_probe(struct spi_device *spi)
+static int __devinit ks8995_probe(struct spi_device *spi)
 {
 	struct ks8995_switch    *ks;
 	struct ks8995_pdata     *pdata;
@@ -274,13 +273,15 @@ static int ks8995_probe(struct spi_device *spi)
 	pdata = spi->dev.platform_data;
 
 	ks = kzalloc(sizeof(*ks), GFP_KERNEL);
-	if (!ks)
+	if (!ks) {
+		dev_err(&spi->dev, "no memory for private data\n");
 		return -ENOMEM;
+	}
 
 	mutex_init(&ks->lock);
 	ks->pdata = pdata;
 	ks->spi = spi_dev_get(spi);
-	spi_set_drvdata(spi, ks);
+	dev_set_drvdata(&spi->dev, ks);
 
 	spi->mode = SPI_MODE_0;
 	spi->bits_per_word = 8;
@@ -324,17 +325,19 @@ static int ks8995_probe(struct spi_device *spi)
 	return 0;
 
 err_drvdata:
+	dev_set_drvdata(&spi->dev, NULL);
 	kfree(ks);
 	return err;
 }
 
-static int ks8995_remove(struct spi_device *spi)
+static int __devexit ks8995_remove(struct spi_device *spi)
 {
 	struct ks8995_data      *ks8995;
 
-	ks8995 = spi_get_drvdata(spi);
+	ks8995 = dev_get_drvdata(&spi->dev);
 	sysfs_remove_bin_file(&spi->dev.kobj, &ks8995_registers_attr);
 
+	dev_set_drvdata(&spi->dev, NULL);
 	kfree(ks8995);
 
 	return 0;
@@ -345,13 +348,26 @@ static int ks8995_remove(struct spi_device *spi)
 static struct spi_driver ks8995_driver = {
 	.driver = {
 		.name	    = "spi-ks8995",
+		.bus	     = &spi_bus_type,
 		.owner	   = THIS_MODULE,
 	},
 	.probe	  = ks8995_probe,
-	.remove	  = ks8995_remove,
+	.remove	  = __devexit_p(ks8995_remove),
 };
 
-module_spi_driver(ks8995_driver);
+static int __init ks8995_init(void)
+{
+	printk(KERN_INFO DRV_DESC " version " DRV_VERSION"\n");
+
+	return spi_register_driver(&ks8995_driver);
+}
+module_init(ks8995_init);
+
+static void __exit ks8995_exit(void)
+{
+	spi_unregister_driver(&ks8995_driver);
+}
+module_exit(ks8995_exit);
 
 MODULE_DESCRIPTION(DRV_DESC);
 MODULE_VERSION(DRV_VERSION);

@@ -8,7 +8,9 @@
  *
  */
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 #include <linux/alarmtimer.h>
+#endif
 #include <linux/file.h>
 #include <linux/poll.h>
 #include <linux/init.h>
@@ -23,14 +25,17 @@
 #include <linux/anon_inodes.h>
 #include <linux/timerfd.h>
 #include <linux/syscalls.h>
-#include <linux/compat.h>
 #include <linux/rcupdate.h>
 
 struct timerfd_ctx {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct hrtimer tmr;
+#else
 	union {
 		struct hrtimer tmr;
 		struct alarm alarm;
 	} t;
+#endif
 	ktime_t tintv;
 	ktime_t moffs;
 	wait_queue_head_t wqh;
@@ -39,26 +44,34 @@ struct timerfd_ctx {
 	int clockid;
 	struct rcu_head rcu;
 	struct list_head clist;
-	spinlock_t cancel_lock;
 	bool might_cancel;
 };
 
 static LIST_HEAD(cancel_list);
 static DEFINE_SPINLOCK(cancel_lock);
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 static inline bool isalarm(struct timerfd_ctx *ctx)
 {
 	return ctx->clockid == CLOCK_REALTIME_ALARM ||
 		ctx->clockid == CLOCK_BOOTTIME_ALARM;
 }
 
+#endif
 /*
  * This gets called when the timer event triggers. We set the "expired"
  * flag, but we do not re-arm the timer (in case it's necessary,
  * tintv.tv64 != 0) until the timer is accessed.
  */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+static enum hrtimer_restart timerfd_tmrproc(struct hrtimer *htmr)
+#else
 static void timerfd_triggered(struct timerfd_ctx *ctx)
+#endif
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	struct timerfd_ctx *ctx = container_of(htmr, struct timerfd_ctx, tmr);
+#endif
 	unsigned long flags;
 
 	spin_lock_irqsave(&ctx->wqh.lock, flags);
@@ -66,16 +79,21 @@ static void timerfd_triggered(struct timerfd_ctx *ctx)
 	ctx->ticks++;
 	wake_up_locked(&ctx->wqh);
 	spin_unlock_irqrestore(&ctx->wqh.lock, flags);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 }
+#endif
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 static enum hrtimer_restart timerfd_tmrproc(struct hrtimer *htmr)
 {
 	struct timerfd_ctx *ctx = container_of(htmr, struct timerfd_ctx,
 					       t.tmr);
 	timerfd_triggered(ctx);
+#endif
 	return HRTIMER_NORESTART;
 }
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 static enum alarmtimer_restart timerfd_alarmproc(struct alarm *alarm,
 	ktime_t now)
 {
@@ -85,6 +103,7 @@ static enum alarmtimer_restart timerfd_alarmproc(struct alarm *alarm,
 	return ALARMTIMER_NORESTART;
 }
 
+#endif
 /*
  * Called when the clock was set to cancel the timers in the cancel
  * list. This will wake up processes waiting on these timers. The
@@ -112,7 +131,7 @@ void timerfd_clock_was_set(void)
 	rcu_read_unlock();
 }
 
-static void __timerfd_remove_cancel(struct timerfd_ctx *ctx)
+static void timerfd_remove_cancel(struct timerfd_ctx *ctx)
 {
 	if (ctx->might_cancel) {
 		ctx->might_cancel = false;
@@ -120,13 +139,6 @@ static void __timerfd_remove_cancel(struct timerfd_ctx *ctx)
 		list_del_rcu(&ctx->clist);
 		spin_unlock(&cancel_lock);
 	}
-}
-
-static void timerfd_remove_cancel(struct timerfd_ctx *ctx)
-{
-	spin_lock(&ctx->cancel_lock);
-	__timerfd_remove_cancel(ctx);
-	spin_unlock(&ctx->cancel_lock);
 }
 
 static bool timerfd_canceled(struct timerfd_ctx *ctx)
@@ -139,31 +151,38 @@ static bool timerfd_canceled(struct timerfd_ctx *ctx)
 
 static void timerfd_setup_cancel(struct timerfd_ctx *ctx, int flags)
 {
-	spin_lock(&ctx->cancel_lock);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	if (ctx->clockid == CLOCK_REALTIME && (flags & TFD_TIMER_ABSTIME) &&
+	    (flags & TFD_TIMER_CANCEL_ON_SET)) {
+#else
 	if ((ctx->clockid == CLOCK_REALTIME ||
 	     ctx->clockid == CLOCK_REALTIME_ALARM) &&
 	    (flags & TFD_TIMER_ABSTIME) && (flags & TFD_TIMER_CANCEL_ON_SET)) {
+#endif
 		if (!ctx->might_cancel) {
 			ctx->might_cancel = true;
 			spin_lock(&cancel_lock);
 			list_add_rcu(&ctx->clist, &cancel_list);
 			spin_unlock(&cancel_lock);
 		}
-	} else {
-		__timerfd_remove_cancel(ctx);
+	} else if (ctx->might_cancel) {
+		timerfd_remove_cancel(ctx);
 	}
-	spin_unlock(&ctx->cancel_lock);
 }
 
 static ktime_t timerfd_get_remaining(struct timerfd_ctx *ctx)
 {
 	ktime_t remaining;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	remaining = hrtimer_expires_remaining(&ctx->tmr);
+#else
 	if (isalarm(ctx))
 		remaining = alarm_expires_remaining(&ctx->t.alarm);
 	else
 		remaining = hrtimer_expires_remaining(&ctx->t.tmr);
 
+#endif
 	return remaining.tv64 < 0 ? ktime_set(0, 0): remaining;
 }
 
@@ -181,6 +200,11 @@ static int timerfd_setup(struct timerfd_ctx *ctx, int flags,
 	ctx->expired = 0;
 	ctx->ticks = 0;
 	ctx->tintv = timespec_to_ktime(ktmr->it_interval);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	hrtimer_init(&ctx->tmr, clockid, htmode);
+	hrtimer_set_expires(&ctx->tmr, texp);
+	ctx->tmr.function = timerfd_tmrproc;
+#else
 
 	if (isalarm(ctx)) {
 		alarm_init(&ctx->t.alarm,
@@ -193,7 +217,11 @@ static int timerfd_setup(struct timerfd_ctx *ctx, int flags,
 		ctx->t.tmr.function = timerfd_tmrproc;
 	}
 
+#endif
 	if (texp.tv64 != 0) {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		hrtimer_start(&ctx->tmr, texp, htmode);
+#else
 		if (isalarm(ctx)) {
 			if (flags & TFD_TIMER_ABSTIME)
 				alarm_start(&ctx->t.alarm, texp);
@@ -203,6 +231,7 @@ static int timerfd_setup(struct timerfd_ctx *ctx, int flags,
 			hrtimer_start(&ctx->t.tmr, texp, htmode);
 		}
 
+#endif
 		if (timerfd_canceled(ctx))
 			return -ECANCELED;
 	}
@@ -214,11 +243,15 @@ static int timerfd_release(struct inode *inode, struct file *file)
 	struct timerfd_ctx *ctx = file->private_data;
 
 	timerfd_remove_cancel(ctx);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	hrtimer_cancel(&ctx->tmr);
+#else
 
 	if (isalarm(ctx))
 		alarm_cancel(&ctx->t.alarm);
 	else
 		hrtimer_cancel(&ctx->t.tmr);
+#endif
 	kfree_rcu(ctx, rcu);
 	return 0;
 }
@@ -275,6 +308,11 @@ static ssize_t timerfd_read(struct file *file, char __user *buf, size_t count,
 			 * callback to avoid DoS attacks specifying a very
 			 * short timer period.
 			 */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+			ticks += hrtimer_forward_now(&ctx->tmr,
+						     ctx->tintv) - 1;
+			hrtimer_restart(&ctx->tmr);
+#else
 			if (isalarm(ctx)) {
 				ticks += alarm_forward_now(
 					&ctx->t.alarm, ctx->tintv) - 1;
@@ -284,6 +322,7 @@ static ssize_t timerfd_read(struct file *file, char __user *buf, size_t count,
 							     ctx->tintv) - 1;
 				hrtimer_restart(&ctx->t.tmr);
 			}
+#endif
 		}
 		ctx->expired = 0;
 		ctx->ticks = 0;
@@ -301,17 +340,19 @@ static const struct file_operations timerfd_fops = {
 	.llseek		= noop_llseek,
 };
 
-static int timerfd_fget(int fd, struct fd *p)
+static struct file *timerfd_fget(int fd)
 {
-	struct fd f = fdget(fd);
-	if (!f.file)
-		return -EBADF;
-	if (f.file->f_op != &timerfd_fops) {
-		fdput(f);
-		return -EINVAL;
+	struct file *file;
+
+	file = fget(fd);
+	if (!file)
+		return ERR_PTR(-EBADF);
+	if (file->f_op != &timerfd_fops) {
+		fput(file);
+		return ERR_PTR(-EINVAL);
 	}
-	*p = f;
-	return 0;
+
+	return file;
 }
 
 SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
@@ -325,9 +366,13 @@ SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
 
 	if ((flags & ~TFD_CREATE_FLAGS) ||
 	    (clockid != CLOCK_MONOTONIC &&
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	     clockid != CLOCK_REALTIME))
+#else
 	     clockid != CLOCK_REALTIME &&
 	     clockid != CLOCK_REALTIME_ALARM &&
 	     clockid != CLOCK_BOOTTIME_ALARM))
+#endif
 		return -EINVAL;
 
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
@@ -335,8 +380,10 @@ SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
 		return -ENOMEM;
 
 	init_waitqueue_head(&ctx->wqh);
-	spin_lock_init(&ctx->cancel_lock);
 	ctx->clockid = clockid;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	hrtimer_init(&ctx->tmr, clockid, HRTIMER_MODE_ABS);
+#else
 
 	if (isalarm(ctx))
 		alarm_init(&ctx->t.alarm,
@@ -346,6 +393,7 @@ SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
 	else
 		hrtimer_init(&ctx->t.tmr, clockid, HRTIMER_MODE_ABS);
 
+#endif
 	ctx->moffs = ktime_get_monotonic_offset();
 
 	ufd = anon_inode_getfd("[timerfd]", &timerfd_fops, ctx,
@@ -356,23 +404,27 @@ SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
 	return ufd;
 }
 
-static int do_timerfd_settime(int ufd, int flags, 
-		const struct itimerspec *new,
-		struct itimerspec *old)
+SYSCALL_DEFINE4(timerfd_settime, int, ufd, int, flags,
+		const struct itimerspec __user *, utmr,
+		struct itimerspec __user *, otmr)
 {
-	struct fd f;
+	struct file *file;
 	struct timerfd_ctx *ctx;
+	struct itimerspec ktmr, kotmr;
 	int ret;
 
+	if (copy_from_user(&ktmr, utmr, sizeof(ktmr)))
+		return -EFAULT;
+
 	if ((flags & ~TFD_SETTIME_FLAGS) ||
-	    !timespec_valid(&new->it_value) ||
-	    !timespec_valid(&new->it_interval))
+	    !timespec_valid(&ktmr.it_value) ||
+	    !timespec_valid(&ktmr.it_interval))
 		return -EINVAL;
 
-	ret = timerfd_fget(ufd, &f);
-	if (ret)
-		return ret;
-	ctx = f.file->private_data;
+	file = timerfd_fget(ufd);
+	if (IS_ERR(file))
+		return PTR_ERR(file);
+	ctx = file->private_data;
 
 	timerfd_setup_cancel(ctx, flags);
 
@@ -382,6 +434,10 @@ static int do_timerfd_settime(int ufd, int flags,
 	 */
 	for (;;) {
 		spin_lock_irq(&ctx->wqh.lock);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		if (hrtimer_try_to_cancel(&ctx->tmr) >= 0)
+			break;
+#else
 
 		if (isalarm(ctx)) {
 			if (alarm_try_to_cancel(&ctx->t.alarm) >= 0)
@@ -390,8 +446,13 @@ static int do_timerfd_settime(int ufd, int flags,
 			if (hrtimer_try_to_cancel(&ctx->t.tmr) >= 0)
 				break;
 		}
+#endif
 		spin_unlock_irq(&ctx->wqh.lock);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		hrtimer_wait_for_timer(&ctx->tmr);
+#else
 		cpu_relax();
+#endif
 	}
 
 	/*
@@ -400,38 +461,53 @@ static int do_timerfd_settime(int ufd, int flags,
 	 * We do not update "ticks" and "expired" since the timer will be
 	 * re-programmed again in the following timerfd_setup() call.
 	 */
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	if (ctx->expired && ctx->tintv.tv64)
+		hrtimer_forward_now(&ctx->tmr, ctx->tintv);
+#else
 	if (ctx->expired && ctx->tintv.tv64) {
 		if (isalarm(ctx))
 			alarm_forward_now(&ctx->t.alarm, ctx->tintv);
 		else
 			hrtimer_forward_now(&ctx->t.tmr, ctx->tintv);
 	}
+#endif
 
-	old->it_value = ktime_to_timespec(timerfd_get_remaining(ctx));
-	old->it_interval = ktime_to_timespec(ctx->tintv);
+	kotmr.it_value = ktime_to_timespec(timerfd_get_remaining(ctx));
+	kotmr.it_interval = ktime_to_timespec(ctx->tintv);
 
 	/*
 	 * Re-program the timer to the new value ...
 	 */
-	ret = timerfd_setup(ctx, flags, new);
+	ret = timerfd_setup(ctx, flags, &ktmr);
 
 	spin_unlock_irq(&ctx->wqh.lock);
-	fdput(f);
+	fput(file);
+	if (otmr && copy_to_user(otmr, &kotmr, sizeof(kotmr)))
+		return -EFAULT;
+
 	return ret;
 }
 
-static int do_timerfd_gettime(int ufd, struct itimerspec *t)
+SYSCALL_DEFINE2(timerfd_gettime, int, ufd, struct itimerspec __user *, otmr)
 {
-	struct fd f;
+	struct file *file;
 	struct timerfd_ctx *ctx;
-	int ret = timerfd_fget(ufd, &f);
-	if (ret)
-		return ret;
-	ctx = f.file->private_data;
+	struct itimerspec kotmr;
+
+	file = timerfd_fget(ufd);
+	if (IS_ERR(file))
+		return PTR_ERR(file);
+	ctx = file->private_data;
 
 	spin_lock_irq(&ctx->wqh.lock);
 	if (ctx->expired && ctx->tintv.tv64) {
 		ctx->expired = 0;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		ctx->ticks +=
+			hrtimer_forward_now(&ctx->tmr, ctx->tintv) - 1;
+		hrtimer_restart(&ctx->tmr);
+#else
 
 		if (isalarm(ctx)) {
 			ctx->ticks +=
@@ -444,66 +520,13 @@ static int do_timerfd_gettime(int ufd, struct itimerspec *t)
 				- 1;
 			hrtimer_restart(&ctx->t.tmr);
 		}
+#endif
 	}
-	t->it_value = ktime_to_timespec(timerfd_get_remaining(ctx));
-	t->it_interval = ktime_to_timespec(ctx->tintv);
+	kotmr.it_value = ktime_to_timespec(timerfd_get_remaining(ctx));
+	kotmr.it_interval = ktime_to_timespec(ctx->tintv);
 	spin_unlock_irq(&ctx->wqh.lock);
-	fdput(f);
-	return 0;
-}
+	fput(file);
 
-SYSCALL_DEFINE4(timerfd_settime, int, ufd, int, flags,
-		const struct itimerspec __user *, utmr,
-		struct itimerspec __user *, otmr)
-{
-	struct itimerspec new, old;
-	int ret;
-
-	if (copy_from_user(&new, utmr, sizeof(new)))
-		return -EFAULT;
-	ret = do_timerfd_settime(ufd, flags, &new, &old);
-	if (ret)
-		return ret;
-	if (otmr && copy_to_user(otmr, &old, sizeof(old)))
-		return -EFAULT;
-
-	return ret;
-}
-
-SYSCALL_DEFINE2(timerfd_gettime, int, ufd, struct itimerspec __user *, otmr)
-{
-	struct itimerspec kotmr;
-	int ret = do_timerfd_gettime(ufd, &kotmr);
-	if (ret)
-		return ret;
 	return copy_to_user(otmr, &kotmr, sizeof(kotmr)) ? -EFAULT: 0;
 }
 
-#ifdef CONFIG_COMPAT
-COMPAT_SYSCALL_DEFINE4(timerfd_settime, int, ufd, int, flags,
-		const struct compat_itimerspec __user *, utmr,
-		struct compat_itimerspec __user *, otmr)
-{
-	struct itimerspec new, old;
-	int ret;
-
-	if (get_compat_itimerspec(&new, utmr))
-		return -EFAULT;
-	ret = do_timerfd_settime(ufd, flags, &new, &old);
-	if (ret)
-		return ret;
-	if (otmr && put_compat_itimerspec(otmr, &old))
-		return -EFAULT;
-	return ret;
-}
-
-COMPAT_SYSCALL_DEFINE2(timerfd_gettime, int, ufd,
-		struct compat_itimerspec __user *, otmr)
-{
-	struct itimerspec kotmr;
-	int ret = do_timerfd_gettime(ufd, &kotmr);
-	if (ret)
-		return ret;
-	return put_compat_itimerspec(otmr, &kotmr) ? -EFAULT: 0;
-}
-#endif

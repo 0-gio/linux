@@ -1,3 +1,4 @@
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
 /*
  * YAFFS: Yet another Flash File System . A NAND-flash specific file system.
  *
@@ -41,4 +42,5 @@ void yaffs_ecc_calc_other(const unsigned char *data, unsigned n_bytes,
 int yaffs_ecc_correct_other(unsigned char *data, unsigned n_bytes,
 			    struct yaffs_ecc_other *read_ecc,
 			    const struct yaffs_ecc_other *test_ecc);
+#endif
 #endif

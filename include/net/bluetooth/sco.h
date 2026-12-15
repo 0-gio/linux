@@ -37,6 +37,9 @@
 struct sockaddr_sco {
 	sa_family_t	sco_family;
 	bdaddr_t	sco_bdaddr;
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	__u16		sco_pkt_type;
+#endif
 };
 
 /* SCO socket options */
@@ -55,6 +58,9 @@ struct sco_conninfo {
 struct sco_conn {
 	struct hci_conn	*hcon;
 
+	bdaddr_t	*dst;
+	bdaddr_t	*src;
+
 	spinlock_t	lock;
 	struct sock	*sk;
 
@@ -69,10 +75,12 @@ struct sco_conn {
 
 struct sco_pinfo {
 	struct bt_sock	bt;
-	bdaddr_t	src;
-	bdaddr_t	dst;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	__u32		flags;
-	__u16		setting;
+#else
+	__u16		pkt_type;
+
+#endif
 	struct sco_conn	*conn;
 };
 

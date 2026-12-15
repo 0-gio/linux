@@ -394,11 +394,8 @@ static int jffs2_add_tn_to_tree(struct jffs2_sb_info *c,
 }
 
 /* Trivial function to remove the last node in the tree. Which by definition
-   has no right-hand child — so can be removed just by making its left-hand
-   child (if any) take its place under its parent. Since this is only done
-   when we're consuming the whole tree, there's no need to use rb_erase()
-   and let it worry about adjusting colours and balancing the tree. That
-   would just be a waste of time. */
+   has no right-hand -- so can be removed just by making its only child (if
+   any) take its place under its parent. */
 static void eat_last(struct rb_root *root, struct rb_node *node)
 {
 	struct rb_node *parent = rb_parent(node);
@@ -415,12 +412,12 @@ static void eat_last(struct rb_root *root, struct rb_node *node)
 		link = &parent->rb_right;
 
 	*link = node->rb_left;
+	/* Colour doesn't matter now. Only the parent pointer. */
 	if (node->rb_left)
-		node->rb_left->__rb_parent_color = node->__rb_parent_color;
+		node->rb_left->rb_parent_color = node->rb_parent_color;
 }
 
-/* We put the version tree in reverse order, so we can use the same eat_last()
-   function that we use to consume the tmpnode tree (tn_root). */
+/* We put this in reverse order, so we can just use eat_last */
 static void ver_insert(struct rb_root *ver_root, struct jffs2_tmp_dnode_info *tn)
 {
 	struct rb_node **link = &ver_root->rb_node;
@@ -543,13 +540,33 @@ static int jffs2_build_inode_fragtree(struct jffs2_sb_info *c,
 
 static void jffs2_free_tmp_dnode_info_list(struct rb_root *list)
 {
-	struct jffs2_tmp_dnode_info *tn, *next;
+	struct rb_node *this;
+	struct jffs2_tmp_dnode_info *tn;
 
-	rbtree_postorder_for_each_entry_safe(tn, next, list, rb) {
+	this = list->rb_node;
+
+	/* Now at bottom of tree */
+	while (this) {
+		if (this->rb_left)
+			this = this->rb_left;
+		else if (this->rb_right)
+			this = this->rb_right;
+		else {
+			tn = rb_entry(this, struct jffs2_tmp_dnode_info, rb);
 			jffs2_free_full_dnode(tn->fn);
 			jffs2_free_tmp_dnode_info(tn);
-	}
 
+			this = rb_parent(this);
+			if (!this)
+				break;
+
+			if (this->rb_left == &tn->rb)
+				this->rb_left = NULL;
+			else if (this->rb_right == &tn->rb)
+				this->rb_right = NULL;
+			else BUG();
+		}
+	}
 	*list = RB_ROOT;
 }
 
@@ -1249,25 +1266,19 @@ static int jffs2_do_read_inode_internal(struct jffs2_sb_info *c,
 			/* Symlink's inode data is the target path. Read it and
 			 * keep in RAM to facilitate quick follow symlink
 			 * operation. */
-			uint32_t csize = je32_to_cpu(latest_node->csize);
-			if (csize > JFFS2_MAX_NAME_LEN) {
-				mutex_unlock(&f->sem);
-				jffs2_do_clear_inode(c, f);
-				return -ENAMETOOLONG;
-			}
-			f->target = kmalloc(csize + 1, GFP_KERNEL);
+			f->target = kmalloc(je32_to_cpu(latest_node->csize) + 1, GFP_KERNEL);
 			if (!f->target) {
-				JFFS2_ERROR("can't allocate %u bytes of memory for the symlink target path cache\n", csize);
+				JFFS2_ERROR("can't allocate %d bytes of memory for the symlink target path cache\n", je32_to_cpu(latest_node->csize));
 				mutex_unlock(&f->sem);
 				jffs2_do_clear_inode(c, f);
 				return -ENOMEM;
 			}
 
 			ret = jffs2_flash_read(c, ref_offset(rii.latest_ref) + sizeof(*latest_node),
-					       csize, &retlen, (char *)f->target);
+						je32_to_cpu(latest_node->csize), &retlen, (char *)f->target);
 
-			if (ret || retlen != csize) {
-				if (retlen != csize)
+			if (ret  || retlen != je32_to_cpu(latest_node->csize)) {
+				if (retlen != je32_to_cpu(latest_node->csize))
 					ret = -EIO;
 				kfree(f->target);
 				f->target = NULL;
@@ -1276,7 +1287,7 @@ static int jffs2_do_read_inode_internal(struct jffs2_sb_info *c,
 				return ret;
 			}
 
-			f->target[csize] = '\0';
+			f->target[je32_to_cpu(latest_node->csize)] = '\0';
 			dbg_readinode("symlink's target '%s' cached\n", f->target);
 		}
 
@@ -1317,6 +1328,12 @@ static int jffs2_do_read_inode_internal(struct jffs2_sb_info *c,
 	}
 	if (f->inocache->state == INO_STATE_READING)
 		jffs2_set_inocache_state(c, f->inocache, INO_STATE_PRESENT);
+
+#if defined(CONFIG_BCM_KF_JFFS)
+    /* Set a "not compressed" flag so the inode does not get compressed when moved. */
+    if( latest_node->compr == JFFS2_COMPR_NONE )
+        f->inocache->flags |= INO_FLAGS_COMPR_NONE;
+#endif
 
 	return 0;
 }
@@ -1404,7 +1421,6 @@ int jffs2_do_crccheck_inode(struct jffs2_sb_info *c, struct jffs2_inode_cache *i
 		mutex_unlock(&f->sem);
 		jffs2_do_clear_inode(c, f);
 	}
-	jffs2_xattr_do_crccheck_inode(c, ic);
 	kfree (f);
 	return ret;
 }

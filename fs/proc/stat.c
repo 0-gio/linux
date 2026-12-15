@@ -45,13 +45,21 @@ static cputime64_t get_iowait_time(int cpu)
 
 static u64 get_idle_time(int cpu)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	u64 idle, idle_time = get_cpu_idle_time_us(cpu, NULL);
+#else
 	u64 idle, idle_time = -1ULL;
 
 	if (cpu_online(cpu))
 		idle_time = get_cpu_idle_time_us(cpu, NULL);
+#endif
 
 	if (idle_time == -1ULL)
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		/* !NO_HZ so we can rely on cpustat.idle */
+#else
 		/* !NO_HZ or cpu offline so we can rely on cpustat.idle */
+#endif
 		idle = kcpustat_cpu(cpu).cpustat[CPUTIME_IDLE];
 	else
 		idle = usecs_to_cputime64(idle_time);
@@ -61,13 +69,21 @@ static u64 get_idle_time(int cpu)
 
 static u64 get_iowait_time(int cpu)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+	u64 iowait, iowait_time = get_cpu_iowait_time_us(cpu, NULL);
+#else
 	u64 iowait, iowait_time = -1ULL;
 
 	if (cpu_online(cpu))
 		iowait_time = get_cpu_iowait_time_us(cpu, NULL);
+#endif
 
 	if (iowait_time == -1ULL)
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		/* !NO_HZ so we can rely on cpustat.iowait */
+#else
 		/* !NO_HZ or cpu offline so we can rely on cpustat.iowait */
+#endif
 		iowait = kcpustat_cpu(cpu).cpustat[CPUTIME_IOWAIT];
 	else
 		iowait = usecs_to_cputime64(iowait_time);
@@ -159,7 +175,7 @@ static int show_stat(struct seq_file *p, void *v)
 
 	/* sum again ? it could be updated? */
 	for_each_irq_nr(j)
-		seq_put_decimal_ull(p, ' ', kstat_irqs_usr(j));
+		seq_put_decimal_ull(p, ' ', kstat_irqs(j));
 
 	seq_printf(p,
 		"\nctxt %llu\n"
@@ -184,7 +200,7 @@ static int show_stat(struct seq_file *p, void *v)
 
 static int stat_open(struct inode *inode, struct file *file)
 {
-	size_t size = 1024 + 128 * num_possible_cpus();
+	unsigned size = 1024 + 128 * num_possible_cpus();
 	char *buf;
 	struct seq_file *m;
 	int res;
@@ -221,4 +237,4 @@ static int __init proc_stat_init(void)
 	proc_create("stat", 0, NULL, &proc_stat_operations);
 	return 0;
 }
-fs_initcall(proc_stat_init);
+module_init(proc_stat_init);

@@ -28,8 +28,6 @@
  */
 
 #include <linux/gfp.h>
-#include <linux/sched.h>
-#include <linux/sched/rt.h>
 #include "cpupri.h"
 
 /* Convert between a 140 based task->prio, and our 102 based cpupri */
@@ -62,15 +60,16 @@ static int convert_prio(int prio)
  * any discrepancies created by racing against the uncertainty of the current
  * priority configuration.
  *
- * Return: (int)bool - CPUs were found
+ * Returns: (int)bool - CPUs were found
  */
 int cpupri_find(struct cpupri *cp, struct task_struct *p,
 		struct cpumask *lowest_mask)
 {
-	int idx = 0;
-	int task_pri = convert_prio(p->prio);
+	int                  idx      = 0;
+	int                  task_pri = convert_prio(p->prio);
 
-	BUG_ON(task_pri >= CPUPRI_NR_PRIORITIES);
+	if (task_pri >= MAX_RT_PRIO)
+		return 0;
 
 	for (idx = 0; idx < task_pri; idx++) {
 		struct cpupri_vec *vec  = &cp->pri_to_cpu[idx];
@@ -138,9 +137,9 @@ int cpupri_find(struct cpupri *cp, struct task_struct *p,
  */
 void cpupri_set(struct cpupri *cp, int cpu, int newpri)
 {
-	int *currpri = &cp->cpu_to_pri[cpu];
-	int oldpri = *currpri;
-	int do_mb = 0;
+	int                 *currpri = &cp->cpu_to_pri[cpu];
+	int                  oldpri  = *currpri;
+	int                  do_mb = 0;
 
 	newpri = convert_prio(newpri);
 
@@ -202,7 +201,7 @@ void cpupri_set(struct cpupri *cp, int cpu, int newpri)
  * cpupri_init - initialize the cpupri structure
  * @cp: The cpupri context
  *
- * Return: -ENOMEM on memory allocation failure.
+ * Returns: -ENOMEM if memory fails.
  */
 int cpupri_init(struct cpupri *cp)
 {

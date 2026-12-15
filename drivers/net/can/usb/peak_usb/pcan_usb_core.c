@@ -53,7 +53,7 @@ static struct peak_usb_adapter *peak_usb_adapters_list[] = {
  * dump memory
  */
 #define DUMP_WIDTH	16
-void pcan_dump_mem(char *prompt, void *p, int l)
+void dump_mem(char *prompt, void *p, int l)
 {
 	pr_info("%s dumping %s (%d bytes):\n",
 		PCAN_USB_DRIVER_NAME, prompt ? prompt : "memory", l);
@@ -203,9 +203,9 @@ static void peak_usb_read_bulk_callback(struct urb *urb)
 		if (dev->state & PCAN_USB_STATE_STARTED) {
 			err = dev->adapter->dev_decode_buf(dev, urb);
 			if (err)
-				pcan_dump_mem("received usb message",
-					      urb->transfer_buffer,
-					      urb->transfer_buffer_length);
+				dump_mem("received usb message",
+					urb->transfer_buffer,
+					urb->transfer_buffer_length);
 		}
 	}
 
@@ -386,6 +386,7 @@ static int peak_usb_start(struct peak_usb_device *dev)
 
 		buf = kmalloc(dev->adapter->rx_buffer_size, GFP_KERNEL);
 		if (!buf) {
+			netdev_err(netdev, "No memory left for USB buffer\n");
 			usb_free_urb(urb);
 			err = -ENOMEM;
 			break;
@@ -441,6 +442,7 @@ static int peak_usb_start(struct peak_usb_device *dev)
 
 		buf = kmalloc(dev->adapter->tx_buffer_size, GFP_KERNEL);
 		if (!buf) {
+			netdev_err(netdev, "No memory left for USB buffer\n");
 			usb_free_urb(urb);
 			err = -ENOMEM;
 			break;
@@ -463,7 +465,7 @@ static int peak_usb_start(struct peak_usb_device *dev)
 	if (i < PCAN_USB_MAX_TX_URBS) {
 		if (i == 0) {
 			netdev_err(netdev, "couldn't setup any tx URB\n");
-			goto err_tx;
+			return err;
 		}
 
 		netdev_warn(netdev, "tx performance may be slow\n");
@@ -472,7 +474,7 @@ static int peak_usb_start(struct peak_usb_device *dev)
 	if (dev->adapter->dev_start) {
 		err = dev->adapter->dev_start(dev);
 		if (err)
-			goto err_adapter;
+			goto failed;
 	}
 
 	dev->state |= PCAN_USB_STATE_STARTED;
@@ -481,25 +483,18 @@ static int peak_usb_start(struct peak_usb_device *dev)
 	if (dev->adapter->dev_set_bus) {
 		err = dev->adapter->dev_set_bus(dev, 1);
 		if (err)
-			goto err_adapter;
+			goto failed;
 	}
 
 	dev->can.state = CAN_STATE_ERROR_ACTIVE;
 
 	return 0;
 
-err_adapter:
+failed:
 	if (err == -ENODEV)
 		netif_device_detach(dev->netdev);
 
 	netdev_warn(netdev, "couldn't submit control: %d\n", err);
-
-	for (i = 0; i < PCAN_USB_MAX_TX_URBS; i++) {
-		usb_free_urb(dev->tx_contexts[i].urb);
-		dev->tx_contexts[i].urb = NULL;
-	}
-err_tx:
-	usb_kill_anchored_urbs(&dev->rx_submitted);
 
 	return err;
 }
@@ -525,6 +520,7 @@ static int peak_usb_ndo_open(struct net_device *netdev)
 		return err;
 	}
 
+	dev->open_time = jiffies;
 	netif_start_queue(netdev);
 
 	return 0;
@@ -580,6 +576,7 @@ static int peak_usb_ndo_stop(struct net_device *netdev)
 
 	close_candev(netdev);
 
+	dev->open_time = 0;
 	dev->can.state = CAN_STATE_STOPPED;
 
 	/* can set bus off now */
@@ -639,6 +636,7 @@ static int peak_usb_restart(struct peak_usb_device *dev)
 	/* also allocate enough space for the commands to send */
 	buf = kmalloc(PCAN_USB_MAX_CMD_LEN, GFP_ATOMIC);
 	if (!buf) {
+		netdev_err(dev->netdev, "no memory left for async cmd\n");
 		usb_free_urb(urb);
 		return -ENOMEM;
 	}
@@ -662,6 +660,9 @@ static int peak_usb_set_mode(struct net_device *netdev, enum can_mode mode)
 {
 	struct peak_usb_device *dev = netdev_priv(netdev);
 	int err = 0;
+
+	if (!dev->open_time)
+		return -EINVAL;
 
 	switch (mode) {
 	case CAN_MODE_START:
@@ -733,8 +734,10 @@ static int peak_usb_create_dev(struct peak_usb_adapter *peak_usb_adapter,
 	/* allocate a buffer large enough to send commands */
 	dev->cmd_buf = kmalloc(PCAN_USB_MAX_CMD_LEN, GFP_KERNEL);
 	if (!dev->cmd_buf) {
+		dev_err(&intf->dev, "%s: couldn't alloc cmd buffer\n",
+			PCAN_USB_DRIVER_NAME);
 		err = -ENOMEM;
-		goto lbl_free_candev;
+		goto lbl_set_intf_data;
 	}
 
 	dev->udev = usb_dev;
@@ -773,7 +776,7 @@ static int peak_usb_create_dev(struct peak_usb_adapter *peak_usb_adapter,
 	err = register_candev(netdev);
 	if (err) {
 		dev_err(&intf->dev, "couldn't register CAN device: %d\n", err);
-		goto lbl_restore_intf_data;
+		goto lbl_free_cmd_buf;
 	}
 
 	if (dev->prev_siblings)
@@ -786,14 +789,14 @@ static int peak_usb_create_dev(struct peak_usb_adapter *peak_usb_adapter,
 	if (dev->adapter->dev_init) {
 		err = dev->adapter->dev_init(dev);
 		if (err)
-			goto lbl_unregister_candev;
+			goto lbl_free_cmd_buf;
 	}
 
 	/* set bus off */
 	if (dev->adapter->dev_set_bus) {
 		err = dev->adapter->dev_set_bus(dev, 0);
 		if (err)
-			goto lbl_unregister_candev;
+			goto lbl_free_cmd_buf;
 	}
 
 	/* get device number early */
@@ -805,14 +808,11 @@ static int peak_usb_create_dev(struct peak_usb_adapter *peak_usb_adapter,
 
 	return 0;
 
-lbl_unregister_candev:
-	unregister_candev(netdev);
-
-lbl_restore_intf_data:
-	usb_set_intfdata(intf, dev->prev_siblings);
+lbl_free_cmd_buf:
 	kfree(dev->cmd_buf);
 
-lbl_free_candev:
+lbl_set_intf_data:
+	usb_set_intfdata(intf, dev->prev_siblings);
 	free_candev(netdev);
 
 	return err;

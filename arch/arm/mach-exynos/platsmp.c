@@ -22,37 +22,27 @@
 #include <linux/io.h>
 
 #include <asm/cacheflush.h>
+#include <asm/hardware/gic.h>
 #include <asm/smp_plat.h>
 #include <asm/smp_scu.h>
-#include <asm/firmware.h>
 
 #include <mach/hardware.h>
+#include <mach/regs-clock.h>
+#include <mach/regs-pmu.h>
 
 #include <plat/cpu.h>
 
-#include "common.h"
-#include "regs-pmu.h"
-
 extern void exynos4_secondary_startup(void);
 
-static inline void __iomem *cpu_boot_reg_base(void)
-{
-	if (soc_is_exynos4210() && samsung_rev() == EXYNOS4210_REV_1_1)
-		return S5P_INFORM5;
-	return S5P_VA_SYSRAM;
-}
+#define CPU1_BOOT_REG		(samsung_rev() == EXYNOS4210_REV_1_1 ? \
+				S5P_INFORM5 : S5P_VA_SYSRAM)
 
-static inline void __iomem *cpu_boot_reg(int cpu)
-{
-	void __iomem *boot_reg;
+/*
+ * control for which core is the next to come out of the secondary
+ * boot "holding pen"
+ */
 
-	boot_reg = cpu_boot_reg_base();
-	if (soc_is_exynos4412())
-		boot_reg += 4*cpu;
-	else if (soc_is_exynos5420())
-		boot_reg += 4;
-	return boot_reg;
-}
+volatile int __cpuinitdata pen_release = -1;
 
 /*
  * Write pen_release in a way that is guaranteed to be visible to all
@@ -63,7 +53,8 @@ static void write_pen_release(int val)
 {
 	pen_release = val;
 	smp_wmb();
-	sync_cache_w(&pen_release);
+	__cpuc_flush_dcache_area((void *)&pen_release, sizeof(pen_release));
+	outer_clean_range(__pa(&pen_release), __pa(&pen_release + 1));
 }
 
 static void __iomem *scu_base_addr(void)
@@ -71,10 +62,17 @@ static void __iomem *scu_base_addr(void)
 	return (void __iomem *)(S5P_VA_SCU);
 }
 
-static DEFINE_SPINLOCK(boot_lock);
+static DEFINE_RAW_SPINLOCK(boot_lock);
 
-static void exynos_secondary_init(unsigned int cpu)
+void __cpuinit platform_secondary_init(unsigned int cpu)
 {
+	/*
+	 * if any interrupts are already enabled for the primary
+	 * core (e.g. timer irq), then they will not have been enabled
+	 * for us: do so
+	 */
+	gic_secondary_init(0);
+
 	/*
 	 * let the primary processor know we're out of the
 	 * pen, then head off into the C entry point
@@ -84,20 +82,19 @@ static void exynos_secondary_init(unsigned int cpu)
 	/*
 	 * Synchronise with the boot thread.
 	 */
-	spin_lock(&boot_lock);
-	spin_unlock(&boot_lock);
+	raw_spin_lock(&boot_lock);
+	raw_spin_unlock(&boot_lock);
 }
 
-static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
+int __cpuinit boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
 	unsigned long timeout;
-	unsigned long phys_cpu = cpu_logical_map(cpu);
 
 	/*
 	 * Set synchronisation state between this boot processor
 	 * and the secondary one
 	 */
-	spin_lock(&boot_lock);
+	raw_spin_lock(&boot_lock);
 
 	/*
 	 * The secondary processor is waiting to be released from
@@ -107,7 +104,7 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 	 * Note that "pen_release" is the hardware CPU ID, whereas
 	 * "cpu" is Linux's internal ID.
 	 */
-	write_pen_release(phys_cpu);
+	write_pen_release(cpu_logical_map(cpu));
 
 	if (!(__raw_readl(S5P_ARM_CORE1_STATUS) & S5P_CORE_LOCAL_PWR_EN)) {
 		__raw_writel(S5P_CORE_LOCAL_PWR_EN,
@@ -126,7 +123,7 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 
 		if (timeout == 0) {
 			printk(KERN_ERR "cpu1 power enable failed");
-			spin_unlock(&boot_lock);
+			raw_spin_unlock(&boot_lock);
 			return -ETIMEDOUT;
 		}
 	}
@@ -138,22 +135,11 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 
 	timeout = jiffies + (1 * HZ);
 	while (time_before(jiffies, timeout)) {
-		unsigned long boot_addr;
-
 		smp_rmb();
 
-		boot_addr = virt_to_phys(exynos4_secondary_startup);
-
-		/*
-		 * Try to set boot address using firmware first
-		 * and fall back to boot register if it fails.
-		 */
-		if (call_firmware_op(set_cpu_boot_addr, phys_cpu, boot_addr))
-			__raw_writel(boot_addr, cpu_boot_reg(phys_cpu));
-
-		call_firmware_op(cpu_boot, phys_cpu);
-
-		arch_send_wakeup_ipi_mask(cpumask_of(cpu));
+		__raw_writel(virt_to_phys(exynos4_secondary_startup),
+			CPU1_BOOT_REG);
+		gic_raise_softirq(cpumask_of(cpu), 1);
 
 		if (pen_release == -1)
 			break;
@@ -165,7 +151,7 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 	 * now the secondary core is starting up let it run its
 	 * calibrations, then wait for it to finish
 	 */
-	spin_unlock(&boot_lock);
+	raw_spin_unlock(&boot_lock);
 
 	return pen_release != -1 ? -ENOSYS : 0;
 }
@@ -175,19 +161,15 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
  * which may be present or become present in the system.
  */
 
-static void __init exynos_smp_init_cpus(void)
+void __init smp_init_cpus(void)
 {
 	void __iomem *scu_base = scu_base_addr();
 	unsigned int i, ncores;
 
-	if (read_cpuid_part_number() == ARM_CPU_PART_CORTEX_A9)
-		ncores = scu_base ? scu_get_core_count(scu_base) : 1;
+	if (soc_is_exynos5250())
+		ncores = 2;
 	else
-		/*
-		 * CPU Nodes are passed thru DT and set_cpu_possible
-		 * is set by "arm_dt_init_cpu_maps".
-		 */
-		return;
+		ncores = scu_base ? scu_get_core_count(scu_base) : 1;
 
 	/* sanity check */
 	if (ncores > nr_cpu_ids) {
@@ -198,13 +180,13 @@ static void __init exynos_smp_init_cpus(void)
 
 	for (i = 0; i < ncores; i++)
 		set_cpu_possible(i, true);
+
+	set_smp_cross_call(gic_raise_softirq);
 }
 
-static void __init exynos_smp_prepare_cpus(unsigned int max_cpus)
+void __init platform_smp_prepare_cpus(unsigned int max_cpus)
 {
-	int i;
-
-	if (read_cpuid_part_number() == ARM_CPU_PART_CORTEX_A9)
+	if (!soc_is_exynos5250())
 		scu_enable(scu_base_addr());
 
 	/*
@@ -212,28 +194,7 @@ static void __init exynos_smp_prepare_cpus(unsigned int max_cpus)
 	 * system-wide flags register. The boot monitor waits
 	 * until it receives a soft interrupt, and then the
 	 * secondary CPU branches to this address.
-	 *
-	 * Try using firmware operation first and fall back to
-	 * boot register if it fails.
 	 */
-	for (i = 1; i < max_cpus; ++i) {
-		unsigned long phys_cpu;
-		unsigned long boot_addr;
-
-		phys_cpu = cpu_logical_map(i);
-		boot_addr = virt_to_phys(exynos4_secondary_startup);
-
-		if (call_firmware_op(set_cpu_boot_addr, phys_cpu, boot_addr))
-			__raw_writel(boot_addr, cpu_boot_reg(phys_cpu));
-	}
+	__raw_writel(virt_to_phys(exynos4_secondary_startup),
+			CPU1_BOOT_REG);
 }
-
-struct smp_operations exynos_smp_ops __initdata = {
-	.smp_init_cpus		= exynos_smp_init_cpus,
-	.smp_prepare_cpus	= exynos_smp_prepare_cpus,
-	.smp_secondary_init	= exynos_secondary_init,
-	.smp_boot_secondary	= exynos_boot_secondary,
-#ifdef CONFIG_HOTPLUG_CPU
-	.cpu_die		= exynos_cpu_die,
-#endif
-};

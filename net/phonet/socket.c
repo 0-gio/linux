@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2008 Nokia Corporation.
  *
- * Authors: Sakari Ailus <sakari.ailus@nokia.com>
- *          Rémi Denis-Courmont
+ * Contact: Remi Denis-Courmont <remi.denis-courmont@nokia.com>
+ * Original author: Sakari Ailus <sakari.ailus@nokia.com>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -58,7 +58,7 @@ static struct  {
 
 void __init pn_sock_init(void)
 {
-	unsigned int i;
+	unsigned i;
 
 	for (i = 0; i < PN_HASHSIZE; i++)
 		INIT_HLIST_HEAD(pnsocks.hlist + i);
@@ -70,12 +70,98 @@ static struct hlist_head *pn_hash_list(u16 obj)
 	return pnsocks.hlist + (obj & PN_HASHMASK);
 }
 
+#ifdef CONFIG_BCM_KF_PHONET
+/*
+ * Find address based on socket address, match only certain fields.
+ * Also grab sock if it was found. Remember to sock_put it later.
+ */
+struct sock *pn_find_sock_by_sa_and_skb(struct net *net,
+					const struct sockaddr_pn *spn,
+					struct sk_buff *skb)
+{
+	struct sock *sknode;
+	struct sock *rval = NULL;
+	struct hlist_node *node;
+	u16 obj = pn_sockaddr_get_object(spn);
+	u8 res = spn->spn_resource;
+	struct hlist_head *hlist = pnsocks.hlist;
+	unsigned h;
+	u8 type;
+	u8 subtype;
+
+	rcu_read_lock();
+
+	for (h = 0; h < PN_HASHSIZE; h++) {
+		sk_for_each_rcu(sknode, node, hlist) {
+			struct pn_sock *pn = pn_sk(sknode);
+			BUG_ON(!pn->sobject);	/* unbound socket */
+			if (!net_eq(sock_net(sknode), net))
+				continue;
+
+			if ((PN_PREFIX == pn->resource) && (PN_PREFIX == res)) {
+
+				if (skb_shinfo(skb)->nr_frags) {
+					struct page *msg_page;
+					u8 *msg;
+					skb_frag_t *msg_frag =
+					    &skb_shinfo(skb)->frags[0];
+
+					msg_page = skb_frag_page(msg_frag);
+					msg = page_address(msg_page);
+
+					type = msg[msg_frag->page_offset + 2];
+					subtype =
+					    msg[msg_frag->page_offset + 3];
+
+				} else {
+					type = *(skb->data + 2);
+					subtype = *(skb->data + 3);
+				}
+
+				if (type != pn->resource_type)
+					continue;
+
+				if (subtype != pn->resource_subtype)
+					continue;
+			}
+
+			/* If port is zero, look up by resource */
+			if (pn_port(obj)) {
+				/* Look up socket by port */
+				if (pn_port(pn->sobject) != pn_port(obj))
+					continue;
+			} else {
+
+				/* If port is zero, look up by resource */
+				if (pn->resource != res)
+					continue;
+			}
+
+			if (pn_addr(pn->sobject) &&
+			    pn_addr(pn->sobject) != pn_addr(obj))
+				continue;
+
+			rval = sknode;
+			sock_hold(sknode);
+			goto out;
+		}
+		hlist++;
+	}
+
+out:
+	rcu_read_unlock();
+
+	return rval;
+}
+#endif
+
 /*
  * Find address based on socket address, match only certain fields.
  * Also grab sock if it was found. Remember to sock_put it later.
  */
 struct sock *pn_find_sock_by_sa(struct net *net, const struct sockaddr_pn *spn)
 {
+	struct hlist_node *node;
 	struct sock *sknode;
 	struct sock *rval = NULL;
 	u16 obj = pn_sockaddr_get_object(spn);
@@ -83,7 +169,7 @@ struct sock *pn_find_sock_by_sa(struct net *net, const struct sockaddr_pn *spn)
 	struct hlist_head *hlist = pn_hash_list(obj);
 
 	rcu_read_lock();
-	sk_for_each_rcu(sknode, hlist) {
+	sk_for_each_rcu(sknode, node, hlist) {
 		struct pn_sock *pn = pn_sk(sknode);
 		BUG_ON(!pn->sobject); /* unbound socket */
 
@@ -115,13 +201,14 @@ struct sock *pn_find_sock_by_sa(struct net *net, const struct sockaddr_pn *spn)
 void pn_deliver_sock_broadcast(struct net *net, struct sk_buff *skb)
 {
 	struct hlist_head *hlist = pnsocks.hlist;
-	unsigned int h;
+	unsigned h;
 
 	rcu_read_lock();
 	for (h = 0; h < PN_HASHSIZE; h++) {
+		struct hlist_node *node;
 		struct sock *sknode;
 
-		sk_for_each(sknode, hlist) {
+		sk_for_each(sknode, node, hlist) {
 			struct sk_buff *clone;
 
 			if (!net_eq(sock_net(sknode), net))
@@ -369,6 +456,27 @@ static int pn_socket_ioctl(struct socket *sock, unsigned int cmd,
 	struct sock *sk = sock->sk;
 	struct pn_sock *pn = pn_sk(sk);
 
+#ifdef CONFIG_BCM_KF_PHONET
+	if (cmd == SIOCCONFIGTYPE) {
+		u16 type;
+		if (get_user(type, (__u16 __user *) arg))
+			return -EFAULT;
+
+		pn->resource_type = type;
+		return 0;
+	}
+
+	if (cmd == SIOCCONFIGSUBTYPE) {
+		u16 subtype;
+
+		if (get_user(subtype, (__u16 __user *) arg))
+			return -EFAULT;
+
+		pn->resource_subtype = subtype;
+		return 0;
+	}
+#endif
+
 	if (cmd == SIOCPNGETOBJECT) {
 		struct net_device *dev;
 		u16 handle;
@@ -541,11 +649,12 @@ static struct sock *pn_sock_get_idx(struct seq_file *seq, loff_t pos)
 {
 	struct net *net = seq_file_net(seq);
 	struct hlist_head *hlist = pnsocks.hlist;
+	struct hlist_node *node;
 	struct sock *sknode;
-	unsigned int h;
+	unsigned h;
 
 	for (h = 0; h < PN_HASHSIZE; h++) {
-		sk_for_each_rcu(sknode, hlist) {
+		sk_for_each_rcu(sknode, node, hlist) {
 			if (!net_eq(net, sock_net(sknode)))
 				continue;
 			if (!pos)
@@ -595,25 +704,25 @@ static void pn_sock_seq_stop(struct seq_file *seq, void *v)
 
 static int pn_sock_seq_show(struct seq_file *seq, void *v)
 {
-	seq_setwidth(seq, 127);
+	int len;
+
 	if (v == SEQ_START_TOKEN)
-		seq_puts(seq, "pt  loc  rem rs st tx_queue rx_queue "
-			"  uid inode ref pointer drops");
+		seq_printf(seq, "%s%n", "pt  loc  rem rs st tx_queue rx_queue "
+			"  uid inode ref pointer drops", &len);
 	else {
 		struct sock *sk = v;
 		struct pn_sock *pn = pn_sk(sk);
 
 		seq_printf(seq, "%2d %04X:%04X:%02X %02X %08X:%08X %5d %lu "
-			"%d %pK %d",
+			"%d %pK %d%n",
 			sk->sk_protocol, pn->sobject, pn->dobject,
 			pn->resource, sk->sk_state,
 			sk_wmem_alloc_get(sk), sk_rmem_alloc_get(sk),
-			from_kuid_munged(seq_user_ns(seq), sock_i_uid(sk)),
-			sock_i_ino(sk),
+			sock_i_uid(sk), sock_i_ino(sk),
 			atomic_read(&sk->sk_refcnt), sk,
-			atomic_read(&sk->sk_drops));
+			atomic_read(&sk->sk_drops), &len);
 	}
-	seq_pad(seq, '\n');
+	seq_printf(seq, "%*s\n", 127 - len, "");
 	return 0;
 }
 
@@ -669,8 +778,10 @@ int pn_sock_bind_res(struct sock *sk, u8 res)
 
 	if (!net_eq(sock_net(sk), &init_net))
 		return -ENOIOCTLCMD;
+#ifndef CONFIG_BCM_KF_PHONET
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+#endif
 	if (pn_socket_autobind(sk->sk_socket))
 		return -EAGAIN;
 
@@ -688,8 +799,10 @@ int pn_sock_unbind_res(struct sock *sk, u8 res)
 {
 	int ret = -ENOENT;
 
+#ifndef CONFIG_BCM_KF_PHONET
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+#endif
 
 	mutex_lock(&resource_mutex);
 	if (pnres.sk[res] == sk) {
@@ -707,7 +820,7 @@ int pn_sock_unbind_res(struct sock *sk, u8 res)
 
 void pn_sock_unbind_all_res(struct sock *sk)
 {
-	unsigned int res, match = 0;
+	unsigned res, match = 0;
 
 	mutex_lock(&resource_mutex);
 	for (res = 0; res < 256; res++) {
@@ -729,7 +842,7 @@ void pn_sock_unbind_all_res(struct sock *sk)
 static struct sock **pn_res_get_idx(struct seq_file *seq, loff_t pos)
 {
 	struct net *net = seq_file_net(seq);
-	unsigned int i;
+	unsigned i;
 
 	if (!net_eq(net, &init_net))
 		return NULL;
@@ -747,7 +860,7 @@ static struct sock **pn_res_get_idx(struct seq_file *seq, loff_t pos)
 static struct sock **pn_res_get_next(struct seq_file *seq, struct sock **sk)
 {
 	struct net *net = seq_file_net(seq);
-	unsigned int i;
+	unsigned i;
 
 	BUG_ON(!net_eq(net, &init_net));
 
@@ -784,19 +897,19 @@ static void pn_res_seq_stop(struct seq_file *seq, void *v)
 
 static int pn_res_seq_show(struct seq_file *seq, void *v)
 {
-	seq_setwidth(seq, 63);
+	int len;
+
 	if (v == SEQ_START_TOKEN)
-		seq_puts(seq, "rs   uid inode");
+		seq_printf(seq, "%s%n", "rs   uid inode", &len);
 	else {
 		struct sock **psk = v;
 		struct sock *sk = *psk;
 
-		seq_printf(seq, "%02X %5u %lu",
-			   (int) (psk - pnres.sk),
-			   from_kuid_munged(seq_user_ns(seq), sock_i_uid(sk)),
-			   sock_i_ino(sk));
+		seq_printf(seq, "%02X %5d %lu%n",
+			   (int) (psk - pnres.sk), sock_i_uid(sk),
+			   sock_i_ino(sk), &len);
 	}
-	seq_pad(seq, '\n');
+	seq_printf(seq, "%*s\n", 63 - len, "");
 	return 0;
 }
 

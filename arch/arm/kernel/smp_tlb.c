@@ -12,7 +12,9 @@
 
 #include <asm/smp_plat.h>
 #include <asm/tlbflush.h>
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 #include <asm/mmu_context.h>
+#endif
 
 /**********************************************************************/
 
@@ -65,6 +67,7 @@ static inline void ipi_flush_tlb_kernel_range(void *arg)
 	local_flush_tlb_kernel_range(ta->ta_start, ta->ta_end);
 }
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 static inline void ipi_flush_bp_all(void *ignored)
 {
 	local_flush_bp_all();
@@ -91,6 +94,17 @@ void erratum_a15_798181_init(void)
 {
 	unsigned int midr = read_cpuid_id();
 	unsigned int revidr = read_cpuid(CPUID_REVIDR);
+
+	/* specifically for the B15 used in BCM63148 */
+	if (midr == 0x420f00f3) {
+		if ((revidr & 0x210) == 0x210)
+			return;
+		if (revidr & 0x10)
+			erratum_a15_798181_handler = erratum_a15_798181_partial;
+		else
+			erratum_a15_798181_handler = erratum_a15_798181_broadcast;
+		return;
+	}
 
 	/* Cortex-A15 r0p0..r3p2 w/o ECO fix affected */
 	if ((midr & 0xff0ffff0) != 0x410fc0f0 || midr > 0x413fc0f2 ||
@@ -130,14 +144,21 @@ static void broadcast_tlb_mm_a15_erratum(struct mm_struct *mm)
 	smp_call_function_many(&mask, ipi_flush_tlb_a15_erratum, NULL, 1);
 	put_cpu();
 }
+#endif
 
 void flush_tlb_all(void)
 {
 	if (tlb_ops_need_broadcast())
 		on_each_cpu(ipi_flush_tlb_all, NULL, 1);
 	else
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 		__flush_tlb_all();
+#else
+		local_flush_tlb_all();
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_a15_erratum();
+#endif
 }
 
 void flush_tlb_mm(struct mm_struct *mm)
@@ -145,8 +166,14 @@ void flush_tlb_mm(struct mm_struct *mm)
 	if (tlb_ops_need_broadcast())
 		on_each_cpu_mask(mm_cpumask(mm), ipi_flush_tlb_mm, mm, 1);
 	else
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 		__flush_tlb_mm(mm);
+#else
+		local_flush_tlb_mm(mm);
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_mm_a15_erratum(mm);
+#endif
 }
 
 void flush_tlb_page(struct vm_area_struct *vma, unsigned long uaddr)
@@ -158,8 +185,14 @@ void flush_tlb_page(struct vm_area_struct *vma, unsigned long uaddr)
 		on_each_cpu_mask(mm_cpumask(vma->vm_mm), ipi_flush_tlb_page,
 					&ta, 1);
 	} else
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 		__flush_tlb_page(vma, uaddr);
+#else
+		local_flush_tlb_page(vma, uaddr);
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_mm_a15_erratum(vma->vm_mm);
+#endif
 }
 
 void flush_tlb_kernel_page(unsigned long kaddr)
@@ -169,8 +202,14 @@ void flush_tlb_kernel_page(unsigned long kaddr)
 		ta.ta_start = kaddr;
 		on_each_cpu(ipi_flush_tlb_kernel_page, &ta, 1);
 	} else
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 		__flush_tlb_kernel_page(kaddr);
+#else
+		local_flush_tlb_kernel_page(kaddr);
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_a15_erratum();
+#endif
 }
 
 void flush_tlb_range(struct vm_area_struct *vma,
@@ -185,7 +224,9 @@ void flush_tlb_range(struct vm_area_struct *vma,
 					&ta, 1);
 	} else
 		local_flush_tlb_range(vma, start, end);
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_mm_a15_erratum(vma->vm_mm);
+#endif
 }
 
 void flush_tlb_kernel_range(unsigned long start, unsigned long end)
@@ -197,9 +238,12 @@ void flush_tlb_kernel_range(unsigned long start, unsigned long end)
 		on_each_cpu(ipi_flush_tlb_kernel_range, &ta, 1);
 	} else
 		local_flush_tlb_kernel_range(start, end);
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 	broadcast_tlb_a15_erratum();
+#endif
 }
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_KF_ARM_ERRATA_798181)
 void flush_bp_all(void)
 {
 	if (tlb_ops_need_broadcast())
@@ -207,3 +251,4 @@ void flush_bp_all(void)
 	else
 		__flush_bp_all();
 }
+#endif

@@ -24,7 +24,7 @@
  *
  * If successful, 0 will be returned.
  */
-static long compat_keyctl_instantiate_key_iov(
+long compat_keyctl_instantiate_key_iov(
 	key_serial_t id,
 	const struct compat_iovec __user *_payload_iov,
 	unsigned ioc,
@@ -33,19 +33,27 @@ static long compat_keyctl_instantiate_key_iov(
 	struct iovec iovstack[UIO_FASTIOV], *iov = iovstack;
 	long ret;
 
-	if (!_payload_iov || !ioc)
+	if (_payload_iov == 0 || ioc == 0)
 		goto no_payload;
 
 	ret = compat_rw_copy_check_uvector(WRITE, _payload_iov, ioc,
 					   ARRAY_SIZE(iovstack),
-					   iovstack, &iov);
+					   iovstack, &iov, 1);
 	if (ret < 0)
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+		return ret;
+#else
 		goto err;
+#endif
 	if (ret == 0)
 		goto no_payload_free;
 
 	ret = keyctl_instantiate_key_common(id, iov, ioc, ret, ringid);
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
+
+#else
 err:
+#endif
 	if (iov != iovstack)
 		kfree(iov);
 	return ret;
@@ -134,12 +142,6 @@ asmlinkage long compat_sys_keyctl(u32 option,
 	case KEYCTL_INSTANTIATE_IOV:
 		return compat_keyctl_instantiate_key_iov(
 			arg2, compat_ptr(arg3), arg4, arg5);
-
-	case KEYCTL_INVALIDATE:
-		return keyctl_invalidate_key(arg2);
-
-	case KEYCTL_GET_PERSISTENT:
-		return keyctl_get_persistent(arg2, arg3);
 
 	default:
 		return -EOPNOTSUPP;

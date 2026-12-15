@@ -18,6 +18,7 @@
 
 #include <linux/pci.h>
 #include <linux/of_platform.h>
+#include <linux/memblock.h>
 #include <asm/div64.h>
 #include <asm/mpic.h>
 #include <asm/swiotlb.h>
@@ -106,6 +107,42 @@
 	(c2 << AD_COMP_2_SHIFT) | (c1 << AD_COMP_1_SHIFT) | \
 	(c0 << AD_COMP_0_SHIFT) | (size << AD_PIXEL_S_SHIFT))
 
+/**
+ * p1022ds_get_pixel_format: return the Area Descriptor for a given pixel depth
+ *
+ * The Area Descriptor is a 32-bit value that determine which bits in each
+ * pixel are to be used for each color.
+ */
+static u32 p1022ds_get_pixel_format(enum fsl_diu_monitor_port port,
+				    unsigned int bits_per_pixel)
+{
+	switch (bits_per_pixel) {
+	case 32:
+		/* 0x88883316 */
+		return MAKE_AD(3, 2, 0, 1, 3, 8, 8, 8, 8);
+	case 24:
+		/* 0x88082219 */
+		return MAKE_AD(4, 0, 1, 2, 2, 0, 8, 8, 8);
+	case 16:
+		/* 0x65053118 */
+		return MAKE_AD(4, 2, 1, 0, 1, 5, 6, 5, 0);
+	default:
+		pr_err("fsl-diu: unsupported pixel depth %u\n", bits_per_pixel);
+		return 0;
+	}
+}
+
+/**
+ * p1022ds_set_gamma_table: update the gamma table, if necessary
+ *
+ * On some boards, the gamma table for some ports may need to be modified.
+ * This is not the case on the P1022DS, so we do nothing.
+*/
+static void p1022ds_set_gamma_table(enum fsl_diu_monitor_port port,
+				    char *gamma_table_base)
+{
+}
+
 struct fsl_law {
 	u32	lawbar;
 	u32	reserved1;
@@ -171,7 +208,6 @@ static void p1022ds_set_monitor_port(enum fsl_diu_monitor_port port)
 	u8 __iomem *lbc_lcs0_ba = NULL;
 	u8 __iomem *lbc_lcs1_ba = NULL;
 	phys_addr_t cs0_addr, cs1_addr;
-	u32 br0, or0, br1, or1;
 	const __be32 *iprop;
 	unsigned int num_laws;
 	u8 b;
@@ -179,13 +215,13 @@ static void p1022ds_set_monitor_port(enum fsl_diu_monitor_port port)
 	/* Map the global utilities registers. */
 	guts_node = of_find_compatible_node(NULL, NULL, "fsl,p1022-guts");
 	if (!guts_node) {
-		pr_err("p1022ds: missing global utilities device node\n");
+		pr_err("p1022ds: missing global utilties device node\n");
 		return;
 	}
 
 	guts = of_iomap(guts_node, 0);
 	if (!guts) {
-		pr_err("p1022ds: could not map global utilities device\n");
+		pr_err("p1022ds: could not map global utilties device\n");
 		goto exit;
 	}
 
@@ -213,77 +249,18 @@ static void p1022ds_set_monitor_port(enum fsl_diu_monitor_port port)
 		goto exit;
 	}
 
-	iprop = of_get_property(law_node, "fsl,num-laws", NULL);
+	iprop = of_get_property(law_node, "fsl,num-laws", 0);
 	if (!iprop) {
 		pr_err("p1022ds: LAW node is missing fsl,num-laws property\n");
 		goto exit;
 	}
 	num_laws = be32_to_cpup(iprop);
 
-	/*
-	 * Indirect mode requires both BR0 and BR1 to be set to "GPCM",
-	 * otherwise writes to these addresses won't actually appear on the
-	 * local bus, and so the PIXIS won't see them.
-	 *
-	 * In FCM mode, writes go to the NAND controller, which does not pass
-	 * them to the localbus directly.  So we force BR0 and BR1 into GPCM
-	 * mode, since we don't care about what's behind the localbus any
-	 * more.
-	 */
-	br0 = in_be32(&lbc->bank[0].br);
-	br1 = in_be32(&lbc->bank[1].br);
-	or0 = in_be32(&lbc->bank[0].or);
-	or1 = in_be32(&lbc->bank[1].or);
-
-	/* Make sure CS0 and CS1 are programmed */
-	if (!(br0 & BR_V) || !(br1 & BR_V)) {
-		pr_err("p1022ds: CS0 and/or CS1 is not programmed\n");
-		goto exit;
-	}
-
-	/*
-	 * Use the existing BRx/ORx values if it's already GPCM. Otherwise,
-	 * force the values to simple 32KB GPCM windows with the most
-	 * conservative timing.
-	 */
-	if ((br0 & BR_MSEL) != BR_MS_GPCM) {
-		br0 = (br0 & BR_BA) | BR_V;
-		or0 = 0xFFFF8000 | 0xFF7;
-		out_be32(&lbc->bank[0].br, br0);
-		out_be32(&lbc->bank[0].or, or0);
-	}
-	if ((br1 & BR_MSEL) != BR_MS_GPCM) {
-		br1 = (br1 & BR_BA) | BR_V;
-		or1 = 0xFFFF8000 | 0xFF7;
-		out_be32(&lbc->bank[1].br, br1);
-		out_be32(&lbc->bank[1].or, or1);
-	}
-
-	cs0_addr = lbc_br_to_phys(ecm, num_laws, br0);
-	if (!cs0_addr) {
-		pr_err("p1022ds: could not determine physical address for CS0"
-		       " (BR0=%08x)\n", br0);
-		goto exit;
-	}
-	cs1_addr = lbc_br_to_phys(ecm, num_laws, br1);
-	if (!cs1_addr) {
-		pr_err("p1022ds: could not determine physical address for CS1"
-		       " (BR1=%08x)\n", br1);
-		goto exit;
-	}
+	cs0_addr = lbc_br_to_phys(ecm, num_laws, in_be32(&lbc->bank[0].br));
+	cs1_addr = lbc_br_to_phys(ecm, num_laws, in_be32(&lbc->bank[1].br));
 
 	lbc_lcs0_ba = ioremap(cs0_addr, 1);
-	if (!lbc_lcs0_ba) {
-		pr_err("p1022ds: could not ioremap CS0 address %llx\n",
-		       (unsigned long long)cs0_addr);
-		goto exit;
-	}
 	lbc_lcs1_ba = ioremap(cs1_addr, 1);
-	if (!lbc_lcs1_ba) {
-		pr_err("p1022ds: could not ioremap CS1 address %llx\n",
-		       (unsigned long long)cs1_addr);
-		goto exit;
-	}
 
 	/* Make sure we're in indirect mode first. */
 	if ((in_be32(&guts->pmuxcr) & PMUXCR_ELBCDIU_MASK) !=
@@ -380,14 +357,14 @@ void p1022ds_set_pixel_clock(unsigned int pixclock)
 	/* Map the global utilities registers. */
 	guts_np = of_find_compatible_node(NULL, NULL, "fsl,p1022-guts");
 	if (!guts_np) {
-		pr_err("p1022ds: missing global utilities device node\n");
+		pr_err("p1022ds: missing global utilties device node\n");
 		return;
 	}
 
 	guts = of_iomap(guts_np, 0);
 	of_node_put(guts_np);
 	if (!guts) {
-		pr_err("p1022ds: could not map global utilities device\n");
+		pr_err("p1022ds: could not map global utilties device\n");
 		return;
 	}
 
@@ -442,6 +419,24 @@ void __init p1022_ds_pic_init(void)
 
 #if defined(CONFIG_FB_FSL_DIU) || defined(CONFIG_FB_FSL_DIU_MODULE)
 
+/*
+ * Disables a node in the device tree.
+ *
+ * This function is called before kmalloc() is available, so the 'new' object
+ * should be allocated in the global area.  The easiest way is to do that is
+ * to allocate one static local variable for each call to this function.
+ */
+static void __init disable_one_node(struct device_node *np, struct property *new)
+{
+	struct property *old;
+
+	old = of_find_property(np, new->name, NULL);
+	if (old)
+		prom_update_property(np, new, old);
+	else
+		prom_add_property(np, new);
+}
+
 /* TRUE if there is a "video=fslfb" command-line parameter. */
 static bool fslfb;
 
@@ -470,67 +465,62 @@ early_param("video", early_video_setup);
  */
 static void __init p1022_ds_setup_arch(void)
 {
+#ifdef CONFIG_PCI
+	struct device_node *np;
+#endif
+	dma_addr_t max = 0xffffffff;
+
 	if (ppc_md.progress)
 		ppc_md.progress("p1022_ds_setup_arch()", 0);
 
+#ifdef CONFIG_PCI
+	for_each_compatible_node(np, "pci", "fsl,p1022-pcie") {
+		struct resource rsrc;
+		struct pci_controller *hose;
+
+		of_address_to_resource(np, 0, &rsrc);
+
+		if ((rsrc.start & 0xfffff) == 0x8000)
+			fsl_add_bridge(np, 1);
+		else
+			fsl_add_bridge(np, 0);
+
+		hose = pci_find_hose_for_OF_device(np);
+		max = min(max, hose->dma_window_base_cur +
+			  hose->dma_window_size);
+	}
+#endif
+
 #if defined(CONFIG_FB_FSL_DIU) || defined(CONFIG_FB_FSL_DIU_MODULE)
+	diu_ops.get_pixel_format	= p1022ds_get_pixel_format;
+	diu_ops.set_gamma_table		= p1022ds_set_gamma_table;
 	diu_ops.set_monitor_port	= p1022ds_set_monitor_port;
 	diu_ops.set_pixel_clock		= p1022ds_set_pixel_clock;
 	diu_ops.valid_monitor_port	= p1022ds_valid_monitor_port;
 
 	/*
-	 * Disable the NOR and NAND flash nodes if there is video=fslfb...
-	 * command-line parameter.  When the DIU is active, the localbus is
-	 * unavailable, so we have to disable these nodes before the MTD
-	 * driver loads.
+	 * Disable the NOR flash node if there is video=fslfb... command-line
+	 * parameter.  When the DIU is active, NOR flash is unavailable, so we
+	 * have to disable the node before the MTD driver loads.
 	 */
 	if (fslfb) {
 		struct device_node *np =
 			of_find_compatible_node(NULL, NULL, "fsl,p1022-elbc");
 
 		if (np) {
-			struct device_node *np2;
-
-			of_node_get(np);
-			np2 = of_find_compatible_node(np, NULL, "cfi-flash");
-			if (np2) {
+			np = of_find_compatible_node(np, NULL, "cfi-flash");
+			if (np) {
 				static struct property nor_status = {
 					.name = "status",
 					.value = "disabled",
 					.length = sizeof("disabled"),
 				};
 
-				/*
-				 * of_update_property() is called before
-				 * kmalloc() is available, so the 'new' object
-				 * should be allocated in the global area.
-				 * The easiest way is to do that is to
-				 * allocate one static local variable for each
-				 * call to this function.
-				 */
 				pr_info("p1022ds: disabling %s node",
-					np2->full_name);
-				of_update_property(np2, &nor_status);
-				of_node_put(np2);
+					np->full_name);
+				disable_one_node(np, &nor_status);
+				of_node_put(np);
 			}
-
-			of_node_get(np);
-			np2 = of_find_compatible_node(np, NULL,
-						      "fsl,elbc-fcm-nand");
-			if (np2) {
-				static struct property nand_status = {
-					.name = "status",
-					.value = "disabled",
-					.length = sizeof("disabled"),
-				};
-
-				pr_info("p1022ds: disabling %s node",
-					np2->full_name);
-				of_update_property(np2, &nand_status);
-				of_node_put(np2);
-			}
-
-			of_node_put(np);
 		}
 
 	}
@@ -539,14 +529,18 @@ static void __init p1022_ds_setup_arch(void)
 
 	mpc85xx_smp_init();
 
-	fsl_pci_assign_primary();
-
-	swiotlb_detect_4g();
+#ifdef CONFIG_SWIOTLB
+	if (memblock_end_of_DRAM() > max) {
+		ppc_swiotlb_enable = 1;
+		set_pci_dma_ops(&swiotlb_dma_ops);
+		ppc_md.pci_dma_dev_setup = pci_dma_dev_setup_swiotlb;
+	}
+#endif
 
 	pr_info("Freescale P1022 DS reference board\n");
 }
 
-machine_arch_initcall(p1022_ds, mpc85xx_common_publish_devices);
+machine_device_initcall(p1022_ds, mpc85xx_common_publish_devices);
 
 machine_arch_initcall(p1022_ds, swiotlb_setup_bus_notifier);
 

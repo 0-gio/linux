@@ -5,6 +5,7 @@ platforms += ar7
 platforms += ath79
 platforms += bcm47xx
 platforms += bcm63xx
+platforms += bcm963xx
 platforms += cavium-octeon
 platforms += cobalt
 platforms += dec
@@ -14,13 +15,13 @@ platforms += jz4740
 platforms += lantiq
 platforms += lasat
 platforms += loongson
-platforms += loongson1
+platforms += mipssim
 platforms += mti-malta
-platforms += mti-sead3
 platforms += netlogic
-platforms += pmcs-msp71xx
+platforms += pmc-sierra
 platforms += pnx833x
-platforms += ralink
+platforms += pnx8550
+platforms += powertv
 platforms += rb532
 platforms += sgi-ip22
 platforms += sgi-ip27
@@ -29,6 +30,7 @@ platforms += sibyte
 platforms += sni
 platforms += txx9
 platforms += vr41xx
+platforms += wrppmc
 
 # include the platform specific files
 include $(patsubst %, $(srctree)/arch/mips/%/Platform, $(platforms))

@@ -6,33 +6,16 @@
 #include <linux/ceph/decode.h>
 
 #include <linux/xattr.h>
-#include <linux/posix_acl_xattr.h>
 #include <linux/slab.h>
 
 #define XATTR_CEPH_PREFIX "ceph."
 #define XATTR_CEPH_PREFIX_LEN (sizeof (XATTR_CEPH_PREFIX) - 1)
-
-static int __remove_xattr(struct ceph_inode_info *ci,
-			  struct ceph_inode_xattr *xattr);
-
-/*
- * List of handlers for synthetic system.* attributes. Other
- * attributes are handled directly.
- */
-const struct xattr_handler *ceph_xattr_handlers[] = {
-#ifdef CONFIG_CEPH_FS_POSIX_ACL
-	&posix_acl_access_xattr_handler,
-	&posix_acl_default_xattr_handler,
-#endif
-	NULL,
-};
 
 static bool ceph_is_valid_xattr(const char *name)
 {
 	return !strncmp(name, XATTR_CEPH_PREFIX, XATTR_CEPH_PREFIX_LEN) ||
 	       !strncmp(name, XATTR_SECURITY_PREFIX,
 			XATTR_SECURITY_PREFIX_LEN) ||
-	       !strncmp(name, XATTR_SYSTEM_PREFIX, XATTR_SYSTEM_PREFIX_LEN) ||
 	       !strncmp(name, XATTR_TRUSTED_PREFIX, XATTR_TRUSTED_PREFIX_LEN) ||
 	       !strncmp(name, XATTR_USER_PREFIX, XATTR_USER_PREFIX_LEN);
 }
@@ -46,93 +29,8 @@ struct ceph_vxattr {
 	size_t name_size;	/* strlen(name) + 1 (for '\0') */
 	size_t (*getxattr_cb)(struct ceph_inode_info *ci, char *val,
 			      size_t size);
-	bool readonly, hidden;
-	bool (*exists_cb)(struct ceph_inode_info *ci);
+	bool readonly;
 };
-
-/* layouts */
-
-static bool ceph_vxattrcb_layout_exists(struct ceph_inode_info *ci)
-{
-	size_t s;
-	char *p = (char *)&ci->i_layout;
-
-	for (s = 0; s < sizeof(ci->i_layout); s++, p++)
-		if (*p)
-			return true;
-	return false;
-}
-
-static size_t ceph_vxattrcb_layout(struct ceph_inode_info *ci, char *val,
-					size_t size)
-{
-	int ret;
-	struct ceph_fs_client *fsc = ceph_sb_to_client(ci->vfs_inode.i_sb);
-	struct ceph_osd_client *osdc = &fsc->client->osdc;
-	s64 pool = ceph_file_layout_pg_pool(ci->i_layout);
-	const char *pool_name;
-
-	dout("ceph_vxattrcb_layout %p\n", &ci->vfs_inode);
-	down_read(&osdc->map_sem);
-	pool_name = ceph_pg_pool_name_by_id(osdc->osdmap, pool);
-	if (pool_name)
-		ret = snprintf(val, size,
-		"stripe_unit=%lld stripe_count=%lld object_size=%lld pool=%s",
-		(unsigned long long)ceph_file_layout_su(ci->i_layout),
-		(unsigned long long)ceph_file_layout_stripe_count(ci->i_layout),
-	        (unsigned long long)ceph_file_layout_object_size(ci->i_layout),
-		pool_name);
-	else
-		ret = snprintf(val, size,
-		"stripe_unit=%lld stripe_count=%lld object_size=%lld pool=%lld",
-		(unsigned long long)ceph_file_layout_su(ci->i_layout),
-		(unsigned long long)ceph_file_layout_stripe_count(ci->i_layout),
-	        (unsigned long long)ceph_file_layout_object_size(ci->i_layout),
-		(unsigned long long)pool);
-
-	up_read(&osdc->map_sem);
-	return ret;
-}
-
-static size_t ceph_vxattrcb_layout_stripe_unit(struct ceph_inode_info *ci,
-					       char *val, size_t size)
-{
-	return snprintf(val, size, "%lld",
-			(unsigned long long)ceph_file_layout_su(ci->i_layout));
-}
-
-static size_t ceph_vxattrcb_layout_stripe_count(struct ceph_inode_info *ci,
-						char *val, size_t size)
-{
-	return snprintf(val, size, "%lld",
-	       (unsigned long long)ceph_file_layout_stripe_count(ci->i_layout));
-}
-
-static size_t ceph_vxattrcb_layout_object_size(struct ceph_inode_info *ci,
-					       char *val, size_t size)
-{
-	return snprintf(val, size, "%lld",
-	       (unsigned long long)ceph_file_layout_object_size(ci->i_layout));
-}
-
-static size_t ceph_vxattrcb_layout_pool(struct ceph_inode_info *ci,
-					char *val, size_t size)
-{
-	int ret;
-	struct ceph_fs_client *fsc = ceph_sb_to_client(ci->vfs_inode.i_sb);
-	struct ceph_osd_client *osdc = &fsc->client->osdc;
-	s64 pool = ceph_file_layout_pg_pool(ci->i_layout);
-	const char *pool_name;
-
-	down_read(&osdc->map_sem);
-	pool_name = ceph_pg_pool_name_by_id(osdc->osdmap, pool);
-	if (pool_name)
-		ret = snprintf(val, size, "%s", pool_name);
-	else
-		ret = snprintf(val, size, "%lld", (unsigned long long)pool);
-	up_read(&osdc->map_sem);
-	return ret;
-}
 
 /* directories */
 
@@ -185,43 +83,17 @@ static size_t ceph_vxattrcb_dir_rctime(struct ceph_inode_info *ci, char *val,
 			(long)ci->i_rctime.tv_nsec);
 }
 
-
 #define CEPH_XATTR_NAME(_type, _name)	XATTR_CEPH_PREFIX #_type "." #_name
-#define CEPH_XATTR_NAME2(_type, _name, _name2)	\
-	XATTR_CEPH_PREFIX #_type "." #_name "." #_name2
 
-#define XATTR_NAME_CEPH(_type, _name)					\
-	{								\
-		.name = CEPH_XATTR_NAME(_type, _name),			\
-		.name_size = sizeof (CEPH_XATTR_NAME(_type, _name)), \
-		.getxattr_cb = ceph_vxattrcb_ ## _type ## _ ## _name, \
-		.readonly = true,				\
-		.hidden = false,				\
-		.exists_cb = NULL,			\
-	}
-#define XATTR_LAYOUT_FIELD(_type, _name, _field)			\
-	{								\
-		.name = CEPH_XATTR_NAME2(_type, _name, _field),	\
-		.name_size = sizeof (CEPH_XATTR_NAME2(_type, _name, _field)), \
-		.getxattr_cb = ceph_vxattrcb_ ## _name ## _ ## _field, \
-		.readonly = false,				\
-		.hidden = true,			\
-		.exists_cb = ceph_vxattrcb_layout_exists,	\
-	}
+#define XATTR_NAME_CEPH(_type, _name) \
+		{ \
+			.name = CEPH_XATTR_NAME(_type, _name), \
+			.name_size = sizeof (CEPH_XATTR_NAME(_type, _name)), \
+			.getxattr_cb = ceph_vxattrcb_ ## _type ## _ ## _name, \
+			.readonly = true, \
+		}
 
 static struct ceph_vxattr ceph_dir_vxattrs[] = {
-	{
-		.name = "ceph.dir.layout",
-		.name_size = sizeof("ceph.dir.layout"),
-		.getxattr_cb = ceph_vxattrcb_layout,
-		.readonly = false,
-		.hidden = false,
-		.exists_cb = ceph_vxattrcb_layout_exists,
-	},
-	XATTR_LAYOUT_FIELD(dir, layout, stripe_unit),
-	XATTR_LAYOUT_FIELD(dir, layout, stripe_count),
-	XATTR_LAYOUT_FIELD(dir, layout, object_size),
-	XATTR_LAYOUT_FIELD(dir, layout, pool),
 	XATTR_NAME_CEPH(dir, entries),
 	XATTR_NAME_CEPH(dir, files),
 	XATTR_NAME_CEPH(dir, subdirs),
@@ -230,26 +102,44 @@ static struct ceph_vxattr ceph_dir_vxattrs[] = {
 	XATTR_NAME_CEPH(dir, rsubdirs),
 	XATTR_NAME_CEPH(dir, rbytes),
 	XATTR_NAME_CEPH(dir, rctime),
-	{ .name = NULL, 0 }	/* Required table terminator */
+	{ 0 }	/* Required table terminator */
 };
 static size_t ceph_dir_vxattrs_name_size;	/* total size of all names */
 
 /* files */
 
+static size_t ceph_vxattrcb_file_layout(struct ceph_inode_info *ci, char *val,
+				   size_t size)
+{
+	int ret;
+
+	ret = snprintf(val, size,
+		"chunk_bytes=%lld\nstripe_count=%lld\nobject_size=%lld\n",
+		(unsigned long long)ceph_file_layout_su(ci->i_layout),
+		(unsigned long long)ceph_file_layout_stripe_count(ci->i_layout),
+		(unsigned long long)ceph_file_layout_object_size(ci->i_layout));
+
+	if (ceph_file_layout_pg_preferred(ci->i_layout) >= 0) {
+		val += ret;
+		size -= ret;
+		ret += snprintf(val, size, "preferred_osd=%lld\n",
+			    (unsigned long long)ceph_file_layout_pg_preferred(
+				    ci->i_layout));
+	}
+
+	return ret;
+}
+
 static struct ceph_vxattr ceph_file_vxattrs[] = {
+	XATTR_NAME_CEPH(file, layout),
+	/* The following extended attribute name is deprecated */
 	{
-		.name = "ceph.file.layout",
-		.name_size = sizeof("ceph.file.layout"),
-		.getxattr_cb = ceph_vxattrcb_layout,
-		.readonly = false,
-		.hidden = false,
-		.exists_cb = ceph_vxattrcb_layout_exists,
+		.name = XATTR_CEPH_PREFIX "layout",
+		.name_size = sizeof (XATTR_CEPH_PREFIX "layout"),
+		.getxattr_cb = ceph_vxattrcb_file_layout,
+		.readonly = true,
 	},
-	XATTR_LAYOUT_FIELD(file, layout, stripe_unit),
-	XATTR_LAYOUT_FIELD(file, layout, stripe_count),
-	XATTR_LAYOUT_FIELD(file, layout, object_size),
-	XATTR_LAYOUT_FIELD(file, layout, pool),
-	{ .name = NULL, 0 }	/* Required table terminator */
+	{ 0 }	/* Required table terminator */
 };
 static size_t ceph_file_vxattrs_name_size;	/* total size of all names */
 
@@ -283,8 +173,7 @@ static size_t __init vxattrs_name_size(struct ceph_vxattr *vxattrs)
 	size_t size = 0;
 
 	for (vxattr = vxattrs; vxattr->name; vxattr++)
-		if (!vxattr->hidden)
-			size += vxattr->name_size;
+		size += vxattr->name_size;
 
 	return size;
 }
@@ -322,7 +211,8 @@ static struct ceph_vxattr *ceph_match_vxattr(struct inode *inode,
 static int __set_xattr(struct ceph_inode_info *ci,
 			   const char *name, int name_len,
 			   const char *val, int val_len,
-			   int flags, int update_xattr,
+			   int dirty,
+			   int should_free_name, int should_free_val,
 			   struct ceph_inode_xattr **newxattr)
 {
 	struct rb_node **p;
@@ -351,31 +241,12 @@ static int __set_xattr(struct ceph_inode_info *ci,
 		xattr = NULL;
 	}
 
-	if (update_xattr) {
-		int err = 0;
-		if (xattr && (flags & XATTR_CREATE))
-			err = -EEXIST;
-		else if (!xattr && (flags & XATTR_REPLACE))
-			err = -ENODATA;
-		if (err) {
-			kfree(name);
-			kfree(val);
-			return err;
-		}
-		if (update_xattr < 0) {
-			if (xattr)
-				__remove_xattr(ci, xattr);
-			kfree(name);
-			return 0;
-		}
-	}
-
 	if (!xattr) {
 		new = 1;
 		xattr = *newxattr;
 		xattr->name = name;
 		xattr->name_len = name_len;
-		xattr->should_free_name = update_xattr;
+		xattr->should_free_name = should_free_name;
 
 		ci->i_xattrs.count++;
 		dout("__set_xattr count=%d\n", ci->i_xattrs.count);
@@ -385,7 +256,7 @@ static int __set_xattr(struct ceph_inode_info *ci,
 		if (xattr->should_free_val)
 			kfree((void *)xattr->val);
 
-		if (update_xattr) {
+		if (should_free_name) {
 			kfree((void *)name);
 			name = xattr->name;
 		}
@@ -400,8 +271,8 @@ static int __set_xattr(struct ceph_inode_info *ci,
 		xattr->val = "";
 
 	xattr->val_len = val_len;
-	xattr->dirty = update_xattr;
-	xattr->should_free_val = (val && update_xattr);
+	xattr->dirty = dirty;
+	xattr->should_free_val = (val && should_free_val);
 
 	if (new) {
 		rb_link_node(&xattr->node, parent, p);
@@ -463,7 +334,7 @@ static int __remove_xattr(struct ceph_inode_info *ci,
 			  struct ceph_inode_xattr *xattr)
 {
 	if (!xattr)
-		return -ENODATA;
+		return -EOPNOTSUPP;
 
 	rb_erase(&xattr->node, &ci->i_xattrs.index);
 
@@ -595,7 +466,6 @@ start:
 			for (i = 0; i < numattr; i++)
 				kfree(xattrs[i]);
 			kfree(xattrs);
-			xattrs = NULL;
 			goto start;
 		}
 		err = -EIO;
@@ -609,7 +479,7 @@ start:
 			p += len;
 
 			err = __set_xattr(ci, name, namelen, val, len,
-					  0, 0, &xattrs[numattr]);
+					  0, 0, 0, &xattrs[numattr]);
 
 			if (err < 0)
 				goto bad;
@@ -698,9 +568,10 @@ void __ceph_build_xattrs_blob(struct ceph_inode_info *ci)
 	}
 }
 
-ssize_t __ceph_getxattr(struct inode *inode, const char *name, void *value,
+ssize_t ceph_getxattr(struct dentry *dentry, const char *name, void *value,
 		      size_t size)
 {
+	struct inode *inode = dentry->d_inode;
 	struct ceph_inode_info *ci = ceph_inode(inode);
 	int err;
 	struct ceph_inode_xattr *xattr;
@@ -711,10 +582,6 @@ ssize_t __ceph_getxattr(struct inode *inode, const char *name, void *value,
 
 	/* let's see if a virtual xattr was requested */
 	vxattr = ceph_match_vxattr(inode, name);
-	if (vxattr && !(vxattr->exists_cb && !vxattr->exists_cb(ci))) {
-		err = vxattr->getxattr_cb(ci, value, size);
-		return err;
-	}
 
 	spin_lock(&ci->i_ceph_lock);
 	dout("getxattr %p ver=%lld index_ver=%lld\n", inode,
@@ -733,6 +600,11 @@ ssize_t __ceph_getxattr(struct inode *inode, const char *name, void *value,
 
 	spin_lock(&ci->i_ceph_lock);
 
+	if (vxattr && vxattr->readonly) {
+		err = vxattr->getxattr_cb(ci, value, size);
+		goto out;
+	}
+
 	err = __build_xattrs(inode);
 	if (err < 0)
 		goto out;
@@ -740,8 +612,11 @@ ssize_t __ceph_getxattr(struct inode *inode, const char *name, void *value,
 get_xattr:
 	err = -ENODATA;  /* == ENOATTR */
 	xattr = __get_xattr(ci, name);
-	if (!xattr)
+	if (!xattr) {
+		if (vxattr)
+			err = vxattr->getxattr_cb(ci, value, size);
 		goto out;
+	}
 
 	err = -ERANGE;
 	if (size && size < xattr->val_len)
@@ -756,15 +631,6 @@ get_xattr:
 out:
 	spin_unlock(&ci->i_ceph_lock);
 	return err;
-}
-
-ssize_t ceph_getxattr(struct dentry *dentry, const char *name, void *value,
-		      size_t size)
-{
-	if (!strncmp(name, XATTR_SYSTEM_PREFIX, XATTR_SYSTEM_PREFIX_LEN))
-		return generic_getxattr(dentry, name, value, size);
-
-	return __ceph_getxattr(dentry->d_inode, name, value, size);
 }
 
 ssize_t ceph_listxattr(struct dentry *dentry, char *names, size_t size)
@@ -806,30 +672,23 @@ list_xattr:
 	vir_namelen = ceph_vxattrs_name_size(vxattrs);
 
 	/* adding 1 byte per each variable due to the null termination */
-	namelen = ci->i_xattrs.names_size + ci->i_xattrs.count;
+	namelen = vir_namelen + ci->i_xattrs.names_size + ci->i_xattrs.count;
 	err = -ERANGE;
-	if (size && vir_namelen + namelen > size)
+	if (size && namelen > size)
 		goto out;
 
-	err = namelen + vir_namelen;
+	err = namelen;
 	if (size == 0)
 		goto out;
 
 	names = __copy_xattr_names(ci, names);
 
 	/* virtual xattr names, too */
-	err = namelen;
-	if (vxattrs) {
+	if (vxattrs)
 		for (i = 0; vxattrs[i].name; i++) {
-			if (!vxattrs[i].hidden &&
-			    !(vxattrs[i].exists_cb &&
-			      !vxattrs[i].exists_cb(ci))) {
-				len = sprintf(names, "%s", vxattrs[i].name);
-				names += len + 1;
-				err += len + 1;
-			}
+			len = sprintf(names, "%s", vxattrs[i].name);
+			names += len + 1;
 		}
-	}
 
 out:
 	spin_unlock(&ci->i_ceph_lock);
@@ -871,9 +730,6 @@ static int ceph_sync_setxattr(struct dentry *dentry, const char *name,
 
 	dout("setxattr value=%.*s\n", (int)size, value);
 
-	if (!value)
-		flags |= CEPH_XATTR_REMOVE;
-
 	/* do request */
 	req = ceph_mdsc_create_request(mdsc, CEPH_MDS_OP_SETXATTR,
 				       USE_AUTH_MDS);
@@ -908,15 +764,15 @@ out:
 	return err;
 }
 
-int __ceph_setxattr(struct dentry *dentry, const char *name,
-			const void *value, size_t size, int flags)
+int ceph_setxattr(struct dentry *dentry, const char *name,
+		  const void *value, size_t size, int flags)
 {
 	struct inode *inode = dentry->d_inode;
 	struct ceph_vxattr *vxattr;
 	struct ceph_inode_info *ci = ceph_inode(inode);
 	int issued;
 	int err;
-	int dirty = 0;
+	int dirty;
 	int name_len = strlen(name);
 	int val_len = size;
 	char *newname = NULL;
@@ -924,16 +780,15 @@ int __ceph_setxattr(struct dentry *dentry, const char *name,
 	struct ceph_inode_xattr *xattr = NULL;
 	int required_blob_size;
 
+	if (ceph_snap(inode) != CEPH_NOSNAP)
+		return -EROFS;
+
 	if (!ceph_is_valid_xattr(name))
 		return -EOPNOTSUPP;
 
 	vxattr = ceph_match_vxattr(inode, name);
 	if (vxattr && vxattr->readonly)
 		return -EOPNOTSUPP;
-
-	/* pass any unhandled ceph.* xattrs through to the MDS */
-	if (!strncmp(name, XATTR_CEPH_PREFIX, XATTR_CEPH_PREFIX_LEN))
-		goto do_sync_unlocked;
 
 	/* preallocate memory for xattr name, value, index node */
 	err = -ENOMEM;
@@ -977,14 +832,12 @@ retry:
 		goto retry;
 	}
 
-	err = __set_xattr(ci, newname, name_len, newval, val_len,
-			  flags, value ? 1 : -1, &xattr);
+	err = __set_xattr(ci, newname, name_len, newval,
+			  val_len, 1, 1, 1, &xattr);
 
-	if (!err) {
-		dirty = __ceph_mark_dirty_caps(ci, CEPH_CAP_XATTR_EXCL);
-		ci->i_xattrs.dirty = true;
-		inode->i_ctime = CURRENT_TIME;
-	}
+	dirty = __ceph_mark_dirty_caps(ci, CEPH_CAP_XATTR_EXCL);
+	ci->i_xattrs.dirty = true;
+	inode->i_ctime = CURRENT_TIME;
 
 	spin_unlock(&ci->i_ceph_lock);
 	if (dirty)
@@ -993,25 +846,12 @@ retry:
 
 do_sync:
 	spin_unlock(&ci->i_ceph_lock);
-do_sync_unlocked:
 	err = ceph_sync_setxattr(dentry, name, value, size, flags);
 out:
 	kfree(newname);
 	kfree(newval);
 	kfree(xattr);
 	return err;
-}
-
-int ceph_setxattr(struct dentry *dentry, const char *name,
-		  const void *value, size_t size, int flags)
-{
-	if (ceph_snap(dentry->d_inode) != CEPH_NOSNAP)
-		return -EROFS;
-
-	if (!strncmp(name, XATTR_SYSTEM_PREFIX, XATTR_SYSTEM_PREFIX_LEN))
-		return generic_setxattr(dentry, name, value, size, flags);
-
-	return __ceph_setxattr(dentry, name, value, size, flags);
 }
 
 static int ceph_send_removexattr(struct dentry *dentry, const char *name)
@@ -1040,7 +880,7 @@ static int ceph_send_removexattr(struct dentry *dentry, const char *name)
 	return err;
 }
 
-int __ceph_removexattr(struct dentry *dentry, const char *name)
+int ceph_removexattr(struct dentry *dentry, const char *name)
 {
 	struct inode *inode = dentry->d_inode;
 	struct ceph_vxattr *vxattr;
@@ -1050,16 +890,15 @@ int __ceph_removexattr(struct dentry *dentry, const char *name)
 	int required_blob_size;
 	int dirty;
 
+	if (ceph_snap(inode) != CEPH_NOSNAP)
+		return -EROFS;
+
 	if (!ceph_is_valid_xattr(name))
 		return -EOPNOTSUPP;
 
 	vxattr = ceph_match_vxattr(inode, name);
 	if (vxattr && vxattr->readonly)
 		return -EOPNOTSUPP;
-
-	/* pass any unhandled ceph.* xattrs through to the MDS */
-	if (!strncmp(name, XATTR_CEPH_PREFIX, XATTR_CEPH_PREFIX_LEN))
-		goto do_sync_unlocked;
 
 	err = -ENOMEM;
 	spin_lock(&ci->i_ceph_lock);
@@ -1100,19 +939,8 @@ retry:
 	return err;
 do_sync:
 	spin_unlock(&ci->i_ceph_lock);
-do_sync_unlocked:
 	err = ceph_send_removexattr(dentry, name);
 out:
 	return err;
 }
 
-int ceph_removexattr(struct dentry *dentry, const char *name)
-{
-	if (ceph_snap(dentry->d_inode) != CEPH_NOSNAP)
-		return -EROFS;
-
-	if (!strncmp(name, XATTR_SYSTEM_PREFIX, XATTR_SYSTEM_PREFIX_LEN))
-		return generic_removexattr(dentry, name);
-
-	return __ceph_removexattr(dentry, name);
-}

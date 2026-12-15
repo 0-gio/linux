@@ -46,9 +46,9 @@ static int maxdatalen = 2048; // this is the default
 module_param(maxdatalen, int, 0444);
 MODULE_PARM_DESC(maxdatalen, "maximum bytes of data looked at by l7-filter");
 #ifdef CONFIG_NETFILTER_XT_MATCH_LAYER7_DEBUG
-	#define DPRINTK(format,args...) printk(format,##args)
+   #define DPRINTK(format,args...) printk(format,##args)
 #else
-	#define DPRINTK(format,args...)
+   #define DPRINTK(format,args...)
 #endif
 
 /* Number of packets whose data we look at.
@@ -65,21 +65,28 @@ DEFINE_SPINLOCK(l7_lock);
 
 static int total_acct_packets(struct nf_conn *ct)
 {
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 26)
-	BUG_ON(ct == NULL);
-	return (ct->counters[IP_CT_DIR_ORIGINAL].packets + ct->counters[IP_CT_DIR_REPLY].packets);
-#else
 	struct nf_conn_counter *acct;
 
 	BUG_ON(ct == NULL);
 	acct = nf_conn_acct_find(ct);
 	if (!acct)
 		return 0;
+#if 1
 	return (atomic64_read(&acct[IP_CT_DIR_ORIGINAL].packets) + atomic64_read(&acct[IP_CT_DIR_REPLY].packets));
+#else
+	else
+	{
+		unsigned long orig_pkt, reply_pkt;
+
+		orig_pkt = atomic64_read(&acct[IP_CT_DIR_ORIGINAL].packets);
+		reply_pkt = atomic64_read(&acct[IP_CT_DIR_REPLY].packets);
+printk("origpkt<%ld> replypkt<%ld>\n", orig_pkt, reply_pkt);        
+		return (orig_pkt + reply_pkt);
+	}
 #endif
 }
 
-#ifdef CONFIG_IP_NF_MATCH_LAYER7_DEBUG
+#ifdef CONFIG_NETFILTER_XT_MATCH_LAYER7_DEBUG
 /* Converts an unfriendly string into a friendly one by
 replacing unprintables with periods and all whitespace with " ". */
 static char * friendly_print(unsigned char * s)
@@ -89,7 +96,7 @@ static char * friendly_print(unsigned char * s)
 
 	if(!f) {
 		if (net_ratelimit())
-			printk(KERN_ERR "layer7: out of memory in "
+			pr_debug("layer7: out of memory in "
 					"friendly_print, bailing.\n");
 		return NULL;
 	}
@@ -114,7 +121,7 @@ static char dec2hex(int i)
 			break;
 		default:
 			if (net_ratelimit())
-				printk("layer7: Problem in dec2hex\n");
+				pr_debug("layer7: Problem in dec2hex\n");
 			return '\0';
 	}
 }
@@ -126,7 +133,7 @@ static char * hex_print(unsigned char * s)
 
 	if(!g) {
 	       if (net_ratelimit())
-			printk(KERN_ERR "layer7: out of memory in hex_print, "
+			pr_debug("layer7: out of memory in hex_print, "
 					"bailing.\n");
 	       return NULL;
 	}
@@ -143,7 +150,8 @@ static char * hex_print(unsigned char * s)
 #endif // DEBUG
 
 /* Use instead of regcomp.  As we expect to be seeing the same regexps over and
-over again, it make sense to cache the results. */
+*   over again, it make sense to cache the results. 
+*/
 static regexp * compile_and_cache(const char * regex_string, 
                                   const char * protocol)
 {
@@ -167,7 +175,7 @@ static regexp * compile_and_cache(const char * regex_string,
 
 	if(!tmp) {
 		if (net_ratelimit())
-			printk(KERN_ERR "layer7: out of memory in "
+			pr_debug("layer7: out of memory in "
 					"compile_and_cache, bailing.\n");
 		return NULL;
 	}
@@ -178,7 +186,7 @@ static regexp * compile_and_cache(const char * regex_string,
 
 	if(!tmp->regex_string || !tmp->pattern) {
 		if (net_ratelimit())
-			printk(KERN_ERR "layer7: out of memory in "
+			pr_debug("layer7: out of memory in "
 					"compile_and_cache, bailing.\n");
 		kfree(tmp->regex_string);
 		kfree(tmp->pattern);
@@ -196,17 +204,17 @@ static regexp * compile_and_cache(const char * regex_string,
 
 	/* copy the string and compile the regex */
 	len = strlen(regex_string);
-	DPRINTK("About to compile this: \"%s\"\n", regex_string);
 	node->pattern = regcomp((char *)regex_string, &len);
 	if ( !node->pattern ) {
-		if (net_ratelimit())
-			printk(KERN_ERR "layer7: Error compiling regexp "
+		//if (net_ratelimit())
+			pr_debug("layer7: Error compiling regexp "
 					"\"%s\" (%s)\n", 
 					regex_string, protocol);
 		/* pattern is now cached as NULL, so we won't try again. */
 	}
 
 	strcpy(node->regex_string, regex_string);
+
 	return node->pattern;
 }
 
@@ -242,7 +250,7 @@ static int app_data_offset(const struct sk_buff *skb)
 		return ip_hl + 8; /* ICMP header is 8 bytes */
 	} else {
 		if (net_ratelimit())
-			printk(KERN_ERR "layer7: tried to handle unknown "
+			pr_debug("layer7: tried to handle unknown "
 					"protocol!\n");
 		return ip_hl + 8; /* something reasonable */
 	}
@@ -258,20 +266,20 @@ static int match_no_append(struct nf_conn * conntrack,
 	/* If we're in here, throw the app data away */
 	if(master_conntrack->layer7.app_data != NULL) {
 
-	#ifdef CONFIG_IP_NF_MATCH_LAYER7_DEBUG
+#ifdef CONFIG_NETFILTER_XT_MATCH_LAYER7_DEBUG
 		if(!master_conntrack->layer7.app_proto) {
 			char * f = 
 			  friendly_print(master_conntrack->layer7.app_data);
 			char * g = 
 			  hex_print(master_conntrack->layer7.app_data);
-			DPRINTK("\nl7-filter gave up after %d bytes "
+			pr_debug("\nl7-filter gave up after %d bytes "
 				"(%d packets):\n%s\n",
 				strlen(f), total_acct_packets(master_conntrack), f);
 			kfree(f);
-			DPRINTK("In hex: %s\n", g);
+			pr_debug("In hex: %s\n", g);
 			kfree(g);
 		}
-	#endif
+#endif
 
 		kfree(master_conntrack->layer7.app_data);
 		master_conntrack->layer7.app_data = NULL; /* don't free again */
@@ -285,7 +293,7 @@ static int match_no_append(struct nf_conn * conntrack,
 			    GFP_ATOMIC);
 			if(!conntrack->layer7.app_proto){
 				if (net_ratelimit())
-					printk(KERN_ERR "layer7: out of memory "
+					pr_debug("layer7: out of memory "
 							"in match_no_append, "
 							"bailing.\n");
 				return 1;
@@ -298,13 +306,14 @@ static int match_no_append(struct nf_conn * conntrack,
 				info->protocol));
 	}
 	else {
-		/* If not classified, set to "unknown" to distinguish from
-		connections that are still being tested. */
+		/* If not classified even num_packets have been checked, 
+		*set to "unknown" to distinguish from
+		*connections that are still being tested. */
 		master_conntrack->layer7.app_proto = 
 			kmalloc(strlen("unknown")+1, GFP_ATOMIC);
 		if(!master_conntrack->layer7.app_proto){
 			if (net_ratelimit())
-				printk(KERN_ERR "layer7: out of memory in "
+				pr_debug("layer7: out of memory in "
 						"match_no_append, bailing.\n");
 			return 1;
 		}
@@ -314,35 +323,33 @@ static int match_no_append(struct nf_conn * conntrack,
 }
 
 /* add the new app data to the conntrack.  Return number of bytes added. */
-static int add_datastr(char *target, int offset, char *app_data, int len)
+static int add_data(struct nf_conn * master_conntrack,
+                    char * app_data, int appdatalen)
 {
 	int length = 0, i;
-	if (!target) return 0;
+	int oldlength = master_conntrack->layer7.app_data_len;
+
+	/* This is a fix for a race condition by Deti Fliegl. However, I'm not 
+	   clear on whether the race condition exists or whether this really 
+	   fixes it.  I might just be being dense... Anyway, if it's not really 
+	   a fix, all it does is waste a very small amount of time. */
+	if(!master_conntrack->layer7.app_data) return 0;
 
 	/* Strip nulls. Make everything lower case (our regex lib doesn't
 	do case insensitivity).  Add it to the end of the current data. */
- 	for(i = 0; i < maxdatalen-offset-1 && i < len; i++) {
+	for(i = 0; i < maxdatalen-oldlength-1 &&
+		   i < appdatalen; i++) {
 		if(app_data[i] != '\0') {
 			/* the kernel version of tolower mungs 'upper ascii' */
-			target[length+offset] =
+			master_conntrack->layer7.app_data[length+oldlength] =
 				isascii(app_data[i])? 
 					tolower(app_data[i]) : app_data[i];
 			length++;
 		}
 	}
-	target[length+offset] = '\0';
 
-	return length;
-}
-
-/* add the new app data to the conntrack.  Return number of bytes added. */
-static int add_data(struct nf_conn * master_conntrack,
-                    char * app_data, int appdatalen)
-{
-	int length;
-
-	length = add_datastr(master_conntrack->layer7.app_data, master_conntrack->layer7.app_data_len, app_data, appdatalen);
-	master_conntrack->layer7.app_data_len += length;
+	master_conntrack->layer7.app_data[length+oldlength] = '\0';
+	master_conntrack->layer7.app_data_len = length + oldlength;
 
 	return length;
 }
@@ -368,7 +375,7 @@ static int layer7_read_proc(char* page, char ** start, off_t off, int count,
                             int* eof, void * data)
 {
 	if(num_packets > 99 && net_ratelimit())
-		printk(KERN_ERR "layer7: NOT REACHED. num_packets too big\n");
+		pr_debug("layer7: NOT REACHED. num_packets too big\n");
 
 	page[0] = num_packets/10 + '0';
 	page[1] = num_packets%10 + '0';
@@ -388,7 +395,7 @@ static int layer7_write_proc(struct file* file, const char* buffer,
 
 	if(!foo){
 		if (net_ratelimit())
-			printk(KERN_ERR "layer7: out of memory, bailing. "
+			pr_debug("layer7: out of memory, bailing. "
 					"num_packets unchanged.\n");
 		return count;
 	}
@@ -404,45 +411,25 @@ static int layer7_write_proc(struct file* file, const char* buffer,
 	/* This has an arbitrary limit to make the math easier. I'm lazy.
 	But anyway, 99 is a LOT! If you want more, you're doing it wrong! */
 	if(num_packets > 99) {
-		printk(KERN_WARNING "layer7: num_packets can't be > 99.\n");
+		pr_debug("layer7: num_packets can't be > 99.\n");
 		num_packets = 99;
 	} else if(num_packets < 1) {
-		printk(KERN_WARNING "layer7: num_packets can't be < 1.\n");
+		pr_debug("layer7: num_packets can't be < 1.\n");
 		num_packets = 1;
 	}
 
 	return count;
 }
 
-static bool
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35)
-match(const struct sk_buff *skbin, struct xt_action_param *par)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
-match(const struct sk_buff *skbin, const struct xt_match_param *par)
-#else
-match(const struct sk_buff *skbin,
-      const struct net_device *in,
-      const struct net_device *out,
-      const struct xt_match *match,
-      const void *matchinfo,
-      int offset,
-      unsigned int protoff,
-      bool *hotdrop)
-#endif
+static bool l7_mt4(const struct sk_buff *skbin, 
+                   struct xt_action_param *par)
 {
 	/* sidestep const without getting a compiler warning... */
 	struct sk_buff * skb = (struct sk_buff *)skbin; 
-
-	const struct xt_layer7_info * info = 
-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
-		par->matchinfo;
-	#else
-		matchinfo;
-	#endif
-
+	const struct xt_layer7_info * info = par->matchinfo;
 	enum ip_conntrack_info master_ctinfo, ctinfo;
 	struct nf_conn *master_conntrack, *conntrack;
-	unsigned char *app_data, *tmp_data;
+	unsigned char * app_data;
 	unsigned int pattern_result, appdatalen;
 	regexp * comppattern;
 
@@ -450,28 +437,31 @@ match(const struct sk_buff *skbin,
 	spin_lock_bh(&l7_lock);
 
 	if(!can_handle(skb)){
-		DPRINTK("layer7: This is some protocol I can't handle.\n");
+		pr_debug("layer7: This is some protocol I can't handle. skb(%p)\n", skb);
 		spin_unlock_bh(&l7_lock);
-		return info->invert;
+		return (bool)(info->invert);
 	}
 
 	/* Treat parent & all its children together as one connection, except
-	for the purpose of setting conntrack->layer7.app_proto in the actual
-	connection. This makes /proc/net/ip_conntrack more satisfying. */
+	*   for the purpose of setting conntrack->layer7.app_proto in the actual
+	*   connection. This makes /proc/net/ip_conntrack more satisfying. 
+	*/
 	if(!(conntrack = nf_ct_get(skb, &ctinfo)) ||
 	   !(master_conntrack=nf_ct_get(skb,&master_ctinfo))){
-		DPRINTK("layer7: couldn't get conntrack.\n");
+		pr_debug("layer7: couldn't get conntrack. skb(%p)\n", skb);
 		spin_unlock_bh(&l7_lock);
-		return info->invert;
+		return (bool)(info->invert);
 	}
 
 	/* Try to get a master conntrack (and its master etc) for FTP, etc. */
 	while (master_ct(master_conntrack) != NULL)
 		master_conntrack = master_ct(master_conntrack);
 
-	/* if we've classified it or seen too many packets */
-	if(!info->pkt && (total_acct_packets(master_conntrack) > num_packets ||
-	   master_conntrack->layer7.app_proto)) {
+	/* if we've classified it or seen too many packets or mast conntrack has its 
+	*   protocol name
+	*/
+	if(total_acct_packets(master_conntrack) > num_packets ||
+	   master_conntrack->layer7.app_proto) {
 
 		pattern_result = match_no_append(conntrack, master_conntrack, 
 						 ctinfo, master_ctinfo, info);
@@ -484,16 +474,16 @@ match(const struct sk_buff *skbin,
 		skb->cb[0] = 1; /* marking it seen here's probably irrelevant */
 
 		spin_unlock_bh(&l7_lock);
-		return (pattern_result ^ info->invert);
+		return (bool)(pattern_result ^ info->invert);
 	}
 
 	if(skb_is_nonlinear(skb)){
 		if(skb_linearize(skb) != 0){
 			if (net_ratelimit())
-				printk(KERN_ERR "layer7: failed to linearize "
+				pr_debug("layer7: failed to linearize "
 						"packet, bailing.\n");
 			spin_unlock_bh(&l7_lock);
-			return info->invert;
+			return (bool)(info->invert);
 		}
 	}
 
@@ -504,25 +494,6 @@ match(const struct sk_buff *skbin,
 	/* the return value gets checked later, when we're ready to use it */
 	comppattern = compile_and_cache(info->pattern, info->protocol);
 
-	if (info->pkt) {
-		tmp_data = kmalloc(maxdatalen, GFP_ATOMIC);
-		if(!tmp_data){
-			if (net_ratelimit())
-				printk(KERN_ERR "layer7: out of memory in match, bailing.\n");
-			return info->invert;
-		}
-
-		tmp_data[0] = '\0';
-		add_datastr(tmp_data, 0, app_data, appdatalen);
-		pattern_result = ((comppattern && regexec(comppattern, tmp_data)) ? 1 : 0);
-
-		kfree(tmp_data);
-		tmp_data = NULL;
-		spin_unlock_bh(&l7_lock);
-
-		return (pattern_result ^ info->invert);
-	}
-
 	/* On the first packet of a connection, allocate space for app data */
 	if(total_acct_packets(master_conntrack) == 1 && !skb->cb[0] && 
 	   !master_conntrack->layer7.app_data){
@@ -530,10 +501,10 @@ match(const struct sk_buff *skbin,
 			kmalloc(maxdatalen, GFP_ATOMIC);
 		if(!master_conntrack->layer7.app_data){
 			if (net_ratelimit())
-				printk(KERN_ERR "layer7: out of memory in "
-						"match, bailing.\n");
+				pr_debug("layer7: out of memory in "
+						"l7_mt4, bailing.\n");
 			spin_unlock_bh(&l7_lock);
-			return info->invert;
+			return (bool)(info->invert);
 		}
 
 		master_conntrack->layer7.app_data[0] = '\0';
@@ -543,7 +514,7 @@ match(const struct sk_buff *skbin,
 	the beginning of a connection */
 	if(master_conntrack->layer7.app_data == NULL){
 		spin_unlock_bh(&l7_lock);
-		return info->invert; /* unmatched */
+		return (bool)(info->invert); /* unmatched */
 	}
 
 	if(!skb->cb[0]){
@@ -554,7 +525,7 @@ match(const struct sk_buff *skbin,
 			skb->cb[0] = 1;
 			/* Didn't match before, not going to match now */
 			spin_unlock_bh(&l7_lock);
-			return info->invert;
+			return (bool)(info->invert);
 		}
 	}
 
@@ -566,13 +537,19 @@ match(const struct sk_buff *skbin,
 	haven't yet classified the connection. */
 	} else if(!strcmp(info->protocol, "unset")) {
 		pattern_result = 2;
-		DPRINTK("layer7: matched unset: not yet classified "
+		pr_debug("layer7: matched unset: not yet classified "
 			"(%d/%d packets)\n",
                         total_acct_packets(master_conntrack), num_packets);
 	/* If the regexp failed to compile, don't bother running it */
 	} else if(comppattern && 
 		  regexec(comppattern, master_conntrack->layer7.app_data)){
-		DPRINTK("layer7: matched %s\n", info->protocol);
+		char tmp_commpattern[21];
+		char tmp_app_data[21];
+
+		memcpy(tmp_commpattern, comppattern, 20);
+		tmp_commpattern[20] = '\0';
+		memcpy(tmp_app_data, master_conntrack->layer7.app_data, 20);
+		tmp_app_data[20] 	= '\0';
 		pattern_result = 1;
 	} else pattern_result = 0;
 
@@ -581,10 +558,10 @@ match(const struct sk_buff *skbin,
 			kmalloc(strlen(info->protocol)+1, GFP_ATOMIC);
 		if(!master_conntrack->layer7.app_proto){
 			if (net_ratelimit())
-				printk(KERN_ERR "layer7: out of memory in "
-						"match, bailing.\n");
+				pr_debug("layer7: out of memory in "
+						"l7_mt4, bailing.\n");
 			spin_unlock_bh(&l7_lock);
-			return (pattern_result ^ info->invert);
+			return (bool)(pattern_result ^ info->invert);
 		}
 		strcpy(master_conntrack->layer7.app_proto, info->protocol);
 	} else if(pattern_result > 1) { /* cleanup from "unset" */
@@ -595,64 +572,22 @@ match(const struct sk_buff *skbin,
 	skb->cb[0] = 1;
 
 	spin_unlock_bh(&l7_lock);
-	return (pattern_result ^ info->invert);
+	return (bool)(pattern_result ^ info->invert);
 }
 
-// load nf_conntrack_ipv4
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35)
-static int
-#else
-static bool
-#endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
-check(const struct xt_mtchk_param *par)
+static void l7_destroy(const struct xt_mtdtor_param *par)
 {
-        if (nf_ct_l3proto_try_module_get(par->match->family) < 0) {
-                printk(KERN_WARNING "can't load conntrack support for "
-                                    "proto=%d\n", par->match->family);
-#else
-check(const char *tablename, const void *inf,
-		 const struct xt_match *match, void *matchinfo,
-		 unsigned int hook_mask)
-{
-        if (nf_ct_l3proto_try_module_get(match->family) < 0) {
-                printk(KERN_WARNING "can't load conntrack support for "
-                                    "proto=%d\n", match->family);
-#endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35)
-		return -EINVAL;
-	}
-	return 0;
-#else
-                return 0;
-        }
-	return 1;
-#endif
+	nf_ct_l3proto_module_put(par->match->family);
 }
 
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
-	static void destroy(const struct xt_mtdtor_param *par)
-	{
-		nf_ct_l3proto_module_put(par->match->family);
-	}
-#else
-	static void destroy(const struct xt_match *match, void *matchinfo)
-	{
-		nf_ct_l3proto_module_put(match->family);
-	}
-#endif
-
-static struct xt_match xt_layer7_match[] __read_mostly = {
-{
-	.name		= "layer7",
-	.family		= AF_INET,
-	.checkentry	= check,
-	.match		= match,
-	.destroy	= destroy,
-	.matchsize	= sizeof(struct xt_layer7_info),
-	.me		= THIS_MODULE
-}
+static struct xt_match l7_mt_reg __read_mostly = {
+		.name		= "layer7",
+		.revision   = 0,
+		.family     = NFPROTO_IPV4,
+		.match		= l7_mt4,
+		.destroy	= l7_destroy,
+		.matchsize	= sizeof(struct xt_layer7_info),
+		.me		    = THIS_MODULE,
 };
 
 static void layer7_cleanup_proc(void)
@@ -675,25 +610,24 @@ static int __init xt_layer7_init(void)
 
 	layer7_init_proc();
 	if(maxdatalen < 1) {
-		printk(KERN_WARNING "layer7: maxdatalen can't be < 1, "
+		pr_debug("layer7: maxdatalen can't be < 1, "
 			"using 1\n");
 		maxdatalen = 1;
 	}
 	/* This is not a hard limit.  It's just here to prevent people from
 	bringing their slow machines to a grinding halt. */
 	else if(maxdatalen > 65536) {
-		printk(KERN_WARNING "layer7: maxdatalen can't be > 65536, "
+		pr_debug("layer7: maxdatalen can't be > 65536, "
 			"using 65536\n");
 		maxdatalen = 65536;
 	}
-	return xt_register_matches(xt_layer7_match,
-				   ARRAY_SIZE(xt_layer7_match));
+	return xt_register_match(&l7_mt_reg);
 }
 
 static void __exit xt_layer7_fini(void)
 {
 	layer7_cleanup_proc();
-	xt_unregister_matches(xt_layer7_match, ARRAY_SIZE(xt_layer7_match));
+	xt_unregister_match(&l7_mt_reg);
 }
 
 module_init(xt_layer7_init);

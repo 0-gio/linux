@@ -13,11 +13,14 @@
 #include <linux/linkage.h>
 #include <linux/init.h>
 #include <asm/assembler.h>
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 #include <asm/errno.h>
+#endif
 #include <asm/unwind.h>
 
 #include "proc-macros.S"
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 /*
  * The secondary kernel init calls v7_flush_dcache_all before it enables
  * the L1; however, the L1 comes out of reset in an undefined state, so
@@ -63,6 +66,7 @@ ENTRY(v7_invalidate_l1)
        isb
        mov     pc, lr
 ENDPROC(v7_invalidate_l1)
+#endif
 
 /*
  *	v7_flush_icache_all()
@@ -79,6 +83,7 @@ ENTRY(v7_flush_icache_all)
 	mov	pc, lr
 ENDPROC(v7_flush_icache_all)
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
  /*
  *     v7_flush_dcache_louis()
  *
@@ -106,6 +111,7 @@ ENTRY(v7_flush_dcache_louis)
 	mov	r10, #0				@ r10 (starting level) = 0
 	b	flush_levels			@ start flushing cache levels
 ENDPROC(v7_flush_dcache_louis)
+#endif
 
 /*
  *	v7_flush_dcache_all()
@@ -123,7 +129,11 @@ ENTRY(v7_flush_dcache_all)
 	mov	r3, r3, lsr #23			@ left align loc bit field
 	beq	finished			@ if loc is 0, then no need to clean
 	mov	r10, #0				@ start clean at cache level 0
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 flush_levels:
+#else
+loop1:
+#endif
 	add	r2, r10, r10, lsr #1		@ work out 3x current cache level
 	mov	r1, r0, lsr r2			@ extract cache type bits from clidr
 	and	r1, r1, #7			@ mask of the bits for current cache only
@@ -145,24 +155,42 @@ flush_levels:
 	clz	r5, r4				@ find bit position of way size increment
 	ldr	r7, =0x7fff
 	ands	r7, r7, r1, lsr #13		@ extract max number of the index size
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 loop1:
-	mov	r9, r7				@ create working copy of max index
+#else
 loop2:
- ARM(	orr	r11, r10, r4, lsl r5	)	@ factor way and cache number into r11
- THUMB(	lsl	r6, r4, r5		)
+#endif
+	mov	r9, r4				@ create working copy of max way size
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+loop2:
+#else
+loop3:
+#endif
+ ARM(	orr	r11, r10, r9, lsl r5	)	@ factor way and cache number into r11
+ THUMB(	lsl	r6, r9, r5		)
  THUMB(	orr	r11, r10, r6		)	@ factor way and cache number into r11
- ARM(	orr	r11, r11, r9, lsl r2	)	@ factor index number into r11
- THUMB(	lsl	r6, r9, r2		)
+ ARM(	orr	r11, r11, r7, lsl r2	)	@ factor index number into r11
+ THUMB(	lsl	r6, r7, r2		)
  THUMB(	orr	r11, r11, r6		)	@ factor index number into r11
 	mcr	p15, 0, r11, c7, c14, 2		@ clean & invalidate by set/way
-	subs	r9, r9, #1			@ decrement the index
+	subs	r9, r9, #1			@ decrement the way
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 	bge	loop2
-	subs	r4, r4, #1			@ decrement the way
+	subs	r7, r7, #1			@ decrement the index
 	bge	loop1
+#else
+	bge	loop3
+	subs	r7, r7, #1			@ decrement the index
+	bge	loop2
+#endif
 skip:
 	add	r10, r10, #2			@ increment cache number
 	cmp	r3, r10
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 	bgt	flush_levels
+#else
+	bgt	loop1
+#endif
 finished:
 	mov	r10, #0				@ swith back to cache level 0
 	mcr	p15, 2, r10, c0, c0, 0		@ select current cache level in cssr
@@ -194,6 +222,7 @@ ENTRY(v7_flush_kern_cache_all)
 	mov	pc, lr
 ENDPROC(v7_flush_kern_cache_all)
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
  /*
  *     v7_flush_kern_cache_louis(void)
  *
@@ -211,6 +240,7 @@ ENTRY(v7_flush_kern_cache_louis)
  THUMB(	ldmfd	sp!, {r4-r7, r9-r11, lr}	)
 	mov	pc, lr
 ENDPROC(v7_flush_kern_cache_louis)
+#endif
 
 /*
  *	v7_flush_cache_all()
@@ -282,7 +312,11 @@ ENTRY(v7_coherent_user_range)
 	add	r12, r12, r2
 	cmp	r12, r1
 	blo	1b
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 	dsb	ishst
+#else
+	dsb
+#endif
 	icache_line_size r2, r3
 	sub	r3, r2, #1
 	bic	r12, r0, r3
@@ -291,13 +325,19 @@ ENTRY(v7_coherent_user_range)
 	add	r12, r12, r2
 	cmp	r12, r1
 	blo	2b
+3:
 	mov	r0, #0
 	ALT_SMP(mcr	p15, 0, r0, c7, c1, 6)	@ invalidate BTB Inner Shareable
 	ALT_UP(mcr	p15, 0, r0, c7, c5, 6)	@ invalidate BTB
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 	dsb	ishst
+#else
+	dsb
+#endif
 	isb
 	mov	pc, lr
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
 /*
  * Fault handling for the cache operation above. If the virtual address in r0
  * isn't mapped, fail with -EFAULT.
@@ -308,6 +348,17 @@ ENTRY(v7_coherent_user_range)
 #endif
 	mov	r0, #-EFAULT
 	mov	pc, lr
+#else
+/*
+ * Fault handling for the cache operation above. If the virtual address in r0
+ * isn't mapped, just try the next page.
+ */
+9001:
+	mov	r12, r12, lsr #12
+	mov	r12, r12, lsl #12
+	add	r12, r12, #4096
+	b	3b
+#endif
  UNWIND(.fnend		)
 ENDPROC(v7_coherent_kern_range)
 ENDPROC(v7_coherent_user_range)
@@ -335,7 +386,11 @@ ENTRY(v7_flush_kern_dcache_area)
 	add	r0, r0, r2
 	cmp	r0, r1
 	blo	1b
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
+	issue_mega_barrier
+#else
 	dsb
+#endif
 	mov	pc, lr
 ENDPROC(v7_flush_kern_dcache_area)
 
@@ -390,7 +445,11 @@ v7_dma_clean_range:
 	add	r0, r0, r2
 	cmp	r0, r1
 	blo	1b
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
+	issue_mega_barrier
+#else
 	dsb
+#endif
 	mov	pc, lr
 ENDPROC(v7_dma_clean_range)
 
@@ -412,7 +471,11 @@ ENTRY(v7_dma_flush_range)
 	add	r0, r0, r2
 	cmp	r0, r1
 	blo	1b
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
+	issue_mega_barrier
+#else
 	dsb
+#endif
 	mov	pc, lr
 ENDPROC(v7_dma_flush_range)
 

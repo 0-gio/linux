@@ -1,3 +1,4 @@
+if BCM_KF_ANDROID
 #
 # yaffs file system configurations
 #
@@ -6,6 +7,7 @@ config YAFFS_FS
 	tristate "yaffs2 file system support"
 	default n
 	depends on MTD_BLOCK
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	select YAFFS_YAFFS1
 	select YAFFS_YAFFS2
 	help
@@ -23,6 +25,7 @@ config YAFFS_FS
 config YAFFS_YAFFS1
 	bool "512 byte / page devices"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default y
 	help
 	  Enable yaffs1 support -- yaffs for 512 byte / page devices
@@ -34,6 +37,7 @@ config YAFFS_YAFFS1
 config YAFFS_9BYTE_TAGS
 	bool "Use older-style on-NAND data format with pageStatus byte"
 	depends on YAFFS_YAFFS1
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 
@@ -51,6 +55,7 @@ config YAFFS_9BYTE_TAGS
 config YAFFS_DOES_ECC
 	bool "Lets yaffs do its own ECC"
 	depends on YAFFS_FS && YAFFS_YAFFS1 && !YAFFS_9BYTE_TAGS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	  This enables yaffs to use its own ECC functions instead of using
@@ -61,6 +66,7 @@ config YAFFS_DOES_ECC
 config YAFFS_ECC_WRONG_ORDER
 	bool "Use the same ecc byte order as Steven Hill's nand_ecc.c"
 	depends on YAFFS_FS && YAFFS_DOES_ECC && !YAFFS_9BYTE_TAGS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	  This makes yaffs_ecc.c use the same ecc byte order as Steven
@@ -72,6 +78,7 @@ config YAFFS_ECC_WRONG_ORDER
 config YAFFS_YAFFS2
 	bool "2048 byte (or larger) / page devices"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default y
 	help
 	  Enable yaffs2 support -- yaffs for >= 2K bytes per page devices
@@ -81,6 +88,7 @@ config YAFFS_YAFFS2
 config YAFFS_AUTO_YAFFS2
 	bool "Autoselect yaffs2 format"
 	depends on YAFFS_YAFFS2
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default y
 	help
 	  Without this, you need to explicitely use yaffs2 as the file
@@ -93,6 +101,7 @@ config YAFFS_AUTO_YAFFS2
 config YAFFS_DISABLE_TAGS_ECC
 	bool "Disable yaffs from doing ECC on tags by default"
 	depends on YAFFS_FS && YAFFS_YAFFS2
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	  This defaults yaffs to using its own ECC calculations on tags instead of
@@ -105,6 +114,7 @@ config YAFFS_DISABLE_TAGS_ECC
 config YAFFS_ALWAYS_CHECK_CHUNK_ERASED
 	bool "Force chunk erase check"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
           Normally yaffs only checks chunks before writing until an erased
@@ -123,6 +133,7 @@ config YAFFS_ALWAYS_CHECK_CHUNK_ERASED
 config YAFFS_EMPTY_LOST_AND_FOUND
 	bool "Empty lost and found on boot"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	  If this is enabled then the contents of lost and found is
@@ -133,6 +144,7 @@ config YAFFS_EMPTY_LOST_AND_FOUND
 config YAFFS_DISABLE_BLOCK_REFRESHING
 	bool "Disable yaffs2 block refreshing"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	 If this is set, then block refreshing is disabled.
@@ -145,6 +157,7 @@ config YAFFS_DISABLE_BLOCK_REFRESHING
 config YAFFS_DISABLE_BACKGROUND
 	bool "Disable yaffs2 background processing"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	 If this is set, then background processing is disabled.
@@ -155,6 +168,7 @@ config YAFFS_DISABLE_BACKGROUND
 config YAFFS_DISABLE_BAD_BLOCK_MARKING
 	bool "Disable yaffs2 bad block marking"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default n
 	help
 	 Useful during early flash bring up to prevent problems causing
@@ -165,7 +179,11 @@ config YAFFS_DISABLE_BAD_BLOCK_MARKING
 config YAFFS_XATTR
 	bool "Enable yaffs2 xattr support"
 	depends on YAFFS_FS
+	depends on BCM_KF_ANDROID && BCM_ANDROID
 	default y
 	help
 	 If this is set then yaffs2 will provide xattr support.
 	 If unsure, say Y.
+
+endif
+

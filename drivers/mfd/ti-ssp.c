@@ -32,7 +32,6 @@
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/io.h>
-#include <linux/sched.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/ti_ssp.h>
 
@@ -316,10 +315,10 @@ static irqreturn_t ti_ssp_interrupt(int irq, void *dev_data)
 	return IRQ_HANDLED;
 }
 
-static int ti_ssp_probe(struct platform_device *pdev)
+static int __devinit ti_ssp_probe(struct platform_device *pdev)
 {
 	static struct ti_ssp *ssp;
-	const struct ti_ssp_data *pdata = dev_get_platdata(&pdev->dev);
+	const struct ti_ssp_data *pdata = pdev->dev.platform_data;
 	int error = 0, prediv = 0xff, id;
 	unsigned long sysclk;
 	struct device *dev = &pdev->dev;
@@ -410,9 +409,10 @@ static int ti_ssp_probe(struct platform_device *pdev)
 		cells[id].id		= id;
 		cells[id].name		= data->dev_name;
 		cells[id].platform_data	= data->pdata;
+		cells[id].data_size	= data->pdata_size;
 	}
 
-	error = mfd_add_devices(dev, 0, cells, 2, NULL, 0, NULL);
+	error = mfd_add_devices(dev, 0, cells, 2, NULL, 0);
 	if (error < 0) {
 		dev_err(dev, "cannot add mfd cells\n");
 		goto error_enable;
@@ -433,7 +433,7 @@ error_res:
 	return error;
 }
 
-static int ti_ssp_remove(struct platform_device *pdev)
+static int __devexit ti_ssp_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct ti_ssp *ssp = dev_get_drvdata(dev);
@@ -445,12 +445,13 @@ static int ti_ssp_remove(struct platform_device *pdev)
 	iounmap(ssp->regs);
 	release_mem_region(ssp->res->start, resource_size(ssp->res));
 	kfree(ssp);
+	dev_set_drvdata(dev, NULL);
 	return 0;
 }
 
 static struct platform_driver ti_ssp_driver = {
 	.probe		= ti_ssp_probe,
-	.remove		= ti_ssp_remove,
+	.remove		= __devexit_p(ti_ssp_remove),
 	.driver		= {
 		.name	= "ti-ssp",
 		.owner	= THIS_MODULE,
