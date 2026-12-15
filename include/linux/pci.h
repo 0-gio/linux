@@ -945,6 +945,11 @@ static inline int pci_proc_domain(struct pci_bus *bus)
 }
 #endif /* CONFIG_PCI_DOMAINS */
 
+/* some architectures require additional setup to direct VGA traffic */
+typedef int (*arch_set_vga_state_t)(struct pci_dev *pdev, bool decode,
+		      unsigned int command_bits, bool change_bridge);
+extern void pci_register_set_vga_state(arch_set_vga_state_t func);
+
 #else /* CONFIG_PCI is not enabled */
 
 /*
@@ -1228,7 +1233,11 @@ enum pci_fixup_pass {
 			suspend##vendor##device##hook, vendor, device, hook)
 
 
+#ifdef CONFIG_ATH_2X8
+#define pci_fixup_device(...)	/* nothing */
+#else
 void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev);
+#endif
 
 void __iomem *pcim_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen);
 void pcim_iounmap(struct pci_dev *pdev, void __iomem *addr);

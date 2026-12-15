@@ -2,10 +2,14 @@
 # Makefile for the PCI bus specific drivers.
 #
 
-obj-y		+= access.o bus.o probe.o remove.o pci.o quirks.o \
-			pci-driver.o search.o pci-sysfs.o rom.o setup-res.o \
+obj-y		+= access.o bus.o probe.o remove.o pci.o  \
+			pci-driver.o search.o rom.o setup-res.o \
 			irq.o
+
+ifneq ($(CONFIG_ATH_2X8),y)
+obj-y += pci-sysfs.o quirks.o rom.o
 obj-$(CONFIG_PROC_FS) += proc.o
+endif
 obj-$(CONFIG_SYSFS) += slot.o
 
 obj-$(CONFIG_PCI_LEGACY) += legacy.o
@@ -59,6 +63,8 @@ obj-$(CONFIG_HOTPLUG) += setup-bus.o
 obj-$(CONFIG_PCI_SYSCALL) += syscall.o
 
 obj-$(CONFIG_PCI_STUB) += pci-stub.o
+
+obj-$(CONFIG_PCI_EP) += ath_pci_tgt.o
 
 ifeq ($(CONFIG_PCI_DEBUG),y)
 EXTRA_CFLAGS += -DDEBUG

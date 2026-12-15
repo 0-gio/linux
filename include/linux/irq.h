@@ -219,7 +219,7 @@ extern struct irq_desc irq_desc[NR_IRQS];
 #ifdef CONFIG_NUMA_IRQ_DESC
 extern struct irq_desc *move_irq_desc(struct irq_desc *old_desc, int node);
 #else
-static inline struct irq_desc *move_irq_desc(struct irq_desc *desc, int node)
+static inline struct irq_desc *move_irq_desc(struct irq_desc *desc, int node __attribute__ ((unused)))
 {
 	return desc;
 }
@@ -400,7 +400,9 @@ static inline int irq_has_action(unsigned int irq)
 
 /* Dynamic irq helper functions */
 extern void dynamic_irq_init(unsigned int irq);
+void dynamic_irq_init_keep_chip_data(unsigned int irq);
 extern void dynamic_irq_cleanup(unsigned int irq);
+void dynamic_irq_cleanup_keep_chip_data(unsigned int irq);
 
 /* Set/get chip/data for an IRQ: */
 extern int set_irq_chip(unsigned int irq, struct irq_chip *chip);
@@ -497,23 +499,23 @@ static inline void free_desc_masks(struct irq_desc *old_desc,
 
 #else /* !CONFIG_SMP */
 
-static inline bool alloc_desc_masks(struct irq_desc *desc, int node,
-								bool boot)
+static inline bool alloc_desc_masks(struct irq_desc *desc __attribute__ ((unused)), int node __attribute__ ((unused)),
+								bool boot __attribute__ ((unused)))
 {
 	return true;
 }
 
-static inline void init_desc_masks(struct irq_desc *desc)
+static inline void init_desc_masks(struct irq_desc *desc __attribute__ ((unused)))
 {
 }
 
-static inline void init_copy_desc_masks(struct irq_desc *old_desc,
-					struct irq_desc *new_desc)
+static inline void init_copy_desc_masks(struct irq_desc *old_desc __attribute__ ((unused)),
+					struct irq_desc *new_desc __attribute__ ((unused)))
 {
 }
 
-static inline void free_desc_masks(struct irq_desc *old_desc,
-				   struct irq_desc *new_desc)
+static inline void free_desc_masks(struct irq_desc *old_desc __attribute__ ((unused)),
+				   struct irq_desc *new_desc __attribute__ ((unused)))
 {
 }
 #endif	/* CONFIG_SMP */
