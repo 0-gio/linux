@@ -105,6 +105,8 @@ static DEFINE_IDR(ubiblock_minor_idr);
 static DEFINE_MUTEX(devices_mutex);
 static int ubiblock_major;
 
+static bool rootfsname_set = false;
+
 static int __init ubiblock_set_param(const char *val,
 				     const struct kernel_param *kp)
 {
@@ -165,6 +167,42 @@ static int __init ubiblock_set_param(const char *val,
 	return 0;
 }
 
+static int __init ubiblock_set_rootfsname_param(const char *val,
+						const struct kernel_param *kp)
+{
+	size_t len;
+	struct ubiblock_param *param;
+
+	if (ubiblock_devs)
+		return (0); /* if ubi block options already set by ubi.block,
+			    * we can skip this param. */
+
+	if (!val)
+		return -EINVAL;
+
+	len = strnlen(val, UBIBLOCK_PARAM_LEN);
+	if (len == 0) {
+		pr_warn("UBI: block: empty 'rootfsname=' parameter - ignored\n");
+		return 0;
+	}
+
+	if (len == UBIBLOCK_PARAM_LEN) {
+		pr_err("UBI: block: parameter \"%s\" is too long, max. is %d\n",
+		       val, UBIBLOCK_PARAM_LEN);
+		return -EINVAL;
+	}
+
+	param = &ubiblock_param[ubiblock_devs];
+	param->ubi_num = 0;
+	param->vol_id = -1;
+	strcpy(param->name, val);
+	ubiblock_devs = 1;
+
+	rootfsname_set = true;
+
+	return (0);
+}
+
 static const struct kernel_param_ops ubiblock_param_ops = {
 	.set    = ubiblock_set_param,
 };
@@ -179,6 +217,12 @@ MODULE_PARM_DESC(block, "Attach block devices to UBI volumes. Parameter format: 
 			"ubi.block=0,rootfs\n"
 			"Using both UBI device number and UBI volume number:\n"
 			"ubi.block=0,0\n");
+
+/* Fallback approach if command line uses 'rootfsname=<rootfs volume name>' */
+static const struct kernel_param_ops ubiblock_rootfsname_param_ops = {
+	.set = ubiblock_set_rootfsname_param,
+};
+__module_param_call("", rootfsname, &ubiblock_rootfsname_param_ops, NULL, 0, -1, 0);
 
 static struct ubiblock *find_dev_nolock(int ubi_num, int vol_id)
 {
@@ -354,7 +398,6 @@ static int ubiblock_init_request(void *data, struct request *req,
 static struct blk_mq_ops ubiblock_mq_ops = {
 	.queue_rq       = ubiblock_queue_rq,
 	.init_request	= ubiblock_init_request,
-	.map_queue      = blk_mq_map_queue,
 };
 
 int ubiblock_create(struct ubi_volume_info *vi)
@@ -448,16 +491,22 @@ int ubiblock_create(struct ubi_volume_info *vi)
 	add_disk(dev->gd);
 	dev_info(disk_to_dev(dev->gd), "created from ubi%d:%d(%s)",
 		 dev->ubi_num, dev->vol_id, vi->name);
+	mutex_unlock(&devices_mutex);
 
 	if (!strcmp(vi->name, "rootfs") &&
-	    config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
+	    IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
 	    ROOT_DEV == 0) {
 		pr_notice("ubiblock: device ubiblock%d_%d (%s) set to be root filesystem\n",
 			  dev->ubi_num, dev->vol_id, vi->name);
 		ROOT_DEV = MKDEV(gd->major, gd->first_minor);
 	}
 
-	mutex_unlock(&devices_mutex);
+	if (ROOT_DEV == 0 && rootfsname_set) {
+		ROOT_DEV = MKDEV(gd->major, gd->first_minor);
+		pr_notice("ubiblock: device ubiblock%d_%d (%s) set to be root filesystem\n",
+			  dev->ubi_num, dev->vol_id, vi->name);
+	}
+
 	return 0;
 
 out_free_queue:
@@ -646,7 +695,7 @@ static void __init ubiblock_create_from_param(void)
 	}
 }
 
-#define UBIFS_NODE_MAGIC  0x06101831
+#define UBIFS_NODE_MAGIC 0x06101831
 static inline int ubi_vol_is_ubifs(struct ubi_volume_desc *desc)
 {
 	int ret;
@@ -678,7 +727,7 @@ static void __init ubiblock_create_auto_rootfs(void)
 		ret = ubiblock_create(&vi);
 		if (ret)
 			pr_err("UBI error: block: can't add '%s' volume, err=%d\n",
-				vi.name, ret);
+			       vi.name, ret);
 		/* always break if we get here */
 		break;
 	}
@@ -717,7 +766,7 @@ int __init ubiblock_init(void)
 	ubiblock_create_from_param();
 
 	/* auto-attach "rootfs" volume if existing and non-ubifs */
-	if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV))
+	if (IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV))
 		ubiblock_create_auto_rootfs();
 
 	/*

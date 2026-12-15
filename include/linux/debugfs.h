@@ -19,6 +19,7 @@
 #include <linux/seq_file.h>
 
 #include <linux/types.h>
+#include <linux/compiler.h>
 
 struct device;
 struct file_operations;
@@ -37,23 +38,33 @@ struct debugfs_regset32 {
 	const struct debugfs_reg32 *regs;
 	int nregs;
 	void __iomem *base;
-#if defined(CONFIG_AVM_ENHANCED)
-	uint32_t (*reg_read_fn)(void *, uint32_t);
-	uint32_t (*reg_write_fn)(void *, uint32_t, uint32_t);
-	void *rw_context;
-#endif
 };
 
 extern struct dentry *arch_debugfs_dir;
 
+#define DEFINE_DEBUGFS_ATTRIBUTE(__fops, __get, __set, __fmt)		\
+static int __fops ## _open(struct inode *inode, struct file *file)	\
+{									\
+	__simple_attr_check_format(__fmt, 0ull);			\
+	return simple_attr_open(inode, file, __get, __set, __fmt);	\
+}									\
+static const struct file_operations __fops = {				\
+	.owner	 = THIS_MODULE,						\
+	.open	 = __fops ## _open,					\
+	.release = simple_attr_release,					\
+	.read	 = debugfs_attr_read,					\
+	.write	 = debugfs_attr_write,					\
+	.llseek  = generic_file_llseek,					\
+}
+
+typedef struct vfsmount *(*debugfs_automount_t)(struct dentry *, void *);
+
 #if defined(CONFIG_DEBUG_FS)
 
-/* declared over in file.c */
-extern const struct file_operations debugfs_file_operations;
-struct dentry *debugfs_lookup(const char *name, struct dentry *parent);
-
-
 struct dentry *debugfs_create_file(const char *name, umode_t mode,
+				   struct dentry *parent, void *data,
+				   const struct file_operations *fops);
+struct dentry *debugfs_create_file_unsafe(const char *name, umode_t mode,
 				   struct dentry *parent, void *data,
 				   const struct file_operations *fops);
 
@@ -69,11 +80,21 @@ struct dentry *debugfs_create_symlink(const char *name, struct dentry *parent,
 
 struct dentry *debugfs_create_automount(const char *name,
 					struct dentry *parent,
-					struct vfsmount *(*f)(void *),
+					debugfs_automount_t f,
 					void *data);
 
 void debugfs_remove(struct dentry *dentry);
 void debugfs_remove_recursive(struct dentry *dentry);
+
+const struct file_operations *debugfs_real_fops(const struct file *filp);
+
+int debugfs_file_get(struct dentry *dentry);
+void debugfs_file_put(struct dentry *dentry);
+
+ssize_t debugfs_attr_read(struct file *file, char __user *buf,
+			size_t len, loff_t *ppos);
+ssize_t debugfs_attr_write(struct file *file, const char __user *buf,
+			size_t len, loff_t *ppos);
 
 struct dentry *debugfs_rename(struct dentry *old_dir, struct dentry *old_dentry,
                 struct dentry *new_dir, const char *new_name);
@@ -131,21 +152,6 @@ ssize_t debugfs_read_file_bool(struct file *file, char __user *user_buf,
 ssize_t debugfs_write_file_bool(struct file *file, const char __user *user_buf,
 				size_t count, loff_t *ppos);
 
-#if defined(CONFIG_AVM_ENHANCED)
-
-#define SD_MAX_INPUT_BUF 8192 
-
-int add_simple_debugfs_file( const char* fname, struct dentry *parent,
-			     int (*kernel_input)(char *, void *),
-			     void (*kernel_output)(struct seq_file *, void *),
-			     void *priv_data);
-
-void remove_simple_debugfs_file( struct dentry *this );
-
-struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
-				struct dentry *parent, atomic_t *value);
-
-#endif /* CONFIG_AVM_ENHANCED */
 #else
 
 #include <linux/err.h>
@@ -155,12 +161,6 @@ struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
  * so users have a chance to detect if there was a real error or not.  We don't
  * want to duplicate the design decision mistakes of procfs and devfs again.
  */
-
-static inline struct dentry *debugfs_lookup(const char *name,
-					    struct dentry *parent)
-{
-	return ERR_PTR(-ENODEV);
-}
 
 static inline struct dentry *debugfs_create_file(const char *name, umode_t mode,
 					struct dentry *parent, void *data,
@@ -190,11 +190,40 @@ static inline struct dentry *debugfs_create_symlink(const char *name,
 	return ERR_PTR(-ENODEV);
 }
 
+static inline struct dentry *debugfs_create_automount(const char *name,
+					struct dentry *parent,
+					debugfs_automount_t f,
+					void *data)
+{
+	return ERR_PTR(-ENODEV);
+}
+
 static inline void debugfs_remove(struct dentry *dentry)
 { }
 
 static inline void debugfs_remove_recursive(struct dentry *dentry)
 { }
+
+static inline int debugfs_file_get(struct dentry *dentry)
+{
+	return 0;
+}
+
+static inline void debugfs_file_put(struct dentry *dentry)
+{ }
+
+static inline ssize_t debugfs_attr_read(struct file *file, char __user *buf,
+					size_t len, loff_t *ppos)
+{
+	return -ENODEV;
+}
+
+static inline ssize_t debugfs_attr_write(struct file *file,
+					const char __user *buf,
+					size_t len, loff_t *ppos)
+{
+	return -ENODEV;
+}
 
 static inline struct dentry *debugfs_rename(struct dentry *old_dir, struct dentry *old_dentry,
                 struct dentry *new_dir, char *new_name)
@@ -332,26 +361,6 @@ static inline ssize_t debugfs_write_file_bool(struct file *file,
 	return -ENODEV;
 }
 
-#if defined(CONFIG_AVM_ENHANCED)
+#endif
 
-static inline int add_simple_debugfs_file(
-		const char *fname __maybe_unused,
-		struct dentry *parent __maybe_unused,
-		int (*kernel_input) (char *, void *) __maybe_unused,
-		void (*kernel_output) (struct seq_file *, void *) __maybe_unused,
-		void *priv_data __maybe_unused)
-{
-	return 0;
-}
-
-static inline void remove_simple_debugfs_file(
-					struct dentry *this __maybe_unused)
-{
-	return;
-}
-
-#endif /* CONFIG_AVM_ENHANCED */
-
-#endif /* CONFIG_DEBUG_FS */
-
-#endif /* _DEBUGFS_H_ */
+#endif
