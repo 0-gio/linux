@@ -2247,12 +2247,7 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
                     continue;
 
                 if(mdio->cpmac_switch == AVM_CPMAC_SWITCH_TANTOS) {
-                    unsigned short vid_group2;
-                    for(vid_group2 = 0; vid_group2 < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group2++) {
-                        if(mdio->switch_config[config->cpmac_mode].device[device].target_mask == status->vlan[vid_group2].VFH.Bits.M) {
-                            vid = status->vlan[vid_group2].VFL.Bits.VID;
-                        }
-                    }
+                    vid = status->vlan[vid_group].VFL.Bits.VID;
                 } else {
                     vid = status->vlan[vid_group].vid;
                 }

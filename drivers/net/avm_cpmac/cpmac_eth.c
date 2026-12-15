@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -206,7 +206,7 @@ static struct net_device_stats *cpmaceth_get_stats(struct net_device *dev) {
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_change_mtu(struct net_device *dev, int new_mtu) {
     struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
-    if(devinfo->real_dev->mtu < (unsigned int) new_mtu)
+    if(devinfo->real_dev->mtu < new_mtu)
         return -ERANGE;
     dev->mtu = new_mtu;
     return 0;
@@ -221,7 +221,7 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[0].Free) == 0)
+        if(cpmac_priv->cppi->TxPrioQueues.q[0].Free == 0)
             return NETDEV_TX_BUSY;
     }
 
@@ -243,8 +243,8 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     skb->dev = devinfo->real_dev;
     dev->trans_start = jiffies;
     /*--- DEB_TRC("[cpmaceth_hard_start_xmit] (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
-    return dev_queue_xmit(skb);
-    /*--- return NETDEV_TX_OK; ---*/
+    dev_queue_xmit(skb);
+    return NETDEV_TX_OK;
 }
 
 
@@ -256,7 +256,7 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(   (atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[1].Free) == 0)
+        if(   (cpmac_priv->cppi->TxPrioQueues.q[1].Free == 0)
 #       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
            || (CPMAC_TXPAUSE(devinfo->real_dev->base_addr))) {
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -299,7 +299,6 @@ static int cpmaceth_open(struct net_device *dev) {
         return -ENETDOWN;
 
     DEB_INFO("cpmaceth_open(%s)\n", dev->name);
-    netif_carrier_off(dev);
     cpmac_priv->cppi->mdio->global_power = CPPHY_POWER_GLOBAL_ON;
     netif_start_queue(dev);
 
@@ -386,7 +385,7 @@ static struct net_device *cpmac_register_device(char *name,
         devinfo->is_wan = is_wan;
 
         dev->flags = real_dev->flags;
-        dev->flags &= ~(IFF_UP | IFF_RUNNING);
+        dev->flags &= ~IFF_UP;
         dev->mtu = real_dev->mtu;
         dev->type = real_dev->type;
         dev->hard_header_len = real_dev->hard_header_len + VLAN_HLEN;
@@ -419,7 +418,6 @@ static struct net_device *cpmac_register_device(char *name,
             free_netdev(dev);
             dev = 0;
         }
-        netif_carrier_off(dev);
     }
     return dev;
 }

@@ -135,10 +135,6 @@ static int slave_configure(struct scsi_device *sdev)
 		/* Many disks only accept MODE SENSE transfer lengths of
 		 * 192 bytes (that's what Windows uses). */
 		sdev->use_192_bytes_for_3f = 1;
-		
-		/* AVM/WK 20100125 From 2.6.19 Branch 
-		 * Allow spindown disks to restart automatically */
-		sdev->allow_restart = 1;
 
 		/* Some devices don't like MODE SENSE with page=0x3f,
 		 * which is the command used for checking if a device

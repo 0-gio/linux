@@ -208,6 +208,10 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                 if(cpmac_priv->devices == 1) {
                     if(cpmac_priv->devs[0] != 0) {
                         p_dev = cpmac_priv->devs[0];
+                        if(p_dev != cpmac_priv->owner) {
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
+                            ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
+                        }
                     }
                 }
 #               if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
@@ -244,12 +248,7 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                         }
                     }
                 }
-#               else /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
-                if(p_dev != cpmac_priv->owner) {
-                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_packets++;
-                    ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += length;
-                }
-#               endif /*--- #else ---*/ /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+#               endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
             }
             skb->protocol = eth_type_trans(skb, p_dev);
             skb->dev = p_dev;
@@ -305,8 +304,6 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
                      || !(strncmp("147", hwrev, 3))
                      || !(strncmp("148", hwrev, 3))
                      || !(strncmp("149", hwrev, 3))
-                     || !(strncmp("168", hwrev, 3))
-                     || !(strncmp("170", hwrev, 3))
                      )) {
             phy->cpmac_switch = AVM_CPMAC_SWITCH_AR8216;
         }

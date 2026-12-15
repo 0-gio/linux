@@ -208,7 +208,7 @@ struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
-    skb->uniq_id = atomic_inc_return(&global_skb_id) & 0xffffff;
+    skb->uniq_id = atomic_inc_return(&global_skb_id);
     skb->destructor_info = NULL;
 	skb->head = data;
 	skb->data = data;

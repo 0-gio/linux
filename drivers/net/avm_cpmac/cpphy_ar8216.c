@@ -362,7 +362,6 @@ int ar_init(cpphy_mdio_t *mdio) {
     spin_lock_init(&ar8216_lock);
 
     mdio->cpmac_switch = AVM_CPMAC_SWITCH_AR8216;
-    mdio->led_port_offset = 1;
     mdio->Mode = 0 | CPPHY_SWITCH_MODE_WRITE | CPPHY_SWITCH_MODE_READ;
     mdio->switch_ports = 5;
     DEB_TRC("[cpphy_ar8216] found switch\n");
@@ -561,40 +560,33 @@ unsigned int ar_check_link_emv(cpphy_mdio_t *mdio) {
 void ar_switch_port_power_on_boot_orig(cpphy_mdio_t *mdio, unsigned int portset) {
     unsigned int port;
 
-    DEB_WARN("[ar_switch_port_power_on_boot] This will take approx. 13 seconds!\n");
+    DEB_WARN("[ar_switch_port_power_on_boot] This will take approx. 12 seconds!\n");
     for(port = 0; port < 5; port++) {
         if((1 << port) & portset) {
-            cpphy_mdio_user_access_write(mdio, 0x0,  port, 0x2100);
+            cpphy_mdio_user_access_write(mdio, 0x0,  port, 0x3100);
             cpphy_mdio_user_access_write(mdio, 0x1d, port, 0x3);
             cpphy_mdio_user_access_write(mdio, 0x1e, port, 0x11);
         }
     }
-    ssleep(3);
+    ssleep(4);
     for(port = 0; port < 5; port++) {
         if((1 << port) & portset) {
             cpphy_mdio_user_access_write(mdio, 0x1d, port, 0x2);
             cpphy_mdio_user_access_write(mdio, 0x1e, port, 0x3200);
         }
     }
-    ssleep(3);
+    ssleep(4);
     for(port = 0; port < 5; port++) {
         if((1 << port) & portset) {
             cpphy_mdio_user_access_write(mdio, 0x1d, port, 0x1);
             cpphy_mdio_user_access_write(mdio, 0x1e, port, 0x1d0);
         }
     }
-    ssleep(3);
+    ssleep(4);
     for(port = 0; port < 5; port++) {
         if((1 << port) & portset) {
             cpphy_mdio_user_access_write(mdio, 0x1d, port, 0x0);
             cpphy_mdio_user_access_write(mdio, 0x1e, port, 0x024e);
-            cpphy_mdio_user_access_write(mdio, 0x0,  port, 0x2100);
-        }
-    }
-    ssleep(4);
-    for(port = 0; port < 5; port++) {
-        if((1 << port) & portset) {
-            cpphy_mdio_user_access_write(mdio, 0x0,  port, 0xb100);
         }
     }
 }

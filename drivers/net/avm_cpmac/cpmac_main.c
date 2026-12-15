@@ -276,8 +276,7 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
         skb->uniq_id &= 0xffffff;
     }
     if((skb->uniq_id >> 24) >= CPPHY_PRIO_QUEUES) {
-        DEB_TRC("[cpmac_main_dev_send] Packet with illegal prio queue (%#lx) in uniq_id received. Forcing prio queue 0.\n",
-                 skb->uniq_id >> 24);
+        DEB_TRC("[cpmac_main_dev_send] Packet with illegal prio queue in uniq_id received. Forcing prio queue 0.\n");
         skb->uniq_id &= 0xffffff;
     }
 
@@ -340,11 +339,6 @@ static void cpmac_main_tx_timeout(struct net_device *p_dev) {
 #   endif /*--- #if !defined(CONFIG_MIPS_UR8) ---*/
 
     DEB_WARN("cpmac_main_tx_timeout, %s, latency: %lu\n", p_dev->name, jiffies - p_dev->trans_start);
-
-#   if defined(CONFIG_MIPS_UR8) /* TODO Find better solution */
-    panic("LAN tx problem");
-#   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/ /* TODO Find better solution */
-
 #   if !defined(CONFIG_MIPS_UR8) /* FIXME Implement teardown for UR8! */
     cpphy_cppi_teardown(cpmac_priv->cppi, CPPHY_TX_TEARDOWN | CPPHY_CALLBACK_TEARDOWN);
 #   endif /*--- #if !defined(CONFIG_MIPS_UR8) ---*/
@@ -654,7 +648,6 @@ static void cpmac_mc_transmit(void *privatedata,
                 cpmac_dev_queue_xmit(p_dev, skb);
             }
         } else {
-            DEB_ERR("cpmac_mc_transmit: no port in portset\n");
             dev_kfree_skb_any(skb);
         }
     } else {

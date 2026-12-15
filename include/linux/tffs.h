@@ -186,7 +186,6 @@ enum _tffs_id {
     FLASH_FS_ID_MAILDXML            = 0xD4,   /* /var/flash/maild.xml */
     FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
-    FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -262,7 +261,6 @@ enum _tffs_id {
     FLASH_FS_TR069_SERIAL         = 0x01C0,
     FLASH_FS_TR069_PASSPHRASE     = 0x01C1,  
     FLASH_FS_WEBGUI_PASS          = 0x01C2,
-    FLASH_FS_PROVIDER_DEFAULT     = 0x01C3,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -409,7 +407,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@G" },
+    { FLASH_FS_TABLE_VERSION,     "@F" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -473,7 +471,6 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_NFSROOT,           "nfsroot" },
     /*--- { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" }, ---*/
     { FLASH_FS_PROMPT,            "prompt" },
-    { FLASH_FS_PROVIDER_DEFAULT,  "provider" },
     { FLASH_FS_PTEST,             "ptest" },
     { FLASH_FS_MAC_RES,           "reserved" },
     { FLASH_FS_REQ_FULLRATE_FREQ, "req_fullrate_freq" },

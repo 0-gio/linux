@@ -295,10 +295,10 @@ void cpphy_cppi_free_rcb(cpphy_cppi_t *cppi) {
     rcb = cppi->RxPrevEnqueue;
     do {
         if(rcb->skb) {
-            dev_kfree_skb_any((struct sk_buff *) rcb->skb);
+            dev_kfree_skb_any(rcb->skb);
             rcb->skb = 0;
         }
-        rcb = (cpphy_rcb_t *) rcb->Next;
+        rcb = rcb->Next;
     } while(rcb && (rcb != cppi->RxPrevEnqueue));
 
     /* free up all desciptors at once */
@@ -436,10 +436,12 @@ cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
         rcb->HNext = 0;
         rcb->Off_BLen = CPPHY_MAX_RX_BUFFER_SIZE;
         rcb->mode = CB_OWNERSHIP_BIT;
+        dma_cache_wback_inv((unsigned long)(void *) rcb, 16);
 
         /*----------------------------------------------------------------------------------*\
          * If the ownership bit of the last rcb is set, DMA is still running.               *
         \*----------------------------------------------------------------------------------*/
+        dma_cache_inv((unsigned long)(void *) rcb_last, 16);
         dma_running = rcb_last->mode & CB_OWNERSHIP_BIT ? 1 : 0;
 
         /*----------------------------------------------------------------------------------*\
@@ -448,6 +450,7 @@ cpmac_err_t cpphy_cppi_rx_return(cpphy_cppi_t *cppi, struct sk_buff *skb) {
          *            changed it in nearly the same moment!
         \*----------------------------------------------------------------------------------*/
         rcb_last->HNext = CPPHY_VIRT_TO_PHYS(rcb);
+        dma_cache_wback_inv((unsigned long)(void *) rcb_last, 16);
         cppi->RxPrevEnqueue = rcb;
         /* Add one free buffer to FreeBuffer count of CPMAC */
         CPMAC_RX_FREEBUFFER(base, 0) = 1;
@@ -521,7 +524,7 @@ cpmac_err_t cpphy_cppi_rx_int (cpphy_cppi_t *cppi)
   }
 
   rcb = cppi->RxCurrDequeue;
-  rcb_ack = (cpphy_rcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_RX_INT_ACK (base , 0));
+  rcb_ack = (cpphy_rcb_t *)CPPHY_PHYS_TO_VIRT_CACHE(CPMAC_RX_INT_ACK (base , 0));
   mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&rcb_ack->mode));
   if(!(mode & CB_OWNERSHIP_BIT)) {
     struct sk_buff *skb;
@@ -573,7 +576,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
         }
     }
     tcb = cppi->TxCurrDequeue;
-    tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_NO_CACHE(CPMAC_TX_INT_ACK(base, cppi->TxChannel));
+    tcb_ack = (cpphy_tcb_t *)CPPHY_PHYS_TO_VIRT_CACHE(CPMAC_TX_INT_ACK(base, cppi->TxChannel));
     mode = *((volatile unsigned int *) CPPHY_VIRT_TO_VIRT_NO_CACHE(&tcb_ack->mode));
     if(!(mode & CB_OWNERSHIP_BIT)) {
         /* Write the completion pointer */
@@ -644,7 +647,6 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
         } else {
             /* keep this address for freeing later */
             cppi->TcbStart = AllTcb;
-            AllTcb = (char *) CPPHY_VIRT_TO_VIRT_NO_CACHE(AllTcb);
             memset(AllTcb, 0, size_malloc);
         }
     }
@@ -728,11 +730,9 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
         DEB_ERR("[cpphy_cppi_init_rcb] Could not allocate memory\n");
         ret = CPMAC_ERR_NOMEM;
     } else {
+        memset(AllRcb, 0, size_malloc);
         /* keep this address for freeing later */
         cppi->RcbStart = AllRcb;
-
-        AllRcb = CPPHY_VIRT_TO_VIRT_NO_CACHE(AllRcb);
-        memset(AllRcb, 0, size_malloc);
 
         /* align to cache line */
         AllRcb = (char *) (((unsigned int) AllRcb + 0xf) & ~0xf);
@@ -762,6 +762,7 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
                 return CPMAC_ERR_NO_BUFFER;
             }
             pRcb->BufPtr = CPPHY_VIRT_TO_PHYS(pBuf);
+            dma_cache_wback_inv((unsigned long)(void *) pRcb, 16);
             Next = pRcb;
             pRcb = (cpphy_rcb_t *) (((unsigned char *) pRcb) - rcbSize);
         }

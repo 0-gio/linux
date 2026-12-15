@@ -1,15 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.39-r365-trunk-REVERT__LED_Events_in_Archiv
-| Erzeugt mit SVN-Tagger Version 3.49.
-+----------------------------------------------------------------------+
-Letzten TAG rückgängig gemacht:
-Das Kopieren der avm_led_event.h ins Kernel-Archiv wird direkt in die Kernel-Sourcen eingebaut.
-
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.38-r361-trunk-LED_Events_in_Archiv
 | Erzeugt mit SVN-Tagger Version 3.49.
 +----------------------------------------------------------------------+

@@ -87,13 +87,6 @@ union  _powermanagment_ethernet_state {
 int PowerManagmentActivatePowerMode(char *powermodename);
 
 #ifdef CONFIG_AVM_POWERMETER
-#if defined(CONFIG_MIPS_UR8)
-#if defined(CONFIG_AVM_DECT_SYNC)
-#if CONFIG_AVM_DECT_SYNC != -1
-#define DECTSYNC_PATCH 
-#endif/*--- #if CONFIG_AVM_DECT_SYNC != -1 ---*/
-#endif/*--- #if defined(CONFIG_AVM_DECT_SYNC) ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 enum _powermanagment_device {
@@ -113,8 +106,7 @@ enum _powermanagment_device {
     powerdevice_charge      = 13,       /*--- power_rate in Milli-Watt ---*/
     powerdevice_loadrate    = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_temperature = 15,       /*--- power_rate in Grad Celcius ---*/    
-    powerdevice_dectsync    = 16,       /*--- power_rate clks_per_jiffies---*/    
-    powerdevice_maxdevices  = 17        
+    powerdevice_maxdevices  = 16        
 };
 
 /*--------------------------------------------------------------------------------*\
@@ -142,7 +134,7 @@ enum _powermanagment_device {
 
 #define PM_ETHERNET_PARAM(devicemask, rate) ((((devicemask) & 0xFF) << 24) | (rate))
 #define PM_ETHERNET_GET_DEVICEMASK(param)   (((param) >> 24) & 0xFF) 
-int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate);
+void PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate);
 
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 

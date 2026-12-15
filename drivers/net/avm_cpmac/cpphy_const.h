@@ -82,7 +82,6 @@
 #define CPPHY_VIRT_TO_PHYS(addr) CPHYSADDR((addr))
 #define CPPHY_PHYS_TO_VIRT_NO_CACHE(addr) KSEG1ADDR((addr))
 #define CPPHY_PHYS_TO_VIRT_CACHE(addr) KSEG0ADDR((addr))
-#define CPPHY_VIRT_TO_VIRT_NO_CACHE(addr) CPPHY_PHYS_TO_VIRT_NO_CACHE(CPPHY_VIRT_TO_PHYS((addr)))
 #endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
 #endif

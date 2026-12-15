@@ -411,12 +411,9 @@ struct _avm_event_temperature {
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_cpu_idle {
     struct _avm_event_header      event_header;
-    unsigned char cpu_idle;          /*--- 0 - 100 %  ---*/
-    unsigned char dsl_dsp_idle;      /*--- 0 - 100 % ---*/
-    unsigned char voice_dsp_idle;    /*--- 0 - 100 % ---*/
-    unsigned char mem_strictlyused;  /*--- absolut notwendige Speicher (Active + Dirty + Writeback + Mapped + Slab) in Prozent ---*/
-    unsigned char mem_cacheused;     /*--- cached Speicher, d.h. alles was verwerfbar in Prozent ---*/
-    unsigned char mem_physfree;      /*--- freier Speicher (MemFree) in Prozent ---*/
+    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
+    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
+    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
 };
 
 /*--------------------------------------------------------------------------------*\

@@ -27,31 +27,7 @@
 /* --------------------------------------------------------------------- */
 /* --------------------------------------------------------------------- */
 
-#define RTP_HDR_MAX_CSRC   16
-
-struct rtphdr {
-#if defined (__BIG_ENDIAN_BITFIELD)
-   u8    version:2,
-	     padbit:1,
-	     extbit:1,
-	     cc:4;
-   u8    markbit:1,
-	     paytype:7;
-#elif defined(__LITTLE_ENDIAN_BITFIELD)
-   u8    cc:4,
-	     extbit:1,
-	     padbit:1,
-	     version:2;
-   u8    paytype:7,
-         markbit:1;
-#else
-#error	"Please fix <asm/byteorder.h>"
-#endif
-   u16   seq_number;
-   u32   timestamp;
-   u32   ssrc;
-   u32   csrc[RTP_HDR_MAX_CSRC];
-};
+#undef GROUP_INTERVAL_IGNORES_ROBUSTNESS
 
 /* --------------------------------------------------------------------- */
 
@@ -59,8 +35,13 @@ struct rtphdr {
 #define DEFAULT_QUERY_INTERVAL                  125
 #define DEFAULT_QUERY_RESPONSE_INTERVAL         10
 
+#ifdef GROUP_INTERVAL_IGNORES_ROBUSTNESS
+#define DEFAULT_GROUP_INTERVAL  \
+  (1*DEFAULT_QUERY_INTERVAL)+DEFAULT_QUERY_RESPONSE_INTERVAL
+#else
 #define DEFAULT_GROUP_INTERVAL  \
 	(DEFAULT_ROBUSTNESS*DEFAULT_QUERY_INTERVAL)+DEFAULT_QUERY_RESPONSE_INTERVAL
+#endif
 
 /* --------------------------------------------------------------------- */
 
@@ -107,14 +88,6 @@ struct mcsource {
    int              forward;
    int              nroutes;
    struct mcroute   routes[MAX_NETDRIVER];
-   /* acct */
-   int                 no_rtp;
-   int                 running;
-   int                 errcnt;
-   u16                 seq;
-   u32                 ssrc;
-   u32                 msecs;
-   struct mcsourceacct acct;
 };
 
 struct mcgroup {
@@ -125,7 +98,6 @@ struct mcgroup {
    unsigned long         group_interval; /* in jiffies */
    struct mcgroupmember *members;
    struct mcsource      *sources;
-   struct mcgroupacct    acct;
 };
 
 /* --------------------------------------------------------------------- */
@@ -141,8 +113,6 @@ static struct mcfw_glob {
    struct mcfw_netdriver *drivers[MAX_NETDRIVER];
    struct mcfw_statistic  stat;
    struct mcsource       *source_for_delete;
-   void (*group_acct_cb)(struct mcgroupacct *p);
-   void (*source_acct_cb)(struct mcsourceacct *p);
 } mcfwglob = {
    group_lock: SPIN_LOCK_UNLOCKED,
    robustness: DEFAULT_ROBUSTNESS,
@@ -649,27 +619,6 @@ static void mcroute_reset(struct mcroute *route)
 /* -------- struct mcsource -------------------------------------------- */
 /* --------------------------------------------------------------------- */
 
-static inline void mcsource_reset_acct(struct mcsource *p)
-{
-   memset(&p->acct.seqmatch, 0,
-		  sizeof(struct mcsourceacct)-offsetof(struct mcsourceacct, seqmatch));
-   p->acct.mingap = 0xffffffff;
-}
-
-static void mcsource_gen_report(struct mcsource *p,
-                                enum mcsourceacct_reason reason,
-							    struct timeval *now)
-{
-   if (mcfwglob.source_acct_cb) {
-	  p->acct.endtime = *now;
-	  p->acct.ssrc = p->ssrc;
-	  p->acct.reason = reason;
-	  (*mcfwglob.source_acct_cb)(&p->acct);
-	  mcsource_reset_acct(p);
-	  p->acct.starttime = *now;
-   }
-}
-
 static void calc_for_source(struct mcgroup *grp, struct mcsource *source)
 {
    struct mcgroupmember *member;
@@ -726,7 +675,6 @@ static void calc_for_source(struct mcgroup *grp, struct mcsource *source)
 static struct mcsource *mcsource_find_or_add(struct mcgroup *grp, u32 srcip)
 {
    struct mcsource **pp, *p;
-   struct timeval tv;
    for (pp = &grp->sources; *pp; pp = &(*pp)->next) {
 	  if ((*pp)->ipaddr == srcip)
 		 return *pp;
@@ -737,112 +685,21 @@ static struct mcsource *mcsource_find_or_add(struct mcgroup *grp, u32 srcip)
 						NIPQUAD(grp->group), NIPQUAD(srcip));
 	  return 0;
    }
-   do_gettimeofday(&tv);
-   if (grp->sources == 0)
-	  grp->acct.starttime = tv;
    memset(p, 0, sizeof(struct mcsource));
    p->grp = grp;
    p->ipaddr = srcip;
-   p->acct.group = grp->group;
-   p->acct.source = srcip;
-   p->acct.starttime = tv;
-   if (grp->sources == 0)
-	  do_gettimeofday(&grp->acct.starttime);
    *pp = p;
-   mcsource_gen_report(p, mcsourceacct_reason_start, &tv);
    calc_for_source(grp, p);
    return p;
 }
 
 static void mcsource_free(struct mcsource *p)
 {
-   struct timeval tv;
    int i;
    for (i=0; i < MAX_NETDRIVER; i++) {
 	  mcroute_reset(&p->routes[i]);
    }
-   do_gettimeofday(&tv);
-   mcsource_gen_report(p, mcsourceacct_reason_stop, &tv);
    kfree(p);
-}
-
-static inline int after(u16 seq1, u16 seq2)
-{
-   return (s16)(seq2 - seq1) < 0;
-}
-
-#define TIMOFFSET	1242833119
-
-static inline void mcsource_check_skb(struct mcsource *p, struct sk_buff *skb)
-{
-   struct iphdr *iph;
-   struct rtphdr *rtph;
-   struct timeval tv;
-   size_t iphlen;
-   u32 msecs, gap = 0;
-   u16 seq;
-   unsigned off;
-
-   skb_get_timestamp(skb, &tv);
-   msecs = (tv.tv_sec-TIMOFFSET) * 1000 + tv.tv_usec / 1000;
-   if (p->msecs)
-	  gap = msecs-p->msecs;
-   if (gap < p->acct.mingap) p->acct.mingap = gap;
-   if (gap > p->acct.maxgap) p->acct.maxgap = gap;
-   off = fls(gap);
-   if (off >= MCFW_MAX_LOG2GAP)
-	  off = MCFW_MAX_LOG2GAP-1;
-   mcfw_counter_add(skb, &p->acct.forwarded);
-   p->acct.sumgap += gap;
-   p->acct.sumgap2 += gap*gap;
-   p->acct.log2gap[off]++;
-   p->msecs = msecs;
-
-   if (p->no_rtp)
-	  return;
-
-   iph = (struct iphdr *)(skb->data+14);
-   rtph = (struct rtphdr *)(((u8 *)iph)+(iph->ihl<<2)+8);
-
-   if (rtph->version != 2)
-	  goto no_rtp;
-
-   seq = ntohs(rtph->seq_number);
-   if (p->running == 0) {
-	  p->ssrc = rtph->ssrc;
-	  p->seq = (u16)(seq-1);
-	  p->running = 1;
-   } else if (rtph->ssrc != p->ssrc) {
-	  mcsource_gen_report(p, mcsourceacct_reason_ssrc, &tv);
-	  p->ssrc = rtph->ssrc;
-	  p->seq = (u16)(seq-1);
-   }
-
-   if (seq == p->seq) { /* duplicate packet */
-	  p->acct.seqduplicate++;
-	  return;
-   }
-   if (!after(seq, p->seq)) { /* old packet */
-	  p->acct.seqtoolate++;
-	  return;
-   }
-   if (seq != (u16)(p->seq + 1)) { /* packets lost */
-	  u32 lost = (s16)(seq - p->seq);
-	  p->acct.seqwrong++;
-	  p->acct.lost += lost;
-	  if (lost > p->acct.maxlost)
-		 p->acct.maxlost = lost;
-	  p->seq = seq;
-	  return;
-   }
-   p->acct.seqmatch++;
-   p->seq = seq;
-   return;
-
-no_rtp:
-   p->no_rtp = 1;
-   printk(KERN_INFO "mcfw: %u.%u.%u.%u from %u.%u.%u.%u is no rtp\n",
-					NIPQUAD(p->grp->group), NIPQUAD(p->ipaddr));
 }
 
 static void mcgroupsource_delete_all(struct mcgroup *grp)
@@ -856,29 +713,6 @@ static void mcgroupsource_delete_all(struct mcgroup *grp)
 	  } else {
 	     mcsource_free(p);
 	  }
-   }
-}
-
-/* --------------------------------------------------------------------- */
-
-void mcfw_report_source_acct(void)
-{
-   if (mcfwglob.source_acct_cb) {
-	  struct timeval tv;
-	  unsigned long flags;
-	  int i;
-
-	  do_gettimeofday(&tv);
-	  spin_lock_irqsave(&mcfwglob.group_lock, flags);
-	  for (i = 0; i < MCGROUP_HASHSIZ; i++) {
-		 struct mcgroup *grp;
-		 for (grp = mcfwglob.grouphashtab[i]; grp; grp = grp->link) {
-			struct mcsource *p;
-			for (p = grp->sources; p; p = p->next)
-			   mcsource_gen_report(p, mcsourceacct_reason_update, &tv);
-		 }
-	  }
-	  spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
    }
 }
 
@@ -964,27 +798,9 @@ static struct mcgroup *find_or_add_mcgroup(u32 group)
 	  p->checking_timer.function = mcgroup_checking_timer_handler;
 	  p->checking_timer.data = group;
 	  p->group_interval = mcfwglob.group_interval*HZ;
-	  p->acct.group = group;
-      do_gettimeofday(&p->acct.jointime);
 	  *pp = p;
    }
    return p;
-}
-
-static inline void mcgroup_report_acct(struct mcgroup *grp)
-{
-   if (mcfwglob.group_acct_cb)
-      (*mcfwglob.group_acct_cb)(&grp->acct);
-}
-
-void mcfw_register_group_acct_cb(void (*cb)(struct mcgroupacct *p))
-{
-   mcfwglob.group_acct_cb = cb;
-}
-
-void mcfw_register_source_acct_cb(void (*cb)(struct mcsourceacct *p))
-{
-   mcfwglob.source_acct_cb = cb;
 }
 
 static void mcgroup_del(u32 group, int fast)
@@ -999,8 +815,6 @@ static void mcgroup_del(u32 group, int fast)
 	  mcgroupsource_delete_all(grp);
 	  printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: %sleave\n",
 					   NIPQUAD(group), fast ? "fast " : "");
-      do_gettimeofday(&grp->acct.endtime);
-	  mcgroup_report_acct(grp);
       kfree(grp);
    }
 }
@@ -1294,8 +1108,13 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 		 }
 	  }
 	  if (!suppress && group == 0) {
+#ifdef GROUP_INTERVAL_IGNORES_ROBUSTNESS
+		 mcfwglob.group_interval = 
+			 (1 * mcfwglob.query_interval) + maxdelay/10 + 1;
+#else
 		 mcfwglob.group_interval = 
 			 (mcfwglob.robustness * mcfwglob.query_interval) + maxdelay/10 + 1;
+#endif
 	  }
 	  mcfw_query_sent(drv, portset, group, maxdelay*(HZ/IGMP_TIMER_SCALE));
    }
@@ -1304,19 +1123,16 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 /* --------------------------------------------------------------------- */
 
 struct encapdesc {
-   struct encapdesc               *next;
-   u8                              mac[ETH_ALEN];
-   unsigned short                  vlanid;        /* hostorder */
-   u16                             pppoesid;      /* netorder */
-   struct mcfw_iface_rx_statistic  stat;
-   void                           *iface;
+   struct encapdesc *next;
+   u8                mac[ETH_ALEN];
+   unsigned short    vlanid;        /* hostorder */
+   u16               pppoesid;      /* netorder */
 };
 
 static struct mcsourcedata {
-   char                            name[MCFW_MAXSOURCENAME];
-   atomic_t                        index;
-   struct encapdesc               *descs;
-   struct mcfw_iface_rx_statistic  stat;
+   char             name[MCFW_MAXSOURCENAME];
+   atomic_t         index;
+   struct encapdesc *descs;
 } mcsourcedata[MCFW_MAXSOURCE];
 
 /* --------------------------------------------------------------------- */
@@ -1409,8 +1225,7 @@ int mcfw_multicast_forward_ethernet_del(int id, unsigned char mac[ETH_ALEN])
 int mcfw_multicast_forward_ethernet_add(int id,
                                         unsigned char mac[ETH_ALEN],
                                         unsigned short vlanid,
-										unsigned short pppoesid,
-										void *iface)
+										unsigned short pppoesid)
 {
    unsigned long flags;
    char buf[128];
@@ -1428,7 +1243,6 @@ int mcfw_multicast_forward_ethernet_add(int id,
 	  memcpy(p->mac, mac, ETH_ALEN);
 	  p->vlanid = vlanid;
 	  p->pppoesid = htons(pppoesid);
-	  p->iface = iface;
       spin_lock_irqsave(&mcfwglob.group_lock, flags);
 	  for (pp = &dp->descs; *pp; pp = &(*pp)->next) {
 	 	 if (memcmp((*pp)->mac, mac, ETH_ALEN) == 0) {
@@ -1522,10 +1336,7 @@ find_iph_for_encap(struct encapdesc *ep, struct sk_buff *skb)
    }
 }
 
-static int mcfw_multicast_forward(int sourceid,
-                                  struct sk_buff *skb,
-								  struct iphdr *iph,
-								  struct mcfw_iface_rx_statistic *statp)
+int mcfw_multicast_forward(int sourceid, struct sk_buff *skb, struct iphdr *iph)
 {
    struct mcsource *source;
    struct mcgroup *grp;
@@ -1545,10 +1356,10 @@ static int mcfw_multicast_forward(int sourceid,
    if (grp == 0)
 	  goto drop;
    source = mcsource_find_or_add(grp, iph->saddr);
-   if (source == 0 || source->nroutes == 0)
+   if (source == 0)
 	  goto drop;
-
-   mcfw_counter_add(skb, &statp->forwarded);
+   if (source->nroutes == 0)
+	  goto drop;
 
    /*
 	* prepare skb
@@ -1575,14 +1386,12 @@ static int mcfw_multicast_forward(int sourceid,
    ethh->h_proto = __constant_htons(ETH_P_IP);
    memcpy(ethh->h_dest, grp->groupmac, ETH_ALEN);
 
-   mcfw_counter_add(skb, &mcfwglob.stat.forwarded);
-   mcfw_counter_add(skb, &grp->acct.forwarded);
+   mcfwglob.stat.pkt_forwarded++;
+   mcfwglob.stat.bytes_forwarded += len;
 
    source->inuse++; 
    count = source->nroutes;
    spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
-
-   mcsource_check_skb(source, skb);
 
    for (i = 0; count && i < MAX_NETDRIVER; i++) {
 	  struct mcroute *route = &source->routes[i];
@@ -1597,8 +1406,8 @@ static int mcfw_multicast_forward(int sourceid,
 	        struct sk_buff *tskb = skb;
 			if (--count) {
 			   if ((tskb = skb_copy(skb, GFP_ATOMIC)) == 0) {
-				  mcfw_counter_add(skb, &grp->acct.no_memory);
-				  mcfw_counter_add(skb, &mcfwglob.stat.no_memory);
+			      mcfwglob.stat.pkt_no_memory++;
+			      mcfwglob.stat.bytes_no_memory += skb->len;
 				  continue;
 			   }
 			}
@@ -1613,8 +1422,8 @@ static int mcfw_multicast_forward(int sourceid,
 		 struct sk_buff *tskb = skb;
 		 if (--count) {
 			if ((tskb = skb_copy(skb, GFP_ATOMIC)) == 0) {
-			   mcfw_counter_add(skb, &grp->acct.no_memory);
-			   mcfw_counter_add(skb, &mcfwglob.stat.no_memory);
+			   mcfwglob.stat.pkt_no_memory++;
+			   mcfwglob.stat.bytes_no_memory += skb->len;
 			   continue;
 			}
 		 }
@@ -1639,15 +1448,16 @@ static int mcfw_multicast_forward(int sourceid,
    return 1;
 
 drop:
-   mcfw_counter_add(skb, &statp->dropped);
-   if (grp) mcfw_counter_add(skb, &grp->acct.dropped);
-   mcfw_counter_add(skb, &mcfwglob.stat.dropped);
+   mcfwglob.stat.pkt_dropped++;
+   mcfwglob.stat.bytes_dropped += skb->len;
    spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
    dev_kfree_skb_any(skb);
    return 2;
 }
 
-int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
+static inline int _mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb, 
+                                                   unsigned short *vlanid, 
+                                                   unsigned short *pppoesid)
 {
    struct mcsourcedata *dp;
    struct encapdesc *p;
@@ -1663,49 +1473,29 @@ int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
    }
    if (!iph)
 	  return 0;
-   return mcfw_multicast_forward(id, skb, iph, &p->stat);
+   if (vlanid) *vlanid = p->vlanid;
+   if (pppoesid) *pppoesid = p->pppoesid;
+   return mcfw_multicast_forward(id, skb, iph);
 }
 
-int mcfw_multicast_forward_ip(int id, struct sk_buff *skb)
+int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
+{
+   return _mcfw_multicast_forward_ethernet(id, skb, 0, 0);
+}
+
+/* Attention: No declaration in mcastforward.h, we use
+   forward-Deklaration in kdsld.c because of the use of "weak"-declaration */
+int mcfw_multicast_forward_ethernet_adv(int id, struct sk_buff *skb, 
+                                        unsigned short *vlanid, 
+                                        unsigned short *pppoesid)
+{
+   return _mcfw_multicast_forward_ethernet(id, skb, vlanid, pppoesid);
+}
+
+int mcfw_multicast_forward_ip(int sourceid, struct sk_buff *skb)
 {
    struct iphdr *iph = (struct iphdr *)skb->data;
-   struct mcsourcedata *dp;
-
-   if (id < 0 || id >= MCFW_MAXSOURCE)
-	  return 0;
-
-   dp = &mcsourcedata[id];
-   return mcfw_multicast_forward(id, skb, iph, &dp->stat);
-}
-
-int mcfw_multicast_get_iface_statistic(int id,
-                                       void *iface,
-							           struct mcfw_iface_rx_statistic *stat)
-{
-   struct mcsourcedata *dp;
-   struct encapdesc *p;
-   unsigned long flags;
-
-   if (id < 0 || id >= MCFW_MAXSOURCE)
-	  return -1;
-   
-   spin_lock_irqsave(&mcfwglob.group_lock, flags);
-   dp = &mcsourcedata[id];
-   for (p = dp->descs; p; p = p->next) {
-	  if (p->iface == iface) {
-		 *stat = p->stat;
-		 break;
-	  }
-   }
-   if (p == 0)
-	  *stat = dp->stat;
-   spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
-   return 0;
-}
-
-int mcfw_get_version(void)
-{
-   return MCFW_VERSION;
+   return mcfw_multicast_forward(sourceid, skb, iph);
 }
 
 EXPORT_SYMBOL(mcfw_netdriver_register);
@@ -1716,14 +1506,10 @@ EXPORT_SYMBOL(mcfw_multicast_forward_alloc_id);
 EXPORT_SYMBOL(mcfw_multicast_forward_free_id);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_add);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_del);
-EXPORT_SYMBOL(mcfw_multicast_get_iface_statistic);
 EXPORT_SYMBOL(mcfw_multicast_get_statistic);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet);
 EXPORT_SYMBOL(mcfw_multicast_forward_ip);
-EXPORT_SYMBOL(mcfw_register_group_acct_cb);
-EXPORT_SYMBOL(mcfw_register_source_acct_cb);
-EXPORT_SYMBOL(mcfw_report_source_acct);
-EXPORT_SYMBOL(mcfw_get_version);
+EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_adv);
 
 static int __init mcfw_init_module(void)
 {

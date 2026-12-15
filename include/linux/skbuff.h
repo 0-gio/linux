@@ -1237,22 +1237,6 @@ static inline void *skb_header_pointer(const struct sk_buff *skb, int offset,
 extern void skb_init(void);
 extern void skb_add_mtu(int mtu);
 
-/**
- *  skb_get_timestamp - get timestamp from a skb
- *  @skb: skb to get stamp from
- *  @stamp: pointer to struct timeval to store stamp in
- *
- *  Timestamps are stored in the skb as offsets to a base timestamp.
- *  This function converts the offset back to a struct timeval and stores
- *  it in stamp.
- */
-static inline void skb_get_timestamp(const struct sk_buff *skb, struct timeval *stamp)
-{
-	stamp->tv_sec  = skb->stamp.tv_sec;
-	stamp->tv_usec = skb->stamp.tv_usec;
-}
-
-
 #ifdef CONFIG_NETFILTER
 static inline void nf_conntrack_put(struct nf_conntrack *nfct)
 {
