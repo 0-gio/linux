@@ -21,25 +21,8 @@
 #include <asm/errno.h>
 
 #ifdef CONFIG_IOMMU_DMA
-#include <linux/dma-mapping.h>
 #include <linux/iommu.h>
-
-struct dma_iommu_mapping {
-	 /* iommu specific data */
-	 struct iommu_domain     *domain;
-
-	 unsigned long	    **bitmaps;      /* array of bitmaps */
-	 unsigned int	     nr_bitmaps;     /* nr of elements in array */
-	 unsigned int	     extensions;
-	 size_t		    bitmap_size;    /* size of a single bitmap */
-	 size_t		    bits;	    /* per bitmap */
-	 dma_addr_t		base;
-	 u64			size;
-	 struct dma_fast_smmu_mapping *fast;
-
-	 spinlock_t		lock;
-	 struct kref	      kref;
-};
+#include <linux/msi.h>
 
 int iommu_dma_init(void);
 
@@ -48,7 +31,8 @@ int iommu_get_dma_cookie(struct iommu_domain *domain);
 void iommu_put_dma_cookie(struct iommu_domain *domain);
 
 /* Setup call for arch DMA mapping code */
-int iommu_dma_init_domain(struct iommu_domain *domain, dma_addr_t base, u64 size);
+int iommu_dma_init_domain(struct iommu_domain *domain, dma_addr_t base,
+		u64 size, struct device *dev);
 
 /* General helpers for DMA-API <-> IOMMU-API interaction */
 int dma_direction_to_prot(enum dma_data_direction dir, bool coherent);
@@ -58,7 +42,7 @@ int dma_direction_to_prot(enum dma_data_direction dir, bool coherent);
  * the arch code to take care of attributes and cache maintenance
  */
 struct page **iommu_dma_alloc(struct device *dev, size_t size, gfp_t gfp,
-		struct dma_attrs *attrs, int prot, dma_addr_t *handle,
+		unsigned long attrs, int prot, dma_addr_t *handle,
 		void (*flush_page)(struct device *, const void *, phys_addr_t));
 void iommu_dma_free(struct device *dev, struct page **pages, size_t size,
 		dma_addr_t *handle);
@@ -75,15 +59,19 @@ int iommu_dma_map_sg(struct device *dev, struct scatterlist *sg,
  * directly as DMA mapping callbacks for simplicity
  */
 void iommu_dma_unmap_page(struct device *dev, dma_addr_t handle, size_t size,
-		enum dma_data_direction dir, struct dma_attrs *attrs);
+		enum dma_data_direction dir, unsigned long attrs);
 void iommu_dma_unmap_sg(struct device *dev, struct scatterlist *sg, int nents,
-		enum dma_data_direction dir, struct dma_attrs *attrs);
+		enum dma_data_direction dir, unsigned long attrs);
 int iommu_dma_supported(struct device *dev, u64 mask);
 int iommu_dma_mapping_error(struct device *dev, dma_addr_t dma_addr);
+
+/* The DMA API isn't _quite_ the whole story, though... */
+void iommu_dma_map_msi_msg(int irq, struct msi_msg *msg);
 
 #else
 
 struct iommu_domain;
+struct msi_msg;
 
 static inline int iommu_dma_init(void)
 {
@@ -96,6 +84,10 @@ static inline int iommu_get_dma_cookie(struct iommu_domain *domain)
 }
 
 static inline void iommu_put_dma_cookie(struct iommu_domain *domain)
+{
+}
+
+static inline void iommu_dma_map_msi_msg(int irq, struct msi_msg *msg)
 {
 }
 
