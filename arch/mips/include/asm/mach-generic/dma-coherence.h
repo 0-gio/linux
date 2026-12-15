@@ -11,37 +11,30 @@
 
 struct device;
 
-static inline dma_addr_t plat_map_dma_mem(struct device *dev __maybe_unused,
-					  void *addr,
-					  size_t size __maybe_unused)
+static inline dma_addr_t plat_map_dma_mem(struct device *dev, void *addr,
+	size_t size)
 {
 	return virt_to_phys(addr);
 }
 
-static inline dma_addr_t plat_map_dma_mem_page(struct device *dev
-					       __maybe_unused,
-					       struct page *page)
+static inline dma_addr_t plat_map_dma_mem_page(struct device *dev,
+	struct page *page)
 {
 	return page_to_phys(page);
 }
 
-static inline unsigned long plat_dma_addr_to_phys(struct device *dev
-						  __maybe_unused,
-						  dma_addr_t dma_addr)
+static inline unsigned long plat_dma_addr_to_phys(struct device *dev,
+	dma_addr_t dma_addr)
 {
 	return dma_addr;
 }
 
-static inline void plat_unmap_dma_mem(struct device *dev __maybe_unused,
-				      dma_addr_t dma_addr __maybe_unused,
-				      size_t size __maybe_unused,
-				      enum dma_data_direction direction
-				      __maybe_unused)
+static inline void plat_unmap_dma_mem(struct device *dev, dma_addr_t dma_addr,
+	size_t size, enum dma_data_direction direction)
 {
 }
 
-static inline int plat_dma_supported(struct device *dev __maybe_unused,
-				     u64 mask)
+static inline int plat_dma_supported(struct device *dev, u64 mask)
 {
 	/*
 	 * we fall back to GFP_DMA when the mask isn't all 1s,
@@ -54,23 +47,27 @@ static inline int plat_dma_supported(struct device *dev __maybe_unused,
 	return 1;
 }
 
-static inline void plat_extra_sync_for_device(struct device *dev __maybe_unused)
+static inline int plat_device_is_coherent(struct device *dev)
 {
-}
-
-static inline int plat_dma_mapping_error(struct device *dev __maybe_unused,
-					 dma_addr_t dma_addr __maybe_unused)
-{
-	return 0;
-}
-
-static inline int plat_device_is_coherent(struct device *dev __maybe_unused)
-{
-#ifdef CONFIG_DMA_COHERENT
-	return 1;
-#else
 	return coherentio;
-#endif
 }
+
+#ifndef plat_post_dma_flush
+static inline void plat_post_dma_flush(struct device *dev)
+{
+}
+#endif
+
+#ifdef CONFIG_SWIOTLB
+static inline dma_addr_t phys_to_dma(struct device *dev, phys_addr_t paddr)
+{
+	return paddr;
+}
+
+static inline phys_addr_t dma_to_phys(struct device *dev, dma_addr_t daddr)
+{
+	return daddr;
+}
+#endif
 
 #endif /* __ASM_MACH_GENERIC_DMA_COHERENCE_H */

@@ -104,7 +104,7 @@ static void koam_rcv_skb(struct sk_buff *skb)
 	struct koam_cell *pCell;
 	struct atm_cell_header *cell_header;
 	struct atm_vcc *vcc;
-	u32 vpi;
+	u32 vpi, pti;
 	u32 vci;
 
 	pCell = (struct koam_cell *)skb->data;
@@ -112,6 +112,7 @@ static void koam_rcv_skb(struct sk_buff *skb)
 
 	vpi = (u32)(cell_header->bit.vpi);
 	vci = (u32)(cell_header->bit.vci);
+	pti = (u32)(cell_header->bit.pti);
 	
 	koam_upid = pCell->pid;
 	if (vpi == 0 && vci == 0) {
@@ -144,10 +145,6 @@ static int push_oam_internal(struct atm_vcc *atmvcc, void *cell)
 	}
 
 	skb = alloc_skb(KOAM_CELL_SIZE, GFP_ATOMIC);
-	if (!skb){
-		printk(KERN_ERR "[%s] skb alloc failed \n", __func__);
-		return -1;
-	}
 
 	skb_put(skb, KOAM_CELL_SIZE);
 	memcpy(skb->data, (u8 *)cell, KOAM_CELL_SIZE);

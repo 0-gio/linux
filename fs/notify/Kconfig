@@ -1,5 +1,6 @@
 config FSNOTIFY
 	def_bool n
+	select SRCU
 
 config FSNOTIFY_RECURSIVE
 	bool "Recursive FSNOTIFY support"
