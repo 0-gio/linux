@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * We need constants.h for:
  *  VMA_VM_MM
@@ -27,6 +26,11 @@
 	ldr	\rd, [\rn, #VMA_VM_FLAGS]
 	.endm
 
+	.macro	tsk_mm, rd, rn
+	ldr	\rd, [\rn, #TI_TASK]
+	ldr	\rd, [\rd, #TSK_ACTIVE_MM]
+	.endm
+
 /*
  * act_mm - get current->active_mm
  */
@@ -34,10 +38,7 @@
 	bic	\rd, sp, #(THREAD_SIZE - 1) & ~63
 	bic	\rd, \rd, #63
 	ldr	\rd, [\rd, #TI_TASK]
-	.if (TSK_ACTIVE_MM > IMM12_MASK)
-	add	\rd, \rd, #TSK_ACTIVE_MM & ~IMM12_MASK
-	.endif
-	ldr	\rd, [\rd, #TSK_ACTIVE_MM & IMM12_MASK]
+	ldr	\rd, [\rd, #TSK_ACTIVE_MM]
 	.endm
 
 /*
@@ -386,11 +387,3 @@ ENTRY(\name\()_tlb_fns)
 	orr	\dest, \addr, \dest, lsl #1	@ mask in the region size
 	orr	\dest, \dest, \enable
 .endm
-
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-.macro issue_mega_barrier
-	stmfd	sp!,{r3,lr}
-	blx	BcmMegaBarrier
-	ldmfd	sp!,{r3,lr}
-.endm
-#endif

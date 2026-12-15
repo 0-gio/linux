@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __KERNEL_PRINTK__
 #define __KERNEL_PRINTK__
 
@@ -10,8 +9,6 @@
 
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
-
-#define PRINTK_MAX_SINGLE_HEADER_LEN 2
 
 static inline int printk_get_level(const char *buffer)
 {
@@ -34,14 +31,6 @@ static inline const char *printk_skip_level(const char *buffer)
 	return buffer;
 }
 
-static inline const char *printk_skip_headers(const char *buffer)
-{
-	while (printk_get_level(buffer))
-		buffer = printk_skip_level(buffer);
-
-	return buffer;
-}
-
 #define CONSOLE_EXT_LOG_MAX	8192
 
 /* printk's without a loglevel use this.. */
@@ -50,15 +39,10 @@ static inline const char *printk_skip_headers(const char *buffer)
 /* We show everything that is MORE important than this.. */
 #define CONSOLE_LOGLEVEL_SILENT  0 /* Mum's the word */
 #define CONSOLE_LOGLEVEL_MIN	 1 /* Minimum loglevel we let people use */
+#define CONSOLE_LOGLEVEL_QUIET	 4 /* Shhh ..., when booted with "quiet" */
+#define CONSOLE_LOGLEVEL_DEFAULT 7 /* anything MORE serious than KERN_DEBUG */
 #define CONSOLE_LOGLEVEL_DEBUG	10 /* issue debug messages */
 #define CONSOLE_LOGLEVEL_MOTORMOUTH 15	/* You can't shut this one up */
-
-/*
- * Default used to be hard-coded at 7, quiet used to be hardcoded at 4,
- * we're now allowing both to be set from kernel config.
- */
-#define CONSOLE_LOGLEVEL_DEFAULT CONFIG_CONSOLE_LOGLEVEL_DEFAULT
-#define CONSOLE_LOGLEVEL_QUIET	 CONFIG_CONSOLE_LOGLEVEL_QUIET
 
 extern int console_printk[];
 
@@ -132,8 +116,10 @@ struct va_format {
  */
 #define no_printk(fmt, ...)				\
 ({							\
-	if (0)						\
-		printk(fmt, ##__VA_ARGS__);		\
+	do {						\
+		if (0)					\
+			printk(fmt, ##__VA_ARGS__);	\
+	} while (0);					\
 	0;						\
 })
 
@@ -146,15 +132,17 @@ void early_printk(const char *s, ...) { }
 #endif
 
 #ifdef CONFIG_PRINTK_NMI
+extern void printk_nmi_init(void);
 extern void printk_nmi_enter(void);
 extern void printk_nmi_exit(void);
-extern void printk_nmi_direct_enter(void);
-extern void printk_nmi_direct_exit(void);
+extern void printk_nmi_flush(void);
+extern void printk_nmi_flush_on_panic(void);
 #else
+static inline void printk_nmi_init(void) { }
 static inline void printk_nmi_enter(void) { }
 static inline void printk_nmi_exit(void) { }
-static inline void printk_nmi_direct_enter(void) { }
-static inline void printk_nmi_direct_exit(void) { }
+static inline void printk_nmi_flush(void) { }
+static inline void printk_nmi_flush_on_panic(void) { }
 #endif /* PRINTK_NMI */
 
 #ifdef CONFIG_PRINTK
@@ -174,14 +162,11 @@ int printk_emit(int facility, int level,
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
 
-asmlinkage __printf(1, 0)
-int vprintk(const char *fmt, va_list args);
-
 #ifdef CONFIG_AVM_ENHANCED
-asmlinkage __printf(1, 2) __cold
-int printk_linux(const char *fmt, ...);
+asmlinkage __printf(1, 2) __cold int printk_linux(const char *fmt, ...);
 
-extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+extern void
+vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
 extern int printk_avm_console_bend(unsigned int activate);
 #endif
 
@@ -202,6 +187,7 @@ extern bool printk_timed_ratelimit(unsigned long *caller_jiffies,
 
 extern int printk_delay_msec;
 extern int dmesg_restrict;
+extern int kptr_restrict;
 
 extern int
 devkmsg_sysctl_set_loglvl(struct ctl_table *table, int write, void __user *buf,
@@ -211,14 +197,11 @@ extern void wake_up_klogd(void);
 
 char *log_buf_addr_get(void);
 u32 log_buf_len_get(void);
-void log_buf_vmcoreinfo_setup(void);
+void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
 __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
 void dump_stack_print_info(const char *log_lvl);
 void show_regs_print_info(const char *log_lvl);
-extern asmlinkage void dump_stack(void) __cold;
-extern void printk_safe_flush(void);
-extern void printk_safe_flush_on_panic(void);
 #else
 static inline __printf(1, 0)
 int vprintk(const char *s, va_list args)
@@ -237,25 +220,28 @@ int printk_deferred(const char *s, ...)
 }
 #ifdef CONFIG_AVM_ENHANCED
 static inline __printf(1, 2) __cold
-int printk_linux(const char *fmt __maybe_unused, ...)
+	int printk_linux(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
-static inline int printk_avm_console_bend(unsigned int activate __maybe_unused) {
+static inline int printk_avm_console_bend(unsigned int activate __maybe_unused)
+{
 	return 0;
 }
 #endif
 
 static inline __printf(5, 0) __cold
-int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
-		 const char *dict __maybe_unused, size_t dictlen __maybe_unused,
-		 const char *fmt __maybe_unused, va_list args __maybe_unused)
+	int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+			 const char *dict __maybe_unused,
+			 size_t dictlen __maybe_unused,
+			 const char *fmt __maybe_unused,
+			 va_list args __maybe_unused)
 {
 	return 0;
 }
 
 static inline __printf(1, 2) __cold
-int printk_sched(const char *s __maybe_unused, ...)
+	int printk_deferred(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
@@ -283,7 +269,7 @@ static inline u32 log_buf_len_get(void)
 	return 0;
 }
 
-static inline void log_buf_vmcoreinfo_setup(void)
+static inline void log_buf_kexec_setup(void)
 {
 }
 
@@ -302,26 +288,19 @@ static inline void dump_stack_print_info(const char *log_lvl)
 static inline void show_regs_print_info(const char *log_lvl)
 {
 }
-
-static inline asmlinkage void dump_stack(void)
-{
-}
-
-static inline void printk_safe_flush(void)
-{
-}
-
-static inline void printk_safe_flush_on_panic(void)
-{
-}
 #endif
 
-extern int kptr_restrict;
+#ifdef CONFIG_AVM_ENHANCED
+static __printf(1, 2) int _printk(const char *fmt, ...)
+	__attribute__((weakref("printk")))
+	__attribute__((deprecated("Neuer Name 'printk()'")));
 
-/* extra ratelimit state for bcm_printk() and blog_dump() debugs. */
-extern int __bcm_printk_ratelimit(const char *func);
-#define bcm_printk_ratelimit() __bcm_printk_ratelimit(__func__)
+static __printf(1, 2) int __printk(const char *fmt, ...)
+	__attribute__((weakref("printk_linux")))
+	__attribute__((deprecated("Neuer Name 'printk_linux()'")));
+#endif
 
+extern asmlinkage void dump_stack(void) __cold;
 
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt

@@ -27,10 +27,6 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-#include <net/netfilter/nf_conntrack_tuple.h>
-#include <linux/iqos.h>
-#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Christian Hentschel <chentschel@arnet.com.ar>");
@@ -813,11 +809,13 @@ static int refresh_signalling_expectation(struct nf_conn *ct,
 		    exp->tuple.dst.protonum != proto ||
 		    exp->tuple.dst.u.udp.port != port)
 			continue;
-		if (mod_timer_pending(&exp->timeout, jiffies + expires * HZ)) {
-			exp->flags &= ~NF_CT_EXPECT_INACTIVE;
-			found = 1;
-			break;
-		}
+		if (!del_timer(&exp->timeout))
+			continue;
+		exp->flags &= ~NF_CT_EXPECT_INACTIVE;
+		exp->timeout.expires = jiffies + expires * HZ;
+		add_timer(&exp->timeout);
+		found = 1;
+		break;
 	}
 	spin_unlock_bh(&nf_conntrack_expect_lock);
 	return found;
@@ -833,52 +831,15 @@ static void flush_expectations(struct nf_conn *ct, bool media)
 	hlist_for_each_entry_safe(exp, next, &help->expectations, lnode) {
 		if ((exp->class != SIP_EXPECT_SIGNALLING) ^ media)
 			continue;
-		if (!nf_ct_remove_expect(exp))
+		if (!del_timer(&exp->timeout))
 			continue;
+		nf_ct_unlink_expect(exp);
+		nf_ct_expect_put(exp);
 		if (!media)
 			break;
 	}
 	spin_unlock_bh(&nf_conntrack_expect_lock);
 }
-
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-static void bcm_sip_expectfn(struct nf_conn *ct,
-		struct nf_conntrack_expect *exp)
-{
-	iqos_add_L4port(IPPROTO_UDP,
-			ntohs(ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.udp.port),
-			IQOS_ENT_DYN, IQOS_PRIO_HIGH );
-	iqos_add_L4port( IPPROTO_UDP,
-			ntohs(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.udp.port),
-			IQOS_ENT_DYN,
-			IQOS_PRIO_HIGH );
-	set_bit(IPS_IQOS_BIT, &ct->status);
-}
-static inline unsigned int bcm_nf_sip_sdp_media(struct sk_buff *skb, unsigned int protoff,
-		unsigned int dataoff,
-		const char **dptr, unsigned int *datalen,
-		struct nf_conntrack_expect *rtp_exp,
-		struct nf_conntrack_expect *rtcp_exp,
-		unsigned int mediaoff,
-		unsigned int medialen,
-		union nf_inet_addr *rtp_addr)
-{
-	/* even when NAT is not present we need to call expectfn to add RTP&RTCP
-	 * ports to IQ table
-	 */
-	rtp_exp->expectfn = bcm_sip_expectfn;
-	rtcp_exp->expectfn = bcm_sip_expectfn;
-
-	if (nf_ct_expect_related(rtp_exp) == 0) {
-		if (nf_ct_expect_related(rtcp_exp) != 0)
-			nf_ct_unexpect_related(rtp_exp);
-		else{
-			return NF_ACCEPT;
-		}
-	}
-	return NF_DROP;
-}
-#endif
 
 static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 				 unsigned int dataoff,
@@ -927,6 +888,7 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 	tuple.dst.u3		= *daddr;
 	tuple.dst.u.udp.port	= port;
 
+	rcu_read_lock();
 	do {
 		exp = __nf_ct_expect_find(net, nf_ct_zone(ct), &tuple);
 
@@ -960,8 +922,10 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 			goto err1;
 	}
 
-	if (skip_expect)
+	if (skip_expect) {
+		rcu_read_unlock();
 		return NF_ACCEPT;
+	}
 
 	rtp_exp = nf_ct_expect_alloc(ct);
 	if (rtp_exp == NULL)
@@ -981,32 +945,18 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 				       datalen, rtp_exp, rtcp_exp,
 				       mediaoff, medialen, daddr);
 	else {
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		ret = bcm_nf_sip_sdp_media(skb, protoff, dataoff, dptr,
-				datalen, rtp_exp, rtcp_exp,
-				mediaoff, medialen, daddr);
-#else
-
-		/* -EALREADY handling works around end-points that send
-		 * SDP messages with identical port but different media type,
-		 * we pretend expectation was set up.
-		 */
-		int errp = nf_ct_expect_related(rtp_exp);
-
-		if (errp == 0 || errp == -EALREADY) {
-			int errcp = nf_ct_expect_related(rtcp_exp);
-
-			if (errcp == 0 || errcp == -EALREADY)
-				ret = NF_ACCEPT;
-			else if (errp == 0)
+		if (nf_ct_expect_related(rtp_exp) == 0) {
+			if (nf_ct_expect_related(rtcp_exp) != 0)
 				nf_ct_unexpect_related(rtp_exp);
+			else
+				ret = NF_ACCEPT;
 		}
-#endif
 	}
 	nf_ct_expect_put(rtcp_exp);
 err2:
 	nf_ct_expect_put(rtp_exp);
 err1:
+	rcu_read_unlock();
 	return ret;
 }
 
@@ -1217,31 +1167,6 @@ static int process_bye_request(struct sk_buff *skb, unsigned int protoff,
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP) && defined(CONFIG_BCM_NF_DERIVED_CONN)
-	struct nf_conn *child;
-
- 	BCM_DERIVED_CONN_LOCK_BH();
-	list_for_each_entry(child, &ct->bcm_ext.derived_connections, bcm_ext.derived_list) {
-
-	/* cdrouter_sip_60 */
-#if defined(CONFIG_BLOG)
-		blog_lock();
-		if ((child->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL] != BLOG_KEY_FC_INVALID)
-			|| (child->bcm_ext.blog_key[IP_CT_DIR_REPLY] != BLOG_KEY_FC_INVALID)) {
-			/* remove flow from flow cache */
-			blog_notify(DESTROY_FLOWTRACK, (void*)child,
-								(uint32_t)child->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL],
-								(uint32_t)child->bcm_ext.blog_key[IP_CT_DIR_REPLY]);
-
-		}
-		blog_unlock();
-#endif
-		child->bcm_ext.derived_timeout = 5*HZ;
-		nf_ct_refresh(child, skb, 5*HZ);
-		set_bit(IPS_FIXED_TIMEOUT_BIT, &child->status);  /* dont refresh */
-	}
- 	BCM_DERIVED_CONN_UNLOCK_BH();
-#endif
 
 	flush_expectations(ct, true);
 	return NF_ACCEPT;
@@ -1432,9 +1357,6 @@ static const struct sip_handler sip_handlers[] = {
 	SIP_HANDLER("ACK", process_sdp, NULL),
 	SIP_HANDLER("PRACK", process_sdp, process_prack_response),
 	SIP_HANDLER("BYE", process_bye_request, NULL),
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-	SIP_HANDLER("CANCEL", process_bye_request, NULL), /*cdrouter_sip_62*/
-#endif
 	SIP_HANDLER("REGISTER", process_register_request, process_register_response),
 };
 
@@ -1695,27 +1617,14 @@ static const struct nf_conntrack_expect_policy sip_exp_policy[SIP_EXPECT_MAX + 1
 	},
 };
 
-static void __exit nf_conntrack_sip_fini(void)
+static void nf_conntrack_sip_fini(void)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-	int i;
-
-	for (i = 0; i < ports_c; i++) {
-
-		/* unregister the SIP ports with ingress QoS classifier */
-		iqos_rem_L4port( IPPROTO_UDP, ports[i], IQOS_ENT_STAT );
-		iqos_rem_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT );
-	}
-#endif
 	nf_conntrack_helpers_unregister(sip, ports_c * 4);
-
 }
 
 static int __init nf_conntrack_sip_init(void)
 {
 	int i, ret;
-
-	NF_CT_HELPER_BUILD_BUG_ON(sizeof(struct nf_ct_sip_master));
 
 	if (ports_c == 0)
 		ports[ports_c++] = SIP_PORT;
@@ -1723,19 +1632,23 @@ static int __init nf_conntrack_sip_init(void)
 	for (i = 0; i < ports_c; i++) {
 		nf_ct_helper_init(&sip[4 * i], AF_INET, IPPROTO_UDP, "sip",
 				  SIP_PORT, ports[i], i, sip_exp_policy,
-				  SIP_EXPECT_MAX, sip_help_udp,
+				  SIP_EXPECT_MAX,
+				  sizeof(struct nf_ct_sip_master), sip_help_udp,
 				  NULL, THIS_MODULE);
 		nf_ct_helper_init(&sip[4 * i + 1], AF_INET, IPPROTO_TCP, "sip",
 				  SIP_PORT, ports[i], i, sip_exp_policy,
-				  SIP_EXPECT_MAX, sip_help_tcp,
+				  SIP_EXPECT_MAX,
+				  sizeof(struct nf_ct_sip_master), sip_help_tcp,
 				  NULL, THIS_MODULE);
 		nf_ct_helper_init(&sip[4 * i + 2], AF_INET6, IPPROTO_UDP, "sip",
 				  SIP_PORT, ports[i], i, sip_exp_policy,
-				  SIP_EXPECT_MAX, sip_help_udp,
+				  SIP_EXPECT_MAX,
+				  sizeof(struct nf_ct_sip_master), sip_help_udp,
 				  NULL, THIS_MODULE);
 		nf_ct_helper_init(&sip[4 * i + 3], AF_INET6, IPPROTO_TCP, "sip",
 				  SIP_PORT, ports[i], i, sip_exp_policy,
-				  SIP_EXPECT_MAX, sip_help_tcp,
+				  SIP_EXPECT_MAX,
+				  sizeof(struct nf_ct_sip_master), sip_help_tcp,
 				  NULL, THIS_MODULE);
 	}
 
@@ -1744,13 +1657,6 @@ static int __init nf_conntrack_sip_init(void)
 		pr_err("failed to register helpers\n");
 		return ret;
 	}
-
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		/* register the SIP ports with ingress QoS classifier */
-		iqos_add_L4port( IPPROTO_UDP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
-		iqos_add_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
-#endif
-
 	return 0;
 }
 

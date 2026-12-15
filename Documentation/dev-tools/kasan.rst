@@ -12,12 +12,7 @@ KASAN uses compile-time instrumentation for checking every memory access,
 therefore you will need a GCC version 4.9.2 or later. GCC 5.0 or later is
 required for detection of out-of-bounds accesses to stack or global variables.
 
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
-Currently generic KASAN is supported for the x86_64, arm, arm64, xtensa and
-s390 architectures, and tag-based KASAN is supported only for arm64.
-#else
 Currently KASAN is supported only for the x86_64 and arm64 architectures.
-#endif
 
 Usage
 -----
@@ -125,7 +120,7 @@ A typical out of bounds access report looks like this::
 
 The header of the report discribe what kind of bug happened and what kind of
 access caused it. It's followed by the description of the accessed slub object
-(see 'SLUB Debug output' section in Documentation/vm/slub.rst for details) and
+(see 'SLUB Debug output' section in Documentation/vm/slub.txt for details) and
 the description of the accessed memory page.
 
 In the last section the report shows memory state around the accessed address.

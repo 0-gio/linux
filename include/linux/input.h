@@ -234,10 +234,6 @@ struct input_dev {
 #error "SW_MAX and INPUT_DEVICE_ID_SW_MAX do not match"
 #endif
 
-#if INPUT_PROP_MAX != INPUT_DEVICE_ID_PROP_MAX
-#error "INPUT_PROP_MAX and INPUT_DEVICE_ID_PROP_MAX do not match"
-#endif
-
 #define INPUT_DEVICE_ID_MATCH_DEVICE \
 	(INPUT_DEVICE_ID_MATCH_BUS | INPUT_DEVICE_ID_MATCH_VENDOR | INPUT_DEVICE_ID_MATCH_PRODUCT)
 #define INPUT_DEVICE_ID_MATCH_DEVICE_AND_VERSION \
@@ -472,9 +468,6 @@ int input_scancode_to_scalar(const struct input_keymap_entry *ke,
 int input_get_keycode(struct input_dev *dev, struct input_keymap_entry *ke);
 int input_set_keycode(struct input_dev *dev,
 		      const struct input_keymap_entry *ke);
-
-bool input_match_device_id(const struct input_dev *dev,
-			   const struct input_device_id *id);
 
 void input_enable_softrepeat(struct input_dev *dev, int delay, int period);
 

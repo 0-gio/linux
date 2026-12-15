@@ -84,7 +84,7 @@ struct raw_sock {
 	struct sock sk;
 	int bound;
 	int ifindex;
-	struct notifier_block notifier;
+	struct list_head notifier;
 	int loopback;
 	int recv_own_msgs;
 	int fd_frames;
@@ -95,6 +95,10 @@ struct raw_sock {
 	can_err_mask_t err_mask;
 	struct uniqframe __percpu *uniq;
 };
+
+static LIST_HEAD(raw_notifier_list);
+static DEFINE_SPINLOCK(raw_notifier_lock);
+static struct raw_sock *raw_busy_notifier;
 
 /*
  * Return pointer to store the extra msg flags for raw_recvmsg().
@@ -181,21 +185,20 @@ static void raw_rcv(struct sk_buff *oskb, void *data)
 		kfree_skb(skb);
 }
 
-static int raw_enable_filters(struct net *net, struct net_device *dev,
-			      struct sock *sk, struct can_filter *filter,
-			      int count)
+static int raw_enable_filters(struct net_device *dev, struct sock *sk,
+			      struct can_filter *filter, int count)
 {
 	int err = 0;
 	int i;
 
 	for (i = 0; i < count; i++) {
-		err = can_rx_register(net, dev, filter[i].can_id,
+		err = can_rx_register(dev, filter[i].can_id,
 				      filter[i].can_mask,
 				      raw_rcv, sk, "raw", sk);
 		if (err) {
 			/* clean up successfully registered filters */
 			while (--i >= 0)
-				can_rx_unregister(net, dev, filter[i].can_id,
+				can_rx_unregister(dev, filter[i].can_id,
 						  filter[i].can_mask,
 						  raw_rcv, sk);
 			break;
@@ -205,82 +208,72 @@ static int raw_enable_filters(struct net *net, struct net_device *dev,
 	return err;
 }
 
-static int raw_enable_errfilter(struct net *net, struct net_device *dev,
-				struct sock *sk, can_err_mask_t err_mask)
+static int raw_enable_errfilter(struct net_device *dev, struct sock *sk,
+				can_err_mask_t err_mask)
 {
 	int err = 0;
 
 	if (err_mask)
-		err = can_rx_register(net, dev, 0, err_mask | CAN_ERR_FLAG,
+		err = can_rx_register(dev, 0, err_mask | CAN_ERR_FLAG,
 				      raw_rcv, sk, "raw", sk);
 
 	return err;
 }
 
-static void raw_disable_filters(struct net *net, struct net_device *dev,
-				struct sock *sk, struct can_filter *filter,
-				int count)
+static void raw_disable_filters(struct net_device *dev, struct sock *sk,
+			      struct can_filter *filter, int count)
 {
 	int i;
 
 	for (i = 0; i < count; i++)
-		can_rx_unregister(net, dev, filter[i].can_id,
-				  filter[i].can_mask, raw_rcv, sk);
+		can_rx_unregister(dev, filter[i].can_id, filter[i].can_mask,
+				  raw_rcv, sk);
 }
 
-static inline void raw_disable_errfilter(struct net *net,
-					 struct net_device *dev,
+static inline void raw_disable_errfilter(struct net_device *dev,
 					 struct sock *sk,
 					 can_err_mask_t err_mask)
 
 {
 	if (err_mask)
-		can_rx_unregister(net, dev, 0, err_mask | CAN_ERR_FLAG,
+		can_rx_unregister(dev, 0, err_mask | CAN_ERR_FLAG,
 				  raw_rcv, sk);
 }
 
-static inline void raw_disable_allfilters(struct net *net,
-					  struct net_device *dev,
+static inline void raw_disable_allfilters(struct net_device *dev,
 					  struct sock *sk)
 {
 	struct raw_sock *ro = raw_sk(sk);
 
-	raw_disable_filters(net, dev, sk, ro->filter, ro->count);
-	raw_disable_errfilter(net, dev, sk, ro->err_mask);
+	raw_disable_filters(dev, sk, ro->filter, ro->count);
+	raw_disable_errfilter(dev, sk, ro->err_mask);
 }
 
-static int raw_enable_allfilters(struct net *net, struct net_device *dev,
-				 struct sock *sk)
+static int raw_enable_allfilters(struct net_device *dev, struct sock *sk)
 {
 	struct raw_sock *ro = raw_sk(sk);
 	int err;
 
-	err = raw_enable_filters(net, dev, sk, ro->filter, ro->count);
+	err = raw_enable_filters(dev, sk, ro->filter, ro->count);
 	if (!err) {
-		err = raw_enable_errfilter(net, dev, sk, ro->err_mask);
+		err = raw_enable_errfilter(dev, sk, ro->err_mask);
 		if (err)
-			raw_disable_filters(net, dev, sk, ro->filter,
-					    ro->count);
+			raw_disable_filters(dev, sk, ro->filter, ro->count);
 	}
 
 	return err;
 }
 
-static int raw_notifier(struct notifier_block *nb,
-			unsigned long msg, void *ptr)
+static void raw_notify(struct raw_sock *ro, unsigned long msg,
+		       struct net_device *dev)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
-	struct raw_sock *ro = container_of(nb, struct raw_sock, notifier);
 	struct sock *sk = &ro->sk;
 
-	if (!net_eq(dev_net(dev), sock_net(sk)))
-		return NOTIFY_DONE;
-
-	if (dev->type != ARPHRD_CAN)
-		return NOTIFY_DONE;
+	if (!net_eq(dev_net(dev), &init_net))
+		return;
 
 	if (ro->ifindex != dev->ifindex)
-		return NOTIFY_DONE;
+		return;
 
 	switch (msg) {
 
@@ -288,7 +281,7 @@ static int raw_notifier(struct notifier_block *nb,
 		lock_sock(sk);
 		/* remove current filters & unregister */
 		if (ro->bound)
-			raw_disable_allfilters(dev_net(dev), dev, sk);
+			raw_disable_allfilters(dev, sk);
 
 		if (ro->count > 1)
 			kfree(ro->filter);
@@ -309,7 +302,28 @@ static int raw_notifier(struct notifier_block *nb,
 			sk->sk_error_report(sk);
 		break;
 	}
+}
 
+static int raw_notifier(struct notifier_block *nb, unsigned long msg,
+			void *ptr)
+{
+	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+
+	if (dev->type != ARPHRD_CAN)
+		return NOTIFY_DONE;
+	if (msg != NETDEV_UNREGISTER && msg != NETDEV_DOWN)
+		return NOTIFY_DONE;
+	if (unlikely(raw_busy_notifier)) /* Check for reentrant bug. */
+		return NOTIFY_DONE;
+
+	spin_lock(&raw_notifier_lock);
+	list_for_each_entry(raw_busy_notifier, &raw_notifier_list, notifier) {
+		spin_unlock(&raw_notifier_lock);
+		raw_notify(raw_busy_notifier, msg, dev);
+		spin_lock(&raw_notifier_lock);
+	}
+	raw_busy_notifier = NULL;
+	spin_unlock(&raw_notifier_lock);
 	return NOTIFY_DONE;
 }
 
@@ -338,9 +352,9 @@ static int raw_init(struct sock *sk)
 		return -ENOMEM;
 
 	/* set notifier */
-	ro->notifier.notifier_call = raw_notifier;
-
-	register_netdevice_notifier(&ro->notifier);
+	spin_lock(&raw_notifier_lock);
+	list_add_tail(&ro->notifier, &raw_notifier_list);
+	spin_unlock(&raw_notifier_lock);
 
 	return 0;
 }
@@ -355,7 +369,14 @@ static int raw_release(struct socket *sock)
 
 	ro = raw_sk(sk);
 
-	unregister_netdevice_notifier(&ro->notifier);
+	spin_lock(&raw_notifier_lock);
+	while (raw_busy_notifier == ro) {
+		spin_unlock(&raw_notifier_lock);
+		schedule_timeout_uninterruptible(1);
+		spin_lock(&raw_notifier_lock);
+	}
+	list_del(&ro->notifier);
+	spin_unlock(&raw_notifier_lock);
 
 	lock_sock(sk);
 
@@ -364,13 +385,13 @@ static int raw_release(struct socket *sock)
 		if (ro->ifindex) {
 			struct net_device *dev;
 
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
+			dev = dev_get_by_index(&init_net, ro->ifindex);
 			if (dev) {
-				raw_disable_allfilters(dev_net(dev), dev, sk);
+				raw_disable_allfilters(dev, sk);
 				dev_put(dev);
 			}
 		} else
-			raw_disable_allfilters(sock_net(sk), NULL, sk);
+			raw_disable_allfilters(NULL, sk);
 	}
 
 	if (ro->count > 1)
@@ -401,8 +422,6 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 
 	if (len < sizeof(*addr))
 		return -EINVAL;
-	if (addr->can_family != AF_CAN)
-		return -EINVAL;
 
 	lock_sock(sk);
 
@@ -412,7 +431,7 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 	if (addr->can_ifindex) {
 		struct net_device *dev;
 
-		dev = dev_get_by_index(sock_net(sk), addr->can_ifindex);
+		dev = dev_get_by_index(&init_net, addr->can_ifindex);
 		if (!dev) {
 			err = -ENODEV;
 			goto out;
@@ -428,13 +447,13 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 		ifindex = dev->ifindex;
 
 		/* filters set by default/setsockopt */
-		err = raw_enable_allfilters(sock_net(sk), dev, sk);
+		err = raw_enable_allfilters(dev, sk);
 		dev_put(dev);
 	} else {
 		ifindex = 0;
 
 		/* filters set by default/setsockopt */
-		err = raw_enable_allfilters(sock_net(sk), NULL, sk);
+		err = raw_enable_allfilters(NULL, sk);
 	}
 
 	if (!err) {
@@ -443,15 +462,13 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 			if (ro->ifindex) {
 				struct net_device *dev;
 
-				dev = dev_get_by_index(sock_net(sk),
-						       ro->ifindex);
+				dev = dev_get_by_index(&init_net, ro->ifindex);
 				if (dev) {
-					raw_disable_allfilters(dev_net(dev),
-							       dev, sk);
+					raw_disable_allfilters(dev, sk);
 					dev_put(dev);
 				}
 			} else
-				raw_disable_allfilters(sock_net(sk), NULL, sk);
+				raw_disable_allfilters(NULL, sk);
 		}
 		ro->ifindex = ifindex;
 		ro->bound = 1;
@@ -470,7 +487,7 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 }
 
 static int raw_getname(struct socket *sock, struct sockaddr *uaddr,
-		       int peer)
+		       int *len, int peer)
 {
 	struct sockaddr_can *addr = (struct sockaddr_can *)uaddr;
 	struct sock *sk = sock->sk;
@@ -483,7 +500,9 @@ static int raw_getname(struct socket *sock, struct sockaddr *uaddr,
 	addr->can_family  = AF_CAN;
 	addr->can_ifindex = ro->ifindex;
 
-	return sizeof(*addr);
+	*len = sizeof(*addr);
+
+	return 0;
 }
 
 static int raw_setsockopt(struct socket *sock, int level, int optname,
@@ -525,16 +544,15 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		lock_sock(sk);
 
 		if (ro->bound && ro->ifindex)
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
+			dev = dev_get_by_index(&init_net, ro->ifindex);
 
 		if (ro->bound) {
 			/* (try to) register the new filters */
 			if (count == 1)
-				err = raw_enable_filters(sock_net(sk), dev, sk,
-							 &sfilter, 1);
+				err = raw_enable_filters(dev, sk, &sfilter, 1);
 			else
-				err = raw_enable_filters(sock_net(sk), dev, sk,
-							 filter, count);
+				err = raw_enable_filters(dev, sk, filter,
+							 count);
 			if (err) {
 				if (count > 1)
 					kfree(filter);
@@ -542,8 +560,7 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 			}
 
 			/* remove old filter registrations */
-			raw_disable_filters(sock_net(sk), dev, sk, ro->filter,
-					    ro->count);
+			raw_disable_filters(dev, sk, ro->filter, ro->count);
 		}
 
 		/* remove old filter space */
@@ -579,20 +596,18 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		lock_sock(sk);
 
 		if (ro->bound && ro->ifindex)
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
+			dev = dev_get_by_index(&init_net, ro->ifindex);
 
 		/* remove current error mask */
 		if (ro->bound) {
 			/* (try to) register the new err_mask */
-			err = raw_enable_errfilter(sock_net(sk), dev, sk,
-						   err_mask);
+			err = raw_enable_errfilter(dev, sk, err_mask);
 
 			if (err)
 				goto out_err;
 
 			/* remove old err_mask registration */
-			raw_disable_errfilter(sock_net(sk), dev, sk,
-					      ro->err_mask);
+			raw_disable_errfilter(dev, sk, ro->err_mask);
 		}
 
 		/* link new err_mask to the socket */
@@ -745,18 +760,17 @@ static int raw_sendmsg(struct socket *sock, struct msghdr *msg, size_t size)
 	} else
 		ifindex = ro->ifindex;
 
-	dev = dev_get_by_index(sock_net(sk), ifindex);
-	if (!dev)
-		return -ENXIO;
-
-	err = -EINVAL;
-	if (ro->fd_frames && dev->mtu == CANFD_MTU) {
+	if (ro->fd_frames) {
 		if (unlikely(size != CANFD_MTU && size != CAN_MTU))
-			goto put_dev;
+			return -EINVAL;
 	} else {
 		if (unlikely(size != CAN_MTU))
-			goto put_dev;
+			return -EINVAL;
 	}
+
+	dev = dev_get_by_index(&init_net, ifindex);
+	if (!dev)
+		return -ENXIO;
 
 	skb = sock_alloc_send_skb(sk, size + sizeof(struct can_skb_priv),
 				  msg->msg_flags & MSG_DONTWAIT, &err);
@@ -870,6 +884,10 @@ static const struct can_proto raw_can_proto = {
 	.prot       = &raw_proto,
 };
 
+static struct notifier_block canraw_notifier = {
+	.notifier_call = raw_notifier
+};
+
 static __init int raw_module_init(void)
 {
 	int err;
@@ -879,6 +897,8 @@ static __init int raw_module_init(void)
 	err = can_proto_register(&raw_can_proto);
 	if (err < 0)
 		printk(KERN_ERR "can: registration of raw protocol failed\n");
+	else
+		register_netdevice_notifier(&canraw_notifier);
 
 	return err;
 }
@@ -886,6 +906,7 @@ static __init int raw_module_init(void)
 static __exit void raw_module_exit(void)
 {
 	can_proto_unregister(&raw_can_proto);
+	unregister_netdevice_notifier(&canraw_notifier);
 }
 
 module_init(raw_module_init);

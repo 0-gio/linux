@@ -77,7 +77,7 @@ static int psample_nl_cmd_get_group_dumpit(struct sk_buff *msg,
 	int err;
 
 	spin_lock(&psample_groups_lock);
-	list_for_each_entry(group, &psample_groups_list, list) {
+	list_for_each_entry (group, &psample_groups_list, list) {
 		if (!net_eq(group->net, sock_net(msg->sk)))
 			continue;
 		if (idx < start) {
@@ -106,15 +106,15 @@ static const struct genl_ops psample_nl_ops[] = {
 };
 
 static struct genl_family psample_nl_family __ro_after_init = {
-	.name		= PSAMPLE_GENL_NAME,
-	.version	= PSAMPLE_GENL_VERSION,
-	.maxattr	= PSAMPLE_ATTR_MAX,
-	.netnsok	= true,
-	.module		= THIS_MODULE,
-	.mcgrps		= psample_nl_mcgrps,
-	.ops		= psample_nl_ops,
-	.n_ops		= ARRAY_SIZE(psample_nl_ops),
-	.n_mcgrps	= ARRAY_SIZE(psample_nl_mcgrps),
+	.name = PSAMPLE_GENL_NAME,
+	.version = PSAMPLE_GENL_VERSION,
+	.maxattr = PSAMPLE_ATTR_MAX,
+	.netnsok = true,
+	.module = THIS_MODULE,
+	.mcgrps = psample_nl_mcgrps,
+	.ops = psample_nl_ops,
+	.n_ops = ARRAY_SIZE(psample_nl_ops),
+	.n_mcgrps = ARRAY_SIZE(psample_nl_mcgrps),
 };
 
 static void psample_group_notify(struct psample_group *group,
@@ -156,7 +156,7 @@ static void psample_group_destroy(struct psample_group *group)
 {
 	psample_group_notify(group, PSAMPLE_CMD_DEL_GROUP);
 	list_del(&group->list);
-	kfree_rcu(group, rcu);
+	kfree(group);
 }
 
 static struct psample_group *
@@ -164,7 +164,7 @@ psample_group_lookup(struct net *net, u32 group_num)
 {
 	struct psample_group *group;
 
-	list_for_each_entry(group, &psample_groups_list, list)
+	list_for_each_entry (group, &psample_groups_list, list)
 		if ((group->group_num == group_num) && (group->net == net))
 			return group;
 	return NULL;
@@ -213,17 +213,16 @@ void psample_sample_packet(struct psample_group *group, struct sk_buff *skb,
 
 	meta_len = (in_ifindex ? nla_total_size(sizeof(u16)) : 0) +
 		   (out_ifindex ? nla_total_size(sizeof(u16)) : 0) +
-		   nla_total_size(sizeof(u32)) +	/* sample_rate */
-		   nla_total_size(sizeof(u32)) +	/* orig_size */
-		   nla_total_size(sizeof(u32)) +	/* group_num */
-		   nla_total_size(sizeof(u32));		/* seq */
+		   nla_total_size(sizeof(u32)) + /* sample_rate */
+		   nla_total_size(sizeof(u32)) + /* orig_size */
+		   nla_total_size(sizeof(u32)) + /* group_num */
+		   nla_total_size(sizeof(u32)); /* seq */
 
 	data_len = min(skb->len, trunc_size);
 	if (meta_len + nla_total_size(data_len) > PSAMPLE_MAX_PACKET_SIZE)
-		data_len = PSAMPLE_MAX_PACKET_SIZE - meta_len - NLA_HDRLEN
-			    - NLA_ALIGNTO;
+		data_len = PSAMPLE_MAX_PACKET_SIZE - meta_len - NLA_HDRLEN - NLA_ALIGNTO;
 
-	nl_skb = genlmsg_new(meta_len + nla_total_size(data_len), GFP_ATOMIC);
+	nl_skb = genlmsg_new(meta_len + data_len, GFP_ATOMIC);
 	if (unlikely(!nl_skb))
 		return;
 
@@ -264,7 +263,7 @@ void psample_sample_packet(struct psample_group *group, struct sk_buff *skb,
 		int nla_len = nla_total_size(data_len);
 		struct nlattr *nla;
 
-		nla = skb_put(nl_skb, nla_len);
+		nla = (struct nlattr *)skb_put(nl_skb, nla_len);
 		nla->nla_type = PSAMPLE_ATTR_DATA;
 		nla->nla_len = nla_attr_size(data_len);
 
@@ -296,6 +295,6 @@ static void __exit psample_module_exit(void)
 module_init(psample_module_init);
 module_exit(psample_module_exit);
 
-MODULE_AUTHOR("Yotam Gigi <yotam.gi@gmail.com>");
+MODULE_AUTHOR("Yotam Gigi <yotamg@mellanox.com>");
 MODULE_DESCRIPTION("netlink channel for packet sampling");
 MODULE_LICENSE("GPL v2");

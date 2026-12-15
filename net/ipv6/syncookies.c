@@ -16,20 +16,15 @@
 
 #include <linux/tcp.h>
 #include <linux/random.h>
-#include <linux/siphash.h>
+#include <linux/cryptohash.h>
 #include <linux/kernel.h>
-#include <net/secure_seq.h>
 #include <net/ipv6.h>
-#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
-#include <net/mptcp.h>
-#include <net/mptcp_v6.h>
-#endif
 #include <net/tcp.h>
 
 #define COOKIEBITS 24	/* Upper bits store count */
 #define COOKIEMASK (((__u32)1 << COOKIEBITS) - 1)
 
-static siphash_key_t syncookie6_secret[2] __read_mostly;
+static u32 syncookie6_secret[2][16-4+SHA_DIGEST_WORDS] __read_mostly;
 
 /* RFC 2460, Section 8.3:
  * [ipv6 tcp] MSS must be computed as the maximum packet size minus 60 [..]
@@ -46,27 +41,30 @@ static __u16 const msstab[] = {
 	9000 - 60,
 };
 
-static u32 cookie_hash(const struct in6_addr *saddr,
-		       const struct in6_addr *daddr,
+static DEFINE_PER_CPU(__u32 [16 + 5 + SHA_WORKSPACE_WORDS], ipv6_cookie_scratch);
+
+static u32 cookie_hash(const struct in6_addr *saddr, const struct in6_addr *daddr,
 		       __be16 sport, __be16 dport, u32 count, int c)
 {
-	const struct {
-		struct in6_addr saddr;
-		struct in6_addr daddr;
-		u32 count;
-		__be16 sport;
-		__be16 dport;
-	} __aligned(SIPHASH_ALIGNMENT) combined = {
-		.saddr = *saddr,
-		.daddr = *daddr,
-		.count = count,
-		.sport = sport,
-		.dport = dport
-	};
+	__u32 *tmp;
 
 	net_get_random_once(syncookie6_secret, sizeof(syncookie6_secret));
-	return siphash(&combined, offsetofend(typeof(combined), dport),
-		       &syncookie6_secret[c]);
+
+	tmp  = this_cpu_ptr(ipv6_cookie_scratch);
+
+	/*
+	 * we have 320 bits of information to hash, copy in the remaining
+	 * 192 bits required for sha_transform, from the syncookie6_secret
+	 * and overwrite the digest with the secret
+	 */
+	memcpy(tmp + 10, syncookie6_secret[c], 44);
+	memcpy(tmp, saddr, 16);
+	memcpy(tmp + 4, daddr, 16);
+	tmp[8] = ((__force u32)sport << 16) + (__force u32)dport;
+	tmp[9] = count;
+	sha_transform(tmp + 16, (__u8 *)tmp, tmp + 16 + 5);
+
+	return tmp[17];
 }
 
 static __u32 secure_tcp_syn_cookie(const struct in6_addr *saddr,
@@ -115,12 +113,7 @@ u32 __cookie_v6_init_sequence(const struct ipv6hdr *iph,
 }
 EXPORT_SYMBOL_GPL(__cookie_v6_init_sequence);
 
-#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 __u32 cookie_v6_init_sequence(const struct sk_buff *skb, __u16 *mssp)
-#else
-__u32 cookie_v6_init_sequence(struct request_sock *req, const struct sock *sk,
-			      const struct sk_buff *skb, __u16 *mssp)
-#endif
 {
 	const struct ipv6hdr *iph = ipv6_hdr(skb);
 	const struct tcphdr *th = tcp_hdr(skb);
@@ -142,9 +135,6 @@ EXPORT_SYMBOL_GPL(__cookie_v6_check);
 struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 {
 	struct tcp_options_received tcp_opt;
-#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
-	struct mptcp_options_received mopt;
-#endif
 	struct inet_request_sock *ireq;
 	struct tcp_request_sock *treq;
 	struct ipv6_pinfo *np = inet6_sk(sk);
@@ -156,7 +146,6 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 	int full_space, mss;
 	struct dst_entry *dst;
 	__u8 rcv_wscale;
-	u32 tsoff = 0;
 
 	if (!sock_net(sk)->ipv4.sysctl_tcp_syncookies || !th->ack || th->rst)
 		goto out;
@@ -174,53 +163,20 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 
 	/* check for timestamp cookie support */
 	memset(&tcp_opt, 0, sizeof(tcp_opt));
-#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
-	tcp_parse_options(sock_net(sk), skb, &tcp_opt, 0, NULL);
-#else
-	mptcp_init_mp_opt(&mopt);
-	tcp_parse_options(sock_net(sk), skb, &tcp_opt, &mopt, 0, NULL, NULL);
-#endif
+	tcp_parse_options(skb, &tcp_opt, 0, NULL);
 
-	if (tcp_opt.saw_tstamp && tcp_opt.rcv_tsecr) {
-		tsoff = secure_tcpv6_ts_off(sock_net(sk),
-					    ipv6_hdr(skb)->daddr.s6_addr32,
-					    ipv6_hdr(skb)->saddr.s6_addr32);
-		tcp_opt.rcv_tsecr -= tsoff;
-	}
-
-	if (!cookie_timestamp_decode(sock_net(sk), &tcp_opt))
+	if (!cookie_timestamp_decode(&tcp_opt))
 		goto out;
 
 	ret = NULL;
-#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 	req = inet_reqsk_alloc(&tcp6_request_sock_ops, sk, false);
-#else
-#ifdef CONFIG_MPTCP
-	if (mopt.saw_mpc)
-		req = inet_reqsk_alloc(&mptcp6_request_sock_ops, sk, false);
-	else
-#endif
-		req = inet_reqsk_alloc(&tcp6_request_sock_ops, sk, false);
-#endif
 	if (!req)
 		goto out;
 
 	ireq = inet_rsk(req);
-#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
-	ireq->mptcp_rqsk = 0;
-	ireq->saw_mpc = 0;
-#endif
 	treq = tcp_rsk(req);
 	treq->tfo_listener = false;
 
-#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
-	/* Must be done before anything else, as it initializes
-	 * hash_entry of the MPTCP request-sock.
-	 */
-	if (mopt.saw_mpc)
-		mptcp_cookies_reqsk_init(req, &mopt, skb);
-
-#endif
 	if (security_inet_conn_request(sk, skb, req))
 		goto out_free;
 
@@ -232,7 +188,7 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 	if (ipv6_opt_accepted(sk, skb, &TCP_SKB_CB(skb)->header.h6) ||
 	    np->rxopt.bits.rxinfo || np->rxopt.bits.rxoinfo ||
 	    np->rxopt.bits.rxhlim || np->rxopt.bits.rxohlim) {
-		refcount_inc(&skb->users);
+		atomic_inc(&skb->users);
 		ireq->pktopts = skb;
 	}
 
@@ -250,13 +206,10 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 	ireq->wscale_ok		= tcp_opt.wscale_ok;
 	ireq->tstamp_ok		= tcp_opt.saw_tstamp;
 	req->ts_recent		= tcp_opt.saw_tstamp ? tcp_opt.rcv_tsval : 0;
-	treq->snt_synack	= 0;
+	treq->snt_synack.v64	= 0;
 	treq->rcv_isn = ntohl(th->seq) - 1;
 	treq->snt_isn = cookie;
-	treq->ts_off = 0;
 	treq->txhash = net_tx_rndhash();
-	if (IS_ENABLED(CONFIG_SMC))
-		ireq->smc_ok = 0;
 
 	/*
 	 * We need to lookup the dst_entry to get the correct window size.
@@ -284,28 +237,21 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
 	}
 
 	req->rsk_window_clamp = tp->window_clamp ? :dst_metric(dst, RTAX_WINDOW);
-#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 	/* limit the window selection if the user enforce a smaller rx buffer */
 	full_space = tcp_full_space(sk);
 	if (sk->sk_userlocks & SOCK_RCVBUF_LOCK &&
 	    (req->rsk_window_clamp > full_space || req->rsk_window_clamp == 0))
 		req->rsk_window_clamp = full_space;
 
-	tcp_select_initial_window(sk, full_space, req->mss,
+	tcp_select_initial_window(full_space, req->mss,
 				  &req->rsk_rcv_wnd, &req->rsk_window_clamp,
 				  ireq->wscale_ok, &rcv_wscale,
 				  dst_metric(dst, RTAX_INITRWND));
-#else
-	tp->ops->select_initial_window(sk, tcp_full_space(sk), req->mss,
-				       &req->rsk_rcv_wnd, &req->rsk_window_clamp,
-				       ireq->wscale_ok, &rcv_wscale,
-				       dst_metric(dst, RTAX_INITRWND));
-#endif
 
 	ireq->rcv_wscale = rcv_wscale;
 	ireq->ecn_ok = cookie_ecn_ok(&tcp_opt, sock_net(sk), dst);
 
-	ret = tcp_get_cookie_sock(sk, skb, req, dst, tsoff);
+	ret = tcp_get_cookie_sock(sk, skb, req, dst);
 out:
 	return ret;
 out_free:

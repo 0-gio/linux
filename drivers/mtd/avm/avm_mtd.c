@@ -10,6 +10,8 @@
 #include <linux/moduleparam.h>
 #include <linux/mtd/ubi.h>
 
+#include <avm/sammel/dt_urlader_env.h>
+
 /*
  * Container-Aufbau:
  * (mtd-nand "ubi" (ubivol "avm_filesys_0" (mtd-gluebi "filesystem"), ... ))
@@ -22,7 +24,6 @@
  *    priorisiert wird
  *    b) "nand-tffs" wird für TFFS3 registriert
  *    c) für "ubi" wird der ubi= parameter gesetz
- *    d) "urlader" wird als urlader_mtd gemerkt (z.B. für prom_getenv)
  * 3. gluebi stellt mtdblock devices auf ubi bereit und triggert
  *    mtd_add_handler, was mtd->name ändert und wieder nach Punkt 2 vorgeht.
  *
@@ -145,6 +146,7 @@ void rename_ubi(struct mtd_info *mtd)
 		pr_info("[%s] Called for unnamed mtd", __func__);
 		return;
 	}
+
 	if (mtd->type != MTD_UBIVOLUME) {
 		pr_debug("[%s] skipping mtd %s. Not an UBI volume\n", __func__,
 			 mtd->name);
@@ -174,7 +176,6 @@ void rename_ubi(struct mtd_info *mtd)
 /* called by the mtd driver whenever a new mtd device is being added */
 void __init mtd_add_handler(struct mtd_info *mtd)
 {
-
 	unsigned char *recover = NULL, *p = prom_getenv("firmware_info");
 
 	pr_debug("[%s] entered\n", __func__);
@@ -194,15 +195,20 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 		announce_root(mtd);
 #if defined(CONFIG_TFFS)
 	} else if (!strcmp(mtd->name, "nand-tffs")) {
-		TFFS3_Register_NAND(mtd);
-		pr_debug("[%s] tffs3 on MTD %s\n", __func__, mtd->name);
+		if (!avm_dt_urlader_env_is_enabled()) {
+			TFFS3_Register_NAND(mtd);
+			pr_debug("[%s] tffs3 on MTD %s\n", __func__, mtd->name);
+		} else {
+			pr_debug("[%s] ignored tffs3 on MTD %s: using the device tree\n", __func__, mtd->name);
+		}
 #endif
 	} else if (!strcmp(mtd->name, "ubi")) {
 		if (!recover) {
 			ubi_mtd_param_parse(mtd->name, NULL);
 			pr_debug("[%s] UBI on MTD %s\n", __func__, mtd->name);
 		} else {
-			pr_debug("[%s] box recovered - %s\n", __func__, recover);
+			pr_debug("[%s] box recovered - %s\n", __func__,
+				 recover);
 		}
 	} else {
 		pr_debug("[%s] mtd \"%s\" is not handled by me.\n", __func__,
@@ -278,8 +284,7 @@ void __init ubi_add_notifier(struct ubi_device_info *di __attribute__((unused)),
 }
 
 static int __init ubi_notify(struct notifier_block *nb __attribute__((unused)),
-                             unsigned long l,
-                             void *ns_ptr)
+			     unsigned long l, void *ns_ptr)
 {
 	struct ubi_notification *nt = ns_ptr;
 
@@ -324,7 +329,7 @@ void __init avm_mtd_cleanup(void)
 	register_mtd_user(&mtd_postinit_notifier_ops);
 
 #if defined(CONFIG_MTD_UBI_BLOCK)
-	ubi_unregister_volume_notifier(&ubi_notifier);
+	ubi_unregister_volume_notifier(&ubi_notifier, 1);
 #endif
 	unregister_mtd_user(&mtd_notifier_ops);
 }

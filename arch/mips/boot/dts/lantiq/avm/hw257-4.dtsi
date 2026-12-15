@@ -1,0 +1,14 @@
+#include "hw257.dtsi"
+
+/ {
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "257";
+		subrevision = "4";
+	};
+};
+
+&sfp {
+	gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+	gpio-line-names = "mod_present";
+};

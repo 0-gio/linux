@@ -57,9 +57,9 @@
  * packet credits.
  */
 
-static void br_flood_rl_timer(struct timer_list *timer)
+static void br_flood_rl_timer(unsigned long data)
 {
-	struct net_bridge *br = from_timer(br, timer, avm_flood_rl_timer);
+	struct net_bridge *br = (struct net_bridge *) data;
 
 	int curr = atomic_read(&br->avm_flood_credits);
 	int diff = br->avm_flood_credits_max - curr;
@@ -126,8 +126,14 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 
 int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
+	int err;
+
 	if (v > INT_MAX)
 		return -EINVAL;
+
+	err = nbp_switchdev_avm_flood_ratelimit_set(br, v);
+	if (err)
+		return err;
 
 	del_timer_sync(&br->avm_flood_rl_timer);
 	/* The maximum can be higher than the recovery rate. This allows for
@@ -144,7 +150,9 @@ int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 
 void br_flood_rl_setup(struct net_bridge *br)
 {
-	timer_setup(&br->avm_flood_rl_timer, br_flood_rl_timer, 0);
+	unsigned long data = (unsigned long) br;
+
+	setup_timer(&br->avm_flood_rl_timer, br_flood_rl_timer, data);
 }
 
 int __init br_flood_rl_init(void)
