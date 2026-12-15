@@ -1,12 +1,5 @@
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _LINUX_IRQDESC_H
 #define _LINUX_IRQDESC_H
-
-#include <linux/rcupdate.h>
-#include <linux/kobject.h>
 
 /*
  * Core internal functions to deal with irq descriptors
@@ -47,8 +40,6 @@ struct pt_regs;
  *			IRQF_NO_SUSPEND set
  * @force_resume_depth:	number of irqactions on a irq descriptor with
  *			IRQF_FORCE_RESUME set
- * @rcu:		rcu head for delayed free
- * @kobj:		kobject used to represent this struct in sysfs
  * @dir:		/proc/irq/ procfs entry
  * @name:		flow handler name for /proc/interrupts output
  */
@@ -65,7 +56,6 @@ struct irq_desc {
 	unsigned int		core_internal_state__do_not_mess_with_it;
 	unsigned int		depth;		/* nested irq disables */
 	unsigned int		wake_depth;	/* nested wake enables */
-	unsigned int		tot_count;
 	unsigned int		irq_count;	/* For detecting broken IRQs */
 	unsigned long		last_unhandled;	/* Aging timer for unhandled count */
 	unsigned int		irqs_unhandled;
@@ -73,7 +63,6 @@ struct irq_desc {
 	int			threads_handled_last;
 	raw_spinlock_t		lock;
 	struct cpumask		*percpu_enabled;
-	const struct cpumask	*percpu_affinity;
 #ifdef CONFIG_SMP
 	const struct cpumask	*affinity_hint;
 	struct irq_affinity_notify *affinity_notify;
@@ -93,14 +82,6 @@ struct irq_desc {
 #ifdef CONFIG_PROC_FS
 	struct proc_dir_entry	*dir;
 #endif
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-    int policy;
-    unsigned int sched_priority;
-#endif
-#ifdef CONFIG_SPARSE_IRQ
-	struct rcu_head		rcu;
-	struct kobject		kobj;
-#endif
 	int			parent_irq;
 	struct module		*owner;
 	const char		*name;
@@ -113,7 +94,6 @@ extern void irq_unlock_sparse(void);
 static inline void irq_lock_sparse(void) { }
 static inline void irq_unlock_sparse(void) { }
 extern struct irq_desc irq_desc[NR_IRQS];
-typedef struct irq_desc irq_desc_t;
 #endif
 
 static inline struct irq_desc *irq_data_to_desc(struct irq_data *data)

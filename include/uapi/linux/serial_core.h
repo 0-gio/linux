@@ -17,10 +17,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _UAPILINUX_SERIAL_CORE_H
 #define _UAPILINUX_SERIAL_CORE_H
 
@@ -60,8 +56,7 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define PORT_ALTR_16550_F128 28 /* Altera 16550 UART with 128 FIFOs */
 #define PORT_RT2880	29	/* Ralink RT2880 internal UART */
 #define PORT_16550A_FSL64 30	/* Freescale 16550 UART with 64 FIFOs */
-#define PORT_TI_16550A  31
-#define PORT_MAX_8250	31	/* max port ID */
+#define PORT_MAX_8250	30	/* max port ID */
 
 /*
  * ARM specific type numbers.  These are not currently guaranteed
@@ -181,7 +176,7 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 
 #define PORT_S3C6400	84
 
-/* NWPSERIAL, now removed */
+/* NWPSERIAL */
 #define PORT_NWPSERIAL	85
 
 /* MAX3100 */
@@ -266,13 +261,12 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /* STM32 USART */
 #define PORT_STM32	113
 
-/* MVEBU UART */
-#define PORT_MVEBU	114
+/* QTI EUD UART */
+#define PORT_EUD_UART	114
 
-/* Microchip PIC32 UART */
-#define PORT_PIC32	115
+#define PORT_IFX_ASC 115
 
-/* MPS2 UART */
-#define PORT_MPS2UART	116
+/* === QCA HiSpeed UART === */
+#define PORT_ATHEROS_HI 116
 
 #endif /* _UAPILINUX_SERIAL_CORE_H */

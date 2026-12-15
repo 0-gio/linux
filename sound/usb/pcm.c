@@ -342,11 +342,7 @@ static int set_sync_ep_implicit_fb_quirk(struct snd_usb_substream *subs,
 		ep = 0x81;
 		ifnum = 2;
 		goto add_sync_ep_from_ifnum;
-	case USB_ID(0x2466, 0x8003): /* Fractal Audio Axe-Fx II */
-		ep = 0x86;
-		ifnum = 2;
-		goto add_sync_ep_from_ifnum;
-	case USB_ID(0x1397, 0x0002): /* Behringer UFX1204 */
+	case USB_ID(0x1397, 0x0002):
 		ep = 0x81;
 		ifnum = 1;
 		goto add_sync_ep_from_ifnum;

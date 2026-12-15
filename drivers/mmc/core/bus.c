@@ -11,13 +11,6 @@
  *  MMC card bus driver model
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
-
-
-
 #include <linux/export.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -132,7 +125,6 @@ static int mmc_bus_remove(struct device *dev)
 	return 0;
 }
 
-#ifndef CONFIG_ARCH_GEN3
 static void mmc_bus_shutdown(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
@@ -150,7 +142,6 @@ static void mmc_bus_shutdown(struct device *dev)
 				mmc_hostname(host), ret);
 	}
 }
-#endif
 
 #ifdef CONFIG_PM_SLEEP
 static int mmc_bus_suspend(struct device *dev)
@@ -216,10 +207,7 @@ static struct bus_type mmc_bus_type = {
 	.uevent		= mmc_bus_uevent,
 	.probe		= mmc_bus_probe,
 	.remove		= mmc_bus_remove,
-#ifndef CONFIG_ARCH_GEN3
-	/* exclude eMMC mmc_bus_shutdown for ARM */
 	.shutdown	= mmc_bus_shutdown,
-#endif
 	.pm		= &mmc_bus_pm_ops,
 };
 
@@ -347,13 +335,12 @@ int mmc_add_card(struct mmc_card *card)
 			mmc_card_ddr52(card) ? "DDR " : "",
 			type);
 	} else {
-		pr_info("%s: new %s%s%s%s%s%s card at address %04x\n",
+		pr_info("%s: new %s%s%s%s%s card at address %04x\n",
 			mmc_hostname(card->host),
 			mmc_card_uhs(card) ? "ultra high speed " :
 			(mmc_card_hs(card) ? "high speed " : ""),
 			mmc_card_hs400(card) ? "HS400 " :
 			(mmc_card_hs200(card) ? "HS200 " : ""),
-			mmc_card_hs400es(card) ? "Enhanced strobe " : "",
 			mmc_card_ddr52(card) ? "DDR " : "",
 			uhs_bus_speed_mode, type, card->rca);
 	}
@@ -364,8 +351,6 @@ int mmc_add_card(struct mmc_card *card)
 	mmc_init_context_info(card->host);
 
 	card->dev.of_node = mmc_of_find_child_device(card->host, 0);
-
-	device_enable_async_suspend(&card->dev);
 
 	ret = device_add(&card->dev);
 	if (ret)

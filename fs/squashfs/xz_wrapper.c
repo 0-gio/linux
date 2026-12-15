@@ -40,8 +40,10 @@ struct squashfs_xz {
 };
 
 struct disk_comp_opts {
-	__le32 dictionary_size;
 	__le32 flags;
+	__le16 bit_opts;
+	__le16 fb;
+	__le32 dictionary_size;
 };
 
 struct comp_opts {
@@ -68,7 +70,7 @@ static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
 			goto out;
 		}
 
-		opts->dict_size = sqsh32_to_cpu(comp_opts->dictionary_size);
+		opts->dict_size = squash_le32_to_cpu(comp_opts->dictionary_size);
 
 		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
 		n = ffs(opts->dict_size) - 1;
@@ -141,7 +143,7 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void *strm,
 	stream->buf.in_pos = 0;
 	stream->buf.in_size = 0;
 	stream->buf.out_pos = 0;
-	stream->buf.out_size = PAGE_SIZE;
+	stream->buf.out_size = PAGE_CACHE_SIZE;
 	stream->buf.out = squashfs_first_page(output);
 
 	do {
@@ -158,7 +160,7 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void *strm,
 			stream->buf.out = squashfs_next_page(output);
 			if (stream->buf.out != NULL) {
 				stream->buf.out_pos = 0;
-				total += PAGE_SIZE;
+				total += PAGE_CACHE_SIZE;
 			}
 		}
 

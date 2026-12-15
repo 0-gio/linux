@@ -326,6 +326,8 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 			avm_set_reset_status(RS_BOXCHANGE);
 		} else if (!strcmp(tmp_buf, "operator")) {
 			avm_set_reset_status(RS_OPERATOR);
+		} else if (!strcmp(tmp_buf, "buserror")) {
+			avm_set_reset_status(RS_BUSERROR);
 		} else {
 			result = -EINVAL;
 		}

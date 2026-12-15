@@ -53,7 +53,7 @@ NESTED(except_vec3_generic, 0, sp)
  */
 NESTED(except_vec3_r4000, 0, sp)
 	.set	push
-	.set	arch=r4000
+	.set	mips64r2
 	.set	noat
 	mfc0	k1, CP0_CAUSE
 	li	k0, 31<<2
@@ -130,7 +130,7 @@ LEAF(__r4k_wait)
 	/* end of rollback region (the region size must be power of two) */
 1:
 	jr	ra
-	 nop
+	nop
 	.set	pop
 	END(__r4k_wait)
 
@@ -171,7 +171,7 @@ NESTED(handle_int, PT_SIZE, sp)
 	mfc0	k0, CP0_EPC
 	.set	noreorder
 	j	k0
-	 rfe
+	rfe
 #else
 	and	k0, ST0_IE
 	bnez	k0, 1f
@@ -274,6 +274,9 @@ NESTED(except_vec_vi, 0, sp)
 	.set	push
 	.set	noreorder
 	PTR_LA	v1, except_vec_vi_handler
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    move     a0, sp
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 FEXPORT(except_vec_vi_lui)
 	lui	v0, 0		/* Patched */
 	jr	v1
@@ -364,9 +367,9 @@ NESTED(ejtag_debug_handler, PT_SIZE, sp)
 
 ejtag_return:
 	MFC0	k0, CP0_DESAVE
-	.set	mips32
+	.set	mips64r2
 	deret
-	.set	pop
+	.set pop
 	END(ejtag_debug_handler)
 
 /*
@@ -387,11 +390,26 @@ EXPORT(ejtag_debug_buffer)
  * unconditional jump to this vector.
  */
 NESTED(except_vec_nmi, 0, sp)
+#ifdef CONFIG_QCA_NMI_RESERVE
+	/*
+	 * The following code will be linked in the kseg0 (0x8xxx_xxxx) range.
+	 * However, it will get executed from kseg2 (0xCxxx_xxxx) range. Hence,
+	 * this has to be position independent.
+	 */
+	MTC0	k0,	CP0_DESAVE	/* Save k0 for nmi_handler */
+	la	k0,	nmi_handler
+	j	k0
+	nop
+#else
 	j	nmi_handler
 #ifdef CONFIG_CPU_MICROMIPS
 	 nop
 #endif
+#endif
 	END(except_vec_nmi)
+#ifdef CONFIG_QCA_NMI_RESERVE
+EXPORT(except_vec_nmi_end)
+#endif
 
 	__FINIT
 
@@ -403,11 +421,14 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	 * Clear BEV - required for page fault exception handler to work
 	 */
 	mfc0	k0, CP0_STATUS
-	ori	k0, k0, ST0_EXL
+	ori     k0, k0, ST0_EXL
 	li	k1, ~(ST0_BEV | ST0_ERL)
-	and	k0, k0, k1
-	mtc0	k0, CP0_STATUS
+	and     k0, k0, k1
+	mtc0    k0, CP0_STATUS
 	_ehb
+#ifdef CONFIG_QCA_NMI_RESERVE
+   MFC0    k0, CP0_DESAVE      /* Restore k0 saved by except_vec_nmi */
+#endif
 	SAVE_ALL
 	move	a0, sp
 	jal	nmi_exception_handler
@@ -433,7 +454,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	TRACE_IRQS_OFF
 	.set	push
 	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
-	.set	mips1
+	.set	mips64r2
 	SET_HARDFLOAT
 	cfc1	a1, fcr31
 	.set	pop
@@ -470,7 +491,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 
 	.macro	__BUILD_count exception
 	LONG_L	t0,exception_count_\exception
-	LONG_ADDIU	t0, 1
+	LONG_ADDIU t0, 1
 	LONG_S	t0,exception_count_\exception
 	.comm	exception_count\exception, 8, 8
 	.endm
@@ -523,16 +544,16 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	BUILD_HANDLER reserved reserved sti verbose	/* others */
 
 	.align	5
-	LEAF(handle_ri_rdhwr_tlbp)
+	LEAF(handle_ri_rdhwr_vivt)
 	.set	push
 	.set	noat
 	.set	noreorder
 	/* check if TLB contains a entry for EPC */
 	MFC0	k1, CP0_ENTRYHI
-	andi	k1, MIPS_ENTRYHI_ASID | MIPS_ENTRYHI_ASIDX
+	andi	k1, 0xff	/* ASID_MASK */
 	MFC0	k0, CP0_EPC
-	PTR_SRL	k0, _PAGE_SHIFT + 1
-	PTR_SLL	k0, _PAGE_SHIFT + 1
+	PTR_SRL k0, _PAGE_SHIFT + 1
+	PTR_SLL k0, _PAGE_SHIFT + 1
 	or	k1, k0
 	MTC0	k1, CP0_ENTRYHI
 	mtc0_tlbw_hazard
@@ -542,7 +563,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	pop
 	bltz	k1, handle_ri	/* slow path */
 	/* fall thru */
-	END(handle_ri_rdhwr_tlbp)
+	END(handle_ri_rdhwr_vivt)
 
 	LEAF(handle_ri_rdhwr)
 	.set	push
@@ -552,27 +573,27 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	/* microMIPS: 0x007d6b3c: rdhwr v1,$29 */
 	MFC0	k1, CP0_EPC
 #if defined(CONFIG_CPU_MICROMIPS) || defined(CONFIG_CPU_MIPS32_R2) || defined(CONFIG_CPU_MIPS64_R2)
-	and	k0, k1, 1
-	beqz	k0, 1f
-	 xor	k1, k0
-	lhu	k0, (k1)
-	lhu	k1, 2(k1)
-	ins	k1, k0, 16, 16
-	lui	k0, 0x007d
-	b	docheck
-	 ori	k0, 0x6b3c
+	and     k0, k1, 1
+	beqz    k0, 1f
+	xor     k1, k0
+	lhu     k0, (k1)
+	lhu     k1, 2(k1)
+	ins     k1, k0, 16, 16
+	lui     k0, 0x007d
+	b       docheck
+	ori     k0, 0x6b3c
 1:
-	lui	k0, 0x7c03
-	lw	k1, (k1)
-	ori	k0, 0xe83b
+	lui     k0, 0x7c03
+	lw      k1, (k1)
+	ori     k0, 0xe83b
 #else
-	andi	k0, k1, 1
-	bnez	k0, handle_ri
-	 lui	k0, 0x7c03
-	lw	k1, (k1)
-	ori	k0, 0xe83b
+	andi    k0, k1, 1
+	bnez    k0, handle_ri
+	lui     k0, 0x7c03
+	lw      k1, (k1)
+	ori     k0, 0xe83b
 #endif
-	.set	reorder
+	.set    reorder
 docheck:
 	bne	k0, k1, handle_ri	/* if not ours */
 
@@ -601,7 +622,7 @@ isrdhwr:
 	ori	k1, _THREAD_MASK
 	xori	k1, _THREAD_MASK
 	LONG_L	v1, TI_TP_VALUE(k1)
-	.set	arch=r4000
+	.set	mips64r2
 	eret
 	.set	mips0
 #endif

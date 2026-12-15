@@ -2222,10 +2222,6 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
             pkt->dev = egress->local.dev;
             pkt->skb_iif = egress->local.skb_iif;
             ctx->stats.fw_local++;
-            if (pkt->protocol == htons(ETH_P_IP))
-               skb_trim(pkt, ntohs(PA_IPTOTLEN(pkt->data)));
-            else if (pkt->protocol == htons(ETH_P_IPV6))
-               skb_trim(pkt, ntohs(PA_IP6_PAYLOADLEN(pkt->data)) + sizeof(struct ipv6hdr));
             (*pid->cfg.tx_func)(pid->cfg.tx_arg, pkt);
          }
          return NET_XMIT_SUCCESS;
@@ -2344,12 +2340,16 @@ static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridge
 
    /* We're now at the innermost l3 header, set offsets in the skb appropriately.
     * This is required for Linux' transmit paths and some drivers (but remember that
-    * this is not done for bridged sessions). */
+    * this is not done for bridged sessions).
+    * Also remove any padding that might still be left from ingress L2. */
    skb_reset_network_header(pkt);
-   if (mod->ipversion == 4)
+   if (mod->ipversion == 4) {
+      pskb_trim(pkt, ntohs(PA_IPTOTLEN(pkt->data)));
       skb_set_transport_header(pkt, mod->v4_mod.iphlen);
-   else if (mod->ipversion == 6)
+   } else if (mod->ipversion == 6) {
+      pskb_trim(pkt, ntohs(PA_IP6_PAYLOADLEN(pkt->data)) + sizeof(struct ipv6hdr));
       skb_set_transport_header(pkt, sizeof(struct ipv6hdr));
+   }
 
    if (mod->modflags)
       pa_do_modify_l3(mod, pkt);
@@ -4691,10 +4691,13 @@ void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle,
       if (session->bsession == 0) {
          skb_pull(skb, ETH_HLEN);
          skb_reset_network_header(skb);
-         if (session->mod.ipversion == 4)
+         if (session->mod.outer_ipversion == 4) {
+            pskb_trim(skb, ntohs(PA_IPTOTLEN(skb->data)));
             skb_set_transport_header(skb, session->mod.v4_mod.iphlen);
-         else if (session->mod.ipversion == 6)
+         } else if (session->mod.outer_ipversion == 6) {
+            pskb_trim(skb, ntohs(PA_IP6_PAYLOADLEN(skb->data)) + sizeof(struct ipv6hdr));
             skb_set_transport_header(skb, sizeof(struct ipv6hdr));
+         }
       }
       AVM_PKT_INFO(skb)->seen = 1;
       AVM_PKT_INFO(skb)->already_modified = 1;
@@ -6529,11 +6532,14 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
               pid->cfg.name,
               kref_read(&pid->ref),
               &done, pid->release_completion /* should be NULL */);
-      for (i = 0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+      for (i = 1; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
          struct avm_pa_session *s = PA_SESSION(&pa_data, i);
-         if (s->on_list != AVM_PA_LIST_FREE) {
+         void *hw = avm_pa_get_hw_session(s);
+         /* hw != NULL is the most probable reason for session removal to hang */
+         if (s->on_list != AVM_PA_LIST_FREE && hw) {
             pa_show_session(s, pa_printk, KERN_CRIT);
-            pr_crit("hw_session     : %p\n\n", avm_pa_get_hw_session(s));
+            pr_crit("hw_session     : %p\n\n", hw);
+            break; /* print at most one session to not overflow printk buffer */
          }
       }
       pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));

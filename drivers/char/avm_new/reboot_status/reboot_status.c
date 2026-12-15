@@ -137,6 +137,7 @@ static struct _reboot_info reboot_info[] = {
 	REBOOT_INFO_ENTRY(RS_PANIC,             "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_PANIC,           "PANIC"),
 	REBOOT_INFO_ENTRY(RS_OOM,               "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OOM,             "OOM"),
 	REBOOT_INFO_ENTRY(RS_OOPS,              "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OOPS,            "KCRASH"),
+	REBOOT_INFO_ENTRY(RS_BUSERROR,          "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_BE,              "BE"),
 	REBOOT_INFO_ENTRY(RS_DOCSIS_LOCAL,      "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_LOCAL,    "DOCSIS_LOCAL"),
 	REBOOT_INFO_ENTRY(RS_DOCSIS_OPERATOR,   "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR, "DOCSIS_OPERATOR"),
 	REBOOT_INFO_ENTRY(RS_BOXCHANGE,         "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_BOXCHANGE,       "BOXCHANGE"),
@@ -660,6 +661,10 @@ static int avm_reboot_handler(struct notifier_block *nb,
 void avm_set_crashed_cpu(int cpu)
 {
 	SET_CRASHED_CPU(cpu);
+}
+int _avm_get_crashed_cpu(void)
+{
+	return atomic_read(&crashed_cpu);
 }
 int avm_get_crashed_cpu(void)
 {

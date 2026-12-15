@@ -1,14 +1,17 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/netpoll.h>
 #include <linux/export.h>
 #include "vlan.h"
+
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+/* Support for ethernet OAM with VLAN */
+#include <avm/net/ltq_eth_oam_handler.h>
+
+struct net_device * (*fp_ltq_eth_oam_dev)(void)=NULL;
+EXPORT_SYMBOL(fp_ltq_eth_oam_dev);
+#endif
 
 bool vlan_do_receive(struct sk_buff **skbp)
 {
@@ -55,18 +58,6 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	}
 
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* 
-     * Need to save the vpid vlan_tci before it will erased
-     * We will use it later in the ingress hook to reproduce 
-     * the vlan_tci of the real internal vpid's Vlan. 
-     */
-    if (skb->vpid_vlan_tci != 0)
-        skb->parent_vpid_vlan_tci = skb->vpid_vlan_tci;	
-    skb->vpid_vlan_tci = skb_vlan_tag_get(skb);
-#endif
-
 	skb->vlan_tci = 0;
 
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
@@ -78,8 +69,33 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		rx_stats->rx_multicast++;
 	u64_stats_update_end(&rx_stats->syncp);
 
+#if IS_ENABLED(CONFIG_LTQ_ETH_OAM)
+	if (skb->protocol == ETH_P_CFM && fp_ltq_eth_oam_dev != NULL)
+		skb->dev = fp_ltq_eth_oam_dev();
+#endif
+
 	return true;
 }
+
+/* Update the VLAN device with statistics from network offload engines */
+void __vlan_dev_update_accel_stats(struct net_device *dev,
+				   struct rtnl_link_stats64 *nlstats)
+{
+	struct vlan_pcpu_stats *stats;
+
+	if (!is_vlan_dev(dev))
+		return;
+
+	stats = this_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats);
+
+	u64_stats_update_begin(&stats->syncp);
+	stats->rx_packets += nlstats->rx_packets;
+	stats->rx_bytes += nlstats->rx_bytes;
+	stats->tx_packets += nlstats->tx_packets;
+	stats->tx_bytes += nlstats->tx_bytes;
+	u64_stats_update_end(&stats->syncp);
+}
+EXPORT_SYMBOL(__vlan_dev_update_accel_stats);
 
 /* Must be invoked with rcu_read_lock. */
 struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev,
@@ -118,6 +134,12 @@ struct net_device *vlan_dev_real_dev(const struct net_device *dev)
 	return ret;
 }
 EXPORT_SYMBOL(vlan_dev_real_dev);
+
+struct net_device *vlan_dev_next_dev(const struct net_device *dev)
+{
+	return vlan_dev_priv(dev)->real_dev;
+}
+EXPORT_SYMBOL(vlan_dev_next_dev);
 
 u16 vlan_dev_vlan_id(const struct net_device *dev)
 {

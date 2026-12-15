@@ -18,35 +18,6 @@
  * (at your option) any later version.
  */
 
-/* Copyright 2008, Texas Instruments Incorporated
- *
- * This program has been modified from its original operation by Texas Instruments
- * to do the following:
- * 1) Set uartclk in serial8250_resume_port to support arm frequency change in
- * Puma5.
- *
- * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
- * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
- * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
- * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
- * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
- * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
- * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
- * See The GNU General Public License for more details.
- *
- * These changes are covered under version 2 of the GNU General Public License,
- * dated June 1991.
- */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
- * Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
- */
-
-
-#if defined(CONFIG_SERIAL_8250_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
-#define SUPPORT_SYSRQ
-#endif
-
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/ioport.h>
@@ -74,10 +45,6 @@
 
 #include "8250.h"
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
-
-#include <io_ctrl/puma7_io_ctrl.h>
-
 /*
  * Configuration:
  *   share_irqs - whether we pass IRQF_SHARED to request_irq().  This option
@@ -90,10 +57,6 @@ static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 static struct uart_driver serial8250_reg;
 
 static unsigned int skip_txen_test; /* force skip of txen test at init time */
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-static int serial_sysfs_create_uart_enable_ctrl(void);
-#endif
 
 #define PASS_LIMIT	512
 
@@ -151,7 +114,7 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
 	struct list_head *l, *end = NULL;
 	int pass_counter = 0, handled = 0;
 
-	pr_debug("%s(%d): start\n", __func__, irq);
+	DEBUG_INTR("serial8250_interrupt(%d)...", irq);
 
 	spin_lock(&i->lock);
 
@@ -181,7 +144,7 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
 
 	spin_unlock(&i->lock);
 
-	pr_debug("%s(%d): end\n", __func__, irq);
+	DEBUG_INTR("end.\n");
 
 	return IRQ_RETVAL(handled);
 }
@@ -218,7 +181,7 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 	struct hlist_head *h;
 	struct hlist_node *n;
 	struct irq_info *i;
-	int ret;
+	int ret, irq_flags = up->port.flags & UPF_SHARE_IRQ ? IRQF_SHARED : 0;
 
 	mutex_lock(&hash_mutex);
 
@@ -253,8 +216,9 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 		INIT_LIST_HEAD(&up->list);
 		i->head = &up->list;
 		spin_unlock_irq(&i->lock);
+		irq_flags |= up->port.irqflags;
 		ret = request_irq(up->port.irq, serial8250_interrupt,
-				  up->port.irqflags, "serial", i);
+				  irq_flags, "serial", i);
 		if (ret < 0)
 			serial_do_unlink(i, up);
 	}
@@ -583,10 +547,10 @@ static void __init serial8250_isa_init_ports(void)
 
 		port->iobase   = old_serial_port[i].port;
 		port->irq      = irq_canonicalize(old_serial_port[i].irq);
-		port->irqflags = 0;
+		port->irqflags = old_serial_port[i].irqflags;
 		port->uartclk  = old_serial_port[i].baud_base * 16;
 		port->flags    = old_serial_port[i].flags;
-		port->hub6     = 0;
+		port->hub6     = old_serial_port[i].hub6;
 		port->membase  = old_serial_port[i].iomem_base;
 		port->iotype   = old_serial_port[i].io_type;
 		port->regshift = old_serial_port[i].iomem_reg_shift;
@@ -633,7 +597,6 @@ static void univ8250_console_write(struct console *co, const char *s,
 static int univ8250_console_setup(struct console *co, char *options)
 {
 	struct uart_port *port;
-	int retval;
 
 	/*
 	 * Check whether an invalid uart number has been specified, and
@@ -646,10 +609,7 @@ static int univ8250_console_setup(struct console *co, char *options)
 	/* link port to console */
 	port->cons = co;
 
-	retval = serial8250_console_setup(port, options, false);
-	if (retval != 0)
-		port->cons = NULL;
-	return retval;
+	return serial8250_console_setup(port, options, false);
 }
 
 /**
@@ -660,7 +620,7 @@ static int univ8250_console_setup(struct console *co, char *options)
  *	@options: ptr to option string from console command line
  *
  *	Only attempts to match console command lines of the form:
- *	    console=uart[8250],io|mmio|mmio16|mmio32,<addr>[,<options>]
+ *	    console=uart[8250],io|mmio|mmio32,<addr>[,<options>]
  *	    console=uart[8250],0x<addr>[,<options>]
  *	This form is used to register an initial earlycon boot console and
  *	replace it with the serial8250_console at 8250 driver init.
@@ -675,7 +635,7 @@ static int univ8250_console_match(struct console *co, char *name, int idx,
 {
 	char match[] = "uart";	/* 8250-specific earlycon name */
 	unsigned char iotype;
-	resource_size_t addr;
+	unsigned long addr;
 	int i;
 
 	if (strncmp(name, match, 4) != 0)
@@ -690,9 +650,8 @@ static int univ8250_console_match(struct console *co, char *name, int idx,
 
 		if (port->iotype != iotype)
 			continue;
-		if ((iotype == UPIO_MEM || iotype == UPIO_MEM16 ||
-		     iotype == UPIO_MEM32 || iotype == UPIO_MEM32BE)
-		    && (port->mapbase != addr))
+		if ((iotype == UPIO_MEM || iotype == UPIO_MEM32) &&
+		    (port->mapbase != addr))
 			continue;
 		if (iotype == UPIO_PORT && port->iobase != addr)
 			continue;
@@ -727,7 +686,7 @@ static int __init univ8250_console_init(void)
 }
 console_initcall(univ8250_console_init);
 
-#define SERIAL8250_CONSOLE	(&univ8250_console)
+#define SERIAL8250_CONSOLE	&univ8250_console
 #else
 #define SERIAL8250_CONSOLE	NULL
 #endif
@@ -804,7 +763,6 @@ void serial8250_suspend_port(int line)
 
 	uart_suspend_port(&serial8250_reg, port);
 }
-EXPORT_SYMBOL(serial8250_suspend_port);
 
 /**
  *	serial8250_resume_port - resume one serial port
@@ -816,12 +774,6 @@ void serial8250_resume_port(int line)
 {
 	struct uart_8250_port *up = &serial8250_ports[line];
 	struct uart_port *port = &up->port;
-#if defined (CONFIG_MACH_PUMA5)
-	extern unsigned int avalanche_get_vbus_freq(void);
-	serial8250_ports[line].port.uartclk = avalanche_get_vbus_freq ();
-#else /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
-	serial8250_ports[line].port.uartclk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_UART0);
-#endif
 
 	up->canary = 0;
 
@@ -836,7 +788,6 @@ void serial8250_resume_port(int line)
 	}
 	uart_resume_port(&serial8250_reg, port);
 }
-EXPORT_SYMBOL(serial8250_resume_port);
 
 /*
  * Register a set of serial devices attached to a platform device.  The
@@ -872,7 +823,6 @@ static int serial8250_probe(struct platform_device *dev)
 		uart.port.handle_irq	= p->handle_irq;
 		uart.port.handle_break	= p->handle_break;
 		uart.port.set_termios	= p->set_termios;
-		uart.port.get_mctrl	= p->get_mctrl;
 		uart.port.pm		= p->pm;
 		uart.port.dev		= &dev->dev;
 		uart.port.irqflags	|= irqflag;
@@ -1065,8 +1015,6 @@ int serial8250_register_8250_port(struct uart_8250_port *up)
 		/*  Possibly override set_termios call */
 		if (up->port.set_termios)
 			uart->port.set_termios = up->port.set_termios;
-		if (up->port.get_mctrl)
-			uart->port.get_mctrl = up->port.get_mctrl;
 		if (up->port.set_mctrl)
 			uart->port.set_mctrl = up->port.set_mctrl;
 		if (up->port.startup)
@@ -1126,15 +1074,6 @@ void serial8250_unregister_port(int line)
 	struct uart_8250_port *uart = &serial8250_ports[line];
 
 	mutex_lock(&serial_mutex);
-
-	if (uart->em485) {
-		unsigned long flags;
-
-		spin_lock_irqsave(&uart->port.lock, flags);
-		serial8250_em485_destroy(uart);
-		spin_unlock_irqrestore(&uart->port.lock, flags);
-	}
-
 	uart_remove_one_port(&serial8250_reg, &uart->port);
 	if (serial8250_isa_devs) {
 		uart->port.flags &= ~UPF_BOOT_AUTOCONF;
@@ -1151,46 +1090,6 @@ void serial8250_unregister_port(int line)
 }
 EXPORT_SYMBOL(serial8250_unregister_port);
 
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-static ssize_t serial_get_attr_enable_ctrl(struct device *dev,
-       struct device_attribute *attr, char *buf)
-{
-       int enable;
-
-       if (IO_CTRL_readDocsisUartCtrl(&enable) != IOCNFG_OK)
-               printk(KERN_ERR "Unable to read DocsisUartCtrl status\n");
-
-       return sprintf(buf, "%d\n", enable);
-}
-
-static ssize_t serial_set_attr_enable_ctrl(struct device *dev, struct device_attribute *attr,
-       const char *buf, size_t count)
-{
-       int enable;
-
-       enable = (int)(buf[0] - '0');
-       if ((enable == 0) || (enable == 1))
-               IO_CTRL_configDocsisUartCtrl(enable);
-       else
-               printk(KERN_ERR "uart_enable_ctrl: 0(disable) / 1(enable) UART\n");
-
-       return count;
-}
-
-/* Initialize device attribute structure */
-static DEVICE_ATTR(uart_enable_ctrl, S_IRUSR | S_IWUSR, serial_get_attr_enable_ctrl, serial_set_attr_enable_ctrl);
-
-static int serial_sysfs_create_uart_enable_ctrl(void)
-{
-       int retval = sysfs_create_file(kernel_kobj, &dev_attr_uart_enable_ctrl.attr);
-
-       if (retval)
-               return -ENOMEM;
-
-       return retval;
-}
-#endif
-
 static int __init serial8250_init(void)
 {
 	int ret;
@@ -1200,8 +1099,9 @@ static int __init serial8250_init(void)
 
 	serial8250_isa_init_ports();
 
-	pr_info("Serial: 8250/16550 driver, %d ports, IRQ sharing %sabled\n",
-		nr_uarts, share_irqs ? "en" : "dis");
+	printk(KERN_INFO "Serial: 8250/16550 driver, "
+		"%d ports, IRQ sharing %sabled\n", nr_uarts,
+		share_irqs ? "en" : "dis");
 
 #ifdef CONFIG_SPARC
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
@@ -1215,11 +1115,6 @@ static int __init serial8250_init(void)
 	ret = serial8250_pnp_init();
 	if (ret)
 		goto unreg_uart_drv;
-
-#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
-	if (serial_sysfs_create_uart_enable_ctrl())
-		goto out;
-#endif
 
 	serial8250_isa_devs = platform_device_alloc("serial8250",
 						    PLAT8250_DEV_LEGACY);
@@ -1250,9 +1145,6 @@ unreg_uart_drv:
 	uart_unregister_driver(&serial8250_reg);
 #endif
 out:
-#ifndef CONFIG_INTEL_UART_ENABLE
-	IO_CTRL_configDocsisUartCtrl(0);
-#endif
 	return ret;
 }
 
@@ -1282,11 +1174,15 @@ static void __exit serial8250_exit(void)
 module_init(serial8250_init);
 module_exit(serial8250_exit);
 
+EXPORT_SYMBOL(serial8250_suspend_port);
+EXPORT_SYMBOL(serial8250_resume_port);
+
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Generic 8250/16x50 serial driver");
 
 module_param(share_irqs, uint, 0644);
-MODULE_PARM_DESC(share_irqs, "Share IRQs with other non-8250/16x50 devices (unsafe)");
+MODULE_PARM_DESC(share_irqs, "Share IRQs with other non-8250/16x50 devices"
+	" (unsafe)");
 
 module_param(nr_uarts, uint, 0644);
 MODULE_PARM_DESC(nr_uarts, "Maximum number of UARTs supported. (1-" __MODULE_STRING(CONFIG_SERIAL_8250_NR_UARTS) ")");

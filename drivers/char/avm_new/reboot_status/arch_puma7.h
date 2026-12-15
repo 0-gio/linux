@@ -28,6 +28,9 @@
 #define SOFT_REBOOT_STATUS_TEXT_OOPS                                           \
 	_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
 		       "\0(OOPS)")
+#define SOFT_REBOOT_STATUS_TEXT_BE                                             \
+	_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
+		       "\0(BE)")
 #define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
 	_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot",      \
 		       "\0(RESET-FOR-UPDATE)")

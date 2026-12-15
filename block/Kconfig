@@ -1,12 +1,9 @@
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright © 2017, Intel Corporation.
 #
 # Block layer core configuration
 #
 menuconfig BLOCK
-       bool "Enable the block layer"
+       bool "Enable the block layer" if EXPERT
        default y
-       select SBITMAP
        help
 	 Provide block layer support for the kernel.
 
@@ -125,11 +122,6 @@ endif # BLOCK
 config BLOCK_COMPAT
 	bool
 	depends on BLOCK && COMPAT
-	default y
-
-config BLK_MQ_PCI
-	bool
-	depends on BLOCK && PCI
 	default y
 
 source block/Kconfig.iosched

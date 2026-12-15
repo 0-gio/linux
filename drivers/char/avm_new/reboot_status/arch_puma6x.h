@@ -35,6 +35,10 @@
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot\0(OOPS)"
+#define SOFT_REBOOT_STATUS_TEXT_BE                                             \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
+	"(c) AVM 2016, Reboot Status is: Software-Reboot\0(BE)"
 #define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2016, Reboot Status is: Software-Reboot"                      \

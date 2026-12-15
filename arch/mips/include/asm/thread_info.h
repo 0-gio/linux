@@ -100,6 +100,11 @@ static inline struct thread_info *current_thread_info(void)
 #define THREAD_SIZE_ORDER (0)
 #endif
 
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#undef THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER (CONFIG_THREAD_SIZE_ORDER)
+#endif
+
 #define THREAD_SIZE (PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_MASK (THREAD_SIZE - 1UL)
 
