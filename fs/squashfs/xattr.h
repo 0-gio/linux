@@ -36,7 +36,7 @@ static inline __le64 *squashfs_read_xattr_id_table(struct super_block *sb,
 	if (IS_ERR(id_table))
 		return (__le64 *) id_table;
 
-	*xattr_table_start = le64_to_cpu(id_table->xattr_table_start);
+	*xattr_table_start = squash_le64_to_cpu(id_table->xattr_table_start);
 	kfree(id_table);
 
 	ERROR("Xattrs in filesystem, these will be ignored\n");
@@ -50,6 +50,5 @@ static inline int squashfs_xattr_lookup(struct super_block *sb,
 	return 0;
 }
 #define squashfs_listxattr NULL
-#define generic_getxattr NULL
 #define squashfs_xattr_handlers NULL
 #endif

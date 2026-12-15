@@ -176,7 +176,7 @@
 
 #define PORT_S3C6400	84
 
-/* NWPSERIAL */
+/* NWPSERIAL, now removed */
 #define PORT_NWPSERIAL	85
 
 /* MAX3100 */
@@ -261,12 +261,13 @@
 /* STM32 USART */
 #define PORT_STM32	113
 
-/* QTI EUD UART */
-#define PORT_EUD_UART	114
+/* MVEBU UART */
+#define PORT_MVEBU	114
 
-#define PORT_IFX_ASC 115
+/* Microchip PIC32 UART */
+#define PORT_PIC32	115
 
-/* === QCA HiSpeed UART === */
-#define PORT_ATHEROS_HI 116
+/* MPS2 UART */
+#define PORT_MPS2UART	116
 
 #endif /* _UAPILINUX_SERIAL_CORE_H */

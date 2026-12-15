@@ -446,6 +446,9 @@ static ssize_t export_store(struct class *class,
 	struct gpio_desc	*desc;
 	int			status;
 
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
 	status = kstrtol(buf, 0, &gpio);
 	if (status < 0)
 		goto done;
@@ -487,6 +490,9 @@ static ssize_t unexport_store(struct class *class,
 	long			gpio;
 	struct gpio_desc	*desc;
 	int			status;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
 
 	status = kstrtol(buf, 0, &gpio);
 	if (status < 0)
@@ -670,10 +676,10 @@ int gpiod_export_link(struct device *dev, const char *name,
 EXPORT_SYMBOL_GPL(gpiod_export_link);
 
 /**
- * gpiod_unexport - reverse effect of gpio_export()
+ * gpiod_unexport - reverse effect of gpiod_export()
  * @gpio: gpio to make unavailable
  *
- * This is implicit on gpio_free().
+ * This is implicit on gpiod_free().
  */
 void gpiod_unexport(struct gpio_desc *desc)
 {

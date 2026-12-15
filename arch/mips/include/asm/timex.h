@@ -73,9 +73,8 @@ static inline cycles_t get_cycles(void)
 {
 	if (can_use_mips_counter(read_c0_prid()))
 		return read_c0_count();
-	else {
+	else
 		return 0;	/* no usable counter */
-    }
 }
 
 /*

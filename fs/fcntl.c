@@ -51,11 +51,10 @@ static int setfl(int fd, struct file * filp, unsigned long arg)
 	       if (arg & O_NDELAY)
 		   arg |= O_NONBLOCK;
 
-	if (arg & O_DIRECT) {
-#ifdef CONFIG_DIRECT_IO
+	/* Pipe packetized mode is controlled by O_DIRECT flag */
+	if (!S_ISFIFO(filp->f_inode->i_mode) && (arg & O_DIRECT)) {
 		if (!filp->f_mapping || !filp->f_mapping->a_ops ||
 			!filp->f_mapping->a_ops->direct_IO)
-#endif
 				return -EINVAL;
 	}
 
@@ -144,7 +143,6 @@ pid_t f_getown(struct file *filp)
 	read_unlock(&filp->f_owner.lock);
 	return pid;
 }
-EXPORT_SYMBOL(sys_dup);
 
 static int f_setown_ex(struct file *filp, unsigned long arg)
 {
