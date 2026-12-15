@@ -113,6 +113,7 @@ void ltq_reset_once(unsigned int module, ulong u)
 	ltq_rcu_w32(ltq_rcu_r32(RCU_RST_REQ) & ~module, RCU_RST_REQ);
 }
 
+#if !defined(CONFIG_AR10) && !defined(CONFIG_VR9)
 static void ltq_machine_restart(char *command)
 {
 	local_irq_disable();
@@ -163,3 +164,4 @@ static int __init mips_reboot_setup(void)
 }
 
 arch_initcall(mips_reboot_setup);
+#endif /* !CONFIG_AR10 */

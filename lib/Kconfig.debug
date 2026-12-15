@@ -419,6 +419,14 @@ config DEBUG_SLAB
 	  allocation as well as poisoning memory on free to catch use of freed
 	  memory. This can make kmalloc/kfree-intensive workloads much slower.
 
+config DEBUG_SLAB_DOUBLE_FREE
+	bool "SLAB double free check enabled"
+	depends on DEBUG_KERNEL && SLAB && !DEBUG_SLAB
+	default y
+	help
+	  Say Y here if you hit BUG or BUG_ON in slab.c, to find the problem.
+	  This makes kmalloc/kfree-intensive workloads only a little bit slower.
+
 config DEBUG_SLAB_LEAK
 	bool "Memory leak debugging"
 	depends on DEBUG_SLAB
@@ -732,6 +740,17 @@ config DEBUG_INFO_REDUCED
 	  build directory object sizes shrink dramatically over a full
 	  DEBUG_INFO build and compile times are reduced too.
 	  Only works with newer gcc versions.
+
+config GDB_SCRIPTS
+       bool "Provide GDB scripts for kernel debugging"
+       select DEBUG_INFO
+       help
+         This creates the required links to GDB helper scripts in the
+         build directory. If you load vmlinux into gdb, the helper
+         scripts will be automatically imported by gdb as well, and
+         additional functions are available to analyze a Linux kernel
+         instance. See Documentation/gdb-kernel-debugging.txt for further
+         details.
 
 config DEBUG_VM
 	bool "Debug VM"
