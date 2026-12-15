@@ -216,8 +216,8 @@ unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq);
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #define avm_simple_profiling_sched()
-#define avm_simple_profiling_enter_irqcontext(epc) 0
-#define avm_simple_profiling_enter_irq_context(epc, lr) 0
+#define avm_simple_profiling_enter_irqcontext(epc)
+#define avm_simple_profiling_enter_irq_context(epc, lr)
 #define avm_simple_profiling_enter_irq(irq)
 #define avm_simple_profiling_leave_irq(irq)
 #define avm_simple_profiling_enter_idle(addr)

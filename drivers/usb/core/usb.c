@@ -19,9 +19,8 @@
  * just a collection of helper routines that implement the
  * generic USB things that the real drivers can use..
  *
- * Think of this as a "USB library" rather than anything else.
- * It should be considered a slave, with no callbacks. Callbacks
- * are evil.
+ * Think of this as a "USB library" rather than anything else,
+ * with no callbacks.  Callbacks are evil.
  */
 
 #include <linux/module.h>
@@ -29,7 +28,6 @@
 #include <linux/string.h>
 #include <linux/bitops.h>
 #include <linux/slab.h>
-#include <linux/interrupt.h>  /* for in_interrupt() */
 #include <linux/kmod.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
@@ -46,10 +44,7 @@
 #include <linux/mm.h>
 #include <linux/dma-mapping.h>
 
-#include <linux/usb/quirks.h>
-
-#include "usb.h"
-
+#include "hub.h"
 
 const char *usbcore_name = "usbcore";
 
@@ -67,25 +62,13 @@ int usb_disabled(void)
 EXPORT_SYMBOL_GPL(usb_disabled);
 
 #ifdef	CONFIG_PM
-static int usb_autosuspend_delay = 2;		/* Default delay value,
-						 * in seconds */
+/* Default delay value, in seconds */
+static int usb_autosuspend_delay = CONFIG_USB_AUTOSUSPEND_DELAY;
 module_param_named(autosuspend, usb_autosuspend_delay, int, 0644);
 MODULE_PARM_DESC(autosuspend, "default autosuspend delay");
 
 #else
 #define usb_autosuspend_delay		0
-#endif
-
-#if defined(CONFIG_AVM_USB_SUSPEND)
-static struct avm_usb_suspend_blacklist avm_usb_suspend_blacklist_devs[AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE];
-
-static unsigned int avm_usb_suspend_blacklist_size;
-module_param_named(suspend_blacklist_size, avm_usb_suspend_blacklist_size, int, 0644);
-MODULE_PARM_DESC(suspend_blacklist_size, "Count of blacklisted devices");
-
-int suspend_error_count;
-module_param(suspend_error_count, int, 0644);
-MODULE_PARM_DESC(suspend_error_count, "Count of failed suspends");
 #endif
 
 static bool match_endpoint(struct usb_endpoint_descriptor *epd,
@@ -340,9 +323,9 @@ struct find_interface_arg {
 	struct device_driver *drv;
 };
 
-static int __find_interface(struct device *dev, void *data)
+static int __find_interface(struct device *dev, const void *data)
 {
-	struct find_interface_arg *arg = data;
+	const struct find_interface_arg *arg = data;
 	struct usb_interface *intf;
 
 	if (!is_usb_interface(dev))
@@ -414,6 +397,52 @@ int usb_for_each_dev(void *data, int (*fn)(struct usb_device *, void *))
 	return bus_for_each_dev(&usb_bus_type, NULL, &arg, __each_dev);
 }
 EXPORT_SYMBOL_GPL(usb_for_each_dev);
+
+struct each_hub_arg {
+	void *data;
+	int (*fn)(struct device *, void *);
+};
+
+static int __each_hub(struct usb_device *hdev, void *data)
+{
+	struct each_hub_arg *arg = (struct each_hub_arg *)data;
+	struct usb_hub *hub;
+	int ret = 0;
+	int i;
+
+	hub = usb_hub_to_struct_hub(hdev);
+	if (!hub)
+		return 0;
+
+	mutex_lock(&usb_port_peer_mutex);
+
+	for (i = 0; i < hdev->maxchild; i++) {
+		ret = arg->fn(&hub->ports[i]->dev, arg->data);
+		if (ret)
+			break;
+	}
+
+	mutex_unlock(&usb_port_peer_mutex);
+
+	return ret;
+}
+
+/**
+ * usb_for_each_port - interate over all USB ports in the system
+ * @data: data pointer that will be handed to the callback function
+ * @fn: callback function to be called for each USB port
+ *
+ * Iterate over all USB ports and call @fn for each, passing it @data. If it
+ * returns anything other than 0, we break the iteration prematurely and return
+ * that value.
+ */
+int usb_for_each_port(void *data, int (*fn)(struct device *, void *))
+{
+	struct each_hub_arg arg = {data, fn};
+
+	return usb_for_each_dev(&arg, __each_hub);
+}
+EXPORT_SYMBOL_GPL(usb_for_each_port);
 
 /**
  * usb_release_dev - free a usb device structure when all users of it are finished.
@@ -521,262 +550,6 @@ static const struct dev_pm_ops usb_device_pm_ops = {
 
 #endif	/* CONFIG_PM */
 
-#ifdef CONFIG_AVM_USB_SUSPEND
-/* == 20170208 AVM/VGJ - Schedules suspend if device is idle == */
-/* == 20171110 AVM/WKR - Must be called with device lock held == */
-int __avm_usb_suspend_start_timer(struct usb_device *udev)
-{
-	unsigned long delay;
-
-	if (udev->state == USB_STATE_NOTATTACHED) {
-		return -1;
-	}
-
-	if (!udev->avm_usb_suspend_enable || atomic_read(&udev->avm_use_count)) {
-		return -1;
-	}
-
-	delay = udev->avm_usb_suspend_delay;
-
-	if (delay > 0) {
-		mod_timer(&udev->suspend_timer, jiffies + delay);
-	}
-
-	return 0;
-}
-
-/* == 20180214 AVM/VGJ - Schedules suspend after delay (in ms) ==
- *    Must not be called with device lock held ==
- */
-void avm_usb_suspend_schedule(struct usb_device *udev, unsigned int delay)
-{
-	usb_lock_device(udev);
-	if (!udev->avm_usb_suspend_enable || atomic_read(&udev->avm_use_count)) {
-		usb_unlock_device(udev);
-		return;
-	}
-
-	mod_timer(&udev->suspend_timer, jiffies + msecs_to_jiffies(delay));
-	usb_unlock_device(udev);
-}
-EXPORT_SYMBOL_GPL(avm_usb_suspend_schedule);
-
-/* == 20171117 AVM/WKR - modifies delay for suspend timer ==
- *    Must not be called with device lock held ==
- */
-void avm_usb_suspend_set_delay(struct usb_device *udev, unsigned int msecs)
-{
-		pr_info("set suspend delay %u ms\n", msecs);
-		usb_lock_device(udev);
-		udev->avm_usb_suspend_delay = msecs_to_jiffies(msecs);
-		usb_unlock_device(udev);
-}
-EXPORT_SYMBOL_GPL(avm_usb_suspend_set_delay);
-
-/* == 20170208 AVM/VGJ - Suspends a device. Always called with a work_queue == */
-static void avm_usb_suspend_work_fn(struct work_struct *ws)
-{
-	struct usb_device *udev =
-		container_of(ws, struct usb_device, avm_usb_suspend_ws);
-
-	if (udev->state == USB_STATE_NOTATTACHED) {
-		return;
-	}
-
-	/* == 20171113 AVM/VGJ Prevent freeing of device during suspension == */
-	usb_get_dev(udev);
-	usb_lock_device(udev);
-
-	if (atomic_read(&udev->avm_use_count) > 0 || !udev->avm_usb_suspend_enable) {
-		usb_unlock_device(udev);
-		usb_put_dev(udev);
-		return;
-	}
-	__avm_usb_suspend_do_suspend(udev);
-
-	usb_unlock_device(udev);
-	usb_put_dev(udev);
-}
-
-/* == 20210723 AVM/WKR - schedules a work_queue to suspend a device == */
-static void avm_usb_suspend_timer_fn(struct timer_list *t)
-{
-	struct usb_device *udev = from_timer(udev, t, suspend_timer);
-
-	// Only schedule suspend if the device is idle
-	if (atomic_read(&udev->avm_use_count) == 0) {
-		schedule_work(&udev->avm_usb_suspend_ws);
-	}
-}
-
-/* == 20210723 AVM/WKR - Inits suspend work_queue, timer and variables == */
-void avm_usb_suspend_init(struct usb_device *udev)
-{
-	udev->avm_usb_suspend_delay = msecs_to_jiffies(AVM_USB_SUSPEND_DELAY*1000);
-	timer_setup(&udev->suspend_timer, avm_usb_suspend_timer_fn, 0);
-	INIT_WORK(&udev->avm_usb_suspend_ws, avm_usb_suspend_work_fn);
-#ifdef AVM_USB_SUSPEND_DEBUG
-	pr_err("suspend_timer set up\n");
-#endif
-}
-
-/* == 20170208 AVM/VGJ - Deletes suspend timer and disables suspend == */
-void avm_usb_suspend_stop(struct usb_device *udev)
-{
-	del_timer(&udev->suspend_timer);
-	udev->avm_usb_suspend_enable = 0;
-#ifdef AVM_USB_SUSPEND_DEBUG
-	pr_err("%s(): suspend_timer deleted\n", __func__);
-#endif
-}
-
-/* == 20171113 AVM/VGJ - Checks whether a device is blacklisted for suspension == */
-int avm_usb_suspend_is_blacklisted(struct usb_device *udev)
-{
-	int i;
-
-	if (avm_usb_suspend_blacklist_size > AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE) {
-		avm_usb_suspend_blacklist_size = 0;
-		return 0;
-	}
-
-	for (i = 0; i < avm_usb_suspend_blacklist_size; i++) {
-		if (udev->descriptor.idVendor != avm_usb_suspend_blacklist_devs[i].idVendor) {
-			continue;
-		}
-		if (udev->descriptor.idProduct != avm_usb_suspend_blacklist_devs[i].idProduct) {
-			continue;
-		}
-		if (udev->descriptor.bcdDevice != avm_usb_suspend_blacklist_devs[i].bcdDevice) {
-			continue;
-		}
-
-		return 1;
-	}
-
-	return 0;
-}
-
-/* == 20171113 AVM/VGJ - Adds a device to the suspension blacklist == */
-void avm_usb_suspend_add_to_blacklist(struct usb_device *udev)
-{
-	// Check whether device is already blacklisted
-	if (avm_usb_suspend_is_blacklisted(udev)) {
-		return;
-	}
-
-	mutex_lock(&usb_bus_idr_lock);
-
-	// Add device to blacklist
-	if (avm_usb_suspend_blacklist_size < AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE) {
-		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].idVendor  = udev->descriptor.idVendor;
-		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].idProduct = udev->descriptor.idProduct;
-		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].bcdDevice = udev->descriptor.bcdDevice;
-
-		avm_usb_suspend_blacklist_size++;
-	}
-
-	mutex_unlock(&usb_bus_idr_lock);
-
-	pr_info("USB device %04x:%04x:%04x added to suspend blacklist\n",
-		le16_to_cpu(udev->descriptor.idVendor),
-		le16_to_cpu(udev->descriptor.idProduct),
-		le16_to_cpu(udev->descriptor.bcdDevice));
-}
-EXPORT_SYMBOL_GPL(avm_usb_suspend_add_to_blacklist);
-
-/* == 20170208 AVM/VGJ - Incs use counter and resumes device if it is suspended
- * Must be called with device lock held ==
- */
-int __avm_usb_suspend_get(struct usb_device *udev)
-{
-	int ret;
-
-	if (udev->state == USB_STATE_NOTATTACHED) {
-		return -1;
-	}
-
-	if (atomic_inc_return(&udev->avm_use_count) > 1) {
-		return 0;
-	}
-
-	del_timer(&udev->suspend_timer);
-	ret = __avm_usb_suspend_do_resume(udev);
-
-	if (ret < 0) {
-		atomic_dec(&udev->avm_use_count);
-	}
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(__avm_usb_suspend_get);
-
-/* == 20170208 AVM/VGJ - Decs use counter and schedules a suspend if device is idle == */
-/* == 20171110 AVM/WKR - Must be called with device lock held == */
-void __avm_usb_suspend_put(struct usb_device *udev)
-{
-	if (udev->state == USB_STATE_NOTATTACHED) {
-		return;
-	}
-
-	// Use counter should not be negative. It must be bigger than zero before dec
-	BUG_ON(atomic_read(&udev->avm_use_count) <= 0);
-
-	// Schedule suspend if device is idle
-	if (atomic_dec_return(&udev->avm_use_count) == 0) {
-		udev->avm_usb_suspend_last_busy = jiffies;
-		__avm_usb_suspend_start_timer(udev);
-	}
-}
-EXPORT_SYMBOL_GPL(__avm_usb_suspend_put);
-
-/* == 20170208 AVM/VGJ - Resumes a device and updates Powermeter info == */
-/* == 20171110 AVM/WKR - Must be called with device lock held == */
-int __avm_usb_suspend_do_resume(struct usb_device *udev)
-{
-	int ret;
-
-	// Only do resume if device is suspended
-	if (!udev->port_is_suspended) {
-		return 0;
-	}
-
-	/* == 20171116 AVM/WKR - use quirk for known buggy devices == */
-	if (udev->quirks & USB_QUIRK_RESET_RESUME)
-		udev->reset_resume = 1;
-
-	usb_unlock_device(udev);
-	ret = usb_port_resume(udev, PMSG_AUTO_RESUME);
-	usb_lock_device(udev);
-	if (ret < 0) {
-		return ret;
-	}
-
-	return 0;
-}
-
-/* == 20170208 AVM/VGJ - Suspends a device and updates Powermeter info == */
-/* == 20171110 AVM/WKR - Must be called with device lock held == */
-void __avm_usb_suspend_do_suspend(struct usb_device *udev)
-{
-	BUG_ON(atomic_read(&udev->avm_use_count) != 0);
-
-	// Only do suspend if device is active
-	if (udev->port_is_suspended) {
-		return;
-	}
-
-	usb_unlock_device(udev);
-	usb_port_suspend(udev, PMSG_AUTO_SUSPEND);
-	usb_lock_device(udev);
-
-	/* == 20171113 AVM/VGJ Some devices are disconnected while suspending == */
-	if (udev->state == USB_STATE_NOTATTACHED) {
-		suspend_error_count++;
-		avm_usb_suspend_add_to_blacklist(udev);
-	}
-}
-#endif
 
 static char *usb_devnode(struct device *dev,
 			 umode_t *mode, kuid_t *uid, kgid_t *gid)
@@ -806,13 +579,35 @@ static unsigned usb_bus_is_wusb(struct usb_bus *bus)
 	return hcd->wireless;
 }
 
+static bool usb_dev_authorized(struct usb_device *dev, struct usb_hcd *hcd)
+{
+	struct usb_hub *hub;
+
+	if (!dev->parent)
+		return true; /* Root hub always ok [and always wired] */
+
+	switch (hcd->dev_policy) {
+	case USB_DEVICE_AUTHORIZE_NONE:
+	default:
+		return false;
+
+	case USB_DEVICE_AUTHORIZE_ALL:
+		return true;
+
+	case USB_DEVICE_AUTHORIZE_INTERNAL:
+		hub = usb_hub_to_struct_hub(dev->parent);
+		return hub->ports[dev->portnum - 1]->connect_type ==
+				USB_PORT_CONNECT_TYPE_HARD_WIRED;
+	}
+}
 
 /**
  * usb_alloc_dev - usb device constructor (usbcore-internal)
  * @parent: hub to which device is connected; null to allocate a root hub
  * @bus: bus used to access the device
  * @port1: one-based index of port; ignored for root hubs
- * Context: !in_interrupt()
+ *
+ * Context: task context, might sleep.
  *
  * Only hub drivers (including virtual root hub drivers for host
  * controllers) should ever call this.
@@ -850,18 +645,6 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 	dev->dev.bus = &usb_bus_type;
 	dev->dev.type = &usb_device_type;
 	dev->dev.groups = usb_device_groups;
-	/*
-	 * Fake a dma_mask/offset for the USB device:
-	 * We cannot really use the dma-mapping API (dma_alloc_* and
-	 * dma_map_*) for USB devices but instead need to use
-	 * usb_alloc_coherent and pass data in 'urb's, but some subsystems
-	 * manually look into the mask/offset pair to determine whether
-	 * they need bounce buffers.
-	 * Note: calling dma_set_mask() on a USB device would set the
-	 * mask for the entire HCD, so don't do that.
-	 */
-	dev->dev.dma_mask = bus->sysdev->dma_mask;
-	dev->dev.dma_pfn_offset = bus->sysdev->dma_pfn_offset;
 	set_dev_node(&dev->dev, dev_to_node(bus->sysdev));
 	dev->state = USB_STATE_ATTACHED;
 	dev->lpm_disable_count = 1;
@@ -934,17 +717,10 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 	dev->active_duration = -jiffies;
 #endif
 
-/* == 20171214 AVM/VGJ - Prepares device for AVM USB Suspend Feature == */
-#ifdef CONFIG_AVM_USB_SUSPEND
-	avm_usb_suspend_init(dev);
-#endif
-
-	if (root_hub)	/* Root hub always ok [and always wired] */
-		dev->authorized = 1;
-	else {
-		dev->authorized = !!HCD_DEV_AUTHORIZED(usb_hcd);
+	dev->authorized = usb_dev_authorized(dev, usb_hcd);
+	if (!root_hub)
 		dev->wusb = usb_bus_is_wusb(bus) ? 1 : 0;
-	}
+
 	return dev;
 }
 EXPORT_SYMBOL_GPL(usb_alloc_dev);
@@ -1017,6 +793,38 @@ void usb_put_intf(struct usb_interface *intf)
 		put_device(&intf->dev);
 }
 EXPORT_SYMBOL_GPL(usb_put_intf);
+
+/**
+ * usb_intf_get_dma_device - acquire a reference on the usb interface's DMA endpoint
+ * @intf: the usb interface
+ *
+ * While a USB device cannot perform DMA operations by itself, many USB
+ * controllers can. A call to usb_intf_get_dma_device() returns the DMA endpoint
+ * for the given USB interface, if any. The returned device structure must be
+ * released with put_device().
+ *
+ * See also usb_get_dma_device().
+ *
+ * Returns: A reference to the usb interface's DMA endpoint; or NULL if none
+ *          exists.
+ */
+struct device *usb_intf_get_dma_device(struct usb_interface *intf)
+{
+	struct usb_device *udev = interface_to_usbdev(intf);
+	struct device *dmadev;
+
+	if (!udev->bus)
+		return NULL;
+
+	dmadev = get_device(udev->bus->sysdev);
+	if (!dmadev || !dmadev->dma_mask) {
+		put_device(dmadev);
+		return NULL;
+	}
+
+	return dmadev;
+}
+EXPORT_SYMBOL_GPL(usb_intf_get_dma_device);
 
 /*			USB device locking
  *
@@ -1190,228 +998,6 @@ void usb_free_coherent(struct usb_device *dev, size_t size, void *addr,
 }
 EXPORT_SYMBOL_GPL(usb_free_coherent);
 
-/**
- * usb_buffer_map - create DMA mapping(s) for an urb
- * @urb: urb whose transfer_buffer/setup_packet will be mapped
- *
- * URB_NO_TRANSFER_DMA_MAP is added to urb->transfer_flags if the operation
- * succeeds. If the device is connected to this system through a non-DMA
- * controller, this operation always succeeds.
- *
- * This call would normally be used for an urb which is reused, perhaps
- * as the target of a large periodic transfer, with usb_buffer_dmasync()
- * calls to synchronize memory and dma state.
- *
- * Reverse the effect of this call with usb_buffer_unmap().
- *
- * Return: Either %NULL (indicating no buffer could be mapped), or @urb.
- *
- */
-#if 0
-struct urb *usb_buffer_map(struct urb *urb)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!urb
-			|| !urb->dev
-			|| !(bus = urb->dev->bus)
-			|| !(controller = bus->sysdev))
-		return NULL;
-
-	if (controller->dma_mask) {
-		urb->transfer_dma = dma_map_single(controller,
-			urb->transfer_buffer, urb->transfer_buffer_length,
-			usb_pipein(urb->pipe)
-				? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-	/* FIXME generic api broken like pci, can't report errors */
-	/* if (urb->transfer_dma == DMA_ADDR_INVALID) return 0; */
-	} else
-		urb->transfer_dma = ~0;
-	urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
-	return urb;
-}
-EXPORT_SYMBOL_GPL(usb_buffer_map);
-#endif  /*  0  */
-
-/* XXX DISABLED, no users currently.  If you wish to re-enable this
- * XXX please determine whether the sync is to transfer ownership of
- * XXX the buffer from device to cpu or vice verse, and thusly use the
- * XXX appropriate _for_{cpu,device}() method.  -DaveM
- */
-#if 0
-
-/**
- * usb_buffer_dmasync - synchronize DMA and CPU view of buffer(s)
- * @urb: urb whose transfer_buffer/setup_packet will be synchronized
- */
-void usb_buffer_dmasync(struct urb *urb)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!urb
-			|| !(urb->transfer_flags & URB_NO_TRANSFER_DMA_MAP)
-			|| !urb->dev
-			|| !(bus = urb->dev->bus)
-			|| !(controller = bus->sysdev))
-		return;
-
-	if (controller->dma_mask) {
-		dma_sync_single_for_cpu(controller,
-			urb->transfer_dma, urb->transfer_buffer_length,
-			usb_pipein(urb->pipe)
-				? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-		if (usb_pipecontrol(urb->pipe))
-			dma_sync_single_for_cpu(controller,
-					urb->setup_dma,
-					sizeof(struct usb_ctrlrequest),
-					DMA_TO_DEVICE);
-	}
-}
-EXPORT_SYMBOL_GPL(usb_buffer_dmasync);
-#endif
-
-/**
- * usb_buffer_unmap - free DMA mapping(s) for an urb
- * @urb: urb whose transfer_buffer will be unmapped
- *
- * Reverses the effect of usb_buffer_map().
- */
-#if 0
-void usb_buffer_unmap(struct urb *urb)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!urb
-			|| !(urb->transfer_flags & URB_NO_TRANSFER_DMA_MAP)
-			|| !urb->dev
-			|| !(bus = urb->dev->bus)
-			|| !(controller = bus->sysdev))
-		return;
-
-	if (controller->dma_mask) {
-		dma_unmap_single(controller,
-			urb->transfer_dma, urb->transfer_buffer_length,
-			usb_pipein(urb->pipe)
-				? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-	}
-	urb->transfer_flags &= ~URB_NO_TRANSFER_DMA_MAP;
-}
-EXPORT_SYMBOL_GPL(usb_buffer_unmap);
-#endif  /*  0  */
-
-#if 0
-/**
- * usb_buffer_map_sg - create scatterlist DMA mapping(s) for an endpoint
- * @dev: device to which the scatterlist will be mapped
- * @is_in: mapping transfer direction
- * @sg: the scatterlist to map
- * @nents: the number of entries in the scatterlist
- *
- * Return: Either < 0 (indicating no buffers could be mapped), or the
- * number of DMA mapping array entries in the scatterlist.
- *
- * Note:
- * The caller is responsible for placing the resulting DMA addresses from
- * the scatterlist into URB transfer buffer pointers, and for setting the
- * URB_NO_TRANSFER_DMA_MAP transfer flag in each of those URBs.
- *
- * Top I/O rates come from queuing URBs, instead of waiting for each one
- * to complete before starting the next I/O.   This is particularly easy
- * to do with scatterlists.  Just allocate and submit one URB for each DMA
- * mapping entry returned, stopping on the first error or when all succeed.
- * Better yet, use the usb_sg_*() calls, which do that (and more) for you.
- *
- * This call would normally be used when translating scatterlist requests,
- * rather than usb_buffer_map(), since on some hardware (with IOMMUs) it
- * may be able to coalesce mappings for improved I/O efficiency.
- *
- * Reverse the effect of this call with usb_buffer_unmap_sg().
- */
-int usb_buffer_map_sg(const struct usb_device *dev, int is_in,
-		      struct scatterlist *sg, int nents)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!dev
-			|| !(bus = dev->bus)
-			|| !(controller = bus->sysdev)
-			|| !controller->dma_mask)
-		return -EINVAL;
-
-	/* FIXME generic api broken like pci, can't report errors */
-	return dma_map_sg(controller, sg, nents,
-			is_in ? DMA_FROM_DEVICE : DMA_TO_DEVICE) ? : -ENOMEM;
-}
-EXPORT_SYMBOL_GPL(usb_buffer_map_sg);
-#endif
-
-/* XXX DISABLED, no users currently.  If you wish to re-enable this
- * XXX please determine whether the sync is to transfer ownership of
- * XXX the buffer from device to cpu or vice verse, and thusly use the
- * XXX appropriate _for_{cpu,device}() method.  -DaveM
- */
-#if 0
-
-/**
- * usb_buffer_dmasync_sg - synchronize DMA and CPU view of scatterlist buffer(s)
- * @dev: device to which the scatterlist will be mapped
- * @is_in: mapping transfer direction
- * @sg: the scatterlist to synchronize
- * @n_hw_ents: the positive return value from usb_buffer_map_sg
- *
- * Use this when you are re-using a scatterlist's data buffers for
- * another USB request.
- */
-void usb_buffer_dmasync_sg(const struct usb_device *dev, int is_in,
-			   struct scatterlist *sg, int n_hw_ents)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!dev
-			|| !(bus = dev->bus)
-			|| !(controller = bus->sysdev)
-			|| !controller->dma_mask)
-		return;
-
-	dma_sync_sg_for_cpu(controller, sg, n_hw_ents,
-			    is_in ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-}
-EXPORT_SYMBOL_GPL(usb_buffer_dmasync_sg);
-#endif
-
-#if 0
-/**
- * usb_buffer_unmap_sg - free DMA mapping(s) for a scatterlist
- * @dev: device to which the scatterlist will be mapped
- * @is_in: mapping transfer direction
- * @sg: the scatterlist to unmap
- * @n_hw_ents: the positive return value from usb_buffer_map_sg
- *
- * Reverses the effect of usb_buffer_map_sg().
- */
-void usb_buffer_unmap_sg(const struct usb_device *dev, int is_in,
-			 struct scatterlist *sg, int n_hw_ents)
-{
-	struct usb_bus		*bus;
-	struct device		*controller;
-
-	if (!dev
-			|| !(bus = dev->bus)
-			|| !(controller = bus->sysdev)
-			|| !controller->dma_mask)
-		return;
-
-	dma_unmap_sg(controller, sg, n_hw_ents,
-			is_in ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-}
-EXPORT_SYMBOL_GPL(usb_buffer_unmap_sg);
-#endif
-
 /*
  * Notifications of device and interface registration
  */
@@ -1442,19 +1028,15 @@ static struct notifier_block usb_bus_nb = {
 	.notifier_call = usb_bus_notify,
 };
 
-struct dentry *usb_debug_root;
-EXPORT_SYMBOL_GPL(usb_debug_root);
-
 static void usb_debugfs_init(void)
 {
-	usb_debug_root = debugfs_create_dir("usb", NULL);
 	debugfs_create_file("devices", 0444, usb_debug_root, NULL,
 			    &usbfs_devices_fops);
 }
 
 static void usb_debugfs_cleanup(void)
 {
-	debugfs_remove_recursive(usb_debug_root);
+	debugfs_lookup_and_remove("devices", usb_debug_root);
 }
 
 /*

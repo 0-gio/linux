@@ -1,26 +1,12 @@
-ifdef BCM_KF # defined(CONFIG_BCM_KF_MPTCP)
-#
-## Makefile for MultiPath TCP support code.
-#
-#
-
+# SPDX-License-Identifier: GPL-2.0
 obj-$(CONFIG_MPTCP) += mptcp.o
 
-mptcp-y := mptcp_ctrl.o mptcp_ipv4.o mptcp_pm.o \
-	   mptcp_output.o mptcp_input.o mptcp_sched.o
+mptcp-y := protocol.o subflow.o options.o token.o crypto.o ctrl.o pm.o diag.o \
+	   mib.o pm_netlink.o sockopt.o
 
-obj-$(CONFIG_TCP_CONG_LIA) += mptcp_coupled.o
-obj-$(CONFIG_TCP_CONG_OLIA) += mptcp_olia.o
-obj-$(CONFIG_TCP_CONG_WVEGAS) += mptcp_wvegas.o
-obj-$(CONFIG_TCP_CONG_BALIA) += mptcp_balia.o
-obj-$(CONFIG_TCP_CONG_MCTCPDESYNC) += mctcp_desync.o
-obj-$(CONFIG_MPTCP_FULLMESH) += mptcp_fullmesh.o
-obj-$(CONFIG_MPTCP_NDIFFPORTS) += mptcp_ndiffports.o
-obj-$(CONFIG_MPTCP_BINDER) += mptcp_binder.o
-obj-$(CONFIG_MPTCP_NETLINK) += mptcp_netlink.o
-obj-$(CONFIG_MPTCP_ROUNDROBIN) += mptcp_rr.o
-obj-$(CONFIG_MPTCP_REDUNDANT) += mptcp_redundant.o
-obj-$(CONFIG_MPTCP_BLEST) += mptcp_blest.o
+obj-$(CONFIG_SYN_COOKIES) += syncookies.o
+obj-$(CONFIG_INET_MPTCP_DIAG) += mptcp_diag.o
 
-mptcp-$(subst m,y,$(CONFIG_IPV6)) += mptcp_ipv6.o
-endif # BCM_KF
+mptcp_crypto_test-objs := crypto_test.o
+mptcp_token_test-objs := token_test.o
+obj-$(CONFIG_MPTCP_KUNIT_TEST) += mptcp_crypto_test.o mptcp_token_test.o

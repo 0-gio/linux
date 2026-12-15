@@ -26,13 +26,7 @@
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
 #include <avm/watchdog/watchdog.h>
-#include "../../firmware/qcom_scm.h"
-
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 4, 0))
 #include <linux/qcom_scm.h>
-#else
-#include <soc/qcom/scm.h>
-#endif
 
 #include <asm/avm_enh/avm_crash_handling.h>
 
@@ -56,13 +50,18 @@
 
 #include <avm/rte/rte.h>
 #include <avm/sammel/debug.h>
+#include <avm/compat/timer.h>
 #include "avm_sammel.h"
 #include "ar7wdt_private.h"
 
 /* IO_ADDR */
 #include <asm/mach/map.h>
 
-#define SCM_CMD_SET_REGSAVE 0x2
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
+#define qti_scm_regsave qcom_scm_regsave
+#endif
+
+
 #define PSHOLD_REGISTER     0x004AB000
 /* these are necessary to disable Secure Debug Image (SDI) and enable ps_hold reset */
 #define QTI_SIP_SVC_RESET_DEBUG_ID       0x02000109
@@ -98,7 +97,7 @@ static atomic_t wd_sync;
 static atomic_t wd_count;
 static atomic_t wd_handling;
 static atomic_t wd_skip_reboot_cause;
-static atomic_t wd_reboot_str;
+static atomic_long_t wd_reboot_str;
 static atomic_t handling_master;
 
 DEFINE_PER_CPU(struct pt_regs, fregs);
@@ -199,13 +198,8 @@ static long qcom_wdt_configure_bark_dump(void *arg)
 		cmd_buf.addr = virt_to_phys(scm_regsave);
 		cmd_buf.len = PAGE_SIZE;
 
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 4, 0))
-		ret = qcom_scm_regsave(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE,
+		ret = qti_scm_regsave(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE,
 				       scm_regsave, PAGE_SIZE);
-#else
-		ret = scm_call(SCM_SVC_UTIL, SCM_CMD_SET_REGSAVE, &cmd_buf,
-			       sizeof(cmd_buf), NULL, 0);
-#endif
 	}
 
 	if (ret)
@@ -386,7 +380,7 @@ static enum avm_rte_die_return_code avm_handle_die_panic(const char *str,
 		atomic_set(&handling_master, raw_smp_processor_id());
 		avm_set_crashed_cpu(atomic_read(&handling_master));
 		avm_wdt_skip_reboot_cause();
-		atomic_set(&wd_reboot_str, (unsigned int)str);
+		atomic_long_set(&wd_reboot_str, (unsigned long)str);
 		atomic_set(&wd_count, 0);
 		return force_wd_handling();
 	} else {
@@ -400,7 +394,7 @@ static enum avm_rte_die_return_code avm_handle_die_panic(const char *str,
 
 			pregs = regs;
 		}
-		atomic_set(&wd_handling, 1);
+		set_avm_wdt_handling(1);
 
 		return AVM_RTE_DIE_CALL_DIE;
 	}
@@ -410,7 +404,7 @@ enum avm_rte_die_return_code avm_rte_panic(const char *str)
 {
 	if (in_avm_wdt_handling())
 		set_exc_regs_per_cpu(NULL, avm_get_crashed_cpu());
-	atomic_set(&wd_handling, 0);
+	set_avm_wdt_handling(0);
 	return avm_rte_die(str, NULL);
 }
 
@@ -427,7 +421,6 @@ enum avm_rte_die_return_code avm_rte_die(const char *str, struct pt_regs *regs)
 
 		console_verbose();
 		bust_spinlocks(1);
-		printk_avm_console_bend(0);
 
 		/* you may start printing again from here on ... */
 		pr_emerg("[avm_rte_die]: crashed_cpu is CPU#%d, continuing in SVC\n", avm_get_crashed_cpu());
@@ -436,7 +429,7 @@ enum avm_rte_die_return_code avm_rte_die(const char *str, struct pt_regs *regs)
 		pr_emerg("[avm_rte_die, recursive]: crashed_cpu is CPU#%d\n", avm_get_crashed_cpu());
 	}
 
-	atomic_set(&wd_handling, 0);
+	set_avm_wdt_handling(0);
 
 	return AVM_RTE_DIE_CONTINUE;
 }
@@ -453,9 +446,14 @@ static int qcom_wdt_restart(struct notifier_block *nb,
 
 	flush_cache_all();
 
+/* We are most likely in an NMI here and our printk messages will be deferred from printing to the console.
+ * See printk_safe.c for more details, which does not existed at kernel 4.4.
+ */
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 4, 0))
+	console_flush_on_panic(CONSOLE_FLUSH_PENDING);
+#endif
+
 	avm_secure_wdt_config(1, 10000, 5000);
-	/* workaround if reset via secure wdt bite is disabled */
-	iowrite32(0, ps_hold_register);
 	while (1)
 		;
 #endif
@@ -493,8 +491,11 @@ void avm_finalize_session(void)
 	pr_emerg(
 		"FIQ watchdog handling, master CPU with kmsg_dump() done ...\n");
 
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 4, 0))
+	console_flush_on_panic(CONSOLE_FLUSH_PENDING);
+#else
 	console_flush_on_panic();
-
+#endif
 	do_kernel_restart(NULL);
 	// In a panic/die case before the wd is probed, the restart handler ist not
 	// registered and thus the system will never restart.
@@ -545,7 +546,7 @@ void ar7wdt_hw_reboot(void)
 
 /**
  */
-static void wd_timer_function(unsigned long context)
+static void wd_timer_function(struct timer_list *_timer)
 {
 	/*--- printk(KERN_INFO"%s\n", __func__); ---*/
 	if (wdt->initialized) {
@@ -756,7 +757,7 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 
 		if ((forced_panic) || (wd_counter == 0)) {
 			const char *buf =
-				(const char *)(atomic_read(&wd_reboot_str));
+				(const char *)(atomic_long_read(&wd_reboot_str));
 
 			pr_emerg(
 				"FIQ watchdog handling, master: CPU#%d, retry counter=%d, caught slaves: %d\n",
@@ -798,13 +799,15 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 					set_exc_regs_per_cpu(NULL, core);
 				}
 
+				bust_spinlocks(1);
+
 				avm_set_reset_status(RS_NMIWATCHDOG);
 				buf = "HardwareWatchDog - NMI taken";
 			}
 
 			barrier();
 #endif
-			atomic_set(&wd_handling, 1);
+			set_avm_wdt_handling(1);
 
 			/* Wir wollen uns nicht nur auf den Restart-Notifier am Ende der
 			 *  'die'-Routine verlassen, daher hier schon das Abschalten des
@@ -1046,13 +1049,30 @@ void ar7wdt_hw_secure_wdt_disable(void)
 }
 
 /* MODULE INFRASTRUCTURE */
-static const struct of_device_id wdt_ipq40xx_match_table[] = {
+static const struct of_device_id wdt_ipq_match_table[] = {
 	{ .compatible = "qcom,kpss-wdt-ipq40xx" },
 	{ .compatible = "qcom,kpss-wdt-ipq807x" },
 	{ .compatible = "qcom,kpss-wdt-ipq5018" },
+	{ .compatible = "qcom,kpss-wdt" },
 	{}
 };
-MODULE_DEVICE_TABLE(of, wdt_ipq40xx_match_table);
+MODULE_DEVICE_TABLE(of, wdt_ipq_match_table);
+
+enum wdt_reg {
+	WDT_RST,
+	WDT_EN,
+	WDT_STS,
+	WDT_BARK_TIME,
+	WDT_BITE_TIME,
+};
+
+static const u32 reg_offset_data_kpss[] = {
+	[WDT_RST] = 0x4,
+	[WDT_EN] = 0x8,
+	[WDT_STS] = 0xC,
+	[WDT_BARK_TIME] = 0x10,
+	[WDT_BITE_TIME] = 0x14,
+};
 
 /**
  */
@@ -1074,9 +1094,9 @@ void ar7wdt_hw_init(void)
 		}
 #endif
 
-		for (i = 0; !np && (i < ARRAY_SIZE(wdt_ipq40xx_match_table)); i++) {
+		for (i = 0; !np && (i < ARRAY_SIZE(wdt_ipq_match_table)); i++) {
 			np = of_find_compatible_node(NULL, NULL,
-						     wdt_ipq40xx_match_table[i].compatible);
+						     wdt_ipq_match_table[i].compatible);
 		}
 		if (!np) {
 			pr_err("[%s] ERROR dt-entry\n", __func__);
@@ -1089,33 +1109,33 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_res", &val)) {
-			pr_err("[%s] ERROR wdt_res not set in dt\n",
+			pr_info("[%s] using default value for wdt_res\n",
 			       __func__);
-			goto err_out;
+			wdt->wdt_reset = wdt->base + reg_offset_data_kpss[WDT_RST];
 		} else {
 			wdt->wdt_reset = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_en", &val)) {
-			pr_err("[%s] ERROR wdt_en not set in dt\n",
+			pr_info("[%s] using default value for wdt_en\n",
 			       __func__);
-			goto err_out;
+			wdt->wdt_enable = wdt->base + reg_offset_data_kpss[WDT_EN];
 		} else {
 			wdt->wdt_enable = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_bark_time", &val)) {
-			pr_err("[%s] ERROR wdt_bark_time not set in dt\n",
+			pr_info("[%s] using default value for wdt_bark_time\n",
 			       __func__);
-			goto err_out;
+			wdt->wdt_bark_time = wdt->base + reg_offset_data_kpss[WDT_BARK_TIME];
 		} else {
 			wdt->wdt_bark_time = wdt->base + val;
 		}
 
 		if (of_property_read_u32(np, "wdt_bite_time", &val)) {
-			pr_err("[%s] ERROR wdt_bite_time not set in dt\n",
+			pr_info("[%s] using default value for wdt_bite_time\n",
 			       __func__);
-			goto err_out;
+			wdt->wdt_bite_time = wdt->base + reg_offset_data_kpss[WDT_BITE_TIME];
 		} else {
 			wdt->wdt_bite_time = wdt->base + val;
 		}
@@ -1157,13 +1177,13 @@ void ar7wdt_hw_init(void)
 		 * limited.  Bail if this is the case.
 		 */
 		wdt->rate = clk_get_rate(wdt->clk);
-		if (wdt->rate == 0 || wdt->rate > 0x10000000U) {
+		if (wdt->rate == 0 || wdt->rate > 0xFFFFFU) {
 			pr_err("[%s] ERROR invalid clock rate\n",
 			       __func__);
 			goto err_clk_unprepare;
 		}
 
-		if (of_property_read_u32(np, "timeout-sec", &val))
+		if (!of_property_read_u32(np, "timeout-sec", &val))
 			wdt->timeout = val;
 		else
 			wdt->timeout = 10;
@@ -1187,9 +1207,9 @@ void ar7wdt_hw_init(void)
 	__raw_rte_spin_lock_init(&wd_lock);
 	atomic_set(&wd_sync, 0);
 	atomic_set(&wd_count, wd_retry_count);
-	atomic_set(&wd_handling, 0);
+	set_avm_wdt_handling(0);
 	atomic_set(&wd_skip_reboot_cause, 0);
-	atomic_set(&wd_reboot_str, 0);
+	atomic_long_set(&wd_reboot_str, 0);
 	atomic_set(&handling_master, 0);
 	__raw_rte_spin_lock_init(&avm_rte_die_lock);
 
@@ -1212,9 +1232,7 @@ void ar7wdt_hw_init(void)
 	}
 #endif
 	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
-		init_timer(&WDTimer[cpu]);
-		WDTimer[cpu].data = (unsigned long)&WDTimer[cpu];
-		WDTimer[cpu].function = wd_timer_function;
+		timer_setup(&WDTimer[cpu], wd_timer_function, 0);
 	}
 
 	return;
@@ -1225,7 +1243,7 @@ err_out:
 	return;
 }
 
-static int wdt_ipq40xx_probe(struct platform_device *pdev)
+static int wdt_ipq_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	const struct of_device_id *id;
@@ -1239,7 +1257,7 @@ static int wdt_ipq40xx_probe(struct platform_device *pdev)
 			return -ENOMEM;
 	}
 
-	id = of_match_device(wdt_ipq40xx_match_table, dev);
+	id = of_match_device(wdt_ipq_match_table, dev);
 	if (!id)
 		goto err_out;
 
@@ -1261,7 +1279,7 @@ err_out:
 	return -ENODEV;
 }
 
-static int wdt_ipq40xx_remove(struct platform_device *pdev)
+static int wdt_ipq_remove(struct platform_device *pdev)
 {
 	unregister_restart_handler(&wdt->restart_nb);
 	clk_disable_unprepare(wdt->clk);
@@ -1276,22 +1294,22 @@ static int wdt_ipq40xx_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static struct platform_driver wdt_ipq40xx_driver = {
-	.probe = wdt_ipq40xx_probe,
-	.remove = wdt_ipq40xx_remove,
+static struct platform_driver wdt_ipq_driver = {
+	.probe = wdt_ipq_probe,
+	.remove = wdt_ipq_remove,
 	.driver = {
-		.name = "qcom,kpss-wdt-ipq40xx",
+		.name = "qcom,kpss-wdt-ipq",
 		.owner = THIS_MODULE,
-		.of_match_table = wdt_ipq40xx_match_table,
+		.of_match_table = wdt_ipq_match_table,
 	},
 };
-static int __init wdt_ipq40xx_init(void)
+static int __init wdt_ipq_init(void)
 {
-	return platform_driver_register(&wdt_ipq40xx_driver);
+	return platform_driver_register(&wdt_ipq_driver);
 }
-core_initcall(wdt_ipq40xx_init);
-static void __exit wdt_ipq40xx_exit(void)
+core_initcall(wdt_ipq_init);
+static void __exit wdt_ipq_exit(void)
 {
-	platform_driver_unregister(&wdt_ipq40xx_driver);
+	platform_driver_unregister(&wdt_ipq_driver);
 }
-module_exit(wdt_ipq40xx_exit);
+module_exit(wdt_ipq_exit);

@@ -313,12 +313,12 @@ irqreturn_t wdt_isr(int irq, void *arg)
 #ifdef CONFIG_AVM_FASTIRQ
 			prepare_register_for_trap(&regs, &pregs);
 #endif
+			console_verbose();
+			bust_spinlocks(1);
+
 			avm_set_reset_status(RS_NMIWATCHDOG);
 			avm_stack_check(NULL);
 			raw_notifier_call_chain(&nmi_chain, 0, pregs);
-
-			console_verbose();
-			bust_spinlocks(1);
 
 			flush_cache_all();
 			die("HardwareWatchDog - NMI taken", pregs, 0);

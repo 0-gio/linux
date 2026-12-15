@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
+/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /* Copyright (C) 2022 AVM GmbH <fritzbox_info@avm.de> */
 #ifndef _UAPI_TFFS_ONDISK_H
 #include <linux/types.h>

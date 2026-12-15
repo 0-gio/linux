@@ -33,6 +33,7 @@
 #include <linux/file.h>
 #include <avm/power/power.h>
 #include <avm/event/event.h>
+#include <avm/compat/misc.h>
 #include <linux/mm.h>
 #include <linux/swap.h>
 #include <asm/errno.h>
@@ -129,7 +130,7 @@ int __init avm_power_file_init(void)
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avm_power.osclass = class_create(THIS_MODULE, MODULE_NAME);
-	device_create(avm_power.osclass, NULL, 1, NULL, "%s%d", "power", 0);
+	device_create(avm_power.osclass, NULL, avm_power.device, NULL, "avm_power");
 	return 0;
 }
 
@@ -274,7 +275,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 		default:
 			DEB_ERR("[%s] : unknown status - set status to powered(2)\n", MODULE_NAME);
 			tmp = 2;
-			/* FALLTHRU */
+			fallthrough;
 		case 0:
 		case 2:
 			eth.Bits.status = tmp;

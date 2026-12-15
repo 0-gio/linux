@@ -33,6 +33,7 @@
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/profile/profile.h>
+#include <avm/compat/timer.h>
 #include <asm/mach_avm.h>
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
@@ -41,10 +42,9 @@
 #include <linux/sched/task_stack.h>
 #endif
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) ||       \
-	defined(CONFIG_AVM_EVENTNODE_PUMA7) && defined(CONFIG_ARCH_AVALANCHE)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7) && defined(CONFIG_ARCH_AVALANCHE)
 #define REMOTE_WATCHDOG_HOST
-#endif /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) && defined(CONFIG_MACH_PUMA6) ---*/
+#endif
 
 #if defined(AVM_WATCHDOG_DEBUG)
 #define DBG(args...) pr_info(args)
@@ -60,22 +60,27 @@
 
 #define MAX_WDT_NAME_LEN 64
 #define MAX_WDT_APPLS    63 /*--- letzte Position ist fuer init-Ueberwachung reserviert ---*/
+#define WDT_APPL_SYSINIT MAX_WDT_APPLS
 
 struct ar7wdt_timer {
 	struct timer_list timer;
 	unsigned int handle;
 };
 
-struct panic_timer {
-	struct timer_list timer;
+struct ar7wdt_reboot_work {
+	struct work_struct work;
+	int handle;
+};
+
+struct ar7wdt_panic_work {
+	struct delayed_work dwork;
 	struct task_struct *hungtask;
 	const char *panic_string;
+	atomic_t fired;
 };
 
 #define STRING_WATCHDOG_EXPIRED   "ar7wdt_hw_reboot: delayed watchdog expired"
-#define STRING_INITSEQUENCE_HANGS "ar7wdt_hw_reboot: init sequence hangs !"
-
-static void panic_function(struct timer_list *timer);
+#define STRING_INITSEQUENCE_HANGS "ar7wdt_hw_reboot: init sequence hangs!"
 
 struct _ar7wdt_appl_data {
 	char Name[MAX_WDT_NAME_LEN + 1];
@@ -113,16 +118,19 @@ EXPORT_SYMBOL(ar7wdt_no_reboot);
 
 /**
  */
+static void avm_watchdog_reboot(struct work_struct *work);
 static struct _ar7wdt_data ar7wdt_data;
 static struct ar7wdt_timer ar7wdt_timer;
-static struct panic_timer panic_timer;
+static struct ar7wdt_panic_work ar7wdt_panic_work;
+static struct ar7wdt_reboot_work ar7wdt_reboot_work = {
+	__WORK_INITIALIZER(ar7wdt_reboot_work.work, avm_watchdog_reboot),
+};
 
-static ATOMIC_NOTIFIER_HEAD(ar7wdt_reboot_nh);
+static BLOCKING_NOTIFIER_HEAD(ar7wdt_reboot_nh);
 
 /**
  */
 static void AVM_WATCHDOG_timer_handler(struct timer_list *timer);
-static struct semaphore ar7wdt_sema;
 extern int ar7wdt_no_reboot;
 
 static unsigned long get_act_pagefaults(void);
@@ -268,9 +276,7 @@ void AVM_WATCHDOG_init(void)
 	DBG("%s:\n", __func__);
 	memset(&ar7wdt_data, 0x00, sizeof(ar7wdt_data));
 	ar7wdt_data.last_hw_wd_trigger = jiffies;
-	sema_init(&ar7wdt_sema, 1);
 	timer_setup(&ar7wdt_timer.timer, NULL, 0);
-	timer_setup(&panic_timer.timer, NULL, 0);
 
 	if (ar7wdt_no_reboot <= 1) {
 		ar7wdt_timer.timer.function = (timer_func_t)AVM_WATCHDOG_timer_handler;
@@ -326,35 +332,12 @@ static int AVM_WATCHDOG_find_handle(char *name)
 
 /**
  */
-static void panic_delayed(struct task_struct *hungtask, unsigned long timeout,
-			  const char *panic_string)
-{
-	if (panic_timer.timer.function)
-		return;
-	panic_timer.hungtask       = hungtask;
-	panic_timer.timer.function = (timer_func_t)panic_function;
-	panic_timer.timer.expires = jiffies + timeout;
-	panic_timer.panic_string  = panic_string;
-	add_timer(&panic_timer.timer);
-}
-
-/**
- */
 static void AVM_WATCHDOG_timer_init_ctrl_handler(struct timer_list *_timer)
 {
-	if (ar7wdt_no_reboot == 0) {
-		/*
-		 * nur im Reboot-Status RS_SOFTWATCHDOG bleibt User-Log
-		 * nach Reboot erhalten
-		 */
-		avm_set_reset_status(RS_SOFTWATCHDOG);
-		/*
-		 * panic verzögern um asynchrones Schreiben des User-Logs in
-		 * Notifier-Callchain zu ermöglichen
-		 */
-		atomic_notifier_call_chain(&ar7wdt_reboot_nh, 0, get_current());
-		panic_delayed(NULL, 5 * HZ, STRING_INITSEQUENCE_HANGS);
-	}
+	if (ar7wdt_no_reboot)
+		return;
+	ar7wdt_reboot_work.handle = WDT_APPL_SYSINIT + 1;
+	queue_work(system_highpri_wq, &ar7wdt_reboot_work.work);
 }
 
 /**
@@ -373,19 +356,19 @@ int AVM_WATCHDOG_init_start(int handle, char *name, int len)
 			ar7wdt_hw_trigger();
 		}
 	}
-	init_waitqueue_head(&(ar7wdt_data.appl[MAX_WDT_APPLS].wait_queue));
-	ar7wdt_data.appl[MAX_WDT_APPLS].fasync = NULL;
-	ar7wdt_data.appl[MAX_WDT_APPLS].default_time = Sekunden;
-	ar7wdt_data.appl[MAX_WDT_APPLS].Timer.handle = MAX_WDT_APPLS + 1; /*--- handle ---*/
-	timer_setup(&ar7wdt_data.appl[MAX_WDT_APPLS].Timer.timer,
-			AVM_WATCHDOG_timer_init_ctrl_handler, 0),
+	init_waitqueue_head(&(ar7wdt_data.appl[WDT_APPL_SYSINIT].wait_queue));
+	ar7wdt_data.appl[WDT_APPL_SYSINIT].fasync = NULL;
+	ar7wdt_data.appl[WDT_APPL_SYSINIT].default_time = Sekunden;
+	ar7wdt_data.appl[WDT_APPL_SYSINIT].Timer.handle = WDT_APPL_SYSINIT + 1;
+	timer_setup(&ar7wdt_data.appl[WDT_APPL_SYSINIT].Timer.timer,
+			AVM_WATCHDOG_timer_init_ctrl_handler, 0);
 
-	strcpy(ar7wdt_data.appl[MAX_WDT_APPLS].Name, "init-ctrl");
+	strcpy(ar7wdt_data.appl[WDT_APPL_SYSINIT].Name, "init-ctrl");
 
 	pr_crit("AVM_WATCHDOG: System Init Ueberwachung %u Sekunden\n",
 		Sekunden);
-	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, MAX_WDT_APPLS);
-	return MAX_WDT_APPLS + 1;
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, WDT_APPL_SYSINIT);
+	return WDT_APPL_SYSINIT + 1;
 }
 
 /**
@@ -397,7 +380,7 @@ int AVM_WATCHDOG_init_done(int handle, char *name, int len)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	boot_profiling_stop();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, MAX_WDT_APPLS);
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, WDT_APPL_SYSINIT);
 	return handle;
 }
 
@@ -1005,10 +988,8 @@ static unsigned long accumulate_process_pagefaults(struct task_struct *p)
 	unsigned long maj_flt = 0;
 	struct task_struct *t;
 
-	t = p;
-	do {
+	for_each_thread(p, t)
 		maj_flt += t->maj_flt;
-	} while_each_thread(p, t);
 
 	return maj_flt;
 }
@@ -1019,19 +1000,19 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 {
 	char txtbuf[3][64];
 	struct task_struct *g, *hungtask = NULL, *rtnl_cur = NULL;
-	unsigned long flags, page_faults;
+	unsigned long page_faults;
 	int handle, idx, delayed = 0;
 	DECLARE_BITMAP(handle_mask, MAX_WDT_APPLS) = {0};
-	unsigned int old_printk_status;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+	unsigned long oom_score, totalpages = totalram_pages() + total_swap_pages;
+#else
 	unsigned long oom_score, totalpages = totalram_pages + total_swap_pages;
-
+#endif
 
 	watchdog_in_progress = 1;
-	old_printk_status = printk_avm_console_bend(0); /* folgende Ausgaben seriell */
-	console_verbose();
 
 	oom_score = _oom_score(current, totalpages);
-	pr_emerg("[%x]AVM_WATCHDOG_reboot(hdl=%u, %s): reboot (current: %s oom_score %lu)\n",
+	pr_emerg("[%x]avm_watchdog_reboot(hdl=%u, %s): reboot (current: %s oom_score %lu)\n",
 		 smp_processor_id(), notrigger_idx + 1,
 		 ar7wdt_data.appl[notrigger_idx].Name, current->comm,
 		 oom_score);
@@ -1040,7 +1021,7 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 		 page_faults, ar7wdt_data.appl[notrigger_idx].Name,
 		 page_faults - ar7wdt_data.appl[notrigger_idx].pagefaults);
 
-	read_lock_irqsave(&tasklist_lock, flags);
+	rcu_read_lock();
 	for_each_process(g) {
 		handle = cmp_wdt_name(g->comm);
 		if (handle == 0) {
@@ -1065,11 +1046,13 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 			oom_score);
 		if ((notrigger_idx == idx) && (delayed == 0)) {
 			delayed = 1;
-			pr_emerg(" force SIGBUS for %s (pid= %d)\n", g->comm,
+			pr_emerg(" sending SIGBUS to %s (pid= %d)\n", g->comm,
 				 task_pid_nr(g));
 			hungtask = g;
+			get_task_struct(hungtask);
 		}
 	}
+	rcu_read_unlock();
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
 		if (test_bit(idx, ar7wdt_data.mask) == 0)
 			continue;
@@ -1093,101 +1076,132 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 			 hungtask->comm);
 		__sched_show_user_task(hungtask);
 	}
-	read_unlock_irqrestore(&tasklist_lock, flags);
 	avm_oom_show_memstat(rtnl_cur ?
 				AVM_OOM_MEMSTAT_ONCE :
 				AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
-	printk_avm_console_bend(old_printk_status);
 	ar7wdt_hw_trigger();
 	return hungtask;
 }
+
+static void ar7wdt_panic(const char *message)
+{
+	if (IS_ENABLED(CONFIG_ARCH_AVALANCHE))
+		ar7wdt_hw_reboot();
+	else
+		panic("%s\n", message);
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
+#define get_task_state(t) READ_ONCE((t)->__state)
+#else
+#define get_task_state(t) ((t)->state)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
+#define SEND_SIGINFO_PID PIDTYPE_PID
+#else
+#define SEND_SIGINFO_PID false
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)
+typedef siginfo_t kernel_siginfo_t;
+#endif
 
 /**
  * 2 stufig:
  * hungtask != 0: hartes wakeup des haengenden Tasks (auch wenn TASK_UNINTERRUPTIBLE)
  * hungtask == 0: panic
  */
-static void panic_function(struct timer_list *timer)
+static void panic_function(struct work_struct *work)
 {
-	struct panic_timer *context = from_timer(context, timer, timer);
-	struct task_struct *hungtask = context->hungtask;
+	struct ar7wdt_panic_work *pw = container_of(work,
+			struct ar7wdt_panic_work, dwork.work);
+	struct task_struct *hungtask = pw->hungtask;
+	kernel_siginfo_t info;
+	struct task_struct *thread;
 
 	ar7wdt_hw_trigger();
-	avm_debug_disable_avm_printk();
-	ar7wdt_hw_trigger();
-	if (hungtask) {
-		struct task_struct *thread;
+	if (!hungtask)
+		ar7wdt_panic(pw->panic_string);
 
-		siginfo_t info;
+	info.si_signo = SIGBUS;
+	info.si_errno = ETIME;
+	info.si_code = BUS_OBJERR;
+	info.si_addr = (void *)0xEBADEBAD;
 
-		info.si_signo = SIGBUS;
-		info.si_errno = ETIME;
-		info.si_code = BUS_OBJERR;
-		info.si_addr = (void *)0xEBADEBAD;
-
-		thread = hungtask;
-		do {
-			force_sig_info(SIGBUS, &info, thread);
-		} while_each_thread(hungtask, thread);
-
-		if (hungtask->state == TASK_UNINTERRUPTIBLE) {
-			pr_emerg(
-				"ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
-				hungtask->comm, task_pid_nr(hungtask));
-			wake_up_process(hungtask);
-		}
-		/*--- und nun noch panic verzoegert triggern ---*/
-		panic_timer.hungtask = NULL;
-		panic_timer.timer.function = (timer_func_t)panic_function;
-		panic_timer.timer.expires  = jiffies + HZ * 5;
-		add_timer(&panic_timer.timer);
-		return;
+	rcu_read_lock();
+	for_each_thread(hungtask, thread) {
+		do_send_sig_info(SIGBUS, &info, thread, SEND_SIGINFO_PID);
 	}
-#if defined(CONFIG_ARCH_AVALANCHE)
-	ar7wdt_hw_reboot();
-#else
-	panic("%s\n", panic_timer.panic_string);
-#endif
+	rcu_read_unlock();
+
+	if (get_task_state(hungtask) == TASK_UNINTERRUPTIBLE) {
+		pr_emerg(
+			"ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
+			hungtask->comm, task_pid_nr(hungtask));
+		wake_up_process(hungtask);
+	}
+	put_task_struct(hungtask);
+	/*--- und nun noch panic verzoegert triggern ---*/
+	pw->hungtask = NULL;
+	queue_delayed_work(system_highpri_wq, to_delayed_work(work), HZ * 5);
 }
 
 /**
  */
-int AVM_WATCHDOG_reboot(int handle)
+static void avm_watchdog_reboot(struct work_struct *work)
 {
-	int idx = handle - 1;
+	struct ar7wdt_reboot_work *rw = container_of(work,
+			struct ar7wdt_reboot_work, work);
+	struct task_struct *hungtask;
+	unsigned long delay;
+	int idx;
 
-	if (handle < 1 || handle > MAX_WDT_APPLS) {
-		DBG("%s(hdl=%u): invalid handle\n", __func__, handle);
-		return -EINVAL; /*--- inval argument ---*/
+	idx = rw->handle - 1;
+	if (idx == WDT_APPL_SYSINIT) {
+		hungtask = current;
+		get_task_struct(hungtask);
+		goto hanging_sysinit;
 	}
-	if (test_bit(idx, ar7wdt_data.mask) == 0) {
-		DBG("%s(hdl=%u): invalid handle (not set in mask)\n", __func__,
-		    handle);
-		return -EINVAL; /*--- inval argument ---*/
-	}
-	if (test_bit(idx, ar7wdt_data.states)) {
-		struct task_struct *hungtask;
 
-		ar7wdt_hw_trigger();
-		hungtask = watchdog_task_list(idx);
-#ifdef CONFIG_SCHEDSTATS
-		if (ar7wdt_no_reboot == 1) {
-			show_state();
-		}
-#endif
-		atomic_notifier_call_chain(&ar7wdt_reboot_nh, 0, hungtask);
-		if (ar7wdt_no_reboot == 0) {
-			avm_set_reset_status(RS_SOFTWATCHDOG);
-			avm_stack_check(NULL);
-			AVM_WATCHDOG_deinit();
-			panic_delayed(hungtask,
-				      hungtask ? (HZ * 1) : (HZ * 5),
-				      STRING_WATCHDOG_EXPIRED);
-			return 0;
-		}
+	if (test_bit(idx, ar7wdt_data.mask) == 0)
+		return;
+	if (!test_bit(idx, ar7wdt_data.states))
+		goto warn_only;
+
+	ar7wdt_hw_trigger();
+	console_verbose();
+
+	hungtask = watchdog_task_list(idx);
+
+	if (IS_ENABLED(CONFIG_SCHEDSTATS) && ar7wdt_no_reboot == 1)
+		show_state();
+
+	avm_stack_check(NULL);
+
+hanging_sysinit:
+	if (ar7wdt_no_reboot) {
+		blocking_notifier_call_chain(&ar7wdt_reboot_nh, 0, hungtask);
+		goto warn_only;
 	}
-	pr_err("%s(hdl=%u): timer not triggered\n", __func__, handle);
-	return 0;
+
+	avm_set_reset_status(RS_SOFTWATCHDOG);
+
+	blocking_notifier_call_chain(&ar7wdt_reboot_nh, 0, hungtask);
+
+	AVM_WATCHDOG_deinit();
+
+	if (atomic_xchg(&ar7wdt_panic_work.fired, true))
+		return;
+	delay = hungtask ? HZ : HZ * 5;
+	INIT_DELAYED_WORK(&ar7wdt_panic_work.dwork, panic_function);
+	ar7wdt_panic_work.hungtask = hungtask;
+	ar7wdt_panic_work.panic_string = idx == WDT_APPL_SYSINIT ?
+		STRING_INITSEQUENCE_HANGS : STRING_WATCHDOG_EXPIRED;
+	queue_delayed_work(system_highpri_wq, &ar7wdt_panic_work.dwork, delay);
+	return;
+
+warn_only:
+	pr_crit("%s(hdl=%u): timer not triggered\n", __func__, rw->handle);
 }
 
 /**
@@ -1242,9 +1256,11 @@ static void AVM_WATCHDOG_timer_handler(struct timer_list *timer)
 	}
 	if (test_bit(idx, ar7wdt_data.states)) {
 		spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+		ar7wdt_reboot_work.handle = handle;
+
 		DBG("%s(hdl=%u): timer triggered twice (reboot)\n", __func__,
 		    handle);
-		AVM_WATCHDOG_reboot(handle);
+		queue_work(system_highpri_wq, &ar7wdt_reboot_work.work);
 		return;
 	}
 	spin_unlock_irqrestore(&ar7_wdt_lock, flags);
@@ -1299,13 +1315,13 @@ int AVM_WATCHDOG_Crashlog_notify(void)
 
 int AVM_WATCHDOG_register_reboot_notifier(struct notifier_block *nb)
 {
-	return atomic_notifier_chain_register(&ar7wdt_reboot_nh, nb);
+	return blocking_notifier_chain_register(&ar7wdt_reboot_nh, nb);
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_register_reboot_notifier);
 
 int AVM_WATCHDOG_unregister_reboot_notifier(struct notifier_block *nb)
 {
-	return atomic_notifier_chain_unregister(&ar7wdt_reboot_nh, nb);
+	return blocking_notifier_chain_unregister(&ar7wdt_reboot_nh, nb);
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_unregister_reboot_notifier);
 
@@ -1348,12 +1364,15 @@ static void lproc_wdt(struct seq_file *seq, void *priv)
 	int idx;
 	char txtbuf[3][64];
 	struct task_struct *g;
-	unsigned long flags;
 	unsigned int handle;
 	DECLARE_BITMAP(handle_mask, MAX_WDT_APPLS) = {0};
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+	unsigned long oom_score, totalpages = totalram_pages() + total_swap_pages;
+#else
 	unsigned long oom_score, totalpages = totalram_pages + total_swap_pages;
+#endif
 
-	read_lock_irqsave(&tasklist_lock, flags);
+	rcu_read_lock();
 	for_each_process(g) {
 		handle = cmp_wdt_name(g->comm);
 
@@ -1366,7 +1385,7 @@ static void lproc_wdt(struct seq_file *seq, void *priv)
 		}
 		idx = handle - 1;
 		set_bit(idx, handle_mask);
-		oom_score = _oom_score(current, totalpages);
+		oom_score = _oom_score(g, totalpages);
 		seq_printf(seq,
 			 "hdl=%2u %-13s pid %4d triggered before: %s(avg %s) worst %s timeout %4u s state %c cpu%x"
 			 " pgfault %6lu oom_score %lu\n",
@@ -1379,7 +1398,7 @@ static void lproc_wdt(struct seq_file *seq, void *priv)
 			 accumulate_process_pagefaults(g),
 			oom_score);
 	}
-	read_unlock_irqrestore(&tasklist_lock, flags);
+	rcu_read_unlock();
 
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
 		if (test_bit(idx, ar7wdt_data.mask) == 0)
