@@ -1,4 +1,3 @@
-#if defined(CONFIG_BCM_KF_DM_CREATE_BACKPORT)  
 // SPDX-License-Identifier: GPL-2.0
 
 /*
@@ -322,5 +321,3 @@ MODULE_PARM_DESC(create, "Create a mapped device in early boot");
 
 module_param_array(waitfor, charp, NULL, 0);
 MODULE_PARM_DESC(waitfor, "Devices to wait for before setting up tables");
-
-#endif

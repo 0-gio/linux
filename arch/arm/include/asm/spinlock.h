@@ -22,7 +22,7 @@
  * assembler to insert a extra (16-bit) IT instruction, depending on the
  * presence or absence of neighbouring conditional instructions.
  *
- * To avoid this unpredictableness, an approprite IT is inserted explicitly:
+ * To avoid this unpredictability, an appropriate IT is inserted explicitly:
  * the assembler won't change IT instructions which are explicitly present
  * in the input.
  */
@@ -74,11 +74,8 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 		wfe();
 		lockval.tickets.owner = READ_ONCE(lock->tickets.owner);
 	}
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else
+
 	smp_mb();
-#endif
 }
 
 static inline int arch_spin_trylock(arch_spinlock_t *lock)
@@ -100,11 +97,7 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 	} while (res);
 
 	if (!contended) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-		smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;
@@ -113,11 +106,7 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 
 static inline void arch_spin_unlock(arch_spinlock_t *lock)
 {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 	lock->tickets.owner++;
 	dsb_sev();
 }
@@ -163,11 +152,7 @@ static inline void arch_write_lock(arch_rwlock_t *rw)
 	: "r" (&rw->lock), "r" (0x80000000)
 	: "cc");
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 }
 
 static inline int arch_write_trylock(arch_rwlock_t *rw)
@@ -187,11 +172,7 @@ static inline int arch_write_trylock(arch_rwlock_t *rw)
 	} while (res);
 
 	if (!contended) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-		smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;
@@ -200,11 +181,7 @@ static inline int arch_write_trylock(arch_rwlock_t *rw)
 
 static inline void arch_write_unlock(arch_rwlock_t *rw)
 {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 
 	__asm__ __volatile__(
 	"str	%1, [%0]\n"
@@ -233,21 +210,18 @@ static inline void arch_read_lock(arch_rwlock_t *rw)
 
 	prefetchw(&rw->lock);
 	__asm__ __volatile__(
+"	.syntax unified\n"
 "1:	ldrex	%0, [%2]\n"
 "	adds	%0, %0, #1\n"
 "	strexpl	%1, %0, [%2]\n"
 	WFE("mi")
-"	rsbpls	%0, %1, #0\n"
+"	rsbspl	%0, %1, #0\n"
 "	bmi	1b"
 	: "=&r" (tmp), "=&r" (tmp2)
 	: "r" (&rw->lock)
 	: "cc");
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 }
 
 static inline void arch_read_unlock(arch_rwlock_t *rw)
@@ -289,11 +263,7 @@ static inline int arch_read_trylock(arch_rwlock_t *rw)
 
 	/* If the lock is negative, then it is already held for write. */
 	if (contended < 0x80000000) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;

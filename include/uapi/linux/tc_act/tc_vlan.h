@@ -13,19 +13,11 @@
 
 #include <linux/pkt_cls.h>
 
-#define TCA_ACT_VLAN 12
-
 #define TCA_VLAN_ACT_POP	1
 #define TCA_VLAN_ACT_PUSH	2
 #define TCA_VLAN_ACT_MODIFY	3
-
-#ifdef CONFIG_BCM_KF_ENHANCED_TC
-#define TCA_VLAN_ACT_POP_SAVE       106 /* give space to upstream numbers */
-#define TCA_VLAN_ACT_PUSH_RESTORE   107
-#define TCA_VLAN_ACT_SAVE           108
-
-#define TCA_VLAN_PRIORITY_COPY 0xff
-#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+#define TCA_VLAN_ACT_POP_ETH	4
+#define TCA_VLAN_ACT_PUSH_ETH	5
 
 struct tc_vlan {
 	tc_gen;
@@ -40,6 +32,8 @@ enum {
 	TCA_VLAN_PUSH_VLAN_PROTOCOL,
 	TCA_VLAN_PAD,
 	TCA_VLAN_PUSH_VLAN_PRIORITY,
+	TCA_VLAN_PUSH_ETH_DST,
+	TCA_VLAN_PUSH_ETH_SRC,
 	__TCA_VLAN_MAX,
 };
 #define TCA_VLAN_MAX (__TCA_VLAN_MAX - 1)

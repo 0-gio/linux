@@ -1,2 +1,0 @@
-- {csp: CS00000000, ref: SWBCACPE-60912, chg: 495077 } -# fix compiling error "WL_MAX_NUM_SSID" redefined when -Werror in CFLAGS.
-- {csp: CS00000000, ref: SWBCACPE-60792, chg: 504534 } -#
