@@ -61,7 +61,7 @@ typedef struct _phy_device PHY_DEVICE;
 #include "cpswhalcommon_miimdio.h"
 #if defined CPGMAC_USE_ACC_LIST || !defined CPMAC_POLL_MODE
 
-#include <arch-avalanche/generic/avalanche_intd.h>
+#include <asm-arm/arch-avalanche/generic/avalanche_intd.h>
 #endif
 
 /**

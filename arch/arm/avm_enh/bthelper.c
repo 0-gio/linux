@@ -16,6 +16,7 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
+ *   backtrace-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 
 
@@ -41,7 +42,8 @@
 #include <linux/simple_mempool.h>
 #include <linux/avm_debug.h>
 
-#define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(args); else { int local_add_len;\
+
+#define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(KERN_ERR args); else { int local_add_len;\
                                             if((local_add_len = snprintf(ptxt, txtlen, args)) > 0) { \
                                                 int tail = min((int)txtlen, local_add_len);          \
                                                 (ptxt) += tail, (txtlen) -= tail;          \
@@ -451,7 +453,7 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 #ifdef CONFIG_CPU_CP15_MMU
 		snprintf(buf, sizeof(buf), "  Table: %08lx  DAC: %08lx", pbt->transbase, pbt->dac);
 #endif
-		printk("Control: %08lx%s\n", pbt->ctrl, buf);
+		printk(KERN_ERR"Control: %08lx%s\n", pbt->ctrl, buf);
 #endif
 	arch_show_register_memoryclassifier(regs);
     firq_local_irq_restore(flag);
@@ -942,9 +944,9 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned long stackdata;
 	int fs;
 
-	if(pregs == NULL) {
+	if (pregs == NULL)
 		return;
-	}
+
 	if(user_mode(pregs)) {
 		return;
 	}
@@ -983,13 +985,15 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 static char *reg_name[] = {"r0 ","r1 ","r2 ","r3 ","r4 ","r5 ","r6 ","r7 ","r8 ", "r9 ", "r10", "ip ", "fp " };
 /**
  */
-void arch_show_register_memoryclassifier(const struct pt_regs *regs) {
+void arch_show_register_memoryclassifier(const struct pt_regs *regs)
+{
 	unsigned long reg[13];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int i, start = 0;
-	if(regs == NULL) {
+
+	if (regs == NULL)
 		return;
-	}
+
 	if(user_mode(regs)) {
 		return;
 	}

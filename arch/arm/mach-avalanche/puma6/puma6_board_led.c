@@ -32,7 +32,7 @@
  */
 
 #include <linux/init.h>
-#include <arch-avalanche/generic/pal.h>
+#include <pal.h>
 #include <puma6_boards.h>
 #include <led_manager.h>
 #include <sram_api.h>
@@ -82,7 +82,7 @@ typedef struct
 #define    PUMA6_LED_GPIO_DS_GS        (64)     
 #define    PUMA6_LED_GPIO_ONLINE_GS    (44)
 #define    PUMA6_LED_GPIO_LINK_GS      (45)  
-                                   
+
 /* GPIO numbers for Intel Baker Lake board - only the diffrences from Golden Springs are listed */
 #define    PUMA6_LED_GPIO_MOCA_BL      (69)
 #define    PUMA6_LED_GPIO_LINE1_BL     (74) 
@@ -168,9 +168,8 @@ static void puma6_soc_led_callback_install(void)
         led_funcs.off_val[ puma6ModulesCfg[led_mod_idx].io_number/32 ] =  HW_VALUE_LED_OFF << (puma6ModulesCfg[led_mod_idx].io_number%32);
 
         led_funcs.outVal = puma6_soc_led_group_set;
-
         led_manager_install_callbacks(&led_funcs);
-
+        
         for (led_state_idx = 0; led_state_idx < LED_ARR_LEN(ledStateParamsCfg); led_state_idx++)
         {
             memset(&led_module_cfg, 0, sizeof(MOD_CFG_T));
@@ -211,20 +210,25 @@ static bool puma6_soc_is_led_gpios_enabled(void)
         if (NO_LED_BIT != puma6ModulesCfg[i].io_number)
         {
             if (GPIO_OUTPUT_PIN != PAL_sysGpioCtrlGetDir(puma6ModulesCfg[i].io_number))
-			{
+            {
                 if(!(strcmp(puma6ModulesCfg[i].module_name,"battery")))
                 {
                     PAL_sysGpioCtrlSetDir(puma6ModulesCfg[i].io_number, GPIO_OUTPUT_PIN);
                 }
                 else
                 {
-				printk("%s: ERROR - The LED GPIO configuration is incorrect. GPIO %d is not an output\n", __FUNCTION__,puma6ModulesCfg[i].io_number);
-				return false;
-			}
+                    printk(KERN_WARNING "%s: Warning - The LED GPIO configuration is incorrect. GPIO %d is not an output! will try to fix it...\n", __FUNCTION__, puma6ModulesCfg[i].io_number);
+                    if (PAL_sysGpioCtrlSetDir(puma6ModulesCfg[i].io_number, GPIO_OUTPUT_PIN))
+                    {
+                        printk(KERN_ERR "%s: ERROR - The LED GPIO configuration is incorrect. GPIO %d is not an output\n", __FUNCTION__, puma6ModulesCfg[i].io_number);
+                        return false;
+                    }
+                    printk("%s: LED GPIO %d was fix to output!\n", __FUNCTION__, puma6ModulesCfg[i].io_number);
+                }
+            }
         }
     }
-    }
-	return true;
+    return true;
 }
 
 static void puma6_soc_led_gpio_init(void)
@@ -284,14 +288,28 @@ static int led_callback_init(void)
         puma6ModulesCfg[ PUMA_LED_ID_LINE3  ].io_number = NO_LED_BIT;
         puma6ModulesCfg[ PUMA_LED_ID_LINE4  ].io_number = NO_LED_BIT;
         break;
+    case PUMA6_BL_BOARD_ID:
+        puma6ModulesCfg[ PUMA_LED_ID_POWER  ].io_number = PUMA6_LED_GPIO_POWER_GS;
+        puma6ModulesCfg[ PUMA_LED_ID_DS     ].io_number = PUMA6_LED_GPIO_DS_GS;
+        puma6ModulesCfg[ PUMA_LED_ID_ONLINE ].io_number = PUMA6_LED_GPIO_ONLINE_GS;
+        puma6ModulesCfg[ PUMA_LED_ID_US     ].io_number = PUMA6_LED_GPIO_US_BL;
+        puma6ModulesCfg[ PUMA_LED_ID_MOCA   ].io_number = PUMA6_LED_GPIO_MOCA_BL;
+        puma6ModulesCfg[ PUMA_LED_ID_LINE1  ].io_number = PUMA6_LED_GPIO_LINE1_BL;
+        puma6ModulesCfg[ PUMA_LED_ID_LINE2  ].io_number = PUMA6_LED_GPIO_LINE2_BL;
+        /* In BL the LINE3-4, LINK and BATTERY LED are not used. */
+        puma6ModulesCfg[ PUMA_LED_ID_LINK   ].io_number = NO_LED_BIT;
+        puma6ModulesCfg[ PUMA_LED_ID_LINE3  ].io_number = NO_LED_BIT;
+        puma6ModulesCfg[ PUMA_LED_ID_LINE4  ].io_number = NO_LED_BIT;
+        puma6ModulesCfg[ PUMA_LED_ID_BATTERY  ].io_number = NO_LED_BIT;
+        break;
     }
 
     /* Enabling and Initialiasing the GPIO's mapped for the LED(s) */
-	if ( !puma6_soc_is_led_gpios_enabled() )
-	{
-		printk("%s: ERROR - The LED GPIO configuration is incorrect. LED driver exit!!\n", __FUNCTION__);
-		return -1;
-	}
+    if ( !puma6_soc_is_led_gpios_enabled() )
+    {
+        printk(KERN_ERR "%s: ERROR - The LED GPIO configuration is incorrect. LED driver exit!!\n", __FUNCTION__);
+        return -1;
+    }
     puma6_soc_led_gpio_init();
 
     led_manager_init();

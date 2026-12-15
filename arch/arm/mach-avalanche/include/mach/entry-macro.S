@@ -21,33 +21,35 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #include <mach/hardware.h>
 
 		.macro	disable_fiq
 		.endm
 
+		.macro  get_irqnr_preamble, base, tmp
+		mov     \base, #INTC_VIRT
+		.endm
+
 		.macro	get_irqnr_and_base, irqnr, irqstat, base, tmp
-                mov     \base, #INTC_VIRT
-                mov     r4, \base
-                ldr     \irqstat, [r4, #0x280] /* Status of Int 0-31 */
-#ifdef CONFIG_AVM_FIQ_PUMA6
-                ldr     \irqnr, [r4, #0x904] /*get irq # from host interface priority idx reg*/
-#else
-		ldr     \irqnr, [r4, #0x80] /*get irq # from global priority idx reg*/
-#endif
-				and	\irqnr, \irqnr, #0xff     /* keep bits 0-9 */
-                cmp     \irqstat, #0x0
-				bne	44f
-                ldr     \irqstat, [r4, #0x284] /* Status of Int 32-63*/
-				cmp \irqstat, #0x0
-				bne 44f
-				ldr     \irqstat, [r4, #0x288] /* Status of Int 64-95*/
-				cmp \irqstat, #0x0
+		ldr     \irqstat, [\base, #0x280] /* Status of Int 0-31 */
+		ldr     \irqnr, [\base, #0x80] /*get irq # from global priority idx reg*/
+		and	\irqnr, \irqnr, #0xff     /* keep bits 0-9 */
+		cmp     \irqstat, #0x0
+		bne	44f
+		ldr     \irqstat, [\base, #0x284] /* Status of Int 32-63*/
+		cmp \irqstat, #0x0
+		bne 44f
+		ldr     \irqstat, [\base, #0x288] /* Status of Int 64-95*/
+		cmp \irqstat, #0x0
 44:
 		.endm
 
 
-                .macro  arch_ret_to_user, tmp1, tmp2
-                .endm
+		.macro  arch_ret_to_user, tmp1, tmp2
+		.endm
 

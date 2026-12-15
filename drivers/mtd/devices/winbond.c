@@ -21,6 +21,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 
 #include <linux/init.h>
@@ -983,7 +987,7 @@ int winbond_sfi_transfer(struct spi_device *spi, struct spi_transfer *t)
     return (int)(sfi_hdr->len);
 }
 
-static int __devinit winbond_probe(struct spi_device *spi)
+static int winbond_probe(struct spi_device *spi)
 {
 	unsigned int i;
 	struct winbond	*flash;
@@ -1106,7 +1110,7 @@ static int __devinit winbond_probe(struct spi_device *spi)
 }
 
 
-static int __devexit winbond_remove(struct spi_device *spi)
+static int winbond_remove(struct spi_device *spi)
 {
 	struct 	winbond *flash = dev_get_drvdata(&spi->dev);
 	int		status;

@@ -6,7 +6,7 @@
  *
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2012 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2012-2015 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -48,21 +48,28 @@
 #include <linux/device.h>
 #include <linux/semaphore.h>
 #include <linux/ioctl.h>
-#include <linux/proc_fs.h>
+#include <linux/proc_fs_macros.h>
 #include <linux/interrupt.h>
 #include <linux/wait.h>
 #include <linux/delay.h>
 #include <linux/workqueue.h>
 #include <linux/sched.h>
-#include <arch-avalanche/puma6/puma6.h>
-#include <arch-avalanche/puma6/iosfsb_drv/iosfsb_api.h>
-#include <arch-avalanche/puma6/puma6_bootcfg_ctrl.h>
-#include <arch-avalanche/puma6/p_unit_api.h>
+#include <mach/puma.h>
+
+#if PUMA6_SOC_TYPE /* For Puma-6 SoC */
+#include "puma6_bootcfg_ctrl.h"
+#elif PUMA7_OR_NEWER_SOC_TYPE /* For Puma-7 SoC */
+#include "puma7_bootcfg_ctrl.h"
+#include "puma7_pp.h"
+#endif
+
+#include "iosfsb_api.h"
+#include "p_unit_api.h"
 #include <linux/reboot.h>
 #include <linux/kthread.h>
-#include <arch-avalanche/puma6/arm_atom_mbx.h>
-#include <arch-avalanche/puma6/sram_api.h>
-#include <arch-avalanche/puma6/hw_mutex_ctrl.h>
+#include "arm_atom_mbx.h"
+#include "sram_api.h"
+#include "hw_mutex_ctrl.h"
 
 #define DEV_NAME  "p_unit"
 //#define P_UNIT_DEBUG
@@ -77,6 +84,7 @@ typedef struct
 {
     unsigned int numOfAppCpuResetToCstate;
     unsigned int numOfAppCpuOnlyReset;
+    unsigned int numOfAppCpuNagraBbuExitReset;
     unsigned int maxTimeInMsecTakeLockEmmcMutex;
     unsigned int maxTimeInMsecEmmcBlocked;
 }P_Unit_Statistics_t;
@@ -111,7 +119,6 @@ static bool                         isPunitVersionSupportResetNotification = fal
 
 #define P_UNIT_ACK_TIMEOUT_FOR_SOC_RESET_IN_MSEC 5000
 #define P_UNIT_PROC_FS_BUFF_SZ (32*128)
-static char                         p_unit_proc_fs_buffer[ P_UNIT_PROC_FS_BUFF_SZ ];
 
 P_UNIT_RESET_STR(rst_reason_names);
 P_UNIT_RESET_ORIGIN_STR(rst_origin_names);
@@ -161,15 +168,15 @@ P_UNIT_RESET_ORIGIN_STR(rst_origin_names);
 #define P_UNIT_CMD_RESET_DOCSIS_RESET_INDICATION_ACK            (P_UNIT_CMD_TYPE_RESET | 0x13) // After receiving the IPC of a reset request, the DOCSIS should respond with this ACK IPC when it gives the firmware the OK to continue with the reset.
 #define P_UNIT_CMD_RESET_DOCSIS_RESET_INDICATION_ACK_TIMEOUT    (P_UNIT_CMD_TYPE_RESET | 0x15 | P_UNIT_CMD_DATA_ATTACHED) // Set the timeout time in milliseconds for the DOCSIS to ack, if this time expires the reset sequence will proceed without an ack. Unit is in milliseconds (valid range: 0-60,000 milliseconds) (default 2,000  milliseconds)
 
-#define P_UNIT_CMD_WATCHDOG_DO_COLD_RESET   (P_UNIT_CMD_TYPE_WATCHDOG | 0x8)
-#define P_UNIT_CMD_WATCHDOG_DO_WARM_RESET   (P_UNIT_CMD_TYPE_WATCHDOG | 0x9)
-#define P_UNIT_CMD_WATCHDOG_DO_CPU_RESET    (P_UNIT_CMD_TYPE_WATCHDOG | 0xA)
-#define P_UNIT_CMD_WATCHDOG_DO_NOTHING      (P_UNIT_CMD_TYPE_WATCHDOG | 0xB)
+#define P_UNIT_CMD_WATCHDOG_DO_COLD_RESET                       (P_UNIT_CMD_TYPE_WATCHDOG | 0x8)
+#define P_UNIT_CMD_WATCHDOG_DO_WARM_RESET                       (P_UNIT_CMD_TYPE_WATCHDOG | 0x9)
+#define P_UNIT_CMD_WATCHDOG_DO_CPU_RESET                        (P_UNIT_CMD_TYPE_WATCHDOG | 0xA)
+#define P_UNIT_CMD_WATCHDOG_DO_NOTHING                          (P_UNIT_CMD_TYPE_WATCHDOG | 0xB)
 #define P_UNIT_CMD_ATOM_WATCHDOG_DO_NOTHING                     (P_UNIT_CMD_TYPE_WATCHDOG | 0x7)
 
 #define P_UNIT_CMD_REQ_ATOM_BBU_RESET_TO_CSTATE                 (P_UNIT_CMD_TYPE_BBU | 0x3) //request_atom_bbu_reset_to_cstate
-#define P_UNIT_CMD_BBU_EXIT_BBU_MODE        (P_UNIT_CMD_TYPE_BBU | 0x2)
-#define P_UNIT_CMD_BBU_ENTER_BBU_MODE_DONE  (P_UNIT_CMD_TYPE_BBU | 0x1)
+#define P_UNIT_CMD_BBU_EXIT_BBU_MODE                            (P_UNIT_CMD_TYPE_BBU | 0x2)
+#define P_UNIT_CMD_BBU_ENTER_BBU_MODE_DONE                      (P_UNIT_CMD_TYPE_BBU | 0x1)
 
 #define P_UNIT_CMD_PUNIT_READY                                  (P_UNIT_CMD_TYPE_IPC | 0x0002)
 
@@ -179,7 +186,7 @@ static int p_unit_lockEmmcAccess(void *data);
 static void p_unit_notifyUser(int eventId, unsigned int destCtx);
 static void p_unit_isr_cmd_ack(void);
 static int p_unit_set_ack_timeout(unsigned int timeout);
-int p_unit_proc_dump_fw_version(char* buf, char **start, off_t offset, int count, int *eof, void *data);
+int p_unit_proc_dump_fw_version(struct seq_file *m, void *v);
 
 /* ******************************************************************** */
 /*                                                                      */
@@ -221,7 +228,7 @@ static int p_unit_getFwBuildVersion(unsigned int *BuildVersion)
 /**************************************************************************/
 /*! \fn  static int p_unit_validateFwVersion( unsigned int version, bool *versionValid )
  **************************************************************************
- *  \brief will check if current pUnit version greater or equal then version (input)
+ *  \brief will check if current pUnit version greater or equal than version (input)
  *  input: version: version to compare pUnit version
  *  input: versionValid: True if version valis, False if version not valid
  *  output: None
@@ -259,9 +266,7 @@ static int p_unit_cmd(unsigned int command)
         return (-1);
     }
 
-
     PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, BOOTCFG_REG_SW_INT1_ARM11_2_PUNIT_ISR);
-
 
     //Complete Initiator Handshake with Punit
     do
@@ -409,13 +414,13 @@ static int p_unit_disable_atom_wd(void)
 }
 
 /**************************************************************************/
-/*! \fn  static int p_unit_app_cpu_reset(P_UnitResetReason_e resetType)
+/*! \fn  static int p_unit_app_cpu_reset(P_UnitResetType_e resetType)
  **************************************************************************
  *  \brief send request to start APP-CPU reset
- *  input: P_UnitResetReason_e resetType (Atom to cState/Atom only reset)
+ *  input: P_UnitResetType_e resetType (Atom to cState/Atom only reset)
  *  output: None
  **************************************************************************/
-static int p_unit_app_cpu_reset(P_UnitResetReason_e resetType)
+static int p_unit_app_cpu_reset(P_UnitResetType_e resetType)
 {
     unsigned int    pUnitVersionWithAtomOnly = 0x010103;
     bool            isPunitVersionSupportAtomOnly = false;
@@ -464,18 +469,16 @@ static int p_unit_app_cpu_reset(P_UnitResetReason_e resetType)
 /*! \fn  static int p_unit_upgrade( bool upgradeStatus )
  **************************************************************************
  *  \brief will lock punit in case upgrade start, and reconfigure if upgrade is done
- *  input: upgradeStatus: true -upgrade start, false- upgrade done 
+ *  input: upgradeStatus: true -upgrade start, false- upgrade done
  *  output: None
  **************************************************************************/
 static int p_unit_upgrade( bool upgradeStatus )
 {
     static bool isUpgradeInProgress = false;
-    char    print_buf[P_UNIT_PROC_FS_BUFF_SZ];
     char *  print_ptr;
-    int     print_len = 0;
 
     /*pUnit upgrade start*/
-    if ( upgradeStatus ) 
+    if ( upgradeStatus )
     {
         printk("PUNIT upgrade starting...\n");
         /*This case should not happen, only if receive upgrade start again*/
@@ -487,18 +490,24 @@ static int p_unit_upgrade( bool upgradeStatus )
         isUpgradeInProgress = true;
         DPRINTK("lock semaphore \n");
         /*Lock semaphore during pUnit upgrade, no one can talk with pUnit during upgrade done in App CPU side*/
-        down(&P_Unit_Sem); 
+        down(&P_Unit_Sem);
         /*We don't want to get any interrupts during pUnit upgrade*/
         disable_irq(AVALANCHE_PUNIT_INT);
     }
     else /*pUnit upgrade done*/
     {
+        char print_buf[P_UNIT_PROC_FS_BUFF_SZ];
+        struct seq_file m = {
+            .buf = print_buf,
+            .count = 0,
+            .size = P_UNIT_PROC_FS_BUFF_SZ
+        };
         /*This case should always happen, upgrade done suppose to receive after upgrade start*/
         if (isUpgradeInProgress == true)
         {
             DPRINTK("unlock semaphore \n");
             /*Release semaphore lock*/
-            up(&P_Unit_Sem); 
+            up(&P_Unit_Sem);
             /*Clear interrupts during pUnit upgrade*/
             ack_irq(AVALANCHE_PUNIT_INT);
             /*Enable interrupts after pUnit upgrade is done*/
@@ -512,14 +521,14 @@ static int p_unit_upgrade( bool upgradeStatus )
             return  -1;
         }
 
-        print_len = p_unit_proc_dump_fw_version( print_buf,             NULL, 0, P_UNIT_PROC_FS_BUFF_SZ, NULL, NULL );
+        p_unit_proc_dump_fw_version( &m, NULL );
         printk("\n==============================================================================\n");
-        for ( print_ptr = &print_buf[0]; print_len;  print_ptr++, print_len-- )  { printk("%c",*print_ptr); }
-        printk("==============================================================================\n"); 
-        }
+        for ( print_ptr = &m.buf[0]; m.count;  print_ptr++, m.count-- )  { printk("%c",*print_ptr); }
+        printk("==============================================================================\n");
+    }
 
     DPRINTK("Exit\n");
-    return 0; 
+    return 0;
 }
 /* ******************************************************************** */
 
@@ -546,7 +555,6 @@ int p_unit_reset_soc( void )
         up(&P_Unit_Sem);
     }
     down(&P_Unit_Sem);
-
     /* In case of reset event from Punit, we just need to ACK it. Otherwise, we issue cold reset */
     if (gPunitResetEvent)
     {
@@ -557,7 +565,6 @@ int p_unit_reset_soc( void )
     {
         p_unit_cmd(P_UNIT_CMD_RESET_REQ_COLD_RESET);
     }
-
     up(&P_Unit_Sem);
     DPRINTK("Exit, gPunitResetEvent=%d\n", gPunitResetEvent);
     return 0;
@@ -607,7 +614,7 @@ int p_unit_get_reset_reason ( unsigned long * reason )
             }
             if ((data & BIT(1)) != 0) // if bit1 is set '1' we need to return AC boot type and clear the bit
             {
-                reasonData &= ~(0xFF); // Reset Type: bits 7-0 ; AC boot is detected if bits 7-0 are zero!                
+                reasonData &= ~(0xFF); // Reset Type: bits 7-0 ; AC boot is detected if bits 7-0 are zero!
             }
         }
 
@@ -701,7 +708,7 @@ int p_unit_clear_reset_duration_shadow_reg ( void )
             up(&P_Unit_Sem);
         }
     }
-    
+
     DPRINTK("Exit\n");
 
     return rc;
@@ -896,7 +903,6 @@ static long p_unit_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
                    ret = -EFAULT;
                }
            }
-
            break;
         }
 
@@ -932,213 +938,130 @@ static long p_unit_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 /*                                                                      */
 /* ******************************************************************** */
 
-int p_unit_proc_dump_statistics(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+int p_unit_proc_dump_statistics(struct seq_file *m, void *v)
 {
-    static   int    buff_size;
-             int    len = 0;
+     seq_printf(m, "Number of APP-CPU reset to cSTate = %d \n", p_unit_stat.numOfAppCpuResetToCstate);
+     seq_printf(m,"Number of APP-CPU only reset = %d \n", p_unit_stat.numOfAppCpuOnlyReset);
+     seq_printf(m,"Number of APP-CPU nagra exit BBU mode reset = %d \n", p_unit_stat.numOfAppCpuNagraBbuExitReset);
+     seq_printf(m,"Max time it took to lock eMMc access = %d\n", p_unit_stat.maxTimeInMsecTakeLockEmmcMutex);
+     seq_printf(m,"Max time eMMC access blocked in msec = %d \n", p_unit_stat.maxTimeInMsecEmmcBlocked);
 
-     if (0 == offset)
+     return 0;
+}
+
+int p_unit_proc_dump_fw_version(struct seq_file *m, void *v)
+{
+     P_Unit_Version_t   version;
+     unsigned int BuildVersion;
+     char fwType;
+
+     if (p_unit_getFwVersion( &version ))
      {
-         len += sprintf (&p_unit_proc_fs_buffer[len],"Number of APP-CPU reset to cSTate = %d \n", p_unit_stat.numOfAppCpuResetToCstate);
-         len += sprintf (&p_unit_proc_fs_buffer[len],"Number of APP-CPU only reset = %d \n", p_unit_stat.numOfAppCpuOnlyReset);
-         len += sprintf (&p_unit_proc_fs_buffer[len],"Max time it took to lock eMMc access = %d\n", p_unit_stat.maxTimeInMsecTakeLockEmmcMutex);
-         len += sprintf (&p_unit_proc_fs_buffer[len],"Max time eMMC access blocked in msec = %d \n", p_unit_stat.maxTimeInMsecEmmcBlocked);
-         buff_size = len;
-         if (NULL != eof)
-         {
-             if (len <= count) 
-             {
-                 *eof = 1;
-             }
-         }
+         seq_printf(m," ERROR: function p_unit_getFwVersion has failed\n");
      }
      else
      {
-         len = buff_size - offset;
+         seq_printf(m,
+                         "P-UNIT : FW version is [ %d.%d.%d ]\n",
+                         version.field.NumMajor,
+                         version.field.NumMinor,
+                         version.field.NumRelease
+                        );
+         seq_printf(m,
+                         "P-UNIT : FW is backward compatible down to Silicon Stepping [%02X]\n",
+                         version.field.Stepping
+                         );
      }
-
-     if (len > count)
+     if (p_unit_getFwBuildVersion(&BuildVersion))
      {
-         len = count;
-     }
-
-     memcpy(buf, &p_unit_proc_fs_buffer[offset], len);
-
-     return len;
-}
-
-int p_unit_proc_dump_fw_version(char* buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-    static   int    buff_size;
-             int    len = 0;
-
-     if (0 == offset)
-     {
-         P_Unit_Version_t   version;
-         unsigned int BuildVersion;
-         char fwType;
-
-         if (p_unit_getFwVersion( &version ))
-         {
-             len += sprintf (&p_unit_proc_fs_buffer[len]," ERROR: function p_unit_getFwVersion has failed\n");
-         }
-         else
-         {
-             len += sprintf (&p_unit_proc_fs_buffer[len],
-                             "P-UNIT : FW version is [ %d.%d.%d ]\n",
-                             version.field.NumMajor,
-                             version.field.NumMinor,
-                             version.field.NumRelease
-                            );
-             len += sprintf (&p_unit_proc_fs_buffer[len],
-                             "P-UNIT : FW is backward compatible down to Silicon Stepping [%02X]\n",
-                             version.field.Stepping
-                             );
-         }
-         if (p_unit_getFwBuildVersion(&BuildVersion)) 
-         {
-             len += sprintf (&p_unit_proc_fs_buffer[len]," ERROR: function p_unit_getFwBuildVersion has failed\n");
-         }
-         else
-         {
-             fwType = (BuildVersion >> 24);
-             if ( (fwType != 'R') && (fwType != 'P') )
-             {
-                 len += sprintf(& p_unit_proc_fs_buffer[len], 
-                                 "P-UNIT : FW version is not official [ %c-%x ]\n",fwType, (BuildVersion & 0x00ffffff));
-             }
-             else
-             {
-                 len += sprintf(& p_unit_proc_fs_buffer[len], 
-                                     "P-UNIT : FW build version is [ %c-%x ]\n",fwType, (BuildVersion & 0x00ffffff));
-             }
-         }
-         buff_size = len;
-         if (NULL != eof)
-         {
-             if (len <= count) 
-             {
-                 *eof = 1;
-             }
-         }
+         seq_printf(m," ERROR: function p_unit_getFwBuildVersion has failed\n");
      }
      else
      {
-         len = buff_size - offset;
+         fwType = (BuildVersion >> 24);
+         if ( (fwType != 'R') && (fwType != 'P') )
+         {
+             seq_printf(m, "P-UNIT : FW version is not official [ %c-%x ]\n",fwType, (BuildVersion & 0x00ffffff));
+         }
+         else
+         {
+             seq_printf(m, "P-UNIT : FW build version is [ %c-%x ]\n",fwType, (BuildVersion & 0x00ffffff));
+         }
      }
 
-     if (len > count)
-     {
-         len = count;
-     }
-
-     memcpy(buf, &p_unit_proc_fs_buffer[offset], len);
-
-     return len;
+     return 0;
 }
 
-int p_unit_proc_dump_status(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+int p_unit_proc_dump_status(struct seq_file *m, void *v)
 {
-    static   int    buff_size;
-             int    len = 0;
     unsigned int    rstReason;
     unsigned int    rstOrigin;
     unsigned int    rstDuration;
     unsigned int    rstDurationShadow;
     unsigned int    pUnitVersionWithRstShadow = 0x010102;
     bool            isPunitVersionSupportRstShadow = false;
+    unsigned int tmp;
 
-    if (0 == offset)
+    p_unit_get_reset_reason((unsigned long *)&tmp);
+
+    rstReason = (tmp & 0x00FF);
+    rstOrigin = (tmp & 0xFF00) >> 8;
+
+    seq_printf (m, "P-UNIT : Last reset reason   = 0x%08X [ %-30s ]\n",rstReason, (rstReason < RESET_REASONS_MAX) ? rst_reason_names[ rstReason ] : "UNKNOWN");
+
+    if (m->count + 128 > m->size)
     {
-        do
-        {
-            unsigned int tmp;
+        seq_printf(m, "\n...\n"); /* may print nothing if previous line is already out of range. the same below */
+        return 0;
+    }
 
-            p_unit_get_reset_reason((unsigned long *)&tmp);
+    seq_printf (m, "P-UNIT : Last reset origin   = 0x%08X [ %-30s ]\n",rstOrigin, (rstOrigin < RESET_ORIGIN_MAX) ? rst_origin_names[ rstOrigin ] : "UNKNOWN");
 
-            rstReason = (tmp & 0x00FF);
-            rstOrigin = (tmp & 0xFF00) >> 8;
+    if (m->count + 128 > m->size)
+    {
+        seq_printf(m, "\n...\n");
+        return 0;
+    }
 
-            len += sprintf (&p_unit_proc_fs_buffer[len], "P-UNIT : Last reset reason   = 0x%08X [ %-30s ]\n",rstReason, (rstReason < RESET_REASONS_MAX) ? rst_reason_names[ rstReason ] : "UNKNOWN");
-
-            if (len + 128 > P_UNIT_PROC_FS_BUFF_SZ)
-            {
-                sprintf(&p_unit_proc_fs_buffer[len - 6],"\n...\n");
-                break ;
-            }
-
-            len += sprintf (&p_unit_proc_fs_buffer[len], "P-UNIT : Last reset origin   = 0x%08X [ %-30s ]\n",rstOrigin, (rstOrigin < RESET_ORIGIN_MAX) ? rst_origin_names[ rstOrigin ] : "UNKNOWN");
-
-            if (len + 128 > P_UNIT_PROC_FS_BUFF_SZ)
-            {
-                sprintf(&p_unit_proc_fs_buffer[len - 6],"\n...\n");
-                break ;
-            }
-
-            if (p_unit_validateFwVersion( pUnitVersionWithRstShadow, &isPunitVersionSupportRstShadow))
-            {
-                printk(KERN_ERR " ERROR: function p_unit_validateFwVersion has failed\n");
-                return  -1;
-            }
-            else
-            {
-                if ( isPunitVersionSupportRstShadow == true )
-                {
-                    p_unit_get_reset_duration_shadow_reg((unsigned long *)&rstDurationShadow);
-
-                    len += sprintf (&p_unit_proc_fs_buffer[len], "P-UNIT : Reset duration from shadow register = %d.%d Seconds\n",rstDurationShadow/1000, rstDurationShadow%1000);
-
-                    if (len + 128 > P_UNIT_PROC_FS_BUFF_SZ)
-                    {
-                        sprintf(&p_unit_proc_fs_buffer[len - 6],"\n...\n");
-                        break ;
-                    }
-                }
-                p_unit_get_reset_duration((unsigned long *)&rstDuration);
-
-                len += sprintf (&p_unit_proc_fs_buffer[len], "P-UNIT : Last reset duration = %d.%d Seconds\n",rstDuration/1000, rstDuration%1000);
-
-                if (len + 128 > P_UNIT_PROC_FS_BUFF_SZ)
-                {
-                    sprintf(&p_unit_proc_fs_buffer[len - 6],"\n...\n");
-                    break ;
-                }
-            }
-        }
-        while (0);
-
-        buff_size = len;
-        if (NULL != eof)
-         {
-             if (len <= count) 
-             {
-                 *eof = 1;
-             }
-         }
+    if (p_unit_validateFwVersion( pUnitVersionWithRstShadow, &isPunitVersionSupportRstShadow))
+    {
+        printk(KERN_ERR " ERROR: function p_unit_validateFwVersion has failed\n");
+        return  -1;
     }
     else
     {
-        len = buff_size - offset;
+        if ( isPunitVersionSupportRstShadow == true )
+        {
+            p_unit_get_reset_duration_shadow_reg((unsigned long *)&rstDurationShadow);
+
+            seq_printf (m, "P-UNIT : Reset duration from shadow register = %d.%d Seconds\n",rstDurationShadow/1000, rstDurationShadow%1000);
+
+            if (m->count + 128 > m->size)
+            {
+                seq_printf(m,"\n...\n");
+                return 0;
+            }
+        }
+        p_unit_get_reset_duration((unsigned long *)&rstDuration);
+
+        seq_printf (m, "P-UNIT : Last reset duration = %d.%d Seconds\n",rstDuration/1000, rstDuration%1000);
+
+        if (m->count + 128 > m->size)
+        {
+            seq_printf(m,"\n...\n");
+        }
     }
-
-    if (len > count)
-    {
-        len = count;
-    }
-
-    memcpy(buf, &p_unit_proc_fs_buffer[offset], len);
-
-    return len;
+    return 0;
 }
 
 
 
 /**************************************************************************/
-/*! \fn int p_unit_proc_control(struct file *fp, const char * buf, unsigned long count, void * data)
+/*! \fn int p_unit_proc_control(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
  **************************************************************************
  *  \brief proc file to configure P-Unit
  **************************************************************************/
-static int p_unit_proc_control(struct file *fp, const char * buf, unsigned long count, void * data)
+static int p_unit_proc_control(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
 {
     unsigned char local_buf[50];
     int ret_val = 0;
@@ -1220,13 +1143,13 @@ static void p_unit_notifyUser(int eventId, unsigned int destCtx)
     char **argv;
     char *envp[] = {"HOME=/", "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL};
     struct subprocess_info *info;
-    
+
     len = sprintf(buf, "/usr/sbin/icc_genEvent %d %u", eventId, destCtx);
-    buf[len] = 0;
+    buf[len] = NULL;
     DPRINTK("len = %d buf = %s... \n", len, buf);
     argv = argv_split(GFP_KERNEL, buf, &argc);
     DPRINTK("notify User on event = %d... \n", eventId);
-    info = call_usermodehelper_setup(argv[0], argv, envp, GFP_KERNEL);
+    info = call_usermodehelper_setup(argv[0], argv, envp, GFP_KERNEL, NULL, argv_cleanup, NULL);
     if (info == NULL)
     {
         printk(KERN_ERR "failed to set arg\n");
@@ -1234,7 +1157,6 @@ static void p_unit_notifyUser(int eventId, unsigned int destCtx)
     }
     else
     {
-        call_usermodehelper_setfns(info, NULL, argv_cleanup, NULL);
         call_usermodehelper_exec(info, UMH_WAIT_EXEC);
     }
 }
@@ -1259,7 +1181,7 @@ static int p_unit_lockEmmcAccess(void *data)
     /* Start try to lock (for 3 seconds) eMMC sw mutex to disable eMMC access */
     timeBeforeLockInJiffies = jiffies;
     waitingTimeInJiffies = timeBeforeLockInJiffies + msecs_to_jiffies(MAX_TRYING_TO_LOCK_EMMC_TIME_IN_MSEC);
-    
+
     do
     {
         if (try_lock_emmc_access())
@@ -1270,7 +1192,7 @@ static int p_unit_lockEmmcAccess(void *data)
     }while (time_after(waitingTimeInJiffies, jiffies));
 
     /* If failed to lock eMMC need to start SOC reboot */
-    if (!res) 
+    if (!res)
     {
         printk(KERN_ERR "ERROR -- waiting blocking emmc access took more than %d msec \n", MAX_TRYING_TO_LOCK_EMMC_TIME_IN_MSEC);
         p_unit_start_np_reboot();
@@ -1312,13 +1234,13 @@ static int p_unit_lockEmmcAccess(void *data)
     /* msec = cnt/clk/10^3 = cnt/(450MHz * 10^3) = cnt/(450000) */
     totalTime = totalTime/450000;
 
-    if ((arm_atom_mbx_get_arm_reg() & ARM11_MBX_ATOM_RESET_SYNC) != 0) 
+    if ((arm_atom_mbx_get_arm_reg() & ARM11_MBX_ATOM_RESET_SYNC) != 0)
     {
         printk(KERN_ERR "ERROR -- waiting for emmc_blocker clear took more than %lu msec \n", totalTime);
         p_unit_start_np_reboot();
         return 0;
     }
- 
+
     /* Save maximum time eMMC was locked */
     p_unit_stat.maxTimeInMsecEmmcBlocked = MAX_TIME_IN_MSEC(p_unit_stat.maxTimeInMsecEmmcBlocked, totalTime);
 
@@ -1329,10 +1251,10 @@ static int p_unit_lockEmmcAccess(void *data)
     }
     else
     {
-        p_unit_stat.maxTimeInMsecTakeLockEmmcMutex = MAX_TIME_IN_MSEC(p_unit_stat.maxTimeInMsecTakeLockEmmcMutex, jiffies_to_msecs(timeAfterLockInJiffies - timeBeforeLockInJiffies)); 
+        p_unit_stat.maxTimeInMsecTakeLockEmmcMutex = MAX_TIME_IN_MSEC(p_unit_stat.maxTimeInMsecTakeLockEmmcMutex, jiffies_to_msecs(timeAfterLockInJiffies - timeBeforeLockInJiffies));
     }
 
-    printk(KERN_INFO "Total locked emmc sw mutex time = %lu msec\n", totalTime );
+    printk("Total locked emmc sw mutex time = %lu msec\n", totalTime );
     isThreadFinished = 1;
     return 0;
 }
@@ -1352,16 +1274,15 @@ static void p_unit_start_np_reboot()
     static char *envp[] = {"HOME=/", "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL};
     struct subprocess_info *info;
 
-    printk(KERN_CRIT "Got reboot interrupt from PUNIT. Shutting down the system now\n");
+    printk(KERN_CRIT "Shutting down the system now...\n");
 
-    info = call_usermodehelper_setup(argv[0], argv, envp, GFP_KERNEL);
+    info = call_usermodehelper_setup(argv[0], argv, envp, GFP_KERNEL, NULL, argv_cleanup, NULL);
     if (info == NULL)
     {
         argv_free(argv);
     }
     else
     {
-        call_usermodehelper_setfns(info, NULL, argv_cleanup, NULL);
         ret = call_usermodehelper_exec(info, UMH_NO_WAIT);
     }
 
@@ -1370,7 +1291,7 @@ static void p_unit_start_np_reboot()
         printk(KERN_ERR "Failed to reboot: forcing orderly_poweroff\n");
         orderly_poweroff(true);
     }
-    
+
 }
 
 static void p_unit_workq_func(struct work_struct *work)
@@ -1378,7 +1299,7 @@ static void p_unit_workq_func(struct work_struct *work)
     unsigned int command = 0;
     unsigned int data = 0;
     struct task_struct *task = NULL;
-   
+
     if (iosfsb_read(IOSFSB_PUNIT_PORT, ADDR_PM_DOCSIS_CMD, &command, IOSFSB_REG_READ))
     {
         printk("Error in reading Punit command from iosfsb_read \n");
@@ -1388,36 +1309,43 @@ static void p_unit_workq_func(struct work_struct *work)
         printk("Error in reading Punit data from iosfsb_read \n");
     }
 
-    switch (command) 
+    switch (command)
     {
         case P_UNIT_CMD_BBU_ENTER_BBU_MODE_DONE:
             DPRINTK("#########  PUNIT Interrupted - APP CPU enter bbu mode done ##########\n");
             p_unit_isr_cmd_ack();
             if (interruptsEventIds[APP_SUSPEND_DONE].isEventRegistered == EVENT_REGISTERED)
             {
-            p_unit_notifyUser(interruptsEventIds[APP_SUSPEND_DONE].eventId, interruptsEventIds[APP_SUSPEND_DONE].destCtx);
+                p_unit_notifyUser(interruptsEventIds[APP_SUSPEND_DONE].eventId, interruptsEventIds[APP_SUSPEND_DONE].destCtx);
             }
             break;
 
         case P_UNIT_CMD_RESET_DOCSIS_RESET_INDICATION:
             DPRINTK("#########  PUNIT Interrupted - reset indication ##########\n");
-            if ( ((data & 0xFF) == RESET_ATOM) || ((data & 0xFF) == RESET_ATOM_TO_CSTATE) )
+            if ( ((data & 0xFF) == RESET_ATOM) || ((data & 0xFF) == RESET_ATOM_TO_CSTATE) || ((data & 0xFF) == RESET_ATOM_NAGRA_BBU_EXIT) )
             {
                 p_unit_isr_cmd_ack();
                 if (interruptsEventIds[APP_REBOOT_STARTED].isEventRegistered == EVENT_REGISTERED)
                 {
                     p_unit_notifyUser(interruptsEventIds[APP_REBOOT_STARTED].eventId, interruptsEventIds[APP_REBOOT_STARTED].destCtx);
                 }
-            if ((data & 0xFF) == RESET_ATOM)
-            {
-                printk(" \n PUNIT Interrupt, reason - Atom only reset indication [data = 0x%x] \n", data);
+
+                if ((data & 0xFF) == RESET_ATOM)
+                {
+                    printk(" \n PUNIT Interrupt, reason - Atom only reset indication [data = 0x%x] \n", data);
                     p_unit_stat.numOfAppCpuOnlyReset++;
                 }
-                else
+                else if ((data & 0xFF) == RESET_ATOM_TO_CSTATE)
                 {
                     printk(" \n PUNIT Interrupt, reason - Atom reset to cState [data = 0x%x] \n", data);
                     p_unit_stat.numOfAppCpuResetToCstate++;
                 }
+                else
+                {
+                    printk(" \n PUNIT Interrupt, reason - Atom reset exit bbu mode in nagra SKU [data = 0x%x] \n", data);
+                    p_unit_stat.numOfAppCpuNagraBbuExitReset++;
+                }
+
                 if (isThreadFinished)
                 {
                     task = kthread_run(p_unit_lockEmmcAccess,  NULL, "appCpuOnlyReset");
@@ -1438,7 +1366,7 @@ static void p_unit_workq_func(struct work_struct *work)
             printk("\n PUNIT Interrupt - unknown command 0x%04X, data 0x%08X \n", command, data);
             p_unit_isr_cmd_ack();
             break;
-    }    
+    }
 }
 
 static irqreturn_t p_unit_isr(int irq, void *dev_id)
@@ -1457,18 +1385,22 @@ static irqreturn_t p_unit_isr(int irq, void *dev_id)
  **************************************************************************/
 static int p_unit_print_status(void)
 {
-    char    print_buf[P_UNIT_PROC_FS_BUFF_SZ];
     char *  print_ptr;
-    int     print_len = 0;
+    char print_buf[P_UNIT_PROC_FS_BUFF_SZ];
+    struct seq_file m = {
+        .buf = print_buf,
+        .count = 0,
+        .size = P_UNIT_PROC_FS_BUFF_SZ
+    };
 
-    print_len += p_unit_proc_dump_fw_version( print_buf,             NULL, 0, P_UNIT_PROC_FS_BUFF_SZ, NULL, NULL );
-    print_len += p_unit_proc_dump_status(     print_buf + print_len, NULL, 0, P_UNIT_PROC_FS_BUFF_SZ - print_len, NULL, NULL );
+    p_unit_proc_dump_fw_version( &m, NULL );
+    p_unit_proc_dump_status( &m, NULL );
 
     printk("\n==============================================================================\n");
-    for ( print_ptr = &print_buf[0]; print_len;  print_ptr++, print_len-- )  { printk("%c",*print_ptr); }
-    printk("==============================================================================\n"); 
-    
-    return 0; 
+    for ( print_ptr = &m.buf[0]; m.count;  print_ptr++, m.count-- )  { printk("%c",*print_ptr); }
+    printk("==============================================================================\n");
+
+    return 0;
 }
 
 /**************************************************************************/
@@ -1486,6 +1418,13 @@ static int p_unit_set_ack_timeout(unsigned int timeout)
     return 0;
 }
 
+DECLARE_PROCFS_READ_ENTRY(p_unit_status, p_unit_proc_dump_status)
+DECLARE_PROCFS_READ_ENTRY(p_unit_fw_version, p_unit_proc_dump_fw_version)
+DECLARE_PROCFS_READ_ENTRY(p_unit_statistics, p_unit_proc_dump_statistics)
+static const struct file_operations p_unit_proc_control_fops = {
+    .write = p_unit_proc_control
+};
+
 /**************************************************************************/
 /*! \fn static int __init p_unit_drv_init(void)
  **************************************************************************
@@ -1494,6 +1433,11 @@ static int p_unit_set_ack_timeout(unsigned int timeout)
  **************************************************************************/
 static int __init p_unit_drv_init(void)
 {
+#ifdef CONFIG_MACH_PUMA7_FPGA /*Puma7 FPGA doesnt include Punit*/
+    printk("******* PUNIT: p_unit_drv_init - OVERRIDE FOR PUM7 FPGA!! SKIP WITHOUT DOING ANYTHING *********\n");
+    return(0);
+#endif
+
     int res;
     gPunitResetEvent = 0; /* Indication if reset event has been received from Punit. Default is FALSE */
 
@@ -1546,30 +1490,29 @@ static int __init p_unit_drv_init(void)
             return -1;
         }
 
-        if (NULL == (create_proc_read_entry( "status" , 0, dir, p_unit_proc_dump_status, NULL )))
+        if (NULL == (proc_create( "status" , 0, dir, &p_unit_status_proc_fops )))
         {
             printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
             return -1;
         }
 
-        if (NULL == (create_proc_read_entry( "fw_version" , 0, dir, p_unit_proc_dump_fw_version, NULL )))
+        if (NULL == (proc_create( "fw_version" , 0, dir, &p_unit_fw_version_proc_fops )))
         {
             printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
             return -1;
         }
 
-        if (NULL == (create_proc_read_entry( "statistics", 0, dir, p_unit_proc_dump_statistics, NULL)))
+        if (NULL == (proc_create( "statistics", 0, dir, &p_unit_statistics_proc_fops )))
         {
             printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
             return -1;
         }
 
-        if (NULL == (dir = create_proc_entry("control",0 ,dir)))
+        if (NULL == (dir = proc_create("control", 0, dir, &p_unit_proc_control_fops)))
         {
             printk(KERN_ERR "%s:%d ERROR ....\n",__FUNCTION__,__LINE__);
             return -1;
         }
-        dir->write_proc = p_unit_proc_control;
 
         printk(KERN_INFO "PUNIT: Create proc file: /proc/%s\n", "P-UNIT");
     }
@@ -1603,6 +1546,7 @@ static int __init p_unit_drv_init(void)
 
     p_unit_stat.numOfAppCpuResetToCstate = 0;
     p_unit_stat.numOfAppCpuOnlyReset = 0;
+    p_unit_stat.numOfAppCpuNagraBbuExitReset = 0;
     p_unit_stat.maxTimeInMsecTakeLockEmmcMutex = 0;
     p_unit_stat.maxTimeInMsecEmmcBlocked = 0;
 

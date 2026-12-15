@@ -1,15 +1,15 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at build-68580-dirty
-# while generating for Fritz_Box_HW220a
+# Auto-generated at build-65027-dirty
+# while generating for Fritz_Box_HW233a
 #
 ARCH = arm
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW220a
+ADD_FILE_PID = Fritz_Box_HW233a
 export ADD_FILE_PID
 
-CROSS_COMPILE = armeb-buildroot-linux-uclibcgnueabi-
+CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -35,13 +35,11 @@ export ECHO
 CP ?= /bin/cp
 export CP
 
-export KCONFIG_CONFIG = avm/conf/linux-2.6.armp6
+export KCONFIG_CONFIG = avm/conf/linux-3.12.armp7
 
-# SEVENZIP is exported because it is included in $(kernelvariables_extra)
-override SEVENZIP := $(FRITZ_BOX_BUILD_DIR)/archiv/tmp-$(ADD_FILE_PID)-update_tools_x86_64/host/7zip
-export SEVENZIP
+override DOCSIS_SOC := PUMA7
+export DOCSIS_SOC
 
-# KCONFIG_NOTIMESTAMP is exported because it is included in $(kernelvariables_extra)
-override KCONFIG_NOTIMESTAMP := yes
-export KCONFIG_NOTIMESTAMP
+override KCFLAGS := -mno-unaligned-access
+export KCFLAGS
 

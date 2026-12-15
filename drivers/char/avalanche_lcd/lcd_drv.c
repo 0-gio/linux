@@ -14,6 +14,10 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 /*******************************************************************************   
  * FILE PURPOSE:    LCD Module Driver Source                                       
@@ -50,7 +54,7 @@
 #include <linux/delay.h>                 
 #include <linux/devfs_fs_kernel.h>       
 #include <linux/wait.h>
-#include <arch-avalanche/generic/pal.h>
+#include <pal.h> 
 #include <lcd.h>
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,0)
@@ -117,7 +121,7 @@ static ssize_t show_driver_version_lcd(struct device_driver * dev, char *buf)
 
 static DRIVER_ATTR(version, S_IRUGO, show_driver_version_lcd, NULL);
 
-static int __devinit tilcd_probe_dev(struct device *dev)
+static int tilcd_probe_dev(struct device *dev)
 {
     return 0;    
 }

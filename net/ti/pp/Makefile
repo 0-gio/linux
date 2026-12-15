@@ -19,19 +19,5 @@
  #  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
 
 # PPM Deliverables.
-obj-y +=  ti_hil_core.o 
-obj-$(CONFIG_ARM_AVALANCHE_PPD)             +=  ti_ppm.o listlib.o ti_ppm_os.o hash.o
-
-# Sample Profiles. 
-obj-$(CONFIG_TI_HIL_PROFILE_INTRUSIVE) += hil_intrusive.o
-obj-$(CONFIG_TI_HIL_PROFILE_INTRUSIVE_PP2K) += hil_intrusive_pp2k.o
-obj-$(CONFIG_TI_HIL_PROFILE_STATIC)    += hil_static_profile.o
-
-# Services (may be profile dependent) 
-obj-$(CONFIG_TI_HIL_PROFILE_INTRUSIVE) += ti_pp_path.o
-obj-$(CONFIG_TI_HIL_PROFILE_INTRUSIVE_PP2K) += ti_pp_path.o
-
-# AVM WLAN acceleration
-obj-$(CONFIG_AVM_WLANNI) += wlanni.o
-
+obj-y +=  ti_hil_core.o
 #CFLAGS += -I$(srctree)/include/asm-arm/arch/generic -I$(srctree)/include/linux

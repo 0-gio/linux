@@ -21,37 +21,6 @@ config MACH_PUMA6_BOARD
 
 endchoice
 
-config HW_MUTEXES
-        tristate "MUTEX controller support for Puma6 platform"
-        depends on MACH_PUMA6
-        default y
-         ---help---
-          This is the MUTEX controller support for Intel Puma6 platform.
-
-choice
-        depends on HW_MUTEXES
-        prompt "MUTEX controller support for Intel Puma6 platform"
-        default MUTEX_FIFO
-        help
-        Allows the configuration of the MUTEX controller working mode in Intel CE platform
-
-       config MUTEX_FIFO
-                bool "FIFO scheduler"
-       help
-        Mutex works in FIFO scheduler mode, which is the default behaviour
-
-       config  MUTEX_NULL
-                bool "Null scheduler"
-        help
-        Mutex works in Null scheduler mode
-
-       config MUTEX_POLLING
-                bool "Polling mode"
-       help
-         works in polling mode, interrupt is disabled
-
-endchoice
-
 menu "Puma6 Memory Configuration"
 
 config ARM_AVALANCHE_SDRAM_PHYS_ADDRESS
@@ -123,20 +92,12 @@ config ARM_AVALANCHE_KERNEL_PARAMS_ADDRESS
 
 endmenu
 
-choice
-	prompt "Bootloader"
-	default AVALANCHE_ADAM2
-	help
-      Select bootloader used to boot Puma6.
 
-    config AVALANCHE_ADAM2
-        bool "Bootloader is Adam2"
-
-    config AVALANCHE_U_BOOT
-            bool "Avalanche U-Boot support"
-            help
-              Choose y to build and use U-Boot bootloader.
-endchoice
+config AVALANCHE_U_BOOT
+        bool "Avalanche U-Boot support"
+        default y
+        help
+          Choose y to build and use U-Boot bootloader.
 
 config ARM_AVALANCHE_SPI
         bool "Avalanche SPI support"
@@ -202,9 +163,8 @@ config ARM_AVALANCHE_PPD_TEST
 config CAT_L2SWITCH_NID
         bool "L2Switch Network Interface Devices Support"
     default y
-        help
+    help
         Choose y to compile the L2Switch NID driver.
-
 
 
 config AVALANCHE_NUM_SER_PORTS
@@ -235,11 +195,26 @@ config CABLE_VFE_COE
     default n
     help
       Enable COE engine for Fast Channel Change (FCC) support
-
-config AVM_FIQ_PUMA6
-    bool "AVM-FIQ Support"
-    default y
+      
+config WIFI_MESH_TUNNEL
+	depends on ARM_AVALANCHE_PDSP_PP
+        bool "Enable WiFi-Mesh tunnel support"
+    default n
     help
-      Choose Y, to compile the FIQ support.
+      Enable Kernel configuration to support WiFi Mesh feature in PP 
 
+config WIFI_MESH_DEBUG
+	depends on WIFI_MESH_TUNNEL
+        bool "Enable WiFi-Mesh debug"
+    default n
+    help
+      Enable debug for WiFi-Mesh feature
+
+config WIFI_MESH_DEBUG_TEST
+	depends on WIFI_MESH_DEBUG
+        bool "Enable WiFi-Mesh test"
+    default n
+    help
+      Enable test WiFi-Mesh feature
+      
 endmenu

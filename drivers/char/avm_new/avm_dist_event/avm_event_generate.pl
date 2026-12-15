@@ -35,7 +35,7 @@ my $enum_range_h;
       ##################################################################################
       # ENUM typen bekannt machen
       ##################################################################################
-      foreach my $e ( sort keys %enum ) {
+      foreach my $e ( keys %enum ) {
           my $E = $enum{$e};
           $types{"enum " . $E->{name}} = {
               "name" => "enum " . $E->{name},
@@ -57,7 +57,7 @@ my $enum_range_h;
       ##################################################################################
       # STRUCT typen bekannt machen
       ##################################################################################
-      foreach my $s ( sort keys %struct ) {
+      foreach my $s ( keys %struct ) {
           my $S = $struct{$s};
           $types{"struct " . $S->{name}} = {
               "name" => "struct " . $S->{name},
@@ -79,7 +79,7 @@ my $enum_range_h;
       ##################################################################################
       # UNION typen bekannt machen
       ##################################################################################
-      foreach my $u ( sort keys %union ) {
+      foreach my $u ( keys %union ) {
           my $U = $union{$u};
           $types{"union " . $U->{name}} = {
               "name" => "union" . $U->{name},
@@ -103,12 +103,12 @@ my $enum_range_h;
 
 
 ##########################################################################################
-#
+# 
 ##########################################################################################
 sub enums_debug_erzeugen {
 	my ($handle, $hfile) = @_;
     print $handle "#include \"" . $prefix . "gen_types.h\"\n\n";
-	foreach my $e ( sort keys %enum ) {
+	foreach my $e ( keys %enum ) {
 		my $E = $enum{$e};
         if(defined($E->{ab_version}) and ($E->{ab_version} > $version)) {
             print STDERR "[enum-debug] skip enum '" . $E->{name} . "' used from version " . $E->{ab_version} . ", current version " . $version . ".\n";
@@ -170,7 +170,7 @@ sub create_doc_entry {
 	}
 	
 	if($type eq "h-file") {
-		$buffer = $buffer .
+		$buffer = $buffer . 
 			"/*------------------------------------------------------------------------------------------*\\\n";
 	}
 
@@ -239,7 +239,7 @@ sub endian_tabelle_erzeugen {
 ######################################################################
 #
 ######################################################################
-    foreach my $s ( sort keys %struct) {
+    foreach my $s ( keys %struct) {
         my $S = $struct{$s};
         my $count = 0;
         my $bits_offset = 0;
@@ -284,12 +284,12 @@ sub endian_tabelle_erzeugen {
             }
             my $ignore = "";
             if(defined($i->{functiontype})) {
-                print STDERR ("WARNING: function pointer (" . $i->{name} . ") is emulated as ignored int");
+                print("WARNING: function pointer (" . $i->{name} . ") is emulated as ignored int");
                 $i->{type} = "int";
                 $ignore = "ENDIAN_CONVERT_IGNORE | ";
             }
             if(not defined($i->{type})) {
-                print STDERR "INTERNAL Error: no type '" . $i->{name} . "' in 'struct " . $S->{name} . "'\n";
+                print "INTERNAL Error: no type '" . $i->{name} . "' in 'struct " . $S->{name} . "'\n";
                 next;
             }
             print $dot $seperator . "<" . $i->{name} . "> " . $i->{type} . ": " . $i->{name};
@@ -344,7 +344,7 @@ sub endian_tabelle_erzeugen {
                     print $handle "ENDIAN_CONVERT_ARRAY_USE | ";
                 }
             }
-            if((defined $i->{type}) && (defined $types{$i->{type}}->{type}) && ($types{$i->{type}}->{type} eq "union")) {
+            if($types{$i->{type}}->{type} eq "union") {
                 print $handle "ENDIAN_CONVERT_IGNORE | ";
             }
             if(defined($i->{repeat})) {
@@ -391,7 +391,7 @@ sub endian_tabelle_erzeugen {
 # type prüfen
 #######################################################
             if(not defined($types{$i->{type}})) {
-                print STDERR "WARNING: type '" . $i->{type} . " unknown\n";
+                print "WARNING: type '" . $i->{type} . " unknown\n";
             }
             if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                 if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
@@ -400,12 +400,6 @@ sub endian_tabelle_erzeugen {
 #                    print $i->{type} . "\n";
                 }
             }
-
-            if ( (defined $i->{type}) && (!defined $types{$i->{type}}->{type})){
-                print STDERR "WARNING: no type defined in types->{$i->{type}}\n";
-                $types{$i->{type}}->{type}='';
-            }
-
 # print "name=" . $i->{name} . " type=" . $i->{type} . "\n";
             push @perl_name_list, ( { "type" => "\$", "name" => $i->{name}, "init" => "" } );
             my $perl_size_found = 0;
@@ -501,13 +495,13 @@ sub endian_tabelle_erzeugen {
                     $size = "sizeof(" . $i->{type} . " *)";
                 }
                 if($size eq "sizeof(char)") {
-                    $perl_decode = $perl_decode .  "C";  # bei 'C' gibt es kein bin und little endian
+                    $perl_decode = $perl_decode .  "C";  # bei 'C' gibt es kein bin und little endian 
                     $perl_offset += 1;
                     $perl_size = 1;
                     $perl_size_found = 1;
                 }
                 if($size eq "sizeof(unsigned char)") {
-                    $perl_decode = $perl_decode .  "C";  # bei 'C' gibt es kein bin und little endian
+                    $perl_decode = $perl_decode .  "C";  # bei 'C' gibt es kein bin und little endian 
                     $perl_offset += 1;
                     $perl_size = 1;
                     $perl_size_found = 1;
@@ -599,11 +593,7 @@ sub endian_tabelle_erzeugen {
                             last;
                         }
                     }
-                    if ($anzahl=~/[^\d\s]/){
-                        print STDERR qq{WARNING: cannot resolve offset from "$anzahl"}."\n";
-                    }else{
-                        $perl_offset += ($anzahl - 1) * $perl_size;
-                    };
+                    $perl_offset += ($anzahl - 1) * $perl_size;
                     if( $anzahl gt 0 ) {
                         $size = $size . " * " . $anzahl;
                     } else {
@@ -750,7 +740,7 @@ sub endian_tabelle_erzeugen {
         print $handle "};\n";
 
         push @perl_function_list, @perl_header_decode_list;
-
+        
         push @perl_function_list, ( "\n" );
         push @perl_function_list, ( "\t####### liste of hash components #######\n" );
         foreach my $n ( @perl_name_list ) {
@@ -793,7 +783,7 @@ sub endian_tabelle_erzeugen {
 ######################################################################
 #
 ######################################################################
-    foreach my $u ( sort keys %union ) {
+    foreach my $u ( keys %union ) {
         my $U = $union{$u};
         my $count = 0;
         my $bits_offset = 0;
@@ -819,7 +809,7 @@ sub endian_tabelle_erzeugen {
         print $enum_range
             "\n/*------------------------------------------------------------------------------------------*\\\n" .
             " * Endian check für : 'union " . $U->{name} . "'\n" .
-            "\\*------------------------------------------------------------------------------------------*/\n" .
+            "\\*------------------------------------------------------------------------------------------*/\n" . 
             "int check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E, unsigned int version __attribute__((unused))) {\n" .
             "\tswitch(E) {\n";
 
@@ -854,7 +844,7 @@ sub endian_tabelle_erzeugen {
                     printf $handle "\t\t.ab_version  = 0x%X,\n", $i->{ab_version};
                     print $enum_range "\t\t\tif(version < " . $i->{ab_version} . ")\n";
                     print $enum_range "\t\t\t\treturn 1;\n";
-                }
+                } 
                 print $enum_range "\t\t\treturn 0;\n";
                 print $handle "\t\t.flags = ";
                 print $handle "ENDIAN_CONVERT_LAST | ";
@@ -892,7 +882,7 @@ sub endian_tabelle_erzeugen {
 # type prüfen
 #######################################################
                 if(not defined($types{$i->{type}})) {
-                    print STDERR "WARNING: type '" . $i->{type} . " unknown\n";
+                    print "WARNING: type '" . $i->{type} . " unknown\n";
                 }
                 if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                     if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
@@ -924,7 +914,7 @@ sub endian_tabelle_erzeugen {
                     print $handle "\t\t.substruct = " . $substruct . ",\n";
                     if($select_count == 0) {
                         if(defined($i->{select})) {
-                            push @dots, ( "\t" . $this_dot . ":" . $i->{name} . " -> " . $that_dot . " [lhead=cluster_" . $that_dot .
+                            push @dots, ( "\t" . $this_dot . ":" . $i->{name} . " -> " . $that_dot . " [lhead=cluster_" . $that_dot . 
                                     ",label=\"select=\\n'" .  join("\\n", @{$i->{select}}) . "'\"];");
                         } else {
                             push @dots, ( "\t" . $this_dot . ":" . $i->{name} . " -> " . $that_dot . " [lhead=cluster_" . $that_dot . "];");
@@ -965,28 +955,21 @@ sub endian_tabelle_erzeugen {
 
 
 ##########################################################################################
-# Printing localtime to debug resolving priority will change the build's fingerprint (e.g. md5).
-# For this reason we use a single counter here.
-# To print the current version into into the build, git commit could be used, as it is stable.
+# 
 ##########################################################################################
 sub prioritaet_erzeugen {
     my ($reduce) = @_;
     my $changes = "no";
-
-    my $pos_update_time=0;
-
-	foreach my $e_key ( sort keys %defines ) {
+	foreach my $e_key ( keys %defines ) {
         my $e = $defines{$e_key};
-        $e->{pos} = 0 unless defined $e->{pos};
         my $this_prio = $e->{pos};
-        if(not defined($e->{name}) or (length($e->{name}) < 1)) {
-            print STDERR "skip one entry\n";
-            next;
-        }
+	if(not defined($e->{name}) or (length($e->{name}) < 1)) {
+		print "skip one entry\n";
+		next;
+	}
         foreach my $d ( @{$e->{depend_types}} ) {
             $d =~ s/union //g;
             $d =~ s/struct //g;
-            $defines{$d}->{pos} = 0 unless defined $defines{$d}->{pos};
             my $depend_prio = $defines{$d}->{pos};
 #            print "depend_prio='" . $depend_prio . "\n";
 #            print "this_prio='" . $this_prio . "\n";
@@ -994,7 +977,7 @@ sub prioritaet_erzeugen {
 #            print "this_prio='" . $this_prio . "' >= ";
 #            print "depend_prio='" . $depend_prio . "' (reduce by " . $reduce . ")\n";
                 $defines{$d}->{pos} = $this_prio - $reduce;
-                $defines{$d}->{pos_update_time} = $pos_update_time++;
+                $defines{$d}->{pos_update_time} = localtime();
                 $changes = "yes";
             }
         }
@@ -1115,23 +1098,15 @@ sub main {
         $reduce = $reduce / 2;
     }
 
-    # prevent warnings by setting undefined values to zero as they will be handled so anyway
-    for my $key (sort keys %defines){
-        $defines{$key}->{pos} = 0 if (defined $defines{$key}) && (! defined $defines{$key}->{pos});
-    }
-
-    foreach my $line ( sort { $defines{$a}->{pos} <=> $defines{$b}->{pos} } sort keys %defines ) {
-        my $define = $defines{$line};
-        next unless $define;
-        next if (defined $define->{print}) && ($define->{print} eq "no");
-
-        if(defined($define->{pos_update_time})) {
-            print $hfile "/* pos " . $define->{pos} . " (" . $define->{pos_update_time} . ") */\n";
+    foreach my $line ( sort { $defines{$a}->{pos} <=> $defines{$b}->{pos} } keys %defines ) {
+        if($defines{$line}->{print} eq "no") {
+            next;
         }
-
-        if (defined $define->{buffer}){
-            print $hfile $define->{buffer}
+        if(defined($defines{$line}->{pos_update_time})) {
+            print $hfile "/* pos " . $defines{$line}->{pos} . " (" . $defines{$line}->{pos_update_time} . ") */\n";
+        } else {
         }
+        print $hfile $defines{$line}->{buffer};
     }
 
     print $hfile "\n#endif /*--- #ifndef _" . $prefix . "gen_types_h_ ---*/\n";

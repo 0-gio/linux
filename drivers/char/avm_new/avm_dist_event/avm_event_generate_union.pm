@@ -21,7 +21,7 @@ our %union;
 ##########################################################################################
 sub union_erzeugen {
 	my ( $handle, $version ) = @_;
-	foreach my $u ( sort keys %union ) {
+	foreach my $u ( keys %union ) {
 		my $U = $union{$u};
         my $buffer = "";
         if(defined($U->{ab_version}) and ($U->{ab_version} > $version)) {

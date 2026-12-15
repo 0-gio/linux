@@ -31,39 +31,30 @@
  * These changes are covered under version 2 of the GNU General Public License,
  * dated June 1991.
 */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+Changed/modified portions - Copyright © 2014-2018, Intel Corporation.
+*/
 
 #include <mach/hardware.h>
 
-		.macro	addruart, uartaddr, virtualaddr
-
-#if defined(CONFIG_MACH_PUMA5)
-		mov	\uartaddr, #0x08600000	@ UART 0    Baseaddress
-		mov	\uartaddr, #0x00010000	@ UART 0    Offset
-#if (CONFIG_AVALANCHE_CONSOLE_PORT > 0)
-		mov	\uartaddr, #0x00000f00	@ UART 1
-#else
-		mov	\uartaddr, #0x00000e00	@ UART 0
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 0)
+#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART0_REGS_BASE
 #endif
-#elif defined(CONFIG_MACH_PUMA6)
-#if (CONFIG_AVALANCHE_CONSOLE_PORT > 1)
-		mov	\uartaddr, #0x00070000	@ UART 2
-#elif (CONFIG_AVALANCHE_CONSOLE_PORT > 0)
-		mov \uartaddr, #0x00060000	@ UART 1
-#else
-		mov	\uartaddr, #0x00050000	@ UART 0
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 1)
+#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART1_REGS_BASE
 #endif
-#else
-#error "NO_CONFIG_MACH_XXX"
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 2)
+#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART2_REGS_BASE
 #endif
 
+		.macro	addruart, rp, rv, tmp
+		ldr	\rv, = (AVALANCHE_UART_REGS_BASE)
+		ldr	\rp, = (IO_VIRT2PHY_ASM(AVALANCHE_UART_REGS_BASE))
 #if defined(CONFIG_CPU_BIG_ENDIAN)
-		orr	\uartaddr, \uartaddr, #0x00000003	@ be32
+		orr	\rp, \rp, #0x00000003
+		orr	\rv, \rv, #0x00000003
 #endif
-
-        mov \virtualaddr, #IO_RELOC_ADDR
-        orr \virtualaddr, \uartaddr
-        orr \uartaddr, #IO_START
-
 		.endm
 
 		.macro	senduart,rd,rx
@@ -88,4 +79,25 @@
 #endif
 
 		.macro	waituart,rd,rx
+		.endm
+
+/* debug print macro: message string (required), one reg (optional) */
+		.macro  dprint  msg:req, val
+		stmfd	sp!, {lr, r0-r3}
+		.ifnb   \val
+		stmfd	sp!, {r0}
+		.endif
+		adr     r0, msg\@
+		bl      printascii
+		.ifnb   \val
+		ldmfd	sp!, {r0}
+		mov     r0, \val
+		bl      printhex8
+		.endif
+		b dprint_end\@
+msg\@:
+		.asciz  "\msg"
+		.align
+dprint_end\@:
+		ldmfd	sp!, {lr, r0-r3}
 		.endm

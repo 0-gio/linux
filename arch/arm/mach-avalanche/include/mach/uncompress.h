@@ -29,22 +29,24 @@
  */
 
 
-#ifdef CONFIG_MACH_PUMA5
 #include <mach/memory.h>
-#include <arch-avalanche/puma5/puma5.h>
+#include <mach/puma.h>
 #include <mach/hardware.h>
 
-#if (CONFIG_AVALANCHE_CONSOLE_PORT > 0)
-#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART1_REGS_BASE
-#else
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 0)
 #define AVALANCHE_UART_REGS_BASE AVALANCHE_UART0_REGS_BASE
+#endif
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 1)
+#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART1_REGS_BASE
+#endif
+#if (CONFIG_AVALANCHE_CONSOLE_PORT == 2)
+#define AVALANCHE_UART_REGS_BASE AVALANCHE_UART2_REGS_BASE
 #endif
 
 
 
 #define UART_REG_THR   (AVALANCHE_UART_REGS_BASE + 3)
 #define UART_REG_LSR   (AVALANCHE_UART_REGS_BASE + 3 + 0x14)
-#endif
 
 #define putc(x) avl_putc(x)
 
@@ -60,7 +62,7 @@ static inline void avl_putc(int c)
 /*
  * This does not append a newline
  */
-static void avl_putstr(const char *s)
+static void __maybe_unused avl_putstr(const char *s)
 {
 	while (*s) {
 		avl_putc(*s);
@@ -75,7 +77,7 @@ static inline void flush(void)
 }
 
 #ifdef DEBUG
-static void putn(unsigned long z)
+static void __maybe_unused putn(unsigned long z)
 {
 	int i;
 	char x;
@@ -89,7 +91,7 @@ static void putn(unsigned long z)
 	}
 }
 
-static void putr()
+static void __maybe_unused putr()
 {
 	avl_putc('\n');
 	avl_putc('\r');

@@ -240,7 +240,6 @@ enum _avm_event_push_button_key {
 	avm_event_push_button_dect_on_off = 42,
 	avm_event_push_button_dect_standby = 43,
 	avm_event_push_button_power_set_factory = 7,
-	avm_event_push_button_power_set_factory_kernel = 8,
 	avm_event_push_button_power_on_off = 51,
 	avm_event_push_button_power_standby = 52,
 	avm_event_push_button_power_socket_on_off = 53,
@@ -286,7 +285,6 @@ struct enumInformation enum_table__avm_event_push_button_key[] = {
 	{ .name = "avm_event_push_button_dect_on_off", .value = 42 },
 	{ .name = "avm_event_push_button_dect_standby", .value = 43 },
 	{ .name = "avm_event_push_button_power_set_factory", .value = 7 },
-	{ .name = "avm_event_push_button_power_set_factory_kernel", .value = 8 },
 	{ .name = "avm_event_push_button_power_on_off", .value = 51 },
 	{ .name = "avm_event_push_button_power_standby", .value = 52 },
 	{ .name = "avm_event_push_button_power_socket_on_off", .value = 53 },
@@ -1016,64 +1014,91 @@ struct enumInformation enum_table_wlan_sm_states[] = {
 
 
 char *get_enum___avm_event_cmd_name (enum __avm_event_cmd value);
-char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed value);
-char *get_enum__avm_event_id_name (enum _avm_event_id value);
-char *get_enum__avm_event_push_button_key_name (enum _avm_event_push_button_key value);
-char *get_enum__avm_logtype_name (enum _avm_logtype value);
-char *get_enum__avm_piglettype_name (enum _avm_piglettype value);
-char *get_enum__avm_remote_wdt_cmd_name (enum _avm_remote_wdt_cmd value);
-char *get_enum__avm_remotepcmlinktype_name (enum _avm_remotepcmlinktype value);
-char *get_enum__avm_rpctype_name (enum _avm_rpctype value);
-char *get_enum__cputype_name (enum _cputype value);
-char *get_enum__powermanagment_device_name (enum _powermanagment_device value);
-char *get_enum__powermanagment_status_type_name (enum _powermanagment_status_type value);
-char *get_enum_wlan_event_sel_name (enum wlan_event_sel value);
-char *get_enum_wlan_info_sel_name (enum wlan_info_sel value);
-char *get_enum_avm_event_firmware_type_name (enum avm_event_firmware_type value);
-char *get_enum_avm_event_internet_new_ip_param_sel_name (enum avm_event_internet_new_ip_param_sel value);
-char *get_enum_avm_event_led_id_name (enum avm_event_led_id value);
-char *get_enum_avm_event_msg_type_name (enum avm_event_msg_type value);
-char *get_enum_avm_event_powermanagment_remote_action_name (enum avm_event_powermanagment_remote_action value);
-char *get_enum_avm_event_switch_type_name (enum avm_event_switch_type value);
-char *get_enum_avm_event_telephony_param_sel_name (enum avm_event_telephony_param_sel value);
-char *get_enum_avm_event_tffs_call_type_name (enum avm_event_tffs_call_type value);
-char *get_enum_avm_event_tffs_notify_event_name (enum avm_event_tffs_notify_event value);
-char *get_enum_avm_event_tffs_open_mode_name (enum avm_event_tffs_open_mode value);
-char *get_enum_ePLCState_name (enum ePLCState value);
-char *get_enum_fax_file_event_type_name (enum fax_file_event_type value);
 char *get_enum_fax_receive_mode_name (enum fax_receive_mode value);
-char *get_enum_fax_storage_dest_name (enum fax_storage_dest value);
+char *get_enum__avm_remotepcmlinktype_name (enum _avm_remotepcmlinktype value);
+char *get_enum_avm_event_led_id_name (enum avm_event_led_id value);
+char *get_enum_wlan_info_sel_name (enum wlan_info_sel value);
 char *get_enum_wlan_event_id_name (enum wlan_event_id value);
+char *get_enum__powermanagment_status_type_name (enum _powermanagment_status_type value);
+char *get_enum__avm_remote_wdt_cmd_name (enum _avm_remote_wdt_cmd value);
 char *get_enum_wlan_event_radio_recovery_state_name (enum wlan_event_radio_recovery_state value);
-char *get_enum_wlan_event_scan_type_name (enum wlan_event_scan_type value);
+char *get_enum__cputype_name (enum _cputype value);
 char *get_enum_wlan_info_special_name (enum wlan_info_special value);
+char *get_enum_fax_file_event_type_name (enum fax_file_event_type value);
+char *get_enum_avm_event_internet_new_ip_param_sel_name (enum avm_event_internet_new_ip_param_sel value);
+char *get_enum_wlan_event_scan_type_name (enum wlan_event_scan_type value);
+char *get_enum_avm_event_powermanagment_remote_action_name (enum avm_event_powermanagment_remote_action value);
+char *get_enum__avm_piglettype_name (enum _avm_piglettype value);
+char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed value);
 char *get_enum_wlan_sm_states_name (enum wlan_sm_states value);
-/* pos 9500 (37) */
-struct avm_event_powermanagment_remote_ressourceinfo {
-	enum _powermanagment_device device;
-	unsigned int power_rate;
-} __attribute__((packed));
-
-/* pos 9500 (2) */
-struct avm_event_telephony_string {
-	unsigned int length;
-	unsigned char string[0];
-} __attribute__((packed));
-
-/* pos 9500 (8) */
+char *get_enum_avm_event_tffs_open_mode_name (enum avm_event_tffs_open_mode value);
+char *get_enum_avm_event_msg_type_name (enum avm_event_msg_type value);
+char *get_enum__avm_logtype_name (enum _avm_logtype value);
+char *get_enum_avm_event_telephony_param_sel_name (enum avm_event_telephony_param_sel value);
+char *get_enum_wlan_event_sel_name (enum wlan_event_sel value);
+char *get_enum_avm_event_tffs_notify_event_name (enum avm_event_tffs_notify_event value);
+char *get_enum__powermanagment_device_name (enum _powermanagment_device value);
+char *get_enum__avm_event_push_button_key_name (enum _avm_event_push_button_key value);
+char *get_enum_avm_event_firmware_type_name (enum avm_event_firmware_type value);
+char *get_enum_avm_event_switch_type_name (enum avm_event_switch_type value);
+char *get_enum__avm_rpctype_name (enum _avm_rpctype value);
+char *get_enum_fax_storage_dest_name (enum fax_storage_dest value);
+char *get_enum__avm_event_id_name (enum _avm_event_id value);
+char *get_enum_avm_event_tffs_call_type_name (enum avm_event_tffs_call_type value);
+char *get_enum_ePLCState_name (enum ePLCState value);
+/* pos 9500 (Fri Feb 15 14:55:49 2019) */
 struct wlan_event_data_client_common {
 	uint8_t mac[6];
 	char iface[IFNAMSIZ + 1];
 	char initiator[16 + 1];
 } __attribute__((packed));
 
-/* pos 9500 (9) */
+/* pos 9550 (Fri Feb 15 14:55:49 2019) */
 struct wlan_event_data_scan_common {
 	char iface[IFNAMSIZ + 1];
 	char initiator[16 + 1];
 } __attribute__((packed));
 
-/* pos 9525 (0) */
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_data_client_connect_info {
+	struct wlan_event_data_client_common common;
+	uint8_t info_context;
+	uint8_t reason;
+	uint32_t max_node_count;
+	uint16_t ieee80211_code;
+} __attribute__((packed));
+
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_telephony_string {
+	unsigned int length;
+	unsigned char string[0];
+} __attribute__((packed));
+
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_data_client_state_change {
+	struct wlan_event_data_client_common common;
+	uint8_t state;
+} __attribute__((packed));
+
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_data_scan_event_info {
+	struct wlan_event_data_scan_common common;
+	enum wlan_event_scan_type event_type;
+} __attribute__((packed));
+
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_data_radio_recovery {
+	int radio_id;
+	enum wlan_event_radio_recovery_state state;
+} __attribute__((packed));
+
+/* pos 9600 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_data_client_state_idle {
+	struct wlan_event_data_client_common common;
+	uint8_t idle;
+} __attribute__((packed));
+
+/* pos 9650 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_telephony_param_sel'
 -----------------------------------------------------------------------------------*/
@@ -1090,66 +1115,30 @@ union avm_event_telephony_call_params {
 	unsigned int id;
 };
 
-/* pos 9525 (4) */
-struct wlan_event_data_client_connect_info {
-	struct wlan_event_data_client_common common;
-	uint8_t info_context;
-	uint8_t reason;
-	uint32_t max_node_count;
-	uint16_t ieee80211_code;
+/* pos 9687.5 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_powermanagment_remote_ressourceinfo {
+	enum _powermanagment_device device;
+	unsigned int power_rate;
 } __attribute__((packed));
 
-/* pos 9525 (3) */
-struct wlan_event_data_client_state_change {
-	struct wlan_event_data_client_common common;
-	uint8_t state;
-} __attribute__((packed));
-
-/* pos 9525 (6) */
-struct wlan_event_data_client_state_idle {
-	struct wlan_event_data_client_common common;
-	uint8_t idle;
-} __attribute__((packed));
-
-/* pos 9525 (7) */
-struct wlan_event_data_radio_recovery {
-	int radio_id;
-	enum wlan_event_radio_recovery_state state;
-} __attribute__((packed));
-
-/* pos 9525 (5) */
-struct wlan_event_data_scan_event_info {
-	struct wlan_event_data_scan_common common;
-	enum wlan_event_scan_type event_type;
-} __attribute__((packed));
-
-/* pos 9550 (38) */
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
-	union entry is select by variable of type 'enum _powermanagment_status_type'
+	union entry is select by variable of type 'enum wlan_event_id'
 -----------------------------------------------------------------------------------*/
-union __powermanagment_status_union {
-	/*--- select by [select-variable] one of (dsl_status) ---*/
-	unsigned int dsl_status;
+union wlan_event_data {
+	/*--- select by [select-variable] one of (CLIENT_STATE_CHANGE) ---*/
+	struct wlan_event_data_client_state_change client_state_change;
+	/*--- select by [select-variable] one of (CLIENT_CONNECT_INFO) ---*/
+	struct wlan_event_data_client_connect_info client_connect_info;
+	/*--- select by [select-variable] one of (WLAN_EVENT_SCAN) ---*/
+	struct wlan_event_data_scan_event_info scan_event_info;
+	/*--- select by [select-variable] one of (CLIENT_STATE_IDLE) ---*/
+	struct wlan_event_data_client_state_idle client_state_idle;
+	/*--- select by [select-variable] one of (WLAN_RADIO_RECOVERY) ---*/
+	struct wlan_event_data_radio_recovery radio_recovery;
 };
 
-/* pos 9550 (40) */
-struct _avm_event_telephony_missed_call_params {
-	enum avm_event_telephony_param_sel id;
-	union avm_event_telephony_call_params params;
-} __attribute__((packed));
-
-/* pos 9550 (35) */
-/*-----------------------------------------------------------------------------------
-	union entry is select by variable of type 'enum avm_event_internet_new_ip_param_sel'
------------------------------------------------------------------------------------*/
-union avm_event_internet_new_ip_param {
-	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v4) ---*/
-	unsigned char ipv4[4];
-	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v6) ---*/
-	unsigned char ipv6[16];
-};
-
-/* pos 9550 (36) */
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_powermanagment_remote_action'
 -----------------------------------------------------------------------------------*/
@@ -1160,7 +1149,43 @@ union avm_event_powermanagment_remote_union {
 	char powermode[32];
 };
 
-/* pos 9550 (41) */
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_telephony_missed_call_params {
+	enum avm_event_telephony_param_sel id;
+	union avm_event_telephony_call_params params;
+} __attribute__((packed));
+
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
+struct cpmac_port {
+	uint8_t cable;
+	uint8_t link;
+	uint8_t speed100;
+	uint8_t fullduplex;
+	enum _avm_event_ethernet_speed speed;
+	enum _avm_event_ethernet_speed maxspeed;
+} __attribute__((packed));
+
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
+/*-----------------------------------------------------------------------------------
+	union entry is select by variable of type 'enum avm_event_internet_new_ip_param_sel'
+-----------------------------------------------------------------------------------*/
+union avm_event_internet_new_ip_param {
+	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v4) ---*/
+	unsigned char ipv4[4];
+	/*--- select by [select-variable] one of (avm_event_internet_new_ip_v6) ---*/
+	unsigned char ipv6[16];
+};
+
+/* pos 9700 (Fri Feb 15 14:55:49 2019) */
+/*-----------------------------------------------------------------------------------
+	union entry is select by variable of type 'enum _powermanagment_status_type'
+-----------------------------------------------------------------------------------*/
+union __powermanagment_status_union {
+	/*--- select by [select-variable] one of (dsl_status) ---*/
+	unsigned int dsl_status;
+};
+
+/* pos 9712.5 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum wlan_event_sel'
 -----------------------------------------------------------------------------------*/
@@ -1197,7 +1222,18 @@ union avm_event_wlan_client_status_u1 {
 	unsigned int dummy0;
 };
 
-/* pos 9550 (42) */
+/* pos 9712.5 (Fri Feb 15 14:55:49 2019) */
+/*-----------------------------------------------------------------------------------
+	union entry is select by variable of type 'enum wlan_event_sel'
+-----------------------------------------------------------------------------------*/
+union avm_event_wlan_client_status_u3 {
+	/*--- select by [select-variable] one of (INPUT_RADAR) ---*/
+	unsigned int radar_time;
+	/*--- select by [select-variable] one of (INPUT_AUTH_1_OS_A) ---*/
+	unsigned int dummy0;
+};
+
+/* pos 9712.5 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum wlan_event_sel'
 -----------------------------------------------------------------------------------*/
@@ -1212,18 +1248,7 @@ union avm_event_wlan_client_status_u2 {
 	unsigned int dummy0;
 };
 
-/* pos 9550 (43) */
-/*-----------------------------------------------------------------------------------
-	union entry is select by variable of type 'enum wlan_event_sel'
------------------------------------------------------------------------------------*/
-union avm_event_wlan_client_status_u3 {
-	/*--- select by [select-variable] one of (INPUT_RADAR) ---*/
-	unsigned int radar_time;
-	/*--- select by [select-variable] one of (INPUT_AUTH_1_OS_A) ---*/
-	unsigned int dummy0;
-};
-
-/* pos 9550 (44) */
+/* pos 9712.5 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_wlan_credentials {
 	char ssid[33];
 	unsigned char bssid[6];
@@ -1231,57 +1256,15 @@ struct avm_event_wlan_credentials {
 	unsigned int security;
 } __attribute__((packed));
 
-/* pos 9550 (52) */
-/*-----------------------------------------------------------------------------------
-	union entry is select by variable of type 'enum wlan_event_id'
------------------------------------------------------------------------------------*/
-union wlan_event_data {
-	/*--- select by [select-variable] one of (CLIENT_STATE_CHANGE) ---*/
-	struct wlan_event_data_client_state_change client_state_change;
-	/*--- select by [select-variable] one of (CLIENT_CONNECT_INFO) ---*/
-	struct wlan_event_data_client_connect_info client_connect_info;
-	/*--- select by [select-variable] one of (WLAN_EVENT_SCAN) ---*/
-	struct wlan_event_data_scan_event_info scan_event_info;
-	/*--- select by [select-variable] one of (CLIENT_STATE_IDLE) ---*/
-	struct wlan_event_data_client_state_idle client_state_idle;
-	/*--- select by [select-variable] one of (WLAN_RADIO_RECOVERY) ---*/
-	struct wlan_event_data_radio_recovery radio_recovery;
-};
-
-/* pos 9575 (1) */
-struct cpmac_port {
-	uint8_t cable;
-	uint8_t link;
-	uint8_t speed100;
-	uint8_t fullduplex;
-	enum _avm_event_ethernet_speed speed;
-	enum _avm_event_ethernet_speed maxspeed;
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_mass_storage_mount {
+	unsigned long long size;
+	unsigned long long free;
+	unsigned int name_length;
+	unsigned char name[0];
 } __attribute__((packed));
 
-/* pos 9600 (5) */
-struct _cpmac_event_struct {
-	unsigned int ports;
-	struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS];
-} __attribute__((packed));
-
-/* pos 9600 (29) */
-struct avm_event_ambient_brightness {
-	unsigned int value;
-	unsigned int maxvalue;
-} __attribute__((packed));
-
-/* pos 9600 (3) */
-struct avm_event_boykott {
-	struct {} dummy;
-} __attribute__((packed));
-
-/* pos 9600 (27) */
-struct avm_event_checkpoint {
-	uint32_t node_id;
-	uint64_t checkpoints;
-} __attribute__((packed));
-
-/* pos 9600 (11) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_cpu_idle {
 	unsigned char cpu_idle;
 	unsigned char dsl_dsp_idle;
@@ -1292,40 +1275,25 @@ struct avm_event_cpu_idle {
 	enum _cputype cputype;
 } __attribute__((packed));
 
-/* pos 9600 (28) */
-struct avm_event_cpu_run {
-	enum _cputype cputype;
-	unsigned char cpu_run[4];
-} __attribute__((packed));
-
-/* pos 9600 (31) */
-struct avm_event_fax_file {
-	enum fax_file_event_type action;
-	time_t date;
-} __attribute__((packed));
-
-/* pos 9600 (30) */
-struct avm_event_fax_status {
-	enum fax_receive_mode fax_receive_mode;
-	enum fax_storage_dest fax_storage_dest;
-	unsigned int dirname_length;
-	unsigned char dirname[0];
-} __attribute__((packed));
-
-/* pos 9600 (22) */
-struct avm_event_firmware_update_available {
-	enum avm_event_firmware_type type;
-	unsigned int version_length;
-	unsigned char version[0];
-} __attribute__((packed));
-
-/* pos 9600 (23) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_internet_new_ip {
 	enum avm_event_internet_new_ip_param_sel sel;
 	union avm_event_internet_new_ip_param params;
 } __attribute__((packed));
 
-/* pos 9600 (7) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_telephony_missed_call {
+	unsigned int length;
+	struct _avm_event_telephony_missed_call_params p[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_fax_file {
+	enum fax_file_event_type action;
+	time_t date;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_led_info {
 	unsigned int mode;
 	unsigned int param1;
@@ -1336,7 +1304,105 @@ struct avm_event_led_info {
 	char name[MAX_EVENT_SOURCE_NAME_LEN];
 } __attribute__((packed));
 
-/* pos 9600 (6) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_firmware_update_available {
+	enum avm_event_firmware_type type;
+	unsigned int version_length;
+	unsigned char version[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_boykott {
+	struct {} dummy;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_remotepcmlink {
+	enum _avm_remotepcmlinktype type;
+	unsigned int sharedlen;
+	unsigned int sharedpointer;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_telefonprofile {
+	unsigned int on;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_checkpoint {
+	uint32_t node_id;
+	uint64_t checkpoints;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_smarthome {
+	uint16_t length;
+	char ident[20];
+	uint16_t type;
+	struct {} payload;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_remotewatchdog {
+	enum _avm_remote_wdt_cmd cmd;
+	char name[16];
+	unsigned int param;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct wlan_event_def {
+	enum wlan_event_id event_id;
+	union wlan_event_data event_data;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_ambient_brightness {
+	unsigned int value;
+	unsigned int maxvalue;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_rpc {
+	enum _avm_rpctype type;
+	unsigned int id;
+	unsigned int length;
+	unsigned char message[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_mass_storage_unmount {
+	unsigned int name_length;
+	unsigned char name[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_wlan {
+	char mac[6];
+	union avm_event_wlan_client_status_u1 u1;
+	wlan_event event;
+	wlan_info info;
+	enum wlan_sm_states status;
+	union avm_event_wlan_client_status_u2 u2;
+	char if_name[IFNAMSIZ];
+	unsigned int ev_initiator;
+	unsigned int ev_reason;
+	unsigned int avm_capabilities;
+	union avm_event_wlan_client_status_u3 u3;
+	struct avm_event_wlan_credentials credentials;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct _cpmac_event_struct {
+	unsigned int ports;
+	struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_wlan_power {
+	unsigned int power;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_led_status {
 	enum _led_event led;
 	unsigned int state;
@@ -1344,7 +1410,50 @@ struct avm_event_led_status {
 	unsigned char params[AVM_LED_STATUS_MAX_PARAMLEN];
 } __attribute__((packed));
 
-/* pos 9600 (13) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_fax_status {
+	enum fax_receive_mode fax_receive_mode;
+	enum fax_storage_dest fax_storage_dest;
+	unsigned int dirname_length;
+	unsigned char dirname[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_powermanagment_remote {
+	enum avm_event_powermanagment_remote_action remote_action;
+	union avm_event_powermanagment_remote_union param;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_smarthome_switch_status {
+	enum avm_event_switch_type type;
+	unsigned int value;
+	unsigned int ain_length;
+	unsigned char ain[0];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_temperature {
+	int temperature;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_piglet {
+	enum _avm_piglettype type;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_telefon_up {
+	struct {} dummy;
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_cpu_run {
+	enum _cputype cputype;
+	unsigned char cpu_run[4];
+} __attribute__((packed));
+
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_log {
 	enum _avm_logtype logtype;
 	unsigned int loglen;
@@ -1353,26 +1462,13 @@ struct avm_event_log {
 	unsigned int rebootflag;
 } __attribute__((packed));
 
-/* pos 9600 (25) */
-struct avm_event_mass_storage_mount {
-	unsigned long long size;
-	unsigned long long free;
-	unsigned int name_length;
-	unsigned char name[0];
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_push_button {
+	enum _avm_event_push_button_key key;
+	uint32_t pressed;
 } __attribute__((packed));
 
-/* pos 9600 (26) */
-struct avm_event_mass_storage_unmount {
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-/* pos 9600 (32) */
-struct avm_event_piglet {
-	enum _avm_piglettype type;
-} __attribute__((packed));
-
-/* pos 9600 (17) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_pm_info_stat {
 	unsigned char reserved1;
 	unsigned char rate_sumact;
@@ -1410,130 +1506,18 @@ struct avm_event_pm_info_stat {
 	unsigned char rate_dvbccum;
 } __attribute__((packed));
 
-/* pos 9600 (12) */
-struct avm_event_powermanagment_remote {
-	enum avm_event_powermanagment_remote_action remote_action;
-	union avm_event_powermanagment_remote_union param;
-} __attribute__((packed));
-
-/* pos 9600 (10) */
+/* pos 9725 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_powermanagment_status {
 	enum _powermanagment_status_type substatus;
 	union __powermanagment_status_union param;
 } __attribute__((packed));
 
-/* pos 9600 (4) */
-struct avm_event_push_button {
-	enum _avm_event_push_button_key key;
-	uint32_t pressed;
-} __attribute__((packed));
-
-/* pos 9600 (14) */
-struct avm_event_remotepcmlink {
-	enum _avm_remotepcmlinktype type;
-	unsigned int sharedlen;
-	unsigned int sharedpointer;
-} __attribute__((packed));
-
-/* pos 9600 (15) */
-struct avm_event_remotewatchdog {
-	enum _avm_remote_wdt_cmd cmd;
-	char name[16];
-	unsigned int param;
-} __attribute__((packed));
-
-/* pos 9600 (16) */
-struct avm_event_rpc {
-	enum _avm_rpctype type;
-	unsigned int id;
-	unsigned int length;
-	unsigned char message[0];
-} __attribute__((packed));
-
-/* pos 9600 (34) */
-struct avm_event_smarthome {
-	uint16_t length;
-	char ident[20];
-	uint16_t type;
-	struct {} payload;
-} __attribute__((packed));
-
-/* pos 9600 (24) */
-struct avm_event_smarthome_switch_status {
-	enum avm_event_switch_type type;
-	unsigned int value;
-	unsigned int ain_length;
-	unsigned char ain[0];
-} __attribute__((packed));
-
-/* pos 9600 (33) */
-struct avm_event_telefon_up {
-	struct {} dummy;
-} __attribute__((packed));
-
-/* pos 9600 (8) */
-struct avm_event_telefonprofile {
-	unsigned int on;
-} __attribute__((packed));
-
-/* pos 9600 (21) */
-struct avm_event_telephony_missed_call {
-	unsigned int length;
-	struct _avm_event_telephony_missed_call_params p[0];
-} __attribute__((packed));
-
-/* pos 9600 (9) */
-struct avm_event_temperature {
-	int temperature;
-} __attribute__((packed));
-
-/* pos 9600 (66) */
-struct avm_event_tffs_cleanup {
-	uint32_t dummy;
-} __attribute__((packed));
-
-/* pos 9600 (63) */
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_tffs_close {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9600 (70) */
-struct avm_event_tffs_deinit {
-	uint32_t dummy;
-} __attribute__((packed));
-
-/* pos 9600 (68) */
-struct avm_event_tffs_info {
-	uint32_t fill_level;
-} __attribute__((packed));
-
-/* pos 9600 (69) */
-struct avm_event_tffs_init {
-	int64_t mem_offset;
-	uint32_t max_seg_size;
-} __attribute__((packed));
-
-/* pos 9600 (71) */
-struct avm_event_tffs_notify {
-	uint32_t id;
-	enum avm_event_tffs_notify_event event;
-} __attribute__((packed));
-
-/* pos 9600 (62) */
-struct avm_event_tffs_open {
-	uint32_t id;
-	enum avm_event_tffs_open_mode mode;
-	uint32_t max_segment_size;
-} __attribute__((packed));
-
-/* pos 9600 (72) */
-struct avm_event_tffs_paniclog {
-	uint64_t buff_addr;
-	uint64_t len;
-	int32_t crc;
-} __attribute__((packed));
-
-/* pos 9600 (64) */
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_tffs_read {
 	uint64_t buff_addr;
 	uint64_t len;
@@ -1541,48 +1525,42 @@ struct avm_event_tffs_read {
 	int32_t crc;
 } __attribute__((packed));
 
-/* pos 9600 (67) */
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_open {
+	uint32_t id;
+	enum avm_event_tffs_open_mode mode;
+	uint32_t max_segment_size;
+} __attribute__((packed));
+
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_cleanup {
+	uint32_t dummy;
+} __attribute__((packed));
+
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_paniclog {
+	uint64_t buff_addr;
+	uint64_t len;
+	int32_t crc;
+} __attribute__((packed));
+
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_tffs_reindex {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9600 (65) */
-struct avm_event_tffs_write {
-	uint64_t buff_addr;
-	uint64_t len;
-	uint32_t id;
-	uint32_t final;
-	int32_t crc;
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_deinit {
+	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9600 (18) */
-struct avm_event_wlan {
-	char mac[6];
-	union avm_event_wlan_client_status_u1 u1;
-	wlan_event event;
-	wlan_info info;
-	enum wlan_sm_states status;
-	union avm_event_wlan_client_status_u2 u2;
-	char if_name[IFNAMSIZ];
-	unsigned int ev_initiator;
-	unsigned int ev_reason;
-	unsigned int avm_capabilities;
-	union avm_event_wlan_client_status_u3 u3;
-	struct avm_event_wlan_credentials credentials;
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_init {
+	int64_t mem_offset;
+	uint32_t max_seg_size;
 } __attribute__((packed));
 
-/* pos 9600 (19) */
-struct avm_event_wlan_power {
-	unsigned int power;
-} __attribute__((packed));
-
-/* pos 9600 (20) */
-struct wlan_event_def {
-	enum wlan_event_id event_id;
-	union wlan_event_data event_data;
-} __attribute__((packed));
-
-/* pos 9650 (2) */
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum _avm_event_id'
 -----------------------------------------------------------------------------------*/
@@ -1687,18 +1665,27 @@ union avm_event_data_union {
 	struct avm_event_smarthome smarthome;
 };
 
-/* pos 9700 (6) */
-struct _avm_event_id_mask {
-	avm_event_mask_fieldentry mask[avm_event_mask_fieldentries];
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_write {
+	uint64_t buff_addr;
+	uint64_t len;
+	uint32_t id;
+	uint32_t final;
+	int32_t crc;
 } __attribute__((packed));
 
-/* pos 9700 (58) */
-struct avm_event_data {
-	enum _avm_event_id id;
-	union avm_event_data_union data;
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_notify {
+	uint32_t id;
+	enum avm_event_tffs_notify_event event;
 } __attribute__((packed));
 
-/* pos 9700 (61) */
+/* pos 9750 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_tffs_info {
+	uint32_t fill_level;
+} __attribute__((packed));
+
+/* pos 9800 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_tffs_call_type'
 -----------------------------------------------------------------------------------*/
@@ -1727,56 +1714,30 @@ union avm_event_tffs_call_union {
 	struct avm_event_tffs_paniclog paniclog;
 };
 
-/* pos 9800 (2) */
-struct _avm_event_cmd_param_register {
-	struct _avm_event_id_mask mask;
-	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
-} __attribute__((packed));
-
-/* pos 9800 (3) */
-struct _avm_event_cmd_param_release {
-	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
-} __attribute__((packed));
-
-/* pos 9800 (5) */
-struct _avm_event_cmd_param_source_trigger {
+/* pos 9800 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_data {
 	enum _avm_event_id id;
-	unsigned int data_length;
+	union avm_event_data_union data;
 } __attribute__((packed));
 
-/* pos 9800 (4) */
-struct _avm_event_cmd_param_trigger {
-	enum _avm_event_id id;
+/* pos 9800 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_id_mask {
+	avm_event_mask_fieldentry mask[avm_event_mask_fieldentries];
 } __attribute__((packed));
 
-/* pos 9800 (53) */
-struct avm_event_ping {
-	uint32_t seq;
-} __attribute__((packed));
-
-/* pos 9800 (52) */
-struct avm_event_remote_source_trigger_request {
-	struct avm_event_data data;
-} __attribute__((packed));
-
-/* pos 9800 (51) */
-struct avm_event_source_notifier {
-	enum _avm_event_id id;
-} __attribute__((packed));
-
-/* pos 9800 (49) */
-struct avm_event_source_register {
-	struct _avm_event_id_mask id_mask;
-	char name[MAX_EVENT_SOURCE_NAME_LEN];
-} __attribute__((packed));
-
-/* pos 9800 (50) */
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_source_unregister {
 	struct _avm_event_id_mask id_mask;
 	char name[MAX_EVENT_SOURCE_NAME_LEN];
 } __attribute__((packed));
 
-/* pos 9800 (54) */
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_source_register {
+	struct _avm_event_id_mask id_mask;
+	char name[MAX_EVENT_SOURCE_NAME_LEN];
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
 struct avm_event_tffs {
 	uint32_t src_id;
 	uint32_t dst_id;
@@ -1789,29 +1750,49 @@ struct avm_event_tffs {
 	union avm_event_tffs_call_union call;
 } __attribute__((packed));
 
-/* pos 9900 (1) */
-/*-----------------------------------------------------------------------------------
-	union entry is select by variable of type 'enum __avm_event_cmd'
------------------------------------------------------------------------------------*/
-union _avm_event_cmd_param {
-	/*--- select by [select-variable] one of (avm_event_cmd_register) ---*/
-	struct _avm_event_cmd_param_register avm_event_cmd_param_register;
-	/*--- select by [select-variable] one of (avm_event_cmd_release) ---*/
-	struct _avm_event_cmd_param_release avm_event_cmd_param_release;
-	/*--- select by [select-variable] one of (avm_event_cmd_trigger) ---*/
-	struct _avm_event_cmd_param_trigger avm_event_cmd_param_trigger;
-	/*--- select by [select-variable] one of (avm_event_cmd_source_register) ---*/
-	struct _avm_event_cmd_param_register avm_event_cmd_param_source_register;
-	/*--- select by [select-variable] one of (avm_event_cmd_source_trigger) ---*/
-	struct _avm_event_cmd_param_source_trigger avm_event_cmd_param_source_trigger;
-};
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_ping {
+	uint32_t seq;
+} __attribute__((packed));
 
-/* pos 9900 (0) */
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_cmd_param_register {
+	struct _avm_event_id_mask mask;
+	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_cmd_param_source_trigger {
+	enum _avm_event_id id;
+	unsigned int data_length;
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_cmd_param_release {
+	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_remote_source_trigger_request {
+	struct avm_event_data data;
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct _avm_event_cmd_param_trigger {
+	enum _avm_event_id id;
+} __attribute__((packed));
+
+/* pos 9850 (Fri Feb 15 14:55:49 2019) */
+struct avm_event_source_notifier {
+	enum _avm_event_id id;
+} __attribute__((packed));
+
+/* pos 9900 (Fri Feb 15 14:55:49 2019) */
 struct _avm_event_header {
 	enum _avm_event_id id;
 } __attribute__((packed));
 
-/* pos 9900 (48) */
+/* pos 9900 (Fri Feb 15 14:55:49 2019) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_msg_type'
 -----------------------------------------------------------------------------------*/
@@ -1830,112 +1811,75 @@ union avm_event_message_union {
 	struct avm_event_tffs tffs;
 };
 
-struct _avm_event_ambient_brightness {
+/* pos 9900 (Fri Feb 15 14:55:49 2019) */
+/*-----------------------------------------------------------------------------------
+	union entry is select by variable of type 'enum __avm_event_cmd'
+-----------------------------------------------------------------------------------*/
+union _avm_event_cmd_param {
+	/*--- select by [select-variable] one of (avm_event_cmd_register) ---*/
+	struct _avm_event_cmd_param_register avm_event_cmd_param_register;
+	/*--- select by [select-variable] one of (avm_event_cmd_release) ---*/
+	struct _avm_event_cmd_param_release avm_event_cmd_param_release;
+	/*--- select by [select-variable] one of (avm_event_cmd_trigger) ---*/
+	struct _avm_event_cmd_param_trigger avm_event_cmd_param_trigger;
+	/*--- select by [select-variable] one of (avm_event_cmd_source_register) ---*/
+	struct _avm_event_cmd_param_register avm_event_cmd_param_source_register;
+	/*--- select by [select-variable] one of (avm_event_cmd_source_trigger) ---*/
+	struct _avm_event_cmd_param_source_trigger avm_event_cmd_param_source_trigger;
+};
+
+struct _avm_event_telefonprofile {
 	struct _avm_event_header event_header;
-	unsigned int value;
-	unsigned int maxvalue;
+	unsigned int on;
 } __attribute__((packed));
 
-struct _avm_event_checkpoint {
+struct cpmac_event_struct {
 	struct _avm_event_header event_header;
-	uint32_t node_id;
-	uint64_t checkpoints;
+	unsigned int ports;
+	struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS];
 } __attribute__((packed));
 
-struct _avm_event_cmd {
-	enum __avm_event_cmd cmd;
-	union _avm_event_cmd_param param;
+struct _avm_event_powerline_status {
+	struct _avm_event_header event_header;
+	enum ePLCState status;
 } __attribute__((packed));
 
-struct _avm_event_cpu_idle {
+struct _avm_event_remotewatchdog {
 	struct _avm_event_header event_header;
-	unsigned char cpu_idle;
-	unsigned char dsl_dsp_idle;
-	unsigned char voice_dsp_idle;
-	unsigned char mem_strictlyused;
-	unsigned char mem_cacheused;
-	unsigned char mem_physfree;
-	enum _cputype cputype;
+	enum _avm_remote_wdt_cmd cmd;
+	char name[16];
+	unsigned int param;
+} __attribute__((packed));
+
+struct _avm_event_powermanagment_remote {
+	struct _avm_event_header header;
+	enum avm_event_powermanagment_remote_action remote_action;
+	union avm_event_powermanagment_remote_union param;
+} __attribute__((packed));
+
+struct _avm_event_remotepcmlink {
+	struct _avm_event_header event_header;
+	enum _avm_remotepcmlinktype type;
+	unsigned int sharedlen;
+	unsigned int sharedpointer;
+} __attribute__((packed));
+
+struct avm_event_message {
+	uint32_t length;
+	uint32_t magic;
+	uint32_t nonce;
+	uint32_t flags;
+	int32_t result;
+	uint32_t transmitter_handle;
+	uint32_t receiver_handle;
+	enum avm_event_msg_type type;
+	union avm_event_message_union message;
 } __attribute__((packed));
 
 struct _avm_event_cpu_run {
 	struct _avm_event_header event_header;
 	enum _cputype cputype;
 	unsigned char cpu_run[4];
-} __attribute__((packed));
-
-struct _avm_event_fax_file {
-	struct _avm_event_header header;
-	enum fax_file_event_type action;
-	time_t date;
-} __attribute__((packed));
-
-struct _avm_event_fax_status {
-	struct _avm_event_header header;
-	enum fax_receive_mode fax_receive_mode;
-	enum fax_storage_dest fax_storage_dest;
-	unsigned int dirname_length;
-	unsigned char dirname[0];
-} __attribute__((packed));
-
-struct _avm_event_firmware_update_available {
-	struct _avm_event_header header;
-	enum avm_event_firmware_type type;
-	unsigned int version_length;
-	unsigned char version[0];
-} __attribute__((packed));
-
-struct _avm_event_internet_new_ip {
-	struct _avm_event_header header;
-	enum avm_event_internet_new_ip_param_sel sel;
-	union avm_event_internet_new_ip_param params;
-} __attribute__((packed));
-
-struct _avm_event_led_info {
-	struct _avm_event_header header;
-	unsigned int mode;
-	unsigned int param1;
-	unsigned int param2;
-	unsigned int gpio_driver_type;
-	unsigned int gpio;
-	unsigned int pos;
-	char name[MAX_EVENT_SOURCE_NAME_LEN];
-} __attribute__((packed));
-
-struct _avm_event_led_status {
-	struct _avm_event_header header;
-	enum _led_event led;
-	unsigned int state;
-	unsigned int param_len;
-	unsigned char params[AVM_LED_STATUS_MAX_PARAMLEN];
-} __attribute__((packed));
-
-struct _avm_event_log {
-	struct _avm_event_header event_header;
-	enum _avm_logtype logtype;
-	unsigned int loglen;
-	unsigned int logpointer;
-	unsigned int checksum;
-	unsigned int rebootflag;
-} __attribute__((packed));
-
-struct _avm_event_mass_storage_mount {
-	struct _avm_event_header header;
-	unsigned long long size;
-	unsigned long long free;
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-struct _avm_event_mass_storage_unmount {
-	struct _avm_event_header header;
-	unsigned int name_length;
-	unsigned char name[0];
-} __attribute__((packed));
-
-struct _avm_event_piglet {
-	struct _avm_event_header event_header;
-	enum _avm_piglettype type;
 } __attribute__((packed));
 
 struct _avm_event_pm_info_stat {
@@ -1976,63 +1920,22 @@ struct _avm_event_pm_info_stat {
 	unsigned char rate_dvbccum;
 } __attribute__((packed));
 
-struct _avm_event_powerline_status {
+struct _avm_event_cpu_idle {
 	struct _avm_event_header event_header;
-	enum ePLCState status;
+	unsigned char cpu_idle;
+	unsigned char dsl_dsp_idle;
+	unsigned char voice_dsp_idle;
+	unsigned char mem_strictlyused;
+	unsigned char mem_cacheused;
+	unsigned char mem_physfree;
+	enum _cputype cputype;
 } __attribute__((packed));
 
-struct _avm_event_powermanagment_remote {
+struct _avm_event_firmware_update_available {
 	struct _avm_event_header header;
-	enum avm_event_powermanagment_remote_action remote_action;
-	union avm_event_powermanagment_remote_union param;
-} __attribute__((packed));
-
-struct _avm_event_powermanagment_remote_ressourceinfo {
-	struct _avm_event_header header;
-	enum _powermanagment_device device;
-	unsigned int power_rate;
-} __attribute__((packed));
-
-struct _avm_event_powermanagment_status {
-	struct _avm_event_header event_header;
-	enum _powermanagment_status_type substatus;
-	union __powermanagment_status_union param;
-} __attribute__((packed));
-
-struct _avm_event_push_button {
-	enum _avm_event_id id;
-	enum _avm_event_push_button_key key;
-	uint32_t pressed;
-} __attribute__((packed));
-
-struct _avm_event_remotepcmlink {
-	struct _avm_event_header event_header;
-	enum _avm_remotepcmlinktype type;
-	unsigned int sharedlen;
-	unsigned int sharedpointer;
-} __attribute__((packed));
-
-struct _avm_event_remotewatchdog {
-	struct _avm_event_header event_header;
-	enum _avm_remote_wdt_cmd cmd;
-	char name[16];
-	unsigned int param;
-} __attribute__((packed));
-
-struct _avm_event_rpc {
-	struct _avm_event_header event_header;
-	enum _avm_rpctype type;
-	unsigned int id;
-	unsigned int length;
-	unsigned char message[0];
-} __attribute__((packed));
-
-struct _avm_event_smarthome {
-	struct _avm_event_header header;
-	uint16_t length;
-	char ident[20];
-	uint16_t type;
-	struct {} payload;
+	enum avm_event_firmware_type type;
+	unsigned int version_length;
+	unsigned char version[0];
 } __attribute__((packed));
 
 struct _avm_event_smarthome_switch_status {
@@ -2043,9 +1946,24 @@ struct _avm_event_smarthome_switch_status {
 	unsigned char ain[0];
 } __attribute__((packed));
 
-struct _avm_event_telefonprofile {
+struct _avm_event_ambient_brightness {
 	struct _avm_event_header event_header;
-	unsigned int on;
+	unsigned int value;
+	unsigned int maxvalue;
+} __attribute__((packed));
+
+struct _avm_event_smarthome {
+	struct _avm_event_header header;
+	uint16_t length;
+	char ident[20];
+	uint16_t type;
+	struct {} payload;
+} __attribute__((packed));
+
+struct _avm_event_checkpoint {
+	struct _avm_event_header event_header;
+	uint32_t node_id;
+	uint64_t checkpoints;
 } __attribute__((packed));
 
 struct _avm_event_telephony_missed_call {
@@ -2054,14 +1972,122 @@ struct _avm_event_telephony_missed_call {
 	struct _avm_event_telephony_missed_call_params p[0];
 } __attribute__((packed));
 
+struct _avm_event_fax_status {
+	struct _avm_event_header header;
+	enum fax_receive_mode fax_receive_mode;
+	enum fax_storage_dest fax_storage_dest;
+	unsigned int dirname_length;
+	unsigned char dirname[0];
+} __attribute__((packed));
+
 struct _avm_event_temperature {
 	struct _avm_event_header event_header;
 	int temperature;
 } __attribute__((packed));
 
+struct _avm_event_piglet {
+	struct _avm_event_header event_header;
+	enum _avm_piglettype type;
+} __attribute__((packed));
+
+struct avm_event_user_mode_source_notify {
+	enum _avm_event_id id;
+} __attribute__((packed));
+
+struct _avm_event_mass_storage_mount {
+	struct _avm_event_header header;
+	unsigned long long size;
+	unsigned long long free;
+	unsigned int name_length;
+	unsigned char name[0];
+} __attribute__((packed));
+
+struct _avm_event_cmd {
+	enum __avm_event_cmd cmd;
+	union _avm_event_cmd_param param;
+} __attribute__((packed));
+
 struct _avm_event_user_mode_source_notify {
 	struct _avm_event_header header;
 	enum _avm_event_id id;
+} __attribute__((packed));
+
+struct _avm_event_powermanagment_remote_ressourceinfo {
+	struct _avm_event_header header;
+	enum _powermanagment_device device;
+	unsigned int power_rate;
+} __attribute__((packed));
+
+struct _avm_event_led_status {
+	struct _avm_event_header header;
+	enum _led_event led;
+	unsigned int state;
+	unsigned int param_len;
+	unsigned char params[AVM_LED_STATUS_MAX_PARAMLEN];
+} __attribute__((packed));
+
+struct _avm_event_led_info {
+	struct _avm_event_header header;
+	unsigned int mode;
+	unsigned int param1;
+	unsigned int param2;
+	unsigned int gpio_driver_type;
+	unsigned int gpio;
+	unsigned int pos;
+	char name[MAX_EVENT_SOURCE_NAME_LEN];
+} __attribute__((packed));
+
+struct _avm_event_push_button {
+	enum _avm_event_id id;
+	enum _avm_event_push_button_key key;
+	uint32_t pressed;
+} __attribute__((packed));
+
+struct _avm_event_mass_storage_unmount {
+	struct _avm_event_header header;
+	unsigned int name_length;
+	unsigned char name[0];
+} __attribute__((packed));
+
+struct _avm_event_powermanagment_status {
+	struct _avm_event_header event_header;
+	enum _powermanagment_status_type substatus;
+	union __powermanagment_status_union param;
+} __attribute__((packed));
+
+struct avm_event_unserialised {
+	uint64_t evnt_id;
+	uint32_t data_len;
+	unsigned char data;
+} __attribute__((packed));
+
+struct _avm_event_internet_new_ip {
+	struct _avm_event_header header;
+	enum avm_event_internet_new_ip_param_sel sel;
+	union avm_event_internet_new_ip_param params;
+} __attribute__((packed));
+
+struct _avm_event_log {
+	struct _avm_event_header event_header;
+	enum _avm_logtype logtype;
+	unsigned int loglen;
+	unsigned int logpointer;
+	unsigned int checksum;
+	unsigned int rebootflag;
+} __attribute__((packed));
+
+struct _avm_event_fax_file {
+	struct _avm_event_header header;
+	enum fax_file_event_type action;
+	time_t date;
+} __attribute__((packed));
+
+struct _avm_event_rpc {
+	struct _avm_event_header event_header;
+	enum _avm_rpctype type;
+	unsigned int id;
+	unsigned int length;
+	unsigned char message[0];
 } __attribute__((packed));
 
 struct _avm_event_wlan {
@@ -2080,36 +2106,8 @@ struct _avm_event_wlan {
 	struct avm_event_wlan_credentials credentials;
 } __attribute__((packed));
 
-struct avm_event_message {
-	uint32_t length;
-	uint32_t magic;
-	uint32_t nonce;
-	uint32_t flags;
-	int32_t result;
-	uint32_t transmitter_handle;
-	uint32_t receiver_handle;
-	enum avm_event_msg_type type;
-	union avm_event_message_union message;
-} __attribute__((packed));
-
 struct avm_event_powerline_status {
 	enum ePLCState status;
-} __attribute__((packed));
-
-struct avm_event_unserialised {
-	uint64_t evnt_id;
-	uint32_t data_len;
-	unsigned char data;
-} __attribute__((packed));
-
-struct avm_event_user_mode_source_notify {
-	enum _avm_event_id id;
-} __attribute__((packed));
-
-struct cpmac_event_struct {
-	struct _avm_event_header event_header;
-	unsigned int ports;
-	struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS];
 } __attribute__((packed));
 
 

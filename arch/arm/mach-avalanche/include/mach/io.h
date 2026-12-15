@@ -169,6 +169,6 @@ DECLARE_IO(long,l,"")
 #define inl_t(p)								\
 	(*(volatile unsigned long *)(p))
 
-#endif
 #define __io(a)  ((void __iomem *)(a))
+#endif
 #endif

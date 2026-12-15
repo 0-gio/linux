@@ -18,13 +18,6 @@ config MACH_PUMA5_VOLCANO
 
 config MACH_PUMA5EVM
 	bool "Puma5 EVM Board"
-    select ARCH_PUMA5
-
-config ARCH_PUMA5 
-	bool "Puma5 AVM Board"
-    depends on MACH_PUMA5EVM
-	help
-      ARCH_PUMA5: kompatible with AVM-Kernel 2.6.39.
 
 endchoice
 
@@ -98,6 +91,12 @@ config ARM_AVALANCHE_KERNEL_PARAMS_ADDRESS
         This value is going to be recalculated by the external script
 endmenu
 
+
+config AVALANCHE_U_BOOT
+        bool "Avalanche U-Boot support"
+        default y
+        help
+          Choose y to build and use U-Boot bootloader.
 
 config ARM_AVALANCHE_SPI
         bool "Avalanche SPI support"

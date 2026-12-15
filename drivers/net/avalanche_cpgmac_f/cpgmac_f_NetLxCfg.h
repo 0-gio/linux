@@ -44,7 +44,7 @@
 #ifndef _CPMAC_LX_DDA_CFG_H_
 #define _CPMAC_LX_DDA_CFG_H_
 
-#include <arch-avalanche/puma5/puma5.h>
+#include <asm-arm/arch-avalanche/puma5/puma5.h>
 
 #if defined(CONFIG_ARM_AVALANCHE_MARVELL_6063) || defined(CONFIG_ARM_AVALANCHE_MARVELL_6060)
 #define EGRESS_TRAILOR_LEN                  4

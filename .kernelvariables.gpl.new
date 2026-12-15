@@ -1,0 +1,2 @@
+# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
+# KCFLAGS is exported because it is included in $(kernelvariables_extra)

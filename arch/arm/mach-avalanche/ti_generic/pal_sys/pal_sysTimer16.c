@@ -48,7 +48,7 @@
  * 
  *******************************************************************************/
 #include <linux/math64.h>
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 
 #define TIMER16_CNTRL_PRESCALE_ENABLE       0x8000
 #define TIMER16_CNTRL_PRESCALE              0x003C
@@ -113,6 +113,11 @@ void PAL_sysTimer16GetFreqRange
  ****************************************************************************
  * Description: The routine is called to configure the timer mode and
  *              time period (in micro seconds).
+ *              Max time - 4M uSec
+ * param [in/out] err_nsec: timing error --> actual time tick - usec [nSec]
+ *                  in: >0 --> make err >=0, <0 --> make err <=0, 0 --> get as close as possible
+ *                  out: usec - actual time tick (in nSec)
+ *                  NULL: get as close as possible, no output
  ***************************************************************************/
 INT32 PAL_sysTimer16SetParams
 (

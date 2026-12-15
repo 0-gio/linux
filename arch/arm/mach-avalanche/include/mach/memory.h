@@ -31,7 +31,7 @@
 
 /*
     Includes Intel Corporation's changes/modifications dated: December 20, 2013. 
-    Changed/modified portions - Copyright © 2013, Intel Corporation.
+    Changed/modified portions - Copyright © 2013, Intel Corporation. 
 */
 
 
@@ -39,14 +39,14 @@
 #ifndef __ASM_ARCH_MEMORY_H
 #define __ASM_ARCH_MEMORY_H
 
-#include <asm/sizes.h>
+#include <linux/sizes.h>
 
 /*
  * Physical DRAM offset.
  */
 #define PLAT_PHYS_OFFSET UL(CONFIG_ARM_AVALANCHE_SDRAM_ADDRESS)
 #ifndef CONFIG_ARM_PATCH_PHYS_VIRT
-#define TASK_SIZE               (MODULES_VADDR)
+#define TASK_SIZE               (0xf000000)
 #define TASK_UNMAPPED_BASE      (0x4000000)
 #define PAGE_OFFSET PLAT_PHYS_OFFSET
 #endif
@@ -56,11 +56,11 @@
  * Kernel direct-mapped RAM region start
  */
 #if 0
-    #if defined(CONFIG_MACH_PUMA5_VOLCANO)
-    #define PAGE_OFFSET	(0x80000000)
-    #else
-    #define PAGE_OFFSET	(0xC0000000)
-    #endif
+	#if defined(CONFIG_MACH_PUMA5_VOLCANO)
+	#define PAGE_OFFSET	(0x80000000)
+	#else
+	#define PAGE_OFFSET	(0xC0000000)
+	#endif
 #endif
 
 #ifndef __ASSEMBLY__

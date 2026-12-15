@@ -1,5 +1,5 @@
-/*
- *
+/*----------------------------------------------------------------------------*\
+ *   
  *   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,9 +14,9 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
  *
- */
+\*----------------------------------------------------------------------------*/
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -28,35 +28,22 @@
 #include <linux/rcupdate.h>
 #include <linux/kthread.h>
 #include <linux/delay.h>
-#include <linux/avm_kpi.h>
 #include "avm_power.h"
 
-#define TEMPERATURE_SENSOR_POISON		INT_MAX
-#define TEMPERATURE_SENSOR_POLL_INTERVALL_MS	1000u
+#define TEMPERATURE_SENSOR_POISON 		INT_MAX
+#define TEMPERATURE_SENSOR_POLL_INTERVALL_MS 	100u
 
 static void TemperaturSensor_Statistic(struct seq_file *seq, void *_complete);
 static void reclaim_temp_sensor(struct work_struct *work);
 static void *temperature_eventhandle;
-static struct kpi_node *kpi_temp_node;
-static const struct kpi_sliding_window kpi_temp_window = {
-	.size_seconds = 24 * 60 * 60, /* 24h */
-	.num_samples = 24 * 6, /* every 10m */
-};
-static const enum kpi_reducer kpi_temp_reducers[] = {
-	KPI_REDUCER_MIN,
-	KPI_REDUCER_MAX,
-	KPI_REDUCER_AVG,
-	_KPI_REDUCER_BOTTOM_,
-};
 
-/**
- */
+/*----------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------*/
 int avm_power_temperature(void)
 {
 	static atomic_t last_val = ATOMIC_INIT(0);
 	int err, val;
 	const char *name;
-
 	err = TemperatureSensorGetCurrentTemp(0, &name, &val);
 
 	/* If you hit this error you must register your CPU temperature
@@ -74,75 +61,68 @@ int avm_power_temperature(void)
 	atomic_set(&last_val, val);
 	return val;
 }
-
-/**
- */
+/*----------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------*/
 static void avmevent_temperature_notify(void *context __maybe_unused,
 					enum _avm_event_id id)
 {
-#if IS_ENABLED(CONFIG_AVM_EVENT)
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
 	struct _avm_event_temperature *event;
 	int handled;
 
 	if (id != avm_event_id_temperature) {
-		pr_warn("[%s]unknown event: %d\n", __func__, id);
+		printk(KERN_WARNING "[%s]unknown event: %d\n", __func__, id);
 		return;
 	}
-	event = kmalloc(sizeof(struct _avm_event_temperature), GFP_ATOMIC);
+	event = (struct _avm_event_temperature *)kmalloc(
+		sizeof(struct _avm_event_temperature), GFP_ATOMIC);
 	if (event == NULL) {
-		pr_warn("[%s]can't alloc event: %d\n", __func__,
-			   id);
+		printk(KERN_WARNING "[%s]can't alloc event: %d\n", __func__,
+		       id);
 		return;
 	}
 	event->event_header.id = id;
 	event->temperature = avm_power_temperature();
 
 	if (avm_power_disp_loadrate & 8) {
-		pr_err("[%s]temperature event: %d\n", __func__,
-			   event->temperature);
+		printk(KERN_ERR "[%s]temperature event: %d\n", __func__,
+		       event->temperature);
 	}
 	handled =
 		avm_event_source_trigger(temperature_eventhandle, id,
 					 sizeof(struct _avm_event_temperature),
 					 event);
 	if (handled == 0) {
-		pr_warn("[%s]event: %d not handled\n", __func__,
-			   id);
+		printk(KERN_WARNING "[%s]event: %d not handled\n", __func__,
+		       id);
 	}
-#endif /*--- #if IS_ENABLED(CONFIG_AVM_EVENT) ---*/
+#endif /*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 }
-
-/**
- */
+/*----------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------*/
 int avm_power_temperature_init(void)
 {
-#if IS_ENABLED(CONFIG_AVM_EVENT)
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
 	struct _avm_event_id_mask id_mask;
-
 	temperature_eventhandle = avm_event_source_register(
 		"temperature",
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_temperature),
 		avmevent_temperature_notify, NULL);
 	if (temperature_eventhandle == NULL) {
-		pr_err("[%s] avm event temperature register failed !\n",
-			   __func__);
+		printk(KERN_ERR
+		       "[%s] avm event temperature register failed !\n",
+		       __func__);
 		return -1;
 	}
-#endif /*--- #if IS_ENABLED(CONFIG_AVM_EVENT) ---*/
+#endif /*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)*/
 	PowerManagmentRessourceInfo(powerdevice_temperature, 0);
 	add_simple_proc_file("avm/temp_sensors", NULL,
-				 TemperaturSensor_Statistic, NULL);
-
-	if (IS_ENABLED(CONFIG_AVM_KPI))
-		kpi_temp_node = kpi_create_dict("temperatures",
-						kpi_get_section("system"));
-
+			     TemperaturSensor_Statistic, NULL);
 	return 0;
 }
-
-/**
+/**--------------------------------------------------------------------------**\
  * Generisches Temperatur-Sensor-Modell
- */
+\**--------------------------------------------------------------------------**/
 static LIST_HEAD(gTemperaturSensor_list);
 static DEFINE_SPINLOCK(gTemperaturSensor_write_lock);
 struct _temperatursensor_priv {
@@ -154,11 +134,9 @@ struct _temperatursensor_priv {
 	struct task_struct *reader_thread;
 	struct work_struct reclaim_work;
 	atomic_t cached_value;
-	struct kpi_sampler *kpi;
 };
-
-/**
- */
+/*----------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------*/
 static int TemperaturSensor_Reader_Thread(void *data)
 {
 	struct _temperatursensor_priv *sensor = data;
@@ -171,16 +149,16 @@ static int TemperaturSensor_Reader_Thread(void *data)
 		else
 			atomic_set(&sensor->cached_value, val);
 
-		msleep_interruptible(TEMPERATURE_SENSOR_POLL_INTERVALL_MS);
+		msleep(TEMPERATURE_SENSOR_POLL_INTERVALL_MS);
 	}
 
 	return 0;
 }
 
-/**
- */
+/*----------------------------------------------------------------------------*\
+\*----------------------------------------------------------------------------*/
 static void TemperaturSensor_Statistic(struct seq_file *seq,
-					   void *_complete __maybe_unused)
+				       void *_complete __maybe_unused)
 {
 	int value;
 	struct _temperatursensor_priv *ptsensor;
@@ -198,35 +176,21 @@ static void TemperaturSensor_Statistic(struct seq_file *seq,
 	}
 	rcu_read_unlock();
 }
-
-static s32 avm_temp_kpi_collector(void *ctx)
-{
-	struct _temperatursensor_priv *ptsensor = ctx;
-	int ret;
-
-	ret = atomic_read(&ptsensor->cached_value);
-	if (ret == TEMPERATURE_SENSOR_POISON)
-		ret = 0;
-
-	return ret;
-}
-
-/**
+/**--------------------------------------------------------------------------**\
  * Temperatur-Sensor anmelden
- */
+\**--------------------------------------------------------------------------**/
 void *TemperaturSensorRegister(
 	const char *name, TemperaturSensorReadTemperatureCallback_t callback,
 	void *context)
 {
 	struct _temperatursensor_priv *ptsensor;
-
 	if ((name == NULL) || (callback == NULL)) {
-		pr_err("%s invalid parameter\n", __func__);
+		printk(KERN_ERR "%s invalid parameter\n", __func__);
 		return NULL;
 	}
 	ptsensor = kzalloc(sizeof(struct _temperatursensor_priv), GFP_ATOMIC);
 	if (ptsensor == NULL) {
-		pr_err("%s can't get memory\n", __func__);
+		printk(KERN_ERR "%s can't get memory\n", __func__);
 		return NULL;
 	}
 
@@ -238,7 +202,7 @@ void *TemperaturSensorRegister(
 	atomic_set(&ptsensor->cached_value, TEMPERATURE_SENSOR_POISON);
 
 	ptsensor->reader_thread = kthread_run(TemperaturSensor_Reader_Thread,
-						  ptsensor, "temp_reader_%s", name);
+					      ptsensor, "temp_reader_%s", name);
 
 	if (IS_ERR(ptsensor->reader_thread)) {
 		kzfree(ptsensor);
@@ -249,26 +213,16 @@ void *TemperaturSensorRegister(
 	list_add_tail_rcu(&ptsensor->list, &gTemperaturSensor_list);
 	spin_unlock_bh(&gTemperaturSensor_write_lock);
 
-	if (IS_ENABLED(CONFIG_AVM_KPI) && kpi_temp_node)
-		ptsensor->kpi = kpi_add_sampler_s32(name, kpi_temp_node,
-						    avm_temp_kpi_collector,
-						    ptsensor, kpi_temp_window,
-						    kpi_temp_reducers);
-
 	return ptsensor;
 }
 EXPORT_SYMBOL(TemperaturSensorRegister);
-
-/**
+/**--------------------------------------------------------------------------**\
  * Temperatur-Sensor abmelden
- */
+\**--------------------------------------------------------------------------**/
 static void reclaim_temp_sensor(struct work_struct *work)
 {
 	struct _temperatursensor_priv *sensor =
 		container_of(work, typeof(*sensor), reclaim_work);
-
-	if (IS_ENABLED(CONFIG_AVM_KPI) && sensor->kpi)
-		kpi_delete_sampler(sensor->kpi);
 
 	kthread_stop(sensor->reader_thread);
 	kzfree(sensor);
@@ -301,18 +255,18 @@ void TemperaturSensorDeregister(void *handle)
 	if (delete_me)
 		call_rcu(delete_me, rcu_callback);
 	else
-		pr_err("%s invalid handle %p\n", __func__, handle);
+		printk(KERN_ERR "%s invalid handle %p\n", __func__, handle);
 }
 EXPORT_SYMBOL(TemperaturSensorDeregister);
-
-/**
- * \\brief liefere Temperatur entsprechend angemeldeten Sensor
- *	index: z.Z. auf 0 setzten
- *	name:  liefert einen Zeiger auf den Namen.
- *	value: liefert die Temperatur in 1/10°C
- */
-int TemperatureSensorGetCurrentTemp(int index, const char **name,
-					int *value)
+/**--------------------------------------------------------------------------**\
+  \\brief liefere Temperatur entsprechend angemeldeten Sensor
+ 
+    index: z.Z. auf 0 setzten
+    name:  liefert einen Zeiger auf den Namen.
+    value: liefert die Temperatur in 1/10°C
+\**--------------------------------------------------------------------------**/
+int TemperatureSensorGetCurrentTemp(const int index, const char const **name,
+				    int *value)
 {
 	int ret, idx_cnt = index;
 	struct _temperatursensor_priv *ptsensor;

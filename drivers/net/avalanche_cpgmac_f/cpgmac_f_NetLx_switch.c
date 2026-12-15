@@ -21,6 +21,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 
 /** \file   cpgmac_f_NetLx_switch.c
@@ -199,7 +203,7 @@ static struct proc_dir_entry *gp_stats_file = NULL;
  * We have a function that just returns zero. "All matched."
  */
 
-static int __devinit cpmac_probe(struct device *dev)
+static int cpmac_probe(struct device *dev)
 {
     return 0;
 }
