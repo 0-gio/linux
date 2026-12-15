@@ -22,6 +22,7 @@
 #include <linux/err.h>
 #include <linux/delay.h>
 #include <linux/netdevice.h>
+#include <linux/avm_debug.h>
 #include <net/pkt_sched.h>
 
 #if !defined(CONFIG_NETCHIP_ADM69961)
@@ -555,12 +556,6 @@ void cpmac_main_dev_init(struct net_device *p_dev) {
     p_dev->hard_header_len += CPPHY_TOTAL_RX_RESERVED;
     p_dev->flags &= ~(IFF_BROADCAST | IFF_MULTICAST);
     p_dev->flags |= cpmac_main_setup_configuration(&cpmac_priv->capabilities);
-    /*
-     * nur fuer cpmac0 die Queuelen auf 0 setzen.
-     * Wenn ein eth0 erzeugt wird, wird die Queue benoetigt.
-     */
-    if (strncmp(p_dev->name, "cpmac", 5) == 0)
-        p_dev->tx_queue_len = 0;
     netif_carrier_off(p_dev);
 }
 #endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
@@ -652,8 +647,9 @@ static void cpmac_mc_transmit(void           *privatedata __attribute__ ((unused
                               mcfw_portset    portset,
                               struct sk_buff *skb) {
     struct net_device *p_dev;
+    t_cpphy_switch_config *switch_config;
     struct sk_buff *tskb;
-    unsigned short vid;
+    unsigned short vid = 0;
 
     /* TODO Right now global variables are used. This should change in the future */
 
@@ -671,15 +667,16 @@ static void cpmac_mc_transmit(void           *privatedata __attribute__ ((unused
     /* MC streams go to the LAN */
     skb->uniq_id &= 0xffffff;
     skb->uniq_id |= (CPPHY_PRIO_QUEUE_LAN << 24);
-    assert(portset <= AVM_CPMAC_MAX_PORTSET);
+
 #   if defined(CONFIG_ARCH_PUMA5)
-    vid = cpmac_global.cpphy[0].mdio.switch_config.map_portset_out[portset];
+    switch_config = &(cpmac_global.cpphy[0].mdio.switch_config);
 #   else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
-    {
-        cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
-        vid = cpmac_priv->cppi->mdio->switch_config.map_portset_out[portset];
-    }
+    switch_config = &(((cpmac_priv_t *) (netdev_priv(p_dev)))->cppi->mdio->switch_config);
 #   endif /*--- #else ---*/ /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
+
+    assert(portset <= AVM_CPMAC_MAX_PORTSET);
+    vid = switch_config->map_portset_out[portset];
+
     if(vid != 0) {
         if((tskb = __vlan_put_tag(skb, vid)) != 0) {
             cpmac_dev_queue_xmit(p_dev, tskb);
@@ -687,39 +684,37 @@ static void cpmac_mc_transmit(void           *privatedata __attribute__ ((unused
             dev_kfree_skb_any(skb);
         }
     } else {
-        cpmac_dev_queue_xmit(p_dev, skb);
-    }
-
-#if 0
-    if(cpmac_priv->cppi->mdio->switch_config.enable_vlan || (cpmac_priv->cppi->mdio->cpmac_switch == AVM_CPMAC_SWITCH_AR8216)) {
-        unsigned short tag;
-        int lastport = 0xff;
-        int port;
-        for(port = 0; port < 5; port++) {
-            if(mcfw_portset_port_is_in_set(&portset, port)) {
-                if(lastport != 0xff) {
-                    struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
-                    tag = cpmac_priv->cppi->mdio->switch_config.map_port_out[lastport];
-                    if(nskb && (nskb = __vlan_put_tag(nskb, tag)) != 0) {
-                        cpmac_dev_queue_xmit(p_dev, nskb);
+        if(switch_config->enable_vlan) {
+            unsigned short tag;
+            int lastport = 0xff;
+            int port;
+            for(port = 0; port <= 5; port++) {
+                if(mcfw_portset_port_is_in_set(&portset, port)) {
+                    if(lastport != 0xff) {
+                        struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
+                        /*--- tag = switch_config->map_portset_out[1 << (lastport + switch_config->external_port_offset)]; ---*/
+                        tag = switch_config->map_portset_out[1 << (lastport)];
+                        if(nskb && (nskb = __vlan_put_tag(nskb, tag)) != 0) {
+                            cpmac_dev_queue_xmit(p_dev, nskb);
+                        }
                     }
+                    lastport = port;
                 }
-                lastport = port;
             }
-        }
-        if(lastport != 0xff) {
-            tag = cpmac_priv->cppi->mdio->switch_config.map_port_out[lastport];
-            if((skb = __vlan_put_tag(skb, tag)) != 0) {
-                cpmac_dev_queue_xmit(p_dev, skb);
+            if(lastport != 0xff) {
+                /*--- tag = switch_config->map_portset_out[1 << (lastport + switch_config->external_port_offset)]; ---*/
+                tag = switch_config->map_portset_out[1 << (lastport)];
+                if((skb = __vlan_put_tag(skb, tag)) != 0) {
+                    cpmac_dev_queue_xmit(p_dev, skb);
+                }
+            } else {
+                DEB_ERR("cpmac_mc_transmit: no port in portset\n");
+                dev_kfree_skb_any(skb);
             }
         } else {
-            DEB_ERR("cpmac_mc_transmit: no port in portset\n");
-            dev_kfree_skb_any(skb);
+            cpmac_dev_queue_xmit(p_dev, skb);
         }
-    } else {
-        cpmac_dev_queue_xmit(p_dev, skb);
     }
-#   endif /*--- #if 0 ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\

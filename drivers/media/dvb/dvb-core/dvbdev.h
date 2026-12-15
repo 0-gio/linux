@@ -27,14 +27,11 @@
 #include <linux/poll.h>
 #include <linux/fs.h>
 #include <linux/list.h>
+#include <linux/smp_lock.h>
 
 #define DVB_MAJOR 212
 
-#if defined(CONFIG_DVB_MAX_ADAPTERS) && CONFIG_DVB_MAX_ADAPTERS > 0
-  #define DVB_MAX_ADAPTERS CONFIG_DVB_MAX_ADAPTERS
-#else
-  #define DVB_MAX_ADAPTERS 8
-#endif
+#define DVB_MAX_ADAPTERS 8
 
 #define DVB_UNSET (-1)
 
@@ -74,10 +71,9 @@ struct dvb_adapter {
 
 struct dvb_device {
 	struct list_head list_head;
-	const struct file_operations *fops;
+	struct file_operations *fops;
 	struct dvb_adapter *adapter;
 	int type;
-	int minor;
 	u32 id;
 
 	/* in theory, 'users' can vanish now,

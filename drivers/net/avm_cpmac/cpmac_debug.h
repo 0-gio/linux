@@ -24,6 +24,10 @@
 #undef  CPMAC_SCHED_PRIOQUEUE_DEBUG
 #undef  CPMAC_EXTERNAL_COMMAND_DEBUG /* Enable command to call test functions */
 
+/* Use regular debug work item */
+#undef  CPMAC_USE_DEBUG_WORK
+#define CPMAC_DEBUG_INTERVAL (1 * HZ)
+
 /* Use the following debug levels (these defines exist only in this file!) */
 #define CPMAC_USE_DEBUG_LEVEL_SUPPORT   1u
 #define CPMAC_USE_DEBUG_LEVEL_ERROR     1u

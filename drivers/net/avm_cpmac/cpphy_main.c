@@ -393,11 +393,13 @@ cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_d
 #   endif /*--- #else ---*/
 
     cpphy_global->cppi.TxPrioQueues.NumberOfPrioQueues = CPPHY_PRIO_QUEUES;
+    atomic_set(&cpphy_global->cppi.TxPrioQueues.SummedFree, 0);
 
     cpphy_global->cppi.NeededDMAtcbs = 0;
     for(i = 0; i < CPPHY_PRIO_QUEUES; i++) {
         cpphy_global->cppi.TxPrioQueues.q[i].MaxSize = CPPHY_MAX_TX_PRIO_QUEUE_SIZE / (i + 1);
         atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].Free, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
+        atomic_add(cpphy_global->cppi.TxPrioQueues.q[i].MaxSize, &cpphy_global->cppi.TxPrioQueues.SummedFree);
         cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree = CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR * cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
         atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree, cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree);
         cpphy_global->cppi.TxPrioQueues.q[i].Pause = 0;

@@ -52,7 +52,7 @@
 /*------------------------------------------------------------------------------------------*\
  * avm_led_profile.c
 \*------------------------------------------------------------------------------------------*/
-int avm_led_profile_init(unsigned int table_index, struct _avm_virt_led *V) {
+int avm_led_profile_init(unsigned int table_index, struct _avm_virt_led *V __attribute__((unused))) {
     switch(table_index) {
         case 0:  /* off */
             printk("[avm_led] profile_init: disable\n");
@@ -86,13 +86,13 @@ int avm_led_profile_init(unsigned int table_index, struct _avm_virt_led *V) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_led_profile_exit(int handle) {
+void avm_led_profile_exit(int handle __attribute__((unused))) {
     return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_led_profile_stop(int handle) {
+void avm_led_profile_stop(int handle __attribute__((unused))) {
     return;
 }
 
@@ -118,7 +118,7 @@ char *print_perfomance_counter_mode(unsigned int mode) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_led_profile_timer(unsigned long handle) {
+void avm_led_profile_timer(unsigned long handle __attribute__((unused))) {
     return;
 }
 
@@ -628,9 +628,9 @@ char *perfomance_counter_options[4][64] = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_led_profile_action(int handle, unsigned int trace_mask, unsigned int param2) {
+void avm_led_profile_action(int handle, unsigned int trace_mask, unsigned int param2 __attribute__((unused))) {
     /*--- extern struct _avm_profile_data **avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff); ---*/
-    unsigned int len, i, ii = 0;
+    unsigned int len, i;
     unsigned long timediff;
     static unsigned char Buffer[512], Symbols[256];
     static struct file *fp;
@@ -725,21 +725,13 @@ write_file:
             /*------------------------------------------------------------------------------*\
             \*------------------------------------------------------------------------------*/
             for(i = 0 ; i < len ; i++) {
-                unsigned int _addr;
                 unsigned int len;
-                char *_text;
                 char *description = "";
                 struct _avm_profile_data *data;
 
                 data = avm_simple_profiling_by_idx(i);
                 if(data == NULL) {
                     break;
-                }
-                /*--------------------------------------------------------------------------*\
-                \*------------------------------------------------------------------------------*/
-                if((data->type < avm_profile_data_type_free) || (data->type > avm_profile_data_type_func_end)) {
-                    printk("[profiling:%d] internal error data type %d unknown\n", i, data->type);
-                    continue;
                 }
 
                 /*--------------------------------------------------------------------------*\
@@ -767,8 +759,9 @@ write_file:
                 switch(data->type) {
                     case avm_profile_data_type_free:
                     case avm_profile_data_type_unknown:
+                        break;
                     default:
-                        /*--- printk("x"); ---*/
+                        printk("[profiling:%d] internal error data type %d unknown\n", i, data->type);
                         break;
                     case avm_profile_data_type_code_address_info:
                         sprint_symbol(Symbols, data->addr);
@@ -943,7 +936,7 @@ print_work_trace:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_led_profile_sync(int virt_led_handle) {
+void avm_led_profile_sync(int virt_led_handle __attribute__((unused))) {
     return;
 }
 
@@ -953,7 +946,7 @@ static void *profiler_DbgHandle;
 #define SKIP_NON_SPACE(a)   while(*(a) && ((*(a) != ' ') && (*(a) != '\t'))) (a)++ 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void cmdlineparse(char *cmdline, void *dummy) {
+static void cmdlineparse(char *cmdline, void *dummy __attribute__((unused))) {
     char *p = cmdline; 
     unsigned int  val;
     SKIP_SPACE(p);

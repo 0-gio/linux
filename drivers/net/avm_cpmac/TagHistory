@@ -1,6 +1,146 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.91-r1648-VID_Verw_neu-magpie_MTU_1500
+| Erzeugt mit SVN-Tagger Version 3.85.
++----------------------------------------------------------------------+
+6360:
+  - Entferne MTU-Sonderbehandlung fuer den magpie. Die MTU ist nur fuer IP
+    relevant, doch findet ueber das magpie-Device nur Kommunikation mit dem
+    Geraet statt. Die IP-Fragmentierung ist an anderer Stelle und orientiert
+    sich nicht an dem magpie-MTU-Wert. Somit ist eine MTU von 1950 unnoetig und
+    kann an anderer Stelle zu Problemen fuehren. Sie wird nun wieder auf den
+    Wert des zugrunde liegenden Devices cpmac0 gesetzt, wo sie auf 1500 steht.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.90-r1617-VID_Verw_neu-UR8_Aenderungen_QS
+| Erzeugt mit SVN-Tagger Version 3.83.
++----------------------------------------------------------------------+
+UR8:
+    - Fix: Nach 1.108.1.89 gab es Fehler und Abstuerze im Sendepfad
+    - Change: LAN-Tx-Haenger-Erkennung wieder vereinfacht
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.89-r1600-VID_Verw_neu-UR8_Aenderungen
+| Erzeugt mit SVN-Tagger Version 3.82.
++----------------------------------------------------------------------+
+UR8:
+  - Fix: cpmac0: tx_queue_len = 0 wird jetzt wirklich gesetzt
+  - Change: LAN Tx-Haenger-Erkennung etwas veraendert
+  - Change: Tx-DMA-Queue-Handling veraendert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.88-r1581-VID_Verw_neu-AVM_PA
+| Erzeugt mit SVN-Tagger Version 3.79.
++----------------------------------------------------------------------+
+
+Fix - Ikanos/Vitesse-Fix fuer 10 MBit/s bei der 7340 aus dem Branch uebernommen.
+Fix - TL5957: 7390: keine Durchsatzanzeige im Onlinemonitor/-Zaehler/F!DSL
+                    bei Zugang via LAN.
+      Benoetigt KERNEL Tag 7.262 (2.6.28) bzw. 8.80 (2.6.32).
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.87-r1513-VID_Verw_neu-UR8_AVM_PA_Optimierung
+| Erzeugt mit SVN-Tagger Version 3.78.
++----------------------------------------------------------------------+
+- UR8: Beim Paketempfang das Entfernen von VLAN-Tags erst nach dem Aufruf des
+       AVM_PA durchfuehren, um ggf. den AVM_PA die Aufgabe erledigen zu lassen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.86-r1497-VID_Verw_neu-Fix_locaL_bh_enable
+| Erzeugt mit SVN-Tagger Version 3.78.
++----------------------------------------------------------------------+
+- Wenn die wan_receive-Funktion vom kdsld registriert wird, sind die IRQs
+  abgeschaltet. local_bh_enable und local_bh_disable werden in diesem Fall weg
+  gelassen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.85-r1486-VID_Verw_neu-Warning_beseitigt
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+IKS: Warning beseitigt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.84-r1480-VID_Verw_neu-AVM_PA
+| Erzeugt mit SVN-Tagger Version 3.74.
++----------------------------------------------------------------------+
+
+AVM_PA: Aufruf von avm_pa_dev_vpid_snoop_transmit() fehlte.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.83-r1429-VID_Verw_neu-eth_maxspeed
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+- maxspeed-Information fuer die GUI als Event hochreichen
+
+  (benoetigt mindestens Sammeltreiber 1.26.1.78)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.82-r1416-VID_Verw_neu-AVM_PA_7340
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+AVM_PA: VPID fuer eth* bei 7340 registrieren.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/1.108.1.81-r1413-VID_Verw_neu-Fix_Special_Multicast
+| Erzeugt mit SVN-Tagger Version 3.74.
++----------------------------------------------------------------------+
+- Fix: Multicast ueber Devices hinweg (im special mode) funktioniert jetzt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.80-r1399-VID_Verw_neu-Fix_Speed_Aushandlungen
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+Alle Gigabit-Geraete mit Ethernetbremse ("Green Eco"):
+- Fix: In vielen Konstellationen war nur Gigabit fullduplex, nicht aber
+       halfduplex moeglich
+
+PHY11G (z.B. 6320):
+- Fix: Bei Umschaltung des Powermodes (Gigabit ja/nein) konnte die Faehigkeit
+       weniger als Gigabit auszuhandeln, verloren gehen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.79-r1387-VID_Verw_neu-Magpie_Paketpriorisierung
+| Erzeugt mit SVN-Tagger Version 3.72.
++----------------------------------------------------------------------+
+Puma:
+    - Code zur Priorisierung des Magpie-Traffics an die CPU nach
+      Atheros-Vorschlaegen korrigiert
+
+AR8226:
+    - Switchcounter-Abfrage korrigiert
+
+Generell:
+    - AVM Packet Accelerator Support (durch #ifdef gekapselt) integriert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.78-r1363-VID_Verw_neu-AR8226_Multicast_Fix
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+- Fix: Weitere Unterschiede AR8216/AR8226 betrachtet und insbesondere
+       Multicasting-Support korrigiert.
+- Fix: Link-Details koennten nicht stimmen, wenn bei bestehendem Link die
+       Geschwindigkeit modifiziert wird.
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.108.1.77-r1354-VID_Verw_neu-Puma_QueueMgmtFix
 | Erzeugt mit SVN-Tagger Version 3.67.
 +----------------------------------------------------------------------+

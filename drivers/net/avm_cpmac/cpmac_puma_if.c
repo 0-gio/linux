@@ -338,6 +338,10 @@ void cpmac_puma_if_rx(struct sk_buff *skb) {
         /* TODO Count the dropped packets */
         return;
     }
+#   ifdef CONFIG_AVM_PA
+    if(avm_pa_dev_receive(AVM_PA_DEVINFO(puma_cpmac_priv.owner), skb) == 0)
+        return; /* skb accelerated */
+#   endif /*--- #ifdef CONFIG_AVM_PA ---*/
     if(mdio->f->get_phy_port) {
         port = mdio->f->get_phy_port(mdio, skb);
         if(port == 100) {
@@ -373,7 +377,7 @@ void cpmac_puma_if_rx(struct sk_buff *skb) {
         } else {
             skb->dev = puma_cpmac_priv.owner;
         }
-        DEB_TRC("[%s] p%u - dev %u (%p) (%s): %u %*pB ... \n", 
+        DEB_DEBUG("[%s] p%u - dev %u (%p) (%s): %u %*pB ... \n", 
         __FUNCTION__,
         port, 
         mdio->switch_config.map_port_to_dev[port],

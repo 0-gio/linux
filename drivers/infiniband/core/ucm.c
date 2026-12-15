@@ -38,7 +38,6 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/poll.h>
-#include <linux/sched.h>
 #include <linux/file.h>
 #include <linux/mount.h>
 #include <linux/cdev.h>
@@ -1267,7 +1266,8 @@ static void ib_ucm_add_one(struct ib_device *device)
 	ucm_dev->dev.parent = device->dma_device;
 	ucm_dev->dev.devt = ucm_dev->cdev.dev;
 	ucm_dev->dev.release = ib_ucm_release_dev;
-	dev_set_name(&ucm_dev->dev, "ucm%d", ucm_dev->devnum);
+	snprintf(ucm_dev->dev.bus_id, BUS_ID_SIZE, "ucm%d",
+		 ucm_dev->devnum);
 	if (device_register(&ucm_dev->dev))
 		goto err_cdev;
 

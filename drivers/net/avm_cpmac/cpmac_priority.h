@@ -121,8 +121,9 @@ typedef struct {
 } cpphy_tcb_queue_t;
 
 typedef struct {
-  unsigned int NumberOfPrioQueues;
-  cpphy_tcb_queue_t q[CPPHY_PRIO_QUEUES];
+    unsigned int      NumberOfPrioQueues;
+    atomic_t          SummedFree;
+    cpphy_tcb_queue_t q[CPPHY_PRIO_QUEUES];
 } cpphy_tcb_prio_queues_t;
 
 #endif /*--- #ifndef _CPMAC_PRIORITY_H ---*/

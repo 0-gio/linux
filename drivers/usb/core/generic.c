@@ -25,6 +25,7 @@
 #include <linux/avm_power.h>
 #endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
+
 static inline const char *plural(int n)
 {
 	return (n == 1 ? "" : "s");
@@ -107,7 +108,9 @@ int usb_choose_configuration(struct usb_device *udev)
 		}
 
 #if defined(CONFIG_AVM_POWERMETER)
+
 		if (udev->level == 1) {
+
 			unsigned nextmA = (c->desc.bMaxPower * 2);
 
 			/* A device should display at least 100 mA in AVM_POWERMETER */
@@ -127,8 +130,14 @@ int usb_choose_configuration(struct usb_device *udev)
 				} else
 #endif // CONFIG_AR9
 				{
-					unsigned avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-					printk (KERN_INFO "Bus#%u: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+					unsigned avm_powerdevice;
+#if defined (CONFIG_FUSIV_VX180) || defined (CONFIG_MACH_AR934x) 
+					avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+#else
+					avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+#endif
 					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 				}
 			}
@@ -153,7 +162,7 @@ int usb_choose_configuration(struct usb_device *udev)
 		 * than a vendor-specific driver. */
 		else if (udev->descriptor.bDeviceClass !=
 						USB_CLASS_VENDOR_SPEC &&
-				(desc && desc->bInterfaceClass !=
+				(!desc || desc->bInterfaceClass !=
 						USB_CLASS_VENDOR_SPEC)) {
 			best = c;
 			break;
@@ -191,11 +200,9 @@ static int generic_probe(struct usb_device *udev)
 	/* Choose and set the configuration.  This registers the interfaces
 	 * with the driver core and lets interface drivers bind to them.
 	 */
-	if (usb_device_is_owned(udev))
-		;		/* Don't configure if the device is owned */
-	else if (udev->authorized == 0)
+	if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if 1 /* == 20101129 AVM/WK Extension  == */
+#if 1 /* == 20111018 AVM/WK Extension  == */
 	else if (udev->noprobe)
 		dev_err(&udev->dev, "Probing is disabled for this device\n");
 #endif
@@ -239,18 +246,18 @@ static int generic_suspend(struct usb_device *udev, pm_message_t msg)
 	 * interfaces manually by doing a bus (or "global") suspend.
 	 */
 	if (!udev->parent)
-		rc = hcd_bus_suspend(udev, msg);
+		rc = hcd_bus_suspend(udev);
 
 	/* Non-root devices don't need to do anything for FREEZE or PRETHAW */
 	else if (msg.event == PM_EVENT_FREEZE || msg.event == PM_EVENT_PRETHAW)
 		rc = 0;
 	else
-		rc = usb_port_suspend(udev, msg);
+		rc = usb_port_suspend(udev);
 
 	return rc;
 }
 
-static int generic_resume(struct usb_device *udev, pm_message_t msg)
+static int generic_resume(struct usb_device *udev)
 {
 	int rc;
 
@@ -260,9 +267,9 @@ static int generic_resume(struct usb_device *udev, pm_message_t msg)
 	 * interfaces manually by doing a bus (or "global") resume.
 	 */
 	if (!udev->parent)
-		rc = hcd_bus_resume(udev, msg);
+		rc = hcd_bus_resume(udev);
 	else
-		rc = usb_port_resume(udev, msg);
+		rc = usb_port_resume(udev);
 	return rc;
 }
 

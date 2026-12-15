@@ -16,18 +16,11 @@
 #endif
 
 
-/*--- #define DEBUG_PROM_INIT ---*/
-
-#if defined(DEBUG_PROM_INIT)
-	#define PROM_PRINTK(...) printk(__VA_ARGS__)
-#else
-	#define PROM_PRINTK(...)
-#endif
-
+#define DEBUG_PROM_INIT
 
 #if defined(CONFIG_ARCH_PUMA5)
 #warning: todo ? prom_getenv in arch/arm/kernel/setup.c ?!
-#else 
+#else /*--- #if defined(CONFIG_MACH_FUSIV) ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define prom_envp(index) ((char *)(long)_prom_envp[(index)])
@@ -36,7 +29,8 @@ static char env_buffer[2048];
 static char *_local_envp[64 * 2];
 int *_prom_envp;
 
-void __init env_init(int *fw_arg2, enum _env_location env_location) {
+void __init env_init(int *fw_arg2, enum _env_location env_location)
+{
     unsigned int i;
     char *p;
     static unsigned int once = 0;
@@ -44,20 +38,29 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
         return;
     once = 1;
 
-    _prom_envp = fw_arg2;
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_MACH_ATHEROS)
-    PROM_PRINTK("[prom_init] 0\n");
+	_prom_envp = fw_arg2;
+
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(DEBUG_PROM_INIT)
+    prom_printf("[prom_init] 0\n");
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
 #else
-    PROM_PRINTK("[prom_init] 0x%p\n", _prom_envp);
-    PROM_PRINTK("[prom_init] 0x%p [0]\n", _prom_envp[0]);
-    PROM_PRINTK("[prom_init] 0x%p [1]\n", _prom_envp[1]);
-    PROM_PRINTK("[prom_init] 0x%p [2]\n", _prom_envp[2]);
+#if defined(DEBUG_PROM_INIT)
+    printk("[prom_init] 0x%p\n", _prom_envp);
+    printk("[prom_init] 0x%p [0]\n", _prom_envp[0]);
+    printk("[prom_init] 0x%p [1]\n", _prom_envp[1]);
+    printk("[prom_init] 0x%p [2]\n", _prom_envp[2]);
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
     if(((_prom_envp[1] & 0xC0000000) == 0x80000000) && ((_prom_envp[2] & 0xC0000000) == 0x80000000)) {
-        PROM_PRINTK("[prom_init] switch to ram location\n");
+#if defined(DEBUG_PROM_INIT)
+        printk("[prom_init] switch to ram location\n");
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
         env_location = ENV_LOCATION_PHY_RAM;
     } else {
-        PROM_PRINTK("[prom_init] switch to flash location\n");
+#if defined(DEBUG_PROM_INIT)
+        printk("[prom_init] switch to flash location\n");
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
         env_location = ENV_LOCATION_FLASH;
     }
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
@@ -71,15 +74,15 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
     \*--------------------------------------------------------------------------------------*/
     for(i = 0 ; _prom_envp && _prom_envp[i] && _prom_envp[i + 1] ; i += 2) {
 #if defined(DEBUG_PROM_INIT)
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) || defined(CONFIG_MACH_ATHEROS)
-        PROM_PRINTK("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)_prom_envp[i], (char *)_prom_envp[i + 1]);
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+        prom_printf("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)_prom_envp[i], (char *)_prom_envp[i + 1]);
 #else
         switch(env_location) {
             case ENV_LOCATION_FLASH:
-                PROM_PRINTK("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)phys_to_virt(_prom_envp[i]), (char *)EMIF_ADDRESS(_prom_envp[i + 1]));
+                printk("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)phys_to_virt(_prom_envp[i]), (char *)EMIF_ADDRESS(_prom_envp[i + 1]));
                 break;
             case ENV_LOCATION_PHY_RAM:
-                PROM_PRINTK("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)phys_to_virt(_prom_envp[i]), (char *)phys_to_virt(_prom_envp[i + 1]));
+                printk("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)phys_to_virt(_prom_envp[i]), (char *)phys_to_virt(_prom_envp[i + 1]));
                 break;
         }
 #endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
@@ -87,7 +90,7 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
         _local_envp[i] = p;
         strcat(p, (char *)phys_to_virt(_prom_envp[i]));
         p += strlen((char *)phys_to_virt(_prom_envp[i])) + 1;
-        while((unsigned int)p & 0x3)  /*--- align auf naechstes wort ---*/
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
             *p++ = '\0';
 
         _local_envp[i + 1] = p;
@@ -105,7 +108,7 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
                 p += strlen((char *)(_prom_envp[i + 1])) + 1;
                 break;
         }
-        while((unsigned int)p & 0x3)  /*--- align auf naechstes wort ---*/
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
             *p++ = '\0';
     }
     _local_envp[i] = NULL;
@@ -117,30 +120,29 @@ void __init env_init(int *fw_arg2, enum _env_location env_location) {
 \*------------------------------------------------------------------------------------------*/
 char *prom_getenv(char *envname)
 {
-    /*
-     * Return a pointer to the given environment variable.
-     * In 64-bit mode: we're using 64-bit pointers, but all pointers
-     * in the PROM structures are only 32-bit, so we need some
-     * workarounds, if we are running in 64-bit mode.
-     */
-    int i, index=0;
+	/*
+	 * Return a pointer to the given environment variable.
+	 * In 64-bit mode: we're using 64-bit pointers, but all pointers
+	 * in the PROM structures are only 32-bit, so we need some
+	 * workarounds, if we are running in 64-bit mode.
+	 */
+	int i, index=0;
 
     if(!_prom_envp)
         return NULL;
 
-    i = strlen(envname);
+	i = strlen(envname);
 
-    while (prom_envp(index)) {
-        if(strncmp(envname, prom_envp(index), i) == 0) {
-            return (prom_envp(index+1));
-        }
-        index += 2;
-    }
+	while (prom_envp(index)) {
+		if(strncmp(envname, prom_envp(index), i) == 0) {
+			return (prom_envp(index+1));
+		}
+		index += 2;
+	}
 
-    return NULL;
+	return NULL;
 }
 
 EXPORT_SYMBOL(prom_getenv);
 
-#endif
-
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MACH_FUSIV) ---*/

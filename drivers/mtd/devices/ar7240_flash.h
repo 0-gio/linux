@@ -23,7 +23,7 @@
 
 #define AR7240_FLASH_MAX_BANKS  1
 
-#define display(_x)     ath_reg_wr_nf(0x18040008, (_x))
+#define display(_x)     ar7240_reg_wr_nf(0x18040008, (_x))
 
 /*
  * primitives
@@ -34,26 +34,26 @@
 #define ar7240_spi_bit_banger(_byte)  do {        \
     int _i;                                      \
     for(_i = 0; _i < 8; _i++) {                    \
-        ath_reg_wr_nf(ATH_SPI_WRITE,      \
+        ar7240_reg_wr_nf(AR7240_SPI_WRITE,      \
                         AR7240_SPI_CE_LOW | ar7240_be_msb(_byte, _i));  \
-        ath_reg_wr_nf(ATH_SPI_WRITE,      \
+        ar7240_reg_wr_nf(AR7240_SPI_WRITE,      \
                         AR7240_SPI_CE_HIGH | ar7240_be_msb(_byte, _i)); \
     }       \
 }while(0);
 
 #define ar7240_spi_go() do {        \
-    ath_reg_wr_nf(ATH_SPI_WRITE, AR7240_SPI_CE_LOW); \
-    ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CS_DIS); \
+    ar7240_reg_wr_nf(AR7240_SPI_WRITE, AR7240_SPI_CE_LOW); \
+    ar7240_reg_wr_nf(AR7240_SPI_WRITE, AR7240_SPI_CS_DIS); \
 }while(0);
 
 
-#define ar7240_spi_send_addr(__a) do {				\
-	ar7240_spi_bit_banger(((__a & 0xff0000) >> 16));	\
-	ar7240_spi_bit_banger(((__a & 0x00ff00) >> 8));		\
-	ar7240_spi_bit_banger(__a & 0x0000ff);			\
+#define ar7240_spi_send_addr(_addr) do {                    \
+    ar7240_spi_bit_banger(((addr & 0xff0000) >> 16));                 \
+    ar7240_spi_bit_banger(((addr & 0x00ff00) >> 8));                 \
+    ar7240_spi_bit_banger(addr & 0x0000ff);                 \
 }while(0);
 
 #define ar7240_spi_delay_8()    ar7240_spi_bit_banger(0)
-#define ar7240_spi_done()       ath_reg_wr(ATH_SPI_FS, 0)
+#define ar7240_spi_done()       ar7240_reg_wr(AR7240_SPI_FS, 0)
 
 #endif /*_AR7240_SPI_H*/

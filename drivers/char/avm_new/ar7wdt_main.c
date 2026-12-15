@@ -594,7 +594,7 @@ static int cmp_wdt_name(char *name) {
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-void show_page_statistic(int now) {
+void show_page_statistic(int now __attribute__((unused))) {
 #ifdef CONFIG_VM_EVENT_COUNTERS
     static int lastjiffies;
     int tdiff =  (jiffies - lastjiffies);
@@ -732,7 +732,13 @@ static int watchdog_task_list(int notrigger_handle) {
 	unsigned long flags, page_faults;
     int handle, delayed = 0;
     unsigned int handle_mask = 0;
-    
+	siginfo_t info;
+
+	info.si_signo = SIGBUS;
+	info.si_errno = ETIME;
+	info.si_code  = BUS_OBJERR;
+	info.si_addr  = (void *)0xEBADEBAD;
+
 	read_lock_irqsave(&tasklist_lock, flags);
 
     /*--- __printk("utime_sum: %lld unorm %d\n", utime_sum, unorm); ---*/
@@ -778,11 +784,8 @@ static int watchdog_task_list(int notrigger_handle) {
         }
         if((notrigger_handle == handle) && (delayed == 0)) {
             delayed = 1;
-            __printk(KERN_EMERG "  force SIGBUS for %s (pid= %d)\n", parent->comm, parent->pid);
-            force_sig(SIGBUS, parent);
-            if(parent != current) {
-                delayed++;
-            }
+            __printk(KERN_EMERG " force SIGBUS for %s (pid= %d)\n", parent->comm, parent->pid);
+            force_sig_info(SIGBUS, &info, parent);
         }
 	} while_each_thread(g, p);
 
@@ -794,10 +797,6 @@ static int watchdog_task_list(int notrigger_handle) {
                                      human_timediff(txtbuf[1], ar7wdt_data.appl[handle].avg_trigger, 0));
             }
         }
-    }
-    if(((delayed == 0) || (delayed >= 2)) && (current->pid > 1)) {
-        __printk(KERN_EMERG "  ... and force SIGBUS for current: %s (pid= %d)\n", current->comm, current->pid);
-        force_sig(SIGBUS, current);
     }
 	read_unlock_irqrestore(&tasklist_lock, flags);
     return delayed;
@@ -851,9 +850,6 @@ int AVM_WATCHDOG_reboot(int handle) {
         }
 #endif
 #ifdef CONFIG_SCHEDSTATS
-        if (ar7wdt_no_reboot == 0) {
-            restore_printk();
-        }
         if (ar7wdt_no_reboot == 1) {
 #if KERNEL_VERSION(2, 6, 19) >= LINUX_VERSION_CODE
             show_sched_stats();
@@ -920,7 +916,6 @@ int AVM_WATCHDOG_reboot(int handle) {
                 PanicTimer.function = panic_function;
                 PanicTimer.expires  = jiffies + HZ * 5;
                 add_timer(&PanicTimer);
-                restore_printk();
                 return 0;
             } else {
                 panic("ar7wdt_hw_reboot: watchdog expired\n");

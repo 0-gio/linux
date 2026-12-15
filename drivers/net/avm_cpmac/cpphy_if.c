@@ -114,6 +114,51 @@ cpphy_tcb_t *cpphy_if_alloc_tcb(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+static void cpphy_if_tx_stop_queue(cpphy_cppi_t *cppi) {
+    t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
+    unsigned char dev_num;
+
+    local_irq_disable();
+    for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
+        if(!netif_queue_stopped(switch_config->device[dev_num].net_device)) {
+            DEB_TRC("[%s] Stopping queue for device '%s'\n", __FUNCTION__,
+                    switch_config->device[dev_num].net_device->name);
+            netif_stop_queue(switch_config->device[dev_num].net_device);
+        }
+    }
+    DEB_TRC("[%s] Stopping tx queue\n", __FUNCTION__);
+    netif_stop_queue(cppi->cpmac_priv->owner);
+    local_irq_enable();
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpphy_if_tx_restart_queue(cpphy_cppi_t *cppi) {
+    local_irq_disable();
+    if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
+        if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
+            t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
+            unsigned char dev_num;
+
+            DEB_TRC("[%s] Starting tx queue\n", __FUNCTION__);
+            netif_start_queue(cppi->cpmac_priv->owner);
+            for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
+                if(   netif_carrier_ok(switch_config->device[dev_num].net_device)
+                        && netif_queue_stopped(switch_config->device[dev_num].net_device)) {
+                    DEB_TRC("[%s] Restarting queue for device '%s'\n", __FUNCTION__,
+                            switch_config->device[dev_num].net_device->name);
+                    netif_start_queue(switch_config->device[dev_num].net_device);
+                }
+            }
+        }
+    }
+    local_irq_enable();
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           struct sk_buff *skb,
                           unsigned int status) {
@@ -151,23 +196,7 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     /* Wakeup of queue should be here, if there is more than one caller of this function */
 
     if(enough_free) {
-        if(netif_carrier_ok(cppi->cpmac_priv->owner)) {
-            if(netif_queue_stopped(cppi->cpmac_priv->owner)) {
-                t_cpphy_switch_config *switch_config = &cppi->mdio->switch_config; 
-                unsigned char dev_num;
-
-                DEB_TRC("[%s] Starting tx queue\n", __FUNCTION__);
-                netif_start_queue(cppi->cpmac_priv->owner);
-                for(dev_num = 0; dev_num < switch_config->devices; dev_num++) {
-                    if(   netif_carrier_ok(switch_config->device[dev_num].net_device)
-                       && netif_queue_stopped(switch_config->device[dev_num].net_device)) {
-                        DEB_TRC("[%s] Restarting queue for device '%s'\n", __FUNCTION__,
-                                switch_config->device[dev_num].net_device->name);
-                        netif_start_queue(switch_config->device[dev_num].net_device);
-                    }
-                }
-            }
-        }
+        cpphy_if_tx_restart_queue(cppi);
         cpphy_if_data_from_queues(cppi);
     }
 }
@@ -216,7 +245,8 @@ void cpphy_if_gc_tx_queue(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
+inline void cpphy_if_tcb_enqueue(cpphy_cppi_t *cppi, unsigned char priority, cpphy_tcb_t *tcb) {
+    cpphy_tcb_queue_t *queue = &cppi->TxPrioQueues.q[priority];
     unsigned long flags;
 
     spin_lock_irqsave(&queue->lock, flags);
@@ -229,13 +259,15 @@ inline void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb) {
         queue->First = tcb;
     }
     atomic_dec(&queue->Free);
+    atomic_dec(&cppi->TxPrioQueues.SummedFree);
 	spin_unlock_irqrestore(&queue->lock, flags);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
+static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_cppi_t *cppi, unsigned char priority) {
+    cpphy_tcb_queue_t *queue = &cppi->TxPrioQueues.q[priority];
     cpphy_tcb_t *tcb;
     unsigned long flags;
 
@@ -243,6 +275,7 @@ static inline cpphy_tcb_t *cpphy_if_tcb_dequeue(cpphy_tcb_queue_t *queue) {
     tcb = (cpphy_tcb_t *) queue->First;
     if(queue->First != NULL) {
         queue->First = queue->First->Next;
+        atomic_inc(&cppi->TxPrioQueues.SummedFree);
         atomic_inc(&queue->Free);
     }
     if(queue->First == NULL) {
@@ -323,7 +356,7 @@ unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tc
             DEB_TRC("[%s] Need to switch tagging\n", __FUNCTION__);
             /* Need to change the keep_tagging setting */
             if(   (unsigned int) atomic_read(&cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].DMAFree) 
-                    != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
+               != cppi->TxPrioQueues.q[CPPHY_PRIO_QUEUE_WAN].MaxDMAFree) {
                 /* Wait until there are no more WAN packets in *\
                  * the DMA queue before the tagging can be     *
                  \* switched.                                   */
@@ -349,7 +382,7 @@ unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tc
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     cpphy_tcb_t *tcb;
-    unsigned int priority, count, all_queues_full;
+    unsigned int priority, count;
 
     if(atomic_add_return(1, &cppi->dequeue_running) != 1) {
         DEB_ERR("[%s] conflict\n", __FUNCTION__); /* FIXME */
@@ -359,22 +392,26 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
     /* Part 2: Find next skb from appropriate queue and send it */
     for( ;; ) {
         count = 0;
-        all_queues_full = 1;
 
         for(priority = 0; priority < CPPHY_PRIO_QUEUES; priority++) {
             if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == (int) cppi->TxPrioQueues.q[priority].MaxSize) {
-                all_queues_full = 0;
                 continue; /* TxPrioQueue is empty */
             }
             if(atomic_read(&cppi->TxPrioQueues.q[priority].DMAFree) <= 0) {
-                /*--- DEB_TRC("DMA queue full\n"); ---*/
+                DEB_DEBUG("[%s] DMA queue %u full\n", __FUNCTION__, priority);
+                /* Always stopping the whole cpmac0 queue when one priority
+                 * queue is full is a problem, because that would prevent
+                 * traffic for the other priority queue.
+                 * As the main reason for the stop_queue is detecting the UR8
+                 * LAN tx hangup, this is only done when the current priority
+                 * queue is full and no packets have been completed by the UR8
+                 * hardware. */
                 if(time_after(jiffies, cppi->TxLastCompleted + CPMAC_TX_TIMEOUT)) {
                     DEB_TRC("[%s] Queue %u full, completion outstanding. Stopping tx queue.\n", __FUNCTION__, priority);
-                    netif_stop_queue(cppi->cpmac_priv->owner);
+                    cpphy_if_tx_stop_queue(cppi);
                 }
                 continue;
             }
-            all_queues_full = 0;
             count++;
             if(!cppi->TxPrioQueues.q[priority].Pause) {
                 tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[priority].First;
@@ -387,7 +424,7 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
                     }
                 }
 
-                tcb = cpphy_if_tcb_dequeue(&cppi->TxPrioQueues.q[priority]);
+                tcb = cpphy_if_tcb_dequeue(cppi, priority);
                 if(tcb != NULL) {
                     atomic_dec(&cppi->TxPrioQueues.q[priority].DMAFree);
 #                   ifdef CPMAC_DMA_TX_PRIOQUEUE_DEBUG
@@ -406,10 +443,6 @@ void cpphy_if_data_from_queues(cpphy_cppi_t *cppi) {
                 assert(cppi->TxPrioQueues.q[priority].Pause <= cppi->TxPrioQueues.q[priority].PauseInit);
                 cppi->TxPrioQueues.q[priority].Pause--;
             }
-        }
-        if(all_queues_full) {
-            DEB_TRC("[%s] All queues full. Stopping tx queue.\n", __FUNCTION__);
-            netif_stop_queue(cppi->cpmac_priv->owner);
         }
         if((count == 0) && (atomic_sub_return(1, &cppi->dequeue_running) == 0)) {
             break;
@@ -489,7 +522,7 @@ cpmac_err_t cpphy_if_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff *
     tcb->skb      = skb;
 
     /* Enqueue tcb to the corresponding priority queue */
-    cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
+    cpphy_if_tcb_enqueue(cppi, priority, tcb);
     cppi->TxPrioQueues.q[priority].BytesEnqueued += skb->len;
     cpphy_if_data_from_queues(cppi);
 
@@ -568,9 +601,17 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
             ret = (cpmac_err_t) cpmac_global.ports;
             break;
         case CPMAC_CONTROL_REQ_GENERIC_CONFIG:
-            va_start(param, control);
-            ret = cpphy_switch_ioctl(mdio, va_arg(param, void *));
-            va_end(param);
+            {
+                void *ioctl_struct;
+                struct avm_cpmac_ioctl_struct avm_ioctl;
+
+                va_start(param, control);
+                ioctl_struct = va_arg(param, void *);
+                copy_from_user((void *) &avm_ioctl, ioctl_struct, sizeof(struct avm_cpmac_ioctl_struct));
+                ret = cpphy_switch_ioctl(mdio, &avm_ioctl);
+                copy_to_user(ioctl_struct, (void *) &avm_ioctl, sizeof(struct avm_cpmac_ioctl_struct));
+                va_end(param);
+            }
             break;
         default:
             DEB_INFO("[%s] unhandled control %u\n", __FUNCTION__, control);

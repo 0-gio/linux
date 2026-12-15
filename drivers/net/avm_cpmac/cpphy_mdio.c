@@ -661,14 +661,30 @@ void cpphy_mdio_init_vitesse(cpphy_mdio_t *mdio) {
     unsigned short port = 1 - mdio->inst;
     DEB_INFOTRC("[%s] PHY %u\n", __FUNCTION__, port);
     cpmac_global.power.port_on[port] = 1;
-}
 
+#define GIG_PORT0_BASE   0xb9110000
+#define GIG_PORT1_BASE   0xb9150000
+#define PORT_CFG_OFF     0x880
+
+    /*--- nicht schön aber selten fix 10MBit Problem ---*/
+    if (port) {
+        *(volatile unsigned int *)(GIG_PORT1_BASE + PORT_CFG_OFF) &= ~(0x7<<9);
+        *(volatile unsigned int *)(GIG_PORT1_BASE + PORT_CFG_OFF) |=  (0x4<<9);
+    } else {
+        *(volatile unsigned int *)(GIG_PORT0_BASE + PORT_CFG_OFF) &= ~(0x7<<9);
+        *(volatile unsigned int *)(GIG_PORT0_BASE + PORT_CFG_OFF) |=  (0x4<<9);
+    }
+}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio) {
     unsigned short link = 0;
     unsigned char port = mdio->phy_num; /* TODO */
+#   if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5)
+    unsigned char speed = 0, fullduplex = 0;
+    unsigned int status = 0;
+#   endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5) ---*/
 
     DEB_TRC("[%s] Check link port %u (PHY number %u)\n", __FUNCTION__, port, mdio->phy_num);
 
@@ -677,10 +693,8 @@ unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio) {
         link = 0;
         DEB_TRC("[%s] Port %u is powered down\n", __FUNCTION__, port);
     } else {
-        unsigned int status = 0;
-        unsigned char speed = 0, fullduplex = 0;
-
         link = (mdio_read(mdio, port, 0x01) >> 2) & 0x1;
+#       if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5)
         if(link == 1) {
             /* Check real time link information */
             status = mdio_read(mdio, port, 0x18);
@@ -695,6 +709,7 @@ unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio) {
         DEB_DEBUG("[%s] Port %u is %s linked %s (0x1c = %#x)\n", 
                   __FUNCTION__, port, link ? "" : "not", 
                   fullduplex ? "FD" : "HD", status);
+#       endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5) ---*/
     }
     mdio->linked =   (mdio->linked & ~(1 << port))
                    | (link << port);
@@ -711,9 +726,7 @@ unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 unsigned int cpphy_mdio_check_link_vitesse(cpphy_mdio_t *mdio) {
     unsigned short link = 0, port = 1 - mdio->inst;
-#   if defined(CONFIG_FUSIV_VX180)
     unsigned char fullduplex = 0;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
     DEB_DEBUG("[%s] Check link port %u (PHY nummer %u)\n", __FUNCTION__, port, mdio->phy_num);
 
@@ -733,15 +746,25 @@ unsigned int cpphy_mdio_check_link_vitesse(cpphy_mdio_t *mdio) {
         if(link) {
             status = mdio_read(&cpmac_global.cpphy[0].mdio, mdio->phy_num, 0x1c);
             speed = (status >> 3) & 0x3;
-            if(speed == 0) { /* FIXME */
-                DEB_WARN("[%s] 10 MBit/s does not work yet!\n", __FUNCTION__);
+            switch(speed) {
+                case 0:
+                    speed = avm_event_ethernet_speed_10M;
+                    break;
+                case 1:
+                    speed = avm_event_ethernet_speed_100M;
+                    break;
+                case 2:
+                    speed = avm_event_ethernet_speed_1G;
+                    break;
+                default:
+                    DEB_ERR("[%s] Illegal speed value %u from port %u!\n", __FUNCTION__, speed, port);
+                    return mdio->linked;
             }
+            fullduplex = (status >> 5) & 0x1;
+            cpmac_global.event_data.port[port].speed = speed;
+            cpmac_global.event_data.port[port].fullduplex = fullduplex;
 #           if defined(CONFIG_FUSIV_VX180)
-            {
-                fullduplex = (status >> 5) & 0x1;
-                assert(mdio->cpmac_priv->fusiv.set_port_speed);
-                mdio->cpmac_priv->fusiv.set_port_speed(1 - port, speed, fullduplex);
-            }
+            cpmac_fusiv_set_port_speed(1 - port, speed, fullduplex);
 #           endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
         }
         /*--- DEB_TRC("[%s] Port %u is %s linked %s (0x1c = %#x)\n", ---*/ 

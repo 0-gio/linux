@@ -39,7 +39,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
 
     /*-------------------------------------------------------------------------------------*\
-     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelÃ¶scht
+     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
@@ -119,6 +119,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
     FLASH_FS_ID_PROV_TEL_FONCTRL  = 0x003F,   /*--- /var/flash/provider-default/fonctrl ---*/
     FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
+    FLASH_FS_ID_TAM_CONFIG        = 0x0091,     /*--- /var/flash/tamconf ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
@@ -189,11 +190,12 @@ enum _tffs_id {
     FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
     FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
     FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
+    FLASH_FS_ID_FEATOVLCFG          = 0xD7,   /* /var/flash/featovl.cfg */
 
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration fÃ¼r EWTEL Projekt */
+    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -400,7 +402,11 @@ static inline int provider_default_mapping(int id) {
 struct _TFFS_Name_Table {
     unsigned int id;
     char Name[64];
-} TFFS_Name_Table[MAX_ENV_ENTRY];
+}; 
+
+#if !defined(URLADER_EXTERN)
+struct _TFFS_Name_Table TFFS_Name_Table[MAX_ENV_ENTRY];
+#endif
 
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init {
@@ -409,6 +415,7 @@ struct _TFFS_Name_Table_Init {
 };
 #endif /*--- #if defined(URLADER) ---*/ 
 
+#if !defined(URLADER_EXTERN)
 #if defined(URLADER) 
 struct _TFFS_Name_Table_Init T_Init[] = 
 #else /*--- #if defined(URLADER) ---*/ 
@@ -417,7 +424,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@G" },
+    { FLASH_FS_TABLE_VERSION,     "@H" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -457,7 +464,7 @@ struct _TFFS_Name_Table T_Init[] =
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
-    /*--- { FLASH_FS_LINUX_FS_START,    "linux_fs_start" }, ---*/
+    { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
     /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },
@@ -506,6 +513,7 @@ struct _TFFS_Name_Table T_Init[] =
     { 0, "zuende" }
 };
 /*--- !!! <- alphabetisch sortiert !!!!! ---*/
+#endif /*--- #if !defined(EXTERN) ---*/
 #endif /*--- #if defined(TFFS_NAME_TABLE) ---*/
 
 /*-----------------------------------------------------------------------------------------*\
@@ -589,6 +597,7 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
+extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);
@@ -599,6 +608,8 @@ extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 void tffs_panic_log_open(void);
 void tffs_panic_log_close(void);
 extern void tffs_panic_log_write(char *buffer, unsigned int len);
+extern unsigned int tffs_panic_log_suppress;
+void tffs_panic_log_register_spi(void);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #define TFFS_EVENT_CLEANUP      (1 << 0)

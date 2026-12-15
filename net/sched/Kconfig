@@ -115,25 +115,6 @@ config NET_SCH_MULTIQ
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_multiq.
 
-config NET_SCH_WRR
-	tristate "WRR packet scheduler"
-	depends on NET_SCHED && ( NF_CONNTRACK || !NF_CONNTRACK )
-	help
-	  The weighted robin-robin scheduling algorithm directs network
-	  connections to different real servers based on server weights
-	  in a round-robin manner. Servers with higher weights receive
-	  new connections first than those with less weights, and servers
-	  with higher weights get more connections than those with less
-	  weights and servers with equal weights get equal connections.
-
-	  If you want masquerading (the "masq" option to the tc userspace
-	  program) you need to enable connection tracking (IP_NF_CONNTRACK)
-	  in the netfilter options.
-
-	  If you want to compile it in kernel, say Y. If you want to compile
-	  it as a module, say M here and read Documentation/modules.txt. The
-	  module will be called sch_wrr. If unsure, say N.
-
 config NET_SCH_RED
 	tristate "Random Early Detection (RED)"
 	---help---
@@ -210,17 +191,6 @@ config NET_SCH_NETEM
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called sch_netem.
-
-	  If unsure, say N.
-
-config NET_SCH_DRR
-	tristate "Deficit Round Robin scheduler (DRR)"
-	help
-	  Say Y here if you want to use the Deficit Round Robin (DRR) packet
-	  scheduling algorithm.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_drr.
 
 	  If unsure, say N.
 
@@ -357,14 +327,6 @@ config NET_CLS_FLOW
 
 	  To compile this code as a module, choose M here: the
 	  module will be called cls_flow.
-
-config NET_CLS_CGROUP
-	bool "Control Group Classifier"
-	select NET_CLS
-	depends on CGROUPS
-	---help---
-	  Say Y here if you want to classify packets based on the control
-	  cgroup of their process.
 
 config NET_EMATCH
 	bool "Extended Matches"
@@ -556,5 +518,23 @@ config NET_CLS_IND
 
 endif # NET_SCHED
 
+config IFX_ALG_QOS
+	bool "IFX QOS Enhancements"
+	depends on IFX_ADDON && IFX
+	---help---
+	  This option is used to select the QOS enhacements to control the
+	  traffic .This uses a 32 bit key which we set in different ALG's
+	  and this 32 bit key is compared and decision is taken whether to
+	  control/limit the traffic or not . Here we have more flexibility
+	  to control the traffic for control and data session seperately.  
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/sched/Kconfig.ifx"
+endif
+
 config NET_SCH_FIFO
 	bool
+
+

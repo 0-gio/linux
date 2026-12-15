@@ -22,6 +22,7 @@
 #include <linux/skbuff.h>
 #include <linux/wait.h>
 #include <linux/if.h>
+#include <linux/avm_event.h>
 
 typedef unsigned int (*fusiv_mdio_read_t)(void *port, unsigned short regadr, unsigned short phyadr);
 typedef void (*fusiv_mdio_write_t)(void *port, unsigned short regadr, unsigned short phyadr, unsigned short data);
@@ -43,6 +44,9 @@ extern void cpmac_fusiv_register_fastforward(struct mcfw_netdriver *mcfwdrv) __a
 extern void cpmac_fusiv_unregister_fastforward(void) __attribute__ ((weak));
 
 
+void cpmac_fusiv_set_port_speed(unsigned char port,
+                                enum _avm_event_ethernet_speed speed,
+                                unsigned char fullduplex);
 char *fusiv_device_name_get(unsigned int device_number);
 unsigned int fusiv_device_name_cmp(char *name, unsigned int device_number);
 unsigned int fusiv_get_number_of_instances(void);

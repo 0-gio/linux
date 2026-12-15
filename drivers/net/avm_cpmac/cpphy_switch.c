@@ -1500,6 +1500,36 @@ void cpphy_switch_status(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+unsigned long cpphy_switch_port_mirror(cpphy_mdio_t *mdio) {
+    cpphy_mgmt_work_del(mdio, CPMAC_WORK_PORT_MIRROR);
+    if(mdio->f->mirror_port != NULL) {
+        mdio->f->mirror_port(mdio);
+    } else {
+        DEB_WARN("[%s] No function for port mirroring defined!\n", __FUNCTION__);
+    }
+    return 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void avm_cpmac_mirror_port(unsigned char enable_ingress,
+                           unsigned char enable_egress,
+                           unsigned char mirror_from_port,
+                           unsigned char mirror_to_port) {
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
+    mdio->switch_config.mirror_port.enable_ingress   = enable_ingress;
+    mdio->switch_config.mirror_port.enable_egress    = enable_egress;
+    mdio->switch_config.mirror_port.mirror_from_port = mirror_from_port;
+    mdio->switch_config.mirror_port.mirror_to_port   = mirror_to_port;
+
+    cpphy_mgmt_work_add(mdio, CPMAC_WORK_PORT_MIRROR, cpphy_switch_port_mirror, 0);
+}
+EXPORT_SYMBOL(avm_cpmac_mirror_port);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio, 
                                struct avm_cpmac_ioctl_struct *ioctl_struct) {
     cpmac_err_t ret;
@@ -1530,6 +1560,10 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
             break;
         case AVM_CPMAC_IOCTL_SUPPORT_DATA:
             cpphy_mgmt_support_data(mdio);
+            break;
+        case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
+            mdio->switch_dump_value = ioctl_struct->u.value;
+            cpphy_mgmt_work_add(mdio, CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
             break;
 #       if defined(CPMAC_EXTERNAL_COMMAND_DEBUG)
         case AVM_CPMAC_IOCTL_CONFIG_TESTCMD:
@@ -1603,10 +1637,6 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                         ret = CPMAC_ERR_ILL_CONTROL;
                     }
                     break;
-                case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
-                    mdio->switch_dump_value = ioctl_struct->u.value;
-                    cpphy_mgmt_work_add(mdio, CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
-                    break;
                 case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
                     ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
                     break;
@@ -1625,6 +1655,19 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                             /*--- ioctl_struct->u.port_out_vid_map[port] = mdio->switch_config.map_port_out[port + mdio->switch_config.external_port_offset]; ---*/
                             DEB_INFOTRC("[%s] map_port_out output: port %u = %#x\n", __FUNCTION__, port, ioctl_struct->u.port_out_vid_map[port]);
                         }
+                    }
+                    break;
+                case AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT:
+                    avm_cpmac_mirror_port(ioctl_struct->u.mirror_port.enable_ingress,
+                                          ioctl_struct->u.mirror_port.enable_egress,
+                                          ioctl_struct->u.mirror_port.mirror_from_port,
+                                          ioctl_struct->u.mirror_port.mirror_to_port);
+                    break;
+                case AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD:
+                    if(mdio->f->set_igmp_fwd) {
+                        mdio->f->set_igmp_fwd(mdio, ioctl_struct->u.igmp_fwd_portmap);
+                    } else {
+                        ret = CPMAC_ERR_ILL_CONTROL;
                     }
                     break;
                 default:
@@ -1748,7 +1791,10 @@ EXPORT_SYMBOL(cpmac_unregister_device_vlan_change_cb);
 \*------------------------------------------------------------------------------------------*/
 unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f, 
                                             unsigned char                  port) {
-    local_bh_disable();
+    int irqs_are_enabled = !irqs_disabled();
+    if(irqs_are_enabled) {
+        local_bh_disable();
+    }
     if((port >= AVM_CPMAC_MAX_PORTS) || (cpmac_global.ffw_rx_ptr[port] != NULL)) {
         local_bh_enable();
         DEB_WARN("[%s] Illegal port (%u) or fast forward already set!\n", __FUNCTION__, port);
@@ -1756,7 +1802,9 @@ unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f,
     }
     DEB_INFO("[%s] Register fast forward function %p for port %u\n", __FUNCTION__, f, port);
     cpmac_global.ffw_rx_ptr[port] = f;
-    local_bh_enable();
+    if(irqs_are_enabled) {
+        local_bh_enable();
+    }
     return 0;
 }
 
@@ -1773,4 +1821,5 @@ void cpphy_switch_unregister_ffw_port(unsigned char port) {
     cpmac_global.ffw_rx_ptr[port] = NULL;
     local_bh_enable();
 }
+
 

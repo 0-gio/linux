@@ -81,6 +81,12 @@ typedef struct {
     struct net_device     *olddevs[AVM_CPMAC_MAX_DEVS];
     volatile enum avm_cpmac_mdio_targets mdio_target;
     volatile enum avm_cpmac_magpie_reset magpie_reset;
+    struct {
+        unsigned char enable_ingress;
+        unsigned char enable_egress;
+        unsigned char mirror_from_port;
+        unsigned char mirror_to_port;
+    } mirror_port;
     struct avm_cpmac_config_struct user_given_config;
 
 

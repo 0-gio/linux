@@ -34,14 +34,6 @@
 #define ipt_table xt_table
 #define ipt_get_revision xt_get_revision
 
-#ifdef CONFIG_ATHRS_HW_ACL
-
-typedef struct {
-    void    (*nf_parse_tables)        (void *entry0, unsigned int size, char *name);
-} athr_nf_acl_ops_t;
-
-extern athr_nf_acl_ops_t *athr_acl_sw_ops;
-#endif
 /* Yes, Virginia, you have to zero the padding. */
 struct ipt_ip {
 	/* Source and destination IP addr */
@@ -253,7 +245,7 @@ ipt_get_target(struct ipt_entry *e)
 extern void ipt_init(void) __init;
 
 extern struct xt_table *ipt_register_table(struct net *net,
-					   const struct xt_table *table,
+					   struct xt_table *table,
 					   const struct ipt_replace *repl);
 extern void ipt_unregister_table(struct xt_table *table);
 

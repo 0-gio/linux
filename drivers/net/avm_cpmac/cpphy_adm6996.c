@@ -2540,6 +2540,12 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
         return CPMAC_ERR_EXCEEDS_LIMIT;
     }
     port += switch_config->external_port_offset;
+
+    if(port >= AVM_CPMAC_MAX_PORTS) {
+        DEB_ERR("[%s] Port + port offset exceeds limit! (%u >= %u)\n", 
+                __FUNCTION__, port, AVM_CPMAC_MAX_PORTS);
+        return CPMAC_ERR_EXCEEDS_LIMIT;
+    }
     
     /* This function is only intended for a kind of ATA mode */
     if(wanport == 0xff) {
@@ -2622,7 +2628,7 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
     switch_config->port[port].use_tag_incoming = use_tag_incoming;
 
     for(port = 0; port < switch_config->ports; port++) {
-        unsigned int portset;
+        unsigned short portset;
         vid     = switch_config->port[port].vid;
         group   = switch_config->map_vid_to_group[vid];
         portset = switch_config->vidgroup[group].portset;

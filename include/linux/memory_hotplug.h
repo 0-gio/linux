@@ -72,7 +72,7 @@ extern void __offline_isolated_pages(unsigned long, unsigned long);
 extern int offline_pages(unsigned long, unsigned long, unsigned long);
 
 /* reasonably generic interface to expand the physical pages in a zone  */
-extern int __add_pages(int nid, struct zone *zone, unsigned long start_pfn,
+extern int __add_pages(struct zone *zone, unsigned long start_pfn,
 	unsigned long nr_pages);
 extern int __remove_pages(struct zone *zone, unsigned long start_pfn,
 	unsigned long nr_pages);
@@ -80,7 +80,7 @@ extern int __remove_pages(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_NUMA
 extern int memory_add_physaddr_to_nid(u64 start);
 #else
-static inline int memory_add_physaddr_to_nid(u64 start)
+static inline int memory_add_physaddr_to_nid(u64 start __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -132,25 +132,25 @@ static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat)
 #else /* !CONFIG_NUMA */
 
 /* never called */
-static inline pg_data_t *generic_alloc_nodedata(int nid)
+static inline pg_data_t *generic_alloc_nodedata(int nid __attribute__ ((unused)))
 {
 	BUG();
 	return NULL;
 }
-static inline void generic_free_nodedata(pg_data_t *pgdat)
+static inline void generic_free_nodedata(pg_data_t *pgdat __attribute__ ((unused)))
 {
 }
-static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat)
+static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat __attribute__ ((unused)))
 {
 }
 #endif /* CONFIG_NUMA */
 #endif /* CONFIG_HAVE_ARCH_NODEDATA_EXTENSION */
 
 #ifdef CONFIG_SPARSEMEM_VMEMMAP
-static inline void register_page_bootmem_info_node(struct pglist_data *pgdat)
+static inline void register_page_bootmem_info_node(struct pglist_data *pgdat __attribute__ ((unused)))
 {
 }
-static inline void put_page_bootmem(struct page *page)
+static inline void put_page_bootmem(struct page *page __attribute__ ((unused)))
 {
 }
 #else
@@ -190,6 +190,14 @@ static inline void register_page_bootmem_info_node(struct pglist_data *pgdat __a
 }
 
 #endif /* ! CONFIG_MEMORY_HOTPLUG */
+
+/*
+ * Walk through all memory which is registered as resource.
+ * arg is (start_pfn, nr_pages, private_arg_pointer)
+ */
+extern int walk_memory_resource(unsigned long start_pfn,
+			unsigned long nr_pages, void *arg,
+			int (*func)(unsigned long, unsigned long, void *));
 
 #ifdef CONFIG_MEMORY_HOTREMOVE
 

@@ -208,6 +208,8 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_PEEK                     0x14u
 #define AVM_CPMAC_IOCTL_CONFIG_POKE                     0x15u
 #define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16u
+#define AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT              0x17u
+#define AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD             0x18u
 
 
 struct avm_cpmac_ioctl_struct {
@@ -235,6 +237,13 @@ struct avm_cpmac_ioctl_struct {
             unsigned int  size;
             unsigned int  value;
         } peek;                                     /* PEEK, POKE */
+        struct {
+            unsigned char enable_ingress;
+            unsigned char enable_egress;
+            unsigned char mirror_from_port;
+            unsigned char mirror_to_port;
+        } mirror_port;                              /* MIRROR_PORT */
+        unsigned int igmp_fwd_portmap;              /* SET_IGMP_FWD */
     } u;
 };
 
@@ -277,6 +286,11 @@ void cpmac_magpie_mdio_write(unsigned short regadr,
                              unsigned short data);
 unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
                                     unsigned short phyadr);
+
+void avm_cpmac_mirror_port(unsigned char enable_ingress,
+                           unsigned char enable_egress,
+                           unsigned char mirror_from_port,
+                           unsigned char mirror_to_port);
 
 char *cpmac_device_name_get(unsigned int device_number);
 unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number);

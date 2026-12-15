@@ -13,7 +13,6 @@
 #include <linux/linkage.h>
 #include <linux/module.h>
 #include <linux/sched.h>
-#include <linux/syscalls.h>
 #include <linux/mm.h>
 
 #include <asm/cacheflush.h>
@@ -61,8 +60,8 @@ EXPORT_SYMBOL(_dma_cache_inv);
  * We could optimize the case where the cache argument is not BCACHE but
  * that seems very atypical use ...
  */
-SYSCALL_DEFINE3(cacheflush, unsigned long, addr, unsigned long, bytes,
-	unsigned int, cache)
+asmlinkage int sys_cacheflush(unsigned long addr,
+	unsigned long bytes, unsigned int cache)
 {
 	if (bytes == 0)
 		return 0;
@@ -162,7 +161,14 @@ void __devinit cpu_cache_init(void)
 	if (cpu_has_3k_cache) {
 		extern void __weak r3k_cache_init(void);
 
-		r3k_cache_init();
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+		extern void ld_mmu_lx4189(void);
+
+		if((current_cpu_data.processor_id & 0xFFFF) == PRID_IMP_FUSIV_MIPS1) {
+			ld_mmu_lx4189();
+		} else
+#endif
+			r3k_cache_init();
 	}
 	if (cpu_has_6k_cache) {
 		extern void __weak r6k_cache_init(void);
@@ -183,12 +189,6 @@ void __devinit cpu_cache_init(void)
 		extern void __weak tx39_cache_init(void);
 
 		tx39_cache_init();
-	}
-
-	if (cpu_has_octeon_cache) {
-		extern void __weak octeon_cache_init(void);
-
-		octeon_cache_init();
 	}
 
 	setup_protection_map();

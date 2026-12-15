@@ -1,6 +1,16 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.92-r371-trunk-SUPPORT_KERNEL_FUER_OPTIMIERUNG
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Ur8: Beruecksichtige CONFIG_UR8_CLOCK_SWITCH (dann keine Verwendung von avm_get_clock_notifier)
+ 
+     Wichtige Aenderung, damit config-optimierter Kernel ab svn 4596 mit diesem Treiber uebersetzbar !!!
+
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.91-r368-trunk-LOADCONTROL_UR8
 | Erzeugt mit SVN-Tagger Version 3.57.
 +----------------------------------------------------------------------+

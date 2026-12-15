@@ -19,7 +19,7 @@
 #define _CPPHY_MGMT_H_
 
 void cpphy_mgmt_power_init(cpphy_mdio_t *mdio);
-void cpphy_mgmt_device_power_up(unsigned short reset_bit, unsigned char power_on);
+void cpphy_mgmt_device_power_up(unsigned int reset_bit, unsigned char power_on);
 void cpphy_mgmt_global_power(cpphy_mdio_t *mdio, unsigned char power_on);
 void cpphy_mgmt_global_power_set(cpmac_power_mode_t mode);
 unsigned int cpphy_mgmt_process_global_power(cpphy_mdio_t *mdio); /* TODO Should be here only temporarily */
@@ -46,6 +46,8 @@ void cpphy_mgmt_support_data(cpphy_mdio_t *mdio);
 void cpphy_mgmt_debug(cpphy_mdio_t *mdio, unsigned int value);
 cpmac_err_t cpphy_mgmt_debug_peek(void *ptr, unsigned int size, unsigned int length);
 cpmac_err_t cpphy_mgmt_debug_poke(void *ptr, unsigned int size, unsigned int value);
+unsigned long cpphy_mgmt_debug_work(cpphy_mdio_t *mdio);
+
 
 unsigned short cpphy_switch_get_vid_group(cpphy_mdio_t *mdio, unsigned char bitcombination);
 unsigned int cpphy_switch_check_assigned_vid(cpphy_mdio_t *mdio, unsigned short vid);

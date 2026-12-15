@@ -76,16 +76,6 @@ extern unsigned long zero_page_mask;
 #define ZERO_PAGE(vaddr) \
 	(virt_to_page((void *)(empty_zero_page + (((unsigned long)(vaddr)) & zero_page_mask))))
 
-#define is_zero_pfn is_zero_pfn
-static inline int is_zero_pfn(unsigned long pfn)
-{
-	extern unsigned long zero_pfn;
-	unsigned long offset_from_zero_pfn = pfn - zero_pfn;
-	return offset_from_zero_pfn <= (zero_page_mask >> PAGE_SHIFT);
-}
-
-#define my_zero_pfn(addr)	page_to_pfn(ZERO_PAGE(addr))
-
 extern void paging_init(void);
 
 /*
@@ -120,7 +110,7 @@ static inline void set_pte(pte_t *ptep, pte_t pte)
 		}
 	}
 }
-#define set_pte_at(mm, addr, ptep, pteval) set_pte(ptep, pteval)
+#define set_pte_at(mm __attribute__((unused)), addr __attribute__((unused)), ptep, pteval) set_pte(ptep, pteval)
 
 static inline void pte_clear(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
@@ -159,7 +149,7 @@ static inline void set_pte(pte_t *ptep, pte_t pteval)
 }
 #define set_pte_at(mm, addr, ptep, pteval) set_pte(ptep, pteval)
 
-static inline void pte_clear(struct mm_struct *mm __attribute__ ((unused)), unsigned long addr __attribute__ ((unused)), pte_t *ptep)
+static inline void pte_clear(struct mm_struct *mm __attribute__((unused)), unsigned long addr __attribute__((unused)), pte_t *ptep)
 {
 #if !defined(CONFIG_CPU_R3000) && !defined(CONFIG_CPU_TX39XX)
 	/* Preserve global status for the pair */
@@ -302,18 +292,8 @@ static inline pte_t pte_mkyoung(pte_t pte)
 		pte_val(pte) |= _PAGE_SILENT_READ;
 	return pte;
 }
-
-#ifdef _PAGE_HUGE
-static inline int pte_huge(pte_t pte)	{ return pte_val(pte) & _PAGE_HUGE; }
-
-static inline pte_t pte_mkhuge(pte_t pte)
-{
-	pte_val(pte) |= _PAGE_HUGE;
-	return pte;
-}
-#endif /* _PAGE_HUGE */
 #endif
-static inline int pte_special(pte_t pte __attribute__ ((unused)))	{ return 0; }
+static inline int pte_special(pte_t pte __attribute__((unused)))	{ return 0; }
 static inline pte_t pte_mkspecial(pte_t pte)	{ return pte; }
 
 /*

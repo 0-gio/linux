@@ -204,5 +204,10 @@ cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t 
 
 /*--- cpphy driver informs about end of teardown ---*/
 cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
+
+#ifdef CONFIG_AVM_PA
+void cpmac_pa_dev_transmit(void *arg, struct sk_buff *skb);
+#endif
+
 #endif
 

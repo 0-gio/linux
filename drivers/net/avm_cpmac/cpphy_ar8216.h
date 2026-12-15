@@ -46,6 +46,7 @@ unsigned int ar8216_mdio_read32(cpphy_mdio_t *mdio, unsigned int address);
 enum ath_display_regs {ATH_PORT_CONTROL, ATH_CONTROL, ATH_MII};
 void display_ath_regs(cpphy_mdio_t *mdio, enum ath_display_regs control);
 void ar8316_print_table(cpphy_mdio_t *mdio);
+void display_mdio_regs(cpphy_mdio_t *mdio);
 void switch_dump_atheros(cpphy_mdio_t *mdio);
 void ar8216_dump_counters(cpphy_mdio_t *mdio);
 void ar8316_dump_counters(cpphy_mdio_t *mdio);
@@ -70,6 +71,8 @@ void ar_config_vlan_group(cpphy_mdio_t   *mdio,
                           unsigned char   FID,
                           unsigned char   use_as_default);
 void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port);
+void cpphy_ar8316_mirror_port(cpphy_mdio_t *mdio);
+void cpphy_ar8216_set_igmp_fwd(cpphy_mdio_t *mdio, unsigned int fwd_portmap);
 
 #define ATH_GET_TAG_GROUP(x) (((x) - 0x10) & 0xf)
 

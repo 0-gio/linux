@@ -50,11 +50,16 @@ extern int cpmac_mcfw_sourceid;
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_register_wan_receive(cpmac_fast_forward_rx_func_ptr wan_receive) {
-    local_bh_disable();
+    int irqs_are_enabled = !irqs_disabled();
+    if(irqs_are_enabled) {
+        local_bh_disable();
+    }
     DEB_INFO("[%s] function %p\n", __FUNCTION__, wan_receive);
     cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = wan_receive;
     cpphy_switch_register_ffw_port(wan_receive, cpmac_global.cpphy[0].mdio.switch_config.wanport);
-    local_bh_enable();
+    if(irqs_are_enabled) {
+        local_bh_enable();
+    }
 }
 EXPORT_SYMBOL(cpmac_register_wan_receive);
 
@@ -62,11 +67,16 @@ EXPORT_SYMBOL(cpmac_register_wan_receive);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_unregister_wan_receive(void) {
-    local_bh_disable();
+    int irqs_are_enabled = !irqs_disabled();
+    if(irqs_are_enabled) {
+        local_bh_disable();
+    }
     DEB_INFO("[%s]\n", __FUNCTION__);
     cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function = 0;
     cpphy_switch_unregister_ffw_port(cpmac_global.cpphy[0].mdio.switch_config.wanport);
-    local_bh_enable();
+    if(irqs_are_enabled) {
+        local_bh_enable();
+    }
 }
 EXPORT_SYMBOL(cpmac_unregister_wan_receive);
 
@@ -141,6 +151,10 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
             DEB_WARN("[%s] drop pkt len %u\n", __FUNCTION__, length);
             ret = CPMAC_ERR_DROPPED;
         } else {
+#           ifdef CONFIG_AVM_PA
+            if(avm_pa_dev_receive(AVM_PA_DEVINFO(cpmac_priv->owner), skb) == 0)
+                return CPMAC_ERR_NOERR; /* skb accelerated */
+#           endif /*--- #ifdef CONFIG_AVM_PA ---*/
             /* Port info in uniq_id per agreement with networking group */
             skb->uniq_id &= ~(0xFF << 24);
             if(CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)) {
@@ -166,6 +180,18 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
 #                   if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG)
                     log_from_dmaqueue(is_wan);
 #                   endif/*--- #if defined(CPMAC_DMA_RX_PRIOQUEUE_DEBUG) ---*/
+
+                    if(!p_dev) {
+                        p_dev = cpmac_priv->owner;
+                    } else {
+                        struct cpmac_devinfo *d_priv = netdev_priv(p_dev);
+                        d_priv->stats.rx_packets++;
+                        d_priv->stats.rx_bytes += length;
+                    }
+
+                    skb->dev = p_dev;
+
+
                     if(   !is_wan
                        || mdio->switch_config.wanport_keeptags == 0
                        || mdio->switch_config.wanport_default_vid == vid) {
@@ -179,15 +205,6 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
                         skb_pull(skb, VLAN_HLEN);
                     }
 
-                    if(!p_dev) {
-                        p_dev = cpmac_priv->owner;
-                    } else {
-                        struct cpmac_devinfo *d_priv = netdev_priv(p_dev);
-                        d_priv->stats.rx_packets++;
-                        d_priv->stats.rx_bytes += length;
-                    }
-
-                    skb->dev = p_dev;
 #                   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
                     if(!(is_wan && mdio->mode_pppoa)) {
                         if(cpmac_mcfw_netdrv) {
@@ -286,7 +303,6 @@ cpmac_err_t cpmac_if_teardown_complete(cpmac_priv_t *cpmac_priv) {
 }
 #endif /*--- #if defined(CPMAC_TX_TIMEOUT) && (CPMAC_TX_TIMEOUT > 0) ---*/
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs_t *service_funcs) {
@@ -313,6 +329,12 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
             DEB_ERR("[cpmac_if_register] no mem for device.\n");
             ret = CPMAC_ERR_NOMEM;
         } else {
+            /* eth0 needs a queue, cpmac not. alloc_netdev set the device name
+             * after calling the dev_init routine. Therefore querying the name
+             * has to happen here. */
+            if(strncmp(p_dev->name, "cpmac", 5) == 0) {
+                p_dev->tx_queue_len = 0;
+            }
             cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
             cpmac_priv->owner = p_dev;
             cpmac_priv->inst = phy->instance;
@@ -339,6 +361,18 @@ cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs
                                                              (void *)cpmac_priv);
             tasklet_init(&cpmac_priv->tasklet, g_dev_array[cpmac_priv->inst].service_funcs.isr_tasklet,
                          (unsigned long)phy_handle);
+#           ifdef CONFIG_AVM_PA
+            {
+                struct avm_pa_pid_cfg cfg;
+                snprintf(cfg.name, sizeof(cfg.name), "%s", p_dev->name);
+                cfg.framing = avm_pa_framing_ether;
+                cfg.default_mtu = 1500;
+                cfg.tx_func = cpmac_pa_dev_transmit;
+                cfg.tx_arg = p_dev;
+                if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(p_dev), &cfg) < 0)
+                    printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+            }
+#           endif /*--- #ifdef CONFIG_AVM_PA ---*/
 
             failed = register_netdev(p_dev);
             if(failed) {
@@ -396,4 +430,10 @@ cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv __attribute__ ((unused))) 
     return ret;
 }
 
+#ifdef CONFIG_AVM_PA
+void cpmac_pa_dev_transmit(void *arg, struct sk_buff *skb) {
+    skb->dev = (struct net_device *) arg;
+    dev_queue_xmit(skb);
+}
+#endif /*--- #ifdef CONFIG_AVM_PA ---*/
 

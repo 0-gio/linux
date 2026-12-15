@@ -56,12 +56,12 @@
 #include "cpphy_mgmt.h"
 #include "cpmac_fusiv_if.h"
 #include "cpmac_eth.h"
+#include "mii_reg.h"
 
 /*------------------------------------------------------------------------------------------*\
  * The configuration is defined in cpphy_adm6996.c                                          *
 \*------------------------------------------------------------------------------------------*/
 extern cpmac_switch_configuration_t switch_configuration[CPMAC_SWITCH_CONF_MAX_PRODUCTS][CPMAC_MODE_MAX_NO];
-extern spinlock_t ar8216_lock;
 
 /*------------------------------------------------------------------------------------------*\
  * die MDIO-Register des AR8216 sind 32bit gross, MDIO kann nur 16bit Zugriffe, d.h.
@@ -193,48 +193,48 @@ void ar8216_dump_counters(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 void ar8316_dump_counters(cpphy_mdio_t *mdio) {
     char *cnt8316names[] = {
-                            "RxBroad",
-                            "RxPause",
-                            "RxMulti",
-                            "RxFcsErr",
-                            "RxAlignErr",
-                            "RxRunt",
-                            "RxFragment",
-                            "Rx64Byte",
-                            "Rx128Byte",
-                            "Rx256Byte",
-                            "Rx512Byte",
-                            "Rx1024Byte",
-                            "Rx1518Byte",
-                            "RxMaxByte",
-                            "RxTooLong",
-                            "RxGoodByteHigh",
-                            "RxGoodByteLow",
-                            "Reserved",
-                            "Reserved",
-                            "RxOverflow",
-                            "Filtered",
-                            "TxBroad",
-                            "TxPause",
-                            "TxMulti",
-                            "TxUnderRun",
-                            "Tx64Byte",
-                            "Tx128Byte",
-                            "Tx256Byte",
-                            "Tx512Byte",
-                            "Tx1024Byte",
-                            "Tx1518Byte",
-                            "TxMaxByte",
-                            "TxOverSize",
-                            "TxByteHigh",
-                            "TxByteLow",
-                            "TxCollision",
-                            "TxAbortCol",
-                            "TxMultiCol",
-                            "TxSingleCol",
-                            "TxExcDefer",
-                            "TxDefer",
-                            "TxLateCol"
+              /* 0x00 */    "RxBroad",
+              /* 0x04 */    "RxPause",
+              /* 0x08 */    "RxMulti",
+              /* 0x0c */    "RxFcsErr",
+              /* 0x10 */    "RxAlignErr",
+              /* 0x14 */    "RxRunt",
+              /* 0x18 */    "RxFragment",
+              /* 0x1c */    "Rx64Byte",
+              /* 0x20 */    "Rx128Byte",
+              /* 0x24 */    "Rx256Byte",
+              /* 0x28 */    "Rx512Byte",
+              /* 0x2c */    "Rx1024Byte",
+              /* 0x30 */    "Rx1518Byte",
+              /* 0x34 */    "RxMaxByte",
+              /* 0x38 */    "RxTooLong",
+              /* 0x3c */    "RxGoodByteLow",
+              /* 0x40 */    "RxGoodByteHigh",
+              /* 0x44 */    "Reserved",
+              /* 0x48 */    "Reserved",
+              /* 0x4c */    "RxOverflow",
+              /* 0x50 */    "Filtered",
+              /* 0x54 */    "TxBroad",
+              /* 0x58 */    "TxPause",
+              /* 0x5c */    "TxMulti",
+              /* 0x60 */    "TxUnderRun",
+              /* 0x64 */    "Tx64Byte",
+              /* 0x68 */    "Tx128Byte",
+              /* 0x6c */    "Tx256Byte",
+              /* 0x70 */    "Tx512Byte",
+              /* 0x74 */    "Tx1024Byte",
+              /* 0x78 */    "Tx1518Byte",
+              /* 0x7c */    "TxMaxByte",
+              /* 0x80 */    "TxOverSize",
+              /* 0x84 */    "TxByteLow",
+              /* 0x88 */    "TxByteHigh",
+              /* 0x8c */    "TxCollision",
+              /* 0x90 */    "TxAbortCol",
+              /* 0x94 */    "TxMultiCol",
+              /* 0x98 */    "TxSingleCol",
+              /* 0x9c */    "TxExcDefer",
+              /* 0xa0 */    "TxDefer",
+              /* 0xa4 */    "TxLateCol"
                            };
     unsigned int i;
 
@@ -249,6 +249,27 @@ void ar8316_dump_counters(cpphy_mdio_t *mdio) {
                     ar8216_mdio_read32(mdio, 0x20300 + i),
                     ar8216_mdio_read32(mdio, 0x20400 + i),
                     ar8216_mdio_read32(mdio, 0x20500 + i));
+    }
+    DEB_SUPPORT("\n");
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void display_mdio_regs(cpphy_mdio_t *mdio) {
+    unsigned short reg;
+
+    DEB_SUPPORT("MII registers (all values in hex)\n");
+    DEB_SUPPORT("                      Port 1    Port 2    Port 3    Port 4    Port 5\n");
+    for(reg = 0; reg <= 0x1E; reg++) {
+        DEB_SUPPORT("  (0x%02x)            %8.x  %8.x  %8.x  %8.x  %8.x\n", 
+                reg,
+                mdio_read(mdio, 0, reg),
+                mdio_read(mdio, 1, reg),
+                mdio_read(mdio, 2, reg),
+                mdio_read(mdio, 3, reg),
+                mdio_read(mdio, 4, reg)
+                );
     }
     DEB_SUPPORT("\n");
 }
@@ -296,21 +317,7 @@ void display_ath_regs(cpphy_mdio_t *mdio, enum ath_display_regs control) {
             DEB_SUPPORT("\n");
             break;
         case ATH_MII:
-            DEB_SUPPORT("MII registers (all values in hex)\n");
-            DEB_SUPPORT("                      Port 1    Port 2    Port 3    Port 4    Port 5\n");
-            for(reg = 0; reg <= 0x1D; reg++) {
-                if(((reg > 0x19) && (reg < 0x1C)) || (reg == 0x17))
-                    continue;
-                DEB_SUPPORT("  (0x%02x)            %8.x  %8.x  %8.x  %8.x  %8.x\n", 
-                        reg,
-                        mdio_read(mdio, 0, reg),
-                        mdio_read(mdio, 1, reg),
-                        mdio_read(mdio, 2, reg),
-                        mdio_read(mdio, 3, reg),
-                        mdio_read(mdio, 4, reg)
-                        );
-            }
-            DEB_SUPPORT("\n");
+            display_mdio_regs(mdio);
             DEB_SUPPORT("MDIO Debug registers\n");
             DEB_SUPPORT("                      Port 1    Port 2    Port 3    Port 4    Port 5\n");
             for(reg = 0; reg < 0x13; reg++) {
@@ -549,11 +556,8 @@ static void ar_generic_init(cpphy_mdio_t *mdio) {
 
 	ar8216_ar_init();
 
-    spin_lock_init(&ar8216_lock);
-
     mdio->run_ar_queue_without_removal_counter = 0;
 
-    /*--- for(port = 0; port < 5; port++) { ---*/
     for(port = 0; port < 6; port++) {
         mdio_write(mdio, 
                    port, 
@@ -566,7 +570,6 @@ static void ar_generic_init(cpphy_mdio_t *mdio) {
     }
 
     mdelay(200);
-    /*--- for(port = 1; port < 5; port++) { ---*/
     for(port = 1; port < 6; port++) {
         ar8216_mdio_write32(mdio, 
                             (port + 1) * 0x100 + AR8216_PORT_STATUS_OFFSET, 
@@ -657,6 +660,7 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
 #       endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
         mdio->f->check_link             = ar_check_link_orig;
         mdio->f->init_phy               = ar_ar8226_init;
+        mdio->f->dump_counters          = ar8316_dump_counters;
         mdio->f->deinit_phy             = ar_ar8226_deinit;
         mdio->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
         mdio->f->switch_port_power      = ar8316_switch_port_power;
@@ -708,7 +712,7 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
                         | ATH_PORT_STATUS_LINK_PAUSE
                         | ATH_PORT_STATUS_ASYNC_PAUSE
                        );
-    ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0xf0);
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0x1f0);
 
     if(mdio->f->ar_work_item) {
         cpphy_mgmt_work_add(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, mdio->f->ar_work_item, CPMAC_ARL_UPDATE_INTERVAL);
@@ -818,14 +822,49 @@ void ar_ar8316_init(cpphy_mdio_t *mdio) {
 
     /* Queue priorization and queue length limits */
     if(mdio->switch_predefined_configs == &(switch_configuration[CPMAC_SWITCH_CONF_MAGPIE][0])) {
+#       if 0
         unsigned char port;
 
         for(port = 1; port <= 4; port++) {
             /* Limit all external port queue sizes to 128 */
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + 0x18, 0x02000000 + ((128 / 4) << 16));
+            ar8216_mdio_write32(mdio,
+                                (port + 1) * 0x100 + 0x18,
+                                  0x03000000 
+                                | ((160 / 4) << 16) /* max 160 buffers for the port */
+                                | (( 48 / 4) << 12) /* max 60 buffers for priority queue 3 */
+                                | (( 48 / 4) <<  8) /* max 60 buffers for priority queue 2 */
+                                | (( 48 / 4) <<  4) /* max 60 buffers for priority queue 1 */
+                                | (( 48 / 4) <<  0) /* max 60 buffers for priority queue 0 */
+                               );
             /* Reduce the priority of the external ports */
-            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + 0x10, 0x80019);
+            tmp = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
+            tmp &= ~(7 << 27);
+            tmp |= 0 << 27;
+            ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, tmp);
         }
+        /* Limit CPU port queue size to 160 */
+        port = 0;
+        ar8216_mdio_write32(mdio,
+                            (port + 1) * 0x100 + 0x18,
+                              0x03000000 
+                            | (( 40 / 4) << 16) /* max 160 buffers for the port */
+                            | ((  8 / 4) << 12) /* max 60 buffers for priority queue 3 */
+                            | ((  8 / 4) <<  8) /* max 60 buffers for priority queue 2 */
+                            | ((  8 / 4) <<  4) /* max 60 buffers for priority queue 1 */
+                            | ((  8 / 4) <<  0) /* max 60 buffers for priority queue 0 */
+                           );
+#       endif /*--- #if 0 ---*/
+
+        /* Mark packets from MAC port as highest priority */
+        tmp = ar8216_mdio_read32(mdio, (5 + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET);
+        tmp &= ~(7 << 27);
+        tmp |= 7 << 27;
+        ar8216_mdio_write32(mdio, (5 + 1) * 0x100 + AR8216_PORT_VLAN_OFFSET, tmp);
+        ar8216_mdio_write32(mdio, (5 + 1) * 0x100 + AR8216_PORT_PRIORITY_OFFSET, 0x0008002d);
+        /* Configure CPU port egress queues as SPQ */
+        tmp = ar8216_mdio_read32(mdio, AR8216_GLOBAL_CONTROL);
+        tmp &= ~(1 << 31);
+        ar8216_mdio_write32(mdio, AR8216_GLOBAL_CONTROL, tmp);
     }
 
     if(mdio->f->ar_work_item) {
@@ -1007,19 +1046,21 @@ void ar8316_switch_port_speed_throttle(cpphy_mdio_t *mdio,
     do_throttle = do_throttle ? 1 : 0;
 
     cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_TICK, 5 * HZ);
+    RegData = mdio_read(mdio, port, MII_REG_1000BASET_CTRL);
     if(do_throttle) {
         /* Disable 1000 Base T negotiation capability */
         DEB_INFO("[%s] Throttling port %u speeds to 100 MBit/s\n", __FUNCTION__, port);
-        mdio_write(mdio, port, AR8316_MII_1000BASET_CTRL, 0);
+        RegData &= ~(MII_REG_1000BASET_CTRL_ADV_HD | MII_REG_1000BASET_CTRL_ADV_FD);
     } else {
         /* Enable 1000 Base T negotiation capability */
         DEB_INFO("[%s] Unthrottling port %u speeds\n", __FUNCTION__, port);
-        mdio_write(mdio, port, AR8316_MII_1000BASET_CTRL, 0x200);
+        RegData |= MII_REG_1000BASET_CTRL_ADV_HD | MII_REG_1000BASET_CTRL_ADV_FD;
     }
+    mdio_write(mdio, port, MII_REG_1000BASET_CTRL, RegData);
 
     /* Now reset the port to let the change take effect */
-    RegData = mdio_read(mdio, port, AR8216_MII_CONTROL);
-    mdio_write(mdio, port, AR8216_MII_CONTROL, RegData | AR8216_PHYCTRL_SW_RESET);
+    RegData = mdio_read(mdio, port, MII_REG_CONTROL);
+    mdio_write(mdio, port, MII_REG_CONTROL, RegData | MII_REG_CONTROL_AUTONEG_RESTART);
 }
 #endif /*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
 
@@ -1329,27 +1370,25 @@ void ar_config_ports(cpphy_mdio_t *mdio) {
     for(port = 0; port < switch_config->ports; port++) {
         if(!(switch_config->used_portset & (1 << port)))
             continue;
+        RegData = ar8216_mdio_read32(mdio,
+                                     (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET);
+        RegData &= ~(ATH_PORT_CTRL_EG_VLAN_MODE_MASK | ATH_PORT_CTRL_PORTSTATE_MASK);
         if(port == switch_config->cpu_port) {
             /* Keep original tagging from input port on the CPU port        *\
              * Port identification is done via MAC table, so incoming       *
              * untagged packets can remain untagged. This should circumvent *
             \* the tagging problem of the AR8216                            */
-            ar8216_mdio_write32(mdio, 
-                                (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
-                                ATH_PORT_CTRL_LEARN_EN
-                                | ATH_PORT_CTRL_EG_VLAN_MODE(ATH_PORT_CTRL_EG_VLAN_MODE_UNMODIFIED)
-                                | ATH_PORT_CTRL_PORTSTATE_FORWARD
-                                );
+            RegData |=   ATH_PORT_CTRL_EG_VLAN_MODE(ATH_PORT_CTRL_EG_VLAN_MODE_UNMODIFIED)
+                       | ATH_PORT_CTRL_PORTSTATE_FORWARD;
         } else {
-            ar8216_mdio_write32(mdio, 
-                                (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
-                                ATH_PORT_CTRL_LEARN_EN
-                                | ATH_PORT_CTRL_EG_VLAN_MODE(  (switch_config->port[port].keep_tag_outgoing) 
-                                                             ? ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED
-                                                             : ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED)
-                                | ATH_PORT_CTRL_PORTSTATE_FORWARD
-                                );
+            RegData |=   ATH_PORT_CTRL_EG_VLAN_MODE(  (switch_config->port[port].keep_tag_outgoing) 
+                                                    ? ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED
+                                                    : ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED)
+                       | ATH_PORT_CTRL_PORTSTATE_FORWARD;
         }
+        ar8216_mdio_write32(mdio, 
+                            (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET,
+                            RegData);
         /* Current port should not be in port VLAN mask for Atheros switches */
         /* Stay clear of changing reserved bits! */
         switch_config->port[port].port_vlan_mask &= ~(1 << port);
@@ -1414,6 +1453,77 @@ void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port) 
                                           ? ATH_PORT_CTRL_EG_VLAN_MODE_TAGGED
                                           : ATH_PORT_CTRL_EG_VLAN_MODE_UNTAGGED);
     ar8216_mdio_write32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpphy_ar8316_mirror_port(cpphy_mdio_t *mdio) {
+    unsigned int RegData;
+    unsigned char port, enable_mirror = 0;
+    unsigned char enable_ingress   = mdio->switch_config.mirror_port.enable_ingress;
+    unsigned char enable_egress    = mdio->switch_config.mirror_port.enable_egress;
+    unsigned char mirror_from_port = mdio->switch_config.mirror_port.mirror_from_port;
+    unsigned char mirror_to_port   = mdio->switch_config.mirror_port.mirror_to_port;
+
+    DEB_TEST("[%s] Mirror from %u to %u - %s %s\n", __FUNCTION__,
+             mirror_from_port, mirror_to_port,
+             enable_ingress ? "ingress" : "",
+             enable_egress ? "egress" : "");
+    if((mirror_to_port > 5) || (mirror_from_port > 5)) {
+        DEB_WARN("[%s] Error! There is no port %u to mirror from/to.\n", __FUNCTION__, mirror_from_port);
+        return;
+    }
+    if(mirror_from_port == mirror_to_port) {
+        DEB_WARN("[%s] Error! Mirroring to the same port is not allowed!\n", __FUNCTION__);
+        return;
+    }
+    for(port = 0; port <= 5; port++) {
+        RegData = ar8216_mdio_read32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET);
+        if(port == mirror_from_port) {
+            RegData &= ~(ATH_PORT_CTRL_ING_MIRROR_EN | ATH_PORT_CTRL_EG_MIRROR_EN);
+            RegData |= enable_ingress ? ATH_PORT_CTRL_ING_MIRROR_EN : 0;
+            RegData |= enable_egress ? ATH_PORT_CTRL_EG_MIRROR_EN : 0;
+            ar8216_mdio_write32(mdio, (port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
+        }
+        enable_mirror |= (RegData & (ATH_PORT_CTRL_ING_MIRROR_EN | ATH_PORT_CTRL_EG_MIRROR_EN)) ? 1 : 0;
+    }
+
+    RegData = ar8216_mdio_read32(mdio, AR8216_GLOBAL_CPUPORT);
+    RegData &= ~AR8216_GLOBAL_CPUPORT_MIRROR_PORT_NUM_MASK;
+    if(enable_mirror) {
+        RegData |= AR8216_GLOBAL_CPUPORT_MIRROR_PORT_NUM(mirror_to_port);
+        DEB_INFO("[%s] Enabling mirroring from port %u to port %u: %s %s\n",
+                 __FUNCTION__, mirror_from_port, mirror_to_port, 
+                 enable_ingress ? "ingress" : "", 
+                 enable_egress ? "egress" : "");
+    } else {
+        DEB_INFO("[%s] Disabling port mirroring\n", __FUNCTION__);
+    }
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, RegData);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpphy_ar8216_set_igmp_fwd(cpphy_mdio_t *mdio, unsigned int fwd_portmap) {
+    unsigned char port;
+
+    DEB_INFO("[%s] Setting IGMP forwarding for this portmap: %#x\n", __FUNCTION__, fwd_portmap);
+
+    for(port = 1; port < 6; port++) {
+        unsigned char enable = fwd_portmap & (1 << (port -1));
+        unsigned int RegData;
+
+        RegData = ar8216_mdio_read32(mdio, (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET);
+        if(enable) {
+            RegData |= ATH_PORT_CTRL_IGMP_MLD_EN;
+        } else {
+            RegData &= ~ATH_PORT_CTRL_IGMP_MLD_EN;
+        }
+        ar8216_mdio_write32(mdio, (port + 1) * 0x100 + AR8216_PORT_CONTROL_OFFSET, RegData);
+        DEB_INFO("[%s] %sabling IGMP forwarding for ethernet port %u\n", __FUNCTION__, enable ? "En" : "Dis", port - 1);
+    }
 }
 
 

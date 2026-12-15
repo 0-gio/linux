@@ -129,7 +129,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     /* Cache write back happens directly before enqueueing the tcb to the DMA */
 
     /* Enqueue tcb to the corresponding priority queue */
-    cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
+    cpphy_if_tcb_enqueue(cppi, priority, tcb);
     cppi->TxPrioQueues.q[priority].BytesEnqueued += skb->len;
     cpphy_if_data_from_queues(cppi);
 

@@ -244,6 +244,9 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
             return NETDEV_TX_OK;
         }
     }
+#   ifdef CONFIG_AVM_PA
+    avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
+#   endif /*--- #ifdef CONFIG_AVM_PA ----*/
 
     stats->tx_packets++;
     stats->tx_bytes += skb->len;
@@ -423,11 +426,6 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
         memcpy(dev->broadcast, real_dev->broadcast, len);
         memcpy(dev->dev_addr, real_dev->dev_addr, len);
         dev->addr_len = len;
-        /* Change the standard MTU for the Magpie only */
-        if(!(strncmp(dev->name, "magpie", 6))) {
-            dev->mtu = 1950;
-            real_dev->mtu = 1950;
-        }
 #       if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
         if(is_wan) {
             dev->netdev_ops = &cpmac_wanops;
@@ -460,7 +458,27 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
         if(!is_wan) /* no vpid for wan interface */
             memcpy(&dev->vpid_block, &real_dev->vpid_block, sizeof(TI_PP_VPID));
 #       endif /*--- #if defined(CONFIG_TI_PACKET_PROCESSOR) ---*/
-
+#       ifdef CONFIG_AVM_PA
+        if (is_wan)
+        {
+             struct avm_pa_pid_cfg cfg;
+             snprintf(cfg.name, sizeof(cfg.name), "%s", name);
+             cfg.framing = avm_pa_framing_ether;
+             cfg.default_mtu = 1500;
+             cfg.tx_func = cpmac_pa_dev_transmit;
+             cfg.tx_arg = dev;
+             if (avm_pa_dev_pid_register_with_ingress(AVM_PA_DEVINFO(dev), &cfg, AVM_PA_DEVINFO(real_dev)->pid_handle) < 0)
+                printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+        }
+        {
+             struct avm_pa_vpid_cfg cfg;
+             snprintf(cfg.name, sizeof(cfg.name), "%s", name);
+             cfg.v4_mtu = 1500;
+             cfg.v6_mtu = 1500;
+             if(avm_pa_dev_vpid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
+                 printk(KERN_ERR "%s: failed to register PA VPID\n", cfg.name);
+        }
+#       endif /*--- #ifdef CONFIG_AVM_PA ---*/
         ret = register_netdevice(dev);
         if(ret != 0) {
             DEB_ERR("[%s] register_netdev(%s) failed rc = %d\n", __FUNCTION__, dev->name, ret);

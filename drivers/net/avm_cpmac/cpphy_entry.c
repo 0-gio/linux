@@ -313,6 +313,7 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
             cpphy->f->check_link              = cpphy->mdio.switch_config.use_EMV ? ar_check_link_emv
                                                                                   : ar_check_link_orig;
             cpphy->f->dump_counters           = ar8216_dump_counters;
+            cpphy->f->set_igmp_fwd            = cpphy_ar8216_set_igmp_fwd;
             cpphy->f->init_phy                = ar_ar8216_init;
             cpphy->f->deinit_phy              = ar_ar8216_deinit;
             cpphy->f->mgmt_check_link         = cpphy->mdio.switch_config.use_EMV ? cpphy_mgmt_check_link_emv
@@ -327,6 +328,7 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
 #           endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
             cpphy->f->add_port_to_wan        = adm_add_port_to_wan;
             cpphy->f->check_link             = ar_check_link_orig;
+            cpphy->f->dump_counters          = ar8316_dump_counters;
             cpphy->f->init_phy               = ar_ar8226_init;
             cpphy->f->deinit_phy             = ar_ar8226_deinit;
             cpphy->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
@@ -341,6 +343,7 @@ static void cpphy_entry_set_config(cpphy_global_t              *cpphy,
             cpphy->f->init_phy               = ar_ar8316_init;
             cpphy->f->deinit_phy             = ar_ar8316_deinit;
             cpphy->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
+            cpphy->f->mirror_port            = cpphy_ar8316_mirror_port;
             cpphy->f->print_mac_table        = ar8316_print_table;
             cpphy->f->switch_port_power      = ar8316_switch_port_power;
 #           if defined(POWERMANAGEMENT_THROTTLE_ETH)
@@ -376,6 +379,7 @@ generic_atheros:
             cpphy->f->init_phy               = cpphy_mdio_init_vitesse;
             cpphy->f->deinit_phy             = 0;
             cpphy->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
+            cpphy->f->switch_dump            = display_mdio_regs;
             cpphy->mdio.switch_config.ports  = 1;
             cpphy->mdio.switch_config.external_port_offset = cpphy->mdio.inst;
             break;
@@ -387,6 +391,7 @@ generic_atheros:
             cpphy->f->init_phy               = cpphy_mdio_init_11G;
             cpphy->f->deinit_phy             = 0;
             cpphy->f->switch_port_power      = ar8316_switch_port_power;
+            cpphy->f->switch_dump            = display_mdio_regs;
             cpphy->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
 #           if defined(POWERMANAGEMENT_THROTTLE_ETH)
             cpphy->f->switch_port_speed_throttle = ar8316_switch_port_speed_throttle;
@@ -402,6 +407,7 @@ generic_atheros:
             cpphy->f->init_phy        = cpphy_mdio_init_phy;
             cpphy->f->deinit_phy      = 0;
             cpphy->f->mgmt_check_link = cpphy_mgmt_check_link_phy;
+            cpphy->f->switch_dump     = display_mdio_regs;
             cpphy->mdio.switch_config.external_port_offset = 0;
             break;
         default:
@@ -541,18 +547,26 @@ static int cpphy_entry_probe(void) {
                 } else {
                     unsigned char port, ports = 0;
                     unsigned char port_modes_possible = 0;
+                    enum _avm_event_ethernet_speed max_port_speed = avm_event_ethernet_speed_no_link;
 
                     cpmac_global.phys++;
                     assert(cpmac_global.phys <= AVM_CPMAC_MAX_PHYS);
                     switch(config->phy[phy].type) {
                         case CPMAC_PHY_TYPE_ADM6996FC:
                         case CPMAC_PHY_TYPE_TANTOS:
-                        case CPMAC_PHY_TYPE_AR8316:
                         case CPMAC_PHY_TYPE_AR8226:
                             port_modes_possible =   (1 << ADM_PHY_POWER_OFF)
                                                   | (1 << ADM_PHY_POWER_ON)
                                                   | (1 << ADM_PHY_POWER_SAVE);
                             ports = 4;
+                            max_port_speed = avm_event_ethernet_speed_100M;
+                            break;
+                        case CPMAC_PHY_TYPE_AR8316:
+                            port_modes_possible =   (1 << ADM_PHY_POWER_OFF)
+                                                  | (1 << ADM_PHY_POWER_ON)
+                                                  | (1 << ADM_PHY_POWER_SAVE);
+                            ports = 4;
+                            max_port_speed = avm_event_ethernet_speed_1G;
                             break;
                         case CPMAC_PHY_TYPE_AR8216:
                             if(   (!(strncmp( "144", hwrev, 3)) && (strlen(hwrev) < 4))    /* 7240 with 8226 */
@@ -569,17 +583,20 @@ static int cpphy_entry_probe(void) {
                             }
                             port_modes_possible = 1 << ADM_PHY_POWER_ON;
                             ports = 4;
+                            max_port_speed = avm_event_ethernet_speed_100M;
                             break;
                         case CPMAC_PHY_TYPE_ADM7001:
                             ports = 1;
                             port_modes_possible =   (1 << ADM_PHY_POWER_OFF)
                                                   | (1 << ADM_PHY_POWER_ON);
+                            max_port_speed = avm_event_ethernet_speed_100M;
                             break;
                         case CPMAC_PHY_TYPE_VITESSE:
                             ports = 1;
                             port_modes_possible =   (1 << ADM_PHY_POWER_OFF)
                                                   /*--- | (1 << ADM_PHY_POWER_SAVE) ---*/
                                                   | (1 << ADM_PHY_POWER_ON);
+                            max_port_speed = avm_event_ethernet_speed_1G;
                             break;
                         case CPMAC_PHY_TYPE_11G:
                             ports = 1;
@@ -587,6 +604,7 @@ static int cpphy_entry_probe(void) {
                                                   | (1 << ADM_PHY_POWER_ON)
                                                   | (1 << ADM_PHY_POWER_SAVE);
                             /*--- port_modes_possible =   (1 << ADM_PHY_POWER_ON); ---*/
+                            max_port_speed = avm_event_ethernet_speed_1G;
                             break;
                         case CPMAC_PHY_TYPE_NONE:
                             port_modes_possible = 1 << ADM_PHY_POWER_OFF;
@@ -595,6 +613,7 @@ static int cpphy_entry_probe(void) {
                     }
                     for(port = 0; port < ports; port++) {
                         cpmac_global.map_port_to_instance[cpmac_global.ports] = phy;
+                        cpmac_global.event_data.port[cpmac_global.ports].maxspeed = max_port_speed;
                         /* Check, whether the port should be used */
                         if((1 << port) & config->phy[phy].ports) {
                             cpmac_global.power.port_modes_possible[cpmac_global.ports] = port_modes_possible;

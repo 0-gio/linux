@@ -31,10 +31,6 @@ struct nlattr;
 extern int
 (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				  enum nf_nat_manip_type manip,
-				  const struct nlattr *attr);
-
-#ifndef CONFIG_ATH_HW_NAT
-#define athrs_hw_nat_add_entry(a,b,c,d,e,f)
-#endif
+				  struct nlattr *attr);
 
 #endif /* _NF_NAT_CORE_H */

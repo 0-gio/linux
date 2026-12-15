@@ -67,6 +67,8 @@ char *usage[] = {
     "  cpmacconfig <device> test <value>",
     "  cpmacconfig <device> peek <location> [length [size]]",
     "  cpmacconfig <device> poke <location> <value> [size]",
+    "  cpmacconfig <device> mirror <from_port> <to_port> <enable_ingress> <enable_egress>",
+    "                       enable_* should be 0 or 1",
     0
 };
 
@@ -345,6 +347,15 @@ int main(int argc, char** argv) {
 
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
+    } else if(strcasecmp(cmd, "set_igmp_fwd") == 0) {
+        /* Execute set_igmp_fwd function in driver */
+        if(argc != 4)
+            goto usage_error;
+        config.type = AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD;
+        sscanf(argv[3], "%x", &config.u.value);
+
+        if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
+            goto ioctl_failed;
     } else if(strcasecmp(cmd, "support") == 0) {
         /* Print support data of the driver */
         if(argc != 3)
@@ -391,6 +402,21 @@ int main(int argc, char** argv) {
         if(argc > 5) {
             sscanf(argv[5], "%x", &config.u.peek.size);
         }
+        if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
+            goto ioctl_failed;
+    } else if(strcasecmp(cmd, "mirror") == 0) {
+        /* Configure port mirror */
+        if(argc != 7)
+            goto usage_error;
+        config.type = AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT;
+        sscanf(argv[3], "%x", &value);
+        config.u.mirror_port.mirror_from_port = (unsigned char) value;
+        sscanf(argv[4], "%x", &value);
+        config.u.mirror_port.mirror_to_port = (unsigned char) value;
+        sscanf(argv[5], "%x", &value);
+        config.u.mirror_port.enable_ingress = (unsigned char) value;
+        sscanf(argv[6], "%x", &value);
+        config.u.mirror_port.enable_egress = (unsigned char) value;
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
     } else {

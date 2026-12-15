@@ -15,26 +15,44 @@
 #include <asm/addrspace.h>
 #include <asm/uaccess.h>
 #include <asm/delay.h>
+#if defined(CONFIG_MIPS_UR8)
+    #include <ur8_clk.h>
+#elif defined(CONFIG_MACH_FUSIV)
+    #include <ikan_clk.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define TOTAL_BLOCKS        64
 
 #if defined(CONFIG_MACH_AR7240)
-extern unsigned int ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
-#define CPU_CLOCK           ar7240_cpu_freq
-#define BUS_CLOCK           ar7240_ddr_freq
-#define MESS_LAENGE         ((ar7240_cpu_freq / 2) * 1)    /*---- entspricht 4 Sekunden ----*/
+    extern unsigned int ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
+    #define CPU_CLOCK           ar7240_cpu_freq
+    #define BUS_CLOCK           ar7240_ddr_freq
 #elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
-extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
-#define CPU_CLOCK           ath_cpu_freq
-#define BUS_CLOCK           ath_ddr_freq
-#define MESS_LAENGE         ((ath_cpu_freq / 2) * 1)    /*---- entspricht 4 Sekunden ----*/
+    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
+    #define CPU_CLOCK           ath_cpu_freq
+    #define BUS_CLOCK           ath_ddr_freq
+#elif defined(CONFIG_MIPS_UR8)
+    #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
+    #define BUS_CLOCK           ur8_get_clock(avm_clock_id_vbus)
+#elif defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    extern u32 ifx_get_ddr_hz(void);
+    extern unsigned int ifx_get_cpu_hz(void);
+
+    #define CPU_CLOCK           ifx_get_cpu_hz()
+    #define BUS_CLOCK           ifx_get_ddr_hz()
+#elif defined(CONFIG_MACH_FUSIV)
+    #define CPU_CLOCK           ikan_get_clock(avm_clock_id_cpu)
+    #define BUS_CLOCK           ikan_get_clock(avm_clock_id_ddr)/2
 #else
-#define MESS_LAENGE         (273216740)
-#define CPU_CLOCK           (200000000 / 2)
-#define BUS_CLOCK           (CPU_CLOCK * 2)
+    #define CPU_CLOCK           1
+    #define BUS_CLOCK           1
+    #warning "!!! Unknown Architecture - avm_membench not supported !!!"
 #endif
+
+#define MESS_LAENGE         ((CPU_CLOCK / 2) * 1)
+
 #define ZEIT_S              (MESS_LAENGE / (CPU_CLOCK >> 1))
 #define ZEIT_MS             ((MESS_LAENGE % (CPU_CLOCK >> 1)) / ((CPU_CLOCK >> 1) / 1000))
 #define KB_PRO_SEC          ((kb / loops) * 1000/(ZEIT_S * 1000 + ZEIT_MS))
@@ -60,12 +78,14 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
 	for (i = 0; i < loops; i++){
 		u32 time_in_double_cpu_clocks = 0;
 		if(irqsave) { local_irq_save(flags); }
+
+        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
 		do {
             u32 tick_value;
             u32 tick_value_end;
 			volatile int *local_mem = (volatile int *)mem;
-			if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-				dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 			tick_value = read_c0_count();
 
 			for(j = 0, __local_mem = local_mem; j < 1024 ; j ++ , __local_mem += 16) { /*--- 1024 durchlauefe ---*/
@@ -93,6 +113,9 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
 				__asm__ __volatile__ ("  lw %0,60(%1) \n" : "=r" (dummy3) : "r" (p));
 			}
 
+            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
             tick_value_end = read_c0_count();
             if(tick_value_end > tick_value) {
 			    time_in_double_cpu_clocks += (tick_value_end - tick_value);
@@ -117,7 +140,8 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
  * -16x 4-byte-Werte werden jeweils von 4 unterschiedlichen Adressen gelesen
  *      -> 16*4 Lesezugriffe pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
-static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int loops) {
+//static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int loops) {
+static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops) {
     unsigned short j;
     int i;
     int x;
@@ -126,15 +150,19 @@ static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int
     unsigned long flags;
     unsigned long kb = 0;
 
-
 	for (x = 0; x < loops; x++){
 		u32 time_in_double_cpu_clocks = 0;
         u32 tick_value;
 		u32 tick_value_end;
 		if(irqsave) { local_irq_save(flags); }
+
+        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
 		do {
 			for (i = 0; i < 4 ; i++) {
-				local_mem[i] =(volatile int*) (0x80000000 | (i * memsize_byte / 4) );
+				//local_mem[i] =(volatile int*) (0x80000000 | (i * memsize_byte / 4) );
+				local_mem[i] = (volatile int*)(mem + (i*(16<<10)));
 			}
 
 			tick_value = read_c0_count();
@@ -228,6 +256,9 @@ static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int
 				__asm__ __volatile__ ("  lw %0, 60(%1) \n" : "=r" (dummy3) : "r" (p3));
 			}
 
+            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
             tick_value_end = read_c0_count();
             if(tick_value_end > tick_value) {
 			    time_in_double_cpu_clocks += ( tick_value_end - tick_value );
@@ -240,7 +271,6 @@ static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int
 		if(irqsave) { local_irq_restore(flags); }
 		printk(".");
 	}
-
 
 	printk("\n");
     return kb ;
@@ -263,13 +293,15 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops)
     for (i = 0; i < loops; i++){
         u32 time_in_double_cpu_clocks = 0;
         if(irqsave) { local_irq_save(flags); }
+
+        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
         do {
             u32 tick_value;
             u32 tick_value_end;
             int temp;
             volatile int *local_mem = (volatile int *)mem;
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
             tick_value = read_c0_count();
 
             for(j = 0, __local_mem = local_mem; j < 1024 * 16; j ++ , __local_mem ++) { /*--- 1024 durchlauefe ---*/
@@ -280,6 +312,9 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops)
                 __asm__ __volatile__ ("  lw %0, 0(%1) \n" : "=r" (dummy0) : "r" (p));
                 __asm__ __volatile__ ("  sw %0, 0(%1) \n" : :  "r" (dummy0), "r" ((unsigned int)temp_p) );
             }
+
+            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
             if(tick_value_end > tick_value) {
@@ -316,12 +351,14 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
     for (i = 0; i < loops; i++){
         u32 time_in_double_cpu_clocks = 0;
         if(irqsave) { local_irq_save(flags); }
+
+        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+
         do {
             u32 tick_value;
             u32 tick_value_end;
             volatile int *local_mem = (volatile int *)mem;
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
             tick_value = read_c0_count();
 
             /*--- for(j = 0, __local_mem = local_mem; j < 1024 * 16; j ++ , __local_mem ++) { ---*/ /*--- 1024 durchlauefe ---*/
@@ -346,6 +383,9 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
                 __asm__ __volatile__ ("  sw %0,56(%1) \n" : :  "r" (dummy0), "r" (p) );
                 __asm__ __volatile__ ("  sw %0,60(%1) \n" : :  "r" (dummy0), "r" (p) );
             }
+
+            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
             if(tick_value_end > tick_value) {
@@ -794,10 +834,11 @@ static void print_read_pipe(char *buf, off_t off, int *len, int loops, int wortb
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_read_extreme(char *buf, off_t off, int *len, int loops, int wortbreite) {
+static void print_read_extreme(char *buf, off_t off, int *len, int loops, int wortbreite, char *kmem) {
     unsigned long kb;
 
-    kb = do_measure__read_extreme(64*1024*1024, 1, loops);
+    //kb = do_measure__read_extreme(64*1024*1024, 1, loops);
+    kb = do_measure__read_extreme(kmem, 1, loops);
     {
         *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %7lu | %6lu\n", kb,
                                                                                                                       loops,
@@ -852,7 +893,11 @@ static void print_write(char *buf, off_t off, int *len, int loops, int wortbreit
 static int do_complete_membench(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -860,7 +905,7 @@ static int do_complete_membench(char *buf, char **start, off_t off, int count, i
         print_head(buf, off, &len, loops, wortbreite);
 
         print_read_pipe(buf, off, &len, loops, wortbreite, kmem);
-        print_read_extreme(buf, off, &len, loops, wortbreite);
+        print_read_extreme(buf, off, &len, loops, wortbreite, kmem);
         print_readwrite(buf, off, &len, loops, wortbreite, kmem);
         print_write(buf, off, &len, loops, wortbreite, kmem);
 
@@ -906,14 +951,18 @@ static int do_help(char *buf, char **start, off_t off, int count, int *eof, void
 static int do_read_extreme(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
     if(kmem) {
         print_head(buf, off, &len, loops, wortbreite);
 
-        print_read_extreme(buf, off, &len, loops, wortbreite);
+        print_read_extreme(buf, off, &len, loops, wortbreite, kmem);
 
         len += sprintf(buf + off + len, "\n");
         len += sprintf(buf + off + len, "\n");
@@ -930,7 +979,11 @@ static int do_read_extreme(char *buf, char **start, off_t off, int count, int *e
 static int do_read_pipe(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -954,7 +1007,11 @@ static int do_read_pipe(char *buf, char **start, off_t off, int count, int *eof,
 static int do_read_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -978,7 +1035,11 @@ static int do_read_write(char *buf, char **start, off_t off, int count, int *eof
 static int do_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -1012,6 +1073,42 @@ static int do_dettmer_write(char *buf, char **start, off_t off, int count, int *
     *eof = 1;
     return sprintf(buf + off, "Lantiq Write Benchmark. (Set LogLevel 0 to see the results..)\n");
 }
+
+static int performance_index(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+#define KB_VALUE_PRO_SEC(x)          ((x / loops) * 1000/(ZEIT_S * 1000 + ZEIT_MS))
+    int len = 0;
+	int loops = 1;
+
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
+
+    if(kmem) {
+        unsigned long kb_r_burst;
+        unsigned long kb_w_burst;
+        unsigned long kb_rw;
+        unsigned long kb_r;
+
+        kb_r_burst = do_measure__read_pipe(kmem, 1, loops);
+        kb_w_burst = do_measure__write(kmem, 1, loops);
+        kb_rw = do_measure__read_mixture(kmem, 1, loops);
+        kb_r = do_measure__read_extreme(kmem, 1, loops);
+
+        len += sprintf(buf + off + len, "Performance-Index: %lu\n",
+                         KB_VALUE_PRO_SEC(kb_r_burst)/1000*10
+                       + KB_VALUE_PRO_SEC(kb_w_burst)/1000*10
+                       + KB_VALUE_PRO_SEC(kb_rw)/1000*1
+                       + KB_VALUE_PRO_SEC(kb_r)/1000*1
+                       );
+        len += sprintf(buf + off + len, "CPU-Clock: %u MHz\n", CPU_CLOCK/(1000*1000));
+        len += sprintf(buf + off + len, "RAM-Clock: %u MHz\n", BUS_CLOCK/(1000*1000));
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
+}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void early_membench(void) {
@@ -1034,14 +1131,15 @@ int __init avm_membench_init(void) {
 
 	printk("[%s]\n",__FUNCTION__);
 
-    create_proc_read_entry("complete",        0, dir, do_complete_membench, NULL);
-    create_proc_read_entry("help",            0, dir, do_help, NULL);
-    create_proc_read_entry("do_read_extreme", 0, dir, do_read_extreme, NULL);
-    create_proc_read_entry("do_read_pipe",    0, dir, do_read_pipe, NULL);
-    create_proc_read_entry("do_read_write",   0, dir, do_read_write, NULL);
-    create_proc_read_entry("do_write",        0, dir, do_write, NULL);
-    create_proc_read_entry("do_dettmer_read", 0, dir, do_dettmer_read, NULL);
-    create_proc_read_entry("do_dettmer_write",0, dir, do_dettmer_write, NULL);
+    create_proc_read_entry("complete",         0, dir, do_complete_membench, NULL);
+    create_proc_read_entry("help",             0, dir, do_help, NULL);
+    create_proc_read_entry("do_read_extreme",  0, dir, do_read_extreme, NULL);
+    create_proc_read_entry("do_read_pipe",     0, dir, do_read_pipe, NULL);
+    create_proc_read_entry("do_read_write",    0, dir, do_read_write, NULL);
+    create_proc_read_entry("do_write",         0, dir, do_write, NULL);
+    create_proc_read_entry("do_dettmer_read",  0, dir, do_dettmer_read, NULL);
+    create_proc_read_entry("do_dettmer_write", 0, dir, do_dettmer_write, NULL);
+    create_proc_read_entry("performance_index",0, dir, performance_index, NULL);
 	return 0;
 }
 
@@ -1049,12 +1147,13 @@ void avm_membench_exit(void) {
     remove_proc_entry("complete", dir);
     remove_proc_entry("help", dir);
 
-    remove_proc_entry("do_read_extreme", dir);
-    remove_proc_entry("do_read_pipe",    dir);
-    remove_proc_entry("do_read_write",   dir);
-    remove_proc_entry("do_write",        dir);
-    remove_proc_entry("do_dettmer_read", dir);
-    remove_proc_entry("do_dettmer_write",dir);
+    remove_proc_entry("do_read_extreme",  dir);
+    remove_proc_entry("do_read_pipe",     dir);
+    remove_proc_entry("do_read_write",    dir);
+    remove_proc_entry("do_write",         dir);
+    remove_proc_entry("do_dettmer_read",  dir);
+    remove_proc_entry("do_dettmer_write", dir);
+    remove_proc_entry("performance_index",dir);
 
     remove_proc_entry("avm", NULL);
 }

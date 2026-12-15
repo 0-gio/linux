@@ -123,6 +123,8 @@ typedef enum {
     CPMAC_WORK_SWITCH_DUMP,
     CPMAC_WORK_TOGGLE_PPPOA,
     CPMAC_WORK_TOGGLE_VLAN,
+    CPMAC_WORK_PORT_MIRROR,
+    CPMAC_WORK_DEBUG,
     CPMAC_WORK_MAX_ITEMS
 } cpmac_work_ident_t;
 
@@ -263,10 +265,13 @@ typedef void           (*cpmac_function_switch_wan_keep_tagging)(cpphy_mdio_t *m
 typedef void           (*cpmac_function_print_mac_table)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_transfer_startstop)(unsigned int start);
 typedef void           (*cpmac_function_dump_counters)(cpphy_mdio_t *mdio);
+typedef void           (*cpmac_function_mirror_port_t)(cpphy_mdio_t *mdio);
 typedef void           (*cpmac_function_switch_port_speed_throttle)(cpphy_mdio_t *mdio,
                                                                     unsigned char port,
                                                                     unsigned char do_throttle);
 typedef cpmac_err_t    (*cpmac_function_add_port_to_wan)(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid);
+typedef void           (*cpmac_function_set_igmp_fwd)(cpphy_mdio_t *mdio, unsigned int fwd_portmap);
+
 
 struct cpmac_funcs_struct {
     cpmac_function_add_port_to_wan            add_port_to_wan;
@@ -289,10 +294,12 @@ struct cpmac_funcs_struct {
     cpmac_function_print_mac_table            print_mac_table;
     cpmac_function_set_default_vid            set_default_vid;
     cpmac_function_set_good_vid_bitshift      set_good_vid_bitshift;
+    cpmac_function_set_igmp_fwd               set_igmp_fwd;
     cpmac_function_set_mode_pppoa             set_mode_pppoa;
     cpmac_function_set_port_vid_mapping       set_port_vid_mapping;
     cpmac_function_set_switch_register        set_switch_register;
     cpmac_function_set_wan_keep_tagging       set_wan_keep_tagging;
+    cpmac_function_mirror_port_t              mirror_port;
     cpmac_function_switch_dump_t              switch_dump;
     cpmac_function_switch_port_power          switch_port_power;
     cpmac_function_switch_port_speed_throttle switch_port_speed_throttle;

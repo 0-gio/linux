@@ -29,6 +29,7 @@
 #include <linux/skbuff.h>
 #include <asm/atomic.h>
 #include <asm/mach_avm.h>
+#include <asm/io.h>
 #if defined(CONFIG_ARCH_PUMA5)
 #include <mach/hw_gpio.h>
 #endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
@@ -73,11 +74,13 @@
 
 #if CPMAC_DEBUG_LEVEL & (CPMAC_DEBUG_LEVEL_ERROR | CPMAC_DEBUG_LEVEL_WARNING | CPMAC_DEBUG_LEVEL_INFOTRACE)
 static const char *cpmac_work_names[] = {
-                                         "TOGGLE_VLAN",
-                                         "TICK",
-                                         "UPDATE_MAC_TABLE", 
-                                         "SWITCH_DUMP",
-                                         "TOGGLE_PPPOA"
+                                         "CPMAC_WORK_TICK",
+                                         "CPMAC_WORK_UPDATE_MAC_TABLE", 
+                                         "CPMAC_WORK_SWITCH_DUMP",
+                                         "CPMAC_WORK_TOGGLE_PPPOA",
+                                         "CPMAC_WORK_TOGGLE_VLAN",
+                                         "CPMAC_WORK_PORT_MIRROR",
+                                         "CPMAC_WORK_DEBUG"
 };
 #endif /*--- #if CPMAC_DEBUG_LEVEL & (CPMAC_DEBUG_LEVEL_ERROR | CPMAC_DEBUG_LEVEL_WARNING | CPMAC_DEBUG_LEVEL_INFOTRACE) ---*/
 
@@ -161,7 +164,7 @@ static void cpphy_mgmt_set_led_state(cpphy_mdio_t *mdio, unsigned char port, uns
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mgmt_device_power_up(unsigned short reset_bit, unsigned char power_on) {
+void cpphy_mgmt_device_power_up(unsigned int reset_bit, unsigned char power_on) {
     if(reset_bit != 0xffff) {
 #       if defined(CONFIG_FUSIV_VX180)
         ikan_gpio_out_bit(reset_bit, power_on ? 1 : 0);
@@ -1001,8 +1004,8 @@ cpmac_err_t cpphy_mgmt_init(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 void cpphy_mgmt_deinit(cpphy_mdio_t *mdio) {
     cpphy_mgmt_work_stop(mdio);
-    if (mdio->f->deinit_phy) {
-	   mdio->f->deinit_phy(mdio);
+    if(mdio->f->deinit_phy) {
+        mdio->f->deinit_phy(mdio);
     }
 }
 
@@ -1140,9 +1143,60 @@ cpmac_err_t cpphy_mgmt_debug_poke(void *ptr, unsigned int size, unsigned int val
 \*------------------------------------------------------------------------------------------*/
 void cpphy_mgmt_debug(cpphy_mdio_t *mdio __attribute__ ((unused)),
                       unsigned int value __attribute__ ((unused))) {
-    /*--- DEB_TEST("[%s] Putting device %u into reset \n", __FUNCTION__, value); ---*/
+    DEB_SUPPORT("[%s] Starting test output for DOCSIS queues\n", __FUNCTION__);
 
-    /*--- avm_register_reset_gpio(value, HIGH_ACTIVE); ---*/
-    /*--- avm_put_device_into_reset(value); ---*/
+    cpphy_mgmt_work_add(mdio, CPMAC_WORK_DEBUG, cpphy_mgmt_debug_work, 1 * HZ);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long cpphy_mgmt_debug_work(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+#   if defined(CPMAC_USE_DEBUG_WORK)
+#   define SOC_GetReg32(address, regptr) { regptr = puma5_readl(address); }
+#   define CPPI_SR_STAT_BASE 0x03020000
+    unsigned int queue, regVal1, regVal2;
+
+    /*--- DEB_SUPPORT("[%s] Queue informations\n", __FUNCTION__); ---*/
+    queue = 120;
+    SOC_GetReg32((CPPI_SR_STAT_BASE | (queue << 4)), regVal1);
+    if(regVal1 != 510) {
+        DEB_SUPPORT("Queue[ %3d ]: Free PP APDSP                         Descriptors: %d out of 510\n", queue, regVal1);
+    }
+
+    for(queue = 212; queue < 212+2; queue++) {
+        SOC_GetReg32((CPPI_SR_STAT_BASE | (queue << 4)), regVal1);
+        if(regVal1) {
+            SOC_GetReg32(((CPPI_SR_STAT_BASE+4) | (queue << 4)), regVal2);
+            DEB_SUPPORT("ETH_TX_Q%d (%3d)                 %5u   %u\n", queue - 212, queue, regVal1, regVal2);
+        }
+    }
+
+    /* 0x3020B40 RX_HOST_MGMT_Q_ID */
+    queue = 180;
+    SOC_GetReg32((CPPI_SR_STAT_BASE | (queue << 4)), regVal1);
+    if(regVal1) {
+        SOC_GetReg32(((CPPI_SR_STAT_BASE+4) | (queue << 4)), regVal2);
+        DEB_SUPPORT("HOST_MGMT_Q (%3d)               %5u   %u\n", queue, regVal1, regVal2);
+    }
+
+    /* 0x3020B50 RX_HOST_VOICE_Q_ID */
+    queue = 181;
+    SOC_GetReg32((CPPI_SR_STAT_BASE | (queue << 4)), regVal1);
+    if(regVal1) {
+        SOC_GetReg32(((CPPI_SR_STAT_BASE+4) | (queue << 4)), regVal2);
+        DEB_SUPPORT("HOST_VOICE_Q (%3d)              %5u   %u\n", queue, regVal1, regVal2);
+    }
+
+    /* 0x3020B60 RX_HOST_LOW_Q0_ID... 0x3020BD0 RX_HOST_LOW_Q7_ID */
+    for(queue = 182; queue <= 189; queue++) {
+        SOC_GetReg32((CPPI_SR_STAT_BASE | (queue << 4)), regVal1);
+        if(regVal1) {
+            SOC_GetReg32(((CPPI_SR_STAT_BASE+4) | (queue << 4)), regVal2);
+            DEB_SUPPORT("HOST_BE_Q%d (%3d)                %5u   %u\n", queue - 182, queue, regVal1, regVal2);
+        }
+    }
+#   endif /*--- #if defined(CPMAC_USE_DEBUG_WORK) ---*/
+    return CPMAC_DEBUG_INTERVAL;
 }
 
