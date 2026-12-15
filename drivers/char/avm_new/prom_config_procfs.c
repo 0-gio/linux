@@ -12,7 +12,6 @@
 #include <linux/compiler.h>
 
 #include <avm/enh/prom_config.h>
-#include <avm/enh/proc_compat.h>
 #include "prom_config_internal.h"
 
 #ifdef DEBUG
@@ -21,12 +20,19 @@
 #  define prom_config_debug 0
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
+static inline void *PDE_DATA(struct inode *inode)
+{
+	return PDE(inode)->data;
+}
+#endif
+
 static struct proc_dir_entry *calibprocdir;
 static struct dentry *debugfs_dir __maybe_unused;
 
 #define PROC_CALIBDIR "avm/calib"
 
-const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES] = {
+const char *const avm_prom_config_type_name[] = {
 	[WLAN]			= "wlan",
 	[DECT]			= "dect",
 	[WLAN2]			= "wlan2",
@@ -47,10 +53,16 @@ const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES] = {
 	[PRODENV]		= "prodenv",
 	[WLAN3_ZIP]		= "wlan3_zip",
 	[WLAN3]			= "wlan3",
-	[AVMZERTIFIKATE]	= "avmzertifikate",
 	[LRWPAN]		= "lrwpan",
-	[DTB_OVERLAY]	= "dtb_overlay",
+	[AVMZERTIFIKATE]	= "avmzertifikate",
 };
+
+static void compiletime_checks(void) __always_unused;
+static void compiletime_checks(void)
+{
+	BUILD_BUG_ON(ARRAY_SIZE(avm_prom_config_type_name) !=
+			AVM_PROM_NUM_TYPES);
+}
 
 struct private_data {
 	void *buffer;
@@ -109,13 +121,6 @@ static ssize_t avm_prom_config_read(struct file *file, char __user *buf,
 	return simple_read_from_buffer(buf, len, ofs, data->buffer, data->size);
 }
 
-static loff_t avm_prom_config_llseek(struct file *file, loff_t offset, int origin)
-{
-	struct private_data *data = file->private_data;
-
-	return fixed_size_llseek(file, offset, origin, data->size);
-}
-
 static int avm_prom_config_release(struct inode *inode, struct file *file)
 {
 	struct private_data *data = file->private_data;
@@ -126,12 +131,11 @@ static int avm_prom_config_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const PROC_COMPAT_FOPS(proc_fops,
-		avm_prom_config_open_procfs,
-		avm_prom_config_read,
-		NULL,
-		avm_prom_config_llseek,
-		avm_prom_config_release);
+static const struct file_operations proc_fops = {
+	.open = avm_prom_config_open_procfs,
+	.read = avm_prom_config_read,
+	.release = avm_prom_config_release,
+};
 
 static const struct file_operations debugfs_fops __maybe_unused = {
 	.open = avm_prom_config_open_debugfs,

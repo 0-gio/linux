@@ -214,7 +214,7 @@ int avm_get_atf_last_log(void *ker_buf, u32 buf_len)
 			"smc	#0	@ switch to secure world\n"
 			"mov %0, r0\n"
 			: "=r" (ret),
-			  "=m" (*(char *) ker_buf)
+			  "=m" (*(char (*)[buf_len]) ker_buf)
 			: "r" (AVM_SMC_GET_LAST_LOG), "r" (dma_handle), "r" (buf_len)
 			: "r0", "r1", "r2", "cc", "memory");
 

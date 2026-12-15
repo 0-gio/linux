@@ -137,14 +137,3 @@ config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
 	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
 	range 0 3
 	default 1
-
-config SHOW_NOTIFIER_IF_OOPS
-	bool "Show all called notifiers at panic/die"
-	default y
-
-config QCA_NSS_AVM_FRITZ_BOX
-	bool "AVM HW PA for QCA targets with NSS"
-	default n
-	help
-	  Enable AVM PA session offloading to HW on QCA SOC targets having NSS
-	  inside.

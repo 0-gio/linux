@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 #include <linux/kernel.h>
+#include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/rtc.h>
 #include <linux/sched.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-#include <linux/dma-map-ops.h>
-#else
-#include <linux/dma-mapping.h>
-#endif
 #include <avm/sammel/helpers.h>
 
 int avm_read_from_file(const char *filename, char *str, int maxlen)
 {
 	struct file *fp;
-	loff_t pos = 0;
+	mm_segment_t oldfs;
 	int bytesRead;
 
 	if (WARN_ON(!filename || !str || maxlen == 0))
@@ -33,14 +28,17 @@ int avm_read_from_file(const char *filename, char *str, int maxlen)
 		filp_close(fp, NULL);
 		return -EPERM;
 	}
-	bytesRead = avm_kernel_read(fp, str, maxlen - 1, &pos);
-	filp_close(fp, NULL); /* Close the file */
+	oldfs = get_fs();
+	set_fs(KERNEL_DS);
+	fp->f_pos = 0; /* Von Anfang an lesen */
+	bytesRead = fp->f_op->read(fp, str, maxlen - 1, &fp->f_pos);
 
 	if (bytesRead < 0)
-		str[0] = 0;
-	else
-		str[bytesRead] = 0;
+		bytesRead = 0;
 
+	str[bytesRead] = 0;
+	set_fs(oldfs);
+	filp_close(fp, NULL); /* Close the file */
 	return bytesRead;
 }
 EXPORT_SYMBOL(avm_read_from_file);
@@ -48,8 +46,7 @@ EXPORT_SYMBOL(avm_read_from_file);
 int avm_write_to_file(const char *filename, const char *str, int len)
 {
 	struct file *fp;
-	loff_t pos = 0;
-	int ret;
+	mm_segment_t oldfs;
 
 	if (WARN_ON(!filename || !str || len == 0))
 		return -EINVAL;
@@ -66,12 +63,13 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 		filp_close(fp, NULL);
 		return -EPERM;
 	}
-	ret = avm_kernel_write(fp, str, len, &pos);
-	if (ret > 0)
-		ret = 0;
-
+	oldfs = get_fs();
+	set_fs(KERNEL_DS);
+	fp->f_pos = 0; /* Von Anfang an schreiben*/
+	fp->f_op->write(fp, str, len, &fp->f_pos);
+	set_fs(oldfs);
 	filp_close(fp, NULL); /* Close the file */
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL(avm_write_to_file);
 
@@ -89,34 +87,10 @@ ssize_t time_to_ascii(time64_t local_time, char *buf, int len)
 	static const char * const day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 	struct rtc_time tm;
 
-	rtc_time64_to_tm(local_time, &tm);
-
+	rtc_time_to_tm(local_time, &tm);
 	return scnprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC",
 		 day[tm.tm_wday], month[tm.tm_mon],
 		 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
-}
-
-int register_simple_dma_device(struct device *dev, const char *name)
-{
-	int ret;
-
-	ret = dev_set_name(dev, name);
-	if (ret)
-		return ret;
-
-	ret = device_register(dev);
-	if (ret) {
-		put_device(dev);
-		return ret;
-	}
-
-	ret = dma_coerce_mask_and_coherent(dev, DMA_BIT_MASK(64));
-	if (ret) {
-		device_unregister(dev);
-		return ret;
-	}
-
-	return 0;
 }
 
 /*

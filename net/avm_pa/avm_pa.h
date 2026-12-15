@@ -417,7 +417,6 @@ struct avm_pa_v4_mod_rec {
    };
    u16 dport;
    u16 l4crc_update; /* tcp|udp checksum */
-   u16 l4crc_update_part; /* tcp|udp partial checksum (only ip addrs) */
    u16 l4crc_offset; /* offsetof(struct udp|tcphdr, check) */
 };
 

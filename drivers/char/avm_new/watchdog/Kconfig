@@ -37,17 +37,6 @@ config AVM_LOCKUP_DETECTOR
 	  triggering an NMI, but an NMI-capable timer is available. It is up
 	  to the platform kernel to setup such a timer.
 
-config AVM_NOTIFIER_DLOAD_DISABLE
-	bool "DLOAD disable notifier"
-	help
-	  This provides a notifier that resets the DLOAD register before
-	  reboot or shutdown. It adds a notifier to reboot_notifier_list
-	  and panic_notifier_list. After reboot check if the DLOAD register
-	  was correctly reset.
-
-	  Enable this only if you run a QCA SoC with linux 5.4 or higher and
-	  want to use the DLOAD disable notifier.
-
 if !AVM_WATCHDOG_SHIM
 config AVM_WATCHDOG_GRX500
 	def_bool y

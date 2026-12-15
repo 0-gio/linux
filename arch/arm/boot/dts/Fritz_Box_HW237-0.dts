@@ -129,7 +129,7 @@
 			};
 		};
 
-		blsp_uart1: serial@78b0000 {
+		serial@78b0000 {
 			pinctrl-0 = <&serial_1_pins>;
 			pinctrl-names = "default";
 			status = "ok";
@@ -483,16 +483,6 @@
 		lan4 {
 			netdev = "eth3";
 		};
-	};
-
-	aliases {
-		/delete-property/serial0;
-		uart0 = &blsp_uart0;
-		uart1 = &blsp_uart1;
-	};
-
-	chosen {
-		stdout-path = "uart0";
 	};
 };
 

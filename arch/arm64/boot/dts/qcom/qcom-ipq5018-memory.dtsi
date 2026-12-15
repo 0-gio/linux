@@ -223,20 +223,20 @@
 		wlan_cma_2G: wlan_cma_2G@0 {
 			compatible = "shared-dma-pool";
 			reusable;
-			reg = <0x0 0x50000000 0x0 0x01400000>;
+			size = <0x0 0x1400000>;
 		};
 
 		wlan_cma_5G_0: wlan_cma_5G_0@1 {
 			compatible = "shared-dma-pool";
 			reusable;
-			reg = <0x0 0x51400000 0x0 0x1800000>;
+			size = <0x0 0x1800000>;
 			status = "disabled";
 		};
 
 		wlan_cma_5G_1: wlan_cma_5G_1@2 {
 			compatible = "shared-dma-pool";
 			reusable;
-			reg = <0x0 0x52C00000 0x0 0x1800000>;
+			size = <0x0 0x1800000>;
 			status = "disabled";
 		};
 

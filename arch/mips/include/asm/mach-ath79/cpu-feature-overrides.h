@@ -75,7 +75,7 @@
 #define cpu_has_cm2_l2sync              0
 #define cpu_has_vtag_dcache             0
 #define cpu_has_vint                    1
-#if defined(CONFIG_SOC_QCA953X)
+#if defined(CONFIG_ATH79_MACH_AVM_WASP) || defined(CONFIG_SOC_QCA953X)
 #define cpu_has_ic_aliases              1
 #else
 #define cpu_has_ic_aliases              0

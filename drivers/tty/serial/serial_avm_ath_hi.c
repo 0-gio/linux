@@ -2,6 +2,9 @@
 #include "serial_avm_ath_hi.h"
 #include <avm_atheros.h>
 #include <ar71xx_regs.h>
+#if defined(CONFIG_ATH79_MACH_AVM_WASP)
+#include <934x_clock.h>
+#endif
 #include <asm/clock.h>
 
 struct _portath_hi_priv {

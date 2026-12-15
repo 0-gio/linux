@@ -163,7 +163,7 @@ int node_event_established_callback(
 				     unsigned int param2),
 	void *context, unsigned int param1, unsigned int param2);
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
 const struct event_node_stats *event_node_get_stats(void);
 #else
 static inline const struct event_node_stats *event_node_get_stats(void)

@@ -15,17 +15,11 @@
 #include <linux/vt_kern.h>
 #include <linux/console.h>
 
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-extern int show_notifier_if_oops;
-#endif
 
 void __attribute__((weak)) bust_spinlocks(int yes)
 {
 	if (yes) {
 		++oops_in_progress;
-#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
-		show_notifier_if_oops = raw_smp_processor_id();
-#endif
 	} else {
 #ifdef CONFIG_VT
 		unblank_screen();

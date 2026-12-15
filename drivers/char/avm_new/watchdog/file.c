@@ -150,7 +150,7 @@ static int __init ar7wdt_init(void)
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avmwdt.osclass = class_create(THIS_MODULE, DEVICE_NAME);
-	device_create(avmwdt.osclass, NULL, avmwdt.device, NULL, DEVICE_NAME);
+	device_create(avmwdt.osclass, NULL, 1, NULL, "%s%d", DEVICE_NAME, 0);
 
 	AVM_WATCHDOG_init();
 	return 0;
@@ -167,7 +167,7 @@ static void __exit ar7wdt_cleanup(void)
 	}
 	AVM_WATCHDOG_deinit();
 	if (avmwdt.cdev) {
-		device_destroy(avmwdt.osclass, avmwdt.device);
+		device_destroy(avmwdt.osclass, 1);
 		class_destroy(avmwdt.osclass);
 		cdev_del(avmwdt.cdev); /* Delete char device */
 		unregister_chrdev_region(avmwdt.device, 1);

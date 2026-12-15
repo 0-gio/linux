@@ -33,7 +33,6 @@
 #include <asm/avm_enh/avm_gic_fiq.h>
 #endif
 #include <asm/avm_enh/avm_crash_handling.h>
-#include <avm/enh/reboot_status.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
@@ -92,7 +91,6 @@ void panic(const char *fmt, ...)
 	struct pt_regs *pregs = NULL;
 
 	printk_avm_console_bend(0);
-	avm_set_reset_status(RS_PANIC);
 
 #if defined(CONFIG_AVM_FASTIRQ)
 	if (avm_is_rte_crash_handling_enabled()) {

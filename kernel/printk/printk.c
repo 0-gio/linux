@@ -1733,7 +1733,7 @@ asmlinkage int vprintk_emit(int facility, int level,
 		level = LOGLEVEL_DEFAULT;
 		in_sched = true;
 	}
-	if (!__raw_is_rte_context()) {
+	if (!is_rte_context()) {
 		boot_delay_msec(level);
 		printk_delay();
 	} else {
@@ -2424,7 +2424,7 @@ skip:
 	if (retry && console_trylock())
 		goto again;
 
-	if (wake_klogd && !__raw_is_rte_context())
+	if (wake_klogd && !is_rte_context())
 		wake_up_klogd();
 }
 EXPORT_SYMBOL(console_unlock);

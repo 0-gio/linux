@@ -124,7 +124,7 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 	}
 
 	if (result == -EUCLEAN) {
-		pr_warn("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
+		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
 			   blk->blk_addr);
 		++blk->needs_rewrite;
 		result = 0;
@@ -181,7 +181,7 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
 	}
 
 	if (result == -EUCLEAN) {
-		pr_warn("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
+		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
 			   blk->blk_addr);
 		++blk->needs_rewrite;
 		result = 0;
@@ -809,7 +809,7 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 	BUG_ON(ctx->buffer_size < ctx->mtd->writesize);
 
 	if (offset != 0 && offset >= entry->Length) {
-		pr_warn("[TFFS3-NAND] seek offset 0x%llx beyond entry end\n", offset);
+		pr_warning("[TFFS3-NAND] seek offset 0x%llx beyond entry end\n", offset);
 		result = -EINVAL;
 		goto err_out;
 	}
@@ -1322,6 +1322,25 @@ static int scan_page(struct tffs_nand_ctx *ctx, loff_t addr, unsigned int *blk_b
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+static void format_callback(struct erase_info *instr)
+{
+	switch (instr->state) {
+	case MTD_ERASE_PENDING:
+		break;
+	case MTD_ERASING:
+		break;
+	case MTD_ERASE_SUSPEND:
+		break;
+	case MTD_ERASE_FAILED:
+	case MTD_ERASE_DONE:
+		wake_up((wait_queue_head_t *)instr->priv);
+		break;
+	}
+	return;
+}
+#endif
+
 /**
  * Sort list of known bad pages in block. Use simple bubble sort because
  * list is really small.
@@ -1435,12 +1454,15 @@ err_out:
 static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block,
 			uint32_t blkseq_nr)
 {
-	struct mtd_erase_waiter erase_waiter;
 	struct _TFFS_Block_Hdr *new_hdr;
 	int result;
 	size_t retlen;
 	unsigned int i;
 	struct erase_info *erase;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+	DECLARE_WAITQUEUE(wait, current);
+	wait_queue_head_t wait_q;
+#endif
 	uint8_t *write_buff;
 
 	pr_debug("[%s] called\n", __func__);
@@ -1476,16 +1498,42 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 		goto err_out;
 	}
 
-	mtd_prepare_erase_compat(erase, ctx->mtd, &erase_waiter);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+	// erase block
+	init_waitqueue_head(&wait_q);
+
+	erase->mtd	= ctx->mtd;
+	erase->callback = format_callback;
+	erase->priv	= (u_long)&wait_q;
+	erase->next	= NULL;
+#endif
 	erase->addr = block->blk_addr;
 	erase->len  = ctx->mtd->erasesize;
 
 	pr_debug("[%s] erasing block at address 0x%llx\n", __func__, block->blk_addr);
-	result = mtd_erase_compat(ctx->mtd, erase, &erase_waiter);
+	result = mtd_erase(ctx->mtd, erase);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+	if (result == 0) {
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		add_wait_queue(&wait_q, &wait);
+		if (erase->state != MTD_ERASE_DONE && erase->state != MTD_ERASE_FAILED) {
+			schedule();
+		}
+
+		remove_wait_queue(&wait_q, &wait);
+		set_current_state(TASK_RUNNING);
+
+		result = (erase->state == MTD_ERASE_FAILED) ? -EIO : 0;
+	} else {
+		result = -EIO;
+	}
+#endif
+
 	kfree(erase);
 
 	if (result != 0) {
-		pr_warn("[TFFS3-NAND] erase operation of block at address 0x%llx failed\n",
+		pr_warning("[TFFS3-NAND] erase operation of block at address 0x%llx failed\n",
 			   block->blk_addr);
 		goto err_out;
 	}
@@ -1817,7 +1865,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
 
 		// check for bad block marker only at first page
 		if (offset == 0 && blk_bad) {
-			pr_warn("[TFFS3-NAND] block at address 0x%llx is marked as bad\n",
+			pr_warning("[TFFS3-NAND] block at address 0x%llx is marked as bad\n",
 				   block->blk_addr);
 			block->state = tffs_blk_bad;
 			result	     = -EIO;
@@ -1826,12 +1874,12 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
 
 		if (page_bad) {
 			++bad_seen;
-			pr_warn("[TFFS3-NAND] bad page at offset 0x%llx\n", offset);
+			pr_warning("[TFFS3-NAND] bad page at offset 0x%llx\n", offset);
 			if (page_is_bad(ctx, block, offset) == 0) {
 				result = block_mark_page_bad(ctx, block, offset, defect_tag);
 
 				if (result != 0) {
-					pr_warn(
+					pr_warning(
 						"[TFFS3-NAND] Block at address 0x%llx contains too many bad pages.\n",
 						block->blk_addr);
 					block->state = tffs_blk_bad;
@@ -2578,7 +2626,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 		result = add_block_to_index(ctx, blk);
 		if (result != 0) {
 			// clean up if adding (some) entries to index failed
-			pr_warn(
+			pr_warning(
 				"[TFFS3-NAND] Error on block at 0x%llx while rebuilding TFFS index!\n",
 				blk->blk_addr);
 

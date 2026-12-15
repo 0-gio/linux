@@ -38,7 +38,7 @@ dtb-$(CONFIG_ARCH_IPQ40XX) += \
 	Fritz_Box_HW276-1.dtb \
 
 # qcaarmv8 (Hawkeye)
-dtb-$(CONFIG_ARCH_IPQ8074) += \
+dtb-$(CONFIG_ARCH_IPQ40XX) += \
 	Fritz_Box_HW253-0.dtb \
 	Fritz_Box_HW253-2.dtb \
 	Fritz_Box_HW253-4.dtb \
@@ -59,14 +59,8 @@ dtb-$(CONFIG_ARCH_IPQ5018) += \
 	Fritz_Box_HW271-2.dtb \
 	Fritz_Box_HW275-0.dtb \
 	Fritz_Box_HW277-0.dtb \
-	Fritz_Box_HW277-1.dtb \
-	Fritz_Box_HW277-2.dtb \
 	Fritz_Box_HW278-0.dtb \
-	Fritz_Box_HW278-1.dtb \
-	Fritz_Box_HW278-2.dtb \
-	Fritz_Box_HW278-3.dtb \
-	Fritz_Box_HW278-4.dtb \
-	Fritz_Box_HW287-0.dtb
+	Fritz_Box_HW278-2.dtb
 
 
 dtb-$(CONFIG_ARCH_ALPINE) += \
@@ -569,7 +563,6 @@ dtb-$(CONFIG_ARCH_ORION5X) += \
 	orion5x-rd88f5182-nas.dtb
 dtb-$(CONFIG_ARCH_PRIMA2) += \
 	prima2-evb.dtb
-ifeq ($(CONFIG_AVM_KERNEL),n)
 dtb-$(CONFIG_ARCH_QCOM) += \
 	qcom-ipq4019-ap.dk01.1-c1.dtb \
 	qcom-ipq4019-ap.dk01.1-c2.dtb \
@@ -691,7 +684,6 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 	qcom-ipq807x-oak03.dtb \
 	qcom-ipq807x-db.hk01.dtb \
 	qcom-ipq807x-db.hk02.dtb
-endif
 endif
 dtb-$(CONFIG_ARCH_REALVIEW) += \
 	arm-realview-pb1176.dtb

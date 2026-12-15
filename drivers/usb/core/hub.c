@@ -2766,7 +2766,7 @@ static bool hub_port_warm_reset_required(struct usb_hub *hub, int port1,
 
 #if defined(CONFIG_SOC_QCA955X)
 /*
- * Scorpion specific (from AVM kernel 2.6.32)
+ * Scorpion and Wasp Specific (from AVM kernel 2.6.32)
  * USB Enumeration Failure Fix: Refer EV 101139
  */
 static inline void ath_usb_dig_phy_rst(u32 ath_usb_sts_reg, u32 ath_usb_sts_sof, u32 ath_reset_reg, u32 ath_reset_usb_phy)

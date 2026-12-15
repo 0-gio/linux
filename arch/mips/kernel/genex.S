@@ -274,7 +274,9 @@ NESTED(except_vec_vi, 0, sp)
 	.set	push
 	.set	noreorder
 	PTR_LA	v1, except_vec_vi_handler
-	move	a0, sp		/* AVM: Pass pt_regs to plat_irq_dispatch() */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    move     a0, sp
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 FEXPORT(except_vec_vi_lui)
 	lui	v0, 0		/* Patched */
 	jr	v1

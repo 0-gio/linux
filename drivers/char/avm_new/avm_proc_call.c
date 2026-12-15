@@ -10,7 +10,6 @@
 #include <linux/slab.h>
 #include <linux/skbuff.h>
 #include <linux/kallsyms.h>
-#include <avm/sammel/helpers.h>
 #include <avm/sammel/simple_proc.h>
 #include <linux/vmalloc.h>
 #include <linux/module.h>
@@ -23,6 +22,9 @@
 #include <avm/event/event.h>
 #include <avm/enh/semi_seq.h>
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+#include <asm/avm_enh/avm_enh.h>
+#endif
 #include <asm/mach_avm.h>
 #include <avm/rte/rte.h>
 
@@ -323,8 +325,7 @@ static int lproc_call(char *buffer, void *priv)
 
 		memcpy(namebuf, p, len);
 		namebuf[len] = 0;
-		pcall->func = (unsigned long)__symbol_get(namebuf);
-		__symbol_put(namebuf);
+		pcall->func = (unsigned long)kallsyms_lookup_name(namebuf);
 	}
 	if (pcall->func == 0) {
 		sscanf(p, "%lx", &pcall->func);
@@ -386,26 +387,9 @@ static void lproc_call_read(struct seq_file *f, void *ctx)
 
 static void simulate_kernel_crash(void)
 {
-	volatile unsigned char *p;
-	unsigned int i, count = 0;
-	int *inval_pointer = (int *)0x20;
-	struct tasklet_struct mytasklet;
-	unsigned int array[5];
-	struct thread_info mythreadinfo;
+	int *inval_pointer = NULL;
 
-	/* test stacktrace-feature: (dwarftorch/avmterm) */
-	p = (unsigned char *)&mytasklet;
-	for (i = 0; i < sizeof(mytasklet); i++)
-		*p++ = count++;
-	for (i = 0; i < ARRAY_SIZE(array); i++)
-		array[i] = count++;
-	p = (unsigned char *)&mythreadinfo;
-	for (i = 0; i < sizeof(mythreadinfo); i++)
-		*p++ = count++;
-	/* force crash: */
-	WRITE_ONCE(*inval_pointer, 0x43524153);
-	/* prevent optimization: */
-	pr_err("%s %p %p %p\n", __func__, &mytasklet, &mythreadinfo, array);
+	*inval_pointer = 0x43524153;
 }
 
 /**
@@ -563,7 +547,7 @@ static unsigned long scan_addr_and_param(char *txt, unsigned int *param)
 	len = min((size_t)(p - txt), sizeof(namebuf) - 1);
 	memcpy(namebuf, txt, len);
 	namebuf[len] = 0;
-	addr = (unsigned long)__symbol_get(namebuf);
+	addr = (unsigned long)kallsyms_lookup_name(namebuf);
 	if (addr == 0) {
 		sscanf(txt, "%lx %x", &addr, param);
 	} else {
@@ -572,7 +556,6 @@ static unsigned long scan_addr_and_param(char *txt, unsigned int *param)
 
 		txt = skip_spaces(txt);
 		sscanf(p, "%x", param);
-		__symbol_put(namebuf);
 	}
 	return addr;
 }
@@ -1687,7 +1670,7 @@ static irqreturn_t bug_on_firq_callback(int irq, void *data)
 
 static int bug_on_firq_cmd(char *p)
 {
-	int cpu = raw_smp_processor_id();
+	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
 	avm_request_fiq_on(cpumask_of(cpu), pin, bug_on_firq_callback, 0, "core_debug_bug_on_test", 0);
@@ -1707,7 +1690,7 @@ static irqreturn_t kcrash_firq_callback(int irq, void *data)
 
 static int kcrash_firq_cmd(char *p)
 {
-	int cpu = raw_smp_processor_id();
+	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
 	avm_request_fiq_on(cpumask_of(cpu), pin, kcrash_firq_callback, 0, "core_debug_kcrash_test", 0);
@@ -1727,7 +1710,7 @@ static irqreturn_t panic_firq_callback(int irq, void *data)
 
 static int panic_firq_cmd(char *p)
 {
-	int cpu = raw_smp_processor_id();
+	int cpu = 0;
 	int pin = DEBUG_FIQ_PIN;
 
 	avm_request_fiq_on(cpumask_of(cpu), pin, panic_firq_callback, 0, "core_debug_panic_test", 0);
@@ -1747,27 +1730,18 @@ static int deadlock_cmd(char *p)
 
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
-#define COMPAT_STACK_PROTECTOR CONFIG_STACKPROTECTOR
-#else
-#define COMPAT_STACK_PROTECTOR CONFIG_CC_STACKPROTECTOR
-#endif
-
-#ifdef COMPAT_STACK_PROTECTOR
+#ifdef CONFIG_CC_STACKPROTECTOR
 static int stackfail_cmd(char *p __maybe_unused) __attribute__((stack_protect));
 
 static int stackfail_cmd(char *p __maybe_unused)
 {
 	char test[4] = {0};
-	unsigned int overwrite;
 
-	/* tricky: verhindere builtin-stack-overflow-Erkennung" */
-	overwrite = parse_obj("sf=10", "sf=", 0);
 	pr_err("%s before: %10ph\n", __func__, test);
 #if __GNUC__ >= 7
 #endif
-	/* gewolltes Stack-zerschreiben um __stack_chk_fail()-Ausgabe zu testen: */
-	memset(test, 0xEE, overwrite);
+	/*--- gewolltes Stack-zerschreiben um __stack_chk_fail()-Ausgabe zu testen: ---*/
+	memset(test, 0xEE, 10);
 #if __GNUC__ >= 7
 #endif
 	pr_err("%s after: %10ph\n", __func__, test);
@@ -1805,7 +1779,7 @@ static struct cmd cmds[] = {
 	SIM_CALL("panic_firq",   panic_firq_cmd,   0,                        "Trigger panic in fiq mode"),
 	SIM_CALL("deadlock",     deadlock_cmd,     0,                        "Lock all fast and normal interrupts"),
 #endif
-#ifdef COMPAT_STACK_PROTECTOR
+#ifdef CONFIG_CC_STACKPROTECTOR
 	SIM_CALL("stackfail",    stackfail_cmd,    0,                        "Check stackfail"),
 #endif
 	{}

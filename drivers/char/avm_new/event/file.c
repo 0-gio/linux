@@ -26,6 +26,7 @@
 #include "struct/avm_event_gen_types.h"
 
 #include <linux/cdev.h>
+#include <asm/mach_avm.h>
 
 /**
  */
@@ -112,7 +113,7 @@ int __init avm_event_init(void)
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avm_event.osclass = class_create(THIS_MODULE, "avm_event");
-	device_create(avm_event.osclass, NULL, avm_event.device, NULL, "avm_event");
+	device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
 
 	avm_event_proc_init();
 	return 0;
@@ -130,7 +131,7 @@ void avm_event_cleanup(void)
 	avm_event_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 	avm_event_deinit2();
-	device_destroy(avm_event.osclass, avm_event.device);
+	device_destroy(avm_event.osclass, 1);
 	class_destroy(avm_event.osclass);
 	cdev_del(avm_event.cdev); /* Delete char device */
 	avm_event_deinit2();

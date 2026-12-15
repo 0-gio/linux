@@ -1716,7 +1716,6 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
          break;
    }
    mod->l4crc_update = 0;
-   mod->l4crc_update_part = 0;
    if (mod->l4crc_offset) {
       u16 *iports = (u16 *)(in + PA_IPHLEN(iiph));
       u16 *oports = (u16 *)(out + PA_IPHLEN(oiph));
@@ -1731,11 +1730,6 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
          if (modflags & AVM_PA_MOD_ADDRS)
             modflags |= AVM_PA_MOD_L4_CSUM;
          mod->sport = oports[0];
-         /* PARTIAL_CSUM case: tcph->check is prepared with IP addrs (pre-NAT),
-          * checksum is will be computed over tcp (header + payload) so ports
-          * must not be included in the update mask.
-          */
-         mod->l4crc_update_part = hcsum_fold(l4_check);
          if (iports[0] != oports[0]) {
             modflags |= AVM_PA_MOD_SPORT|AVM_PA_MOD_L4_CSUM;
             l4_check = hcsum_u16(l4_check, iports[0], oports[0]);
@@ -1790,7 +1784,7 @@ static void pa_do_v4_mod_rec(struct avm_pa_v4_mod_rec *mod, u16 modflags,
       csum = ports[mod->l4crc_offset>>1];
       if (csum || iph->protocol != IPPROTO_UDP) {
          if (partial_csum) {
-            ports[mod->l4crc_offset>>1] = hcsum_fold(hcsum_add(csum, mod->l4crc_update_part));
+            ports[mod->l4crc_offset>>1] = hcsum_fold(hcsum_add(csum, mod->l4crc_update));
          } else {
             sum = hcsum_prepare(csum);
             ports[mod->l4crc_offset>>1] = hcsum_finish(hcsum_add(sum, mod->l4crc_update));
@@ -6147,7 +6141,7 @@ int avm_pa_dev_register(struct net_device *dev)
 
    BUG_ON(!dev);
 
-   if (dev->type == ARPHRD_NONE || dev->type == ARPHRD_RAWIP)
+   if (dev->type == ARPHRD_NONE)
       cfg.framing = avm_pa_framing_ipdev;
    else
       cfg.framing = avm_pa_framing_dev;

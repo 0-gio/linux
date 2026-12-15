@@ -3,6 +3,7 @@
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/avm_hw_config.h>
 #include <linux/reboot.h>
 #include <avm/sammel/simple_proc.h>
 #include <linux/proc_fs.h>
@@ -10,6 +11,7 @@
 #include <linux/file.h>
 #include <asm/mach_avm.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/avm_hw_config.h>
 #include <asm/avm_enh/avm_sbl.h>
 #if defined(CONFIG_OF_AVM_DT)
 #include <linux/of_fdt.h>

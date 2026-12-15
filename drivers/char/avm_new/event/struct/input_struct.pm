@@ -1159,7 +1159,6 @@ $struct{wlan_event_data_channel} = {
     "struct" => [
         { "type" => "uint32_t", "name" => "primary_freq_kHz" },
         { "type" => "enum wlan_event_chanwidth", "name" => "chanwidth" },
-        { "type" => "uint16_t", "name" => "puncture_map" },
     ]
 };
 
@@ -1243,7 +1242,7 @@ $struct{_avm_event_fax_file} = {
 	"struct" => [
         { "type" => "struct _avm_event_header", "name" => "header" },
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "time_t", "name" => "date" }
     ]
 };
 
@@ -1252,7 +1251,7 @@ $struct{avm_event_fax_file} = {
     "name" => "avm_event_fax_file",
 	"struct" => [
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "time_t", "name" => "date" }
     ]
 };
 

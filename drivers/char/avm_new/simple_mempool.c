@@ -120,10 +120,8 @@ static void no_printk(const char *format __attribute__((unused)), ...)
 static void simplemempool_dump(void *_pmp);
 
 #if defined(CONFIG_PROC_FS)
-#include <avm/enh/proc_compat.h>
 #define PROC_MEMPOOLDIR "avm/mempool"
-
-static const DECLARE_PROC_COMPAT_FOPS(mempoolstat_fops);
+static const struct file_operations mempoolstat_fops;
 static struct proc_dir_entry *mempoolprocdir;
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 /**
@@ -1454,12 +1452,14 @@ static int mempooldump_close(struct inode *inode, struct file *file)
 	return seq_release(inode, file);
 }
 
-static const PROC_COMPAT_FOPS(mempoolstat_fops,
-		mempooldump_open,
-		seq_read,
-		NULL,
-		seq_lseek,
-		mempooldump_close);
+/**
+ */
+static const struct file_operations mempoolstat_fops = {
+	.open = mempooldump_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = mempooldump_close,
+};
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 #endif /*--- #if defined(__KERNEL__) ---*/

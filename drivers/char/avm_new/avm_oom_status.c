@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-#include <linux/pagewalk.h>
-#else
 #include <linux/mm.h>
-#endif
+#include <linux/version.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/mm.h>
 #endif
@@ -19,7 +15,6 @@
 #include <linux/highmem.h>
 #include <linux/proc_fs.h>
 
-#include <avm/rte/rte.h>
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_proc.h>
@@ -78,7 +73,7 @@ static unsigned int oom_retry(void)
 		oom_jiffies = jiffies;
 		count_oom = 1;
 		pr_emerg("\nERROR: OOM [#%u] retry\n", count_oom);
-		show_avm_page_statistic(false);
+		show_avm_page_statistic(0);
 		return 1;
 	}
 	if (count_oom++ >= 5) {
@@ -114,9 +109,7 @@ static int oom_notify(struct notifier_block *self,
 			// to always print the memstat
 			add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
 #endif
-#if IS_ENABLED(CONFIG_AVM_REBOOT_STATUS)
 			avm_set_reset_status(RS_OOM);
-#endif
 			avm_stack_check(NULL);
 #if defined(CONFIG_AVM_WATCHDOG)
 			set_watchdog_in_progress();
@@ -193,11 +186,7 @@ static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk)
 		swp_entry_t swpent = pte_to_swp_entry(*pte);
 
 		if (is_migration_entry(swpent))
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-			page = pfn_swap_entry_to_page(swpent);
-#else
 			page = migration_entry_to_page(swpent);
-#endif
 	}
 
 	if (!page)
@@ -225,8 +214,10 @@ static int walk_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
 	// pmd_trans_unstable was only introduced with HUGPAGE support in 3.4.0
 	// therfore before this version, we can just assume that this is never
 	// unstable.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
 	if (pmd_trans_unstable(pmd))
 		return 0;
+#endif
 	ptl = pte_lockptr(vma->vm_mm, pmd);
 	pte = pte_offset_map(pmd, addr);
 
@@ -261,45 +252,29 @@ static int collect_real_mem_info(struct mm_struct *mm,
 	if (mm == NULL)
 		goto out;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-	if (!mmap_read_trylock(mm))
-#else
 	if (!down_read_trylock(&mm->mmap_sem))
-#endif
 		return -EBUSY;
 
 	vma = mm->mmap;
 
 	while (vma != NULL && ret == 0) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-		struct mm_walk_ops walk = {
-			.pmd_entry = walk_pte_range,
-		};
-#else
 		struct mm_walk walk = {
 			.pmd_entry = walk_pte_range,
 			.mm = vma->vm_mm,
 			.private = &data,
 		};
-#endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
 		data.vma = vma;
 
 		ret = walk_page_range(vma->vm_start, vma->vm_end, &walk);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-		ret = walk_page_vma(vma, &walk, &data);
 #else
 		ret = walk_page_vma(vma, &walk);
 #endif
 
 		vma = vma->vm_next;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-	mmap_read_unlock(mm);
-#else
 	up_read(&mm->mmap_sem);
-#endif
 out:
 	if (ret != 0)
 		return -EBUSY;
@@ -311,22 +286,6 @@ out:
 	}
 
 	return 0;
-}
-
-static int rte_tasklist_read_trylock(void)
-{
-	if (!rte_rcu_read_lock_is_unsafe())
-		return read_trylock(&tasklist_lock);
-	rcu_read_lock();
-	return 1;
-}
-
-static void rte_tasklist_read_unlock(void)
-{
-	if (!rte_rcu_read_lock_is_unsafe())
-		read_unlock(&tasklist_lock);
-	else
-		rcu_read_unlock();
 }
 
 /**
@@ -342,14 +301,11 @@ static int dump_task_memory(struct notifier_block *block,
 	struct seq_file *file = _data;
 	struct task_struct *g, *task;
 	unsigned long no_mm = 0, child = 0;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-	unsigned long totalpages = totalram_pages() + total_swap_pages;
-#else
 	unsigned long totalpages = totalram_pages + total_swap_pages;
-#endif
 
-	if (!rte_tasklist_read_trylock())
+	if (!read_trylock(&tasklist_lock)) {
 		return NOTIFY_DONE;
+	}
 
 	sseq_printf(file, "Task-Memory in KiB:\n");
 	sseq_printf(file, "            "
@@ -373,7 +329,7 @@ static int dump_task_memory(struct notifier_block *block,
 #endif
 			  " name\n");
 
-	for_each_process_thread(g, task) {
+	do_each_thread(g, task) {
 		struct mm_struct *mm = get_task_mm(task);
 
 		if (mm == NULL) {
@@ -451,9 +407,9 @@ static int dump_task_memory(struct notifier_block *block,
 		} else if (mm) {
 			mmput_avm_context(mm);
 		}
-	}
+	} while_each_thread(g, task);
 	sseq_printf(file, "kthreads %lu childs %lu\n", no_mm, child);
-	rte_tasklist_read_unlock();
+	read_unlock(&tasklist_lock);
 
 	return NOTIFY_DONE;
 }
@@ -476,25 +432,6 @@ static int watermark_under_low(void)
 	}
 	return 0;
 }
-
-static unsigned long total_slab_pages(void)
-{
-	unsigned long sum;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
-	sum = global_node_page_state_pages(NR_SLAB_RECLAIMABLE_B) +
-	      global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-	sum = global_node_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_node_page_state(NR_SLAB_UNRECLAIMABLE);
-#else
-	sum = global_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_page_state(NR_SLAB_UNRECLAIMABLE);
-#endif
-
-	return sum;
-}
-
 /**
  */
 static int critical_slabmem_consume(unsigned int slab_pages,
@@ -516,25 +453,27 @@ static int critical_slabmem_consume(unsigned int slab_pages,
 void avm_oom_show_memstat(unsigned int force)
 {
 	static atomic_t print_one_time = ATOMIC_INIT(0);
-	int low_watermark = 1;
-	unsigned long slab_pages = 0;
+	int low_watermark = 0;
+	unsigned int slab_pages = 0;
 
 	if (atomic_add_return(!!(force & AVM_OOM_MEMSTAT_ONCE), &print_one_time) > 1) {
 		return;
 	}
-
 	if (!(force & AVM_OOM_MEMSTAT_ALL)) {
-		slab_pages = total_slab_pages();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+		slab_pages = global_zone_page_state(NR_SLAB_RECLAIMABLE) +
+			     global_zone_page_state(NR_SLAB_UNRECLAIMABLE);
+#else
+		slab_pages = global_page_state(NR_SLAB_RECLAIMABLE) +
+			     global_page_state(NR_SLAB_UNRECLAIMABLE);
+#endif
 		low_watermark = watermark_under_low();
+	} else {
+		low_watermark = 1;
 	}
-
 	/*--- pr_err("%s %u: slab_pages=%lu totalram_pages=%lu\n",  __func__, __LINE__, slab_pages, totalram_pages); ---*/
 	if (low_watermark ||
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-	    critical_slabmem_consume(slab_pages, totalram_pages())) {
-#else
 	    critical_slabmem_consume(slab_pages, totalram_pages)) {
-#endif
 		char buf[128];
 		struct semi_seq sseq;
 		struct seq_file *seq;

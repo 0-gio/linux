@@ -33,7 +33,7 @@
 #include <linux/types.h>
 #include <linux/qcom-pcie.h>
 #include <soc/qcom/socinfo.h>
-#include <generated/autoconf.h>
+
 #include "pcie-designware.h"
 
 #define PCIE20_PARF_SYS_CTRL			0x00
@@ -1726,11 +1726,7 @@ void qcom_pcie_remove_bus(void)
 {
     int i;
 
-#ifdef CONFIG_ARCH_IPQ5018
-    for (i = 0; i < 1; i++) {
-#else
     for (i = 0; i < MAX_RC_NUM; i++) {
-#endif
         if (qcom_pcie_dev[i]) {
             struct pcie_port *pp;
             struct qcom_pcie *pcie;
@@ -1943,7 +1939,6 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	char irq_name[20];
 	u32 soc_version_major;
 	int index = 0;
-	int x65_attached = 0;
 
 	if (rc_idx >= MAX_RC_NUM) {
 		dev_err(&pdev->dev, "A maximum of %u RCs is supported.\n",
@@ -2075,18 +2070,11 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	pp->root_bus_nr = -1;
 	pp->ops = &qcom_pcie_dw_ops;
 
-	of_property_read_u32(np, "x65_attached", &x65_attached);
-	if (x65_attached) {
-		pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
-					"mdm2ap_e911_x65");
-	} else {
-		pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
+	pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
 					"mdm2ap_e911");
-	}
-
 	if (pcie->mdm2ap_e911_irq >= 0) {
-		mdm2ap_e911 = devm_gpiod_get_optional(&pdev->dev,
-				(x65_attached ? "e911_x65" : "e911"), GPIOD_IN);
+		mdm2ap_e911 = devm_gpiod_get_optional(&pdev->dev, "e911",
+						      GPIOD_IN);
 
 		if (IS_ERR(mdm2ap_e911)) {
 			pr_err("requesting for e911 gpio failed %ld\n",

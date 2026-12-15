@@ -189,8 +189,12 @@ typedef struct {
 \*------------------------------------------------------------------------------------------*/
 static ath_nand_sc_t *ath_nand_sc;
 
+static DEFINE_SEMAPHORE(ath_nand_sem);
+
 #define	nid	__id.__details
 #define	bid	__id.byte_id
+
+static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs);
 
 #if defined(CONFIG_MTD_PARTITIONS) && defined(CONFIG_MTD_CMDLINE_PARTS)
 static const char *part_probes[] __initdata = { "cmdlinepart", "RedBoot", NULL };
@@ -735,6 +739,7 @@ static int ath_nand_mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_o
         return -EINVAL;
     }
 
+	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_READING);
 
 	switch(ops->mode) {
@@ -752,6 +757,7 @@ static int ath_nand_mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_o
 		ret = ath_nand_do_read_ops(mtd, from, ops);
 
 out:
+	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
     return ret;
 }
@@ -1031,6 +1037,7 @@ static int ath_nand_mtd_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oo
 		return -EINVAL;
 	}
 
+	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_WRITING);
 
 	switch(ops->mode) {
@@ -1048,6 +1055,7 @@ static int ath_nand_mtd_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oo
 		ret = ath_nand_do_write_ops(mtd, to, ops);
 
 out:
+	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
 	return ret;
 }
@@ -1064,6 +1072,7 @@ static int ath_nand_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *r
 	if (!len)
 		return 0;
 
+	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_WRITING);
 
 	ops.len = len;
@@ -1074,6 +1083,7 @@ static int ath_nand_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *r
 
 	*retlen = ops.retlen;
 
+	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
 
 	return ret;
@@ -1091,6 +1101,7 @@ static int ath_nand_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *
 	if (!len)
 		return 0;
 
+	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_READING);
 
 	ops.len = len;
@@ -1101,6 +1112,7 @@ static int ath_nand_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *
 
 	*retlen = ops.retlen;
 
+	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
 	return ret;
 }
@@ -1111,7 +1123,7 @@ static int ath_nand_erase(struct mtd_info *mtd, struct erase_info *instr) {
 
     struct nand_chip *chip = mtd->priv;
     ath_nand_sc_t *sc = (ath_nand_sc_t *)chip->priv;
-    unsigned int page, pages_per_block, len, bs;
+    unsigned int page, pages_per_block, len;
     unsigned char status;
 	int		ret = 0;
 
@@ -1130,6 +1142,7 @@ static int ath_nand_erase(struct mtd_info *mtd, struct erase_info *instr) {
 		return -EINVAL;
 	}
 
+	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_ERASING);
 
 	page = (int)(instr->addr >> chip->page_shift);
@@ -1139,12 +1152,11 @@ static int ath_nand_erase(struct mtd_info *mtd, struct erase_info *instr) {
 	instr->state = MTD_ERASING;
 
     while (len) {
-        bs = ath_nand_get_blk_state(mtd, ((loff_t) page << chip->page_shift));
-        if (bs == ATH_NAND_BLK_BAD) {
-            pr_warn("%s: attempt to erase a bad block at page 0x%08x\n",
-                    __func__, page);
-            instr->state = MTD_ERASE_FAILED;
-            goto erase_exit;
+        if (instr->priv != 1) {     /*--- 1 signals force to mtd->erase ---*/
+            if (ath_nand_block_isbad(mtd, instr->addr)) {
+                instr->state = MTD_ERASE_FAILED;
+                goto erase_exit;
+            }
         }
         ath_nand_command(ATH_NAND_CMD_ERASE, page, NULL, 0, sc);
         status = ath_nand_status(chip);
@@ -1165,6 +1177,7 @@ static int ath_nand_erase(struct mtd_info *mtd, struct erase_info *instr) {
 erase_exit:
 	ret = instr->state == MTD_ERASE_DONE ? 0 : -EIO;
 
+	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
 
 	if ( ! ret) {
@@ -1200,8 +1213,6 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 		return 1;
 	}
 
-    ath_get_device(mtd, FL_READING);
-
 	/*
 	 * H27U1G8F2B Series [1 Gbit (128 M x 8 bit) NAND Flash]
 	 *
@@ -1222,7 +1233,6 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 	for (i = 0; i < 2; i++, ofs += mtd->writesize) {
 		if (ath_nand_do_read_oob(mtd, ofs, &ops) || ops.oobretlen != ops.ooblen) {
 			printk("[%s] ERROR: oob read failed at 0x%llx\n", __func__, ofs);
-            ath_release_device(mtd);
 			return 1;
 		}
 
@@ -1260,8 +1270,6 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 				0xff & oob[60], 0xff & oob[61], 0xff & oob[62],
 				0xff & oob[63]);
 			ath_nand_set_blk_state(mtd, ofs, ATH_NAND_BLK_BAD);
-
-            ath_release_device(mtd);
 			return 1;
 		}
 	}
@@ -1274,7 +1282,6 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 		ath_nand_set_blk_state(mtd, ofs, ATH_NAND_BLK_GOOD);
 	}
 
-    ath_release_device(mtd);
 	return 0;
 }
 
@@ -1555,6 +1562,8 @@ static int ath_nand_probe(struct platform_device *pdev) {
     }
 
     chip = (struct nand_chip *)(&ath_nand_sc[1]);
+
+	sema_init(&ath_nand_sem, 1);
 
 #if defined(ATH_USE_IRQ)
     result = request_irq(ATH_MISC_IRQ_NANDF, ath_nand_intr_handler, 0, "ath_nand", ath_nand_sc);

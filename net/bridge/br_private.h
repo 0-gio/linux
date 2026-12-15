@@ -137,11 +137,6 @@ struct net_bridge_vlan_group {
 	u16				pvid;
 };
 
-/* bridge fdb flags */
-enum {
-	BR_FDB_DYNAMIC_LEARNED,
-};
-
 struct net_bridge_fdb_entry
 {
 	struct hlist_node		hlist;
@@ -151,7 +146,6 @@ struct net_bridge_fdb_entry
 	unsigned long			used;
 	mac_addr			addr;
 	__u16				vlan_id;
-	unsigned long			flags;
 	unsigned char			is_local:1,
 					is_static:1,
 					added_by_user:1,
@@ -353,17 +347,12 @@ struct net_bridge
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
 	u32				auto_cnt;
-
-	atomic_t			fdb_n_learned;
-	u32				fdb_max_learned;
-
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	struct net_bridge_vlan_group	__rcu *vlgrp;
 	u8				vlan_enabled;
 	__be16				vlan_proto;
 	u16				default_pvid;
 #endif
-	bool				mtu_set_by_user;
 };
 
 struct br_input_skb_cb {
@@ -523,7 +512,7 @@ int br_add_bridge(struct net *net, const char *name);
 int br_del_bridge(struct net *net, const char *name);
 int br_add_if(struct net_bridge *br, struct net_device *dev);
 int br_del_if(struct net_bridge *br, struct net_device *dev);
-void br_mtu_auto_adjust(struct net_bridge *br);
+int br_min_mtu(const struct net_bridge *br);
 netdev_features_t br_features_recompute(struct net_bridge *br,
 					netdev_features_t features);
 void br_port_flags_change(struct net_bridge_port *port, unsigned long mask);

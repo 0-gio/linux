@@ -37,7 +37,6 @@
 #include <linux/sysrq.h>
 
 #include <avm/sammel/debug.h>
-#include <avm/sammel/helpers.h>
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
 #include <asm/yield_context.h>
@@ -330,7 +329,7 @@ int __init avm_debug_init(void)
 
 	/*--- Geraetedatei anlegen: ---*/
 	avm_debug.osclass = class_create(THIS_MODULE, "debug");
-	device_create(avm_debug.osclass, NULL, avm_debug.device, NULL, "debug");
+	device_create(avm_debug.osclass, NULL, 1, NULL, "%s%d", "debug", 0);
 	init_waitqueue_head(&avm_debug.wait_queue);
 
 	avm_debug.kthread =
@@ -367,7 +366,7 @@ void avm_debug_cleanup(void)
 
 	DBG_INFO("[avm_debug] unregister_chrdev(%u)\n",
 		 MAJOR(avm_debug.device));
-	device_destroy(avm_debug.osclass, avm_debug.device);
+	device_destroy(avm_debug.osclass, 1);
 	class_destroy(avm_debug.osclass);
 	cdev_del(avm_debug.cdev);
 	unregister_chrdev_region(avm_debug.device, AVM_DEBUG_MINOR_COUNT);
@@ -455,11 +454,27 @@ void avm_debug_disable_avm_printk(void)
  */
 static int avmdebug_get_kmsg(unsigned char *buf, unsigned long maxlen)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 	size_t len;
 
 	if (kmsg_dump_get_buffer_nocontext(0, buf, maxlen, &len) == true) {
 		maxlen = len;
 	}
+#elif defined(CONFIG_TFFS_PANIC_LOG)
+	char *log_buf;
+	unsigned long log_end, log_anzahl, len;
+
+	len = printk_get_buffer(&log_buf, &log_end, &log_anzahl);
+	if (log_anzahl < len) { /*--- alles im Buffer ---*/
+		maxlen = min(maxlen, log_anzahl);
+		log_end = 0;
+	} else {
+		maxlen = min(maxlen, len - log_end);
+	}
+	memcpy(buf, log_buf + log_end, maxlen);
+#else /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
+	maxlen = 0;
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 	return maxlen;
 }
 
@@ -888,11 +903,13 @@ int avm_debug_console_write(const char *text, int len)
 
 /**
  */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
 asmlinkage int vprintk_avm(const char *format, va_list args)
 {
-	return vprintk_emit_nodict(0, LOGLEVEL_ERR, format, args);
+	return vprintk_emit(0, LOGLEVEL_ERR, NULL, 0, format, args);
 }
 EXPORT_SYMBOL(vprintk_avm);
+#endif
 
 /**
  */
@@ -978,22 +995,35 @@ static int send_buf(struct socket *sock, struct sockaddr_un *paddr,
 		    unsigned int wait)
 {
 	struct msghdr msg;
-	struct kvec vec;
+	struct iovec iov;
+	mm_segment_t oldfs;
 
 	if (sock->sk == NULL) {
 		return 0;
 	}
-	vec.iov_base = (void *)buffer;
-	vec.iov_len = length;
+	iov.iov_base = (void *)buffer;
+	iov.iov_len = length;
 
 	msg.msg_name        = paddr;
 	msg.msg_namelen     = sizeof(*paddr);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	msg.msg_iov         = &iov;
+	msg.msg_iovlen      = 1;
+#else
+	iov_iter_init(&msg.msg_iter, WRITE, &iov, 1, iov.iov_len);
+#endif
 	msg.msg_control     = NULL;
 	msg.msg_controllen  = 0;
 	msg.msg_flags       = wait ? 0 : MSG_DONTWAIT;
 
-	length = kernel_sendmsg(sock, &msg, &vec, 1, length);
-
+	oldfs = get_fs();
+	set_fs(get_ds());
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	length = sock_sendmsg(sock, &msg, length);
+#else
+	length = sock_sendmsg(sock, &msg);
+#endif
+	set_fs(oldfs);
 	return length;
 }
 #define PUSHMSG(a)                                                             \

@@ -69,7 +69,6 @@ $enum{_avm_event_id} = {
         { "name" => "avm_event_id_fiber_set_arch", "value" => "57" },
         { "name" => "avm_event_id_fiber_get_arch", "value" => "58" },
         { "name" => "avm_event_id_user_source_notify", "value" => "63" },
-        { "name" => "avm_event_id_telephony_outgoing_call", "value" => "64" },
         { "name" => "avm_event_last" },
     ]
 };

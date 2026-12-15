@@ -269,7 +269,8 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 	set_ICDICER(pinNr, 1, IS_ATOMIC);
 	udelay(5);
 
-	val = cpumask_bits(cpumask)[0];
+	for_each_cpu(cpu, cpumask)
+		val = cpumask_bits(cpumask)[0];
 
 	set_ICDIPTR(pinNr, val, IS_ATOMIC);
 	set_ICDIPR(pinNr, prio, IS_ATOMIC);

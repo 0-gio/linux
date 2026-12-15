@@ -64,7 +64,9 @@
 #include <asm/types.h>
 #include <asm/stacktrace.h>
 #include <asm/uasm.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <avm/profile/profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/mach_avm.h>
@@ -522,8 +524,10 @@ asmlinkage void do_be(struct pt_regs *regs)
 	int action = MIPS_BE_FATAL;
 	enum ctx_state prev_state;
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
 		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	prev_state = exception_enter();
 	/* XXX For now.	 Fixme, this searches the wrong table ...  */
 	if (data && !user_mode(regs))
@@ -535,8 +539,10 @@ asmlinkage void do_be(struct pt_regs *regs)
 	if (board_be_handler)
 		action = board_be_handler(regs, fixup != NULL);
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	switch (action) {
 	case MIPS_BE_DISCARD:
 		goto out;
@@ -1618,13 +1624,17 @@ asmlinkage void do_watch(struct pt_regs *regs)
 {
 	enum ctx_state prev_state;
 	u32 cause;
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #if defined(CONFIG_AVM_WP)
 	if (avm_wp_dispatcher(regs)) {
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 		avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 		local_irq_enable();
 		return;
 	}
@@ -1651,8 +1661,10 @@ asmlinkage void do_watch(struct pt_regs *regs)
 		mips_clear_watch_registers();
 		local_irq_enable();
 	}
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	exception_exit(prev_state);
 }
 

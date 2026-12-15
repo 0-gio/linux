@@ -10,12 +10,6 @@
 #include <linux/spinlock.h>
 #include <linux/semaphore.h>
 #include <linux/types.h>
-#include <linux/version.h>
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0)
-#include <linux/sched/clock.h>
-#endif
-
 #include <avm/sammel/simple_mempool.h>
 
 #ifndef CONFIG_HAVE_AVM_RTE

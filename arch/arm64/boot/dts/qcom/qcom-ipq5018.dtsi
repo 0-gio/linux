@@ -550,7 +550,6 @@
 			wdt_bark_time = <0x10>;
 			wdt_bite_time = <0x14>;
 			wdt-max-timeout = <32>;
-			wdt_secure_irq = <213>;
 		};
 
 		apcs: syscon@b111000 {

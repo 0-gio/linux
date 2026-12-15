@@ -19,7 +19,9 @@ asmlinkage void avm_DebugPrintf(const char *format, ...);
 void avm_DebugvPrintf(const char *format, va_list args);
 extern asmlinkage int printk_avm(const char *fmt, ...);
 
+#if KERNEL_VERSION(3, 5, 0) <= LINUX_VERSION_CODE
 extern asmlinkage int vprintk_avm(const char *format, va_list args);
+#endif
 
 #if defined(CONFIG_AVM_DEBUG)
 extern void avm_debug_disable_avm_printk(void);
@@ -187,17 +189,5 @@ static inline void avm_logger_close(void *handle)
  */
 int avm_oom_info_chain_register(struct notifier_block *nb);
 int avm_oom_info_chain_unregister(struct notifier_block *nb);
-
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-#  define vprintk_emit_nodict(_facility, _ll, _fmt, _args)	\
-					vprintk_emit(_facility, _ll, NULL, _fmt, _args)
-#else
-#  define vprintk_emit_nodict(_facility, _ll, _fmt, _args)	\
-					vprintk_emit(_facility, _ll, NULL, 0, _fmt, _args)
-#  ifndef LOGLEVEL_DEFAULT
-#    define LOGLEVEL_DEFAULT 	-1
-#  endif
-#endif
 
 #endif /*--- #ifndef _linux_avm_debug_h_ ---*/

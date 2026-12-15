@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <avm/enh/proc_compat.h>
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/timer.h>
@@ -31,8 +30,11 @@
 #include <avm/sammel/simple_proc.h>
 
 struct _arch_profile_ctrl arch_profile_ctrl;
-
-static struct _cpucore_profile cpu_config_default[NR_CPUS];
+static struct _cpucore_profile cpu_config_default = {
+	.cpu_nr_offset  = 0,
+	.vpe_nr		= 1,
+	.next_core	= NULL
+};
 
 static void __proc_read_profiler_perform(struct seq_file *seq,
 					 unsigned int format);
@@ -88,11 +90,7 @@ int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid,
 
 	buf[0] = 0;
 	/*--- pr_info("%s: pid=%u: addr=%08x ppid=%p\n", __func__, pid,  addr, find_vpid(pid)); ---*/
-	if (!access_ok(
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-		       VERIFY_READ,
-#endif
-		       addr, sizeof(void *))) {
+	if (!access_ok(VERIFY_READ, addr, sizeof(void *))) {
 		return ret;
 	}
 	if (!pid) {
@@ -123,10 +121,7 @@ void format_profile_header(struct seq_file *seq, unsigned long timediff)
 	unsigned int cores = 0;
 	const struct _cpucore_profile *cpu_profile;
 
-	cpu_profile = arch_profile_ctrl.cpu_profile ?
-			      arch_profile_ctrl.cpu_profile :
-			      cpu_config_default;
-
+	cpu_profile = arch_profile_ctrl.cpu_profile;
 	while (cpu_profile) {
 		cores++;
 		cpu_profile = cpu_profile->next_core;
@@ -134,9 +129,7 @@ void format_profile_header(struct seq_file *seq, unsigned long timediff)
 	seq_printf(seq, "# measure time %lu msec, real cpu-cores %d", timediff,
 		   cores ? cores : 1);
 	cores = 0;
-	cpu_profile = arch_profile_ctrl.cpu_profile ?
-			      arch_profile_ctrl.cpu_profile :
-			      cpu_config_default;
+	cpu_profile = arch_profile_ctrl.cpu_profile;
 	while (cpu_profile) {
 		seq_printf(seq, " [%u] cpu_ofs %u vpes %u", cores,
 			   cpu_profile->cpu_nr_offset, cpu_profile->vpe_nr);
@@ -169,7 +162,7 @@ static void cpy_symbols(unsigned char *Symbols, unsigned char *LrSymbols,
 	if (get_user_info(Symbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr1))) {
 		sprint_symbol(Symbols, addr1);
 	}
-	if (get_user_info(LrSymbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr2))) {
+	if (get_user_info( LrSymbols, KSYM_NAME_LEN, act_pid, arch_align_addr(addr2))) {
 		sprint_symbol(LrSymbols, addr2);
 	}
 }
@@ -507,8 +500,12 @@ static int readcsv_open(struct inode *inode, struct file *file)
 
 /**
  */
-static const PROC_COMPAT_FOPS(readcsv_operations,
-	readcsv_open, seq_read, NULL, seq_lseek, seq_release_private);
+static const struct file_operations readcsv_operations = {
+	.open = readcsv_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = seq_release_private,
+};
 
 /**
  */
@@ -546,7 +543,7 @@ static int profilestat_open(struct inode *inode, struct file *file)
 
 		cpu_profile = arch_profile_ctrl.cpu_profile ?
 				      arch_profile_ctrl.cpu_profile :
-				      cpu_config_default;
+				      &cpu_config_default;
 		while (cpu_profile) {
 			unsigned int txtlen =
 				profilestat_category(pbuf, bufsize, cpu_nr,
@@ -581,9 +578,14 @@ static int profilestat_close(struct inode *inode, struct file *file)
 	return single_release(inode, file);
 }
 
-static const PROC_COMPAT_FOPS(profilestat_fops,
-	profilestat_open, seq_read, NULL, seq_lseek, profilestat_close);
-
+/**
+ */
+static const struct file_operations profilestat_fops = {
+	.open = profilestat_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = profilestat_close,
+};
 /**
  */
 static char *name_trace(char *text, unsigned int txt_len,
@@ -832,7 +834,7 @@ static void __proc_read_profiler_perform(struct seq_file *seq,
 	}
 	cpu_profile = arch_profile_ctrl.cpu_profile ?
 			      arch_profile_ctrl.cpu_profile :
-			      cpu_config_default;
+			      &cpu_config_default;
 	while (cpu_profile) {
 		seq_printf(seq, "Performance-Counter - CORE%u ", core);
 		arch_profile_ctrl.profiling_performance_statistic(core, seq,
@@ -913,33 +915,11 @@ static int proc_write_profiler_action(char *buffer, void *priv)
 
 static struct proc_dir_entry *profileprocdir;
 
-
-/**
- * default-Einstellung bei Standard SMP (non-MIPS)
- */
-static void __init cpu_config_default_initialize(void)
-{
-	struct _cpucore_profile *pconfcpulast = NULL;
-	int cpu;
-
-	for_each_possible_cpu(cpu) {
-		struct _cpucore_profile *pconfcpu = &cpu_config_default[cpu];
-
-		pconfcpu->cpu_nr_offset = cpu;
-		pconfcpu->vpe_nr        = 1;
-		if (pconfcpulast)
-			pconfcpulast->next_core = pconfcpu;
-		pconfcpulast  = pconfcpu;
-	}
-}
-
 #define PROC_PROFILEDIR "avm/profile"
 /**
  */
 static int __init avm_profiler_init(void)
 {
-	cpu_config_default_initialize();
-
 	profileprocdir = proc_mkdir(PROC_PROFILEDIR, NULL);
 	if (profileprocdir == NULL) {
 		return 0;

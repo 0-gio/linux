@@ -30,7 +30,9 @@
 #include <linux/of.h>
 #include <linux/thermal.h>
 
+#if IS_ENABLED(CONFIG_AVM_POWER)
 #include <avm/power/power.h>
+#endif
 
 #include "lm75.h"
 

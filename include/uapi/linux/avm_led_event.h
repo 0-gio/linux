@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.37 ***/
+/*** LED-Events Version 2.36 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 37
+#define LED_EVENT_SUBVERSION 36
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -347,8 +347,7 @@ enum _led_event {
 	event_zigbee_aktiv = 480,
 	event_zigbee_inaktiv = 481,
 	event_zigbee_error = 482,
-	event_lte_type_5g = 483,
-	LastEvent = 484
+	LastEvent = 483
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

@@ -21,7 +21,9 @@
 #include <asm/cpu-type.h>
 #include <asm/idle.h>
 #include <asm/mipsregs.h>
+#ifdef CONFIG_AVM_POWER
 #include <avm/power/power.h>
+#endif/*--- #ifdef CONFIG_AVM_POWER ---*/
 
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
@@ -50,9 +52,13 @@ static void r39xx_wait(void)
 void r4k_wait(void)
 {
 	local_irq_enable();
-	avm_cpu_wait_start();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	__r4k_wait();
-	avm_cpu_wait_info();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_info();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 }
 
 /*
@@ -64,16 +70,22 @@ void r4k_wait(void)
  */
 void r4k_wait_irqoff(void)
 {
+#if defined(CONFIG_AVM_POWER)
 	avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	if (!need_resched())
 		__asm__(
 		"	.set	push		\n"
 		"	.set	"MIPS_ISA_ARCH_LEVEL"	\n"
 		"	wait			\n"
 		"	.set	pop		\n");
+#if defined(CONFIG_AVM_POWER)
 	avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	local_irq_enable();
+#if defined(CONFIG_AVM_POWER)
 	avm_cpu_wait_info();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 }
 
 /*

@@ -418,9 +418,6 @@ struct nand_flash_dev qspinand_flash_ids[] = {
 	{"MX35UF2GE4AC SPI NAND 2G 1.8V",
 		{ .id = {0xc2, 0xA2} },
 		SZ_2K, SZ_256, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
-	{"MX35UF4G24AD SPI NAND 4G 1.8V",
-		{ .id = {0xc2, 0xb5} },
-		SZ_4K, SZ_512, SZ_256K, NAND_MXIC_PLANE_SELECT, 2, 256, NAND_ECC_INFO(8, SZ_512), 0},
 	{"TC58CYG0S3HRAIJ SPI NAND 1G 1.8V",
 		{ .id = {0x98, 0xD2} },
 		SZ_2K, SZ_128, SZ_128K, 0, 2, 128, NAND_ECC_INFO(8, SZ_512), 0},
@@ -1092,14 +1089,9 @@ static void set_address(struct qcom_nand_host *host, u16 column, int page)
 {
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
-	u16 plane;
 
 	if (chip->options & NAND_BUSWIDTH_16)
 		column >>= 1;
-	if (chip->options & NAND_MXIC_PLANE_SELECT) {
-		plane = (page / (chip->mtd.erasesize / chip->mtd.writesize)) % 2;
-		column |= plane << fls(chip->mtd.writesize);
-	}
 	nandc_set_reg(nandc, NAND_ADDR0, page << 16 | column);
 	nandc_set_reg(nandc, NAND_ADDR1, page >> 16 & 0xff);
 }

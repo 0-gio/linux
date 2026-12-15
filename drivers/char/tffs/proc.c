@@ -16,7 +16,6 @@
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <linux/zlib.h>
 #include <avm/tffs/tffs.h>
-#include <avm/enh/proc_compat.h>
 #include <linux/env.h>
 #include "local.h"
 
@@ -30,15 +29,6 @@
 #define DEV_ADAM2_ENV 1
 
 #define ADAM2_ENV_STR_SIZE FLASH_ENV_ENTRY_SIZE /*--- 256 Bytes ---*/
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-/* Evaluates to zero, because memcpy always succeeds */
-#define sysctl_copy_from_user(dst, src, len) (memcpy(dst, src, len), 0)
-#define sysctl_copy_to_user(dst, src, len)   (memcpy(dst, src, len), 0)
-#else
-#define sysctl_copy_from_user(dst, src, len) copy_from_user(dst, src, len)
-#define sysctl_copy_to_user(dst, src, len)   copy_to_user(dst, src, len)
-#endif
 
 /**
  */
@@ -99,7 +89,7 @@ static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write, void *buffe
 		len = *lenp;
 
 	if (len) {
-		if (sysctl_copy_to_user(buffer, tmp_buf, len)) {
+		if (copy_to_user(buffer, tmp_buf, len)) {
 			return -EFAULT;
 		}
 	}
@@ -132,7 +122,7 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 
 		if (len >= ADAM2_ENV_STR_SIZE)
 			return -EOVERFLOW;
-		if (sysctl_copy_from_user(tmp_buf, buffer, len))
+		if (copy_from_user(tmp_buf, buffer, len))
 			return -EFAULT;
 		tmp_buf[len] = '\0';
 
@@ -149,7 +139,7 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 
 		if (mybuffer) {
 			if (!test_wlan_dect_config(mybuffer, lenp)) {
-				if (sysctl_copy_to_user(buffer, mybuffer, *lenp)) {
+				if (copy_to_user(buffer, mybuffer, *lenp)) {
 					kfree(mybuffer);
 					return -EFAULT;
 				}
@@ -193,8 +183,8 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 			goto err_out;
 		}
 
-		if (sysctl_copy_from_user(tmp_buf, buffer, *lenp)) {
-			result = -EFAULT;
+		if (copy_from_user(tmp_buf, buffer, *lenp)) {
+			result = -EACCES;
 			goto err_out;
 		}
 
@@ -277,8 +267,8 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 			}
 
 			if (len) {
-				if (sysctl_copy_to_user(buffer + total, tmp_buf, len)) {
-					result = -EFAULT;
+				result = copy_to_user(buffer + total, tmp_buf, len);
+				if (result != 0) {
 					goto err_out;
 				}
 			}
@@ -297,7 +287,8 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 					 size_t *lenp, loff_t *ppos)
 {
 	char tmp_buf[ADAM2_ENV_STR_SIZE] __maybe_unused;
-	const char *reason;
+	enum _avm_reset_status status;
+	unsigned char *reason;
 	int result;
 
 	result = 0;
@@ -307,12 +298,15 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 	}
 
 	if (write) {
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MACH_FUSIV)
+		result = -EFAULT;
+#else
 		if (*lenp >= ADAM2_ENV_STR_SIZE) {
 			result = -EFAULT;
 			goto err_out;
 		}
 
-		if (sysctl_copy_from_user(tmp_buf, buffer, *lenp)) {
+		if (copy_from_user(tmp_buf, buffer, *lenp)) {
 			result = -EFAULT;
 			goto err_out;
 		}
@@ -323,15 +317,89 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 		}
 		*ppos = *lenp;
 
-		result = avm_sysctl_set_reset_status(tmp_buf);
+		if (!strcmp(tmp_buf, "FW-Update")) {
+			avm_set_reset_status(RS_FIRMWAREUPDATE);
+		} else if (!strcmp(tmp_buf, "reboot")) {
+			avm_set_reset_status(RS_REBOOT);
+		} else if (!strcmp(tmp_buf, "temperature")) {
+			avm_set_reset_status(RS_TEMP_REBOOT);
+		} else if (!strcmp(tmp_buf, "reboot-for-update")) {
+			avm_set_reset_status(RS_REBOOT_FOR_UPDATE);
+		} else if (!strcmp(tmp_buf, "docsis-local")) {
+			avm_set_reset_status(RS_DOCSIS_LOCAL);
+		} else if (!strcmp(tmp_buf, "docsis-operator")) {
+			avm_set_reset_status(RS_DOCSIS_OPERATOR);
+		} else if (!strcmp(tmp_buf, "boxchange")) {
+			avm_set_reset_status(RS_BOXCHANGE);
+		} else if (!strcmp(tmp_buf, "operator")) {
+			avm_set_reset_status(RS_OPERATOR);
+		} else if (!strcmp(tmp_buf, "buserror")) {
+			avm_set_reset_status(RS_BUSERROR);
+		} else {
+			result = -EINVAL;
+		}
+#endif
 	} else {
-		reason = avm_sysctl_reset_status();
+		status = avm_reset_status();
+		switch (status) {
+		case RS_POWERON:
+			reason = "poweron";
+			break;
+		case RS_SOFTWATCHDOG:
+			reason = "software";
+			break;
+		case RS_NMIWATCHDOG:
+			reason = "watchdog";
+			break;
+		case RS_PANIC:
+			reason = "panic";
+			break;
+		case RS_OOM:
+			reason = "oom";
+			break;
+		case RS_OOPS:
+			reason = "oops";
+			break;
+		case RS_REBOOT:
+			reason = "reboot";
+			break;
+		case RS_FIRMWAREUPDATE:
+			reason = "firmware_update";
+			break;
+		case RS_SHORTREBOOT:
+			reason = "short-reboot";
+			break;
+		case RS_BUSERROR:
+			reason = "buserror-reboot";
+			break;
+		case RS_TEMP_REBOOT:
+			reason = "temperature-reboot";
+			break;
+		case RS_REBOOT_FOR_UPDATE:
+			reason = "reboot-for-update";
+			break;
+		case RS_DOCSIS_LOCAL:
+			reason = "docsis-local";
+			break;
+		case RS_DOCSIS_OPERATOR:
+			reason = "docsis-operator";
+			break;
+		case RS_BOXCHANGE:
+			reason = "boxchange";
+			break;
+		case RS_OPERATOR:
+			reason = "operator";
+			break;
+		default:
+			reason = "unbekannt";
+			break;
+		}
 
 		*lenp = strlen(reason);
 		*ppos = *lenp;
 
-		if (sysctl_copy_to_user(buffer, reason, *lenp)) {
-			result = -EFAULT;
+		if (copy_to_user(buffer, reason, *lenp)) {
+			result = -EINVAL;
 		}
 	}
 err_out:
@@ -464,8 +532,7 @@ static int tffsproc_write(struct file *file, const char *buffer, size_t count, l
 	}
 
 	if (count > 0 && count <= sizeof(page)) {
-		if (copy_from_user(&page[0], buffer, count))
-			result = -EFAULT;
+		result		= copy_from_user(&page[0], buffer, count);
 		page[count - 1] = '\0';
 	} else {
 		result = -EINVAL;
@@ -607,8 +674,18 @@ static int tffsproc_open(struct inode *inode, struct file *file)
 	return result;
 }
 
-static const PROC_COMPAT_FOPS(tffsproc_fops,
-	tffsproc_open, seq_read, tffsproc_write, seq_lseek, single_release);
+/**
+ */
+static const struct file_operations tffsproc_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
+	.open	 = tffsproc_open,
+	.read	 = seq_read,
+	.write	 = tffsproc_write,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
 
 void tffs_proc_init(struct tffs_cdev *tffs)
 {
