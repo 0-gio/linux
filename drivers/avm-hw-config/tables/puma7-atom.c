@@ -366,6 +366,119 @@ static struct _avm_hw_config hw_config_hw267[] = {
 
 };
 
+static struct _avm_hw_config hw_config_hw308[] = {
+	/* GPIO Configuration */
+	/* LEDs, Taster */
+	{
+		.name = "gpio_avm_led_power",
+		.value = 285,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_led_fon",
+		.value = 287,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_led_connect",
+		.value = 286,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_led_wlan",
+		.value = 290,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_led_info",
+		.value = 289,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_led_info_red",
+		.value = 288,
+		.param = avm_hw_param_gpio_out_active_high,
+		.gpio_force_logical = true,
+	},
+
+	{
+		.name = "gpio_avm_button_connect",
+		.value = 113,
+		.param = avm_hw_param_gpio_in_active_low,
+		.gpio_force_logical = true,
+	},
+	{
+		.name = "gpio_avm_button_wlan",
+		.value = 122,
+		.param = avm_hw_param_gpio_in_active_low,
+		.gpio_force_logical = true,
+	},
+
+	/* DECT */
+	{
+		.name   = "gpio_avm_dect_rd",
+		.value  = 54,
+		.param  = avm_hw_param_gpio_out_active_low,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+	},
+	{
+		.name   = "gpio_avm_dect_reset",
+		.value  = 295,
+		.param  = avm_hw_param_gpio_out_active_low,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+		.pinctrl[1] = SET_PINCTRL(PULLUP_PINCTRL, 1), /* 5 KOhm */
+	},
+
+	/* TDM */
+	{
+		.name   = "gpio_avm_tdm_fsc",
+		.value  = 183,
+		.param  = avm_hw_param_in_pinmux1,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+	},
+	{
+		.name   = "gpio_avm_tdm_dcl",
+		.value  = 180,
+		.param  = avm_hw_param_in_pinmux1,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+	},
+	{
+		.name   = "gpio_avm_tdm_rx",
+		.value  = 188,
+		.param  = avm_hw_param_in_pinmux1,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+	},
+	{
+		.name   = "gpio_avm_tdm_tx",
+		.value  = 185,
+		.param  = avm_hw_param_out_pinmux1,
+		.pinctrl[0] = SET_PINCTRL(LIGHTMODE_PINCTRL, 0),
+	},
+
+	/* … USB */
+	{
+		.name = "gpio_avm_usb30_pwr_en",
+		.value = 172,
+		.param  = avm_hw_param_gpio_out_active_low,
+		.preset = AVM_HWCFG_GPIO_RAW_HI,
+	},
+
+	/* GPHY */
+	{
+		.name = "gpio_avm_sgmii0_rst",
+		.value = 140,
+		.param = avm_hw_param_gpio_out_active_low,
+	},
+	/* … WLAN */
+	{
+	},
+};
+
 static struct _avm_hw_config hw_config_hw284[] = {
 	/* GPIO Configuration */
 	/* LEDs, Taster */
@@ -498,6 +611,11 @@ struct _avm_hw_config_table avm_hw_config_tables[] = {
 		/* FRITZ!Box 6670, Puma 7, HW284x */
 		.hwrev = 284,
 		.table = hw_config_hw284,
+	},
+	{
+		/* FRITZ!Box 6690 Pro, Puma 7, HW308x */
+		.hwrev = 308,
+		.table = hw_config_hw308,
 	},
 	{   }
 };
