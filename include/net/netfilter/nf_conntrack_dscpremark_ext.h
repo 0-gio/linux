@@ -1,6 +1,6 @@
 /*
  **************************************************************************
- * Copyright (c) 2014, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2015, The Linux Foundation. All rights reserved.
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
  * above copyright notice and this permission notice appear in all copies.
@@ -32,11 +32,6 @@
  * DSCP remark conntrack extension structure.
  */
 struct nf_ct_dscpremark_ext {
-	bool magic;
-	__u8 imask;
-	__u8 itag;
-	__u8 omask;
-	__u8 oval;
 	__u32 flow_priority;	/* Original direction packet priority */
 	__u32 reply_priority;	/* Reply direction packet priority */
 	__u8 flow_dscp;		/* IP DSCP value for original direction */

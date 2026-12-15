@@ -1,7 +1,6 @@
 /*
  * AR8216 switch driver platform data
  *
- * Copyright (c) 2013 The Linux Foundation. All rights reserved.
  * Copyright (C) 2012 Gabor Juhos <juhosg@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or
@@ -38,23 +37,16 @@ enum ar8327_clk_delay_sel {
 	AR8327_CLK_DELAY_SEL3,
 };
 
-enum ar8327_sgmii_clk_phase_sel {
-	AR8327_SGMII_CLK_PHASE_RISE,
-	AR8327_SGMII_CLK_PHASE_FALL,
-};
-
 struct ar8327_pad_cfg {
 	enum ar8327_pad_mode mode;
-	bool rgmii_1_8v;
 	bool rxclk_sel;
 	bool txclk_sel;
 	bool pipe_rxclk_sel;
 	bool txclk_delay_en;
 	bool rxclk_delay_en;
+	bool sgmii_delay_en;
 	enum ar8327_clk_delay_sel txclk_delay_sel;
 	enum ar8327_clk_delay_sel rxclk_delay_sel;
-	enum ar8327_sgmii_clk_phase_sel sgmii_txclk_phase_sel;
-	enum ar8327_sgmii_clk_phase_sel sgmii_rxclk_phase_sel;
 };
 
 enum ar8327_port_speed {
@@ -63,22 +55,16 @@ enum ar8327_port_speed {
 	AR8327_PORT_SPEED_1000,
 };
 
-enum  ar8327_sgmii_mode {
-	AR8327_BASE_X = 0,
-	AR8327_SGMII_PHY,
-	AR8327_SGMII_MAC,
-};
-
 struct ar8327_port_cfg {
-	unsigned int force_link:1;
+	int force_link:1;
 	enum ar8327_port_speed speed;
-	unsigned int txpause:1;
-	unsigned int rxpause:1;
-	unsigned int duplex:1;
+	int txpause:1;
+	int rxpause:1;
+	int duplex:1;
 };
 
 struct ar8327_sgmii_cfg {
-	enum ar8327_sgmii_mode sgmii_mode;
+	u32 sgmii_ctrl;
 	bool serdes_aen;
 };
 
@@ -90,15 +76,56 @@ struct ar8327_led_cfg {
 	bool open_drain;
 };
 
+enum ar8327_led_num {
+	AR8327_LED_PHY0_0 = 0,
+	AR8327_LED_PHY0_1,
+	AR8327_LED_PHY0_2,
+	AR8327_LED_PHY1_0,
+	AR8327_LED_PHY1_1,
+	AR8327_LED_PHY1_2,
+	AR8327_LED_PHY2_0,
+	AR8327_LED_PHY2_1,
+	AR8327_LED_PHY2_2,
+	AR8327_LED_PHY3_0,
+	AR8327_LED_PHY3_1,
+	AR8327_LED_PHY3_2,
+	AR8327_LED_PHY4_0,
+	AR8327_LED_PHY4_1,
+	AR8327_LED_PHY4_2,
+};
+
+enum ar8327_led_mode {
+	AR8327_LED_MODE_HW = 0,
+	AR8327_LED_MODE_SW,
+};
+
+struct ar8327_led_info {
+	const char *name;
+	const char *default_trigger;
+	bool active_low;
+	enum ar8327_led_num led_num;
+	enum ar8327_led_mode mode;
+};
+
+#define AR8327_LED_INFO(_led, _mode, _name) {	\
+	.name = (_name), 	   		\
+	.led_num = AR8327_LED_ ## _led,		\
+	.mode = AR8327_LED_MODE_ ## _mode 	\
+}
+
 struct ar8327_platform_data {
 	struct ar8327_pad_cfg *pad0_cfg;
 	struct ar8327_pad_cfg *pad5_cfg;
 	struct ar8327_pad_cfg *pad6_cfg;
-	struct ar8327_port_cfg cpuport_cfg;
-	struct ar8327_port_cfg port5_cfg;
+	struct ar8327_sgmii_cfg *sgmii_cfg;
+	struct ar8327_port_cfg port0_cfg;
 	struct ar8327_port_cfg port6_cfg;
 	struct ar8327_led_cfg *led_cfg;
-	struct ar8327_sgmii_cfg *sgmii_cfg;
+
+	int (*get_port_link)(unsigned port);
+
+	unsigned num_leds;
+	const struct ar8327_led_info *leds;
 };
 
 #endif /* AR8216_PLATFORM_H */

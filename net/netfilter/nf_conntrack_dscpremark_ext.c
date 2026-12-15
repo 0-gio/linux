@@ -1,6 +1,6 @@
 /*
  **************************************************************************
- * Copyright (c) 2014, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2015, The Linux Foundation. All rights reserved.
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
  * above copyright notice and this permission notice appear in all copies.
@@ -27,7 +27,7 @@
 #include <net/netfilter/nf_conntrack_dscpremark_ext.h>
 
 /*
- * DSCP remark conntrack extension type decleration.
+ * DSCP remark conntrack extension type declaration.
  */
 static struct nf_ct_ext_type dscpremark_extend __read_mostly = {
 	.len = sizeof(struct nf_ct_dscpremark_ext),
@@ -54,11 +54,10 @@ int nf_conntrack_dscpremark_ext_init(void)
 
 /*
  * nf_conntrack_dscpremark_ext_set_dscp_rule_valid()
- *	Set DSCP rule validity flag in the extention
+ *	Set DSCP rule validity flag in the extension
  */
 int nf_conntrack_dscpremark_ext_set_dscp_rule_valid(struct nf_conn *ct)
 {
-	int ret;
 	struct nf_ct_dscpremark_ext *ncde;
 
 	ncde = nf_ct_dscpremark_ext_find(ct);
@@ -73,7 +72,7 @@ EXPORT_SYMBOL_GPL(nf_conntrack_dscpremark_ext_set_dscp_rule_valid);
 
 /*
  * nf_conntrack_dscpremark_ext_get_dscp_rule_validity()
- *	Check if the DSCP rule flag is valid from the extention
+ *	Check if the DSCP rule flag is valid from the extension
  */
 int nf_conntrack_dscpremark_ext_get_dscp_rule_validity(struct nf_conn *ct)
 {

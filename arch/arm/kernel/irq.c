@@ -26,6 +26,7 @@
 #include <linux/ioport.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/irqchip.h>
 #include <linux/random.h>
 #include <linux/smp.h>
 #include <linux/init.h>
@@ -34,24 +35,12 @@
 #include <linux/list.h>
 #include <linux/kallsyms.h>
 #include <linux/proc_fs.h>
-#ifdef CONFIG_STOPWATCH_HARD_IRQ
-#define __STOPWATCH_USE__
-#endif
-#include <linux/stopwatch.h>
+#include <linux/export.h>
 
 #include <asm/exception.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
-
-DEFINE_STOPWATCH_ARRAY(hardirq, NR_IRQS+1);
-
-/*
- * No architecture-specific irq_finish function defined in arm/arch/irqs.h.
- */
-#ifndef irq_finish
-#define irq_finish(irq) do { } while (0)
-#endif
 
 unsigned long irq_err_count;
 
@@ -66,47 +55,6 @@ int arch_show_interrupts(struct seq_file *p, int prec)
 	seq_printf(p, "%*s: %10lu\n", prec, "Err", irq_err_count);
 	return 0;
 }
-
-#ifdef __STOPWATCH_USE__
-int stopwatch_hardirq_show(struct seq_file *f, void *v)
-{
-	struct irqaction *ap;
-	int irq = *((loff_t *) v);
-	struct irq_desc *desc = irq_to_desc(irq);
-	int cpu;
-
-	if (irq == 0)
-		seq_printf(f, "%20s\tCPU\tmin(us)\tavg(us)\tmax(us)\n\n", "");
-
-	if (irq == NR_IRQS)
-		seq_printf(f, "%-20s", "softirq");
-	else {
-		ap = desc->action;
-		if (!ap || (desc->handle_irq == handle_bad_irq))
-			return 0;
-		else
-			seq_printf(f, "%3d:%-17s", irq, ap->name);
-	}
-
-	for_each_cpu(cpu, cpu_online_mask) {
-		if (!cpu)
-			seq_printf(f, "\t%d", cpu);
-		else
-			seq_printf(f, "%20s\t%d", "", cpu);
-		stopwatch_show(&STOPWATCH_INSTANCE_CPU(hardirq[irq], cpu), f, STOPWATCH_MICRO);
-		seq_printf(f, "\n");
-	}
-	seq_printf(f, "\n");
-	return 0;
-}
-
-static int __init hardirq_stopwatch_init(void)
-{
-	INIT_STOPWATCH_ARRAY(hardirq, NR_IRQS+1);
-	return stopwatch_register("hardirq", NR_IRQS+1, stopwatch_hardirq_show);
-}
-module_init(hardirq_stopwatch_init)
-#endif
 
 /*
  * handle_IRQ handles all hardware IRQ's.  Decoded IRQs should
@@ -129,17 +77,10 @@ void handle_IRQ(unsigned int irq, struct pt_regs *regs)
 			printk(KERN_WARNING "Bad IRQ%u\n", irq);
 		ack_bad_irq(irq);
 	} else {
-		STOPWATCH_START(hardirq[irq]);
 		generic_handle_irq(irq);
-		STOPWATCH_STOP(hardirq[irq]);
 	}
 
-	/* AT91 specific workaround */
-	irq_finish(irq);
-
-	STOPWATCH_START(hardirq[NR_IRQS]);
 	irq_exit();
-	STOPWATCH_STOP(hardirq[NR_IRQS]);
 	set_irq_regs(old_regs);
 }
 
@@ -170,11 +111,25 @@ void set_irq_flags(unsigned int irq, unsigned int iflags)
 	/* Order is clear bits in "clr" then set bits in "set" */
 	irq_modify_status(irq, clr, set & ~clr);
 }
+EXPORT_SYMBOL_GPL(set_irq_flags);
 
 void __init init_IRQ(void)
 {
-	machine_desc->init_irq();
+	if (IS_ENABLED(CONFIG_OF) && !machine_desc->init_irq)
+		irqchip_init();
+	else
+		machine_desc->init_irq();
 }
+
+#ifdef CONFIG_MULTI_IRQ_HANDLER
+void __init set_handle_irq(void (*handle_irq)(struct pt_regs *))
+{
+	if (handle_arch_irq)
+		return;
+
+	handle_arch_irq = handle_irq;
+}
+#endif
 
 #ifdef CONFIG_SPARSE_IRQ
 int __init arch_probe_nr_irqs(void)
@@ -208,7 +163,7 @@ static bool migrate_one_irq(struct irq_desc *desc)
 	c = irq_data_get_irq_chip(d);
 	if (!c->irq_set_affinity)
 		pr_debug("IRQ%u: unable to set affinity\n", d->irq);
-	else if (c->irq_set_affinity(d, affinity, true) == IRQ_SET_MASK_OK && ret)
+	else if (c->irq_set_affinity(d, affinity, false) == IRQ_SET_MASK_OK && ret)
 		cpumask_copy(d->affinity, affinity);
 
 	return ret;

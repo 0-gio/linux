@@ -89,24 +89,21 @@ static ssize_t usbdev_trig_name_store(struct device *dev,
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct usbdev_trig_data *td = led_cdev->trigger_data;
-	char device_name[DEV_BUS_ID_SIZE];
 
 	if (size < 0 || size >= DEV_BUS_ID_SIZE)
 		return -EINVAL;
 
-	strcpy(device_name, buf);
-	if (size > 0 && device_name[size - 1] == '\n')
-		device_name[size - 1] = 0;
+	write_lock(&td->lock);
 
-	if (device_name[0] != 0) {
+	strcpy(td->device_name, buf);
+	if (size > 0 && td->device_name[size - 1] == '\n')
+		td->device_name[size - 1] = 0;
+
+	if (td->device_name[0] != 0) {
 		struct usb_device *usb_dev;
 
 		/* check for existing device to update from */
-		usb_dev = usb_find_device_by_name(device_name);
-
-		write_lock(&td->lock);
-		strcpy(td->device_name, buf);
-
+		usb_dev = usb_find_device_by_name(td->device_name);
 		if (usb_dev) {
 			if (td->usb_dev)
 				usb_put_dev(td->usb_dev);
@@ -117,9 +114,9 @@ static ssize_t usbdev_trig_name_store(struct device *dev,
 
 		/* updates LEDs, may start timers */
 		usbdev_trig_update_state(td);
-		write_unlock(&td->lock);
 	}
 
+	write_unlock(&td->lock);
 	return size;
 }
 
@@ -175,7 +172,6 @@ static int usbdev_trig_notify(struct notifier_block *nb,
 {
 	struct usb_device *usb_dev;
 	struct usbdev_trig_data *td;
-	unsigned long flags;
 
 	if (evt != USB_DEVICE_ADD && evt != USB_DEVICE_REMOVE)
 		return NOTIFY_DONE;
@@ -183,7 +179,7 @@ static int usbdev_trig_notify(struct notifier_block *nb,
 	usb_dev = data;
 	td = container_of(nb, struct usbdev_trig_data, notifier);
 
-	write_lock_irqsave(&td->lock, flags);
+	write_lock(&td->lock);
 
 	if (strcmp(dev_name(&usb_dev->dev), td->device_name))
 		goto done;
@@ -204,7 +200,7 @@ static int usbdev_trig_notify(struct notifier_block *nb,
 	usbdev_trig_update_state(td);
 
 done:
-	write_unlock_irqrestore(&td->lock, flags);
+	write_unlock(&td->lock);
 	return NOTIFY_DONE;
 }
 
@@ -213,9 +209,8 @@ static void usbdev_trig_timer(unsigned long arg)
 {
 	struct usbdev_trig_data *td = (struct usbdev_trig_data *)arg;
 	int new_urbnum;
-	unsigned long flags;
 
-	write_lock_irqsave(&td->lock, flags);
+	write_lock(&td->lock);
 
 	if (!td->usb_dev || td->interval == 0) {
 		/*
@@ -261,7 +256,7 @@ static void usbdev_trig_timer(unsigned long arg)
 	mod_timer(&td->timer, jiffies + td->interval);
 
 no_restart:
-	write_unlock_irqrestore(&td->lock, flags);
+	write_unlock(&td->lock);
 }
 
 static void usbdev_trig_activate(struct led_classdev *led_cdev)

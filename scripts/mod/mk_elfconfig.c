@@ -4,7 +4,7 @@
 #ifndef __APPLE__
 #include <elf.h>
 #else
-#include "../../../../../tools/sstrip/include/elf.h"
+#include "elf.h"
 #endif
 
 int
