@@ -16,12 +16,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
-
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
-#endif
-
 #include <linux/cpu.h>
 #include <linux/err.h>
 #include <linux/init.h>
@@ -52,10 +46,6 @@ struct l2c_init_data {
 	struct outer_cache_fns outer_cache;
 };
 
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_fiq_os.h>
-#endif
-
 #define CACHE_LINE_SIZE		32
 
 static void __iomem *l2x0_base;
@@ -66,9 +56,6 @@ static u32 l2x0_size;
 static unsigned long sync_reg_offset = L2X0_CACHE_SYNC;
 
 struct l2x0_regs l2x0_saved_regs;
-
-static bool l2x0_bresp_disable;
-static bool l2x0_flz_disable;
 
 /*
  * Common code for all cache controllers.
@@ -177,19 +164,6 @@ static void l2c_resume(void)
 
 	l2x0_pmu_resume();
 }
-#if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-static unsigned long l2c_spin_lock_irqsave(void)
-{
-	unsigned long gb_flags;
-	rte_raw_spin_lock_irqsave(&l2x0_lock, gb_flags);
-	return gb_flags;
-}
-
-static void l2c_spin_unlock_irqrestore(unsigned long gb_flags)
-{
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, gb_flags);
-}
-#endif
 
 /*
  * L2C-210 specific code.
@@ -271,22 +245,6 @@ static void l2c210_sync(void)
 	__l2c210_cache_sync(l2x0_base);
 }
 
-#if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-/* no debug write workaround is needed for these function because lc310 controller in 
-   63138 is r3p3 and does not have these erratum */
-static void l2c210_flush_line_no_lock(unsigned long addr)
-{
-	void __iomem *base = l2x0_base;
-	writel_relaxed(addr, base + L2X0_CLEAN_INV_LINE_PA);
-}
-
-static void l2c210_inv_line_no_lock(unsigned long addr)
-{
-	void __iomem *base = l2x0_base;
-	writel_relaxed(addr, base + L2X0_INV_LINE_PA);
-}
-#endif
-
 static const struct l2c_init_data l2c210_data __initconst = {
 	.type = "L2C-210",
 	.way_size_0 = SZ_8K,
@@ -326,10 +284,10 @@ static void l2c220_op_way(void __iomem *base, unsigned reg)
 {
 	unsigned long flags;
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	__l2c_op_way(base + reg);
 	__l2c220_cache_sync(base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static unsigned long l2c220_op_pa_range(void __iomem *reg, unsigned long start,
@@ -347,8 +305,8 @@ static unsigned long l2c220_op_pa_range(void __iomem *reg, unsigned long start,
 		}
 
 		if (blk_end < end) {
-			rte_raw_spin_unlock_irqrestore(lock, flags);
-			rte_raw_spin_lock_irqsave(lock, flags);
+			raw_spin_unlock_irqrestore(lock, flags);
+			raw_spin_lock_irqsave(lock, flags);
 		}
 	}
 
@@ -360,7 +318,7 @@ static void l2c220_inv_range(unsigned long start, unsigned long end)
 	void __iomem *base = l2x0_base;
 	unsigned long flags;
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	if ((start | end) & (CACHE_LINE_SIZE - 1)) {
 		if (start & (CACHE_LINE_SIZE - 1)) {
 			start &= ~(CACHE_LINE_SIZE - 1);
@@ -379,7 +337,7 @@ static void l2c220_inv_range(unsigned long start, unsigned long end)
 				   start, end, flags);
 	l2c_wait_mask(base + L2X0_INV_LINE_PA, 1);
 	__l2c220_cache_sync(base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void l2c220_clean_range(unsigned long start, unsigned long end)
@@ -393,12 +351,12 @@ static void l2c220_clean_range(unsigned long start, unsigned long end)
 		return;
 	}
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	flags = l2c220_op_pa_range(base + L2X0_CLEAN_LINE_PA,
 				   start, end, flags);
 	l2c_wait_mask(base + L2X0_CLEAN_INV_LINE_PA, 1);
 	__l2c220_cache_sync(base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void l2c220_flush_range(unsigned long start, unsigned long end)
@@ -412,12 +370,12 @@ static void l2c220_flush_range(unsigned long start, unsigned long end)
 		return;
 	}
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	flags = l2c220_op_pa_range(base + L2X0_CLEAN_INV_LINE_PA,
 				   start, end, flags);
 	l2c_wait_mask(base + L2X0_CLEAN_INV_LINE_PA, 1);
 	__l2c220_cache_sync(base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void l2c220_flush_all(void)
@@ -429,9 +387,9 @@ static void l2c220_sync(void)
 {
 	unsigned long flags;
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	__l2c220_cache_sync(l2x0_base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void l2c220_enable(void __iomem *base, unsigned num_lock)
@@ -523,7 +481,7 @@ static void l2c310_inv_range_erratum(unsigned long start, unsigned long end)
 		unsigned long flags;
 
 		/* Erratum 588369 for both clean+invalidate operations */
-		rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+		raw_spin_lock_irqsave(&l2x0_lock, flags);
 		l2c_set_debug(base, 0x03);
 
 		if (start & (CACHE_LINE_SIZE - 1)) {
@@ -540,7 +498,7 @@ static void l2c310_inv_range_erratum(unsigned long start, unsigned long end)
 		}
 
 		l2c_set_debug(base, 0x00);
-		rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+		raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 	}
 
 	__l2c210_op_pa_range(base + L2X0_INV_LINE_PA, start, end);
@@ -553,7 +511,7 @@ static void l2c310_flush_range_erratum(unsigned long start, unsigned long end)
 	unsigned long flags;
 	void __iomem *base = l2x0_base;
 
-	rte_raw_spin_lock_irqsave(lock, flags);
+	raw_spin_lock_irqsave(lock, flags);
 	while (start < end) {
 		unsigned long blk_end = start + min(end - start, 4096UL);
 
@@ -566,11 +524,11 @@ static void l2c310_flush_range_erratum(unsigned long start, unsigned long end)
 		l2c_set_debug(base, 0x00);
 
 		if (blk_end < end) {
-			rte_raw_spin_unlock_irqrestore(lock, flags);
-			rte_raw_spin_lock_irqsave(lock, flags);
+			raw_spin_unlock_irqrestore(lock, flags);
+			raw_spin_lock_irqsave(lock, flags);
 		}
 	}
-	rte_raw_spin_unlock_irqrestore(lock, flags);
+	raw_spin_unlock_irqrestore(lock, flags);
 	__l2c210_cache_sync(base);
 }
 
@@ -579,12 +537,12 @@ static void l2c310_flush_all_erratum(void)
 	void __iomem *base = l2x0_base;
 	unsigned long flags;
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	l2c_set_debug(base, 0x03);
 	__l2c_op_way(base + L2X0_CLEAN_INV_WAY);
 	l2c_set_debug(base, 0x00);
 	__l2c210_cache_sync(base);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void __init l2c310_save(void __iomem *base)
@@ -662,7 +620,7 @@ static void __init l2c310_enable(void __iomem *base, unsigned num_lock)
 	u32 aux = l2x0_saved_regs.aux_ctrl;
 
 	if (rev >= L310_CACHE_ID_RTL_R2P0) {
-		if (cortex_a9 && !l2x0_bresp_disable) {
+		if (cortex_a9) {
 			aux |= L310_AUX_CTRL_EARLY_BRESP;
 			pr_info("L2C-310 enabling early BRESP for Cortex-A9\n");
 		} else if (aux & L310_AUX_CTRL_EARLY_BRESP) {
@@ -671,7 +629,7 @@ static void __init l2c310_enable(void __iomem *base, unsigned num_lock)
 		}
 	}
 
-	if (cortex_a9 && !l2x0_flz_disable) {
+	if (cortex_a9) {
 		u32 aux_cur = readl_relaxed(base + L2X0_AUX_CTRL);
 		u32 acr = get_auxcr();
 
@@ -725,7 +683,7 @@ static void __init l2c310_enable(void __iomem *base, unsigned num_lock)
 
 	if (aux & L310_AUX_CTRL_FULL_LINE_ZERO)
 		cpuhp_setup_state(CPUHP_AP_ARM_L2X0_STARTING,
-				  "arm/l2x0:starting", l2c310_starting_cpu,
+				  "AP_ARM_L2X0_STARTING", l2c310_starting_cpu,
 				  l2c310_dying_cpu);
 }
 
@@ -825,13 +783,6 @@ static const struct l2c_init_data l2c310_init_fns __initconst = {
 		.disable = l2c310_disable,
 		.sync = l2c210_sync,
 		.resume = l2c310_resume,
-#if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-		._spin_lock_irqsave = l2c_spin_lock_irqsave,
-		.spin_unlock_irqrestore = l2c_spin_unlock_irqrestore,
-		.sync_no_lock = l2c210_sync,
-		.flush_line_no_lock = l2c210_flush_line_no_lock,
-		.inv_line_no_lock = l2c210_inv_line_no_lock,
-#endif
 	},
 };
 
@@ -1249,12 +1200,6 @@ static void __init l2c310_of_parse(const struct device_node *np,
 		*aux_mask &= ~L2C_AUX_CTRL_PARITY_ENABLE;
 	}
 
-	if (of_property_read_bool(np, "arm,early-bresp-disable"))
-		l2x0_bresp_disable = true;
-
-	if (of_property_read_bool(np, "arm,full-line-zero-disable"))
-		l2x0_flz_disable = true;
-
 	prefetch = l2x0_saved_regs.prefetch_ctrl;
 
 	ret = of_property_read_u32(np, "arm,double-linefill", &val);
@@ -1374,13 +1319,6 @@ static const struct l2c_init_data of_l2c310_data __initconst = {
 		.disable     = l2c310_disable,
 		.sync        = l2c210_sync,
 		.resume      = l2c310_resume,
-#if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-		._spin_lock_irqsave = l2c_spin_lock_irqsave,
-		.spin_unlock_irqrestore = l2c_spin_unlock_irqrestore,
-		.sync_no_lock = l2c210_sync,
-		.flush_line_no_lock = l2c210_flush_line_no_lock,
-		.inv_line_no_lock = l2c210_inv_line_no_lock,
-#endif
 	},
 };
 
@@ -1456,10 +1394,10 @@ static void aurora_pa_range(unsigned long start, unsigned long end,
 	while (start < end) {
 		range_end = aurora_range_end(start, end);
 
-		rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+		raw_spin_lock_irqsave(&l2x0_lock, flags);
 		writel_relaxed(start, base + AURORA_RANGE_BASE_ADDR_REG);
 		writel_relaxed(range_end - CACHE_LINE_SIZE, base + offset);
-		rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+		raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 
 		writel_relaxed(0, base + AURORA_SYNC_REG);
 		start = range_end;
@@ -1494,9 +1432,9 @@ static void aurora_flush_all(void)
 	unsigned long flags;
 
 	/* clean all ways */
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	__l2c_op_way(base + L2X0_CLEAN_INV_WAY);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 
 	writel_relaxed(0, base + AURORA_SYNC_REG);
 }
@@ -1511,12 +1449,12 @@ static void aurora_disable(void)
 	void __iomem *base = l2x0_base;
 	unsigned long flags;
 
-	rte_raw_spin_lock_irqsave(&l2x0_lock, flags);
+	raw_spin_lock_irqsave(&l2x0_lock, flags);
 	__l2c_op_way(base + L2X0_CLEAN_INV_WAY);
 	writel_relaxed(0, base + AURORA_SYNC_REG);
 	l2c_write_sec(0, base, L2X0_CTRL);
 	dsb(st);
-	rte_raw_spin_unlock_irqrestore(&l2x0_lock, flags);
+	raw_spin_unlock_irqrestore(&l2x0_lock, flags);
 }
 
 static void aurora_save(void __iomem *base)

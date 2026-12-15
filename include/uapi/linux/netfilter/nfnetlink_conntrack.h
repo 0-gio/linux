@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _IPCONNTRACK_NETLINK_H
 #define _IPCONNTRACK_NETLINK_H
 #include <linux/netfilter/nfnetlink.h>
@@ -54,13 +53,6 @@ enum ctattr_type {
 	CTA_MARK_MASK,
 	CTA_LABELS,
 	CTA_LABELS_MASK,
-	CTA_SYNPROXY,
-#if defined(CONFIG_BCM_KF_DPI) || !defined(CONFIG_BCM_IN_KERNEL)
-	CTA_DPI,
-#endif
-#if defined(CONFIG_BCM_KF_SGS) || !defined(CONFIG_BCM_IN_KERNEL)
-	CTA_SGS,
-#endif
 	__CTA_MAX
 };
 #define CTA_MAX (__CTA_MAX - 1)
@@ -197,15 +189,6 @@ enum ctattr_natseq {
 };
 #define CTA_NAT_SEQ_MAX (__CTA_NAT_SEQ_MAX - 1)
 
-enum ctattr_synproxy {
-	CTA_SYNPROXY_UNSPEC,
-	CTA_SYNPROXY_ISN,
-	CTA_SYNPROXY_ITS,
-	CTA_SYNPROXY_TSOFF,
-	__CTA_SYNPROXY_MAX,
-};
-#define CTA_SYNPROXY_MAX (__CTA_SYNPROXY_MAX - 1)
-
 enum ctattr_expect {
 	CTA_EXPECT_UNSPEC,
 	CTA_EXPECT_MASTER,
@@ -268,7 +251,6 @@ enum ctattr_stats_cpu {
 enum ctattr_stats_global {
 	CTA_STATS_GLOBAL_UNSPEC,
 	CTA_STATS_GLOBAL_ENTRIES,
-	CTA_STATS_GLOBAL_MAX_ENTRIES,
 	__CTA_STATS_GLOBAL_MAX,
 };
 #define CTA_STATS_GLOBAL_MAX (__CTA_STATS_GLOBAL_MAX - 1)
@@ -281,27 +263,5 @@ enum ctattr_expect_stats {
 	__CTA_STATS_EXP_MAX,
 };
 #define CTA_STATS_EXP_MAX (__CTA_STATS_EXP_MAX - 1)
-
-#if defined(CONFIG_BCM_KF_DPI) || !defined(CONFIG_BCM_IN_KERNEL)
-enum ctattr_dpi {
-	CTA_DPI_UNSPEC,
-	CTA_DPI_APP_ID,
-	CTA_DPI_MAC,
-	CTA_DPI_STATUS,
-	CTA_DPI_URL,
-	__CTA_DPI_MAX,
-};
-#define CTA_DPI_MAX (__CTA_DPI_MAX - 1)
-#endif
-
-#if defined(CONFIG_BCM_KF_SGS) || !defined(CONFIG_BCM_IN_KERNEL)
-enum ctattr_sgs {
-	CTA_SGS_UNSPEC,
-	CTA_SGS_SES_KEY,
-	CTA_SGS_SES_PAD,
-	__CTA_SGS_MAX,
-};
-#define CTA_SGS_MAX (__CTA_SGS_MAX - 1)
-#endif
 
 #endif /* _IPCONNTRACK_NETLINK_H */

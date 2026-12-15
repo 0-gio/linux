@@ -2,12 +2,12 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.141.1.6-release_smart24-v1.141.6
-# while generating for brcma9
+# while generating for grx5
 #
-ARCH = arm
+ARCH = mips
 export ARCH
 
-CROSS_COMPILE = arm-buildroot-linux-gnueabi-
+CROSS_COMPILE = mips-buildroot-linux-musl-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -26,7 +26,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-4.19.brcma9
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.9.grx5
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -34,64 +34,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-4.19.brcma9
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1725628762
+export SOURCE_DATE_EPOCH = 1725351405
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2024-09-06
+export KBUILD_BUILD_TIMESTAMP = 2024-09-03
 endif
-# INC_BCMDRIVER_PATH is exported because it is included in $(kernelvariables_extra)
-override INC_BCMDRIVER_PATH := brcm_sdk/targets/963138BGWV_FB7569/fs.build/bcmdrivers/
-export INC_BCMDRIVER_PATH
-
-# BUILD_ETHTOOL is exported because it is included in $(kernelvariables_extra)
-override BUILD_ETHTOOL := y
-export BUILD_ETHTOOL
-
-# CXX is exported because it is included in $(kernelvariables_extra)
-override CXX := arm-buildroot-linux-gnueabi-g++
-export CXX
-
-# INC_UTILS_PATH is exported because it is included in $(kernelvariables_extra)
-override INC_UTILS_PATH := brcm_sdk/shared/opensource/utils
-export INC_UTILS_PATH
-
-# INC_FLASH_PATH is exported because it is included in $(kernelvariables_extra)
-override INC_FLASH_PATH := brcm_sdk/shared/opensource/flash
-export INC_FLASH_PATH
-
-# INC_SPI_PATH is exported because it is included in $(kernelvariables_extra)
-override INC_SPI_PATH := 
-export INC_SPI_PATH
-
-# BRCM_BOARD is exported because it is included in $(kernelvariables_extra)
-override BRCM_BOARD := bcm963xx
-export BRCM_BOARD
-
-# REL_INC_BRCMSHARED_PUB_PATH is exported because it is included in $(kernelvariables_extra)
-override REL_INC_BRCMSHARED_PUB_PATH := brcm_sdk/shared/opensource/include
-export REL_INC_BRCMSHARED_PUB_PATH
-
-# REL_INC_BRCMSHARED_PRIV_PATH is exported because it is included in $(kernelvariables_extra)
-override REL_INC_BRCMSHARED_PRIV_PATH := brcm_sdk/shared/broadcom/include
-export REL_INC_BRCMSHARED_PRIV_PATH
-
-# REL_INC_BRCMDRIVER_PRIV_PATH is exported because it is included in $(kernelvariables_extra)
-override REL_INC_BRCMDRIVER_PRIV_PATH := brcm_sdk/bcmdrivers/broadcom/include
-export REL_INC_BRCMDRIVER_PRIV_PATH
-
-# REL_INC_BRCMDRIVER_PUB_PATH is exported because it is included in $(kernelvariables_extra)
-override REL_INC_BRCMDRIVER_PUB_PATH := brcm_sdk/bcmdrivers/opensource/include
-export REL_INC_BRCMDRIVER_PUB_PATH
-
-# REL_BRCMDRIVERS_DIR is exported because it is included in $(kernelvariables_extra)
-override REL_BRCMDRIVERS_DIR := brcm_sdk/bcmdrivers
-export REL_BRCMDRIVERS_DIR
-
-# INC_BRCMBOARDPARMS_PATH is exported because it is included in $(kernelvariables_extra)
-override INC_BRCMBOARDPARMS_PATH := brcm_sdk/shared/opensource/boardparms
-export INC_BRCMBOARDPARMS_PATH
-
-# BCM_KF is exported because it is included in $(kernelvariables_extra)
-override BCM_KF := y
-export BCM_KF
+# No variables exported via $(kernelvariables_extra)
 
